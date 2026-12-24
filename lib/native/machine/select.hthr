@@ -381,6 +381,7 @@ namespace Native {
             logic(k) => two_bits(k, at_(0), at_(1), n),
             invert => just(is_bit(at_(0)), invert_desc(at_(0)), n),
             known => just(true, Desc::known(true), n),
+            random => just(is_bit(at_(0)), at_(0), n),
             select(w) => {
                 let c := select_word(at_(0), y, word_arg(at_(2)), n);
                 Chosen::mk(and_then(and_then(is_word(at_(1)), is_word(at_(2))), c.ok), c.code, c.desc, c.next, c.wrote)
@@ -442,6 +443,7 @@ namespace Native {
         match t {
             word(_) => Desc::word(Arg::at_(base)),
             bit => Desc::held(Arg::at_(base)),
+            owning(_) => Desc::gone,
             buffer(_) => Desc::buffer(Buf::mk(Arg::at_(base), Arg::at_(base + 1), first_area(areas), version_of(now, first_area(areas)))),
             thing(k) => Desc::thing(k, version_of(now, Lent::area(k)))
         }
@@ -509,6 +511,7 @@ namespace Native {
                         let r := more(later, base + 1, x.next);
                         Sent::mk(and_then(is_bit(at_(0)), r.ok), append(x.code, r.code), Cons((base, x.arg), r.moves), r.next)
                     },
+                    owning(_) => Sent::mk(false, Nil, Nil, n),
                     buffer(_) => {
                         let b := buf_of(at_(0));
                         let r := more(later, base + 2, n);

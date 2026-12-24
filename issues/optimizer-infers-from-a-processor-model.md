@@ -8,8 +8,8 @@ created: 2026-12-24
 updated: 2026-12-24
 ---
 
-In a search, the processor guesses each comparison wrong half of the time, and code without a jump is four times as fast. In a merge,
-code without a jump is four times as slow. Today the compiler makes a jump in both, unless the programmer says that nobody can guess the test (question 305):
+In a search, the processor guesses each comparison wrong half of the time, and code without a jump is four times as fast (50 cycles and 193, for a table in the first cache). In a merge that the processor can learn,
+code without a jump is four times as slow (10.4 cycles for a word and 2.7). Without a mark the compiler makes a jump in both. The mark is built (question 305):
 
 ```heather
 if Native::unguessable(xs[m] < c) { lo := m + 1; } else { hi := m; }
@@ -17,6 +17,14 @@ if Native::unguessable(xs[m] < c) { lo := m + 1; } else { hi := m; }
 
 Minus agreed to this mark on 24 December 2026, and added that it must not replace a compiler that finds this out by itself. The previous toolchain had
 a model of the processor, and used it to choose and to fetch memory early. That should come back.
+
+## Where the simple picture is wrong
+
+These are measured, and a model that is worth having gets them right:
+
+- **The same merge** of 131,072 words, which the processor can't learn, takes 11.2 cycles with a jump and 11.0 without. So "nobody can guess this test" isn't enough for a choice. In both, the chosen place says what is loaded next, so with a choice each round waits for the load of the one before. In a search the choice wins in spite of that, and in a merge it doesn't. Saying why, in numbers, is the first task of the model.
+- **A search in 4 million words** takes 1007 cycles with a jump and 953 without. A jump that is guessed right has already asked for the next word, and that is worth nearly as much as the wrong guesses cost.
+- **`a || b` with a random `a`**, where `b` is true whenever `a` isn't: a jump for each part takes 8.3 cycles, and one for both 3.6.
 
 ## What the compiler can know without being told
 
@@ -44,5 +52,5 @@ The model is never trusted. It only chooses between programs that are proved to 
 ## Done when
 
 - `lower_bound` in the race gets a choice and `merge` a jump, without a mark in either, and the output says why.
-- The numbers that the planner has by hand, such as 3 for the second part of `a || b` and 48 operations for a loop that is written out, come from the model.
+- The numbers that the planner has by hand come from the model: 4 for the arms of a choice and 8 with a mark, and 3 for the second part of `a || b`. The 48 operations for a loop that is split or written out are about the size of the code against its speed, so a model alone doesn't say them.
 - A search in a table larger than the cache fetches ahead where the model says that it helps, and the race shows that it does.

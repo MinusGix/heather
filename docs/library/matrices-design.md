@@ -60,8 +60,8 @@ to show each time that places are different. Only `Rows` does that, once, in `se
 
 ## No entries outside
 
-Minus, 2026-12-24: "We should perhaps make so Matrix requires proofs you're in bound. I heavily dislike junk values, the proofs can be inferred in context 98% of the times"
-(question 404 in [questions.md](../questions.md)). The [sixth trial](matrices/6-no-junk.hthr) does it, from `Matrix::of` to `solve`:
+Minus, 2026-12-24: "We should perhaps make so Matrix requires proofs you're in bound. I heavily dislike junk values, the proofs can be inferred in context 98% of the times".
+**The next section settles it.** In one block there is nothing outside, and `A[i, j]` asks for the proofs. This section stays for what it found out about proofs in bars. The [sixth trial](matrices/6-no-junk.hthr) does it, from `Matrix::of` to `solve`:
 
 ```heather
 struct Matrix<K, m, n> { entry: (i: ℕ) → ∥i < m∥ → (j: ℕ) → ∥j < n∥ → K }
@@ -101,7 +101,7 @@ Two smaller ones are [[rw-changes-a-proof-in-bars]] and [[nat-plus-depends-on-im
 
 Minus, 2026-12-24: "having separate `Rows` for matrix in memory is imo wonky. Ideally we'd either have our computational representation the standard version; or we make so `Matrix` compiles sanely in the first place."
 
-**Proposed: the first one.** It is not built or checked yet.
+**Decided: the first one** (Minus, 2026-12-24: "let's standardize on that"). It is not built or checked yet. `Rows` goes, and so does the matrix that is a function of all numbers.
 
 ```heather
 struct Matrix<K, m, n> { items: Array<K, m * n> }

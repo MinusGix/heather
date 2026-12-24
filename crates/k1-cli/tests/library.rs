@@ -81,9 +81,10 @@ const RESULTS: &[(&str, &str, &str)] = &[
         UnionFind::union_joins Equalities::explain_walks Equalities::explain_given Equalities::walk_equal Equalities::equal_values buf_undo \
         Equalities::add_joins Equalities::given_equal ClassValues::get_equal ClassValues::get_join Constraints::stays_apart \
         Constraints::keep_apart_conflict Constraints::join_conflict IncrementalCC::close_iff IncrementalCC::indexed Follows::values CCRun::undone \
-        kruskal_way kruskal_way_iff store_retain_some store_remove_other store_alloc_other \
+        store_retain_some store_remove_other store_alloc_other \
         rh_lookup_some_iff finite_image_union tree_image_composition tree_of_list_image span_minus_has"),
-    ("std", "std::graph", "Weighted::get_distances Weighted::no_distance"),
+    ("std", "std::graph", "Weighted::get_distances Weighted::no_distance Weighted::spanning_forest_spans \
+        Weighted::spanning_forest_no_circles Weighted::spanning_forest_least Weighted::spanning_forest_size Weighted::way_iff"),
     ("std", "std::sys", "Store::key_laws Store::keys_apart Store::parts_apart verify_reg_iff regalloc_apart regalloc_ranges no_spill spills_only_if_needed"),
     ("std", "std::text", "Utf8::decode_iff Utf8::encode_injective Utf8::valid_iff Utf8::valid_up_to_is Regex::utf8_string \
         List::distance_way List::distance_least List::distance_symm List::distance_triangle List::distance_end EditRow::distance_is"),
@@ -116,27 +117,29 @@ fn category_theory_in_the_small_kernel() { check("category", &["std/category"], 
 
 /// Most of the unfinished ones rest on seven equations that Heather writes for
 /// functions with several `&mut` (issues/small-kernel-repeats-shared-terms.md).
-/// The others are examples that count in unary.
+/// The others are examples that count in unary. `std/cost/native` is about the code
+/// that the compiler makes, and `lib/native` isn't checked here either.
 #[test]
-fn costs_in_the_small_kernel() { check("cost", &["std/cost"], &[], 20_000_000, 29) }
+fn costs_in_the_small_kernel() { check("cost", &["std/cost"], &["std/cost/native"], 20_000_000, 29) }
 
 #[test]
 fn heather_in_heather_in_the_small_kernel() { check("k1", &["k1"], &[], ALL_STEPS, 0) }
 
 /// Proofs about words rely on the arithmetic of the fast kernel, and the small
 /// one counts in unary. A few steps are enough to tell which they are. Some of
-/// these would finish with more. In `std/number` that is 64 of 1117: 41 compute
+/// these would finish with more. In `std/number` that is 64 of 1132: 41 compute
 /// with numbers, and 23 are `ring` on `Mod(n)` and equations of functions. In
-/// `std/finite` and `std/graph` it is 79: 21 compute examples, and the others
-/// are about pairs, sets and tables. In `std/memory` it is 71 about its hash
+/// `std/finite` and `std/graph` it is 71, besides two algorithms named below: 21
+/// compute examples, and the others are about pairs, sets and tables. In `std/memory` it is 71 about its hash
 /// tables, which are structures that hold finite maps. With 20 times the
-/// steps, 36 of the 79 finish and 26 of the 71. The trees, tries,
+/// steps, 36 of what were 79 finish, and 26 of the hash tables. The trees, tries,
 /// heaps and union-find in `std/data` have 54 for the same reasons, of which 7
 /// of the 8 for `BitTree` and `Eytzinger` finished with 20 times the steps, and
 /// Fenwick trees and windows 12 more. The values of classes, the pairs that
 /// stay apart and congruence closure on top of the union-find have 34, of which
 /// 11 finish with 20 times the steps. Dijkstra's algorithm and `lower` in the
-/// priority queue have 11. The UTF-8 check has 28 and the edit
+/// priority queue have 11. Kruskal's algorithm has 19: 5 examples, and theorems that
+/// compare graphs, of which 5 don't finish with 20 times the steps. The UTF-8 check has 28 and the edit
 /// distance 24. Of the first 20 of those, 16 don't finish with 20 times the steps either,
 /// among them the program with one row: sums of words are counted in unary
 /// (issues/small-kernel-opens-structures-first.md). In `std/world` it is 38, and 4
@@ -158,7 +161,7 @@ fn heather_in_heather_in_the_small_kernel() { check("k1", &["k1"], &[], ALL_STEP
 #[test]
 fn the_rest_of_std_in_the_small_kernel() {
     let done: Vec<_> = MATHEMATICS.into_iter().chain(["std/category", "std/cost"]).collect();
-    check("std", &["std"], &done, 5_000_000, 1117)
+    check("std", &["std"], &done, 5_000_000, 1132)
 }
 
 /// What `omega` proves about a shift. The small kernel would never finish if it

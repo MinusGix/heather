@@ -68,8 +68,8 @@ Old files, all under `git show legacy-final-2026-12:lib/std/data/`:
   have no premise about it. `buf_undo` in `uf/backtrack.hthr`: after any unions, going back to a checkpoint gives the same union-find again.
 - 2026-12-24: A value per class and pairs that must stay apart are `uf/class_values.hthr` and `uf/constraints.hthr`, on `Equalities`, so they carry their proofs:
   `ClassValues::get_join`, `Constraints::join_conflict` (the pair, and the way between its ends) and `stays_apart`. They replace `annotated.hthr` and `diseq.hthr`.
-  To go back, go on with the value from before. `uf_push` keeps the depth bound and the explanations. `graph/kruskal_paths.hthr`: `buf_explain` finds the way in the
-  tree, exactly if there is one (`kruskal_way_iff`).
+  To go back, go on with the value from before. `uf_push` keeps the depth bound and the explanations. `lib/std/graph/ways.hthr`: `buf_explain` finds the way in the
+  tree of Kruskal's algorithm, exactly if there is one (`Weighted::way_iff`).
 - 2026-12-24: Store: `store_retain_some`, `store_remove_other`, `store_alloc_other`. Paths into the values are apart if the keys differ, also two keys of one slot, or
   if the parts do (`Store::keys_apart`, `parts_apart`, `parts_apart_in`).
 - 2026-12-24: Congruence closure misses nothing: `IncrementalCC::close_iff` says that `cc_close` connects two elements exactly if `Follows` (given equalities, and equal

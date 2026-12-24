@@ -105,6 +105,7 @@ namespace Native {
                 word(w) => λ vs a n k e g => ih(vs.snd, a + 1, n + 1, k, one_further(a, c, n, 1, e), g.snd),
                 bit => λ vs a n k e g => ih(vs.snd, a + 1, n + 1, k, one_further(a, c, n, 1, e), g.snd),
                 thing(_) => λ vs a n k e g => ih(vs.snd, a + 0, n + 0, k, one_further(a, c, n, 0, e), g.snd),
+                owning(_) => λ vs a n k e g => ih(vs.snd, a + 1, n + 1, k, one_further(a, c, n, 1, e), g.snd),
                 buffer(w) => λ vs a n k e g i m is_ => match i generalizing (is_) {
                     Zero => eq_subst_l(λ(m: Nat) => Range::Inside(span_range(words, Span::mk(n, w)), A.at_(m)), chain(is_, no_step(k)), eq_subst_l(λ(r: Range) => Range::Inside(r, A.at_(k)), span_exact(A.at_, w, a, k, _, vs.fst, h, n, e, g.fst), bytes_inside(w, s.mem.bytes, A.at_(k), s.at(a), vs.fst, g.fst.lies))),
                     Succ(i) => ih(vs.snd, a + 2, n + 2, Succ(k), one_further(a, c, n, 2, e), g.snd, i, m, by omega)
@@ -121,6 +122,7 @@ namespace Native {
                 word(w) => λ vs a n k e r g => (g.fst, ih(vs.snd, a + 1, n + 1, k, one_further(a, c, n, 1, e), r, g.snd)),
                 bit => λ vs a n k e r g => (g.fst, ih(vs.snd, a + 1, n + 1, k, one_further(a, c, n, 1, e), r, g.snd)),
                 thing(_) => λ vs a n k e r g => (g.fst, ih(vs.snd, a + 0, n + 0, k, one_further(a, c, n, 0, e), r, g.snd)),
+                owning(_) => λ vs a n k e r g => (g.fst, ih(vs.snd, a + 1, n + 1, k, one_further(a, c, n, 1, e), r, g.snd)),
                 buffer(w) => λ vs a n k e r g => (BufShows::mk(g.fst.size, eq_subst_l(λ(r: Range) => Lies(w, s.mem.bytes, r, s.at(a), vs.fst), chain(r(0, k, flip(no_step(k))), span_exact(A.at_, w, a, k, _, vs.fst, h, n, e, g.fst)), lies_exactly(w, s.mem.bytes, A.at_(k), s.at(a), vs.fst, g.fst.lies))), ih(vs.snd, a + 2, n + 2, Succ(k), one_further(a, c, n, 2, e), λ i m is_ => r(Succ(i), m, by omega), g.snd))
             }
         }

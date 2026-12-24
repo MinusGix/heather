@@ -179,6 +179,7 @@ namespace Native {
                 Some(_) => match t {
                     bit => (),
                     word(_) => i,
+                    owning(_) => i,
                     buffer(_) => i,
                     thing(_) => i
                 }
@@ -496,36 +497,24 @@ namespace Native {
         }
 
         namespace Graph {
-            fn try_rule(p: Property, t: Tools(p), again: Nat → Graph(p) → Graph(p), make: Maker(p), n: Nat, f: Node, may: Bool, r: Rule(p), G: Graph(p)) → Graph(p) {
-                match may {
-                    false => G,
-                    true => for_each(p, accept(p, again, make, n), suggestions(p, t.derive, G, r, f))(G)
-                }
-            }
+            // The rules that may say something about the operation `f`.
+            fn fitting(p: Property, t: Tools(p), G: Graph(p), f: Node) → List<Entry(p)> { that_fit(p, commutes(f.op), sights(p, G, f.args), Shelf::find(t.rules)(op_number(f.op))) }
 
-            // Class `n` is computed by `f`, and the rules may know other ways.
-            fn try_rules(p: Property, t: Tools(p), again: Nat → Graph(p) → Graph(p), make: Maker(p), n: Nat, f: Node) → Graph(p) → Graph(p) {
-                |G| {
-                    let turns = commutes(f.op);
-                    let seen = sights(p, G, f.args);
-                    for_each(p, |e, G| try_rule(p, t, again, make, n, f, may_fit(turns, e.needs, seen), e.rule, G), Shelf::find(t.rules)(op_number(f.op)))(G)
-                }
-            }
+            // Class `n` is computed by `f`, and these rules may know other ways.
+            fn try_these(p: Property, t: Tools(p), again: Nat → Graph(p) → Graph(p), make: Maker(p), es: List<Entry(p)>, n: Nat, f: Node) → Graph(p) → Graph(p) { for_each(p, |e, G| for_each(p, accept(p, again, make, n), suggestions(p, t.derive, G, e.rule, f))(G), es) }
+
+            fn try_rules(p: Property, t: Tools(p), again: Nat → Graph(p) → Graph(p), make: Maker(p), n: Nat, f: Node) → Graph(p) → Graph(p) { |G| try_these(p, t, again, make, fitting(p, t, G, f), n, f)(G) }
         }
 
-        theorem try_rule_keeps(p: Property, t: Tools(p), vals: Table<Value>, again: Nat → Graph(p) → Graph(p), k: (n: Nat) → Keeps(p, vals, again(n)), make: Maker(p), makes: Makes(p, vals, make), g: Table<Value>, G: Graph(p), h: Holds(p, g, vals, G), n: Nat, f: Node, w: Value, x: Table::get(g, n) == Some(w), i: NodeIs(g, f, w), may: Bool, r: Rule(p)): Later(p, g, vals, Graph::try_rule(p, t, again, make, n, f, may, r, G)) {
-            match may {
-                false => later_self(p, g, vals, G, h),
-                true => accept_all_keeps(p, vals, again, k, make, makes, n, w, _)(g, G, h, x, suggestions_are(p, t.derive, g, vals, G, h, r, f, w, i))
-            }
-        }
+        // Whatever is done with a class that is computed by `f`, the graph stays true.
+        fn Follows(p: Property, vals: Table<Value>, then: Nat → Node → Graph(p) → Graph(p)) → Sort { (n: Nat) → (f: Node) → (w: Value) → (g: Table<Value>) → (G: Graph(p)) → Holds(p, g, vals, G) → Table::get(g, n) == Some(w) → NodeIs(g, f, w) → Later(p, g, vals, then(n, f)(G)) }
 
-        theorem try_rules_keeps(p: Property, t: Tools(p), vals: Table<Value>, again: Nat → Graph(p) → Graph(p), k: (n: Nat) → Keeps(p, vals, again(n)), make: Maker(p), makes: Makes(p, vals, make), n: Nat, f: Node, w: Value, may: Entry(p) → Bool, rs: List<Entry(p)>): (g: Table<Value>) → (G: Graph(p)) → Holds(p, g, vals, G) → Table::get(g, n) == Some(w) → NodeIs(g, f, w) → Later(p, g, vals, Graph::for_each(p, |e, G| Graph::try_rule(p, t, again, make, n, f, may(e), e.rule, G), rs)(G)) {
-            match rs {
-                Nil => |g, G, h, _, _| later_self(p, g, vals, G, h),
-                Cons(r, _) with (ih) => |g, G, h, x, i| {
-                    let l = try_rule_keeps(p, t, vals, again, k, make, makes, g, G, h, n, f, w, x, i, may(r), r.rule);
-                    let m = ih(l.now, _, l.holds, l.more(n, w, x), node_grows(g, l.now, l.more, f, w, i));
+        theorem try_these_keeps(p: Property, t: Tools(p), vals: Table<Value>, again: Nat → Graph(p) → Graph(p), k: (n: Nat) → Keeps(p, vals, again(n)), make: Maker(p), makes: Makes(p, vals, make), es: List<Entry(p)>): Follows(p, vals, Graph::try_these(p, t, again, make, es)) {
+            match es {
+                Nil => |_, _, _, g, G, h, _, _| later_self(p, g, vals, G, h),
+                Cons(e, _) with (ih) => |n, f, w, g, G, h, x, i| {
+                    let l = accept_all_keeps(p, vals, again, k, make, makes, n, w, _)(g, G, h, x, suggestions_are(p, t.derive, g, vals, G, h, e.rule, f, w, i));
+                    let m = ih(n, f, w, l.now, _, l.holds, l.more(n, w, x), node_grows(g, l.now, l.more, f, w, i));
                     Later::mk(m.now, grows_after(g, _, _, l.more, m.more), m.holds)
                 }
             }
@@ -548,9 +537,6 @@ namespace Native {
                 }
             }
         }
-
-        // Whatever is done with a class that is computed by `f`, the graph stays true.
-        fn Follows(p: Property, vals: Table<Value>, then: Nat → Node → Graph(p) → Graph(p)) → Sort { (n: Nat) → (f: Node) → (w: Value) → (g: Table<Value>) → (G: Graph(p)) → Holds(p, g, vals, G) → Table::get(g, n) == Some(w) → NodeIs(g, f, w) → Later(p, g, vals, then(n, f)(G)) }
 
         theorem make_is(p: Property, t: Tools(p), vals: Table<Value>, again: Nat → Graph(p) → Graph(p), k: (n: Nat) → Keeps(p, vals, again(n)), then: Nat → Node → Graph(p) → Graph(p), after: Follows(p, vals, then)): Makes(p, vals, Graph::make(p, t, again, then)) {
             |o, ns0, vs, g, G, h, a0, fine| {
@@ -575,6 +561,146 @@ namespace Native {
                 go(_, Refl())
             }
         }
+
+        // ## One spelling
+        // A rule that saves an operation is used at once: its new side takes the place of the
+        // operation, which doesn't get a class. So there is one way to write `x + 1 + 2 + 3`, and not
+        // one for each order of the numbers. A rule that only gives the same operations another order
+        // is used like this if the new side is cheaper, as when a constant goes to the outside and
+        // meets another there. The old side stays if it is the cheaper one here, since a part of it
+        // was computed before.
+        fn MaybeGives(g: Table<Value>, w: Value, s: Option<Suggestion>) → Sort {
+            match s {
+                None => Unit,
+                Some(s) => Gives(g, w, s)
+            }
+        }
+
+        fn saves(e: Effect) → Bool {
+            match e {
+                shorter => true,
+                _ => false
+            }
+        }
+
+        fn reorders(e: Effect) → Bool {
+            match e {
+                reordered => true,
+                _ => false
+            }
+        }
+
+        namespace Graph {
+            fn first_or(ss: List<Suggestion>, other: Option<Suggestion>) → Option<Suggestion> {
+                match ss {
+                    Nil => other,
+                    Cons(s, _) => Some(s)
+                }
+            }
+
+            // The first way in which one of the rules with such an effect computes `f`.
+            fn simpler(p: Property, t: Tools(p), G: Graph(p), f: Node, which: Effect → Bool, es: List<Entry(p)>) → Option<Suggestion> {
+                match es {
+                    Nil => None,
+                    Cons(e, _) with (ih) => match which(e.effect) {
+                        true => first_or(suggestions(p, t.derive, G, e.rule, f), ih),
+                        false => ih
+                    }
+                }
+            }
+
+            fn way_cost(c: Cheap) → Option<Nat> {
+                match c.form {
+                    None => None,
+                    Some(_) => Some(c.cost)
+                }
+            }
+
+            // `new` costs at most as much as `old`, and `less` says how much less it has to be.
+            fn is_cheaper(less: Nat, new, old: Option<Nat>) → Bool {
+                match old {
+                    None => true,
+                    Some(m) => match new {
+                        None => false,
+                        Some(n) => leb(n + less, m)
+                    }
+                }
+            }
+
+            // Class `n` is what the operation gives. So what is known about its arguments says something
+            // about `n` too, which the new side may not show: `(b >> 9) >> 6` is 0 if `b >> 9` is
+            // smaller than 32, and nobody sees that in `b >> 15`.
+            fn learn_result(p: Property, t: Tools(p), again: Nat → Graph(p) → Graph(p), o: Op, ns: List<Nat>, n: Nat, G: Graph(p)) → Graph(p) { learn(p, again, root(p, G, n), gives(o), t.derive.result(o, knows(p, G, takes(o))(ns)), G) }
+
+            // Puts what `s` says in the place of the operation, or goes on with the operation.
+            fn make_simpler(p: Property, t: Tools(p), again: Nat → Graph(p) → Graph(p), make: Maker(p), less: Nat, other: Maker(p), o: Op, ns: List<Nat>, G: Graph(p), s: Option<Suggestion>) → Made(p) {
+                match s {
+                    None => other(o, ns, G),
+                    Some(s) => {
+                        let m = place(p, make, s.vars, [s.t], s.new)(s.ns, G);
+                        let n = head_or(0, m.ns);
+                        one_of(is_cheaper(less, cost(p, m.graph, root(p, m.graph, n)), way_cost(way(p, m.graph, t.price, Node::mk(o, ns)))), Made::mk(learn_result(p, t, again, o, ns, n, m.graph), n), other(o, ns, m.graph))
+                    }
+                }
+            }
+
+            fn make_by(p: Property, t: Tools(p), again: Nat → Graph(p) → Graph(p), make: Maker(p), es: List<Entry(p)>, which: Effect → Bool, less: Nat, other: Maker(p)) → Maker(p) { |o, ns, G| make_simpler(p, t, again, make, less, other, o, ns, G, simpler(p, t, G, Node::mk(o, ns), which, es)) }
+
+            // `make` puts the new side of a rule into the graph.
+            fn make_with(p: Property, t: Tools(p), again: Nat → Graph(p) → Graph(p), make: Maker(p), es: List<Entry(p)>) → Maker(p) { make_by(p, t, again, make, es, saves, 0, make_by(p, t, again, make, es, reorders, 1, Graph::make(p, t, again, try_these(p, t, again, make, es)))) }
+
+            fn make_short(p: Property, t: Tools(p), again: Nat → Graph(p) → Graph(p), make: Maker(p)) → Maker(p) {
+                |o, ns, G| {
+                    let ns = roots(p, G, ns);
+                    make_with(p, t, again, make, fitting(p, t, G, Node::mk(o, ns)))(o, ns, G)
+                }
+            }
+        }
+
+        theorem simpler_is(p: Property, t: Tools(p), g, vals: Table<Value>, G: Graph(p), h: Holds(p, g, vals, G), f: Node, w: Value, i: NodeIs(g, f, w), which: Effect → Bool, es: List<Entry(p)>): MaybeGives(g, w, Graph::simpler(p, t, G, f, which, es)) {
+            match es {
+                Nil => (),
+                Cons(e, es) with (ih) => {
+                    let first: (ss: List<Suggestion>) → AllOf(Gives(g, w), ss) → MaybeGives(g, w, Graph::first_or(ss, Graph::simpler(p, t, G, f, which, es))) = |ss| match ss {
+                        Nil => |_| ih,
+                        Cons(_, _) => |a| a.fst
+                    };
+                    let go: (b: Bool) → MaybeGives(g, w, match b {
+                        true => Graph::first_or(Graph::suggestions(p, t.derive, G, e.rule, f), Graph::simpler(p, t, G, f, which, es)),
+                        false => Graph::simpler(p, t, G, f, which, es)
+                    }) = |b| match b {
+                        true => first(_, suggestions_are(p, t.derive, g, vals, G, h, e.rule, f, w, i)),
+                        false => ih
+                    };
+                    go(_)
+                }
+            }
+        }
+
+        theorem learn_result_keeps(p: Property, t: Tools(p), vals: Table<Value>, again: Nat → Graph(p) → Graph(p), k: (n: Nat) → Keeps(p, vals, again(n)), g: Table<Value>, G: Graph(p), h: Holds(p, g, vals, G), o: Op, ns: List<Nat>, vs: Vals(takes(o)), a: HeldAll(g, takes(o))(ns, vs), fine: Fine(o)(vs), n: Nat, x: Table::get(g, n) == Some(Value::mk(gives(o), compute(o)(vs)))): Later(p, g, vals, Graph::learn_result(p, t, again, o, ns, n, G)) { learn_keeps(p, vals, again, k, g, G, h, _, _, _, _, root_is(p, g, vals, G, h, n, _, x), t.derive.result_right(o, _, vs, knows_is(p, g, vals, G, h, takes(o))(ns, vs, a), fine)) }
+
+        theorem make_by_is(p: Property, t: Tools(p), vals: Table<Value>, again: Nat → Graph(p) → Graph(p), a: (n: Nat) → Keeps(p, vals, again(n)), make: Maker(p), k: Makes(p, vals, make), es: List<Entry(p)>, which: Effect → Bool, less: Nat, other: Maker(p), l: Makes(p, vals, other)): Makes(p, vals, Graph::make_by(p, t, again, make, es, which, less, other)) {
+            |o, ns, vs, g, G, h, args, fine| {
+                let w = Value::mk(gives(o), compute(o)(vs));
+                let go: (s: Option<Suggestion>) → MaybeGives(g, w, s) → MadeIs(p, g, vals, w, Graph::make_simpler(p, t, again, make, less, other, o, ns, G, s)) = |s| match s {
+                    None => |_| l(o, ns, vs, g, G, h, args, fine),
+                    Some(s) => |i| {
+                        let m = place_is(p, vals, make, k, s.vars, [s.t], s.new)(s.ns, i.v, g, G, h, i.held, i.allowed);
+                        let now = all_grows(g, _, m.later.more, takes(o))(ns, vs, args);
+                        let r = l(o, ns, vs, m.later.now, _, m.later.holds, now, fine);
+                        let n: Nat = Graph::head_or(0, (Graph::place(p, make, s.vars, [s.t], s.new)(s.ns, G)).ns);
+                        let x: Table::get(m.later.now, n) == Some(w) = chain(head_or_is(_, s.t, 0, worth(s.new, i.v), _)(m.here), mapped(Some::<Value>, flip(i.is)));
+                        let c = learn_result_keeps(p, t, vals, again, a, m.later.now, _, m.later.holds, o, ns, vs, now, fine, n, x);
+                        one_of_is(MadeIs(p, g, vals, w), _, _, _, MadeIs::mk(Later::mk(c.now, grows_after(g, _, _, m.later.more, c.more), c.holds), c.more(_, _, x)), MadeIs::mk(Later::mk(r.later.now, grows_after(g, _, _, m.later.more, r.later.more), r.later.holds), r.here))
+                    }
+                };
+                go(_, simpler_is(p, t, g, vals, G, h, _, w, NodeIs::mk(vs, args, fine, Refl()), _, _))
+            }
+        }
+
+        theorem make_with_is(p: Property, t: Tools(p), vals: Table<Value>, again: Nat → Graph(p) → Graph(p), k: (n: Nat) → Keeps(p, vals, again(n)), make: Maker(p), makes: Makes(p, vals, make), es: List<Entry(p)>): Makes(p, vals, Graph::make_with(p, t, again, make, es)) { make_by_is(p, t, vals, again, k, make, makes, es, saves, 0, _, make_by_is(p, t, vals, again, k, make, makes, es, reorders, 1, _, make_is(p, t, vals, again, k, _, try_these_keeps(p, t, vals, again, k, make, makes, es)))) }
+
+        theorem make_short_is(p: Property, t: Tools(p), vals: Table<Value>, again: Nat → Graph(p) → Graph(p), k: (n: Nat) → Keeps(p, vals, again(n)), make: Maker(p), makes: Makes(p, vals, make)): Makes(p, vals, Graph::make_short(p, t, again, make)) { |o, ns, vs, g, G, h, a, fine| make_with_is(p, t, vals, again, k, make, makes, _)(o, _, vs, g, G, h, roots_are(p, g, vals, G, h, takes(o))(ns, vs, a), fine) }
 
         // ## Looking at a class again
         namespace Graph {
@@ -720,7 +846,7 @@ namespace Native {
                 Zero => Worker::mk(|_, G| G, Graph::make(p, t, |_, G| G, |_, _, G| G)),
                 Succ(_) with (less) => {
                     let rules = Graph::try_rules(p, t, less.again, less.make);
-                    Worker::mk(Graph::visit(p, t, less.again, rules), Graph::make(p, t, less.again, rules))
+                    Worker::mk(Graph::visit(p, t, less.again, rules), Graph::make_short(p, t, less.again, less.make))
                 }
             }
         }
@@ -738,9 +864,8 @@ namespace Native {
                 },
                 Succ(d) with (ih) => {
                     let less = worker(p, t, d);
-                    let rules = Graph::try_rules(p, t, less.again, less.make);
-                    let after: Follows(p, vals, rules) = |n, f, w, g, G| try_rules_keeps(p, t, vals, less.again, ih.again, less.make, ih.make, n, f, w, |e| may_fit(commutes(f.op), e.needs, sights(p, G, f.args)), _)(g, G);
-                    Works::mk(|n, g, G, h| visit_at_keeps(p, t, vals, less.again, ih.again, rules, after, g, G, h, _, _)(Refl()), make_is(p, t, vals, less.again, ih.again, rules, after))
+                    let after: Follows(p, vals, Graph::try_rules(p, t, less.again, less.make)) = |n, f, w, g, G| try_these_keeps(p, t, vals, less.again, ih.again, less.make, ih.make, _)(n, f, w, g, G);
+                    Works::mk(|n, g, G, h| visit_at_keeps(p, t, vals, less.again, ih.again, _, after, g, G, h, _, _)(Refl()), make_short_is(p, t, vals, less.again, ih.again, less.make, ih.make))
                 }
             }
         }

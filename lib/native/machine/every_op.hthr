@@ -59,6 +59,7 @@ namespace Native {
             word(w, c) => no_code(A, who, next, n, now, true, _, _, _, s, λ _ _ => (widened_low(w, c), map_eq(λ(x: BitVec(bits(w))) => BitVec::resize(x, 64), _, _, widened_low(w, c))), ()),
             flag(b) => no_code(A, who, next, n, now, true, _, _, _, s, λ _ _ => Refl(), ()),
             known => no_code(A, who, next, n, now, true, _, _, _, s, λ _ _ => Refl(), ()),
+            random => no_code(A, who, next, n, now, _, _, Ty::bit, _, s, h.fst, bit_not_old(next, now, at_(0), ok)),
             data(_, _) => impossible_ft(ok),
             arith(k, w) => match k generalizing (ok) {
                 times => {

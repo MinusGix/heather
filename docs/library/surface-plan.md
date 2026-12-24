@@ -50,7 +50,8 @@ theorem Deriv::sub<K: OrderedField>(hf: Deriv(d, f, p), hg: Deriv(d, g, q)): Der
 | "For all `i` below `m`" | `∀ i < m, …` ([[bounded-forall]]). |
 | A test in a statement | `g.edge(a, b)` where a proposition is expected means that it is true ([[bool-as-proposition]]). |
 | Parameters of a type | What it holds comes before the sizes, all in `<…>`: `Matrix<K, m, n>`, `Buffer<A, n>`, `Lanes<u32, 4>`, `Array<A, n>`. Round brackets are for a type that only has a number, `BitVec(8)`, and for one that says something, `Distance(g, s, a, d)`. |
-| Lists with a length | A `Vec<A>` grows. An `Array<A, n>` has exactly `n` items, and `[A; n]` is its short form, as in Rust. A `Vector<K, n>` belongs to linear algebra, with `x + y` and `x.dot(y)` (Minus, 2026-12-24). |
+| Lists with a length | A `Vec<A>` grows. An `Array<A, n>` has exactly `n` items, and `[A; n]` is its short form, as in Rust. A `Matrix<K, m, n>` is one block, `items: Array<K, m * n>`, for proofs and for programs (2026-12-24). A `Vector<K, n>` belongs to linear algebra, with `x + y` and `x.dot(y)` (Minus, 2026-12-24). |
+| What belongs to a function | It stands below its name: `lower_bound::native` for its code, `lower_bound::time` for the theorem about its time, as `lower_bound::loop` already does (Minus, 2026-12-24). Today it is `lower_bound_native`, about 550 times. One script changes them all, once `claude/object-files` is merged. |
 | An entry | `A[i, j]`, and `x[i]` in a vector. |
 | Code in documents | Follows the same rules as the library, also in sketches: `a * b` and `1`, not `M.mul(a, b)` and `M.one`. |
 
@@ -166,7 +167,7 @@ is the whole list, in three parts.
 
 - Before: [matrix.hthr](../../lib/std/linear/matrix.hthr), as Minus read it.
 - After: [5-after.hthr](matrices/5-after.hthr), the whole file as it would look by these rules. What is open is in
-  [question 404](../questions.md#404-how-library-code-is-written). It is a trial. It **can't be checked yet**, since three things in it aren't built: `∀ i < m`, a test as a statement, and `h.symm`. `lib/std/linear` has the order of the parameters, `x.dot(y)`,
+  [one type for a matrix](matrices-design.md#one-type-kept-as-it-is-in-memory). It is a trial, from before that type was decided. It **can't be checked yet**, since three things in it aren't built: `∀ i < m`, a test as a statement, and `h.symm`. `lib/std/linear` has the order of the parameters, `x.dot(y)`,
   `A.rows()` and the comments now, and no `K.add_assoc(_, _, _)`. The names of the list functions are left ([[names-into-namespaces]]).
 
 Three pieces of it:
@@ -249,7 +250,7 @@ before the dot.
 | `fn empty → T` | 224 declared so, 402 as `fn empty() → T` | `fn empty() → T`, and `T::empty()` where it is used | `rename` finds the uses | Yes, and it is the same term |
 | `inst fn` around a dictionary | 253 | `instance`, unless its name is used | `rename` | Yes, the style guide says so already |
 
-`Buffer<A>(n)`, `Lanes(n, A)` and `Matrix<K, m, n>` are three ways to give a type its size, and an older type named `Buffer` has a fourth, `Buffer(A, n)`. All become `Buffer<A, n>` and `Lanes<A, n>` (Minus, 2026-12-24). The list `Vector<A>(n)` becomes `Array<A, n>`. Who uses `Vector<A>(n)` is in [[methods-on-the-vector-type]].
+`Buffer<A>(n)` and `Matrix<K, m, n>` are two ways to give a type its size, and an older type named `Buffer` has a third, `Buffer(A, n)`. All become `Buffer<A, n>` (Minus, 2026-12-24), as `Lanes<A, n>` is already. The list `Vector<A>(n)` becomes `Array<A, n>`. Who uses `Vector<A>(n)` is in [[methods-on-the-vector-type]].
 
 The newer files have less of this, but not none. What the "files that show the style" have of it:
 
@@ -280,7 +281,7 @@ The newer files have less of this, but not none. What the "files that show the s
 
 ### What comes next
 
-1. The answer to 404. The others came on 2026-12-24 and are in the table of what is decided.
+1. The answers to 400 to 409 are all there (2026-12-24). 404 is one type for a matrix, `struct Matrix<K, m, n> { items: Array<K, m * n> }`.
 2. `∀ i < m`, a test as a statement, and `h.symm`. Then the trial can be checked.
 3. The repair of `lib/std/linear`, after `claude/matrices` is merged: that branch changes the same lines and has four more files in the same style.
 4. Lists as a whole: `rename`, then `scripts/dot-calls`. The names and the order are in [[names-into-namespaces]]. It changes about 270 files in `lib/std`, so it needs a moment

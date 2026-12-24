@@ -25,23 +25,10 @@ namespace Native {
             made(by: Nat)
         }
 
-        fn marked(vars: List<Ty>, t: Ty, x: In<Ty>(vars, t)) → List<Bool> → Bool {
-            match x {
-                here(_, _) => |known| match known {
-                    Nil => false,
-                    Cons(k, _) => k
-                },
-                there(_, _, _, _) with (ih) => |known| match known {
-                    Nil => false,
-                    Cons(_, known) => ih(known)
-                }
-            }
-        }
-
         fn needs_of(known: List<Bool>, vars, ts: List<Ty>, c: Terms(vars, ts)) → List<Need> {
             match c {
                 none => Nil,
-                var (t, _, x, _) with (rest) => Cons(match marked(vars, t, x)(known) {
+                var (t, _, x, _) with (rest) => Cons(match is_marked(vars, t, x)(known) {
                     true => Need::constant,
                     false => Need::any
                 }, rest),
@@ -58,7 +45,7 @@ namespace Native {
         fn sight(p: Property, c: Option<Class(p)>) → Sight {
             match c {
                 None => Sight::mk(false, Nil),
-                Some(c) => Sight::mk(is_found(p.only(c.ty, c.known)), map(c.forms, |f| op_number(f.op)))
+                Some(k) => Sight::mk(is_found(p.only(k.ty, k.known)), map(Graph::forms(p, c), |f| op_number(f.op)))
             }
         }
 
@@ -112,9 +99,21 @@ namespace Native {
         record Entry(p: Property) {
             name: List<u8>,
             needs: List<Need>,
+            effect: Effect,
             rule: Rule(p)
         }
 
-        fn Equation::entry(e: Equation, p: Property) → Entry(p) { Entry::mk(e.name, needs_of(e.known, e.vars, takes(e.top), e.args), e.rule(p)) }
+        // The rules that may say something about an operation, by what is seen of its arguments.
+        fn that_fit(p: Property, turns: Bool, ss: List<Sight>, es: List<Entry(p)>) → List<Entry(p)> {
+            match es {
+                Nil => Nil,
+                Cons(e, _) with (ih) => match may_fit(turns, e.needs, ss) {
+                    true => Cons(e, ih),
+                    false => ih
+                }
+            }
+        }
+
+        fn Equation::entry(e: Equation, p: Property) → Entry(p) { Entry::mk(e.name, needs_of(e.known, e.vars, takes(e.top), e.args), e.effect, e.rule(p)) }
     }
 }

@@ -1,0 +1,107 @@
+// Copy one buffer over another, for as long as both have bytes: one repeated string instruction. The
+// code is bytes that the full model decodes. The compiler calls it for the library's `copied`.
+// This file is ours.
+import std::core::loop::{ chain, flip };
+import std::num;
+import x86::Arith::Scalar;
+import x86::Base::Bits;
+import x86::Base::Size;
+import x86::Init::Basic;
+import x86::Std::BitVec;
+import x86::Std::List;
+import x86::Syntax::General;
+import x86::Syntax::Instr;
+import x86::Syntax::Operand;
+import x86::State::Regs;
+import x86::Thread::Act;
+import x86::Thread::Asm;
+import x86::Thread::Calls;
+import x86::Thread::Compare;
+import x86::Thread::Copy;
+import x86::Thread::Encoded;
+import x86::Thread::Features;
+import x86::Thread::Ends::{ Views };
+import x86::Thread::Path;
+import x86::Thread::Placed;
+import x86::Thread::Program;
+import x86::Thread::Ranges;
+import x86::Thread::Rules;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Tree;
+import x86::Thread::View;
+import x86::Thread::View::{ View };
+
+namespace CopyOver {
+    // RDI is where to and RDX how many bytes there are. RSI is where from, and RCX how many there.
+    // The smaller number is copied. RAX says where to again, since RDI has moved on.
+    fn code → Code {
+        [
+            asm([0x48, 0x89, 0xF8], Asm::mov(Size::b64, Gpr::rax, Gpr::rdi)),
+            asm([0x48, 0x39, 0xD1], Asm::cmp(Size::b64, Gpr::rcx, Gpr::rdx)),
+            asm([0x48, 0x0F, 0x47, 0xCA], Instr::move(Move::cmovcc(Cond::above, Size16Up::b64, Ndd::inPlace(Gpr::rcx), RegMem::reg(Reg::low(Size::b64, Gpr::rdx))))),
+            asm([0xFC], Instr::flag(FlagInstr::cld)),
+            asm([0xF3, 0xA4], Asm::repMovs(Size::b8)),
+            asm([0xC3], Asm::ret)
+        ]
+    }
+
+    // The same without the bytes.
+    fn instrs → List<Instr> { [Asm::mov(Size::b64, Gpr::rax, Gpr::rdi), Asm::cmp(Size::b64, Gpr::rcx, Gpr::rdx), Instr::move(Move::cmovcc(Cond::above, Size16Up::b64, Ndd::inPlace(Gpr::rcx), RegMem::reg(Reg::low(Size::b64, Gpr::rdx)))), Instr::flag(FlagInstr::cld), Asm::repMovs(Size::b8), Asm::ret] }
+
+    fn features → List<Feature> { [Feature::cmov] }
+
+    theorem right: Code::RightWith(features, code) { Code::encoded(features, code, Refl()) }
+
+    // What RCX has after the CMOV.
+    fn taken(v: View) → Bits(64) { if Cond::holds(Scalar::compareFlags(v.gpr.rcx, v.gpr.rdx, v.flags), Cond::above) { v.gpr.rdx } else { v.gpr.rcx } }
+
+    fn count(v: View) → Nat { Bits::toNat(taken(v)) }
+
+    // It is the smaller number.
+    theorem count_is(v: View): count(v) == (if ble(Bits::toNat(v.gpr.rcx), Bits::toNat(v.gpr.rdx)) { Bits::toNat(v.gpr.rcx) } else { Bits::toNat(v.gpr.rdx) }) {
+        let a = v.gpr.rcx;
+        let b = v.gpr.rdx;
+        have either: (c: Bool) → Bits::toNat(if ! c { b } else { a }) == (if c { Bits::toNat(a) } else { Bits::toNat(b) }) = |c| match c {
+            true => Refl(),
+            false => Refl()
+        };
+        chain(either(_), map_eq(|c: Bool| if c { Bits::toNat(a) } else { Bits::toNat(b) }, _, _, Compare::up_to64(a, b)))
+    }
+
+    fn source(v: View) → Range { Range::mk(v.gpr.rsi, count(v)) }
+
+    fn target(v: View) → Range { Range::mk(v.gpr.rdi, count(v)) }
+
+    // What it may assume. The direction flag isn't among this: the code clears it.
+    record Given(own: Rights, v: View) {
+        readable: Rights::Reads(own, View::top(v)),
+        lands: Lt(Bits::toNat(View::returnTo(v)), pow(2, 47)),
+        reads: Rights::Reads(own, source(v)),
+        writes: Rights::Writes(own, target(v)),
+        apart: Range::Apart(source(v), target(v)),
+        // The return address isn't written over.
+        below: Range::Apart(View::top(v), target(v))
+    }
+
+    fn after(v: View) → View {
+        let n = bv(count(v), 64);
+        v with { gpr = v.gpr with { rax = v.gpr.rdi, rcx = bv(0, 64), rsi = v.gpr.rsi + n, rdi = v.gpr.rdi + n, rsp = v.gpr.rsp + bv(8, 64) }, mem = Bytewise::copy(v.mem, v.gpr.rdi, v.gpr.rsi, count(v)), rip = View::returnTo(v) }
+    }
+
+    // `w` is `after(v)`, but for the flags.
+    record Done(v, w: View) {
+        gpr: w.gpr == after(v).gpr,
+        mem: w.mem == after(v).mem,
+        rip: w.rip == after(v).rip,
+        kept: w.kept == v.kept,
+        vec: w.vec == v.vec,
+        up: w.flags.df == false
+    }
+
+    theorem works({ own: Rights }, { base: Linear }, p: Program(own, base, code), v: View, g: Given(own, v), start: v.rip == base): Eventually(own, Done(v), v) {
+        let n = count(v);
+        let m = Bytewise::copy(v.mem, v.gpr.rdi, v.gpr.rsi, n);
+        have back: Bytewise::word(m, 64, 8, v.gpr.rsp) == View::returnTo(v) = Bytewise::same_word(m, v.mem, 64, 8, v.gpr.rsp, |a, at| Bytewise::copy_outside(v.mem, v.gpr.rdi, v.gpr.rsi, n, a, g.below(a, at)));
+        Program::run(own := own, base := base, lines := code, p, [], Done(v), 0, v, chain(start, flip(Linear::plus_zero(base))), |us| (Refl(), (Rights::writing(v.gpr.rdi, n, g.writes), (Rights::reading(v.gpr.rsi, n, g.reads), (Range::both_far(v.gpr.rsi, v.gpr.rdi, n, g.apart), (Rights::reading(v.gpr.rsp, 8, g.readable), (eq_subst_r(|x: Linear| Lt(Bits::toNat(x), pow(2, 47)), flip(back), g.lands), Done(gpr = Refl(), mem = Refl(), rip = back, kept = Refl(), vec = Refl(), up = Refl()))))))))
+    }
+}
