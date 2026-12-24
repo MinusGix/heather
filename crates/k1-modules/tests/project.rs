@@ -95,8 +95,9 @@ fn transparent_and_signature_edits() {
     let b = c.diamond(&CORE.replace("{ x }", "{ Succ(x) }"));
     checked(&b, &["core","list","arith","app"]);
     let (old, new) = (&a.modules["core"].declarations()[0], &b.modules["core"].declarations()[0]);
-    assert_eq!(old.interface, new.interface);
+    assert_eq!(old.ty, new.ty);
     assert_ne!(old.unfolding, new.unfolding);
+    assert_ne!(old.interface, new.interface);
     let changed = CORE.replace("step(x: Nat) -> Nat", "step(implicit A: Sort, x: A) -> A");
     let d = c.diamond(&changed);
     checked(&d, &["core","list","arith","app"]);
@@ -166,7 +167,8 @@ fn k1db_rows_and_wrong_source_recovery() {
     let bytes = fs::read(path).unwrap();
     let db = heather_k1_store::Segment::open(&bytes).unwrap();
     assert_eq!(db.len(), 3);
-    assert_eq!(db.get(0).unwrap().interface().unwrap().len(), 32);
+    // The key, and that it uses no imports.
+    assert_eq!(db.get(0).unwrap().interface().unwrap().len(), 32 + 36);
     assert!(db.get(1).unwrap().body().unwrap().is_empty());
     assert!(!db.get(2).unwrap().body().unwrap().is_empty());
 
@@ -681,9 +683,11 @@ fn tactic_cache_rejects_corrupt_counts() {
         let mut header = rows[0].interface.to_vec();
         match case {
             0 => {
-                // After the key and first offset comes the producer width.
-                assert_eq!(header[36], 60);
-                header[36] -= 1;
+                // After the key, the imports in use and the first offset comes
+                // the producer width.
+                let width = 32 + 36 + 4;
+                assert_eq!(header[width], 60);
+                header[width] -= 1;
                 rows[0].interface = &header;
             }
             1 => { rows.remove(2); }
