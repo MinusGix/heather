@@ -94,9 +94,10 @@ In this order. The parts named are enough to object to the design.
 
 Files that show the style of new library code. The others will be written like them:
 
-- [gcd.hthr](https://github.com/MinusGix/heather/blob/claude/number-theory/lib/std/number/gcd.hthr) and
-  [chinese.hthr](https://github.com/MinusGix/heather/blob/claude/number-theory/lib/std/number/chinese.hthr): number theory, and
-  [its README](https://github.com/MinusGix/heather/blob/claude/number-theory/lib/std/number/README.md) with an example of each part
+- [gcd.hthr](../lib/std/number/gcd.hthr) and [chinese.hthr](../lib/std/number/chinese.hthr): number theory, and
+  [its README](../lib/std/number/README.md) with an example of each part
+- [derivative.hthr](https://github.com/MinusGix/heather/blob/claude/build-notation/lib/std/analysis/calculus/derivative.hthr): calculus with `f * g` and `hf.add(hg)`
+- [vec.hthr](https://github.com/MinusGix/heather/blob/claude/memory-model/lib/std/memory/vec.hthr): the list that grows, as programs will use it
 - [sums.hthr](https://github.com/MinusGix/heather/blob/claude/costs/lib/std/cost/sums.hthr): how long programs take
 - [multiset.hthr](https://github.com/MinusGix/heather/blob/claude/finite/lib/std/finite/multiset.hthr): finite things
 
