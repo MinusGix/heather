@@ -28,3 +28,4 @@ on, since they match on the sealed operator (`arith_op` in
   `Semiring<Nat>`, so `x ^ (a * b)` and `x ^ mul(a, b)` are different to `ring`. With one product all of this goes away.
 - 2026-12-24: Minus decided: one product, and `*` computes. The thread of the notation builds it, before the spelling pass.
 - 2026-12-24: Met in `lib/std/data/tree/balanced.hthr`. With `3 * r.weight() < l.weight()` in the function that balances a tree, `Refl()` can't run any program that uses a map. It says `n + n + n` instead (`Tree::triple`). And `4 ^ Succ(n) = 4 * 4 ^ n` needs `times_eq_mul` (`pow_succ` in `tree/depth.hthr`), because `^` is made with `mul`.
+- 2026-12-24: `BitTree` ([bit_tree.hthr](../lib/std/data/tree/bit_tree.hthr)) has room for `64 * len(ws)` numbers, so its examples stay below 64 numbers, where that product isn't needed. With one product, an example with two levels can be added.

@@ -53,3 +53,5 @@ kernel's documentation.
 
   Among the 11 that finish then are `Loop::each_unfold` and `StarT::trans`. Of the others, `Error::text` is a `match` on numbers up to 28, which goes one step at a time, and the closed computations compute with bytes. `each_append` in
   [text.hthr](../lib/std/world/text.hthr) is neither: a general statement with a proof of a few lines, unfinished after 50 million steps and with both changes. It is a good one to start with.
+- 2026-12-24: `clear_of_iff` in [regalloc.hthr](../lib/std/sys/regalloc.hthr) doesn't finish in 100 million steps, and no other declaration of that file and its imports is left at that number. It is an induction over a list, and its cases are
+  calls of lemmas about `SummaryMap`. Whether shared terms are the reason isn't shown: it could be structures that are opened first ([[small-kernel-opens-structures-first]]), too. Question 101 in [questions.md](../docs/questions.md) is about a repair.

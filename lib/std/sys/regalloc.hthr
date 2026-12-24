@@ -2,6 +2,7 @@
 // and evict the latest end only for a shorter live range.
 import std::data::vec::sorting;
 import std::data::vec::sorting::{ Sorted };
+import std::data::set::bitset;
 import std::data::tree::bit_tree;
 import std::data::tree::interval_tree;
 import std::tactic::ground;
@@ -35,7 +36,7 @@ theorem sort_live_ranges_sorted(xs: List<LiveRange>): Sorted(sort_live_ranges(xs
 
 theorem sort_live_ranges_perm(xs: List<LiveRange>): Perm(LiveRange, xs, sort_live_ranges(xs)) { insertion_sort_perm(LeStart, start_dec(), xs) }
 
-fn init_free_regs(k: Nat) → BitTree { bt_from_list(range(k)) }
+fn init_free_regs(k: Nat) → BitTree { BitTree::of(k, range(k)) }
 
 fn Active → Sort { Pair<LiveRange, Nat> }
 
@@ -50,7 +51,7 @@ struct ScanState {
 
 fn keep_live(p: Active(), s: ScanState) → ScanState { s with { active = Cons(p, s.active) } }
 
-fn regalloc_retire(p: Active(), s: ScanState) → ScanState { s with { free_regs = bt_insert(s.free_regs, p.snd), done = Cons(AllocEntry::mk(p.fst, Reg(p.snd)), s.done) } }
+fn regalloc_retire(p: Active(), s: ScanState) → ScanState { s with { free_regs = s.free_regs.add(p.snd), done = Cons(AllocEntry::mk(p.fst, Reg(p.snd)), s.done) } }
 
 fn expire_loop(lo: Nat, xs: List<Active()>, s: ScanState) → ScanState {
     match xs generalizing (s) {
@@ -86,7 +87,7 @@ fn scan_full(x: LiveRange, s: ScanState, xs: List<Active()>) → ScanState {
 
 fn scan_available(x: LiveRange, s: ScanState, r: Option<Nat>) → ScanState {
     match r {
-        Some(i) => s with { free_regs = bt_remove(s.free_regs, i), active = Cons((x, i), s.active) },
+        Some(i) => s with { free_regs = s.free_regs.remove(i), active = Cons((x, i), s.active) },
         None => scan_full(x, s, s.active),
     }
 }
@@ -270,7 +271,7 @@ theorem expire_old_perm(lo: Nat, s: ScanState): Perm(LiveRange, state_ranges(s),
 
 fn scan_kernel(expire: Nat → ScanState → ScanState, h: Pi(|n: Nat| Pi(|s: ScanState| Perm(LiveRange, state_ranges(s), state_ranges(expire(n, s))))), pick: BitTree → Option<Nat>, alloc: LiveRange → ScanState → Option<Nat> → ScanState, comp: Pi(|x: LiveRange| Pi(|s, t: ScanState| Pi(|r: Option<Nat>| Perm(LiveRange, state_ranges(s), state_ranges(t)) → StepPerm(x, s, alloc(x, t, r)))))) → ScanKernel { ScanKernel::mk(|x: _, s: _| alloc(x, expire(x.iv.lo, s), pick(expire(x.iv.lo, s).free_regs)), |x: _, s: _| comp(x, s, expire(x.iv.lo, s), pick(expire(x.iv.lo, s).free_regs), h(x.iv.lo, s))) }
 
-fn linear_scan → ScanKernel { scan_kernel(expire_old, expire_old_perm, bt_min, scan_available, scan_step_comp) }
+fn linear_scan → ScanKernel { scan_kernel(expire_old, expire_old_perm, BitTree::min, scan_available, scan_step_comp) }
 
 theorem scan_loop_perm(kernel: ScanKernel, xs: List<LiveRange>, s: ScanState): Perm(LiveRange, append(xs, state_ranges(s)), state_ranges(scan_loop(kernel, xs, s))) {
     match xs generalizing (s) {
@@ -498,4 +499,4 @@ theorem regalloc_touch_example: verify_reg([AllocEntry::mk(LiveRange::mk(1, Inte
 
 theorem regalloc_singleton: regalloc(1, [LiveRange::mk(0, Interval::mk(1, 3))]) == [AllocEntry::mk(LiveRange::mk(0, Interval::mk(1, 3)), Reg(0))] { Refl() }
 
-theorem regalloc_evict_example: scan_full(LiveRange::mk(1, Interval::mk(2, 4)), ScanState::mk(bt_empty(), [(LiveRange::mk(0, Interval::mk(0, 5)), 0)], Nil, 0), [(LiveRange::mk(0, Interval::mk(0, 5)), 0)]).done == [AllocEntry::mk(LiveRange::mk(0, Interval::mk(0, 5)), Spill(0))] { Refl() }
+theorem regalloc_evict_example: scan_full(LiveRange::mk(1, Interval::mk(2, 4)), ScanState::mk(BitTree::empty(0), [(LiveRange::mk(0, Interval::mk(0, 5)), 0)], Nil, 0), [(LiveRange::mk(0, Interval::mk(0, 5)), 0)]).done == [AllocEntry::mk(LiveRange::mk(0, Interval::mk(0, 5)), Spill(0))] { Refl() }

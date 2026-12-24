@@ -73,6 +73,7 @@ const RESULTS: &[(&str, &str, &str)] = &[
         eg_close_agrees eg_preview_spec eg_winner_minimum eg_advance_exact cc_undo_restore cc_close_connected_sound \
         cc_rollback_close FenwickTree::prefix_add FenwickTree::prefix_of nth_window nth_put_window seg_lookup_modify_other seg_query_modify SummaryMap::get_insert \
         SummaryMap::get_remove SummaryMap::to_map_insert SummaryMap::to_map_remove SummaryMap::depth_bound SummaryMap::mem_overlapping SummaryMap::overlaps_iff \
+        BitTree::has_insert BitTree::has_remove BitTree::next_ge_first BitTree::prev_le_last Eytzinger::in_order_of Eytzinger::at_least_eq Eytzinger::has_iff \
         TrieMap::ext TrieMap::to_map_insert TrieMap::to_map_merge TrieMap::to_map_intersect TrieMap::to_map_difference \
         TrieMap::get_starting_with TrieMap::longest_is_longest \
         MinHeap::items_rest MinHeap::first_least MinHeap::in_order_of PriorityQueue::get_insert PriorityQueue::first_least \
@@ -120,13 +121,14 @@ fn heather_in_heather_in_the_small_kernel() { check("k1", &["k1"], &[], ALL_STEP
 
 /// Proofs about words rely on the arithmetic of the fast kernel, and the small
 /// one counts in unary. A few steps are enough to tell which they are. Some of
-/// these would finish with more. In `std/number` that is 63 of 525: 40 compute
+/// these would finish with more. In `std/number` that is 63 of 532: 40 compute
 /// with numbers, and 23 are `ring` on `Mod(n)` and equations of functions. In
 /// `std/finite` and `std/graph` it is 79: 21 compute examples, and the others
 /// are about pairs, sets and tables. In `std/memory` it is 71, nearly all about
 /// hash tables, which are structures that hold finite maps. With 20 times the
 /// steps, 36 of the 79 finish and 26 of the 71. The trees, tries,
-/// heaps and union-find in `std/data` have 46 for the same reasons, and
+/// heaps and union-find in `std/data` have 53 for the same reasons, of which the
+/// 7 for `BitTree` and `Eytzinger` finish with 20 times the steps, and
 /// Fenwick trees and windows 12 more. The UTF-8 check has 28 and the edit
 /// distance 20. Of those 20, 16 don't finish with 20 times the steps either,
 /// among them the program with one row: sums of words are counted in unary
@@ -136,5 +138,5 @@ fn heather_in_heather_in_the_small_kernel() { check("k1", &["k1"], &[], ALL_STEP
 #[test]
 fn the_rest_of_std_in_the_small_kernel() {
     let done: Vec<_> = MATHEMATICS.into_iter().chain(["std/category", "std/cost"]).collect();
-    check("std", &["std"], &done, 5_000_000, 525)
+    check("std", &["std"], &done, 5_000_000, 532)
 }
