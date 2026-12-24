@@ -1,6 +1,7 @@
-//! The fast kernel remembers a type for all contexts that agree on the variables of
-//! the term. Here it doubts that. It works out each type of the library again in every
-//! other context where the term comes up, and both have to be spelled the same.
+//! The fast kernel remembers the type of a term, and the value of a call, for all
+//! contexts that agree on the variables in it. Here it doubts that. It works each of
+//! them out again in every other context where it comes up in the library. Both types
+//! have to be spelled the same, and both values have to be the same in every part.
 use heather_k1::wire;
 use heather_k1_modules::{build_files, files};
 use std::{fs, path::{Path, PathBuf}};
@@ -22,16 +23,16 @@ fn doubt(parts: &[&str]) {
         let linked = build.link(build.batches.iter().flatten().map(String::as_str)).unwrap();
         let limits = wire::Limits { fuel: u64::MAX, nodes: u32::MAX, elements: u32::MAX, offsets: u32::MAX, declarations: u32::MAX };
         let compared = k1_arena::replay_doubting(&wire::encode(&linked.decls).unwrap(), limits).unwrap();
-        println!("{parts:?}: compared {compared} types of {} declarations", linked.decls.len());
-        assert!(compared > 500_000, "{compared}");
+        println!("{parts:?}: {compared:?} in {} declarations", linked.decls.len());
+        assert!(compared.types > 500_000 && compared.computed > 100_000 && compared.unfinished == 0, "{compared:?}");
     })
 }
 
 #[test]
-fn types_hold_wherever_they_are_remembered_in_std() { doubt(&["std"]) }
+fn what_is_remembered_holds_in_std() { doubt(&["std"]) }
 
 #[test]
-fn types_hold_wherever_they_are_remembered_in_native() { doubt(&["native"]) }
+fn what_is_remembered_holds_in_native() { doubt(&["native"]) }
 
 #[test]
-fn types_hold_wherever_they_are_remembered_in_x86_and_k1() { doubt(&["x86", "k1"]) }
+fn what_is_remembered_holds_in_x86_and_k1() { doubt(&["x86", "k1"]) }
