@@ -52,6 +52,7 @@ class CantTry(Exception):
 
 def commit_of(name):
     """A branch of origin as it is now, or else a commit that is here."""
+    name = name.removeprefix("origin/")
     if subprocess.run(["git", "check-ref-format", "--branch", name], cwd=sentinel.ROOT, capture_output=True).returncode == 0 \
             and git("ls-remote", "origin", f"refs/heads/{name}"):
         git("fetch", "--quiet", "origin", f"+refs/heads/{name}:refs/remotes/origin/{name}")
@@ -115,6 +116,8 @@ def alone(onto, args, tests, log):
 
 
 def attempt(onto_name, names, tests):
+    if git("rev-parse", "--is-shallow-repository") == "true":
+        git("fetch", "--quiet", "--unshallow", "origin")
     onto = commit_of(onto_name)
     commits = [(name, commit_of(name)) for name in names]
     title = f"{onto_name} at {onto[:12]} with {' and '.join(f'{name} at {commit[:12]}' for name, commit in commits)}"

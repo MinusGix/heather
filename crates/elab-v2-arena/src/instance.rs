@@ -912,7 +912,8 @@ impl<'a> Search<'a> {
         let mut best = (module.age_of(&self.used.borrow()[used..]), i);
         let conflict = |other: usize, terms| {
             self.conflict.set(Some(Conflict { class: ty, ids: [candidates[i].0, candidates[other].0], terms }));
-            Box::<Error>::from(TWO)
+            // This ends the search. If it went on, it would take back the terms in the conflict.
+            two_meanings(TWO.into())
         };
         let left = if open.is_some() { a.unsolved(ty)? } else { 0 };
         let others: Vec<_> = match open {
