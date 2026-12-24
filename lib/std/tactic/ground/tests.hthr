@@ -180,3 +180,6 @@ theorem nothing_to_prove(n: Nat, h: n = 1): n = 1 ∧ Unit { by ground() }
 
 // `*` doesn't compute, so a product of two numbers takes a law.
 theorem numbers_multiply(n: Nat, h: n < 3): n <= 3 * (0 + 1) ∧ 30 * 20 = 600 ∧ 1000000 * 1000000 = 1000000000000 { by ground() }
+
+// `x` and `y` are values, though nobody knows what `S` is.
+theorem rule_for_any_type<S>(f: S → S → Nat, rule: ∀ x, y: S, f(x, y) = 3, m, n: S): f(m, n) = 3 { by ground(rule) }
