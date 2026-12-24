@@ -16,7 +16,7 @@ others keeps this up to date, merges tested branches into `master` and pushes it
 | **The outside world** | `lib/std/world/`, and its [design](../language/outside-world-design.md) | files and terminal | Nobody else changes them |
 | **The processor's view** | `lib/x86/Thread/Act.hthr`, `Eager.hthr`, `Touches.hthr`, `Insn/` | more instructions | the same. Machine code only uses them |
 | **Measuring compiled code** | `bench/` | nobody at the moment. The race is on `master`: `scripts/race` | It changes nothing in `lib/native`, and tells the thread whose part is slow |
-| **Kernels** | `crates/k1`, `crates/k1-arena`, `lean/` | kernel review, now proving that data types keep the logic consistent | Nobody else changes them |
+| **Kernels** | `crates/k1`, `crates/k1-arena`, `lean/` | kernel review. That data types keep the logic consistent is proved. One commit of `claude/nice-einstein-bw01bs` waits for [question 101](../questions.md) | Nobody else changes them |
 | **Tactics for numbers and words** | `crates/k1-omega`, `ground` | speed | Others file an issue |
 | **New mathematics** | `lib/std/analysis/functions/` (sine, `exp` and so on). `lib/std/number/`, `cost/`, `finite/`, `graph/` and `memory/` are on `master` | number theory | One folder or two for each thread, all of it new. What is missing in existing files goes on a list, and small additions there are fine |
 | **Real functions** | `lib/std/num/creal.hthr`, `lib/std/analysis/real` and new files beside it | number theory, on `claude/real-functions` | Nobody else changes them |
@@ -40,7 +40,7 @@ A small change in another area is fine if you say so in the commit. For a large 
 ## Order
 
 Object files, the kernel review, the scripts, the third step of the notation, and the designs of ownership and memory are in.
-`claude/next` holds what is being tested together before it goes to `master`: the optimizer, the functions on real numbers with their digits, UTF-8 and edit distance, the ownership prototype, and imports that are complete at the first try.
+`claude/next` holds what is being tested together before it goes to `master`: the optimizer, the functions on real numbers with their digits, UTF-8 and edit distance, the ownership prototype, imports that are complete at the first try, and the Lean proof that data types keep the logic consistent.
 
 1. The optimizer, then reader and memory, in whatever order they are tested. Machine code with tables of constants is in, and so is the outside world with its library `std::world`. Object files, more x86 instructions and matches that know their case are on `master`.
 2. Repairs to language features that the change of kernels lost. The editor, private instances, and a name that never means another declaration are in.
