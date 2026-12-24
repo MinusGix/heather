@@ -70,3 +70,8 @@ A larger one is `State::take` in [state.hthr](../lib/std/memory/heap/state.hthr)
   - On `claude/next` e05823856, the list in [unfinished](../crates/k1-cli/tests/unfinished/README.md) goes from 1158 names to 611 for `std`, and from 31 to 14 for `cost`. The three from above are the only new ones.
   - The growth test: `omega` no longer grows too fast. `signs of quotients` had reached the limit of 10 million steps, which hid that twice the size takes 6 times the steps. It takes 2.4 million now.
   - Of the 84 declarations of `std` that neither this kernel nor the checker in Lean finishes, 83 are left at 20 million steps, with the change and without it, if every definition is opened. They compute.
+- 2026-12-24: More tests, since Minus asked for it to be tested well.
+  - `scripts/kernel-damage` compares the kernel with and without the change on damage at the places that are easy to forget: universes, variables under binders, the type of a `λ`, motives, parts of equations, proofs in bars, pairs and arguments. 263,935 damaged declarations of `std`, no contradiction. 2,110 are accepted now and were too slow before. With 100 times the steps the kernel without the change accepts 1,713 of them, and the fast kernel accepts the other 397.
+  - To see that the script can fail, I gave it a kernel that skips the third part of an equation and ignores the hash. It found 100 contradictions in 8,000 cases.
+  - `scripts/kernel-mutants --kind chosen` has the 21 mistakes, for the function as it is now. The tests notice all of them.
+  - Terms of 4,095 to 4,098 parts: from 4,097 on the kernel goes the ordinary way, and gives the same answers.
