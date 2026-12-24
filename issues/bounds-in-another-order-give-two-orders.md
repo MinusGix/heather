@@ -1,6 +1,6 @@
 ---
 title: The order of two bounds decides whether they share a class
-status: open
+status: closed
 labels: [elaborator,classes,bug]
 area: language
 created: 2026-12-24
@@ -19,14 +19,17 @@ now means one of them, and the laws of the other don't fit. The error would be a
 
 ## What was done
 
-Two things, on 2026-12-24:
+Three things, on 2026-12-24:
 
 - **`with_needs`** in `crates/elab-v2-arena/src/bounds.rs` looks at all needs before it adds one. If one gives another, only the larger is added: `PartialOrder` and not `Preorder`. So the order
   in which the bounds are written doesn't matter. `bounds_share_what_they_need_in_any_order` in `crates/elab-v2-arena/tests/data_programs.rs` tries five ways to write them.
 - **`Order` extends `PartialOrder`**, where an instance led from one to the other at first. Bounds only see what a class extends, so with an instance `<K: Compare + JoinSemilattice>` would have had two
   `<=` still. The rule for the library: a class that has everything of another one *extends* it.
 
-Left open: two bounds that need classes where neither gives the other, but both have a `<=`. The nearest one wins without a word. That should be an error that names both.
+- **Two bounds that can't share are an error** (Minus: "if they conflict that should be an error"): "`<=` would have two meanings on `K`, one from `Other`, and one from `Pre`, which `Low` needs. A
+  class that extends both has one." If one bound has all of the other, it says which one to leave out. No file of `lib/` needed a change.
+
+The old checker refused `trap<K: Low + Join>` with "expected: `$bound.low <= x`, found: `$bound.low <= x`". That a goal says `$bound` is [[goals-show-class-operations-as-numbers]].
 
 ## Done when
 

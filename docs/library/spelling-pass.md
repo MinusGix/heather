@@ -81,12 +81,13 @@ Decided by Minus on 2026-12-24: `h.symm` and `h.trans(g)`, and no other names. T
 | `int_flip`, `int_chain` | 165 and 242 | `std/num/int.hthr` |
 | `rel_symm`, `rel_comp_eq`, `data_sym` | 23, 4 and 11 | `std/core/relation/core.hthr`, `std/data/store/support.hthr` |
 
-`h.symm` for `=` isn't built ([[special-forms-as-declarations]]). It needs `Eq::symm` and `Eq::trans` in `std::core::logic`, with the points left out. Then there are two steps:
+**A pass of its own** (Minus, 2026-12-24), since `h.symm` and `h.trans(g)` are built now. `scripts/equations PATH…` does it:
 
-1. **Every name becomes `Eq::symm(h)` or `Eq::trans(h, g)`.** That is safe: a call reads the goal as before. `rename` does `flip` and `chain`. For the others the script leaves out the points, which are the
-   first two or three arguments, and the declarations go. `same-terms` compares, since the terms unfold to the same.
-2. **`Eq::symm(h)` becomes `h.symm`,** where that checks. What is before the dot is read without the goal, so `f(_).symm` can fail where `Eq::symm(f(_))` works. So this needs the
-   checker: change all calls of a file, and put back the ones with an error. A `by …`, a `λ` or a `match` never goes before the dot.
+- `flip(h)` becomes the first of these that checks: `h` alone, since a proof of `a = b` is enough where `b = a` is expected, then `h.symm`, then `Eq::symm(h)`.
+- `chain(h, g)` becomes `h.trans(g)`, else `Eq::trans(h, g)`. A `by …`, a `λ` or a `match` never goes before the dot.
+- `Eq::symm` and `Eq::trans` are for a proof whose type only the goal says, such as `f(_)`. They are declared in `std::core::logic`.
+
+Only proofs change, so it checks each file by itself against the library as it was, all at once. An open branch runs the same command on the files that it changed, before it merges the pass.
 
 A name that a namespace declares for itself stays, such as `Eutt::trans`. `same_sym` and `same_trans` are about the `≈` of fractions, and go with [[rat-by-its-instance]].
 

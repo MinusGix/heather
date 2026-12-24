@@ -28,13 +28,9 @@ trans(_, _, _, sym(_, _, h), g)      K.trans(K.symm(h), g)      // today, for `=
 h.symm.trans(g)                      h.symm.trans(g)            // then
 ```
 
-What it takes, from reading the code (nothing is built):
+**Both are built** (2026-12-24, `linked_by_dot` in `crates/elab-v2-arena/src/tactics/calc.rs`), for `=`, `≈`, `↔` and what else a `calc` can turn or join.
 
-- For `=`: an equation has no name that a method could belong to. The table in `crates/elab-v2-arena/src/surface.rs` that sends `ℕ` to `Nat` and a proposition in
-  bars to `Squash` gets a line that sends an equation to `Eq`. `before_dot` in `methods.rs` has to accept an equation too: now what is before the dot needs a type with a name. The library
-  gets `Eq::symm` and `Eq::trans`.
-- For `h: a ≈ b`: `no_method` in `crates/elab-v2-arena/src/methods.rs` finds the law already, and only says so: "It is a law of the class: `K.symm(h)`". It has to use it.
-- `sym`, `flip`, `data_sym`, `trans`, `chain` and `data_trans` go, with `rename`. About 4,270 uses in `lib/std`.
+What is left is the library: eleven older names with some 13,700 uses. That is [a pass of its own](../docs/library/spelling-pass.md#one-name-for-turning-and-joining-equations), with `scripts/equations`.
 
 Still to be named: `cong` and `absurd`.
 

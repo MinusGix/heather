@@ -19,6 +19,8 @@ target/release/heather check --deny-axioms examples/first-steps/sums.hthr
   the equations `h` and `g`: from `h: a * x ≈ 1` it proves `b * a * x ≈ b`, and
   `sums.hthr` uses the claim for `k`. If it fails, it says by how much
   the sides differ. The rings and ordered fields in `std::algebra::field` are such classes.
+- `by abel` proves that two sums are the same up to order and brackets, for types that only
+  have a commutative `+`, such as multisets and matrices (an `AddCommMonoid`).
 - `by linarith` proves `<`, `<=`, `≈` or a contradiction in any `OrderedRing`, such as
   the fields above, when it follows by adding up what is known. It takes whole
   multiples, and it uses every hypothesis and `have` in scope, also through `∧`,

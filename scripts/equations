@@ -1,0 +1,214 @@
+#!/usr/bin/env python3
+"""Write `h.symm` and `h.trans(g)` for the eleven older names, as far as the checker agrees.
+
+    cargo build --release -p heather-k1-cli
+    scripts/equations [--root lib] PATH...
+
+`flip(h)`, `sym(a, b, h)`, `path_sym(h)`, … become the first of these that checks:
+
+    h               a proof of `a = b` is enough where `b = a` is expected
+    h.symm
+    Eq::symm(h)     where the type of `h` is only known from the goal
+
+`chain(h, g)`, `trans(a, b, c, h, g)`, … become `h.trans(g)`, or `Eq::trans(h, g)`.
+
+It changes all calls below PATH, checks, takes the next form where there is an error, and does that
+until there are none. A file that can't be mended like this stays as it was. It is for one pass over
+`lib/`, once for each branch that is open then, and is deleted afterwards
+(docs/library/spelling-pass.md).
+"""
+import argparse, collections, importlib.machinery, importlib.util, os, pathlib, re, subprocess, sys, tempfile
+
+sys.dont_write_bytecode = True
+HERE = pathlib.Path(__file__).resolve().parent
+loader = importlib.machinery.SourceFileLoader("dot_calls", str(HERE / "dot-calls"))
+dots = importlib.util.module_from_spec(importlib.util.spec_from_loader("dot_calls", loader))
+loader.exec_module(dots)
+
+SYMM = ("flip", "sym", "path_sym", "int_flip", "rel_symm", "data_sym")
+TRANS = ("chain", "trans", "path_trans", "int_chain", "rel_comp_eq", "data_trans")
+CALL = re.compile(r"(?<![\w':.@])(%s)(<)?" % "|".join(SYMM + TRANS))
+# What can't stand before a dot, since only the goal says what it proves.
+OPEN_ENDED = re.compile(r"(?:by|match|if|let|have|calc|J|j|Refl|λ|\?\w*|_)\b|[|{?]|Refl\(\)")
+
+
+def pieces(code, i):
+    """The arguments in the brackets at `i`, as places, and where the brackets end."""
+    end = dots.closing(code, i)
+    if end is None: return None, None
+    out, start, j = [], i + 1, i + 1
+    while j < end:
+        c = code[j]
+        if c == ",":
+            out.append((start, j))
+            start = j + 1
+        elif c == "λ" or c == "|" and not code[start:j].strip():
+            # The rest of the arguments may belong to the variables: `|a, b: A| e`.
+            if c == "|":
+                j = code.find("|", j + 1)
+                if j < 0 or j > end: return None, None
+        elif c in dots.OPEN or c == "<" and re.match(r"[\w'>:]", code[j - 1]):
+            j = dots.closing(code, j)
+            if j is None or j > end: return None, None
+        j += 1
+    if code[start:end].strip(): out.append((start, end))
+    return out, end
+
+
+def own_regions(code):
+    """Where a name on the list means something that a namespace declares for itself."""
+    out = collections.defaultdict(list)
+    spaces = []
+    for m in re.finditer(r"(?m)^( *)namespace [^\n{]*(?:\{[^{}]*\}[^\n{]*)*\{", code):
+        end = dots.closing(code, m.end() - 1)
+        if end: spaces.append((m.start(), end))
+    for m in re.finditer(r"\b(?:fn|theorem)\s+((?:\w+::)*)(%s)\b" % "|".join(SYMM + TRANS), code):
+        around = [s for s in spaces if s[0] < m.start() < s[1]]
+        if around: out[m[2]].append(max(around))
+        elif not m[1]: out[m[2]].append((0, len(code)))
+    return out
+
+
+class Site:
+    """One call: where it is in the original, and which form it has now."""
+
+    def __init__(self, start, end, name, args):
+        self.start, self.end, self.name, self.args, self.level, self.inner = start, end, name, args, 0, []
+
+    def forms(self):
+        return 3 if self.name in SYMM else 2
+
+
+def sites(text):
+    code, _ = dots.blanked(text)
+    own, found = own_regions(code), []
+    for m in CALL.finditer(code):
+        i = m.end()
+        if m[2]:
+            close = dots.closing(code, m.end() - 1)
+            if close is None: continue
+            i = close + 1
+        if code[i:i + 1] != "(": continue
+        if re.search(r"\b(?:fn|theorem)\s+(?:\w+::)*$", code[max(0, m.start() - 60):m.start()]): continue
+        if any(a <= m.start() < b for a, b in own[m[1]]): continue
+        args, end = pieces(code, i)
+        if args is None: continue
+        few, many = (1, 3) if m[1] in SYMM else (2, 5)
+        if len(args) not in (few, many) or any(re.match(r"\s*\w+\s*:=", code[a:b]) for a, b in args): continue
+        found.append(Site(m.start(), end + 1, m[1], args[-few:]))
+    # A call inside of another belongs to it.
+    top, stack = [], []
+    for s in found:
+        while stack and stack[-1].end <= s.start: stack.pop()
+        (stack[-1].inner if stack else top).append(s)
+        stack.append(s)
+    return top
+
+
+def render(text, top):
+    """The text with every call in its form, and where each one is then."""
+    out, places, line = [], [], [0]
+
+    def copy(a, b, inner):
+        for s in inner:
+            if a <= s.start and s.end <= b:
+                emit(text[a:s.start])
+                place(s)
+                a = s.end
+        emit(text[a:b])
+
+    def emit(x):
+        out.append(x)
+        line[0] += len(x)
+
+    def place(s):
+        start = line[0]
+        (a, b), rest = s.args[0], s.args[1:]
+        while text[a].isspace(): a += 1
+        while text[b - 1].isspace(): b -= 1
+        seen = dots.blanked(text[a:b])[0]
+        # Another call on the list can stand before a dot in each of its forms.
+        first = any(x.start == a and x.end == b for x in s.inner)
+        simple = first or dots.is_chain(seen) and not OPEN_ENDED.match(seen)
+        if not simple and s.level < s.forms() - 1: s.level = s.forms() - 1
+        symm = s.name in SYMM
+        if s.level == s.forms() - 1:
+            emit("Eq::symm(" if symm else "Eq::trans(")
+            copy(a, b, s.inner)
+        else:
+            copy(a, b, s.inner)
+            emit("" if symm and s.level == 0 else ".symm" if symm else ".trans(")
+        if not symm:
+            if s.level == 1: emit(",")
+            (c, d), = rest
+            while s.level == 0 and text[c].isspace(): c += 1
+            while text[d - 1].isspace(): d -= 1
+            copy(c, d, s.inner)
+        if s.level == s.forms() - 1 or not symm: emit(")")
+        places.append((start, line[0], s))
+
+    copy(0, len(text), top)
+    return "".join(out), places
+
+
+def main():
+    args = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    args.add_argument("paths", nargs="+", type=pathlib.Path)
+    args.add_argument("--root", type=pathlib.Path, default=pathlib.Path("lib"))
+    args.add_argument("--cache", default="target/k1-cache")
+    args = args.parse_args()
+    root = args.root.resolve()
+    files = sorted({f.resolve() for p in args.paths for f in (p.rglob("*.hthr") if p.is_dir() else [p])})
+    old = {f: f.read_text(encoding="utf-8") for f in files}
+    tops = {f: t for f, text in old.items() if (t := sites(text))}
+    now = {f: render(old[f], t) for f, t in tops.items()}
+    print(f"{sum(len(n[1]) for n in now.values())} calls in {len(tops)} files", flush=True)
+    # Only proofs change, so each file is checked by itself, and what it imports is as it was. The
+    # files don't wait for each other then.
+    todo, tried, given_up = set(tops), collections.Counter(), []
+    with tempfile.TemporaryDirectory() as scratch:
+        copies = {f: pathlib.Path(scratch, f"f{i}.hthr") for i, f in enumerate(tops)}
+        origin = {str(c): f for f, c in copies.items()}
+        n = 0
+        while todo:
+            n += 1
+            for f in todo:
+                parent = "::".join(f.parent.relative_to(root).parts)
+                copies[f].write_text(re.sub(r"(?m)^((?:export )?import )self::", rf"\g<1>{parent}::" if parent else r"\1", now[f][0]), encoding="utf-8")
+            run = subprocess.run([HERE / "capped", "target/release/heather", "check", "--root", root, "--cache", args.cache, *(copies[f] for f in sorted(todo))],
+                                 capture_output=True, text=True, env={**os.environ, "MEMORY_GIB": "24", "CPU_SECONDS": "3000"})
+            errors = collections.defaultdict(list)
+            for m in re.finditer(r"(?m)^(\S+\.hthr):(\d+):(\d+): error", run.stdout + run.stderr):
+                if m[1] not in origin: sys.exit("the library has to check before: " + m[0])
+                errors[origin[m[1]]].append((int(m[2]), int(m[3])))
+            if run.returncode and not errors: sys.exit((run.stdout + run.stderr)[-3000:])
+            for f, places in errors.items():
+                text, calls = now[f]
+                starts = [0] + [m.end() for m in re.finditer("\n", text)]
+                change = set()
+                for row, column in places:
+                    at = starts[row - 1] + column - 1
+                    start = max(text.rfind("\n\n", 0, at), 0)
+                    end = text.find("\n\n", at)
+                    here = [c for c in calls if start <= c[0] and (end < 0 or c[0] < end) and c[2].level < c[2].forms() - 1]
+                    tried[f, text.count("\n", 0, start)] += 1
+                    # The innermost call around the error, else the next one, else the one before.
+                    around = sorted((c for c in here if c[0] <= at < c[1]), key=lambda c: c[1] - c[0])
+                    after, before = [c for c in here if c[0] >= at], [c for c in here if c[1] <= at]
+                    pick = here if tried[f, text.count("\n", 0, start)] > 8 else around[:1] or after[:1] or before[-1:]
+                    change.update(c[2] for c in pick)
+                for s in change: s.level += 1
+                if not change: given_up.append(f)
+                now[f] = render(old[f], tops[f])
+            todo = set(errors) - set(given_up)
+            print(f"round {n}: {sum(map(len, errors.values()))} errors in {len(errors)} files", flush=True)
+    for f in given_up: del tops[f], now[f]
+    for f in tops: f.write_text(now[f][0], encoding="utf-8")
+    levels = collections.Counter((s.name in SYMM, s.level) for f in tops for _, _, s in now[f][1])
+    print("h instead of flip(h):", levels[True, 0], " h.symm:", levels[True, 1], " Eq::symm(h):", levels[True, 2])
+    print("h.trans(g):", levels[False, 0], " Eq::trans(h, g):", levels[False, 1])
+    for f in given_up: print("not changed:", f.relative_to(root))
+    print("Now `heather fmt --write`, and check everything.")
+
+
+if __name__ == "__main__": main()
