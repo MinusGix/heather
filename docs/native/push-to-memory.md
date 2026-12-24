@@ -231,10 +231,31 @@ heather build lib/native/owning/examples/squares_in_memory.hthr --root lib --exp
 | --- | --- | --- |
 | **the reader** | **1.** `Slots<u64, n>` is a value of type `Ty::owning(block)`, and that is its `slots`. `Slots::new` is `take_block`, `s[i] := x` is `write_block`, and `s.get(i, _)` is `read_block`. Its types are fixed in `tactics/read.rs`, so no `register native` can add one | then `by read` makes what I wrote by hand in `squares.hthr` |
 | | **2.** The function with a `Vec` becomes the one with a block by [the rule](#one-program-all-the-way), before it is read | nobody writes blocks |
-| | **3.** `heather build` sends each routine with a block through `InHeap::in_memory`. What comes out is a `Native` as any other. The number of its routine and what it calls have to be written out in the term, since `heather build` reads them there | the example does this by hand for its two routines |
+| | **3.** `heather build` compiles `memory_parts(…)` in place of its own list of routines, if one of them has a block. [What it has to write](#one-theorem-for-a-whole-program) | then no function needs a text of its own |
 | **the start of a program** | **4.** `Standalone::Does` asks for one result, whatever is in the room at first. A program with a heap does one of two things, and which one can depend on the room. It is enough to ask it for a room of zeros: the file says that there are zeros (`only_zeros`), so `main_works` can know it. Then `main` is what the code does with that room | otherwise a program that can run out has no `main` that one could name |
-| | **5.** The other way back of `main`: `out of memory` on the errors, and status 71. The errors are lent for this line, as for a `main` that returns a `Result` | the step adds that way, and says what had been printed by then |
-| **this side** | **6.** What `squares_in_memory.hthr` does for one function, for any: from `Native(f)` to a function that gets a heap, and its `Native`. [`runs_in`](../../lib/native/owning/in_program.hthr) is the general half of it: a program with more routines does the same | then 3 needs no code of its own for each function |
+| | **5.** `out of memory` and status 71: done here, in the start that comes with `memory_parts`. What is left is that `main` is lent the errors, as for a `main` that returns a `Result`, and gives a `u8` | the start writes to them if there is no room left |
+
+### One theorem for a whole program
+
+```heather
+fn there → InHeap::Main_there { InHeap::Main_there::mk(140, 141, [Lent::output, Lent::errors], 1, 16) }
+fn olds → List<Part> { [part(write::native), part(write_errors::native), …, part(main::native)] }     // with blocks
+fn plans → InHeap::Plans() { InHeap::plans_of(olds) }
+fn news → List<Part> { InHeap::memory_parts(there, plans, olds) }                                      // with a heap
+theorem passes: InHeap::Passes(there, plans, olds) { InHeap::Passes::mk(Refl(), Refl(), Refl(), Refl(), Refl(), Refl()) }
+```
+
+**This is all that has to be written for a program,** whatever its functions are. `there` has the number of `main`, the number of the new start, what `main` is lent, which of these are the errors, and how many pages there are. The numbers of all other routines and what they call are in the parts already, so nobody writes them out. `olds` is in the order in which `heather build` has it: each routine after those that it calls.
+
+`news` is what is compiled: the start, the 14 routines of the heap, and each old routine, with a heap if it needs one. Then [`runs_in_memory`](../../lib/native/owning/program_in_memory.hthr) says, for every room of so many pages with anything in it:
+
+> The start returns what `main` returns. **Or it ends early:** each thing that `main` was lent is as it was at that point, and that is a beginning of what `main` says. Then `out of memory` was written to the errors, and the status is 71.
+
+- **The start** makes the heap, calls `main`, and has the other way back. It is one piece of code for any list of things that `main` is lent, and proved once for all of them.
+- **Which routine needs a heap is found by `plans_of`,** and also which blocks a routine gets for good. That is only a proposal: if it is wrong, the program doesn't pass.
+- **[The primes below 500](../../lib/native/owning/examples/primes_program.hthr)** pass, with 7 routines before and 22 after.
+
+**What isn't shown yet: the finished file of such a program.** The kernel can't run the compiler over 22 routines in one proof. `heather build` does it routine by routine, and so the file comes with 3 and 4.
 
 ### What isn't in it
 

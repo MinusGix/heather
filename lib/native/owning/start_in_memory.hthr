@@ -1,0 +1,243 @@
+// **Where a program with a heap starts.** It gets a room and the things that `main` is lent. It makes a heap of the room and calls the
+// new `main`. If that ran out, it writes `out of memory` to the errors and ends with 71.
+// docs/native/push-to-memory.md
+import self::in_program;
+import self::proofs::start_ends;
+import native::machine::main;
+
+namespace Native {
+    namespace Owning {
+        namespace InHeap {
+            fn main_is(name: Nat, ks: List<Lent>) → Native::Routine { Native::Routine::mk(name, lent_types(ks), [back_types(true, ks)]) }
+
+            fn start_is(name: Nat, ks: List<Lent>) → Native::Routine { Native::Routine::mk(name, Cons(Buf, lent_types(ks)), [back_types(true, ks)]) }
+
+            // `n` is how many things there are.
+            fn start_for(count: u64, f: Native::Routine, us: List<Ty>, n, at_: Nat) → Raw {
+                let calls = Raw::call(routine_with(fixed_code, f), Cons(n + 1, Cons(n + 2, Outline::from_on(1, n))), [0, 1]);
+                let ends = Raw::block(Cons(Buf, us), Raw::block(Cons(Buf, Cons(Ty::word(Width::w8), us)), calls, did_end(n)), ran_end(n, at_));
+                Raw::set(Native::Op::word(Width::w64, count), Nil, Raw::block([Buf], Raw::call(fixed_new::native.routine, [n + 1, 0], [0]), ends))
+            }
+
+            fn start_raw(count: u64, main: Nat, ks: List<Lent>, at_: Nat) → Raw { start_for(count, main_is(main, ks), lent_types(ks), len(ks), at_) }
+
+            // # Lists of things
+            theorem things_lent(ks: List<Lent>): things_of(lent_types(ks)) == ks {
+                match ks {
+                    Nil => Refl(),
+                    Cons(k, _) with (ih) => mapped(|ks: List<Lent>| Cons(k, ks), ih)
+                }
+            }
+
+            theorem no_blocks_lent(ks: List<Lent>): some_block(lent_types(ks)) == false {
+                match ks {
+                    Nil => Refl(),
+                    Cons(_, _) with (ih) => ih
+                }
+            }
+
+            theorem flat_lent(ks: List<Lent>): flat(lent_types(ks)) == lent_types(ks) {
+                match ks {
+                    Nil => Refl(),
+                    Cons(k, _) with (ih) => mapped(|us: List<Ty>| Cons(Ty::thing(k), us), ih)
+                }
+            }
+
+            theorem sent_none(good: Bool, us: List<Ty>): some_block(us) == false → (takes: List<Bool>) → sent_blocks(good, us)(takes, Nil) == Nil {
+                match us {
+                    Nil => |_, _| Refl(),
+                    Cons(u, us) with (ih) => |no, takes| {
+                        let b = both_false(_, _, no);
+                        (sent_plain(good, u, us, takes, Nil, b.fst)).trans(ih(b.snd, Places::Short::tail(takes)))
+                    }
+                }
+            }
+
+            theorem kept_plain(bs: Contents(), vs: List<Value>): some_block(types(vs)) == false → Kept(bs, vs, vs, Nil) {
+                match vs {
+                    Nil => |_| Kept::none,
+                    Cons(v, vs) with (ih) => |no| {
+                        let b = both_false(_, _, no);
+                        Kept::same_value(v, vs, vs, Nil, b.fst, ih(b.snd))
+                    }
+                }
+            }
+
+            theorem listed_long(us: List<Ty>, v: Vals(us)): len(listed(us)(v)) == len(us) { (types_long(listed(us)(v))).symm.trans(mapped(|us: List<Ty>| len(us), types_listed(us)(v))) }
+
+            // One of the things, as it was then.
+            struct Then_there(w: Outside(), k: Lent, ts: List<Value>, i: Nat) {
+                a: Value,
+                is_: w(k) == Some(a),
+                there: nth(ts, i) == Some(a)
+            }
+
+            theorem then_there(w: Outside(), ks: List<Lent>): (ts: List<Value>) → things_then(ks, w) == Some(ts) → Pair<len(ts) == len(ks), (i: Nat) → (k: Lent) → nth(ks, i) == Some(k) → Then_there(w, k, ts, i)> {
+                match ks {
+                    Nil => |ts, is| carry(|ts: List<Value>| Pair<len(ts) == 0, (i: Nat) → (k: Lent) → nth(Nil::<Lent>, i) == Some(k) → Then_there(w, k, ts, i)>, _, _, Option::some_inj(_, _, is), (Refl(), |i, k, no| Option::none_ne_some(k, no, _))),
+                    Cons(l, ks) with (ih) => |ts, is| {
+                        let a = Option::bind_split(_, _, _, is);
+                        let rest = Option::map_split(_, _, _, a.proof.right);
+                        let h = ih(rest.witness, rest.proof.left);
+                        have here: Pair<len(Cons(a.witness, rest.witness)) == Succ(len(ks)), (i: Nat) → (k: Lent) → nth(Cons(l, ks), i) == Some(k) → Then_there(w, k, Cons(a.witness, rest.witness), i)> = (mapped(|n: Nat| Succ(n), h.fst), |i, k| match i {
+                            Zero => |is| Then_there::mk(a.witness, (mapped(w, Option::some_inj(_, _, is))).symm.trans(a.proof.left), Refl()),
+                            Succ(i) => |is| {
+                                let t = h.snd(i, k, is);
+                                Then_there::mk(t.a, t.is_, t.there)
+                            }
+                        });
+                        carry(|ts: List<Value>| Pair<len(ts) == Succ(len(ks)), (i: Nat) → (k: Lent) → nth(Cons(l, ks), i) == Some(k) → Then_there(w, k, ts, i)>, _, _, rest.proof.right, here)
+                    }
+                }
+            }
+
+            // # What the program does
+            // It ran out. `ts` are the things as they were at that point, and each is a beginning of what `x` says. Then the
+            // text is written to the errors, `e`, and the status is 71.
+            struct Ends_early(ks: List<Lent>, at_: Nat, x: Left([back_types(true, ks)]), r: Vals(back_types(true, ks))) {
+                ts: List<Value>,
+                begins: (i: Nat) → (a, b: Value) → nth(ts, i) == Some(a) → nth((returned([back_types(true, ks)])(x)).snd, Succ(i)) == Some(b) → Earlier(a, b),
+                e: Lent::Val(Lent::errors),
+                there: nth(ts, at_) == Some(Value::mk(Ty::thing(Lent::errors), e)),
+                is_: listed(back_types(true, ks))(r) == Cons(Value::mk(Ty::word(Width::w8), 71), replace(ts, at_, Value::mk(Ty::thing(Lent::errors), ((Errors::write(Errors::mk(e), no_memory_text)).snd).thing)))
+            }
+
+            // What has to be known of the new program.
+            struct Starts(q: Program(), count: u64, main, name: Nat, ks: List<Lent>, at_: Nat) {
+                errors: nth(ks, at_) == Some(Lent::errors),
+                heap: Has_heap(q),
+                new_: LinkedCode(_, _, fixed_new::native, q),
+                write: LinkedCode(_, _, write_errors::native, q),
+                code_: Code((start_is(name, ks)).ways, Table::of_list((start_is(name, ks)).params)),
+                typed_: typed(start_raw(count, main, ks, at_))((start_is(name, ks)).ways, Table::of_list((start_is(name, ks)).params)) == Some(code_),
+                found: q(start_is(name, ks)) == Some(code_)
+            }
+
+            theorem heap_made(q: Program(), new_: LinkedCode(_, _, fixed_new::native, q), count: u64, mem: List<u64>, room: 512 * BitVec::toNat(count) <= len(mem), region: Region(count), small: BitVec::toNat(count) <= pow(2, 53), low: len(mem) < pow(2, 64)): Does_so(Returns(q), fixed_new::native.routine, [count_value(count), words_value(mem)], 0, [words_value((fixed_new(count, mem, room, region, small)).room.pages.words)]) { ⟨(count, (mem, ())), ⟨Inl(((fixed_new(count, mem, room, region, small)).room.pages.words, ())), ((Refl(), Refl()), runs(fixed_new::native, q, new_)(count, ((), ()), mem, (low, ()), room, region, small))⟩⟩ }
+
+            theorem types_count(ks: List<Lent>): len(lent_types(ks)) == len(ks) { len_map(ks, Ty::thing) }
+
+            // From what its code does to what the routine returns.
+            theorem start_returns(q: Program(), count: u64, main, name: Nat, ks: List<Lent>, at_: Nat, s: Starts(q, count, main, name, ks, at_), mem: List<u64>, v: Vals(lent_types(ks)), ys: List<Value>, e: Ends(Returns(q), start_for(count, main_is(main, ks), lent_types(ks), len(listed(lent_types(ks))(v)), at_), first_table(mem, listed(lent_types(ks))(v)), |k, zs| Pair<k == 0, zs == ys>)): Exists<Vals(back_types(true, ks))>(|r| Pair<Returns(q)(start_is(name, ks), (mem, v), Inl(r)), listed(back_types(true, ks))(r) == ys>) {
+                let g = start_is(name, ks);
+                have e2: Ends(Returns(q), start_raw(count, main, ks, at_), first_table(mem, listed(lent_types(ks))(v)), |k, zs| Pair<k == 0, zs == ys>) = carry(|n: Nat| Ends(Returns(q), start_for(count, main_is(main, ks), lent_types(ks), n, at_), first_table(mem, listed(lent_types(ks))(v)), |k, zs| Pair<k == 0, zs == ys>), _, _, (listed_long(lent_types(ks), v)).trans(types_count(ks)), e);
+                have env: first_table(mem, listed(lent_types(ks))(v)) == (start(g.params, (mem, v))).vals = (pushed_vals(g.params)(Table::empty(), no_values(), (mem, v))).symm;
+                let t = typed_goes(Returns(q), start_raw(count, main, ks, at_))(g.ways, Table::of_list(g.params), s.code_, s.typed_, start(g.params, (mem, v)), e2.k, e2.ys, carry(|t: Table<Value>| Raw_goes(Returns(q), start_raw(count, main, ks, at_))(t, e2.k, e2.ys), _, _, env, e2.goes));
+                let w = way_first(t.witness, e2.ys, t.proof.fst.trans(mapped(|k: Nat| (k, e2.ys), e2.is_.fst)));
+                ⟨w.witness, (returns_right(q, g, s.code_, s.found, (mem, v), Inl(w.witness), carry(|x: Left(g.ways)| Native::Goes(Returns(q), g.ways, Table::of_list(g.params), s.code_)(start(g.params, (mem, v)), x), _, _, w.proof.fst, t.proof.snd)), w.proof.snd.trans(e2.is_.snd))⟩
+            }
+
+            theorem one_way_only<A, B>(x: Or<A, B>, none: B → Empty): Exists<A>(|w| x == Inl(w)) {
+                match x {
+                    Inl(w) => ⟨w, Refl()⟩,
+                    Inr(z) => false_elim(none(z))
+                }
+            }
+
+            theorem way_only({ us: List<Ty> }, x: Left([us])): Exists<Vals(us)>(|w| x == Inl(w)) { one_way_only<Vals(us), Empty>(x, |z| z) }
+
+            fn main_ends(ks: List<Lent>, n, at_: Nat, f: Native::Routine) → Raw { Raw::block(Cons(Buf, lent_types(ks)), Raw::block(Cons(Buf, back_types(true, ks)), Raw::call(routine_with(fixed_code, f), Cons(n + 1, Cons(n + 2, Outline::from_on(1, n))), [0, 1]), did_end(n)), ran_end(n, at_)) }
+
+            // `main` came back with `w`.
+            theorem start_did(q: Program(), count: u64, main, name: Nat, ks: List<Lent>, at_: Nat, s: Starts(q, count, main, name, ks, at_), mem, words, after: List<u64>, v: Vals(lent_types(ks)), w: Vals(back_types(true, ks)), made: Does_so(Returns(q), fixed_new::native.routine, [count_value(count), words_value(mem)], 0, [words_value(words)]),
+                does_: Does_so(Returns(q), routine_with(fixed_code, main_is(main, ks)), Cons(count_value(count), Cons(words_value(words), listed(lent_types(ks))(v))), 0, Cons(words_value(after), listed(back_types(true, ks))(w)))): Returns(q)(start_is(name, ks), (mem, v), Inl(w))
+            {
+                let vs = listed(lent_types(ks))(v);
+                let ys = listed(back_types(true, ks))(w);
+                let Q = |k: Nat, zs: List<Value>| Pair<k == 0, zs == ys>;
+                have long: len(ys) == Succ(len(vs)) = (listed_long(back_types(true, ks), w)).trans(mapped(|n: Nat| Succ(n), (listed_long(lent_types(ks), v)).symm));
+                let ends = made_heap(Returns(q), Q, mem, vs, count, words, made, main_ends(ks, len(vs), at_, main_is(main, ks)), did_ends(Returns(q), mem, vs, count, words, after, ys, long, routine_with(fixed_code, main_is(main, ks)), Cons(Buf, lent_types(ks)), Cons(Buf, back_types(true, ks)), ran_end(len(vs), at_), does_));
+                let r = start_returns(q, count, main, name, ks, at_, s, mem, v, ys, ends);
+                carry(|w: Vals(back_types(true, ks))| Returns(q)(start_is(name, ks), (mem, v), Inl(w)), _, _, listed_inj(back_types(true, ks))(r.witness, w, r.proof.snd), r.proof.fst)
+            }
+
+            // It ran out.
+            theorem start_ran(q: Program(), count: u64, main, name: Nat, ks: List<Lent>, at_: Nat, s: Starts(q, count, main, name, ks, at_), mem, words, after: List<u64>, v: Vals(lent_types(ks)), ts: List<Value>, long: len(ts) == len(ks), e: Lent::Val(Lent::errors), there: nth(ts, at_) == Some(Value::mk(Ty::thing(Lent::errors), e)), made: Does_so(Returns(q), fixed_new::native.routine, [count_value(count), words_value(mem)], 0, [words_value(words)]),
+                does_: Does_so(Returns(q), routine_with(fixed_code, main_is(main, ks)), Cons(count_value(count), Cons(words_value(words), listed(lent_types(ks))(v))), 1, Cons(words_value(after), ts))): Exists<Vals(back_types(true, ks))>(|r| Pair<Returns(q)(start_is(name, ks), (mem, v), Inl(r)), listed(back_types(true, ks))(r) == Cons(Value::mk(Ty::word(Width::w8), 71), replace(ts, at_, Value::mk(Ty::thing(Lent::errors), ((Errors::write(Errors::mk(e), no_memory_text)).snd).thing)))>)
+            {
+                let vs = listed(lent_types(ks))(v);
+                let wrote = Errors::write(Errors::mk(e), no_memory_text);
+                let e2 = Value::mk(Ty::thing(Lent::errors), (wrote.snd).thing);
+                let ys = Cons(Value::mk(Ty::word(Width::w8), 71), replace(ts, at_, e2));
+                let Q = |k: Nat, zs: List<Value>| Pair<k == 0, zs == ys>;
+                have small: len(no_memory_text) < pow(2, 64) = le_of_leb(15, pow(2, 64), Refl());
+                have writes: Does_so(Returns(q), write_errors::native.routine, [Value::mk(Ty::thing(Lent::errors), e), Value::mk(Ty::buffer(Width::w8), no_memory_text)], 0, [Value::mk(Ty::word(Width::w64), wrote.fst), e2]) = ⟨(e, (no_memory_text, ())), ⟨Inl((wrote.fst, ((wrote.snd).thing, ()))), ((Refl(), Refl()), runs(write_errors::native, q, s.write)(Errors::mk(e), ((), ()), no_memory_text, (small, ())))⟩⟩;
+                let ends = made_heap(Returns(q), Q, mem, vs, count, words, made, main_ends(ks, len(vs), at_, main_is(main, ks)), ran_ends(Returns(q), mem, vs, count, words, after, ts, long.trans((listed_long(lent_types(ks), v)).trans(types_count(ks)).symm), at_, _, e2, _, there, routine_with(fixed_code, main_is(main, ks)), Cons(Buf, lent_types(ks)), Cons(Buf, back_types(true, ks)), does_, writes));
+                start_returns(q, count, main, name, ks, at_, s, mem, v, ys, ends)
+            }
+
+            theorem nth_here<A>(xs: List<A>): (i: Nat) → i < len(xs) → Exists<A>(|x| nth(xs, i) == Some(x)) {
+                match xs {
+                    Nil => |i, low| false_elim(below_empty(i, low)),
+                    Cons(x, _) with (ih) => |i, low| match i {
+                        Zero => ⟨x, Refl()⟩,
+                        Succ(i) => ih(i, below_pred(i, _, low))
+                    }
+                }
+            }
+
+            theorem nth_type(vs: List<Value>, us: List<Ty>, is: types(vs) == us, i: Nat, v: Value, u: Ty, one: nth(vs, i) == Some(v), two: nth(us, i) == Some(u)): v.ty == u { Option::some_inj(_, _, (nth_map_some(vs, |v: Value| v.ty, i, v, one)).symm.trans((mapped(|us: List<Ty>| nth(us, i), is)).trans(two))) }
+
+            theorem of_type(v: Value, u: Ty, is: v.ty == u): Exists<Val(u)>(|x| v == Value::mk(u, x)) {
+                match v generalizing (is) {
+                    mk(t, x) => J(|u: Ty, _: t == u| Exists<Val(u)>(|y| Value::mk(t, x) == Value::mk(u, y)), ⟨x, Refl()⟩, is)
+                }
+            }
+
+            // The things that came back when it ran out have the types of those that it was lent.
+            theorem ran_types(q: Program(), f: Native::Routine, one: List<Ty>, ways: f.ways == [one], vs: List<Value>, after: List<u64>, ts: List<Value>, h: Does_so(Returns(q), routine_with(fixed_code, f), vs, 1, Cons(words_value(after), ts))): types(ts) == map(things_of(f.params), |k| Ty::thing(k)) {
+                let ran = ran_out(fixed_code, f.params);
+                have second: nth((routine_with(fixed_code, f)).ways, 1) == Some(ran) = mapped(|ws: Ways()| nth(append(map(ws, with_heap(fixed_code, true)), [ran]), 1), ways);
+                have both_: ran == types(Cons(words_value(after), ts)) = Option::some_inj(_, _, second.symm.trans((way_types((routine_with(fixed_code, f)).ways)(h.proof.witness)(1, Cons(words_value(after), ts), h.proof.proof.fst.snd)).fst));
+                ((cons_inj(_, _, _, _, both_)).snd).symm
+            }
+
+            // **The program does what `main` says, or it ends early.**
+            theorem start_right(p, q: Program(), G: Plans(), step_: Step_of(fixed_code, p, q, G), count: u64, main, name: Nat, ks: List<Lent>, at_: Nat, s: Starts(q, count, main, name, ks, at_), plan: G(main) == Some(Nil), mem: List<u64>, room: 512 * BitVec::toNat(count) <= len(mem), region: Region(count), small: BitVec::toNat(count) <= pow(2, 53), low: len(mem) < pow(2, 64), v: Vals(lent_types(ks)), x: Left([back_types(true, ks)]), ran: Returns(p)(main_is(main, ks), v, x)):
+                Exists<Vals(back_types(true, ks))>(|r| Pair<Returns(q)(start_is(name, ks), (mem, v), Inl(r)), Or<x == Inl(r), Ends_early(ks, at_, x, r)>>)
+            {
+                let D = Returns(q);
+                let f = main_is(main, ks);
+                let us = lent_types(ks);
+                let m0 = fixed_new(count, mem, room, region, small);
+                let new = fixed_is_new(count, mem, room, region, small, low);
+                let K = fixed_heap(count, m0, q, s.heap);
+                let vs = listed(us)(v);
+                have plain: some_block(types(vs)) == false = (mapped(some_block, types_listed(us)(v))).trans(no_blocks_lent(ks));
+                let apart = |good: Bool| sent_none(good, us)(no_blocks_lent(ks), Nil);
+                have sent: Sent_apart(sent_blocks(true, us)(Nil, Nil), sent_blocks(false, us)(Nil, Nil)) = carry(|a: List<Nat>| Sent_apart(a, sent_blocks(false, us)(Nil, Nil)), _, _, (apart(true)).symm, ((), |_, no| impossible_tf(no.symm)));
+                have made: Does_so(D, fixed_new::native.routine, [count_value(count), words_value(mem)], 0, [words_value(m0.room.pages.words)]) = heap_made(q, s.new_, count, mem, room, region, small, low);
+                match returns_on_memory(fixed_code, p, q, G, K, step_, f, Nil, plan, v, x, ran)(m0, no_blocks, new, vs, Nil, kept_plain(no_blocks, vs)(plain), sent) {
+                    Inl(back) => {
+                        let w = way_only(x);
+                        let ys = listed(back_types(true, ks))(w.witness);
+                        have ret: returned([back_types(true, ks)])(x) == (0, ys) = mapped(returned([back_types(true, ks)]), w.proof);
+                        have olds: (returned([back_types(true, ks)])(x)).snd == ys = mapped(|r: Pair<Nat, List<Value>>| r.snd, ret);
+                        have kept: Kept(back.now, ys, back.values, back.blocks) = carry(|zs: List<Value>| Kept(back.now, zs, back.values, back.blocks), _, _, olds, back.kept);
+                        have values: back.values == ys = kept_as_it_is(kept)((mapped(some_block, types_listed(back_types(true, ks))(w.witness))).trans(no_blocks_lent(ks)));
+                        have does_: Does_so(D, routine_with(fixed_code, f), Cons(count_value(count), Cons(words_value(m0.room.pages.words), vs)), 0, Cons(words_value(back.after.room.pages.words), ys)) = carry(|zs: List<Value>| Does_so(D, routine_with(fixed_code, f), Cons(count_value(count), Cons(words_value(m0.room.pages.words), vs)), 0, Cons(words_value(back.after.room.pages.words), zs)), _, _, values, carry(|k: Nat| Does_so(D, routine_with(fixed_code, f), Cons(count_value(count), Cons(words_value(m0.room.pages.words), vs)), k, Cons(words_value(back.after.room.pages.words), back.values)), _, _, mapped(|r: Pair<Nat, List<Value>>| r.fst, ret), back.does_));
+                        ⟨w.witness, (start_did(q, count, main, name, ks, at_, s, mem, m0.room.pages.words, back.after.room.pages.words, v, w.witness, made, does_), Inl(w.proof))⟩
+                    },
+                    Inr(early) => {
+                        let o = early.out;
+                        let t = then_there(o.w, ks)(o.things, (mapped(|ks: List<Lent>| things_then(ks, o.w), (things_lent(ks)).symm)).trans(o.then));
+                        have tys: types(o.things) == lent_types(ks) = (ran_types(q, f, back_types(true, ks), Refl(), _, _, o.things, o.does_)).trans(mapped(lent_types, things_lent(ks)));
+                        let a = t.snd(at_, Lent::errors, s.errors);
+                        let e = of_type(a.a, Ty::thing(Lent::errors), nth_type(o.things, lent_types(ks), tys, at_, a.a, _, a.there, nth_map_some(ks, Ty::thing, at_, Lent::errors, s.errors)));
+                        have there: nth(o.things, at_) == Some(Value::mk(Ty::thing(Lent::errors), e.witness)) = a.there.trans(mapped(|v: Value| Some(v), e.proof));
+                        let r = start_ran(q, count, main, name, ks, at_, s, mem, m0.room.pages.words, o.after.room.pages.words, v, o.things, t.fst, e.witness, there, made, o.does_);
+                        let begins = |i: Nat, a: Value, b: Value, one: nth(o.things, i) == Some(a), two: nth((returned([back_types(true, ks)])(x)).snd, Succ(i)) == Some(b)| {
+                            let k = nth_here(ks)(i, carry(|n: Nat| i < n, _, _, t.fst, nth_some_below(o.things, i, a, one)));
+                            let then = t.snd(i, k.witness, k.proof);
+                            let w = way_only(x);
+                            have ret: (returned([back_types(true, ks)])(x)).snd == listed(back_types(true, ks))(w.witness) = mapped(|x: Left([back_types(true, ks)])| (returned([back_types(true, ks)])(x)).snd, w.proof);
+                            have kind: b.ty == Ty::thing(k.witness) = nth_type(_, back_types(true, ks), (mapped(types, ret)).trans(types_listed(back_types(true, ks))(w.witness)), Succ(i), b, _, two, nth_map_some(ks, Ty::thing, i, k.witness, k.proof));
+                            early.begins(k.witness, a, b, then.is_.trans(then.there.symm.trans(one)), Succ(i), two, kind)
+                        };
+                        ⟨r.witness, (r.proof.fst, Inr(Ends_early::mk(o.things, begins, e.witness, there, r.proof.snd)))⟩
+                    }
+                }
+            }
+        }
+    }
+}
