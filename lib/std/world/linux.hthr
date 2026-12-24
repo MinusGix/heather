@@ -1,23 +1,26 @@
 // What Linux's calls answer, and how reading and writing come out of it.
 //
-//   Answer     what one call says
-//   Send       `write`, which may take less than it is given
-//   Receive    `read`, which may give less than there is room for
-//   File       an open file: a call that a signal interrupts is made again, and a text
-//              that is taken in parts is sent in parts. It is an `Attempt` and a `Fetch`
+//   Answer                  what one call says: it did it, a signal interrupted it, or it failed
+//   Send, Receive, Open,    the calls that a program is made of. A target says what they are
+//   Rename, Tell            in instructions
+//   File, Folder, Ticking   what a program gets: a call that a signal interrupted is made
+//                           again, and a text that is taken in parts is sent in parts
 //
-// What is assumed of Linux has a name, and a theorem says which it needs:
+// What is assumed about Linux has a name. A theorem says which of them it needs:
 //
 //   Takes      if `write` says that it took `n` bytes, it took the first `n` that it was given
 //   Gives      the bytes that `read` gives are the next ones of the input
+//   Renames    `rename` puts the whole new file in the place of the old one, or does nothing
 //
-// Everything else holds for any answers. A number that can't be true is noticed.
+// All else holds for any answers. A number that can't be true is noticed, a clock that goes
+// back is held (`Forward`), and what a file will give is never assumed.
 import self::text;
 import self::error;
 import self::write;
 import self::read;
 import self::files;
 import self::drafts;
+import self::clock;
 import std::core::loop;
 import std::core::result;
 import std::core::source;
@@ -383,106 +386,193 @@ struct Folder<D> {
     raw: D,
 }
 
-fn Folder::open<F, D: Open<F>>(self: &mut Folder<D>, name: Text) → Result<File<F>, Error> {
-    let (answer, after) := insist(D.signals, λ disk => D.open(disk, name), λ disk => D.less(disk, name), self.raw);
-    self.raw := after;
-    match answer {
+fn File::of<F>(opened: Result<F, Error>) → Result<File<F>, Error> {
+    match opened {
         Ok(file) => Ok(File { raw: file }),
         Err(why) => Err(why),
     }
 }
 
+fn Folder::got<D, F>(self: &mut Folder<D>, answer: Pair<Result<F, Error>, D>) → Result<File<F>, Error> {
+    self.raw := answer.snd;
+    File::of(answer.fst)
+}
+
+fn Folder::open<F, D: Open<F>>(self: &mut Folder<D>, name: Text) → Result<File<F>, Error> { self.got(insist(D.signals, λ disk => D.open(disk, name), λ disk => D.less(disk, name), self.raw)) }
+
 instance<F, D: Open<F>> Files<Folder<D>, File<F>> { open := Folder::open }
 
-// # A Linux for examples
-// It answers in this order, and then it takes everything.
-struct Takers {
-    answers: List<Answer<Nat>>,
-    sent: Text,
+// # Replacing a file
+class Rename<D, out F> {
+    // A new file in the same folder, under a name that nobody has.
+    create: &mut D → Text → Answer<F>,
+    // Waits until the text is on the disk.
+    sync: &mut D → F → Answer<Unit>,
+    // These two also close the file.
+    rename: &mut D → F → Text → Answer<Unit>,
+    remove: &mut D → F → Unit,
+    signals: D → Nat,
+    less: ∀ disk: D, ∀ name: Text, Answer::Less(signals, disk, create(disk, name)),
 }
 
-fn Takers::send(self: &mut Takers, t: Text) → Answer<Nat> {
-    match self.answers {
-        Nil => {
-            self.sent := self.sent ++ t;
-            Answer::did(len(t))
-        },
-        Cons(answer, rest) => {
-            self.answers := rest;
-            match answer {
-                Answer::did(n) => {
-                    self.sent := self.sent ++ take(t, n);
+fn Answer::trouble<A>(self: Answer<A>) → Option<Error> {
+    match self {
+        Answer::did(_) => None,
+        Answer::interrupted => Some(Error { number: 4 }),
+        Answer::failed(why) => Some(why),
+    }
+}
+
+fn Created<D, F: Takes>(held: D → Text → List<Text>, disk: D, got: Pair<Answer<F>, D>) → Sort {
+    (∀ other: Text, held(got.snd, other) = held(disk, other)) ∧ match got.fst {
+        Answer::did(file) => F.sent(file) = b"",
+        _ => Unit,
+    }
+}
+
+// Assumed of Linux: `rename` gives a name the new file at once, or leaves the old one, and
+// nothing else changes what a name holds. So nobody else may write to these names.
+class Renames<D: Rename<F>, F: Takes> {
+    held: D → Text → List<Text>,
+    created: ∀ disk: D, ∀ name: Text, Created(held, disk, D.create(disk, name)),
+    synced: ∀ disk: D, ∀ file: F, ∀ other: Text, held((D.sync(disk, file)).snd, other) = held(disk, other),
+    removed: ∀ disk: D, ∀ file: F, ∀ other: Text, held(D.remove(disk, file), other) = held(disk, other),
+    renamed: ∀ disk: D, ∀ file: F, ∀ name: Text, {
+        let mut after := disk;
+        let answer := D.rename(&mut after, file, name);
+        Placed(held(disk, name), held(after, name), F.sent(file), answer.trouble)
+    },
+    beside: ∀ disk: D, ∀ file: F, ∀ name, other: Text, ¬(other = name) → held((D.rename(disk, file, name)).snd, other) = held(disk, other),
+}
+
+namespace Folder {
+    fn draft<F, D: Rename<F>>(self: &mut Folder<D>, name: Text) → Result<File<F>, Error> { self.got(insist(D.signals, λ disk => D.create(disk, name), λ disk => D.less(disk, name), self.raw)) }
+
+    fn discard<F, D: Rename<F>>(self: &mut Folder<D>, draft: File<F>) {
+        self.raw.remove(draft.raw);
+    }
+
+    // The text is on the disk before the name stands for it. Otherwise the name could hold
+    // nothing after the power failed.
+    fn place<F, D: Rename<F>>(self: &mut Folder<D>, draft: File<F>, name: Text) → Option<Error> {
+        match self.raw.sync(draft.raw).trouble {
+            Some(why) => {
+                self.raw.remove(draft.raw);
+                Some(why)
+            },
+            None => self.raw.rename(draft.raw, name).trouble,
+        }
+    }
+}
+
+instance<F, D: Rename<F>> Drafts<Folder<D>, File<F>> {
+    draft := Folder::draft,
+    place := Folder::place,
+    discard := Folder::discard
+}
+
+fn Made<D, F: Takes>(held: D → Text → List<Text>, disk: D, got: Pair<Result<F, Error>, D>) → Sort {
+    (∀ other: Text, held(got.snd, other) = held(disk, other)) ∧ match got.fst {
+        Ok(file) => F.sent(file) = b"",
+        Err(_) => Unit,
+    }
+}
+
+theorem Folder::makes<F: Takes, D: Renames<F>>(disk: D, name: Text): Made(D.held, disk, insist(D.signals, λ disk => D.create(disk, name), λ disk => D.less(disk, name), disk)) {
+    insist_rule(D.signals, λ disk => D.create(disk, name), _, Made(D.held), λ disk => {
+        let created := D.created(disk, name);
+        match D.create(disk, name) generalizing (created) {
+            (answer, after) => match answer generalizing (created) {
+                Answer::did(_) => created,
+                Answer::interrupted => λ last later => {
+                    let ⟨same, _⟩ := created;
+                    let ⟨kept, empty⟩ := later;
+                    ⟨λ other => chain(kept(other), same(other)), empty⟩
                 },
-                _ => {},
-            }
-            answer
+                Answer::failed(_) => created,
+            },
+        }
+    }, disk)
+}
+
+theorem Folder::starts_empty<F: Takes, D: Renames<F>>(disk: Folder<D>, name: Text): Fresh((Folder::draft(disk, name)).fst) {
+    let ⟨_, empty⟩ := Folder::makes(disk.raw, name);
+    rw(Folder::draft, Folder::got, File::of);
+    match insist(D.signals, λ disk => D.create(disk, name), λ disk => D.less(disk, name), disk.raw) generalizing (empty) {
+        (made, _) => match made generalizing (empty) {
+            Ok(_) => empty,
+            Err(_) => (),
         },
     }
 }
 
-theorem Takers::less(file: Takers, t: Text): Answer::Less(λ file => len(file.answers), file, Takers::send(file, t)) { by ground(Takers::send, Answer::Less, len) }
-
-theorem Takers::took(file: Takers, t: Text): Took(λ file => file.sent, file, t, Takers::send(file, t)) { by ground(Takers::send, Took, take_len) }
-
-instance Send<Takers> {
-    send := Takers::send,
-    signals := λ file => len(file.answers),
-    less := Takers::less
-}
-
-instance Takes<Takers> {
-    sent := λ file => file.sent,
-    took := Takers::took
-}
-
-fn greeted(answers: List<Answer<Nat>>) → Pair<Option<Error>, Text> {
-    let mut out := writer(File { raw: Takers { answers: answers, sent: b"" } });
-    greet(&mut out, b"Ada");
-    match out.close.finish {
-        complete(file, _) => (None, file.raw.sent),
-        failed(file, why, _) => (Some(why), file.raw.sent),
-    }
-}
-
-// Three bytes, a signal, one more byte, and the rest.
-theorem in_parts: greeted([Answer::did(3), Answer::interrupted, Answer::did(1)]) = (None, b"Hello, Ada!\n") { Refl() }
-
-theorem disk_full: greeted([Answer::did(3), Answer::failed(Error::full)]) = (Some(Error::full), b"Hel") { Refl() }
-
-// It can't have taken 100 bytes of 12.
-theorem not_believed: (greeted([Answer::did(100)])).fst = Some(Error::impossible) { Refl() }
-
-// The same for what is read.
-struct Givers {
-    answers: List<Answer<Text>>,
-}
-
-fn Givers::receive(self: &mut Givers) → Answer<Text> {
-    match self.answers {
-        Nil => Answer::did(b""),
-        Cons(answer, rest) => {
-            self.answers := rest;
-            answer
+theorem Folder::places<F: Takes, D: Renames<F>>(disk: Folder<D>, draft: File<F>, name: Text): {
+    let mut after := disk;
+    let trouble := Folder::place(&mut after, draft, name);
+    Placed(D.held(disk.raw, name), D.held(after.raw, name), F.sent(draft.raw), trouble)
+} {
+    let synced := D.synced(disk.raw, draft.raw, name);
+    rw(Folder::place);
+    match D.sync(disk.raw, draft.raw) generalizing (synced) {
+        (answer, after) => match answer.trouble {
+            Some(_) => {
+                rw(D.removed(after, draft.raw, name));
+                Inl(synced)
+            },
+            None => {
+                let renamed := D.renamed(after, draft.raw, name);
+                rw(synced) in renamed;
+                renamed
+            },
         },
     }
 }
 
-theorem Givers::less(file: Givers): Received::Less(λ file => len(file.answers), file, Givers::receive(file)) { by ground(Givers::receive, Received::Less, len) }
-
-instance Receive<Givers> {
-    receive := Givers::receive,
-    close := λ _ => (),
-    left := λ file => len(file.answers),
-    less := Givers::less
+theorem Folder::leaves_others<F: Takes, D: Renames<F>>(disk: Folder<D>, draft: File<F>, name, other: Text, apart: ¬(other = name)): D.held((Folder::place(disk, draft, name)).snd.raw, other) = D.held(disk.raw, other) {
+    let synced := D.synced(disk.raw, draft.raw, other);
+    rw(Folder::place);
+    match D.sync(disk.raw, draft.raw) generalizing (synced) {
+        (answer, after) => match answer.trouble {
+            Some(_) => chain(D.removed(after, draft.raw, other), synced),
+            None => chain(D.beside(after, draft.raw, name, other, apart), synced),
+        },
+    }
 }
 
-fn read(answers: List<Answer<Text>>) → Pair<Text, Option<Error>> {
-    let mut input := Input::new(File { raw: Givers { answers: answers } });
-    let mut all := b"";
-    copy(&mut input, &mut all);
-    (all, input.close)
+instance<F: Takes, D: Renames<F>> Safe<Folder<D>, File<F>> {
+    held := λ disk name => D.held(disk.raw, name),
+    fresh := Folder::starts_empty,
+    drafted := λ disk name other => {
+        let ⟨same, _⟩ := Folder::makes(disk.raw, name);
+        same(other)
+    },
+    discarded := λ disk draft other => D.removed(disk.raw, draft.raw, other),
+    placed := Folder::places,
+    beside := Folder::leaves_others
 }
 
-theorem past_a_signal: read([Answer::did(b"Hel"), Answer::interrupted, Answer::did(b"lo")]) = (b"Hello", None) { Refl() }
+// # The time
+struct Moment {
+    seconds: Nat,
+    nanoseconds: Nat,
+}
 
-theorem up_to_the_trouble: read([Answer::did(b"Hel"), Answer::failed(Error { number: 5 })]) = (b"Hel", Some(Error { number: 5 })) { Refl() }
+class Tell<C> {
+    tell: &mut C → Answer<Moment>,
+}
+
+struct Ticking<C> {
+    raw: C,
+}
+
+// It has no answer only if we ask for a clock that there isn't. Behind `Forward` that is
+// the last time once more.
+instance<C: Tell> Clock<Ticking<C>> {
+    now := λ clock => {
+        let (answer, after) := C.tell(clock.raw);
+        (match answer {
+            Answer::did(moment) => moment.seconds * 1000000000 + moment.nanoseconds,
+            _ => 0,
+        }, Ticking { raw: after })
+    }
+}

@@ -7,6 +7,7 @@ import std::world::read;
 import std::world::files;
 import std::world::drafts;
 import std::world::linux;
+import std::world::pretend;
 import std::core::result;
 import std::tactic::ground;
 
@@ -61,13 +62,6 @@ theorem fill_whole<R: Fetches, F: Attempts>(draft: F, from: R, empty: F.text(dra
     }
 }
 
-// The same, said about the calls of Linux: what `read` gave is what `write` took. It needs
-// the two assumptions `Gives` and `Takes`.
-theorem fill_on_linux<R: Gives, F: Takes>(draft: F, from: R, empty: F.sent(draft) = b""): match fill(File { raw: draft }, File { raw: from }) {
-    (draft, None) => F.sent(draft.raw) = R.rest(from),
-    (_, Some(_)) => Unit,
-} { fill_whole(File { raw: draft }, File { raw: from }, empty) }
-
 // Whoever looks at `name`, before, after or meanwhile, sees a text that it held before or
 // all of the new one.
 theorem copy_to_is_safe<R: Fetches, F: Attempts, D: Safe<F>>(from: R, disk: D, name: Text): {
@@ -94,64 +88,26 @@ theorem copy_to_is_safe<R: Fetches, F: Attempts, D: Safe<F>>(from: R, disk: D, n
     }
 }
 
-// # A disk that is full
-// A file with room for eight letters.
-struct Small {
-    text: Text,
+// # On Linux
+// The three assumptions about its calls are all that this needs. How much a call reads or
+// writes at once, where signals come and what fails doesn't matter.
+theorem copy_on_linux<R: Gives, F: Takes, D: Renames<F>>(from: R, disk: D, name: Text): {
+    let mut folder := Folder { raw: disk };
+    let trouble := copy_to(File { raw: from }, &mut folder, name);
+    Placed(D.held(disk, name), D.held(folder.raw, name), R.rest(from), trouble)
+} { copy_to_is_safe(File { raw: from }, Folder { raw: disk }, name) }
+
+// `write` gives these answers.
+fn copied_with(answers: List<Answer<Nat>>) → Pair<Option<Error>, List<Text>> {
+    let mut folder := Folder { raw: Drawer { disk: Disk { files: [(b"notes", b"old")] }, answers: answers } };
+    let trouble := copy_to(b"new text", &mut folder, b"notes");
+    (trouble, Disk::held(folder.raw.disk, b"notes"))
 }
 
-fn Small::attempt(file: &mut Small, new: Text) → Option<Error> {
-    let all := file.text ++ new;
-    if len(all) <= 8 {
-        file.text := all;
-        None
-    } else {
-        file.text := take(all, 8);
-        Some(Error::full)
-    }
-}
+theorem in_parts: copied_with([Answer::did(3), Answer::interrupted, Answer::did(1)]) = (None, [b"new text", b"old"]) { Refl() }
 
-instance Attempt<Small> { attempt := Small::attempt }
-
-instance Attempts<Small> {
-    text := λ file => file.text,
-    arrives := λ file new => {
-        let all := file.text ++ new;
-        rw(Small::attempt);
-        if h: len(all) <= 8 {
-            rw(Condition::taken(h));
-            Refl()
-        } else {
-            rw(Condition::skipped(h));
-            ⟨drop(all, 8), flip(take_append_drop(all, 8))⟩
-        }
-    }
-}
-
-struct SmallDisk {
-    disk: Disk,
-}
-
-instance Drafts<SmallDisk, Small> {
-    draft := λ disk _ => (Ok(Small { text: b"" }), disk),
-    place := λ disk draft name => (None, SmallDisk { disk: (Disk::place(disk.disk, draft.text, name)).snd }),
-    discard := λ disk _ => disk
-}
-
-fn small → SmallDisk { SmallDisk { disk: Disk { files: [(b"notes", b"old")] } } }
-
-theorem fits: {
-    let mut disk := small;
-    let trouble := copy_to(b"new text", &mut disk, b"notes");
-    trouble = None ∧ disk.disk.holds(b"notes") = Some(b"new text")
-} { ⟨Refl(), Refl()⟩ }
-
-// The old text is still there, not the first eight letters of the new one.
-theorem too_long: {
-    let mut disk := small;
-    let trouble := copy_to(b"a longer text", &mut disk, b"notes");
-    trouble = Some(Error::full) ∧ disk.disk.holds(b"notes") = Some(b"old")
-} { ⟨Refl(), Refl()⟩ }
+// The disk is full after three letters. The name still has the old text, and never had `new`.
+theorem disk_full: copied_with([Answer::did(3), Answer::failed(Error::full)]) = (Some(Error::full), [b"old"]) { Refl() }
 
 // # Why not write over the old file?
 // Here the name stands for the file while it is written. So a name has held each of the
