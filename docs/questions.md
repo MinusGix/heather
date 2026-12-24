@@ -18,7 +18,11 @@ A yes takes the recommendation. The link has the reasons.
 | **68** | Are interaction trees still a focus? | No: "steady", and mathematics in third place | |
 | **69** | May four small syntax ideas be closed? They are `x \|> f`, `Result<T, enum EOF \| Unexpected(Char)>`, `type WellFormed(d: D) = …` and `instance Default<Nat> ⟨0⟩` | Yes | |
 | **25** | Where are the library's checked modules kept? The first `heather build` checks the compiler's proofs, 41 seconds. With a cache in each project, each new project would wait that long | The library's in one place for all projects, a project's own in its `target/cache` | |
-| **26** | `heather run` lets the kernel compute the bytes and starts them. Should it also check the written proof about them, as `heather build` does? It would take twice as long | No | |
+| **26** | `heather run` checks the proof about the bytes before it starts them, as `heather build` does. Is that worth its time? A run takes about 3.5 seconds | Yes. You want to refuse whatever isn't sure (answer 23) | |
+| **27** | A library can say how a type is kept in words, such as `Option<Handle>` as one pointer where `None` is null. Does a type have one such way, or can each function choose? | One for a type | The first such type |
+| **28** | Who may say it for a type that isn't theirs? Two libraries could both do it for `Option<Handle>` | Only the module that declares one of the types in it, here `Handle` | The first such type |
+| **29** | C calls `memcpy(to, 4, from, 4, 9)`. The code tests `n <= len(to)` first. What happens when that fails? | The program stops there, with "Illegal instruction". Nothing was changed, and nobody can overlook it. An error result would have no room in `memcpy`, and C can forget to look | |
+| **30** | `parse.hthr` has an axiom that `digits` doesn't use. May `digits` be built? | Not for now: a file with an axiom, or one that imports it, is refused. Later the kernel could say which axioms a proof uses | |
 | **130** | Where does the editor keep checked modules of files in no project, such as those of `lib/`? Today they go away with the editor, so the first file of `lib/native` is slow each time | The same place as in 25 | |
 | **131** | May `heather check` go on after an error, as the editor does, and report every error? | Yes, next | |
 | **132** | Zed has no panel for extensions. How does it show the goal? | When you hover, and a real panel in VS Code | |
@@ -58,7 +62,8 @@ Reasons: [60 to 69](infrastructure/issue-review-2026-12.md#questions-for-minus),
 [120](native/memory-design.md#16-questions-for-minus), [183](../issues/division-mod-a-prime.md), [184 to 186](native/field-arithmetic-design.md#questions), [270 to 272](native/arm-design.md#questions),
 [240](infrastructure/projects-and-packaging-design.md#6-decisions-for-minus),
 [241](../issues/declarations-in-any-order.md), [242](../issues/testing-architecture.md), [243](../issues/furnace-concurrent-jobs.md),
-[244](../issues/enabling-area-directions.md), [170 and 171](../bench/what-would-help.md), changes 4 and 3. 25 and 26 are in the compiler design on the branch `claude/object-files`.
+[244](../issues/enabling-area-directions.md), [170 and 171](../bench/what-would-help.md), changes 4 and 3,
+[25, 26, 29 and 30](native/compiler-design.md#questions-about-object-files), [27 and 28](native/representations-design.md#questions-for-minus).
 
 ## Needs some thought
 

@@ -30,16 +30,22 @@ struct Checkout(PathBuf);
 impl Checkout {
     fn new(name: &str) -> Self {
         let dir = std::env::temp_dir().join(format!("heather-front-door-{}-{name}", std::process::id())).join("heather");
-        for path in ["lib/std", "lib/native", "examples/first-steps", "examples/compiler-sketch", "examples/tactics-sketch", "book/src/examples", "web/worlds"] {
+        for path in ["lib/std", "lib/native", "lib/x86", "examples/first-steps", "examples/compiler-sketch", "examples/tactics-sketch", "book/src/examples", "web/worlds"] {
             copy(&Path::new(REPO).join(path), &dir.join(path));
         }
         fs::create_dir_all(dir.join("target/release")).unwrap();
         std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_heather"), dir.join("target/release/heather")).unwrap();
+        // Checking the compiler takes a minute, and other tests have done it.
+        let checked = Path::new(REPO).join("target/k1-cache");
+        fs::create_dir_all(&checked).unwrap();
+        fs::create_dir(dir.join("../cache")).unwrap();
+        std::os::unix::fs::symlink(checked.canonicalize().unwrap(), dir.join("../cache/heather")).unwrap();
         Self(dir)
     }
 
     fn run(&self, command: &str) -> (bool, String) {
-        let out = Command::new("sh").args(["-c", command]).current_dir(&self.0).output().unwrap();
+        let out = Command::new("sh").args(["-c", command]).env("XDG_CACHE_HOME", self.0.join("../cache").canonicalize().unwrap())
+            .current_dir(&self.0).output().unwrap();
         (out.status.success(), String::from_utf8([out.stdout, out.stderr].concat()).unwrap())
     }
 

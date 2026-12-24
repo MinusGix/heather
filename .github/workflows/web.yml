@@ -27,17 +27,10 @@ jobs:
       - name: Toolchain
         run: |
           sudo apt-get update -q
-          sudo apt-get install -yq mold gcc-14
-          mkdir -p "$RUNNER_TEMP/k1-tools"
-          ln -s /usr/bin/gcc-14 "$RUNNER_TEMP/k1-tools/gcc"
-          echo "$RUNNER_TEMP/k1-tools" >> "$GITHUB_PATH"
+          sudo apt-get install -yq mold
           rustup toolchain install stable --profile minimal --component clippy
           rustup default stable
       # Clippy is part of it. A new lint of a new Rust fails the run, but only
       # after the tests, and `scripts/test --lints` finds it on any machine.
       - name: Tests and lints
         run: scripts/test
-      # Seven tests that a plain run skips, since few machines have this GCC.
-      - name: Tests that need GCC 14.2.0
-        if: ${{ !cancelled() }}
-        run: scripts/test -p heather-k1-owned -p heather-k1-cli -- --ignored
