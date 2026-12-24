@@ -9,6 +9,8 @@ goes on with the recommendation, since it can be undone later. Look there only f
 
 ### Answered on 24 December
 
+431: a `λ` may take a pattern that always fits, `λ ⟨u, v⟩ => …`. "Though sometimes that much tearing apart is a sign of weirdness" ([what to do then](library/program-and-proof-style.md#5-what-a-finished-file-reads-like)).
+
 430: `apply f; rest` may leave a value open as well as a proof, in programs and in proofs, so `apply Some; n + 1` is `Some(n + 1)`. A value is left only if nothing else determines it, and `e?` and `return` leave the whole function.
 
 429: no word for what a loop keeps. Heather [finds it](../issues/what-a-loop-keeps-is-found.md) where a proof needs it, and a trial found 18 of 21. 32: ℕ kept in a `u64` [waits](native/numbers-in-words.md) until a real program asks for it. An index that is known to be inside is a type, `Index(xs)` ([sketch](../examples/compiler-sketch/place.hthr)). 104: yes, the fast kernel may remember calls, tested as with 100.
@@ -17,17 +19,6 @@ goes on with the recommendation, since it can be undone later. Look there only f
 [one type for a matrix](library/matrices-design.md#one-type-kept-as-it-is-in-memory). With them goes 234: a vector is a type of its own.
 
 ### Needs some thought, and holds up little
-
-#### 431. May a `λ` take a pattern?
-
-Many proofs take what they get apart in their first step. In the regex files it is 43 places in 1,200 lines.
-
-```heather
-λ h => { let ⟨u, v, joined, left, right⟩ := h; … }     // today
-λ ⟨u, v, joined, left, right⟩ => …                     // with a pattern
-```
-
-Only patterns that always fit: a pair, a structure, an `∃`, an `∧`. What has several cases stays a `match`. *Recommended.*
 
 #### 111. May `attempt` change what it is lent?
 
