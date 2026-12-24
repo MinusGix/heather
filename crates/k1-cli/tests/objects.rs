@@ -600,6 +600,70 @@ fn a_file_has_each_function_once() {
     at.run("./caller", &[]);
 }
 
+/// The instructions on vector registers, against the same functions one word at a time. The buffers
+/// end where a page ends that nobody may read.
+const LANES_CALLER: &str = r#"
+#define _DEFAULT_SOURCE
+#include "lanes.h"
+#include <stdio.h>
+#include <stddef.h>
+#include <sys/mman.h>
+#define CHECK(x) do { if (!(x)) { printf("%s at n = %d\n", #x, (int)n); return 1; } } while (0)
+
+static uint64_t next_word(void) { static uint64_t x = 88172645463325252u; x ^= x << 13; x ^= x >> 7; x ^= x << 17; return x; }
+static void *room(uint64_t bytes) {
+    uint8_t *p = mmap(NULL, 8192, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (p == MAP_FAILED || mprotect(p + 4096, 4096, PROT_NONE)) return NULL;
+    for (uint64_t i = 0; i < bytes; i++) p[4096 - bytes + i] = (uint8_t)next_word();
+    return p + 4096 - bytes;
+}
+static uint64_t lane(const uint64_t *xs, uint64_t n, uint64_t i, uint64_t k, uint64_t without) { return i <= n && 4 <= n - i ? xs[i + k] : without; }
+
+int main(void) {
+    for (uint64_t n = 0; n < 200; n++) {
+        uint8_t *bytes = room(n), odd = 0;
+        for (uint64_t i = 0; i < n; i++) odd ^= bytes[i];
+        CHECK(parity(bytes, n) == odd);
+
+        uint64_t count = n % 24, *longs = room(8 * count), i = next_word() % (count + 2), j = n % 7 ? next_word() % (count + 2) : ~(uint64_t)0 - n % 5;
+        uint64_t sum = 0, common = ~(uint64_t)0;
+        for (uint64_t k = 0; k < 4; k++) {
+            uint64_t a = lane(longs, count, i, k, 7);
+            sum += a;
+            common &= a & lane(longs, count, j, k, a);
+        }
+        CHECK(common_bits(longs, count, i, j) == common + sum);
+
+        uint32_t *xs = room(32), *ys = room(32), bits = 0, x = (uint32_t)next_word(), y = x * 69069 + 1, call = 0;
+        for (uint64_t k = 0; k < 8; k++) bits |= (((xs[k] + ys[k] - 3) & 0x00ff00ff) ^ xs[k]) | ys[k];
+        CHECK(mixed(xs, 8, ys, 8) == bits);
+        for (uint64_t k = 0; k < 4; k++) call += (xs[k] ^ y) + xs[k];
+        CHECK(over_a_call(xs, 4, x) == call);
+
+        uint16_t *shorts = room(2 * (8 + count)), factor = (uint16_t)(next_word() | 1);
+        uint32_t product = 1;
+        for (uint64_t k = 0; k < 8; k++) { shorts[count + k] |= 1; product = (uint16_t)(product * (uint16_t)((uint32_t)shorts[count + k] * factor)); }
+        CHECK(products(shorts, 8 + count, factor, count) == product);
+    }
+    /* Two GiB that nobody writes to, but for the last page. */
+    uint64_t n = 268435455, *far = mmap(NULL, 8 * (n + 513), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+    CHECK(far != MAP_FAILED);
+    for (uint64_t k = 0; k < 4; k++) far[n + k] = 5 + 100 * k;
+    CHECK(two_gib_along(far, n + 4) == 620);
+    return 0;
+}
+"#;
+
+#[test]
+fn lanes_give_what_c_gives_one_by_one() {
+    let at = Place::new("lanes");
+    let exports = ["mixed", "products", "parity", "common_bits", "over_a_call", "two_gib_along"].map(|name| ["--export", name]).concat();
+    at.ok(&[&["build", &format!("{ROOT}/lib/native/examples/lanes.hthr"), "--obj", "lanes.o", "--header", "lanes.h"], &exports[..]].concat());
+    at.write("caller.c", LANES_CALLER);
+    at.run("cc", &["-std=c99", "-Wall", "-Wextra", "-Werror", "-O2", "caller.c", "lanes.o", "-o", "caller"]);
+    at.run("./caller", &[]);
+}
+
 /// More words of arguments than C has registers for. The others are on the
 /// stack, from C, between our own functions, and in a loop.
 const MANY: &str = r#"
@@ -873,7 +937,8 @@ fn buffers_and_tables_that_are_chosen_when_the_program_runs() {
     at.write("caller.c", CHOSEN_CALLER);
     let exports = ["pick", "first_of", "down", "or_small", "at", "odd"].map(|name| ["--export", name]).concat();
     at.ok(&[&["build", "chosen.hthr", "--obj", "chosen.o", "--header", "chosen.h"], &exports[..]].concat());
-    let count = fs::read(at.0.join("chosen.o")).unwrap().windows(3).filter(|w| *w == [5, 6, 255]).count();
+    // The table is there once, for all three functions. Zeros follow it, and not where an instruction has the same three bytes.
+    let count = fs::read(at.0.join("chosen.o")).unwrap().windows(5).filter(|w| *w == [5, 6, 255, 0, 0]).count();
     assert_eq!(count, 1);
     // `odd` tests its precondition first, and its own code has another name.
     let names = at.symbols("chosen.o");
@@ -989,13 +1054,66 @@ fn a_text_is_sent_to_its_end_or_the_program_knows_why() {
     assert!(cut.code() == Some(27) && [512, 1024].contains(&there.len()) && text.starts_with(&there), "{cut} {}", there.len());
 }
 
+/// A small `cat`, with the page of the input. It ends with the number of what went wrong.
+const PASSES: &str = r#"import std::std;
+import std::world::input;
+import std::world::linux;
+import std::world::output;
+import std::world::read;
+
+fn pass<R: Read>(input: &mut R, out: &mut Output) {
+    for piece in &mut input {
+        let _ := File::send_all(&mut out, piece);
+    }
+}
+
+fn main(errors: &mut Errors, input: &mut Input<File<StandardInput>>, out: &mut Output) → u8 {
+    pass(&mut input, &mut out);
+    match input.trouble {
+        None => 0,
+        Some(why) => {
+            let _ := errors.write(b"can't read\n");
+            BitVec::resize(why.number, 8)
+        },
+    }
+}
+"#;
+
+#[test]
+fn a_program_reads_its_input_to_the_end() {
+    let at = Place::new("reads");
+    at.write("passes.hthr", PASSES);
+    at.beside(&["build", "passes.hthr", "--proof", "proof.hthr"]);
+    at.beside(&["check", "proof.hthr", "--deny-axioms"]);
+    let start = |program: &str, input: Stdio| Command::new(at.0.join(program)).stdin(input).output().unwrap();
+    // One byte, exactly a page, one more, and several pages.
+    for size in [0, 1, 4096, 4097, 50_000] {
+        let text: Vec<u8> = (0..size).map(|i: u32| (i * i % 251) as u8).collect();
+        fs::write(at.0.join("text"), &text).unwrap();
+        let out = start("passes", fs::File::open(at.0.join("text")).unwrap().into());
+        assert!(out.status.code() == Some(0) && out.stdout == text && out.stderr.is_empty(), "{size}: {}", out.status);
+    }
+    // Linux can't read a directory like a file. That is the error 21.
+    let out = start("passes", fs::File::open(&at.0).unwrap().into());
+    assert_eq!((out.status.code(), &*out.stdout, &*out.stderr), (Some(21), &b""[..], &b"can't read\n"[..]));
+    // Pieces come as they are written, and not when there is a whole page.
+    let slow = Command::new("sh").current_dir(&at.0).args(["-c", "(printf one; sleep 0.2; printf two) | ./passes"]).output().unwrap();
+    assert_eq!((slow.status.code(), &*slow.stdout), (Some(0), &b"onetwo"[..]));
+    // Any `R: Read` will do, and nothing else is needed.
+    at.write("lines.hthr", "import std::std;\nimport std::word;\nimport std::world::read;\n\nfn main<R: Read>(input: &mut R) → u8 {\n    let mut n: u64 := 0;\n    for piece in &mut input { for b in piece { if b = 10 { n := n + 1; } } }\n    BitVec::resize(n, 8)\n}\n");
+    at.beside(&["build", "lines.hthr"]);
+    fs::write(at.0.join("text"), "a line\n".repeat(1234)).unwrap();
+    assert_eq!(start("lines", fs::File::open(at.0.join("text")).unwrap().into()).status.code(), Some(1234 % 256));
+}
+
 #[test]
 fn a_main_that_no_program_can_start_is_refused_with_the_reason() {
     let at = Place::new("mains");
     let again = "fn again(out: &mut Output, n: u64) → Unit decreases n.toNat() { if n = 0 { () } else { let _ := out.send(b\".\"); again(&mut out, n - 1) } }\nfn again_native → Native(again) { by read }\nregister native again_native;\n";
     for (before, main, args, why) in [
-        ("", "fn main(n: u64) {}", &[][..], "a program has nothing to pass for `n: u64`. It can lend `out: &mut Output` and `errors: &mut Errors`"),
+        ("", "fn main(n: u64) {}", &[][..], "a program has nothing to pass for `n: u64`. It can lend `input: &mut Input<File<StandardInput>>`, `out: &mut Output` and `errors: &mut Errors`"),
         ("", "fn main(a: &mut Output, b: &mut Output) { let _ := a.send(b\"a\"); }", &[], "it takes `&mut Output` twice"),
+        ("import std::world::read;\n", "fn main<R: Read>(a: &mut R, b: &mut R) { let _ := a.next(); }", &[], "it takes `&mut Input<File<StandardInput>>` twice"),
         ("", "fn main() → u64 { 42 }", &[], "it returns `u64`, and a program can only return its exit status, a `u8`"),
         (again, "fn main(out: &mut Output) { again(&mut out, 5) }", &[], "it calls itself, or a function that it calls does. So no number says how much stack is enough"),
         ("", "fn other(n: u64) → u64 { n }", &[], "f.hthr has no `fn main`"),

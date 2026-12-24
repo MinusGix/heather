@@ -1268,6 +1268,59 @@ times as many. `Width` has to stay in `value.hthr`: the reader asks for it by it
 
 **One operation came with it: `named(j)`,** what the routine calls the lent thing number `j`. Before, `into` was meant for that. But with `f(&x, &x)` it gives both parameters the same name, and the routine has two owners. `into` stays for a place that goes along without being lent itself, such as an `Option<&mut A>` as a parameter. The outline doesn't have that yet, and refuses it.
 
+#### Part 5: the outline is right
+
+> If a routine of the program returns in some way with some values, then its outline returns too. Register 0 says which way it was, the results are in the registers behind it, and at each place the tree has what the owners have there.
+
+This is proved for whole programs, with branches, blocks, loops, calls to any depth, and every operation but `swap` and `into` (`code_follows`, `routine_right` and `program_answers`, in [`outline_right.hthr`](../../lib/native/owning/proofs/outline_right.hthr)). [`followed.hthr`](../../lib/native/owning/examples/followed.hthr) uses it on a run that makes 42 out of 41.
+
+**It has one condition: a call means the same in both languages only if what is lent for writing is apart from everything else that is lent.** The code gives back one thing after another, and the small language all at once. The code doesn't know that they are apart. The check does. So the theorem asks for `Allowed`: this holds at each call that the run gets to, and each place that is copied is there.
+
+**Two things are missing:**
+
+1. *Whatever passes the check is `Allowed`.* Until this is proved, the theorem says nothing about a program that only passed the check. `call_tests` in `calls_right` has the main step.
+2. *`swap`,* which is a call in the outline.
+
+Programs that ask something from outside, such as a system call, aren't covered either.
+
+What a register shows depends on what the outline knows of the value (`Right`, in [`shown.hthr`](../../lib/native/owning/proofs/shown.hthr)):
+
+| The outline says | The register has |
+| --- | --- |
+| `good` | the number, or the place, with 0 for `None` |
+| `own(j)` | the same, and it is the place of the owner `j` |
+| `named(j, x)`, `seen(…)` | nothing. The *value* is what `named` and `lend` make of those before it |
+| `back(refs)` | the place in our names, while the value is in the names of the routine |
+
+##### Mistakes that the proof found
+
+Each was in the outline or in the operations, and no example had shown it. The program is what would have gone wrong.
+
+| Mistake | The program | Now |
+| --- | --- | --- |
+| `put` looked at the place that is written to, and not at the value that goes there | `let r = longest(x, y); *slot = r;`, where `r` is still in the names of `longest`. The code stores one place, and its outline another | refused: `stores_abroad` |
+| What goes along was lent "for writing", though nobody writes there | `next(it, xs)` for two iterators over one list. The two lists that go along are the same one, and are given back one over the other | a third way, `along`. Lending it for writing is refused: `along_not_written` |
+| `take_back` asked only for the sizes | a routine gives back a list whose stored `&mut` leads to nothing that the caller lent. In the code it is `None` then, and in the outline a hole | `Fine` asks that each reference leads to something lent, and that what wasn't lent for writing is as it was |
+| `step` didn't look at its index, and a branch not at its bit | none that a reader would make. They are words, and words are always there | the outline looks at every argument |
+
+##### The size
+
+| | Expected | Lines |
+| --- | ---: | ---: |
+| Copies, labels, scopes, start and end of a routine, words | 2,350 | 2,400 |
+| The operations | 550 | 700 |
+| `block`, `branch`, `repeat`, and two ways to one label | 250 | 710 |
+| Calls: the trees | 700 | 650 |
+| Calls: the registers, and several ways to return | 600 | 1,330 |
+| Whole programs | not counted | 125 |
+| **So far** | **4,450** | **5,900** |
+| What passes the check is `Allowed` | 300 | open |
+| `swap` | 100 | open |
+
+I was wrong by a third again. In both cases it was the same: the idea was right and short, and I hadn't counted what stands between. Where two ways lead to one label, everything that is known has to be shown again for what both know. And between the caller's registers and the routine's there are the copies of the arguments, the places that are lent, the numbers of the results, and a test for each way to return.
+
+The other way would be that the check reads `Code` directly. Then this part goes away, but the 19,700 lines about the small language would have to be proved again for a language with types, scopes and labels that take values.
+
 #### The order with the other branches
 
 1. **Machine code's `Ty::thing` is on `master`,** so nothing is left to wait for. I repeated the trial there, and part 3 still takes 74 lines in the same 18 files.
@@ -1298,10 +1351,10 @@ My estimates have been too low by half or more nearly every time. So here are tw
 | 2 | 150 | 400, and it was 10 | two cases in about ten proofs. It was two |
 | 3 | 200 | 400, and it was 1,100 | I had counted what the other files need, and not that the sketch's 970 lines had to be written again for the places of the rules |
 | 4 | 300 | 700, and it was 840, and 330 for the programs | half of it is calls, with several ways to return |
-| 5 | 1,000 | 2,500 | calls again: what is lent, seen from both sides |
+| 5 | 1,000 | 2,500, and it is 5,900 so far, with about 400 to go | calls again: what is lent, seen from both sides |
 | 6 | 1,200 | 3,000 | words become bytes, and a cell gets a size |
 
-**Parts 5 and 6 are what I am least sure of.** If 5 passes 3,000 lines, something is wrong, and I stop and say so. The likely reason would be that a call in the outline is one thing and in the code five, and then a call should become one construct in the code too.
+**Parts 5 and 6 were what I was least sure of.** For part 5 I had said that something is wrong if it passes 3,000 lines. It has passed them, and what I had feared didn't happen: that a call is one thing in the outline and five in the code took work and no trick. The lines are above. Part 6 has nothing like it.
 
 **What comes after part 9 and not before:** a function's own variables in memory, which need a place in the frame (machine code), new nodes (`fresh`, which needs [the memory design](../native/memory-design.md)), and slices in the compiler's language, though their proofs are there from part 1 on.
 

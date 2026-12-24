@@ -368,6 +368,9 @@ pub(super) struct Arena {
     pub(super) expectant: bool,
     /// Whether the declaration has a `let`.
     pub(super) has_lets: bool,
+    /// The function that is being defined by a measure, and how many arguments
+    /// it takes besides the proof that the measure goes down.
+    pub(super) itself: Option<super::print::Itself>,
     /// If a hole sees a variable and also gets it as an argument, take the argument.
     presuming: bool,
     /// Comparing the sides of a proof by evaluation. Its calls are there to be
@@ -392,6 +395,9 @@ pub(super) struct Arena {
     /// Closed terms without holes, as the kernel has them.
     pub(super) sent: Memo<ExprId, heather_k1::Expr>,
     pub(super) questions: super::ask::Questions,
+    /// The instances that were tried in this declaration and don't fit, each with
+    /// the type and the instances that were in scope.
+    pub(super) misfits: HashSet<Vec<u64>>,
     /// The same for the current [Arena::rewrite] alone.
     rewritten: super::side::Rewritten,
     seen: super::side::Marks,
@@ -577,8 +583,10 @@ impl Arena {
         self.rollback(Mark(0, 0, 0, Default::default(), Default::default(), (0, 0), [0; 4]));
         self.leaves.clear();
         self.questions.clear();
+        self.misfits.clear();
         self.stated = 0;
         self.has_lets = false;
+        self.itself = None;
         // A declaration's cost must not depend on the ones before it.
         self.shared.clear();
         self.shared.shrink_to(1 << 12);

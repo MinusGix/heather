@@ -57,22 +57,15 @@ namespace Native {
     }
 
     // ## What one says of a loop
-    // It makes at most `most` rounds, and from each state at most `left`. That a loop ends is
-    // known from its test alone, so nothing else is asked about its rounds.
-    inductive Progress(us: List<Ty>): Sort(1) {
-        rounds(most: ℕ, left: Over(us, ℕ))
-    }
-
-    fn Progress::most({ us: List<Ty> }, p: Progress(us)) → ℕ {
-        match p {
-            rounds(most, _) => most,
-        }
-    }
-
-    fn Progress::left({ us: List<Ty> }, p: Progress(us)) → Vals(us) → ℕ {
-        match p {
-            rounds(_, f) => at(us)(f),
-        }
+    // `Inner` is what one says of the loops in its body, and `K` of the loops after it. That a loop
+    // ends is known from its test alone, so nothing else is asked about its rounds.
+    inductive Claim(us: List<Ty>, Inner, Alone, K: Sort(1)): Sort(1) {
+        // At most `most` rounds, and from each state on at most `left`. They all count as much as the
+        // dearest. What comes after the loop is said at the end of `inner`.
+        rounds(most: ℕ, left: Over(us, ℕ), inner: Inner),
+        // Each round has a number, which grows and is at most `most`, and what is said of the loops
+        // in round `i` is about this round only. So the bill has the sum over all `i < most`.
+        each(most: ℕ, number: Over(us, ℕ), inner: ℕ → Alone, then: K)
     }
 
     // The code has no more loops and calls.
@@ -87,7 +80,7 @@ namespace Native {
             set(_, _, _, _, _) with (rest) => rest,
             branch(_, _, _, _, _) with (yes, no) => λ K => yes(no(K)),
             block(_, _, _, _, _) with (first, then) => λ K => first(then(K)),
-            repeat(_, _, us, _, _) with (body) => λ K => Pair<Progress(us), body(K)>,
+            repeat(_, _, us, _, _) with (body) => λ K => Claim(us, body(K), body(End), K),
             call(_, _, _, _, _) => λ K => Pair<ℕ, K>,
         }
     }
@@ -98,16 +91,19 @@ namespace Native {
             set(_, _, _, _, _) with (rest) => rest,
             branch(outs, ts, _, _, b) with (yes, no) => λ K m => no(K, yes(Said(outs, ts, b)(K), m)),
             block(outs, ts, us, _, b) with (first, then) => λ K m => then(K, first(Said(outs, Table::push_all(us)(ts), b)(K), m)),
-            repeat(_, _, _, _, _) with (body) => λ K m => body(K, m.snd),
+            repeat(_, _, _, _, _) with (body) => λ K m => match m {
+                rounds(_, _, inner) => body(K, inner),
+                each(_, _, _, then) => then,
+            },
             call(_, _, _, _, _) => λ K m => m.snd,
         }
     }
 
     // ## What has to be shown
-    // A round either leaves the loop, or makes progress.
-    fn Advances(outs: Ways(), us: List<Ty>, p: Progress(us), s: Vals(us), Q: Left(outs) → Sort, x: Or<Vals(us), Left(outs)>) → Sort {
+    // A round leaves the loop, or goes on with `t` in place of `s`.
+    fn Advances(outs: Ways(), us: List<Ty>, On: Vals(us) → Sort, Q: Left(outs) → Sort, x: Or<Vals(us), Left(outs)>) → Sort {
         match x {
-            Inl(t) => p.left()(t) < p.left()(s),
+            Inl(t) => On(t),
             Inr(y) => Q(y),
         }
     }
@@ -142,8 +138,15 @@ namespace Native {
                     Inr(y) => Q(y),
                 })
             },
-            repeat(outs, ts, us, start, _) with (body) => λ K m e Q => {
-                m.fst.left()(read(us, e)(start)) <= m.fst.most() ∧ Every(us)(λ s => body(K, m.snd, push_vals(us)(ts, e, s), Advances(outs, us, m.fst, s, Q)))
+            repeat(outs, ts, us, start, _) with (body) => λ K m e Q => match m {
+                rounds(most, l, inner) => {
+                    let to_go = at(us)(l);
+                    to_go(read(us, e)(start)) <= most ∧ Every(us)(λ s => body(K, inner, push_vals(us)(ts, e, s), Advances(outs, us, λ t => to_go(t) < to_go(s), Q)))
+                },
+                each(most, i, inner, _) => {
+                    let number = at(us)(i);
+                    number(read(us, e)(start)) <= most ∧ Every(us)(λ s => body(End, inner(number(s)), push_vals(us)(ts, e, s), Advances(outs, us, λ t => number(s) < number(t) ∧ number(t) <= most, Q)))
+                },
             },
             call(outs, ts, f, xs, ls) => λ K m e Q => ∀ x: Left(f.ways), ∀ h: D(f, read(f.params, e)(xs), x), clock(f, read(f.params, e)(xs), x, h) <= m.fst ∧ Q(route(outs, f.ways)(ls, x)),
         }

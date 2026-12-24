@@ -781,9 +781,9 @@ A write to a pipe that nobody reads any more ends the process with SIGPIPE. For 
 - a piece that `read` gave is gone after the next `read`, as its buffer is used again. What a program keeps of it has to be a copy;
 - until ownership is there, a check that no old value of a file is used.
 
-**An order of work that shows something early:** `out.send(b"Hello!\n")` as a whole program, then `File::send_all`, which is a loop with short writes and signals, then `run` with `greet`, then `cat`. By hand the first two and `cat` are done. The compiler does the first, and a `cat` from its input to its output ([a whole program](../native/compiler-design.md#a-whole-program)). Its theorems have the same form.
+**An order of work that shows something early:** `out.send(b"Hello!\n")` as a whole program, then `File::send_all`, which is a loop with short writes and signals, then `run` with `greet`, then `cat`. By hand the first two and `cat` are done. The compiler does the first two, and a `cat` from its input to its output ([a whole program](../native/compiler-design.md#a-whole-program)). Its theorems have the same form.
 
-**There are two programs called `cat`, and both are worth keeping for now.** The compiler's ([`examples/pass`](../../lib/native/examples/pass.hthr), 370 bytes) copies its input to its output, and shows that the way from a function in Heather to the running file is proved. [`Cat`](../../lib/x86/Thread/Programs/Cat.hthr) (824 bytes) opens files by name, tells what went wrong and has a status, but its machine code is by hand.
+**There are two programs called `cat`, and both are worth keeping for now.** The compiler's ([`examples/pass`](../../lib/native/examples/pass.hthr)) copies its input to its output, and shows that the way from a function in Heather to the running file is proved. [`Cat`](../../lib/x86/Thread/Programs/Cat.hthr) (824 bytes) opens files by name, tells what went wrong and has a status, but its machine code is by hand.
 When the compiler can make `Cat::main`, the code by hand and its proofs (`Programs/Cat/`) can go, and the program and its theorem stay. For `Pass` that is so already: only the code by hand in [`Pass`](../../lib/x86/Thread/Programs/Pass.hthr) is no longer needed.
 
 **What is left on this side:**
@@ -791,3 +791,27 @@ When the compiler can make `Cat::main`, the code by hand and its proofs (`Progra
 - *`terminal` for a program that Linux starts.* `Tty` is one file with one number. A program that writes to 1 and reads from 0 has two things, and the theorem about a run doesn't say in what order two things were asked. If 0 and 1 are to be one thing,
   `Numbers::start` has to say so for such a program ([question 154](../questions.md)). A run has its calls in one row, so nothing is missing from the assumptions.
 - *The other calls of the table in point 4*: `fsync`, `renameat`, `unlinkat` and an `openat` that writes are `Request::other` still, and belong to `process`. `copy` needs them.
+
+## 15. Many requests at once
+
+Minus, 2026-12-24: "How will we handle io_uring in due time, new api?"
+
+Today each call waits for its answer. With `io_uring` a program puts many requests in a queue that it shares with Linux, and takes the answers from a second queue, in whatever order they come. That saves a switch into Linux for each call, and one thread can wait for many things.
+
+**Programs that do one thing after another keep the API that they have.** `Files`, `Read` and `Write` say nothing about how a request gets to Linux. A `D: Files<R>` may be a ring that sends "open, read, close" in one go. `cat` stays as it is, with the same theorem.
+
+**A program that wants many things at once needs a new one,** since its meaning is another: the answers have no order. It could be this (a sketch):
+
+```heather
+class Ring<Q> {
+    submit: &mut Q → Request → Ticket,            // `Request::read(file, buffer)`
+    next: &mut Q → Pair<Ticket, Done>,            // one that is finished, whichever it is
+}
+```
+
+- **The buffer goes along with the request and comes back with the answer.** Until then it belongs to Linux, and the program can't touch it. That is what [ownership](ownership-k1-design.md) says about a value that was given away, so nothing new is needed for it. In C this is the usual mistake.
+- **A theorem holds for every order,** as it holds for every answer today. The program is given which request is finished next, and can't know it before.
+- **What is assumed of Linux** is one sentence for each kind of request, the same as for the call that waits, and one more: each ticket is answered once.
+- **The queues are memory that two sides use at the same time.** The machine's side needs what threads need, a store that others see only after what was written before it. So this comes after threads (146 in [the order of work](../infrastructure/parallel-work.md#what-starts-next)).
+
+On top of it, `async` functions or a small scheduler are ordinary library code. Whether Heather gets a word for them is a question for then.

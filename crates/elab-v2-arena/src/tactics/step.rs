@@ -366,11 +366,8 @@ impl Elab<'_, '_> {
         Err(err(format!("rw can't change `{from}` to `{to}` in `{stuck}`: no theorem says that this respects `≈`. One that does can be added with `register rw name;`")).at(first.span))
     }
 
-    /// The equation of a function with `decreases`, whose body isn't of use. It
-    /// is published right after the function and what the two agree on.
-    fn own_equation(&self, id: u32) -> Option<u32> {
-        self.module.declared_name(id + 1).filter(|n| n.ends_with("#agrees")).map(|_| id + 2)
-    }
+    /// The equation of a function with `decreases`, whose body isn't of use.
+    fn own_equation(&self, id: u32) -> Option<u32> { self.module.equations.get(&id).copied() }
 
     /// `x` with the body of a function in the place of each call that can take
     /// a step. A recursive function can if it knows what it takes apart.

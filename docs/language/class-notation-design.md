@@ -327,8 +327,8 @@ until a proof needs it:
 
 - `∑ a <= i < b, f(i)` would be `K.sum(b - a, λ j => f(a + j))`. The current library
   has one sum of that shape, written with the shift. Not built.
-- A sum over a list could be written `∑ x ∈ xs, f(x)`. `sum_map(xs, f)` does it today,
-  for `Nat` only. I did not count how often a class would need it. Not built.
+- A sum over a list is written `∑ x ∈ xs, f(x)`, which is `xs.sum(f)`, for every type with
+  a commutative `+` (`lib/std/data/list/sum.hthr`).
 
 Refused, for `K: Order`: "`∑` needs a type with an instance of `Semiring`, and `K` has none here".
 

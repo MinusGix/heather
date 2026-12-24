@@ -185,7 +185,7 @@ which is cheaper than a held meaning. It could later be
 accessor and the conversion route is kept for it.
 
 **Element types are fixed per declaration** in the first version. A record
-generic in its element (`Vector<A>(cap)`) has a layout that depends on
+generic in its element (`Array<A, cap>`) has a layout that depends on
 `A`'s codec, and generics by specialisation are rung 4's (dogfooding plan
 §4); until then a vector is declared per element type.
 

@@ -179,7 +179,7 @@ impl Module {
         let mut other = self.copy();
         other.scope = scope;
         let mut ast = Cow::Borrowed(ast);
-        other.expand_bounds(&mut ast, root);
+        other.expand_bounds(&mut ast, root).ok()?;
         let (mut scratch, mut found) = (Scratch::default(), vec![]);
         // As for the declaration itself, there are several ways to elaborate it.
         for way in 0..4 {

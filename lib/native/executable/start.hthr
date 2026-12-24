@@ -112,16 +112,8 @@ namespace Elf {
     // ## Registers in memory
     theorem no_index(a, x: Bits(64)): (a + 0) + x = a + x { map_eq(λ(a: Bits(64)) => a + x, _, _, Linear::plus_zero(a)) }
 
-    theorem no_sign(x: Bits(32), h: BitVec::unsigned_lt_bit(x, BitVec::ofNat(2147483648)) = true): Native::signed_far(x) = Bits::zext(64, x) { by bv_decide }
-
-    // A small distance is itself in an address.
-    theorem small_far(k: Nat, small: k < 2147483648): Native::signed_far(BitVec::ofNat(k)) = BitVec::ofNat(k) {
-        have is_: BitVec::toNat(BitVec::ofNat(k, n := 32)) = k := BitVec::toNat_ofNat(32, k, lt_of_lt_of_le(_, _, _, small, le_of_leb(2147483648, 4294967296, Refl())));
-        chain(no_sign(_, eq_subst_l(λ(n: Nat) => leb(Succ(n), 2147483648) = true, is_, leb_true(_, _, small))), map_eq(λ(n: Nat) => BitVec::ofNat(n, n := 64), _, _, is_))
-    }
-
     // Where the store `k` bytes on goes.
-    theorem kept_at(s: Native::Mach, home: Linear, base: s.at(9) = home, k: Nat, small: k < 2147483648): Native::ref_address(s, Native::Ref::mk(9, None, BitVec::ofNat(k))) = BitVec::add(home, BitVec::ofNat(k)) { chain(no_index(s.at(9), _), cong_args(λ(a: Linear)(d: Bits(64)) => BitVec::add(a, d), base, small_far(k, small))) }
+    theorem kept_at(s: Native::Mach, home: Linear, base: s.at(9) = home, k: Nat, small: k < 2147483648): Native::ref_address(s, Native::Ref::mk(9, None, BitVec::ofNat(k))) = BitVec::add(home, BitVec::ofNat(k)) { chain(no_index(s.at(9), _), cong_args(λ(a: Linear)(d: Bits(64)) => BitVec::add(a, d), base, Native::small_far(k, small))) }
 
     theorem later_fits(k, n, m: Nat, h: k + 8 * Succ(n) <= m): 8 + k + 8 * n <= m { by omega }
 

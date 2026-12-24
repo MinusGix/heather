@@ -1,6 +1,6 @@
 ---
 title: A function can't call itself by its full name or with a dot
-status: open
+status: closed
 labels: [lost-in-cutover]
 area: language
 milestone: [none]
@@ -28,3 +28,7 @@ themselves, and for the functions of a `mutual` group.
 ## Done when
 
 The three forms check, and the terms are the same.
+
+## Log
+
+- 2026-12-24: Done: `tri(k)`, `Nat::tri(k)` and `k.tri()` check, and a function of a group calls another one by its full name (`Rose::total` and `Roses::total` in `crates/k1-cli/tests/together.hthr`). With a dot, only a function that stands above can be called: the message for the other direction says how to write it.

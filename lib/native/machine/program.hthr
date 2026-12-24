@@ -394,6 +394,12 @@ namespace Native {
         Layout::mk(conv, sums, λ f => by_part(parts, f, λ _ => (built_at(parts, ms, f)).done.slots, 0), λ f => by_part(parts, f, start_from(ms)(first), given_start(cs)(first + sizes_of(ms), f.name)), all, any_asking(cs))
     }
 
+    // How long the program is: its constants, its routines and its system calls.
+    fn program_size(all: List<BitVec(8)>, parts: List<Part>, ms: List<Built>) → Nat { List::length(in_front(all)) + (sizes_of(ms) + List::length(given_bytes(given_calls(parts)))) }
+
+    // Every distance in a program of less than 2 GiB fits in an instruction.
+    fn below_far_(n: Nat) → Bool { leb(Succ(n), pow(2, 31)) }
+
     // What the compiler makes of a program. If `ok` is false, a test didn't pass, and the
     // bytes mean nothing.
     struct Compiled {
@@ -416,7 +422,7 @@ namespace Native {
         let ms := map(parts, build(conv, sums, all, plans));
         let layout := layout_of(conv, sums, all, parts, ms);
         let lines := lines_from(layout.start, ms)(List::length(in_front(all)));
-        Compiled::mk(and_then(all_built(ms), well_encoded(target, lines)), target, append(in_front(all), append(bytes_of_lines(lines), given_bytes(given_calls(parts)))), layout, callees(parts))
+        Compiled::mk(and_then(all_built(ms), below_far_(program_size(all, parts, ms))), target, append(in_front(all), append(bytes_of_lines(lines), given_bytes(given_calls(parts)))), layout, callees(parts))
     }
 
     // Our own choice of registers.

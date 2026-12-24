@@ -185,7 +185,7 @@ namespace SInt {
 
     fn word_le(n: Nat, x, y: SInt(n)) → Sort { Le(x, y) }
 
-    inst fn linear_order(implicit n: Nat) → LinearOrder<SInt(n)>(word_le(n)) { LinearOrder::mk(PartialOrder::mk(Preorder::mk(λ x => ile_refl(toInt(x)), λ x y z h k => ile_trans(toInt(x), toInt(y), toInt(z), h, k)), λ x y h k => toInt_inj(n, x, y, ile_antisym(toInt(x), toInt(y), h, k))), λ x y => ile_total(toInt(x), toInt(y))) }
+    inst fn linear_order(implicit n: Nat) → Relation::LinearOrder<SInt(n)>(word_le(n)) { Relation::LinearOrder::mk(Relation::PartialOrder::mk(Relation::Preorder::mk(λ x => ile_refl(toInt(x)), λ x y z h k => ile_trans(toInt(x), toInt(y), toInt(z), h, k)), λ x y h k => toInt_inj(n, x, y, ile_antisym(toInt(x), toInt(y), h, k))), λ x y => ile_total(toInt(x), toInt(y))) }
 
     inst fn decidable_order(implicit n: Nat) → DecidableRel<SInt(n)>(word_le(n)) { DecidableRel::mk(λ x y => ile_dec(toInt(x), toInt(y))) }
 }

@@ -15,7 +15,7 @@ fn List::count<A: Compare>(xs: List<A>, a: A) → Nat {
 }
 
 namespace List<A: Compare> {
-    theorem mem_iff_count(xs: List<A>, a: A): Mem(a, xs) ↔ 0 < xs.count(a) {
+    theorem mem_iff_count(xs: List<A>, a: A): a ∈ xs ↔ 0 < xs.count(a) {
         match xs {
             Nil => by ground(),
             Cons(x, t) with (ih) => by ground(ih, A.eq_bit(a, x))
@@ -88,7 +88,7 @@ namespace List<A: Compare> {
 fn Sorted<A: Order>(xs: List<A>) → Sort { Pairwise(xs, A.le) }
 
 namespace Sorted<A: Compare> {
-    theorem head_le({ x, y: A }, { t: List<A> }, h: Sorted([x, ..t]), m: Mem(y, [x, ..t])): x <= y {
+    theorem head_le({ x, y: A }, { t: List<A> }, h: Sorted([x, ..t]), m: y ∈ [x, ..t]): x <= y {
         match m {
             Inl(e) => {
                 rw(e);
@@ -104,8 +104,8 @@ namespace Sorted<A: Compare> {
             (Nil, Cons(y, t)) => λ _ _ same => by ground(same(y), List::count_self(y, t)),
             (Cons(x, s), Nil) => λ _ _ same => by ground(same(x), List::count_self(x, s)),
             (Cons(x, s), Cons(y, t)) => λ hx hy same => {
-                have x_in: Mem(x, [y, ..t]) := List::mem_iff_count([y, ..t], x).mpr(by ground(same(x), List::count_self(x, s)));
-                have y_in: Mem(y, [x, ..s]) := List::mem_iff_count([x, ..s], y).mpr(by ground(same(y), List::count_self(y, t)));
+                have x_in: x ∈ [y, ..t] := List::mem_iff_count([y, ..t], x).mpr(by ground(same(x), List::count_self(x, s)));
+                have y_in: y ∈ [x, ..s] := List::mem_iff_count([x, ..s], y).mpr(by ground(same(y), List::count_self(y, t)));
                 have e: x = y := A.eq_of_le(head_le(hx, y_in), head_le(hy, x_in));
                 rw(e) in same;
                 rw(e, unique(s, t, hx.snd, hy.snd, λ a => by ground(same(a))));
@@ -138,7 +138,7 @@ namespace List<A: Compare> {
         }
     }
 
-    theorem mem_insert(xs: List<A>, x, a: A): Mem(a, xs.insert(x)) → a = x ∨ Mem(a, xs) {
+    theorem mem_insert(xs: List<A>, x, a: A): a ∈ xs.insert(x) → a = x ∨ a ∈ xs {
         match xs {
             Nil => λ h => h,
             Cons(y, t) with (ih) => by ground(List::insert, ih)

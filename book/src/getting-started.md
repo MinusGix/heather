@@ -141,7 +141,7 @@ Hello!
 ```
 
 `send` says how it went, and this program doesn't look at the answer. `main` can also take
-`errors: &mut Errors`, and return its exit status as a `u8`. `heather build hello.hthr` keeps
+`errors: &mut Errors` and an input, `fn main<R: Read>(input: &mut R, …)`, and return its exit status as a `u8`. `heather build hello.hthr` keeps
 the program as a file, `hello`.
 
 The compiler is written in Heather and proved correct, so the machine code does what the function says.

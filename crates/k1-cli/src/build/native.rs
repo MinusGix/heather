@@ -291,7 +291,7 @@ impl Questions {
         let refuse = |why: &str| refusal(export, why);
         let path = format!("{module}::{}", export.name);
         let (signature, params) = self.source(export, module)?;
-        if let Some((_, text)) = params.iter().find(|p| program::only_here(&p.1)) {
+        if let Some((_, text)) = params.iter().find(|p| program::only_here(&p.1, &params)) {
             return Err(refuse(&format!("only a program can lend it `{text}`. `fn main` becomes a program: `heather run main.hthr` starts it")))
         }
         let mentions_nat = params.iter().map(|p| p.1.as_str()).chain(signature.rsplit(')').next()).any(|text| text.split(|c: char| !c.is_alphanumeric()).any(|word| word == "Nat"));

@@ -1,0 +1,302 @@
+// A jump of the code, and its outline: they go to the same label with the same values.
+import std::core;
+import std::core::bool::{ impossible_ft, impossible_tf };
+import std::num::nat;
+import std::num::nat::{ same };
+import std::data::list::list;
+import native::table;
+import native::value;
+import native::owning::rules;
+import native::owning::table;
+import native::owning::check;
+import native::owning::things;
+import native::owning::op;
+import native::owning::outline;
+import self::rules_right;
+import self::things_right;
+import self::seen_as_tree;
+import self::shown;
+import self::words_drawn;
+import self::steps_drawn;
+import self::copies_drawn;
+import self::arrives;
+
+namespace Native {
+    namespace Owning {
+        namespace Outline {
+            // # What the outline says
+            fn code_in(d: Drawn) → Places::Code {
+                match d {
+                    no(_) => Places::Code::skip,
+                    ok(c, _) => c
+                }
+            }
+
+            fn ends_in(d: Drawn) → List<Option<Met>> {
+                match d {
+                    no(_) => Nil,
+                    ok(_, ends) => ends
+                }
+            }
+
+            fn is_drawn(d: Drawn) → Bool {
+                match d {
+                    no(_) => false,
+                    ok(_, _) => true
+                }
+            }
+
+            struct Said(why: Option<Not>, d: Drawn, c: Places::Code, ends: List<Option<Met>>) {
+                none: why == None<Not>,
+                code: d == Drawn::ok(c, ends)
+            }
+
+            theorem said(why: Option<Not>, d: Drawn, c: Places::Code, ends: List<Option<Met>>, e: unless(why, d) == Drawn::ok(c, ends)): Said(why, d, c, ends) {
+                match why generalizing (e) {
+                    None => Said::mk(Refl(), e),
+                    Some(_) => impossible_ft(Places::mapped(is_drawn, e))
+                }
+            }
+
+            theorem same_code({ c, d: Places::Code }, { x, y: List<Option<Met>> }, e: Drawn::ok(c, x) == Drawn::ok(d, y)): Pair<c == d, x == y> { (Places::mapped(code_in, e), Places::mapped(ends_in, e)) }
+
+            struct And_then(d: Drawn, f: Places::Code → List<Option<Met>> → Drawn, c: Places::Code, ends: List<Option<Met>>) {
+                code: Places::Code,
+                inner: List<Option<Met>>,
+                first: d == Drawn::ok(code, inner),
+                then: f(code, inner) == Drawn::ok(c, ends)
+            }
+
+            theorem and_then(d: Drawn, f: Places::Code → List<Option<Met>> → Drawn, c: Places::Code, ends: List<Option<Met>>, e: and_drawn(d, f) == Drawn::ok(c, ends)): And_then(d, f, c, ends) {
+                match d generalizing (e) {
+                    no(_) => impossible_ft(Places::mapped(is_drawn, e)),
+                    ok(x, y) => And_then::mk(x, y, Refl(), e)
+                }
+            }
+
+            // # Where a jump gets to
+            struct Jumps(L: Places::Language(Places::State), code: Places::Code, label: Label, m: Option<Met>, k: Nat, us: List<Ty>, vs: Vals(us), g: Values(), s: Places::State) {
+                x: Option<Nat>,
+                t: Places::State,
+                runs: Places::Runs(L, code)(s, x, t),
+                at_: At_label(label, m, k, us, vs, g, s, x, t)
+            }
+
+            theorem ends_at(l: Nat, m: Met): Places::at_or(only_at(l, m), None)(l) == Some(m) {
+                match l {
+                    Zero => Refl(),
+                    Succ(_) with (ih) => ih
+                }
+            }
+
+            theorem below_all(size, k, n: Nat, h: n < size): n < size + k { by omega }
+
+            theorem first_le(a, b: Nat): a <= a + b { by omega }
+
+            theorem base_below(size, base: Nat): base <= size + base { by omega }
+
+            // The copies alone, with any free registers.
+            theorem values_over({ L: Places::Language(Places::State) }, S: Speaks(L), { a: At }, { size: Nat }, { g: Values() }, { s: Places::State }, sh: Shown(a, size, g, s), us: List<Ty>, base, free: Nat, le: size <= free, le2: base <= free, xs: List<Nat>, vs: Vals(us), args: Args(g, us)(xs, vs), ok: no_values(a, us)(xs) == None<Not>, now: List<Nat>, all_: (n: Nat) → Places::has(now, n) == true → Places::has(sent(a, us, base, xs), n) == true): Exists<Places::State>(|t| Pair<Through(L, hand_over(us, base, free, xs))(s, t), Entered(base, us, vs, Met::mk(Now::these(now), all_good(us)), g, s, t)>) {
+                let H = handed_over(S, us, base, free, xs, vs, s, low_safe(us, s.regs, free)(xs, vs, 0, g, args, |n, v, e| lt_of_lt_of_le(n, size, free, below_size(sh, n, v, e), le)), args_kept(sh, us)(xs, vs, args, ok), le2);
+                ⟨Places::State::mk(H.regs, s.tree), (H.runs, Entered::mk(H.low, |i, v, e| {
+                    rw(good_at(us)(vs, i, v, e));
+                    H.kept(i, v, e)
+                }, |n, in_| sent_right(sh, us, base, xs, vs, args)(n, all_(n, in_))))⟩
+            }
+
+            theorem into_label({ L: Places::Language(Places::State) }, S: Speaks(L), { a: At }, { size: Nat }, { g: Values() }, { s: Places::State }, sh: Shown(a, size, g, s), us: List<Ty>, base, l: Nat, xs: List<Nat>, vs: Vals(us), args: Args(g, us)(xs, vs), ok: no_values(a, us)(xs) == None<Not>, now: List<Nat>, all_: (n: Nat) → Places::has(now, n) == true → Places::has(sent(a, us, base, xs), n) == true): Exists<Places::State>(|t| Pair<Places::Runs(L, one_after(append(hand_over(us, base, size + base, xs), [Places::Code::leave(l)])))(s, Some(l), t), Entered(base, us, vs, Met::mk(Now::these(now), all_good(us)), g, s, t)>) {
+                let ⟨t, h⟩ = values_over(S, sh, us, base, size + base, first_le(size, base), base_below(size, base), xs, vs, args, ok, now, all_);
+                ⟨t, (through_then(L, _, Places::Code::leave(l))(s, t, t, Some(l), h.fst, (Refl(), Refl())), h.snd)⟩
+            }
+
+            theorem all_there(xs, ys: List<Nat>, n: Nat): Places::all_of(xs, |n| Places::has(ys, n)) == true → Places::has(xs, n) == true → Places::has(ys, n) == true {
+                match xs {
+                    Nil => |_, h| impossible_ft(h),
+                    Cons(x, xs) with (ih) => |h| {
+                        let h = Places::and_parts_(_, _, h);
+                        let on: (b: Bool) → same(x, n) == b → Bool::or(b, Places::has(xs, n)) == true → Places::has(ys, n) == true = |b| match b {
+                            true => |e, _| Places::along(|n: Nat| Places::has(ys, n) == true, same_sound(x, n, e), h.fst),
+                            false => |_| ih(h.snd)
+                        };
+                        on(_, Refl())
+                    }
+                }
+            }
+
+            // ## Out of the routine
+            struct Zeroed(L: Places::Language(Places::State), cs: List<Places::Code>, from, count: Nat, s: Places::State) {
+                regs: Nat → Places::Cell,
+                runs: Through(L, cs)(s, Places::State::mk(regs, s.tree)),
+                zero: (n: Nat) → from <= n → n < from + count → regs(n) == Places::Cell::num(0),
+                others: (n: Nat) → Or<n < from, from + count <= n> → regs(n) == s.regs(n)
+            }
+
+            theorem let_does({ L: Places::Language(Places::State) }, S: Speaks(L), d, n: Nat, s: Places::State): Places::Runs(L, let_(d, n))(s, None, Places::State::mk(Places::set(s.regs, d, Places::Cell::num(n)), s.tree)) { (Refl(), S.op(_, s, _, Places::Does::word(d, |_| n, Nil, Nil, s, Refl()))) }
+
+            theorem first_or_later(from, count, n: Nat, a: from <= n, b: n < from + Succ(count)): Or<n == from, Pair<Succ(from) <= n, n < Succ(from) + count>> {
+                match below_or_ge(from, n) {
+                    Inl(_) => Inr((by omega, by omega)),
+                    Inr(_) => Inl(by omega)
+                }
+            }
+
+            theorem out_later(from, count, n: Nat, h: Or<n < from, from + Succ(count) <= n>): Pair<Or<n < Succ(from), Succ(from) + count <= n>, n == from → Empty> {
+                match h {
+                    Inl(_) => (Inl(by omega), |e| by omega),
+                    Inr(_) => (Inr(by omega), |e| by omega)
+                }
+            }
+
+            theorem set_other(regs: Nat → Places::Cell, d: Nat, c: Places::Cell, n: Nat, no: n == d → Empty): Places::set(regs, d, c)(n) == regs(n) { Places::by_reg(n, d, |b: Bool| Places::on_side(b, c, regs(n)) == regs(n), |e| false_elim(no(e)), |_| Refl()) }
+
+            theorem none_between(from, n: Nat, a: from <= n, b: n < from + 0): Empty { by omega }
+
+            theorem zeros_right({ L: Places::Language(Places::State) }, S: Speaks(L), count: Nat): (from: Nat) → (s: Places::State) → Zeroed(L, zeros(from, count), from, count, s) {
+                match count {
+                    Zero => |from, s| Zeroed::mk(s.regs, Refl(), |n, a, b| false_elim(none_between(from, n, a, b)), |_, _| Refl()),
+                    Succ(count) with (ih) => |from, s| {
+                        let t = Places::State::mk(Places::set(s.regs, from, Places::Cell::num(0)), s.tree);
+                        let rest = ih(Succ(from), t);
+                        Zeroed::mk(rest.regs, ⟨t, (let_does(S, from, 0, s), rest.runs)⟩, |n, a, b| match first_or_later(from, count, n, a, b) {
+                            Inl(e) => {
+                                rw(e);
+                                chain(rest.others(from, Inl(one_less(from))), set_here(s.regs, from, _))
+                            },
+                            Inr(h) => rest.zero(n, h.fst, h.snd)
+                        }, |n, h| {
+                            let h = out_later(from, count, n, h);
+                            chain(rest.others(n, h.fst), set_other(s.regs, from, _, n, h.snd))
+                        })
+                    }
+                }
+            }
+
+            // ### Which owners it leaves
+            inductive Given_back(g: Values()): Option<Nat> → Option<Thing> → Sort {
+                none: Given_back(g, None, None),
+                one(n: Nat, o: Thing, there: Owners_at(g, n, o)): Given_back(g, Some(n), Some(o))
+            }
+
+            theorem owners_value(u: Ty, v: Val(u), h: is_owners(u) == true): Value::mk(u, v) == Value::mk(Ty::owning(Kind::owners), things_in(Value::mk(u, v))) {
+                match u generalizing (v, h) {
+                    owning(k) => match k generalizing (v, h) {
+                        owners => Refl(),
+                        _ => impossible_ft(h)
+                    },
+                    _ => impossible_ft(h)
+                }
+            }
+
+            theorem given_back_right(us: List<Ty>, g: Values()): (xs: List<Nat>) → (vs: Vals(us)) → Args(g, us)(xs, vs) → Given_back(g, first_owners(us)(xs), left_owners(us)(vs)) {
+                match us {
+                    Nil => |_, _, _| Given_back::none,
+                    Cons(u, us) with (ih) => |xs, vs, args| match xs {
+                        Nil => false_elim(args),
+                        Cons(x, xs) => {
+                            let on: (b: Bool) → is_owners(u) == b → Given_back(g, Places::on_side(b, Some(x), first_owners(us)(xs)), Places::on_side(b, Some(things_in(Value::mk(u, vs.fst))), left_owners(us)(vs.snd))) = |b| match b {
+                                true => |e| Given_back::one(x, _, chain(args.fst, Places::mapped(Some::<Value>, owners_value(u, vs.fst, e)))),
+                                false => |_| ih(xs, vs.snd, args.snd)
+                            };
+                            on(_, Refl())
+                        }
+                    }
+                }
+            }
+
+            theorem leaves_right({ a: At }, { size: Nat }, { g: Values() }, { s: Places::State }, sh: Shown(a, size, g, s), us: List<Ty>, xs: List<Nat>, vs: Vals(us), args: Args(g, us)(xs, vs), o: Option<Nat>, ok: no_result(a.now, first_owners(us)(xs), o) == None<Not>): Leaves(us, vs, o, g, s.tree) {
+                let on: (m: Option<Nat>) → (l: Option<Thing>) → Given_back(g, m, l) → no_result(a.now, m, o) == None<Not> → match l {
+                    Some(l) => Same_tree(s.tree, l),
+                    None => match o {
+                        None => Unit,
+                        Some(n) => Exists<Thing>(|l| Pair<Owners_at(g, n, l), Same_tree(s.tree, l)>)
+                    }
+                } = |_, _, b| match b {
+                    none => match o {
+                        None => |_| (),
+                        Some(n) => |ok| new_there(sh, n, is_yes(_, _, ok))
+                    },
+                    one(n, l, there_) => |ok| {
+                        let ⟨p, h⟩ = new_there(sh, n, is_yes(_, _, ok));
+                        Places::along(Same_tree(s.tree), owners_inj(one_value(g, n, h.fst, there_)), h.snd)
+                    }
+                };
+                on(_, _, given_back_right(us, g)(xs, vs, args), ok)
+            }
+
+            // ### The registers
+            theorem from_zero(n: Nat): 0 <= n { by omega }
+
+            theorem free_over(size, all, base, k: Nat, h: base + k <= all): base + 0 <= size + all { by omega }
+
+            theorem beyond(size, all, i: Nat): 0 + all <= size + all + i { by omega }
+
+            theorem not_tag(base, i: Nat, h: 1 <= base, e: base + i == 0): Empty { by omega }
+
+            theorem not_tag_(n: Nat, h: 1 <= n, e: n == 0): Empty { by omega }
+
+            theorem out_of_way({ L: Places::Language(Places::State) }, S: Speaks(L), { a: At }, { size: Nat }, { g: Values() }, { s: Places::State }, sh: Shown(a, size, g, s), us: List<Ty>, w, base, all, l: Nat, o: Option<Nat>, xs: List<Nat>, vs: Vals(us), args: Args(g, us)(xs, vs), ok: no_values(a, us)(xs) == None<Not>, left: no_result(a.now, first_owners(us)(xs), o) == None<Not>, one: 1 <= base, fits: base + len(us) <= all): Exists<Places::State>(|t| Pair<Places::Runs(L, one_after(append(way_out(us, w, base, all, size + all, xs), [Places::Code::leave(l)])))(s, Some(l), t), Out(w, base, us, all, o, vs, g, t)>) {
+                let free = size + all;
+                let A = copies_right(S, us)(free, xs, vs, s, low_safe(us, s.regs, free)(xs, vs, 0, g, args, |n, v, e| below_all(size, all, n, below_size(sh, n, v, e))), args_kept(sh, us)(xs, vs, args, ok));
+                let s1 = Places::State::mk(A.regs, s.tree);
+                let Z = zeros_right(S, all)(0, s1);
+                let s2 = Places::State::mk(Z.regs, s.tree);
+                let kept: Kept_from(Z.regs, free, us, vs) = |i, v, e| {
+                    rw(Z.others(free + i, Inr(beyond(size, all, i))));
+                    A.kept(i, v, e)
+                };
+                let B = copies_right(S, us)(base, from_on(free, len(us)), vs, s2, from_on_safe(us)(free, base, 0, free_over(size, all, base, len(us), fits)), from_on_kept(Z.regs, us)(free, vs, kept));
+                let s3 = Places::State::mk(B.regs, s.tree);
+                let t = Places::State::mk(Places::set(B.regs, 0, Places::Cell::num(w)), s.tree);
+                let last = through_both(L, copies(us)(base, from_on(free, len(us))), [let_(0, w)])(s2, s3, t, B.runs, ⟨t, (let_does(S, 0, w, s3), Refl())⟩);
+                let runs = through_both(L, copies(us)(free, xs), _)(s, s1, t, A.runs, through_both(L, zeros(0, all), _)(s1, s2, t, Z.runs, last));
+                ⟨t, (through_then(L, _, Places::Code::leave(l))(s, t, t, Some(l), runs, (Refl(), Refl())), Out::mk(set_here(B.regs, 0, _), |i, v, e| {
+                    rw(set_other(B.regs, 0, Places::Cell::num(w), base + i, |e| not_tag(base, i, one, e)));
+                    B.kept(i, v, e)
+                }, |n, ge, lt, h| chain(set_other(B.regs, 0, _, n, |e| not_tag_(n, ge, e)), chain(match h {
+                    Inl(h) => B.low(n, h),
+                    Inr(h) => B.high(n, h)
+                }, Z.zero(n, from_zero(n), by omega))), leaves_right(sh, us, xs, vs, args, o, left)))⟩
+            }
+
+            // # Every label
+            theorem jump_right({ L: Places::Language(Places::State) }, S: Speaks(L), { a: At }, { size: Nat }, { g: Values() }, { s: Places::State }, sh: Shown(a, size, g, s), label: Label, l: Nat, us: List<Ty>, xs: List<Nat>, vs: Vals(us), args: Args(g, us)(xs, vs), code: Places::Code, ends: List<Option<Met>>, fit: Fits_label(label, size, l, us)): jump_to(label, a, size, l, xs) == Drawn::ok(code, ends) → Jumps(L, code, label, Places::at_or(ends, None)(l), l, us, vs, g, s) {
+                match label generalizing (fit) {
+                    block(base, ts) => {
+                        rw(fit.fst);
+                        |e| {
+                            let S1 = said(_, _, _, _, e);
+                            let c = same_code(S1.code);
+                            let ok = both_none(_, _, S1.none);
+                            let ⟨t, h⟩ = into_label(S, sh, us, base, l, xs, vs, args, ok.snd, sent(a, us, base, xs), |_, h| h);
+                            rw(-c.fst, -c.snd);
+                            Jumps::mk(Some(l), t, h.fst, (Refl(), ⟨_, (ends_at(l, _), h.snd)⟩))
+                        }
+                    },
+                    round(base, ts, now) => {
+                        rw(fit.fst);
+                        |e| {
+                            let S1 = said(_, _, _, _, e);
+                            let c = same_code(S1.code);
+                            let ok = both_none(_, _, S1.none);
+                            let new = is_yes(_, _, (both_none(_, _, ok.fst)).snd);
+                            let ⟨t, h⟩ = into_label(S, sh, us, base, l, xs, vs, args, ok.snd, now, |n| all_there(now, _, n)(new));
+                            rw(-c.fst);
+                            Jumps::mk(Some(l), t, h.fst, (Refl(), h.snd))
+                        }
+                    },
+                    way(w, base, ts, all, o) => {
+                        rw(fit.fst);
+                        |e| {
+                            let S1 = said(_, _, _, _, e);
+                            let c = same_code(S1.code);
+                            let ok = both_none(_, _, (both_none(_, _, S1.none)).snd);
+                            let ⟨t, h⟩ = out_of_way(S, sh, us, w, base, all, l - w, o, xs, vs, args, ok.snd, ok.fst, fit.snd.fst, fit.snd.snd.fst);
+                            rw(-c.fst);
+                            Jumps::mk(Some(l - w), t, h.fst, (Refl(), h.snd))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

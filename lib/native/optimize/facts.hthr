@@ -39,7 +39,8 @@ namespace Native {
                 bit => Option<Bool>,
                 owning(_) => Unit,
                 buffer(_) => Length,
-                thing(_) => Unit
+                thing(_) => Unit,
+                lanes(_, _) => Unit
             }
         }
 
@@ -49,7 +50,8 @@ namespace Native {
                 bit => |k, b| Agrees(k, b),
                 owning(_) => |_, _| Unit,
                 buffer(_) => |l, xs| Pair<l.least <= len(xs), at_most_some(len(xs), l.most)>,
-                thing(_) => |_, _| Unit
+                thing(_) => |_, _| Unit,
+                lanes(_, _) => |_, _| Unit
             }
         }
 
@@ -59,7 +61,8 @@ namespace Native {
                 bit => None,
                 owning(_) => (),
                 buffer(_) => Length::mk(0, None),
-                thing(_) => ()
+                thing(_) => (),
+                lanes(_, _) => ()
             }
         }
 
@@ -69,7 +72,8 @@ namespace Native {
                 bit => |_| (),
                 owning(_) => |_| (),
                 buffer(_) => |_| (nonneg(_), ()),
-                thing(_) => |_| ()
+                thing(_) => |_| (),
+                lanes(_, _) => |_| ()
             }
         }
 
@@ -114,7 +118,8 @@ namespace Native {
                 bit => |a, b| first_some(a, b),
                 owning(_) => |_, _| (),
                 buffer(_) => |a, b| Length::mk(max(a.least, b.least), least_some(a.most, b.most)),
-                thing(_) => |_, _| ()
+                thing(_) => |_, _| (),
+                lanes(_, _) => |_, _| ()
             }
         }
 
@@ -124,7 +129,8 @@ namespace Native {
                 bit => |a, b, v, i, j| first_some_right(a, b, v, i, j),
                 owning(_) => |_, _, _, _, _| (),
                 buffer(_) => |a, b, _, i, j| (max_le(a.least, b.least, _, i.fst, j.fst), least_some_right(a.most, b.most, _)(i.snd, j.snd)),
-                thing(_) => |_, _, _, _, _| ()
+                thing(_) => |_, _, _, _, _| (),
+                lanes(_, _) => |_, _, _, _, _| ()
             }
         }
 
@@ -135,7 +141,8 @@ namespace Native {
                 bit => |k| k,
                 owning(_) => |_| None,
                 buffer(_) => |_| None,
-                thing(_) => |_| None
+                thing(_) => |_| None,
+                lanes(_, _) => |_| None
             }
         }
 
@@ -147,7 +154,8 @@ namespace Native {
                 bit => |_, _, i| i,
                 owning(_) => |_, _, _| (),
                 buffer(_) => |_, _, _| (),
-                thing(_) => |_, _, _| ()
+                thing(_) => |_, _, _| (),
+                lanes(_, _) => |_, _, _| ()
             }
         }
 
@@ -157,7 +165,8 @@ namespace Native {
                 bit => |b| Some(b),
                 owning(_) => |_| (),
                 buffer(_) => |xs| Length::mk(len(xs), Some(len(xs))),
-                thing(_) => |_| ()
+                thing(_) => |_| (),
+                lanes(_, _) => |_| ()
             }
         }
 
@@ -167,7 +176,8 @@ namespace Native {
                 bit => |_| Refl(),
                 owning(_) => |_| (),
                 buffer(_) => |_| (le_refl(_), le_refl(_)),
-                thing(_) => |_| ()
+                thing(_) => |_| (),
+                lanes(_, _) => |_| ()
             }
         }
 
@@ -188,7 +198,8 @@ namespace Native {
                 bit => |a, b| new_some(a, b),
                 owning(_) => |_, _| false,
                 buffer(_) => |a, b| Bool::or(leb(Succ(b.least), a.least), new_some(a.most, b.most)),
-                thing(_) => |_, _| false
+                thing(_) => |_, _| false,
+                lanes(_, _) => |_, _| false
             }
         }
 

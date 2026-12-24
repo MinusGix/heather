@@ -2,6 +2,8 @@
 // whether there is a path, although there can be infinitely many of them.
 //
 // It is the least `s` with `s = {a} ∪ {b | an edge from s leads to b}`.
+//
+// workaround: [[set-literal-as-first-argument]]. `[x]` will do where this says `FinSet::of([x])` as the first argument.
 export import self::path;
 export import self::solve;
 import std::tactic::ground;
@@ -10,7 +12,7 @@ namespace Graph<V: Compare> {
     // The nodes that an edge from `s` leads to.
     fn after(g: Graph<V>, s: FinSet<V>) → FinSet<V> { g.nodes.filter(λ b => s.any(λ a => g.edge(a, b))) }
 
-    theorem has_after(g: Graph<V>, s: FinSet<V>, b: V): g.after(s).has(b) = true ↔ (∃ a: V, s.has(a) = true ∧ g.edge(a, b) = true) {
+    theorem has_after(g: Graph<V>, s: FinSet<V>, b: V): b ∈ g.after(s) ↔ (∃ a ∈ s, g.edge(a, b)) {
         let some := FinSet::any_iff(s, λ a => g.edge(a, b));
         rw(FinSet::has_filter(g.nodes, λ b => s.any(λ a => g.edge(a, b)), b));
         ⟨λ h => some.mp(by ground()), λ h => {
@@ -19,41 +21,41 @@ namespace Graph<V: Compare> {
         }⟩
     }
 
-    theorem after_mono(g: Graph<V>, { s, t: FinSet<V> }, h: s <= t): g.after(s) <= g.after(t) {
+    theorem after_mono(g: Graph<V>, { s, t: FinSet<V> }, h: s ⊆ t): g.after(s) ⊆ g.after(t) {
         λ b m => {
             let ⟨a, there, e⟩ := g.has_after(s, b).mp(m);
             g.has_after(t, b).mpr(⟨a, h(a, there), e⟩)
         }
     }
 
-    theorem after_le(g: Graph<V>, s: FinSet<V>): g.after(s) <= g.nodes {
+    theorem after_le(g: Graph<V>, s: FinSet<V>): g.after(s) ⊆ g.nodes {
         λ b m => {
             let ⟨a, _, e⟩ := g.has_after(s, b).mp(m);
             g.ends(e).right
         }
     }
 
-    fn reach(g: Graph<V>, a: V) → FinSet<V> { FinSet::least(λ s => FinSet::single(a) | g.after(s), FinSet::single(a) | g.nodes) }
+    fn reach(g: Graph<V>, a: V) → FinSet<V> { FinSet::least(λ s => [a] ∪ g.after(s), [a] ∪ g.nodes) }
 
-    theorem reach_eq(g: Graph<V>, a: V): FinSet::single(a) | g.after(g.reach(a)) = g.reach(a) {
+    theorem reach_eq(g: Graph<V>, a: V): [a] ∪ g.after(g.reach(a)) = g.reach(a) {
         FinSet::least_eq(λ s t h => FinSet::union_mono(FinSet::le_refl(_), g.after_mono(h)), FinSet::union_mono(FinSet::le_refl(_), g.after_le(_)))
     }
 
-    theorem has_reach(g: Graph<V>, a, b: V): g.reach(a).has(b) = true ↔ Reaches(g, a, b) {
-        have step: (∀ x: V, g.reach(a).has(x) = (FinSet::single(a).has(x) || g.after(g.reach(a)).has(x))) := λ x => {
-            have same: (FinSet::single(a) | g.after(g.reach(a))).has(x) = g.reach(a).has(x) := by rw(g.reach_eq(a));
-            by ground(same, FinSet::has_union(FinSet::single(a), g.after(g.reach(a)), x))
+    theorem has_reach(g: Graph<V>, a, b: V): b ∈ g.reach(a) ↔ Reaches(g, a, b) {
+        have step: (∀ x: V, g.reach(a).has(x) = (FinSet::of([a]).has(x) || g.after(g.reach(a)).has(x))) := λ x => {
+            have same: ([a] ∪ g.after(g.reach(a))).has(x) = g.reach(a).has(x) := by rw(g.reach_eq(a));
+            by ground(same, FinSet::has_union(FinSet::of([a]), g.after(g.reach(a)), x))
         };
-        have sound: (∀ x: V, g.reach(a).has(x) = true → Reaches(g, a, x)) := FinSet::least_keeps(
-            λ s => FinSet::single(a) | g.after(s),
-            FinSet::single(a) | g.nodes,
-            λ s => ∀ x: V, s.has(x) = true → Reaches(g, a, x),
+        have sound: (∀ x ∈ g.reach(a), Reaches(g, a, x)) := FinSet::least_keeps(
+            λ s => [a] ∪ g.after(s),
+            [a] ∪ g.nodes,
+            λ s => ∀ x ∈ s, Reaches(g, a, x),
             λ x none => impossible_ft(none),
             λ s ih x m => if same: x = a {
                 rw(same);
                 Reaches::refl(g, a)
             } else {
-                let ⟨y, there, e⟩ := g.has_after(s, x).mp(by ground(FinSet::has_union(FinSet::single(a), g.after(s), x), FinSet::has_single(a, x), same, m));
+                let ⟨y, there, e⟩ := g.has_after(s, x).mp(by ground(FinSet::has_union(FinSet::of([a]), g.after(s), x), FinSet::has_single(a, x), same, m));
                 Reaches::trans(ih(y, there), Reaches::edge(e))
             },
         );

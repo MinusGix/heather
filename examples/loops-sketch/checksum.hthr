@@ -1,0 +1,58 @@
+// Two loops, one after the other. What the first keeps is where the second starts, and the proof says it in this order.
+// The program is the one of bench/programs/checksum/checksum.hthr.
+import std::word;
+import std::data::lanes;
+import std::core::loop;
+import std::tactic::ground;
+import loops;
+
+// Sixteen totals side by side, and then what is left one by one.
+fn checksum(xs: List<u32>) → u32 {
+    let n: u64 = BitVec::ofNat(len(xs));
+    let mut totals: Lanes<u32, 16> = Lanes::all(16, 0);
+    let mut i: u64 = 0;
+    while i.toNat() + 16 <= n.toNat() {
+        totals := Lanes::both(λ a b => a + b, totals, Lanes::load(xs, i.toNat(), 16, by omega));
+        i := i + 16;
+    }
+    let mut total = Lanes::together(λ a b => a + b, 0, totals);
+    while i < n {
+        total := total + xs[i];
+        i := i + 1;
+    }
+    total
+}
+
+// Both add up the list.
+fn sum(xs: List<u32>) → u32 { foldr(xs, λ a b => a + b, 0) }
+
+theorem checksum_adds(xs: List<u32>, fits: len(xs) < 2 ^ 64): checksum(xs) == sum(xs) {
+    let laws: CommMonoid<u32>(λ a b => a + b) := BitVec::add_monoid;
+    let left := CommMonoid::left(laws, xs);
+    let together := λ(totals: Lanes<u32, 16>) => Lanes::together(λ a b => a + b, 0, totals);
+
+    // while i + 16 <= n
+    have ⟨by_sixteen, _⟩ := Loop::while_keeps(checksum::loop(xs), Refl(), λ s => Refl(), λ now => match now {
+        (totals, i) => together(totals) + left(i.toNat()) = sum(xs)
+    }, (Lanes::all(16, 0), 0), start = chain(BitVec::zero_add(sum(drop(xs, 0))), cong_fn(sum, drop_zero(xs))), round = ?sixteen);
+    ?sixteen := λ now more so_far => {
+        have next: (now.snd + 16).toNat() = now.snd.toNat() + 16 := by omega;
+        rw(next);
+        chain(CommMonoid::take_lanes(laws, now.fst, xs, now.snd.toNat(), _), so_far)
+    };
+    let (totals, i) := Loop::run(checksum::loop(xs), (Lanes::all(16, 0), 0));
+
+    // while i < n
+    have ⟨whole, over⟩ := Loop::while_keeps(checksum::loop2(xs), Refl(), λ s => Refl(), λ now => match now {
+        (i, total) => total + left(i.toNat()) = sum(xs)
+    }, (i, together(totals)), start = by_sixteen, round = ?one);
+    ?one := λ now more so_far => {
+        have next: (now.fst + 1).toNat() = Succ(now.fst.toNat()) := by omega;
+        rw(next);
+        chain(CommMonoid::take_one(laws, xs, now.fst.toNat(), _, now.snd), so_far)
+    };
+    let (i, total) := Loop::run(checksum::loop2(xs), (i, together(totals)));
+
+    have none: left(i.toNat()) = 0 := CommMonoid::none_left(laws, xs, i.toNat(), by omega);
+    trans(_, _, _, flip(BitVec::add_zero(total)), chain(cong_fn(BitVec::add(total), flip(none)), whole))
+}

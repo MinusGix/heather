@@ -1,0 +1,157 @@
+//! Declarations that call themselves, and what is said where nothing shows that this ends.
+mod programs;
+use programs::{check, check_files, wrong_refusals};
+
+#[test]
+fn a_function_calls_itself_wherever_that_ends() {
+    let (ok, text) = check("recursion", &[include_str!("recursion.hthr").to_owned()]).remove(0);
+    assert!(ok, "{text}");
+}
+
+const LIBRARY: &str = "import std::core; import std::num; import std::data;\n";
+const NOT_SHOWN: &str = "is the function that is being declared here, and nothing shows that the recursion ends.";
+
+/// Each source, and what its message has to say.
+#[test]
+fn recursion_that_may_not_end_is_refused() {
+    wrong_refusals("recursion-refused", LIBRARY, &[
+        ("fn f(n: ℕ) → ℕ { if n = 7 { 0 } else { f(n - 1) } }",
+            &format!(":2:40: error: `f` {NOT_SHOWN} `n` doesn't get smaller at each call (omega: counterexample to n - 1 < n [n = 0]). \
+                If another number does, write it after the type, as in `decreases n`\n")),
+        ("fn f(n, m: ℕ) → ℕ { if n < m { f(n + 1, m + 1) } else { 0 } }",
+            &format!("`f` {NOT_SHOWN} None of these gets smaller at each call: `n`, `m`, ")),
+        ("fn f(xs: List<ℕ>) → ℕ { Succ(match xs { Nil => 0, Cons(x, r) => f(Cons(0, r)) }) }",
+            &format!("`f` {NOT_SHOWN} `len(xs)` doesn't get smaller at each call")),
+        // Without a call there is nothing to look for.
+        ("fn f(n: ℕ) → ℕ { let g := f; 3 }",
+            &format!(":2:27: error: `f` {NOT_SHOWN} It does if each call is on a part of a parameter")),
+        // The equation would have a name that is there already.
+        ("theorem f_eq: 1 = 1 { Refl() } fn f(n: ℕ) → ℕ { if n = 0 { 0 } else { f(n / 2) } }",
+            ":2:35: error: the recursion of `f` ends because a number gets smaller, and such a function comes with the equation `f_eq`. This module already declares that name\n"),
+        // One that is written down is the only one that is tried.
+        ("fn f(n, m: ℕ) → ℕ decreases m { if 0 < n { f(n - 1, m) } else { 0 } }",
+            "decreases proof failed for `f`: omega: counterexample to m < m [m = 0"),
+        ("theorem t(n: ℕ): n = n decreases n { t(n) }",
+            "decreases proof failed for `t`: omega: counterexample to n < n [n = 0]\n"),
+        // The other values keep what is known about the ones that are matched.
+        ("fn f(xs, ys: List<ℕ>) → ℕ decreases len(xs) { match (xs, ys) { (Cons(_, _), Cons(_, r)) => f(xs, ys), _ => 0 } }",
+            "decreases proof failed for `f`: omega: counterexample to"),
+        // Errors in the body are told once, though it is read once per constructor.
+        ("fn f(n: ℕ) → ℕ { let z := 1; match n { 0 => 0, 0 => 1, k + 1 => f(k) } }",
+            ":2:53: error: duplicate arm or unreachable pattern\n"),
+        ("fn f(n: ℕ) → ℕ { let z := 1; match n { 0 => 0, k + 1 => f(k) + missing } }",
+            ":2:64: error: unknown name `missing`\n"),
+    ]);
+}
+
+/// A message leaves out the proof that comes with each call.
+#[test]
+fn a_call_is_shown_as_it_is_written() {
+    wrong_refusals("recursion-shown", LIBRARY, &[
+        ("fn half(n: ℕ) → ℕ { if h: 1 < n { have k: half(n - 2) ≤ 3 := by omega; 1 } else { 0 } }",
+            "error: omega: counterexample to half(n - 2) <= 3 [half(n - 2) = 4, n = 2]\n"),
+        ("fn half(n: ℕ) → ℕ { if h: 1 < n { have k: half(n - 2) ≤ 3 := ?goal; 1 } else { 0 } }",
+            ":2:62: error: unsolved hole `?goal`\n"),
+        ("fn half(n: ℕ) → ℕ { if h: 1 < n { have k: half(n - 2) ≤ 3 := ?goal; 1 } else { 0 } }",
+            "\ngoal: half(n - 2) <= 3\n"),
+        ("fn f(n: ℕ) → ℕ { let y := 3; match n { 0 => 0, k + 1 => ?goal } }",
+            "error: unsolved hole `?goal`\n"),
+    ]);
+}
+
+/// Another module sees the function and its equation, also when the first one
+/// comes from the cache.
+#[test]
+fn a_measure_that_was_found_is_there_for_others() {
+    let sources = [
+        "import std::core; import std::num; fn thirds(n: ℕ) → ℕ { if 2 < n { thirds(n - 3) + 1 } else { 0 } }
+            theorem small(n: ℕ): thirds(n) ≤ n { rw(thirds_eq(n)); if 2 < n { have h := small(n - 3); by omega } else { by omega } }".to_owned(),
+        "import std::core; import std::num; import a; theorem ten: thirds(10) = 3 { Refl() }
+            theorem step(n: ℕ, h: 2 < n): thirds(n) = thirds(n - 3) + 1 { rw(thirds_eq(n)); if 2 < n { Refl() } else { by omega } }
+            theorem least(n: ℕ): thirds(n) ≤ n + 1 { have h := small(n); by omega }".to_owned(),
+    ];
+    for _ in 0..2 {
+        let (ok, text) = check_files("recursion-others", &sources);
+        assert!(ok, "{text}");
+    }
+}
+
+#[test]
+fn neighbours_call_each_other() {
+    let (ok, text) = check("together", &[include_str!("together.hthr").to_owned()]).remove(0);
+    assert!(ok, "{text}");
+}
+
+/// What is made for a group isn't counted.
+#[test]
+fn a_group_counts_as_what_is_written() {
+    let group = "fn f(n: ℕ) → ℕ { match n { Zero => 0, Succ(k) => g(k) } } fn g(n: ℕ) → ℕ { match n { Zero => 0, Succ(k) => f(k) } }";
+    let counts: Vec<usize> = check("together-count", &[LIBRARY.to_owned(), format!("{LIBRARY}{group}")]).into_iter().map(|(ok, text)| {
+        assert!(ok, "{text}");
+        text.split_once("checked ").unwrap().1.split_once(' ').unwrap().0.parse().unwrap()
+    }).collect();
+    assert_eq!(counts[1], counts[0] + 2);
+}
+
+const ROSES: &str = "mutual { inductive Rose { Node(label: ℕ, kids: Roses) } inductive Roses { RNil, RCons(head: Rose, tail: Roses) } } ";
+
+#[test]
+fn wrong_groups_are_refused() {
+    let roses = |text: &str| format!("{ROSES}{text}");
+    let [dotted, missing_arm, foreign_arm] = [
+        "fn Rose::total(r: Rose) → ℕ { match r { Node(l, k) => l + k.total() } } fn Roses::total(r: Roses) → ℕ { match r { RNil => 0, RCons(h, t) => h.total() } }",
+        "fn empty(r: Roses) → Bool { match r { RNil => true } }",
+        "fn empty(r: Roses) → Bool { match r { Node(a, b) => true, _ => false } }",
+    ].map(roses);
+    wrong_refusals("together-refused", LIBRARY, &[
+        ("fn f(n: ℕ) → ℕ { g(n) } fn g(n: ℕ) → ℕ { f(n) }",
+            ":2:4: error: nothing shows that the recursion of `f`, `g` ends, which are defined together. Write a number that gets smaller at each call \
+                after the type of each, as in `decreases n`. With `n` for `f`, `n` for `g` it fails `f` and `g` call each other, and the number stays the same all the way round\n"),
+        ("fn f(n: ℕ) → ℕ decreases n { g(n + 1) } fn g(n: ℕ) → ℕ decreases n { f(n) }",
+            "decreases proof failed for `g`: omega: counterexample to n + 1 < n"),
+        ("fn f(b: Bool) → ℕ { g(b) } fn g(b: Bool) → ℕ { f(b) }",
+            "`f` calls itself through the functions next to it, and no parameter of it is a number or has a size that could get smaller."),
+        ("fn f(n: ℕ) → ℕ { let h := g; 0 } fn g(n: ℕ) → ℕ { f(n) }",
+            "error: recursive reference to `g` must be directly called\n"),
+        ("fn f(n: ℕ) → ℕ { match n { Zero => 0, Succ(k) => g(k) } } fn g(n: ℕ) → Type { match n { Zero => ℕ, Succ(k) => { let x := f(k); ℕ } } }",
+            "error: `f` and `g` call each other, and what they give back is in different universes. That isn't supported yet\n"),
+        // The parameters are read twice, and told once.
+        ("fn f(n: Nope) → ℕ { g(n) } fn g(n: ℕ) → ℕ { f(n) }", ":2:9: error: unknown name `Nope`\n"),
+        ("fn f(n: ℕ) → ℕ { match n { Zero => 0, Succ(k) => g(k, true) } } fn g(n, m: ℕ) → ℕ { match n { Zero => 0, Succ(k) => f(k) } }",
+            "error: type mismatch\n"),
+        ("theorem f_eq: 1 = 1 { Refl() } fn f(n: ℕ) → ℕ { match n { Zero => 0, Succ(k) => g(k) } } fn g(n: ℕ) → ℕ { match n { Zero => 0, Succ(k) => f(k) } }",
+            "`f_eq`"),
+        // Only neighbours are defined together.
+        ("fn f(n: ℕ) → ℕ { match n { Zero => 0, Succ(k) => g(k) } } theorem between: 1 = 1 { Refl() } fn g(n: ℕ) → ℕ { f(n) }",
+            "error: unknown name `g`. It is declared further down, and only what is above can be used. Functions that call each other have to stand next to each other, and so do such theorems\n"),
+        (&dotted, "error: unknown field or method `total` on `Roses`. It is declared further down. If `Roses::total` stands next to this one and they call each other, write this call as `Roses::total(…)`\n"),
+        // A call is shown as it is written.
+        ("fn f(n: ℕ) → ℕ { match n { Zero => 0, Succ(k) => { have h: g(k) ≤ 3 := ?goal; 1 } } } fn g(n: ℕ) → ℕ { match n { Zero => 0, Succ(k) => f(k) } }",
+            "\ngoal: g(k) <= 3\n"),
+        (&missing_arm, "error: missing arm"),
+        (&foreign_arm, "error: `Node` isn't a constructor of `Roses`. It has `RNil`, `RCons`."),
+    ]);
+}
+
+/// The same from another module, which finds the names, the equations and what
+/// is private, also when the first one comes from the cache.
+#[test]
+fn others_use_functions_that_call_each_other() {
+    let sources = [
+        "import std::core; import std::num;
+            fn even<A>(a: A, n: ℕ) → Bool { match n { Zero => true, Succ(k) => odd(a, k) } }
+            priv fn odd<A>(a: A, n: ℕ) → Bool { match n { Zero => false, Succ(k) => even(a, k) } }
+            fn Go::there(n, sum: ℕ) → ℕ { match n { Zero => sum, Succ(k) => Go::back(k, sum + 1) } }
+            fn Go::back(n, sum: ℕ) → ℕ { match n { Zero => sum, Succ(k) => Go::there(k, sum + 1) } }".to_owned(),
+        "import std::core; import std::num; import a; theorem six: even(true, 6) = true { Refl() }
+            theorem step(n: ℕ): Go::there(Succ(n), 0) = Go::back(n, 1) { Go::there_eq(Succ(n), 0) }
+            theorem seven: Go::there(5, 2) = 7 { by simp }".to_owned(),
+    ];
+    for _ in 0..2 {
+        let (ok, text) = check_files("together-others", &sources);
+        assert!(ok, "{text}");
+    }
+    let hidden = [sources[0].clone(), "import std::core; import std::num; import a; theorem five: odd(true, 5) = true { Refl() }".to_owned()];
+    let (ok, text) = check_files("together-hidden", &hidden);
+    assert!(!ok && text.contains("name `odd` is private or not exported"), "{text}");
+}

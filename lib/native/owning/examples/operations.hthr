@@ -76,15 +76,15 @@ namespace Native {
             // let r = pick(&mut xs[0].b, &mut xs[1].b); *r := 5;
             fn a_and_b() → Vals([ref_ty(false), ref_ty(false)]) { (field_b(0, start()), (field_b(1, start()), ())) }
 
-            fn seen() → Thing { compute(Op::lend([false, false]))((start(), a_and_b())) }
+            fn seen() → Thing { compute(Op::lend([How::write, How::write]))((start(), a_and_b())) }
 
             theorem what_it_sees(): seen() == Thing::node(Thing::beside(number(40), Thing::beside(number(50), Thing::end))) { Refl() }
 
-            fn mine(p: Place()) → Place() { compute(Op::into(false, [false, false]))((p, a_and_b())) }
+            fn mine(p: Place()) → Place() { compute(Op::into(false, [How::write, How::write]))((p, a_and_b())) }
 
-            fn back_again(p: Place()) → Place() { compute(Op::out_of(false, [false, false]))((p, a_and_b())) }
+            fn back_again(p: Place()) → Place() { compute(Op::out_of(false, [How::write, How::write]))((p, a_and_b())) }
 
-            fn afterwards() → Thing { compute(Op::take_back([false, false]))((start(), (write(mine(field_b(0, start())), 9, seen()), a_and_b()))) }
+            fn afterwards() → Thing { compute(Op::take_back([How::write, How::write]))((start(), (write(mine(field_b(0, start())), 9, seen()), a_and_b()))) }
 
             fn done() → Thing { write(back_again(mine(field_b(1, start()))), 5, afterwards()) }
 

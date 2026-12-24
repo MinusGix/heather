@@ -1,6 +1,6 @@
 ---
 title: `by read` for a program that reads and writes
-status: open
+status: closed
 labels: [k1,native,reader]
 area: heather-in-heather
 milestone: [none]

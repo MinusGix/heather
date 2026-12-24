@@ -132,12 +132,13 @@ heather build hello.hthr && ./hello
 
 In a project, `heather run` starts `main` of `src/main.hthr`, and `heather build` writes `target/<name>`.
 
-- `main` is lent what it takes: `out: &mut Output`, `errors: &mut Errors`, both or nothing. The type says which one it is.
+- `main` is lent what it takes, and the type says which one it is: `out: &mut Output`, `errors: &mut Errors`, and `input: &mut Input<File<StandardInput>>` from `std::world::input`, each once at most.
+- `for piece in &mut input { … }` gets what comes, in pieces of up to 4096 bytes, until there is no more. If that is all `main` does with it, any `R: Read` will do: `fn main<R: Read>(input: &mut R, …)`. Otherwise `input.trouble` says afterwards whether reading failed.
 - If it returns a `u8`, that is the exit status. Otherwise the status is 0.
 - It decides what happens if Linux can't write. The program above ends with 1 if its disk is full.
 - The proof (`--proof <file>` keeps it) covers the whole file: when Linux starts it, the program asks for exactly what `main` asks for and then for its end, whatever Linux answers.
   [What it rests on](../../docs/trust-base.md#programs-that-heather-run-starts) is what is written down about Linux and the processor.
-- Not there yet: the arguments of the command line, input and files. A function that calls itself is refused, since no number says how much stack it needs.
+- Not there yet: the arguments of the command line, and files. A function that calls itself is refused, since no number says how much stack it needs.
 
 ## Building a C-callable object
 

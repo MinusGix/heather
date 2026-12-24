@@ -119,6 +119,9 @@ namespace Native {
             owning(o) => |_, _, _| small_owning(o, _),
             prefix(_) => |v, f, h| carry(|n: Nat| n < pow(2, 64), _, _, flip(len_take(v.fst, _, f)), le_trans(_, _, _, nat_lift_le(_, _, f), h.fst)),
             suffix(_) => |v, _, h| carry(|n: Nat| n < pow(2, 64), _, _, flip(chain(len_drop(v.fst, _), index_sub_is(_, _))), less_left(_, _, _, h.fst)),
+            lanes(_, o) => match o {
+                _ => |_, _, _| ()
+            },
             _ => |_, _, _| ()
         }
     }
@@ -179,7 +182,7 @@ namespace Native {
     }
 
     // A buffer that Linux filled is as long as before.
-    theorem small_received(v: Vals(LinuxCall::params(LinuxCall::receive))): small_all(LinuxCall::params(LinuxCall::receive))(v) → small_left(LinuxCall::ways(LinuxCall::receive))(LinuxCall::does(LinuxCall::receive)(v)) { |h| ((), ((), (along(|n: Nat| n < pow(2, 64), flip(buffer_filled_length(_, len(v.snd.fst))), h.snd.fst), ()))) }
+    theorem small_received(v: Vals(LinuxCall::params(LinuxCall::receive))): small_all(LinuxCall::params(LinuxCall::receive))(v) → small_left(LinuxCall::ways(LinuxCall::receive))(LinuxCall::does(LinuxCall::receive)(v)) { |h| ((), ((), (along(|n: Nat| n < pow(2, 64), flip(Linux::in_buffer_length(_, len(v.snd.fst))), h.snd.fst), ()))) }
 
     // The answer of a system call is a word, and a copy is as long as before.
     theorem small_gives(f: Routine, v: Vals(f.params), x: Left(f.ways), d: Option<Vals(f.params) → Left(f.ways)>, h: small_all(f.params)(v)): given(f) == d → Gives(f, d, v, x) → small_left(f.ways)(x) {
