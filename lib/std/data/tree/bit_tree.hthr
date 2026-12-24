@@ -44,8 +44,7 @@ namespace BitLevels {
             have long: len(replicate(words, (0: u64))) = words := len_replicate(_, _);
             have room: (level(replicate(words, 0), empty(words))).room() = 64 * words := map_eq(λ k => 64 * k, _, _, long);
             rw(room);
-            // workaround: [[omega-unrolls-a-product-behind-a-match]]. `by omega` should do.
-            by ground
+            by omega
         }
     }
 

@@ -172,8 +172,9 @@ namespace Native {
 
         // A rule that needs no more than its tests and the values of the constants. `known` marks
         // the variables that have to be constants. The compiler can compute the new side from them,
-        // and find that there is none.
+        // and find that there is none. `name` is the declaration that it comes from, for reports.
         record Equation {
+            name: List<u8>,
             known: List<Bool>,
             vars: List<Ty>,
             top: Op,
@@ -184,7 +185,7 @@ namespace Native {
         }
 
         // One whose new side is always the same.
-        fn Equation::plain(known: List<Bool>, vars: List<Ty>, top: Op, args: Terms(vars, takes(top)), n: Nat, when: Terms(vars, tests(n)), new: Terms(vars, [gives(top)]), right: (v: Vals(vars)) → AllTrue(n)(worth(when, v)) → Replaces(Terms::op(top, Nil, args, Terms::none), new, v)) → Equation { Equation::mk(known, vars, top, args, n, when, |_| Some(Same::mk(new, |v, _, h| right(v, h)))) }
+        fn Equation::plain(known: List<Bool>, vars: List<Ty>, top: Op, args: Terms(vars, takes(top)), n: Nat, when: Terms(vars, tests(n)), new: Terms(vars, [gives(top)]), right: (v: Vals(vars)) → AllTrue(n)(worth(when, v)) → Replaces(Terms::op(top, Nil, args, Terms::none), new, v)) → Equation { Equation::mk(Nil, known, vars, top, args, n, when, |_| Some(Same::mk(new, |v, _, h| right(v, h)))) }
 
         // What a `rule theorem` declares: one rule for each choice of its widths.
         fn Rules → Sort { List<Equation> }

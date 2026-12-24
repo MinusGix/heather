@@ -223,8 +223,7 @@ namespace BitLevels {
             top(w) => λ h => BitVec::bit_at_with_bit(w, x, y, h),
             level(ws, above) => λ h => {
                 have h: x < 64 * len(ws) := h;
-                // workaround: [[omega-unrolls-a-product-behind-a-match]]. `by omega` should do.
-                has_replace(ws, above, _, x, _, true, y, Inl(by ground(h)), BitVec::bit_at_with_bit(_, _, _, place_small(x)))
+                has_replace(ws, above, _, x, _, true, y, Inl(by omega), BitVec::bit_at_with_bit(_, _, _, place_small(x)))
             },
         }
     }
@@ -258,9 +257,8 @@ namespace BitLevels {
             level(ws, above) with (ih) => λ sums h => {
                 let ⟨rest, covers, agree⟩ := sums;
                 have h: x < 64 * len(ws) := h;
-                // workaround: [[omega-unrolls-a-product-behind-a-match]]. `by omega` should do for both.
-                have inside: x / 64 < len(ws) := by ground(h);
-                have up: x / 64 < above.room() := by ground(h);
+                have inside: x / 64 < len(ws) := by omega;
+                have up: x / 64 < above.room() := by omega;
                 let new := (word(ws, x / 64)).with_bit(x % 64);
                 have some: occupied(new) = true := bit_occupied(j := x % 64, {
                     rw(BitVec::bit_at_with_bit(word(ws, x / 64), x % 64, x % 64, place_small(x)));

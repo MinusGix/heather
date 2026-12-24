@@ -248,9 +248,29 @@ impl Questions {
         let found = client.elaborate(&self.question(&question)).map_err(|e| e.to_string()).and_then(|mut trial| { let last = trial.len() - 1; text(&mut trial, last) });
         match found {
             Ok(lines) if lines.is_empty() => format!("{}: no fact is missing that a rule asks for.", f.name),
-            Ok(lines) => format!("{}:\n{}", f.name, String::from_utf8_lossy(&lines).lines().map(|l| format!("  {l}\n")).collect::<String>().trim_end()),
+            Ok(lines) => format!("{}:\n{}", f.name, self.placed(f, &String::from_utf8_lossy(&lines)).trim_end()),
             Err(why) => format!("{}: can't say which facts are missing: {why}", f.name),
         }
+    }
+
+    /// A report for a person: before each line stands where the function computes the value
+    /// that the line starts with, if that is clear.
+    fn placed(&self, f: &Compiled<'_>, lines: &str) -> String {
+        let source = self.files.iter().find_map(|file| Some((file, f.path.strip_prefix(&file.name)?.strip_prefix("::")?)));
+        let source = source.and_then(|(file, name)| { let ast = parse_file(&file.text); Some((file, ast[function(&ast, name)?].span, ast)) });
+        let params: Vec<_> = f.params.iter().map(|p| p.name.as_str()).collect();
+        let mut lines: Vec<_> = lines.lines().map(|line| {
+            let at = source.as_ref().and_then(|(file, whole, ast)| {
+                let shown = line.strip_prefix('`')?.split_once('`')?.0;
+                Some((files::position(&file.text, place::find(ast, *whole, &params, shown)? as usize), files::label(&file.path)))
+            });
+            (at.is_none(), at, line)
+        }).collect();
+        lines.sort();
+        lines.iter().map(|(_, at, line)| match at {
+            Some(((row, column), path)) => format!("  {path}:{row}:{column}: {line}\n"),
+            None => format!("  {line}\n"),
+        }).collect()
     }
 
     /// Let the kernel compile some routines, and put them at the end. Only the first may
