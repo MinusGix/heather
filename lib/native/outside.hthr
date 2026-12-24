@@ -5,11 +5,9 @@
 // thing afterwards (`Thing::ask`). It takes no register and no memory.
 //
 //   Lent       which thing it is. Each has a number, and there is one of each
-//   whose      to which of them a system call belongs, for all programs that are compiled
 import std::core;
 import std::data::bitvec::core;
 import std::num::nat;
-import std::world::thing;
 import self::table;
 
 namespace Native {
@@ -85,17 +83,6 @@ namespace Native {
             errors => by omega,
             disk => by omega,
             clock => by omega
-        }
-    }
-
-    // The files 0, 1 and 2 are there when a program starts. The end of the program comes after
-    // all that it writes, so it belongs to the output.
-    fn whose(r: Linux::Request) → Nat {
-        match r {
-            Linux::Request::write(file, _) => if same(BitVec::toNat(file), 1) { 0 } else if same(BitVec::toNat(file), 2) { 2 } else { 3 },
-            Linux::Request::read(file, _) => if same(BitVec::toNat(file), 0) { 1 } else { 3 },
-            Linux::Request::exit(_) => 0,
-            Linux::Request::other(number, _) => if same(BitVec::toNat(number), 228) { 4 } else { 3 }
         }
     }
 }

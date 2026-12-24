@@ -43,6 +43,14 @@ namespace Native {
         count
     }
 
+    // What a store writes: a store has its place in memory already.
+    fn stored(size: Size, a: Arg) → Want {
+        match a {
+            at_(_) => Want::in_reg,
+            imm(c) => way(short(size, c), Want::given, Want::in_reg)
+        }
+    }
+
     fn given_or_reg(size: Size, a: Arg) → Want {
         match a {
             at_(_) => Want::given,
@@ -65,7 +73,7 @@ namespace Native {
             shift(_, _, _, _) => [Want::own],
             shift_by(_, _, _, _) => [Want::own, Want::count],
             extend(_, _, _) => [Want::anywhere],
-            sum(_, _) => [Want::in_reg],
+            address(_) => [Want::in_reg, Want::in_reg],
             load(_, _) => [Want::in_reg, Want::in_reg]
         }
     }
@@ -1132,7 +1140,7 @@ namespace Native {
                             before(r, needs, 1, λ ends => {
                                 let m := r.given_(ends);
                                 Made_::mk(m.hints, λ hs => {
-                                    let x := set_up(up, [Want::in_reg, Want::in_reg, Want::in_reg])(xs)(hs)(needs)(Nil);
+                                    let x := set_up(up, [stored(size, v), Want::in_reg, Want::in_reg])(xs)(hs)(needs)(Nil);
                                     Plan::run(x.cs, x.xs, 0, m.plan(only(x.hs, r.needs)))
                                 })
                             })
