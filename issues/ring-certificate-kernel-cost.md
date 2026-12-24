@@ -19,7 +19,28 @@ Two ways in which `ring` got expensive. The second is gone:
   the small kernel each unknown that came to the front made it three to four times slower. The case `ring, many unknowns` in
   `crates/k1-bench` watches both.
 
-What is left is `Nat`, and that is in the elaborator (`crates/elab-v2-arena/src/tactics/algebra.rs`).
+What is left is `Nat`.
+
+## Why it fails on `Nat`
+
+No steps run out, although the message says so. `nat_ring` in `crates/k1-tactics/src/ring.rs` writes numbers as `1 + 1 + …` and terms as
+repeated summands. So `size` counts the factors that each side would have when multiplied out, and refuses more than 48 before any work begins:
+
+| Claim | Factors | |
+| --- | --- | --- |
+| `k + 47 = 47 + k` | 48 | passes |
+| `k + 48 = 48 + k` | 49 | refused |
+| `(k + 3) * (k + 3) = …` | 4 · 4 products of 2, so 32 | passes |
+| `(k + 4) * (k + 4) = (k + 4) * (k + 4)` | 5 · 5 products of 2, so 50 | refused, with the same term on both sides |
+
+A larger bound only moves the border, since the proof grows with the numbers themselves.
+
+The program in `ring.hthr` keeps a coefficient as one number, but `same_of_norm` is about a `CommRing`, and `ℕ` has no `-`. Three pieces should be enough:
+
+1. In the library, the value of a `RingExpr` without `RSub` and `RNeg` in `ℕ`, and by induction that `OfNat` of it is its value in `Int` with
+   `OfNat` of the atoms. `OfNat` is injective, so equal normal forms give `a = b` in `ℕ`.
+2. In the elaborator, `nat_ring` reads the goal as `RingExpr`, as is done for `≈`, and applies that.
+3. The message for the bound says "too large", as long as the bound is there.
 
 The smallest example: on `Nat`, `(k + 5) * (k + 5) = k * k + 10 * k + 25` fails with this message, and `(k + 2) * (k + 3)
 = k * k + 5 * k + 6` passes. `sin_den::eq` in `lib/std/analysis/functions/rational_points.hthr` proves an identity on

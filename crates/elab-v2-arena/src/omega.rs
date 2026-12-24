@@ -112,6 +112,8 @@ impl Module {
             presumed: self.presumed.clone(),
             asked: self.asked.clone(),
             certain: self.certain,
+            blamed: Default::default(),
+            written: Default::default(),
         }
     }
 

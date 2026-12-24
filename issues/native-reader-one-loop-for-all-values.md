@@ -1,6 +1,6 @@
 ---
 title: The reader makes a loop for each value that a loop gives back
-status: open
+status: closed
 labels: [k1,native,reader]
 area: heather-in-heather
 milestone: [nc-reader]
@@ -33,6 +33,11 @@ buffer that the first has changed.
 
 **Done when** the four cases above are read once, `sort_native` and `planned_native` compile (`(compile_native(…)).ok = true` by `Refl()`), and
 `sum` has one loop.
+
+**Done** on 2026-12-24. The reader remembers what has run under the expression that the source has for it, for loops, calls and
+matches alike. [once.hthr](../lib/native/examples/once.hthr) counts what is in the code: `sum` has one loop, `sort` two. It also has a loop in a
+loop, a call in a loop that gives back a `Buffer`, a loop whose result is a `Buffer`, and a store in one arm of an `if`. `sort_compiles` and `planned_compiles` are in
+[machine.hthr](../lib/native/examples/machine.hthr). `planned` needed a change in the choice of instructions as well: what may have changed is now followed for each way through the code.
 
 ## From merged issues
 
