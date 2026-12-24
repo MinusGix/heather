@@ -1311,7 +1311,6 @@ On 2026-12-24. The numbers are those of the questions.
 - **23. If something can't be compiled and proved, there is no file**, and never one with a weaker claim.
 - **24. What can be tested at the entry is tested there**, and the theorem covers the test. The rest is listed. A C function that Heather calls is [an axiom](../../issues/c-functions-are-axioms.md), and some of what is assumed about it could be
   [checked in its machine code](../../issues/foreign-code-checked-properties.md).
-- **26. `heather run` checks the proof first.** This follows from 23.
 
 ### Questions about object files
 
@@ -1320,6 +1319,8 @@ For Minus. Each works in the recommended way today.
 25. **Where are the library's checked modules kept?** The first `heather run` or `heather build` checks this compiler's proofs, 41 seconds on four cores. They are kept in `~/.cache/heather` for all projects of a user. On
    2026-12-23 you agreed that each project keeps everything in its own `target/cache`, before the compiler was among it, and then each new project would start with that wait. *Recommended:* the library's modules in one
    place, a project's own in its `target/cache`. [Decision 1 of the projects](../infrastructure/projects-and-packaging-design.md#6-decisions-for-minus) has the reasons on both sides.
+26. **Does `heather run` check the proof about the bytes that it runs?** *Example:* `heather run main::sum 10,20,12` takes about 3.5 seconds, and most of that is loading the compiler and checking. *Recommended:* yes, and it does since 2026-12-24. Before,
+   the recommendation was no. Answer 23 speaks for it, and without C nothing else stands behind the answer on the screen. The other way is faster, and then the output has to say that nothing was checked.
 29. **What happens when a test at the entry fails?** *Example:* C calls `memcpy(to, 4, from, 4, 9)`. The program stops at a `ud2`, and the shell says "Illegal instruction". *Recommended:* leave it so. The C signature is the same as without
    tests, nobody can overlook it, and nothing was changed. The other way is one more way to return, which C has to look at and can forget. `memcpy` has no room for it: its result already takes both registers that C reads.
    Someone who wants an answer writes a Heather function that tests and returns `None`, and exports that one. What a message could say is a question for when Heather programs can write one.

@@ -24,7 +24,7 @@ reviewed: 2026-12-24
 - Heather can't call C yet: [[c-functions-are-axioms]].
 
 ## Decision
-Questions 25, 29 and 30 at the end of [section 12 of the design](../docs/native/compiler-design.md#questions-about-object-files), and 27 and 28 in [representations](../docs/native/representations-design.md#questions-for-minus), each with a recommendation. The answers to 20 to 24 are there too.
+Questions 25, 26, 29 and 30 at the end of [section 12 of the design](../docs/native/compiler-design.md#questions-about-object-files), and 27 and 28 in [representations](../docs/native/representations-design.md#questions-for-minus), each with a recommendation. The answers to 20 to 24 are there too.
 
 ## Resume
 A table of constants as a second section: describe it in `Elf::read` first, then add it to `Linked`. One copy of a function that several others call needs relocations, or one theorem about the code of a whole file.

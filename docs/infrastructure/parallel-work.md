@@ -41,7 +41,7 @@ A small change in another area is fine if you say so in the commit. For a large 
 ## Order
 
 Object files, the kernel review, the scripts, the third step of the notation, and the designs of ownership and memory are in.
-`claude/next` holds what is being tested together before it goes to `master`. Nothing at the moment.
+`claude/next` holds what is being tested together before it goes to `master`: steps 4 and 5 of the notation, and an error for syntax that was ignored without a word.
 
 1. The cache key from the sources, then reader, optimizer, and object files without C.
 2. The editor (in), then repairs to language features that the change of kernels lost.
@@ -56,7 +56,7 @@ When a thread finishes, the next one in this list starts that isn't waiting for 
 | --- | --- | --- |
 | 145 | ARM: the view of one thread. The [design](../native/arm-design.md) is written, by the thread of the race | questions 270 and 271 in [questions.md](../questions.md) |
 | 146 | Several threads: whoever holds a lock can reason as if alone | step 4 of [ownership](../language/ownership-k1-design.md#12-the-order-of-work-and-the-questions) |
-| 149 | Tactics written in Heather | the comparison of designs, on `claude/tactic-design` by the thread of the editor |
+| 149 | Tactics written in Heather | question 280 in [questions.md](../questions.md). The [comparison of designs](../metaprogramming/tactics-in-heather-design.md) is written |
 
 A library thread first finishes one file for Minus to read. The others are written like it.
 

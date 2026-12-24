@@ -85,7 +85,7 @@ same is true of older documents that this page doesn't list.
 | `language/classes/` | Traits and instances, operator designations, dispatch, `Decide` |
 | `language/matching/` | The dependent match compiler, nested patterns, equation binding, `if let` |
 | `language/recursion/` | `decreases`, course-of-values, mutual recursion, recursion at the top |
-| `metaprogramming/` | Reflection, meta defs, generators, the host elaboration interface, registered values |
+| `metaprogramming/` | **Start with `tactics-in-heather-design.md`**: six ways to write tactics and generators in Heather, compared on the same problems. The rest is about the previous toolchain: reflection, meta defs, generators, the host elaboration interface, registered values |
 | `tactics/` | `rewrite`, `simp`, `grind`, `omega`, `linarith`, `ring`, `calc`, `norm_num`, `mono`, `induct`, `bv_decide`, `ground` |
 | `native/` | The compiler: program logic, FunctionIR, one compiler, procedures, exports, layout, `runtime fn` setups, datarepr, support library discovery (`support-library-discovery.md`), the emitted code's benchmarks |
 | `itrees/` | Interaction trees and coinductive itrees |
