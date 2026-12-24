@@ -19,9 +19,11 @@ theorem no_room(n: Nat, room: n <= 512 * 0): n = 0 { by omega }
 instance({ count: u64 }) Mover<Alone(count)> {
     most := 0,
     place := λ m _ => (0, m),
-    out := λ m _ _ _ => m,
-    back := λ m _ _ _ => m,
-    done := λ m _ _ => m
+    out := λ m words _ _ _ => (m, words),
+    back := λ m words _ _ _ => (m, words),
+    done := λ m _ _ => m,
+    long_out := λ _ _ _ _ _ => Refl(),
+    long_back := λ _ _ _ _ _ => Refl()
 }
 
 theorem nothing_fits(xs: List<u64>, none: len(xs) = 0): xs = Nil {
@@ -41,9 +43,9 @@ instance({ count: u64 }) Moves<Alone(count)> {
     part := λ _ _ => le_refl(0),
     same := λ _ _ _ => Refl(),
     placed := λ _ _ some room => false_elim(none_asked(some, room)),
-    went := λ _ _ _ i _ no => false_elim(none_held(i.toNat(), no)),
-    came := λ _ _ i _ _ no => false_elim(none_held(i.toNat(), no)),
-    left := λ _ b k none => {
+    went := λ _ _ _ _ i _ no => false_elim(none_held(i.toNat(), no)),
+    came := λ _ _ _ i _ _ no => false_elim(none_held(i.toNat(), no)),
+    left := λ _ b k _ none => {
         rw(-none);
         NoPlace::mk((Alone::unchanged(count, b.toNat())).besides, Refl(), Refl())
     },
