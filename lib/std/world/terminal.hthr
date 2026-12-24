@@ -1,0 +1,257 @@
+// A terminal: what a program writes is on the screen, and what it reads was typed.
+//
+//   Terminal   one can write to it, and wait for a line
+//   ask        shows a question and waits for the answer
+//   Talks      what that means: what was shown and typed, in order
+//   Someone    for tests: answers what they see on the screen
+//   Console    makes a terminal of a file that one can read and write
+//
+// An input and an output that are apart are two values, and nothing says which was used first.
+// Here that matters: nobody answers a question that still waits in a buffer. So a terminal is
+// one thing, and before it waits for a line, it shows all that was written.
+import self::text;
+import self::error;
+import self::write;
+import self::read;
+import self::lines;
+import std::core::source::{ Next };
+import std::num;
+import std::tactic::ground;
+
+class Terminal<T: Write> {
+    // `None` if no more lines come. It waits until it knows.
+    line: &mut T → Option<Text>,
+    // Only proofs look at it. It says that nobody types for ever, and that writing doesn't
+    // change that.
+    left: T → Nat,
+    less: ∀ terminal: T, Source::Less(left, terminal, line(terminal)),
+    quiet: ∀ terminal: T, ∀ t: Text, left(T.write(terminal, t)) <= left(terminal),
+}
+
+fn ask<T: Terminal>(terminal: &mut T, question: Text) → Option<Text> {
+    terminal.write(question);
+    terminal.line()
+}
+
+fn wait<T: Terminal>(terminal: T) → Next<T, Text>(T.left, terminal) { Next::known(T.left, terminal, T.line(terminal), T.less(terminal)) }
+
+// Asks again until it can read the answer.
+fn ask_until<T: Terminal, A>(terminal: &mut T, question: Text, reads: Text → Option<A>, again: Text) → Option<A> decreases T.left(terminal) {
+    match wait(T.write(terminal, question)) {
+        none(after) => {
+            terminal := after;
+            None
+        },
+        some(line, after, less) => {
+            have fewer: T.left(T.write(after, again)) < T.left(terminal) := {
+                have one := T.quiet(terminal, question);
+                have two := T.quiet(after, again);
+                by omega
+            };
+            terminal := after;
+            match reads(line) {
+                Some(a) => Some(a),
+                None => {
+                    terminal.write(again);
+                    ask_until(&mut terminal, question, reads, again)
+                },
+            }
+        },
+    }
+}
+
+// The same with `ask`, for proofs.
+theorem ask_until_next<T: Terminal, A>(terminal: T, question: Text, reads: Text → Option<A>, again: Text): ask_until(terminal, question, reads, again) = match ask(terminal, question) {
+    (None, after) => (None, after),
+    (Some(line), after) => match reads(line) {
+        Some(a) => (Some(a), after),
+        None => ask_until(T.write(after, again), question, reads, again),
+    },
+} {
+    rw(ask_until_eq(terminal, question, reads, again));
+    let shown := T.write(terminal, question);
+    known_is(T.left, shown, T.line(shown), λ after => (None<A>, after), λ line after => match reads(line) {
+        Some(a) => (Some(a), after),
+        None => ask_until(T.write(after, again), question, reads, again),
+    }, T.less(shown))
+}
+
+// # What happened
+inductive Said {
+    shown(t: Text),
+    typed(t: Text),
+}
+
+fn Said::Hears<T>(said: T → List<Said>, terminal: T, got: Pair<Option<Text>, T>) → Sort {
+    match got {
+        (Some(line), after) => said(after) = said(terminal) ++ [Said::typed(line)],
+        (None, after) => said(after) = said(terminal),
+    }
+}
+
+// `said` is all that was shown and typed, in order. Only proofs look at it.
+class Talks<T: Terminal> {
+    said: T → List<Said>,
+    shows: ∀ terminal: T, ∀ t: Text, said(T.write(terminal, t)) = said(terminal) ++ [Said::shown(t)],
+    hears: ∀ terminal: T, Said::Hears(said, terminal, T.line(terminal)),
+}
+
+fn Said::answer(line: Option<Text>) → List<Said> {
+    match line {
+        Some(line) => [Said::typed(line)],
+        None => [],
+    }
+}
+
+theorem heard<T>({ said: T → List<Said> }, { terminal: T }, got: Pair<Option<Text>, T>, h: Said::Hears(said, terminal, got)): said(got.snd) = said(terminal) ++ Said::answer(got.fst) {
+    match got {
+        (Some(_), _) => h,
+        (None, _) => chain(h, flip(append_nil(_))),
+    }
+}
+
+// The question, and then the answer.
+theorem ask_says<T: Talks>(terminal: T, question: Text): {
+    let was := terminal.said;
+    let answer := ask(&mut terminal, question);
+    terminal.said = was ++ [Said::shown(question)] ++ Said::answer(answer)
+} {
+    let shown := T.write(terminal, question);
+    calc {
+        T.said((T.line(shown)).snd) = T.said(shown) ++ Said::answer((T.line(shown)).fst) := heard(T.line(shown), T.hears(shown)),
+        = (T.said(terminal) ++ [Said::shown(question)]) ++ Said::answer((T.line(shown)).fst) := by rw(T.shows(terminal, question)),
+        = T.said(terminal) ++ [Said::shown(question)] ++ Said::answer((T.line(shown)).fst) := append_assoc(_, _, _),
+    }
+}
+
+// What happens when it asks until it can read the answer.
+namespace Said {
+    inductive Until<A>(question: Text, reads: Text → Option<A>, again: Text): Option<A> → List<Said> → Sort {
+        gone: Until<A>(question, reads, again, None, [Said::shown(question)]),
+        answered(line: Text, a: A, is: reads(line) = Some(a)): Until<A>(question, reads, again, Some(a), [Said::shown(question), Said::typed(line)]),
+        once_more(line: Text, no: reads(line) = None, got: Option<A>, later: List<Said>, more: Until<A>(question, reads, again, got, later)): Until<A>(question, reads, again, got, [Said::shown(question), Said::typed(line), Said::shown(again)] ++ later),
+    }
+}
+
+theorem ask_until_says<T: Talks, A>(terminal: T, question: Text, reads: Text → Option<A>, again: Text): {
+    let was := terminal.said;
+    let got := ask_until(&mut terminal, question, reads, again);
+    ∃ happened: List<Said>, terminal.said = was ++ happened ∧ Said::Until(question, reads, again, got, happened)
+} {
+    let Says := λ(terminal: T) => ∃ happened: List<Said>, T.said((ask_until(terminal, question, reads, again)).snd) = T.said(terminal) ++ happened ∧ Said::Until(question, reads, again, (ask_until(terminal, question, reads, again)).fst, happened);
+    measure_induction(T.left, Says, λ terminal later => {
+        let shown := T.write(terminal, question);
+        have says: T.said((T.line(shown)).snd) = T.said(terminal) ++ [Said::shown(question)] ++ Said::answer((T.line(shown)).fst) := ask_says(terminal, question);
+        have quiet := T.quiet(terminal, question);
+        have less := T.less(shown);
+        rw(ask_until_next(terminal, question, reads, again));
+        rw(ask);
+        match T.line(shown) generalizing (says, less) {
+            (None, after) => ⟨[Said::shown(question)], says, Said::Until::gone⟩,
+            (Some(line), after) => match is: reads(line) {
+                Some(a) => {
+                    have can: reads(line) = Some(a) := is;
+                    ⟨[Said::shown(question), Said::typed(line)], says, Said::Until::answered(line, a, can)⟩
+                },
+                None => {
+                    have no: reads(line) = None := is;
+                    have fewer: T.left(T.write(after, again)) < T.left(terminal) := {
+                        have one: T.left(after) < T.left(shown) := less;
+                        have two := T.quiet(after, again);
+                        by omega
+                    };
+                    let ⟨happened, then, asked⟩ := later(T.write(after, again), fewer);
+                    ⟨[Said::shown(question), Said::typed(line), Said::shown(again)] ++ happened, {
+                        rw(then, T.shows(after, again), says, append_assoc(_, _, _), append_assoc(_, _, _));
+                        Refl()
+                    }, Said::Until::once_more(line, no, _, happened, asked)⟩
+                },
+            },
+        }
+    }, Succ(T.left(terminal)), terminal, below_next(T.left(terminal)))
+}
+
+// # Someone at a terminal, for tests
+// They look at the end of the screen. If it is the question that they wait for, they type
+// their answer. Otherwise they leave.
+struct Someone {
+    answers: List<Pair<Text, Text>>,
+    screen: Text,
+    said: List<Said>,
+}
+
+namespace Someone {
+    fn new(answers: List<Pair<Text, Text>>) → Someone { Someone { answers: answers, screen: b"", said: [] } }
+
+    fn write(self: &mut Someone, t: Text) {
+        self.screen := self.screen ++ t;
+        self.said := self.said ++ [Said::shown(t)];
+    }
+
+    fn sees(self: Someone, question: Text) → Bool { drop(self.screen, index_sub(len(self.screen), len(question))) = question }
+
+    fn line(self: &mut Someone) → Option<Text> {
+        match self.answers {
+            Nil => None,
+            Cons((question, answer), rest) => if self.sees(question) {
+                self.answers := rest;
+                self.said := self.said ++ [Said::typed(answer)];
+                Some(answer)
+            } else { None },
+        }
+    }
+
+    theorem less(someone: Someone): Source::Less(λ someone => len(someone.answers), someone, line(someone)) {
+        match someone {
+            Someone::mk(answers, screen, said) => match answers {
+                Nil => (),
+                Cons((question, answer), rest) => {
+                    rw(line);
+                    match sees(Someone { answers: Cons((question, answer), rest), screen: screen, said: said }, question) {
+                        true => below_next(len(rest)),
+                        false => (),
+                    }
+                },
+            },
+        }
+    }
+
+    theorem hears(someone: Someone): Said::Hears(λ someone => someone.said, someone, line(someone)) {
+        match someone {
+            Someone::mk(answers, screen, said) => match answers {
+                Nil => Refl(),
+                Cons((question, answer), rest) => {
+                    rw(line);
+                    match sees(Someone { answers: Cons((question, answer), rest), screen: screen, said: said }, question) {
+                        true => Refl(),
+                        false => Refl(),
+                    }
+                },
+            },
+        }
+    }
+}
+
+instance Write<Someone> { write := Someone::write }
+
+instance Terminal<Someone> {
+    line := Someone::line,
+    left := λ someone => len(someone.answers),
+    less := Someone::less,
+    quiet := λ _ _ => le_refl(_)
+}
+
+instance Talks<Someone> {
+    said := λ someone => someone.said,
+    shows := λ _ _ => Refl(),
+    hears := Someone::hears
+}
+
+// They answer only when they see the question.
+theorem says_hello: {
+    let mut someone := Someone::new([(b"Who is there? ", b"Ada\n")]);
+    let answer := ask(&mut someone, b"Who is there? ");
+    answer = Some(b"Ada\n") ∧ someone.said = [Said::shown(b"Who is there? "), Said::typed(b"Ada\n")]
+} { ⟨Refl(), Refl()⟩ }
+
+theorem sees_nothing: (Someone::line(Someone::new([(b"Who is there? ", b"Ada\n")]))).fst = None { Refl() }

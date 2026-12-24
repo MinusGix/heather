@@ -6,6 +6,8 @@ export import self::world::write;
 export import self::world::read;
 export import self::world::lines;
 export import self::world::number;
+export import self::world::terminal;
+export import self::world::console;
 export import self::world::files;
 export import self::world::drafts;
 export import self::world::clock;
