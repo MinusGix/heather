@@ -41,6 +41,7 @@ A yes takes the recommendation. The link has the reasons.
 | **242** | Should `scripts/test --changed` run only the crates that depend on a change? | Yes, and the full run stays the last check | |
 | **243** | Do you still use the build machine `furnace`? | If not, its issue is closed | |
 | **244** | Do the areas "language" and "infrastructure" get milestones? | Yes, two: *every error is reported and names what is missing*, and *after a change to one proof the answer comes in about a second* | |
+| **245** | Number theory and costs are done, and finite sets are close. Which mathematics comes next? Polynomials and matrices, probability, or something else | Polynomials and matrices. Much builds on them: codes, linear programs, fast multiplication | Free sessions |
 | **170** | How does a loop that copies bytes become `rep movsb`? It is 7 to 55 times as fast. The compiler can recognise the loop, or the library has a function `copy` that becomes this instruction | The function. A loop that looks a little different would lose the speed without a word. Recognising loops can come later, as a rule that reports what it missed | |
 | **171** | When do vectors come? They bring 1.5 to 6.5 times in `sum`, `dot`, `reverse`, `count_bits` and `matmul`, and are the most work of all | After the changes without vectors, which bring us from 4 times `gcc -O2` to 1.1 or 1.2 times | |
 
@@ -102,7 +103,7 @@ Files that show the style of new library code. The others will be written like t
   [its README](../lib/std/number/README.md) with an example of each part
 - [derivative.hthr](https://github.com/MinusGix/heather/blob/claude/build-notation/lib/std/analysis/calculus/derivative.hthr): calculus with `f * g` and `hf.add(hg)`
 - [vec.hthr](https://github.com/MinusGix/heather/blob/claude/memory-model/lib/std/memory/vec.hthr): the list that grows, as programs will use it
-- [sums.hthr](https://github.com/MinusGix/heather/blob/claude/costs/lib/std/cost/sums.hthr): how long programs take
+- [merge_sort.hthr](../lib/std/cost/merge_sort.hthr) and [growth.hthr](../lib/std/cost/growth.hthr): how much work a program does
 - [multiset.hthr](https://github.com/MinusGix/heather/blob/claude/finite/lib/std/finite/multiset.hthr): finite things
 
 ## For later
