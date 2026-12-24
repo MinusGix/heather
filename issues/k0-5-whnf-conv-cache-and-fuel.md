@@ -1,11 +1,11 @@
 ---
 title: K0.5 verified WHNF/conversion memo cache and configurable fuel for bare-metal self-check
-status: open
+status: closed
 labels: [kernel,perf,native]
 area: kernel
 milestone: [none]
 created: 2026-12-10
-updated: 2026-12-15
+updated: 2026-12-24
 ---
 
 Follow-up to [[core-kernel-bootstrap]] (Gap A5 in `docs/kernel/trust-and-bootstrap-status.md`).
@@ -41,3 +41,4 @@ The standalone zero-libc 178 KB Linux ELF64 checker `K0.5` (`lib/c0/k0_5_elf.hth
     - `k0_5_elf_sound::k0_5_elf_binary_complete` (4,535 decls, 55.63 MB): `exit = 21`, `4,237 / 4,535` verified (`21` skips, `277` dep-skips, `0` rejections) in `269.09s`.
     - Full 9-root `k0_5_final.k0` self-check (9,466 decls, 95.37 MB — previously failed with `exit = 34` / `SIGSEGV` on baseline 64 MiB stdin / 512 MiB BSS ELF): `exit = 21`, **`8,912 / 9,466` verified (`94.1%`)** (`50` skips, `504` dep-skips, `0` rejections) in `582.87s`.
   - Remaining follow-up to reach `exit = 0` on the full 9,466-decl self-check: reclaim per-decl temporary arena nodes across declarations (resetting `arena_len` back to the parsed baseline `n_nodes` at the end of each declaration, eliminating cumulative `arena_oom` across the 20M-node arena) and/or add a verified conversion memo table.
+- 2026-12-24: Closed: merged into [[core-kernel-bootstrap]]. About a program whose proof is gone; the lesson is listed there

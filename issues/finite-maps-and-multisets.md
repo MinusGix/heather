@@ -1,39 +1,53 @@
 ---
-title: "Finite functions, finite maps and multisets, as what big operators range over"
+title: Finite maps, bags, and sums over them
 status: open
-labels: [stdlib,mathematics,finite]
+labels: [stdlib, mathematics, finite, lost-in-cutover]
 area: mathematics
 milestone: [math-finite]
 created: 2026-11-10
 updated: 2026-12-24
 ---
 
-Area 1 of the 2026-11-10 ranking, third piece.
+Sums, counting and tables run over finite things: a list whose order doesn't
+matter, a finite type, a map with finitely many keys. The library has parts of
+this and no common interface.
 
-`lib/std/data/nat_map.hthr` is the only map, keyed by `Nat`. There is no
-multiset. `big_operator.hthr` sums without a statement that the sum does
-not depend on order.
+What is there: folds that don't depend on order (`fold_perm`, `over_reindex`,
+`over_swap` in `lib/std/algebra/finite_fold.hthr`), "same list up to order"
+with its test by counting (`perm_iff_occurrences` in `lib/std/core/perm.hthr`),
+`Fintype`, and two maps, `NatMap` (`lib/std/data/map/nat_map.hthr`) and a list
+of pairs (`assoc.hthr`).
 
-## Scope
+## What the old library had and this one doesn't
 
-- Functions out of a finite type: extensionality as a decidable
-  comparison when the codomain has one, tabulation and lookup as inverse.
-- A finite map interface over a key type with decidable equality, with
-  the list-backed and `NatMap` implementations as instances and the point
-  update laws stated once ([[state-location-and-frame-kit]] owns those
-  laws for stores; cite, do not copy).
-- Multisets as lists up to `Perm`, with `count` as the complete
-  invariant, union, and a fold over a commutative monoid that respects
-  `Perm`.
-- Sums and products over a finite type and over a multiset, as the
-  meaning [[big-operator-semantics]] gives its notation.
+- A constant factor moves into and out of a sum: `Semiring::mul_over_l`,
+  `over_mul_r`, `mul_range_l`, `range_mul_r`, `range_mul_range` (a product of two
+  sums) and `range_cauchy`. Without them a dot product isn't linear.
+- A function out of a finite type as a table, with "look up what you stored"
+  in both directions: `Fintype::tabulate_get`, `assoc_fn_tabulate`,
+  `tabulate_assoc_fn`.
+- Lookup in the list of pairs after removing another key, and what a missing
+  or present key says (`assoc_get_remove_other`, `assoc_get_absent`,
+  `assoc_get_present`).
+
+Old files: `git show legacy-final-2026-12:lib/std/algebra/finite_fold.hthr`,
+`…/big_operator.hthr` and `…/lib/std/data/assoc.hthr`.
+
+## What was never built
+
+- One class for finite maps, with `NatMap`, the list of pairs and the maps of
+  [[search-trees-and-maps-laws]] as instances. This is a class shape, so Minus
+  decides.
+- Bags (lists up to order) as a type, with union, counting, and the fold over
+  them.
+- `range_perm` in `big_operator.hthr` as a case of `fold_perm`.
 
 ## Done when
 
-`big_operator.hthr`'s reindexing and reordering lemmas are instances of
-the multiset fold, and [[finite-linear-algebra]] can state a dot product
-over `Fin n` with no local sum lemma.
+[[finite-linear-algebra]] can state a dot product over `Fin(n)` and prove it
+linear with no sum lemma of its own.
 
+<<<<<<< HEAD
 ## What it assumes from elsewhere
 
 - **[[finite-types-and-enumeration]]** owns the class.
@@ -80,3 +94,6 @@ over `Fin n` with no local sum lemma.
   (a class shape, so Minus's call; asked in the thread), and `range_perm`
   re-derived from `fold_perm`.
 - 2026-12-24: `lib/std/finite` has multisets, finite sets and finite maps with canonical forms, so equal contents give equal values, and `s.sum(f)` over each of them for any commutative `+`. See its README for how equality was chosen, and for which older files it should replace. Still open here: one interface over `NatMap` and the lists, and `range_perm` from the fold.
+=======
+The text before the move to K1: `git show legacy-final-2026-12:issues/finite-maps-and-multisets.md`.
+>>>>>>> origin/master

@@ -1,11 +1,11 @@
 ---
 title: decreases takes parameters no self-call changes into its recursor
-status: open
+status: closed
 labels: [frontend,elaboration,proofs,termination]
 area: language
 milestone: [nh-front]
 created: 2026-11-11
-updated: 2026-11-11
+updated: 2026-12-24
 ---
 
 Found by U3c step 2 of [[native-one-compiler]]
@@ -77,3 +77,7 @@ round's final run is the exact-image lane.
 Done when `count_from::ext`'s hypothesis ranges over `i` and `acc` alone and
 `count_guarded` in `rt_span_loops_tests.hthr` is a `Fun::Guarded` at the
 span's world with no family; `Fun::GuardedAt` can then go.
+
+## Log
+
+- 2026-12-24: Closed: done. Recursion by `decreases` has one equation, and proofs use only that. Program checked 2026-12-24: `up(xs, n, i, acc)` with fixed `xs` and `n`: `rw(up_eq(xs, n, i, acc)); Condition::taken(h)` proves its step. There is no `ext` or `rec` that quantifies the fixed ones; crates/elab-v2-arena/src/decreases.rs

@@ -5,7 +5,7 @@ labels: [mathematics,floating-point]
 area: mathematics
 milestone: [math-float]
 created: 2026-11-25
-updated: 2026-11-25
+updated: 2026-12-24
 ---
 
 ExtractScalar (Rump, Ogita and Oishi, *Accurate floating-point summation
@@ -27,8 +27,8 @@ the `gpu` and ML milestones would cite.
 ## Route
 
 `s` and `xl` are Fast2Sum's outputs on `(σ, x)` (`|x| <= σ` gives the
-order), so `x = xh + xl` is `Finite::fast_two_sum_exact` and the grid
-facts are `nbr_grid` and `rep_on_grid` (`lib/std/num/float/eft.hthr`,
+order), so `x = xh + xl` is `fast_two_sum_exact` and the grid
+facts are `eft_near_grid` and `rep_on_grid` (`lib/std/float/eft.hthr`,
 design §19). FLoPS (§5) mechanized it this way for P3109 and calls it the
 first mechanized proof.
 
@@ -38,8 +38,8 @@ FLoPS found the fourth property false at precision one: the original proof
 has `s = σ` at a midpoint by assuming every power of two has an even
 significand, but at `P = 1` ties go by exponent parity
 ([[float-precision-one]]), so `σ = 2^i` with odd `i` loses the tie. State
-the theorem for `1 <= frac`. Once precision one lands, add the `¬` theorem
-at a concrete precision-one format as the negative control.
+the theorem for `1 <= frac`, and add the `¬` theorem at a concrete format of
+precision one.
 
 ## Then
 
@@ -51,3 +51,5 @@ issue when someone needs it.
 
 - **[[float-eft-sterbenz-fast2sum]]** (closed) owns Fast2Sum. Assumed here:
   only `fast_two_sum_exact`'s statement.
+
+The text before the move to K1: `git show legacy-final-2026-12:issues/float-extract-scalar.md`.

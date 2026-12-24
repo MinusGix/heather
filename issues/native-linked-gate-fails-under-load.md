@@ -1,10 +1,10 @@
 ---
 title: native_linked's export gate fails under load: compiles killed with empty stderr
-status: open
+status: closed
 labels: [native,testing]
 area: infrastructure
 created: 2026-11-26
-updated: 2026-12-17
+updated: 2026-12-24
 ---
 
 `crates/cli/tests/native_linked.rs`'s `linked_exports_are_what_the_compiler_emits` has failed under a full `scripts/test --pr` run three times on branch `claude/ownership-checker-sound` (eighth, ninth and tenth sessions) and passed when rerun alone.
@@ -74,3 +74,4 @@ Not a nondeterminism in the compiler: nothing was emitted that differed from the
   mapped and 1,688 MiB resident. The assembly matched the linked file and
   the kernel-checked certificate matched the previous export byte for byte.
   The concurrent linked gate remains a separate check.
+- 2026-12-24: Closed: this can't come up any more. The test compared committed assembly with four compilers' output; both are gone. docs/native/compiler-design.md §12: the bytes are a value in Heather with a theorem, so no separate run of a compiler has to agree with a committed file; memory use of tests is bounded in scripts/run-test-binaries

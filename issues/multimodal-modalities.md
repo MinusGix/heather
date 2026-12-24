@@ -1,44 +1,27 @@
 ---
-title: Would multimodal type theory host a later modality beside DeLaM's layers?
+title: Would guarded recursion (a later modality) fit K1?
 status: open
 labels: [kernel,delam,metatheory,research]
 area: kernel
 created: 2026-09-24
-updated: 2026-09-24
+updated: 2026-12-24
 ---
 
-Investigate whether **multimodal type theory** (MTT) is the right framework
-for Heather's modalities if more arrive, above all a *later* modality (▷)
-for guarded recursion.
+Guarded recursion adds a modality `▷A`, "an `A` one step later". A definition may use itself under `▷`, and a proof by coinduction may use its hypothesis there, with no check of the shape of a program. How would this fit K1?
 
-## Why
+The older question here was whether `▷` could live beside the code layers of the previous kernel. K1 has no layers and no modality, so that question is gone, and the ground is simpler.
 
-- DeLaM is already modal (□ over code, the layers). Guarded recursion is the
-  principled road to liveness and coinductive reasoning without a
-  productivity checker, and it is how Guarded Interaction Trees work
-  (`docs/papers/2307.08514.pdf`). calf's phase distinction
-  ([[cost-aware-semantics]]) is another modality. Adding them one at a time
-  risks three hand-built modal systems.
-- MTT gives several modalities from one mode theory, with canonicity, and
-  normalization plus decidable conversion (Gratzer 2023).
+What it could give: corecursive functions and proofs up to transitivity or `bind` without a translation into state machines ([[codata-up-to-friends-round-2]], [[proof-worlds-paco-bisim]]), and guarded interaction trees, which can hold functions as values (`docs/papers/2307.08514.pdf`). It could also give the split between cost and result that [[cost-aware-semantics]] looks at.
 
-## Reading
+What it would cost: a new kind of variable in contexts, new conversion rules in two kernels, and new proofs in `lean/k1`. Lean and Rocq have no counterpart, so [[heather-proof-export]] would refuse it.
 
-- Gratzer, Kavvos, Nuyts, Birkedal, *Multimodal Dependent Type Theory*,
-  LMCS 2021 — `docs/papers/2011.15021.pdf`.
-- Gratzer, *Normalization for Multimodal Type Theory* (2023) —
-  `docs/papers/2301.11842.pdf`.
+Read: Gratzer, Kavvos, Nuyts and Birkedal, *Multimodal Dependent Type Theory* (`docs/papers/2011.15021.pdf`), and Gratzer, *Normalization for Multimodal Type Theory* (`docs/papers/2301.11842.pdf`). They give several modalities from one description, with decidable conversion.
 
-## The question to answer
+## To answer
 
-Is DeLaM's layer structure (v < c < p < m, `typeof`, code promotion) an
-instance of an MTT mode theory, or does the code recursor's intensional
-elimination put it outside MTT? Everything else depends on that. If it is
-outside, record what a ▷ beside it would need independently. Consult
-`docs/delam/04` first.
+1. Can today's `coinductive` with `corec` do what the uses need, with help from the elaborator only? Then nothing is needed in the kernel.
+2. If not, is one modality `▷` enough, and what does K1's conversion need for it?
 
-## What it assumes from elsewhere
+It is research and has no user yet.
 
-- **[[effects-direction]]** owns whether guarded recursion is wanted at all
-  (its 2026-07-31 log lists it as a partiality candidate). This issue only
-  asks how it would fit.
+The text before the move to K1: `git show legacy-final-2026-12:issues/multimodal-modalities.md`.

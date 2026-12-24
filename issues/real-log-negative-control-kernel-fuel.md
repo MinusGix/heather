@@ -1,9 +1,9 @@
 ---
 title: real_log_tests exp_log_one_wrong refused by kernel OutOfFuel, not the expected mismatch
-status: open
+status: closed
 labels: [test-regression]
 created: 2026-12-05
-updated: 2026-12-05
+updated: 2026-12-24
 ---
 
 `lib/_tests/std/analysis/real/real_log_tests.hthr`'s negative control
@@ -23,3 +23,7 @@ the mismatch, leaving the kernel to run out of fuel.
 Fix: either restore the elaborator-side mismatch report (preferred: the
 message names the wrong claim), or move the expectation to the kernel's
 refusal text if that is the intended behaviour now.
+
+## Log
+
+- 2026-12-24: Closed: done. A wrong claim of this shape, exp(1) against exp(0) for real numbers, is refused as a type mismatch at once. Run on 2026-12-24 with lib/std/analysis/real/exp.hthr. The test file itself is gone

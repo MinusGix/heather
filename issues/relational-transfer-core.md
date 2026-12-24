@@ -1,50 +1,67 @@
 ---
-title: Build a heterogeneous relational transfer core
+title: Carry operations and theorems from one representation to another
 status: open
 labels: [stdlib,relations,transfer,design]
 area: mathematics
 created: 2026-09-04
-updated: 2026-09-24
+updated: 2026-12-23
 ---
 
-Make heterogeneous relations the common vocabulary for setoids, subtype
-lifting, implementation correspondence, and proof-producing parametricity.
-Keep this an ordinary, small mathematical API with explicit evidence first.
+One mathematical thing often has two representations: a fraction before and
+after reducing it, a set as a list or as a tree, a real number as a sequence or
+as a cut, the source and the compiled code of a function. A theorem proved for
+one should carry over to the other without a second proof.
 
-## Scope and acceptance
+## What is there
 
-- Define the respectful function relator, schematically
-  `(R ⇒ S)(f, g) := ∀ x x', R(x, x') → S(f(x), g(x'))`, allowing different
-  carriers on the two sides. Recover `PreservesRelation` as self-relatedness.
-- Derive identity/application/composition rules and curried multiargument
-  signatures. Exercise products and lists, including a higher-order `map`
-  rule, without requiring one relation per carrier.
-- Supply the directional rules for proposition transfer and quantifiers.
-  Make coverage and preservation/reflection assumptions explicit: a partial
-  correspondence may transfer only restricted quantifiers or implications.
-- Keep relations Type-valued. Logical implication/equivalence of propositions
-  is not automatically an equivalence of proof objects or types.
-- Distinguish a relation and its coverage proofs from constructive maps or
-  witness-producing data usable to synthesize operations. Do not silently
-  extract representatives from squashed existence.
-- Reuse existing relation vocabulary instead of creating a second composition,
-  converse, graph, or pullback library. Keep heavy law machinery out of the
-  lean execution-semantics dependency path.
+- `Respectful(R, S)(f, g)` in `lib/std/core/relation/props.hthr`: related
+  inputs give related outputs, also between two different types, with the
+  rules for identity, application and composition.
+- `Equivalence`, `Pullback` and `pullback_equivalence` beside it.
+- `Rat` as unreduced fractions, with `≈` and operations that respect it.
+- Finite sets with two implementations and maps between them
+  (`lib/std/data/set/transfer.hthr`).
 
-## What it assumes from elsewhere
+## What is missing
 
-- **[[relation-property-structures]]** owns relation laws and existing pullbacks.
-- **[[relational-semantics-refinement-kit]]** owns basic relational combinators.
-- **[[relation-combinator-shape]]** owns their eventual uniform surface shape.
-- **[[setoid-core-api]]** owns the equivalence-relation specialization.
-- **[[setoid-morphisms-and-transport]]** owns mathematical transport customers.
-- **[[dependent-relational-transport]]** owns dependent fiber machinery.
+- Rules for pairs, for lists with `map`, and for functions of several
+  arguments.
+- Rules for "for all" and "there is". They need to say how much of the other
+  side the relation covers. A partial match carries over only part of a
+  theorem.
+- Functions that respect a relation as values of their own, compared point by
+  point, with the laws for composition. `lib/std/category/category.hthr` has
+  this as `SMap` and `SetoidCat`; the algebra library can't use it yet.
+- Subtypes: lift `+` to the positive numbers from a proof that they are closed
+  under it, and get the laws of a semigroup with it. The old library had
+  `lift_binary` for this (`git show legacy-final-2026-12:lib/lang/subtype.hthr`).
+  It has to say what happens to the proof inside the value: hidden, or ignored
+  by the relation.
+- Types that depend on a value. If `xs` and `ys` have the same members, an
+  element of `xs` with its membership proof moves to `ys`. The old showcase
+  `docs/showcase/element_transport.hthr` proves this for one case.
 
-Reference guide: `docs/showcase/setoids.md`.
+The tactics that find such proofs are [[setoid-auto-lifting]] and
+[[relational-rewrite-controls]].
 
-## Log
+## Decided (2026-09-05): paused until a client needs it
 
-- 2026-09-04: Filed from the setoid and general transfer design discussion.
-- 2026-09-04: The function-relator foundation and PreservesRelation specialization are implemented by **[[manual-mergeable-round]]**; container relators, quantifier transfer, and other acceptance remain here.
-- 2026-09-04: The next context-construction slice adds explicit constant and dependent-on-input function application certificates, plus a self-related binary helper, in `std/relation_context`. `docs/showcase/relational-contexts.hthr` exercises nested and repeated occurrences. See `docs/showcase/relational-context-round.md`; automatic context discovery and relational calc remain open. The constructors are transparent functions so proof-relevant evidence can compute. Focused validation: 7 passed. Final plain Furnace suite: 2,322 passed, 0 failed, 5 ignored.
-- 2026-09-24: Reference (2026-09-24): Cohen, Crance, Mahboubi, *Trocq: Proof Transfer for Free, With or Without Univalence* (`docs/papers/2310.14022.pdf`). It generalizes univalent parametricity to a hierarchy of relation strengths, using only as much structure as each transfer needs and avoiding univalence where it can. That is the same "explicit coverage/preservation assumptions" stance this issue takes, so it is worth checking its hierarchy against the relator design here. Its predecessor, Tabareau–Tanter–Sozeau *Equivalences for Free* (ICFP 2018), is at hal.inria.fr/hal-01559073 (HAL refused the scripted download).
+That more could be built here is no reason to build it. Come back when a real program or theory has to compare two
+representations. Write down then: the operation, the relation, what must stay
+visible, today's proof by hand, and what counts as better. Unreduced fractions
+were such a client in October 2026 and needed no new machinery. The likely
+next ones are two forms of the reals ([[real-presentation-comparison]]) and the
+representations of the native compiler (`docs/native/compiler-design.md` §6).
+
+## Worth reading first
+
+Cohen, Crance and Mahboubi, *Trocq* (`docs/papers/2310.14022.pdf`): a scale of
+relation strengths, so that each transfer asks only for what it uses.
+`docs/showcase/setoids.md` has the reasons for the choices made so far.
+
+The text before the move to K1: `git show legacy-final-2026-12:issues/relational-transfer-core.md`.
+
+## From merged issues
+
+- [[dependent-relational-transport]]: A first dependent example must have really different indices: a constant family or an index changed only by `=` proves nothing. Say whether the moved value depends on which proof of `x ≈ y` was used, and ask for independence only where a client needs it.
+- [[subtype-transfer-and-evidence]]: For subtypes, compare three ways to keep the proof in the value: an ordinary field with a relation that ignores it, a hidden (squashed) field, and reuse of a proof already at hand. A function that reads the proof can't respect the first relation, and can't be written for the second. A missing condition on the caller must be asked for in the statement, never added silently.

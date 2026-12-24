@@ -4,7 +4,7 @@ status: open
 labels: [tactics,bitvec,kernel,trust]
 area: tactics
 created: 2026-12-22
-updated: 2026-12-22
+updated: 2026-12-24
 ---
 
 `heather replay` with the small kernel accepts every theorem in `lib/std/tactic/bv/`, but
@@ -23,3 +23,5 @@ Ideas:
 - A checker that keeps clauses as short lists of numbers, for small goals only.
 
 Parent: [[lrat-certified-bitvector-decision]].
+
+Which declarations are given up today isn't written down: [[small-kernel-names-what-it-skips]].

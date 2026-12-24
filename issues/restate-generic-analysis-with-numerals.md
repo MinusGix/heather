@@ -1,12 +1,12 @@
 ---
 title: Restate the generic analysis files with numerals and minus
-status: blocked
+status: closed
 labels: [stdlib,ergonomics]
 area: mathematics
 milestone: [math-classes]
 blocked-by: [generic-theorem-implicit-points]
 created: 2026-11-08
-updated: 2026-11-08
+updated: 2026-12-24
 ---
 
 Since [[class-carrier-arithmetic-surface]], a section over `OrderedField`
@@ -28,3 +28,7 @@ with both its numerals and its implicit points.
   them drop accordingly.
 - `scripts/timings --diff` on each restated file: count columns may move
   (the terms are one δ-step longer), seconds within noise.
+
+## Log
+
+- 2026-12-24: Closed: done. The analysis files were written anew over the classes with 0, 1 and minus; writing 2 and e / 2 in them is a box in k1-math-notation. lib/std/analysis/sequence.hthr, lib/std/analysis/supremum.hthr, lib/std/analysis/closed_interval.hthr

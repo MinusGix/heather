@@ -1,10 +1,10 @@
 ---
 title: One glued evaluator for elaborator, tactics and display: folded forms beside values
-status: open
+status: closed
 labels: [design,elaboration,performance,tactics]
 area: language
 created: 2026-10-31
-updated: 2026-10-31
+updated: 2026-12-24
 ---
 
 Item 3, part 2, of the fundamental-improvements memo of 2026-10-31 (Claude Doc, https://claude.ai/artifact/Y2Jo9y9Mgd52QdguvaL43s): the elaborator, the tactics and the display share
@@ -36,3 +36,4 @@ which open spelling issues it retires.
 ## Log
 
 - 2026-11-05: gardener: cites a file it shares with [[elab-emits-normal-form-of-matched-type-argument]] (`docs/kernel/nbe-conversion-design.md`).
+- 2026-12-24: Closed: this can't come up any more. The new elaborator has no second evaluator to unite with. crates/elab-v2-arena/README.md: one head reduction, with a limit, on arena terms, and closed values go to the kernel (crates/elab-v2-arena/src/ask.rs)

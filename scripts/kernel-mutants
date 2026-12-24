@@ -1,0 +1,142 @@
+#!/usr/bin/env python3
+"""Break the proof-checking kernels one check at a time, and list what no test notices.
+
+    scripts/kernel-mutants                       every change in every file (hours)
+    scripts/kernel-mutants judge.rs k1/src/check.rs
+    scripts/kernel-mutants --jobs 3 --kind check --seed 1 --sample 100
+    scripts/kernel-mutants --list judge.rs       show the changes, run nothing
+
+Each change goes into a copy of HEAD under target/mutants, one at a time, and the
+tests of both kernels run on it through scripts/test. A change that no test
+notices is a missing test, or a check that something else makes unnecessary.
+
+Kinds of changes:
+  check   a condition that refuses never holds
+  call    a statement that only checks is gone
+  answer  `Ok(false)` says yes, or `=> false`
+  logic   `&&` becomes `||` and the other way round
+  compare a comparison is off by one or the other way round
+"""
+import argparse, os, queue, random, re, subprocess, sys, threading, time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+FILES = [f"crates/k1/src/{f}.rs" for f in "check reduce nominal level expr lib".split()] + \
+        [f"crates/k1-arena/src/{f}.rs" for f in "judge value calls check nominal convert fast words nat slots".split()]
+# These only count work or keep the time down.
+COST = re.compile(r"\.(tick|charge|enter|leave|spend|truncate)\(")
+CONDITION = re.compile(r"^(\s*(?:\} else )?if )(.*?)( \{)(?=\s*$| return (?:Err|Ok\(false\)))")
+CALL = re.compile(r"^\s*(self|c|k|e)\.\w[\w.]*\(.*\)\?;$|^\s*level\(.*\)\?;$|^\s*width\(.*\)\?;$")
+COMPARE = [(" == ", " != "), (" != ", " == "), (" < ", " <= "), (" <= ", " < "), (" > ", " >= "), (" >= ", " > ")]
+
+def never(condition):
+    return f"({condition}) && false" if "||" in condition and "let " not in condition else f"{condition} && false"
+
+def changes(file):
+    """(kind, line number, new line) for each change to a file."""
+    lines = (ROOT / file).read_text().splitlines()
+    for i, line in enumerate(lines):
+        if line.startswith("#[cfg(test)]") and i + 1 < len(lines) and lines[i + 1].endswith("{"): return
+        bare = line.strip()
+        if bare.startswith(("//", "#", "debug_assert", "assert")): continue
+        code = line.split(" // ")[0]
+        refuses = "return Err" in code or "return Ok(false)" in code or \
+            i + 1 < len(lines) and lines[i + 1].strip().startswith(("return Err", "return Ok(false)"))
+        if refuses and (m := CONDITION.match(code)):
+            yield "check", i, m[1] + never(m[2]) + code[m.end(2):]
+        if CALL.match(code) and not COST.search(code) and "=" not in code.split("(")[0]:
+            yield "call", i, ""
+        for old in ("Ok(false)", "=> false"):
+            if old in code: yield "answer", i, code.replace(old, old.replace("false", "true"), 1)
+        for old, new in ((" && ", " || "), (" || ", " && ")):
+            for m in re.finditer(re.escape(old), code):
+                if "let " not in code and not bare.startswith("&& let"):
+                    yield "logic", i, code[:m.start()] + new + code[m.end():]
+        for old, new in COMPARE:
+            for m in re.finditer(re.escape(old), code):
+                if not bare.startswith("impl"):
+                    yield "compare", i, code[:m.start()] + new + code[m.end():]
+
+# What catches the most for its time comes first. Later ones run on what the rest misses.
+STAGES = [["-p", "heather-k1-arena", "--lib", "--test", "rules"],
+          ["-p", "heather-k1-arena", "--tests", "--", "--skip", "random_"],
+          ["-p", "heather-k1-arena", "--test", "agree"]]
+SMALL = [["-p", "heather-k1"]]
+LIBRARY = ["-p", "heather-k1-corpus", "--test", "damage"]
+
+def run(copy, stages):
+    """Whether the tests pass on a copy, and what failed. None when it doesn't compile."""
+    env = dict(os.environ, RUST_TEST_THREADS="2", CARGO_BUILD_JOBS="2", CARGO_PROFILE_DEV_DEBUG="0", CARGO_TARGET_DIR=str(copy / "target"))
+    for args in stages:
+        done = subprocess.run(["timeout", "-k", "5", "600", "scripts/test", *args], cwd=copy, env=env, capture_output=True, text=True)
+        if "error: could not compile" in done.stderr + done.stdout: return None, ""
+        if done.returncode:
+            failed = sorted(set(re.findall(r"^test (\S+) \.\.\. FAILED", done.stdout, re.M)))
+            return False, ", ".join(failed[:3]) or "the run broke off"
+    return True, ""
+
+def main():
+    options = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    options.add_argument("files", nargs="*", help="files, or parts of their paths")
+    options.add_argument("--kind", action="append")
+    options.add_argument("--jobs", type=int, default=2)
+    options.add_argument("--library", action="store_true", help="also break library proofs, on what the rest misses (a minute or two for each)")
+    options.add_argument("--again", help="run only what an earlier run, saved in this file, missed")
+    options.add_argument("--sample", type=int, help="run only this many")
+    options.add_argument("--seed", type=int, default=0)
+    options.add_argument("--list", action="store_true")
+    options = options.parse_args()
+    files = [f for f in FILES if not options.files or any(p in f for p in options.files)]
+    todo = [(f, *c) for f in files for c in changes(f) if not options.kind or c[0] in options.kind]
+    # What an earlier run missed has been through the other tests.
+    stages = [*([] if options.again else STAGES), LIBRARY] if options.library else STAGES
+    if options.again:
+        missed = {l.split("]: ")[0].rsplit(" [", 1)[0] for l in Path(options.again).read_text().splitlines() if l.startswith("MISSED ")}
+        texts = {l.split("  =>  ")[1] for l in Path(options.again).read_text().splitlines() if l.startswith("MISSED ")}
+        todo = [t for t in todo if f"MISSED {t[0]}:{t[2] + 1} {t[1]}" in missed and (t[3].strip()[:150] or "(removed)") in texts]
+    if options.sample and options.sample < len(todo):
+        todo = sorted(random.Random(options.seed).sample(todo, options.sample))
+    if options.list:
+        for f, kind, i, new in todo: print(f"{f}:{i + 1}: {kind}: {new.strip() or '(removed)'}")
+        print(len(todo), "changes")
+        return
+    work, lock, count = queue.Queue(), threading.Lock(), {}
+    for t in todo: work.put(t)
+    broken = []
+    def worker(n):
+        copy = ROOT / "target/mutants" / str(n)
+        with lock:
+            if copy.exists(): subprocess.run(["git", "checkout", "-qf", "--detach", head], cwd=copy, check=True)
+            else: subprocess.run(["git", "worktree", "add", "-q", "--detach", str(copy), head], cwd=ROOT, check=True)
+        ok, why = run(copy, stages)
+        if not ok:
+            broken.append(f"the tests fail without any change: {why}")
+            return
+        while not broken:
+            try: file, kind, i, new = work.get_nowait()
+            except queue.Empty: return
+            path = copy / file
+            source = path.read_text()
+            lines = source.splitlines()
+            old, lines[i] = lines[i], new
+            path.write_text("\n".join(lines) + "\n")
+            started = time.time()
+            try:
+                ok, why = run(copy, (SMALL if "/k1/" in file and stages[0] != LIBRARY else []) + stages)
+            finally: path.write_text(source)
+            result = {None: "invalid", True: "MISSED", False: "caught"}[ok]
+            with lock:
+                count.setdefault(file, {}).setdefault(result, 0)
+                count[file][result] += 1
+                print(f"{result} {file}:{i + 1} {kind} [{time.time() - started:.0f}s]: {old.strip()[:150]}  =>  {new.strip()[:150] or '(removed)'}" + (f"  ({why})" if result == "caught" else ""), flush=True)
+    head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=ROOT, check=True, capture_output=True, text=True).stdout.strip()
+    threads = [threading.Thread(target=worker, args=(n,)) for n in range(options.jobs)]
+    for t in threads: t.start()
+    for t in threads: t.join()
+    if broken: sys.exit(broken[0])
+    print("\n| File | Caught | Missed | Doesn't compile |\n|---|---|---|---|")
+    for f in files:
+        if c := count.get(f): print(f"| `{f}` | {c.get('caught', 0)} | {c.get('MISSED', 0)} | {c.get('invalid', 0)} |")
+
+if __name__ == "__main__":
+    main()

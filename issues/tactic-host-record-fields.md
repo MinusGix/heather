@@ -1,10 +1,10 @@
 ---
 title: Let tactics read record fields, apply generic class lemmas, and solve holes through their types
-status: open
+status: closed
 labels: [tactics,host]
 area: tactics
 created: 2026-10-30
-updated: 2026-10-30
+updated: 2026-12-24
 ---
 
 Three gaps the cast slice (docs/language/casting-design.md §9) worked around in the
@@ -31,3 +31,7 @@ tactic host (`crates/elab/src/host.rs`):
 ## Related
 - [[abstract-field-of-encoded-ctor-constant-motive]] (`host.rs` `Abstract` silently
   returning a constant λ for a constructor field read through the encoding).
+
+## Log
+
+- 2026-12-24: Closed: merged into [[host-elaboration-interface]]. Three gaps of the old host that a tactic in Heather meets again; they are rows of the new table.

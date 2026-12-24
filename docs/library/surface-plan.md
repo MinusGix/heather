@@ -68,7 +68,7 @@ started) or **discuss**.
 | `x ^ n`, `∑ i < n, f(i)`, `2` and `\|x\| <= e` for any class, declared as in `fn pow as ^(…)` | done, see [the design](../language/class-notation-design.md). The library is converted in one later round | [[k1-math-notation]] |
 | `⊕` for exclusive or, and `^` only for powers | done | [[bitvec-xor-complement-symbols]] |
 | `ℕ` as a second way to write `Nat` | done. Goals print `Nat` | [[k1-math-notation]] |
-| `x / y` and `x⁻¹` for any field | building | [[k1-math-notation]] |
+| `x / y` and `x⁻¹` for an ordered field, and `by positivity` | done, see [the design](../language/division-design.md). The library is converted in one later round | [[k1-math-notation]] |
 | `(a, b)` for `Pair<A, B>` | open | [[k1-anonymous-constructor-literals]] |
 | `∃ x, P(x)` without writing the type | open | [[proposition-operators]] |
 
@@ -132,8 +132,8 @@ The verdict: a lot better, and still clearly work to do. What came out of it:
 | `RingOps` and `RingLaws` go, also inside `ring`, which should read `CommRing` itself | done, [[one-algebra-hierarchy]] |
 | `MkThing` goes everywhere in one move, and structs stop generating it | done 2026-12-23, [[constructors-without-mk]]. `scripts/drop-mk` brings a branch along |
 | One indentation level for a namespace with parameters | done: `namespace Bound<K: OrderedRing> { … }` |
-| `x⁻¹` and `a / b` find the proof that the number is apart from zero, in statements too. The previous library did, in `field_division.hthr` | agreed, [[k1-math-notation]] |
-| `x ^ n`, `∑`, `e / 2` | the first two done, [[k1-math-notation]] |
+| `x⁻¹` and `a / b` find the proof that the number is apart from zero, in statements too. The previous library did, in `field_division.hthr` | done, [[k1-math-notation]] |
+| `x ^ n`, `∑`, `e / 2` | done, [[k1-math-notation]] |
 | Most of these proofs should be one tactic: `linarith` and an order tactic for any `Order` | `linarith` done, the order tactic is open: [[ring-for-any-class]] |
 | `calc` over `<=`, `<` and `≈` of a class. It only needs eight instances of `Trans`, such as `instance Trans<K>(K.lt, K.le, K.lt) { rel_chain := K.lt_of_lt_of_le }` | done |
 | `hx.add(hy)` on a `Bound` and a `Nearby` | agreed, [[method-calls-on-propositions]] |

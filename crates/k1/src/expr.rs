@@ -159,6 +159,17 @@ impl Node {
             ElimNat(m, b, s, t) => plain!(ElimNat, m, b, s, t),
         })
     }
+    /// Fuel for reading or copying a large number or level once, beside the
+    /// step itself. Those of ordinary size cost nothing more.
+    pub(crate) fn bulk(&self) -> usize {
+        let size = match self {
+            NatBig(words) => words.len(),
+            Sort(l) | Unit(l) | Triv(l) | Empty(l) | SEmpty(l) => l.offsets().len(),
+            Const(_, ls) => ls.iter().map(|l| 1 + l.offsets().len()).sum(),
+            _ => 0,
+        };
+        size / 16
+    }
     /// One less than a nonzero literal.
     pub(crate) fn pred(&self) -> Option<Expr> {
         Some(match self {

@@ -1,10 +1,10 @@
 ---
 title: A conditional simp law blocked at its first instance is not tried at the others
-status: open
+status: closed
 labels: [tactics,simp]
 area: tactics
 created: 2026-11-16
-updated: 2026-11-16
+updated: 2026-12-24
 ---
 
 Found adding the span read-over-write laws (`lib/native/runtime/rt_file.hthr`,
@@ -32,3 +32,7 @@ fired.
 Second gap from the same probes: `bv_omega` as a discharger did not prove
 `toNat(x) = toNat(i) → False` from a local `apart: i.toNat() ≠ x.toNat()`;
 `omega` did.
+
+## Log
+
+- 2026-12-24: Closed: merged into [[simp-tactic]]. Same tactic: one place whose condition fails must not stop the others.

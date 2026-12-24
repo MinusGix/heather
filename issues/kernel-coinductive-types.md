@@ -1,10 +1,10 @@
 ---
 title: Coinductive types in the kernel, planned now
-status: open
+status: closed
 labels: [kernel,coinduction,metatheory,design,effects]
 area: kernel
 created: 2026-10-21
-updated: 2026-10-22
+updated: 2026-12-24
 ---
 
 Minus's decision (2026-10-21): plan the kernel round for coinduction now,
@@ -133,3 +133,4 @@ copatterns).
 - 2026-10-22: Elaborator round (design §10 step 4) implemented: [[codata-elaborator]], `docs/inductives/codata-elaborator-design.md`. It needed one more kernel change: bodied term definitions at layer p in Ψ, since `M` has no codes and every declaration was bound at c. Follow-ups are [[codata-indexed]] (`Bisim`/eutt need it), [[codata-nested-guards]] and [[codata-codes]]. Next is the library (§10 step 5), milestone `it-coinductive`.
 - 2026-10-22: Codes round (design §10 step 6, brought forward): `TmM`, the four `ty_m`/`tm_m`/`tm_corec`/`tm_out` branches, and `M`/`corec`/`out` at layer c, so codata declarations are bound at c and the round-1 p-layer extension is gone (`docs/kernel/kernel-m-codes-design.md`, [[codata-codes]]).
 - 2026-11-05: gardener: cites a file it shares with [[codata-up-to-friends-round-2]] (`docs/inductives/codata-elaborator-design.md`); [[export-codata-m]] (`crates/kernel/tests/m.rs`); [[formal-power-series]] (`docs/inductives/codata-elaborator-design.md`); [[kernel-refusal-without-a-checking-site]] (`crates/kernel/src/fmt.rs`); [[tier2-fragment-extensions]] (`docs/itrees/itree-core-round.md`).
+- 2026-12-24: Closed: done. K1 has coinductive types by their observations, option 1 of the issue. docs/kernel/k1-spec.md §3, crates/k1/src/nominal.rs (coind), used by lib/std/codata/coitree/core.hthr. The surface is codata-up-to-friends-round-2

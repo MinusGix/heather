@@ -2,7 +2,7 @@
 title: Let a type name in a finished call still become plainer
 status: open
 labels: [elaborator]
-area: elaborator
+area: language
 created: 2026-12-22
 updated: 2026-12-23
 ---

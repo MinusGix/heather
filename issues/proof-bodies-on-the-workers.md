@@ -1,10 +1,10 @@
 ---
 title: Elaborate opaque proof bodies on the worker threads
-status: open
+status: closed
 labels: [performance,elab,design]
 area: language
 created: 2026-11-11
-updated: 2026-11-11
+updated: 2026-12-24
 ---
 
 Only the kernel gate runs on the worker threads, so a cold check is bounded by the serial elaborator however many cores there are. Found while writing [[performance-overview-2026-11-11]]; the gate's own design is `docs/kernel/parallel-kernel-gate-design.md`.
@@ -34,3 +34,7 @@ This is a design round before it is an implementation one.
 ## Done when
 
 A design note says whether the frozen-view elaboration is sound for every declaration kind that has an opaque body, with a prototype's timing on `closed_interval.hthr`.
+
+## Log
+
+- 2026-12-24: Closed: done. Theorems of one module are elaborated on several threads. crates/k1-modules/src/together.rs: "Proving one module on several threads"; crates/k1-modules/src/schedule.rs chooses how many

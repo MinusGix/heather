@@ -1,10 +1,10 @@
 ---
 title: Classes in the layout library: a codec's compiled accessor, and a declared type's layout
-status: open
+status: closed
 labels: [native,layout,design]
 area: heather-in-heather
 created: 2026-11-12
-updated: 2026-11-12
+updated: 2026-12-24
 ---
 
 Minus, asked what records of functions (`Stored`, `Part`) are good for (2026-11-12): "why aren't they typeclasses then?" Two associations in the layout library are canonical enough to be classes, and both are done by name today. A prototype of each checks (`docs/native/layout-design.md` §10.2; the files are in the project's shared folder, `layout-prototype/cls.hthr` and `cls2.hthr`).
@@ -22,3 +22,4 @@ Done when: the accessor class exists with instances for the library's words and 
 ## Log
 
 - 2026-11-12: The first class is in the library: `Accessor<A>(codec)` in `lib/native/runtime/stored_accessor.hthr`, with instances for `Stored::u32_be()` and `Stored::u64_be()` and the two laws at a part for every codec with an accessor (`Stored::read_at_part`, `Stored::write_at_part`). Probes (`lib/_tests/native/runtime/stored_accessor_tests.hthr`): the call found by resolution is the width's own function by `refl`, the little-endian codec is refused as having no instance, and SHA-256's count and a schedule word are read and stored through the generic laws. The reflector does not use it yet (stage B round 3). The second class, a declared type's layout, waits on Minus's answer and on the words' instance.
+- 2026-12-24: Closed: merged into [[layout-first-order-description]]. Minus's question about classes is in the target

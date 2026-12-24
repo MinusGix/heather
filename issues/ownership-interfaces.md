@@ -1,11 +1,11 @@
 ---
 title: Ownership: the interfaces of §21 as modules (total steps, values, the body and its meaning)
-status: open
+status: closed
 labels: [ownership,library,design]
 area: heather-in-heather
 milestone: [nh-ownership]
 created: 2026-11-25
-updated: 2026-11-25
+updated: 2026-12-24
 ---
 
 The first package of the real ownership modules: the interfaces of `docs/language/ownership-design.md` §21, written as modules of definitions over which the checker, the two readings and `check_sound` are later built once (§20.6 step 2). §21 is the specification; a definition that cannot be written as §21 states it goes back to the coordinating session and is not adjusted in the module.
@@ -84,3 +84,4 @@ Items 1 to 6 have landed with `scripts/test --pr` green, or the package stopped 
   - **`SafeAt` spelled in full**: the written-parameter clause (`Value::Written`, under the `Ret` convention: results, then written parameters in signature order) and the returned-view clause (`Value::Views`).
   - **The pin's form**: every pin is `f.then(R, …, k) = source(…)` by `refl`, the early-return join included; `Body::mean_then` (by induction on the body, `convoy_map` once inside it) and `Func::then_denote` relate it to the answer.
   - `scripts/test --pr` at a180fb78: `== suite: 3518 passed, 0 failed, 2 ignored ==` (3f3850bb after it is docs and issues only).
+- 2026-12-24: Closed: this can't come up any more. Modules of the old checker; the new check works on the compiler's own language. docs/language/ownership-k1-design.md §8, 'The old work, part by part': body, shape and level2 are dropped or done again in 160 lines

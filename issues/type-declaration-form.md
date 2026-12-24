@@ -1,10 +1,10 @@
 ---
 title: A  declaration form for the fn … → Type families that specifications are made of
 status: open
-labels: [frontend,syntax,ergonomics,design,tooling]
+labels: [frontend, syntax, ergonomics, design, tooling, ask-minus]
 area: language
 created: 2026-09-18
-updated: 2026-09-19
+updated: 2026-12-24
 ---
 
 A specification written in Heather is mostly `fn … → Type`, and nothing in the

@@ -1,11 +1,11 @@
 ---
 title: Define the flags both vendors define after shifts, rotates, multiplies and bit counts
-status: open
+status: closed
 labels: [native,x86,semantics]
 area: heather-in-heather
 milestone: [hih-program-logic]
 created: 2026-12-10
-updated: 2026-12-10
+updated: 2026-12-24
 ---
 
 The x86-64 model leaves flags undefined that both vendors define. That is
@@ -60,3 +60,7 @@ contract.
 - **[[x86-64-machine-model]]** owns the model.
 - **[[x86-hol-observation-replay]]** supplies the cases each tightened rule
   is checked against.
+
+## Log
+
+- 2026-12-24: Closed: done. The new model has the flags of shifts, multiplication and bit counts, and the vendors' choices. lib/x86/Insn/General/Shift.hthr, lib/x86/Insn/General/BitOps.hthr, lib/x86/Config/ChipResult.hthr; docs/native/rattle-x86-port.md: 1,063 open bits compared, all right

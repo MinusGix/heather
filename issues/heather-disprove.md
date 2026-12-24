@@ -1,56 +1,45 @@
 ---
-title: heather disprove: a counterexample before anyone pays for a proof
+title: A counterexample when a claim is false
 status: open
-labels: [tooling,testing,design]
+labels: [tooling, testing, design, lost-in-cutover]
 area: tactics
 created: 2026-08-05
-updated: 2026-09-04
+updated: 2026-12-24
+milestone: [tac-general]
 ---
 
-From the 2026-08-05 riff under [[ai-facing-tooling]]. Not scheduled.
+The most expensive mistake is a long search for a proof of something false, and a statement in the middle of a proof is often slightly
+wrong. A small example that breaks it ends that at once. When any tactic failed, the old checker tried small values for the unknowns: numbers,
+words at their ends, `Option`, lists, enums, records. It printed values only after computing that every hypothesis holds and the goal is false.
+Before that, `heather disprove` was the plan for the same search without a proof.
 
-A counterexample searcher over a *statement*: enumerate small instances
-of the quantified variables, evaluate both sides with the fuel-bounded
-kernel evaluator, print the first failing instance with its bindings
-(`xs = Cons(0, Nil), n = 1: lhs = None, rhs = Some(0)`). Type parameters
-instantiate at Nat or a small finite type — sound for disproof, since a
-counterexample at one instance kills the universal.
+Today only the solvers for one kind of claim do this:
 
-Why it earns a place: the most expensive failure mode a model has is
-spending a large budget proving a mis-stated lemma, and mis-stated
-*intermediate* lemmas dominate agent failures in every comparable
-ecosystem. A ten-millisecond "false, here is the instance" beats any
-prover feature on saved tokens.
+| Claim | Today |
+|---|---|
+| `a - b + b = a` on `Nat` | `omega: counterexample to a - b + b == a [a = 0, b = 1]` |
+| `a <= a + b` on `u8` | an example, though in the words of the solver: `b.toNat() = 255, (a + b).toNat() = 0, a.toNat() = 1` |
+| `append(xs, ys) = append(ys, xs)` | `ground: can't prove …`, no example. `[0]` and `[1]` would show it |
+| `o = None` for `o: Option<Nat>` | ``ground: can't prove `o == None` `` |
 
-Scope discipline for a first slice:
-- Conclusion must be computable (`=` on computables, decidable
-  predicates).
-- Hypotheses: decidable only, generate-and-filter; hypothesis-free
-  first.
-- **Honesty is a hard requirement**: "no counterexample in N instances"
-  must never read as "true" — the output grammar should make the two
-  unconfusable, for humans and parsers alike.
+`omega` can also name values that don't break the claim, because it treats a product or a function call as an unknown number
+([[omega-div-mod-goal-cost]]).
 
-## What it assumes from elsewhere
-- **[[surface-declaration-generator]]** owns term/instance generation
-  machinery. Assumed here: only that it can be pointed at a statement's
-  telescope rather than at whole declarations.
+## Wanted
 
+1. **After a failed tactic**, try small values and show the first that breaks the claim, with both sides computed:
+   `xs = [0], ys = [1]: the left side is [0, 1], the right side is [1, 0]`.
+2. **For words**, say when the claim holds for numbers and fails only because a sum wrapped around, and name that sum.
+3. **For a statement without a proof**: `by ?` or a command that only searches.
+4. Every example is confirmed by computing it, hypotheses included. A type parameter is tried at `Nat`.
+5. "No example among 500 tries" must never read like "true".
+6. If `ground` stops with one case left, name the case. If two calls differ in one argument, say which equation would close it.
 
-## Set-operation compatibility customer
+The old search is in `git show legacy-final-2026-12:crates/elab/src/counterexample.rs` (1,532 lines). Its main work was making values for a list
+of parameters where a type depends on earlier values. The fast kernel can compute the sides. Errors as data: [[json-diagnostics]].
 
-**[[finite-set-client-design]]** supplies a concrete compatibility claim:
-raw-list length as finite-set cardinality. Validate the two representations
-`[1,2]` and `[2,1,1]`, their extensional set equivalence, and unequal Nat results
-before reporting a refutation. This requires evidence for the premise, not
-only different computed outputs. At this concrete finite Nat example membership
-comparison can be decided or proved directly.
+The text before the move to K1: `git show legacy-final-2026-12:issues/heather-disprove.md`.
 
-`docs/showcase/three-small-transfer-experiences.md` specifies the human rendering and
-the repair suggestion. A stuck generator or bounded search without a witness
-reports its actual status; it does not claim this refutation occurred.
+## From merged issues
 
-## Log
-
-- 2026-09-04: Added the tiny raw-length/cardinality experience as a
-  hypothesis-bearing counterexample customer.
+- [[tactics-differential-counterexample-diagnostics]]: For two memory ranges that should be apart, the example is an address that lies in both, with the start and length of each.

@@ -1,10 +1,10 @@
 ---
 title: Resolution tries every instance of a class; Decide makes that the widest it has been
-status: open
+status: closed
 labels: [elaboration,performance,traits]
 area: language
 created: 2026-08-17
-updated: 2026-09-09
+updated: 2026-12-24
 ---
 
 Selection filters the registry on the **class key alone** and then elaborates
@@ -69,3 +69,4 @@ outcome.
 
 - 2026-09-09: 2026-09-09: Ordering landed, set unchanged (docs/tactics/reflection-through-decide-instances-design.md §3): Traits::candidates(class, prefer) puts the instances registered at the goal carrier's head first, the head read off the solver parameter's written type at the call site (ResolveOb::applied carries the application's type arguments) and carried into the canonical-derivation mint. Datum for the narrowing this issue owns: over computed width-64 operands every Decide candidate whose head differs from the goal's costs ~6.5 GB to unify, won or rejected ([[type-level-reduction-over-computed-operands]]); with 15 instances the order alone took the closed fact from that to the library's footprint.
 - 2026-11-05: gardener: cites a file it shares with [[decidable-relations-and-comparison]] (`docs/tactics/reflection-through-decide-instances-design.md`); [[derive-decide-instances]] (`docs/tactics/reflection-through-decide-instances-design.md`).
+- 2026-12-24: Closed: done. Candidates are found by class and argument heads. crates/elab-v2-arena/src/instance.rs: one trie of instances, indexed by the class and the heads of its arguments; crates/elab-v2-arena/README.md says the same

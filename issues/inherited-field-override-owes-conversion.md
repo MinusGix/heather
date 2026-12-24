@@ -1,10 +1,10 @@
 ---
 title: Repeating an inherited class field in a sub-class instance owes a conversion between two proofs
-status: open
+status: closed
 labels: [traits,design,proofs]
 area: language
 created: 2026-08-17
-updated: 2026-08-17
+updated: 2026-12-24
 ---
 
 Filed by the `Int` round ([[std-int-encoding]]), which added `algebra`'s `Group`
@@ -70,3 +70,4 @@ agreement check has the field's type and should check the override against it.
 ## Log
 
 - 2026-08-17: Filed by the `Int` round while adding `Group` to `lib/std/algebra/algebra.hthr`. Ranked #4 of six: it cost minutes, not lines, and the working spelling is the nicer one.
+- 2026-12-24: Closed: merged into [[x86-import-changes-number-operators]]. Today nothing checks that a child class agrees with its parent

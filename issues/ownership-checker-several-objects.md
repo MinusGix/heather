@@ -1,11 +1,11 @@
 ---
 title: The checker with several objects per function, references held in data, and places with steps
-status: open
+status: closed
 labels: [ownership,library,design]
 area: heather-in-heather
 milestone: [nh-ownership]
 created: 2026-11-25
-updated: 2026-11-25
+updated: 2026-12-24
 ---
 
 What the fourth experiment ([[ownership-checker-loans-and-joins]], `lib/lang/ownership/call_check.hthr`) left untested, from its log of 2026-11-25. Every function there has one object (its parameter, or for a `Lends(n)` function one erased owner), and every place is a window of one list.
@@ -26,3 +26,4 @@ What the fourth experiment ([[ownership-checker-loans-and-joins]], `lib/lang/own
 
 - 2026-11-25: Not a further round on `call_check.hthr` (docs/language/ownership-design.md §20): the experiment module is not extended again. This is a requirement on the checker built once over the fixed interfaces (§20.6) and is closed by that build.
 - 2026-11-25: The interface this is built against is fixed in docs/language/ownership-design.md §21 (the build's probes: §21.5).
+- 2026-12-24: Closed: merged into [[rt-several-written-spans]]. Whole buffers are done in the sketch of the new design; what is left are parts

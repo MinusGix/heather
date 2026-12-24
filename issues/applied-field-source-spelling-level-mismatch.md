@@ -20,7 +20,7 @@ local, because two wider receivers went wrong when it was not:
   re-elaborated a spelling such as `Hurwitz::mul(one, f).coeff(n)` to a term
   at the wrong universe level and accepted it; the gate caught it. That is
   an elaborator route placing a term it did not check, the
-  [[unrecorded-kernel-refusals]] class, and is the real defect here.
+  `unrecorded-kernel-refusals` class, and is the real defect here.
 - **A receiver with type arguments.** `ring`'s atom list spelled
   `(hurwitz::Hurwitz::sin<A>).coeff(i)` (hurwitz.hthr:472), which the
   atom-list elaboration refused as `unbound name coeff`.

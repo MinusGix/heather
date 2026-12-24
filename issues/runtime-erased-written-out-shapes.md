@@ -1,11 +1,11 @@
 ---
 title: Erased parameters of a plain runtime fn: the shapes not written out yet
-status: open
+status: closed
 labels: [ownership,native,runtime-fn]
 area: heather-in-heather
 milestone: [nh-ownership]
 created: 2026-11-25
-updated: 2026-11-25
+updated: 2026-12-24
 ---
 
 A plain `runtime fn` of words that takes an erased parameter is compiled from its reflection written out (`f::words`, `RtWriting::value` in `lib/native/runtime/runtime.hthr`; [[runtime-erased-pure-shadow]], `docs/native/runtime-fn-setups-design.md` §16.22). Refused by name, each "cannot be a runtime fn that takes an erased parameter yet: …":
@@ -21,3 +21,4 @@ Loops and recursions taking an erased parameter wait for [[loops-on-one-combinat
 ## Log
 
 - 2026-11-25: [[runtime-record-calls-erased]] (2026-11-25) wrote out a laid record's function over its record (`T::n::words`, `HeldWriting::written` in `runtime.hthr`), on `RtWriting::value` for values, so each value shape listed here is also not written out there. Its own residue, refused by name at the caller ("is not written out over its record"): a callee that takes record parameters (its caller is refused anyway, "a call of another function of a laid record that takes parameters"), one that reads a span besides its record, and a loop (waits for [[loops-on-one-combinator]]). The caller's pin unfolds the record callee once per call site, the same cost as the plain caller's item above.
+- 2026-12-24: Closed: this can't come up any more. A gap of the old generator for functions with facts; the reader leaves proofs out. docs/native/compiler-design.md §7: proofs and types are erased

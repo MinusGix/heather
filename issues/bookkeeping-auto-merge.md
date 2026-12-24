@@ -1,10 +1,10 @@
 ---
 title: Merge issue and area-note bookkeeping without review
-status: open
+status: closed
 labels: [tooling,meta,tracker,ci]
 area: infrastructure
 created: 2026-11-02
-updated: 2026-11-02
+updated: 2026-12-24
 ---
 
 `docs/agent-policy.md` §6 owns which changes are bookkeeping and merge
@@ -47,3 +47,7 @@ GitHub's merge button never runs a custom merge driver anyway
 
 An issue-only PR merges with no human action once `scripts/issue check`
 passes, and a PR touching anything else does not.
+
+## Log
+
+- 2026-12-24: Closed: this can't come up any more. The coordinating session tests and merges branches, issue changes included, so a separate path without review isn't wanted. Minus's way of working since 2026-12-23: one coordinating session merges tested branches; docs/agent-policy.md no longer has the section on bookkeeping

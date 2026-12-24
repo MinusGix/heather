@@ -1,11 +1,11 @@
 ---
 title: Multi-index Eventually, additional Directed instances, and Slack proof world
-status: open
+status: closed
 labels: [stdlib,mathematics,analysis,proofs]
 area: mathematics
 milestone: [math-reals]
 created: 2026-11-24
-updated: 2026-11-24
+updated: 2026-12-24
 ---
 
 Follow-up to [[proof-worlds]] (`lib/std/core/world.hthr`):
@@ -22,5 +22,6 @@ Follow-up to [[proof-worlds]] (`lib/std/core/world.hthr`):
    → `lhs <= rhs`), letting real-inequality proofs split an error budget across
    steps without repeating `CReal::ofRat(Rat::inv_pow2(m))` plumbing.
 
+## Log
 
-
+- 2026-12-24: Closed: merged into [[proof-worlds]]. Further uses of the same block, listed there

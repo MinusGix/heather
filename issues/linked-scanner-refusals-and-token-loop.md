@@ -1,11 +1,11 @@
 ---
 title: The linked scanner answers its refusals and fills the token list itself
-status: open
+status: closed
 labels: [self-hosting,lexer,native]
 area: heather-in-heather
 milestone: [self-lexer]
 created: 2026-11-14
-updated: 2026-11-14
+updated: 2026-12-24
 ---
 
 Two outputs the Rust side of the linked scanner still computed by lexing
@@ -89,3 +89,4 @@ scope. `HEATHER_LEXER=linked` stays off by default (Minus, 2026-11-14).
   `scan_tokens`; `tests/scanner.rs` holds `tokens_by_records` to the
   scanner on every source of the repository at one, two, three and 4096
   records a call.
+- 2026-12-24: Closed: merged into [[self-lexer-linked]]. Both parts, errors and whole files, are in the new text

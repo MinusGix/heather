@@ -1,10 +1,10 @@
 ---
 title: The Wf guard matches self-call arguments syntactically
-status: open
+status: closed
 labels: [elaboration,inductives]
 area: language
 created: 2026-07-26
-updated: 2026-11-07
+updated: 2026-12-24
 ---
 
 
@@ -75,3 +75,4 @@ Cross-cutting note: option 3 touches the same structure as
   ([[recursion-at-top-wf]]), which hoists the body's own `match` and keeps
   the guard's child terms as the keys: a self-call on a hoisted binder
   elaborates to the same alias the guard table holds.
+- 2026-12-24: Closed: this can't come up any more. Recursion by `decreases` finds its calls by name, not by comparing terms. crates/elab-v2-arena/src/decreases.rs; equations checked for calls in arms, in lets and in arguments on 2026-12-24

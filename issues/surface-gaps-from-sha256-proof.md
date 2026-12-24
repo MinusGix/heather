@@ -1,10 +1,10 @@
 ---
 title: Small surface and inference gaps the SHA-256 proof met, each many times
-status: open
+status: closed
 labels: [elaborator,surface,proofs]
 area: language
 created: 2026-11-14
-updated: 2026-11-14
+updated: 2026-12-24
 ---
 
 Met while proving the linked SHA-256 ([[sha256-linked-into-cache]],
@@ -100,3 +100,7 @@ The `n := 64` sites were already gone from master.
 
 Each is fixed or has an issue of its own, and the workarounds named above
 are removed from the two modules.
+
+## Log
+
+- 2026-12-24: Closed: merged into [[names-into-namespaces]]. Tried again on 2026-12-24: `(130: u64)`, numbers in lambdas, type arguments and rebuilt structs work. Lists as methods and `take(xs, 0)` are left.

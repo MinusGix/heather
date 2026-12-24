@@ -1,10 +1,10 @@
 ---
 title: A fresh check fails when a module's first declaration is an owned fn with a for loop
-status: open
+status: closed
 labels: [elab,ownership,regression]
 area: heather-in-heather
 created: 2026-12-19
-updated: 2026-12-19
+updated: 2026-12-24
 ---
 
 On master fc19428, checking a module afresh (no cached image) fails when its first declaration is an `owned fn` containing a `for` loop:
@@ -20,3 +20,7 @@ Seen while verifying lib/std/text/regex/native.hthr and matcher.hthr (issues/reg
 ## Done when
 
 A module whose first declaration is an `owned fn` with a `for` checks from a cold cache with no shim, and a test pins it (a lib/_tests module that begins with such a function, checked without stale images).
+
+## Log
+
+- 2026-12-24: Closed: done. A module may start with a function that has a for. crates/k1-cli/tests/loops.hthr; tried a file whose first function is `for x in xs { t := t + x; }`

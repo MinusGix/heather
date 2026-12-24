@@ -1,10 +1,10 @@
 ---
 title: Add a small relation-indexed setoid core
-status: open
+status: closed
 labels: [stdlib,mathematics,setoids,relations]
 area: mathematics
 created: 2026-09-02
-updated: 2026-10-10
+updated: 2026-12-23
 ---
 
 Introduce the minimum explicit API for reasoning modulo an equivalence
@@ -40,3 +40,4 @@ mathematical constructions rather than determine their semantics.
 - 2026-09-04: Expanded from the agreed relational-transfer design; implementation remains open.
 - 2026-09-04: **[[manual-mergeable-round]]** implements the shared respectful-function foundation and a membership-based list customer. This does not complete the rational, morphism, or function-valued acceptance owned here.
 - 2026-10-10: The rationals half of the acceptance landed with [[positive-naturals-and-rationals]] (docs/showcase/setoids.md). Rational arithmetic respects `≈`, and `den_not_invariant` (docs/showcase/rat_client.hthr) proves that the denominator cannot be an invariant observation. Still open here: morphisms as respectful functions compared pointwise, and a function-valued or proof-bearing representation.
+- 2026-12-23: Closed: merged into [[relational-transfer-core]]. Same need; its remaining items are in the target's list of what is missing

@@ -1,11 +1,11 @@
 ---
 title: The runtime fn generator's cost grows with the functions a program links, near the native gate's rail
-status: open
+status: closed
 labels: [native, runtime-fn, performance]
 area: heather-in-heather
 milestone: [hih-native-heather]
 created: 2026-11-06
-updated: 2026-11-18
+updated: 2026-12-24
 ---
 
 Found wiring loops into `runtime fn` (design §16.11). `loop_anywhere.hthr`
@@ -38,3 +38,4 @@ are the candidates. A tool-sized runtime program would meet this first.
 - 2026-11-12: A cost that was not size: [[runtime-link-compares-functions]]. With a caller and a callee of one Heather type, the link check compared the two functions as constants, and the kernel settled that by evaluating both bodies; it took a SHA round past the budget where a function of padding parameters passed. The library's spelling was changed so the comparison meets data first. Worth knowing when a link's cost looks unrelated to how many functions there are: look at what the two sides are applications of, and in what order their arguments differ.
 - 2026-11-18: Where the generator's time goes, from [[elaboration-cost-overview-2026-11-18]]. In the cold library the `runtime fn` modules hold most of the time no phase names (`other`): `lexer_scan` 18 of 38 s, `sha256_compression` 11 of 23 s, `runtime_held_index_tests` 12 of 41 s. Sampling `Sha256::rounds` (`--only`, 6.7 s, 4.7 s of it unattributed; six lines of source and 16,600 declarations gated): 42% in `run_generator`, 27% in the host's `drive`, 17% in `reify_app`. The host reads the generator's reply one field at a time. Each `expr_tag`, `expr_nat`, `expr_fn` and `expr_arg` is a `call` followed by `Reader::force`, and every `force` builds a fresh `Eval` over the kernel's evaluator (`host.rs` `nat_of`, `expr`). So reading a reply of n nodes costs several evaluator entries per node, on top of the generator's own run on the kernel's evaluator rather than the untrusted one (`crates/run`). Probe case: `runtime/sha256-rounds`.
 - 2026-11-18: Both levers of the entry above, and the host's next cost. (1) A `by` tactic's and a `generate`'s tree now run on the untrusted evaluator (`crates/run`) on a thread of their own, with the kernel's evaluator behind it: where the machine stops, the kernel's is replayed the answers given so far (`Host::speak`, `Remote`; docs/infrastructure/untrusted-evaluator-design.md §4). The protocol's reading is written once over `Values`. In `Sha256::rounds` the generator's evaluation was about two thirds of the declaration's kernel steps. (2) With that gone, gdb sampling put most of what was left in `Run::sigma`: `partial_ty` rebuilt the substitution over every hole (a shift of every solved hole's solution) at each application node read, and the committed tests built two more per call, as the 2026-11-12 entry predicted. They are now built once per state of the holes (`HoleSubsts`, dropped by `Run::add_hole` and `Run::set_solution`). Reading the reply in one pass was not needed: on the machine the per-field reads were a small share of the samples. `scripts/perf ab`, cold `sha256_compression.hthr` with its closure, three interleaved samples: wall −6 % (separate), peak memory −28 %, `eval_steps` −23 %, `shift_global_nodes` −71 %, every verdict counter identical. **What remains** in a `runtime fn` declaration is spread out: the host's own requests (`same_ty` conversions in `reify_app`, `solve`'s unification) and the gate, none of them dominant in the samples. The whole-library check of this round found [[module-image-rejected-on-replay]], unrelated.
+- 2026-12-24: Closed: done. Reading a call costs about the same for every caller; the table of costs is linear. docs/native/compiler-design.md §7; lib/native/examples/calls.hthr

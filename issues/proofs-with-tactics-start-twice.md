@@ -2,7 +2,7 @@
 title: A declaration with tactics is elaborated until the first one, then again from the start
 status: open
 labels: [elaborator,performance]
-area: elaborator
+area: language
 created: 2026-12-23
 updated: 2026-12-23
 ---
