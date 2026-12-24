@@ -5,6 +5,7 @@
     scripts/kernel-mutants judge.rs k1/src/check.rs
     scripts/kernel-mutants --jobs 3 --kind check --seed 1 --sample 100
     scripts/kernel-mutants --list judge.rs       show the changes, run nothing
+    scripts/kernel-mutants --kind chosen         mistakes picked by hand (some minutes)
 
 Each change goes into a copy of HEAD under target/mutants, one at a time, and the
 tests of both kernels run on it through scripts/test. A change that no test
@@ -16,6 +17,8 @@ Kinds of changes:
   answer  `Ok(false)` says yes, or `=> false`
   logic   `&&` becomes `||` and the other way round
   compare a comparison is off by one or the other way round
+  chosen  the mistakes in CHOSEN below, where a kernel would accept something
+          false. A test has to notice each of them, or the script fails
 """
 import argparse, os, queue, random, re, subprocess, sys, threading, time
 from pathlib import Path
@@ -29,11 +32,61 @@ CONDITION = re.compile(r"^(\s*(?:\} else )?if )(.*?)( \{)(?=\s*$| return (?:Err|
 CALL = re.compile(r"^\s*(self|c|k|e)\.\w[\w.]*\(.*\)\?;$|^\s*level\(.*\)\?;$|^\s*width\(.*\)\?;$")
 COMPARE = [(" == ", " != "), (" != ", " == "), (" < ", " <= "), (" <= ", " < "), (" > ", " >= "), (" >= ", " > ")]
 
+# Whoever changes one of these places brings the mistakes up to date.
+SAME = "crates/k1/src/check.rs"
+PARTS = "todo.extend(xs.into_iter().zip(ys));"
+REST = "if x != y { return Ok(false); }"
+KEY = "self.vm.env_from(n.innermost())?"
+BITS = "free |= child.free >> tag.binds(i) | child.free & FAR;"
+BIT = "1 << a[0].min(63)"
+def without(kind, part):
+    return f"todo.extend(xs.into_iter().zip(ys).enumerate().filter(|(i, _)| !(matches!(x, {kind}(..)) && *i == {part - 1})).map(|p| p.1));"
+def unless(pattern):
+    return f"if x != y && !matches!((&x, &y), {pattern}) {{ return Ok(false); }}"
+CHOSEN = [(SAME, *c) for c in [
+    # `same`: whether two terms are written the same.
+    *((f"`same` skips part {part} of {kind}", PARTS, without(kind, part))
+      for kind, parts in [("App", 2), ("Succ", 1), ("Id", 3), ("Pair", 3), ("ElimNat", 4)] for part in range(1, parts + 1)),
+    ("`same` compares the parts crosswise", PARTS, "todo.extend(xs.into_iter().zip(ys.into_iter().rev()));"),
+    ("`same` takes Pi for Sigma", REST, unless("(Pi(..), Sigma(..))")),
+    ("`same` takes Fst for Snd", REST, unless("(Fst(_), Snd(_))")),
+    ("`same` skips the universe of Sort", REST, unless("(Sort(_), Sort(_))")),
+    ("`same` skips the number of a constant", REST, unless("(Const(_, l), Const(_, r)) if l == r")),
+    ("`same` skips the universes of a constant", REST, unless("(Const(i, _), Const(j, _)) if i == j")),
+    ("`same` says yes at its limit", "Ok(todo.is_empty())", "Ok(true)"),
+    ("`same` trusts the hash", "let mut todo = vec![(a.clone(), b.clone())];", "if true { return Ok(true); } let mut todo = vec![(a.clone(), b.clone())];"),
+]] + [(f"crates/k1-arena/src/{file}.rs", *c) for file, *c in [
+    # From where on the type of an open term is remembered.
+    ("judge", "a type is remembered from one variable too far out", KEY, "self.vm.env_from(n.innermost() + 1).unwrap_or(self.vm.root(0))"),
+    ("judge", "a type is remembered from one variable too far in", KEY, "self.vm.env_from(n.innermost().saturating_sub(1))?"),
+    ("judge", "a type is remembered from the outermost variable", KEY, "self.vm.env_from(n.loose_bvars - 1)?"),
+    ("value", "a type is remembered by the place of the variable, and survives it", "map(|l| l.env).ok_or(Error::Unbound(i))",
+        "map(|_| N(self.ctx.len() as u32 - i)).ok_or(Error::Unbound(i))"),
+    ("value", "the number of a variable is used again", "let var = word(self.vm.vars.len())?;",
+        "self.vm.vars.truncate(self.vm.ctx.last().map_or(0, |l| l.var as usize + 1)); let var = word(self.vm.vars.len())?;"),
+    # Which variables a term mentions.
+    *(("arena", f"a node forgets the variables of part {i + 1}", BITS, f"if i != {i} {{ {BITS} }}") for i in range(4)),
+    ("arena", "a binder doesn't move the variables", BITS, "free |= child.free;"),
+    ("arena", "a node moves the variables where nothing is bound", BITS, "free |= child.free >> 1 | child.free & FAR;"),
+    ("arena", "a binder forgets the far variables", BITS, "free |= child.free >> tag.binds(i);"),
+    ("arena", "a variable from 64 on takes the bit of a near one", BIT, "1 << (a[0] & 63)"),
+    ("arena", "a variable from 64 on has no bit", BIT, "1u64.checked_shl(a[0]).unwrap_or(0)"),
+]]
+
+def chosen(file):
+    lines = (ROOT / file).read_text().splitlines()
+    for path, what, old, new in CHOSEN:
+        if path != file: continue
+        at = [i for i, line in enumerate(lines) if old in line]
+        if len(at) != 1: sys.exit(f"{file}: `{old}` is there {len(at)} times. Bring CHOSEN in scripts/kernel-mutants up to date.")
+        yield "chosen", at[0], lines[at[0]].replace(old, f"/* {what} */ {new}")
+
 def never(condition):
     return f"({condition}) && false" if "||" in condition and "let " not in condition else f"{condition} && false"
 
 def changes(file):
     """(kind, line number, new line) for each change to a file."""
+    yield from chosen(file)
     lines = (ROOT / file).read_text().splitlines()
     for i, line in enumerate(lines):
         if line.startswith("#[cfg(test)]") and i + 1 < len(lines) and lines[i + 1].endswith("{"): return
@@ -76,6 +129,7 @@ def run(copy, stages):
     return True, ""
 
 def main():
+    noticed = True
     options = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     options.add_argument("files", nargs="*", help="files, or parts of their paths")
     options.add_argument("--kind", action="append")
@@ -104,6 +158,7 @@ def main():
     for t in todo: work.put(t)
     broken = []
     def worker(n):
+        nonlocal noticed
         copy = ROOT / "target/mutants" / str(n)
         with lock:
             if copy.exists(): subprocess.run(["git", "checkout", "-qf", "--detach", head], cwd=copy, check=True)
@@ -128,6 +183,7 @@ def main():
             with lock:
                 count.setdefault(file, {}).setdefault(result, 0)
                 count[file][result] += 1
+                if kind == "chosen" and result != "caught": noticed = False
                 print(f"{result} {file}:{i + 1} {kind} [{time.time() - started:.0f}s]: {old.strip()[:150]}  =>  {new.strip()[:150] or '(removed)'}" + (f"  ({why})" if result == "caught" else ""), flush=True)
     head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=ROOT, check=True, capture_output=True, text=True).stdout.strip()
     threads = [threading.Thread(target=worker, args=(n,)) for n in range(options.jobs)]
@@ -137,6 +193,7 @@ def main():
     print("\n| File | Caught | Missed | Doesn't compile |\n|---|---|---|---|")
     for f in files:
         if c := count.get(f): print(f"| `{f}` | {c.get('caught', 0)} | {c.get('MISSED', 0)} | {c.get('invalid', 0)} |")
+    if not noticed: sys.exit("a mistake picked by hand wasn't caught")
 
 if __name__ == "__main__":
     main()

@@ -1,0 +1,110 @@
+#!/usr/bin/env python3
+"""Damage the library, and compare what two versions of the small kernel say about it.
+
+    scripts/kernel-damage                       this checkout against origin/master
+    scripts/kernel-damage --base 854582137 --count 600000 --from 1
+
+For a change that makes `crates/k1` faster and nothing else. Each declaration of
+`lib/std` that it picks is changed in one place: a universe, a variable under
+binders, the type of a λ, a motive, a part of an equation, a proof in bars, and so
+on. Then both versions check it. They may stop at different limits. But if one
+accepts what the other refuses, one of them is wrong, and the script fails.
+
+What only this version accepts, because the other one ran out of steps, is
+checked again by the other one with 100 times the steps, and by the fast kernel
+if that isn't enough. It fails if the fast kernel doesn't accept it either.
+"""
+import argparse, collections, io, os, shutil, subprocess, sys, tarfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+WORK = ROOT / "target/kernel-damage"
+CARGO = """[package]
+name = "damage"
+version = "0.0.1"
+edition = "2024"
+[[bin]]
+name = "damage"
+path = "damage.rs"
+[dependencies]
+heather-k1 = {{ path = "k1" }}
+[workspace]
+[workspace.package]
+{package}
+"""
+
+def git(*args, **more): return subprocess.run(["git", *args], cwd=ROOT, check=True, capture_output=True, **more).stdout
+
+def build(name, base):
+    """A program with the small kernel of `base`, or of this checkout."""
+    folder = WORK / name
+    shutil.rmtree(folder / "k1", ignore_errors=True)
+    folder.mkdir(parents=True, exist_ok=True)
+    if base:
+        tarfile.open(fileobj=io.BytesIO(git("archive", base, "crates/k1"))).extractall(folder, filter="data")
+        (folder / "crates/k1").rename(folder / "k1")
+    else: shutil.copytree(ROOT / "crates/k1", folder / "k1")
+    shutil.copy(ROOT / "scripts/kernel-damage.rs", folder / "damage.rs")
+    manifest = folder / "k1/Cargo.toml"
+    # The workspace says which lints to use. They don't matter here.
+    manifest.write_text(manifest.read_text().replace("[lints]\nworkspace = true\n", ""))
+    package = (ROOT / "Cargo.toml").read_text().split("[workspace.package]\n")[1].split("\n[")[0]
+    (folder / "Cargo.toml").write_text(CARGO.format(package=package))
+    subprocess.run(["cargo", "build", "--release", "--quiet"], cwd=folder, check=True, env={k: v for k, v in os.environ.items() if k != "CARGO_TARGET_DIR"})
+    return folder / "target/release/damage"
+
+def library(again):
+    """All of `lib/std` in one file, or the one from the last run."""
+    source, wire = WORK / "all.hthr", WORK / "all.k1"
+    modules = sorted(p.relative_to(ROOT / "lib").with_suffix("") for p in (ROOT / "lib/std").rglob("*.hthr"))
+    source.write_text("".join(f"import {'::'.join(m.parts)};\n" for m in modules))
+    subprocess.run(["cargo", "build", "--release", "--quiet", "-p", "heather-k1-cli"], cwd=ROOT, check=True)
+    target = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target"))
+    if not again: capped([target / "release/heather-k1", "wire", source, "--root", ROOT / "lib", "-o", wire])
+    return target / "release/heather-k1", wire
+
+def capped(command, check=True):
+    env = dict({"MEMORY_GIB": "12", "CPU_SECONDS": "7200"}, **os.environ)
+    return subprocess.run([ROOT / "scripts/capped", *map(str, command)], check=check, env=env, stdout=subprocess.DEVNULL).returncode
+
+def read(path): return {int(l.split(" ", 2)[0]): tuple(l.split(" ", 2)[1:]) for l in path.read_text().splitlines()}
+
+def main():
+    options = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    options.add_argument("--base", default="origin/master", help="the version to compare with")
+    options.add_argument("--count", type=int, default=100_000)
+    options.add_argument("--from", type=int, default=0, dest="start", help="the first number. Others give other damage")
+    options.add_argument("--fuel", type=int, default=200_000, help="steps for each declaration")
+    options.add_argument("--again", action="store_true", help="damage the library as the last run wrote it")
+    options = options.parse_args()
+    WORK.mkdir(parents=True, exist_ok=True)
+    old, new, (heather, wire) = build("old", options.base), build("new", None), library(options.again)
+    numbers = [options.fuel, options.start, options.count]
+    capped([old, wire, *numbers, WORK / "old.txt"])
+    capped([new, wire, *numbers, WORK / "new.txt"])
+    before, after = read(WORK / "old.txt"), read(WORK / "new.txt")
+    only = [n for n in after if (before[n][0], after[n][0]) == ("stops", "accepts")]
+    (WORK / "only.txt").write_text(" ".join(map(str, only)))
+    capped([old, wire, options.fuel * 100, WORK / "only.txt", WORK / "again.txt"])
+    before |= read(WORK / "again.txt")
+    says = {place: collections.Counter() for _, place in after.values()}
+    wrong = []
+    for n, (verdict, place) in after.items():
+        pair = before[n][0], verdict
+        says[place][pair] += 1
+        if set(pair) == {"accepts", "refuses"}: wrong.append(f"{n} ({place}): {options.base} {pair[0]} it, and this version {pair[1]} it")
+    print(f"{len(after)} damaged declarations. {len(only)} are accepted now and were too slow before.\n")
+    print("| Changed | Both accept | Both refuse | Too slow for one or both |\n|---|---:|---:|---:|")
+    for place, c in sorted(says.items()):
+        both = c["accepts", "accepts"], c["refuses", "refuses"]
+        print(f"| {place} | {both[0]} | {both[1]} | {c.total() - sum(both)} |")
+    if slow := [n for n in only if before[n][0] == "stops"]:
+        (WORK / "slow.txt").write_text(" ".join(map(str, slow)))
+        capped([old, wire, 0, WORK / "slow.txt", WORK / "slow.k1"])
+        third = capped([heather, "replay", WORK / "slow.k1", "--arena", "--fuel", 10 ** 10], check=False)
+        print(f"\n{len(slow)} of them are too slow before even with 100 times the steps. The fast kernel {'accepts them all' if third == 0 else 'does not accept them all, see above'}.")
+        if third: wrong.append(f"one of {slow}")
+    if wrong: sys.exit("\n".join(["The two versions contradict each other:", *wrong[:20], f"{len(wrong)} in all"]))
+
+if __name__ == "__main__":
+    main()
