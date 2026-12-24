@@ -686,7 +686,7 @@ All of it is in `lib/std/cost` and doesn't depend on how one counts. It holds in
 - **Long sequences in a union-find.** Each `find` climbs at most `log₂ n` steps. Because `find` shortens the way for later ones, many of them need far fewer together. That proof is long and isn't here.
 - **Compiled programs.** [What isn't there yet](#how-it-is-made): loops that count down or in other steps, machine code, and a model of a processor.
 - **[Functions that count](#4-a-function-beside-the-program)** are written by hand.
-- **More of the small kernel.** 16 of the proofs take it more than 20 million steps, half of them examples. Those rest on the fast kernel alone.
+- **More of the small kernel.** 23 of the proofs take it more than 20 million steps, and 16 of those are examples. Those rest on the fast kernel alone.
 
 ## Questions for Minus
 
