@@ -1,12 +1,12 @@
-# Tests and lints master after each push that can change a result, and any
-# branch that someone starts it on by hand. scripts/sentinel is the other check
-# of master (docs/infrastructure/testing-architecture-design.md). The file has
-# its name from the web page that it built until December 2026.
+# Tests and lints master and claude/next after each push that can change a
+# result, and any branch that someone starts it on by hand. scripts/sentinel is
+# the other check of master (docs/infrastructure/testing-architecture-design.md).
+# The file has its name from the web page that it built until December 2026.
 name: Heather checks
 
 on:
   push:
-    branches: [master]
+    branches: [master, claude/next]
     paths-ignore:
       - 'issues/**'
       - 'work/**'
