@@ -8,6 +8,7 @@ reviewed: 2026-12-24
 ## Evidence
 - `heather build buffers.hthr --export sum --export memchr --obj found.o --header found.h` works for functions on machine words, `Bool` and buffers, also for those that call others or themselves. The kernel checks the file before it is written, and `--proof` keeps the proof.
 - The C path is gone, with its crates, commands and tests. `heather run` uses the same code and checks the same proof before it starts anything.
+- Which test a precondition gets doesn't depend on imports, and if it gets none, the output names the function without code: [[build-finds-other-instances]].
 - Preconditions that code can decide are tested at each call, and so is that a buffer that changes has no byte in common with another one. If a test fails, the program stops before anything changed. The theorem covers this for all calls. The rest is listed as assumed.
 - A test links `sum`, `memchr`, `memcmp` and `lower_bound` into C programs in three ways and compares them with plain C, also for empty buffers and for buffers that end at a page which can't be read. Others call one function of each shape, and make each kind of test fail.
 - A file names every routine and the tables for people, too: `gdb` stops at `helper::mix`, and `objdump` shows the tables as data. Nothing rests on these names.

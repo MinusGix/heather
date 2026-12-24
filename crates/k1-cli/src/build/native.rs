@@ -33,6 +33,8 @@ pub(crate) struct Param {
     /// What the code makes sure of. For a proof: the code tests what it says. For
     /// other arguments: every value has the parameter's type.
     pub sure: bool,
+    /// Why the code can't test what a proof says.
+    untested: Option<String>,
 }
 
 /// A function that other files can call, with its place in the code.
@@ -250,10 +252,14 @@ impl Questions {
             return Err(refuse(&format!("a call can't pass `{text}`, and it says nothing about the other arguments{advice}")))
         }
         let (mut tested, mut open) = (tested.into_iter(), open.into_iter());
-        let params = params.into_iter().zip(shape.passed).map(|((name, text), passed)| {
+        let mut params = params.into_iter().zip(shape.passed).map(|((name, text), passed)| {
             let (passed, sure) = match passed { Passed::These(types) => (types, open.next()), Passed::Nothing { .. } => (vec![], tested.next()) };
-            Param { name, text, passed, sure: sure == Some(true) }
-        }).collect();
+            Param { name, text, passed, sure: sure == Some(true), untested: None }
+        }).collect::<Vec<_>>();
+        for (i, p) in params.iter_mut().enumerate().filter(|(_, p)| p.passed.is_empty() && !p.sure) {
+            let why = client.elaborate(&self.question(&format!("    fn code → Native({path}) {{ by read }}\n    fn guard → Guard(code) {{ by read({i}) }}\n"))).err();
+            p.untested = why.map(|e| { let e = said(e); e.rsplit_once("error: ").map_or(e.as_str(), |(_, why)| why).lines().next().unwrap_or_default().to_owned() });
+        }
         Ok(Compiled { name: short(export.name), path, signature, params, ways: shape.ways, number, calls, guard, separate: None, answer: Answer::default(), facts: None })
     }
 
@@ -883,6 +889,10 @@ impl Compiled<'_> {
         if !assumed.is_empty() {
             notes.push("Assumed about the caller, who has no proof of it:".into());
             notes.extend(assumed.iter().map(|a| format!("  - {a}")));
+        }
+        // The header is for callers, and why there is no test is for the author.
+        for p in &self.params {
+            if let Some(why) = &p.untested && let Some(a) = assumed.iter_mut().find(|a| **a == p.text) { a.push_str(&format!(" (not tested: {why})")) }
         }
         let notes: String = notes.iter().map(|n| format!(" * {}\n", n.replace("*/", "* /").replace("/*", "/ *"))).collect();
         let args = if args.is_empty() { "void".into() } else { args.join(", ") };

@@ -25,6 +25,14 @@ impl Place {
         assert!(good, "{args:?}\n{said}");
         said
     }
+    /// The same for files that import one another.
+    fn beside(&self, args: &[&str]) -> String {
+        let out = Command::new(env!("CARGO_BIN_EXE_heather")).args(args).args(["--root", ".", "--cache", &format!("{ROOT}/target/k1-cache")])
+            .env("HEATHER_LIB_DIR", format!("{ROOT}/lib")).current_dir(&self.0).output().unwrap();
+        let said = String::from_utf8([out.stdout, out.stderr].concat()).unwrap();
+        assert!(out.status.success(), "{args:?}\n{said}");
+        said
+    }
     fn write(&self, name: &str, text: &str) { fs::write(self.0.join(name), text).unwrap() }
     fn read(&self, name: &str) -> String { fs::read_to_string(self.0.join(name)).unwrap() }
     fn run(&self, program: &str, args: &[&str]) {
@@ -376,6 +384,52 @@ fn preconditions_are_tested_before_anything_else() {
     at.write("ordered.hthr", &format!("{IMPORTS}import std::finite::orders;\nfn yes(b: Bool, h: b == true) → u64 {{ 7 }}\n"));
     let said = at.ok(&["build", "ordered.hthr", "--obj", "ordered.o", "--header", "ordered.h", "--export", "yes"]);
     assert!(said.contains("doesn't hold:\n  yes: h: b == true\n"), "{said}");
+}
+
+/// Other ways to decide what the library decides. The first two have no code, since no
+/// register holds the number. The last one has.
+const DECIDED: &str = "import std::word;
+import std::finite::compare;
+fn rank(b: Bool) → Nat { if b { 1 } else { 0 } }
+theorem high(b: Bool): 1 <= rank(b) ↔ b = true {
+    match b { true => ⟨λ _ => Refl(), λ _ => le_refl(1)⟩, false => ⟨λ h => { by omega }, λ h => impossible_ft(h)⟩ }
+}
+fn slowly<P>(d: Decide<P>) → Decide<P> {
+    Decide::along(⟨λ h => Condition::yes(d, (high(d.bit)).mp(h)), λ h => (high(d.bit)).mpr(decide_bit_of(d, h))⟩, Nat::le_decide(m = 1, n = rank(d.bit)))
+}
+inst fn slow_equal({ a, b: Bool }) → Decide<a = b> { slowly(Decide::eq_dec) }
+inst fn slow_less({ n: Nat }, { a, b: BitVec(n) }) → Decide<a < b> { slowly(Nat::le_decide) }
+inst fn twice_equal({ a, b: u64 }) → Decide<a = b> { Decide::along(⟨λ h => h.left, λ h => ⟨h, h⟩⟩, Decide::and_dec) }
+";
+
+#[test]
+fn an_import_never_decides_what_is_tested() {
+    let source = "fn halved(n: u64, h: even(n) == true) → u64 { n / 2 }
+fn between(a, b, c: u64, h: a < b ∧ b < c) → u64 { b - a }
+fn same(a, b: u64, h: a = b) → u64 { a }
+fn odd(n: u64, h: ¬even(n) = true) → u64 { n / 2 }
+fn below(n: u64, h: 1 <= rank(n < 5)) → u64 { n }
+";
+    let exports = ["halved", "between", "same", "odd"].map(|name| ["--export", name]).concat();
+    let [plain, more] = [("plain", ""), ("more", "import decided;\n")].map(|(name, import)| {
+        let at = Place::new(name);
+        at.write("decided.hthr", DECIDED);
+        // What a body tests is up to the instances of its own file.
+        at.write("even.hthr", "import std::word;\nfn even(n: u64) → Bool { n % 2 == 0 }\n");
+        let own = if import.is_empty() { &source[..source.find("fn below").unwrap()] } else { source };
+        at.write("tested.hthr", &format!("import std::word;\nimport even;\n{import}{own}"));
+        let said = at.beside(&[&["build", "tested.hthr", "--obj", "tested.o"], &exports[..]].concat());
+        for part in ["halved: h: even(n) == true\n", "between: h: a < b ∧ b < c\n", "same: h: a = b\n", "odd: h: ¬even(n) = true\n"] { assert!(said.contains(part), "{part}\n{said}") }
+        assert!(!said.contains("Assumed"), "{said}");
+        at
+    });
+    assert!(fs::read(plain.0.join("tested.o")).unwrap() == fs::read(more.0.join("tested.o")).unwrap());
+
+    // Here nothing else decides it, and the output names what is missing.
+    let said = more.beside(&["build", "tested.hthr", "--obj", "below.o", "--export", "below", "--header", "below.h"]);
+    let why = "Assumed about the caller:\n  below: h: 1 <= rank(n < 5) (not tested: `read` can't make code for `if arg1 < 5 { 1 } else { 0 }`: no word holds this number";
+    assert!(said.contains(why) && said.contains("(in `rank`)"), "{said}");
+    assert!(fs::read_to_string(more.0.join("below.h")).unwrap().contains(" *   - h: 1 <= rank(n < 5)\n"));
 }
 
 /// Two files have native code of the same name, and a file calls both. Several functions
