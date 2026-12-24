@@ -6,7 +6,7 @@
 //! elaborator says what a declaration asked for, and just that one is redone.
 use super::*;
 use heather_elab_v2_arena::{Imports, registry::LAWS};
-use std::sync::Arc;
+use std::{cell::RefCell, sync::Arc};
 
 #[derive(Clone, Copy)]
 struct Row {
@@ -121,18 +121,18 @@ pub(super) struct Index<'a> {
 /// names that it mentions. A declaration that needs one of those can still ask
 /// for it. All of this can't come later, so an editor that goes on from an
 /// earlier check compares it.
-#[derive(PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub(super) struct Needs {
     /// What its notation and its tactics use.
     names: BTreeSet<String>,
     /// The tokens that an import links to a class.
-    operators: Vec<String>,
+    operators: BTreeSet<String>,
     /// The rows of the operators that a class declares.
     declared: BTreeSet<&'static str>,
     /// What an import registers under the name of a tactic.
-    tactics: Vec<String>,
+    tactics: BTreeSet<String>,
     /// Registrations to load as a whole.
-    tables: Vec<&'static str>,
+    tables: BTreeSet<&'static str>,
     pub(super) grind: bool,
     helpers: bool,
 }
@@ -140,7 +140,7 @@ pub(super) struct Needs {
 impl Needs {
     pub(super) fn of(source: &str, ast: &s::Ast<'_>, implied: &HashSet<&str>, view: &RegistryView) -> Self {
         let mut names = BTreeSet::new();
-        let mut tables = vec![];
+        let mut tables = BTreeSet::new();
         let mut add = |name: &str| { names.insert(name.to_owned()); };
         let uses = |name| ast.symbols.contains(&name) || implied.contains(name);
         let (rules, reads) = (uses("rule") || uses("rules"), uses("read") || uses("rule") || uses("rules"));
@@ -162,9 +162,9 @@ impl Needs {
         let declared = tokens.iter().flat_map(|token| Module::declared_rows(token)).filter(known).collect();
         // `read` takes whatever is registered for native code, and no `spec fn`.
         if reads { tables.extend(["native", "rule", "spec"]); }
-        if signs { tables.push("positivity"); }
+        if signs { tables.insert("positivity"); }
         if uses(":rw") || uses(":rw_in") {
-            tables.push("rw");
+            tables.insert("rw");
             add("Setoid::same_of_eq");
         }
         let arithmetic = ast.exprs.iter().any(|e| matches!(e.kind,
@@ -184,6 +184,17 @@ impl Needs {
     /// Whether a tactic written in Heather can run. It looks at the proofs of
     /// what it uses.
     pub(super) fn live(&self) -> bool { !self.tactics.is_empty() }
+
+    /// What a text needs that has these two texts in it.
+    fn join(&mut self, mut other: Self) {
+        self.names.append(&mut other.names);
+        self.operators.append(&mut other.operators);
+        self.declared.append(&mut other.declared);
+        self.tactics.append(&mut other.tactics);
+        self.tables.append(&mut other.tables);
+        self.grind |= other.grind;
+        self.helpers |= other.helpers;
+    }
 }
 
 /// The tokens of a part of a source.
@@ -192,6 +203,16 @@ fn written<'a>(source: &'a str, ast: &s::Ast<'_>, span: s::Span) -> BTreeSet<&'a
     // The lexer leaves the two halves of a shift apart.
     for (half, shift) in [("<", "<<"), (">", ">>")] { if tokens.contains(half) { tokens.insert(shift); } }
     tokens
+}
+
+/// What to load before the first declaration of a text.
+#[derive(Clone)]
+struct Start {
+    needs: Needs,
+    /// The slots of what it mentions, and of what it probably needs.
+    wanted: BTreeSet<usize>,
+    /// Whether to bring the theorems of `omega` along with the names in them.
+    facts: bool,
 }
 
 /// The imports of one module so far.
@@ -341,10 +362,13 @@ impl<'a> Index<'a> {
 
     /// The same for a text that an editor has, which may have errors.
     pub(super) fn within_text<'n, T>(&self, name: &str, source: &str, ast: &s::Ast<'_>, rows: impl Iterator<Item = &'n str>,
-        mut fork: Option<Fork>, run: impl Fn(usize, &mut Module, &mut dyn Load) -> Result<T>) -> Result<Found<T>>
+        fork: Option<Fork>, run: impl Fn(usize, &mut Module, &mut dyn Load) -> Result<T>) -> Result<Found<T>>
     {
-        let view = self.view;
-        let needs = Needs::of(source, ast, &implied(ast, self.deps), view);
+        self.within_start(name, self.start(source, ast, rows)?, fork, run)
+    }
+
+    fn start<'n>(&self, source: &str, ast: &s::Ast<'_>, rows: impl Iterator<Item = &'n str>) -> Result<Start> {
+        let needs = Needs::of(source, ast, &implied(ast, self.deps), self.view);
         let mut wanted: BTreeSet<_> = self.likely(ast).collect();
         let mut seed = |name: &str| wanted.extend(self.named(name));
         let facts = ["omega", "ground", "linarith", "positivity"].iter().any(|name| ast.symbols.contains(name));
@@ -358,35 +382,40 @@ impl<'a> Index<'a> {
             }
         }
         for name in &needs.names { seed(name); }
-        let links = needs.operators.iter().flat_map(|op| view.designations(op))
-            .map(|row| Ok((row, self.class_of(row)?))).collect::<Result<Vec<_>>>()?;
-        wanted.extend(links.iter().map(|l| l.1));
-        for row in needs.declared.iter().flat_map(|op| view.designations(op)) { wanted.insert(self.class_of(row)?); }
+        for (_, class) in self.links(&needs)? { wanted.insert(class); }
+        for row in needs.declared.iter().flat_map(|op| self.view.designations(op)) { wanted.insert(self.class_of(row)?); }
+        wanted.extend(self.registered(&needs).entries.iter().map(|r| r.decl_id as usize));
+        if needs.helpers { wanted.extend(self.helpers.iter().copied()); }
+        Ok(Start { needs, wanted, facts })
+    }
+
+    /// The operators that an import links to a class.
+    fn links(&self, needs: &Needs) -> Result<Vec<(&DesignationRow, usize)>> {
+        needs.operators.iter().flat_map(|op| self.view.designations(op)).map(|row| Ok((row, self.class_of(row)?))).collect()
+    }
+
+    fn registered(&self, needs: &Needs) -> RegistryDelta {
         let mut registered = RegistryDelta::default();
         registered.entries.extend(needs.tactics.iter().filter_map(|name| self.tactics.get(name.as_str())).flatten().copied().cloned());
-        let live = !registered.entries.is_empty();
-        for table in &needs.tables { registered.entries.extend(view.table(table).iter().cloned()); }
-        wanted.extend(registered.entries.iter().map(|r| r.decl_id as usize));
-        if needs.helpers { wanted.extend(self.helpers.iter().copied()); }
-        let mut wanted: Vec<_> = wanted.into_iter().collect();
+        for table in &needs.tables { registered.entries.extend(self.view.table(table).iter().cloned()); }
+        registered
+    }
+
+    fn within_start<T>(&self, name: &str, mut start: Start, mut fork: Option<Fork>, run: impl Fn(usize, &mut Module, &mut dyn Load) -> Result<T>) -> Result<Found<T>> {
         let mut restarts = 0;
         loop {
             // The profile should tell when a module takes twice the time.
             // `scripts/test` looks for this name there.
             let _again = (restarts != 0).then(|| trace::phase_of("start over", name));
-            let mut loaded = Loaded { index: self, slots: vec![false; self.slots.len()], live, grind: needs.grind, facts, restart: None };
+            let mut loaded = Loaded::new(self, &start);
             let (first, mut m) = if let Some(Fork { module, slots, next }) = fork.take() {
                 loaded.slots = slots;
                 (next, module)
-            } else {
-                let mut m = Module::with_interning(true);
-                loaded.begin(&mut m, name, &wanted, &links, registered.clone())?;
-                (0, m)
-            };
+            } else { (0, loaded.begin(name, &start)?) };
             let result = run(first, &mut m, &mut loaded);
-            let touched = (0..self.slots.len()).filter(|&i| loaded.slots[i]).collect();
+            let touched = (0..self.slots.len()).filter(|&i| loaded.slots[i]).collect::<Vec<_>>();
             if let Some(more) = loaded.restart {
-                wanted = [touched, more].concat();
+                start.wanted.extend(touched.into_iter().chain(more));
                 restarts += 1;
                 continue
             }
@@ -443,13 +472,17 @@ impl<'a> Index<'a> {
     }
 }
 
-impl Loaded<'_, '_> {
+impl<'i, 'a> Loaded<'i, 'a> {
+    fn new(index: &'i Index<'a>, start: &Start) -> Self {
+        Self { index, slots: vec![false; index.slots.len()], live: start.needs.live(), grind: start.needs.grind, facts: start.facts, restart: None }
+    }
+
     /// Mark these slots and what they mention, with the bodies that can unfold.
     /// An instance comes with its class and its types, since a search for it
     /// would have to begin the declaration again. Returns the new ones in order.
-    fn close(&mut self, wanted: &[usize]) -> Result<Vec<usize>> {
+    fn close(&mut self, wanted: impl IntoIterator<Item = usize>) -> Result<Vec<usize>> {
         let index = self.index;
-        let mut pending = wanted.to_vec();
+        let mut pending: Vec<_> = wanted.into_iter().collect();
         let mut new = vec![];
         let mut round = vec![];
         loop {
@@ -488,19 +521,11 @@ impl Loaded<'_, '_> {
         slots.iter().filter(|_| self.grind).filter_map(|&i| self.index.rules.get(self.index.slots[i].name.as_str())).flatten().copied()
     }
 
-    /// Load what the source is known to use.
-    fn begin(&mut self, m: &mut Module, name: &str, wanted: &[usize], links: &[(&DesignationRow, usize)], mut registered: RegistryDelta) -> Result<()> {
+    /// A module with what the source is known to use.
+    fn begin(&mut self, name: &str, start: &Start) -> Result<Module> {
         let _phase = trace::phase("load imports");
         let index = self.index;
-        let mut new = self.close(wanted)?;
-        let mut all = vec![];
-        while !new.is_empty() {
-            let rules: Vec<_> = self.rules(&new).cloned().collect();
-            all.append(&mut new);
-            new = self.close(&rules.iter().map(|r| r.decl_id as usize).collect::<Vec<_>>())?;
-            registered.entries.extend(rules);
-        }
-        all.sort_unstable();
+        let mut m = Module::with_interning(true);
         let mut runs: Vec<(u32, String)> = vec![];
         let mut first = 0;
         for dep in index.deps {
@@ -508,12 +533,36 @@ impl Loaded<'_, '_> {
             first += dep.rows.len() as u32;
         }
         m.expect(name, runs, index.slots.len(), index.catalog.clone());
-        for i in all { if i == index.rows[i].first { index.import(m, i, self.live)?; } }
-        for &(row, class) in links { m.import_designation(row, class as u32).map_err(invalid)?; }
+        let mut registered = index.registered(&start.needs);
+        let mut new = self.close(start.wanted.iter().copied())?;
+        let mut all = vec![];
+        while !new.is_empty() {
+            let rules: Vec<_> = self.rules(&new).cloned().collect();
+            all.append(&mut new);
+            new = self.close(rules.iter().map(|r| r.decl_id as usize))?;
+            registered.entries.extend(rules);
+        }
+        all.sort_unstable();
+        self.import(&mut m, &all)?;
+        self.link(&mut m, &start.needs)?;
         m.begin();
-        m.import_registrations(&RegistryView::merge(&[&registered])).map_err(invalid)
+        m.import_registrations(&RegistryView::merge(&[&registered])).map_err(invalid)?;
+        Ok(m)
     }
 
+    fn import(&self, m: &mut Module, slots: &[usize]) -> Result<()> {
+        slots.iter().filter(|&&i| i == self.index.rows[i].first).try_for_each(|&i| self.index.import(m, i, self.live))
+    }
+
+    fn link(&self, m: &mut Module, needs: &Needs) -> Result<()> {
+        self.index.links(needs)?.into_iter().try_for_each(|(row, class)| m.import_designation(row, class as u32).map_err(invalid))
+    }
+
+    /// Whether these can come after others. Helpers change what `+` means, and
+    /// the order of rules matters.
+    fn can_wait(&self, slots: &[usize]) -> bool {
+        !slots.iter().any(|&i| self.index.slots[i].name.starts_with('#')) && self.rules(slots).next().is_none()
+    }
 }
 
 impl Load for Loaded<'_, '_> {
@@ -521,16 +570,14 @@ impl Load for Loaded<'_, '_> {
 
     fn supply(&mut self, m: &mut Module, published: bool) -> Result<bool> {
         let _phase = trace::phase_of("load imports", "later");
-        let wanted: Vec<_> = m.take_wanted().into_iter().map(|i| i as usize).collect();
+        let wanted = m.take_wanted();
         if wanted.is_empty() { return Ok(false) }
-        let new = self.close(&wanted)?;
-        let index = self.index;
-        // Helpers change what `+` means, and the order of rules matters.
-        if published || new.iter().any(|&i| index.slots[i].name.starts_with('#')) || self.rules(&new).next().is_some() {
+        let new = self.close(wanted.into_iter().map(|i| i as usize))?;
+        if published || !self.can_wait(&new) {
             self.restart = Some(new);
             return Err(invalid("begin again"))
         }
-        for i in new { if i == index.rows[i].first { index.import(m, i, self.live)?; } }
+        self.import(m, &new)?;
         Ok(true)
     }
 }
@@ -541,7 +588,13 @@ pub struct Client<'a> {
     name: String,
     index: Index<'a>,
     original: Unit<'a>,
+    /// What the sources so far have loaded.
+    kept: RefCell<Option<Kept>>,
 }
+
+/// A module with imports and nothing else. The next source goes on from a copy,
+/// as if it came after the others in one file, whose declarations it can't see.
+struct Kept { start: Start, module: Module, slots: Vec<bool> }
 
 impl Build {
     /// Prepare lookup tables once for a sequence of edits. All source and
@@ -554,7 +607,7 @@ impl Build {
         let (slots, deps) = import_plan(&seg.dependencies, &project, &self.modules)?;
         if slots != seg.slots[..seg.import_count()] { return Err(invalid("stale import plan")) }
         let index = Index::new(&deps, &slots, seg.scope.as_ref(), &seg.registry_view)?;
-        run(&Client { name: name.to_owned(), index, original })
+        run(&Client { name: name.to_owned(), index, original, kept: Default::default() })
     }
 }
 
@@ -641,9 +694,40 @@ impl Client<'_> {
         if unit.imports != self.original.imports || unit.filters != self.original.filters {
             return Err(invalid("imports changed"))
         }
-        let crew = Crew::new(1);
-        let _busy = crew.at_work();
-        self.index.compile(&crew, &self.name, &unit)
+        let start = self.index.start(source, &unit.ast(), unit.rows.iter().map(|(name, ..)| name.as_str()))?;
+        let mut kept = self.kept.borrow_mut();
+        let mut all = self.with(kept.take(), start)?;
+        if Module::uses_tactics(&unit.ast(), s::Span { start: 0, end: u32::MAX }) { all.module.prepare_tactics(); }
+        let fork = Fork { module: all.module.copy(), slots: all.slots.clone(), next: 0 };
+        let all = kept.insert(all);
+        let found = self.index.within_start(&self.name, all.start.clone(), Some(fork), |first, m, load| pass::<()>(&unit, first, m, load, None))?;
+        // The next one probably asks for the same.
+        all.start.wanted.extend(&found.touched);
+        Ok((assemble(&unit, found.value, &found.module, found.touched, found.restarts)?, found.module))
+    }
+
+    /// Load what a source needs besides what is there. `grind` tries every rule
+    /// that is, so a source that uses it has only its own imports.
+    fn with(&self, old: Option<Kept>, mut start: Start) -> Result<Kept> {
+        if let Some(Kept { start: before, mut module, slots }) = old.filter(|old| !old.start.needs.grind && !start.needs.grind) {
+            // A tactic that looks at proofs needs those of what is there, too.
+            let enough = before.needs.live() || !start.needs.live();
+            start.needs.join(before.needs);
+            start.wanted.extend(before.wanted);
+            start.facts |= before.facts;
+            let mut loaded = Loaded { slots, ..Loaded::new(&self.index, &start) };
+            let _phase = trace::phase("load imports");
+            let new = loaded.close(start.wanted.iter().copied())?;
+            if enough && loaded.can_wait(&new) {
+                loaded.import(&mut module, &new)?;
+                loaded.link(&mut module, &start.needs)?;
+                module.import_registrations(&RegistryView::merge(&[&self.index.registered(&start.needs)])).map_err(invalid)?;
+                return Ok(Kept { start, module, slots: loaded.slots })
+            }
+        }
+        let mut loaded = Loaded::new(&self.index, &start);
+        let module = loaded.begin(&self.name, &start)?;
+        Ok(Kept { start, module, slots: loaded.slots })
     }
 }
 
