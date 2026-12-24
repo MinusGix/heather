@@ -48,14 +48,15 @@ A small change in another area is fine if you say so in the commit. For a large 
 
 Next in line, each when its session says that it is ready. The first five follow the pass for `h.symm` at the moment ([how](../library/spelling-pass.md)):
 
-1. Files for the compiler, and loops over an input that are left early (files session). Then `write` with a `Result`, and `cat`.
+1. `write` with a `Result`, then `cat` (files session). The files for the compiler are in.
 2. Arguments of a program, and one law for how a value is kept (object files).
-3. `v.at(i)` with `i < n` without bars (issue session). Then the trial for `Index(xs)`.
-4. One binary search for any kind of number, with steps counted from outside (costs session).
-5. One `Matrix` and one `Vector` on `Array`, written as `[[3, 2], [1, 4]]` (numbers session).
-6. `claude/reader`, after it has merged `claude/next`.
-7. Question 104 on `claude/fast-kernel-types`, when the kernels session has reviewed it. 100 is in.
-8. The rest of the spelling pass over `lib/`: `A × B`, `d ∣ a`, no `= true`, `∃` and `∧`. By a script that can run twice, so that each branch runs it too (notation).
+3. Vector registers with a product of two short words, and `Lanes::both_by` (instructions session).
+4. One `Matrix` and one `Vector` on `Array`, written as `[[3, 2], [1, 4]]` (numbers session).
+5. The regex files and the sketch of `grep` in the new style (style thread). Then the library, folder by folder.
+6. `Decidable(<)`, then the rest of the spelling pass over `lib/` by a script that can run twice (notation).
+7. The trial for `Index(xs)` (issue session).
+8. `claude/reader`, after it has merged `claude/next`.
+9. Question 104 on `claude/fast-kernel-types`, when the kernels session has reviewed it. 100 is in.
 
 **The first larger program is a [grep](../../issues/grep-in-heather.md)** that can stand beside ripgrep. The files session makes the first step after `cat`, and the session for x86 instructions makes the patterns run.
 
