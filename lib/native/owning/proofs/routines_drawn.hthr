@@ -246,7 +246,7 @@ namespace Native {
                 left: Left_by(Succ(total(outs)), first_owners(us)(from_on(0, len(us))), start_values(us, vs), t, outs)(0, 1, r)
             }
 
-            theorem routine_first(G: Nat → List<Places::Way>, D: Does(), { L: Places::Language(Places::State) }, S: Speaks(L), f: Native::Routine, c: Code(f.ways, Table::of_list(f.params)), first_: First_code(f.ways, Table::of_list(f.params), c), code: Places::Code, ends: List<Option<Met>>, d: routine(G, f, c) == Drawn::ok(code, ends), vs: Vals(f.params), s: Places::State, b: Begins(f.params, vs, s), r: Left(f.ways), goes: Native::Goes(D, f.ways, Table::of_list(f.params), c)(start(f.params, vs), r)): Returns_so(L, code, f.params, vs, s, f.ways, r) {
+            theorem routine_right(G: Nat → List<Places::Way>, D: Does(), { L: Places::Language(Places::State) }, S: Speaks(L), f: Native::Routine, c: Code(f.ways, Table::of_list(f.params)), first_: Covered_code(f.ways, Table::of_list(f.params), c), code: Places::Code, ends: List<Option<Met>>, d: routine(G, f, c) == Drawn::ok(code, ends), vs: Vals(f.params), s: Places::State, b: Begins(f.params, vs, s), r: Left(f.ways), goes: Native::Goes(D, f.ways, Table::of_list(f.params), c)(start(f.params, vs), r)): Returns_so(L, code, f.params, vs, s, f.ways, r) {
                 let us = f.params;
                 let o = first_owners(us)(from_on(0, len(us)));
                 let ls = way_labels(o, Succ(total(f.ways)), f.ways)(0, 1);
@@ -264,7 +264,7 @@ namespace Native {
                 }, owners_at_start(g, s.tree, _, _, back, b.owners));
                 let ways: Are_ways(label_at(ls), o, Succ(total(f.ways)), f.ways, 0, 1) = |_| Refl();
                 let fit = ways_fit(label_at(ls), o, Succ(total(f.ways)), (Table::of_list(us)).size, first_known(us)(0, _, eq_subst_l(|m: Nat| 0 + len(us) <= m, size, le_refl(len(us)))), f.ways)(0, 1, ways, le_refl(_), le_refl(_));
-                let R = draws_first(G, D, S, f.ways, Table::of_list(us), c)(first_, ls, a, A.code, A.inner, fit, A.first, start(us, vs), t, r, sh, goes);
+                let R = draws(G, D, S, f.ways, Table::of_list(us), c)(first_, ls, a, A.code, A.inner, fit, A.first, start(us, vs), t, r, sh, goes);
                 let W = leaves_by(label_at(ls), Places::at_or(A.inner, None), o, Succ(total(f.ways)), g, t, R.x, R.t, f.ways)(0, 1, ways, r, R.arrives);
                 let body = through_then(L, enters(us)(G(f.name), 0, 0), A.code)(s, t, R.t, R.x, E.runs, R.runs);
                 let done: Places::Runs(L, one_after(append(enters(us)(G(f.name), 0, 0), [A.code])))(s, Some(0), R.t) = Places::along(|x: Option<Nat>| Places::Runs(L, one_after(append(enters(us)(G(f.name), 0, 0), [A.code])))(s, x, R.t), W.fst, body);
