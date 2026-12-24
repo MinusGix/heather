@@ -602,31 +602,33 @@ benefit are available.
 ## Plan: data types keep the logic consistent
 
 *2026-12-24, for the rules at `da43266103b9`.* Nearly all of the library uses data types,
-and no proof says that K1's rules for them are safe. This plan is for a Lean theorem in
-[`lean/k1`](../../lean/k1/README.md):
+so a proof that K1 is safe has to cover them. This was the plan for a Lean theorem in
+[`lean/k1`](../../lean/k1/README.md), and all its steps are done (`consistent` in `Signatures.lean`):
 
 > Take any list of declarations that follow the rules, with inductive blocks and
 > coinductive records, without axioms, and with universes up to 3. No closed term has type
 > `Empty`.
 
+[What it doesn't say](#what-this-theorem-doesnt-say) is as important, above all that nothing
+connects it to the Rust kernels.
+
 The proof gives each type a set and shows that every rule is true of sets. `Empty` is the
-empty set, so nothing is in it. This works today for the core rules (`K1.Model`).
+empty set, so nothing is in it.
 
-The work is tracked in [an issue](../../issues/k1-data-types-consistent-in-lean.md).
+The log is in [a closed issue](../../issues/k1-data-types-consistent-in-lean.md). What connects
+the proof with the kernel is [the next one](../../issues/k1-lean-checker-with-data-types.md).
 
-**Size:** about 2,500 to 3,500 lines of Lean in steps 2 to 5. That's my estimate from
-reading. For comparison, the core rules took 2,100 lines (`Sets.lean` and `Model.lean`). The
-part where I expected the hard mathematics, step 0, is done and took 224 lines. What is
-left is mostly bookkeeping with de Bruijn indices, and `ZFSet.{4}` is large enough.
+**Size:** about 4,400 lines of Lean in steps 2 to 5. My estimate was 2,500 to 3,500. For comparison, the
+core rules took 2,100 lines.
 
 | Step | What | Lines |
 | --- | --- | --- |
 | 0 | Sets for mutual indexed families and indexed records. **Done** | 224 |
 | 1 | Prove the core for K1's own rules, not for a stricter version. **Done** | 24 fewer |
 | 2 | Write down in Lean what a declaration adds. **Done** | 340 |
-| 3 | Give telescopes, constructor fields and recursive positions their sets | 600 to 800 |
-| 4 | Show that each new constant is in its type, and that its reduction is true | 900 to 1,200 |
-| 5 | Add the new rules to the main induction, and conclude | 300 to 500 |
+| 3 | Give telescopes, constructor fields and recursive positions their sets. **Done** | 1,600 |
+| 4 | Show that each new constant is in its type, and that its reduction is true. **Done** | 2,150 |
+| 5 | Add the new rules to the main induction, and conclude. **Done** | 460 |
 
 **Step 0, done.** `treeSet` is a block and `recordSet` a record, each with its
 constructor, eliminator, computation rules and universe. Two questions were open:
@@ -664,29 +666,42 @@ checks that `Declare.lean` gives the same, and the test fails if the file isn't
 current. I put 15 mistakes into `Declare.lean`, such as a shift that is off by one, or the levels
 of the recursor in place of those of the constructor. The comparison found each of them.
 
-**Step 3.** Parameters are part of the environment. A label is a constructor's number with a
-tuple of its plain fields, a position is a recursive field with a tuple of its
-arguments. The label must also remember the domains and index arguments of
+**Step 3, done** (`Telescope`, `Family`, `Block`, `Values`). Parameters are part of the environment. A
+label is a constructor's number with a tuple of its plain fields, a position is a recursive field
+with a tuple of its arguments. The label also remembers the domains and index arguments of
 each recursive field. Otherwise ι would fail in the model. Take a field
 `Π (x : p) (e : Empty). X p`. No value of `x` and `e` exists, so without a record of the domains,
 the trees for `p` and for `p'` are the same set. But the hypothesis is a λ over `p'`, and the
 minor premise expects one over `p`. The domains and indices fit into the label
-because the kernel requires them to be small. Later fields can't mention a recursive one, and `Nominal.Raw` says so. The
-values of indices and arguments therefore depend on the label only. `eval_raw` in
-`Model.lean` is this kind of lemma.
+because the kernel requires them to be small. Later fields can't mention a recursive one, and
+`Nominal.Raw` says so. The values of indices and arguments therefore depend on the label only.
 
-**Step 4.** The largest step. A recursor takes parameters, motives, minor premises, indices and a
-tree, each shifted past the others. The mathematics is `tree_rec` and `record_corec`. A
-structure with η has one constructor and only plain fields, so its set is a set of tuples.
+**Step 4, done** (`Recursor`, `Admit`, `Structures`, `Records`, `Corec`). A recursor takes parameters, motives,
+minor premises, indices and a tree, each shifted past the others. The mathematics is `tree_rec` and
+`record_corec`. A structure with η has one constructor and only plain fields, so its set is a set of
+tuples.
 
-**Step 5.** `Related`, `Compatible` and `Equal` in `Model.lean` each get a case. A declaration
-extends `SigValid`, like definitions do.
+A block's fields are typed while its families are only names. To learn that the fields are small
+one needs a value for the families, and that value should be the set of trees, which needs small
+fields. A first model breaks the circle: each family is the largest set of the universe below
+(`low_valid`). It shows that the fields are small, because their sizes don't depend on the families.
 
-**Good first milestone:** steps 2 to 5 for a block with one member, without
-indices. That covers lists and options, and shows whether the estimates hold. Then add
-indices and more members, for which step 0 is ready, then records.
+**Step 5, done** (`Model`, `Signatures`). Data types extend `SigValid`, like definitions do. An example has the
+polymorphic identity, `List.{u}`, the natural numbers, a structure and a record in one signature.
 
-### What this theorem won't say
+**One rule was wrong in one kernel.** `Projₐ p z (Corec p' S g z' w)` reduces to a term with the field's domains
+and indices in it. `crates/k1` took these at the *levels* of the projection and the *parameters* of the
+`Corec`. The proof needs both from the `Corec`, as `k1-arena` had it, and `crates/k1` now has too. For a typed
+term, the kernel's comparison makes the levels equal, and I know no way to misuse the old rule. But safety then rests on
+a property of conversion that nobody has proved. No other rule needed a condition
+that the kernels don't check.
+
+**Levels need a limit.** `Sort 3` has no type in this model. So `List.{u} (A : Sort u)` can't pass the
+checks at `u = 3`, and a theorem that asks for them at every level says nothing about `List`. A signature
+therefore has a set of instances in use (`usable`). The checks are needed at those, and terms
+may only use those, for example all levels up to 2.
+
+### What this theorem doesn't say
 
 - **Every universe.** The bound is a number in Lean. With the universes as a parameter, any
   fixed bound works, at one more universe of Lean each. One proof for all bounds needs the other
@@ -694,6 +709,12 @@ indices and more members, for which step 0 is ready, then records.
   and data types there is a second project, probably larger than this one. The library
   writes nothing above `Sort(1)`. I didn't measure which levels its generic definitions are
   used at.
+- **That one check covers all levels.** The kernel checks a declaration once, with level parameters.
+  The theorem asks for the typing at each instance in use. That typing survives putting in
+  levels is proved for the rules (`HasType.substLevel`), but not yet put together with `SigValid`.
+- **That the kernel checks the same thing.** While it checks a later constructor, the kernel already
+  has the earlier ones in its environment. In the theorem, only the families are there. The scope check
+  rules out any mention of them, so this should make no difference. That's from reading.
 - **That K isn't provable.** In sets, any two proofs of an equality are equal.
 - **That checking always ends**, or that reduction preserves types.
 - **That the Rust kernels follow the rules.** `CheckSound` has a checker in Lean for the core. It

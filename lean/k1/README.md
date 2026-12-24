@@ -1,11 +1,11 @@
 # K1 in Lean 4
 
-Run these commands here with Lean 4.19.0 and Bash. All 45 modules
-use only Lean and Std. The audit lists all 1,259 explicitly named public theorems.
+Run these commands here with Lean 4.19.0 and Bash. All 55 modules
+use only Lean and Std. The audit lists all 1,500 explicitly named public theorems.
 
 ```sh
 lake clean && lake build
-{ echo 'import K1.Model'
+{ echo 'import K1.Signatures'
   echo 'import K1.Generated'
   echo 'import K1.Nominal'
   echo 'import K1.CheckSound'
@@ -28,8 +28,8 @@ lake clean && lake build
   echo 'import K1.GpdRawRelease'
   awk '/^namespace / {ns=ns $2 "."}
        /^end / {sub($2 "\\.$","",ns)}
-       /^theorem / {sub(/\.\{.*/, "", $2); print "#print axioms " ns $2}' \
-    K1/{Level,Syntax,Typing,Conv,Sets,Model,Nominal,Declare,Generated,CheckSound,Gpd,GpdBase,GpdInterp,GpdFull,GpdSpine,GpdReject,GpdInvariant,GpdSlot,GpdNat,Raw,RawSubst,RawSound,RawElim,RawObserve,RawConv,RawEntry,RawTrace,GpdRaw,GpdRawTest,GpdRawSound,GpdRawUniv,GpdRawUnivSound,GpdRawUnivConv,GpdRawTransport,GpdRawData,GpdRawInterp,GpdRawCoherence,GpdRawMain,RawOpen,RawOpenSound,RawOpenElim,RawOpenObserve,RawOpenConv,GpdRawOpen,GpdRawRelease}.lean
+       /^theorem / {sub(/\.\{.*/, "", $2); n=ns $2; sub(/.*_root_\./, "", n); print "#print axioms " n}' \
+    K1/{Level,Syntax,Typing,Conv,Sets,Model,Nominal,Declare,Generated,Telescope,Family,Block,Values,Recursor,Admit,Structures,Records,Corec,Signatures,CheckSound,Gpd,GpdBase,GpdInterp,GpdFull,GpdSpine,GpdReject,GpdInvariant,GpdSlot,GpdNat,Raw,RawSubst,RawSound,RawElim,RawObserve,RawConv,RawEntry,RawTrace,GpdRaw,GpdRawTest,GpdRawSound,GpdRawUniv,GpdRawUnivSound,GpdRawUnivConv,GpdRawTransport,GpdRawData,GpdRawInterp,GpdRawCoherence,GpdRawMain,RawOpen,RawOpenSound,RawOpenElim,RawOpenObserve,RawOpenConv,GpdRawOpen,GpdRawRelease}.lean
 } | lake env lean --stdin
 ```
 
@@ -56,6 +56,8 @@ import K1.GpdRawMain
 import K1.GpdRawOpen
 import K1.GpdRawRelease
 import K1.CheckSound
+import K1.Generated
+import K1.Signatures
 open Lean
 set_option maxHeartbeats 0
 run_cmd do
@@ -144,22 +146,23 @@ J whose path computes to the loop slot. All three cases remain open.
 A separate [unbounded raw interpretation](#unbounded-raw-interpretation)
 excludes closed terms of Empty in every signature without globals.
 
-All 1,259 public theorems are checked without admitted proofs or project axioms.
+All 1,500 public theorems are checked without admitted proofs or project axioms.
 The Lean 4.19.0 audit gives these exact dependency sets.
 
 | Axioms | All public theorems | K1.Gpd | K1.Gpd.Univ | K1.Raw | K1.RawOpen | K1.GpdRaw | K1.Nominal |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| None | 45 | 37 | 6 | 0 | 0 | 4 | 4 |
+| None | 56 | 37 | 6 | 0 | 0 | 4 | 4 |
 | `Quot.sound` | 23 | 21 | 5 | 1 | 1 | 0 | 0 |
-| `propext` | 11 | 3 | 2 | 0 | 0 | 5 | 0 |
-| `propext`, `Quot.sound` | 1,128 | 235 | 13 | 134 | 89 | 584 | 19 |
-| `propext`, `Classical.choice`, `Quot.sound` | 52 | 0 | 0 | 0 | 0 | 0 | 0 |
-| Total | 1,259 | 296 | 26 | 135 | 90 | 593 | 23 |
+| `propext` | 24 | 3 | 2 | 0 | 0 | 5 | 0 |
+| `propext`, `Quot.sound` | 1,154 | 235 | 13 | 134 | 89 | 584 | 19 |
+| `propext`, `Classical.choice` | 1 | 0 | 0 | 0 | 0 | 0 | 0 |
+| `Classical.choice`, `Quot.sound` | 1 | 0 | 0 | 0 | 0 | 0 | 0 |
+| `propext`, `Classical.choice`, `Quot.sound` | 241 | 0 | 0 | 0 | 0 | 0 | 0 |
+| Total | 1,500 | 296 | 26 | 135 | 90 | 593 | 23 |
 
-On 2026-12-24 `K1.Sets` got eleven theorems, about [families and records](#mutual-indexed-families-and-records)
-and the domains of functions, and `K1.Model` changed to K1's own reductions. The build and both audits above
-passed with Lean 4.19.0, over 11,710 declarations in 45 modules. The eleven use choice, as `K1.Sets`
-does throughout.
+On 2026-12-24 the consistency proof got [data types](#data-types), in ten new modules. Both audits above
+passed with Lean 4.19.0, over 14,420 declarations in 55 modules. `K1.Sets`, `K1.Model` and the new modules
+use choice. The 1,137 public theorems and 8,409 declarations in the 36 Gpd*, Raw* and Nominal modules don't.
 
 Wave 12 adds 11 public GpdRaw theorems, including three previously
 private helpers. All 11 use exactly `propext` and `Quot.sound`. The
@@ -439,6 +442,7 @@ BZ2 results use `propext` and `Quot.sound`.
 | K1.Model.ZFSet | `w_sup`, `wSet_mem_ULevel`, `w_initial` |
 | K1 | `LevelSubst.ok`, `levels_shift`, `levels_subst`, `levels_fresh`, `levels_branch`, `levels_natStep`, `levels_scope` |
 | K1 | `Step.substLevel`, `Conv.substLevel`, `HasType.substLevel` |
+| K1.Model | `ind_valid`, `struct_valid`, `co_valid`, `low_valid`, `iota_eval`, `observe_eval` |
 | K1.Model | `eval_substLevel`, `poly_def_valid`, `SigValid.env` |
 | K1.Model | `Conv.erase`, `HasType.erase`, `poly_id`, `Conv.sound`, `HasType.sound`, `consistent` |
 | K1.Nominal | `raw_scoped`, `negative_arrow`, `to_empty`, `indirect`, `nested` |
@@ -3932,9 +3936,11 @@ The bound applies throughout, including conversion and declaration premises.
 
 `SigValid` starts with an empty table and a fixed number of ambient level
 parameters. The `SigValid.add` rule checks slot `n` against the
-first `n` slots. For **every** list of valid levels of the declared arity,
+first `n` slots. For **every** list of valid levels of the declared arity that is in use,
 the instantiated type must be closed, refer only to older slots
-(`Nominal.Raw`) and have a sort in the bounded judgment. The `Entry`
+(`Nominal.Raw`) and have a sort in the bounded judgment. Only instances in the
+signature's set `usable` need this, and terms can only use those: `Sort 3` has no type here, so
+a declaration with `Sort u` can't pass at `u = 3`. The `Entry`
 evidence for that instance determines the interpretation.
 
 * An axiom requires a semantic inhabitant of the interpreted type. An
@@ -3948,7 +3954,7 @@ evidence for that instance determines the interpretation.
 every local environment. The induction allows arbitrary future globals
 that agree on the prefix. Closedness makes the choice of local environment
 irrelevant. `Direct.const` and `Step.delta` use the original `InstanceOf`
-check. The examples in `Model.lean` install all three kinds at arity one
+check. The examples in `Signatures.lean` install all three kinds at arity one
 and derive a typed δ path after a further extension.
 
 ### Schematic transparent definitions
@@ -3962,15 +3968,14 @@ lists would fail for arbitrary syntax-indexed values.
 `SigValid.of_schematic` installs a transparent definition after any valid
 prefix. One `Scheme k ty e` proves that both expressions are closed with
 k level parameters and no globals, and gives formation and typing proofs
-for arbitrary numeric valuations in the empty global signature. No typing
+for all numeric valuations with a property `P`, in the empty global signature. `P` must
+hold for the instances in use. No typing
 proof over lists of actual level expressions is required. `instantiate`
 uses zero-based arguments with zero for missing slots. `poly_def_valid`
 proves semantic formation at a rank ≤ 3, membership and δ agreement for
 every list, even across different environments. Lookup still checks arity
-and validity. The Unit example installs all instances with one proof.
+and validity. The example installs the polymorphic identity at all levels up to 2 with one proof.
 
-The valuation quantifier retains the bounded sort rule. For example,
-`poly_id` requires a small level and cannot by itself supply this scheme.
 Semantic schemes referencing earlier globals, schematic axioms and opaque
 proofs, and validation of Rust tables remain open. The per-instance rule
 remains available.
@@ -4016,6 +4021,25 @@ pairs and Nat uses an injective encoding of Lean naturals. Both empties
 denote the empty set. Id and SEq denote a singleton exactly on equality,
 and Squash denotes a singleton exactly on nonemptiness. This model
 validates UIP and does not establish independence or head injectivity.
+
+### Data types
+
+`SigValid.ind`, `struct` and `coind` add a mutual indexed block, a structure with η and a coinductive
+record. `IndChecked` and `CoIndChecked` are the kernel's checks: `Positive` or `CoPositive`, and the
+typing of parameters, indices and fields, at each instance in use. `Declare.lean` has the types and
+reductions that this adds.
+
+* `Telescope`, `Family`, `Block` and `Values` give telescopes, fields and blocks their sets.
+* `low_valid` in `Admit` is a first model, where each family is a universe. It shows that the fields
+  are small.
+* `Recursor` and `Admit` prove that a block's constants are in their types and that ι holds
+  (`ind_valid`). `Structures` does it for η (`struct_valid`), `Records` and `Corec` for
+  records (`co_valid`).
+* `Signatures` has `consistent`. The last example puts the polymorphic identity, `List.{u}`,
+  the natural numbers, a structure and a record in one signature.
+
+The [plan](../../docs/kernel/k1-metatheory.md#plan-data-types-keep-the-logic-consistent) explains the ideas
+and says what the theorem leaves out.
 
 ### Finite lists
 
@@ -4066,9 +4090,8 @@ reduction remains open.
 
 ### Mutual indexed families and records
 
-These are the sets that `IndBlock` and `CoIndDecl` need. Nothing connects them to
-the syntax yet. The [plan](../../docs/kernel/k1-metatheory.md#plan-data-types-keep-the-logic-consistent)
-says what that takes.
+These are the sets that `IndBlock` and `CoIndDecl` need. [Data types](#data-types) connects them to
+the syntax.
 
 `treeSet A B o t z` is a whole mutual block at once. A label in A is a constructor with
 its plain fields, B(a) are its recursive positions, `o a` is the member and the indices
@@ -4102,8 +4125,7 @@ Coinductive observations share only parameters and indices.
 
 `observe` models one projection on a decoded producer. `only_proj` requires
 an in-range field and step for every successful observation. Decoding,
-ID checks and the link to Rust reduction remain open. The consistency
-theorem covers the non-nominal core alone.
+ID checks and the link to Rust reduction remain open.
 
 
 ### Checked η structures

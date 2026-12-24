@@ -96,10 +96,12 @@ Lean proofs in [`lean/k1`](../lean/k1/README.md) cover part of it:
 | The core rules can't prove falsehood, in the lowest universes | higher universes in that same proof |
 | The same for all universes, when there are no earlier definitions | the two combined |
 | A checker written in Lean follows the core rules | the two Rust kernels |
-| Some facts about data type declarations, and sets that behave like them | **that data types keep the logic consistent** ([plan](kernel/k1-metatheory.md#plan-data-types-keep-the-logic-consistent)) |
+| Inductive types, structures and coinductive records keep the logic consistent, in the lowest universes ([how](kernel/k1-metatheory.md#plan-data-types-keep-the-logic-consistent)) | **that the Rust kernels check what the proof asks for** ([list](kernel/k1-metatheory.md#what-this-theorem-doesnt-say)) |
 
-The last row matters most: nearly all of the library uses data types. Their rules
-are standard, but we haven't proved that ours are safe.
+The last row matters most: nearly all of the library uses data types. The proof is about rules
+written down in Lean. A test compares the types and reductions that they generate with those of
+`crates/k1` on three examples. Beyond that, we only have reading and tests to say that the
+kernels follow them.
 
 ### 2. The kernel program
 
