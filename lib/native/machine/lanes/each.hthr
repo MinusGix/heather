@@ -66,6 +66,35 @@ namespace Native {
             }
         }
 
+        // SSE2 has each of these instructions.
+        theorem is_real({ o, o': VecTwo }, e: Some(o) = Some(o'), h: two_real(o) = true): two_real(o') = true { eq_subst_r(λ(o: VecTwo) => two_real(o) = true, Option::some_inj(_, _, e), h) }
+
+        theorem lane_op_real(k: Arith, w: Width): ∀ o: VecTwo, lane_op(k, w) = Some(o) → two_real(o) = true {
+            match k {
+                plus => match w {
+                    w8 => λ _ e => is_real(e, Refl()),
+                    w16 => λ _ e => is_real(e, Refl()),
+                    w32 => λ _ e => is_real(e, Refl()),
+                    w64 => λ _ e => is_real(e, Refl())
+                },
+                minus => match w {
+                    w8 => λ _ e => is_real(e, Refl()),
+                    w16 => λ _ e => is_real(e, Refl()),
+                    w32 => λ _ e => is_real(e, Refl()),
+                    w64 => λ _ e => is_real(e, Refl())
+                },
+                times => match w {
+                    w16 => λ _ e => is_real(e, Refl()),
+                    w8 => λ _ e => Option::none_ne_some(_, e, _),
+                    w32 => λ _ e => Option::none_ne_some(_, e, _),
+                    w64 => λ _ e => Option::none_ne_some(_, e, _)
+                },
+                both => λ _ e => is_real(e, Refl()),
+                either => λ _ e => is_real(e, Refl()),
+                differ => λ _ e => is_real(e, Refl())
+            }
+        }
+
         theorem by_instruction({ o: VecTwo }, { w: Nat }, { f: Bits(w) → Bits(w) → Bits(w) }, does_: Lanewise(o, w, f), { n, from, p: Nat }, { x: Lanes<Bits(w), n> }, { a, b: Bits(128) }, h: InLanes(x, from, p, Lanes::zipLanes(w, f, a, b)), room: p <= 128 / w): InLanes(x, from, p, two_value(o, a, b)) {
             λ j less => chain(h(j, less), cong_fn(λ v => Some(v), chain(Lanes::zip(w, f, a, b, j, by omega), flip(does_(a, b, j, by omega)))))
         }

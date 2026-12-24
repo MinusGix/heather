@@ -62,7 +62,8 @@ The language has it. `crates/k1-cli/tests/claims.hthr` uses it in parameters, in
 
 - The library: the statements in the first two rows of the table.
 - `= false`, second and by hand. `¬g.edge(a, b)` is another statement than `g.edge(a, b) = false`, and `if` gives its second branch the latter. It should give `¬g.edge(a, b)`, and `ground` should
-  take either.
+  take either. In `lib/std/finite` and `lib/std/graph`, the second branch wanted `¬` in 16 places and `= false` in 2. The 16 say `by ground(here)` where `here` would do,
+  as in `rw(flow.step_out(x, a := a, by ground(here)))`, and `rw` then needs the names of the hidden arguments too.
 - What stays: 41 or more theorems say that two tests are equal, as `g.next(a).has(b) = g.edge(a, b)`. With `↔` they would read better, but `rw` only takes equations.
 
 It belongs to the rule in [[class-ops-prop-vs-bool]]: in a statement, a relation is a proposition.

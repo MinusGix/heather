@@ -139,6 +139,7 @@ axiom powers_of_two(n: Nat): 2 ^ (2 * n) == 2 ^ n * 2 ^ n;
 axiom element(xs: List<u8>, i: Nat, h: i < len(xs)): xs[i] == 7 -> xs[i] + xs[i] == xs[i];
 axiom element_of_word(xs: List<List<Nat>>, i: u64, h: i.toNat() < len(xs), j: Nat): j < len(xs[i]) -> xs[i] == Nil;
 axiom element_by_name(xs: List<Nat>, i: Nat, h: i < len(xs)): at(xs, i, h) == 7;
+axiom element_twice(xs: List<Nat>, i: Nat, h, g: i < len(xs)): at(xs, i, h) == at(xs, i, g);
 axiom guarded(xs: List<u8>, i, n: u64, c: u8, fits: n.toNat() <= len(xs)): (if i < n && xs[i] != c { 1 } else if n <= i || xs[i] == c { 2 } else { 3 }) == 1;
 axiom powers<K: OrderedRing>(x: K, n: Nat): x ^ 2 ≈ x -> |x ^ n - 1| <= 2 ^ n -> -x ^ 2 ≈ (-x) ^ (n + 2);
 axiom sums<K: OrderedRing>(x: K, n: Nat): (∑ i < n, 3 * x ^ i) + 1 ≈ ∏ i <= n, x;
@@ -179,7 +180,8 @@ fn other_forms_read_back() {
     shows("element", "(x: List<u8>, n: Nat, h: n < len(x), h1: x[n] == 7): x[n] + x[n] == x[n]");
     shows("element_of_word", "(x: List<List<Nat>>, y: u64, h: y.toNat() < len(x), n: Nat, h1: n < len(x[y])): x[y] == Nil");
     // A proof with a name is part of what was said.
-    shows("element_by_name", "(x: List<Nat>, n: Nat, h: n < len(x)): at(x, n, h) == 7");
+    shows("element_by_name", "(x: List<Nat>, n: Nat, h: n < len(x)): x[n] == 7");
+    shows("element_twice", "(x: List<Nat>, n: Nat, h: n < len(x), h1: n < len(x)): x[n] == at(x, n, h1)");
     shows("guarded", "(x: List<u8>, y: u64, z: u64, v: u8, h: z.toNat() <= len(x)): \
         (if y < z && x[y] != v { 1 } else if z <= y || x[y] == v { 2 } else { 3 }) == 1");
     shows("powers", "(A: Sort(u0), inst x: OrderedRing<A>, y: A, n: Nat, z: y ^ 2 ≈ y, v: |y ^ n - 1| <= 2 ^ n): -(y ^ 2) ≈ (-y) ^ (n + 2)");
