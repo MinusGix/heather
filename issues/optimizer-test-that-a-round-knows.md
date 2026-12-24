@@ -2,7 +2,7 @@
 title: A loop tests again what its first test said
 status: open
 labels: [native,compiler,optimizer]
-area: nc-way-down
+area: heather-in-heather
 created: 2026-12-24
 updated: 2026-12-24
 ---

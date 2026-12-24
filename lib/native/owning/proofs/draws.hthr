@@ -1,0 +1,278 @@
+// The outline of code does what the code does, with the same places.
+import std::core;
+import std::core::bool::{ impossible_ft, impossible_tf };
+import std::num::nat;
+import std::num::nat::{ same };
+import std::data::bitvec::core;
+import std::data::list::list;
+import std::tactic::ground;
+import native::table;
+import native::value;
+import native::scope;
+import native::op;
+import native::code;
+import native::owning::rules;
+import native::owning::table;
+import native::owning::check;
+import native::owning::things;
+import native::owning::op;
+import native::owning::outline;
+import self::rules_right;
+import self::things_right;
+import self::seen_as_tree;
+import self::shown;
+import self::words_drawn;
+import self::steps_drawn;
+import self::copies_drawn;
+import self::arrives;
+import self::jumps_drawn;
+import self::scopes_drawn;
+
+namespace Native {
+    namespace Owning {
+        namespace Outline {
+            // # Arriving, seen from before the step
+            theorem same_entered({ g, h: Values() }, { size: Nat }, { v: Value }, x: Next(g, h, size, v), base: Nat, us: List<Ty>, vs: Vals(us), le: base <= size, n: Nat): entered(h, base, us, vs)(n) == entered(g, base, us, vs)(n) {
+                let on: (b: Bool) → leb(Succ(n), base) == b → Places::on_side(b, h(n), value_nth(us)(vs)(n - base)) == Places::on_side(b, g(n), value_nth(us)(vs)(n - base)) = |b| match b {
+                    true => |low| x.older(n, le_trans(_, _, _, le_of_leb(_, _, low), le)),
+                    false => |_| Refl()
+                };
+                on(_, Refl())
+            }
+
+            theorem label_before({ g, h: Values() }, { size: Nat }, { v: Value }, x: Next(g, h, size, v), s, s1: Places::State, kept: (n: Nat) → n < size → s1.regs(n) == s.regs(n), l: Label, m: Option<Met>, k: Nat, us: List<Ty>, vs: Vals(us), fit: Fits_label(l, size, us), e: Option<Nat>, t: Places::State): At_label(l, m, k, us, vs, h, s1, e, t) → At_label(l, m, k, us, vs, g, s, e, t) {
+                let into: (base: Nat) → base <= size → (m: Met) → Entered(base, us, vs, m, h, s1, t) → Entered(base, us, vs, m, g, s, t) = |base, le, m, E| {
+                    let more: More(entered(h, base, us, vs), entered(g, base, us, vs)) = |n, w, is_| chain(flip(same_entered(x, base, us, vs, le, n)), is_);
+                    Entered::mk(|n, low| chain(E.low(n, low), kept(n, le_trans(_, _, _, low, le))), |i, w, is_| more_right(more, _, w, _, E.values(i, w, is_)), more_owned(more, m.now, t.tree, E.owned))
+                };
+                match l generalizing (fit) {
+                    block(base, _) => |A| {
+                        let ⟨m, A2⟩ = A.snd;
+                        (A.fst, ⟨m, (A2.fst, into(base, fit.snd, m, A2.snd))⟩)
+                    },
+                    round(base, _, now) => |A| (A.fst, into(base, fit.snd, _, A.snd)),
+                    way(w, base, _, all, o) => |A| (A.fst, Out::mk(A.snd.which, A.snd.kept, A.snd.others, {
+                        let on: (l: Option<Thing>) → match l {
+                            Some(l) => Same_tree(t.tree, l),
+                            None => match o {
+                                None => Unit,
+                                Some(n) => Exists<Thing>(|l| Pair<Owners_at(h, n, l), Same_tree(t.tree, l)>)
+                            }
+                        } → match l {
+                            Some(l) => Same_tree(t.tree, l),
+                            None => match o {
+                                None => Unit,
+                                Some(n) => Exists<Thing>(|l| Pair<Owners_at(g, n, l), Same_tree(t.tree, l)>)
+                            }
+                        } = |l| match l {
+                            Some(_) => |r| r,
+                            None => match o generalizing (fit) {
+                                None => |r| r,
+                                Some(n) => |r| ⟨r.witness, (chain(flip(x.older(n, fit.snd.snd.snd)), r.proof.fst), r.proof.snd)⟩
+                            }
+                        };
+                        on(left_owners(us)(vs), A.snd.tree)
+                    }))
+                }
+            }
+
+            theorem arrives_before({ g, h: Values() }, { size: Nat }, { v: Value }, x: Next(g, h, size, v), s, s1: Places::State, kept: (n: Nat) → n < size → s1.regs(n) == s.regs(n), ls: Nat → Label, ends: Nat → Option<Met>, e: Option<Nat>, t: Places::State, outs: Ways()): (k: Nat) → Fit_labels(ls, size, outs)(k) → (r: Left(outs)) → Arrives(ls, ends, h, s1, e, t, outs)(k)(r) → Arrives(ls, ends, g, s, e, t, outs)(k)(r) {
+                match outs {
+                    Nil => |_, _, _, h| h,
+                    Cons(us, _) with (ih) => |k, fit, r| match r {
+                        Inl(vs) => label_before(x, s, s1, kept, ls(k), ends(k), k, us, vs, fit.fst, e, t),
+                        Inr(r) => ih(Succ(k), fit.snd, r)
+                    }
+                }
+            }
+
+            theorem le_up({ n, m: Nat }, h: n <= m): n <= m + 1 { by omega }
+
+            theorem label_wider(l: Label, size: Nat, us: List<Ty>, h: Fits_label(l, size, us)): Fits_label(l, size + 1, us) {
+                match l generalizing (h) {
+                    block(_, _) => (h.fst, le_up(h.snd)),
+                    round(_, _, _) => (h.fst, le_up(h.snd)),
+                    way(_, _, _, _, o) => (h.fst, (h.snd.fst, (h.snd.snd.fst, match o generalizing (h) {
+                        None => (),
+                        Some(_) => le_up(h.snd.snd.snd)
+                    })))
+                }
+            }
+
+            theorem labels_wider(ls: Nat → Label, size: Nat, outs: Ways()): (k: Nat) → Fit_labels(ls, size, outs)(k) → Fit_labels(ls, size + 1, outs)(k) {
+                match outs {
+                    Nil => |_, h| h,
+                    Cons(us, _) with (ih) => |k, h| (label_wider(ls(k), size, us, h.fst), ih(Succ(k), h.snd))
+                }
+            }
+
+            // # One operation
+            fn step_in(s: Stepped) → Option<Step> {
+                match s {
+                    no(_) => None,
+                    ok(s) => Some(s)
+                }
+            }
+
+            struct Stepped_so(why: Option<Not>, s, t: Step) {
+                none: why == None<Not>,
+                same_: s == t
+            }
+
+            theorem stepped(why: Option<Not>, s, t: Step, e: if_none(why, s) == Stepped::ok(t)): Stepped_so(why, s, t) {
+                match why generalizing (e) {
+                    None => Stepped_so::mk(Refl(), Option::some_inj(_, _, Places::mapped(step_in, e))),
+                    Some(_) => Option::none_ne_some(t, Places::mapped(step_in, e), _)
+                }
+            }
+
+            theorem plain_gives(o: Native::Op): Or<Pair<All_numeric(Native::takes(o)), Numeric(Native::gives(o))>, Exists<Op>(|p| o == Native::Op::owning(p))> {
+                match o {
+                    owning(p) => Inr(⟨p, Refl()⟩),
+                    _ => Inl(by ground)
+                }
+            }
+
+            theorem two_numbers(g: Values(), u, v: Ty, ns: List<Nat>, vs: Vals([u, v]), h: Args(g, [u, v])(ns, vs)): Exists<Nat>(|p| Exists<Nat>(|q| ns == [p, q])) {
+                match ns {
+                    Nil => false_elim(h),
+                    Cons(p, ns) => match ns {
+                        Nil => false_elim(h.snd),
+                        Cons(q, ns) => ⟨p, ⟨q, Places::mapped(|ns: List<Nat>| Cons(p, Cons(q, ns)), h.snd.snd)⟩⟩
+                    }
+                }
+            }
+
+            theorem three_numbers(g: Values(), u, v, w: Ty, ns: List<Nat>, vs: Vals([u, v, w]), h: Args(g, [u, v, w])(ns, vs)): Exists<Nat>(|p| Exists<Nat>(|q| Exists<Nat>(|r| ns == [p, q, r]))) {
+                match ns {
+                    Nil => false_elim(h),
+                    Cons(p, ns) => {
+                        let ⟨q, ⟨r, e⟩⟩ = two_numbers(g, v, w, ns, vs.snd, h.snd);
+                        ⟨p, ⟨q, ⟨r, Places::mapped(|ns: List<Nat>| Cons(p, ns), e)⟩⟩⟩
+                    }
+                }
+            }
+
+            // The first piece: words, and reading and writing them through a reference.
+            fn First(o: Native::Op) → Sort {
+                match o {
+                    owning(o) => match o {
+                        get(_, c) => match c {
+                            word(_) => Unit,
+                            ref(_) => Empty
+                        },
+                        put(c) => match c {
+                            word(_) => Unit,
+                            ref(_) => Empty
+                        },
+                        _ => Empty
+                    },
+                    _ => Unit
+                }
+            }
+
+            theorem place_step_right({ L: Places::Language(Places::State) }, S: Speaks(L), { a: At }, { size: Nat }, { g, h: Values() }, { s: Places::State }, sh: Shown(a, size, g, s), o: Op, far: List<Nat>, first_: First(Native::Op::owning(o)), ns: List<Nat>, vs: Vals(takes(o)), args: Args(g, takes(o))(ns, vs), fine: Fine(o)(vs), x: Next(g, h, size, Value::mk(gives(o), compute(o)(vs))), step: Step, e: place_step(o, a, size, far, ns) == Stepped::ok(step)): Follows(L, a, size, h, s, step) {
+                match o generalizing (first_, vs, args, fine, x, e) {
+                    get(r, c) => match c generalizing (first_, vs, args, fine, x, e) {
+                        word(w) => {
+                            let ⟨p, ⟨q, is_⟩⟩ = two_numbers(g, _, _, ns, vs, args);
+                            rw(is_) in args;
+                            rw(is_) in e;
+                            let E = stepped(_, _, _, e);
+                            let ok = both_none(_, _, E.none);
+                            Places::along(|t: Step| Follows(L, a, size, h, s, t), E.same_, get_word(S, sh, r, w, p, q, vs, args, fine, ok.fst, ok.snd, x))
+                        },
+                        ref(_) => false_elim(first_)
+                    },
+                    put(c) => match c generalizing (first_, vs, args, fine, x, e) {
+                        word(w) => {
+                            let ⟨p, ⟨y, ⟨q, is_⟩⟩⟩ = three_numbers(g, _, _, _, ns, vs, args);
+                            rw(is_) in args;
+                            rw(is_) in e;
+                            let E = stepped(_, _, _, e);
+                            let ok = both_none(_, _, E.none);
+                            let two = both_none(_, _, ok.fst);
+                            Places::along(|t: Step| Follows(L, a, size, h, s, t), E.same_, put_word(S, sh, w, p, y, q, vs, args, fine, two.fst, (both_none(_, _, two.snd)).fst, ok.snd, x))
+                        },
+                        ref(_) => false_elim(first_)
+                    },
+                    _ => false_elim(first_)
+                }
+            }
+
+            theorem words_right({ L: Places::Language(Places::State) }, S: Speaks(L), { a: At }, { size: Nat }, { g, h: Values() }, { s: Places::State }, sh: Shown(a, size, g, s), o: Native::Op, t: All_numeric(Native::takes(o)), u: Numeric(Native::gives(o)), ns: List<Nat>, vs: Vals(Native::takes(o)), args: Args(g, Native::takes(o))(ns, vs), x: Next(g, h, size, Value::mk(Native::gives(o), Native::compute(o)(vs))), step: Step, e: if_none(first_not(no_values(a, Native::takes(o))(ns), or_not(Bool::not(is_thing(Native::gives(o))), Not::outside(size))), plain_op(a, Places::Op::word(size, on_numbers(o), ns))) == Stepped::ok(step)): Follows(L, a, size, h, s, step) {
+                let E = stepped(_, _, _, e);
+                let ok = both_none(_, _, E.none);
+                Places::along(|t: Step| Follows(L, a, size, h, s, t), E.same_, word_step(S, sh, o, t, u, ns, vs, args, ok.fst, x))
+            }
+
+            theorem step_right({ L: Places::Language(Places::State) }, S: Speaks(L), { a: At }, { size: Nat }, { g, h: Values() }, { s: Places::State }, sh: Shown(a, size, g, s), o: Native::Op, far: List<Nat>, first_: First(o), ns: List<Nat>, vs: Vals(Native::takes(o)), args: Args(g, Native::takes(o))(ns, vs), fine: Native::Fine(o)(vs), x: Next(g, h, size, Value::mk(Native::gives(o), Native::compute(o)(vs))), step: Step, e: step_of(o, a, size, far, ns) == Stepped::ok(step)): Follows(L, a, size, h, s, step) {
+                match o generalizing (first_, vs, args, fine, x, e) {
+                    owning(o) => place_step_right(S, sh, o, far, first_, ns, vs, args, fine, x, step, e),
+                    _ => words_right(S, sh, _, by ground, by ground, ns, vs, args, x, step, e)
+                }
+            }
+
+            // # Code
+            fn First_code(outs: Ways(), ts: Scope(), c: Code(outs, ts)) → Sort {
+                match c {
+                    jump(_, _, _, _, _) => Unit,
+                    set(_, _, o, _, _) with (rest) => Pair<First(o), rest>,
+                    _ => Empty
+                }
+            }
+
+            struct And_then(d: Drawn, f: Places::Code → List<Option<Met>> → Drawn, c: Places::Code, ends: List<Option<Met>>) {
+                code: Places::Code,
+                inner: List<Option<Met>>,
+                first: d == Drawn::ok(code, inner),
+                then: f(code, inner) == Drawn::ok(c, ends)
+            }
+
+            theorem and_then(d: Drawn, f: Places::Code → List<Option<Met>> → Drawn, c: Places::Code, ends: List<Option<Met>>, e: and_drawn(d, f) == Drawn::ok(c, ends)): And_then(d, f, c, ends) {
+                match d generalizing (e) {
+                    no(_) => impossible_ft(Places::mapped(is_drawn, e)),
+                    ok(x, y) => And_then::mk(x, y, Refl(), e)
+                }
+            }
+
+            // The outline runs to the same label, with the same values.
+            struct Reaches(L: Places::Language(Places::State), code: Places::Code, ls: List<Label>, ends: List<Option<Met>>, g: Values(), s: Places::State, outs: Ways(), r: Left(outs)) {
+                x: Option<Nat>,
+                t: Places::State,
+                runs: Places::Runs(L, code)(s, x, t),
+                arrives: Arrives(label_at(ls), Places::at_or(ends, None), g, s, x, t, outs)(0)(r)
+            }
+
+            theorem draws_first(G: Nat → List<Places::Way>, D: Does(), { L: Places::Language(Places::State) }, S: Speaks(L), outs: Ways(), ts: Scope(), c: Code(outs, ts)): First_code(outs, ts, c) → (ls: List<Label>) → (a: At) → (code: Places::Code) → (ends: List<Option<Met>>) → Fit_labels(label_at(ls), ts.size, outs)(0) → draw(G, outs, ts, c)(ls, a) == Drawn::ok(code, ends) → (e: Env(ts)) → (s: Places::State) → (r: Left(outs)) → Shown(a, ts.size, held(e), s) → Native::Goes(D, outs, ts, c)(e, r) → Reaches(L, code, ls, ends, held(e), s, outs, r) {
+                match c {
+                    jump(outs, ts, us, l, xs) => |_, ls, a, code, ends, fit, d, e, s, r, sh, goes| {
+                        let n = label_number(outs, us, l);
+                        let J = jump_right(S, sh, label_at(ls, n), n, us, numbers(us)(xs), read(us, e)(xs), read_args(e, us)(xs), code, ends, fits_at(label_at(ls), ts.size, outs, us, l)(0, fit))(d);
+                        Reaches::mk(J.x, J.t, J.runs, Places::along(Arrives(label_at(ls), Places::at_or(ends, None), held(e), s, J.x, J.t, outs)(0), goes, arrives_at(label_at(ls), Places::at_or(ends, None), held(e), s, J.x, J.t, outs, us, l)(0, read(us, e)(xs), J.at_)))
+                    },
+                    set(outs, ts, o, xs, next) with (rest) => |first_, ls, a, code, ends, fit, d, e, s, r, sh, goes| {
+                        let ns = numbers(Native::takes(o))(xs);
+                        let vs = read(Native::takes(o), e)(xs);
+                        let on: (m: Stepped) → step_of(o, a, ts.size, far_from(ts.size, outs, _, next), ns) == m → (match m {
+                            no(w) => Drawn::no(w),
+                            ok(s) => and_drawn(draw(G, outs, _, next)(ls, At::mk(s.now, Table::push(a.is_, s.is_))), |c, ends| Drawn::ok(one_after(append(s.code, [c])), ends))
+                        }) == Drawn::ok(code, ends) → Reaches(L, code, ls, ends, held(e), s, outs, r) = |m| match m {
+                            no(_) => |_, d| impossible_ft(Places::mapped(is_drawn, d)),
+                            ok(step) => |m, d| {
+                                let A = and_then(_, _, _, _, d);
+                                let x = pushed_next(e, Native::compute(o)(vs));
+                                let F = step_right(S, sh, o, _, first_.fst, ns, vs, read_args(e, Native::takes(o))(xs), goes.fst, x, step, m);
+                                let R = rest(first_.snd, ls, _, A.code, A.inner, labels_wider(label_at(ls), ts.size, outs)(0, fit), A.first, push(e, Native::compute(o)(vs)), F.t, r, F.shown, goes.snd);
+                                let c = same_code(A.then);
+                                Places::along(|z: List<Option<Met>>| Reaches(L, code, ls, z, held(e), s, outs, r), c.snd, Places::along(|y: Places::Code| Reaches(L, y, ls, A.inner, held(e), s, outs, r), c.fst, Reaches::mk(R.x, R.t, through_then(L, step.code, A.code)(s, F.t, R.t, R.x, F.runs, R.runs), arrives_before(x, s, F.t, F.kept, label_at(ls), Places::at_or(A.inner, None), R.x, R.t, outs)(0, fit, r, R.arrives))))
+                            }
+                        };
+                        on(_, Refl(), d)
+                    },
+                    _ => |no| false_elim(no)
+                }
+            }
+        }
+    }
+}
