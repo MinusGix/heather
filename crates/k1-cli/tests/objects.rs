@@ -124,6 +124,17 @@ int main(void) {
 }
 "#;
 
+/// `Pages::new`, `take` and `give` are larger than the other functions here. All three have many
+/// sums with constants in the places of the table.
+#[test]
+fn the_heap_runs_in_c() {
+    let place = Place::new("heap");
+    let from = format!("{ROOT}/examples/compiler-sketch/heap_for_c");
+    place.ok(&["build", &format!("{from}.hthr"), "--export", "empty_heap", "--export", "take", "--export", "give", "--obj", "heap.o", "--header", "heap.h"]);
+    place.run("cc", &["-O2", "-I.", "-o", "heap", &format!("{from}.c"), "heap.o"]);
+    place.run("./heap", &["check"]);
+}
+
 #[test]
 fn a_c_program_links_and_calls_proved_code() {
     let at = Place::new("call");

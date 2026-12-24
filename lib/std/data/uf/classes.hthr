@@ -42,20 +42,17 @@ namespace UnionFind {
     }
 
     theorem unlink<A>({ s: UnionFind }, { a, b: ℕ }, top_a: UFRoot(s, a), top_b: UFRoot(s, b), parents: len(s.parent) = s.n, value: ℕ → A, h: UFParents(uf_link(s, a, b).parent, value)): UFParents(s.parent, value) ∧ value(a) = value(b) {
-        let good = λ(t: UnionFind) => UFParents(t.parent, value) → UFParents(s.parent, value) ∧ value(a) = value(b);
-        have in_a: a < len(s.parent) := {
-            rw(parents);
-            top_a.fst
-        };
-        have in_b: b < len(s.parent) := {
-            rw(parents);
-            top_b.fst
-        };
-        have linked: good(uf_link_distinct(s, a, b)) := either_branch(_, good, λ _ h => unattach(top_a.snd, in_a, value, h), λ _ h => {
-            let ⟨all, same⟩ := unattach(top_b.snd, in_b, value, h);
-            ⟨all, sym(_, _, same)⟩
-        });
-        (either_branch(same(a, b), good, λ equal h => ⟨h, cong(value, _, _, same_sound(a, b, equal))⟩, λ _ => linked))(h)
+        have ⟨small_a, small_b⟩ := (⟨top_a.fst, top_b.fst⟩: a < s.n ∧ b < s.n);
+        match equal: same(a, b) {
+            true => ⟨h, cong(value, _, _, same_sound(a, b, equal))⟩,
+            false => match leb(Succ(uf_read(s.rank, a)), uf_read(s.rank, b)) {
+                true => unattach(top_a.snd, by omega, value, h),
+                false => {
+                    let ⟨all, same⟩ := unattach(top_b.snd, by omega, value, h);
+                    ⟨all, sym(_, _, same)⟩
+                },
+            },
+        }
     }
 
     // The new roots were roots before.

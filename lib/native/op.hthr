@@ -89,7 +89,10 @@ namespace Native {
         suffix(w: Width),
         // A bit that is `true`, because the source proves it. There is no code for this. It is how
         // the optimizer hears of it.
-        known
+        known,
+        // The bit itself. Its data goes both ways, and nobody can guess which. There is no code for this
+        // either.
+        random
     }
 
     fn two(w: Width) → List<Ty> { [Ty::word(w), Ty::word(w)] }
@@ -117,7 +120,8 @@ namespace Native {
             size(w) => [Ty::buffer(w)],
             prefix(w) => [Ty::buffer(w), Ty::word(Width::w64)],
             suffix(w) => [Ty::buffer(w), Ty::word(Width::w64)],
-            known => [Ty::bit]
+            known => [Ty::bit],
+            random => [Ty::bit]
         }
     }
 
@@ -144,7 +148,8 @@ namespace Native {
             size(_) => Ty::word(Width::w64),
             prefix(w) => Ty::buffer(w),
             suffix(w) => Ty::buffer(w),
-            known => Ty::bit
+            known => Ty::bit,
+            random => Ty::bit
         }
     }
 
@@ -243,7 +248,8 @@ namespace Native {
             size(_) => |v| BitVec::ofNat(len(v.fst)),
             prefix(_) => |v| take(v.fst, BitVec::toNat(v.snd.fst)),
             suffix(_) => |v| drop(v.fst, BitVec::toNat(v.snd.fst)),
-            known => |_| true
+            known => |_| true,
+            random => |v| v.fst
         }
     }
 
