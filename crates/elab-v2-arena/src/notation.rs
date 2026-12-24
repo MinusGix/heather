@@ -149,14 +149,16 @@ impl Elab<'_, '_> {
         let mut needed = None;
         let mut found: Vec<(u32, E)> = vec![];
         for id in ids {
+            let mark = self.a.mark();
             let (f, ty) = self.global(id, None)?;
             if let Pi(sort, rest) = self.a.get(ty) && let Sort(_) = self.a.get(sort) {
-                let mark = self.a.mark();
                 match self.class_function(f, sort, rest, carrier, d)? {
-                    Ok(f) => found.push((id, f)),
-                    Err(class) => { self.a.rollback(mark); needed = needed.or(class); }
+                    Ok(f) => { found.push((id, f)); continue }
+                    Err(class) => needed = needed.or(class),
                 }
             } else if self.is_about(ty, carrier)? { return Ok(f) }
+            // Nothing would solve its universes.
+            self.a.rollback(mark);
         }
         let ty = |el: &mut Self| el.format_local(carrier, el.ctx.len());
         match found[..] {

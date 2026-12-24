@@ -41,6 +41,8 @@ enum Entered {
 /// Definitions this small are read as their bodies.
 const SMALL: usize = 90;
 const WRAPPER: usize = 24;
+/// Evaluation needs less stack for a level than other nested calls do.
+const LEVELS: usize = 12;
 const FEW: usize = 6;
 
 impl Ground<'_, '_, '_> {
@@ -48,7 +50,18 @@ impl Ground<'_, '_, '_> {
     pub(super) fn value(&mut self, x: Local) -> Result<Local> {
         if let Some(&y) = self.values.get(&x) { return Ok(y) }
         self.el.a.tick(self.d)?;
-        let y = match self.el.a.get(x) {
+        crate::ensure(self.inside < LEVELS * heather_k1::nesting::limit(), "depth")?;
+        self.inside += 1;
+        let y = self.normal(x);
+        self.inside -= 1;
+        let y = y?;
+        self.values.insert(x, y);
+        self.values.insert(y, y);
+        Ok(y)
+    }
+
+    fn normal(&mut self, x: Local) -> Result<Local> {
+        Ok(match self.el.a.get(x) {
             N::App(..) | N::Global(..) | N::Rec(..) | N::Fst(_) | N::Snd(_) | N::ElimNat(..) | N::J(..) => self.head(x)?,
             N::Zero => self.el.a.put(N::Lit(0))?,
             N::Succ(n) => {
@@ -73,10 +86,7 @@ impl Ground<'_, '_, '_> {
                 let node = node.map(|y, _| self.value(y))?;
                 self.el.a.put(node)?
             }
-        };
-        self.values.insert(x, y);
-        self.values.insert(y, y);
-        Ok(y)
+        })
     }
 
     fn body(&mut self, id: u32, levels: u32) -> Result<Option<Local>> {
@@ -279,7 +289,9 @@ impl Ground<'_, '_, '_> {
                     let Some(test) = self.number_test.flatten() else { return Ok(None) };
                     return self.beq(nat, test, args[0], args[1]).map(Some);
                 }
-                Known::Plus | Known::Product | Known::Times | Known::Arithmetic | Known::Same | Known::Over | Known::Rest | Known::Minus | Known::AtMost =>
+                // `*` is sealed. `next_redex` has the equation for two literals.
+                Known::Product => return Ok(None),
+                Known::Plus | Known::Times | Known::Arithmetic | Known::Same | Known::Over | Known::Rest | Known::Minus | Known::AtMost =>
                     return self.computed(id, levels, args),
                 _ => {}
             }
@@ -304,7 +316,7 @@ impl Ground<'_, '_, '_> {
         if let (Some(&k), &[a, b]) = (self.known.get(&id), args) && let (N::Lit(a), N::Lit(b)) = (self.el.a.get(a), self.el.a.get(b)) {
             let number = match k {
                 Known::Add | Known::Plus => a.checked_add(b),
-                Known::Times | Known::Product => a.checked_mul(b),
+                Known::Times => a.checked_mul(b),
                 Known::Minus => Some(a.saturating_sub(b)),
                 Known::Over => a.checked_div(b),
                 Known::Rest => a.checked_rem(b),

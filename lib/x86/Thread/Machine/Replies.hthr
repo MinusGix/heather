@@ -3,6 +3,7 @@
 import std::core::bool::{ impossible_ft, impossible_tf };
 import std::core::loop::{ chain, flip };
 import std::num;
+import x86::Thread::Features;
 import x86::Base::Address;
 import x86::Base::Bits;
 import x86::Base::Prelude;
@@ -108,12 +109,12 @@ record Replied(n: Nat, cpu: CpuModel, own: Rights, f: Frames, t: Tables, j: Fin(
     holding: Holding(_, own, f, t, j, m', mem),
     cached: Cached(cpu, Regs::paging(c.regs), t, c'.tlb),
     early: EarlyRight::All(own, f, mem, Option::bind(c.readAhead, |x| ReadAhead::after(x, Regs::paging(c.regs), marks, q))),
-    paging: Regs::paging(c'.regs) == Regs::paging(c.regs),
+    switches: Regs::switches(c'.regs) == Regs::switches(c.regs),
     runs: Prog::Runs(own, Frames::place(f), done, fault, next, c'.regs, mem)
 }
 
 namespace Replied {
-    theorem make({ n: Nat }, cpu: CpuModel, own: Rights, f: Frames, t: Tables, j: Fin(n), done: Regs → Regs → Bytewise → Sort, fault: Exception → Regs → Bytewise → Sort, c, c': Processor, m': Memory<Fin(n)>, next: Prog<Regs>, q: Req, marks: Bool, mem: Bytewise, holding: Holding(_, own, f, t, j, m', mem), cached: Cached(cpu, Regs::paging(c.regs), t, c'.tlb), early: EarlyRight::All(own, f, mem, Option::bind(c.readAhead, |x| ReadAhead::after(x, Regs::paging(c.regs), marks, q))), paging: Regs::paging(c'.regs) == Regs::paging(c.regs), runs: Prog::Runs(own, Frames::place(f), done, fault, next, c'.regs, mem)): Replied(_, cpu, own, f, t, j, done, fault, c, c', m', next, q, marks) { Replied(mem = mem, holding = holding, cached = cached, early = early, paging = paging, runs = runs) }
+    theorem make({ n: Nat }, cpu: CpuModel, own: Rights, f: Frames, t: Tables, j: Fin(n), done: Regs → Regs → Bytewise → Sort, fault: Exception → Regs → Bytewise → Sort, c, c': Processor, m': Memory<Fin(n)>, next: Prog<Regs>, q: Req, marks: Bool, mem: Bytewise, holding: Holding(_, own, f, t, j, m', mem), cached: Cached(cpu, Regs::paging(c.regs), t, c'.tlb), early: EarlyRight::All(own, f, mem, Option::bind(c.readAhead, |x| ReadAhead::after(x, Regs::paging(c.regs), marks, q))), switches: Regs::switches(c'.regs) == Regs::switches(c.regs), runs: Prog::Runs(own, Frames::place(f), done, fault, next, c'.regs, mem)): Replied(_, cpu, own, f, t, j, done, fault, c, c', m', next, q, marks) { Replied(mem = mem, holding = holding, cached = cached, early = early, switches = switches, runs = runs) }
 
     // A translation, with the event that it may take.
     theorem found({ n: Nat }, cpu: CpuModel, { own: Rights }, r: Paging, { f: Frames }, { t: Tables }, { j: Fin(n) }, { m: Memory<Fin(n)> }, m': Memory<Fin(n)>, { mem: Bytewise }, la: Linear, a: Translation, tlb: Tlb, h: Holding(_, own, f, t, j, m, mem), e: Option<MemEvent>, told: Translated(cpu, r, f, t, la, e, a, tlb), served: Served(_, own, f, t, j, m, mem, ProcessorEvent::ofTranslation(e), m')): Pair<Holding(_, own, f, t, j, m', mem), Pair<Leads::Answer(f, la, a), Cached(cpu, r, t, tlb)>> {
@@ -126,8 +127,8 @@ namespace Replied {
     theorem replies({ n: Nat }, { p: Profile }, { cpu: CpuModel }, { isRam: PAddr → Bool }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { done: Regs → Regs → Bytewise → Sort }, { fault: Exception → Regs → Bytewise → Sort }, { c, c': Processor }, { m, m': Memory<Fin(n)> }, { mem: Bytewise }, { q: Req }, k: Req::Ans(q) → Prog<Regs>, { a: Req::Ans(q) }, { e: ProcessorEvent }, b: Backed(_, cpu, isRam, own, f, t, j, c, m, mem), plain: Plain(Regs::paging(c.regs)), runs: Prog::Runs(own, Frames::place(f), done, fault, Prog::ask(q, k), c.regs, mem), s: Processor::Answer(p, cpu, isRam, c, q, a, e, c'), served: Served(_, own, f, t, j, m, mem, e, m')): Replied(_, cpu, own, f, t, j, done, fault, c, c', m', k(a), q, ProcessorEvent::isWalkUpdate(e)) {
         let r = Regs::paging(c.regs);
         match s generalizing (k, runs, served) {
-            any(bound, v, within) => Replied(mem = mem, holding = Holding::still(b.holding, served), cached = b.cached, early = EarlyRight::replied(c.readAhead, b.early, r, false, Req::any(bound), Refl()), paging = Refl(), runs = runs(v, within)),
-            choice(d, v, _) => Replied(mem = mem, holding = Holding::still(b.holding, served), cached = b.cached, early = EarlyRight::replied(c.readAhead, b.early, r, false, Req::choice(d), Refl()), paging = Refl(), runs = runs(v)),
+            any(bound, v, within) => Replied(mem = mem, holding = Holding::still(b.holding, served), cached = b.cached, early = EarlyRight::replied(c.readAhead, b.early, r, false, Req::any(bound), Refl()), switches = Refl(), runs = runs(v, within)),
+            choice(d, v, _) => Replied(mem = mem, holding = Holding::still(b.holding, served), cached = b.cached, early = EarlyRight::replied(c.readAhead, b.early, r, false, Req::choice(d), Refl()), switches = Refl(), runs = runs(v)),
             translate(la, acc, e, a, mmu, answer) => {
                 have owned: Rights::Owned(own, la) = Rights::owned(own, acc.kind, la, runs.fst.snd);
                 have told: Translated(cpu, r, f, t, la, e, a, mmu.tlb) = Mmu::translates(b.mapped, plain.on, plain.host, b.cached, answer)(owned);
@@ -142,20 +143,20 @@ namespace Replied {
             fetch(loc, v) => {
                 let at = runs.snd.fst;
                 have is: v == Some(List::map(|x| x.snd, runs.fst)) = served.told(runs.fst, at.fst, at.snd);
-                Replied(mem = mem, holding = served.after, cached = b.cached, early = EarlyRight::replied(c.readAhead, b.early, r, false, Req::fetch(loc), Refl()), paging = Refl(), runs = eq_subst_l(|v: Option<List<Byte>>| Prog::Runs(own, Frames::place(f), done, fault, k(v), c.regs, mem), is, runs.snd.snd))
+                Replied(mem = mem, holding = served.after, cached = b.cached, early = EarlyRight::replied(c.readAhead, b.early, r, false, Req::fetch(loc), Refl()), switches = Refl(), runs = eq_subst_l(|v: Option<List<Byte>>| Prog::Runs(own, Frames::place(f), done, fault, k(v), c.regs, mem), is, runs.snd.snd))
             },
             load(loc, v) => {
                 let at = runs.snd.fst;
                 have is: v == Bits::ofBytes(8 * List::length(loc), List::map(mem, runs.fst)) = Holding::loaded(b.holding, loc, v, runs.fst, at.fst, at.snd, served.snd);
-                Replied(mem = mem, holding = served.fst, cached = b.cached, early = EarlyRight::replied(c.readAhead, b.early, r, false, Req::load(loc), Refl()), paging = Refl(), runs = eq_subst_l(|v: Loc::Value(loc)| Prog::Runs(own, Frames::place(f), done, fault, k(v), c.regs, mem), is, runs.snd.snd))
+                Replied(mem = mem, holding = served.fst, cached = b.cached, early = EarlyRight::replied(c.readAhead, b.early, r, false, Req::load(loc), Refl()), switches = Refl(), runs = eq_subst_l(|v: Loc::Value(loc)| Prog::Runs(own, Frames::place(f), done, fault, k(v), c.regs, mem), is, runs.snd.snd))
             },
             store(kind, bytes) => {
                 let s = runs.fst;
                 let at = runs.snd.fst;
-                Replied(mem = Stored::after(s, mem), holding = served(s, at.fst.fst, at.fst.snd, at.snd), cached = b.cached, early = EarlyRight::bound(c.readAhead, |x| ReadAhead::after(x, r, false, Req::store(kind, bytes)), b.early, |x, h| eq_subst_l(|bytes: Bytes| EarlyRight::All(own, f, Stored::after(s, mem), ReadAhead::after(x, r, false, Req::store(kind, bytes))), at.fst.snd, EarlyRight::some(EarlyRight::forwarded(b.placed, h, s, at.snd)))), paging = Refl(), runs = runs.snd.snd)
+                Replied(mem = Stored::after(s, mem), holding = served(s, at.fst, at.snd), cached = b.cached, early = EarlyRight::bound(c.readAhead, |x| ReadAhead::after(x, r, false, Req::store(kind, bytes)), b.early, |x, h| eq_subst_l(|bytes: Bytes| EarlyRight::All(own, f, Stored::after(s, mem), ReadAhead::after(x, r, false, Req::store(kind, bytes))), at.fst, EarlyRight::some(EarlyRight::forwarded(b.placed, h, s, at.snd)))), switches = Refl(), runs = runs.snd.snd)
             },
             rmw(_, _, _, _) => false_elim(runs),
-            fence(x) => Replied(mem = mem, holding = served(runs.fst), cached = b.cached, early = EarlyRight::replied(c.readAhead, b.early, r, false, Req::fence(x), Refl()), paging = Refl(), runs = runs.snd),
+            fence(x) => Replied(mem = mem, holding = served, cached = b.cached, early = EarlyRight::replied(c.readAhead, b.early, r, false, Req::fence(x), Refl()), switches = Refl(), runs = runs),
             persist(g) => make(cpu, own, f, t, j, done, fault, c, c with { regs = g(c.regs) }, m', k(()), Req::persist(g), false, mem, Holding::still(b.holding, served), b.cached, EarlyRight::replied(c.readAhead, b.early, r, false, Req::persist(g), Refl()), runs.fst, runs.snd),
             changeTlb(_) => false_elim(runs),
             readApic => false_elim(runs),
