@@ -135,7 +135,7 @@ fn a_c_program_links_and_calls_proved_code() {
 /// Functions that have no object file, and what the message says. The first
 /// ones reach the compiler, and the others stop at the reader.
 const REFUSED: &[(&str, &str)] = &[
-    ("fn inc(x: u8) → u8 { x + 1 }\nfn inc_native → Native(inc) { by read }\nfn f(x: u8) → u8 { inc(x) + inc(x + 2) }", "it calls another function"),
+    ("fn f(n: u64) → u64 decreases n.toNat() { if n < 2 { n } else { f(n - 1) + f(n - 2) } }", "it calls another function, or itself"),
     ("fn f(x: u32) → u32 { BitVec::popcount(x) }", "it counts bits"),
     ("fn f(a, b, c, d: List<u8>) → u64 { BitVec::ofNat(1) }", "its arguments take more than six words"),
     ("fn f(x: u64) → Option<Pair<u64, u64>> { Some(Pair::mk(x, x)) }", "and C can receive two words in all"),
