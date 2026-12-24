@@ -172,6 +172,11 @@ theorem Same.piT (s : Same T ρ T' ρ') (h : ∀ as, Fit T ρ as → f as = g as
   | nil => exact h [] .nil
   | cons e _ ih => exact piSet_congr e fun a ha => ih a ha fun as fit => h (a :: as) (.cons ha fit)
 
+theorem small_same {l : Nat} (s : Same T ρ T' ρ') (h : Small l T ρ) : Small l T' ρ' := by
+  induction s with
+  | nil => trivial
+  | cons e _ ih => exact ⟨e ▸ h.1, fun x hx => ih x (e ▸ hx) (h.2 x (e ▸ hx))⟩
+
 theorem Same.tupSet (s : Same T ρ T' ρ') : tupSet T ρ = tupSet T' ρ' := by
   induction s with
   | nil => rfl

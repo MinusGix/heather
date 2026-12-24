@@ -55,6 +55,13 @@ private theorem Mem.congr_right.{u} {x y z : PSet.{u}} (h : Equiv y z) (hm : Mem
   cases z with | mk _ B =>
   let ⟨a, ha⟩ := hm; let ⟨b, hb⟩ := h.1 a; exact ⟨b, Equiv.trans ha hb⟩
 
+private theorem mem_irrefl.{u} (p : PSet.{u}) : ∀ q, Equiv q p → ¬ Mem q p := by
+  induction p with
+  | mk α A ih =>
+    intro q e m
+    obtain ⟨a, ha⟩ := m
+    exact ih a q ha (Mem.congr_right (Equiv.trans (Equiv.symm e) ha) ⟨a, ha⟩)
+
 /-- Universe lifting of `PSet.{u}` into `PSet.{max u v}`. -/
 def ulift.{u, v} : PSet.{u} → PSet.{max u v}
   | .mk α A => .mk (ULift.{v, u} α) (fun a => (A a.down).ulift)
@@ -219,10 +226,23 @@ theorem ULevel_sub {l1 l2 : Nat} (h12 : l1 ≤ l2) (h2 : l2 ≤ 3) {x : ZFSet.{4
                   | exact U1_sub_U2 (U0_sub_U1 hx) | exact U2_sub_U3 (U1_sub_U2 hx)
                   | exact U2_sub_U3 (U1_sub_U2 (U0_sub_U1 hx))
 
+theorem mem_irrefl.{u} (x : ZFSet.{u}) : ¬ x ∈' x :=
+  Quotient.inductionOn x fun p => PSet.mem_irrefl p p (PSet.Equiv.refl p)
+
 theorem ULevel_succ_mem {l : Nat} (hl : l ≤ 2) : ULevel l ∈' ULevel (l + 1) := by
   have hn : l ≤ 2 := hl
   have hcases : l = 0 ∨ l = 1 ∨ l = 2 := by omega
   rcases hcases with h | h | h <;> simp [ULevel, h, U0_mem_U1, U1_mem_U2, U2_mem_U3]
+
+theorem ULevel_mem_lt {l k : Nat} (hl : l ≤ 3) (h : ULevel l ∈' ULevel k) : l < k :=
+  Nat.lt_of_not_le fun le => mem_irrefl _ (ULevel_sub le hl h)
+
+theorem ULevel_inj {l k : Nat} (hl : l ≤ 3) (hk : k ≤ 3) (h : ULevel l = ULevel k) : l = k := by
+  have low {l k : Nat} (hk : k ≤ 3) (h : ULevel l = ULevel k) : ¬ l < k := fun lt =>
+    mem_irrefl (ULevel l) (Eq.mpr (congrArg (_ ∈' ·) h) (ULevel_sub (Nat.succ_le_of_lt lt) hk
+      (ULevel_succ_mem (by omega))))
+  have := low hk h; have := low hl h.symm
+  omega
 
 -- ============================================================================
 -- Section 2: Set-Theoretic Type & Term Formers and Universe Closure

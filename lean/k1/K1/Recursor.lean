@@ -238,10 +238,10 @@ theorem iota_eval (h : Checked ν g δ U base us e) (h' : Checked ν g δ U base
     (by simp [sem, IndBlock.tele, Checked.recTail, shiftTele_length, stack_length, len,
           IndBlock.prefixLen]; omega)
   obtain ⟨ps, Cs, Ms, is, X, eq, hp, hC, hM, hi, hX⟩ := h.rec_args hm fitR
-  have lp := Checked.params_length hp
+  have lp := params_length hp
   have lC : Cs.length = e.members.length := by simpa [motiveSets] using constTel_length hC
   have lM : Ms.length = e.allCtors.length := by simpa [minorSets] using constTel_length hM
-  have li := Checked.idx_length hi
+  have li := idx_length hi
   rw [List.map_append, ← List.append_assoc, ← List.append_assoc, ← List.append_assoc] at eq
   obtain ⟨eqA, eqX⟩ := List.append_inj' eq rfl
   have eqX := (List.cons.inj eqX).1
@@ -276,9 +276,9 @@ theorem iota_eval (h : Checked ν g δ U base us e) (h' : Checked ν g δ U base
   have hyps := h'.iota_hyps (rus := rus) (e₁ := e) (ps₁ := ps) (vals := vals)
     (prefix' := args.take e.prefixLen) (R := base + e.members.length + e.allCtors.length)
     (go := goOf ν g e ps Ms) (ρ := ρ) (fun j is y hy lj => ?_) (pre := []) (suf := xs)
-    (Checked.params_length hp') (by simpa using eqV) (h'.scopes c i d' hc').1 fitE
+    (params_length hp') (by simpa using eqV) (h'.scopes c i d' hc').1 fitE
   · rw [left, eqG, eval_apps, minorEq, List.map_append, List.map_drop, eqV,
-      List.drop_left' (Checked.params_length hp'), List.map_map]
+      List.drop_left' (params_length hp'), List.map_map]
     exact congrArg (fun hs => appSets _ (xs ++ hs)) hyps.symm
   · rw [← arity, arities, List.getElem?_map] at lj
     cases hj : e.members[j]? with

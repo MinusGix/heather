@@ -254,8 +254,8 @@ def FieldsOk (ν : Nat → Nat) (g : Globals) (ms : List IndDecl) (P : Env) (l :
   | [], ρ => R ρ
   | (.Plain t, _) :: F, ρ => eval ν g ρ t ∈' ULevel l ∧
       ∀ x, x ∈' eval ν g ρ t → FieldsOk ν g ms P l R F (push x ρ)
-  | (.Rec j ts is, _) :: F, ρ => (∃ m : IndDecl, ms[j]? = some m ∧ rank ν m.sort ≤ l ∧
-      Small l (sem ν g ts) ρ ∧ ∀ ds, Fit (sem ν g ts) ρ ds →
+  | (.Rec j ts is, _) :: F, ρ => (∃ m : IndDecl, ms[j]? = some m ∧
+      Small l (sem ν g ts) ρ ∧ ∀ ds, Fit (sem ν g ts) ρ ds → rank ν m.sort ≤ l ∧
         Fit (sem ν g (m.indices.map Prod.fst)) P (is.map (eval ν g (pushes ds ρ)))) ∧
       FieldsOk ν g ms P l R F (push (shape ν g ts is ρ) ρ)
 
@@ -303,12 +303,12 @@ theorem labels_small {ms : List IndDecl} {P : Env} {R : Env → Prop} {F : List 
     cases f with
     | Plain t => exact ⟨ok.1, fun x hx => ih (ok.2 x hx)⟩
     | Rec j ts is =>
-      obtain ⟨⟨m, hm, le, small, fits⟩, ok⟩ := ok
+      obtain ⟨⟨m, hm, small, fits⟩, ok⟩ := ok
       refine ⟨?_, fun x hx => by cases mem_singleton.mp hx; exact ih ok⟩
-      refine sub_mem_ULevel hl (piT_small (k := fun _ => tupSet _ P) hl small fun _ _ =>
-        tupSet_small hl ((hi hm).mono le hl)) fun x hx => ?_
+      refine sub_mem_ULevel hl (piT_small (k := fun _ => tupSet _ P) hl small fun ds fit =>
+        tupSet_small hl ((hi hm).mono (fits ds fit).1 hl)) fun x hx => ?_
       cases mem_singleton.mp hx
-      exact lamT_mem fun ds fit => mem_tupSet.mpr ⟨_, fits ds fit, rfl⟩
+      exact lamT_mem fun ds fit => mem_tupSet.mpr ⟨_, (fits ds fit).2, rfl⟩
 
 theorem pos_small {ms : List IndDecl} {P : Env} {R : Env → Prop} {F : List Field} (hl : l ≤ 3)
     (ok : FieldsOk ν g ms P l R F ρ) (fit : Fit (labelTel ν g F) ρ ls) :
@@ -323,11 +323,12 @@ theorem pos_small {ms : List IndDecl} {P : Env} {R : Env → Prop} {F : List Fie
     | Rec j ts is => cases fit with
       | cons hx fit =>
         cases mem_singleton.mp hx
-        obtain ⟨⟨m, hm, le, small, -⟩, ok⟩ := ok
+        obtain ⟨⟨m, hm, small, fits⟩, ok⟩ := ok
         obtain ⟨s, n⟩ := ih ok fit
         refine ⟨sumSet_small hl (tupSet_small hl small) s, fun b hb => ?_⟩
         obtain ⟨b, hb', rfl⟩ | ⟨b, hb', rfl⟩ := mem_sumSet hb
-        · exact ⟨j, m, _, hm, le, caseSum_inl ..⟩
+        · obtain ⟨ds, fit, -⟩ := mem_tupSet.mp hb'
+          exact ⟨j, m, _, hm, (fits ds fit).1, caseSum_inl ..⟩
         · obtain ⟨j', m', is', hm', le', eq⟩ := n b hb'
           exact ⟨j', m', is', hm', le', (caseSum_inr ..).trans eq⟩
 

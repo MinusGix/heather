@@ -138,38 +138,54 @@ theorem motiveAt_ix (hm : e.members[i]? = some m) (len : is.length = m.indices.l
 
 def arities (e : IndBlock) : List Nat := e.members.map fun m => m.indices.length
 
-/-- A block at given levels, with everything that the checks of the kernel give, and
-globals that have its families. -/
-structure Checked (ν : Nat → Nat) (g δ : Globals) (U base : Nat) (us : List Level) (e : IndBlock) :
-    Prop where
+/-- Parameters and indices only use old globals. -/
+structure Header (g δ : Globals) (U base : Nat) (e : IndBlock) : Prop where
   old : ∀ i, i < base → g i = δ i
   params : Nominal.Tele ⟨base, U⟩ 0 [] e.tele
   indices : ∀ {i : Nat} {m : IndDecl}, e.members[i]? = some m →
     Nominal.Tele ⟨base, U⟩ e.params.length [] (m.indices.map Prod.fst)
+
+/-- A block at given levels, with everything that the checks of the kernel give, and
+globals `δ` that have its families and constructors. -/
+structure Checked (ν : Nat → Nat) (g δ : Globals) (U base : Nat) (us : List Level) (e : IndBlock) :
+    Prop extends Header g δ U base e where
   scopes : Scopes e ⟨base, U⟩ (arities e)
   ok : ∀ ps, Fit (sem ν g e.tele) baseEnv ps → BlockOk ν g e ps
   fam : ∀ {i : Nat} {m : IndDecl}, e.members[i]? = some m → δ (base + i) us = famVal ν g e i m
   ctor : ∀ {c i : Nat} {d : CtorDecl}, e.allCtors[c]? = some (i, d) →
     δ (base + e.members.length + c) us = ctorVal ν g e c d
 
-namespace Checked
-variable (h : Checked ν g δ U base us e)
+theorem params_length (fit : Fit (sem ν g e.tele) baseEnv ps) : ps.length = e.params.length := by
+  simpa [sem, IndBlock.tele] using fit.length
+
+theorem idx_length {ρ : Env} (fit : Fit (idxTel ν g m) ρ is) : is.length = m.indices.length := by
+  simpa [idxTel, sem] using fit.length
+
+namespace Header
+variable (h : Header g δ U base e)
 include h
 
 theorem tele_same (ρ : Env) : Same (sem ν δ e.tele) ρ (sem ν g e.tele) baseEnv :=
   (raw_tele h.old h.params fun _ hi => absurd hi (Nat.not_lt_zero _)).symm
 
-omit h in
-theorem params_length (fit : Fit (sem ν g e.tele) baseEnv ps) : ps.length = e.params.length := by
-  simpa [sem, IndBlock.tele] using fit.length
-
-omit h in
-theorem idx_length {ρ : Env} (fit : Fit (idxTel ν g m) ρ is) : is.length = m.indices.length := by
-  simpa [idxTel, sem] using fit.length
-
 theorem idx_same (hm : e.members[i]? = some m) (hp : Fit (sem ν g e.tele) baseEnv ps) (ρ : Env) :
     Same (sem ν δ (m.indices.map Prod.fst)) (pushes ps ρ) (idxTel ν g m) (pushes ps baseEnv) :=
   (raw_tele h.old (h.indices hm) (params_length hp ▸ agree_closed _ _ _)).symm
+
+/-- The type of a family, with any value `T` that is small enough. -/
+theorem family_type (hm : e.members[i]? = some m) (ρ : Env) {T : List V → List V → V}
+    (hT : ∀ ps is, Fit (sem ν g e.tele) baseEnv ps → T ps is ∈' ULevel (rank ν m.sort)) :
+    (lamT (sem ν g e.tele) baseEnv fun ps => lamT (idxTel ν g m) (pushes ps baseEnv) (T ps)) ∈'
+      eval ν δ ρ (e.familyTy m) := by
+  rw [IndBlock.familyTy, eval_pis_append, (h.tele_same ρ).piT fun ps hp =>
+    (eval_pis ..).trans ((h.idx_same hm ((h.tele_same ρ).fit hp) ρ).piT fun is _ => rfl)]
+  exact lamT_mem fun ps hp => lamT_mem fun is _ => hT ps is hp
+
+end Header
+
+namespace Checked
+variable (h : Checked ν g δ U base us e)
+include h
 
 theorem fam_app (hm : e.members[i]? = some m) (hp : Fit (sem ν g e.tele) baseEnv ps)
     (hi : Fit (idxTel ν g m) (pushes ps baseEnv) is) :
@@ -185,12 +201,6 @@ theorem self_eval (hm : e.members[i]? = some m) (hp : Fit (sem ν g e.tele) base
   rw [IndBlock.self, eval_apps, ← pushes_append, eval_slots len _ _ (by omega), List.drop_zero, ← len,
     List.take_length]
   exact h.fam_app hm hp hi
-
-theorem family_type (hm : e.members[i]? = some m) (ρ : Env) :
-    famVal ν g e i m ∈' eval ν δ ρ (e.familyTy m) := by
-  rw [IndBlock.familyTy, eval_pis_append, (h.tele_same ρ).piT fun ps hp =>
-    (eval_pis ..).trans ((h.idx_same hm ((h.tele_same ρ).fit hp) ρ).piT fun is _ => rfl)]
-  exact lamT_mem fun ps hp => lamT_mem fun is _ => trees_small (h.ok ps hp) hm
 
 /-- The types of the fields. `as` are the parameters and the fields so far. -/
 theorem fields_same {F : List Field} {bad : List Nat} {l : Nat} {R : Env → Prop} {η : Env}
@@ -221,7 +231,7 @@ theorem fields_same {F : List Field} {bad : List Nat} {l : Nat} {R : Env → Pro
       have := eval_raw (ν := ν) (γ := g) (δ := g) free.1 (fun i _ => rfl) a
       rw [this, eval_raw free.1 h.old closed]; exact hx
     | Rec j ts is =>
-      obtain ⟨⟨m, hm, _, _, fits⟩, ok⟩ := ok
+      obtain ⟨⟨m, hm, _, fits⟩, ok⟩ := ok
       have old := raw_tele (ν := ν) h.old free.1.2.1 closed
       refine .cons ?_ fun x hx => ?_
       · refine (eval_pis ts _ _).trans (old.symm.piT fun ds fit => ?_)
@@ -235,7 +245,7 @@ theorem fields_same {F : List Field} {bad : List Nat} {l : Nat} {R : Env → Pro
           ← raw_indices h.old (lenT ▸ free.1.2.2) (closed.pushes ds)]
         refine h.fam_app hm hp ?_
         have fit' := (raw_tele (ν := ν) (g := g) (γ := g) (fun _ _ => rfl) free.1.2.1 a).symm.fit fit
-        have := fits ds fit'
+        have := (fits ds fit').2
         rwa [raw_indices (fun _ _ => rfl) (lenT ▸ free.1.2.2) (a.pushes ds)] at this
       · obtain ⟨l₁, t₁, p₁⟩ := more x
         rw [p₁, p₁]
