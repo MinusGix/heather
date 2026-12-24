@@ -57,7 +57,7 @@ namespace Wrong {
         View(gpr = gpr, flags = Flags::ofBits(bv(0, 64)), rip = bv(0x1000, 64), mem = |_| bv(0, 8), vec = zeros, kept = rest)
     }
 
-    theorem called(n: Nat): Called(own, before(n)) { Called(readable = |a, at| Inl(leb_true(_, _, at)), lands = le_of_leb(_, _, Refl())) }
+    theorem called(n: Nat): Called(own, before(n)) { Called(readable = |a, at| Inl(leb_true(_, _, at)), lands = le_of_leb(_, _, Refl()), up = Refl()) }
 
     // Reading past the return address isn't allowed.
     theorem unreadable(a: Linear, h: blt(Bits::toNat(a - bv(0x2000, 64)), 8) == false, g: Rights::Readable(own, a)): Empty {
@@ -102,8 +102,8 @@ namespace Wrong {
     fn downwards → View { (before(0)) with { flags = (before(0)).flags with { df = true } } }
 
     // `memcpy` by REP MOVSB, without the assumption that DF is clear.
-    theorem no_direction(claim: (own: Rights, base: Linear, v: View) → Called(own, v) → v.gpr.rdx == bv(0, 64) → v.rip == base → Program::Leads(own, base, RepMovs::code, [], RepMovs::Done(v), 0, v)): Empty {
-        let path = claim(own, bv(0x1000, 64), downwards, Called(readable = (called(0)).readable, lands = (called(0)).lands), Refl(), Refl())(|_| Undefined::zeros);
+    theorem no_direction(claim: (own: Rights, base: Linear, v: View) → Rights::Reads(own, View::top(v)) → Lt(Bits::toNat(View::returnTo(v)), pow(2, 47)) → v.gpr.rdx == bv(0, 64) → v.rip == base → Program::Leads(own, base, RepMovs::code, [], RepMovs::Done(v), 0, v)): Empty {
+        let path = claim(own, bv(0x1000, 64), downwards, (called(0)).readable, (called(0)).lands, Refl(), Refl())(|_| Undefined::zeros);
         impossible_ft(path.fst)
     }
 }

@@ -200,6 +200,7 @@ namespace Sha256Blocks {
     record Hashing(v: View, base: Linear, k: Nat, w: View) {
         s: Mess,
         at: w == standing(v, base, 39, s),
+        up: s.flags.df == false,
         state: Sha2Halves(32),
         position: Position(v, k, state, s.rsi, s.r8, Ymm::low(s.y8)),
         first: Sha256::holds(Ymm::low(s.y1), state.abef),
@@ -210,6 +211,7 @@ namespace Sha256Blocks {
     record Turning(v: View, base: Linear, k, j: Nat, w: View) {
         s: Mess,
         at: w == standing(v, base, 94, s),
+        up: s.flags.df == false,
         state: Sha2Halves(32),
         position: Position(v, k, state, s.rsi, s.r8, Ymm::low(s.y8)),
         // The state before the block.
@@ -233,7 +235,7 @@ namespace Sha256Blocks {
         let taken := Sha256::taken(v.mem, v.gpr.rdi);
         Program::run(own := Rights::using(own, features), base := base, lines := code, p, [39], Hashing(v, base, sub(blocks(v), 1)), 0, v, chain(start, flip(Linear::plus_zero(base))), |us|
             (Rights::reading(v.gpr.rdi, 16, |a, at| Inr(g.state(a, Bytewise::front(v.gpr.rdi, 32, 16, le_of_leb(16, 32, Refl()), a, at)))), (Rights::reading(v.gpr.rdi + bv(16, 64), 16, |a, at| Inr(g.state(a, Range::part(v.gpr.rdi, 32, 16, 16, le_of_leb(32, 32, Refl()), a, at)))), (Rights::reading(v.gpr.rcx, 16, |a, at| g.table(a, Bytewise::front(v.gpr.rcx, 272, 16, le_of_leb(16, 272, Refl()), a, at))),
-                Hashing(s = _, at = Refl(), state = state, position = Position(i = 0, left = all, count = Bits::cleared(v.gpr.r8), place = flip(Linear::plus_zero(v.gpr.rsi)), table = Refl(), same = same), first = taken.first, second = taken.second)))))
+                Hashing(s = _, at = Refl(), up = chain(Refl(), g.call.up), state = state, position = Position(i = 0, left = all, count = Bits::cleared(v.gpr.r8), place = flip(Linear::plus_zero(v.gpr.rsi)), table = Refl(), same = same), first = taken.first, second = taken.second)))))
     }
 
     // ## A block
@@ -259,7 +261,7 @@ namespace Sha256Blocks {
         let turned := λ(y: Ymm)(a: Linear) => over(y, BigEndian::shuffled(Sha256::load(v.mem, a), Ymm::low(s.y8)));
         Program::run(own := Rights::using(own, features), base := base, lines := code, p, [94], Turning(v, base, k, 15), 39, standing(v, base, 39, s), Refl(), |us|
             (Rights::reading(s.rsi, 16, first), (Rights::reading(s.rsi + bv(16, 64), 16, part_of(s.rsi, 16, by omega, readable)), (Rights::reading(s.rsi + bv(32, 64), 16, part_of(s.rsi, 32, by omega, readable)), (Rights::reading(s.rsi + bv(48, 64), 16, part_of(s.rsi, 48, by omega, readable)),
-                Turning(s = Mess(rax = _, rsi = s.rsi, r8 = s.r8, y0 = s.y0, y1 = s.y1, y2 = s.y2, y3 = turned(s.y3, s.rsi), y4 = turned(s.y4, s.rsi + bv(16, 64)), y5 = turned(s.y5, s.rsi + bv(32, 64)), y6 = turned(s.y6, s.rsi + bv(48, 64)), y7 = s.y7, y8 = s.y8, y9 = over(s.y9, Ymm::low(s.y1)), y10 = over(s.y10, Ymm::low(s.y2)), flags = _), at = Refl(), state = h.state, position = here, first = h.first, second = h.second, n = 0, left = Refl(), offset = Bits::cleared(s.rax), now = now, turned = rounds, held = Sha256::InRegisters(
+                Turning(s = Mess(rax = _, rsi = s.rsi, r8 = s.r8, y0 = s.y0, y1 = s.y1, y2 = s.y2, y3 = turned(s.y3, s.rsi), y4 = turned(s.y4, s.rsi + bv(16, 64)), y5 = turned(s.y5, s.rsi + bv(32, 64)), y6 = turned(s.y6, s.rsi + bv(48, 64)), y7 = s.y7, y8 = s.y8, y9 = over(s.y9, Ymm::low(s.y1)), y10 = over(s.y10, Ymm::low(s.y2)), flags = _), at = Refl(), up = chain(Refl(), h.up), state = h.state, position = here, first = h.first, second = h.second, n = 0, left = Refl(), offset = Bits::cleared(s.rax), now = now, turned = rounds, held = Sha256::InRegisters(
                     first = h.first, second = h.second,
                     words0 = word(0, 0, s.rsi, flip(Linear::plus_zero(s.rsi)), order, Refl(), _), words1 = word(1, 4, _, Refl(), order, Refl(), _), words2 = word(2, 8, _, Refl(), order, Refl(), _), words3 = word(3, 12, _, Refl(), order, Refl(), _)
                 )))))))
@@ -327,7 +329,7 @@ namespace Sha256Blocks {
         Program::run(own := Rights::using(own, features), base := base, lines := code, p, [39, 94], Eventually::Around(Turning(v, base, k), Block(v, base, k), j), 94, standing(v, base, 94, s), Refl(), |us| (Rights::reading(a, 16, readable), (|more| {
             have some: Succ(n) < 16 := turns_left(Succ(n), j, 16, left, λ all => Compare::unequal(s.rax + bv(16, 64), bv(256, 64), Compare::negated(_, true, more), chain(offset, cong_fn(λ n => bv(16 * n, 64), all))));
             Eventually::Around::turned(sub(j, 1), turn_down(Succ(n), j, 16, left, some), Turning(
-                s = Mess(rax = s.rax + bv(16, 64), rsi = s.rsi, r8 = s.r8, y0 = _, y1 = over(s.y1, abef), y2 = over(s.y2, cdgh), y3 = over(s.y3, Ymm::low(s.y4)), y4 = over(s.y4, Ymm::low(s.y5)), y5 = over(s.y5, Ymm::low(s.y6)), y6 = over(s.y6, new), y7 = _, y8 = s.y8, y9 = s.y9, y10 = s.y10, flags = _), at = Refl(),
+                s = Mess(rax = s.rax + bv(16, 64), rsi = s.rsi, r8 = s.r8, y0 = _, y1 = over(s.y1, abef), y2 = over(s.y2, cdgh), y3 = over(s.y3, Ymm::low(s.y4)), y4 = over(s.y4, Ymm::low(s.y5)), y5 = over(s.y5, Ymm::low(s.y6)), y6 = over(s.y6, new), y7 = _, y8 = s.y8, y9 = s.y9, y10 = s.y10, flags = _), at = Refl(), up = chain(Refl(), h.up),
                 state = h.state, position = h.position, first = h.first, second = h.second, n = Succ(n), left = turn_kept(Succ(n), j, 16, left, some), offset = offset, now = now, turned = turned, held = held
             ))
         }, |end| {
@@ -348,7 +350,7 @@ namespace Sha256Blocks {
                 have fewer: Succ(sub(k, 1)) == k := turn_again(Succ(i), k, blocks(v), left, some);
                 have same: Sha256::hashed(v.mem, next, Succ(sub(k, 1)), state.state()) = Sha256::hashed(v.mem, v.gpr.rsi, blocks(v), Sha256::in_memory(v.mem, v.gpr.rdi)) := chain(cong_fn(λ n => Sha256::hashed(v.mem, next, n, state.state()), fewer), on);
                 Eventually::Around::left(Eventually::Around::turned(sub(k, 1), turn_down(Succ(i), k, blocks(v), left, some), Hashing(
-                    s = Mess(rax = _, rsi = next, r8 = s.r8 + bv(1, 64), y0 = _, y1 = over(s.y1, first), y2 = over(s.y2, second), y3 = _, y4 = _, y5 = _, y6 = _, y7 = _, y8 = s.y8, y9 = s.y9, y10 = s.y10, flags = _), at = Refl(),
+                    s = Mess(rax = _, rsi = next, r8 = s.r8 + bv(1, 64), y0 = _, y1 = over(s.y1, first), y2 = over(s.y2, second), y3 = _, y4 = _, y5 = _, y6 = _, y7 = _, y8 = s.y8, y9 = s.y9, y10 = s.y10, flags = _), at = Refl(), up = chain(Refl(), h.up),
                     state = state, position = Position(i = Succ(i), left = turn_kept(Succ(i), k, blocks(v), left, some), count = counted, place = next_place(v.gpr.rsi, i, s.rsi, here.place), table = here.table, same = same), first = sums.left, second = sums.right
                 )))
             }, |done| {
@@ -360,7 +362,7 @@ namespace Sha256Blocks {
                 have back: Bytewise::word(after, 64, 8, v.gpr.rsp) == View::returnTo(v) := Bytewise::same_word(after, v.mem, 64, 8, v.gpr.rsp, elsewhere(View::top(v), g.below));
                 have stored: Sha256::in_memory(after, v.gpr.rdi) == state.state() := Sha256::put_back_is(v.mem, v.gpr.rdi, first, second, state.state(), Sha256::Held(first = sums.left, second = sums.right));
                 (Rights::writing(v.gpr.rdi, 16, |a, at| g.state(a, Bytewise::front(v.gpr.rdi, 32, 16, le_of_leb(16, 32, Refl()), a, at))), (Rights::writing(v.gpr.rdi + bv(16, 64), 16, |a, at| g.state(a, Range::part(v.gpr.rdi, 32, 16, 16, le_of_leb(32, 32, Refl()), a, at))), (Rights::reading(v.gpr.rsp, 8, g.call.readable), (eq_subst_r(|a: Linear| Lt(Bits::toNat(a), pow(2, 47)), flip(back), g.call.lands),
-                    Eventually::Around::left(Eventually::Around::left(Done(returned = HasReturned(rip = back, rsp = Refl(), saved = Refl(), kept = Refl()), state = chain(stored, value), rest = |a, no| elsewhere(Range::mk(a, 1), |b, at, here| no(eq_subst_r(|b: Linear| Range::Has(target(v), b), Range::only(a, b, here), at)), a, Range::itself(a)))))))))
+                    Eventually::Around::left(Eventually::Around::left(Done(returned = HasReturned(rip = back, rsp = Refl(), saved = Refl(), kept = Refl(), up = chain(Refl(), h.up)), state = chain(stored, value), rest = |a, no| elsewhere(Range::mk(a, 1), |b, at, here| no(eq_subst_r(|b: Linear| Range::Has(target(v), b), Range::only(a, b, here), at)), a, Range::itself(a)))))))))
             })
         })))
     }
