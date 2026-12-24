@@ -129,6 +129,7 @@ std::data::lanes::rounds::Lanes::rounds_while::loop_eq
 std::data::lanes::rounds::Loop::count_in_rounds
 std::data::lanes::rounds::Loop::count_widened
 std::data::lanes::rounds::Loop::while_in_rounds
+std::data::lanes::word::Loop::both_in_lanes
 std::data::lanes::word::Loop::change_in_lanes
 std::data::lanes::word::Loop::count_in_lanes
 std::data::lanes::word::Loop::each_in_groups
@@ -539,7 +540,6 @@ std::memory::memory::growing::right::few_block_pages
 std::memory::memory::growing::right::not_below_most
 std::memory::memory::growing::right::over_page
 std::memory::memory::growing::right::over_twice
-std::memory::memory::growing::right::place
 std::memory::memory::growing::right::shifted
 std::memory::memory::growing::right::small_page
 std::memory::memory::growing::right::some_below
