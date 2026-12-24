@@ -366,7 +366,7 @@ theorem checksum_is_the_loop(xs: List<u32>, fits: len(xs) < 2 ^ 64): checksum(xs
 - **The refusals name the expression,** for instance `λ x y => x * y` on words of 32 bits, or `x.lane(0)`.
 - **For the proof** the library has what is left to add up from place `i` on (`CommMonoid::left`), and that one round takes `n` lanes from it (`take_lanes`).
 
-**Its speed** is in [the race](../../bench/README.md). It takes 0.99 instructions for a word, where rustc's loop has 0.95, gcc's 4.02 at `-O2`, and 0.61 at `-O3` with AVX. In time it is level with rustc's, between once and one and a half times gcc's with AVX, and 4 to 8 times as fast as gcc's at `-O2`.
+**Its speed** is in [the race](../../bench/README.md). It takes 0.99 instructions for a word, where rustc's loop has 0.95, gcc's 4.02 at `-O2`, and 0.61 at `-O3` with AVX. It is as fast as rustc's or a little faster, takes 0.9 to 1.4 times as long as gcc's with AVX, and is 4 to 8 times as fast as gcc's at `-O2`.
 
 Two things in the code can still get better. Each round tests `16 <= n` again, which the first test already said ([an issue for the optimizer](../../issues/optimizer-test-that-a-round-knows.md)). And zero in every lane takes three instructions, where one PXOR would do.
 
