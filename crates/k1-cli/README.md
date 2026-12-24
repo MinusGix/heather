@@ -29,9 +29,9 @@ the library are in `$XDG_CACHE_HOME/heather` or `~/.cache/heather`, for all
 projects of a user. Deleting either folder is safe.
 
 `run` prints the answer of one function. An argument is a number, `true` or
-`false`, or a list such as `10,20,12`. A function on machine words is compiled as
-by `heather build`, but the proof about its bytes isn't checked. `src/run/start.rs`
-puts them in a small Linux program that calls the function, so neither a C compiler nor
+`false`, or a list such as `10,20,12`. The function is compiled as
+by `heather build`, and the kernel checks the same proof before anything starts. `src/run/start.rs`
+puts the code in a small Linux program that calls the function, so neither a C compiler nor
 a linker is needed. `watch` takes what `check` takes, looks
 for changed files five times a second, and checks again after a change to a
 file under `src` or to `heather.toml`.
