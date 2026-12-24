@@ -110,6 +110,9 @@ struct Reader<'e, 'a, 'b> {
     /// The rules with instances that led to a refusal, and for which expression. And the last one that was chosen.
     barred: HashSet<(u32, Key)>,
     chosen: Option<(u32, Key)>,
+    /// The classes that a rule asked for in vain, for which expression, and whether that was for
+    /// another form of it. See [Self::same_in_vain].
+    in_vain: Vec<(Key, Vec<u32>, bool)>,
     /// Whether a hypothesis is being read, which may only take operations.
     asking: Asking,
     /// The function being read, if it calls itself.
@@ -190,7 +193,7 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
             .map(|(home, name, k)| (t.el.module.library(home, name), k));
         let thing = t.el.module.library("std::world::thing", "Thing");
         let mut reader = Self { t, known: HashMap::default(), log: vec![], placed: vec![], rules: HashMap::default(), natives: HashMap::default(),
-            called: vec![], facts: vec![], missing: vec![], passed: vec![], barred: HashSet::default(), chosen: None, asking: Asking::No, recursion: None, choices_kept: HashMap::default(), lane_functions: None, root: None, spot: None, deep: 0, boolean, list, word, lanes, to_nat, lent, thing, no_case };
+            called: vec![], facts: vec![], missing: vec![], passed: vec![], barred: HashSet::default(), chosen: None, in_vain: vec![], asking: Asking::No, recursion: None, choices_kept: HashMap::default(), lane_functions: None, root: None, spot: None, deep: 0, boolean, list, word, lanes, to_nat, lent, thing, no_case };
         reader.load()?;
         Ok(reader)
     }
@@ -680,6 +683,7 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
                 let dest = self.dest(outs, To::Label(0), ty, put)?;
                 let first = if let View::Run(_, Run::Same(rule, found)) = other {
                     let (equation, same) = self.equation(&rule, found, line)?;
+                    self.same_in_vain(&rule, key.unwrap(), equation[2])?;
                     let (e, ty1) = (self.t.exp(equation[2]), self.t.shift(ty, 1)?);
                     let mark = self.log.len();
                     let inside = |line: &Line| Line { scope: line.scope.clone(), steps: vec![], outs: dest.outs.clone() };
@@ -969,8 +973,9 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
                 let proof = self.t.call("read_never", &[p, dest.ways, line.scope.ts, env, r, h])?;
                 self.done(code, proof, value, dest)
             }
-            (View::Run(_, Run::Same(rule, found)), _) => {
+            (View::Run(key, Run::Same(rule, found)), _) => {
                 let (equation, _) = self.equation(&rule, found, line)?;
+                self.same_in_vain(&rule, key, equation[2])?;
                 let e = self.t.exp(equation[2]);
                 let ty1 = self.t.shift(ty, 1)?;
                 let rest = self.tail(e, ty1, line.scope.clone(), dest)?;

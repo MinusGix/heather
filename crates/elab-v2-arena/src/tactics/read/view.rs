@@ -464,8 +464,13 @@ impl Reader<'_, '_, '_> {
             let missing = self.missing.len();
             for rule in rules {
                 if known { break }
-                if self.barred.contains(&(rule.id, key)) { continue }
-                if let Some(found) = self.applies(&rule, &args)? {
+                let asks = self.classes(&rule);
+                if !asks.is_empty() && self.in_vain.iter().any(|(k, all, other)| *other && *k == key && *all == asks) { continue }
+                if self.barred.contains(&(rule.id, key)) { self.in_vain.push((key, asks, false)); continue }
+                let before = self.missing.len();
+                let found = self.applies(&rule, &args)?;
+                if self.missing.len() > before { self.in_vain.push((key, asks, false)); }
+                if let Some(found) = found {
                     let passed = self.missing.split_off(missing);
                     self.passed.extend(passed);
                     if sums && !rule.sums() && !self.has_words(&rule, &found)? { continue }

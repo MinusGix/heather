@@ -60,7 +60,7 @@ pub(super) struct Number { pub m: Local, pub x: Local, pub width: Width, pub at:
 pub(super) struct Missing { rule: u32, why: String, of: String, at: Option<Rc<Spot>>, is_loop: bool }
 
 /// What a try can change, to take it back.
-pub(super) struct Before { log: usize, level: usize, facts: usize, called: usize, missing: usize, passed: usize, steps: usize, scope: Scope, spot: Option<Rc<Spot>>, deep: usize, placed: Vec<Key> }
+pub(super) struct Before { log: usize, level: usize, facts: usize, called: usize, missing: usize, passed: usize, in_vain: usize, steps: usize, scope: Scope, spot: Option<Rc<Spot>>, deep: usize, placed: Vec<Key> }
 
 impl Rule {
     pub fn sums(&self) -> bool { self.binders.iter().any(|b| matches!(b.kind, Kind::Sum)) }
@@ -286,7 +286,7 @@ impl Reader<'_, '_, '_> {
     pub(super) fn before(&self, line: &Line) -> Before {
         Before {
             log: self.log.len(), level: self.t.level(), facts: self.facts.len(), called: self.called.len(), missing: self.missing.len(), passed: self.passed.len(),
-            steps: line.steps.len(), scope: line.scope.clone(), spot: self.spot.clone(), deep: self.deep, placed: self.placed.clone(),
+            in_vain: self.in_vain.len(), steps: line.steps.len(), scope: line.scope.clone(), spot: self.spot.clone(), deep: self.deep, placed: self.placed.clone(),
         }
     }
 
@@ -298,6 +298,7 @@ impl Reader<'_, '_, '_> {
         self.called.truncate(before.called);
         self.missing.truncate(before.missing);
         self.passed.truncate(before.passed);
+        self.in_vain.truncate(before.in_vain);
         line.steps.truncate(before.steps);
         (line.scope, self.spot, self.deep, self.placed) = (before.scope, before.spot, before.deep, before.placed);
         *self.t.el.module.blamed.borrow_mut() = None;
@@ -329,6 +330,22 @@ impl Reader<'_, '_, '_> {
         let again = self.spelled(&e)?;
         self.barred.extend([(rule.id, key), (rule.id, again)]);
         self.view(e, line).map(Err)
+    }
+
+    /// The classes that a rule asks for.
+    pub(super) fn classes(&self, rule: &Rule) -> Vec<u32> {
+        rule.binders.iter().filter(|b| matches!(b.kind, Kind::Instance)).filter_map(|b| match self.t.el.a.head_of(b.ty) { N::Global(id, _) => Some(id), _ => None }).collect()
+    }
+
+    /// `y` is the expression at `key` in another form, by a rule that asks for nothing. What was asked
+    /// for in vain there isn't asked for again: a loop that counts with a number becomes one that
+    /// counts with a word, and there is an equation with lanes for each of them.
+    pub(super) fn same_in_vain(&mut self, rule: &Rule, key: Key, y: Local) -> Result<()> {
+        if rule.asks() || !self.in_vain.iter().any(|x| x.0 == key) { return Ok(()) }
+        let now = self.spelled(&self.t.exp(y))?;
+        let all: Vec<_> = self.in_vain.iter().filter(|x| x.0 == key).map(|x| (now, x.1.clone(), true)).collect();
+        self.in_vain.extend(all);
+        Ok(())
     }
 
     /// Whether each number that a rule is about is in a word already, or is known.
