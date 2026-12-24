@@ -152,6 +152,8 @@ namespace Native {
             struct Heap_is<X>(C: Heap_code) {
                 steady: List<Value>,
                 moving: X → List<Value>,
+                // As many as the code has registers for.
+                long: (m: X) → len(moving(m)) == len(C.moving),
                 Holds: X → Contents() → Sort
             }
 
