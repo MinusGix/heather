@@ -119,7 +119,7 @@ theorem dot_single<K: Semiring>({ m: ℕ }, v: Vector<m, K>, p: ℕ, d: K, insid
 
 // The way back: what `c` took from the rows is taken from `y[p]`.
 fn Vector::put_back<K: CommRing>({ m: ℕ }, y: Vector<m, K>, p: ℕ, c: ℕ → K) → Vector<m, K> {
-    let taken: Vector<m, K> := Vector::single(p, ∑ i < m, c(i) * y.entry(i, 0));
+    let taken: Vector<m, K> := Vector::single(p, ∑ i < m, c(i) * y[i]);
     Matrix { entry: λ i j => y.entry(i, j) - taken.entry(i, j) }
 }
 
@@ -138,7 +138,7 @@ theorem sum_minus_times<K: CommRing>(m: ℕ, v, c, y: ℕ → K, d: K): ∑ i < 
 }
 
 theorem dot_put_back<K: CommRing>({ m: ℕ }, v, y: Vector<m, K>, p: ℕ, c: ℕ → K, inside: p < m): dot(v, y.put_back(p, c)) ≈ dot(v.take_row(p, c), y) {
-    let sum := ∑ i < m, c(i) * y.entry(i, 0);
+    let sum := ∑ i < m, c(i) * y[i];
     let taken: Vector<m, K> := Vector::single(p, sum);
     calc {
         dot(v, y.put_back(p, c)) ≈ dot(v, y) - dot(v, taken) := sum_minus(m, λ i => v.entry(i, 0), λ i => y.entry(i, 0), λ i => taken.entry(i, 0)),

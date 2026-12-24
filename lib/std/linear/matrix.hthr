@@ -117,7 +117,7 @@ theorem Vector::ext<K: Setoid>({ n: ℕ }, { x, y: Vector<n, K> }, same: ∀ i: 
     }
 }
 
-fn dot<K: Semiring>({ n: ℕ }, x, y: Vector<n, K>) → K { ∑ i < n, x.entry(i, 0) * y.entry(i, 0) }
+fn dot<K: Semiring>({ n: ℕ }, x, y: Vector<n, K>) → K { ∑ i < n, x[i] * y[i] }
 
 theorem dot_congr<K: Semiring>({ n: ℕ }, { x, x', y, y': Vector<n, K> }, h: x ≈ x', g: y ≈ y'): dot(x, y) ≈ dot(x', y') {
     K.sum_congr(n, λ i inside => K.mul_congr(h(i, 0, inside, by omega), g(i, 0, inside, by omega)))
