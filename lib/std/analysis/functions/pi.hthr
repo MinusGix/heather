@@ -58,11 +58,6 @@ namespace cos<K: OrderedField + Archimedean + CauchyComplete> {
         by linarith(product, add(m, d), sub(m, d), congr((by linarith: m + d ≈ y)), congr((by linarith: m - d ≈ x)))
     }
 
-    // It doesn't change faster than its argument.
-    theorem steady({ x, y: K }, h: x <= y): cos(x) - cos(y) <= y - x {
-        by linarith(HasDeriv::mono(HasDeriv::add(HasDeriv::id, deriv), h, λ t _ => by linarith(sin::bound(t))))
-    }
-
     theorem one_pos: 0 < cos<K>(1) { by linarith(ge_square(x = K.one, K.le_of_lt(K.zero_lt_one)), (by ring: K.one ^ 2 / 2 * 2 ≈ 1), K.zero_lt_one) }
 
     theorem two_neg: cos<K>(2) < 0 {
@@ -81,7 +76,7 @@ namespace cos<K: OrderedField + Archimedean + CauchyComplete> {
     // The zero is above `1` and below `2`, since the cosine needs time to get there.
     theorem zero_inside({ h: K }, inside: Interval(0, 2, h), none: cos(h) ≈ 0): 1 < h ∧ h < 2 {
         have least: 1 <= h := K.le_of_not_lt(λ back => K.lt_irrefl(0, by linarith(one_pos<K>, none, falls(inside.left, back, by linarith(K.zero_lt_one)))));
-        ⟨by linarith(steady(least), none, one_pos<K>), by linarith(steady(inside.right), none, two_neg<K>)⟩
+        ⟨by linarith(steady(Bound::of_nonneg(K.sub_nonneg(least))), none, one_pos<K>), by linarith(steady(Bound::of_nonneg(K.sub_nonneg(inside.right))), none, two_neg<K>)⟩
     }
 }
 

@@ -109,3 +109,16 @@ namespace cos<K: OrderedField + Archimedean + CauchyComplete> {
 
     theorem bound(x: K): |cos(x)| <= 1 { Bound::of_square(K.le_of_lt(K.zero_lt_one), by linarith(sin_sq_add_cos_sq(x), K.square_nonneg(sin(x)))) }
 }
+
+namespace sin<K: OrderedField + Archimedean + CauchyComplete>({ x, y, e: K }) {
+    // Sine and cosine change at most as fast as their argument.
+    theorem steady(h: |x - y| <= e): |sin(x) - sin(y)| <= e {
+        by linarith(HasDeriv::steady(a = x - e, b = x + e, deriv, K.le_of_lt(K.zero_lt_one), λ t _ => cos::bound(t), by linarith, by linarith, h))
+    }
+}
+
+namespace cos<K: OrderedField + Archimedean + CauchyComplete>({ x, y, e: K }) {
+    theorem steady(h: |x - y| <= e): |cos(x) - cos(y)| <= e {
+        by linarith(HasDeriv::steady(a = x - e, b = x + e, deriv, K.le_of_lt(K.zero_lt_one), λ t _ => Bound::neg(sin::bound(t)), by linarith, by linarith, h))
+    }
+}

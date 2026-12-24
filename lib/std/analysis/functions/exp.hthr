@@ -99,3 +99,24 @@ namespace exp<K: OrderedField + Archimedean + CauchyComplete> {
         }
     }
 }
+
+// How fast it grows: `exp(1)` is at most `4`, and `exp(m)` at most `4^m`.
+theorem exp::one_le_four<K: OrderedField + Archimedean + CauchyComplete>: exp<K>(1) <= 4 {
+    have ⟨h, two⟩ := (⟨half(K.one), K.half_add_half(1)⟩: ∃ h: K, h + h ≈ 1);
+    have small: exp(h) <= 2 := {
+        have product: 0 <= exp(h) * (exp(-h) - (-h + 1)) := K.mul_nonneg(exp::nonneg(h), by linarith(exp::add_one_le(-h)));
+        have share: exp(h) * h * 2 ≈ exp(h) := by ring(two);
+        by linarith(product, share, exp::mul_neg(h))
+    };
+    have square: 0 <= (2 - exp(h)) * (2 + exp(h)) := K.mul_nonneg(by linarith, by linarith(exp::nonneg(h), K.zero_lt_one));
+    by linarith(square, exp::add(h, h), exp::congr(two))
+}
+
+theorem exp::le_pow<K: OrderedField + Archimedean + CauchyComplete>({ x: K }, { m: ℕ }, h: x <= K.of_nat(m)): exp(x) <= 4 ^ m {
+    have power: |exp<K>(1) ^ m| <= 4 ^ m := Bound::pow(by linarith(exp::one_le_four<K>, exp::nonneg<K>(1)), m);
+    by linarith(power, exp::mul_nat(m, K.one), exp::le(h), exp::congr((by ring: K.of_nat(m) * 1 ≈ K.of_nat(m))))
+}
+
+theorem exp::steady<K: OrderedField + Archimedean + CauchyComplete>({ x, y, e: K }, { m: ℕ }, hx: x <= K.of_nat(m), hy: y <= K.of_nat(m), h: |x - y| <= e): |exp(x) - exp(y)| <= 4 ^ m * e {
+    HasDeriv::steady(a = x - e, b = K.of_nat(m), deriv, K.pow_nonneg(by linarith(K.zero_lt_one), m), λ t ht => by linarith(le_pow(ht.right), exp::nonneg(t)), by linarith, by linarith, h)
+}

@@ -115,6 +115,17 @@ namespace HasDeriv<K: OrderedField + Archimedean>({ f, g, p, q: K → K }) {
     theorem mono(hf: HasDeriv(f, p), { a, b: K }, h: a <= b, hp: ∀ x: K, Interval(a, b, x) → 0 <= p(x)): f(a) <= f(b) {
         Deriv::mono(Interval::convex(a, b), on_interval(hf, a, b), hp, by linarith, by linarith, h)
     }
+
+    // Where the derivative is at most `c`, the function changes at most `c` times as fast
+    // as its argument.
+    theorem steady(hf: HasDeriv(f, p), { a, b, c, e: K }, hc: 0 <= c, hp: ∀ t: K, Interval(a, b, t) → |p(t)| <= c, { x, y: K }, hx: Interval(a, b, x), hy: Interval(a, b, y), h: |x - y| <= e): |f(x) - f(y)| <= c * e {
+        have rises: ∀ s, t: K, Interval(a, b, s) → Interval(a, b, t) → s <= t → |f(t) - f(s)| <= c * (t - s) := λ s t hs ht st => {
+            have up: c * s - f(s) <= c * t - f(t) := mono(sub(scale(c, id), hf), st, λ u hu => by linarith(hp(u, ⟨by linarith, by linarith⟩)));
+            have down: c * s + f(s) <= c * t + f(t) := mono(add(scale(c, id), hf), st, λ u hu => by linarith(hp(u, ⟨by linarith, by linarith⟩)));
+            by linarith
+        };
+        Bound::of_either(x, y, λ xy => by linarith(rises(x, y, hx, hy, xy), K.mul_nonneg(hc, (by linarith: 0 <= e - (y - x)))), λ yx => by linarith(rises(y, x, hy, hx, yx), K.mul_nonneg(hc, (by linarith: 0 <= e - (x - y)))))
+    }
 }
 
 // The same for functions that aren't defined everywhere, such as `log`: on `d`, `f`
