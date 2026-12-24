@@ -100,11 +100,11 @@ fn build(workspace: &Workspace, roots: &files::Roots, exports: &[Export<'_>], ou
     }
     let made = native::build(workspace, roots, exports, out.proof.is_some())?;
     let mut staged = vec![Stage::write(out.obj, &made.object)?];
-    for (path, text) in [(out.header, made.header), (out.proof, made.proof)] {
+    for (path, text) in [(out.header, &made.header), (out.proof, &made.proof)] {
         if let Some(out) = path { staged.push(Stage::write(out, text.as_bytes())?) }
     }
     publish(staged)?;
-    println!("{}\nwrote {} (export {})", native::report(&names), written.join(", "), names.join(", "));
+    println!("{}\nwrote {} (export {})", native::report(&made, names.len()), written.join(", "), names.join(", "));
     Ok(())
 }
 

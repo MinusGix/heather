@@ -206,15 +206,18 @@ pub(super) fn build(workspace: &Workspace, roots: &files::Roots, exports: &[Expo
             if !names.insert(name.clone()) { return Err(refuse(format!("the header would have `{name}` twice, once for a constructor of its result. Rename one of them"))) }
         }
     }
-    Ok(Output { header: header(&made.functions), object: made.object, proof: made.proof })
+    let (each, assumed): (Vec<_>, Vec<_>) = made.functions.iter().map(Compiled::declaration).unzip();
+    let assumed = made.functions.iter().zip(assumed).filter(|(_, a)| !a.is_empty()).map(|(f, a)| format!("\n  {}: {}", f.name, a.join("; "))).collect();
+    Ok(Output { header: header(&each.concat()), assumed, object: made.object, proof: made.proof })
 }
 
-pub(super) struct Output { pub object: Vec<u8>, pub header: String, pub proof: String }
+pub(super) struct Output { pub object: Vec<u8>, pub header: String, pub proof: String, assumed: String }
 
 /// What was made, and what someone who uses it can rely on.
-pub(super) fn report(names: &[&str]) -> String {
-    let these = if names.len() == 1 { "the function in the object file does what the one in Heather says" } else { "the functions in the object file do what the ones in Heather say" };
-    format!("{TARGET}\nProved: {these}, for all arguments. The header isn't proved, and\ndocs/trust-base.md lists what is assumed about the linker and the caller.")
+pub(super) fn report(made: &Output, count: usize) -> String {
+    let these = if count == 1 { "the function in the object file does what the one in Heather says" } else { "the functions in the object file do what the ones in Heather say" };
+    let caller = if made.assumed.is_empty() { String::new() } else { format!("\nAssumed about the caller:{}", made.assumed) };
+    format!("{TARGET}\nProved: {these}, for all arguments. The header isn't proved, and\ndocs/trust-base.md lists what is assumed about the linker and the system.{caller}")
 }
 
 /// Take apart what `Native::outcome` says after the first byte.
@@ -494,34 +497,38 @@ impl Compiled<'_> {
         Ok((own.clone(), format!("{own} {{\n{fields}}};\n")))
     }
 
-    fn declaration(&self) -> String {
+    /// Its part of the header, and what is assumed about whoever calls it.
+    fn declaration(&self) -> (String, Vec<String>) {
         let (result, own) = self.result().expect("tested before");
         let mut notes = vec![self.signature.clone()];
         let mut args = Vec::new();
         let mut taken = Vec::new();
-        let (mut buffers, mut changed) = (0, Vec::new());
+        let (mut buffers, mut changed, mut assumed) = (Vec::new(), Vec::new(), Vec::new());
         for (i, p) in self.params.iter().enumerate() {
             for (j, t) in p.passed.iter().enumerate() {
                 let own = if p.passed.len() == 1 { p.name.clone() } else { format!("{}_{j}", p.name) };
                 let name = c_name(&own, i, &mut taken);
                 match t {
-                    Type::Bit => { notes.push(format!("{name} is 0 or 1.")); args.push(format!("uint64_t {name}")) }
+                    Type::Bit => { assumed.push(format!("{name} is 0 or 1")); args.push(format!("uint64_t {name}")) }
                     Type::Word(_) => args.push(format!("{} {name}", t.c())),
                     Type::Buffer(_) => {
-                        let writes = self.answer.wrote.contains(&buffers);
-                        buffers += 1;
-                        if writes { changed.push(name.clone()) }
+                        let writes = self.answer.wrote.contains(&(buffers.len() as u8));
+                        let length = c_name(&format!("{name}_length"), i, &mut taken);
+                        assumed.push(format!("{name} points to {length} items that can be read{}, or {length} is 0", if writes { " and written" } else { "" }));
                         args.push(format!("{}{}{name}", if writes { "" } else { "const " }, t.c()));
-                        args.push(format!("uint64_t {}", c_name(&format!("{name}_length"), i, &mut taken)));
+                        args.push(format!("uint64_t {length}"));
+                        if writes { changed.push(name.clone()) }
+                        buffers.push(name);
                     }
                 }
             }
         }
-        if buffers > 0 { notes.push("A length counts items, not bytes, and the caller has that many. An empty buffer can be NULL.".into()) }
-        // Only a proof can be a parameter that isn't passed.
-        let asked: Vec<_> = self.params.iter().filter(|p| p.passed.is_empty()).map(|p| p.text.as_str()).collect();
-        if !asked.is_empty() { notes.push(format!("The caller has to make sure of this, since C passes no proofs: {}.", asked.join(", "))) }
-        if !changed.is_empty() && buffers > 1 { notes.push(format!("Changes {}, which must not overlap any other buffer here.", changed.join(", "))) }
+        // Only a precondition can be a parameter that isn't passed.
+        assumed.extend(self.params.iter().filter(|p| p.passed.is_empty()).map(|p| p.text.clone()));
+        if !changed.is_empty() {
+            notes.push(format!("Changes {}.", changed.join(" and ")));
+            if buffers.len() > 1 { assumed.push(format!("{} and the other buffers don't overlap", changed.join(", "))) }
+        }
         // Lending gives the new value back as a part of the result.
         for p in self.params.iter().filter(|p| p.text.contains(": &mut ")) {
             notes.push(format!("{} is passed by value. Its new value is returned, after any other result.", p.name));
@@ -539,14 +546,17 @@ impl Compiled<'_> {
         if LIBC.split_whitespace().any(|name| name == self.name) {
             notes.push(format!("The C library has another `{}`. In a program with this one, nothing can use that one, and\n * the program needs -fno-builtin.", self.name))
         }
+        if !assumed.is_empty() {
+            notes.push("Assumed about the caller, who has no proof of it:".into());
+            notes.extend(assumed.iter().map(|a| format!("  - {a}")));
+        }
         let notes: String = notes.iter().map(|n| format!(" * {}\n", n.replace("*/", "* /").replace("/*", "/ *"))).collect();
         let args = if args.is_empty() { "void".into() } else { args.join(", ") };
         let names = if self.ways.len() > 1 { format!("enum {{ {} }};\n", self.constructors().collect::<Vec<_>>().join(", ")) } else { String::new() };
-        format!("\n/*\n{notes} */\n{names}{own}{result} {}({args});\n", self.name)
+        (format!("\n/*\n{notes} */\n{names}{own}{result} {}({args});\n", self.name), assumed)
     }
 }
 
-fn header(functions: &[Compiled<'_>]) -> String {
-    let each: String = functions.iter().map(Compiled::declaration).collect();
+fn header(each: &str) -> String {
     format!("/* Written by `heather build`. The calls follow the C convention of Linux on x86-64. */\n#pragma once\n#include <stdbool.h>\n#include <stdint.h>\n\n#ifdef __cplusplus\nextern \"C\" {{\n#endif\n{each}\n#ifdef __cplusplus\n}}\n#endif\n")
 }

@@ -205,8 +205,8 @@ fn the_header_fits_the_code() {
     let exports = ["sort_of", "halves", "same_bits", "six", "count_down", "taken", "copied"].map(|name| ["--export", name]).concat();
     at.ok(&[&["build", "shapes.hthr", "--obj", "shapes.o", "--header", "shapes.h"], &exports[..]].concat());
     let header = at.read("shapes.h");
-    for part in ["enum { sort_of_nothing, sort_of_small, sort_of_flagged, sort_of_large };", "The caller has to make sure of this, since C passes no proofs: room: n.toNat() <= len(to),",
-        "Changes to, which must not overlap", "const uint16_t *from", "x is passed by value"] {
+    for part in ["enum { sort_of_nothing, sort_of_small, sort_of_flagged, sort_of_large };", "  - room: n.toNat() <= len(to)\n",
+        "  - to and the other buffers don't overlap\n", "  - to points to to_length items that can be read and written, or to_length is 0\n", "const uint16_t *from", "x is passed by value"] {
         assert!(header.contains(part), "{part}\n{header}");
     }
     at.write("caller.c", SHAPES_CALLER);
