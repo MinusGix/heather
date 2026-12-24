@@ -346,6 +346,7 @@ impl<'a> Elab<'a, '_> {
 
     /// Run the calls that lend and each `e?` in these expressions, in order.
     /// Then go on, where each of them has its value.
+    #[allow(clippy::type_complexity)]
     fn tried_first(&mut self, all: &[Index], goal: E, slots: &[usize], d: usize,
         go: &mut dyn FnMut(&mut Self, &mut Vec<usize>, E) -> Result<E>) -> Result<E>
     {
@@ -353,7 +354,7 @@ impl<'a> Elab<'a, '_> {
         self.tried_from(all, &steps, vec![], goal, slots, d, go)
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[allow(clippy::too_many_arguments, clippy::type_complexity)]
     fn tried_from(&mut self, all: &[Index], steps: &[Index], mut lent: Vec<(Index, Index, SymId)>, goal: E, slots: &[usize], d: usize,
         go: &mut dyn FnMut(&mut Self, &mut Vec<usize>, E) -> Result<E>) -> Result<E>
     {
