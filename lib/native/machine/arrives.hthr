@@ -48,7 +48,8 @@ namespace Native {
             input => About::input,
             errors => About::errors,
             disk => About::disk,
-            clock => About::clock
+            clock => About::clock,
+            memory => About::memory
         }
     }
 

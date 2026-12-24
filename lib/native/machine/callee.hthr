@@ -171,6 +171,8 @@ namespace Native {
         long: first_own <= len(areas)
     }
 
+    theorem past_first(n: Nat, small: Succ(Succ(Succ(Succ(Succ(Succ(Succ(n))))))) < first_own): Empty { by omega }
+
     // The numbers that all routines have in common are the same for both.
     theorem common_first(areas: List<Nat>, i: Nat, small: i < first_own): nth_place(numbered(areas))(i) = i {
         match i generalizing (small) {
@@ -180,7 +182,8 @@ namespace Native {
             3 => Refl(),
             4 => Refl(),
             5 => Refl(),
-            Succ(Succ(Succ(Succ(Succ(Succ(_)))))) => false_elim(by omega)
+            6 => Refl(),
+            n + 7 => false_elim(past_first(n, small))
         }
     }
 

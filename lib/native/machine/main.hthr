@@ -781,7 +781,8 @@ namespace Native {
                 input => Refl(),
                 errors => Refl(),
                 disk => Refl(),
-                clock => Refl()
+                clock => Refl(),
+                memory => Refl()
             };
             impossible_ft(chain(flip(other), map_eq(λ(i: About) => About::same(About::process, i), _, _, flip(is_))))
         }
@@ -844,7 +845,7 @@ namespace Native {
     // The routine may change nothing that it isn't lent.
     fn keeps(ks: List<Lent>, may: Nat → Bool, k: Lent) → Bool { is_lent(ks)(Lent::about(k)) || (! may(Lent::area(k))) }
 
-    fn keeps_rest(ks: List<Lent>, may: Nat → Bool) → Bool { keeps(ks, may, Lent::output) && keeps(ks, may, Lent::input) && keeps(ks, may, Lent::errors) && keeps(ks, may, Lent::disk) && keeps(ks, may, Lent::clock) }
+    fn keeps_rest(ks: List<Lent>, may: Nat → Bool) → Bool { keeps(ks, may, Lent::output) && keeps(ks, may, Lent::input) && keeps(ks, may, Lent::errors) && keeps(ks, may, Lent::disk) && keeps(ks, may, Lent::clock) && keeps(ks, may, Lent::memory) }
 
     theorem kept_all(ks: List<Lent>, may: Nat → Bool, h: keeps_rest(ks, may) = true, k: Lent): keeps(ks, may, k) = true {
         match k {
@@ -852,7 +853,8 @@ namespace Native {
             input => by ground(h),
             errors => by ground(h),
             disk => by ground(h),
-            clock => by ground(h)
+            clock => by ground(h),
+            memory => by ground(h)
         }
     }
 
@@ -866,7 +868,8 @@ namespace Native {
                 input => Refl(),
                 errors => Refl(),
                 disk => Refl(),
-                clock => Refl()
+                clock => Refl(),
+                memory => Refl()
             };
             impossible_ft(chain(flip(other), chain(map_eq(λ(i: About) => About::same(About::file(Succ(Succ(Succ(n)))), i), _, _, flip(is_)), About::same_self(_))))
         }
@@ -878,6 +881,7 @@ namespace Native {
             process => e.others(About::process, process_unlent),
             disk => mine(Lent::disk, no),
             clock => mine(Lent::clock, no),
+            memory => mine(Lent::memory, no),
             file(n) => match n generalizing (no) {
                 0 => mine(Lent::input, no),
                 1 => mine(Lent::output, no),
@@ -909,6 +913,7 @@ namespace Native {
                 process => impossible_tf(no),
                 disk => as_said,
                 clock => as_said,
+                memory => as_said,
                 file(_) => as_said
             }
         })

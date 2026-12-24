@@ -17,7 +17,9 @@ namespace Native {
         errors,
         // All files that the program opens itself.
         disk,
-        clock
+        clock,
+        // The memory that Linux has given since the start.
+        memory
     }
 
     namespace Lent {
@@ -27,7 +29,8 @@ namespace Native {
                 input => 1,
                 errors => 2,
                 disk => 3,
-                clock => 4
+                clock => 4,
+                memory => 5
             }
         }
 
@@ -53,6 +56,10 @@ namespace Native {
                 clock => match b {
                     clock => Some(Refl()),
                     _ => None
+                },
+                memory => match b {
+                    memory => Some(Refl()),
+                    _ => None
                 }
             }
         }
@@ -63,7 +70,8 @@ namespace Native {
                 input => Refl(),
                 errors => Refl(),
                 disk => Refl(),
-                clock => Refl()
+                clock => Refl(),
+                memory => Refl()
             }
         }
     }
@@ -74,7 +82,7 @@ namespace Native {
     // are the same ones for all routines. Each routine numbers its buffers after them.
     fn Lent::area(k: Lent) → Nat { Succ(Lent::number(k)) }
 
-    fn first_own → Nat { 6 }
+    fn first_own → Nat { 7 }
 
     theorem lent_area(k: Lent): Lent::area(k) < first_own {
         match k {
@@ -82,7 +90,8 @@ namespace Native {
             input => by omega,
             errors => by omega,
             disk => by omega,
-            clock => by omega
+            clock => by omega,
+            memory => by omega
         }
     }
 }

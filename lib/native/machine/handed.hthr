@@ -137,7 +137,7 @@ namespace Native {
     fn all_ranges(first: Range, own: Nat → Range) → Nat → Range {
         λ i => match i {
             0 => first,
-            Succ(Succ(Succ(Succ(Succ(Succ(i)))))) => own(i),
+            Succ(Succ(Succ(Succ(Succ(Succ(Succ(i))))))) => own(i),
             _ => nowhere
         }
     }
@@ -151,7 +151,8 @@ namespace Native {
             3 => thing(3),
             4 => thing(4),
             5 => thing(5),
-            Succ(Succ(Succ(Succ(Succ(Succ(i)))))) => each(i)
+            6 => thing(6),
+            Succ(Succ(Succ(Succ(Succ(Succ(Succ(i))))))) => each(i)
         }
     }
 
