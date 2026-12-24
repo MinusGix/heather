@@ -1,0 +1,507 @@
+// Which texts a parser reads, found by the search for instances.
+//
+// `Reader` is what there is to know of a parser: its words with their values, with what they
+// begin, and what would make a word go on. Each combinator has a rule, so a parser that is made of
+// them has a `Reader` without a word about it. `whole_iff` is the theorem for people: a text is
+// read exactly if it is a word.
+//
+// For that, one item has to tell which way to go, as in most languages for data. `Clear` says so:
+// what goes on with a word is apart from what can come next. `by ground` proves it.
+import std::core;
+import std::core::relation::transition;
+import std::data::list::facts;
+import std::data::list::list;
+import std::data::list::mem;
+import std::tactic::ground;
+import self::parse;
+
+// # Sets of items
+
+fn nothing<T>(x: T) → Bool { false }
+
+fn either_of<T>(f, g: T → Bool, x: T) → Bool { f(x) || g(x) }
+
+// `f` if `yes`, or else nothing.
+fn only_if<T>(yes: Bool, f: T → Bool, x: T) → Bool { yes && f(x) }
+
+// No item is in both.
+fn Apart<T>(f, g: T → Bool) → Type { ∀ x: T, f(x) → g(x) → Empty }
+
+theorem List::starts_append<A>({ f: A → Bool }, { u, v: List<A> }, h: (u ++ v).starts(f)): u.starts(f) ∨ (u = [] ∧ v.starts(f)) {
+    match u {
+        [] => Inr(⟨Refl(), h⟩),
+        [_, .._] => Inl(h),
+    }
+}
+
+theorem List::starts_first<A>({ f: A → Bool }, { u, v: List<A> }, h: u.starts(f)): (u ++ v).starts(f) {
+    match u {
+        [] => by ground(h, List::starts),
+        [_, .._] => h,
+    }
+}
+
+theorem List::starts_either<A>({ f, g: A → Bool }, { u: List<A> }): u.starts(either_of(f, g)) ↔ u.starts(f) ∨ u.starts(g) {
+    match u {
+        [] => ⟨λ h => by ground(h, List::starts), λ h => by ground(h, List::starts)⟩,
+        [_, .._] => ⟨λ h => by ground(h, List::starts, either_of), λ h => by ground(h, List::starts, either_of)⟩,
+    }
+}
+
+theorem List::starts_only_if<A>({ yes: Bool }, { f: A → Bool }, { u: List<A> }): u.starts(only_if(yes, f)) ↔ yes ∧ u.starts(f) {
+    match u {
+        [] => ⟨λ h => by ground(h, List::starts), λ h => by ground(h, List::starts)⟩,
+        [_, .._] => ⟨λ h => by ground(h, List::starts, only_if), λ h => by ground(h, List::starts, only_if)⟩,
+    }
+}
+
+theorem List::starts_apart<A>({ f, g: A → Bool }, { u: List<A> }, apart: Apart(f, g), h: u.starts(f)): ¬u.starts(g) {
+    match u {
+        [] => by ground(h, List::starts),
+        [x, .._] => apart(x, h),
+    }
+}
+
+// # What there is to know of a parser
+
+namespace Parser<T> {
+    // Where `p` can't begin, it fails, or it reads nothing if it may.
+    fn Stays<A>(p: Parser<T, A>, empty: Bool, more: List<T>) → Type {
+        ∀ text: List<T>, ∀ begin: Cursor(text), begin.rest = more → match p.run(begin) {
+            Ok(s) => s.end.rest = more ∧ empty,
+            Err(e) => e.retry = Retryable,
+        }
+    }
+}
+
+// `p` reads the words of `Word`, and nothing else. A word begins with an item of `begins`, or it
+// is empty. Before an item of `goes_on` a word isn't over.
+class Reader<T, A>(p: Parser<T, A>, begins, goes_on: T → Bool, empty: Bool) {
+    Word: List<T> → A → Type,
+    // What has to be so for a word to be read whatever comes before and after it.
+    Clear: Type,
+    starts: ∀ w: List<T>, ∀ a: A, Word(w, a) → w.starts(begins) ∨ (w = [] ∧ empty),
+    stays: ∀ more: List<T>, ¬more.starts(begins) → p.Stays(empty, more),
+    reads: Clear → ∀ w: List<T>, ∀ a: A, ∀ more: List<T>, Word(w, a) → ¬more.starts(goes_on) → p.Reads(w, a, more),
+    only: p.Only(Word)
+}
+
+namespace Reader<T> {
+    inst fn one({ takes: T → Bool }, { expected: String }) → Reader(Parser::one_of(takes, expected), takes, nothing, false) {
+        Reader {
+            Word: λ w x => w = [x] ∧ takes(x),
+            Clear: Unit,
+            starts: λ w x h => Inl(by ground(h, List::starts)),
+            stays: λ more no text begin here => {
+                have ⟨e, run, retry⟩ := Parser::one_refuses(no)(text, begin, here);
+                rw(run);
+                retry
+            },
+            reads: λ _ w x more h _ => {
+                rw(h.left);
+                Parser::one_reads(h.right, more)
+            },
+            only: Parser::one_only(expected),
+        }
+    }
+
+    inst fn pure<A>({ a: A }) → Reader((Parser::pure(a): Parser<T, A>), nothing, nothing, true) {
+        Reader {
+            Word: λ w b => w = [] ∧ b = a,
+            Clear: Unit,
+            starts: λ _ _ h => Inr(⟨h.left, Refl()⟩),
+            stays: λ _ _ _ _ here => ⟨here, Refl()⟩,
+            reads: λ _ w b more h _ => {
+                rw(h.left, h.right);
+                Parser::pure_reads(a, more)
+            },
+            only: Parser::pure_only(a),
+        }
+    }
+
+    inst fn bind<A, B>({ p: Parser<T, A> }, { next: A → Parser<T, B> }, { f, f', g, g': T → Bool }, { d, e: Bool }, inst r: Reader(p, f, f', d), inst q: ∀ a: A, Reader(next(a), g, g', e)) → Reader(p.bind(next), either_of(f, only_if(d, g)), either_of(g', only_if(e, f')), d && e) {
+        Reader {
+            Word: λ w b => ∃ a: A, ∃ u, v: List<T>, w = u ++ v ∧ r.Word(u, a) ∧ q(a).Word(v, b),
+            Clear: r.Clear ∧ (∀ a: A, q(a).Clear) ∧ Apart(f', g),
+            starts: λ w b h => {
+                have ⟨a, u, v, same, left, right⟩ := h;
+                rw(same);
+                match r.starts(u, a, left) {
+                    Inl(s) => Inl(List::starts_first(List::starts_either.mpr(Inl(s)))),
+                    Inr(none) => match q(a).starts(v, b, right) {
+                        Inl(s) => {
+                            rw(none.left);
+                            Inl(List::starts_either.mpr(Inr(List::starts_only_if.mpr(⟨none.right, s⟩))))
+                        },
+                        Inr(end) => Inr(⟨by rw(none.left, end.left), by ground(none, end)⟩),
+                    },
+                }
+            },
+            stays: λ more no text begin here => {
+                have first := r.stays(more, λ on => no(List::starts_either.mpr(Inl(on))), text, begin, here);
+                rw(Parser::bind);
+                match p.run(begin) {
+                    Err(_) => first,
+                    Ok(s) => {
+                        have second := q(s.value).stays(more, λ on => no(List::starts_either.mpr(Inr(List::starts_only_if.mpr(⟨first.right, on⟩)))), text, s.end, first.left);
+                        have same: ¬(begin.offset < s.end.offset) := {
+                            have before := begin.all;
+                            have after := s.end.all;
+                            rw(here) in before;
+                            rw(first.left) in after;
+                            by omega
+                        };
+                        rw(Parser::Reply::then);
+                        match next(s.value).run(s.end) {
+                            Ok(_) => ⟨second.left, by ground(first.right, second.right)⟩,
+                            Err(_) => by ground(second, same, Parser::from),
+                        }
+                    },
+                }
+            },
+            reads: λ clear w b more h end => {
+                have ⟨a, u, v, same, left, right⟩ := h;
+                have ⟨first, second, apart⟩ := clear;
+                rw(same);
+                have after: ¬(v ++ more).starts(f') := λ on => match q(a).starts(v, b, right) {
+                    Inl(s) => List::starts_apart(apart, on, List::starts_first(s)),
+                    Inr(none) => {
+                        rw(none.left) in on;
+                        end(List::starts_either.mpr(Inr(List::starts_only_if.mpr(⟨none.right, on⟩))))
+                    },
+                };
+                Parser::bind_reads(r.reads(first, u, a, v ++ more, left, after), q(a).reads(second(a), v, b, more, right, λ on => end(List::starts_either.mpr(Inl(on)))))
+            },
+            only: Parser::bind_only(r.only, λ a => q(a).only),
+        }
+    }
+
+    theorem refuses<A>({ p: Parser<T, A> }, { d: Bool }, { more: List<T> }, solid: d = false, h: p.Stays(d, more)): p.Refuses(more) {
+        λ text begin here => {
+            have so := h(text, begin, here);
+            match p.run(begin) {
+                Ok(_) => by ground(so.right, solid),
+                Err(e) => ⟨e, Refl(), so⟩,
+            }
+        }
+    }
+
+    inst fn or<A>({ p, q: Parser<T, A> }, { f, f', g, g': T → Bool }, { d, e: Bool }, inst r: Reader(p, f, f', d), inst s: Reader(q, g, g', e)) → Reader(p.or(q), either_of(f, g), either_of(f', either_of(g', only_if(e, f))), d || e) {
+        Reader {
+            Word: λ w a => r.Word(w, a) ∨ s.Word(w, a),
+            Clear: d = false ∧ r.Clear ∧ s.Clear ∧ Apart(f, g),
+            starts: λ w a h => match h {
+                Inl(h) => match r.starts(w, a, h) {
+                    Inl(on) => Inl(List::starts_either.mpr(Inl(on))),
+                    Inr(none) => Inr(⟨none.left, by ground(none.right)⟩),
+                },
+                Inr(h) => match s.starts(w, a, h) {
+                    Inl(on) => Inl(List::starts_either.mpr(Inr(on))),
+                    Inr(none) => Inr(⟨none.left, by ground(none.right)⟩),
+                },
+            },
+            stays: λ more no text begin here => {
+                have first := r.stays(more, λ on => no(List::starts_either.mpr(Inl(on))), text, begin, here);
+                have second := s.stays(more, λ on => no(List::starts_either.mpr(Inr(on))), text, begin, here);
+                rw(Parser::or);
+                match p.run(begin) {
+                    Ok(_) => ⟨first.left, by ground(first.right)⟩,
+                    Err(e) => {
+                        rw(first);
+                        match q.run(begin) {
+                            Ok(_) => ⟨second.left, by ground(second.right)⟩,
+                            Err(_) => by ground(second, Parser::Failure::or),
+                        }
+                    },
+                }
+            },
+            reads: λ clear w a more h end => {
+                have ⟨solid, one, two, apart⟩ := clear;
+                match h {
+                    Inl(h) => Parser::or_first(q, r.reads(one, w, a, more, h, λ on => end(List::starts_either.mpr(Inl(on))))),
+                    Inr(h) => Parser::or_second(refuses(solid, r.stays(w ++ more, λ on => match s.starts(w, a, h) {
+                        Inl(begun) => List::starts_apart(apart, on, List::starts_first(begun)),
+                        Inr(none) => {
+                            rw(none.left) in on;
+                            end(List::starts_either.mpr(Inr(List::starts_either.mpr(Inr(List::starts_only_if.mpr(⟨none.right, on⟩))))))
+                        },
+                    })), s.reads(two, w, a, more, h, λ on => end(List::starts_either.mpr(Inr(List::starts_either.mpr(Inl(on))))))),
+                }
+            },
+            only: Parser::or_only(Parser::Only::mono(r.only, λ _ _ => Inl), Parser::Only::mono(s.only, λ _ _ => Inr)),
+        }
+    }
+
+    theorem each_starts<A>({ p: Parser<T, A> }, { f, f': T → Bool }, { d: Bool }, r: Reader(p, f, f', d), w: List<T>, values: List<A>, h: Parser::Each(r.Word, w, values)): w.starts(f) ∨ w = [] {
+        match values {
+            [] => Inr(h),
+            [a, ..others] => {
+                have ⟨u, v, same, one, later⟩ := h;
+                rw(same);
+                match r.starts(u, a, one) {
+                    Inl(on) => Inl(List::starts_first(on)),
+                    Inr(none) => {
+                        rw(none.left);
+                        each_starts(r, v, others, later)
+                    },
+                }
+            },
+        }
+    }
+
+    theorem each_reads<A>({ p: Parser<T, A> }, { f, f': T → Bool }, { d: Bool }, r: Reader(p, f, f', d), solid: d = false, clear: r.Clear, apart: Apart(f', f), w: List<T>, values: List<A>, { more: List<T> }, h: Parser::Each(r.Word, w, values), end: ¬more.starts(either_of(f, f'))): p.many().Reads(w, values, more) {
+        have over: ¬more.starts(f) := λ on => end(List::starts_either.mpr(Inl(on)));
+        match values {
+            [] => {
+                rw(h);
+                Parser::many_none(refuses(solid, r.stays(more, over)))
+            },
+            [a, ..others] => {
+                have ⟨u, v, same, one, later⟩ := h;
+                rw(same);
+                have rest := each_reads(r, solid, clear, apart, v, others, later, end);
+                have after: ¬(v ++ more).starts(f') := λ on => match each_starts(r, v, others, later) {
+                    Inl(s) => List::starts_apart(apart, on, List::starts_first(s)),
+                    Inr(none) => {
+                        rw(none) in on;
+                        end(List::starts_either.mpr(Inr(on)))
+                    },
+                };
+                have first := r.reads(clear, u, a, v ++ more, one, after);
+                match u {
+                    [] => match r.starts([], a, one) {
+                        Inl(on) => by ground(on, List::starts),
+                        Inr(none) => by ground(none.right, solid),
+                    },
+                    [_, .._] => Parser::many_one(first, rest),
+                }
+            },
+        }
+    }
+
+    inst fn many<A>({ p: Parser<T, A> }, { f, f': T → Bool }, { d: Bool }, inst r: Reader(p, f, f', d)) → Reader(p.many(), f, either_of(f, f'), true) {
+        Reader {
+            Word: Parser::Each(r.Word),
+            Clear: d = false ∧ r.Clear ∧ Apart(f', f),
+            starts: λ w values h => match each_starts(r, w, values, h) {
+                Inl(on) => Inl(on),
+                Inr(none) => Inr(⟨none, Refl()⟩),
+            },
+            stays: λ more no text begin here => {
+                have so := r.stays(more, no, text, begin, here);
+                rw(Parser::many, Parser::many_from);
+                match p.run(begin) {
+                    Err(_) => {
+                        rw(so);
+                        ⟨here, Refl()⟩
+                    },
+                    Ok(s) => {
+                        have before := begin.all;
+                        have after := s.end.all;
+                        rw(here) in before;
+                        rw(so.left) in after;
+                        if further: _ { match (by omega: Empty) {} } else { ⟨here, Refl()⟩ }
+                    },
+                }
+            },
+            reads: λ clear w values more h end => each_reads(r, clear.left, clear.right.left, clear.right.right, w, values, h, end),
+            only: Parser::many_only(r.only),
+        }
+    }
+}
+
+// # Rules for common parsers, with simpler words
+//
+// These say nothing new, and the search takes them before the ones above.
+
+namespace Reader<T> {
+    // The same parser, with its words said in another way.
+    fn called<A>({ p: Parser<T, A> }, { f, g: T → Bool }, { e: Bool }, r: Reader(p, f, g, e), W: List<T> → A → Type, same: ∀ w: List<T>, ∀ a: A, r.Word(w, a) ↔ W(w, a)) → Reader(p, f, g, e) {
+        Reader {
+            Word: W,
+            Clear: r.Clear,
+            starts: λ w a h => r.starts(w, a, same(w, a).mpr(h)),
+            stays: r.stays,
+            reads: λ clear w a more h => r.reads(clear, w, a, more, same(w, a).mpr(h)),
+            only: Parser::Only::mono(r.only, λ w a => same(w, a).mp),
+        }
+    }
+
+    // The last step, which only puts together what was read.
+    inst fn last<A, B>({ p: Parser<T, A> }, { h: A → B }, { f, g: T → Bool }, { e: Bool }, inst r: Reader(p, f, g, e)) → Reader(p.bind(λ a => Parser::pure(h(a))), f, g, e) {
+        Reader {
+            Word: λ w b => ∃ a: A, b = h(a) ∧ r.Word(w, a),
+            Clear: r.Clear,
+            starts: λ w _ so => r.starts(w, so.witness, so.proof.right),
+            stays: λ more no text begin here => {
+                have so := r.stays(more, no, text, begin, here);
+                rw(Parser::bind);
+                match p.run(begin) {
+                    Ok(_) => so,
+                    Err(_) => so,
+                }
+            },
+            reads: λ clear w b more so end => {
+                have ⟨a, value, word⟩ := so;
+                rw(value);
+                Parser::pure_last(r.reads(clear, w, a, more, word, end))
+            },
+            only: Parser::last_only(h, r.only),
+        }
+    }
+
+    // `p`, and then `q` without its value.
+    inst fn before<A, B>({ p: Parser<T, A> }, { q: Parser<T, B> }, { f, f', g, g': T → Bool }, { d, e: Bool }, inst r: Reader(p, f, f', d), inst s: Reader(q, g, g', e)) → Reader(p.before(q), either_of(f, only_if(d, g)), either_of(g', only_if(e, f')), d && e) {
+        called(bind(r := r, q := λ a => last(h := λ _ => a, r := s)), λ w a => ∃ u, v: List<T>, w = u ++ v ∧ r.Word(u, a) ∧ ∃ b: B, s.Word(v, b), λ _ a => ⟨λ ⟨_, u, v, same, left, b, value, right⟩ => {
+            rw(value);
+            ⟨u, v, same, left, b, right⟩
+        }, λ ⟨u, v, same, left, b, right⟩ => ⟨a, u, v, same, left, b, Refl(), right⟩⟩)
+    }
+
+    // `q` after `p`, whose value isn't used.
+    inst fn then<A, B>({ p: Parser<T, A> }, { q: Parser<T, B> }, { f, f', g, g': T → Bool }, { d, e: Bool }, inst r: Reader(p, f, f', d), inst s: Reader(q, g, g', e)) → Reader(p.then(q), either_of(f, only_if(d, g)), either_of(g', only_if(e, f')), d && e) {
+        called(bind(r := r, q := λ _ => s), λ w b => ∃ u, v: List<T>, w = u ++ v ∧ (∃ a: A, r.Word(u, a)) ∧ s.Word(v, b), λ _ _ => ⟨λ ⟨a, u, v, same, left, right⟩ => ⟨u, v, same, ⟨a, left⟩, right⟩, λ ⟨u, v, same, ⟨a, left⟩, right⟩ => ⟨a, u, v, same, left, right⟩⟩)
+    }
+
+    // Items of a kind are the word itself.
+    inst fn items({ takes: T → Bool }, { expected: String }) → Reader((Parser::one_of(takes, expected)).many(), takes, takes, true) {
+        Reader {
+            Word: λ w xs => w = xs ∧ xs.all(takes),
+            Clear: Unit,
+            starts: λ w xs h => match w {
+                [] => Inr(⟨Refl(), Refl()⟩),
+                [_, .._] => Inl(by ground(h, List::all, List::starts)),
+            },
+            stays: λ more no text begin here => {
+                have ⟨_, run, _, rest⟩ := Parser::many_none(Parser::one_refuses(no))(text, begin, here);
+                rw(run);
+                ⟨rest, Refl()⟩
+            },
+            reads: λ _ w xs more h end => {
+                rw(h.left);
+                Parser::many_items(xs, h.right, end)
+            },
+            only: Parser::Only::mono(Parser::many_only(Parser::one_only(expected)), Parser::each_item),
+        }
+    }
+
+    inst fn some_items({ takes: T → Bool }, { expected: String }) → Reader((Parser::one_of(takes, expected)).some(), takes, takes, false) {
+        Reader {
+            Word: λ w xs => w = xs ∧ ¬(xs = []) ∧ xs.all(takes),
+            Clear: Unit,
+            starts: λ w xs h => match w {
+                [] => match h.right.left(by ground(h.left)) {},
+                [_, .._] => Inl(by ground(h, List::all, List::starts)),
+            },
+            stays: λ more no text begin here => {
+                have ⟨_, run, retry⟩ := (Parser::bind_refuses(_, Parser::one_refuses(no)): (Parser::one_of(takes, expected)).some().Refuses(more))(text, begin, here);
+                rw(run);
+                retry
+            },
+            reads: λ _ w xs more h end => {
+                rw(h.left);
+                Parser::some_items(h.right.left, h.right.right, end)
+            },
+            only: Parser::Only::mono(Parser::some_only(Parser::one_only(expected)), λ _ _ h => {
+                have ⟨more, same, all⟩ := Parser::some_items_only(h);
+                ⟨same, more, all⟩
+            }),
+        }
+    }
+}
+
+// # For people
+
+namespace Parser<T> {
+    theorem Each::mono<A>({ V, W: List<T> → A → Type }, less: ∀ w: List<T>, ∀ a: A, V(w, a) → W(w, a), { w: List<T> }, { values: List<A> }, h: Each(V, w, values)): Each(W, w, values) {
+        match values {
+            [] => h,
+            [_, .._] => {
+                have ⟨u, v, same, one, later⟩ := h;
+                ⟨u, v, same, less(u, _, one), Each::mono(less, later)⟩
+            },
+        }
+    }
+
+    // The words that `p` reads, with their values.
+    fn Word<A>(p: Parser<T, A>, { f, g: T → Bool }, { e: Bool }, inst r: Reader(p, f, g, e)) → List<T> → A → Type { r.Word }
+
+    // The whole text, with nothing left after it.
+    fn whole<A>(p: Parser<T, A>, text: List<T>) → Option<A> {
+        match p.run(Cursor::start(text)) {
+            Ok(s) => match s.end.rest {
+                [] => Some(s.value),
+                [_, .._] => None,
+            },
+            Err(_) => None,
+        }
+    }
+
+    // A text is read if it is a word, and then with the value of that word.
+    theorem whole_iff<A>({ p: Parser<T, A> }, { f, g: T → Bool }, { e: Bool }, inst r: Reader(p, f, g, e), clear: r.Clear, { text: List<T> }, { a: A }): p.whole(text) = Some(a) ↔ r.Word(text, a) {
+        ⟨λ h => {
+            have sound := r.only(text, Cursor::start(text));
+            rw(whole) in h;
+            match p.run(Cursor::start(text)) {
+                Err(_) => by ground(h),
+                Ok(s) => {
+                    have ⟨word, same, is⟩ := (sound: ∃ word: List<T>, text = word ++ s.end.rest ∧ r.Word(word, s.value));
+                    match s.end.rest {
+                        [] => {
+                            have value: s.value = a := by ground(h);
+                            rw(append_nil(word)) in same;
+                            rw(same, -value);
+                            is
+                        },
+                        [_, .._] => by ground(h),
+                    }
+                },
+            }
+        }, λ h => {
+            have ⟨_, run, value, rest⟩ := r.reads(clear, text, a, [], h, λ on => by ground(on, List::starts))(text, Cursor::start(text), (append_nil(text)).symm);
+            rw(whole, run);
+            by ground(value, rest)
+        }⟩
+    }
+
+    // The same, with the words said as one likes.
+    theorem reads_only<A>({ p: Parser<T, A> }, { f, g: T → Bool }, { e: Bool }, { text: List<T> }, { a: A }, { W: Type }, inst r: Reader(p, f, g, e), clear: r.Clear, same: r.Word(text, a) ↔ W): p.whole(text) = Some(a) ↔ W { (whole_iff(r := r, clear)).trans(same) }
+}
+
+// # Again and again
+//
+// The words of `many` are the steps of a relation between what is left before and after, as in
+// places.hthr.
+
+// From what is left before a word of `W` to what is left after it.
+fn step<T, A>(W: List<T> → A → Type) → List<T> → List<T> → Type { λ before after => ∃ u: List<T>, ∃ a: A, before = u ++ after ∧ W(u, a) }
+
+// As many steps as there are values.
+theorem each_steps<T, A>({ W: List<T> → A → Type }, word: List<T>, values: List<A>, after: List<T>, h: Parser::Each(W, word, values)): StarN(step(W), len(values))(word ++ after, after) {
+    match values {
+        [] => by ground(h, append),
+        [a, ..others] => {
+            have ⟨u, v, same, one, later⟩ := h;
+            ⟨v ++ after, ⟨u, a, by ground(same, append_assoc), one⟩, each_steps(v, others, after, later)⟩
+        },
+    }
+}
+
+theorem steps_each<T, A>({ W: List<T> → A → Type }, n: ℕ, before, after: List<T>, h: StarN(step(W), n)(before, after)): ∃ word: List<T>, ∃ values: List<A>, before = word ++ after ∧ Parser::Each(W, word, values) {
+    match n {
+        0 => ⟨[], [], h, Refl()⟩,
+        k + 1 => {
+            have ⟨middle, ⟨u, a, same, one⟩, later⟩ := h;
+            have ⟨word, others, rest, each⟩ := steps_each(k, middle, after, later);
+            ⟨u ++ word, [a, ..others], by ground(same, rest, append_assoc), u, word, Refl(), one, each⟩
+        },
+    }
+}
+
+// `Each` is the library's `Star`, with the values that were met on the way.
+theorem star_iff<T, A>({ W: List<T> → A → Type }, { before, after: List<T> }): Star(step(W))(before, after) ↔ ∃ word: List<T>, ∃ values: List<A>, before = word ++ after ∧ Parser::Each(W, word, values) {
+    ⟨λ ⟨n, h⟩ => steps_each(n, before, after, h), λ ⟨word, values, same, h⟩ => {
+        rw(same);
+        ⟨len(values), each_steps(word, values, after, h)⟩
+    }⟩
+}
