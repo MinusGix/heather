@@ -1,0 +1,388 @@
+// What goes through a label. The old code gives a label some values. The new code can
+// give it others that are computed from them: fewer, when some aren't needed, or more.
+// It can also promise something about them, which each jump has to show and which the
+// code after the label can use. This is the one place where the values of the new code
+// are related to those of the old, for blocks and for loops.
+import std::core;
+import std::core::bool::{ impossible_ft };
+import std::core::loop;
+import std::num::nat;
+import native::table;
+import native::value;
+import native::scope;
+import native::op;
+import native::code;
+import self::same;
+import self::terms;
+import self::pieces;
+import self::graph;
+import self::find;
+import self::join;
+import self::matching;
+import self::ask;
+import self::grow;
+import self::tell;
+import self::emit;
+
+namespace Native {
+    // `us` are the types of the values that the old code gives.
+    record Door(us: List<Ty>) {
+        // Values from outside that the expressions here use, by their places there.
+        cs: List<Ty>,
+        from: List<Nat>,
+        // For each value: the place outside that always has the same.
+        same: List<Option<Nat>>,
+        // The new values.
+        ws: List<Ty>,
+        news: Terms(append(us, cs), ws),
+        // What is promised about the old ones.
+        n: Nat,
+        when: Terms(append(us, cs), tests(n)),
+        fine: (v: Vals(append(us, cs))) → Pair<Allowed(when, v), AllTrue(n)(worth(when, v)) → Allowed(news, v)>
+    }
+
+    // A door in the graph: the classes of the values from outside.
+    struct Doorway(us: List<Ty>) {
+        door: Door(us),
+        from: List<Nat>,
+        same: List<Option<Nat>>
+    }
+
+    // ## Two lists of values as one
+    fn join_vals(us, cs: List<Ty>) → Vals(us) → Vals(cs) → Vals(append(us, cs)) {
+        match us {
+            Nil => |_, c| c,
+            Cons(_, _) with (ih) => |v, c| (v.fst, ih(v.snd, c))
+        }
+    }
+
+    theorem held_join(g: Table<Value>, us, cs: List<Ty>): (ns, ms: List<Nat>) → (v: Vals(us)) → (c: Vals(cs)) → HeldAll(g, us)(ns, v) → HeldAll(g, cs)(ms, c) → HeldAll(g, append(us, cs))(append(ns, ms), join_vals(us, cs)(v, c)) {
+        match us {
+            Nil => |ns, ms, v, c| match ns {
+                Nil => |_, b| b,
+                Cons(_, _) => |a, _| false_elim(a)
+            },
+            Cons(u, _) with (ih) => |ns, ms, v, c| match ns {
+                Nil => |a, _| false_elim(a),
+                Cons(n, ns) => |a, b| (a.fst, ih(ns, ms, v.snd, c, a.snd, b))
+            }
+        }
+    }
+
+    // ## Values that are always the same
+    fn Fixed(g: Table<Value>, us: List<Ty>) → List<Option<Nat>> → Vals(us) → Sort {
+        match us {
+            Nil => |_, _| Unit,
+            Cons(u, _) with (ih) => |os, v| match os {
+                Nil => Unit,
+                Cons(o, os) => Pair<At(g, o, Value::mk(u, v.fst)), ih(os, v.snd)>
+            }
+        }
+    }
+
+    theorem fixed_grows(g, h: Table<Value>, m: Grows(g, h), us: List<Ty>): (os: List<Option<Nat>>) → (v: Vals(us)) → Fixed(g, us)(os, v) → Fixed(h, us)(os, v) {
+        match us {
+            Nil => |_, _, _| (),
+            Cons(u, _) with (ih) => |os, v| match os {
+                Nil => |_| (),
+                Cons(o, os) => |a| (at_grows(g, h, m, o, _, a.fst), ih(os, v.snd, a.snd))
+            }
+        }
+    }
+
+    namespace Graph {
+        fn is_same(p: Property, G: Graph(p), o: Option<Nat>, n: Nat) → Bool {
+            match o {
+                None => true,
+                Some(m) => std::num::nat::same(root(p, G, m), root(p, G, n))
+            }
+        }
+
+        fn all_same_as(p: Property, G: Graph(p), os: List<Option<Nat>>) → List<Nat> → Bool {
+            match os {
+                Nil => |_| true,
+                Cons(o, _) with (ih) => |ns| match ns {
+                    Nil => false,
+                    Cons(n, ns) => one_of(is_same(p, G, o, n), ih(ns), false)
+                }
+            }
+        }
+    }
+
+    // These classes are in the graph.
+    fn AllThere(g: Table<Value>, os: List<Option<Nat>>) → Sort {
+        match os {
+            Nil => Unit,
+            Cons(o, _) with (ih) => Pair<Perhaps(|m: Nat| Exists<Value>(|u| Table::get(g, m) == Some(u)), o), ih>
+        }
+    }
+
+    theorem there_grows(g, h: Table<Value>, m: Grows(g, h), os: List<Option<Nat>>): AllThere(g, os) → AllThere(h, os) {
+        match os {
+            Nil => |_| (),
+            Cons(o, _) with (ih) => |a| {
+                let go: Perhaps(|m: Nat| Exists<Value>(|u| Table::get(g, m) == Some(u)), o) → Perhaps(|m: Nat| Exists<Value>(|u| Table::get(h, m) == Some(u)), o) = match o {
+                    None => |_| (),
+                    Some(n) => |x| ⟨x.witness, m(n, _, x.proof)⟩
+                };
+                (go(a.fst), ih(a.snd))
+            }
+        }
+    }
+
+    theorem is_same_right(p: Property, g, vals: Table<Value>, G: Graph(p), h: Holds(p, g, vals, G), old: Table<Value>, base: Grows(old, g), o: Option<Nat>, n: Nat, w: Value, x: Table::get(g, n) == Some(w)): Perhaps(|m: Nat| Exists<Value>(|u| Table::get(old, m) == Some(u)), o) → Graph::is_same(p, G, o, n) == true → At(old, o, w) {
+        match o {
+            None => |_, _| (),
+            Some(m) => |has, q| match has {
+                ⟨u, y⟩ => {
+                    let z = root_is(p, g, vals, G, h, m, u, base(m, u, y));
+                    let e: Graph::root(p, G, m) == Graph::root(p, G, n) = same_sound(_, _, q);
+                    chain(y, chain(flip(z), chain(mapped(Table::get(g), e), root_is(p, g, vals, G, h, n, w, x))))
+                }
+            }
+        }
+    }
+
+    theorem both_true(a, b: Bool): one_of(a, b, false) == true → Pair<a == true, b == true> {
+        match a {
+            true => |q| (Refl(), q),
+            false => |q| impossible_ft(q)
+        }
+    }
+
+    theorem all_same_as_right(p: Property, g, vals: Table<Value>, G: Graph(p), h: Holds(p, g, vals, G), old: Table<Value>, base: Grows(old, g), us: List<Ty>): (os: List<Option<Nat>>) → (ns: List<Nat>) → (v: Vals(us)) → HeldAll(g, us)(ns, v) → AllThere(old, os) → Graph::all_same_as(p, G, os)(ns) == true → Fixed(old, us)(os, v) {
+        match us {
+            Nil => |_, _, _, _, _, _| (),
+            Cons(u, _) with (ih) => |os, ns, v| match os {
+                Nil => |_, _, _| (),
+                Cons(o, os) => match ns {
+                    Nil => |a, _, _| false_elim(a),
+                    Cons(n, ns) => |a, t, q| {
+                        let b = both_true(_, _, q);
+                        (is_same_right(p, g, vals, G, h, old, base, o, n, _, a.fst)(t.fst, b.fst), ih(os, ns, v.snd, a.snd, t.snd, b.snd))
+                    }
+                }
+            }
+        }
+    }
+
+    // ## Opening a door
+    struct Opened(g: Table<Value>, us: List<Ty>, y: Doorway(us), c: Vals(y.door.cs)) {
+        from: HeldAll(g, y.door.cs)(y.from, c),
+        same: AllThere(g, y.same)
+    }
+
+    theorem opened_later(g, h: Table<Value>, m: Grows(g, h), us: List<Ty>, y: Doorway(us), c: Vals(y.door.cs), o: Opened(g, us, y, c)): Opened(h, us, y, c) { Opened::mk(all_grows(g, h, m, y.door.cs)(y.from, c, o.from), there_grows(g, h, m, y.same)(o.same)) }
+
+    // All that the old values have to satisfy.
+    struct Welcome(g: Table<Value>, us: List<Ty>, y: Doorway(us), c: Vals(y.door.cs), v: Vals(us)) {
+        same: Fixed(g, us)(y.same, v),
+        when: AllTrue(y.door.n)(worth(y.door.when, join_vals(us, y.door.cs)(v, c)))
+    }
+
+    // The new values.
+    fn sent(us: List<Ty>, y: Doorway(us), c: Vals(y.door.cs), v: Vals(us)) → Vals(y.door.ws) { worth(y.door.news, join_vals(us, y.door.cs)(v, c)) }
+
+    // ## Going through
+    // Finds the new values for the classes `ns`, and goes on with their places.
+    fn go_through(p: Property, t: Tools(p), w: Worker(p), os: Ways(), us: List<Ty>, y: Doorway(us), ts: Scope(), G: Graph(p), ns: List<Nat>, then: Next(p, os, List<Nat>)) → Option<Code(os, ts)> {
+        let xs = append(ns, y.from);
+        let vars = append(us, y.door.cs);
+        match one_of(Graph::all_same_as(p, G, y.same)(ns), all_known(p, y.door.n)(Graph::ask(p, t.derive, G, vars, tests(y.door.n), y.door.when)(xs)), false) {
+            false => None,
+            true => {
+                let P = Graph::place(p, w.make, vars, y.door.ws, y.door.news)(xs, G);
+                find_each(p, os, need(p, os, 1000), P.ns)(ts, P.graph, then)
+            }
+        }
+    }
+
+    theorem go_through_ends(p: Property, D: Does(), t: Tools(p), w: Worker(p), os: Ways(), us: List<Ty>, y: Doorway(us), c: Vals(y.door.cs), old: Table<Value>, o: Opened(old, us, y, c), g: Table<Value>, base: Grows(old, g), ts: Scope(), e: Env(ts), works: Works(p, e.vals, w), G: Graph(p), h: Holds(p, g, e.vals, G), ns: List<Nat>, v: Vals(us), a: HeldAll(g, us)(ns, v), then: Next(p, os, List<Nat>), Q: Left(os) → Sort, k: Welcome(old, us, y, c, v) → (g2: Table<Value>) → Grows(g, g2) → NextEnds(p, D, os, g2, e.vals, Q, List<Nat>, |vals, ms| HeldAll(vals, y.door.ws)(ms, sent(us, y, c, v)), then)): Ends(D, os, ts, go_through(p, t, w, os, us, y, ts, G, ns, then))(e, Q) {
+        let xs = append(ns, y.from);
+        let vars = append(us, y.door.cs);
+        let all: HeldAll(g, vars)(xs, join_vals(us, y.door.cs)(v, c)) = held_join(g, us, y.door.cs)(ns, y.from, v, c, a, all_grows(old, g, base, y.door.cs)(y.from, c, o.from));
+        let P = Graph::place(p, w.make, vars, y.door.ws, y.door.news)(xs, G);
+        let go: (b: Bool) → one_of(Graph::all_same_as(p, G, y.same)(ns), all_known(p, y.door.n)(Graph::ask(p, t.derive, G, vars, tests(y.door.n), y.door.when)(xs)), false) == b → Ends(D, os, ts, match b {
+            false => None,
+            true => find_each(p, os, need(p, os, 1000), P.ns)(ts, P.graph, then)
+        })(e, Q) = |b| match b {
+            false => |_| (),
+            true => |q| {
+                let z = both_true(_, _, q);
+                let yes = all_known_right(p, g, y.door.n)(_, _, ask_is(p, t.derive, g, e.vals, G, h, vars, tests(y.door.n), y.door.when, xs, _, all), z.snd);
+                let i = place_is(p, e.vals, w.make, works.make, vars, y.door.ws, y.door.news)(xs, _, g, G, h, all, (y.door.fine(_)).snd(yes));
+                find_each_ends(p, D, os, i.later.now, Q, need(p, os, 1000), need_finds(p, D, os, i.later.now, Q, 1000), y.door.ws)(_, sent(us, y, c, v), i.here, ts, e, P.graph, then, i.later.holds, k(Welcome::mk(all_same_as_right(p, g, e.vals, G, h, old, base, us)(y.same, ns, v, a, o.same, z.fst), yes), i.later.now, i.later.more))
+            }
+        };
+        go(_, Refl())
+    }
+
+    // ## Behind the door
+    fn first_of(os: List<Option<Nat>>) → Option<Nat> {
+        match os {
+            Nil => None,
+            Cons(o, _) => o
+        }
+    }
+
+    fn rest_of(os: List<Option<Nat>>) → List<Option<Nat>> {
+        match os {
+            Nil => Nil,
+            Cons(_, os) => os
+        }
+    }
+
+    namespace Graph {
+        // The class of a value that comes in: the one that it always is, or a new one.
+        fn incoming(p: Property, G: Graph(p), u: Ty, o: Option<Nat>) → Made(p) {
+            match o {
+                None => Made::mk(fresh(p, G, u, p.unknown(u), None), G.classes.size),
+                Some(m) => Made::mk(G, m)
+            }
+        }
+
+        fn incoming_all(p: Property, us: List<Ty>) → List<Option<Nat>> → Graph(p) → Placed(p) {
+            match us {
+                Nil => |_, G| Placed::mk(G, Nil),
+                Cons(u, _) with (ih) => |os, G| {
+                    let m = incoming(p, G, u, first_of(os));
+                    placed_after(p, m.n, ih(rest_of(os), m.graph))
+                }
+            }
+        }
+
+        // They are at the places from number `k` on.
+        fn hold_each(p: Property, ns: List<Nat>) → (k: Nat) → Graph(p) → Graph(p) {
+            match ns {
+                Nil => |_, G| G,
+                Cons(n, _) with (ih) => |k, G| ih(k + 1, hold(p, G, n, k))
+            }
+        }
+
+        // These tests are true.
+        fn tell_tests(p: Property, tell: Teller(p), ns: List<Nat>) → Graph(p) → Graph(p) { for_each(p, |n| tell(n, Ty::bit, p.exactly(Ty::bit, true)), ns) }
+
+        // How many facts deep something is told backwards.
+        fn deep → Nat { 3 }
+
+        // The graph behind the door, and the classes of the old values. The new ones are the
+        // newest places, from number `k` on.
+        fn arrive(p: Property, t: Tools(p), w: Worker(p), us: List<Ty>, y: Doorway(us), k: Nat, G: Graph(p)) → Placed(p) {
+            let vars = append(us, y.door.cs);
+            let A = incoming_all(p, us)(y.same, G);
+            let xs = append(A.ns, y.from);
+            let B = place(p, w.make, vars, tests(y.door.n), y.door.when)(xs, A.graph);
+            let C = place(p, w.make, vars, y.door.ws, y.door.news)(xs, tell_tests(p, tell(p, t, w.again, deep()), B.ns)(B.graph));
+            Placed::mk(hold_each(p, C.ns)(k, C.graph), A.ns)
+        }
+    }
+
+    theorem fixed_nil(g: Table<Value>, us: List<Ty>): (v: Vals(us)) → Fixed(g, us)(Nil, v) {
+        match us {
+            Nil => |_| (),
+            Cons(_, _) => |_| ()
+        }
+    }
+
+    theorem fixed_first(g: Table<Value>, u: Ty, us: List<Ty>, os: List<Option<Nat>>, v: Vals(Cons(u, us))): Fixed(g, Cons(u, us))(os, v) → Pair<At(g, first_of(os), Value::mk(u, v.fst)), Fixed(g, us)(rest_of(os), v.snd)> {
+        match os {
+            Nil => |_| ((), fixed_nil(g, us)(v.snd)),
+            Cons(_, _) => |a| a
+        }
+    }
+
+    theorem incoming_is(p: Property, g, vals: Table<Value>, G: Graph(p), h: Holds(p, g, vals, G), u: Ty, v: Val(u), o: Option<Nat>): At(g, o, Value::mk(u, v)) → MadeIs(p, g, vals, Value::mk(u, v), Graph::incoming(p, G, u, o)) {
+        match o {
+            None => |_| {
+                let w = Value::mk(u, v);
+                MadeIs::mk(Later::mk(Table::push(g, w), grows_push(g, w), fresh_holds(p, g, vals, G, h, u, _, None, v, p.unknown_right(u, v), ())), next_is(p, g, vals, G, h, w))
+            },
+            Some(_) => |x| MadeIs::mk(Later::mk(g, grows_self(g), h), x)
+        }
+    }
+
+    theorem incoming_all_are(p: Property, vals: Table<Value>, us: List<Ty>): (os: List<Option<Nat>>) → (v: Vals(us)) → (g: Table<Value>) → (G: Graph(p)) → Holds(p, g, vals, G) → Fixed(g, us)(os, v) → PlacedIs(p, g, vals, us, v, Graph::incoming_all(p, us)(os, G)) {
+        match us {
+            Nil => |_, _, g, G, h, _| PlacedIs::mk(later_self(p, g, vals, G, h), ()),
+            Cons(u, us) with (ih) => |os, v, g, G, h, a| {
+                let b = fixed_first(g, u, us, os, v)(a);
+                let m = incoming_is(p, g, vals, G, h, u, v.fst, first_of(os))(b.fst);
+                let r = ih(rest_of(os), v.snd, m.later.now, _, m.later.holds, fixed_grows(g, _, m.later.more, us)(_, v.snd, b.snd));
+                PlacedIs::mk(Later::mk(r.later.now, grows_after(g, _, _, m.later.more, r.later.more), r.later.holds), (r.later.more(_, _, m.here), r.here))
+            }
+        }
+    }
+
+    // The places from number `k` on have these values.
+    fn From(vals: Table<Value>, us: List<Ty>) → Nat → Vals(us) → Sort {
+        match us {
+            Nil => |_, _| Unit,
+            Cons(u, _) with (ih) => |k, v| Pair<Table::get(vals, k) == Some(Value::mk(u, v.fst)), ih(k + 1, v.snd)>
+        }
+    }
+
+    theorem from_grows(a, b: Table<Value>, m: Grows(a, b), us: List<Ty>): (k: Nat) → (v: Vals(us)) → From(a, us)(k, v) → From(b, us)(k, v) {
+        match us {
+            Nil => |_, _, _| (),
+            Cons(_, _) with (ih) => |k, v, i| (m(_, _, i.fst), ih(k + 1, v.snd, i.snd))
+        }
+    }
+
+    theorem push_all_grows(us: List<Ty>): (ts: Scope()) → (e: Env(ts)) → (s: Vals(us)) → Grows(e.vals, push_vals(us)(ts, e, s).vals) {
+        match us {
+            Nil => |_, e, _| grows_self(e.vals),
+            Cons(u, _) with (ih) => |ts, e, s| grows_after(e.vals, push(e, s.fst).vals, _, grows_with(e, u, s.fst), ih(Table::push(ts, u), push(e, s.fst), s.snd))
+        }
+    }
+
+    theorem pushed_from(us: List<Ty>): (ts: Scope()) → (e: Env(ts)) → (s: Vals(us)) → From(push_vals(us)(ts, e, s).vals, us)(ts.size, s) {
+        match us {
+            Nil => |_, _, _| (),
+            Cons(u, us) with (ih) => |ts, e, s| (push_all_grows(us)(Table::push(ts, u), push(e, s.fst), s.snd)(_, _, get_pushed(e, s.fst)), ih(Table::push(ts, u), push(e, s.fst), s.snd))
+        }
+    }
+
+    theorem hold_each_holds(p: Property, g, vals: Table<Value>, us: List<Ty>): (ns: List<Nat>) → (k: Nat) → (v: Vals(us)) → (G: Graph(p)) → Holds(p, g, vals, G) → HeldAll(g, us)(ns, v) → From(vals, us)(k, v) → Holds(p, g, vals, Graph::hold_each(p, ns)(k, G)) {
+        match us {
+            Nil => |ns, k, v, G, h| match ns {
+                Nil => |_, _| h,
+                Cons(_, _) => |a, _| false_elim(a)
+            },
+            Cons(u, _) with (ih) => |ns, k, v, G, h| match ns {
+                Nil => |a, _| false_elim(a),
+                Cons(n, ns) => |a, b| ih(ns, k + 1, v.snd, _, hold_holds(p, g, vals, G, h, n, k, _, a.fst, b.fst), a.snd, b.snd)
+            }
+        }
+    }
+
+    theorem tell_tests_keep(p: Property, vals: Table<Value>, tell: Teller(p), tells: Tells(p, vals, tell), n: Nat): (ns: List<Nat>) → (v: Vals(tests(n))) → AllTrue(n)(v) → (g: Table<Value>) → (G: Graph(p)) → Holds(p, g, vals, G) → HeldAll(g, tests(n))(ns, v) → Later(p, g, vals, Graph::tell_tests(p, tell, ns)(G)) {
+        match n {
+            Zero => |ns, v, _, g, G, h| match ns {
+                Nil => |_| later_self(p, g, vals, G, h),
+                Cons(_, _) => |a| false_elim(a)
+            },
+            Succ(n) with (ih) => |ns, v, y, g, G, h| match ns {
+                Nil => |a| false_elim(a),
+                Cons(m, ns) => |a| {
+                    let l = tells(m, Ty::bit, p.exactly(Ty::bit, true), true, p.exactly_right(Ty::bit, true), g, G, h, chain(a.fst, mapped(|b: Bool| Some(Value::mk(Ty::bit, b)), y.fst)));
+                    let r = ih(ns, v.snd, y.snd, l.now, _, l.holds, all_grows(g, l.now, l.more, tests(n))(ns, v.snd, a.snd));
+                    Later::mk(r.now, grows_after(g, _, _, l.more, r.more), r.holds)
+                }
+            }
+        }
+    }
+
+    theorem arrive_is(p: Property, t: Tools(p), w: Worker(p), us: List<Ty>, y: Doorway(us), c: Vals(y.door.cs), g, vals: Table<Value>, o: Opened(g, us, y, c), works: Works(p, vals, w), v: Vals(us), i: Welcome(g, us, y, c, v), k: Nat, G: Graph(p), h: Holds(p, g, vals, G), new: From(vals, y.door.ws)(k, sent(us, y, c, v))): PlacedIs(p, g, vals, us, v, Graph::arrive(p, t, w, us, y, k, G)) {
+        let vars = append(us, y.door.cs);
+        let all = join_vals(us, y.door.cs)(v, c);
+        let a = incoming_all_are(p, vals, us)(y.same, v, g, G, h, i.same);
+        let xs = held_join(_, us, y.door.cs)(_, y.from, v, c, a.here, all_grows(g, _, a.later.more, y.door.cs)(y.from, c, o.from));
+        let f = y.door.fine(all);
+        let b = place_is(p, vals, w.make, works.make, vars, tests(y.door.n), y.door.when)(_, all, a.later.now, _, a.later.holds, xs, f.fst);
+        let told = tell_tests_keep(p, vals, Graph::tell(p, t, w.again, Graph::deep()), tell_tells(p, t, vals, w.again, works.again, Graph::deep()), y.door.n)(_, _, i.when, b.later.now, _, b.later.holds, b.here);
+        let up = grows_after(a.later.now, b.later.now, told.now, b.later.more, told.more);
+        let d = place_is(p, vals, w.make, works.make, vars, y.door.ws, y.door.news)(_, all, told.now, _, told.holds, all_grows(_, _, up, vars)(_, all, xs), f.snd(i.when));
+        let top = grows_after(a.later.now, told.now, d.later.now, up, d.later.more);
+        PlacedIs::mk(Later::mk(d.later.now, grows_after(g, _, _, a.later.more, top), hold_each_holds(p, d.later.now, vals, y.door.ws)(_, k, _, _, d.later.holds, d.here, new)), all_grows(_, _, top, us)(_, v, a.here))
+    }
+}
