@@ -195,24 +195,27 @@ theorem before_top({ first, i, n, end: Nat }, h: i < n, k: first + n <= end): fi
 
 theorem up_to({ first, top, end: Nat }, h: first = top, k: top <= end): first <= end { by omega }
 
-// The program may write to any part of its stack.
-theorem Stack::writes(program: Executable, stack: Stack, ends: stack.end <= pow(2, 47), first, n: Nat, from: stack.low <= first, to: first + n <= stack.end): Rights::Writes(program.rights(stack), Range(start = bv(first, 64), size = n)) {
-    λ la inside => {
-        let i := Bits::toNat(la - bv(first, 64));
-        have inside: i < n := inside;
-        have before: first + i < stack.end := before_top(inside, to);
-        have here: Bits::toNat(la) = first + i := chain(map_eq(λ(a: Linear) => Bits::toNat(a), _, _, chain(flip(Linear::reach(bv(first, 64), la)), flip(BitVec::ofNat_add(64, first, i)))), small_address(lt_of_lt_of_le(_, _, _, before, ends)));
-        have after: stack.low <= Bits::toNat(la) := eq_subst_l(λ(a: Nat) => stack.low <= a, here, further(i, from));
-        have before: Bits::toNat(la) < stack.end := eq_subst_l(λ(a: Nat) => a < stack.end, here, before);
-        program.image.stack_writes(stack, program.features, la, both_true(leb_true(_, _, after), leb_true(_, _, before)))
-    }
+// These bytes belong to the stack.
+theorem Stack::has(stack: Stack, ends: stack.end <= pow(2, 47), first, n: Nat, from: stack.low <= first, to: first + n <= stack.end, la: Linear, inside: Range::Has(Range(start = bv(first, 64), size = n), la)): stack.covers(la) = true {
+    let i := Bits::toNat(la - bv(first, 64));
+    have inside: i < n := inside;
+    have before: first + i < stack.end := before_top(inside, to);
+    have here: Bits::toNat(la) = first + i := chain(map_eq(λ(a: Linear) => Bits::toNat(a), _, _, chain(flip(Linear::reach(bv(first, 64), la)), flip(BitVec::ofNat_add(64, first, i)))), small_address(lt_of_lt_of_le(_, _, _, before, ends)));
+    have after: stack.low <= Bits::toNat(la) := eq_subst_l(λ(a: Nat) => stack.low <= a, here, further(i, from));
+    have before: Bits::toNat(la) < stack.end := eq_subst_l(λ(a: Nat) => a < stack.end, here, before);
+    both_true(leb_true(_, _, after), leb_true(_, _, before))
 }
 
-// The `n` bytes below RSP are for the program to write to, if it asked for so many.
-theorem Linux::Begins::room({ program: Executable }, { command: Command }, { stack: Stack }, { v: View }, begins: Linux::Begins(program, command, stack, v), n: Nat, few: n <= program.room): Rights::Writes(program.rights(stack), Range(start = v.gpr.rsp + Asm::back(n), size = n)) {
+// The program may write to any part of its stack.
+theorem Stack::writes(program: Executable, stack: Stack, ends: stack.end <= pow(2, 47), first, n: Nat, from: stack.low <= first, to: first + n <= stack.end): Rights::Writes(program.rights(stack), Range(start = bv(first, 64), size = n)) { λ la inside => program.image.stack_writes(stack, program.features, la, stack.has(ends, first, n, from, to, la, inside)) }
+
+// The `n` bytes below RSP are the stack's, if the program asked for so many.
+theorem Linux::Begins::below({ program: Executable }, { command: Command }, { stack: Stack }, { v: View }, begins: Linux::Begins(program, command, stack, v), n: Nat, few: n <= program.room, la: Linear, inside: Range::Has(Range(start = v.gpr.rsp + Asm::back(n), size = n), la)): stack.covers(la) = true {
     let first := stack.low + (stack.below - n);
     have top: first + n = stack.top := below_top(stack.low, stack.below, n, le_trans(_, _, _, few, begins.enough));
     have start: v.gpr.rsp + Asm::back(n) = bv(first, 64) := chain(map_eq(λ(a: Linear) => a + Asm::back(n), _, _, chain(begins.top, chain(map_eq(λ(a: Nat) => bv(a, 64), _, _, flip(top)), BitVec::ofNat_add(64, first, n)))), BitVec::add_add_neg(bv(first, 64), bv(n, 64)));
-    rw(start);
-    Stack::writes(program, stack, begins.ends, first, n, from_start(stack.low, _), up_to(top, from_start(stack.top, stack.above)))
+    Stack::has(stack, begins.ends, first, n, from_start(stack.low, _), up_to(top, from_start(stack.top, stack.above)), la, eq_subst_r(λ(start: Linear) => Range::Has(Range(start = start, size = n), la), start, inside))
 }
+
+// And they are the program's to write to.
+theorem Linux::Begins::room({ program: Executable }, { command: Command }, { stack: Stack }, { v: View }, begins: Linux::Begins(program, command, stack, v), n: Nat, few: n <= program.room): Rights::Writes(program.rights(stack), Range(start = v.gpr.rsp + Asm::back(n), size = n)) { λ la inside => program.image.stack_writes(stack, program.features, la, begins.below(n, few, la, inside)) }

@@ -731,7 +731,11 @@ was started 205 times on Linux 6.18, with up to 500 arguments: RSP, the number, 
 The first word is the name that the program was started with, which `main` doesn't get. Linux adds an empty one if there is none, since version 5.18. `input`, `out` and `errors` are the descriptors 0, 1 and 2. `disk` and `clock` need no register at all.
 A write to a pipe that nobody reads any more ends the process with SIGPIPE. For the theorem that is a run that isn't over. If the program should get an error instead, the start has to ignore that signal (`rt_sigaction`, 13).
 
-*Where the file ends.* `Image` is what a file says: where to start, and the parts with their addresses and bytes. That a file on the disk says so is for the format (`lib/native/executable`), and nothing here assumes it.
+*From a file on the disk.* `Image` is what a file says: where to start, and the parts with their addresses and bytes. [`Files`](../../lib/x86/Thread/Programs/Files.hthr) joins this to the format that `heather run` uses (`Elf::read_program` in `lib/native/executable`):
+
+- `Image::of` turns what `Elf::read_program` finds in a file into an image, whose parts come one after another (`program_ordered`).
+- What `Linux::Begins` says of a new program is everything that `Elf::Started` says of its file (`Started::of`). So there is one list of assumptions about the start of a program, and a proof by registers and memory can use it as well as one by system calls.
+- `Hello::file` and the others are the bytes of whole files, and each is a file of its program (`Hello::is_file`). They are the same bytes as the files that were tried on Linux.
 
 **6. What these programs need from the compiler besides:**
 
