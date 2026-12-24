@@ -1,6 +1,6 @@
 # dot: two lists in step, and a multiplication
 
-2026-12-24 18:47 UTC, commit 47e60d4f3 with changes  
+2026-12-24 18:56 UTC, commit e8548f9bb  
 Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
@@ -10,9 +10,9 @@ Cycles for one word: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 4,096 | 1.01 (1.01) | 0.75 (1.01) | 0.51 (0.52) | 0.72 (0.72) |
-| 65,536 | 1.02 (1.58) | 0.87 (1.02) | 0.49 (0.54) | 0.69 (0.70) |
-| 2,097,152 | 1.41 (4.69) | 1.39 (1.83) | 0.99 (1.03) | 1.02 (1.09) |
+| 4,096 | 1.03 (1.06) | 1.00 (1.02) | 0.49 (0.52) | 0.68 (0.72) |
+| 65,536 | 1.01 (1.29) | 1.01 (1.24) | 0.49 (0.49) | 0.66 (0.76) |
+| 2,097,152 | 1.73 (1.97) | 1.46 (1.60) | 1.01 (1.07) | 1.04 (1.18) |
 | instructions | 7.07 | 7.03 | 1.72 | 3.82 |
 | bytes of code | 94 | 55 | 373 | 159 |
 

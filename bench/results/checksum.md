@@ -1,18 +1,18 @@
 # checksum: what do the vector registers bring?
 
-2026-12-24 18:47 UTC, commit 47e60d4f3 with changes  
+2026-12-24 18:56 UTC, commit e8548f9bb  
 Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
-The sum again, with the library's loop for `Lanes<u32, 16>`: 16 words in a round, in four vector registers. The program and its proof are a line each. gcc and rustc have the plain loop: gcc makes no vectors for it at `-O2`, and rustc takes 8 words in a round at `-O`. **This was written for older machine code, with 1.05 instructions.**
+The sum again, with the library's loop for `Lanes<u32, 16>`: 16 words in a round, in four vector registers. The program and its proof are a line each. gcc and rustc have the plain loop: gcc makes no vectors for it at `-O2`, and rustc takes 8 words in a round at `-O`.
 
 Cycles for one word: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 4,096 | 0.13 (0.13) | 0.95 (1.00) | 0.15 (0.15) | 0.17 (0.18) |
-| 131,072 | 0.17 (0.17) | 0.97 (0.98) | 0.12 (0.13) | 0.16 (0.18) |
-| 4,194,304 | 0.50 (0.53) | 1.05 (1.13) | 0.51 (0.54) | 0.51 (0.53) |
+| 4,096 | 0.13 (0.13) | 1.00 (1.00) | 0.12 (0.15) | 0.17 (0.18) |
+| 131,072 | 0.17 (0.17) | 0.97 (0.98) | 0.12 (0.13) | 0.17 (0.18) |
+| 4,194,304 | 0.51 (0.60) | 1.07 (3.12) | 0.42 (0.53) | 0.50 (0.78) |
 | instructions | 0.81 | 4.02 | 0.61 | 0.95 |
 | bytes of code | 235 | 35 | 246 | 116 |
 
@@ -34,9 +34,9 @@ fn one_by_one(xs: List<u32>) → u32 {
 
 // Sixteen totals side by side, and then what is left one by one. The library has this loop, for every operation that
 // may take its words in any order.
-fn checksum(xs: List<u32>, fits: len(xs) < 2 ^ 64) → u32 { Lanes::each_by(16, by omega, λ a b => a + b, 0, λ x => x, xs, 0, fits) }
+fn checksum(xs: List<u32>, fits: Fits<u64>(len(xs))) → u32 { Lanes::each_by(16, by omega, λ a b => a + b, 0, λ x => x, xs, 0, fits) }
 
-theorem checksum_is_the_loop(xs: List<u32>, fits: len(xs) < 2 ^ 64): checksum(xs, fits) = one_by_one(xs) { flip(Loop::each_in_lanes(16, by omega, xs, 0, fits)) }
+theorem checksum_is_the_loop(xs: List<u32>, fits: Fits<u64>(len(xs))): checksum(xs, fits) = one_by_one(xs) { flip(Loop::each_in_lanes(16, by omega, xs, 0, fits)) }
 ```
 
 ## C

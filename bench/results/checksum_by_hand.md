@@ -1,18 +1,18 @@
 # checksum_by_hand: does the library's loop cost anything?
 
-2026-12-24 18:47 UTC, commit 47e60d4f3 with changes  
+2026-12-24 18:56 UTC, commit e8548f9bb  
 Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
-`checksum` with its two loops written in the program. There the length is known before the loop, which saves one instruction in a round and no time. **This was written for older machine code, with 0.98 instructions.**
+No. This is `checksum` with its two loops written in the program, and the code of the loops is the same. `checksum` only has a precondition more, [which is tested and always holds](../../issues/native-precondition-that-always-holds.md).
 
 Cycles for one word: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 4,096 | 0.13 (0.13) | 0.94 (1.00) | 0.15 (0.15) | 0.17 (0.18) |
-| 131,072 | 0.17 (0.17) | 0.98 (1.28) | 0.12 (0.13) | 0.17 (0.17) |
-| 4,194,304 | 0.50 (0.51) | 1.04 (4.20) | 0.50 (0.52) | 0.51 (0.56) |
+| 4,096 | 0.13 (0.13) | 1.00 (1.00) | 0.14 (0.15) | 0.17 (0.17) |
+| 131,072 | 0.16 (0.18) | 0.98 (1.02) | 0.12 (0.13) | 0.17 (0.18) |
+| 4,194,304 | 0.51 (0.75) | 1.09 (2.58) | 0.49 (0.51) | 0.54 (0.58) |
 | instructions | 0.79 | 4.02 | 0.61 | 0.95 |
 | bytes of code | 213 | 35 | 246 | 116 |
 
@@ -59,7 +59,7 @@ theorem one_by_one_adds(xs: List<u32>): one_by_one(xs) = ∑ x ∈ xs, x {
 }
 
 // workaround: [[inferred-word-type-is-a-type-mismatch]]. That is why the facts about sums say `<u32>`.
-theorem checksum_by_hand_adds(xs: List<u32>, fits: len(xs) < 2 ^ 64): checksum_by_hand(xs) = ∑ x ∈ xs, x {
+theorem checksum_by_hand_adds(xs: List<u32>, fits: Fits<u64>(len(xs))): checksum_by_hand(xs) = ∑ x ∈ xs, x {
     let all := ∑ x ∈ xs, x;
     let left := λ(i: u64) => ∑ x ∈ drop(xs, i.toNat()), x;
 
@@ -81,7 +81,7 @@ theorem checksum_by_hand_adds(xs: List<u32>, fits: len(xs) < 2 ^ 64): checksum_b
         end = λ now over so_far => List::sum_end<u32>(so_far))
 }
 
-theorem checksum_by_hand_is_the_loop(xs: List<u32>, fits: len(xs) < 2 ^ 64): checksum_by_hand(xs) = one_by_one(xs) { chain(checksum_by_hand_adds(xs, fits), flip(one_by_one_adds(xs))) }
+theorem checksum_by_hand_is_the_loop(xs: List<u32>, fits: Fits<u64>(len(xs))): checksum_by_hand(xs) = one_by_one(xs) { chain(checksum_by_hand_adds(xs, fits), flip(one_by_one_adds(xs))) }
 ```
 
 ## C

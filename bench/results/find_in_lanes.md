@@ -1,6 +1,6 @@
 # find_in_lanes: do the vector registers help with two ways out?
 
-2026-12-24 18:47 UTC, commit 47e60d4f3 with changes  
+2026-12-24 18:56 UTC, commit e8548f9bb  
 Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
@@ -10,9 +10,9 @@ Cycles for one byte: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 16,384 | 0.05 (0.05) | 0.96 (0.99) | 0.96 (0.99) | 0.98 (0.99) |
-| 524,288 | 0.05 (0.05) | 0.97 (1.07) | 0.98 (0.98) | 0.97 (1.07) |
-| 16,777,216 | 0.13 (0.14) | 2.12 (2.36) | 2.21 (2.78) | 1.98 (2.42) |
+| 16,384 | 0.05 (0.05) | 0.99 (0.99) | 0.77 (0.99) | 0.81 (0.99) |
+| 524,288 | 0.05 (0.05) | 0.98 (0.98) | 0.87 (1.05) | 0.98 (1.10) |
+| 16,777,216 | 0.13 (0.75) | 2.15 (2.53) | 1.85 (2.24) | 1.90 (2.24) |
 | instructions | 0.47 | 5.01 | 5.01 | 5.01 |
 | bytes of code | 370 | 34 | 33 | 33 |
 

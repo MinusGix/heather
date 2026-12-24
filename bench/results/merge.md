@@ -1,6 +1,6 @@
 # merge: three buffers, and two places that move by turns
 
-2026-12-24 18:47 UTC, commit 47e60d4f3 with changes  
+2026-12-24 18:56 UTC, commit e8548f9bb  
 Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
@@ -10,9 +10,9 @@ Cycles for one word: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 4,096 | 1.93 (2.76) | 3.02 (3.02) | 2.08 (2.11) | 2.69 (3.08) |
-| 131,072 | 10.11 (11.70) | 10.37 (10.54) | 9.58 (10.77) | 11.70 (13.81) |
-| 2,097,152 | 12.09 (14.99) | 11.53 (11.86) | 11.20 (13.84) | 13.00 (15.50) |
+| 4,096 | 2.76 (2.77) | 3.02 (3.03) | 2.08 (2.08) | 2.69 (2.80) |
+| 131,072 | 10.48 (11.88) | 10.41 (11.29) | 8.64 (9.68) | 11.67 (11.81) |
+| 2,097,152 | 12.01 (12.03) | 11.51 (11.75) | 10.80 (11.05) | 12.91 (13.16) |
 | instructions | 11.35 | 12.58 | 11.61 | 13.12 |
 | bytes of code | 663 | 193 | 217 | 581 |
 
@@ -24,7 +24,7 @@ import std::word;
 import std::data::list::buffer;
 
 // What is left of `xs`, from place `i` on. `j` words of the other list are out already.
-fn copy_rest(k: Nat, out: &mut Buffer(u32, k), xs, ys: List<u32>, i, j: u64, room: len(xs) + len(ys) <= k, small: k < pow(2, 64)) → Unit {
+fn copy_rest(k: Nat, out: &mut Buffer(u32, k), xs, ys: List<u32>, i, j: u64, room: len(xs) + len(ys) <= k, small: Fits<u64>(k)) → Unit {
     let mut i = i;
     while i.toNat() < len(xs) && j.toNat() <= len(ys) {
         out[i + j] := xs[i];
@@ -32,7 +32,7 @@ fn copy_rest(k: Nat, out: &mut Buffer(u32, k), xs, ys: List<u32>, i, j: u64, roo
     }
 }
 
-fn merge(to, xs, ys: List<u32>, room: len(xs) + len(ys) <= len(to), small: len(to) < pow(2, 64)) → List<u32> {
+fn merge(to, xs, ys: List<u32>, room: len(xs) + len(ys) <= len(to), small: Fits<u64>(len(to))) → List<u32> {
     let mut out = Buffer::mk(to, room);
     let mut i: u64 = 0;
     let mut j: u64 = 0;

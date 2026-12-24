@@ -867,12 +867,12 @@ And `--report --json` prints the long form of every function for a script, and n
 **What comes first.** Nobody knows how many rounds a loop makes, so a deeper loop comes first, and in the same loop the larger gain, by [the prices](../../lib/native/optimize/price.hthr) that the optimizer chooses by. *The gain is that of the use, and not of the rule:* the price of the operation less that of the rule's
 new side, where whatever is computed from constants costs nothing. So `x % 10` as `x - x / 10 * 10` saves nothing, and the product in place of its division saves 20. *Where this is wrong:* a price is about one operation. It doesn't know what runs side by side, or that a load is far away. So the report says "about".
 
-**Do the promises hold?** `scripts/race --gains` leaves out each rule in turn, `heather build --without=RULE`, and measures ([gains.md](../../bench/results/gains.md)). Of 86 pairs of a program and a rule it uses, 57 have the same code without the rule, since another rule does the same or the value isn't needed. For the other 29:
+**Do the promises hold?** `scripts/race --gains` leaves out each rule in turn, `heather build --without=RULE`, and measures ([gains.md](../../bench/results/gains.md)). Of 136 pairs of a program and a rule it uses, 101 have the same code without the rule, since another rule does the same or the value isn't needed. For the other 35:
 
 - *The prices are right about dear operations.* They promise 24 cycles for a division by 2, and 16 are saved.
 - *They promised too much for cheap ones.* 2 to 5 cycles in `base64` and `add_big` don't show on the clock, since the processor does them side by side. So the report promises nothing now for what is below 5, until a model of the processor says better. The optimizer still chooses by the prices.
-- *They don't see simpler tests.* Where they promise nothing, two rules about tests save about 2 cycles each in a round of `utf8_valid`.
-- *One rule costs something.* [`add_add` makes `heapsort` slower](../../issues/optimizer-places-in-a-heap.md), by 0.6 cycles for a round.
+- *They don't see simpler tests.* Where they promise nothing, two rules about tests save about 2 cycles each in a round of `utf8_valid`, and `at_most_self`, which decides `lo <= i` in `quicksort`, saves 3.
+- *One rule costs something.* [`add_add` makes `heapsort` slower](../../issues/optimizer-places-in-a-heap.md), by 0.6 cycles for a round in the quietest run. `at_most_self` seems to cost `lower_bound` as much, with two instructions fewer, so that is [where the code stands](../../issues/native-loop-placement.md) and not the rule.
 
 The page's column for the model is one number for a round, so a better model can fill it.
 

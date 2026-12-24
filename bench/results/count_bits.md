@@ -1,6 +1,6 @@
 # count_bits: an instruction that not every processor has
 
-2026-12-24 18:47 UTC, commit 47e60d4f3 with changes  
+2026-12-24 18:56 UTC, commit e8548f9bb  
 Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
@@ -10,9 +10,9 @@ Cycles for one word: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 2,048 | 3.40 (4.33) | 4.59 (4.59) | 0.28 (0.30) | 2.23 (2.26) |
-| 65,536 | 4.67 (5.07) | 4.53 (4.53) | 0.28 (0.28) | 2.19 (2.29) |
-| 2,097,152 | 16.41 (19.51) | 15.32 (19.32) | 1.01 (1.02) | 3.15 (7.33) |
+| 2,048 | 3.75 (4.10) | 4.54 (4.59) | 0.28 (0.30) | 2.19 (2.23) |
+| 65,536 | 3.93 (4.44) | 4.51 (4.53) | 0.26 (0.28) | 2.09 (2.19) |
+| 2,097,152 | 13.63 (17.44) | 15.32 (18.16) | 1.01 (1.03) | 3.19 (7.72) |
 | instructions | 24.02 | 28.05 | 1.34 | 8.83 |
 | bytes of code | 132 | 74 | 193 | 386 |
 
@@ -33,7 +33,7 @@ fn count_bits(xs: List<u64>) → u64 {
 }
 
 // The answer is how many bits are set in all the words, if that fits in a word.
-theorem count_bits_adds(xs: List<u64>, fits: xs.sum(BitVec::count_ones) < 2 ^ 64): count_bits(xs).toNat() == xs.sum(BitVec::count_ones) {
+theorem count_bits_adds(xs: List<u64>, fits: Fits<u64>(xs.sum(BitVec::count_ones))): count_bits(xs).toNat() == xs.sum(BitVec::count_ones) {
     apply Loop::each_rule(count_bits::loop, Refl(), λ rest total => rest.sum(BitVec::count_ones) + total.toNat() == xs.sum(BitVec::count_ones), start = by omega);
     ?keeps := λ x rest total before => {
         have here: x.popcount().toNat() == x.count_ones() := BitVec::popcount_toNat(x);

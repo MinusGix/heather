@@ -1,6 +1,6 @@
 # levenshtein: choosing the least of three, and a row that is read and written
 
-2026-12-24 18:47 UTC, commit 47e60d4f3 with changes  
+2026-12-24 18:56 UTC, commit e8548f9bb  
 Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
@@ -10,8 +10,8 @@ Cycles for one entry: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 128 | 4.52 (4.99) | 6.32 (6.73) | 6.56 (6.72) | 3.13 (3.16) |
-| 1,024 | 4.90 (5.84) | 6.87 (7.21) | 6.93 (7.17) | 3.34 (3.40) |
+| 128 | 4.54 (4.54) | 6.43 (6.53) | 6.05 (6.58) | 3.09 (3.74) |
+| 1,024 | 4.81 (4.91) | 6.84 (7.11) | 6.86 (7.19) | 3.22 (3.31) |
 | instructions | 18.58 | 15.49 | 15.39 | 15.94 |
 | bytes of code | 649 | 175 | 431 | 438 |
 
@@ -26,7 +26,7 @@ import std::text::edit_row;
 
 fn smaller(a, b: u32) → u32 { if a < b { a } else { b } }
 
-fn levenshtein(row: List<u32>, xs, ys: List<u8>, room: len(ys) < len(row), small: len(row) < pow(2, 64)) → u32 {
+fn levenshtein(row: List<u32>, xs, ys: List<u8>, room: len(ys) < len(row), small: Fits<u64>(len(row))) → u32 {
     let mut r: Buffer(u32, Succ(len(ys))) = Buffer::mk(row, room);
     let mut k: u64 = 0;
     while k.toNat() < len(ys) {
@@ -55,7 +55,7 @@ fn levenshtein(row: List<u32>, xs, ys: List<u8>, room: len(ys) < len(row), small
 }
 
 // It is the library's `EditRow::distance`. `EditRow::distance_is` proves that this is the least number of edits.
-theorem levenshtein_is(row: List<u32>, xs, ys: List<u8>, room: len(ys) < len(row), small: len(row) < pow(2, 64)): levenshtein(row, xs, ys, room, small) = EditRow::distance(row, xs, ys, room, small) { Refl() }
+theorem levenshtein_is(row: List<u32>, xs, ys: List<u8>, room: len(ys) < len(row), small: Fits<u64>(len(row))): levenshtein(row, xs, ys, room, small) = EditRow::distance(row, xs, ys, room, small) { Refl() }
 ```
 
 ## C
