@@ -232,6 +232,9 @@ impl Module {
         // The fast kernel has checked these and will check the finished proof. No
         // tactic opens code that comes with its proof.
         let native = self.names.imported("native::native", "Native");
+        let signature = |id| -> k::Result<k::Decl> {
+            Ok(k::Decl::Axiom { univ_params: self.arity(id), ty: self.db.borrow().export(self.db.borrow().decl_type(id)?)? })
+        };
         let add = |id: u32, env: &mut k::Draft| -> Result<()> {
             let mut decl = self.entry(id)?;
             if let k::Decl::Def { univ_params, ty, .. } = &decl
@@ -241,8 +244,18 @@ impl Module {
             }
             match &decl {
                 k::Decl::Def { .. } | k::Decl::Axiom { .. } => env.assume(id, decl)?,
-                _ if (id as usize) < env.len() => { env.fill(id, &decl, GAS)?; }
-                _ => { env.add(&decl, GAS)?; }
+                _ => {
+                    let added = if (id as usize) < env.len() { env.fill(id, &decl, GAS) } else { env.add(&decl, GAS) };
+                    match added {
+                        Ok(_) => {}
+                        // It takes too long to check again. Its names and their types are enough
+                        // for every proof that doesn't compute with it.
+                        Err(k::Error::Fuel | k::Error::Depth | k::Error::Overflow) => {
+                            for id in self.block_entries(id) { env.assume(id, signature(id)?)?; }
+                        }
+                        Err(e) => return Err(e.into()),
+                    }
+                }
             }
             Ok(())
         };

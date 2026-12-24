@@ -1122,8 +1122,8 @@ depends on there being only one row.
 ## 11. The machine underneath
 
 **Agreed:** all of [Rattle's model](rattle-x86-model-design.md), never a reduced copy, with views on top. It
-[matched real processors](rattle-x86-port.md#checking-it-against-real-processors) on 12,257 cases, with no difference
-found and 29 cases undecided.
+[matched real processors](rattle-x86-port.md#checking-it-against-real-processors) in 13,396 cases. No difference was
+found, and 134 cases are undecided.
 
 The full model has several processors, store buffers, page tables, interrupts and guests. A
 compiler proof can't mention all that at every step. So there are views, each proved from
@@ -1166,7 +1166,8 @@ bytes that we emit.
     accessed or dirty.
   - After an interrupt or a page fault the kernel brings the thread back with the same view. It may be on another
     processor, in other physical memory, with other page tables.
-  - The kernel doesn't interrupt the same instruction forever.
+  - The kernel doesn't interrupt the same instruction forever. A `rep movsb` may stop halfway as often as it likes, but
+    has to finish at some point.
   - Processors keep running.
 
 **How this fits a real Linux process:**
@@ -1197,13 +1198,20 @@ bytes that we emit.
 
 **Instructions.** One function, [`Act`](../../lib/x86/Thread/Act.hthr), says what each instruction does to a view, using the model's own
 arithmetic. One theorem says that the full model does the same (`Insn/Run`). It covers the 64-bit integer
-instructions in all four sizes: moves, extensions, LEA, CMOV, the ALU operations, multiply and divide, shifts and
-rotates, bit scans and counts, SETcc, push, pop to a register, jumps, calls and returns.
+instructions in all four sizes with BMI1, BMI2 and ADX, vectors of 128 and 256 bits with SSE and AVX, SHA, AES,
+PCLMULQDQ, scalar and packed floating point, and MOVS and STOS with REP. [The list](x86-instructions.md#what-is-covered) also says what is missing:
+above all locked forms, FS and GS, AVX-512 and x87. If the code generator uses one of these, the proof asks for something
+false.
 
-It doesn't cover: BSWAP, the BT family, ANDN, BEXTR, BZHI, BLSR, PDEP and PEXT, CRC32, MULX, ADCX and ADOX, double shifts,
-rotates through the carry, LEAVE, pop to memory, locked forms, XCHG, FS and GS, 32-bit addresses, the APX forms, string
-instructions, or anything with vectors. If the code generator uses one of these, the proof asks for something false.
-[The issue](../../issues/x86-view-more-instructions.md) says how to add one.
+Most instructions are a *recipe*, a few lines that say what is read, computed and written, and one line of proof. Everything else follows
+from that. [How to add one](x86-instructions.md#adding-one).
+
+[How the view shows vectors](x86-vectors.md): XMM and YMM registers as the value that was written, and lanes in theorems about
+bits. MXCSR's settings are in the view, and its flags aren't.
+
+**What a program needs of the processor** is a list of features, such as `[avx, avx2, bmi1]`. `Code::RightWith(features, code)`
+computes that the bytes are these instructions on a processor with these features, and `Rights::using(own, features)`
+gives the right to use them.
 
 **What an instruction leaves undefined** is chosen anew at each step, so a proof can't use it.
 
@@ -1216,20 +1224,11 @@ returns the wrong register: for each, what `Program::run` asks for is
 [proved false](../../lib/x86/Thread/Programs/Wrong.hthr). That says the rule can't be used on them. It doesn't say
 that no proof exists by another way.
 
-**Checking time grows with the length of the code**, for code without jumps:
-
-| Instructions | Elaborator steps, registers only | Kernel time | Steps, every 4th a load | Kernel time |
-| --- | --- | --- | --- | --- |
-| 32 | 0.79 million | 3 ms | 0.80 million | 10 ms |
-| 64 | 1.56 million | 6 ms | 1.59 million | 22 ms |
-| 128 | 3.11 million | 10 ms | 3.21 million | 110 ms |
-
-The steps are exact. The times are from a busy machine, where the last one was 24 ms on another run. Checking that 128
-instructions' bytes decode takes 32,000 steps.
-
-A path is one declaration, and one declaration may take 10 million steps. So about 400 instructions fit in
-a path. Longer code needs a stop in between. The code after an `if` is followed once for each way,
-so several `if`s in a row need stops where they meet.
+**Checking time is linear in the length of the code**, for code without jumps: 6 to 10 thousand steps for each instruction,
+elaborator and kernel together, also with loads and vectors ([the numbers](x86-instructions.md#what-checking-costs)). A path is one
+declaration, and one declaration may take 10 million steps. So about 1,500 instructions fit in a path. Longer code needs
+a stop in between. The code after an `if` is followed once for each way, so several `if`s in a row need stops where they
+meet.
 
 Threads later mean a weaker assumption and another view, not another machine.
 

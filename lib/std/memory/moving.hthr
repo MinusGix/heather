@@ -96,10 +96,10 @@ namespace Table<K: Hash + Compare, V>({ homes, room: Nat }) {
                 rw((t.map_insert(e.fst.snd, e.snd, t.has_room(e, fits))).right, FinMap::get_insert(t.map(), e.fst.snd, e.snd, a));
                 have single: ([Some(e)].contents().plain().lookup(a) = if a = e.fst.snd { Some(e.snd) } else { None }) := Refl();
                 if same: a = e.fst.snd {
-                    rw(single, Condition::taken(same), Condition::taken(same));
+                    rw(single, Condition::taken(same));
                     Refl()
                 } else {
-                    rw(single, Condition::skipped(same), Condition::skipped(same));
+                    rw(single, Condition::skipped(same));
                     Refl()
                 }
             }
