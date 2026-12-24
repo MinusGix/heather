@@ -45,3 +45,14 @@ inductive Heard<S>(h: Heap<S>, s0: S): List<Ask> → S → Sort {
     gave(log: List<Ask>, s: S, b: Nat, old: List<u64>, before: Heard(h, s0, log, s), had: h.block(s, b) = Some(old)): Heard(h, s0, Cons(Ask::gave(len(old)), log), h.give(s, b, len(old))),
     wrote(log: List<Ask>, s: S, b: Nat, old, xs: List<u64>, before: Heard(h, s0, log, s), had: h.block(s, b) = Some(old), long: len(xs) = len(old)): Heard(h, s0, log, h.store(s, b, xs))
 }
+
+// When a heap refuses. `Little(s, log)` says that from `s` on there is too little for all that
+// `log` asks for. Then it may say no, and otherwise it doesn't.
+record Limit<S>(h: Heap<S>) {
+    Little: S → List<Ask> → Sort,
+    refused: ∀ s0: S, ∀ log: List<Ask>, ∀ s: S, Heard(h, s0, log, s) → ∀ n: Nat, h.Refused(s, n) → Little(s0, Cons(Ask::took(n), log)),
+    longer: ∀ s: S, ∀ log, more: List<Ask>, Little(s, log) → Little(s, append(more, log)),
+    // What is enough depends only on what the blocks hold now. So when all blocks are as
+    // before, as much is left as before.
+    same: ∀ s, after: S, (∀ b: Nat, h.block(after, b) = h.block(s, b)) → ∀ log: List<Ask>, Little(after, log) → Little(s, log)
+}

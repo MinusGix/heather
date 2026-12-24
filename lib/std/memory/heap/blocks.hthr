@@ -230,7 +230,7 @@ fn places_in(live: Blocks(), c, p: Nat) → Nat { if is_class(kind(live, p), c) 
 fn free_of(count: Nat, live: Blocks(), c: Nat) → Nat { sum(count, places_in(live, c)) }
 
 // What one more block of class `c` does to them, when it goes to a page that has some.
-struct Again(count, first: Nat, live, after: Blocks(), c: Nat) {
+struct Joined(count, first: Nat, live, after: Blocks(), c: Nat) {
     room: free_pages(count, first, after) = free_pages(count, first, live),
     pages: ∀ k: Nat, pages_of(count, after, k) = pages_of(count, live, k),
     free: free_of(count, live, c) = free_of(count, after, c) + 1,
@@ -238,7 +238,7 @@ struct Again(count, first: Nat, live, after: Blocks(), c: Nat) {
 }
 
 // And when it is the first in its page.
-struct Fresh(count, first: Nat, live, after: Blocks(), c: Nat) {
+struct Opened(count, first: Nat, live, after: Blocks(), c: Nat) {
     room: free_pages(count, first, live) = free_pages(count, first, after) + 1,
     pages: pages_of(count, after, c) = pages_of(count, live, c) + 1,
     free: free_of(count, after, c) + 1 = free_of(count, live, c) + per_page(c),
@@ -275,7 +275,7 @@ namespace Added({ count, first: Nat }, { live, after: Blocks() }, { b: Nat }, { 
 
     theorem places_sum(a: Added(count, first, live, after, b, n), k: Nat): free_of(count, live, k) + places_in(after, k, b / 512) = free_of(count, after, k) + places_in(live, k, b / 512) { a.page_sum(places_in(live, k), places_in(after, k), λ p kinds all => sym(_, _, places_same(k, p, kinds, all))) }
 
-    theorem again(a: Added(count, first, live, after, b, n), had: kind(live, b / 512) = Some(kind_of(n))): Again(count, first, live, after, kind_of(n)) {
+    theorem joined(a: Added(count, first, live, after, b, n), had: kind(live, b / 512) = Some(kind_of(n))): Joined(count, first, live, after, kind_of(n)) {
         let p := b / 512;
         let c := kind_of(n);
         have now: kind(after, p) = Some(c) := a.kind_now();
@@ -283,7 +283,7 @@ namespace Added({ count, first: Nat }, { live, after: Blocks() }, { b: Nat }, { 
         have free_is: one(is_free(first, after, p)) = 0 := cong(one, _, _, free_at(first, after, p, a.page.left, _, now));
         have places_was: places_in(live, c, p) = places(live, c, p) := place_yes(live, c, p, trans(_, _, _, class_at(live, c, p, _, had), is_same(c)));
         have places_is: places_in(after, c, p) = places(after, c, p) := place_yes(after, c, p, trans(_, _, _, class_at(after, c, p, _, now), is_same(c)));
-        Again {
+        Joined {
             room: even(_, _, _, _, a.free_sum(), free_was, free_is),
             pages: λ k => even_with(_, _, _, _, a.pages_sum(k), cong(one, _, _, trans(_, _, _, class_at(live, k, p, _, had), sym(_, _, class_at(after, k, p, _, now))))),
             free: one_down(_, _, _, _, _, _, a.places_sum(c), places_was, places_is, a.places_before()),
@@ -291,7 +291,7 @@ namespace Added({ count, first: Nat }, { live, after: Blocks() }, { b: Nat }, { 
         }
     }
 
-    theorem fresh(a: Added(count, first, live, after, b, n), had: kind(live, b / 512) = None): Fresh(count, first, live, after, kind_of(n)) {
+    theorem opened(a: Added(count, first, live, after, b, n), had: kind(live, b / 512) = None): Opened(count, first, live, after, kind_of(n)) {
         let p := b / 512;
         let c := kind_of(n);
         have now: kind(after, p) = Some(c) := a.kind_now();
@@ -299,7 +299,7 @@ namespace Added({ count, first: Nat }, { live, after: Blocks() }, { b: Nat }, { 
         have free_is: one(is_free(first, after, p)) = 0 := cong(one, _, _, free_at(first, after, p, a.page.left, _, now));
         have places_was: (∀ k: Nat, places_in(live, k, p) = 0) := λ k => place_no(live, k, p, class_at(live, k, p, _, had));
         have places_is: places_in(after, c, p) = places(after, c, p) := place_yes(after, c, p, trans(_, _, _, class_at(after, c, p, _, now), is_same(c)));
-        Fresh {
+        Opened {
             room: one_less(_, _, _, _, a.free_sum(), free_was, free_is),
             pages: one_up(_, _, _, _, a.pages_sum(c), cong(one, _, _, class_at(live, c, p, _, had)), cong(one, _, _, trans(_, _, _, class_at(after, c, p, _, now), is_same(c)))),
             free: page_up(_, _, _, _, _, _, _, a.places_sum(c), places_was(c), places_is, a.places_before(), places_whole(live, c, p, had)),
