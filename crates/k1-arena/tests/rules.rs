@@ -757,6 +757,37 @@ fn equal_at_one_type_and_not_at_another() {
         }
     }
 
+    // Closed terms, which differ in nothing but the type that a λ takes.
+    let arrow = |t: &Expr| pi(t.clone(), pi(t.clone(), t.clone()));
+    let twice = |t: &Expr, body: Expr| lam(t.clone(), lam(t.clone(), body));
+    let square = |t: &Expr| sum(t.clone(), t.clone());
+    let held = |t: &Expr, id: u32, i| con(id + 1).app(t.clone()).app(v(i));
+    type Closed<'a> = (&'a str, Box<dyn Fn(&Expr) -> [Expr; 3] + 'a>);
+    let closed: Vec<Closed> = vec![
+        ("which argument", Box::new(|t| [arrow(t), twice(t, v(1)), twice(t, v(0))])),
+        ("which part", Box::new(|t| [pi(square(t), t.clone()), lam(square(t), Fst(v(0)).expr()), lam(square(t), Snd(v(0)).expr())])),
+        ("swapped", Box::new(|t| [pi(square(t), square(t)), lam(square(t), v(0)),
+            lam(square(t), pair(square(t), Snd(v(0)).expr(), Fst(v(0)).expr()))])),
+        ("in a constructor", Box::new(|t| [pi(t.clone(), pi(t.clone(), con(plain).app(t.clone()))),
+            twice(t, held(t, plain, 1)), twice(t, held(t, plain, 0))])),
+        ("in a structure", Box::new(|t| [pi(t.clone(), pi(t.clone(), con(eta).app(t.clone()))),
+            twice(t, held(t, eta, 1)), twice(t, held(t, eta, 0))])),
+        ("in a pair", Box::new(|t| {
+            let all = sum(arrow(t), nat());
+            [all.clone(), pair(all.clone(), twice(t, v(1)), lit(0)), pair(all, twice(t, v(0)), lit(0))]
+        })),
+    ];
+    let equal = |[t, a, b]: [Expr; 3]| (id(t.clone(), a.clone(), b), refl(t, a));
+    for (name, terms) in &closed {
+        for a in &any {
+            for b in &not {
+                w.k.takes(name, &both(equal(terms(a)), equal(terms(a))));
+                w.k.refuses(name, "then where it matters", &both(equal(terms(a)), equal(terms(b))), Mismatch);
+                w.k.refuses(name, "first where it matters", &both(equal(terms(b)), equal(terms(a))), Mismatch);
+            }
+        }
+    }
+
     // Values inside `Squash` are never compared, and then they are.
     let eq = |t: Expr, a: Expr, b: Expr| (id(t.clone(), a.clone(), b), refl(t, a));
     let squashed = || eq(Squash(nat()).expr(), sq(1), sq(2));
