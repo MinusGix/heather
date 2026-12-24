@@ -101,6 +101,7 @@ namespace Native {
                 lanes(_, o) => match o {
                     // The buffer may change.
                     load_lanes(_) => false,
+                    store_lanes(_) => false,
                     _ => true
                 },
                 _ => false

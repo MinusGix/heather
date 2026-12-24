@@ -49,7 +49,7 @@ namespace Mod {
                 have step: x * (y * product(t)) = y * (x * product(t)) := by ring;
                 step
             },
-            PTrans(xs, ys, zs, _, _) with (first, second) => trans(_, _, _, first, second),
+            PTrans(xs, ys, zs, _, _) with (first, second) => Eq::trans(first, second),
         }
     }
 

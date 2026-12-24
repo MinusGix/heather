@@ -7,6 +7,8 @@ import std::data::bitvec::core;
 import std::data::lanes::apart::{ Lanes::apart::alike_one, Lanes::apart::alike_two, Lanes::apart::first_of_two, Lanes::apart::known_of_two, Lanes::apart::known_with, Lanes::apart::one_of_two, Lanes::apart::second_of_two, Lanes::apart::swapped, Lanes::apart::two_of_two, Lanes::apart::with_known };
 import std::data::lanes::bits::{ Lanes::bits };
 import std::data::lanes::core::{ Lanes, Lanes::all, Lanes::any, Lanes::both, Lanes::each, Lanes::load, Lanes::together };
+import std::data::lanes::write::{ Lanes::put };
+import std::data::list::written::{ stored };
 import std::num::operators;
 import self::table;
 import self::value;
@@ -34,6 +36,11 @@ namespace Native {
             // The words of a buffer from place `k` on.
             theorem load(xs: List<BitVec(bits(w))>, i: BitVec(64), k: Nat, there: k + n <= len(xs), p: BitVec::toNat(i) == k): Computes(Op::lanes(n, LaneOp::load_lanes(w)), (xs, (i, ())), Lanes::load(xs, k, n, there)) {
                 (along(|k: Nat| k + n <= len(xs), flip(p), there), chain(mapped(|k: Nat| neighbours(n, xs, k), p), neighbours_are(n, xs, k, there)))
+            }
+
+            // They take the places from `k` on.
+            theorem store(xs: List<BitVec(bits(w))>, i: BitVec(64), x: Lanes<BitVec(bits(w)), n>, k: Nat, there: k + n <= len(xs), p: BitVec::toNat(i) == k): Computes(Op::lanes(n, LaneOp::store_lanes(w)), (xs, (i, (x, ()))), Lanes::put(xs, k, x, there)) {
+                (along(|k: Nat| k + n <= len(xs), flip(p), there), mapped(|k: Nat| stored(xs, k, x.items), p))
             }
 
             // All lanes together, for the operations that may take them in any order.
@@ -113,6 +120,8 @@ namespace Native {
     register native Form::lanes::all;
 
     register native Form::lanes::load;
+
+    register native Form::lanes::store;
 
     register native Form::lanes::sum;
 

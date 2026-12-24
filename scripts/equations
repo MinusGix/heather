@@ -214,7 +214,12 @@ def main():
             too long, and those with errors that weren't shown."""
             for f in files:
                 # The copy lies elsewhere, so what names a place relative to it, or itself, changes.
-                parts, text = f.relative_to(root).with_suffix("").parts, now[f][0]
+                text = now[f][0]
+                if not f.is_relative_to(root):
+                    # An example or a test, which only imports from the library.
+                    copies[f].write_text(text, encoding="utf-8")
+                    continue
+                parts = f.relative_to(root).with_suffix("").parts
                 for word, place in (("self", parts[:-1]), ("super", parts[:-2])):
                     text = re.sub(rf"(?m)^((?:export )?import ){word}::", "".join([r"\g<1>", *(p + "::" for p in place)]), text)
                 text = re.sub(rf"(?m)(?<![\w:]){'::'.join(parts)}::(?![^\n]*;\s*$)", copies[f].stem + "::", text)
@@ -238,12 +243,13 @@ def main():
                 if "of which these are the first" in text: unseen.update(set(batch) - seen | {f})
             return errors, slow, unseen
 
-        # The library as it was has to check, and that fills the cache.
+        # The library as it was has to check, and that fills the cache. An example may be there to be refused.
         failed, text = heather(args.paths)
-        if failed: sys.exit("the library has to check before:\n" + text[-3000:])
+        refused = {pathlib.Path(m[1]).resolve() for m in ERROR.finditer(text)}
+        if failed and (not refused or refused & set(tops)): sys.exit("the library has to check before:\n" + text[-3000:])
 
         # First the shortest form for every call, and the next one where there is an error.
-        n, todo, tried = 0, set(tops), collections.Counter()
+        n, todo, tried, alike = 0, set(tops), collections.Counter(), {}
         while todo:
             n += 1
             errors, slow, unseen = errors_in(todo)
@@ -256,7 +262,7 @@ def main():
             for f, places in errors.items():
                 text, calls = now[f]
                 change = set()
-                for at, _ in places:
+                for at, _ in places if f not in alike else ():
                     start, end = max(text.rfind("\n\n", 0, at), 0), text.find("\n\n", at)
                     here = [c for c in calls if start <= c[0] and (end < 0 or c[0] < end) and c[2].level < c[2].forms() - 1]
                     tried[f, start] += 1
@@ -266,7 +272,11 @@ def main():
                     pick = here if tried[f, start] > 1 else around[:1] or after[:1] or before[-1:]
                     change.update(c[2] for c in pick)
                 for s in change: s.level += 1
-                if not change and f not in unseen:
+                if not change and f not in unseen and alike.get(f, 0) < 2:
+                    # A function and the theorems about it may have to use the same form.
+                    alike[f] = alike.get(f, 0) + 1
+                    for _, _, s in calls: s.level = min(alike[f], s.forms() - 1)
+                elif not change and f not in unseen:
                     given_up.append(f)
                     at, message = places[0]
                     reasons[f] = f"{text.count(chr(10), 0, at) + 1}: {message}"
@@ -277,7 +287,7 @@ def main():
         # An error isn't always at the call that causes it. So each call with a longer form is tried again
         # by itself, one of a declaration at a time.
         left = collections.defaultdict(list)
-        for f in set(tops) - set(given_up):
+        for f in set(tops) - set(given_up) - set(alike):
             for _, _, s in now[f][1]:
                 for level in range(s.least, s.level):
                     if not s.forced: left[f, old[f].count("\n\n", 0, s.start)].append((s, level))
@@ -310,13 +320,23 @@ def main():
                     if not left[key]: del left[key]
             for f in files: now[f] = render(old[f], tops[f])
             print(f"again {n}: {better} of {len(trial)} calls get a shorter form", flush=True)
-        # Nothing goes out that wasn't checked as it is now.
-        while True:
-            errors, slow, unseen = errors_in(set(tops) - set(given_up))
-            if not (errors or slow or unseen): break
-            for f in slow | unseen | set(errors):
-                given_up.append(f)
-                reasons[f] = " has an error at the end"
+        # Nothing goes out that wasn't checked as it is now. Calls that were shortened one after the
+        # other can still get in each other's way, and then their declaration gets the longest forms.
+        todo = set(tops) - set(given_up)
+        while todo:
+            errors, slow, unseen = errors_in(todo)
+            for f in slow | set(errors):
+                body, calls = now[f]
+                change = []
+                for at, _ in errors.get(f, [(0, "")]):
+                    start, end = max(body.rfind("\n\n", 0, at), 0), body.find("\n\n", at)
+                    change += [c[2] for c in calls if (f in slow or start <= c[0] and (end < 0 or c[0] < end)) and c[2].level < c[2].forms() - 1]
+                for s in change: s.level = s.forms() - 1
+                now[f] = render(old[f], tops[f])
+                if not change:
+                    given_up.append(f)
+                    reasons[f] = f"{body.count(chr(10), 0, errors[f][0][0]) + 1}: {errors[f][0][1]}, at the end" if f in errors else " took too long, at the end"
+            todo = (slow | unseen | set(errors)) - set(given_up)
     for f in given_up: del tops[f], now[f]
     for f in tops: f.write_text(now[f][0], encoding="utf-8")
     # Now all of them together. A statement can be written differently than before, by the same issue,
@@ -326,7 +346,8 @@ def main():
             [HERE / "capped", args.heather, "check", "--root", root, "--cache", args.cache, *args.paths],
             capture_output=True, text=True, env={**os.environ, "MEMORY_GIB": "40", "CPU_SECONDS": "3000"}))
         change = {}
-        for m in ERROR.finditer(text) if failed else ():
+        wrong = [m for m in ERROR.finditer(text) if pathlib.Path(m[1]).resolve() not in refused] if failed else []
+        for m in wrong:
             f = pathlib.Path(m[1]).resolve()
             if f not in tops: continue
             body, calls = now[f]
@@ -340,12 +361,12 @@ def main():
             for s in calls: s.level = s.forms() - 1
             now[f] = render(old[f], tops[f])
             f.write_text(now[f][0], encoding="utf-8")
-    if failed: print("still wrong, by hand:\n  " + "\n  ".join(dict.fromkeys(m[0][:200] for m in ERROR.finditer(text))))
+    if wrong: print("still wrong, by hand:\n  " + "\n  ".join(dict.fromkeys(m[0][:200] for m in wrong)))
     levels = collections.Counter((s.name in SYMM, s.level) for f in tops for _, _, s in now[f][1])
     print("h instead of flip(h):", levels[True, 0], " h.symm:", levels[True, 1], " Eq::symm(h):", levels[True, 2])
     print("h.trans(g):", levels[False, 0], " Eq::trans(h, g):", levels[False, 1])
     for message, count in why.most_common(12): print(f"{count:6} tries: {message}")
-    for f in given_up: print(f"not changed: {f.relative_to(root)}:{reasons.get(f, ' too slow')}")
+    for f in given_up: print(f"not changed: {os.path.relpath(f)}:{reasons.get(f, ' too slow')}")
     print("Now `heather fmt --write`, and check everything.")
 
 

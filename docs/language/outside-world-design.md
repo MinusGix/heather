@@ -868,7 +868,7 @@ The queues themselves come from `mmap` of the ring, or, since Linux 6.5, lie in 
 
 Minus, 2026-12-24: "We don't want panics. Result. Println should give result too." So `write` returns `Result<Unit, Error>`, and so does everything that prints. This is the design for `std::world`. The library still has the old way (§13).
 
-**Proved, without axioms:** [`write_errors.hthr`](../../examples/compiler-sketch/write_errors.hthr) has all of it, for `cat`, for `cat` behind a buffer and for `grep`. Its programs are written with `match`, since `?` and `return` aren't built. [`cat-after.hthr`](../library/cat-after.hthr) shows how they will look.
+**Proved, without axioms:** [`write_errors.hthr`](../../examples/compiler-sketch/write_errors.hthr) has all of it, for `cat`, for `cat` behind a buffer and for `grep`. Its programs are written with `match`, since `?` and `return` aren't merged yet. They were tried with both as well ([below](#with--and-return)). [`cat-after.hthr`](../library/cat-after.hthr) shows how they will look.
 
 ### What a write promises
 
@@ -996,7 +996,7 @@ fn Copied<W: Write>(trouble: Option<Error>, shown: Text, was, out: W, answer: Re
 
 ### `main`
 
-`main` returns `Result<u8, Error>`. What stands around it:
+`main` returns `Result<u8, Error>`, or `Result<Unit, Error>` if it has no status of its own. Then `Ok` is 0. What stands around it:
 
 - **`Ok(status)`:** the output is closed. If that worked, the status is `status`.
 - **`Err(why)`, or a trouble that only `close` tells:** `cat: no space left` on `errors`, and status 1. Today the second case ends with status 1 and says nothing. The name is the one that the program was started with (question 158).
@@ -1018,4 +1018,60 @@ One difference to GNU's `cat`: if the line on `errors` can't be written, ours st
 
 `Given` and its theorems are new, and `Takes` in [`linux.hthr`](../../lib/std/world/linux.hthr) needs another name, since `takes` now says that there is room.
 
-**It should be built after `?` and `return`** ([the issue](../../issues/question-mark-leaves-early.md)). Without them each `write` is a `match`. The programs would get uglier, only to be written once more.
+**`Output` and `Errors`,** which a compiled `fn main` gets ([`output.hthr`](../../lib/std/world/output.hthr)), become instances of `Write`. The first program that anybody sees throws away what Linux answered today:
+
+```heather
+fn main(out: &mut Output) { let _ := out.send(b"Hello!\n"); }                            // now
+fn main(out: &mut Output) → Result<Unit, Error> { out.write(b"Hello!\n") }               // then
+```
+
+`Output::write` is there already and means something else: one call, and the word that Linux answers. That one needs another name, since `out.write(…)` finds it and not the one of the class (tried). The compiler has the code for it (`write::native` in `lib/native/lent.hthr`), so its thread makes this change, or agrees to it.
+
+### With `?` and `return`
+
+**It should be built after `?` and `return`,** which are on `claude/early-return` ([the issue](../../issues/question-mark-leaves-early.md)). Without them each `write` is a `match`. The programs would get uglier, only to be written once more.
+
+On 24 December 2026 the prototype was tried with that branch (c5b8da96b) merged in, but only there. These took the place of the functions that call themselves, for `grep` too:
+
+```heather
+fn copy<W: Write>(from: Pieces, to: &mut W) → Result<Unit, CopyError> {
+    for piece in from {
+        let t := piece.map_err(CopyError::reading)?;
+        to.write(t).map_err(CopyError::writing)?;
+    }
+    Ok(())
+}
+
+fn cat<D: Files, O: Write, E: Write>(disk: &mut D, names: List<Text>, out: &mut O, errors: &mut E) → Result<Bool, Error> {
+    let mut fine := true;
+    for name in names {
+        match print_file(&mut disk, name, &mut out) {
+            Ok(_) => {},
+            Err(CopyError::writing(why)) => {
+                return Err(why);
+            },
+            Err(CopyError::reading(why)) => {
+                errors.write(line(name, why))?;
+                fine := false;
+            },
+        }
+    }
+    Ok(fine)
+}
+```
+
+All 102 declarations checked, without axioms. What the proofs needed:
+
+- **One theorem for each loop, which says what one round does.** Its proof is one line. The induction then has the same cases as before:
+
+  ```heather
+  theorem copy_next<W: Write>(t: Text, rest: Pieces, to: W): copy(Cons(Ok(t), rest), to) = match W.write(to, t) {
+      (Ok(_), after) => copy(rest, after),
+      (Err(why), after) => (Err(CopyError::writing(why)), after),
+  } { by ground(copy, copy::loop_eq) }
+  ```
+
+  `loop_eq` says the same about `Loop::run`, `Leaving::then`, `Stay` and `Leave`, which nobody wants to read in a goal. **A `for` could give this theorem by itself,** since it is only the round, written down once more.
+- **A name for the loop when it is halfway.** `cat` starts with `fine := true`, and after a bad file the rest runs with `false`. So the induction is about `cat_from(fine, …)`, the loop from any `fine` on, and that had to be written by hand (16 lines).
+- `cat_tells`, `cat_joins` and `cat_quiet` stayed as they were, and `buffer_gives` but for a word in its statement (`Gives(true, …)`).
+- One bug: [`ground` after `rw` with `loop_eq`](../../issues/ground-after-loop-eq-of-a-loop-that-leaves.md).

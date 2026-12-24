@@ -1,6 +1,6 @@
 # add_big: a carry from one word to the next
 
-2026-12-24 15:57 UTC, commit a3092a424  
+2026-12-24 16:43 UTC, commit 5bda407bb  
 Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
@@ -10,11 +10,11 @@ Cycles for one word: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 1,024 | 3.90 (4.02) | 3.95 (4.01) | 3.95 (4.01) | 3.41 (3.52) |
-| 65,536 | 3.95 (3.97) | 3.86 (3.92) | 3.75 (3.92) | 3.33 (3.43) |
-| 1,048,576 | 4.25 (4.36) | 5.35 (5.51) | 5.56 (5.70) | 3.70 (3.90) |
-| instructions | 16.30 | 12.02 | 12.02 | 5.05 |
-| bytes of code | 495 | 67 | 67 | 91 |
+| 1,024 | 3.99 (4.02) | 3.88 (4.00) | 3.98 (4.00) | 3.49 (3.52) |
+| 65,536 | 3.92 (3.92) | 3.70 (3.91) | 3.90 (3.92) | 3.41 (3.42) |
+| 1,048,576 | 4.45 (4.53) | 5.23 (5.65) | 4.86 (5.29) | 3.70 (4.11) |
+| instructions | 16.29 | 12.02 | 12.02 | 5.05 |
+| bytes of code | 494 | 67 | 67 | 91 |
 
 The compiler refuses `add_big`:
 
@@ -220,7 +220,6 @@ L16:
        ·  add rsp,0x10
        ·  ret
 a call starts here:
-       ·  cld
        ·  call L7
        ·  cmp eax,0x0
        ·  jne L17
@@ -230,7 +229,7 @@ L17:
        ·  cmp eax,0x0
        ·  jne L1
           ud2
-          nop
+          xchg ax,ax
 ```
 
-`instructions` in bench/programs.toml is 16.30 for this machine code.
+`instructions` in bench/programs.toml is 16.29 for this machine code.

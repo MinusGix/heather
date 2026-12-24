@@ -132,6 +132,16 @@ namespace Native {
 
         fn load_code(r: At, d, count: Nat) → List<WordIns> { code_for(λ q => VecOp::vec_load(further(r, q)), d, count) }
 
+        // From register `q` on.
+        fn store_from(r: At, x: Registers, count: Nat) → Nat → List<WordIns> {
+            match count {
+                Zero => λ _ => Nil,
+                Succ(_) with (rest) => λ q => Cons(WordIns::vector(VecIns::vec_store(further(r, q), register(x, q))), rest(Succ(q)))
+            }
+        }
+
+        fn store_code(r: At, x: Registers, count: Nat) → List<WordIns> { store_from(r, x, count)(0) }
+
         // ## The same word in every lane
         // One register does for the whole value. The words from `d` on are free. PSHUFD repeats 32 or 64 bits,
         // so 8 and 16 bits are doubled first.
