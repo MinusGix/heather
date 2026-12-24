@@ -778,7 +778,7 @@ namespace Native {
         }
     }
 
-    theorem op_agrees(can: Nat → Bool, touch: Nat → List<Nat>, { ts: Scope() }, ds: Table<Desc>, now: Versions(), n: Nat, o: Op, xs: Places(ts, takes(o)), ok: (choose_op(can, touch, o, place_descs(takes(o), ds, now)(xs), now, n)).ok = true): OpAgrees(o, choose_op(can, touch, o, place_descs(takes(o), ds, now)(xs), now, n), first_area(areas_of(takes(o), ds)(xs)), touch) {
+    theorem op_agrees(ahead: Bool, can: Nat → Bool, touch: Nat → List<Nat>, { ts: Scope() }, ds: Table<Desc>, now: Versions(), n: Nat, o: Op, xs: Places(ts, takes(o)), ok: (choose_op(ahead, can, touch, o, place_descs(takes(o), ds, now)(xs), now, n)).ok = true): OpAgrees(o, choose_op(ahead, can, touch, o, place_descs(takes(o), ds, now)(xs), now, n), first_area(areas_of(takes(o), ds)(xs)), touch) {
         let wrote_ := λ(x: Chosen) => x.wrote;
         match o generalizing (xs, ok) {
             word(_, _) => OpAgrees::mk(Refl(), λ bad => impossible_ft(bad)),
@@ -814,12 +814,23 @@ namespace Native {
             signed_resize(v, w) => OpAgrees::mk(way_same(wrote_, narrower(v, w), _, _, Nil, Refl(), Refl()), λ bad => impossible_ft(bad)),
             word_of_bit(_) => OpAgrees::mk(Refl(), λ bad => impossible_ft(bad)),
             bit_of_word(_) => OpAgrees::mk(Refl(), λ bad => impossible_ft(bad)),
-            load(_) => OpAgrees::mk(Refl(), λ bad => impossible_ft(bad)),
-            store(_) => {
-                let e := still_area(now, or_gone(Table::get(ds, xs.fst.n)), (both_true(_, _, (both_true(_, _, ok)).fst)).fst);
-                OpAgrees::mk(map_eq(touch, _, _, e), λ _ => e)
+            load(_) => match ahead generalizing (ok) {
+                true => OpAgrees::mk(Refl(), λ bad => impossible_ft(bad)),
+                false => OpAgrees::mk(Refl(), λ bad => impossible_ft(bad))
+            },
+            store(_) => match ahead generalizing (ok) {
+                true => {
+                    let e := still_area(now, or_gone(Table::get(ds, xs.fst.n)), (both_true(_, _, (both_true(_, _, ok)).fst)).fst);
+                    OpAgrees::mk(map_eq(touch, _, _, e), λ _ => e)
+                },
+                false => {
+                    let e := still_area(now, or_gone(Table::get(ds, xs.fst.n)), (both_true(_, _, (both_true(_, _, ok)).fst)).fst);
+                    OpAgrees::mk(map_eq(touch, _, _, e), λ _ => e)
+                }
             },
             size(_) => OpAgrees::mk(Refl(), λ bad => impossible_ft(bad)),
+            prefix(_) => OpAgrees::mk(Refl(), λ _ => still_area(now, or_gone(Table::get(ds, xs.fst.n)), (both_true(_, _, ok)).fst)),
+            suffix(_) => OpAgrees::mk(Refl(), λ _ => still_area(now, or_gone(Table::get(ds, xs.fst.n)), (both_true(_, _, ok)).fst)),
             known => OpAgrees::mk(Refl(), λ bad => impossible_ft(bad)),
             random => OpAgrees::mk(Refl(), λ bad => impossible_ft(bad))
         }
@@ -1081,13 +1092,13 @@ namespace Native {
         either_(_)
     }
 
-    theorem set_agrees({ ts: Scope() }, can: Nat → Bool, names: Names(), k: Nat, ds: Table<Desc>, size: ds.size = ts.size, now: Versions(), n: Nat, all: List<BitVec(8)>, o: Op, xs: Places(ts, takes(o)), then: Nat → Table<Desc> → Versions() → Picked, s: Seen(), rest: (m: Nat) → (ds': Table<Desc>) → (now': Versions()) → SameAreas(Table::push(ts, gives(o)), ds', Table::push(ds, Desc::buffer(Buf::mk(zero_arg(), zero_arg(), first_area(areas_of(takes(o), ds)(xs)), 0)))) → (then(m, ds', now')).ok = true → Agreed(k, then(m, ds', now'), s), ok: (with_op(constant_of(o), choose_op(can, contacts(names), o, place_descs(takes(o), ds, now)(xs), now, n), all, n, ds, now, then)).ok = true): Agreed(k, with_op(constant_of(o), choose_op(can, contacts(names), o, place_descs(takes(o), ds, now)(xs), now, n), all, n, ds, now, then), op_seen(o, contacts(names, first_area(areas_of(takes(o), ds)(xs))), s)) {
-        let x := choose_op(can, contacts(names), o, place_descs(takes(o), ds, now)(xs), now, n);
+    theorem set_agrees({ ts: Scope() }, ahead: Bool, can: Nat → Bool, names: Names(), k: Nat, ds: Table<Desc>, size: ds.size = ts.size, now: Versions(), n: Nat, all: List<BitVec(8)>, o: Op, xs: Places(ts, takes(o)), then: Nat → Table<Desc> → Versions() → Picked, s: Seen(), rest: (m: Nat) → (ds': Table<Desc>) → (now': Versions()) → SameAreas(Table::push(ts, gives(o)), ds', Table::push(ds, Desc::buffer(Buf::mk(zero_arg(), zero_arg(), first_area(areas_of(takes(o), ds)(xs)), 0)))) → (then(m, ds', now')).ok = true → Agreed(k, then(m, ds', now'), s), ok: (with_op(constant_of(o), choose_op(ahead, can, contacts(names), o, place_descs(takes(o), ds, now)(xs), now, n), all, n, ds, now, then)).ok = true): Agreed(k, with_op(constant_of(o), choose_op(ahead, can, contacts(names), o, place_descs(takes(o), ds, now)(xs), now, n), all, n, ds, now, then), op_seen(o, contacts(names, first_area(areas_of(takes(o), ds)(xs))), s)) {
+        let x := choose_op(ahead, can, contacts(names), o, place_descs(takes(o), ds, now)(xs), now, n);
         let a := first_area(areas_of(takes(o), ds)(xs));
         have by_: ((c: Option<Constant>) → constant_of(o) = c → (with_op(c, x, all, n, ds, now, then)).ok = true → Agreed(k, with_op(c, x, all, n, ds, now, then), op_seen(o, contacts(names, a), s))) := λ c => match c {
             None => λ _ ok => {
                 let b := both_true(_, _, ok);
-                let it := op_agrees(can, contacts(names), ds, now, n, o, xs, b.fst);
+                let it := op_agrees(ahead, can, contacts(names), ds, now, n, o, xs, b.fst);
                 let r := rest(x.next, Table::push(ds, x.desc), bump_all(now, x.wrote), same_push(ts, ds, ds, same_table(ts, ds, size), gives(o), _, _, it.desc), b.snd);
                 (r.fst, eq_subst_l(λ(ws: List<Nat>) => All_told(k, marks_after(ws, (then(x.next, Table::push(ds, x.desc), bump_all(now, x.wrote))).wrote), op_seen(o, contacts(names, a), s)), it.wrote, told_op(k, o, contacts(names, a), _, s, r.snd)))
             },
@@ -1108,29 +1119,29 @@ namespace Native {
     // ## Whole code
     // **The translation agrees with what `see` said**, for all code and whatever is known
     // before it, if the labels have room for what `see` said goes there.
-    theorem agrees(sums: Routine → Summary, few: Nat, may: Nat → Bool, all: List<BitVec(8)>, { outs: Ways() }, { ts: Scope() }, c: Native::Code(outs, ts)): (n, k: Nat) → (names: Names()) → (ds: Table<Desc>) → (now: Versions()) → (ways: Nat → Way) → ds.size = ts.size → ((l: Nat) → (ways(l)).next <= k) → (select_code(sums, few, may, all, c)(n, k, names, ds, now, ways)).ok = true → All_welcome(outs, ways, see(sums, c)(ds, names, k)) → Agreed(k, select_code(sums, few, may, all, c)(n, k, names, ds, now, ways), see(sums, c)(ds, names, k)) {
+    theorem agrees(sums: Routine → Summary, few: Nat, may: Nat → Bool, all: List<BitVec(8)>, { outs: Ways() }, { ts: Scope() }, c: Native::Code(outs, ts)): (ahead: Ahead) → (n, k: Nat) → (names: Names()) → (ds: Table<Desc>) → (now: Versions()) → (ways: Nat → Way) → ds.size = ts.size → ((l: Nat) → (ways(l)).next <= k) → (select_code(sums, few, may, all, c)(ahead, n, k, names, ds, now, ways)).ok = true → All_welcome(outs, ways, see(sums, c)(ds, names, k)) → Agreed(k, select_code(sums, few, may, all, c)(ahead, n, k, names, ds, now, ways), see(sums, c)(ds, names, k)) {
         match c {
-            jump(outs, ts, us, l, xs) => λ n k names ds now ways size small ok h => {
+            jump(outs, ts, us, l, xs) => λ ahead n k names ds now ways size small ok h => {
                 let at_ := place_descs(us, ds, now)(xs);
                 let e := sent_as_seen(ds, now, us)(xs, (ways(label_number(l))).base, n, (both_true(_, _, ok)).fst);
                 let seen := λ(sent: List<Nat>) => seen_only(label_number(l), homes_sent(names, sent, sent)(0));
                 eq_subst_r(λ(sent: List<Nat>) => Agreed(k, go_to(names, us, l, at_, ways(label_number(l)), n), seen(sent)), e, go_agrees(names, us, l, at_, ways, n, k, eq_subst_l(λ(sent: List<Nat>) => All_welcome(outs, ways, seen(sent)), e, h)))
             },
-            set(outs, ts, o, xs, rest) with (ih) => λ n k names ds now ways size small ok h => {
+            set(outs, ts, o, xs, rest) with (ih) => λ ahead n k names ds now ways size small ok h => {
                 let a := first_area(areas_of(takes(o), ds)(xs));
                 let new := Table::push(ds, Desc::buffer(Buf::mk(zero_arg(), zero_arg(), a, 0)));
                 let s := see(sums, rest)(new, names, k);
                 let w := welcome_op(outs, ways, o, contacts(names, a), s, h);
-                set_agrees(may_through(few, may, names), names, k, ds, size, now, n, all, o, xs, λ n ds now => select_code(sums, few, may, all, rest)(n, k, names, ds, now, ways), s, λ m ds' now' same_ ok => {
+                set_agrees(is_ahead(ahead, o, spot_of(o)(xs)), may_through(few, may, names), names, k, ds, size, now, n, all, o, xs, λ n ds now => select_code(sums, few, may, all, rest)(ahead, n, k, names, ds, now, ways), s, λ m ds' now' same_ ok => {
                     let e := see_same(sums, rest, ds', new, same_, names, k);
-                    eq_subst_r(λ(x: Seen()) => Agreed(k, select_code(sums, few, may, all, rest)(m, k, names, ds', now', ways), x), e, ih(m, k, names, ds', now', ways, same_.size, small, ok, eq_subst_l(λ(x: Seen()) => All_welcome(outs, ways, x), e, w)))
+                    eq_subst_r(λ(x: Seen()) => Agreed(k, select_code(sums, few, may, all, rest)(ahead, m, k, names, ds', now', ways), x), e, ih(ahead, m, k, names, ds', now', ways, same_.size, small, ok, eq_subst_l(λ(x: Seen()) => All_welcome(outs, ways, x), e, w)))
                 }, ok)
             },
-            branch(outs, ts, x, one, two) with (ih, ih') => λ n k names ds now ways size small ok h => {
+            branch(outs, ts, x, one, two) with (ih, ih') => λ ahead n k names ds now ways size small ok h => {
                 let w := all_welcome_either(outs, ways, _, _, h);
-                two_ways_agree(k, desc_at(ds, now, x.n), _, _, _, _, ok, λ ok => ih(n, k, names, ds, now, ways, size, small, ok, w.fst), λ ok => ih'(n, k, names, ds, now, ways, size, small, ok, w.snd))
+                two_ways_agree(k, desc_at(ds, now, x.n), _, _, _, _, ok, λ ok => ih(ahead, n, k, names, ds, now, ways, size, small, ok, w.fst), λ ok => ih'(ahead, n, k, names, ds, now, ways, size, small, ok, w.snd))
             },
-            block(outs, ts, us, first, then) with (ih, ih') => λ n k names ds now ways size small ok h => {
+            block(outs, ts, us, first, then) with (ih, ih') => λ ahead n k names ds now ways size small ok h => {
                 let b := both_true(_, _, ok);
                 let m := after_params(us)(n);
                 let next := k + buffers_in(us);
@@ -1140,22 +1151,22 @@ namespace Native {
                 let x := exit_to(seen)(0);
                 let to := names_with(names, k, homes_of(x));
                 let ways' := with_way(Way::mk(n, k, to), ways);
-                let a := select_code(sums, few, may, all, first)(m, k, names, ds, now, ways');
+                let a := select_code(sums, few, may, all, first)(ahead, m, k, names, ds, now, ways');
                 let later := bump_all(now, only_below(k, areas_in(mark_at(a.wrote)(0))));
                 let ds' := push_params(us, later)(ds, n, own);
                 let plain := push_params(us, Nil)(ds, 0, own);
                 let s := λ(homes: Homes()) => see(sums, then)(plain, names_with(names, k, homes), next);
-                let one := ih(m, k, names, ds, now, ways', size, λ l => match l {
+                let one := ih(ahead, m, k, names, ds, now, ways', size, λ l => match l {
                     Zero => le_refl(k),
                     Succ(l) => small(l)
                 }, b.fst, all_welcome_in(outs, ways, us, Way::mk(n, k, to), seen, welcome_from(Way::mk(n, k, to), buffers_in(us), x, named_allows(k, names, homes_of(x), buffers_in(us))), welcome_first(outs, ways, k, seen, s, x, h)));
                 let same_ := same_params(later, Nil, us)(ts, ds, ds, n, 0, own, same_table(ts, ds, size));
-                block_agrees(outs, ways, k, next, up, small, a, select_code(sums, few, may, all, then)(m, next, to, ds', later, ways), seen, s, x, Refl(), one, h, b.snd, λ e is_ ok w => {
+                block_agrees(outs, ways, k, next, up, small, a, select_code(sums, few, may, all, then)(ahead, m, next, to, ds', later, ways), seen, s, x, Refl(), one, h, b.snd, λ e is_ ok w => {
                     have same_seen: see(sums, then)(ds', to, next) = s(e.homes) := chain(see_same(sums, then, ds', plain, same_, to, next), map_eq(λ(x: Option<Exit>) => s(homes_of(x)), _, _, is_));
-                    eq_subst_r(λ(xs: Seen()) => Agreed(next, select_code(sums, few, may, all, then)(m, next, to, ds', later, ways), xs), same_seen, ih'(m, next, to, ds', later, ways, same_.size, λ l => le_trans(_, _, _, small(l), up), ok, eq_subst_l(λ(xs: Seen()) => All_welcome(outs, ways, xs), same_seen, w)))
+                    eq_subst_r(λ(xs: Seen()) => Agreed(next, select_code(sums, few, may, all, then)(ahead, m, next, to, ds', later, ways), xs), same_seen, ih'(ahead, m, next, to, ds', later, ways, same_.size, λ l => le_trans(_, _, _, small(l), up), ok, eq_subst_l(λ(xs: Seen()) => All_welcome(outs, ways, xs), same_seen, w)))
                 })
             },
-            repeat(outs, ts, us, begin_, body) with (ih) => λ n k names ds now ways size small ok h => {
+            repeat(outs, ts, us, begin_, body) with (ih) => λ ahead n k names ds now ways size small ok h => {
                 let b := both_true(_, _, ok);
                 let m := after_params(us)(n);
                 let next := k + buffers_in(us);
@@ -1177,12 +1188,12 @@ namespace Native {
                 let ds' := push_params(us, later)(ds, n, own);
                 let w := Way::mk(n, k, to);
                 let ways' := with_way(w, ways);
-                let a := select_code(sums, few, may, all, body)(m, next, to, ds', later, ways');
+                let a := select_code(sums, few, may, all, body)(ahead_in(ts.size, body), m, next, to, ds', later, ways');
                 let same_ := same_params(later, Nil, us)(ts, ds, ds, n, 0, own, same_table(ts, ds, size));
                 have room: Allows(k, to, buffers_in(us), look.fst) := named_allows(k, names, look.fst, buffers_in(us));
                 have same_seen: see(sums, body)(ds', to, next) = look.snd := chain(see_same(sums, body, ds', plain, same_, to, next), flip(it.seen));
                 have inside: All_welcome(Cons(us, outs), ways', look.snd) := all_welcome_in(outs, ways, us, w, look.snd, welcome_from(w, buffers_in(us), _, allows_less(k, to, buffers_in(us), _, _, it.again, room)), all_welcome_after(outs, ways, _, _, all_welcome_below(outs, ways, k, small, _, eq_subst_l(λ(sent: List<Nat>) => All_welcome(outs, ways, seen(sent)), e, h))));
-                have done: Agreed(next, a, look.snd) := eq_subst_r(λ(xs: Seen()) => Agreed(next, a, xs), same_seen, ih(m, next, to, ds', later, ways', same_.size, λ l => match l {
+                have done: Agreed(next, a, look.snd) := eq_subst_r(λ(xs: Seen()) => Agreed(next, a, xs), same_seen, ih(ahead_in(ts.size, body), m, next, to, ds', later, ways', same_.size, λ l => match l {
                     Zero => up,
                     Succ(l) => le_trans(_, _, _, small(l), up)
                 }, b.snd, eq_subst_l(λ(xs: Seen()) => All_welcome(Cons(us, outs), ways', xs), same_seen, inside)));
@@ -1191,9 +1202,9 @@ namespace Native {
                     let low_ := below_small(k, i, areas_in(mark_at(a.wrote)(0)))(on);
                     below_stays(k, i, _, low_, told_in(next, _, _, done.snd(0), i, lt_of_lt_of_le(_, _, _, low_, up), below_was(k, i, _, low_, on)))
                 });
-                eq_subst_r(λ(xs: List<Nat>) => Agreed(k, select_code(sums, few, may, all, Native::Code::repeat(outs, ts, us, begin_, body))(n, k, names, ds, now, ways), seen(xs)), e, (both_hold(_, _, both_hold(_, _, fit, changed), done.fst), all_told_inner(k, next, up, wrote, _, λ i low_ on => below_was(k, i, _, low_, on), _, _, all_told_out(next, a.wrote, look.snd, done.snd))))
+                eq_subst_r(λ(xs: List<Nat>) => Agreed(k, select_code(sums, few, may, all, Native::Code::repeat(outs, ts, us, begin_, body))(ahead, n, k, names, ds, now, ways), seen(xs)), e, (both_hold(_, _, both_hold(_, _, fit, changed), done.fst), all_told_inner(k, next, up, wrote, _, λ i low_ on => below_was(k, i, _, low_, on), _, _, all_told_out(next, a.wrote, look.snd, done.snd))))
             },
-            call(outs, ts, f, xs, ls) => λ n k names ds now ways size small ok h => {
+            call(outs, ts, f, xs, ls) => λ ahead n k names ds now ways size small ok h => {
                 let us := f.params;
                 let it := sums(f);
                 let at_ := place_descs(us, ds, now)(xs);
@@ -1205,7 +1216,7 @@ namespace Native {
                 let e := sent_as_seen(ds, now, us)(xs, n, after_params(us)(n), b.fst);
                 let seen := λ(sent: List<Nat>) => seen_after(all_contacts(names, numbered(sent), it.wrote), see_routes(names, k, numbered(sent), f.ways)(ls, it.back));
                 let r := routes_agree(names, k, numbered(sent), ways, small, x.next, x.next + results_from(f.ways), x.next + results_count(f), f.ways)(ls, 0, it.back, all_welcome_after(outs, ways, _, _, eq_subst_l(λ(sent: List<Nat>) => All_welcome(outs, ways, seen(sent)), e, h)), last.snd);
-                eq_subst_r(λ(xs': List<Nat>) => Agreed(k, select_code(sums, few, may, all, Native::Code::call(outs, ts, f, xs, ls))(n, k, names, ds, now, ways), seen(xs')), e, (r.fst, all_told_after(k, _, _, λ _ _ on => on, _, _, r.snd)))
+                eq_subst_r(λ(xs': List<Nat>) => Agreed(k, select_code(sums, few, may, all, Native::Code::call(outs, ts, f, xs, ls))(ahead, n, k, names, ds, now, ways), seen(xs')), e, (r.fst, all_told_after(k, _, _, λ _ _ on => on, _, _, r.snd)))
             }
         }
     }

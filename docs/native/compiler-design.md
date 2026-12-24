@@ -1226,6 +1226,7 @@ addresses, and a jump may go to each. At each of them the same code follows.
 So the order can come from anywhere, as the plan for the registers does. `good_order` in [order.hthr](../../lib/native/machine/order.hthr) proposes one, and nothing is proved about it:
 
 - In a loop, the pieces up to the first test that can leave it move to the end. If they have at most five instructions, they also stay where they were, so that nothing has to jump to the test at the start. Otherwise the loop starts with a jump.
+- If these pieces have at most two instructions, they also stand at the end of each arm that goes back to the start. So a round has one jump that is taken, whichever arm it goes through. In `utf8_valid`, a letter took 3.8 cycles before and takes 1.7 now.
 - Pieces in a loop from which no way leads back to its start go behind the loop. An example is the arm that has found something, and returns.
 - All other pieces stay in the order in which they were written.
 
@@ -1248,6 +1249,10 @@ theorem clear_after(o: WordOp, s: Mach): Clear_from(high_after(o), op_value(o, s
 
 A description has this with it, `narrow(a, high)`, and `resize` from `v` to `w` bits makes no code if `high` is at most `v`. The theorem that every operation gives a right description has a second half for it, so no operation needs a case of its own
 there. This isn't known across labels. A total of 32 bits that a loop hands on, and that is made longer after the loop, costs one instruction there.
+
+### The direction flag
+
+String instructions such as `rep movsb` go down in memory if the flag DF is set. No instruction of ours sets it, and the frame remembers what it was at the call (`down`). So each step proves: if DF was clear at the call, it still is. A caller in C counts on that, and nothing is assumed about the caller. Where the `cld` stands that makes sure of it is [question 163](x86-instructions.md#who-makes-sure-that-the-direction-flag-is-clear).
 
 ### `sum`, through every stage
 
@@ -1541,13 +1546,13 @@ Functions of 8 to 11 words that call each other in a loop, with arguments that g
 
 #### System calls
 
-*Built for writing (2026-12-24).* A program that writes to a file makes a system call. The first idea was an operation for it, with a case in every stage. It takes less: **a system call is a routine.**
+*Built for writing and reading (2026-12-24).* A program that writes to a file makes a system call. The first idea was an operation for it, with a case in every stage. It takes less: **a system call is a routine.**
 
 ```heather
 fn send_all(out: Out, t: List<u8>) → Out   // calls the routine `write`, in a loop
 ```
 
-`write` is a routine like `mix`, but its code isn't compiled. It is written by hand, once, with its own proof (`machine/given_right`):
+`write` is a routine like `mix`, but its code isn't compiled. It is written by hand. One proof does for every call of this shape, two numbers, `syscall` and `ret` (`call_serves` in `machine/given_right`):
 
 ```
 write:  mov  edi, 1        the output. The errors are 2
@@ -1597,8 +1602,38 @@ This goes from `Thing::ask` to the bytes. The two answers and the output after t
 
 *Refused:* a function for C that makes a system call. C would get a number that doesn't depend on the arguments alone, and the statement about such functions has no place for that. An object file tests it for each routine (`asks_nothing`).
 
-**What is left.** `read` doesn't make these calls yet: `out.send(t)` has to become the routine `write`. The routine `read` changes a buffer of its caller, so its summary names that buffer beside the input, and Linux has to leave everything else as it was. The start of a program and its exit are there, by hand, in
-[`Programs/Hello`](../../lib/x86/Thread/Programs/Hello.hthr). Then comes the step from `Walk` to `Proceeds`.
+#### A whole program
+
+*Built (2026-12-24)*, in [`machine/main`](../../lib/native/machine/main.hthr) and [`whole`](../../lib/native/whole.hthr). Linux doesn't call a program. It starts a thread at one address, with the stack full of arguments. So a whole program has a few instructions
+of its own in front:
+
+```
+lea  rsp, [rsp - 4096]     room for a buffer, if the program wants one
+mov  rdi, rsp              where it is
+mov  esi, 4096             and how long
+call main
+mov  eax, 231              the number of `exit_group`
+xor  edi, edi
+syscall
+```
+
+`Standalone` says what such a program is: its routines, which one is `main`, how large its buffer is, and which things of the outside it is lent. `main` is an ordinary function from the things before to the things afterwards. What was in the buffer at first isn't known, so the theorem
+about `main` has to hold for whatever is in it (`Standalone::Does`).
+
+The smallest useful program is a `cat` with one buffer, `Pass::main` of [`Programs/Pass`](../../lib/x86/Thread/Programs/Pass.hthr). [`examples/pass`](../../lib/native/examples/pass.hthr) has it in the compiler's language, and two theorems about it:
+
+```heather
+theorem pass_right: pass_program.Does(leaves_both(Pass::main))      // the program does what the function says
+theorem pass_on_machine(…, did: started.Did(calls, u)): started.Next(World::Planned(Pass::plan), calls, u)
+```
+
+The second says: Linux started the file, whatever the arguments, and the program has made the calls `calls` by now. Then the next thing that it does is what the function says for the answers that it got. The file has 370 bytes, and on Linux it copied 100,000 random bytes.
+
+*A part of a buffer.* `read` says how many bytes came, and the next `write` sends that many. For that there are two operations, `prefix` (the first `n`) and `suffix` (all but the first `n`). They make no new buffer: the part has the number and the version of the whole one, so a store
+into the whole one makes the part old. Both are allowed only if `n` is at most the length. So `prefix` is no instruction at all, since `n` is the new length, and `suffix` is an addition and a subtraction, with a shift before them if the items are wider than a byte ([`part_of_buffer`](../../lib/native/machine/part_of_buffer.hthr)).
+
+**What is left.** The reader doesn't make these calls yet, so the code of both examples is written by hand ([what it needs](../../issues/native-reader-calls-to-the-outside.md)). The code around a call moves words that could stay where they are
+([measured](../../issues/native-moves-around-given-calls.md)).
 
 ### What isn't compiled yet
 
@@ -1699,6 +1734,26 @@ In the inner loop of a matrix product, nothing is saved any more. With the chang
 `merge` isn't slower because of its places. The same bytes take from 2.9 to 10.2 cycles, [depending on where they start](../../issues/native-loop-placement.md). The other programs are as they were.
 
 All this is only in the plan, so no proof knows of it. A bad choice costs time and can't make the code wrong.
+
+### A stored word that the next round reads
+
+An Intel processor can hand a stored word to the load that reads it next, without the cache. It does so at once only if neither address has an index. Otherwise the load waits four cycles. One pass of bubble sort is such a loop: it stores the larger word at `i + 1`, and the next round reads it as `i`.
+
+So the address is worked out first, for this load and this store:
+
+```
+lea  rcx, [rdi+4*rax]      in place of   mov  ecx, [rdi+4*rax]
+mov  ecx, [rcx]
+```
+
+[`ahead.hthr`](../../lib/native/machine/ahead.hthr) finds these pairs before the code is chosen. It looks for a load at an index that is a parameter of the loop, and a store into the same buffer at an index that a jump back passes for that parameter. A store gives its buffer a new number, and so does a label,
+so it follows the numbers back to the start of the round. In `levenshtein`, `row[j + 1] := …` and `ys[j]` look like a pair, and aren't one, since they are two buffers.
+
+A `lea` costs an instruction. In a round of more than 20 instructions the word has arrived anyway, so nothing is changed there. `heapsort` has such a pair and stays as it was.
+
+`choose_right` holds for both ways, whatever `ahead.hthr` says. So a wrong guess costs time and nothing else.
+
+`bubble_pass` takes 1.67 cycles for a word and not 4.93. gcc's code takes 1.27, and rustc's 4.93. No other program of the race changes.
 
 ### What a store through a reference will need
 
@@ -1865,7 +1920,7 @@ bytes that we emit.
 | say that ranges don't overlap, and read memory after a write | `Range::Apart`, `Bytewise::word_written`, `write_elsewhere` ([`Ranges`](../../lib/x86/Thread/Ranges.hthr)) |
 | use a proof about some memory inside more memory | `Eventually::inside`. What wasn't given for writing stays as it was ([`Inside`](../../lib/x86/Thread/Inside.hthr)) |
 | get to the full machine | `Eventually::on_machine` ([`Machine`](../../lib/x86/Thread/Programs/Machine.hthr)) |
-| say what a program asks the kernel for, also one without an end | `Proceeds`, for lists of answers ([`Proceeds`](../../lib/x86/Thread/Proceeds.hthr)), with a rule for each call ([`SystemCalls`](../../lib/x86/Thread/SystemCalls.hthr)). `calls_of_main` takes it to the full machine ([`Outside`](../../lib/x86/Thread/Outside.hthr), and [an example](../../lib/x86/Thread/Programs/Hello.hthr)) |
+| say what a program asks the kernel for, also one without an end | `Proceeds`, for lists of answers ([`Proceeds`](../../lib/x86/Thread/Proceeds.hthr)), with a rule for each call ([`SystemCalls`](../../lib/x86/Thread/SystemCalls.hthr)). A `Process` is a program that Linux started, and `Process::follows` takes `Proceeds` to it on the full machine ([`Start`](../../lib/x86/Thread/Start.hthr), and [an example](../../lib/x86/Thread/Programs/Hello.hthr)) |
 | know what an instruction can change | `Touches` ([`Touches`](../../lib/x86/Thread/Touches.hthr)) |
 
 **Instructions.** One function, [`Act`](../../lib/x86/Thread/Act.hthr), says what each instruction does to a view, using the model's own

@@ -61,8 +61,6 @@ namespace RepStos {
     // What it may assume.
     record Given(own: Rights, v: View) {
         call: Called(own, v),
-        // System V says so of every call.
-        up: v.flags.df == false,
         writes: Rights::Writes(own, target(v)),
         // The return address isn't written over.
         below: Range::Apart(View::top(v), target(v))
@@ -80,7 +78,7 @@ namespace RepStos {
         let x = passed(v.gpr.rsi);
         let m = Bytewise::filled(v.mem, v.gpr.rdi, n, x);
         have back: Bytewise::word(m, 64, 8, v.gpr.rsp) == View::returnTo(v) = Bytewise::same_word(m, v.mem, 64, 8, v.gpr.rsp, |a, at| Bytewise::filled_outside(v.mem, v.gpr.rdi, n, x, a, g.below(a, at)));
-        have up: (! v.flags.df) == true = map_eq(|b: Bool| ! b, _, _, g.up);
-        Program::run(own := own, base := base, lines := code, p, [], Done(v), 0, v, chain(start, flip(Linear::plus_zero(base))), |us| (up, (Rights::writing(v.gpr.rdi, n, g.writes), (Rights::reading(v.gpr.rsp, 8, g.call.readable), (eq_subst_r(|x: Linear| Lt(Bits::toNat(x), pow(2, 47)), flip(back), g.call.lands), Done(returned = HasReturned(rip = back, rsp = Refl(), saved = Refl(), kept = Refl()), result = Refl(), memory = |a| map_eq(|x: Byte| (Bytewise::filled(v.mem, v.gpr.rdi, n, x))(a), _, _, same_byte(v.gpr.rsi))))))))
+        have up: (! v.flags.df) == true = map_eq(|b: Bool| ! b, _, _, g.call.up);
+        Program::run(own := own, base := base, lines := code, p, [], Done(v), 0, v, chain(start, flip(Linear::plus_zero(base))), |us| (up, (Rights::writing(v.gpr.rdi, n, g.writes), (Rights::reading(v.gpr.rsp, 8, g.call.readable), (eq_subst_r(|x: Linear| Lt(Bits::toNat(x), pow(2, 47)), flip(back), g.call.lands), Done(returned = HasReturned(rip = back, rsp = Refl(), saved = Refl(), kept = Refl(), up = g.call.up), result = Refl(), memory = |a| map_eq(|x: Byte| (Bytewise::filled(v.mem, v.gpr.rdi, n, x))(a), _, _, same_byte(v.gpr.rsi))))))))
     }
 }

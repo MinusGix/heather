@@ -17,18 +17,17 @@ On the test programs, compiled code does everything that `gcc -O2` does without 
 ## Remaining
 - A fact that is proved in the source counts where the program says `proved(h)`. The reader could add `known` for each hypothesis by itself (question 301).
 - 64-bit divisions by a constant stay divisions. `Op::high_product` is there now, so only the rule is missing. The proofs in `reciprocal.hthr` hold for any width.
+- When `read` makes `prefix` and `suffix` from a program, two rules are worth having: the length of `take(b, n)` is `n`, and a word of it is the word of `b`. No rule has to know them now. For `drop` the first can't be a rule: that its length fits in a word doesn't say so of the whole buffer.
 - Overwritten stores stay if a label or a loop is in between ([[bytes-level-passes]]).
 - The report doesn't name the values of a loop as the source does ([[optimizer-rules-as-theorems]]).
 - Two equal loops, one after the other, don't become one (`parse_decimal`).
 - A loop keeps its counter when all that is left for it is the test. `matmul` would gain a sixth if the test asked the place in the column.
 - A choice before the walk forgets what the test said ([[optimizer-choice-forgets-the-test]]).
 - `x * 10 + (y - 48)` again and again takes four times the steps that it took before sums had one spelling, for a tenth less code.
-- For machine code: constants in stores ([[native-store-a-constant]]), and the moves in a round of SHA-256 ([[native-moves-in-sha256-rounds]]).
 - `a || b` with a dear `b` gets slower where nobody can guess `a`, but `a || b` is easy to guess, unless the source says `Native::unguessable(a)`.
 - Nothing says that a mark had no effect, since an arm has a load.
-- For machine code: a stored word that the next round reads ([[native-stored-word-read-next-round]]). It is most of what `bubble_pass` lacks.
+- For machine code: the moves in a round of SHA-256 ([[native-moves-in-sha256-rounds]]).
 - Tests on one value inside each other are the most expensive thing to optimize. `utf8_valid` needs half of the steps that a build may use.
-- For machine code: an arm that goes on with a loop jumps to the loop's test ([[native-loop-test-at-each-arm]]). It is half of what a letter costs in `utf8_valid`.
 
 ## Decision
 Questions 300 to 305 at the end of [the design](../docs/native/compiler-design.md#19-open-questions), each with a recommendation.

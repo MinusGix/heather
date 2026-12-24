@@ -73,7 +73,7 @@ namespace Native {
 
         // These places mean nothing to the registers and the slots.
         theorem holds_above({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), p: Nat, above: first_wide() <= p, x: Bits(128), vec': Vecs, row: Second((put_both(s, p, x)).at, v with { vec = vec' })): Holds(own, f, put_both(s, p, x), v with { vec = vec' }) {
-            Holds::mk(λ l small => chain(h.regs(l, small), cong_fn(λ x => Some(x), flip(below_both(s, p, first_wide(), l, x, above, reg_not_wide(l, small))))), h.sp, λ j small => chain(h.slots(j, small), flip(below_both(s, p, first_wide(), 15 + j, x, above, slot_below(f, j, small)))), h.mem, h.kept, row)
+            Holds::mk(λ l small => chain(h.regs(l, small), cong_fn(λ x => Some(x), flip(below_both(s, p, first_wide(), l, x, above, reg_not_wide(l, small))))), h.sp, λ j small => chain(h.slots(j, small), flip(below_both(s, p, first_wide(), 15 + j, x, above, slot_below(f, j, small)))), h.mem, h.kept, row, h.up)
         }
 
         // The register that was written, and another one.
@@ -167,7 +167,7 @@ namespace Native {
 
         // The same view with its memory said in another way.
         theorem holds_bytes({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, { m: Bytewise }, h: Holds(own, f, s, v with { mem = m }), m': Bytewise, same_: ∀ a: Linear, m'(a) = m(a)): Holds(own, f, s, v with { mem = m' }) {
-            Holds::mk(h.regs, h.sp, λ j small => chain(Bytewise::same_word(m', m, 64, 8, slot_at(f, j), λ a _ => same_(a)), h.slots(j, small)), λ a out => chain(same_(a), h.mem(a, out)), h.kept, h.row)
+            Holds::mk(h.regs, h.sp, λ j small => chain(Bytewise::same_word(m', m, 64, 8, slot_at(f, j), λ a _ => same_(a)), h.slots(j, small)), λ a out => chain(same_(a), h.mem(a, out)), h.kept, h.row, h.up)
         }
 
         // MOVDQU from a register to its two slots.
