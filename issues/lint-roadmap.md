@@ -51,6 +51,7 @@ matter of taste.
 | All arms are the same | `match b { true => n, false => n }` | `n` | wanted, never built |
 | A type argument that would be found | `Some<Nat>(n)` | `Some(n)` | wanted, never built |
 | A named operation that has a symbol here | `le_trans(add(a, b), c)` | `le_trans(a + b, c)` | wanted, never built ([[stdlib-surface-style-lint]]) |
+| A prefix that most names of a file share | `seg_len(t)`, `seg_join(t, u)` | `t.len()`, `t.join(u)`, in a namespace | new. `scripts/prefixes` does it from the text |
 | Arguments given one by one | `f(a)(b)` | `f(a, b)` | wanted, never built |
 
 Spelling (`|x| e`, `And<P, Q>`, `= proof;`) isn't here. The formatter does that
