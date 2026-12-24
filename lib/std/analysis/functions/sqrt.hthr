@@ -2,14 +2,6 @@
 export import std::analysis::functions::derivative;
 import std::analysis::closed_interval;
 
-namespace OrderedField<K: OrderedField>({ x, y: K }) {
-    theorem square_lt(hx: 0 <= x, h: x < y): x * x < y * y {
-        by linarith(K.mul_pos(K.sub_pos(h), (by linarith: 0 < x + y)))
-    }
-
-    theorem le_of_square_le(hy: 0 <= y, h: x * x <= y * y): x <= y { K.le_of_not_lt(λ back => K.not_lt_of_le(h, square_lt(hy, back))) }
-}
-
 theorem square_onto<K: OrderedField + Archimedean + CauchyComplete>({ x: K }, h: 0 <= x): ∃ y: K, 0 <= y ∧ y * y ≈ x {
     let square: HasDeriv<K>(λ t => t * t - x, λ t => t * 1 + t * 1 - 0) := HasDeriv::sub(HasDeriv::mul(HasDeriv::id, HasDeriv::id), HasDeriv::constant(x));
     let top := x + 1;
@@ -70,8 +62,8 @@ register positivity sqrt::nonneg;
 // `(y - x) / (t + s)`, so it is at most `c * h`.
 theorem root_change<K: OrderedField>({ x, y, h, r, c, s, t: K }, hr: 0 < r, hc: r * c ≈ 1, rs: r <= s, rt: r <= t, hs: s * s ≈ x, ht: t * t ≈ y, hxy: |y - x| <= h): |t - s| <= h * c {
     have sum: 0 < t + s := by linarith;
-    have over: |1 / (t + s)| <= c := Bound::weaken(inv_bound(hr, (by linarith: r <= t + s)), by ring, K.le_of_same(by ring(hc)));
-    Bound::weaken(Bound::mul(hxy, over), by ring(hs, ht), K.le_refl(_))
+    have ⟨i, hi⟩ := (⟨1 / (t + s), by ring⟩: ∃ i: K, (t + s) * i ≈ 1);
+    Bound::weaken(Bound::mul(hxy, inverse_bound(hr, (by linarith: r <= t + s), hc, hi)), by ring(hs, ht, hi), K.le_refl(_))
 }
 
 // The error is `(t - s)^2 / (2 * s)`, where `i` is `1 / (2 * s)`.
@@ -94,11 +86,13 @@ theorem root_error<K: OrderedField>(
     Bound::weaken(error, by ring(hi, hs, ht), by linarith(less, size))
 }
 
-namespace sqrt<K: OrderedField + Archimedean + CauchyComplete> {
-    // `1 / (2 * sqrt(x))`, away from `0`.
-    fn slope({ a: K }, ha: 0 < a, x: K, hx: a <= x) → K { 1 / (2 * sqrt(x, K.le_of_lt(K.lt_of_lt_of_le(ha, hx)))) }
+theorem le_double<K: OrderedField>({ r, s: K }, hr: 0 < r, h: r <= s): r <= 2 * s { by linarith }
 
-    theorem deriv({ a: K }, ha: 0 < a): DerivOn(λ x => a <= x, λ x hx => sqrt(x, K.le_of_lt(K.lt_of_lt_of_le(ha, hx))), slope(ha)) {
+namespace sqrt<K: OrderedField + Archimedean + CauchyComplete> {
+    // `1 / (2 * sqrt(x))`
+    fn slope({ x: K }, hx: 0 < x) → K { K.inv(2 * sqrt(x), Inr(K.mul_pos(K.two_pos, pos(hx)))) }
+
+    theorem deriv({ a: K }, ha: 0 < a): DerivOn(λ x => a <= x, λ x hx => sqrt(x, K.le_of_lt(K.lt_of_lt_of_le(ha, hx))), λ x hx => slope(K.lt_of_lt_of_le(ha, hx))) {
         λ e he => {
             let r := sqrt(a, K.le_of_lt(ha));
             have hr: 0 < r := pos(ha);
@@ -106,11 +100,10 @@ namespace sqrt<K: OrderedField + Archimedean + CauchyComplete> {
             ⟨e * r * r * r, by positivity, λ x y h hx hy hxy small => {
                 let px: 0 < x := K.lt_of_lt_of_le(ha, hx);
                 let py: 0 < y := K.lt_of_lt_of_le(ha, hy);
-                let s := sqrt(x, K.le_of_lt(px));
-                have rs: r <= s := (le_iff(_, _)).mpr(hx);
+                have rs: r <= sqrt(x, K.le_of_lt(px)) := (le_iff(_, _)).mpr(hx);
                 have rt: r <= sqrt(y, K.le_of_lt(py)) := (le_iff(_, _)).mpr(hy);
-                have near: |1 / (2 * s)| <= c := Bound::weaken(inv_bound(hr, (by linarith: r <= 2 * s)), by ring, K.le_of_same(by ring(hc)));
-                root_error(root_change(hr, hc, rs, rt, square(_), square(_), hxy), small, hc, by ring, near, square(_), square(_), Bound::nonneg(hxy))
+                let hi := K.mul_inv(2 * sqrt(x, K.le_of_lt(px)), Inr(K.mul_pos(K.two_pos, pos(px))));
+                root_error(root_change(hr, hc, rs, rt, square(_), square(_), hxy), small, hc, hi, inverse_bound(hr, le_double(hr, rs), hc, hi), square(_), square(_), Bound::nonneg(hxy))
             }⟩
         }
     }

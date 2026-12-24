@@ -119,11 +119,16 @@ theorem partial_sum::cauchy<K: OrderedField + Archimedean>({ c: ℕ → K }, hc:
     }
 }
 
-// The sum of all terms.
-fn exp_sum<K: OrderedField + Archimedean + CauchyComplete>(c: ℕ → K, hc: SmallCoef(c), x: K) → K { K.cauchy_limit(partial_sum::cauchy(hc, x)).witness }
+// The sum of all terms. The function comes from a theorem, so a kernel that compares
+// two values of it looks at their arguments and not at the limits.
+theorem exp_sum_exists<K: OrderedField + Archimedean + CauchyComplete>(c: ℕ → K, hc: SmallCoef(c)): ∃ f: K → K, ∀ x: K, SeqConverges(λ n => partial_sum(c, n, x), f(x)) {
+    ⟨λ x => K.cauchy_limit(partial_sum::cauchy(hc, x)).witness, λ x => K.cauchy_limit(partial_sum::cauchy(hc, x)).proof⟩
+}
+
+fn exp_sum<K: OrderedField + Archimedean + CauchyComplete>(c: ℕ → K, hc: SmallCoef(c), x: K) → K { exp_sum_exists(c, hc).witness(x) }
 
 namespace exp_sum<K: OrderedField + Archimedean + CauchyComplete>({ c: ℕ → K }, hc: SmallCoef(c)) {
-    theorem limit(x: K): SeqConverges(λ n => partial_sum(c, n, x), exp_sum(c, hc, x)) { K.cauchy_limit(partial_sum::cauchy(hc, x)).proof }
+    theorem limit(x: K): SeqConverges(λ n => partial_sum(c, n, x), exp_sum(c, hc, x)) { exp_sum_exists(c, hc).proof(x) }
 
     // What the first `n` terms miss is less than twice the next one.
     theorem close({ x, r: K }, h: |x| <= r, { n: ℕ }, start: r + r <= K.of_nat(Succ(n))): |partial_sum(c, n, x) - exp_sum(c, hc, x)| <= 2 * exp_term(n, r) {

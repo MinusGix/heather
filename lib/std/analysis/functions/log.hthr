@@ -101,17 +101,10 @@ namespace log<K: OrderedField + Archimedean + CauchyComplete> {
         λ e he => ⟨e * a * a, by positivity, λ x y h hx hy hxy small => {
             let px: 0 < x := K.lt_of_lt_of_le(ha, hx);
             let py: 0 < y := K.lt_of_lt_of_le(ha, hy);
-            log_error(
-                hxy,
-                small,
-                K.mul_inv(a, Inr(ha)),
-                K.mul_inv(x, Inr(px)),
-                K.mul_inv(y, Inr(py)),
-                Bound::weaken(inv_bound(ha, hx), by ring, by linarith),
-                Bound::weaken(inv_bound(ha, hy), by ring, by linarith),
-                K.le_congr(sub_le(px, py), K.refl(_), by ring),
-                K.le_congr(sub_le(py, px), K.refl(_), by ring),
-            )
+            let hc := K.mul_inv(a, Inr(ha));
+            let hi := K.mul_inv(x, Inr(px));
+            let hj := K.mul_inv(y, Inr(py));
+            log_error(hxy, small, hc, hi, hj, inverse_bound(ha, hx, hc, hi), inverse_bound(ha, hy, hc, hj), K.le_congr(sub_le(px, py), K.refl(_), by ring), K.le_congr(sub_le(py, px), K.refl(_), by ring))
         }⟩
     }
 }

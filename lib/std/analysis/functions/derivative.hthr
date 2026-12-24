@@ -131,10 +131,10 @@ theorem DerivOn::total<K: OrderedField>({ d: K → Sort }, { f, p: ∀ x: K, d(x
     }
 }
 
-// Away from `0`, `1 / x` is bounded.
-theorem inv_bound<K: OrderedField>({ a, x: K }, ha: 0 < a, h: a <= x): |1 / x| <= 1 / a {
-    have hx: 0 < x := K.lt_of_lt_of_le(ha, h);
-    have less: 0 <= (x - a) * (1 / x * (1 / a)) := K.mul_nonneg(K.sub_nonneg(h), by positivity);
-    have pos: 0 < 1 / x := by positivity;
-    by linarith(pos, less, (by ring: (x - a) * (1 / x * (1 / a)) ≈ 1 / a - 1 / x))
+// If `i` and `c` are `1 / x` and `1 / a`, and `x` is the larger one, then `i` is the smaller one.
+theorem inverse_bound<K: OrderedField>({ a, c, x, i: K }, ha: 0 < a, h: a <= x, hc: a * c ≈ 1, hi: x * i ≈ 1): |i| <= c {
+    have pi: 0 < i := K.pos_of_mul_pos((by linarith: 0 < x), by linarith(hi, K.zero_lt_one));
+    have pc: 0 < c := K.pos_of_mul_pos(ha, by linarith(hc, K.zero_lt_one));
+    have less: 0 <= (x - a) * (i * c) := K.mul_nonneg(K.sub_nonneg(h), K.le_of_lt(K.mul_pos(pi, pc)));
+    by linarith(pi, less, (by ring(hc, hi): (x - a) * (i * c) ≈ c - i))
 }
