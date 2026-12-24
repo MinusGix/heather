@@ -19,7 +19,7 @@ Every function that `by read` accepts compiles to x86-64 bytes, with a theorem t
 - `sum`, `memchr`, `memcmp`, `memcpy`, binary search, `sort`, division at every width and `twice` were each called 200,000 times from C, with the same answers and with all registers that C wants back unchanged. `fibonacci`, `side` and `add_up` ran for all small arguments.
 - All 24 programs of [the race](../bench/results/README.md) compile, with the reader and the optimizer as they are on master.
 - The pieces of a routine may stand in any order (`order_right`), so a loop has one jump in each round. A word that is clear above isn't cleared again. `x / 10` on `u64` can be a product: `both_halves` and `tenth` gave the same as C for 2 million inputs.
-- On a5ec12041, which has the optimizer: `scripts/test` gives 1164 passed, 0 failed, 17 ignored.
+- On a5c63993f, which has `master` cb2ea195e and `claude/next` bd8240734 in it: `scripts/test` gives 1180 passed, 0 failed, 17 ignored.
 - `always_fits`: the look ahead at buffers and the translation never disagree, for programs with any loops and calls. `has_code` lists what can keep a routine from having code.
 
 ## Remaining
@@ -34,7 +34,7 @@ Every function that `by read` accepts compiles to x86-64 bytes, with a theorem t
 None is open. Questions 8 to 13 at the end of the [design](../docs/native/compiler-design.md) have their answers there.
 
 ## Resume
-Last calls as jumps, short jumps (a list of guesses, and long ones if a guess is wrong, as with plans), and `lea` for the sum of two words. Then the operation for a system call, as in section 14 of [the outside world](../docs/language/outside-world-design.md), with `Goes` for what a program does that talks to it.
+Last calls as jumps, short jumps (a list of guesses, and long ones if a guess is wrong, as with plans), and `lea` for the sum of two words. The operation for a system call is being built, in a form with no new case in each stage: each call is a routine whose code is given, and `Proceeds` says what a whole program does.
 
 The other threads are in [parallel work](../docs/infrastructure/parallel-work.md).
 
