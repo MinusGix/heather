@@ -475,14 +475,18 @@ What is in the way, one thing for each oddity of the file:
 | --- | --- | --- |
 | `F: Operation<…>`, `before.call(…)` | so that questions can be counted. A program should not know that somebody counts | `Loop::round_count` counts the rounds from outside, and each round asks once. For recursive programs such as a sort: a second version that counts, made by Heather and tied to the first by a theorem |
 | `le` and `less` as arguments, `Comparison` | the order isn't that of the type, and `less` has to run while `le` is for proofs | the class `Compare`: an order in which one can find out. Another order, such as people by age, is a key: `λ p => p.age` |
-| `N: Natural` and `n` beside `xs` | so that the machine counts with words | ℕ in the source, kept as a `u64` in the machine, where all numbers are at most `len(xs)`. That is [how a type is kept](../native/representations-design.md#wider-from-the-type-down-to-the-hardware) |
+| `N: Natural` and `n` beside `xs` | so that the machine counts with words, and ℕ gives the growth | nothing has to: it is one way to say it. `n` beside `xs` can go, with `xs.len()` as an `N` where it fits |
 | `hi <= n` in the test | `omega` has no other way to know it | a loop that says what it keeps |
 | `nth(xs, i) = Some(x)` in place of `xs[i]` | `xs[i]` has the proof of `i < len(xs)` inside, and two such proofs count as different | [[any-two-proofs-in-bars]] |
 | `now.snd.fst`, `either_branch` | the state of a loop has no names, and a goal shows the `if` of the program with other proofs in it | tuples with names, and how goals are shown |
 
-So `Natural` stays as a class for code that is *about* kinds of numbers, and algorithms aren't converted to it.
+**What stays, after a second look** (Minus, the same day):
 
-**203. Which programs should be written like this?** *Withdrawn on 2026-12-24 by the coordinating session, after the remarks above: none for now. What follows is the question as it was.*
+- **`Natural` is good:** "being generic over numbers is fine! […] effectively a possibly bounded natural type is neat. Whether to use it literally everywhere is a more complex question". So an algorithm that is used on words *and* where its growth matters takes an `N: Natural`, as this search does. Others say `ℕ` or `u64`.
+- **ℕ that the compiler keeps in a word** is the other way, "but that is also troublesome". The trouble is in the numbers in between: `lo` and `hi` are at most `len(xs)`, but `lo + hi` need not fit in a word. If it is built, a program never becomes slower in silence: it is refused, with the sum that may not fit.
+- **`Operation` is a good class with an odd name,** and it doesn't belong into a search. It is what Rust calls `FnMut`: something that one can call, and that may remember something. `Callable<X, Y>` says that.
+
+**203. Which programs should be written like this?** *Answered on 2026-12-24: where it helps, and not everywhere. See above. What follows is the question as it was.*
 
 - *(a)* Those that count places or rounds: searches, heaps, union-find, hash tables and vectors. *Recommended.* Binary search exists twice today, on ℕ for the proof and on words for the code, and nothing says that the two do the same.
 - *(b)* Everything that works on numbers. Then arithmetic on words has a parameter that is always `u64`.
