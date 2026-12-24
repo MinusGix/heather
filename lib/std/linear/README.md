@@ -38,7 +38,7 @@ theorem four_at_once<K: Semiring>({ m, n, p, q, r: ℕ }, A: Matrix<K, m, n>, B:
 - `rw(h)` with `h: A ≈ B` goes through products, transposes and `dot`, and `rw(Matrix::mul_assoc)` finds its place. For a function of your own, prove
   `f_congr` and write `register rw f_congr;`.
 - `A * B` is the product for all sizes that fit, and `Aᵀ` the transpose. `A ^ k` is for square matrices.
-- `Matrix::by_test(Refl())` proves `A ≈ B` for matrices that are written down, and `if A ≈ B { … }` compares them. This works for numbers in `ℕ`, `Int`,
+- `by decide` proves `A ≈ B` for matrices that are written down, and `if A ≈ B { … }` compares them. This works for numbers in `ℕ`, `Int`,
   `Rat` and `Mod(n)`.
 - `(solve(A, b)).finds(x)` is proved by `Refl()`. For numbers mod 7, `solve` needs `inst fn seven → DecidableField<Mod(7)> { Mod::decidable_field(prime) }`.
 - For matrices of integers or fractions, name the matrices that a theorem is about, `Matrix::mul_assoc(A, B, C)`. With `_` it says "type mismatch"

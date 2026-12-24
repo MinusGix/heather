@@ -16,7 +16,7 @@ theorem coffee_and_cake: solve(orders, [17, 19]).finds([3, 4]) { Refl() }
 fn from_bills → Matrix<ℚ, 2, 2> { [[2 / 5, -1 / 5], [-1 / 10, 3 / 10]] }
 
 theorem prices(bills, x: Vector<ℚ, 2>): orders * x ≈ bills ↔ x ≈ from_bills * bills {
-    Matrix::solution_iff(orders, from_bills, Matrix::by_test(Refl()), x, bills)
+    Matrix::solution_iff(orders, from_bills, by decide, x, bills)
 }
 
 // # A parabola through three points
@@ -53,12 +53,12 @@ fn weather → Matrix<ℚ, 2, 2> { [[9 / 10, 1 / 2], [1 / 10, 1 / 2]] }
 
 fn sunny_today → Vector<ℚ, 2> { [1, 0] }
 
-theorem in_three_days: weather ^ 3 * sunny_today ≈ [211 / 250, 39 / 250] { Vector::by_test(Refl()) }
+theorem in_three_days: weather ^ 3 * sunny_today ≈ [211 / 250, 39 / 250] { by decide }
 
 // In the long run, five days of six are sunny, and that stays so.
 fn long_run → Vector<ℚ, 2> { [5 / 6, 1 / 6] }
 
-theorem stays: weather * long_run ≈ long_run { Vector::by_test(Refl()) }
+theorem stays: weather * long_run ≈ long_run { by decide }
 
 theorem always(k: ℕ): weather ^ k * long_run ≈ long_run { Matrix::pow_fixed(weather, long_run, stays, k) }
 

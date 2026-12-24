@@ -62,14 +62,9 @@ fn Vector::same_or_not<K>({ n: ℕ }, { same: K → K → Sort }, test: Decidabl
     all_below_or_not(n := n, λ i inside => test(x[i], y[i]).dec)
 }
 
-// So `if x ≈ y { … }` compares all entries.
+// So `if x ≈ y { … }` compares all entries, and `by decide` proves `x ≈ y` where all are written down.
 inst fn Vector::test<K>({ n: ℕ }, { same: K → K → Sort }, inst test: Decidable<K>(same), { x, y: Vector<K, n> }) → Decide<Vector::Same(same, x, y)> {
     Decide::of(Vector::same_or_not(test, x, y))
-}
-
-// For vectors that are written down, `Vector::by_test(Refl())` proves `x ≈ y`.
-theorem Vector::by_test<K>({ n: ℕ }, { same: K → K → Sort }, { x, y: Vector<K, n> }, inst test: Decidable<K>(same), equal: or_bit(Vector::same_or_not(test, x, y)) = true): Vector::Same(same, x, y) {
-    or_bit_reflects(Vector::same_or_not(test, x, y)).left(equal)
 }
 
 theorem Vector::entry_congr<K: Setoid>({ n: ℕ }, { x, y: Vector<K, n> }, h: x ≈ y, { i: ℕ }, { inside: ∥i < n∥ }): x.entry(i, inside) ≈ y.entry(i, inside) { h(i, inside) }

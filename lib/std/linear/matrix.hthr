@@ -114,14 +114,9 @@ fn Matrix::same_or_not<K>({ m, n: ℕ }, { same: K → K → Sort }, test: Decid
     }
 }
 
-// So `if A ≈ B { … }` compares all entries.
+// So `if A ≈ B { … }` compares all entries, and `by decide` proves `A ≈ B` where all are written down.
 inst fn Matrix::test<K>({ m, n: ℕ }, { same: K → K → Sort }, inst test: Decidable<K>(same), { A, B: Matrix<K, m, n> }) → Decide<Matrix::Same(same, A, B)> {
     Decide::of(Matrix::same_or_not(test, A, B))
-}
-
-// For matrices that are written down, `Matrix::by_test(Refl())` proves `A ≈ B`.
-theorem Matrix::by_test<K>({ m, n: ℕ }, { same: K → K → Sort }, { A, B: Matrix<K, m, n> }, inst test: Decidable<K>(same), equal: or_bit(Matrix::same_or_not(test, A, B)) = true): Matrix::Same(same, A, B) {
-    or_bit_reflects(Matrix::same_or_not(test, A, B)).left(equal)
 }
 
 theorem Matrix::entry_congr<K: Setoid>({ m, n: ℕ }, { A, B: Matrix<K, m, n> }, h: A ≈ B, { i, j: ℕ }, { row: ∥i < m∥ }, { column: ∥j < n∥ }): A.entry(i, j, row, column) ≈ B.entry(i, j, row, column) { h(i, j, row, column) }
