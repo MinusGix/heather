@@ -1,6 +1,6 @@
 ---
 title: Check that a recursive function satisfies its own equation
-status: closed
+status: open
 labels: [recursion, elaboration, soundness-of-meaning, lost-in-cutover]
 area: language
 created: 2026-11-02
