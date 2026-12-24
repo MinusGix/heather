@@ -244,7 +244,12 @@ namespace LastText {
 
     theorem at_count(v: View, base: Linear, k: Nat, a, e: Bits(64), { n, n': Bits(64) }, f: Flags, same: n = n'): sight(v, base, k, a, bv(0, 64), e, n, f) = sight(v, base, k, a, bv(0, 64), e, n', f) { map_eq(λ(n: Bits(64)) => sight(v, base, k, a, bv(0, 64), e, n, f), _, _, same) }
 
-    theorem some_left(k: Nat, h: bv(k, 64) = bv(0, 64) → Empty): 0 < k { match k { Zero => false_elim(h(Refl())), Succ(_) => by omega } }
+    theorem some_left(k: Nat, h: bv(k, 64) = bv(0, 64) → Empty): 0 < k {
+        match k {
+            Zero => false_elim(h(Refl())),
+            Succ(_) => by omega
+        }
+    }
 
     fn fewer(k: Nat) → Bits(64) { UnaryOp::apply(Act::low(Size::b64, bv(Succ(k), 64)), UnaryOp::dec) }
 
