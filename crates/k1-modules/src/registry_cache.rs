@@ -109,12 +109,11 @@ impl<'a> Imports<'a> {
     /// What a module found that read these.
     pub fn stamp(&self, reads: &RegistryReads) -> Vec<u8> {
         let mut bytes = Vec::new();
-        let hashes: [&dyn Fn(&str) -> Option<Hash>; 2] = [&|class| self.class_hash(class), &|table| self.table_hash(table)];
-        for (keys, hash) in [&reads.classes, &reads.tables].into_iter().zip(hashes) {
+        for (keys, classes) in [(&reads.classes, true), (&reads.tables, false)] {
             bytes.extend((keys.len() as u32).to_le_bytes());
             for key in keys {
                 field(&mut bytes, key.as_bytes());
-                let hash = hash(key);
+                let hash = if classes { self.class_hash(key) } else { self.table_hash(key) };
                 bytes.push(hash.is_some().into());
                 bytes.extend(hash.iter().flatten());
             }

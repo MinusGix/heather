@@ -1121,7 +1121,7 @@ fn build_one(crew: &Crew, name: &str, project: &Project<'_>, done: &impl Finishe
         }
     }
     drop(planning);
-    let (mut seg, checked) = storage::materialize(dir, name, unit, (context, forwarded, whole), &Contents::new(&deps, &slots), scope.as_ref(), (order, registry, targets), |slots, view| {
+    let (mut seg, checked) = storage::materialize(dir, name, unit, (context, forwarded, whole), (&Contents::new(&deps, &slots), scope.as_ref()), (order, registry, targets), |slots, view| {
         let indexing = trace::phase("index imports");
         let index = lazy::Index::new(&deps, slots, scope.as_ref(), view)?;
         drop(indexing);

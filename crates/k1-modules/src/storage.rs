@@ -607,7 +607,7 @@ fn compact(compiled: &mut Compiled, imports: usize) -> Result<()> {
 /// `context` is all that the module depends on whatever it asks for, and `forwarded` what
 /// its imports offer. With `whole`, it depends on all of that.
 pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>, (context, forwarded, whole): (Vec<u8>, Vec<u8>, bool),
-    contents: &Contents<'_>, scope: Option<&Symbols>, (dependencies, imports, targets): (Vec<String>, registry_cache::Imports, BTreeMap<String, Hash>),
+    (contents, scope): (&Contents<'_>, Option<&Symbols>), (dependencies, imports, targets): (Vec<String>, registry_cache::Imports, BTreeMap<String, Hash>),
     compile: impl FnOnce(&[Symbol], &RegistryView) -> Result<(Compiled, Module)>)
     -> Result<(Segment, bool)>
 {
