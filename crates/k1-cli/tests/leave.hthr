@@ -308,3 +308,120 @@ fn told(r: Result<Nat, Nat>, seen: &mut Nat) → Nat {
 }
 
 theorem told_is: told(Err(7), 0) = (0, 7) ∧ told(Ok(3), 0) = (1, 0) { ⟨Refl(), Refl()⟩ }
+
+// # A state with several variables
+
+fn odd_sum(n: Nat) → Nat {
+    let mut i := 0;
+    let mut s := 0;
+    while i < n {
+        i := i + 1;
+        if i = 2 {
+            continue;
+        }
+        s := s + i;
+    }
+    s
+}
+
+theorem odd_sum_is: odd_sum(4) = 8 { by decide }
+
+fn three(n: Nat, stop: Nat) → Nat × Nat {
+    let mut i := 0;
+    let mut s := 0;
+    let mut t := 0;
+    while i < n {
+        if s > stop {
+            return (s, t);
+        }
+        if t = 100 {
+            break;
+        }
+        i := i + 1;
+        t := s;
+        s := s + i;
+    }
+    (t, i)
+}
+
+theorem three_is: three(10, 7) = (10, 6) ∧ three(3, 7) = (3, 3) { ⟨by decide, by decide⟩ }
+
+// # The other spelling, with `bind`
+
+fn bound(o: Option<Nat>) → Option<Nat> {
+    let x <- o;
+    Some(x + 1)
+}
+
+theorem bound_is: bound(Some(2)) = Some(3) ∧ bound(None) = None { ⟨Refl(), Refl()⟩ }
+
+fn bound_twice(o: Result<Nat, Bool>, f: Nat → Result<Nat, Bool>) → Result<Nat, Bool> {
+    let x <- o;
+    let y <- f(x);
+    Ok(x + y)
+}
+
+// # A program that changes a disk and an output
+
+struct Disk {
+    files: List<Nat>,
+    opened: Nat
+}
+
+fn Disk::open(d: &mut Disk, name: Nat) → Result<Nat, Nat> {
+    d.opened := d.opened + 1;
+    if name = 0 {
+        return Err(404);
+    }
+    Ok(name + 10)
+}
+
+fn Disk::close(d: &mut Disk, file: Nat) {
+    d.opened := d.opened - 1;
+}
+
+fn copy(file: &mut Nat, out: &mut List<Nat>) → Result<Nat, Nat> {
+    out := Cons(file, out);
+    file := 0;
+    if len(out) > 2 {
+        return Err(500);
+    }
+    Ok(1)
+}
+
+fn one(disk: &mut Disk, name: Nat, out: &mut List<Nat>) → Result<Nat, Nat> {
+    let mut file := disk.open(name)?;
+    let copied := copy(&mut file, &mut out);
+    disk.close(file);
+    copied
+}
+
+fn cat(disk: &mut Disk, names: List<Nat>, out: &mut List<Nat>) → Result<Nat, Nat> {
+    let mut n := 0;
+    for name in names {
+        n := n + one(&mut disk, name, &mut out)?;
+    }
+    Ok(n)
+}
+
+theorem cat_all(files: List<Nat>): cat(⟨files, 0⟩, [1, 2], []) = (Ok(2), (⟨files, 0⟩, [12, 11])) { Refl() }
+
+theorem cat_missing(files: List<Nat>): cat(⟨files, 0⟩, [1, 0, 2], []) = (Err(404), (⟨files, 1⟩, [11])) { Refl() }
+
+theorem cat_full(files: List<Nat>): cat(⟨files, 0⟩, [1, 2, 3, 4], []) = (Err(500), (⟨files, 0⟩, [13, 12, 11])) { Refl() }
+
+fn quiet(disk: &mut Disk, names: List<Nat>, out: &mut List<Nat>) → Bool {
+    let mut fine := true;
+    for name in names {
+        if let Err(why) := one(&mut disk, name, &mut out) {
+            if why = 500 {
+                return false;
+            }
+            out := Cons(why, out);
+            fine := false;
+        }
+    }
+    fine
+}
+
+theorem quiet_is(files: List<Nat>): quiet(⟨files, 0⟩, [1, 0], []) = (false, (⟨files, 1⟩, [404, 11])) { Refl() }

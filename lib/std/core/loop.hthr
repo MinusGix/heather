@@ -359,7 +359,7 @@ theorem Leaving::keeps_more<S, R>(way: Leaving<S, R>, I, J: S → Sort, Q: R →
 
 fn Pass::of<S, R>(m: S → Nat, s: S, way: Leaving<Lower<S>(m, s), R>) → Pass<S, R>(m, s) {
     match way {
-        Stay(next) => Again(next),
+        Stay(t) => Again(Lower::mk(t.next, t.less)),
         Leave(r) => Done(r)
     }
 }
@@ -518,6 +518,10 @@ theorem Loop::repeat_unique<S: Sort, R: Sort>({ m: S → Nat }, { P: S → Sort 
 
 // The same for rounds that use the proof of the test.
 theorem Loop::repeat_is<S: Sort, R: Sort>(m: S → Nat, P: S → Sort, test: (s: S) → Decide<P(s)>, after: (s: S) → P(s) → S, less: (s: S) → (h: P(s)) → m(after(s, h)) < m(s), result: S → R, g: S → R, same: (s: S) → g(s) == Condition::choose(test(s), λ h => g(after(s, h)), result(s)), s: S): g(s) == Loop::run(Loop::repeat(m, P, test, after, less, result), s) { Loop::unique(Loop::repeat(m, P, test, after, less, result), g, λ s => chain(same(s), flip(Pass::when_bit_fold(m, s, test(s), after(s), less(s), result(s), g, test(s).bit, Refl()))), s) }
+
+theorem Loop::repeat_until_is<S, R>(m: S → Nat, P: S → Sort, test: (s: S) → Decide<P(s)>, body: (s: S) → P(s) → Leaving<Lower<S>(m, s), R>, result: S → R, g: S → R, same: ∀ s: S, g(s) = Condition::choose(test(s), λ h => Leaving::then(body(s, h), λ t => g(t.next)), result(s)), s: S): g(s) = Loop::run(Loop::repeat_until(m, P, test, body, result), s) {
+    Loop::unique(Loop::repeat_until(m, P, test, body, result), g, λ s => same(s).trans(flip(Pass::until_bit_fold(m, s, test(s), body(s), result(s), g, test(s).bit, Refl()))), s)
+}
 
 inductive LoopStep<S> {
     LoopNext(s: S),

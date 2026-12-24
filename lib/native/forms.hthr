@@ -242,6 +242,13 @@ namespace Native {
 
     theorem counts_by_word<S>(w: Width, m: Nat, body: (i: Nat) → S → i < m → S, s: S, x: BitVec(bits(w)), p: BitVec::toNat(x) == m): Loop::run(Loop::count(m, body), (0, s)) == Loop::run(Loop::count_by(BitVec::op_count(), x, λ i s h => body(BitVec::toNat(i), s, J(λ m e => BitVec::toNat(i) < m, h, p))), (BitVec::ofNat(0), s)) { J(λ m p => (body: (i: Nat) → S → i < m → S) → Loop::run(Loop::count(m, body), (0, s)) == Loop::run(Loop::count_by(BitVec::op_count(), x, λ i s h => body(BitVec::toNat(i), s, J(λ m e => BitVec::toNat(i) < m, h, p))), (BitVec::ofNat(0), s)), λ body => Loop::count_is_by(BitVec::op_count(), x, body, s), p)(body) }
 
+    // The same for loops that `return`, `e?` or `break` can end early.
+    theorem each_until_counts<A, S, R>(body: A → S → Leaving<S, R>, result: S → R, xs: List<A>, s: S): Loop::run(Loop::each_until(body, result), (xs, s)) = Loop::run(Loop::count_until(len(xs), λ i s h => body(at(xs, i, h), s), result), (0, s)) { Loop::each_until_is_count(body, result, xs, s) }
+
+    theorem counts_until_by_word<S, R>(w: Width, m: ℕ, body: (i: ℕ) → S → i < m → Leaving<S, R>, result: S → R, s: S, x: BitVec(bits(w)), p: BitVec::toNat(x) = m): Loop::run(Loop::count_until(m, body, result), (0, s)) = Loop::run(Loop::count_by_until(BitVec::op_count(), x, λ i s h => body(BitVec::toNat(i), s, J(λ m e => BitVec::toNat(i) < m, h, p)), result), (BitVec::ofNat(0), s)) {
+        J(λ m p => ∀ body: (i: ℕ) → S → i < m → Leaving<S, R>, Loop::run(Loop::count_until(m, body, result), (0, s)) = Loop::run(Loop::count_by_until(BitVec::op_count(), x, λ i s h => body(BitVec::toNat(i), s, J(λ m e => BitVec::toNat(i) < m, h, p)), result), (BitVec::ofNat(0), s)), λ body => Loop::count_until_is_by(BitVec::op_count(), x, body, result, s), p)(body)
+    }
+
     register native Form::add;
 
     register native Form::sub;
@@ -353,4 +360,8 @@ namespace Native {
     register native each_counts;
 
     register native counts_by_word;
+
+    register native each_until_counts;
+
+    register native counts_until_by_word;
 }

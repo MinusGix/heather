@@ -12,7 +12,7 @@ fn Option::map<A, B>(o: Option<A>, f: A → B) → Option<B> {
     }
 }
 
-fn Option::and_then<A, B>(o: Option<A>, f: A → Option<B>) → Option<B> {
+fn Option::bind<A, B>(o: Option<A>, f: A → Option<B>) → Option<B> {
     match o {
         None => None,
         Some(v) => f(v),
@@ -64,7 +64,24 @@ fn Option::is_some_and<A>(o: Option<A>, f: A → Bool) → Bool {
     }
 }
 
-theorem Option::and_then_ext<A: Sort, B: Sort>(f, g: A → Option<B>, same: (v: A) → f(v) = g(v), o: Option<A>): Option::and_then(o, f) = Option::and_then(o, g) {
+// `let x <- o; …` is `Option::bind(o, λ x => …)`, and these are its three laws.
+theorem Option::bind_ret_l<A, B>(a: A, f: A → Option<B>): Option::bind(Some(a), f) = f(a) { Refl() }
+
+theorem Option::bind_ret_r<A>(o: Option<A>): Option::bind(o, λ a => Some(a)) = o {
+    match o {
+        None => Refl(),
+        Some(_) => Refl()
+    }
+}
+
+theorem Option::bind_assoc<A, B, C>(o: Option<A>, f: A → Option<B>, g: B → Option<C>): Option::bind(Option::bind(o, f), g) = Option::bind(o, λ a => Option::bind(f(a), g)) {
+    match o {
+        None => Refl(),
+        Some(_) => Refl()
+    }
+}
+
+theorem Option::bind_ext<A: Sort, B: Sort>(f, g: A → Option<B>, same: (v: A) → f(v) = g(v), o: Option<A>): Option::bind(o, f) = Option::bind(o, g) {
     match o {
         None => Refl(),
         Some(v) => same(v)
@@ -93,21 +110,21 @@ theorem Option::is_some_and_sound<A>(o: Option<A>, f: A → Bool): Option::is_so
     }
 }
 
-theorem Option::and_then_elim<A, B>(P: Option<B> → Sort, none: P(None<B>), o: Option<A>, f: A → Option<B>): ((v: A) → o == Some(v) → P(f(v))) → P(Option::and_then(o, f)) {
+theorem Option::bind_elim<A, B>(P: Option<B> → Sort, none: P(None<B>), o: Option<A>, f: A → Option<B>): ((v: A) → o == Some(v) → P(f(v))) → P(Option::bind(o, f)) {
     match o {
         None => λ k => none,
         Some(v) => λ k => k(v, Refl())
     }
 }
 
-theorem Option::and_then_some<A, B>(o: Option<A>, f: A → Option<B>, b: B): Option::and_then(o, f) == Some(b) → Exists<A>(λ a => And::<o == Some(a), f(a) == Some(b)>) {
+theorem Option::bind_some<A, B>(o: Option<A>, f: A → Option<B>, b: B): Option::bind(o, f) == Some(b) → Exists<A>(λ a => And::<o == Some(a), f(a) == Some(b)>) {
     match o {
         None => λ h => false_elim(Option::is_some_of_eq_some(None<B>, b, h)),
         Some(a) => λ h => Exists::mk(a, And::mk(Refl(Some(a)), h)),
     }
 }
 
-theorem Option::and_then_split<A, B>(o: Option<A>, f: A → Option<B>, b: B, h: Option::and_then(o, f) == Some(b)): Exists<A>(λ a => And::<o == Some(a), f(a) == Some(b)>) { Option::and_then_some(o, f, b, h) }
+theorem Option::bind_split<A, B>(o: Option<A>, f: A → Option<B>, b: B, h: Option::bind(o, f) == Some(b)): Exists<A>(λ a => And::<o == Some(a), f(a) == Some(b)>) { Option::bind_some(o, f, b, h) }
 
 theorem Option::map_split<A, B>(o: Option<A>, f: A → B, b: B): Option::map(o, f) == Some(b) → Exists<A>(λ a => And::<o == Some(a), f(a) == b>) {
     match o {
@@ -134,6 +151,6 @@ theorem Bool::then_some<A>(ok: Bool, next: Option<A>, a: A): Bool::then(ok, next
 
 theorem Bool::then_split<A>(ok: Bool, next: Option<A>, a: A, h: Bool::then(ok, next) == Some(a)): And::<ok == true, next == Some(a)> { Bool::then_some(ok, next, a, h) }
 
-inst fn bind_option() → Bind(λ A => Option<A>) { Bind::mk(λ A B o f => Option::and_then(o, f)) }
+inst fn bind_option() → Bind(λ A => Option<A>) { Bind::mk(λ A B o f => Option::bind(o, f)) }
 
 inst fn pointed_option() → Pointed(λ A => Option<A>) { Pointed::mk(λ A x => Some(x)) }

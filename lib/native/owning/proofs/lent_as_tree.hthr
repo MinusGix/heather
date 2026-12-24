@@ -44,7 +44,7 @@ namespace Native {
             }
         }
 
-        theorem map_then(f: Places::Path() → Place(), o: Option<Thing>, i: Nat): Option::and_then(Option::map(o, renamed(f)), |t| go(t, i)) == Option::map(Option::and_then(o, |t| go(t, i)), renamed(f)) {
+        theorem map_then(f: Places::Path() → Place(), o: Option<Thing>, i: Nat): Option::bind(Option::map(o, renamed(f)), |t| go(t, i)) == Option::map(Option::bind(o, |t| go(t, i)), renamed(f)) {
             match o {
                 None => Refl(),
                 Some(t) => go_renamed(f, t, i)
@@ -54,7 +54,7 @@ namespace Native {
         theorem find_renamed(f: Places::Path() → Place(), rest: Places::Path(), t: Thing): find(rest)(renamed(f, t)) == Option::map(find(rest)(t), renamed(f)) {
             match rest {
                 Nil => Refl(),
-                Cons(i, rest) with (ih) => chain(Places::mapped(|o: Option<Thing>| Option::and_then(o, |t| go(t, i)), ih), map_then(f, find(rest)(t), i))
+                Cons(i, rest) with (ih) => chain(Places::mapped(|o: Option<Thing>| Option::bind(o, |t| go(t, i)), ih), map_then(f, find(rest)(t), i))
             }
         }
 
@@ -124,7 +124,7 @@ namespace Native {
             match rest {
                 Nil => |t, h, x, e| Places::along(GoesAlong(f), Option::some_inj(_, _, e), h),
                 Cons(i, rest) with (ih) => |t, h, x, e| {
-                    let on: (m: Option<Thing>) → find(rest)(t) == m → Option::and_then(m, |t| go(t, i)) == Some(x) → GoesAlong(f, x) = |m| match m {
+                    let on: (m: Option<Thing>) → find(rest)(t) == m → Option::bind(m, |t| go(t, i)) == Some(x) → GoesAlong(f, x) = |m| match m {
                         None => |_, e| Option::none_ne_some(x, e, _),
                         Some(y) => |at_, e| along_go(f, y, ih(t, h, y, at_), i, x, e)
                     };
@@ -191,7 +191,7 @@ namespace Native {
                 Nil => |j, _| Places::mapped(|n: Nat| Places::inner(n, S, q), first_sum(j)),
                 Cons(p, ps) with (ih) => |j, h| {
                     let ⟨at, e⟩ = h.fst;
-                    have here: Option::and_then(p.at, |at| Option::map(Places::strip(at, q), |further| append(further, [j]))) == Option::map(Places::strip(at, q), |further| append(further, [j])) := Places::mapped(|a: Place()| Option::and_then(a, |at| Option::map(Places::strip(at, q), |further| append(further, [j]))), e.fst);
+                    have here: Option::bind(p.at, |at| Option::map(Places::strip(at, q), |further| append(further, [j]))) == Option::map(Places::strip(at, q), |further| append(further, [j])) := Places::mapped(|a: Place()| Option::bind(a, |at| Option::map(Places::strip(at, q), |further| append(further, [j]))), e.fst);
                     chain(Places::mapped(|n: Nat| Places::inner(n, S, q), next_sum(j, len(ps))), chain(ih(Succ(j), h.snd), chain(Places::mapped(or_place(inward_from(ps)(Succ(j), q)), chain(one_inner(S, j, at, q, e.snd), Places::mapped(|a: Place()| or_place(a, Places::inner(j, S, q)), flip(here)))), flip(or_place_twice(_, _, _)))))
                 }
             }
@@ -246,7 +246,7 @@ namespace Native {
         theorem no_way(o: Thing, c, rest: Places::Path(), h: find(c)(o) == None<Thing>): find(append(rest, c))(o) == None<Thing> {
             match rest {
                 Nil => h,
-                Cons(i, _) with (ih) => Places::mapped(|x: Option<Thing>| Option::and_then(x, |t| go(t, i)), ih)
+                Cons(i, _) with (ih) => Places::mapped(|x: Option<Thing>| Option::bind(x, |t| go(t, i)), ih)
             }
         }
 

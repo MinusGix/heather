@@ -268,6 +268,30 @@ theorem both_bumps(app: App): let was = app.log; let _ = both(&mut app); app.log
 
 [lending.hthr](../crates/k1-cli/tests/lending.hthr) has each of these with what it computes.
 
+### Leaving early
+
+`import std::core;` is enough for all of these. [leave.hthr](../crates/k1-cli/tests/leave.hthr) has each with what it computes.
+
+- `e?` takes the value out of an `Option` or a `Result`, or leaves the function with the `None` or the `Err`:
+
+  ```heather
+  fn one(disk: &mut Disk, name: ℕ, out: &mut List<ℕ>) → Result<ℕ, ℕ> {
+      let mut file := disk.open(name)?;
+      let copied := copy(&mut file, &mut out);
+      disk.close(file);
+      copied
+  }
+  ```
+
+  The success is written out, `Ok(x)`. A missing value becomes an error with `o.ok_or(e)?`, and an error another one with `r.map_err(f)?`.
+- `return e;` leaves the function, also as an arm: `None => return Err(e),`. In a loop, `break;` ends it and `continue;` goes on with the next round.
+- What was changed through `&mut` stays changed.
+- `e?` has to run whenever its statement does. In the right side of `&&`, in one branch of a value or in a `λ`, name the value first.
+- `if let Err(why) := f(x) { … }` looks at an error without leaving.
+- `let x <- o; …` is `Option::bind(o, λ x => …)`, and the same for `Result` and each type with a `bind`. It is for a block that is one expression:
+  no `&mut` and no loop can stand after it. For `Option` and `Result`, write `?`.
+- **In proofs,** a function without a loop is the `match` that one would write by hand, so `Refl()`, `rw(f)` and `match` see through it.
+
 ### Recursion with a measure, and loops
 
 [recursion.hthr](../examples/first-steps/recursion.hthr) and
@@ -318,6 +342,10 @@ theorem both_bumps(app: App): let was = app.log; let _ = both(&mut app); app.log
   | `for x in xs` | `Loop::each_rule` | the rest of the list and the state. It holds for `Nil` at the end |
   | `for x in xs` | `Loop::each_same` | nothing: it takes a value of the rest and the state that no round changes, and says that it is the same at the end |
 
+- A loop with `return` or `e?` in it gives `Stay(state)` or `Leave(result)`, and the function matches on that. With `break` alone it gives the state.
+  In `f::loop_eq` the round stands in `Leaving::then(round, λ next => …)`, which computes once the round is known, so
+  `if h: x = c { … } else { … }` or a `match` takes the step. The rules have `until` in their names, `Loop::repeat_until_rule`,
+  `Loop::count_until_rule`, `Loop::count_by_until_rule` and `Loop::each_until_rule`. They take one more thing, `Q`: what is true of the result, however the loop ends.
 - In a loop without `decreases`, the elaborator takes the distance from the test: `i < n`, `i <= n`,
   `i != n`, or one of the parts of an `&&` or `||`. If it doesn't go down, write
   `while test decreases m { … }`. `m` can be a word, and so can the `m` of a function.

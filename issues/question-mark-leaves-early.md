@@ -1,6 +1,6 @@
 ---
 title: e? leaves the function with None or Err, and let x <- o works for Option
-status: open
+status: closed
 labels: [syntax, elaborator, library, lost-in-cutover]
 area: language
 milestone: [lang-sequencing]
@@ -47,7 +47,7 @@ missing proof is [[guarded-to-option-adapter]].
 
 - Eight files of the old library used `e?`.
 
-## Done when
+## Done when (all of it is)
 
 `next` above checks as written, in both spellings, and `by read` compiles a function that uses `?`.
 
@@ -97,3 +97,10 @@ find(xs, c) = Loop::run(find::loop(c), (xs, 0))          // no match around it
 Then a theorem has one `Q`, about the answer, and no word about `Stay` and `Leave`: "if each round keeps `I` or leaves with an answer that `Q` is true of, and `Q` is true of what follows the loop, then `Q(find(xs, c))`". `find_nat::finds` in `leave.hthr` would lose its `match e: Loop::run(…)`.
 
 *The price:* what follows the loop is inside of `find::loop`, with any loops there. So those have to be declared first. It can't be done if what follows calls the function itself, or if there is a `break` too, as it would be written twice. Then the draft fell back to the `match`. Two shapes are more to explain than one, so the way of the branch is a fair choice as well. A rule in the library can give the same theorem for it, by asking for `Q` of the whole `match`.
+
+## Log
+
+- 2026-12-24: Closed. `e?`, `return`, `break` and `continue` are built (`crates/elab-v2-arena/src/leave.rs`, `Loop::*_until` in `lib/std/core/loop.hthr` and `range.hthr`), and so is what the second
+  draft found: a `while` with several variables, and code for all of these loops (`lib/native/examples/leaving.hthr`). `Option::and_then` and `Result::and_then` are `bind` now, with
+  `bind_ret_l`, `bind_ret_r` and `bind_assoc`, and `<-` at a type without `bind` names what it looked for. The tests are `crates/k1-cli/tests/leave.hthr` and `leave.rs`.
+  Left open: the loop gives `Stay` or `Leave`, and not the answer of the function. A rule for the `match` around it can hide that ([[proofs-that-follow-the-program]]).

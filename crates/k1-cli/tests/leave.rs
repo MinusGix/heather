@@ -38,6 +38,10 @@ const REFUSED: &[(&str, &str)] = &[
         "nothing shows that this loop ends: "),
     ("fn f(n: Nat) → Nat { let mut m := n; while { if m = 3 { return 1; } m > 0 } { m := m - 1; } m }",
         "the condition of a loop can't leave the function. Test it in the body"),
+    ("fn f(o: Nat) → Option<Nat> { let x <- o; Some(x + 1) }",
+        "`<-` needs `Nat::bind`, and there is none. This is a `Nat`. `let x := …;` names a value as it is"),
+    ("fn f(o: List<Nat>) → List<Nat> { let x <- o; [x] }",
+        "`<-` needs `List::bind`, and there is none. This is a `List<Nat>`"),
 ];
 
 #[test]
