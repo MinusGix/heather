@@ -29,6 +29,9 @@ impl Claims {
 #[derive(Clone, Copy)]
 struct Test { param: usize, which: usize, claim: Local, decision: Local, bit: Local }
 
+/// Gives a proof of a claim that a field makes.
+type Prove<'p, R> = dyn FnMut(&mut R, Local, Option<&str>) -> Result<Local> + 'p;
+
 /// What proves the claims about each parameter so far.
 type Held = Vec<Vec<Fun>>;
 
@@ -183,9 +186,7 @@ impl Reader<'_, '_, '_> {
     /// The value of this type that has these parts. For each claim that the type makes
     /// about them, `proof` gives a proof, which can be one more entry of the context.
     /// Nothing if the type isn't a struct.
-    fn built(&mut self, ty: Local, field: Option<&str>, parts: &mut dyn Iterator<Item = Fun>,
-        proof: &mut dyn FnMut(&mut Self, Local, Option<&str>) -> Result<Local>) -> Result<Option<Fun>>
-    {
+    fn built(&mut self, ty: Local, field: Option<&str>, parts: &mut dyn Iterator<Item = Fun>, proof: &mut Prove<'_, Self>) -> Result<Option<Fun>> {
         if self.machine(ty)?.is_some() { return Ok(parts.next()) }
         if self.parts_types(ty)?.is_empty() { let x = proof(self, ty, field)?; return self.t.name(x).map(Some) }
         if self.kept(ty)?.is_some() { return Ok(None) }
