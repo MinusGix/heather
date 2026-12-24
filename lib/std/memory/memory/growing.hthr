@@ -244,10 +244,11 @@ namespace Growing {
         } else { None }
     }
 
+    fn give_piece(self: &mut Growing, start, count, b, n: u64, p: PieceThere(start, count, self.long)) { self.on(start, 512 * count, p.there, λ ws long => piece_give(ws, count, b, n, p.region, long), λ ws long => piece_give_long(ws, count, b, n, p.region, long)) }
+
     fn give_to(self: &mut Growing, start, count, b, n: u64) {
         if yes: is_piece(start, count, self.long) {
-            let p := piece_there(yes);
-            self.on(start, 512 * count, p.there, λ ws long => piece_give(ws, count, b - start, n, p.region, long), λ ws long => piece_give_long(ws, count, b - start, n, p.region, long));
+            self.give_piece(start, count, b - start, n, piece_there(yes));
         }
     }
 
@@ -278,13 +279,19 @@ namespace Growing {
     }
 
     // The block at `b` is in the newest piece that doesn't begin behind it.
+    fn give_if(self: &mut Growing, found: &mut Bool, j, b, n: u64) {
+        if self.start_of(j) <= b {
+            found := true;
+            self.give_in(j, b, n);
+        }
+    }
+
     fn give(self: &mut Growing, b, n: u64) {
         let k := self.pieces();
         let mut found := false;
         for i in k {
-            if !found && self.start_of(k - 1 - i) <= b {
-                found := true;
-                self.give_in(k - 1 - i, b, n);
+            if !found {
+                self.give_if(&mut found, k - 1 - i, b, n);
             }
         }
     }

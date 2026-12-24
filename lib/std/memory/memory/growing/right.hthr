@@ -32,6 +32,7 @@ import self::pieces;
 import self::held;
 import self::taking;
 import self::adding;
+import self::giving;
 
 
 // # The first page
@@ -313,4 +314,101 @@ theorem Growing::take_new_right(h: Growing, ps: List<Piece>, holds: Has_pieces(h
             }
         }
     } else { NoNew::mk(holds, Later::now, No_more::large(over_block(small))) }
+}
+
+// # A block from anywhere
+struct NoneLeft(h: Growing, ps: List<Piece>, n: u64, after: Growing) {
+    holds: Has_pieces(after, ps),
+    // No piece has room for it.
+    full: Refuse(ps, n.toNat(), len(ps)),
+    why: No_more(h.space.linux, h.long, len(ps), n)
+}
+
+fn TakeSays_(h: Growing, ps: List<Piece>, n: u64, r: Option<u64>, after: Growing) → Type {
+    match r {
+        None => NoneLeft(h, ps, n, after),
+        Some(b) => Block(ps, n.toNat(), b, after)
+    }
+}
+
+theorem Untouched::unchanged({ h, after: Growing }, a: Untouched(h, after)): Unchanged(h, after) { Unchanged::mk(a.words, a.long, eq_subst_l(λ(t: Thing) => Later(h.space.linux, t), a.linux, Later::now)) }
+
+theorem Growing::take_right(h: Growing, ps: List<Piece>, holds: Has_pieces(h, ps), n, tries: u64): TakeSays_(h, ps, n, (Growing::take_or_grow(h, n, tries)).fst, (Growing::take_or_grow(h, n, tries)).snd) {
+    have any := h.take_any_right(ps, holds, n);
+    rw(Growing::take_or_grow);
+    match got: (Growing::take_any(h, n)).fst {
+        Some(b) => any,
+        None => {
+            let g := (Growing::take_any(h, n)).snd;
+            have ⟨alike, full⟩ := any;
+            have new := Growing::take_new_right(g, ps, alike.unchanged().holds(holds), n, tries);
+            match did: (Growing::take_new(g, n, tries)).fst {
+                Some(b) => new,
+                None => {
+                    let no: NoNew(g, ps, n, (Growing::take_new(g, n, tries)).snd) := new;
+                    NoneLeft::mk(no.holds, full, {
+                        have why := no.why;
+                        rw(alike.linux, alike.long) in why;
+                        why
+                    })
+                }
+            }
+        }
+    }
+}
+
+// # Reading and writing a word
+theorem part_of_part(xs: List<u64>, start, size, c, m: Nat, inside: c + m <= size, room: start + size <= len(xs)): List::part(List::part(xs, start, size), c, m) = List::part(xs, start + c, m) {
+    have long: len(List::part(xs, start, size)) = size := List::len_part(xs, start, size, room);
+    List::by_nth(_, _, trans(_, _, _, List::len_part(_, c, m, by omega), sym(_, _, List::len_part(xs, start + c, m, by omega))), λ i => match lt_or_ge(i, m) {
+        Inl(low) => trans(_, _, _, List::nth_start(_, m, i, low), trans(_, _, _, List::nth_from(_, c, i), trans(_, _, _, List::nth_start(_, size, c + i, by omega), trans(_, _, _, List::nth_from(xs, start, c + i), trans(_, _, _, cong(λ(k: Nat) => nth(xs, k), _, _, (by omega: start + (c + i) = start + c + i)), sym(_, _, trans(_, _, _, List::nth_start(_, m, i, low), List::nth_from(xs, start + c, i)))))))),
+        Inr(past) => trans(_, _, _, nth_past_end(_, i, by omega), sym(_, _, nth_past_end(_, i, {
+            rw(List::len_part(xs, start + c, m, by omega));
+            past
+        })))
+    })
+}
+
+// A block of any piece, in the words of all.
+struct Place(h: Growing, ps: List<Piece>, b: Nat, ws: List<u64>) {
+    f: Its_piece(ps, b),
+    c: Nat,
+    at: b = f.p.start + c,
+    l: Lying(f.p.count, f.p.heap, c, ws),
+    words: ws = List::part(h.space.words, b, len(ws)),
+    end: b + len(ws) <= h.long.toNat(),
+    low: 512 <= b
+}
+
+theorem place(h: Growing, ps: List<Piece>, held: Held(h.space.words, h.long.toNat(), ps), b: Nat, ws: List<u64>, had: look(ps)(b) = Some(ws)): Place(h, ps, b, ws) {
+    let f := find_piece(ps, b, ws, had);
+    let p := f.p;
+    have from := f.from;
+    let c := b - p.start;
+    let l := State::lying(p.heap, c, ws, trans(_, _, _, sym(_, _, f.is), had));
+    let mine := held.stored(f.i, len(ps) - (f.i + 1), p, f.at, {
+        have low := nth_some_below(ps, f.i, p, f.at);
+        by omega
+    });
+    have ⟨low, high⟩ := piece_end(ps, held.order, f.i, p, f.at);
+    rw(held.end) in high;
+    have high: p.start + 512 * p.count.toNat() <= h.long.toNat() := high;
+    have inside := l.inside;
+    have long := l.long;
+    have known := h.known;
+    Place {
+        f: f,
+        c: c,
+        at: by omega,
+        l: l,
+        words: {
+            have here: ws = List::part(p.words, c, l.m.toNat()) := l.is;
+            have whole: List::part(p.words, c, l.m.toNat()) = List::part(h.space.words, p.start + c, l.m.toNat()) := trans(_, _, _, cong(λ(xs: List<u64>) => List::part(xs, c, l.m.toNat()), _, _, sym(_, _, mine.here)), part_of_part(h.space.words, p.start, p.size, c, l.m.toNat(), inside, by omega));
+            rw((by omega: p.start + c = b)) in whole;
+            rw(long);
+            trans(_, _, _, here, whole)
+        },
+        end: by omega,
+        low: by omega
+    }
 }

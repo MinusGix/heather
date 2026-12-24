@@ -22,7 +22,7 @@ import self::held;
 
 
 // Nothing changed.
-struct Alike(h, after: Growing) {
+struct Untouched(h, after: Growing) {
     words: after.space.words = h.space.words,
     long: after.long = h.long,
     linux: after.space.linux = h.space.linux
@@ -46,7 +46,7 @@ struct Gave(h: Growing, ps: List<Piece>, i: Nat, p: Piece, n: Nat, b: u64, after
 
 fn TookFrom(h: Growing, ps: List<Piece>, i: Nat, p: Piece, n: Nat, r: Option<u64>, after: Growing) → Type {
     match r {
-        None => Pair<Alike(h, after), Nowhere(p.count, p.heap, n)>,
+        None => Pair<Untouched(h, after), Nowhere(p.count, p.heap, n)>,
         Some(b) => Gave(h, ps, i, p, n, b, after)
     }
 }
@@ -78,7 +78,7 @@ theorem took_piece({ h: Growing }, { ps: List<Piece> }, held: Held(h.space.words
                     have low := nth_some_below(ps, i, p, at);
                     by omega
                 });
-                (Alike::mk(trans(_, _, _, words, trans(_, _, _, cong(λ(r: Room<Alone(p.count), p.count>) => put_window(h.space.words, p.start, r.pages.words), _, _, says.left), trans(_, _, _, cong(λ(ws: List<u64>) => put_window(h.space.words, p.start, ws), _, _, sym(_, _, mine.here)), put_same_part(h.space.words, p.start, p.size)))), long, linux), says.right.right)
+                (Untouched::mk(trans(_, _, _, words, trans(_, _, _, cong(λ(r: Room<Alone(p.count), p.count>) => put_window(h.space.words, p.start, r.pages.words), _, _, says.left), trans(_, _, _, cong(λ(ws: List<u64>) => put_window(h.space.words, p.start, ws), _, _, sym(_, _, mine.here)), put_same_part(h.space.words, p.start, p.size)))), long, linux), says.right.right)
             },
             Some(b) => {
                 let f: Fresh(p.count, p.heap, n.toNat(), b.toNat(), room) := says;
@@ -192,17 +192,17 @@ fn Refuse(ps: List<Piece>, n, k: Nat) → Sort { ∀ i: Nat, ∀ p: Piece, i < k
 
 fn TookAny(h: Growing, ps: List<Piece>, n, k: Nat, after: Growing, found: Bool, b: u64) → Type {
     match found {
-        false => Pair<Alike(h, after), Refuse(ps, n, k)>,
+        false => Pair<Untouched(h, after), Refuse(ps, n, k)>,
         true => Block(ps, n, b, after)
     }
 }
 
-theorem Alike::held({ h, after: Growing }, a: Alike(h, after), { ps: List<Piece> }, held: Held(h.space.words, h.long.toNat(), ps)): Held(after.space.words, after.long.toNat(), ps) {
+theorem Untouched::held({ h, after: Growing }, a: Untouched(h, after), { ps: List<Piece> }, held: Held(h.space.words, h.long.toNat(), ps)): Held(after.space.words, after.long.toNat(), ps) {
     rw(a.words, a.long);
     held
 }
 
-theorem Alike::then({ a, b, c: Growing }, x: Alike(a, b), y: Alike(b, c)): Alike(a, c) { Alike::mk(trans(_, _, _, y.words, x.words), trans(_, _, _, y.long, x.long), trans(_, _, _, y.linux, x.linux)) }
+theorem Untouched::then({ a, b, c: Growing }, x: Untouched(a, b), y: Untouched(b, c)): Untouched(a, c) { Untouched::mk(trans(_, _, _, y.words, x.words), trans(_, _, _, y.long, x.long), trans(_, _, _, y.linux, x.linux)) }
 
 // Piece `j` of the list is the `i`-th from the newest.
 theorem Growing::take_in_right(h: Growing, ps: List<Piece>, held: Held(h.space.words, h.long.toNat(), ps), i: Nat, j: u64, p: Piece, at: nth(ps, i) = Some(p), sum: i + j.toNat() + 1 = len(ps), n: u64): TookFrom(h, ps, i, p, n.toNat(), (Growing::take_in(h, j, n)).fst, (Growing::take_in(h, j, n)).snd) {
@@ -213,7 +213,7 @@ theorem Growing::take_in_right(h: Growing, ps: List<Piece>, held: Held(h.space.w
 
 fn AnySays(h: Growing, ps: List<Piece>, n: Nat, r: Option<u64>, after: Growing) → Type {
     match r {
-        None => Pair<Alike(h, after), Refuse(ps, n, len(ps))>,
+        None => Pair<Untouched(h, after), Refuse(ps, n, len(ps))>,
         Some(b) => Block(ps, n, b, after)
     }
 }
@@ -283,7 +283,7 @@ theorem Growing::take_any_right(h: Growing, ps: List<Piece>, holds: Has_pieces(h
     let k := h.pieces();
     have size: k.toNat() = len(ps) := Has_pieces::pieces(h, ps, holds);
     let end := Loop::run(Growing::take_any::loop(h, n), (0, (h, (false, (0: u64)))));
-    have rounds: TookAny(h, ps, n.toNat(), k.toNat(), end.fst, end.snd.fst, end.snd.snd) := Loop::words_rule(body := λ i s _ => any_round(n, i, k, s.fst, s.snd.fst, s.snd.snd), Growing::take_any::loop(h, n), Refl(), λ k s => TookAny(h, ps, n.toNat(), k, s.fst, s.snd.fst, s.snd.snd), λ i s low so_far => any_round_right(h, ps, holds, n, k, i, size, low, s.fst, s.snd.fst, s.snd.snd, so_far), (h, (false, (0: u64))), (Alike::mk(Refl(), Refl(), Refl()), λ i p no _ => false_elim(nat_succ_not_le_zero(i, no))));
+    have rounds: TookAny(h, ps, n.toNat(), k.toNat(), end.fst, end.snd.fst, end.snd.snd) := Loop::words_rule(body := λ i s _ => any_round(n, i, k, s.fst, s.snd.fst, s.snd.snd), Growing::take_any::loop(h, n), Refl(), λ k s => TookAny(h, ps, n.toNat(), k, s.fst, s.snd.fst, s.snd.snd), λ i s low so_far => any_round_right(h, ps, holds, n, k, i, size, low, s.fst, s.snd.fst, s.snd.snd, so_far), (h, (false, (0: u64))), (Untouched::mk(Refl(), Refl(), Refl()), λ i p no _ => false_elim(nat_succ_not_le_zero(i, no))));
     rw(size) in rounds;
     rw(Growing::take_any);
     any_end(end.snd.fst, end.snd.snd, end.fst, rounds)

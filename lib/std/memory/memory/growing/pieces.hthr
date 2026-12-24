@@ -216,7 +216,7 @@ theorem in_order_changed(ps: List<Piece>, order: InOrder(ps), i: Nat, p, q: Piec
 }
 
 // Where a block is: in the newest piece that doesn't begin behind it.
-struct Found(ps: List<Piece>, b: Nat) {
+struct Its_piece(ps: List<Piece>, b: Nat) {
     i: Nat,
     p: Piece,
     at: nth(ps, i) = Some(p),
@@ -225,14 +225,14 @@ struct Found(ps: List<Piece>, b: Nat) {
     newer: ∀ j: Nat, ∀ q: Piece, j < i → nth(ps, j) = Some(q) → b < q.start
 }
 
-fn find(ps: List<Piece>, b: Nat, ws: List<u64>, had: look(ps)(b) = Some(ws)) → Found(ps, b) {
+fn find_piece(ps: List<Piece>, b: Nat, ws: List<u64>, had: look(ps)(b) = Some(ws)) → Its_piece(ps, b) {
     match ps generalizing (had) {
         Nil => none_or_some(had),
         Cons(p, rest) with (ih) => match le_dec(p.start, b) {
-            Inl(from) => Found::mk(0, p, Refl(), from, look_here(p, rest, b, from), λ j _ no _ => false_elim(nat_succ_not_le_zero(j, no))),
+            Inl(from) => Its_piece::mk(0, p, Refl(), from, look_here(p, rest, b, from), λ j _ no _ => false_elim(nat_succ_not_le_zero(j, no))),
             Inr(before) => {
                 let f := ih(trans(_, _, _, sym(_, _, look_before(p, rest, b, before)), had));
-                Found::mk(Succ(f.i), f.p, f.at, f.from, trans(_, _, _, look_before(p, rest, b, before), f.is), λ j q low at => match j generalizing (low, at) {
+                Its_piece::mk(Succ(f.i), f.p, f.at, f.from, trans(_, _, _, look_before(p, rest, b, before), f.is), λ j q low at => match j generalizing (low, at) {
                     Zero => {
                         have is: p = q := Option::some_inj(_, _, at);
                         rw(-is);
