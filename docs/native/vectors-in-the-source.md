@@ -381,18 +381,18 @@ fn checksum_by_hand(xs: List<u32>) → u32 {
 
 | | Heather | gcc `-O2`, the plain loop | gcc `-O3` with AVX2 | rustc `-O` |
 | --- | ---: | ---: | ---: | ---: |
-| `checksum`, a word of 32 bits | 0.21 (1.05) | 1.40 (4.02) | 0.19 (0.61) | 0.21 (0.95) |
-| `checksum_by_hand` | 0.17 (0.98) | the same | the same | the same |
-| `sum_in_lanes`, 32 bits added in 64 | 0.52 (2.51) | 1.43 (5.02) | 0.38 (1.23) | 0.54 (2.32) |
-| `xor_into`, a byte | 0.07 (0.51) | 1.62 (5.02) | 0.05 (0.24) | 0.07 (0.39) |
-| `find_in_lanes`, a byte | 0.07 (0.52) | 0.99 (5.01) | | |
+| `checksum`, a word of 32 bits | 0.17 (0.99) | 1.40 (4.02) | 0.19 (0.61) | 0.23 (0.95) |
+| `checksum_by_hand` | 0.16 (0.91) | the same | the same | the same |
+| `sum_in_lanes`, 32 bits added in 64 | 0.42 (2.38) | 1.44 (5.02) | 0.39 (1.23) | 0.54 (2.32) |
+| `xor_into`, a byte | 0.07 (0.49) | 1.60 (5.02) | 0.05 (0.24) | 0.07 (0.39) |
+| `find_in_lanes`, a byte | 0.06 (0.50) | 0.99 (5.01) | | |
 
 For `find_in_lanes`, the routine with AVX2 that I proved from its bytes takes 0.07 (0.38), and `memchr` of the C library 0.03 (0.30).
 The library's loop costs one instruction more in a round than the one by hand, and no time that I can measure.
 
 What can still get better in the code:
 
-- Each round tests `16 <= n` again, which the first test already said ([an issue for the optimizer](../../issues/optimizer-test-that-a-round-knows.md)). In `sum_in_lanes` this is 3 of 20 instructions.
+- Each round tests `16 <= n` again, which the first test already said ([an issue for the optimizer](../../issues/optimizer-test-that-a-round-knows.md)). In `sum_in_lanes` this is 2 of 19 instructions.
 - Zero in every lane takes three instructions, where one PXOR would do, and `!` of answers takes three too.
 
 **Everything will compile.** A register is two words of 64 bits here, so `&`, `|` and `⊕` always have an instruction. For the rest, each lane is taken out, computed by today's code for words, and put back. This is the fifth step.

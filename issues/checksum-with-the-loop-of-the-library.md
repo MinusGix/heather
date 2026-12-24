@@ -52,4 +52,4 @@ What still stands between this proof and one line for each round:
 
 ## Log
 
-- 2026-12-24: checksum in the race is the one line with Lanes::each_by, and its proof is one line. It takes 1.05 instructions for a word, and the loop by hand 0.98. Left: the time next to the loop by hand measured with nothing else running, Lanes::fold_list, and the four small things in the proof by hand.
+- 2026-12-24: checksum in the race is the one line with Lanes::each_by, and its proof is one line. It takes 0.99 instructions for a word, and the loop by hand 0.91. With nothing else running that is 0.17 and 0.16 cycles in the first cache, and 0.24 and 0.25 in the second. Left: Lanes::fold_list, and the four small things in the proof by hand.
