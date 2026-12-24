@@ -93,6 +93,9 @@ namespace Asm {
 
     fn sha(op: ShaOp, dst, src: Xmm) → Instr { Instr::crypto(Crypto::sha(op, Xmm::reg(dst), VecMem::reg(Xmm::reg(src)))) }
 
+    // AESENC, AESENCLAST, AESDEC and AESDECLAST.
+    fn aes(round: AesRound, dst, key: Xmm) → Instr { Instr::crypto(Crypto::aes(round, Unmasked::legacy(Xmm::reg(dst), VecMem::reg(Xmm::reg(key))))) }
+
     // ## AVX
     // VMOVD and VMOVQ from a general register.
     fn vmov(size: Size16Up, dst: Xmm, src: Gpr) → Instr { Instr::simdMove(SimdMove::movFromInt(Encoding::vex, size, Xmm::reg(dst), GprMem::reg(src))) }
