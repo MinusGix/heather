@@ -709,11 +709,11 @@ fn a_copy_is_one_instruction() {
     let at = Place::new("copies");
     at.write("copies.hthr", COPIES);
     at.write("caller.c", COPIES_CALLER);
-    at.ok(&["build", "copies.hthr", "--export", "over", "--export", "twice", "--obj", "copies.o", "--header", "copies.h", "--proof", "proof.hthr"]);
+    at.beside(&["build", "copies.hthr", "--export", "over", "--export", "twice", "--obj", "copies.o", "--header", "copies.h", "--proof", "proof.hthr"]);
     assert_eq!(at.symbols("copies.o").iter().filter(|name| *name == "t Native::Given::copy").count(), 1);
     at.run("cc", &["-std=c99", "-Wall", "-Wextra", "-Werror", "-O2", "caller.c", "copies.o", "-o", "caller"]);
     at.run("./caller", &[]);
-    at.ok(&["check", "proof.hthr"]);
+    at.beside(&["check", "proof.hthr"]);
 }
 
 /// What a function has is one of two buffers, or of a buffer and a table, or its own buffer
