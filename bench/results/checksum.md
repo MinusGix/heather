@@ -1,7 +1,7 @@
 # checksum: what do the vector registers bring?
 
-2026-12-24 14:16 UTC, commit 53cc62933  
-Intel(R) Xeon(R) Processor @ 2.80GHz, family 6 model 85, 4 processors  
+2026-12-24 15:57 UTC, commit a3092a424  
+Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
 The sum again, written with `Lanes<u32, 16>`: 16 words in a round, in four vector registers, with a theorem that this is what the loop of `sum` gives. gcc and rustc have the plain loop. rustc takes 8 words in a round at `-O`, and gcc none at `-O2`.
@@ -10,9 +10,9 @@ Cycles for one word: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 4,096 | 0.17 (0.21) | 1.41 (1.91) | 0.19 (0.20) | 0.22 (0.23) |
-| 131,072 | 0.25 (0.28) | 1.40 (1.97) | 0.18 (0.18) | 0.26 (0.26) |
-| 4,194,304 | 0.45 (0.65) | 1.76 (2.31) | 0.42 (0.48) | 0.53 (0.96) |
+| 4,096 | 0.15 (0.15) | 0.99 (1.00) | 0.15 (0.15) | 0.17 (0.18) |
+| 131,072 | 0.17 (0.17) | 0.95 (0.98) | 0.12 (0.13) | 0.17 (0.17) |
+| 4,194,304 | 0.50 (0.54) | 1.13 (1.25) | 0.50 (0.51) | 0.48 (0.58) |
 | instructions | 0.99 | 4.02 | 0.61 | 0.95 |
 | bytes of code | 204 | 35 | 246 | 116 |
 
