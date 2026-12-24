@@ -67,6 +67,9 @@ started) or **discuss**.
 | `⊕` for exclusive or, and `^` only for powers | done | [[bitvec-xor-complement-symbols]] |
 | `ℕ` as a second way to write `Nat` | done. Goals print `Nat` | [[k1-math-notation]] |
 | `x / y` and `x⁻¹` for an ordered field, and `by positivity` | done, see [the design](../language/division-design.md). Used all through `std/algebra` and `std/analysis` | [[k1-math-notation]] |
+| `*` on `ℕ` computes: `3 * 5 = 15 { Refl() }` | done | [[nat-times-sealed-in-refl]] |
+| `d ∣ n` for "divides", on any type with an instance of `Divisibility`. `a ≡ b (mod n)` is open | done | [[divides-and-congruence-notation]] |
+| `λ => e` for a function of `Unit` | done | |
 | `(a, b)` for `Pair<A, B>` | open | [[k1-anonymous-constructor-literals]] |
 | `∃ x, P(x)` without writing the type | open | [[proposition-operators]] |
 
@@ -78,6 +81,7 @@ started) or **discuss**.
 | `ring` over `≈`, for any class with the laws, using equations | done | [[ring-for-any-class]] |
 | `apply f(…); rest`, and goals by name: `f(?h); ?h := p;` | done, see [the design](../language/working-on-goals-design.md) | [[k1-open-goals]] |
 | One tactic in every case, `match x { _ => t }`, with every failure listed | done | [[k1-open-goals]] |
+| An arm of `match x` changes every fact that mentions `x`, without `generalizing` | done. Taking the word out of `lib/` is part of [the spelling pass](spelling-pass.md) | |
 | `induct f(x)`, one goal for each branch of `f` | later, with verified programs. Refused until then | [[k1-open-goals]] |
 | A tactic for bounds: `\|x\| <= a` and `\|y\| <= b` give `\|x * y\| <= a * b` | open | [[k1-math-notation]] |
 | `linarith` for any ordered ring, using what is in scope and `linarith(h, g)` | done | [[ring-for-any-class]] |
