@@ -9,7 +9,7 @@ On the test programs, compiled code does everything that `gcc -O2` does without 
 - `compile_native` runs the optimizer on every routine, and its theorem is about the bytes. There is no way around it.
 - `sum`, `memchr` and `memcmp` take the same time as with `gcc -O2`. The table is in [section 9 of the design](../docs/native/compiler-design.md#next-to-gcc).
 - `lib/native/examples/optimized.hthr` states how many operations are left of each example. `rules.hthr` beside it has a rule of a user, and wrong ones that are refused.
-- In [the race](../bench/results/README.md) all 24 programs compile, with the reader that reads everything once, and take 1.6 times as long as with `gcc -O2` in the middle. It was 14 of 23 and four times before.
+- In [the race](../bench/results/README.md) all 24 programs compile, with the reader that reads everything once, and take 1.5 times as long as with `gcc -O2` in the middle. It was 14 of 23 and four times before.
 - The work grows in proportion to the program, up to 200 operations in a row.
 - `heather build --missing-facts` says which facts would have helped.
 - Checked in full on 489bea54f, with master 2671eb1b9: 1180 tests passed and none failed.
@@ -22,16 +22,17 @@ On the test programs, compiled code does everything that `gcc -O2` does without 
 - Two equal loops, one after the other, don't become one (`parse_decimal`).
 - The planner keeps eight values in a loop. Inside another loop it would pay to save a register for more (`matmul`).
 - Tests on one value inside each other are the most expensive thing to optimize. `utf8_valid` needs half of the steps that a build may use.
+- For machine code: an arm that goes on with a loop jumps to the loop's test ([[native-loop-test-at-each-arm]]). It is half of what a letter costs in `utf8_valid`.
 
 ## Decision
 Questions 300 to 304 at the end of [the design](../docs/native/compiler-design.md#19-open-questions), each with a recommendation.
 
 ## Resume
-An operation that only one arm of a test uses goes into that arm (`utf8_valid` loads three bytes too many for each letter).
+Overwritten stores past labels and loops, or 64-bit divisions by a constant if question 300 says so.
 
 ## Handoff
-- `lib/native/optimize/`: `graph` to `grow` are the e-graph, `walk` the one pass with its theorem, `planner`, `steps` and `guesses` what it tries, `holding` what is known in every round of a loop, `thin` what leaves things out, with `looks` for buffers that are needed in part, `standard` and its neighbours the rules, `missing` the report.
+- `lib/native/optimize/`: `graph` to `grow` are the e-graph, `walk` the one pass with its theorem, `planner`, `steps` and `guesses` what it tries, `holding` what is known in every round of a loop, `thin` what leaves things out, with `looks` for buffers that are needed in part, `late` what moves values into the arm that uses them, with `alone` and `waiting`, `standard` and its neighbours the rules, `missing` the report.
 - `crates/elab-v2-arena/src/tactics/read/rule.rs` makes a rule from a theorem.
 - [[omega-fails-while-an-import-is-asked-for]] is why two small theorems stand in `powers.hthr`.
-- [[rule-definitions-checked-by-each-thread]] is what is left to gain in the time for `standard.hthr`.
+- The proof of a rule is a theorem beside it, `T::right`, so a build doesn't load it ([[compiler-questions-load-the-rules-again]] has what is left of the time for a run).
 - [[wire-writes-equal-terms]] makes `print` hang on files with equal functions, and [[read-two-divisions-of-words]] came up on the way.

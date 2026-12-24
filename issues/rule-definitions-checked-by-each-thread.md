@@ -1,6 +1,6 @@
 ---
 title: Each thread that checks a file with rules checks every rule again
-status: open
+status: closed
 labels: [elaborator,perf,native]
 area: language
 created: 2026-12-24
@@ -16,3 +16,5 @@ thread. With four threads the file takes 9.5 s of processor time and 3 s on the 
 code that only uses the rules doesn't load their proofs either. The cost of one rule is 5 to 20 ms for each width, by its size, and doesn't grow with the number of rules.
 
 See [[optimizer-rules-as-theorems]].
+
+**Done on 2026-12-24:** `rule theorem T` declares `T::sides`, which is data, and the theorem `T::right`. `T::rules` puts them together. The file takes as much processor time as before, since each rule is read twice now, but builds don't load the proofs.

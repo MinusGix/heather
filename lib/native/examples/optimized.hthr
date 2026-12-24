@@ -6,6 +6,7 @@ import native::native;
 import native::compile;
 import native::optimize::rounds;
 import native::optimize::tools;
+import self::arms;
 import self::buffers;
 import self::crc32;
 import self::division;
@@ -38,6 +39,22 @@ namespace Native {
                 call(_, _, _, _, _) => |_| (0, 0)
             }
         }
+
+        fn less(a, b: Nat) → Nat { if leb(a, b) { a } else { b } }
+
+        // The operations of one kind that every run of code without loops makes.
+        fn fewest(which: Op → Bool, outs: Ways(), ts: Scope(), c: Code(outs, ts)) → Nat {
+            match c {
+                set(_, _, o, _, _) with (rest) => (if which(o) { 1 } else { 0 }) + rest,
+                branch(_, _, _, _, _) with (yes, no) => less(yes, no),
+                block(_, _, _, _, _) with (first, rest) => first + rest,
+                _ => 0
+            }
+        }
+
+        fn fewest_before({ A: Sort }, { f: A }, which: Op → Bool, n: NativeCode(A, f)) → Nat { fewest(which, _, _, n.code) }
+
+        fn fewest_after({ A: Sort }, { f: A }, which: Op → Bool, n: NativeCode(A, f)) → Nat { fewest(which, _, _, Optimize::improved_code(Optimize::usual_tools(usual_rules), n.routine)(n.code)) }
 
         fn before({ A: Sort }, { f: A }, which: Op → Bool, n: NativeCode(A, f)) → Pair<Nat, Nat> { operations(which, _, _, n.code)(false) }
 
@@ -123,6 +140,15 @@ namespace Native {
 
         // The load can be at the same index, so the first store has to stay.
         theorem seen_stores: (before(stores, seen_native), after(stores, seen_native)) == ((2, 0), (2, 0)) { Refl() }
+
+        // Only one arm uses the word, so the other doesn't load it.
+        theorem one_load_waits: (fewest_before(loads, one_load_native), fewest_after(loads, one_load_native)) == (1, 0) { Refl() }
+
+        // The second byte is loaded if the first isn't a letter by itself.
+        theorem first_width_waits: (fewest_before(loads, first_width_native), fewest_after(loads, first_width_native)) == (2, 1) { Refl() }
+
+        // A store stands between the load and the arm, so the load stays.
+        theorem load_before_stays: (fewest_before(loads, load_before_native), fewest_after(loads, load_before_native)) == (1, 1) { Refl() }
 
         theorem crc32_less: (before(work, crc_native), after(work, crc_native)) == ((2, 9), (1, 10)) { Refl() }
 

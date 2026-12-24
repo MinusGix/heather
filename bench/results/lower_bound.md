@@ -1,20 +1,20 @@
 # lower_bound: branches that nobody can predict
 
-2026-12-24 07:06 UTC, commit 74d79f5b5 with changes  
-Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
+2026-12-24 09:24 UTC, commit 1297548e1  
+Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
-One loop with one load and one division by 2, which is a shift. It has a test more than gcc's: the source asks in each round whether `hi <= n`, and nothing says yet that this holds in every round.
+One loop with one load and one division by 2, which is a shift. It has a test more than gcc's: the source asks in each round whether `hi <= n`, and nothing says yet that this holds in every round. **This was written for older machine code.**
 
 Cycles for one search: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 4,096 | 200.35 (216.87) | 214.39 (238.97) | 212.24 (240.51) | 207.66 (218.45) |
-| 131,072 | 359.76 (385.27) | 361.56 (407.17) | 357.81 (411.32) | 356.09 (371.63) |
-| 4,194,304 | 1384.44 (1601.12) | 1344.21 (1517.32) | 1273.42 (1510.21) | 1294.56 (1460.01) |
-| instructions | 156.91 | 100.91 | 100.91 | 120.91 |
-| bytes of code | 107 | 46 | 46 | 72 |
+| 4,096 | 199.11 (200.00) | 212.31 (212.89) | 212.40 (214.03) | 204.83 (207.00) |
+| 131,072 | 323.74 (347.78) | 356.09 (359.59) | 356.50 (358.07) | 355.18 (363.28) |
+| 4,194,304 | 1000.39 (1384.66) | 1138.91 (1218.05) | 1129.06 (1212.72) | 1119.71 (1183.29) |
+| instructions | 125.91 | 100.91 | 100.91 | 120.91 |
+| bytes of code | 91 | 46 | 46 | 72 |
 
 ## Heather
 
@@ -61,40 +61,38 @@ In front of each instruction is how often it runs for one search. A dot stands f
 ```
 Heather                                    gcc -O2
 L1:                                            1.00  xor ecx,ecx
-    1.00  mov rax,0x0                          1.00  jmp L2
-    1.00  mov rsi,rdx                                nop DWORD PTR [rax+0x0]
-L2:                                        L1:
-   11.00  cmp rax,rdx                         10.00  mov rax,rsi
-   11.00  jae L4                              10.00  sub rax,rcx
-   10.00  cmp rdx,rsi                         10.00  shr rax,1
-   10.00  ja L4                               10.00  add rax,rcx
-   10.00  mov r8,rdx                          10.00  cmp DWORD PTR [rdi+rax*4],edx
-   10.00  sub r8,rax                          10.00  jb L3
-   10.00  shr r8,1                             5.09  mov rsi,rax
-   10.00  mov r9,rax                       L2:
-   10.00  add r9,r8                           11.00  cmp rcx,rsi
-   10.00  mov r8d,DWORD PTR [rdi+r9*4]        11.00  jb L1
-   10.00  cmp r8d,ecx                          1.00  mov rax,rcx
-   10.00  jae L3                               1.00  ret
-    4.91  add r9,0x1                                 nop DWORD PTR [rax]
-    4.91  mov rax,r9                       L3:
-    4.91  jmp L2                               4.91  lea rcx,[rax+0x1]
-L3:                                            4.91  jmp L2
-    5.09  mov rdx,r9                                 xchg ax,ax
-    5.09  jmp L2
-L4:
+    1.00  mov eax,0x0                          1.00  jmp L2
+    1.00  cmp rax,rdx                                nop DWORD PTR [rax+0x0]
+    1.00  jae L5                           L1:
+L2:                                           10.00  mov rax,rsi
+   10.00  mov rsi,rdx                         10.00  sub rax,rcx
+   10.00  sub rsi,rax                         10.00  shr rax,1
+   10.00  shr rsi,1                           10.00  add rax,rcx
+   10.00  mov r8,rax                          10.00  cmp DWORD PTR [rdi+rax*4],edx
+   10.00  add r8,rsi                          10.00  jb L3
+   10.00  mov esi,DWORD PTR [rdi+r8*4]         5.09  mov rsi,rax
+   10.00  cmp esi,ecx                      L2:
+   10.00  jae L3                              11.00  cmp rcx,rsi
+    4.91  lea rax,[r8+0x1]                    11.00  jb L1
+    4.91  jmp L4                               1.00  mov rax,rcx
+L3:                                            1.00  ret
+    5.09  mov rdx,r8                                 nop DWORD PTR [rax]
+L4:                                        L3:
+   10.00  cmp rax,rdx                          4.91  lea rcx,[rax+0x1]
+   10.00  jb L2                                4.91  jmp L2
+L5:                                                  xchg ax,ax
     1.00  ret
-L5:
-    1.00  mov rax,0x0
+L6:
+    1.00  mov eax,0x0
     1.00  cmp rdx,rsi
     1.00  setbe al
     1.00  ret
 a call starts here:
-    1.00  call L5
+    1.00  call L6
     1.00  cmp eax,0x0
     1.00  jne L1
           ud2
           nop DWORD PTR [rax+rax*1+0x0]
 ```
 
-`code` in bench/programs.toml is `7e82ae0e221c8b71` for this machine code.
+`code` in bench/programs.toml is `890df2a50dcf034e` for this machine code.

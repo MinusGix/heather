@@ -1,0 +1,193 @@
+// Types and operations on lanes, in the same form as those that the compiler has for words
+// (`lib/native/value.hthr` and `op.hthr`). Nothing in `lib/native` imports this file.
+//
+// "This on each lane" contains one of the compiler's operations. So its meaning is given once, for all of
+// them, and a law about words is one about lanes.
+//
+// `docs/native/vectors-in-the-source.md` has the whole design.
+import std::core;
+import std::core::loop;
+import std::core::loop::{ chain };
+import std::data::bitvec::core;
+import std::data::bitvec::ring;
+import std::data::lanes::core;
+import std::num;
+import std::num::nat::{ mul };
+import native::value;
+import native::op;
+
+namespace Native {
+    namespace Side {
+        // # Types
+        // What one lane has.
+        inductive Kind {
+            word(w: Width),
+            bit
+        }
+
+        fn one(k: Kind) → Ty {
+            match k {
+                word(w) => Ty::word(w),
+                bit => Ty::bit
+            }
+        }
+
+        inductive Type {
+            single(t: Ty),
+            lanes(n: Nat, k: Kind)
+        }
+
+        fn Holds(t: Type) → Sort {
+            match t {
+                single(t) => Val(t),
+                lanes(n, k) => Lanes(n, Val(one(k)))
+            }
+        }
+
+        // `n` words or bits side by side. A buffer is the same for every lane.
+        fn spread(n: Nat, t: Ty) → Type {
+            match t {
+                word(w) => Type::lanes(n, Kind::word(w)),
+                bit => Type::lanes(n, Kind::bit),
+                _ => Type::single(t)
+            }
+        }
+
+        // What lane `j` sees of it.
+        fn pick({ n: Nat }, t: Ty, j: Nat, less: j < n) → Holds(spread(n, t)) → Val(t) {
+            match t {
+                word(_) => λ x => Lanes::lane(x, j, less),
+                bit => λ x => Lanes::lane(x, j, less),
+                _ => λ x => x
+            }
+        }
+
+        fn All(ts: List<Type>) → Sort {
+            match ts {
+                Nil => Unit,
+                Cons(t, _) with (rest) => Pair<Holds(t), rest>
+            }
+        }
+
+        fn picks({ n: Nat }, ts: List<Ty>, j: Nat, less: j < n) → All(map(ts, spread(n))) → Vals(ts) {
+            match ts {
+                Nil => λ _ => (),
+                Cons(t, _) with (rest) => λ x => (pick(t, j, less, x.fst), rest(x.snd))
+            }
+        }
+
+        // # Operations
+        inductive LaneOp {
+            each(n: Nat, o: Op, k: Kind, right: gives(o) = one(k)),
+            all(n: Nat, k: Kind),
+            load(n: Nat, w: Width),
+            store(n: Nat, w: Width),
+            together(n: Nat, k: Arith, w: Width),
+            none(n: Nat)
+        }
+
+        fn wants(o: LaneOp) → List<Type> {
+            match o {
+                each(n, o, _, _) => map(takes(o), spread(n)),
+                all(_, k) => [Type::single(one(k))],
+                load(_, w) => [Type::single(Ty::buffer(w)), Type::single(Ty::word(Width::w64))],
+                store(n, w) => [Type::single(Ty::buffer(w)), Type::single(Ty::word(Width::w64)), Type::lanes(n, Kind::word(w))],
+                together(n, _, w) => [Type::lanes(n, Kind::word(w))],
+                none(n) => [Type::lanes(n, Kind::bit)]
+            }
+        }
+
+        fn makes(o: LaneOp) → Type {
+            match o {
+                each(n, _, k, _) => Type::lanes(n, k),
+                all(n, k) => Type::lanes(n, k),
+                load(n, w) => Type::lanes(n, Kind::word(w)),
+                store(_, w) => Type::single(Ty::buffer(w)),
+                together(_, _, w) => Type::single(Ty::word(w)),
+                none(_) => Type::single(Ty::bit)
+            }
+        }
+
+        // Adding up starts with this. There is no use for `minus`, which has no law.
+        fn unit_of({ n: Nat }, k: Arith) → BitVec(n) {
+            match k {
+                times => BitVec::one(),
+                both => BitVec::complement(BitVec::zero()),
+                _ => BitVec::zero()
+            }
+        }
+
+        // The words from `i` on. Past the end they are zero, as for one word, and `Fine` says that it isn't.
+        fn neighbours({ w: Nat }, n: Nat, xs: List<BitVec(w)>, i: Nat) → Lanes(n, BitVec(w)) { Lanes::of(n, λ j _ => word_at(xs, i + j)) }
+
+        // One after another, from `i` on.
+        fn put({ w: Nat }, ys: List<BitVec(w)>) → List<BitVec(w)> → Nat → List<BitVec(w)> {
+            match ys {
+                Nil => λ xs _ => xs,
+                Cons(y, _) with (rest) => λ xs i => rest(replace(xs, i, y), Succ(i))
+            }
+        }
+
+        fn does(o: LaneOp) → All(wants(o)) → Holds(makes(o)) {
+            match o {
+                each(n, o, k, right) => λ v => Lanes::of(n, λ j less => carry(Val, gives(o), one(k), right, compute(o, picks(takes(o), j, less, v)))),
+                all(n, _) => λ v => Lanes::all(n, v.fst),
+                load(n, _) => λ v => neighbours(n, v.fst, v.snd.fst.toNat()),
+                store(_, _) => λ v => put(v.snd.snd.fst.items, v.fst, v.snd.fst.toNat()),
+                together(_, k, _) => λ v => Lanes::together(arith_of(k), unit_of(k), v.fst),
+                none(_) => λ v => Bool::not(Lanes::any(v.fst))
+            }
+        }
+
+        // When it may run. "On each lane" may, if it may on each.
+        fn May(o: LaneOp) → All(wants(o)) → Sort {
+            match o {
+                each(n, o, _, _) => λ v => ∀ j: Nat, ∀ less: j < n, Fine(o, picks(takes(o), j, less, v)),
+                load(n, _) => λ v => v.snd.fst.toNat() + n <= len(v.fst),
+                store(n, _) => λ v => v.snd.fst.toNat() + n <= len(v.fst),
+                _ => λ _ => Unit
+            }
+        }
+
+        // # What it's good for
+        // The usual case: it is the library's operation, which the instructions are proved about.
+        theorem arith_is({ n: Nat }, k: Arith, w: Width, x, y: Lanes(n, BitVec(bits(w)))): does(LaneOp::each(n, Op::arith(k, w), Kind::word(w), Refl()), (x, (y, ()))) = Lanes::both(arith_of(k), x, y) {
+            chain(Lanes::of_both(arith_of(k), λ j h => x.lane(j, h), λ j h => y.lane(j, h)), eq_congr(cong_fn(Lanes::both(arith_of(k)), Lanes::of_lanes(x)), Lanes::of_lanes(y)))
+        }
+
+        theorem compare_is({ n: Nat }, k: Compare, w: Width, x, y: Lanes(n, BitVec(bits(w)))): does(LaneOp::each(n, Op::compare(k, w), Kind::bit, Refl()), (x, (y, ()))) = Lanes::both(compare_of(k), x, y) {
+            chain(Lanes::of_both(compare_of(k), λ j h => x.lane(j, h), λ j h => y.lane(j, h)), eq_congr(cong_fn(Lanes::both(compare_of(k)), Lanes::of_lanes(x)), Lanes::of_lanes(y)))
+        }
+
+        // Eight words are read at once as the program reads each.
+        theorem load_is(w: Width, n: Nat, xs: List<BitVec(bits(w))>, i: u64, there: i.toNat() + n <= len(xs)): does(LaneOp::load(n, w), (xs, (i, ()))) = Lanes::load(xs, i.toNat(), n, there) {
+            Lanes::of_is(_, _, λ j less => {
+                have inside: i.toNat() + j < len(xs) := by omega;
+                chain(Lanes::nth_load(xs, i.toNat(), n, there, j, less), chain((read_index(xs, i.toNat() + j, inside)).found, cong_fn(λ x => Some(x), flip(word_at_right(xs, i.toNat() + j, inside)))))
+            })
+        }
+
+        // # Laws
+        // `x` has `value(j)` in lane `j`.
+        fn Has_({ n: Nat }, { k: Kind }, x: Lanes(n, Val(one(k))), value: (j: Nat) → j < n → Val(one(k))) → Sort { ∀ j: Nat, ∀ less: j < n, x.lane(j, less) = value(j, less) }
+
+        theorem of_has({ n: Nat }, { k: Kind }, value: (j: Nat) → j < n → Val(one(k))): Has_(Lanes::of(n, value), value) {
+            λ j less => Option::some_inj(_, _, chain(flip(at_nth((Lanes::of(n, value)).items, j, _)), nth_list_of(n, value, j, less)))
+        }
+
+        // So an operation on lanes has what the ordinary one gives.
+        theorem each_has({ n: Nat }, o: Op, { k: Kind }, right: gives(o) = one(k), v: All(map(takes(o), spread(n)))): Has_(does(LaneOp::each(n, o, k, right), v), λ j less => carry(Val, gives(o), one(k), right, compute(o, picks(takes(o), j, less, v)))) { of_has(_) }
+
+        // If both sides agree on one lane, they agree.
+        theorem law({ n: Nat }, { k: Kind }, { x, y: Lanes(n, Val(one(k))) }, { a, b: (j: Nat) → j < n → Val(one(k)) }, left: Has_(x, a), right: Has_(y, b), same_: ∀ j: Nat, ∀ less: j < n, a(j, less) = b(j, less)): x = y {
+            chain(flip(Lanes::of_lanes(x)), Lanes::of_is(_, _, λ j less => chain(at_nth(y.items, j, _), cong_fn(λ v => Some(v), flip(chain(left(j, less), chain(same_(j, less), flip(right(j, less)))))))))
+        }
+
+        fn on_two({ n: Nat }, k: Arith, w: Width, x, y: Lanes(n, BitVec(bits(w)))) → Lanes(n, BitVec(bits(w))) { does(LaneOp::each(n, Op::arith(k, w), Kind::word(w), Refl()), (x, (y, ()))) }
+
+        // One of the optimizer's rules, on any number of lanes.
+        theorem without_carry({ n: Nat }, w: Width, x, y: Lanes(n, BitVec(bits(w)))): on_two(Arith::minus, w, on_two(Arith::plus, w, x, y), y) = x {
+            law(k := Kind::word(w), each_has(Op::arith(Arith::minus, w), Refl(), _), λ j less => Refl(), λ j less => chain(cong_fn(λ a => BitVec::sub(a, y.lane(j, less)), of_has(k := Kind::word(w), _, j, less)), BitVec::add_sub_cancel(x.lane(j, less), y.lane(j, less))))
+        }
+    }
+}

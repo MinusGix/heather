@@ -260,6 +260,12 @@ namespace Native {
                 }
             }
 
+            rule theorem one_at_most(w: Width, x: BitVec(bits(w))): BitVec::unsigned_le_bit(1, x) == Bool::not(BitVec::eq_bit(x, 0)) {
+                match w generalizing (x) {
+                    _ => by bv_decide
+                }
+            }
+
             rule theorem above_zero(w: Width, x: BitVec(bits(w))): BitVec::unsigned_lt_bit(0, x) == Bool::not(BitVec::eq_bit(x, 0)) {
                 match w generalizing (x) {
                     _ => by bv_decide

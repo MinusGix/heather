@@ -1,16 +1,19 @@
 //! `rule theorem T(…): l == r { … }` is the theorem `T`, and after it
 //!
 //! ```text
-//! fn T::rules → native::optimize::pieces::Native::Optimize::Rules() { by rule(@T) }
+//! fn T::sides → List<Sides> { by rule(@T) }
+//! theorem T::right: AllRight(T::sides) { by rule(@T) }
+//! fn T::rules → Rules() { rules_with(T::sides, T::right) }
 //! register rule T::rules;
 //! ```
 //!
-//! so the compiler can use `T` wherever it is in scope. docs/native/compiler-design.md,
-//! section 9, says what for.
+//! with the names of `native::optimize::pieces`, so the compiler can use `T` wherever it is
+//! in scope. The proof is a theorem, since whoever imports a theorem doesn't load its proof.
+//! docs/native/compiler-design.md, section 9, says what it is for.
 use crate::*;
 
-/// The type of what a rule declares.
-pub const RULES: &str = "native::optimize::pieces::Native::Optimize::Rules";
+/// The type of what a rule says. A file that doesn't import the compiler's rules lacks this first.
+pub const SIDES: &str = "native::optimize::pieces::Native::Optimize::Sides";
 
 impl Ast<'_> {
     pub fn has_rules(&self) -> bool { self.syntax.iter().any(|s| self.is_rule(s)) }
@@ -44,29 +47,57 @@ impl Ast<'_> {
         out
     }
 
-    fn rule(&mut self, theorem: Name) -> [DeclId; 2] {
+    fn rule(&mut self, theorem: Name) -> [DeclId; 4] {
         let span = theorem.span;
         let mut path = self.syntax.iter().find_map(|s| match s {
             Surface::Qualifier(n, path) if *n == theorem => Some(path.clone()),
             _ => None,
         }).unwrap_or_default();
         path.push(theorem);
-        let name = self.named("rules", span);
-        self.syntax.push(Surface::Qualifier(name, path.clone()));
-        let ty = RULES.split("::").map(|part| self.named(part, span)).collect();
-        let ty = self.expr(span, Expr::Path(ty));
-        let ty = self.expr(span, Expr::Call(ty, vec![]));
-        let tactic = vec![self.named("rule", span)];
-        let (tactic, value) = (self.expr(span, Expr::Path(tactic)), self.expr(span, Expr::Path(path.clone())));
-        let value = self.expr(span, Expr::Unary(Unary::Explicit, value));
-        let call = self.expr(span, Expr::Call(tactic, vec![Node { span, kind: Arg { name: None, value } }]));
-        let body = self.expr(span, Expr::By(call));
-        path.push(name);
+        let made = ["sides", "right", "rules"].map(|name| {
+            let name = self.named(name, span);
+            self.syntax.push(Surface::Qualifier(name, path.clone()));
+            let own = path.iter().copied().chain([name]).collect::<Vec<_>>();
+            (Header { name, universes: vec![], params: vec![] }, own)
+        });
+        let [sides, right] = [0, 1].map(|i| made[i].1.clone());
+        let [(sides_head, _), (right_head, _), (rules_head, rules)] = made;
+        let read = [(); 2].map(|_| {
+            let value = self.expr(span, Expr::Path(path.clone()));
+            let value = self.expr(span, Expr::Unary(Unary::Explicit, value));
+            let tactic = vec![self.named("rule", span)];
+            let call = self.call(tactic, &[value], span);
+            self.expr(span, Expr::By(call))
+        });
+        let list = vec![self.named("List", span)];
+        let (sides_ty, all_right, rules_ty, with) = (self.piece("Sides", span), self.piece("AllRight", span), self.piece("Rules", span), self.piece("rules_with", span));
+        let sides_ty = self.expr(span, Expr::Path(sides_ty));
+        let sides_ty = self.call(list, &[sides_ty], span);
+        let [said, said_too, proved] = [sides.clone(), sides, right].map(|path| self.expr(span, Expr::Path(path)));
+        let right_ty = self.call(all_right, &[said], span);
+        let rules_ty = self.call(rules_ty, &[], span);
+        let whole = self.call(with, &[said_too, proved], span);
         let table = self.named("rule", span);
-        [Item::Fn(Header { name, universes: vec![], params: vec![] }, ty, body), Item::Register(table, path)].map(|item| {
+        [
+            Item::Fn(sides_head, sides_ty, read[0]),
+            Item::Theorem(right_head, right_ty, read[1]),
+            Item::Fn(rules_head, rules_ty, whole),
+            Item::Register(table, rules),
+        ].map(|item| {
             self.decls.push(Node { span, kind: Decl { public: false, instance: false, item } });
             DeclId(self.decls.len() as u32 - 1)
         })
+    }
+
+    /// A name of the module that defines rules.
+    fn piece(&mut self, name: &'static str, span: Span) -> Vec<Name> {
+        let home = SIDES.rsplit_once("::").unwrap().0;
+        home.split("::").chain([name]).map(|part| self.named(part, span)).collect()
+    }
+
+    fn call(&mut self, function: Vec<Name>, args: &[ExprId], span: Span) -> ExprId {
+        let function = self.expr(span, Expr::Path(function));
+        self.expr(span, Expr::Call(function, args.iter().map(|&value| Node { span, kind: Arg { name: None, value } }).collect()))
     }
 
     fn named(&mut self, text: &'static str, span: Span) -> Name {
