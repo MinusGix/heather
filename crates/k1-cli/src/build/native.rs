@@ -439,7 +439,7 @@ impl Answer {
     fn place(&mut self, bytes: &mut &[u8]) -> Option<()> {
         self.start = number_in(bytes)? as usize;
         let fixed = byte(bytes)? == 1;
-        self.below = Some(number_in(bytes)?).filter(|_| fixed);
+        self.below = fixed.then_some(number_in(bytes)?);
         Some(())
     }
 }
