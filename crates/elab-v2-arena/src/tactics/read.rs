@@ -68,8 +68,9 @@ type Way = (Local, Vec<Local>, Vec<Ty>);
 
 /// A step before the rest of the code.
 enum Step {
-    /// What the operation gives is `value`, or `same` says what else it is.
-    Set { op: Local, xs: Vec<Place>, value: Fun, reason: Reason, same: Option<Same>, before: Scope },
+    /// The reason is why the operation gives `value`. With an equation, it's about the
+    /// other side of that.
+    Set { op: Local, xs: Vec<Place>, value: Fun, why: (Reason, Option<Same>), before: Scope },
     Block { first: Read, us: Vec<Ty>, values: Fun, before: Scope },
 }
 
@@ -498,7 +499,7 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
         let op = self.t.call(op, &args[..args.len().min(2)])?;
         let proof = self.t.call(rule, &args)?;
         let proof = self.t.name(proof)?;
-        self.set(op, vec![], x, t, Reason::Is(proof), None, line)
+        self.set(op, vec![], x, t, (Reason::Is(proof), None), line)
     }
 
     /// `b == true` for a test that the kernel evaluates.
@@ -527,13 +528,13 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
         Ok(None)
     }
 
-    fn set(&mut self, op: Local, xs: Vec<Place>, x: Local, gives: Ty, reason: Reason, same: Option<Same>, line: &mut Line) -> Result<Held> {
+    fn set(&mut self, op: Local, xs: Vec<Place>, x: Local, gives: Ty, why: (Reason, Option<Same>), line: &mut Line) -> Result<Held> {
         if let Some(held) = self.look(x)? { return Ok(held) }
         if line.scope.size >= MOST { return self.refuse(x, TOO_LONG) }
         let value = self.t.name(x)?;
         let before = line.scope.clone();
         line.scope = self.grow(&line.scope, gives, x)?;
-        line.steps.push(Step::Set { op, xs, value, reason, same, before });
+        line.steps.push(Step::Set { op, xs, value, why, before });
         let key = self.key(x)?;
         let held = Held { term: key, at: vec![(line.scope.size - 1, gives)] };
         self.note(key, held.clone());
@@ -829,7 +830,7 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
         for step in line.steps.into_iter().rev() {
             let (p, r) = (self.program()?, self.t.at(end.left)?);
             (end.code, h) = match step {
-                Step::Set { op, xs, value, reason, same, before } => {
+                Step::Set { op, xs, value, why: (reason, same), before } => {
                     let (at, vs): (Vec<_>, Vec<_>) = xs.into_iter().unzip();
                     let vs = vs.into_iter().map(|v| self.held(v)).collect::<Result<Vec<_>>>()?;
                     let (env, x, places) = (self.t.at(before.env)?, self.held(Key::Fun(value))?, self.t.places(before.ts, &at)?);
@@ -951,7 +952,7 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
         let held = self.operation_as(rule, found, Some((x1, same)), &mut inside)?;
         // The line doesn't have the innermost entry of the context.
         let fits = inside.steps.iter().all(|step| match step {
-            Step::Set { value, reason, before, .. } => value.level <= level && before.env.level <= level && self.is_within(reason, level),
+            Step::Set { value, why: (reason, _), before, .. } => value.level <= level && before.env.level <= level && self.is_within(reason, level),
             Step::Block { first, values, before, .. } => [first.proof, first.value, first.left, *values, before.env].iter().all(|f| f.level <= level),
         });
         if !fits { return Ok(None) }

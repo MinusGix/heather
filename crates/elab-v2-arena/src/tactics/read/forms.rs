@@ -383,7 +383,7 @@ impl Reader<'_, '_, '_> {
         let gives = self.type_named(gives)?;
         let xs = xs.iter().map(|i| (places[i], self.placed[places[i].0])).collect();
         let f = self.t.global_id(rule.id)?;
-        self.set(op, xs, x, gives, Reason::By(f, reasons.into()), same, line)
+        self.set(op, xs, x, gives, (Reason::By(f, reasons.into()), same), line)
     }
 
     /// `e == f`, with what `e` needs read first: the type, both sides and the
