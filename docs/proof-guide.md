@@ -135,6 +135,8 @@ target/release/heather check --deny-axioms examples/first-steps/sums.hthr
     theorem itself, `t(k, by omega)`, reads better.
 - `generalizing (acc)` after the value is only for `with (ih)`, and for something that doesn't mention the
   value, so that `ih` holds for any `acc`. For a fact about the value it does nothing.
+- In a function, don't write `_ => t` in a `match t` that has `with (ih)`: in the recursive results `t` is the
+  outermost value ([issue](../issues/match-with-ih-names-outer-value.md)). Write the pattern again, or call the function itself.
 - `P ∧ Q`, `P ∨ Q` and `P ↔ Q` are `And<P, Q>`, `Or<P, Q>` and `Iff<P, Q>`. With
   `h: P ↔ Q`, `h.mp` goes from left to right and `h.mpr` back. `&&` and `||` are
   for `Bool`.

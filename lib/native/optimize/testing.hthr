@@ -187,7 +187,8 @@ namespace Native {
             match t {
                 bit => |v| v,
                 word(_) => |_| false,
-                buffer(_) => |_| false
+                buffer(_) => |_| false,
+                thing(_) => |_| false
             }
         }
 
