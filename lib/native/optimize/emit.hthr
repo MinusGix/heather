@@ -2,9 +2,7 @@
 // cheapest way that is known there. What is never needed is never written.
 //
 // Each step takes what comes after it as a function, since only that knows which code
-// follows. The numbers in the graph are tested when they become places. The graph is true,
-// so they always are places, and there is always code. Where a test says otherwise, any
-// code will do, and it is proved that no run comes there.
+// follows.
 import std::core;
 import std::core::loop;
 import std::num::nat;
@@ -16,6 +14,7 @@ import native::code;
 import self::same;
 import self::pieces;
 import self::graph;
+import self::write;
 import self::find;
 import self::join;
 import self::matching;
@@ -23,115 +22,6 @@ import self::ask;
 import self::grow;
 
 namespace Native {
-    // It leaves in a way that `Q` accepts.
-    fn Ends(D: Does(), os: Ways(), ts: Scope(), c: Code(os, ts)) → Env(ts) → (Left(os) → Sort) → Sort { |e, Q| Exists<Left(os)>(|r| Pair<Goes(D, os, ts, c)(e, r), Q(r)>) }
-
-    // What stands where no run comes.
-    fn endless(os: Ways(), ts: Scope()) → Code(os, ts) { Code::repeat(os, ts, Nil, (), Code::jump(Cons(Nil, os), ts, Nil, In::here(os, Nil), ())) }
-
-    // ## Places from numbers
-    fn place_if(ts: Scope(), t: Ty, n: Nat, u: Option<Ty>) → Table::get(ts, n) == u → Option<Place(ts, t)> {
-        match u {
-            None => |_| None,
-            Some(u) => |q| match same_ty(u, t) {
-                None => None,
-                Some(r) => Some(Place::mk(n, Squash::mk(chain(q, mapped(Some::<Ty>, r)))))
-            }
-        }
-    }
-
-    // Place number `n`, if there is one and it has this type.
-    fn place_at(ts: Scope(), t: Ty, n: Nat) → Option<Place(ts, t)> { place_if(ts, t, n, Table::get(ts, n))(Refl()) }
-
-    fn both_places(ts: Scope(), t: Ty, us: List<Ty>, x: Option<Place(ts, t)>, xs: Option<Places(ts, us)>) → Option<Places(ts, Cons(t, us))> {
-        match x {
-            None => None,
-            Some(x) => match xs {
-                None => None,
-                Some(xs) => Some((x, xs))
-            }
-        }
-    }
-
-    fn places_at(ts: Scope(), us: List<Ty>) → List<Nat> → Option<Places(ts, us)> {
-        match us {
-            Nil => |_| Some(()),
-            Cons(u, us) with (ih) => |ns| match ns {
-                Nil => None,
-                Cons(n, ns) => both_places(ts, u, us, place_at(ts, u, n), ih(ns))
-            }
-        }
-    }
-
-    // It is there, and it is right.
-    fn There<A>(P: A → Sort, o: Option<A>) → Sort {
-        match o {
-            None => Empty,
-            Some(a) => P(a)
-        }
-    }
-
-    theorem place_at_is({ ts: Scope() }, e: Env(ts), t: Ty, n: Nat, v: Val(t), h: Table::get(e.vals, n) == Some(Value::mk(t, v))): There(|x: Place(ts, t)| look(e, x) == v, place_at(ts, t, n)) {
-        let is: Table::get(ts, n) == Some(t) = found_some(_, _, squash_map(e.fits, |f: Fits(ts, e.vals)| chain(flip(f.types(n)), mapped(ty_of, h))));
-        let go: (u: Option<Ty>) → (q: Table::get(ts, n) == u) → There(|x: Place(ts, t)| look(e, x) == v, place_if(ts, t, n, u)(q)) = |u| match u {
-            None => |q| Option::none_ne_some(t, chain(flip(q), is))(_),
-            Some(u) => |q| {
-                let on: (r: Option<u == t>) → Has(r) → There(|x: Place(ts, t)| look(e, x) == v, match r {
-                    None => None,
-                    Some(r) => Some(Place::mk(n, Squash::mk(chain(q, mapped(Some::<Ty>, r)))))
-                }) = |r| match r {
-                    None => |a| false_elim(a),
-                    Some(r) => |_| look_is(e, _, v, h)
-                };
-                on(same_ty(u, t), same_ty_found(u, t, Option::some_inj(u, t, chain(flip(q), is))))
-            }
-        };
-        go(_, Refl())
-    }
-
-    theorem places_at_are({ ts: Scope() }, e: Env(ts), us: List<Ty>): (ns: List<Nat>) → (v: Vals(us)) → HeldAll(e.vals, us)(ns, v) → There(|xs: Places(ts, us)| read(us, e)(xs) == v, places_at(ts, us)(ns)) {
-        match us {
-            Nil => |_, _, _| Refl(),
-            Cons(u, us) with (ih) => |ns, v| match ns {
-                Nil => |a| false_elim(a),
-                Cons(n, ns) => |a| {
-                    let go: (x: Option<Place(ts, u)>) → There(|x: Place(ts, u)| look(e, x) == v.fst, x) → (xs: Option<Places(ts, us)>) → There(|xs: Places(ts, us)| read(us, e)(xs) == v.snd, xs) → There(|xs: Places(ts, Cons(u, us))| read(Cons(u, us), e)(xs) == v, both_places(ts, u, us, x, xs)) = |x| match x {
-                        None => |i, _, _| false_elim(i),
-                        Some(x) => |i, xs| match xs {
-                            None => |j| false_elim(j),
-                            Some(xs) => |j| both_same(i, j)
-                        }
-                    };
-                    go(_, place_at_is(e, u, n, v.fst, a.fst), _, ih(ns, v.snd, a.snd))
-                }
-            }
-        }
-    }
-
-    fn with_found(os: Ways(), ts: Scope(), us: List<Ty>, xs: Option<Places(ts, us)>, c: Places(ts, us) → Code(os, ts)) → Code(os, ts) {
-        match xs {
-            None => endless(os, ts),
-            Some(xs) => c(xs)
-        }
-    }
-
-    // Code that uses some places, given by their numbers.
-    fn with_places(os: Ways(), ts: Scope(), us: List<Ty>, ns: List<Nat>, c: Places(ts, us) → Code(os, ts)) → Code(os, ts) { with_found(os, ts, us, places_at(ts, us)(ns), c) }
-
-    theorem with_places_ends(D: Does(), os: Ways(), ts: Scope(), us: List<Ty>, ns: List<Nat>, c: Places(ts, us) → Code(os, ts), e: Env(ts), Q: Left(os) → Sort, v: Vals(us), a: HeldAll(e.vals, us)(ns, v), k: (xs: Places(ts, us)) → read(us, e)(xs) == v → Ends(D, os, ts, c(xs))(e, Q)): Ends(D, os, ts, with_places(os, ts, us, ns, c))(e, Q) {
-        let go: (xs: Option<Places(ts, us)>) → There(|xs: Places(ts, us)| read(us, e)(xs) == v, xs) → Ends(D, os, ts, with_found(os, ts, us, xs, c))(e, Q) = |xs| match xs {
-            None => |i| false_elim(i),
-            Some(xs) => k(xs)
-        };
-        go(_, places_at_are(e, us)(ns, v, a))
-    }
-
-    // ## One operation
-    // The operation `o` on the places with these numbers, and then the rest.
-    fn set_at(os: Ways(), ts: Scope(), o: Op, ns: List<Nat>, rest: Code(os, Table::push(ts, gives(o)))) → Code(os, ts) { with_places(os, ts, takes(o), ns, |xs| Code::set(os, ts, o, xs, rest)) }
-
-    theorem set_ends(D: Does(), os: Ways(), ts: Scope(), o: Op, ns: List<Nat>, rest: Code(os, Table::push(ts, gives(o))), e: Env(ts), Q: Left(os) → Sort, v: Vals(takes(o)), a: HeldAll(e.vals, takes(o))(ns, v), fine: Fine(o)(v), then: Ends(D, os, Table::push(ts, gives(o)), rest)(push(e, compute(o)(v)), Q)): Ends(D, os, ts, set_at(os, ts, o, ns, rest))(e, Q) { with_places_ends(D, os, ts, takes(o), ns, _, e, Q, v, a, |_, q| ⟨then.witness, ((carry(Fine(o), v, _, flip(q), fine), carry(|v: Vals(takes(o))| Goes(D, os, Table::push(ts, gives(o)), rest)(push(e, compute(o)(v)), then.witness), v, _, flip(q), then.proof.fst)), then.proof.snd)⟩) }
-
     // ## Writing a value out
     fn is_constant(o: Op) → Bool {
         match takes(o) {
@@ -262,8 +152,6 @@ namespace Native {
 
     theorem hold_holds(p: Property, g, vals: Table<Value>, G: Graph(p), h: Holds(p, g, vals, G), n, m: Nat, w: Value, x: Table::get(g, n) == Some(w), y: Table::get(vals, m) == Some(w)): Holds(p, g, vals, Graph::hold(p, G, n, m)) { edit_holds(p, g, vals, G, h, n, Graph::held_at(p, m), |c, i| ClassIs::mk(i.v, i.here, i.known, i.forms, i.cheap, i.head, chain(y, chain(flip(x), i.here)), ())) }
 
-    theorem grows_with({ ts: Scope() }, e: Env(ts), t: Ty, v: Val(t)): Grows(e.vals, push(e, v).vals) { grows_push(e.vals, Value::mk(t, v)) }
-
     theorem write_out_ends(p: Property, D: Does(), os: Ways(), g: Table<Value>, Q: Left(os) → Sort, Low: Nat → Sort, f: Finder(p, os), finds: Finds(p, D, os, g, Q, Low, f), ts: Scope(), e: Env(ts), G: Graph(p), h: Holds(p, g, e.vals, G), n: Nat, w: Value, x: Table::get(g, n) == Some(w), c: Node, low: AllOf(Low, c.args), i: NodeIs(g, c, w), then: Next(p, os, Nat), k: NextEnds(p, D, os, g, e.vals, Q, Nat, |vals, m| Table::get(vals, m) == Some(w), then)): Ends(D, os, ts, write_out(p, os, f, ts, G, n, c, then))(e, Q) {
         find_each_ends(p, D, os, g, Q, Low, f, finds, takes(c.op))(_, i.vs, low, i.args, ts, e, G, _, h, |ts2, e2, G2, ms, more, h2, a| {
             let new = push(e2, compute(c.op)(i.vs));
@@ -276,8 +164,6 @@ namespace Native {
 
     // The graph has every class of which it is said that it has a value.
     theorem class_there(p: Property, g, vals: Table<Value>, G: Graph(p), h: Holds(p, g, vals, G), n: Nat, w: Value, x: Table::get(g, n) == Some(w)): Has(Table::get(G.classes, n)) { Table::get_has(G.classes, n, carry(|m: Nat| n < m, _, _, flip(h.size), Table::get_below(g, n, w, x))) }
-
-    theorem less_still(m, n, b: Nat, h: m < n, g: n < Succ(b)): m < b { by omega }
 
     theorem need_first_finds(p: Property, D: Does(), os: Ways(), g: Table<Value>, Q: Left(os) → Sort, bound: Nat): Finds(p, D, os, g, Q, |n| n < bound, need_first(p, os, bound)) {
         match bound {

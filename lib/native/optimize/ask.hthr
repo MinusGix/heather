@@ -17,13 +17,6 @@ import self::join;
 
 namespace Native {
     // ## What is known
-    fn Perhaps<A>(P: A → Sort, o: Option<A>) → Sort {
-        match o {
-            None => Unit,
-            Some(a) => P(a)
-        }
-    }
-
     namespace Graph {
         fn known_at(p: Property, t: Ty, c: Class(p), q: Option<c.ty == t>) → p.About(t) {
             match q {
@@ -193,13 +186,6 @@ namespace Native {
                     (asked(p, d, G, o, answer_facts(p, takes(o))(a), find_all(p, G, o, answer_classes(p, takes(o))(a))), rest(xs))
                 }
             }
-        }
-    }
-
-    theorem one_of_true<A>(P: A → Sort, first: Bool, a, b: A, i: first == true → P(a), j: P(b)): P(one_of(first, a, b)) {
-        match first generalizing (i) {
-            true => i(Refl()),
-            false => j
         }
     }
 

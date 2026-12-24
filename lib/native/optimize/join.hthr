@@ -28,6 +28,21 @@ namespace Native {
         }
     }
 
+    theorem one_of_true<A>(P: A → Sort, first: Bool, a, b: A, i: first == true → P(a), j: P(b)): P(one_of(first, a, b)) {
+        match first generalizing (i) {
+            true => i(Refl()),
+            false => j
+        }
+    }
+
+    // What holds of the value, if there is one.
+    fn Perhaps<A>(P: A → Sort, o: Option<A>) → Sort {
+        match o {
+            None => Unit,
+            Some(a) => P(a)
+        }
+    }
+
     theorem both_true(a, b: Bool): one_of(a, b, false) == true → Pair<a == true, b == true> {
         match a {
             true => |q| (Refl(), q),

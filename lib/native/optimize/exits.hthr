@@ -11,81 +11,13 @@ import native::code;
 import native::move;
 import self::pieces;
 import self::graph;
+import self::write;
 import self::matching;
 import self::ask;
 import self::grow;
 import self::emit;
 
 namespace Native {
-    theorem ends_map(D: Does(), os: Ways(), ts: Scope(), c: Code(os, ts), e: Env(ts), P, Q: Left(os) → Sort, f: (r: Left(os)) → P(r) → Q(r), h: Ends(D, os, ts, c)(e, P)): Ends(D, os, ts, c)(e, Q) { ⟨h.witness, (h.proof.fst, f(h.witness, h.proof.snd))⟩ }
-
-    // ## Jumps
-    fn jump_at(os: Ways(), ts: Scope(), us: List<Ty>, l: In<List<Ty>>(os, us), ns: List<Nat>) → Code(os, ts) { with_places(os, ts, us, ns, |xs| Code::jump(os, ts, us, l, xs)) }
-
-    theorem jump_ends(D: Does(), os: Ways(), ts: Scope(), us: List<Ty>, l: In<List<Ty>>(os, us), ns: List<Nat>, e: Env(ts), Q: Left(os) → Sort, v: Vals(us), a: HeldAll(e.vals, us)(ns, v), k: Q(leave(os, us, l)(v))): Ends(D, os, ts, jump_at(os, ts, us, l, ns))(e, Q) { with_places_ends(D, os, ts, us, ns, _, e, Q, v, a, |_, q| ⟨leave(os, us, l)(v), (mapped(leave(os, us, l), q), k)⟩) }
-
-    // ## Tests
-    fn branch_at(os: Ways(), ts: Scope(), n: Nat, yes, no: Code(os, ts)) → Code(os, ts) { with_places(os, ts, [Ty::bit], [n], |xs| Code::branch(os, ts, xs.fst, yes, no)) }
-
-    theorem branch_ends(D: Does(), os: Ways(), ts: Scope(), n: Nat, yes, no: Code(os, ts), e: Env(ts), Q: Left(os) → Sort, b: Bool, h: Table::get(e.vals, n) == Some(Value::mk(Ty::bit, b)), k: Taken(b, Ends(D, os, ts, yes)(e, Q), Ends(D, os, ts, no)(e, Q))): Ends(D, os, ts, branch_at(os, ts, n, yes, no))(e, Q) {
-        let P = |b: Bool, r: Left(os)| Taken(b, Goes(D, os, ts, yes)(e, r), Goes(D, os, ts, no)(e, r));
-        let go: (b: Bool) → Taken(b, Ends(D, os, ts, yes)(e, Q), Ends(D, os, ts, no)(e, Q)) → Exists<Left(os)>(|r| Pair<P(b, r), Q(r)>) = |b| match b {
-            _ => |k| k
-        };
-        let r = go(b, k);
-        with_places_ends(D, os, ts, [Ty::bit], [n], _, e, Q, (b, ()), (h, ()), |xs, q| ⟨r.witness, (carry(|b: Bool| P(b, r.witness), b, look(e, xs.fst), flip(mapped(|v: Vals([Ty::bit])| v.fst, q)), r.proof.fst), r.proof.snd)⟩)
-    }
-
-    // ## Blocks and loops
-    // To the new label with values that `In` accepts, or somewhere that `Out` accepts.
-    fn Splits(us: List<Ty>, os: Ways(), To: Vals(us) → Sort, Out: Left(os) → Sort) → Or<Vals(us), Left(os)> → Sort {
-        |x| match x {
-            Inl(v) => To(v),
-            Inr(r) => Out(r)
-        }
-    }
-
-    theorem block_ends(D: Does(), os: Ways(), ts: Scope(), us: List<Ty>, first: Code(Cons(us, os), ts), then: Code(os, Table::push_all(us)(ts)), e: Env(ts), To: Vals(us) → Sort, Q: Left(os) → Sort, a: Ends(D, Cons(us, os), ts, first)(e, Splits(us, os, To, Q)), b: (v: Vals(us)) → To(v) → Ends(D, os, Table::push_all(us)(ts), then)(push_vals(us)(ts, e, v), Q)): Ends(D, os, ts, Code::block(os, ts, us, first, then))(e, Q) {
-        let go: (x: Or<Vals(us), Left(os)>) → Goes(D, Cons(us, os), ts, first)(e, x) → Splits(us, os, To, Q)(x) → Ends(D, os, ts, Code::block(os, ts, us, first, then))(e, Q) = |x| match x {
-            Inl(v) => |g, i| {
-                let r = b(v, i);
-                ⟨r.witness, (⟨Inl(v), (g, r.proof.fst)⟩, r.proof.snd)⟩
-            },
-            Inr(r) => |g, i| ⟨r, (⟨Inr(r), (g, Refl())⟩, i)⟩
-        };
-        go(a.witness, a.proof.fst, a.proof.snd)
-    }
-
-    fn repeat_at(os: Ways(), ts: Scope(), us: List<Ty>, ns: List<Nat>, body: Code(Cons(us, os), Table::push_all(us)(ts))) → Code(os, ts) { with_places(os, ts, us, ns, |xs| Code::repeat(os, ts, us, xs, body)) }
-
-    // One round with fewer to come, or the loop is left.
-    fn Fewer(us: List<Ty>, State: Nat → Vals(us) → Sort, n: Nat) → Vals(us) → Sort { |v| Exists<Nat>(|m| Pair<m < n, State(m, v)>) }
-
-    theorem rounds_end(D: Does(), os: Ways(), ts: Scope(), us: List<Ty>, body: Code(Cons(us, os), Table::push_all(us)(ts)), e: Env(ts), State: Nat → Vals(us) → Sort, Q: Left(os) → Sort, step: (n: Nat) → (v: Vals(us)) → State(n, v) → Ends(D, Cons(us, os), Table::push_all(us)(ts), body)(push_vals(us)(ts, e, v), Splits(us, os, Fewer(us, State, n), Q)), bound: Nat): (n: Nat) → n < bound → (v: Vals(us)) → State(n, v) → Exists<Left(os)>(|r| Pair<Rounds::<Vals(us), Left(os)>(|s, x| Goes(D, Cons(us, os), Table::push_all(us)(ts), body)(push_vals(us)(ts, e, s), x), v, r), Q(r)>) {
-        match bound {
-            Zero => |n, low, _, _| false_elim(below_zero(n, low)),
-            Succ(b) with (ih) => |n, low, v, i| {
-                let s = step(n, v, i);
-                let go: (x: Or<Vals(us), Left(os)>) → Goes(D, Cons(us, os), Table::push_all(us)(ts), body)(push_vals(us)(ts, e, v), x) → Splits(us, os, Fewer(us, State, n), Q)(x) → Exists<Left(os)>(|r| Pair<Rounds::<Vals(us), Left(os)>(|s, x| Goes(D, Cons(us, os), Table::push_all(us)(ts), body)(push_vals(us)(ts, e, s), x), v, r), Q(r)>) = |x| match x {
-                    Inl(t) => |g, j| {
-                        let r = ih(j.witness, less_still(j.witness, n, b, j.proof.fst, low), t, j.proof.snd);
-                        ⟨r.witness, (Rounds::next(v, t, r.witness, g, r.proof.fst), r.proof.snd)⟩
-                    },
-                    Inr(r) => |g, j| ⟨r, (Rounds::last(v, r, g), j)⟩
-                };
-                go(s.witness, s.proof.fst, s.proof.snd)
-            }
-        }
-    }
-
-    // A loop ends well if each round does, and comes closer to the last.
-    theorem repeat_ends(D: Does(), os: Ways(), ts: Scope(), us: List<Ty>, ns: List<Nat>, body: Code(Cons(us, os), Table::push_all(us)(ts)), e: Env(ts), State: Nat → Vals(us) → Sort, Q: Left(os) → Sort, step: (n: Nat) → (v: Vals(us)) → State(n, v) → Ends(D, Cons(us, os), Table::push_all(us)(ts), body)(push_vals(us)(ts, e, v), Splits(us, os, Fewer(us, State, n), Q)), n: Nat, v: Vals(us), a: HeldAll(e.vals, us)(ns, v), begin_: State(n, v)): Ends(D, os, ts, repeat_at(os, ts, us, ns, body))(e, Q) {
-        with_places_ends(D, os, ts, us, ns, _, e, Q, v, a, |_, q| {
-            let r = rounds_end(D, os, ts, us, body, e, State, Q, step, Succ(n))(n, le_refl(Succ(n)), v, begin_);
-            ⟨r.witness, (carry(|s: Vals(us)| Rounds::<Vals(us), Left(os)>(|s, x| Goes(D, Cons(us, os), Table::push_all(us)(ts), body)(push_vals(us)(ts, e, s), x), s, r.witness), v, _, flip(q), r.proof.fst), r.proof.snd)⟩
-        })
-    }
-
     // ## What to do instead of a jump
     // The code that stands where the old code jumps to a label, given the classes of the
     // values that go there. It can stand inside more blocks than there were when this
@@ -108,9 +40,6 @@ namespace Native {
             Cons(_, _) with (ih) => |xs| (exit_inside(p, os, ps, ls, xs.fst), ih(xs.snd))
         }
     }
-
-    // It went out this way, as seen from further inside.
-    fn Through(ps, os: Ways(), ls: Routes(ps, os), Q: Left(os) → Sort) → Left(ps) → Sort { |r| Exists<Left(os)>(|x| Pair<route(ps, os)(ls, x) == r, Q(x)>) }
 
     // The exit is right for these values, whatever more the graph knows by then.
     fn ExitEnds(p: Property, D: Does(), os: Ways(), g: Table<Value>, Q: Left(os) → Sort, us: List<Ty>, x: Exit(p, os), v: Vals(us)) → Sort { (ps: Ways()) → (ls: Routes(ps, os)) → (h: Table<Value>) → (ts: Scope()) → (e: Env(ts)) → (G: Graph(p)) → (ns: List<Nat>) → Grows(g, h) → Holds(p, h, e.vals, G) → HeldAll(h, us)(ns, v) → Ends(D, ps, ts, x(ps, ls, ts, G, ns))(e, Through(ps, os, ls, Q)) }
@@ -137,8 +66,6 @@ namespace Native {
     }
 
     theorem through_both(qs, ps, os: Ways(), ks: Routes(qs, ps), ls: Routes(ps, os), Q: Left(os) → Sort, r: Left(qs), h: Through(qs, os, both_routes(qs, ps, ks, os)(ls), Q)(r)): Through(qs, ps, ks, Through(ps, os, ls, Q))(r) { ⟨route(ps, os)(ls, h.witness), (chain(flip(route_both(qs, ps, ks, os)(ls, h.witness)), h.proof.fst), ⟨h.witness, (Refl(), h.proof.snd)⟩)⟩ }
-
-    theorem through_map(ps, os: Ways(), ls: Routes(ps, os), P, Q: Left(os) → Sort, f: (r: Left(os)) → P(r) → Q(r), r: Left(ps), h: Through(ps, os, ls, P)(r)): Through(ps, os, ls, Q)(r) { ⟨h.witness, (h.proof.fst, f(h.witness, h.proof.snd))⟩ }
 
     // The exits seen from inside more blocks, where `P` accepts what `Q` did.
     theorem exits_inside_end(p: Property, D: Does(), os, ps: Ways(), ls: Routes(ps, os), g: Table<Value>, Q: Left(os) → Sort, P: Left(ps) → Sort, f: (r: Left(ps)) → Through(ps, os, ls, Q)(r) → P(r), outs: Ways()): (xs: Exits(p, outs, os)) → (r: Left(outs)) → ExitsEnd(p, D, os, g, Q, outs)(xs, r) → ExitsEnd(p, D, ps, g, P, outs)(exits_inside(p, outs, os, ps, ls)(xs), r) {

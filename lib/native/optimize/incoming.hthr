@@ -13,6 +13,7 @@ import self::same;
 import self::terms;
 import self::pieces;
 import self::graph;
+import self::write;
 import self::find;
 import self::join;
 import self::matching;
@@ -21,29 +22,7 @@ import self::grow;
 import self::emit;
 
 namespace Native {
-    // ## Values in scope one after another
-    // The places from number `k` on have these values.
-    fn From(vals: Table<Value>, us: List<Ty>) → Nat → Vals(us) → Sort {
-        match us {
-            Nil => |_, _| Unit,
-            Cons(u, _) with (ih) => |k, v| Pair<Table::get(vals, k) == Some(Value::mk(u, v.fst)), ih(k + 1, v.snd)>
-        }
-    }
-
-    theorem push_all_grows(us: List<Ty>): (ts: Scope()) → (e: Env(ts)) → (s: Vals(us)) → Grows(e.vals, push_vals(us)(ts, e, s).vals) {
-        match us {
-            Nil => |_, e, _| grows_self(e.vals),
-            Cons(u, _) with (ih) => |ts, e, s| grows_after(e.vals, push(e, s.fst).vals, _, grows_with(e, u, s.fst), ih(Table::push(ts, u), push(e, s.fst), s.snd))
-        }
-    }
-
-    theorem pushed_from(us: List<Ty>): (ts: Scope()) → (e: Env(ts)) → (s: Vals(us)) → From(push_vals(us)(ts, e, s).vals, us)(ts.size, s) {
-        match us {
-            Nil => |_, _, _| (),
-            Cons(u, us) with (ih) => |ts, e, s| (push_all_grows(us)(Table::push(ts, u), push(e, s.fst), s.snd)(_, _, get_pushed(e, s.fst)), ih(Table::push(ts, u), push(e, s.fst), s.snd))
-        }
-    }
-
+    // ## The values that come in
     namespace Graph {
         // Values of which nothing is known. They are at the places from number `k` on.
         fn incoming(p: Property, us: List<Ty>) → (k: Nat) → Graph(p) → Placed(p) {

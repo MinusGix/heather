@@ -8,19 +8,19 @@ namespace Native {
     // A fork sorts by the lowest bit, and what is below has the rest of the number.
     inductive Shelf {
         bare,
-        kept(key: Nat, ns: List<Nat>),
+        leaf(key: Nat, ns: List<Nat>),
         fork(even, odd: Shelf)
     }
 
     namespace Shelf {
         fn two(fuel: Nat) → (k: Nat) → List<Nat> → (l: Nat) → List<Nat> → Shelf {
             match fuel {
-                Zero => |k, ns, _, _| Shelf::kept(k, ns),
+                Zero => |k, ns, _, _| Shelf::leaf(k, ns),
                 Succ(_) with (ih) => |k, ns, l, ms| match (BitVec::digit(k), BitVec::digit(l)) {
                     ((a, true), (b, true)) => Shelf::fork(Shelf::bare, ih(a, ns, b, ms)),
                     ((a, false), (b, false)) => Shelf::fork(ih(a, ns, b, ms), Shelf::bare),
-                    ((a, true), (b, false)) => Shelf::fork(Shelf::kept(b, ms), Shelf::kept(a, ns)),
-                    ((a, false), (b, true)) => Shelf::fork(Shelf::kept(a, ns), Shelf::kept(b, ms))
+                    ((a, true), (b, false)) => Shelf::fork(Shelf::leaf(b, ms), Shelf::leaf(a, ns)),
+                    ((a, false), (b, true)) => Shelf::fork(Shelf::leaf(a, ns), Shelf::leaf(b, ms))
                 }
             }
         }
@@ -28,9 +28,9 @@ namespace Native {
         // What was put there last comes first.
         fn add(s: Shelf, n: Nat) → (key: Nat) → Shelf {
             match s {
-                bare => |k| Shelf::kept(k, [n]),
-                kept(l, ns) => |k| match same(k, l) {
-                    true => Shelf::kept(l, Cons(n, ns)),
+                bare => |k| Shelf::leaf(k, [n]),
+                leaf(l, ns) => |k| match same(k, l) {
+                    true => Shelf::leaf(l, Cons(n, ns)),
                     false => two(1000)(k, [n], l, ns)
                 },
                 fork(a, b) with (even, odd) => |k| match BitVec::digit(k) {
@@ -43,7 +43,7 @@ namespace Native {
         fn find(s: Shelf) → (key: Nat) → List<Nat> {
             match s {
                 bare => |_| Nil,
-                kept(l, ns) => |k| match same(k, l) {
+                leaf(l, ns) => |k| match same(k, l) {
                     true => ns,
                     false => Nil
                 },
