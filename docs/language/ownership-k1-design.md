@@ -105,9 +105,9 @@ fn or_insert(m: &mut Map, k: u64, v: u64) → &mut u64 {
     let mut r = &mut m.entries;
     while let Cons(e, rest) = r {
         if e.key == k { return &mut e.val; }       // out of the middle of the loop
-        r = rest;
+        r := rest;
     }
-    *r = Cons(Entry { key: k, val: v }, Nil);
+    *r := Cons(Entry { key: k, val: v }, Nil);
     …
 }
 
@@ -146,8 +146,8 @@ r[0] := 6;                          // refused
 ```heather
 fn append(xs: &mut List<u64>, x: u64) {
     let mut r = &mut *xs;
-    while let Cons(_, rest) = r { r = rest; }
-    *r = Cons(x, Nil);
+    while let Cons(_, rest) = r { r := rest; }
+    *r := Cons(x, Nil);
 }
 ```
 
@@ -165,7 +165,7 @@ fn append(xs, x) = match xs { Nil => [x], Cons(y, rest) => Cons(y, append(rest, 
 
 ```heather
 let mut r = &mut xs;
-for _ in n { r = &mut r.rest; }
+for _ in n { r := &mut r.rest; }
 let mut node = Cons(x, Nil);
 swap(r, &mut node.rest);
 swap(r, &mut node);
@@ -513,7 +513,7 @@ Each step is useful if the next one never comes.
 | | Step | Strong when | Touches | Needs |
 | --- | --- | --- | --- | --- |
 | 1 | **The reader makes one loop** for all values | `sort` compiles, and no loop, call or `if` appears twice | reader's files | `claude/reader`. [Settled](../../issues/native-reader-one-loop-for-all-values.md) |
-| 2 | **Places in the compiler's language,** and the check for it, with a reason for each refusal | the programs of §3 without ranges, in the real language. The theorem and `never_stuck` for it. Five nested loops check quickly. A call tests that references lie in what is lent | new `lib/native/owning/`; four operations in `op.hthr` | agreement with reader, optimizer and machine code on the operations: step to a part, load, store, lend |
+| 2 | **Places in the compiler's language,** and the check for it, with a reason for each refusal | the programs of §3 without ranges, in the real language. The theorem and `never_stuck` for it. Five nested loops check quickly. A call tests that references lie in what is lent. A signature can say that a result came out of `it` | new `lib/native/owning/`; four operations in `op.hthr` | agreement with reader, optimizer and machine code on the operations: step to a part, load, store, lend |
 | 3 | **`&T`, types with several shapes, `move`** | the parser, `Option<&mut A>` as one word, `entry` | `lib/native/owning/` | step 2 |
 | 4 | **Down to addresses:** the code after the check, and the table as facts | a load moves over a store only with `apart`. Then no second check, by a theorem | `lib/native/owning/`, then `optimize/` and `machine/` by their threads | steps 2 and 3, calls in machine code |
 | 5 | **The surface:** references in results and fields, `move`, messages with source lines, the `T → T` reading | the messages of §5 from the command line. `iter_mut` in a proof is a `map` | elaborator, `lend.rs` | the notation thread. Question 90 |
