@@ -104,6 +104,16 @@ impl Arena {
         }
         Ok(key)
     }
+    /// Whether a class says nothing about the type that it should be for: `Compare<?>`.
+    fn is_vague(&mut self, module: &Module, t: E) -> Result<bool> {
+        let t = self.zonk(t)?;
+        let t = self.whnf(module, t, 0)?;
+        let (Global(class, _), args) = self.head_args(t) else { return Ok(false) };
+        let modes = module.modes.get(&class);
+        let mut about = args.iter().enumerate().filter(|(i, _)| modes.and_then(|ps| ps.get(*i)).is_none_or(|p| p.mode != Mode::Inst)).peekable();
+        Ok(about.peek().is_some() && about.all(|(_, &x)| self.open_head(x)))
+    }
+
     fn weight(&mut self, t: E) -> Result<usize> {
         let mut todo = vec![t];
         let mut size = 0;
@@ -176,6 +186,25 @@ impl Elab<'_, '_> {
         self.inferred = inferred;
         self.pending = waiting;
         result.map(|()| found)
+    }
+    /// The instances that aren't found yet.
+    pub(super) fn waiting_instances(&self) -> HashSet<E> { self.pending.iter().map(|goal| goal.hole).collect() }
+
+    /// Find the instances for the arguments of a tactic that takes rules, all
+    /// but those in `outer`. One whose type isn't known stays a
+    /// hole, and each use of the rule tells which it is.
+    pub(super) fn resolve_rules(&mut self, outer: &HashSet<E>) -> Result<()> {
+        let (kept, mut waiting) = std::mem::take(&mut self.pending).into_iter().partition(|goal| outer.contains(&goal.hole));
+        self.pending = kept;
+        loop {
+            for goal in std::mem::take(&mut waiting) {
+                if self.a.is_vague(self.module, goal.ty)? { waiting.push(goal) } else { self.pending.push(goal) }
+            }
+            // What was found can tell what the others are about.
+            let done = self.pending.is_empty() || waiting.is_empty();
+            self.resolve()?;
+            if done { return Ok(()) }
+        }
     }
     pub fn resolve(&mut self) -> Result<()> {
         let mut found = vec![];
@@ -261,6 +290,9 @@ impl Search<'_> {
                 }
             }
         }
+        // Every instance fits a need such as `Compare<?>`, also `Compare<List<?>>`,
+        // which has the same need again.
+        if !path.is_empty() && a.is_vague(module, ty)? { return Err("the type of an instance isn't known".into()) }
         let memo_key = a.pattern_key(ty);
         if let Some(ref mk) = memo_key && failed.contains(mk) {
             return Err("no instance".into());

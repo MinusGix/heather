@@ -56,3 +56,8 @@ name the instances, which stays correct when this is repaired, only longer than 
 
 `t`, `u` and `v` check, `Multiset::add_comm` is `ext(λ a => by ground(count_add))`, and the proofs in
 `lib/std/finite` that name instances only because of this are shortened.
+
+## Log
+
+- 2026-12-24: Half done. `t` checks: in a rule, what the rest of the statement mentions is a value to find, whatever its type is (`is_condition` in `tactics/ground/rules.rs`). `Multiset::ext(λ a => by ground(Multiset::count_add))` proves `Multiset::add_comm`, so the proofs in `lib/std/finite` can be shortened. `u` (an `x < y` of a class) and `v` (an `∃` in scope) still fail.
+- 2026-12-24: A rule for any type of a class, such as `FinMap::get_insert`, used to run out of fuel after 12 seconds on `FinMap<ℕ, V>`, as soon as `std::finite::orders` was imported. The search for `Compare<?>` tried lists of lists of lists. Now the instance stays open until the rule is used, and a search that would need an instance for an unknown type stops.

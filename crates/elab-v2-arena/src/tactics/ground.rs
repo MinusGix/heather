@@ -189,6 +189,7 @@ impl Elab<'_, '_> {
     pub(super) fn ground(&mut self, args: &[Node<Arg>], goal: Local, d: usize) -> Result<Local> {
         // The call gets another try once its goal is known.
         if self.a.unsolved(goal)? != 0 { self.resolve_known()?; }
+        let outer = self.waiting_instances();
         let given = self.ground_arguments(args, d)?;
         if given.at.is_some() {
             let (proof, ty) = self.rewritten(given, d)?;
@@ -208,7 +209,7 @@ impl Elab<'_, '_> {
             }
             return Err(self.report_goal("ground: the goal isn't known in full", goal))
         }
-        self.resolve()?;
+        self.resolve_rules(&outer)?;
         // The branch of a `match` comes as a motive applied to a constructor,
         // whose type can mention what the facts replace.
         let goal = self.a.beta(goal)?;
