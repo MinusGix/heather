@@ -20,6 +20,8 @@ namespace Native {
         step(wanted: Bool, rest: Plan),
         // Before the test, the values `needs` are computed: those that both sides use.
         sides(needs: List<Nat>, yes, no: Plan),
+        // Only the second part is done. This is for when nothing uses what the first one gives.
+        skip(then: Plan),
         // The second part stands where the first jumps to it.
         inline(first, then: Plan),
         // The second part is a label. Before that, `needs` are computed.
@@ -147,6 +149,13 @@ namespace Native {
             }
         }
 
+        fn is_skip(p: Plan) → Bool {
+            match p {
+                skip(_) => true,
+                _ => false
+            }
+        }
+
         fn is_inline(p: Plan) → Bool {
             match p {
                 inline(_, _) => true,
@@ -158,6 +167,7 @@ namespace Native {
             match p {
                 step(_, a) => a,
                 sides(_, a, _) => a,
+                skip(_) => Plan::simple,
                 inline(a, _) => a,
                 label(_, _, _, a, _) => a,
                 loop(_, _, _, _, _, a) => a,
@@ -168,6 +178,7 @@ namespace Native {
         fn second(p: Plan) → Plan {
             match p {
                 sides(_, _, b) => b,
+                skip(b) => b,
                 inline(_, b) => b,
                 label(_, _, _, _, b) => b,
                 _ => Plan::simple

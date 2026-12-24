@@ -15,6 +15,7 @@ import self::pieces;
 import self::join;
 import self::door;
 import self::plan;
+import self::leaves;
 
 namespace Native {
     // ## Sets of places
@@ -179,13 +180,6 @@ namespace Native {
         }
     }
 
-    fn label_number(outs: Ways(), us: List<Ty>, l: In<List<Ty>>(outs, us)) → Nat {
-        match l {
-            here(_, _) => 0,
-            there(_, _, _, _) with (ih) => ih + 1
-        }
-    }
-
     fn place_numbers(ts: Scope(), us: List<Ty>) → Places(ts, us) → List<Nat> {
         match us {
             Nil => |_| Nil,
@@ -270,17 +264,34 @@ namespace Native {
 
     fn goes_inline(jumps, size: Nat) → Bool { leb(std::num::nat::mul(size, sub(jumps, 1)), small_enough()) }
 
+    fn no_jumps(xs: List<Use>) → Bool {
+        match xs {
+            Nil => true,
+            Cons(x, _) with (ih) => one_of(same(x.jumps, 0), ih, false)
+        }
+    }
+
+    fn none_kept(bs: List<Bool>) → Bool {
+        match bs {
+            Nil => true,
+            Cons(b, _) with (ih) => one_of(b, false, ih)
+        }
+    }
+
     fn noted_block(k: Nat, us: List<Ty>, then: Notes, first: List<Bool> → Notes) → Notes {
         let p = Places::parted(k, then.live);
         let wanted = flags(us, p.fst)(k);
         let a = first(wanted);
         let use = first_use(a.uses);
-        match goes_inline(use.jumps, then.size) {
+        match one_of(none_kept(wanted), no_jumps(other_uses(a.uses)), false) {
+            true => Notes::mk(p.snd, then.uses, then.size, Plan::skip(then.plan)),
+            false => match goes_inline(use.jumps, then.size) {
             true => Notes::mk(Places::merge(a.live)(p.snd), joined_uses(other_uses(a.uses))(times_used(use.jumps, then.uses)), a.size + std::num::nat::mul(use.jumps, then.size), Plan::inline(a.plan, then.plan)),
             false => {
                 let t = sorted_out(k, wanted)(use.given);
                 let live = Places::merge(p.snd)(t.more);
                 Notes::mk(Places::merge(a.live)(live), joined_uses(other_uses(a.uses))(then.uses), a.size + then.size, Plan::label(us, Places::shared(a.live)(live), thin_door(us, t.keep, t.same), a.plan, then.plan))
+            }
             }
         }
     }

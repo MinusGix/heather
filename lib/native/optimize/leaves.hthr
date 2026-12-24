@@ -1,0 +1,120 @@
+// By which labels a part of a program can leave. If only one is left, and nothing it gives
+// is used, the part can go away: the old program did leave it, so this holds for loops too.
+import std::core;
+import std::core::bool::{ impossible_ft };
+import std::core::loop;
+import std::num::nat;
+import native::table;
+import native::value;
+import native::scope;
+import native::op;
+import native::code;
+import self::join;
+import self::door;
+
+namespace Native {
+    fn label_number(outs: Ways(), us: List<Ty>, l: In<List<Ty>>(outs, us)) → Nat {
+        match l {
+            here(_, _) => 0,
+            there(_, _, _, _) with (ih) => ih + 1
+        }
+    }
+
+    fn label_of(outs: Ways()) → Left(outs) → Nat {
+        match outs {
+            Nil => |r| false_elim(r),
+            Cons(_, _) with (ih) => |r| match r {
+                Inl(_) => 0,
+                Inr(r) => ih(r) + 1
+            }
+        }
+    }
+
+    theorem label_of_leave(outs: Ways(), us: List<Ty>, l: In<List<Ty>>(outs, us)): (v: Vals(us)) → label_of(outs)(leave(outs, us, l)(v)) == label_number(outs, us, l) {
+        match l {
+            here(_, _) => |_| Refl(),
+            there(_, _, _, _) with (ih) => |v| mapped(|n: Nat| n + 1, ih(v))
+        }
+    }
+
+    fn routes_below(outs, ws: Ways()) → Routes(outs, ws) → Nat → Bool {
+        match ws {
+            Nil => |_, _| true,
+            Cons(w, _) with (ih) => |ls, n| one_of(leb(Succ(label_number(outs, w, ls.fst)), n), ih(ls.snd, n), false)
+        }
+    }
+
+    // Whether only the first `n` labels are used.
+    fn leaves_by(outs: Ways(), us: Scope(), c: Code(outs, us)) → Nat → Bool {
+        match c {
+            jump(outs, _, us, l, _) => |n| leb(Succ(label_number(outs, us, l)), n),
+            set(_, _, _, _, _) with (rest) => rest,
+            branch(_, _, _, _, _) with (yes, no) => |n| one_of(yes(n), no(n), false),
+            block(_, _, _, _, _) with (first, then) => |n| one_of(first(n + 1), then(n), false),
+            repeat(_, _, _, _, _) with (body) => |n| body(n + 1),
+            call(outs, _, f, _, ls) => |n| routes_below(outs, f.ways)(ls, n)
+        }
+    }
+
+    theorem below_of(a, b, n: Nat, e: a == b, t: leb(Succ(b), n) == true): a < n { carry(|a: Nat| a < n, b, a, flip(e), le_of_leb(Succ(b), n, t)) }
+
+    theorem routes_below_right(outs, ws: Ways()): (ls: Routes(outs, ws)) → (n: Nat) → routes_below(outs, ws)(ls, n) == true → (x: Left(ws)) → label_of(outs)(route(outs, ws)(ls, x)) < n {
+        match ws {
+            Nil => |_, _, _, x| false_elim(x),
+            Cons(w, _) with (ih) => |ls, n, t, x| {
+                let b = both_true(_, _, t);
+                match x {
+                    Inl(v) => below_of(_, _, n, label_of_leave(outs, w, ls.fst)(v), b.fst),
+                    Inr(x) => ih(ls.snd, n, b.snd, x)
+                }
+            }
+        }
+    }
+
+    theorem one_less(a, n: Nat, h: a + 1 < n + 1): a < n { by omega }
+
+    theorem rounds_below<S, R>(round: S → Or<S, R> → Sort, P: R → Sort, one: (s: S) → (r: R) → round(s, Inr(r)) → P(r), s: S, r: R, h: Rounds<S, R>(round, s, r)): P(r) {
+        match h {
+            last(s, r, h) => one(s, r, h),
+            next(_, _, _, _, _) with (ih) => ih
+        }
+    }
+
+    theorem leaves_by_right(D: Does(), outs: Ways(), us: Scope(), c: Code(outs, us)): (n: Nat) → leaves_by(outs, us, c)(n) == true → (e: Env(us)) → (r: Left(outs)) → Goes(D, outs, us, c)(e, r) → label_of(outs)(r) < n {
+        match c {
+            jump(outs, us, vs, l, xs) => |n, t, e, r, h| carry(|r: Left(outs)| label_of(outs)(r) < n, _, r, h, below_of(_, _, n, label_of_leave(outs, vs, l)(_), t)),
+            set(_, _, _, _, _) with (ih) => |n, t, _, r, h| ih(n, t, _, r, h.snd),
+            branch(outs, us, c, yes, no) with (a, b) => |n, t, e, r, h| {
+                let q = both_true(_, _, t);
+                let go: (k: Bool) → Taken(k, Goes(D, outs, us, yes)(e, r), Goes(D, outs, us, no)(e, r)) → label_of(outs)(r) < n = |k| match k {
+                    true => |h| a(n, q.fst, e, r, h),
+                    false => |h| b(n, q.snd, e, r, h)
+                };
+                go(_, h)
+            },
+            block(outs, us, vs, first, then) with (a, b) => |n, t, e, r, h| {
+                let q = both_true(_, _, t);
+                let go: (x: Or<Vals(vs), Left(outs)>) → Goes(D, Cons(vs, outs), us, first)(e, x) → After(x, |v| Goes(D, outs, _, then)(push_vals(vs)(us, e, v), r), r) → label_of(outs)(r) < n = |x| match x {
+                    Inl(_) => |_, k| b(n, q.snd, _, r, k),
+                    Inr(y) => |k, p| carry(|r: Left(outs)| label_of(outs)(r) < n, y, r, p, one_less(_, _, a(n + 1, q.fst, e, Inr(y), k)))
+                };
+                go(h.witness, h.proof.fst, h.proof.snd)
+            },
+            repeat(outs, _, vs, _, _) with (ih) => |n, t, _, r, h| rounds_below::<Vals(vs), Left(outs)>(_, |r| label_of(outs)(r) < n, |_, r, k| one_less(_, _, ih(n + 1, t, _, Inr(r), k)), _, r, h),
+            call(outs, _, f, _, ls) => |n, t, _, r, h| carry(|r: Left(outs)| label_of(outs)(r) < n, _, r, h.proof.snd, routes_below_right(outs, f.ways)(ls, n, t, h.witness))
+        }
+    }
+
+    // It can only go on behind the block.
+    theorem goes_behind(D: Does(), outs: Ways(), us: Scope(), vs: List<Ty>, c: Code(Cons(vs, outs), us), t: leaves_by(_, us, c)(1) == true, e: Env(us), x: Or<Vals(vs), Left(outs)>, h: Goes(D, Cons(vs, outs), us, c)(e, x)): Exists<Vals(vs)>(|v| x == Inl(v)) {
+        let go: (x: Or<Vals(vs), Left(outs)>) → label_of(Cons(vs, outs))(x) < 1 → Exists<Vals(vs)>(|v| x == Inl(v)) = |x| match x {
+            Inl(v) => |_| ⟨v, Refl()⟩,
+            Inr(r) => |small| {
+                let less: label_of(outs)(r) < 0 = one_less(_, _, small);
+                let no: Empty = by omega;
+                false_elim(no)
+            }
+        };
+        go(x, leaves_by_right(D, _, us, c)(1, t, e, x, h))
+    }
+}
