@@ -23,7 +23,7 @@ The operators can be fields of `Operator` classes, as `|` is in `Operator::Bits`
 `Operator::Index`. `a ∈ s` should unfold to `s.has(a) = true`, so that `ground` decides membership as it does now.
 `∑ x ∈ s, f(x)` needs what [[big-operator-semantics]] says about bound variables, with a set in place of a bound.
 
-Question 200 for Minus is about this.
+Question 200 in [questions.md](../docs/questions.md) is about this.
 
 ## Done when
 
