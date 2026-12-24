@@ -7,14 +7,14 @@ export import self::prime;
 export import std::core::perm;
 import std::core::loop;
 
-fn product(xs: List<ℕ>) → ℕ {
+fn Nat::product(xs: List<ℕ>) → ℕ {
     match xs {
         Nil => 1,
         Cons(x, rest) => mul(x, product(rest)),
     }
 }
 
-theorem product_cons(x: ℕ, xs: List<ℕ>): product(Cons(x, xs)) = x * product(xs) { sym(_, _, Nat::mul_eq(x, product(xs))) }
+theorem Nat::product_cons(x: ℕ, xs: List<ℕ>): Nat::product(Cons(x, xs)) = x * Nat::product(xs) { sym(_, _, Nat::mul_eq(x, Nat::product(xs))) }
 
 fn AllPrime(xs: List<ℕ>) → Sort { ∀ p: ℕ, Mem(p, xs) → Prime(p) }
 
@@ -63,8 +63,8 @@ theorem prime_factors_all_prime(n: ℕ): AllPrime(prime_factors(n)) {
     };
 }
 
-theorem product_prime_factors(n: ℕ, pos: 0 < n): product(prime_factors(n)) = n {
-    Nat::strong_induction(λ n => 0 < n → product(prime_factors(n)) = n, λ n smaller pos => ?step, n, pos);
+theorem product_prime_factors(n: ℕ, pos: 0 < n): Nat::product(prime_factors(n)) = n {
+    Nat::strong_induction(λ n => 0 < n → Nat::product(prime_factors(n)) = n, λ n smaller pos => ?step, n, pos);
     ?step := match nat_le_dec(2, n) {
         Inl(large) => {
             let p := least_factor(n);
@@ -73,7 +73,7 @@ theorem product_prime_factors(n: ℕ, pos: 0 < n): product(prime_factors(n)) = n
                 have nothing: p * (n / p) <= p * 0 := Nat::mul_le(le_refl(p), none);
                 by omega
             });
-            rw(prime_factors_step(large), product_cons(p, prime_factors(n / p)), smaller(n / p, least_factor_shrinks(large), some));
+            rw(prime_factors_step(large), Nat::product_cons(p, prime_factors(n / p)), smaller(n / p, least_factor_shrinks(large), some));
             parts
         },
         Inr(small) => {
@@ -86,7 +86,7 @@ theorem product_prime_factors(n: ℕ, pos: 0 < n): product(prime_factors(n)) = n
 
 namespace Prime {
     // Euclid's lemma for a whole list.
-    theorem divides_product({ p: ℕ }, h: Prime(p), xs: List<ℕ>, g: Divides(p, product(xs))): ∃ x: ℕ, Mem(x, xs) ∧ Divides(p, x) {
+    theorem divides_product({ p: ℕ }, h: Prime(p), xs: List<ℕ>, g: Divides(p, Nat::product(xs))): ∃ x: ℕ, Mem(x, xs) ∧ Divides(p, x) {
         match xs generalizing (g) {
             Nil => {
                 have large: 2 <= p := h.large;
@@ -94,7 +94,7 @@ namespace Prime {
                 false_elim(by omega)
             },
             Cons(x, rest) => {
-                rw(product_cons(x, rest)) in g;
+                rw(Nat::product_cons(x, rest)) in g;
                 match h.divides_mul(g) {
                     Inl(here) => ⟨x, mem_head(x, rest), here⟩,
                     Inr(later) => {
@@ -107,14 +107,14 @@ namespace Prime {
     }
 }
 
-theorem product_perm({ xs, ys: List<ℕ> }, h: Perm(ℕ, xs, ys)): product(xs) = product(ys) {
+theorem Nat::product_perm({ xs, ys: List<ℕ> }, h: Perm(ℕ, xs, ys)): Nat::product(xs) = Nat::product(ys) {
     match h {
         PNil => Refl(),
-        PCons(x, xs, ys, _) with (ih) => by rw(product_cons(x, xs), product_cons(x, ys), ih),
+        PCons(x, xs, ys, _) with (ih) => by rw(Nat::product_cons(x, xs), Nat::product_cons(x, ys), ih),
         PSwap(x, y, t) => {
             have order: ∀ z: ℕ, x * (y * z) = y * (x * z) := λ z => by ring;
-            rw(product_cons(x, Cons(y, t)), product_cons(y, t), product_cons(y, Cons(x, t)), product_cons(x, t));
-            order(product(t))
+            rw(Nat::product_cons(x, Cons(y, t)), Nat::product_cons(y, t), Nat::product_cons(y, Cons(x, t)), Nat::product_cons(x, t));
+            order(Nat::product(t))
         },
         PTrans(xs, ys, zs, _, _) with (first, second) => trans(_, _, _, first, second),
     }
@@ -122,25 +122,25 @@ theorem product_perm({ xs, ys: List<ℕ> }, h: Perm(ℕ, xs, ys)): product(xs) =
 
 // The first prime of `xs` divides the product of `ys`, so it is in `ys`. Take it out of
 // both and go on.
-theorem unique_factorization(xs, ys: List<ℕ>, left: AllPrime(xs), right: AllPrime(ys), same: product(xs) = product(ys)): Perm(ℕ, xs, ys) {
+theorem unique_factorization(xs, ys: List<ℕ>, left: AllPrime(xs), right: AllPrime(ys), same: Nat::product(xs) = Nat::product(ys)): Perm(ℕ, xs, ys) {
     match xs generalizing (ys, left, right, same) {
         Nil => match ys generalizing (right, same) {
             Nil => perm_refl(Nil),
             Cons(q, rest) => {
-                rw(product_cons(q, rest)) in same;
+                rw(Nat::product_cons(q, rest)) in same;
                 have prime: Prime(q) := right(q, mem_head(q, rest));
                 have large: 2 <= q := prime.large;
-                have divides: Divides(q, 1) := Divides::of(product(rest), same);
+                have divides: Divides(q, 1) := Divides::of(Nat::product(rest), same);
                 have small: q <= 1 := Divides::le(divides, by omega);
                 false_elim(by omega)
             },
         },
         Cons(p, rest) => {
             have prime: Prime(p) := left(p, mem_head(p, rest));
-            rw(product_cons(p, rest)) in same;
-            have divides: Divides(p, product(ys)) := {
+            rw(Nat::product_cons(p, rest)) in same;
+            have divides: Divides(p, Nat::product(ys)) := {
                 rw(-same);
-                Divides::mul_right(Divides::refl(p), product(rest))
+                Divides::mul_right(Divides::refl(p), Nat::product(rest))
             };
             have ⟨q, hq⟩ := prime.divides_product(ys, divides);
             have here: Mem(p, ys) := {
@@ -149,10 +149,10 @@ theorem unique_factorization(xs, ys: List<ℕ>, left: AllPrime(xs), right: AllPr
             };
             have ⟨others, picked⟩ := picks_of_mem(p, ys, here);
             have order: Perm(ℕ, Cons(p, others), ys) := perm_of_picks(p, ys, others, picked);
-            have parts: p * product(rest) = p * product(others) := calc {
-                p * product(rest) = product(ys) := same,
-                _ = product(Cons(p, others)) := by rw(product_perm(order)),
-                _ = p * product(others) := product_cons(p, others),
+            have parts: p * Nat::product(rest) = p * Nat::product(others) := calc {
+                p * Nat::product(rest) = Nat::product(ys) := same,
+                _ = Nat::product(Cons(p, others)) := by rw(Nat::product_perm(order)),
+                _ = p * Nat::product(others) := Nat::product_cons(p, others),
             };
             have tail: Perm(ℕ, rest, others) := unique_factorization(rest, others, ?l, ?r, Nat::mul_cancel(prime.pos, parts));
             perm_trans(_, _, _, perm_cons(p, rest, others, tail), order);
@@ -163,9 +163,9 @@ theorem unique_factorization(xs, ys: List<ℕ>, left: AllPrime(xs), right: AllPr
 }
 
 // The fundamental theorem of arithmetic.
-theorem factorization(n: ℕ, pos: 0 < n): ∃ xs: List<ℕ>, AllPrime(xs) ∧ product(xs) = n ∧ (∀ ys: List<ℕ>, AllPrime(ys) → product(ys) = n → Perm(ℕ, xs, ys)) {
+theorem factorization(n: ℕ, pos: 0 < n): ∃ xs: List<ℕ>, AllPrime(xs) ∧ Nat::product(xs) = n ∧ (∀ ys: List<ℕ>, AllPrime(ys) → Nat::product(ys) = n → Perm(ℕ, xs, ys)) {
     have prime: AllPrime(prime_factors(n)) := prime_factors_all_prime(n);
-    have whole: product(prime_factors(n)) = n := product_prime_factors(n, pos);
+    have whole: Nat::product(prime_factors(n)) = n := product_prime_factors(n, pos);
     ⟨prime_factors(n), prime, whole, λ ys h same => unique_factorization(_, _, prime, h, ?e)⟩;
     ?e := by rw(whole, same);
 }

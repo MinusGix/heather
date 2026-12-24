@@ -109,6 +109,67 @@ theorem gcd_mul(c, a, b: ℕ): gcd(c * a, c * b) = c * gcd(a, b) {
     };
 }
 
+// The least number that both divide.
+fn lcm(a, b: ℕ) → ℕ { mul(a, b) / gcd(a, b) }
+
+theorem lcm_computes: lcm(12, 18) = 36 { Refl() }
+
+theorem gcd_mul_lcm(a, b: ℕ): gcd(a, b) * lcm(a, b) = a * b {
+    have divides: Divides(gcd(a, b), a * b) := Divides::mul_right((gcd_divides(a, b)).left, b);
+    rw(Nat::mul_eq(a, b)) in divides;
+    rw(Nat::mul_eq(a, b));
+    Divides::mul_div(divides)
+}
+
+theorem lcm_comm(a, b: ℕ): lcm(a, b) = lcm(b, a) {
+    have same: mul(a, b) = mul(b, a) := mul_comm(a, b);
+    have step: mul(a, b) / gcd(a, b) = mul(b, a) / gcd(b, a) := by rw(same, gcd_comm(a, b));
+    step
+}
+
+theorem divides_lcm(a, b: ℕ): Divides(a, lcm(a, b)) {
+    match nat_le_dec(gcd(a, b), 0) {
+        Inl(none) => ?none,
+        Inr(some) => {
+            have both: Divides(gcd(a, b) * a, b * a) := Divides::mul((gcd_divides(a, b)).right, Divides::refl(a));
+            rw(Nat::times_comm(b, a), -gcd_mul_lcm(a, b)) in both;
+            Divides::cancel(by omega, both)
+        },
+    };
+    ?none := {
+        have zero: gcd(a, b) = 0 := by omega;
+        have both: Divides(gcd(a, b), a) ∧ Divides(gcd(a, b), b) := gcd_divides(a, b);
+        rw(zero) in both;
+        rw(Divides::of_zero(both.left), Divides::of_zero(both.right));
+        Refl()
+    };
+}
+
+theorem lcm_divides({ a, b, m: ℕ }, h: Divides(a, m), g: Divides(b, m)): Divides(lcm(a, b), m) {
+    match nat_le_dec(gcd(a, b), 0) {
+        Inl(none) => ?none,
+        Inr(some) => {
+            have left: Divides(a * b, m * a) := ?left;
+            have right: Divides(a * b, m * b) := Divides::mul(h, Divides::refl(b));
+            have both: Divides(a * b, gcd(m * a, m * b)) := divides_gcd(left, right);
+            rw(gcd_mul(m, a, b), -gcd_mul_lcm(a, b), Nat::times_comm(m, gcd(a, b))) in both;
+            Divides::cancel(by omega, both)
+        },
+    };
+    ?none := {
+        have zero: gcd(a, b) = 0 := by omega;
+        have first: Divides(gcd(a, b), a) := (gcd_divides(a, b)).left;
+        rw(zero) in first;
+        rw(Divides::of_zero(first)) in h;
+        rw(Divides::of_zero(h));
+        Divides::zero(lcm(a, b))
+    };
+    ?left := {
+        rw(Nat::times_comm(a, b));
+        Divides::mul(g, Divides::refl(a))
+    };
+}
+
 // The two numbers of Bézout's identity, found on the way.
 fn bezout(a, b: ℕ) → Pair<Int, Int> decreases b {
     if b = 0 { (1, 0) } else {
