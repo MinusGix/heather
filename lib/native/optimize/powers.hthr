@@ -75,6 +75,25 @@ namespace Native {
 
         theorem middle_low(n: Nat, x, y: BitVec(n), k: Nat, h: x < y): (x + ((y - x) >> k)).toNat() <= y.toNat() { by omega }
 
+        // Steps that stop before they wrap.
+        theorem step_low(n: Nat, x, y, z: BitVec(n), h: x < z - y, b: y < z): Succ((y + x).toNat()) <= z.toNat() { by omega }
+
+        theorem step_high(n: Nat, x, y, z: BitVec(n), h: x <= z - y, b: y <= z): (y + x).toNat() <= z.toNat() { by omega }
+
+        theorem same_yes(a, b: Bool, f: a == true → b == true, g: b == true → a == true): a == b {
+            match a generalizing (f, g) {
+                true => flip(f(Refl())),
+                false => match b generalizing (f, g) {
+                    true => g(Refl()),
+                    false => Refl()
+                }
+            }
+        }
+
+        theorem rest_below(n: Nat, x, y, z: BitVec(n), h: x <= z, b: y <= z, l: x < z - y): Succ(y.toNat()) <= (z - x).toNat() { by omega }
+
+        theorem rest_at_most(n: Nat, x, y, z: BitVec(n), h: x <= z, b: y <= z, l: x <= z - y): y.toNat() <= (z - x).toNat() { by omega }
+
         // A word with one bit is one of these. The number of zeros below the bit is `k`.
         theorem one_bit_value(n: Nat, x: BitVec(n)): BitVec::count_ones(x) == 1 → BitVec::toNat(x) == pow(2, BitVec::trailing_zeros(x)) {
             match x {

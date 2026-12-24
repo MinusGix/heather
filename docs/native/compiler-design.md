@@ -943,6 +943,11 @@ round's values only. So the values may use what was there before the loop, and o
 allowed there. A round that didn't need the value, or a loop without rounds, then has the work done for
 nothing. That costs a little and changes nothing.
 
+**A test can be asked the other way round.** A loop with a step has to say that the step doesn't wrap around, as in `while j < n && step < n - j { …; j := j + step; }`. The right side of the second test is new in every round. But
+the test asks the same as `j < n - step`, and there it isn't. So the plan has `n - step` computed before the loop, and two rules do the rest. If the graph knows `step <= n` and `j <= n`, they write the test this way. And if it knows `j < n - step`, then `j + step < n`
+holds, so the next round's `j < n` is known too. One test is left, as in C, where a loop that wraps around is the programmer's fault. This is the inner loop of the race's `sieve`, and `mark_every` in the examples.
+A rule that asks for `x <= y` is content with `x < y` now, in every rule.
+
 **Splitting on a test is built.** Operations in Heather come with tests that C doesn't have: a division gives a constant for 0, a shift by a word tests that it is small. In a loop the answer is often the same in each
 round, and the test keeps the division inside. So the walk makes the test once, before the loop, and writes the loop for each answer. Each of the two has learnt the answer, so the test is gone, and the division is
 allowed before the loop. It is the same proof as for a branch, with the same code on both sides. The limit is 48 operations for all copies together. Nested loops count with their copies, so code grows by a factor

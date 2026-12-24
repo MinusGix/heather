@@ -372,6 +372,15 @@ namespace Native {
             // is below.
             rule theorem middle_at_most(w: Width, x, y, z, k: BitVec(bits(w)), hk: BitVec::toNat(k) < bits(w), h: x < y, b: y <= z): BitVec::unsigned_le_bit(x + ((y - x) >> BitVec::toNat(k)), z) == true { leb_true(_, _, le_trans(_, _, _, middle_low(bits(w), x, y, _, h), b)) }
 
+            // The test that a step doesn't wrap, and what it says about the next value.
+            rule theorem step_below(w: Width, x, y, z: BitVec(bits(w)), h: x < z - y, b: y < z): BitVec::unsigned_lt_bit(y + x, z) == true { leb_true(_, _, step_low(bits(w), x, y, z, h, b)) }
+
+            rule theorem step_at_most(w: Width, x, y, z: BitVec(bits(w)), h: x <= z - y, b: y <= z): BitVec::unsigned_le_bit(y + x, z) == true { leb_true(_, _, step_high(bits(w), x, y, z, h, b)) }
+
+            rule theorem below_the_rest(w: Width, x, y, z: BitVec(bits(w)), h: x <= z, b: y <= z): BitVec::unsigned_lt_bit(x, z - y) == BitVec::unsigned_lt_bit(y, z - x) { same_yes(_, _, |l| leb_true(_, _, rest_below(bits(w), x, y, z, h, b, le_of_leb(_, _, l))), |l| leb_true(_, _, rest_below(bits(w), y, x, z, b, h, le_of_leb(_, _, l)))) }
+
+            rule theorem at_most_the_rest(w: Width, x, y, z: BitVec(bits(w)), h: x <= z, b: y <= z): BitVec::unsigned_le_bit(x, z - y) == BitVec::unsigned_le_bit(y, z - x) { same_yes(_, _, |l| leb_true(_, _, rest_at_most(bits(w), x, y, z, h, b, le_of_leb(_, _, l))), |l| leb_true(_, _, rest_at_most(bits(w), y, x, z, b, h, le_of_leb(_, _, l)))) }
+
             rule theorem signed_below(w: Width, x, y: BitVec(bits(w)), hx: x <= BitVec::all_ones() >> 1, hy: y <= BitVec::all_ones() >> 1): BitVec::signed_lt_bit(x, y) == BitVec::unsigned_lt_bit(x, y) {
                 match w generalizing (x, y, hx, hy) {
                     _ => by bv_decide

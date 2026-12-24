@@ -162,3 +162,20 @@ fn wanders(xs: List<u64>, n: u64, fits: n.toNat() <= len(xs)) → u64 {
 }
 
 fn wanders_native → Native(wanders) { by read }
+
+// Every `step`-th byte becomes 1. The test `step < n - j` says that the next place is one, and
+// that `j + step` doesn't wrap around. It is `j < n - step`, and the right side of that is the
+// same in every round. Then `j < n` is known in each round, and `0 < step` was known before.
+fn mark_every(xs: List<u8>, n, step: u64, fits: n.toNat() <= len(xs)) → List<u8> {
+    let mut a = Buffer::mk(xs, fits);
+    if 0 < step && step < n {
+        let mut j = step;
+        while j < n && 0 < step && step < n - j {
+            a[j] := 1;
+            j := j + step;
+        }
+    }
+    a.items
+}
+
+fn mark_every_native → Native(mark_every) { by read }
