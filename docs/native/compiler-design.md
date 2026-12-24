@@ -1057,7 +1057,7 @@ about 250 bytes: `lower_bound` (451 bytes, 19 million steps, half a second) is p
 
 ### The object file
 
-**Built** in [lib/native/object](../../lib/native/object), and `heather build` uses it. Questions 20 to 24 in §19 are about it.
+**Built** in [lib/native/object](../../lib/native/object), and `heather build` uses it. Questions 20 to 24, at the end of this section, are about it.
 
 `heather build` writes an ELF64 file for the linker, a header for C, and on request the proof. The parts:
 
@@ -1133,6 +1133,22 @@ separate checker with its own theorem.
 
 The rest of the file (sections, symbols, start-up code) belongs to the claim too. The first target is
 an object file with an exported C function, then a static program for Linux.
+
+### Questions about object files
+
+For Minus. Each works in the recommended way today.
+
+20. **Does `heather build` still use C for functions on `Nat`?** The project that `heather new` makes has `sum(xs: List<Nat>) → Nat`, which has no machine code of its own. Today it goes through C, and the output says
+   "Nothing is proved about this object file". The other way is to refuse it now, and then a new project can't be built. *Recommended:* keep it until the new project uses machine words, with `heather run` too, and then
+   remove C at once. Nothing is added to the way through C meanwhile.
+21. **Is the proof always written beside the object file?** The kernel checks it at each build. `--proof sum.hthr` keeps it, and anybody can run `heather check` on it. *Recommended:* only on request. It is larger than the
+   object file and few will open it.
+22. **How does C see a function with several ways to return?** `memchr` returns `struct memchr_result { uint64_t way; uint64_t value; }`, and a comment says that 0 is `None` and 1 is `Some`. *Recommended:* keep the struct,
+   as it is what the registers hold, and later add an `enum` with the names of the constructors. A result that needs more than the two registers that C reads is refused.
+23. **What about a function that is too long for the kernel?** For example 60 operations in a row, or code over about 2,500 bytes. *Recommended:* refuse it, as today, until the compiled compiler runs. The other way is a file
+   with a weaker claim, and then every user has to ask which kind they have.
+24. **Who checks a precondition when C calls?** `memchr(xs, n, c)` asks for `n <= len(xs)`. A call from C with a larger `n` reads past the buffer, and the theorem says nothing about it. The header has the condition in a comment.
+   *Recommended:* leave it so. Someone who wants a test writes a Heather function that tests and returns `None`, and exports that one. Its proof covers every call.
 
 ## 13. Ownership
 
@@ -1233,7 +1249,7 @@ fixed what the parts say to each other, so several can be made strong at the sam
 | A | **Machine views** (§11): one thread, regions, integer instructions, and how code composes. **Built** | hand-written `memchr` and `memcpy` are short proofs against the full model |
 | B | **The language and its reader** (§6, §7): numbers as places, all word sizes, buffers with writes, nested loops, calls, recursion | the library's own list, string and number functions are read, without a proof by hand |
 | C | **The optimizer** (§9): e-graph, rules, facts, loops, the report of missing facts | on the test programs it finds everything that `gcc -O2` does without vectors, and a rule in a user's file works |
-| D | **The way down** (§10, §12): registers, frames, instruction choice, layout, object files, and the processor model back. **Built** for one routine without calls, counting bits and tables, up to an object file that C can link. Open: those, a plan that always passes, the model | every program from B compiles, with no failure branch, and choices follow the model |
+| D | **The way down** (§10, §12): registers, frames, instruction choice, layout, object files, and the processor model back. **Built** for one routine without calls, counting bits and tables. Open: those, a plan that always passes, the model, object files | every program from B compiles, with no failure branch, and choices follow the model |
 | E | **Ownership** (§13), with the shared facts about memory | an in-place sort, a hash table and a growable buffer, with callers checked |
 | F | **Numbers** (§5): the class, ranges, large numbers | one generic routine at `u8`, `u64` and `Nat`, each as good as if written for it |
 | G | **Programs** (§11, §14): the world, capabilities, start-up | `wc` and `grep` as static programs |
@@ -1309,20 +1325,6 @@ Mine first where I have a preference.
 12. **Who removes the double loops** (§10): the reader, or the optimizer? *Recommended:* the reader. `sort` can't be compiled without it, so it isn't an optimization, and the reader
    knows that both values come from one loop. The optimizer would have to find out again.
 13. **Do we take a plan from outside?** `compile_with` accepts any plan, so an allocator that runs natively could suggest one. *Recommended:* not yet. The kernel runs ours fast enough.
-
-**For Minus, from the object files** (§12). Each works in the recommended way today.
-
-20. **Does `heather build` still use C for functions on `Nat`?** The project that `heather new` makes has `sum(xs: List<Nat>) → Nat`, which has no machine code of its own. Today it goes through C, and the output says
-   "Nothing is proved about this object file". The other way is to refuse it now, and then a new project can't be built. *Recommended:* keep it until the new project uses machine words, with `heather run` too, and then
-   remove C at once. Nothing is added to the way through C meanwhile.
-21. **Is the proof always written beside the object file?** The kernel checks it at each build. `--proof sum.hthr` keeps it, and anybody can run `heather check` on it. *Recommended:* only on request. It is larger than the
-   object file and few will open it.
-22. **How does C see a function with several ways to return?** `memchr` returns `struct memchr_result { uint64_t way; uint64_t value; }`, and a comment says that 0 is `None` and 1 is `Some`. *Recommended:* keep the struct,
-   as it is what the registers hold, and later add an `enum` with the names of the constructors. A result that needs more than the two registers that C reads is refused.
-23. **What about a function that is too long for the kernel?** For example 60 operations in a row, or code over about 2,500 bytes. *Recommended:* refuse it, as today, until the compiled compiler runs. The other way is a file
-   with a weaker claim, and then every user has to ask which kind they have.
-24. **Who checks a precondition when C calls?** `memchr(xs, n, c)` asks for `n <= len(xs)`. A call from C with a larger `n` reads past the buffer, and the theorem says nothing about it. The header has the condition in a comment.
-   *Recommended:* leave it so. Someone who wants a test writes a Heather function that tests and returns `None`, and exports that one. Its proof covers every call.
 
 Settled on 2026-12-22: no new kind of `fn` for asking for code, loops nest, the encoder's proof is ported, e-graphs from the start,
 and the kernel starts the compiler, which then runs by itself.
