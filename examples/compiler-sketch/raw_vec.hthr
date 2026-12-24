@@ -1,0 +1,83 @@
+// A vector as Rust has it, written in ordinary Heather: a block, how many of its places are used, and how many there are.
+//
+// The question was where memory belongs: into a step of the compiler that knows `push`, or into the library. Here it is in the
+// library. `room` is a field, so a theorem can speak of it, and the compiler would have to know only blocks: take one, read, write,
+// give it back. docs/native/push-to-memory.md is the other proposal.
+//
+// Not here: `grow` copies by `++` and not in a loop, and the link to the list of the items.
+import std::word;
+import std::std;
+import std::memory::slots;
+
+// What Rust has: a block, how many of its places are used, and how many there are.
+struct RawVec<A> {
+    room: ℕ,
+    slots: Slots<A, room>,
+    len: ℕ,
+    fits: len <= room,
+}
+
+namespace RawVec<A> {
+    fn with_room(n: ℕ) → RawVec<A> { RawVec { room: n, slots: Slots::new<A, n>(), len: 0, fits: by omega } }
+
+    // A larger block with the same items. This is the only place that asks for memory.
+    fn grow(self: RawVec<A>) → RawVec<A> {
+        have fits := self.fits;
+        let more := self.room + 4;
+        RawVec {
+            room: self.room + more,
+            slots: Slots { slots: self.slots.slots ++ replicate(more, None), size: Squash::mk(by ground(len_append, len_replicate, self.slots.has_size)) },
+            len: self.len,
+            fits: by omega,
+        }
+    }
+
+    fn put(self: RawVec<A>, x: A, free: self.len < self.room) → RawVec<A> {
+        let mut slots := self.slots;
+        slots.set(self.len, x, free);
+        RawVec { room: self.room, slots: slots, len: self.len + 1, fits: by omega }
+    }
+
+    theorem grown(self: RawVec<A>): self.grow().len < self.grow().room {
+        have fits := self.fits;
+        have enough: self.len < self.room + (self.room + 4) := by omega;
+        enough
+    }
+
+    // As in Rust: if it is full, take a larger block, and then write.
+    fn ready(self: RawVec<A>) → RawVec<A> { if self.len < self.room { self } else { self.grow() } }
+
+    theorem ready_has_room(self: RawVec<A>): self.ready().len < self.ready().room {
+        if free: self.len < self.room { free } else { self.grown() }
+    }
+
+    fn push(self: RawVec<A>, x: A) → RawVec<A> { self.ready().put(x, self.ready_has_room()) }
+}
+
+// As long as there is room, nobody is asked for memory.
+theorem push_stays<A>(v: RawVec<A>, x: A, free: v.len < v.room): v.push(x).room = v.room ∧ v.push(x).len = v.len + 1 {
+    have same: v.ready() = v := Condition::taken(free);
+    ⟨cong_fn(λ w => w.room, same), cong_fn(λ w => w.len + 1, same)⟩
+}
+
+fn squares(n: ℕ) → RawVec<ℕ> {
+    let mut v := RawVec::with_room(n);
+    for i in n {
+        v := v.push(i * i);
+    }
+    v
+}
+
+// It ends with the room that it began with, whatever `n` is. `grow` always makes it larger, so it was never called.
+theorem squares_ask_once(n: ℕ): squares(n).room = n {
+    have all := Loop::keeps(squares::loop(n), λ i v => v.len = i ∧ v.room = n, (0, RawVec::with_room<ℕ>(n)), Q = λ v => v.len = n ∧ v.room = n,
+        start = ⟨Refl(), Refl()⟩,
+        round = λ i v more so_far => {
+            let ⟨len, room⟩ := so_far;
+            have free: v.len < v.room := by omega;
+            let ⟨same, next⟩ := push_stays(v, i * i, free);
+            ⟨by omega, by omega⟩
+        },
+        end = λ v so_far => so_far);
+    all.right
+}
