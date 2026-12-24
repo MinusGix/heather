@@ -135,17 +135,16 @@ fn Words::sums(xs: List<u64>) → Pair<u64, u64> {
     (total, squares)
 }
 
-fn Words::sums_body(n: Nat, xs: List<u64>) → @Widened(Sigma(λ(_: u64) => u64), n, len(xs), λ i s h => (s.fst + at(xs, i, h), s.snd + at(xs, i, h) * at(xs, i, h)), (0, 0)) {
+fn Words::sums_body(n: Nat, xs: List<u64>) → @Widened(u64 × u64, n, len(xs), λ i s h => (s.fst + at(xs, i, h), s.snd + at(xs, i, h) * at(xs, i, h)), (0, 0)) {
     Widened::both(Widened::add(Gives::read(n, len(xs), xs), 0), Widened::add(Gives::each(λ x => x * x, Gives::read(n, len(xs), xs)), 0))
 }
 
 fn Words::sums_by(n: Nat, some: 0 < n, xs: List<u64>, fits: len(xs) < pow(2, 64)) → Pair<u64, u64> {
-    let s := (Words::sums_body(n, xs)).run(some, fits);
-    (s.fst, s.snd)
+    (Words::sums_body(n, xs)).run(some, fits)
 }
 
 theorem Words::sums_by_same(n: Nat, some: 0 < n, xs: List<u64>, fits: len(xs) < pow(2, 64)): Words::sums_by(n, some, xs, fits) = Words::sums(xs) {
-    cong_fn(λ(s: Sigma(λ(_: u64) => u64)) => (s.fst, s.snd), flip(Loop::each_widened(some, xs, fits, Words::sums_body(n, xs))))
+    flip(Loop::each_widened(some, xs, fits, Words::sums_body(n, xs)))
 }
 
 // Copies, and adds up what it copies.
@@ -159,17 +158,16 @@ fn Bytes::copy_sum(m: Nat, xs: List<u8>, out: Buffer(u8, m), p: m <= len(xs)) �
     (out, total)
 }
 
-fn Bytes::copy_sum_body(n, m: Nat, xs: List<u8>, out: Buffer(u8, m), p: m <= len(xs)) → @Widened(Sigma(λ(_: Buffer(u8, m)) => u8), n, m, λ i s h => (Buffer::set(m, s.fst, i, xs[i], h), s.snd + xs[i]), (out, 0)) {
+fn Bytes::copy_sum_body(n, m: Nat, xs: List<u8>, out: Buffer(u8, m), p: m <= len(xs)) → @Widened(Buffer(u8, m) × u8, n, m, λ i s h => (Buffer::set(m, s.fst, i, xs[i], h), s.snd + xs[i]), (out, 0)) {
     Widened::both(Widened::write(Gives::read(n, m, xs), out), Widened::add(Gives::read(n, m, xs), 0))
 }
 
 fn Bytes::copy_sum_by(n, m: Nat, some: 0 < n, xs: List<u8>, out: Buffer(u8, m), p: m <= len(xs), fits: m < pow(2, 64)) → Pair<Buffer(u8, m), u8> {
-    let s := (Bytes::copy_sum_body(n, m, xs, out, p)).run(some, fits);
-    (s.fst, s.snd)
+    (Bytes::copy_sum_body(n, m, xs, out, p)).run(some, fits)
 }
 
 theorem Bytes::copy_sum_by_same(n, m: Nat, some: 0 < n, xs: List<u8>, out: Buffer(u8, m), p: m <= len(xs), fits: m < pow(2, 64)): Bytes::copy_sum_by(n, m, some, xs, out, p, fits) = Bytes::copy_sum(m, xs, out, p) {
-    cong_fn(λ(s: Sigma(λ(_: Buffer(u8, m)) => u8)) => (s.fst, s.snd), flip(Loop::count_widened(some, fits, Bytes::copy_sum_body(n, m, xs, out, p))))
+    flip(Loop::count_widened(some, fits, Bytes::copy_sum_body(n, m, xs, out, p)))
 }
 
 // # Writing until a test
@@ -197,7 +195,7 @@ fn Bytes::copy_until_by(n, m: Nat, some: 0 < n, stop: u8, xs: List<u8>, out: Buf
 
 theorem Bytes::copy_until_by_same(n, m: Nat, some: 0 < n, stop: u8, xs: List<u8>, out: Buffer(u8, m), p: m <= len(xs), fits: m < pow(2, 64)): Bytes::copy_until_by(n, m, some, stop, xs, out, p, fits) = Bytes::copy_until(m, stop, xs, out, p, fits, 0) {
     let loop := Bytes::copy_until::loop(m, stop, xs, out, p, fits);
-    cong_fn(λ(s: Sigma(λ(_: u64) => Buffer(u8, m))) => (s.fst, s.snd), flip(Loop::while_widened(some, fits, loop, Refl(), λ i out => (i, out), Bytes::goes(m, stop, xs, p), Widened::write(Gives::read(n, m, xs, one = λ i h => lt_of_lt_of_le(_, _, _, h, p)), out), 0,
+    flip(Loop::while_widened(some, fits, loop, Refl(), λ i out => (i, out), Bytes::goes(m, stop, xs, p), Widened::write(Gives::read(n, m, xs, one = λ i h => lt_of_lt_of_le(_, _, _, h, p)), out), 0,
         λ i v h g => Condition::also_yes(_, _, h, chain(cong_fn(λ there => at(xs, i.toNat(), there) != stop, le_unique(_, _, _, _)), g)),
-        λ i v h there => binary(λ g there => ((i + 1, Buffer::set(m, v, i.toNat(), at(xs, i.toNat(), g), there)): Sigma(λ(_: u64) => Buffer(u8, m))), _, _, _, _, le_unique(_, _, _, _), le_unique(_, _, _, _)))))
+        λ i v h there => binary(λ g there => ((i + 1, Buffer::set(m, v, i.toNat(), at(xs, i.toNat(), g), there)): u64 × Buffer(u8, m)), _, _, _, _, le_unique(_, _, _, _), le_unique(_, _, _, _))))
 }

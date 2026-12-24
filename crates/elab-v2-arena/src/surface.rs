@@ -286,6 +286,10 @@ impl Elab<'_, '_> {
             X::Project(obj, f) => {
                 let field = self.ast[f.kind];
                 let (mut v, written) = self.before_dot(*obj, d)?;
+                if let Some((x, ty)) = self.named_part(v, written, field, d)? {
+                    ensure(!decorated, "expected global")?;
+                    return self.positional(x, ty, args, types, d);
+                }
                 let found = self.named_method(written, field, d)?;
                 let mut ty = if found.is_some() { written } else { self.a.whnf(self.module, written, d)? };
                 let mut bound = false;
@@ -339,6 +343,11 @@ impl Elab<'_, '_> {
                         Squash(_) => Some("Squash"),
                         _ => None,
                     };
+                    if !field.starts_with(|c: char| c.is_ascii_digit()) && let Some(names) = self.a.part_names(self.module, written)?.map(|n| n.0)
+                        && !self.module.method(receiver_type, &format!("Pair::{field}")).is_some_and(|_| owner == Some("Pair")) {
+                        let own: Vec<_> = names.iter().filter(|n| *n != "_").map(|n| format!("`{n}`")).collect();
+                        return Err(tactics::err(format!("this tuple has no part `{field}`. It has {}", own.join(", "))).at(f.span))
+                    }
                     let key = owner.map(|owner| format!("{owner}::{field}"));
                     let found = key.as_ref().and_then(|key| self.module.method(receiver_type, key));
                     // A method that stands beside its type goes before one from elsewhere.

@@ -149,7 +149,7 @@ Often one also wants to know that something is as before. [No word is needed for
 - **What it assigns only in some rounds** needs a sentence, because it depends on what happened. In `cat`, `errors` stays as it was *if all went well*. That is one more thing that the loop keeps (checked, `cat_is_quiet`):
 
 ```heather
-Loop::keeps(cat::loop<R, D, O, E>, λ _ now => now.snd.snd.snd = true → now.snd.snd.fst = errors, …, round = …)
+Loop::keeps(cat::loop<R, D, O, E>, λ _ now => now.fine = true → now.errors = errors, …, round = …)
 // with names:  apply Loop::keeps(λ _ now => now.fine → now.errors = errors);
 ```
 
@@ -429,7 +429,7 @@ Each is useful without the ones after it.
 | 2b | **`apply` for a goal with an arrow.** Today it leaves no goals if what is to be proved is itself `A → B`. [Issue](../../issues/apply-leaves-no-goals-if-the-goal-has-an-arrow.md) | claims such as `now.fine → …` | `apply` |
 | 3 | **The next test in the goal,** `if on: _`, also in the parts of a pair | rounds with an `if` | `condition.rs`, which can find that test already |
 | 4 | **A function with a theorem in the list stays closed,** in `ground` | `by ground(one_does)` | `ground` |
-| 5 | **Names for the state of a loop,** as [tuples with names](../../issues/tuples-with-names.md). Underneath they are the pairs of today, so the proofs that exist go on working | goals, messages, `now.out` | `loops.rs`, printing |
+| 5 | **Names for the state of a loop,** as [tuples with names](../../issues/tuples-with-names.md). Underneath they are the pairs of today, so the proofs that exist go on working | goals, messages, `now.out`. **Done** | `loops.rs`, `block.rs`, `named.rs` |
 | 6 | **`follow`** | the rest: it stops at the first loop, and prints it under `where` | a step like `rw` |
 
 1 to 4 make the four proofs short. 5 and 6 make them readable.

@@ -1,0 +1,121 @@
+// Tuples whose parts have names. Underneath, each of them is the pair of the same parts.
+import std::core;
+import std::core::keeps;
+import std::num;
+import std::data::list::list;
+import std::tactic::ground;
+
+// # Writing one, and taking it apart
+fn split(xs: List<ℕ>) → (small: List<ℕ>, large: List<ℕ>) {
+    match xs {
+        Nil => ([], []),
+        Cons(x, rest) => {
+            let was := split(rest);
+            if x < 5 { (small: Cons(x, was.small), large: was.large) } else { (was.small, Cons(x, was.large)) }
+        }
+    }
+}
+
+theorem runs: split([1, 9, 3]) = (small: [1, 3], large: [9]) { Refl() }
+
+// It is the pair, so names can be left out.
+theorem runs_plain: split([1, 9, 3]) = ([1, 3], [9]) { Refl() }
+
+theorem part: split([1, 9, 3]).large = [9] { Refl() }
+
+theorem fst_too(t: (a: ℕ, b: ℕ)): t.fst = t.a { Refl() }
+
+fn three(a: ℕ) → ℕ {
+    let t := (x: a, y: a + 1, z: a + 2);
+    let (x: p, y: q, z: r) := t;
+    let (z: u, ..) := t;
+    let (l, m, n) := t;
+    t.x + t.y + t.z + p + q + r + u + l + m + n
+}
+
+theorem three_is: three(0) = 11 { Refl() }
+
+// In a pattern the order doesn't matter, since each part says which one it is.
+theorem in_any_order(t: (a: ℕ, b: ℕ)): t = (a: t.a, b: t.b) {
+    match t {
+        (b: y, a: x) => Refl()
+    }
+}
+
+theorem without_names(t: (a: ℕ, b: ℕ)): t = (t.a, t.b) {
+    match t {
+        (x, y) => Refl()
+    }
+}
+
+fn plain(t: (a: ℕ, b: ℕ)) → ℕ × ℕ { t }
+
+fn named(t: ℕ × ℕ) → (a: ℕ, b: ℕ) { t }
+
+// Inside of another type.
+theorem inside(ts: List<(lo: ℕ, hi: ℕ)>, h: ∀ t: (lo: ℕ, hi: ℕ), t ∈ ts → t.lo <= t.hi, t: (lo: ℕ, hi: ℕ), i: t ∈ ts): t.lo <= t.hi + 1 {
+    have low := h(t, i);
+    by omega
+}
+
+// # What was there before
+fn count(n: ℕ, out: &mut ℕ, errors: &mut ℕ) → Bool {
+    if n = 0 {
+        errors := errors + 1;
+        false
+    } else {
+        out := out + n;
+        true
+    }
+}
+
+theorem counts(n, out, errors: ℕ): {
+    let was := (out: out, errors: errors);
+    let fine := count(n, &mut out, &mut errors);
+    out + errors <= was.out + was.errors + n + 1
+} {
+    rw(count);
+    if n = 0 { by omega } else { by omega }
+}
+
+// # The state of a loop has the names of the variables
+fn meet(n: ℕ) → ℕ {
+    let mut lo := 0;
+    let mut hi := n;
+    while lo < hi {
+        lo := lo + 1;
+        hi := hi - 1;
+    }
+    lo
+}
+
+theorem meet_inside(n: ℕ): meet(n) <= n {
+    Loop::keeps(meet::loop, λ now => now.lo + now.hi = n, (0, n), Q = λ end => end.lo <= n,
+        round = λ now more same => by omega, end = λ now stop same => by omega)
+}
+
+// An `if` that assigns both gives one such tuple too, so a theorem can be about it as a whole.
+fn Close(n: ℕ, now: (lo: ℕ, hi: ℕ)) → Sort { now.lo <= n ∧ now.hi <= n }
+
+fn search(n: ℕ, go: ℕ → Bool) → ℕ {
+    let mut lo := 0;
+    let mut hi := n;
+    for i in n {
+        if go(i) {
+            lo := i;
+        } else {
+            hi := i;
+            lo := 0;
+        }
+    }
+    lo
+}
+
+theorem one_round(n, i: ℕ, go: ℕ → Bool, now: (lo: ℕ, hi: ℕ), inside: i < n, before: Close(n, now)): Close(n, if go(i) { (i, now.hi) } else { (0, i) }) {
+    if go(i) { ⟨by omega, before.right⟩ } else { ⟨by omega, by omega⟩ }
+}
+
+theorem search_inside(n: ℕ, go: ℕ → Bool): search(n, go) <= n {
+    Loop::keeps(search::loop(n, go), λ _ now => Close(n, now), (0, (0, n)), Q = λ end => end.lo <= n,
+        start = ⟨by omega, by omega⟩, round = λ i now inside before => one_round(n, i, go, now, inside, before), end = λ now close => close.left)
+}
