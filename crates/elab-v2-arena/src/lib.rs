@@ -493,7 +493,7 @@ impl Module {
     pub fn extend_with(&mut self, ast: &s::Ast<'_>, accept: impl FnMut(Checked)) -> std::result::Result<(), Error> {
         let mut ast = Cow::Borrowed(ast);
         if ast.has_sections() { ast.to_mut().splice_sections(); }
-        if let Some((span, message)) = ast.unread() { return Err(Error { span, message: message.into(), .."unread form".into() }) }
+        if let Some((span, message)) = ast.unread() { return Err(Error { span, message, .."unread form".into() }) }
         self.extend_tree(&mut ast, accept)
     }
 

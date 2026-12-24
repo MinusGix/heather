@@ -61,7 +61,7 @@ const RESULTS: &[(&str, &str, &str)] = &[
         p3109_encode_decode p3109_decode_encode series_enclose_auto_has round_signed_correct round_at_correct \
         round_real_correct round_quot_correct round_rat_correct fproject_correct op_add_projects op_mul_projects \
         op_fma_projects op_div_projects"),
-    ("cost", "std::cost", "merge_sort_comparisons merge_sort_same search_questions push_all_copies count_to_flips \
+    ("cost", "std::cost", "merge_sort_comparisons merge_sort_counted perm_merge_sort sorted_merge_sort search_questions search_finds push_all_copies count_to_flips \
         euclid_rounds UnionFind::find_in_log2_steps Recurrence::top_heavy Recurrence::balanced Recurrence::bottom_heavy \
         OrderedField::harmonic_le_log2 Int::square_not_n_log2 Loop::watched_result"),
     ("category", "std::category", "op_op recover_unit recover_forth interchange pullback_cancel_right inverse_unique \
