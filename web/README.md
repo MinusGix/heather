@@ -1,5 +1,10 @@
 # Heather in the browser
 
+> **Previous toolchain.** `crates/web` and `scripts/web-build`, which make this
+> page, are in the tag `legacy-final-2026-12`. Nothing below runs today
+> ([issue](../issues/k1-legacy-examples-and-web.md)). `scripts/test` checks the
+> world `worlds/propositions.hthr`.
+
 A static page that runs Heather's checker as WebAssembly: an editor, an
 infoview with the goals and messages, and tutorial worlds in the manner of
 Lean's Natural Number Game. Nothing runs on a server.
