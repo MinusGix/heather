@@ -14,9 +14,9 @@ namespace Native {
 
             fn main_is_ → Native::Routine { InHeap::main_is(140, [Lent::output, Lent::errors]) }
 
-            fn olds → List<Part> { [part(write_errors::native), part(Errors::send_all::native), part(Errors::out_of_memory::native), part(square_of::native), Primes::coded(main_is_, main_raw, ())] }
+            fn olds → List<Part> { [part(write_errors::native), part(Errors::write::native), part(Errors::out_of_memory::native), part(square_of::native), Primes::coded(main_is_, main_raw, ())] }
 
-            theorem last_words: LinkedCode(_, _, Errors::out_of_memory::native, program_of(olds)) { link(Errors::out_of_memory::native, program_of(olds), Refl(), (link(Errors::send_all::native, program_of(olds), Refl(), (link(write_errors::native, program_of(olds), Refl(), Refl()), ())), ())) }
+            theorem last_words: LinkedCode(_, _, Errors::out_of_memory::native, program_of(olds)) { link(Errors::out_of_memory::native, program_of(olds), Refl(), (link(Errors::write::native, program_of(olds), Refl(), (link(write_errors::native, program_of(olds), Refl(), Refl()), ())), ())) }
 
             fn plans → InHeap::Plans() { InHeap::plans_of(olds) }
 

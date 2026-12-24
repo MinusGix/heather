@@ -20,10 +20,10 @@ namespace Native {
             fn coded(f: Native::Routine, c: Raw, some: Option::IsSome(typed(c)(f.ways, Table::of_list(f.params)))) → Part { Part::mk(f, Whole::code_in(typed(c)(f.ways, Table::of_list(f.params)), some)) }
 
             // With blocks.
-            fn olds → List<Part> { [part(write::native), part(write_errors::native), part(Errors::send_all::native), part(Errors::out_of_memory::native), part(digit::native), part(number::native), coded(Blocks::push_is, Blocks::push_(), ()), coded(Blocks::primes_is, Blocks::print_primes(), ()), coded(main_, main_raw, ())] }
+            fn olds → List<Part> { [part(write::native), part(write_errors::native), part(Errors::write::native), part(Errors::out_of_memory::native), part(digit::native), part(number::native), coded(Blocks::push_is, Blocks::push_(), ()), coded(Blocks::primes_is, Blocks::print_primes(), ()), coded(main_, main_raw, ())] }
 
-            // `write` to the errors, `send_all` and `out_of_memory` are there.
-            theorem last_words: LinkedCode(_, _, Errors::out_of_memory::native, program_of(olds)) { link(Errors::out_of_memory::native, program_of(olds), Refl(), (link(Errors::send_all::native, program_of(olds), Refl(), (link(write_errors::native, program_of(olds), Refl(), Refl()), ())), ())) }
+            // `write` to the errors and `out_of_memory` are there.
+            theorem last_words: LinkedCode(_, _, Errors::out_of_memory::native, program_of(olds)) { link(Errors::out_of_memory::native, program_of(olds), Refl(), (link(Errors::write::native, program_of(olds), Refl(), (link(write_errors::native, program_of(olds), Refl(), Refl()), ())), ())) }
 
             fn plans → InHeap::Plans() { InHeap::plans_of(olds) }
 
