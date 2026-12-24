@@ -2,7 +2,7 @@
 title: A loop with a known number of rounds inside another loop is run by the elaborator
 status: open
 labels: [elaborator,surface,performance]
-area: surface-elaborator
+area: language
 milestone: [none]
 created: 2026-12-24
 updated: 2026-12-24
