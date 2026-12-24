@@ -79,3 +79,8 @@ Order of losses: real-completeness-interfaces, real-functions-and-derivatives, f
 Questions: CReal instances first (yes); which float theorems first (correct rounding, then error model); a class for a field without order (yes, with division: integers-mod-n).
 Least sure: nat-wide-evaluation, float-ops-evaluate-at-binary64, restate-generic-analysis-with-numerals, localic-real-numbers (done); real-number-foundation (merged).
 Check: F has an issue for omega with division; k1-math-notation gets the two deferred texts; link one-algebra-hierarchy ↔ real-completeness-interfaces.
+
+## C final (70 of 70, 3 new)
+Order of losses: static-linux-programs (new), elf64-structured-image, x86-calls-stack-frames, x86-idiv-signed-division (operators on SInt), linux-syscall-trace-model, sha2-compress-native, sha2-specification (test vectors), compiled-data-structures (new), regex-dfa-compiler, heather-lexer-evaluated/self-lexer-linked, foreign-binary-contracts, native-proven-formatting-api, machine-code-speed-tools (new), isa-checked-peephole-rules, x86-narrow-and-rotate-forms, lexical-grammar-as-data, native-constant-time, arm64-hol-observation-replay.
+Questions: calls before the rest of D and the optimizer (yes); Linux model to lib/x86 after the first object file; ARM: look for a better source first, do nothing until scheduled; cache uses proved SHA-256 only when fast; no simulator, measure against GCC and Clang.
+Least sure: x86-64-machine-model, isa-model-platform-assumption, x86-flags-vendor-defined, linked-owned-leaf-shim (done); compile-x86-address-space-margin (obsolete).

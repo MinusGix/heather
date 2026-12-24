@@ -117,3 +117,19 @@
 {"slug": "furnace-concurrent-jobs", "group": "I", "decision": "rewrite", "reason": "Is that machine still used? Cloud machines are the reference now", "lost": false, "minus": true}
 {"slug": "furnace-run-invocation-ergonomics", "group": "I", "decision": "merge", "reason": "Same tool, same question whether it is still used", "lost": false, "minus": false, "target": "furnace-concurrent-jobs", "keep_text": "Output arrives in large pieces, so there is no way to follow a job as it runs."}
 {"slug": "furnace-run-round-trip-latency", "group": "I", "decision": "merge", "reason": "Same tool, same question whether it is still used", "lost": false, "minus": false, "target": "furnace-concurrent-jobs", "keep_text": "Suspects for the lost minutes, none measured: copying the tree, a new SSH connection for each run, buffered output, and Cargo's look at what is up to date."}
+{"slug": "releases-to-download", "group": "I", "decision": "new", "reason": "The old release script staged a bundle; it builds a removed crate", "lost": true, "minus": false}
+{"slug": "fmt-not-enforced-decision", "group": "I", "decision": "done", "reason": "The decision is written down as a rule", "lost": false, "minus": false, "evidence": "CLAUDE.md §1: Never run cargo fmt, the Rust code is intentionally not formatted by rustfmt"}
+{"slug": "k1-legacy-scripts", "group": "I", "decision": "rewrite", "reason": "Checked each script; the list is longer than it said, and some of its items are fixed", "lost": true, "minus": false}
+{"slug": "k1-legacy-scripts", "group": "I", "decision": "rewrite", "reason": "Checked each script; the list is longer than it said, and some of its items are fixed", "lost": true, "minus": false}
+{"slug": "k1-legacy-examples-and-web", "group": "I", "decision": "rewrite", "reason": "Also none of the 33 showcase programs check; where they live is Minus's call", "lost": true, "minus": true}
+{"slug": "dependency-policy", "group": "I", "decision": "rewrite", "reason": "The rule stands; the facts were about the old crates", "lost": false, "minus": false}
+{"slug": "agent-skills-pack", "group": "I", "decision": "rewrite", "reason": "Still wanted; the tactics and commands it lists have changed", "lost": false, "minus": false}
+{"slug": "readme-and-presentation-upkeep", "group": "I", "decision": "rewrite", "reason": "Its list was about owned fn, bytes_level and old commands", "lost": false, "minus": false}
+{"slug": "surface-declaration-generator", "group": "I", "decision": "rewrite", "reason": "The new elaborator has no such test either; restated for K1", "lost": false, "minus": false}
+{"slug": "k1-shared-name-follow-ups", "group": "I", "decision": "rewrite", "reason": "Tried: all three still hold; the first message has changed", "lost": false, "minus": false}
+{"slug": "chatgpt-codex-syntax-highlighting", "group": "I", "decision": "rewrite", "reason": "Still a question worth an hour; its links pointed to merged issues", "lost": false, "minus": false}
+{"slug": "k1-book-revision", "group": "I", "decision": "keep", "reason": "Eleven chapters still describe the old language; they wait for the notation", "lost": true, "minus": false}
+{"slug": "procedural-svg-logo", "group": "I", "decision": "keep", "reason": "Still wanted; the README shows the two PNG files", "lost": false, "minus": false}
+{"slug": "proof-benchmark", "group": "I", "decision": "keep", "reason": "Still true: statements with holes, judged by the kernel", "lost": false, "minus": false}
+{"slug": "trace-test-races-on-the-global-switch", "group": "I", "decision": "keep", "reason": "Looked: neither test takes a lock yet", "lost": false, "minus": false}
+{"slug": "wave-benchmarks-are-stale", "group": "I", "decision": "keep", "reason": "Looked: the four tests are still ignored", "lost": false, "minus": false}

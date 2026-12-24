@@ -47,5 +47,4 @@ fix.
 
 ## Log
 
-- 2026-12-24: Closed: this can't come up any more. Records are derived in the kernel's own form; the stored surface syntax is gone. crates/k1-derive/README.md (projections by primitive structure rules); crates/k1-store/src/lib.rs. Costs per field have slopes in crates/k1-bench/src/lib.rs
 - 2026-12-24: Closed: this can't come up any more. Projections are primitive in the kernel; no derived definitions or surface syntax are stored. crates/k1-derive/README.md (primitive projections); crates/k1-store/src/lib.rs; the cost per field has a slope in crates/k1-bench/src/lib.rs
