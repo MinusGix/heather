@@ -179,7 +179,7 @@ namespace Follows {
             let f = x.snd.flags;
             have now: g(k.fst, v.flags) == f = flip(k.snd.regs.regs.flags);
             have post: cx.again(c.view with { flags = f }) = eq_subst_r(|f: Flags| cx.again(c.view with { flags = f }), now, keeps(k.fst, c.view, c.post));
-            have regs: View::Registers(c.view with { flags = f }, s' with { flags = f }) = registers_at(c.view with { flags = f }, s' with { flags = f }, user_at(s' with { flags = f }, map_eq(|q: Regs| q with { flags = f }, s', Regs::asUser(s'), c.regs.user.switches), c.regs.user.host), c.regs.gpr, Refl(), c.regs.rip, c.regs.kept);
+            have regs: View::Registers(c.view with { flags = f }, s' with { flags = f }) = registers_at(c.view with { flags = f }, s' with { flags = f }, user_at(s' with { flags = f }, map_eq(|q: Regs| q with { flags = f }, s', Regs::asUser(s'), c.regs.user.switches), c.regs.user.host), c.regs.gpr, Refl(), c.regs.rip, c.regs.vec, c.regs.kept);
             have again: Ends(cx.again, cx.env.start, s' with { flags = f }, m') = ends_at(cx.again, cx.env.start, s' with { flags = f }, m', c.view with { flags = f }, c.switches, regs, c.mem, post);
             (Refl(), Refused(la = refused.la, kind = refused.kind, cause = refused.cause, what = refused.what, may = refused.may, again = again))
         };

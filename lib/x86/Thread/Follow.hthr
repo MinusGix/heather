@@ -109,7 +109,7 @@ namespace AsmLine {
 
 theorem View::at_rip(w: View, la: Linear, h: w.rip == la): View::at(w, la) == w {
     match w generalizing (h) {
-        View::mk(gpr, flags, rip, mem, kept) => map_eq(|a: Linear| View::mk(gpr, flags, a, mem, kept), _, _, flip(h))
+        View::mk(gpr, flags, rip, mem, vec, kept) => map_eq(|a: Linear| View::mk(gpr, flags, a, mem, vec, kept), _, _, flip(h))
     }
 }
 

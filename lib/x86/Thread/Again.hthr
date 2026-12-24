@@ -182,7 +182,7 @@ namespace Blind {
             count(c) => count(c),
             update(_, t) => update(t, x),
             bitAt(sz, a) => bind(Act::readMem(sz, BitString::word(sz, x, a)), |w| Act::pure(Bits::bit(w, BitString::place(sz, x))), readMem(sz, BitString::word(sz, x, a)), |w| pure(Bits::bit(w, BitString::place(sz, x)))),
-            made(_, _, f) => pure(Made::by(f, x))
+            made(_, _, f) => pure(Made::by (f, x))
         }
     }
 
@@ -203,7 +203,7 @@ namespace Again {
 
     theorem pure: Again(|_| Act::pure(())) {
         |u, u', v| match v {
-            View::mk(gpr, flags, rip, mem, kept) => Refl()
+            View::mk(gpr, flags, rip, mem, vec, kept) => Refl()
         }
     }
 

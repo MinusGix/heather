@@ -83,7 +83,7 @@ theorem none_not_some<A>({ P: Sort }, { x: A }, h: None<A> == Some(x)): P { impo
 
 theorem at_rip(v: View, la: Linear, e: v.rip == la): v == v with { rip = la } {
     match v generalizing (e) {
-        View::mk(gpr, flags, rip, mem, kept) => map_eq(|la: Linear| View(gpr = gpr, flags = flags, rip = la, mem = mem, kept = kept), rip, la, e)
+        View::mk(gpr, flags, rip, mem, vec, kept) => map_eq(|la: Linear| View(gpr = gpr, flags = flags, rip = la, mem = mem, vec = vec, kept = kept), rip, la, e)
     }
 }
 
