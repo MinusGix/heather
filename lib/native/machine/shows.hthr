@@ -8,8 +8,10 @@ import std::num::nat::{ mul };
 import std::data::bitvec::core;
 import std::data::bitvec::nat;
 import std::data::bitvec::resize;
+import std::data::lanes::core::{ Lanes };
 import std::data::list::list;
 import std::data::list::words;
+import std::data::list::words::{ at };
 import x86::Arith::Scalar;
 import x86::Base::Bits;
 import x86::Base::Prelude;
@@ -40,6 +42,8 @@ import self::select;
 import self::constants;
 import self::names;
 import self::renamed;
+import self::lanes::code;
+import self::lanes::held::{ Native::Spread::Shows, Native::Spread::ShowsMasks };
 
 namespace Native {
     // ## The program's memory
@@ -129,13 +133,29 @@ namespace Native {
         }
     }
 
+    fn LanesShows(n: Nat, k: LaneTy) → Lanes<In_lane(k), n> → Desc → Mach → Sort {
+        match k {
+            word(w) => λ x d s => match d {
+                lanes(r, _) => Spread::Shows(n, bits(w), lanes_in(w), registers_for(n, w), x, r, s),
+                gone => Unit,
+                _ => Empty
+            },
+            bit => λ x d s => match d {
+                lanes(r, lane) => Spread::ShowsMasks(n, bits(lane), lanes_in(lane), registers_for(n, lane), x, r, s),
+                gone => Unit,
+                _ => Empty
+            }
+        }
+    }
+
     fn Shows(area: Nat → Range, t: Ty) → Val(t) → Desc → Mach → Sort {
         match t {
             word(w) => λ v d s => WordShows(w, v, d, s),
             bit => λ v d s => BitShows(v, d, s),
             owning(_) => λ _ d _ => NothingShows(d),
             buffer(w) => λ v d s => BufferShows(area, w, v, d, s),
-            thing(j) => λ v d s => ThingShows(j, v, d, s)
+            thing(j) => λ v d s => ThingShows(j, v, d, s),
+            lanes(n, k) => λ v d s => LanesShows(n, k)(v)(d)(s)
         }
     }
 
@@ -208,6 +228,16 @@ namespace Native {
             thing(_) => match d generalizing (h, g) {
                 thing(_, _) => (h.fst, chain(g, h.snd)),
                 _ => h
+            },
+            lanes(_, k) => match k generalizing (v, h) {
+                word(_) => match d generalizing (h) {
+                    lanes(_, _) => h,
+                    _ => h
+                },
+                bit => match d generalizing (h) {
+                    lanes(_, _) => h,
+                    _ => h
+                }
             }
         }
     }
@@ -381,7 +411,11 @@ namespace Native {
             bit => (),
             owning(_) => (),
             buffer(_) => (),
-            thing(_) => ()
+            thing(_) => (),
+            lanes(_, k) => match k generalizing (v) {
+                word(_) => (),
+                bit => ()
+            }
         }
     }
 
@@ -396,7 +430,11 @@ namespace Native {
                     imm(_) => h.size
                 }
             },
-            thing(_) => false_elim(h)
+            thing(_) => false_elim(h),
+            lanes(_, k) => match k generalizing (v, h) {
+                word(_) => false_elim(h),
+                bit => false_elim(h)
+            }
         }
     }
 
@@ -462,6 +500,7 @@ namespace Native {
                 },
                 Inr(no) => eq_subst_l(λ(c: Bool) => Stays(under(A, who), m, t, v, way(c, Desc::thing(j, version), Desc::gone), s'), no, λ at' k => gone_shows(under(A, who), t, v, _))
             },
+            lanes(r, l) => λ at' k => shows_later(under(A, who), t, v, Desc::lanes(r, l), at', s.mem, s'.mem, h(at', below_then(n, s.at, s'.at, at', at_, below_less(n, m, _, _, le, k))), ()),
             gone => λ at' k => gone_shows(under(A, who), t, v, _)
         }
     }
@@ -491,7 +530,8 @@ namespace Native {
                 buffer(b) => BufShows::mk(h.size, eq_subst_l(λ(r: Range) => Lies(w, s.mem.bytes, r, arg_value(s, b.ptr), v), same_(b.area, old.snd), h.lies)),
                 _ => h
             },
-            thing(_) => h
+            thing(_) => h,
+            lanes(_, _) => h
         }
     }
 

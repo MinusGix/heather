@@ -8,7 +8,7 @@ import std::core::loop;
 import std::tactic::ground;
 
 // Sets and maps compute.
-theorem small_set: FinSet::of([3, 1, 2, 3]) | FinSet::of([5, 1]) = FinSet::of([1, 2, 3, 5]) { Refl() }
+theorem small_set: ([3, 1, 2, 3]: FinSet<ℕ>) ∪ [5, 1] = [1, 2, 3, 5] { Refl() }
 
 theorem small_map: FinMap::of([(1, true), (2, false)]).insert(2, true).get(2) = Some(true) { Refl() }
 

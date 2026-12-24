@@ -22,6 +22,31 @@ namespace Native {
             ref(reads: Bool)
         }
 
+        // What a routine is lent something for.
+        inductive How {
+            // An `&mut`. It may write there.
+            write,
+            // An `&`.
+            read,
+            // An `&mut` that it doesn't use. Something that it is lent leads there.
+            along
+        }
+
+        fn is_look(h: How) → Bool {
+            match h {
+                read => true,
+                _ => false
+            }
+        }
+
+        // Nobody writes there.
+        fn stays(h: How) → Bool {
+            match h {
+                write => false,
+                _ => true
+            }
+        }
+
         // With `reads` an operation goes through an `&`, and otherwise through an `&mut`.
         inductive Op {
             // `None` for an `Option<&mut A>`. On the machine it is 0.
@@ -42,16 +67,16 @@ namespace Native {
             swap,
             // Nothing happens here. It says that two places are apart, which is proved.
             surely_apart(a, b: Bool),
-            // Around a call that is lent these things, each for reading or not. None of the five does
+            // Around a call that is lent these things, each in its way. None of the five does
             // anything on the machine.
-            lend(ways: List<Bool>),
+            lend(ways: List<How>),
             // What the routine calls the lent thing number `j`. It is the owner `j` there, also if the same
             // thing is lent twice, as in `f(&x, &x)`.
             named(reads: Bool, j: Nat),
             // Any other place that goes along. It lies in one of the lent things.
-            into(reads: Bool, ways: List<Bool>),
-            take_back(ways: List<Bool>),
-            out_of(reads: Bool, ways: List<Bool>)
+            into(reads: Bool, ways: List<How>),
+            take_back(ways: List<How>),
+            out_of(reads: Bool, ways: List<How>)
         }
 
         fn ref_kind(reads: Bool) → Kind {
@@ -62,6 +87,8 @@ namespace Native {
         }
 
         fn ref_ty(reads: Bool) → Ty { Ty::owning(ref_kind(reads)) }
+
+        fn how_ty(h: How) → Ty { ref_ty(is_look(h)) }
 
         fn cell_ty(c: Cell) → Ty {
             match c {
@@ -93,11 +120,11 @@ namespace Native {
                 put(c) => [ref_ty(false), cell_ty(c), all()],
                 swap => [ref_ty(false), ref_ty(false), all()],
                 surely_apart(a, b) => [ref_ty(a), ref_ty(b)],
-                lend(ways) => Cons(all(), map(ways, ref_ty)),
+                lend(ways) => Cons(all(), map(ways, how_ty)),
                 named(r, _) => [ref_ty(r)],
-                into(r, ways) => Cons(ref_ty(r), map(ways, ref_ty)),
-                take_back(ways) => Cons(all(), Cons(all(), map(ways, ref_ty))),
-                out_of(r, ways) => Cons(ref_ty(r), map(ways, ref_ty))
+                into(r, ways) => Cons(ref_ty(r), map(ways, how_ty)),
+                take_back(ways) => Cons(all(), Cons(all(), map(ways, how_ty))),
+                out_of(r, ways) => Cons(ref_ty(r), map(ways, how_ty))
             }
         }
 
@@ -135,10 +162,10 @@ namespace Native {
             }
         }
 
-        fn loans(ways: List<Bool>) → Vals(map(ways, ref_ty)) → List<Loan> {
+        fn loans(ways: List<How>) → Vals(map(ways, how_ty)) → List<Loan> {
             match ways {
                 Nil => |_| Nil,
-                Cons(r, _) with (rest) => |v| Cons(Loan::mk(r, at_ref(r)(v.fst)), rest(v.snd))
+                Cons(h, _) with (rest) => |v| Cons(Loan::mk(stays(h), at_ref(is_look(h))(v.fst)), rest(v.snd))
             }
         }
 
@@ -202,10 +229,11 @@ namespace Native {
         // Something lies at this place, and `P` holds of it. All owners together aren't a place.
         fn Is(o: Thing, p: Place(), P: Thing → Sort) → Sort { Pair<p == Some(Nil) → Empty, Exists<Thing>(|t| Pair<thing_at(o, p) == Some(t), P(t)>)> }
 
+        // An owned pointer leads nowhere, or to a block with at least one cell.
         fn Pointer(t: Thing) → Sort {
             match t {
                 empty => Unit,
-                node(_) => Unit,
+                node(cells) => Option::IsSome(cell_at(cells)(0)),
                 _ => Empty
             }
         }
@@ -253,11 +281,23 @@ namespace Native {
             }
         }
 
-        // What comes back is as large as what was lent, so that nothing else moves.
-        fn Fits(was, now: Thing, ps: List<Loan>) → Nat → Sort {
+        // It is one cell, and no struct.
+        fn One_cell(t: Thing) → Sort {
+            match t {
+                node(cells) => Option::IsSome(cell_at(cells)(0)),
+                end => Empty,
+                beside(_, _) => Empty,
+                _ => Unit
+            }
+        }
+
+        // What comes back is as large as what was lent, so that nothing else moves, and its references lead to
+        // things that were lent. Where the routine may not write, it is as it was. `all_` is everything that was
+        // lent.
+        fn Fits(was, now: Thing, all_: List<Loan>, ps: List<Loan>) → Nat → Sort {
             match ps {
                 Nil => |_| Unit,
-                Cons(p, _) with (rest) => |j| Pair<Is(was, p.at, |t| size(there(now, Some([j]))) == size(t)), rest(Succ(j))>
+                Cons(p, _) with (rest) => |j| Pair<Pair<Pair<Option::IsSome(thing_at(now, Some([j]))), Is(was, p.at, |t| size(there(now, Some([j]))) == size(t))>, Pair<GoesAlong(outward(all_), there(now, Some([j]))), p.reads == true → there(now, Some([j])) == renamed(inward(all_), there(was, p.at))>>, rest(Succ(j))>
             }
         }
 
@@ -282,9 +322,9 @@ namespace Native {
                 put(c) => |v| Is(v.snd.snd.fst, v.fst, Takes(c)),
                 swap => |v| Pair<Is(v.snd.snd.fst, v.fst, Pointer), Is(v.snd.snd.fst, v.snd.fst, Pointer)>,
                 surely_apart(a, b) => |v| Apart_if_any(at_ref(a)(v.fst), at_ref(b)(v.snd.fst)),
-                lend(ways) => |v| Each(loans(ways)(v.snd), |p| Is(v.fst, p, GoesAlong(inward(loans(ways)(v.snd))))),
+                lend(ways) => |v| Each(loans(ways)(v.snd), |p| Is(v.fst, p, |t| Pair<One_cell(t), GoesAlong(inward(loans(ways)(v.snd)), t)>)),
                 into(r, ways) => |v| Goes(inward(loans(ways)(v.snd)), at_ref(r)(v.fst)),
-                take_back(ways) => |v| Fits(v.fst, v.snd.fst, loans(ways)(v.snd.snd))(0),
+                take_back(ways) => |v| Fits(v.fst, v.snd.fst, loans(ways)(v.snd.snd), loans(ways)(v.snd.snd))(0),
                 out_of(r, ways) => |v| Goes(outward(loans(ways)(v.snd)), at_ref(r)(v.fst)),
                 _ => |_| Unit
             }

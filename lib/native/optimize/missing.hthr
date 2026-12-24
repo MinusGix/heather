@@ -140,6 +140,15 @@ namespace Native {
                 }
             }
 
+            fn lanes_shown(n: Nat, o: LaneOp, xs: List<Text()>) → Text() {
+                match o {
+                    each_lane(k, _) => between(arith_sign(k), xs),
+                    every_lane(_) => called(b"Lanes::all", xs),
+                    load_lanes(_) => called(b"Lanes::load", xs),
+                    fold_lanes(_, _) => called(b"Lanes::together", xs)
+                }
+            }
+
             // The operation on these, as one would write it.
             fn op_shown(o: Op, xs: List<Text()>) → Text() {
                 match o {
@@ -185,7 +194,8 @@ namespace Native {
                     prefix(_) => called(b"take", xs),
                     suffix(_) => called(b"drop", xs),
                     known => called(b"known", xs),
-                    random => nth_text(xs, 0)
+                    random => nth_text(xs, 0),
+                    lanes(n, o) => lanes_shown(n, o, xs)
                 }
             }
 
@@ -203,7 +213,8 @@ namespace Native {
                     bit => |v| Option::map(v, bit_shown),
                     owning(_) => |_| None,
                     buffer(_) => |_| None,
-                    thing(_) => |_| None
+                    thing(_) => |_| None,
+                    lanes(_, _) => |_| None
                 }
             }
 

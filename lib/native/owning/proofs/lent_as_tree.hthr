@@ -1,0 +1,655 @@
+// A call, in the trees: what the routine sees of what it is lent, and what the caller has afterwards.
+import std::core;
+import std::core::bool::{ impossible_ft, impossible_tf };
+import std::num::nat;
+import std::num::nat::{ same };
+import std::data::bitvec::core;
+import std::data::list::list;
+import native::owning::rules;
+import native::owning::things;
+import native::owning::things::{ Native::Owning::put };
+import native::owning::op;
+import self::rules_right;
+import self::things_right;
+import self::seen_as_tree;
+
+namespace Native {
+    namespace Owning {
+        // # A write of anything
+        theorem cell_written(o, x, v: Thing, c, rest: Places::Path(), at_: find(c)(o) == Some(x)): cell_if(find(append(rest, c))(put(c)(v, o))) == cell_if(find(rest)(v)) { Places::mapped(cell_if, find_further(rest, c, _, _, read_same(c)(v, o, x, at_))) }
+
+        // Everywhere else each cell is as it was. Above the place are nodes, with as many cells as before.
+        theorem cell_unwritten(o, x, v: Thing, c, d: Places::Path(), at_: find(c)(o) == Some(x), out: Places::Under(d, c) → Empty): cell_if(find(d)(put(c)(v, o))) == cell_if(find(d)(o)) {
+            match Places::strip_right(d, c) {
+                within(rest, is_) => above_same(c)(v, o, x, at_, rest, d, is_, |n| out(Places::along(|c: Places::Path()| Places::Under(d, c), chain(flip(Places::mapped(|r: Places::Path()| append(r, d), n)), is_), Places::under_self(d)))),
+                outside(out2) => Places::mapped(cell_if, read_apart(c, d)(v, o, Places::Apart::mk(out2, out)))
+            }
+        }
+
+        // # Other names for the places in it
+        theorem cell_renamed(f: Places::Path() → Place(), t: Thing): (i: Nat) → cell_at(renamed(f, t))(i) == Option::map(cell_at(t)(i), renamed(f)) {
+            match t {
+                beside(_, _) with (_, ih) => |i| match i {
+                    Zero => Refl(),
+                    Succ(i) => ih(i)
+                },
+                _ => |_| Refl()
+            }
+        }
+
+        theorem go_renamed(f: Places::Path() → Place(), t: Thing, i: Nat): go(renamed(f, t), i) == Option::map(go(t, i), renamed(f)) {
+            match t {
+                node(cells) => cell_renamed(f, cells)(i),
+                _ => Refl()
+            }
+        }
+
+        theorem map_then(f: Places::Path() → Place(), o: Option<Thing>, i: Nat): Option::and_then(Option::map(o, renamed(f)), |t| go(t, i)) == Option::map(Option::and_then(o, |t| go(t, i)), renamed(f)) {
+            match o {
+                None => Refl(),
+                Some(t) => go_renamed(f, t, i)
+            }
+        }
+
+        theorem find_renamed(f: Places::Path() → Place(), rest: Places::Path(), t: Thing): find(rest)(renamed(f, t)) == Option::map(find(rest)(t), renamed(f)) {
+            match rest {
+                Nil => Refl(),
+                Cons(i, rest) with (ih) => chain(Places::mapped(|o: Option<Thing>| Option::and_then(o, |t| go(t, i)), ih), map_then(f, find(rest)(t), i))
+            }
+        }
+
+        theorem count_renamed(f: Places::Path() → Place(), t: Thing): count(renamed(f, t)) == count(t) {
+            match t {
+                beside(_, _) with (_, ih) => Places::mapped(|n: Nat| Succ(n), ih),
+                _ => Refl()
+            }
+        }
+
+        // The cell of a thing with other names. Only a reference changes.
+        fn recell(f: Places::Path() → Places::Cell, c: Places::Cell) → Places::Cell {
+            match c {
+                ref(p) => f(p),
+                _ => c
+            }
+        }
+
+        theorem recell_block(f: Places::Path() → Places::Cell, n: Nat): recell(f, block_of(n)) == block_of(n) {
+            match n {
+                _ => Refl()
+            }
+        }
+
+        // For this one thing, and not for what lies in it.
+        fn GoesTo(f: Places::Path() → Place(), g: Places::Path() → Places::Cell, t: Thing) → Sort {
+            match t {
+                ref(_, p) => match p {
+                    None => Unit,
+                    Some(c) => as_cell(f(c)) == g(c)
+                },
+                _ => Unit
+            }
+        }
+
+        // `f` has a name for each reference in it, and `g` says the same.
+        theorem cell_of_renamed(f: Places::Path() → Place(), g: Places::Path() → Places::Cell, t: Thing, h: GoesTo(f, g, t)): cell_of(renamed(f, t)) == recell(g, cell_of(t)) {
+            match t generalizing (h) {
+                node(cells) => chain(Places::mapped(block_of, count_renamed(f, cells)), flip(recell_block(g, _))),
+                ref(_, p) => match p generalizing (h) {
+                    None => Refl(),
+                    Some(c) => h
+                },
+                _ => Refl()
+            }
+        }
+
+        // What holds for all in it holds for each.
+        theorem along_cell(f: Places::Path() → Place(), t: Thing): GoesAlong(f, t) → (i: Nat) → (x: Thing) → cell_at(t)(i) == Some(x) → GoesAlong(f, x) {
+            match t {
+                beside(_, _) with (_, ih) => |h, i, x| match i {
+                    Zero => |e| Places::along(GoesAlong(f), Option::some_inj(_, _, e), h.fst),
+                    Succ(i) => ih(h.snd, i, x)
+                },
+                _ => |_, _, x, e| Option::none_ne_some(x, e, _)
+            }
+        }
+
+        theorem along_go(f: Places::Path() → Place(), t: Thing, h: GoesAlong(f, t), i: Nat, x: Thing, e: go(t, i) == Some(x)): GoesAlong(f, x) {
+            match t generalizing (h, e) {
+                node(cells) => along_cell(f, cells)(h, i, x, e),
+                _ => Option::none_ne_some(x, e, _)
+            }
+        }
+
+        theorem along_find(f: Places::Path() → Place(), rest: Places::Path()): (t: Thing) → GoesAlong(f, t) → (x: Thing) → find(rest)(t) == Some(x) → GoesAlong(f, x) {
+            match rest {
+                Nil => |t, h, x, e| Places::along(GoesAlong(f), Option::some_inj(_, _, e), h),
+                Cons(i, rest) with (ih) => |t, h, x, e| {
+                    let on: (m: Option<Thing>) → find(rest)(t) == m → Option::and_then(m, |t| go(t, i)) == Some(x) → GoesAlong(f, x) = |m| match m {
+                        None => |_, e| Option::none_ne_some(x, e, _),
+                        Some(y) => |at_, e| along_go(f, y, ih(t, h, y, at_), i, x, e)
+                    };
+                    on(_, Refl(), e)
+                }
+            }
+        }
+
+        // The cells of a thing with other names, at every place in it.
+        theorem cells_renamed(f: Places::Path() → Place(), g: Places::Path() → Places::Cell, same_: (c: Places::Path()) → Option::IsSome(f(c)) → as_cell(f(c)) == g(c), t: Thing, h: GoesAlong(f, t), rest: Places::Path()): cell_if(find(rest)(renamed(f, t))) == recell(g, cell_if(find(rest)(t))) {
+            let on: (m: Option<Thing>) → find(rest)(t) == m → cell_if(Option::map(m, renamed(f))) == recell(g, cell_if(m)) = |m| match m {
+                None => |_| Refl(),
+                Some(x) => |e| cell_of_renamed(f, g, x, {
+                    have all_ := along_find(f, rest)(t, h, x, e);
+                    match x generalizing (all_) {
+                        ref(_, p) => match p generalizing (all_) {
+                            None => (),
+                            Some(c) => same_(c, all_)
+                        },
+                        _ => ()
+                    }
+                })
+            };
+            chain(Places::mapped(cell_if, find_renamed(f, rest, t)), on(_, Refl()))
+        }
+
+        // # The names of the routine
+        // Each thing that is lent is a place, and the small language has the same one for it.
+        fn Spots(S: Nat → Places::Cell, ps: List<Loan>) → Nat → Sort {
+            match ps {
+                Nil => |_| Unit,
+                Cons(p, _) with (ih) => |j| Pair<Exists<Places::Path()>(|q| Pair<p.at == Some(q), S(j) == Places::Cell::ref(q)>), ih(Succ(j))>
+            }
+        }
+
+        theorem or_place_twice(a, b, c: Place()): or_place(or_place(a, b), c) == or_place(a, or_place(b, c)) {
+            match a {
+                _ => Refl()
+            }
+        }
+
+        theorem last_ref(S: Nat → Places::Cell, j: Nat, p: Places::Path(), e: S(j) == Places::Cell::ref(p), rest: Places::Path()): Places::was_lent(S)(append(rest, [j])) == true { Places::lent_over(S, rest, [j], Places::mapped(Places::is_ref, e)) }
+
+        theorem one_inner(S: Nat → Places::Cell, j: Nat, p, q: Places::Path(), e: S(j) == Places::Cell::ref(p)): Places::inner(Succ(j), S, q) == or_place(Option::map(Places::strip(p, q), |further| append(further, [j])), Places::inner(j, S, q)) {
+            let on: (o: Option<Places::Path()>) → (match o {
+                None => Places::inner(j, S, q),
+                Some(rest) => Places::on_side(Places::was_lent(S)(append(rest, [j])), Some(append(rest, [j])), Places::inner(j, S, q))
+            }) == or_place(Option::map(o, |further| append(further, [j])), Places::inner(j, S, q)) = |o| match o {
+                None => Refl(),
+                Some(rest) => Places::side_true(_, _, _, last_ref(S, j, p, e, rest))
+            };
+            chain(Places::mapped(|v: Places::Cell| match Places::strip(Places::place_of(v), q) {
+                None => Places::inner(j, S, q),
+                Some(rest) => Places::on_side(Places::was_lent(S)(append(rest, [j])), Some(append(rest, [j])), Places::inner(j, S, q))
+            }, e), on(Places::strip(p, q)))
+        }
+
+        theorem first_sum(j: Nat): j + 0 == j { by omega }
+
+        theorem next_sum(j, k: Nat): j + Succ(k) == Succ(j) + k { by omega }
+
+        theorem inner_from(S: Nat → Places::Cell, q: Places::Path(), ps: List<Loan>): (j: Nat) → Spots(S, ps)(j) → Places::inner(j + len(ps), S, q) == or_place(inward_from(ps)(j, q), Places::inner(j, S, q)) {
+            match ps {
+                Nil => |j, _| Places::mapped(|n: Nat| Places::inner(n, S, q), first_sum(j)),
+                Cons(p, ps) with (ih) => |j, h| {
+                    let ⟨at, e⟩ = h.fst;
+                    have here: Option::and_then(p.at, |at| Option::map(Places::strip(at, q), |further| append(further, [j]))) == Option::map(Places::strip(at, q), |further| append(further, [j])) := Places::mapped(|a: Place()| Option::and_then(a, |at| Option::map(Places::strip(at, q), |further| append(further, [j]))), e.fst);
+                    chain(Places::mapped(|n: Nat| Places::inner(n, S, q), next_sum(j, len(ps))), chain(ih(Succ(j), h.snd), chain(Places::mapped(or_place(inward_from(ps)(Succ(j), q)), chain(one_inner(S, j, at, q, e.snd), Places::mapped(|a: Place()| or_place(a, Places::inner(j, S, q)), flip(here)))), flip(or_place_twice(_, _, _)))))
+                }
+            }
+        }
+
+        // Both languages give a place the same name for the routine.
+        theorem or_none(a: Place()): or_place(a, None) == a {
+            match a {
+                _ => Refl()
+            }
+        }
+
+        theorem inner_inward(S: Nat → Places::Cell, ps: List<Loan>, h: Spots(S, ps)(0), q: Places::Path()): Places::inner(len(ps), S, q) == inward(ps, q) { chain(inner_from(S, q, ps)(0, h), or_none(_)) }
+
+        // And the caller the same name for a place of the routine.
+        struct Lent_one(S: Nat → Places::Cell, ps: List<Loan>, k, j: Nat) {
+            loan: Loan,
+            at: Places::Path(),
+            there: nth(ps, j) == Some(loan),
+            is_: loan.at == Some(at),
+            spot: S(k + j) == Places::Cell::ref(at)
+        }
+
+        theorem no_low(j: Nat, h: j < 0): Empty { by omega }
+
+        theorem less_one(j, n: Nat, h: Succ(j) < Succ(n)): j < n { by omega }
+
+        theorem lent_one(S: Nat → Places::Cell, ps: List<Loan>): (k: Nat) → Spots(S, ps)(k) → (j: Nat) → j < len(ps) → Lent_one(S, ps, k, j) {
+            match ps {
+                Nil => |_, _, j, low| false_elim(no_low(j, low)),
+                Cons(p, ps) with (ih) => |k, h, j| match j {
+                    Zero => |_| {
+                        let ⟨at, e⟩ = h.fst;
+                        Lent_one::mk(p, at, Refl(), e.fst, chain(Places::mapped(S, first_sum(k)), e.snd))
+                    },
+                    Succ(j) => |low| {
+                        let one = ih(Succ(k), h.snd, j, less_one(j, len(ps), low));
+                        Lent_one::mk(one.loan, one.at, one.there, one.is_, chain(Places::mapped(S, next_sum(k, j)), one.spot))
+                    }
+                }
+            }
+        }
+
+        theorem outer_outward(S: Nat → Places::Cell, ps: List<Loan>, h: Spots(S, ps)(0), rest: Places::Path(), j: Nat, low: j < len(ps)): outward(ps)(append(rest, [j])) == Some(Places::outer(S)(append(rest, [j]))) {
+            let one = lent_one(S, ps)(0, h, j, low);
+            have at_: at_lent(nth(ps, j)) == Some(one.at) := chain(Places::mapped(at_lent, one.there), one.is_);
+            have there_: Places::outer(S)(append(rest, [j])) == append(rest, one.at) := chain(Places::outer_in(S, rest, j), Places::mapped(|v: Places::Cell| append(rest, Places::place_of(v)), one.spot));
+            chain(out_end(ps, j, rest), chain(Places::mapped(|p: Place()| Option::map(p, |p| append(rest, p)), at_), Places::mapped(Some::<Places::Path()>, flip(there_))))
+        }
+
+        // # Going in
+        theorem no_way(o: Thing, c, rest: Places::Path(), h: find(c)(o) == None<Thing>): find(append(rest, c))(o) == None<Thing> {
+            match rest {
+                Nil => h,
+                Cons(i, _) with (ih) => Places::mapped(|x: Option<Thing>| Option::and_then(x, |t| go(t, i)), ih)
+            }
+        }
+
+        theorem lent_cell(f: Places::Path() → Place(), o: Thing, ps: List<Loan>): (j: Nat) → cell_at(lent_cells(f, o, ps))(j) == Option::map(nth(ps, j), |p| renamed(f, there(o, p.at))) {
+            match ps {
+                Nil => |_| Refl(),
+                Cons(_, _) with (ih) => |j| match j {
+                    Zero => Refl(),
+                    Succ(j) => ih(j)
+                }
+            }
+        }
+
+        theorem each_at(ps: List<Loan>, P: Place() → Sort): Each(ps, P) → (j: Nat) → (l: Loan) → nth(ps, j) == Some(l) → P(l.at) {
+            match ps {
+                Nil => |_, _, l, e| Option::none_ne_some(l, e, _),
+                Cons(p, _) with (ih) => |h, j, l| match j {
+                    Zero => |e| Places::along(|l: Loan| P(l.at), Option::some_inj(_, _, e), h.fst),
+                    Succ(j) => ih(h.snd, j, l)
+                }
+            }
+        }
+
+        // The cells of things are numbers, places and nodes.
+        theorem into_cell(n: Nat, S: Nat → Places::Cell, m: Option<Thing>): Places::into(n, S, cell_if(m)) == recell(|q| Places::inner_ref(Places::inner(n, S, q)), cell_if(m)) {
+            match m {
+                None => Refl(),
+                Some(t) => match t {
+                    ref(_, p) => match p {
+                        _ => Refl()
+                    },
+                    node(cells) => match count(cells) {
+                        _ => Refl()
+                    },
+                    _ => Refl()
+                }
+            }
+        }
+
+        theorem out_cell(S: Nat → Places::Cell, m: Option<Thing>): Places::outward(S, cell_if(m)) == recell(|c| Places::Cell::ref(Places::outer(S)(c)), cell_if(m)) {
+            match m {
+                None => Refl(),
+                Some(t) => match t {
+                    ref(_, p) => match p {
+                        _ => Refl()
+                    },
+                    node(cells) => match count(cells) {
+                        _ => Refl()
+                    },
+                    _ => Refl()
+                }
+            }
+        }
+
+        theorem named_same(o: Place(), h: Option::IsSome(o)): as_cell(o) == Places::inner_ref(o) {
+            match o generalizing (h) {
+                None => false_elim(h),
+                Some(_) => Refl()
+            }
+        }
+
+        fn Lendable(ps: List<Loan>, o: Thing) → Sort { Each(ps, |p| Is(o, p, |t| Pair<One_cell(t), GoesAlong(inward(ps), t)>)) }
+
+        // One thing that is lent, in the tree of the caller.
+        struct Thing_lent(S: Nat → Places::Cell, ps: List<Loan>, o: Thing, j: Nat) {
+            one: Lent_one(S, ps, 0, j),
+            thing: Thing,
+            some: Some(one.at) == Some(Nil) → Empty,
+            there_: find(one.at)(o) == Some(thing),
+            cell: One_cell(thing),
+            along: GoesAlong(inward(ps), thing),
+            seen: there(o, one.loan.at) == thing
+        }
+
+        theorem thing_lent(S: Nat → Places::Cell, ps: List<Loan>, h: Spots(S, ps)(0), o: Thing, fine: Lendable(ps, o), j: Nat, low: j < len(ps)): Thing_lent(S, ps, o, j) {
+            let one = lent_one(S, ps)(0, h, j, low);
+            have at_: Is(o, one.loan.at, |t| Pair<One_cell(t), GoesAlong(inward(ps), t)>) := each_at(ps, _)(fine, j, one.loan, one.there);
+            rw(one.is_) in at_;
+            Thing_lent::mk(one, at_.snd.witness, at_.fst, at_.snd.proof.fst, at_.snd.proof.snd.fst, at_.snd.proof.snd.snd, chain(Places::mapped(there(o), one.is_), Places::mapped(or_gap, at_.snd.proof.fst)))
+        }
+
+        theorem over_some(rest, c: Places::Path(), some: Some(c) == Some(Nil) → Empty, e: Some(append(rest, c)) == Some(Nil)): Empty { some(Places::mapped(Some::<Places::Path()>, (append_nil_parts(rest, c, Option::some_inj(_, _, e))).snd)) }
+
+        // The tree at a place is what lies there, and for all owners together it is nothing.
+        theorem tree_is(o: Thing, c: Places::Path(), some: Some(c) == Some(Nil) → Empty): tree_of(o)(c) == cell_if(find(c)(o)) {
+            match c generalizing (some) {
+                Nil => false_elim(some(Refl())),
+                Cons(_, _) => Refl()
+            }
+        }
+
+        theorem one_path(rest: Places::Path(), j: Nat, e: Some(append(rest, [j])) == Some(Nil)): Empty { over_some(rest, [j], |e| Places::one_some(j, Option::some_inj(_, _, e)), e) }
+
+        theorem lent_find(ps: List<Loan>, o: Thing, j: Nat, l: Loan, e: nth(ps, j) == Some(l)): find([j])(lent(ps, o)) == Some(renamed(inward(ps), there(o, l.at))) { chain(lent_cell(inward(ps), o, ps)(j), Places::mapped(|m: Option<Loan>| Option::map(m, |p| renamed(inward(ps), there(o, p.at))), e)) }
+
+        fn Names_in(S: Nat → Places::Cell, ps: List<Loan>) → Places::Path() → Places::Cell { |q| Places::inner_ref(Places::inner(len(ps), S, q)) }
+
+        theorem in_same(S: Nat → Places::Cell, ps: List<Loan>, h: Spots(S, ps)(0), q: Places::Path(), some: Option::IsSome(inward(ps, q))): as_cell(inward(ps, q)) == Names_in(S, ps)(q) { chain(named_same(_, some), Places::mapped(Places::inner_ref, flip(inner_inward(S, ps, h, q)))) }
+
+        theorem by_last(c: Places::Path(), some: c == Nil → Empty): Exists<Places::Path()>(|rest| Exists<Nat>(|j| append(rest, [j]) == c)) {
+            match c generalizing (some) {
+                Nil => false_elim(some(Refl())),
+                Cons(i, c) with (ih) => match c generalizing (ih) {
+                    Nil => ⟨Nil, ⟨i, Refl()⟩⟩,
+                    Cons(k, c) => {
+                        let ⟨rest, ⟨j, e⟩⟩ = ih(|e| Places::along(Goes_on, e, ()));
+                        ⟨Cons(i, rest), ⟨j, Places::mapped(|c: Places::Path()| Cons(i, c), e)⟩⟩
+                    }
+                }
+            }
+        }
+
+        theorem one_down(n, m: Nat, h: Succ(n) <= Succ(m)): n <= m { by omega }
+
+        theorem none_past(ps: List<Loan>): (j: Nat) → len(ps) <= j → nth(ps, j) == None<Loan> {
+            match ps {
+                Nil => |_, _| Refl(),
+                Cons(_, _) with (ih) => |j| match j {
+                    Zero => |h| false_elim(no_low(_, h)),
+                    Succ(j) => |h| ih(j, one_down(_, _, h))
+                }
+            }
+        }
+
+        theorem nothing_else(S: Nat → Places::Cell, ps: List<Loan>, h: Spots(S, ps)(0), o: Thing, c: Places::Path(), not: Places::Ours(len(ps), S, c) → Empty): tree_of(lent(ps, o))(c) == Places::Cell::none {
+            match c generalizing (not) {
+                Nil => Refl(),
+                Cons(i, c) => {
+                    let ⟨rest, ⟨j, e⟩⟩ = by_last(Cons(i, c), |e| Places::along(Goes_on, e, ()));
+                    match below_or_ge(j, len(ps)) {
+                        Inl(low) => false_elim(not(Places::Ours::mk(j, rest, low, e, Places::along(|c: Places::Path()| Places::was_lent(S)(c) == true, e, last_ref(S, j, _, (lent_one(S, ps)(0, h, j, low)).spot, rest))))),
+                        Inr(high) => Places::mapped(cell_if, chain(Places::mapped(|c: Places::Path()| find(c)(lent(ps, o)), flip(e)), no_way(_, [j], rest, chain(lent_cell(inward(ps), o, ps)(j), Places::mapped(|m: Option<Loan>| Option::map(m, |p| renamed(inward(ps), there(o, p.at))), none_past(ps)(j, high))))))
+                    }
+                }
+            }
+        }
+
+        // **What the routine sees** is the same.
+        theorem goes_in(S: Nat → Places::Cell, ps: List<Loan>, h: Spots(S, ps)(0), o: Thing, fine: Lendable(ps, o), t: Places::Tree(), tree: (c: Places::Path()) → t(c) == tree_of(o)(c), c: Places::Path()): Places::inside(len(ps), S, t)(c) == tree_of(lent(ps, o))(c) {
+            let on: (b: Bool) → Places::Is_ours(len(ps), S, c, b) → Places::on_side(b, Places::into(len(ps), S, t(Places::outer(S)(c))), Places::Cell::none) == tree_of(lent(ps, o))(c) = |_, i| match i {
+                yes(ours) => {
+                    let T = thing_lent(S, ps, h, o, fine, ours.j, ours.low);
+                    rw(-ours.is_);
+                    have out: Places::outer(S)(append(ours.rest, [ours.j])) == append(ours.rest, T.one.at) := chain(Places::outer_in(S, ours.rest, ours.j), Places::mapped(|v: Places::Cell| append(ours.rest, Places::place_of(v)), T.one.spot));
+                    have cell: t(Places::outer(S)(append(ours.rest, [ours.j]))) == cell_if(find(ours.rest)(T.thing)) := chain(Places::mapped(t, out), chain(tree(_), chain(tree_is(o, _, |e| over_some(ours.rest, T.one.at, T.some, e)), Places::mapped(cell_if, find_further(ours.rest, T.one.at, o, T.thing, T.there_)))));
+                    have seen: tree_of(lent(ps, o))(append(ours.rest, [ours.j])) == cell_if(find(ours.rest)(renamed(inward(ps), T.thing))) := chain(tree_is(_, _, |e| one_path(ours.rest, ours.j, e)), Places::mapped(cell_if, find_further(ours.rest, [ours.j], _, _, chain(lent_find(ps, o, ours.j, T.one.loan, T.one.there), Places::mapped(|x: Thing| Some(renamed(inward(ps), x)), T.seen)))));
+                    chain(Places::mapped(Places::into(len(ps), S), cell), chain(into_cell(_, S, _), flip(chain(seen, cells_renamed(inward(ps), Names_in(S, ps), |q, some| in_same(S, ps, h, q, some), T.thing, T.along, ours.rest)))))
+                },
+                no(not) => flip(nothing_else(S, ps, h, o, c, not))
+            };
+            on(_, Places::is_ours(len(ps), S, c))
+        }
+
+        // # Coming back
+        // What is lent for writing is apart from all else that is lent. The check knows this, and the code
+        // doesn't.
+        fn Writes_apart(ps: List<Loan>) → Sort { (i, j: Nat) → (a, b: Loan) → (p, q: Places::Path()) → (i == j → Empty) → nth(ps, i) == Some(a) → nth(ps, j) == Some(b) → a.at == Some(p) → b.at == Some(q) → a.reads == false → Places::Apart(p, q) }
+
+        theorem pred_same(i, j: Nat, e: Succ(i) == Succ(j)): i == j { by omega }
+
+        theorem zero_succ(i: Nat, e: 0 == Succ(i)): Empty { by omega }
+
+        theorem apart_later({ p: Loan }, { ps: List<Loan> }, h: Writes_apart(Cons(p, ps))): Writes_apart(ps) { |i, j, a, b, x, y, no| h(Succ(i), Succ(j), a, b, x, y, |e| no(pred_same(i, j, e))) }
+
+        // Each place that is written to is there.
+        fn All_there(ps: List<Loan>, o: Thing) → Sort { (j: Nat) → (l: Loan) → (p: Places::Path()) → nth(ps, j) == Some(l) → l.at == Some(p) → l.reads == false → Option::IsSome(find(p)(o)) }
+
+        theorem some_is<A>(o: Option<A>, h: Option::IsSome(o)): Exists<A>(|x| o == Some(x)) {
+            match o generalizing (h) {
+                None => false_elim(h),
+                Some(x) => ⟨x, Refl()⟩
+            }
+        }
+
+        theorem some_as<A>(o: Option<A>, x: A, e: o == Some(x)): Option::IsSome(o) { Places::along(|o: Option<A>| Option::IsSome(o), flip(e), ()) }
+
+        // One of them is given back.
+        fn one_back(f: Places::Path() → Place(), now: Thing, p: Loan, j: Nat, o: Thing) → Thing { Places::on_side(p.reads, o, with_thing(o, p.at, renamed(f, there(now, Some([j]))))) }
+
+        theorem read_back(f: Places::Path() → Place(), now: Thing, p: Loan, j: Nat, o: Thing, h: p.reads == true): one_back(f, now, p, j, o) == o { Places::side_true(p.reads, _, _, h) }
+
+        theorem write_back(f: Places::Path() → Place(), now: Thing, p: Loan, j: Nat, o: Thing, c: Places::Path(), h: p.reads == false, e: p.at == Some(c)): one_back(f, now, p, j, o) == put(c)(renamed(f, there(now, Some([j]))), o) { chain(Places::side_false(p.reads, _, _, h), Places::mapped(|a: Place()| with_thing(o, a, renamed(f, there(now, Some([j])))), e)) }
+
+        theorem still_there({ p: Loan }, { ps: List<Loan> }, f: Places::Path() → Place(), now: Thing, j: Nat, o: Thing, all_: All_there(Cons(p, ps), o), apart: Writes_apart(Cons(p, ps))): All_there(ps, one_back(f, now, p, j, o)) {
+            |i, l, q, e, at_, w| {
+                let was = all_(Succ(i), l, q, e, at_, w);
+                let on: (b: Bool) → p.reads == b → Option::IsSome(find(q)(one_back(f, now, p, j, o))) = |b| match b {
+                    true => |r| Places::along(|o: Thing| Option::IsSome(find(q)(o)), flip(read_back(f, now, p, j, o, r)), was),
+                    false => |r| {
+                        let on: (a: Place()) → p.at == a → Option::IsSome(find(q)(one_back(f, now, p, j, o))) = |a| match a {
+                            None => |a| Places::along(|o: Thing| Option::IsSome(find(q)(o)), flip(chain(Places::side_false(p.reads, _, _, r), Places::mapped(|a: Place()| with_thing(o, a, renamed(f, there(now, Some([j])))), a))), was),
+                            Some(c) => |a| {
+                                rw(write_back(f, now, p, j, o, c, r, a));
+                                rw(read_apart(c, q)(renamed(f, there(now, Some([j]))), o, apart(0, Succ(i), p, l, c, q, |e| zero_succ(i, e), Refl(), e, a, at_, r)));
+                                was
+                            }
+                        };
+                        on(_, Refl())
+                    }
+                };
+                on(_, Refl())
+            }
+        }
+
+        // Where nothing was written, all is as it was.
+        theorem none_back(f: Places::Path() → Place(), now: Thing, q: Places::Path(), ps: List<Loan>): (k: Nat) → (o: Thing) → All_there(ps, o) → Writes_apart(ps) → ((j: Nat) → (l: Loan) → (p: Places::Path()) → nth(ps, j) == Some(l) → l.at == Some(p) → l.reads == false → Places::Under(q, p) → Empty) → cell_if(find(q)(back(f, now, ps)(k, o))) == cell_if(find(q)(o)) {
+            match ps {
+                Nil => |_, _, _, _, _| Refl(),
+                Cons(p, ps) with (ih) => |k, o, all_, apart, out| {
+                    have rest := ih(Succ(k), one_back(f, now, p, k, o), still_there(f, now, k, o, all_, apart), apart_later(apart), |j, l, c, e| out(Succ(j), l, c, e));
+                    let here: cell_if(find(q)(one_back(f, now, p, k, o))) == cell_if(find(q)(o)) = {
+                        let on: (b: Bool) → p.reads == b → cell_if(find(q)(one_back(f, now, p, k, o))) == cell_if(find(q)(o)) = |b| match b {
+                            true => |r| Places::mapped(|o: Thing| cell_if(find(q)(o)), read_back(f, now, p, k, o, r)),
+                            false => |r| {
+                                let on: (a: Place()) → p.at == a → cell_if(find(q)(one_back(f, now, p, k, o))) == cell_if(find(q)(o)) = |a| match a {
+                                    None => |a| Places::mapped(|o: Thing| cell_if(find(q)(o)), chain(Places::side_false(p.reads, _, _, r), Places::mapped(|a: Place()| with_thing(o, a, renamed(f, there(now, Some([k])))), a))),
+                                    Some(c) => |a| {
+                                        let ⟨x, there_⟩ = some_is(_, all_(0, p, c, Refl(), a, r));
+                                        chain(Places::mapped(|o: Thing| cell_if(find(q)(o)), write_back(f, now, p, k, o, c, r, a)), cell_unwritten(o, x, _, c, q, there_, out(0, p, c, Refl(), a, r)))
+                                    }
+                                };
+                                on(_, Refl())
+                            }
+                        };
+                        on(_, Refl())
+                    };
+                    chain(rest, here)
+                }
+            }
+        }
+
+        // A place under both of two places that are apart.
+        theorem not_two(rest, p, c: Places::Path(), u: Places::Under(append(rest, p), c), a: Places::Apart(p, c)): Empty {
+            match Places::comparable(append(rest, p), p, c, ⟨rest, Refl()⟩, u) {
+                Inl(h) => a.left(h),
+                Inr(h) => a.right(h)
+            }
+        }
+
+        // Where something was written, it is that.
+        theorem one_comes_back(f: Places::Path() → Place(), now: Thing, rest: Places::Path(), ps: List<Loan>): (k: Nat) → (o: Thing) → All_there(ps, o) → Writes_apart(ps) → (j: Nat) → (l: Loan) → (p: Places::Path()) → nth(ps, j) == Some(l) → l.at == Some(p) → l.reads == false → cell_if(find(append(rest, p))(back(f, now, ps)(k, o))) == cell_if(find(rest)(renamed(f, there(now, Some([k + j]))))) {
+            match ps {
+                Nil => |_, _, _, _, _, l, _, e| Option::none_ne_some(l, e, _),
+                Cons(q, ps) with (ih) => |k, o, all_, apart, j, l, p| match j {
+                    Zero => |e, at_, w| {
+                        rw(-Option::some_inj(_, _, e)) in at_;
+                        rw(-Option::some_inj(_, _, e)) in w;
+                        let ⟨x, there_⟩ = some_is(_, all_(0, q, p, Refl(), at_, w));
+                        have others := none_back(f, now, append(rest, p), ps)(Succ(k), one_back(f, now, q, k, o), still_there(f, now, k, o, all_, apart), apart_later(apart), |i, m, c, e, at2, w2, u| not_two(rest, p, c, u, apart(0, Succ(i), q, m, p, c, |e| zero_succ(i, e), Refl(), e, at_, at2, w)));
+                        rw(first_sum(k));
+                        chain(others, chain(Places::mapped(|o: Thing| cell_if(find(append(rest, p))(o)), write_back(f, now, q, k, o, p, w, at_)), cell_written(o, x, _, p, rest, there_)))
+                    },
+                    Succ(j) => |e, at_, w| {
+                        rw(next_sum(k, j));
+                        ih(Succ(k), one_back(f, now, q, k, o), still_there(f, now, k, o, all_, apart), apart_later(apart), j, l, p, e, at_, w)
+                    }
+                }
+            }
+        }
+
+        // ## The names of the caller again
+        fn Names_out(S: Nat → Places::Cell) → Places::Path() → Places::Cell { |c| Places::Cell::ref(Places::outer(S)(c)) }
+
+        theorem out_same(S: Nat → Places::Cell, ps: List<Loan>, h: Spots(S, ps)(0), c: Places::Path(), some: Option::IsSome(outward(ps)(c))): as_cell(outward(ps)(c)) == Names_out(S)(c) {
+            match c generalizing (some) {
+                Nil => false_elim(some),
+                Cons(i, c) => {
+                    let ⟨rest, ⟨j, e⟩⟩ = by_last(Cons(i, c), |e| Places::along(Goes_on, e, ()));
+                    rw(-e) in some;
+                    rw(-e);
+                    match below_or_ge(j, len(ps)) {
+                        Inl(low) => Places::mapped(as_cell, outer_outward(S, ps, h, rest, j, low)),
+                        Inr(high) => {
+                            rw(chain(out_end(ps, j, rest), Places::mapped(|m: Option<Loan>| Option::map(at_lent(m), |p| append(rest, p)), none_past(ps)(j, high)))) in some;
+                            false_elim(some)
+                        }
+                    }
+                }
+            }
+        }
+
+        // In and out again, a cell is the same.
+        theorem in_and_out(S: Nat → Places::Cell, ps: List<Loan>, h: Spots(S, ps)(0), t: Thing, all_: GoesAlong(inward(ps), t), rest: Places::Path()): recell(Names_out(S), recell(Names_in(S, ps), cell_if(find(rest)(t)))) == cell_if(find(rest)(t)) {
+            let on: (m: Option<Thing>) → find(rest)(t) == m → recell(Names_out(S), recell(Names_in(S, ps), cell_if(m))) == cell_if(m) = |m| match m {
+                None => |_| Refl(),
+                Some(x) => |e| {
+                    have at_ := along_find(inward(ps), rest)(t, all_, x, e);
+                    match x generalizing (at_) {
+                        ref(_, p) => match p generalizing (at_) {
+                            None => Refl(),
+                            Some(q) => {
+                                let ⟨c, is_⟩ = some_is(inward(ps, q), at_);
+                                have in_: Places::inner(len(ps), S, q) == Some(c) := chain(inner_inward(S, ps, h, q), is_);
+                                chain(Places::mapped(|o: Place()| recell(Names_out(S), Places::inner_ref(o)), in_), Places::mapped(Places::Cell::ref, (Places::inner_some(q, c, in_)).snd))
+                            }
+                        },
+                        node(cells) => match count(cells) {
+                            _ => Refl()
+                        },
+                        _ => Refl()
+                    }
+                }
+            };
+            on(_, Refl())
+        }
+
+        // What `take_back` asks for, for one thing.
+        struct Fit_one(all_: List<Loan>, was, now: Thing, l: Loan, j: Nat) {
+            there_: Option::IsSome(thing_at(now, Some([j]))),
+            along: GoesAlong(outward(all_), there(now, Some([j]))),
+            same_: l.reads == true → there(now, Some([j])) == renamed(inward(all_), there(was, l.at))
+        }
+
+        theorem fit_one(all_: List<Loan>, was, now: Thing, ps: List<Loan>): (k: Nat) → Fits(was, now, all_, ps)(k) → (j: Nat) → (l: Loan) → nth(ps, j) == Some(l) → Fit_one(all_, was, now, l, k + j) {
+            match ps {
+                Nil => |_, _, _, l, e| Option::none_ne_some(l, e, _),
+                Cons(p, ps) with (ih) => |k, h, j, l| match j {
+                    Zero => |e| {
+                        rw(-Option::some_inj(_, _, e));
+                        rw(first_sum(k));
+                        Fit_one::mk(h.fst.fst.fst, h.fst.snd.fst, h.fst.snd.snd)
+                    },
+                    Succ(j) => |e| {
+                        rw(next_sum(k, j));
+                        ih(Succ(k), h.snd, j, l, e)
+                    }
+                }
+            }
+        }
+
+        // The routine's own tree at a place under the owner `j`.
+        theorem left_cell(now: Thing, rest: Places::Path(), j: Nat, h: Option::IsSome(thing_at(now, Some([j])))): tree_of(now)(append(rest, [j])) == cell_if(find(rest)(there(now, Some([j])))) {
+            let ⟨x, e⟩ = some_is(thing_at(now, Some([j])), h);
+            chain(tree_is(now, _, |e| one_path(rest, j, e)), chain(Places::mapped(cell_if, find_further(rest, [j], now, x, e)), Places::mapped(|t: Thing| cell_if(find(rest)(t)), flip(Places::mapped(or_gap, e)))))
+        }
+
+        theorem way_known(ps: List<Loan>, S: Nat → Places::Cell, h: Spots(S, ps)(0), j: Nat, l: Loan, p: Places::Path(), e: nth(ps, j) == Some(l), at_: l.at == Some(p), rest: Places::Path()): Pair<Places::Ours(len(ps), S, append(rest, [j])), Places::outer(S)(append(rest, [j])) == append(rest, p)> {
+            match below_or_ge(j, len(ps)) {
+                Inl(low) => {
+                    let one = lent_one(S, ps)(0, h, j, low);
+                    have same_: one.at == p := Option::some_inj(_, _, chain(flip(one.is_), chain(Places::mapped(|l: Loan| l.at, Option::some_inj(_, _, chain(flip(one.there), e))), at_)));
+                    (Places::Ours::mk(j, rest, low, Refl(), last_ref(S, j, _, one.spot, rest)), chain(Places::outer_in(S, rest, j), chain(Places::mapped(|v: Places::Cell| append(rest, Places::place_of(v)), one.spot), Places::mapped(append(rest), same_))))
+                },
+                Inr(high) => Option::none_ne_some(l, chain(flip(none_past(ps)(j, high)), e), _)
+            }
+        }
+
+        theorem same_at(a, b: Thing, q: Places::Path(), h: cell_if(find(q)(a)) == cell_if(find(q)(b))): tree_of(a)(q) == tree_of(b)(q) {
+            match q generalizing (h) {
+                Nil => Refl(),
+                Cons(_, _) => h
+            }
+        }
+
+        theorem no_zero(j: Nat): 0 + j == j { by omega }
+
+        theorem ours_back(S: Nat → Places::Cell, ps: List<Loan>, h: Spots(S, ps)(0), o, now: Thing, fine: Lendable(ps, o), fits: Fits(o, now, ps, ps)(0), apart: Writes_apart(ps), all_: All_there(ps, o), t, u: Places::Tree(), tree: (c: Places::Path()) → t(c) == tree_of(o)(c), left: (c: Places::Path()) → Places::rooted(len(ps), c) == true → u(c) == tree_of(now)(c), q, c: Places::Path(), ours: Places::Ours(len(ps), S, c), is_: Places::outer(S)(c) == q): Places::outward(S, u(c)) == tree_of(given_back(ps, o, now))(q) {
+            let T = thing_lent(S, ps, h, o, fine, ours.j, ours.low);
+            let j = ours.j;
+            let rest = ours.rest;
+            let L = there(now, Some([j]));
+            have F: Fit_one(ps, o, now, T.one.loan, j) := Places::along(Fit_one(ps, o, now, T.one.loan), no_zero(j), fit_one(ps, o, now, ps)(0, fits, j, T.one.loan, T.one.there));
+            have in_: u(c) == cell_if(find(rest)(L)) := chain(left(c, Places::rooted_in(Places::ours_in(ours))), chain(Places::mapped(tree_of(now), flip(ours.is_)), left_cell(now, rest, j, F.there_)));
+            have small: Places::outward(S, u(c)) == recell(Names_out(S), cell_if(find(rest)(L))) := chain(Places::mapped(Places::outward(S), in_), out_cell(S, _));
+            have at_q: append(rest, T.one.at) == q := chain(flip((way_known(ps, S, h, j, T.one.loan, T.one.at, T.one.there, T.one.is_, rest)).snd), chain(Places::mapped(Places::outer(S), ours.is_), is_));
+            have typed: tree_of(given_back(ps, o, now))(append(rest, T.one.at)) == cell_if(find(append(rest, T.one.at))(given_back(ps, o, now))) := tree_is(_, _, |e| over_some(rest, T.one.at, T.some, e));
+            let same_: recell(Names_out(S), cell_if(find(rest)(L))) == cell_if(find(append(rest, T.one.at))(given_back(ps, o, now))) = {
+                let on: (b: Bool) → T.one.loan.reads == b → recell(Names_out(S), cell_if(find(rest)(L))) == cell_if(find(append(rest, T.one.at))(given_back(ps, o, now))) = |b| match b {
+                    true => |r| {
+                        have L_is: L == renamed(inward(ps), T.thing) := chain(F.same_(r), Places::mapped(renamed(inward(ps)), T.seen));
+                        have one := chain(Places::mapped(|t: Thing| recell(Names_out(S), cell_if(find(rest)(t))), L_is), chain(Places::mapped(recell(Names_out(S)), cells_renamed(inward(ps), Names_in(S, ps), |q, some| in_same(S, ps, h, q, some), T.thing, T.along, rest)), in_and_out(S, ps, h, T.thing, T.along, rest)));
+                        have two := none_back(outward(ps), now, append(rest, T.one.at), ps)(0, o, all_, apart, |i, l, p, e, at_, w, v| not_two(rest, T.one.at, p, v, Places::apart_flip(apart(i, j, l, T.one.loan, p, T.one.at, |e2| impossible_tf(chain(flip(r), chain(Places::mapped(|l: Loan| l.reads, Option::some_inj(_, _, chain(flip(T.one.there), chain(Places::mapped(nth(ps), flip(e2)), e)))), w))), e, T.one.there, at_, T.one.is_, w))));
+                        chain(one, flip(chain(two, Places::mapped(cell_if, find_further(rest, T.one.at, o, T.thing, T.there_)))))
+                    },
+                    false => |w| {
+                        have one := one_comes_back(outward(ps), now, rest, ps)(0, o, all_, apart, j, T.one.loan, T.one.at, T.one.there, T.one.is_, w);
+                        rw(no_zero(j)) in one;
+                        flip(chain(one, cells_renamed(outward(ps), Names_out(S), |c, some| out_same(S, ps, h, c, some), L, F.along, rest)))
+                    }
+                };
+                on(_, Refl())
+            };
+            chain(small, chain(same_, chain(flip(typed), Places::mapped(tree_of(given_back(ps, o, now)), at_q))))
+        }
+
+        // **What the caller has afterwards** is the same. `u` is the tree that the routine left.
+        theorem comes_back(S: Nat → Places::Cell, ps: List<Loan>, h: Spots(S, ps)(0), o, now: Thing, fine: Lendable(ps, o), fits: Fits(o, now, ps, ps)(0), apart: Writes_apart(ps), t, u: Places::Tree(), tree: (c: Places::Path()) → t(c) == tree_of(o)(c), left: (c: Places::Path()) → Places::rooted(len(ps), c) == true → u(c) == tree_of(now)(c), q: Places::Path()): Places::grafted(len(ps), S, t, u)(q) == tree_of(given_back(ps, o, now))(q) {
+            let all_: All_there(ps, o) = |j, l, p, e, at_, _| {
+                have is_ := each_at(ps, _)(fine, j, l, e);
+                rw(at_) in is_;
+                some_as(_, _, is_.snd.proof.fst)
+            };
+            let on: (m: Option<Places::Path()>) → Places::Inner(len(ps), S, q, m) → Places::from_path(m, t(q), |c| Places::outward(S, u(c))) == tree_of(given_back(ps, o, now))(q) = |_, i| match i {
+                lent(c, ours, is_) => ours_back(S, ps, h, o, now, fine, fits, apart, all_, t, u, tree, left, q, c, ours, is_),
+                elsewhere(no) => {
+                    let out = |j: Nat, l: Loan, p: Places::Path(), e: nth(ps, j) == Some(l), at_: l.at == Some(p), w: l.reads == false, v: Places::Under(q, p)| {
+                        let way = way_known(ps, S, h, j, l, p, e, at_, v.witness);
+                        no(append(v.witness, [j]), way.fst, chain(way.snd, v.proof))
+                    };
+                    chain(tree(q), same_at(_, _, q, flip(none_back(outward(ps), now, q, ps)(0, o, all_, apart, out))))
+                }
+            };
+            on(_, Places::inner_right(len(ps), S, q))
+        }
+    }
+}

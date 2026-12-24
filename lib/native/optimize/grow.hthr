@@ -181,7 +181,8 @@ namespace Native {
                     word(_) => i,
                     owning(_) => i,
                     buffer(_) => i,
-                    thing(_) => i
+                    thing(_) => i,
+                    lanes(_, _) => i
                 }
             }
         }

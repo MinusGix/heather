@@ -64,6 +64,7 @@ import self::called_back;
 import self::arrives;
 import self::names;
 import self::program;
+import self::program_there;
 import self::given;
 import self::given_served;
 import self::settled;
@@ -351,7 +352,7 @@ namespace Native {
         let cs := given_calls(parts);
         let two := held_parts(own, first, append(bytes_of_lines(lines), given_bytes(cs)))(base, h.there);
         let more := held_parts(own, bytes_of_lines(lines), given_bytes(cs))(_, two.snd);
-        have there: Lines(own, after_bytes(base, at_), lines) := code_there(own, target, has_target_of(target, own.features, h.offers), _, _, encoded_program(o.start, ms)(at_), both.snd, more.fst);
+        have there: Lines(own, after_bytes(base, at_), lines) := code_there(own, target, has_target_of(target, own.features, h.offers), _, _, encoded_program(o.start, ms)(at_), Bytes::program_good(target, conv, plans, parts, sums, all, both.fst, both.snd), more.fst);
         have size: at_ + sizes_of(ms) = at_ + code_size(lines) := map_eq(λ(n: Nat) => at_ + n, _, _, flip(sizes_right(o.start, ms)(at_)));
         have calls: Rights::Holds(own, after_bytes(base, at_ + code_size(lines)), given_bytes(cs)) := eq_subst_l(λ(a: Linear) => Rights::Holds(own, a, given_bytes(cs)), chain(map_eq(λ(n: Nat) => after_bytes(base, at_ + n), _, _, flip(size_bytes(lines))), flip(after_two(base, at_, _))), more.snd);
         have low: Low(after_bytes(base, at_ + code_size(lines))) := low_before(own, sound, _, given_bytes(cs), calls, low_at(_, _, chain(map_eq(λ(n: Nat) => after_bytes(after_bytes(base, at_ + n), List::length(given_bytes(cs))), _, _, flip(size_bytes(lines))), chain(after_two(base, _, _), map_eq(after_bytes(base), _, _, flip(chain(length_append(first, _), chain(map_eq(λ(n: Nat) => at_ + n, _, _, length_append(bytes_of_lines(lines), _)), add_assoc_r(at_, _, _))))))), h.low));

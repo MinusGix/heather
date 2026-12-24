@@ -1738,10 +1738,10 @@ The aim is that a program is refused only for something that its author can see.
 | what goes to a label fits what is known there: which buffers it may be, and which have changed (`names_fit`) | nobody | done: `agrees`, below |
 | the summaries of the routines have settled, `settle`, and each routine agrees with its own | nobody | done: `always_fits` |
 | the convention names places that may be used, `of_regs` and `has_places` | nobody | done for C's convention: `has_code`. Another convention is tested once |
-| a store goes to a buffer that the callers were told of, `may_through` | nobody should | `see` reports what changes on the ways out of a routine. A store on a way that never ends isn't on one. So `see` has to say, too, what changes at all |
-| the encoder knows each instruction, and takes the bytes of our jumps for right, `well_encoded` | nobody should | for each form of instruction that we emit, a theorem that the encoder has bytes for it. An index that is a large constant did fail here (`xs[3000000000]`). Now the constant in an address has the type `Bits(32)`, so none is too large. That the bytes are right is proved (`encoded_routine`), except for jumps |
+| a store goes to a buffer that the callers were told of, `may_through` | nobody | done: `agrees`. `see` used to report only what changes on the ways out of a routine. Now one label more, which no code goes to, hears of every store (`seen_ever`). So `endless` compiles, which fills a buffer and then never comes back |
+| the encoder knows each instruction, and takes the bytes of our jumps for right, `well_encoded` | nobody | done: `program_good`, below. `compile` tests only that the program is below 2 GiB. The same test is still in the first lines of a whole program (`main_ok`) and in object files (`outcome`, `guarded`), where it can only fail for a size, too |
 
-Apart from the old buffers and the table of constants, none of these refuses any of the examples.
+So what is left is up to the author: a table of constants, an old buffer, two buffers that may be the same, a routine that isn't given, and sizes. None of these refuses any of the examples.
 
 **The translation agrees with the look ahead.** `see` runs before `select_code` and says which buffers go to each label, and which have changed on the way. The translation relies on that at every jump. It used to
 test it there. Now `agrees` proves it for all code:
@@ -1761,6 +1761,16 @@ out when a program is compiled.
 each buffer may be any of them. That is less than could be known, and it is right for every loop. `settle` does the same for the summaries of routines that call each other. Neither has happened.
 
 `has_code` puts the pieces together. For C's convention, with the one of each system call beside it, there are two things that can keep a routine from having code: its own code (`ok`), and a frame of 2 GiB.
+
+**Every line has bytes.** The encoder looks for a form of each instruction and can find none, for example for a constant that is too large. An index did fail here once (`xs[3000000000]`). Now the checks of an
+instruction ask for what its bytes need: constants of 32 bits, and an operation on two vector registers that the processor has. `ins_there` says that this is enough, for each instruction, width and register. It holds
+for registers, constants and distances that nobody knows yet, since a form is tested without looking at them. `program_good` takes this to whole programs:
+
+- A jump, a call and the address of a constant have a distance of 32 bits, and in a program below 2 GiB no distance is longer (`from_to_near`). The bytes that we write for them are among those of the encoder.
+- The layout adds nothing but such jumps, so what holds of each instruction of a flow holds of each line (`flow_good`).
+- Code with a plan passes the checks because `assign` made them. Code with every word in a slot always passes them (`slots_there`).
+
+The proof is in [`Native::Bytes`](../../lib/native/machine/program_there.hthr). `compile` used to run the encoder over the whole program for this. It now compares one number.
 
 **A plan can never fail**, because none is needed. `in_slots` makes code without any choice: each word has a slot of its own, an instruction takes its operands to the registers 0
 to 3, computes there, and puts the result back.
@@ -1854,7 +1864,7 @@ x86-64-v1**. That is what every 64-bit processor of AMD and Intel has, from the 
 | x86-64-v3 | 2013 (Intel), 2015 (AMD) | `lzcnt` and `tzcnt` for zeros, which also give the width for zero, shifts by any register, 256-bit vectors |
 | x86-64-v4 | 2017 (Intel), 2022 (AMD) | 512-bit vectors, on some processors only |
 
-That nothing needs more than the target isn't a promise but a test: `well_encoded` asks for each line whether its bytes are ones that a processor with the base and no single
+Nothing needs more than the target: `program_good` says for each line that its bytes are ones that a processor with the base and no single
 feature more can read. The model has `cmov` as a feature with a name, so the target lists it (`Target::features`), though each 64-bit processor has it. `Lines` says that the bytes are these instructions on each processor with the features that the
 thread may use, and whoever loads the code says that those of the target are among them (`Loaded`). A newer level is a longer list.
 A command that compiles has to print `Target::assumed`, one line that names the level. The rest is in [an issue](../../issues/native-processor-levels.md).
@@ -1866,6 +1876,8 @@ LLVM](../../profiles/llvm) and [the earlier model](performance-models-design.md)
 
 1. **Between equal forms of one operation.** Each is a pair of instructions and a small proof, such as `lea`, `add` or `imul` for a multiplication by 5.
    The model names the cheaper one. Such a choice sees a few instructions, so latency and size are enough.
+   One is made already: a product with 3, 5 or 9 is one address (`x + x * 4`), and with 10 or another product of two of these numbers and 2 it is two addresses. That is one or two cycles where
+   `imul` takes three. Any other constant of 32 bits is part of the `imul` itself, which then also takes its other operand from any register ([`multiply`](../../lib/native/machine/multiply.hthr)).
 2. **In the hints of the plan**: a spill inside a loop costs as many times more as the loop is deep. Without a model, the plan already [keeps them out of loops](#words-in-a-loop) where it can.
 3. **In the order of instructions**, where ports and dependencies matter. This is a stage of its own, on words, before places. It isn't started, and wide
    processors gain little from it.
@@ -1914,8 +1926,8 @@ processors in the tables, and the counts are what this stage makes of the operat
 | divide | a latency of 17 to 102 | takes `rax` and `rdx`, and one or two instructions before it. 8 and 16 bits take two more |
 | a value more than fit in registers | 2 for each use, times the rounds of the loop | |
 
-**Vector instructions** are in the machine model from the start. A vector will be one more type of value, with its own row of 16 registers ([how a program gets them, and what changes here](vectors-in-the-source.md#the-second-row-of-registers), a proposal). Nothing here
-depends on there being only one row.
+**Vectors** are one more type of value, `Ty::lanes(n, k)`, with their own row of 16 registers. A program gets them by writing `Lanes<A, n>` ([what is built, and what comes next](vectors-in-the-source.md#the-second-row-of-registers)). That a plain loop gets them
+is still a proposal.
 
 ## 11. The machine underneath
 
