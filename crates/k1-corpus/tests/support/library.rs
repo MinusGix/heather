@@ -30,6 +30,8 @@ pub fn load(entry: &str) -> (Module, Env) {
         let read = ast.decls.iter().filter(|d| matches!(d.kind.item, Item::Theorem(..))).count();
         assert_eq!(read, written, "{}: theorems", file.name);
         ast.roots.drain(..file.imports.len());
+        // So a name can be written with its module, `std::data::store::support::filter`.
+        module.enter(&file.name);
         module.extend_with(&ast, |d| decls.push(d))
             .unwrap_or_else(|e| panic!("{}", files::diagnostic(&file.path.to_string_lossy(), &file.text, e.span, &e.message)));
     }

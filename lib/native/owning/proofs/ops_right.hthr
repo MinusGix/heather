@@ -210,7 +210,7 @@ namespace Native {
                     have never: (n: Nat) → asks_here(o)(v)(n) → Empty = asks_nothing(o, not_take(o, plain))(v);
                     let fine = is_fine(A.does_, A.asks, outs, ts, o, xs, rest, e, never, gets);
                     let on = place(C, A.plans, A.mine, outs, Table::push(ts, native::op::Native::gives(o)), rest)(ls);
-                    have is1: set_out(C, o, ts.size, number_in(us, xs), ls, A.mine, now1, on) == Out::ok(d) = is;
+                    have is1: set_out(C, o, ts.size, number_in(us, xs), ls, A.mine, now1, on) == Out::ok(d) = (asked_ok(_, _, _, _, d)(is)).fst;
                     have is2: ordinary(o, ts.size, number_in(us, xs), now1, on) == Out::ok(d) = (set_ordinary(C, o, ts.size, number_in(us, xs), ls, A.mine, now1, on)(plain)).symm.trans(is1);
                     let f = with_found_ok(_, _, d, is2);
                     let c = on_code_ok(_, _, d, f.went);

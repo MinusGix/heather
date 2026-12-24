@@ -377,6 +377,35 @@ namespace Native {
                 }
             }
 
+            theorem is_false(b: Bool): Bool::not(b) == true → b == false {
+                match b {
+                    true => |no| no.symm,
+                    false => |_| Refl()
+                }
+            }
+
+            fn small_names(ps: List<Part>) → Bool {
+                match ps {
+                    Nil => true,
+                    Cons(q, _) with (rest) => Bool::and(Bool::not(leb(pow(2, 64), q.self_.name)), rest)
+                }
+            }
+
+            // So none is the name of a second entrance.
+            theorem small_plans(ps: List<Part>, small: small_names(ps) == true): (n: Nat) → (takes: List<Bool>) → plan_in(ps, n) == Some(takes) → leb(pow(2, 64), n) == false {
+                match ps {
+                    Nil => |_, takes, no| Option::none_ne_some(takes, no, _),
+                    Cons(q, rest) with (ih) => |n, takes| {
+                        let two = Bool::and_true_split(_, _, small);
+                        have by_side: (b: Bool) → same(q.self_.name, n) == b → on_side(b, Some(q.takes), plan_in(rest, n)) == Some(takes) → leb(pow(2, 64), n) == false = |b| match b {
+                            true => |is, _| carry(|n: Nat| leb(pow(2, 64), n) == false, _, _, same_sound(_, _, is), is_false(_)(two.left)),
+                            false => |_| ih(two.right)(n, takes)
+                        };
+                        by_side(_, Refl())
+                    }
+                }
+            }
+
             fn plans → InHeap::Plans() { plan_in(parts) }
 
             // The part with the new code, if it has types.

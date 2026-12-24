@@ -133,7 +133,7 @@ namespace Native {
                     let s1 = at_step(s, ts.size);
                     let x = Native::look(e, xs.fst);
                     let y = Native::look(e, xs.snd.fst);
-                    let f = with_found_ok(_, _, d, is);
+                    let f = with_found_ok(_, _, d, (asked_ok(_, _, _, _, d)(is)).fst);
                     let two = both_went(_, _, _, d, f.went);
                     let first = find_next(s1, xs.fst.n, _, look_held(e, xs.fst), Refl(), _, f.ns, f.found);
                     let second = find_next(s1, xs.snd.fst.n, _, look_held(e, xs.snd.fst), Refl(), Nil, first.rest, first.more);

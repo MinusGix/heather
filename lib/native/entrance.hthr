@@ -300,6 +300,18 @@ namespace Native {
         }
     }
 
+    // Its name is a large one.
+    theorem entrance_name(e, d: Entrance, name: Nat, params: List<Ty>, ways: Ways(), h: as_entrance(e, name, params, ways) == Some(d)): leb(pow(2, 64), name) == true {
+        have by_test: (b: Bool) → Bool::and(Bool::and(leb(pow(2, 64), name), Entrance::fine(e)), Bool::and(is_some(same_all(same_ty, Entrance::params(e))(params)), is_some(same_all(same_all(same_ty), ways_out(e.ways))(ways)))) == b → (match b {
+            true => Some(e),
+            false => None
+        }) == Some(d) → leb(pow(2, 64), name) == true := |b| match b {
+            true => |yes, _| (Bool::and_true_split(_, _, (Bool::and_true_split(_, _, yes)).left)).left,
+            false => |_, no| Option::none_ne_some(d, no)(_)
+        };
+        by_test(_, Refl(), h)
+    }
+
     fn moved_through(D: Does(), e: Entrance, b: List<Ty>, w: Ways(), p: Option<Entrance::params(e) == b>, q: Option<ways_out(e.ways) == w>) → Vals(b) → Left(w) → Sort {
         match p {
             None => |_, _| Empty,
@@ -339,6 +351,11 @@ namespace Native {
             }
         }
     }
+
+    // Only a routine with a large name opens another one.
+    fn is_door(f: Routine) → Bool { leb(pow(2, 64), f.name) }
+
+    theorem opens_door(D: Does(), f: Routine, v: Vals(f.params), x: Left(f.ways), h: Opens(D, f, v, x)): is_door(f) == true { opens_each(D, |f, _, _| is_door(f) == true, |e, name, is_, _, _, _| entrance_name(_, e, name, Entrance::params(e), ways_out(e.ways), is_), f)(v, x, h) }
 
     // # What stays true
     // More outcomes of the routines are more outcomes of their entrances.

@@ -1,0 +1,339 @@
+// The things that come out of any code are the ones that went in, or later ones.
+import std::core;
+import std::core::bool::{ impossible_ft, impossible_tf };
+import std::num::nat;
+import std::word;
+import std::data::list::list;
+import native::table;
+import native::value;
+import native::scope;
+import native::op;
+import native::code;
+import native::program;
+import native::given;
+import native::entrance;
+import std::memory::space;
+import native::move;
+import native::outside;
+import native::owning::op;
+import native::owning::written;
+import native::owning::memory;
+import native::owning::memory_says;
+import self::one_block;
+import self::raw_runs;
+import self::ends;
+import self::in_step;
+import self::five_in_step;
+import self::giving_back;
+import self::labels;
+import self::handing_on;
+import self::leaving;
+import self::coming;
+import self::arriving;
+import self::asks_right;
+import self::control_says;
+import self::five_ends;
+import self::control_right;
+import self::loops_right;
+import self::ops_right;
+import self::blocks_right;
+import self::take_right;
+import self::after_call;
+import self::ways_back;
+import self::call_args;
+import native::owning::outline;
+import self::one_way_back;
+import self::calls_in_code;
+import self::any_call;
+import self::starting;
+import self::step_right;
+
+namespace Native {
+    namespace Owning {
+        namespace InHeap {
+            // # Values that are later than some thing
+            fn is_thing(u: Ty) → Bool {
+                match u {
+                    thing(_) => true,
+                    _ => false
+                }
+            }
+
+            // If `x` is a thing of the kind `k`, it is `a` or a later one.
+            fn Since(k: Lent, a: Value) → Value → Sort { |x| x.ty == Ty::thing(k) → Earlier(a, x) }
+
+            theorem since_other(k: Lent, a, x: Value, no: is_thing(x.ty) == false): Since(k, a)(x) { |is| impossible_tf((mapped(is_thing, is)).symm.trans(no)) }
+
+            fn All_since(k: Lent, a: Value, xs: List<Value>) → Sort {
+                match xs {
+                    Nil => Unit,
+                    Cons(x, _) with (ih) => Pair<Since(k, a)(x), ih>
+                }
+            }
+
+            theorem since_at(k: Lent, a: Value, xs: List<Value>): All_since(k, a, xs) → (i: Nat) → (x: Value) → nth(xs, i) == Some(x) → Since(k, a)(x) {
+                match xs {
+                    Nil => |_, _, x, no| Option::none_ne_some(x, no, _),
+                    Cons(y, _) with (ih) => |h, i, x| match i {
+                        Zero => |is| carry(Since(k, a), _, _, Option::some_inj(_, _, is), h.fst),
+                        Succ(i) => |is| ih(h.snd, i, x, is)
+                    }
+                }
+            }
+
+            // All values in scope.
+            fn Scope_since(k: Lent, a: Value, vals: Table<Value>) → Sort { (v: Nat) → (x: Value) → Table::get(vals, v) == Some(x) → Since(k, a)(x) }
+
+            theorem since_vals(k: Lent, a: Value, vals: Table<Value>, h: Scope_since(k, a, vals), xs: List<Nat>): (vs: List<Value>) → vals_at(vals, xs) == Some(vs) → All_since(k, a, vs) {
+                match xs {
+                    Nil => |vs, is| carry(|vs: List<Value>| All_since(k, a, vs), _, _, Option::some_inj(_, _, is), ()),
+                    Cons(x, xs) with (ih) => |vs, is| {
+                        let s = vals_split(is);
+                        carry(|vs: List<Value>| All_since(k, a, vs), _, _, s.is_, (h(x, s.v, s.one), ih(s.rest, s.more)))
+                    }
+                }
+            }
+
+            theorem since_push(k: Lent, a: Value, vals: Table<Value>, x: Value, h: Scope_since(k, a, vals), one: Since(k, a)(x)): Scope_since(k, a, Table::push(vals, x)) {
+                |v, y, is| match newest_or_old(vals, x, v, y, is) {
+                    Inl(here) => carry(Since(k, a), _, _, here.snd, one),
+                    Inr(old) => h(v, y, old.snd)
+                }
+            }
+
+            theorem since_push_all(k: Lent, a: Value, xs: List<Value>): (vals: Table<Value>) → Scope_since(k, a, vals) → All_since(k, a, xs) → Scope_since(k, a, Table::push_all(xs)(vals)) {
+                match xs {
+                    Nil => |_, h, _| h,
+                    Cons(x, _) with (ih) => |vals, h, all| ih(Table::push(vals, x), since_push(k, a, vals, x, h, all.fst), all.snd)
+                }
+            }
+
+            theorem since_pushed(k: Lent, a: Value, us: List<Ty>, ts: Scope(), e: Env(ts), v: Vals(us), h: Scope_since(k, a, e.vals), all: All_since(k, a, listed(us)(v))): Scope_since(k, a, (push_vals(us)(ts, e, v)).vals) { carry(|vals: Table<Value>| Scope_since(k, a, vals), _, _, (pushed_vals(us)(ts, e, v)).symm, since_push_all(k, a, listed(us)(v))(e.vals, h, all)) }
+
+            theorem plain_no_thing(u: Ty): used_once(u) == false → is_thing(u) == false {
+                match u {
+                    thing(_) => |no| impossible_tf(no),
+                    _ => |_| Refl()
+                }
+            }
+
+            // No operation makes a thing.
+            theorem op_no_thing(o: Native::Op): is_thing(native::op::Native::gives(o)) == false {
+                match b: is_block_op(o) {
+                    false => plain_no_thing(_)((op_plain(o)(b)).snd),
+                    true => match o generalizing (b) {
+                        owning(o) => match o generalizing (b) {
+                            take_block(_) => Refl(),
+                            write_block(_) => Refl(),
+                            read_block(_) => Refl(),
+                            size_of_block(_) => Refl(),
+                            part_of_block(_) => Refl(),
+                            _ => impossible_tf(b.symm)
+                        },
+                        _ => impossible_tf(b.symm)
+                    }
+                }
+            }
+
+            // # Any code
+            // The routines give back what they got, or something later.
+            fn Calls_since(k: Lent, a: Value, D: Does()) → Sort { (f: Native::Routine) → (v: Vals(f.params)) → (x: Left(f.ways)) → D(f, v, x) → All_since(k, a, listed(f.params)(v)) → All_since(k, a, (returned(f.ways)(x)).snd) }
+
+            theorem taken_to(b: Bool, { p, q, r: Sort }, f: p → r, g: q → r): Taken(b, p, q) → r {
+                match b {
+                    true => f,
+                    false => g
+                }
+            }
+
+            // What is true of a state stays true from round to round, and then `R` is true of how it ends.
+            theorem rounds_keep<S, T>(round: S → Or<S, T> → Sort, Ok: S → Sort, R: T → Sort, on: (s, t: S) → Ok(s) → round(s, Inl(t)) → Ok(t), end_: (s: S) → (r: T) → Ok(s) → round(s, Inr(r)) → R(r), { s: S }, { r: T }, h: Rounds::<S, T>(round, s, r)): Ok(s) → R(r) {
+                match h {
+                    last(s, r, h) => |ok_| end_(s, r, ok_, h),
+                    next(s, t, r, h, _) with (ih) => |ok_| ih(on(s, t, ok_, h))
+                }
+            }
+
+            theorem code_since(k: Lent, a: Value, D: Does(), calls: Calls_since(k, a, D), outs: Ways(), ts: Scope(), c: Code(outs, ts)): (e: Env(ts)) → (r: Left(outs)) → Scope_since(k, a, e.vals) → Native::Goes(D, outs, ts, c)(e, r) → All_since(k, a, (returned(outs)(r)).snd) {
+                match c {
+                    jump(outs, ts, us, l, xs) => |e, r, h, go| {
+                        let v = Native::read(us, e)(xs);
+                        carry(|r: Left(outs)| All_since(k, a, (returned(outs)(r)).snd), _, _, go, carry(|p: Pair<Nat, List<Value>>| All_since(k, a, p.snd), _, _, (label_says(outs, us, l)(v)).symm, since_vals(k, a, e.vals, h, number_in(us, xs))(_, numbers_there(e, us)(xs))))
+                    },
+                    set(outs, ts, o, xs, _) with (rest) => |e, r, h, go| rest(_, r, since_push(k, a, e.vals, _, h, since_other(k, a, _, op_no_thing(o))), go.snd),
+                    branch(outs, ts, c, _, _) with (yes, no) => |e, r, h| taken_to(Native::look(e, c), yes(e, r, h), no(e, r, h)),
+                    block(outs, ts, us, first_, then_) with (first, then) => |e, r, h, go| {
+                        let x = go.witness;
+                        have on: (x: Left(Cons(us, outs))) → Native::Goes(D, Cons(us, outs), ts, first_)(e, x) → After(x, |v| Native::Goes(D, outs, Table::push_all(us)(ts), then_)(push_vals(us)(ts, e, v), r), r) → All_since(k, a, (returned(outs)(r)).snd) = |x| match x {
+                            Inl(v) => |one, two| then(push_vals(us)(ts, e, v), r, since_pushed(k, a, us, ts, e, v, h, first(e, Inl(v), h, one)), two),
+                            Inr(y) => |one, two| carry(|r: Left(outs)| All_since(k, a, (returned(outs)(r)).snd), _, _, two, first(e, Inr(y), h, one))
+                        };
+                        on(x, go.proof.fst, go.proof.snd)
+                    },
+                    repeat(outs, ts, us, begin_, body_) with (body) => |e, r, h, go| rounds_keep::<Vals(us), Left(outs)>(|s, x| Native::Goes(D, Cons(us, outs), Table::push_all(us)(ts), body_)(push_vals(us)(ts, e, s), x), |s| All_since(k, a, listed(us)(s)), |r| All_since(k, a, (returned(outs)(r)).snd), |s, t, ok_, one| body(push_vals(us)(ts, e, s), Inl(t), since_pushed(k, a, us, ts, e, s, h, ok_), one), |s, r, ok_, one| body(push_vals(us)(ts, e, s), Inr(r), since_pushed(k, a, us, ts, e, s, h, ok_), one), go)(since_vals(k, a, e.vals, h, number_in(us, begin_))(_, numbers_there(e, us)(begin_))),
+                    call(outs, ts, f, xs, to) => |e, r, h, go| {
+                        let x = go.witness;
+                        let all = calls(f, _, x, go.proof.fst, since_vals(k, a, e.vals, h, number_in(f.params, xs))(_, numbers_there(e, f.params)(xs)));
+                        carry(|r: Left(outs)| All_since(k, a, (returned(outs)(r)).snd), _, _, go.proof.snd, carry(|p: Pair<Nat, List<Value>>| All_since(k, a, p.snd), _, _, (routes_say(outs, f.ways)(to, x, _, _, Refl())).symm, all))
+                    }
+                }
+            }
+
+            // # Routines that the program doesn't have
+            theorem asked_more(k: Lent, a: Value, l: Lent, x, y: Lent::Val(l), more: Exists<List<Linux::Request>>(|more| append((Lent::thing(l)(x)).asked, more) == (Lent::thing(l)(y)).asked), h: Since(k, a)(Value::mk(Ty::thing(l), x))): Since(k, a)(Value::mk(Ty::thing(l), y)) {
+                |is| {
+                    let e = h(is);
+                    ⟨append(e.witness, more.witness), (append_assoc(asked_of(a), e.witness, more.witness)).symm.trans((mapped(|xs: List<Linux::Request>| append(xs, more.witness), e.proof)).trans(more.proof))⟩
+                }
+            }
+
+            theorem ask_more(x: std::world::thing::Thing, r: Linux::Request): Exists<List<Linux::Request>>(|more| append(x.asked, more) == ((std::world::thing::Thing::ask(x, r)).snd).asked) {
+                match x {
+                    mk(answers, _) => match answers {
+                        Nil => ⟨[r], Refl()⟩,
+                        Cons(_, _) => ⟨[r], Refl()⟩
+                    }
+                }
+            }
+
+            theorem either_since(k: Lent, a: Value, ways: Ways(), b: Bool, yes, no: Left(ways), one: All_since(k, a, (returned(ways)(yes)).snd), two: All_since(k, a, (returned(ways)(no)).snd)): All_since(k, a, (returned(ways)(match b {
+                true => yes,
+                false => no
+            })).snd) {
+                match b {
+                    true => one,
+                    false => two
+                }
+            }
+
+            theorem linux_since(k: Lent, a: Value, c: LinuxCall): (v: Vals(LinuxCall::params(c))) → All_since(k, a, listed(LinuxCall::params(c))(v)) → All_since(k, a, (returned(LinuxCall::ways(c))(LinuxCall::done(c)(v))).snd) {
+                let No = |x: Value, no: is_thing(x.ty) == false| since_other(k, a, x, no);
+                match c {
+                    write(to) => match to {
+                        output => |v, h| (No(_, Refl()), (asked_more(k, a, Lent::output, v.fst, _, ask_more(v.fst, _), h.fst), ())),
+                        errors => |v, h| (No(_, Refl()), (asked_more(k, a, Lent::errors, v.fst, _, ask_more(v.fst, _), h.fst), ()))
+                    },
+                    receive => |v, h| (No(_, Refl()), (asked_more(k, a, Lent::input, v.fst, _, ask_more(v.fst, _), h.fst), (No(_, Refl()), ()))),
+                    open => |v, h| either_since(k, a, LinuxCall::ways(LinuxCall::open), leb(4096, len(v.snd.fst)), LinuxCall::answered(LinuxCall::open)(v), LinuxCall::refused(LinuxCall::open)(v), (No(_, Refl()), (asked_more(k, a, Lent::disk, v.fst, _, ask_more(v.fst, _), h.fst), ())), (No(_, Refl()), (h.fst, ()))),
+                    fetch => |v, h| either_since(k, a, LinuxCall::ways(LinuxCall::fetch), leb(3, BitVec::toNat(v.snd.fst)), LinuxCall::answered(LinuxCall::fetch)(v), LinuxCall::refused(LinuxCall::fetch)(v), (No(_, Refl()), (asked_more(k, a, Lent::disk, v.fst, _, ask_more(v.fst, _), h.fst), (No(_, Refl()), ()))), (No(_, Refl()), (h.fst, (No(_, Refl()), ())))),
+                    close => |v, h| either_since(k, a, LinuxCall::ways(LinuxCall::close), leb(3, BitVec::toNat(v.snd.fst)), LinuxCall::answered(LinuxCall::close)(v), LinuxCall::refused(LinuxCall::close)(v), (No(_, Refl()), (asked_more(k, a, Lent::disk, v.fst, _, ask_more(v.fst, _), h.fst), ())), (No(_, Refl()), (h.fst, ()))),
+                    more => |v, h| (No(_, Refl()), (asked_more(k, a, Lent::memory, v.fst, _, ask_more(v.fst.linux, _), h.fst), ()))
+                }
+            }
+
+            // If something comes back at all.
+            fn Came_since(k: Lent, a: Value, ws: Ways(), o: Option<Left(ws)>) → Sort {
+                match o {
+                    None => Unit,
+                    Some(x) => All_since(k, a, (returned(ws)(x)).snd)
+                }
+            }
+
+            theorem came_since(k: Lent, a: Value, ws: Ways(), b: Bool, x: Left(ws), h: All_since(k, a, (returned(ws)(x)).snd)): Came_since(k, a, ws, match b {
+                true => Some(x),
+                false => None
+            }) {
+                match b {
+                    true => h,
+                    false => ()
+                }
+            }
+
+            theorem given_since(k: Lent, a: Value, c: Given): (v: Vals(Given::params(c))) → All_since(k, a, listed(Given::params(c))(v)) → Came_since(k, a, Given::ways(c), Given::does(c)(v)) {
+                match c {
+                    asks(k2) => |v, h| came_since(k, a, LinuxCall::ways(k2), LinuxCall::duty(k2)(v), LinuxCall::done(k2)(v), linux_since(k, a, k2)(v, h)),
+                    copy => |v, _| (since_other(k, a, _, Refl()), ())
+                }
+            }
+
+            // What a function does stays true if its types are written otherwise.
+            fn Fun_since(k: Lent, a: Value, us: List<Ty>, ws: Ways(), d: Vals(us) → Option<Left(ws)>) → Sort { (v: Vals(us)) → All_since(k, a, listed(us)(v)) → Came_since(k, a, ws, d(v)) }
+
+            theorem moved_since(k: Lent, a: Value, us, us2: List<Ty>, ws, ws2: Ways(), p: Option<us == us2>, q: Option<ws == ws2>, d: Vals(us) → Option<Left(ws)>, h: Fun_since(k, a, us, ws, d)): (d2: Vals(us2) → Option<Left(ws2)>) → moved_does(us, us2, ws, ws2, p, q, d) == Some(d2) → Fun_since(k, a, us2, ws2, d2) {
+                match p {
+                    None => |d2, no| Option::none_ne_some(d2, no, _),
+                    Some(p) => match q {
+                        None => |d2, no| Option::none_ne_some(d2, no, _),
+                        Some(q) => {
+                            have one: Fun_since(k, a, us2, ws, carry(|a: List<Ty>| Vals(a) → Option<Left(ws)>, us, us2, p, d)) = J(|us2: List<Ty>, p: us == us2| Fun_since(k, a, us2, ws, carry(|a: List<Ty>| Vals(a) → Option<Left(ws)>, us, us2, p, d)), h, p);
+                            have two: Fun_since(k, a, us2, ws2, carry(|w: Ways()| Vals(us2) → Option<Left(w)>, ws, ws2, q, carry(|a: List<Ty>| Vals(a) → Option<Left(ws)>, us, us2, p, d))) = J(|ws2: Ways(), q: ws == ws2| Fun_since(k, a, us2, ws2, carry(|w: Ways()| Vals(us2) → Option<Left(w)>, ws, ws2, q, carry(|a: List<Ty>| Vals(a) → Option<Left(ws)>, us, us2, p, d))), one, q);
+                            |d2, is| carry(Fun_since(k, a, us2, ws2), _, _, Option::some_inj(_, _, is), two)
+                        }
+                    }
+                }
+            }
+
+            theorem gives_since(k: Lent, a: Value, f: Native::Routine, v: Vals(f.params), x: Left(f.ways), h: Gives(f, given(f), v, x), all: All_since(k, a, listed(f.params)(v))): All_since(k, a, (returned(f.ways)(x)).snd) {
+                have by_side: (o: Option<Given>) → Gives(f, given_as(o, f), v, x) → All_since(k, a, (returned(f.ways)(x)).snd) = |o| match o {
+                    None => |no| false_elim(no),
+                    Some(c) => {
+                        have each: (d: Option<Vals(f.params) → Option<Left(f.ways)>>) → given_as(Some(c), f) == d → Gives(f, d, v, x) → All_since(k, a, (returned(f.ways)(x)).snd) = |d| match d {
+                            None => |_, no| false_elim(no),
+                            Some(d) => |is, h| carry(Came_since(k, a, f.ways), _, _, h, moved_since(k, a, Given::params(c), f.params, Given::ways(c), f.ways, _, _, Given::does(c), given_since(k, a, c))(d, is, v, all))
+                        };
+                        each(given_as(Some(c), f), Refl())
+                    }
+                };
+                by_side(Given::named(f.name), h)
+            }
+
+            // # The second entrance of a routine
+            // What comes back are words, and the memory. Nobody was asked for more there.
+            theorem since_out(k: Lent, a: Value, s: Space, start: BitVec(64), held: Since(k, a)(Value::mk(the_memory, s)), us: List<Ty>, ok: words_then(us) == true): (v: Vals(us)) → All_since(k, a, listed(way_out(us))(values_out(s, start, us)(v))) {
+                match us {
+                    Nil => |_| (),
+                    Cons(u, _) with (ih) => match u {
+                        buffer(w) => match w {
+                            w64 => |_| (held, ()),
+                            w8 => impossible_ft(ok),
+                            w16 => impossible_ft(ok),
+                            w32 => impossible_ft(ok)
+                        },
+                        word(_) => |v| (since_other(k, a, _, Refl()), ih(ok)(v.snd)),
+                        bit => |v| (since_other(k, a, _, Refl()), ih(ok)(v.snd)),
+                        thing(_) => impossible_ft(ok),
+                        owning(_) => impossible_ft(ok),
+                        lanes(_, _) => impossible_ft(ok)
+                    }
+                }
+            }
+
+            theorem since_ways_out(k: Lent, a: Value, s: Space, start: BitVec(64), held: Since(k, a)(Value::mk(the_memory, s)), ways: Ways(), ok: all_ways(ways) == true): (r: Left(ways)) → All_since(k, a, (returned(native::entrance::Native::ways_out(ways))(outcome_out(s, start, ways)(r))).snd) {
+                match ways {
+                    Nil => |no| false_elim(no),
+                    Cons(us, rest) with (ih) => |r: Or<Vals(us), Left(rest)>| {
+                        let both = Bool::and_true_split(_, _, ok);
+                        match r {
+                            Inl(v) => since_out(k, a, s, start, held, us, both.left)(v),
+                            Inr(y) => ih(both.right)(y)
+                        }
+                    }
+                }
+            }
+
+            theorem opens_since(k: Lent, a: Value, D: Does(), f: Native::Routine, v: Vals(f.params), x: Left(f.ways), h: Opens(D, f, v, x)): All_since(k, a, listed(f.params)(v)) → All_since(k, a, (returned(f.ways)(x)).snd) {
+                opens_each(D, |f, v, x| All_since(k, a, listed(f.params)(v)) → All_since(k, a, (returned(f.ways)(x)).snd), |e, name, is_, v, x, h, all| {
+                    let t = entrance_types(name, Entrance::params(e), native::entrance::Native::ways_out(e.ways), e, is_);
+                    carry(|x: Left(native::entrance::Native::ways_out(e.ways))| All_since(k, a, (returned(native::entrance::Native::ways_out(e.ways))(x)).snd), _, _, h.proof.is_, since_ways_out(k, a, v.fst, v.snd.fst, all.fst, e.ways, (Bool::and_true_split(_, _, t.fine)).right)(h.witness))
+                }, f)(v, x, h)
+            }
+
+            // **For any program and any depth of calls.**
+            theorem runs_since(k: Lent, a: Value, p: Program(), depth: Nat): Calls_since(k, a, RunsTo(p, depth)) {
+                match depth {
+                    Zero => |_, _, _, no, _| false_elim(no),
+                    Succ(d) with (ih) => |f, v, x, h, all| {
+                        have by_side: (b: Option<Code(f.ways, Table::of_list(f.params))>) → RunsOnce(RunsTo(p, d), f, b, v, x) → All_since(k, a, (returned(f.ways)(x)).snd) = |b| match b {
+                            None => |h| match h {
+                                Inl(h) => gives_since(k, a, f, v, x, h, all),
+                                Inr(h) => opens_since(k, a, RunsTo(p, d), f, v, x, h.snd)(all)
+                            },
+                            Some(c) => |h| code_since(k, a, RunsTo(p, d), ih, f.ways, Table::of_list(f.params), c)(start(f.params, v), x, since_pushed(k, a, f.params, Table::empty(), no_values(), v, |v, x, no| nothing_there::<Value>(v, x, no, _), all), h)
+                        };
+                        by_side(p(f), h)
+                    }
+                }
+            }
+        }
+    }
+}

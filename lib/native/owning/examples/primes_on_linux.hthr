@@ -9,9 +9,10 @@
 // memory. The step (`in_memory`) puts the memory in, and here that is the one that asks Linux. So no number says how much
 // there may be. `start` is what Linux starts: if the program ran out, it says so.
 //
-// It runs: 95 primes, two calls of `mmap`, and `out of memory` with status 71 if Linux refuses one of them. That the
-// program after the step prints what the one before prints is `Step_right` (`memory_says`), which isn't proved yet. To have
-// the file, see `examples/primes/file`. It takes 402 million steps, and is called `Native::Owning::Blocks::outcome` here.
+// It runs: 95 primes, two calls of `mmap`, and `out of memory` with status 71 if Linux refuses one of them. The step is
+// proved for any memory whose four routines are compiled (`proofs/step_right`), and `growing_in_code` has them for this
+// one. The theorem that puts the two together for this file isn't written yet. To have the file, see
+// `examples/primes/file`. It takes 402 million steps, and is called `Native::Owning::Blocks::outcome` here.
 import std::std;
 import std::core;
 import std::num::nat;

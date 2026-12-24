@@ -2,7 +2,6 @@
 //! copy the indices, then return only the slots they inherited.
 use super::{lend::Ending, *};
 use s::Stmt;
-use heather_k1::hash::HashSet;
 
 impl Arena {
     /// A `let` in front of others in a block, as `closed_block` writes it:
@@ -16,26 +15,6 @@ impl Arena {
     }
 }
 
-/// The value of each `let`, and its type.
-type Lets = Vec<(E, E)>;
-
-/// Where the values of some `let`s are used.
-#[derive(Default)]
-struct Uses {
-    values: Vec<E>,
-    /// Whether to look for it. A type or a function costs nothing to compute.
-    wanted: Vec<bool>,
-    /// Whether it needs a variable.
-    bound: Vec<bool>,
-    /// The values as they are written under so many binders.
-    shifted: Vec<HashMap<E, usize>>,
-    seen: HashSet<(E, u32, Runs)>,
-}
-
-/// How often a place in a function runs each time that the function does.
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
-enum Runs { Once, Often }
-
 impl Arena {
     /// The value `x` after these `let`s, each with its value and its type:
     /// `(λ _: T. x)(v)`. If there are earlier ones, it is
@@ -47,7 +26,6 @@ impl Arena {
         // Uses share the actual value. Keep even discarded versions and
         // unused proofs in the term so K1 checks deferred conversions.
         let Some((&(value, ty), before)) = lets.split_last() else { return Ok(x) };
-        self.has_lets = true;
         let mut f = self.shift(x, 1)?;
         f = self.put(Lam(ty, f))?;
         if !before.is_empty() {
@@ -64,148 +42,6 @@ impl Arena {
             f = self.put(App(f, all))?;
         }
         self.put(App(f, value))
-    }
-
-    /// The `let`s in front of a term, as [Self::after_lets] writes them.
-    fn lets_before(&mut self, x: E) -> Result<Option<(Lets, E)>> {
-        let App(f, value) = self.get(x) else { return Ok(None) };
-        let (f, mut rest) = match self.get(f) {
-            App(f, all) if let Lam(unit, inner) = self.get(f) && matches!(self.get(unit), Unit(_)) && !self.mentions(inner, 0, 0)? => (inner, Some(all)),
-            _ => (f, None),
-        };
-        // It stands for variables that nothing mentions.
-        let any = E::NAT;
-        let Lam(ty, body) = self.get(f) else { return Ok(None) };
-        if self.mentions(body, 0, 0)? { return Ok(None) }
-        let (mut lets, last) = (vec![], if rest.is_some() { (value, self.sub(ty, any)?) } else { (value, ty) });
-        while let Some(all) = rest && let Some((f, v, others)) = self.earlier_let(all) {
-            let Lam(ty, _) = self.get(f) else { return Ok(None) };
-            lets.push((v, ty));
-            rest = Some(others);
-        }
-        lets.push(last);
-        let mut body = self.sub(body, any)?;
-        if rest.is_some() { body = self.sub(body, any)?; }
-        Ok(Some((lets, body)))
-    }
-
-    /// `x` with a variable for each `let` that is used where it runs often, such
-    /// as in `λ i => rows[i]`. The kernel remembers a value only for the same
-    /// variables around it, so it would compute it again for each `i`.
-    pub(super) fn bind_lets(&mut self, module: &Module, x: E, memo: &mut HashMap<E, E>, d: usize) -> Result<E> {
-        self.tick(d)?;
-        if let Some(&y) = memo.get(&x) { return Ok(y) }
-        // Each value is part of those after it. From the first one on, none is deep.
-        let before = self.lets_before(x)?;
-        if let Some((lets, _)) = &before {
-            for &(v, _) in lets { self.bind_lets(module, v, memo, d + 1)?; }
-        }
-        let node = self.get(x).map(|y, _| self.bind_lets(module, y, memo, d + 1))?;
-        let mut y = self.put(node)?;
-        let now = if y == x { before } else { self.lets_before(y)? };
-        if let Some((lets, body)) = now {
-            let mut uses = Uses { bound: vec![false; lets.len()], ..Uses::default() };
-            for &(v, ty) in &lets {
-                uses.values.push(v);
-                uses.wanted.push(self.loose(v) != 0 && matches!(self.get(v), App(..)) && !matches!(self.get(ty), Sort(_)));
-            }
-            if uses.wanted.contains(&true) {
-                for &(v, _) in &lets { self.note_uses(module, v, 0, Runs::Once, &mut uses)?; }
-                self.note_uses(module, body, 0, Runs::Once, &mut uses)?;
-            }
-            if uses.bound.contains(&true) {
-                let (mut after, mut rest) = (vec![], body);
-                for (&(v, ty), &bound) in lets.iter().zip(&uses.bound).rev() {
-                    if !bound { after.insert(0, (v, ty)); continue }
-                    rest = self.after_lets(&after, rest)?;
-                    after.clear();
-                    let body = self.in_place_of(v, rest)?;
-                    let f = self.put(Lam(ty, body))?;
-                    rest = self.put(App(f, v))?;
-                }
-                y = self.after_lets(&after, rest)?;
-            }
-        }
-        memo.insert(x, y);
-        Ok(y)
-    }
-
-    /// Whether an arm of this match runs once each time that the match does.
-    /// Those of a recursion run for each part of the value.
-    fn runs_arms_once(&self, module: &Module, head: solve::Node) -> bool {
-        matches!(head, Rec(id, _) if module.recursors.get(&id).is_some_and(|f| !module.families[f].co && !module.families[f].recursive()))
-    }
-
-    /// Whether anything in `x` can run more than once: a function that isn't an
-    /// arm of a match or given its argument right there.
-    pub(super) fn repeats(&mut self, module: &Module, x: E) -> Result<bool> {
-        let mut seen = HashSet::default();
-        // With whether the body of the first `λ`s runs once.
-        let mut todo = vec![(x, true)];
-        while let Some((mut x, once)) = todo.pop() {
-            while once && let Lam(_, body) = self.get(x) { x = body; }
-            if !seen.insert(x) { continue }
-            self.tick(0)?;
-            match self.get(x) {
-                Lam(..) => return Ok(true),
-                App(..) => {
-                    let (head, args) = self.head_args(x);
-                    let arms = self.runs_arms_once(module, head);
-                    todo.extend(args.into_iter().map(|y| (y, arms)));
-                    let mut f = x;
-                    while let App(g, _) = self.get(f) { f = g; }
-                    todo.push((f, true));
-                }
-                node => { node.map(|y, _| { todo.push((y, false)); Ok(y) })?; }
-            }
-        }
-        Ok(false)
-    }
-
-    /// Find the `wanted` values in `x` that are at a place that can run often.
-    fn note_uses(&mut self, module: &Module, x: E, depth: u32, runs: Runs, uses: &mut Uses) -> Result<()> {
-        self.tick(depth as usize)?;
-        // The values have variables from outside, so a term without one has none of them.
-        if self.loose(x) <= depth || !uses.seen.insert((x, depth, runs)) { return Ok(()) }
-        if runs == Runs::Often {
-            while uses.shifted.len() <= depth as usize {
-                let k = uses.shifted.len() as u32;
-                let mut here = HashMap::default();
-                for (i, &v) in uses.values.iter().enumerate().filter(|&(i, _)| uses.wanted[i]) { here.insert(self.shift(v, k)?, i); }
-                uses.shifted.push(here);
-            }
-            // It will be computed once, with everything in it.
-            if let Some(&i) = uses.shifted[depth as usize].get(&x) { uses.bound[i] = true; return Ok(()) }
-        }
-        match self.get(x) {
-            App(..) => {
-                let (head, args) = self.head_args(x);
-                let args = args.to_vec();
-                let arms = self.runs_arms_once(module, head);
-                for y in args { self.note_part(module, y, arms, depth, runs, uses)? }
-                // `(λ y. b)(v)` runs `b` once.
-                let mut f = x;
-                while let App(g, _) = self.get(f) { f = g; }
-                self.note_part(module, f, true, depth, runs, uses)
-            }
-            _ => self.note_part(module, x, false, depth, runs, uses),
-        }
-    }
-
-    /// A part of a call. If it runs `once`, that holds for the bodies of its first `λ`s.
-    fn note_part(&mut self, module: &Module, mut x: E, once: bool, mut depth: u32, runs: Runs, uses: &mut Uses) -> Result<()> {
-        while once && let Lam(ty, body) = self.get(x) {
-            self.note_uses(module, ty, depth, runs, uses)?;
-            (x, depth) = (body, depth + 1);
-        }
-        match self.get(x) {
-            App(..) => self.note_uses(module, x, depth, runs, uses),
-            Lam(ty, body) => {
-                self.note_uses(module, ty, depth, runs, uses)?;
-                self.note_uses(module, body, depth + 1, Runs::Often, uses)
-            }
-            node => node.map(|y, under| { self.note_uses(module, y, depth + under, runs, uses)?; Ok(y) }).map(|_| ()),
-        }
     }
 
     /// `x` one binder further in, with that variable in the place of `v`.

@@ -6,8 +6,10 @@ use std::rc::Rc;
 /// How to write the recursive call in a function's body as a call again.
 /// `subject` is the argument that recursion goes down on, `extra` are the
 /// arguments that follow the recursor. The type of the subject has `index`.
+/// The function has so many `params`. A call can have more arguments, if it
+/// gives a function.
 #[derive(Clone)]
-pub(super) struct Fold { subject: usize, extra: Vec<usize>, index: Option<usize> }
+pub(super) struct Fold { subject: usize, extra: Vec<usize>, index: Option<usize>, params: usize }
 
 /// What a function's body starts with, below its parameters.
 #[derive(Clone)]
@@ -544,7 +546,7 @@ impl Ground<'_, '_, '_> {
 
     /// The function `id` at `part`, as a function of what follows the recursor.
     fn recalled(&mut self, id: u32, levels: u32, fold: &Fold, all: &[Local], part: Local) -> Result<Option<Local>> {
-        let mut args = all.to_vec();
+        let mut args = all[..all.len().min(fold.params)].to_vec();
         args[fold.subject] = part;
         if let Some(i) = fold.index {
             let Some(ty) = self.type_of(part)? else { return Ok(None) };
@@ -672,7 +674,7 @@ impl Ground<'_, '_, '_> {
         for &i in extra.iter().chain([&subject]).chain(&index) {
             for &x in &prefix { if self.el.a.depends_on(x, n - 1 - i as u32, 0)? { return Ok(None) } }
         }
-        Ok(Some(Fold { subject, extra, index }))
+        Ok(Some(Fold { subject, extra, index, params: n as usize }))
     }
 
     fn is_wrapper(&self, x: Local) -> bool {
