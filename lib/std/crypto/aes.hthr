@@ -449,14 +449,14 @@ namespace Aes {
         }
     }
 
-    theorem cipher_is({ nr: Nat }, w: Buffer(Word, mul(4, nr + 1)), input: State): cipher(input, w) == last_round(after(w, input, nr - 1, by omega), round_key(w, nr, by omega)) {
-        have rounds: ∀ there: nr - 1 <= nr, Loop::run(cipher::loop(w), (0, add_round_key(input, round_key(w, 0, by omega)))) == after(w, input, nr - 1, there) :=
-            Loop::count_rule(cipher::loop(w), Refl(), λ k s => ∀ there: k <= nr, s == after(w, input, k, there), λ k s h so_far there => cong_fn(λ t => round(t, round_key(w, k + 1, by omega)), so_far(by omega)), _, λ there => Refl());
-        cong_fn(λ s => last_round(s, round_key(w, nr, by omega)), rounds(by omega))
-    }
-
     theorem same_at({ nr: Nat }, f: (i: Nat) → i <= nr → State, { i, j: Nat }, e: i = j): ∀ a: i <= nr, ∀ b: j <= nr, f(i, a) == f(j, b) {
         J(λ j _ => ∀ a: i <= nr, ∀ b: j <= nr, f(i, a) == f(j, b), λ a b => cong_fn(f(i), le_unique(_, _, a, b)), e)
+    }
+
+    theorem cipher_is({ nr: Nat }, w: Buffer(Word, mul(4, nr + 1)), input: State, a: nr - 1 <= nr, b: nr <= nr): cipher(input, w) == last_round(after(w, input, nr - 1, a), round_key(w, nr, b)) {
+        have rounds: ∀ there: nr - 1 <= nr, Loop::run(cipher::loop(w), (0, add_round_key(input, round_key(w, 0, by omega)))) == after(w, input, nr - 1, there) :=
+            Loop::count_rule(cipher::loop(w), Refl(), λ k s => ∀ there: k <= nr, s == after(w, input, k, there), λ k s h so_far there => cong_fn(λ t => round(t, round_key(w, k + 1, by omega)), so_far(by omega)), _, λ there => Refl());
+        eq_congr(cong_fn(last_round, rounds(a)), same_at(round_key(w), Refl(), _, _))
     }
 
     theorem after_one_more({ nr: Nat }, w: Buffer(Word, mul(4, nr + 1)), input: State, k: Nat, a: Succ(k) <= nr, b: k <= nr, c: k + 1 <= nr): after(w, input, Succ(k), a) == round(after(w, input, k, b), round_key(w, k + 1, c)) {
@@ -466,7 +466,7 @@ namespace Aes {
     theorem inv_cipher_cipher({ nr: Nat }, w: Buffer(Word, mul(4, nr + 1)), input: State): inv_cipher(cipher(input, w), w) == input {
         let state := after(w, input);
         let last := round_key(w, nr, by omega);
-        have start: add_round_key(cipher(input, w), last) == halfway(state(nr - 1, by omega)) := chain(cong_fn(λ s => add_round_key(s, last), cipher_is(w, input)), add_twice(_, last));
+        have start: add_round_key(cipher(input, w), last) == halfway(state(nr - 1, by omega)) := chain(cong_fn(λ s => add_round_key(s, last), cipher_is(w, input, _, _)), add_twice(_, last));
         // Before its round `i`, `nr - 1 - i` rounds of the cipher are left.
         have rounds: ∀ k: Nat, ∀ left: k + (nr - 1) = nr - 1, ∀ there: k <= nr, Loop::run(inv_cipher::loop(w), (0, add_round_key(cipher(input, w), last))) == halfway(state(k, there)) :=
             Loop::count_rule(inv_cipher::loop(w), Refl(), λ i s => ∀ k: Nat, ∀ left: k + i = nr - 1, ∀ there: k <= nr, s == halfway(state(k, there)), λ i s h so_far k left there => {

@@ -110,6 +110,9 @@ namespace Lanes({ n: Nat }) {
 }
 
 // # From one place to `n`
+// Place `j` of a block is a place. This fact has a name, since statements contain it.
+theorem Lanes::in_block({ i, j, n, m: Nat }, there: i + n <= m, less: j < n): i + j < m { by omega }
+
 // `block(i)` holds the values for the places from `i` on.
 fn Gives<A>(n, m: Nat, value: (i: Nat) → i < m → A, block: (i: Nat) → i + n <= m → Lanes(n, A)) → Sort {
     ∀ i, j: Nat, ∀ there: i + n <= m, ∀ h: i + j < m, j < n → nth((block(i, there)).items, j) = Some(value(i + j, h))
@@ -118,8 +121,8 @@ fn Gives<A>(n, m: Nat, value: (i: Nat) → i < m → A, block: (i: Nat) → i + 
 namespace Gives<A>(n, m: Nat) {
     theorem all(x: A): Gives(n, m, λ _ _ => x, λ _ _ => Lanes::all(n, x)) { λ i j there h less => nth_replicate(x, n, j, less) }
 
-    theorem of(value: (i: Nat) → i < m → A): Gives(n, m, value, λ i there => Lanes::of(n, λ j less => value(i + j, by omega))) {
-        λ i j there h less => chain(nth_list_of(n, λ j less => value(i + j, by omega), j, less), cong_fn(λ g => Some(value(i + j, g)), le_unique(_, _, _, h)))
+    theorem of(value: (i: Nat) → i < m → A): Gives(n, m, value, λ i there => Lanes::of(n, λ j less => value(i + j, Lanes::in_block(there, less)))) {
+        λ i j there h less => chain(nth_list_of(n, λ j less => value(i + j, Lanes::in_block(there, less)), j, less), cong_fn(λ g => Some(value(i + j, g)), le_unique(_, _, _, h)))
     }
 
     // Whatever proves that the places are there.

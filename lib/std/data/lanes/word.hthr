@@ -76,7 +76,7 @@ namespace Lanes<A>(n, t, m: Nat, some: 0 < n, fits: m < pow(2, 64), { op: A → 
 namespace Lanes {
     // Going over the numbers below `m`, with `n` totals side by side.
     fn count_by<A>(n, m: Nat, some: 0 < n, fits: m < pow(2, 64), op: A → A → A, unit: A, value: (i: Nat) → i < m → A, start: A) → A {
-        count_gathered(n, n, m, some, fits, op, unit, λ x => x, value, λ i there => of(n, λ j less => value(i + j, by omega)), start)
+        count_gathered(n, n, m, some, fits, op, unit, λ x => x, value, λ i there => of(n, λ j less => value(i + j, in_block(there, less))), start)
     }
 
     // Going over a list. `f` is what is added for an item.

@@ -119,13 +119,13 @@ theorem Lanes::write_by_written<A>(n, m: Nat, some: 0 < n, { value: (i: Nat) →
 
 namespace Lanes {
     // The new values for `n` places, one lane at a time. A compiler takes this apart with the equations about `of`.
-    fn change<A>(n, m: Nat, value: (i: Nat) → i < m → A → A, i: Nat, there: i + n <= m, now: Lanes(n, A)) → Lanes(n, A) { of(n, λ j less => value(i + j, by omega, now.lane(j, less))) }
+    fn change<A>(n, m: Nat, value: (i: Nat) → i < m → A → A, i: Nat, there: i + n <= m, now: Lanes(n, A)) → Lanes(n, A) { of(n, λ j less => value(i + j, in_block(there, less), now.lane(j, less))) }
 
     theorem change_gives<A>(n, m: Nat, value: (i: Nat) → i < m → A → A): GivesNew(n, m, value, change(n, m, value)) {
         λ b i j there h less => {
             let now := present(n, b, i, there);
             have same: now.lane(j, less) = Buffer::get(m, b, i + j, h) := at_of_nth(_, _, _, _, chain(nth_load(b.items, i, n, le_trans(_, _, _, there, b.room), j, less), at_nth(b.items, i + j, _)));
-            chain(nth_list_of(n, λ j less => value(i + j, by omega, now.lane(j, less)), j, less), binary(λ g x => Some(value(i + j, g, x)), _, _, _, _, le_unique(_, _, _, h), same))
+            chain(nth_list_of(n, λ j less => value(i + j, in_block(there, less), now.lane(j, less)), j, less), binary(λ g x => Some(value(i + j, g, x)), _, _, _, _, le_unique(_, _, _, h), same))
         }
     }
 }
@@ -143,7 +143,7 @@ namespace Loop {
 
     // `out[i] := value(i)`
     theorem write_in_lanes<A>(n, m: Nat, some: 0 < n, out: Buffer(A, m), { value: (i: Nat) → i < m → A }, { there: ∀ i: Nat, i < m → i < m }, fits: m < pow(2, 64)):
-        Loop::run(Loop::count(m, λ i out h => Buffer::set(m, out, i, value(i, h), there(i, h))), (0, out)) = Lanes::write_by(n, m, some, fits, λ i h _ => value(i, h), λ i there _ => Lanes::of(n, λ j less => value(i + j, by omega)), out)
+        Loop::run(Loop::count(m, λ i out h => Buffer::set(m, out, i, value(i, h), there(i, h))), (0, out)) = Lanes::write_by(n, m, some, fits, λ i h _ => value(i, h), λ i there _ => Lanes::of(n, λ j less => value(i + j, Lanes::in_block(there, less))), out)
     {
         change_in_lanes(n, m, some, out, λ i h _ => value(i, h), here := λ i h => h, fits)
     }
