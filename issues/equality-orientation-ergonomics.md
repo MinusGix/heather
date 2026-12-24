@@ -106,7 +106,7 @@ the same one that `h.symm` and `calc` use. The kernel knows nothing of it. If th
 Where neither fits, the error is the one of the straight way. `crates/k1-cli/tests/turned.rs` says what isn't turned: an equation with an open side, one inside an
 implication, other relations, and what `rw` takes.
 
-**What it costs.** Nothing for `lib/std` as it is: the elaborator and the kernel take the same number of steps as before. Then a script took out turns in a copy of `lib/std`,
+**What it costs**, measured on `440496b74`. Nothing for `lib/std` as it is: the elaborator and the kernel take the same number of steps as before. Then a script took out turns in a copy of `lib/std`,
 of the forms `sym(_, _, h)` and `flip(h)`, and kept what still checked. 370 of 908 can go, so 41 %. That copy takes about 3 % more CPU time, 6 % more in its declarations.
 Twenty declarations take 84 % of the difference, most of them in `std::memory::heap`: `hidden_more` goes from 0.5 to 370 ms. There the turn stood in `trans(_, _, _, sym(_, _, h), g)`.
 One side is still open when `h` is looked at, and it takes long to find that `after.away(q)` isn't `s.away(q)`, because both unfold to the bits of a word. So:
