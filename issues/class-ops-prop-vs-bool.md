@@ -26,6 +26,10 @@ has the way from left to right (`filter_member`), and `Bool` in it.
 - Whether it can be tested is separate evidence (`Decide`), which an `if` finds by itself.
 - `Bool` is for data, and for when Booleans are the subject.
 
+On 24 December 2026 Minus said it again about finite sets: "ideally we would rarely have to think of the distinction for these obviously decidable props". So it is `a ∈ s` or `s.Has(a)`, and not `s.has(a) = true`
+([[finite-set-notation]]). `lib/std` has `= true` 1,970 times in 197 files. [[bool-as-proposition]] sorts them, and
+proposes that a test without a proposition can be written as it is in a statement: `h: g.edge(a, b)`.
+
 ## What should happen
 
 `filter`, `any`, `count`, `find` and the like accept every condition that `if` accepts, and their theorems speak about the condition: `Mem(a, filter(xs, p)) ↔ Mem(a, xs) ∧ p(a)`.

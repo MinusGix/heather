@@ -44,6 +44,14 @@ theorem Deriv::sub<K: OrderedField>(hf: Deriv(d, f, p), hg: Deriv(d, g, q)): Der
 | Trailing commas | Present when there is one item per line, and absent otherwise. |
 | Constructors | `SquashOut::mk(x)` or `SquashOut { out: x }`. `MkSquashOut` doesn't exist any more. Pairs are `(a, b)`, and proofs of `∧`, `↔` and `∃` are `⟨p, q⟩`. |
 | Names | `Trunc::exit`, not `Trunc_exit`. What belongs to a type or a construction is in its namespace. |
+| Calls | A function that is called has its `()`: `it.next()`, `xs.partition()`, `xs.len()`. A field has none: `p.fst`. A proof has none either: `h.symm`, `hf.neg` ("Proofs are effectively non-data/non-computed", Minus, 2026-12-24). With nothing before the dot it is the same: `Vec::new()`. |
+| Before the dot | What a function is mostly about: `xs.map(f)`, `n.range()`, `x.dot(y)`. `gcd(a, b)` and `a.gcd(b)` are both fine. `max(a, b, c)` stays flat if it takes any number of them. What makes a value is named after its type: `Matrix::of(rows)`. |
+| Turning and joining equations | `h.symm` and `h.trans(g)`, one name each. |
+| "For all `i` below `m`" | `∀ i < m, …` ([[bounded-forall]]). |
+| A test in a statement | `g.edge(a, b)` where a proposition is expected means that it is true ([[bool-as-proposition]]). |
+| Parameters of a type | What the entries are comes before the sizes: `Matrix<K, m, n>`. |
+| An entry | `A[i, j]`, and `x[i]` in a vector. |
+| Code in documents | Follows the same rules as the library, also in sketches: `a * b` and `1`, not `M.mul(a, b)` and `M.one`. |
 
 The notes from July that give `let x = …` are out of date.
 
@@ -67,6 +75,11 @@ started) or **discuss**.
 | `⊕` for exclusive or, and `^` only for powers | done | [[bitvec-xor-complement-symbols]] |
 | `ℕ` as a second way to write `Nat` | done. Goals print `Nat` | [[k1-math-notation]] |
 | `x / y` and `x⁻¹` for an ordered field, and `by positivity` | done, see [the design](../language/division-design.md). Used all through `std/algebra` and `std/analysis` | [[k1-math-notation]] |
+| `*` on `ℕ` computes: `3 * 5 = 15 { Refl() }` | done | [[nat-times-sealed-in-refl]] |
+| `d ∣ n` for "divides", on any type with an instance of `Divisibility`. `a ≡ b (mod n)` is open | done | [[divides-and-congruence-notation]] |
+| `λ => e` for a function of `Unit` | done | |
+| `A * B` for two types, `Aᵀ` and `A[i, j]`, as a library declares them | done, see [the design](../language/class-notation-design.md). The matrices themselves are [planned](matrices-design.md) | [[matrix-symbols]] |
+| The body of `∑ i < n` knows that `i < n` | done. Whether `∑ i < len(xs), xs[i]` should write its own `else 0` is a question for Minus | [[sum-body-knows-its-range]] |
 | `(a, b)` for `Pair<A, B>` | open | [[k1-anonymous-constructor-literals]] |
 | `∃ x, P(x)` without writing the type | open | [[proposition-operators]] |
 
@@ -78,12 +91,13 @@ started) or **discuss**.
 | `ring` over `≈`, for any class with the laws, using equations | done | [[ring-for-any-class]] |
 | `apply f(…); rest`, and goals by name: `f(?h); ?h := p;` | done, see [the design](../language/working-on-goals-design.md) | [[k1-open-goals]] |
 | One tactic in every case, `match x { _ => t }`, with every failure listed | done | [[k1-open-goals]] |
+| An arm of `match x` changes every fact that mentions `x`, without `generalizing` | done. Taking the word out of `lib/` is part of [the spelling pass](spelling-pass.md) | |
 | `induct f(x)`, one goal for each branch of `f` | later, with verified programs. Refused until then | [[k1-open-goals]] |
 | A tactic for bounds: `\|x\| <= a` and `\|y\| <= b` give `\|x * y\| <= a * b` | open | [[k1-math-notation]] |
 | `linarith` for any ordered ring, using what is in scope and `linarith(h, g)` | done | [[ring-for-any-class]] |
 | `linarith` for a plain `Order`, without `+` | done | [[ring-for-any-class]] |
 | Theorems that find their arguments and proofs in scope | done, see [the design](../language/proofs-from-scope-design.md); used in `derivative.hthr` | [[proofs-from-the-context]] |
-| `rw(h); p` in any goal, and along `≈` with `register rw` | done. Used in `std/algebra`; the other uses of `J` go folder by folder, see [the spelling pass](spelling-pass.md#not-in-the-pass) | [[rewrite-on-any-goal]] |
+| `rw(h); p` in any goal, and along `≈` with `register rw` | done. Used in `std/algebra`; each part of a call changes along the `≈` of its own type, and `by rw(h)` closes `x ≈ y`; the other uses of `J` go folder by folder, see [the spelling pass](spelling-pass.md#not-in-the-pass) | [[rewrite-on-any-goal]] |
 | Goals print in the spelling we write | after the formatter pass | [[one-spelling-pass]] |
 
 ### Classes and arguments
@@ -143,6 +157,126 @@ The verdict: a lot better, and still clearly work to do. What came out of it:
 | The bounds bundled into the derivative | discuss, tried and works |
 | One name for the seven arguments of a step in `Nearby` | done: `Step(d, x, y, h)`, with the points outside |
 | `f * g` for functions | done, [[functions-written-pointwise]] |
+
+## Minus's reading of matrix.hthr, 2026-12-24
+
+The verdict: it mostly looks good, with a ton of small things that are wonky, and it could do with more comments. This
+is the whole list, in three parts.
+
+- Before: [matrix.hthr](../../lib/std/linear/matrix.hthr), as Minus read it.
+- After: [5-after.hthr](matrices/5-after.hthr), the whole file as it would look by these rules. What is open is in
+  [questions 400 and 404](../questions.md#400-and-404-how-library-code-is-written). It is a trial. Nothing in `lib/` has changed, and it is **not checked yet**.
+
+Three pieces of it:
+
+```heather
+// before
+struct Matrix<m: ℕ, n: ℕ, K> { entry: ℕ → ℕ → K }
+
+fn all_long<K>(rows: List<List<K>>, n: ℕ) → Bool {
+    match rows {
+        Nil => true,
+        Cons(row, rest) => same(len(row), n) && all_long(rest, n),
+    }
+}
+
+fn of<K: Semiring>(rows: List<List<K>>, equal: all_long(rows, width(rows)) = true := by ground) → Matrix<len(rows), width(rows), K> {
+    Matrix { entry: λ i j => or_pad(nth(or_pad(nth(rows, i), Nil), j), 0) }
+}
+
+// after, and `all_long` is gone
+struct Matrix<K, m: ℕ, n: ℕ> { entry: ℕ → ℕ → K }
+
+fn of<K: Semiring>(rows: List<List<K>>, equal: rows.all(λ row => row.len() == rows.width()) = true := by ground) → Matrix<K, rows.len(), rows.width()> {
+    Matrix { entry: λ i j => rows.get(i).unwrap_or([]).get(j).unwrap_or(0) }
+}
+```
+
+```heather
+// before
+theorem Matrix::mul_at<K: Semiring>({ m, n, p: ℕ }, A: Matrix<m, n, K>, B: Matrix<n, p, K>, i, j: ℕ, row: i < m, column: j < p):
+    (A * B).at(i, j) = dot(A.row(i), B.column(j))
+
+// after
+theorem Matrix::mul_at<K: Semiring>({ m, n, p: ℕ }, A: Matrix<K, m, n>, B: Matrix<K, n, p>, i, j: ℕ, row: i < m, column: j < p): (A * B)[i, j] = dot(A.row(i), B.column(j))
+```
+
+```heather
+// before
+≈ ∑ k < n, ∑ l < p, A.entry(i, k) * (B.entry(k, l) * C.entry(l, j)) := K.sum_congr(n, λ k _ => K.sum_congr(p, λ l _ => K.mul_assoc(_, _, _))),
+
+// after
+≈ ∑ k < n, ∑ l < p, A[i, k] * (B[k, l] * C[l, j]) := K.sum_congr(n, λ k _ => K.sum_congr(p, λ l _ => K.mul_assoc)),
+```
+
+### Only in this file
+
+| Where | What | Instead |
+|---|---|---|
+| [23](../../lib/std/linear/matrix.hthr#L23), [56](../../lib/std/linear/matrix.hthr#L56), [67](../../lib/std/linear/matrix.hthr#L67), [177](../../lib/std/linear/matrix.hthr#L177) | `Matrix<m, n, K>`, `Vector<n, K>`, `identity<n, K>` | `Matrix<K, m, n>`, `Vector<K, n>`, `identity<K, n>` |
+| [27](../../lib/std/linear/matrix.hthr#L27) | `Matrix::at`, a second way to ask for an entry | It goes. `A[i, j]` asks for the same proofs and keeps them out of the term, so it works in a sum too |
+| [32](../../lib/std/linear/matrix.hthr#L32) | `Matrix::width(rows)`, which isn't about a matrix | `rows.width()`, a function on a list of lists: how long the first row is |
+| [39](../../lib/std/linear/matrix.hthr#L39) | `all_long`, a loop written by hand | `rows.all(λ row => …)`. `List::all` exists, in [distinct.hthr](../../lib/std/finite/distinct.hthr#L193), and belongs with the lists |
+| [82](../../lib/std/linear/matrix.hthr#L82), [129](../../lib/std/linear/matrix.hthr#L129), [149](../../lib/std/linear/matrix.hthr#L149), [182](../../lib/std/linear/matrix.hthr#L182) | `A.entry(i, k)` where `i < m` and `k < n` are known | `A[i, k]`. Only definitions need `entry`, since they say what comes for all numbers |
+| [212 to 221](../../lib/std/linear/matrix.hthr#L212) | Ten fields copied from the parents | They are found. Already done on `claude/matrices` |
+| [189](../../lib/std/linear/matrix.hthr#L189), [203](../../lib/std/linear/matrix.hthr#L203) | `(Refl(): i = i)` | `Refl(i)`. Also done there |
+| [260](../../lib/std/linear/matrix.hthr#L260), [267](../../lib/std/linear/matrix.hthr#L267) | `.rows` for a function that computes | `.rows()` |
+| [47](../../lib/std/linear/matrix.hthr#L47), [89](../../lib/std/linear/matrix.hthr#L89), [147](../../lib/std/linear/matrix.hthr#L147), [179](../../lib/std/linear/matrix.hthr#L179), [210](../../lib/std/linear/matrix.hthr#L210) | No word about what the reader has to know | Comments: what a wrong `of` says, that a row stands upright, the idea of each longer proof |
+
+### The same in many files
+
+Counted in `lib/std`, 584 files, without comments. "By itself" says what could do it: `fmt` sees only the text, `rename` knows which declaration a
+name means, and "try" needs types, so a script changes it and the check decides.
+
+| Written | How often | Should be | By itself | Works today? |
+|---|---|---|---|---|
+| `len(xs)` | 2,524 in 169 files | `xs.len()` | `rename` | Needs `len` in `namespace List`, and nothing in the language ([[names-into-namespaces]]) |
+| `map(xs, f)`, `filter`, `take`, `drop`, `rev`, `foldr` | 1,752 in 130 | `xs.map(f)`, … | `rename` | The same |
+| `nth(xs, i)` | 662 in 78 | `xs.get(i)`, question 404 | `rename` | The same |
+| `or_pad(o, d)` | 48 in 16 | `o.unwrap_or(d)` | `rename` | Yes. `or_pad` is a second copy of `Option::unwrap_or` |
+| `append(xs, ys)` | 1,020 in 105 | `xs ++ ys` | `rename` | Yes, and it is the same term |
+| `same(a, b)` as a `Bool` | up to 964 in 151. Some are a local name | `a == b` | `rename` | Yes, and it is the same term: the instance that decides `a = b` on `ℕ` has `same(a, b)` as its answer ([condition.hthr](../../lib/std/core/condition.hthr#L8)) |
+| `same(a, b) = true` in a statement | 72 in 25 | `a = b` | by hand, it says something else | Yes |
+| `s.has(a) = true`, `g.edge(a, b) = true` in a statement | about 840 of 1,970 `= true` | `a ∈ s`, and `g.edge(a, b)` | by a script, since it is the same term | Needs [[bool-as-proposition]], which sorts the rest |
+| `(f(x)).left` | 654 in 119 | `f(x).left` | `fmt` | Yes |
+| `K.add_assoc(_, _, _)` | about 700 with two or more `_` | `K.add_assoc` | try | Yes for theorems, where a proof is expected |
+| `sym(_, _, h)`, `flip(h)` | 1,103 and 229 | `h.symm`, or nothing (question 408) | `rename` | Both work, for one thing |
+| `trans(_, _, _, h, g)`, `chain(h, g)` | 1,920 and 566 | `h.trans(g)` | `rename` | The same |
+| `cong(f, _, _, h)`, `cong_fn(f, h)` | 827 and 714 | one name, and `rw(h)` where that does it | `rename` | The same |
+| `inst fn` around a dictionary | 253 | `instance`, unless its name is used | `rename` | Yes, the style guide says so already |
+
+`Buffer<A>(n)`, `Lanes(n, A)` and `Matrix<K, m, n>` are three ways to give a type its size, and an older type named `Buffer` has a fourth, `Buffer(A, n)`: question 400.
+
+The newer files have less of this, but not none. What the "files that show the style" have of it:
+
+| | `len(` | Other list functions | `(f(x)).y` | `sym(_, _`, `trans(_, _` |
+|---|---|---|---|---|
+| [merge_sort.hthr](../../lib/std/cost/merge_sort.hthr) | 49 | 32 | 3 | 1 |
+| [shortest.hthr](../../lib/std/graph/shortest.hthr) | | | 9 | 19 |
+| [paths.hthr](../../lib/std/linear/paths.hthr) | 11 | 3 | | 3 |
+| [multiset.hthr](../../lib/std/finite/multiset.hthr) | 4 | 8 | 1 | 3 |
+| [write.hthr](../../lib/std/world/write.hthr), [grep.hthr](../../examples/world/grep.hthr), [vec.hthr](../../lib/std/memory/vec.hthr) | 6 | 9 | 2 | |
+| [gcd.hthr](../../lib/std/number/gcd.hthr), [derivative.hthr](../../lib/std/analysis/calculus/derivative.hthr), [Hello.hthr](../../lib/x86/Thread/Programs/Hello.hthr) | | | 10 | |
+
+`chinese.hthr`, `exp.hthr`, `sin_cos.hthr` and `growth.hthr` have next to nothing of it. `merge_sort.hthr` also has the old `let half = …`, without the colon, 15 times.
+
+### Needs something first
+
+| What one wants to write | Instead of | How often | What it takes |
+|---|---|---|---|
+| `[] => …` and `[x, ..rest] => …` | `Nil =>`, `Cons(x, rest) =>` | 1,648 and 1,647 | [[list-patterns]]. `[x, ..rest]` builds a list already |
+| `∀ i < m, ∀ j < n, A[i, j] ≈ B[i, j]` | `∀ i, j: ℕ, ∀ row: i < m, ∀ column: j < n, …` | about 230, in three spellings | [[bounded-forall]] |
+| `by omega` in a case that can't happen, whatever the goal is | `false_elim(by omega)`, `match (by omega: Empty) {}` | 29 and 39 | [[omega-closes-any-goal]] |
+| The side of an `if` that is known | `rw(Condition::skipped(apart))` | 141 | Needs a design. `rw(h)` with `h: i = k` means something else already |
+| `rows[i]` where nothing proves that `i` is inside | | | Nothing. `rows[i]` is the item and needs the proof, `rows.get(i)` is an `Option` |
+| Goals that say `xs.len()` | Goals say `len(xs)` | | The printer, in the commit that moves the names |
+
+### What comes next
+
+1. The answers to 400, 404 and 408. The others came on 2026-12-24 and are in the table of what is decided.
+2. A cloud session checks the trial.
+3. The repair of `lib/std/linear`, after `claude/matrices` is merged: that branch changes the same lines and has four more files in the same style.
+4. The other files that show the style, then lists as a whole with `rename`, a folder at a time.
 
 ## Order
 

@@ -9,7 +9,7 @@ Status: **proposed, 2026-12-24, please object.** Nothing is built. This is the f
 - **Recommended source: [arm64-hol](https://github.com/SequentAI/arm64-hol/tree/b6f5a05)**, rewritten in Heather by hand, integers first. It is small, it has every integer instruction that a compiler needs, it has recorded answers of real
   processors, and its authors relate it to Arm's own specification by proof. Its licence allows this if the notice stays (question 271).
 - **The model is the view.** What an instruction does to one thread's registers and bytes is written down once, as `Act` is for x86, and that function is what we test and what the compiler's proofs use.
-- **What we give up at first:** on x86, the view of one thread is *proved* from a machine with several processors. On ARM it would be *assumed* (question 270).
+- **What we give up at first:** on x86, the view of one thread is *proved* from a machine with several processors. On ARM there is no such machine to translate yet. Minus wants it proved here too (2026-12-24), so we have to write one before ARM becomes a target.
 - **Of the 12,157 lines of the compiler's last step, 6,701 name nothing of x86, or next to nothing.** Most of the others are behind two records that exist already.
 
 ## The models that exist
@@ -123,12 +123,21 @@ It already found two things that a model has to decide:
 1. This page, and a yes to it.
 2. `lib/arm64`: registers, `View`, `Act`, `Need`, encoder and decoder, for integers, loads, stores and branches, with the notice of arm64-hol. The recorded steps are replayed as each family is added.
 3. `Eventually`, `Program::run` and the rule for loops, with the names that `lib/x86/Thread` has. `sum` and `memchr` proved from their bytes, as the first users.
-4. Then the back end, with whoever has the machine code.
+4. A machine with several ARM processors, and the theorem that one undisturbed thread sees what the view says, like `one_thread` on x86. See below.
+5. Then the back end, with whoever has the machine code.
+
+**Why step 4 is work.** On x86 this machine came with Rattle's model, and we translated it. For ARM we would write it from ARM's published rules. ARM lets a processor do loads and stores in nearly any order, as long as the thread itself
+can't tell, so there is more to describe than on x86. The theorem for one thread is the easy part: "a load gets what the same thread stored last" is close to a rule of the architecture. The hard part is to be sure that the machine as a
+whole allows everything that real processors do. [ArchSem](https://github.com/rems-project/archsem/tree/5905223) shows how such a machine is stated, and the published small tests with two threads can be run against it. Threads need the same machine later, so none of this is extra.
+
+Nothing waits for ARM, so no program is offered with an assumed view in the meantime.
+
+**The view asks for as little as it can.** Minus, 2026-12-24: "do the minimal proven model, with less assumptions than we can make for x86-64. So that things are proven against a restricted model." So the view of step 2 only promises what programs of one thread need: a load gets the last store of the same thread to these bytes, and
+nothing is said about when others see it. Programs and the back end are proved against that. Step 4 then has little to prove, and whatever ARM allows beyond it can't make a proof wrong. The same small view may serve x86 (see [linked views](../../issues/linked-views.md)).
 
 ## Questions
 
-- **270. Is an assumed view enough at first?** (a) Yes: the theorem says "if ARM runs one undisturbed thread like this". The model of several processors comes with threads. *Recommended.* (b) No: first a machine with several processors, as for x86. There it
-  came with Rattle's model. For ARM nothing like it is ready to translate. ArchSem is the closest.
+- **270. Is an assumed view enough at first?** No, it is proved, as on x86 (Minus, 2026-12-24). That is step 4 above.
 - **271. May `lib/arm64` be under BSD 3-Clause?** It would be a rewriting of arm64-hol, so its notice stays. Unlike Apache-2.0, the licence says nothing about patents. (a) Yes. *Recommended.* (b) LNSym or s2n-bignum instead, which are Apache-2.0. Both lack
   division, and neither has recorded answers to replay.
 - **272. May a test run on GitHub's ARM machines?** Started by hand, never on each push. *Recommended: yes.* Without it, the recorded steps and QEMU remain.

@@ -5,8 +5,8 @@ Written on 2026-12-24 for commit a1a8ee2d9, with an Intel Xeon (family 6, model 
 **Changes 1 and 2 are done.** The reader reads everything once, a store after a loop, and sums in tests. So 22 of 23 programs compiled and took about 2 times as long as with `gcc -O2`, in the middle. Before that it was 14 programs and 4 times.
 With the changes 4 to 7, 9 and 10 made by hand it was 1.1 to 1.2 times for the 17 programs that compiled with change 1. So nothing in the design stands in the way of code as good as gcc's without vectors.
 
-**Since 2026-12-24 much of this is done.** The optimizer has the shift of 6 and most of 7, and writes the copies of 1 only once, unless they are two loops of their own (`parse_decimal`). Tables (8) are in, and of 9 only the clearing is left. [The last run](results/README.md) shows what each program lacks now.
-With all three together, 24 of 24 programs compile and take 1.6 times as long as with `gcc -O2`, in the middle. The list below is as it was measured before that.
+**Since 2026-12-24 much of this is done.** The optimizer has the shift and the rotation of 6, and all of 7. It writes the copies of 1 only once, unless they are two loops of their own (`parse_decimal`). Tables (8) are in, and of 9 only the clearing is left. Choices without a jump (10) are in too. [The last run](results/README.md) shows what each program lacks now.
+With the reader and the optimizer together, 24 of 24 programs compile and take 1.3 times as long as with `gcc -O2`, in the middle. The list below is as it was measured before that.
 
 The order is by how much all 23 programs gain together. "1.3 times" means 1.3 times as fast. A range is for the three sizes.
 
@@ -16,12 +16,12 @@ The order is by how much all 23 programs gain together. "1.3 times" means 1.3 ti
 | 2, done | **Read a store that comes right after a loop**, and tests like `i + 2 < len(xs)` | reader | `insertion_sort`, `quicksort`, `sieve`, `merge`, `add_big` and `levenshtein` compile. `base64` compiles since machine code allows [the length of a buffer that has changed](../issues/native-length-of-changed-buffer.md) |
 | 3 | **Vectors** | optimizer, processor's view | `reverse` 2.3 to 6.5 times, `matmul` 6.5, `count_bits` 1.8 to 4.4, `sum` 2.6, `dot` 1.5 to 2.3, all on top of the changes below. The most work of all |
 | 4 | **A loop that copies is `rep movsb`** | optimizer or library | `copy_bytes` 55 times with 16 KB, 18 with 512 KB, 7 with 16 MB |
-| 5 | **Step a place or a pointer, and don't compute it from the counter** | optimizer | `bubble_pass` 2.4 to 3.8 times, `matmul` 2.0 |
-| 6 | **One instruction instead of several**: a shift for `/ 2`, `ror`, and `popcnt` for [newer processors](../issues/native-processor-levels.md) | optimizer, machine code | `count_bits` 2.9 to 3.6 times, `lower_bound` 1.3 to 1.5, `sha256_block` 1.2 |
-| 7 | **Test first, compute later**: `a && b` as two jumps, and a value only in the arm that uses it | optimizer | `utf8_valid` 1.4 to 2.3 times, `parse_decimal` 1.7 to 2.0, `find_byte` 1.2 to 1.9. No gain in `lower_bound` and `hash_probe` |
+| 5, half | **Step a place or a pointer, and don't compute it from the counter** | optimizer; for `bubble_pass` [machine code](../issues/native-stored-word-read-next-round.md) | `matmul` 1.4 times, done. `bubble_pass` 1.9 to 2.8 times, with two `lea` in a round and no pointer |
+| 6, but for `popcnt` | **One instruction instead of several**: a shift for `/ 2`, `ror`, and `popcnt` for [newer processors](../issues/native-processor-levels.md) | optimizer, machine code | `count_bits` 2.9 to 3.6 times, `lower_bound` 1.3 to 1.5, `sha256_block` 1.2 |
+| 7, done | **Test first, compute later**: `a && b` as two jumps, and a value only in the arm that uses it | optimizer | `utf8_valid` 1.4 to 2.3 times, `parse_decimal` 1.7 to 2.0, `find_byte` 1.2 to 1.9. No gain in `lower_bound` and `hash_probe` |
 | 8 | **Tables of constants** | machine code, object files | `crc32` and `base64` compile as written, and SHA-256 needn't borrow its constants. [Issue](../issues/native-tables-and-bit-counts.md) |
 | 9 | **Step the index last, in its own register**, and don't clear what is clear | optimizer, machine code | `dot` 1.7 to 1.9 times, `prefix_sums` 1.4, `sum` 1.2 to 1.3, `copy_bytes` 1.2 |
-| 10 | **Choose between two words without a jump**, if nobody can predict it | optimizer | `add_big` 3.9 to 4.3 times. Probably also `levenshtein` and `merge`, which we can't measure yet |
+| 10, done | **Choose between two words without a jump**, if nobody can predict it | optimizer | `add_big` 3.6 times, `levenshtein` 1.6. `merge` would be up to four times slower, so it keeps its jump, and `lower_bound` up to four times faster, but [only the programmer knows that](../docs/native/compiler-design.md#a-choice-in-place-of-a-jump) |
 
 Close behind: [saving registers before a loop, not in it](../issues/native-registers-saved-in-loops.md), for machine code. SHA-256 gains 1.1 to 1.2 times and `matmul` 1.1.
 
@@ -56,7 +56,7 @@ mov rdx,r11
 ## What surprised us
 
 - **An index in the address can cost four cycles.** One pass of bubble sort stores a word and loads it again in the next round. With `[p + 4]` and `[p]` this processor hands the word over at
-  once. With `[start + i * 4 + 4]` it waits: 4.9 cycles for a word and not 1.4, with the same number of instructions. Rust writes it with an index too, and is as slow as we are.
+  once. With `[start + i * 4 + 4]` it waits: 4.9 cycles for a word and not 1.4, with the same number of instructions. Two `lea` in each round that compute the addresses first are nearly as good as a pointer (1.8). Rust writes it with an index too, and is as slow as we are.
 - **Fewer instructions aren't always faster.** Three jumps in place of three 0s and 1s save a third of the instructions of `hash_probe`, and it gets no faster, since nobody can predict them.
 - **Where each byte waits for the one before, plain code is good enough.** `crc32` is as fast as gcc's today, and `fnv1a` will be with change 1. All the rest fits in between.
 - **Checking can be slower than anything here.** A merge with three loops took 31 s to check, and 1.4 s with the last two in [a function of their own](../issues/omega-cost-after-earlier-loops.md).

@@ -7,13 +7,13 @@ milestone: [math-finite, math-classes, ml-layers]
 You can multiply a matrix by a vector and prove that moving the matrix to the other side of a dot product transposes it. The same proof works for rectangular matrices and empty dimensions.
 
 ## Evidence
-The [design](../docs/library/matrices-design.md) has three trials that check. In them, a matrix is a function of two numbers with its size in the type. `(A * B) * C ≈ A * (B * C)`, `(A * B)ᵀ ≈ Bᵀ * Aᵀ` and `dot(A * x, y) ≈ dot(x, Aᵀ * y)` are proved for any sizes, without casts, over a semiring. A program with three loops on rows in one list is proved to compute the product.
+[lib/std/linear](../lib/std/linear/README.md) has matrices of any size over a semiring: `(A * B) * C ≈ A * (B * C)`, `(A * B)ᵀ ≈ Bᵀ * Aᵀ` and `dot(A * x, y) ≈ dot(x, Aᵀ * y)`, without casts, and that the powers of a matrix count the ways through a graph. The [design](../docs/library/matrices-design.md) has trials for blocks, for a program with three loops on rows in one list that is proved to compute the product, and for elimination: `solve` finds an `x` with `A * x ≈ b` or a `y` that shows that there is none, for every system over a field with a test for zero.
 
 ## Remaining
-The library files in `lib/std/linear`, elimination over a field with an answer that proves itself, and the backwards pass of a linear layer as a user.
+Elimination in the library, with a class for the test for zero and `Field<Rat>`. Then `Rows` and blocks in the library, `matmul_32` as a program with the theorem that it computes the product, and the backwards pass of a linear layer as a user.
 
 ## Resume
-Write the first file for Minus from `docs/library/matrices/1-function.hthr`. Delete the trials when the library has what they show.
+Minus reads `lib/std/linear/matrix.hthr` first, and the others are written like it. Then elimination, as in the design.
 
 ## Handoff
-See [[finite-linear-algebra]]. The design lists five things that the language lacks. The most important is [[rw-between-two-types]]. Questions 233 to 235 are for Minus.
+See [[finite-linear-algebra]]. The design lists what the language lacks. The most important is [[rw-between-two-types]]. Questions 234 and 235 are for Minus, and the file follows what they recommend.

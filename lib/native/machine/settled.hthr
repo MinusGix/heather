@@ -109,7 +109,7 @@ namespace Native {
             Inl(small) => backed_welcome(e.out, few, _, _, told(l), h(l, small)),
             Inr(over) => eq_subst_l(λ(us: List<Ty>) => Welcome(back(l), buffers_in(us), exit_to(seen_of(conv, sums, x))(l)), no_way(ways)(l, over), none_welcome(back(l), _))
         };
-        let it := agrees(sums, few, changing((sums(x.f)).wrote), all, x.code)(e.out + most_words(ways), few, Nil, param_descs(e, params), Nil, back, first_size(params, Nil, e.first, own_areas(params)(1)), λ _ => le_refl(few), ok, room);
+        let it := agrees(sums, few, changing((sums(x.f)).wrote), all, x.code)(e.out + most_words(ways), few, Nil, param_descs(e, params), Nil, back, first_size(params, Nil, e.first, own_areas(params)(first_own)), λ _ => le_refl(few), ok, room);
         both_hold(_, _, it.fst, told_as(len(ways))(told, _, λ l small is_ => unmarked(few, _, few, _, told(l), h(l, small), _, it.snd(l), is_)))
     }
 
@@ -266,5 +266,5 @@ namespace Native {
 
     // **The code of each routine fits what its callers were told.** So no program is refused
     // because the compiler lost track of its buffers.
-    theorem always_fits(conv: Routine → Convention, all: List<BitVec(8)>, parts: List<Part>, f: Routine, c: Native::Code(f.ways, Table::of_list(f.params)), found: program_of(parts)(f) = Some(c), ok: (pick_code(conv, sums_from(parts, summaries(conv, parts)), all, Part::mk(f, c))).ok = true): (pick_code(conv, sums_from(parts, summaries(conv, parts)), all, Part::mk(f, c))).fits = true { heard_fits(conv, _, all, Part::mk(f, c), all_settled(conv, parts)(part_number(parts)(f), Part::mk(f, c), part_right(parts, f, c, found)), ok) }
+    theorem always_fits(conv: Routine → Convention, all: List<BitVec(8)>, parts: List<Part>, f: Routine, c: Native::Code(f.ways, Table::of_list(f.params)), found: program_of(parts)(f) = Some(c), ok: (pick_code(conv, sums_from(parts, summaries(conv, parts)), all, Part::mk(f, c))).ok = true): (pick_code(conv, sums_from(parts, summaries(conv, parts)), all, Part::mk(f, c))).fits = true { heard_fits(conv, _, all, Part::mk(f, c), eq_subst_l(λ(s: Summary) => Heard(conv, sums_from(parts, summaries(conv, parts)), Part::mk(f, c), s), by_part_found(parts, f, λ i => if_there(nth(summaries(conv, parts), i), nothing_known), of_stranger(f), c, found), all_settled(conv, parts)(part_number(parts)(f), Part::mk(f, c), part_right(parts, f, c, found))), ok) }
 }

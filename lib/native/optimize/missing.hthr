@@ -157,7 +157,8 @@ namespace Native {
                     shift(k, _) => between(match k {
                         left => b" << ",
                         right => b" >> ",
-                        signed_right => b" >>s "
+                        signed_right => b" >>s ",
+                        rotate_right => b" >>> "
                     }, xs),
                     divide(k, _) => between(match k {
                         quotient => b" / ",
@@ -196,7 +197,8 @@ namespace Native {
                 match t {
                     word(_) => |v| Option::map(v, |v| number_shown(BitVec::toNat(v))),
                     bit => |v| Option::map(v, bit_shown),
-                    buffer(_) => |_| None
+                    buffer(_) => |_| None,
+                    thing(_) => |_| None
                 }
             }
 

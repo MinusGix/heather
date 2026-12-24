@@ -1,0 +1,204 @@
+// A hash table on words: finding a key, setting what it has, and removing it.
+//
+// A key has a home among the first `homes` slots, and stands there or at the first place after
+// the entries that come before it. They are in the order of their homes, and of their keys
+// where the homes are the same. So a search ends at the first entry that isn't before the key.
+import std::word;
+import std::num;
+import std::core::loop;
+import std::core::condition;
+import std::data::bitvec::div;
+import std::memory::hash;
+import std::memory::lists;
+import self::rows;
+import self::steps;
+
+// The home of a key, counted from 1.
+fn home_of(homes, k: u64) → u64 { u64::mix(k) % homes + 1 }
+
+// Is the entry with the first word `there` and the key `key` before `k`, which has home `h`?
+fn is_before(there, key, h, k: u64) → Bool { there != 0 && (there < h || there == h && key < k) }
+
+// What `k` has, if its entry is the one with these three words.
+fn value_for(there, key, val, h, k: u64) → Option<u64> { if there == h && key == k { Some(val) } else { None } }
+
+namespace Rows({ n: u64 }) {
+    fn before(r: Rows(n), i, h, k: u64, low: i < n) → Bool { is_before(r.home(i, low), r.key(i, low), h, k) }
+
+    // The slot of `k`, or the one where it should be.
+    fn seek(r: Rows(n), h, k: u64) → u64 {
+        let mut i := h - 1;
+        while i < n && r.before(i, h, k, by omega) {
+            i := i + 1;
+        }
+        i
+    }
+
+    // What `k` has, if slot `i` is its slot.
+    fn read(r: Rows(n), i, h, k: u64) → Option<u64> {
+        if low: i < n {
+            value_for(r.home(i, low), r.key(i, low), r.value(i, low), h, k)
+        } else { None }
+    }
+
+    fn get(r: Rows(n), homes, k: u64) → Option<u64> {
+        let h := home_of(homes, k);
+        r.read(r.seek(h, k), h, k)
+    }
+
+    // Writes an entry at `i`, where it is or should be. `old` is what its key had before. If it
+    // had nothing, the entries from there on make place.
+    fn write(self: &mut Rows(n), i: u64, old: Option<u64>, h, k, v: u64) {
+        match old {
+            None => {
+                self.shift_in(i, h, k, v);
+            },
+            Some(_) => {
+                if low: i < n {
+                    self.put(i, h, k, v, low);
+                }
+            }
+        }
+    }
+
+    // Removes the entry at `i`, if `old` says that there is one.
+    fn remove_at(self: &mut Rows(n), i: u64, old: Option<u64>) {
+        match old {
+            None => {},
+            Some(_) => {
+                if low: i < n {
+                    self.close_up(i, low);
+                }
+            }
+        }
+    }
+
+    // Gives `k` the value `v`, and says what it had before. There has to be room for one more.
+    fn set(self: &mut Rows(n), homes, k, v: u64) → Option<u64> {
+        let h := home_of(homes, k);
+        let i := self.seek(h, k);
+        let old := self.read(i, h, k);
+        self.write(i, old, h, k, v);
+        old
+    }
+
+    // Removes `k`, and says what it had.
+    fn remove(self: &mut Rows(n), homes, k: u64) → Option<u64> {
+        let h := home_of(homes, k);
+        let i := self.seek(h, k);
+        let old := self.read(i, h, k);
+        self.remove_at(i, old);
+        old
+    }
+
+    // All slots are empty then, whatever the words were.
+    fn clear(self: &mut Rows(n)) {
+        for i in n {
+            self.put_home(i, 0, by omega);
+        }
+    }
+
+    // Puts what is in slot `i` of another table into this one.
+    fn move_one(self: &mut Rows(n), homes: u64, { m: u64 }, from: Rows(m), i: u64, low: i < m) {
+        if from.home(i, low) != 0 {
+            let _ := self.set(homes, from.key(i, low), from.value(i, low));
+        }
+    }
+
+    // Puts all entries of another table into this one, the last slot first.
+    fn pour(self: &mut Rows(n), homes: u64, { m: u64 }, from: Rows(m)) {
+        for i in m {
+            self.move_one(homes, from, m - 1 - i, by omega);
+        }
+    }
+}
+
+// # What the test for a place says
+// `x < y` for a home and a key, where homes count from 0.
+fn Earlier(there, key, h, k: u64) → Sort { there.toNat() - 1 < h.toNat() - 1 ∨ (there.toNat() - 1 = h.toNat() - 1 ∧ key.toNat() < k.toNat()) }
+
+theorem earlier_home({ there, h: u64 }, some: ¬(there = 0), less: there < h): there.toNat() - 1 < h.toNat() - 1 { by omega }
+
+theorem same_home({ there, h: u64 }, some: ¬(there = 0), home: ¬(h = 0), less: there.toNat() - 1 = h.toNat() - 1): there = h { by omega }
+
+theorem later_home({ there, h: u64 }, some: ¬(there = 0), not: ¬(there < h)): ¬(there.toNat() - 1 < h.toNat() - 1) { by omega }
+
+theorem before_says(there, key, h, k: u64, some: ¬(there = 0), home: ¬(h = 0)): (is_before(there, key, h, k) = true ∧ Earlier(there, key, h, k)) ∨ (is_before(there, key, h, k) = false ∧ ¬Earlier(there, key, h, k)) {
+    if here: there != 0 {
+        if less: there < h { Inl(⟨Refl(), Inl(earlier_home(some, less))⟩) } else {
+            if same: there == h {
+                if low: key < k { Inl(⟨Condition::on(low), Inr(⟨by rw(same), low⟩)⟩) } else {
+                    Inr(⟨Condition::off(low), λ e => match e {
+                        Inl(before) => later_home(some, less, before),
+                        Inr(⟨_, before⟩) => low(before)
+                    }⟩)
+                }
+            } else {
+                Inr(⟨Refl(), λ e => match e {
+                    Inl(before) => later_home(some, less, before),
+                    Inr(⟨at, _⟩) => same(same_home(some, home, at))
+                }⟩)
+            }
+        }
+    } else { false_elim(here(some)) }
+}
+
+theorem zero_or_not(x: u64): x = 0 ∨ ¬(x = 0) { if h: x = 0 { Inl(h) } else { Inr(h) } }
+
+// What the program does with the slot that it found.
+theorem read_says(there, key, val, h, k: u64, some: ¬(there = 0), home: ¬(h = 0)): (value_for(there, key, val, h, k) = Some(val) ∧ (h.toNat() - 1 = there.toNat() - 1 ∧ k = key)) ∨ (value_for(there, key, val, h, k) = None ∧ ¬(h.toNat() - 1 = there.toNat() - 1 ∧ k = key)) {
+    if both: there == h && key == k { Inl(⟨Refl(), by rw(both.left), sym(_, _, both.right)⟩) } else { Inr(⟨Refl(), λ same => both(⟨same_home(some, home, sym(_, _, same.left)), sym(_, _, same.right)⟩)⟩) }
+}
+
+theorem not_home(key, val, h, k: u64, home: ¬(h = 0)): value_for(0, key, val, h, k) = None {
+    if both: 0 == h && key == k { false_elim(home(sym(_, _, both.left))) } else { Refl() }
+}
+
+// # Numbers for the search
+theorem one_back(h: u64, some: ¬(h = 0)): (h - 1).toNat() = h.toNat() - 1 { by omega }
+
+theorem one_on({ i, n: u64 }, low: i < n): (i + 1).toNat() = i.toNat() + 1 { by omega }
+
+theorem still_going({ i, next, to_go, rest, all: Nat }, step: next = i + 1, goes: to_go = Succ(rest), same: i + to_go = all): next + rest = all { by omega }
+
+theorem at_the_end({ i, to_go, all: Nat }, none: to_go = 0, same: i + to_go = all): i = all { by omega }
+
+theorem remainder_next(x, y: u64, some: 0 < y.toNat()): (x % y + 1).toNat() = x.toNat() % y.toNat() + 1 {
+    have same: x.toNat() % y.toNat() = (x % y).toNat() := (BitVec::div_values(x, y, some)).right;
+    have less: (x % y).toNat() < y.toNat() := BitVec::urem_lt(x, y, some);
+    by omega
+}
+
+theorem home_of_is(homes, k: u64, some: 0 < homes.toNat()): (home_of(homes, k)).toNat() = u64::mix(k).toNat() % homes.toNat() + 1 { remainder_next(u64::mix(k), homes, some) }
+
+theorem not_zero({ h: u64 }, { x: Nat }, is: h.toNat() = x + 1): ¬(h = 0) { λ no => by omega }
+
+theorem home_of_some(homes, k: u64, some: 0 < homes.toNat()): ¬(home_of(homes, k) = 0) { not_zero(home_of_is(homes, k, some)) }
+
+theorem not_below({ i, n: u64 }, past: ¬(i < n)): n.toNat() <= i.toNat() { by omega }
+
+theorem not_inside({ i, n: Nat }, past: n <= i): ¬(i < n) { by omega }
+
+theorem below_or_not(i, n: u64): i < n ∨ ¬(i < n) { if h: i < n { Inl(h) } else { Inr(h) } }
+
+// # What the changes do to the slots
+namespace Rows({ n: u64 }) {
+    theorem write_there(r: Rows(n), i, w, h, k, v: u64, low: i < n): (Rows::write(r, i, Some(w), h, k, v)).slots() = replace(r.slots(), i.toNat(), entry(h, k, v)) { Condition::if_rule(λ(after: Rows(n)) => after.slots() = replace(r.slots(), i.toNat(), entry(h, k, v)), λ low => r.slots_put(i, h, k, v, low), λ no => false_elim(no(low))) }
+
+    theorem write_past(r: Rows(n), i, w, h, k, v: u64, past: ¬(i < n)): Rows::write(r, i, Some(w), h, k, v) = r { if low: i < n { false_elim(past(low)) } else { Refl() } }
+
+    theorem remove_there(r: Rows(n), i, w: u64, low: i < n): (Rows::remove_at(r, i, Some(w))).slots() = r.slots().change_from(i.toNat(), λ t => t.close_here(at_home, i.toNat())) { Condition::if_rule(λ(after: Rows(n)) => after.slots() = r.slots().change_from(i.toNat(), λ t => t.close_here(at_home, i.toNat())), λ low => r.close_up_is(i, low), λ no => false_elim(no(low))) }
+
+    theorem remove_past(r: Rows(n), i, w: u64, past: ¬(i < n)): Rows::remove_at(r, i, Some(w)) = r { if low: i < n { false_elim(past(low)) } else { Refl() } }
+
+    theorem moves_some(r: Rows(n), homes: u64, { m: u64 }, from: Rows(m), i: u64, low: i < m, some: ¬(from.home(i, low) = 0)): Rows::move_one(r, homes, from, i, low) = (Rows::set(r, homes, from.key(i, low), from.value(i, low))).snd { if here: from.home(i, low) != 0 { Refl() } else { false_elim(here(some)) } }
+
+    theorem moves_none(r: Rows(n), homes: u64, { m: u64 }, from: Rows(m), i: u64, low: i < m, none: from.home(i, low) = 0): Rows::move_one(r, homes, from, i, low) = r { if here: from.home(i, low) != 0 { false_elim(here(none)) } else { Refl() } }
+}
+
+theorem entry_none({ h: u64 }, k, v: u64, none: h = 0): entry(h, k, v) = None { Condition::taken(none) }
+
+// Counting down with a loop that counts up.
+theorem left_before({ i, m: u64 }, low: i < m): m.toNat() - i.toNat() = Succ((m - 1 - i).toNat()) { by omega }
+
+theorem left_after({ i, m: u64 }, low: i < m): m.toNat() - Succ(i.toNat()) = (m - 1 - i).toNat() { by omega }

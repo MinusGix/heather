@@ -167,9 +167,37 @@ namespace Native {
                 }
             }
 
-            fn asked(p: Property, d: Derivation(p), G: Graph(p), o: Op, k: Each(p, takes(o)), n: Option<Nat>) → Pair<Option<Nat>, p.About(gives(o))> {
+            fn known_true(p: Property, G: Graph(p), n: Option<Nat>) → Bool {
                 match n {
-                    None => (None, one_of(d.allows(o, k), d.result(o, k), p.unknown(gives(o)))),
+                    None => false,
+                    Some(n) => is_true(p.only(Ty::bit, known_of(p, Ty::bit, Table::get(G.classes, n))))
+                }
+            }
+
+            // `x <= y` holds if the graph knows that `x < y` does.
+            fn stricter(p: Property, G: Graph(p), o: Op, ns: Option<List<Nat>>) → Bool {
+                match o {
+                    compare(k, w) => match k {
+                        at_most => known_true(p, G, find_all(p, G, Op::compare(Compare::below, w), ns)),
+                        _ => false
+                    },
+                    _ => false
+                }
+            }
+
+            fn certain(p: Property, o: Op) → p.About(gives(o)) {
+                match o {
+                    compare(_, _) => p.exactly(Ty::bit, true),
+                    _ => p.unknown(gives(o))
+                }
+            }
+
+            fn asked(p: Property, d: Derivation(p), G: Graph(p), o: Op, k: Each(p, takes(o)), ns: Option<List<Nat>>, n: Option<Nat>) → Pair<Option<Nat>, p.About(gives(o))> {
+                match n {
+                    None => (None, match stricter(p, G, o, ns) {
+                        true => certain(p, o),
+                        false => one_of(d.allows(o, k), d.result(o, k), p.unknown(gives(o)))
+                    }),
                     Some(n) => (Some(n), known_of(p, gives(o), Table::get(G.classes, n)))
                 }
             }
@@ -184,7 +212,8 @@ namespace Native {
                     },
                     op(o, _, _, _) with (inside, rest) => |xs| {
                         let a = inside(xs);
-                        (asked(p, d, G, o, answer_facts(p, takes(o))(a), find_all(p, G, o, answer_classes(p, takes(o))(a))), rest(xs))
+                        let ns = answer_classes(p, takes(o))(a);
+                        (asked(p, d, G, o, answer_facts(p, takes(o))(a), ns, find_all(p, G, o, ns)), rest(xs))
                     }
                 }
             }
@@ -205,9 +234,41 @@ namespace Native {
             }
         }
 
-        theorem asked_is(p: Property, d: Derivation(p), g, vals: Table<Value>, G: Graph(p), h: Holds(p, g, vals, G), o: Op, v: Vals(takes(o)), k: Each(p, takes(o)), i: EachIs(p, takes(o), k, v), n: Option<Nat>): At(g, n, Value::mk(gives(o), compute(o)(v))) → Pair<At(g, (Graph::asked(p, d, G, o, k, n)).fst, Value::mk(gives(o), compute(o)(v))), p.Is(gives(o), (Graph::asked(p, d, G, o, k, n)).snd, compute(o)(v))> {
+        theorem known_true_right(p: Property, g, vals: Table<Value>, G: Graph(p), h: Holds(p, g, vals, G), v: Bool, n: Option<Nat>): At(g, n, Value::mk(Ty::bit, v)) → Graph::known_true(p, G, n) == true → v == true {
             match n {
-                None => |_| ((), one_of_true(|a: p.About(gives(o))| p.Is(gives(o), a, compute(o)(v)), d.allows(o, k), _, _, |y| d.result_right(o, k, v, i, d.allows_right(o, k, v, i, y)), p.unknown_right(gives(o), _))),
+                None => |_, no| impossible_ft(no),
+                Some(n) => |x, y| is_true_right(_, v)(y, p.only_right(Ty::bit, _, v, known_of_is(p, g, vals, G, h, Ty::bit, n, v, x, _)(Refl())))
+            }
+        }
+
+        theorem below_so_at_most(n: Nat, x, y: BitVec(n), h: BitVec::unsigned_lt_bit(x, y) == true): BitVec::unsigned_le_bit(x, y) == true {
+            have low: Succ(x.toNat()) <= y.toNat() := le_of_leb(_, _, h);
+            leb_true(_, _, by omega)
+        }
+
+        theorem stricter_right(p: Property, g, vals: Table<Value>, G: Graph(p), h: Holds(p, g, vals, G), o: Op): (v: Vals(takes(o))) → (ns: Option<List<Nat>>) → Perhaps(|ns: List<Nat>| HeldAll(g, takes(o))(ns, v), ns) → Graph::stricter(p, G, o, ns) == true → p.Is(gives(o), Graph::certain(p, o), compute(o)(v)) {
+            match o {
+                compare(k, w) => match k {
+                    at_most => |v, ns, a, y| carry(|b: Bool| p.Is(Ty::bit, p.exactly(Ty::bit, true), b), _, _, flip(below_so_at_most(bits(w), v.fst, v.snd.fst, known_true_right(p, g, vals, G, h, _, _)(find_all_is(p, g, vals, G, h, Op::compare(Compare::below, w), v, ns)(a), y))), p.exactly_right(Ty::bit, true)),
+                    _ => |_, _, _, no| impossible_ft(no)
+                },
+                _ => |_, _, _, no| impossible_ft(no)
+            }
+        }
+
+        theorem asked_is(p: Property, d: Derivation(p), g, vals: Table<Value>, G: Graph(p), h: Holds(p, g, vals, G), o: Op, v: Vals(takes(o)), k: Each(p, takes(o)), i: EachIs(p, takes(o), k, v), ns: Option<List<Nat>>, a: Perhaps(|ns: List<Nat>| HeldAll(g, takes(o))(ns, v), ns), n: Option<Nat>): At(g, n, Value::mk(gives(o), compute(o)(v))) → Pair<At(g, (Graph::asked(p, d, G, o, k, ns, n)).fst, Value::mk(gives(o), compute(o)(v))), p.Is(gives(o), (Graph::asked(p, d, G, o, k, ns, n)).snd, compute(o)(v))> {
+            match n {
+                None => |_| {
+                    let plain = one_of(d.allows(o, k), d.result(o, k), p.unknown(gives(o)));
+                    let go: (b: Bool) → Graph::stricter(p, G, o, ns) == b → p.Is(gives(o), match b {
+                        true => Graph::certain(p, o),
+                        false => plain
+                    }, compute(o)(v)) = |b| match b {
+                        true => |y| stricter_right(p, g, vals, G, h, o)(v, ns, a, y),
+                        false => |_| one_of_true(|a: p.About(gives(o))| p.Is(gives(o), a, compute(o)(v)), d.allows(o, k), _, _, |y| d.result_right(o, k, v, i, d.allows_right(o, k, v, i, y)), p.unknown_right(gives(o), _))
+                    };
+                    ((), go(_, Refl()))
+                },
                 Some(n) => |x| (x, known_of_is(p, g, vals, G, h, gives(o), n, _, x, _)(Refl()))
             }
         }
@@ -219,7 +280,10 @@ namespace Native {
                     let y = var_class_is(g, vars, t, x)(xs, v, a);
                     ((y, known_of_is(p, g, vals, G, h, t, _, _, root_is(p, g, vals, G, h, _, _, y), _)(Refl())), rest)
                 },
-                op(o, _, ys, _) with (inside, rest) => (asked_is(p, d, g, vals, G, h, o, worth(ys, v), _, answer_facts_are(p, g, takes(o))(_, _, inside), _)(find_all_is(p, g, vals, G, h, o, worth(ys, v), _)(answer_classes_are(p, g, takes(o))(_, _, inside))), rest)
+                op(o, _, ys, _) with (inside, rest) => {
+                    let ns = answer_classes_are(p, g, takes(o))(_, _, inside);
+                    (asked_is(p, d, g, vals, G, h, o, worth(ys, v), _, answer_facts_are(p, g, takes(o))(_, _, inside), _, ns, _)(find_all_is(p, g, vals, G, h, o, worth(ys, v), _)(ns)), rest)
+                }
             }
         }
 

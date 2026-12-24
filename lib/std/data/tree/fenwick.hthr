@@ -57,7 +57,7 @@ namespace FenwickTree {
 
     // So a claim holds for all numbers if it holds for `2 * a`, and passes from `a` to
     // `2 * a + 1`.
-    theorem by_halves(P: ℕ → Sort, even: ∀ a: ℕ, P(2 * a), odd: ∀ a: ℕ, P(a) → P(2 * a + 1), n: ℕ): P(n) {
+    theorem by_halves.[u](P: ℕ → Sort(u), even: ∀ a: ℕ, P(2 * a), odd: ∀ a: ℕ, P(a) → P(2 * a + 1), n: ℕ): P(n) {
         Nat::strong_induction(P, λ n smaller => match even_or_odd(n) {
             Inl(⟨a, e⟩) => {
                 rw(e);

@@ -1,4 +1,5 @@
 // Core logic, booleans, options, results, loops, finiteness, permutations and relations.
+export import self::num::facts;
 export import self::core::when;
 export import self::core::fin;
 export import self::core::fintype;

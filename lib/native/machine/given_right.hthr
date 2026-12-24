@@ -1,0 +1,293 @@
+// The hand-written code of a system call does what `native/given` says of it: a call of these bytes
+// comes back with the next answer, and the thing is what `Thing::ask` makes of it.
+// docs/native/compiler-design.md, section 10, "System calls", explains it.
+import std::core;
+import std::core::bool::{ impossible_ft, impossible_tf };
+import std::core::loop;
+import std::num::nat;
+import std::num::nat::{ sub };
+import std::data::bitvec::core;
+import std::data::list::list;
+import std::world::thing;
+import x86::Base::Bits;
+import x86::Base::Prelude;
+import x86::Base::Size;
+import x86::Std::BitVec;
+import x86::Std::List;
+import x86::Std::Nat;
+import x86::Syntax::General;
+import x86::Syntax::Instr;
+import x86::Syntax::Operand;
+import x86::Thread::Act;
+import x86::Thread::Asm;
+import x86::Thread::Follow;
+import x86::Thread::Linux;
+import x86::Thread::Path;
+import x86::Thread::Placed;
+import x86::Thread::Proceeds;
+import x86::Thread::Ranges;
+import x86::Thread::Ranges::{ Range };
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::SysCall;
+import x86::Thread::SysCallRuns;
+import x86::Thread::SystemCalls;
+import x86::Thread::Tree;
+import x86::Thread::View;
+import x86::Thread::View::{ View };
+import x86::Thread::WideMemory;
+import native::table;
+import native::value;
+import native::scope;
+import native::op;
+import native::code;
+import native::given;
+import native::outside;
+import self::given;
+import self::convention;
+import self::frame;
+import self::row;
+import self::shows;
+import self::landed;
+import self::across;
+import self::names;
+import self::renamed;
+import self::laid;
+import self::parts;
+import self::routine;
+import self::called;
+import self::finished;
+import self::called_back;
+import self::callee;
+import self::encoded;
+import self::target;
+import self::arrives;
+import self::x86;
+
+namespace Native {
+    // ## Three instructions and a SYSCALL
+    fn set_numbers(g: Gprs, file, call: Nat) → Gprs { g with { rdi = BitVec::ofNat(file), rax = BitVec::ofNat(call) } }
+
+    // The thread is at the SYSCALL, and both numbers are in their registers.
+    struct AtCall(v, w: View, file, call: Nat, there: Linear) {
+        rip: w.rip = there,
+        gpr: w.gpr = set_numbers(v.gpr, file, call),
+        mem: w.mem = v.mem,
+        kept: w.kept = v.kept
+    }
+
+    fn number_lines(file, call: Nat) → List<AsmLine> { lines_of([Asm::movImm(Size::b32, Gpr::rdi, file), Asm::movImm(Size::b32, Gpr::rax, call)]) }
+
+    theorem both_set(own: Rights, sound: Rights::Sound(own), v: View, la: Linear, file: Nat, at_: v.rip = la, there: Lines(own, la, number_lines(file, 1)), clean: (g: Gprs) → g with { rdi = Bits::zext(64, BitVec::ofNat(file, n := 32)), rax = Bits::zext(64, BitVec::ofNat(1, n := 32)) } = set_numbers(g, file, 1)): Eventually(own, λ w => AtCall(v, w, file, 1, past_lines(la, number_lines(file, 1))), v) {
+        let i := Asm::movImm(Size::b32, Gpr::rdi, file);
+        let j := Asm::movImm(Size::b32, Gpr::rax, 1);
+        let two := two_parts(own, la, [i], [j], there);
+        let next := past_lines(la, lines_of([i]));
+        let v' := View::at(v, past_line(v.rip, or_none(encoded(i))));
+        let w := v' with { gpr = v.gpr with { rdi = Bits::zext(64, BitVec::ofNat(file, n := 32)) } };
+        Eventually::then(line_does(own, sound, λ x => w = x, v, la, _, i, Refl(), at_, two.fst, λ u => ((), Refl())), λ x h => {
+            J(λ(x: View)(_: w = x) => x.rip = next → Eventually(own, λ w => AtCall(v, w, file, 1, past_lines(la, number_lines(file, 1))), x), λ rip => {
+                let y := View::at(w, past_line(w.rip, or_none(encoded(j)))) with { gpr = w.gpr with { rax = Bits::zext(64, BitVec::ofNat(1, n := 32)) } };
+                Eventually::weaken(line_does(own, sound, λ x => y = x, w, next, _, j, Refl(), rip, two.snd, λ u => ((), Refl())), λ x h => J(λ(x: View)(_: y = x) => x.rip = past_line(next, or_none(encoded(j))) → AtCall(v, x, file, 1, past_lines(la, number_lines(file, 1))), λ rip => AtCall::mk(rip, clean(v.gpr), Refl(), Refl()), h.fst)(h.snd))
+            }, h.fst)(h.snd)
+        })
+    }
+
+    theorem numbers_set(own: Rights, sound: Rights::Sound(own), v: View, la: Linear, k: Sink, at_: v.rip = la, there: Lines(own, la, number_lines(Sink::file(k), 1))): Eventually(own, λ w => AtCall(v, w, Sink::file(k), 1, past_lines(la, number_lines(Sink::file(k), 1))), v) {
+        match k generalizing (there) {
+            Sink::output => both_set(own, sound, v, la, 1, at_, there, λ _ => Refl()),
+            Sink::errors => both_set(own, sound, v, la, 2, at_, there, λ _ => Refl())
+        }
+    }
+
+    // ## The call
+    // The thread asks to write `t`, and goes on with the next answer.
+    theorem Walk::writes({ own: Rights }, { asks: Bool }, { Q: World → Views }, o: World, v: View, file: Bits(64), t: List<Byte>, i: Nat, about: whose(Linux::Request::write(file, t)) = i, may_: asks = true, w: Linux::Writing(own, v, file, t), next: (u: Spoilt) → Walk(own, asks, Q, World::ask(o, i, Linux::Request::write(file, t)), Linux::behind(v, Linux::Service::write, (Thing::ask(o(i), Linux::Request::write(file, t))).fst, u))): Walk(own, asks, Q, o, v) {
+        let Next := λ(r: Linux::Request) => (u: Spoilt) → Walk(own, asks, Q, World::ask(o, whose(r), r), Linux::behind(v, Linux::Service::write, (Thing::ask(o(whose(r)), r)).fst, u));
+        Walk::calls(o, v, may_, w.asks, Refl(), J(λ(r: Linux::Request)(_: Linux::Request::write(file, t) = r) => Next(r), J(λ(j: Nat)(_: i = j) => (u: Spoilt) → Walk(own, asks, Q, World::ask(o, j, Linux::Request::write(file, t)), Linux::behind(v, Linux::Service::write, (Thing::ask(o(j), Linux::Request::write(file, t))).fst, u)), next, flip(about)), flip(w.is)))
+    }
+
+    // ## In memory
+    // The program has the code of this call, and the layout says the truth about it. The thread
+    // may use what the target has.
+    struct GivenThere(own: Rights, base: Linear, o: Layout, c: Given) {
+        offers: Target::Offered(Target::usual, own.features),
+        conv: o.conv(Given::routine(c)) = Given::convention(c),
+        sums: o.sums(Given::routine(c)) = Given::summary(c),
+        slots: o.slots(Given::routine(c)) = 0,
+        asks: o.asks = true,
+        there: Rights::Holds(own, after_bytes(base, o.start(Given::routine(c))), Given::bytes(c))
+    }
+
+    // Three parts one after another.
+    struct Parts(own: Rights, la: Linear, k: Sink) {
+        numbers: Lines(own, la, number_lines(Sink::file(k), 1)),
+        call: Rights::Holds(own, past_lines(la, number_lines(Sink::file(k), 1)), SysCall::bytes),
+        ret: Lines(own, BitVec::add(past_lines(la, number_lines(Sink::file(k), 1)), BitVec::ofNat(2)), lines_of([Asm::ret]))
+    }
+
+    theorem parts_there(own: Rights, offers: Target::Offered(Target::usual, own.features), la: Linear, k: Sink, h: Rights::Holds(own, la, Given::bytes(Given::write(k)))): Parts(own, la, k) {
+        let ns := number_lines(Sink::file(k), 1);
+        let ret := lines_of([Asm::ret]);
+        have read: well_encoded(Target::usual, ns) = true := match k {
+            Sink::output => Refl(),
+            Sink::errors => Refl()
+        };
+        have after_: BitVec::add(la, BitVec::ofNat(List::length(bytes_of_lines(ns)))) = past_lines(la, ns) := match k {
+            Sink::output => flip(Linear::plus_plus(la, 5, 5)),
+            Sink::errors => flip(Linear::plus_plus(la, 5, 5))
+        };
+        let a := held_parts(own, bytes_of_lines(ns), append(SysCall::bytes, bytes_of_lines(ret)))(la, h);
+        let b := held_parts(own, SysCall::bytes, bytes_of_lines(ret))(_, eq_subst_r(λ(a: Linear) => Rights::Holds(own, a, append(SysCall::bytes, bytes_of_lines(ret))), after_, a.snd));
+        Parts::mk(code_there(own, Target::usual, offers, la, ns, encoded_lines(_), read, a.fst), b.fst, code_there(own, Target::usual, offers, _, ret, encoded_lines(_), Refl(), b.snd))
+    }
+
+    // ## The text
+    // The word of one byte is that byte.
+    theorem byte_word(m: Bytewise, a: Linear): Bytewise::word(m, 8, 1, a) = m(a) { BitVec::ext_bit_at(8, Bytewise::word(m, 8, 1, a), m(a), λ i small => chain(x86::Thread::WideMemory::Bytewise::word_bit(m, 8, 1, a, 0, i, small, small, le_of_leb(1, 1, Refl())), map_eq(λ(a: Linear) => Bits::bit(m(a), i), _, _, Linear::plus_zero(a)))) }
+
+    theorem word_get(xs: List<BitVec(8)>, k: Nat): word_at(xs, k) = List::getD(xs, k, BitVec::ofNat(0)) {
+        match xs generalizing (k) {
+            Nil => Refl(),
+            Cons(_, xs) with (ih) => match k {
+                Zero => Refl(),
+                Succ(k) => ih(k)
+            }
+        }
+    }
+
+    // A buffer of bytes that the routine may read is a text for Linux.
+    theorem lies_text({ own: Rights }, f: Frame(own), m: Bytewise, r: Range, p: Bits(64), xs: List<BitVec(8)>, lies: Lies(Width::w8, m, r, p, xs), may: CanRead(f, r)): Linux::Text(own, m, p, xs) {
+        Linux::text_of(m, p, xs, λ k small => {
+            let a := BitVec::add(p, BitVec::ofNat(1 * k));
+            have here: a = BitVec::add(p, BitVec::ofNat(k)) := map_eq(λ(n: Nat) => BitVec::add(p, BitVec::ofNat(n)), _, _, (by omega: 1 * k = k));
+            have in_: Range::Has(element(Width::w8, p, k), a) := eq_subst_l(λ(b: Linear) => Range::Has(element(Width::w8, p, k), b), flip(Linear::plus_zero(a)), Range::at(a, 1, 0, le_of_leb(1, 1, Refl())));
+            eq_subst_r(λ(a: Linear) => Pair<Rights::Readable(own, a), m(a) = List::getD(xs, k, BitVec::ofNat(0))>, here, (may.fst(a, lies.inside(k, small, a, in_)), chain(flip(byte_word(m, a)), chain(lies.words(k, small), word_get(xs, k)))))
+        })
+    }
+
+    // ## What it does
+    // The layout as a caller of this one routine sees it.
+    fn alone_layout(c: Given, start: Nat, all: List<BitVec(8)>) → Layout { Layout::mk(λ _ => Given::convention(c), λ _ => Given::summary(c), λ _ => 0, λ _ => start, all, true) }
+
+    theorem len_is_length<A>(xs: List<A>): len(xs) = List::length(xs) {
+        match xs {
+            Nil => Refl(),
+            Cons(_, _) with (ih) => map_eq(λ(n: Nat) => Succ(n), _, _, ih)
+        }
+    }
+
+    theorem one_each(n, m: Nat, h: 1 * n < m): n < m { by omega }
+
+    theorem about_sink(k: Sink, t: List<Byte>): whose(Linux::Request::write(BitVec::ofNat(Sink::file(k)), t)) = Lent::number(Sink::lent(k)) {
+        match k {
+            Sink::output => Refl(),
+            Sink::errors => Refl()
+        }
+    }
+
+    // The others are as before.
+    theorem other_things(k: Sink, o: World, r: Linux::Request, j: Lent): changing([Lent::area(Sink::lent(k))])(Lent::area(j)) = false → World::ask(o, Lent::number(Sink::lent(k)), r)(Lent::number(j)) = o(Lent::number(j)) {
+        match k {
+            Sink::output => match j {
+                Lent::output => λ no => impossible_tf(no),
+                _ => λ _ => Refl()
+            },
+            Sink::errors => match j {
+                Lent::errors => λ no => impossible_tf(no),
+                _ => λ _ => Refl()
+            }
+        }
+    }
+
+    theorem asked_thing(k: Sink, o: World, r: Linux::Request): World::ask(o, Lent::number(Sink::lent(k)), r)(Lent::number(Sink::lent(k))) = (Thing::ask(o(Lent::number(Sink::lent(k))), r)).snd {
+        match k {
+            Sink::output => Refl(),
+            Sink::errors => Refl()
+        }
+    }
+
+    // What the registers hold, as words.
+    fn reg_words(g: Gprs) → Nat → Bits(64) { λ l => if_there(nth(all_regs(g), l), BitVec::ofNat(0)) }
+
+    theorem reg_words_right(g: Gprs, l: Nat, small: l < 15): nth(all_regs(g), l) = Some(reg_words(g)(l)) { for_each(15, λ l => nth(all_regs(g), l) = Some(reg_words(g)(l)), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), ()))))))))))))))), l, small) }
+
+    theorem write_serves(own: Rights, offers: Target::Offered(Target::usual, own.features), k: Sink, start: Nat, all: List<BitVec(8)>, words: Nat, base: Linear, there: Rights::Holds(own, after_bytes(base, start), Given::bytes(Given::write(k))), vs: Vals(Given::params(Given::write(k)))): Serves(own, alone_layout(Given::write(k), start, all), words, base, after_bytes(base, start), Given::routine(Given::write(k)), vs, Given::does(Given::write(k))(vs)) {
+        λ f may_ slots enough A home to regs o x arr given => {
+            let la := after_bytes(base, start);
+            let code := parts_there(own, offers, la, k, there);
+            Arrives::runs(entered(f, regs, Memory::mk(x.mem, o)), x, numbers_set(own, f.sound, x, la, k, arr.at_, code.numbers), λ w at_call => {
+                let file := BitVec::ofNat(Sink::file(k), n := 64);
+                let t := vs.snd.fst;
+                let i := Lent::number(Sink::lent(k));
+                let r := Linux::Request::write(file, t);
+                let s := entered(f, regs, Memory::mk(x.mem, o));
+                let buf := given.snd.fst;
+                have reg: ((l: Nat) → l < 15 → reg_words(x.gpr)(l) = regs(l)) := λ l below => some_same(_, _, chain(flip(reg_words_right(x.gpr, l, below)), arr.regs(l, below)));
+                have rsi: w.gpr.rsi = regs(3) := chain(map_eq(λ(g: Gprs) => g.rsi, _, _, at_call.gpr), reg(3, le_of_leb(_, _, Refl())));
+                have rdx: w.gpr.rdx = regs(2) := chain(map_eq(λ(g: Gprs) => g.rdx, _, _, at_call.gpr), reg(2, le_of_leb(_, _, Refl())));
+                have text: Linux::Text(own, w.mem, w.gpr.rsi, t) := eq_subst_l(λ(m: Bytewise) => Linux::Text(own, m, w.gpr.rsi, t), at_call.mem, eq_subst_l(λ(p: Bits(64)) => Linux::Text(own, x.mem, p, t), rsi, lies_text(f, x.mem, A.at_(first_own), regs(3), t, buf.lies, A.reads(first_own))));
+                have size: Bits::toNat(w.gpr.rdx) = List::length(t) := chain(map_eq(λ(x: Bits(64)) => Bits::toNat(x), _, _, chain(rdx, buf.size)), chain(BitVec::toNat_ofNat(64, len(t), one_each(_, _, buf.lies.small)), len_is_length(t)));
+                let writing := Linux::Writing(here = eq_subst_l(λ(a: Linear) => Rights::Holds(own, a, SysCall::bytes), at_call.rip, code.call), number = map_eq(λ(g: Gprs) => g.rax, _, _, at_call.gpr), file = map_eq(λ(g: Gprs) => g.rdi, _, _, at_call.gpr), size = size, text = text);
+                Walk::writes(o, w, file, t, i, about_sink(k, t), may_(Refl()), writing, λ u => {
+                    let a := (Thing::ask(o(i), r)).fst;
+                    let o' := World::ask(o, i, r);
+                    let v := Linux::behind(w, Linux::Service::write, a, u);
+                    let g := set_numbers(x.gpr, Sink::file(k), 1) with { rax = a.word, rcx = u.rcx, r11 = u.r11 };
+                    have regs_: v.gpr = g := map_eq(λ(h: Gprs) => h with { rax = a.word, rcx = u.rcx, r11 = u.r11 }, _, _, at_call.gpr);
+                    let words_ := with_row(reg_words(g), v);
+                    let t' := entered(f, words_, Memory::mk(x.mem, o'));
+                    have own_: 0 < f.slots := eq_subst_l(λ(n: Nat) => 0 < n, slots, le_of_leb(1, 1, Refl()));
+                    have at_: v.rip = BitVec::add(past_lines(la, number_lines(Sink::file(k), 1)), BitVec::ofNat(2)) := map_eq(λ(a: Linear) => BitVec::add(a, BitVec::ofNat(2)), _, _, at_call.rip);
+                    have sp: v.gpr.rsp = slot_at(f, 0) := chain(map_eq(λ(g: Gprs) => g.rsp, _, _, regs_), flip(arr.sp));
+                    have back: Bytewise::word(v.mem, 64, 8, slot_at(f, 0)) = to := eq_subst_l(λ(m: Bytewise) => Bytewise::word(m, 64, 8, slot_at(f, 0)) = to, at_call.mem, arr.back);
+                    Walk::on_its_own(o', v, _, ret_runs(f, 0, own_, to, arr.to_low, v, _, at_, code.ret, sp, back), λ z came => {
+                        have mem: z.mem = x.mem := chain(came.mem, at_call.mem);
+                        have home': Home(own, f, 0, t', to, z) := Home::mk(came.rip, chain(came.sp, chain(map_eq(λ(a: Linear) => BitVec::add(a, BitVec::ofNat(8)), _, _, sp), next_slot(f, 0))), λ l below => chain(map_eq(λ(xs: List<Bits(64)>) => nth(xs, l), _, _, chain(came.regs, map_eq(all_regs, _, _, regs_))), chain(reg_words_right(g, l, below), map_eq(λ(x: Bits(64)) => Some(x), _, _, flip(chain(way_true(_, _, _, leb_true(Succ(l), 15, below)), below_row(reg_words(g), v, l, below)))))), λ j below => chain(map_eq(λ(m: Bytewise) => Bytewise::word(m, 64, 8, slot_at(f, j)), _, _, mem), flip(entered_slot(f, words_, Memory::mk(x.mem, o'), j, below))), λ a _ => map_eq(λ(m: Bytewise) => m(a), _, _, mem), chain(came.kept, chain(at_call.kept, arr.kept)), row_seen(row_same(row_there(reg_words(g), v), λ p big => entered_wide(f, words_, Memory::mk(x.mem, o'), p, big)), came.vec));
+                        Walk::there(o', z, ⟨t', (Refl(), ⟨0, Came::mk(home', λ i => i, AsTold::mk(Nil, Refl(), means_first(few_of(Given::params(Given::write(k))), le_of_leb(_, _, Refl()))), (map_eq(λ(x: Thing) => ((Thing::ask(x, r)).fst).word, _, _, given.fst.snd), ((Refl(), chain(asked_thing(k, o, r), map_eq(λ(x: Thing) => (Thing::ask(x, r)).snd, _, _, given.fst.snd))), ())), λ no => impossible_ft(no), λ j below => for_each(11, λ j => t'.at(seen_inside(0, nth_place((Given::convention(Given::write(k))).kept)(j))) = s.at(seen_inside(0, nth_place((Given::convention(Given::write(k))).kept)(j))), (reg(2, le_of_leb(_, _, Refl())), (reg(3, le_of_leb(_, _, Refl())), (reg(5, le_of_leb(_, _, Refl())), (reg(6, le_of_leb(_, _, Refl())), (reg(7, le_of_leb(_, _, Refl())), (reg(9, le_of_leb(_, _, Refl())), (reg(10, le_of_leb(_, _, Refl())), (reg(11, le_of_leb(_, _, Refl())), (reg(12, le_of_leb(_, _, Refl())), (reg(13, le_of_leb(_, _, Refl())), (reg(14, le_of_leb(_, _, Refl())), ()))))))))))), j, below), OnlyMay::mk(λ a _ => Refl(), other_things(k, o, r)))⟩)⟩)
+                    })
+                })
+            })
+        }
+    }
+
+    theorem given_serves(own: Rights, offers: Target::Offered(Target::usual, own.features), c: Given, start: Nat, all: List<BitVec(8)>, words: Nat, base: Linear, there: Rights::Holds(own, after_bytes(base, start), Given::bytes(c)), vs: Vals(Given::params(c))): Serves(own, alone_layout(c, start, all), words, base, after_bytes(base, start), Given::routine(c), vs, Given::does(c)(vs)) {
+        match c generalizing (there, vs) {
+            Given::write(k) => write_serves(own, offers, k, start, all, words, base, there, vs)
+        }
+    }
+
+    theorem given_regs(c: Given): of_regs(Given::convention(c)) = true {
+        match c {
+            Given::write(_) => Refl()
+        }
+    }
+
+    // ## Seen from a routine that calls
+    // A routine that is called with these arguments comes back with `r`, and can be called: it
+    // starts below the end of what a program can use, and its convention is one that a caller
+    // can keep to.
+    struct CanCall(own: Rights, base: Linear, o: Layout, below: Nat, g: Routine, vs: Vals(g.params), r: Left(g.ways)) {
+        serves: Serves(own, o, below, base, after_bytes(base, o.start(g)), g, vs, r),
+        low: Rights::Sound(own) → Low(after_bytes(base, o.start(g))),
+        regs: of_regs(o.conv(g)) = true
+    }
+
+    // Code can only be in the lower half.
+    theorem given_low(own: Rights, sound: Rights::Sound(own), la: Linear, c: Given, h: Rights::Holds(own, la, Given::bytes(c))): Low(la) {
+        match c generalizing (h) {
+            Given::write(k) => match k generalizing (h) {
+                Sink::output => sound.low(la, Inr((_, h.fst))),
+                Sink::errors => sound.low(la, Inr((_, h.fst)))
+            }
+        }
+    }
+
+    theorem given_reached(own: Rights, base: Linear, o: Layout, words: Nat, c: Given, h: GivenThere(own, base, o, c), vs: Vals(Given::params(c))): CanCall(own, base, o, words, Given::routine(c), vs, Given::does(c)(vs)) {
+        let f := Given::routine(c);
+        let at_ := after_bytes(base, o.start(f));
+        let Here := λ(v: Convention)(s: Summary)(n: Nat)(a: Bool) => Serves(own, Layout::mk(λ _ => v, λ _ => s, λ _ => n, λ _ => o.start(f), o.constants, a), words, base, at_, f, vs, Given::does(c)(vs));
+        have there: Here(Given::convention(c), Given::summary(c), 0, true) := given_serves(own, h.offers, c, o.start(f), o.constants, words, base, h.there, vs);
+        have serves: Here(o.conv(f), o.sums(f), o.slots(f), o.asks) := J(λ(v: Convention) _ => Here(v, o.sums(f), o.slots(f), o.asks), J(λ(s: Summary) _ => Here(Given::convention(c), s, o.slots(f), o.asks), J(λ(n: Nat) _ => Here(Given::convention(c), Given::summary(c), n, o.asks), J(λ(a: Bool) _ => Here(Given::convention(c), Given::summary(c), 0, a), there, flip(h.asks)), flip(h.slots)), flip(h.sums)), flip(h.conv));
+        CanCall::mk(serves, λ sound => given_low(own, sound, _, c, h.there), eq_subst_l(λ(v: Convention) => of_regs(v) = true, h.conv, given_regs(c)))
+    }
+}

@@ -1,18 +1,18 @@
 # heapsort: places that double in each round, so no test may wrap
 
-2026-12-24 09:24 UTC, commit 1297548e1  
+2026-12-24 11:13 UTC, commit 50e2567f4  
 Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
-The test `2 * i + 1 < m` is made in three parts, 10 instructions, so that nothing in it can wrap: `2 * i` fits, 2 <= m, and `2 * i <= m - 2`. It costs little: gcc needs two thirds of the instructions and is 6 percent faster. **This was written for older machine code.**
+The test `2 * i + 1 < m` is made in three parts, 10 instructions, so that nothing in it can wrap: `2 * i` fits, 2 <= m, and `2 * i <= m - 2`. It costs little: gcc needs two thirds of the instructions and is only a few percent faster.
 
 Cycles for one word: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 4,096 | 220.40 (220.84) | 213.70 (215.05) | 211.27 (211.86) | 195.17 (196.91) |
-| 131,072 | 334.69 (336.49) | 320.90 (321.62) | 316.45 (317.33) | 290.77 (291.92) |
-| 1,048,576 | 441.67 (451.02) | 425.02 (426.05) | 419.28 (420.55) | 387.53 (392.56) |
+| 4,096 | 220.76 (254.99) | 211.41 (214.22) | 194.18 (212.18) | 195.38 (217.95) |
+| 131,072 | 335.50 (360.95) | 321.14 (325.50) | 304.18 (320.27) | 291.36 (362.67) |
+| 1,048,576 | 445.15 (469.20) | 418.50 (427.97) | 419.50 (428.72) | 391.38 (467.68) |
 | instructions | 220.01 | 156.21 | 145.77 | 133.68 |
 | bytes of code | 410 | 73 | 283 | 289 |
 
@@ -249,4 +249,4 @@ a call starts here:
           nop WORD PTR [rax+rax*1+0x0]
 ```
 
-`code` in bench/programs.toml is `dd79fd0264abba07` for this machine code.
+`instructions` in bench/programs.toml is 220.01 for this machine code.

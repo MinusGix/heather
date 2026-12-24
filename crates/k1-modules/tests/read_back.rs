@@ -144,6 +144,9 @@ axiom powers<K: OrderedRing>(x: K, n: Nat): x ^ 2 ≈ x -> |x ^ n - 1| <= 2 ^ n 
 axiom sums<K: OrderedRing>(x: K, n: Nat): (∑ i < n, 3 * x ^ i) + 1 ≈ ∏ i <= n, x;
 axiom typed<K: OrderedRing>(n: Nat): (0: K) < 2 -> (1: K) <= 2 ^ n;
 axiom negated(P: Type, n: Nat): ¬¬P -> ¬(n == 1 -> P) -> ¬P ;
+struct Labels<R, V> { values: List<V> }
+fn Labels::of<R, V>(values: List<V>) → Labels<R, V> { Labels { values: values } }
+axiom one_type_in_brackets<R, A>(x: A): len((Labels::of<R, List<A>>(Cons(Nil, Nil))).values) == 1;
 "#;
 
 #[test]
