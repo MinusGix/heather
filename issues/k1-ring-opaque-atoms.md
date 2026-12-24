@@ -5,7 +5,7 @@ labels: [k1,tactics]
 area: tactics
 milestone: [none]
 created: 2026-12-21
-updated: 2026-12-21
+updated: 2026-12-24
 ---
 
 On K1, `by ring` refuses a goal that mentions a function application:
@@ -21,3 +21,7 @@ is a lemma over a plain variable, which is then applied. See `next` in
 `examples/first-steps/sums.hthr`. Abstracting maximal non-arithmetic terms to
 fresh variables before reflection would remove it. When this lands, simplify
 that example and the note in `docs/proof-guide.md`.
+
+## Log
+
+- 2026-12-24: Met again in `lib/std/finite/product.hthr`: `len(ys) + len(t) * len(ys) = Succ(len(t)) * len(ys)` is refused, and is proved for variables first (`List::len_pairs`).

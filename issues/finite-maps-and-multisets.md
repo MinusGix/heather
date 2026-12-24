@@ -5,7 +5,7 @@ labels: [stdlib,mathematics,finite]
 area: mathematics
 milestone: [math-finite]
 created: 2026-11-10
-updated: 2026-11-11
+updated: 2026-12-24
 ---
 
 Area 1 of the 2026-11-10 ranking, third piece.
@@ -79,3 +79,4 @@ over `Fin n` with no local sum lemma.
   Remaining: one interface class over `NatMap` and the association list
   (a class shape, so Minus's call; asked in the thread), and `range_perm`
   re-derived from `fold_perm`.
+- 2026-12-24: `lib/std/finite` has multisets, finite sets and finite maps with canonical forms, so equal contents give equal values, and `s.sum(f)` over each of them for any commutative `+`. See its README for how equality was chosen, and for which older files it should replace. Still open here: one interface over `NatMap` and the lists, and `range_perm` from the fold.

@@ -1,0 +1,55 @@
+// Strongly connected components: the nodes that lead to each other.
+//
+// `g.component(a)` is the set of all `b` with paths from `a` to `b` and back. Nodes
+// have the same component exactly if they lead to each other, so the components
+// split the nodes, and `g.components()` lists them.
+export import self::reach;
+import std::tactic::ground;
+
+fn Connected<V: Compare>(g: Graph<V>, a, b: V) → Sort { Reaches(g, a, b) ∧ Reaches(g, b, a) }
+
+namespace Connected<V: Compare> {
+    theorem refl(g: Graph<V>, a: V): Connected(g, a, a) { ⟨Reaches::refl(g, a), Reaches::refl(g, a)⟩ }
+
+    theorem sym({ g: Graph<V> }, { a, b: V }, h: Connected(g, a, b)): Connected(g, b, a) { ⟨h.right, h.left⟩ }
+
+    theorem trans({ g: Graph<V> }, { a, b, c: V }, h: Connected(g, a, b), k: Connected(g, b, c)): Connected(g, a, c) { ⟨Reaches::trans(h.left, k.left), Reaches::trans(k.right, h.right)⟩ }
+}
+
+namespace Graph<V: Compare> {
+    fn component(g: Graph<V>, a: V) → FinSet<V> { g.reach(a).filter(λ b => g.reach(b).has(a)) }
+
+    theorem has_component(g: Graph<V>, a, b: V): g.component(a).has(b) = true ↔ Connected(g, a, b) {
+        rw(FinSet::has_filter(g.reach(a), λ b => g.reach(b).has(a), b));
+        let there := g.has_reach(a, b);
+        let back := g.has_reach(b, a);
+        ⟨λ h => ⟨there.mp(by ground(h)), back.mp(by ground(h))⟩, λ h => by ground(there.mpr(h.left), back.mpr(h.right))⟩
+    }
+
+    theorem component_eq(g: Graph<V>, a, b: V): g.component(a) = g.component(b) ↔ Connected(g, a, b) {
+        ⟨λ same => {
+            have here: g.component(a).has(b) = true := {
+                rw(same);
+                (g.has_component(b, b)).mpr(Connected::refl(g, b))
+            };
+            (g.has_component(a, b)).mp(here)
+        }, λ h => FinSet::le_antisymm(
+            λ x m => (g.has_component(b, x)).mpr(Connected::trans(Connected::sym(h), (g.has_component(a, x)).mp(m))),
+            λ x m => (g.has_component(a, x)).mpr(Connected::trans(h, (g.has_component(b, x)).mp(m))),
+        )⟩
+    }
+
+    // Two components are the same, or they have no node in common.
+    theorem component_apart(g: Graph<V>, a, b: V): g.component(a) = g.component(b) ∨ g.component(a) & g.component(b) = FinSet::empty {
+        if h: g.component(a).has(b) = true { Inl((g.component_eq(a, b)).mpr((g.has_component(a, b)).mp(h))) } else {
+            Inr(FinSet::ext(λ x => {
+                rw(FinSet::has_inter(g.component(a), g.component(b), x));
+                if m: g.component(a).has(x) = true {
+                    if k: g.component(b).has(x) = true {
+                        match h((g.has_component(a, b)).mpr(Connected::trans((g.has_component(a, x)).mp(m), Connected::sym((g.has_component(b, x)).mp(k))))) {}
+                    } else { by ground(k) }
+                } else { by ground(m) }
+            }))
+        }
+    }
+}
