@@ -259,7 +259,7 @@ namespace Native {
 
     fn sizes({ own: Rights }, f: Frame(own), conv: Routine → Convention, K: Calls, base: Linear, at_: Site, program: InProgram(own, f, conv, K, base, at_)) → Sizes<PlaceStep(), Test, Mach>(own, base, machine(f, conv, K), written(f, conv, K, base, at_, program)) { Sizes::mk(code_of_step(at_), step_size, λ t => code_size(lines_of([compare_code(t)])), λ i k => ⟨k, (Refl(), Refl())⟩, step_sized(at_), λ t => Refl()) }
 
-    // The whole program for a flow: its lines, when it starts the program. `end` is
-    // where the code for each label is, counted from the start.
-    fn flow_lines(at_: Site, f: PlaceFlow()) → Placing() { place(step_size, λ t => code_size(lines_of([compare_code(t)])), code_of_step(at_), λ t => lines_of([compare_code(t)]), λ t => t.cond, f) }
+    fn step_sizing() → Sizing<PlaceStep(), Test> { Sizing::mk(step_size, λ t => code_size(lines_of([compare_code(t)]))) }
+
+    fn step_coding(at_: Site) → Coding<PlaceStep(), Test> { Coding::mk(step_sizing, code_of_step(at_), λ t => lines_of([compare_code(t)]), λ t => t.cond) }
 }

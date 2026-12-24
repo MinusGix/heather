@@ -221,10 +221,6 @@ namespace Native {
 
     fn InsFine({ own: Rights }, f: Frame(own), i: Ins, s: Mach) → Sort { Pair<ins_ok(f.slots, i) = true, InsMem(f, i, s)> }
 
-    theorem way_true<A>(b: Bool, x, y: A, h: b = true): way(b, x, y) = x { map_eq(λ(b: Bool) => way(b, x, y), _, _, h) }
-
-    theorem way_false<A>(b: Bool, x, y: A, h: b = false): way(b, x, y) = y { map_eq(λ(b: Bool) => way(b, x, y), _, _, h) }
-
     theorem both_hold(a, b: Bool, h: a = true, g: b = true): and_then(a, b) = true { chain(map_eq(λ(a: Bool) => and_then(a, b), _, _, h), g) }
 
     theorem both_true(a, b: Bool, h: and_then(a, b) = true): Pair<a = true, b = true> {
