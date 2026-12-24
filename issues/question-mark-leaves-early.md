@@ -104,3 +104,4 @@ Then a theorem has one `Q`, about the answer, and no word about `Stay` and `Leav
   draft found: a `while` with several variables, and code for all of these loops (`lib/native/examples/leaving.hthr`). `Option::and_then` and `Result::and_then` are `bind` now, with
   `bind_ret_l`, `bind_ret_r` and `bind_assoc`, and `<-` at a type without `bind` names what it looked for. The tests are `crates/k1-cli/tests/leave.hthr` and `leave.rs`.
   Left open: the loop gives `Stay` or `Leave`, and not the answer of the function. A rule for the `match` around it can hide that ([[proofs-that-follow-the-program]]).
+- 2026-12-24: Checked as a whole on f32e16665: `lib/` from an empty cache with `--deny-axioms` (k1 2563, c0 1938, std 35008, x86 26371, native 33408 declarations), and `scripts/test` with 1275 passed, 0 failed, 12 ignored, lints passed.
