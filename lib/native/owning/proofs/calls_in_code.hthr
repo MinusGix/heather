@@ -131,7 +131,8 @@ namespace Native {
             theorem back_right<X>({ C: Heap_code }, { D: Does() }, A: Around::<X>(C, D), outs: Ways(), ts: Scope(), f: Native::Routine, xs: Native::Places(ts, f.params), to: Routes(outs, f.ways), e: Env(ts), now, h: Now, t: Table<Value>, m: X, s: In_step(C, A.K.is_, A.was, A.given, now, e.vals, t, m), ls: List<Label>, fits: Labels_fit(ls, e.vals, t), vs, sent: List<Nat>, after: Contents(), blocks: List<Option<Nat>>, w: Went(C, A.K.is_, A.was, A.given, now, h, e.vals, t, m, s, vs, sent, there_are(blocks), after),
                 given: Bool, m2: X, holds: A.K.is_.Holds(m2, after), x: Left(f.ways), did: A.does_(f, Native::read(f.params, e)(xs), x), values, ys: List<Value>, kept: Kept(after, (returned(f.ways)(x)).snd, values, blocks), apart: NoDup(there_are(blocks)), comes: Heap_comes(C, A.K.is_, t, heap_back_(given, h), m2, values, ys), g, up: Nat, long: 0 < len(f.ways) → up + 1 == len(f.ways) + g, Q: End(),
                 due: (l: Nat) → (ys: List<Value>) → Good_end(A, now, t, s.who, s.bs, ls, outs, Native::Goes(A.does_, outs, ts, Code::call(outs, ts, f, xs, to))(e), Asks(A.does_, A.asks, outs, ts, Code::call(outs, ts, f, xs, to))(e))(l, ys) → Q(g + l, ys), c, d: Raw, is: ways_back(C, ls, given, f.ways)(Outline::routes(outs, f.ways)(to), up, h, Out::ok(c)) == Out::ok(d),
-                call_: (R: End()) → R((returned(f.ways)(x)).fst, ys) → Ends(D, c, t, R)): Ends(D, d, t, Q) {
+                call_: (R: End()) → R((returned(f.ways)(x)).fst, ys) → Ends(D, c, t, R)): Ends(D, d, t, Q)
+            {
                 let j = (returned(f.ways)(x)).fst;
                 let zs = (returned(f.ways)(x)).snd;
                 let W = This_way(j, ys);

@@ -72,7 +72,9 @@ namespace Native {
 
             theorem next_label(to: List<Nat>, i: Nat): Places::at_or(Places::Short::tail(to), 0)(i) == Places::at_or(to, 0)(Succ(i)) {
                 match to {
-                    Nil => match i { _ => Refl() },
+                    Nil => match i {
+                        _ => Refl()
+                    },
                     Cons(_, _) => Refl()
                 }
             }
@@ -89,7 +91,8 @@ namespace Native {
             // `g` is how many blocks are around it that aren't for a way.
             theorem ways_end(C: Heap_code, D: Does(), ls: List<Label>, given: Bool, now: Now, t: Table<Value>, g: Nat, ways: Ways()): (W: Nat → List<Value> → Sort) → (Q: End()) → (to: List<Nat>) → (up: Nat) → (c, d: Raw) → (0 < len(ways) → up + 1 == len(ways) + g) → ways_back(C, ls, given, ways)(to, up, now, Out::ok(c)) == Out::ok(d)
                 → ((i: Nat) → (us: List<Ty>) → nth(ways, i) == Some(us) → (ys: List<Value>) → W(i, ys) → (up: Nat) → (a: Raw) → way_code(C, ls, given, now, us, up, Places::at_or(to, 0)(i)) == Out::ok(a) → (R: End()) → ((ys: List<Value>) → Q(g + Places::at_or(to, 0)(i), ys) → R(up + Places::at_or(to, 0)(i), ys)) → Ends(D, a, Table::push_all(ys)(t), R))
-                → Ends(D, c, t, Ways_due(ways)(W, Q)) → Ends(D, d, t, Q) {
+                → Ends(D, c, t, Ways_due(ways)(W, Q)) → Ends(D, d, t, Q)
+            {
                 match ways {
                     Nil => |W, Q, to, up, c, d, _, is, _, h| carry(|c: Raw| Ends(D, c, t, Q), _, _, out_ok(_, _, is), h),
                     Cons(us, ways) with (ih) => |W, Q, to, up, c, d, long1, is, each, h| {

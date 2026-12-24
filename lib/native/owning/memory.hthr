@@ -537,20 +537,22 @@ namespace Native {
             // A routine without a plan isn't changed, so no block goes in or comes out.
             fn has_no_blocks(f: Native::Routine) → Bool { Bool::and(Bool::not(some_block(f.params)), Bool::not(any_way(f.ways))) }
 
-            fn call_to(C: Heap_code, G: Plans(), ls: List<Label>, mine: List<Lent>, f: Native::Routine, xs, to: List<Nat>, now: Now) → Out {
-                match G(f.name) {
-                    None => on_side(has_no_blocks(f), with_found(find_all(now, xs), |ns| hand_on(sent_in(true, f.params)(Nil, xs))(now, |now| ways_back(C, ls, false, f.ways)(to, len(f.ways) - 1, now, Out::ok(Raw::call(f, ns, Outline::from_on(0, len(f.ways))))))), Out::no(Refused::not_yet)),
-                    Some(takes) => with_found(find_all(now, xs), |ns| hand_on(sent_in(true, f.params)(takes, xs))(now, |now| {
-                        // What the routine only reads can't be what it gets for good, as in `f(b, b)`.
-                        let read = sent_in(false, f.params)(takes, xs);
+            // The call of a routine with a plan. `ns` are the numbers of its arguments, and `gone` is a block that it only reads and
+            // that goes to it for good as well, as in `f(b, b)`.
+            fn planned(C: Heap_code, ls: List<Label>, mine: List<Lent>, f: Native::Routine, ns, to: List<Nat>, now: Now, gone: Option<Nat>) → Out {
+                match gone {
+                    Some(v) => Out::no(gone_(now, v)),
+                    None => {
                         let call_ = Raw::call(routine_with(C, f), heap_and(C, now, ns), Outline::from_on(0, Succ(len(f.ways))));
-                        let theirs = things_of(f.params);
-                        let next = new_heap(C, now);
-                        match first_gone(read, append(now.ours, now.lent)) {
-                            Some(v) => Out::no(gone_(now, v)),
-                            None => both(ways_back(C, ls, true, f.ways)(to, len(f.ways), now, Out::ok(call_)), leave_ran_out(ls, mine, numbered(theirs)(now.size + len(C.moving)), next), Raw::block(ran_out(C, f.params)))
-                        }
-                    }))
+                        both(ways_back(C, ls, true, f.ways)(to, len(f.ways), now, Out::ok(call_)), leave_ran_out(ls, mine, numbered(things_of(f.params))(now.size + len(C.moving)), new_heap(C, now)), Raw::block(ran_out(C, f.params)))
+                    }
+                }
+            }
+
+            fn call_with(C: Heap_code, ls: List<Label>, mine: List<Lent>, f: Native::Routine, xs, to: List<Nat>, now: Now, plan: Option<List<Bool>>) → Out {
+                match plan {
+                    None => on_side(has_no_blocks(f), with_found(find_all(now, xs), |ns| hand_on(sent_in(true, f.params)(Nil, xs))(now, |now| ways_back(C, ls, false, f.ways)(to, len(f.ways) - 1, now, Out::ok(Raw::call(f, ns, Outline::from_on(0, len(f.ways))))))), Out::no(Refused::not_yet)),
+                    Some(takes) => with_found(find_all(now, xs), |ns| hand_on(sent_in(true, f.params)(takes, xs))(now, |now| planned(C, ls, mine, f, ns, to, now, first_gone(sent_in(false, f.params)(takes, xs), append(now.ours, now.lent)))))
                 }
             }
 
@@ -582,7 +584,7 @@ namespace Native {
                             on_code(body(Cons(l, ls), behind(C, l, us, ts.size, now)), Raw::repeat(with_heap(C, takes_heap(l), us), on_side(takes_heap(l), append(now.heap, ns), ns)))
                         }))
                     },
-                    call(_, ts, f, xs, to) => |ls, now| call_to(C, G, ls, mine, f, number_in(f.params, xs), Outline::routes(_, f.ways)(to), at_value(ts.size, now))
+                    call(_, ts, f, xs, to) => |ls, now| call_with(C, ls, mine, f, number_in(f.params, xs), Outline::routes(_, f.ways)(to), at_value(ts.size, now), G(f.name))
                 }
             }
 

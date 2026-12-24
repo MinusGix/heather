@@ -230,7 +230,8 @@ namespace Native {
             // What is still ours and what the label doesn't keep goes back, and then it jumps. `h` is what the step knows, and in `now`
             // more may be ours, such as what is on its way to the label. `new` are the values that go there.
             theorem leave_core<X>(C: Heap_code, D: Does(), K: In_code::<X>(C, D), was: Contents(), given: List<Nat>, now, h: Now, vals, t: Table<Value>, m: X, s: In_step(C, K.is_, was, given, now, vals, t, m), ns: List<Nat>, new: List<Value>, there: vals_at(t, ns) == Some(new), ls: List<Label>, up, l: Nat, fits: Label_fits(label_at(ls, l), vals, t), like: Like(h, now, without(h.ours, (label_at(ls, l)).keeps)), c: Raw, is: leave_to(C, ls, up, l, ns, h) == Out::ok(c), Q: End(),
-                lands: ((v: Nat) → Places::has((label_at(ls, l)).keeps, v) == true → Places::has(h.ours, v) == true) → (all: Now) → (u: Table<Value>) → (m2: X) → (s2: In_step(C, K.is_, was, given, all, vals, u, m2)) → Gave(now, all, without(h.ours, (label_at(ls, l)).keeps)) → Stayed(now, all, s.who, s2.who, s.bs, s2.bs, vals.size) → (ys: List<Value>) → Heap_comes(C, K.is_, t, (label_at(ls, l)).heap, m2, new, ys) → Q(up + l, ys)): Ends(D, c, t, Q) {
+                lands: ((v: Nat) → Places::has((label_at(ls, l)).keeps, v) == true → Places::has(h.ours, v) == true) → (all: Now) → (u: Table<Value>) → (m2: X) → (s2: In_step(C, K.is_, was, given, all, vals, u, m2)) → Gave(now, all, without(h.ours, (label_at(ls, l)).keeps)) → Stayed(now, all, s.who, s2.who, s.bs, s2.bs, vals.size) → (ys: List<Value>) → Heap_comes(C, K.is_, t, (label_at(ls, l)).heap, m2, new, ys) → Q(up + l, ys)): Ends(D, c, t, Q)
+            {
                 let to = label_at(ls, l);
                 have by_side: (o: Option<Nat>) → first_gone(to.keeps, h.ours) == o → (match o {
                     Some(v) => Out::no(gone_(h, v)),
