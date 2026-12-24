@@ -1,6 +1,6 @@
 # sieve: stores with a stride, in a loop inside a loop
 
-2026-12-24 05:15 UTC, commit 1b5e8903b with changes  
+2026-12-24 05:29 UTC, commit b77ae7e51  
 Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
@@ -10,9 +10,9 @@ Cycles for one byte: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 16,384 | 4.25 (4.70) | 1.65 (1.78) | 1.73 (1.77) | 1.81 (1.85) |
-| 524,288 | 5.64 (8.79) | 3.09 (3.47) | 3.40 (3.81) | 3.43 (3.50) |
-| 16,777,216 | 17.45 (19.08) | 13.03 (16.07) | 14.93 (18.10) | 15.15 (21.87) |
+| 16,384 | 4.24 (4.31) | 1.78 (1.78) | 1.76 (1.77) | 1.82 (1.86) |
+| 524,288 | 5.31 (5.63) | 3.33 (3.47) | 3.47 (3.47) | 3.47 (4.07) |
+| 16,777,216 | 15.00 (19.32) | 15.92 (16.70) | 15.08 (16.76) | 13.12 (17.56) |
 | instructions | 21.87 | 5.90 | 5.93 | 8.93 |
 | bytes of code | 225 | 78 | 152 | 159 |
 

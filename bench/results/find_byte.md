@@ -1,6 +1,6 @@
 # find_byte: a loop with two ways out
 
-2026-12-24 05:15 UTC, commit 1b5e8903b with changes  
+2026-12-24 05:29 UTC, commit b77ae7e51  
 Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
@@ -10,9 +10,9 @@ Cycles for one byte: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 16,384 | 1.95 (2.08) | 0.98 (0.99) | 0.98 (1.00) | 0.96 (0.99) |
-| 524,288 | 1.96 (2.34) | 0.98 (1.09) | 0.97 (1.06) | 0.96 (1.28) |
-| 16,777,216 | 2.82 (3.36) | 1.93 (2.14) | 2.16 (2.27) | 2.02 (2.16) |
+| 16,384 | 1.87 (1.96) | 0.98 (1.00) | 0.98 (0.99) | 0.88 (1.00) |
+| 524,288 | 1.96 (1.96) | 0.98 (1.17) | 0.98 (0.98) | 0.98 (1.37) |
+| 16,777,216 | 2.80 (3.30) | 1.91 (2.18) | 2.04 (2.14) | 1.86 (2.05) |
 | instructions | 12.03 | 5.01 | 5.01 | 5.01 |
 | bytes of code | 99 | 34 | 33 | 33 |
 

@@ -1,6 +1,6 @@
 # bubble_pass: a swap that happens half of the time
 
-2026-12-24 05:15 UTC, commit 1b5e8903b with changes  
+2026-12-24 05:29 UTC, commit b77ae7e51  
 Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
@@ -10,9 +10,9 @@ Cycles for one word: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 4,096 | 5.69 (5.83) | 1.37 (1.40) | 1.26 (1.44) | 4.90 (5.65) |
-| 131,072 | 4.90 (5.74) | 1.27 (1.95) | 1.11 (1.60) | 4.91 (5.90) |
-| 2,097,152 | 7.29 (8.82) | 5.04 (6.23) | 4.40 (6.18) | 6.36 (7.70) |
+| 4,096 | 4.92 (5.77) | 1.27 (1.27) | 1.26 (1.45) | 4.80 (5.66) |
+| 131,072 | 4.90 (5.87) | 1.16 (1.17) | 1.16 (2.11) | 4.85 (5.66) |
+| 2,097,152 | 6.82 (7.74) | 4.89 (6.11) | 4.36 (5.93) | 6.23 (7.57) |
 | instructions | 11.97 | 8.93 | 8.93 | 8.47 |
 | bytes of code | 121 | 40 | 40 | 136 |
 

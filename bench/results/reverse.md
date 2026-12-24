@@ -1,6 +1,6 @@
 # reverse: two places that move towards each other
 
-2026-12-24 05:15 UTC, commit 1b5e8903b with changes  
+2026-12-24 05:29 UTC, commit b77ae7e51  
 Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
@@ -10,9 +10,9 @@ Cycles for one word: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 4,096 | 0.96 (1.03) | 0.99 (1.03) | 0.14 (0.15) | 0.98 (1.00) |
-| 131,072 | 1.00 (1.10) | 1.04 (1.16) | 0.24 (0.24) | 1.02 (1.04) |
-| 4,194,304 | 1.19 (1.25) | 1.19 (1.23) | 0.45 (0.54) | 1.16 (1.22) |
+| 4,096 | 0.99 (1.02) | 0.99 (0.99) | 0.15 (0.15) | 0.91 (1.00) |
+| 131,072 | 1.04 (1.18) | 1.00 (1.12) | 0.23 (0.24) | 0.98 (1.12) |
+| 4,194,304 | 1.22 (1.59) | 1.20 (1.25) | 0.45 (0.62) | 1.20 (1.89) |
 | instructions | 6.57 | 4.03 | 0.74 | 5.03 |
 | bytes of code | 120 | 48 | 418 | 76 |
 

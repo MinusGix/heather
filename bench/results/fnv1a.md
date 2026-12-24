@@ -1,6 +1,6 @@
 # fnv1a: a chain in which each round waits for the last
 
-2026-12-24 05:15 UTC, commit 1b5e8903b with changes  
+2026-12-24 05:29 UTC, commit b77ae7e51  
 Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
@@ -10,9 +10,9 @@ Cycles for one byte: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 16,384 | 3.81 (3.92) | 3.70 (3.92) | 3.90 (3.92) | 3.76 (3.91) |
-| 524,288 | 3.83 (3.92) | 3.71 (3.92) | 3.91 (3.91) | 3.91 (3.92) |
-| 16,777,216 | 4.16 (4.18) | 4.03 (4.27) | 4.13 (4.24) | 4.11 (4.30) |
+| 16,384 | 3.80 (3.92) | 3.79 (3.91) | 3.76 (3.92) | 3.44 (3.80) |
+| 524,288 | 3.84 (3.92) | 3.67 (3.91) | 3.81 (3.92) | 3.82 (3.91) |
+| 16,777,216 | 4.06 (4.26) | 4.15 (4.52) | 4.06 (4.30) | 4.09 (4.20) |
 | instructions | 11.02 | 6.03 | 6.03 | 3.80 |
 | bytes of code | 69 | 52 | 51 | 167 |
 
