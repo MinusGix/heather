@@ -78,10 +78,10 @@ namespace Native {
 
             // # A value that is no block
             // It has the number `at_` in the new code. Nothing happens to the heap.
-            theorem plain_new<X>({ C: Heap_code }, { H: Heap_is::<X>(C) }, { was: Contents() }, { given: List<Nat> }, { now: Now }, { vals, t: Table<Value> }, { m: X }, s: In_step(C, H, was, given, now, vals, t, m), x: Value, plain: is_block(x.ty) == false, quiet: (k: Lent) → thing_in(x, k) == None, u: Table<Value>, g: Grows(t, u), size2: Nat, size: u.size == size2, at_: Nat, there: Table::get(u, at_) == Some(x)): In_step(C, H, was, given, now_with(now, size2, now.heap, now.ours, put_at(now.places, vals.size, Where::here(at_))), Table::push(vals, x), u, m) {
+            fn plain_new<X>({ C: Heap_code }, { H: Heap_is::<X>(C) }, { was: Contents() }, { given: List<Nat> }, { now: Now }, { vals, t: Table<Value> }, { m: X }, s: In_step(C, H, was, given, now, vals, t, m), x: Value, plain: is_block(x.ty) == false, quiet: (k: Lent) → thing_in(x, k) == None, u: Table<Value>, g: Grows(t, u), size2: Nat, size: u.size == size2, at_: Nat, there: Table::get(u, at_) == Some(x)) → In_step(C, H, was, given, now_with(now, size2, now.heap, now.ours, put_at(now.places, vals.size, Where::here(at_))), Table::push(vals, x), u, m) {
                 let next = now_with(now, size2, now.heap, now.ours, put_at(now.places, vals.size, Where::here(at_)));
                 let to = nothing_changed(C, H, vals.size, s.tidy, s.holds);
-                go_on(s, next, Table::push(vals, x), u, m, vals.size, to, g, grows_one(vals, x), size, vals_grow(g, _)(_, s.heap),
+                go_on(s, next, Table::push(vals, x), u, m, vals.size, to, g, grows_one(vals, x), size, vals_grow(g, _)(_, s.heap), s.heap_long,
                     |v, is_there, other| Same_for::mk(place_else(now.places, vals.size, Where::here(at_), v, other), |free| free, Refl(), Refl()),
                     |v, y, is| match newest_or_old(vals, x, v, y, is) {
                         Inl(here) => Inr(new_stands(place_new(now.places, vals.size, Where::here(at_)), (plain, |_| there), here)),
@@ -148,16 +148,16 @@ namespace Native {
 
             // `mid` is what the step knows after `v0` was handed on. `n` is the new value, whose block lies at `at_`. The new code has
             // where it begins and its size as the numbers `start` and `size`.
-            theorem block_new<X>({ C: Heap_code }, { H: Heap_is::<X>(C) }, { was: Contents() }, { given: List<Nat> }, { now: Now }, { vals, t: Table<Value> }, { m: X }, s: In_step(C, H, was, given, now, vals, t, m), mid: Now, v0: Nat, others: (v: Nat) → (v == v0 → Empty) → Same_for(now, mid, v), things_: mid.things == now.things, lent_: mid.lent == now.lent, less: (v: Nat) → Places::has(mid.ours, v) == true → Places::has(now.ours, v) == true, lost: (y: Value) → Table::get(vals, v0) == Some(y) → Lost(mid, v0, y),
+            fn block_new<X>({ C: Heap_code }, { H: Heap_is::<X>(C) }, { was: Contents() }, { given: List<Nat> }, { now: Now }, { vals, t: Table<Value> }, { m: X }, s: In_step(C, H, was, given, now, vals, t, m), mid: Now, v0: Nat, others: (v: Nat) → (v == v0 → Empty) → Same_for(now, mid, v), things_: mid.things == now.things, lent_: mid.lent == now.lent, less: (v: Nat) → Places::has(mid.ours, v) == true → Places::has(now.ours, v) == true, lost: (y: Value) → Table::get(vals, v0) == Some(y) → Lost(mid, v0, y),
                 at_, k: u64, slots: List<Option<u64>>, m2: X, to: Changed(C, H, was, given, v0, s.who, s.bs, m2), lies: Lies(to.now, at_, k, slots), named: Has_name(to.names, vals.size, at_, slots), from: Names_from(s.who, to.names, v0, Has_it(vals.size, at_, slots)),
-                u: Table<Value>, g: Grows(t, u), size2: Nat, size_: u.size == size2, heap2: List<Nat>, heap_: vals_at(u, heap2) == Some(H.moving(m2)), start, size: Nat, begins: Table::get(u, start) == Some(word_value(at_)), places: Table::get(u, size) == Some(word_value(k))):
+                u: Table<Value>, g: Grows(t, u), size2: Nat, size_: u.size == size2, heap2: List<Nat>, heap_: vals_at(u, heap2) == Some(H.moving(m2)), heap_long: len(heap2) == len(C.moving), start, size: Nat, begins: Table::get(u, start) == Some(word_value(at_)), places: Table::get(u, size) == Some(word_value(k))) →
                 In_step(C, H, was, given, now_with(mid, size2, heap2, Cons(vals.size, mid.ours), put_at(mid.places, vals.size, Where::block(start, size))), Table::push(vals, Value::mk(block_ty(Width::w64), slots)), u, m2)
             {
                 let x = Value::mk(block_ty(Width::w64), slots);
                 let next = now_with(mid, size2, heap2, Cons(vals.size, mid.ours), put_at(mid.places, vals.size, Where::block(start, size)));
                 let here = place_new(mid.places, vals.size, Where::block(start, size));
                 let ours = has_cons_here(vals.size, mid.ours);
-                go_on(s, next, Table::push(vals, x), u, m2, v0, to, g, grows_one(vals, x), size_, heap_,
+                go_on(s, next, Table::push(vals, x), u, m2, v0, to, g, grows_one(vals, x), size_, heap_, heap_long,
                     |v, is_there, other| {
                         let o = others(v, other);
                         let new_ = older_one(vals, v, is_there);
@@ -195,9 +195,9 @@ namespace Native {
             }
 
             // A block of ours goes back to the heap. No value of the old code comes with it, and nobody may read `v` any more.
-            theorem block_gone<X>({ C: Heap_code }, { H: Heap_is::<X>(C) }, { was: Contents() }, { given: List<Nat> }, { now: Now }, { vals, t: Table<Value> }, { m: X }, s: In_step(C, H, was, given, now, vals, t, m), v0: Nat, lost: (y: Value) → Table::get(vals, v0) == Some(y) → Lost(now_with(now, now.size, now.heap, without(now.ours, [v0]), now.places), v0, y), m2: X, to: Changed(C, H, was, given, v0, s.who, s.bs, m2), from: Names_from(s.who, to.names, v0, |_, _| Empty), u: Table<Value>, g: Grows(t, u), size2: Nat, size_: u.size == size2, heap2: List<Nat>, heap_: vals_at(u, heap2) == Some(H.moving(m2))): In_step(C, H, was, given, now_with(now, size2, heap2, without(now.ours, [v0]), now.places), vals, u, m2) {
+            fn block_gone<X>({ C: Heap_code }, { H: Heap_is::<X>(C) }, { was: Contents() }, { given: List<Nat> }, { now: Now }, { vals, t: Table<Value> }, { m: X }, s: In_step(C, H, was, given, now, vals, t, m), v0: Nat, lost: (y: Value) → Table::get(vals, v0) == Some(y) → Lost(now_with(now, now.size, now.heap, without(now.ours, [v0]), now.places), v0, y), m2: X, to: Changed(C, H, was, given, v0, s.who, s.bs, m2), from: Names_from(s.who, to.names, v0, |_, _| Empty), u: Table<Value>, g: Grows(t, u), size2: Nat, size_: u.size == size2, heap2: List<Nat>, heap_: vals_at(u, heap2) == Some(H.moving(m2)), heap_long: len(heap2) == len(C.moving)) → In_step(C, H, was, given, now_with(now, size2, heap2, without(now.ours, [v0]), now.places), vals, u, m2) {
                 let next = now_with(now, size2, heap2, without(now.ours, [v0]), now.places);
-                go_on(s, next, vals, u, m2, v0, to, g, |_, _, is| is, size_, heap_, |v, _, other| Same_for::mk(Refl(), |free| free, without_else(now.ours, v0, v, other), Refl()),
+                go_on(s, next, vals, u, m2, v0, to, g, |_, _, is| is, size_, heap_, heap_long, |v, _, other| Same_for::mk(Refl(), |free| free, without_else(now.ours, v0, v, other), Refl()),
                     |v, y, is| match is_or_not(v, v0) {
                         Inl(is0) => {
                             let l = lost(y, carry(|v: Nat| Table::get(vals, v) == Some(y), _, _, is0, is));

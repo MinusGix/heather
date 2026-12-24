@@ -245,10 +245,11 @@ namespace Native {
                 }
             }
 
-            // Every block that was there and wasn't given away is as it was, and there are no others than these and the new
-            // ones. So nothing is changed that belongs to somebody else, and nothing is lost.
+            // Every block that was there and wasn't given away is as it was, and it is none of those that come back. There are no
+            // others than these and the new ones. So nothing is changed that belongs to somebody else, nothing gets a second
+            // owner, and nothing is lost.
             struct Rest_stays(was, now: Contents(), given, new: List<Nat>) {
-                stays: (c: Nat) → Places::has(given, c) == false → (was(c) == None → Empty) → now(c) == was(c),
+                stays: (c: Nat) → Places::has(given, c) == false → (was(c) == None → Empty) → Pair<Places::has(new, c) == false, now(c) == was(c)>,
                 no_more: (c: Nat) → (now(c) == None → Empty) → Or<Places::has(new, c) == true, Pair<Places::has(given, c) == false, was(c) == None → Empty>>
             }
 
