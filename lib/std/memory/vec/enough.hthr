@@ -17,9 +17,6 @@ import self::at;
 import self::right::{ doubled };
 import self::right;
 
-// What it asks when it grows for the next time.
-fn next_asked(step: Nat) → List<Ask> { Cons(Ask::took(room_at(Succ(step))), asked(step)) }
-
 fn pages_until(step: Nat) → Nat { new_pages(λ _ => 0, in_pages(next_asked(step))) }
 
 // Each time it asks for more than all times before.

@@ -50,6 +50,9 @@ fn asked(step: Nat) → List<Ask> {
     }
 }
 
+// The same when it grows once more.
+fn next_asked(step: Nat) → List<Ask> { Cons(Ask::took(room_at(Succ(step))), asked(step)) }
+
 // The items are the first words of the block at `b`.
 struct InBlock(bs: Contents, b, size: Nat, xs: List<u64>) {
     ws: List<u64>,
@@ -233,7 +236,7 @@ struct Stuck<M: Remembers>(s, h: M, v, after: VecAt, xs: List<u64>, step: Nat) {
     still: Lies(s, h, after, xs),
     same: after = v,
     full: len(xs) = room_at(step),
-    why: M.Short(s, Cons(Ask::took(room_at(Succ(step))), asked(step)))
+    why: M.Short(s, next_asked(step))
 }
 
 fn PushSays<M: Remembers>(s: M, v: VecAt, xs: List<u64>, step: Nat, x: u64, ok: Bool, after: VecAt, h: M) → Type {
