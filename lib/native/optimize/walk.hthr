@@ -1120,7 +1120,7 @@ namespace Native {
         theorem optimized_ends(p: Property, t: Tools(p), D: Does(), outs: Ways(), vs: List<Ty>, c: Code(outs, Table::of_list(vs)), n: Plan, v: Vals(vs), x: Left(outs), was: Goes(D, outs, _, c)(start(vs, v), x)): Ends(D, outs, _, optimized(p, t, outs, vs, c, n))(start(vs, v), |r| r == x) {
             let e = start(vs, v);
             let a = incoming_are(p, e.vals, vs)(0, v, Table::empty(), Graph::empty(p), empty_holds(p, e.vals), pushed_from(vs)(Table::empty(), no_values(), v));
-            let named = named_all(a.later.now, vs)(_, Table::empty(), Table::empty(), no_values(), v, Named::mk(Refl(), |_, w, q| Option::none_ne_some(w, q)(_)), a.here);
+            let named = named_all(a.later.now, vs)(_, Table::empty(), Table::empty(), no_values(), v, Named::mk(Refl(), |n, w, q| nothing_there(n, w, q, _)), a.here);
             walk_ends(p, D, t, worker(p, t, steps_deep()), |vals| worker_works(p, t, vals, steps_deep()), outs, _, c)(n)(_, outs, _, _, e, _, a.later.now, e, x, |r| r == x, a.later.holds, named, was, exits_to_end(p, D, outs, a.later.now, |r| r == x, outs)(own(outs), x, route_own(outs)(x)))
         }
     }

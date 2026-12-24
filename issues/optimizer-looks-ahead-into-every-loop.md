@@ -29,9 +29,14 @@ Of the 117.9 million steps of `json_scan`, about 43 million go to looking things
 ## What could cut it
 
 1. **Look ahead only for what can be used before the loop**: a length, a division, and what these are computed from. Not tried.
-2. **A lookup with fewer steps.** `Tree::find` in [table.hthr](../lib/native/table.hthr) subtracts at each level. Halving is a fast operation (`BitVec::digit`), so a tree that goes by the bits of the number would need no `sub`. That helps every program, also the plan of the registers. Not tried.
+2. **A lookup with fewer steps.** Done, see the log. A tree that goes by the bits of the number, as this said first, takes *more* steps: 1,026 for a lookup
+   among 150, where it was 835. A halving costs the kernel no less than a subtraction.
 3. **`string_end` as a routine of its own**, like `word_end` today: tried, and not enough, 103.3 million. And it is the workaround that [[optimizer-chooses-what-is-a-routine]] wants to be rid of.
 
 ## Done when
 
 `json_scan` compiles again, with some room below the limit.
+
+## Log
+
+- 2026-12-24: `Table::get` finds out with one subtraction whether a number has a value and where it is, and `once` lets the kernel remember the search. With the kernel that remembers calls, the proof about `json_scan` takes 98.3 million steps, and 106.5 before. The other programs take 1 to 6% less. `json_scan` still doesn't compile: to work out its bytes first (`Native::outcome`) takes 100.1 million, 0.1% too many. With the first way it would have room.
