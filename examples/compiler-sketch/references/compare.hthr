@@ -14,7 +14,55 @@ import self::calls_right;
 
 namespace Places {
     namespace Short {
-        // ## Compared with the rules, and with many names
+        // # The rules as a full table
+        // A bit for every two names. It is easy to see that this table says what the rules say, but
+        // with 50 names it has 2,500 entries of each kind, and each step makes all of them again.
+        // The check doesn't use it. It is here so that the short table has something to be compared
+        // with.
+        struct Table {
+            flags: List<List<List<Bool>>>,
+            knows: List<List<Know>>
+        }
+
+        // `f` of `n` numbers, from `i` on.
+        fn count_from<A>(n: Nat, f: Nat → A) → Nat → List<A> {
+            match n {
+                Zero => |_| Nil,
+                Succ(_) with (ih) => |i| Cons(f(i), ih(Succ(i)))
+            }
+        }
+
+        fn tabulate<A>(n: Nat, f: Nat → A) → List<A> { count_from(n, f)(0) }
+
+        fn cell(xs: List<List<Bool>>, i, j: Nat) → Bool { at_or(at_or(xs, Nil)(i), false)(j) }
+
+        fn flag(t: Table, a, i, j: Nat) → Bool { cell(at_or(t.flags, Nil)(a), i, j) }
+
+        fn read(k: Nat, t: Table) → Facts { Facts::mk(|x| from_arg(number(k, x), false, flag(t, 0, 0)), |x, y| from_arg(number(k, x), Know::nothing, |i| from_arg(number(k, y), Know::nothing, at_or(at_or(t.knows, Nil)(i), Know::nothing))), flag(t, 1), |x, z| from_arg(number(k, x), false, |i| from_arg(source_number(k, z), false, flag(t, 2, i)))) }
+
+        fn turn(k: Nat, t: Table) → Turn { Turn::mk(|x| from_arg(number(k, x), false, flag(t, 0, 1)), |x, y| from_arg(number(k, x), false, |i| from_arg(number(k, y), false, flag(t, 3, i))), flag(t, 0, 2)) }
+
+        fn square(n, m: Nat, f: Nat → Nat → Bool) → List<List<Bool>> { tabulate(n, |i| tabulate(m, f(i))) }
+
+        fn make(k, width: Nat, f: Facts, T: Turn) → Table { Table::mk([[tabulate(k + width, |i| f.use_(name(k, i))), tabulate(k + width, |i| T.mine(name(k, i))), tabulate(k, T.open)], square(k, k, f.split), square(k + width, width + k + k, |i, n| f.not_from(name(k, i), source(k, n))), square(k + width, k + width, |i, j| T.free(name(k, i), name(k, j)))], tabulate(k + width, |i| tabulate(k + width, |j| f.know(name(k, i), name(k, j))))) }
+
+        // What both lists say, one by one.
+        fn both_all<A>(both: A → A → A, xs, ys: List<A>) → List<A> {
+            match xs generalizing (ys) {
+                Nil => Nil,
+                Cons(x, _) with (ih) => match ys {
+                    Nil => Nil,
+                    Cons(y, ys) => Cons(both(x, y), ih(ys))
+                }
+            }
+        }
+
+        // What is known on both ways into a label.
+        fn join_tables(a, b: Table) → Table { Table::mk(both_all(both_all(both_all(Bool::and)), a.flags, b.flags), both_all(both_all(meet), a.knows, b.knows)) }
+
+        fn start_table(k, width: Nat, f: Facts, open: Nat → Bool) → Table { make(k, width, starts(f), Turn::mk(f.use_, |_, _| true, open)) }
+
+        // # Compared with the rules, and with many names
         fn both_after(k, width: Nat, os: List<Op>) → Rows() → Table → Pair<Rows(), Table> {
             match os {
                 Nil => |t, u| (t, u),
@@ -169,7 +217,7 @@ namespace Places {
             let two = both_tables(k, width, os);
             let a = both_after(k, width, yes)(two.fst, two.snd);
             let b = both_after(k, width, no)(two.fst, two.snd);
-            agree_tables(k, (ways_meet(k, two.fst, a.fst, b.fst, tabulate(a.fst.size - two.fst.size, |i| (two.fst.size + i, two.fst.size + i)))).rows, join(a.snd, b.snd))
+            agree_tables(k, (ways_meet(k, two.fst, a.fst, b.fst, tabulate(a.fst.size - two.fst.size, |i| (two.fst.size + i, two.fst.size + i)))).rows, join_tables(a.snd, b.snd))
         }
 
         // let r = if c { &mut xs[5] } else { &mut ys[6] };
