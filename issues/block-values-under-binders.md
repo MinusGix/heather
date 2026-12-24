@@ -41,9 +41,11 @@ A block that ends with the value of its last `let`, such as `{ t := t + 3; }`, i
 ## Two ways out
 
 1. **Write the result as one more argument:** `(λ _: Unit. λ z: T. z)(before)(t * 2 + t)`. Then everything in a block is at the depth of the block. It needs the type `T` once per block, which is long for proofs. The previous toolchain wrote it for each `let`, and the small kernel then gave up on eight more theorems. The reader has to take `let z = x; z` as `x`, or calls and loops at the end are no longer at the end.
-2. **In the kernel,** forget what a term doesn't mention: an environment restricted to the variables that occur in the term. `t` doesn't mention the new variable, so it would have the same key. This helps every term under a binder, and costs something at each lookup.
+2. **In the kernel,** forget what a term doesn't mention: a key with the values of the variables that occur in the term, and not the whole environment. `t` doesn't mention the new variable, so it would be known at each depth. This helps every term under a binder, and costs something at each lookup.
+   It is right only if the key also fixes the types of these variables, and whatever those mention. In `k1-arena` it does: `fresh` gives each variable a number that is never used again, and `var_ty` belongs to the number. A key with positions would be wrong.
+   The number of keys isn't constant, because a term has another spelling at each depth (`Var(1)` becomes `Var(2)`). That makes `n²` and not `2ⁿ`.
 
-I would try the second one first. The growth test has the program as "lets in ifs", and says when this is fixed.
+I would try the second one first. That is [question 100](../docs/questions.md#100-may-the-kernel-remember-a-type-by-only-the-variables-that-its-term-mentions) for Minus, since it changes the trusted kernel. It isn't built before the answer. The growth test has the program as "lets in ifs", and says when this is fixed.
 
 ## Done when
 

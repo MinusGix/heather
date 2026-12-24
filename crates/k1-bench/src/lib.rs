@@ -75,6 +75,15 @@ pub const CASES: &[Case] = &[
         join(n, ", ", |i| format!("h{i}: a({i}) == a({n})")), join(n, ", ", |i| format!("h{i}")))),
     Case { issue: Some(("small-kernel-repeats-shared-terms", &[2])), ..case("omega", 4, |n| format!("theorem t(x0: Nat, {}): x0 <= x{n} {{ by omega }}",
         join(n, ", ", |i| format!("x{0}: Nat, h{i}: x{i} <= x{0}", i + 1)))) },
+    // Only the first of them matters.
+    Case { import: "std/core.hthr", ..case("omega, cases", 4, |n| format!("theorem t({}: Nat, {}): x0 != 1 {{ by omega }}",
+        join(n, ", ", |i| format!("x{i}")), join(n, ", ", |i| format!("h{i}: x{i} == 0 ∨ x{i} == 2")))) },
+    // The two facts contradict each other, whatever `f` says.
+    Case { import: "std/tactic/ground.hthr", ..case("ground, calls", 2, |n| format!("fn f({}: Bool) → Nat {{ {} }}\ntheorem t({0}: Bool, h: f({0}) < 5, k: 5 <= f({0})): Empty {{ by ground(h, k, f) }}",
+        join(n, ", ", |i| format!("b{i}")), join(n, " + ", |i| format!("(if b{i} {{ {} }} else {{ 0 }})", i + 1)))) },
+    // The type of `s` is only known once the whole call is read.
+    Case { import: "std/tactic/ground.hthr", ..case("ground, a hole around it", 4, |n| format!("record Has(m: Nat) {{ {} }}\ntheorem t(m: Nat, a: Has(m)): Has(m) {{ Has({}) }}",
+        join(n, ", ", |i| format!("f{i}: same(m, {i}) == true → {i} < {}", i + 1)), join(n, ", ", |i| format!("f{i} = |s| a.f{i}(by ground(s))")))) },
     case("ring", 2, |n| format!("theorem t({}: Nat): {} == {} {{ by ring }}",
         join(n + 1, ", ", |i| format!("x{i}")), join(n + 1, " + ", |i| format!("x{i}")), join(n + 1, " + ", |i| format!("x{}", n - i)))),
     Case { import: "std/order.hthr", ..case("calc", 4, |n| format!("axiom a(n: Nat): Nat;\ntheorem t({}): a(0) == a({n}) {{ calc {{ {} }} }}",
@@ -86,6 +95,9 @@ pub const CASES: &[Case] = &[
         join(n, " ", |i| format!("let a{2} = match BitVec::unsigned_lt_bit(a{1}, a{0}) {{ true => BitVec::add(a{0}, a{1}), false => a{0} }};", i, i + 1, i + 2)), n + 1)) },
     Case { import: "std/tactic/bv_decide.hthr", ..case("bv_decide", 4, |n|
         format!("theorem t(x, y: BitVec({n})): BitVec::add(x, y) == BitVec::add(y, x) {{ by bv_decide }}")) },
+    // Each bit of the result depends on all bits below it.
+    Case { import: "std/tactic/bv_decide.hthr", issue: Some(("bv-decide-literal-cost", &[0, 1])), ..case("bv_decide, carries", 32, |n|
+        format!("theorem t(x: BitVec({n})): BitVec::neg(x) == BitVec::add(BitVec::complement(x), BitVec::ofNat(1)) {{ by bv_decide }}")) },
     case("evaluated recursion", 100, |n| format!("fn twice(n: Nat) → Nat {{ match n {{ Zero => 0, Succ(m) => Succ(Succ(twice(m))) }} }}\ntheorem t: twice({n}) == {} {{ Refl() }}", 2 * n)),
     // Each number is one more than the one before, and two comparisons read it.
     Case { import: "std/data/list/list.hthr", ..case("numbers of a range", 50, |n| format!("fn from(x, n: Nat) → List<Nat> {{ match n generalizing (x) {{ Zero => Nil, Succ(m) => Cons(x, from(Succ(x), m)) }} }}

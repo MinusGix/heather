@@ -37,6 +37,16 @@ With `Option` as the result, the wrong term reaches the kernel, which refuses it
 a lookup, `theorem t(x: Nat, no: slot_at(nothing(2))(1) = Some(x)): Empty { by ground(slot_at, nothing) }`, where both functions are written as in
 [memory.hthr](../examples/compiler-sketch/memory.hthr) (`never_written` there goes around it). Nothing false is accepted.
 
+A list as the first argument gives the refusal even when the goal is a hypothesis (met in `lib/std/graph/spanning.hthr`, `UEdge::bridge`):
+
+```heather
+fn f(xs: List<ℕ>) → ℕ → ℕ {
+    match xs { Nil => λ x => x, Cons(_, _) with (c) => λ x => c(x) }
+}
+
+theorem t(xs: List<ℕ>, e, a, b: ℕ, h: f([e, ..xs], a) = b): f([e, ..xs], a) = b { by ground(h) }     // K1 rejected declaration
+```
+
 ## Done when
 
-`by_ground` above holds, the second example holds, and both are tests. A proof by `ground` that the kernel refuses should also say that `ground` made it.
+`by_ground` above holds, the second example and `t` hold, and all three are tests. A proof by `ground` that the kernel refuses should also say that `ground` made it.

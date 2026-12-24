@@ -1,0 +1,123 @@
+// Proofs of X86.Proofs.Encode.Terms.Forms.Arithmetic that we write ourselves.
+// Upstream proves `alu` and `withCarry` for each size. One proof does for all of them: only
+// the encodings that some sizes have need a look at the size.
+
+// X86.Proofs.Encode.Terms.Forms.Arithmetic.decodes-arithmetic_alu_b8
+// For all sizes at once: see `decodes_arithmetic_alu`.
+
+// X86.Proofs.Encode.Terms.Forms.Arithmetic.decodes-arithmetic_alu_b16
+// For all sizes at once: see `decodes_arithmetic_alu`.
+
+// X86.Proofs.Encode.Terms.Forms.Arithmetic.decodes-arithmetic_alu_b32
+// For all sizes at once: see `decodes_arithmetic_alu`.
+
+// X86.Proofs.Encode.Terms.Forms.Arithmetic.decodes-arithmetic_alu_b64
+// For all sizes at once: see `decodes_arithmetic_alu`.
+
+// X86.Proofs.Encode.Terms.Forms.Arithmetic.decodes-arithmetic_alu
+// An encoding that every size but a byte has.
+theorem at_wide(X: Size → Sort, i: (sz: Size) → X(sz) → Instr, f: (sz: Size) → X(sz) → Size16Up → List<Form>, h: (s: Size16Up, x: X(Size16Up::size(s))) → Good(i(Size16Up::size(s), x), f(Size16Up::size(s), x, s)), sz: Size, x: X(sz)): Good(i(sz, x), GeneralField::wide(f(sz, x), sz)) {
+    match sz generalizing (x) {
+        b8 => Good::nil,
+        b16 => h(Size16Up::b16, x),
+        b32 => h(Size16Up::b32, x),
+        b64 => h(Size16Up::b64, x)
+    }
+}
+
+// An encoding that only a byte has.
+theorem at_byte(X: Size → Sort, i: (sz: Size) → X(sz) → Instr, f: (sz: Size) → X(sz) → List<Form>, h: (x: X(Size::b8)) → Good(i(Size::b8, x), f(Size::b8, x)), sz: Size, x: X(sz)): Good(i(sz, x), Form::onlyIf(beq(sz, Size::b8), f(sz, x))) {
+    match sz generalizing (x) {
+        b8 => h(x),
+        b16 => Good::nil,
+        b32 => Good::nil,
+        b64 => Good::nil
+    }
+}
+
+// The encodings without a ModRM byte, for the register rax.
+theorem at_rax_reg(sz: Size, i: RmwOperands(sz) → Instr, code: Nat, h: (v: Bits(Size::bits(sz))) → Good(i(RmwOperands::reg(Reg::low(sz, Gpr::rax), RegMemImm::imm(v))), Form::op(code, Nil, [Field::opSizeOrByte(sz), x86::Encode::Field::Field::imm(sz, v)])), left: Reg(sz), right: RegMemImm(sz)): Good(i(RmwOperands::reg(left, right)), Arithmetic::withRax(code, sz, TwoOperands::reg(left, right))) {
+    match left generalizing (i, h, right) {
+        low(z, r) => match right {
+            reg(_) => Good::nil,
+            mem(_) => Good::nil,
+            imm(v) => Tactic::when(r, Gpr::rax, |e| Path::carry(|r: Gpr| Good(i(RmwOperands::reg(Reg::low(z, r), RegMemImm::imm(v))), Form::op(code, Nil, [Field::opSizeOrByte(z), x86::Encode::Field::Field::imm(z, v)])), Path::back(e), h(v)))
+        },
+        high(_) => Good::nil
+    }
+}
+
+theorem at_rax(sz: Size, i: RmwOperands(sz) → Instr, code: Nat, h: (v: Bits(Size::bits(sz))) → Good(i(RmwOperands::reg(Reg::low(sz, Gpr::rax), RegMemImm::imm(v))), Form::op(code, Nil, [Field::opSizeOrByte(sz), x86::Encode::Field::Field::imm(sz, v)])), x: RmwOperands(sz)): Good(i(x), Arithmetic::withRax(code, sz, Field::unlocked(sz = sz, x))) {
+    match x {
+        reg(left, right) => at_rax_reg(sz, i, code, h, left, right),
+        mem(_, _, _) => Good::nil
+    }
+}
+
+theorem alu_legacy(op: AluOp, size: Size, x: RmwOperands(size)): Good(Instr::arithmetic(Arithmetic::alu(op, size, Ndd::inPlace(x), FlagEffect::set)), Arithmetic::legacyArithmetic(Arithmetic::alu(op, size, Ndd::inPlace(x), FlagEffect::set))) {
+    let i = |s: Size, x: RmwOperands(s)| Instr::arithmetic(Arithmetic::alu(op, s, Ndd::inPlace(x), FlagEffect::set));
+    Tactic::joined(Tactic::joined(Tactic::joined(Tactic::joined(Tactic::joined(
+        Tactic::of(Form::op(8 * Arithmetic::aluPlace(op), Nil, [Field::opSizeOrByte(size), Field::rmwOperands(sz = size, Field::regSource(sz = size), x)]), match op { _ => Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSizeOrByte, Puts::bind(_, Puts::rmwOperands(_, |_| Puts::regSource, Refl(), Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()) }),
+        Tactic::of(Arithmetic::toReg(Form::op((8 * Arithmetic::aluPlace(op)) + 2, Nil), size, Field::unlocked(sz = size, x)), match x { reg(_, _) => match op { _ => Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSizeOrByte, Puts::bind(_, Puts::reg, Puts::bind(_, Puts::rmSource, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()) }, mem(_, _, _) => Good::nil })),
+        at_wide(RmwOperands, i, |z, x, s| Form::op(0x83, [When::digit(Arithmetic::aluPlace(op))], [Field::opSize(s), Field::rmwOperands(sz = z, Field::byteImm(sz = z), x)]), |s, x| match op { _ => Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSize, Puts::bind(_, Puts::rmwOperands(_, |_| Puts::byteImm, Refl(), Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()) }, size, x)),
+        at_rax(size, i(size), (8 * Arithmetic::aluPlace(op)) + 4, |v| match op { _ => Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSizeOrByte, Puts::bind(_, Puts::imm(size), Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()) }, x)),
+        Tactic::of(Form::op(0x80, [When::digit(Arithmetic::aluPlace(op))], [Field::opSizeOrByte(size), Field::rmwOperands(sz = size, Field::fullImm(sz = size), x)]), match op { _ => Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSizeOrByte, Puts::bind(_, Puts::rmwOperands(_, |_| Puts::fullImm, Refl(), Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()) })),
+        at_byte(RmwOperands, i, |z, x| Form::op(0x82, [When::digit(Arithmetic::aluPlace(op)), When::not64], [Field::rmwOperands(sz = z, Field::fullImm(sz = z), x)]), |x| match op { _ => Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::rmwOperands(_, |_| Puts::fullImm, Refl(), Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()) }, size, x))
+}
+
+theorem alu_promoted(op: AluOp, size: Size, operands: Ndd<RmwOperands(size), TwoOperands(size)>, effect: FlagEffect): Good(Instr::arithmetic(Arithmetic::alu(op, size, operands, effect)), Arithmetic::promotedArithmetic(Arithmetic::alu(op, size, operands, effect))) {
+    let X = |s: Size| Ndd<RmwOperands(s), TwoOperands(s)>;
+    let i = |s: Size, x: X(s)| Instr::arithmetic(Arithmetic::alu(op, s, x, effect));
+    Tactic::joined(Tactic::joined(Tactic::joined(
+        Tactic::of(Form::promoted(0x400 + (8 * Arithmetic::aluPlace(op)), Nil, [Field::opSizeOrByte(size), Field::rmOperands(sz = size, Field::regSource(sz = size), Field::sources(sz = size, operands)), Field::nddOperands(sz = size, operands), Field::flagEffect(effect)]), match op { _ => Tactic::good(Tactic::inMap4(_), Puts::bind(_, Puts::opSizeOrByte, Puts::bind(_, Puts::rmOperands(_, |_| Puts::regSource, Refl(), Refl(), Refl()), Puts::bind(_, Puts::nddOperands, Puts::bind(_, Puts::flagEffect, Tactic::end, Refl()), Refl()), Refl()), Refl()), Refl(), Refl(), Refl()) }),
+        Tactic::of(Arithmetic::toReg(|parts| Form::promoted(0x402 + (8 * Arithmetic::aluPlace(op)), Nil, append(parts, [Field::nddOperands(sz = size, operands), Field::flagEffect(effect)])), size, Field::sources(sz = size, operands)), match operands {
+            inPlace(reg(_, _)) => match op { _ => Tactic::good(Tactic::inMap4(_), Puts::bind(_, Puts::opSizeOrByte, Puts::bind(_, Puts::reg, Puts::bind(_, Puts::rmSource, Puts::bind(_, Puts::nddOperands, Puts::bind(_, Puts::flagEffect, Tactic::end, Refl()), Refl()), Refl()), Refl()), Refl()), Refl(), Refl(), Refl()) },
+            inPlace(mem(_, _, _)) => Good::nil,
+            into(_, reg(_, _)) => match op { _ => Tactic::good(Tactic::inMap4(_), Puts::bind(_, Puts::opSizeOrByte, Puts::bind(_, Puts::reg, Puts::bind(_, Puts::rmSource, Puts::bind(_, Puts::nddOperands, Puts::bind(_, Puts::flagEffect, Tactic::end, Refl()), Refl()), Refl()), Refl()), Refl()), Refl(), Refl(), Refl()) },
+            into(_, mem(_, _)) => Good::nil
+        })),
+        at_wide(X, i, |z, x, s| Form::promoted(0x483, [When::digit(Arithmetic::aluPlace(op))], [Field::opSize(s), Field::rmOperands(sz = z, Field::byteImm(sz = z), Field::sources(sz = z, x)), Field::nddOperands(sz = z, x), Field::flagEffect(effect)]), |s, x| match op { _ => Tactic::good(Tactic::inMap4(_), Puts::bind(_, Puts::opSize, Puts::bind(_, Puts::rmOperands(_, |_| Puts::byteImm, Refl(), Refl(), Refl()), Puts::bind(_, Puts::nddOperands, Puts::bind(_, Puts::flagEffect, Tactic::end, Refl()), Refl()), Refl()), Refl()), Refl(), Refl(), Refl()) }, size, operands)),
+        Tactic::of(Form::promoted(0x480, [When::digit(Arithmetic::aluPlace(op))], [Field::opSizeOrByte(size), Field::rmOperands(sz = size, Field::fullImm(sz = size), Field::sources(sz = size, operands)), Field::nddOperands(sz = size, operands), Field::flagEffect(effect)]), match op { _ => Tactic::good(Tactic::inMap4(_), Puts::bind(_, Puts::opSizeOrByte, Puts::bind(_, Puts::rmOperands(_, |_| Puts::fullImm, Refl(), Refl(), Refl()), Puts::bind(_, Puts::nddOperands, Puts::bind(_, Puts::flagEffect, Tactic::end, Refl()), Refl()), Refl()), Refl()), Refl(), Refl(), Refl()) }))
+}
+
+theorem decodes_arithmetic_alu(op: AluOp, size: Size, operands: Ndd<RmwOperands(size), TwoOperands(size)>, effect: FlagEffect): Decodes(Instr::arithmetic(Arithmetic::alu(op, size, operands, effect))) {
+    Tactic::joined(Tactic::of(Arithmetic::legacyArithmetic(Arithmetic::alu(op, size, operands, effect)), match (operands, effect) {
+        (inPlace(x), set) => alu_legacy(op, size, x),
+        (inPlace(_), keep) => Good::nil,
+        (into(_, _), _) => Good::nil
+    }), alu_promoted(op, size, operands, effect))
+}
+
+// X86.Proofs.Encode.Terms.Forms.Arithmetic.decodes-arithmetic_withCarry
+theorem carry_legacy(op: CarryOp, size: Size, x: RmwOperands(size)): Good(Instr::arithmetic(Arithmetic::withCarry(op, size, Ndd::inPlace(x))), Arithmetic::legacyArithmetic(Arithmetic::withCarry(op, size, Ndd::inPlace(x)))) {
+    let i = |s: Size, x: RmwOperands(s)| Instr::arithmetic(Arithmetic::withCarry(op, s, Ndd::inPlace(x)));
+    Tactic::joined(Tactic::joined(Tactic::joined(Tactic::joined(Tactic::joined(
+        Tactic::of(Form::op(8 * Arithmetic::carryPlace(op), Nil, [Field::opSizeOrByte(size), Field::rmwOperands(sz = size, Field::regSource(sz = size), x)]), match op { _ => Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSizeOrByte, Puts::bind(_, Puts::rmwOperands(_, |_| Puts::regSource, Refl(), Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()) }),
+        Tactic::of(Arithmetic::toReg(Form::op((8 * Arithmetic::carryPlace(op)) + 2, Nil), size, Field::unlocked(sz = size, x)), match x { reg(_, _) => match op { _ => Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSizeOrByte, Puts::bind(_, Puts::reg, Puts::bind(_, Puts::rmSource, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()) }, mem(_, _, _) => Good::nil })),
+        at_wide(RmwOperands, i, |z, x, s| Form::op(0x83, [When::digit(Arithmetic::carryPlace(op))], [Field::opSize(s), Field::rmwOperands(sz = z, Field::byteImm(sz = z), x)]), |s, x| match op { _ => Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSize, Puts::bind(_, Puts::rmwOperands(_, |_| Puts::byteImm, Refl(), Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()) }, size, x)),
+        at_rax(size, i(size), (8 * Arithmetic::carryPlace(op)) + 4, |v| match op { _ => Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSizeOrByte, Puts::bind(_, Puts::imm(size), Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()) }, x)),
+        Tactic::of(Form::op(0x80, [When::digit(Arithmetic::carryPlace(op))], [Field::opSizeOrByte(size), Field::rmwOperands(sz = size, Field::fullImm(sz = size), x)]), match op { _ => Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSizeOrByte, Puts::bind(_, Puts::rmwOperands(_, |_| Puts::fullImm, Refl(), Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()) })),
+        at_byte(RmwOperands, i, |z, x| Form::op(0x82, [When::digit(Arithmetic::carryPlace(op)), When::not64], [Field::rmwOperands(sz = z, Field::fullImm(sz = z), x)]), |x| match op { _ => Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::rmwOperands(_, |_| Puts::fullImm, Refl(), Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()) }, size, x))
+}
+
+theorem carry_promoted(op: CarryOp, size: Size, operands: Ndd<RmwOperands(size), TwoOperands(size)>): Good(Instr::arithmetic(Arithmetic::withCarry(op, size, operands)), Arithmetic::promotedArithmetic(Arithmetic::withCarry(op, size, operands))) {
+    let X = |s: Size| Ndd<RmwOperands(s), TwoOperands(s)>;
+    let i = |s: Size, x: X(s)| Instr::arithmetic(Arithmetic::withCarry(op, s, x));
+    Tactic::joined(Tactic::joined(Tactic::joined(
+        Tactic::of(Form::promoted(0x400 + (8 * Arithmetic::carryPlace(op)), Nil, [Field::opSizeOrByte(size), Field::rmOperands(sz = size, Field::regSource(sz = size), Field::sources(sz = size, operands)), Field::nddOperands(sz = size, operands)]), match op { _ => Tactic::good(Tactic::inMap4(_), Puts::bind(_, Puts::opSizeOrByte, Puts::bind(_, Puts::rmOperands(_, |_| Puts::regSource, Refl(), Refl(), Refl()), Puts::bind(_, Puts::nddOperands, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()) }),
+        Tactic::of(Arithmetic::toReg(|parts| Form::promoted(0x402 + (8 * Arithmetic::carryPlace(op)), Nil, append(parts, [Field::nddOperands(sz = size, operands)])), size, Field::sources(sz = size, operands)), match operands {
+            inPlace(reg(_, _)) => match op { _ => Tactic::good(Tactic::inMap4(_), Puts::bind(_, Puts::opSizeOrByte, Puts::bind(_, Puts::reg, Puts::bind(_, Puts::rmSource, Puts::bind(_, Puts::nddOperands, Tactic::end, Refl()), Refl()), Refl()), Refl()), Refl(), Refl(), Refl()) },
+            inPlace(mem(_, _, _)) => Good::nil,
+            into(_, reg(_, _)) => match op { _ => Tactic::good(Tactic::inMap4(_), Puts::bind(_, Puts::opSizeOrByte, Puts::bind(_, Puts::reg, Puts::bind(_, Puts::rmSource, Puts::bind(_, Puts::nddOperands, Tactic::end, Refl()), Refl()), Refl()), Refl()), Refl(), Refl(), Refl()) },
+            into(_, mem(_, _)) => Good::nil
+        })),
+        at_wide(X, i, |z, x, s| Form::promoted(0x483, [When::digit(Arithmetic::carryPlace(op))], [Field::opSize(s), Field::rmOperands(sz = z, Field::byteImm(sz = z), Field::sources(sz = z, x)), Field::nddOperands(sz = z, x)]), |s, x| match op { _ => Tactic::good(Tactic::inMap4(_), Puts::bind(_, Puts::opSize, Puts::bind(_, Puts::rmOperands(_, |_| Puts::byteImm, Refl(), Refl(), Refl()), Puts::bind(_, Puts::nddOperands, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()) }, size, operands)),
+        Tactic::of(Form::promoted(0x480, [When::digit(Arithmetic::carryPlace(op))], [Field::opSizeOrByte(size), Field::rmOperands(sz = size, Field::fullImm(sz = size), Field::sources(sz = size, operands)), Field::nddOperands(sz = size, operands)]), match op { _ => Tactic::good(Tactic::inMap4(_), Puts::bind(_, Puts::opSizeOrByte, Puts::bind(_, Puts::rmOperands(_, |_| Puts::fullImm, Refl(), Refl(), Refl()), Puts::bind(_, Puts::nddOperands, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()) }))
+}
+
+theorem decodes_arithmetic_withCarry(op: CarryOp, size: Size, operands: Ndd<RmwOperands(size), TwoOperands(size)>): Decodes(Instr::arithmetic(Arithmetic::withCarry(op, size, operands))) {
+    Tactic::joined(Tactic::of(Arithmetic::legacyArithmetic(Arithmetic::withCarry(op, size, operands)), match operands {
+        inPlace(x) => carry_legacy(op, size, x),
+        into(_, _) => Good::nil
+    }), carry_promoted(op, size, operands))
+}

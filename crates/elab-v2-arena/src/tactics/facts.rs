@@ -22,7 +22,7 @@ use heather_k1_omega::{NatArithLemmas, nat_sub};
 /// out, and only the order of large ones matters.
 const LARGE: u64 = 100_000;
 /// How many cases to look at before giving up.
-const CASES: usize = 64;
+const CASES: usize = 512;
 /// Steps for reducing a term to arithmetic. Most terms that take more aren't.
 const SHORT: u64 = 50_000;
 const ROUNDS: usize = 256;
@@ -191,11 +191,14 @@ struct Known { claim: E, proof: E }
 
 /// Two cases, in the terms of the source, and the proof of one of them.
 #[derive(Clone)]
-struct Choice { claim: E, proof: E }
+struct Choice { claim: E, proof: E, sides: std::rc::Rc<[Reading; 2]> }
 
-/// What an assumption says.
-#[derive(Default)]
+/// What an assumption says. In a side of a choice, `CASE` proves it.
+#[derive(Clone, Default)]
 struct Reading { known: Vec<Known>, choices: Vec<Choice>, unknowns: Vec<usize> }
+
+/// Numbers for the unknowns.
+type Model = [(usize, i128)];
 
 struct Problem<'a> {
     laws: &'a NatArithLemmas,
@@ -440,12 +443,12 @@ impl Problem<'_> {
             return Ok(found)
         }
         if let Some((p, q)) = self.signature.pair(&whole, self.signature.or) {
-            let mut parts = Reading::default();
-            for case in [p, q] {
-                if !self.read(case, proof, &mut parts, el)? { return Ok(false) }
+            let mut sides = [Reading::default(), Reading::default()];
+            for (case, side) in [p, q].into_iter().zip(&mut sides) {
+                if !self.read(case, &Const(CASE, vec![]).expr(), side, el)? { return Ok(false) }
+                out.unknowns.extend(&side.unknowns);
             }
-            out.unknowns.extend(parts.unknowns);
-            out.choices.push(Choice { claim: whole.clone(), proof: proof.clone() });
+            out.choices.push(Choice { claim: whole.clone(), proof: proof.clone(), sides: sides.into() });
             return Ok(true)
         }
         let Some(claim) = self.relation(&whole, el)? else { return Ok(false) };
@@ -454,35 +457,74 @@ impl Problem<'_> {
         Ok(true)
     }
 
+    /// What a number is in a model that has all of its unknowns.
+    fn at(&self, t: &E, model: &Model) -> Option<i128> {
+        if let Some(v) = self.valued(t) { return Some(v.value.into()) }
+        if let Some((a, b)) = self.signature.pair(t, Some(self.signature.add)) { return self.at(a, model)?.checked_add(self.at(b, model)?) }
+        if let Some((a, b)) = self.signature.pair(t, Some(self.signature.mul)) { return self.at(a, model)?.checked_mul(self.at(b, model)?) }
+        match &**t {
+            Zero => Some(0),
+            NatLit(n) => Some((*n).into()),
+            Succ(x) => self.at(x, model)?.checked_add(1),
+            Const(i, _) => model.iter().find(|x| x.0 == (FIRST - i) as usize).map(|x| x.1),
+            App(f, a) if let ElimNat(_, _, _, b) = &**f && nat_sub(a.clone(), b.clone()) == *t =>
+                Some((self.at(a, model)? - self.at(b, model)?).max(0)),
+            _ => None,
+        }
+    }
+
+    /// Whether a relation is seen to be true in a model.
+    fn holds(&self, claim: &E, model: &Model) -> Option<bool> {
+        let both = |a, b| Some((self.at(a, model)?, self.at(b, model)?));
+        if let Some((a, b)) = self.signature.pair(claim, Some(self.signature.le)) { return both(a, b).map(|(a, b)| a <= b) }
+        if let Some((a, b)) = self.signature.pair(claim, Some(self.signature.lt)) { return both(a, b).map(|(a, b)| a < b) }
+        match &**claim {
+            Pi(p, _) => self.holds(p, model).map(|yes| !yes),
+            Id(_, a, b) => both(a, b).map(|(a, b)| a == b),
+            Empty(_) => Some(false),
+            _ => None,
+        }
+    }
+
+    fn allows(&self, choice: &Choice, model: &Model) -> bool {
+        choice.sides.iter().any(|side| side.known.iter().all(|x| self.holds(&x.claim, model) == Some(true))
+            && side.choices.iter().all(|c| self.allows(c, model)))
+    }
+
     /// Prove the goal from what is known, `under` binders for earlier cases.
-    fn settle(&mut self, known: &[Known], choices: &[Choice], (goal, wanted): (&E, &E), el: &Elab<'_, '_>, under: usize)
-        -> std::result::Result<E, Failure>
-    {
+    ///
+    /// A model of what is known is a counterexample if every choice allows it.
+    /// If one doesn't, its cases are next. So the choices that have
+    /// nothing to do with the goal are never taken apart.
+    fn settle(&mut self, known: &[Known], choices: &[Choice], (goal, wanted): (&E, &E), under: usize) -> std::result::Result<E, Failure> {
         self.cases += 1;
-        let failed = match self.leaf(known, wanted, under) {
-            Err(e @ Failure::Fits(_)) => e,
+        let (failed, at) = match self.leaf(known, wanted, under) {
+            Err(Failure::Fits(model)) => {
+                // Without numbers, any of them can help.
+                let at = if model.is_empty() { 0 } else { choices.iter().position(|c| !self.allows(c, &model)).unwrap_or(choices.len()) };
+                (Failure::Fits(model), at)
+            }
             // Too hard as it is. Knowing which case it is can make it easy.
-            Err(Failure::Other(e)) if !choices.is_empty() && e.message.starts_with("omega: exhausted fuel") => Failure::Other(e),
+            Err(Failure::Other(e)) if e.message.starts_with("omega: exhausted fuel") => (Failure::Other(e), 0),
             done => return done,
         };
-        let Some((choice, rest)) = choices.split_first() else { return Err(failed) };
-        if self.cases > CASES { return Err(failed) }
+        let Some(choice) = choices.get(at) else { return Err(failed) };
+        if self.cases > CASES { return Err(err(format!("omega: gave up after {CASES} cases")).into()) }
         let (head, sides) = choice.claim.spine();
         let (Const(id, ls), [p, q]) = (&**head, sides.as_slice()) else { return Err(failed) };
         let k::Kind::Ctor { rec, .. } = self.env.decl(id + 1)?.kind else { return Err(failed) };
-        let lift = |c: &Choice| -> k::Result<Choice> { Ok(Choice { claim: up(&c.claim, 1)?, proof: up(&c.proof, 1)? }) };
         let mut arms = vec![];
-        for case in [p, q] {
-            let mut found = Reading::default();
-            // The unknowns are in the terms of the source, so read it there.
-            let outer = k::Fuel::new(GAS).replace(case, &vec![Zero.expr(); under], 0, 0)?;
-            self.read(&outer, &Const(CASE, vec![]).expr(), &mut found, el)?;
+        for (case, found) in [p, q].into_iter().zip(&*choice.sides) {
             let mut inside = known.iter().map(|x| Ok(Known { claim: x.claim.clone(), proof: up(&x.proof, 1)? })).collect::<k::Result<Vec<_>>>()?;
-            for x in found.known { inside.push(Known { proof: placed(&x.proof, under)?, ..x }) }
+            for x in &found.known { inside.push(Known { claim: x.claim.clone(), proof: placed(&x.proof, under)? }) }
             let mut later = vec![];
-            for c in found.choices { later.push(Choice { claim: up(&c.claim, under + 1)?, proof: placed(&c.proof, under)? }) }
-            for c in rest { later.push(lift(c)?) }
-            let proof = self.settle(&inside, &later, (&up(goal, 1)?, wanted), el, under + 1)?;
+            for c in &found.choices { later.push(Choice { claim: up(&c.claim, under + 1)?, proof: placed(&c.proof, under)?, sides: c.sides.clone() }) }
+            for (i, c) in choices.iter().enumerate() {
+                if i != at { later.push(Choice { claim: up(&c.claim, 1)?, proof: up(&c.proof, 1)?, sides: c.sides.clone() }) }
+            }
+            let proof = self.settle(&inside, &later, (&up(goal, 1)?, wanted), under + 1)?;
+            // Then it doesn't matter which case it is.
+            if !mentions(&proof, 0) { return Ok(k::Fuel::new(GAS).sub(&proof, &Zero.expr())?) }
             arms.push(Lam(case.clone(), proof).expr());
         }
         let mut ls = ls.clone();
@@ -632,6 +674,16 @@ impl Elab<'_, '_> {
     }
 
     fn with_facts(&mut self, goal: &E, rules: &[Rule], signature: Signature, domains: &[E]) -> Result<E> {
+        let mut unread = false;
+        let found = self.with_assumptions(goal, rules, signature, domains, false, &mut unread);
+        // A fact can link the others to the goal, and numbers that break them
+        // are no counterexample.
+        if unread && found.is_err() { self.with_assumptions(goal, rules, signature, domains, true, &mut unread) } else { found }
+    }
+
+    /// Use the assumptions that share an unknown with the goal, or `all`.
+    /// `unread` says whether numbers fit, but not all assumptions were used.
+    fn with_assumptions(&mut self, goal: &E, rules: &[Rule], signature: Signature, domains: &[E], all: bool, unread: &mut bool) -> Result<E> {
         let compare = self.module.library("std::num::nat", "le_of_leb");
         let [large_power, power_gap] = ["large_power", "power_gap"].map(|n| self.module.library("std::num::facts", &format!("Nat::{n}")));
         let pow = self.module.library("std::num::nat", "pow");
@@ -663,7 +715,7 @@ impl Elab<'_, '_> {
         let (mut known, mut choices) = (vec![], vec![]);
         let (mut live, mut next) = (vec![], 0);
         mentioned(&wanted, &mut live);
-        let all = never(&wanted);
+        let all = all || never(&wanted);
         for _ in 0..ROUNDS {
             let before = (live.len(), assumed.len());
             assumed.retain_mut(|r| {
@@ -721,10 +773,11 @@ impl Elab<'_, '_> {
             }
             last = Some((n, here, term));
         }
-        match p.settle(&known, &choices, (goal, &wanted), el, 0) {
+        match p.settle(&known, &choices, (goal, &wanted), 0) {
             Ok(proof) => Ok(proof),
             Err(Failure::Other(e)) => Err(e),
             Err(Failure::Fits(values)) => {
+                *unread = !assumed.is_empty();
                 let values = values.iter().filter(|(i, _)| p.unknowns[*i].literal.is_none())
                     .map(|(i, x)| format!("{} = {x}", el.tactic_term(&p.unknowns[*i].term))).collect::<Vec<_>>().join(", ");
                 let goal = el.tactic_term(goal);
