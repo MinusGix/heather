@@ -4,7 +4,8 @@
 //
 // A theorem that ends in `Computes(o, …, e)` reads `e` as one operation. One that
 // ends in `toNat(x) == e` says which word holds the number `e`. Any other
-// equation `e == f` says to read `f` in place of `e`.
+// equation `e == f` says to read `f` in place of `e`. In one of these, `total(s)`
+// stands for any sum of numbers that words hold.
 import std::core;
 import std::core::loop;
 import std::core::range;
@@ -28,6 +29,7 @@ import self::op;
 import self::code;
 import self::program;
 import self::read;
+import self::sums;
 
 namespace Native {
     fn proved_bit(b: Bool, _h: b == true) → Bool { b }
@@ -248,6 +250,10 @@ namespace Native {
 
     register native Form::number_eq;
 
+    register native Sum::compares;
+
+    register native Sum::equals;
+
     register native Form::not;
 
     register native Form::proved;
@@ -259,6 +265,8 @@ namespace Native {
     register native Form::xor;
 
     register native Form::length;
+
+    register native Sum::difference;
 
     register native Form::size;
 
