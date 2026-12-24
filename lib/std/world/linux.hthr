@@ -120,19 +120,6 @@ theorem insist_rule<F, A>(left: F → Nat, call: F → Pair<Answer<A>, F>, less:
     }, Succ(left(from)), from, below_next(left(from)))
 }
 
-theorem index_sub_is(n, k: Nat): index_sub(n, k) = n - k {
-    match n generalizing (k) {
-        Zero => by omega,
-        Succ(n) with (ih) => match k {
-            Zero => Refl(),
-            Succ(k) => {
-                rw(index_sub, ih(k));
-                by omega
-            },
-        },
-    }
-}
-
 theorem drop_shorter(t: Text, n: u64, some: 0 < n ∧ n.toNat() <= len(t)): len(drop(t, n.toNat())) < len(t) { by ground(len_drop(t, n.toNat()), index_sub_is(len(t), n.toNat()), some) }
 
 // An open file. `F` is what stands for it in the calls: a descriptor.
