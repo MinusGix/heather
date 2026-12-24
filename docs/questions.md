@@ -7,27 +7,26 @@ goes on with the recommendation, since it can be undone later. Look there only f
 
 ## Holds up work
 
-### 190 and 191. How to say how much work a program does
+### 190. What is the running time of a function?
 
-This is about computational complexity: "binary search asks at most `log₂ n + 1` questions". [One example, from beginning to end](library/cost-design.md#one-example-from-beginning-to-end) goes through it in nine steps. In short:
+You asked on 24 December whether counting questions is the "real" complexity, or whether it should come from the compiler's language. [The answer, with an example](library/cost-design.md#is-that-the-real-complexity): it isn't the real one, and yes.
 
-- A function in Heather is what it returns. A search that asks everything twice returns the same, so it is *equal* to a good one, and there can be no `cost(search)`.
-- So the search doesn't compare by itself. It asks somebody who is handed in, and that one can count:
+- A binary search in a *linked* list asks 20 questions about a million elements, and still walks through the list to get to the middle. So "few questions" isn't "fast".
+- The compiler's language is data, so two programs for the same function can have different times. An operation has a price, and the time is the sum.
+- The program stays as one writes it. The compiler works out the dearest round, 9 operations for `lower_bound`. A person proves only how many rounds there are:
 
 ```heather
-let mut before = Counting { does: Plain { does: less }, calls: 0 };
-let place = search(&mut before, [2, 3, 5, 7, 11, 13, 17, 19], 11);      // 4
-before.calls                                                            // 3, and the theorem says at most 4
+theorem lower_bound_time(…): lower_bound_native.time(xs, n, c) <= 9 * (n.log2() + 1) + 3
 ```
 
-- **190.** Is this the way for the rest of the library? The example has the other three ways next to it. *Recommended: yes.*
-- **191.** Then `sort` needs a comparison at each call, `merge_sort(&mut before, xs)`. Does everybody else get a plain `sort(xs)`, which hands in an ordinary one? *Recommended: yes.*
+- (a) This is what running time means. Counting what is handed in stays for claims about a method, such as "no sort can do with fewer comparisons". *Recommended,* and a trial with `lower_bound` starts now.
+- (b) Handing in stays the main way.
 
 Waits: more programs with a cost, such as hash tables and Dijkstra's algorithm.
 
-### 400 and 404. How library code is written
+### 404 and 408. How library code is written
 
-You read [matrix.hthr](../lib/std/linear/matrix.hthr) on 24 December. [The whole list](library/surface-plan.md#minuss-reading-of-matrixhthr-2026-12-24) has counts and your answers to 401 to 407, and [this file](library/matrices/5-after.hthr) shows most of it.
+You read [matrix.hthr](../lib/std/linear/matrix.hthr) on 24 December. [The whole list](library/surface-plan.md#minuss-reading-of-matrixhthr-2026-12-24) has counts and your answers to 400 to 407, and [this file](library/matrices/5-after.hthr) shows most of it.
 
 #### 404. No values for places outside a matrix
 
@@ -52,20 +51,6 @@ The second form was tried on 24 December and lost, for three reasons. Two are we
 A new trial does the same proofs with one kind of sum and with the bars. It is a guess that this is enough. *Recommended:* if `mul_assoc`, `solve` and the determinant don't get longer, the library changes. Nothing waits for you here, except if you see it differently.
 
 For lists where nobody can know that an item is there, it is `rows.get(i).unwrap_or([])`.
-
-#### 400. Where a type says its size
-
-You decided `Matrix<K, m, n>`: first what is in it, then the sizes, all in `<…>`. Three other types have a size, and each writes it in its own way:
-
-```heather
-Buffer<A>(n)       Buffer<A, n>       // a list with room for at most `n` items
-Lanes(4, u32)      Lanes<u32, 4>      // four numbers side by side, which the processor adds at once
-Vector<A>(n)       Vector<A, n>       // a list of exactly `n` items
-// today           (a)
-```
-
-- (a) All like `Matrix`. Round brackets are then for a type that only has a number, `BitVec(8)`, and for one that says something, `Distance(g, s, a, d)`: "the way from `s` to `a` in `g` has length `d`". *Recommended,* and it goes on like this.
-- (b) Only `Matrix` and its vectors.
 
 #### 408. May `a = b` stand for `b = a`?
 
