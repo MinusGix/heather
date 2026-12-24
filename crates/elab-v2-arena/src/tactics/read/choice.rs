@@ -118,6 +118,10 @@ impl Reader<'_, '_, '_> {
                 let (word, n, zero) = (self.t.val(Ty::Word(w))?, self.t.number(n as usize)?, self.word_of(w, 0)?);
                 self.t.call("Lanes::all", &[word, n, zero])
             }
+            Ty::Answers(n) => {
+                let (bit, n, no) = (self.t.val(Ty::Bit)?, self.t.number(n as usize)?, self.bit(false)?);
+                self.t.call("Lanes::all", &[bit, n, no])
+            }
         }
     }
 

@@ -222,6 +222,17 @@ namespace Native {
         }
     }
 
+    // How wide the words were that a comparison took.
+    fn lane_width(d: Desc) → Width {
+        match d {
+            lanes(_, w) => w,
+            _ => Width::w8
+        }
+    }
+
+    // Answers, in registers that are full and lie before word `n`.
+    fn has_answers(m: Nat, d: Desc, n: Nat) → Bool { and_then(Spread::whole(m, lane_width(d)), and_then(is_lanes(d), Spread::low_registers(registers_of(d), registers_for(m, lane_width(d)), n))) }
+
     // ## Operations
     // What was chosen for an operation. `next` is the first word that is still free, and
     // `wrote` says which areas changed.
@@ -399,6 +410,44 @@ namespace Native {
                 match Spread::adds_up(k, w) {
                     None => just(false, Desc::gone, n),
                     Some(o) => Chosen::mk(and_then(Spread::whole(m, w), and_then(same(Spread::doubled(t), count), and_then(is_lanes(at_(0)), Spread::low_registers(a, count, n)))), Spread::together_code(o, w, t, a, n), Desc::word(Arg::at_(Spread::together_place(w, t, n))), Succ(Spread::together_place(w, t, n)), Nil)
+                }
+            },
+            compare_lanes(k, w) => {
+                let a := registers_of(at_(0));
+                let b := registers_of(at_(1));
+                let count := registers_for(m, w);
+                match Spread::compare_op(k, w) {
+                    None => just(false, Desc::gone, n),
+                    Some(c) => Chosen::mk(and_then(Spread::whole(m, w), and_then(and_then(is_lanes(at_(0)), Spread::low_registers(a, count, n)), and_then(is_lanes(at_(1)), Spread::low_registers(b, count, n)))), Spread::compare_code(c, a, b, n, count), Desc::lanes(Spread::from_(n), w), n + 2 * count, Nil)
+                }
+            },
+            // Both comparisons took words of the same width.
+            logic_lanes(k) => {
+                let w := lane_width(at_(0));
+                let count := registers_for(m, w);
+                match same_width(w, lane_width(at_(1))) {
+                    None => just(false, Desc::gone, n),
+                    Some(_) => Chosen::mk(and_then(has_answers(m, at_(0), n), has_answers(m, at_(1), n)), Spread::both_code(Spread::logic_op(k), registers_of(at_(0)), registers_of(at_(1)), n, count), Desc::lanes(Spread::from_(n), w), n + 2 * count, Nil)
+                }
+            },
+            invert_lanes => {
+                let w := lane_width(at_(0));
+                let count := registers_for(m, w);
+                Chosen::mk(and_then(leb(1, count), has_answers(m, at_(0), n)), Spread::invert_code(registers_of(at_(0)), n, count), Desc::lanes(Spread::from_(n + 2), w), n + 2 + 2 * count, Nil)
+            },
+            any_lane => {
+                let count := registers_for(m, lane_width(at_(0)));
+                let more := std::num::nat::sub(count, 1);
+                Chosen::mk(and_then(leb(1, count), has_answers(m, at_(0), n)), Spread::any_code(registers_of(at_(0)), more, n), Desc::asked(Ask::mk(Cond::notEqual, Size::b32, Arg::at_(n + 2 * more), zero_arg())), n + 2 * more + 1, Nil)
+            },
+            lane_bits(_) => {
+                let w := lane_width(at_(0));
+                match Spread::narrowed(w, registers_of(at_(0)), registers_for(m, w), n) {
+                    None => just(false, Desc::gone, n),
+                    Some(b) => {
+                        let more := std::num::nat::sub(b.count, 1);
+                        Chosen::mk(and_then(and_then(leb(1, b.count), leb(b.count, 4)), has_answers(m, at_(0), n)), append(b.code, Spread::bits_code(m, b.at_, more, b.next)), Desc::word(Arg::at_(Spread::bits_place(m, more, b.next))), Spread::bits_next(more, b.next), Nil)
+                    }
                 }
             }
         }
