@@ -18,56 +18,114 @@ namespace Native {
         simple,
         // An operation. `wanted` says whether anything needs its result.
         step(wanted: Bool, rest: Plan),
-        sides(yes, no: Plan),
+        // Before the test, the values `needs` are computed: those that both sides use.
+        sides(needs: List<Nat>, yes, no: Plan),
         // The second part stands where the first jumps to it.
         inline(first, then: Plan),
-        // The second part is a label. Before that, the values `needs` are computed.
+        // The second part is a label. Before that, `needs` are computed.
         label(us: List<Ty>, needs: List<Nat>, door: Door(us), first, then: Plan),
         // `peel` rounds stand before the loop, and one round of the new loop is `turns` more
         // than one of the old.
         loop(us: List<Ty>, needs: List<Nat>, door: Door(us), peel, turns: Nat, body: Plan)
     }
 
-    // ## Everything as it is
-    // `us` more variables in front.
-    fn In::after<A>(us: List<A>, ts: List<A>, t: A, x: In<A>(ts, t)) → In<A>(append(us, ts), t) {
-        match us {
-            Nil => x,
-            Cons(u, us) with (ih) => In::there(append(us, ts), t, u, ih)
+    // ## Doors
+    fn is_kept(keep: List<Bool>) → Bool {
+        match keep {
+            Nil => true,
+            Cons(b, _) => b
         }
     }
 
-    // The first variables, one by one.
-    fn first_vars(us, cs: List<Ty>) → (all: List<Ty>) → ((t: Ty) → In<Ty>(append(us, cs), t) → In<Ty>(all, t)) → Terms(all, us) {
-        match us {
-            Nil => |_, _| Terms::none,
-            Cons(u, us) with (ih) => |all, up| Terms::var(u, us, up(u, In::here(append(us, cs), u)), ih(all, |t, x| up(t, In::there(append(us, cs), t, u, x))))
+    fn rest_kept(keep: List<Bool>) → List<Bool> {
+        match keep {
+            Nil => Nil,
+            Cons(_, bs) => bs
         }
     }
 
-    theorem first_vars_allowed(us, cs: List<Ty>): (all: List<Ty>) → (up: (t: Ty) → In<Ty>(append(us, cs), t) → In<Ty>(all, t)) → (v: Vals(all)) → Allowed(first_vars(us, cs)(all, up), v) {
+    fn with_if(b: Bool, u: Ty, ts: List<Ty>) → List<Ty> {
+        match b {
+            true => Cons(u, ts),
+            false => ts
+        }
+    }
+
+    fn var_if(b: Bool, all: List<Ty>, u: Ty, x: In<Ty>(all, u), ts: List<Ty>, rest: Terms(all, ts)) → Terms(all, with_if(b, u, ts)) {
+        match b {
+            true => Terms::var(u, ts, x, rest),
+            false => rest
+        }
+    }
+
+    // The ones that `keep` has, and all where it says nothing.
+    fn kept(us: List<Ty>) → List<Bool> → List<Ty> {
+        match us {
+            Nil => |_| Nil,
+            Cons(u, _) with (ih) => |keep| with_if(is_kept(keep), u, ih(rest_kept(keep)))
+        }
+    }
+
+    // These as variables.
+    fn kept_vars(us, cs: List<Ty>) → (keep: List<Bool>) → (all: List<Ty>) → ((t: Ty) → In<Ty>(append(us, cs), t) → In<Ty>(all, t)) → Terms(all, kept(us)(keep)) {
+        match us {
+            Nil => |_, _, _| Terms::none,
+            Cons(u, us) with (ih) => |keep, all, up| var_if(is_kept(keep), all, u, up(u, In::here(append(us, cs), u)), _, ih(rest_kept(keep), all, |t, x| up(t, In::there(append(us, cs), t, u, x))))
+        }
+    }
+
+    // Expressions without operations.
+    fn OnlyVars({ all, ts: List<Ty> }, c: Terms(all, ts)) → Sort {
+        match c {
+            none => Unit,
+            var(_, _, _, _) with (rest) => rest,
+            op(_, _, _, _) => Empty
+        }
+    }
+
+    theorem only_vars_allowed({ all, ts: List<Ty> }, c: Terms(all, ts), v: Vals(all)): OnlyVars(c) → Allowed(c, v) {
+        match c {
+            none => |_| (),
+            var(_, _, _, _) with (ih) => ih,
+            op(_, _, _, _) => |a| false_elim(a)
+        }
+    }
+
+    theorem var_if_only(b: Bool, all: List<Ty>, u: Ty, x: In<Ty>(all, u), ts: List<Ty>, rest: Terms(all, ts), h: OnlyVars(rest)): OnlyVars(var_if(b, all, u, x, ts, rest)) {
+        match b {
+            _ => h
+        }
+    }
+
+    theorem kept_vars_only(us, cs: List<Ty>): (keep: List<Bool>) → (all: List<Ty>) → (up: (t: Ty) → In<Ty>(append(us, cs), t) → In<Ty>(all, t)) → OnlyVars(kept_vars(us, cs)(keep, all, up)) {
         match us {
             Nil => |_, _, _| (),
-            Cons(_, _) with (ih) => |all, _, v| ih(all, _, v)
+            Cons(u, us) with (ih) => |keep, all, up| var_if_only(is_kept(keep), all, u, _, _, _, ih(rest_kept(keep), all, |t, x| up(t, In::there(append(us, cs), t, u, x))))
         }
     }
 
-    fn open_door(us: List<Ty>) → Door(us) { Door::mk(Nil, Nil, Nil, us, first_vars(us, Nil)(append(us, Nil), |_, x| x), 0, Terms::none, |v| ((), |_| first_vars_allowed(us, Nil)(_, _, v))) }
+    // Some of the old values go through, and the ones in `same` always equal a value outside.
+    fn thin_door(us: List<Ty>, keep: List<Bool>, same: List<Option<Nat>>) → Door(us) { Door::mk(Nil, Nil, same, kept(us)(keep), kept_vars(us, Nil)(keep, append(us, Nil), |_, x| x), 0, Terms::none, |v| ((), |_| only_vars_allowed(_, v)(kept_vars_only(us, Nil)(keep, _, _)))) }
+
+    fn open_door(us: List<Ty>) → Door(us) { thin_door(us, Nil, Nil) }
 
     // ## Reading a plan
+    // A proof that computes, since doors are carried along it.
+    fn same_cons(t, u: Ty, ts, us: List<Ty>, p: t == u, q: ts == us) → Cons(t, ts) == Cons(u, us) { J(|u: Ty, _: t == u| Cons(t, ts) == Cons(u, us), J(|us: List<Ty>, _: ts == us| Cons(t, ts) == Cons(t, us), Refl(), q), p) }
+
     fn same_tys(us: List<Ty>) → (vs: List<Ty>) → Option<us == vs> {
         match us {
             Nil => |vs| match vs {
                 Nil => Some(Refl()),
                 Cons(_, _) => None
             },
-            Cons(u, _) with (ih) => |vs| match vs {
+            Cons(u, us) with (ih) => |vs| match vs {
                 Nil => None,
                 Cons(v, vs) => match same_ty(u, v) {
                     None => None,
                     Some(p) => match ih(vs) {
                         None => None,
-                        Some(q) => Some(cong_args(|t: Ty, ts: List<Ty>| Cons(t, ts), p, q))
+                        Some(q) => Some(same_cons(u, v, us, vs, p, q))
                     }
                 }
             }
@@ -99,7 +157,7 @@ namespace Native {
         fn first(p: Plan) → Plan {
             match p {
                 step(_, a) => a,
-                sides(a, _) => a,
+                sides(_, a, _) => a,
                 inline(a, _) => a,
                 label(_, _, _, a, _) => a,
                 loop(_, _, _, _, _, a) => a,
@@ -109,7 +167,7 @@ namespace Native {
 
         fn second(p: Plan) → Plan {
             match p {
-                sides(_, b) => b,
+                sides(_, _, b) => b,
                 inline(_, b) => b,
                 label(_, _, _, _, b) => b,
                 _ => Plan::simple
@@ -118,6 +176,7 @@ namespace Native {
 
         fn needs(p: Plan) → List<Nat> {
             match p {
+                sides(ns, _, _) => ns,
                 label(_, ns, _, _, _) => ns,
                 loop(_, ns, _, _, _, _) => ns,
                 _ => Nil

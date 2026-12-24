@@ -1,0 +1,369 @@
+// Makes a plan for a program, from its end to its start: which results are used, what goes
+// through a label, which labels go away. Nothing here is proved. A bad plan makes slow code
+// or none, never wrong code.
+import std::core;
+import std::core::loop;
+import std::num::nat;
+import native::table;
+import native::value;
+import native::scope;
+import native::op;
+import native::code;
+import self::same;
+import self::terms;
+import self::pieces;
+import self::join;
+import self::door;
+import self::plan;
+
+namespace Native {
+    // ## Sets of places
+    // The largest number first. The newest value is the one that is defined next to where
+    // it is looked for, so most questions are answered at the front.
+    namespace Places {
+        fn merge(xs: List<Nat>) → List<Nat> → List<Nat> {
+            match xs {
+                Nil => |ys| ys,
+                Cons(x, xs) with (ih) => |ys| match ys {
+                    Nil => Cons(x, xs),
+                    Cons(y, ys) with (after) => one_of(same(x, y), Cons(x, ih(ys)), one_of(leb(x, y), Cons(y, after), Cons(x, ih(Cons(y, ys)))))
+                }
+            }
+        }
+
+        // In both.
+        fn shared(xs: List<Nat>) → List<Nat> → List<Nat> {
+            match xs {
+                Nil => |_| Nil,
+                Cons(x, _) with (ih) => |ys| match ys {
+                    Nil => Nil,
+                    Cons(y, ys) with (after) => one_of(same(x, y), Cons(x, ih(ys)), one_of(leb(x, y), after, ih(Cons(y, ys))))
+                }
+            }
+        }
+
+        // The ones from number `k` on, and the others.
+        fn parted(k: Nat, xs: List<Nat>) → Pair<List<Nat>, List<Nat>> {
+            match xs {
+                Nil => (Nil, Nil),
+                Cons(x, xs) with (ih) => one_of(leb(k, x), (Cons(x, ih.fst), ih.snd), (Nil, Cons(x, xs)))
+            }
+        }
+
+        fn has(x: Nat, xs: List<Nat>) → Bool {
+            match xs {
+                Nil => false,
+                Cons(y, _) with (ih) => one_of(same(x, y), true, ih)
+            }
+        }
+
+        fn is_first(x: Nat, xs: List<Nat>) → Bool {
+            match xs {
+                Nil => false,
+                Cons(y, _) => same(x, y)
+            }
+        }
+
+        fn after_first(xs: List<Nat>) → List<Nat> {
+            match xs {
+                Nil => Nil,
+                Cons(_, xs) => xs
+            }
+        }
+
+        fn just(x: Nat) → List<Nat> { [x] }
+
+        fn all(xs: List<Nat>) → List<Nat> {
+            match xs {
+                Nil => Nil,
+                Cons(x, _) with (ih) => merge(just(x))(ih)
+            }
+        }
+    }
+
+    // ## What the jumps to a label have in common
+    // `given` are the values, where all jumps give the same one. Past its end, and if
+    // nothing jumps there, nothing is known.
+    struct Use {
+        jumps: Nat,
+        given: List<Option<Nat>>
+    }
+
+    fn no_use → Use { Use::mk(0, Nil) }
+
+    fn if_same(a, b: Option<Nat>) → Option<Nat> {
+        match a {
+            None => None,
+            Some(x) => match b {
+                None => None,
+                Some(y) => one_of(same(x, y), a, None)
+            }
+        }
+    }
+
+    fn same_ones(xs: List<Option<Nat>>) → List<Option<Nat>> → List<Option<Nat>> {
+        match xs {
+            Nil => |_| Nil,
+            Cons(x, _) with (ih) => |ys| match ys {
+                Nil => Nil,
+                Cons(y, ys) => Cons(if_same(x, y), ih(ys))
+            }
+        }
+    }
+
+    fn Use::joined(a, b: Use) → Use {
+        match a.jumps {
+            Zero => b,
+            Succ(_) => match b.jumps {
+                Zero => a,
+                Succ(_) => Use::mk(a.jumps + b.jumps, same_ones(a.given)(b.given))
+            }
+        }
+    }
+
+    fn joined_uses(xs: List<Use>) → List<Use> → List<Use> {
+        match xs {
+            Nil => |ys| ys,
+            Cons(x, xs) with (ih) => |ys| match ys {
+                Nil => Cons(x, xs),
+                Cons(y, ys) => Cons(Use::joined(x, y), ih(ys))
+            }
+        }
+    }
+
+    fn times_used(n: Nat, xs: List<Use>) → List<Use> {
+        match xs {
+            Nil => Nil,
+            Cons(x, _) with (ih) => Cons(Use::mk(std::num::nat::mul(n, x.jumps), x.given), ih)
+        }
+    }
+
+    fn first_use(xs: List<Use>) → Use {
+        match xs {
+            Nil => no_use(),
+            Cons(x, _) => x
+        }
+    }
+
+    fn other_uses(xs: List<Use>) → List<Use> {
+        match xs {
+            Nil => Nil,
+            Cons(_, xs) => xs
+        }
+    }
+
+    // ## Notes about a part of a program
+    struct Notes {
+        // The places from outside that it uses.
+        live: List<Nat>,
+        // For each way out, the nearest first.
+        uses: List<Use>,
+        // How many operations it is.
+        size: Nat,
+        plan: Plan
+    }
+
+    // For each way out, which of its values are used there. All of them, where it says nothing.
+    fn Wanted → Sort { List<List<Bool>> }
+
+    fn flags_of(l: Nat) → Wanted() → List<Bool> {
+        match l {
+            Zero => |w| match w {
+                Nil => Nil,
+                Cons(bs, _) => bs
+            },
+            Succ(_) with (ih) => |w| match w {
+                Nil => Nil,
+                Cons(_, w) => ih(w)
+            }
+        }
+    }
+
+    fn label_number(outs: Ways(), us: List<Ty>, l: In<List<Ty>>(outs, us)) → Nat {
+        match l {
+            here(_, _) => 0,
+            there(_, _, _, _) with (ih) => ih + 1
+        }
+    }
+
+    fn place_numbers(ts: Scope(), us: List<Ty>) → Places(ts, us) → List<Nat> {
+        match us {
+            Nil => |_| Nil,
+            Cons(_, _) with (ih) => |xs| Cons(xs.fst.n, ih(xs.snd))
+        }
+    }
+
+    fn given_all(ns: List<Nat>) → List<Option<Nat>> {
+        match ns {
+            Nil => Nil,
+            Cons(n, _) with (ih) => Cons(Some(n), ih)
+        }
+    }
+
+    fn used_at(l: Nat, u: Use) → List<Use> {
+        match l {
+            Zero => [u],
+            Succ(_) with (ih) => Cons(no_use(), ih)
+        }
+    }
+
+    fn wanted_ones(ns: List<Nat>) → List<Bool> → List<Nat> {
+        match ns {
+            Nil => |_| Nil,
+            Cons(n, _) with (ih) => |bs| one_of(is_kept(bs), Places::merge(Places::just(n))(ih(rest_kept(bs))), ih(rest_kept(bs)))
+        }
+    }
+
+    // Which of the places from number `k` on are in `live`, one for each type.
+    fn flags(us: List<Ty>, live: List<Nat>) → Nat → List<Bool> {
+        match us {
+            Nil => |_| Nil,
+            Cons(_, _) with (ih) => |k| Cons(Places::has(k, live), ih(k + 1))
+        }
+    }
+
+    fn same_flags(xs: List<Bool>) → List<Bool> → Bool {
+        match xs {
+            Nil => |_| true,
+            Cons(x, _) with (ih) => |ys| match ys {
+                Nil => false,
+                Cons(y, ys) => one_of(Bool::xor(x, y), false, ih(ys))
+            }
+        }
+    }
+
+    // ## Labels
+    // What goes through a label, and what is the same as an old place before number `k`.
+    struct Passage {
+        keep: List<Bool>,
+        same: List<Option<Nat>>,
+        // The old places that the code behind it uses because of `same`.
+        more: List<Nat>
+    }
+
+    fn outside(k: Nat, o: Option<Nat>) → Option<Nat> {
+        match o {
+            None => None,
+            Some(n) => one_of(leb(Succ(n), k), o, None)
+        }
+    }
+
+    fn sorted_out(k: Nat, wanted: List<Bool>) → List<Option<Nat>> → Passage {
+        match wanted {
+            Nil => |_| Passage::mk(Nil, Nil, Nil),
+            Cons(b, _) with (ih) => |given| {
+                let r = ih(rest_of(given));
+                match b {
+                    false => Passage::mk(Cons(false, r.keep), Cons(None, r.same), r.more),
+                    true => match outside(k, first_of(given)) {
+                        None => Passage::mk(Cons(true, r.keep), Cons(None, r.same), r.more),
+                        Some(n) => Passage::mk(Cons(false, r.keep), Cons(Some(n), r.same), Places::merge(Places::just(n))(r.more))
+                    }
+                }
+            }
+        }
+    }
+
+    // A label goes away if there is one jump, or if the code behind it is this small for
+    // each other jump.
+    fn small_enough → Nat { 8 }
+
+    fn goes_inline(jumps, size: Nat) → Bool { leb(std::num::nat::mul(size, sub(jumps, 1)), small_enough()) }
+
+    fn noted_block(k: Nat, us: List<Ty>, then: Notes, first: List<Bool> → Notes) → Notes {
+        let p = Places::parted(k, then.live);
+        let wanted = flags(us, p.fst)(k);
+        let a = first(wanted);
+        let use = first_use(a.uses);
+        match goes_inline(use.jumps, then.size) {
+            true => Notes::mk(Places::merge(a.live)(p.snd), joined_uses(other_uses(a.uses))(times_used(use.jumps, then.uses)), a.size + std::num::nat::mul(use.jumps, then.size), Plan::inline(a.plan, then.plan)),
+            false => {
+                let t = sorted_out(k, wanted)(use.given);
+                let live = Places::merge(p.snd)(t.more);
+                Notes::mk(Places::merge(a.live)(live), joined_uses(other_uses(a.uses))(then.uses), a.size + then.size, Plan::label(us, Places::shared(a.live)(live), thin_door(us, t.keep, t.same), a.plan, then.plan))
+            }
+        }
+    }
+
+    // ## Loops
+    // The start of each value that never changes: every jump back gives the parameter itself,
+    // from number `k` on, or the start.
+    fn unchanged(starts: List<Nat>) → (k: Nat) → List<Option<Nat>> → List<Option<Nat>> {
+        match starts {
+            Nil => |_, _| Nil,
+            Cons(s, _) with (ih) => |k, given| Cons(match first_of(given) {
+                None => None,
+                Some(n) => one_of(Bool::or(same(n, k), same(n, s)), Some(s), None)
+            }, ih(k + 1, rest_of(given)))
+        }
+    }
+
+    // What a loop wants of its values depends on what the jumps back want. Starts with
+    // nothing, and adds what comes out. After `n` tries, everything is wanted.
+    fn wanted_round(us: List<Ty>, k: Nat, body: List<Bool> → Notes, n: Nat) → List<Bool> → Pair<List<Bool>, Notes> {
+        match n {
+            Zero => |_| (Nil, body(Nil)),
+            Succ(_) with (ih) => |bs| {
+                let a = body(bs);
+                let new = flags(us, a.live)(k);
+                one_of(same_flags(bs)(new), (bs, a), ih(new))
+            }
+        }
+    }
+
+    fn all_off(us: List<Ty>) → List<Bool> {
+        match us {
+            Nil => Nil,
+            Cons(_, _) with (ih) => Cons(false, ih)
+        }
+    }
+
+    fn tries → Nat { 4 }
+
+    fn all_flags(us: List<Ty>) → List<Bool> → List<Bool> {
+        match us {
+            Nil => |_| Nil,
+            Cons(_, _) with (ih) => |bs| Cons(is_kept(bs), ih(rest_kept(bs)))
+        }
+    }
+
+    fn noted_loop(k: Nat, us: List<Ty>, starts: List<Nat>, body: List<Bool> → Notes) → Notes {
+        let r = wanted_round(us, k, body, tries())(all_off(us));
+        let wanted = all_flags(us)(r.fst);
+        let a = r.snd;
+        let use = first_use(a.uses);
+        let t = sorted_out(k, wanted)(unchanged(starts)(k, use.given));
+        let outer = Places::merge((Places::parted(k, a.live)).snd)(t.more);
+        Notes::mk(Places::merge(outer)(wanted_ones(starts)(wanted)), other_uses(a.uses), a.size, Plan::loop(us, outer, thin_door(us, t.keep, t.same), one_of(same(use.jumps, 0), 1, 0), 0, a.plan))
+    }
+
+    // ## All of it
+    fn noted_set(n: Nat, xs: List<Nat>, rest: Notes) → Notes { one_of(Places::is_first(n, rest.live), Notes::mk(Places::merge(Places::all(xs))(Places::after_first(rest.live)), rest.uses, rest.size + 1, Plan::step(true, rest.plan)), Notes::mk(rest.live, rest.uses, rest.size, Plan::step(false, rest.plan))) }
+
+    fn noted_branch(c: Nat, yes, no: Notes) → Notes { Notes::mk(Places::merge(Places::just(c))(Places::merge(yes.live)(no.live)), joined_uses(yes.uses)(no.uses), yes.size + no.size + 1, Plan::sides(Places::shared(yes.live)(no.live), yes.plan, no.plan)) }
+
+    fn call_uses(outs, ws: Ways()) → Routes(outs, ws) → List<Use> {
+        match ws {
+            Nil => |_| Nil,
+            Cons(w, _) with (ih) => |ls| joined_uses(used_at(label_number(outs, w, ls.fst), Use::mk(1, Nil)))(ih(ls.snd))
+        }
+    }
+
+    fn noted(outs: Ways(), us: Scope(), c: Code(outs, us)) → Wanted() → Notes {
+        match c {
+            jump(outs, us, vs, l, xs) => |w| {
+                let n = label_number(outs, vs, l);
+                let ns = place_numbers(us, vs)(xs);
+                Notes::mk(wanted_ones(ns)(flags_of(n)(w)), used_at(n, Use::mk(1, given_all(ns))), 0, Plan::simple)
+            },
+            set(_, us, o, xs, _) with (rest) => |w| noted_set(us.size, place_numbers(us, takes(o))(xs), rest(w)),
+            branch(_, _, c, _, _) with (yes, no) => |w| noted_branch(c.n, yes(w), no(w)),
+            block(_, us, vs, _, _) with (first, then) => |w| noted_block(us.size, vs, then(w), |bs| first(Cons(bs, w))),
+            repeat(_, us, vs, start, _) with (body) => |w| noted_loop(us.size, vs, place_numbers(us, vs)(start), |bs| body(Cons(bs, w))),
+            call(outs, us, f, xs, ls) => |_| Notes::mk(Places::all(place_numbers(us, f.params)(xs)), call_uses(outs, f.ways)(ls), 1, Plan::simple)
+        }
+    }
+
+    // The plan for a program.
+    fn planned(outs: Ways(), us: Scope(), c: Code(outs, us)) → Plan { (noted(outs, us, c)(Nil)).plan }
+}
