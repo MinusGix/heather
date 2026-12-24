@@ -45,6 +45,13 @@ The three columns are about the same, and the limit in `library.rs` is down agai
   pairs, finite sets and tables, which are structures, and whose orders are instances made of smaller instances. With 100 million steps, 44 are left, 24 of them general, such as `List::has_row` (one induction and one
   `ground`) and `Flow::solve_le`. It isn't shown yet that opening structures first is the reason here too. `heather wire` on a file that imports `std::graph::graph`, and `heather replay --partial --json`, show the smallest ones.
 - 2026-12-24: `lib/std/memory` has 71 more, nearly all about its hash tables, so the limit in `library.rs` is 366 now. With 100 million steps, 45 of the 71 are left, and 7 others appear: these use a definition that didn't finish before, so they weren't tried. A small one is `Table::count_put` in [hash_map.hthr](../lib/std/memory/hash_map.hthr). It says how many entries a table has after `put`, takes two cases and `omega`, and compares two tables that the small kernel opens.
+- 2026-12-24: the real numbers (`CReal`, a structure of a sequence and a proof) got around this without a change to `ring` or the kernel, and their group still allows no unfinished proof.
+  The four facts that helped, in [creal/field.hthr](../lib/std/num/creal/field.hthr) and [approx.hthr](../lib/std/analysis/functions/approx.hthr):
+  - The instance comes out of a theorem, `inst fn CReal::field → OrderedField<CReal> { CReal::operations.field }`. A theorem isn't opened, so `x + y` stays `x + y`. The equations with the
+    operations that compute are other fields of the same theorem. Proofs about `pi` went from more than 150 million steps to less than 10. This may help `Mod(n)`, where nothing evaluates in the general theorems.
+  - A general theorem about any ordered field, used at an instance that *can* be opened, doesn't help: the statement alone took more than 20 million steps.
+  - `exp`, `log` and the others are taken out of an existence theorem in the same way.
+  - A function returns a number together with its proof, `∃ r: Rat, |x - ofRat(r)| <= ofRat(e)`. Then no theorem has to compare the number with its unfolded definition.
 - 2026-12-24: The tries, heaps and union-find with proofs as fields (`lib/std/data/{map,heap,uf}`) have 43 more, so the limit is 344. 19 of them compute examples. With 100 million steps 12 are left:
   `Trie::len_onto`, `get_leave`, `agree_remove` and `agree_insert` of `PriorityQueue`, and 8 in `uf`, four of which are its examples. Again the statements are about functions on structures that hold
   proofs. That those are opened first is still a guess for these.

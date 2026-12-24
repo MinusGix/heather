@@ -1,0 +1,59 @@
+// The real numbers are a complete ordered field, so all of `std::analysis` holds
+// for them: limits, fixed points, the intermediate value theorem, derivatives, integrals.
+export import std::num::creal::approx;
+export import std::analysis::sequence;
+import std::analysis::real::complete;
+
+inst fn CReal::complete → CauchyComplete<CReal> {
+    CauchyComplete {
+        cauchy_limit: λ xs h => {
+            have cauchy: CReal::CauchySeq(xs) := λ k => {
+                let ⟨j, near⟩ := h(ofRat(inv_pow2(k)), CReal::pow2_pos(k));
+                ⟨j, λ m n hm hn => CReal::near_iff(_, _, _).mpr(near(m, n, hm, hn))⟩
+            };
+            let ⟨x, limit⟩ := CReal::cauchy_complete(xs, cauchy);
+            ⟨x, λ e he => {
+                let ⟨k, small⟩ := CReal::small_pow2(he);
+                let ⟨j, near⟩ := limit(k);
+                ⟨j, λ n hn => Bound::weaken(CReal::near_iff(_, _, _).mp(near(n, hn)), CReal::field.refl(_), Order::le_of_lt(small))⟩
+            }⟩
+        },
+    }
+}
+
+// `cabs(x)` is the size of `x`, and it computes.
+namespace CReal {
+    theorem abs_of_nonneg({ x: CReal }, h: 0 <= x): cabs(x) ≈ x {
+        have low: cNonNeg(x) := le_iff(_, _).mp(Order::le_congr(h, field.symm(ofRat::zero), field.refl(x)));
+        same_iff(_, _).mpr(cabs_of_nonneg(x, low))
+    }
+
+    theorem abs_congr({ x, y: CReal }, h: x ≈ y): cabs(x) ≈ cabs(y) { same_iff(_, _).mpr(cabs_respects(x, y, same_iff(x, y).mp(h))) }
+
+    theorem abs_neg(x: CReal): cabs(-x) ≈ cabs(x) {
+        calc {
+            cabs(-x) ≈ cabs(real_neg(x)) := abs_congr(neg_eq(x)),
+            ≈ cabs(x) := same_iff(_, _).mpr(csame_of_terms(cabs(real_neg(x)), cabs(x), λ n => same_trans(_, _, _, abs_respects(_, _, cneg_at(x, n)), rabs_neg(x.at(n))))),
+        }
+    }
+
+    theorem abs_iff(x, e: CReal): |x| <= e ↔ cabs(x) <= e {
+        have up: x <= cabs(x) := le_iff(_, _).mpr(cle_abs(x));
+        have down: -x <= cabs(x) := Order::le_congr(le_iff(_, _).mpr(cneg_le_abs(x)), field.symm(neg_eq(x)), field.refl(_));
+        ⟨λ h => Order::le_of_either(0, x,
+            λ pos => by linarith(abs_of_nonneg(pos), h),
+            λ neg => by linarith(abs_of_nonneg((by linarith: 0 <= -x)), abs_neg(x), h),), λ h => by linarith⟩
+    }
+}
+
+// Where the size of a number computes, the larger of two is half of `x + y + |x - y|`.
+fn Max::of_abs<K: OrderedField>(size: K → K, h: ∀ x, e: K, |x| <= e ↔ size(x) <= e) → Max<K> {
+    Max {
+        max: λ x y => (x + y + size(x - y)) / 2,
+        le_max_left: λ x y => by linarith(h(x - y, _).mpr(K.le_refl(_))),
+        le_max_right: λ x y => by linarith(h(x - y, _).mpr(K.le_refl(_))),
+        max_le: λ x y z hx hy => by linarith(h(x - y, z + z - x - y).mp(by linarith)),
+    }
+}
+
+inst fn CReal::max → Max<CReal> { Max::of_abs(cabs, CReal::abs_iff) }
