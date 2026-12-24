@@ -384,7 +384,14 @@ impl<'a> Printer<'a> {
     fn global(&mut self, id: u32) -> String {
         let text = match self.name(id) {
             Some(name) => self.m.spelling(id, &name, !name.contains("::") && self.scope.iter().any(|x| **x == *name)),
-            None => format!("#{id}"),
+            // Where a class has the sign `*`, a product is written `mul(a, b)`.
+            None => match self.m.arith_op(id) {
+                Some(op) => {
+                    let name = match op { "+" => "add", "*" => "mul", "<=" => "Le", _ => "Lt" };
+                    self.m.library("std::num::nat", name).map_or_else(|| format!("std::num::nat::{name}"), |id| self.m.spelling(id, name, self.scope.iter().any(|x| **x == *name)))
+                }
+                None => format!("#{id}"),
+            },
         };
         self.write(text)
     }

@@ -677,7 +677,7 @@ fn goals_print_as_source() {
         ("P: Nat -> Type, Q: Nat -> Type", "(P(3) ↔ Q(3)) -> (∃ x: Nat, P(x)) -> 1 != 2"),
         ("a, b, c: Nat", "a * (b + c) - 1 <= a - (b - c)"),
         ("b: Bool", "(if b { 1 } else { 2 }) == 1"),
-        ("a, b: Nat", "mul(a, b) == a * b"),
+        ("a, b: Nat", "a * b == b * a"),
         ("f, g: Nat -> Nat", "f * g + 1 == g"),
         ("a, b: u8", "a + 1 == b * 2 - 3"),
         ("a, b: u64", "a & 255 == b >> 8"),
