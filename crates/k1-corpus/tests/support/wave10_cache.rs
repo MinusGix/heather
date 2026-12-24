@@ -59,7 +59,7 @@ fn sample(root: &Path, dir: &Path) -> ([u128; 6], [u64; 2]) {
     let (cold, c) = measure(dir);
     assert_eq!(cold.checked.len(), 32);
     let mut bytes = [0; 2];
-    for file in fs::read_dir(dir.join("cache/segments")).unwrap() {
+    for file in fs::read_dir(heather_k1_modules::folder(&dir.join("cache")).join("segments")).unwrap() {
         let file = file.unwrap();
         let i = match file.path().extension().unwrap().to_str().unwrap() {
             "k1s" => 0,

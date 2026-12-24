@@ -15,6 +15,16 @@ for each variable, combined 64 bits at a time.
 The limit that people meet is shifts by an unknown amount. `(x >> y) <= x` with `y < 32` passes for 32 bits
 (27 million steps). For 64 bits it needs more than 100 million.
 
+The width alone does it too. `neg(x) == complement(x) + 1`, in millions of kernel steps:
+
+| bits | 16 | 32 | 64 | 96 | 128 | 192 | 256 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| | 1.4 | 3.0 | 8.0 | 22 | 51 | 83 | over 200 |
+
+`scripts/perf` and the growth test have this as "bv_decide, carries". Where a claim is about numbers, lemmas for
+every width are the way out: with those in `std/data/bitvec/sresize.hthr` the proofs about division at 129 bits
+need less than a hundredth of the steps.
+
 Ideas, none measured in K1: number the variables so that those used together are close, number them again for each
 step, or store short clauses as lists. For the old kernel a list was faster than one long number, and in K1 it is the other way round.
 

@@ -120,3 +120,6 @@ theorem unsignedPredicate_at(n: Nat): Sigma(|c: Byte| Field::imm8(c) == SimdFiel
 theorem unsignedPredicate({ w: Seen }): Undoes<_>(w, Slots::immSlots, x86::Decode::SimdField::SimdField::unsignedPredicate, SimdField::unsignedPredicate) {
     Undoes(gets = Gets::map(_, Gets::control(Choice::vpcmpImmediate, 3, |b| unsignedPredicate_at(Bits::field(b, 0, 3)))))
 }
+
+// X86.Proofs.Encode.GetsBase.all_bytes
+theorem all_bytes(f: Byte → Bool, h: List::all(List::range(256), |n| f(Bits::ofNat(8, n))) == true, b: Byte): f(b) == true { trans(f(b), f(Bits::ofNat(8, Bits::toNat(b))), true, Path::along(f, Path::back(Address::zext_self(8, b))), Address::all_range(|n| f(Bits::ofNat(8, n)), 256, 0, Bits::toNat(b), h, by omega, Native::toNat_lt(b))) }

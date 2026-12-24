@@ -1,4 +1,5 @@
 use super::build::Stage;
+use heather_k1_modules::folder;
 use std::{fs, io, path::Path};
 
 // Use the real sweep on a private copy for dry runs. The pruner reads
@@ -15,14 +16,14 @@ pub fn run(cache: &str, dry: bool) -> Result<(), String> {
     let root = Path::new(cache);
     let target = scratch.as_ref().map_or(root, |s| s.dir.as_path());
     let sweep = || -> io::Result<_> {
-        let dir = root.join("segments");
+        let dir = folder(root).join("segments");
         for p in dir.ancestors().filter(|p| !p.as_os_str().is_empty()) {
             if !fs::symlink_metadata(p)?.is_dir() {
                 return Err(io::Error::other("expected cache directory"));
             }
         }
         if dry {
-            fs::create_dir(target.join("segments"))?;
+            fs::create_dir_all(folder(target).join("segments"))?;
         }
         let mut sizes = Vec::new();
         for entry in fs::read_dir(dir)? {
@@ -34,7 +35,7 @@ pub fn run(cache: &str, dry: bool) -> Result<(), String> {
             if !kind.is_file() {
                 continue;
             }
-            let path = target.join("segments").join(entry.file_name());
+            let path = folder(target).join("segments").join(entry.file_name());
             match path.extension().and_then(|s| s.to_str()) {
                 Some("k1r") => {
                     if dry {
