@@ -4,8 +4,9 @@
 //     t.prefix(3)                 // 14, which is 5 + 2 + 7
 //     (t.add(1, 10)).prefix(3)    // 24
 //
-// `prefix` and `add` look at no more slots than a position has binary digits. There
-// are as many slots as numbers. Slot `j` has the sum of the numbers from `start(j)` to
+// `prefix` and `add` should look at no more slots than a position has binary digits.
+// That isn't proved yet: [[heaps-sequences-and-range-trees-laws]]. There are as many
+// slots as numbers. Slot `j` has the sum of the numbers from `start(j)` to
 // `j`, and which these are depends on how many ones are at the end of `j`:
 //
 //     j        0  1  2  3  4  5  6  7

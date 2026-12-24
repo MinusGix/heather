@@ -111,7 +111,6 @@ impl Ast<'_> {
 
             BracedPattern(id) => (self[id].span, "a pattern can't have braces. Write `C(a := x, b := y)`, or `C(a := x, ..)` for some of the fields".into()),
             ListPattern(id, _) => (self[id].span, "a list pattern is not supported. Write `Nil` or `Cons(x, rest)`".into()),
-            EquationMatch(_, name) => (name.span, format!("`match {}: …` is not supported: an arm doesn't get this equation", self[name.kind])),
 
             DotHole(id) => (self[id].span, "`·` is not supported. Write `λ x => …`, or `_` for a value that can be found".into()),
             Decreasing(_, name) => (name.span, format!("`decreasing {}` is not supported. Leave it out: `omega` looks for the proof in scope", self[name.kind])),

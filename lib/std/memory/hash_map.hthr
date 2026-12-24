@@ -355,9 +355,10 @@ namespace HashMap<K: Hash + Compare, V> {
     // Two of them with the same entries are the same, in whatever order the entries came
     // and whatever was removed in between.
     theorem ext({ m, n: HashMap<K, V> }, same: m.map() = n.map()): m = n {
+        // workaround: [[by-rw-refuses-an-open-universe]]. `by rw(…)` alone would do.
         have counts: m.table.count = n.table.count := {
-            rw(m.size_map(), n.size_map());
-            by rw(same)
+            rw(m.size_map(), n.size_map(), same);
+            Refl()
         };
         have least: m.level <= n.level := level_least(counts);
         have least_too: n.level <= m.level := level_least(sym(_, _, counts));

@@ -253,6 +253,11 @@ namespace Tree<K: Compare, V: Type> {
     // Balanced, and with at most one entry more than `t`.
     fn Grown(s, t: Tree<K, V>) → Sort { Balanced(s) ∧ t.size() <= s.size() ∧ s.size() <= t.size() + 1 }
 
+    theorem grown_joined({ s, t, l, r: Tree<K, V> }, h: Joined(s, l, r), low: t.size() <= l.size() + r.size() + 1, high: l.size() + r.size() <= t.size()): Grown(s, t) {
+        let ⟨balanced, size⟩ := h;
+        ⟨balanced, by omega, by omega⟩
+    }
+
     theorem grown_insert(t: Tree<K, V>, a: K, w: V): Balanced(t) → Grown(t.insert(a, w), t) {
         match t {
             leaf => λ _ => by ground(insert, branch, Grown, Balanced, Near, weight, size),
@@ -263,7 +268,7 @@ namespace Tree<K: Compare, V: Type> {
                 have into_l: Joined((l.insert(a, w)).balance(k, v, r), l.insert(a, w), r) := joined_balance(l.insert(a, w), k, v, r, bl, hr, by ground(Almost, Near, weight));
                 have into_r: Joined(l.balance(k, v, r.insert(a, w)), l, r.insert(a, w)) := joined_balance(l, k, v, r.insert(a, w), hl, br, by ground(Almost, Near, weight));
                 if e: a = k { by ground(e, Grown, Balanced, size) } else {
-                    if le: a <= k { by ground(e, le, Grown, Joined) } else { by ground(e, le, Grown, Joined) }
+                    if a <= k { grown_joined(into_l, by omega, by omega) } else { grown_joined(into_r, by omega, by omega) }
                 }
             }
         }

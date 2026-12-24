@@ -75,10 +75,6 @@ namespace HeapTree<A: Compare> {
     theorem join_either(x: A, s, t: HeapTree<A>): t.rank() <= s.rank() ∧ join(x, s, t) = node(Succ(t.rank()), x, s, t) ∨ s.rank() <= t.rank() ∧ join(x, s, t) = node(Succ(s.rank()), x, t, s) {
         if side: t.rank() <= s.rank() { Inl(⟨side, Condition::taken(side)⟩) } else { Inr(⟨by omega, Condition::skipped(side)⟩) }
     }
-
-    theorem merge_le({ x, y: A }, h: x <= y, m, n: ℕ, a, b, c, d: HeapTree<A>): node(m, x, a, b).merge(node(n, y, c, d)) = join(x, a, b.merge(node(n, y, c, d))) { Condition::taken(h) }
-
-    theorem merge_gt({ x, y: A }, h: ¬(x <= y), m, n: ℕ, a, b, c, d: HeapTree<A>): node(m, x, a, b).merge(node(n, y, c, d)) = join(y, c, node(m, x, a, b).merge(d)) { Condition::skipped(h) }
 }
 
 // # Nothing is lost
@@ -99,10 +95,10 @@ namespace HeapTree<A: Compare> {
             node(m, x, b, c) with (_, into_c) => match t {
                 leaf => sym(_, _, plus_zero_right(node(m, x, b, c).count(a))),
                 node(n, y, d, e) with (_, into_e) => if le: x <= y {
-                    rw(merge_le(le, m, n, b, c, d, e), count_join(x, b, c.merge(node(n, y, d, e)), a), into_c(node(n, y, d, e)), count_node(m, x, b, c, a));
+                    rw(count_join(x, b, c.merge(node(n, y, d, e)), a), into_c(node(n, y, d, e)), count_node(m, x, b, c, a));
                     by omega
                 } else {
-                    rw(merge_gt(le, m, n, b, c, d, e), count_join(y, d, node(m, x, b, c).merge(e), a), into_e, count_node(n, y, d, e, a));
+                    rw(count_join(y, d, node(m, x, b, c).merge(e), a), into_e, count_node(n, y, d, e, a));
                     by omega
                 },
             },
@@ -184,10 +180,8 @@ namespace HeapTree<A: Compare> {
                     let ⟨xa, xb, oa, ob⟩ := hs;
                     let ⟨yc, yd, oc, od⟩ := ht;
                     if le: x <= y {
-                        rw(merge_le(le, m, n, a, b, c, d));
                         ordered_join(x, xa, at_most_merge(xb, at_most_top(le, ht)), oa, into_b(node(n, y, c, d), ob, ht))
                     } else {
-                        rw(merge_gt(le, m, n, a, b, c, d));
                         ordered_join(y, yc, at_most_merge(at_most_top(A.le_of_lt(A.lt_of_not_le(le)), hs), yd), oc, into_d(od))
                     }
                 },
@@ -241,10 +235,8 @@ namespace HeapTree<A: Compare> {
             node(m, x, a, b) with (_, into_b) => match t generalizing (ht) {
                 leaf => hs,
                 node(n, y, c, d) with (_, into_d) => if le: x <= y {
-                    rw(merge_le(le, m, n, a, b, c, d));
                     leaning_join(x, hs.right.right.left, into_b(node(n, y, c, d), hs.right.right.right, ht))
                 } else {
-                    rw(merge_gt(le, m, n, a, b, c, d));
                     leaning_join(y, ht.right.right.left, into_d(ht.right.right.right))
                 },
             },
@@ -285,10 +277,10 @@ namespace HeapTree<A: Compare> {
             node(m, x, a, b) with (_, into_b) => match t {
                 leaf => sym(_, _, plus_zero_right(node(m, x, a, b).size())),
                 node(n, y, c, d) with (_, into_d) => if le: x <= y {
-                    rw(merge_le(le, m, n, a, b, c, d), size_join(x, a, b.merge(node(n, y, c, d))), into_b(node(n, y, c, d)));
+                    rw(size_join(x, a, b.merge(node(n, y, c, d))), into_b(node(n, y, c, d)));
                     by ground(size)
                 } else {
-                    rw(merge_gt(le, m, n, a, b, c, d), size_join(y, c, node(m, x, a, b).merge(d)), into_d);
+                    rw(size_join(y, c, node(m, x, a, b).merge(d)), into_d);
                     by ground(size)
                 },
             },

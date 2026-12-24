@@ -30,15 +30,4 @@ The example checks, and `rw` says so if it leaves a place that would be equal.
 
 ## Log
 
-- 2026-12-24: With `by rw(…)`, which ends a proof, the message is about the proof and not the place:
-
-  ```heather
-  import std::finite::map;
-  struct Tab<K: Compare, V> { bag: FinMap<K, V>, count: ℕ, right: count = bag.size() }
-  theorem Tab::size_map<K: Compare, V>(t: Tab<K, V>): t.count = t.bag.size() { t.right }
-  theorem t<K: Compare, V>({ m, n: Tab<K, V> }, same: m.bag = n.bag): m.count = n.count { by rw(m.size_map(), n.size_map(), same) }
-  // rw could not prove the equality
-  ```
-
-  `V` has an open universe here. With `rw(m.size_map(), n.size_map()); by rw(same)` it checks, and also with `V: Type` in `namespace FinMap`. `HashMap::ext` in
-  `lib/std/memory/hash_map.hthr` was written in one step and stopped checking when `lib/std/finite/map.hthr` left `V` open (`7a5807d67`). It takes two steps now.
+- 2026-12-24: `by rw(…)` fails with another message where a universe is open: [[by-rw-refuses-an-open-universe]].

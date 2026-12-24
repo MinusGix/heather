@@ -1,6 +1,6 @@
 ---
 title: "Give each arm of a `match` the equation of its case, and use it in the goal"
-status: open
+status: closed
 labels: [elaborator, proofs, match, lost-in-cutover]
 area: language
 created: 2026-12-22
@@ -92,3 +92,9 @@ The five programs check, and `find_round` in the sketch no longer takes its two 
   (`insert_le` and `insert_gt` in `lib/std/finite/sorted.hthr`).
 - 2026-12-24: `match f(n) generalizing (h) { … }` changes neither the goal nor `h`: only a variable is replaced. Where `h: P(f(n))` says what `f` gave, one needs a theorem about any value first. In `lib/std/data/tree/balanced.hthr` these are `popped_node` and `balanced_followed_by`, and `first_of` and `followed_by` are functions of their own only for that.
 - 2026-12-24: `match h: c as M { … }` was accepted, and `h` was dropped. It is an error now ([[unread-syntax-to-restore]]). Without `as M`, the message is still that `h` is unknown.
+- 2026-12-24: **Done.** `match h: e { … }` and `if let h: p = e { … } else { … }` name the equation, and an arm has the value replaced in the goal and in every fact, with or without the name. The five programs, the six lemmas about `min` and `max`, and both arms of `count` (`match-eq-false-arm-kernel-rejects`) are in `crates/k1-cli/tests/matches.hthr`. `find_round` in the compiler sketch decides by itself.
+  - The `else` of an `if let` gets `h: o = None`, or one equation for each constructor that is left. That says more than `¬ ∃ x, o = Some(x)`, and nested patterns compose.
+  - `h` fits both forms. A lemma asks for `f(n) = true` and gets it. A fact that said `f(n) = true → P` says `true = true → P` in the arm, and `h` proves that too.
+  - A call in the goal is written out when it computes by the value itself, outside of binders. The inner calls keep their names. Fifteen older proofs in `lib/` did that step with a lemma. They had to change, and are shorter now.
+  - If the goal would make no sense for another value, as `R(f(n), q(n))` with `q(n): Q(f(n))`, it stays as it is.
+  - After `match d { k + 1 => match n { m + 1 => … } }`, a goal `walk(Succ(k), Succ(m))` stays written like that, since `n` is a variable. `omega` proves the fifth program. `rw` with the hypothesis finds nothing until the goal is unfolded: [[definition-branch-equations]].
