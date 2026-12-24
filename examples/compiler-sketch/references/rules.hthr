@@ -943,6 +943,14 @@ namespace Places {
     // What is taken from `n` is taken from all that `n` was taken from.
     fn free_from(T: Turn, n, y: Name) → Bool { Bool::and(Bool::not(same_name(n, y)), T.free(n, y)) }
 
+    // What you showed to be apart from a reference wasn't taken from it.
+    fn shown(far: List<Name>, y: Name) → Bool {
+        match far {
+            Nil => false,
+            Cons(n, _) with (ih) => Bool::or(Bool::and(is_a_reg(y), same_name(n, y)), ih)
+        }
+    }
+
     fn alone(f: Facts, x: Name) → Bool {
         match x {
             reg(_) => true,
@@ -958,12 +966,12 @@ namespace Places {
             word(d, _, _) => new_name(T, d, true, |_| true),
             lend(d, _, goes) => on_side(goes, new_name(T, d, false, |_| true), used(g, new_name(T, d, true, |_| true), Name::reg(d))),
             same(d, r) => used(g, new_name(T, d, true, free_from(T, Name::reg(r))), Name::reg(d)),
-            step(d, r, _, _) => used(g, new_name(T, d, true, free_from(T, Name::reg(r))), Name::reg(d)),
+            step(d, r, _, far) => used(g, new_name(T, d, true, |y| Bool::or(shown(far, y), free_from(T, Name::reg(r), y))), Name::reg(d)),
             full(d, r) => new_name(used(f, T, Name::reg(r)), d, true, |_| true),
             load_word(d, r) => new_name(used(f, T, Name::reg(r)), d, true, |_| true),
-            load_ref(d, r, _) => {
+            load_ref(d, r, far) => {
                 let T = used(f, T, Name::reg(r));
-                used(g, new_name(T, d, every(k, |j| Bool::or(not_in(f, r, j), may(f, T, Name::root(j)))), |y| every(k, |j| Bool::or(not_in(f, r, j), free_from(T, Name::root(j), y)))), Name::reg(d))
+                used(g, new_name(T, d, every(k, |j| Bool::or(not_in(f, r, j), may(f, T, Name::root(j)))), |y| Bool::or(shown(far, y), every(k, |j| Bool::or(not_in(f, r, j), free_from(T, Name::root(j), y))))), Name::reg(d))
             },
             store_word(r, _) => used(f, T, Name::reg(r)),
             store_ref(r, x) => {

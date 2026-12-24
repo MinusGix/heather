@@ -2162,7 +2162,7 @@ namespace Places {
                 false => |other, h| no_uses(f, T, y, new_keeps(d, y, other, (used_keeps(g, new_name(T, d, true, |_| true), Name::reg(d), y, h)).fst))
             },
             same(d, r) => |other, h| no_uses(f, T, y, new_keeps(d, y, other, (used_keeps(g, new_name(T, d, true, free_from(T, Name::reg(r))), Name::reg(d), y, h)).fst)),
-            step(d, r, _, _) => |other, h| no_uses(f, T, y, new_keeps(d, y, other, (used_keeps(g, new_name(T, d, true, free_from(T, Name::reg(r))), Name::reg(d), y, h)).fst)),
+            step(d, _, _, _) => |other, h| no_uses(f, T, y, new_keeps(d, y, other, (used_keeps(g, new_name(T, d, true, _), Name::reg(d), y, h)).fst)),
             full(d, r) => |other, h| one_use(f, T, r, y, new_keeps(d, y, other, h)),
             load_word(d, r) => |other, h| one_use(f, T, r, y, new_keeps(d, y, other, h)),
             load_ref(d, r, _) => |other, h| one_use(f, T, r, y, new_keeps(d, y, other, (used_keeps(g, new_name(used(f, T, Name::reg(r)), d, _, _), Name::reg(d), y, h)).fst)),

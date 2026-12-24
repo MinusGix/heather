@@ -75,6 +75,9 @@ namespace Places {
         }
 
         // ## Rows
+        // Nothing to do with each other.
+        fn quiet() → Says { Says::mk(Know::apart, Know::apart, false, false, false) }
+
         // What either of the two says.
         fn either(s, r: Says) → Says { Says::mk(meet(s.to, r.to), meet(s.back, r.back), Bool::or(s.up, r.up), Bool::or(s.down, r.down), Bool::or(s.both, r.both)) }
 
@@ -162,9 +165,15 @@ namespace Places {
         }
 
         // ## What a new name may have to do with
-        // The names in `far` are surely apart from it. They have the newest first, as rows do, so
-        // one walk through both is enough. An owner there means what it holds. The new place may
-        // still lie in it.
+        fn each<A, B>(f: A → B, xs: List<A>) → List<B> {
+            match xs {
+                Nil => Nil,
+                Cons(x, _) with (ih) => Cons(f(x), ih)
+            }
+        }
+
+        // The names in `far` are surely apart from it. An owner there means what it holds: the new
+        // place may still lie in it. Both lists have the newest first, so one walk is enough.
         fn drop_newer(far: List<Nat>, n: Nat) → List<Nat> {
             match far {
                 Nil => Nil,
@@ -179,17 +188,17 @@ namespace Places {
             }
         }
 
-        fn except(k: Nat, xs: List<Near>) → List<Nat> → List<Near> {
+        fn walk(k: Nat, xs: List<Near>) → List<Nat> → List<Near> {
             match xs {
                 Nil => |_| Nil,
                 Cons(e, _) with (ih) => |far| unless_first(k, drop_newer(far, e.who), e, ih)
             }
         }
 
-        fn each<A, B>(f: A → B, xs: List<A>) → List<B> {
-            match xs {
-                Nil => Nil,
-                Cons(x, _) with (ih) => Cons(f(x), ih)
+        fn except(k: Nat, far: List<Nat>, xs: List<Near>) → List<Near> {
+            match far {
+                Nil => xs,
+                Cons(_, _) => walk(k, tidy(xs))(far)
             }
         }
 
@@ -307,14 +316,22 @@ namespace Places {
         }
 
         // ## The operations
-        fn numbers(k: Nat, far: List<Name>) → List<Nat> {
-            match far {
-                Nil => Nil,
-                Cons(n, _) with (ih) => from_arg(number(k, n), ih, |i| Cons(i, ih))
+        fn put_number(n: Nat, xs: List<Nat>) → List<Nat> {
+            match xs {
+                Nil => [n],
+                Cons(x, xs) with (ih) => on_side(leb(Succ(x), n), Cons(n, Cons(x, xs)), on_side(same(x, n), Cons(x, xs), Cons(x, ih)))
             }
         }
 
-        fn made_below(k: Nat, t: Rows(), r: Row, far: List<Name>) → Rows() { enter(k, t, true, usable(r), true, except(k, each(below, near_of(r)))(numbers(k, far)), from_of(r)) }
+        // The newest first.
+        fn numbers(k: Nat, far: List<Name>) → List<Nat> {
+            match far {
+                Nil => Nil,
+                Cons(n, _) with (ih) => from_arg(number(k, n), ih, |i| put_number(i, ih))
+            }
+        }
+
+        fn made_below(k: Nat, t: Rows(), r: Row, far: List<Name>) → Rows() { enter(k, t, true, usable(r), true, except(k, numbers(k, far), each(below, near_of(r))), from_of(r)) }
 
         // An owner that may hold one place twice.
         fn not_twice(r: Row, j: Nat) → Bool { every_near(|e: Near| Bool::not(Bool::and(same(j, e.who), e.says.both)), near_of(r)) }
@@ -332,7 +349,7 @@ namespace Places {
                 load_ref(_, r, far) => {
                     let js = homes(k, near_of(row_at(t, up(k, r))));
                     let t = use_one(k, t, up(k, r));
-                    enter(k, t, true, all_homes(|j| usable(row_at(t, j)), js), all_homes(|j| Bool::and(is_mine(row_at(t, j)), not_twice(row_at(t, j), j)), js), except(k, merge_all(|j| stored(k, j, near_of(row_at(t, j))), js))(numbers(k, far)), joined(|j| from_of(row_at(t, j)), js))
+                    enter(k, t, true, all_homes(|j| usable(row_at(t, j)), js), all_homes(|j| Bool::and(is_mine(row_at(t, j)), not_twice(row_at(t, j), j)), js), except(k, numbers(k, far), merge_all(|j| stored(k, j, near_of(row_at(t, j))), js)), joined(|j| from_of(row_at(t, j)), js))
                 },
                 store_word(r, _) => use_one(k, t, up(k, r)),
                 store_ref(r, x) => {
@@ -400,8 +417,6 @@ namespace Places {
         }
 
         // ## What a row says
-        fn quiet() → Says { Says::mk(Know::apart, Know::apart, false, false, false) }
-
         fn of_name(e: Near, n: Nat) → Says { on_side(same(e.who, n), e.says, quiet()) }
 
         // What isn't in the list is apart. If a name is in it twice, both entries count.
