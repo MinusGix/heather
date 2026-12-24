@@ -141,17 +141,22 @@ namespace RingPoly {
     }
 
     // Merge `c * m + p` into `q`, where `add_p` adds `p` to a polynomial.
-    fn add_into(c: Int, m: List<Nat>, p: RingPoly, add_p: RingPoly → RingPoly, q: RingPoly) → RingPoly {
-        match q {
-            PZero => PTerm(c, m, p),
-            PTerm(d, n, r) with (ih) => add_step(RingOrder::of_monos(m, n), c, m, d, n, add_p(PTerm(d, n, r)), ih, add_p(r)),
+    //
+    // The recursion hands `c`, `m` and `add_p` on as arguments. If its cases mentioned
+    // them, a rest that isn't computed yet would hold several copies of the rest
+    // before it, and the small kernel, which doesn't share them, would take three
+    // times as long with each term.
+    fn add_into(c: Int, m: List<Nat>, add_p: RingPoly → RingPoly, q: RingPoly) → RingPoly {
+        match q generalizing (c, m, add_p) {
+            PZero => PTerm(c, m, add_p(PZero)),
+            PTerm(d, n, r) with (ih) => add_step(RingOrder::of_monos(m, n), c, m, d, n, add_p(PTerm(d, n, r)), ih(c, m, add_p), add_p(r)),
         }
     }
 
     fn add(p: RingPoly) → RingPoly → RingPoly {
         match p {
             PZero => λ q => q,
-            PTerm(c, m, r) with (ih) => λ q => add_into(c, m, r, ih, q),
+            PTerm(c, m, _) with (ih) => λ q => add_into(c, m, ih, q),
         }
     }
 
@@ -368,10 +373,10 @@ namespace RingPoly<K: CommRing>({ xs: List<K> }) {
         add_p: RingPoly → RingPoly,
         ih: ∀ q: RingPoly, value(add_p(q), xs) ≈ value(p, xs) + value(q, xs),
         q: RingPoly,
-    ): value(add_into(c, m, p, add_p, q), xs) ≈ value(PTerm(c, m, p), xs) + value(q, xs)
+    ): value(add_into(c, m, add_p, q), xs) ≈ value(PTerm(c, m, p), xs) + value(q, xs)
     {
         match q {
-            PZero => K.symm(K.add_zero(_)),
+            PZero => K.trans(K.add_congr(K.refl(_), ih(PZero)), K.symm(K.add_assoc(_, _, _))),
             PTerm(d, n, r) with (more) =>
                 value_add_step(RingOrder::of_monos(m, n), c, m, d, n, ih(PTerm(d, n, r)), more, ih(r), RingOrder::same_monos(m, n)),
         }
