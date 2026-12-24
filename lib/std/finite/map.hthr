@@ -1,0 +1,92 @@
+// Finite maps. `m.get(k)` is `Some(v)` or `None`, and two maps that agree at
+// every key are equal:
+//
+//     (∀ k: K, m.get(k) = n.get(k)) → m = n
+//
+// A map keeps its entries in the order of the keys, so this is a real equation.
+// The `get_` theorems say what each operation does, at every key.
+//
+// Only the keys are compared. The values can be of any type.
+export import self::entries;
+export import self::set;
+import std::tactic::ground;
+
+struct FinMap<K: Compare, V> {
+    entries: List<Pair<K, V>>,
+    ordered: ∥Increasing(entries.keys())∥,
+}
+
+namespace FinMap<K: Compare, V> {
+    // The first entry for a key counts.
+    fn of(xs: List<Pair<K, V>>) → FinMap<K, V> { FinMap { entries: xs.by_key(), ordered: Squash::mk(List::keys_by_key(xs)) } }
+
+    fn get(m: FinMap<K, V>, k: K) → Option<V> { m.entries.lookup(k) }
+
+    theorem get_of(xs: List<Pair<K, V>>, k: K): of(xs).get(k) = xs.lookup(k) { List::lookup_by_key(xs, k) }
+
+    theorem eq_of_entries({ m, n: FinMap<K, V> }, h: m.entries = n.entries): m = n {
+        have fields: (∀ xs: List<Pair<K, V>>, m.entries = xs → ∀ o: ∥Increasing(xs.keys())∥, m = FinMap::mk(xs, o)) := λ xs h => {
+            rw(-h);
+            λ o => Refl()
+        };
+        fields(n.entries, h, n.ordered)
+    }
+
+    // The keys, as a set.
+    fn keys(m: FinMap<K, V>) → FinSet<K> { FinSet { elems: m.entries.keys(), increasing: m.ordered } }
+
+    theorem has_keys(m: FinMap<K, V>, k: K): m.keys().has(k) = m.get(k).is_some() { List::has_keys(m.entries, k) }
+
+    theorem ext({ m, n: FinMap<K, V> }, same: ∀ k: K, m.get(k) = n.get(k)): m = n {
+        have keys: m.keys() = n.keys() := FinSet::ext(λ k => by ground(has_keys(m, k), has_keys(n, k), same(k)));
+        have elems: m.entries.keys() = n.entries.keys() := cong(λ s => s.elems, m.keys(), n.keys(), keys);
+        eq_of_entries(List::eq_of_lookup(m.entries, n.entries, elems, Increasing::recover(m.ordered), same))
+    }
+
+    theorem of_entries(m: FinMap<K, V>): of(m.entries) = m { ext(λ k => get_of(m.entries, k)) }
+}
+
+// The operations.
+namespace FinMap<K: Compare, V> {
+    fn empty → FinMap<K, V> { of(Nil) }
+
+    theorem get_empty(k: K): empty.get(k) = None<V> { Refl() }
+
+    fn insert(m: FinMap<K, V>, k: K, v: V) → FinMap<K, V> { of([(k, v), ..m.entries]) }
+
+    theorem get_insert(m: FinMap<K, V>, k: K, v: V, a: K): m.insert(k, v).get(a) = (if a = k { Some(v) } else { m.get(a) }) { get_of(_, a) }
+
+    fn keep(m: FinMap<K, V>, p: K → Bool) → FinMap<K, V> { of(filter(m.entries, λ e => p(e.fst))) }
+
+    theorem get_keep(m: FinMap<K, V>, p: K → Bool, a: K): m.keep(p).get(a) = (if p(a) { m.get(a) } else { None }) {
+        trans(_, _, _, get_of(_, a), List::lookup_filter(m.entries, p, a))
+    }
+
+    fn remove(m: FinMap<K, V>, k: K) → FinMap<K, V> { m.keep(λ a => if a = k { false } else { true }) }
+
+    theorem get_remove(m: FinMap<K, V>, k, a: K): m.remove(k).get(a) = (if a = k { None } else { m.get(a) }) {
+        rw(get_keep(m, λ a => if a = k { false } else { true }, a));
+        by ground()
+    }
+
+    // Only the keys in `s`.
+    fn restrict(m: FinMap<K, V>, s: FinSet<K>) → FinMap<K, V> { m.keep(s.has) }
+
+    theorem get_restrict(m: FinMap<K, V>, s: FinSet<K>, a: K): m.restrict(s).get(a) = (if s.has(a) { m.get(a) } else { None }) { get_keep(m, s.has, a) }
+
+    // Both maps, and `m` where they differ.
+    fn merge(m, n: FinMap<K, V>) → FinMap<K, V> { of(append(m.entries, n.entries)) }
+
+    theorem get_merge(m, n: FinMap<K, V>, a: K): m.merge(n).get(a) = m.get(a).or(n.get(a)) {
+        trans(_, _, _, get_of(_, a), List::lookup_append(m.entries, n.entries, a))
+    }
+
+    // Each value, changed by `f`, which may look at the key.
+    fn map_values<W>(m: FinMap<K, V>, f: K → V → W) → FinMap<K, W> { FinMap::of(map(m.entries, λ e => (e.fst, f(e.fst, e.snd)))) }
+
+    theorem get_map_values<W>(m: FinMap<K, V>, f: K → V → W, a: K): m.map_values(f).get(a) = m.get(a).map(f(a)) {
+        trans(_, _, _, FinMap::get_of(_, a), List::lookup_map(m.entries, f, a))
+    }
+
+    fn size(m: FinMap<K, V>) → Nat { len(m.entries) }
+}
