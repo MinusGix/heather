@@ -546,7 +546,12 @@ theorem after_slow: 1 == 2 { Refl() }
 
     let mut client = LspClient::start(&["--timeout-secs", "0.15"]);
     client.open(&uri, src);
-    let diags = client.diagnostics(&uri);
+    let mut diags = client.diagnostics(&uri);
+    // The kernel can't be interrupted. On a busy machine it takes so long that the
+    // server starts its worker again, and first reports the slow one alone. A
+    // question is answered when the rest is checked too.
+    client.request(2, "textDocument/hover", at(&uri, 0, 4));
+    if client.notifications.iter().any(|m| m["method"] == "textDocument/publishDiagnostics") { diags = client.diagnostics(&uri); }
     assert_eq!(diags.len(), 2, "{diags:#?}");
     assert!(diags[0]["message"].as_str().unwrap().contains("time limit"), "{diags:#?}");
     assert!(diags[1]["message"].as_str().unwrap().contains("Refl()"), "{diags:#?}");
