@@ -107,7 +107,13 @@ So the block with `for` and `keeps` is out, and the same comes from three ordina
 
 [Proofs that follow the program](../docs/tactics/proofs-that-follow-the-program-design.md), 2026-12-24: four ways on the four programs, what goals and messages look like, what to build in which order, and questions 421 to 427.
 All four proofs exist, written by hand in this shape and checked: [examples/loops-sketch](../examples/loops-sketch/loops.hthr). They needed no new language, and show which five gaps make them noisy.
-The theorem that covers `cat`, where a file depends on the disk after the files before it, is `Loop::each_reads`.
+The theorem that covers `cat`, where a file depends on the disk after the files before it, is `Loop::reads`.
+
+### What is there
+
+- **The theorems** ([keeps.hthr](../lib/std/core/keeps.hthr)): `Loop::keeps` is one theorem for every loop, `Loop::reads` is the one for `cat`. The four programs, [the first steps](../examples/first-steps/loops.hthr) and the [proof guide](../docs/proof-guide.md) use them.
+- **Found on the way:** [[goal-is-a-field-of-a-known-instance]] is in the way of everyone who uses `Loop::keeps`. [[lambda-is-checked-before-the-instance-that-gives-its-type]] and [[instance-that-determines-an-argument-comes-late]] cost an argument each.
+- **Next** is `apply`: [[apply-finds-what-the-goal-says-about-a-value]], so that nobody writes `Q = …`.
 
 ## What to compare
 

@@ -109,7 +109,7 @@ theorem one_does<R: Fetch, D: Files<R>, O: Writes, E: Writes>(disk: D, name: Tex
 // Reads one file: what the name gives, and the disk after it.
 fn reads<R: Fetch, D: Files<R>>(disk: &mut D, name: Text) → Pair<Text, Result<R, Error>> { (name, Files::gives(&mut disk, name)) }
 
-// With `each_reads`: one fact about all three, and one goal about one round.
+// With `Loop::reads`: one fact about all three, and one goal about one round.
 theorem cat_does<R: Fetch, D: Files<R>, O: Writes, E: Writes>(disk: D, names: List<Text>, out: O, errors: E): {
     let shows := out.text;
     let says := errors.text;
@@ -117,9 +117,10 @@ theorem cat_does<R: Fetch, D: Files<R>, O: Writes, E: Writes>(disk: D, names: Li
     let fine := cat(&mut disk, names, &mut out, &mut errors);
     out.text = shows ++ joined(map(files, shown)) ∧ errors.text = says ++ joined(map(files, complaint)) ∧ fine = all_bit(files, well)
 } {
-    have ⟨_, all⟩ := Loop::each_reads(cat::loop<R, D, O, E>, Refl(), λ now => now.fst, reads<R, D>, λ files now => match now {
+    apply Loop::reads(cat::loop<R, D, O, E>, Refl(), λ now => now.fst, reads<R, D>, λ files now => match now {
         (_, out_now, errors_now, fine) => out_now.text = out.text ++ joined(map(files, shown)) ∧ errors_now.text = errors.text ++ joined(map(files, complaint)) ∧ fine = all_bit(files, well)
-    }, names, (disk, (out, (errors, true))), start = ⟨flip(append_nil(O.text(out))), flip(append_nil(E.text(errors))), Refl()⟩, round = ?round);
+    }, names, (disk, (out, (errors, true))));
+    ?start := ⟨flip(append_nil(O.text(out))), flip(append_nil(E.text(errors))), Refl()⟩;
     ?round := λ files name now so_far => match now {
         (disk, out_now, errors_now, fine) => {
             let ⟨shows, says, fine_is⟩ := so_far;
@@ -127,7 +128,7 @@ theorem cat_does<R: Fetch, D: Files<R>, O: Writes, E: Writes>(disk: D, names: Li
             by ground(one_does(disk, name, out_now, errors_now), reads, append_nil, joined, all_bit)
         }
     };
-    all
+    ?end := λ now _ all => all;
 }
 
 // With `Kept`: one value for each thing that the loop keeps, joined by `and`. Each has its own goal about one round.
@@ -160,8 +161,6 @@ theorem cat_is_quiet<R: Fetch, D: Files<R>, O: Write, E: Write>(disk: D, names: 
     let fine := cat(&mut disk, names, &mut out, &mut errors);
     fine = true → errors = was
 } {
-    // workaround: [[apply-leaves-no-goals-if-the-goal-has-an-arrow]]. This could be `apply`.
-    have kept := Loop::each_keeps(cat::loop<R, D, O, E>, Refl(), λ _ now => now.snd.snd.snd = true → now.snd.snd.fst = errors, xs = names, s = (disk, (out, (errors, true))), start = λ _ => Refl(), round = ?round);
-    ?round := λ _ name now so_far fine => by ground(so_far, fine, one_is_quiet(now.fst, name, now.snd.fst, now.snd.snd.fst));
-    kept
+    Loop::keeps(cat::loop<R, D, O, E>, λ _ now => now.snd.snd.snd = true → now.snd.snd.fst = errors, (names, (disk, (out, (errors, true)))), Q = λ end => end.snd.snd.snd = true → end.snd.snd.fst = errors,
+        round = λ _ name now so_far fine => by ground(so_far, fine, one_is_quiet(now.fst, name, now.snd.fst, now.snd.snd.fst)))
 }

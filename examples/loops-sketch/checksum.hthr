@@ -4,7 +4,6 @@ import std::word;
 import std::data::lanes;
 import std::core::loop;
 import std::tactic::ground;
-import loops;
 
 // Sixteen totals side by side, and then what is left one by one.
 fn checksum(xs: List<u32>) → u32 {
@@ -32,27 +31,23 @@ theorem checksum_adds(xs: List<u32>, fits: len(xs) < 2 ^ 64): checksum(xs) == su
     let together := λ(totals: Lanes<u32, 16>) => Lanes::together(λ a b => a + b, 0, totals);
 
     // while i + 16 <= n
-    have ⟨by_sixteen, _⟩ := Loop::while_keeps(checksum::loop(xs), Refl(), λ s => Refl(), λ now => match now {
-        (totals, i) => together(totals) + left(i.toNat()) = sum(xs)
-    }, (Lanes::all(16, 0), 0), start = chain(BitVec::zero_add(sum(drop(xs, 0))), cong_fn(sum, drop_zero(xs))), round = ?sixteen);
+    // workaround: [[lambda-is-checked-before-the-instance-that-gives-its-type]]. The claim has a name only to be given for `Q` too.
+    let sixteens := λ(now: Sigma(λ(_: Lanes<u32, 16>) => u64)) => together(now.fst) + left(now.snd.toNat()) = sum(xs);
+    have by_sixteen := Loop::keeps(checksum::loop(xs), sixteens, (Lanes::all(16, 0), 0), Q = sixteens, start = ?start, round = ?sixteen);
+    ?start := chain(BitVec::zero_add(sum(drop(xs, 0))), cong_fn(sum, drop_zero(xs)));
     ?sixteen := λ now more so_far => {
         have next: (now.snd + 16).toNat() = now.snd.toNat() + 16 := by omega;
         rw(next);
         chain(CommMonoid::take_lanes(laws, now.fst, xs, now.snd.toNat(), _), so_far)
     };
-    let (totals, i) := Loop::run(checksum::loop(xs), (Lanes::all(16, 0), 0));
 
     // while i < n
-    have ⟨whole, over⟩ := Loop::while_keeps(checksum::loop2(xs), Refl(), λ s => Refl(), λ now => match now {
-        (i, total) => total + left(i.toNat()) = sum(xs)
-    }, (i, together(totals)), start = by_sixteen, round = ?one);
-    ?one := λ now more so_far => {
+    Loop::keeps(checksum::loop2(xs), λ now => now.snd + left(now.fst.toNat()) = sum(xs), _, Q = λ end => end.snd = sum(xs), start = by_sixteen, round = λ now more so_far => {
         have next: (now.fst + 1).toNat() = Succ(now.fst.toNat()) := by omega;
         rw(next);
         chain(CommMonoid::take_one(laws, xs, now.fst.toNat(), _, now.snd), so_far)
-    };
-    let (i, total) := Loop::run(checksum::loop2(xs), (i, together(totals)));
-
-    have none: left(i.toNat()) = 0 := CommMonoid::none_left(laws, xs, i.toNat(), by omega);
-    trans(_, _, _, flip(BitVec::add_zero(total)), chain(cong_fn(BitVec::add(total), flip(none)), whole))
+    }, end = λ now over so_far => {
+        have none: left(now.fst.toNat()) = 0 := CommMonoid::none_left(laws, xs, now.fst.toNat(), by omega);
+        trans(_, _, _, flip(BitVec::add_zero(now.snd)), chain(cong_fn(BitVec::add(now.snd), flip(none)), so_far))
+    })
 }
