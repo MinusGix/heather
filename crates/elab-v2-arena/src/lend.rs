@@ -160,6 +160,11 @@ pub(super) struct Place {
     at: Index,
 }
 
+impl Place {
+    /// The variable that it is in.
+    pub(super) fn root(&self, slots: &[usize]) -> usize { slots[self.slot] }
+}
+
 /// A call that lends: the parameter and the place of each loan, in the order
 /// of the parameters.
 struct Loans {
@@ -757,7 +762,7 @@ impl<'a> Elab<'a, '_> {
     }
 
     /// A field of a value. One that was just put in comes out as it is.
-    fn part(&mut self, (x, ty): (E, E), field: &str, d: usize) -> Result<(E, E)> {
+    pub(super) fn part(&mut self, (x, ty): (E, E), field: &str, d: usize) -> Result<(E, E)> {
         let ty = self.a.whnf(self.module, ty, d)?;
         if let Sigma(a, b) = self.a.get(ty) {
             let fst = if let Pair(_, x, _) = self.a.get(x) { x } else { self.a.put(Fst(x))? };
