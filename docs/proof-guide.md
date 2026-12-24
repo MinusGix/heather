@@ -135,6 +135,8 @@ target/release/heather check --deny-axioms examples/first-steps/sums.hthr
 - `apply f(…); rest` ends the call early, and `rest` proves the one thing it still needs. If it needs
   more, prove them by name: `apply f; ?up := …; ?down := …;`. The names are those of the parameters.
   `apply f;` alone prints what `f` needs. A proof that you write counts, also if `f` has a default for it.
+- `if h: _ { … } else { … }` is about the next test that the goal takes, so a proof doesn't repeat a test of the program.
+  In each branch, `h` says it, and the goal has taken its step. If the test is inside of a function, `rw(f);` first.
 - If `f` ends in `Q(t)` for a `Q` that it takes, as an induction does, `apply` finds `t` in the goal, and `Q` is the
   goal for any value in its place. So `t` can be a term, as in `apply Nat::rule(n = len(xs) / 2);`. If the goal says
   nothing about `t`, or has several, the message says so.
@@ -403,7 +405,8 @@ theorem both_bumps(app: App): let was = app.log; let _ = both(&mut app); app.log
   | `while` | `λ now`: the variables | `now h`, where `h` is the test |
 
   `start` says that the claim holds before the first round, and `end` that it gives the goal, with the result of the loop
-  as a variable. For a `while`, `end` gets the state, that the test fails, and the claim. `by ground` tries both if you
+  as a variable. For an `if` in the round, `if less: _ { … } else { … }` takes the test from the goal
+  ([plain_search](../examples/loops-sketch/plain_search.hthr)). For a `while`, `end` gets the state, that the test fails, and the claim. `by ground` tries both if you
   leave them out. With two loops, `?end` of the first is where the second is proved, in the order of the program
   ([checksum](../examples/loops-sketch/checksum.hthr)). `_` for the loop takes the first one that runs.
 

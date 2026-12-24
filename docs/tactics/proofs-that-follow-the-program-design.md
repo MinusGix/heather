@@ -262,13 +262,14 @@ Union-find. `Walk` says that the walk is still below the same top, and that the 
 }
 ```
 
-The others are whole in [checksum.hthr](../../examples/loops-sketch/checksum.hthr) (17 lines with its statement), [search.hthr](../../examples/loops-sketch/search.hthr) (21) and [root.hthr](../../examples/loops-sketch/root.hthr) (18).
+The others are whole in [checksum.hthr](../../examples/loops-sketch/checksum.hthr) (14 lines with its statement), [search.hthr](../../examples/loops-sketch/search.hthr) (14) and [root.hthr](../../examples/loops-sketch/root.hthr) (13). They are nearly way A now: the state has names, `apply` reads the goal, and `if less: _` takes the test from it. Only `follow` is `rw(checksum)`. [plain_search.hthr](../../examples/loops-sketch/plain_search.hthr) is a binary search for any order, written as plainly as one can, and its proof has 12 lines.
 
 - `checksum` shows what the direction does. The proof before it began with the *second* loop, because the first had to say what the second will do with its result. Forwards, the first fact is called `by_sixteen`, and the second loop starts with it. [`checksum_by_hand` in the race](../../bench/programs/checksum_by_hand/checksum_by_hand.hthr) has this proof now.
 - It also shows what the *facts* do. Minus about the older proof: "The proof feels overly complex and indirect, should take some lessons from the cat code. the `let laws: CommMonoid` ... why does that have to be defined at all, etc. Wonky." The laws, `flip`, `chain` and `rw(next)` were there because the library's facts were equations about `left`. Now they say what a round needs: [`sum_start`, `sum_next` and `sum_end`](../../lib/std/data/list/sum_loop.hthr) take `so_far` and give the same claim after the round. So **a fact for a loop should have the form of its `start`, `round` or `end`**, and the arithmetic in it (`next = i + 1`) should be a default.
 - `cat` got a little *longer* than [it is today](../../examples/world/cat.hthr): 11 lines for 10, and 829 characters for 625. It says forwards what it does, but the state is written as a tuple three times, and the laws of `++` are called by name.
   So the direction alone doesn't answer Minus. The names and the way in which `one_does` is used do.
-- In the two others, the `if` had to be a theorem that is told what to prove (`Bool::either`), and its test came back as `leb(Succ(…), …) = true`.
+- In the two others, the `if` had to be a theorem that is told what to prove, and its test came back as `leb(Succ(…), …) = true`. Five lemmas were there only for that. `if less: _` took their place.
+- **A proof that a statement mentions is left to it.** `Between::after` says something about `xs[m]`, with the proof `here` that `m` is in range. If the call gives that proof, it is another one than the program's, and `less` doesn't fit. As `{ here: … }`, `less` tells which it is.
 
 | | |
 | --- | --- |
@@ -425,9 +426,9 @@ Each is useful without the ones after it.
 | 1b | **A goal says what an instance says,** and not `….Round(…)`. Built. [Issue](../../issues/goal-is-a-field-of-a-known-instance.md) | goals of `Loop::keeps`, and of every class that has a claim as a field. Those with a sign, such as `x ≈ y`, stay | `calls.rs`, `goals.rs` |
 | 2 | **`apply` sees what the goal says about a value.** Built. If a theorem ends in `Q(t)`, and `Q` is one of its parameters, `apply` takes `Q` from the goal by looking for `t` in it | `?end`, for loops and for every induction theorem. The start of the loop comes from the goal too. [Issue](../../issues/apply-finds-what-the-goal-says-about-a-value.md) | `goals.rs` |
 | 2b | **`apply` for a goal with an arrow.** Built. [Issue](../../issues/apply-leaves-no-goals-if-the-goal-has-an-arrow.md) | claims such as `now.fine → …` | `goals.rs` |
-| 3 | **The next test in the goal,** `if on: _`, also in the parts of a pair | rounds with an `if` | `condition.rs`, which can find that test already |
+| 3 | **The next test in the goal,** `if on: _`, also in the parts of a pair. Built. The goal has the names of the facts where the program has its own proofs of them, and `omega` reads `¬(P ∧ Q)`, for the end of `while a && b`. [Issue](../../issues/rules-for-an-if-that-uses-its-test.md) | rounds with an `if` | `condition.rs`, `facts.rs` |
 | 4 | **A function with a theorem in the list stays closed,** in `ground` | `by ground(one_does)` | `ground` |
-| 5 | **Names for the state of a loop,** as [tuples with names](../../issues/tuples-with-names.md). Underneath they are the pairs of today, so the proofs that exist go on working | goals, messages, `now.out`. **Done** | `loops.rs`, `block.rs`, `named.rs` |
+| 5 | **Names for the state of a loop,** as [tuples with names](../../issues/tuples-with-names.md). Built by the notation session. Underneath they are the pairs of before | goals, messages, `now.out` | `loops.rs`, printing |
 | 6 | **`follow`** | the rest: it stops at the first loop, and prints it under `where` | a step like `rw` |
 
 1 to 4 make the four proofs short. 5 and 6 make them readable.
