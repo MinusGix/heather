@@ -124,7 +124,7 @@ namespace Native {
                 }))
             }
 
-            theorem planned_right<X>({ C: Heap_code }, { D: Does() }, A: Around::<X>(C, D), outs: Ways(), ts: Scope(), f: Native::Routine, xs: Native::Places(ts, f.params), to: Routes(outs, f.ways), takes: List<Bool>, plan: A.plans(f.name) == Some(takes)): Right_for(A, outs, ts, Code::call(outs, ts, f, xs, to)) {
+            theorem planned_right<X>({ C: Heap_code }, { D: Does() }, A: Around::<X>(C, D), outs: Ways(), ts: Scope(), f: Native::Routine, xs: Native::Places(ts, f.params), to: Routes(outs, f.ways), takes: List<Bool>, plan: A.plans(f.name) == Some(takes)): Right_at(A, outs, ts, Code::call(outs, ts, f, xs, to), call_steps(A, outs, ts, f, xs, to)) {
                 |ls, _, now, d, is, e, t, m, s, fits, gets| {
                     let q = Code::call(outs, ts, f, xs, to);
                     let now1 = at_value(ts.size, now);
@@ -136,7 +136,7 @@ namespace Native {
                     let goes = sent_in(true, us)(takes, ns);
                     let reads = sent_in(false, us)(takes, ns);
                     let QT = Good_end(A, now1, t, s1.who, s1.bs, ls, outs, Native::Goes(A.does_, outs, ts, q)(e), Asks(A.does_, A.asks, outs, ts, q)(e));
-                    have is1: call_with(C, ls, A.mine, f, ns, tos, now1, Some(takes)) == Out::ok(d) = (mapped(call_with(C, ls, A.mine, f, ns, tos, now1), plan)).symm.trans(is);
+                    have is1: call_with(C, ls, A.mine, f, ns, tos, now1, Some(takes)) == Out::ok(d) = (mapped(call_with(C, ls, A.mine, f, ns, tos, now1), plan)).symm.trans((asked_ok(_, _, _, _, d)(is)).fst);
                     let w1 = with_found_ok(_, _, d, is1);
                     let h1 = hand_on_ok(goes)(_, _, d, w1.went);
                     let h = h1.after;
@@ -231,7 +231,7 @@ namespace Native {
 
             theorem last_up(n: Nat, some: 0 < n): n - 1 + 1 == n + 0 { by omega }
 
-            theorem plain_right<X>({ C: Heap_code }, { D: Does() }, A: Around::<X>(C, D), outs: Ways(), ts: Scope(), f: Native::Routine, xs: Native::Places(ts, f.params), to: Routes(outs, f.ways), plan: A.plans(f.name) == None): Right_for(A, outs, ts, Code::call(outs, ts, f, xs, to)) {
+            theorem plain_right<X>({ C: Heap_code }, { D: Does() }, A: Around::<X>(C, D), outs: Ways(), ts: Scope(), f: Native::Routine, xs: Native::Places(ts, f.params), to: Routes(outs, f.ways), plan: A.plans(f.name) == None): Right_at(A, outs, ts, Code::call(outs, ts, f, xs, to), call_steps(A, outs, ts, f, xs, to)) {
                 |ls, _, now, d, is, e, t, m, s, fits, gets| {
                     let q = Code::call(outs, ts, f, xs, to);
                     let now1 = at_value(ts.size, now);
@@ -243,7 +243,7 @@ namespace Native {
                     let goes = sent_in(true, us)(Nil, ns);
                     let QT = Good_end(A, now1, t, s1.who, s1.bs, ls, outs, Native::Goes(A.does_, outs, ts, q)(e), Asks(A.does_, A.asks, outs, ts, q)(e));
                     let more = with_found(find_all(now1, ns), |ns| hand_on(goes)(now1, |now| ways_back(C, ls, false, f.ways)(tos, len(f.ways) - 1, now, Out::ok(Raw::call(f, ns, Outline::from_on(0, len(f.ways)))))));
-                    have is1: on_side(has_no_blocks(f), more, Out::no(Refused::not_yet)) == Out::ok(d) = (mapped(call_with(C, ls, A.mine, f, ns, tos, now1), plan)).symm.trans(is);
+                    have is1: on_side(has_no_blocks(f), more, Out::no(Refused::not_yet)) == Out::ok(d) = (mapped(call_with(C, ls, A.mine, f, ns, tos, now1), plan)).symm.trans((asked_ok(_, _, _, _, d)(is)).fst);
                     have by_side: (b: Bool) → has_no_blocks(f) == b → on_side(b, more, Out::no(Refused::not_yet)) == Out::ok(d) → Ends(D, d, t, QT) = |b| match b {
                         false => |_, no| out_no(no, _),
                         true => |plain, is2| {
@@ -278,7 +278,7 @@ namespace Native {
             }
 
             // # Any code
-            theorem call_right<X>({ C: Heap_code }, { D: Does() }, A: Around::<X>(C, D), outs: Ways(), ts: Scope(), f: Native::Routine, xs: Native::Places(ts, f.params), to: Routes(outs, f.ways)): Right_for(A, outs, ts, Code::call(outs, ts, f, xs, to)) {
+            theorem call_right<X>({ C: Heap_code }, { D: Does() }, A: Around::<X>(C, D), outs: Ways(), ts: Scope(), f: Native::Routine, xs: Native::Places(ts, f.params), to: Routes(outs, f.ways)): Right_at(A, outs, ts, Code::call(outs, ts, f, xs, to), call_steps(A, outs, ts, f, xs, to)) {
                 match plan: A.plans(f.name) {
                     None => plain_right(A, outs, ts, f, xs, to, plan),
                     Some(takes) => planned_right(A, outs, ts, f, xs, to, takes, plan)

@@ -73,9 +73,9 @@ theorem print_matches_tells<R: Read, W: Write>(word: Text, lines: R, out: W): {
     let was := out;
     let pieces := coming(lines);
     let printed := print_matches(word, &mut lines, &mut out);
-    Copied(first_error(pieces), (filter(texts_of(pieces), has(word))).flatten, was, out, printed)
+    Copied(first_error(pieces), filter(texts_of(pieces), has(word)).flatten, was, out, printed)
 } {
-    let Tells := λ(lines: R) => ∀ out: W, Copied(first_error(coming(lines)), (filter(texts_of(coming(lines)), has(word))).flatten, out, (print_matches(word, lines, out)).snd.snd, (print_matches(word, lines, out)).fst);
+    let Tells := λ(lines: R) => ∀ out: W, Copied(first_error(coming(lines)), filter(texts_of(coming(lines)), has(word)).flatten, out, (print_matches(word, lines, out)).snd.snd, (print_matches(word, lines, out)).fst);
     (Read::induct(Tells, λ lines later out => {
         rw(print_matches_next(word, lines, out), coming_next(lines));
         match R.next(lines) generalizing (later) {
@@ -102,7 +102,7 @@ theorem grep_tells<R: Read, W: Write>(word: Text, input: R, out: W): {
     let was := out;
     let read := (Read::all(input)).fst;
     let answer := grep(word, &mut input, &mut out);
-    Copied(read.trouble, (filter(read.lines, has(word))).flatten, was, out, answer)
+    Copied(read.trouble, filter(read.lines, has(word)).flatten, was, out, answer)
 } {
     let ⟨lines, trouble⟩ := lines_come(input);
     rw(-lines, -trouble);
@@ -142,7 +142,7 @@ theorem main_gives<R: Read, W: Write, E: Write>(word: Text, input: R, out: W, er
     let was := out;
     let read := (Read::all(input)).fst;
     let said := main([word], &mut input, &mut out, &mut errors);
-    said = Ok(0) → read.trouble = None ∧ Given(was, (filter(read.lines, has(word))).flatten, out, Ok(()))
+    said = Ok(0) → read.trouble = None ∧ Given(was, filter(read.lines, has(word)).flatten, out, Ok(()))
 } {
     have tells := grep_tells(word, input, out);
     rw(main);
@@ -158,7 +158,7 @@ theorem grep_on_linux<R: Gives, W: TakesPart, E: Write>(word: Text, input: R, ou
     let mut found := File { raw: out };
     let mut others := ();
     let status := run(started(word), b"grep", File { raw: input }, &mut found, &mut errors, &mut others);
-    status = 0 → W.sent(found.raw) = W.sent(out) ++ (filter(lines(R.rest(input)), has(word))).flatten
+    status = 0 → W.sent(found.raw) = W.sent(out) ++ filter(R.rest(input).lines, has(word)).flatten
 } {
     let from := File { raw: input };
     let to := File { raw: out };

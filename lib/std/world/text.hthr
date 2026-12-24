@@ -3,6 +3,8 @@
 export import std::word;
 export import std::data::list::list;
 export import std::data::list::flatten;
+import std::data::list::mem;
+import std::tactic::ground;
 
 fn Text → Sort { List<u8> }
 
@@ -25,6 +27,114 @@ namespace Begins {
     }
 }
 
+namespace Text {
+    fn newline → u8 { b'\n' }
+
+    // The part up to the first newline, which belongs to it, and the rest.
+    fn cut(t: Text) → Option<Pair<Text, Text>> {
+        match t {
+            [] => None,
+            [c, ..rest] => if c == newline { Some(([c], rest)) } else {
+                match cut(rest) {
+                    None => None,
+                    Some((line, more)) => Some(([c, ..line], more)),
+                }
+            },
+        }
+    }
+
+    // `c` in front of the first line.
+    fn onto(c: u8, lines: List<Text>) → List<Text> {
+        match lines {
+            [] => [[c]],
+            [line, ..rest] => [[c, ..line], ..rest],
+        }
+    }
+
+    // The lines of a text. Each has its newline at the end, except perhaps the last one.
+    fn lines(t: Text) → List<Text> {
+        match t {
+            [] => [],
+            [c, ..rest] => if c == newline { [[c], ..lines(rest)] } else { onto(c, lines(rest)) },
+        }
+    }
+
+    theorem lines_of_a_poem: lines(b"roses\n\nviolets") = [b"roses\n", b"\n", b"violets"] { Refl() }
+
+    theorem onto_flatten(c: u8, ls: List<Text>): onto(c, ls).flatten = [c, ..ls.flatten] {
+        match ls {
+            [] => Refl(),
+            [_, .._] => Refl(),
+        }
+    }
+
+    theorem lines_flatten(t: Text): t.lines.flatten = t {
+        match t {
+            [] => Refl(),
+            [c, ..rest] => by ground(lines, lines_flatten(rest), onto_flatten(_, _), List::flatten),
+        }
+    }
+
+    theorem cut_append(a, b: Text): cut(a ++ b) = match a.cut {
+        Some((line, rest)) => Some((line, rest ++ b)),
+        None => match b.cut {
+            None => None,
+            Some((line, rest)) => Some((a ++ line, rest)),
+        },
+    } {
+        match a {
+            [] => by ground(cut),
+            [c, ..rest] => by ground(cut, cut_append(rest, b)),
+        }
+    }
+
+    // What there is without a newline: nothing, or a last line.
+    fn last_line(t: Text) → List<Text> {
+        match t {
+            [] => [],
+            [_, .._] => [t],
+        }
+    }
+
+    theorem lines_cut(t: Text): t.lines = match t.cut {
+        None => t.last_line,
+        Some((line, rest)) => [line, ..rest.lines],
+    } {
+        match t {
+            [] => Refl(),
+            [c, ..rest] => by ground(cut, lines, onto, last_line, lines_cut(rest)),
+        }
+    }
+
+    theorem line_not_empty({ t, line: Text }): line ∈ t.lines → line != [] {
+        match t {
+            [] => λ h => match h {},
+            [_, ..rest] with (ih) => {
+                rw(lines);
+                match lines(rest) {
+                    [] => λ h => by ground(h, onto),
+                    [_, .._] => λ h => by ground(h, onto, ih),
+                }
+            },
+        }
+    }
+
+    // So the text gets shorter with each line.
+    theorem shorter({ all, line, rest: Text }, h: all.lines = [line, ..rest.lines]): len(rest) < len(all) {
+        have parts: all = line ++ rest := calc {
+            all = all.lines.flatten := all.lines_flatten.symm,
+            = line ++ rest.lines.flatten := by rw(h),
+            = line ++ rest := by rw(rest.lines_flatten),
+        };
+        have first: line ∈ all.lines := {
+            rw(h);
+            Inl(Refl())
+        };
+        by ground(parts, len_append(line, rest), line_not_empty(first))
+    }
+}
+
+// # Loops over a text
 theorem each_adds_on<A, S>(body: A → S → S, seen: S → Text, adds: A → Text, round: ∀ a: A, ∀ s: S, seen(body(a, s)) = seen(s) ++ adds(a), xs: List<A>, s: S): seen(Loop::run(Loop::each(body), (xs, s))) = seen(s) ++ xs.flat_map(adds) {
     match xs {
         Nil => {

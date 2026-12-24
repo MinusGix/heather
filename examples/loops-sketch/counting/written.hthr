@@ -1,16 +1,36 @@
-// A program and the same program with a counter, as Heather could write it.
+// A program and the function that counts for it, as Heather could write it from the program's text.
+// The third of the ways in docs/library/counting-design.md.
 //
-// `merge` and `merge_sort` are in lib/std/cost/merge_sort.hthr, with the functions that say how often they compare
-// (`merge::comparisons`). `counted` is the text of the program again, and passes a number along that grows by 1 at each
-// comparison. The theorems say that it gives the same result, and the number that `comparisons` says. Their proofs have the
-// shape of the program too: take the step of each `if`, use the theorem for each call, and both sides are the same.
-//
-// So one can make all of this from the text of `merge_sort`, and only the bound is left for a person.
+// For merge sort the counts are in lib/std/cost/merge_sort.hthr: `merge::comparisons` and `merge_sort::comparisons`. Here is `gcd`,
+// whose program is in lib/std/number/gcd.hthr and knows nothing of this.
 import std::std;
+import std::cost::euclid;
+import std::cost::log2;
+import std::number::gcd;
 import std::cost::merge_sort;
 import std::data::list::facts;
 import std::finite::compare;
 
+fn gcd::divisions(a, b: ℕ) → ℕ decreases b {
+    if b = 0 { 0 } else { 1 + gcd::divisions(b, a % b) }
+}
+
+theorem gcd_divisions(a, b: ℕ, h: b <= a): gcd::divisions(a, b) <= width(a) + width(b) decreases b {
+    rw(gcd::divisions);
+    if none: b = 0 { by omega } else {
+        have smaller := mod_lt(a, b, by omega);
+        have ih := gcd_divisions(b, a % b, by omega);
+        have shorter := width_mod_lt(a, b, by omega, h);
+        by omega
+    }
+}
+
+theorem gcd_divisions_example: gcd::divisions(1071, 462) = 3 { Refl() }
+
+// ## With a counter in it
+// `counted` is the text of the program again, and passes a number along that grows by 1 at each comparison. It gives the same
+// list as `merge_sort`, and the number that `comparisons` says. The proofs have the shape of the program: take the step of each `if`, use the
+// theorem for each call, and both sides are the same.
 fn merge::counted<A, K: Compare>(key: A → K, xs, ys: List<A>) → Pair<List<A>, ℕ> decreases len(xs) + len(ys) {
     match (xs, ys) {
         (Nil, _) => (ys, 0),

@@ -115,10 +115,10 @@ fn Parts(t: Text, got: Option<Pair<Text, Text>>) → Sort {
     }
 }
 
-theorem cut_parts(t: Text): Parts(t, cut(t)) {
+theorem cut_parts(t: Text): Parts(t, t.cut) {
     match t {
         Nil => (),
-        Cons(c, rest) => by ground(cut, Parts, len, cut_parts(rest)),
+        Cons(c, rest) => by ground(Text::cut, Parts, len, cut_parts(rest)),
     }
 }
 
@@ -197,7 +197,7 @@ namespace Screen {
             have pulls: Pulls(from, Input::next(from)) := pulls(from);
             have later: Then(λ(from: Input<F>) => ∀ line, held: Text, Gathers(from, line, held, Lines::gather(from, line, held)), Input::next(from)) := later;
             rw(Lines::gather_next(from, line, held));
-            match cut(held) generalizing (parts) {
+            match held.cut generalizing (parts) {
                 Some((end, rest)) => {
                     let ⟨whole, _⟩ := parts;
                     have long := parts.right;
@@ -408,7 +408,7 @@ namespace Screen {
             have apart: F.text((Input::next(from)).snd.inner) = F.text(from.inner) := by ground(Input::next, F.apart(from.inner));
             have later: Then(λ(from: Input<F>) => ∀ line, held: Text, F.text((Lines::gather(from, line, held)).snd.inner.inner) = F.text(from.inner), Input::next(from)) := later;
             rw(Lines::gather_next(from, line, held));
-            match cut(held) {
+            match held.cut {
                 Some(_) => Refl(),
                 None => match Input::next(from) generalizing (apart, later) {
                     (None, _) => apart,

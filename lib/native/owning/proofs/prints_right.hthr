@@ -1,0 +1,231 @@
+// **`Prints_a_beginning`: what the program had printed when it ran out is a beginning of what it prints.**
+import self::things_go_on;
+
+namespace Native {
+    namespace Owning {
+        namespace InHeap {
+            // # Where it asks
+            theorem asks_memory(C: Heap_code, o: Native::Op, m: Nat, ns: List<Nat>, ls: List<Label>, mine: List<Lent>, now: Now, more: Now → Out, d: Raw): set_out(C, o, m, ns, ls, mine, now, more) == Out::ok(d) → (v: Vals(native::op::Native::takes(o))) → (n: Nat) → asks_here(o)(v)(n) → takes_memory(o) == true {
+                match o {
+                    owning(o) => match o {
+                        take_block(w) => |is, _, _, _| match b: is_w64(w) {
+                            true => b,
+                            false => out_no((mapped(|b: Bool| on_side(b, with_found(find_all(now, ns), |xs| {
+                                let size = now.size;
+                                let next = new_heap(C, now_with(now, size + 3, now.heap, now.ours, now.places));
+                                let after = now_with(next, next.size, next.heap, Cons(m, now.ours), put_at(now.places, m, Where::block(size + 2, size)));
+                                both(more(after), leave_ran_out(ls, mine, Nil, after), |more, out| Raw::set(sum_, [Places::at_or(xs, 0)(0), Places::at_or(xs, 0)(1)], call_then(take_routine(C), heap_and(C, now, [Places::at_or(xs, 0)(0), Places::at_or(xs, 0)(1)]), Cons(Ty::bit, Cons(w64_, C.moving)), Raw::branch(size + 1, more, out))))
+                            }), Out::no(Refused::other_items(now.at))), b)).symm.trans(is), _)
+                        },
+                        _ => |_, _, _, no| false_elim(no)
+                    },
+                    _ => |_, _, _, no| false_elim(no)
+                }
+            }
+
+            theorem no_thing_in(x: Value, k: Lent): is_thing(x.ty) == false → thing_in(x, k) == None {
+                match x {
+                    mk(u, _) => match u {
+                        thing(_) => |no| impossible_tf(no),
+                        _ => |_| Refl()
+                    }
+                }
+            }
+
+            theorem taken_both(b: Bool, { p, q, s, t, r: Sort }, yes: p → s → r, no: q → t → r): Taken(b, p, q) → Taken(b, s, t) → r {
+                match b {
+                    true => yes,
+                    false => no
+                }
+            }
+
+            // It goes on from each state that the loop comes to.
+            theorem rounds_from<S, T>(round: S → Or<S, T> → Sort, one: (s: S) → (x, y: Or<S, T>) → round(s, x) → round(s, y) → x == y, r: T, { s, v: S }, some: Some_rounds::<S>(|s, t| round(s, Inl(t)), s, v)): Rounds::<S, T>(round, s, r) → Rounds::<S, T>(round, v, r) {
+                match some {
+                    none(_) => |go| go,
+                    more(s, t, v, now_, _) with (ih) => |go| ih(match go generalizing (now_) {
+                        last(s, r, h) => false_elim(Or::inl_ne_inr<S, T>(t, r)(one(s, _, _, now_, h))),
+                        next(s, t2, r, h, rest) => carry(|t: S| Rounds::<S, T>(round, t, r), _, _, Or::inl_inj<S, T>(t2, t, one(s, _, _, h, now_)), rest)
+                    })
+                }
+            }
+
+            theorem first_round<S, T>(round: S → Or<S, T> → Sort, { s: S }, { r: T }, go: Rounds::<S, T>(round, s, r)): Or<round(s, Inr(r)), Exists<S>(|t| Pair<round(s, Inl(t)), Rounds::<S, T>(round, t, r)>)> {
+                match go {
+                    last(_, _, h) => Inl(h),
+                    next(_, t, _, h, rest) => Inr(⟨t, (h, rest)⟩)
+                }
+            }
+
+            // ## In a routine that is called
+            // One of ours of this kind went to it, and it was the newest one. So none is left.
+            theorem none_left(k: Lent, { ts: Scope() }, e: Env(ts), now, after: Now, all: all_newest(ts, now, now.ours) == true, us: List<Ty>, takes: List<Bool>, xs: List<Nat>, v: Vals(us), there: vals_at(e.vals, xs) == Some(listed(us)(v)), on: Handed_on(now, after, sent_in(true, us)(takes, xs)), lent: is_kind(k, things_of(us)) == true, u: Nat, x: Value, is: Table::get(e.vals, u) == Some(x), mine: Places::has(after.ours, u) == true, kind: x.ty == Ty::thing(k)): Empty {
+                let s = kind_sent(k, e.vals, us)(takes, xs, v, there, lent);
+                let g = on.gone(s.u, s.in_);
+                have one: newest(now.things, k) == Some(s.u) = newest_number(e, now, s.u, s.x, s.is_, k, s.kind, newest_one(ts, now, now.ours, s.u)(all, g.snd));
+                have two: newest(now.things, k) == Some(u) = newest_number(e, now, u, x, is, k, kind, newest_one(ts, now, now.ours, u)(all, ours_before(on, u, mine)));
+                have same_: s.u == u = Option::some_inj(_, _, one.symm.trans(two));
+                impossible_tf(mine.symm.trans((mapped(Places::has(after.ours), same_)).symm.trans(g.fst)))
+            }
+
+            // # Any code
+            // What it called asked, and then it returned `a` or something later.
+            struct Calls_asked(D: Does(), C: Comes(), G: Plans(), k: Lent, a: Value) {
+                one: OneWay(D),
+                since: Calls_since(k, a, D),
+                quiet: (f: Native::Routine) → G(f.name) == None → (v: Vals(f.params)) → (n: Nat) → (w: Outside()) → C(f, v, n, w) → Empty,
+                asked: (f: Native::Routine) → (takes: List<Bool>) → G(f.name) == Some(takes) → (v: Vals(f.params)) → (n: Nat) → (w: Outside()) → C(f, v, n, w) → w(k) == Some(a) → (x: Left(f.ways)) → D(f, v, x) → All_since(k, a, (returned(f.ways)(x)).snd)
+            }
+
+            fn Steps_asked(D: Does(), C: Comes(), k: Lent, a: Value, outs: Ways(), ts: Scope(), c: Code(outs, ts), step: Coded()) → Sort { (ls: List<Label>) → (now: Now) → (d: Raw) → step(ls, now) == Out::ok(d) → (e: Env(ts)) → Things_right(now, e.vals) → (n: Nat) → (w: Outside()) → Asks(D, C, outs, ts, c)(e, n, w) → w(k) == Some(a) → (r: Left(outs)) → Native::Goes(D, outs, ts, c)(e, r) → On_since(k, a, ls, e.vals, returned(outs)(r)) }
+
+            theorem first_asked(H: Heap_code, D: Does(), C: Comes(), k: Lent, a: Value, outs: Ways(), ts: Scope(), c: Code(outs, ts), used: Nat → Bool, step: Coded(), h: Steps_asked(D, C, k, a, outs, ts, c, step)): Steps_asked(D, C, k, a, outs, ts, c, first_give(H, used, ts.size, step)) {
+                |ls, now, d, is, e, right, n, w, asks, is_a, r, go| {
+                    let g = given_first(H, _)(_, _, d, is);
+                    h(ls, g.next, g.c, g.went, e, things_as(now, g.next, e.vals, g.things, right), n, w, asks, is_a, r, go)
+                }
+            }
+
+            theorem asked_since(H: Heap_code, G: Plans(), mine: List<Lent>, D: Does(), C: Comes(), k: Lent, a: Value, calls: Calls_asked(D, C, G, k, a), outs: Ways(), ts: Scope(), c: Code(outs, ts)): Steps_asked(D, C, k, a, outs, ts, c, place(H, G, mine, outs, ts, c)) {
+                match c {
+                    jump(_, _, _, _, _) => |_, _, _, _, _, _, _, _, no| false_elim(no),
+                    set(outs, ts, o, xs, rest_) with (rest) => first_asked(H, D, C, k, a, outs, ts, Code::set(outs, ts, o, xs, rest_), |v| mentions(v, outs, ts, Code::set(outs, ts, o, xs, rest_)), set_here(H, mine, ts, o, number_in(native::op::Native::takes(o), xs), place(H, G, mine, outs, Table::push(ts, native::op::Native::gives(o)), rest_)), |ls, now, d, is, e, right, n, w, asks, is_a, r, go| {
+                        let ok_ = asked_ok(_, _, _, _, d)(is);
+                        let now1 = at_value(ts.size, now);
+                        match asks {
+                            Inl(here) => {
+                                have asks_: takes_memory(o) == true = asks_memory(H, o, ts.size, _, ls, mine, now1, _, d, ok_.fst, _, n, here.fst);
+                                set_goes(H, G, mine, D, k, a, calls.since, outs, ts, o, xs, rest_, goes_since(H, G, mine, D, k, a, calls.since, outs, Table::push(ts, native::op::Native::gives(o)), rest_))(ls, now, d, is, e, ours_newest(e, now1, right, ok_.snd(asks_), k, a, (here.snd(k)).symm.trans(is_a)), r, go)
+                            },
+                            Inr(later) => {
+                                let s = set_on(H, o, ts.size, number_in(native::op::Native::takes(o), xs), ls, mine, now1, _, d, ok_.fst);
+                                on_before(grows_one(e.vals, _), rest(ls, s.next, s.c, s.went, _, things_same(now1, s.next, e.vals, _, s.things, |k| no_thing_in(_, k)(op_no_thing(o)), right), n, w, later.snd, is_a, r, go.snd))
+                            }
+                        }
+                    }),
+                    branch(outs, ts, c, yes_, no_) with (yes, no) => first_asked(H, D, C, k, a, outs, ts, Code::branch(outs, ts, c, yes_, no_), |v| mentions(v, outs, ts, Code::branch(outs, ts, c, yes_, no_)), branch_here(ts.size, c.n, place(H, G, mine, outs, ts, yes_), place(H, G, mine, outs, ts, no_)), |ls, now, d, is, e, right, n, w, asks, is_a, r, go| {
+                        let two = both_went(_, _, _, d, (with_found_ok(_, _, d, is)).went);
+                        taken_both(Native::look(e, c), |asks, go| yes(ls, now, two.first, two.one, e, right, n, w, asks, is_a, r, go), |asks, go| no(ls, now, two.second, two.two, e, right, n, w, asks, is_a, r, go))(asks, go)
+                    }),
+                    block(outs, ts, us, first_, then_) with (first, then) => first_asked(H, D, C, k, a, outs, ts, Code::block(outs, ts, us, first_, then_), |v| mentions(v, outs, ts, Code::block(outs, ts, us, first_, then_)), block_here(H, ts.size, us, older_than(ts.size, uses_up(G, Cons(us, outs), ts, first_)), changes(G, Cons(us, outs), ts, first_), |v| mentions(v, outs, Table::push_all(us)(ts), then_), place(H, G, mine, Cons(us, outs), ts, first_), place(H, G, mine, outs, Table::push_all(us)(ts), then_)), |ls, now, d, is, e, right, n, w, asks, is_a, r, go| {
+                        let used = older_than(ts.size, uses_up(G, Cons(us, outs), ts, first_));
+                        let l = between(ls, used, changes(G, Cons(us, outs), ts, first_), |v| mentions(v, outs, Table::push_all(us)(ts), then_), now);
+                        let keeps = l.keeps;
+                        let heap = l.heap;
+                        let two = both_went(_, _, _, d, is);
+                        let now2 = spends(now, used, ts.size);
+                        match asks {
+                            Inl(in_) => then_since(k, a, D, outs, ts, us, then_, l, ls, e, r, |v, one, went| goes_since(H, G, mine, D, k, a, calls.since, outs, Table::push_all(us)(ts), then_)(ls, _, two.second, two.two, push_vals(us)(ts, e, v), behind_since(k, a, H, keeps, heap, us, ts, e, now2, v, one.kept, one.come_), r, went), go.witness, first(Cons(l, ls), now, two.first, two.one, e, right, n, w, in_, is_a, go.witness, go.proof.fst), go.proof.snd),
+                            Inr(later) => {
+                                let v = later.witness;
+                                let x = one_way(D, calls.one, Cons(us, outs), ts, first_)(e, go.witness, Inl(v), go.proof.fst, later.proof.fst);
+                                have went: Native::Goes(D, outs, Table::push_all(us)(ts), then_)(push_vals(us)(ts, e, v), r) = carry(|x: Left(Cons(us, outs))| After(x, |v| Native::Goes(D, outs, Table::push_all(us)(ts), then_)(push_vals(us)(ts, e, v), r), r), _, _, x, go.proof.snd);
+                                on_before(grows_pushed(us, ts, e, v), then(ls, _, two.second, two.two, push_vals(us)(ts, e, v), behind_things(H, keeps, heap, us, ts, e, now, now2, Refl(), v, right), n, w, later.proof.snd, is_a, r, went))
+                            }
+                        }
+                    }),
+                    repeat(outs, ts, us, start_, body_) with (body) => first_asked(H, D, C, k, a, outs, ts, Code::repeat(outs, ts, us, start_, body_), |v| mentions(v, outs, ts, Code::repeat(outs, ts, us, start_, body_)), repeat_here(H, ts.size, us, number_in(us, start_), changes(G, Cons(us, outs), Table::push_all(us)(ts), body_), place(H, G, mine, Cons(us, outs), Table::push_all(us)(ts), body_)), |ls, now, d, is, e, right, n, w, asks, is_a, r, go| {
+                        let xs = number_in(us, start_);
+                        let on = hand_on_ok(once_in(us)(xs))(_, _, d, (with_found_ok(_, _, d, is)).went);
+                        let heap = heap_for(Bool::or(some_block(us), changes(G, Cons(us, outs), Table::push_all(us)(ts), body_)), on.after);
+                        let l = Label::mk(on.after.ours, heap);
+                        let c = on_code_ok(_, _, d, on.went);
+                        let round = |s: Vals(us), x: Left(Cons(us, outs))| Native::Goes(D, Cons(us, outs), Table::push_all(us)(ts), body_)(push_vals(us)(ts, e, s), x);
+                        let v = asks.witness;
+                        // The round in which it asks.
+                        have this: (x: Left(Cons(us, outs))) → round(v, x) → On_since(k, a, Cons(l, ls), e.vals, returned(Cons(us, outs))(x)) = |x, went| on_before(grows_pushed(us, ts, e, v), body(Cons(l, ls), _, c.inner, c.went, push_vals(us)(ts, e, v), behind_things(H, on.after.ours, heap, us, ts, e, now, on.after, on.on.things, v, right), n, w, asks.proof.snd, is_a, x, went));
+                        // And those after it.
+                        have more: (t: Vals(us)) → On_since(k, a, Cons(l, ls), e.vals, (0, listed(us)(t))) → Rounds::<Vals(us), Left(outs)>(round, t, r) → On_since(k, a, ls, e.vals, returned(outs)(r)) = |t, one, go| loop_since(k, a, D, outs, ts, us, body_, l, ls, e, |v, all, x, went| on_before(grows_pushed(us, ts, e, v), goes_since(H, G, mine, D, k, a, calls.since, Cons(us, outs), Table::push_all(us)(ts), body_)(Cons(l, ls), _, c.inner, c.went, push_vals(us)(ts, e, v), behind_since(k, a, H, on.after.ours, heap, us, ts, e, on.after, v, one.kept, all), x, went)), t, one.come_, r, go);
+                        match first_round(round, rounds_from::<Vals(us), Left(outs)>(round, |s| one_way(D, calls.one, Cons(us, outs), Table::push_all(us)(ts), body_)(push_vals(us)(ts, e, s)), r, asks.proof.fst)(go)) {
+                            Inl(ends) => on_next(this(Inr(r), ends)),
+                            Inr(on_) => more(on_.witness, this(Inl(on_.witness), on_.proof.fst), on_.proof.snd)
+                        }
+                    }),
+                    call(outs, ts, f, xs, to) => first_asked(H, D, C, k, a, outs, ts, Code::call(outs, ts, f, xs, to), |v| mentions(v, outs, ts, Code::call(outs, ts, f, xs, to)), call_here(H, G(f.name), mine, ts, f, number_in(f.params, xs), Outline::routes(_, f.ways)(to)), |ls, now, d, is, e, right, n, w, asks, is_a, r, go| {
+                        let ok_ = asked_ok(_, _, _, _, d)(is);
+                        let now1 = at_value(ts.size, now);
+                        let args = Native::read(f.params, e)(xs);
+                        let inner = asks.witness;
+                        have is_w: over(things_of(f.params), inner, outside(e))(k) == Some(a) = (asks.proof.snd(k)).symm.trans(is_a);
+                        have by_plan: (o: Option<List<Bool>>) → G(f.name) == o → On_since(k, a, ls, e.vals, returned(outs)(r)) = |o| match o {
+                            None => |plan| false_elim(calls.quiet(f, plan, args, n, inner, asks.proof.fst)),
+                            Some(takes) => |plan| {
+                                have all: all_newest(ts, now1, now1.ours) == true = ok_.snd(mapped(|o: Option<List<Bool>>| Option::is_some(o), plan));
+                                match lent: is_kind(k, things_of(f.params)) {
+                                    false => call_goes(H, G, mine, D, k, a, calls.since, outs, ts, f, xs, to)(ls, now, d, is, e, ours_newest(e, now1, right, all, k, a, (mapped(|b: Bool| on_side(b, inner(k), outside(e)(k)), lent)).symm.trans(is_w)), r, go),
+                                    true => {
+                                        let c = called(H, ls, mine, f, number_in(f.params, xs), Outline::routes(outs, f.ways)(to), now1, G(f.name), d, ok_.fst);
+                                        let back = calls.asked(f, takes, plan, args, n, inner, asks.proof.fst, (mapped(|b: Bool| on_side(b, inner(k), outside(e)(k)), lent)).symm.trans(is_w), go.witness, go.proof.fst);
+                                        carry(|r: Left(outs)| On_since(k, a, ls, e.vals, returned(outs)(r)), _, _, go.proof.snd, call_since(D, f, xs, to, e, go.witness, back, |j, low, v, y, there, in_| |kind| false_elim(none_left(k, e, now1, c.after, all, f.params, _, _, args, numbers_there(e, f.params)(xs), c.on, lent, v, y, there, c.keeps(j, low, v, in_), kind))))
+                                    }
+                                }
+                            }
+                        };
+                        by_plan(G(f.name), Refl())
+                    })
+                }
+            }
+
+            // # Any depth
+            theorem block_no_thing(u: Ty): is_block(u) == true → is_thing(u) == false {
+                match u {
+                    thing(_) => |no| impossible_tf(no.symm),
+                    _ => |_| Refl()
+                }
+            }
+
+            theorem things_come_in(zs: List<Value>): (takes: List<Bool>) → (now: Now) → (vals: Table<Value>) → Things_right(now, vals) → Things_right(come_in(types(zs))(takes, vals.size, now), Table::push_all(zs)(vals)) {
+                match zs {
+                    Nil => |_, _, _, h| h,
+                    Cons(z, zs) with (ih) => |takes, now, vals, h| {
+                        let lent = Bool::and(is_block(z.ty), Bool::not(Places::at_or(takes, false)(0)));
+                        let next = on_side(lent, come_lent(vals.size, now), come_one(z.ty, vals.size, now));
+                        have one: Things_right(next, Table::push(vals, z)) = match b: lent {
+                            true => carry(|b: Bool| Things_right(on_side(b, come_lent(vals.size, now), come_one(z.ty, vals.size, now)), Table::push(vals, z)), _, _, b.symm, things_same(now, come_lent(vals.size, now), vals, z, Refl(), |k| no_thing_in(z, k)(block_no_thing(z.ty)((and_both(is_block(z.ty), _, b)).fst)), h)),
+                            false => carry(|b: Bool| Things_right(on_side(b, come_lent(vals.size, now), come_one(z.ty, vals.size, now)), Table::push(vals, z)), _, _, b.symm, one_comes(now, vals, z, h))
+                        };
+                        carry(|n: Nat| Things_right(come_in(types(zs))(Places::Short::tail(takes), n, next), Table::push_all(zs)(Table::push(vals, z))), _, _, next_is(vals.size), ih(Places::Short::tail(takes), next, Table::push(vals, z), one))
+                    }
+                }
+            }
+
+            theorem starts_with_things(C: Heap_code, f: Native::Routine, takes: List<Bool>, v: Vals(f.params)): Things_right(at_start(C, f.params, takes), (start(f.params, v)).vals) {
+                let first = len(C.steady);
+                let heap = len(C.moving);
+                let now0 = Now::mk(first + heap, Outline::from_on(first, heap), Nil, Nil, |_| Where::here(0), Nil, Nil, 0);
+                let one = things_come_in(listed(f.params)(v))(takes, now0, nothing, |_, n, no| Option::none_ne_some(n, no, _));
+                let two = carry(|us: List<Ty>| Things_right(come_in(us)(takes, 0, now0), Table::push_all(listed(f.params)(v))(nothing)), _, _, types_listed(f.params)(v), one);
+                carry(|vals: Table<Value>| Things_right(at_start(C, f.params, takes), vals), _, _, (pushed_vals(f.params)(Table::empty(), no_values(), v)).symm, two)
+            }
+
+            theorem asks_and_runs(C: Heap_code, p, q: Program(), plans: Plans(), step_: Step_of(C, p, q, plans), depth: Nat, k: Lent, a: Value): Calls_asked(RunsTo(p, depth), Asks_to(p, depth), plans, k, a) {
+                match depth {
+                    Zero => Calls_asked::mk(runs_one_way(p, 0), runs_since(k, a, p, 0), (same_there(C, p, q, plans, step_, 0)).quiet, |_, _, _, _, _, _, no| false_elim(no)),
+                    Succ(d) with (calls) => Calls_asked::mk(runs_one_way(p, Succ(d)), runs_since(k, a, p, Succ(d)), (same_there(C, p, q, plans, step_, Succ(d))).quiet, |f, takes, plan, v, n, w, asks, is_a, x, go| {
+                        have by_side: (b: Option<Code(f.ways, Table::of_list(f.params))>) → p(f) == b → Asks_once(RunsTo(p, d), Asks_to(p, d), f, b, v, n, w) → RunsOnce(RunsTo(p, d), f, b, v, x) → All_since(k, a, (returned(f.ways)(x)).snd) = |b| match b {
+                            None => |_, no| false_elim(no),
+                            Some(c) => |is, asks, go| {
+                                let made = made(plans(f.name), takes, plan)(step_.code_(f, c, is));
+                                (asked_since(C, plans, things_of(f.params), RunsTo(p, d), Asks_to(p, d), k, a, calls, f.ways, Table::of_list(f.params), c)(_, _, made.raw, made.placed, start(f.params, v), starts_with_things(C, f, takes, v), n, w, asks, is_a, x, go)).come_
+                            }
+                        };
+                        by_side(p(f), Refl(), asks, go)
+                    })
+                }
+            }
+
+            // **What the program had printed when it ran out is a beginning of what it prints.**
+            theorem prints_a_beginning(C: Heap_code, p, q: Program(), plans: Plans(), step_: Step_of(C, p, q, plans)): Prints_a_beginning(C, p, q, plans, step_) { |depth, f, takes, plan, v, n, w, asks, x, go, k, a, b, is_a, i, there, kind| since_at(k, a, (returned(f.ways)(x)).snd)((asks_and_runs(C, p, q, plans, step_, depth, k, a)).asked(f, takes, plan, v, n, w, asks, is_a, x, go), i, b, there)(kind) }
+
+            // Without blocks, the new code has the same values. There can be things among them.
+            theorem kept_as_it_is({ bs: Contents() }, { zs, new: List<Value> }, { blocks: List<Option<Nat>> }, k: Kept(bs, zs, new, blocks)): some_block(types(zs)) == false → new == zs {
+                match k {
+                    none => |_| Refl(),
+                    same_value(z, _, _, _, _, _) with (ih) => |no| mapped(|xs: List<Value>| Cons(z, xs), ih((both_false(_, _, no)).snd)),
+                    block(_, _, _, _, _, _, _, _, _, _) => |no| impossible_tf(no.symm),
+                    no_places(_, _, _, _, _) => |no| impossible_tf(no.symm)
+                }
+            }
+        }
+    }
+}

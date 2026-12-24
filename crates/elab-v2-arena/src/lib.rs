@@ -966,58 +966,48 @@ impl Module {
             body = body.map(|x| arena.settled(x, same, 0)).transpose()?;
         }
         self.settled()?;
-        // With variables for some `let`s first. A type can need the value of one.
-        let waiting = self.tactics.as_ref().is_some_and(|s| !s.pending.is_empty());
-        let mut bound = match body {
-            Some(x) if matches!(item, Item::Fn(..)) && named.is_empty() && !waiting && arena.has_lets && arena.repeats(self, x)? => Some(arena.bind_lets(self, x, &mut HashMap::default(), 0)?).filter(|&y| y != x),
-            _ => None,
-        };
-        let (id, ty, decl, checked, defaults) = loop {
-            let cp = self.db.get_mut().checkpoint();
-            let exporting = trace::phase("export");
-            let inputs = (|| {
-                let loops = self.export_loops(&named, arena, memo, univ_params)?;
-                let defaults = self.export_defaults(ast, h, arena, defaults.clone(), memo, univ_params)?;
-                let mut export = |x| arena.export(self, x, memo, 0);
-                let mut ty = export(ty)?;
-                let mut body = bound.or(body).map(export).transpose()?;
-                // Export each domain independently of the depth of the telescope.
-                for &(_, dom) in ctx.iter().rev() {
-                    let dom = arena.zonk(dom)?;
-                    let dom = arena.export(self, dom, memo, 0)?;
-                    ty = self.db.get_mut().make(k1_arena::Tag::Pi, &[dom, ty])?;
-                    if let Some(x) = body {
-                        body = Some(self.db.get_mut().make(k1_arena::Tag::Lam, &[dom, x])?);
-                    }
+        let cp = self.db.get_mut().checkpoint();
+        let exporting = trace::phase("export");
+        let inputs = (|| {
+            let loops = self.export_loops(&named, arena, memo, univ_params)?;
+            let defaults = self.export_defaults(ast, h, arena, defaults.clone(), memo, univ_params)?;
+            let mut export = |x| arena.export(self, x, memo, 0);
+            let mut ty = export(ty)?;
+            let mut body = body.map(export).transpose()?;
+            // Export each domain independently of the depth of the telescope.
+            for &(_, dom) in ctx.iter().rev() {
+                let dom = arena.zonk(dom)?;
+                let dom = arena.export(self, dom, memo, 0)?;
+                ty = self.db.get_mut().make(k1_arena::Tag::Pi, &[dom, ty])?;
+                if let Some(x) = body {
+                    body = Some(self.db.get_mut().make(k1_arena::Tag::Lam, &[dom, x])?);
                 }
-                Ok((ty, body, defaults, loops))
-            })();
-            let (ty, body, defaults, loops) = match if self.has_holes() { Err(HAS_HOLE.into()) } else { inputs } {
-                Ok(pair) => pair,
-                Err(e) => {
-                    self.db.get_mut().rewind(cp).expect("unpublished inputs");
-                    return Err(e);
-                }
-            };
-            let decl = match body {
-                Some(b) if matches!(item, Item::Fn(..)) => Decl::Def(ty, b),
-                Some(b) => Decl::Theorem(ty, b),
-                None => Decl::Axiom(ty),
-            };
-            let checked = Checked::Term(CheckedTerm { decl, univ_params });
-            drop(exporting);
-            let checking = trace::phase_of(trace::KERNEL, "declarations");
-            let id = if !loops.is_empty() || self.tactics.as_ref().is_some_and(|s| !s.pending.is_empty()) {
-                self.publish(univ_params, &loops, &checked, arena.fuel, accept)
-                    .map(|range| range.start)
-                    .inspect_err(|e| if self.db.get_mut().rewind(cp).is_err() { panic!("the copy had no error, but here part of the batch is in: {e:?}") })
-            } else {
-                self.db.get_mut().add_checked(cp, univ_params, decl, arena.fuel)
-            };
-            drop(checking);
-            if id.is_err() && bound.take().is_some() { memo.clear(); continue }
-            break (id, ty, decl, checked, defaults)
+            }
+            Ok((ty, body, defaults, loops))
+        })();
+        let (ty, body, defaults, loops) = match if self.has_holes() { Err(HAS_HOLE.into()) } else { inputs } {
+            Ok(pair) => pair,
+            Err(e) => {
+                self.db.get_mut().rewind(cp).expect("unpublished inputs");
+                return Err(e);
+            }
         };
+        let decl = match body {
+            Some(b) if matches!(item, Item::Fn(..)) => Decl::Def(ty, b),
+            Some(b) => Decl::Theorem(ty, b),
+            None => Decl::Axiom(ty),
+        };
+        let checked = Checked::Term(CheckedTerm { decl, univ_params });
+        drop(exporting);
+        let checking = trace::phase_of(trace::KERNEL, "declarations");
+        let id = if !loops.is_empty() || self.tactics.as_ref().is_some_and(|s| !s.pending.is_empty()) {
+            self.publish(univ_params, &loops, &checked, arena.fuel, accept)
+                .map(|range| range.start)
+                .inspect_err(|e| if self.db.get_mut().rewind(cp).is_err() { panic!("the copy had no error, but here part of the batch is in: {e:?}") })
+        } else {
+            self.db.get_mut().add_checked(cp, univ_params, decl, arena.fuel)
+        };
+        drop(checking);
         self.count_opened("declarations");
         let id = id.map_err(|e| {
                 let msg = if e == k::Error::Depth {

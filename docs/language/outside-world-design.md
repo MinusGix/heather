@@ -507,14 +507,14 @@ fn print_matches<R: Read, W: Write>(word: Text, lines: &mut R, out: &mut W) → 
 }
 ```
 
-`grep_tells` says that `out` was given `(filter(lines_of(input), has(word))).flatten`, and what each answer means. The layers below turn that into a claim about a run of `grep WORD < file > found` on Linux:
+`grep_tells` says that `out` was given `filter(read.lines, has(word)).flatten`, where `read` is all that came, and what each answer means. The layers below turn that into a claim about a run of `grep WORD < file > found` on Linux:
 
 ```heather
 theorem grep_on_linux<R: Gives, W: TakesPart, E: Write>(word: Text, input: R, out: W, errors: E): {
     let mut found := File { raw: out };
     let mut others := ();
     let status := run(started(word), b"grep", File { raw: input }, &mut found, &mut errors, &mut others);
-    status = 0 → W.sent(found.raw) = W.sent(out) ++ (filter(whole_lines(R.rest(input)), has(word))).flatten
+    status = 0 → W.sent(found.raw) = W.sent(out) ++ filter(R.rest(input).lines, has(word)).flatten
 }
 ```
 
@@ -980,7 +980,7 @@ fn Copied<W: Write>(trouble: Option<Error>, shown: Text, was, out: W, answer: Re
 
 ### The second program: `grep`
 
-`grep_tells` is `Copied(trouble_of(file), (filter(lines_of(file), keep)).flatten, was, out, answer)`, and its proof is the one of `copy` with an `if` in it. So the form isn't only for `cat`. Where it gets in the way:
+`grep_tells` is `Copied(read.trouble, filter(read.lines, has(word)).flatten, was, out, answer)`, and its proof is the one of `copy` with an `if` in it. So the form isn't only for `cat`. Where it gets in the way:
 
 - **A last line that breaks off.** The file gives `or`, and then an error. Is that a line? The statement asks, and without the question one wouldn't have noticed. No, says Minus (question 159), since nobody knows how it would have gone on, and a program that acts on lines would act on half of one. So `Reading::lines` looks at the trouble. A last line without a newline in a file that ends well is a line, as today.
 - **`match` in the statement or a name for it?** `cat_tells` is read best with the `match` in it. Three programs with the same three cases are read best with `Copied`. A name pays off from the second program on.

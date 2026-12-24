@@ -721,6 +721,8 @@ std::tactic::ground::tests::numbers_multiply
 std::text::edit_distance::List::distance_after
 std::text::edit_row::EditRow::distance
 std::text::edit_row::EditRow::distance::loop2_eq
+std::text::edit_row::EditRow::distance::loop3
+std::text::edit_row::EditRow::distance::loop2_eq
 std::text::edit_row::EditRow::distance::loop3_eq
 std::text::edit_row::EditRow::distance::loop_eq
 std::text::edit_row::EditRow::entry_is
@@ -737,10 +739,9 @@ std::text::edit_row_is::EditRow::outer_round
 std::text::edit_row_is::kitten
 std::text::literal_escapes
 std::text::literal_escapes_len
-std::text::regex::utf8::Regex::ascii_denotes
-std::text::regex::utf8::Regex::bytes_1
-std::text::regex::utf8_string::Regex::encode_char_bytes
-std::text::regex::utf8_string::Regex::encode_chars_bytes
+std::text::regex::utf8::Regex::spelled_small
+std::text::regex::utf8::Regex::spelling_iff
+std::text::regex::utf8::Regex::utf8_range_iff
 std::text::show::shown_in_hex
 std::text::utf8::Utf8::char
 std::text::utf8::Utf8::char_is
@@ -846,6 +847,11 @@ std::world::read::copy_next
 std::world::read::copy_tells
 std::world::terminal::ask_until_eq
 std::world::terminal::says_hello
+std::world::text::Text::cut_append
+std::world::text::Text::line_not_empty
+std::world::text::Text::lines_cut
+std::world::text::Text::lines_flatten
+std::world::text::Text::lines_of_a_poem
 std::world::text::each_append
 std::world::write::Buffered::cuts_same
 std::world::write::Buffered::holds_all

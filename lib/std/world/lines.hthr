@@ -10,165 +10,52 @@ import self::read;
 import self::write;
 import std::tactic::ground;
 
-fn newline → u8 { b'\n' }
-
-// The part up to the first newline, which belongs to it, and the rest.
-fn cut(t: Text) → Option<Pair<Text, Text>> {
-    match t {
-        Nil => None,
-        Cons(c, rest) => if c == newline { Some(([c], rest)) } else {
-            match cut(rest) {
-                None => None,
-                Some((line, more)) => Some((Cons(c, line), more)),
-            }
-        },
+namespace Text {
+    // The lines without a last one that has no newline.
+    fn whole_lines(t: Text) → List<Text> {
+        match t {
+            [] => [],
+            [c, ..rest] => if c == newline { [[c], ..whole_lines(rest)] } else {
+                match whole_lines(rest) {
+                    [] => [],
+                    [line, ..more] => [[c, ..line], ..more],
+                }
+            },
+        }
     }
-}
 
-fn onto(c: u8, lines: List<Text>) → List<Text> {
-    match lines {
-        Nil => [[c]],
-        Cons(line, rest) => Cons(Cons(c, line), rest),
-    }
-}
+    theorem half_a_line: whole_lines(b"alpha\nbe") = [b"alpha\n"] { Refl() }
 
-// The lines of a text. Each has its newline at the end, except perhaps the last one.
-fn lines(t: Text) → List<Text> {
-    match t {
-        Nil => Nil,
-        Cons(c, rest) => if c == newline { Cons([c], lines(rest)) } else { onto(c, lines(rest)) },
-    }
-}
-
-theorem lines_of_a_poem: lines(b"roses\n\nviolets") = [b"roses\n", b"\n", b"violets"] { Refl() }
-
-theorem flatten_onto(c: u8, ls: List<Text>): (onto(c, ls)).flatten = Cons(c, ls.flatten) {
-    match ls {
-        Nil => Refl(),
-        Cons(_, _) => Refl(),
-    }
-}
-
-theorem flatten_lines(t: Text): (lines(t)).flatten = t {
-    match t {
-        Nil => Refl(),
-        Cons(c, rest) => by ground(lines, flatten_lines(rest), flatten_onto(_, _), List::flatten),
-    }
-}
-
-// # What `cut` does
-theorem cut_append(a, b: Text): cut(a ++ b) = match cut(a) {
-    Some((line, rest)) => Some((line, rest ++ b)),
-    None => match cut(b) {
-        None => None,
-        Some((line, rest)) => Some((a ++ line, rest)),
-    },
-} {
-    match a {
-        Nil => by ground(cut),
-        Cons(c, rest) => by ground(cut, cut_append(rest, b)),
-    }
-}
-
-// What there is without a newline: nothing, or a last line.
-fn last_line(t: Text) → List<Text> {
-    match t {
-        Nil => Nil,
-        Cons(_, _) => [t],
-    }
-}
-
-theorem lines_cut(t: Text): lines(t) = match cut(t) {
-    None => last_line(t),
-    Some((line, rest)) => Cons(line, lines(rest)),
-} {
-    match t {
-        Nil => Refl(),
-        Cons(c, rest) => by ground(cut, lines, onto, last_line, lines_cut(rest)),
-    }
-}
-
-// No line is empty.
-fn first_len(lines: List<Text>) → Nat {
-    match lines {
-        Nil => 1,
-        Cons(line, _) => len(line),
-    }
-}
-
-theorem first_len_onto(c: u8, ls: List<Text>): 0 < first_len(onto(c, ls)) {
-    match ls {
-        _ => by ground(first_len, onto)
-    }
-}
-
-theorem lines_not_empty(t: Text): 0 < first_len(lines(t)) {
-    match t {
-        Nil => by omega,
-        Cons(c, rest) => by ground(lines, first_len, first_len_onto(c, lines(rest))),
-    }
-}
-
-// So the text gets shorter with each line.
-theorem first_shorter(all, line, rest: Text, h: lines(all) = Cons(line, lines(rest))): len(rest) < len(all) {
-    have parts: all = line ++ rest := calc {
-        all = (lines(all)).flatten := flatten_lines(all),
-        = line ++ (lines(rest)).flatten := by rw(h),
-        = line ++ rest := by rw(flatten_lines(rest)),
-    };
-    have some: 0 < len(line) := {
-        have some: 0 < first_len(lines(all)) := lines_not_empty(all);
-        rw(h) in some;
-        some
-    };
-    rw(parts, len_append(line, rest));
-    by omega
-}
-
-// The same without a last line that has no newline.
-fn whole_lines(t: Text) → List<Text> {
-    match t {
-        Nil => Nil,
-        Cons(c, rest) => if c == newline { Cons([c], whole_lines(rest)) } else {
-            match whole_lines(rest) {
-                Nil => Nil,
-                Cons(line, more) => Cons(Cons(c, line), more),
-            }
-        },
-    }
-}
-
-theorem half_a_line: whole_lines(b"alpha\nbe") = [b"alpha\n"] { Refl() }
-
-theorem whole_lines_cut(t: Text): whole_lines(t) = match cut(t) {
-    None => Nil,
-    Some((line, rest)) => Cons(line, whole_lines(rest)),
-} {
-    match t {
-        Nil => Refl(),
-        Cons(c, rest) => by ground(cut, whole_lines, whole_lines_cut(rest)),
+    theorem whole_lines_cut(t: Text): t.whole_lines = match t.cut {
+        None => [],
+        Some((line, rest)) => [line, ..rest.whole_lines],
+    } {
+        match t {
+            [] => Refl(),
+            [c, ..rest] => by ground(cut, whole_lines, whole_lines_cut(rest)),
+        }
     }
 }
 
 // The lines of what was read.
 fn Reading::lines(self: Reading) → List<Text> {
     match self.trouble {
-        None => std::world::lines::lines(self.text),
-        Some(_) => whole_lines(self.text),
+        None => self.text.lines,
+        Some(_) => self.text.whole_lines,
     }
 }
 
-theorem Reading::lines_split(read: Reading): read.lines = match cut(read.text) {
+theorem Reading::lines_split(read: Reading): read.lines = match read.text.cut {
     None => match read.trouble {
-        None => last_line(read.text),
+        None => read.text.last_line,
         Some(_) => Nil,
     },
-    Some((line, rest)) => Cons(line, (Reading { text: rest, trouble: read.trouble }).lines),
+    Some((line, rest)) => [line, ..(Reading { text: rest, trouble: read.trouble }).lines],
 } {
     rw(Reading::lines);
     match read.trouble {
-        None => lines_cut(read.text),
-        Some(_) => whole_lines_cut(read.text),
+        None => read.text.lines_cut,
+        Some(_) => read.text.whole_lines_cut,
     }
 }
 
@@ -193,7 +80,7 @@ namespace Lines {
 
     // `line` is what there is of it so far, and `held` is what comes next.
     fn gather<R: Read>(from: R, line, held: Text) → Pair<Option<Result<Text, Error>>, Lines<R>> decreases R.left(from) {
-        match cut(held) {
+        match held.cut {
             Some((end, rest)) => (Some(Ok(line ++ end)), Lines { inner: from, held: rest, ended: false }),
             None => match pull(from) {
                 none(after) => (unless_empty(line ++ held), Lines { inner: after, held: b"", ended: true }),
@@ -217,7 +104,7 @@ namespace Lines {
     // All that is still to come.
     fn rest<R: Read>(self: Lines<R>) → Reading { if self.ended { Reading { text: b"", trouble: None } } else { (Read::all(self.inner)).fst.after(self.held) } }
 
-    theorem gather_next<R: Read>(from: R, line, held: Text): gather(from, line, held) = match cut(held) {
+    theorem gather_next<R: Read>(from: R, line, held: Text): gather(from, line, held) = match held.cut {
         Some((end, rest)) => (Some(Ok(line ++ end)), Lines { inner: from, held: rest, ended: false }),
         None => match R.next(from) {
             (None, after) => (unless_empty(line ++ held), Lines { inner: after, held: b"", ended: true }),
@@ -228,7 +115,7 @@ namespace Lines {
         },
     } {
         rw(gather_eq(from, line, held));
-        match cut(held) {
+        match held.cut {
             None => pull_is(from, _, _),
             Some(_) => Refl(),
         }
@@ -239,24 +126,24 @@ namespace Lines {
         match got {
             (None, _) => all.lines = [] ∧ all.trouble = None,
             (Some(piece), after) => match piece {
-                Ok(line) => all.lines = Cons(line, after.rest.lines) ∧ all.trouble = after.rest.trouble ∧ all.text = line ++ after.rest.text ∧ 0 < len(line),
+                Ok(line) => all.lines = [line, ..after.rest.lines] ∧ all.trouble = after.rest.trouble ∧ all.text = line ++ after.rest.text ∧ 0 < len(line),
                 Err(why) => all.lines = [] ∧ all.trouble = Some(why) ∧ after.ended = true,
             },
         }
     }
 
-    theorem cut_some(t: Text): match cut(t) {
+    theorem cut_some(t: Text): match t.cut {
         None => Unit,
         Some((line, rest)) => t = line ++ rest ∧ 0 < len(line),
     } {
         match t {
             Nil => (),
-            Cons(c, rest) => by ground(cut, len, cut_some(rest)),
+            Cons(c, rest) => by ground(Text::cut, len, cut_some(rest)),
         }
     }
 
-    theorem last_first<R: Read>(t: Text, after: R, whole: cut(t) = None): First(Reading { text: t, trouble: None }, (unless_empty(t), Lines { inner: after, held: b"", ended: true })) {
-        have last: (Reading { text: t, trouble: None }).lines = last_line(t) := {
+    theorem last_first<R: Read>(t: Text, after: R, whole: t.cut = None): First(Reading { text: t, trouble: None }, (unless_empty(t), Lines { inner: after, held: b"", ended: true })) {
+        have last: (Reading { text: t, trouble: None }).lines = t.last_line := {
             rw(Reading::lines_split, whole);
             Refl()
         };
@@ -266,29 +153,29 @@ namespace Lines {
         }
     }
 
-    fn Gathers<R: Read>(from: R) → Sort { ∀ line, held: Text, cut(line) = None → First((Read::all(from)).fst.after(line ++ held), gather(from, line, held)) }
+    fn Gathers<R: Read>(from: R) → Sort { ∀ line, held: Text, line.cut = None → First((Read::all(from)).fst.after(line ++ held), gather(from, line, held)) }
 
     theorem gathers<R: Read>(from: R): Gathers(from) {
         Read::induct(Gathers, λ from later line held whole => {
-            have together := cut_append(line, held);
+            have together := line.cut_append(held);
             rw(whole) in together;
             let all := (Read::all(from)).fst;
             have first := Reading::lines_split(all.after(line ++ held));
-            have found: cut((line ++ held) ++ all.text) = match cut(held) {
+            have found: Text::cut((line ++ held) ++ all.text) = match held.cut {
                 Some((end, rest)) => Some((line ++ end, rest ++ all.text)),
-                None => match cut(all.text) {
+                None => match all.text.cut {
                     None => None,
                     Some((more, rest)) => Some(((line ++ held) ++ more, rest)),
                 },
             } := {
-                rw(cut_append(line ++ held, all.text), together);
-                match cut(held) {
+                rw(Text::cut_append(line ++ held, all.text), together);
+                match held.cut {
                     None => Refl(),
                     Some((_, _)) => Refl(),
                 }
             };
             rw(gather_next(from, line, held));
-            match is: cut(held) generalizing (found) {
+            match is: held.cut generalizing (found) {
                 Some((end, rest)) => {
                     have parts := cut_some(held);
                     rw(is) in parts;
@@ -313,7 +200,7 @@ namespace Lines {
                             },
                             Err(why) => {
                                 let broken := Reading { text: line ++ held, trouble: Some(why) };
-                                have none: cut(broken.text) = None := together;
+                                have none: broken.text.cut = None := together;
                                 have split := Reading::lines_split(broken);
                                 rw(none) in split;
                                 rw(Reading::after, append_nil(line ++ held));

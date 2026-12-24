@@ -139,6 +139,17 @@ namespace Native {
 
             theorem dropped_and_done: taken(drops_is, drop_output(Nil)) { Refl() }
 
+            // A routine that returns two outputs: the one from before, and the one after it printed. Nobody checks that routine, since it
+            // has nothing to do with memory. The caller asks for memory, and then it returns the first one.
+            // 0: the output, 1: the number, 2: the first output, 3: the second one, 4: a block
+            fn two_is → Native::Routine { Native::Routine::mk(108, [T], [[T, T]]) }
+
+            fn after_two(more: List<Pair<Native::Op, List<Nat>>>) → Raw { Raw::block([T, T], Raw::call(two_is, [0], [0]), steps(more, Raw::jump(0, [2]))) }
+
+            theorem back_to_the_first: refused(primes_is, after_two([new_(1, 1)]), InHeap::Refused::two_of_a_kind) { Refl() }
+
+            theorem nobody_asks: taken(primes_is, after_two(Nil)) { Refl() }
+
             // # Not built yet
             // Blocks of something smaller than words of 64 bits. One day they come packed.
             theorem bytes: refused(one_word, steps([let_(1), (Native::Op::owning(Op::take_block(Width::w8)), [0, 0])], Raw::jump(0, [0])), InHeap::Refused::other_items(1)) { Refl() }

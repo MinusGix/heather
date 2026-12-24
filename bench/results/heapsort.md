@@ -1,6 +1,6 @@
 # heapsort: places that double in each round, so no test may wrap
 
-2026-12-24 20:02 UTC, commit fdc6c4a4b  
+2026-12-24 20:32 UTC, commit 72f2826f6  
 Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
@@ -10,11 +10,11 @@ Cycles for one word: the middle of four places for the code, and from the best t
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 4,096 | 221.83 (220.24–227.59) | 220.20 (211.91–224.48) | 213.91 (207.57–219.35) | 199.06 (195.56–203.14) |
-| 131,072 | 332.94 (326.82–339.81) | 329.69 (316.15–333.15) | 324.45 (310.85–327.80) | 295.89 (288.96–304.88) |
-| 1,048,576 | 460.14 (448.29–465.76) | 448.21 (434.70–455.14) | 438.18 (397.35–447.52) | 409.77 (393.05–414.88) |
+| 4,096 | 218.85 (207.47–228.02) | 219.42 (211.16–224.40) | 216.08 (207.86–220.20) | 199.75 (192.94–202.99) |
+| 131,072 | 334.52 (325.14–340.33) | 330.62 (315.51–332.88) | 325.31 (311.18–328.44) | 295.97 (290.83–304.32) |
+| 1,048,576 | 457.57 (437.41–467.68) | 451.85 (440.62–460.64) | 443.46 (433.61–453.72) | 414.41 (395.09–426.38) |
 | instructions | 198.85 | 156.21 | 145.77 | 133.68 |
-| bytes of code | 392 | 73 | 283 | 289 |
+| bytes of code | 413 | 73 | 283 | 289 |
 
 ## Heather
 
@@ -188,6 +188,27 @@ L10:
        ·  cmp rdx,rsi
        ·  setbe al
        ·  ret
+          int3
+          int3
+          int3
+          int3
+          int3
+          int3
+          int3
+          int3
+          int3
+          int3
+          int3
+          int3
+          int3
+          int3
+          int3
+          int3
+          int3
+          int3
+          int3
+          int3
+          int3
 L11:
        ·  sub rsp,0x20
        ·  mov rax,rdx
@@ -239,7 +260,7 @@ a call starts here:
        ·  cmp eax,0x0
        ·  jne L11
           ud2
-          nop DWORD PTR [rax+rax*1+0x0]
+          nop DWORD PTR [rax]
 ```
 
 `instructions` in bench/programs.toml is 198.85 for this machine code.
