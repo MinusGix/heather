@@ -21,7 +21,8 @@ namespace Matmul {
     // stops, if `to` has a byte in common with `a` or `b`.
     struct Computes(own: Rights, facts: Native::Facts, tables: List<u8>, stack: Option<Nat>, home, start: Linear, to, a, b: Rows<32, 32, u32>) {
         out: Rows<32, 32, u32>,
-        product: out.matrix ≈ a.matrix * b.matrix,
+        // workaround: [[designation-hides-the-product-of-two-types]]. This is `a.matrix * b.matrix`.
+        product: out.matrix ≈ a.matrix.mul(b.matrix),
         returned: Elf::WithStack(stack, λ words => Native::Handles(own, facts.layout(tables), words, home, start, native.routine, (to.items, (a.items, (b.items, ()))), Inl((out.items, ())))),
     }
 
