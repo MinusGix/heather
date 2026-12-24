@@ -1,4 +1,5 @@
 // `cat a b c`: the files one after the other. One that can't be read doesn't stop it.
+// `lib/x86/Thread/Programs/Cat.hthr` has the same program in machine code, with its theorem.
 import std::world;
 import std::core::result;
 import std::data::list::pointwise;

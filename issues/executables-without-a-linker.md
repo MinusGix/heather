@@ -21,3 +21,7 @@ the format for a file with segments, a writer that is proved against it, what is
 4. Tables of constants are in the segment that may be run. They could have one that may only be read. The format already describes it.
 
 **Done when** a function such as `fn main → u8` becomes a program that runs without `cc` or `ld`, with a theorem about the whole file up to its end.
+
+## Log
+
+- 2026-12-24: Points 2 and 3 have an answer in `lib/x86/Thread`: `Process::follows_plan` is about all calls of a run up to its end, and `Linux::Begins` says where the arguments are and gives the thread its rights. `Cat` uses both. Left are the command that keeps a file and point 4.

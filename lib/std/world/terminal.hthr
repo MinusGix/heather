@@ -4,7 +4,8 @@
 //   ask        shows a question and waits for the answer
 //   Talks      what that means: what was shown and typed, in order
 //   Someone    for tests: answers what they see on the screen
-//   Console    makes a terminal of a file that one can read and write
+//
+// `Console` makes one of a file that one can read and write.
 //
 // An input and an output that are apart are two values, and nothing says which was used first.
 // Here that matters: nobody answers a question that still waits in a buffer. So a terminal is

@@ -300,7 +300,7 @@ A theorem names those that it uses, as in `copy_on_linux<R: Gives, F: Takes, D: 
 **What isn't in the list is checked, or not claimed:**
 
 - *A count that can't be true*, such as 100 bytes taken of 12, is noticed (`Error::impossible`). It costs one comparison.
-- *A clock that goes back* is held at the last time (`Forward`).
+- *A clock that goes back* is held at the last time (`Forward`). [§13](#13-what-is-built) has the rest about time.
 - *What a file has in it* is never assumed. `Open` says that a name gives a file or a reason why not, and nothing more. The sketch proves that one can't have more by accident:
   `not_everywhere` gives a disk where someone else always writes last.
 - *That input ends*, and that signals do, looks like an assumption, since the classes have a number that gets smaller. It isn't one. The theorem above speaks of the first `n` calls, and for those one can take
@@ -496,8 +496,8 @@ proved, not even for a tiny program. Both come before more library.
 
 | | What it speaks of | In |
 | --- | --- | --- |
-| **What a program sees** | A text that grows, and pieces that come: `Write`, `Read`, `Lines`, `Files`, `Drafts`, `Clock`, `Logged` | `write` `read` `lines` `number` `files` `drafts` `clock` `logged` |
-| **What buffers and failures do** | Small writes are collected. After trouble nothing more is written, and it isn't forgotten: `Buffered`, `Careful`, `Input` | `write` `read` |
+| **What a program sees** | A text that grows, and pieces that come: `Write`, `Read`, `Lines`, `Files`, `Drafts`, `Terminal`, `Clock`, `Logged` | `write` `read` `lines` `number` `files` `drafts` `terminal` `clock` `logged` |
+| **What buffers and failures do** | Small writes are collected. After trouble nothing more is written, and it isn't forgotten: `Buffered`, `Careful`, `Input`, `Console` | `write` `read` `console` |
 | **What Linux's calls answer** | It did it, a signal came first, or it failed. It may take or give less than was asked for: `Send`, `Receive`, `Open`, `Rename`, `Tell` | `linux` |
 
 `main` has what stands around a `main`, and `pretend` a Linux for tests, which answers what the test says. All three assumptions hold there, so they don't contradict each other.
@@ -536,10 +536,40 @@ If the status is 0, then `found` has exactly the lines with the word. Pieces tha
 | `wc` | The three numbers are those of the whole file, wherever the pieces are cut |
 | `grep` | As above |
 | `copy` | Whoever opens the name sees the old text or all of the new one, never a part. *Writing over the old file doesn't have that property*, and `writing_over_is_not_safe` proves so |
-| `ask` | The answer is the first line that is a number, and the lines after it are left for whoever asks next |
+| `ask` | At any terminal: each question is shown before its answer is typed, the first line that is a number counts, and the reply comes after it |
 | `timed` | The number is the time that the copying took |
 | `shop` | Nothing is confirmed that isn't in the log |
 | `unheard` | *Refused:* it writes to a file and doesn't look whether that worked |
+
+**A terminal is one thing.** With `input` and `out` apart, a program that asks a question had a mistake that nobody could state. `out` has a buffer, so the question stayed there while the program already waited for the answer. The theorem about `ask` was true
+all the same, since it spoke of two things and not of their order. Now there is one thing for both:
+
+```heather
+fn next_year<T: Terminal>(terminal: &mut T) {
+    match ask_until(&mut terminal, b"How old are you? ", number, b"Please type a number.\n") {
+        None => (),
+        Some(n) => terminal.write(…),
+    }
+}
+```
+
+- `Terminal` has `write` and `line`. `Talks` says that what was shown and typed is one list (`Said`), so "the question comes before its answer" is a statement about a program (`next_year_says`).
+- `Console` makes a terminal of a file that one can read and write. It has a buffer too, and shows it before it waits. **`Screen::all_shown`:** when it waits for a line, all that was said is on the screen, or there was trouble.
+- `Someone` is a person for tests, who looks at the screen and answers only when the question is there. With the old mistake they never answer.
+- `talk` stands around such a `main`, as `run` does around the others: if the status is 0, all that was said is on the screen (`talk_says`).
+
+What isn't assumed: that a line comes at all, or that the answer was typed after the question was read. Somebody can type ahead.
+
+**What may one rely on with a clock?** On nothing that Linux says, and that is enough:
+
+| | |
+| --- | --- |
+| *It doesn't go back* | It is what Linux promises for `CLOCK_MONOTONIC`. `Forward` holds the last time with one comparison, so `Forward::later` is a theorem about any clock, and no assumption |
+| *How fast it runs* | Nothing. Linux corrects its speed, it stands still while the machine sleeps, and a program can be kept waiting between two calls for any time |
+| *What a time means* | Only the difference of two times means something. It counts from some moment, on Linux from about the start of the machine |
+| *How it goes with other things* | Nothing. "This took so long" is a claim about a clock and a file, so one thing has to hold both (`Beside`) |
+
+So a program can measure and give up after some time, and its theorem says what it does for each time that it is told. A theorem that says "within a second" can't be proved, and would be false. The date is another clock, which people can set. It isn't there yet.
 
 **What came out different from the plan:**
 
@@ -551,7 +581,7 @@ If the status is 0, then `found` has exactly the lines with the word. Pieces tha
 - **`Run` wasn't needed** ([question 150](../questions.md), §9).
 - **`Ignore` and `Undisturbed` aren't there**, since no program asked for them.
 
-**What isn't there yet:** adding to a file, reading from the middle, folders, `stat`, the environment, waiting, sockets. Without `stat`, `cat` can't refuse an output that is also one of its inputs, as GNU's does.
+**What isn't there yet:** adding to a file, reading from the middle, folders, `stat`, the environment, the date, waiting, sockets. Without `stat`, `cat` can't refuse an output that is also one of its inputs, as GNU's does.
 `disk.close(file)` closes a file, and nothing stops a program from forgetting it. That is for the used-once condition (§6).
 
 **The old models** in `lib/std/sys/os/linux` are built around one `Io` world and trees of requests, on the x86 model that `lib/x86` replaced. Worth keeping when that model goes:
@@ -648,7 +678,7 @@ A `World` gives each thing its answers that are left and what it was asked. Poin
 - **Only calls that come back need a `next`.** After `exit_group` there is nothing to prove.
 - **Bytes that an answer leaves out are 0**, and not what was in the buffer before. In a run nothing is left out: the answer has all bytes of the buffer, also after an error. But then `receive` in Heather needn't know the old buffer.
 
-A rule for each call makes this short: `Proceeds::writes`, `reads`, `opens`, `closes` and `exits` in [`SystemCalls`](../../lib/x86/Thread/SystemCalls.hthr) want the registers and the text, or the buffer, and nothing else. After `read`, `Linux::has_read`
+A rule for each call makes this short: `Proceeds::writes`, `reads`, `opens`, `closes`, `tells` and `exits` in [`SystemCalls`](../../lib/x86/Thread/SystemCalls.hthr) want the registers and the text, or the buffer, and nothing else. After `read`, `Linux::has_read`
 says that the first `n` bytes of the buffer are the text that `receive` gave.
 
 **3. A theorem for a run that isn't over.** `Answers` says what holds when a routine comes back, and `main` may never do that. For every `n`: the first `n` calls of the run are those that the meaning makes with the `n`
@@ -661,7 +691,7 @@ answers that it got. `calls_so_far` in [`pretend.hthr`](../../lib/std/world/pret
 | [`SysCallRuns`](../../lib/x86/Thread/SysCallRuns.hthr) | `SYSCALL` on the full model: it ends in the kernel, with all registers but RCX and R11 and all memory as they were, or in a page fault on its own bytes |
 | [`Linux`](../../lib/x86/Thread/Linux.hthr) | One table with a line for each call: its number, the bytes that Linux may fill, and whether it comes back |
 | [`Proceeds`](../../lib/x86/Thread/Proceeds.hthr) | **What to prove about a program**, as above: for lists of answers, with nothing about runs or the kernel in it |
-| [`SystemCalls`](../../lib/x86/Thread/SystemCalls.hthr) | A rule for each call: `writes`, `reads`, `opens`, `closes`, `exits` |
+| [`SystemCalls`](../../lib/x86/Thread/SystemCalls.hthr) | A rule for each call: `writes`, `reads`, `opens`, `closes`, `tells`, `exits` |
 | [`WholeRun`](../../lib/x86/Thread/WholeRun.hthr) | **What follows for a run.** `calls_of_a_program`: a program with `Proceeds` for all lists of answers does, at any time of any run, what `Stopped` says for the answers of this run, and gets to its next call. A `World::Plan` says what a program asks of each thing, and which thing comes last |
 | [`Image`](../../lib/x86/Thread/Image.hthr), [`Start`](../../lib/x86/Thread/Start.hthr) | What a program has in memory when it starts, and **the theorem from there**: `Process::follows` for any program, and `Process::follows_plan` for one with a plan |
 | [`Outside`](../../lib/x86/Thread/Outside.hthr) | The things of `main` as lists of answers: `Out`, `In`. `World::Owes` is what a proof about a program carries from call to call: what it asked of each thing so far, and what is still to come, are its plan |
@@ -670,6 +700,11 @@ answers that it got. `calls_so_far` in [`pretend.hthr`](../../lib/std/world/pret
 | [`WriteAll`](../../lib/x86/Thread/Programs/WriteAll.hthr) | `File::send_all` as a program: Linux may take a part of the text, be interrupted, or refuse, and what it asks next depends on that. [`SendAll`](../../lib/x86/Thread/SendAll.hthr) says for the function in Heather which calls it makes with which answers |
 | [`Yes`](../../lib/x86/Thread/Programs/Yes.hthr) | A program without an end, which writes `y` in a line again and again. However many calls a run has made, the next one comes, and it is that one |
 | [`Pass`](../../lib/x86/Thread/Programs/Pass.hthr) | A small `cat`: `read` into a buffer, `write` from it, and again. It has two things with answers of their own, and a buffer that Linux fills |
+| [`Cat`](../../lib/x86/Thread/Programs/Cat.hthr) | **`cat a b c`**, written in Heather as a user would, with `std::world`. `Cat::on_machine`: Linux started it with any names. Then its calls are those that `main` makes, and it gets to each of them. It has names of files, short writes, signals, a line for each file that can't be read, and the status. The code is by hand, 553 bytes and 95 of texts. `Cat::file` is the whole file, 824 bytes, and exactly these bytes were tried on Linux |
+| [`Asking`](../../lib/x86/Thread/Asking.hthr), [`Exchanges`](../../lib/x86/Thread/Exchanges.hthr) | What the outputs, files and folders of `std::world` ask of Linux, for any answers. With it one reads off what a program in Heather asks |
+| [`Tty`](../../lib/x86/Thread/Tty.hthr) | A terminal as Linux has it, one file to read and write. `Tty::in_turn`: the question is asked before the program waits, also if the terminal takes half of it first |
+| [`Ticks`](../../lib/x86/Thread/Ticks.hthr) | The clock. `Timing::words`: after `clock_gettime`, the two words in the buffer are the time that `tell` gives |
+| [`thing`](../../lib/std/world/thing.hthr) | `Request`, `Reply` and `Thing`. They are in `std`, since the compiler's language has them as values too |
 
 *How several lists become one history.* A run has calls and answers in one row. `Numbers::about` sorts them, so the answers that a thing gave are a list, and with these lists `Proceeds` follows the run up to the call that has no answer yet. There
 `Stopped` holds, for the lists of this run and for **any answers after them** of the other things. So what a thread asks for can't depend on an answer that nobody has given yet, and that is as much of the order between two things as the
@@ -746,4 +781,27 @@ A write to a pipe that nobody reads any more ends the process with SIGPIPE. For 
 - a piece that `read` gave is gone after the next `read`, as its buffer is used again. What a program keeps of it has to be a copy;
 - until ownership is there, a check that no old value of a file is used.
 
-**An order of work that shows something early:** `out.send(b"Hello!\n")` as a whole program, then `File::send_all`, which is a loop with short writes and signals, then `run` with `greet`, then `cat`. The first two are done for code written by hand, and so is a `cat` without names of files.
+**An order of work that shows something early:** `out.send(b"Hello!\n")` as a whole program, then `File::send_all`, which is a loop with short writes and signals, then `run` with `greet`, then `cat`. By hand the first two and `cat` are done. The compiler does the first on the branch `claude/machine-code`, and its theorem has the same form.
+
+**What `lib/native` needs for the new requests.** `outside.hthr` has a `match` on all requests, and an `ask` for its own numbers of things. Since `Request` has `open`, `close`, `time` and texts, that file needs these lines and nothing else does.
+`claude/machine-code` 994099ecc doesn't need them, since it uses `About` instead of numbers.
+
+```heather
+            // in `whose`
+            Linux::Request::open(_) => 3,
+            Linux::Request::close(_) => 3,
+            Linux::Request::time(_) => 4,
+            Linux::Request::other(_, _, _) => 3
+
+    // after `whose`: all the things of a program, each with its number
+    fn World → Sort { Nat → Thing }
+
+    // The program asks `r` of the thing `i`.
+    fn World::ask(o: World, i: Nat, r: Linux::Request) → World { λ j => if same(j, i) { (Thing::ask(o(i), r)).snd } else { o(j) } }
+```
+
+**What is left on this side:**
+
+- *`terminal` for a program that Linux starts.* `Tty` is one file with one number. A program that writes to 1 and reads from 0 has two things, and the theorem about a run doesn't say in what order two things were asked. If 0 and 1 are to be one thing,
+  `Numbers::start` has to say so for such a program ([question 154](../questions.md)). A run has its calls in one row, so nothing is missing from the assumptions.
+- *The other calls of the table in point 4*: `fsync`, `renameat`, `unlinkat` and an `openat` that writes are `Request::other` still, and belong to `process`. `copy` needs them.
