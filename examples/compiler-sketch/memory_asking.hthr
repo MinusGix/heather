@@ -14,13 +14,13 @@ theorem same_answer<A, B>(try_push: List<A> → A → B, v: List<A>, x: A): try_
 theorem same_contents(raw: Nat → List<Nat>): raw(4) = raw(4) { Refl() }
 
 fn once(xs: List<Nat>) → Pair<Nat, Nat> {
-    let ys = append(xs, xs);
+    let ys := append(xs, xs);
     (len(ys), len(ys))
 }
 
 fn twice(xs: List<Nat>) → Pair<Nat, Nat> {
-    let ys = append(xs, xs);
-    let zs = append(xs, xs);
+    let ys := append(xs, xs);
+    let zs := append(xs, xs);
     (len(ys), len(zs))
 }
 
@@ -35,8 +35,8 @@ class Memory<H> {
 
 // `f` knows nothing about heaps, and may push as it likes.
 fn attempt<A, H: Memory>(h: &mut H, f: Unit → A) → Option<A> {
-    let enough = h.enough();
-    let got = if enough { Some(f(())) } else { None };
+    let enough := h.enough();
+    let got := if enough { Some(f(())) } else { None };
     got
 }
 
@@ -53,13 +53,13 @@ theorem attempt_says<A, H: Memory>(h: H, f: Unit → A): (attempt(h, f).fst = So
 // A piece that asks for itself is lent the heap again.
 fn attempt_with<A, H: Memory>(h: &mut H, f: H → Pair<A, H>) → Option<A> {
     if h.enough() {
-        let got = f(h);
-        h = got.snd;
+        let got := f(h);
+        h := got.snd;
         Some(got.fst)
     } else { None }
 }
 
-theorem attempt_with_says<A, H: Memory>(h: H, f: H → Pair<A, H>): let before = h; let got = attempt_with(&mut h, f); (got = Some(f(H.enough(before).snd).fst)) ∨ (got = None) { by ground(attempt_with) }
+theorem attempt_with_says<A, H: Memory>(h: H, f: H → Pair<A, H>): let before := h; let got := attempt_with(&mut h, f); (got = Some(f(H.enough(before).snd).fst)) ∨ (got = None) { by ground(attempt_with) }
 
 // ## Who may be asked
 // Here everybody can see into the heap, and knows its answer.
@@ -71,7 +71,7 @@ inst fn open_asks → Memory<Open> { Memory::mk(λ h => (true, h)) }
 
 // So one can prove that `f` took nothing, and that there is always enough. On a machine both are false. That is why the heap
 // that silent code uses has a type of which nothing is known.
-theorem took_nothing(h: Open, f: Unit → List<Nat>): let before = h.left; let _ = attempt(&mut h, f); h.left = before { Refl() }
+theorem took_nothing(h: Open, f: Unit → List<Nat>): let before := h.left; let _ := attempt(&mut h, f); h.left = before { Refl() }
 
 theorem always_enough(h: Open, f: Unit → List<Nat>): attempt(h, f).fst = Some(f(())) { Refl() }
 
@@ -84,11 +84,11 @@ class Halfway<H, T> {
 
 fn attempt_on<A, T, H>(inst way: Halfway<H, T>, h: &mut H, t: &mut T, f: T → Pair<A, T>) → Option<A> {
     if way.enough(&mut h) {
-        let got = f(t);
-        t = got.snd;
+        let got := f(t);
+        t := got.snd;
         Some(got.fst)
     } else {
-        t = way.stopped(&mut h);
+        t := way.stopped(&mut h);
         None
     }
 }
@@ -113,14 +113,14 @@ class Reads<H> {
 }
 
 fn ask_twice<H: Reads>(h: H, xs: List<Nat>) → Pair<Pair<Nat, Nat>, List<Nat>> {
-    let before = h.free();
-    let ys = append(xs, xs);
-    let after = h.free();
+    let before := h.free();
+    let ys := append(xs, xs);
+    let after := h.free();
     ((before, after), ys)
 }
 
 // `append` took some in between, and this says that as much is free as before.
-theorem same_free<H: Reads>(h: H, xs: List<Nat>): let r = ask_twice(h, xs); r.fst.fst = r.fst.snd { Refl() }
+theorem same_free<H: Reads>(h: H, xs: List<Nat>): let r := ask_twice(h, xs); r.fst.fst = r.fst.snd { Refl() }
 
 // A heap that one is lent can answer something else the second time.
 class Asked<H> {
@@ -129,9 +129,9 @@ class Asked<H> {
 }
 
 fn ask_twice_lent<H: Asked>(h: &mut H, xs: List<Nat>) → Pair<Pair<Nat, Nat>, List<Nat>> {
-    let before = h.free();
-    let ys = append(xs, xs);
-    let after = h.free();
+    let before := h.free();
+    let ys := append(xs, xs);
+    let after := h.free();
     ((before, after), ys)
 }
 
@@ -150,9 +150,9 @@ struct KeepsWord<H>(inst asked: Asked<H>) {
 }
 
 fn ask_then_take<H: Asked>(h: &mut H, xs: List<Nat>, n: Nat) → Pair<Pair<Nat, Bool>, List<Nat>> {
-    let room = h.free();
-    let ys = append(xs, xs);
-    let got = h.take(n);
+    let room := h.free();
+    let ys := append(xs, xs);
+    let got := h.take(n);
     ((room, got), ys)
 }
 
@@ -175,7 +175,7 @@ fn Store::get(self: Store, k: Nat) → Option<Nat> { find(k, self.rows) }
 
 // Into a free slot. This never asks for memory.
 fn Store::put(self: &mut Store, k: Nat, v: Nat) {
-    self.rows = Cons((k, v), self.rows);
+    self.rows := Cons((k, v), self.rows);
 }
 
 // A new store with the same rows.
@@ -185,11 +185,11 @@ fn Store::make_room<H: Memory>(self: &mut Store, h: &mut H) → Bool {
     if len(self.rows) < self.slots {
         true
     } else {
-        let old = self;
+        let old := self;
         match attempt(&mut h, λ _ => Store::larger(old)) {
             None => false,
             Some(new) => {
-                self = new;
+                self := new;
                 true
             }
         }
@@ -219,7 +219,7 @@ fn Store::answer<H: Memory>(self: &mut Store, h: &mut H, r: Request) → Reply {
     }
 }
 
-theorem make_room_keeps<H: Memory>(s: Store, h: H): let before = s; let went = s.make_room(&mut h); s.rows = before.rows { by ground(Store::make_room, attempt, Store::larger) }
+theorem make_room_keeps<H: Memory>(s: Store, h: H): let before := s; let went := s.make_room(&mut h); s.rows = before.rows { by ground(Store::make_room, attempt, Store::larger) }
 
 // What is stored after a request that got this reply.
 fn after(before: Nat → Option<Nat>, r: Request, a: Reply, j: Nat) → Option<Nat> {
@@ -239,7 +239,7 @@ fn Fits(before: Nat → Option<Nat>, r: Request, a: Reply) → Sort {
     }
 }
 
-theorem answer_right<H: Memory>(s: Store, h: H, r: Request): let before = Store::get(s); let a = s.answer(&mut h, r); Fits(before, r, a) ∧ ((j: Nat) → s.get(j) = after(before, r, a, j)) {
+theorem answer_right<H: Memory>(s: Store, h: H, r: Request): let before := Store::get(s); let a := s.answer(&mut h, r); Fits(before, r, a) ∧ ((j: Nat) → s.get(j) = after(before, r, a, j)) {
     match r {
         get(k) => ⟨Refl(), λ j => Refl()⟩,
         set(k, v) => ⟨by ground(Fits, Store::answer), λ j => by ground(Store::answer, Store::put, Store::get, find, after, make_room_keeps(s, h))⟩
@@ -261,10 +261,10 @@ struct Server<N, H> {
 }
 
 fn Server::round<N: Net, H: Memory>(self: &mut Server<N, H>) {
-    let request = self.net.next();
-    let reply = self.store.answer(&mut self.heap, request);
+    let request := self.net.next();
+    let reply := self.store.answer(&mut self.heap, request);
     self.net.send(reply);
-    self.log = Cons((request, reply), self.log);
+    self.log := Cons((request, reply), self.log);
 }
 
 // What the store holds, told by the log alone.
@@ -308,9 +308,9 @@ theorem fits_same(b, c: Nat → Option<Nat>, same_: (j: Nat) → b(j) = c(j), r:
 theorem after_same(b, c: Nat → Option<Nat>, same_: (j: Nat) → b(j) = c(j), r: Request, a: Reply, j: Nat): after(b, r, a, j) = after(c, r, a, j) { by ground(after, same_(j)) }
 
 theorem round_good<N: Net, H: Memory>(start, s: Server<N, H>, g: Good(start, s)): s.round(); Good(start, s) {
-    let request = N.next(s.net).fst;
-    let answer = Store::answer(s.store, s.heap, request);
-    let before = told(Store::get(start.store), s.log);
+    let request := N.next(s.net).fst;
+    let answer := Store::answer(s.store, s.heap, request);
+    let before := told(Store::get(start.store), s.log);
     have ⟨fits, holds⟩ := answer_right(s.store, s.heap, request);
     Good::mk(
         map_eq(λ(n: N) => N.send(N.next(n).snd, answer.fst), _, _, g.talked),
@@ -336,6 +336,229 @@ theorem server_good<N: Net, H: Memory>(n: Nat, start: Server<N, H>, new: start.l
     }
 }
 
+// # Changing what one was lent
+// What a piece does with something that it is lent: it asks for memory, and it changes `S`.
+inductive Step<S> {
+    ask,
+    change(f: S → S)
+}
+
+// `says(k)` is what the heap answers to request number `k`. The first no ends the run, and `S` stays as it is then.
+fn go<S>(steps: List<Step<S>>) → (Nat → Bool) → S → Pair<Bool, S> {
+    match steps {
+        Nil => λ _ s => (true, s),
+        Cons(step, _) with (ih) => match step {
+            ask => λ says s => if says(0) { ih(λ k => says(k + 1), s) } else { (false, s) },
+            change(f) => λ says s => ih(says, f(s))
+        }
+    }
+}
+
+// What it means, if nothing runs out.
+fn meant<S>(steps: List<Step<S>>) → S → S {
+    match steps {
+        Nil => λ s => s,
+        Cons(step, _) with (ih) => match step {
+            ask => ih,
+            change(f) => λ s => ih(f(s))
+        }
+    }
+}
+
+fn never_asks<S>(steps: List<Step<S>>) → Bool {
+    match steps {
+        Nil => true,
+        Cons(step, _) with (ih) => match step {
+            ask => false,
+            change(_) => ih
+        }
+    }
+}
+
+// The rule: nothing asks after the first change.
+fn asks_first<S>(steps: List<Step<S>>) → Bool {
+    match steps {
+        Nil => true,
+        Cons(step, rest) with (ih) => match step {
+            ask => ih,
+            change(_) => never_asks(rest)
+        }
+    }
+}
+
+theorem goes_through<S>(steps: List<Step<S>>): (says: Nat → Bool) → (s: S) → never_asks(steps) = true → go(steps)(says, s) = (true, meant(steps)(s)) {
+    match steps {
+        Nil => λ _ _ _ => Refl(),
+        Cons(step, _) with (ih) => match step {
+            ask => λ _ _ no => false_elim(std::core::bool::impossible_ft(no)),
+            change(f) => λ says s ok => ih(says, f(s), ok)
+        }
+    }
+}
+
+// All of it, or nothing has changed.
+fn AllOrNothing<S>(steps: List<Step<S>>, s: S, got: Pair<Bool, S>) → Sort { (got = (true, meant(steps)(s))) ∨ (got = (false, s)) }
+
+fn either<A>(b: Bool, more, stop: A) → A { if b { more } else { stop } }
+
+theorem ask_or_not<A>(b: Bool, P: A → Sort, more, stop: A, yes: P(more), no: P(stop)): P(either(b, more, stop)) {
+    match b {
+        true => yes,
+        false => no
+    }
+}
+
+theorem all_or_nothing<S>(steps: List<Step<S>>): (says: Nat → Bool) → (s: S) → asks_first(steps) = true → AllOrNothing(steps, s, go(steps)(says, s)) {
+    match steps {
+        Nil => λ _ _ _ => Inl(Refl()),
+        Cons(step, rest) with (ih) => match step {
+            ask => λ says s ok => ask_or_not(says(0), AllOrNothing(Cons(Step::ask, rest), s), _, _, ih(λ k => says(k + 1), s, ok), Inr(Refl())),
+            change(f) => λ says s ok => Inl(goes_through(rest)(says, f(s), ok))
+        }
+    }
+}
+
+// ## An import that touches five tables
+struct Shop {
+    customers: List<Nat>,
+    products: List<Nat>,
+    // The number of the order, and its customer's place.
+    orders: List<Pair<Nat, Nat>>,
+    // The places of the order and of the product, and how many.
+    lines: List<Pair<Pair<Nat, Nat>, Nat>>,
+    // For each product, by its place.
+    sold: List<Nat>
+}
+
+struct Row {
+    customer: Nat,
+    product: Nat,
+    order: Nat,
+    count: Nat
+}
+
+// Where `x` is, or where it goes if it is new.
+fn place<A>(is_it: A → Bool, xs: List<A>) → Nat {
+    match xs {
+        Nil => 0,
+        Cons(x, _) with (ih) => if is_it(x) { 0 } else { ih + 1 }
+    }
+}
+
+fn put_new<A>(is_it: A → Bool, x: A, xs: List<A>) → List<A> { if place(is_it, xs) < len(xs) { xs } else { append(xs, [x]) } }
+
+fn more_at(xs: List<Nat>, n: Nat) → Nat → List<Nat> {
+    match xs {
+        Nil => λ _ => [n],
+        Cons(x, xs) with (ih) => λ i => match i {
+            0 => Cons(x + n, xs),
+            i + 1 => Cons(x, ih(i))
+        }
+    }
+}
+
+fn Shop::customer(self: Shop, r: Row) → Nat { place(λ x => same(x, r.customer), self.customers) }
+
+fn Shop::product(self: Shop, r: Row) → Nat { place(λ x => same(x, r.product), self.products) }
+
+fn Shop::order(self: Shop, r: Row) → Nat { place(λ x => same(x.fst, r.order), self.orders) }
+
+fn Shop::add_customer(self: &mut Shop, r: Row) {
+    self.customers := put_new(λ x => same(x, r.customer), r.customer, self.customers);
+}
+
+fn Shop::add_product(self: &mut Shop, r: Row) {
+    self.products := put_new(λ x => same(x, r.product), r.product, self.products);
+}
+
+fn Shop::add_order(self: &mut Shop, r: Row) {
+    self.orders := put_new(λ x => same(x.fst, r.order), (r.order, self.customer(r)), self.orders);
+}
+
+fn Shop::add_line(self: &mut Shop, r: Row) {
+    self.lines := append(self.lines, [((self.order(r), self.product(r)), r.count)]);
+    self.sold := more_at(self.sold, r.count)(self.product(r));
+}
+
+// One row, written as it comes. It says nothing about memory.
+fn Shop::add(self: &mut Shop, r: Row) {
+    self.add_customer(r);
+    self.add_product(r);
+    self.add_order(r);
+    self.add_line(r);
+}
+
+// ## Two orders of asking
+// As it comes: each table asks when it is its turn.
+fn as_it_comes(r: Row) → List<Step<Shop>> { [Step::ask, Step::change(λ s => Shop::add_customer(s, r)), Step::ask, Step::change(λ s => Shop::add_product(s, r)), Step::ask, Step::change(λ s => Shop::add_order(s, r)), Step::ask, Step::change(λ s => Shop::add_line(s, r))] }
+
+// Take first, then change.
+fn take_first(r: Row) → List<Step<Shop>> { [Step::ask, Step::ask, Step::ask, Step::ask, Step::change(λ s => Shop::add_customer(s, r)), Step::change(λ s => Shop::add_product(s, r)), Step::change(λ s => Shop::add_order(s, r)), Step::change(λ s => Shop::add_line(s, r))] }
+
+// Both mean the same, and only the second keeps the rule.
+theorem both_add(r: Row, s: Shop): (meant(as_it_comes(r))(s) = Shop::add(s, r)) ∧ (meant(take_first(r))(s) = Shop::add(s, r)) { ⟨Refl(), Refl()⟩ }
+
+theorem only_one(r: Row): (asks_first(as_it_comes(r)) = false) ∧ (asks_first(take_first(r)) = true) { ⟨Refl(), Refl()⟩ }
+
+// So a row is in, or nothing has changed, whatever the heap answers.
+theorem row_or_nothing(r: Row, says: Nat → Bool, s: Shop): AllOrNothing(take_first(r), s, go(take_first(r))(says, s)) { all_or_nothing(take_first(r))(says, s, Refl()) }
+
+fn new_shop → Shop { Shop { customers: Nil, products: Nil, orders: Nil, lines: Nil, sold: Nil } }
+
+// As it comes, a no at the third table leaves a customer and a product, without an order.
+theorem half_a_row: go(as_it_comes(Row { customer: 7, product: 3, order: 1, count: 5 }))(λ k => k < 2, new_shop()) = (false, Shop { customers: [7], products: [3], orders: Nil, lines: Nil, sold: Nil }) { Refl() }
+
+// ## Row after row
+// `f` may change `t`, if nothing asks after the first change. Then a no leaves `t` as it was.
+fn attempt_change<A, T, H: Memory>(h: &mut H, t: &mut T, f: T → Pair<A, T>) → Option<A> {
+    if h.enough() {
+        let got := f(t);
+        t := got.snd;
+        Some(got.fst)
+    } else { None }
+}
+
+theorem attempt_change_says<A, T, H: Memory>(h: H, t: T, f: T → Pair<A, T>, P: Pair<Option<A>, Pair<H, T>> → Sort, yes: P((Some(f(t).fst), (H.enough(h).snd, f(t).snd))), no: P((None, (H.enough(h).snd, t)))): P(attempt_change(h, t, f)) {
+    let both: attempt_change(h, t, f) = either(H.enough(h).fst, (Some(f(t).fst), (H.enough(h).snd, f(t).snd)), (None, (H.enough(h).snd, t))) := by ground(attempt_change, either);
+    eq_subst_l(P, both, ask_or_not(H.enough(h).fst, P, (Some(f(t).fst), (H.enough(h).snd, f(t).snd)), (None, (H.enough(h).snd, t)), yes, no))
+}
+
+fn one_row<H: Memory>(h: &mut H, shop: &mut Shop, r: Row) → Option<Unit> { attempt_change(&mut h, &mut shop, λ shop => ((), Shop::add(shop, r))) }
+
+// Row after row, until the first no. The answer is how many got in.
+fn count_on<H>(got: Pair<Option<Unit>, Pair<H, Shop>>, later: H → Shop → Pair<Nat, Shop>) → Pair<Nat, Shop> {
+    match got.fst {
+        None => (0, got.snd.snd),
+        Some(_) => (Succ(later(got.snd.fst, got.snd.snd).fst), later(got.snd.fst, got.snd.snd).snd)
+    }
+}
+
+fn bring_in<H: Memory>(rows: List<Row>) → H → Shop → Pair<Nat, Shop> {
+    match rows {
+        Nil => λ h shop => (0, shop),
+        Cons(r, _) with (ih) => λ h shop => count_on(one_row(h, shop, r), ih)
+    }
+}
+
+// What the shop is after the first `n` rows.
+fn with_rows(rows: List<Row>) → Nat → Shop → Shop {
+    match rows {
+        Nil => λ _ shop => shop,
+        Cons(r, _) with (ih) => λ n shop => match n {
+            0 => shop,
+            n + 1 => ih(n, Shop::add(shop, r))
+        }
+    }
+}
+
+// For every heap: these rows are in, and nothing of the others.
+theorem bring_in_right<H: Memory>(rows: List<Row>): (h: H) → (shop: Shop) → bring_in(rows)(h, shop).snd = with_rows(rows)(bring_in(rows)(h, shop).fst, shop) {
+    match rows {
+        Nil => λ _ _ => Refl(),
+        Cons(r, rows) with (ih) => λ h shop => attempt_change_says(h, shop, λ shop => ((), Shop::add(shop, r)), λ got => count_on(got, bring_in(rows)).snd = with_rows(Cons(r, rows))(count_on(got, bring_in(rows)).fst, shop), ih(H.enough(h).snd, Shop::add(shop, r)), Refl())
+    }
+}
+
 // # A heap in one's own hands
 // Each heap says what its answers are. One that never refuses has only one, `()`.
 class Heap<H> {
@@ -357,20 +580,20 @@ fn VecIn::empty<A> → VecIn<A> { VecIn { items: Nil, room: 0 } }
 
 fn VecIn::push<A, H: Heap>(self: &mut VecIn<A>, h: &mut H, x: A) → H.Answer {
     if len(self.items) < self.room {
-        self.items = append(self.items, [x]);
+        self.items := append(self.items, [x]);
         H.fine
     } else {
-        let answer = h.take(self.room + self.room + 4);
+        let answer := h.take(self.room + self.room + 4);
         if H.took(answer) {
             h.give(self.room);
-            self.room = self.room + self.room + 4;
-            self.items = append(self.items, [x]);
+            self.room := self.room + self.room + 4;
+            self.items := append(self.items, [x]);
         }
         answer
     }
 }
 
-theorem push_does<A, H: Heap>(b: VecIn<A>, h: H, x: A): let before = b; let answer = b.push(&mut h, x); if H.took(answer) { b.items = append(before.items, [x]) } else { b = before } { by ground(VecIn::push, H.fine_took) }
+theorem push_does<A, H: Heap>(b: VecIn<A>, h: H, x: A): let before := b; let answer := b.push(&mut h, x); if H.took(answer) { b.items = append(before.items, [x]) } else { b = before } { by ground(VecIn::push, H.fine_took) }
 
 struct Main {}
 
@@ -388,7 +611,7 @@ fn split(h: &mut Main, a: &mut Arena, all, large: &mut VecIn<Nat>, x: Nat) → B
     if 100 < x { large.push(&mut a, x) } else { true }
 }
 
-theorem all_get_in(h: Main, a: Arena, all, large: VecIn<Nat>, x: Nat): let before = all.items; let _ = split(&mut h, &mut a, &mut all, &mut large, x); all.items = append(before, [x]) { by ground(split, push_does(all, h, x), main_heap) }
+theorem all_get_in(h: Main, a: Arena, all, large: VecIn<Nat>, x: Nat): let before := all.items; let _ := split(&mut h, &mut a, &mut all, &mut large, x); all.items = append(before, [x]) { by ground(split, push_does(all, h, x), main_heap) }
 
 // The mistake that nothing here catches: one vector grows in two arenas, and gives a block of `a` back to `b`.
 fn mixed(a, b: &mut Arena, v: &mut VecIn<Nat>) → Bool { if v.push(&mut a, 1) { v.push(&mut b, 2) } else { false } }
@@ -401,7 +624,7 @@ struct Generous<H>(inst heap: Heap<H>) {
 }
 
 fn both<H: Heap>(h: &mut H, xs: &mut List<Nat>, x: Nat) → H.Answer {
-    xs = append(xs, [x]);
+    xs := append(xs, [x]);
     h.take(100)
 }
 

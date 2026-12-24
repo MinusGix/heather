@@ -134,7 +134,7 @@ fn push_if<A>(v: Vec<A>, x: A, fits: Bool) → Takes<Vec<A>> {
     if fits {
         Takes::done(Vec(items = append(v.items, [x]), room = v.room))
     } else {
-        let bigger = v.room + v.room + 4;
+        let bigger := v.room + v.room + 4;
         <- must(bigger);
         <- give_back(v.room);
         Takes::done(Vec(items = append(v.items, [x]), room = bigger))
@@ -295,7 +295,7 @@ fn inside<A>(p: Takes<A>) → Nat → Option<A> {
 
 fn in_arena<A>(size: Nat, p: Takes<A>) → Takes<Option<A>> {
     <- must(size);
-    let got = inside(p)(size);
+    let got := inside(p)(size);
     <- give_back(size);
     Takes::done(got)
 }
@@ -338,7 +338,7 @@ theorem map_in_does<A, B>(f: A → Takes<B>, g: A → B, same: (x: A) → value(
     match xs {
         Nil => Refl(),
         Cons(x, xs) with (ih) => {
-            let rest = λ(y: B) => Takes::bind(map_in(xs, f), λ(ys: List<B>) => Takes::done(Cons(y, ys)));
+            let rest := λ(y: B) => Takes::bind(map_in(xs, f), λ(ys: List<B>) => Takes::done(Cons(y, ys)));
             chain(value_bind(f(x), rest), chain(map_eq(value_next(rest), _, _, same(x)), chain(value_bind(map_in(xs, f), λ(ys: List<B>) => Takes::done(Cons(g(x), ys))), map_eq(value_next(λ(ys: List<B>) => Takes::done(Cons(g(x), ys))), _, _, ih))))
         }
     }
