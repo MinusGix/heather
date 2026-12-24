@@ -8,6 +8,7 @@ mod lend;
 pub use lend::Lends;
 mod bridge;
 pub mod derive_wire;
+mod format;
 mod decreases;
 mod tactics;
 mod plainer;
@@ -2125,6 +2126,7 @@ impl<'a> Elab<'a, '_> {
             }
             X::Nat(n) => (self.a.number(literal(self.ast[*n])?)?, Nat),
             X::Str(s) => return self.text(self.ast[*s], d),
+            X::Format(values, end) => return self.formatted(values, *end, d),
             X::Unary(s::Unary::Not, a) if let Some((class, method)) = self.module.operator("!") => {
                 return self.linked_call(class, method, [*a], d);
             }

@@ -7,7 +7,7 @@ import std::tactic::ground;
 
 fn confirm<L: Write, W: Write>(shop: &mut Logged<L, W>, order: Text) {
     shop.note(order);
-    shop.write(b"Thank you for " ++ order);
+    shop.write(f"Thank you for {order}");
 }
 
 fn serve<R: Read, L: Write, W: Write>(orders: &mut R, shop: &mut Logged<L, W>) {
@@ -38,7 +38,7 @@ fn Honest(order: List<Did>) → Sort {
     match order {
         Nil => Unit,
         Cons(did, before) => match did {
-            Did::sent(text) => (∃ item: Text, text = b"Thank you for " ++ item ∧ has(Did::logged(item), before)) ∧ Honest(before),
+            Did::sent(text) => (∃ item: Text, text = f"Thank you for {item}" ∧ has(Did::logged(item), before)) ∧ Honest(before),
             Did::logged(_) => Honest(before),
         },
     }

@@ -7,11 +7,7 @@ import std::tactic::bv_decide;
 import std::tactic::ground;
 
 fn complain<E: Write>(errors: &mut E, name: Text, why: Error) {
-    errors.write(b"cat: ");
-    errors.write(name);
-    errors.write(b": ");
-    errors.write(why.text);
-    errors.write(b"\n");
+    errors.write(f"cat: {name}: {why}\n");
 }
 
 // What went wrong on the way, if something did.
@@ -72,7 +68,7 @@ fn trouble<R: Fetch>(file: Pair<Text, Result<R, Error>>) → Option<Error> {
 fn complaint<R: Fetch>(file: Pair<Text, Result<R, Error>>) → Text {
     match trouble(file) {
         None => b"",
-        Some(why) => b"cat: " ++ file.fst ++ b": " ++ why.text ++ b"\n",
+        Some(why) => f"cat: {file.fst}: {why}\n",
     }
 }
 
@@ -91,8 +87,8 @@ theorem show_is<R: Fetch, D: Files<R>, O: Write>(disk: D, file: R, out: O): show
 theorem complain_adds<E: Writes>(errors: E, name: Text, why: Error): {
     let was := errors.text;
     complain(&mut errors, name, why);
-    errors.text = was ++ b"cat: " ++ name ++ b": " ++ why.text ++ b"\n"
-} { by ground(complain, E.adds(_, _), append_assoc) }
+    errors.text = was ++ f"cat: {name}: {why}\n"
+} { E.adds(errors, _) }
 
 theorem one_does<R: Fetch, D: Files<R>, O: Writes, E: Writes>(disk: D, name: Text, out: O, errors: E): {
     let shows := out.text;

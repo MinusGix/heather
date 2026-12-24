@@ -3,7 +3,6 @@ import std::world;
 import std::core::loop;
 import std::core::source;
 import std::data::list::list;
-import std::text::decimal;
 import std::num;
 import std::tactic::ground;
 
@@ -20,7 +19,7 @@ fn timed<C: Clock, R: Read, W: Write, E: Write>(clock: &mut C, from: &mut R, out
     let took := timed_copy(&mut from, &mut on);
     clock := on.clock;
     out := on.out;
-    errors.write(b"It took " ++ decimal(took / 1000000) ++ b" ms.\n");
+    errors.write(f"It took {took / 1000000} ms.\n");
 }
 
 theorem two_seconds: {

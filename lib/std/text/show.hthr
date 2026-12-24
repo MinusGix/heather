@@ -1,0 +1,52 @@
+// What a value looks like as text. `f"…"` puts it between other words:
+//
+//     errors.write(f"cat: {name}: {why}\n");
+//
+// is the same as `errors.write(b"cat: " ++ name ++ b": " ++ why.text ++ b"\n");`. In the braces
+// stands any expression whose type has an instance of `Show`. A brace is written twice, `{{`.
+export import std::world::text;
+import std::text::decimal;
+import std::num;
+import std::tactic::ground;
+
+class Show<A> { shown: A → Text }
+
+instance Show<Text> { shown := λ t => t }
+
+instance Show<Nat> { shown := decimal }
+
+instance<n: Nat> Show<BitVec(n)> { shown := λ w => decimal(w.toNat()) }
+
+fn Bool::text(b: Bool) → Text { if b { b"true" } else { b"false" } }
+
+instance Show<Bool> { shown := Bool::text }
+
+// # Another base, or a width
+//
+// `{n.hex(8)}` is a function like any other, and so there is no second language for it.
+
+fn hex_digit(d: Nat) → u8 { if d < 10 { BitVec::ofNat(d + 48, n := 8) } else { BitVec::ofNat(d + 87, n := 8) } }
+
+// The last digits of `n` in base 16, exactly `width` of them.
+fn Nat::hex(n, width: Nat) → Text {
+    match width {
+        0 => b"",
+        width + 1 => Nat::hex(n / 16, width) ++ [hex_digit(n % 16)],
+    }
+}
+
+theorem Nat::hex_len(n, width: Nat): len(n.hex(width)) = width {
+    match width {
+        0 => Refl(),
+        width + 1 => by ground(Nat::hex, Nat::hex_len(n / 16, width), len_append(_, _)),
+    }
+}
+
+fn BitVec::hex({ n: Nat }, w: BitVec(n), width: Nat) → Text { w.toNat().hex(width) }
+
+// At least `width` places, with the text on the right or on the left of them.
+fn Text::right(t: Text, width: Nat) → Text { replicate(width - len(t), b' ') ++ t }
+
+fn Text::left(t: Text, width: Nat) → Text { t ++ replicate(width - len(t), b' ') }
+
+theorem shown_in_hex: f"{48879.hex(8)}" = b"0000beef" { Refl() }

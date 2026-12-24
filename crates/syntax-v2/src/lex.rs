@@ -5,6 +5,8 @@ pub type Token = Node<Kind>;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     Ident, Nat, Str, Hole, Sort,
+    /// `f"…"` without a value, or its pieces: `f"…{`, `}…{` and `}…"`.
+    Format, FormatStart, FormatMiddle, FormatEnd,
     Import, Pub, Fn, Theorem, Axiom, Inductive, Coinductive, Mutual,
     Implicit, Inst, Mut, Let, Const, Var, Return, For, While,
     If, Else, Match, Corec, By, Namespace, Struct, Where,
@@ -75,6 +77,20 @@ fn string(chars: &mut std::str::Chars<'_>) -> Kind {
     }
 }
 
+/// A piece of `f"…"`, up to a value or up to the end. Two braces stand for one. The parser
+/// refuses a `}` that is alone.
+fn piece(chars: &mut std::str::Chars<'_>, value: Kind, end: Kind) -> Kind {
+    let mut escaped = false;
+    loop {
+        match chars.next() {
+            None | Some('\n' | '\r') => break Invalid,
+            Some('"') if !escaped => break end,
+            Some('{') if !take(chars, '{') => break value,
+            Some(c) => escaped = !escaped && c == '\\',
+        }
+    }
+}
+
 /// Skips whitespace and line comments. Invalid input stays in the token
 /// stream so ordinary declaration recovery also handles lexical errors.
 /// Sources must fit in a u32 byte offset.
@@ -85,8 +101,25 @@ pub fn lex(source: &str) -> Vec<Token> {
     let mut tokens = Vec::with_capacity((source.len() / 5 * 3).min(INITIAL_CAP) + 1);
     let mut chars = source.chars();
     let offset = |rest: &str| (source.len() - rest.len()) as u32;
+    // The values of `f"…"` around this place, with how many braces are open in each. A value
+    // ends with its line, so a missing `}` doesn't change how the next line reads.
+    let mut values: Vec<u32> = vec![];
     while let Some(c) = chars.next() {
         let start = offset(chars.as_str()) - c.len_utf8() as u32;
+        if let Some(open) = values.last_mut() {
+            match c {
+                '{' => *open += 1,
+                '}' if *open > 0 => *open -= 1,
+                '}' => {
+                    let kind = piece(&mut chars, FormatMiddle, FormatEnd);
+                    if kind != FormatMiddle { values.pop(); }
+                    tokens.push(Token { span: Span { start, end: offset(chars.as_str()) }, kind });
+                    continue
+                }
+                '\n' | '\r' => values.clear(),
+                _ => {}
+            }
+        }
         let kind = match c {
             ' ' | '\n' | '\t' | '\r' => continue,
             '(' => LParen, ')' => RParen, '{' => LBrace, '}' => RBrace,
@@ -107,6 +140,11 @@ pub fn lex(source: &str) -> Vec<Token> {
                 valid
             } => Str,
             'b' if take(&mut chars, '"') => string(&mut chars),
+            'f' if take(&mut chars, '"') => {
+                let kind = piece(&mut chars, FormatStart, Format);
+                if kind == FormatStart { values.push(0); }
+                kind
+            }
             // `Aᵀ` is the transpose of `A`, and not a name.
             c if c != 'ᵀ' && c.is_alphabetic() || c == '_' => {
                 let rest = chars.as_str();
