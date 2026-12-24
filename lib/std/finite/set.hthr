@@ -281,3 +281,18 @@ namespace FinSet<A: Compare> {
         ))
     }
 }
+
+// The numbers below `n`.
+fn FinSet::below(n: ℕ) → FinSet<ℕ> {
+    match n {
+        0 => FinSet::empty,
+        m + 1 with (rest) => FinSet::single(m) | rest
+    }
+}
+
+theorem FinSet::has_below(n, a: ℕ): (FinSet::below(n)).has(a) = true ↔ a < n {
+    match n {
+        0 => by ground(FinSet::has_empty(a)),
+        m + 1 with (ih) => by ground(ih, FinSet::has_union(FinSet::single(m), FinSet::below(m), a), FinSet::has_single(m, a), Compare::eq_bit(a, m))
+    }
+}
