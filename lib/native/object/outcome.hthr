@@ -133,7 +133,7 @@ namespace Native {
     // that each way to return gives back, the pairs of buffers that callers may not mix up
     // with the words that their test takes, its words of stack, and its code. Or a zero and the reason why there is none.
     fn outcome(tables: List<u8>, before: List<Placed>, guard: Bool, start: Nat, x: Part) → Nat {
-        let trial := λ(facts: Facts) => file_layout(Contents::mk(tables, append(before, [Placed::mk(x, guard, start, facts, Nil)])));
+        let trial := λ(facts: Facts) => file_layout(Contents::mk(tables, append(before, [Placed::mk(Nil, x, guard, start, facts, Nil)])));
         let own := own_summary((trial(Facts::mk(Nil, Nil, 0))).conv, (file_layout(Contents::mk(tables, before))).sums, x);
         let facts := Facts::mk(own.wrote, listed(len(x.f.ways))(own.back), 0);
         let o := trial(facts);
@@ -164,7 +164,7 @@ namespace Native {
     fn code_outcome(all: Contents, es: List<Export>) → Nat { 1 * as_number(file_code(all, es))(1) }
 
     // Nothing if `object` refuses the functions.
-    fn file_outcome(all: Contents, es: List<Export>) → Nat { 1 * as_number(if_there(Elf::object(file_code(all, es), functions(all, es)), Nil))(1) }
+    fn file_outcome(all: Contents, es: List<Export>) → Nat { 1 * as_number(if_there(Elf::object(file_code(all, es), names_inside(all, es), functions(all, es)), Nil))(1) }
 }
 
 namespace Elf {

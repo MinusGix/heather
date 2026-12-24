@@ -1297,12 +1297,25 @@ about 250 bytes: `lower_bound` (451 bytes, 19 million steps, half a second) is p
 | --- | --- | --- |
 | `Elf::read` | the format: a function that takes a file apart into sections and symbols, or refuses it | yes, it is the specification |
 | `Elf::Linked` | what a linker and a loader make of such a file | yes, an assumption about them |
-| `object` | writes the file from the code and the names, each with its place in it | no, `object_reads` says what `Elf::read` finds in it |
+| `object` | writes the file from the code and the names, for other files and for people, each with its place in it | no, `object_reads` says what `Elf::read` finds in it |
 | `Exported` | the claim about one function in the file | read it to know what you get |
 
 **The format is a reader, not a list of bytes.** `Elf::read` says what a file *means*, for any file that it accepts, and knows nothing of our writer. So the
 writer's theorem can't hold by both making the same mistake with a layout that only they share. The reader accepts only what it can explain: a file with
 relocations, or with a kind of section that isn't described, is refused. Accepting more later means describing more.
+
+**Some names are only for people.** The file also names what isn't exported, so that a debugger, a profiler or a disassembler can say where it is:
+
+```text
+0000000000000000 t tables                        the tables of constants, as data and not as code
+0000000000000010 t calls::odd::preconditions     tests the preconditions of `odd`
+000000000000001f t helper::mix                   a function that others call
+000000000000002d t calls::odd                    the code of `odd`, after the tests
+000000000000004a T odd                           what C calls: the tests, then the code
+```
+
+These are local symbols, which a linker uses for nothing. `Elf::read` lists them apart from the others (`Object::inside`), and `Linked` assumes nothing about them. So a wrong one can mislead a reader but not the theorem.
+A function without tests that is exported has only its exported name. The test that buffers are separate is `f::separate`, after the first function that needs it.
 
 **What the linker is assumed to do**, in words: each section that the program has in memory gets an address, its bytes are there, all of it is in the lower half of the
 addresses, and a global symbol's address is the start of its section plus the symbol's value. The code section holds what the thread may run (`Rights::Holds`).

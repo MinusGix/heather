@@ -32,6 +32,13 @@ impl Place {
         assert!(out.status.success(), "{program} {args:?}: {}\n{}{}", out.status, String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
         assert!(out.stderr.is_empty(), "{program} {args:?}: {}", String::from_utf8_lossy(&out.stderr));
     }
+    /// The names in an object file, sorted. `T` are those that other files can use.
+    fn symbols(&self, file: &str) -> Vec<String> {
+        let out = Command::new("nm").arg(file).current_dir(&self.0).output().unwrap();
+        let mut names: Vec<_> = String::from_utf8(out.stdout).unwrap().lines().map(|l| l[17..].to_owned()).collect();
+        names.sort();
+        names
+    }
 }
 impl Drop for Place { fn drop(&mut self) { let _ = fs::remove_dir_all(&self.0); } }
 
@@ -117,9 +124,11 @@ fn a_c_program_links_and_calls_proved_code() {
         assert!(out.status.success(), "{level} {layout}: {}\n{}", out.status, String::from_utf8_lossy(&out.stdout));
     }
     // The file asks for no stack that can run, and has nothing else in it.
-    let symbols = Command::new("nm").arg("found.o").current_dir(&at.0).output().unwrap();
-    let symbols = String::from_utf8(symbols.stdout).unwrap();
-    assert_eq!(symbols.lines().map(|l| l[17..].to_owned()).collect::<Vec<_>>(), ["T lower_bound", "T memchr", "T memcmp", "T sum"]);
+    let names = at.symbols("found.o");
+    let (shared, inside): (Vec<_>, Vec<_>) = names.iter().partition(|name| name.starts_with('T'));
+    assert_eq!(shared, ["T lower_bound", "T memchr", "T memcmp", "T sum"]);
+    let known: Vec<_> = ["lower_bound", "memchr", "memcmp"].iter().flat_map(|f| ["", "::preconditions"].map(|part| format!("t native::examples::buffers::{f}{part}"))).collect();
+    assert_eq!(inside, known.iter().collect::<Vec<_>>());
 
     // Anyone can check the proof again. It holds for these bytes only.
     assert!(at.ok(&["check", "--deny-axioms", "found.hthr"]).contains("found.hthr: checked "));
@@ -128,10 +137,10 @@ fn a_c_program_links_and_calls_proved_code() {
     let bytes: Vec<_> = proof[start..end].match_indices("\\x").map(|(i, _)| start + i + 2).collect();
     let object: Vec<_> = bytes.iter().map(|&i| u8::from_str_radix(&proof[i..i + 2], 16).unwrap()).collect();
     assert_eq!(object, fs::read(at.0.join("found.o")).unwrap());
-    // The first symbol's value: `sum` would start one byte later.
-    let byte = bytes[384 + 24 + 8];
-    assert_eq!(&proof[byte..byte + 2], "00");
-    at.write("wrong.hthr", &format!("{}01{}", &proof[..byte], &proof[byte + 2..]));
+    // `sum` is the first symbol for others, after `object[172]` rows, and would start one byte later.
+    let byte = bytes[384 + 24 * usize::from(object[172]) + 8];
+    let later = u8::from_str_radix(&proof[byte..byte + 2], 16).unwrap() + 1;
+    at.write("wrong.hthr", &format!("{}{later:02x}{}", &proof[..byte], &proof[byte + 2..]));
     let (good, said) = at.heather(&["check", "wrong.hthr"]);
     assert!(!good && said.contains("theorem file_right: "), "{said}");
 }
@@ -407,8 +416,10 @@ fn a_file_has_each_function_once() {
         .env("HEATHER_LIB_DIR", library).current_dir(&at.0).output().unwrap();
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let proof = at.read("proof.hthr");
-    let parts: Vec<_> = proof.split("Placed::mk(").skip(1).map(|rest| &rest[..rest.find(", ").unwrap()]).collect();
+    let parts: Vec<_> = proof.split("Placed::mk(").skip(1).map(|rest| rest.split(", ").nth(1).unwrap()).collect();
     assert_eq!(parts, ["helper::mix_native", "other::mix_native", "calls::fibonacci_native", "both_native", "helper::twice_native", "four_native", "far_native"].map(|n| format!("Native::part({n})")));
+    // A debugger can name the others, too.
+    assert_eq!(at.symbols("calls.o"), ["T both", "T far", "T fibonacci", "T four", "t helper::mix", "t helper::twice", "t other::stir"]);
     let header = at.read("calls.h");
     assert!(header.contains("Uses 48 bytes of stack") && header.contains("the stack that it uses depends on the arguments"), "{header}");
     at.run("cc", &["-std=c99", "-Wall", "-Wextra", "-Werror", "-O2", "caller.c", "calls.o", "-o", "caller"]);
@@ -558,6 +569,9 @@ fn buffers_and_tables_that_are_chosen_when_the_program_runs() {
     at.ok(&[&["build", "chosen.hthr", "--obj", "chosen.o", "--header", "chosen.h"], &exports[..]].concat());
     let count = fs::read(at.0.join("chosen.o")).unwrap().windows(3).filter(|w| *w == [5, 6, 255]).count();
     assert_eq!(count, 1);
+    // `odd` tests its precondition first, and its own code has another name.
+    let names = at.symbols("chosen.o");
+    assert!(["T odd", "t chosen::odd", "t chosen::odd::preconditions", "t tables"].iter().all(|name| names.iter().any(|n| n == name)), "{names:?}");
     for level in ["-O0", "-O2"] {
         at.run("cc", &["-std=c99", "-Wall", "-Wextra", "-Werror", level, "caller.c", "chosen.o", "-o", "caller"]);
         at.run("./caller", &[]);

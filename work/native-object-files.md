@@ -10,15 +10,17 @@ reviewed: 2026-12-24
 - The C path is gone, with its crates, commands and tests. `heather run` uses the same code and checks the same proof before it starts anything.
 - Preconditions that code can decide are tested at each call, and so is that a buffer that changes has no byte in common with another one. If a test fails, the program stops before anything changed. The theorem covers this for all calls. The rest is listed as assumed.
 - A test links `sum`, `memchr`, `memcmp` and `lower_bound` into C programs in three ways and compares them with plain C, also for empty buffers and for buffers that end at a page which can't be read. Others call one function of each shape, and make each kind of test fail.
+- A file names every routine and the tables for people, too: `gdb` stops at `helper::mix`, and `objdump` shows the tables as data. Nothing rests on these names.
 - A file has each routine once: the exported functions, what they call, and the tests. Each has a theorem of its own, and `file_there` joins them for the whole file.
 - A function that can't be compiled is refused by name and with the reason. So is a `spec fn`, and a file with an axiom.
+- There is one way to load imports, on demand, so an error is the error of the file: [[loading-on-demand-misses-facts]]. A refused `heather run` takes 0.85 seconds.
 - Small wrong files are refused, and a file with a symbol at the wrong place is proved to break the claim (`lib/native/examples/object.hthr`).
 
 - On cbb78ec7d, which has master 056263f41: `scripts/test` gives 1147 passed, 0 failed, 17 ignored, and the lints pass. All of `lib/` checks from an empty cache with `--deny-axioms`.
 
 ## Remaining
 - A file has one section, the code, with the tables of constants in front of it. There are no relocations.
-- Only exported functions have names in the file. A debugger shows no name for the other routines.
+- A debugger shows the names of all routines, but no lines of the source. There are no tables for unwinding (`.eh_frame`), so it guesses who called one.
 - A called function needs `register native` in Heather first, as the reader says.
 - A build of five functions takes 5.5 seconds, and `heather run` 1.8. Most of it is for loading the compiler's proofs: [[proof-loads-what-it-mentions]]. The first one of a user takes about a minute.
 - The program that `heather run` starts has no theorem of its own: [[executables-without-a-linker]], which says what is missing.
