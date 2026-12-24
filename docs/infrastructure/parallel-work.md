@@ -40,7 +40,7 @@ A small change in another area is fine if you say so in the commit. For a large 
 ## Order
 
 Object files, the kernel review, the scripts, the third step of the notation, and the designs of ownership and memory are in.
-`claude/next` holds what is being tested together before it goes to `master`: the optimizer.
+`claude/next` holds what is being tested together before it goes to `master`: the optimizer, and the functions on real numbers with their digits.
 
 1. The optimizer, then reader, outside world and memory, in whatever order they are tested. Machine code with tables of constants is in. Object files, more x86 instructions and matches that know their case are on `master`.
 2. Repairs to language features that the change of kernels lost. The editor, private instances, and a name that never means another declaration are in.
