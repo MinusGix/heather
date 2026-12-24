@@ -54,7 +54,7 @@ fn most(log: List<Ask>, c: Nat) → Nat {
 fn pages_for(c, n: Nat) → Nat { (n + (per_page(c) - 1)) / per_page(c) }
 
 // What the requests need, if `free(c)` blocks of class `c` can be had without a new page.
-fn need(free: Nat → Nat, log: List<Ask>) → Nat { sum(17, λ c => pages_for(c, most(log, c) - free(c))) }
+fn new_pages(free: Nat → Nat, log: List<Ask>) → Nat { sum(17, λ c => pages_for(c, most(log, c) - free(c))) }
 
 // Is there a request for more than a page?
 fn large(log: List<Ask>) → Bool {
@@ -118,12 +118,12 @@ theorem most_more(a: Ask, log: List<Ask>, c: Nat): most(log, c) <= most(Cons(a, 
 
 theorem less_left({ n, m, k: Nat }, more: n <= m): n - k <= m - k { by omega }
 
-theorem need_more(free: Nat → Nat, a: Ask, log: List<Ask>): need(free, log) <= need(free, Cons(a, log)) { sum_least(17, _, _, λ c h => more_pages(c, h, less_left(most_more(a, log, c)))) }
+theorem new_pages_more(free: Nat → Nat, a: Ask, log: List<Ask>): new_pages(free, log) <= new_pages(free, Cons(a, log)) { sum_least(17, _, _, λ c h => more_pages(c, h, less_left(most_more(a, log, c)))) }
 
-theorem need_longer(free: Nat → Nat, log, more: List<Ask>): need(free, log) <= need(free, append(more, log)) {
+theorem new_pages_longer(free: Nat → Nat, log, more: List<Ask>): new_pages(free, log) <= new_pages(free, append(more, log)) {
     match more {
         Nil => le_refl(_),
-        Cons(a, more) with (ih) => le_trans(_, _, _, ih, need_more(free, a, append(more, log)))
+        Cons(a, more) with (ih) => le_trans(_, _, _, ih, new_pages_more(free, a, append(more, log)))
     }
 }
 
@@ -333,7 +333,7 @@ theorem one_missing({ r, r0, s, s0, s1, a, m, u, v: Nat }, none: r = 0, all: r +
 
 namespace Tally({ count, first: Nat }, { start: Blocks() }, { log: List<Ask> }, { live: Blocks() }) {
     // Then there were fewer free pages at the start than the list needs.
-    theorem refused(t: Tally(count, first, start, log, live), n: Nat, full: Full(count, first, live, as_word(n))): free_pages(count, first, start) < need(free_of(count, start), Cons(Ask::took(n), log)) {
+    theorem refused(t: Tally(count, first, start, log, live), n: Nat, full: Full(count, first, live, as_word(n))): free_pages(count, first, start) < new_pages(free_of(count, start), Cons(Ask::took(n), log)) {
         let k := class_for(n);
         let P := pages_of(count, live);
         let more := λ(c: Nat) => P(c) + one(same(c, k));

@@ -41,6 +41,12 @@ theorem rows_low(count, r: Nat, some: 1 <= count, is: r = (count + 63) / 64): r 
 
 theorem row_covers(count, r, p: Nat, is: r = (count + 63) / 64, low: p < count): p < 64 * r { by omega }
 
+// Up to 44 pages, which are 176 KiB, the table fits in one.
+theorem small_table(count: Nat, some: 1 <= count, small: count <= 44): table_pages(count) = 1 {
+    have is: (8 * count + 136 + 18 * ((count + 63) / 64) + 511) / 512 = 1 := by omega;
+    is
+}
+
 theorem less_last({ a, b, c: Nat }, same: a = b, less: b <= c): a <= c { by omega }
 
 theorem end_in(count: Nat, some: 1 <= count): table_end(count) <= 512 * count {

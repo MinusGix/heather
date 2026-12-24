@@ -10,6 +10,7 @@ import self::blocks;
 import self::numbers;
 import self::pages;
 import self::right;
+import self::setup;
 import self::contract;
 import self::state;
 import self::needs;
@@ -32,7 +33,7 @@ namespace State({ count: u64 }) {
     fn spare(s: State(count), c: Nat) → Nat { free_of(count.toNat(), s.live, c) }
 
     // Too little for `log`: it asks for more than a page at once, or for more pages than are free.
-    fn Little(s: State(count), log: List<Ask>) → Sort { large(log) = true ∨ s.free() < need(s.spare, log) }
+    fn Little(s: State(count), log: List<Ask>) → Sort { large(log) = true ∨ s.free() < new_pages(s.spare, log) }
 
     theorem gave_tally(s: State(count), { s0: State(count) }, { log: List<Ask> }, t: Tally(count.toNat(), table_pages(count.toNat()), s0.live, log, s.live), b: Nat, old: List<u64>, had: s.block(b) = Some(old)): Tally(count.toNat(), table_pages(count.toNat()), s0.live, Cons(Ask::gave(len(old)), log), (s.give(b, len(old))).live) {
         have ⟨m, here, long⟩ := s.size_of_block(b, old, had);
@@ -69,7 +70,7 @@ namespace State({ count: u64 }) {
     theorem little_longer(s: State(count), log, more: List<Ask>, little: s.Little(log)): s.Little(append(more, log)) {
         match little {
             Inl(is) => Inl(large_longer(log, more, is)),
-            Inr(less) => Inr(lt_of_lt_of_le(_, _, _, less, need_longer(s.spare, log, more)))
+            Inr(less) => Inr(lt_of_lt_of_le(_, _, _, less, new_pages_longer(s.spare, log, more)))
         }
     }
 
@@ -97,9 +98,47 @@ namespace State({ count: u64 }) {
         match little {
             Inl(is) => Inl(is),
             Inr(less) => {
-                have needs: need(after.spare, log) = need(s.spare, log) := sum_same(17, _, _, λ c _ => cong(λ(n: Nat) => pages_for(c, most(log, c) - n), _, _, spare(c)));
-                Inr(eq_subst_r(λ(n: Nat) => n < need(s.spare, log), room, eq_subst_r(λ(n: Nat) => after.free() < n, needs, less)))
+                have needs: new_pages(after.spare, log) = new_pages(s.spare, log) := sum_same(17, _, _, λ c _ => cong(λ(n: Nat) => pages_for(c, most(log, c) - n), _, _, spare(c)));
+                Inr(eq_subst_r(λ(n: Nat) => n < new_pages(s.spare, log), room, eq_subst_r(λ(n: Nat) => after.free() < n, needs, less)))
             }
+        }
+    }
+}
+
+// # A new heap
+theorem zero_less(n: Nat): 0 = 0 - n { by omega }
+
+theorem none_yet({ x, m, first: Nat }, is: x = m - first, before: m < first): 0 + x = Succ(m) - first { by omega }
+
+theorem one_behind({ x, m, first: Nat }, is: x = m - first, after: first <= m): 1 + x = Succ(m) - first { by omega }
+
+theorem with_table({ f, n, m, count, first: Nat }, less: f < n, free: f = count - first, needs: n = m): count < first + m { by omega }
+
+theorem pages_behind(first: Nat): ∀ n: Nat, sum(n, λ p => one(leb(first, p))) = n - first {
+    λ n => match n {
+        Zero => zero_less(first),
+        Succ(m) with (ih) => match lt_or_ge(m, first) {
+            Inl(before) => trans(_, _, _, cong(λ(b: Bool) => one(b) + sum(m, λ p => one(leb(first, p))), _, _, leb_false(first, m, before)), none_yet(ih, before)),
+            Inr(after) => trans(_, _, _, cong(λ(b: Bool) => one(b) + sum(m, λ p => one(leb(first, p))), _, _, leb_true(first, m, after)), one_behind(ih, after))
+        }
+    }
+}
+
+namespace State({ count: u64 }) {
+    // Its pages are free, but for those of the table.
+    theorem new_free(words: List<u64>, room: 512 * count.toNat() <= len(words), region: Region(count)): (State::new(words, room, region)).free() = count.toNat() - table_pages(count.toNat()) { trans(_, _, _, sum_same(count.toNat(), _, _, λ p _ => cong(one, _, _, trans(_, _, _, cong(λ(o: Option<Nat>) => leb(table_pages(count.toNat()), p) && o.is_none(), _, _, nothing_kind(p)), Bool::and_true_r(_)))), pages_behind(table_pages(count.toNat()), count.toNat())) }
+
+    // And no class has a page.
+    theorem new_spare(words: List<u64>, room: 512 * count.toNat() <= len(words), region: Region(count), c: Nat): (State::new(words, room, region)).spare(c) = 0 { sum_none(count.toNat(), _, λ p _ => place_no(λ _ => None, c, p, cong(λ(o: Option<Nat>) => is_class(o, c), _, _, nothing_kind(p)))) }
+
+    // So for a new heap the need is a number that one can compute: the pages for `log` and those
+    // of the table.
+    theorem new_little(words: List<u64>, room: 512 * count.toNat() <= len(words), region: Region(count), log: List<Ask>, little: (State::new(words, room, region)).Little(log)): large(log) = true ∨ count.toNat() < table_pages(count.toNat()) + new_pages(λ _ => 0, log) {
+        let s := State::new(words, room, region);
+        have needs: new_pages(s.spare, log) = new_pages(λ _ => 0, log) := sum_same(17, _, _, λ c _ => cong(λ(n: Nat) => pages_for(c, most(log, c) - n), _, _, new_spare(words, room, region, c)));
+        match little {
+            Inl(is) => Inl(is),
+            Inr(less) => Inr(with_table(less, new_free(words, room, region), needs))
         }
     }
 }
