@@ -494,7 +494,7 @@ impl Module {
     pub fn extend_with(&mut self, ast: &s::Ast<'_>, accept: impl FnMut(Checked)) -> std::result::Result<(), Error> {
         let mut ast = Cow::Borrowed(ast);
         if ast.has_sections() { ast.to_mut().splice_sections(); }
-        if let Some((span, message)) = ast.unread() { return Err(Error { span, message: message.into(), .."unread form".into() }) }
+        if let Some((span, message)) = ast.unread() { return Err(Error { span, message, .."unread form".into() }) }
         self.extend_tree(&mut ast, accept)
     }
 
@@ -630,6 +630,7 @@ impl Module {
             if let Some(timed) = &mut timed {
                 timed.steps(scratch.arena.levels.steps() - steps.0, self.db.get_mut().steps.saturating_sub(steps.1));
             }
+            let result = result.and_then(|()| self.mark_spec(ast, root));
             self.scope.truncate(start);
             expansion.undo(ast);
             result.map_err(|e| e.at(ast[root].span))?;
