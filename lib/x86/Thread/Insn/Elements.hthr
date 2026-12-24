@@ -268,3 +268,74 @@ namespace Sees {
         }))))))))
     }
 }
+
+namespace Strings {
+    fn load(q: Regs, sz: Size, cx: Running, k: Nat) → Loc { List::map(Frames::place(cx.frames), Linear::span(at(q, sz, Gpr::rsi, k), Size::bytes(sz))) }
+
+    fn store(q: Regs, sz: Size, cx: Running, k: Nat) → Loc { List::map(Frames::place(cx.frames), Linear::span(at(q, sz, Gpr::rdi, k), Size::bytes(sz))) }
+}
+
+namespace Sees {
+    // A page fault keeps its kind where the model tells kinds of faults apart.
+    theorem page_fault<α>({ cx: Running }, { see: Seen }, { r: Regs }, { done: α → Sort }, e: Exception, h: PageFault(cx.own, e), code: Exception → Sem(α), same: (la: Linear, a: Access, c: PageFaultCause) → code(Exception::pageFault(la, a, c)) == Sem::raise(Exception::pageFault(la, a, c))): Sees(cx, see, r, done, code(e)) { eq_subst_r(|e: Exception| Sees(cx, see, r, done, code(e)), flip(h.what), eq_subst_r(|m: Sem(α)| Sees(cx, see, r, done, m), flip(same(h.la, Access::ofUser(h.kind), h.cause)), PageFault(la = h.la, kind = h.kind, cause = h.cause, what = Refl(), may = h.may))) }
+
+    theorem located({ cx: Running }, { see: Seen }, { r: Regs }, m: Sem(Loc), loc: Loc, h: Prog::Looks(cx.own, Frames::place(cx.frames), see, PageFault(cx.own), |x| x == (loc, r), m(cx.env, r))): Sees(cx, see, r, |l| l == loc, m) { Prog::looks_mono(|_, e| (map_eq(|x: Pair<Loc, Regs>| x.fst, _, _, e), map_eq(|x: Pair<Loc, Regs>| x.snd, _, _, e)), m(cx.env, r), h) }
+
+    theorem copy_source({ cx: Running }, { see: Seen }, op: StringOp, sz: Size, seg: Seg, zero: Act::flat(seg) == true, q: Regs, up: q.flags.df == false, k: Nat, from: Allows(cx.own, AccessKind::read, Strings::at(q, sz, Gpr::rsi, k), Size::bytes(sz))): Sees(cx, see, Regs::asUser(q), |l| l == Strings::load(q, sz, cx, k), StringInstr::copySource(Strings::wide(op, sz), seg, k)) {
+        let s = Strings::wide(op, sz);
+        then(_, Sem::attempt(StringInstr::source(s, seg, k)), attempted(StringInstr::source(s, seg, k), located(StringInstr::source(s, seg, k), Strings::load(q, sz, cx, k), Prog::looks_source(op, sz, seg, zero, q, up, k, from))), |x, h| match x generalizing (h) {
+            inr(loc) => pure(loc, h),
+            inl(e) => page_fault(e, h, |e| match e {
+                stackFault(code) => Sem::bind(Sem::whenShownIf(Choice::repMovsRaisesGp, StringInstr::repeats(s), Sem::raise(Exception::generalProtection(code))), |_| Sem::raise(Exception::stackFault(code))),
+                e => Sem::raise(e)
+            }, |_, _, _| Refl())
+        })
+    }
+}
+
+namespace Sees {
+    theorem target({ cx: Running }, { see: Seen }, op: StringOp, sz: Size, kind: AccessKind, q: Regs, up: q.flags.df == false, k: Nat, to: Allows(cx.own, kind, Strings::at(q, sz, Gpr::rdi, k), Size::bytes(sz))): Sees(cx, see, Regs::asUser(q), |l| l == Strings::store(q, sz, cx, k), StringInstr::target(Strings::wide(op, sz), kind, k)) { located(StringInstr::target(Strings::wide(op, sz), kind, k), Strings::store(q, sz, cx, k), Prog::looks_target(op, sz, kind, q, up, k, to)) }
+
+    theorem copy_target({ cx: Running }, { see: Seen }, op: StringOp, sz: Size, seg: Seg, zero: Act::flat(seg) == true, q: Regs, up: q.flags.df == false, k: Nat, from: Allows(cx.own, AccessKind::read, Strings::at(q, sz, Gpr::rsi, k), Size::bytes(sz)), to: Allows(cx.own, AccessKind::write, Strings::at(q, sz, Gpr::rdi, k), Size::bytes(sz))): Sees(cx, see, Regs::asUser(q), |l| l == Strings::store(q, sz, cx, k), StringInstr::copyTarget(Strings::wide(op, sz), seg, k)) {
+        let s = Strings::wide(op, sz);
+        let user = Regs::asUser(q);
+        let source: Sem(Unit) = Sem::void(StringInstr::copySource(s, seg, k));
+        have nothing: Sees(cx, see, user, |_| Unit, Sem::pure(())) = ((), Refl());
+        have source': Sees(cx, see, user, |_| Unit, source) = then(|_| Sem::pure(()), StringInstr::copySource(s, seg, k), copy_source(op, sz, seg, zero, q, up, k, from), |_, _| nothing);
+        have first: Sees(cx, see, user, |_| Unit, Sem::unlessShown(Choice::repTargetFaultsFirst, source)) = shown(Choice::repTargetFaultsFirst, |b| Sem::when(! b, source), |b| match b {
+            true => nothing,
+            false => source'
+        });
+        beforeFault(StringInstr::target(s, AccessKind::write, k), Sem::unlessShown(Choice::repTargetFaultsFirst, source), target(op, sz, AccessKind::write, q, up, k, to), first)
+    }
+}
+
+namespace Sees {
+    theorem par({ cx: Running }, { see: Seen }, { r: Regs }, { left, right: Loc → Sort }, order: Choice, x, y: Sem(Loc), h: Sees(cx, see, r, left, x), g: Sees(cx, see, r, right, y)): Sees(cx, see, r, |p: Pair<Loc, Loc>| Pair<left(p.fst), right(p.snd)>, Sem::parUnder(order, x, y)) { Prog::looks_parUnder(order, x, y, cx.env, r, Prog::looks_mono(|_, k| k.fst, x(cx.env, r), h), Prog::looks_mono(|_, k| k.fst, y(cx.env, r), g)) }
+
+    // One element of a copy: the model finds its places, and will load and store it.
+    theorem copied({ cx: Running }, { see: Seen }, apart: Frames::Apart(cx.own, cx.frames), t: Times, sz: Size, seg: Seg, zero: Act::flat(seg) == true, q: Regs, up: q.flags.df == false, word: Nat → Bits(Size::bits(sz)), k: Nat, h: Strings::Copies(cx, see, q, sz, word, k)): Sees(cx, see, Regs::asUser(q), |m| Job::Move(_, Strings::job(q, sz, word), cx.own, Frames::place(cx.frames), see, k, m), StringInstr::copy(Strings::wide(StringOp::movs(seg, t), sz), seg, k)) {
+        let op = StringOp::movs(seg, t);
+        let s = Strings::wide(op, sz);
+        let user = Regs::asUser(q);
+        let D = |p: Pair<Loc, Loc>| Pair<p.fst == Strings::load(q, sz, cx, k), p.snd == Strings::store(q, sz, cx, k)>;
+        let Mine = |m: DataMove(Size::bits(sz))| Job::Move(_, Strings::job(q, sz, word), cx.own, Frames::place(cx.frames), see, k, m);
+        let find: Sem(Pair<Loc, Loc>) = if StringInstr::single(s) { ReadWrite::locateBoth(StringInstr::copySource(s, seg, k), StringInstr::target(s, AccessKind::write, k)) } else { Sem::par(StringInstr::copySource(s, seg, k), StringInstr::copyTarget(s, seg, k)) };
+        have found: Sees(cx, see, user, D, find) = match t {
+            once => par(Choice::laterFaultFirst, _, _, copy_source(StringOp::movs(seg, Times::once), sz, seg, zero, q, up, k, h.from), target(StringOp::movs(seg, Times::once), sz, AccessKind::write, q, up, k, h.to)),
+            counted => par(Choice::accessesReorder, _, _, copy_source(StringOp::movs(seg, Times::counted), sz, seg, zero, q, up, k, h.from), copy_target(StringOp::movs(seg, Times::counted), sz, seg, zero, q, up, k, h.from, h.to))
+        };
+        then(_, find, found, |locs, at| then(_, StringInstr::aliased(s, seg, k, locs.fst), eq_subst_r(|l: Loc| Sees(cx, see, user, |b| b == false, StringInstr::aliased(s, seg, k, l)), flip(at.fst), aliased(apart, op, sz, seg, zero, q, up, word, k, h)), |b, e| match b generalizing (e) {
+            true => impossible_tf(e),
+            false => pure(done := Mine, DataMove(src = MoveSource::memory(locs.fst), dst = locs.snd), Job::Move(src = (at.fst, h.source), dst = at.snd))
+        }))
+    }
+
+    // One element of a fill.
+    theorem filled({ cx: Running }, { see: Seen }, t: Times, sz: Size, q: Regs, up: q.flags.df == false, k: Nat, to: Allows(cx.own, AccessKind::write, Strings::at(q, sz, Gpr::rdi, k), Size::bytes(sz))): Sees(cx, see, Regs::asUser(q), |m| Job::Move(_, Strings::job(q, sz, |_| Bits::zext(Size::bits(sz), Table::get(q.gpr, Gpr::rax))), cx.own, Frames::place(cx.frames), see, k, m), StringInstr::fill(Strings::wide(StringOp::stos(t), sz), k)) {
+        let x = Bits::zext(Size::bits(sz), Table::get(q.gpr, Gpr::rax));
+        let Mine = |m: DataMove(Size::bits(sz))| Job::Move(_, Strings::job(q, sz, |_| x), cx.own, Frames::place(cx.frames), see, k, m);
+        have found: Sees(cx, see, Regs::asUser(q), Mine, Sem::bind(StringInstr::target(Strings::wide(StringOp::stos(t), sz), AccessKind::write, k), |l| Sem::pure(DataMove(src = MoveSource::value(x), dst = l)))) = then(_, _, target(StringOp::stos(t), sz, AccessKind::write, q, up, k, to), |l, e| pure(done := Mine, DataMove(src = MoveSource::value(x), dst = l), Job::Move(src = Refl(), dst = e)));
+        found
+    }
+}
