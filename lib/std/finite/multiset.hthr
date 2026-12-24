@@ -12,6 +12,7 @@
 // `count_add`, `count_sub` and the others.
 export import self::sorted;
 import std::core::condition;
+import std::core::loop;
 import std::num::operators;
 import std::tactic::ground;
 
@@ -130,7 +131,7 @@ namespace Multiset<A: Compare> {
         ext(λ a => by ground(count_add(m + n, k, a), count_add(m, n, a), count_add(m, n + k, a), count_add(n, k, a)))
     }
 
-    theorem add_left_comm(m, n, k: Multiset<A>): m + (n + k) = n + (m + k) { trans(_, _, _, sym(_, _, add_assoc(m, n, k)), trans(_, _, _, by rw(add_comm(m, n)), add_assoc(n, m, k))) }
+    theorem add_left_comm(m, n, k: Multiset<A>): m + (n + k) = n + (m + k) { chain(flip(add_assoc(m, n, k)), chain(by rw(add_comm(m, n)), add_assoc(n, m, k))) }
 
     theorem empty_add(m: Multiset<A>): empty + m = m { ext(λ a => count_add(empty, m, a)) }
 
