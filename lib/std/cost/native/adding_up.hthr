@@ -1,0 +1,163 @@
+// Reading a list from one end to the other, on a machine that has a cache.
+//
+// Memory comes in lines of 64 bytes, and a word that lies in the line that was used last is there
+// at once. `add_up` reads `n` words of 4 bytes, one after the other, so 16 of them are in a line:
+//
+//     word    0   1   2  …  15  16  17  …
+//     costs 200   4   4  …   4 200   4  …
+//
+// The machine is `memory`: it remembers the last line, and a load or store costs 4 there and 200
+// elsewhere. There are two theorems about it, and both are about any start: what was read before,
+// and where the list is, inside of a line too.
+//
+//     inferred     add_up::native.cost_le(memory, λ xs n _ => 200 * n)
+//     by hand      add_up::native.cost_le(memory, λ xs n _ => 4 * n + 196 * (n / 16 + 2))
+//
+// For the first, each load costs what it costs at worst, and the loop counts up, so nobody has
+// to say anything. For the second, one says what the words from `i` on cost, `to_read`: 4 for
+// each, and 196 for each line that begins. What has to be shown is that a round costs no more
+// than it takes away from that (`read_one`).
+//
+// What `memory` leaves out: a processor remembers many lines and not one, and fetches the next
+// line before it is asked for. With both of these fewer loads are far away. A word can also lie in
+// two lines, if the list doesn't begin at a multiple of 4, and then it needs both.
+import self::function;
+import self::loops;
+import self::model;
+import self::time;
+import std::algebra;
+import std::core;
+import std::core::loop;
+import std::cost::run;
+import std::num;
+import std::num::facts;
+import std::word;
+import native::code;
+import native::forms;
+import native::native;
+import native::op;
+import native::program;
+import native::scope;
+import native::table;
+import native::value;
+
+fn add_up(xs: List<u32>, n: u64, fits: n.toNat() <= len(xs)) → u32 {
+    let mut sum: u32 = 0;
+    for i in n {
+        sum := sum + xs[i];
+    }
+    sum
+}
+
+fn add_up::native → Native(add_up) { by read }
+
+namespace Native {
+    // A load or store of a word takes 4 cycles if it is in the same 64 bytes as the one before it,
+    // and 200 if not. Nothing else costs anything.
+    fn far(last: Option<ℕ>, line: ℕ) → ℕ {
+        match last {
+            None => 1,
+            Some(n) => if n = line { 0 } else { 1 },
+        }
+    }
+
+    fn touch(last: Option<ℕ>, line: ℕ) → Pair<Option<ℕ>, ℕ> { (Some(line), 4 + 196 * far(last, line)) }
+
+    fn line_of(w: Width, from: ℕ → ℕ, i: u64) → ℕ { (from(0) + bytes(w) * i.toNat()) / 64 }
+
+    fn memory → CostModel<Option<ℕ>> {
+        CostModel {
+            step: λ last o from => match o {
+                load(w) => λ v => touch(last, line_of(w, from, v.snd.fst)),
+                store(w) => λ v => touch(last, line_of(w, from, v.snd.fst)),
+                _ => λ _ => (last, 0),
+            },
+            test: 0,
+            constant: λ _ => 0
+        }
+    }
+
+    // ## Inferred
+    // Each load and store as if it were far away.
+    fn all_far → Prices {
+        Prices {
+            op: λ o => match o {
+                load(_) => 200,
+                store(_) => 200,
+                _ => 0,
+            },
+            test: 0
+        }
+    }
+
+    theorem far_one(last: Option<ℕ>, line: ℕ): far(last, line) <= 1 {
+        match last {
+            None => le_refl(1),
+            Some(n) => either_case((n = line), λ f => f <= 1, Refl(), λ _ => (by omega: 0 <= 1), λ _ => le_refl(1)),
+        }
+    }
+
+    theorem touch_below(last: Option<ℕ>, line: ℕ): (touch(last, line)).snd <= 200 {
+        let one := far_one(last, line);
+        (by omega: 4 + 196 * far(last, line) <= 200)
+    }
+
+    theorem memory_below: Below(memory, all_far) {
+        Below {
+            op: λ last o from => match o {
+                load(_) => λ v => touch_below(_, _),
+                store(_) => λ v => touch_below(_, _),
+                _ => λ _ => le_refl(0),
+            },
+            test: le_refl(0)
+        }
+    }
+
+    theorem add_up_inferred: add_up::native.cost_le(memory, λ xs n _ => 200 * n.toNat()) { add_up::native.cost_by_prices(memory_below, add_up::native.time_counted(Refl())) }
+
+    // ## By hand
+    // The 64 bytes that word `i` of a list of `u32` is in.
+    fn line(from, i: ℕ) → ℕ { (from + 4 * i) / 64 }
+
+    // What the words from `i` on cost at most: 4 for each, and 196 for each line that begins.
+    fn to_read(from, n: ℕ, last: Option<ℕ>, i: ℕ) → ℕ { 4 * (n - i) + 196 * (line(from, n) + far(last, line(from, i)) - line(from, i)) }
+
+    theorem same_or_next(x, y: ℕ, h: y = x + 4): x / 64 <= y / 64 ∧ y / 64 <= x / 64 + 1 { ⟨by omega, by omega⟩ }
+
+    theorem line_below(x, y: ℕ, h: x <= y): x / 64 <= y / 64 { by omega }
+
+    // After a word of line `a`, only the next line is far away.
+    theorem far_once(a, b: ℕ, h: a <= b): a + far(Some(a), b) <= b { either_case((a = b), λ f => a + f <= b, Refl(), λ is => (by omega: a + 0 <= b), λ no => (by omega: a + 1 <= b)) }
+
+    // `f` is 1 if word `i` is far away, and `g` if the one after it is.
+    theorem one_less(n, i, k, total, a, b, c, f, g: ℕ, below: i < n, up: a <= b, inside: b <= c, again: a + g <= b, h: k + (4 * (n - i) + 196 * (c + f - a)) <= total):
+        k + (4 + 196 * f) + (4 * (n - (i + 1)) + 196 * (c + g - b)) <= total
+    {
+        by omega
+    }
+
+    theorem read_one(from, n: ℕ, last: Option<ℕ>, i, j, k, total: ℕ, below: i < n, up: j = i + 1, h: k + to_read(from, n, last, i) <= total): k + (4 + 196 * far(last, line(from, i))) + to_read(from, n, Some(line(from, i)), j) <= total {
+        rw(up);
+        let on := same_or_next(from + 4 * i, from + 4 * (i + 1), by omega);
+        one_less(n, i, k, total, _, _, _, _, _, below, on.left, line_below(_, _, (by omega: from + 4 * (i + 1) <= from + 4 * n)), far_once(_, _, on.left), h)
+    }
+
+    theorem in_all(n, start, end, f: ℕ, one: f <= 1, all: end / 64 <= start / 64 + n / 16 + 1): 4 * n + 196 * (end / 64 + f - start / 64) <= 4 * n + 196 * (n / 16 + 2) { by omega }
+
+    theorem few_lines(from, n: ℕ, last: Option<ℕ>): to_read(from, n, last, 0) <= 4 * n + 196 * (n / 16 + 2) { in_all(n, _, _, _, far_one(last, _), (by omega: (from + 4 * n) / 64 <= (from + 4 * 0) / 64 + n / 16 + 1)) }
+
+    theorem next_number(i, n: u64, on: i.unsigned_lt_bit(n) = true): (i + 1).toNat() = i.toNat() + 1 {
+        let below := is_below(on);
+        by omega
+    }
+
+    theorem at_most_all({ k, left, total, most: ℕ }, h: k + left <= total, g: total <= most): k <= most { by omega }
+
+    // 16 words are in a line, and the first and the last line may have fewer.
+    theorem add_up_near: add_up::native.cost_le(memory, λ xs n _ => 4 * n.toNat() + 196 * (n.toNat() / 16 + 2)) {
+        add_up::native.cost_by(
+            λ xs _ n _ fits D calls clock under from s =>
+                ⟨λ _ last i sum => to_read(from(0), n.toNat(), last, i.toNat()), λ _ last k i sum so => ⟨λ go => read_one(from(0), n.toNat(), last, i.toNat(), (i + 1).toNat(), k, to_read(from(0), n.toNat(), s, 0), is_below(go), next_number(i, n, go), so), λ stop => at_most_all(so, few_lines(from(0), n.toNat(), s))⟩⟩
+        )
+    }
+}

@@ -43,7 +43,7 @@ namespace Native {
                 0 => Refl(),
                 _ + 1 => Refl(),
             },
-            Some(_) => Refl(),
+            Some(m) => mapped(λ x => x * n, added_is(m, once)),
         }
     }
 
@@ -65,7 +65,7 @@ namespace Native {
     theorem total_amount(once: ℕ, loops: Option<ℕ>): total(once, loops) = amount(loops) + once {
         match loops {
             None => Refl(),
-            Some(_) => Refl(),
+            Some(m) => added_is(m, once),
         }
     }
 

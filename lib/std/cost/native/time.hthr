@@ -50,6 +50,21 @@ namespace Native {
         }
     }
 
+    // `m + n`, which computes to `m` if `n` is 0. A bound has no `+ 0` in it, and no goal has.
+    fn added(m, n: ℕ) → ℕ {
+        match n {
+            0 => m,
+            _ + 1 => m + n,
+        }
+    }
+
+    theorem added_is(m, n: ℕ): added(m, n) = m + n {
+        match n {
+            0 => (by omega: m = m + 0),
+            _ + 1 => Refl(),
+        }
+    }
+
     // How long each call takes.
     fn Clock(D: Does()) → Sort { ∀ f: Routine, ∀ v: Vals(f.params), ∀ x: Left(f.ways), D(f, v, x) → ℕ }
 

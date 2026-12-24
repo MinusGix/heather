@@ -99,14 +99,14 @@ namespace Native {
                 0 => None,
                 _ + 1 => Some(once * n),
             },
-            Some(m) => Some((m + once) * n),
+            Some(m) => Some(added(m, once) * n),
         }
     }
 
     fn total(once: ℕ, loops: Option<ℕ>) → ℕ {
         match loops {
             None => once,
-            Some(n) => n + once,
+            Some(n) => added(n, once),
         }
     }
 
