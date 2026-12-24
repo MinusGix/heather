@@ -257,10 +257,13 @@ namespace Places {
             }
         }
 
-        // What is stored around the place in `a` may be used.
-        fn may_around(k: Nat, p: Known, a: Nat) → Bool { all_of(homes(k, near_of(reg_row(k, p, a))), |i| Bool::and(is_mine(row_at(p.rows, i)), not_twice(row_at(p.rows, i), i))) }
+        // An `&` may not turn into an `&mut` because a routine says so.
+        fn keeps_kind(was, says: Kind) → Bool { le_bit(only_reads(was), only_reads(says)) }
 
-        fn lent_mine(k: Nat, p: Known, g: Signature, c: Call) → Bool { every(count(c), |j| Bool::or(Bool::not(is_mine(row_at(g.start.rows, j))), from_arg(arg(c.lent, j), true, may_around(k, p)))) }
+        // What is stored around the place in `a` may be used, as references of the kind `says`.
+        fn may_around(k: Nat, p: Known, says: Kind, a: Nat) → Bool { all_of(homes(k, near_of(reg_row(k, p, a))), |i| Bool::and(is_mine(row_at(p.rows, i)), Bool::and(not_twice(row_at(p.rows, i), i), keeps_kind(kind_in(row_at(p.rows, i)), says)))) }
+
+        fn lent_mine(k: Nat, p: Known, g: Signature, c: Call) → Bool { every(count(c), |j| Bool::or(Bool::not(is_mine(row_at(g.start.rows, j))), from_arg(arg(c.lent, j), true, may_around(k, p, kind_in(row_at(g.start.rows, j)))))) }
 
         fn gets(k: Nat, p: Known, g: Signature, c: Call) → Bool { Bool::and(same(count(c), g.count), Bool::and(lent_mine(k, p, g, c), tells(g.count, names_in(g.count, g.start), what(g.count, g.start), lifted(k, what(k, p), c), from_itself(g.count, g.start)))) }
 
@@ -312,7 +315,7 @@ namespace Places {
             first_why(|r| or_why(there(row_at(rows, n(r))), Why::ended(r)), sent_regs(c, open))
         }
 
-        fn no_call(k: Nat, firm: Nat → Bool, ways: Nat → Way, p: Known, g: Signature, c: Call) → Option<Why> { first_of(first_why(is_stale(k, p), append(c.lent, c.passed)), first_of(first_overlap(what(k, p), c.lent)(fixed_in(g)), first_of(first_constant(k, p, c.lent)(fixed_in(g)), first_of(or_why(keeps_firm(k, what(k, p), c, fixed_in(g), |j| is_fixed(ways(j))), Why::asks(c)), first_of(first_why(is_ended(k, p), sent_regs(c, open_in(g))), first_of(sent_ends(k, p, open_in(g), c), first_of(or_why(gets(k, p, g, c), Why::asks(c)), first_of(or_why(keeps_firm(k, what(k, p), c, firm_of(g), firm), Why::unsteady(c)), first_of(or_why(Bool::or(g.empty, goes_along(k, what(k, p), c)), Why::escapes(c)), first_twice(c.back)))))))))) }
+        fn no_call(k: Nat, firm: Nat → Bool, ways: Nat → Way, p: Known, g: Signature, c: Call) → Option<Why> { first_of(first_why(is_stale(k, p), append(c.lent, c.passed)), first_of(first_overlap(what(k, p), c.lent)(fixed_in(g)), first_of(first_constant(k, p, c.lent)(fixed_in(g)), first_of(or_why(keeps_firm(k, what(k, p), c, fixed_in(g), |j| is_fixed(ways(j))), Why::asks(c)), first_of(first_why(is_ended(k, p), sent_regs(c, open_in(g))), first_of(sent_ends(k, p, open_in(g), c), first_of(or_why(gets(k, p, g, c), Why::asks(c)), first_of(or_why(keeps_firm(k, what(k, p), c, firm_of(g), firm), Why::unsteady(c)), first_of(or_why(Bool::or(g.empty, goes_along(k, what(k, p), c)), Why::escapes(c)), first_of(first_twice(c.back), first_constant(k, p, c.passed)(|r| only_reads(kind_in(reg_row(g.count, g.start, r)))))))))))))) }
 
         // # Two ways that meet
         // `t` is what was known where the ways part. A register that has the same name from before in
@@ -553,12 +556,14 @@ namespace Places {
         // ## The end
         fn is_from(k: Nat, p: Known, x, y: Name) → Bool { from_arg(number(k, name_there(now(p), y)), false, |j| (about(near_of(row_named(k, p, x)), j)).up) }
 
-        // Whose turn it is: what `a` has left, `b` has too, and it was taken from no more.
+        // Whose turn it is: what `a` has left, `b` has too. It was taken from no more, and
+        // is an `&mut` only if it is one in `b`.
         // `b` has `h` owners, and `k` of them are those of `a`.
         fn turn_kept(k, h, n: Nat, a, b: Known) → Bool {
             every(n, |i| {
                 let x = name(k, i);
-                Bool::and(le_bit(is_mine(row_named(k, a, x)), is_mine(row_named(h, b, x))), every(n, |j| Bool::or(same(i, j), le_bit(is_from(h, b, x, name(k, j)), is_from(k, a, x, name(k, j))))))
+                let mine = is_mine(row_named(k, a, x));
+                Bool::and(le_bit(mine, is_mine(row_named(h, b, x))), Bool::and(every(n, |j| Bool::or(same(i, j), le_bit(is_from(h, b, x, name(k, j)), is_from(k, a, x, name(k, j))))), Bool::or(Bool::not(mine), keeps_kind(kind_in(row_named(h, b, x)), kind_in(row_named(k, a, x))))))
             })
         }
 

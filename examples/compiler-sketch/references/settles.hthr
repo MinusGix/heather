@@ -1246,7 +1246,7 @@ namespace Places {
             }
         }
 
-        theorem fair_call(k: Nat, firm: Nat → Bool, ways: Nat → Way, p: Known, g: Signature, c: Call): All_fair(no_call(k, firm, ways, p, g, c)) { fair_first(_, _, fair_each(is_stale(k, p), fair_stale(k, p), _), fair_first(_, _, fair_overlap(_, c.lent)(_), fair_first(_, _, fair_constant(k, p, c.lent)(_), fair_first(_, _, fair_or(_, Why::asks(c), ()), fair_first(_, _, fair_each(is_ended(k, p), fair_ended(k, p), _), fair_first(_, _, fair_each(_, |r| fair_or(_, Why::ended(r), ()), _), fair_first(_, _, fair_or(_, Why::asks(c), ()), fair_first(_, _, fair_or(_, Why::unsteady(c), ()), fair_first(_, _, fair_or(_, Why::escapes(c), ()), fair_twice(c.back)))))))))) }
+        theorem fair_call(k: Nat, firm: Nat → Bool, ways: Nat → Way, p: Known, g: Signature, c: Call): All_fair(no_call(k, firm, ways, p, g, c)) { fair_first(_, _, fair_each(is_stale(k, p), fair_stale(k, p), _), fair_first(_, _, fair_overlap(_, c.lent)(_), fair_first(_, _, fair_constant(k, p, c.lent)(_), fair_first(_, _, fair_or(_, Why::asks(c), ()), fair_first(_, _, fair_each(is_ended(k, p), fair_ended(k, p), _), fair_first(_, _, fair_each(_, |r| fair_or(_, Why::ended(r), ()), _), fair_first(_, _, fair_or(_, Why::asks(c), ()), fair_first(_, _, fair_or(_, Why::unsteady(c), ()), fair_first(_, _, fair_or(_, Why::escapes(c), ()), fair_first(_, _, fair_twice(c.back), fair_constant(k, p, c.passed)(_))))))))))) }
 
         // ## What the check finds
         fn Exit_within(P: Source → Sort, o: Option<Known>) → Sort {

@@ -661,7 +661,15 @@ namespace Places {
             }
         }
 
-        theorem checked_call({ k: Nat }, { s0: State }, { p: Known }, { s: State }, { m: Machine }, { at_: Path() → Adr }, F: Fine(k, p), firm: Nat → Bool, ways: Nat → Way, w: World(k, begun(ways, s0), what(k, p), s, m, at_), c: Call, g: Signature, no: Nameless(g.count, g.start.rows), E: Fine(g.count, g.finish), ok: no_call(k, firm, ways, p, g, c) == None, sent: Sent(g.empty, c, s), D: State → State → Sort, A: Machine → Machine → Sort, good: Keeps_to(g, D, A), u: State, run: D(Places::enter(c, s))(u)): Went(k, begun(ways, s0), firm, what(k, do_call(k, p, g, c)), s, m, at_, Places::leave(c, s, u), |x| Exists<Machine>(|v| Pair<A(enter_machine(c, m))(v), x == leave_machine(c, m, v)>)) {
+        // What a call that passes comes to: the routine at its end, seen from the caller.
+        struct Called_right(k: Nat, s0: Start, p: Known, s: State, m: Machine, at_: Path() → Adr, c: Call, g: Signature, u: State, A: Machine → Machine → Sort) {
+            machine: Machine,
+            to: Path() → Adr,
+            acts: A(enter_machine(c, m))(machine),
+            done: Done(k, s0, what(k, p), s, m, at_, c, leaves(k, p, g, c), firm_of(g), fixed_in(g), u, machine, to)
+        }
+
+        theorem call_done({ k: Nat }, { s0: State }, { p: Known }, { s: State }, { m: Machine }, { at_: Path() → Adr }, F: Fine(k, p), firm: Nat → Bool, ways: Nat → Way, w: World(k, begun(ways, s0), what(k, p), s, m, at_), c: Call, g: Signature, no: Nameless(g.count, g.start.rows), E: Fine(g.count, g.finish), ok: no_call(k, firm, ways, p, g, c) == None, sent: Sent(g.empty, c, s), D: State → State → Sort, A: Machine → Machine → Sort, good: Keeps_to(g, D, A), u: State, run: D(Places::enter(c, s))(u)): Called_right(k, begun(ways, s0), p, s, m, at_, c, g, u, A) {
             let T = call_tests(k, firm, ways, p, g, c, ok);
             let f = what(k, p);
             let fit = Places::sent_right(w, c, all_use(f, c.lent, T.lent), g.empty, sent, T.along_);
@@ -669,8 +677,12 @@ namespace Places {
             let stays_ = still_fixed(k, f, c, fixed_in(g), _, T.fixed_);
             let inside_ = world_weaker(start_told(g, lifted(k, f, c), no, |_, _| Refl(), T.tells_), along(|n: Nat| World(n, Start::mk(Places::enter(c, s), fixed_in(g)), lifted(k, f, c), Places::enter(c, s), enter_machine(c, m), |q| at_(outer(spots(s, c))(q))), T.many, enter_right(w, c, lend, fit, |i, j, a, low, yes, e| stays_(i, j, a, low, yes, e))));
             let went = along(|n: Nat| Went(n, Start::mk(Places::enter(c, s), fixed_in(g)), firm_of(g), what(n, g.finish), Places::enter(c, s), enter_machine(c, m), |q| at_(outer(spots(s, c))(q)), u, A(enter_machine(c, m))), flip(T.many), good(_, _, _, inside_, along(|n: Nat| Owned(n, Places::enter(c, s)), T.many, enter_owned(c, s)), u, run));
-            let done = done_believed(leaves_less(F, g, E, firm, ways, c, ok), Done::mk(w, lend, fit, |j, yes| or_left_(_, _, yes), |i, j, a, low, yes, e| stays_(i, j, a, low, yes, e), went.world, went.kept));
-            Went::mk(leave_machine(c, m, went.machine), Layout(done), ⟨went.machine, (went.acts, Refl())⟩, world_weaker((do_call_right(F, g, E, firm, ways, c, ok)).less, back_right(done)), kept_back(done, firm, T.firm_))
+            Called_right::mk(went.machine, went.to, went.acts, done_believed(leaves_less(F, g, E, firm, ways, c, ok), Done::mk(w, lend, fit, |j, yes| or_left_(_, _, yes), |i, j, a, low, yes, e| stays_(i, j, a, low, yes, e), went.world, went.kept)))
+        }
+
+        theorem checked_call({ k: Nat }, { s0: State }, { p: Known }, { s: State }, { m: Machine }, { at_: Path() → Adr }, F: Fine(k, p), firm: Nat → Bool, ways: Nat → Way, w: World(k, begun(ways, s0), what(k, p), s, m, at_), c: Call, g: Signature, no: Nameless(g.count, g.start.rows), E: Fine(g.count, g.finish), ok: no_call(k, firm, ways, p, g, c) == None, sent: Sent(g.empty, c, s), D: State → State → Sort, A: Machine → Machine → Sort, good: Keeps_to(g, D, A), u: State, run: D(Places::enter(c, s))(u)): Went(k, begun(ways, s0), firm, what(k, do_call(k, p, g, c)), s, m, at_, Places::leave(c, s, u), |x| Exists<Machine>(|v| Pair<A(enter_machine(c, m))(v), x == leave_machine(c, m, v)>)) {
+            let R = call_done(F, firm, ways, w, c, g, no, E, ok, sent, D, A, good, u, run);
+            Went::mk(leave_machine(c, m, R.machine), Layout(R.done), ⟨R.machine, (R.acts, Refl())⟩, world_weaker((do_call_right(F, g, E, firm, ways, c, ok)).less, back_right(R.done)), kept_back(R.done, firm, (call_tests(k, firm, ways, p, g, c, ok)).firm_))
         }
 
         // # Any code

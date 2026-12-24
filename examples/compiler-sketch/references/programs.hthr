@@ -406,11 +406,22 @@ namespace Places {
         // fn keep(out: &mut Vec<&u64>, x: &u64) { out.push(x); }    `out` goes in as the cell at its end.
         fn keeps() → Program { routine(library0(), 2, Nil, [Way::write, Way::read], plain(2, 0), one_after([lend(1, 0), look(2, 1), store_ref(1, 2)])) }
 
-        fn readers() → List<Program> { append(library(), [counts(), pick_one(), keeps()]) }
+        // The owner 0 holds references of this kind.
+        fn holding(a: Kind, p: Known) → Known {
+            match row_at(p.rows, 0) {
+                gone(_) => p,
+                here(use_, mine, _, near, from) => Known::mk(Native::Table::put(p.rows, 0, Row::here(use_, mine, a, near, from)), p.now)
+            }
+        }
+
+        // `next` for `xs.iter()`. It is the same code, and gives out an `&`.
+        fn next_ref(a: Kind) → Program { routine(library0(), 2, [true, true], [Way::write, Way::read], holding(a, iter_starts()), next_code()) }
+
+        fn readers() → List<Program> { append(library(), [counts(), pick_one(), keeps(), next_ref(Kind::reads), next_ref(Kind::writes)]) }
 
         fn reads_well(count: Nat, c: List<Code>) → Answer { check(readers(), count, plain(count, 1), one_after(c)) }
 
-        theorem readers_pass(): Bool::and(passes_check(table_of(readers()), counts()), Bool::and(passes_check(table_of(readers()), pick_one()), passes_check(table_of(readers()), keeps()))) == true { Refl() }
+        theorem readers_pass(): Bool::and(passes_check(table_of(readers()), counts()), Bool::and(passes_check(table_of(readers()), pick_one()), Bool::and(passes_check(table_of(readers()), keeps()), passes_check(table_of(readers()), next_ref(Kind::reads))))) == true { Refl() }
 
         // let z = &xs; pick_one(z, &xs); count(z);    The same list twice.
         theorem lends_one_twice(): reads_well(1, [look(1, 0), look(2, 0), call(7, [1, 2], [0], [(3, 1)]), full(4, 1), full(4, 3), call(6, [3], Nil, [(5, 2)]), full(4, 2)]) == Answer::fine { Refl() }
@@ -421,6 +432,11 @@ namespace Places {
 
         // keep(&mut out, &x); let z = &x; *out[0]; *z;
         theorem keeps_a_reader(): reads_well(2, [lend(1, 0), look(2, 1), call(8, [1, 2], Nil, Nil), look(3, 1), Code::op(Op::load_ref(4, 1, Nil)), full(5, 4), full(5, 3), full(5, 4)]) == Answer::fine { Refl() }
+
+        // let it = xs.iter(); let a = it.next(); let z = &xs; let b = it.next(); *a; *b; *z; *a;
+        fn iter_ref(rest: List<Code>) → List<Code> { append([lend(0, 0), look(1, 1), store_ref(0, 1)], rest) }
+
+        theorem reads_all_along(): reads_well(2, iter_ref([call(9, [0, 1], Nil, [(2, 2), (3, 4)]), look(4, 1), call(9, [0, 1], Nil, [(5, 2), (6, 4)]), full(7, 3), full(7, 6), full(7, 4), full(7, 3)])) == Answer::fine { Refl() }
 
         // ### Refused
         // let z = &xs[i]; xs[k] = 5; *z;
@@ -440,6 +456,32 @@ namespace Places {
 
         // fn f(x: &List) { let a = &mut *x; }
         theorem no_mut_of_param(): verdict(readers(), Program::mk(Signature::mk(1, Nil, [Way::read], plain(1, 0), plain(1, 0), false), Body::code(0, lend(1, 0)))) == Answer::no(Why::constant(Name::root(0))) { Refl() }
+
+        // fn thaw(x: &List) → &mut List { x }
+        // The signature may not claim more than the code has.
+        fn as_mut(p: Known) → Known {
+            let row: Row → Row = |r| match r {
+                gone(b) => Row::gone(b),
+                here(use_, mine, _, near, from) => Row::here(use_, mine, Kind::writes, near, from)
+            };
+            Known::mk(Native::Table::put(p.rows, up(1, 1), row(row_at(p.rows, up(1, 1)))), p.now)
+        }
+
+        fn thaws(claim: Known → Known) → Program {
+            let start = plain(1, 0);
+            let g = Signature::mk(1, Nil, [Way::read], start, start, false);
+            Program::mk(Signature::mk(1, Nil, [Way::read], start, claim(end_of(finds(library(), g, look(1, 0)), start)), false), Body::code(0, look(1, 0)))
+        }
+
+        theorem no_thaw(): (verdict(library(), thaws(|p| p)), verdict(library(), thaws(as_mut))) == (Answer::fine, Answer::no(Why::promise)) { Refl() }
+
+        // fn set(out: &mut &mut Node, x: &mut Node) { *out = x }    set(&mut out, &x);
+        fn sets() → Program { routine(library0(), 2, Nil, [Way::write, Way::read], begins(2, Nil, [may_lie_in(1)]), one_after([lend(2, 0), store_ref(2, 0)])) }
+
+        theorem no_reader_passed(): check(append(library(), [sets()]), 2, plain(2, 1), one_after([look(1, 1), lend(2, 0), look(3, 1), call(6, [2, 3], [1], Nil)])) == Answer::no(Why::constant(Name::reg(1))) { Refl() }
+
+        // let it = xs.iter(); it.next();    A `next` that gives out an `&mut`.
+        theorem no_reader_stored(): reads_well(2, iter_ref([call(10, [0, 1], Nil, [(2, 2), (3, 4)])])) == Answer::no(Why::asks(Call::mk(10, [0, 1], Nil, [(2, 2), (3, 4)]))) { Refl() }
 
         // let z = &xs[i]; insert(&mut xs); *z;
         theorem moves_under_reader(): passes(1, [look(1, 0), step(2, 1, 7), lend(3, 0), insert(3), load(5, 2)]) == Answer::no(Why::ended(2)) { Refl() }

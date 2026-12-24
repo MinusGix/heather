@@ -413,7 +413,7 @@ namespace Places {
             let nine = none_first(_, _, eight.snd);
             let good = none_append(_, c.lent, c.passed, one.fst);
             let gets_ = and_parts_(_, _, none_or(_, _, seven.fst));
-            Call_tests::mk(|j, a, e| not_stale(k, p, a, none_at(_, _, good.fst, j, a, e)), |r, a, e| not_stale(k, p, a, none_at(_, _, good.snd, r, a, e)), two.fst, three.fst, none_or(_, _, four.fst), five.fst, six.fst, same_eq(_, _, gets_.fst), (and_parts_(_, _, gets_.snd)).fst, (and_parts_(_, _, gets_.snd)).snd, none_or(_, _, eight.fst), none_or(_, _, nine.fst), nine.snd)
+            Call_tests::mk(|j, a, e| not_stale(k, p, a, none_at(_, _, good.fst, j, a, e)), |r, a, e| not_stale(k, p, a, none_at(_, _, good.snd, r, a, e)), two.fst, three.fst, none_or(_, _, four.fst), five.fst, six.fst, same_eq(_, _, gets_.fst), (and_parts_(_, _, gets_.snd)).fst, (and_parts_(_, _, gets_.snd)).snd, none_or(_, _, eight.fst), none_or(_, _, nine.fst), (none_first(_, _, nine.snd)).fst)
         }
 
         // ## The rows of what comes back
