@@ -5,7 +5,6 @@ use k::{Expr as E, Node::*, Kind, LevelExpr as L};
 use s::{Arg, Node};
 use heather_k1_tactics::{CalcRel, CalcStep, NatLemmas, ProofError, RwStep, Simp};
 use heather_k1_omega::{NatArithLemmas, OmegaError};
-mod algebra;
 mod bv;
 mod calc;
 pub(super) mod facts;
@@ -17,6 +16,7 @@ mod ordered;
 mod read;
 mod relation;
 mod positivity;
+mod sums;
 pub(super) use positivity::SignRule;
 pub(super) use step::Congruences;
 mod step;
@@ -84,6 +84,14 @@ impl Elab<'_, '_> {
         self.in_arms(goal, |el| el.claims_around(d), |el, goal| el.with_filled(&[goal], |el| el.run_tactic(name, args, goal, d)), d)
     }
     fn run_tactic(&mut self, name: &str, args: &[Node<Arg>], goal: Local, d: usize) -> Result<Local> {
+        let (instances, types) = self.set_aside(goal)?;
+        let result = self.run_alone(name, args, goal, d);
+        self.pending.splice(0..0, instances);
+        self.inferred.splice(0..0, types);
+        result
+    }
+
+    fn run_alone(&mut self, name: &str, args: &[Node<Arg>], goal: Local, d: usize) -> Result<Local> {
         if let Some(producer) = self.module.producers.get(name) {
             return self.produce(producer.as_ref(), args, goal, d);
         }
@@ -618,32 +626,42 @@ impl Elab<'_, '_> {
         if name == "linarith" && let Some(proof) = self.ordered_linarith(expected, args, d)? {
             return Ok(proof);
         }
-        if name == "linarith" && args.is_empty() && let Some(proof) = self.generic_linarith(expected)? {
+        if name == "linarith" && args.is_empty() && let Some(proof) = self.rat_linarith(expected)? {
             return Ok(proof);
         }
         if name == "ring" && (!args.is_empty() || !matches!(self.a.get(self.a.solved(expected)), super::Id(..)))
             && let Some(proof) = self.relation_ring(expected, args, d)? {
             return Ok(proof);
         }
-        // Preserve the existing constructor and setoid views before
-        // attempting normalization with an identity-based dictionary.
         if matches!(name, "abel" | "omega" | "linarith" | "ring" | "le_unique" | "cutsat")
             && let Some(proof) = self.carrier_proof(name, expected, args, d)? {
             return Ok(proof);
         }
-        if args.is_empty() && matches!(name, "abel" | "ring")
-            && let Some(proof) = self.generic_algebra(name, expected)? {
-            return Ok(proof);
+        if name == "abel" {
+            if let Some(proof) = self.sum_proof(expected)? { return Ok(proof) }
+            let goal = self.a.beta(expected)?;
+            if !matches!(self.a.get(goal), super::Id(..)) {
+                return Err(err("`abel` proves equations between sums, for `Nat` and for a type with an `AddCommMonoid` instance. This goal is no such equation"))
+            }
         }
-        if name == "ring" && args.is_empty() && let Some(proof) = self.relation_ring(expected, args, d)? {
-            return Ok(proof);
+        if name == "ring" && args.is_empty() {
+            if let Some(proof) = self.relation_ring(expected, args, d)? { return Ok(proof) }
+            let goal = self.a.beta(expected)?;
+            if self.sums_of(goal)?.is_some() {
+                return Err(err("`ring` needs a type with a `CommRing` instance, and this one only has a `+`. `by abel` proves equations that change the order of a sum"))
+            }
         }
         if name == "decide" {
             if !args.is_empty() { return Err(err("decide takes no arguments")) }
             let goal = self.kernel_term(expected)?;
             let ctx = self.domains()?;
             let simp = Simp::in_context(&self.state().env, self.a.levels.tactic_params(), &ctx);
-            return simp.decide(&goal).map_err(|e| err(format!("decide failed: false or unsupported goal ({e:?})")));
+            let found = simp.decide(&goal);
+            if found.is_ok() || self.module.known("Decide").is_none() {
+                return found.map_err(|e| err(format!("decide failed: false or unsupported goal ({e:?})")))
+            }
+            let proof = self.proof_by_test(expected, d)?;
+            return self.kernel_term(proof)
         }
         if name == "grind" {
             return self.grind(expected, args);

@@ -64,6 +64,15 @@ const REFUSED: &[(&str, &str, &str, &str)] = &[
     ("fn f(xs: List<BitVec(8)>) → BitVec(8) {\n    match xs {\n        Nil => BitVec::zero(),\n        Cons(x, _) with (rest) => BitVec::add(x, rest)\n    }\n}", "xs", "xs {", "Use a loop over its places"),
     ("fn f(x: BitVec(8), xs: List<BitVec(8)>) → List<BitVec(8)> { Cons(x, xs) }", "Cons(x, xs)", "Cons(x, xs)", "one piece at a time"),
     ("fn f(x: BitVec(24)) → Bool { BitVec::eq_bit(x, x) }", "24", "BitVec::eq_bit(x, x)", "a word of this width has no register"),
+    // Lanes are in vector registers, all together.
+    ("import std::data::lanes;\nfn f(x: Lanes<u32, 4>) → u32 { Lanes::together(λ x y => x + y, 0, x) }", "Lanes<u32>(4)", "u32 {", "a function that is called can't take or give lanes yet"),
+    ("import std::data::lanes;\nfn f(x: u32) → Option<Lanes<u32, 4>> { Some(Lanes::all(4, x)) }", "Option<Lanes<u32>(4)>", "Option<", "a function that is called can't take or give lanes yet"),
+    ("import std::data::lanes;\nfn f(x: u32) → u32 { Lanes::together(λ x y => x + y, 0, Lanes::all(3, x)) }", "Lanes::all(3, x)", "Lanes::all(3, x)", "a vector register holds 16 bytes"),
+    ("import std::data::lanes;\nfn f(x: u32, n: Nat) → u32 { Lanes::together(λ x y => x + y, 0, Lanes::all(n, x)) }", "Lanes::all(n, x)", "Lanes::all(n, x)", "their number has to be known when the code is made"),
+    ("import std::data::lanes;\nfn f(x: u32) → u32 { Lanes::together(λ x y => x + y, 0, Lanes::both(λ x y => x * y, Lanes::all::<u32>(4, x), Lanes::all::<u32>(4, 3))) }", "|y: u32, z: u32| y * z", "λ x y => x * y", "no instruction does this with all lanes at once"),
+    ("import std::data::lanes;\nfn f(x: u32) → u32 { Lanes::together(λ x y => x + y, 1, Lanes::all(4, x)) }", "|y: u32, z: u32| y + z", "λ x y => x + y, 1", "has to be one that changes nothing"),
+    ("import std::data::lanes;\nfn f(x: u32) → u32 { (Lanes::all(4, x)).lane(0, by omega) }", "Lanes::all(4, x)", "(Lanes::all(4, x)).lane", "this takes lanes out one by one"),
+    ("import std::data::lanes;\nfn f(a, b: u32) → u32 { Lanes::together(λ x y => x + y, 0, Lanes::four(a, b, b, a)) }", "Lanes::mk([a, b, b, a], Refl(len([a, b, b, a])))", "Lanes::four(a, b, b, a)", "this puts lanes together one by one"),
 ];
 
 /// The same where the function has others in it, or loops.

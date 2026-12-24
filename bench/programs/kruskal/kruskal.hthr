@@ -1,0 +1,161 @@
+// The cheapest way to connect `n` towns, by Kruskal's algorithm: take the roads in the order
+// of their cost, and leave out each one whose ends are connected already.
+//
+// What is connected is in `parents`. Each town has a parent, and whoever goes from parent to
+// parent comes to the root of its part, which is its own parent. A road is sorted as one word,
+// with its cost in the upper half and its place in the list in the lower one.
+//
+// `Weighted::spanning_forest` in `std::graph::kruskal` is the same algorithm on any type of towns,
+// with a proof that nothing connects as much and costs less.
+import std::word;
+import native::native;
+import native::forms;
+import std::data::list::buffer;
+
+// # Sorting
+// One of the places below `m` that come after `start`.
+struct Below(start, m: u64) {
+    at: u64,
+    after: start < at,
+    before: at < m,
+}
+
+// Where the larger of the two words below the one at `i` is, or the only one.
+fn larger(k: Nat, a: Buffer(u64, k), i, m: u64, some: 2 * i.toNat() + 1 < m.toNat(), fits: m.toNat() <= k) → Below(i, m) {
+    let left = 2 * i + 1;
+    if two: left + 1 < m {
+        if a[left] < a[left + 1] { Below::mk(left + 1, by omega, two) } else { Below::mk(left, by omega, by omega) }
+    } else { Below::mk(left, by omega, by omega) }
+}
+
+// Let the word at `start` sink below the larger ones, among the first `m`.
+fn sink(k: Nat, a: &mut Buffer(u64, k), start, m: u64, fits: m.toNat() <= k) → Unit {
+    let mut i = start;
+    while 2 * i.toNat() + 1 < m.toNat() decreases m.toNat() - i.toNat() {
+        let next = larger(k, a, i, m, by omega, fits);
+        have after := next.after;
+        have before := next.before;
+        let x = a[i];
+        if x < a[next.at] {
+            a[i] := a[next.at];
+            a[next.at] := x;
+            i := next.at;
+        } else {
+            i := m;
+        }
+    }
+}
+
+// Functions that others call need these two lines to be compiled.
+fn sink_native → Native(sink) { by read }
+
+register native sink_native;
+
+fn sort(k: Nat, a: &mut Buffer(u64, k), n: u64, fits: n.toNat() <= k) → Unit {
+    let mut i = n >> 1;
+    while 0 < i {
+        i := i - 1;
+        sink(k, &mut a, i, n, fits);
+    }
+    let mut m = n;
+    while 1 < m && m <= n {
+        m := m - 1;
+        let x = a[0];
+        a[0] := a[m];
+        a[m] := x;
+        sink(k, &mut a, 0, m, by omega);
+    }
+}
+
+fn sort_native → Native(sort) { by read }
+
+register native sort_native;
+
+// # Union-find
+// The root of `x`. Each town on the way gets the parent of its parent, so the next way is shorter.
+// `left` ends the walk even if the parents go in a circle, which they never do.
+fn root(k: Nat, parents: &mut Buffer(u32, k), n, x: u64, fits: n.toNat() <= k) → u64 {
+    let mut at = x;
+    let mut left = n;
+    while 0 < left && at < n decreases left.toNat() {
+        let up = parents[at].resize(64);
+        if up < n && up != at {
+            parents[at] := parents[up];
+            at := up;
+            left := left - 1;
+        } else {
+            left := 0;
+        }
+    }
+    at
+}
+
+fn root_native → Native(root) { by read }
+
+register native root_native;
+
+// # The algorithm
+struct Road {
+    cost: u32,
+    a: u32,
+    b: u32,
+}
+
+// The places of the roads to keep are in front in the list, and the number says how many they are.
+fn kruskal(roads: List<Road>, parents: List<u32>, keys: List<u64>, m, n: u64,
+    roads_fit: m.toNat() <= len(roads), parents_fit: n.toNat() <= len(parents), keys_fit: m.toNat() <= len(keys)) → Pair<u64, List<u64>>
+{
+    let mut parents = Buffer::mk(parents, parents_fit);
+    let mut keys = Buffer::mk(keys, keys_fit);
+    for i in m {
+        keys[i] := roads[i].cost.resize(64) << 32 | i;
+    }
+    sort(m.toNat(), &mut keys, m, by omega);
+    for i in n {
+        parents[i] := i.resize(32);
+    }
+    let mut count = 0;
+    for i in m {
+        let road = keys[i] & 0xffffffff;
+        if road < m {
+            let x = root(n.toNat(), &mut parents, n, roads[road].a.resize(64), by omega);
+            let y = root(n.toNat(), &mut parents, n, roads[road].b.resize(64), by omega);
+            if x < n && y < n && x != y && count < m {
+                parents[x] := y.resize(32);
+                keys[count] := road;
+                count := count + 1;
+            }
+        }
+    }
+    (count, keys.items)
+}
+
+// The same with a list for each field, and with the number in the word after the last key.
+fn kruskal_lists(cost, a, b, parents: List<u32>, keys: List<u64>, m, n: u64,
+    cost_fits: m.toNat() <= len(cost), a_fits: m.toNat() <= len(a), b_fits: m.toNat() <= len(b), parents_fit: n.toNat() <= len(parents), keys_fit: m.toNat() < len(keys)) → List<u64>
+{
+    let mut parents = Buffer::mk(parents, parents_fit);
+    let mut keys: Buffer(u64, Succ(m.toNat())) = Buffer::mk(keys, keys_fit);
+    for i in m {
+        keys[i] := cost[i].resize(64) << 32 | i;
+    }
+    sort(Succ(m.toNat()), &mut keys, m, by omega);
+    for i in n {
+        parents[i] := i.resize(32);
+    }
+    let mut count = 0;
+    for i in m {
+        let road = keys[i] & 0xffffffff;
+        if road < m {
+            let x = root(n.toNat(), &mut parents, n, a[road].resize(64), by omega);
+            let y = root(n.toNat(), &mut parents, n, b[road].resize(64), by omega);
+            if x < n && y < n && x != y && count < m {
+                parents[x] := y.resize(32);
+                keys[count] := road;
+                count := count + 1;
+            }
+        }
+    }
+    keys[m] := count;
+    keys.items
+}

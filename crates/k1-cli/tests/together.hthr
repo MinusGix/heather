@@ -1,0 +1,294 @@
+// Neighbours that call each other are defined together.
+import std::core;
+import std::num;
+import std::data;
+import std::tactic::ground;
+
+fn even(n: ℕ) → Bool {
+    match n {
+        Zero => true,
+        Succ(k) => odd(k)
+    }
+}
+
+fn odd(n: ℕ) → Bool {
+    match n {
+        Zero => false,
+        Succ(k) => even(k)
+    }
+}
+
+theorem even_four: even(4) = true { Refl() }
+
+theorem even_next(n: ℕ): even(Succ(n)) = odd(n) { even_eq(Succ(n)) }
+
+theorem odd_next(n: ℕ): odd(Succ(n)) = even(n) { odd_eq(Succ(n)) }
+
+// So are theorems.
+theorem even_or(n: ℕ): even(n) = true ∨ odd(n) = true {
+    match n {
+        Zero => Inl(Refl()),
+        Succ(k) => match odd_or(k) {
+            Inl(h) => Inl(by rw(even_next(k), h)),
+            Inr(h) => Inr(by rw(odd_next(k), h))
+        }
+    }
+}
+
+theorem odd_or(n: ℕ): odd(n) = true ∨ even(n) = true {
+    match n {
+        Zero => Inr(Refl()),
+        Succ(k) => match even_or(k) {
+            Inl(h) => Inl(by rw(odd_next(k), h)),
+            Inr(h) => Inr(by rw(even_next(k), h))
+        }
+    }
+}
+
+// On types that are defined together. A `match` has the arms of its own type.
+mutual {
+    inductive Rose {
+        Node(label: ℕ, kids: Roses)
+    }
+
+    inductive Roses {
+        RNil,
+        RCons(head: Rose, tail: Roses)
+    }
+}
+
+fn size(r: Rose) → ℕ {
+    match r {
+        Node(_, kids) => Succ(count(kids))
+    }
+}
+
+fn count(r: Roses) → ℕ {
+    match r {
+        RNil => 0,
+        RCons(h, t) => size(h) + count(t)
+    }
+}
+
+def bush: Rose = Node(1, RCons(Node(5, RNil), RCons(Node(6, RNil), RNil)));
+
+theorem bush_size: size(bush) = 3 { Refl() }
+
+theorem size_pos(r: Rose): 0 < size(r) {
+    match r {
+        Node(l, k) => {
+            have h := size_eq(Node(l, k));
+            by omega
+        }
+    }
+}
+
+fn spine(r: Roses) → ℕ {
+    match r {
+        RNil => 0,
+        RCons(_, t) => Succ(spine(t))
+    }
+}
+
+theorem spine_next(h: Rose, t: Roses): spine(RCons(h, t)) = Succ(spine(t)) { Refl() }
+
+theorem rose_cases(r: Roses): r = RNil ∨ 0 < spine(r) {
+    match r {
+        RNil => Inl(Refl()),
+        RCons(_, t) => Inr(by omega)
+    }
+}
+
+// With the same name in two namespaces.
+fn Rose::total(r: Rose) → ℕ {
+    match r {
+        Node(l, k) => l + Roses::total(k)
+    }
+}
+
+fn Roses::total(r: Roses) → ℕ {
+    match r {
+        RNil => 0,
+        RCons(h, t) => h.total() + Roses::total(t)
+    }
+}
+
+theorem bush_total: bush.total() = 12 { Refl() }
+
+// A call can keep the number if it goes to a member that then makes it smaller.
+inductive Token {
+    Number(n: ℕ),
+    Plus,
+    Times,
+    Open,
+    Close
+}
+
+inductive Expr {
+    Num(n: ℕ),
+    Add(a: Expr, b: Expr),
+    Mul(a: Expr, b: Expr)
+}
+
+fn expression(fuel: ℕ, ts: List<Token>) → Option<Pair<Expr, List<Token>>> {
+    match term(fuel, ts) {
+        Some((a, Cons(Plus, rest))) => match fuel {
+            Zero => None,
+            Succ(less) => match expression(less, rest) {
+                Some((b, rest)) => Some((Add(a, b), rest)),
+                None => None
+            }
+        },
+        r => r
+    }
+}
+
+fn term(fuel: ℕ, ts: List<Token>) → Option<Pair<Expr, List<Token>>> {
+    match atom(fuel, ts) {
+        Some((a, Cons(Times, rest))) => match fuel {
+            Zero => None,
+            Succ(less) => match term(less, rest) {
+                Some((b, rest)) => Some((Mul(a, b), rest)),
+                None => None
+            }
+        },
+        r => r
+    }
+}
+
+fn atom(fuel: ℕ, ts: List<Token>) → Option<Pair<Expr, List<Token>>> {
+    match ts {
+        Cons(Number(n), rest) => Some((Num(n), rest)),
+        Cons(Open, rest) => match fuel {
+            Zero => None,
+            Succ(less) => match expression(less, rest) {
+                Some((e, Cons(Close, rest))) => Some((e, rest)),
+                _ => None
+            }
+        },
+        _ => None
+    }
+}
+
+// 1 + 2 * (3 + 4)
+theorem parsed:
+    expression(9, [Number(1), Plus, Number(2), Times, Open, Number(3), Plus, Number(4), Close])
+    = Some((Add(Num(1), Mul(Num(2), Add(Num(3), Num(4)))), []))
+{
+    Refl()
+}
+
+// Generic, for a value of any type. Their evaluation doesn't get more
+// expensive with the types that are handed on.
+fn evens<A>(xs: List<A>) → List<A> {
+    match xs {
+        Nil => [],
+        Cons(x, r) => Cons(x, odds(r))
+    }
+}
+
+fn odds<A>(xs: List<A>) → List<A> {
+    match xs {
+        Nil => [],
+        Cons(_, r) => evens(r)
+    }
+}
+
+theorem evens_ex: evens([1, 2, 3, 4, 5, 6, 7, 8, 9]) = [1, 3, 5, 7, 9] { by simp }
+
+theorem evens_short<A>(xs: List<A>): len(evens(xs)) ≤ len(xs) {
+    match xs {
+        Nil => by omega,
+        Cons(x, r) => {
+            have h := odds_short(r);
+            have e: evens(Cons(x, r)) = Cons(x, odds(r)) := evens_eq(Cons(x, r));
+            rw(e);
+            by omega
+        }
+    }
+}
+
+theorem odds_short<A>(xs: List<A>): len(odds(xs)) ≤ len(xs) {
+    match xs {
+        Nil => by omega,
+        Cons(x, r) => {
+            have h := evens_short(r);
+            have e: odds(Cons(x, r)) = evens(r) := odds_eq(Cons(x, r));
+            rw(e);
+            by omega
+        }
+    }
+}
+
+// With a class, a type that only some of them have, and a list that they change.
+fn first_of<A: DecEq, B>(x: A, xs: List<A>, b: B) → Option<B> {
+    match xs {
+        Nil => None,
+        Cons(y, r) => if x = y { Some(b) } else { second_of(x, r, b) }
+    }
+}
+
+fn second_of<A: DecEq, B>(x: A, xs: List<A>, b: B) → Option<B> {
+    match xs {
+        Nil => None,
+        Cons(_, r) => first_of(x, r, b)
+    }
+}
+
+theorem first_of_ex: first_of(3, [1, 2, 3], true) = Some(true) { Refl() }
+
+fn only<A>(n: ℕ, a: A) → ℕ {
+    match n {
+        Zero => 0,
+        Succ(k) => other(k)
+    }
+}
+
+fn other(n: ℕ) → ℕ {
+    match n {
+        Zero => 1,
+        Succ(k) => only(k, k)
+    }
+}
+
+theorem only_ex: only(5, true) = 1 { Refl() }
+
+fn push_odd(xs: &mut List<ℕ>, n: ℕ) → ℕ decreases n {
+    if 0 < n { push_even(&mut xs, n - 1) } else { n }
+}
+
+fn push_even(xs: &mut List<ℕ>, n: ℕ) → ℕ decreases n {
+    xs = Cons(n, xs);
+    if 0 < n { push_odd(&mut xs, n - 1) } else { n }
+}
+
+theorem pushed: push_odd([], 4) = (0, [1, 3]) { Refl() }
+
+// The number can count up to another parameter.
+fn ones(i, n: ℕ) → ℕ { if i < n { 1 + twos(i + 1, n) } else { 0 } }
+
+fn twos(i, n: ℕ) → ℕ { if i < n { 2 + ones(i + 1, n) } else { 0 } }
+
+theorem ones_ex: ones(0, 5) = 7 { Refl() }
+
+// The library has functions with these names. They aren't meant here.
+fn take(n: ℕ) → ℕ {
+    match n {
+        Zero => 0,
+        Succ(k) => drop(k)
+    }
+}
+
+fn drop(n: ℕ) → ℕ {
+    match n {
+        Zero => 7,
+        Succ(k) => take(k)
+    }
+}
+
+theorem take_ex: take(3) = 7 { Refl() }
+
+// A name that something binds is no call.
+fn above(n: ℕ, below: ℕ → ℕ) → ℕ { below(n) }
+
+fn below(n: ℕ) → ℕ { above(n, λ x => x) }

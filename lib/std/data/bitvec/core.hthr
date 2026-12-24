@@ -1,6 +1,6 @@
 import std::core::condition;
 import std::core::fin;
-import std::data::vec::vector;
+import std::data::vec::array;
 import std::num::int;
 import std::num::operators;
 
@@ -374,9 +374,9 @@ namespace BitVec {
         }
     }
 
-    fn from_bits({ n: Nat }, bits: Vector<Bool>(n)) → BitVec(n) { tabulate(n, |j: Nat| vector_get(n, bits, j, false)) }
+    fn from_bits({ n: Nat }, bits: [Bool; n]) → BitVec(n) { tabulate(n, |j: Nat| bits.get_or(j, false)) }
 
-    theorem nil_eq_from_bits(): BNil == from_bits(vnil<Bool>()) { Refl() }
+    theorem nil_eq_from_bits(): BNil == from_bits(Array::empty()) { Refl() }
 
     fn last_index(n: Nat) → DataFin(Succ(n)) {
         match n {

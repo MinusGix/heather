@@ -1,6 +1,6 @@
 ---
 title: With `std::finite::orders` imported, `omega` can't read `a < b` on words
-status: open
+status: closed
 labels: [tactics,library,classes]
 area: tactics
 milestone: [none]
@@ -43,3 +43,8 @@ about words into [a file of their own](../lib/std/text/edit_row.hthr).
 
 Both examples check. Either `BitVec::order` is made of the same `<` that words have, and the usual one is chosen when both fit, or `omega` reads an order on words by its definition.
 Related: [[decidable-relations-and-comparison]], [[bv-omega-bytes-and-comparisons]].
+
+## Log
+
+- 2026-12-24: Both examples check. `BitVec::order` and the usual order of words compute to the same, so the older one is taken, which is the usual one ([[instances-depend-on-import-order]]).
+  `the_orders_change_nothing_on_words` in `crates/k1-cli/tests/meanings.rs` has them. `edit_row.hthr` could now be one file with its proof again.

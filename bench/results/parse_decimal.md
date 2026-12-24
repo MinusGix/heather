@@ -1,7 +1,7 @@
 # parse_decimal: short inputs, and an answer with two shapes
 
-2026-12-24 15:44 UTC, commit 9df89c43d  
-Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
+2026-12-24 14:16 UTC, commit 53cc62933  
+Intel(R) Xeon(R) Processor @ 2.80GHz, family 6 model 85, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
 One loop with one load, and 14 instructions for a digit, where gcc has 16. The second part of the test for a number that is too large is behind a jump of its own, since only the largest numbers need it.
@@ -10,11 +10,11 @@ Cycles for one number: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 600 | 28.48 (43.63) | 32.13 (35.30) | 33.18 (36.55) | 23.30 (31.93) |
-| 20,000 | 65.35 (66.14) | 58.13 (80.08) | 57.36 (73.11) | 51.75 (60.76) |
-| 600,000 | 71.33 (88.65) | 69.76 (85.82) | 64.10 (105.53) | 59.29 (75.38) |
-| instructions | 169.59 | 176.17 | 176.17 | 141.14 |
-| bytes of code | 181 | 113 | 113 | 78 |
+| 600 | 42.22 (54.41) | 39.39 (44.39) | 39.16 (44.55) | 30.26 (39.82) |
+| 20,000 | 67.43 (82.10) | 64.00 (82.12) | 58.17 (71.20) | 55.02 (78.25) |
+| 600,000 | 81.47 (102.07) | 73.21 (98.41) | 74.96 (86.58) | 62.83 (84.69) |
+| instructions | 170.59 | 176.17 | 176.17 | 141.14 |
+| bytes of code | 182 | 113 | 113 | 78 |
 
 ## Heather
 
@@ -107,12 +107,12 @@ L7:                                              0.98  mov eax,0x1
     1.00  setbe al                                     nop DWORD PTR [rax+rax*1+0x0]
     1.00  ret
 a call starts here:
+    1.00  cld
     1.00  call L7
     1.00  cmp eax,0x0
     1.00  jne L1
           ud2
           cs nop WORD PTR [rax+rax*1+0x0]
-          nop
 ```
 
-`instructions` in bench/programs.toml is 169.59 for this machine code.
+`instructions` in bench/programs.toml is 170.59 for this machine code.

@@ -11,6 +11,7 @@ import self::buffers;
 import self::choosing;
 import self::crc32;
 import self::division;
+import self::guessing;
 import self::loops;
 import self::many;
 import self::proved;
@@ -77,6 +78,13 @@ namespace Native {
 
         fn jumps_after({ A: Sort }, { f: A }, n: NativeCode(A, f)) → Nat { jumps(_, _, Optimize::improved_code(Optimize::usual_tools(usual_rules), n.routine)(n.code)) }
 
+        fn is_choice(o: Op) → Bool {
+            match o {
+                select(_) => true,
+                _ => false
+            }
+        }
+
         // A constant is mostly part of the instruction that uses it.
         fn work(o: Op) → Bool {
             match o {
@@ -125,15 +133,15 @@ namespace Native {
         // Before and after, outside loops and inside. What a loop does once when it ends counts
         // as inside, where the optimizer has put it there. The numbers before count what the
         // source proves too, such as `i < len(xs)`. Nothing of that is left afterwards.
-        theorem sum_less: (before(work, sum_native), after(work, sum_native)) == ((1, 7), (1, 4)) { Refl() }
+        theorem sum_less: (before(work, sum_native), after(work, sum_native)) == ((1, 6), (1, 4)) { Refl() }
 
         theorem memchr_less: (before(work, memchr_native), after(work, memchr_native)) == ((1, 5), (0, 4)) { Refl() }
 
         theorem memcmp_less: (before(work, memcmp_native), after(work, memcmp_native)) == ((5, 5), (0, 7)) { Refl() }
 
-        theorem memcpy_less: (before(work, memcpy_native), after(work, memcpy_native)) == ((0, 5), (0, 4)) { Refl() }
+        theorem memcpy_less: (before(work, memcpy_native), after(work, memcpy_native)) == ((0, 4), (0, 4)) { Refl() }
 
-        theorem lower_bound_less: (before(work, lower_bound_native), after(work, lower_bound_native)) == ((0, 11), (0, 7)) { Refl() }
+        theorem lower_bound_less: (before(work, lower_bound_native), after(work, lower_bound_native)) == ((0, 9), (0, 7)) { Refl() }
 
         // `hi <= n` holds at the start of every round, so the test is gone.
         theorem lower_bound_tests: (before(compares, lower_bound_native), after(compares, lower_bound_native)) == ((0, 3), (0, 2)) { Refl() }
@@ -168,26 +176,26 @@ namespace Native {
         // A store stands between the load and the arm, so the load stays.
         theorem load_before_stays: (fewest_before(loads, load_before_native), fewest_after(loads, load_before_native)) == (1, 1) { Refl() }
 
-        theorem crc32_less: (before(work, crc_native), after(work, crc_native)) == ((2, 12), (1, 10)) { Refl() }
+        theorem crc32_less: (before(work, crc_native), after(work, crc_native)) == ((2, 11), (1, 10)) { Refl() }
 
         // The place of its table is computed once, and not in each round.
         theorem crc32_finds_its_table_once: (before(tables, crc_native), after(tables, crc_native)) == ((0, 1), (1, 0)) { Refl() }
 
-        theorem sort_less: (before(work, sort_native), after(work, sort_native)) == ((0, 24), (0, 12)) { Refl() }
+        theorem sort_less: (before(work, sort_native), after(work, sort_native)) == ((0, 23), (0, 12)) { Refl() }
 
-        theorem fill_sum_less: (before(work, fill_sum_native), after(work, fill_sum_native)) == ((0, 8), (2, 5)) { Refl() }
+        theorem fill_sum_less: (before(work, fill_sum_native), after(work, fill_sum_native)) == ((0, 7), (2, 5)) { Refl() }
 
         // One more, since the step to the next `x` is now in both arms of the test. Each round does
         // one of them, and `y * w` is computed once for each `y`.
-        theorem table_sum_less: (before(work, table_sum_native), after(work, table_sum_native)) == ((0, 10), (0, 9)) { Refl() }
+        theorem table_sum_less: (before(work, table_sum_native), after(work, table_sum_native)) == ((0, 8), (0, 9)) { Refl() }
 
         // Two loops with 5 each. Before them are the test and the division, which was in each round.
-        theorem scaled_less: (before(work, scaled_native), after(work, scaled_native)) == ((0, 8), (2, 10)) { Refl() }
+        theorem scaled_less: (before(work, scaled_native), after(work, scaled_native)) == ((0, 7), (2, 10)) { Refl() }
 
         theorem scaled_divides_once: (before(divisions, scaled_native), after(divisions, scaled_native)) == ((0, 1), (1, 0)) { Refl() }
 
         // No loop: 8 loads, 4 products and 3 sums.
-        theorem four_products_less: (before(work, four_products_native), after(work, four_products_native)) == ((0, 9), (15, 0)) { Refl() }
+        theorem four_products_less: (before(work, four_products_native), after(work, four_products_native)) == ((0, 8), (15, 0)) { Refl() }
 
         // Two loads, two bytes made wide, a shift, and three additions, one of them for `i + 1`.
         theorem get_less: (before(work, get_native), after(work, get_native)) == ((9, 0), (8, 0)) { Refl() }
@@ -205,16 +213,16 @@ namespace Native {
 
         // A test, a load, and three additions, one of which steps to the next row. The product
         // is gone.
-        theorem column_sum_less: (before(work, column_sum_native), after(work, column_sum_native)) == ((2, 7), (0, 5)) { chain(Refl(), Refl()) }
+        theorem column_sum_less: (before(work, column_sum_native), after(work, column_sum_native)) == ((2, 6), (0, 5)) { Refl() }
 
-        theorem column_sum_steps: (before(products, column_sum_native), after(products, column_sum_native)) == ((0, 1), (0, 0)) { chain(Refl(), Refl()) }
+        theorem column_sum_steps: (before(products, column_sum_native), after(products, column_sum_native)) == ((0, 1), (0, 0)) { Refl() }
 
         // Both tests leave the loop directly, so neither answer is ever made into a value.
         theorem leading_number_less: (before(work, leading_number_native), after(work, leading_number_native)) == ((0, 10), (0, 8)) { Refl() }
 
         // The optimizer took a time that grew exponentially with tests inside each other. This one
         // has 21 operations.
-        theorem character_width_less: (before(work, character_width_native), after(work, character_width_native)) == ((21, 0), (23, 0)) { chain(Refl(), Refl()) }
+        theorem character_width_less: (before(work, character_width_native), after(work, character_width_native)) == ((21, 0), (23, 0)) { Refl() }
 
         theorem swapped_less: (before(work, swapped_native), after(work, swapped_native)) == ((12, 0), (6, 0)) { Refl() }
 
@@ -229,10 +237,20 @@ namespace Native {
 
         theorem weekday_multiplies: (after(divisions, weekday_native), after(divisions, thousands_native)) == ((0, 0), (0, 0)) { Refl() }
 
+        // With 64 bits as well: the upper half of a product, and a shift. 7 needs two sums more, and
+        // the remainder a product and a difference.
+        theorem tenth_less: [after(work, tenth_native), after(work, weeks_native), after(work, fortnights_native), after(work, below_second_native)] == [(2, 0), (5, 0), (3, 0), (5, 0)] { Refl() }
+
+        theorem wide_divisions: [before(divisions, tenth_native), after(divisions, tenth_native), after(divisions, weeks_native), after(divisions, fortnights_native), after(divisions, below_second_native)] == [(1, 0), (0, 0), (0, 0), (0, 0), (0, 0)] { Refl() }
+
         theorem swapped_loads: (before(loads, swapped_native), after(loads, swapped_native)) == ((4, 0), (2, 0)) { Refl() }
 
         // `x & 255` is `x`, since the source proves that `x < 256`.
         theorem low_byte_is_free: (before(work, low_byte_native), after(work, low_byte_native)) == ((3, 0), (0, 0)) { Refl() }
+
+        // One shift, the test and one addition. `b >> 9 >> 6` is known to be 0 after the test, which
+        // `b >> 15` alone wouldn't tell, and the numbers become one.
+        theorem free_bit_less: (before(work, free_bit_native), after(work, free_bit_native)) == ((7, 0), (3, 0)) { Refl() }
 
         // The write is at a place that the source proves to be another one, so nothing is read
         // again after it.
@@ -240,7 +258,7 @@ namespace Native {
 
         // The source proves that it doesn't divide by 0. So the division is before the loop, and
         // nothing tests for 0.
-        theorem scaled_down_divides_once: after(divisions, scaled_down_native) == (1, 0) { chain(Refl(), Refl()) }
+        theorem scaled_down_divides_once: after(divisions, scaled_down_native) == (1, 0) { Refl() }
 
         // Nothing asks whether the list is empty. The one operation is the load.
         theorem first_of_two_loads: after(work, first_of_two_native) == (1, 0) { Refl() }
@@ -251,13 +269,25 @@ namespace Native {
         theorem all_below_stays: after(work, all_below_native) == (1, 0) { Refl() }
 
         // A store, a step and one test are left, with the 1.
-        theorem mark_every_less: (before(work, mark_every_native), after(work, mark_every_native)) == ((4, 9), (3, 3)) { Refl() }
+        theorem mark_every_less: (before(work, mark_every_native), after(work, mark_every_native)) == ((3, 7), (3, 3)) { Refl() }
 
         // ## A test of two parts
         // One of the jumps is the loop's own test.
         theorem mixed_outside_jumps: (jumps_before(mixed_outside_native), jumps_after(mixed_outside_native)) == (2, 3) { Refl() }
 
         theorem outside_jumps: (jumps_before(outside_native), jumps_after(outside_native)) == (2, 2) { Refl() }
+
+        // ## A test that nobody can guess
+        // With the mark the search has two choices, and its comparison is no jump any more.
+        theorem search_choices: (after(is_choice, search_native), after(is_choice, search_plain_native)) == ((0, 2), (0, 0)) { Refl() }
+
+        theorem below_ten_jumps: (jumps_before(below_ten_native), jumps_after(below_ten_native)) == (1, 0) { Refl() }
+
+        // A load stays behind its test, marked or not.
+        theorem loaded_jumps: (jumps_before(loaded_native), jumps_after(loaded_native)) == (3, 2) { Refl() }
+
+        // The second part would have a jump of its own, as in `mixed_outside`.
+        theorem either_jumps: (jumps_before(either_native), jumps_after(either_native)) == (2, 2) { Refl() }
 
         // ## Choices without a jump
         theorem smaller_jumps: (jumps_before(smaller_native), jumps_after(smaller_native)) == (1, 0) { Refl() }
@@ -276,9 +306,9 @@ namespace Native {
 
         // The word decides from where the next round loads, so that jump stays. The other one is
         // the loop's test. It would be there twice if the source didn't say `0 < n`.
-        theorem largest_at_jumps: (jumps_before(largest_at_native), jumps_after(largest_at_native)) == (2, 2) { chain(Refl(), Refl()) }
+        theorem largest_at_jumps: (jumps_before(largest_at_native), jumps_after(largest_at_native)) == (2, 2) { Refl() }
 
-        theorem lower_bound_jumps: (jumps_before(lower_bound_native), jumps_after(lower_bound_native)) == (2, 2) { chain(Refl(), Refl()) }
+        theorem lower_bound_jumps: (jumps_before(lower_bound_native), jumps_after(lower_bound_native)) == (2, 2) { Refl() }
 
         // A division isn't done for nothing, unless the programmer says so.
         theorem divided_jumps: (jumps_before(divided_native), jumps_after(divided_native)) == (2, 1) { Refl() }

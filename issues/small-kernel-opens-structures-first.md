@@ -86,11 +86,9 @@ The three columns are about the same, and the limit in `library.rs` is down agai
 - 2026-12-24: The heap in `lib/std/memory/heap` has 134 more. There the reason is another one: [[small-kernel-opens-numbers-under-succ]].
 - 2026-12-24: The same happens to types. `rigid_inner` works out both sides before it looks whether they are written the same, and the type of `UfImage(u)` or `CCEffect(s, t, …)` is a large structure. Arguments and the ends of
   equations have the shortcut already (`same_argument`). It matters more since a block is `(λ x: T. λ _: Unit. x)(value)(lets)`: the value is compared with `T`, and then `T` with what is expected. `cc_rounds_effect`, `union_keeps`
-  and `safe_call_bind` take twice the steps for that, and don't finish in 5 million any more. That is two more in the limit, with one that finishes now.
-  I tried the shortcut for types as well, one line in `types` of `check.rs`:
-
-  ```rust
-  Ok(a.structural_hash() == b.structural_hash() && self.same_argument(a, b)? || self.rigid(a, b)?)
-  ```
-
-  Then 665 of `std` are left instead of 697, 31 of them fewer in the heap of `lib/std/memory/heap`. It isn't built, since a change to the small kernel is for Minus to allow (question 101 in [questions.md](../docs/questions.md)).
+  and `safe_call_bind` take twice the steps for that, and don't finish in 5 million any more.
+- 2026-12-24: Kruskal's algorithm on the graphs of `lib/std/graph` has 19, and 5 about the old one are gone, so the limit is 1122. 5 of the 19 compute the example with four towns. With 100 million steps 9 of the other 14 finish.
+  These don't: `spanning_forest_spans`, `total_forest`, `spanning_forest_least` and `spanning_forest_size` in [kruskal.hthr](../lib/std/graph/kruskal.hthr), and `ways_right` in [ways.hthr](../lib/std/graph/ways.hthr). They use
+  theorems about `f.graph(nodes)` for `g.spanning_forest()`, which unfolds to it, and a graph is a structure of sets of pairs. The theorem about lists that they rest on, `Link::take_least`, finishes. Two things helped:
+  - The first version sorted the edges as a finite set of `(cost, (a, b))`. That one line, `Weighted::links`, didn't finish with 100 million steps, and it does now that the edges are sorted by a relation on them.
+  - `Link::swap` gives a structure that holds proofs. As a `fn` it was opened, and `take_least` didn't finish. As a `theorem` it isn't, and it does.

@@ -50,8 +50,8 @@ itself now, so `match n generalizing (h) { … }` is `match n { … }`. The word
 doesn't mention the value, for a hypothesis named with `with (ih)`. `lib/` has it in 1,964 places. Taking it
 out of a copy everywhere, and putting it back where a file no longer checked, showed that nearly all of them can go.
 
-**Two more spellings** came in since: `Divides(d, a)` is `d ∣ a`, and `mul(a, b)` on `ℕ` is `a * b`, the same term since `*`
-computes. The first is done in `lib/`. The second is left for the pass, which has to add parentheses: `mul(a + b, c)` is `(a + b) * c`.
+**Three more spellings** came in since: `Pair<A, B>` is `A × B` (decided on 2026-12-24, once [the sign is built](../../issues/product-type-sign.md)), `Divides(d, a)` is `d ∣ a`, and `mul(a, b)` on `ℕ` is `a * b`, the same term since `*`
+computes. `d ∣ a` is done in `lib/`. `mul(a, b)` is left for the pass, which has to add parentheses: `mul(a + b, c)` is `(a + b) * c`.
 
 8 and 9 are to be added to the script. `Or<A, B>` with data in it stays as it is, since
 `∨` is for propositions. `∀` is written for propositions. A function type stays
@@ -68,6 +68,39 @@ which stay `==`. Two things came up:
   fields, in `fn … → Sort` and in the function that `J` takes it doesn't know which of the
   two is meant. There, change it and let the check decide: a statement where a `Bool`
   belongs is an error, and the other way round too.
+
+### One name for turning and joining equations
+
+Decided by Minus on 2026-12-24: `h.symm` and `h.trans(g)`, and no other names. Today there are eleven, with 13,689 uses in 617 files:
+
+| Today | Uses | Declared in |
+|---|---|---|
+| `flip(h)`, `chain(h, g)` | 3,565 and 5,693 | `std/core/loop.hthr`, and `chain` again in `std/crypto/sha2.hthr` |
+| `sym(a, b, h)`, `trans(a, b, c, h, g)` | 1,310 and 2,201 | `std/num/sub_repr.hthr` |
+| `path_sym`, `path_trans` | 155 and 320 | `std/sys/machine/path.hthr`, and with the points written in `std/category/groupoid.hthr` |
+| `int_flip`, `int_chain` | 165 and 242 | `std/num/int.hthr` |
+| `rel_symm`, `rel_comp_eq`, `data_sym` | 23, 4 and 11 | `std/core/relation/core.hthr`, `std/data/store/support.hthr` |
+
+**A pass of its own** (Minus, 2026-12-24), since `h.symm` and `h.trans(g)` are built now. `scripts/equations PATH…` does it:
+
+- `flip(h)` becomes the first of these that checks: `h` alone, since a proof of `a = b` is enough where `b = a` is expected, then `h.symm`, then `Eq::symm(h)`.
+- `chain(h, g)` becomes `h.trans(g)`, else `Eq::trans(h, g)`. A `by …`, a `λ` or a `match` never goes before the dot.
+- `Eq::symm` and `Eq::trans` are for a proof whose type only the goal says, such as `f(_)`. They are declared in `std::core::logic`.
+
+A trial on a copy of `lib/std` on 2026-12-24 took two minutes. All 22,133 declarations checked afterwards. Of 4,561 calls, 789 need nothing at all, 717 are `h.symm`, 1,863 `h.trans(g)`, 159 `Eq::symm(h)` and
+1,033 `Eq::trans(h, g)`:
+
+```heather
+theorem times_one(n: Nat): mul(n, 1) == n = trans(mul(n, 1), mul(1, n), n, mul_comm(n, 1), mul_left_one(n));   // before
+theorem times_one(n: Nat): mul(n, 1) == n = mul_comm(n, 1).trans(mul_left_one(n));                             // after
+```
+
+By hand: eight files, among them `std/data/list/list.hthr` and those in `std/data/lanes`, which don't check as a file of their own or have an error that the tool can't mend. Then the uses without a call, such as `sym<A>` as an argument, the declarations of
+the old names, and private copies that the trial showed: `slot_chain`, `back`, `backwards`.
+
+Only proofs change, so it checks each file by itself against the library as it was, all at once. An open branch runs the same command on the files that it changed, before it merges the pass.
+
+A name that a namespace declares for itself stays, such as `Eutt::trans`. `same_sym` and `same_trans` are about the `≈` of fractions, and go with [[rat-by-its-instance]].
 
 ### Not in the pass
 

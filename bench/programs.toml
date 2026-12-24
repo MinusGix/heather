@@ -16,6 +16,13 @@ forms = ["sum"]
 why = """The same loop as gcc's, instruction for instruction. gcc's vectors bring another 2.5 times."""
 instructions = 5.02
 
+[checksum]
+asks = "What do the vector registers bring?"
+item = "word"
+forms = ["checksum"]
+why = """The sum again, written with `Lanes<u32, 16>`: 16 words in a round, in four vector registers, with a theorem that this is what the loop of `sum` gives. gcc and rustc have the plain loop. rustc takes 8 words in a round at `-O`, and gcc none at `-O2`."""
+instructions = 0.99
+
 [dot]
 asks = "Two lists in step, and a multiplication"
 item = "word"
@@ -36,6 +43,13 @@ item = "byte"
 forms = ["copy_bytes"]
 why = """Five instructions copy one byte, and gcc sees that the loop is `memcpy`. One `rep movsb` would do the same."""
 instructions = 5.13
+
+[copy]
+asks = "The library's own copy"
+item = "byte"
+forms = ["copy"]
+why = """One `rep movsb`, as in the C library, which gcc and rustc call."""
+instructions = 1.12
 
 [reverse]
 asks = "Two places that move towards each other"
@@ -126,7 +140,7 @@ asks = "A short loop inside a loop, on one buffer"
 item = "word"
 forms = ["insertion_sort"]
 why = """The inner loop has 8 instructions, as many as gcc's, and the test `j <= i` of the source, which is only there for the proof, is gone. gcc steps a pointer where we have an index."""
-instructions = 136.64
+instructions = 139.45
 
 [quicksort]
 asks = "Recursion, and a partition"
@@ -140,7 +154,14 @@ asks = "Places that double in each round, so no test may wrap"
 item = "word"
 forms = ["heapsort"]
 why = """The test `2 * i + 1 < m` is made in three parts, 10 instructions, so that nothing in it can wrap: `2 * i` fits, 2 <= m, and `2 * i <= m - 2`. It costs little: gcc needs two thirds of the instructions and is only a few percent faster."""
-instructions = 216.29
+instructions = 220.01
+
+[kruskal]
+asks = "A whole algorithm: a sort, a union-find, and a buffer that nobody gets back"
+item = "road"
+forms = ["kruskal", "kruskal_lists"]
+why = """As fast as gcc within the noise, with 140 instructions more for a road. The heap has the most, 197 of the 350, and tests `2 * i + 1 < m` in three parts, as in heapsort. The walks to the root have 71, with two tests for places and one that ends the walk, which C does without. 30 of the 64 in the loop save words around its two calls. The first form is a list of roads, which the reader can't take yet, and gives back three words, and C can receive two."""
+instructions = 350.11
 
 [merge]
 asks = "Three buffers, and two places that move by turns"

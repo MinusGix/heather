@@ -1,20 +1,20 @@
 # lower_bound: branches that nobody can predict
 
-2026-12-24 15:44 UTC, commit 9df89c43d  
-Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
+2026-12-24 14:16 UTC, commit 53cc62933  
+Intel(R) Xeon(R) Processor @ 2.80GHz, family 6 model 85, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
-The same steps as gcc's, and the test `hi <= n` of the source is gone, since the optimizer finds that it holds in every round. Both jump on the comparison, and nobody can predict that. [By hand, without this jump](../what-if/steers/lower_bound.s), a search in the first cache takes 50 cycles, but in other programs such a choice makes it slower. The compiler can't see which it is.
+The same steps as gcc's, and the test `hi <= n` of the source is gone, since the optimizer finds that it holds in every round. Both jump on the comparison, and nobody can predict that. [By hand, without this jump](../what-if/steers/lower_bound.s), a search in the first cache takes 50 cycles, but in other programs such a choice makes it slower. The compiler can't see which it is. **This was written for older machine code, with 125.91 instructions.**
 
 Cycles for one search: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 4,096 | 196.50 (221.36) | 211.62 (230.68) | 212.88 (246.99) | 209.77 (228.61) |
-| 131,072 | 341.11 (384.12) | 358.57 (395.70) | 345.96 (393.89) | 353.60 (403.73) |
-| 4,194,304 | 1261.62 (1599.42) | 1286.78 (1741.96) | 1288.63 (1451.48) | 1310.92 (1800.90) |
-| instructions | 125.91 | 100.91 | 100.91 | 120.91 |
-| bytes of code | 91 | 46 | 46 | 72 |
+| 4,096 | 207.42 (218.63) | 220.10 (269.26) | 220.55 (267.13) | 206.88 (245.93) |
+| 131,072 | 363.68 (368.61) | 367.87 (438.78) | 367.51 (441.12) | 351.19 (395.17) |
+| 4,194,304 | 1178.04 (1345.60) | 936.37 (1232.73) | 974.08 (1290.87) | 949.25 (1176.20) |
+| instructions | 122.34 | 100.91 | 100.91 | 120.91 |
+| bytes of code | 101 | 46 | 46 | 72 |
 
 ## Heather
 
@@ -59,40 +59,43 @@ size_t lower_bound(const uint32_t *xs, size_t n, uint32_t c) {
 In front of each instruction is how often it runs for one search. A dot stands for a few times in all, and nothing for never.
 
 ```
-Heather                                    gcc -O2
-L1:                                            1.00  xor ecx,ecx
-    1.00  mov eax,0x0                          1.00  jmp L2
-    1.00  cmp rax,rdx                                nop DWORD PTR [rax+0x0]
-    1.00  jae L5                           L1:
-L2:                                           10.00  mov rax,rsi
-   10.00  mov rsi,rdx                         10.00  sub rax,rcx
-   10.00  sub rsi,rax                         10.00  shr rax,1
-   10.00  shr rsi,1                           10.00  add rax,rcx
-   10.00  mov r8,rax                          10.00  cmp DWORD PTR [rdi+rax*4],edx
-   10.00  add r8,rsi                          10.00  jb L3
-   10.00  mov esi,DWORD PTR [rdi+r8*4]         5.09  mov rsi,rax
-   10.00  cmp esi,ecx                      L2:
-   10.00  jae L3                              11.00  cmp rcx,rsi
-    4.91  lea rax,[r8+0x1]                    11.00  jb L1
-    4.91  jmp L4                               1.00  mov rax,rcx
-L3:                                            1.00  ret
-    5.09  mov rdx,r8                                 nop DWORD PTR [rax]
-L4:                                        L3:
-   10.00  cmp rax,rdx                          4.91  lea rcx,[rax+0x1]
-   10.00  jb L2                                4.91  jmp L2
-L5:                                                  xchg ax,ax
+Heather                                      gcc -O2
+L1:                                              1.00  xor ecx,ecx
+    1.00  mov eax,0x0                            1.00  jmp L2
+    1.00  cmp rax,rdx                                  nop DWORD PTR [rax+0x0]
+    1.00  jae L4                             L1:
+L2:                                             10.00  mov rax,rsi
+   10.00  mov rsi,rdx                           10.00  sub rax,rcx
+   10.00  sub rsi,rax                           10.00  shr rax,1
+   10.00  shr rsi,1                             10.00  add rax,rcx
+   10.00  mov r8,rax                            10.00  cmp DWORD PTR [rdi+rax*4],edx
+   10.00  add r8,rsi                            10.00  jb L3
+   10.00  mov esi,DWORD PTR [rdi+r8*4]           5.09  mov rsi,rax
+   10.00  cmp esi,ecx                        L2:
+   10.00  jae L3                                11.00  cmp rcx,rsi
+    4.91  lea rax,[r8+0x1]                      11.00  jb L1
+    4.91  cmp rax,rdx                            1.00  mov rax,rcx
+    4.91  jb L2                                  1.00  ret
+    0.34  jmp L4                                       nop DWORD PTR [rax]
+L3:                                          L3:
+    5.09  mov rdx,r8                             4.91  lea rcx,[rax+0x1]
+    5.09  cmp rax,rdx                            4.91  jmp L2
+    5.09  jb L2                                        xchg ax,ax
+L4:
     1.00  ret
-L6:
+L5:
     1.00  mov eax,0x0
     1.00  cmp rdx,rsi
     1.00  setbe al
     1.00  ret
 a call starts here:
-    1.00  call L6
+    1.00  cld
+    1.00  call L5
     1.00  cmp eax,0x0
     1.00  jne L1
           ud2
-          nop DWORD PTR [rax+rax*1+0x0]
+          cs nop WORD PTR [rax+rax*1+0x0]
+          nop
 ```
 
-`instructions` in bench/programs.toml is 125.91 for this machine code.
+`instructions` in bench/programs.toml is 122.34 for this machine code.

@@ -11,7 +11,7 @@ import native::op;
 namespace Native {
     namespace Optimize {
         // Values of a type with a few constructors are compared by their numbers.
-        fn same_kind<K>(number: K → Nat, back: Nat → K, right: (k: K) → back(number(k)) == k, a, b: K) → Option<a == b> {
+        fn same_lane_ty<K>(number: K → Nat, back: Nat → K, right: (k: K) → back(number(k)) == k, a, b: K) → Option<a == b> {
             match eq_dec(number(a), number(b)) {
                 Inl(p) => Some(chain(flip(right(a)), chain(mapped(back, p), right(b)))),
                 Inr(_) => None
@@ -243,7 +243,7 @@ namespace Native {
             }
         }
 
-        fn same_with<A, B>(make: A → B → Op, { a, c: A }, { b, d: B }, p: Option<a == c>, q: Option<b == d>) → Option<make(a, b) == make(c, d)> {
+        fn same_with<A, B, C>(make: A → B → C, { a, c: A }, { b, d: B }, p: Option<a == c>, q: Option<b == d>) → Option<make(a, b) == make(c, d)> {
             match p {
                 None => None,
                 Some(p) => match q {
@@ -253,14 +253,35 @@ namespace Native {
             }
         }
 
-        fn same_one<A>(make: A → Op, { a, b: A }, p: Option<a == b>) → Option<make(a) == make(b)> {
+        fn same_one<A, C>(make: A → C, { a, b: A }, p: Option<a == b>) → Option<make(a) == make(b)> {
             match p {
                 None => None,
                 Some(p) => Some(mapped(make, p))
             }
         }
 
-        fn widths(a, b: Width) → Option<a == b> { same_kind(width_number, width_back, width_right, a, b) }
+        fn widths(a, b: Width) → Option<a == b> { same_lane_ty(width_number, width_back, width_right, a, b) }
+
+        fn same_lane_op(a, b: LaneOp) → Option<a == b> {
+            match a {
+                each_lane(k, v) => match b {
+                    each_lane(l, w) => same_with(LaneOp::each_lane, same_lane_ty(arith_number, arith_back, arith_right, k, l), widths(v, w)),
+                    _ => None
+                },
+                every_lane(v) => match b {
+                    every_lane(w) => same_one(LaneOp::every_lane, widths(v, w)),
+                    _ => None
+                },
+                load_lanes(v) => match b {
+                    load_lanes(w) => same_one(LaneOp::load_lanes, widths(v, w)),
+                    _ => None
+                },
+                fold_lanes(k, v) => match b {
+                    fold_lanes(l, w) => same_with(LaneOp::fold_lanes, same_lane_ty(arith_number, arith_back, arith_right, k, l), widths(v, w)),
+                    _ => None
+                }
+            }
+        }
 
         fn same_op(a, b: Op) → Option<a == b> {
             match a {
@@ -278,27 +299,27 @@ namespace Native {
                     _ => None
                 },
                 arith(k, v) => match b {
-                    arith(l, w) => same_with(Op::arith, same_kind(arith_number, arith_back, arith_right, k, l), widths(v, w)),
+                    arith(l, w) => same_with(Op::arith, same_lane_ty(arith_number, arith_back, arith_right, k, l), widths(v, w)),
                     _ => None
                 },
                 unary(k, v) => match b {
-                    unary(l, w) => same_with(Op::unary, same_kind(unary_number, unary_back, unary_right, k, l), widths(v, w)),
+                    unary(l, w) => same_with(Op::unary, same_lane_ty(unary_number, unary_back, unary_right, k, l), widths(v, w)),
                     _ => None
                 },
                 compare(k, v) => match b {
-                    compare(l, w) => same_with(Op::compare, same_kind(compare_number, compare_back, compare_right, k, l), widths(v, w)),
+                    compare(l, w) => same_with(Op::compare, same_lane_ty(compare_number, compare_back, compare_right, k, l), widths(v, w)),
                     _ => None
                 },
                 shift(k, v) => match b {
-                    shift(l, w) => same_with(Op::shift, same_kind(shift_number, shift_back, shift_right, k, l), widths(v, w)),
+                    shift(l, w) => same_with(Op::shift, same_lane_ty(shift_number, shift_back, shift_right, k, l), widths(v, w)),
                     _ => None
                 },
                 divide(k, v) => match b {
-                    divide(l, w) => same_with(Op::divide, same_kind(divide_number, divide_back, divide_right, k, l), widths(v, w)),
+                    divide(l, w) => same_with(Op::divide, same_lane_ty(divide_number, divide_back, divide_right, k, l), widths(v, w)),
                     _ => None
                 },
                 logic(k) => match b {
-                    logic(l) => same_one(Op::logic, same_kind(logic_number, logic_back, logic_right, k, l)),
+                    logic(l) => same_one(Op::logic, same_lane_ty(logic_number, logic_back, logic_right, k, l)),
                     _ => None
                 },
                 invert => match b {
@@ -337,14 +358,40 @@ namespace Native {
                     size(w) => same_one(Op::size, widths(v, w)),
                     _ => None
                 },
+                prefix(v) => match b {
+                    prefix(w) => same_one(Op::prefix, widths(v, w)),
+                    _ => None
+                },
+                suffix(v) => match b {
+                    suffix(w) => same_one(Op::suffix, widths(v, w)),
+                    _ => None
+                },
                 high_product => match b {
                     high_product => Some(Refl()),
                     _ => None
                 },
+                owning(_) => None,
                 known => match b {
                     known => Some(Refl()),
                     _ => None
+                },
+                random => match b {
+                    random => Some(Refl()),
+                    _ => None
+                },
+                lanes(n, o) => match b {
+                    lanes(m, p) => same_with(Op::lanes, same_count(n)(m), same_lane_op(o, p)),
+                    _ => None
                 }
+            }
+        }
+
+        fn lane_op_number(o: LaneOp) → Nat {
+            match o {
+                each_lane(k, w) => mul(8, arith_number(k)) + width_number(w),
+                every_lane(w) => 80 + width_number(w),
+                load_lanes(w) => 90 + width_number(w),
+                fold_lanes(k, w) => 100 + mul(8, arith_number(k)) + width_number(w)
             }
         }
 
@@ -370,7 +417,12 @@ namespace Native {
                 load(w) => 650 + width_number(w),
                 store(w) => 660 + width_number(w),
                 size(w) => 670 + width_number(w),
-                known => 611
+                owning(_) => 614,
+                prefix(w) => 680 + width_number(w),
+                suffix(w) => 690 + width_number(w),
+                known => 611,
+                random => 613,
+                lanes(n, o) => 1000 + mul(200, n) + lane_op_number(o)
             }
         }
     }

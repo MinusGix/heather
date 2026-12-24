@@ -106,6 +106,7 @@ pub(super) struct Index<'a> {
     deps: &'a [Import<'a>],
     slots: &'a [Symbol],
     helpers: Vec<usize>,
+    behind: Arc<HashMap<String, Arc<[String]>>>,
     view: &'a RegistryView,
     // Importers may use different tactics with one name. Keep every candidate
     // so the elaborator can report the ambiguity where the name is used.
@@ -153,21 +154,25 @@ impl Needs {
         // `positivity` asks `linarith`.
         let signs = uses("positivity");
         if uses("ring") || uses("linarith") || signs { Module::ring_names().for_each(|name| add(&name)); }
+        if uses("abel") || uses("ring") { Module::sum_names().for_each(|name| add(&name)); }
         if uses("linarith") || signs { Module::order_names().for_each(|name| add(&name)); }
         let tokens = written(source, ast, s::Span { start: 0, end: u32::MAX });
         for (op, class) in [("!", "Not"), ("&&", "And"), ("||", "Or"), ("<=", "Ord"), ("∧", "And"), ("∨", "Or"), ("↔", "Iff")] {
             if tokens.contains(op) { add(class); }
         }
+        // `∃ i < n, P` is `∃ i: _, i < n ∧ P`.
+        if ast.exprs.iter().any(|e| matches!(e.kind, s::Expr::Binary(s::Binary::Conj, ..))) { add("And"); }
         let known = |op: &&str| !view.designations(op).is_empty();
         let operators = tokens.iter().copied().filter(known).map(str::to_owned).collect();
         let declared = tokens.iter().flat_map(|token| Module::declared_rows(token)).filter(known).collect();
         // `read` takes whatever is registered for native code, and no `spec fn`.
         if reads { tables.extend(["native", "rule", "spec"]); }
         if signs { tables.insert("positivity"); }
-        if uses(":rw") || uses(":rw_in") {
+        if ["rw", ":rw", ":rw_in"].iter().any(|name| uses(name)) {
             tables.insert("rw");
             add("Setoid::same_of_eq");
         }
+        if uses(":calc") && tokens.contains("≈") { add("Setoid::same_of_eq"); }
         let arithmetic = ast.exprs.iter().any(|e| matches!(e.kind,
             s::Expr::Binary(s::Binary::Add | s::Binary::Mul | s::Binary::Lt | s::Binary::Le
                 | s::Binary::Gt | s::Binary::Ge, ..)));
@@ -305,7 +310,7 @@ impl<'a> Index<'a> {
             let types = heads.iter().filter(|head| *head != "_").map(|head| catalog.meanings(head)).filter(|slots| !slots.is_empty());
             (std::iter::once(catalog.meanings(class)).chain(types).collect(), *id)
         })).collect();
-        Ok(Self { deps, slots, rows, instances, catalog, helpers, tactics, rules, view })
+        Ok(Self { deps, slots, rows, instances, catalog, helpers, behind: behind(deps), tactics, rules, view })
     }
 
     fn global(&self, owner: &Segment, id: u32) -> k::Result<u32> {
@@ -470,8 +475,9 @@ impl<'a> Index<'a> {
                 let left = r.width - j;
                 // After a function with a measure come `f#agrees` and `f_eq`.
                 let main = left == if *measured { 3 } else { 1 };
+                let equation = (*measured && main).then_some(2);
                 let slot = slot + j as u32;
-                let form = if main { form.clone() } else if left == 1 {
+                let form = if main { Form { equation, ..form.clone() } } else if left == 1 {
                     Form { lends: None, notation: None, ..form.clone() }
                 } else {
                     // Only a loop has parameters there.
@@ -480,6 +486,11 @@ impl<'a> Index<'a> {
                 let anonymous = sig.name.starts_with('$').then(|| format!("$instance{slot}"));
                 let bytes = if sig.opens(live) { seg.body_bytes(local)? } else { seg.signature_bytes(local) };
                 m.import_term(slot, anonymous.as_ref().unwrap_or(&sig.name), &form, learned, bytes, &mut global).map_err(invalid)
+            }),
+            Shape::Together(forms) => forms.iter().enumerate().try_for_each(|(j, form)| {
+                let sig = &seg.declarations()[r.local + j];
+                let bytes = if sig.opens(live) { seg.body_bytes(r.local + j)? } else { seg.signature_bytes(r.local + j) };
+                m.import_term(slot + j as u32, &sig.name, form, None, bytes, &mut global).map_err(invalid)
             }),
         }
     }
@@ -546,6 +557,7 @@ impl<'i, 'a> Loaded<'i, 'a> {
             first += dep.rows.len() as u32;
         }
         m.expect(name, runs, index.slots.len(), index.catalog.clone());
+        m.rest_on(index.behind.clone());
         let mut registered = index.registered(&start.needs);
         let mut new = self.close(start.wanted.iter().copied())?;
         let mut all = vec![];
@@ -873,6 +885,30 @@ mod tests {
                 let all = before;
                 for q in &questions { let _ = ask(client, q); }
                 assert_eq!(loaded(), all, "a question that was asked before loads nothing");
+                Ok(())
+            }).unwrap();
+        }
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Two imports have different instances for one type, so using the class is an
+    /// error. A question before may have loaded just one of them, and that decides nothing.
+    #[test]
+    fn what_a_question_loaded_chooses_no_instance() {
+        let dir = std::env::temp_dir().join(format!("k1-question-instances-{}", std::process::id()));
+        let base = "inductive Color { Red, Blue } class Named<A> { name: A → Nat }";
+        let one = "import base; inst fn named_one() → Named<Color> { Named { name: λ _ => 1 } }";
+        let two = "import base; inst fn named_two() → Named<Color> { Named { name: λ _ => 2 } }";
+        let imports = "import base; import one; import two;";
+        let build = open(&dir, &[("base", base), ("one", one), ("two", two), ("client", imports)]).unwrap();
+        let ask = |client: &Client<'_>, q: &str| client.compile(&format!("{imports} {q}")).map(|(found, _)| found.output).map_err(|e| e.to_string());
+        let used = "fn a → Nat { Red.name() }";
+        let alone = build.with_client("client", |client| Ok(ask(client, used))).unwrap().unwrap_err();
+        assert!(alone.contains("named_one") && alone.contains("named_two"), "{alone}");
+        for first in ["named_one", "named_two"] {
+            build.with_client("client", |client| {
+                ask(client, &format!("fn a → Named<Color> {{ {first}() }}")).unwrap();
+                assert_eq!(ask(client, used), Err(alone.clone()), "after {first}");
                 Ok(())
             }).unwrap();
         }

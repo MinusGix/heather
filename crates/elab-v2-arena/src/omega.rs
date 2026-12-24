@@ -84,6 +84,7 @@ impl Module {
             scope: self.scope.clone(),
             defaults: self.defaults.clone(),
             lends: self.lends.clone(),
+            equations: self.equations.clone(),
             constructors: self.constructors.clone(),
             modes: self.modes.clone(),
             count: self.count,
@@ -116,6 +117,8 @@ impl Module {
             presumed: self.presumed.clone(),
             asked: self.asked.clone(),
             certain: self.certain,
+            plan: self.plan,
+            dry: self.dry,
             blamed: Default::default(),
             written: Default::default(),
         }

@@ -1,0 +1,223 @@
+// The laws of places as values: what was written is there, and all that is apart from it is as it was.
+import std::core;
+import std::core::bool::{ impossible_ft, impossible_tf };
+import std::num::nat;
+import std::num::nat::{ same };
+import std::data::bitvec::core;
+import std::data::list::list;
+import native::owning::rules;
+import native::owning::things;
+import self::rules_right;
+
+namespace Native {
+    namespace Owning {
+        // # One cell
+        theorem cell_there(t: Thing): (i: Nat) → (x, y: Thing) → cell_at(t)(i) == Some(x) → cell_at(with_cell(t)(i, y))(i) == Some(y) {
+            match t {
+                beside(_, _) with (_, ih) => |i, x, y| match i {
+                    Zero => |_| Refl(),
+                    Succ(i) => ih(i, x, y)
+                },
+                _ => |_, x, _, h| Option::none_ne_some(x, h, _)
+            }
+        }
+
+        theorem cell_else(t: Thing): (i, j: Nat) → (y: Thing) → (i == j → Empty) → cell_at(with_cell(t)(i, y))(j) == cell_at(t)(j) {
+            match t {
+                beside(_, _) with (_, ih) => |i, j, y| match i {
+                    Zero => match j {
+                        Zero => |no| false_elim(no(Refl())),
+                        Succ(_) => |_| Refl()
+                    },
+                    Succ(i) => match j {
+                        Zero => |_| Refl(),
+                        Succ(j) => |no| ih(i, j, y, |e| no(Places::mapped(|n: Nat| Succ(n), e)))
+                    }
+                },
+                _ => |_, _, _, _| Refl()
+            }
+        }
+
+        theorem go_there(t: Thing, i: Nat, x, y: Thing): go(t, i) == Some(x) → go(change(t, i, y), i) == Some(y) {
+            match t {
+                node(cells) => cell_there(cells)(i, x, y),
+                _ => |h| Option::none_ne_some(x, h, _)
+            }
+        }
+
+        theorem go_else(t: Thing, i, j: Nat, y: Thing, no: i == j → Empty): go(change(t, i, y), j) == go(t, j) {
+            match t {
+                node(cells) => cell_else(cells)(i, j, y, no),
+                _ => Refl()
+            }
+        }
+
+        // # The way in two parts
+        theorem find_further(rest, c: Places::Path(), o, t: Thing, h: find(c)(o) == Some(t)): find(append(rest, c))(o) == find(rest)(t) {
+            match rest {
+                Nil => h,
+                Cons(i, _) with (ih) => Places::mapped(|x: Option<Thing>| Option::and_then(x, |t| go(t, i)), ih)
+            }
+        }
+
+        fn Goes_on(c: Places::Path()) → Sort {
+            match c {
+                Nil => Empty,
+                Cons(_, _) => Unit
+            }
+        }
+
+        // A write to cell `i` is seen by no way that doesn't begin there.
+        theorem find_else(i: Nat, c: Places::Path(), t, v: Thing, rest: Places::Path()): (rest == Nil → Empty) → (Places::Under(append(rest, c), Cons(i, c)) → Empty) → find(rest)(change(t, i, v)) == find(rest)(t) {
+            match rest {
+                Nil => |some, _| false_elim(some(Refl())),
+                Cons(j, rest) with (ih) => |_, no| match rest generalizing (no, ih) {
+                    Nil => go_else(t, i, j, v, |e| no(Places::along(|j: Nat| Places::Under(Cons(j, c), Cons(i, c)), e, Places::under_self(Cons(i, c))))),
+                    Cons(k, rest) => Places::mapped(|x: Option<Thing>| Option::and_then(x, |t| go(t, j)), ih(|e| Places::along(Goes_on, e, ()), |h| no(Places::under_child(_, _, j, h))))
+                }
+            }
+        }
+
+        // # Writing
+        theorem read_same(p: Places::Path()): (v, o, x: Thing) → find(p)(o) == Some(x) → find(p)(put(p)(v, o)) == Some(v) {
+            match p {
+                Nil => |_, _, _, _| Refl(),
+                Cons(i, c) with (ih) => |v, o, x| {
+                    let on: (m: Option<Thing>) → find(c)(o) == m → Option::and_then(m, |t| go(t, i)) == Some(x) → find(Cons(i, c))(changed(o, i, v, m, put(c))) == Some(v) = |m| match m {
+                        None => |_, h| Option::none_ne_some(x, h, _),
+                        Some(t) => |e, h| chain(Places::mapped(|m: Option<Thing>| Option::and_then(m, |t| go(t, i)), ih(change(t, i, v), o, t, e)), go_there(t, i, x, v)(h))
+                    };
+                    on(_, Refl())
+                }
+            }
+        }
+
+        theorem read_apart(p, q: Places::Path()): (v, o: Thing) → Places::Apart(p, q) → find(q)(put(p)(v, o)) == find(q)(o) {
+            match p {
+                Nil => |_, _, no| false_elim(no.right(⟨q, append_nil(q)⟩)),
+                Cons(i, c) with (ih) => |v, o, no| match e: find(c)(o) {
+                    None => Refl(),
+                    Some(t) => {
+                        let on: (r: Option<Places::Path()>) → Places::Stripped(c, q, r) → find(q)(put(c)(change(t, i, v), o)) == find(q)(o) = |r, s| match s {
+                            // `q` begins at the same node, and goes on another way.
+                            within(rest, is_) => {
+                                let some = |n: rest == Nil| no.left(Places::along(|q: Places::Path()| Places::Under(Cons(i, c), q), chain(flip(Places::mapped(|r: Places::Path()| append(r, c), n)), is_), Places::under_child(c, c, i, Places::under_self(c))));
+                                rw(-is_);
+                                rw(find_further(rest, c, _, _, read_same(c)(change(t, i, v), o, t, e)));
+                                rw(find_further(rest, c, _, _, e));
+                                find_else(i, c, t, v, rest)(some, |h| no.right(Places::along(|q: Places::Path()| Places::Under(q, Cons(i, c)), is_, h)))
+                            },
+                            outside(out) => ih(change(t, i, v), o, Places::Apart::mk(|h| no.left(Places::under_child(_, _, i, h)), out))
+                        };
+                        on(_, Places::strip_right(c, q))
+                    }
+                }
+            }
+        }
+
+        fn Aside(p, q: Place()) → Sort {
+            match p {
+                None => Unit,
+                Some(p) => match q {
+                    None => Unit,
+                    Some(q) => Places::Apart(p, q)
+                }
+            }
+        }
+
+        theorem written_there(o: Thing, p: Place(), x, v: Thing, h: thing_at(o, p) == Some(x)): thing_at(with_thing(o, p, v), p) == Some(v) {
+            match p {
+                None => Option::none_ne_some(x, h, _),
+                Some(c) => read_same(c)(v, o, x, h)
+            }
+        }
+
+        theorem write_aside(o: Thing, p, q: Place(), v: Thing, aside: Aside(p, q)): thing_at(with_thing(o, p, v), q) == thing_at(o, q) {
+            match p {
+                None => Refl(),
+                Some(p) => match q {
+                    None => Refl(),
+                    Some(q) => read_apart(p, q)(v, o, aside)
+                }
+            }
+        }
+
+        // # A call
+        // Apart from all that was lent for writing.
+        fn AllAside(ps: List<Loan>, q: Place()) → Sort {
+            match ps {
+                Nil => Unit,
+                Cons(p, _) with (rest) => Pair<p.reads == false → Aside(p.at, q), rest>
+            }
+        }
+
+        // Whatever a routine does, what lies apart from that is as it was.
+        theorem outside_stays(f: Places::Path() → Place(), now: Thing, q: Place(), ps: List<Loan>): (j: Nat) → (o: Thing) → AllAside(ps, q) → thing_at(back(f, now, ps)(j, o), q) == thing_at(o, q) {
+            match ps {
+                Nil => |_, _, _| Refl(),
+                Cons(p, ps) with (ih) => |j, o, aside| {
+                    rw(ih(Succ(j), _, aside.snd));
+                    match r: p.reads {
+                        true => Refl(),
+                        false => write_aside(o, p.at, q, _, aside.fst(r))
+                    }
+                }
+            }
+        }
+
+        theorem map_nothing(p: Place()): p == Option::map(p, |c| append(Nil, c)) {
+            match p {
+                _ => Refl()
+            }
+        }
+
+        theorem map_one_more(p: Place(), i: Nat, rest: Places::Path()): Option::map(Option::map(p, |c| append(rest, c)), |c| Cons(i, c)) == Option::map(p, |c| append(Cons(i, rest), c)) {
+            match p {
+                _ => Refl()
+            }
+        }
+
+        theorem out_end(ps: List<Loan>, j: Nat, rest: Places::Path()): outward(ps)(append(rest, [j])) == Option::map(at_lent(nth(ps, j)), |p| append(rest, p)) {
+            match rest {
+                Nil => map_nothing(_),
+                Cons(i, rest) with (ih) => match rest generalizing (ih) {
+                    Nil => chain(Places::mapped(|p: Place()| Option::map(p, |c| Cons(i, c)), map_nothing(_)), map_one_more(_, i, Nil)),
+                    Cons(k, rest) => chain(Places::mapped(|p: Place()| Option::map(p, |c| Cons(i, c)), ih), map_one_more(_, i, Cons(k, rest)))
+                }
+            }
+        }
+
+        // Out again is where one was.
+        theorem out_into_from(all, ps: List<Loan>, c: Places::Path()): (j: Nat) → (r: Places::Path()) → ((i: Nat) → nth(all, i + j) == nth(ps, i)) → inward_from(ps)(j, c) == Some(r) → outward(all)(r) == Some(c) {
+            match ps {
+                Nil => |_, r, _, h| Option::none_ne_some(r, h, _),
+                Cons(p, ps) with (ih) => |j, r, here| {
+                    have after := ih(Succ(j), r, |i| chain(Places::mapped(nth(all), by omega), here(Succ(i))));
+                    let last: (at: Place()) → p.at == at → Option::and_then(at, |at| Option::map(Places::strip(at, c), |further| append(further, [j]))) == Some(r) → outward(all)(r) == Some(c) = |at| match at {
+                        None => |_, h| Option::none_ne_some(r, h, _),
+                        Some(at) => |a| {
+                            let on: (o: Option<Places::Path()>) → Places::Stripped(at, c, o) → Option::map(o, |further| append(further, [j])) == Some(r) → outward(all)(r) == Some(c) = |_, s| match s {
+                                within(rest, is_) => |h| {
+                                    rw(-Option::some_inj(_, _, h));
+                                    rw(out_end(all, j, rest));
+                                    rw(here(0));
+                                    rw(-is_);
+                                    Places::mapped(|p: Place()| Option::map(p, |p| append(rest, p)), a)
+                                },
+                                outside(_) => |h| Option::none_ne_some(r, h, _)
+                            };
+                            on(_, Places::strip_right(at, c))
+                        }
+                    };
+                    let either: (o: Place()) → inward_from(ps)(Succ(j), c) == o → or_place(o, Option::and_then(p.at, |at| Option::map(Places::strip(at, c), |further| append(further, [j])))) == Some(r) → outward(all)(r) == Some(c) = |o| match o {
+                        None => |_, h| last(_, Refl(), h),
+                        Some(_) => |e, h| after(chain(e, h))
+                    };
+                    either(_, Refl())
+                }
+            }
+        }
+
+        theorem out_into(ps: List<Loan>, c, r: Places::Path(), h: inward(ps, c) == Some(r)): outward(ps)(r) == Some(c) { out_into_from(ps, ps, c)(0, r, |i| Places::mapped(nth(ps), by omega), h) }
+    }
+}

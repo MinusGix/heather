@@ -44,12 +44,13 @@ import self::write;
 import self::linked;
 import self::placed;
 import self::exported;
+import self::direction;
 
 namespace Native {
     // ## The names of a file
-    // A function that other files can call. If it has guards, a call goes through a stub for
-    // each of them first: the one that tests whether the buffers are separate, and the one
-    // for the preconditions. The guards are routines of the file like all others, and here are
+    // A function that other files can call. A call clears the direction flag first. If the
+    // function has guards, the call goes through a stub for each of them then: the one that
+    // tests whether the buffers are separate, and the one for the preconditions. The guards are routines of the file like all others, and here are
     // their names.
     struct Export {
         name: List<u8>,
@@ -93,16 +94,38 @@ namespace Native {
         }
     }
 
+    fn Export::tests(e: Export) → Nat { size_with(separate_guard(e.f, e.separate)) + size_with(asking_guard(e)) }
+
+    // After the flag is clear, the stubs follow. If there are none, the code jumps to the function.
+    fn go_on(tests, at_, to: Nat) → List<AsmLine> {
+        match tests {
+            Zero => [jump_to(at_, to)],
+            Succ(_) => Nil
+        }
+    }
+
+    fn go_on_size(tests: Nat) → Nat {
+        match tests {
+            Zero => 5,
+            Succ(_) => 0
+        }
+    }
+
+    fn Export::head(e: Export, o: Layout, at_: Nat) → List<AsmLine> { append(clear_lines, go_on(e.tests, at_ + 1, o.start(e.f))) }
+
+    // Where the stubs are, if the function's code for other files is from `at_` on.
+    fn Export::stubs(e: Export, at_: Nat) → Nat { at_ + (1 + go_on_size(e.tests)) }
+
     // Where the first stub goes on, if both are from `at_` on.
     fn Export::then(e: Export, o: Layout, at_: Nat) → Nat { start_with(asking_guard(e), at_ + size_with(separate_guard(e.f, e.separate)), o.start(e.f)) }
 
-    fn Export::start(e: Export, o: Layout, at_: Nat) → Nat { start_with(separate_guard(e.f, e.separate), at_, e.then(o, at_)) }
+    fn Export::size(e: Export) → Nat { 1 + go_on_size(e.tests) + e.tests }
 
-    fn Export::size(e: Export) → Nat { size_with(separate_guard(e.f, e.separate)) + size_with(asking_guard(e)) }
+    fn Export::stub_lines(e: Export, o: Layout, at_: Nat) → List<AsmLine> { append(lines_with(o, separate_guard(e.f, e.separate), at_, e.then(o, at_)), lines_with(o, asking_guard(e), at_ + size_with(separate_guard(e.f, e.separate)), o.start(e.f))) }
 
-    fn Export::lines(e: Export, o: Layout, at_: Nat) → List<AsmLine> { append(lines_with(o, separate_guard(e.f, e.separate), at_, e.then(o, at_)), lines_with(o, asking_guard(e), at_ + size_with(separate_guard(e.f, e.separate)), o.start(e.f))) }
+    fn Export::lines(e: Export, o: Layout, at_: Nat) → List<AsmLine> { append(e.head(o, at_), e.stub_lines(o, e.stubs(at_))) }
 
-    // The stubs of all functions, one after another.
+    // The code in front of all functions, one after another.
     fn all_stubs(o: Layout, es: List<Export>) → Nat → List<u8> {
         match es {
             Nil => λ _ => Nil,
@@ -120,25 +143,16 @@ namespace Native {
     // ## The file
     fn file_code(all: Contents, es: List<Export>) → List<u8> { append(code_of(all), all_stubs(file_layout(all), es)(len(code_of(all)))) }
 
-    // The size is that of the stubs, or of the function's code if it has none.
-    fn Export::function(e: Export, all: Contents, at_: Nat) → Elf::Named {
-        Elf::Named::mk(e.name, Elf::What::function, e.start(file_layout(all), at_), match e.size {
-            Zero => match find(all, e.f) {
-                None => 0,
-                Some(x) => len(x.code)
-            },
-            Succ(n) => Succ(n)
-        })
-    }
+    fn Export::function(e: Export, at_: Nat) → Elf::Named { Elf::Named::mk(e.name, Elf::What::function, at_, e.size) }
 
-    fn functions_from(all: Contents, es: List<Export>) → Nat → List<Elf::Named> {
+    fn functions_from(es: List<Export>) → Nat → List<Elf::Named> {
         match es {
             Nil => λ _ => Nil,
-            Cons(e, _) with (rest) => λ at_ => Cons(e.function(all, at_), rest(at_ + e.size))
+            Cons(e, _) with (rest) => λ at_ => Cons(e.function(at_), rest(at_ + e.size))
         }
     }
 
-    fn functions(all: Contents, es: List<Export>) → List<Elf::Named> { functions_from(all, es)(len(code_of(all))) }
+    fn functions(all: Contents, es: List<Export>) → List<Elf::Named> { functions_from(es)(len(code_of(all))) }
 
     // The names for people: the tables, and each routine that has no name for other files.
     fn named_there(fs: List<Elf::Named>, start: Nat) → Bool {
@@ -162,13 +176,20 @@ namespace Native {
         }
     }
 
-    fn names_inside(all: Contents, es: List<Export>) → List<Elf::Named> { append(table_names(all.tables), routine_names(functions(all, es), all.placed)) }
+    fn given_names(cs: List<Given>) → Nat → List<Elf::Named> {
+        match cs {
+            Nil => λ _ => Nil,
+            Cons(c, _) with (rest) => λ at_ => Cons(Elf::Named::mk(Given::label(c), Elf::What::function, at_, len(Given::bytes(c))), rest(at_ + len(Given::bytes(c))))
+        }
+    }
+
+    fn names_inside(all: Contents, es: List<Export>) → List<Elf::Named> { append(table_names(all.tables), append(given_names(all.given)(len(in_front(all.tables))), routine_names(functions(all, es), all.placed))) }
 
     // What the compiler tests of a file as a whole. That each routine is right has a theorem
     // of its own.
     fn file_ok(all: Contents, es: List<Export>, file: List<u8>) → Bool {
         let o := file_layout(all);
-        and_then(laid_out(o, all.placed)(len(in_front(all.tables))), and_then(stubs_encoded(o, es)(len(code_of(all))), match Elf::object(file_code(all, es), names_inside(all, es), functions(all, es)) {
+        and_then(laid_out(o, all.placed)(len(all.front)), and_then(stubs_encoded(o, es)(len(code_of(all))), match Elf::object(file_code(all, es), names_inside(all, es), functions(all, es)) {
             None => false,
             Some(made) => same_line(made)(file)
         }))
@@ -180,7 +201,7 @@ namespace Native {
         written: Elf::object(file_code(all, es), names_inside(all, es), functions(all, es)) = Some(file)
     }
 
-    theorem file_made(rules: Optimize::Rules(), all: Contents, es: List<Export>, file: List<u8>, all_made: AllMade(rules, file_layout(all), all.placed), ok: file_ok(all, es, file) = true): FileMade(all, es, file) {
+    theorem file_made(rules: Optimize::Rules(), all: Contents, es: List<Export>, file: List<u8>, all_made: AllMade(rules, all.given, file_layout(all), all.placed), ok: file_ok(all, es, file) = true): FileMade(all, es, file) {
         let a := both_true(_, _, ok);
         let b := both_true(_, _, a.snd);
         have written: ((made: Option<List<u8>>) → (match made {
@@ -209,9 +230,10 @@ namespace Native {
     }
 
     struct ExportThere(own: Rights, base: Linear, all: Contents, e: Export, at_: Nat, fs: List<Elf::Named>) {
-        separate: With(own, base, file_layout(all), separate_guard(e.f, e.separate), at_, e.then(file_layout(all), at_)),
-        asks: With(own, base, file_layout(all), asking_guard(e), at_ + size_with(separate_guard(e.f, e.separate)), (file_layout(all)).start(e.f)),
-        named: Mem(e.function(all, at_), fs)
+        head: Lines(own, after_bytes(base, at_), e.head(file_layout(all), at_)),
+        separate: With(own, base, file_layout(all), separate_guard(e.f, e.separate), e.stubs(at_), e.then(file_layout(all), e.stubs(at_))),
+        asks: With(own, base, file_layout(all), asking_guard(e), e.stubs(at_) + size_with(separate_guard(e.f, e.separate)), (file_layout(all)).start(e.f)),
+        named: Mem(e.function(at_), fs)
     }
 
     theorem encoded_parts(xs, ys: List<AsmLine>): well_encoded(Target::usual, append(xs, ys)) = true → Pair<well_encoded(Target::usual, xs) = true, well_encoded(Target::usual, ys) = true> {
@@ -241,12 +263,32 @@ namespace Native {
 
     theorem both_sums_same(a, b, c, d: Nat, h: a = c, g: b = d): a + b = c + d { by omega }
 
-    theorem export_size(o: Layout, e: Export, at_: Nat): len(bytes_of_lines(e.lines(o, at_))) = e.size { chain(map_eq(λ(xs: List<u8>) => len(xs), _, _, bytes_append(_, _)), chain(len_append(_, _), both_sums_same(_, _, _, _, lines_size(o, _, _, _), lines_size(o, _, _, _)))) }
+    theorem go_on_sized(tests, at_, to: Nat): code_size(go_on(tests, at_, to)) = go_on_size(tests) {
+        match tests {
+            Zero => Refl(),
+            Succ(_) => Refl()
+        }
+    }
+
+    theorem encoded_on(tests, at_, to: Nat): From_encoder(go_on(tests, at_, to)) {
+        match tests {
+            Zero => (Inl(Refl()), ()),
+            Succ(_) => ()
+        }
+    }
+
+    theorem head_size(e: Export, o: Layout, at_: Nat): len(bytes_of_lines(e.head(o, at_))) = 1 + go_on_size(e.tests) { chain(flip(Elf::length_same(_)), chain(size_bytes(_), chain(size_append(clear_lines, _), map_eq(λ(n: Nat) => 1 + n, _, _, go_on_sized(_, _, _))))) }
+
+    theorem two_sizes(o: Layout, xs, ys: List<AsmLine>, m, n: Nat, h: len(bytes_of_lines(xs)) = m, g: len(bytes_of_lines(ys)) = n): len(bytes_of_lines(append(xs, ys))) = m + n { chain(map_eq(λ(xs: List<u8>) => len(xs), _, _, bytes_append(_, _)), chain(len_append(_, _), both_sums_same(_, _, _, _, h, g))) }
+
+    theorem export_size(o: Layout, e: Export, at_: Nat): len(bytes_of_lines(e.lines(o, at_))) = e.size { two_sizes(o, _, _, _, _, head_size(e, o, at_), two_sizes(o, _, _, _, _, lines_size(o, _, _, _), lines_size(o, _, _, _))) }
 
     // The code after `n` bytes, when those are `xs`.
     theorem after_first(own: Rights, base: Linear, at_: Nat, xs, ys: List<u8>, n: Nat, size: len(xs) = n, h: Elf::Loaded(own, BitVec::add(after_bytes(base, at_), BitVec::ofNat(len(xs))), ys)): Elf::Loaded(own, after_bytes(base, at_ + n), ys) { eq_subst_r(λ(a: Linear) => Elf::Loaded(own, a, ys), chain(after_two(base, at_, len(xs)), map_eq(λ(n: Nat) => after_bytes(base, at_ + n), _, _, size)), h) }
 
-    theorem export_there(own: Rights, base: Linear, all: Contents, es: List<Export>): (at_: Nat) → stubs_encoded(file_layout(all), es)(at_) = true → Elf::Loaded(own, after_bytes(base, at_), all_stubs(file_layout(all), es)(at_)) → (i: Nat) → (e: Export) → nth(es, i) = Some(e) → Exists<Nat>(λ k => ExportThere(own, base, all, e, k, functions_from(all, es)(at_))) {
+    theorem lines_parts(own: Rights, la: Linear, xs, ys: List<AsmLine>, h: Elf::Loaded(own, la, bytes_of_lines(append(xs, ys)))): Pair<Elf::Loaded(own, la, bytes_of_lines(xs)), Elf::Loaded(own, BitVec::add(la, BitVec::ofNat(len(bytes_of_lines(xs)))), bytes_of_lines(ys))> { Elf::loaded_parts(own, la, _, _, eq_subst_r(λ(bs: List<u8>) => Elf::Loaded(own, la, bs), bytes_append(xs, ys), h)) }
+
+    theorem export_there(own: Rights, base: Linear, all: Contents, es: List<Export>): (at_: Nat) → stubs_encoded(file_layout(all), es)(at_) = true → Elf::Loaded(own, after_bytes(base, at_), all_stubs(file_layout(all), es)(at_)) → (i: Nat) → (e: Export) → nth(es, i) = Some(e) → Exists<Nat>(λ k => ExportThere(own, base, all, e, k, functions_from(es)(at_))) {
         let o := file_layout(all);
         match es {
             Nil => λ _ _ _ i e no => false_elim(none_is_some(_, no)),
@@ -255,17 +297,48 @@ namespace Native {
                 let two := Elf::loaded_parts(own, _, bytes_of_lines(d.lines(o, at_)), all_stubs(o, es)(at_ + d.size), there);
                 match i generalizing (is_) {
                     Zero => {
-                        let enc := encoded_parts(_, _, ok.fst);
-                        let parts := Elf::loaded_parts(own, _, bytes_of_lines(lines_with(o, separate_guard(d.f, d.separate), at_, d.then(o, at_))), bytes_of_lines(lines_with(o, asking_guard(d), at_ + size_with(separate_guard(d.f, d.separate)), o.start(d.f))), eq_subst_r(λ(xs: List<u8>) => Elf::Loaded(own, after_bytes(base, at_), xs), bytes_append(_, _), two.fst));
-                        ⟨at_, eq_subst_r(λ(e: Export) => ExportThere(own, base, all, e, at_, functions_from(all, Cons(d, es))(at_)), some_same(_, _, is_), ExportThere::mk(With::mk(enc.fst, parts.fst), With::mk(enc.snd, after_first(own, base, at_, _, _, _, lines_size(o, separate_guard(d.f, d.separate), at_, d.then(o, at_)), parts.snd)), Inl(Refl())))⟩
+                        let b := d.stubs(at_);
+                        let sep := lines_with(o, separate_guard(d.f, d.separate), b, d.then(o, b));
+                        let asks := lines_with(o, asking_guard(d), b + size_with(separate_guard(d.f, d.separate)), o.start(d.f));
+                        let enc := encoded_parts(d.head(o, at_), _, ok.fst);
+                        let enc' := encoded_parts(sep, asks, enc.snd);
+                        let parts := lines_parts(own, _, d.head(o, at_), append(sep, asks), two.fst);
+                        let parts' := lines_parts(own, _, sep, asks, after_first(own, base, at_, _, _, _, head_size(d, o, at_), parts.snd));
+                        ⟨at_, eq_subst_r(λ(e: Export) => ExportThere(own, base, all, e, at_, functions_from(Cons(d, es))(at_)), some_same(_, _, is_), ExportThere::mk(code_there(own, Target::usual, parts.fst.offers, _, _, encoded_both(clear_lines, _, encoded_lines(_), encoded_on(_, _, _)), enc.fst, parts.fst.there), With::mk(enc'.fst, parts'.fst), With::mk(enc'.snd, after_first(own, base, b, _, _, _, lines_size(o, separate_guard(d.f, d.separate), b, d.then(o, b)), parts'.snd)), Inl(Refl())))⟩
                     },
                     Succ(i) => {
                         let found := ih(at_ + d.size, ok.snd, after_first(own, base, at_, _, _, _, export_size(o, d, at_), two.snd), i, e, is_);
-                        ⟨found.witness, ExportThere::mk(found.proof.separate, found.proof.asks, Inr(found.proof.named))⟩
+                        ⟨found.witness, ExportThere::mk(found.proof.head, found.proof.separate, found.proof.asks, Inr(found.proof.named))⟩
                     }
                 }
             }
         }
+    }
+
+    // ## The start of a function
+    theorem goes_on(own: Rights, base: Linear, o: Layout, f: Routine, s, g: Option<Routine>, at_: Nat, h: Lines(own, after_bytes(base, at_ + 1), go_on(size_with(s) + size_with(g), at_ + 1, o.start(f)))): Joins(own, after_bytes(base, at_ + 1), after_bytes(base, start_with(s, at_ + (1 + go_on_size(size_with(s) + size_with(g))), start_with(g, at_ + (1 + go_on_size(size_with(s) + size_with(g))) + size_with(s), o.start(f))))) {
+        match s generalizing (h) {
+            None => match g generalizing (h) {
+                None => jump_joins(own, base, at_ + 1, o.start(f), h),
+                Some(_) => Joins::here(map_eq(after_bytes(base), _, _, flip(Elf::plus_none(at_ + 1))))
+            },
+            Some(_) => Joins::here(Refl())
+        }
+    }
+
+    theorem first_low(own: Rights, base: Linear, o: Layout, g: Option<Routine>, at_, next: Nat, h: With(own, base, o, g, at_, next), low: Low(after_bytes(base, next))): Low(after_bytes(base, start_with(g, at_, next))) {
+        match g generalizing (h) {
+            None => low,
+            Some(_) => low_first(own, _, _, h.there)
+        }
+    }
+
+    theorem export_clears(own: Rights, base: Linear, all: Contents, e: Export, at_: Nat, { fs: List<Elf::Named> }, h: ExportThere(own, base, all, e, at_, fs), low: Low(after_bytes(base, e.then(file_layout(all), e.stubs(at_))))): Clears(own, after_bytes(base, at_), after_bytes(base, start_with(separate_guard(e.f, e.separate), e.stubs(at_), e.then(file_layout(all), e.stubs(at_))))) {
+        let o := file_layout(all);
+        let two := lines_append(own, after_bytes(base, at_), clear_lines, _, h.head);
+        have past: after_bytes(after_bytes(base, at_), 1) = after_bytes(base, at_ + 1) := after_two(base, at_, 1);
+        have on: Lines(own, after_bytes(base, at_ + 1), go_on(e.tests, at_ + 1, o.start(e.f))) := eq_subst_r(λ(a: Linear) => Lines(own, a, go_on(e.tests, at_ + 1, o.start(e.f))), past, two.snd);
+        Clears::mk(two.fst, Elf::same_claim(λ(a: Linear) => Joins(own, a, after_bytes(base, start_with(separate_guard(e.f, e.separate), e.stubs(at_), e.then(o, e.stubs(at_))))), flip(past), goes_on(own, base, o, e.f, separate_guard(e.f, e.separate), asking_guard(e), at_, on)), first_low(own, base, o, _, _, _, h.separate, low))
     }
 
     // ## A guard in the file
@@ -375,7 +448,7 @@ namespace Native {
         let v := system_v(words, ways);
         let k := sub(words, 6);
         have all: all_inside(0, v.args) = (looking(words, [[Ty::bit]])).args := map_eq(λ(ps: List<Nat>) => append([4, 3, 2, 1, 5, 6], ps), _, _, places_before(k)(0));
-        λ i _ => (chain(map_eq(λ(ps: List<Nat>) => nth_place(ps)(i), _, _, flip(all)), nth_inside(0, v.args)(i)), nth_given(k, v.args, (both_true(_, _, usual_regs(words, ways))).fst)(i))
+        λ i _ => (chain(map_eq(λ(ps: List<Nat>) => nth_place(ps)(i), _, _, flip(all)), nth_inside(0, v.args)(i)), nth_given(v.over, v.args, (both_true(_, _, usual_regs(words, ways))).fst)(i))
     }
 
     theorem back_from(v: Convention, k: Nat): (i: Nat) → each_is(gives_back(v), places_from(k)(15 + i)) = true {
@@ -395,23 +468,28 @@ namespace Native {
     }
 
     theorem usual_words(m, n: Nat, ways: Ways(), h: sub(m, 6) = sub(n, 6)): system_v(m, ways) = system_v(n, ways) {
-        map_eq(λ(k: Nat) => Convention::mk(append([4, 3, 2, 1, 5, 6], places_from(k)(15)), match ways {
-            Cons(_, Nil) => [0, 2, 1, 3, 4, 5, 6, 7, 8],
-            _ => [2, 1, 3, 4, 5, 6, 7, 8]
-        }, [9, 10, 11, 12, 13, 14], k), _, _, h)
+        map_eq(λ(k: Nat) => Convention::mk(append([4, 3, 2, 1, 5, 6], places_from(k)(15)), (system_v(0, ways)).results, [9, 10, 11, 12, 13, 14], larger_of(k, results_over(ways))), _, _, h)
     }
+
+    theorem and_one(k, a, b: Nat, h: k <= Succ(a), g: a <= b): k <= Succ(b) { by omega }
 
     // A guard fits a routine if it takes as many words on the stack.
     theorem usual_guards(o: Layout, g: Routine, words: Nat, ways: Ways(), same_: sub(args_count(g), 6) = sub(words, 6), conv: o.conv(g) = looking(args_count(g), [[Ty::bit]]), changes: (o.sums(g)).wrote = Nil): Guards(o, g, system_v(words, ways)) {
         let n := args_count(g);
         let at_ := λ(P: Convention → Sort)(h: P(looking(n, [[Ty::bit]]))) => eq_subst_l(P, conv, h);
-        eq_subst_r(λ(v: Convention) => Guards(o, g, v), usual_words(n, words, ways, same_), Guards::mk(Looks::mk(at_(λ v => of_regs(v) = true, guard_regs(n)), at_(λ v => (i: Nat) → i < v.over → within(15 + i, v.kept) = true, guard_stays(n)), changes), at_(λ v => v.over <= Succ(sub(n, 6)), over_fits(n, over_is(n))), at_(λ v => SameArgs(n, system_v(n, ways), v), usual_same(n, ways)), at_(λ v => nth_place(v.results)(0) = 0, Refl()), at_(λ v => each_is(gives_back(v), append((system_v(n, ways)).kept, (system_v(n, ways)).args)) = true, usual_back(n, ways)), usual_regs(n, ways)))
+        eq_subst_r(λ(v: Convention) => Guards(o, g, v), usual_words(n, words, ways, same_), Guards::mk(Looks::mk(at_(λ v => of_regs(v) = true, guard_regs(n)), at_(λ v => (i: Nat) → i < v.over → within(15 + i, v.kept) = true, guard_stays(n)), changes), at_(λ v => v.over <= Succ((system_v(n, ways)).over), and_one(_, _, _, over_fits(n, over_is(n)), (larger_right(_, _, _, le_refl((system_v(n, ways)).over))).fst)), at_(λ v => SameArgs(n, system_v(n, ways), v), usual_same(n, ways)), at_(λ v => nth_place(v.results)(0) = 0, Refl()), at_(λ v => each_is(gives_back(v), append((system_v(n, ways)).kept, (system_v(n, ways)).args)) = true, usual_back(n, ways)), usual_regs(n, ways)))
     }
 
     theorem enough_room(n, m, s, b: Nat, h: sub(n + m, s) <= b): n + m <= b + s { by omega }
 
     // A guard's convention is the one of guards.
-    theorem as_guard(all: Contents, g: Routine, h: is_guard(find(all, g)) = true): (file_layout(all)).conv(g) = looking(args_count(g), g.ways) { map_eq(λ(b: Bool) => convention_of(b, g), _, _, h) }
+    theorem as_guard(all: Contents, g: Routine, h: is_guard(find(all, g)) = true): (file_layout(all)).conv(g) = looking(args_count(g), g.ways) {
+        have by_place: ((x: Option<Placed>) → is_guard(x) = true → conv_of(x, g) = looking(args_count(g), g.ways)) := λ x => match x {
+            None => λ no => impossible_ft(no),
+            Some(x) => λ h => map_eq(λ(b: Bool) => convention_of(b, g), _, _, h)
+        };
+        by_place(_, h)
+    }
 
     fn stub(o: Layout, base: Linear, g: Routine, at_, next: Nat) → Stub { Stub::mk(from_to(at_, 5, o.start(g)), after_bytes(base, o.start(g)), from_to(at_, stop_at, next), after_bytes(base, next)) }
 
@@ -539,6 +617,12 @@ namespace Elf {
         }
     }
 
+    // Whoever calls may have left the direction flag set.
+    theorem from_clear({ A: Sort }, { f: A }, n: Native::NativeCode(A, f), { own: Rights }, { tables: List<u8> }, { home, la, next: Linear }, { facts: Native::Facts }, { tested: List<Bool> }, { stack: Option<Nat> }, c: Native::Clears(own, la, next), h: Called(own, tables, home, next, facts, A, f, n, tested, stack)): Called(own, tables, home, la, facts, A, f, n, tested, stack) {
+        let o := facts.layout(tables);
+        Called::mk(Native::implements_each(n.how)(f, _, _, λ vs r => with_more(λ words => Native::clears_handles(own, o, words, home, la, next, c, n.routine, vs, r), stack), h.serves), Native::fails_each(n.how)(tested, _, _, λ vs _ => with_more(λ words => Native::clears_refuses(own, o, words, home, la, next, c, n.routine, vs), stack), h.stops))
+    }
+
     // ## The file
     // What the proof about a file says of each function that other files can call: which one
     // it is, what callers know of it, and the tests of its guards.
@@ -563,8 +647,10 @@ namespace Elf {
             let found := Native::export_there(own, base, all, es)(len(Native::code_of(all)), made.encoded, two.snd, right.place, e, right.is_);
             let at_ := found.witness;
             let h := found.proof;
-            have there: Called(own, all.tables, base, Native::after_bytes(base, e.start(o, at_)), facts, A, f, n, tested, Native::export_stack(all, facts, e)) := called(n, all, facts, tested, own, base, there, _, at_, e.then(o, at_), then(own, base, _, there, h.asks), separate, right.separate, (Native::both_true(_, _, right.tests)).fst, h.separate);
-            same_claim(λ(stack: Option<Nat>) => Called(own, all.tables, base, address(name), facts, A, f, n, tested, stack), right.stack_is, same_claim(λ(a: Linear) => Called(own, all.tables, base, a, facts, A, f, n, tested, Native::export_stack(all, facts, e)), flip(c.at_(e.function(all, at_), h.named)), there))
+            let b := e.stubs(at_);
+            let then := then(own, base, _, there, h.asks);
+            have there: Called(own, all.tables, base, Native::after_bytes(base, at_), facts, A, f, n, tested, Native::export_stack(all, facts, e)) := from_clear(n, Native::export_clears(own, base, all, e, at_, h, then.low), called(n, all, facts, tested, own, base, there, _, b, e.then(o, b), then, separate, right.separate, (Native::both_true(_, _, right.tests)).fst, h.separate));
+            same_claim(λ(stack: Option<Nat>) => Called(own, all.tables, base, address(name), facts, A, f, n, tested, stack), right.stack_is, same_claim(λ(a: Linear) => Called(own, all.tables, base, a, facts, A, f, n, tested, Native::export_stack(all, facts, e)), flip(c.at_(e.function(at_), h.named)), there))
         }
     }
 

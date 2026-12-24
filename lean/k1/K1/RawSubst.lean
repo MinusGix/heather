@@ -20,7 +20,7 @@ theorem inst_shift (ρ : Env) (e : Expr) (n d : Nat) :
     · simp [Expr.mapVars, *]
     · simp [Expr.mapVars, show ¬ i+n < d by omega, show i+n-d = i-d+n by omega]
 
-private theorem shifts (e : Expr) (d n k : Nat) :
+theorem shifts (e : Expr) (d n k : Nat) :
     (e.shift d k).shift n (k+d) = e.shift (d+n) k := by
   unfold Expr.shift
   induction e generalizing k <;>
@@ -30,7 +30,7 @@ private theorem shifts (e : Expr) (d n k : Nat) :
     · simp only [if_pos h, Expr.mapVars, if_pos (show i < k+d by omega)]
     · simp only [if_neg h, Expr.mapVars, if_neg (show ¬ i+d < k+d by omega), Nat.add_assoc]
 
-private theorem weaken (ρ : Env) (e : Expr) (d n : Nat) :
+theorem weaken (ρ : Env) (e : Expr) (d n : Nat) :
     inst ρ (e.shift n d) (d+n) = (inst ρ e d).shift n d := by
   unfold inst Expr.shift
   induction e generalizing d <;>

@@ -182,7 +182,7 @@ error: `main` can stop when memory runs out
 **One that reads too early:**
 
 ```heather
-let mut s := Slots::new(8);
+let mut s := Slots::new<u64, 8>();
 s.write(0, x);
 s.get(3)
 ```
@@ -236,15 +236,15 @@ The first three heaps are models. The real one is a program in Heather. It hands
 - *An `attempt` in the middle of a program,* and with it the theorem that joins the two files.
 - References, vectors in vectors, recursion, and threads. Nothing was compiled.
 
-**As machine code.** `Pages::new`, `take` and `give` of the real heap become machine code with a proof about its bytes, once the optimizer has [a change of 20 lines](../../issues/optimizer-sums-with-constants.md). The compiler of `master` still says that the proof takes too many steps. [heap_for_c.hthr](../../examples/compiler-sketch/heap_for_c.hthr), built with that change on 2026-12-24 and [run from C](../../examples/compiler-sketch/heap_for_c.c), gives the same blocks as in the checker. For blocks of 3 words:
+**As machine code.** `heather build` compiles `Pages::new`, `take` and `give` of the real heap, with a proof about their bytes. [heap_for_c.hthr](../../examples/compiler-sketch/heap_for_c.hthr), [run from C](../../examples/compiler-sketch/heap_for_c.c), gives the same blocks as in the checker, and `the_heap_runs_in_c` tests that. For blocks of 3 words:
 
 | | Instructions |
 | --- | --- |
-| `take`, with an open page | 179 |
+| `take`, with an open page | 178 |
 | `give` | 128 |
-| both, measured | 34 to 40 ns, where `malloc` and `free` of glibc take 10 to 17 |
+| both, measured | 22 ns, where `malloc` and `free` of glibc take 9 |
 
-So it is two to four times as slow, on a machine that was doing other work too. Most of it is reading and writing the table again for each block. Making an empty heap of 32 pages takes 27,000 instructions, since each bit is written alone.
+So it is two to three times as slow. Most of it is reading and writing the table again for each block. Making an empty heap of 32 pages takes 27,000 instructions, since each bit is written alone.
 
 **It fits the ownership prototype.** There, memory is numbered blocks of words too, a block is in use or not, and there is always a free one. `new_block` says what our heap's *yes* means in those words: the block wasn't in use, now it is, and no word outside of it has changed. What changes for them is only that the answer can be *no*, and that a new block isn't full of zeros.
 
@@ -441,15 +441,15 @@ yes(b: Nat, found: List<Nat>, after: S, size: len(found) = n, …)
 | --- | --- | --- | --- |
 | `List<A>`, a plain buffer | the list | pointer and length | when it is made |
 | `Vec<A>` | **the list, and nothing else** | pointer, length, room | when it is full, and in `with_room` and `reserve` |
-| `Buffer<A>(n)` | a list, with a proof that it has at most `n` | pointer, length, and `n` if it isn't known when compiling | when it is made, with `n`. Never later |
-| `Slots<A>(n)` | `n` slots, each written with `x` or not written | pointer, and `n` likewise | when it is made |
+| `Buffer<A, n>` | a list, with a proof that it has at most `n` | pointer, length, and `n` if it isn't known when compiling | when it is made, with `n`. Never later |
+| `Slots<A, n>` | `n` slots, each written with `x` or not written | pointer, and `n` likewise | when it is made |
 
 So whoever gives a block back knows how large it is, and tells the heap. The blocks need no header.
 
 **`Vec`: room that nobody can see.** `Vec::with_room(100)` *is* the empty vector, and `v.reserve(n)` *is* `v`. There is no `v.room()`: two equal vectors could give different answers, so it can't be a function. Lean does the same: `Array.emptyWithCapacity(n)`
 [is equal to `#[]`](https://raw.githubusercontent.com/leanprover/lean4/master/src/Init/Prelude.lean). So `v` can be compared, printed and reasoned about as a list, and how it grows can change without breaking a proof.
 
-**`Buffer`: room that everybody can see.** It is for code that must not ask: `b.push(x, fits)` takes a proof of `len(b) < n`. After `Buffer::new(n)` nothing asks any more, so `NeverStops` sees it at once. Zig came to the same split from the other side: `append(gpa, x)` can fail
+**`Buffer`: room that everybody can see.** It is for code that must not ask: `b.push(x, fits)` takes a proof of `len(b) < n`. After `Buffer::new<A, n>()` nothing asks any more, so `NeverStops` sees it at once. Zig came to the same split from the other side: `append(gpa, x)` can fail
 and names the allocator, `appendAssumeCapacity(x)` can't and doesn't. Theirs assumes, ours proves.
 
 **`Slots`: memory that is written in any order,** as in a hash table. Its value is a list of `Option<A>`, where `None` means "not written". The machine stores no `None`. It has `n` elements and doesn't know which of them count:
@@ -460,11 +460,11 @@ theorem load_right(…): Holds(slots)(mem) → slot_at(slots)(i) = Some(x) → l
 ```
 
 - *Reading needs a proof* that the slot was written. Without it there is no call that one could write. So it is impossible, and not undefined.
-- *Asking "was it written?"* is fine in a proof. Compiled, it is refused, because nobody remembers. A hash table remembers in marks of its own: one byte for each slot, filled at the start, and a proof in its record that the marks tell the truth. Then finding a mark *is* the proof. The library has this as a type, `Marked<A>(n)`.
+- *Asking "was it written?"* is fine in a proof. Compiled, it is refused, because nobody remembers. A hash table remembers in marks of its own: one byte for each slot, filled at the start, and a proof in its record that the marks tell the truth. Then finding a mark *is* the proof. The library has this as a type, `Marked<A, n>`.
 - *If the elements own memory,* giving back the table means giving back each written one. Only the marks know which. So a type with `Slots` of such elements has to say how it finds them, with a proof that it agrees. `Vec` and `Buffer` say "the first `len`".
 
 **In the library** these are in [lib/std/memory](../../lib/std/memory/README.md), with their theorems and two hash tables on top. `Slots` calls it `s.Written(i)`, and `s.look(i)` is what a proof may ask.
-`Table<K, V>(homes, room)` has a fixed size and asks once. `HashMap<K, V>` grows. In both, the entries stand in the order of their homes and keys, so where they are doesn't depend on how they got there.
+`Table<K, V, homes, room>` has a fixed size and asks once. `HashMap<K, V>` grows. In both, the entries stand in the order of their homes and keys, so where they are doesn't depend on how they got there.
 
 **A list of `n` zeros** is something else: `List::filled(n, 0)` has contents, the same ones each time, and somebody has to write them. New pages from Linux are zero, so a large one can be free. That uses a promise of Linux, with a name of its own: `ZeroPages`.
 
@@ -506,7 +506,7 @@ number.
 **Who gives the first stack?** Linux gives each program one that grows when it is touched, up to a limit. If it can't grow, the program is killed without a word. So `main` doesn't run on it. The few instructions before `main` ask Linux for a stack of our own, of the computed size, or of a chosen one (say 8 MiB) if the depth isn't known, with a page below it that may not be touched. A no is then
 an ordinary answer, before anything has happened.
 
-**Arrays on the stack** need no word. `let mut line := Buffer::new(4096)` has a size that the compiler knows, and `line` doesn't leave the function. So it goes into the frame. Whether it is there or on the heap changes no value, so it is the compiler's choice, like registers. Who relies on it writes `NeverStops`: a buffer in the frame isn't a request, and
+**Arrays on the stack** need no word. `let mut line := Buffer::new<u8, 4096>()` has a size that the compiler knows, and `line` doesn't leave the function. So it goes into the frame. Whether it is there or on the heap changes no value, so it is the compiler's choice, like registers. Who relies on it writes `NeverStops`: a buffer in the frame isn't a request, and
 one that ended up on the heap would be named. Large ones stay on the heap (say, above 64 KiB), since stack is what runs out first. A frame larger than a page has to touch each page in order, or it could jump over the guard page.
 
 **A constant table is in the file.** `fn crc_table → List<u32> { … }` is closed, so its value is known when compiling. It becomes bytes that may only be read:
@@ -541,15 +541,27 @@ So most theorems don't mention it, and `heather check` lists it for those that d
 
 I'd take (a), and let a program ask for (b). Question 113. With (b) the pages are there already, and large blocks have to share them. Either they are moved to addresses side by side, or holes come back into the count. [Question 121](#16-questions-for-minus) is about this, and the heap is written so that they are moved.
 
-**What is assumed of Linux for that** ([mover.hthr](../../lib/std/memory/heap/mover.hthr), for the session of [the outside world](../language/outside-world-design.md) to agree with, [issue](../../issues/heap-asks-linux-to-move-pages.md)):
+**How pages are moved** ([shelves.hthr](../../lib/std/memory/heap/shelves.hthr)). Say 20 pages of the heap are free, and no two of them side by side. A block of 20 pages gets a *place* behind the heap, and Linux moves the free pages there, one after the other. What was at one address is at another then, and no word is copied (`mremap`). When the block is given back, its pages come back to the heap.
 
-> As long as at most `most` pages have a place, there is another place, which nobody has, and pages can be moved to it and back. Nothing changes but what was asked for.
+```
+heap:     [a][.][b][.][c][.] …             . is free
+places:                       [.][.][.] …   the same pages, now side by side
+```
 
-- *A place* is a row of addresses behind the heap, from `mmap`. *Moving* is `mremap` with an address, with `MREMAP_FIXED` and `MREMAP_DONTUNMAP`. So the old address stays ours, and the page can come back.
-- *How large `most` is* depends on one number of Linux: a process has at most 65,530 pieces of address space (`vm.max_map_count`). A page that is elsewhere needs two at most. Tried on Linux 6.18: 65,459 moves went well, and the next one failed with "no memory". So half of it, some 32,000 pages or 125 MiB, is a safe number for a program that has few other pieces. A larger room needs a larger `vm.max_map_count`, or its large blocks are refused earlier.
-- *If Linux says no anyway,* the assumption is false, and the program stops with a message that says so. It doesn't go on.
-- *Nothing is said about what a page holds* after a move. The heap doesn't need it, as §7 says for all new memory.
-- The assumption can't contradict itself: [pretend.hthr](../../lib/std/memory/heap/pretend.hthr) is a small Linux in Heather for which all of it is proved.
+The places are the program's own memory from the beginning, like the heap. That sounds like a lot: 16 MiB for a heap of 1 MiB. But a page that nobody has written to is only an address, and takes no memory. So a program can write to the same addresses from its first instruction to its last, and nobody has to say what it may do when.
+
+*Is there always another place?* There is a row of places for 2 pages, one for 4, one for 8, and so on, and each row has twice as many pages as the heap. A block gets a place that isn't twice too large. So if all places of a size were taken, their blocks would have as many pages as the heap, and there would be none for another. That is a theorem, [`never_full`](../../lib/std/memory/heap/places.hthr).
+
+**What is assumed for that,** the class `PageCalls`. It has two routines, `move_page` and `fresh_pages`:
+
+> A routine changes the pages that it names, and no others. When it comes back, the program can read and write them.
+
+- *That a page really moves* isn't assumed. No promise says what new memory holds (§7). If Linux refuses, the block is right all the same. It uses the page that is at that address already, so the program takes one page of memory more than its room.
+- *A refused call can leave a hole* where the page should go. The kernel does that if it has no memory of its own, or if somebody lowers the program's limits while it runs. Then the routine asks for a new page there. If it can't have one, the program stops with a message. The [issue](../../issues/heap-asks-linux-to-move-pages.md#what-the-heap-relies-on) has the steps.
+- *The usual refusal* does no harm: a process has at most 65,530 pieces of address space (`vm.max_map_count`), and Linux counts them before it changes anything. The heap needs about two and a half for each of its pages, so up to some 80 MiB this doesn't happen. A larger heap works too, but may take more memory than its room.
+- The assumption can't contradict itself: [pretend.hthr](../../lib/std/memory/heap/pretend.hthr) has two small ones in place of Linux, one that moves pages and one that refuses every call. A heap is right with both.
+
+[`linux_server_right`](../../lib/std/memory/store/fixed.hthr) is the theorem about the server in 1 MiB with this, whatever Linux answers. What the machine's side needs for the two calls is written down for its session in [this issue](../../issues/heap-asks-linux-to-move-pages.md), with [what was tried in C](../../examples/compiler-sketch/shelves.c).
 
 **The theorem about a program,** in the words of [the outside world](../language/outside-world-design.md#7-what-we-assume-about-linux):
 
@@ -813,11 +825,11 @@ Each step is useful if the next one never comes.
 | --- | --- | --- | --- |
 | 1 | **The types:** `Vec`, `Buffer(n)`, `Slots(n)` in `lib/std`, with their meaning and theorems. No compiler | a hash table with marks is written and proved with them | nothing. **Done:** [lib/std/memory](../../lib/std/memory/README.md). [Question 120](#16-questions-for-minus) is about its size |
 | 2 | **A second way to return,** "ran out" | a routine calls one that may run out, and both theorems say so | nothing, it turned out: the code has it already. [Written down](ran-out.md), with two questions for the others, and proved for [one program](../../examples/compiler-sketch/ran_out.hthr) |
-| 3 | **A heap:** pages, and classes for small blocks, where an empty page goes back to all. Written in Heather and compiled like everything else | it meets the contract `Heap` of the sketch, with real addresses. `classes_right` and `served` hold for it | 2. **Done** for a region that somebody hands to it: [lib/std/memory/heap](../../lib/std/memory/README.md#the-heap). Blocks of more than a page too, with (b) of [question 121](#16-questions-for-minus). More memory from Linux, and the calls that move pages, are step 7 |
-| 4 | **`push` and giving back** | `Vec` grows in a loop. "Right, or it needs more than there is" and "nothing is lost" hold for the bytes | 3, and ownership: assumptions 1, 3 and 6 |
+| 3 | **A heap:** pages, and classes for small blocks, where an empty page goes back to all. Written in Heather and compiled like everything else | it meets the contract `Heap` of the sketch, with real addresses. `classes_right` and `served` hold for it | 2. **Done** for a region that somebody hands to it: [lib/std/memory/heap](../../lib/std/memory/README.md#the-heap). Blocks of more than a page too, with (b) of [question 121](#16-questions-for-minus). More memory from Linux is step 7, and so are the machine code and the proof for the [two calls](../../issues/heap-asks-linux-to-move-pages.md) that move pages |
+| 4 | **`push` and giving back** | `Vec` grows in a loop. "Right, or it needs more than there is" and "nothing is lost" hold for the bytes | 3, and ownership: assumptions 1, 3 and 6. The routines and their proof [are there](../../lib/std/memory/vec/right.hthr) for lists of up to a page. What is left is that the compiler writes the calls |
 | 5 | **`attempt` and `NeverStops`,** with their messages. `attempt_change` too, if it is agreed | the server of §2 compiles, `goes_on` is proved, and its three broken versions are refused with those texts. The import of §11 runs with too little memory and has whole rows, in the form that is agreed by then. One theorem joins the source's `attempt` with the machine's | 4, and ownership: assumption 4, and 7 for `attempt_change` |
 | 6 | **The need:** `needs` on the code before the optimizer, "it never holds more than before" for each pass, bounds for the library's containers | `fill_needs` for a real `Vec`, in a few lines. `heather build` prints the list | 4. The optimizer [agrees](ran-out.md#who-has-to-look-at-what): today it keeps every call, so there the line costs nothing |
-| 7 | **Programs:** pages and the first stack from Linux, `Backed`, the theorem about `main` | the server runs for a day in 1 MiB, and answers `busy` when it should. [The program and its theorem](../../lib/std/memory/README.md#a-server-in-1-mib) are there, on lists of words | 5, and part G |
+| 7 | **Programs:** pages and the first stack from Linux, the two calls that move pages, `Backed`, the theorem about `main` | the server runs for a day in 1 MiB, and answers `busy` when it should. [The program and its theorem](../../lib/std/memory/README.md#a-server-in-1-mib) are there, on lists of words | 5, and part G. **One program is through:** it has [memory of its own](program-memory.md), a list that grows in it, and a theorem about its file |
 | 8 | **Arenas,** two heaps, small arrays in the frame, long chains without stack | a parser that never heard of arenas runs in one | 5, and ownership: assumption 2 |
 
 **What would help with a heap in one's own hands,** and is small: `v.push(&mut a, 1) && w.push(&mut b, 2)` is [refused today](../../issues/lending-after-and-or.md), since the second call may not run. It could be read as the `if` that it is.
@@ -888,7 +900,7 @@ Choices: (a) Yes. (b) `v.room()` exists, and two vectors with the same elements 
 
 *Agreed on 2026-12-23: (a).*
 
-`let mut line := Buffer::new(4096)`. Choices: (a) Yes. Into the frame if its size is known, it is below a limit, and it doesn't leave the function. (b) A word for it, such as `Buffer::on_stack(4096)`, that is refused if it can't be done. *Recommended:* (a). `NeverStops` finds out if it went to the heap.
+`let mut line := Buffer::new<u8, 4096>()`. Choices: (a) Yes. Into the frame if its size is known, it is below a limit, and it doesn't leave the function. (b) A word for it, such as `Buffer::on_stack<u8, 4096>()`, that is refused if it can't be done. *Recommended:* (a). `NeverStops` finds out if it went to the heap.
 
 **118. Do we close the question of effects for memory?**
 
@@ -932,7 +944,7 @@ In that server the table only grows. Nobody else wants the memory there, and `re
 A server gets 1 MiB. Its hash table grows and asks for 80 KiB. Today's heap says no to every block over 4 KiB, since a block has to lie in one page.
 
 - (a) One piece of memory, and a large block takes pages side by side. It works without an operating system. But there can be holes: 20 pages are free, and no 20 in a row. The number of §6 then has to be several times as large as what is held, for the worst case.
-- (b) A number of pages, 256 here. Small blocks come from pages as now. For a large block, Linux moves free pages to addresses side by side (`mremap`). There are plenty of addresses, so there are no holes, and "it held more than there was" stays the truth. The price is a call to Linux for each large block, and one more thing that Linux can refuse: a process may have about 65,000 such pieces. That needs an assumption next to `Backed`. A vector that grows makes few of these calls.
+- (b) A number of pages, 256 here. Small blocks come from pages as now. For a large block, Linux moves free pages to addresses side by side (`mremap`). There are plenty of addresses, so there are no holes, and "it held more than there was" stays the truth. The price is a call to Linux for each large block, and one more thing that Linux can refuse: a process may have about 65,000 such pieces. Then the program takes more memory than its room, but goes on. A vector that grows makes few of these calls.
 
 *Recommended:* (b), and (a) later for programs without an operating system. The theorems count pages already, and don't ask where they lie.
 
@@ -942,4 +954,4 @@ A server gets 1 MiB. Its hash table grows and asks for 80 KiB. Today's heap says
 - **Everything else stayed as it was.** The contract of a heap didn't change, and `served` holds with the same proof. A block of 700 words counts as two of a page.
 - **Moving isn't free.** On Linux 6.18 a page took 3 to 6 µs there and back, so some 80 µs for the 20 pages of the table above. As many new pages from Linux took about 10 µs. So a program with a fixed room pays for that when its free pages lie apart, and otherwise not.
 
-If you choose (a), the mover goes, and with it `away.hthr`, `moves.hthr` and the half of `whole.hthr` that is about it. The search for free pages side by side stays.
+If you choose (a), the mover goes, and with it `away.hthr`, `moves.hthr`, `places.hthr`, `shelves.hthr` and the half of `whole.hthr` that is about it. The search for free pages side by side stays.

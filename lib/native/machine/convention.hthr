@@ -4,7 +4,7 @@
 import std::core;
 import std::core::loop;
 import std::num::nat;
-import std::num::nat::{ sub };
+import std::num::nat::{ div, sub };
 import x86::Base::Bits;
 import x86::Base::Prelude;
 import x86::Thread::Act;
@@ -28,8 +28,8 @@ namespace Native {
         results: List<Nat>,
         // These have their old values when the routine returns. They can be words of the caller's, too.
         kept: List<Nat>,
-        // How many words of arguments don't come in registers. The caller has them in its
-        // first slots, and the routine may change them.
+        // How many of the caller's first slots the routine uses, for arguments that don't come
+        // in registers, and for results that don't go back in them. It may change all of these.
         over: Nat
     }
 
@@ -41,20 +41,28 @@ namespace Native {
         }
     }
 
-    // The one that C uses on Linux and macOS, for this many words of arguments: rdi, rsi,
-    // rdx, rcx, r8, r9, and then the stack.
-    fn system_v(words: Nat, ways: Ways()) → Convention {
-        Convention::mk(append([4, 3, 2, 1, 5, 6], places_from(sub(words, 6))(15)), match ways {
-            Cons(_, Nil) => [0, 2, 1, 3, 4, 5, 6, 7, 8],
-            _ => [2, 1, 3, 4, 5, 6, 7, 8]
-        }, [9, 10, 11, 12, 13, 14], sub(words, 6))
+    // ## How many words
+    // A register of 128 bits has this many lanes.
+    fn lanes_in(w: Width) → Nat {
+        match w {
+            w8 => 16,
+            w16 => 8,
+            w32 => 4,
+            w64 => 2
+        }
     }
 
-    // ## How many words
+    fn registers_for(n: Nat, w: Width) → Nat { div(n, lanes_in(w)) }
+
+    // Lanes of bits have no fixed form, so they aren't handed over.
     fn words_in(t: Ty) → Nat {
         match t {
             buffer(_) => 2,
             thing(_) => 0,
+            lanes(n, k) => match k {
+                word(w) => 2 * registers_for(n, w),
+                bit => 0
+            },
             _ => 1
         }
     }
@@ -90,6 +98,22 @@ namespace Native {
         }
     }
 
+    fn larger_of(a, b: Nat) → Nat { way(leb(Succ(b), a), a, b) }
+
+    fn rax_too(ways: Ways()) → Bool { way(many_ways(ways), false, leb(most_words(ways), 9)) }
+
+    // The registers for results. Register 0 has to be free for the number of the way, if
+    // there is more than one, and for bringing words to slots.
+    fn result_regs(ways: Ways()) → List<Nat> { way(rax_too(ways), [0, 2, 1, 3, 4, 5, 6, 7, 8], [2, 1, 3, 4, 5, 6, 7, 8]) }
+
+    // How many words of results don't go back in registers.
+    fn results_over(ways: Ways()) → Nat { sub(most_words(ways), len(result_regs(ways))) }
+
+    // The one that C uses on Linux and macOS, for this many words of arguments: rdi, rsi,
+    // rdx, rcx, r8, r9, and then the stack. C has results in rax and rdx. Ours go on in other
+    // registers, and then in the same slots of the caller as the arguments.
+    fn system_v(words: Nat, ways: Ways()) → Convention { Convention::mk(append([4, 3, 2, 1, 5, 6], places_from(sub(words, 6))(15)), append(result_regs(ways), places_from(results_over(ways))(15)), [9, 10, 11, 12, 13, 14], larger_of(sub(words, 6), results_over(ways))) }
+
     // ## Calls
     // The arguments in words of their own, one after another.
     fn args_count(f: Routine) → Nat { after_params(f.params)(0) }
@@ -120,7 +144,7 @@ namespace Native {
         }
     }
 
-    fn from_inside(n: Nat, v: Convention) → Convention { Convention::mk(all_inside(n, v.args), v.results, Cons(15 + n, all_inside(n, v.kept)), v.over) }
+    fn from_inside(n: Nat, v: Convention) → Convention { Convention::mk(all_inside(n, v.args), all_inside(n, v.results), Cons(15 + n, all_inside(n, v.kept)), v.over) }
 
     // What a caller has to know of a routine besides its types: the buffers that it may
     // change, and for each way to return, which ones it may give back. The buffers among its

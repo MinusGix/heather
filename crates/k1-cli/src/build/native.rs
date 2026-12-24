@@ -16,10 +16,10 @@ const STEPS: u64 = 100_000_000;
 const QUESTIONS: &str = "the questions";
 
 /// The modules that the proof is written with.
-const LIBRARY: [&[&str]; 10] = [&["native", "native"], &["native", "forms"], &["native", "guard"], &["native", "machine", "names"], &["native", "object", "outcome"], &["native", "object", "placed"], &["native", "object", "exported"], &["native", "object", "guarded"], &["native", "executable", "runs"], &["native", "executable", "outcome"]];
+const LIBRARY: [&[&str]; 11] = [&["native", "native"], &["native", "forms"], &["native", "guard"], &["native", "copies"], &["native", "machine", "names"], &["native", "object", "outcome"], &["native", "object", "placed"], &["native", "object", "exported"], &["native", "object", "guarded"], &["native", "executable", "runs"], &["native", "executable", "outcome"]];
 
-/// What tells which facts would have helped the optimizer.
-const MISSING: &[&str] = &["native", "optimize", "missing"];
+/// What tells what the optimizer did, and which facts would have helped it.
+const REPORT: &[&str] = &["native", "optimize", "report"];
 
 /// A value that fits in a register, or a buffer of them.
 #[derive(Clone, Copy, PartialEq)]
@@ -97,8 +97,8 @@ pub(crate) struct Compiled<'a> {
     /// Which of the routines for buffers tests its own, if they can be mixed up.
     separate: Option<usize>,
     answer: Answer,
-    /// The facts that would have helped the optimizer, if someone asked.
-    facts: Option<String>,
+    /// What the optimizer says about this function, if someone asked.
+    report: Option<String>,
 }
 
 /// The tests of a function's preconditions: which ones there are, the native code that they
@@ -152,8 +152,9 @@ struct Routine {
     /// The export that needs it first, and what its refusal says before the reason.
     of: usize,
     trouble: &'static str,
-    /// Whether it uses tables of constants.
-    tables: bool,
+    /// Whether it uses what comes before the routines: a table of constants, or a routine that
+    /// the compiler doesn't make.
+    front: bool,
     /// Whether it only tests something for another one.
     guard: bool,
     start: usize,
@@ -180,6 +181,10 @@ struct Code {
     called: Vec<Called>,
     /// The tables of constants that they use, which are before them in the file.
     tables: Vec<u8>,
+    /// After the tables: the numbers of the routines whose code the compiler doesn't make, such as
+    /// `copy`, and the size of all of them.
+    given: Vec<u8>,
+    given_size: usize,
     /// Each one once, in the order of the file.
     routines: Vec<Routine>,
 }
@@ -197,8 +202,8 @@ struct Questions {
 }
 
 impl Questions {
-    fn new(roots: &files::Roots, exports: &[Export<'_>], keep_proof: bool, missing: bool) -> Result<Self, String> {
-        let library = || LIBRARY.iter().chain(missing.then_some(&MISSING));
+    fn new(roots: &files::Roots, exports: &[Export<'_>], keep_proof: bool, report: bool) -> Result<Self, String> {
+        let library = || LIBRARY.iter().chain(report.then_some(&REPORT));
         let modules = library()
             .map(|module| roots.locate(module).ok_or_else(|| format!("there is no module `{}`{}", module.join("::"), roots.no_module(module))))
             .collect::<Result<Vec<_>, _>>()?;
@@ -306,40 +311,47 @@ impl Questions {
             let why = client.elaborate(&self.question(&format!("    fn code → Native({path}) {{ by read }}\n    fn guard → Guard(code) {{ by read({i}{names}) }}\n"))).err();
             if let Some(e) = why { let e = said(e); *reason = e.rsplit_once("error: ").map_or(e.as_str(), |(_, why)| why).lines().next().unwrap_or_default().to_owned(); }
         }
-        Ok(Compiled { name: short(export.name), path, signature, params, ways: shape.ways, number, calls, guard, separate: None, answer: Answer::default(), facts: None })
+        Ok(Compiled { name: short(export.name), path, signature, params, ways: shape.ways, number, calls, guard, separate: None, answer: Answer::default(), report: None })
     }
 
     /// The source of a question.
     fn question(&self, declarations: &str) -> String { format!("{}namespace Proof {{\n{declarations}}}\n", self.head) }
 
-    /// Which facts would have helped the optimizer, for someone to read.
-    fn facts(&self, client: &Client<'_>, f: &Compiled<'_>, code: &Code) -> String {
-        let question = format!("{}{RULES}    fn missing → Nat {{ 1 * native::object::outcome::Native::as_number(Native::Optimize::Missing::report(rules, {}, {}))(1) }}\n", natives(f, code), f.value_names(), f.part());
-        let found = client.elaborate(&self.question(&question)).map_err(|e| e.to_string()).and_then(|mut trial| { let last = trial.len() - 1; text(&mut trial, last) });
+    /// What the optimizer did to a function, and which facts would have helped, for someone to read.
+    fn report(&self, client: &Client<'_>, f: &Compiled<'_>, code: &Code) -> String {
+        let question = |lines: &str| format!("    fn {lines}_said → Nat {{ 1 * native::object::outcome::Native::as_number(Native::Optimize::Report::{lines}_text(rules, {}, {}))(1) }}\n", f.value_names(), f.part());
+        let found = client.elaborate(&self.question(&format!("{}{RULES}{}{}", natives(f, code), question("did"), question("help")))).map_err(|e| e.to_string())
+            .and_then(|mut trial| { let last = trial.len() - 1; Ok([text(&mut trial, last - 1)?, text(&mut trial, last)?]) });
         match found {
-            Ok(lines) if lines.is_empty() => format!("{}: no fact is missing that a rule asks for.", f.name),
-            Ok(lines) => format!("{}:\n{}", f.name, self.placed(f, &String::from_utf8_lossy(&lines)).trim_end()),
-            Err(why) => format!("{}: can't say which facts are missing: {why}", f.name),
+            Ok([did, help]) => {
+                let part = |title: &str, none: &str, lines: &[u8]| format!("  {title}\n{}", if lines.is_empty() { format!("    {none}\n") } else { self.placed(f, &String::from_utf8_lossy(lines)) });
+                format!("{}\n{}{}", f.name, part("did", "nothing that a rule or a loop asks for", &did), part("would help", "no fact that a rule asks for is missing", &help))
+            }
+            Err(why) => format!("{}: can't say what the optimizer did: {why}\n", f.name),
         }
     }
 
     /// A report for a person: before each line stands where the function computes the value
-    /// that the line starts with, if that is clear.
+    /// that the line starts with, if that is clear. Then the variables have their names, too.
     fn placed(&self, f: &Compiled<'_>, lines: &str) -> String {
         let source = self.files.iter().find_map(|file| Some((file, f.path.strip_prefix(&file.name)?.strip_prefix("::")?)));
         let source = source.and_then(|(file, name)| { let ast = parse_file(&file.text); Some((file, ast[function(&ast, name)?].span, ast)) });
         let params: Vec<_> = f.params.iter().map(|p| p.name.as_str()).collect();
         let mut lines: Vec<_> = lines.lines().map(|line| {
-            let at = source.as_ref().and_then(|(file, whole, ast)| {
-                let shown = line.strip_prefix('`')?.split_once('`')?.0;
-                Some((files::position(&file.text, place::find(ast, *whole, &params, shown)? as usize), files::label(&file.path)))
+            let found = source.as_ref().and_then(|(file, whole, ast)| {
+                let place = place::find(ast, *whole, &params, line.strip_prefix('`')?.split_once('`')?.0)?;
+                Some(((files::position(&file.text, place.start as usize), files::label(&file.path)), place.names))
             });
-            (at.is_none(), at, line)
+            match found {
+                Some((at, names)) => (false, Some(at), renamed(line, &names)),
+                None => (true, None, line.to_owned()),
+            }
         }).collect();
         lines.sort();
+        lines.dedup();
         lines.iter().map(|(_, at, line)| match at {
-            Some(((row, column), path)) => format!("  {path}:{row}:{column}: {line}\n"),
-            None => format!("  {line}\n"),
+            Some(((row, column), path)) => format!("    {path}:{row}:{column}: {line}\n"),
+            None => format!("    {line}\n"),
         }).collect()
     }
 
@@ -347,11 +359,11 @@ impl Questions {
     /// call others or use a table, since the code for that depends on where it is.
     fn compile<'a>(&self, client: &Client<'_>, exports: &[Export<'a>], functions: &[Compiled<'a>], code: &mut Code, routines: Vec<Routine>) -> io::Result<()> {
         if routines.is_empty() { return Ok(()) }
-        let (mut declarations, start) = (format!("{RULES}{}", code.tables()), code.size());
+        let (mut declarations, start) = (format!("{RULES}{}", code.front()), code.size());
         for (i, f) in functions.iter().enumerate() { if routines.iter().any(|r| r.of == i) { declarations += &natives(f, code) } }
         for (i, r) in routines.iter().enumerate() {
             let before: Vec<_> = r.calls.iter().filter_map(|&c| Some(code.called(c)?.written("Nil"))).collect();
-            declarations += &format!("    fn outcome_{i} → Nat {{ Native::outcome(rules, tables, [{}], {}, {start}, {}) }}\n", before.join(", "), r.guard, r.part);
+            declarations += &format!("    fn outcome_{i} → Nat {{ Native::outcome(rules, tables, others, [{}], {}, {start}, {}) }}\n", before.join(", "), r.guard, r.part);
         }
         let mut trial = client.elaborate(&self.question(&declarations))?;
         let first = trial.len() - routines.len();
@@ -368,17 +380,19 @@ impl Questions {
         Ok(())
     }
 
-    /// The tables of constants of all routines. Where they are has to be known before there is
-    /// any code.
-    fn tables(&self, client: &Client<'_>, functions: &[Compiled<'_>], code: &Code, all: &mut [Routine]) -> io::Result<Vec<u8>> {
+    /// What comes before all routines. Its size has to be known before there is any code.
+    fn front(&self, client: &Client<'_>, functions: &[Compiled<'_>], code: &mut Code, all: &mut [Routine]) -> io::Result<()> {
         let natives: String = functions.iter().map(|f| natives(f, code)).collect();
         let parts: Vec<_> = all.iter().map(|r| r.part.as_str()).collect();
-        let mut trial = client.elaborate(&self.question(&format!("{natives}    fn tables → Nat {{ Native::tables_outcome([{}]) }}\n", parts.join(", "))))?;
+        let mut trial = client.elaborate(&self.question(&format!("{natives}    fn front → Nat {{ Native::front_outcome([{}]) }}\n", parts.join(", "))))?;
         let last = trial.len() - 1;
-        let mut tables = text(&mut trial, last).map_err(io::Error::other)?;
-        let uses = tables.drain(..all.len()).map(|b| b == 1);
-        for (r, uses) in all.iter_mut().zip(uses) { r.tables = uses }
-        Ok(tables)
+        let answer = text(&mut trial, last).map_err(io::Error::other)?;
+        let mut rest = &answer[..];
+        for r in all { r.front = byte(&mut rest) == Some(1) }
+        let given = listed(&mut rest).zip(number_in(&mut rest));
+        let (given, size) = given.ok_or_else(|| io::Error::other("the compiler gave no answer about the tables of constants"))?;
+        (code.given, code.given_size, code.tables) = (given, size as usize, rest.to_vec());
+        Ok(())
     }
 
     /// Compile the functions, the tests in front of them, and all that they call.
@@ -399,9 +413,9 @@ impl Questions {
             }
         }
         for r in &mut all { r.name = self.known(&r.name) }
-        code.tables = self.tables(client, functions, code, &mut all)?;
+        self.front(client, functions, code, &mut all)?;
         // One question for all others takes less time than one for each. They come first.
-        let (callers, others) = all.into_iter().partition(|r| r.tables || !r.calls.is_empty());
+        let (callers, others) = all.into_iter().partition(|r| r.front || !r.calls.is_empty());
         self.compile(client, exports, functions, code, others)?;
         for r in callers { self.compile(client, exports, functions, code, vec![r])? }
 
@@ -471,9 +485,13 @@ fn find<'a>(routines: &'a [Routine], part: &str, number: Option<u64>) -> Option<
 }
 
 impl Code {
-    /// So far. The first routine starts at a multiple of 16.
-    fn size(&self) -> usize { self.routines.last().map_or(self.tables.len().next_multiple_of(16), |r| r.start + r.code.len()) }
-    fn tables(&self) -> String { format!("    // The tables of constants, which come first in the code.\n    fn tables → List<u8> {{ {} }}\n\n", if self.tables.is_empty() { "Nil".into() } else { literal(&self.tables) }) }
+    /// So far. What comes after the tables starts at a multiple of 16.
+    fn size(&self) -> usize { self.routines.last().map_or(self.tables.len().next_multiple_of(16) + self.given_size, |r| r.start + r.code.len()) }
+    fn front(&self) -> String {
+        let tables = if self.tables.is_empty() { "Nil".into() } else { literal(&self.tables) };
+        let others = if self.given.is_empty() { "Nil".into() } else { format!("Native::Given::numbered({:?})", self.given) };
+        format!("    // The tables of constants, which come first in the code.\n    fn tables → List<u8> {{ {tables} }}\n\n    // Then come the routines that have code of their own.\n    fn others → List<Native::Given> {{ {others} }}\n\n")
+    }
     fn called(&self, c: usize) -> Option<&Routine> { find(&self.routines, &self.called[c].part(), self.called[c].number) }
     fn routine(&self, f: &Compiled<'_>) -> Option<&Routine> { find(&self.routines, &f.part(), f.number) }
 
@@ -513,8 +531,8 @@ pub(super) fn short(name: &str) -> &str { name.rsplit("::").next().unwrap() }
 
 /// Compile the functions, put them in an object file, and have the kernel
 /// check the proof about it.
-pub(crate) fn make<'a>(workspace: &Workspace, roots: &files::Roots, exports: &[Export<'a>], keep_proof: bool, missing: bool, call: Option<Call<'_>>) -> Result<Made<'a>, String> {
-    let questions = Questions::new(roots, exports, keep_proof, missing)?;
+pub(crate) fn make<'a>(workspace: &Workspace, roots: &files::Roots, exports: &[Export<'a>], keep_proof: bool, report: bool, call: Option<Call<'_>>) -> Result<Made<'a>, String> {
+    let questions = Questions::new(roots, exports, keep_proof, report)?;
     questions.ask(workspace, |client| {
         // First let the kernel work out what the bytes are.
         let mut code = Code::default();
@@ -522,7 +540,7 @@ pub(crate) fn make<'a>(workspace: &Workspace, roots: &files::Roots, exports: &[E
         // `heather run` calls the only one.
         let given = call.map(|call| call(&functions[0])).transpose().map_err(io::Error::other)?;
         questions.compile_all(client, exports, &mut functions, &mut code)?;
-        if missing { for f in &mut functions { f.facts = Some(questions.facts(client, f, &code)) } }
+        if report { for f in &mut functions { f.report = Some(questions.report(client, f, &code)) } }
         let mut definitions = definitions(&functions, &code);
         let mut outcomes: String = ["exports", "file"].map(|of| format!("    fn {of}_outcome → Nat {{ Native::{of}_outcome(all, exports) }}\n")).concat();
         if let Some(given) = &given {
@@ -560,8 +578,8 @@ pub(crate) fn make<'a>(workspace: &Workspace, roots: &files::Roots, exports: &[E
 pub(crate) struct Made<'a> { pub functions: Vec<Compiled<'a>>, pub program: Option<Vec<u8>>, object: Vec<u8>, proof: String }
 
 /// The object file, the header and the proof.
-pub(super) fn build(workspace: &Workspace, roots: &files::Roots, exports: &[Export<'_>], keep_proof: bool, missing: bool) -> Result<Output, String> {
-    let made = make(workspace, roots, exports, keep_proof, missing, None)?;
+pub(super) fn build(workspace: &Workspace, roots: &files::Roots, exports: &[Export<'_>], keep_proof: bool, report: bool) -> Result<Output, String> {
+    let made = make(workspace, roots, exports, keep_proof, report, None)?;
     let mut names: HashSet<String> = made.functions.iter().map(|f| f.name.to_owned()).collect();
     for (f, export) in made.functions.iter().zip(exports) {
         let refuse = |why: String| (export.refuse)(&format!("cannot compile {}: {why}", export.name));
@@ -575,11 +593,24 @@ pub(super) fn build(workspace: &Workspace, roots: &files::Roots, exports: &[Expo
     let [tested, assumed] = [0, 1].map(|i| {
         made.functions.iter().zip(&about).filter(|(_, a)| !a[i].is_empty()).map(|(f, a)| format!("\n  {}: {}", f.name, a[i].join("; "))).collect()
     });
-    Ok(Output { header: header(&each.concat()), tested, assumed, facts: made.functions.iter().filter_map(|f| f.facts.clone()).collect(), object: made.object, proof: made.proof })
+    Ok(Output { header: header(&each.concat()), tested, assumed, report: made.functions.iter().filter_map(|f| f.report.clone()).collect(), object: made.object, proof: made.proof })
 }
 
-/// `facts` says for each function which facts would have helped the optimizer.
-pub(super) struct Output { pub object: Vec<u8>, pub header: String, pub proof: String, pub facts: Vec<String>, tested: String, assumed: String }
+/// The line with other names for some variables.
+fn renamed(line: &str, names: &[(String, String)]) -> String {
+    let mut out = String::new();
+    let mut rest = line;
+    while let Some(start) = rest.find(|c: char| c.is_alphanumeric() || c == '_') {
+        let word = rest[start..].split(|c: char| !(c.is_alphanumeric() || c == '_')).next().unwrap_or_default();
+        out += &rest[..start];
+        out += names.iter().find(|n| n.0 == word).map_or(word, |n| &n.1);
+        rest = &rest[start + word.len()..];
+    }
+    out + rest
+}
+
+/// `report` says for each function what the optimizer did, and which facts would have helped.
+pub(super) struct Output { pub object: Vec<u8>, pub header: String, pub proof: String, pub report: Vec<String>, tested: String, assumed: String }
 
 /// What was made, and what someone who uses it can rely on.
 pub(super) fn report(made: &Output, count: usize) -> String {
@@ -775,18 +806,18 @@ fn short_literal(name: &str) -> String {
 /// The routines and the names of a file, for the last question and for the proof.
 fn definitions(functions: &[Compiled<'_>], code: &Code) -> String {
     let mut out: String = functions.iter().map(|f| natives(f, code)).collect();
-    out += &code.tables();
+    out += &code.front();
     out += "    // ## The routines\n    // Each one has the place where it starts, what others have to know of it, and its code.\n";
     for (k, r) in code.routines.iter().enumerate() { out += &format!("    // {}\n    fn routine_{k} → Native::Placed {{ {} }}\n\n", r.about, r.written(&literal(&r.code))) }
     let all: Vec<_> = (0..code.routines.len()).map(|k| format!("routine_{k}")).collect();
     let exports: Vec<_> = functions.iter().map(Compiled::exported).collect();
-    out + &format!("    fn all → Native::Contents {{ Native::Contents::mk(tables, [{}]) }}\n\n    // The functions that other files can call.\n    fn exports → List<Native::Export> {{ [{}] }}\n\n", all.join(", "), exports.join(", "))
+    out + &format!("    fn all → Native::Contents {{ Native::Contents::mk(tables, others, [{}]) }}\n\n    // The functions that other files can call.\n    fn exports → List<Native::Export> {{ [{}] }}\n\n", all.join(", "), exports.join(", "))
 }
 
 fn proof(head: &str, definitions: &str, functions: &[Compiled<'_>], code: &Code, object: &[u8], program: Option<&[u8]>) -> String {
     let mut out = format!("// `heather build` wrote this together with an object file. It says what that file is, and\n// `heather check` proves it again.\n{head}\nnamespace Proof {{\n{RULES}\n{definitions}    // The compiler makes this code.\n");
     let count = code.routines.len();
-    for k in 0..count { out += &format!("    theorem made_{k}: Native::made(rules, Native::file_layout(all), routine_{k}) = true {{ chain(Refl(), Refl()) }}\n\n") }
+    for k in 0..count { out += &format!("    theorem made_{k}: Native::made(rules, others, Native::file_layout(all), routine_{k}) = true {{ chain(Refl(), Refl()) }}\n\n") }
     let made: String = (0..count).map(|k| format!("(made_{k}, ")).collect();
     out += &format!("    // The object file.\n    fn file → List<u8> {{ {} }}\n\n    theorem file_right: Native::file_ok(all, exports, file) = true {{ chain(Refl(), Refl()) }}\n\n    theorem written: Native::FileMade(all, exports, file) {{ Native::file_made(rules, all, exports, file, {made}(){}, file_right) }}\n\n", literal(object), ")".repeat(count));
     out += "    fn program → Native::Program() { Native::program_of(Native::routines(all)) }\n";

@@ -89,12 +89,16 @@ halfway.
 
 ### Who makes sure that the direction flag is clear
 
-`rep movsb` copies upwards if the flag DF is clear and downwards if it's set. The calling rules on Linux promise that it's clear at each call. We don't have to believe that. Decided with Minus on 2026-12-24 (questions 163 and 170):
+`rep movsb` copies upwards if the flag DF is clear and downwards if it's set. The calling rules on Linux promise that it's clear at each call. Compiled code doesn't believe that. Minus decided on 2026-12-24 (question 163) that the flag is cleared only where it's needed:
 
-- **At each border the code sets it:** `cld` is the first instruction of a program, and of each function that others may call from C. After a call of outside code it stands again. That is one cheap instruction for each crossing, and it makes a wrong flag right, where a test could only stop the program.
-- **Inside, it's a theorem.** Each of our functions is given a clear flag and gives one back. It becomes part of `Called` and `HasReturned` in [Calls.hthr](../../lib/x86/Thread/Calls.hthr), and no longer something that the programs with REP ask for themselves. No instruction that the compiler writes sets the flag.
+- **`cld` stands right in front of the string instruction.** It costs about 4 cycles, and a `rep movsb` needs 30 or more to start anyway. A function without string instructions has no `cld`.
+- **What a compiled function promises is a theorem:** if DF was clear at the call, it's clear at the return, as the calling rules ask. In the proofs it's the field `up` of `Holds`, `Home` and `Arrived` ([frame](../../lib/native/machine/frame.hthr), [direction](../../lib/native/machine/direction.hthr)). No instruction that the compiler writes sets the flag.
+- **After a system call it's cleared again**, since our machine says nothing of the flags there. That is one byte.
+- **The programs written by hand** in [`lib/x86/Thread/Programs`](../../lib/x86/Thread/Programs) are called as the calling rules say. So a clear flag is part of `Called`, and it's part of `HasReturned` that they give it back ([Calls.hthr](../../lib/x86/Thread/Calls.hthr)).
 
-So nothing is assumed about whoever calls. The library's `copy` then becomes `rep movsb` without a test. [A loop that copies by hand](../../issues/optimizer-loop-that-copies.md) comes after it.
+There is also a `cld` at the start of a program and of each function that C may call. It was built before the decision, does no harm, and goes away.
+
+The library's `copy` can then be `rep movsb` without a test (question 170). [A loop that copies by hand](../../issues/optimizer-loop-that-copies.md) comes after it.
 
 ## What checking costs
 

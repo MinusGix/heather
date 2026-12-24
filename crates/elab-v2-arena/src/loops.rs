@@ -8,7 +8,7 @@ use super::{condition::{Condition, is_loop, statements}, lend, *};
 
 const LOOP: &str = "std::core::loop";
 const RANGE: &str = "std::core::range";
-const LIST: &str = "std::data::list::core";
+pub(super) const LIST: &str = "std::data::list::core";
 pub(super) const SOURCE: &str = "std::core::source";
 
 /// A loop that was elaborated, closed over the context positions in `uses`.
@@ -281,7 +281,7 @@ impl Elab<'_, '_> {
     /// `x`, these are to be bound between its own binders and the context.
     fn results(&mut self, mut x: E, calls: &mut Vec<Typed>) -> Result<E> {
         let Some(m) = self.measured else { return Ok(x) };
-        let (n, name) = (m.header.params.len(), self.ast[m.header.name.kind]);
+        let (n, name) = (m.arity(), self.ast[m.header.name.kind]);
         x = self.a.zonk(x)?;
         // Collect the calls first. Their number moves the other variables.
         for _ in 0..2 {
@@ -710,7 +710,16 @@ impl Elab<'_, '_> {
         let (x, ty) = self.infer(iter, d)?;
         let ty = self.a.whnf(self.module, ty, d)?;
         if self.a.get(ty) == Nat { return Ok(Head::Count(capture, x)) }
-        if let Some(by) = self.operator_instance("Count", &[ty])? { return Ok(Head::CountBy(capture, (x, ty), by)) }
+        if let Some((by, class, ids)) = self.operator_instance_from("Count", &[ty])? {
+            // It comes first, so nobody may know the type and not the instance.
+            let about = self.a.mentioned(ty)?;
+            if let Some(&id) = ids.first() && !self.module.names.own(id) && !self.module.bring(&about, &ids) && self.peeked(|el| el.state_shape(ty, true)).is_ok()
+            {
+                let (name, shown) = (self.instance_name(id), self.format_local(ty, self.ctx.len()));
+                return Err(instance::two_meanings(format!("`for` could count up to this `{shown}`, by {name}, or go over what is in it")))
+            }
+            return Ok(Head::CountBy(capture, (x, ty), (by, class)))
+        }
         let shape = match self.state_shape(ty, true) {
             Err(e) if !e.is_resource_error() => return Err(tactics::err(format!("`for` can't go over `{}`. It takes a number, a list, \
                 or a type with an instance of `Operator::Count`", self.format_local(ty, self.ctx.len()))).at(self.ast[iter].span)),

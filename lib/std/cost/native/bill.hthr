@@ -1,0 +1,217 @@
+// The bill for code: the dearest way through it, computed from the code alone.
+//
+// `dearest` goes through the code and adds up what the operations cost. Of two arms it takes the
+// dearer one. What a loop costs isn't known yet, so there is an entry for each loop: a round
+// that goes on. The last round is part of what is paid once. For `lower_bound` that is
+//
+//     once 3, and for its loop: once 9
+//
+// Only `worth` puts the rounds in, and makes `9 * width(n) + 3` of it. Before that all numbers
+// are known, so that the dearer of two ways is too. A search leaves its loop when it finds
+// something and at the end, and both ways have paid for the same rounds. With the rounds put in
+// first, that would be the larger one of `5 * n` and `5 * n`, and with a variable `n` nothing
+// computes which one that is.
+//
+// If two arms of a test have a loop each, both loops are on the bill, though only one of them
+// is run.
+import self::loops;
+import self::time;
+import std::algebra;
+import std::core;
+import std::core::loop;
+import std::num;
+import std::num::facts;
+import native::table;
+import native::value;
+import native::scope;
+import native::op;
+import native::code;
+
+namespace Native {
+    struct Bill<L> {
+        once: ℕ,
+        loops: L
+    }
+
+    // The entries for the loops in the code. A loop has the bill for a round that goes on, and the
+    // entries for the loops that the last round makes. A call has whether it is made.
+    fn Loops(outs: Ways(), ts: Scope(), c: Code(outs, ts)) → Sort {
+        match c {
+            jump(_, _, _, _, _) => Unit,
+            set(_, _, _, _, _) with (rest) => rest,
+            branch(_, _, _, _, _) with (yes, no) => Pair<yes, no>,
+            block(_, _, _, _, _) with (first, then) => Pair<first, then>,
+            repeat(_, _, _, _, _) with (body) => Pair<Bill<body>, body>,
+            call(_, _, _, _, _) => Bool,
+        }
+    }
+
+    fn no_loops(outs: Ways(), ts: Scope(), c: Code(outs, ts)) → Loops(outs, ts, c) {
+        match c {
+            jump(_, _, _, _, _) => (),
+            set(_, _, _, _, _) with (rest) => rest,
+            branch(_, _, _, _, _) with (yes, no) => (yes, no),
+            block(_, _, _, _, _) with (first, then) => (first, then),
+            repeat(_, _, _, _, _) with (body) => (Bill { once: 0, loops: body }, body),
+            call(_, _, _, _, _) => false,
+        }
+    }
+
+    // The dearer one for each entry.
+    fn dearer_loops(outs: Ways(), ts: Scope(), c: Code(outs, ts)) → Loops(outs, ts, c) → Loops(outs, ts, c) → Loops(outs, ts, c) {
+        match c {
+            jump(_, _, _, _, _) => λ x y => (),
+            set(_, _, _, _, _) with (rest) => rest,
+            branch(_, _, _, _, _) with (yes, no) => λ x y => (yes(x.fst, y.fst), no(x.snd, y.snd)),
+            block(_, _, _, _, _) with (first, then) => λ x y => (first(x.fst, y.fst), then(x.snd, y.snd)),
+            repeat(_, _, _, _, _) with (body) => λ x y => (Bill { once: max(x.fst.once, y.fst.once), loops: body(x.fst.loops, y.fst.loops) }, body(x.snd, y.snd)),
+            call(_, _, _, _, _) => λ x y => x || y,
+        }
+    }
+
+    // Is there no loop and no call that costs anything?
+    fn without_loops(outs: Ways(), ts: Scope(), c: Code(outs, ts)) → Loops(outs, ts, c) → Bool {
+        match c {
+            jump(_, _, _, _, _) => λ x => true,
+            set(_, _, _, _, _) with (rest) => rest,
+            branch(_, _, _, _, _) with (yes, no) => λ x => yes(x.fst) && no(x.snd),
+            block(_, _, _, _, _) with (first, then) => λ x => first(x.fst) && then(x.snd),
+            repeat(_, _, _, _, _) with (body) => λ x => same(x.fst.once, 0) && body(x.fst.loops) && body(x.snd),
+            call(_, _, _, _, _) => λ x => ! x,
+        }
+    }
+
+    // ## With the rounds put in
+    // `None` stands for nothing, so that a sum has no `0 +` in it.
+    fn sum_of(a, b: Option<ℕ>) → Option<ℕ> {
+        match a {
+            None => b,
+            Some(m) => match b {
+                None => Some(m),
+                Some(n) => Some(m + n),
+            },
+        }
+    }
+
+    fn rounds_worth(n: ℕ, once: ℕ, loops: Option<ℕ>) → Option<ℕ> {
+        match loops {
+            None => match once {
+                0 => None,
+                _ + 1 => Some(once * n),
+            },
+            Some(m) => Some(added(m, once) * n),
+        }
+    }
+
+    fn total(once: ℕ, loops: Option<ℕ>) → ℕ {
+        match loops {
+            None => once,
+            Some(n) => added(n, once),
+        }
+    }
+
+    // The sum over the rounds. If the last one has loops too, it is one more round that may have
+    // any number.
+    fn rounds_sum<L>(most, once: ℕ, value: ℕ → L → Option<ℕ>, none: Bool, more: L → L → L, again, last: L) → ℕ {
+        match none {
+            true => ∑ i < most, total(once, value(i)(again)),
+            false => ∑ i < Succ(most), total(once, value(i)(more(again, last))),
+        }
+    }
+
+    fn worth(outs: Ways(), ts: Scope(), c: Code(outs, ts)) → ∀ K: Sort(1), Said(outs, ts, c)(K) → Loops(outs, ts, c) → Option<ℕ> {
+        match c {
+            jump(_, _, _, _, _) => λ K m x => None,
+            set(_, _, _, _, _) with (rest) => rest,
+            branch(outs, ts, _, a, b) with (yes, no) => λ K m x => sum_of(yes(Said(outs, ts, b)(K), m, x.fst), no(K, others(outs, ts, a)(_, m), x.snd)),
+            block(outs, ts, us, a, b) with (first, then) => λ K m x => sum_of(first(Said(outs, Table::push_all(us)(ts), b)(K), m, x.fst), then(K, others(_, _, a)(_, m), x.snd)),
+            repeat(outs, ts, us, _, b) with (body) => λ K m x => match m {
+                rounds(most, _, inner) => sum_of(rounds_worth(most, x.fst.once, body(K, inner, x.fst.loops)), body(K, inner, x.snd)),
+                each(most, _, inner, _) => {
+                    let ts = Table::push_all(us)(ts);
+                    Some(rounds_sum(most, x.fst.once, λ i => body(End, inner(i)), without_loops(_, ts, b)(x.snd), dearer_loops(_, ts, b), x.fst.loops, x.snd))
+                },
+            },
+            call(_, _, _, _, _) => λ K m x => match x {
+                true => Some(m.fst),
+                false => None,
+            },
+        }
+    }
+
+    // ## The dearest way
+    fn dearer<L>(more: L → L → L, a, b: Option<Bill<L>>) → Option<Bill<L>> {
+        match a {
+            None => b,
+            Some(x) => match b {
+                None => Some(x),
+                Some(y) => Some(Bill { once: max(x.once, y.once), loops: more(x.loops, y.loops) }),
+            },
+        }
+    }
+
+    // One after the other.
+    fn both_bills<L, M>(a: Option<Bill<L>>, b: Option<Bill<M>>) → Option<Bill<Pair<L, M>>> {
+        match a {
+            None => None,
+            Some(x) => match b {
+                None => None,
+                Some(y) => Some(Bill { once: x.once + y.once, loops: (x.loops, y.loops) }),
+            },
+        }
+    }
+
+    fn on_top<L>(n: ℕ, a: Option<Bill<L>>) → Option<Bill<L>> {
+        match a {
+            None => None,
+            Some(x) => Some(Bill { once: n + x.once, loops: x.loops }),
+        }
+    }
+
+    fn around<L>(nothing: L, again, out: Option<Bill<L>>) → Option<Bill<Pair<Bill<L>, L>>> {
+        match out {
+            None => None,
+            Some(y) => Some(Bill { once: y.once, loops: (Option::unwrap_or(again, Bill { once: 0, loops: nothing }), y.loops) }),
+        }
+    }
+
+    fn label({ A: Sort }, { ts: List<A> }, { t: A }, l: In<A>(ts, t)) → ℕ {
+        match l {
+            here(_, _) => 0,
+            there(_, _, _, _) with (l) => Succ(l),
+        }
+    }
+
+    // The dearest way through the code to the label with this number. `None` if there is none.
+    fn dearest(p: Prices, outs: Ways(), ts: Scope(), c: Code(outs, ts)) → ℕ → Option<Bill<Loops(outs, ts, c)>> {
+        match c {
+            jump(_, _, _, l, _) => λ n => match same(label(l), n) {
+                true => Some(Bill { once: 0, loops: () }),
+                false => None,
+            },
+            set(_, _, o, _, _) with (rest) => λ n => on_top(p.op(o), rest(n)),
+            branch(outs, ts, c, a, b) with (yes, no) => λ n => on_top(p.test, dearer(
+                dearer_loops(outs, ts, branch(outs, ts, c, a, b)),
+                both_bills(yes(n), Some(Bill { once: 0, loops: no_loops(outs, ts, b) })), both_bills(Some(Bill { once: 0, loops: no_loops(outs, ts, a) }), no(n))
+            )),
+            block(outs, ts, us, a, b) with (first, then) => λ n => dearer(dearer_loops(outs, ts, block(outs, ts, us, a, b)), both_bills(first(Succ(n)), Some(Bill { once: 0, loops: no_loops(_, _, b) })), both_bills(first(0), then(n))),
+            repeat(_, _, _, _, b) with (body) => λ n => around(no_loops(_, _, b), body(0), body(Succ(n))),
+            call(_, _, _, _, _) => λ n => Some(Bill { once: 0, loops: true }),
+        }
+    }
+
+    // The dearest way to any of the first labels.
+    fn dearest_of<L>(more: L → L → L, price: ℕ → Option<Bill<L>>, ways: ℕ) → Option<Bill<L>> {
+        match ways {
+            0 => None,
+            n + 1 with (rest) => dearer(more, price(n), rest),
+        }
+    }
+
+    fn dearest_way(p: Prices, outs: Ways(), ts: Scope(), c: Code(outs, ts)) → Said(outs, ts, c)(End) → ℕ {
+        λ m => match dearest_of(dearer_loops(outs, ts, c), dearest(p, outs, ts, c), len(outs)) {
+            None => 0,
+            Some(x) => total(x.once, worth(outs, ts, c)(End, m, x.loops)),
+        }
+    }
+}

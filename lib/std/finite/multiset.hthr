@@ -12,6 +12,7 @@
 // `count_add`, `count_sub` and the others.
 export import self::sorted;
 import std::core::condition;
+import std::core::loop;
 import std::num::operators;
 import std::tactic::ground;
 
@@ -22,6 +23,8 @@ struct Multiset<A: Compare> {
 
 namespace Multiset<A: Compare> {
     fn of(xs: List<A>) → Multiset<A> { Multiset { elems: xs.sort(), sorted: Squash::mk(List::sorted_sort(xs)) } }
+
+    instance Operator::FromList<Multiset<A>, A> { from_list := of }
 
     fn count(m: Multiset<A>, a: A) → Nat { m.elems.count(a) }
 
@@ -67,12 +70,12 @@ namespace Multiset<A: Compare> {
 
     theorem count_single(x, a: A): single(x).count(a) = (if a = x { 1 } else { 0 }) { by ground(count_of([x], a)) }
 
-    fn add(m, n: Multiset<A>) → Multiset<A> { of(append(m.elems, n.elems)) }
+    fn add(m, n: Multiset<A>) → Multiset<A> { of(m.elems ++ n.elems) }
 
     instance Operator::Add<Multiset<A>> { add := add }
 
     theorem count_add(m, n: Multiset<A>, a: A): (m + n).count(a) = m.count(a) + n.count(a) {
-        rw(count_of(append(m.elems, n.elems), a));
+        rw(count_of(m.elems ++ n.elems, a));
         List::count_append(m.elems, n.elems, a)
     }
 
@@ -99,7 +102,7 @@ namespace Multiset<A: Compare> {
     theorem size_of(xs: List<A>): of(xs).size() = len(xs) { sym(len(xs), len(xs.sort()), perm_len(xs, xs.sort(), List::perm_sort(xs))) }
 
     theorem size_add(m, n: Multiset<A>): (m + n).size() = m.size() + n.size() {
-        rw(size_of(append(m.elems, n.elems)));
+        rw(size_of(m.elems ++ n.elems));
         len_append(m.elems, n.elems)
     }
 }
@@ -113,7 +116,7 @@ theorem Multiset::count_filter<A: Compare>(m: Multiset<A>, p: A → Bool, a: A):
 
 fn Multiset::image<A: Compare, B: Compare>(m: Multiset<A>, f: A → B) → Multiset<B> { Multiset::of(map(m.elems, f)) }
 
-theorem Multiset::image_of<A: Compare, B: Compare>(xs: List<A>, f: A → B): (Multiset::of(xs)).image(f) = Multiset::of(map(xs, f)) {
+theorem Multiset::image_of<A: Compare, B: Compare>(xs: List<A>, f: A → B): Multiset::of(xs).image(f) = Multiset::of(map(xs, f)) {
     Multiset::of_perm(perm_map(xs.sort(), f, xs, perm_sym(xs, xs.sort(), List::perm_sort(xs))))
 }
 
@@ -130,9 +133,12 @@ namespace Multiset<A: Compare> {
         ext(λ a => by ground(count_add(m + n, k, a), count_add(m, n, a), count_add(m, n + k, a), count_add(n, k, a)))
     }
 
-    theorem add_left_comm(m, n, k: Multiset<A>): m + (n + k) = n + (m + k) { trans(_, _, _, sym(_, _, add_assoc(m, n, k)), trans(_, _, _, by rw(add_comm(m, n)), add_assoc(n, m, k))) }
-
     theorem empty_add(m: Multiset<A>): empty + m = m { ext(λ a => count_add(empty, m, a)) }
+
+    theorem add_empty(m: Multiset<A>): m + empty = m {
+        rw(add_comm(m, empty));
+        empty_add(m)
+    }
 
     instance Setoid<Multiset<A>> {
         same := λ m n => m = n,
@@ -161,9 +167,23 @@ namespace Multiset<A: Compare> {
 
     theorem le_antisymm({ m, n: Multiset<A> }, h: m <= n, g: n <= m): m = n { ext(λ a => le_antisym(m.count(a), n.count(a), h(a), g(a))) }
 
-    theorem of_append(xs, ys: List<A>): of(append(xs, ys)) = of(xs) + of(ys) {
+    instance Discrete<Multiset<A>> { eq_of_same := λ m n h => h }
+
+    instance PartialOrder<Multiset<A>> {
+        le := le,
+        le_refl := λ m a => le_refl(m.count(a)),
+        le_trans := λ m n k h g a => le_trans(m.count(a), n.count(a), k.count(a), h(a), g(a)),
+        le_of_same := λ m n h a => {
+            have same: m = n := h;
+            rw(same);
+            le_refl(n.count(a))
+        },
+        le_antisymm := λ m n h g => le_antisymm(h, g),
+    }
+
+    theorem of_append(xs, ys: List<A>): of(xs ++ ys) = of(xs) + of(ys) {
         ext(λ a => {
-            rw(count_add(of(xs), of(ys)), count_of(xs), count_of(ys), count_of(append(xs, ys)));
+            rw(count_add(of(xs), of(ys)), count_of(xs), count_of(ys), count_of(xs ++ ys));
             List::count_append(xs, ys, a)
         })
     }
@@ -171,7 +191,7 @@ namespace Multiset<A: Compare> {
     theorem of_cons(x: A, t: List<A>): of([x, ..t]) = single(x) + of(t) { of_append([x], t) }
 
     theorem image_add<B: Compare>(m, n: Multiset<A>, f: A → B): (m + n).image(f) = m.image(f) + n.image(f) {
-        rw(image_of(append(m.elems, n.elems), f), map_append(m.elems, n.elems, f));
+        rw(image_of(m.elems ++ n.elems, f), map_append(m.elems, n.elems, f));
         Multiset::of_append(_, _)
     }
 

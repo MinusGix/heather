@@ -476,6 +476,16 @@ impl Reader<'_, '_, '_> {
                 }
             }
         }
+        for (name, at) in [("Lanes::each", 3), ("Lanes::both", 4), ("Lanes::together", 2)] {
+            // Its arguments are types, the number of lanes, and what is done with them. None of
+            // the rules above has that.
+            if id != self.t.id(name) || have <= at { continue }
+            let args = [0, at - 1, at].iter().map(|k| self.t.term(&e.args[have - 1 - k])).collect::<Result<Vec<_>>>()?;
+            let lanes = self.t.call("Lanes", &args[..2])?;
+            if self.machine(lanes)?.is_none() { continue }
+            let from = if name == "Lanes::together" { ". The value that `together` starts with has to be one that changes nothing, such as 0 for `+`" } else { "" };
+            return self.refuse(args[2], &format!("no instruction does this with all lanes at once. There are some for `+`, `-`, `&`, `|` and `⊕`, and for `*` on words of 16 bits{from}"))
+        }
         // A loop that no theorem puts in another form.
         if id == self.t.id("Loop::run") && have == 4 {
             let key = self.spelled(e)?;
@@ -495,6 +505,15 @@ impl Reader<'_, '_, '_> {
             let params = self.t.el.module.modes.get(&of_struct).map_or(0, Vec::len);
             if have > params {
                 let args = Self::take(e, params + 1);
+                if of_struct == self.lanes {
+                    let ty = self.t.put(N::Global(of_struct, ls))?;
+                    let inputs = args[..params].iter().map(|a| self.t.term(a)).collect::<Result<Vec<_>>>()?;
+                    let ty = self.t.apply(ty, &inputs)?;
+                    if self.machine(ty)?.is_some() {
+                        let x = self.t.term(&args[params])?;
+                        return self.refuse(x, "this takes lanes out one by one, and there is no operation for that. `Lanes::together` adds all of them up")
+                    }
+                }
                 let mut view = self.view(Exp { head: args[params].clone(), args: vec![] }, line)?;
                 // The fields of a held value are found by what they are. Their
                 // spelling as fields has its type in it, in one of many forms.
@@ -527,7 +546,12 @@ impl Reader<'_, '_, '_> {
             return Ok(Some(View::Never(h, self.t.whole(e)?)))
         }
         if self.unfolding(id)?.is_some() {
-            let x = self.t.global_id(id)?;
+            let mut x = self.t.global_id(id)?;
+            // Functions that call each other are one function, and nobody wrote that one.
+            if self.t.el.module.display_name(id).is_some_and(|name| name.ends_with("#all")) {
+                if let Some(member) = self.spot.as_ref().and_then(|at| at.of.as_ref()) { x = self.t.global_id(member.id)?; }
+                return self.refuse(x, "it and the functions next to it call each other, and there is no machine code for that yet. One function that calls itself can be read")
+            }
             return self.refuse(x, "this function calls itself. Read it on its own, and `register native` the result")
         }
         let Some(body) = self.definition(id, ls)? else {

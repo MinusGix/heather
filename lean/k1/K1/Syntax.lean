@@ -34,18 +34,60 @@ inductive Expr where
   | Succ : Expr → Expr
   | NatLit : _root_.Nat → Expr
   | ElimNat : Expr → Expr → Expr → Expr → Expr
+with
+  /-- Kept in each term, so that a checker can tell two of them apart in one step. -/
+  @[computed_field] key : Expr → UInt64
+    | .Var i => mixHash 1 (hash i)
+    | .Const i ls => mixHash 2 (mixHash (hash i) (hash ls))
+    | .Sort u => mixHash 3 (hash u)
+    | .Pi a b => mixHash 4 (mixHash a.key b.key)
+    | .Lam a b => mixHash 5 (mixHash a.key b.key)
+    | .App a b => mixHash 6 (mixHash a.key b.key)
+    | .Sigma a b => mixHash 7 (mixHash a.key b.key)
+    | .Pair a b c => mixHash 8 (mixHash a.key (mixHash b.key c.key))
+    | .Fst a => mixHash 9 a.key
+    | .Snd a => mixHash 10 a.key
+    | .Unit u => mixHash 11 (hash u)
+    | .Triv u => mixHash 12 (hash u)
+    | .Empty u => mixHash 13 (hash u)
+    | .ElimEmpty a b => mixHash 14 (mixHash a.key b.key)
+    | .Id a b c => mixHash 15 (mixHash a.key (mixHash b.key c.key))
+    | .Refl a b => mixHash 16 (mixHash a.key b.key)
+    | .J a b c => mixHash 17 (mixHash a.key (mixHash b.key c.key))
+    | .SEq a b c => mixHash 18 (mixHash a.key (mixHash b.key c.key))
+    | .SRefl a b => mixHash 19 (mixHash a.key b.key)
+    | .SEmpty u => mixHash 20 (hash u)
+    | .ElimSEmpty a b => mixHash 21 (mixHash a.key b.key)
+    | .Squash a => mixHash 22 a.key
+    | .MkSquash a b => mixHash 23 (mixHash a.key b.key)
+    | .ElimSquash a b c => mixHash 24 (mixHash a.key (mixHash b.key c.key))
+    | .UnsquashEmpty a => mixHash 25 a.key
+    | .Nat => 26
+    | .Zero => 27
+    | .Succ a => mixHash 28 a.key
+    | .NatLit n => mixHash 29 (hash n)
+    | .ElimNat a b c d => mixHash 30 (mixHash (mixHash a.key b.key) (mixHash c.key d.key))
+  /-- All free variables are below this. -/
+  @[computed_field] looseBvars : Expr → _root_.Nat
+    | .Var a => a + 1
+    | .Const _ _ | .Sort _ | .Unit _ | .Triv _ | .Empty _ | .SEmpty _ | .Nat | .Zero | .NatLit _ => 0
+    | .Pi a b | .Lam a b | .Sigma a b => max a.looseBvars (b.looseBvars - 1)
+    | .App a b | .ElimEmpty a b | .Refl a b | .SRefl a b | .ElimSEmpty a b | .MkSquash a b => max a.looseBvars b.looseBvars
+    | .Pair a b c | .Id a b c | .J a b c | .SEq a b c | .ElimSquash a b c => max (max a.looseBvars b.looseBvars) c.looseBvars
+    | .Fst a | .Snd a | .Squash a | .UnsquashEmpty a | .Succ a => a.looseBvars
+    | .ElimNat a b c d => max (max (max a.looseBvars b.looseBvars) c.looseBvars) d.looseBvars
+  /-- Bit `i` is set if variable `i` is free. -/
+  @[computed_field] free : Expr → _root_.Nat
+    | .Var a => 1 <<< a
+    | .Const _ _ | .Sort _ | .Unit _ | .Triv _ | .Empty _ | .SEmpty _ | .Nat | .Zero | .NatLit _ => 0
+    | .Pi a b | .Lam a b | .Sigma a b => a.free ||| (b.free >>> 1)
+    | .App a b | .ElimEmpty a b | .Refl a b | .SRefl a b | .ElimSEmpty a b | .MkSquash a b => a.free ||| b.free
+    | .Pair a b c | .Id a b c | .J a b c | .SEq a b c | .ElimSquash a b c => a.free ||| (b.free ||| c.free)
+    | .Fst a | .Snd a | .Squash a | .UnsquashEmpty a | .Succ a => a.free
+    | .ElimNat a b c d => a.free ||| (b.free ||| (c.free ||| d.free))
   deriving Repr
 
 namespace Expr
-
-def looseBvars : Expr → _root_.Nat
-  | .Var a => a + 1
-  | .Const _ _ | .Sort _ | .Unit _ | .Triv _ | .Empty _ | .SEmpty _ | .Nat | .Zero | .NatLit _ => 0
-  | .Pi a b | .Lam a b | .Sigma a b => max (looseBvars a) (looseBvars b - 1)
-  | .App a b | .ElimEmpty a b | .Refl a b | .SRefl a b | .ElimSEmpty a b | .MkSquash a b => max (looseBvars a) (looseBvars b)
-  | .Pair a b c | .Id a b c | .J a b c | .SEq a b c | .ElimSquash a b c => max (max (looseBvars a) (looseBvars b)) (looseBvars c)
-  | .Fst a | .Snd a | .Squash a | .UnsquashEmpty a | .Succ a => looseBvars a
-  | .ElimNat a b c d => max (max (max (looseBvars a) (looseBvars b)) (looseBvars c)) (looseBvars d)
 
 /-- Every variable is bound by the ambient context or a local binder. -/
 def Scoped (depth : _root_.Nat) : Expr → Prop
@@ -100,14 +142,71 @@ def replace (e : Expr) (args : List Expr) (up cut : _root_.Nat) : Expr :=
       shift (args[args.length - 1 - (i - c)]'(by omega)) c 0
     else .Var (i - args.length + up)) cut e
 
-def subst (e : Expr) (args : List Expr) (cut : _root_.Nat := 0) := replace e args 0 cut
-
-private theorem mapVars_id (e : Expr) (f : _root_.Nat → _root_.Nat → Expr)
+theorem mapVars_id (e : Expr) (f : _root_.Nat → _root_.Nat → Expr)
     (cut extra : _root_.Nat) (h : ∀ c i, i < c + extra → f c i = .Var i)
     (hs : Scoped (cut + extra) e) : mapVars f cut e = e := by
   induction e generalizing cut <;>
     simp only [mapVars, Scoped, Nat.add_right_comm _ extra 1] at * <;>
     first | rfl | exact h _ _ hs | simp_all
+
+/-! ## The same functions for programs
+
+The compiler uses these. They don't enter a term when its `looseBvars` or its `key` settles the question, or when
+both terms are the same object in memory. -/
+
+/-- `mapVars` for an `f` that keeps bound variables. -/
+def mapOpen (f : _root_.Nat → _root_.Nat → Expr) (cut : _root_.Nat) : Expr → Expr
+  | .Var a => if a < cut then .Var a else f cut a
+  | e@(.Pi a b) => if e.looseBvars ≤ cut then e else .Pi (mapOpen f cut a) (mapOpen f (cut + 1) b)
+  | e@(.Lam a b) => if e.looseBvars ≤ cut then e else .Lam (mapOpen f cut a) (mapOpen f (cut + 1) b)
+  | e@(.App a b) => if e.looseBvars ≤ cut then e else .App (mapOpen f cut a) (mapOpen f cut b)
+  | e@(.Sigma a b) => if e.looseBvars ≤ cut then e else .Sigma (mapOpen f cut a) (mapOpen f (cut + 1) b)
+  | e@(.Pair a b c) => if e.looseBvars ≤ cut then e else .Pair (mapOpen f cut a) (mapOpen f cut b) (mapOpen f cut c)
+  | e@(.Fst a) => if e.looseBvars ≤ cut then e else .Fst (mapOpen f cut a)
+  | e@(.Snd a) => if e.looseBvars ≤ cut then e else .Snd (mapOpen f cut a)
+  | e@(.ElimEmpty a b) => if e.looseBvars ≤ cut then e else .ElimEmpty (mapOpen f cut a) (mapOpen f cut b)
+  | e@(.Id a b c) => if e.looseBvars ≤ cut then e else .Id (mapOpen f cut a) (mapOpen f cut b) (mapOpen f cut c)
+  | e@(.Refl a b) => if e.looseBvars ≤ cut then e else .Refl (mapOpen f cut a) (mapOpen f cut b)
+  | e@(.J a b c) => if e.looseBvars ≤ cut then e else .J (mapOpen f cut a) (mapOpen f cut b) (mapOpen f cut c)
+  | e@(.SEq a b c) => if e.looseBvars ≤ cut then e else .SEq (mapOpen f cut a) (mapOpen f cut b) (mapOpen f cut c)
+  | e@(.SRefl a b) => if e.looseBvars ≤ cut then e else .SRefl (mapOpen f cut a) (mapOpen f cut b)
+  | e@(.ElimSEmpty a b) => if e.looseBvars ≤ cut then e else .ElimSEmpty (mapOpen f cut a) (mapOpen f cut b)
+  | e@(.Squash a) => if e.looseBvars ≤ cut then e else .Squash (mapOpen f cut a)
+  | e@(.MkSquash a b) => if e.looseBvars ≤ cut then e else .MkSquash (mapOpen f cut a) (mapOpen f cut b)
+  | e@(.ElimSquash a b c) => if e.looseBvars ≤ cut then e else .ElimSquash (mapOpen f cut a) (mapOpen f cut b) (mapOpen f cut c)
+  | e@(.UnsquashEmpty a) => if e.looseBvars ≤ cut then e else .UnsquashEmpty (mapOpen f cut a)
+  | e@(.Succ a) => if e.looseBvars ≤ cut then e else .Succ (mapOpen f cut a)
+  | e@(.ElimNat a b c d) => if e.looseBvars ≤ cut then e else .ElimNat (mapOpen f cut a) (mapOpen f cut b) (mapOpen f cut c) (mapOpen f cut d)
+  | .Const i ls => .Const i ls | .Sort u => .Sort u | .Unit u => .Unit u | .Triv u => .Triv u | .Empty u => .Empty u
+  | .SEmpty u => .SEmpty u | .Nat => .Nat | .Zero => .Zero | .NatLit n => .NatLit n
+
+theorem mapOpen_eq {f : _root_.Nat → _root_.Nat → Expr} (keep : ∀ c i, i < c → f c i = .Var i) (e : Expr)
+    (cut : _root_.Nat) : mapOpen f cut e = mapVars f cut e := by
+  have closed (e : Expr) (cut) (h : e.looseBvars ≤ cut) : e = mapVars f cut e :=
+    (mapVars_id e f cut 0 keep ((looseBvars_sound ..).mp h)).symm
+  induction e generalizing cut with
+  | Var a => rw [mapOpen, mapVars]; split; exact (keep _ _ ‹_›).symm; rfl
+  | _ => first | rfl | (rw [mapOpen]; split; exact closed _ _ ‹_›; rw [mapVars]; simp only [*])
+
+def shiftOpen (e : Expr) (n cut : _root_.Nat) : Expr :=
+  mapOpen (fun c i => if i < c then .Var i else .Var (i + n)) cut e
+
+@[csimp] theorem shift_eq : shift = shiftOpen := by
+  funext e n cut
+  exact (mapOpen_eq (by intros; simp [*]) e cut).symm
+
+def replaceOpen (e : Expr) (args : List Expr) (up cut : _root_.Nat) : Expr :=
+  mapOpen (fun c i =>
+    if i < c then .Var i
+    else if h : i - c < args.length then
+      shift (args[args.length - 1 - (i - c)]'(by omega)) c 0
+    else .Var (i - args.length + up)) cut e
+
+@[csimp] theorem replace_eq : replace = replaceOpen := by
+  funext e args up cut
+  exact (mapOpen_eq (by intros; simp [*]) e cut).symm
+
+def subst (e : Expr) (args : List Expr) (cut : _root_.Nat := 0) := replace e args 0 cut
 
 theorem shift_zero (e : Expr) (cut : _root_.Nat) : shift e 0 cut = e := by
   apply mapVars_id e _ cut e.looseBvars
@@ -152,6 +251,39 @@ example : subst (.Lam .Nat (.ElimNat (.Var 0) (.Var 1) (.Var 2) (.Var 3)))
   rfl
 
 example : looseBvars (.Var 4294967295) = 4294967296 := by rfl
+
+end Expr
+
+deriving instance DecidableEq for Expr
+
+namespace Expr
+
+def same (a b : Expr) : Decidable (a = b) := withPtrEqDecEq a b fun _ =>
+  if key : a.key = b.key then match a, b with
+    | .Pi a b, .Pi w x => @decidable_of_iff _ (a = w ∧ b = x) (by simp) (@instDecidableAnd _ _ (a.same w) (b.same x))
+    | .Lam a b, .Lam w x => @decidable_of_iff _ (a = w ∧ b = x) (by simp) (@instDecidableAnd _ _ (a.same w) (b.same x))
+    | .App a b, .App w x => @decidable_of_iff _ (a = w ∧ b = x) (by simp) (@instDecidableAnd _ _ (a.same w) (b.same x))
+    | .Sigma a b, .Sigma w x => @decidable_of_iff _ (a = w ∧ b = x) (by simp) (@instDecidableAnd _ _ (a.same w) (b.same x))
+    | .Pair a b c, .Pair w x y => @decidable_of_iff _ (a = w ∧ b = x ∧ c = y) (by simp) (@instDecidableAnd _ _ (a.same w) (@instDecidableAnd _ _ (b.same x) (c.same y)))
+    | .Fst a, .Fst w => @decidable_of_iff _ (a = w) (by simp) (a.same w)
+    | .Snd a, .Snd w => @decidable_of_iff _ (a = w) (by simp) (a.same w)
+    | .ElimEmpty a b, .ElimEmpty w x => @decidable_of_iff _ (a = w ∧ b = x) (by simp) (@instDecidableAnd _ _ (a.same w) (b.same x))
+    | .Id a b c, .Id w x y => @decidable_of_iff _ (a = w ∧ b = x ∧ c = y) (by simp) (@instDecidableAnd _ _ (a.same w) (@instDecidableAnd _ _ (b.same x) (c.same y)))
+    | .Refl a b, .Refl w x => @decidable_of_iff _ (a = w ∧ b = x) (by simp) (@instDecidableAnd _ _ (a.same w) (b.same x))
+    | .J a b c, .J w x y => @decidable_of_iff _ (a = w ∧ b = x ∧ c = y) (by simp) (@instDecidableAnd _ _ (a.same w) (@instDecidableAnd _ _ (b.same x) (c.same y)))
+    | .SEq a b c, .SEq w x y => @decidable_of_iff _ (a = w ∧ b = x ∧ c = y) (by simp) (@instDecidableAnd _ _ (a.same w) (@instDecidableAnd _ _ (b.same x) (c.same y)))
+    | .SRefl a b, .SRefl w x => @decidable_of_iff _ (a = w ∧ b = x) (by simp) (@instDecidableAnd _ _ (a.same w) (b.same x))
+    | .ElimSEmpty a b, .ElimSEmpty w x => @decidable_of_iff _ (a = w ∧ b = x) (by simp) (@instDecidableAnd _ _ (a.same w) (b.same x))
+    | .Squash a, .Squash w => @decidable_of_iff _ (a = w) (by simp) (a.same w)
+    | .MkSquash a b, .MkSquash w x => @decidable_of_iff _ (a = w ∧ b = x) (by simp) (@instDecidableAnd _ _ (a.same w) (b.same x))
+    | .ElimSquash a b c, .ElimSquash w x y => @decidable_of_iff _ (a = w ∧ b = x ∧ c = y) (by simp) (@instDecidableAnd _ _ (a.same w) (@instDecidableAnd _ _ (b.same x) (c.same y)))
+    | .UnsquashEmpty a, .UnsquashEmpty w => @decidable_of_iff _ (a = w) (by simp) (a.same w)
+    | .Succ a, .Succ w => @decidable_of_iff _ (a = w) (by simp) (a.same w)
+    | .ElimNat a b c d, .ElimNat w x y z => @decidable_of_iff _ (a = w ∧ b = x ∧ c = y ∧ d = z) (by simp) (@instDecidableAnd _ _ (a.same w) (@instDecidableAnd _ _ (b.same x) (@instDecidableAnd _ _ (c.same y) (d.same z))))
+    | a, b => instDecidableEqExpr a b
+  else isFalse fun h => key (h ▸ rfl)
+
+instance : DecidableEq Expr := same
 
 end Expr
 end K1

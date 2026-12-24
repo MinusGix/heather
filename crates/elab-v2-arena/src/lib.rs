@@ -32,6 +32,7 @@ mod ask;
 mod calls;
 mod conversion;
 mod instance;
+mod recursion;
 pub mod registry;
 pub mod sha;
 mod linked;
@@ -39,6 +40,7 @@ mod declared;
 mod guess;
 mod operators;
 mod notation;
+mod sets;
 mod two_types;
 mod registrations;
 mod hydration;
@@ -306,6 +308,8 @@ pub struct Module {
     defaults: HashMap<u32, Vec<defaults::DefaultArg>>,
     /// The functions and fields that take something as `&mut`.
     lends: HashMap<u32, Lends>,
+    /// The equation of each function that a measure defines.
+    equations: HashMap<u32, u32>,
     // Sorted (first constructor, family) ranges for named calls.
     constructors: Vec<(u32, u32)>,
     modes: HashMap<u32, Vec<Parameter>>,
@@ -356,6 +360,11 @@ pub struct Module {
     /// Whether a default ran a tactic, which the source here doesn't mention.
     asked: std::cell::Cell<bool>,
     certain: bool,
+    /// How the declaration that is being made calls itself, if not in the arms
+    /// of a `match` that is its whole body.
+    plan: Option<recursion::Plan>,
+    /// Look whether a measure works, and declare nothing.
+    dry: bool,
     /// A refusal that belongs where the source of a function is, and the
     /// expressions of the function that is looked at for that.
     blamed: std::cell::RefCell<Option<blame::Blamed>>,
@@ -397,6 +406,7 @@ impl Module {
             scope: String::new(),
             defaults: HashMap::default(),
             lends: HashMap::default(),
+            equations: HashMap::default(),
             constructors: vec![],
             modes: HashMap::default(),
             count: 0,
@@ -430,6 +440,8 @@ impl Module {
             presumed: std::cell::Cell::new(false),
             asked: std::cell::Cell::new(false),
             certain: false,
+            plan: None,
+            dry: false,
             blamed: Default::default(),
             written: Default::default(),
         }
@@ -607,7 +619,7 @@ impl Module {
         let Some(found) = k1_arena::tally::take() else { return };
         // The arithmetic that tactics install has no names.
         let made = |id| match self.entry(id) {
-            Ok(k::Decl::Def { ty, univ_params, .. }) => format!("#{id} made by a tactic: {}", self.kernel_term(&ty, univ_params, None, vec![])),
+            Ok(k::Decl::Def { ty, univ_params, .. }) => format!("#{id} made by a tactic: {}", self.kernel_term(&ty, univ_params, None, vec![], None)),
             _ => format!("#{id}"),
         };
         let name = |id| self.display_name(id).unwrap_or_else(|| match self.arith_op(id) {
@@ -658,19 +670,18 @@ impl Module {
             self.guesses.get_mut().clear();
             self.presumed.set(false);
             self.asked.set(false);
-            let expansion = self.expand_bounds(ast, root);
+            self.plan = None;
+            let expansion = match self.expand_bounds(ast, root) {
+                Ok(expansion) => expansion,
+                Err(e) => { self.scope.truncate(start); return Err(e) }
+            };
             let first = self.count as u32;
             let outer = trace::watched();
             let mut timed = trace::declaration(|| self.title(ast, root));
             let steps = (scratch.arena.levels.steps(), self.db.get_mut().steps);
             let watched = !outer && trace::watched();
             if watched { k1_arena::tally::start() }
-            let started = if let Err(e) = self.fresh_parts(ast, root) { Err(e) } else if self.begins_with_tactics(ast, root) { Err(hooks::SYNC.into()) } else { self.item(ast, root, &mut emit, scratch) };
-            let result = started
-                .or_else(|e| self.retry_tactics(ast, root, &mut emit, scratch, e))
-                .or_else(|e| self.retry_forward(ast, root, &mut emit, scratch, e))
-                .or_else(|e| self.retry_certain(ast, root, &mut emit, scratch, e))
-                .or_else(|e| self.explain(ast, root, &mut emit, scratch, e));
+            let result = self.elaborate(ast, root, &mut emit, scratch);
             if watched { self.count_opened("other"); k1_arena::tally::stop() }
             timed.steps(scratch.arena.levels.steps() - steps.0, self.db.get_mut().steps.saturating_sub(steps.1));
             if Self::modifier(ast, root) == Some("priv") { self.private.extend(first..self.count as u32); }
@@ -683,6 +694,16 @@ impl Module {
         Ok(())
     }
 
+    /// Elaborate a declaration, in the usual way and then in others.
+    fn elaborated(&mut self, ast: &s::Ast<'_>, root: s::DeclId, accept: &mut impl FnMut(Checked), scratch: &mut Scratch) -> Result<()> {
+        let started = if let Err(e) = self.fresh_parts(ast, root) { Err(e) } else if self.begins_with_tactics(ast, root) { Err(hooks::SYNC.into()) } else { self.item(ast, root, accept, scratch) };
+        started
+            .or_else(|e| self.retry_tactics(ast, root, accept, scratch, e))
+            .or_else(|e| self.retry_forward(ast, root, accept, scratch, e))
+            .or_else(|e| self.retry_certain(ast, root, accept, scratch, e))
+            .or_else(|e| self.explain(ast, root, accept, scratch, e))
+    }
+
     /// Arguments are checked from left to right, and what is expected of a
     /// call comes last. If that leaves a hole or meets a type that isn't known
     /// yet, start with what is expected instead.
@@ -691,7 +712,7 @@ impl Module {
         &mut self, ast: &s::Ast<'_>, root: s::DeclId,
         accept: &mut impl FnMut(Checked), scratch: &mut Scratch, original: Box<Error>,
     ) -> Result<()> {
-        if self.forward || !matches!(ast[root].kind.item, Item::Theorem(..) | Item::Fn(..)) { return Err(original) }
+        if self.forward || original.is_lost() || !matches!(ast[root].kind.item, Item::Theorem(..) | Item::Fn(..)) { return Err(original) }
         self.forward = true;
         let result = self.item(ast, root, accept, scratch)
             .or_else(|e| self.retry_tactics(ast, root, accept, scratch, e));
@@ -741,6 +762,9 @@ impl Module {
         })
     }
 
+    /// Whether a `?` was found in this declaration.
+    fn has_holes(&self) -> bool { self.holes.as_ref().is_some_and(|found| !found.borrow().is_empty()) }
+
     fn item_once(
         &mut self, ast: &s::Ast<'_>, root: s::DeclId,
         accept: &mut impl FnMut(Checked), scratch: &mut Scratch,
@@ -758,7 +782,7 @@ impl Module {
         let item = &ast[root].kind.item;
         match item {
             Item::Axiom(..) if let Some(request) = derive_wire::request(ast, root)? => {
-                return self.generate(request, accept)
+                return self.generate(ast, request, accept, scratch).map_err(|e| e.at(ast[root].span))
             }
             Item::Register(table, path) => return self.register_entry(ast, root, *table, path),
             Item::LinkedDesignation(op, path) => return self.link(ast, root, *op, path),
@@ -773,37 +797,27 @@ impl Module {
             item,
             Item::Mutual(_) | Item::Inductive(..) | Item::Struct(..) | Item::Coinductive(..)
         ) {
-            if let Item::Mutual(ids) = item {
-                for &id in ids {
-                    if let Some(m) = decreases::measure_for(ast, id) {
-                        return Err(Box::new(Error {
-                            span: ast[m].span,
-                            .."mutual decreases groups are not supported yet".into()
-                        }));
-                    }
-                }
-            }
+            if let Item::Mutual(ids) = item && ast.is_recursion(root) { return self.together(ast, ids, accept, scratch) }
             ensure(!ast[root].kind.instance, "instance block")?;
             let cp = self.db.get_mut().checkpoint();
+            if let Some(members) = ast.arguments_of(root) {
+                return self.arguments(ast, root, members, accept, scratch).inspect_err(|_| {
+                    self.db.get_mut().rewind(cp).expect("unpublished block");
+                })
+            }
             let block = self.block(ast, item, arena, ctx, accept).inspect_err(|_| {
                 self.db.get_mut().rewind(cp).expect("unpublished block");
             })?;
             accept(block);
             return Ok(());
         }
-        if let Some(measure) = decreases::measure_for(ast, root) {
+        // An axiom with a measure is a theorem whose proof was left out.
+        if !matches!(item, Item::Axiom(..)) && let Some(measure) = decreases::measure_for(ast, root) {
             return match item {
-                Item::Fn(h, t, b) => {
+                Item::Fn(h, t, b) | Item::Theorem(h, t, b) => {
                     self.decreases_fn(ast, root, h, *t, *b, measure, accept, scratch)
                 }
-                Item::Theorem(..) => Err(Box::new(Error {
-                    span: ast[measure].span,
-                    .."decreases on theorem is not supported yet".into()
-                })),
-                _ => Err(Box::new(Error {
-                    span: ast[measure].span,
-                    .."decreases is only supported on fn declarations".into()
-                })),
+                _ => Err(Box::<Error>::from("only a function or a theorem can have `decreases`").at(ast[measure].span)),
             };
         }
         let (h, t, b) = match item {
@@ -816,7 +830,7 @@ impl Module {
         let name = if anonymous { format!("$instance{}", self.len()).into() }
             else { self.qualified(ast[h.name.kind]) };
         if self.written.get_mut().is_none() { self.fresh(&name).map_err(|e| e.at(h.name.span))?; }
-        arena.levels.bind(ast, h)?;
+        arena.levels.bind(ast, &[h])?;
         let mut el = Elab::new(ast, self, arena, ctx, children);
         el.naming = (!anonymous).then_some((h.name.kind, "declaration"));
         let instance = ast[root].kind.instance;
@@ -835,33 +849,33 @@ impl Module {
             el.proving = matches!(item, Item::Theorem(..));
             // Only a direct match body can use its minors as the
             // function's recursive results. Nested computations cannot.
+            let plan = el.module.plan;
             if let Some(body) = b {
                 let tail = strip_wrappers(ast, body);
-                if let X::Match(scrutinee, ..) = ast[tail].kind {
-                    el.function = Some((h, scrutinee));
-                    el.recursive_defaults = &defaults;
-                }
+                el.recursive_defaults = &defaults;
+                el.function = match ast[tail].kind {
+                    _ if plan.is_some() => Some((h, body)),
+                    X::Match(scrutinee, ..) => Some((h, scrutinee)),
+                    _ => None,
+                };
             }
+            let whole = |el: &mut Elab<'_, '_>, i| match plan {
+                Some(recursion::Plan::Cases(p)) => el.by_cases(p, i, ty),
+                None => el.check_body(i, ty, &h.params, lends.as_ref()),
+            };
             // An import can come without its body.
             let mut body = if anonymous && let Some(i) = b {
                 let X::Call(_, fields) = &ast[i].kind else { return Err("instance fields".into()) };
                 Some(el.dictionary(ty, fields)?)
-            } else if let Some(i) = b && !function && let X::Block(ss, tail) = &ast[i].kind
-                && let own = el.changed_params(i, &h.params)? && !own.is_empty()
-            {
-                let span = ast[i].span;
-                let prev_end = std::mem::replace(&mut el.block_end, span.end);
-                if el.module.record_info { el.note_expected(span, ty); }
-                let out = el.local_block(ss, *tail, Some(ty), &own, 1);
-                el.block_end = prev_end;
-                Some(out?.0)
+            } else if let Some(i) = b && !function && let Some(x) = el.changing_proof(i, ty, &h.params)? {
+                Some(x)
             } else if let Some(i) = b {
-                Some(match el.undoing(|r| r.as_ref().is_err_and(|e| e.message == NOT_A_PART), |el| el.check_body(i, ty, &h.params, lends.as_ref()))? {
+                Some(match el.undoing(|r| r.as_ref().is_err_and(|e| e.message == NOT_A_PART), |el| whole(el, i))? {
                     Ok(x) => x,
                     Err(e) if e.message == NOT_A_PART => {
                         el.deep = true;
                         el.recursive_parent = None;
-                        el.check_body(i, ty, &h.params, lends.as_ref())?
+                        whole(el, i)?
                     }
                     Err(e) => return Err(e),
                 })
@@ -938,8 +952,7 @@ impl Module {
                 }
                 Ok((ty, body, defaults, loops))
             })();
-            let holes = self.holes.as_ref().is_some_and(|found| !found.borrow().is_empty());
-            let (ty, body, defaults, loops) = match if holes { Err(HAS_HOLE.into()) } else { inputs } {
+            let (ty, body, defaults, loops) = match if self.has_holes() { Err(HAS_HOLE.into()) } else { inputs } {
                 Ok(pair) => pair,
                 Err(e) => {
                     self.db.get_mut().rewind(cp).expect("unpublished inputs");
@@ -1055,6 +1068,8 @@ struct Elab<'a, 'b> {
     ast: &'a s::Ast<'a>,
     module: &'b Module,
     function: Option<(&'a s::Header, Index)>,
+    /// The parameter for whose constructors the body is elaborated.
+    cases: Option<recursion::Cases>,
     /// The declaration that is being made: its name, and what it is once its type is known.
     naming: Option<(SymId, &'static str)>,
     // Whether it calls itself on parts of parts.
@@ -1145,6 +1160,7 @@ impl<'a, 'b> Elab<'a, 'b> {
             notes: vec![],
             block_end: 0,
             function: None,
+            cases: None,
             naming: None,
             deep: false,
             recursive_defaults: &[],
@@ -1232,8 +1248,9 @@ impl<'a> Elab<'a, '_> {
         self.proving = outer;
         let (x, t) = found?;
         let t = self.a.whnf(self.module, t, d)?;
-        let Sort(l) = self.a.get(t) else {
-            return Err("expected type".into());
+        let (x, l) = if let Sort(l) = self.a.get(t) { (x, l) } else {
+            let claim = self.as_claim(i, x, t, d)?.ok_or("expected type")?;
+            (claim, self.carrier_level(claim, d)?)
         };
         // A term checked against this type must see which instances it uses.
         if !self.pending.is_empty() { self.resolve_known()?; }
@@ -1610,6 +1627,7 @@ impl<'a> Elab<'a, '_> {
             X::Nat(n) if t != E::NAT => if let Some(x) = self.literal_of(self.ast[*n], t, d)? { return Ok(x) },
             X::Str(s) if self.ast[*s].starts_with("b\"") => if let Some(x) = self.bytes_of(self.ast[*s], t, d)? { return Ok(x) },
             X::Binary(..) | X::Unary(s::Unary::Not, _) if let Some((x, _)) = self.tested_bit(i, Some(t), d)? => return Ok(x),
+            X::Path(_) | X::Call(..) if let Some(x) = self.made_from_list(i, t, d)? => return Ok(x),
             X::Binary(..) | X::Unary(s::Unary::Neg, _) | X::Call(..) if let Some(x) = self.numeric(i, t, d)? => return Ok(x),
             &X::Unary(s::Unary::Neg, a) if matches!(self.a.get(self.a.solved(t)), Pi(..)) && self.awaits_type(a, d) => {
                 let x = self.check(a, t, d + 1)?;
@@ -1854,6 +1872,7 @@ impl<'a> Elab<'a, '_> {
         if self.module.forward && matches!(self.ast[i].kind, X::Call(..)) { self.aim = Some(t); }
         let found = self.infer_open(i, d + 1)?;
         let (x, u) = self.with_rest(i, t, found, d)?;
+        if self.crossed(u, t)? && let Some(x) = self.turned_to((x, u), t, d)? { return Ok(x) }
         // A solved declaration body is checked against this exact signature
         // by K1. Avoid normalizing both equality endpoints twice. Nested
         // checks and comparisons that could solve implicits still run here.
@@ -1879,7 +1898,18 @@ impl<'a> Elab<'a, '_> {
         if comparison.as_ref().is_err_and(|e| e.message == "type mismatch") && self.resolve_known()? {
             comparison = self.equate(u, t);
         }
-        if comparison.as_ref().is_err_and(|e| e.message == "type mismatch") && let Some(x) = self.fitted(x, u, t, d)? { return Ok(x) }
+        if comparison.as_ref().is_err_and(|e| e.message == "type mismatch") {
+            let goal = self.a.whnf(self.module, t, d)?;
+            if matches!(self.a.get(goal), Sort(_)) && let Some(claim) = self.as_claim(i, x, u, d)? {
+                let level = self.carrier_level(claim, d)?;
+                let sort = self.a.put(Sort(level))?;
+                self.equate(sort, goal)?;
+                return Ok(claim)
+            }
+            self.refuse_claim(i, goal)?;
+            if let Some(x) = self.fitted(x, u, t, d)? { return Ok(x) }
+            if let Some(x) = self.turned_to((x, u), t, d)? { return Ok(x) }
+        }
         if !matches!(self.ast[i].kind, X::Path(_)) && let Refl(carrier, _) = self.a.get(x)
             && let Id(expected, _, _) = self.a.get(t)
             && comparison.as_ref().is_err_and(|e| e.message == "type mismatch")
@@ -2023,7 +2053,7 @@ impl<'a> Elab<'a, '_> {
         let (a, x, l) = if let Some(i) = carrier {
             let (a, l) = self.ty(i, d)?;
             (a, self.check(x, a, d)?, l)
-        } else if self.only_numbers(x) && !self.only_numbers(y) && let Ok((y, a)) = self.tried(|el| el.infer(y, d))? {
+        } else if (self.only_numbers(x) && !self.only_numbers(y) || self.only_listed(x) && !self.only_listed(y)) && let Ok((y, a)) = self.tried(|el| el.infer(y, d))? {
             let x = self.check(x, a, d)?;
             let level = self.carrier_level(a, d)?;
             return Ok((self.a.put(Id(a, x, y))?, self.a.put(Sort(level))?));
@@ -2109,6 +2139,10 @@ impl<'a> Elab<'a, '_> {
             &X::Binary(op @ (Binary::Add | Binary::Sub | Binary::Mul | Binary::Div | Binary::Rem | Binary::Lt | Binary::Le
                 | Binary::Gt | Binary::Ge | Binary::Divides), a, b) => return self.arithmetic(op, a, b, None, d),
             &X::Binary(Binary::Compose, g, f) => return self.composed(g, f, d),
+            &X::Ranged(test) => {
+                let t = self.ranged(test, d)?;
+                (self.a.get(t), Sort(self.carrier_level(t, d)?))
+            }
             X::Binary(Binary::Ne, a, b) => {
                 let (eq, sort) = self.identity(None, *a, *b, d)?;
                 let empty = self.a.put(Empty(0))?;

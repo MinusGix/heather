@@ -1,7 +1,7 @@
 # add_big: a carry from one word to the next
 
-2026-12-24 15:44 UTC, commit 9df89c43d  
-Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
+2026-12-24 14:16 UTC, commit 53cc62933  
+Intel(R) Xeon(R) Processor @ 2.80GHz, family 6 model 85, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
 As fast as gcc, and the carry comes without a jump. gcc has four instructions fewer, and that costs nothing here, since each word waits for the carry of the last. This is the second form, with a buffer for the sum. The first gives back three words, and C can receive two.
@@ -10,11 +10,11 @@ Cycles for one word: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 1,024 | 3.99 (4.02) | 3.72 (4.00) | 3.58 (3.95) | 3.51 (3.51) |
-| 65,536 | 3.94 (4.23) | 3.68 (3.92) | 3.76 (3.93) | 3.33 (3.43) |
-| 1,048,576 | 4.84 (5.13) | 4.89 (6.05) | 5.06 (5.83) | 3.86 (4.19) |
-| instructions | 16.29 | 12.02 | 12.02 | 5.05 |
-| bytes of code | 494 | 67 | 67 | 91 |
+| 1,024 | 4.04 (4.04) | 3.14 (4.01) | 4.01 (4.01) | 2.88 (2.88) |
+| 65,536 | 3.95 (3.95) | 3.55 (3.94) | 3.93 (3.94) | 2.88 (2.88) |
+| 1,048,576 | 5.27 (6.61) | 4.34 (5.74) | 4.17 (6.13) | 3.26 (4.80) |
+| instructions | 16.30 | 12.02 | 12.02 | 5.05 |
+| bytes of code | 495 | 67 | 67 | 91 |
 
 The compiler refuses `add_big`:
 
@@ -220,6 +220,7 @@ L16:
        ·  add rsp,0x10
        ·  ret
 a call starts here:
+       ·  cld
        ·  call L7
        ·  cmp eax,0x0
        ·  jne L17
@@ -229,7 +230,7 @@ L17:
        ·  cmp eax,0x0
        ·  jne L1
           ud2
-          xchg ax,ax
+          nop
 ```
 
-`instructions` in bench/programs.toml is 16.29 for this machine code.
+`instructions` in bench/programs.toml is 16.30 for this machine code.

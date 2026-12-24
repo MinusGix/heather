@@ -17,9 +17,9 @@ pub(super) const OPERATORS: [(&str, &str, &str); 13] = [
     ("<<", "Shift", "left"), (">>", "Shift", "right"), ("neg", "Neg", "neg"),
 ];
 
-fn meaning(symbol: &str) -> (&'static str, &'static str) {
-    let (_, class, method) = OPERATORS.iter().find(|o| o.0 == symbol).unwrap();
-    (class, method)
+pub(super) fn meaning(symbol: &str) -> Option<(&'static str, &'static str)> {
+    let symbol = if symbol == declared::NEGATE { "neg" } else { symbol };
+    OPERATORS.iter().find(|o| o.0 == symbol).map(|&(_, class, method)| (class, method))
 }
 
 /// The symbol, and whether the operands trade places.
@@ -106,13 +106,22 @@ impl Elab<'_, '_> {
 
     /// The same for one that is declared in another module.
     pub(super) fn instance_in(&mut self, home: &str, class: &str, args: &[E]) -> Result<Option<(E, E)>> {
+        Ok(self.instance_in_from(home, class, args)?.map(|(x, class, _)| (x, class)))
+    }
+
+    /// The same, with the instances that it is made of.
+    pub(super) fn operator_instance_from(&mut self, class: &str, args: &[E]) -> Result<Option<(E, E, Vec<u32>)>> {
+        self.instance_in_from(HOME, class, args)
+    }
+
+    fn instance_in_from(&mut self, home: &str, class: &str, args: &[E]) -> Result<Option<(E, E, Vec<u32>)>> {
         let Some(id) = self.module.library(home, &format!("Operator::{class}")) else { return Ok(None) };
         let ls = self.a.levels.fresh_args(self.module.arity(id))?;
         let head = self.a.put(Global(id, ls))?;
         let goal = self.a.apply(head, args)?;
         let mark = self.a.mark();
-        match self.algebra_instance(goal) {
-            Ok(found) => Ok(Some((found, self.a.zonk(goal)?))),
+        match self.instance_from(goal) {
+            Ok((found, by)) => Ok(Some((found, self.a.zonk(goal)?, by))),
             Err(e) if e.is_resource_error() => Err(e),
             Err(_) => { self.a.rollback(mark); Ok(None) }
         }
@@ -222,7 +231,7 @@ impl Elab<'_, '_> {
         let relation = relates(symbol);
         let (low, high) = if swap { (b, a) } else { (a, b) };
         if symbol == "<=" && let Some(x) = self.bars(low) { return self.within(x, high, d) }
-        if self.module.operations().is_none() && !self.has_algebra() && !self.has_declared() && matches!(symbol, "*" | "<" | "<=") {
+        if self.module.operations().is_none() && !self.has_declared() && matches!(symbol, "*" | "<" | "<=") {
             return Err(omega::MISSING_ARITHMETIC.into())
         }
         if relation && self.only_numbers(a) && self.only_numbers(b) && let Some(ty) = self.numbers_of(symbol)? {
@@ -245,8 +254,10 @@ impl Elab<'_, '_> {
     pub(super) fn operate(&mut self, symbol: &str, carrier: E, given: [E; 2], b: Index, d: usize) -> Result<(E, E)> {
         let ty = if relates(symbol) { self.a.put(Sort(0))? } else { carrier };
         if carrier == E::NAT && let Some(x) = self.nat_arithmetic(symbol, given, b, d)? { return Ok((x, ty)) }
-        if (carrier != E::NAT || symbol == "∣") && let Some(found) = self.declared_operation(symbol, carrier, &given)? { return Ok(found) }
-        if symbol == "/" && let Some(found) = self.quotient(given, carrier, b, d)? { return Ok(found) }
+        let mut found = if carrier == E::NAT && symbol != "∣" { None } else { self.meaning_of(symbol, carrier, d)? };
+        if let Some(m) = &mut found { m.apply(self, &given)?; }
+        if symbol == "/" { found = self.quotient(found, given, carrier, b, d)?; }
+        if let Some(m) = found { return Ok((m.f, ty)) }
         self.operated(symbol, carrier, given, d).map(|x| (x, ty))
     }
 
@@ -265,7 +276,6 @@ impl Elab<'_, '_> {
                 let i = ["+", "*", "<=", "<"].iter().position(|s| *s == symbol).unwrap();
                 match self.module.operations() {
                     Some(ops) => Some(ops[i]),
-                    None if self.has_algebra() => None,
                     // Structural addition, recursive in the right argument.
                     None if symbol == "+" => {
                         let motive = self.a.put(Lam(E::NAT, E::NAT))?;
@@ -291,19 +301,14 @@ impl Elab<'_, '_> {
 
     /// An operator on a type other than `Nat`.
     fn operated(&mut self, symbol: &str, carrier: E, given: [E; 2], d: usize) -> Result<E> {
-        if symbol == "∣" {
+        let Some((class, method)) = meaning(symbol) else {
             let ty = self.format_local(carrier, self.ctx.len());
             return Err(tactics::err(match self.module.library(NAT, "Divisibility") {
                 None => format!("`∣` needs `import {NAT};`"),
                 Some(_) => format!("`∣` has no meaning on `{ty}`. Give it one with an instance of `Divisibility` from `{NAT}`"),
             }))
-        }
-        let (class, method) = meaning(symbol);
+        };
         if let Some(x) = self.operator_at(class, method, carrier, &given, d)? { return Ok(x) }
-        let field = if matches!(method, "add" | "mul" | "le" | "lt" | "sub") { Some(method) } else { None };
-        if self.has_algebra() && let Some(field) = field && let Some((f, _)) = self.algebra_op(carrier, field)? {
-            return self.a.apply(f, &given)
-        }
         Err(self.no_operator(symbol, class, carrier))
     }
 
@@ -344,7 +349,66 @@ impl Elab<'_, '_> {
     /// counts as one.
     pub(super) fn measure(&mut self, i: Index, d: usize) -> Result<E> {
         let e = match self.tried(|el| el.check(i, E::NAT, d))? { Ok(x) => return Ok(x), Err(e) => e };
-        self.tried(|el| el.position(i, d))?.map_err(|_| e)
+        if let Ok(x) = self.tried(|el| el.position(i, d))? { return Ok(x) }
+        if let Ok(x) = self.tried(|el| el.size(i, d))? { return Ok(x) }
+        self.tried(|el| el.sizes(i, d))?.map_err(|_| e)
+    }
+
+    /// `xs + ys` and `xs - ys`, of values that count as numbers.
+    fn sizes(&mut self, i: Index, d: usize) -> Result<E> {
+        let (symbol, a, b) = match self.ast[i].kind {
+            X::Group(x) => return self.measure(x, d),
+            X::Binary(Binary::Add, a, b) => ("+", a, b),
+            X::Binary(Binary::Sub, a, b) => ("-", a, b),
+            _ => return Err("expected a sum".into()),
+        };
+        let given = [self.measure(a, d)?, self.measure(b, d)?];
+        self.nat_arithmetic(symbol, given, b, d)?.ok_or_else(|| "expected a sum".into())
+    }
+
+    /// The size of a value of a recursive type: how many constructors with parts
+    /// of the same type it is made of. For a list that is its length. Types that
+    /// are defined together count as one.
+    fn size(&mut self, i: Index, d: usize) -> Result<E> {
+        const WHY: &str = "expected a recursive type";
+        let (x, ty) = self.infer(i, d)?;
+        let ty = self.a.whnf(self.module, ty, d)?;
+        let (Global(id, ls), params) = self.a.head_args(ty) else { return Err(WHY.into()) };
+        let family = self.module.families.get(&id).ok_or(WHY)?;
+        // A field that is a function has no end of parts.
+        ensure(family.recursive() && !family.co, WHY)?;
+        let members: Vec<_> = family.block().map(|id| (id, &self.module.families[&id])).collect();
+        ensure(members.iter().all(|(_, f)| f.indices == 0 && f.ctors.iter().all(|c| c.children.iter().all(|c| c.2 == 0))), WHY)?;
+        let zero = self.a.levels.put(k::LevelExpr::zero())?;
+        let rec = self.a.levels.rec(family.rec, ls, zero)?;
+        let rec = self.a.put(rec)?;
+        let mut size = self.a.apply(rec, &params)?;
+        for &(id, _) in &members {
+            let ty = self.a.put(Global(id, ls))?;
+            let ty = self.a.apply(ty, &params)?;
+            let motive = self.a.put(Lam(ty, E::NAT))?;
+            size = self.a.put(App(size, motive))?;
+        }
+        for (family, k, shape) in members.iter().flat_map(|&(_, f)| f.ctors.iter().enumerate().map(move |(k, c)| (f, k, c))) {
+            let start = self.ctx.len();
+            let fields = self.a.fields(self.module, family.first_ctor() + k as u32, ls, &params)?;
+            self.push_fields(fields, shape.fields)?;
+            for _ in &shape.children { self.ctx.push((None, E::NAT)); }
+            let mut sum = self.a.put(Zero)?;
+            for i in 0..shape.children.len() as u32 {
+                let part = self.a.put(Var(i))?;
+                sum = if i == 0 { part } else {
+                    let add = self.module.operations().ok_or(omega::MISSING_ARITHMETIC)?[0];
+                    let add = self.a.put(Global(add, 0))?;
+                    self.a.apply(add, &[part, sum])?
+                };
+            }
+            if !shape.children.is_empty() { sum = self.a.put(Succ(sum))?; }
+            let minor = self.a.bind(&self.ctx[start..], sum)?;
+            self.ctx.truncate(start);
+            size = self.a.put(App(size, minor))?;
+        }
+        self.a.put(App(size, x))
     }
 
     pub(super) fn negated(&mut self, a: Index, expected: Option<E>, d: usize) -> Result<(E, E)> {
@@ -354,11 +418,9 @@ impl Elab<'_, '_> {
 
     pub(super) fn negation(&mut self, x: E, t: E, d: usize) -> Result<(E, E)> {
         if let Some(f) = self.negated_function(x, t, d)? { return Ok((f, t)) }
-        if let Some(found) = self.declared_operation(declared::NEGATE, t, &[x])? { return Ok(found) }
-        if let Some(x) = self.operator_at("Neg", "neg", t, &[x], d)? { return Ok((x, t)) }
-        if self.has_algebra() {
-            let (f, _) = self.algebra_op(t, "neg")?.ok_or("missing negation instance")?;
-            return Ok((self.a.put(App(f, x))?, t))
+        if let Some(mut m) = self.meaning_of(declared::NEGATE, t, d)? {
+            m.apply(self, &[x])?;
+            return Ok((m.f, t))
         }
         Err(self.no_operator("-", "Neg", t))
     }
@@ -384,24 +446,26 @@ impl Elab<'_, '_> {
     pub(super) fn literal_of(&mut self, text: &str, t: E, d: usize) -> Result<Option<E>> {
         let head = self.a.whnf(self.module, t, d)?;
         if self.a.open_head(head) || self.a.get(head) == Nat { return Ok(None) }
-        if matches!(text, "0" | "1") && let Some((x, ty)) = self.declared(text, t)? {
-            self.a.attempt(self.module, ty, t, true)?;
-            return Ok(Some(x))
-        }
-        // Every other numeral is the class's function from `Nat`, used at it.
-        if let Some((f, ty)) = self.declared(declared::NUMERAL, t)? {
+        let mut found = if matches!(text, "0" | "1") { self.declared_by(text, t)? } else { None };
+        // Every numeral can be the class's function from `Nat`, used at it.
+        if found.as_ref().is_none_or(|m| m.is_instance()) && let Some(mut m) = self.declared_numeral(text, t)? {
             let n = literal(text)?;
-            self.has_room(text, &n, t, d)?;
-            let n = self.a.number(n)?;
-            let n = self.a.put(n)?;
-            let (x, ty) = self.apply_declared(f, ty, &[n])?;
-            self.a.attempt(self.module, ty, t, true)?;
-            return self.opened(x, d).map(Some)
+            match self.has_room(text, &n, t, d) {
+                Ok(()) => {
+                    let n = self.a.number(n)?;
+                    let n = self.a.put(n)?;
+                    m.apply(self, &[n])?;
+                    m.f = self.opened(m.f, d)?;
+                    found = Some(match found { None => m, Some(own) => self.one_meaning(text, t, own, m)? });
+                }
+                // A ring has a `1` also where nobody knows whether it is `0`.
+                Err(e) if found.is_none() || e.is_resource_error() => return Err(e),
+                Err(_) => {}
+            }
         }
-        if self.has_algebra() && matches!(text, "0" | "1") && self.a.is_ground(t)
-            && let Some((v, ty)) = self.algebra_op(t, if text == "0" { "zero" } else { "one" })? {
-            self.a.attempt(self.module, ty, t, true)?;
-            return Ok(Some(v))
+        if let Some(m) = found {
+            self.a.attempt(self.module, m.ty, t, true)?;
+            return Ok(Some(m.f))
         }
         // A type variable is no number type unless a class says so.
         if matches!(self.a.get(head), Var(_)) && self.has_declared() {
@@ -460,7 +524,7 @@ impl Elab<'_, '_> {
     pub(super) fn indexed(&mut self, xs: Index, i: Index, d: usize) -> Result<(E, E)> {
         let value = self.infer(xs, d)?;
         let (found, _) = self.access("Index", ["within", "get"], value, xs, i, d)?;
-        let proof = self.in_range(found.bound, i, d)?;
+        let proof = self.inside(found.bound, i, d)?;
         let x = self.a.put(App(found.run, proof))?;
         Ok((self.a.beta(x)?, found.item))
     }
@@ -474,20 +538,22 @@ impl Elab<'_, '_> {
         // Finding the value can change what is around it.
         let now = self.infer(xs, d)?;
         if now.0 != old.0 { (found, _) = self.access("Store", names, now, xs, i, d)?; }
-        let proof = self.may_store(found.bound, i, d)?;
+        let proof = self.inside(found.bound, i, d)?;
         let x = self.a.apply(found.run, &[v, proof])?;
         self.a.beta(x)
     }
 
-    /// A proof that this place can be written. It becomes a part of the new
-    /// value, and goals show it, so a hypothesis that says this comes before
-    /// `omega`. The oldest one is taken, so that one that is added later
-    /// changes nothing.
-    fn may_store(&mut self, bound: E, i: Index, d: usize) -> Result<E> {
+    /// A proof that there is such a place. It becomes a part of the value, and
+    /// goals show it, so a hypothesis that says this comes before `omega`. It
+    /// is the one that `xs.at(i)` finds for an argument that is left out: the
+    /// oldest, so that one that is added later changes nothing.
+    fn inside(&mut self, bound: E, i: Index, d: usize) -> Result<E> {
         let bound = self.a.zonk(bound)?;
         if self.a.unsolved(bound)? == 0 {
-            for k in (0..self.ctx.len() as u32).rev() {
-                let ty = self.ctx[self.ctx.len() - 1 - k as usize].1;
+            for depth in 1..=self.ctx.len() {
+                if self.renamed(depth) { continue }
+                let ty = self.ctx[depth - 1].1;
+                let k = (self.ctx.len() - depth) as u32;
                 if !self.same_relation(ty, bound) || self.a.unsolved(ty)? != 0 { continue }
                 let ty = self.a.shift(ty, k + 1)?;
                 let ty = self.a.zonk(ty)?;

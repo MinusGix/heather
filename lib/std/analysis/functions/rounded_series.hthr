@@ -140,7 +140,7 @@ namespace RoundedSum({ s: Series }, { p: ℕ }) {
         have count: Rat::of_nat(last + last + b.total) ≈ Rat::of_nat(last) + Rat::of_nat(last) + Rat::of_nat(b.total) :=
             by ring(Rat::of_nat_add(last + last, b.total), Rat::of_nat_add(last, last));
         have ⟨high, low⟩ := Bound::rounded_ends(e = Rat::of_nat(error(b)), b.near_sum, term, count);
-        CReal::near_of_between(Order::le_trans(ofRat::le(low), CReal::le_iff(_, _).mpr(series_below(s, b.count, late))), Order::le_trans(CReal::le_iff(_, _).mpr(series_above(s, b.count, late)), ofRat::le(high)))
+        CReal::near_of_between(CReal.le_trans(ofRat::le(low), CReal::le_iff(_, _).mpr(series_below(s, b.count, late))), CReal.le_trans(CReal::le_iff(_, _).mpr(series_above(s, b.count, late)), ofRat::le(high)))
     }
 
     // Take terms until one is at most `1/2^p`, but at most `tries`.

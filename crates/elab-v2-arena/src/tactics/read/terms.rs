@@ -8,9 +8,9 @@ use super::*;
 /// The library's names, by the module that declares them.
 const PLACES: Listed = &[
     ("native::table", &["Table::mk", "Tree::one", "Tree::node", "Items::none", "Items::more", "Table::empty", "Table::of_list", "Table::push_all"]),
-    ("native::value", &["Width::w8", "Width::w16", "Width::w32", "Width::w64", "Ty", "Ty::word", "Ty::bit", "Ty::buffer", "Val", "Value", "Value::mk", "Vals", "bits"]),
+    ("native::value", &["Width::w8", "Width::w16", "Width::w32", "Width::w64", "Ty", "Ty::word", "Ty::bit", "Ty::buffer", "Ty::lanes", "LaneTy::word", "Val", "Value", "Value::mk", "Vals", "bits"]),
     ("native::scope", &["Place", "Places", "Place::mk", "Env", "no_values", "push_vals"]),
-    ("native::op", &["Op::word", "Op::flag", "Op::data", "Op::compare", "Op::logic", "Op::invert", "Op::known", "Logic::or", "gives"]),
+    ("native::op", &["Op::word", "Op::flag", "Op::data", "Op::compare", "Op::logic", "Op::invert", "Op::known", "Logic::or", "Logic::and", "gives"]),
     ("native::code", &["In::here", "In::there", "Left", "route", "Routine::mk", "Code::jump", "Code::set", "Code::branch", "Code::block",
         "Code::repeat", "Code::call", "Routine::params", "Routine::ways", "After"]),
     ("native::program", &["turn", "Program", "Returns", "smaller_below"]),
@@ -23,6 +23,7 @@ const PLACES: Listed = &[
     ("std::num::nat", &["add", "sub"]),
     ("native::forms", &["Form::word", "Form::flag", "Form::data", "Form::limit", "Form::widened", "proved"]),
     ("std::core::pair", &["Pair", "Pair::mk", "Pair::fst", "Pair::snd"]),
+    ("std::data::lanes::core", &["Lanes", "Lanes::all", "Lanes::each", "Lanes::both", "Lanes::together"]),
 ];
 
 /// The names for a goal `Guard(…)`. Without them there is no such goal.
@@ -80,7 +81,7 @@ pub(super) struct Exp { pub head: Src, pub args: Vec<Src> }
 pub(super) struct Fun { pub f: Local, pub level: usize }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(super) enum Ty { Word(Width), Bit, Buffer(Width) }
+pub(super) enum Ty { Word(Width), Bit, Buffer(Width), Lanes(u64, Width) }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(super) enum Width { W8, W16, W32, W64 }
 
@@ -507,6 +508,11 @@ impl<'e, 'a, 'b> Terms<'e, 'a, 'b> {
             Ty::Bit => self.global("Ty::bit"),
             Ty::Word(w) => { let w = self.width(w)?; self.call("Ty::word", &[w]) }
             Ty::Buffer(w) => { let w = self.width(w)?; self.call("Ty::buffer", &[w]) }
+            Ty::Lanes(n, w) => {
+                let (n, w) = (self.number(n as usize)?, self.width(w)?);
+                let lane = self.call("LaneTy::word", &[w])?;
+                self.call("Ty::lanes", &[n, lane])
+            }
         }
     }
 

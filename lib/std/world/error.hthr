@@ -1,23 +1,9 @@
-// Why Linux could not do something. It says so with a number.
+// What to tell a person when Linux could not do something.
 import self::text;
+export import self::answer;
 import std::text::decimal;
 
-struct Error {
-    number: Nat,
-}
-
 namespace Error {
-    fn missing → Error { Error { number: 2 } }
-
-    fn denied → Error { Error { number: 13 } }
-
-    fn exists → Error { Error { number: 17 } }
-
-    fn full → Error { Error { number: 28 } }
-
-    // Not from Linux: it said something that can't be, such as 5000 bytes of 4096.
-    fn impossible → Error { Error { number: 0 } }
-
     // What to tell a person.
     fn text(self: Error) → Text {
         match self.number {
@@ -35,3 +21,16 @@ namespace Error {
 theorem says_missing: Error::missing.text = b"no such file" { Refl() }
 
 theorem says_another: (Error { number: 104 }).text = b"error 104" { Refl() }
+
+// Linux has more errors than these. They are told with their numbers.
+theorem says_number(number: Nat, a: ¬(number = 0), b: ¬(number = 2), c: ¬(number = 13), d: ¬(number = 17), e: ¬(number = 21), f: ¬(number = 28)): (Error { number: number }).text = b"error " ++ decimal(number) {
+    match number generalizing (a, b, c, d, e, f) {
+        0 => false_elim(a(Refl())),
+        2 => false_elim(b(Refl())),
+        13 => false_elim(c(Refl())),
+        17 => false_elim(d(Refl())),
+        21 => false_elim(e(Refl())),
+        28 => false_elim(f(Refl())),
+        _ => Refl(),
+    }
+}

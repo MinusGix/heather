@@ -8,6 +8,9 @@ const ARITIES: &[(&str, usize)] = &[
     ("J", 3), ("j", 3), ("ElimSquash", 3), ("Id", 3), ("SEq", 3),
 ];
 
+const LATER: &str = ". It is declared further down, and only what is above can be used. \
+    Functions that call each other have to stand next to each other, and so do such theorems";
+
 /// A name that means something in every file, until a declaration in scope takes it.
 pub(super) fn is_builtin(name: &str) -> bool { ARITIES.iter().any(|p| p.0 == name) }
 
@@ -38,6 +41,21 @@ fn unresolved(name: &str, got: usize) -> Box<Error> {
 }
 
 impl Elab<'_, '_> {
+    /// Whether something with this name follows in the file.
+    pub(super) fn comes_later(&self, name: &str) -> bool {
+        let Some((own, _)) = self.naming else { return false };
+        let headers = || self.ast.decls.iter().enumerate().filter_map(|(i, d)| match &d.kind.item {
+            s::Item::Fn(h, ..) | s::Item::Theorem(h, ..) | s::Item::Axiom(h, ..) | s::Item::Inductive(h, ..) | s::Item::Struct(h, ..) => Some((s::DeclId(i as u32), h.name)),
+            _ => None,
+        });
+        let Some(at) = headers().find(|h| h.1.kind == own).map(|h| h.1.span.start) else { return false };
+        let ends = |long: &str, short: &str| long.strip_suffix(short).is_some_and(|rest| rest.is_empty() || rest.ends_with("::"));
+        headers().filter(|h| h.1.span.start > at).any(|(id, n)| {
+            let full = Module::qualifier(self.ast, id).iter().chain([&n]).map(|n| self.ast[n.kind]).collect::<Vec<_>>().join("::");
+            ends(&full, name) || ends(name, &full)
+        })
+    }
+
     #[inline(never)]
     pub(super) fn primitive(&mut self, name: &str, args: &[s::Node<s::Arg>], levels: Option<Vec<u32>>, d: usize) -> Result<(E, E)> {
         let l = match (name, levels.as_deref()) {
@@ -115,7 +133,7 @@ impl Elab<'_, '_> {
             ("Not", _) => return Err("define Not in scope to use ¬".into()),
             ("AnonCtor", _) => return Err("`⟨…⟩` needs a type here that says what it builds".into()),
             ("Same", _) => return Err("define Same in scope to use ≈".into()),
-            ("Vec", _) => return Err("define Vec in scope to use [T; n]".into()),
+            ("Array", _) => return Err("`[A; n]` is an `Array<A, n>`. `import std::data::vec::array;` has it".into()),
             ("Add" | "Mul" | "Le" | "Lt", [x, y]) => {
                 let i = match name { "Add" => 0, "Mul" => 1, "Le" => 2, _ => 3 };
                 if i >= 2 { return self.nat_operation(i, x.kind.value, y.kind.value, d) }
@@ -176,7 +194,13 @@ impl Elab<'_, '_> {
                 let level = self.a.levels.max(l, r)?;
                 return Ok((t, self.a.put(Sort(level))?));
             }
-            _ => return Err(unresolved(name, args.len())),
+            _ => {
+                let mut e = unresolved(name, args.len());
+                if self.comes_later(name) {
+                    e.message.push_str(LATER);
+                }
+                return Err(e)
+            }
         };
         Ok((self.a.put(x)?, self.a.put(t)?))
     }

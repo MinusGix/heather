@@ -9,7 +9,7 @@ import native::optimize::standard;
 import native::optimize::missing;
 import self::loops;
 
-// What the compiler says about facts that it doesn't have. `heather build --missing-facts`
+// What the compiler says about facts that it doesn't have. `heather build --report`
 // prints these lines.
 
 fn low_byte(x, y: u64) → u64 { (x + y) & 255 }

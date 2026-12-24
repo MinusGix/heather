@@ -1,0 +1,102 @@
+// The operations on places, at work on two small routines. All of it computes.
+import std::core;
+import std::num::nat;
+import std::data::bitvec::core;
+import std::data::list::list;
+import native::value;
+import native::owning::things;
+import native::owning::op;
+import native::owning::proofs::rules_right;
+
+namespace Native {
+    namespace Owning {
+        namespace Tried {
+            fn number(n: Nat) → Thing { Thing::word(64, BitVec::ofNat(n)) }
+
+            fn at(i: Nat) → BitVec(64) { BitVec::ofNat(i) }
+
+            // A list of `struct { a: u64, b: u64 }`: `[{4, 40}, {5, 50}]`. Each element is two cells.
+            fn pairs() → Thing { Thing::node(Thing::beside(number(4), Thing::beside(number(40), Thing::beside(number(5), Thing::beside(number(50), Thing::end))))) }
+
+            // The routine is lent this list. So all that it can reach is one owner, with the list as its only cell.
+            fn start() → Thing { Thing::node(Thing::beside(pairs(), Thing::end)) }
+
+            fn xs() → Place() { Some([0]) }
+
+            // `&mut xs[i].b`: the second cell of the element, 8 bytes in.
+            fn field_b(i: Nat, o: Thing) → Place() { compute(Op::step(false, 2, 1, 16, 8))((xs(), (at(i), (o, ())))) }
+
+            fn read(p: Place(), o: Thing) → BitVec(64) { compute(Op::get(false, Cell::word(Width::w64)))((p, (o, ()))) }
+
+            fn write(p: Place(), n: Nat, o: Thing) → Thing { compute(Op::put(Cell::word(Width::w64)))((p, (at(n), (o, ())))) }
+
+            // let r = &mut xs[1].b; *r := 7;
+            fn after() → Thing { write(field_b(1, start()), 7, start()) }
+
+            theorem reads_new(): Pair<read(field_b(1, after()), after()) == at(7), read(field_b(0, after()), after()) == at(40)> { (Refl(), Refl()) }
+
+            // The step is allowed, since a cell is there and begins at byte 24. So is the write.
+            theorem step_fine(): Fine(Op::step(false, 2, 1, 16, 8))((xs(), (at(1), (start(), ())))) {
+                (|h| Option::none_ne_some((), Places::mapped(|p: Place()| match p {
+                    None => None<Unit>,
+                    Some(c) => match c {
+                        Nil => Some(()),
+                        Cons(_, _) => None<Unit>
+                    }
+                }, h), _), ⟨pairs(), (Refl(), ((), Refl()))⟩)
+            }
+
+            // `xs[2]` isn't there. Neither may a wrong number of bytes be named.
+            theorem past_the_end(h: Fine(Op::step(false, 2, 1, 16, 8))((xs(), (at(2), (start(), ()))))): Empty {
+                have here := Option::some_inj(_, _, h.snd.proof.fst);
+                have lands := Places::along(|t: Thing| Lands(t, 5, 40), flip(here), h.snd.proof.snd);
+                lands.fst
+            }
+
+            theorem wrong_bytes(h: Fine(Op::step(false, 2, 1, 16, 0))((xs(), (at(1), (start(), ()))))): Empty {
+                have here := Option::some_inj(_, _, h.snd.proof.fst);
+                have lands := Places::along(|t: Thing| Lands(t, 3, 16), flip(here), h.snd.proof.snd);
+                have not: 24 == 16 → Empty := by omega;
+                not(lands.snd)
+            }
+
+            // # `None`
+            // let mut last: Option<&mut u64> = None; and later `last = Some(r)`.
+            fn is_there(p: Place()) → Bool { compute(Op::filled(false))((p, ())) }
+
+            fn none() → Place() { compute(Op::nowhere(false))(()) }
+
+            theorem last(): Pair<is_there(none()) == false, is_there(field_b(1, start())) == true> { (Refl(), Refl()) }
+
+            // A write through `None` is never allowed.
+            theorem nothing_there(o: Thing, n: Nat, h: Fine(Op::put(Cell::word(Width::w64)))((none(), (at(n), (o, ()))))): Empty { Option::none_ne_some(_, h.snd.proof.fst, _) }
+
+            // # A call
+            // fn pick(a: &mut u64, b: &mut u64) → &mut u64 { *a := 9; b }
+            // let r = pick(&mut xs[0].b, &mut xs[1].b); *r := 5;
+            fn a_and_b() → Vals([ref_ty(false), ref_ty(false)]) { (field_b(0, start()), (field_b(1, start()), ())) }
+
+            fn seen() → Thing { compute(Op::lend([How::write, How::write]))((start(), a_and_b())) }
+
+            theorem what_it_sees(): seen() == Thing::node(Thing::beside(number(40), Thing::beside(number(50), Thing::end))) { Refl() }
+
+            fn mine(p: Place()) → Place() { compute(Op::into(false, [How::write, How::write]))((p, a_and_b())) }
+
+            fn back_again(p: Place()) → Place() { compute(Op::out_of(false, [How::write, How::write]))((p, a_and_b())) }
+
+            fn afterwards() → Thing { compute(Op::take_back([How::write, How::write]))((start(), (write(mine(field_b(0, start())), 9, seen()), a_and_b()))) }
+
+            fn done() → Thing { write(back_again(mine(field_b(1, start()))), 5, afterwards()) }
+
+            theorem pick_works(): Pair<read(field_b(0, done()), done()) == at(9), read(field_b(1, done()), done()) == at(5)> { (Refl(), Refl()) }
+
+            // # Two lists change places
+            // Each is one of two owners. What they own goes along, and nothing is copied.
+            fn two() → Thing { Thing::node(Thing::beside(pairs(), Thing::beside(Thing::empty, Thing::end))) }
+
+            theorem swapped(): compute(Op::swap)((Some([0]), (Some([1]), (two(), ())))) == Thing::node(Thing::beside(Thing::empty, Thing::beside(pairs(), Thing::end))) { Refl() }
+
+            theorem is_full(): Pair<compute(Op::full(true))((Some([0]), (two(), ()))) == true, compute(Op::full(true))((Some([1]), (two(), ()))) == false> { (Refl(), Refl()) }
+        }
+    }
+}

@@ -71,8 +71,17 @@ impl Reader<'_, '_, '_> {
         Ok(Shape { params, uses, result: rest, ways, us, choice })
     }
 
-    /// Refuse a function with a result that the code would leave out.
+    /// Refuse a function with a result that the code would leave out, or with lanes on
+    /// either side, which have no place in a call.
     fn nothing_lost(&mut self, shape: &Shape) -> Result<()> {
+        let count = shape.params.len();
+        let types = shape.params.iter().enumerate().map(|(i, &ty)| (ty, count - i, &shape.uses[i])).chain(shape.ways.iter().map(|way| (shape.result, 0, way)));
+        for (ty, by, places) in types {
+            if places.iter().any(|t| matches!(t, Ty::Lanes(..))) {
+                let ty = self.t.shift(ty, by)?;
+                return self.refuse(ty, "a function that is called can't take or give lanes yet. One that is only used by others needs no code of its own: it becomes a part of theirs")
+            }
+        }
         let why = "the function gives something of this type back, and no register or buffer holds it. If it is a proof, wrap it in `Squash`";
         match self.choice(shape.result)? {
             None => if let Some(ty) = self.lost(shape.result)? { return self.refuse(ty, why) },

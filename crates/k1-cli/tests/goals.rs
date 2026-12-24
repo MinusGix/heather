@@ -27,8 +27,12 @@ const REFUSED: &[(&str, &[&str])] = &[
     ("theorem t<K: Order>(x, y: K, h: x <= y): x <= y ∧ x <= y { ⟨?p, ?p⟩; ?p := h; }", &["expected a name that only one goal above has, found `p`"]),
     ("theorem t<K: Order>(x, y, z: K, h: x <= y, g: y <= z): x <= z { K.le_trans(?p, g); ?p: x <= z := h; }", &["type mismatch\n", "\nexpected: x <= z\n   found: x <= y"]),
     ("theorem t: ∃ n: Nat, n = 3 { ⟨?n, ?p⟩; ?n := 3; ?p := Refl(); }", &["only a proof can come later, and this is a `Nat`. Write the value here"]),
-    ("theorem t<K: Order>(x, y, z: K, h: x <= y, k: y <= z): x <= z { apply Order::le_trans(h); k }",
-        &["nothing is left to prove after `Order::le_trans`. Leave out `apply`"]),
+    ("theorem t<K: Order>(x, y, z: K, h: x < y, k: y <= z): x < z { apply Order::lt_of_lt_of_le(h); k }",
+        &["nothing is left to prove after `Order::lt_of_lt_of_le`. Leave out `apply`"]),
+    // A type that only has a `+` has `abel`, and `ring` says so.
+    ("theorem t<K: AddCommMonoid>(x, y: K): x + y ≈ y + x { by ring }", &["`ring` needs a type with a `CommRing` instance, and this one only has a `+`. `by abel` proves"]),
+    ("theorem t<K: AddCommMonoid>(x, y: K): x + y ≈ x + (y + y) { by abel }", &["abel failed: the two sides don't add up the same things"]),
+    ("theorem t<A: Setoid>(x, y: A, h: x ≈ y): y ≈ x { by abel }", &["`abel` proves equations between sums, for `Nat` and for a type with an `AddCommMonoid` instance"]),
     // Every case that a tactic can't prove.
     ("inductive Color { Red, Green, Blue }
         fn code(c: Color) → Nat { match c { Red => 1, Green => 5, Blue => 4 } }
@@ -47,7 +51,7 @@ const REFUSED: &[(&str, &[&str])] = &[
         &["rw can't change `a` to `b` in `f(a)`: no theorem says that this respects `≈`. One that does can be added with `register rw name;`"]),
     ("theorem t<A: Setoid, B: Setoid>(f: A → B → A, a, b: A, c: B, h: a ≈ b): f(a, c) ≈ f(b, c) { rw(h); A.refl(_) }",
         &["rw can't change `a` to `b` in `f(a, c)`: no theorem says that this respects `≈`."]),
-    ("register rw Order::le_trans;", &["`Order::le_trans` can't be a rule of `rw`. One says `f(x) ≈ f(y)`, or takes a statement and proves it about other values"]),
+    ("register rw Order::le_of_lt;", &["`Order::le_of_lt` can't be a rule of `rw`. One says `f(x) ≈ f(y)`, or takes a statement and proves it about other values"]),
     ("register rw Order::le_congruent;", &["unknown register target"]),
     ("theorem t(a, b: Nat, h: a = b, p: b < 3): a < 4 { let q := { rw(h); p }; by omega }", &["`rw` works on a goal, and nothing here says what to prove"]),
     ("theorem t(a: Nat): 0 <= a / 2 { induct a / 2 { 0 => by omega, Succ(n) => by omega } }",
@@ -62,7 +66,7 @@ const REFUSED: &[(&str, &[&str])] = &[
     ("fn plus_itself<K: Ring>(x: K) → K { x + x }\nfn f(b: Bool) → Bool { plus_itself(b) }", &["error: there is no instance of `Ring<Bool>`\n"]),
     // `xs[i] := v` uses what is in scope, so the goal shows a name and no long proof.
     ("import std::memory::marked;
-        theorem t({ n: Nat }, s: Marked<Nat>(n), i: Nat, h: i < n): { s[i] := 3; s.get(i) = Some(3) } { ?g }", &["\ngoal: Marked::get(Marked::set(s, i, 3, h), i) == Some(3)\n"]),
+        theorem t<n: Nat>(s: Marked<Nat, n>, i: Nat, h: i < n): { s[i] := 3; s.get(i) = Some(3) } { ?g }", &["\ngoal: Marked::get(Marked::set(s, i, 3, h), i) == Some(3)\n"]),
     // The operation of a class, by the type that has it or by the parameter.
     ("import std::data::list::list;\nclass Has<A> { get: A → Nat }\nstruct U { n: Nat }\ninstance Has<U> { get := λ _ => 0 }\ninstance Has<List<U>> { get := λ _ => 1 }
         fn all<A: Has>(a: A) → Nat { A.get(a) }
@@ -72,6 +76,18 @@ const REFUSED: &[(&str, &[&str])] = &[
     ("class One<A> { get: A → Nat }\nclass Two<A> { get: A → Nat }\nstruct U { n: Nat }\ninstance One<U> { get := λ _ => 0 }\ninstance Two<U> { get := λ _ => 1 }
         fn read(u: U) → Nat { u.get }", &["`get` could be from `One` or from `Two` here, since `U` has an instance of both. In a function for any `A: One`, `A.get` is the one of `One`"]),
     ("class Has<A> { get: A → Nat }\nstruct U { n: Nat }\nfn read(u: U) → Nat { u.get }", &["unknown field or method `get` on `U`"]),
+    // `[A; n]` is an `Array<A, n>`, where that name means the one of the library.
+    ("import std::data::vec::array;\ntheorem t({ n: Nat }, v: [[Bool; 2]; n + 1], ws: List<[Nat; 3]>): v = v { ?g }",
+        &["\n  v: [[Bool; 2]; n + 1]\n  ws: List<[Nat; 3]>\n"]),
+    ("import std::data::vec::array;\nstruct Array<A> { items: List<A> }\ntheorem t(a: Array<Nat>, v: std::data::vec::array::Array<Nat, 3>): v = v { ?g }",
+        &["\n  a: Array<Nat>\n  v: std::data::vec::array::Array<Nat, 3>\n"]),
+    ("fn f(v: [Nat; 3]) → Nat { 0 }", &["error: `[A; n]` is an `Array<A, n>`. `import std::data::vec::array;` has it\n"]),
+    // Nobody writes a proof that `omega` finds, so a goal doesn't show it either.
+    ("import std::data::vec::array;\nfn swap<A, n: ℕ>(v: [A; n], i, j: ℕ, h: i < n := by omega, g: j < n := by omega) → [A; n] { v.put(i, v[j]).put(j, v[i]) }
+        theorem t<A, n: ℕ>(v: [A; n + 2], h: (swap(v, 0, 1).cast(): [A; 2 + n]) = v.cast()): swap(v, 0, 1) = v { ?g }",
+        &["\ngoal: swap(v, 0, 1) == v\n", "\n  h: Array::cast::<A, n + 2, 2 + n>(swap(v, 0, 1)) == Array::cast(v)\n"]),
+    // A name that nothing has, whatever it is given.
+    ("fn f(xs: Lst<Nat, 3>) → Nat { 0 }", &[":4:10: error: unknown name `Lst`\n"]),
     // A chain of an order has no sums, so the message doesn't mention them.
     ("theorem t<K: Order>(x, y, z: K, h: x <= y, g: y <= z): x < z { by linarith }",
         &["linarith failed: no chain of these gives x < z\n", "\n  x <= y\n  y <= z\n"]),

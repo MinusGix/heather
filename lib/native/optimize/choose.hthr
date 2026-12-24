@@ -125,29 +125,50 @@ namespace Native {
             }
         }
 
-        // One guess in four that is wrong costs about as much.
-        fn choice_enough → Nat { 4 }
+        // The places of the tests that the source calls random.
+        fn Marks → Sort { List<Nat> }
 
-        // The choice in place of a test, if it is worth it.
-        fn choice_at(outs: Ways(), c: Nat, fs: Steered(), a, b: Straight(outs)) → Option<Straight(outs)> {
-            let gives = in_both(a.types)(a.gives, b.gives);
-            match one_of(same_label(outs, a.types, a.label)(b.types, b.label), choosing_price(a.types)(gives, steered_at(outs, a.types, a.label)(fs), a.price + b.price), None) {
-                None => None,
-                Some(n) => one_of(leb(n, choice_enough), Some(straight_choice(outs, c, a, b, gives, n)), None)
+        fn marks_before(k: Nat, o: Op, ns: List<Nat>, ms: Marks()) → Marks() {
+            match o {
+                random => Cons(k, ms),
+                invert => one_of(Places::has(first_number(ns), ms), Cons(k, ms), ms),
+                _ => ms
             }
         }
 
-        theorem choice_at_is(D: Does(), us: Scope(), outs: Ways(), c: Place(us, Ty::bit), fs: Steered(), yes, no: Env(us) → Left(outs) → Sort, a, b: Straight(outs), ia: StraightIs(D, us, outs, yes, a), ib: StraightIs(D, us, outs, no, b)): Perhaps(StraightIs(D, us, outs, |d, z| Taken(look(d, c), yes(d, z), no(d, z))), choice_at(outs, c.n, fs, a, b)) {
+        // A wrong guess costs 15 cycles. The first is what one in four of them costs, and the second one in two.
+        fn choice_enough(marked: Bool) → Nat { one_of(marked, 8, 4) }
+
+        fn most_enough(ms: Marks()) → Nat {
+            match ms {
+                Nil => choice_enough(false),
+                Cons(_, _) => choice_enough(true)
+            }
+        }
+
+        // If nobody can guess the test, then nothing is lost by waiting for the word.
+        fn steers_choice(marked: Bool, fs: List<Bool>) → List<Bool> { one_of(marked, Nil, fs) }
+
+        // The choice in place of a test, if it is worth it.
+        fn choice_at(outs: Ways(), marked: Bool, c: Nat, fs: Steered(), a, b: Straight(outs)) → Option<Straight(outs)> {
+            let gives = in_both(a.types)(a.gives, b.gives);
+            match one_of(same_label(outs, a.types, a.label)(b.types, b.label), choosing_price(a.types)(gives, steers_choice(marked, steered_at(outs, a.types, a.label)(fs)), a.price + b.price), None) {
+                None => None,
+                Some(n) => one_of(leb(n, choice_enough(marked)), Some(straight_choice(outs, c, a, b, gives, n)), None)
+            }
+        }
+
+        theorem choice_at_is(D: Does(), us: Scope(), outs: Ways(), marked: Bool, c: Place(us, Ty::bit), fs: Steered(), yes, no: Env(us) → Left(outs) → Sort, a, b: Straight(outs), ia: StraightIs(D, us, outs, yes, a), ib: StraightIs(D, us, outs, no, b)): Perhaps(StraightIs(D, us, outs, |d, z| Taken(look(d, c), yes(d, z), no(d, z))), choice_at(outs, marked, c.n, fs, a, b)) {
             let P = Perhaps(StraightIs(D, us, outs, |d, z| Taken(look(d, c), yes(d, z), no(d, z))));
             let gives = in_both(a.types)(a.gives, b.gives);
             let go: (s: Bool) → (same_label(outs, a.types, a.label)(b.types, b.label) == s) → (x: Option<Nat>) → P(match one_of(s, x, None) {
                 None => None,
-                Some(n) => one_of(leb(n, choice_enough), Some(straight_choice(outs, c.n, a, b, gives, n)), None)
+                Some(n) => one_of(leb(n, choice_enough(marked)), Some(straight_choice(outs, c.n, a, b, gives, n)), None)
             }) = |s| match s {
                 false => |_, _| (),
                 true => |q, x| match x {
                     None => (),
-                    Some(n) => one_of_is(P, leb(n, choice_enough), Some(straight_choice(outs, c.n, a, b, gives, n)), None, straight_choice_is(D, us, outs, c, yes, no, a, b, gives, n, q, ia, ib), ())
+                    Some(n) => one_of_is(P, leb(n, choice_enough(marked)), Some(straight_choice(outs, c.n, a, b, gives, n)), None, straight_choice_is(D, us, outs, c, yes, no, a, b, gives, n, q, ia, ib), ())
                 }
             };
             go(_, Refl(), _)
@@ -164,37 +185,37 @@ namespace Native {
 
         // A loop is looked at twice, since what steers in one round comes from the round before.
         // `careful` is off in the first look, and loops inside are looked at only once there.
-        fn Turn(outs: Ways(), us: Scope()) → Sort { (careful: Bool) → Steered() → Turned(outs, us) }
+        fn Turn(outs: Ways(), us: Scope()) → Sort { (careful: Bool) → Marks() → Steered() → Turned(outs, us) }
 
         struct TurnedIs(D: Does(), outs: Ways(), us: Scope(), old: Env(us) → Left(outs) → Sort, t: Turned(outs, us)) {
             straight: Perhaps(StraightIs(D, us, outs, old), t.straight),
             code: (d: Env(us)) → (z: Left(outs)) → old(d, z) → Goes(D, outs, us, t.code)(d, z)
         }
 
-        fn TurnIs(D: Does(), outs: Ways(), us: Scope(), old: Env(us) → Left(outs) → Sort, t: Turn(outs, us)) → Sort { (careful: Bool) → (fs: Steered()) → TurnedIs(D, outs, us, old, t(careful, fs)) }
+        fn TurnIs(D: Does(), outs: Ways(), us: Scope(), old: Env(us) → Left(outs) → Sort, t: Turn(outs, us)) → Sort { (careful: Bool) → (ms: Marks()) → (fs: Steered()) → TurnedIs(D, outs, us, old, t(careful, ms, fs)) }
 
-        fn turned_jump(outs: Ways(), us: Scope(), vs: List<Ty>, l: In<List<Ty>>(outs, vs), xs: Places(us, vs)) → Turn(outs, us) { |_, fs| Turned::mk(flagged(numbers(us, vs)(xs))(steered_at(outs, vs, l)(fs)), false, Some(straight_jump(outs, vs, l, numbers(us, vs)(xs))), Code::jump(outs, us, vs, l, xs)) }
+        fn turned_jump(outs: Ways(), us: Scope(), vs: List<Ty>, l: In<List<Ty>>(outs, vs), xs: Places(us, vs)) → Turn(outs, us) { |_, _, fs| Turned::mk(flagged(numbers(us, vs)(xs))(steered_at(outs, vs, l)(fs)), false, Some(straight_jump(outs, vs, l, numbers(us, vs)(xs))), Code::jump(outs, us, vs, l, xs)) }
 
-        theorem turned_jump_is(D: Does(), outs: Ways(), us: Scope(), vs: List<Ty>, l: In<List<Ty>>(outs, vs), xs: Places(us, vs)): TurnIs(D, outs, us, |d, z| leave(outs, vs, l)(read(vs, d)(xs)) == z, turned_jump(outs, us, vs, l, xs)) { |_, _| TurnedIs::mk(straight_jump_is(D, us, outs, vs, l, xs), |_, _, was| was) }
+        theorem turned_jump_is(D: Does(), outs: Ways(), us: Scope(), vs: List<Ty>, l: In<List<Ty>>(outs, vs), xs: Places(us, vs)): TurnIs(D, outs, us, |d, z| leave(outs, vs, l)(read(vs, d)(xs)) == z, turned_jump(outs, us, vs, l, xs)) { |_, _, _| TurnedIs::mk(straight_jump_is(D, us, outs, vs, l, xs), |_, _, was| was) }
 
         // Code that costs too much isn't put in front of a choice, so nobody has to know how it goes.
-        fn set_straight(outs: Ways(), k: Nat, o: Op, ns: List<Nat>, price: Nat, s: Option<Straight(outs)>) → Option<Straight(outs)> {
+        fn set_straight(outs: Ways(), enough: Nat, k: Nat, o: Op, ns: List<Nat>, price: Nat, s: Option<Straight(outs)>) → Option<Straight(outs)> {
             match s {
                 None => None,
-                Some(s) => one_of(leb(price + s.price, choice_enough), Some(straight_set(outs, k, o, ns, price, s)), None)
+                Some(s) => one_of(leb(price + s.price, enough), Some(straight_set(outs, k, o, ns, price, s)), None)
             }
         }
 
-        fn set_turned(outs: Ways(), us: Scope(), o: Op, xs: Places(us, takes(o)), rest: Turned(outs, Table::push(us, gives(o)))) → Turned(outs, us) { Turned::mk(steers_before(us.size, o, numbers(us, takes(o))(xs), rest.steers), rest.chose, one_of(always(o), set_straight(outs, us.size, o, numbers(us, takes(o))(xs), usual_price(o), rest.straight), None), Code::set(outs, us, o, xs, rest.code)) }
+        fn set_turned(outs: Ways(), us: Scope(), enough: Nat, o: Op, xs: Places(us, takes(o)), rest: Turned(outs, Table::push(us, gives(o)))) → Turned(outs, us) { Turned::mk(steers_before(us.size, o, numbers(us, takes(o))(xs), rest.steers), rest.chose, one_of(always(o), set_straight(outs, enough, us.size, o, numbers(us, takes(o))(xs), usual_price(o), rest.straight), None), Code::set(outs, us, o, xs, rest.code)) }
 
-        theorem set_turned_is(D: Does(), outs: Ways(), us: Scope(), o: Op, xs: Places(us, takes(o)), old: Env(Table::push(us, gives(o))) → Left(outs) → Sort, rest: Turned(outs, Table::push(us, gives(o))), a: TurnedIs(D, outs, Table::push(us, gives(o)), old, rest)): TurnedIs(D, outs, us, |d, z| Pair<Fine(o)(read(takes(o), d)(xs)), old(push(d, compute(o)(read(takes(o), d)(xs))), z)>, set_turned(outs, us, o, xs, rest)) {
+        theorem set_turned_is(D: Does(), outs: Ways(), us: Scope(), enough: Nat, o: Op, xs: Places(us, takes(o)), old: Env(Table::push(us, gives(o))) → Left(outs) → Sort, rest: Turned(outs, Table::push(us, gives(o))), a: TurnedIs(D, outs, Table::push(us, gives(o)), old, rest)): TurnedIs(D, outs, us, |d, z| Pair<Fine(o)(read(takes(o), d)(xs)), old(push(d, compute(o)(read(takes(o), d)(xs))), z)>, set_turned(outs, us, enough, o, xs, rest)) {
             let now: Env(us) → Left(outs) → Sort = |d, z| Pair<Fine(o)(read(takes(o), d)(xs)), old(push(d, compute(o)(read(takes(o), d)(xs))), z)>;
             let ns = numbers(us, takes(o))(xs);
-            let go: (b: Bool) → always(o) == b → (s: Option<Straight(outs)>) → Perhaps(StraightIs(D, Table::push(us, gives(o)), outs, old), s) → Perhaps(StraightIs(D, us, outs, now), one_of(b, set_straight(outs, us.size, o, ns, usual_price(o), s), None)) = |b| match b {
+            let go: (b: Bool) → always(o) == b → (s: Option<Straight(outs)>) → Perhaps(StraightIs(D, Table::push(us, gives(o)), outs, old), s) → Perhaps(StraightIs(D, us, outs, now), one_of(b, set_straight(outs, enough, us.size, o, ns, usual_price(o), s), None)) = |b| match b {
                 false => |_, _, _| (),
                 true => |q, s| match s {
                     None => |_| (),
-                    Some(s) => |i| one_of_is(Perhaps(StraightIs(D, us, outs, now)), leb(usual_price(o) + s.price, choice_enough), Some(straight_set(outs, us.size, o, ns, usual_price(o), s)), None, straight_set_is(D, us, o, xs, outs, usual_price(o), q, old, s, i), ())
+                    Some(s) => |i| one_of_is(Perhaps(StraightIs(D, us, outs, now)), leb(usual_price(o) + s.price, enough), Some(straight_set(outs, us.size, o, ns, usual_price(o), s)), None, straight_set_is(D, us, o, xs, outs, usual_price(o), q, old, s, i), ())
                 }
             };
             TurnedIs::mk(go(_, Refl(), _, a.straight), |d, z, was| (was.fst, a.code(_, z, was.snd)))
@@ -209,25 +230,25 @@ namespace Native {
             }
         }
 
-        fn choice_of(outs: Ways(), c: Nat, fs: Steered(), a, b: Option<Straight(outs)>) → Option<Straight(outs)> {
+        fn choice_of(outs: Ways(), marked: Bool, c: Nat, fs: Steered(), a, b: Option<Straight(outs)>) → Option<Straight(outs)> {
             match a {
                 None => None,
                 Some(a) => match b {
                     None => None,
-                    Some(b) => choice_at(outs, c, fs, a, b)
+                    Some(b) => choice_at(outs, marked, c, fs, a, b)
                 }
             }
         }
 
-        fn turned_branch(outs: Ways(), us: Scope(), c: Place(us, Ty::bit), fs: Steered(), a, b: Turned(outs, us)) → Turned(outs, us) { branch_turned(outs, us, c, a, b, choice_of(outs, c.n, fs, a.straight, b.straight)) }
+        fn turned_branch(outs: Ways(), us: Scope(), marked: Bool, c: Place(us, Ty::bit), fs: Steered(), a, b: Turned(outs, us)) → Turned(outs, us) { branch_turned(outs, us, c, a, b, choice_of(outs, marked, c.n, fs, a.straight, b.straight)) }
 
-        theorem turned_branch_is(D: Does(), outs: Ways(), us: Scope(), c: Place(us, Ty::bit), fs: Steered(), yes, no: Env(us) → Left(outs) → Sort, a, b: Turned(outs, us), ia: TurnedIs(D, outs, us, yes, a), ib: TurnedIs(D, outs, us, no, b)): TurnedIs(D, outs, us, |d, z| Taken(look(d, c), yes(d, z), no(d, z)), turned_branch(outs, us, c, fs, a, b)) {
+        theorem turned_branch_is(D: Does(), outs: Ways(), us: Scope(), marked: Bool, c: Place(us, Ty::bit), fs: Steered(), yes, no: Env(us) → Left(outs) → Sort, a, b: Turned(outs, us), ia: TurnedIs(D, outs, us, yes, a), ib: TurnedIs(D, outs, us, no, b)): TurnedIs(D, outs, us, |d, z| Taken(look(d, c), yes(d, z), no(d, z)), turned_branch(outs, us, marked, c, fs, a, b)) {
             let now: Env(us) → Left(outs) → Sort = |d, z| Taken(look(d, c), yes(d, z), no(d, z));
-            let made: (x, y: Option<Straight(outs)>) → Perhaps(StraightIs(D, us, outs, yes), x) → Perhaps(StraightIs(D, us, outs, no), y) → Perhaps(StraightIs(D, us, outs, now), choice_of(outs, c.n, fs, x, y)) = |x, y| match x {
+            let made: (x, y: Option<Straight(outs)>) → Perhaps(StraightIs(D, us, outs, yes), x) → Perhaps(StraightIs(D, us, outs, no), y) → Perhaps(StraightIs(D, us, outs, now), choice_of(outs, marked, c.n, fs, x, y)) = |x, y| match x {
                 None => |_, _| (),
                 Some(x) => match y {
                     None => |_, _| (),
-                    Some(y) => |i, j| choice_at_is(D, us, outs, c, fs, yes, no, x, y, i, j)
+                    Some(y) => |i, j| choice_at_is(D, us, outs, marked, c, fs, yes, no, x, y, i, j)
                 }
             };
             let go: (s: Option<Straight(outs)>) → Perhaps(StraightIs(D, us, outs, now), s) → TurnedIs(D, outs, us, now, branch_turned(outs, us, c, a, b, s)) = |s| match s {
@@ -256,7 +277,7 @@ namespace Native {
 
         fn block_turned(outs: Ways(), us: Scope(), vs: List<Ty>, a: Turned(Cons(vs, outs), us), b: Turned(outs, Table::push_all(vs)(us))) → Turned(outs, us) { Turned::mk(Places::merge(a.steers)(Places::below(us.size, b.steers)), Bool::or(a.chose, b.chose), both_straight(outs, vs, us.size, a.straight, b.straight), Code::block(outs, us, vs, a.code, b.code)) }
 
-        fn first_turned(outs: Ways(), us: Scope(), vs: List<Ty>, a: Turn(Cons(vs, outs), us), careful: Bool, fs: Steered(), b: Turned(outs, Table::push_all(vs)(us))) → Turned(outs, us) { block_turned(outs, us, vs, a(careful, Cons(flags_of(vs, b.steers)(us.size), fs)), b) }
+        fn first_turned(outs: Ways(), us: Scope(), vs: List<Ty>, a: Turn(Cons(vs, outs), us), careful: Bool, ms: Marks(), fs: Steered(), b: Turned(outs, Table::push_all(vs)(us))) → Turned(outs, us) { block_turned(outs, us, vs, a(careful, ms, Cons(flags_of(vs, b.steers)(us.size), fs)), b) }
 
         theorem block_turned_is(D: Does(), outs: Ways(), us: Scope(), vs: List<Ty>, first: Env(us) → Left(Cons(vs, outs)) → Sort, then: Env(Table::push_all(vs)(us)) → Left(outs) → Sort, a: Turned(Cons(vs, outs), us), b: Turned(outs, Table::push_all(vs)(us)), ia: TurnedIs(D, Cons(vs, outs), us, first, a), ib: TurnedIs(D, outs, Table::push_all(vs)(us), then, b)): TurnedIs(D, outs, us, OldBlock(outs, us, vs, first, then), block_turned(outs, us, vs, a, b)) {
             let both: (x: Option<Straight(Cons(vs, outs))>) → (y: Option<Straight(outs)>) → Perhaps(StraightIs(D, us, Cons(vs, outs), first), x) → Perhaps(StraightIs(D, Table::push_all(vs)(us), outs, then), y) → Perhaps(StraightIs(D, us, outs, OldBlock(outs, us, vs, first, then)), both_straight(outs, vs, us.size, x, y)) = |x, y| match x {
@@ -272,10 +293,10 @@ namespace Native {
         // ## Loops
         fn loop_turned(outs: Ways(), us: Scope(), vs: List<Ty>, start: Places(us, vs), fs: List<Bool>, body: Turned(Cons(vs, outs), Table::push_all(vs)(us))) → Turned(outs, us) { Turned::mk(Places::merge(flagged(numbers(us, vs)(start))(fs))(Places::below(us.size, body.steers)), body.chose, None, Code::repeat(outs, us, vs, start, body.code)) }
 
-        fn careful_loop(outs: Ways(), us: Scope(), vs: List<Ty>, start: Places(us, vs), body: Turn(Cons(vs, outs), Table::push_all(vs)(us)), careful: Bool, fs: Steered(), own: List<Bool>) → Turned(outs, us) { loop_turned(outs, us, vs, start, own, body(careful, Cons(own, fs))) }
+        fn careful_loop(outs: Ways(), us: Scope(), vs: List<Ty>, start: Places(us, vs), body: Turn(Cons(vs, outs), Table::push_all(vs)(us)), careful: Bool, ms: Marks(), fs: Steered(), own: List<Bool>) → Turned(outs, us) { loop_turned(outs, us, vs, start, own, body(careful, ms, Cons(own, fs))) }
 
         // In a first look nobody asks for the code.
-        fn turned_loop(outs: Ways(), us: Scope(), vs: List<Ty>, start: Places(us, vs), body: Turn(Cons(vs, outs), Table::push_all(vs)(us)), careful: Bool, fs: Steered()) → Turned(outs, us) { careful_loop(outs, us, vs, start, body, careful, fs, one_of(careful, flags_of(vs, (body(false, Cons(Nil, fs))).steers)(us.size), Nil)) }
+        fn turned_loop(outs: Ways(), us: Scope(), vs: List<Ty>, start: Places(us, vs), body: Turn(Cons(vs, outs), Table::push_all(vs)(us)), careful: Bool, ms: Marks(), fs: Steered()) → Turned(outs, us) { careful_loop(outs, us, vs, start, body, careful, ms, fs, one_of(careful, flags_of(vs, (body(false, ms, Cons(Nil, fs))).steers)(us.size), Nil)) }
 
         theorem turned_loop_is(D: Does(), outs: Ways(), us: Scope(), vs: List<Ty>, start: Places(us, vs), old: Env(Table::push_all(vs)(us)) → Left(Cons(vs, outs)) → Sort, own: List<Bool>, body: Turned(Cons(vs, outs), Table::push_all(vs)(us)), a: TurnedIs(D, Cons(vs, outs), Table::push_all(vs)(us), old, body)): TurnedIs(D, outs, us, |d, x| Rounds::<Vals(vs), Left(outs)>(OldRound(outs, us, vs, old, d), read(vs, d)(start), x), loop_turned(outs, us, vs, start, own, body)) { TurnedIs::mk((), |d, z, was| rounds_same::<Vals(vs), Left(outs)>(OldRound(outs, us, vs, old, d), |s, x| Goes(D, Cons(vs, outs), _, body.code)(push_vals(vs)(us, d, s), x), |s, x, g| a.code(_, x, g), read(vs, d)(start), z, was)) }
 
@@ -283,34 +304,34 @@ namespace Native {
         fn turned(outs: Ways(), us: Scope(), c: Code(outs, us)) → Turn(outs, us) {
             match c {
                 jump(outs, us, vs, l, xs) => turned_jump(outs, us, vs, l, xs),
-                set(outs, us, o, xs, _) with (rest) => |careful, fs| set_turned(outs, us, o, xs, rest(careful, fs)),
-                branch(outs, us, c, _, _) with (yes, no) => |careful, fs| turned_branch(outs, us, c, fs, yes(careful, fs), no(careful, fs)),
-                block(outs, us, vs, _, _) with (a, b) => |careful, fs| first_turned(outs, us, vs, a, careful, fs, b(careful, fs)),
-                repeat(outs, us, vs, start, _) with (body) => |careful, fs| turned_loop(outs, us, vs, start, body, careful, fs),
-                call(outs, us, f, xs, ls) => |_, _| Turned::mk(Nil, false, None, Code::call(outs, us, f, xs, ls))
+                set(outs, us, o, xs, _) with (rest) => |careful, ms, fs| set_turned(outs, us, most_enough(ms), o, xs, rest(careful, marks_before(us.size, o, numbers(us, takes(o))(xs), ms), fs)),
+                branch(outs, us, c, _, _) with (yes, no) => |careful, ms, fs| turned_branch(outs, us, Places::has(c.n, ms), c, fs, yes(careful, ms, fs), no(careful, ms, fs)),
+                block(outs, us, vs, _, _) with (a, b) => |careful, ms, fs| first_turned(outs, us, vs, a, careful, ms, fs, b(careful, ms, fs)),
+                repeat(outs, us, vs, start, _) with (body) => |careful, ms, fs| turned_loop(outs, us, vs, start, body, careful, ms, fs),
+                call(outs, us, f, xs, ls) => |_, _, _| Turned::mk(Nil, false, None, Code::call(outs, us, f, xs, ls))
             }
         }
 
         theorem turned_is(D: Does(), outs: Ways(), us: Scope(), c: Code(outs, us)): TurnIs(D, outs, us, Goes(D, outs, us, c), turned(outs, us, c)) {
             match c {
                 jump(outs, us, vs, l, xs) => turned_jump_is(D, outs, us, vs, l, xs),
-                set(outs, us, o, xs, rest) with (ih) => |careful, fs| set_turned_is(D, outs, us, o, xs, Goes(D, outs, _, rest), _, ih(careful, fs)),
-                branch(outs, us, c, yes, no) with (a, b) => |careful, fs| turned_branch_is(D, outs, us, c, fs, Goes(D, outs, us, yes), Goes(D, outs, us, no), _, _, a(careful, fs), b(careful, fs)),
-                block(outs, us, vs, first, then) with (a, b) => |careful, fs| block_turned_is(D, outs, us, vs, Goes(D, Cons(vs, outs), us, first), Goes(D, outs, _, then), _, _, a(careful, _), b(careful, fs)),
-                repeat(outs, us, vs, start, body) with (a) => |careful, fs| turned_loop_is(D, outs, us, vs, start, Goes(D, Cons(vs, outs), _, body), _, _, a(careful, _)),
-                call(outs, us, f, xs, ls) => |_, _| TurnedIs::mk((), |_, _, was| was)
+                set(outs, us, o, xs, rest) with (ih) => |careful, ms, fs| set_turned_is(D, outs, us, most_enough(ms), o, xs, Goes(D, outs, _, rest), _, ih(careful, _, fs)),
+                branch(outs, us, c, yes, no) with (a, b) => |careful, ms, fs| turned_branch_is(D, outs, us, _, c, fs, Goes(D, outs, us, yes), Goes(D, outs, us, no), _, _, a(careful, ms, fs), b(careful, ms, fs)),
+                block(outs, us, vs, first, then) with (a, b) => |careful, ms, fs| block_turned_is(D, outs, us, vs, Goes(D, Cons(vs, outs), us, first), Goes(D, outs, _, then), _, _, a(careful, ms, _), b(careful, ms, fs)),
+                repeat(outs, us, vs, start, body) with (a) => |careful, ms, _| turned_loop_is(D, outs, us, vs, start, Goes(D, Cons(vs, outs), _, body), _, _, a(careful, ms, _)),
+                call(outs, us, f, xs, ls) => |_, _, _| TurnedIs::mk((), |_, _, was| was)
             }
         }
 
         fn if_chose(outs: Ways(), us: Scope(), c: Code(outs, us), t: Turned(outs, us)) → Code(outs, us) { one_of(t.chose, t.code, c) }
 
         // The program `c`, with a choice in place of some jumps.
-        fn with_choices(outs: Ways(), us: Scope(), c: Code(outs, us)) → Code(outs, us) { if_chose(outs, us, c, turned(outs, us, c)(true, Nil)) }
+        fn with_choices(outs: Ways(), us: Scope(), c: Code(outs, us)) → Code(outs, us) { if_chose(outs, us, c, turned(outs, us, c)(true, Nil, Nil)) }
 
         // If the old program leaves in some way, the new one leaves in the same way.
         theorem chosen_goes(D: Does(), outs: Ways(), us: Scope(), c: Code(outs, us), d: Env(us), x: Left(outs), was: Goes(D, outs, us, c)(d, x)): Goes(D, outs, us, with_choices(outs, us, c))(d, x) {
-            let t = turned(outs, us, c)(true, Nil);
-            one_of_is(|c: Code(outs, us)| Goes(D, outs, us, c)(d, x), t.chose, t.code, c, (turned_is(D, outs, us, c)(true, Nil)).code(d, x, was), was)
+            let t = turned(outs, us, c)(true, Nil, Nil);
+            one_of_is(|c: Code(outs, us)| Goes(D, outs, us, c)(d, x), t.chose, t.code, c, (turned_is(D, outs, us, c)(true, Nil, Nil)).code(d, x, was), was)
         }
     }
 }

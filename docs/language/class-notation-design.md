@@ -313,7 +313,8 @@ fn Matrix::transpose as ᵀ<K>({ m, n: ℕ }, A: Matrix<m, n, K>) → Matrix<n, 
 
 Then `(A * B)ᵀ ≈ Bᵀ * Aᵀ` and `2 * A` can be written, and goals show them. Such a function comes before the class, so `A * B` is `Matrix::mul(A, B)` for square matrices too,
 and a theorem about all sizes fits. At least one of the two parameters has to name a type, or the function would be about everything. Where two functions fit, the one that names more
-types is meant (`Matrix::mul` before `Matrix::scale`), and otherwise it is an error. Only `*` has this so far. `A[i, j]` is `A[(i, j)]`, an instance of `Operator::Index` for `Pair<ℕ, ℕ>`.
+types is meant (`Matrix::mul` before `Matrix::scale`), and otherwise it is an error. An import doesn't change what a product means: a function that isn't from where the types are has to be
+[the same](../../crates/k1-modules/README.md#names) as the other functions that fit, and as what the class says. Only `*` has this so far. `A[i, j]` is `A[(i, j)]`, an instance of `Operator::Index` for `Pair<ℕ, ℕ>`.
 The code is in `crates/elab-v2-arena/src/two_types.rs`, and the tests are in `crates/k1-cli/tests/matrices.hthr`.
 
 **The body knows the range.** A proof that is looked for in `f(i)` can use `i < n`, as for `x[i]`. It is only used to check. The function
@@ -326,8 +327,8 @@ until a proof needs it:
 
 - `∑ a <= i < b, f(i)` would be `K.sum(b - a, λ j => f(a + j))`. The current library
   has one sum of that shape, written with the shift. Not built.
-- A sum over a list could be written `∑ x ∈ xs, f(x)`. `sum_map(xs, f)` does it today,
-  for `Nat` only. I did not count how often a class would need it. Not built.
+- A sum over a list is written `∑ x ∈ xs, f(x)`, which is `xs.sum(f)`, for every type with
+  a commutative `+` (`lib/std/data/list/sum.hthr`).
 
 Refused, for `K: Order`: "`∑` needs a type with an instance of `Semiring`, and `K` has none here".
 

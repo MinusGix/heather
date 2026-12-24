@@ -19,13 +19,16 @@ import self::walk;
 
 namespace Native {
     namespace Optimize {
+        // What the walk begins with.
+        fn prepared(outs: Ways(), vs: List<Ty>, c: Code(outs, Table::of_list(vs))) → Code(outs, Table::of_list(vs)) { with_choices(outs, _, delayed(outs, _, thinned(true, outs, _, c))) }
+
         fn one_round(p: Property, t: Tools(p), outs: Ways(), vs: List<Ty>, c: Code(outs, Table::of_list(vs))) → Code(outs, Table::of_list(vs)) {
-            let c = with_choices(outs, _, delayed(outs, _, thinned(true, outs, _, c)));
+            let c = prepared(outs, vs, c);
             optimized(p, t, outs, vs, c, planned(outs, vs, c))
         }
 
         theorem one_round_goes(p: Property, t: Tools(p), D: Does(), outs: Ways(), vs: List<Ty>, c: Code(outs, Table::of_list(vs)), v: Vals(vs), x: Left(outs), was: Goes(D, outs, _, c)(start(vs, v), x)): Goes(D, outs, _, one_round(p, t, outs, vs, c))(start(vs, v), x) {
-            let c2 = with_choices(outs, _, delayed(outs, _, thinned(true, outs, _, c)));
+            let c2 = prepared(outs, vs, c);
             let r = optimized_ends(p, t, D, outs, vs, c2, planned(outs, vs, c2), v, x, chosen_goes(D, outs, _, _, start(vs, v), x, delayed_goes(D, outs, _, _, start(vs, v), x, thinned_goes(true, D, outs, _, c, start(vs, v), x, was))));
             carry(Goes(D, outs, _, one_round(p, t, outs, vs, c))(start(vs, v)), r.witness, x, r.proof.snd, r.proof.fst)
         }

@@ -1,0 +1,106 @@
+// The sieve of Eratosthenes from the race against C and Rust (bench/programs/sieve), as it is
+// there, and its time: at most `(6 * log2(n) + 21) * n + 6` operations.
+//
+// The loop for `i` crosses out at most `n / i` numbers, and that is said of each `i` on its own
+// (`each`). The bill then has the sum over all of them,
+//
+//     n / 2 + n / 3 + n / 4 + …
+//
+// which is at most `n * (log2(n) + 1)` (`Nat::sum_div_le`). If every round counted as much as the
+// dearest, this would be `n * n`.
+//
+// The program does less than that. It crosses out only for the primes, and there are few of
+// them, which would make `n * log(log(n))`.
+import self::bill;
+import self::function;
+import self::loops;
+import self::time;
+import std::cost::log2;
+import std::cost::sums;
+import std::core;
+import std::core::loop;
+import std::data::list::buffer;
+import std::num;
+import std::number::division;
+import std::word;
+import native::forms;
+import native::native;
+import native::program;
+import native::value;
+
+fn sieve(xs: List<u8>, n: u64, fits: n.toNat() <= len(xs)) → List<u8> {
+    let mut a = Buffer::mk(xs, fits);
+    let mut i = 2;
+    while 1 < i && i < n && i * i < n {
+        if a[i] == 0 {
+            let mut j = i * i;
+            while j < n && i < n - j {
+                a[j] := 1;
+                j := j + i;
+            }
+            if j < n {
+                a[j] := 1;
+            }
+        }
+        i := i + 1;
+    }
+    a.items
+}
+
+fn sieve_native → Native(sieve) { by read }
+
+namespace Native {
+    // What the tests of the two loops say.
+    theorem sieve_in_range(i, n: u64, on: (1 < i && i < n && i * i < n) = true): 1 < i ∧ i < n {
+        let ⟨both, _⟩ := Bool::and_true_split(_, _, on);
+        let ⟨some, below⟩ := Bool::and_true_split(_, _, both);
+        ⟨is_below(some), is_below(below)⟩
+    }
+
+    // A step of `i` fits between `j` and `n` once less after it.
+    theorem crossing_goes_on(i, j, n: u64, { d: ℕ }, step: d = i.toNat(), some: 1 < i, on: (j < n && i < n - j) = true): (n.toNat() - (j + i).toNat()) / d < (n.toNat() - j.toNat()) / d {
+        let ⟨a, b⟩ := Bool::and_true_split(_, _, on);
+        let below := is_below(a);
+        let room := is_below(b);
+        have left: n.toNat() - (j + i).toNat() = n.toNat() - j.toNat() - d := by omega;
+        rw(left);
+        Nat::div_sub_lt(by omega, by omega)
+    }
+
+    theorem after_two(i: u64, some: 1 < i): i.toNat() - 2 + 2 = i.toNat() { by omega }
+
+    theorem next_number(i, n: u64, some: 1 < i, below: i < n): i.toNat() - 2 < (i + 1).toNat() - 2 ∧ (i + 1).toNat() - 2 <= n.toNat() { ⟨by omega, by omega⟩ }
+
+    // The number of steps for `i` is `n / i`, and `i` is `r + 2` in round `r`.
+    theorem crossed_out(n, m: ℕ): ∑ r < m, 6 * (n / (r + 2)) + 15 <= 6 * (∑ r < m, n / Succ(r)) + 15 * m {
+        match m {
+            0 => le_refl(0),
+            k + 1 with (ih) => {
+                let fewer: n / (k + 2) <= n / Succ(k) := Nat::div_anti(n, by omega, by omega);
+                let left: ∑ r < Succ(k), 6 * (n / (r + 2)) + 15 = (∑ r < k, 6 * (n / (r + 2)) + 15) + (6 * (n / (k + 2)) + 15) := Refl();
+                let right: ∑ r < Succ(k), n / Succ(r) = (∑ r < k, n / Succ(r)) + n / Succ(k) := Refl();
+                by omega
+            },
+        }
+    }
+
+    theorem sieve_bound(n: ℕ): (∑ r < n, 6 * (n / (r + 2)) + 15) + 6 <= (6 * n.log2() + 21) * n + 6 {
+        let few := crossed_out(n, n);
+        let steps := Nat::sum_div_le(n, n);
+        have all: (6 * n.log2() + 21) * n = 6 * (n * Succ(n.log2())) + 15 * n := by ring;
+        by omega
+    }
+
+    theorem sieve_time: sieve_native.time_le(operations, λ xs n _ => (6 * n.toNat().log2() + 21) * n.toNat() + 6) {
+        sieve_native.time_by(λ xs _ n _ _ => Account {
+            says: each(n.toNat(), λ _ i => i.toNat() - 2, λ r => rounds(n.toNat() / (r + 2), λ _ j => (n.toNat() - j.toNat()) / (r + 2), done), done),
+            holds: λ _ _ => ⟨(by omega: 0 <= n.toNat()), λ _ i => ⟨λ on => {
+                let at := sieve_in_range(i, n, on);
+                let next := next_number(i, n, at.left, at.right);
+                have step: i.toNat() - 2 + 2 = i.toNat() := after_two(i, at.left);
+                ⟨λ _ => ⟨Nat::div_mono(_, sub_le(_, _)), λ _ j => ⟨λ more => crossing_goes_on(i, j, n, step, at.left, more), λ _ => ⟨λ _ => next, λ _ => next⟩⟩⟩, λ _ => next⟩
+            }, λ _ => ()⟩⟩,
+            bound: sieve_bound(n.toNat())
+        })
+    }
+}

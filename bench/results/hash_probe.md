@@ -1,20 +1,20 @@
 # hash_probe: multiply, mask, and load from memory that isn't in the cache
 
-2026-12-24 15:44 UTC, commit 9df89c43d  
-Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
+2026-12-24 14:16 UTC, commit 53cc62933  
+Intel(R) Xeon(R) Processor @ 2.80GHz, family 6 model 85, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
-One loop with one load. Unlike the C program, it also counts how often it has tried, since a table without a free place would keep it going forever. Most of the time goes into jumps that nobody can predict.
+One loop with one load. Unlike the C program, it also counts how often it has tried, since a table without a free place would keep it going forever. Most of the time goes into jumps that nobody can predict. **This was written for older machine code, with 39.41 instructions.**
 
 Cycles for one lookup: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 2,048 | 44.09 (46.04) | 42.98 (43.68) | 43.33 (46.22) | 43.11 (46.29) |
-| 65,536 | 51.75 (54.45) | 45.06 (50.69) | 49.70 (52.84) | 45.29 (48.09) |
-| 2,097,152 | 75.41 (97.11) | 68.22 (75.89) | 69.89 (80.54) | 65.96 (96.43) |
-| instructions | 39.41 | 18.91 | 18.91 | 22.78 |
-| bytes of code | 147 | 62 | 61 | 78 |
+| 2,048 | 48.03 (58.27) | 41.78 (42.92) | 42.52 (44.37) | 46.65 (50.11) |
+| 65,536 | 54.41 (66.78) | 43.04 (44.17) | 44.12 (50.41) | 47.74 (55.37) |
+| 2,097,152 | 74.09 (145.99) | 57.26 (65.01) | 57.87 (91.58) | 65.66 (112.05) |
+| instructions | 40.41 | 18.91 | 18.91 | 22.78 |
+| bytes of code | 148 | 62 | 61 | 78 |
 
 ## Heather
 
@@ -98,12 +98,13 @@ L7:
     1.00  setb al
     1.00  ret
 a call starts here:
+    1.00  cld
     1.00  call L7
     1.00  cmp eax,0x0
     1.00  jne L1
           ud2
           cs nop WORD PTR [rax+rax*1+0x0]
-          nop DWORD PTR [rax]
+          xchg ax,ax
 ```
 
-`instructions` in bench/programs.toml is 39.41 for this machine code.
+`instructions` in bench/programs.toml is 40.41 for this machine code.

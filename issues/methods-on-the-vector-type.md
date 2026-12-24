@@ -1,5 +1,5 @@
 ---
-title: "Vec: a list of known length, with [A; n], literals and methods"
+title: "[1, 2, 3] where an array [ℕ; 3] is wanted"
 status: open
 labels: [surface, methods, vectors, lost-in-cutover]
 area: language
@@ -8,39 +8,27 @@ updated: 2026-12-24
 milestone: [none]
 ---
 
-A list of a known length is `Vector<A>(n)`, in `lib/std/data/vec/vector.hthr`. Its functions are free, and most
-take the length by hand: `vector_index(n, v, i, h)`, `snoc(n, v, x)`. The old language had a type `[A; n]` for it, with
-literals and methods: `v.at(i)`, and `[1, 2, 3]` where a `[Nat; 3]` was wanted. Today:
+`Array<A, n>`, or `[A; n]` as in Rust, is a list of exactly `n` items ([array.hthr](../lib/std/data/vec/array.hthr)). It has `v[i]`, `v[i] := x`,
+`v.at(i)`, `v.put(i, x)`, `v.push(x)` and `v.rev()`, and nobody writes the length at a call. One thing is left. A list doesn't become an array where one is wanted:
 
 ```heather
 import std::core; import std::num; import std::data;
-def a: [Nat; 3] = [1, 2, 3];
+def a: [Nat; 3] = [1, 2, 3];              // refused: type mismatch, expected: [Nat; 3]
+def b: [Nat; 3] = Array::of([1, 2, 3]);   // checks, and with [Nat; 4] it says what is wrong
 ```
 
-```
-error: define Vec in scope to use [T; n]
-```
+The class that lets `{1, 2, 3}` be a set should do it for this too, with an error if the length is wrong ([[collection-literal-spread]]).
 
-**Decided by Minus, 2026-11-13:** the type is called `Vec`, though Rust uses the word for something else.
-`vector_at`, `vector_put` and `vector_get` "should obviously be on the type".
+**Decided by Minus:** the name is `Array<A, n>`, with Rust's short form. `Vector` gets a type of its own for linear algebra (2026-12-24, question 409).
+`at`, `put` and `get` "should obviously be on the type" (2026-11-13). `Vec<A>` is the list that grows, in `lib/std/memory/vec.hthr`.
 
-## Wanted
+Structs of fixed arrays in the native compiler want the same type. See `docs/native/compiler-design.md` before choosing how it is represented.
 
-- `Vec<A, n>` in the library, so that `[A; n]` works. The parser and the elaborator already look for that name.
-- The functions as its methods, with the length found: `v.at(i)`, where `i < n` is proved from the scope, `v.put(i, x)`,
-  `v.push(x)`.
-- `[1, 2, 3]` as a `[Nat; 3]`, with an error if the length is wrong ([[collection-literal-spread]]).
-- `v[i]` as for lists.
-
-Structs of fixed arrays in the native compiler want the same type. See `docs/native/compiler-design.md` before
-choosing how it is represented.
-
-## From the audit of 2026-12-24
-
-- 69 files of the old library used `[T; n]`, so this is one of the forms that is missed most. In the old kernel it was a type of its own. That isn't wanted again (`docs/kernel/minimal-core-redesign.md`): a type of the library is enough.
+**Other types in the old form,** a type in `<…>` and a size in round brackets. `Buffer<A>(n)` is being changed. Next to it are `Slots<A>(n)` (18 times), `Marked<A>(n)` (84),
+`Table<K, V>(homes, room)` (100) in `lib/std/memory`, and `Counted<A>(count)` (8) in `parse/repetition.hthr`.
 
 ## Done when
 
-The example checks, and `lib/std/data/vec/vector.hthr` has no function that asks for the length it could find.
+The definition of `a` checks. Done on 2026-12-24: the type, `[A; n]` in source and in goals, and the methods.
 
 The text before the move to K1: `git show legacy-final-2026-12:issues/methods-on-the-vector-type.md`.

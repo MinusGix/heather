@@ -30,6 +30,8 @@ namespace Elf {
             Nil => true,
             Cons(u, _) with (rest) => match u {
                 thing(_) => false,
+                owning(_) => false,
+                lanes(_, _) => false,
                 _ => rest
             }
         }
@@ -54,8 +56,10 @@ namespace Elf {
             Cons(u, _) with (rest) => match u {
                 word(w) => λ vs home k => Cons(Bits::zext(64, vs.fst), rest(vs.snd, home, k)),
                 bit => λ vs home k => Cons(Native::bit_word(vs.fst), rest(vs.snd, home, k)),
+                owning(_) => λ vs home k => Cons(BitVec::ofNat(0), rest(vs.snd, home, k)),
                 buffer(w) => λ vs home k => Cons(Native::constant_at(home, k), Cons(BitVec::ofNat(len(vs.fst)), rest(vs.snd, home, k + len(Native::table_bytes(w, vs.fst))))),
-                thing(_) => λ vs home k => rest(vs.snd, home, k)
+                thing(_) => λ vs home k => rest(vs.snd, home, k),
+                lanes(_, _) => λ vs home k => rest(vs.snd, home, k)
             }
         }
     }
@@ -98,6 +102,7 @@ namespace Elf {
             Cons(u, us) with (ih) => match u {
                 word(w) => λ plain vs front all is_ small there at_ a k h => (chain(map_eq(Native::low_part(w), _, _, word_first(_, _, _, _, h)), word_kept(w, vs.fst)), ih(plain, vs.snd, front, all, is_, small, there, at_, a + 1, k, words_later(_, _, _, _, h))),
                 bit => λ plain vs front all is_ small there at_ a k h => (word_first(_, _, _, _, h), ih(plain, vs.snd, front, all, is_, small, there, at_, a + 1, k, words_later(_, _, _, _, h))),
+                owning(_) => λ no => impossible_ft(no),
                 buffer(w) => λ plain vs front all is_ small there at_ a k h => {
                     let xs := Native::table_bytes(w, vs.fst);
                     let rest := buffer_bytes(us)(vs.snd);
@@ -106,7 +111,8 @@ namespace Elf {
                     have next: len(append(front, xs)) = len(front) + len(xs) := Native::len_append(front, xs);
                     (Native::BufShows::mk(word_first(_, _, _, _, words_later(_, _, _, _, h)), lies), ih(plain, vs.snd, append(front, xs), all, chain(is_, flip(append_assoc(front, xs, rest))), small, there, at_, a + 2, Succ(k), eq_subst_l(λ(n: Nat) => WordsAt(s, a + 2, argument_words(us)(vs.snd, home, n)), next, words_after(_, _, _, _, _, h))))
                 },
-                thing(_) => λ no => impossible_ft(no)
+                thing(_) => λ no => impossible_ft(no),
+                lanes(_, _) => λ no => impossible_ft(no)
             }
         }
     }

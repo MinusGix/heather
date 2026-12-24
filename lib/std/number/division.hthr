@@ -163,6 +163,21 @@ namespace Nat {
         }
     }
 
+    // More people, smaller parts.
+    theorem div_anti(n: ℕ, { a, b: ℕ }, pos: 0 < a, h: a <= b): n / b <= n / a {
+        have all: b * (n / b) <= n := mul_div_le(n, b);
+        have fewer: a * (n / b) <= b * (n / b) := mul_le(h, le_refl(n / b));
+        le_div_of_mul_le(n, a, n / b, pos, by omega)
+    }
+
+    // `d` fits into `a - d` once less than into `a`.
+    theorem div_sub_lt({ a, d: ℕ }, pos: 0 < d, h: d <= a): (a - d) / d < a / d {
+        have fits: d * ((a - d) / d) <= a - d := mul_div_le(a - d, d);
+        have next: d * ((a - d) / d + 1) = d * ((a - d) / d) + d := mul_next(d, (a - d) / d);
+        have less: (a - d) / d + 1 <= a / d := le_div_of_mul_le(a, d, (a - d) / d + 1, pos, by omega);
+        by omega
+    }
+
     theorem div_eq({ n, d, q: ℕ }, low: d * q <= n, high: n < d * (q + 1)): n / d = q {
         have next: d * (q + 1) = d * q + d := by ring;
         have parts: n = d * q + (n - d * q) := by omega;

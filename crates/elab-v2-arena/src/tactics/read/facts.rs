@@ -18,13 +18,26 @@ pub(super) struct Facts {
     new: Rc<Vec<Fun>>,
     /// Those that wait for the code to compute something, and what.
     waiting: Rc<Vec<(Fun, Key)>>,
-    /// The bits that it says are `true`.
-    said: Rc<Vec<Key>>,
+    /// Where the bits are that are `true` here, since a test or a `known` says so.
+    said: Rc<Vec<usize>>,
+    /// Where `a && b` is, and where `a` and `b` are. If it is `true`, both are.
+    both: Rc<HashMap<usize, [usize; 2]>>,
 }
 
 /// Whether a hypothesis is read, and what the code has to compute before it can be.
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Asking { No, Yes, Waits(Key) }
+
+impl Facts {
+    /// The bit at this place is `true` from here on, and what follows from it is, too.
+    pub(super) fn is_true(&mut self, at: usize) {
+        let mut todo = vec![at];
+        while let Some(at) = todo.pop() {
+            if !self.said.contains(&at) { Rc::make_mut(&mut self.said).push(at); }
+            todo.extend(self.both.get(&at).into_iter().flatten());
+        }
+    }
+}
 
 impl Reader<'_, '_, '_> {
     /// Remember `x: ty` if it proves something that can be tested, or the proofs in its
@@ -122,14 +135,22 @@ impl Reader<'_, '_, '_> {
         }
         if self.is_op(op, "Op::known") {
             if constant(&xs[0]) { return Err(err("this says nothing about the program")) }
-            let mut tests = vec![];
+            // What a rule asks for, such as the test of a loop.
+            let mut facts = line.scope.facts.clone();
             for (test, is, _) in self.facts.clone() {
-                if is { let x = self.t.at(test)?; tests.extend(self.look(x)?.map(|held| held.at)); }
+                if is { let x = self.t.at(test)?; if let Some(held) = self.look(x)? { facts.is_true(held.at[0].0); } }
             }
-            if line.scope.facts.said.contains(&xs[0].1) || tests.iter().any(|at| at[..] == [xs[0].0]) { return Err(err("this is said already")) }
-            Rc::make_mut(&mut line.scope.facts.said).push(xs[0].1);
+            if facts.said.contains(&xs[0].0.0) { return Err(err("this is said already")) }
+            line.scope.facts.is_true(xs[0].0.0);
         }
         Ok(())
+    }
+
+    /// Remember of what `a && b` is made, which is now at the end of the scope.
+    pub(super) fn is_both(&mut self, op: Local, xs: &[Place], scope: &mut Scope) {
+        if self.is_op(op, "Op::logic") && let (_, args) = self.t.el.a.head_args(op) && self.is_op(args[0], "Logic::and") {
+            Rc::make_mut(&mut scope.facts.both).insert(scope.size - 1, [xs[0].0.0, xs[1].0.0]);
+        }
     }
 
     fn is_op(&self, op: Local, name: &'static str) -> bool {

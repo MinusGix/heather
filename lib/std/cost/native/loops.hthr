@@ -1,0 +1,154 @@
+// What one says of the loops in code, and what has to be shown for it.
+//
+// In `lower_bound` (time.hthr) only one thing can't be read off the code: how many rounds the
+// loop makes. So whoever wants a bound says it, as a function of the variables of the loop:
+//
+//     rounds(width(n), λ lo hi => width(hi - lo))
+//
+// That is at most as many as `n` has binary digits, and from `lo` and `hi` on as many as
+// `hi - lo` has. `Ensures` goes through the code and works out what has to be shown for that:
+//
+//     at the start                     width(n - 0) <= width(n)
+//     if lo < hi && hi <= n,
+//         and xs[m] < c                width(hi - (m + 1)) < width(hi - lo)
+//         and not                      width(m - lo) < width(hi - lo)
+//
+// A loop in a loop is said after the one around it, and what is said of it holds in each round.
+import self::time;
+import std::core;
+import std::core::loop;
+import std::num;
+import native::table;
+import native::value;
+import native::scope;
+import native::op;
+import native::code;
+
+namespace Native {
+    // ## Functions of the variables of a loop
+    // They get them one after the other, as in `λ lo hi => …`.
+    fn Over.[u](us: List<Ty>, R: Sort(u)) → Sort(u) {
+        match us {
+            Nil => R,
+            Cons(t, _) with (rest) => Val(t) → rest,
+        }
+    }
+
+    fn at.[u](us: List<Ty>, { R: Sort(u) }) → Over(us, R) → Vals(us) → R {
+        match us {
+            Nil => λ f _ => f,
+            Cons(_, _) with (rest) => λ f v => rest(f(v.fst), v.snd),
+        }
+    }
+
+    fn Every(us: List<Ty>) → (Vals(us) → Sort) → Sort {
+        match us {
+            Nil => λ P => P(()),
+            Cons(t, _) with (rest) => λ P => ∀ x: Val(t), rest(λ v => P((x, v))),
+        }
+    }
+
+    theorem every(us: List<Ty>): ∀ P: Vals(us) → Sort, Every(us)(P) → ∀ v: Vals(us), P(v) {
+        match us {
+            // workaround: [[unit-argument-of-a-type-compared-as-written]]. This is `h`.
+            Nil => λ P h v => along(P, Refl(), h),
+            Cons(_, _) with (rest) => λ P h v => rest(λ w => P((v.fst, w)), h(v.fst), v.snd),
+        }
+    }
+
+    // ## What one says of a loop
+    // `Inner` is what one says of the loops in its body, and `K` of the loops after it. That a loop
+    // ends is known from its test alone, so nothing else is asked about its rounds.
+    inductive Claim(us: List<Ty>, Inner, Alone, K: Sort(1)): Sort(1) {
+        // At most `most` rounds, and from each state on at most `left`. They all count as much as the
+        // dearest. What comes after the loop is said at the end of `inner`.
+        rounds(most: ℕ, left: Over(us, ℕ), inner: Inner),
+        // Each round has a number, which grows and is at most `most`, and what is said of the loops
+        // in round `i` is about this round only. So the bill has the sum over all `i < most`.
+        each(most: ℕ, number: Over(us, ℕ), inner: ℕ → Alone, then: K)
+    }
+
+    // The code has no more loops and calls.
+    inductive End: Sort(1) {
+        done
+    }
+
+    // What one says of each loop in the code, in the order in which they are written, and then `K`.
+    fn Said(outs: Ways(), ts: Scope(), c: Code(outs, ts)) → Sort(1) → Sort(1) {
+        match c {
+            jump(_, _, _, _, _) => λ K => K,
+            set(_, _, _, _, _) with (rest) => rest,
+            branch(_, _, _, _, _) with (yes, no) => λ K => yes(no(K)),
+            block(_, _, _, _, _) with (first, then) => λ K => first(then(K)),
+            repeat(_, _, us, _, _) with (body) => λ K => Claim(us, body(K), body(End), K),
+            call(_, _, _, _, _) => λ K => Pair<ℕ, K>,
+        }
+    }
+
+    fn others(outs: Ways(), ts: Scope(), c: Code(outs, ts)) → ∀ K: Sort(1), Said(outs, ts, c)(K) → K {
+        match c {
+            jump(_, _, _, _, _) => λ K m => m,
+            set(_, _, _, _, _) with (rest) => rest,
+            branch(outs, ts, _, _, b) with (yes, no) => λ K m => no(K, yes(Said(outs, ts, b)(K), m)),
+            block(outs, ts, us, _, b) with (first, then) => λ K m => then(K, first(Said(outs, Table::push_all(us)(ts), b)(K), m)),
+            repeat(_, _, _, _, _) with (body) => λ K m => match m {
+                rounds(_, _, inner) => body(K, inner),
+                each(_, _, _, then) => then,
+            },
+            call(_, _, _, _, _) => λ K m => m.snd,
+        }
+    }
+
+    // ## What has to be shown
+    // A round leaves the loop, or goes on with `t` in place of `s`.
+    fn Advances(outs: Ways(), us: List<Ty>, On: Vals(us) → Sort, Q: Left(outs) → Sort, x: Or<Vals(us), Left(outs)>) → Sort {
+        match x {
+            Inl(t) => On(t),
+            Inr(y) => Q(y),
+        }
+    }
+
+    // `known` stands where the source has a proof. Then one may use what it says.
+    fn Given(o: Op, v: Vals(takes(o)), K: Sort) → Sort {
+        match o {
+            known => v.fst = true → K,
+            _ => K,
+        }
+    }
+
+    theorem given_holds(o: Op, v: Vals(takes(o)), { K: Sort }, h: Given(o, v, K), fine: Fine(o)(v)): K {
+        match o {
+            known => h(fine),
+            _ => h,
+        }
+    }
+
+    fn Ensures(D: Does(), clock: Clock(D), outs: Ways(), ts: Scope(), c: Code(outs, ts)) → ∀ K: Sort(1), Said(outs, ts, c)(K) → Env(ts) → (Left(outs) → Sort) → Sort {
+        match c {
+            jump(outs, ts, us, l, xs) => λ K m e Q => Q(leave(outs, us, l)(read(us, e)(xs))),
+            set(_, _, o, xs, _) with (rest) => λ K m e Q => {
+                let v = read(takes(o), e)(xs);
+                Given(o, v, rest(K, m, push(e, compute(o)(v)), Q))
+            },
+            branch(outs, ts, c, a, b) with (yes, no) => λ K m e Q => (look(e, c) = true → yes(Said(outs, ts, b)(K), m, e, Q)) ∧ (look(e, c) = false → no(K, others(outs, ts, a)(_, m), e, Q)),
+            block(outs, ts, us, a, b) with (first, then) => λ K m e Q => {
+                let L = Said(outs, Table::push_all(us)(ts), b)(K);
+                first(L, m, e, λ x => match x {
+                    Inl(v) => then(K, others(_, _, a)(L, m), push_vals(us)(ts, e, v), Q),
+                    Inr(y) => Q(y),
+                })
+            },
+            repeat(outs, ts, us, start, _) with (body) => λ K m e Q => match m {
+                rounds(most, l, inner) => {
+                    let to_go = at(us)(l);
+                    to_go(read(us, e)(start)) <= most ∧ Every(us)(λ s => body(K, inner, push_vals(us)(ts, e, s), Advances(outs, us, λ t => to_go(t) < to_go(s), Q)))
+                },
+                each(most, i, inner, _) => {
+                    let number = at(us)(i);
+                    number(read(us, e)(start)) <= most ∧ Every(us)(λ s => body(End, inner(number(s)), push_vals(us)(ts, e, s), Advances(outs, us, λ t => number(s) < number(t) ∧ number(t) <= most, Q)))
+                },
+            },
+            call(outs, ts, f, xs, ls) => λ K m e Q => ∀ x: Left(f.ways), ∀ h: D(f, read(f.params, e)(xs), x), clock(f, read(f.params, e)(xs), x, h) <= m.fst ∧ Q(route(outs, f.ways)(ls, x)),
+        }
+    }
+}

@@ -35,4 +35,4 @@ The text before the move to K1: `git show legacy-final-2026-12:issues/record-upd
 
 ## Log
 
-- 2026-12-24: The ownership sketch has 11 places that build `World` (12 fields) again after a step, by position. `world_weaker` in `examples/compiler-sketch/references/rules_right.hthr` is a short one: 6 fields change and 6 stay. See [[proof-shapes-of-the-ownership-sketch]].
+- 2026-12-24: The ownership sketch has 11 places that build `World` (12 fields) again after a step, by position. `world_weaker` in `lib/native/owning/proofs/rules_right.hthr` is a short one: 6 fields change and 6 stay. See [[proof-shapes-of-the-ownership-sketch]].

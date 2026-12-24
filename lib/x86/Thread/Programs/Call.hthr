@@ -60,7 +60,7 @@ namespace SumPlusOne {
         let back: Linear = base + bv(5, 64);
         let to: Linear = base + bv(9, 64);
         let u = View::called(v, back, to);
-        have call: Called(own, u) = View::calls(own := own, v, back, to, g.stack, Program::lands(p, 5, ()));
+        have call: Called(own, u) = View::calls(own := own, v, back, to, g.stack, Program::lands(p, 5, ()), g.call.up);
         have given: Sum::Given(own, u) = Sum::Given(v := u, call = call, reads = g.reads);
         have calls: Eventually(own, |w| w == u, v) = Program::run(own := own, base := base, lines := code, p, [9], |w| w == u, 0, v, chain(start, flip(Linear::plus_zero(base))), |us| (Rights::writing(View::down(v), 8, g.stack), (Program::begins(sum, ()), Refl())));
         have returns: (w: View) → Sum::Done(u, w) → Eventually(own, Done(v), w) = |w, h| {
@@ -71,10 +71,10 @@ namespace SumPlusOne {
             have lands: Lt(Bits::toNat(View::returnTo(w)), pow(2, 47)) = eq_subst_r(|a: Linear| Lt(Bits::toNat(a), pow(2, 47)), flip(goesTo), g.call.lands);
             have result: w.gpr.rax == Sum::total(v.mem, v.gpr.rdi, Sum::count(v)) = chain(h.result, Sum::total_same(u.mem, v.mem, v.gpr.rdi, Sum::count(v), View::called_keeps(v, back, to, array(v), g.apart)));
             let After: Views = |z| Pair<Pair<HasReturned(w, z), z.mem == w.mem>, z.gpr.rax == w.gpr.rax + bv(1, 64)>;
-            have ends: Eventually(own, After, w) = Program::run(own := own, base := base, lines := code, p, [], After, 5, w, r.rip, |us| (Rights::reading(w.gpr.rsp, 8, top), (lands, ((HasReturned(rip = Refl(), rsp = Refl(), saved = Refl(), kept = Refl()), Refl()), Refl()))));
+            have ends: Eventually(own, After, w) = Program::run(own := own, base := base, lines := code, p, [], After, 5, w, r.rip, |us| (Rights::reading(w.gpr.rsp, 8, top), (lands, ((HasReturned(rip = Refl(), rsp = Refl(), saved = Refl(), kept = Refl(), up = chain(Refl(), h.returned.up)), Refl()), Refl()))));
             Eventually::weaken(own := own, P := After, Q := Done(v), v := w, ends, |z, e| {
                 let f = e.fst.fst;
-                have returned: HasReturned(v, z) = HasReturned(rip = chain(f.rip, goesTo), rsp = chain(f.rsp, map_eq(|a: Linear| a + bv(8, 64), _, _, r.rsp)), saved = chain(f.saved, r.saved), kept = chain(f.kept, r.kept));
+                have returned: HasReturned(v, z) = HasReturned(rip = chain(f.rip, goesTo), rsp = chain(f.rsp, map_eq(|a: Linear| a + bv(8, 64), _, _, r.rsp)), saved = chain(f.saved, r.saved), kept = chain(f.kept, r.kept), up = f.up);
                 Done(returned = returned, result = chain(e.snd, map_eq(|x: Bits(64)| x + bv(1, 64), _, _, result)), memory = |range, apart, a, at| chain(map_eq(|m: Bytewise| m(a), _, _, e.fst.snd), kept(range, apart, a, at)))
             })
         };

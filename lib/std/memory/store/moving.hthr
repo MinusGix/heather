@@ -23,7 +23,7 @@ import self::means;
 
 namespace Rows({ n: u64 }, { homes: u64 }, { room: Nat }) {
     // What moving one slot does to the other table.
-    theorem same_move(r: Rows(n), t: Table<u64, u64>(homes.toNat(), room), same: r.Shows(t), { m: u64 }, from: Rows(m), i: u64, low: i < m, slot: Option<Pair<Pair<Nat, u64>, u64>>, is: slot = entry(from.home(i, low), from.key(i, low), from.value(i, low))): ∀ fits: t.count + List::used([slot]) <= room, (Rows::move_one(r, homes, from, i, low)).Shows(t.with_slot(slot, fits)) {
+    theorem same_move(r: Rows(n), t: Table<u64, u64, homes.toNat(), room>, same: r.Shows(t), { m: u64 }, from: Rows(m), i: u64, low: i < m, slot: Option<Pair<Pair<Nat, u64>, u64>>, is: slot = entry(from.home(i, low), from.key(i, low), from.value(i, low))): ∀ fits: t.count + List::used([slot]) <= room, (Rows::move_one(r, homes, from, i, low)).Shows(t.with_slot(slot, fits)) {
         match zero_or_not(from.home(i, low)) {
             Inl(none) => {
                 rw(trans(_, _, _, is, entry_none(_, _, none)));
@@ -42,7 +42,7 @@ namespace Rows({ n: u64 }, { homes: u64 }, { room: Nat }) {
 
 // What is known when the first `left` slots are still to do. `goal` is the map at the end.
 struct Pouring(n, homes: u64, room: Nat, slots: List<Option<Pair<Pair<Nat, u64>, u64>>>, goal: u64 → Option<u64>, left: Nat, r: Rows(n)) {
-    table: Table<u64, u64>(homes.toNat(), room),
+    table: Table<u64, u64, homes.toNat(), room>,
     shows: r.Shows(table),
     fits: table.count + List::used(take(slots, left)) <= room,
     all: ∀ a: u64, take(slots, left).contents().plain().lookup(a).or(table.map().get(a)) = goal(a)
@@ -148,6 +148,6 @@ namespace Rows({ n: u64 }) {
     // Whatever was in the memory, it is a table without entries then.
     theorem holds_nothing(r: Rows(n), homes: u64, room: Nat, some: 0 < homes.toNat(), size: n.toNat() = homes.toNat() + room): Holds(n, homes, room, Rows::clear(r), FinMap::empty) {
         have empty: (Rows::clear(r)).slots() = replicate(homes.toNat() + room, None) := slots_empty(_, _, trans(_, _, _, (Rows::clear(r)).has_slots(), size), λ j low => r.cleared(j, by omega));
-        Holds::mk(Table::new(homes.toNat(), room, some), empty, Table::map_new(some))
+        Holds::mk(Table::new(some), empty, Table::map_new(some))
     }
 }

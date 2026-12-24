@@ -127,6 +127,11 @@ namespace Pages({ count: u64 }) {
     }
 
     // # Pages that are elsewhere
+    // These are the words now. There are as many as before.
+    fn become(self: &mut Pages(count), words: List<u64>, long: len(words) = len(self.words)) {
+        self := Pages::mk(words, eq_subst_l(λ(n: Nat) => 512 * count.toNat() <= n, long, self.room), self.region);
+    }
+
     fn away_word(s: Pages(count), r: u64, k: r < rows(count)) → u64 { s.get(away_at(count, r), s.region.away_in(r, k)) }
 
     fn some_away(s: Pages(count)) → Option<u64> { first_set(rows(count), λ r low => s.away_word(r, low)) }
@@ -143,25 +148,27 @@ namespace Pages({ count: u64 }) {
 }
 
 // The pages, and somebody who can move them.
-struct Room<M>(count: u64) {
+struct Room<M, count: u64> {
     pages: Pages(count),
     mover: M
 }
 
-namespace Room<M: Mover>({ count: u64 }) {
+namespace Room<M: Mover, count: u64> {
     // The page at word `at` is the `i`-th of the place `b` from now on.
-    fn send(self: &mut Room<M>(count), at: Option<u64>, b, i: u64) {
+    fn send(self: &mut Room<M, count>, at: Option<u64>, b, i: u64) {
         match at {
             None => {},
             Some(at) => {
                 self.pages.put_away(at >> 9, true);
-                self.mover.out(at >> 9, b, i);
+                let moved := M.out(self.mover, self.pages.words, at >> 9, b, i);
+                self.mover := moved.fst;
+                self.pages.become(moved.snd, M.long_out(_, _, _, _, _));
             }
         }
     }
 
     // `k` free pages go to the place `b`.
-    fn send_out(self: &mut Room<M>(count), b, k: u64) {
+    fn send_out(self: &mut Room<M, count>, b, k: u64) {
         for i in k {
             let at := self.pages.take(512);
             self.send(at, b, i);
@@ -169,11 +176,13 @@ namespace Room<M: Mover>({ count: u64 }) {
     }
 
     // The `i`-th page of the place `b` is page `p` again, and free.
-    fn fetch(self: &mut Room<M>(count), p: Option<u64>, b, i: u64) {
+    fn fetch(self: &mut Room<M, count>, p: Option<u64>, b, i: u64) {
         match p {
             None => {},
             Some(p) => {
-                self.mover.back(b, i, p);
+                let moved := M.back(self.mover, self.pages.words, b, i, p);
+                self.mover := moved.fst;
+                self.pages.become(moved.snd, M.long_back(_, _, _, _, _));
                 self.pages.put_away(p, false);
                 self.pages.give(512 * p, 512);
             }
@@ -182,14 +191,14 @@ namespace Room<M: Mover>({ count: u64 }) {
 
     // The `k` pages of the place `b` come back, each to a page that is elsewhere. It doesn't
     // matter which: they are all the same but for what they hold.
-    fn bring_back(self: &mut Room<M>(count), b, k: u64) {
+    fn bring_back(self: &mut Room<M, count>, b, k: u64) {
         for i in k {
             self.fetch(self.pages.some_away, b, i);
         }
     }
 
     // A block of `k` pages, from pages that lie apart.
-    fn gather(self: &mut Room<M>(count), k: u64) → Option<u64> {
+    fn gather(self: &mut Room<M, count>, k: u64) → Option<u64> {
         if k <= self.pages.count_free() && self.pages.count_away() + k <= M.most {
             let b := self.mover.place(k);
             self.send_out(b, k);
@@ -198,7 +207,7 @@ namespace Room<M: Mover>({ count: u64 }) {
     }
 
     // A block of `k` pages: those from `p` on, if they are free.
-    fn take_pages(self: &mut Room<M>(count), p: Option<u64>, k: u64) → Option<u64> {
+    fn take_pages(self: &mut Room<M, count>, p: Option<u64>, k: u64) → Option<u64> {
         match p {
             Some(p) => {
                 self.pages.take_run(p, k);
@@ -209,14 +218,14 @@ namespace Room<M: Mover>({ count: u64 }) {
     }
 
     // `n` words that nobody has, or `None`.
-    fn take(self: &mut Room<M>(count), n: u64) → Option<u64> {
+    fn take(self: &mut Room<M, count>, n: u64) → Option<u64> {
         if n <= 512 { self.pages.take(n) } else {
             if n <= 512 * count { self.take_pages(self.pages.run(whole_pages(n)), whole_pages(n)) } else { None }
         }
     }
 
     // Give back the `n` words at `b`.
-    fn give(self: &mut Room<M>(count), b, n: u64) {
+    fn give(self: &mut Room<M, count>, b, n: u64) {
         if n <= 512 {
             self.pages.give(b, n);
         } else {

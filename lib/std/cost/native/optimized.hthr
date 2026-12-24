@@ -1,0 +1,44 @@
+// How long insertion sort takes after the optimizer.
+//
+// The reader's code takes at most `(17 * n + 10) * n + 1` operations (examples.hthr). The
+// optimizer's code takes at most `(9 * n + 8) * n + 1`: it computes `i - k` and loads each of
+// the two bytes once, where the program asks for them twice. And it drops the comparisons that
+// only say what the source proves. Its inner loop is
+//
+//     to, k := to, 0
+//     repeat
+//         a := k < i
+//         if a
+//             d := i - k;  x := to[d];  e := d - 1;  y := to[e];  b := x < y
+//             if b { to[d] := y;  to[e] := x;  k := k + 1 }  or else leave with to
+//         or else leave with to
+//
+//
+// The proof is the same line for both, since it is about any code. The kernel runs the optimizer
+// when it compares the two bounds.
+import self::bill;
+import self::function;
+import self::loops;
+import self::time;
+import std::core;
+import std::core::loop;
+import std::num;
+import std::num::facts;
+import std::word;
+import native::code::{ Native::Code, Native::Does };
+import native::examples::sort;
+import native::native;
+import native::op;
+import native::optimize::program;
+import native::optimize::standard;
+import native::optimize::tools;
+import native::program;
+import native::scope;
+import native::table;
+import native::value;
+
+namespace Native {
+    fn NativeCode::better({ A: Sort }, { f: A }, n: NativeCode(A, f)) → Body(n.routine) { Optimize::improved_code(Optimize::usual_tools(usual_rules), n.routine)(n.code) }
+
+    theorem sort_better_time: sort_native.code_time_le(operations, sort_native.better(), λ xs n _ => (9 * n.toNat() + 8) * n.toNat() + 1) { sort_native.code_time_counted(Refl()) }
+}

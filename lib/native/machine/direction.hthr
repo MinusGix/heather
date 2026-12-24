@@ -1,0 +1,65 @@
+// The direction flag, DF. It says which way `rep movsb` and the other string instructions go.
+// C expects that it's clear at each return if it was at the call. No instruction of ours sets
+// it, whatever flags it leaves undefined.
+// docs/native/compiler-design.md, section 10, "The direction flag", explains it.
+import std::core;
+import std::num::nat;
+import x86::Arith::Scalar;
+import x86::Base::Bits;
+import x86::Config::ChipResult;
+import x86::Insn::General::Arithmetic;
+import x86::Insn::General::FlagChange;
+import x86::Insn::General::Shift;
+import x86::State::Control;
+import x86::Std::BitVec;
+import x86::Syntax::General;
+import x86::Syntax::Instr;
+import x86::Thread::Act;
+import x86::Thread::Flags;
+import x86::Thread::View;
+
+namespace Native {
+    fn Keeps_up(g: Flags → Flags) → Sort { (f: Flags) → (g(f)).df = f.df }
+
+    // `cld`.
+    fn clear_up → Instr { Instr::flag(FlagInstr::cld) }
+
+    fn going_up(v: View) → View { v with { flags = v.flags with { df = false } } }
+
+    // What a change sets, without the flags that it leaves undefined.
+    fn sets(c: FlagChange) → Flags → Flags {
+        match c {
+            exact(set) => set,
+            leaving(set, _, _, _, _) => set
+        }
+    }
+
+    // DF is never one of the undefined flags.
+    theorem changed_up(given: Flags, c: FlagChange, h: Keeps_up(sets(c))): Keeps_up(Act::effected(given, c, FlagEffect::set)) {
+        match c generalizing (h) {
+            exact(_) => h,
+            leaving(set, xs, _, _, _) => λ f => chain(Flags::undefined_df(given, xs, set(f)), h(f))
+        }
+    }
+
+    theorem alu_up({ n: Nat }, a, b, x: Bits(n), o: AluOp): Keeps_up(sets(AluOp::flags(a, b, x, o))) {
+        λ f => match o {
+            _ => Refl()
+        }
+    }
+
+    theorem rotate_up({ n: Nat }, chip: ChipResult, a, x: Bits(n), k: Nat, carry: Bool): Keeps_up(sets(Shift::rotateFlags(chip, a, x, k, carry))) {
+        match beq(k, 1) {
+            true => λ f => Refl(),
+            false => λ f => Refl()
+        }
+    }
+
+    theorem shift_up({ n: Nat }, a, x: Bits(n), k: Nat, carry, direct, loose: Bool, o: ShiftOp): Keeps_up(sets(ShiftOp::flags(a, x, k, carry, direct, loose, o))) {
+        λ f => match o {
+            rol => rotate_up(_, a, x, k, carry, f),
+            ror => rotate_up(_, a, x, k, carry, f),
+            _ => Refl()
+        }
+    }
+}

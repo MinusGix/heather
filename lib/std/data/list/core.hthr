@@ -2,3 +2,9 @@ inductive List<A> {
     Nil,
     Cons(head: A, tail: List<A>)
 }
+
+// `[a, b, c]` is a list. Where a `C` is expected, an instance of this says how
+// that is made from the list.
+class Operator::FromList.[u]<C: Sort(u), A: Sort>: Sort(u) {
+    from_list: List<A> → C
+}

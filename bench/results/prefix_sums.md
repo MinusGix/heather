@@ -1,7 +1,7 @@
 # prefix_sums: a total that is also stored in each round
 
-2026-12-24 15:44 UTC, commit 9df89c43d  
-Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
+2026-12-24 14:16 UTC, commit 53cc62933  
+Intel(R) Xeon(R) Processor @ 2.80GHz, family 6 model 85, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
 As fast as gcc -O2, with one loop for the buffer and the total. The load is an instruction of its own, and gcc adds the word straight from memory.
@@ -10,11 +10,11 @@ Cycles for one word: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 4,096 | 1.00 (1.00) | 0.99 (1.00) | 0.95 (1.00) | 0.94 (1.00) |
-| 131,072 | 0.98 (0.98) | 0.93 (0.98) | 0.93 (0.98) | 0.85 (0.98) |
-| 4,194,304 | 1.16 (1.28) | 1.18 (2.05) | 1.23 (3.56) | 1.21 (1.39) |
-| instructions | 6.05 | 5.02 | 5.02 | 2.44 |
-| bytes of code | 77 | 31 | 31 | 127 |
+| 4,096 | 1.55 (2.03) | 1.42 (1.97) | 1.42 (1.43) | 0.97 (1.00) |
+| 131,072 | 1.54 (2.51) | 1.43 (1.43) | 1.43 (1.43) | 0.98 (1.11) |
+| 4,194,304 | 2.19 (3.28) | 2.00 (2.55) | 1.93 (2.37) | 1.68 (2.34) |
+| instructions | 6.06 | 5.02 | 5.02 | 2.44 |
+| bytes of code | 78 | 31 | 31 | 127 |
 
 ## Heather
 
@@ -77,11 +77,12 @@ L4:
        ·  setbe al
        ·  ret
 a call starts here:
+       ·  cld
        ·  call L4
        ·  cmp eax,0x0
        ·  jne L1
           ud2
-          nop DWORD PTR [rax]
+          xchg ax,ax
 ```
 
-`instructions` in bench/programs.toml is 6.05 for this machine code.
+`instructions` in bench/programs.toml is 6.06 for this machine code.

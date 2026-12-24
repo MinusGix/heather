@@ -366,11 +366,8 @@ impl Elab<'_, '_> {
         Err(err(format!("rw can't change `{from}` to `{to}` in `{stuck}`: no theorem says that this respects `≈`. One that does can be added with `register rw name;`")).at(first.span))
     }
 
-    /// The equation of a function with `decreases`, whose body isn't of use. It
-    /// is published right after the function and what the two agree on.
-    fn own_equation(&self, id: u32) -> Option<u32> {
-        self.module.declared_name(id + 1).filter(|n| n.ends_with("#agrees")).map(|_| id + 2)
-    }
+    /// The equation of a function with `decreases`, whose body isn't of use.
+    fn own_equation(&self, id: u32) -> Option<u32> { self.module.equations.get(&id).copied() }
 
     /// `x` with the body of a function in the place of each call that can take
     /// a step. A recursive function can if it knows what it takes apart.
@@ -698,16 +695,20 @@ impl Elab<'_, '_> {
     }
 
     /// The `Setoid` whose `≈` this is.
-    fn setoid_of(&mut self, relation: Local) -> Result<(Local, Local)> {
+    pub(super) fn setoid_of(&mut self, relation: Local) -> Result<(Local, Local)> {
         let ty = self.neutral_type(relation, 0)?;
         let ty = self.a.whnf(self.module, ty, 0)?;
         let S::Pi(carrier, _) = self.a.get(ty) else { return Err(err("rw expected a relation")) };
         let (_, ty) = self.law_at((CLASSES, "Setoid::same_of_eq"), carrier)?;
         let S::Pi(class, _) = self.a.get(ty) else { return Err(err("rw: the laws of `≈`")) };
-        if let Ok(found) = self.algebra_instance(class) {
-            let setoid = (found, self.a.zonk(class)?);
-            let own = self.class_field(setoid, "same")?.0;
-            if self.same(own, relation)? { return Ok(setoid) }
+        match self.algebra_instance(class) {
+            Ok(found) => {
+                let setoid = (found, self.a.zonk(class)?);
+                let own = self.class_field(setoid, "same")?.0;
+                if self.same(own, relation)? { return Ok(setoid) }
+            }
+            Err(e) if e.is_resource_error() => return Err(e),
+            Err(_) => {}
         }
         let text = self.format_local(relation, self.ctx.len());
         Err(err(format!("rw works along `=` and `≈`, and `{text}` is neither")))

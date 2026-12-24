@@ -1,0 +1,151 @@
+// Several values that come into scope at once: those of a label, and the parameters of a routine.
+import std::core;
+import std::core::bool::{ impossible_ft, impossible_tf };
+import std::num::nat;
+import std::num::nat::{ same };
+import std::data::list::list;
+import native::table;
+import native::value;
+import native::scope;
+import native::owning::rules;
+import native::owning::things;
+import native::owning::op;
+import native::owning::outline;
+import self::rules_right;
+import self::things_right;
+import self::seen_as_tree;
+import self::shown;
+import self::words_drawn;
+import self::steps_drawn;
+import self::copies_drawn;
+import self::arrives;
+
+namespace Native {
+    namespace Owning {
+        namespace Outline {
+            // Where `n` is, when there are values before `size`, one there, and more behind.
+            inductive Seat(size, n: Nat): Nat → Sort {
+                before(low: n < size): Seat(size, n, n - size),
+                here(is_: n == size): Seat(size, n, 0),
+                behind(i: Nat, is_: n == size + Succ(i)): Seat(size, n, Succ(i))
+            }
+
+            theorem seat_here(size: Nat): size - size == 0 { by omega }
+
+            theorem seat_behind(size, i: Nat): size + i - size == i { by omega }
+
+            theorem behind_is(size, n: Nat, high: size <= n, no: n == size → Empty): n == size + Succ(n - size - 1) {
+                match below_or_ge(size, n) {
+                    Inl(_) => by omega,
+                    Inr(_) => false_elim(no(by omega))
+                }
+            }
+
+            theorem seat(size, n: Nat): Seat(size, n, n - size) {
+                match below_or_ge(n, size) {
+                    Inl(low) => Seat::before(low),
+                    Inr(high) => Places::by_reg(n, size, |_: Bool| Seat(size, n, n - size), |e| Places::along(Seat(size, n), flip(chain(Places::mapped(|n: Nat| n - size, e), seat_here(size))), Seat::here(e)), |no| {
+                        let e = behind_is(size, n, high, no);
+                        Places::along(Seat(size, n), flip(chain(Places::mapped(|n: Nat| n - size, e), seat_behind(size, _))), Seat::behind(_, e))
+                    })
+                }
+            }
+
+            theorem up_low({ n, size: Nat }, h: n < size): n < size + 1 { by omega }
+
+            theorem at_low({ n, size: Nat }, h: n == size): n < size + 1 { by omega }
+
+            theorem same_low(size: Nat): size < size + 1 { by omega }
+
+            theorem one_behind(size, i: Nat): size + Succ(i) == size + 1 + i { by omega }
+
+            theorem just_above(size, n: Nat, high: size <= n): size < Succ(n) { by omega }
+
+            theorem pushed_next({ ts: Scope() }, { t: Ty }, e: Env(ts), v: Val(t)): Next(held(e), held(push(e, v)), ts.size, Value::mk(t, v)) {
+                have size: e.vals.size == ts.size := env_size(e);
+                Next::mk(|n, low| Table::get_older(e.vals, Value::mk(t, v), n, eq_subst_l(|m: Nat| n < m, size, low)), get_pushed(e, v), |n, high| Table::get_above(Table::push(e.vals, Value::mk(t, v)), n, eq_subst_l(|m: Nat| m + 1 <= n, size, high)))
+            }
+
+            // ## Values
+            theorem held_pushed(us: List<Ty>): (ts: Scope()) → (e: Env(ts)) → (vs: Vals(us)) → (n: Nat) → held(push_vals(us)(ts, e, vs))(n) == entered(held(e), ts.size, us, vs)(n) {
+                match us {
+                    Nil => |ts, e, vs, n| match below_or_ge(n, ts.size) {
+                        Inl(low) => flip(entered_low(held(e), ts.size, Nil, vs, n, low)),
+                        Inr(high) => chain(Table::get_above(e.vals, n, eq_subst_l(|m: Nat| m <= n, env_size(e), high)), flip(Places::side_false(leb(Succ(n), ts.size), held(e)(n), None, leb_false(_, _, just_above(ts.size, n, high)))))
+                    },
+                    Cons(u, us) with (ih) => |ts, e, vs, n| {
+                        let f = push(e, vs.fst);
+                        have later := ih(Table::push(ts, u), f, vs.snd, n);
+                        let x = pushed_next(e, vs.fst);
+                        match seat(ts.size, n) {
+                            before(low) => chain(later, chain(entered_low(held(f), ts.size + 1, us, vs.snd, n, up_low(low)), chain(x.older(n, low), flip(entered_low(held(e), ts.size, Cons(u, us), vs, n, low))))),
+                            here(is_) => {
+                                rw(is_) in later;
+                                rw(is_);
+                                chain(later, chain(entered_low(held(f), ts.size + 1, us, vs.snd, ts.size, same_low(ts.size)), chain(x.newest, flip(chain(Places::mapped(entered(held(e), ts.size, Cons(u, us), vs), flip(at_first(ts.size))), entered_at(held(e), ts.size, Cons(u, us), vs, 0))))))
+                            },
+                            behind(i, is_) => {
+                                rw(is_) in later;
+                                rw(is_);
+                                chain(later, chain(Places::mapped(entered(held(f), ts.size + 1, us, vs.snd), one_behind(ts.size, i)), chain(entered_at(held(f), ts.size + 1, us, vs.snd, i), flip(entered_at(held(e), ts.size, Cons(u, us), vs, Succ(i))))))
+                            }
+                        }
+                    }
+                }
+            }
+
+            // ## What is known of them
+            fn is_or_other(o: Option<Is>) → Is {
+                match o {
+                    None => Is::other,
+                    Some(x) => x
+                }
+            }
+
+            fn is_in(t: Table<Is>, xs: List<Is>, n: Nat) → Is { Places::on_side(leb(Succ(n), t.size), is_or_other(Table::get(t, n)), Places::at_or(xs, Is::other)(n - t.size)) }
+
+            theorem is_low(t: Table<Is>, xs: List<Is>, n: Nat, low: n < t.size): is_in(t, xs, n) == is_or_other(Table::get(t, n)) { Places::side_true(leb(Succ(n), t.size), _, _, leb_true(_, _, low)) }
+
+            theorem is_behind(t: Table<Is>, xs: List<Is>, i: Nat): is_in(t, xs, t.size + i) == Places::at_or(xs, Is::other)(i) { chain(Places::side_false(leb(Succ(t.size + i), t.size), _, _, leb_false(_, _, just_past(t.size, i))), Places::mapped(Places::at_or(xs, Is::other), off_by(t.size, i))) }
+
+            theorem is_pushed(xs: List<Is>): (t: Table<Is>) → (n: Nat) → is_or_other(Table::get(push_is(t, xs), n)) == is_in(t, xs, n) {
+                match xs {
+                    Nil => |t, n| match below_or_ge(n, t.size) {
+                        Inl(low) => flip(is_low(t, Nil, n, low)),
+                        Inr(high) => chain(Places::mapped(is_or_other, Table::get_above(t, n, high)), flip(Places::side_false(leb(Succ(n), t.size), _, _, leb_false(_, _, just_above(t.size, n, high)))))
+                    },
+                    Cons(x, xs) with (ih) => |t, n| {
+                        have later := ih(Table::push(t, x), n);
+                        match seat(t.size, n) {
+                            before(low) => chain(later, chain(is_low(Table::push(t, x), xs, n, up_low(low)), chain(Places::mapped(is_or_other, Table::get_older(t, x, n, low)), flip(is_low(t, Cons(x, xs), n, low))))),
+                            here(is_) => {
+                                rw(is_) in later;
+                                rw(is_);
+                                chain(later, chain(is_low(Table::push(t, x), xs, t.size, same_low(t.size)), chain(Places::mapped(is_or_other, Table::get_newest(t, x)), flip(chain(Places::mapped(is_in(t, Cons(x, xs)), flip(at_first(t.size))), is_behind(t, Cons(x, xs), 0))))))
+                            },
+                            behind(i, is_) => {
+                                rw(is_) in later;
+                                rw(is_);
+                                chain(later, chain(Places::mapped(is_in(Table::push(t, x), xs), one_behind(t.size, i)), chain(is_behind(Table::push(t, x), xs, i), flip(is_behind(t, Cons(x, xs), Succ(i))))))
+                            }
+                        }
+                    }
+                }
+            }
+
+            theorem pushed_size(xs: List<Is>): (t: Table<Is>) → (push_is(t, xs)).size == t.size + len(xs) {
+                match xs {
+                    Nil => |t| flip(at_first(t.size)),
+                    Cons(x, xs) with (ih) => |t| chain(ih(Table::push(t, x)), flip(one_behind(t.size, len(xs))))
+                }
+            }
+
+            theorem scope_size(us: List<Ty>): (ts: Scope()) → (Table::push_all(us)(ts)).size == ts.size + len(us) {
+                match us {
+                    Nil => |ts| flip(at_first(ts.size)),
+                    Cons(u, us) with (ih) => |ts| chain(ih(Table::push(ts, u)), flip(one_behind(ts.size, len(us))))
+                }
+            }
+        }
+    }
+}

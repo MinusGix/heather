@@ -2,7 +2,7 @@
 //! either side broaden the search. Always recheck under a solver mark.
 use heather_k1::hash::HashSet;
 use super::*;
-use std::{cell::{Cell, RefCell}, collections::BinaryHeap};
+use std::{cell::{Cell, RefCell}, cmp::Reverse, collections::BinaryHeap};
 
 #[derive(Clone, Copy, Debug, Hash, Eq, PartialEq)]
 pub(super) enum Head {
@@ -14,6 +14,8 @@ pub(super) enum Head {
 type Key = Vec<Head>;
 /// How large a term is as it is written, and how many different parts it has.
 type Size = (usize, usize);
+/// The declaration, its parameters, its priority, and how many heads it names.
+type Entry = (u32, Vec<Mode>, i32, u8);
 #[derive(Clone, Default)]
 struct Branch {
     edges: HashMap<Head, u32>,
@@ -22,8 +24,7 @@ struct Branch {
 #[derive(Clone, Default)]
 pub(super) struct Trie {
     nodes: Vec<Branch>,
-    // (decl_id, modes, priority, specificity)
-    entries: Vec<(u32, Vec<Mode>, i32, u8)>,
+    entries: Vec<Entry>,
 }
 impl Trie {
     pub fn insert(&mut self, key: Key, id: u32, modes: Vec<Mode>) -> (i32, u8) {
@@ -48,7 +49,7 @@ impl Trie {
     }
     pub fn ids(&self) -> impl Iterator<Item = u32> { self.entries.iter().map(|e| e.0) }
 
-    pub(super) fn candidates(&self, key: Key) -> impl Iterator<Item = &(u32, Vec<Mode>, i32, u8)> {
+    pub(super) fn candidates(&self, key: Key) -> impl Iterator<Item = &Entry> {
         let mut frontier: Vec<u32> = (0..u32::from(!self.nodes.is_empty())).collect();
         let mut next = vec![];
         for h in key {
@@ -79,6 +80,40 @@ impl Trie {
     }
 }
 impl Module {
+    /// What a search tries, in this order: what this module declares, and then
+    /// the most special first. Of those, the youngest module and its last one.
+    fn candidates(&self, key: Key) -> Vec<&Entry> {
+        let mut found: Vec<_> = self.instances.candidates(key).filter(|x| self.knows(x.0)).collect();
+        if found.len() > 1 { found.sort_by_cached_key(|x| (!self.names.own(x.0), Reverse((x.2, x.3, self.names.age(self.names.origin(x.0).unwrap_or_default()))))); }
+        found
+    }
+
+    /// The modules that these instances are from.
+    fn homes(&self, ids: &[u32]) -> Vec<&str> {
+        let mut found: Vec<_> = ids.iter().map(|&id| self.names.origin(id).unwrap_or_default()).collect();
+        found.sort_unstable();
+        found.dedup();
+        found
+    }
+
+    /// Whether whoever imports the ones has the others too, if they have all that
+    /// the type is `about`. Then no import can come between them.
+    fn come_together(&self, about: &[&str], a: &[&str], b: &[&str]) -> bool {
+        let brings = |x: &[&str], y: &[&str]| y.iter().all(|m| self.names.brings(x, m) || self.names.brings(about, m));
+        brings(a, b) && brings(b, a)
+    }
+
+    /// Whether whoever has the ones has the others too.
+    pub(super) fn bring(&self, ids: &[u32], others: &[u32]) -> bool {
+        let homes = self.homes(ids);
+        self.homes(others).iter().all(|m| self.names.brings(&homes, m))
+    }
+
+    /// How old something is that is made of these instances.
+    pub(super) fn age_of(&self, ids: &[u32]) -> (usize, &str) {
+        self.homes(ids).into_iter().map(|m| self.names.age(m)).max().unwrap_or_default()
+    }
+
     /// Whether this takes a class instance to the one of a parent.
     fn is_part(&self, id: u32) -> bool {
         self.observations.get(&id).is_some_and(|&(of, _)| {
@@ -108,6 +143,20 @@ impl Arena {
         }
         Ok(key)
     }
+    /// The declarations that a term names.
+    pub(super) fn mentioned(&mut self, t: E) -> Result<Vec<u32>> {
+        let (mut todo, mut seen, mut found) = (vec![t], HashSet::default(), vec![]);
+        while let Some(e) = todo.pop() {
+            let e = self.solved(e);
+            if !seen.insert(e) { continue }
+            self.tick(0)?;
+            let node = self.get(e);
+            if let Global(id, _) = node { found.push(id); }
+            node.map(|child, _| { todo.push(child); Ok(child) })?;
+        }
+        Ok(found)
+    }
+
     /// Whether a class says nothing about the type that it should be for: `Compare<?>`.
     fn is_vague(&mut self, module: &Module, t: E) -> Result<bool> {
         let t = self.zonk(t)?;
@@ -184,8 +233,91 @@ pub(super) struct Goal {
 impl Elab<'_, '_> {
     // Tactic and operator lookup is immediate. Keep unrelated implicit
     // arguments in the pending queue until ordinary elaboration resolves them.
-    pub(super) fn algebra_instance(&mut self, ty: E) -> Result<E> {
-        Search::new(self.ctx, &self.locals).run(self.module, self.a, ty)
+    pub(super) fn algebra_instance(&mut self, ty: E) -> Result<E> { self.instance_from(ty).map(|found| found.0) }
+
+    /// The same, with the instances that it is made of.
+    pub(super) fn instance_from(&mut self, ty: E) -> Result<(E, Vec<u32>)> {
+        let mut alike = vec![];
+        loop {
+            let mark = self.a.mark();
+            let mut search = Search::new(self.ctx, &self.locals);
+            search.alike = &alike;
+            let found = search.run(self.module, self.a, ty);
+            let (used, conflict) = (search.used.into_inner(), search.conflict.into_inner());
+            let Some(Conflict { class, ids, terms }) = conflict else { return found.map(|x| (x, used)) };
+            if let Some([x, y]) = terms && self.differ_in_proofs(class, x, y, 0)? {
+                self.a.rollback(mark);
+                alike.push(ids);
+                continue
+            }
+            let shown = self.format_local(class, self.ctx.len());
+            let [first, second] = ids.map(|id| self.instance_name(id));
+            return Err(two_meanings(match terms {
+                Some(_) => format!("two instances of `{shown}` fit here, {first} and {second}, and they aren't equal by computing. To choose one, declare an instance in this file"),
+                None => format!("two instances fit here, {first} and {second}, because nothing says yet which type is meant in `{shown}`. Write the type"),
+            }))
+        }
+    }
+
+    /// An instance and the module that it is from.
+    pub(super) fn instance_name(&self, id: u32) -> String {
+        let name = self.module.global_name(id);
+        let name = if name.starts_with(['$', '#']) { "one".into() } else { format!("`{name}`") };
+        match self.module.origin(id) {
+            Some(home) if !self.module.names.own(id) => format!("{name} from `{home}`"),
+            _ => format!("{name} from this file"),
+        }
+    }
+
+    /// Whether two instances of a class do the same, and only prove their laws
+    /// in different ways.
+    fn differ_in_proofs(&mut self, class: E, x: E, y: E, d: usize) -> Result<bool> {
+        self.a.tick(d)?;
+        if self.a.equal_within(self.module, x, y) || self.only_proves(class, &mut vec![], d)? { return Ok(true) }
+        let class = self.a.whnf(self.module, class, d)?;
+        let (Global(id, ls), args) = self.a.head_args(class) else { return Ok(false) };
+        if !self.module.families.get(&id).is_some_and(|f| f.class) { return Ok(false) }
+        let mut parts = [x, y];
+        for x in &mut parts { *x = self.a.whnf(self.module, *x, d)?; }
+        let [(f, xs), (g, ys)] = parts.map(|x| self.a.head_args(x));
+        let Global(ctor, _) = f else { return Ok(false) };
+        if self.module.built_by(ctor) != Some(id) || !matches!(g, Global(c, _) if c == ctor) || xs.len() != ys.len() { return Ok(false) }
+        let mut rest = self.a.fields(self.module, ctor, ls, &args)?;
+        for (&x, &y) in xs[args.len()..].iter().zip(&ys[args.len()..]) {
+            let Pi(field, next) = self.a.get(rest) else { return Ok(false) };
+            if !self.differ_in_proofs(field, x, y, d + 1)? { return Ok(false) }
+            rest = self.a.sub(next, x)?;
+        }
+        Ok(true)
+    }
+
+    /// Whether a type has nothing but laws, so that its values do nothing. An
+    /// `∨` says which side holds, so that isn't one.
+    fn only_proves(&mut self, ty: E, seen: &mut Vec<u32>, d: usize) -> Result<bool> {
+        self.a.tick(d)?;
+        let orders = self.orders();
+        let ty = self.a.expose(self.module, ty, &|id| orders.contains(&id), d)?;
+        let (head, args) = self.a.head_args(ty);
+        Ok(match head {
+            Id(..) | SEq(..) | Empty(_) | Unit(_) | Squash(_) => true,
+            Pi(_, rest) => self.only_proves(rest, seen, d + 1)?,
+            Global(id, _) if orders.contains(&id) => true,
+            Global(id, ls) => {
+                let Some(f) = self.module.families.get(&id) else { return Ok(false) };
+                let ctors: Vec<_> = f.constructors().collect();
+                let [ctor] = ctors[..] else { return Ok(false) };
+                if f.co || seen.contains(&id) { return Ok(false) }
+                let mut rest = self.a.fields(self.module, ctor, ls, &args[..args.len().min(f.params.len())])?;
+                seen.push(id);
+                while let Pi(field, next) = self.a.get(rest) {
+                    if !self.only_proves(field, seen, d + 1)? { return Ok(false) }
+                    rest = next;
+                }
+                seen.pop();
+                true
+            }
+            _ => false,
+        })
     }
 
     /// The next of the `ways` to decide something. There may be no more.
@@ -216,13 +348,10 @@ impl Elab<'_, '_> {
         Ok(hole)
     }
     /// Nothing gives what `goal` asks for, or it was too deep to tell.
-    fn no_instance(&mut self, goal: Goal, deep: bool) -> Box<Error> {
+    fn no_instance(&mut self, goal: &mut Goal, deep: bool) -> Box<Error> {
         let ty = self.a.zonk(goal.ty).unwrap_or(goal.ty);
         let counts = self.a.head_args(ty).1.first() == Some(&E::NAT);
-        let mut ctx = goal.ctx;
-        std::mem::swap(self.ctx, &mut ctx);
-        let shown = self.format_local(ty, self.ctx.len());
-        std::mem::swap(self.ctx, &mut ctx);
+        let shown = self.in_scope(goal, |el| el.format_local(ty, el.ctx.len()));
         let mut text = if deep { format!("no instance of `{shown}` was found: {DEEP}") } else { format!("there is no instance of `{shown}`") };
         if counts && let Some((_, Some(number))) = goal.call && let X::Nat(n) = self.ast[number].kind {
             let n = self.ast[n];
@@ -236,6 +365,18 @@ impl Elab<'_, '_> {
         let error = tactics::err(text);
         if let Some((h, _)) = goal.call { error.at(self.ast[h].span) } else { error }
     }
+    /// Do something in the scope of a goal.
+    fn in_scope<T>(&mut self, goal: &mut Goal, run: impl FnOnce(&mut Self) -> T) -> T {
+        let mut swap = |el: &mut Self| {
+            std::mem::swap(el.ctx, &mut goal.ctx);
+            std::mem::swap(&mut el.locals, &mut goal.locals);
+        };
+        swap(self);
+        let result = run(self);
+        swap(self);
+        result
+    }
+
     pub fn implicit(&mut self, ty: E) -> Result<E> {
         let term = self.a.fresh(self.ctx, ty)?;
         if let Sort(level) = self.a.get(ty) && (level != 0 || self.a.levels.any()) {
@@ -280,6 +421,26 @@ impl Elab<'_, '_> {
     /// The instances that aren't found yet.
     pub(super) fn waiting_instances(&self) -> HashSet<E> { self.pending.iter().map(|goal| goal.hole).collect() }
 
+    /// Take out the instances that a tactic for `goal` has nothing to do with. In
+    /// `xs[0] + ys[0]`, a proof that `0` is in range runs before anything says
+    /// which `+` this is, and mustn't choose one.
+    pub(super) fn set_aside(&mut self, goal: E) -> Result<(Vec<Goal>, Vec<InferredType>)> {
+        let (mut known, mut vague) = (vec![], vec![]);
+        for goal in std::mem::take(&mut self.pending) {
+            if self.a.is_vague(self.module, goal.ty)? { vague.push(goal) } else { known.push(goal) }
+        }
+        self.pending = known;
+        if vague.is_empty() { return Ok(Default::default()) }
+        let inferred = std::mem::take(&mut self.inferred);
+        self.resolve()?;
+        let mut open = self.a.unsolved(goal)?;
+        for i in 0..self.ctx.len() { open += self.a.unsolved(self.ctx[i].1)?; }
+        for i in 0..self.lets.len() { open += self.a.unsolved(self.lets[i].3)?; }
+        if open == 0 { return Ok((vague, inferred)) }
+        (self.pending, self.inferred) = (vague, inferred);
+        Ok(Default::default())
+    }
+
     /// Find the instances for the arguments of a tactic that takes rules, all
     /// but those in `outer`. One whose type isn't known stays a
     /// hole, and each use of the rule tells which it is.
@@ -301,11 +462,12 @@ impl Elab<'_, '_> {
         while let Some(goal) = goals.front() {
             // What waited for the others can tell which class this is.
             if !found.is_empty() && self.a.unsolved(goal.ty)? != 0 { self.a.fill(self.module, &std::mem::take(&mut found))?; }
-            let Some(goal) = self.a.next_known(&mut goals, |g| g.ty)? else { break };
-            match Search::new(&goal.ctx, &goal.locals).run(self.module, self.a, goal.ty) {
+            let Some(mut goal) = self.a.next_known(&mut goals, |g| g.ty)? else { break };
+            let ty = goal.ty;
+            match self.in_scope(&mut goal, |el| el.algebra_instance(ty)) {
                 Ok(value) => found.push((goal.hole, value)),
-                Err(e) if e.message == NONE || e.message == DEEP => return Err(self.no_instance(goal, e.message == DEEP)),
-                Err(e) => return Err(e),
+                Err(e) if e.message == NONE || e.message == DEEP => return Err(self.no_instance(&mut goal, e.message == DEEP)),
+                Err(e) => return Err(match goal.call { Some((h, _)) => e.at(self.ast[h].span), None => e }),
             }
         }
         self.a.fill(self.module, &found)?;
@@ -321,10 +483,16 @@ impl Elab<'_, '_> {
         Ok(())
     }
 }
-const NONE: &str = "no instance";
+pub(super) const NONE: &str = "no instance";
 /// How many instances may need one another in a row.
 const DEPTH: usize = 24;
 pub(super) const DEEP: &str = "the search stops after 24 instances that need one another";
+const TWO: &str = "this has two meanings";
+
+/// Something has two meanings that differ. Nothing else is tried after this:
+/// a line would then mean something new because of an import, without a word.
+pub(super) fn two_meanings(message: String) -> Box<Error> { Box::new(Error { message, resource: true, ..TWO.into() }) }
+
 struct Search<'a> {
     ctx: &'a [(Option<SymId>, E)],
     locals: &'a [usize],
@@ -332,6 +500,13 @@ struct Search<'a> {
     deep: Cell<bool>,
     /// If it isn't enough to find one instance.
     ways: Option<&'a RefCell<Ways>>,
+    /// The instances in what it has found so far.
+    used: RefCell<Vec<u32>>,
+    /// Whether it only looks for what else would fit.
+    asking: Cell<bool>,
+    /// Instances that differ in their proofs alone.
+    alike: &'a [[u32; 2]],
+    conflict: Cell<Option<Conflict>>,
 }
 
 /// All ways to decide some propositions, one after another. Which one comes first
@@ -394,13 +569,39 @@ impl Ways {
         if let Some(c) = self.open.last_mut() { c.taken.truncate(taken); }
     }
 }
+/// Two instances that fit and differ. Without the terms, they would say
+/// different things about a type that isn't known.
+#[derive(Clone, Copy)]
+struct Conflict { class: E, ids: [u32; 2], terms: Option<[E; 2]> }
+
+/// The searches that a search is part of, each with its class and its size.
+type Path = Vec<(Head, Size, E)>;
+
 impl<'a> Search<'a> {
-    fn new(ctx: &'a [(Option<SymId>, E)], locals: &'a [usize]) -> Self { Self { ctx, locals, deep: Cell::new(false), ways: None } }
+    fn new(ctx: &'a [(Option<SymId>, E)], locals: &'a [usize]) -> Self {
+        Self { ctx, locals, deep: Cell::new(false), ways: None, used: RefCell::default(), asking: Cell::new(false), alike: &[], conflict: Cell::new(None) }
+    }
 
     fn run(&self, module: &Module, a: &mut Arena, ty: E) -> Result<E> {
         let found = self.search(module, a, ty, &mut vec![], &mut HashSet::default(), &mut false);
         if self.deep.get() && found.as_ref().is_err_and(|e| e.message == NONE) { return Err(DEEP.into()) }
         found
+    }
+
+    /// What decides whether instance `id` fits: the type, and the instances in
+    /// scope. Only for a type without variables and holes, since for others it
+    /// also matters what those are.
+    fn question(&self, a: &mut Arena, ty: E, id: u32) -> Result<Option<Vec<u64>>> {
+        if !a.is_closed(ty) || a.unsolved(ty)? != 0 { return Ok(None) }
+        let Some(mut question) = a.pattern_key(ty) else { return Ok(None) };
+        question.push(id as u64);
+        for &i in self.locals {
+            let ty = a.zonk(self.ctx[i].1)?;
+            let Some(key) = a.pattern_key(ty) else { return Ok(None) };
+            question.push(key.len() as u64);
+            question.extend(key);
+        }
+        Ok(Some(question))
     }
 
     /// A class at its type, with holes for the instances that it needs.
@@ -419,12 +620,14 @@ impl<'a> Search<'a> {
         a.apply(head, &args).map(Some)
     }
 
+    fn start(&self) -> Option<usize> { self.ways.and_then(|ways| ways.borrow().start()) }
+
     /// The candidates for a goal, the best one first. With `ways`, those of the
     /// library come first, and before those the ones of `std::core` and of the
     /// modules that declare what the goal is about. So an import can't get ahead
     /// of an instance that was always there.
-    fn candidates<'m>(&self, module: &'m Module, a: &Arena, ty: E, key: Key) -> Vec<&'m (u32, Vec<Mode>, i32, u8)> {
-        let mut found: Vec<_> = module.instances.candidates(key).filter(|x| module.knows(x.0)).collect();
+    fn candidates<'m>(&self, module: &'m Module, a: &Arena, ty: E, key: Key) -> Vec<&'m Entry> {
+        let mut found = module.candidates(key);
         if self.ways.is_none() { return found }
         let (mut homes, mut todo) = (HashSet::default(), vec![ty]);
         while let Some(x) = todo.pop() {
@@ -444,7 +647,7 @@ impl<'a> Search<'a> {
         module: &Module,
         a: &mut Arena,
         ty: E,
-        path: &mut Vec<(Head, Size, E)>,
+        path: &mut Path,
         failed: &mut HashSet<Vec<u64>>,
         hit_cycle: &mut bool,
     ) -> Result<E> {
@@ -480,7 +683,7 @@ impl<'a> Search<'a> {
         module: &Module,
         a: &mut Arena,
         (ty, key): (E, Key),
-        path: &mut Vec<(Head, Size, E)>,
+        path: &mut Path,
         failed: &mut HashSet<Vec<u64>>,
         hit_cycle: &mut bool,
     ) -> Result<E> {
@@ -513,7 +716,10 @@ impl<'a> Search<'a> {
         }
         // Every instance fits a need such as `Compare<?>`, also `Compare<List<?>>`,
         // which has the same need again, without end.
-        if path.iter().any(|&(head, ..)| head == key[0]) && a.is_vague(module, ty)? { return Err("the type of an instance isn't known".into()) }
+        if path.iter().any(|&(head, ..)| head == key[0]) && a.is_vague(module, ty)? {
+            *hit_cycle = true;
+            return Err("the type of an instance isn't known".into())
+        }
         let memo_key = a.pattern_key(ty);
         if let Some(ref mk) = memo_key && failed.contains(mk) {
             return Err(NONE.into());
@@ -530,64 +736,14 @@ impl<'a> Search<'a> {
             *hit_cycle = true;
             return Err("non-decreasing instance search".into());
         }
-        let parent = (key[0], weight, ty);
-        let mut local_cycle = false;
-        // Those before this one were tried in an earlier search.
-        let start = self.ways.and_then(|ways| ways.borrow().start());
-        for (at, (id, modes, _, _)) in self.candidates(module, a, ty, key.clone()).into_iter().enumerate().skip(start.unwrap_or(0)) {
-            a.tick(0)?;
-            let (mark, size) = (a.mark(), self.ways.map(|ways| ways.borrow().size()));
-            if let Some(ways) = self.ways && let Some(c) = ways.borrow_mut().open.last_mut() { c.taken.push(at); }
-            path.push(parent);
-            let mut sub_cycle = false;
-            let result: Result<E> = (|| {
-                let ls = a.levels.fresh_args(module.arity(*id))?;
-                let mut x = a.put(Global(*id, ls))?;
-                let mut t = a.import(
-                    module,
-                    module.db.borrow().decl_type(*id).map_err(|_| "missing instance")?,
-                    ls, 0,
-                )?;
-                let mut subgoals = std::collections::VecDeque::new();
-                for mode in modes {
-                    let Pi(dom, cod) = a.get(t) else {
-                        return Err("instance arity".into());
-                    };
-                    let arg = a.fresh(self.ctx, dom)?;
-                    if *mode == Mode::Inst {
-                        subgoals.push_back((arg, dom))
-                    } else if matches!(a.get(dom), Pi(..)) { a.is_asked(arg); }
-                    x = a.put(App(x, arg))?;
-                    t = a.sub(cod, arg)?;
-                }
-                // A candidate says `Order<K>(the ≈ of K's ring)`, and which ring
-                // that is can't be read off an `≈` that is given by its fields.
-                // So find the ring first, and then compare.
-                let late = match a.attempt(module, t, ty, false) {
-                    Ok(()) => None,
-                    Err(e) if e.is_resource_error() => return Err(e),
-                    Err(e) => {
-                        let Some(open) = self.without_needs(module, a, ty)? else { return Err(e) };
-                        a.attempt(module, t, open, false)?;
-                        Some(open)
-                    }
-                };
-                while let Some((hole, dom)) = a.next_known(&mut subgoals, |g| g.1)? {
-                    let value = self.search(module, a, dom, path, failed, &mut sub_cycle)?;
-                    a.attempt(module, hole, value, false)?;
-                }
-                if let Some(open) = late { a.attempt(module, open, ty, false)?; }
-                ensure(a.solved_since(&mark), "incomplete candidate")?;
-                Ok(x)
-            })();
-            path.pop();
-            if result.is_ok() || result.as_ref().is_err_and(|e| e.is_resource_error()) {
-                return result;
-            }
-            local_cycle |= sub_cycle;
-            a.rollback(mark);
-            if let (Some(ways), Some(size)) = (self.ways, size) { ways.borrow_mut().back(size); }
-        }
+        let start = self.start();
+        path.push((key[0], weight, ty));
+        let found = self.first(module, a, ty, &self.candidates(module, a, ty, key.clone()), path, failed);
+        path.pop();
+        // With one in this file, two others would be no trouble.
+        if found.as_ref().is_err_and(|e| e.message == TWO) { module.missing.no_instance(&key); }
+        let (found, local_cycle) = found?;
+        if let Some(x) = found { return Ok(x) }
         if local_cycle {
             *hit_cycle = true;
         } else if let Some(mk) = memo_key && start.is_none() {
@@ -595,6 +751,167 @@ impl<'a> Search<'a> {
         }
         module.missing.no_instance(&key);
         Err(NONE.into())
+    }
+
+    /// The first candidate that fits, or an older one that is the same. The flag
+    /// says whether one failed because it needed itself.
+    fn first(&self, module: &Module, a: &mut Arena, ty: E, candidates: &[&Entry], path: &mut Path, failed: &mut HashSet<Vec<u64>>)
+        -> Result<(Option<E>, bool)>
+    {
+        // Whoever asks for all ways to decide something takes any.
+        let several = !self.asking.get() && self.ways.is_none() && candidates.len() > 1;
+        // What was found says which type this is. So ask before that.
+        let open = if several && a.unsolved(ty)? != 0 { Some(self.fitting(module, a, ty, candidates, path)?) } else { None };
+        let mut cycle = false;
+        // Those before this one were tried in an earlier search.
+        for (i, entry) in candidates.iter().enumerate().skip(self.start().unwrap_or(0)) {
+            a.tick(0)?;
+            let (mark, used, size) = (a.mark(), self.used.borrow().len(), self.ways.map(|ways| ways.borrow().size()));
+            if let Some(ways) = self.ways && let Some(c) = ways.borrow_mut().open.last_mut() { c.taken.push(i); }
+            let mut own_cycle = false;
+            match self.fit(module, a, ty, entry, path, failed, &mut own_cycle) {
+                Ok(x) => {
+                    if !several || module.names.own(entry.0) { return Ok((Some(x), cycle)) }
+                    let oldest = match self.oldest(module, a, (ty, x), candidates, i, open.as_deref(), used, path) {
+                        Ok(oldest) => oldest,
+                        Err(e) => {
+                            // Show an unknown type as it was, and not as the first one that fits.
+                            if self.conflict.get().is_some_and(|c| c.terms.is_none()) { a.rollback(mark); }
+                            return Err(e)
+                        }
+                    };
+                    if oldest == i { return Ok((Some(x), cycle)) }
+                    a.rollback(mark);
+                    self.used.borrow_mut().truncate(used);
+                    return self.fit(module, a, ty, candidates[oldest], path, &mut HashSet::default(), &mut false).map(|x| (Some(x), cycle))
+                }
+                Err(e) if e.is_resource_error() => return Err(e),
+                Err(_) => {}
+            }
+            cycle |= own_cycle;
+            a.rollback(mark);
+            if let (Some(ways), Some(size)) = (self.ways, size) { ways.borrow_mut().back(size); }
+            self.used.borrow_mut().truncate(used);
+        }
+        Ok((None, cycle))
+    }
+
+    /// Whether an instance fits, with those that it needs in turn.
+    #[allow(clippy::too_many_arguments)]
+    fn fit(&self, module: &Module, a: &mut Arena, ty: E, entry: &Entry, path: &mut Path, failed: &mut HashSet<Vec<u64>>, cycle: &mut bool)
+        -> Result<E>
+    {
+        let question = self.question(a, ty, entry.0)?;
+        if question.as_ref().is_some_and(|q| a.misfits.contains(q)) { return Err(NONE.into()) }
+        let mut own_cycle = false;
+        let found = self.fit_once(module, a, ty, entry, path, failed, &mut own_cycle);
+        if !own_cycle && found.as_ref().is_err_and(|e| !e.is_resource_error()) { a.misfits.extend(question); }
+        *cycle |= own_cycle;
+        found
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn fit_once(&self, module: &Module, a: &mut Arena, ty: E, (id, modes, ..): &Entry, path: &mut Path, failed: &mut HashSet<Vec<u64>>, cycle: &mut bool)
+        -> Result<E>
+    {
+        let mark = a.mark();
+        let ls = a.levels.fresh_args(module.arity(*id))?;
+        let mut x = a.put(Global(*id, ls))?;
+        let mut t = a.import(module, module.db.borrow().decl_type(*id).map_err(|_| "missing instance")?, ls, 0)?;
+        let mut needs = std::collections::VecDeque::new();
+        for mode in modes {
+            let Pi(dom, cod) = a.get(t) else { return Err("instance arity".into()) };
+            let arg = a.fresh(self.ctx, dom)?;
+            if *mode == Mode::Inst { needs.push_back((arg, dom)) } else if matches!(a.get(dom), Pi(..)) { a.is_asked(arg); }
+            x = a.put(App(x, arg))?;
+            t = a.sub(cod, arg)?;
+        }
+        // A candidate says `Order<K>(the ≈ of K's ring)`, and which ring
+        // that is can't be read off an `≈` that is given by its fields.
+        // So find the ring first, and then compare.
+        let late = match a.attempt(module, t, ty, false) {
+            Ok(()) => None,
+            Err(e) if e.is_resource_error() => return Err(e),
+            Err(e) => {
+                let Some(open) = self.without_needs(module, a, ty)? else { return Err(e) };
+                a.attempt(module, t, open, false)?;
+                Some(open)
+            }
+        };
+        self.used.borrow_mut().push(*id);
+        while let Some((hole, dom)) = a.next_known(&mut needs, |g| g.1)? {
+            let value = self.search(module, a, dom, path, failed, cycle)?;
+            a.attempt(module, hole, value, false)?;
+        }
+        if let Some(open) = late { a.attempt(module, open, ty, false)?; }
+        ensure(a.solved_since(&mark), "incomplete candidate")?;
+        Ok(x)
+    }
+
+    /// Ask what a candidate comes to, and leave no trace of it.
+    #[allow(clippy::too_many_arguments)]
+    fn ask<T>(&self, module: &Module, a: &mut Arena, ty: E, entry: &Entry, path: &mut Path, read: impl FnOnce(&mut Arena, E, &[u32]) -> Result<T>)
+        -> Result<Option<T>>
+    {
+        let (mark, used) = (a.mark(), self.used.borrow().len());
+        self.asking.set(true);
+        let found = self.fit(module, a, ty, entry, path, &mut HashSet::default(), &mut false);
+        self.asking.set(false);
+        let found = match found {
+            Ok(x) => Some(read(a, x, &self.used.borrow()[used..])?),
+            Err(e) if e.is_resource_error() => return Err(e),
+            Err(_) => None,
+        };
+        a.rollback(mark);
+        self.used.borrow_mut().truncate(used);
+        Ok(found)
+    }
+
+    /// The candidates that fit a type that isn't known, and how much each leaves
+    /// open. One that comes with an earlier one in any case isn't counted.
+    fn fitting(&self, module: &Module, a: &mut Arena, ty: E, candidates: &[&Entry], path: &mut Path) -> Result<Vec<(usize, usize)>> {
+        let about = module.homes(&a.mentioned(ty)?);
+        let (mut found, mut homes) = (vec![], Vec::<Vec<&str>>::new());
+        for (i, entry) in candidates.iter().enumerate() {
+            let Some((left, home)) = self.ask(module, a, ty, entry, path, |a, _, used| Ok((a.unsolved(ty)?, module.homes(used))))? else { continue };
+            if homes.iter().any(|h| module.come_together(&about, h, &home)) { continue }
+            homes.push(home);
+            found.push((i, left));
+        }
+        Ok(found)
+    }
+
+    /// Candidate `i` fits, as `x`. What else fits has to be equal to it, unless it
+    /// comes with it in any case. Tells which one is the oldest.
+    #[allow(clippy::too_many_arguments)]
+    fn oldest(&self, module: &Module, a: &mut Arena, (ty, x): (E, E), candidates: &[&Entry], i: usize, open: Option<&[(usize, usize)]>,
+        used: usize, path: &mut Path) -> Result<usize>
+    {
+        let about = module.homes(&a.mentioned(ty)?);
+        let mut homes = vec![module.homes(&self.used.borrow()[used..])];
+        let mut best = (module.age_of(&self.used.borrow()[used..]), i);
+        let conflict = |other: usize, terms| {
+            self.conflict.set(Some(Conflict { class: ty, ids: [candidates[i].0, candidates[other].0], terms }));
+            Box::<Error>::from(TWO)
+        };
+        let left = if open.is_some() { a.unsolved(ty)? } else { 0 };
+        let others: Vec<_> = match open {
+            Some(open) => open.iter().copied().filter(|o| o.0 != i).collect(),
+            None => (i + 1..candidates.len()).map(|j| (j, 0)).collect(),
+        };
+        for (j, leaves) in others {
+            let ids = [candidates[i].0, candidates[j].0];
+            let found = self.ask(module, a, ty, candidates[j], path, |a, y, used| {
+                let home = module.homes(used);
+                if homes.iter().any(|h| module.come_together(&about, h, &home)) { return Ok(()) }
+                if !self.alike.contains(&ids) && !a.equal_within(module, x, y) { return Err(conflict(j, Some([x, y]))) }
+                homes.push(home);
+                best = best.min((module.age_of(used), j));
+                Ok(())
+            })?;
+            if open.is_some() && (found.is_none() || leaves != left) { return Err(conflict(j, None)) }
+        }
+        Ok(best.1)
     }
 }
 
@@ -646,5 +963,35 @@ mod tests {
         trie.insert_with_priority(vec![Head::Global(0), Head::Any], 30, vec![], 5);
         let order: Vec<_> = trie.candidates(vec![Head::Global(0), Head::Nat]).map(|x| x.0).collect();
         assert_eq!(order, vec![30, 10, 20]);
+    }
+
+    /// That an instance doesn't fit is remembered, together with the instances in
+    /// scope, since another one there can change it.
+    #[test]
+    fn what_does_not_fit_is_tried_once() -> Result<()> {
+        let mut module = Module::default();
+        module.extend_with(&s::parse_file("class Named<A> { name: A -> Nat }
+            class Shown<A> { show: A -> Nat }
+            inst fn by_name(implicit A: Sort, inst d: Named<A>) -> Shown<A> { Shown(show = |x| 0) }"), drop)?;
+        let [named, shown] = ["Named", "Shown"].map(|c| module.names.get(c).unwrap());
+        let mut a = Arena::default();
+        a.reset();
+        a.levels.raise(GAS as usize);
+        let class = |a: &mut Arena, id| -> Result<E> {
+            let levels = a.levels.list(vec![0; module.arity(id) as usize])?;
+            let class = a.put(Global(id, levels))?;
+            a.put(App(class, E::NAT))
+        };
+        let goal = class(&mut a, shown)?;
+        let mut tries = vec![];
+        for _ in 0..2 {
+            let before = a.levels.steps();
+            assert_eq!(Search::new(&[], &[]).run(&module, &mut a, goal).map_err(|e| e.message), Err(NONE.into()));
+            tries.push(a.levels.steps() - before);
+        }
+        assert!(2 * tries[1] < tries[0], "{tries:?} steps");
+        let ctx = [(None, class(&mut a, named)?)];
+        assert!(Search::new(&ctx, &[0]).run(&module, &mut a, goal).is_ok());
+        Ok(())
     }
 }

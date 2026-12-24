@@ -49,7 +49,7 @@ fn project(bench: bool) {
                 )
             });
     }
-    assert_eq!(counts, (1455, 1122));
+    assert_eq!(counts, (1456, 1122));
     assert!(!decls.iter().any(|d| matches!(d, Decl::Axiom { .. })));
     let bytes = wire::encode(&decls).unwrap();
     let env = wire::replay(&bytes, wire::Limits::default()).unwrap();

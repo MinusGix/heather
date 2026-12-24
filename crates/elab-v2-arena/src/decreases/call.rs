@@ -1,5 +1,6 @@
-//! Calls to the function that is being defined by a measure.
+//! Calls to the functions that are being defined by a measure.
 use super::super::*;
+use super::{NOT_SMALLER, group::Group};
 
 /// The function being defined by a measure, while its body is elaborated.
 #[derive(Clone, Copy)]
@@ -7,25 +8,74 @@ pub(in crate) struct Measured<'a> {
     pub header: &'a s::Header,
     /// The measure, in the scope of the parameters.
     pub measure: E,
+    /// The functions that are defined together with it, itself included.
+    pub group: Option<&'a Group<'a>>,
 }
 
-impl Elab<'_, '_> {
+impl<'a> Measured<'a> {
+    /// The header of one of the functions being defined.
+    pub fn header_of(&self, which: usize) -> &'a s::Header { self.group.map_or(self.header, |g| g.members[which].header) }
+
+    /// How many arguments the callback takes before the proof.
+    pub fn arity(&self) -> usize { if self.group.is_some() { 1 } else { self.header.params.len() } }
+}
+
+impl<'a> Elab<'a, '_> {
     /// Whether this local stands for the function being defined.
     pub(in crate) fn is_callback(&self, sym: SymId, level: usize) -> bool {
         self.measured.is_some_and(|m| m.header.name.kind == sym) && self.facts.contains(&level)
     }
 
-    /// Call the function that is being defined, and prove that the measure
-    /// goes down. The callback takes every parameter, and then that proof.
-    pub(in crate) fn measured_call(&mut self, (mut x, mut ty): (E, E), args: &[s::Node<s::Arg>],
+    /// The callback, by its index, and its type.
+    fn callback(&mut self) -> Result<(E, E)> {
+        let (len, own) = (self.ctx.len(), self.measured.ok_or("expected a measure")?.header.name.kind);
+        let level = (0..len).rev().find(|&l| self.ctx[l].0 == Some(own) && self.is_callback(own, l)).ok_or("the function being defined is hidden here")?;
+        let index = (len - 1 - level) as u32;
+        Ok((self.a.put(Var(index))?, self.a.shift(self.ctx[level].1, index + 1)?))
+    }
+
+    /// Which of the functions that are being defined by a measure a path means.
+    pub(in crate) fn called(&self, path: &[s::Name]) -> Option<usize> {
+        let (m, name) = (self.measured?, path.last()?.kind);
+        if m.group.is_none() && name != m.header.name.kind { return None }
+        // Any other local with this name hides it.
+        if path.len() == 1 && (self.lets.iter().any(|l| l.0 == Some(name))
+            || self.ctx.iter().enumerate().any(|(level, c)| c.0 == Some(name) && !self.is_callback(name, level))) { return None }
+        match m.group {
+            None => (path.len() == 1 && self.local(name).is_some() || path.len() > 1 && self.is_own(path)).then_some(0),
+            Some(group) => {
+                let path = self.spelled(path);
+                group.members.iter().position(|g| g.header.name.kind == name && self.module.will_mean(&path, &g.name))
+            }
+        }
+    }
+
+    /// The function being defined that has this full name.
+    pub(in crate) fn being_defined(&self, name: &str) -> Option<usize> {
+        if let Some(group) = self.measured.and_then(|m| m.group) { return group.members.iter().position(|g| g.name == name) }
+        self.naming.filter(|n| self.module.qualified(self.ast[n.0]) == name).map(|_| 0)
+    }
+
+    pub(in crate) fn spelled(&self, path: &[s::Name]) -> String {
+        path.iter().map(|n| self.ast[n.kind]).collect::<Vec<_>>().join("::")
+    }
+
+    /// Call a function that is being defined, and prove that the measure goes
+    /// down. The callback takes every parameter, and then that proof.
+    pub(in crate) fn measured_call(&mut self, which: usize, args: &[s::Node<s::Arg>],
         types: &[s::Node<s::Arg>], explicit: bool, span: Span, d: usize) -> Result<(E, E)>
     {
-        let header = self.measured.unwrap().header;
+        let m = self.measured.ok_or("expected a measure")?;
+        let header = m.header_of(which);
         let name = self.ast[header.name.kind];
+        let callback = self.callback()?;
+        let (mut x, mut ty) = callback;
+        if let Some(group) = m.group { ty = group.members[which].ty }
         let (types, args) = if explicit { (args, &[][..]) } else { (types, args) };
         let (inputs, trailing) = self.recursive_inputs(header, args)?;
+        let mut values = Vec::with_capacity(header.params.len());
         for (i, (p, input)) in header.params.iter().zip(inputs).enumerate() {
-            ty = self.a.whnf(self.module, ty, d)?;
+            if m.group.is_none() { ty = self.a.whnf(self.module, ty, d)?; }
             let Pi(dom, cod) = self.a.get(ty) else { return Err("expected function".into()) };
             let given = types.get(i).map(|t| t.kind.value).or(input);
             let arg = match given {
@@ -35,20 +85,24 @@ impl Elab<'_, '_> {
                 None => return Err(tactics::err(format!("recursive call to `{name}` is missing the argument `{}`",
                     self.ast[p.kind.name.kind])).at(span)),
             };
-            x = self.a.put(App(x, arg))?;
+            values.push(arg);
             ty = self.a.sub(cod, arg)?;
         }
-        ty = self.a.whnf(self.module, ty, d)?;
-        let Pi(goal, cod) = self.a.get(ty) else { return Err("expected function".into()) };
-        let goal = self.a.zonk(goal)?;
-        let proof = self.decrease(goal, d).map_err(|mut e| {
-            if e.message.starts_with("omega:") {
-                e.message = format!("decreases proof failed for `{name}`: {}", e.message);
-            }
+        let failed = |mut e: Box<Error>| {
+            if !e.is_resource_error() && !e.wants_more() { e.message = format!("{NOT_SMALLER} for `{name}`: {}", e.message); }
             e.at(span)
-        })?;
-        x = self.a.put(App(x, proof))?;
-        ty = self.a.sub(cod, proof)?;
+        };
+        if let Some(group) = m.group {
+            x = self.call_member(group, which, (callback, &values), &failed, d)?;
+        } else {
+            x = self.a.apply(x, &values)?;
+            ty = self.a.whnf(self.module, ty, d)?;
+            let Pi(goal, cod) = self.a.get(ty) else { return Err("expected function".into()) };
+            let goal = self.a.zonk(goal)?;
+            let proof = self.decrease(goal, d).map_err(failed)?;
+            x = self.a.put(App(x, proof))?;
+            ty = self.a.sub(cod, proof)?;
+        }
         let trailing: Vec<_> = trailing.into_iter().map(|value| s::Node { span: self.ast[value].span, kind: s::Arg { name: None, value } }).collect();
         self.positional(x, ty, &trailing, &[], d)
     }

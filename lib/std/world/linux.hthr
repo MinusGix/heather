@@ -1,6 +1,6 @@
 // What Linux's calls answer, and how reading and writing come out of it.
 //
-//   Answer                  what one call says: it did it, a signal interrupted it, or it failed
+//   Answer                  what one call says (`answer`): it did it, a signal interrupted it, or it failed
 //   Send, Receive, Open,    the calls that a program is made of. A target says what they are
 //   Rename, Tell            in instructions
 //   File, Folder, Ticking   what a program gets: a call that a signal interrupted is made
@@ -15,12 +15,14 @@
 // All else holds for any answers. A number that can't be true is noticed, a clock that goes
 // back is held (`Forward`), and what a file will give is never assumed.
 import self::text;
+export import self::answer;
 import self::error;
 import self::write;
 import self::read;
 import self::files;
 import self::drafts;
 import self::clock;
+import self::console;
 import std::core::loop;
 import std::core::result;
 import std::core::source;
@@ -30,23 +32,6 @@ import std::word;
 import std::tactic::ground;
 
 // # One call
-// It did something, or a signal came before it could, or it says why it can't.
-inductive Answer<A> {
-    did(a: A),
-    interrupted,
-    failed(why: Error),
-}
-
-// How it says that in a register: the numbers from -4095 to -1 are errors, and 4 is a signal.
-fn Answer::of(rax: u64) → Answer<Nat> {
-    let number := (-rax).toNat();
-    if 1 <= number && number <= 4095 {
-        if number = 4 { Answer::interrupted } else { Answer::failed(Error { number: number }) }
-    } else { Answer::did(rax.toNat()) }
-}
-
-theorem reads_registers: map([12, 0, -4, -28], λ(rax: u64) => Answer::of(rax)) = [Answer::did(12), Answer::did(0), Answer::interrupted, Answer::failed(Error::full)] { Refl() }
-
 // `left` is how often a signal will still come in this run. Only proofs look at it.
 fn Answer::Less<F, A>(left: F → Nat, from: F, got: Pair<Answer<A>, F>) → Sort {
     match got {
@@ -288,8 +273,6 @@ fn Received::Less<F>(left: F → Nat, from: F, got: Pair<Answer<Text>, F>) → S
 class Receive<F: Type> {
     // It asks for as much as there is room for. No bytes mean the end.
     receive: &mut F → Answer<Text>,
-    // Whatever `close` answers, the number is free again.
-    close: F → Unit,
     left: F → Nat,
     less: ∀ file: F, Received::Less(left, file, receive(file)),
 }
@@ -322,6 +305,14 @@ fn Got::of<F>(answer: Pair<Result<Text, Error>, F>) → Pair<Got, F> {
         (Ok(Nil), after) => (Got::end, after),
         (Ok(Cons(c, t)), after) => (Got::some(Cons(c, t)), after),
         (Err(why), after) => (Got::failed(why), after),
+    }
+}
+
+theorem got_after<F>(answer: Pair<Result<Text, Error>, F>): (Got::of(answer)).snd = answer.snd {
+    match answer {
+        (Ok(Nil), _) => Refl(),
+        (Ok(Cons(_, _)), _) => Refl(),
+        (Err(_), _) => Refl(),
     }
 }
 
@@ -374,7 +365,6 @@ instance<F: Receive> Fetch<File<F>> {
         let (got, raw) := receive_some(file.raw);
         (got, File { raw: raw })
     },
-    close := λ file => F.close(file.raw),
     left := λ file => F.left(file.raw),
     less := λ file => {
         have less := receives_less(file.raw);
@@ -398,10 +388,106 @@ instance<F: Gives> Fetches<File<F>> {
     }
 }
 
+// # Both
+fn Received::Smaller<F>(size: F → Nat, file: F, got: Pair<Answer<Text>, F>) → Sort {
+    match got {
+        (Answer::did(Nil), after) => size(after) <= size(file),
+        (Answer::did(t), after) => len(t) + size(after) < size(file),
+        (_, after) => size(after) <= size(file),
+    }
+}
+
+// A terminal is one file for both. What one reads from it isn't what one wrote, and `size` is
+// more than the number of bytes that still come in this run.
+class Talk<F: Takes + Receive> {
+    apart: ∀ file: F, F.sent((F.receive(file)).snd) = F.sent(file),
+    size: F → Nat,
+    smaller: ∀ file: F, Received::Smaller(size, file, F.receive(file)),
+    quiet: ∀ file: F, ∀ t: Text, size((F.send(file, t)).snd) <= size(file),
+}
+
+theorem TwoWay::smaller_later<F>({ size: F → Nat }, { before, file: F }, same: size(file) <= size(before), got: Pair<Got, F>, h: TwoWay::Smaller(size, file, got)): TwoWay::Smaller(size, before, got) {
+    match got generalizing (h) {
+        (Got::some(t), after) => {
+            have h: len(t) + size(after) < size(file) := h;
+            have less: len(t) + size(after) < size(before) := by omega;
+            less
+        },
+        (Got::end, _) => le_trans(_, _, _, h, same),
+        (Got::failed(_), _) => le_trans(_, _, _, h, same),
+    }
+}
+
+namespace File {
+    theorem reads_apart<F: Talk>(file: F): F.sent((receive_some(file)).snd) = F.sent(file) {
+        have all := insist_rule(F.left, F.receive, _, λ file got => F.sent(got.snd) = F.sent(file), λ file => {
+            have apart := F.apart(file);
+            match F.receive(file) generalizing (apart) {
+                (Answer::did(_), _) => apart,
+                (Answer::interrupted, _) => λ last later => chain(later, apart),
+                (Answer::failed(_), _) => apart,
+            }
+        }, file);
+        chain(map_eq(F.sent, _, _, got_after(_)), all)
+    }
+
+    theorem reads_smaller<F: Talk>(file: F): TwoWay::Smaller(F.size, file, receive_some(file)) {
+        insist_rule(F.left, F.receive, _, λ file got => TwoWay::Smaller(F.size, file, Got::of(got)), λ file => {
+            have smaller := F.smaller(file);
+            match F.receive(file) generalizing (smaller) {
+                (Answer::did(Nil), _) => smaller,
+                (Answer::did(Cons(_, _)), _) => smaller,
+                (Answer::interrupted, _) => λ last later => TwoWay::smaller_later(smaller, Got::of(last), later),
+                (Answer::failed(_), _) => smaller,
+            }
+        }, file)
+    }
+
+    theorem send_some_quiet<F: Talk>(file: F, t: Text): F.size((send_some(file, t)).snd) <= F.size(file) {
+        insist_rule(F.signals, λ file => F.send(file, t), _, λ file got => F.size(got.snd) <= F.size(file), λ file => {
+            have quiet := F.quiet(file, t);
+            match F.send(file, t) generalizing (quiet) {
+                (Answer::did(_), _) => quiet,
+                (Answer::interrupted, _) => λ last later => le_trans(_, _, _, later, quiet),
+                (Answer::failed(_), _) => quiet,
+            }
+        }, file)
+    }
+
+    theorem send_all_quiet<F: Talk>(t: Text, file: F): F.size((send_all(file, t)).snd) <= F.size(file) {
+        measure_induction(λ(t: Text) => len(t), λ t => ∀ file: F, F.size((send_all(file, t)).snd) <= F.size(file), λ t shorter file => {
+            have quiet := send_some_quiet(file, t);
+            rw(send_all);
+            if empty: t = b"" { le_refl(_) } else {
+                match send_some(file, t) generalizing (quiet) {
+                    (Err(_), _) => quiet,
+                    (Ok(n), after) => if some: 0 < n && n <= len(t) { le_trans(_, _, _, shorter(drop(t, n), drop_shorter(t, n, some), after), quiet) } else { quiet },
+                }
+            }
+        }, Succ(len(t)), t, below_next(len(t)), file)
+    }
+}
+
+instance<F: Talk> TwoWay<File<F>> {
+    apart := λ file => File::reads_apart(file.raw),
+    size := λ file => F.size(file.raw),
+    smaller := λ file => {
+        have smaller := File::reads_smaller(file.raw);
+        match receive_some(file.raw) generalizing (smaller) {
+            (Got::some(_), _) => smaller,
+            (Got::end, _) => smaller,
+            (Got::failed(_), _) => smaller,
+        }
+    },
+    quiet := λ file t => File::send_all_quiet(t, file.raw)
+}
+
 // # Opening
 // Nothing is assumed about what a name gives. Whoever wants to know opens it and looks.
 class Open<D: Type, F: Type> {
     open: &mut D → Text → Answer<F>,
+    // Whatever `close` answers, the number is free again.
+    close: &mut D → F → Unit,
     signals: D → Nat,
     less: ∀ disk: D, ∀ name: Text, Answer::Less(signals, disk, open(disk, name)),
 }
@@ -424,7 +510,14 @@ fn Folder::got<D, F>(self: &mut Folder<D>, answer: Pair<Result<F, Error>, D>) �
 
 fn Folder::open<F, D: Open<F>>(self: &mut Folder<D>, name: Text) → Result<File<F>, Error> { self.got(insist(D.signals, λ disk => D.open(disk, name), λ disk => D.less(disk, name), self.raw)) }
 
-instance<F, D: Open<F>> Files<Folder<D>, File<F>> { open := Folder::open }
+fn Folder::close<F, D: Open<F>>(self: &mut Folder<D>, file: File<F>) {
+    self.raw.close(file.raw);
+}
+
+instance<F, D: Open<F>> Files<Folder<D>, File<F>> {
+    open := Folder::open,
+    close := Folder::close
+}
 
 // # Replacing a file
 class Rename<D: Type, F: Type> {

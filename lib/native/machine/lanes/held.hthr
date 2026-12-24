@@ -1,0 +1,22 @@
+// What it means that registers of 128 bits hold a value of lanes: each has its part of them.
+// docs/native/vectors-in-the-source.md explains it.
+import std::data::lanes::core;
+import std::num::nat::{ mul };
+import x86::Arith::Packed;
+import x86::Base::Bits;
+import x86::Thread::LaneRegs;
+import native::machine::row;
+import native::machine::words;
+import self::code;
+
+namespace Native {
+    namespace Spread {
+        // Register `q` of the value has `p` lanes of `w` bits.
+        fn Shows(n, w, p, count: Nat, x: Lanes<Bits(w), n>, r: Registers, s: Mach) → Sort { ∀ q: Nat, q < count → InLanes(x, mul(q, p), p, both_at(s.at, register(r, q))) }
+
+        // All ones or all zeros in `p` lanes of `w` bits, for the bits from `from` on.
+        fn Masks(w: Nat, { n: Nat }, x: Lanes<Bool, n>, from, p: Nat, a: Bits(128)) → Sort { ∀ j: Nat, j < p → ∀ inside: from + j < n, Bits::lane(a, w, j) = Packed::filled(w, x.lane(from + j, inside)) }
+
+        fn ShowsMasks(n, w, p, count: Nat, x: Lanes<Bool, n>, r: Registers, s: Mach) → Sort { ∀ q: Nat, q < count → Masks(w, x, mul(q, p), p, both_at(s.at, register(r, q))) }
+    }
+}

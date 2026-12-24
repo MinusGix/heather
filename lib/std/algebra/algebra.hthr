@@ -23,20 +23,6 @@ class Default<A> {
     default: A
 }
 
-class Numeral<A> {
-    ofNat: Nat → A
-}
-
-class Cmp<A: Sort>: Sort(1) {
-    le: A → A → Sort,
-    le_refl: ∀ x: A, le(x, x),
-    le_dec: (x, y: A) → Or<le(x, y), ¬le(x, y)>,
-    le_bit: A → A → Bool,
-    le_reflects: ∀ x, y: A, Reflects(le(x, y), le_bit(x, y))
-}
-
-fn Cmp::Le<A>(d: Cmp<A>, x, y: A) → Sort { d.le(x, y) }
-
 inst fn algebra_default_nat() → Default<Nat> { Default::mk(0) }
 
 inst fn default_bool() → Default<Bool> { Default::mk(false) }
@@ -44,20 +30,6 @@ inst fn default_bool() → Default<Bool> { Default::mk(false) }
 inst fn default_list<A>() → Default<List<A>> { Default::mk(Nil) }
 
 inst fn default_option<A>() → Default<Option<A>> { Default::mk(None) }
-
-inst fn numeral_nat() → Numeral<Nat> { Numeral::mk(λ n => n) }
-
-inst fn cmp_nat_order() → Cmp<Nat> { Cmp::mk(Le, le_refl, le_decb, leb, λ x y => ⟨leb_reflects(x, y).yes, leb_reflects(x, y).no⟩) }
-
-inst fn cmp_bool_order() → Cmp<Bool> { Cmp::mk(Bool::Le, Bool::le_refl, Bool::le_dec, Bool::leb, Bool::leb_reflects) }
-
-fn max_of<A>(d: Cmp<A>, x, y: A) → A { or_pick(d.le_dec(x, y), x, y) }
-
-theorem max_of_le<A>(d: Cmp<A>, x, y: A, p: d.le(x, y)): max_of(d, x, y) = y { or_pick_dec(d.le_dec(x, y), x, y, p) }
-
-theorem max_of_self<A>(d: Cmp<A>, x: A): max_of(d, x, x) = x { max_of_le(d, x, x, d.le_refl(x)) }
-
-fn or_default<A>(inst d: Default<A>, o: Option<A>) → A { Option::unwrap_or(o, d.default) }
 
 fn identity_monoid<A>(op: A → A → A, e: A, assoc: ∀ x, y, z: A, op(op(x, y), z) = op(x, op(y, z)), left: ∀ x: A, op(e, x) = x, right: ∀ x: A, op(x, e) = x) → Monoid<A>(op) { Monoid::mk(MonoidRel::mk(λ x => Refl(), sym<A>, trans<A>, binary(op), assoc, e, left, right)) }
 
@@ -86,53 +58,4 @@ inst fn monoid_as_semigroup<A>(implicit op: A → A → A, inst d: Monoid<A>(op)
     Semigroup::mk(SemigroupRel::mk(Equivalence { rel_refl: m.refl, rel_sym: m.sym, rel_trans: m.trans }, m.cong, m.assoc))
 }
 
-fn mconcat<A>(op: A → A → A, m: Monoid<A>(op), xs: List<A>) → A { MonoidRel::fold(RelId<A>, op, m.laws, xs) }
-
-fn monoid_list_alg<A>(op: A → A → A, m: Monoid<A>(op)) → ListAlg<A, A> { ListAlg::mk(m.laws.unit, op) }
-
-theorem list_fold_monoid<A>(op: A → A → A, m: Monoid<A>(op), xs: List<A>): list_fold(monoid_list_alg(op, m), xs) = mconcat(op, m, xs) {
-    match xs {
-        Nil => Refl(),
-        Cons(x, t) with (ih) => binary(op, x, x, list_fold(monoid_list_alg(op, m), t), mconcat(op, m, t), Refl(), ih)
-    }
-}
-
-theorem mconcat_single<A>(op: A → A → A, m: Monoid<A>(op), x: A): mconcat(op, m, [x]) = x { m.laws.unit_r(x) }
-
 theorem op_inv_unique<A>(op: A → A → A, g: Group<A>(op), x, y: A, h: op(x, y) = g.laws.monoid.unit): y = g.laws.inv(x) { GroupRel::inv_unique(RelId<A>, op, g.laws, x, y, h) }
-
-theorem op_unit_of_comm<A>(op: A → A → A, c: CommMonoid<A>(op), x: A): op(x, c.laws.monoid.unit) = x { CommMonoidRel::unit_r_of_comm(RelId<A>, op, c.laws, x) }
-
-fn sum_all<A>(op: A → A → A, inst m: Monoid<A>(op), xs: List<A>) → A { mconcat(op, m, xs) }
-
-fn sum(xs: List<Nat>) → Nat { sum_all(add, xs) }
-
-fn list_concat_monoid<A>(xs: List<List<A>>) → List<A> { sum_all(append<A>, xs) }
-
-fn any_of(xs: List<Bool>) → Bool { sum_all(Bool::or, xs) }
-
-fn all_of(xs: List<Bool>) → Bool { sum_all(Bool::and, xs) }
-
-theorem nat_add_zero(x: Nat): x + 0 = x { op_unit_of_comm(add, add_comm_monoid(), x) }
-
-theorem bool_and_true(x: Bool): Bool::and(x, true) = x { op_unit_of_comm(Bool::and, bool_and_comm_monoid(), x) }
-
-theorem bool_or_false(x: Bool): Bool::or(x, false) = x { op_unit_of_comm(Bool::or, bool_or_comm_monoid(), x) }
-
-theorem sum_single(n: Nat): sum([n]) = n { nat_add_zero(n) }
-
-theorem all_of_single(b: Bool): all_of([b]) = b { bool_and_true(b) }
-
-theorem any_of_single(b: Bool): any_of([b]) = b { bool_or_false(b) }
-
-theorem concat_single<A>(xs: List<A>): list_concat_monoid([xs]) = xs { append_nil(xs) }
-
-inst fn relid_bool_equivalence() → Equivalence<Bool>(RelId<Bool>) { relid_equivalence<Bool>() }
-
-inst fn add_respects2() → Respects2<Nat, Nat, Nat>(RelId<Nat>, RelId<Nat>, RelId<Nat>, add) { relid_respects2(add) }
-
-inst fn mul_respects2() → Respects2<Nat, Nat, Nat>(RelId<Nat>, RelId<Nat>, RelId<Nat>, mul) { relid_respects2(mul) }
-
-inst fn bool_and_respects2() → Respects2<Bool, Bool, Bool>(RelId<Bool>, RelId<Bool>, RelId<Bool>, Bool::and) { relid_respects2(Bool::and) }
-
-inst fn bool_or_respects2() → Respects2<Bool, Bool, Bool>(RelId<Bool>, RelId<Bool>, RelId<Bool>, Bool::or) { relid_respects2(Bool::or) }

@@ -75,7 +75,50 @@ A new trial is to do `mul_assoc`, `beside_assoc`, `solve` and the determinant wi
   `Matrix::of` has to get one back. `i < m` can be decided, and for such propositions `Squash::recover` does it. Whether that computes well enough is one of the things to find out,
 - a cast for `m + n` where `n + m` is expected.
 
-If the proofs don't get longer and checking doesn't get slower, the library changes. If they do, the trial says at which step, and that becomes an issue. See question 404 in [questions.md](../questions.md).
+**This trial isn't needed any more:** the next section settles it. In one block there is nothing outside, and `A[i, j]` asks for the proofs.
+
+### One type, kept as it is in memory
+
+Minus, 2026-12-24: "having separate `Rows` for matrix in memory is imo wonky. Ideally we'd either have our computational representation the standard version; or we make so `Matrix` compiles sanely in the first place."
+
+**Decided: the first one** (Minus, 2026-12-24: "let's standardize on that"). It is not built or checked yet. `Rows` goes, and so does the matrix that is a function of all numbers.
+
+```heather
+struct Matrix<K, m, n> { items: Array<K, m * n> }
+
+// Each entry is computed once.
+fn Matrix::build(f: ∀ i < m, ∀ j < n, K) → Matrix<K, m, n>
+
+theorem Matrix::build_at(f, i, j): (Matrix::build(f))[i, j] = f(i, j)
+theorem Matrix::ext({ A, B: Matrix<K, m, n> }, same: ∀ i < m, ∀ j < n, A[i, j] = B[i, j]): A = B
+
+fn Matrix::mul as *(A: Matrix<K, m, n>, B: Matrix<K, n, p>) → Matrix<K, m, p> {
+    Matrix::build(λ i j => ∑ k < n, A[i, k] * B[k, j])
+}
+```
+
+It is how `List` works already: a proof sees the list of mathematics, compiled code keeps an address and a length, and there is no second type for programs.
+
+| | A function (today) | One block |
+| --- | --- | --- |
+| Outside | a value that means nothing | nothing is there |
+| `A = B` | can't be proved, even if all entries are the same. So there is `A ≈ B`, and a theorem for each function that it respects `≈` | is proved from the entries. `rw` works everywhere, and one matrix may replace another in a program |
+| `(A * B) * C` | computes entries of `A * B` again at each use, unless someone keeps them | `A * B` is computed once |
+| `(A * B)[i, j]` is the sum | by computing | by `build_at`. So a proof has one more `rw`, or `ground` does it |
+| `i * n + j` | isn't there | is in `build_at` and `ext`, and nowhere else. The two theorems about places are in `Rows` today |
+| `Aᵀ`, a column | nothing is computed | copies, until a program can look at a part of a matrix in place. A row is a slice of the block |
+
+`≈` stays for a `K` where equal numbers can be written in two ways, such as real numbers.
+
+**Why not the second one, a function that the compiler keeps as a table?** Then nobody sees in the source when a matrix is computed: `(A * B)[0, 0]` could be one sum or `m * p` of them. And `A = B` still can't be proved.
+
+**How the product runs** is a second function, and a theorem says that it is the same. So there is one `*`, whoever writes it:
+
+```heather
+rule theorem Matrix::mul_by_loops(A: Matrix<K, m, n>, B: Matrix<K, n, p>): A * B = A.mul_loops(B)
+```
+
+`rule theorem` exists for operations on words ([the compiler's design](../native/compiler-design.md)). For whole functions it is planned there and not built.
 
 ## Vectors
 

@@ -1,6 +1,6 @@
 ---
 title: A word that the next round of a loop reads waits four cycles if its address has an index
-status: open
+status: closed
 labels: [k1,native,machine-code,performance]
 area: heather-in-heather
 milestone: [none]
@@ -51,3 +51,7 @@ But its round has about 30 instructions and jumps that nobody can predict, so no
 All other accesses keep their index, since a `lea` costs an instruction and gains nothing. The register of a loaded word can hold its address before, so the load needs none of its own.
 
 **Done when** `bubble_pass` takes less than two cycles for a word with 4,096 words, and no other program of the race has more instructions.
+
+## Log
+
+- 2026-12-24: `machine/ahead` finds the pairs, and the address of the load and of the store is worked out first. `bubble_pass` takes 1.67 cycles for a word with 4,096 words and not 4.93, with one instruction more. No other program of the race has more. See "A stored word that the next round reads" in docs/native/compiler-design.md.

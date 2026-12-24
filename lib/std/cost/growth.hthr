@@ -408,9 +408,9 @@ fn example_steps<K: OrderedRing>(n: ℕ) → K { 3 * K.of_nat(n) ^ 2 + 100 * K.o
 
 // Each term is at most its factor times `n ^ 2`, from 1 on.
 fn example_from_1<K: OrderedRing>() → BigO(example_steps::<K>, λ n => K.of_nat(n) ^ 2) {
-    let square = BigO::refl(f := λ n => K.of_nat(n) ^ 2).scale(3, by linarith);
-    let line = K.pow_below_pow(j := 1, k := 2, by omega).big_o().scale(100, by linarith);
-    let point = K.pow_below_pow(j := 0, k := 2, by omega).big_o().scale(500, by linarith);
+    let square := BigO::refl(f := λ n => K.of_nat(n) ^ 2).scale(3, by linarith);
+    let line := K.pow_below_pow(j := 1, k := 2, by omega).big_o().scale(100, by linarith);
+    let point := K.pow_below_pow(j := 0, k := 2, by omega).big_o().scale(500, by linarith);
     square.add(line).add(point).under(λ n => by linarith)
 }
 
@@ -431,7 +431,7 @@ theorem example_factor: example_from_1::<Int>().factor = 603 ∧ example_from_1:
 
 theorem starts_for_100:
     OrderedRing::log2_below_n::<Int>().start(100) = 16384
-    ∧ (OrderedRing::pow_below_two_pow::<Int>(2)).start(100) = 4800
+    ∧ OrderedRing::pow_below_two_pow::<Int>(2).start(100) = 4800
     ∧ OrderedRing::two_pow_below_fact::<Int>().start(100) = 400
 {
     ⟨Refl(), Refl(), Refl()⟩

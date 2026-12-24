@@ -22,7 +22,7 @@ The same as for [types](block-values-under-binders.md): remember the call by the
 
 This is easier to see than for types. A call only looks at the entries of its own variables, so its value is the same wherever those are the same. The key goes by the innermost one that it mentions, and the entries outside of that one are then the same too.
 
-It is [question 103](../docs/questions.md), since it changes the trusted kernel. Tried, and on no branch:
+It is [question 104](../docs/questions.md), since it changes the trusted kernel. Tried, and on no branch:
 
 ```diff
 @@ -308,6 +308,15 @@ impl Values {
@@ -72,5 +72,5 @@ No proof of the library fails with it. The largest loss is `MulRow::works`, from
 ## Done when
 
 - The kernel does this, and the pass in the elaborator is gone, with `lets.hthr` checked as it stands.
-- A test computes every remembered call again and compares, as [remembered.rs](../crates/k1-modules/tests/remembered.rs) does for types.
+- A test computes every remembered call again and compares, as the one for types does (question 100, in the works as `claude/fast-kernel-types`).
 - `scripts/perf ab master` says that it is no slower. Steps don't count the way out to the innermost variable.

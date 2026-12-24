@@ -41,6 +41,32 @@ A module uses the instances that it declares and those in the modules that it
 imports, directly or through others, unless they are `priv`. What else is loaded
 beside it changes nothing.
 
+**If instances of several modules fit, they have to be the same.** An import can
+make a line an error, but it never changes what the line means, and the order of
+the imports doesn't matter:
+
+- What the file itself declares comes first. So to choose one of two, declare it
+  again: `inst fn mine → C<Nat> { nine }`.
+- Of the others, all that fit have to be equal by computing. Otherwise it is an
+  error at the use, which names two of them and their modules. An instance for
+  every type isn't weaker than one for `Nat` in another module. Two that only
+  prove their laws in different ways are fine.
+- If they are equal, the one of the oldest module is taken. A module is older
+  than all that import it.
+- If the type isn't known yet and instances of two modules fit, that is an error
+  too. Taking one would choose the type.
+
+Two instances are not compared if whoever has the one has the other too: both
+are in one module, or come with the type that they are for. Then the more special
+one is taken, and after that the last. So a type's own `Decide` comes before one
+that fits every type like it.
+
+Operators, `0` and `1`, `-x`, `x⁻¹`, `xs[i]`, `x ^ n`, `for` and `U.get(u)` follow
+the same rule, also when two classes give them, or a class and a function such as
+`fn Matrix::mul as *`. Only a `designation` doesn't: it
+goes before all instances, [wherever it is from](../../issues/x86-import-changes-number-operators.md).
+The rule is in `crates/elab-v2-arena/src/instance.rs`, and for operators in `declared.rs`.
+
 `priv` keeps a declaration in its module. Importers can't use its name, and an
 instance, a symbol such as `fn pow as ^`, a `designation`, a class with operators
 or a `register` line that is `priv` does nothing for them, also through a second

@@ -154,7 +154,7 @@ type parameters and parameters are put in front of each enclosed `fn` and
 ```text
 section<K: Order>({ x, y: K }) {
     theorem Order::le_of_lt(h: x < y): x <= y { ... }
-    theorem Order::le_refl(z: K): z <= z { ... }
+    theorem Order::not_lt_self(z: K): ¬(z < z) { ... }
 }
 ```
 

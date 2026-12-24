@@ -1,0 +1,926 @@
+// How code of the compiler's language gets to the check: as an outline of itself, in the small language
+// of `rules`. The check runs on the outline, and stays as it is.
+//
+// - The value number `n` is in the register `n`. A jump writes those of its label before it leaves.
+// - The small language has one tree of owners, and always the newest. The compiler's code has a value for
+//   each. So the outline keeps track of which values are the newest one, and refuses an older one.
+// - A call is one step there. Here it is `lend`, a `named` for each lent thing, the call, `take_back`, and
+//   `out_of` for each reference that comes back. The outline refuses a call where one of them is missing.
+//
+// Nothing here has to be trusted: that the outline does what the code does will be a theorem.
+import std::core;
+import std::num::nat;
+import std::num::nat::{ same };
+import std::data::bitvec::core;
+import std::data::lanes::core;
+import std::data::list::list;
+import native::table;
+import native::value;
+import native::scope;
+import native::op;
+import native::code;
+import native::owning::rules;
+import native::owning::table;
+import native::owning::check;
+import native::owning::things;
+import native::owning::op;
+
+namespace Native {
+    namespace Owning {
+        // # Values as numbers
+        // The registers of the small language hold numbers and places. A list of words is a number too, with
+        // each word as a digit. Nobody ever computes these. They are there so that the index in `xs[ys[i]]` means
+        // the same in both languages.
+        fn digits(n: Nat) → List<BitVec(n)> → Nat {
+            |xs| match xs {
+                Nil => 0,
+                Cons(x, _) with (ih) => Succ(BitVec::toNat(x) + ih * bv_limit(n))
+            }
+        }
+
+        // `most` is as many as there may be. The number itself is always enough.
+        fn undigits(n, most: Nat) → Nat → List<BitVec(n)> {
+            match most {
+                Zero => |_| Nil,
+                Succ(_) with (ih) => |m| match m {
+                    Zero => Nil,
+                    Succ(m) => Cons(BitVec::ofNat(m), ih(div(m, bv_limit(n))))
+                }
+            }
+        }
+
+        // Several lanes are a list of this many words, and a bit is a word of one bit.
+        fn lane_bits(k: LaneTy) → Nat {
+            match k {
+                word(w) => bits(w),
+                bit => 1
+            }
+        }
+
+        fn from_lane(k: LaneTy) → In_lane(k) → BitVec(lane_bits(k)) {
+            match k {
+                word(_) => |v| v,
+                bit => |b| BitVec::ofNat(Places::on_side(b, 1, 0))
+            }
+        }
+
+        fn to_lane(k: LaneTy) → BitVec(lane_bits(k)) → In_lane(k) {
+            match k {
+                word(_) => |v| v,
+                bit => |v| Bool::not(same(BitVec::toNat(v), 0))
+            }
+        }
+
+        fn lanes_if<A>(n: Nat, other: A, xs: List<A>, full: Option<len(xs) == n>) → Lanes<A, n> {
+            match full {
+                None => Lanes::all(n, other),
+                Some(full) => Lanes::mk(xs, full)
+            }
+        }
+
+        fn as_lanes<A>(n: Nat, other: A, xs: List<A>) → Lanes<A, n> { lanes_if(n, other, xs, same_count(len(xs))(n)) }
+
+        fn number(t: Ty) → Val(t) → Nat {
+            match t {
+                word(_) => |v| BitVec::toNat(v),
+                bit => |b| on_side(b, 1, 0),
+                buffer(w) => digits(bits(w)),
+                lanes(_, k) => |x| digits(lane_bits(k))(map(x.items, from_lane(k))),
+                _ => |_| 0
+            }
+        }
+
+        fn no_value(k: Kind) → Held(k) {
+            match k {
+                place => None,
+                look => None,
+                owners => Thing::end
+            }
+        }
+
+        fn valued(t: Ty) → Nat → Val(t) {
+            match t {
+                word(_) => |n| BitVec::ofNat(n),
+                bit => |n| Bool::not(same(n, 0)),
+                buffer(w) => |n| undigits(bits(w), n)(n),
+                thing(_) => |_| std::world::thing::Thing::mk(Nil, Nil),
+                lanes(n, k) => |m| as_lanes(n, to_lane(k)(BitVec::zero()), map(undigits(lane_bits(k), m)(m), to_lane(k))),
+                owning(k) => |_| no_value(k)
+            }
+        }
+
+        fn valued_all(us: List<Ty>) → List<Nat> → Vals(us) {
+            match us {
+                Nil => |_| (),
+                Cons(u, _) with (ih) => |ns| (valued(u)(Places::at_or(ns, 0)(0)), ih(Places::Short::tail(ns)))
+            }
+        }
+
+        // The operation `o`, on numbers.
+        fn on_numbers(o: Native::Op) → List<Nat> → Nat { |ns| number(Native::gives(o))(Native::compute(o)(valued_all(Native::takes(o))(ns))) }
+
+        namespace Outline {
+            // # Why there is no outline
+            inductive Not {
+                // This value isn't the newest of `owners`.
+                old(n: Nat),
+                // This place is in the names of another routine.
+                abroad(n: Nat),
+                // A call without its `lend`, `named` or `take_back`, or with other places there.
+                unpaired(n: Nat),
+                // The routine needs this only because something points into it. It has to be a parameter itself.
+                no_owner(n: Nat),
+                // Things from outside aren't covered yet.
+                outside(n: Nat)
+            }
+
+            // # What is known of a value
+            inductive Is {
+                // Its register has it. For `owners` it says nothing.
+                good,
+                // It is the parameter for the owner `j`.
+                own(j: Nat),
+                // `named(j)` of the value `x`.
+                named(j, x: Nat),
+                // `lend` of these places, from the owners `o`.
+                seen(refs: List<Nat>, ways: List<How>, o: Nat),
+                // A place that came back from a routine which was lent these. Its register has the place in our
+                // names already.
+                back(refs: List<Nat>),
+                // Something that may only be used in a way that isn't covered.
+                other
+            }
+
+            inductive Now {
+                // These values are what we own now.
+                these(ns: List<Nat>),
+                // A routine is done, and left `left`. Before it we had `was`.
+                away(refs: List<Nat>, ways: List<How>, was: List<Nat>, left: Nat)
+            }
+
+            struct At {
+                now: Now,
+                is_: Table<Is>
+            }
+
+            fn is_at(a: At, n: Nat) → Is {
+                match Table::get(a.is_, n) {
+                    None => Is::other,
+                    Some(x) => x
+                }
+            }
+
+            fn same_all(xs: List<Nat>) → List<Nat> → Bool {
+                match xs {
+                    Nil => |ys| match ys {
+                        Nil => true,
+                        Cons(_, _) => false
+                    },
+                    Cons(x, _) with (ih) => |ys| match ys {
+                        Nil => false,
+                        Cons(y, ys) => Bool::and(same(x, y), ih(ys))
+                    }
+                }
+            }
+
+            fn same_how(a, b: How) → Bool {
+                match a {
+                    write => match b {
+                        write => true,
+                        _ => false
+                    },
+                    read => match b {
+                        read => true,
+                        _ => false
+                    },
+                    along => match b {
+                        along => true,
+                        _ => false
+                    }
+                }
+            }
+
+            fn same_hows(xs: List<How>) → List<How> → Bool {
+                match xs {
+                    Nil => |ys| match ys {
+                        Nil => true,
+                        Cons(_, _) => false
+                    },
+                    Cons(x, _) with (ih) => |ys| match ys {
+                        Nil => false,
+                        Cons(y, ys) => Bool::and(same_how(x, y), ih(ys))
+                    }
+                }
+            }
+
+            fn is_new(now: Now, n: Nat) → Bool {
+                match now {
+                    these(ns) => Places::has(ns, n),
+                    away(_, _, _, _) => false
+                }
+            }
+
+            // Those that still have their number where only `size` values are in scope.
+            fn below(size: Nat, xs: List<Nat>) → List<Nat> {
+                match xs {
+                    Nil => Nil,
+                    Cons(x, _) with (ih) => on_side(leb(Succ(x), size), Cons(x, ih), ih)
+                }
+            }
+
+            fn all_below(size: Nat, xs: List<Nat>) → Bool { Places::all_of(xs, |x| leb(Succ(x), size)) }
+
+            fn both(xs, ys: List<Nat>) → List<Nat> {
+                match xs {
+                    Nil => Nil,
+                    Cons(x, _) with (ih) => on_side(Places::has(ys, x), Cons(x, ih), ih)
+                }
+            }
+
+            // # Labels
+            inductive Label {
+                // The number and the types of its values.
+                block(base: Nat, us: List<Ty>),
+                // The next round of a loop. At the start of each, these are the newest owners.
+                round(base: Nat, us: List<Ty>, now: List<Nat>),
+                // The way number `w` out of the routine. Its results go behind those of the other ways, and
+                // there are `all` of them. `o` was the owners at the start.
+                way(w, base: Nat, us: List<Ty>, all: Nat, o: Option<Nat>)
+            }
+
+            // What is known where a label is entered. The first are the values that it takes.
+            struct Met {
+                now: Now,
+                is_: List<Is>
+            }
+
+            inductive Drawn {
+                no(why: Not),
+                // `ends` says for each label what is known there, if some way leads to it.
+                ok(code: Places::Code, ends: List<Option<Met>>)
+            }
+
+            fn and_drawn(d: Drawn, then: Places::Code → List<Option<Met>> → Drawn) → Drawn {
+                match d {
+                    no(why) => Drawn::no(why),
+                    ok(c, ends) => then(c, ends)
+                }
+            }
+
+            fn unless(why: Option<Not>, d: Drawn) → Drawn {
+                match why {
+                    None => d,
+                    Some(w) => Drawn::no(w)
+                }
+            }
+
+            fn or_not(ok: Bool, why: Not) → Option<Not> { on_side(ok, None, Some(why)) }
+
+            fn first_not(a, b: Option<Not>) → Option<Not> {
+                match a {
+                    None => b,
+                    Some(_) => a
+                }
+            }
+
+            // Two ways that lead to one label.
+            fn same_is(a, b: Is) → Bool {
+                match a {
+                    back(xs) => match b {
+                        back(ys) => same_all(xs)(ys),
+                        _ => false
+                    },
+                    good => match b {
+                        good => true,
+                        _ => false
+                    },
+                    _ => false
+                }
+            }
+
+            fn meet_is(as_: List<Is>) → List<Is> → List<Is> {
+                match as_ {
+                    Nil => |_| Nil,
+                    Cons(a, _) with (ih) => |bs| match bs {
+                        Nil => Nil,
+                        Cons(b, bs) => Cons(on_side(same_is(a, b), a, Is::other), ih(bs))
+                    }
+                }
+            }
+
+            fn meet_now(a, b: Now) → Now {
+                match a {
+                    these(xs) => match b {
+                        these(ys) => Now::these(both(xs, ys)),
+                        _ => Now::these(Nil)
+                    },
+                    away(refs, ways, was, left) => match b {
+                        away(refs2, ways2, was2, left2) => on_side(Bool::and(Bool::and(same_all(refs)(refs2), same_hows(ways)(ways2)), same(left, left2)), Now::away(refs, ways, both(was, was2), left), Now::these(Nil)),
+                        _ => Now::these(Nil)
+                    }
+                }
+            }
+
+            fn meet_end(a, b: Option<Met>) → Option<Met> {
+                match a {
+                    None => b,
+                    Some(x) => match b {
+                        None => a,
+                        Some(y) => Some(Met::mk(meet_now(x.now, y.now), meet_is(x.is_)(y.is_)))
+                    }
+                }
+            }
+
+            fn meet_ends(as_: List<Option<Met>>) → List<Option<Met>> → List<Option<Met>> {
+                match as_ {
+                    Nil => |bs| bs,
+                    Cons(a, rest) with (ih) => |bs| match bs {
+                        Nil => Cons(a, rest),
+                        Cons(b, bs) => Cons(meet_end(a, b), ih(bs))
+                    }
+                }
+            }
+
+            fn only_at(l: Nat, m: Met) → List<Option<Met>> {
+                match l {
+                    Zero => [Some(m)],
+                    Succ(_) with (ih) => Cons(None, ih)
+                }
+            }
+
+            // # Copies
+            fn one_after(xs: List<Places::Code>) → Places::Code {
+                match xs {
+                    Nil => Places::Code::skip,
+                    Cons(c, xs) with (ih) => match xs {
+                        Nil => c,
+                        Cons(_, _) => Places::Code::seq(c, ih)
+                    }
+                }
+            }
+
+            fn does(o: Places::Op) → Places::Code { Places::Code::op(o) }
+
+            fn let_(d, n: Nat) → Places::Code { does(Places::Op::word(d, |_| n, Nil)) }
+
+            fn first_number(ns: List<Nat>) → Nat { Places::at_or(ns, 0)(0) }
+
+            fn copy(t: Ty, d, r: Nat) → List<Places::Code> {
+                match t {
+                    owning(k) => match k {
+                        place => [does(Places::Op::same(d, r, false))],
+                        look => [does(Places::Op::same(d, r, true))],
+                        owners => Nil
+                    },
+                    thing(_) => Nil,
+                    _ => [does(Places::Op::word(d, first_number, [r]))]
+                }
+            }
+
+            fn copies(us: List<Ty>) → (to: Nat) → List<Nat> → List<Places::Code> {
+                match us {
+                    Nil => |_, _| Nil,
+                    Cons(u, _) with (ih) => |to, xs| match xs {
+                        Nil => Nil,
+                        Cons(x, xs) => append(copy(u, to, x), ih(Succ(to), xs))
+                    }
+                }
+            }
+
+            fn from_on(n, count: Nat) → List<Nat> {
+                match count {
+                    Zero => Nil,
+                    Succ(count) => Cons(n, from_on(Succ(n), count))
+                }
+            }
+
+            // By way of the registers from `free` on. A loop may exchange two of its values.
+            fn hand_over(us: List<Ty>, base, free: Nat, xs: List<Nat>) → List<Places::Code> { append(copies(us)(free, xs), copies(us)(base, from_on(free, len(us)))) }
+
+            // The results of the other ways are 0, so that they are there.
+            fn zeros(from, count: Nat) → List<Places::Code> { map(from_on(from, count), |d| let_(d, 0)) }
+
+            // # Jumps
+            fn is_owners(t: Ty) → Bool {
+                match t {
+                    owning(k) => match k {
+                        owners => true,
+                        _ => false
+                    },
+                    _ => false
+                }
+            }
+
+            fn is_ref(t: Ty) → Bool {
+                match t {
+                    owning(k) => match k {
+                        owners => false,
+                        _ => true
+                    },
+                    _ => false
+                }
+            }
+
+            fn is_thing(t: Ty) → Bool {
+                match t {
+                    thing(_) => true,
+                    _ => false
+                }
+            }
+
+            fn first_owners(us: List<Ty>) → List<Nat> → Option<Nat> {
+                match us {
+                    Nil => |_| None,
+                    Cons(u, _) with (ih) => |xs| match xs {
+                        Nil => None,
+                        Cons(x, xs) => on_side(is_owners(u), Some(x), ih(xs))
+                    }
+                }
+            }
+
+            fn has_ref(us: List<Ty>) → Bool {
+                match us {
+                    Nil => false,
+                    Cons(u, _) with (ih) => Bool::or(is_ref(u), ih)
+                }
+            }
+
+            // Its register has the word, or the place in our own names.
+            fn no_place(a: At, x: Nat) → Option<Not> {
+                match is_at(a, x) {
+                    good => None,
+                    own(_) => None,
+                    named(_, _) => Some(Not::abroad(x)),
+                    back(_) => Some(Not::abroad(x)),
+                    seen(_, _, _) => Some(Not::unpaired(x)),
+                    other => Some(Not::unpaired(x))
+                }
+            }
+
+            fn no_places(a: At, xs: List<Nat>) → Option<Not> {
+                match xs {
+                    Nil => None,
+                    Cons(x, _) with (ih) => first_not(no_place(a, x), ih)
+                }
+            }
+
+            fn no_value_there(a: At, u: Ty, x: Nat) → Option<Not> { on_side(is_owners(u), None, on_side(is_thing(u), Some(Not::outside(x)), no_place(a, x))) }
+
+            // Values that a label or an operation takes. The outline looks after `owners` elsewhere.
+            fn no_values(a: At, us: List<Ty>) → List<Nat> → Option<Not> {
+                match us {
+                    Nil => |_| None,
+                    Cons(u, _) with (ih) => |xs| match xs {
+                        Nil => None,
+                        Cons(x, xs) => first_not(no_value_there(a, u, x), ih(xs))
+                    }
+                }
+            }
+
+            // Which of the label's values are the newest owners.
+            fn sent_new(now: Now, us: List<Ty>) → (to: Nat) → List<Nat> → List<Nat> {
+                match us {
+                    Nil => |_, _| Nil,
+                    Cons(u, _) with (ih) => |to, xs| match xs {
+                        Nil => Nil,
+                        Cons(x, xs) => on_side(Bool::and(is_owners(u), is_new(now, x)), Cons(to, ih(Succ(to), xs)), ih(Succ(to), xs))
+                    }
+                }
+            }
+
+            fn newest_in(now: Now) → List<Nat> {
+                match now {
+                    these(ns) => ns,
+                    away(_, _, _, _) => Nil
+                }
+            }
+
+            fn all_good(us: List<Ty>) → List<Is> { map(us, |_| Is::good) }
+
+            fn label_at(ls: List<Label>, l: Nat) → Label { Places::at_or(ls, Label::block(0, Nil))(l) }
+
+            fn sent(a: At, us: List<Ty>, base: Nat, xs: List<Nat>) → List<Nat> { append(sent_new(a.now, us)(base, xs), below(base, newest_in(a.now))) }
+
+            // Nothing may stay between a call and its `take_back`.
+            fn is_home(a: At) → Option<Not> {
+                match a.now {
+                    these(_) => None,
+                    away(_, _, _, left) => Some(Not::unpaired(left))
+                }
+            }
+
+            // Is the last value of `owners` what the routine gives back? A way that gives none back has to leave
+            // them as they were.
+            fn no_result(now: Now, given_: Option<Nat>, o: Option<Nat>) → Option<Not> {
+                match given_ {
+                    Some(x) => or_not(is_new(now, x), Not::old(x)),
+                    None => match o {
+                        None => None,
+                        Some(o) => or_not(is_new(now, o), Not::old(o))
+                    }
+                }
+            }
+
+            fn way_out(us: List<Ty>, w, base, all, free: Nat, xs: List<Nat>) → List<Places::Code> { append(copies(us)(free, xs), append(zeros(0, all), append(copies(us)(base, from_on(free, len(us))), [let_(0, w)]))) }
+
+            // `l` is the number of the label.
+            fn jump_to(label: Label, a: At, size, l: Nat, xs: List<Nat>) → Drawn {
+                match label {
+                    block(base, us) => unless(first_not(is_home(a), no_values(a, us)(xs)), Drawn::ok(one_after(append(hand_over(us, base, size + base, xs), [Places::Code::leave(l)])), only_at(l, Met::mk(Now::these(sent(a, us, base, xs)), all_good(us))))),
+                    round(base, us, now) => unless(first_not(first_not(is_home(a), or_not(Places::all_of(now, |n| Places::has(sent(a, us, base, xs), n)), Not::old(base))), no_values(a, us)(xs)), Drawn::ok(one_after(append(hand_over(us, base, size + base, xs), [Places::Code::leave(l)])), Nil)),
+                    way(w, base, us, all, o) => unless(first_not(is_home(a), first_not(no_result(a.now, first_owners(us)(xs), o), no_values(a, us)(xs))), Drawn::ok(one_after(append(way_out(us, w, base, all, size + all, xs), [Places::Code::leave(l - w)])), Nil))
+                }
+            }
+
+            fn jump(ls: List<Label>, a: At, size, l: Nat, xs: List<Nat>) → Drawn { jump_to(label_at(ls, l), a, size, l, xs) }
+
+            // # Operations
+            struct Step {
+                code: List<Places::Code>,
+                is_: Is,
+                now: Now
+            }
+
+            inductive Stepped {
+                no(why: Not),
+                ok(step: Step)
+            }
+
+            fn if_none(why: Option<Not>, s: Step) → Stepped {
+                match why {
+                    None => Stepped::ok(s),
+                    Some(w) => Stepped::no(w)
+                }
+            }
+
+            fn plain_op(a: At, o: Places::Op) → Step { Step::mk([does(o)], Is::good, a.now) }
+
+            fn cell_number(cells, cell: Nat) → List<Nat> → Nat { |ns| first_number(ns) * cells + cell }
+
+            fn new_owners(a: At, n: Nat) → Option<Not> {
+                match a.now {
+                    these(_) => or_not(is_new(a.now, n), Not::old(n)),
+                    away(_, _, _, left) => Some(Not::unpaired(left))
+                }
+            }
+
+            // Only those whose register has the place.
+            fn far_names(a: At, far: List<Nat>) → List<Places::Name> {
+                match far {
+                    Nil => Nil,
+                    Cons(y, _) with (ih) => match no_place(a, y) {
+                        None => Cons(Places::Name::reg(y), ih),
+                        Some(_) => ih
+                    }
+                }
+            }
+
+            // `n` is the number of the result, and `far` what its place is apart from.
+            fn place_step(o: Op, a: At, n: Nat, far: List<Nat>, xs: List<Nat>) → Stepped {
+                let x = Places::at_or(xs, 0);
+                let uses = |c: Places::Op, p, o: Nat| if_none(first_not(no_place(a, p), new_owners(a, o)), plain_op(a, c));
+                match o {
+                    nowhere(_) => Stepped::ok(Step::mk([let_(n, 0)], Is::good, a.now)),
+                    filled(_) => if_none(no_place(a, x(0)), plain_op(a, Places::Op::filled(n, x(0)))),
+                    share => if_none(no_place(a, x(0)), plain_op(a, Places::Op::same(n, x(0), true))),
+                    full(_) => uses(Places::Op::full(n, x(0)), x(0), x(1)),
+                    step(_, cells, cell, _, _) => if_none(first_not(no_places(a, [x(0), x(1)]), new_owners(a, x(2))), Step::mk([does(Places::Op::word(n, cell_number(cells, cell), [x(1)])), does(Places::Op::step(n, x(0), n, Places::one_cell(), far_names(a, far)))], Is::good, a.now)),
+                    get(_, c) => uses(match c {
+                        word(_) => Places::Op::load_word(n, x(0)),
+                        ref(_) => Places::Op::load_ref(n, x(0), far_names(a, far))
+                    }, x(0), x(1)),
+                    put(c) => if_none(first_not(no_places(a, [x(0), x(1)]), new_owners(a, x(2))), Step::mk(match c {
+                        word(_) => [does(Places::Op::store_word(x(0), x(1)))],
+                        ref(_) => [does(Places::Op::store_ref(x(0), x(1)))]
+                    }, Is::good, Now::these([n]))),
+                    swap => if_none(first_not(no_places(a, [x(0), x(1)]), new_owners(a, x(2))), Step::mk([Places::Code::call(Places::Call::mk(1, [x(0), x(1)], Nil, Nil, Nil))], Is::good, Now::these([n]))),
+                    surely_apart(_, _) => Stepped::ok(Step::mk([let_(n, 1)], Is::good, a.now)),
+                    lend(ways) => {
+                        let refs = Places::Short::tail(xs);
+                        if_none(first_not(no_places(a, refs), new_owners(a, x(0))), Step::mk(Nil, Is::seen(refs, ways, x(0)), a.now))
+                    },
+                    named(_, j) => if_none(no_place(a, x(0)), Step::mk(Nil, Is::named(j, x(0)), a.now)),
+                    // No routine takes such a place yet.
+                    into(_, _) => Stepped::ok(Step::mk(Nil, Is::other, a.now)),
+                    take_back(ways) => {
+                        let refs = Places::Short::tail(Places::Short::tail(xs));
+                        match a.now {
+                            these(_) => Stepped::no(Not::unpaired(n)),
+                            away(refs2, ways2, was, left) => if_none(or_not(Bool::and(Bool::and(same_all(refs)(refs2), same_hows(ways)(ways2)), Bool::and(Places::has(was, x(0)), same(left, x(1)))), Not::unpaired(n)), Step::mk(Nil, Is::good, Now::these([n])))
+                        }
+                    },
+                    out_of(r, _) => match is_at(a, x(0)) {
+                        back(refs) => if_none(or_not(same_all(refs)(Places::Short::tail(xs)), Not::unpaired(n)), plain_op(a, Places::Op::same(n, x(0), r))),
+                        _ => Stepped::no(Not::unpaired(x(0)))
+                    }
+                }
+            }
+
+            fn step_of(o: Native::Op, a: At, n: Nat, far: List<Nat>, xs: List<Nat>) → Stepped {
+                match o {
+                    owning(o) => place_step(o, a, n, far, xs),
+                    _ => if_none(first_not(no_values(a, Native::takes(o))(xs), or_not(Bool::not(is_thing(Native::gives(o))), Not::outside(n))), plain_op(a, Places::Op::word(n, on_numbers(o), xs)))
+                }
+            }
+
+            // # Calls
+            fn read_only(way: Places::Way) → Bool { Places::Short::is_fixed(way) }
+
+            // How the caller takes a reference to what the routine has there only because something points
+            // into it.
+            fn along_way(way: Places::Way) → Option<Places::Way> {
+                match way {
+                    write => None,
+                    read => None,
+                    along => Some(Places::Way::along),
+                    behind => Some(Places::Way::behind),
+                    unwritten => Some(Places::Way::along)
+                }
+            }
+
+            struct Lent {
+                code: List<Places::Code>,
+                regs: List<Nat>
+            }
+
+            inductive Lending {
+                no(why: Not),
+                ok(lent: Lent)
+            }
+
+            // The register that is lent, and what sets it.
+            fn taken_as(a: At, x, free: Nat, way: Option<Places::Way>) → Option<Pair<List<Places::Code>, Nat>> {
+                match way {
+                    None => Some((Nil, x)),
+                    Some(way) => match is_at(a, x) {
+                        own(j) => Some(([does(Places::Op::lend(free, j, way))], free)),
+                        _ => None
+                    }
+                }
+            }
+
+            fn one_more(x: Nat, l: Lent, one: Option<Pair<List<Places::Code>, Nat>>) → Lending {
+                match one {
+                    None => Lending::no(Not::no_owner(x)),
+                    Some(one) => Lending::ok(Lent::mk(append(one.fst, l.code), Cons(one.snd, l.regs)))
+                }
+            }
+
+            fn one_lent(a: At, x, free: Nat, how: How, way: Places::Way, rest: Lending) → Lending {
+                match rest {
+                    no(w) => Lending::no(w),
+                    // Where the routine doesn't write, the code has to say so, and only there.
+                    ok(l) => on_side(same(on_side(stays(how), 1, 0), on_side(read_only(way), 1, 0)), one_more(x, l, taken_as(a, x, free, along_way(way))), Lending::no(Not::unpaired(x)))
+                }
+            }
+
+            fn all_lent(a: At, ways: List<How>, refs: List<Nat>) → List<Places::Way> → (free: Nat) → Lending {
+                match refs generalizing (ways) {
+                    Nil => |_, _| Lending::ok(Lent::mk(Nil, Nil)),
+                    Cons(x, _) with (ih) => |hows, free| one_lent(a, x, free, Places::at_or(ways, How::write)(0), Places::at_or(hows, Places::Way::write)(0), ih(Places::Short::tail(ways), Places::Short::tail(hows), Succ(free)))
+                }
+            }
+
+            // The arguments. Each reference is `named` of what is lent, in order. A place or `owners` goes
+            // in as a 0, since the routine takes a reference to its owner itself.
+            fn args(a: At, refs: List<Nat>, us: List<Ty>) → (j: Nat) → List<Nat> → Option<Not> {
+                match us {
+                    Nil => |j, _| or_not(same(j, len(refs)), Not::unpaired(j)),
+                    Cons(u, _) with (ih) => |j, xs| match xs {
+                        Nil => None,
+                        Cons(x, xs) => on_side(is_ref(u), first_not(match is_at(a, x) {
+                            named(i, y) => or_not(Bool::and(same(i, j), Bool::and(leb(Succ(j), len(refs)), same(y, Places::at_or(refs, 0)(j)))), Not::unpaired(x)),
+                            _ => Some(Not::unpaired(x))
+                        }, ih(Succ(j), xs)), first_not(no_value_there(a, u, x), ih(j, xs)))
+                    }
+                }
+            }
+
+            // Each argument gets a register of its own from `to` on, since the routine may count on that, also in
+            // `f(n, n)`.
+            fn passed(us: List<Ty>) → (to: Nat) → List<Nat> → List<Places::Code> {
+                match us {
+                    Nil => |_, _| Nil,
+                    Cons(u, _) with (ih) => |to, xs| match xs {
+                        Nil => Nil,
+                        Cons(x, xs) => Cons(on_side(Bool::or(is_ref(u), is_owners(u)), let_(to, 0), does(Places::Op::word(to, first_number, [x]))), ih(Succ(to), xs))
+                    }
+                }
+            }
+
+            fn total(os: Ways()) → Nat {
+                match os {
+                    Nil => 0,
+                    Cons(us, _) with (ih) => len(us) + ih
+                }
+            }
+
+            fn is_back(refs: List<Nat>, u: Ty) → Is { on_side(is_ref(u), Is::back(refs), Is::good) }
+
+            // `from` is the value of the owners that is lent from, and `was` are all the newest ones.
+            struct Lended {
+                refs: List<Nat>,
+                ways: List<How>,
+                from: List<Nat>,
+                was: List<Nat>
+            }
+
+            // Way `w` of the routine goes to the label `l`. Its results are in the registers from `from` on.
+            fn now_back(K: Lended, base: Nat, left: Option<Nat>) → Now {
+                match left {
+                    Some(left) => Now::away(K.refs, K.ways, below(base, K.from), left),
+                    None => Now::these(below(base, K.was))
+                }
+            }
+
+            fn only_words(us: List<Ty>) → Bool { Bool::not(Bool::or(has_ref(us), Option::is_some(first_owners(us)(from_on(0, len(us)))))) }
+
+            fn way_to(label: Label, K: Lended, us: List<Ty>, l, from: Nat) → Drawn {
+                match label {
+                    block(base, _) => unless(or_not(all_below(base, K.refs), Not::unpaired(from)), Drawn::ok(one_after(append(copies(us)(base, from_on(from, len(us))), [Places::Code::leave(l)])), only_at(l, Met::mk(now_back(K, base, first_owners(us)(from_on(base, len(us)))), map(us, is_back(K.refs)))))),
+                    // Straight on with the next round. That is for words only.
+                    round(base, _, now) => unless(or_not(Bool::and(only_words(us), Places::all_of(now, |n| Places::has(below(base, K.was), n))), Not::unpaired(from)), Drawn::ok(one_after(append(copies(us)(base, from_on(from, len(us))), [Places::Code::leave(l)])), Nil)),
+                    way(_, _, _, _, _) => Drawn::no(Not::unpaired(from))
+                }
+            }
+
+            fn way_on(ls: List<Label>, K: Lended, us: List<Ty>, l, from: Nat) → Drawn { way_to(label_at(ls, l), K, us, l, from) }
+
+            fn is_way(w: Nat) → List<Nat> → Nat { |ns| on_side(same(first_number(ns), w), 1, 0) }
+
+            // A test for each way but the last one.
+            fn ways_on(ls: List<Label>, L: Lended, os: Ways()) → List<Nat> → (w, from, free: Nat) → Drawn {
+                match os {
+                    Nil => |_, _, _, _| Drawn::ok(Places::Code::skip, Nil),
+                    Cons(us, os) with (ih) => |to, w, from, free| {
+                        let this = way_on(ls, L, us, Places::at_or(to, 0)(0), from);
+                        match os {
+                            Nil => this,
+                            Cons(_, _) => and_drawn(this, |c, ends| and_drawn(ih(Places::Short::tail(to), Succ(w), from + len(us), free), |d, more| Drawn::ok(one_after([does(Places::Op::word(Succ(free), is_way(w), [free])), Places::Code::branch(Succ(free), c, d)]), meet_ends(ends)(more))))
+                        }
+                    }
+                }
+            }
+
+            // What the owners that the routine gets were lent from.
+            fn lended(a: At, o: Option<Nat>) → Option<Lended> {
+                match o {
+                    None => Some(Lended::mk(Nil, Nil, Nil, newest_in(a.now))),
+                    Some(o) => match is_at(a, o) {
+                        seen(refs, ways, o) => on_side(is_new(a.now, o), Some(Lended::mk(refs, ways, [o], newest_in(a.now))), None),
+                        _ => None
+                    }
+                }
+            }
+
+            fn call(hows: List<Places::Way>, ls: List<Label>, a: At, size: Nat, f: Native::Routine, xs, to: List<Nat>) → Drawn {
+                match lended(a, first_owners(f.params)(xs)) {
+                    None => Drawn::no(Not::unpaired(size)),
+                    Some(L) => unless(first_not(no_places(a, L.refs), args(a, L.refs, f.params)(0, xs)), match all_lent(a, L.ways, L.refs)(hows, size + len(f.params)) {
+                        no(w) => Drawn::no(w),
+                        ok(l) => {
+                            let free = size + len(f.params) + len(L.refs);
+                            and_drawn(ways_on(ls, L, f.ways)(to, 0, Succ(Succ(free)), free), |c, ends| Drawn::ok(one_after(append(passed(f.params)(size, xs), append(l.code, [Places::Code::call(Places::Call::mk(Succ(Succ(f.name)), l.regs, Nil, from_on(size, len(f.params)), Cons((free, 0), map(from_on(0, total(f.ways)), |i| (Succ(Succ(free)) + i, Succ(i)))))), c]))), ends))
+                        }
+                    })
+                }
+            }
+
+            // # Code
+            fn numbers({ ts: Scope() }, us: List<Ty>) → Native::Places(ts, us) → List<Nat> {
+                match us {
+                    Nil => |_| Nil,
+                    Cons(_, _) with (ih) => |xs| Cons(xs.fst.n, ih(xs.snd))
+                }
+            }
+
+            fn label_number<A>(ls: List<A>, l: A, x: In<A>(ls, l)) → Nat {
+                match x {
+                    here(_, _) => 0,
+                    there(_, _, _, _) with (ih) => Succ(ih)
+                }
+            }
+
+            fn routes(outs, os: Ways()) → Routes(outs, os) → List<Nat> {
+                match os {
+                    Nil => |_| Nil,
+                    Cons(o, _) with (ih) => |ls| Cons(label_number(outs, o, ls.fst), ih(ls.snd))
+                }
+            }
+
+            fn other_than(n: Nat, xs: List<Nat>) → Option<Nat> {
+                let x = Places::at_or(xs, 0);
+                on_side(same(x(0), n), Some(x(1)), on_side(same(x(1), n), Some(x(0)), None))
+            }
+
+            // Is this a `surely_apart` about `n`?
+            fn far_with(n: Nat, o: Native::Op, ns, rest: List<Nat>) → List<Nat> {
+                match o {
+                    owning(p) => match p {
+                        surely_apart(_, _) => match other_than(n, ns) {
+                            None => rest,
+                            Some(y) => Cons(y, rest)
+                        },
+                        _ => Nil
+                    },
+                    _ => Nil
+                }
+            }
+
+            // The `surely_apart` that come right after the value `n`. That is where a proof goes that a new
+            // place is apart from others.
+            fn far_from(n: Nat, outs: Ways(), ts: Scope(), c: Code(outs, ts)) → List<Nat> {
+                match c {
+                    set(_, _, o, xs, _) with (rest) => far_with(n, o, numbers(Native::takes(o))(xs), rest),
+                    _ => Nil
+                }
+            }
+
+            // No operation in it gives new owners.
+            fn is_quiet(outs: Ways(), ts: Scope(), c: Code(outs, ts)) → Bool {
+                match c {
+                    jump(_, _, _, _, _) => true,
+                    set(_, _, o, _, _) with (rest) => Bool::and(Bool::not(is_owners(Native::gives(o))), rest),
+                    branch(_, _, _, _, _) with (yes, no) => Bool::and(yes, no),
+                    block(_, _, _, _, _) with (first, then) => Bool::and(first, then),
+                    repeat(_, _, _, _, _) with (body) => body,
+                    call(_, _, _, _, _) => true
+                }
+            }
+
+            // One for each value that comes into scope.
+            fn one_each(us: List<Ty>, xs: List<Is>) → List<Is> {
+                match us generalizing (xs) {
+                    Nil => Nil,
+                    Cons(_, _) with (ih) => Cons(Places::at_or(xs, Is::other)(0), ih(Places::Short::tail(xs)))
+                }
+            }
+
+            fn push_is(t: Table<Is>, xs: List<Is>) → Table<Is> {
+                match xs generalizing (t) {
+                    Nil => t,
+                    Cons(x, _) with (ih) => ih(Table::push(t, x))
+                }
+            }
+
+            // `G` says of each routine what it is lent, and for what.
+            fn draw(G: Nat → List<Places::Way>, outs: Ways(), ts: Scope(), c: Code(outs, ts)) → List<Label> → At → Drawn {
+                match c {
+                    jump(outs, ts, us, l, xs) => |ls, a| jump(ls, a, ts.size, label_number(outs, us, l), numbers(us)(xs)),
+                    set(outs, ts, o, xs, next) with (rest) => |ls, a| match step_of(o, a, ts.size, far_from(ts.size, outs, _, next), numbers(Native::takes(o))(xs)) {
+                        no(w) => Drawn::no(w),
+                        ok(s) => and_drawn(rest(ls, At::mk(s.now, Table::push(a.is_, s.is_))), |c, ends| Drawn::ok(one_after(append(s.code, [c])), ends))
+                    },
+                    branch(_, _, c, _, _) with (yes, no) => |ls, a| unless(no_place(a, c.n), and_drawn(yes(ls, a), |x, ends| and_drawn(no(ls, a), |y, more| Drawn::ok(Places::Code::branch(c.n, x, y), meet_ends(ends)(more))))),
+                    block(_, ts, us, _, _) with (first, then) => |ls, a| and_drawn(first(Cons(Label::block(ts.size, us), ls), a), |x, ends| match Places::at_or(ends, None)(0) {
+                        // Nobody gets to the second part.
+                        None => Drawn::ok(Places::Code::block(x), Places::Short::tail(ends)),
+                        Some(m) => and_drawn(then(ls, At::mk(m.now, push_is(a.is_, one_each(us, m.is_)))), |y, more| Drawn::ok(Places::Code::seq(Places::Code::block(x), y), meet_ends(Places::Short::tail(ends))(more)))
+                    }),
+                    repeat(_, ts, us, start_, inner) with (body) => |ls, a| {
+                        let xs = numbers(us)(start_);
+                        let now = append(sent_new(a.now, us)(ts.size, xs), on_side(is_quiet(_, _, inner), newest_in(a.now), Nil));
+                        unless(first_not(is_home(a), no_values(a, us)(xs)), and_drawn(body(Cons(Label::round(ts.size, us, now), ls), At::mk(Now::these(now), push_is(a.is_, one_each(us, all_good(us))))), |x, ends| Drawn::ok(one_after(append(hand_over(us, ts.size, ts.size + len(us), xs), [Places::Code::repeat(Places::Code::block(x))])), Places::Short::tail(ends))))
+                    },
+                    call(outs, ts, f, xs, to) => |ls, a| call(G(f.name), ls, a, ts.size, f, numbers(f.params)(xs), routes(outs, f.ways)(to))
+                }
+            }
+
+            // # A routine
+            // Its references are in the order of what it is lent: number `j` is a reference to the owner `j`.
+            fn enters(us: List<Ty>) → List<Places::Way> → (n, j: Nat) → List<Places::Code> {
+                match us {
+                    Nil => |_, _, _| Nil,
+                    Cons(u, _) with (ih) => |ways, n, j| on_side(is_ref(u), Cons(does(Places::Op::lend(n, j, Places::at_or(ways, Places::Way::write)(0))), ih(Places::Short::tail(ways), Succ(n), Succ(j))), ih(ways, Succ(n), j))
+                }
+            }
+
+            fn params_are(us: List<Ty>) → (j: Nat) → List<Is> {
+                match us {
+                    Nil => |_| Nil,
+                    Cons(u, _) with (ih) => |j| on_side(is_ref(u), Cons(Is::own(j), ih(Succ(j))), Cons(Is::good, ih(j)))
+                }
+            }
+
+            fn way_labels(o: Option<Nat>, all: Nat, os: Ways()) → (w, base: Nat) → List<Label> {
+                match os {
+                    Nil => |_, _| Nil,
+                    Cons(us, _) with (ih) => |w, base| Cons(Label::way(w, base, us, all, o), ih(Succ(w), base + len(us)))
+                }
+            }
+
+            fn list_of(o: Option<Nat>) → List<Nat> {
+                match o {
+                    None => Nil,
+                    Some(n) => [n]
+                }
+            }
+
+            // The outline of a routine that is lent things in these ways.
+            fn routine(G: Nat → List<Places::Way>, f: Native::Routine, c: Code(f.ways, Table::of_list(f.params))) → Drawn {
+                let o = first_owners(f.params)(from_on(0, len(f.params)));
+                and_drawn(draw(G, f.ways, Table::of_list(f.params), c)(way_labels(o, Succ(total(f.ways)), f.ways)(0, 1), At::mk(Now::these(list_of(o)), push_is(Table::empty(), params_are(f.params)(0)))), |x, ends| Drawn::ok(Places::Code::block(one_after(append(enters(f.params)(G(f.name), 0, 0), [x]))), ends))
+            }
+        }
+    }
+}
