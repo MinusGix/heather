@@ -1,10 +1,10 @@
 ---
 title: Extend `as` to record/inductive value parameters when a customer shows up
-status: open
+status: closed
 labels: [design,frontend,ergonomics]
 area: language
 created: 2026-08-11
-updated: 2026-08-11
+updated: 2026-12-24
 ---
 
 Promoted out of [[binder-symbol-as-notation]]'s closing log (2026-08-11) so it
@@ -41,3 +41,4 @@ negative controls of the op-as round apply unchanged.
 ## Log
 
 - 2026-11-05: gardener: cites a file it shares with [[generate-in-sections]] (`crates/syntax/src/parser.rs`); [[requires-placement-syntax]] (`crates/syntax/src/parser.rs`).
+- 2026-12-24: Closed: merged into [[operation-indexed-classes]]. A symbol for an operation parameter, for records instead of classes

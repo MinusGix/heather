@@ -1,10 +1,10 @@
 ---
 title: Derive compatibility through ordinary Boolean branches
-status: open
+status: closed
 labels: [setoids,design,backlog]
 area: tactics
 created: 2026-09-05
-updated: 2026-09-05
+updated: 2026-12-24
 ---
 
 `rel_derive` currently recognizes the resolved `relation_function::choose` combinator. Users should be able to keep an ordinary Boolean `if` or `match` in a function.
@@ -25,3 +25,4 @@ Captured for a future concrete driver; not scheduled by this filing. See [[setoi
 ## Log
 
 - 2026-11-05: gardener: cites a file it shares with [[relational-derivation-diagnostics]] (`docs/showcase/derive_set_functions.hthr`).
+- 2026-12-24: Closed: merged into [[setoid-auto-lifting]]. One case of the same feature: if and match in the body.

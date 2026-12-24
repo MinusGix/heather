@@ -1,11 +1,11 @@
 ---
 title: A mut self runtime fn whose arms call two different functions is refused with "trivial proves True"
-status: open
+status: closed
 labels: [native,runtime-fn,elaboration]
 area: heather-in-heather
 milestone: [nh-heap]
 created: 2026-11-24
-updated: 2026-11-24
+updated: 2026-12-24
 ---
 
 A `mut self` `runtime fn` of a laid record whose arms end in calls of two
@@ -39,3 +39,7 @@ and `grow_abs` (`arena_laws.hthr`) rather than proved of `push` itself.
 The function above elaborates (or is refused with a reason that names the
 shape), and the arena's `push` is written with the room test first, with
 a law `push_abs` (a push that answers 1 appends) over it.
+
+## Log
+
+- 2026-12-24: Closed: done. Arms that call two different functions with &mut check, are read and compile. lib/native/examples/lending.hthr; tried with `inc(&mut x)` and `dbl(&mut x)` in two arms, (compile_native f_native).ok = true

@@ -1,10 +1,10 @@
 ---
 title: Stress-test transfer through dependent families
-status: open
+status: closed
 labels: [stdlib,relations,dependent-types,design]
 area: mathematics
 created: 2026-09-04
-updated: 2026-09-05
+updated: 2026-12-23
 ---
 
 Promote a small dependent example early so a successful first-order transfer
@@ -55,3 +55,4 @@ indexed families; cardinality-indexed vectors remain a stronger later probe.
 - 2026-09-05: Started the checked Element(xs) customer in docs/showcase/element_transport.hthr: explicit membership transport, value preservation, identity/composition/round-trip laws, equivalence-witness independence under value equality, and a duplicate-occurrence counterexample for evidence inspection. General dependent interfaces and automated rewriting remain open.
 - 2026-09-05: The explicit Element(xs) example passes its 49-test focused target and standalone CLI check. It proves value-based identity, composition, round-trip and equivalence-witness independence, reuses a value property with its premise intact, and checks that occurrence inspection distinguishes two transport witnesses. General fiber abstractions, dependent-pair packaging, and generated rewriting remain open.
 - 2026-09-05: Final plain Furnace suite: 2,406 passed, 0 failed, 5 ignored. The checked example and explanation are complete for this narrow membership-transport slice; broader acceptance remains open.
+- 2026-12-23: Closed: merged into [[relational-transfer-core]]. Types that depend on a value are one item of the target

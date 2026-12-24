@@ -1,11 +1,11 @@
 ---
 title: Subscript-decorated relation symbols and rounding notation
-status: open
+status: closed
 labels: [syntax,notation,floating-point]
 area: language
 milestone: [math-float]
 created: 2026-10-20
-updated: 2026-10-20
+updated: 2026-12-24
 ---
 
 The float library (`docs/library/floating-point-design.md` §4.2, §5.5; milestone
@@ -32,3 +32,7 @@ The decoration is lexical, and meaning comes only from designations.
 The float rounds do not wait on this. They use named functions (`ieee_lt`,
 `total_le`, `RoundsTo`, `round`), and the notation becomes designations
 over them with no change to any theorem.
+
+## Log
+
+- 2026-12-24: Closed: merged into [[notation-extensibility]]. Symbols with a small mark are a row of its table

@@ -1,28 +1,25 @@
 ---
-title: State "if it is exported then it checks" over the export language
+title: State that an exported proof checks
 status: open
 labels: [translation,metatheory,design]
 area: heather-in-lean-coq
 milestone: [export-fragment]
 created: 2026-10-20
-updated: 2026-10-20
+updated: 2026-12-24
 ---
 
-`docs/library/export-fragment-design.md` §8 splits the theorem into three lemmas over
-HX, the export's intermediate language: (1) Heather → HX preserves typing and
-conversion on the fragment, under the eta-long invariant; (2) HX embeds into
-PCUIC (MetaCoq); (3) HX embeds into a model of Lean's kernel (Lean4Lean, or
-the model the `lean-in-heather` area wants anyway).
+State the theorem "what Heather's kernel accepts and the exporter translates is accepted by the target", at first on paper. [[heather-proof-export]] owns the exporter.
 
-This issue owns the *statement*, and lemma 1 first, because it is the only
-one about Heather. It belongs beside the kernel's metatheory in heather-coq,
-which already states every rule lemma 1 has to map. The work is conversion:
-each Heather rule (β, each ι, Π/Σ/Unit η, the irrelevance arms, the strip
-rule, δ) maps to an HX rule, and Heather's accelerated evaluation stays out
-because it decides the same relation (`crates/kernel/DESIGN.md`, acceleration
-policy).
+With an intermediate language between the two, it splits into three parts:
 
-Not started until [[export-library-sweep]] says which fragment matters: a
-theorem over formers nobody exports is effort spent in the wrong place.
-Rocq's lack of unit η (§5.3) means lemma 2 holds only for the smaller
-`F_Rocq`, which the statement should name rather than paper over.
+1. Translating from K1 keeps typing and conversion. This is the only part about Heather, so state it first. Each conversion rule of `docs/kernel/k1-spec.md` needs a rule on the other side: computation of functions, matches and `Corec`, η for functions and structs, and irrelevance of `SEq`, `SEmpty` and `Squash`.
+2. The intermediate language embeds into Rocq's theory (MetaCoq). This holds for less, since Rocq has no η for the unit type. The statement should name that smaller fragment.
+3. It embeds into a model of Lean's kernel (Lean4Lean).
+
+The shortcuts of the fast kernel (`docs/kernel/k1-fast-kernel-design.md` §4) stay outside, because they decide the same relation.
+
+`lean/k1` has the rules of K1 as definitions in Lean, so the first part can be stated there. The older plan is `docs/library/export-fragment-design.md` §8.
+
+Not started. It waits until an exporter shows which rules a real library needs.
+
+The text before the move to K1: `git show legacy-final-2026-12:issues/export-checks-theorem.md`.

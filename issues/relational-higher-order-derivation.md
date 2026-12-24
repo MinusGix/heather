@@ -1,10 +1,10 @@
 ---
 title: Generate proofs through heterogeneous and higher-order relational contexts
-status: open
+status: closed
 labels: [setoids,design,backlog]
 area: tactics
 created: 2026-09-05
-updated: 2026-09-05
+updated: 2026-12-24
 ---
 
 The native derivation path primarily uses one homogeneous Type<0> relation, with a special Boolean choice rule. The mathematical transfer core has a broader remit; this issue owns consuming those rules automatically.
@@ -22,3 +22,7 @@ Proof rules remain owned by [[relational-transfer-core]], per-function universal
 ## Scheduling
 
 Captured for a future concrete driver; not scheduled by this filing. See [[setoid-roadmap-and-resumption]].
+
+## Log
+
+- 2026-12-24: Closed: merged into [[setoid-auto-lifting]]. One case of the same feature: functions as arguments and different relations on the way.

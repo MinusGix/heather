@@ -1,33 +1,39 @@
 ---
-title: Prove sort's sorted_out meets its specification at every input
+title: Prove that the compiled sort sorts
 status: open
 labels: [native, lists, order]
 area: heather-in-heather
-milestone: [nh-heap]
+milestone: [nc-programs]
 created: 2026-11-09
-updated: 2026-11-09
+updated: 2026-12-24
 ---
 
-`lib/native/runtime/line_tools.hthr` states what `sort` promises: the lines
-it writes are `lines.byte_sorted()` (the one sorted permutation under
-`List::Lex(BitVec::unsigned_le)`, `List::sort_spec_unique`), each followed by
-a newline. `sorted_out` computes something else, by repeated selection with
-the line's place as a tie-break (`LinePick::prev_in`), and the probes in
-`lib/_tests/native/runtime/line_tools_tests.hthr` check the two agree only
-at closed inputs (`sorted_out_meets_spec`).
+`lib/native/examples/sort.hthr` sorts bytes in place and is compiled to machine code. The compiler proves that
+the machine code computes `sort`. Nothing says that `sort` sorts.
+
+The library has everything on the other side, in `lib/std/data/vec/sorting.hthr`:
+`SortedPerm(xs, r, ys)` ("`ys` is `xs`, sorted by `r`"), `sorted_perm_unique` (there is only
+one), and `insertion_sort_correct` for the clear version.
+
+## What is needed
+
+```heather
+theorem sort_sorts(xs: List<u8>, room: …):
+    SortedPerm(xs, λ a b => a <= b, sort(xs, u64(len(xs)), room))
+```
+
+(The statement is a sketch.) It needs an invariant for a loop inside a loop: after
+round `i`, the first `i` places are sorted and the whole is still a permutation.
+Look at how much of it one has to write by hand, and file what is awkward
+([[pure-imperative-statements]]).
+
+The old tool that sorted the lines of a file had the same hole: its order was
+`List::Lex` on bytes, and it agreed with `byte_sorted` only on examples. When such a
+tool is built again ([[static-linux-programs]]), it should use this theorem, with
+lines in place of bytes.
 
 ## Done when
 
-`theorem List::sorted_out_spec(lines): lines.sorted_out() =
-lines.byte_sorted().with_newlines()` at every `lines`, or `sorted_out`
-replaced by `byte_sorted` if the native front end compiles it.
+The theorem checks, and with `sort_native` it gives one about the machine code.
 
-## What it needs
-
-- `List::bytes_before(a, b) = True` reflects the strict part of
-  `LexAt(BitVec::unsigned_le, a, b)` (it is written with `for`/`return`, so
-  this is first a lemma about the loop's lowering).
-- `prev_in` finds the greatest element strictly below `last` in the
-  (line, place) order, which is linear because places are distinct; then
-  the walks enumerate the input in that order, so the output is sorted and a
-  permutation, and `sort_spec_unique` makes it `byte_sorted`.
+The text before the move to K1: `git show legacy-final-2026-12:issues/sort-sorted-out-correct.md`.

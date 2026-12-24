@@ -101,7 +101,7 @@ JR reran the three changed Rust targets with four test threads and a partially w
 | `heather-syntax-v2` | 85 | 0 | 1 | Pass |
 | **Total** | **883** | **0** | **18** | **15 pass, 1 fail** |
 
-The [scale report](../../crates/k1-bench/SCALE_REPORT.md) now covers **74/74 curves and 296/296 timing points**. All four `c0/k1` sizes completed with the 400M replay budget. The IN → IZ figures in §3C are historical.
+The scale report (`git show 1d93ee12f^:crates/k1-bench/SCALE_REPORT.md`) now covers **74/74 curves and 296/296 timing points**. All four `c0/k1` sizes completed with the 400M replay budget. The IN → IZ figures in §3C are historical.
 
 #### 🔴 ALSO FAILING ON MASTER
 

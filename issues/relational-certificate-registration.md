@@ -1,10 +1,10 @@
 ---
 title: Register and discover compatibility certificates explicitly
-status: open
+status: closed
 labels: [setoids,design,backlog]
 area: tactics
 created: 2026-09-05
-updated: 2026-09-05
+updated: 2026-12-24
 ---
 
 A derived theorem currently becomes convenient evidence through a local alias. Add an explicit way to make reusable certificates discoverable at an abstraction boundary, without unrestricted theorem search or selecting a relation from the carrier.
@@ -21,3 +21,7 @@ Customer: remove the alias-only plumbing around `augment_compatible` while keepi
 ## Scheduling
 
 Captured for a future concrete driver; not scheduled by this filing. See [[setoid-roadmap-and-resumption]].
+
+## Log
+
+- 2026-12-24: Closed: done. register rw name; does this: checked rules, laws of classes, and facts in scope count too. docs/language/working-on-goals-design.md, section 3 (Along ≈); crates/elab-v2-arena/src/registrations.rs

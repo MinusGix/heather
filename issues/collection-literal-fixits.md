@@ -1,10 +1,10 @@
 ---
 title: Offer structured fixes for manual list construction
-status: open
+status: closed
 labels: [frontend,lint,ergonomics]
 area: language
 created: 2026-08-30
-updated: 2026-12-08
+updated: 2026-12-24
 ---
 
 `manual-list-construction` detects a finite `Cons(…, …Nil)` spine and suggests
@@ -32,3 +32,4 @@ the formatting ownership of nested expressions.
 
 - 2026-08-30: Filed from the generic collection-literal follow-up review.
 - 2026-12-08: Attached exact `[…]` `LintFix` edits to `ManualListConstruction` in checking position (`crates/elab/src/constructor.rs`, `crates/elab/src/lint.rs::complete_list_fix`), preserving parenthesized element source text via token-level `call_arg_spans` and withholding the fix in inferring position or when comments appear outside element expressions. Pinned in `warnings::manual_list_construction_emits_fix_only_in_checking_position_and_without_comments`.
+- 2026-12-24: Closed: merged into [[lint-roadmap]]. A fix for `Cons(1, Cons(2, Nil))` is in its table.

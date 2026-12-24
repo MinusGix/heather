@@ -1,11 +1,11 @@
 ---
 title: Extend checked source agreement to every owned function
-status: open
+status: closed
 labels: [ownership,native,soundness,metaprogramming]
 area: heather-in-heather
 milestone: [nh-ownership]
 created: 2026-12-12
-updated: 2026-12-16
+updated: 2026-12-24
 ---
 
 `compile-owned` proves `EndToEnd` about the reflected program. The
@@ -111,3 +111,4 @@ call graphs remain open.
 - 2026-12-16: All 83 linked owned exports have checked public System V source equations and closed SpecTotal preconditions. CC and CutSat account for 110 reflected routines, with six checked source-order corrections in CutSat. Independent source clients include full-buffer checks and intentionally stale answers. get_both now returns a whole borrowed record address through the same pin path as windows, including a mixed window/record projection and a wrong-root refusal. The general encoder-coverage problem remains open.
 - 2026-12-16: A source function can ignore y. In the adversarial example keep(x, y, z) = x, an encoder passing [x, z, z] still proves the same leaf_world equation at [x, y, z], even with Inv. Require direct equality of each declared encoding and an independent input and output list, plus admission, before using that equation as a coverage witness.
 - 2026-12-16: The generator derives paired updates and short-circuit returns from their shared failure values. All 42 CC and 68 CutSat routines regenerate without comparison-order overrides. Two dependent loop branches and one large call proof still need hints. The linked coverage check requires one exact 64-bit length bound per encoded sequence and rejects unrelated or impossible premises.
+- 2026-12-24: Closed: done. Every function that by read takes comes with the theorem that the code returns what it returns. lib/native/program.hthr; docs/native/compiler-design.md §7; crates/k1-cli/tests/native_read.rs

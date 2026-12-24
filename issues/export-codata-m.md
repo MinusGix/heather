@@ -1,11 +1,11 @@
 ---
 title: Export codata (the kernel's M former) to Lean and Rocq
-status: open
+status: closed
 labels: [translation,export,codata]
 area: heather-in-lean-coq
 milestone: [export-fragment]
 created: 2026-10-23
-updated: 2026-10-23
+updated: 2026-12-24
 ---
 
 The exporter refuses the kernel's codata former `M` (`corec`, `out`;
@@ -41,3 +41,4 @@ definitionally, since that decides between the first two options.
 ## Log
 
 - 2026-11-05: gardener: cites a file it shares with [[kernel-coinductive-types]] (`crates/kernel/tests/m.rs`).
+- 2026-12-24: Closed: merged into [[heather-proof-export]]. One of the open points of export, listed there

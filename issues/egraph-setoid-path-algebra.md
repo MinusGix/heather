@@ -1,35 +1,24 @@
 ---
-title: E-graph explanations as setoid evidence: a PathAlg over a relation and its Proper lemmas
+title: ground along ≈
 status: open
 labels: [tactics,stdlib]
 area: tactics
 milestone: [tac-general]
 created: 2026-11-02
-updated: 2026-11-08
+updated: 2026-12-24
 ---
 
-The e-graph library ([[egraph-library]], `lib/std/data/egraph.hthr`) folds
-explanations through any `PathAlg<J, P>`; grind's folds them into `=`
-proof terms. A setoid client wants the same path folded into `≈` evidence:
-`refl`/`sym`/`trans` of the relation, and a congruence from each operator's
-`Proper` (respectful) lemma, found by the operator.
+`grind` and `ground` join equal values and carry that through functions: from `a = b` they know `f(a) = f(b)`. They don't do it for `≈`, so facts about
+`Rat`, reals and values of a class are out of their reach unless `linarith` or `ring` happens to fit:
 
-Wanted: a `PathAlg` builder over a relation and a table from operators to
-their respect lemmas, used by a `grind` mode at a setoid goal (`a ≈ b` at
-`Rat`, `CReal`), where an edge's congruence is only licensed for operators
-that respect the relation (a `congruent` that also asks the table).
+```heather
+theorem t<K: CommRing>(f: K → K, hf: ∀ x, y: K, x ≈ y → f(x) ≈ f(y), a, b, c: K, h: a ≈ b, g: b ≈ c): f(a) ≈ f(c) { by ground() }
+```
 
-Soundness: the library's theorem is for `=`; at a setoid the same statement
-holds with `≈` in place of `=` and the respect lemmas as hypotheses, and is
-worth stating once here rather than per client.
+Wanted: the same closure for `≈`. A step under a function is allowed only if the function respects `≈`: a theorem from `register rw`, or a fact in scope.
 
-## What it assumes from elsewhere
-- **[[egraph-library]]** owns the graph. Assumed here: only `PathAlg` and
-  the `eq_op` the closure is given.
-- **[[rewrite-setoid-relations]]** owns the `Proper` lemma registry.
-  Assumed here: only that a lemma can be found per operator.
+The proved graph library (`lib/std/data/egraph`) explains why two values are joined as a path, and folds that path into a proof through an interface. A second
+instance of the interface, with the relation's `refl`, `sym`, `trans` and the registered theorems, gives proofs of `≈`. Its soundness theorem is
+stated for `=` and holds in the same way.
 
-## Log
-
-- 2026-11-05: gardener: cites a file it shares with [[egraph-add-value-theorem]] (`lib/std/data/egraph.hthr`); [[egraph-ematch-soundness]] (`lib/std/data/egraph.hthr`).
-- 2026-11-08: Stdlib awkwardness survey (docs/surveys/stdlib-math-awkwardness-survey.md §3): probed 2026-11-08, `by grind` reads `a ≈ b` at `Rat` as its cross-multiplication equation and cannot close `a.abs() + 1 ≈ c.abs() + 1` from `a ≈ b`, `b ≈ c`. The cheaper half of the ≈ plumbing is [[carrier-respects-as-rewrite-evidence]] (setoid rewrite lacks evidence for every Rat/CReal operation but `+` and `*`).
+The text before the move to K1: `git show legacy-final-2026-12:issues/egraph-setoid-path-algebra.md`.

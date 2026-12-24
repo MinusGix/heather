@@ -1,5 +1,8 @@
 # Early cutoff across an upstream edit
 
+> **History.** This describes the toolchain before 19 December 2026 (tag `legacy-final-2026-12`).
+> What makes a module be checked again today is in [`crates/k1-modules/README.md`](../../crates/k1-modules/README.md).
+
 Status: implemented for the stale-image lanes (`--accept-stale-images`,
 `scripts/test --fast`, `scripts/test --pr`), audited by the exact lane.
 Issue: `issues/relocatable-semantic-module-images.md`.

@@ -1,10 +1,10 @@
 ---
 title: Report an ambiguous dot call's receiver, not an unbound outer name
-status: open
+status: closed
 labels: [elaborator,diagnostics]
 area: language
 created: 2026-11-09
-updated: 2026-11-12
+updated: 2026-12-24
 ---
 
 A dot call that is ambiguous between a member of the receiver's type and a
@@ -45,3 +45,4 @@ name.
           (layout.words_fit([exhausted, exit]) && loop_keeps(out, outputs, exhausted, Cons(count, parameters ++ body.touches()))).guard(
 
   and from there `code`, `emits` and `emit` unbound wherever a function whose body had failed was called. What the reader needed was one line: two modules in scope define `StructuredRegion::touches`. The defining module itself checked clean, since it does not import the other. So the same fix (the inner refusal leads) covers it, and a method defined twice for one type across imported modules wants its own message naming both.
+- 2026-12-24: Closed: done. A name that two modules have is reported as ambiguous, also as the receiver of a further call. Tried on 2026-12-24 with the current checker: with two modules that both define `Bx::touches`, the message names both. Names section of crates/k1-modules/README.md

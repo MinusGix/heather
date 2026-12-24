@@ -1,10 +1,10 @@
 ---
 title: Avoid starting cached declarations just to discover missing dependencies
-status: open
+status: closed
 labels: [perf,caching,elaboration]
 area: infrastructure
 created: 2026-12-16
-updated: 2026-12-17
+updated: 2026-12-24
 ---
 
 Run `scripts/bench-modules --real induct --check --timings-dir target/replay`,
@@ -212,3 +212,4 @@ substantial elaboration before the first demand snapshot exists.
   relocation hints from nearby named dependencies as well as from the
   component itself. The remaining 46 warm retries in this probe come from
   [[ordered-field-replay-gap]].
+- 2026-12-24: Closed: merged into [[declaration-slice-replay]]. Its driver is gone; what it measured is kept in the target

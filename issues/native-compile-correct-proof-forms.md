@@ -1,11 +1,11 @@
 ---
 title: Rewrite the statement compiler's proofs in the forms the language has now
-status: open
+status: closed
 thread: Make compiler correctness proofs elegant
 labels: [native,proofs,readability]
 area: heather-in-heather
 created: 2026-11-16
-updated: 2026-12-14
+updated: 2026-12-24
 ---
 
 `lib/native/native_compile_correct.hthr` (2,158 lines) and the `native_compile_*` files beside it (about 18,800 lines with `native_structured*` and `native_build*`) were written before most of the proof forms the language has now, and use none of them: no `calc`, no `simp`, no `induct`, no `rewrite` (one), no implicit points. Minus, 2026-11-16: "inelegant and verbose". This issue is the rewrite with what exists; the gaps it would still leave are filed separately and listed at the end. Probes for every claim below: `/mnt/project-files/compile-proofs/`.
@@ -71,3 +71,4 @@ Steps 1–4 are merged, `native_compile_correct.hthr` has no `within_trans` nest
 ## Log
 
 - 2026-12-14: [[native-procedure-body-runs-rail]] tracks a resource failure in `Target::procedure_body_runs` observed while checking the native ELF support closure.
+- 2026-12-24: Closed: this can't come up any more. It wanted 2,158 lines of the old proof written with newer tactics; that proof is replaced and not ported. docs/native/compiler-design.md §18: a proof file for each code shape is left behind

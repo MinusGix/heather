@@ -1,11 +1,11 @@
 ---
 title: Effectful callees in rt, lowered to Source procedure calls
-status: open
+status: closed
 labels: [native,effects,runtime]
 area: heather-in-heather
 milestone: [nh-effects]
 created: 2026-11-08
-updated: 2026-11-11
+updated: 2026-12-24
 ---
 
 `ETm` has no call of another effectful function
@@ -37,3 +37,4 @@ coarsest non-locality in the pipeline (`docs/language/effects-locality-design.md
 ## Log
 
 - 2026-11-11: docs/native/native-procedures-are-functions-design.md §2.8 places this after U5 of [[native-one-compiler]]: an `EFun` with parameters lowers to a `Procedure` under the one contract, and linking procedures from `runtime fn`s is where each gets a file of words of its own. [[runtime-fn-recursion]] assumes that linking.
+- 2026-12-24: Closed: merged into [[effects-uniqueness-surface]]. Functions that call others which use the same file are step 3 of the target

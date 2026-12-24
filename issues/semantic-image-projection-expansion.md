@@ -1,10 +1,10 @@
 ---
 title: Keep dependent projection metadata compact in semantic module images
-status: open
+status: closed
 labels: [elaborator,caching,performance,representation,records]
 area: infrastructure
 created: 2026-09-03
-updated: 2026-09-03
+updated: 2026-12-24
 ---
 
 While factoring the linked x86 control certificate, a small three-field record
@@ -44,3 +44,7 @@ fix.
   registering named projections; this issue owns their stored image shape.
 - **[[family-types-as-code-defs]]** owns analogous sharing for generated family
   types and is a representation precedent, not a duplicate owner.
+
+## Log
+
+- 2026-12-24: Closed: this can't come up any more. Projections are primitive in the kernel; no derived definitions or surface syntax are stored. crates/k1-derive/README.md (primitive projections); crates/k1-store/src/lib.rs; the cost per field has a slope in crates/k1-bench/src/lib.rs

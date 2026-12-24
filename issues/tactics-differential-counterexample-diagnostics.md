@@ -1,11 +1,11 @@
 ---
 title: Differential counterexample diagnostics across isolated tactics (overflow, overlap, surviving branch, minimal bridge)
-status: open
+status: closed
 labels: [tactics,diagnostics,bitvec,omega,grind]
 area: tactics
 milestone: [tac-general]
 created: 2026-12-03
-updated: 2026-12-04
+updated: 2026-12-24
 ---
 
 When an automated tactic (`bv_omega`, `omega`, `grind`, or a pluggable blackboard
@@ -90,3 +90,4 @@ and where **differential runs** distinguish classes of failure:
   Still open: items 2–4 (`mem_frame` overlap witness, `adt_invert` surviving branch, `grind`'s
   minimal missing bridge), and a differential ℤ re-run for goals whose words are not reached by
   evaluation.
+- 2026-12-24: Closed: merged into [[heather-disprove]]. Same need: a concrete example after a failure, for words too; its points are in the new text.

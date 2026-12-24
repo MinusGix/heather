@@ -1,11 +1,11 @@
 ---
 title: A statement lends the buffers it names, and windows of them
-status: open
+status: closed
 labels: [native,ir,memory,design]
 area: heather-in-heather
 milestone: [nh-library]
 created: 2026-11-12
-updated: 2026-11-12
+updated: 2026-12-24
 ---
 
 A statement of `Source` calls a function over buffers by lending the source's first `lent` buffers, whole and in order (`Prog::function_call`, `Layout::homes_block`, `Layout::fits_lent`, `lib/native/native_compile.hthr`). It cannot lend a view: `StructuredRegion::scoped` refuses `Lend` ("a call over views is a function's to make, not yet a statement's", `lib/native/native_structured.hthr`), and `StructuredRegion::Ok` is false of it (`lib/native/native_compile_structured.hthr`).
@@ -32,3 +32,7 @@ A tool lends its second and third buffers to a function of two spans, and a wind
 
 - **[[statement-byte-nodes-on-shared-leaf]]** would take a statement's home as a word, which this issue makes one.
 - **[[views-of-one-buffer-apart]]** owns two views of one buffer.
+
+## Log
+
+- 2026-12-24: Closed: merged into [[rt-several-written-spans]]. The same need: lend any buffers, in any order, and parts of them

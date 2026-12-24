@@ -1,10 +1,10 @@
 ---
 title: No spelling for giving some type arguments and inferring the rest
-status: open
+status: closed
 labels: [frontend,syntax,ergonomics]
 area: language
 created: 2026-08-18
-updated: 2026-08-18
+updated: 2026-12-24
 ---
 
 `f<…>` is all-or-nothing: it fills a declaration's leading type parameters
@@ -50,3 +50,7 @@ Not scheduled. It has no live customer: the case that wanted it
 
 - **[[at-and-type-arguments]]** owns the `@`/`<…>` orthogonality. Assumed
   here: only that `<…>` controls type parameters and nothing else does.
+
+## Log
+
+- 2026-12-24: Closed: done. Some type arguments can be written and the rest left out. Program checked 2026-12-24: `zip2::<_, Bool>(xs, ys)` and `zip2::<Nat>(xs, ys)`

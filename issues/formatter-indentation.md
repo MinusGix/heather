@@ -1,10 +1,10 @@
 ---
 title: Indent Heather source from its nesting depth
-status: open
+status: closed
 labels: [tooling,syntax,ergonomics]
 area: language
 created: 2026-09-16
-updated: 2026-09-16
+updated: 2026-12-24
 ---
 
 
@@ -64,3 +64,4 @@ question.
 
 - 2026-09-16: Filed on closing [[heather-formatter]]'s phase 1, so the deferred
   half has an owner rather than keeping its parent open indefinitely.
+- 2026-12-24: Closed: done. `heather fmt` indents each line by depth and keeps the line breaks. crates/syntax-v2/src/fmt.rs, function `indentation`. What is left of the formatter is [[formatter-keeps-line-breaks]] and [[fmt-type-starting-with-a-block]]

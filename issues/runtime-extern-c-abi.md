@@ -1,48 +1,46 @@
 ---
-title: Define explicit C ABI imports and runtime exports
+title: Call a C function from Heather, with what one believes of it as a named assumption
 status: open
 labels: [compiler,abi,design]
 area: heather-in-heather
 created: 2026-09-07
-updated: 2026-11-11
-milestone: [nh-library]
+updated: 2026-12-24
+milestone: [nc-programs]
 ---
 
-## Scope
+A Heather program may want something that already exists in C: a database, a graphics library, `libc`'s
+own functions. It needs a way to say "this function comes from outside, takes these arguments, and
+this is what I believe about it". There is no such declaration, and compiled code can't call anything.
 
-Own explicit foreign C ABI boundaries while allowing Heather to choose its own
-native calling convention. The existing bootstrap SysV callable export does not
-establish C as the eventual default for Heather-to-Heather calls.
+A sketch, with invented words:
 
-A spelling such as `runtime_fn(abi="C")` could select an exported function's ABI,
-but remains provisional. An imported foreign declaration with no Heather body
-needs its own declaration and contract design; an export annotation alone does
-not solve imports.
+```heather
+extern "C" fn getpid → u32;                             // no body
+theorem pid_positive: 0 < getpid()  assumed "Linux";     // a belief with a name
+```
 
-## Acceptance
+## What should happen
 
-- Distinguish imported foreign symbols, exported Heather definitions, and ordinary
-  native functions, with explicit target/platform-specific ABI metadata.
-- Start with a bounded x86-64 SysV integer-signature subset. Specify registers,
-  stack alignment, caller/callee clobbers, argument/result representation, and
-  adapter obligations; diagnose unsupported signatures and ABI mismatches.
-- Integrate symbol resolution and ABI metadata with certificates and artifact
-  identity. Successful linking is not proof of an external function's behavior.
-- Expose assumptions/contracts for foreign behavior and memory effects clearly.
-- Test a supported import and export against C, plus mismatch/unsupported cases.
-- Scope out varargs, callbacks, TLS, and aggregate passing until explicitly
-  modeled. Keep native convention design free of accidental C defaults.
+- The declaration has the C types of arguments and results, and the compiler follows the System V rules
+  at such a call. A type that doesn't fit is refused with its name.
+- **Linking proves nothing.** What one believes of the function is an assumption with a name, and
+  every theorem that uses it shows it ([[axioms-behind-a-theorem]]).
+- What the function may read and write is said in terms of what is lent to it, as for
+  [things](../docs/language/outside-world-design.md). A function that gives another answer each time takes
+  something with `&mut` and isn't a mathematical function.
+- Heather's own functions keep a convention of their own among themselves. C's rules are for the edge.
+- Functions with any number of arguments, callbacks and thread-local data come later.
+
+The other direction, C calling Heather, is [[named-abi-contracts]] and object files.
+
+## Done when
+
+A program calls a small C function that is linked in. Its theorem names what it assumes of that
+function, and a call with a wrong type is refused.
 
 ## What it assumes from elsewhere
 
-- [[named-abi-contracts]] owns the named convention specification and the distinction
-  between checked conformance and explicitly assumed foreign conformance.
-- [[x86-call-memory-footprints]] owns frame/protected-memory obligations; imported
-  functions additionally need their own pointer and shared-memory effects.
-- [[runtime-compile-opt-in]] owns instance eligibility and the marker mechanism.
-- [[x86-calls-stack-frames]] owns concrete calling and frame semantics.
-- [[x86-symbolic-fragment-layout]] owns symbolic references and relocations.
-- [[x86-native-export]] owns the existing bootstrap callable export.
-- [[foreign-binary-contracts]] (speculative, 2026-11-11) would discharge an
-  import's assumed contract against the callee's machine code; its round F0 is
-  the assumed import with axiom provenance that this issue's imports need.
+- **[[x86-calls-stack-frames]]** owns calls in machine code.
+- **[[foreign-binary-contracts]]** could prove such an assumption from the C function's machine code.
+
+The text before the move to K1: `git show legacy-final-2026-12:issues/runtime-extern-c-abi.md`.

@@ -1,10 +1,10 @@
 ---
 title: Reject false large conversions without spending a successful proof's budget
-status: open
+status: closed
 labels: [kernel,conversion,performance,diagnostics,testing]
 area: kernel
 created: 2026-09-03
-updated: 2026-09-11
+updated: 2026-12-24
 ---
 
 The full x86 `ControlRegion` honesty control first forged a semantic execution
@@ -50,3 +50,4 @@ application comparison.
 - 2026-09-11: 2026-09-11: the ELF header mutation test (27 refused 176-byte list conversions, 88 s) is now tracked as a test-shape question in [[elf-mutation-test-shape]]; option 3 there — a cheaper refused closed-literal comparison — is this issue's.
 - 2026-09-11: **Retraction** of the two lines above: the ELF header test's refused `refl` costs 27 ms (16 ms accepted); its 1.9 s per module was the kernel checking the 176-byte list literal *definition*, a quadratic `Vec` conversion fixed in [[elf-mutation-test-shape]]. This issue has no customer datum there.
 - 2026-11-05: gardener: cites a file it shares with [[native-procedures-write-elf-capacity]] (`crates/cli/src/native/elf.rs`); [[self-hosted-compiler]] (`crates/cli/src/native/elf.rs`).
+- 2026-12-24: Closed: merged into [[kernel-conversion-completeness]]. False claims I tried are refused at once; what is left is the limit

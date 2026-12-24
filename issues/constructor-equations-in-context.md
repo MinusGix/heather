@@ -1,12 +1,12 @@
 ---
 title: Constructor equations in scope: a clash closes the case, an injection substitutes
-status: open
+status: closed
 thread: Make compiler correctness proofs elegant
 labels: [tactics,proofs,ergonomics]
 area: tactics
 milestone: [tac-general]
 created: 2026-11-16
-updated: 2026-11-16
+updated: 2026-12-24
 ---
 
 Proofs about a partial compile spend most of their arms on two facts about constructors: `None = Some(c)` is absurd, and `Some(x) = Some(c)` means `c` is `x`. Both are written out each time:
@@ -47,3 +47,4 @@ On the model, the six non-recursive cases of `emits_extends` need no arm for a r
   when those proofs are by `induct` (induct-through-result-matches). The
   leaf's context report still lists the shadowed binders a split re-bound
   (induct-case-goal-report's subject).
+- 2026-12-24: Closed: done. ground closes a clash and uses Some(x) = Some(c) as x = c without being told. crates/elab-v2-arena/src/tactics/ground.rs; I ran: Some(x) = Some(c), P(x) ⊢ P(c) and None = Some(c) ⊢ any goal, both by ground()

@@ -282,6 +282,8 @@ impl Module {
         // It starts again anyway, with what it asked for.
         if self.settled().is_err() { return Err(original) }
         let cold = self.operations().is_none() && original.message == MISSING_ARITHMETIC;
+        // Only a function or a theorem can bring the arithmetic along.
+        if cold && !matches!(ast[root].kind.item, Item::Theorem(..) | Item::Fn(..)) { return Err(original) }
         let (by, omega, order) = requested(ast, ast[root].span);
         let span = ast[root].span;
         let within = |at: Span| at.start >= span.start && at.end <= span.end;

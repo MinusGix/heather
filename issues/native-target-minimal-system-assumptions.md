@@ -1,10 +1,10 @@
 ---
 title: A compile target that assumes almost nothing of the system beyond ELF loading
-status: open
+status: closed
 labels: [native,machine-model,design]
 area: heather-in-heather
 created: 2026-11-16
-updated: 2026-11-17
+updated: 2026-12-24
 ---
 
 Minus (2026-11-16): "we should make so we can target compilation for
@@ -62,3 +62,7 @@ source makes, and signals, as below.
   mean "no page faults": it means nothing depends on a limit set outside the
   file.
 - Found while auditing the Linux model (`issues/io-stack-below-rsp-not-mapped.md`).
+
+## Log
+
+- 2026-12-24: Closed: merged into [[linux-syscall-trace-model]]. The same model, with fewer assumptions

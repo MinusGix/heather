@@ -48,7 +48,7 @@ def recorded(work):
             subprocess.run(["git", "-C", tree, "fetch", "-q", "--depth", "1", SOURCE, COMMIT], check=True)
             subprocess.run(["git", "-C", tree, "checkout", "-q", "FETCH_HEAD"], check=True)
         os.makedirs(os.path.dirname(out), exist_ok=True)
-        subprocess.run([sys.executable, "-I", "-B", f"{observe.REPO}/scripts/hol-import/parse_cases.py", os.path.join(tree, "tests"), out],
+        subprocess.run([sys.executable, "-I", "-B", f"{observe.REPO}/scripts/rattle-import/parse_cases.py", os.path.join(tree, "tests"), out],
                        check=True, stdout=subprocess.DEVNULL)
     with open(out) as f:
         return json.load(f)["cases"]

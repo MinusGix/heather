@@ -1,11 +1,11 @@
 ---
 title: Make a weaker-class evidence rule's projections convert cheaply at a stronger section
-status: open
+status: closed
 labels: [traits,performance]
 area: language
 milestone: [math-classes]
 created: 2026-11-07
-updated: 2026-11-07
+updated: 2026-12-24
 ---
 
 Since issues/sign-rules-at-weakest-class.md the sign rules sit at their
@@ -37,3 +37,7 @@ Possible fixes, cheapest first:
 Acceptance: the field probes back within noise of a field-level statement
 of the rules, by `scripts/perf ab`, with `conv_shortcut_hits` named in the
 result.
+
+## Log
+
+- 2026-12-24: Closed: this can't come up any more. A parent class is a field of its child, not a rebuilt value, so the slow comparison is gone. docs/library/algebra-hierarchy-design.md, "Cost", where eight more levels made no difference

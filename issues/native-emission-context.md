@@ -1,12 +1,12 @@
 ---
 title: "An emission context, and calls passed as the shapes they are"
-status: open
+status: closed
 thread: Make compiler correctness proofs elegant
 labels: [native,design,proofs,ergonomics]
 area: heather-in-heather
 milestone: [hih-program-logic]
 created: 2026-11-17
-updated: 2026-11-17
+updated: 2026-12-24
 ---
 
 Every emitter in `lib/native/native_compile.hthr` and every lemma about one
@@ -46,3 +46,4 @@ Related: [[native-assembler-builder]], [[native-emission-total]],
 ## Log
 
 - 2026-11-17: filed from Minus's review of `lib/native/native_compile*.hthr` (`docs/library/program-and-proof-style.md`).
+- 2026-12-24: Closed: this can't come up any more. It tidied the arguments of the old statement compiler, which has no counterpart: each stage is one function with one theorem. docs/native/compiler-design.md §10, the stages, and what each gives the next

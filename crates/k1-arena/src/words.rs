@@ -234,9 +234,7 @@ impl Checker<'_> {
                 // f 0 x = nil, and f (Succ k) x = cons k (odd x) (f k (half x)).
                 let l = self.call(f, &[zero, x])?;
                 self.agree(l, nil)?;
-                let mut digits: Vec<_> = self.db.fast.iter().filter(|(_, op)| **op == Op::Digit).map(|(&i, _)| i).collect();
-                digits.sort();
-                for d in digits {
+                for d in self.db.shortcuts(Op::Digit) {
                     if let Some((half, odd)) = self.halves(d, x, table)? {
                         let (l, rest) = (self.call(f, &[sk, x])?, self.call(f, &[k, half])?);
                         let r = self.call(cons, &[k, odd, rest])?;

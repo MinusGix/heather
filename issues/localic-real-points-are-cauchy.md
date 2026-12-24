@@ -5,10 +5,10 @@ labels: [stdlib,mathematics,reals,locale-theory]
 area: mathematics
 milestone: [math-reals]
 created: 2026-11-10
-updated: 2026-11-10
+updated: 2026-12-24
 ---
 
-`CReal::formal_point` (lib/std/locale/real_point.hthr) sends a Cauchy real to
+`CReal::formal_point` (lib/std/topology/locale/real_point.hthr) sends a Cauchy real to
 a point of the line. Build the converse and the round trip, with no choice
 principle: `Exists` is a Σ, so a point lying in a covered interval returns the
 member it lies in (`FormalPoint::in_cover`).
@@ -37,3 +37,5 @@ Design: docs/library/localic-reals-design.md §5.
 
 - **[[localic-real-numbers]]** owns the presentation.
 - **[[real-presentation-comparison]]** owns the comparison's statement shape.
+
+The text before the move to K1: `git show legacy-final-2026-12:issues/localic-real-points-are-cauchy.md`.

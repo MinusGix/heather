@@ -1,10 +1,10 @@
 ---
 title: Ctors and quoting at parameterized types and dependent fields
-status: open
+status: closed
 labels: [metaprogramming,elaboration]
 area: tactics
 created: 2026-10-28
-updated: 2026-10-31
+updated: 2026-12-24
 ---
 
 `Ctors(ty)` answers a parameterless, non-indexed inductive only, and a
@@ -37,3 +37,4 @@ axis is not exercised by a generator yet.
 
 - 2026-10-31: `tac-host-interface` is marked done in docs/roadmap.md (its "done when" is met), so this issue no longer serves it; it stays open in area `tactics` with no milestone.
 - 2026-11-05: gardener: cites a file it shares with [[kernel-model]] (`lib/kernel_model/kernel_reduction.hthr`).
+- 2026-12-24: Closed: merged into [[generators-in-the-language]]. The same feature for types with parameters, which the two built-in ones take today.

@@ -1,55 +1,49 @@
 ---
-title: The regex language's compiler: a DFA, its soundness once, and Compile(name)
+title: Compile a regular expression into a fast matcher with a proof
 status: open
-labels: [native,compiler,dsl]
+labels: [native, compiler, dsl, lost-in-cutover]
 created: 2026-11-01
-updated: 2026-12-18
+updated: 2026-12-24
 area: heather-in-heather
-milestone: [nh-front]
+milestone: [nc-programs]
 ---
 
-The `regex` language (`lib/std/text/regex/regex.hthr`, docs/metaprogramming/value-definitions-design.md §4) has its term type, its meaning (`Regex::accepts`, Brzozowski derivatives), a parser and its `regex def` frontend; it has no compiler. This issue is the compiler half of `docs/compilation-vision.md` §3.3.
+Someone writes a regular expression and wants a fast matcher with a proof. The previous toolchain
+did this with one line:
 
-## Scope
+```
+native_matcher def ident = "[a-z_][a-z0-9_]*";
+```
 
-- `Regex::dfa(r)`: a deterministic automaton for `r` (derivatives up to a similarity that makes the state set finite, or a position automaton), and `Dfa::run`.
-- `theorem Regex::dfa_sound(r, s): r.dfa().run(s) = r.matches(s)`, proved once for every term.
-- A table-driven runner, compiled natively, with its soundness once (done 2026-12-12 as an `owned fn`, `regex_native.hthr`; see the log), and `regex def` publishing `instance Compile(name)` from the soundness theorem, once the `Compile` class exists ([[compile-typeclass-design]]).
+It gave a compiled function `ident_run` that C could call, one that finds the longest match, and a
+theorem that `ident_run(s) = 1` exactly on the strings that the expression describes. It understood
+UTF-8, stopped as soon as no match was possible, and was faster than RE2 on short inputs
+(`docs/native/regex-benchmarks.md`).
 
-## What it assumes from elsewhere
+Today `lib/std/text/regex` still has the expressions, their meaning, the automaton, the checked
+table, longest match and UTF-8. The declaration, the function that walks the table, and the compiled
+code are gone.
 
-- [[runtime-fn-default-setup]] owns `Compile` instances for `runtime fn`s; assumed here only that a hand or generated instance has the same statement.
-- [[generate-group-internal-references]]: with it, `is_hex` can be defined as `is_hex::term.accepts` instead of inlining the term twice.
+## What should happen
 
-## Done when
+`docs/native/compiler-design.md` §15 treats this as a small language: a regular expression that is
+known when the program is compiled becomes ordinary Heather code, which the one compiler compiles.
 
-`regex def is_hex = "[0-9a-f]+";` publishes a `Compile(is_hex)` instance whose code is the DFA runner over `is_hex::term().dfa()`, cited by a `runtime fn` that calls `is_hex`.
+1. A declaration that makes the table and proves it right, and says why if the expression doesn't
+   parse. One proof for the whole table is too large from about a dozen states on, so it has to be
+   one per row.
+2. A function over the table with its theorem, for whole strings and for the longest match.
+3. The table as constants in the code. The new compiler has no tables of constants yet.
+4. The run stops in a state from which nothing is accepted. Without that, a megabyte with a wrong
+   first byte takes milliseconds.
 
-## Log
+Expressions that are only known when the program runs can wait.
 
-- 2026-11-05: gardener: cites a file it shares with [[facts-on-demand]] (`docs/compilation-vision.md`).
-- 2026-11-10: The language theory (denotation, derivatives, the derivative automaton and its language theorem) is now owned by [[regular-languages-by-derivatives]] under `math-formal-languages`; this issue keeps the compiler and `Compile(name)`.
-- 2026-12-12: The runner, as an `owned fn` rather than a `runtime fn` (the native direction since this issue was filed), and its soundness once, for every table: `lib/std/text/regex/regex_native.hthr`.
+## Worth reusing
 
-  - **Layout.** A table (`regex_table.hthr`) becomes two word lists: `classes`, each byte's class plus one, and `words`, one row of `width = cuts.len() + 2` words per state, the accepting bit in column 0 and in each class's column the next row's *offset* (state × width), so the walk adds and loads with no multiply. States are clamped to one past the last row, a dead row that never accepts and leads to itself, which is what `Table::next`/`accepting` do past the rows; so the layout is total and needs no check of its own (a table the check refuses still runs as its automaton).
-  - **Code.** `owned fn regex_run(classes, words, s: List<u8>) → u64`: one routine for every expression. `compile-owned` places it as 2 routines, 150 bytes, certificate kernel-checked with `EndToEnd`; `regex_run_pres_total` closes its precondition by `auto_spec_total`, so the `.s` says `precondition: closed`.
-  - **Theorems.** `Table::run_words`: under `Table::Fits` (the layout's offsets fit a word), `regex_run(T.class_words(), T.words(), s)` is `bit(T.dfa().run(codes(s)))`, for every table. `Regex::native_matches` / `native_accepts`: with `T.check(r) = True` it is `r.matches(codes(s))`, and answers 1 exactly on `r.Denotes(codes(s))`. No axioms (`heather axioms Regex::native_accepts --deny-axioms`).
-  - **Customers and tests.** `examples/owned-native/matchers.hthr` (`[0-9a-f]+`, `[a-z_][a-z0-9_]*`: check and size by evaluation, the language theorem at every byte string); `lib/_tests/std/text/regex/regex_native_tests.hthr` (evaluated runs, a refusal, a starved table that runs dead); `crates/cli/tests/native_owned.rs::owned_regex_run_matches_checked_tables_from_c` links the `.s` from C with the layouts `heather eval` prints and checks 100 000 random strings against hand-written C matchers. Off the suite, a 16 MiB scan ran in the same order of time as a hand-written C loop over the bytes (one class load and one row load per byte).
-  - **Bytes are the letters.** An expression whose ranges stay in ASCII means the same on UTF-8 text; a range above 127 is matched against single bytes, not decoded scalar values.
+`git show legacy-final-2026-12:lib/std/text/regex/native.hthr` and `matcher.hthr` beside it: the
+layout (each entry is the offset of the next row, so there is no multiplication), `Table::run_words`,
+`Table::scan_words`, `Regex::scan_stop_denotes` and the generator.
+`git show legacy-final-2026-12:examples/owned-native/matchers.hthr` has the examples.
 
-  - **Frontend.** `native_regex def name = "…";` (beside `regex_native`, since `regex.hthr` cannot import the compiler half) declares what `regex def` does and `name::table`, `name::checked` (`refl`), `name::fits` (`decide`) and `name::native`, the language theorem at the expression, as source (`AsSource`). A source string that does not parse is refused with the reason (probe in the tests module).
-
-  Not done: the table as constant data inside a native program, so that an `owned fn` can call a matcher by name without its caller passing the lists (what a `Compile(name)` for it would need; `Compile` waits on [[compile-typeclass-design]]); a matcher over decoded UTF-8; longest-match tokenisation over a table ([[regular-languages-by-derivatives]]). Met on the way: [[eval-prints-ofnat-list-out-of-fuel]].
-- 2026-12-12: The check row by row. One `refl` on `Table::check` runs out of the kernel's conversion budget at about a dozen states. For example, `fn|theorem|match` has 14 states and 18 classes; it needs about 3.3M steps and would only check with about 8 times the budget. Each row re-derives its expression once per class and compares the result against the target row's expression, so the cost grows with states × classes × expression size.
-
-    - **Staging lemmas** (`regex_table.hthr`). `Table::row_ok_at(k)` checks one row. `Table::rows_ok_from(k)` checks the rows from `k` on (`rows.drop(k).all_bit(row_ok)`). `rows_ok_end` gives the empty tail. `rows_ok_step` gives row `k` plus the rows from `k + 1`. `check_of_rows` gives the first row's expression plus the rows from 0, which is `T.check(r) = True`. All are proved once and have no axioms.
-    - **Frontend.** `native_regex def` now runs the search in the generator. It writes the table out as a literal (`Regex::src`, `Row::src`, `Table::src`) and declares `name::rows_n` down to `name::rows_0`, one theorem per row, each `Table::rows_ok_step(T, k, refl, name::rows_{k+1}())`. Then `name::checked` is `check_of_rows(…, refl, name::rows_0())`. Each conversion is now the size of one row. Before declaring anything, the generator scans the table for an entry past the rows (`Table::closed`), which is how a search out of fuel shows up. That refuses it by name, at a small fraction of the full check's cost.
-    - **Tested** (`regex_native_tests.hthr`) at ten keywords (42 rows) and a token grammar (keywords, identifiers, hex and decimal literals, two-character operators, punctuation: 35 rows, 48 classes), both well past the old limit, with evaluated runs on each. Plus a starved table whose row 0 fails and which `closed` refuses. The kernel's share is now roughly linear in rows.
-    - **The generator's cost** was not the search but the evaluator recomputing `let`-bound values at every use ([[generator-let-recomputed-per-use]]). `Regex::table`'s `let states` was re-explored once per row. Staging it through function parameters (`table_cut` / `table_by` / `table_of`, and deriving by one code per class) cut the token grammar's whole declaration group from about 14 s to under 2 s. The generator likewise passes the table as a parameter (`native_regex_found`).
-    - **Still open in this direction:** longest-match tokenising over a table (several accepting labels, maximal munch) and a UTF-8 decoding layer; a checked theorem that a generated layout file is the table's (the layout reaches C via `heather eval` today); constant data inside compiled programs, so the tables need not be passed in.
-- 2026-12-12: Self-contained matchers: `native_matcher def name = "…";` declares what `native_regex def` does and also `name::classes()` and `name::words()` (the layout as literal `u64` lists) and `owned fn name_run(s)`, `regex_run`'s walk over those constants. `name::code` (`name_run(s) = regex_run(name::classes(), name::words(), s)`) is `refl`, the two lists equal the checked table's layout by evaluation, so `name::run_native` carries `Regex::native_accepts` over: `name_run(s) = 1` exactly on the strings the expression denotes. Compiled, each `nth(i).unwrap_or(d)` on a constant list is a table laid out in the code ([[rt-fixed-arrays-and-tables]], `Stmt::Table`), so C calls `hex_run(s, len)` with no tables. `examples/owned-native/matchers.hthr` declares `hex` and `ident` that way; `native_owned.rs` links both from C and checks them against hand-written matchers on random strings and every single byte. Certifying `hex_run` with cached images is a few seconds. This needed generated source to hold a prefixed item (`owned fn`): `HostMut::publish_source` now elaborates any prefixed item as a top-level one (design §29 of host-elaboration-interface). Costs left: the class read is guarded (`b.as_u64()` then `i < 256`, as `regex_run` spells it, kept so `name::code` stays `refl`), and the words table is laid out once per read site (twice). Next on this thread: longest-match tokenising, then UTF-8.
-- 2026-12-12: Longest-match scanning. `regex_longest.hthr` specifies it on a DFA: `Dfa::longest(w)` walks `w` once remembering the last accepting position, answering 0 for no accepted prefix and `k + 1` for a longest one of length `k`; `longest_accepts` (the prefix it names is accepted) and `longest_maximal` (no longer one is) are the specification, and `Table::longest_denotes` / `longest_bounds` carry them to a checked table's expression. New `regex_matcher.hthr`: `owned fn regex_scan(classes, words, s)` is `regex_run`'s walk that also counts bytes and keeps `n + 1` whenever the row reached accepts; `Table::scan_words` proves it answers `Dfa::longest` on the bytes' codes for any fitting table and any input shorter than `2^64 - 2` bytes (the `Table::At` invariant of `regex_run`'s proof plus the count and the answer; `Regex::scan_denotes` / `scan_bounds` at a checked table). The `native_matcher` frontend moved there and now also emits `owned fn name_scan(s)` over the constants, with `name::scan_longest`, `name::scan_accepts` and `name::scan_maximal`. `name_scan`'s loop state is its own record, so `name::scan_code` (`name_scan = regex_scan` at the constants) is not `refl` as `name::code` is: `name::lift` maps the state over, the step commutes with it by `refl`, and the walks by a short generated induction. `hex_scan` certifies in seconds with cached images; `native_owned.rs` links `hex_scan` and `ident_scan` from C and checks them against hand-written scanners. Limits: the scan reads the whole input (no stop at the dead row), so a scanner over a long buffer pays for its tail; one accepting label per table, so a multi-token grammar needs one scan per token kind or labelled rows. Next: UTF-8.
-- 2026-12-12: UTF-8. New `regex_utf8.hthr`: `r.utf8()` translates an expression over scalar values into one over bytes, each range becoming the byte sequences of its UTF-8 spellings (as RE2 and Rust's regex compile it), so the byte DFA, the table and the native walk are unchanged and nothing is decoded at run time. `Regex::utf8_denotes`: `r.utf8()` denotes `w` exactly when `w` is the UTF-8 spelling of scalar values `r` denotes (`r.Utf8Of(w)`: each a scalar value, i.e. at most 0x10FFFF and not a surrogate). The range split (`Regex::span`) is proved once for every byte length by one generic level step (`join_sound`/`join_complete`) and induction. `Nat::div` counts its dividend down one at a time and runs out of kernel fuel on a value near 0x10FFFF, so a digit is found by trying `q * 64^k <= x` from the top (`Regex::digit`), which literal multiplication and comparison answer at once; proofs speak of it through `Regex::Block` and use `Nat::div` only symbolically. Empty zones are dropped (`alt_z`), so an ASCII range translates to itself. `native_matcher def` now builds its table from `name::term.utf8()` (`native_regex_found_of` checks it against that subject), and `name::run_native`, `scan_accepts` and `scan_maximal` speak of `Utf8Of`. `native_owned.rs` links `word_run`/`word_scan` for `[a-zé€]+` and checks them against a strict C decoder on strings built from whole, cut, overlong, surrogate and out-of-range spellings. Left: the spelling is this module's (`Regex::utf8_bytes`), not yet proved equal to `utf8::encode_char`, so the String-level statement (`name_run(encode(t)) = 1 ↔ term.accepts(t)`, which needs the encoding injective) is the next step.
-- 2026-12-12: Checked layout files. `heather eval --check` has the kernel decide, before printing, that the term's encoding is the numbers read (a third probe, `eval_read() = [...] { refl }`); what stays outside the proof is decoding those numbers into the printed text (`Shape::show`), and the encoders tag each constructor so they are injective. The C test (`owned_regex_run_matches_checked_tables_from_c`) now reads `hex::table().flat()` etc. that way, so the tables linked into C are the checked tables' layouts. The literal is linear in the value's size (a 4096-element list checks quickly). This closes the last open item in this direction; the one bridge left is `Regex::utf8_bytes(c.code) = encode_char(c)` (a String-level statement of the UTF-8 theorem).
-- 2026-12-12: The `encode_char` bridge. New `regex_utf8_string.hthr`: `Regex::encode_char_bytes` (a `Char`'s `utf8::encode_char` bytes, as numbers, are `Regex::utf8_bytes` of its code: header bytes are header plus payload by `BitVec::toNat_concat`, a vector is its low six bits plus 64 times the rest, and `Regex::digits_of` says those are the digits `Regex::digits` finds), `encode_chars_bytes`, `scalar_of`/`scalar_to` (`Char`'s witness is `Regex::Scalar`), and with `utf8::encode_injective` `Regex::utf8_string`: `r.utf8()` denotes a string's encoding exactly when `r` denotes the string's codes. `Regex::native_string` turns a matcher's `name::run_native` into the same statement about `name_run(encode(s))` (`word_string` in examples/owned-native/matchers.hthr). No axioms. Tests: lib/_tests/std/text/regex/regex_utf8_string_tests.hthr.
-- 2026-12-18: Benchmarks (docs/native/regex-benchmarks.md, on `work`) show the generated matchers already faster than RE2 on short inputs. They read the whole input past a dead row, though, so 1 MiB with a bad first byte takes milliseconds. Follow-ups: [[regex-matcher-dead-state-stop]] (stop at the dead row, proved from the row's kept expression) and [[native-matcher-unsupported-cons]] (`native_matcher def refname` refused during generation). The table-size costs (u64-only entries, one copy per read site) are logged on [[rt-fixed-arrays-and-tables]].
+The text before the move to K1: `git show legacy-final-2026-12:issues/regex-dfa-compiler.md`.

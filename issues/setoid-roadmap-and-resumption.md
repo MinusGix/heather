@@ -1,10 +1,10 @@
 ---
 title: Pause setoid expansion until a concrete client drives the next slice
-status: open
+status: closed
 labels: [setoids,planning,backlog]
 area: mathematics
 created: 2026-09-05
-updated: 2026-10-23
+updated: 2026-12-23
 ---
 
 ## Decision
@@ -68,3 +68,4 @@ At resumption, record the concrete operation/client, chosen relations, observati
 - 2026-10-13: The native client, [[same-defined-state-setoid]], is done. `SameDefinedState` became `=` pulled back along `erase_af`, with an `Equivalence` instance, `≈` designated at `MachineState`, and `evidence theorem` certificates that `rel_cong` finds. The existing tooling needed no change. The cost it surfaced is [[setoid-surface-kernel-cost]].
 - 2026-10-23: For quotients that have normal forms, constructors with conditions (Arend) are a kernel alternative to setoids, on record as [[constructor-conditions]] (docs/surveys/arend-survey.md §3).
 - 2026-11-05: gardener: cites a file it shares with [[class-inherited-field-implementations]] (`lib/std/num/rat.hthr`); [[positivity-evidence]] (`lib/std/pos.hthr`); [[ring-certificate-kernel-cost]] (`lib/std/num/rat.hthr`).
+- 2026-12-23: Closed: merged into [[relational-transfer-core]]. Minus's decision to pause, and what brings the work back, now stand in the target

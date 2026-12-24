@@ -1,11 +1,11 @@
 ---
 title: Site::Meets at the entry routine gives the program's RunsAs: the whole-program theorem over the Linux model
-status: open
+status: closed
 labels: [native,x86,ownership]
 area: heather-in-heather
 milestone: [nh-ownership]
 created: 2026-11-25
-updated: 2026-11-26
+updated: 2026-12-24
 ---
 
 `Site::Meets` (`lib/std/arch/x86_64/x86_64_call_contract.hthr`, [[bytes-level-on-the-contract]]) states the machine's run against the world with the Linux model's own definitions (`LinuxSyscallAt`, `LinuxRequests`, `LinuxLeaves`, `linux_answered`, `LinuxResumes`, `LinuxExits`), but its own relation (`Site::Performs`, `Site::Step`) is not yet tied to the whole-program statements built on that model (`RunsAs`, `Sim`, `SimProgram` in `linux_x86_64_sim`, `LinuxRuns` in `linux_x86_64_io`). `docs/language/ownership-design.md` §18.2's whole-program theorem is that tie: at every fuel, the trace the code has performed is the history the meaning has reached, and an exit ends it.
@@ -48,3 +48,4 @@ A theorem from `Site::Meets` at the entry routine to the program's `RunsAs` at e
     - `Sim` over the meaning read as an itree, or over its fuel-indexed traces;
     - `Trace::LinuxValid` of the trace, from `Io::Answerable`;
     - the probe at a two-call program.
+- 2026-12-24: Closed: merged into [[static-linux-programs]]. The theorem about a whole program is part of that issue
