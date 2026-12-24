@@ -38,11 +38,13 @@ doesn't:
 | a part of a list: `xs[lo..hi]`, `xs[lo..]` | "unknown name `..`" | worked |
 | a name for a loop, to leave the outer one | "expected expression, found `'`" | was planned |
 | `for (i, x) in xs`, with the place | "expected \|, found `in`" | not there |
+| `while let Some(v) = next(&mut it)` | "expected expression, found `let`" | not there |
 | `while … fuel n`, for a loop whose end isn't proved | "expected {, found `fuel`" | was planned |
 
 ## What should happen
 
 - All of these work in a pure function. An early `return` skips the rest of the function.
+- `while let` stops when the pattern doesn't match, as the existing `if let` chooses.
 - The two messages about `break` and `continue` outside a loop say so.
 - **A theorem about such a loop is as short as about one without.** `break` and `return` are a third
   way for a round to end, beside "again" and "the test failed". `Loop` already has a result type

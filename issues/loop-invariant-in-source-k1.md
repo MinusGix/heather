@@ -35,3 +35,4 @@ Binary search over a sorted `List<u32>` is written with one comparison in its te
 ## From merged issues
 
 - [[span-caller-of-fact-taking-loop]]: A sort is the case to test: its outer loop calls an inner loop that needs `j <= i` and `i < len(xs)`.
+- [[spec-auto-ir-and-loop-ranks]]: A loop that doubles: `let mut i: u64 = 1; while i < cap && i < 1000000 { i := i + i; }` is refused with "nothing shows that this loop ends", because nothing says that `0 < i` stays true. Then no counter is needed that only shows the end.

@@ -95,3 +95,9 @@ Losses: check-reports-every-error, lsp-from-the-meta-layer/vscode-lsp-client, he
 Questions: scripts/test --changed (yes); old examples: delete, keep a list; furnace; `failing "…" { }` blocks (yes); C++ for the solver ok for now.
 Least sure: shard-long-unit-test-binaries, parallel-kernel-gate, elaboration-cost-overview-2026-11-18 (done); native-process-fixed-cost, native-sort-gate-rail (obsolete).
 To do: linked-assembly-bootstrap text into self-hosted-compiler; docs link in projects-and-packaging-design §4; scripts/export-recheck → export-ndjson-third-party-kernels.
+
+## H final (99 of 99, 3 new)
+Losses: codata-means-inductive (new), partial-fn-means-fn (new), heather-proof-export / export-ndjson-third-party-kernels, core-kernel-bootstrap, definitional-inversion-domain-model, partial-functions-coinductive, codata-up-to-friends-round-2, proof-worlds, kernel-model, mrec-laws-up-to-taus (new), kernel-soundness-review. Bugs: bitvector-literal-entry-cost (ground overflows the stack), eval-proof-returning-decisions-stall, kernel-unit-against-computed-type-cost.
+Questions: Run for while, CoTree::rec for partial fn; K0.5 not as it was, a checker for K1's small kernel instead; port K0 metatheory back (yes); words without effect are errors now (yes, codata first); export soon, Lean first (yes).
+Least sure: kernel-failed-conversion-cost (merged), conversion-callee-unfolded-before-the-meet, conversion-respelled-world-compares-reflection, succinct-inductive-values, real-log-* (done), conversion-closed-pairs-across-gates (obsolete).
+To do: code-variable-analysis-api text → generators-in-the-language (B); 3,200 lets message → limits-flag (I); export-recheck, k0-5-verify, k0-crosscheck → k1-legacy-scripts (I); Squash(b = true) refused → E.
