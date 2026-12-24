@@ -24,6 +24,7 @@ import native::table;
 import self::flow;
 import self::laid;
 import self::frame;
+import self::convention;
 import self::does;
 import self::divide;
 import self::ins;
@@ -151,9 +152,47 @@ namespace Native {
         }
     }
 
+    // ## Calls
+    // The arguments are the words from `base` on, and what comes back goes to the words
+    // from `d` on. The words that were there before `d` stay.
+    struct WordCall {
+        c: Call,
+        base: Nat,
+        d: Nat
+    }
+
+    struct WordsBack(c: WordCall, s: Mach, ys: Nat → Bits(64), m: Bytewise, u: Mach) {
+        others: (k: Nat) → k < c.d → u.at(k) = s.at(k),
+        results: (i: Nat) → i < results_count(c.c.f) → u.at(c.d + i) = ys(i),
+        mem: u.mem = m
+    }
+
+    // These are the first `n` words that a call gets.
+    fn Passes(n: Nat, at_, xs: Nat → Bits(64)) → Sort { (i: Nat) → i < n → at_(i) = xs(i) }
+
+    fn word_call_runs(K: Calls, c: WordCall, s: Mach, Q: Mach → Sort) → Sort { Exists<Nat → Bits(64)>(λ xs => Pair<Passes(args_count(c.c.f), λ i => s.at(c.base + i), xs), K.Runs(c.c, xs, s.mem)(λ ys m => (u: Mach) → WordsBack(c, s, ys, m, u) → Q(u))>) }
+
+    fn WordStep → Sort { Step<WordIns, WordCall> }
+
+    fn WordFlow → Sort { Native::Flow<WordStep(), Ask> }
+
+    fn word_step_runs({ own: Rights }, f: Frame(own), K: Calls, i: WordStep(), s: Mach) → (Mach → Sort) → Sort {
+        match i {
+            simple(i) => λ Q => Pair<WordFine(f, i, s), Q(word_after(i, s))>,
+            call(c) => word_call_runs(K, c, s)
+        }
+    }
+
+    theorem word_step_weaken({ own: Rights }, f: Frame(own), K: Calls, i: WordStep(), s: Mach, P, Q: Mach → Sort, h: (t: Mach) → P(t) → Q(t)): word_step_runs(f, K, i, s)(P) → word_step_runs(f, K, i, s)(Q) {
+        match i {
+            simple(i) => λ r => (r.fst, h(_, r.snd)),
+            call(c) => λ r => ⟨r.witness, (r.proof.fst, K.weaken(c.c, r.witness, s.mem, _, _, λ ys m g u back => h(u, g(u, back)), r.proof.snd))⟩
+        }
+    }
+
     // Word code runs on the same kind of machine as the instructions. The frame only
     // says which memory isn't the program's.
-    fn word_machine({ own: Rights }, f: Frame(own)) → Machine<WordIns, Ask, Mach> { Machine::mk(λ i s t => Pair<WordFine(f, i, s), t = word_after(i, s)>, λ q s b => ask_holds(q, s) = b) }
+    fn word_machine({ own: Rights }, f: Frame(own), K: Calls) → Machine<WordStep(), Ask, Mach> { Machine::mk(word_step_runs(f, K), word_step_weaken(f, K), λ q s b => ask_holds(q, s) = b) }
 
     // ## Operands in places
     // The same operation with the operand at each position given by `at_`.
@@ -250,6 +289,14 @@ namespace Native {
         match a {
             at_(l) => l,
             imm(_) => 0
+        }
+    }
+
+    // A constant, or a word with a number below `n`.
+    fn arg_below(a: Arg, n: Nat) → Bool {
+        match a {
+            at_(k) => leb(Succ(k), n),
+            imm(_) => true
         }
     }
 
