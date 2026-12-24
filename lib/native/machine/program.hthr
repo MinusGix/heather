@@ -306,8 +306,6 @@ namespace Native {
         both_hold(_, _, few, both_hold(_, _, chosen, either_last(_, _, places)))
     }
 
-    fn compile_native(target: Target, parts: List<Part>) → Compiled { compile(target, usual_convention, parts) }
-
     // The words of stack that a call of a routine needs below its own slots, when calls go
     // this many levels deep.
     fn room(c: Compiled, depth: Nat) → Routine → Nat { room_below(c.calls, c.layout.slots, depth) }
