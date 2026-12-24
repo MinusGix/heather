@@ -132,6 +132,9 @@ whole allows everything that real processors do. [ArchSem](https://github.com/re
 
 Nothing waits for ARM, so no program is offered with an assumed view in the meantime.
 
+**The view asks for as little as it can.** Minus, 2026-12-24: "do the minimal proven model, with less assumptions than we can make for x86-64. So that things are proven against a restricted model." So the view of step 2 only promises what programs of one thread need: a load gets the last store of the same thread to these bytes, and
+nothing is said about when others see it. Programs and the back end are proved against that. Step 4 then has little to prove, and whatever ARM allows beyond it can't make a proof wrong. The same small view may serve x86 (see [linked views](../../issues/linked-views.md)).
+
 ## Questions
 
 - **270. Is an assumed view enough at first?** No, it is proved, as on x86 (Minus, 2026-12-24). That is step 4 above.
