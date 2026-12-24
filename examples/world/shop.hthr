@@ -74,7 +74,7 @@ theorem serve_next<R: Read, L: Write, W: Write>(orders: R, shop: Logged<L, W>): 
             (Err(why), shop) => (Err(why), (orders, shop)),
         },
     },
-} { by ground(serve, Source::round(serve::loop<R, L, W>, Refl(), orders, (orders, shop))) }
+} { by ground(serve, serve::loop_eq) }
 
 theorem serve_careful<R: Read, L: Write, W: Write>(orders: R, log: L, out: W): Honest((serve(orders, Logged::new(log, out))).snd.snd.order) {
     let Careful := λ(orders: R) => ∀ shop: Logged<L, W>, Honest(shop.order) → Honest((serve(orders, shop)).snd.snd.order);

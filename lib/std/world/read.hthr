@@ -206,7 +206,7 @@ theorem copy_next<R: Read, W: Write>(from: R, to: W): copy(from, to) = match R.n
             (Err(why), to) => (Err(CopyError::writing(why)), (after, to)),
         },
     },
-} { by ground(copy, Source::round(copy::loop<R, W>, Refl(), from, _)) }
+} { by ground(copy, copy::loop_eq) }
 
 // **What each answer means**, for a program that reads one thing and writes `shown` for it. `trouble`
 // is what the reading ended with. Only an output that refuses something ends it earlier.

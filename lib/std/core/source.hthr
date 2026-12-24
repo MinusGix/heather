@@ -52,15 +52,6 @@ fn ended<R, A>(inst source: Operator::Source<R, A>, from: R) → R decreases sou
     }
 }
 
-// What `next` answers until there is none, each with what is left then. A loop that can be left early goes
-// over these. So `from` is part of its state, and is after the loop what it was when the loop was left.
-fn Source::answers<R, A>(inst source: Operator::Source<R, A>, from: R) → List<Pair<Option<A>, R>> decreases source.left(from) {
-    match pull(from) {
-        none(after) => Cons((None, after), Nil),
-        some(a, after, _) => Cons((Some(a), after), answers(after)),
-    }
-}
-
 // One after the other.
 fn in_turn<R, A, S>(inst source: Operator::Source<R, A>, body: A → S → S, from: R, s: S) → Pair<R, S> decreases source.left(from) {
     match pull(from) {
@@ -127,14 +118,6 @@ theorem ended_next<R, A>(inst source: Operator::Source<R, A>, from: R): ended(fr
     pull_is(from, _, _)
 }
 
-theorem Source::answers_next<R, A>(inst source: Operator::Source<R, A>, from: R): answers(from) = match source.next(from) {
-    (None, after) => Cons((None, after), Nil),
-    (Some(a), after) => Cons((Some(a), after), answers(after)),
-} {
-    rw(answers_eq(from));
-    pull_is(from, _, _)
-}
-
 theorem in_turn_next<R, A, S>(inst source: Operator::Source<R, A>, body: A → S → S, from: R, s: S): in_turn(body, from, s) = match source.next(from) {
     (None, after) => (after, s),
     (Some(a), after) => in_turn(body, after, body(a, s)),
@@ -175,21 +158,47 @@ theorem each_in_turn<R, A, S>(inst source: Operator::Source<R, A>, body: A → S
     in_turn_rounds(body, from, s)
 }
 
-// One round of a loop over `&mut from` that can be left early: ask for the next one, and go on with what is
-// left then. `l` is `f::loop`, and `known` is `Refl()`.
-theorem Source::round<R, A, S, T>(inst source: Operator::Source<R, A>, { body: Pair<Option<A>, R> → S → Leaving<S, T> }, { result: S → T }, l: Loop<Pair<List<Pair<Option<A>, R>>, S>, T>, known: l = Loop::each_until(body, result), from: R, s: S): Loop::run(l, (Source::answers(from), s)) = match source.next(from) {
-    (None, after) => Leaving::then(body((None, after), s), result),
-    (Some(a), after) => Leaving::then(body((Some(a), after), s), λ s => Loop::run(l, (Source::answers(after), s))),
-} {
-    rw(Source::answers_next(from));
-    match source.next(from) {
-        (None, after) => {
-            rw(Loop::each_until_unfold(body, result, l, known, (None, after), Nil, s));
-            match body((None, after), s) {
-                Stay(s) => Loop::each_until_done(body, result, l, known, s),
-                Leave(_) => Refl(),
-            }
+// # A loop that can be left early
+// `for a in &mut from` with a `return`, `break` or `e?` in it asks for one after the other. When it is left,
+// `from` still has what it didn't ask for. A round is given what came, how `from` is left then, and the
+// other variables. `result` is about the end, when nothing comes any more.
+//
+// The round that the answer `got` leads to. `less` is about `now`, which is the same.
+fn Source::turn<R, A, S, T>({ left: R → Nat }, body: A → R → S → Leaving<S, T>, result: R → S → T, p: Pair<R, S>, { now: Option<A> }, after: R, less: Source::Less(left, p.fst, (now, after)), got: Option<A>, is: now = got) → Pass<Pair<R, S>, T>(λ p => left(p.fst), p) {
+    match got generalizing (is) {
+        None => Done(result(after, p.snd)),
+        Some(a) => match body(a, after, p.snd) {
+            Stay(s) => Again(Lower { next: (after, s), less: Squash::mk(eq_subst_r(λ now => Source::Less(left, p.fst, (now, after)), is, less)) }),
+            Leave(t) => Done(t),
         },
-        (Some(a), after) => Loop::each_until_unfold(body, result, l, known, (Some(a), after), Source::answers(after), s),
     }
+}
+
+fn Source::until<R, A, S, T>(source: Operator::Source<R, A>, body: A → R → S → Leaving<S, T>, result: R → S → T) → Loop<Pair<R, S>, T> {
+    Loop {
+        measure: λ p => source.left(p.fst),
+        step: λ p => Source::turn(body, result, p, (source.next(p.fst)).snd, source.less(p.fst), (source.next(p.fst)).fst, Refl())
+    }
+}
+
+theorem Source::turn_is<R, A, S, T>({ left: R → Nat }, body: A → R → S → Leaving<S, T>, result: R → S → T, p: Pair<R, S>, run: Pair<R, S> → T, { now: Option<A> }, after: R, less: Source::Less(left, p.fst, (now, after)), got: Option<A>, is: now = got): Pass::fold(λ p => left(p.fst), p, Source::turn(body, result, p, after, less, got, is), λ p _ => run(p)) = match got {
+    None => result(after, p.snd),
+    Some(a) => Leaving::then(body(a, after, p.snd), λ s => run((after, s))),
+} {
+    match got generalizing (is) {
+        None => Refl(),
+        Some(a) => match body(a, after, p.snd) {
+            Stay(_) => Refl(),
+            Leave(_) => Refl(),
+        },
+    }
+}
+
+// The equation of such a loop, `f::loop_eq`.
+theorem Source::until_unfold<R, A, S, T>(source: Operator::Source<R, A>, body: A → R → S → Leaving<S, T>, result: R → S → T, l: Loop<Pair<R, S>, T>, known: l = Source::until(source, body, result), from: R, s: S): Loop::run(l, (from, s)) = match source.next(from) {
+    (None, after) => result(after, s),
+    (Some(a), after) => Leaving::then(body(a, after, s), λ s => Loop::run(l, (after, s))),
+} {
+    rw(known, Loop::run_unfold(Source::until(source, body, result), (from, s)));
+    Source::turn_is(body, result, (from, s), Loop::run(Source::until(source, body, result)), (source.next(from)).snd, source.less(from), (source.next(from)).fst, Refl())
 }

@@ -513,4 +513,4 @@ theorem copy_until_next<R: Read, W: Write>(from: R, to: W, stop: Text): copy_unt
             (Err(why), to) => (Err(why), (after, to)),
         }
     },
-} { by ground(copy_until, Source::round(copy_until::loop<R, W>(stop), Refl(), from, _)) }
+} { by ground(copy_until, copy_until::loop_eq) }

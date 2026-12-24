@@ -67,7 +67,7 @@ theorem print_matches_next<R: Read, W: Write>(word: Text, lines: R, out: W): pri
             }
         } else { print_matches(word, lines, out) },
     },
-} { by ground(print_matches, Source::round(print_matches::loop<R, W>(word), Refl(), lines, _)) }
+} { by ground(print_matches, print_matches::loop_eq) }
 
 theorem print_matches_tells<R: Read, W: Write>(word: Text, lines: R, out: W): {
     let was := out;

@@ -108,13 +108,13 @@ theorem see_counts(t: Text): (Seen::see(Seen::nothing, t)).counts = counts(t) {
 // It doesn't matter where the bytes are cut.
 theorem see_append(seen: Seen, a, b: Text): Seen::see(seen, a ++ b) = Seen::see(Seen::see(seen, a), b) { each_append(_, a, b, seen) }
 
-theorem wc_next<R: Read>(input: R, seen: Seen): Loop::run(wc::loop<R>, (Source::answers(input), (input, seen))) = match R.next(input) {
+theorem wc_next<R: Read>(input: R, seen: Seen): Loop::run(wc::loop<R>, (input, seen)) = match R.next(input) {
     (None, after) => Stay((after, seen)),
     (Some(piece), after) => match piece {
         Err(why) => Leave((Err(why), after)),
-        Ok(t) => Loop::run(wc::loop<R>, (Source::answers(after), (after, Seen::see(seen, t)))),
+        Ok(t) => Loop::run(wc::loop<R>, (after, Seen::see(seen, t))),
     },
-} { by ground(Source::round(wc::loop<R>, Refl(), input, (input, seen))) }
+} { by ground(wc::loop_eq) }
 
 theorem wc_counts<R: Read>(input: R): {
     let read := (Read::all(input)).fst;
@@ -124,7 +124,7 @@ theorem wc_counts<R: Read>(input: R): {
         Some(why) => Err(why),
     }
 } {
-    have seen := (Read::sees_all(λ input seen => Loop::run(wc::loop<R>, (Source::answers(input), (input, seen))), Seen::see, λ input seen => Stay((input, seen)), λ input why => Leave((Err(why), input)), wc_next, λ _ => Refl(), see_append, input))(Seen::nothing);
+    have seen := (Read::sees_all(λ input seen => Loop::run(wc::loop<R>, (input, seen)), Seen::see, λ input seen => Stay((input, seen)), λ input why => Leave((Err(why), input)), wc_next, λ _ => Refl(), see_append, input))(Seen::nothing);
     rw(wc, seen);
     match (Read::all(input)).fst.trouble {
         Some(_) => Refl(),
