@@ -2,32 +2,7 @@
 //
 // The proof goes through code as `code_right` does. At each step the check has a table, and `World` says that it
 // is true of the state there.
-import std::core;
-import std::core::bool::{ impossible_ft, impossible_tf };
-import std::num::nat;
-import std::num::nat::{ same };
-import std::data::list::list;
-import native::table;
-import native::value;
-import native::code;
-import native::program;
-import native::owning::rules;
-import native::owning::table;
-import native::owning::behind;
-import native::owning::check;
-import native::owning::outline;
-import self::rules_right;
-import self::own_right;
-import self::opened_right;
-import self::table_right;
-import self::calls_right;
-import self::flow_right;
 import self::check_right;
-import self::named_right;
-import self::steps_drawn;
-import self::allowed;
-import self::control_drawn;
-import self::routines_drawn;
 import self::outline_right;
 
 namespace Places {

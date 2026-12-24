@@ -1,39 +1,4 @@
 // A call of the compiler's code and its outline.
-import std::core;
-import std::core::bool::{ impossible_ft, impossible_tf };
-import std::num::nat;
-import std::num::nat::{ same };
-import std::data::bitvec::core;
-import std::data::list::list;
-import std::tactic::ground;
-import native::table;
-import native::value;
-import native::scope;
-import native::op;
-import native::code;
-import native::read;
-import native::owning::rules;
-import native::owning::table;
-import native::owning::check;
-import native::owning::things;
-import native::owning::op;
-import native::owning::outline;
-import self::rules_right;
-import self::things_right;
-import self::seen_as_tree;
-import self::shown;
-import self::words_drawn;
-import self::steps_drawn;
-import self::copies_drawn;
-import self::arrives;
-import self::jumps_drawn;
-import self::scopes_drawn;
-import self::labels_drawn;
-import self::allowed;
-import self::routines_drawn;
-import self::places_drawn;
-import self::lent_as_tree;
-import self::control_drawn;
 import self::going_in;
 
 namespace Native {
@@ -60,9 +25,9 @@ namespace Native {
                             _ => None
                         }) == Some(K) → Known_lent(g, s, K, us, vs) = |i| match i {
                             seen(refs, ways, o0) => |i, d| {
-                                let on: (b: Bool) → is_new(a.now, o0) == b → Places::on_side(b, Some(Lended::mk(refs, ways, [o0], newest_in(a.now))), None) == Some(K) → Known_lent(g, s, K, us, vs) = |b| match b {
-                                    false => |_, d| Option::none_ne_some(K, d, _),
-                                    true => |new, d| {
+                                match new: is_new(a.now, o0) {
+                                    false => Option::none_ne_some(K, d, _),
+                                    true => {
                                         let it: Right(Is::seen(refs, ways, o0), Value::mk(all(), o), g, s.regs(n)) = Places::along(|i: Is| Right(i, Value::mk(all(), o), g, s.regs(n)), i, sh.values(n, _, there_));
                                         let ⟨ps, ⟨was, h⟩⟩ = it;
                                         let ⟨w, tree⟩ = new_there(sh, o0, new);
@@ -70,8 +35,7 @@ namespace Native {
                                         have lent_: left_owners(us)(vs) == Some(lent(loans_of(ps)(ways), was)) := chain(l_, Places::mapped(Some::<Thing>, owners_inj(h.snd.snd.fst)));
                                         Places::along(|K: Lended| Known_lent(g, s, K, us, vs), Option::some_inj(_, _, d), Known_lent::mk(ps, was, h.fst, h.snd.snd.snd, Inr((Places::along(Same_tree(s.tree), w_, tree.snd), (lent_, ⟨o0, (Refl(), h.snd.fst)⟩))), |n, h| all_newest(sh, n, h)))
                                     }
-                                };
-                                on(_, Refl(), d)
+                                }
                             },
                             _ => |_, d| Option::none_ne_some(K, d, _)
                         };

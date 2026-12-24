@@ -1,45 +1,4 @@
 // The outline is right: it does what the code does, with the same places.
-import std::core;
-import std::core::bool::{ impossible_ft, impossible_tf };
-import std::num::nat;
-import std::num::nat::{ same };
-import std::data::bitvec::core;
-import std::data::list::list;
-import std::tactic::ground;
-import native::table;
-import native::value;
-import native::scope;
-import native::op;
-import native::code;
-import native::given;
-import native::program;
-import native::read;
-import native::owning::rules;
-import native::owning::table;
-import native::owning::check;
-import native::owning::things;
-import native::owning::op;
-import native::owning::outline;
-import self::rules_right;
-import self::things_right;
-import self::seen_as_tree;
-import self::shown;
-import self::words_drawn;
-import self::steps_drawn;
-import self::copies_drawn;
-import self::arrives;
-import self::jumps_drawn;
-import self::scopes_drawn;
-import self::labels_drawn;
-import self::allowed;
-import self::routines_drawn;
-import self::places_drawn;
-import self::lent_as_tree;
-import self::control_drawn;
-import self::going_in;
-import self::calls_drawn;
-import self::coming_back;
-import self::operations_drawn;
 import self::swap_drawn;
 
 namespace Native {
@@ -60,12 +19,9 @@ namespace Native {
                     let ns = numbers(Native::takes(o))(xs);
                     let vs = Native::read(Native::takes(o), e)(xs);
                     let f = push(e, Native::compute(o)(vs));
-                    let on: (m: Stepped) → step_of(o, a, ts.size, far_from(ts.size, outs, _, next), ns) == m → (match m {
-                        no(w) => Drawn::no(w),
-                        ok(s) => and_drawn(draw(Z.hows, outs, _, next)(ls, At::mk(s.now, Table::push(a.is_, s.is_))), |c, ends| Drawn::ok(one_after(append(s.code, [c])), ends))
-                    }) == Drawn::ok(code, ends) → Reaches(L, code, ls, ends, held(e), s, outs, r) = |m| match m {
-                        no(_) => |_, d| impossible_ft(Places::mapped(is_drawn, d)),
-                        ok(step) => |m, d| {
+                    match m: step_of(o, a, ts.size, far_from(ts.size, outs, _, next), ns) {
+                        no(_) => impossible_ft(Places::mapped(is_drawn, d)),
+                        ok(step) => {
                             let A = and_then(_, _, _, _, d);
                             let x = pushed_next(e, Native::compute(o)(vs));
                             let allowed = Places::along(|c: Places::Code| Allowed(L, Z.at_calls, c)(s), flip((same_code(A.then)).fst), allowed);
@@ -74,8 +30,7 @@ namespace Native {
                             let R = rest(ls, _, A.code, A.inner, labels_wider(label_at(ls), ts.size, ts.size + 1, le_up(le_refl(ts.size)), outs)(0, fit), A.first, f, F.t, r, F.shown, fine, goes.snd);
                             reaches_as(A.then, Reaches::mk(R.x, R.t, through_then(L, step.code, A.code)(s, F.t, R.t, R.x, F.runs, R.runs), arrives_before(x.older, s, F.t, F.kept, label_at(ls), Places::at_or(A.inner, None), R.x, R.t, outs)(0, fit, r, R.arrives)))
                         }
-                    };
-                    on(_, Refl(), d)
+                    }
                 }
             }
 
@@ -90,15 +45,9 @@ namespace Native {
                     let vs = Native::read(us, e)(xs);
                     let args_ = read_args(e, us)(xs);
                     let ⟨back_, did⟩ = goes;
-                    let on: (m: Option<Lended>) → lended(a, first_owners(us)(ns)) == m → (match m {
-                        None => Drawn::no(Not::unpaired(size)),
-                        Some(K) => unless(first_not(no_places(a, K.refs), args(a, K.refs, us)(0, ns)), match all_lent(a, K.ways, K.refs)(Z.hows(f.name), size + len(us)) {
-                            no(w) => Drawn::no(w),
-                            ok(l) => and_drawn(ways_on(ls, K, f.ways)(routes(outs, f.ways)(to), 0, Succ(Succ(size + len(us) + len(K.refs))), size + len(us) + len(K.refs)), |c, ends| Drawn::ok(one_after(append(passed(us)(size, ns), append(l.code, [Places::Code::call(call_of(f, l.regs, size, size + len(us) + len(K.refs))), c]))), ends))
-                        })
-                    }) == Drawn::ok(code, ends) → Reaches(L, code, ls, ends, held(e), s, outs, r) = |m| match m {
-                        None => |_, d| impossible_ft(Places::mapped(is_drawn, d)),
-                        Some(K) => |K_, d| {
+                    match K_: lended(a, first_owners(us)(ns)) {
+                        None => impossible_ft(Places::mapped(is_drawn, d)),
+                        Some(K) => {
                             let U = said(_, _, _, _, d);
                             let ok = both_none(_, _, U.none);
                             let k = known_lent(sh, us, vs, K, _, _, given_back_right(us, held(e))(ns, vs, args_), Refl())(K_);
@@ -124,8 +73,7 @@ namespace Native {
                             };
                             on(_, Refl(), U.code)
                         }
-                    };
-                    on(_, Refl(), d)
+                    }
                 }
             }
 
