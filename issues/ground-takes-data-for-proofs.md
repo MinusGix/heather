@@ -1,5 +1,5 @@
 ---
-title: "`ground` takes values of an abstract type for proofs, so rules about them don't fit"
+title: "`ground` mixes up data and claims over an abstract type"
 status: open
 labels: [tactics,ground]
 area: tactics
@@ -31,7 +31,14 @@ counts as a claim in the same way, because one of its two fields is one. So a ru
 never fits, and `m + n = n + m` needs `ground(count_add(m, n, a), count_add(n, m, a))` instead
 of `ground(count_add)`.
 
-A likely repair: what the rest of the statement mentions is a variable, whatever its type is. A
+The other way round, an `x < y` of a class isn't taken for a claim, since its head is a field of the
+dictionary. So this fails too:
+
+    import std::algebra::order;
+    import std::tactic::ground;
+    theorem u<A: Order>(x, y: A, b: Bool, h: b = false ∧ y < x): y < x { by ground() }
+
+A likely repair for the first: what the rest of the statement mentions is a variable, whatever its type is. A
 proof is hardly ever mentioned by what follows it.
 
 It was found in `lib/std/finite`, where every law is about values of an abstract type. The proofs there
@@ -39,5 +46,5 @@ name the instances, which stays correct when this is repaired, only longer than 
 
 ## Done when
 
-`t` checks, `Multiset::add_comm` is `ext(λ a => by ground(count_add))`, and the proofs in
+`t` and `u` check, `Multiset::add_comm` is `ext(λ a => by ground(count_add))`, and the proofs in
 `lib/std/finite` that name instances only because of this are shortened.
