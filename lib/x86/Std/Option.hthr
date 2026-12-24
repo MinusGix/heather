@@ -43,13 +43,6 @@ namespace Option {
         }
     }
 
-    fn bind<A, B>(x: Option<A>, f: A → Option<B>) → Option<B> {
-        match x {
-            None => None,
-            Some(a) => f(a)
-        }
-    }
-
     fn pure<A> → A → Option<A> { Some }
 
     fn filter<A>(p: A → Bool, y: Option<A>) → Option<A> {

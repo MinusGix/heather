@@ -47,11 +47,14 @@ theorem Loop::count_is_by<I, S>(c: Operator::Count<I>, x: I, body: (i: Nat) → 
 
 theorem count_until_as<I, S, R>(c: Operator::Count<I>, x: I, body: (i: ℕ) → S → i < c.number(x) → Leaving<S, R>, result: S → R, i: I, s: S): Loop::run(Loop::count_until(c.number(x), body, result), (c.number(i), s)) = Loop::run(Loop::count_by_until(c, x, λ i s h => body(c.number(i), s, h), result), (i, s)) {
     let l := Loop::count_until(c.number(x), body, result);
-    let next := λ (p: I × S, h: c.number(p.fst) < c.number(x)) => Range::next_count(c, x, p.fst, p.snd, h);
+    let next := λ(p: I × S, h: c.number(p.fst) < c.number(x)) => Range::next_count(c, x, p.fst, p.snd, h);
     Loop::repeat_until_is<I × S, R>(λ s => sub(c.number(x), c.number(s.fst)), λ s => c.number(s.fst) < c.number(x), λ s => Range::under(c, x, s.fst), λ s h => Leaving::map(body(c.number(s.fst), s.snd, h), next(s, h)), λ s => result(s.snd),
         λ p => Loop::run(l, (c.number(p.fst), p.snd)),
         λ p => chain(Loop::count_until_unfold(c.number(x), body, result, l, Refl(), c.number(p.fst), p.snd), Condition::choose_same(Range::under(c, x, p.fst), _, λ h => Leaving::then(Leaving::map(body(c.number(p.fst), p.snd, h), next(p, h)), λ t => Loop::run(l, (c.number(t.next.fst), t.next.snd))), _, _,
-            λ h => { rw(Leaving::then_map); J(λ k e => Leaving::then(body(c.number(p.fst), p.snd, h), λ t => Loop::run(l, (k, t))) = Leaving::then(body(c.number(p.fst), p.snd, h), λ t => Loop::run(l, (c.number(c.next(p.fst)), t))), Refl(), c.steps(p.fst, x, h)) }, λ _ => Refl())), (i, s))
+            λ h => {
+                rw(Leaving::then_map);
+                J(λ k e => Leaving::then(body(c.number(p.fst), p.snd, h), λ t => Loop::run(l, (k, t))) = Leaving::then(body(c.number(p.fst), p.snd, h), λ t => Loop::run(l, (c.number(c.next(p.fst)), t))), Refl(), c.steps(p.fst, x, h))
+            }, λ _ => Refl())), (i, s))
 }
 
 theorem Loop::count_until_is_by<I, S, R>(c: Operator::Count<I>, x: I, body: (i: ℕ) → S → i < c.number(x) → Leaving<S, R>, result: S → R, s: S): Loop::run(Loop::count_until(c.number(x), body, result), (0, s)) = Loop::run(Loop::count_by_until(c, x, λ i s h => body(c.number(i), s, h), result), (c.first, s)) {
