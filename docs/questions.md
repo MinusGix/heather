@@ -19,9 +19,8 @@ A yes takes the recommendation. The link has the reasons.
 | **69** | May four small syntax ideas be closed? They are `x \|> f`, `Result<T, enum EOF \| Unexpected(Char)>`, `type WellFormed(d: D) = …` and `instance Default<Nat> ⟨0⟩` | Yes | |
 | **25** | Where are the library's checked modules kept? The first `heather build` checks the compiler's proofs, 41 seconds. With a cache in each project, each new project would wait that long | The library's in one place for all projects, a project's own in its `target/cache` | |
 | **26** | `heather run` lets the kernel compute the bytes and starts them. Should it also check the written proof about them, as `heather build` does? It would take twice as long | No | |
-| **180** | `ℕ` has two products: `a * b` doesn't compute under `Refl()`, and `mul(a, b)` does. Should there be one? `theorem t: 3 * 5 = 15 { Refl() }` would check | Yes. Large numbers are multiplied directly now, so the reason for two is gone | |
 | **181** | What is `Divides(d, n)`: `n % d = 0`, or `∃ k, n = d * k`? | The first, as now. It can be evaluated, and `Divides::factor(h)` gives the `k` | |
-| **182** | May one write `d ∣ n`, and `a ≡ b (mod n)` for `a % n = b % n`? | Yes, both | |
+| **182** | May one write `a ≡ b (mod n)` for `a % n = b % n`? (`d ∣ n` is agreed) | Yes | |
 | **183** | Numbers mod a prime are a field without an order, where `x⁻¹` needs `¬(x ≈ 0)`. Real numbers can't have that one, since nothing decides whether a real number is zero. Is `Field` the name for the first kind, next to `OrderedField`? | Yes, and `lib/std/algebra/field.hthr` is the place for both | |
 | **184** | Fast arithmetic mod `2^255 - 19`: are all limbs of a number the same size? | Yes, five of 51 bits. Ten of 26 and 25 bits in turn can come with vectors | The second multiplication |
 | **185** | Does a program hold such a number as a record of five words, or as a list with a proof of its length? | A record in programs, the list inside the proofs | The first compiled version |
