@@ -66,9 +66,7 @@ theorem same_answers({ P: Sort }, { x, y: u32 }, yes: x = y → P, no: ¬x = y �
 }
 
 theorem or_same_answers({ P: Sort }, { x, y: u32 }, rest: Bool, yes: x = y → P, no: ¬x = y → Answers(rest, P)): Answers(if x == y { true } else { rest }, P) {
-    apply Bool::either(_, Refl(), λ b => Answers(b, P));
-    ?taken := λ e => if h: x == y { yes(h) } else { impossible_ft(e) };
-    ?skipped := λ e => if h: x == y { impossible_tf(e) } else { no(h) };
+    if here: _ { yes(here) } else { no(here) }
 }
 
 theorem contains_answers(xs: List<u32>, c: u32, n: u64, fits: n.toNat() <= len(xs)): Answers(contains(xs, c, n, fits), Has(xs, c, n.toNat())) {
