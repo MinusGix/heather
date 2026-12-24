@@ -2,14 +2,14 @@
 # nothing else checks. scripts/master-status shows a line when one of these
 # failed on master, so whoever runs the tests sees it.
 #
-# It starts by hand: Actions, "Nightly checks", "Run workflow". For every night
-# it needs two more lines under `on:`, which GitHub follows only on master:
-#   schedule:
-#     - cron: '17 8 * * *'
+# It runs every night on master (Minus, 2026-12-24), and by hand: Actions,
+# "Nightly checks", "Run workflow".
 name: Nightly checks
 
 on:
   workflow_dispatch:
+  schedule:
+    - cron: '17 8 * * *'
 
 permissions:
   contents: read
