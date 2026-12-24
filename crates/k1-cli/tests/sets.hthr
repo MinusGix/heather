@@ -56,6 +56,15 @@ theorem both: [1, 2] ∪ [2, 3] = ([1, 2]: Set<ℕ>) ∪ [2, 3] { Refl() }
 
 theorem argument: Set::Within([1], [1]) { λ a h => h }
 
+// The function of the instance can be written out.
+struct Sack<A> {
+    items: List<A>
+}
+
+instance<A> Operator::FromList<Sack<A>, A> { from_list := λ xs => Sack { items: xs } }
+
+theorem written_out: ([1, 2]: Sack<ℕ>).items = [1, 2] { Refl() }
+
 theorem inside: [[1], []] = Cons(Cons(1, Nil), Cons(Nil, Nil)) { Refl() }
 
 // It is still a list where nothing says anything else.

@@ -55,9 +55,10 @@ impl Elab<'_, '_> {
             let item = el.implicit(sort)?;
             el.instance_in(LIST, "FromList", &[t, item])?.ok_or_else(|| "no instance of `FromList`".into())
         })?;
-        let Ok(class) = class else { return Ok(None) };
-        let make = self.revealed(class, "from_list", d)?;
-        let ty = self.neutral_type(make, d)?;
+        let Ok((instance, class)) = class else { return Ok(None) };
+        // The function itself can be written out, and then nothing in it says its type.
+        let (make, ty) = self.project(instance, class, "from_list")?;
+        let make = self.opened(make, d)?;
         let ty = self.a.whnf(self.module, ty, d)?;
         let Pi(list, _) = self.a.get(ty) else { return Err("the function of `FromList`".into()) };
         let xs = self.check(i, list, d + 1)?;
