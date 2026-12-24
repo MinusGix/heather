@@ -74,7 +74,7 @@ enum Open {
 }
 
 impl Arena {
-    fn fingerprint(&mut self, x: E, memo: &mut HashMap<E, Print>, d: usize) -> Result<Print> {
+    pub(super) fn fingerprint(&mut self, x: E, memo: &mut HashMap<E, Print>, d: usize) -> Result<Print> {
         use std::hash::{Hash, Hasher};
         if let Some(&found) = memo.get(&x) { return Ok(found) }
         self.tick(d)?;
@@ -249,11 +249,14 @@ impl Elab<'_, '_> {
         Ok(if found { Found::One } else { Found::None(first.failed) })
     }
 
-    /// Everything that a choice of hypotheses can change.
+    /// Everything that a choice of hypotheses can change. Two proofs of one
+    /// statement don't count, although in a function the values differ.
     fn outcome(&mut self, s: &Search<'_>) -> Result<Vec<Print>> {
         let (mut out, mut memo) = (vec![], HashMap::default());
         for x in s.open {
-            for (term, shows) in [(x.ty, s.stated), (x.hole, !x.proof)] {
+            *self.ctx = x.ctx.clone();
+            let proves = !x.proof && self.is_statement(x)?;
+            for (term, shows) in [(x.ty, s.stated || proves), (x.hole, !x.proof && !proves)] {
                 if !shows { continue }
                 let term = self.a.zonk(term)?;
                 out.push(self.a.fingerprint(term, &mut memo, 0)?);
@@ -283,7 +286,7 @@ impl Elab<'_, '_> {
         };
         let x = &s.open[i];
         *self.ctx = x.ctx.clone();
-        let known = if self.is_statement(x)? { self.known_names(x)? } else { vec![] };
+        let known = if !x.tactic.as_deref().is_some_and(tactics::reads_scope) && self.is_statement(x)? { self.known_names(x)? } else { vec![] };
         let goal = self.a.zonk(x.ty)?;
         let mut fits = false;
         // The same relation first. Another name for it is only looked through
@@ -343,7 +346,9 @@ impl Elab<'_, '_> {
         }
     }
 
-    /// What can be written at a hole, the nearest first.
+    /// What can be written at a hole. For a theorem the nearest comes first. In
+    /// a function the proof is a part of the value, so there the oldest does,
+    /// and what is added later changes nothing.
     fn known_names(&mut self, x: &Unfilled) -> Result<Vec<Known>> {
         let n = x.ctx.len();
         let kept = std::mem::replace(self.ctx, x.ctx.clone());
@@ -363,6 +368,7 @@ impl Elab<'_, '_> {
             found.push((name, self.a.put(Var(0))?, self.a.shift(ty, 1)?, by));
         }
         (*self.ctx, self.lets) = (kept, lets);
+        if !x.proof { found.reverse(); }
         found.into_iter().map(|(name, value, ty, by)| {
             Ok(Known { name, value: self.a.shift(value, by)?, ty: self.a.shift(ty, by)? })
         }).collect()
@@ -560,6 +566,14 @@ impl Elab<'_, '_> {
         let span = self.ast[x.source].span;
         let written = matches!(self.ast[x.source].kind, X::Hole(_));
         if first.is_none() {
+            // Hypotheses can say this, but they aren't tried.
+            let ty = self.a.zonk(x.ty)?;
+            let inside = self.a.whnf(self.module, ty, 0)?;
+            if matches!(self.a.head_of(inside), Global(id, _) if self.module.library("std::core::logic", "Exists") == Some(id)) {
+                let ty = self.format_local(ty, x.ctx.len());
+                let who = if written { "`_`".to_owned() } else { format!("`{}`", self.head_text(x.source)) };
+                return Ok(tactics::err(format!("{who} needs a proof of `{ty}`, and that contains an answer, so the value depends on which proof it is. Write it")).at(span))
+            }
             if written { return Ok(self.hole(None, x.ty).at(span)) }
             let ty = self.format_local(x.ty, x.ctx.len());
             let name = self.head_text(x.source);
@@ -630,7 +644,7 @@ impl Elab<'_, '_> {
     fn both_fit(&mut self, x: &Unfilled, a: SymId, b: SymId) -> Box<Error> {
         let (a, b) = (self.ast[a], self.ast[b]);
         let what = if matches!(self.ast[x.source].kind, X::Hole(_)) { "`_`".to_owned() } else { format!("what `{}` leaves out", self.head_text(x.source)) };
-        let why = if x.proof { "what follows depends on which it is" } else { "the proof is a part of this value" };
+        let why = if x.proof { "what follows depends on which it is" } else { "they say different things, which changes this value" };
         tactics::err(format!("both `{a}` and `{b}` fit {what}, and {why}. Write the one that you mean")).at(self.ast[x.source].span)
     }
 

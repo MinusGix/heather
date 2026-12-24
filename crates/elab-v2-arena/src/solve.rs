@@ -654,6 +654,8 @@ impl Arena {
         };
         self.put(n)
     }
+    /// Terms with a lower index than this are there already.
+    pub(super) fn term_count(&self) -> usize { self.nodes.len() }
     pub fn put(&mut self, node: Node) -> Result<ExprId> {
         match node {
             Nat => return Ok(ExprId::NAT),
