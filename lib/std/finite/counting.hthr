@@ -106,6 +106,18 @@ namespace FinSet<A: Compare, B: Compare> {
 
     theorem image_insert(x: A, s: FinSet<A>, f: A → B): (FinSet::single(x) | s).image(f) = FinSet::single(f(x)) | s.image(f) { image_union(FinSet::single(x), s, f) }
 
+    theorem image_congr(s: FinSet<A>, { f, g: A → B }, h: ∀ a: A, s.has(a) = true → f(a) = g(a)): s.image(f) = s.image(g) {
+        FinSet::le_antisymm(λ b m => {
+            let ⟨a, inside, e⟩ := (FinSet::has_image(s, f, b)).mp(m);
+            rw(-e, h(a, inside));
+            has_image_of(inside, g)
+        }, λ b m => {
+            let ⟨a, inside, e⟩ := (FinSet::has_image(s, g, b)).mp(m);
+            rw(-e, -h(a, inside));
+            has_image_of(inside, f)
+        })
+    }
+
     theorem size_image_le(s: FinSet<A>, f: A → B): s.image(f).size() <= s.size() {
         FinSet::induct(λ s => s.image(f).size() <= s.size(), by omega, λ x s new ih => {
             have step: (FinSet::single(f(x)) | s.image(f)).size() <= 1 + s.image(f).size() := FinSet::size_union_le(_, _);
@@ -157,6 +169,19 @@ namespace FinSet<A: Compare, B: Compare> {
             match absurd {}
         }
     }
+}
+
+theorem FinSet::image_image<A: Compare, B: Compare, C: Compare>(s: FinSet<A>, f: A → B, g: B → C): (s.image(f)).image(g) = s.image(λ a => g(f(a))) {
+    FinSet::le_antisymm(λ c m => {
+        let ⟨b, m, is_c⟩ := (FinSet::has_image(s.image(f), g, c)).mp(m);
+        let ⟨a, m, is_b⟩ := (FinSet::has_image(s, f, b)).mp(m);
+        rw(-is_c, -is_b);
+        FinSet::has_image_of(m, λ a => g(f(a)))
+    }, λ c m => {
+        let ⟨a, m, is_c⟩ := (FinSet::has_image(s, λ a => g(f(a)), c)).mp(m);
+        rw(-is_c);
+        FinSet::has_image_of(FinSet::has_image_of(m, f), g)
+    })
 }
 
 theorem List::len_insert_new<A: Compare>({ x: A }, xs: List<A>): xs.has(x) = false → len(xs.insert_new(x)) = 1 + len(xs) {
