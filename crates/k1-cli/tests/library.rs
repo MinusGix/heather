@@ -71,12 +71,12 @@ const RESULTS: &[(&str, &str, &str)] = &[
         list_join_assoc option_join_assoc nat_comp_example"),
     ("std", "std::data", "XorFilter::no_false_negatives uf_find_is_root uf_find_compress_valid uf_union_parents \
         eg_close_agrees eg_preview_spec eg_winner_minimum eg_advance_exact cc_undo_restore cc_close_connected_sound \
-        cc_rollback_close FenwickTree::prefix_add FenwickTree::prefix_of nth_window nth_put_window seg_lookup_modify_other seg_query_modify TreeMap::get_insert \
-        TreeMap::get_remove TreeMap::to_map_insert TreeMap::to_map_remove TreeMap::depth_bound \
+        cc_rollback_close FenwickTree::prefix_add FenwickTree::prefix_of nth_window nth_put_window seg_lookup_modify_other seg_query_modify SummaryMap::get_insert \
+        SummaryMap::get_remove SummaryMap::to_map_insert SummaryMap::to_map_remove SummaryMap::depth_bound SummaryMap::mem_overlapping SummaryMap::overlaps_iff verify_reg_iff \
         TrieMap::ext TrieMap::to_map_insert TrieMap::to_map_merge TrieMap::to_map_intersect TrieMap::to_map_difference \
         TrieMap::get_starting_with TrieMap::longest_is_longest \
         MinHeap::items_rest MinHeap::first_least MinHeap::in_order_of PriorityQueue::get_insert PriorityQueue::first_least \
-        PriorityQueue::get_first TreeMap::first_least Deque::to_list_pop_front Deque::to_list_pop_back \
+        PriorityQueue::get_first SummaryMap::first_least Deque::to_list_pop_front Deque::to_list_pop_back \
         UnionFind::union_joins Equalities::explain_walks Equalities::explain_given Equalities::walk_equal Equalities::equal_values buf_undo \
         rh_lookup_some_iff finite_image_union tree_image_composition tree_of_list_image span_minus_has"),
     ("std", "std::text", "Utf8::decode_iff Utf8::encode_injective Utf8::valid_iff Utf8::valid_up_to_is Regex::utf8_string \

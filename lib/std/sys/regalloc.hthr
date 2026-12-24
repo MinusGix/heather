@@ -1,8 +1,10 @@
 // Linear scan over closed intervals. Expire strictly before the next start
 // and evict the latest end only for a shorter live range.
 import std::data::vec::sorting;
+import std::data::vec::sorting::{ Sorted };
 import std::data::tree::bit_tree;
 import std::data::tree::interval_tree;
+import std::tactic::ground;
 
 struct LiveRange {
     vreg: Nat,
@@ -117,17 +119,82 @@ fn regalloc_scan_with(kernel: ScanKernel, k: Nat, xs: List<LiveRange>) → List<
     finalize(s.active, s.done)
 }
 
-fn verify_reg_go(xs: List<AllocEntry>, r: Nat, t: IntervalTree<Nat>) → Bool {
-    match xs generalizing (t) {
+// # Checking one register
+//
+// Whether the live ranges in register `r` are apart from each other, whoever put them
+// there. The tree has those seen so far, so each one is compared with only a few.
+fn clear_of(xs: List<AllocEntry>, r: ℕ, seen: IntervalTree<ℕ>) → Bool {
+    match xs generalizing (seen) {
         Nil => true,
-        Cons(x, u) with (ih) => match x.loc {
-            Spill(_) => ih(t),
-            Reg(i) => choose(same(i, r), choose(interval_has_overlap(t, x.range.iv), false, ih(interval_insert(t, x.range.iv, x.range.vreg))), ih(t)),
+        Cons(x, _) with (rest) => match x.loc {
+            Spill(_) => rest(seen),
+            Reg(i) => if i = r { if seen.overlaps(x.range.iv) { false } else { rest(seen.insert(x.range.iv, x.range.vreg)) } } else { rest(seen) },
         },
     }
 }
 
-fn verify_reg_with_interval_tree(xs: List<AllocEntry>, r: Nat) → Bool { verify_reg_go(xs, r, interval_empty<Nat>()) }
+fn verify_reg(xs: List<AllocEntry>, r: ℕ) → Bool { clear_of(xs, r, IntervalTree::empty) }
+
+fn ApartIn(r: ℕ, x, y: AllocEntry) → Sort { x.loc = Reg(r) → y.loc = Reg(r) → x.range.iv.overlaps(y.range.iv) = false }
+
+// No entry in register `r` overlaps one that was seen.
+fn ApartFrom(xs: List<AllocEntry>, r: ℕ, seen: IntervalTree<ℕ>) → Sort { ∀ i: Interval, ∀ v: ℕ, seen.get(i) = Some(v) → ∀ x: AllocEntry, Mem(x, xs) → x.loc = Reg(r) → i.overlaps(x.range.iv) = false }
+
+theorem apart_from_skip({ x: AllocEntry }, { xs: List<AllocEntry> }, { r: ℕ }, { seen: IntervalTree<ℕ> }, other: ¬(x.loc = Reg(r))): ApartFrom(xs, r, seen) ∧ Pairwise(xs, ApartIn(r)) ↔ ApartFrom(Cons(x, xs), r, seen) ∧ Pairwise(Cons(x, xs), ApartIn(r)) {
+    ⟨λ h => ⟨λ i v there y m => match m {
+        Inl(same) => {
+            rw(same);
+            λ here => false_elim(other(here))
+        },
+        Inr(m) => h.left(i, v, there, y, m),
+    }, ⟨λ y m here => false_elim(other(here)), h.right⟩⟩, λ h => ⟨λ i v there y m => h.left(i, v, there, y, Inr(m)), h.right.snd⟩⟩
+}
+
+theorem apart_from_insert({ x: AllocEntry }, { xs: List<AllocEntry> }, { r: ℕ }, { seen: IntervalTree<ℕ> }, here: x.loc = Reg(r), fits: ¬(seen.overlaps(x.range.iv) = true)):
+    ApartFrom(xs, r, seen.insert(x.range.iv, x.range.vreg)) ∧ Pairwise(xs, ApartIn(r)) ↔ ApartFrom(Cons(x, xs), r, seen) ∧ Pairwise(Cons(x, xs), ApartIn(r))
+{
+    ⟨λ h => ⟨λ i v there y m in_r => match m {
+        Inl(same) => {
+            rw(same);
+            if yes: i.overlaps(x.range.iv) = true { false_elim(fits((SummaryMap::overlaps_iff(seen, x.range.iv)).mpr(⟨i, v, there, yes⟩))) } else { by ground(yes) }
+        },
+        Inr(m) => if new: i = x.range.iv {
+            rw(new);
+            h.left(x.range.iv, x.range.vreg, SummaryMap::get_insert_here(seen, x.range.iv, x.range.vreg), y, m, in_r)
+        } else { h.left(i, v, trans(_, _, _, SummaryMap::get_insert_other(seen, x.range.vreg, new), there), y, m, in_r) },
+    }, ⟨λ y m _ in_r => h.left(x.range.iv, x.range.vreg, SummaryMap::get_insert_here(seen, x.range.iv, x.range.vreg), y, m, in_r), h.right⟩⟩, λ h => ⟨λ i v there y m in_r => if new: i = x.range.iv {
+        rw(new);
+        h.right.fst(y, m, here, in_r)
+    } else { h.left(i, v, trans(_, _, _, sym(_, _, SummaryMap::get_insert_other(seen, x.range.vreg, new)), there), y, Inr(m), in_r) }, h.right.snd⟩⟩
+}
+
+theorem clear_of_iff(xs: List<AllocEntry>, r: ℕ, seen: IntervalTree<ℕ>): clear_of(xs, r, seen) = true ↔ ApartFrom(xs, r, seen) ∧ Pairwise(xs, ApartIn(r)) {
+    match xs generalizing (seen) {
+        Nil => ⟨λ _ => ⟨λ _ _ _ _ none => match none {}, Triv⟩, λ _ => Refl()⟩,
+        Cons(x, t) with (ih) => match place: x.loc {
+            Spill(_) => iff_trans(ih(seen), apart_from_skip(λ here => by ground(place, here))),
+            Reg(i) => if same: i = r {
+                have here: x.loc = Reg(r) := by rw(place, same);
+                if hit: seen.overlaps(x.range.iv) = true {
+                    let ⟨j, v, there, yes⟩ := (SummaryMap::overlaps_iff(seen, x.range.iv)).mp(hit);
+                    ⟨λ no => by ground(no, hit), λ h => {
+                        let apart := h.left(j, v, there, x, Inl(Refl()), here);
+                        by ground(apart, yes)
+                    }⟩
+                } else {
+                    have fits: seen.overlaps(x.range.iv) = false := by ground(hit);
+                    rw(fits);
+                    iff_trans(ih(seen.insert(x.range.iv, x.range.vreg)), apart_from_insert(here, hit))
+                }
+            } else { iff_trans(ih(seen), apart_from_skip(λ here => by ground(place, here, same))) },
+        },
+    }
+}
+
+theorem verify_reg_iff(xs: List<AllocEntry>, r: ℕ): verify_reg(xs, r) = true ↔ Pairwise(xs, ApartIn(r)) {
+    let all := clear_of_iff(xs, r, IntervalTree::empty);
+    ⟨λ h => (all.mp(h)).right, λ h => all.mpr(⟨λ _ v none => Option::none_ne_some(v, none, _), h⟩)⟩
+}
 
 theorem step_choose(x: LiveRange, s, t, u: ScanState, b: Bool, p: StepPerm(x, s, t), q: StepPerm(x, s, u)): StepPerm(x, s, choose(b, t, u)) {
     match b {
@@ -248,7 +315,7 @@ fn Bounds(k, n: Nat, xs: List<AllocEntry>) → Sort { Pi(|e: AllocEntry| Mem(e, 
 fn check_reg(x: LiveRange, r: Nat, y: LiveRange, l: RegLoc) → Bool {
     match l {
         Spill(_) => true,
-        Reg(i) => choose(same(r, i), neg(interval_intersects(x.iv, y.iv)), true),
+        Reg(i) => choose(same(r, i), neg(Interval::overlaps(x.iv, y.iv)), true),
     }
 }
 
@@ -377,9 +444,9 @@ theorem apart_vreg(xs: List<AllocEntry>, p: Pairwise(xs, EntryApart), a, b: Allo
 
 theorem apart_locations(a, b: AllocEntry, l, m: RegLoc, p: EntryApart(a, b), h: a.loc == l, g: b.loc == m): AllocApart(a.range, l, b.range, m) { eq_subst_r(AllocApart(a.range, l, b.range), g, eq_subst_r(|u: RegLoc| AllocApart(a.range, u, b.range, b.loc), h, p)) }
 
-theorem reg_disjoint(a, b: AllocEntry, r: Nat, p: EntryApart(a, b), h: a.loc == Reg(r), g: b.loc == Reg(r)): interval_intersects(a.range.iv, b.range.iv) == false {
-    let v := neg(interval_intersects(a.range.iv, b.range.iv));
-    data_flip_yes(interval_intersects(a.range.iv, b.range.iv), trans(v, choose(same(r, r), v, true), true, cong(|c: Bool| choose(c, v, true), true, same(r, r), sym(same(r, r), true, same_self(r))), apart_locations(a, b, Reg(r), Reg(r), p, h, g)))
+theorem reg_disjoint(a, b: AllocEntry, r: Nat, p: EntryApart(a, b), h: a.loc == Reg(r), g: b.loc == Reg(r)): Interval::overlaps(a.range.iv, b.range.iv) == false {
+    let v := neg(Interval::overlaps(a.range.iv, b.range.iv));
+    data_flip_yes(Interval::overlaps(a.range.iv, b.range.iv), trans(v, choose(same(r, r), v, true), true, cong(|c: Bool| choose(c, v, true), true, same(r, r), sym(same(r, r), true, same_self(r))), apart_locations(a, b, Reg(r), Reg(r), p, h, g)))
 }
 
 theorem reg_both_swap(a, b: Bool): both(a, b) == both(b, a) {
@@ -389,10 +456,10 @@ theorem reg_both_swap(a, b: Bool): both(a, b) == both(b, a) {
     }
 }
 
-theorem reg_disjoint_either(a, b: AllocEntry, r: Nat, p: ApartEither(a, b), h: a.loc == Reg(r), g: b.loc == Reg(r)): interval_intersects(a.range.iv, b.range.iv) == false {
+theorem reg_disjoint_either(a, b: AllocEntry, r: Nat, p: ApartEither(a, b), h: a.loc == Reg(r), g: b.loc == Reg(r)): Interval::overlaps(a.range.iv, b.range.iv) == false {
     match p {
         Inl(u) => reg_disjoint(a, b, r, u, h, g),
-        Inr(u) => trans(interval_intersects(a.range.iv, b.range.iv), interval_intersects(b.range.iv, a.range.iv), false, reg_both_swap(leb(a.range.iv.lo, b.range.iv.hi), leb(b.range.iv.lo, a.range.iv.hi)), reg_disjoint(b, a, r, u, g, h)),
+        Inr(u) => trans(Interval::overlaps(a.range.iv, b.range.iv), Interval::overlaps(b.range.iv, a.range.iv), false, reg_both_swap(leb(a.range.iv.lo, b.range.iv.hi), leb(b.range.iv.lo, a.range.iv.hi)), reg_disjoint(b, a, r, u, g, h)),
     }
 }
 
@@ -403,9 +470,9 @@ theorem spill_disjoint_either(a, b: AllocEntry, i, j: Nat, p: ApartEither(a, b),
     }
 }
 
-theorem regalloc_no_interference(algo: VerifiedAllocator, k: Nat, xs: List<LiveRange>, i, j: Nat, a, b: AllocEntry, r: Nat, ne: (i == j) → Empty, hi: nth(regalloc_with(algo, k, xs), i) == Some(a), hj: nth(regalloc_with(algo, k, xs), j) == Some(b), h: a.loc == Reg(r), g: b.loc == Reg(r)): interval_intersects(a.range.iv, b.range.iv) == false { reg_disjoint_either(a, b, r, apart_at(regalloc_with(algo, k, xs), regalloc_final_inv(algo, k, xs), i, j, a, b, ne, hi, hj), h, g) }
+theorem regalloc_no_interference(algo: VerifiedAllocator, k: Nat, xs: List<LiveRange>, i, j: Nat, a, b: AllocEntry, r: Nat, ne: (i == j) → Empty, hi: nth(regalloc_with(algo, k, xs), i) == Some(a), hj: nth(regalloc_with(algo, k, xs), j) == Some(b), h: a.loc == Reg(r), g: b.loc == Reg(r)): Interval::overlaps(a.range.iv, b.range.iv) == false { reg_disjoint_either(a, b, r, apart_at(regalloc_with(algo, k, xs), regalloc_final_inv(algo, k, xs), i, j, a, b, ne, hi, hj), h, g) }
 
-theorem regalloc_no_interference_vreg(algo: VerifiedAllocator, k: Nat, xs: List<LiveRange>, a, b: AllocEntry, r: Nat, ma: Mem(a, regalloc_with(algo, k, xs)), mb: Mem(b, regalloc_with(algo, k, xs)), ne: (a.range.vreg == b.range.vreg) → Empty, h: a.loc == Reg(r), g: b.loc == Reg(r)): interval_intersects(a.range.iv, b.range.iv) == false { reg_disjoint_either(a, b, r, apart_vreg(regalloc_with(algo, k, xs), regalloc_final_inv(algo, k, xs), a, b, ma, mb, ne), h, g) }
+theorem regalloc_no_interference_vreg(algo: VerifiedAllocator, k: Nat, xs: List<LiveRange>, a, b: AllocEntry, r: Nat, ma: Mem(a, regalloc_with(algo, k, xs)), mb: Mem(b, regalloc_with(algo, k, xs)), ne: (a.range.vreg == b.range.vreg) → Empty, h: a.loc == Reg(r), g: b.loc == Reg(r)): Interval::overlaps(a.range.iv, b.range.iv) == false { reg_disjoint_either(a, b, r, apart_vreg(regalloc_with(algo, k, xs), regalloc_final_inv(algo, k, xs), a, b, ma, mb, ne), h, g) }
 
 theorem regalloc_distinct_spills(algo: VerifiedAllocator, k: Nat, xs: List<LiveRange>, i, j: Nat, a, b: AllocEntry, u, v: Nat, ne: (i == j) → Empty, hi: nth(regalloc_with(algo, k, xs), i) == Some(a), hj: nth(regalloc_with(algo, k, xs), j) == Some(b), h: a.loc == Spill(u), g: b.loc == Spill(v)): (u == v) → Empty { spill_disjoint_either(a, b, u, v, apart_at(regalloc_with(algo, k, xs), regalloc_final_inv(algo, k, xs), i, j, a, b, ne, hi, hj), h, g) }
 
@@ -426,7 +493,7 @@ fn regalloc(k: Nat, xs: List<LiveRange>) → List<AllocEntry> { linear_scan_resu
 
 theorem regalloc_empty(k: Nat): regalloc(k, Nil) == Nil<AllocEntry> { Refl() }
 
-theorem regalloc_touch_example: verify_reg_with_interval_tree([AllocEntry::mk(LiveRange::mk(1, Interval::mk(1, 3)), Reg(0)), AllocEntry::mk(LiveRange::mk(2, Interval::mk(3, 4)), Reg(0))], 0) == false { Refl() }
+theorem regalloc_touch_example: verify_reg([AllocEntry::mk(LiveRange::mk(1, Interval::mk(1, 3)), Reg(0)), AllocEntry::mk(LiveRange::mk(2, Interval::mk(3, 4)), Reg(0))], 0) == false { Refl() }
 
 theorem regalloc_singleton: regalloc(1, [LiveRange::mk(0, Interval::mk(1, 3))]) == [AllocEntry::mk(LiveRange::mk(0, Interval::mk(1, 3)), Reg(0))] { Refl() }
 
