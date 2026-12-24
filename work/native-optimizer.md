@@ -34,5 +34,5 @@ Overwritten stores past labels and loops, or 64-bit divisions by a constant if q
 - `lib/native/optimize/`: `graph` to `grow` are the e-graph, `walk` the one pass with its theorem, `planner`, `steps` and `guesses` what it tries, `holding` what is known in every round of a loop, `thin` what leaves things out, with `looks` for buffers that are needed in part, `late` what moves values into the arm that uses them, with `alone` and `waiting`, `standard` and its neighbours the rules, `missing` the report.
 - `crates/elab-v2-arena/src/tactics/read/rule.rs` makes a rule from a theorem.
 - [[omega-fails-while-an-import-is-asked-for]] is why two small theorems stand in `powers.hthr`.
-- [[rule-definitions-checked-by-each-thread]] is what is left to gain in the time for `standard.hthr`.
+- The proof of a rule is a theorem beside it, `T::right`, so a build doesn't load it ([[compiler-questions-load-the-rules-again]] has what is left of the time for a run).
 - [[wire-writes-equal-terms]] makes `print` hang on files with equal functions, and [[read-two-divisions-of-words]] came up on the way.
