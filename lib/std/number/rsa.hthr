@@ -1,61 +1,119 @@
 // RSA, as a small example that uses most of what is here.
 //
-// The public key is `n = p * q` for two primes, and `e`. The secret one is `d` with
-// `e * d = 1` mod `(p - 1) * (q - 1)`. A message `m` is sent as `m ^ e`, and
-// `(m ^ e) ^ d` is `m` again.
+// Whoever wants to get secret messages picks two primes `p` and `q`, and two numbers
+// `e` and `d` that undo each other: `e * d = 1` mod `(p - 1) * (q - 1)`. Everybody may
+// know `n = p * q` and `e`, and that is enough to send a message. Reading it takes `d`,
+// which stays secret.
+//
+//     let sent := key.public().encrypt(65);    // everybody may see this
+//     key.decrypt(sent)                        // 65 again
+//
+// `decrypt_encrypt` says that every message comes back. Nothing here says that nobody
+// else can read it: that rests on how hard it is to find `p` and `q` from `n`. A real
+// program also mixes something random into the message first.
 export import self::euler;
 export import self::chinese;
 
-// Fermat's theorem, one step further.
+// # Why the message comes back
+// Fermat's theorem, one step further. This form holds for `0` too.
 theorem Prime::pow_back({ p: ℕ }, h: Prime(p), x: Mod(p), k: ℕ): x ^ ((p - 1) * k + 1) = x {
-    match Mod::eq_dec(x, 0) {
-        Inl(zero) => {
-            rw(zero);
-            by ring
-        },
-        Inr(other) => {
-            rw(pow_rest(h.pow_pred(other), k, 1));
-            by ring
-        },
+    if zero: x = 0 {
+        rw(zero);
+        by ring
+    } else {
+        rw(pow_rest(h.pow_pred(zero), k, 1));
+        by ring
     }
 }
 
+// The same for remainders of ordinary numbers.
 theorem Prime::pow_back_nat({ p: ℕ }, h: Prime(p), a, k: ℕ): a ^ ((p - 1) * k + 1) % p = a % p {
     have same: (Mod::of_nat(a): Mod(p)) ^ ((p - 1) * k + 1) = Mod::of_nat(a) := h.pow_back(_, k);
     rw(Mod::of_nat_pow(p, a, (p - 1) * k + 1)) in same;
     Mod::of_nat_inj(same)
 }
 
-// Mod `p` and mod `q` this is Fermat's theorem, and `p` and `q` are coprime.
-theorem rsa({ p, q, e, d: ℕ }, hp: Prime(p), hq: Prime(q), apart: ¬(p = q), key: e * d % ((p - 1) * (q - 1)) = 1, x: Mod(p * q)): (x ^ e) ^ d = x {
+// Mod `p` and mod `q` this is Fermat's theorem. `p` and `q` are coprime, so a number is
+// known mod `p * q` if it is known mod both.
+theorem Mod::pow_back(
+    { p, q, k: ℕ },
+    hp: Prime(p), hq: Prime(q),
+    apart: ¬(p = q),
+    once: k % ((p - 1) * (q - 1)) = 1,
+    x: Mod(p * q),
+): x ^ k = x
+{
     let u := p - 1;
     let v := q - 1;
-    have ⟨k, hk⟩ := Nat::of_mod_eq(key);
     let a := x.remainder;
-    have left: a ^ (e * d) % p = a % p := {
-        rw(hk, mul_assoc(u, v, k));
-        hp.pow_back_nat(a, v * k)
+    have ⟨j, split⟩ := Nat::of_mod_eq(once);
+    have left: a ^ k % p = a % p := {
+        rw(split, mul_assoc(u, v, j));
+        hp.pow_back_nat(a, v * j)
     };
-    have right: a ^ (e * d) % q = a % q := {
-        rw(hk, mul_comm(u, v), mul_assoc(v, u, k));
-        hq.pow_back_nat(a, u * k)
+    have right: a ^ k % q = a % q := {
+        rw(split, mul_comm(u, v), mul_assoc(v, u, j));
+        hq.pow_back_nat(a, u * j)
     };
     have coprime: Coprime(p, q) := hp.coprime(λ divides => apart(hp.same_of_divides(hq, divides)));
-    have both: a ^ (e * d) % (p * q) = a % (p * q) := chinese_unique(coprime, left, right);
+    have both: a ^ k % (p * q) = a % (p * q) := chinese_unique(coprime, left, right);
     have whole: Mod::of_nat(a) = x := Mod::of_nat_remainder(Nat::mul_pos(hp.pos, hq.pos), x);
     calc {
-        (x ^ e) ^ d = x ^ (e * d) := pow_twice(x, e, d),
-        _ = Mod::of_nat(a) ^ (e * d) := by rw(whole),
-        _ = Mod::of_nat(a ^ (e * d)) := Mod::of_nat_pow(p * q, a, e * d),
+        x ^ k = Mod::of_nat(a) ^ k := by rw(whole),
+        _ = Mod::of_nat(a ^ k) := Mod::of_nat_pow(p * q, a, k),
         _ = Mod::of_nat(a) := Mod::of_nat_eq(both),
         _ = x := whole,
     }
 }
 
-// `p = 61`, `q = 53`, so `n = 3233`; the public `e` is `17` and the secret `d` is `2753`.
-theorem rsa_3233(x: Mod(61 * 53)): (x ^ 17) ^ 2753 = x {
-    have key: 17 * 2753 % (60 * 52) = 1 := Refl();
-    rsa(Prime::by_test(Refl()), Prime::by_test(Refl()), by omega, key, x)
+// # The keys
+struct PublicKey {
+    n: ℕ,
+    e: ℕ,
 }
 
-theorem rsa_message: (65: Mod(3233)) ^ 17 = 2790 { Refl() }
+fn PublicKey::encrypt(key: PublicKey, message: Mod(key.n)) → Mod(key.n) { message ^ key.e }
+
+// Everything that its owner knows, and why it is a key at all.
+struct SecretKey {
+    p: ℕ,
+    q: ℕ,
+    e: ℕ,
+    d: ℕ,
+    p_prime: Prime(p),
+    q_prime: Prime(q),
+    apart: ¬(p = q),
+    undo: e * d % ((p - 1) * (q - 1)) = 1,
+}
+
+namespace SecretKey {
+    // The part that everybody may know.
+    fn public(key: SecretKey) → PublicKey { PublicKey { n: key.p * key.q, e: key.e } }
+
+    fn decrypt(key: SecretKey, sent: Mod(key.public().n)) → Mod(key.public().n) { sent ^ key.d }
+
+    theorem decrypt_encrypt(key: SecretKey, message: Mod(key.public().n)): key.decrypt(key.public().encrypt(message)) = message {
+        calc {
+            key.decrypt(key.public().encrypt(message)) = message ^ (key.e * key.d) := pow_twice(message, key.e, key.d),
+            _ = message := Mod::pow_back(key.p_prime, key.q_prime, key.apart, key.undo, message),
+        }
+    }
+
+    // `n` is `3233`, much too small for a secret.
+    fn example() → SecretKey {
+        SecretKey {
+            p: 61,
+            q: 53,
+            e: 17,
+            d: 2753,
+            p_prime: Prime::by_test(Refl()),
+            q_prime: Prime::by_test(Refl()),
+            apart: by omega,
+            undo: Refl(),
+        }
+    }
+
+    theorem example_sent: example().public().encrypt(65) = 2790 { Refl() }
+
+    theorem example_back(message: Mod(3233)): example().decrypt(example().public().encrypt(message)) = message { example().decrypt_encrypt(message) }
+}
