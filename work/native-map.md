@@ -21,4 +21,6 @@ How long a search takes isn't proved. Minus decides when a table shrinks (questi
 Read [memory-design](../docs/native/memory-design.md#15-the-order-of-work), steps 2 to 4. `Table<K, V>(homes, room)` is the one to compile first. It has a fixed size, so it asks for memory once.
 
 ## Handoff
+The library part is on `claude/memory-model`, tested at 14a475e9a with master 50edd9418. It uses `FinMap` and therefore contains `claude/finite`, which isn't on `master` yet: merge that one first or both at once.
+
 See [[runtime-hash-map-rehash]], [[data-structures-stored-in-lists]] and [native-ownership](native-ownership.md). A hash table that changes in place is one of the three programs that finish part E of the native compiler.
