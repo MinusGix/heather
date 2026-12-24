@@ -40,7 +40,7 @@ const REFUSED: &[(&str, &str)] = &[
     ("class M<A> { op: A → A } instance M<Nat> { fn op(x: Nat) → Nat { x } }", "a field can't be written as a `fn`"),
     ("struct S { spec a: Nat }", "`spec` is not supported. Write `a` without it\n"),
     ("fn f(move a: Nat) → Nat { a }", "`move` is not supported: ownership is not checked yet. Leave it out\n"),
-    ("fn f(a: Nat) → (x: Nat, y: Nat) { (a, a) }", "a function gives back one value. Write its type as `Pair<A, B>`"),
+    ("fn f(a: Nat) → (x: Nat, y: Nat) { (a, a) }", "a function gives back one value. Write its type as `A × B`"),
     ("struct P { a: Nat } fn P::get(k: Nat, self b: P) → Nat { b.a }", "`self b` has to be the first parameter, since `x.f(y)` passes `x` first\n"),
     ("fn f(add as +: Nat → Nat → Nat) → Nat { add(1, 2) }", "`as +` has no meaning here. A field of a class can be written as an operator, and so can a function\n"),
     ("mutual { inductive A::T { C(b: Nat) } inductive A::U { D(b: Nat) } }", "Put the block in `namespace A { … }` and write `T`\n"),

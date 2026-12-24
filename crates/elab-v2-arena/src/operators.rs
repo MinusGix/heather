@@ -119,6 +119,11 @@ impl Elab<'_, '_> {
         let ls = self.a.levels.fresh_args(self.module.arity(id))?;
         let head = self.a.put(Global(id, ls))?;
         let goal = self.a.apply(head, args)?;
+        // A type can have an instance in it that is still to be found, such as
+        // the order of a `FinSet<A>`. In an arm of a `match` no comparison can
+        // tell it, since the arm has a constructor for the variable.
+        // One can need another, so go on as long as some are found.
+        while !self.pending.is_empty() && self.a.unsolved(goal)? != 0 && self.resolve_known()? {}
         let mark = self.a.mark();
         match self.instance_from(goal) {
             Ok((found, by)) => Ok(Some((found, self.a.zonk(goal)?, by))),
@@ -187,10 +192,17 @@ impl Elab<'_, '_> {
             let t = expected.unwrap_or(E::NAT);
             return Ok((self.check(a, t, d)?, self.check(b, t, d)?, t))
         }
-        let (first, second) = if numbers[0] { (b, a) } else { (a, b) };
+        let turned = self.second_tells(a, b);
+        let (first, second) = if turned { (b, a) } else { (a, b) };
         let (x, t) = self.first_operand(first, expected, d)?;
         let y = self.other_operand(first, t, second, None, d)?;
-        Ok(if numbers[0] { (y, x, t) } else { (x, y, t) })
+        Ok(if turned { (y, x, t) } else { (x, y, t) })
+    }
+
+    /// Whether `b` says what the type is, because `a` is a literal: `2 + x`,
+    /// and `[1] + m` for a multiset `m`.
+    pub(super) fn second_tells(&self, a: Index, b: Index) -> bool {
+        !self.only_numbers(b) && (self.only_numbers(a) || self.only_listed(a) && !self.only_listed(b))
     }
 
     /// The operand that says what the type is.
