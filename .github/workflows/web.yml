@@ -81,7 +81,7 @@ jobs:
             library=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs" \
               --jq '.jobs[] | select(.name == "library") | .conclusion // "running"' || echo unknown)
             case $library in
-              running | success | unknown) sleep 5 ;;
+              running | success | unknown) sleep 15 ;;
               *) echo "lib/ doesn't check, so these tests can't run: see the job \`library\`"; exit 1 ;;
             esac
           done
