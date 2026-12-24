@@ -1172,3 +1172,18 @@ fn apply_composes_with_inline_omega() {
     let bytes = wire::encode(&terms(&m, decls)).unwrap();
     assert_eq!(wire::replay(&bytes, wire::Limits::default()).unwrap().len(), m.len());
 }
+
+/// Tactics work on a copy of what was checked, in a kernel that shares nothing.
+/// A type that takes too long to check there again must not stop later proofs.
+/// `Machine::Step` of the x86 model is one.
+#[test]
+fn a_type_too_large_for_the_copy_stops_no_tactic() {
+    let twice = (0..14).map(|i| format!("let x{} = Tree::join(x{i}, x{i}); ", i + 1)).collect::<String>();
+    let big = (0..12).map(|i| format!("big{i}(x0: Tree, h: {{ {twice}x14 == x14 }}), ")).collect::<String>();
+    elaborate(&format!("
+        inductive Tree {{ leaf(n: Nat), join(l, r: Tree) }}
+        inductive Big {{ {big}small }}
+        theorem after(a, b: Nat, h: a < b): a < b + 1 {{ by omega }}
+        theorem names(x: Big, a: Nat, h: x == Big::small → a < 1, e: x == Big::small): a == 0 {{ have small: a < 1 = h(e); by omega }}
+    ")).unwrap();
+}
