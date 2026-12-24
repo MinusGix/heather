@@ -215,7 +215,7 @@ Waits: nothing before the compiler's part of the memory work.
 - (a) Refuse a trait on a reference if one of its methods writes. *Recommended for the start.*
 - (b) Every generic function carries along what may be changed.
 
-You said that this needs thought. Nothing will be built that depends on it. [The question in the design](language/ownership-k1-design.md#questions).
+You said that this needs thought. Nothing will be built that depends on it. [The question in the design](language/ownership-k1-design.md#12-the-order-of-work-and-the-questions).
 
 #### 67. What does a program without an end mean?
 
@@ -305,8 +305,8 @@ A program can run out of memory, and Heather says so in its theorems. [The desig
 
 | | Question | Recommended | Waits |
 | --- | --- | --- | --- |
-| **120** | When does a hash table shrink? `HashMap` has room for 3, 6, 12, 24, … entries, and today it moves back as soon as the smaller table is enough. Then the same entries always give the same table, whatever was done before. The price: adding and removing one entry again and again, just at a border, moves all of them each time | As it is. A program that can't afford a move takes `Table`, which has a fixed size | |
-| **121** | A server has a fixed room of 1 MiB, and its hash table asks for 80 KiB. Is the room one piece of memory, or a number of pages? In one piece there can be holes: 20 pages are free, and no 20 in a row | A number of pages. For a large block, Linux moves free pages to addresses side by side, so there are no holes | Step 7 of the memory design |
+| **120** | When does a hash table shrink? `HashMap` has room for 3, 6, 12, 24, … entries, and today it moves back as soon as the smaller table is enough. Then the same entries always give the same table, whatever was done before. The price: adding and removing one entry again and again, just at a border, moves all of them each time | As it is. A program that can't afford a move takes `Table`, which has a fixed size. When the memory is nearly full, `remove` can be refused, since moving needs room too | |
+| **121** | A server has a fixed room of 1 MiB, and its hash table asks for 80 KiB. Is the room one piece of memory, or a number of pages? In one piece there can be holes: 20 pages are free, and no 20 in a row | A number of pages. For a large block, Linux moves free pages to addresses side by side, so there are no holes. The heap is [written this way](../lib/std/memory/README.md#the-heap) for now, and it can be undone | Step 7 of the memory design |
 
 ### Mathematics
 

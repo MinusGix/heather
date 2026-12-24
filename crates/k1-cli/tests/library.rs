@@ -146,15 +146,16 @@ fn heather_in_heather_in_the_small_kernel() { check("k1", &["k1"], &[], ALL_STEP
 /// AES and GCM have 92: the examples of the standards, facts about all 256 bytes,
 /// words of 128 bits, and what is proved with them.
 /// The heap in `std/memory`
-/// has 136: it computes with words, and more steps help few of them. One more
-/// case in the small kernel would leave 92 of those
+/// has 267, and the hash table on its blocks 111: they compute with words, and more
+/// steps help few of them. When the heap had 134, one more
+/// case in the small kernel would have left 92 of those
 /// (issues/small-kernel-opens-numbers-under-succ.md). Two of them, `same::second_part` and
 /// `examples::three`, are here since `*` on `ℕ` computes
 /// (issues/small-kernel-compares-equal-spellings-by-unfolding.md).
 #[test]
 fn the_rest_of_std_in_the_small_kernel() {
     let done: Vec<_> = MATHEMATICS.into_iter().chain(["std/category", "std/cost"]).collect();
-    check("std", &["std"], &done, 5_000_000, 859)
+    check("std", &["std"], &done, 5_000_000, 1101)
 }
 
 /// What `omega` proves about a shift. The small kernel would never finish if it
