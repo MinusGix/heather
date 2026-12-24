@@ -12,6 +12,7 @@ Every function that `by read` accepts compiles to x86-64 bytes, with a theorem t
 - 67 of the 69 routines in `lib/native/examples` compile, among them all five with calls.
 - Tables of constants lie after the code. `crc32` with its table of 1024 bytes gave the same as a plain C version for 3,000 buffers. `constants_there`: every table that a program uses is found.
 - Arguments beyond the sixth word are on the stack, as in C. Functions of 8 to 11 words that call each other gave the same as C for 20,000 random inputs each.
+- Words that only wait for the end of a loop are saved before it. `matmul_32` has no saves in its loops, and runs in 3.3 cycles for a product and not 4.1.
 - Counting ones and zeros needs no newer processor. The three operations were compared with C at each width, for 2 million inputs.
 - `sum`, `memchr`, `memcmp`, `memcpy`, binary search, division at every width and `twice` were each called 200,000 times from C, with the same answers and with all registers that C wants back unchanged. `fibonacci`, `side` and `add_up` ran for all small arguments.
 - For the byte loops the code takes 1.5 to 3 times as long as gcc `-O2` without vectors, and for binary search 5.6 times. Most of the difference is in the code that arrives: loops are there two or three times.
@@ -21,8 +22,8 @@ Every function that `by read` accepts compiles to x86-64 bytes, with a theorem t
 - The reader also makes a call for each result, so a callee that changes a buffer and gives back a word can't be called.
 - More than eight words of results.
 - Some tests on a program are still ours and should be theorems, such as that the summaries of routines settle. Section 10 of the design lists every test that can refuse a program.
-- Words that live across a call always go to the stack, and a last call isn't a jump.
-- Nothing follows the processor model yet.
+- Outside loops, words that live across a call go to the stack. A last call isn't a jump.
+- Nothing follows the processor model yet, and nobody chooses where a loop starts ([[native-loop-placement]]).
 - Object files are in a [note of their own](native-object-files.md).
 
 ## Decision

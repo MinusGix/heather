@@ -935,8 +935,8 @@ The plan has to know where the arguments are before it has chosen how many slots
 
 Functions of 8 to 11 words that call each other in a loop, with arguments that go from stack to stack in another order, were compared with C for 20,000 random inputs each, compiled with and without optimization.
 
-*What it costs.* The bytes of `fibonacci` are what one would write by hand, but for one thing: a word that lives across a call goes to the stack each time, even in a loop, where a register that the callee keeps would be better (`rbx`, say). The convention allows that, and the plan
-doesn't choose it yet. A call that comes last could also become a jump, so that `add_up` over a list of a million bytes wouldn't need a million return addresses.
+*What it costs.* The bytes of `fibonacci` are what one would write by hand, but for one thing: a word that lives across a call goes to the stack each time, where a register that the callee keeps would sometimes be better (`rbx`, say). In a loop the plan
+[takes such a register](#words-in-a-loop), and elsewhere not yet. A call that comes last could also become a jump, so that `add_up` over a list of a million bytes wouldn't need a million return addresses.
 
 `fibonacci`, `side` (several results, several ways to call itself), `add_up`, `twice` and two callers were run from C against the same functions there, 200,000 times for `twice`, with all kept registers compared. There was no difference.
 
@@ -1002,6 +1002,28 @@ No example needs this code: all their plans pass. To test it, all of them were c
 *Why not prove that the planner is always right?* That would be a theorem about each clever thing that it does, and again after each change. This one is about code that never changes. A plan
 that doesn't pass is still a mistake in the planner, but now it costs speed and not the program.
 
+### Words in a loop
+
+What happens in a loop happens in every round, so the plan looks at a whole loop before it chooses places for its first line. It asks two things of the code in it: how many words wait for their use at the busiest point, and
+whether there is a call.
+
+- **More words than registers.** A word that the loop never reads, and that is only needed after it, goes to a slot *before* the loop, and not in each round. One of these is what the caller has in `rbx`.
+- **A call in the loop.** The words that the loop reads and needs again after the call get registers that the callee keeps. What those held before goes to slots, again before the loop.
+
+In the inner loop of a matrix product, nothing is saved any more. With the change that reads each loop once, and `scripts/race` on one Xeon:
+
+| | instructions before | after | cycles before | after |
+| --- | --: | --: | --: | --: |
+| `matmul_32`, for a product | 23.7 | 17.5 | 4.1 | 3.3 |
+| `sha256_block`, for a byte | 117.6 | 106.9 | 19.3 | 17.9 |
+| `base64`, for a byte | 18.7 | 16.7 | 2.7 | 2.5 |
+| `insertion_sort` of 64 words, for a word | 474 | 443 | 89 | 86 |
+| `merge`, for a word | 20.7 | 18.7 | 3.7 | 4.0 |
+
+`merge` isn't slower because of its places. The same bytes take from 2.9 to 10.2 cycles, [depending on where they start](../../issues/native-loop-placement.md). The other programs are as they were.
+
+All this is only in the plan, so no proof knows of it. A bad choice costs time and can't make the code wrong.
+
 ### What a store through a reference will need
 
 The ownership design adds [operations on places](place-operations.md) and asks what machine code has to know of an address before a store to it is allowed. "It is one of these cells, and all of them are ours" is enough, if *cell* and *ours* say this:
@@ -1038,7 +1060,7 @@ LLVM](../../profiles/llvm) and [the earlier model](performance-models-design.md)
 
 1. **Between equal forms of one operation.** Each is a pair of instructions and a small proof, such as `lea`, `add` or `imul` for a multiplication by 5.
    The model names the cheaper one. Such a choice sees a few instructions, so latency and size are enough.
-2. **In the hints of the plan**: a spill inside a loop costs as many times more as the loop is deep.
+2. **In the hints of the plan**: a spill inside a loop costs as many times more as the loop is deep. Without a model, the plan already [keeps them out of loops](#words-in-a-loop) where it can.
 3. **In the order of instructions**, where ports and dependencies matter. This is a stage of its own, on words, before places. It isn't started, and wide
    processors gain little from it.
 
