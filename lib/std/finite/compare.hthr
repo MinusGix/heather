@@ -115,5 +115,12 @@ instance Order<Nat> {
 instance Compare<Nat> {
     le_decide := λ m n => Nat::le_decide,
     eq_decide := λ m n => Nat::eq_decide,
-    compare := lt_trichotomy,
+    compare := λ m n => if lt: m < n { Inl(lt) } else {
+        if e: m = n { Inr(Inl(e)) } else {
+            Inr(Inr({
+                have gt: n < m := by omega;
+                gt
+            }))
+        }
+    },
 }

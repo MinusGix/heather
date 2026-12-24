@@ -107,7 +107,15 @@ inst fn Bool::order → Order<Bool> { Order::along(Bool::rank, Bool::rank_inject
 
 inst fn Bool::compare → Compare<Bool> { Compare::along(Bool::rank, Bool::rank_injective, λ _ _ h => h) }
 
-inst fn Int::compare → Compare<Int> { Compare::of(ilt_trichotomy) }
+inst fn Int::compare → Compare<Int> {
+    Compare::of(λ a b => match ile_dec(b, a) {
+        Inr(no) => Inl(ilt_of_not_le(a, b, no)),
+        Inl(ge) => match ile_dec(a, b) {
+            Inl(le) => Inr(Inl(ile_antisym(a, b, le, ge))),
+            Inr(no) => Inr(Inr(ilt_of_not_le(b, a, no))),
+        },
+    })
+}
 
 inst fn BitVec::order({ n: Nat }) → Order<BitVec(n)> { Order::along(BitVec::toNat, BitVec::toNat_inj, λ _ _ h => h) }
 
@@ -139,7 +147,7 @@ namespace Pair<A: Compare, B: Compare> {
         }
     }
 
-    theorem compare(p, q: Pair<A, B>): Lt(p, q) ∨ p = q ∨ Lt(q, p) {
+    fn compare(p, q: Pair<A, B>) → Lt(p, q) ∨ p = q ∨ Lt(q, p) {
         match (A.compare(p.fst, q.fst), B.compare(p.snd, q.snd)) {
             (Inl(lt), _) => Inl(Inl(lt)),
             (Inr(Inr(gt)), _) => Inr(Inr(Inl(gt))),
@@ -196,7 +204,7 @@ namespace List<A: Compare> {
         }
     }
 
-    theorem compare(xs, ys: List<A>): Lt(xs, ys) ∨ xs = ys ∨ Lt(ys, xs) {
+    fn compare(xs, ys: List<A>) → Lt(xs, ys) ∨ xs = ys ∨ Lt(ys, xs) {
         match (xs, ys) {
             (Nil, Nil) => Inr(Inl(Refl())),
             (Nil, Cons(_, _)) => Inl(Triv),
