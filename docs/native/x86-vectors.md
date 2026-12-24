@@ -50,8 +50,8 @@ A vector result written out is thousands of steps of computation. The kernel mus
 compared. So an instruction's result is `Made::by(f, x)`: the instruction's function and its operands, which nothing
 unfolds. `Made::is` says that it is `f(x)`, for the place in a proof where that matters.
 
-So checking a path takes the kernel the same number of steps for each instruction, whatever it computes. For code of
-5 to 129 vector instructions, each depending on the one before, it's about 3,800 for each.
+So checking a path takes the kernel the same number of steps for each instruction, whatever it computes. For code where each
+vector instruction depends on the one before, that's [about 4,000](x86-instructions.md#what-checking-costs).
 
 ## `memchr`, 32 bytes at a time
 

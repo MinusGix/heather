@@ -34,6 +34,7 @@ Compiler:
 - [ARM](native/arm-design.md): a proposal for where the model of the processor comes from, what of the compiler stays the same, and how to test without an ARM machine. One page.
 - [Adopting Rattle's x86 model](native/rattle-x86-model-design.md) says why the compiler is proved against that machine model, and the order of work.
 - [The x86 model in `lib/x86`](native/rattle-x86-port.md) lists what is translated, every difference from upstream, and how it is compared with Rattle's Lean model.
+- [Instructions in the one-thread view](native/x86-instructions.md) lists what proofs about machine code can use, and how to add an instruction. [Vectors](native/x86-vectors.md) says how XMM and YMM registers look there.
 - [The race against C and Rust](../bench/README.md): how fast the compiled code is, why, and [what would help most](../bench/what-would-help.md).
 
 Language:
