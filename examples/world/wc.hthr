@@ -90,7 +90,7 @@ theorem wc_counts<R: Read>(input: R): {
 }
 
 // # The program
-fn Counts::text(self: Counts) → Text { decimal(self.lines) ++ b" " ++ decimal(self.words) ++ b" " ++ decimal(self.bytes) ++ b"\n" }
+fn Counts::text(self: Counts) → Text { f"{self.lines} {self.words} {self.bytes}\n" }
 
 fn main<R: Read, W: Write, E: Write>(args: List<Text>, input: &mut R, out: &mut W, errors: &mut E) → u8 {
     match args {

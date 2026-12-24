@@ -222,6 +222,13 @@ target/release/heather check --deny-axioms examples/first-steps/sums.hthr
   bit, and `by rw(…)` can run out of steps.
 - `"Hi"` is a `String` and `'é'` a `Char`, with `import std::text::string;`. `b"Hi\n"` is a list of
   bytes, `List<BitVec(8)>`, and `b'H'` one byte, with `import std::data::bitvec::core;`.
+- `f"cat: {name}: {why}\n"` is a text with values in it, with `import std::text::show;` (`std::world` has it too).
+  In braces stands any expression on one line, and `{{` is a brace. It means its parts joined,
+  `b"cat: " ++ name ++ b": " ++ why.text ++ b"\n"`, so `Refl()` and `by ground` see through it, and goals print it
+  like this again. Two of them one after the other are one text `by ground(append_assoc)`.
+  `{n.hex(8)}` is a number with a width: such things are ordinary functions. What a value looks like says
+  `instance Show<Color> { shown := λ c => … }`, or `generate show(Color);`, which writes it as in a program:
+  `Circle(3)`, `Point { x: 1, y: 2 }` ([examples](../crates/k1-cli/tests/format.hthr)).
 - `generate decidable_eq(Color);` after a type of your own makes `a == b`, `if a = b` and `by decide` work for its
   values ([examples](../crates/k1-cli/tests/equality.hthr)). A field can have any type that is compared like this. If the type has parameters, a function that compares its values asks for `<A: DecEq>`.
 - `designation & := Class::method;` lets an operator work on your own types. It

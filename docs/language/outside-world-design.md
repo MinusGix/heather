@@ -153,7 +153,7 @@ fn welcome<L: Write, W: Write>(both: &mut Logged<L, W>, name: Text) {
 theorem log_first<L: Write, W: Write>(both: Logged<L, W>, name: Text): {
     let before := both.order;
     welcome(&mut both, name);
-    both.order = [Did::sent(b"!\n"), Did::sent(name), Did::sent(b"Hello, "), Did::logged(name)] ++ before
+    both.order = [Did::sent(f"Hello, {name}!\n"), Did::logged(name)] ++ before
 } { Refl() }
 ```
 
