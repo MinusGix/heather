@@ -19,7 +19,12 @@ load, because it is in the old syntax and imports a module that is gone:
 error: cannot import logic (/home/user/heather/lib/logic.hthr): there is no such file
 ```
 
-It was also never compared with a processor. Sequent recorded 13,168 observations for that.
+It was also never compared with a processor. Sequent recorded steps of real processors for that:
+13,336 by 2026-12-23, of which 2,064 are integers, branches, loads and stores.
+
+[The ARM design](../docs/native/arm-design.md) compares the sources. It proposes to write the model
+anew in Heather after Sequent's, integers first, instead of repairing the translation. It waits for
+Minus (questions 270 and 271).
 
 ## What should happen
 

@@ -115,7 +115,7 @@ as memchr8.s -o memchr8.o
 cc client.c memchr_abi.c memchr8.o      # memchr_abi.c: void *memchr(const void *, int, size_t) over memchr8
 ```
 
-[Benchmark CRC32](../../docs/native/native-benchmarking.md#levenshtein-and-crc32)
+[Benchmark CRC32](../../docs/archive/native-benchmarking.md#levenshtein-and-crc32)
 with and without table preparation using `scripts/bench-native --kernels`.
 
 `crc.hthr` holds `crc32`, zlib's CRC-32, whose 256-word table is a stack
@@ -305,11 +305,11 @@ See [how the proofs work](../../docs/native/optimizer-design.md#122-asking-for-a
 
 ## Levenshtein distance
 
-Run [`scripts/bench-native --kernels`](../../docs/native/native-benchmarking.md#levenshtein-and-crc32)
+Run [`scripts/bench-native --kernels`](../../docs/archive/native-benchmarking.md#levenshtein-and-crc32)
 to compare both optimizer modes with C Myers, including repeated patterns.
 The command also benchmarks CRC32 against C and system zlib and writes a
 standalone HTML report. With GNU `objdump` installed the report includes
-side-by-side assembly. See the [loop comparison](../../docs/native/native-benchmarking.md#reading-the-generated-assembly).
+side-by-side assembly. See the [loop comparison](../../docs/archive/native-benchmarking.md#reading-the-generated-assembly).
 
 The [Levenshtein tracker](../../docs/library/levenshtein-design.md) covers
 library candidates, proof friction and optimizer experiments.
@@ -318,12 +318,12 @@ library candidates, proof friction and optimizer experiments.
 runs by default. It lets the load and store in `masks` share a bounds check.
 Run the check below to compare the same input with and without the
 pass (`fused_guards` and `separate_guards`). See the [proof interface](../../docs/native/optimizer-design.md#126-registered-loop-passes)
-and [timings](../../docs/native/native-benchmarking.md#fusing-the-mask-table-guards).
+and [timings](../../docs/archive/native-benchmarking.md#fusing-the-mask-table-guards).
 
 The optimized builder also checks the table length once at entry.
 With 256 words, every byte is in range. Other lengths keep the fused
 bounds check. Both paths use an indexed OR for each in-range update.
-See the [assembly and timings](../../docs/native/native-benchmarking.md#checked-loop-versioning-and-indexed-or).
+See the [assembly and timings](../../docs/archive/native-benchmarking.md#checked-loop-versioning-and-indexed-or).
 
 The [specialization example](levenshtein_specialize.hthr) runs a checked
 Heather pass on the placed `scan` routine. Compare a table of 256 words
@@ -365,14 +365,14 @@ is `refl`. The [standard word pass](../../lib/native/bytes_level/bytes_level_pol
 keeps the complement of the horizontal plus mask so a shift supplies
 the low zero. Two [library rules](../../lib/native/function_ir/function_ir_rules.hthr)
 then let one use skip an XOR and recover the carry bits with another XOR.
-The [benchmark](../../docs/native/native-benchmarking.md#shortening-the-levenshtein-recurrence)
+The [benchmark](../../docs/archive/native-benchmarking.md#shortening-the-levenshtein-recurrence)
 isolates the three changes and measures the cost of checking them.
 
 [`word_scheduling.hthr`](word_scheduling.hthr) isolates two optimizer
 decisions. `step_twice` applies both word rules twice in one straight-line
 function. `pressure_mask` adds two independent inputs early enough to
 release a register and avoid a stack frame. See the
-[assembly comparison](../../docs/native/native-benchmarking.md#multiple-windows-and-register-pressure).
+[assembly comparison](../../docs/archive/native-benchmarking.md#multiple-windows-and-register-pressure).
 
 ```sh
 heather native owned examples/owned-native/word_scheduling.hthr step_twice --report --run --arg 42 --arg 123456 --arg 8
