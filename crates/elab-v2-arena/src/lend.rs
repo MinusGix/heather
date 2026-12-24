@@ -92,9 +92,22 @@ fn path(ast: &s::Ast<'_>, mut i: Index) -> Option<(Index, s::Name, Vec<s::Name>)
     }
 }
 
-fn text(ast: &s::Ast<'_>, i: Index) -> Option<String> {
+pub(super) fn text(ast: &s::Ast<'_>, i: Index) -> Option<String> {
     let (_, root, fields) = path(ast, i)?;
     Some(std::iter::once(root).chain(fields).map(|n| ast[n.kind]).collect::<Vec<_>>().join("."))
+}
+
+/// Where these expressions use a place, or something that it is part of.
+pub(super) fn user_of(ast: &s::Ast<'_>, place: Index, inside: Index) -> Option<Index> {
+    let (_, root, fields) = path(ast, place)?;
+    let (mut todo, mut stmts) = (vec![inside], vec![]);
+    while let Some(i) = todo.pop() {
+        match path(ast, i) {
+            Some((_, name, at)) => if name.kind == root.kind && at.iter().zip(&fields).all(|(a, b)| a.kind == b.kind) { return Some(i) },
+            None => parts(ast, i, &mut todo, &mut stmts),
+        }
+    }
+    None
 }
 
 /// The name of what is called, for a message.

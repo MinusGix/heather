@@ -37,7 +37,7 @@ const REFUSED: &[(&str, &str)] = &[
         "`⊕` has no meaning on `Rat`. Give it one with an instance of `Operator::Bits`"),
     // A symbol belongs to one function, of the right shape.
     ("fn add as +(a, b: Bool) → Bool { a }",
-        ":2:11: error: a function can't be written as `+`. A class can declare operators such as `+`, and a function `^`, `∑`, `∏` or `|_| <=`\n"),
+        ":2:11: error: a function can't be written as `+`. A class can declare operators such as `+`, and a function `^`, `∑`, `∏`, `++` or `|_| <=`\n"),
     ("fn power as ^(a: Bool) → Bool { a }",
         ":2:13: error: `^` takes two values, and this function takes 1\n"),
     ("fn twice as ^<K: CommRing>(x: K, n: Nat) → K { x } theorem t<K: CommRing>(x: K): x ^ 2 ≈ x { by ring }",

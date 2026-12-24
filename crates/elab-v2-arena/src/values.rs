@@ -29,7 +29,7 @@ impl Arena {
                 Fst(p) | Snd(p) => p,
                 _ => return Ok(false),
             };
-            if self.alike(x, value)? { return Ok(true) }
+            if self.alike_with_universes(x, value)? { return Ok(true) }
         }
     }
 }
@@ -93,10 +93,22 @@ impl Arena {
 }
 
 impl Elab<'_, '_> {
+    /// `x` after the steps that are plain to see, if it mentions `value` then.
+    /// Without them it could show one in one place and hide it in another. The
+    /// next try is with the functions that known instances have for the
+    /// operations of a class. If neither mentions it, `x` stays as it is.
+    fn showing(&mut self, x: E, value: E, d: usize) -> Result<E> {
+        let plain = self.a.plain(self.module, x, d)?;
+        if self.a.has_part(value, plain)? { return Ok(plain) }
+        let opened = self.opened(plain, d)?;
+        Ok(if opened != plain && self.a.has_part(value, opened)? { opened } else { x })
+    }
+
     /// A term where `value` has the next variable in its place. If something
     /// in the term only makes sense for the value itself, it stays as it is.
     fn with_variable(&mut self, x: E, (value, ty): (E, E), d: usize) -> Result<E> {
-        let new = self.a.abstracted(x, value)?;
+        let shown = self.showing(x, value, d)?;
+        let new = self.a.abstracted(shown, value)?;
         if !self.a.depends_on(new, 0, d)? { return Ok(new) }
         self.ctx.push((None, ty));
         let fits = self.fits(new, 0, d);
@@ -158,6 +170,13 @@ impl Elab<'_, '_> {
                 let level = self.carrier_level(x, d)?;
                 Some(self.a.put(Sort(level))?)
             }
+            // A `match` on a pair is a function of its two parts.
+            App(f, a) if matches!(self.a.head_of(x), Lam(..)) => {
+                let Some(ty) = self.known_type(f, d + 1)? else { return Ok(None) };
+                let ty = self.a.whnf(self.module, ty, d)?;
+                let Pi(_, ty) = self.a.get(ty) else { return Ok(None) };
+                Some(self.a.sub(ty, a)?)
+            }
             _ => match self.neutral_type(x, d) {
                 Err(e) if e.is_resource_error() => return Err(e),
                 ty => ty.ok(),
@@ -177,7 +196,10 @@ impl Elab<'_, '_> {
         if inside != x { return Ok(inside) }
         if let (Global(id, _), _) = self.a.head_args(x) && matches!(self.module.definitions.get(id as usize), Some(Some(_))) {
             let inside = self.a.whnf(self.module, x, d)?;
-            if inside != x && self.a.waits_for(self.module, inside, value)? { return self.a.with_calls(self.module, inside, x, d) }
+            // If an argument shows the choice, the call can stay.
+            if inside != x && self.a.waits_for(self.module, inside, value)? && !self.chooses_by(x, value, d)? {
+                return self.a.with_calls(self.module, inside, x, d)
+            }
         }
         Ok(x)
     }
@@ -192,7 +214,7 @@ impl Elab<'_, '_> {
         let outer = self.ctx.len();
         let mut new = vec![];
         for &(x, ty) in values {
-            if !matches!(self.a.get(x), Var(_)) { new.push((self.a.zonk(x)?, self.a.zonk(ty)?)); }
+            if !matches!(self.a.get(x), Var(_)) { new.push((self.settled(x)?, self.a.zonk(ty)?)); }
         }
         if new.is_empty() { return Ok(None) }
         let mut bound = Bound { args: new.iter().map(|x| x.0).collect(), outer, moves: self.moved.len(), children: None, equations: self.equations.len(), written: false };

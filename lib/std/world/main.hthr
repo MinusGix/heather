@@ -1,0 +1,106 @@
+// What stands around `main`.
+//
+// `main` is a function like any other, for any things to read from and write to. The names
+// of its parameters say which ones it gets:
+//
+//   args: List<Text>    the arguments, without the name of the program
+//   input: &mut R       what is typed, or comes from the program before     `R: Read`
+//   out: &mut W         the terminal, or the program after                  `W: Write`
+//   errors: &mut E      the terminal                                        `E: Write`
+//   disk: &mut D        the files                    `D: Files<F>`, or `D: Drafts<F>`
+//   clock: &mut C       the time                                            `C: Clock`
+//
+// Its answer is the exit status, where 0 means that all went well. What `main` can't see is
+// done here: `out` has a buffer, which is emptied at the end, and if something couldn't be
+// read or written, then the status isn't 0.
+import self::text;
+import self::error;
+import self::write;
+import self::read;
+import std::word;
+import std::core::condition;
+import std::tactic::bv_decide;
+import std::tactic::ground;
+
+fn worse(status: u8) → u8 { if status = 0 { 1 } else { status } }
+
+// `main` with its arguments, and with the types that it runs with. The third is for all else
+// that it gets, such as `errors` and a disk.
+struct Program<I, O, X> {
+    main: &mut I → &mut O → &mut X → u8,
+}
+
+// `errors` has no buffer, and if that can't be written either, there is nobody left to tell.
+fn run<R: Fetch, W: Attempts, X>(program: Program<Input<R>, Buffered<Careful<W>>, X>, input: R, out: &mut W, others: &mut X) → u8 {
+    let mut input := Input::new(input);
+    let mut writes := writer(out);
+    let status := program.main(&mut input, &mut writes, &mut others);
+    let status := match input.close {
+        None => status,
+        Some(_) => worse(status),
+    };
+    match writes.close.finish {
+        complete(file, _) => {
+            out := file;
+            status
+        },
+        failed(file, _, _) => {
+            out := file;
+            worse(status)
+        },
+    }
+}
+
+theorem worse_is_not_zero(status: u8): ¬(worse(status) = 0) {
+    if h: status = 0 { by bv_decide } else { h }
+}
+
+// What a status of 0 says: `main` said so too, and nothing went wrong while reading or
+// writing. So all that `main` wrote arrived.
+theorem zero_says<R: Fetch, W: Attempts, X>(program: Program<Input<R>, Buffered<Careful<W>>, X>, input: R, out: W, others: X): {
+    let mut from := Input::new(input);
+    let mut writes := writer(out);
+    let mut after := others;
+    let said := program.main(&mut from, &mut writes, &mut after);
+    let status := run(program, input, &mut out, &mut others);
+    status = 0 → said = 0 ∧ from.close = None ∧ W.text(out) = writes.close.text
+} {
+    rw(run);
+    match program.main(Input::new(input), writer(out), others) {
+        (said, rest) => match rest {
+            (from, last) => match last {
+                (writes, _) => {
+                    match writes.close.finish {
+                        failed(_, _, _) => λ zero => absurd_of(zero, worse_is_not_zero(_)),
+                        complete(_, whole) => match from.close {
+                            Some(_) => λ zero => absurd_of(zero, worse_is_not_zero(_)),
+                            None => λ zero => ⟨zero, Refl(), whole⟩,
+                        },
+                    }
+                },
+            },
+        },
+    }
+}
+
+// If `main` read all of its input too, and wrote what `makes` makes of that, then what
+// arrives is what it makes of all that there was to read.
+theorem zero_means_all<R: Fetches, W: Attempts, X>(program: Program<Input<R>, Buffered<Careful<W>>, X>, makes: Text → Text, input: R, out: W, others: X, ran: {
+    let mut from := Input::new(input);
+    let mut writes := writer(out);
+    let mut after := others;
+    let said := program.main(&mut from, &mut writes, &mut after);
+    said = 0 → from = drained(Input::new(input)) ∧ writes.text = (writer(out)).text ++ makes(contents(Input::new(input)))
+}): {
+    let was := W.text(out);
+    let status := run(program, input, &mut out, &mut others);
+    status = 0 → W.text(out) = was ++ makes(R.rest(input))
+} {
+    λ zero => {
+        let ⟨said, fine, arrived⟩ := zero_says(program, input, out, others, zero);
+        let ⟨read, wrote⟩ := ran(said);
+        rw(read) in fine;
+        rw(-Input::reads_all(input, fine));
+        chain(arrived, writer_text(wrote))
+    }
+}

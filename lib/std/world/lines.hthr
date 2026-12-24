@@ -1,0 +1,311 @@
+// Going through an input line by line, however its pieces are cut.
+import self::text;
+import self::read;
+import self::write;
+import std::tactic::ground;
+
+fn newline → u8 { b'\n' }
+
+// The part up to the first newline, which belongs to it, and the rest.
+fn cut(t: Text) → Option<Pair<Text, Text>> {
+    match t {
+        Nil => None,
+        Cons(c, rest) => if c == newline { Some(([c], rest)) } else {
+            match cut(rest) {
+                None => None,
+                Some((line, more)) => Some((Cons(c, line), more)),
+            }
+        },
+    }
+}
+
+fn onto(c: u8, lines: List<Text>) → List<Text> {
+    match lines {
+        Nil => [[c]],
+        Cons(line, rest) => Cons(Cons(c, line), rest),
+    }
+}
+
+// The lines of a text. Each has its newline at the end, except perhaps the last one.
+fn lines(t: Text) → List<Text> {
+    match t {
+        Nil => Nil,
+        Cons(c, rest) => if c == newline { Cons([c], lines(rest)) } else { onto(c, lines(rest)) },
+    }
+}
+
+theorem lines_of_a_poem: lines(b"roses\n\nviolets") = [b"roses\n", b"\n", b"violets"] { Refl() }
+
+theorem joined_onto(c: u8, ls: List<Text>): joined(onto(c, ls)) = Cons(c, joined(ls)) {
+    match ls {
+        Nil => Refl(),
+        Cons(_, _) => Refl(),
+    }
+}
+
+theorem joined_lines(t: Text): joined(lines(t)) = t {
+    match t {
+        Nil => Refl(),
+        Cons(c, rest) => by ground(lines, joined_lines(rest), joined_onto(_, _), joined),
+    }
+}
+
+// # What `cut` does
+theorem cut_append(a, b: Text): cut(a ++ b) = match cut(a) {
+    Some((line, rest)) => Some((line, rest ++ b)),
+    None => match cut(b) {
+        None => None,
+        Some((line, rest)) => Some((a ++ line, rest)),
+    },
+} {
+    match a {
+        Nil => by ground(cut),
+        Cons(c, rest) => by ground(cut, cut_append(rest, b)),
+    }
+}
+
+// What there is without a newline: nothing, or a last line.
+fn last_line(t: Text) → List<Text> {
+    match t {
+        Nil => Nil,
+        Cons(_, _) => [t],
+    }
+}
+
+theorem lines_cut(t: Text): lines(t) = match cut(t) {
+    None => last_line(t),
+    Some((line, rest)) => Cons(line, lines(rest)),
+} {
+    match t {
+        Nil => Refl(),
+        Cons(c, rest) => by ground(cut, lines, onto, last_line, lines_cut(rest)),
+    }
+}
+
+// No line is empty.
+fn first_len(lines: List<Text>) → Nat {
+    match lines {
+        Nil => 1,
+        Cons(line, _) => len(line),
+    }
+}
+
+theorem first_len_onto(c: u8, ls: List<Text>): 0 < first_len(onto(c, ls)) {
+    match ls {
+        _ => by ground(first_len, onto)
+    }
+}
+
+theorem lines_not_empty(t: Text): 0 < first_len(lines(t)) {
+    match t {
+        Nil => by omega,
+        Cons(c, rest) => by ground(lines, first_len, first_len_onto(c, lines(rest))),
+    }
+}
+
+// So the text gets shorter with each line.
+theorem first_shorter(all, line, rest: Text, h: lines(all) = Cons(line, lines(rest))): len(rest) < len(all) {
+    have parts: all = line ++ rest := calc {
+        all = joined(lines(all)) := flip(joined_lines(all)),
+        = line ++ joined(lines(rest)) := by rw(h),
+        = line ++ rest := by rw(joined_lines(rest)),
+    };
+    have some: 0 < len(line) := {
+        have some: 0 < first_len(lines(all)) := lines_not_empty(all);
+        rw(h) in some;
+        some
+    };
+    rw(parts, len_append(line, rest));
+    by omega
+}
+
+// # Reading lines
+struct Lines<R> {
+    inner: R,
+    // Read already, and not given yet.
+    held: Text,
+    // Whether `inner` said that this was all. It isn't asked again.
+    ended: Bool,
+}
+
+fn unless_empty(t: Text) → Option<Text> {
+    match t {
+        Nil => None,
+        Cons(_, _) => Some(t),
+    }
+}
+
+namespace Lines {
+    fn new<R>(from: R) → Lines<R> { Lines { inner: from, held: b"", ended: false } }
+
+    // `line` is what there is of it so far, and `held` is what comes next.
+    fn gather<R: Read>(from: R, line, held: Text) → Pair<Option<Text>, Lines<R>> decreases R.left(from) {
+        match cut(held) {
+            Some((end, rest)) => (Some(line ++ end), Lines { inner: from, held: rest, ended: false }),
+            None => match pull(from) {
+                none(after) => (unless_empty(line ++ held), Lines { inner: after, held: b"", ended: true }),
+                some(piece, after, _) => gather(after, line ++ held, piece),
+            },
+        }
+    }
+
+    fn next<R: Read>(self: &mut Lines<R>) → Option<Text> {
+        if self.ended { None } else {
+            let (line, after) := gather(self.inner, b"", self.held);
+            self := after;
+            line
+        }
+    }
+
+    // All that it will give.
+    fn text<R: Read>(self: Lines<R>) → Text { if self.ended { b"" } else { self.held ++ contents(self.inner) } }
+
+    theorem gather_next<R: Read>(from: R, line, held: Text): gather(from, line, held) = match cut(held) {
+        Some((end, rest)) => (Some(line ++ end), Lines { inner: from, held: rest, ended: false }),
+        None => match R.next(from) {
+            (None, after) => (unless_empty(line ++ held), Lines { inner: after, held: b"", ended: true }),
+            (Some(piece), after) => gather(after, line ++ held, piece),
+        },
+    } {
+        rw(gather_eq(from, line, held));
+        match cut(held) {
+            None => pull_is(from, _, _),
+            Some(_) => Refl(),
+        }
+    }
+
+    // What a line says about the text: it is the first one, and the others are still to come.
+    fn First<R: Read>(all: Text, got: Pair<Option<Text>, Lines<R>>) → Sort {
+        match got {
+            (None, _) => lines(all) = Nil,
+            (Some(line), after) => lines(all) = Cons(line, lines(after.text)),
+        }
+    }
+
+    theorem last_first<R: Read>(t: Text, after: R, whole: cut(t) = None): First(t, (unless_empty(t), Lines { inner: after, held: b"", ended: true })) {
+        rw(lines_cut(t), whole);
+        match t {
+            Nil => Refl(),
+            Cons(_, _) => Refl(),
+        }
+    }
+
+    fn Gathers<R: Read>(from: R) → Sort { ∀ line, held: Text, cut(line) = None → First(line ++ held ++ contents(from), gather(from, line, held)) }
+
+    theorem gathers<R: Read>(from: R): Gathers(from) {
+        Read::induct(Gathers, λ from later line held whole => {
+            have together := cut_append(line, held);
+            rw(whole) in together;
+            have first := lines_cut((line ++ held) ++ contents(from));
+            rw(cut_append(line ++ held, contents(from)), together) in first;
+            rw(-append_assoc(line, held, contents(from)), gather_next(from, line, held));
+            match cut(held) {
+                Some((end, rest)) => first,
+                None => {
+                    rw(contents_next(from));
+                    match R.next(from) {
+                        (None, after) => {
+                            rw(append_nil(line ++ held));
+                            last_first(line ++ held, after, together)
+                        },
+                        (Some(piece), after) => later(line ++ held, piece, together),
+                    }
+                },
+            }
+        }, from)
+    }
+
+    theorem next_first<R: Read>(from: Lines<R>): First(from.text, next(from)) {
+        have gathered: First(b"" ++ from.held ++ contents(from.inner), gather(from.inner, b"", from.held)) := gathers(from.inner, b"", from.held, Refl());
+        by ground(text, next, First, lines)
+    }
+
+    fn left<R: Read>(self: Lines<R>) → Nat { len(self.text) }
+
+    theorem less<R: Read>(from: Lines<R>): Source::Less(left, from, next(from)) {
+        have h := next_first(from);
+        match next(from) {
+            (None, _) => (),
+            (Some(line), after) => first_shorter(from.text, line, after.text, h),
+        }
+    }
+}
+
+instance<R: Read> Read<Lines<R>> {
+    next := Lines::next,
+    left := Lines::left,
+    less := Lines::less
+}
+
+// However the pieces are cut, the lines are those of the whole text.
+theorem Lines::come<R: Read>(from: Lines<R>): coming(from) = lines(from.text) {
+    Read::induct(λ(from: Lines<R>) => coming(from) = lines(from.text), λ from later => {
+        have h := Lines::next_first(from);
+        rw(coming_next(from));
+        match Lines::next(from) {
+            (None, _) => flip(h),
+            (Some(line), after) => {
+                rw(later, h);
+                Refl()
+            },
+        }
+    }, from)
+}
+
+theorem lines_come<R: Read>(from: R): coming(Lines::new(from)) = lines(contents(from)) { Lines::come(Lines::new(from)) }
+
+// # What is left of the input
+namespace Lines {
+    fn end<R: Read>(self: Lines<R>) → R { if self.ended { self.inner } else { drained(self.inner) } }
+
+    fn Leads<R: Read>(end: R, got: Pair<Option<Text>, Lines<R>>) → Sort {
+        match got {
+            (None, after) => after.inner = end,
+            (Some(_), after) => after.end = end,
+        }
+    }
+
+    theorem last_leads<R: Read>(t: Text, after: R): Leads(after, (unless_empty(t), Lines { inner: after, held: b"", ended: true })) {
+        match t {
+            Nil => Refl(),
+            Cons(_, _) => Refl(),
+        }
+    }
+
+    theorem gather_leads<R: Read>(from: R): ∀ line, held: Text, Leads(drained(from), gather(from, line, held)) {
+        Read::induct(λ(from: R) => ∀ line, held: Text, Leads(drained(from), gather(from, line, held)), λ from later line held => {
+            rw(gather_next(from, line, held));
+            match cut(held) {
+                Some(_) => Refl(),
+                None => {
+                    rw(drained_next(from));
+                    match R.next(from) {
+                        (None, after) => last_leads(_, after),
+                        (Some(piece), _) => later(_, piece),
+                    }
+                },
+            }
+        }, from)
+    }
+
+    theorem next_leads<R: Read>(from: Lines<R>): Leads(from.end, next(from)) {
+        match from {
+            Lines::mk(_, _, true) => Refl(),
+            Lines::mk(inner, held, false) => gather_leads(inner, b"", held),
+        }
+    }
+
+    theorem ends<R: Read>(from: Lines<R>): (drained(from)).inner = from.end {
+        Read::induct(λ(from: Lines<R>) => (drained(from)).inner = from.end, λ from later => {
+            have leads := next_leads(from);
+            rw(drained_next(from));
+            match Lines::next(from) {
+                (None, _) => leads,
+                (Some(_), _) => chain(later, leads),
+            }
+        }, from)
+    }
+}
+
+// Whoever goes through all lines has read all of the input.
+theorem lines_drain<R: Read>(from: R): (drained(Lines::new(from))).inner = drained(from) { Lines::ends(Lines::new(from)) }
