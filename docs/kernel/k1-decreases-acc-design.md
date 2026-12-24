@@ -27,12 +27,9 @@ theorem step(k: Nat): countdown(Succ(k)) == countdown(k) = countdown_eq(Succ(k))
 * A `while` or `for` is not lowered this way. It is the library's `Loop`
   ([loops.rs](../../crates/elab-v2-arena/src/loops.rs)), so section 4 is
   not how loops work now.
-* [Strict code generation](../../crates/k1-codegen/src/decreases.rs) uses
-  `erase_decls` with the checked declaration stream so it can audit opaque
-  proofs. For unary Nat functions such as `halve` and `countdown`, it matches
-  the unfolding equation and emits Nat branches and direct recursive calls.
-  The ordinary runtime depth limit applies. General step expressions and
-  compilation of local loop helpers are outside this specialization.
+* The C generator that this document mentions below, `k1-codegen`, was deleted
+  on 2026-12-24. [The compiler in Heather](../native/compiler-design.md) makes
+  the code now.
 
 ## Goal
 
