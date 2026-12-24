@@ -44,6 +44,8 @@ pub struct Segment {
     rows: Vec<Signature>,
     names: OnceLock<Hash>,
     pub(super) blocks: BTreeMap<usize, Decl>,
+    /// By row, for those that have any.
+    pub(super) learned: BTreeMap<usize, Learned>,
     interface: Hash,
     // Packed one-axiom envelopes for direct replay, independent of Signature.ty.
     signatures: Vec<u8>,
@@ -51,7 +53,7 @@ pub struct Segment {
 }
 
 impl Segment {
-    pub(super) fn rows_opaque(&self) -> bool {
+    fn rows_opaque(&self) -> bool {
         self.rows.iter().any(|row| row.module_opaque)
     }
     pub(super) fn local_symbol(&self, i: usize) -> &Symbol {
@@ -189,18 +191,22 @@ impl Segment {
     pub(super) fn has_read(&self, i: usize) -> bool { self.bodies[i].constants[1].get().is_some() }
 
     /// The constants that a row mentions, or with `body` those in its body.
-    /// Generated rows of a block mention what the block does.
+    /// Generated rows of a block mention what the block does. Default values
+    /// count as mentioned.
     pub(super) fn constants(&self, i: usize, body: bool) -> Result<&[Symbol]> {
         let cell = &self.bodies[i].constants[usize::from(body)];
         if let Some(found) = cell.get() { return Ok(found) }
         let mut ids = BTreeSet::new();
         let mut visit = |id| { ids.insert(id); Ok(id) };
+        let mut rows = i..i + 1;
         if let Some(block) = self.blocks.get(&i) {
             nominal::map(block, |e| remap(e, &mut visit))?;
+            rows.end = i + nominal::layout(block).ok_or_else(|| invalid("block"))?.1;
         } else {
             let bytes = if body { self.body_bytes(i)? } else { self.signature_bytes(i) };
             k1_arena::Arena::new(false).decode_local(bytes, &mut visit).map_err(invalid)?;
         }
+        if !body { for (_, learned) in self.learned.range(rows) { relearn(learned, |e| remap(e, &mut visit))?; } }
         let found = ids.into_iter().map(|id| self.symbol(id).copied().ok_or_else(|| invalid(k::Error::Unknown(id)))).collect::<Result<_>>()?;
         Ok(cell.get_or_init(|| found))
     }
@@ -476,10 +482,13 @@ fn number(data: &mut &[u8]) -> Result<u32> {
     Ok(u32::from_le_bytes(take(data, 4)?.try_into().unwrap()))
 }
 
-fn string(data: &mut &[u8]) -> Result<String> {
+/// What [field] wrote.
+fn bytes<'a>(data: &mut &'a [u8]) -> Result<&'a [u8]> {
     let len = u64::from_le_bytes(take(data, 8)?.try_into().unwrap());
-    String::from_utf8(take(data, usize::try_from(len).map_err(invalid)?)?.to_vec()).map_err(invalid)
+    take(data, usize::try_from(len).map_err(invalid)?)
 }
+
+fn string(data: &mut &[u8]) -> Result<String> { String::from_utf8(bytes(data)?.to_vec()).map_err(invalid) }
 
 // No helper can start at u32::MAX. Keep the plain header for registry-free files.
 const REGISTRY: [u8; 4] = u32::MAX.to_le_bytes();
@@ -535,6 +544,85 @@ fn read_registry(data: &mut &[u8], path: &Path, imports: &registry_cache::Import
     Ok((delta, reads, original, expected))
 }
 
+fn relearn(learned: &Learned, mut term: impl FnMut(&Expr) -> Result<Expr>) -> Result<Learned> {
+    let defaults = learned.defaults.iter().map(|(i, d)| Ok((*i, match d {
+        LeftOut::Value(x) => LeftOut::Value(term(x)?),
+        LeftOut::Tactic(name) => LeftOut::Tactic(name.clone()),
+    }))).collect::<Result<_>>()?;
+    Ok(Learned { params: learned.params.clone(), defaults })
+}
+
+fn learned_hash(learned: &Learned, slots: &[Symbol], arity: u16) -> Result<Hash> {
+    let mut bytes = params_bytes(&learned.params);
+    for (i, default) in &learned.defaults {
+        bytes.extend(i.to_le_bytes());
+        match default {
+            LeftOut::Value(x) => { bytes.push(0); bytes.extend(term_hash(x, slots, arity)?.0); }
+            LeftOut::Tactic(name) => { bytes.push(1); field(&mut bytes, name.as_bytes()); }
+        }
+    }
+    Ok(digest(&bytes))
+}
+
+fn params_bytes(params: &[(s::Mode, String)]) -> Vec<u8> {
+    let mut bytes = (params.len() as u32).to_le_bytes().to_vec();
+    for (mode, name) in params {
+        bytes.push(*mode as u8);
+        field(&mut bytes, name.as_bytes());
+    }
+    bytes
+}
+
+fn write_learned(header: &mut Vec<u8>, all: &BTreeMap<usize, Learned>, rows: &Output) -> Result<()> {
+    header.extend((all.len() as u32).to_le_bytes());
+    for (&row, learned) in all {
+        let (Decl::Axiom { univ_params, .. } | Decl::Def { univ_params, .. }) = rows[row].0 else { return Err(invalid("unsupported declaration")) };
+        header.extend((row as u32).to_le_bytes());
+        header.extend(params_bytes(&learned.params));
+        header.extend((learned.defaults.len() as u32).to_le_bytes());
+        for (i, default) in &learned.defaults {
+            header.extend(u32::from(*i).to_le_bytes());
+            match default {
+                LeftOut::Value(x) => {
+                    header.push(0);
+                    field(header, &wire::encode(&[Decl::Axiom { univ_params, ty: x.clone() }]).map_err(invalid)?);
+                }
+                LeftOut::Tactic(name) => { header.push(1); field(header, name.as_bytes()); }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn read_learned(data: &mut &[u8]) -> Result<BTreeMap<usize, Learned>> {
+    let mut all = BTreeMap::new();
+    for _ in 0..number(data)? {
+        let row = number(data)? as usize;
+        let mut learned = Learned::default();
+        for _ in 0..number(data)? {
+            // The modes that a call can meet.
+            let mode = match take(data, 1)?[0] {
+                x if x == s::Mode::Explicit as u8 => s::Mode::Explicit,
+                x if x == s::Mode::Implicit as u8 => s::Mode::Implicit,
+                x if x == s::Mode::Inst as u8 => s::Mode::Inst,
+                _ => return Err(invalid("parameter mode")),
+            };
+            learned.params.push((mode, string(data)?));
+        }
+        for _ in 0..number(data)? {
+            let i = u16::try_from(number(data)?).map_err(invalid)?;
+            let value = take(data, 1)?[0] == 0;
+            let default = if value {
+                let Decl::Axiom { ty, .. } = decode_one(bytes(data)?)? else { return Err(invalid("default")) };
+                LeftOut::Value(ty)
+            } else { LeftOut::Tactic(string(data)?) };
+            learned.defaults.push((i, default));
+        }
+        if all.insert(row, learned).is_some() { return Err(invalid("repeated row")) }
+    }
+    Ok(all)
+}
+
 // Adding an unqueried instance can still move Const IDs. Translate a validated
 // cache hit once into the new numbering, including lazy bodies and sidecar IDs.
 fn rebase(seg: &Segment, imports: &[Symbol], layout: Vec<u8>) -> Result<Compiled> {
@@ -554,19 +642,20 @@ fn rebase(seg: &Segment, imports: &[Symbol], layout: Vec<u8>) -> Result<Compiled
         let block = seg.blocks.get(&i).map(|b| nominal::map(b, |e| relocate(seg, &slots, e))).transpose()?;
         output.push((decl, block));
     }
+    let learned = seg.learned.iter().map(|(&i, x)| Ok((i, relearn(x, |e| relocate(seg, &slots, e))?))).collect::<Result<_>>()?;
     let mut delta = seg.registry_delta.clone();
     for id in delta.entries.iter_mut().map(|r| &mut r.decl_id)
         .chain(delta.instances.iter_mut().map(|r| &mut r.decl_id)) {
         let sym = seg.symbol(*id).ok_or_else(|| invalid("registry slot"))?;
         *id = slots.iter().position(|s| s == sym).ok_or_else(|| invalid("removed slot"))? as u32;
     }
-    Ok(Compiled { output, layout, delta, reads: seg.registry_reads.clone(), touched: None, restarts: 0 })
+    Ok(Compiled { output, layout, delta, reads: seg.registry_reads.clone(), touched: (0..imports.len()).collect(), learned, restarts: 0 })
 }
 
 pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>, context: Vec<u8>,
     contents: &Contents<'_>, (dependencies, imports, targets): (Vec<String>, registry_cache::Imports, BTreeMap<String, Hash>),
     compile: impl FnOnce(&[Symbol], &RegistryView) -> Result<(Compiled, Module)>)
-    -> Result<(Segment, Option<Module>)>
+    -> Result<(Segment, bool)>
 {
     let slots = contents.names;
     let reading = trace::phase("read cache");
@@ -594,6 +683,7 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>, context: Vec<
                 if hash(&mut data)? != row.interface { return Err(invalid("imported declaration changed")) }
             }
         }
+        let learned = read_learned(&mut data)?;
         let layout = data.to_vec();
         let (schema, slots) = expand(unit, data, name, &original)?;
         if db.len() != schema.len() + 1 { return Err(invalid("row count")) }
@@ -634,7 +724,8 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>, context: Vec<
             if envelope.len() != 1 { return Err(invalid("signature count")) }
             let Decl::Axiom { ty, univ_params } = envelope.pop().unwrap()
                 else { return Err(invalid("signature")) };
-            let interface = digest(&[*facts, content].concat());
+            let learned_by = learned.get(&i).map(|l| learned_hash(l, &slots, univ_params)).transpose()?;
+            let interface = digest(&[&facts[..], &content, learned_by.as_ref().map_or(&[], |l| &l[..])].concat());
             if !instance_ids.contains(&(original.len() + i)) {
                 exported.update(&(name.len() as u64).to_le_bytes());
                 exported.update(name.as_bytes());
@@ -667,7 +758,7 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>, context: Vec<
         }
         let phase = slots[..slots.len() - rows.len()].iter().map(|s| phase_of(&s.name)).max().unwrap_or(0);
         Ok((Segment { name: name.into(), private: unit.private.clone(), hydrated: 0, restarts: 0, source: unit.source.into(), path: path.clone(), registry_hash, file: Mutex::new(file), dependencies: dependencies.clone(),
-            imports: unit.imports.clone(), hidden: Symbols::new(), scope: None, public: OnceLock::new(), slots, phase, rows, names: OnceLock::new(), blocks, interface: exported.finish(), signatures,
+            imports: unit.imports.clone(), hidden: Symbols::new(), scope: None, public: OnceLock::new(), slots, phase, rows, names: OnceLock::new(), blocks, learned, interface: exported.finish(), signatures,
             bodies, registry_delta: delta, registry_reads, registry_view: RegistryView::default() }, layout, used))
     };
     let kept = if trace::rechecks(name) { Err(invalid("watched")) } else { File::open(&path).and_then(open) };
@@ -675,7 +766,7 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>, context: Vec<
         Ok((mut seg, layout, used)) => {
             if seg.slots[..seg.import_count()] == *slots {
                 seg.registry_view = imports.view;
-                return Ok((seg, None))
+                return Ok((seg, false))
             }
             // Recompile on relocation so local block hashes never retain old IDs.
             if unit.derives.is_empty() {
@@ -694,26 +785,26 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>, context: Vec<
     };
     let _writing = trace::phase("write cache");
     let (schema, all) = expand(unit, &compiled.layout, name, slots)?;
-    let ((rows, mut used), checked) = match known {
-        Ok(known) => (known, None),
-        Err(module) => (contents.own(&module, &all, &schema)?, Some(module)),
-    };
+    let checked = known.is_err();
+    let (rows, mut used) = known.or_else(|module| contents.own(&module, &all, &schema))?;
+    let mut learned = Vec::new();
+    write_learned(&mut learned, &compiled.learned, &compiled.output)?;
     let parts = encode(compiled.output, &all, &schema, &rows, &mut used, unit)?;
     used.retain(|&id| (id as usize) < slots.len());
-    let hydrated = compiled.touched.as_ref().map_or(slots.len(), Vec::len);
+    let hydrated = compiled.touched.len();
     let restarts = compiled.restarts;
     let mut header = key.to_vec();
     let (registry_hash, delta) = encode_delta(&compiled.delta)?;
     registry_header(&mut header, &imports, slots, registry_hash, &compiled.reads);
     write_used(&mut header, &used, contents);
     if let Some((_, rows)) = &imports.flat {
-        let reads = compiled.touched.unwrap_or_else(|| (0..rows.len()).collect());
-        header.extend((reads.len() as u32).to_le_bytes());
-        for i in reads {
+        header.extend((compiled.touched.len() as u32).to_le_bytes());
+        for i in compiled.touched {
             header.extend((i as u32).to_le_bytes());
             header.extend(rows[i].interface);
         }
     }
+    header.extend(learned);
     header.extend(compiled.layout);
     let bytes = join(&header, &parts, &schema)?;
     drop(parts);
@@ -724,7 +815,7 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>, context: Vec<
     drop(bytes);
     let mut segment = open(file)?.0;
     segment.registry_view = imports.view;
-    if checked.is_some() { (segment.hydrated, segment.restarts) = (hydrated, restarts); }
+    if checked { (segment.hydrated, segment.restarts) = (hydrated, restarts); }
     Ok((segment, checked))
 }
 

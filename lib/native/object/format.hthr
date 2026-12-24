@@ -2,8 +2,8 @@
 //
 // `Elf::read` is a specification. It takes a file apart into sections and symbols, or
 // refuses it, and knows nothing of the program that wrote the file. It accepts what it can
-// explain and no more: relocations, local symbols and other kinds of sections are refused
-// until someone describes what they mean.
+// explain and no more: relocations and other kinds of sections are refused until someone
+// describes what they mean.
 //
 // The numbers and the order of the fields are from the ELF gABI, chapters "Object Files",
 // "Sections" and "Symbol Table", and from the x86-64 psABI for the machine's number.
@@ -235,9 +235,15 @@ namespace Elf {
         content: List<u8>
     }
 
-    // A function that other files can call. It starts `value` bytes after the start of its section.
+    inductive What {
+        data,
+        function
+    }
+
+    // A name for some bytes. They start `value` bytes after the start of the section.
     struct Symbol {
         name: List<u8>,
+        what: What,
         section: Nat,
         value: Nat,
         size: Nat
@@ -245,6 +251,10 @@ namespace Elf {
 
     struct Object {
         sections: List<Section>,
+        // For people who look into the program, such as with a debugger. Other files can't
+        // use them, and two may have the same name.
+        inside: List<Symbol>,
+        // For other files.
         symbols: List<Symbol>
     }
 
@@ -259,20 +269,37 @@ namespace Elf {
         }
     }
 
-    // 18 is a global function, and visibility 0 is the usual one. It lies inside a section.
-    fn read_symbol(names: List<u8>, parts: List<Part>, row: Row(symbol_widths)) → Option<Symbol> {
-        let (name, binding, visibility, section, value, size, _) := row;
-        let name <- read_name(drop(names, name));
-        let part <- numbered(parts, section);
-        <- check(same(binding, 18) && same(visibility, 0) && leb(value + size, len(part.content)));
-        Some(Symbol::mk(name, section, value, size))
+    // 1 is data and 2 a function. It is 16 more for a symbol that other files can use.
+    fn what_of(shared: Bool, n: Nat) → Option<What> {
+        match shared {
+            false => match n {
+                1 => Some(What::data),
+                2 => Some(What::function),
+                _ => None
+            },
+            true => match n {
+                17 => Some(What::data),
+                18 => Some(What::function),
+                _ => None
+            }
+        }
     }
 
-    fn read_symbols(names: List<u8>, parts: List<Part>, rows: List<Row(symbol_widths)>) → Option<List<Symbol>> {
+    // Visibility 0 is the usual one. The bytes lie inside a section.
+    fn read_symbol(shared: Bool, names: List<u8>, parts: List<Part>, row: Row(symbol_widths)) → Option<Symbol> {
+        let (name, binding, visibility, section, value, size, _) := row;
+        let name <- read_name(drop(names, name));
+        let what <- what_of(shared, binding);
+        let part <- numbered(parts, section);
+        <- check(same(visibility, 0) && leb(value + size, len(part.content)));
+        Some(Symbol::mk(name, what, section, value, size))
+    }
+
+    fn read_symbols(shared: Bool, names: List<u8>, parts: List<Part>, rows: List<Row(symbol_widths)>) → Option<List<Symbol>> {
         match rows {
             Nil => Some(Nil),
             Cons(row, _) with (more) => {
-                let symbol <- read_symbol(names, parts, row);
+                let symbol <- read_symbol(shared, names, parts, row);
                 let symbols <- more;
                 Some(Cons(symbol, symbols))
             }
@@ -316,6 +343,14 @@ namespace Elf {
         }
     }
 
+    // A count without number 0.
+    fn without_none(k: Nat) → Option<Nat> {
+        match k {
+            Zero => None,
+            Succ(n) => Some(n)
+        }
+    }
+
     fn only<A>(xs: List<A>) → Option<A> {
         match xs {
             Cons(x, Nil) => Some(x),
@@ -323,16 +358,19 @@ namespace Elf {
         }
     }
 
-    // `info` counts the symbols that other files can't see. That is only number 0, "none".
-    // Two functions with one name are an error.
-    fn read_table(parts: List<Part>, table: Part) → Option<List<Symbol>> {
-        <- check(same(table.row, 24) && same(mod(len(table.content), 24), 0) && same(table.info, 1));
+    // The symbols that other files can't use come first, and `info` counts them together with
+    // number 0, "none". The others all have different names.
+    fn read_table(parts: List<Part>, table: Part) → Option<Pair<List<Symbol>, List<Symbol>>> {
+        <- check(same(table.row, 24) && same(mod(len(table.content), 24), 0));
         let names <- names_in(parts, table.link);
         let rows <- read_rows(symbol_widths, div(len(table.content), 24))(table.content);
         let rows <- after_none(symbol_widths, rows);
-        let symbols <- read_symbols(names, parts, rows);
+        let first <- without_none(table.info);
+        <- check(leb(first, len(rows)));
+        let inside <- read_symbols(false, names, parts, take(rows, first));
+        let symbols <- read_symbols(true, names, parts, drop(rows, first));
         <- check(all_differ(map(symbols, λ s => s.name)));
-        Some(symbols)
+        Some((inside, symbols))
     }
 
     fn read_object(names: Nat, parts: List<Part>) → Option<Object> {
@@ -340,7 +378,7 @@ namespace Elf {
         let sections <- read_sections(names, parts);
         let table <- only(symbol_tables(parts));
         let symbols <- read_table(parts, table);
-        Some(Object::mk(sections, symbols))
+        Some(Object::mk(sections, symbols.fst, symbols.snd))
     }
 
     // What a file says, if it follows the format.

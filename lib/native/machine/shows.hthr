@@ -257,21 +257,27 @@ namespace Native {
 
     theorem part_below(k, a, m, n: Nat, h: a < m, g: k + m <= n): k + a < n { by omega }
 
-    // A table that is among the constants, as a buffer.
-    theorem constant_lies({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), w: Width, xs: List<BitVec(bits(w))>, m: Bytewise, k: Nat, h: Stocked(A, m), at_: Part_of(table_bytes(w, xs), A.constants, k)): Lies(w, m, A.at_(0), constant_at(home_of(A), k), xs) {
-        let n := len(A.constants);
+    // A table that is among bytes in memory, as a buffer.
+    theorem table_lies(w: Width, xs: List<BitVec(bits(w))>, m: Bytewise, home: Linear, all: List<BitVec(8)>, few: len(all) < pow(2, 64), h: (i: Nat) → i < len(all) → m(constant_at(home, i)) = word_at(all, i), k: Nat, at_: Part_of(table_bytes(w, xs), all, k)): Lies(w, m, Range::mk(home, len(all)), constant_at(home, k), xs) {
+        let n := len(all);
         have size: len(table_bytes(w, xs)) = bytes_of(w) * len(xs) := table_size(w, xs);
         have fits: k + bytes_of(w) * len(xs) <= n := eq_subst_r(λ(a: Nat) => k + a <= n, size, at_.fits);
-        Lies::mk(part_small(k, _, n, _, fits, A.few), λ i below a in_ => in_stock(A, a, Range::part(home_of(A), n, k + bytes_of(w) * i, bytes_of(w), table_fits(k, _, _, _, n, element_below(w, i, len(xs), below), fits), a, eq_subst_r(λ(p: Linear) => Range::Has(Range::mk(p, bytes_of(w)), a), joined_offset(home_of(A), k, bytes_of(w) * i), in_))), λ i below => word_of_bytes(m, bits(w), bytes_of(w), _, word_at(xs, i), match w {
+        Lies::mk(part_small(k, _, n, _, fits, few), λ i below a in_ => Range::part(home, n, k + bytes_of(w) * i, bytes_of(w), table_fits(k, _, _, _, n, element_below(w, i, len(xs), below), fits), a, eq_subst_r(λ(p: Linear) => Range::Has(Range::mk(p, bytes_of(w)), a), joined_offset(home, k, bytes_of(w) * i), in_)), λ i below => word_of_bytes(m, bits(w), bytes_of(w), _, word_at(xs, i), match w {
             w8 => Refl(),
             w16 => Refl(),
             w32 => Refl(),
             w64 => Refl()
         }, λ j small => {
             have inside: bytes_of(w) * i + j < bytes_of(w) * len(xs) := byte_below(w, i, j, len(xs), below, small);
-            have goes: BitVec::add((element(w, constant_at(home_of(A), k), i)).start, BitVec::ofNat(j)) = constant_at(home_of(A), k + (bytes_of(w) * i + j)) := chain(joined_offset(constant_at(home_of(A), k), bytes_of(w) * i, j), joined_offset(home_of(A), k, bytes_of(w) * i + j));
+            have goes: BitVec::add((element(w, constant_at(home, k), i)).start, BitVec::ofNat(j)) = constant_at(home, k + (bytes_of(w) * i + j)) := chain(joined_offset(constant_at(home, k), bytes_of(w) * i, j), joined_offset(home, k, bytes_of(w) * i + j));
             chain(map_eq(m, _, _, goes), chain(h(k + (bytes_of(w) * i + j), part_below(k, _, _, n, inside, fits)), chain(at_.same_(bytes_of(w) * i + j, eq_subst_l(λ(a: Nat) => bytes_of(w) * i + j < a, size, inside)), table_byte(w, xs)(i, j, below, small))))
         }))
+    }
+
+    // The same for one that is among the constants.
+    theorem constant_lies({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), w: Width, xs: List<BitVec(bits(w))>, m: Bytewise, k: Nat, h: Stocked(A, m), at_: Part_of(table_bytes(w, xs), A.constants, k)): Lies(w, m, A.at_(0), constant_at(home_of(A), k), xs) {
+        let l := table_lies(w, xs, m, home_of(A), A.constants, A.few, h, k, at_);
+        Lies::mk(l.small, λ i below a in_ => in_stock(A, a, l.inside(i, below, a, in_)), l.words)
     }
 
     // ## Everything in scope

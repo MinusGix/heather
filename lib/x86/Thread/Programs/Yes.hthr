@@ -1,6 +1,5 @@
 // A program without an end: it writes "y\n" again and again, whatever it is answered. The theorem says so of
 // every call that a run has made by then, and that there is always a next one. This file is ours.
-import std::core::bool::{ impossible_ft };
 import std::core::loop::{ chain, flip };
 import std::num;
 import x86::Arith::Scalar;
@@ -23,16 +22,20 @@ import x86::Thread::Asm;
 import x86::Thread::Assumptions;
 import x86::Thread::Conversation;
 import x86::Thread::Encoded;
-import x86::Thread::Ends::{ Views };
 import x86::Thread::Features;
 import x86::Thread::Linux;
+import x86::Thread::Machine::Lists::{ nil_cons };
+import x86::Thread::Outside;
 import x86::Thread::Path;
 import x86::Thread::Placed;
+import x86::Thread::Proceeds;
 import x86::Thread::Program;
 import x86::Thread::Steps::{ Eventually };
 import x86::Thread::SysCall;
 import x86::Thread::SysCallRuns;
+import x86::Thread::SystemCalls;
 import x86::Thread::Talks;
+import x86::Thread::WholeRun;
 import x86::Thread::Theorem::{ Stands };
 import x86::Thread::Tree::{ Rights, Linear };
 import x86::Thread::View;
@@ -58,28 +61,45 @@ namespace Yes {
 
     theorem right: Code::RightWith(features, code) { Code::encoded(features, code, Refl()) }
 
-    // It always asks for the same.
-    fn Says(_: History, s: Sight) → Sort { Linux::Sight::request(s) = Linux::Request::write(bv(1, 64), text) }
+    fn write → Linux::Request { Linux::Request::write(bv(1, 64), text) }
+
+    // It only ever asked to write "y\n".
+    fn Only(asked: List<Linux::Request>) → Sort {
+        match asked {
+            Nil => Unit,
+            Cons(r, _) with (Rest) => Pair<r = write, Rest>
+        }
+    }
+
+    theorem once_more(asked: List<Linux::Request>, only: Only(asked)): Only(asked ++ [write]) {
+        match asked generalizing (only) {
+            Nil => (Refl(), ()),
+            Cons(_, _) with (later) => (only.fst, later(only.snd))
+        }
+    }
+
+    // All its calls so far, and the next one.
+    fn Says(h: History, s: Sight) → Sort { Only(Program::requests(h) ++ [Linux::Sight::request(s)]) }
 
     // The words of the call are in place, and the text is there.
-    record Ready(own: Rights, base: Linear, w: View) {
-        rdi: w.gpr.rdi = bv(1, 64),
-        rsi: w.gpr.rsi = base + bv(26, 64),
-        rdx: w.gpr.rdx = bv(2, 64),
-        text: Linux::Text(own, w.mem, base + bv(26, 64), text),
+    record Ready(own: Rights, base, rdi, rsi, rdx: Bits(64), mem: Bytewise) {
+        rdi: rdi = bv(1, 64),
+        rsi: rsi = base + bv(26, 64),
+        rdx: rdx = bv(2, 64),
+        text: Linux::Text(own, mem, base + bv(26, 64), text),
     }
 
     // It is about to ask.
     record Asking(own: Rights, base: Linear, w: View) {
         rip: w.rip = base + bv(22, 64),
         rax: w.gpr.rax = bv(1, 64),
-        ready: Ready(own, base, w),
+        ready: Ready(own, base, w.gpr.rdi, w.gpr.rsi, w.gpr.rdx, w.mem),
     }
 
     // It has an answer.
     record Back(own: Rights, base: Linear, w: View) {
         rip: w.rip = base + bv(24, 64),
-        ready: Ready(own, base, w),
+        ready: Ready(own, base, w.gpr.rdi, w.gpr.rsi, w.gpr.rdx, w.mem),
     }
 
     theorem first({ own: Rights }, { base: Linear }, p: Program(Rights::using(own, features), base, code), v: View, start: v.rip = base, there: Linux::Text(own, v.mem, base + bv(26, 64), text)): Eventually(Rights::using(own, features), Asking(own, base), v) {
@@ -90,24 +110,27 @@ namespace Yes {
         Program::run(own := Rights::using(own, features), base := base, lines := code, p, [22], Asking(own, base), 24, v, h.rip, λ us => Asking(rip = Refl(), rax = Refl(), ready = Ready(rdi = h.ready.rdi, rsi = h.ready.rsi, rdx = h.ready.rdx, text = h.ready.text)))
     }
 
-    // One call, after which all is as before it.
-    theorem asks({ own: Rights }, { base: Linear }, p: Program(Rights::using(own, features), base, code), h: History, w: View, a: Asking(own, base, w)): Talks(Rights::using(own, features), Linux::kernel(Rights::using(own, features)), Says, λ h' w => Pair<Back(own, base, w), List::length(h) < List::length(h')>, h, w) {
+    // From a SYSCALL on, whatever the answers are. An answer changes nothing that matters.
+    theorem round({ own: Rights }, { base: Linear }, p: Program(Rights::using(own, features), base, code), left: List<Linux::Reply>, o: World, is: (o(0)).answers = left, only: Only((o(0)).asked), w: View, a: Asking(own, base, w)): Proceeds(Rights::using(own, features), Program::whose, λ _ _ => Empty, λ o => Only((o(0)).asked), o, w) {
         let mine := Rights::using(own, features);
-        let write := Linux::Service(number = 1, fills = Linux::Fills::nothing, returns = true);
-        have listed: Linux::service(w.gpr.rax) = Some(write) := eq_subst_l(λ(x: Bits(64)) => Linux::service(x) = Some(write), a.rax, Refl());
-        have here: SysCall::Here(mine, w) := eq_subst_l(λ(a: Linear) => Rights::Holds(mine, a, SysCall::bytes), a.rip, (Code::placed_from(mine, base, code, 22, p.placed)).fst);
-        let r := a.ready;
-        have there: Linux::Text(own, w.mem, w.gpr.rsi, text) := eq_subst_l(λ(a: Linear) => Linux::Text(own, w.mem, a, text), r.rsi, r.text);
-        Talks::asks(h, w, here, Linux::Known(call = write, listed = listed, room = λ _ none => impossible_ft(none)), λ s sees => chain(Linux::writes(sees, text, a.rax, map_eq(λ(x: Bits(64)) => Bits::toNat(x), _, _, r.rdx), there), map_eq(λ(x: Bits(64)) => Linux::Request::write(x, text), _, _, r.rdi)), λ w' s s' answers _ _ => {
-            let back := answers(write, listed);
-            have rdi: w'.gpr.rdi = bv(1, 64) := chain(Linux::keeps(back, Gpr::rdi, Refl()), r.rdi);
-            have rsi: w'.gpr.rsi = base + bv(26, 64) := chain(Linux::keeps(back, Gpr::rsi, Refl()), r.rsi);
-            have rdx: w'.gpr.rdx = bv(2, 64) := chain(Linux::keeps(back, Gpr::rdx, Refl()), r.rdx);
-            have still: Linux::Text(own, w'.mem, base + bv(26, 64), text) := Linux::text_stays(λ la => back.mem(la, Refl()), _, text, r.text);
-            have rip: w'.rip = base + bv(24, 64) := chain(back.rip, chain(map_eq(λ(a: Linear) => a + bv(2, 64), _, _, a.rip), Linear::plus_plus(base, 22, 2)));
-            Talks::done(_, w', (Back(rip = rip, ready = Ready(rdi = rdi, rsi = rsi, rdx = rdx, text = still)), le_refl(_)))
-        })
+        have writing: (w: View) → Asking(own, base, w) → Linux::Writing(mine, w, bv(1, 64), text) := λ w a => {
+            let r := a.ready;
+            have here: SysCall::Here(mine, w) := eq_subst_l(λ(a: Linear) => Rights::Holds(mine, a, SysCall::bytes), a.rip, (Code::placed_from(mine, base, code, 22, p.placed)).fst);
+            Linux::Writing(here = here, number = a.rax, file = r.rdi, size = map_eq(λ(x: Bits(64)) => Bits::toNat(x), _, _, r.rdx), text = eq_subst_l(λ(a: Linear) => Linux::Text(own, w.mem, a, text), r.rsi, r.text))
+        };
+        have more: (o: World) → Only((o(0)).asked) → Only((World::ask(o, 0, write)(0)).asked) := λ o only => eq_subst_l(Only, World::asks_one(o(0), write), once_more(_, only));
+        match left generalizing (o, is, only, w, a) {
+            Nil => Proceeds::writes(writing(w, a), λ _ => more(o, only), λ _ _ some _ => false_elim(nil_cons(chain(flip(is), some)))),
+            Cons(answer, left) with (later) => Proceeds::writes(writing(w, a), λ _ => more(o, only), λ x _ _ u => {
+                let after := World::ask(o, 0, write);
+                let w' := Linux::behind(w, Linux::Service::write, x, u);
+                have rip: w'.rip = base + bv(24, 64) := chain(map_eq(λ(a: Linear) => a + bv(2, 64), _, _, a.rip), Linear::plus_plus(base, 22, 2));
+                Proceeds::runs(after, w', Asking(own, base), again(p, w', Back(rip = rip, ready = a.ready)), later(after, World::takes_one(o(0), write, answer, left, is), more(o, only)))
+            })
+        }
     }
+
+    theorem says(h: History, s: Sight, follows: World::Follows(Program::whose, λ _ o => Only((o(0)).asked), h, s)): Says(h, s) { eq_subst_r(Only, World::so_far(Program::whose, λ i => World::answers(Program::whose, h, i) ++ Nil, h, Linux::Sight::request(s), 0), follows(λ _ => Nil, Refl())) }
 
     // On the full machine: however many calls a run has made, each of them asked to write "y\n" to the output,
     // and the thread gets to the next one.
@@ -121,11 +144,11 @@ namespace Yes {
         there: Linux::Text(own, v.mem, v.rip + bv(26, 64), text), { calls: History }, { u: Nat },
         made: Made(n, cfg, Rights::using(own, features), run, calm, t, calls, u),
     ):
-        Pair<AsSaid(Says, calls), AsksNext(n, cfg, Rights::using(own, features), run, calm, Says, calls, u)>
+        AsksNext(n, cfg, Rights::using(own, features), run, calm, Says, calls, u)
     {
-        let mine := Rights::using(own, features);
-        let base := v.rip;
-        have start: Talks(mine, Linux::kernel(mine), Says, λ _ w => Back(own, base, w), Nil, v) := Talks::runs(Nil, v, Asking(own, base), first(p, v, Refl(), there), λ w a => Talks::mono(λ _ _ h => h.fst, asks(p, Nil, w, a)));
-        calls_of_a_run(cfg, mine, run, calm, Linux::kernel(mine), linux, Refl(), Says, λ _ w => Back(own, base, w), λ h w back => Talks::runs(h, w, Asking(own, base), again(p, w, back), λ w a => asks(p, h, w, a)), t, v, at, start, calls, u, made)
+        AsksNext::allow(says(calls), calls_of_a_program(cfg, Rights::using(own, features), run, calm, linux, Refl(), Program::whose, λ _ o => Only((o(0)).asked), t, v, at, λ answers => {
+            let start := World::start(answers);
+            Proceeds::runs(start, v, Asking(own, v.rip), first(p, v, Refl(), there), round(p, answers(0), start, Refl(), ()))
+        }, calls, u, made))
     }
 }
