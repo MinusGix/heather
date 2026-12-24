@@ -31,7 +31,8 @@ can't be read, without a word about why.
 It was found on 2026-12-24, when `std::text` got the edit distance, which imports the orders, and `lib/native/machine/target.hthr` imports `std::text`.
 `halved(9)` in `crates/k1-cli/tests/objects.rs` went on then, though 9 isn't even. The message and the header did say that this was only assumed.
 
-`Bool::compare` decides `=` by `Decide::eq_dec` now, so `Bool` is repaired. Any other type can still lose a test in this way.
+`Bool::compare` decides `=` by `Decide::eq_dec` now, so `Bool` is repaired, and `std::text` doesn't export the orders any more. Any other type can
+still lose a test in this way. The same import also changes `a < b` on words: [[finite-orders-change-less-than-on-words]].
 
 ## Done when
 
