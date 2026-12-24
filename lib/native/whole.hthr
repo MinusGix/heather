@@ -1,0 +1,89 @@
+// A whole program: from a function in Heather to a file that Linux starts.
+//
+// The function gets the output of the program and gives it back. The file has its bytes. The
+// theorem is about the machine that runs the file, and says that it asks Linux for what the
+// function asks for.
+// docs/native/compiler-design.md, section 10, "System calls", explains it.
+import std::core;
+import std::num::nat;
+import std::data::list::list;
+import std::world::thing;
+import x86::Config::Config;
+import x86::Thread::Image;
+import x86::Thread::Linux;
+import x86::Thread::Outside;
+import x86::Thread::Proceeds;
+import x86::Thread::Programs::Files;
+import x86::Thread::Start;
+import x86::Thread::Talks;
+import x86::Thread::Theorem;
+import x86::Thread::WholeRun;
+import self::table;
+import self::value;
+import self::outside;
+import self::scope;
+import self::code;
+import self::program;
+import self::native;
+import self::compile;
+import self::executable::format;
+import self::machine::target;
+import self::machine::program;
+import self::machine::compiled;
+import self::machine::main;
+import self::optimize::program;
+
+namespace Native {
+    // The parts of a program, and which of them is its `main`. Its calls go at most `depth`
+    // levels deep.
+    struct Standalone {
+        target: Target,
+        rules: Optimize::Rules(),
+        parts: List<Part>,
+        name: Nat,
+        depth: Nat
+    }
+
+    namespace Standalone {
+        // `main` is lent the output.
+        fn routine(self: Standalone) → Routine { main_routine(self.name, [Lent::output]) }
+
+        fn compiled(self: Standalone) → Compiled { compile_native(self.target, self.rules, self.parts) }
+
+        // The words of stack for the routines that it calls.
+        fn below(self: Standalone) → Nat { room(self.compiled, self.depth)(self.routine) }
+
+        fn file(self: Standalone) → Executable { main_program(self.compiled, self.below, self.routine) }
+
+        // What is tested, once for each program.
+        fn ok(self: Standalone) → Bool { (self.compiled).ok && main_ok(self.compiled, self.below, self.routine) && only_output(changing(((self.compiled).layout.sums(self.routine)).wrote)) }
+
+        theorem all_three(a, b, c: Bool, h: (a && b && c) = true): Pair<a = true, Pair<b = true, c = true>> { by ground(h) }
+
+        // The routine does what the function `main` says.
+        struct Does(self: Standalone, main: Out → Out) {
+            there: IsPart(self.parts, self.routine),
+            runs: (o: World) → RunsTo(program_of(self.parts), Succ(self.depth))(self.routine, (o.thing(About::output), ()), Inl(((main(o.output)).thing, ())))
+        }
+
+        // The file works, whatever Linux answers and whatever arguments it gets.
+        theorem works(self: Standalone, main: Out → Out, does: self.Does(main), ok: self.ok = true, command: Command): self.file.Works(command, λ answers o => World::Within(World::writes(main), answers, World::all_asked(o))) {
+            let t := all_three(_, _, _, ok);
+            let conv := usual_convention;
+            main_works(self.target, conv, choose_plan(conv), Optimize::improved_parts(self.rules, self.parts), self.below, self.name, [Lent::output], t.snd.fst, λ o => ((main(o.output)).thing, ()), λ o => native_runs(self.target, self.rules, self.parts, t.fst, self.depth, self.routine, does.there, _, _, does.runs(o)), λ answers o => World::Within(World::writes(main), answers, World::all_asked(o)), λ answers => fits_output(main, _, t.snd.snd, answers), command)
+        }
+
+        // **On the full machine.** Linux started the file. Then its calls are those that `main`
+        // makes and then the end of the program, and it gets to each of them.
+        theorem on_machine(self: Standalone, main: Out → Out, does: self.Does(main), ok: self.ok = true, { n: Nat }, { cfg: Config(n) }, { command: Command }, started: Process(n, cfg, self.file, command), { calls: History }, { u: Nat }, did: started.Did(calls, u)): started.Next(World::Planned(World::writes(main)), calls, u) { started.follows_plan(Refl(), World::writes(main), self.works(main, does, ok, command), did) }
+
+        // ## The bytes of the file
+        // One segment, right after the headers, and it is there to be run.
+        fn contents(self: Standalone) → Elf::Program { Elf::one_part(main_bytes(self.compiled, self.routine)) }
+
+        fn elf(self: Standalone) → Option<List<u8>> { Elf::program_file(self.contents) }
+
+        // By the rules of the format, these bytes say what the theorem above is about.
+        theorem is_file(self: Standalone, bytes: List<u8>, written: self.elf = Some(bytes)): Elf::Is(bytes, self.file.image) { Elf::Is(program = self.contents, says = Elf::program_reads(self.contents, bytes, written), same = Refl()) }
+    }
+}

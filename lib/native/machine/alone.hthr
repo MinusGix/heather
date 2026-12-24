@@ -71,7 +71,7 @@ namespace Native {
     }
 
     // Nobody is there to ask.
-    fn nobody → World { λ _ => Thing::mk(Nil, Nil) }
+    fn nobody → World { World::start(λ _ => Nil) }
 
     fn bare(m: Bytewise) → Memory { Memory::mk(m, nobody) }
 
@@ -93,7 +93,7 @@ namespace Native {
             let run := h(q, λ yes => impossible_ft(chain(flip(never), yes)), slots, enough, B, HasConstants::mk(has.same_, has.home), to, regs, nobody, x, Arrived::mk(a.at_, a.sp, a.row, a.regs, a.kept, a.to_low, a.back, a.stocked), given);
             Eventually::weaken(Walk::silent(Refl(), run), λ w found => match found {
                 ⟨t, there⟩ => match there.snd {
-                    ⟨l, c⟩ => ⟨l, t, Came::mk(Home::mk(c.home.rip, c.home.sp, c.home.regs, c.home.slots, c.home.mem, c.home.kept, c.home.row), c.who_, c.told_, c.results, c.way_, c.kept, OnlyMay::mk(c.mem.bytes, c.mem.things))⟩
+                    ⟨l, c⟩ => ⟨l, t, Came::mk(Home::mk(c.home.rip, c.home.sp, c.home.regs, c.home.slots, c.home.mem, c.home.kept, c.home.row), c.who_, c.told_, c.results, c.way_, c.kept, OnlyMay::mk(c.mem.bytes, c.mem.things, c.mem.others))⟩
                 }
             })
         }

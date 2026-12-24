@@ -116,7 +116,7 @@ namespace Native {
     // What the thread does from the called routine on, it does from the call on.
     theorem call_arrives({ own: Rights }, { asks: Bool }, { world: Mach → World }, { R: Mach → Views }, sound: Rights::Sound(own), s: Mach, v: View, la, by_, to: Linear, at_: v.rip = la, there: Lines(own, la, [call_line(by_)]), goes: BitVec::add(past_lines(la, [call_line(by_)]), by_) = to, low: Low(to), room: Rights::Writes(own, Range::mk(View::down(v), 8)), h: Arrives(own, asks, world, R, s, View::called(v, past_lines(la, [call_line(by_)]), to))): Arrives(own, asks, world, R, s, v) {
         let x := View::called(v, past_lines(la, [call_line(by_)]), to);
-        Arrives::runs(s, v, call_steps(sound, λ w => x = w, v, la, by_, to, at_, there, goes, low, room, Refl()), λ w e => J(λ(w: View)(_: x = w) => Arrives(own, asks, world, R, s, w), h, e))
+        Arrives::runs(s, v, ⟨x, Refl()⟩, call_steps(sound, λ w => x = w, v, la, by_, to, at_, there, goes, low, room, Refl()), λ w e => J(λ(w: View)(_: x = w) => Arrives(own, asks, world, R, s, w), h, e))
     }
 
     // ## Memory across the call
@@ -389,7 +389,7 @@ namespace Native {
                             let e := entered(j, s.at, x_);
                             let same_ := left_alone(A, who, n, over, room, few, v, h.sp, back, to, areas, it.wrote, fit, w, s.mem.world, t, came.home, came.mem);
                             have same_out: ((a: Linear) → ((i: Nat) → within(i, it.wrote) = true → i < len(areas) → Range::Has(A.at_(who(nth_place(areas)(i))), a) → Empty) → bytes(a) = s.mem.bytes(a)) := λ a no => memory_same(f, s.mem.bytes, w.mem, a, λ away => chain(same_(a, λ bad => away(inside(a, bad)), no), h.mem(a, away)));
-                            have wrote: Wrote(own, f, may, A, who, c.next, all_contacts(c.names, areas, it.wrote), s.mem, m) := Wrote::mk(λ q low_ out a in_ => same_out(a, λ i on small bad => A.apart(_, _, fit.others(i, q, on, small, low_, out), fit.writes(i, on, small), a, bad, in_)), λ q out => came.mem.things(q, thing_out(may, c.names, c.next, who, areas, it.wrote, fit, le_trans(_, _, _, go.means.all, go.first), q, go.means.own_(_, lt_of_lt_of_le(_, _, _, lent_area(q), go.means.all)), out)), OnlyMay::mk(λ a out => same_out(a, λ i on small bad => out(_, fit.writes(i, on, small), bad)), λ q no => came.mem.things(q, thing_may(may, c.names, c.next, who, areas, it.wrote, fit, q, no))));
+                            have wrote: Wrote(own, f, may, A, who, c.next, all_contacts(c.names, areas, it.wrote), s.mem, m) := Wrote::mk(λ q low_ out a in_ => same_out(a, λ i on small bad => A.apart(_, _, fit.others(i, q, on, small, low_, out), fit.writes(i, on, small), a, bad, in_)), λ q out => came.mem.things(q, thing_out(may, c.names, c.next, who, areas, it.wrote, fit, le_trans(_, _, _, go.means.all, go.first), q, go.means.own_(_, lt_of_lt_of_le(_, _, _, lent_area(q), go.means.all)), out)), OnlyMay::mk(λ a out => same_out(a, λ i on small bad => out(_, fit.writes(i, on, small), bad)), λ q no => came.mem.things(q, thing_may(may, c.names, c.next, who, areas, it.wrote, fit, q, no)), came.mem.others));
                             have in_areas: ((i: Nat) → Bytewise::Agree(bytes, t.mem.bytes, A.at_(i))) := λ i a in_ => {
                                 have out: Range::Has(frame_range(f), a) → Empty := λ bad => (A.reads(i)).snd(a, bad, in_);
                                 chain(memory_out(f, s.mem.bytes, w.mem, a, out), came.home.mem(a, λ bad => out(inside(a, bad))))

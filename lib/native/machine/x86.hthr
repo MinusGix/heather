@@ -235,7 +235,7 @@ namespace Native {
         let by_ := from_to(at_.here + k, 7, i);
         have begins: v.rip = after_bytes(K.home, at_.here + k) := chain(here, chain(map_eq(λ(a: Linear) => after_bytes(a, k), _, _, program.here), after_two(K.home, at_.here, k)));
         have goes: BitVec::add(after_bytes(v.rip, 7), by_) = constant_at(K.home, i) := chain(map_eq(λ(a: Linear) => BitVec::add(after_bytes(a, 7), by_), _, _, begins), jump_there(K.home, at_.here + k, 7, i));
-        Arrives::runs(s, v, line_does(own, f.sound, λ w => Holds(own, f, Mach::set(s, d, constant_at(K.home, i)), w), v, _, _, _, Refl(), here, there, λ u => address_does((frame_shown(f)).moved(s, v, _, h), d, by_, _, reg_ok(d, can.fst), goes, u)), λ w g => Arrives::now(Mach::set(s, d, constant_at(K.home, i)), w, (can.snd, g)))
+        Arrives::runs(s, v, gets_some(frame_shown(f), Mach::set(s, d, constant_at(K.home, i)), v, _), line_does(own, f.sound, λ w => Holds(own, f, Mach::set(s, d, constant_at(K.home, i)), w), v, _, _, _, Refl(), here, there, λ u => address_does((frame_shown(f)).moved(s, v, _, h), d, by_, _, reg_ok(d, can.fst), goes, u)), λ w g => Arrives::now(Mach::set(s, d, constant_at(K.home, i)), w, (can.snd, g)))
     }
 
     // No instruction changes what the outside will answer.
@@ -255,7 +255,7 @@ namespace Native {
 
     theorem step_does({ own: Rights }, f: Frame(own), conv: Routine → Convention, K: Calls, base: Linear, at_: Site, program: InProgram(own, f, conv, K, base, at_), i: PlaceStep(), k: Nat, s: Mach, v: View, Q: Mach → Sort, can: step_runs(f, conv, K, i, s)(Q), h: Holds(own, f, s, v), here: v.rip = after_bytes(base, k), there: Lines(own, after_bytes(base, k), code_of_step(at_, k, i)), low: Low(past_lines(after_bytes(base, k), code_of_step(at_, k, i)))): Goes_past(f, Q, past_lines(after_bytes(base, k), code_of_step(at_, k, i)), s, v) {
         match i generalizing (can, there, low) {
-            simple(i) => Arrives::runs(s, v, ins_runs(f, i, _, s, v, can.fst, h, here, there), λ w g => Walk::along(same_world(i, s), Arrives::now(ins_after(i, s), w, (can.snd, g)))),
+            simple(i) => Arrives::runs(s, v, gets_some(frame_shown(f), ins_after(i, s), v, _), ins_runs(f, i, _, s, v, can.fst, h, here, there), λ w g => Walk::along(same_world(i, s), Arrives::now(ins_after(i, s), w, (can.snd, g)))),
             call(c) => program.calls(c, k, s, v, Q, can, h, here, there, low),
             address(d, i) => address_runs(f, conv, K, base, at_, program, d, i, k, s, v, Q, can, h, here, there)
         }

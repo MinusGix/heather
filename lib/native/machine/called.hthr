@@ -80,9 +80,13 @@ namespace Native {
         vec: w.vec = v.vec
     }
 
+    theorem back_some(v: View, to: Linear): Exists<View>(λ w => Back(v, w, to)) { ⟨v with { gpr = v.gpr with { rsp = BitVec::add(v.gpr.rsp, BitVec::ofNat(8)) }, rip = to }, Back::mk(Refl(), Refl(), Refl(), Refl(), Refl(), Refl())⟩ }
+
     theorem ret_does(own: Rights, v: View, to: Linear, low: Low(to), may: Rights::Reads(own, Range::mk(v.gpr.rsp, 8)), there: Bytewise::word(v.mem, 64, 8, v.gpr.rsp) = to, u: Undefined): Does(own, Act::run(u, Asm::ret), v, λ _ w => Back(v, w, to)) { ((Rights::reading(v.gpr.rsp, 8, may), (low_at(_, _, there, low), ())), Back::mk(Refl(), Refl(), there, Refl(), Refl(), Refl())) }
 
     // ## Room on the stack
+    theorem resized_some(v: View, sp, to: Linear): Exists<View>(λ w => Pair<Resized(v, w, sp), w.rip = to>) { ⟨v with { gpr = v.gpr with { rsp = sp }, rip = to }, (Resized::mk(Refl(), Refl(), Refl(), Refl(), Refl()), Refl())⟩ }
+
     theorem make_room(own: Rights, sound: Rights::Sound(own), sp: Linear, v: View, la: Linear, n: Nat, top: BitVec::add(sp, BitVec::ofNat(8 * n)) = v.gpr.rsp, at_: v.rip = la, there: Lines(own, la, lines_of(stack_by(AluOp::sub, n)))): Eventually(own, λ w => Pair<Resized(v, w, sp), w.rip = past_lines(la, lines_of(stack_by(AluOp::sub, n)))>, v) {
         match n generalizing (top, there) {
             Zero => Eventually::now(v, (Resized::mk(Refl(), chain(flip(top), Linear::plus_zero(sp)), Refl(), Refl(), Refl()), at_)),
@@ -157,6 +161,13 @@ namespace Native {
             true => put_other(s.at, 0, 15 + j, way_number(k), reg_not_slot(0, j, le_of_leb(1, 15, Refl()))),
             false => Refl()
         }
+    }
+
+    theorem home_some({ own: Rights }, f: Frame(own), n: Nat, s: Mach, to: Linear, v: View): Exists<View>(λ w => Home(own, f, n, s, to, w)) {
+        let some := has_view(f, s, v);
+        let w := some.witness;
+        let h := some.proof.fst;
+        ⟨w with { gpr = w.gpr with { rsp = slot_at(f, Succ(n)) }, rip = to }, Home::mk(Refl(), Refl(), h.regs, h.slots, h.mem, h.kept, h.row)⟩
     }
 
     theorem return_runs({ own: Rights }, f: Frame(own), n: Nat, own_: n < f.slots, to: Linear, low: Low(to), many: Bool, k: Nat, s: Mach, v: View, la: Linear, h: Holds(own, f, s, v), at_: v.rip = la, there: Lines(own, la, lines_of(return_code(n, many, k))), back: s.at(15 + n) = to): Eventually(own, λ w => Home(own, f, n, tagged(many, k, s), to, w), v) {
@@ -243,12 +254,12 @@ namespace Native {
         have lows: (l: Nat) → Low(after_bytes(base, starts(rs)(end, l))) := starts_low(own, f.sound, base, rs)(end, rest_, low_at(_, _, map_eq(after_bytes(base), _, _, flip(all)), h.low));
         have laid: Laid(own, written(f, conv, K, base, at_, program), flow)(after_bytes(base, size), λ l => [after_bytes(base, starts(rs)(end, l))]) := order_right(own, f.sound, base, z, flow, good_order(flow), starts(rs)(end), size, lows, first_start(rs, end), b.fst);
         have low_there: LowLabels(λ l => [after_bytes(base, starts(rs)(end, l))]) := λ l a in_ => low_at(_, _, only_one(a, _, in_), lows(l));
-        Arrives::runs(s, v, make_room(own, f.sound, f.sp, v, base, n, h.sp, h.at_, a.fst), λ x g => {
+        Arrives::runs(s, v, resized_some(v, f.sp, _), make_room(own, f.sound, f.sp, v, base, n, h.sp, h.at_, a.fst), λ x g => {
             have now: Holds(own, f, s, x) := Holds::mk(λ l below_ => chain(map_eq(λ(xs: List<Bits(64)>) => nth(xs, l), _, _, g.fst.regs), h.regs(l, below_)), g.fst.sp, λ j below_ => chain(map_eq(λ(m: Bytewise) => Bytewise::word(m, 64, 8, slot_at(f, j)), _, _, g.fst.mem), h.slots(j, below_)), λ a _ => map_eq(λ(m: Bytewise) => m(a), _, _, chain(g.fst.mem, h.mem)), chain(g.fst.kept, h.kept), row_seen(h.row, g.fst.vec));
             Arrives::then(s, x, laid_runs(own, f.sound, written(f, conv, K, base, at_, program), flow)(Q, s, e, after_bytes(base, size), λ l => [after_bytes(base, starts(rs)(end, l))], x, laid, low_there, now, chain(g.snd, past_size(base, start))), λ t y g => match g {
                 ⟨l, r⟩ => {
                     let k := good(l, t, r.fst);
-                    Arrives::runs(t, y, return_runs(f, n, own_, to, low, many, l, t, y, _, r.snd.fst, only_one(_, _, r.snd.snd), eq_subst_r(λ(k: Nat) => Lines(own, after_bytes(base, starts(rs)(end, l)), lines_of(return_code(n, many, k))), flip(from_zero_(l)), returns_there(own, base, n, many, count)(0, end, rest_, l, k.fst)), k.snd), λ w home => Arrives::now(t, w, ⟨l, (r.fst, home)⟩))
+                    Arrives::runs(t, y, home_some(f, n, _, to, y), return_runs(f, n, own_, to, low, many, l, t, y, _, r.snd.fst, only_one(_, _, r.snd.snd), eq_subst_r(λ(k: Nat) => Lines(own, after_bytes(base, starts(rs)(end, l)), lines_of(return_code(n, many, k))), flip(from_zero_(l)), returns_there(own, base, n, many, count)(0, end, rest_, l, k.fst)), k.snd), λ w home => Arrives::now(t, w, ⟨l, (r.fst, home)⟩))
                 }
             })
         })

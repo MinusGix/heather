@@ -1,0 +1,101 @@
+// What `cat` asks of Linux, computed from the answers and the names. The proof about its machine code follows
+// this, and `Cat` shows that the program in Heather asks for the same. This file is ours.
+import std::core::result::{ Result };
+import std::data::list::list;
+import std::num;
+import x86::Base::Bits;
+import x86::Init::Basic;
+import x86::Std::BitVec;
+import x86::Std::List;
+import x86::Thread::Exchanges;
+import x86::Thread::Linux;
+import x86::Thread::Outside;
+import x86::Thread::Proceeds;
+
+namespace Cat {
+    // Between two files: the things as they are now, how many files were opened, and whether one couldn't be
+    // read.
+    struct Now {
+        disk: List<Linux::Reply>,
+        out: Sink,
+        errors: Sink,
+        count: Nat,
+        bad: Bool,
+    }
+
+    // What it still asks of each thing, and the status in the end.
+    struct Left {
+        disk: List<Linux::Request>,
+        out: List<Linux::Request>,
+        errors: List<Linux::Request>,
+        file: Nat → List<Linux::Request>,
+        status: Bits(64),
+    }
+
+    fn complaint(name: List<Byte>, trouble: Option<Error>) → List<List<Byte>> {
+        match trouble {
+            None => Nil,
+            Some(why) => [b"cat: ", name, b": ", why.text, b"\n"]
+        }
+    }
+
+    fn troubled(trouble: Option<Error>, bad: Bool) → Bool {
+        match trouble {
+            None => bad,
+            Some(_) => true
+        }
+    }
+
+    // `trouble` came of the file `name`, and that was all.
+    fn Now::told(s: Now, name: List<Byte>, trouble: Option<Error>) → Now { Now { disk: s.disk, out: s.out, errors: s.errors.after_all(complaint(name, trouble)), count: s.count, bad: troubled(trouble, s.bad) } }
+
+    fn Left::telling(s: Now, name: List<Byte>, trouble: Option<Error>, more: Left) → Left { Left { disk: more.disk, out: more.out, errors: s.errors.asks_all(complaint(name, trouble)) ++ more.errors, file: more.file, status: more.status } }
+
+    // A file was opened and read.
+    fn Now::shown(s: Now, r: Reads) → Now { Now { disk: s.disk, out: s.out.after_all(r.pieces), errors: s.errors, count: Succ(s.count), bad: s.bad } }
+
+    fn Left::showing(s: Now, number: Bits(64), r: Reads, more: Left) → Left { Left { disk: more.disk, out: s.out.asks_all(r.pieces) ++ more.out, errors: more.errors, file: λ j => if beq(j, s.count) { r.asks ++ [Linux::Request::close(number)] } else { more.file(j) }, status: more.status } }
+
+    fn bit(b: Bool) → Bits(64) { if b { bv(1, 64) } else { bv(0, 64) } }
+
+    // 1 if something couldn't be read or shown.
+    fn status(s: Now) → Bits(64) { bit(s.bad) | bit(s.out.broken) }
+
+    // After the disk was asked for `name`.
+    fn Now::looked(s: Now, o: Opens) → Now { Now { disk: o.left, out: s.out, errors: s.errors, count: s.count, bad: s.bad } }
+
+    fn Left::looking(o: Opens, more: Left) → Left { Left { disk: o.asks ++ more.disk, out: more.out, errors: more.errors, file: more.file, status: more.status } }
+
+    // From the answer of the disk on.
+    fn Left::from(files: Nat → List<Linux::Reply>, name: List<Byte>, got: Result<Bits(64), Error>, s: Now, more: Now → Left) → Left {
+        match got {
+            Ok(number) => {
+                let r := Reads::of(number, files(s.count));
+                let after := s.shown(r);
+                Left::showing(s, number, r, Left::telling(after, name, r.trouble, more(after.told(name, r.trouble))))
+            },
+            Err(why) => Left::telling(s, name, Some(why), more(s.told(name, Some(why))))
+        }
+    }
+
+    // `files` has the answers about each file, in the order in which they are opened.
+    fn left(files: Nat → List<Linux::Reply>, names: List<List<Byte>>) → Now → Left {
+        match names {
+            Nil => λ s => Left { disk: Nil, out: Nil, errors: Nil, file: λ _ => Nil, status: status(s) },
+            Cons(name, _) with (more) => λ s => {
+                let o := Opens::of(name, s.disk);
+                Left::looking(o, Left::from(files, name, o.got, s.looked(o), more))
+            }
+        }
+    }
+
+    // As one list for each thing. The first three files are open from the start.
+    fn Left::things(l: Left) → About → List<Linux::Request> {
+        World::each([Linux::Request::exit(l.status)], l.disk, Nil, λ n => match n {
+            0 => Nil,
+            1 => l.out,
+            2 => l.errors,
+            Succ(Succ(Succ(j))) => l.file(j)
+        })
+    }
+}
