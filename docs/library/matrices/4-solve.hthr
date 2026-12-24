@@ -103,11 +103,58 @@ theorem Matrix::mul_on_top<K: Semiring>({ m, n: ℕ }, A: Matrix<m, Succ(n), K>,
     K.sum_first(n, λ j => A.entry(i, j) * (Vector::on_top(c, x)).entry(j, 0))
 }
 
+// # Kept as rows
+
+// A matrix is a function, so it computes an entry each time that something asks. After `kept` it reads the entry from a list.
+
+fn table<A>(n: ℕ, f: ℕ → A) → List<A> {
+    match n generalizing (f) {
+        0 => Nil,
+        k + 1 => Cons(f(0), table(k, λ i => f(Succ(i)))),
+    }
+}
+
+theorem nth_table<A>(n: ℕ, f: ℕ → A, i: ℕ, inside: i < n): nth(table(n, f), i) = Some(f(i)) {
+    match n generalizing (f, i) {
+        0 => false_elim(by omega),
+        k + 1 => match i {
+            0 => Refl(),
+            j + 1 => nth_table(k, λ i => f(Succ(i)), j, by omega),
+        },
+    }
+}
+
+// A function of its own: with a `let` for the rows, the kernel runs out of steps much sooner
+// (issues/let-before-a-matrix-computed-for-each-entry.md).
+fn Matrix::reading<K: Semiring>({ m, n: ℕ }, rows: List<List<K>>) → Matrix<m, n, K> { Matrix { entry: λ i j => or_pad(nth(or_pad(nth(rows, i), Nil), j), 0) } }
+
+fn Matrix::kept<K: Semiring>({ m, n: ℕ }, A: Matrix<m, n, K>) → Matrix<m, n, K> { Matrix::reading(table(m, λ i => table(n, A.entry(i)))) }
+
+theorem Matrix::kept_same<K: Semiring>({ m, n: ℕ }, A: Matrix<m, n, K>): A.kept ≈ A {
+    λ i j row column => {
+        rw(Matrix::at, Matrix::kept, Matrix::reading, nth_table(m, λ i => table(n, A.entry(i)), i, row));
+        rw(or_pad, nth_table(n, A.entry(i), j, column));
+        K.refl(_)
+    }
+}
+
 // # Elimination
 
 // If the first column isn't 0, take a row `p` where it isn't. Subtracting `c(i)` times this row from row `i` makes the first
 // column 0, so the others are a system with one unknown less. Its `x` gets the first unknown from row `p`, and its `y`
 // goes back to the rows of `A` by `sum_back`.
+// An answer for the same system written in another way.
+fn Solution::move<m: ℕ, n: ℕ, K: Field>({ A, A': Matrix<m, n, K> }, { b, b': Vector<m, K> }, same_A: A ≈ A', same_b: b ≈ b', s: Solution<m, n, K>(A, b)) → Solution<m, n, K>(A', b') {
+    match s {
+        solved(x, right) => Solution::solved(x, λ i j row column => K.trans(K.symm(Matrix::mul_congr(same_A, λ i j row column => K.refl(_), i, j, row, column)), K.trans(right(i, j, row, column), same_b(i, j, row, column)))),
+        none(y, orthogonal, apart) => Solution::none(
+            y,
+            λ i j row column => K.trans(Matrix::mul_congr(λ i j row column => K.symm(same_A(j, i, column, row)), λ i j row column => K.refl(_), i, j, row, column), orthogonal(i, j, row, column)),
+            λ zero => apart(K.trans(K.sum_congr(m, λ i inside => K.mul_congr(same_b(i, 0, inside, by omega), K.refl(_))), zero)),
+        ),
+    }
+}
+
 fn solve<K: Field>(test: ∀ x: K, x ≈ 0 ∨ ¬(x ≈ 0), { m: ℕ }, n: ℕ) → (A: Matrix<m, n, K>) → (b: Vector<m, K>) → Solution<m, n, K>(A, b) {
     match n {
         0 => λ A b => match nonzero(test, λ i => b.entry(i, 0), m) {
@@ -129,7 +176,9 @@ fn solve<K: Field>(test: ∀ x: K, x ≈ 0 ∨ ¬(x ≈ 0), { m: ℕ }, n: ℕ) 
             },
             Inl(⟨p, inside, other⟩) => {
                 let c: ℕ → K := λ i => A.entry(i, 0) / A.entry(p, 0);
-                match rest(Matrix { entry: λ i j => A.entry(i, Succ(j)) - c(i) * A.entry(p, Succ(j)) }, Matrix { entry: λ i _ => b.entry(i, 0) - c(i) * b.entry(p, 0) }) {
+                let A': Matrix<m, k, K> := Matrix { entry: λ i j => A.entry(i, Succ(j)) - c(i) * A.entry(p, Succ(j)) };
+                let b': Vector<m, K> := Matrix { entry: λ i _ => b.entry(i, 0) - c(i) * b.entry(p, 0) };
+                match Solution::move(A'.kept_same, b'.kept_same, rest(A'.kept, b'.kept)) {
                     solved(x, right) => {
                         let first: K := (b.entry(p, 0) - (A.others.mul(x)).entry(p, 0)) / A.entry(p, 0);
                         Solution::solved(Vector::on_top(first, x), Vector::ext(λ i row => {

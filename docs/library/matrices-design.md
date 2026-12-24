@@ -126,10 +126,12 @@ less. Its `x` gets the first unknown from row `p`. Its `y` goes back to the rows
 Mod 7 it finds `x = 2, y = 1` for `2x + y = 5, x + 3y = 5`, and for `2x + y = 5, 4x + 2y = 1` the reason `(5, 1)`: five times the first row and once the second are 0 on the left and 5
 on the right. Both are `Refl()`.
 
+Each step is kept as rows (`Matrix::kept`), and `Solution::move` takes the answer back to the matrix that was meant. So a system with 16 unknowns computes in the kernel, and one with 20
+runs out of steps. As functions alone it was 7 and 8. The rows have to be an argument: bound by `let`, they were no better than functions
+([[let-before-a-matrix-computed-for-each-entry]]).
+
 What has to happen before it goes into the library:
 
-- **Rows after each step.** The system with one unknown less is a function that asks the one before it several times, so the work multiplies with each column. A system with 6
-  unknowns computes in the kernel, and one with 8 runs out of steps (tried). Keeping each step as rows should repair it, as it did for the powers above. Planned.
 - **A test for zero.** `test` is an argument now. `Mod(p)` has one in `Mod::decide`. A class for it is better, so that one writes `solve(A, b)`. Planned.
 - **`Field<Rat>`.** `Rat` is only an `OrderedField` today. Real numbers can't be used, since nothing decides whether one is zero.
 
