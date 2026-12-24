@@ -1053,7 +1053,7 @@ One difference to GNU's `cat`: if the line on `errors` can't be written, ours st
 fn main::failed → u8 { 2 }
 ```
 
-It is a name like any other, `heather build` looks for it as it looks for `main`, and the theorem about the program says which status it was. Two other ways: every error has the status 2 in all programs, which is less than half of what programs do today. Or `Error` carries a status, and then each place that makes an error has to think of it.
+It is a name like any other, `heather build` looks for it as it looks for `main`, and the theorem about the program says which status it was. Two other ways: every error has the status 2 in all programs, but a `cat` says 1 everywhere else. Or `Error` carries a status, and then each place that makes an error has to think of it.
 
 ### What a compiled program needs
 
