@@ -152,14 +152,14 @@ namespace SumLanes {
     fn none → Lanes<u32, 8> { std::data::lanes::core::Lanes::all(8, 0) }
 
     // The loop with eight in a round, from a state on.
-    fn rounds(v: View, x: Lanes<u32, 8>, i: u64) → Sigma(|_: Lanes<u32, 8>| u64) { Loop::run(Lanes::rounds::loop(8, len(words(v)), some, fits(v), λ i there totals => Lanes::both(λ total x => total + x, totals, Lanes::each(λ x => x, Lanes::load(words(v), i, 8, there)))), (x, i)) }
+    fn rounds(v: View, x: Lanes<u32, 8>, i: u64) → (wide: Lanes<u32, 8>, i: u64) { Loop::run(Lanes::rounds::loop(8, len(words(v)), some, fits(v), λ i there totals => Lanes::both(λ total x => total + x, totals, Lanes::each(λ x => x, Lanes::load(words(v), i, 8, there)))), (x, i)) }
 
     // The loop after it.
     fn others(v: View, i: u64, total: u32) → u32 { (Loop::run(Lanes::rounds::loop2(len(words(v)), fits(v), λ i total h => total + at(words(v), i, h)), (i, total))).snd }
 
     fn together(x: Lanes<u32, 8>) → u32 { 0 + Lanes::together(λ total x => total + x, 0, x) }
 
-    theorem in_lanes_is(v: View): in_lanes(words(v), fits(v)) == others(v, (rounds(v, none, 0)).snd, together((rounds(v, none, 0)).fst)) { Refl() }
+    theorem in_lanes_is(v: View): in_lanes(words(v), fits(v)) == others(v, (rounds(v, none, 0)).i, together((rounds(v, none, 0)).wide)) { Refl() }
 
     fn eight(v: View, i: u64, there: i.toNat() + 8 <= len(words(v))) → Lanes<u32, 8> { Lanes::each(λ x => x, Lanes::load(words(v), i.toNat(), 8, there)) }
 

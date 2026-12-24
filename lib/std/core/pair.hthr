@@ -14,3 +14,7 @@ theorem Pair::ext<A, B>(x, y: Pair<A, B>): x.fst == y.fst → x.snd == y.snd →
         },
     }
 }
+
+// The type `(out: A, errors: B)`. It is `A × B`, and the elaborator reads and prints the names of the parts.
+// `names` is the text `out,errors` as a number, with its first byte lowest.
+fn Pair::Named(names: Nat, T: Sort) → Sort { T }
