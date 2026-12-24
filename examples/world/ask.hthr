@@ -1,32 +1,34 @@
 // Asks until the answer is a number.
 import std::world;
+import std::core::result;
 import std::tactic::ground;
 
 fn question → Text { b"How old are you? " }
 
 fn again → Text { b"Please type a number.\n" }
 
-fn next_year<T: Terminal>(terminal: &mut T) {
-    match ask_until(&mut terminal, question, number, again) {
-        None => (),
-        Some(n) => {
-            terminal.write(f"Next year you will be {n + 1}.\n");
-        },
+fn next_year<T: Terminal>(terminal: &mut T) → Result<Unit, Error> {
+    match ask_until(&mut terminal, question, number, again)? {
+        None => Ok(()),
+        Some(n) => terminal.write(f"Next year you will be {n + 1}.\n"),
     }
 }
 
 // Bo looks at the screen, and answers only when the question is there.
 theorem bo: {
     let mut someone := Someone::new([(question, b"old\n"), (question, b"41\n")]);
-    next_year(&mut someone);
+    let _ := next_year(&mut someone);
     someone.screen = b"How old are you? Please type a number.\nHow old are you? Next year you will be 42.\n"
 } { Refl() }
 
 // # At any terminal
-fn reply(got: Option<Nat>) → List<Said> {
+fn reply(got: Result<Option<Nat>, Error>) → List<Said> {
     match got {
-        None => [],
-        Some(n) => [Said::shown(f"Next year you will be {n + 1}.\n")],
+        Ok(got) => match got {
+            None => [],
+            Some(n) => [Said::shown(f"Next year you will be {n + 1}.\n")],
+        },
+        Err(_) => [],
     }
 }
 
@@ -34,19 +36,23 @@ fn reply(got: Option<Nat>) → List<Said> {
 // a number, and the reply comes after it.
 theorem next_year_says<T: Talks>(terminal: T): {
     let was := terminal.said;
-    next_year(&mut terminal);
-    ∃ got: Option<Nat>, ∃ happened: List<Said>,
+    let _ := next_year(&mut terminal);
+    ∃ got: Result<Option<Nat>, Error>, ∃ happened: List<Said>,
         Said::Until(question, number, again, got, happened)
         ∧ terminal.said = was ++ happened ++ reply(got)
 } {
     let ⟨happened, then, asked⟩ := ask_until_says(terminal, question, number, again);
     ⟨(ask_until(terminal, question, number, again)).fst, happened, asked, {
         rw(next_year);
+        have nothing: T.said(terminal) ++ happened = T.said(terminal) ++ happened ++ [] := by rw(append_nil(happened));
         match ask_until(terminal, question, number, again) generalizing (then) {
-            (None, _) => chain(then, map_eq(λ later => T.said(terminal) ++ later, _, _, flip(append_nil(happened)))),
-            (Some(n), after) => {
-                rw(T.shows(_, _), then);
-                by ground(append_assoc)
+            (Err(_), _) => chain(then, nothing),
+            (Ok(got), after) => match got {
+                None => chain(then, nothing),
+                Some(n) => {
+                    rw(T.shows(after, _), then);
+                    append_assoc(_, _, _)
+                },
             },
         }
     }⟩

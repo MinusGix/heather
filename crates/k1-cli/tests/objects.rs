@@ -1091,14 +1091,14 @@ import std::world::output;
 
 fn main(out: &mut Output, errors: &mut Errors) → u8 {
     let t := b"Hello\n";
-    let n := errors.write(t);
-    let _ := errors.write(drop(t, (n - 3).toNat()));
-    let _ := errors.write(take(drop(t, (n - 5).toNat()), (n - 5).toNat()));
-    let _ := errors.write(drop(t, (n + 1).toNat()));
-    let _ := errors.write(take(t, (n + 1).toNat()));
+    let n := errors.call(t);
+    let _ := errors.call(drop(t, (n - 3).toNat()));
+    let _ := errors.call(take(drop(t, (n - 5).toNat()), (n - 5).toNat()));
+    let _ := errors.call(drop(t, (n + 1).toNat()));
+    let _ := errors.call(take(t, (n + 1).toNat()));
     match File::send_all(&mut out, b"TEXT") {
-        None => 0,
-        Some(why) => BitVec::resize(why.number, 8),
+        Ok(_) => 0,
+        Err(why) => BitVec::resize(why.number, 8),
     }
 }
 "#;
@@ -1125,21 +1125,20 @@ import std::world::linux;
 import std::world::output;
 import std::world::read;
 
-fn pass<R: Read>(input: &mut R, out: &mut Output) {
-    for piece in &mut input {
-        let _ := File::send_all(&mut out, piece);
-    }
-}
-
 fn main(errors: &mut Errors, input: &mut Input<File<StandardInput>>, out: &mut Output) → u8 {
-    pass(&mut input, &mut out);
-    match input.trouble {
-        None => 0,
-        Some(why) => {
-            let _ := errors.write(b"can't read\n");
-            BitVec::resize(why.number, 8)
-        },
+    let mut status: u8 := 0;
+    for piece in &mut input {
+        match piece {
+            Ok(t) => {
+                let _ := out.write(t);
+            },
+            Err(why) => {
+                let _ := errors.write(b"can't read\n");
+                status := BitVec::resize(why.number, 8);
+            },
+        }
     }
+    status
 }
 "#;
 
@@ -1164,7 +1163,7 @@ fn a_program_reads_its_input_to_the_end() {
     let slow = Command::new("sh").current_dir(&at.0).args(["-c", "(printf one; sleep 0.2; printf two) | ./passes"]).output().unwrap();
     assert_eq!((slow.status.code(), &*slow.stdout), (Some(0), &b"onetwo"[..]));
     // Any `R: Read` will do, and nothing else is needed.
-    at.write("lines.hthr", "import std::std;\nimport std::word;\nimport std::world::read;\n\nfn main<R: Read>(input: &mut R) → u8 {\n    let mut n: u64 := 0;\n    for piece in &mut input { for b in piece { if b = 10 { n := n + 1; } } }\n    BitVec::resize(n, 8)\n}\n");
+    at.write("lines.hthr", "import std::std;\nimport std::word;\nimport std::world::read;\n\nfn main<R: Read>(input: &mut R) → u8 {\n    let mut n: u64 := 0;\n    for piece in &mut input {\n        match piece {\n            Ok(t) => { for b in t { if b = 10 { n := n + 1; } } },\n            Err(_) => {},\n        }\n    }\n    BitVec::resize(n, 8)\n}\n");
     at.beside(&["build", "lines.hthr"]);
     fs::write(at.0.join("text"), "a line\n".repeat(1234)).unwrap();
     assert_eq!(start("lines", fs::File::open(at.0.join("text")).unwrap().into()).status.code(), Some(1234 % 256));

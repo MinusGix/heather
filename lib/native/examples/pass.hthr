@@ -7,8 +7,10 @@ import std::world::input;
 import std::world::linux;
 import std::world::output;
 import std::world::read;
+import std::world::read::{ Input::new, Read };
 import std::world::text;
 import std::world::thing;
+import std::world::write;
 import x86::Config::Config;
 import x86::Thread::Proceeds;
 import x86::Thread::Start;
@@ -38,7 +40,12 @@ import native::machine::parts;
 
 fn pass<R: Read>(input: &mut R, out: &mut Output) {
     for piece in &mut input {
-        let _ := File::send_all(&mut out, piece);
+        match piece {
+            Ok(t) => {
+                let _ := File::send_all(&mut out, t);
+            },
+            Err(_) => {},
+        }
     }
 }
 

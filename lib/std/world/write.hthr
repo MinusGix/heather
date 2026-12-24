@@ -1,250 +1,469 @@
 // What a program writes to: a terminal, a file, a buffer, or plain memory in a test.
 //
-//   Write      what a program does with it
-//   Writes     what that means: its text grows
+//   Write      what a program does with it. Each write says whether it worked
+//   Writes     what that means: all of it is there, or a beginning
+//   Given      what an output was given. This is what theorems about programs are put together from
+//   Takes      whether an output has room for a text
 //   Buffered   collects small writes in front of anything
-//   Attempt    writing that may fail, as it does outside
-//   Careful    makes a `Write` of that, and remembers the first trouble
 //
-// A program is written and proved for any `Write`. What reaches a terminal or a disk
-// follows from the theorems about `Buffered` and `Careful`, which are proved once.
-// docs/language/outside-world-design.md has the design.
+//   out.write(b"Hello!\n")?;
+//
+// A program is written and proved for any `Write`. What reaches a terminal or a disk follows from
+// `Given::tells`, also if there is a buffer in between. docs/language/outside-world-design.md has the
+// design, in section 16.
 import self::text;
 import self::error;
+import std::core::result;
+import std::core::option_result;
 import std::text::show;
 import std::tactic::ground;
 
 class Write<W> {
-    write: &mut W → Text → Unit,
+    write: &mut W → Text → Result<Unit, Error>,
 }
 
-// `text` is all that was written so far. Only proofs look at it.
+// `Ok`: all of it is there. `Err`: what is there is a beginning.
+fn Told(there, all: Text, answer: Result<Unit, Error>) → Sort {
+    match answer {
+        Ok(_) => there = all,
+        Err(_) => Begins(there, all),
+    }
+}
+
+// The same where one remembers what went wrong, if something did.
+fn Arrived(there, all: Text, trouble: Option<Error>) → Sort {
+    match trouble {
+        None => there = all,
+        Some(_) => Begins(there, all),
+    }
+}
+
+theorem Told::arrived({ there, all: Text }, { answer: Result<Unit, Error> }, told: Told(there, all, answer)): Arrived(there, all, answer.err) {
+    match answer {
+        Ok(_) => told,
+        Err(_) => told,
+    }
+}
+
+// `text` is all that was written so far.
 class Writes<W: Write> {
     text: W → Text,
-    adds: ∀ w: W, ∀ t: Text, text(W.write(w, t)) = text(w) ++ t,
+    adds: ∀ w: W, ∀ t: Text, {
+        let mut after := w;
+        let answer := after.write(t);
+        Told(text(after), text(w) ++ t, answer)
+    },
+    // Writing nothing always works, and changes nothing.
+    nothing: ∀ w: W, W.write(w, b"") = (Ok(()), w),
 }
 
-// In memory, the text is all there is.
-instance Write<Text> { write := λ w t => w ++ t }
+// In memory, the text is all there is, and nothing ever fails.
+instance Write<Text> { write := λ w t => (Ok(()), w ++ t) }
 
 instance Writes<Text> {
     text := λ w => w,
-    adds := λ w t => Refl()
+    adds := λ _ _ => Refl(),
+    nothing := λ w => by rw(append_nil(w))
 }
 
 // # A program that prints
-fn greet<W: Write>(out: &mut W, name: Text) {
-    out.write(f"Hello, {name}!\n");
-}
+fn greet<W: Write>(out: &mut W, name: Text) → Result<Unit, Error> { out.write(f"Hello, {name}!\n") }
 
 // In memory, one can look at what it does.
-theorem greets_ada: greet(b"", b"Ada") = b"Hello, Ada!\n" { Refl() }
+theorem greets_ada: greet(b"", b"Ada") = (Ok(()), b"Hello, Ada!\n") { Refl() }
 
-// And this is what it adds to anything.
-theorem greet_adds<W: Writes>(out: W, name: Text): {
-    let was := out.text;
-    greet(&mut out, name);
-    out.text = was ++ f"Hello, {name}!\n"
-} { W.adds(out, _) }
+// # What a program did with an output
+// It writes these one after the other, until one doesn't arrive.
+fn write_all<W: Write>(out: &mut W, pieces: List<Text>) → Result<Unit, Error> {
+    match pieces {
+        Nil => Ok(()),
+        Cons(t, rest) => {
+            out.write(t)?;
+            write_all(&mut out, rest)
+        },
+    }
+}
+
+// Whether there is room for all of `t`, however it is cut into pieces. For a real file nobody can compute
+// that. But it is true or false all the same, since what a file will answer is part of its model. As a
+// condition of a theorem it says "if the disk doesn't get full", and `¬Takes(out, t)` says that
+// there was a text that it didn't take.
+fn Takes<W: Write>(out: W, t: Text) → Sort { ∀ pieces: List<Text>, pieces.flatten = t → (write_all(out, pieces)).fst = Ok(()) }
+
+// **What programs are put together from.** `was` was given `t` in some pieces, and was left alone after
+// the first trouble. `answer` says how that went.
+fn Given<W: Write>(was: W, t: Text, out: W, answer: Result<Unit, Error>) → Sort { ∃ pieces: List<Text>, pieces.flatten = t ∧ write_all(was, pieces) = (answer, out) }
+
+// In memory everything can be written.
+theorem all_there(out: Text, pieces: List<Text>): (write_all(out, pieces)).fst = Ok(()) {
+    match pieces {
+        Nil => Refl(),
+        Cons(t, rest) => all_there(out ++ t, rest),
+    }
+}
+
+theorem in_memory(out, t: Text): Takes(out, t) { λ pieces _ => all_there(out, pieces) }
+
+// # What follows from it
+// The pieces of two parts of a program: if the first ones arrived, then it goes on with the others.
+theorem goes_on<W: Write>(was, mid: W, first, second: List<Text>, wrote: write_all(was, first) = (Ok(()), mid)): write_all(was, first ++ second) = write_all(mid, second) {
+    match first generalizing (wrote) {
+        Nil => by ground(write_all, wrote),
+        Cons(t, rest) => match is: W.write(was, t) {
+            (Ok(_), after) => {
+                have later: write_all(after, rest) = (Ok(()), mid) := by ground(write_all, is, wrote);
+                by ground(write_all, is, goes_on(after, mid, rest, second, later))
+            },
+            (Err(_), _) => by ground(write_all, is, wrote),
+        },
+    }
+}
+
+// If one didn't, then nothing more is written.
+theorem stops<W: Write>(was, out: W, first, second: List<Text>, why: Error, wrote: write_all(was, first) = (Err(why), out)): write_all(was, first ++ second) = (Err(why), out) {
+    match first generalizing (wrote) {
+        Nil => by ground(write_all, wrote),
+        Cons(t, rest) => match is: W.write(was, t) {
+            (Ok(_), after) => {
+                have later: write_all(after, rest) = (Err(why), out) := by ground(write_all, is, wrote);
+                by ground(write_all, is, stops(after, out, rest, second, why, later))
+            },
+            (Err(_), _) => by ground(write_all, is, wrote),
+        },
+    }
+}
+
+theorem all_told<W: Writes>(was: W, pieces: List<Text>): {
+    let (answer, out) := write_all(was, pieces);
+    Told(out.text, was.text ++ pieces.flatten, answer)
+} {
+    match pieces {
+        Nil => flip(append_nil(_)),
+        Cons(t, rest) => {
+            have first: Told(W.text((W.write(was, t)).snd), was.text ++ t, (W.write(was, t)).fst) := W.adds(was, t);
+            rw(write_all, List::flatten, -append_assoc(was.text, t, rest.flatten));
+            match W.write(was, t) {
+                (Ok(_), after) => {
+                    rw(-first);
+                    all_told(after, rest)
+                },
+                (Err(_), _) => Begins::more(first, rest.flatten),
+            }
+        },
+    }
+}
+
+theorem all_nothing<W: Writes>(w: W, pieces: List<Text>, empty: pieces.flatten = b""): write_all(w, pieces) = (Ok(()), w) {
+    match pieces generalizing (empty) {
+        Nil => Refl(),
+        Cons(t, rest) => match t generalizing (empty) {
+            Nil => {
+                rw(write_all, W.nothing(w));
+                all_nothing(w, rest, empty)
+            },
+            Cons(_, _) => by ground(empty, List::flatten),
+        },
+    }
+}
+
+theorem takes_nothing<W: Writes>(w: W): Takes(w, b"") { λ pieces cut => by rw(all_nothing(w, pieces, cut)) }
+
+namespace Given {
+    theorem nothing<W: Write>(w: W): Given(w, b"", w, Ok(())) { ⟨[], Refl(), Refl()⟩ }
+
+    theorem one<W: Write>(w: W, t: Text): {
+        let mut out := w;
+        let answer := out.write(t);
+        Given(w, t, out, answer)
+    } {
+        ⟨[t], append_nil(t), {
+            rw(write_all);
+            match W.write(w, t) {
+                (Ok(_), _) => Refl(),
+                (Err(_), _) => Refl(),
+            }
+        }⟩
+    }
+
+    // It went well, and then the next part of the program had its turn.
+    theorem then<W: Write>({ was, mid, out: W }, { s, t: Text }, { answer: Result<Unit, Error> }, first: Given(was, s, mid, Ok(())), second: Given(mid, t, out, answer)): Given(was, s ++ t, out, answer) {
+        let ⟨xs, cut, wrote⟩ := first;
+        let ⟨ys, cut', wrote'⟩ := second;
+        ⟨xs ++ ys, by rw(List::flatten_append(xs, ys), cut, cut'), by rw(goes_on(was, mid, xs, ys, wrote), wrote')⟩
+    }
+
+    // It didn't, so the rest of the program had none.
+    theorem stop<W: Write>({ was, out: W }, { s: Text }, { why: Error }, first: Given(was, s, out, Err(why)), t: Text): Given(was, s ++ t, out, Err(why)) {
+        let ⟨xs, cut, wrote⟩ := first;
+        ⟨xs ++ [t], by rw(List::flatten_snoc(xs, t), cut), stops(was, out, xs, [t], why, wrote)⟩
+    }
+
+    // **What is there afterwards.**
+    theorem tells<W: Writes>({ was, out: W }, { t: Text }, { answer: Result<Unit, Error> }, given: Given(was, t, out, answer)): Told(out.text, was.text ++ t, answer) {
+        let ⟨pieces, cut, wrote⟩ := given;
+        have told := all_told(was, pieces);
+        rw(wrote, cut) in told;
+        told
+    }
+
+    // **It works if the output takes it.** So an `Err` is never the program's own idea.
+    theorem works<W: Write>({ was, out: W }, { t: Text }, { answer: Result<Unit, Error> }, given: Given(was, t, out, answer), room: Takes(was, t)): answer = Ok(()) {
+        let ⟨pieces, cut, wrote⟩ := given;
+        have fine: (write_all(was, pieces)).fst = Ok(()) := room(pieces, cut);
+        rw(wrote) in fine;
+        fine
+    }
+
+    theorem refused<W: Write>({ was, out: W }, { t: Text }, { why: Error }, given: Given(was, t, out, Err(why))): ¬Takes(was, t) {
+        λ room => {
+            have works: Err(why) = Ok(()) := works(given, room);
+            by ground(works)
+        }
+    }
+
+    // Who had nothing to write changed nothing.
+    theorem still<W: Writes>({ was, out: W }, { answer: Result<Unit, Error> }, given: Given(was, b"", out, answer)): out = was ∧ answer = Ok(()) {
+        let ⟨pieces, cut, wrote⟩ := given;
+        rw(all_nothing(was, pieces, cut)) in wrote;
+        by ground(wrote)
+    }
+
+    // And then there is room for what comes next.
+    theorem leaves<W: Write>({ was, mid: W }, { s, t: Text }, first: Given(was, s, mid, Ok(())), room: Takes(was, s ++ t)): Takes(mid, t) {
+        let ⟨xs, cut, wrote⟩ := first;
+        λ ys cut' => {
+            have fine: (write_all(was, xs ++ ys)).fst = Ok(()) := room(xs ++ ys, by rw(List::flatten_append(xs, ys), cut, cut'));
+            rw(goes_on(was, mid, xs, ys, wrote)) in fine;
+            fine
+        }
+    }
+}
+
+// What an output was given is a beginning of `t`. Somebody else's trouble ended it.
+fn Began<W: Write>(was: W, t: Text, out: W) → Sort { ∃ s: Text, ∃ rest: Text, t = s ++ rest ∧ ∃ answer: Result<Unit, Error>, Given(was, s, out, answer) }
+
+namespace Began {
+    theorem whole<W: Write>({ was, out: W }, { t: Text }, { answer: Result<Unit, Error> }, given: Given(was, t, out, answer)): Began(was, t, out) { ⟨t, b"", flip(append_nil(t)), answer, given⟩ }
+
+    theorem all<W: Write>({ was, out: W }, { s: Text }, { answer: Result<Unit, Error> }, given: Given(was, s, out, answer), rest: Text): Began(was, s ++ rest, out) { ⟨s, rest, Refl(), answer, given⟩ }
+
+    theorem then<W: Write>({ was, mid, out: W }, { s, t: Text }, first: Given(was, s, mid, Ok(())), began: Began(mid, t, out)): Began(was, s ++ t, out) {
+        let ⟨some, rest, cut, answer, given⟩ := began;
+        ⟨s ++ some, rest, by rw(cut, append_assoc(s, some, rest)), answer, Given::then(first, given)⟩
+    }
+
+    theorem tells<W: Writes>({ was, out: W }, { t: Text }, began: Began(was, t, out)): Begins(out.text, was.text ++ t) {
+        let ⟨some, rest, cut, answer, given⟩ := began;
+        have told: Told(out.text, was.text ++ some, answer) := Given::tells(given);
+        rw(cut, -append_assoc(was.text, some, rest));
+        match answer generalizing (told) {
+            Ok(_) => {
+                rw(told);
+                ⟨rest, Refl()⟩
+            },
+            Err(_) => Begins::more(told, rest),
+        }
+    }
+}
+
+// This is all that anybody has to say about `greet`.
+theorem greet_gives<W: Write>(out: W, name: Text): {
+    let was := out;
+    let answer := greet(&mut out, name);
+    Given(was, f"Hello, {name}!\n", out, answer)
+} { Given::one(out, _) }
 
 // # A buffer
-// Small writes wait here until they fill a page.
+// Small writes wait here until they fill a page, so trouble comes later than the write that it is
+// about. The write that empties the buffer tells it. From then on nothing more is taken, and each
+// write says so again, and `close` too. So whoever looks at what `close` says has missed nothing.
 struct Buffered<W> {
     inner: W,
     waiting: Text,
+    trouble: Option<Error>,
 }
 
 namespace Buffered {
-    fn page() → Nat { 4096 }
+    fn page → Nat { 4096 }
 
-    fn new<W>(w: W) → Buffered<W> { Buffered { inner: w, waiting: b"" } }
+    fn new<W>(w: W) → Buffered<W> { Buffered { inner: w, waiting: b"", trouble: None } }
 
-    fn flush<W: Write>(self: &mut Buffered<W>) {
-        self.inner.write(self.waiting);
-        self.waiting := b"";
-    }
-
-    fn write<W: Write>(self: &mut Buffered<W>, t: Text) {
-        if len(self.waiting) + len(t) <= page() {
-            self.waiting := self.waiting ++ t;
-        } else {
-            self.flush();
-            if len(t) <= page() {
-                self.waiting := t;
-            } else {
-                self.inner.write(t);
-            }
+    fn send<W: Write>(self: &mut Buffered<W>, t: Text) → Result<Unit, Error> {
+        if let Some(why) := self.trouble {
+            return Err(why);
         }
+        let answer := self.inner.write(t);
+        self.trouble := answer.err;
+        answer
     }
 
-    // Ends the buffer, and gives back what it was in front of.
-    fn close<W: Write>(self: Buffered<W>) → W {
+    fn flush<W: Write>(self: &mut Buffered<W>) → Result<Unit, Error> {
+        let waiting := self.waiting;
+        self.waiting := b"";
+        self.send(waiting)
+    }
+
+    fn write<W: Write>(self: &mut Buffered<W>, t: Text) → Result<Unit, Error> {
+        if let Some(why) := self.trouble {
+            return Err(why);
+        }
+        if len(self.waiting) + len(t) <= page {
+            self.waiting := self.waiting ++ t;
+            return Ok(());
+        }
+        self.flush()?;
+        if len(t) <= page {
+            self.waiting := t;
+            Ok(())
+        } else { self.send(t) }
+    }
+
+    // Ends the buffer: whether all that was ever written arrived, and what it was in front of.
+    fn close<W: Write>(self: Buffered<W>) → Pair<Result<Unit, Error>, W> {
         let mut last := self;
-        last.flush();
-        last.inner
-    }
-
-    fn text<W: Writes>(self: Buffered<W>) → Text { self.inner.text ++ self.waiting }
-
-    theorem adds<W: Writes>(b: Buffered<W>, t: Text): {
-        let was := b.text;
-        b.write(t);
-        b.text = was ++ t
-    } {
-        by ground(text, write, flush, W.adds(_, _), append_assoc, append_nil)
-    }
-
-    theorem close_text<W: Writes>(b: Buffered<W>): b.close.text = b.text { W.adds(b.inner, b.waiting) }
-
-    // It never holds more than a page.
-    theorem fits<W: Write>(b: Buffered<W>, t: Text, h: len(b.waiting) <= page()): {
-        b.write(t);
-        len(b.waiting) <= page()
-    } {
-        by ground(write, flush, len_append, nat_nonneg(page()))
+        let answer := last.flush();
+        (answer, last.inner)
     }
 }
 
-// Whoever writes to a buffer sees no difference.
 instance<W: Write> Write<Buffered<W>> { write := Buffered::write }
 
-instance<W: Writes> Writes<Buffered<W>> {
-    text := Buffered::text,
-    adds := Buffered::adds
-}
-
-// # Writing that may fail
-// The answer is what went wrong, if something did.
-class Attempt<W> {
-    attempt: &mut W → Text → Option<Error>,
-}
-
-// What arrived of what should have: all of it, or a beginning if there was trouble.
-fn Arrived(text, all: Text, trouble: Option<Error>) → Sort {
-    match trouble {
-        None => text = all,
-        Some(_) => Begins(text, all),
-    }
-}
-
-theorem Arrived::after({ text, all: Text }, { trouble: Option<Error> }, h: Arrived(text, all, trouble), t: Text): Arrived(t ++ text, t ++ all, trouble) {
-    match trouble {
-        None => by rw(h),
-        Some(_) => Begins::after(h, t),
-    }
-}
-
-class Attempts<W: Attempt> {
-    text: W → Text,
-    arrives: ∀ w: W, ∀ t: Text, {
-        let mut after := w;
-        let trouble := after.attempt(t);
-        Arrived(text(after), text(w) ++ t, trouble)
-    },
-}
-
-// In memory nothing goes wrong.
-instance Attempt<Text> { attempt := λ w t => (None, w ++ t) }
-
-instance Attempts<Text> {
-    text := λ w => w,
-    arrives := λ _ _ => Refl()
-}
-
-// Makes a `Write` of something that may fail. After the first trouble it writes no more.
-struct Careful<W: Attempts> {
-    inner: W,
-    trouble: Option<Error>,
-    // All that should have been written. Only proofs look at it.
-    text: Text,
-    kept: Arrived(W.text(inner), text, trouble),
-}
-
-namespace Careful {
-    fn new<W: Attempts>(w: W) → Careful<W> { Careful { inner: w, trouble: None, text: w.text, kept: Refl() } }
-
-    fn write<W: Attempts>(self: &mut Careful<W>, t: Text) {
-        match self {
-            Careful::mk(inner, None, text, kept) => {
-                let mut w := inner;
-                let trouble := w.attempt(t);
-                have now: Arrived(w.text, text ++ t, trouble) := {
-                    rw(-kept);
-                    W.arrives(inner, t)
-                };
-                self := Careful { inner: w, trouble: trouble, text: text ++ t, kept: now };
-            },
-            Careful::mk(inner, Some(why), text, kept) => {
-                self := Careful { inner: inner, trouble: Some(why), text: text ++ t, kept: Begins::more(kept, t) };
-            },
+namespace Buffered {
+    // `b` was made for `was`, and `t` has been written to it.
+    fn Holds<W: Write>(was: W, t: Text, b: Buffered<W>) → Sort {
+        match b.trouble {
+            None => ∃ s: Text, t = s ++ b.waiting ∧ Given(was, s, b.inner, Ok(())),
+            Some(why) => b.waiting = b"" ∧ Given(was, t, b.inner, Err(why)),
         }
     }
 
-    theorem adds<W: Attempts>(c: Careful<W>, t: Text): {
-        let was := c.text;
-        c.write(t);
-        c.text = was ++ t
+    theorem holds_new<W: Write>(was: W): Holds(was, b"", new(was)) { ⟨b"", Refl(), Given::nothing(was)⟩ }
+
+    // What a buffer hands on when nothing waits any more.
+    theorem holds_send<W: Write>({ was, inner: W }, { s: Text }, given: Given(was, s, inner, Ok(())), t: Text): {
+        let mut after := Buffered { inner: inner, waiting: b"", trouble: None };
+        let answer := after.send(t);
+        Holds(was, s ++ t, after) ∧ answer.err = after.trouble
     } {
-        match c {
-            Careful::mk(_, None, _, _) => Refl(),
-            Careful::mk(_, Some(_), _, _) => Refl()
+        have both := Given::then(given, Given::one(inner, t));
+        rw(send);
+        match W.write(inner, t) generalizing (both) {
+            (Ok(()), _) => ⟨⟨s ++ t, flip(append_nil(_)), both⟩, Refl()⟩,
+            (Err(_), _) => ⟨⟨Refl(), both⟩, Refl()⟩,
+        }
+    }
+
+    theorem holds_write<W: Write>({ was: W }, { t: Text }, b: Buffered<W>, holds: Holds(was, t, b), s: Text): {
+        let mut after := b;
+        let answer := after.write(s);
+        Holds(was, t ++ s, after) ∧ answer.err = after.trouble
+    } {
+        match b generalizing (holds) {
+            { inner, waiting, trouble } => match trouble generalizing (holds) {
+                Some(why) => {
+                    let ⟨empty, given⟩ := holds;
+                    ⟨⟨empty, Given::stop(given, s)⟩, Refl()⟩
+                },
+                None => {
+                    let ⟨sent, cut, given⟩ := holds;
+                    have flushed := Given::then(given, Given::one(inner, waiting));
+                    rw(-cut) in flushed;
+                    rw(write);
+                    if len(waiting) + len(s) <= page {
+                        ⟨⟨sent, chain(map_eq(λ t => t ++ s, _, _, cut), append_assoc(sent, waiting, s)), given⟩, Refl()⟩
+                    } else {
+                        rw(flush, send);
+                        match W.write(inner, waiting) generalizing (flushed) {
+                            (Err(_), _) => ⟨⟨Refl(), Given::stop(flushed, s)⟩, Refl()⟩,
+                            (Ok(_), after) => if len(s) <= page { ⟨⟨t, Refl(), flushed⟩, Refl()⟩ } else { holds_send(flushed, s) },
+                        }
+                    }
+                },
+            },
+        }
+    }
+
+    // **A buffer can't be seen from outside.** What was written to it is what the thing behind it
+    // was given, and `close` says how that went.
+    theorem hands_on<W: Write>({ was: W }, { t: Text }, b: Buffered<W>, holds: Holds(was, t, b)): {
+        let (answer, out) := b.close;
+        Given(was, t, out, answer)
+    } {
+        match b generalizing (holds) {
+            { inner, waiting, trouble } => match trouble generalizing (holds) {
+                Some(why) => holds.right,
+                None => {
+                    let ⟨sent, cut, given⟩ := holds;
+                    rw(cut);
+                    have flushed := Given::then(given, Given::one(inner, waiting));
+                    rw(close, flush, send);
+                    match W.write(inner, waiting) generalizing (flushed) {
+                        (Ok(_), _) => flushed,
+                        (Err(_), _) => flushed,
+                    }
+                },
+            },
+        }
+    }
+
+    theorem holds_more<W: Write>({ was: W }, { t: Text }, { b: Buffered<W> }, holds: Holds(was, t, b), some: b.trouble.is_some, s: Text): Holds(was, t ++ s, b) {
+        match b generalizing (holds, some) {
+            { inner, waiting, trouble } => match trouble generalizing (holds, some) {
+                None => impossible_ft(some),
+                Some(_) => ⟨holds.left, Given::stop(holds.right, s)⟩,
+            },
+        }
+    }
+
+    theorem told_some({ why: Error }, { there: Option<Error> }, same: Result::err(Err<Unit>(why)) = there): there.is_some {
+        rw(-same);
+        Refl()
+    }
+
+    theorem holds_all<W: Write>({ was: W }, { t: Text }, b: Buffered<W>, holds: Holds(was, t, b), fine: b.trouble = None, pieces: List<Text>): {
+        let (answer, after) := write_all(b, pieces);
+        Holds(was, t ++ pieces.flatten, after) ∧ answer.err = after.trouble
+    } {
+        match pieces {
+            Nil => {
+                rw(List::flatten, append_nil(t));
+                ⟨holds, flip(fine)⟩
+            },
+            Cons(s, rest) => {
+                have first := holds_write(b, holds, s);
+                rw(write_all, List::flatten, -append_assoc(t, s, rest.flatten));
+                match write(b, s) generalizing (first) {
+                    (Ok(_), after) => holds_all(t = t ++ s, after, first.left, flip(first.right), rest),
+                    (Err(_), after) => ⟨holds_more(first.left, told_some(first.right), rest.flatten), first.right⟩,
+                }
+            },
+        }
+    }
+
+    // So a program that writes to a buffer writes to what is behind it. And if `close` says that all
+    // is well, the program was never told anything else.
+    theorem given<W: Write>({ was: W }, { t: Text }, { b: Buffered<W> }, { answer: Result<Unit, Error> }, given: Given(new(was), t, b, answer)): {
+        let (said, out) := b.close;
+        ((said = Ok(())) → (answer = Ok(()))) ∧ Given(was, t, out, said)
+    } {
+        let ⟨pieces, cut, wrote⟩ := given;
+        have all := holds_all(new(was), holds_new(was), Refl(), pieces);
+        rw(wrote, cut) in all;
+        ⟨λ well => {
+            have told := all.right;
+            match answer generalizing (told) {
+                Ok(_) => Refl(),
+                Err(_) => by ground(close, flush, send, Result::err, told, well),
+            }
+        }, hands_on(b, all.left)⟩
+    }
+
+    // So a buffer has room for whatever the thing behind it has room for.
+    theorem takes<W: Write>({ out: W }, { t: Text }, room: Takes(out, t)): Takes(new(out), t) {
+        λ pieces cut => {
+            have wrote: Given(new(out), t, (write_all(new(out), pieces)).snd, (write_all(new(out), pieces)).fst) := ⟨pieces, cut, Refl()⟩;
+            let ⟨well, inner⟩ := given(wrote);
+            well(Given::works(inner, room))
         }
     }
 }
-
-instance<W: Attempts> Write<Careful<W>> { write := Careful::write }
-
-instance<W: Attempts> Writes<Careful<W>> {
-    text := λ c => c.text,
-    adds := Careful::adds
-}
-
-// The only way to get back what is inside. Only `complete` says that everything arrived, so
-// one can't take a failure for a success.
-inductive Finished<W: Attempts>(all: Text) {
-    complete(w: W, whole: w.text = all),
-    failed(w: W, why: Error, some: Begins(w.text, all)),
-}
-
-fn Finished::of<W: Attempts>({ all: Text }, w: W, trouble: Option<Error>, h: Arrived(w.text, all, trouble)) → Finished<W>(all) {
-    match trouble generalizing (h) {
-        None => Finished::complete(w, h),
-        Some(why) => Finished::failed(w, why, h),
-    }
-}
-
-fn Careful::finish<W: Attempts>(self: Careful<W>) → Finished<W>(self.text) {
-    match self {
-        Careful::mk(inner, None, text, kept) => Finished::complete(inner, kept),
-        Careful::mk(inner, Some(why), text, kept) => Finished::failed(inner, why, kept),
-    }
-}
-
-// # The same program, outside
-// What `main` writes to a terminal or a file: through a buffer, and with an eye on trouble.
-fn writer<W: Attempts>(w: W) → Buffered<Careful<W>> { Buffered::new(Careful::new(w)) }
-
-theorem writer_text<W: Attempts>({ w: W }, { t: Text }, { out: Buffered<Careful<W>> }, adds: out.text = writer(w).text ++ t): out.close.text = w.text ++ t {
-    calc {
-        out.close.text = out.text := Buffered::close_text(out),
-        = (w.text ++ b"") ++ t := adds,
-        = w.text ++ t := by rw(append_nil(w.text)),
-    }
-}
-
-// What a program adds to anything arrives outside: all of it, or a beginning and the trouble.
-theorem writer_adds<W: Attempts>({ w: W }, { t: Text }, { out: Buffered<Careful<W>> }, adds: out.text = writer(w).text ++ t): {
-    let done := out.close;
-    Arrived(done.inner.text, w.text ++ t, done.trouble)
-} {
-    rw(-writer_text(adds));
-    out.close.kept
-}
-
-// So nothing new is said about `greet`.
-theorem greet_arrives<W: Attempts>(w: W, name: Text): {
-    let mut out := writer(w);
-    greet(&mut out, name);
-    let done := out.close;
-    Arrived(done.inner.text, w.text ++ b"Hello, " ++ name ++ b"!\n", done.trouble)
-} { writer_adds(greet_adds(writer(w), name)) }

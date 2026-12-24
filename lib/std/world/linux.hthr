@@ -8,7 +8,7 @@
 //
 // What is assumed about Linux has a name. A theorem says which of them it needs:
 //
-//   Takes      if `write` says that it took `n` bytes, it took the first `n` that it was given
+//   TakesPart  if `write` says that it took `n` bytes, it took the first `n` that it was given
 //   Gives      the bytes that `read` gives are the next ones of the input
 //   Renames    `rename` puts the whole new file in the place of the old one, or does nothing
 //
@@ -157,7 +157,7 @@ fn Took<F>(sent: F → Text, file: F, t: Text, got: Pair<Answer<u64>, F>) → So
 
 // Assumed of Linux: if it says that it took `n` bytes, it took the first `n`. Otherwise it
 // took nothing.
-class Takes<F: Send> {
+class TakesPart<F: Send> {
     sent: F → Text,
     took: ∀ file: F, ∀ t: Text, Took(sent, file, t, F.send(file, t)),
 }
@@ -171,16 +171,15 @@ namespace File {
     }
 
     // All of `t`. Linux may take less than it is given, and then it is given the rest.
-    fn send_all<F: Send>(file: &mut F, t: Text) → Option<Error> decreases len(t) {
-        if t = b"" { None } else {
-            match send_some(&mut file, t) {
-                Ok(n) => if some: 0 < n && n.toNat() <= len(t) {
-                    have shorter: len(drop(t, n.toNat())) < len(t) := drop_shorter(t, n, some);
-                    send_all(&mut file, drop(t, n.toNat()))
-                } else { Some(Error::impossible) },
-                Err(why) => Some(why),
-            }
+    fn send_all<F: Send>(file: &mut F, t: Text) → Result<Unit, Error> decreases len(t) {
+        if t = b"" {
+            return Ok(());
         }
+        let n := send_some(&mut file, t)?;
+        if some: 0 < n && n.toNat() <= len(t) {
+            have shorter: len(drop(t, n.toNat())) < len(t) := drop_shorter(t, n, some);
+            send_all(&mut file, drop(t, n.toNat()))
+        } else { Err(Error::impossible) }
     }
 }
 
@@ -206,13 +205,13 @@ theorem asks_once<F>({ sent: F → Text }, { file: F }, { t: Text }, got: Pair<A
     }
 }
 
-theorem File::sends_some<F: Takes>(file: F, t: Text): Asked(F.sent, t, file, File::send_some(file, t)) {
+theorem File::sends_some<F: TakesPart>(file: F, t: Text): Asked(F.sent, t, file, File::send_some(file, t)) {
     rw(File::send_some);
     insist_rule(F.signals, λ file => F.send(file, t), λ file => F.less(file, t), Asked(F.sent, t), λ file => asks_once(F.send(file, t), F.took(file, t)), file)
 }
 
-theorem File::sends_all<F: Takes>(t: Text, file: F): Arrived(F.sent((File::send_all(file, t)).snd), F.sent(file) ++ t, (File::send_all(file, t)).fst) {
-    measure_induction(λ(t: Text) => len(t), λ t => ∀ file: F, Arrived(F.sent((File::send_all(file, t)).snd), F.sent(file) ++ t, (File::send_all(file, t)).fst), λ t shorter file => {
+theorem File::sends_all<F: TakesPart>(t: Text, file: F): Told(F.sent((File::send_all(file, t)).snd), F.sent(file) ++ t, (File::send_all(file, t)).fst) {
+    measure_induction(λ(t: Text) => len(t), λ t => ∀ file: F, Told(F.sent((File::send_all(file, t)).snd), F.sent(file) ++ t, (File::send_all(file, t)).fst), λ t shorter file => {
         have asked := File::sends_some(file, t);
         rw(File::send_all);
         if empty: t = b"" {
@@ -248,16 +247,17 @@ theorem File::sends_all<F: Takes>(t: Text, file: F): Arrived(F.sent((File::send_
     }, Succ(len(t)), t, below_next(len(t)), file)
 }
 
-instance<F: Send> Attempt<File<F>> {
-    attempt := λ file t => {
-        let (trouble, raw) := File::send_all(file.raw, t);
-        (trouble, File { raw: raw })
+instance<F: Send> Write<File<F>> {
+    write := λ file t => {
+        let (answer, raw) := File::send_all(file.raw, t);
+        (answer, File { raw: raw })
     }
 }
 
-instance<F: Takes> Attempts<File<F>> {
+instance<F: TakesPart> Writes<File<F>> {
     text := λ file => F.sent(file.raw),
-    arrives := λ file t => File::sends_all(t, file.raw)
+    adds := λ file t => File::sends_all(t, file.raw),
+    nothing := λ _ => Refl()
 }
 
 // # Reading
@@ -399,7 +399,7 @@ fn Received::Smaller<F>(size: F → Nat, file: F, got: Pair<Answer<Text>, F>) �
 
 // A terminal is one file for both. What one reads from it isn't what one wrote, and `size` is
 // more than the number of bytes that still come in this run.
-class Talk<F: Takes + Receive> {
+class Talk<F: TakesPart + Receive> {
     apart: ∀ file: F, F.sent((F.receive(file)).snd) = F.sent(file),
     size: F → Nat,
     smaller: ∀ file: F, Received::Smaller(size, file, F.receive(file)),
@@ -508,13 +508,22 @@ fn Folder::got<D, F>(self: &mut Folder<D>, answer: Pair<Result<F, Error>, D>) �
     File::of(answer.fst)
 }
 
-fn Folder::open<F, D: Open<F>>(self: &mut Folder<D>, name: Text) → Result<File<F>, Error> { self.got(insist(D.signals, λ disk => D.open(disk, name), λ disk => D.less(disk, name), self.raw)) }
+fn Folder::open_raw<F, D: Open<F>>(self: &mut Folder<D>, name: Text) → Result<File<F>, Error> { self.got(insist(D.signals, λ disk => D.open(disk, name), λ disk => D.less(disk, name), self.raw)) }
 
-fn Folder::close<F, D: Open<F>>(self: &mut Folder<D>, file: File<F>) {
+fn Folder::open<F, D: Open<F>>(self: &mut Folder<D>, name: Text) → Result<Input<File<F>>, Error> {
+    let file := self.open_raw(name)?;
+    Ok(Input::new(file))
+}
+
+fn Folder::close_raw<F, D: Open<F>>(self: &mut Folder<D>, file: File<F>) {
     self.raw.close(file.raw);
 }
 
-instance<F, D: Open<F>> Files<Folder<D>, File<F>> {
+fn Folder::close<F, D: Open<F>>(self: &mut Folder<D>, file: Input<File<F>>) {
+    self.close_raw(file.inner);
+}
+
+instance<F, D: Open<F>> Files<Folder<D>, Input<File<F>>> {
     open := Folder::open,
     close := Folder::close
 }
@@ -532,15 +541,16 @@ class Rename<D: Type, F: Type> {
     less: ∀ disk: D, ∀ name: Text, Answer::Less(signals, disk, create(disk, name)),
 }
 
-fn Answer::trouble<A>(self: Answer<A>) → Option<Error> {
+// For a call that isn't made again after a signal.
+fn Answer::once<A>(self: Answer<A>) → Result<Unit, Error> {
     match self {
-        Answer::did(_) => None,
-        Answer::interrupted => Some(Error { number: 4 }),
-        Answer::failed(why) => Some(why),
+        Answer::did(_) => Ok(()),
+        Answer::interrupted => Err(Error { number: 4 }),
+        Answer::failed(why) => Err(why),
     }
 }
 
-fn Created<D, F: Takes>(held: D → Text → List<Text>, disk: D, got: Pair<Answer<F>, D>) → Sort {
+fn Created<D, F: TakesPart>(held: D → Text → List<Text>, disk: D, got: Pair<Answer<F>, D>) → Sort {
     (∀ other: Text, held(got.snd, other) = held(disk, other)) ∧ match got.fst {
         Answer::did(file) => F.sent(file) = b"",
         _ => Unit,
@@ -549,7 +559,7 @@ fn Created<D, F: Takes>(held: D → Text → List<Text>, disk: D, got: Pair<Answ
 
 // Assumed of Linux: `rename` gives a name the new file at once, or leaves the old one, and
 // nothing else changes what a name holds. So nobody else may write to these names.
-class Renames<D: Rename<F>, F: Takes> {
+class Renames<D: Rename<F>, F: TakesPart> {
     held: D → Text → List<Text>,
     created: ∀ disk: D, ∀ name: Text, Created(held, disk, D.create(disk, name)),
     synced: ∀ disk: D, ∀ file: F, ∀ other: Text, held((D.sync(disk, file)).snd, other) = held(disk, other),
@@ -557,7 +567,7 @@ class Renames<D: Rename<F>, F: Takes> {
     renamed: ∀ disk: D, ∀ file: F, ∀ name: Text, {
         let mut after := disk;
         let answer := D.rename(&mut after, file, name);
-        Placed(held(disk, name), held(after, name), F.sent(file), answer.trouble)
+        Placed(held(disk, name), held(after, name), F.sent(file), answer.once)
     },
     beside: ∀ disk: D, ∀ file: F, ∀ name, other: Text, ¬(other = name) → held((D.rename(disk, file, name)).snd, other) = held(disk, other),
 }
@@ -571,13 +581,13 @@ namespace Folder {
 
     // The text is on the disk before the name stands for it. Otherwise the name could hold
     // nothing after the power failed.
-    fn place<F, D: Rename<F>>(self: &mut Folder<D>, draft: File<F>, name: Text) → Option<Error> {
-        match self.raw.sync(draft.raw).trouble {
-            Some(why) => {
+    fn place<F, D: Rename<F>>(self: &mut Folder<D>, draft: File<F>, name: Text) → Result<Unit, Error> {
+        match self.raw.sync(draft.raw).once {
+            Err(why) => {
                 self.raw.remove(draft.raw);
-                Some(why)
+                Err(why)
             },
-            None => self.raw.rename(draft.raw, name).trouble,
+            Ok(_) => self.raw.rename(draft.raw, name).once,
         }
     }
 }
@@ -588,14 +598,14 @@ instance<F, D: Rename<F>> Drafts<Folder<D>, File<F>> {
     discard := Folder::discard
 }
 
-fn Made<D, F: Takes>(held: D → Text → List<Text>, disk: D, got: Pair<Result<F, Error>, D>) → Sort {
+fn Made<D, F: TakesPart>(held: D → Text → List<Text>, disk: D, got: Pair<Result<F, Error>, D>) → Sort {
     (∀ other: Text, held(got.snd, other) = held(disk, other)) ∧ match got.fst {
         Ok(file) => F.sent(file) = b"",
         Err(_) => Unit,
     }
 }
 
-theorem Folder::makes<F: Takes, D: Renames<F>>(disk: D, name: Text): Made(D.held, disk, insist(D.signals, λ disk => D.create(disk, name), λ disk => D.less(disk, name), disk)) {
+theorem Folder::makes<F: TakesPart, D: Renames<F>>(disk: D, name: Text): Made(D.held, disk, insist(D.signals, λ disk => D.create(disk, name), λ disk => D.less(disk, name), disk)) {
     insist_rule(D.signals, λ disk => D.create(disk, name), _, Made(D.held), λ disk => {
         have created := D.created(disk, name);
         match D.create(disk, name) {
@@ -612,7 +622,7 @@ theorem Folder::makes<F: Takes, D: Renames<F>>(disk: D, name: Text): Made(D.held
     }, disk)
 }
 
-theorem Folder::starts_empty<F: Takes, D: Renames<F>>(disk: Folder<D>, name: Text): Fresh((Folder::draft(disk, name)).fst) {
+theorem Folder::starts_empty<F: TakesPart, D: Renames<F>>(disk: Folder<D>, name: Text): Fresh((Folder::draft(disk, name)).fst) {
     let ⟨_, empty⟩ := Folder::makes(disk.raw, name);
     rw(Folder::draft, Folder::got, File::of);
     match insist(D.signals, λ disk => D.create(disk, name), λ disk => D.less(disk, name), disk.raw) {
@@ -623,20 +633,20 @@ theorem Folder::starts_empty<F: Takes, D: Renames<F>>(disk: Folder<D>, name: Tex
     }
 }
 
-theorem Folder::places<F: Takes, D: Renames<F>>(disk: Folder<D>, draft: File<F>, name: Text): {
+theorem Folder::places<F: TakesPart, D: Renames<F>>(disk: Folder<D>, draft: File<F>, name: Text): {
     let mut after := disk;
-    let trouble := Folder::place(&mut after, draft, name);
-    Placed(D.held(disk.raw, name), D.held(after.raw, name), F.sent(draft.raw), trouble)
+    let placed := Folder::place(&mut after, draft, name);
+    Placed(D.held(disk.raw, name), D.held(after.raw, name), F.sent(draft.raw), placed)
 } {
     have synced := D.synced(disk.raw, draft.raw, name);
     rw(Folder::place);
     match D.sync(disk.raw, draft.raw) {
-        (answer, after) => match answer.trouble {
-            Some(_) => {
+        (answer, after) => match answer.once {
+            Err(_) => {
                 rw(D.removed(after, draft.raw, name));
                 Inl(synced)
             },
-            None => {
+            Ok(_) => {
                 let renamed := D.renamed(after, draft.raw, name);
                 rw(synced) in renamed;
                 renamed
@@ -645,18 +655,18 @@ theorem Folder::places<F: Takes, D: Renames<F>>(disk: Folder<D>, draft: File<F>,
     }
 }
 
-theorem Folder::leaves_others<F: Takes, D: Renames<F>>(disk: Folder<D>, draft: File<F>, name, other: Text, apart: ¬(other = name)): D.held((Folder::place(disk, draft, name)).snd.raw, other) = D.held(disk.raw, other) {
+theorem Folder::leaves_others<F: TakesPart, D: Renames<F>>(disk: Folder<D>, draft: File<F>, name, other: Text, apart: ¬(other = name)): D.held((Folder::place(disk, draft, name)).snd.raw, other) = D.held(disk.raw, other) {
     have synced := D.synced(disk.raw, draft.raw, other);
     rw(Folder::place);
     match D.sync(disk.raw, draft.raw) {
-        (answer, after) => match answer.trouble {
-            Some(_) => chain(D.removed(after, draft.raw, other), synced),
-            None => chain(D.beside(after, draft.raw, name, other, apart), synced),
+        (answer, after) => match answer.once {
+            Err(_) => chain(D.removed(after, draft.raw, other), synced),
+            Ok(_) => chain(D.beside(after, draft.raw, name, other, apart), synced),
         },
     }
 }
 
-instance<F: Takes, D: Renames<F>> Safe<Folder<D>, File<F>> {
+instance<F: TakesPart, D: Renames<F>> Safe<Folder<D>, File<F>> {
     held := λ disk name => D.held(disk.raw, name),
     fresh := Folder::starts_empty,
     drafted := λ disk name other => {

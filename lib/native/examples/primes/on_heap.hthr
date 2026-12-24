@@ -59,7 +59,7 @@ fn new16(mem: List<u64>, long: len(mem) = words) → Pages(16) { Pages::new(mem,
 fn main_until(mem: List<u64>, long: len(mem) = words, out: &mut Output, errors: &mut Errors, limit: u64) → u8 {
     let mut h := new16(mem, long);
     if print_primes_on(16, &mut h, &mut out, limit) { 0 } else {
-        let _ := errors.write(b"out of memory\n");
+        let _ := errors.call(b"out of memory\n");
         71
     }
 }

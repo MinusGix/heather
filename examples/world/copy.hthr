@@ -5,86 +5,99 @@ import std::world::pretend;
 import std::core::result;
 import std::tactic::ground;
 
-// Writes the draft, and says what went wrong.
-fn fill<R: Fetch, F: Attempts>(draft: F, from: &mut R) → Pair<F, Option<Error>> {
-    let mut input := Input::new(from);
-    let mut out := writer(draft);
-    copy(&mut input, &mut out);
-    from := input.inner;
-    let trouble := input.trouble;
-    match out.close.finish {
-        complete(draft, _) => (draft, trouble),
-        failed(draft, why, _) => (draft, Some(why)),
-    }
+// Writes the draft. It is only good if all could be read, and all of that is out of the buffer.
+fn fill<R: Read, F: Write>(draft: &mut F, from: &mut R) → Result<Unit, Error> {
+    let mut out := Buffered::new(draft);
+    let copied := copy(&mut from, &mut out);
+    let (closed, inner) := out.close;
+    draft := inner;
+    copied.map_err(CopyError::why)?;
+    closed
 }
 
-fn copy_to<R: Fetch, F: Attempts, D: Drafts<F>>(from: &mut R, disk: &mut D, name: Text) → Option<Error> {
-    match disk.draft(name) {
-        Err(why) => Some(why),
-        Ok(draft) => match fill(draft, &mut from) {
-            (draft, None) => disk.place(draft, name),
-            (draft, Some(why)) => {
-                disk.discard(draft);
-                Some(why)
-            },
+fn copy_to<R: Read, F: Write, D: Drafts<F>>(from: &mut R, disk: &mut D, name: Text) → Result<Unit, Error> {
+    let mut draft := disk.draft(name)?;
+    match fill(&mut draft, &mut from) {
+        Ok(_) => disk.place(draft, name),
+        Err(why) => {
+            disk.discard(draft);
+            Err(why)
         },
     }
 }
 
 theorem copied: {
     let mut disk := Disk { files: [(b"notes", b"old")] };
-    let mut from := b"new text";
-    let trouble := copy_to(&mut from, &mut disk, b"notes");
-    trouble = None
+    let mut from := [Ok(b"new "), Ok(b"text")];
+    let answer := copy_to(&mut from, &mut disk, b"notes");
+    answer = Ok(())
         ∧ disk.held(b"notes") = [b"new text", b"old"]
 } { ⟨Refl(), Refl()⟩ }
 
-// If nothing is said to be wrong, all of the text is in the draft.
-theorem fill_whole<R: Fetches, F: Attempts>(draft: F, from: R, empty: F.text(draft) = b""): {
-    let all := R.rest(from);
-    match fill(draft, &mut from) {
-        (draft, None) => F.text(draft) = all,
-        (_, Some(_)) => Unit,
-    }
+// The file breaks off, so the name keeps what it had.
+theorem half_a_file: {
+    let mut disk := Disk { files: [(b"notes", b"old")] };
+    let mut from := [Ok(b"new "), Err(Error::missing)];
+    let answer := copy_to(&mut from, &mut disk, b"notes");
+    answer = Err(Error::missing)
+        ∧ disk.held(b"notes") = [b"old"]
+} { ⟨Refl(), Refl()⟩ }
+
+// If it says that all is well, all of the text is in the draft.
+theorem fill_whole<R: Read, F: Writes>(draft: F, from: R, empty: F.text(draft) = b""): {
+    let all := (Read::all(from)).fst;
+    let answer := fill(&mut draft, &mut from);
+    answer = Ok(()) → all.trouble = None ∧ F.text(draft) = all.text
 } {
-    let input := Input::new(from);
-    let (_, out) := copy(input, writer(draft));
-    have all: out.close.text = F.text(draft) ++ contents(input) := writer_text(copy_adds(input, writer(draft)));
-    rw(empty) in all;
-    have came := Input::reads(from);
-    rw(fill, copy_drains(input, writer(draft)));
-    match out.close.finish {
-        complete(_, whole) => match (drained(input)).trouble {
-            None => chain(whole, chain(all, came)),
-            Some(_) => (),
+    have tells := copy_tells(from, Buffered::new(draft));
+    rw(fill);
+    match copy(from, Buffered::new(draft)) generalizing (tells) {
+        (copied, (_, out)) => match copied generalizing (tells) {
+            Err(CopyError::reading(_)) => λ no => by ground(no),
+            Err(CopyError::writing(_)) => λ no => by ground(no),
+            Ok(_) => {
+                have given := (Buffered::given(tells.right)).right;
+                match out.close generalizing (given) {
+                    (closed, inner) => λ closed => {
+                        rw(closed) in given;
+                        have told := Given::tells(given);
+                        rw(empty) in told;
+                        ⟨tells.left, told⟩
+                    },
+                }
+            },
         },
-        failed(_, _, _) => (),
     }
 }
 
 // Whoever looks at `name`, before, after or meanwhile, sees a text that it held before or
 // all of the new one.
-theorem copy_to_is_safe<R: Fetches, F: Attempts, D: Safe<F>>(from: R, disk: D, name: Text): {
+theorem copy_to_is_safe<R: Fetches, F: Writes, D: Safe<F>>(from: R, disk: D, name: Text): {
     let was := D.held(disk, name);
-    let all := R.rest(from);
-    let trouble := copy_to(&mut from, &mut disk, name);
-    Placed(was, D.held(disk, name), all, trouble)
+    let mut input := Input::new(from);
+    let answer := copy_to(&mut input, &mut disk, name);
+    Placed(was, D.held(disk, name), R.rest(from), answer)
 } {
     have empty := D.fresh(disk, name);
     have start := D.drafted(disk, name, name);
+    have reads := Input::reads(from);
     rw(copy_to);
-    match D.draft(disk, name) {
-        (made, disk) => match made {
-            Err(_) => by ground(start, Placed),
-            Ok(draft) => {
-                have whole := fill_whole(draft, from, empty);
-                match fill(draft, from) {
-                    ((draft, trouble), _) => match trouble {
-                        None => by ground(D.placed(disk, draft, name), whole, start, Placed),
-                        Some(_) => by ground(D.discarded(disk, draft, name), start, Placed),
-                    }
+    match D.draft(disk, name) generalizing (empty, start) {
+        (Err(_), disk) => Inl(start),
+        (Ok(draft), disk) => {
+            have whole := fill_whole(draft, Input::new(from), empty);
+            match fill(draft, Input::new(from)) generalizing (whole) {
+                (answer, (draft, _)) => match answer generalizing (whole) {
+                    Err(_) => Inl(chain(D.discarded(disk, draft, name), start)),
+                    Ok(_) => {
+                        let ⟨fine, text⟩ := whole(Refl());
+                        rw(Reading::Of, fine) in reads;
+                        have placed := D.placed(disk, draft, name);
+                        rw(start, text, reads) in placed;
+                        placed
+                    },
                 }
-            },
+            }
         },
     }
 }
@@ -92,25 +105,25 @@ theorem copy_to_is_safe<R: Fetches, F: Attempts, D: Safe<F>>(from: R, disk: D, n
 // # On Linux
 // The three assumptions about its calls are all that this needs. How much a call reads or
 // writes at once, where signals come and what fails doesn't matter.
-theorem copy_on_linux<R: Gives, F: Takes, D: Renames<F>>(from: R, disk: D, name: Text): {
+theorem copy_on_linux<R: Gives, F: TakesPart, D: Renames<F>>(from: R, disk: D, name: Text): {
     let mut folder := Folder { raw: disk };
-    let mut file := File { raw: from };
-    let trouble := copy_to(&mut file, &mut folder, name);
-    Placed(D.held(disk, name), D.held(folder.raw, name), R.rest(from), trouble)
+    let mut file := Input::new(File { raw: from });
+    let answer := copy_to(&mut file, &mut folder, name);
+    Placed(D.held(disk, name), D.held(folder.raw, name), R.rest(from), answer)
 } { copy_to_is_safe(File { raw: from }, Folder { raw: disk }, name) }
 
 // `write` gives these answers.
-fn copied_with(answers: List<Answer<u64>>) → Pair<Option<Error>, List<Text>> {
+fn copied_with(answers: List<Answer<u64>>) → Pair<Result<Unit, Error>, List<Text>> {
     let mut folder := Folder { raw: Drawer { disk: Disk { files: [(b"notes", b"old")] }, answers: answers } };
-    let mut from := b"new text";
-    let trouble := copy_to(&mut from, &mut folder, b"notes");
-    (trouble, folder.raw.disk.held(b"notes"))
+    let mut from := Input::new(b"new text");
+    let answer := copy_to(&mut from, &mut folder, b"notes");
+    (answer, folder.raw.disk.held(b"notes"))
 }
 
-theorem in_parts: copied_with([Answer::did(3), Answer::interrupted, Answer::did(1)]) = (None, [b"new text", b"old"]) { Refl() }
+theorem in_parts: copied_with([Answer::did(3), Answer::interrupted, Answer::did(1)]) = (Ok(()), [b"new text", b"old"]) { Refl() }
 
 // The disk is full after three letters. The name still has the old text, and never had `new`.
-theorem disk_full: copied_with([Answer::did(3), Answer::failed(Error::full)]) = (Some(Error::full), [b"old"]) { Refl() }
+theorem disk_full: copied_with([Answer::did(3), Answer::failed(Error::full)]) = (Err(Error::full), [b"old"]) { Refl() }
 
 // # Why not write over the old file?
 // Here the name stands for the file while it is written. So a name has held each of the
@@ -126,12 +139,7 @@ fn Seen::text(file: Seen) → Text {
     }
 }
 
-instance Attempt<Seen> { attempt := λ file new => (None, Seen { held: Cons(file.text ++ new, file.held) }) }
-
-instance Attempts<Seen> {
-    text := Seen::text,
-    arrives := λ _ _ => Refl()
-}
+instance Write<Seen> { write := λ file new => (Ok(()), Seen { held: Cons(file.text ++ new, file.held) }) }
 
 // Opening it for that makes it empty.
 fn Seen::over(old: Text) → Seen { Seen { held: [b"", old] } }
@@ -139,9 +147,10 @@ fn Seen::over(old: Text) → Seen { Seen { held: [b"", old] } }
 // The same program, and the same claim as above. Now it is false: for a while the name holds
 // nothing, and if the machine stops then, both texts are gone.
 theorem writing_over_is_not_safe: ¬(∀ old, new: Text, {
-    let mut from := new;
-    let (file, trouble) := fill(Seen::over(old), &mut from);
-    Placed([old], file.held, new, trouble)
+    let mut from := Input::new(new);
+    let mut file := Seen::over(old);
+    let answer := fill(&mut file, &mut from);
+    Placed([old], file.held, new, answer)
 }) {
     λ safe => {
         have wrong: [b"new", b"", b"old"] = [b"new", b"old"] := safe(b"old", b"new");

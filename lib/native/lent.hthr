@@ -58,9 +58,9 @@ namespace Native {
         Passing::takes(F, [Ty::thing(Sink::lent(k))], |out| (thing(out), ()), _, _, _, |_| Passing::takes(List<BitVec(8)>, [Ty::buffer(Width::w8)], |t| (t, ()), _, _, _, |_| Passing::gives(Pair<u64, F>, _, |r| Inl((r.fst, (thing(r.snd), ()))))))
     }
 
-    fn write::native → Native(Output::write) { NativeCode::mk(sends(Sink::output), passed_on(Sink::output, |out| out.thing), sends_code(Sink::output), |p| Leaves(p, writing(Sink::output)), |p, found, left, out, _, t, _| sends_right(Sink::output, p, found, left, out.thing, t)) }
+    fn write::native → Native(Output::call) { NativeCode::mk(sends(Sink::output), passed_on(Sink::output, |out| out.thing), sends_code(Sink::output), |p| Leaves(p, writing(Sink::output)), |p, found, left, out, _, t, _| sends_right(Sink::output, p, found, left, out.thing, t)) }
 
-    fn write_errors::native → Native(Errors::write) { NativeCode::mk(sends(Sink::errors), passed_on(Sink::errors, |out| out.thing), sends_code(Sink::errors), |p| Leaves(p, writing(Sink::errors)), |p, found, left, out, _, t, _| sends_right(Sink::errors, p, found, left, out.thing, t)) }
+    fn write_errors::native → Native(Errors::call) { NativeCode::mk(sends(Sink::errors), passed_on(Sink::errors, |out| out.thing), sends_code(Sink::errors), |p| Leaves(p, writing(Sink::errors)), |p, found, left, out, _, t, _| sends_right(Sink::errors, p, found, left, out.thing, t)) }
 
     // ## Reading
     // The page goes in, and comes back with what is in it then.

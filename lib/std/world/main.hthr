@@ -11,9 +11,10 @@
 //   disk: &mut D        the files                    `D: Files<F>`, or `D: Drafts<F>`
 //   clock: &mut C       the time                                            `C: Clock`
 //
-// Its answer is the exit status, where 0 means that all went well. What `main` can't see is
-// done here: `out` has a buffer, which is emptied at the end, and if something couldn't be
-// read or written, then the status isn't 0.
+// It returns the exit status, where 0 means that all went well, or an `Err` that it could do nothing
+// about. What `main` can't see is done here: `out` has a buffer, which is emptied at the end, and an
+// `Err` is told on `errors` with the name that the program was started with, as `cat: no space left`.
+// Then the status is 1.
 import self::text;
 import self::error;
 import self::write;
@@ -21,134 +22,137 @@ import self::read;
 import self::terminal;
 import self::console;
 import std::word;
-import std::core::condition;
+import std::core::result;
+import std::core::option_result;
+import std::text::show;
 import std::tactic::bv_decide;
 import std::tactic::ground;
 
-fn worse(status: u8) → u8 { if status = 0 { 1 } else { status } }
-
-// `main` with its arguments, and with the types that it runs with. The third is for all else
-// that it gets, such as `errors` and a disk.
-struct Program<I, O, X> {
-    main: &mut I → &mut O → &mut X → u8,
+// `main` with its arguments, and with the types that it runs with. The last is for all else that it
+// gets, such as a disk.
+struct Program<I, O, E, X> {
+    main: &mut I → &mut O → &mut E → &mut X → Result<u8, Error>,
 }
 
-// `errors` has no buffer, and if that can't be written either, there is nobody left to tell.
-fn run<R: Fetch, W: Attempts, X>(program: Program<Input<R>, Buffered<Careful<W>>, X>, input: R, out: &mut W, others: &mut X) → u8 {
-    let mut input := Input::new(input);
-    let mut writes := writer(out);
-    let status := program.main(&mut input, &mut writes, &mut others);
-    let status := match input.trouble {
-        None => status,
-        Some(_) => worse(status),
+// The status, from what `main` said and whether all that it wrote is out. If `errors` can't be
+// written either, there is nobody left to tell.
+fn ends<E: Write>(name: Text, said: Result<u8, Error>, closed: Result<Unit, Error>, errors: &mut E) → u8 {
+    let answer := match closed {
+        Ok(_) => said,
+        Err(why) => Err(why),
     };
-    match writes.close.finish {
-        complete(file, _) => {
-            out := file;
-            status
-        },
-        failed(file, _, _) => {
-            out := file;
-            worse(status)
+    match answer {
+        Ok(status) => status,
+        Err(why) => {
+            let _ := errors.write(f"{name}: {why}\n");
+            1
         },
     }
 }
 
-theorem worse_is_not_zero(status: u8): ¬(worse(status) = 0) {
-    if h: status = 0 { by bv_decide } else { h }
+fn run<R: Fetch, W: Write, E: Write, X>(program: Program<Input<R>, Buffered<W>, E, X>, name: Text, input: R, out: &mut W, errors: &mut E, others: &mut X) → u8 {
+    let mut from := Input::new(input);
+    let mut writes := Buffered::new(out);
+    let said := program.main(&mut from, &mut writes, &mut errors, &mut others);
+    let (closed, inner) := writes.close;
+    out := inner;
+    ends(name, said, closed, &mut errors)
 }
 
-// What a status of 0 says: `main` said so too, and nothing went wrong while reading or
-// writing. So all that `main` wrote arrived.
-theorem zero_says<R: Fetch, W: Attempts, X>(program: Program<Input<R>, Buffered<Careful<W>>, X>, input: R, out: W, others: X): {
-    let mut from := Input::new(input);
-    let mut writes := writer(out);
-    let mut after := others;
-    let said := program.main(&mut from, &mut writes, &mut after);
-    let status := run(program, input, &mut out, &mut others);
-    status = 0 → said = 0 ∧ from.trouble = None ∧ W.text(out) = writes.close.text
+// **What a status of 0 says:** `main` said so too, and all that it wrote is out.
+theorem ends_zero<E: Write>(name: Text, said: Result<u8, Error>, closed: Result<Unit, Error>, errors: E): (ends(name, said, closed, errors)).fst = 0 ↔ said = Ok(0) ∧ closed = Ok(()) {
+    have not_one: ¬((1: u8) = 0) := λ is => by bv_decide;
+    match closed {
+        Err(_) => ⟨λ zero => absurd_of(zero, not_one), λ both => by ground(both)⟩,
+        Ok(_) => match said {
+            Ok(_) => ⟨λ zero => ⟨by rw(-zero), Refl()⟩, λ both => by ground(both)⟩,
+            Err(_) => ⟨λ zero => absurd_of(zero, not_one), λ both => by ground(both)⟩,
+        },
+    }
+}
+
+// What `main` wrote into the buffer, and whether that is out when the program ends.
+fn Program::gives<R: Fetch, W: Write, E: Write, X>(program: Program<Input<R>, Buffered<W>, E, X>, input: R, out: W, errors: E, others: X, t: Text) → Sort {
+    let (said, (_, (writes, _))) := program.main(Input::new(input), Buffered::new(out), errors, others);
+    said = Ok(0) → Given(Buffered::new(out), t, writes, Ok(()))
+}
+
+// **If the status is 0, `main` said so too, and everything arrived.** `t` is what `main` writes if it says
+// that all went well.
+theorem zero_says<R: Fetch, W: Write, E: Write, X>(program: Program<Input<R>, Buffered<W>, E, X>, name: Text, input: R, out: W, errors: E, others: X, { t: Text }, gives: program.gives(input, out, errors, others, t)): {
+    let was := out;
+    let said := (program.main(Input::new(input), Buffered::new(out), errors, others)).fst;
+    let status := run(program, name, input, &mut out, &mut errors, &mut others);
+    status = 0 → said = Ok(0) ∧ Given(was, t, out, Ok(()))
 } {
+    rw(Program::gives) in gives;
     rw(run);
-    match program.main(Input::new(input), writer(out), others) {
-        (said, rest) => match rest {
-            (from, last) => match last {
-                (writes, _) => {
-                    match writes.close.finish {
-                        failed(_, _, _) => λ zero => absurd_of(zero, worse_is_not_zero(_)),
-                        complete(_, whole) => match from.trouble {
-                            Some(_) => λ zero => absurd_of(zero, worse_is_not_zero(_)),
-                            None => λ zero => ⟨zero, Refl(), whole⟩,
-                        },
-                    }
+    match program.main(Input::new(input), Buffered::new(out), errors, others) generalizing (gives) {
+        (said, (from, (writes, (errors, others)))) => {
+            have passed: (Buffered::close(writes)).fst = Ok(()) → said = Ok(0) → Given(out, t, (Buffered::close(writes)).snd, Ok(())) := λ closed said => {
+                have given := (Buffered::given(gives(said))).right;
+                rw(closed) in given;
+                given
+            };
+            match Buffered::close(writes) generalizing (passed) {
+                (closed, _) => λ zero => {
+                    let ⟨said, closed⟩ := (ends_zero(name, said, closed, errors)).mp(zero);
+                    ⟨said, passed(closed, said)⟩
                 },
-            },
+            }
         },
     }
 }
 
-// If `main` read all of its input too, and wrote what `makes` makes of that, then what
-// arrives is what it makes of all that there was to read.
-theorem zero_means_all<R: Fetches, W: Attempts, X>(program: Program<Input<R>, Buffered<Careful<W>>, X>, makes: Text → Text, input: R, out: W, others: X, ran: {
-    let mut from := Input::new(input);
-    let mut writes := writer(out);
-    let mut after := others;
-    let said := program.main(&mut from, &mut writes, &mut after);
-    said = 0 → from = drained(Input::new(input)) ∧ writes.text = (writer(out)).text ++ makes(contents(Input::new(input)))
-}): {
-    let was := W.text(out);
-    let status := run(program, input, &mut out, &mut others);
-    status = 0 → W.text(out) = was ++ makes(R.rest(input))
-} {
-    λ zero => {
-        let ⟨said, fine, arrived⟩ := zero_says(program, input, out, others, zero);
-        let ⟨read, wrote⟩ := ran(said);
-        rw(read) in fine;
-        rw(-Input::reads_all(input, fine));
-        chain(arrived, writer_text(wrote))
+// **And if there is room for everything, it is 0.**
+theorem zero_if<R: Fetch, W: Write, E: Write, X>(program: Program<Input<R>, Buffered<W>, E, X>, name: Text, input: R, out: W, errors: E, others: X, { t: Text }, gives: program.gives(input, out, errors, others, t), fine: (program.main(Input::new(input), Buffered::new(out), errors, others)).fst = Ok(0), room: Takes(out, t)): (run(program, name, input, out, errors, others)).fst = 0 {
+    rw(Program::gives) in gives;
+    rw(run);
+    match program.main(Input::new(input), Buffered::new(out), errors, others) generalizing (gives, fine) {
+        (said, (from, (writes, (errors, others)))) => {
+            have given := (Buffered::given(gives(fine))).right;
+            have closed: (Buffered::close(writes)).fst = Ok(()) := Given::works(given, room);
+            match Buffered::close(writes) generalizing (closed) {
+                (answer, _) => (ends_zero(name, said, answer, errors)).mpr(⟨fine, closed⟩),
+            }
+        },
     }
 }
 
 // # At a terminal
 // The same for a `main` that talks with someone.
-struct Conversation<T, X> {
-    main: &mut T → &mut X → u8,
+struct Conversation<T, E, X> {
+    main: &mut T → &mut E → &mut X → Result<u8, Error>,
 }
 
-fn talk<F: TwoWay, X>(program: Conversation<Console<F>, X>, file: &mut F, others: &mut X) → u8 {
+fn talk<F: TwoWay, E: Write, X>(program: Conversation<Console<F>, E, X>, name: Text, file: &mut F, errors: &mut E, others: &mut X) → u8 {
     let mut terminal := Console::new(file);
-    let status := program.main(&mut terminal, &mut others);
-    let status := match terminal.trouble {
-        None => status,
-        Some(_) => worse(status),
-    };
-    match terminal.finish {
-        complete(after, _) => {
-            file := after;
-            status
-        },
-        failed(after, _, _) => {
-            file := after;
-            worse(status)
-        },
-    }
+    let said := program.main(&mut terminal, &mut errors, &mut others);
+    let (closed, after) := terminal.close;
+    file := after;
+    ends(name, said, closed, &mut errors)
 }
 
 // If the status is 0, then all that `main` said is on the screen.
-theorem talk_says<F: TwoWay, X>(program: Conversation<Console<F>, X>, file: F, others: X): {
+theorem talk_says<F: TwoWay, E: Write, X>(program: Conversation<Console<F>, E, X>, name: Text, file: F, errors: E, others: X): {
     let mut terminal := Console::new(file);
+    let mut told := errors;
     let mut after := others;
-    let said := program.main(&mut terminal, &mut after);
-    let status := talk(program, &mut file, &mut others);
-    status = 0 → said = 0 ∧ terminal.trouble = None ∧ F.text(file) = on_screen(terminal.said)
+    let said := program.main(&mut terminal, &mut told, &mut after);
+    let status := talk(program, name, &mut file, &mut errors, &mut others);
+    status = 0 → said = Ok(0) ∧ F.text(file) = on_screen(terminal.screen.said)
 } {
     rw(talk);
-    match program.main(Console::new(file), others) {
-        (said, (terminal, _)) => match terminal.finish {
-            failed(_, _, _) => λ zero => absurd_of(zero, worse_is_not_zero(_)),
-            complete(_, whole) => match terminal.trouble {
-                Some(_) => λ zero => absurd_of(zero, worse_is_not_zero(_)),
-                None => λ zero => ⟨zero, Refl(), whole⟩,
-            },
+    match program.main(Console::new(file), errors, others) {
+        (said, (terminal, (errors, _))) => {
+            have told := Console::close_tells(terminal);
+            match Console::close(terminal) generalizing (told) {
+                (closed, after) => λ zero => {
+                    let ⟨said, closed⟩ := (ends_zero(name, said, closed, errors)).mp(zero);
+                    rw(closed) in told;
+                    ⟨said, told⟩
+                },
+            }
         },
     }
 }

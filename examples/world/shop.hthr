@@ -1,30 +1,41 @@
 // A shop on a terminal: each line is an order, and is confirmed. An order is in the log
 // before it is confirmed, so none is lost if the machine stops.
 import std::world;
-import std::core::loop;
+import std::world::pretend;
+import std::core::result;
 import std::core::source;
 import std::tactic::ground;
 
-fn confirm<L: Write, W: Write>(shop: &mut Logged<L, W>, order: Text) {
-    shop.note(order);
-    shop.write(f"Thank you for {order}");
+fn confirm<L: Write, W: Write>(shop: &mut Logged<L, W>, order: Text) → Result<Unit, Error> {
+    shop.note(order)?;
+    shop.write(f"Thank you for {order}")
 }
 
-fn serve<R: Read, L: Write, W: Write>(orders: &mut R, shop: &mut Logged<L, W>) {
-    let mut each := Lines::new(orders);
-    for order in &mut each {
-        confirm(&mut shop, order);
+fn serve<R: Read, L: Write, W: Write>(orders: &mut R, shop: &mut Logged<L, W>) → Result<Unit, Error> {
+    for order in &mut orders {
+        confirm(&mut shop, order?)?;
     }
-    orders := each.inner;
+    Ok(())
 }
 
 theorem two_orders: {
-    let mut orders := [b"tea\nca", b"ke\n"];
+    let mut orders := Lines::new([Ok(b"tea\nca"), Ok(b"ke\n")]);
     let mut shop := Logged::new(b"", b"");
-    serve(&mut orders, &mut shop);
-    shop.log = b"tea\ncake\n"
+    let answer := serve(&mut orders, &mut shop);
+    answer = Ok(())
+        ∧ shop.log = b"tea\ncake\n"
         ∧ shop.out = b"Thank you for tea\nThank you for cake\n"
-} { ⟨Refl(), Refl()⟩ }
+} { ⟨Refl(), Refl(), Refl()⟩ }
+
+// The disk with the log is full. So the second order isn't confirmed, and nobody waits for a cake.
+theorem log_is_full: {
+    let mut orders := Lines::new([Ok(b"tea\ncake\n")]);
+    let mut shop := Logged::new(File { raw: Takers::new([Answer::did(4), Answer::failed(Error::full)]) }, b"");
+    let answer := serve(&mut orders, &mut shop);
+    answer = Err(Error::full)
+        ∧ shop.log.raw.sent = b"tea\n"
+        ∧ shop.out = b"Thank you for tea\n"
+} { ⟨Refl(), Refl(), Refl()⟩ }
 
 // # Nothing is confirmed that isn't in the log
 fn has(did: Did, order: List<Did>) → Sort {
@@ -45,8 +56,42 @@ fn Honest(order: List<Did>) → Sort {
     }
 }
 
-theorem confirm_careful<L: Write, W: Write>(shop: Logged<L, W>, order: Text, h: Honest(shop.order)): Honest((confirm(shop, order)).order) { ⟨⟨order, Refl(), Inl(Refl())⟩, h⟩ }
+// Also if one of the two writes didn't work.
+theorem confirm_careful<L: Write, W: Write>(shop: Logged<L, W>, order: Text, h: Honest(shop.order)): Honest((confirm(shop, order)).snd.order) {
+    rw(confirm, Logged::note);
+    match L.write(shop.log, order) {
+        (Err(_), _) => h,
+        (Ok(_), _) => ⟨⟨order, Refl(), Inl(Refl())⟩, h⟩,
+    }
+}
 
-theorem serve_careful<R: Read, L: Write, W: Write>(orders: R, log: L, out: W): Honest((serve(orders, Logged::new(log, out))).snd.order) {
-    Loop::each_rule(serve::loop, Refl(), λ _ shop => Honest(shop.order), λ order _ shop h => confirm_careful(shop, order, h), coming(Lines::new(orders)), Logged::new(log, out), ())
+theorem serve_next<R: Read, L: Write, W: Write>(orders: R, shop: Logged<L, W>): serve(orders, shop) = match R.next(orders) {
+    (None, orders) => (Ok(()), (orders, shop)),
+    (Some(order), orders) => match order {
+        Err(why) => (Err(why), (orders, shop)),
+        Ok(order) => match confirm(shop, order) {
+            (Ok(_), shop) => serve(orders, shop),
+            (Err(why), shop) => (Err(why), (orders, shop)),
+        },
+    },
+} { by ground(serve, Source::round(serve::loop<R, L, W>, Refl(), orders, (orders, shop))) }
+
+theorem serve_careful<R: Read, L: Write, W: Write>(orders: R, log: L, out: W): Honest((serve(orders, Logged::new(log, out))).snd.snd.order) {
+    let Careful := λ(orders: R) => ∀ shop: Logged<L, W>, Honest(shop.order) → Honest((serve(orders, shop)).snd.snd.order);
+    (Read::induct(Careful, λ orders later shop h => {
+        rw(serve_next(orders, shop));
+        match R.next(orders) generalizing (later) {
+            (None, _) => h,
+            (Some(order), _) => match order {
+                Err(_) => h,
+                Ok(order) => {
+                    have careful := confirm_careful(shop, order, h);
+                    match confirm(shop, order) generalizing (careful) {
+                        (Err(_), _) => careful,
+                        (Ok(_), shop) => later(shop, careful),
+                    }
+                },
+            },
+        }
+    }, orders))(Logged::new(log, out), ())
 }
