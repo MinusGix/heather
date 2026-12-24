@@ -201,7 +201,7 @@ namespace Cat {
             },
             (Err(why), disk) => Refl()
         };
-        chain(one_step<File<OpenFile>, Folder<Shelf>, Pen, Pen>(disk, name, out, errors), all(Folder::open_raw(disk, name)))
+        one_step<File<OpenFile>, Folder<Shelf>, Pen, Pen>(disk, name, out, errors).trans(all(Folder::open_raw(disk, name)))
     }
 
     theorem behind_is(o: Opens, before: List<Linux::Request>, files: Nat → List<Linux::Reply>, count: Nat, asked: Nat → List<Linux::Request>, name: Text, out, errors: Pen): behind(name, out, errors, lent(Shelf::opened(o, before, files, count, asked))) = after(o, before, files, count, asked, name, out, errors) {
@@ -220,7 +220,7 @@ namespace Cat {
     theorem one_is(answers: List<Linux::Reply>, before: List<Linux::Request>, files: Nat → List<Linux::Reply>, count: Nat, asked: Nat → List<Linux::Request>, name: Text, out, errors: Pen): one(shelf(answers, before, files, count, asked), name, out, errors) = after(Opens::of(name, answers), before, files, count, asked, name, out, errors) {
         have opens: Folder::open_raw(shelf(answers, before, files, count, asked), name) = lent(Shelf::opened(Opens::of(name, answers), before, files, count, asked)) := map_eq(lent, _, _, Shelf::opens(name, answers, before, files, count, asked));
         have first: one(shelf(answers, before, files, count, asked), name, out, errors) = behind(name, out, errors, Folder::open_raw(shelf(answers, before, files, count, asked), name)) := one_opens(shelf(answers, before, files, count, asked), name, out, errors);
-        chain(first, chain(map_eq(behind(name, out, errors), _, _, opens), behind_is(Opens::of(name, answers), before, files, count, asked, name, out, errors)))
+        first.trans(map_eq(behind(name, out, errors), _, _, opens).trans(behind_is(Opens::of(name, answers), before, files, count, asked, name, out, errors)))
     }
 
     // # All names
@@ -238,7 +238,7 @@ namespace Cat {
     theorem looking_on(a: Asked, o: Opens, l: Left, i: About): (a.with_all(Left::looking(o, l)))(i) = ((Asked { disk: a.disk ++ o.asks, out: a.out, errors: a.errors, file: a.file }).with_all(l))(i) {
         match i {
             process => Refl(),
-            disk => flip(append_assoc(a.disk, o.asks, l.disk)),
+            disk => append_assoc(a.disk, o.asks, l.disk),
             clock => Refl(),
             file(_) => Refl()
         }
@@ -252,7 +252,7 @@ namespace Cat {
             file(n) => match n {
                 0 => Refl(),
                 1 => Refl(),
-                2 => flip(append_assoc(a.errors, s.errors.asks_all(complaint(name, trouble)), l.errors)),
+                2 => append_assoc(a.errors, s.errors.asks_all(complaint(name, trouble)), l.errors),
                 Succ(Succ(Succ(_))) => Refl()
             }
         }
@@ -263,9 +263,9 @@ namespace Cat {
     theorem part_on(before, asks: List<Linux::Request>, later: Nat → List<Linux::Request>, j, count: Nat, none: later(count) = Nil): before ++ (if beq(j, count) { asks } else { later(j) }) = (before ++ part(j, count, asks)) ++ later(j) {
         match here: beq(j, count) {
             true => {
-                have none: later(j) = Nil := chain(map_eq(later, _, _, same_sound(j, count, here)), none);
+                have none: later(j) = Nil := map_eq(later, _, _, same_sound(j, count, here)).trans(none);
                 rw(none);
-                flip(append_nil(_))
+                append_nil(_)
             },
             false => {
                 rw(append_nil(before));
@@ -281,7 +281,7 @@ namespace Cat {
             clock => Refl(),
             file(n) => match n {
                 0 => Refl(),
-                1 => flip(append_assoc(a.out, s.out.asks_all(r.pieces), l.out)),
+                1 => append_assoc(a.out, s.out.asks_all(r.pieces), l.out),
                 2 => Refl(),
                 Succ(Succ(Succ(j))) => part_on(a.file(j), r.asks ++ [Linux::Request::close(number)], l.file, j, s.count, none)
             }
@@ -326,9 +326,9 @@ namespace Cat {
                     let more := left(files, names)((s.looked(o)).told(name, Some(why)));
                     let ts := complaint(name, Some(why));
                     have wrote := Told::writes_all(errors, ts);
-                    have plan := chain(looking_on(a, o, Left::telling(s.looked(o), name, Some(why), more), i), telling_on(Asked { disk: before ++ asks, out: a.out, errors: a.errors, file: a.file }, s.looked(o), name, Some(why), more, i));
+                    have plan := looking_on(a, o, Left::telling(s.looked(o), name, Some(why), more), i).trans(telling_on(Asked { disk: before ++ asks, out: a.out, errors: a.errors, file: a.file }, s.looked(o), name, Some(why), more, i));
                     have does: ends(count, rest, before ++ asks, asked, Told::state(out), Told::calls(out), Told::state(Told::write_all(errors, ts)), Told::calls(Told::write_all(errors, ts)), true) = ends(count, rest, before ++ asks, asked, Told::state(out), Told::calls(out), (Told::state(errors)).after_all(ts), Told::calls(errors) ++ (Told::state(errors)).asks_all(ts), true) := by rw(wrote.sink, wrote.asked);
-                    chain(does, flip(plan))
+                    Eq::trans(does, plan)
                 },
                 Ok(number) => {
                     let o := Opens { asks: asks, got: Ok(number), left: rest };
@@ -344,15 +344,15 @@ namespace Cat {
                     have said := Told::writes_all(errors, ts);
                     let close := [Linux::Request::close(number)];
                     have none: more.file(count) = Nil := left_none(files, names, s3, count, le_refl(Succ(count)));
-                    have plan := chain(looking_on(a, o, Left::showing(s1, number, r, Left::telling(s2, name, r.trouble, more)), i), chain(showing_on(Asked { disk: before ++ asks, out: a.out, errors: a.errors, file: a.file }, s1, number, r, Left::telling(s2, name, r.trouble, more), none, i), telling_on(Asked { disk: before ++ asks, out: a.out ++ s1.out.asks_all(r.pieces), errors: a.errors, file: λ j => a.file(j) ++ part(j, count, r.asks ++ close) }, s2, name, r.trouble, more, i)));
+                    have plan := looking_on(a, o, Left::showing(s1, number, r, Left::telling(s2, name, r.trouble, more)), i).trans(showing_on(Asked { disk: before ++ asks, out: a.out, errors: a.errors, file: a.file }, s1, number, r, Left::telling(s2, name, r.trouble, more), none, i).trans(telling_on(Asked { disk: before ++ asks, out: a.out ++ s1.out.asks_all(r.pieces), errors: a.errors, file: λ j => a.file(j) ++ part(j, count, r.asks ++ close) }, s2, name, r.trouble, more, i)));
                     let made := λ(pieces: List<Text>, trouble: Option<Error>, file: List<Linux::Request>, number: Bits(64), place: Nat, bad: Bool) => ends(Succ(count), rest, before ++ asks, λ j => asked(j) ++ part(j, place, file ++ [Linux::Request::close(number)]), Told::state(Told::write_all(out, pieces)), Told::calls(Told::write_all(out, pieces)), Told::state(Told::write_all(errors, complaint(name, trouble))), Told::calls(Told::write_all(errors, complaint(name, trouble))), bad);
                     let last := read.snd;
                     have asks': last.inner.raw.input.thing.asked = r.asks := came.asked;
                     let bad := ! (if ! (! troubled(last.trouble, false)) { false } else { fine });
                     let raw := last.inner.raw;
-                    have does: made(read.fst, last.trouble, raw.input.thing.asked, raw.input.number, raw.place, bad) = made(r.pieces, r.trouble, r.asks, number, count, troubled(r.trouble, ! fine)) := same_six(made, came.pieces, came.trouble, asks', came.number, came.place, chain(bad_is(last.trouble, fine), map_eq(λ(t: Option<Error>) => troubled(t, ! fine), _, _, came.trouble)));
+                    have does: made(read.fst, last.trouble, raw.input.thing.asked, raw.input.number, raw.place, bad) = made(r.pieces, r.trouble, r.asks, number, count, troubled(r.trouble, ! fine)) := same_six(made, came.pieces, came.trouble, asks', came.number, came.place, bad_is(last.trouble, fine).trans(map_eq(λ(t: Option<Error>) => troubled(t, ! fine), _, _, came.trouble)));
                     have writes := same_four(λ(to: Sink, wrote: List<Linux::Request>, says: Sink, told: List<Linux::Request>) => ends(Succ(count), rest, before ++ asks, λ j => asked(j) ++ part(j, count, r.asks ++ close), to, wrote, says, told, troubled(r.trouble, ! fine)), shown.sink, shown.asked, said.sink, said.asked);
-                    chain(does, chain(writes, flip(plan)))
+                    Eq::trans(does, Eq::trans(writes, plan))
                 }
             }
         }
@@ -431,13 +431,13 @@ namespace Cat {
     theorem end_is(fine: Bool, disk: Shelf, out, errors: Pen, i: About): (at_the_end(fine, disk, out, errors))(i) = (in_all(Nil, disk, out, errors, fine))(i) {
         match i {
             process => map_eq(λ(x: Bits(64)) => [Linux::Request::exit(x)], _, _, status_is(fine, out.trouble)),
-            disk => flip(append_nil(_)),
+            disk => append_nil(_),
             clock => Refl(),
             file(n) => match n {
                 0 => Refl(),
-                1 => flip(append_nil(_)),
-                2 => flip(append_nil(_)),
-                Succ(Succ(Succ(_))) => flip(append_nil(_))
+                1 => append_nil(_),
+                2 => append_nil(_),
+                Succ(Succ(Succ(_))) => append_nil(_)
             }
         }
     }
@@ -468,7 +468,7 @@ namespace Cat {
             rw(requests, start_does);
             Refl()
         };
-        chain(ran, chain(end_is(fine, disk.raw, out, errors, i), chain(all, start_is(args, answers, i))))
+        ran.trans(end_is(fine, disk.raw, out, errors, i).trans(all.trans(start_is(args, answers, i))))
     }
 
     // # As a program
@@ -484,7 +484,7 @@ namespace Cat {
 
     // Its addresses are far below 2^47.
     theorem all_low(n: Nat, few: n < 1000): Bits::toNat(bv(0x4000B0, 64) + bv(n, 64)) < pow(2, 47) {
-        have sum: bv(0x4000B0, 64) + bv(n, 64) = bv(0x4000B0 + n, 64) := flip(BitVec::ofNat_add(64, 0x4000B0, n));
+        have sum: bv(0x4000B0, 64) + bv(n, 64) = bv(0x4000B0 + n, 64) := BitVec::ofNat_add(64, 0x4000B0, n).symm;
         have less: 0x4000B0 + n < 140737488355328 := by omega;
         have same: Bits::toNat(bv(0x4000B0 + n, 64)) = 0x4000B0 + n := BitVec::toNat_ofNat(64, 0x4000B0 + n, by omega);
         rw(sum, same);
@@ -511,7 +511,7 @@ namespace Cat {
     theorem on_machine({ n: Nat }, { cfg: Config(n) }, { command: Command }, cat: Process(n, cfg, program, command), { calls: History }, { u: Nat }, did: cat.Did(calls, u)): cat.Next(World::Planned(plan(command.args)), calls, u) {
         cat.follows_plan(Refl(), plan(command.args), λ stack v begins answers => {
             have args: Linux::Addresses(stack.given, v.mem, v.gpr.rsp + bv(16, 64), command.args) := eq_subst_r(λ(a: Linear) => Linux::Addresses(stack.given, v.mem, a, command.args), Linear::plus_plus(v.gpr.rsp, 8, 8), begins.words.snd);
-            works(own := program.rights(stack), plan(command.args), command.args, answers, v, flip(Linear::plus_zero(v.rip)), whole(command.args, begins), args, same(command.args, answers))
+            works(own := program.rights(stack), plan(command.args), command.args, answers, v, Linear::plus_zero(v.rip), whole(command.args, begins), args, same(command.args, answers))
         }, did)
     }
 

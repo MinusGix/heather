@@ -372,12 +372,12 @@ namespace Someone {
     theorem hears(someone: Someone): (line(someone)).snd.said = someone.said ++ Said::answer((line(someone)).fst) {
         match someone {
             Someone::mk(answers, screen, said) => match answers {
-                Nil => flip(append_nil(said)),
+                Nil => append_nil(said),
                 Cons((question, answer), rest) => {
                     rw(line);
                     match sees(Someone { answers: Cons((question, answer), rest), screen: screen, said: said }, question) {
                         true => Refl(),
-                        false => flip(append_nil(said)),
+                        false => append_nil(said),
                     }
                 },
             },

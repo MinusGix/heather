@@ -86,7 +86,7 @@ namespace SendAll {
     // An empty text asks for nothing.
     theorem nothing(out: Out): ((File::send_all(out, Nil)).snd).thing.asked = out.thing.asked ++ Nil {
         rw(File::send_all);
-        flip(append_nil(out.thing.asked))
+        append_nil(out.thing.asked)
     }
 
     // It makes the calls above, one for each answer.
@@ -105,9 +105,9 @@ namespace SendAll {
                     let write := Linux::Request::write(number, Cons(b, t));
                     let after := Out { number: number, thing: Thing { answers: rest, asked: asked ++ [write] } };
                     have stops: (asked ++ [write]) = asked ++ Cons(write, calls(number, rest, Nil)) := by rw(no_calls(number, rest));
-                    have goes: (t': List<Byte>) → ((File::send_all(after, t')).snd).thing.asked = asked ++ Cons(write, calls(number, rest, t')) := λ t' => chain(later(t', asked ++ [write]), append_assoc(asked, [write], calls(number, rest, t')));
+                    have goes: (t': List<Byte>) → ((File::send_all(after, t')).snd).thing.asked = asked ++ Cons(write, calls(number, rest, t')) := λ t' => later(t', asked ++ [write]).trans(append_assoc(asked, [write], calls(number, rest, t')));
                     have each: (answer: Answer<Bits(64)>) → ((goes_on(Cons(b, t), settled((answer, after), λ after => File::send_some(after, Cons(b, t))))).snd).thing.asked = asked ++ Cons(write, calls(number, rest, SendAll::rest(answer, Cons(b, t)))) := λ answer => match answer {
-                        Answer::interrupted => chain(map_eq(λ(r: Pair<Result<Unit, Error>, Out>) => (r.snd).thing.asked, _, _, flip(all_once(after, b, t))), goes(Cons(b, t))),
+                        Answer::interrupted => map_eq(λ(r: Pair<Result<Unit, Error>, Out>) => (r.snd).thing.asked, _, _, all_once(after, b, t).symm).trans(goes(Cons(b, t))),
                         Answer::failed(_) => stops,
                         Answer::did(n) => if 0 < n { if n.toNat() <= len(Cons(b, t)) { goes(drop(Cons(b, t), n.toNat())) } else { stops } } else { stops }
                     };
@@ -201,7 +201,7 @@ namespace SendAll {
         fits(x, t, some, whole)
     }
 
-    theorem is_four(x: Bits(64), four: BitVec::neg(x) = bv(4, 64)): x = BitVec::neg(bv(4, 64)) { chain(flip(BitVec::neg_neg(x)), map_eq(λ(y: Bits(64)) => BitVec::neg(y), _, _, four)) }
+    theorem is_four(x: Bits(64), four: BitVec::neg(x) = bv(4, 64)): x = BitVec::neg(bv(4, 64)) { Eq::trans(BitVec::neg_neg(x), map_eq(λ(y: Bits(64)) => BitVec::neg(y), _, _, four)) }
 
     // After an answer that is as large as the text, or is 0, there is nothing left to do.
     theorem gives_up(x: Bits(64), t: List<Byte>, real: ¬(x = BitVec::neg(bv(4, 64))), h: (Bits::toNat(x) = 0) ∨ (len(t) <= Bits::toNat(x))): left(x, t) = Nil {

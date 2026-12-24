@@ -72,7 +72,7 @@ namespace Native {
 
     // The kernel runs the compiler for this. With one `Refl()` the elaborator would do it first,
     // and it may take a tenth of the steps.
-    theorem pass_ok: pass_program.ok = true { chain(Refl(), Refl()) }
+    theorem pass_ok: pass_program.ok = true { Eq::trans(Refl(), Refl()) }
 
     fn input_of(o: World) → Unread { Unread { thing: o.thing(About::input) } }
 

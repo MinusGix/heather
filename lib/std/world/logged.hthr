@@ -67,7 +67,7 @@ fn logged(order: List<Did>) → Text {
 // worked.
 fn Logged::True<L: Writes, W: Writes>(log, out: Text, both: Logged<L, W>) → Sort { L.text(both.log) = log ++ logged(both.order) ∧ W.text(both.out) = out ++ sent(both.order) }
 
-theorem Logged::new_true<L: Writes, W: Writes>(log: L, out: W): Logged::True(log.text, out.text, Logged::new(log, out)) { ⟨flip(append_nil(_)), flip(append_nil(_))⟩ }
+theorem Logged::new_true<L: Writes, W: Writes>(log: L, out: W): Logged::True(log.text, out.text, Logged::new(log, out)) { ⟨append_nil(_), append_nil(_)⟩ }
 
 theorem Logged::note_true<L: Writes, W: Writes>(log, out: Text, both: Logged<L, W>, t: Text, h: Logged::True(log, out, both)): {
     let answer := both.note(t);

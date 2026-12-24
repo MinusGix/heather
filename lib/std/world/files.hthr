@@ -130,7 +130,7 @@ theorem taken_less(t: Text): Got::Less(λ t => len(t), t, taken(t)) {
 theorem taken_comes(t: Text): Got::Comes(λ t => t, t, taken(t)) {
     match t {
         Nil => Refl(),
-        Cons(_, _) => flip(append_nil(_)),
+        Cons(_, _) => append_nil(_),
     }
 }
 

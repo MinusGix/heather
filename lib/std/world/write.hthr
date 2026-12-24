@@ -138,7 +138,7 @@ theorem all_told<W: Writes>(was: W, pieces: List<Text>): {
     Told(out.text, was.text ++ pieces.flatten, answer)
 } {
     match pieces {
-        Nil => flip(append_nil(_)),
+        Nil => append_nil(_).symm,
         Cons(t, rest) => {
             have first: Told(W.text((W.write(was, t)).snd), was.text ++ t, (W.write(was, t)).fst) := W.adds(was, t);
             rw(write_all, List::flatten, -append_assoc(was.text, t, rest.flatten));
@@ -243,7 +243,7 @@ namespace Given {
 fn Began<W: Write>(was: W, t: Text, out: W) → Sort { ∃ s: Text, ∃ rest: Text, t = s ++ rest ∧ ∃ answer: Result<Unit, Error>, Given(was, s, out, answer) }
 
 namespace Began {
-    theorem whole<W: Write>({ was, out: W }, { t: Text }, { answer: Result<Unit, Error> }, given: Given(was, t, out, answer)): Began(was, t, out) { ⟨t, b"", flip(append_nil(t)), answer, given⟩ }
+    theorem whole<W: Write>({ was, out: W }, { t: Text }, { answer: Result<Unit, Error> }, given: Given(was, t, out, answer)): Began(was, t, out) { ⟨t, b"", append_nil(t), answer, given⟩ }
 
     theorem all<W: Write>({ was, out: W }, { s: Text }, { answer: Result<Unit, Error> }, given: Given(was, s, out, answer), rest: Text): Began(was, s ++ rest, out) { ⟨s, rest, Refl(), answer, given⟩ }
 
@@ -348,7 +348,7 @@ namespace Buffered {
         have both := Given::then(given, Given::one(inner, t));
         rw(send);
         match W.write(inner, t) generalizing (both) {
-            (Ok(()), _) => ⟨⟨s ++ t, flip(append_nil(_)), both⟩, Refl()⟩,
+            (Ok(()), _) => ⟨⟨s ++ t, append_nil(_), both⟩, Refl()⟩,
             (Err(_), _) => ⟨⟨Refl(), both⟩, Refl()⟩,
         }
     }
@@ -370,7 +370,7 @@ namespace Buffered {
                     rw(-cut) in flushed;
                     rw(write);
                     if len(waiting) + len(s) <= page {
-                        ⟨⟨sent, chain(map_eq(λ t => t ++ s, _, _, cut), append_assoc(sent, waiting, s)), given⟩, Refl()⟩
+                        ⟨⟨sent, map_eq(λ t => t ++ s, _, _, cut).trans(append_assoc(sent, waiting, s)), given⟩, Refl()⟩
                     } else {
                         rw(flush, send);
                         match W.write(inner, waiting) generalizing (flushed) {
@@ -427,13 +427,13 @@ namespace Buffered {
         match pieces {
             Nil => {
                 rw(List::flatten, append_nil(t));
-                ⟨holds, flip(fine)⟩
+                ⟨holds, fine⟩
             },
             Cons(s, rest) => {
                 have first := holds_write(b, holds, s);
                 rw(write_all, List::flatten, -append_assoc(t, s, rest.flatten));
                 match write(b, s) generalizing (first) {
-                    (Ok(_), after) => holds_all(t = t ++ s, after, first.left, flip(first.right), rest),
+                    (Ok(_), after) => holds_all(t = t ++ s, after, first.left, first.right, rest),
                     (Err(_), after) => ⟨holds_more(first.left, told_some(first.right), rest.flatten), first.right⟩,
                 }
             },

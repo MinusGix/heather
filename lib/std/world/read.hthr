@@ -95,7 +95,7 @@ theorem Read::sees_all<R: Read, S, T>(
     Source::induct(Sees, λ from later s => {
         rw(round(from, s), Read::all_next(from));
         match R.next(from) generalizing (later) {
-            (None, after) => map_eq(λ s => ends(after, s), _, _, flip(nothing(s))),
+            (None, after) => map_eq(λ s => ends(after, s), _, _, nothing(s).symm),
             (Some(piece), after) => match piece {
                 Err(_) => Refl(),
                 Ok(t) => {
@@ -295,7 +295,7 @@ theorem copy_keeps<R: Read, W: Write, B>(seen: W → B, round: ∀ to: W, ∀ t:
                     have kept := round(to, t);
                     match W.write(to, t) generalizing (kept) {
                         (Err(_), _) => kept,
-                        (Ok(_), to) => chain(later(to), kept),
+                        (Ok(_), to) => later(to).trans(kept),
                     }
                 },
             },
@@ -408,7 +408,7 @@ theorem Input::reads<R: Fetches>(file: R): (Read::all(Input::new(file))).fst.Of(
                 rw(comes);
                 Reading::of_after(_, later(Refl()), t)
             },
-            (Got::end, _) => flip(comes),
+            (Got::end, _) => Eq::symm(comes),
             (Got::failed(_), _) => Begins::none(R.rest(from.inner)),
         }
     }, Input::new(file)))(Refl())

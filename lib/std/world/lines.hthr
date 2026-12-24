@@ -112,7 +112,7 @@ theorem lines_not_empty(t: Text): 0 < first_len(lines(t)) {
 // So the text gets shorter with each line.
 theorem first_shorter(all, line, rest: Text, h: lines(all) = Cons(line, lines(rest))): len(rest) < len(all) {
     have parts: all = line ++ rest := calc {
-        all = (lines(all)).flatten := flip(flatten_lines(all)),
+        all = (lines(all)).flatten := flatten_lines(all),
         = line ++ (lines(rest)).flatten := by rw(h),
         = line ++ rest := by rw(flatten_lines(rest)),
     };
@@ -262,7 +262,7 @@ namespace Lines {
         };
         match t generalizing (last) {
             Nil => ⟨last, Refl()⟩,
-            Cons(c, rest) => ⟨last, Refl(), flip(append_nil(Cons(c, rest))), by ground(len)⟩,
+            Cons(c, rest) => ⟨last, Refl(), append_nil(Cons(c, rest)), by ground(len)⟩,
         }
     }
 
@@ -368,7 +368,7 @@ theorem Lines::come<R: Read>(from: Lines<R>): texts_of(coming(from)) = from.rest
         have h := Lines::next_first(from);
         rw(coming_next(from));
         match Lines::next(from) generalizing (h, later) {
-            (None, _) => ⟨flip(h.left), flip(h.right)⟩,
+            (None, _) => ⟨h.left, h.right⟩,
             (Some(piece), after) => match piece generalizing (h) {
                 Ok(line) => by ground(texts_of, first_error, later, h),
                 Err(why) => by ground(texts_of, first_error, h),

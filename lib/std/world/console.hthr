@@ -281,7 +281,7 @@ namespace Screen {
         have shown: (show(terminal)).said = terminal.said := by ground(show, send_said(_, _));
         rw(line);
         match (show(terminal)).trouble {
-            Some(_) => chain(shown, flip(append_nil(_))),
+            Some(_) => Eq::trans(shown, append_nil(_)),
             None => {
                 rw(hear, shown);
                 Refl()
@@ -379,7 +379,7 @@ namespace Screen {
         if len(terminal.waiting) + len(t) <= Buffered::page {
             True(sent = h.sent, arrived = h.arrived, all = {
                 rw(more, -h.all);
-                flip(append_assoc(_, _, _))
+                append_assoc(_, _, _).symm
             })
         } else {
             let noted := Screen { keys: terminal.keys, waiting: b"", trouble: terminal.trouble, said: terminal.said ++ [Said::shown(t)] };
@@ -413,7 +413,7 @@ namespace Screen {
                 None => match Input::next(from) generalizing (apart, later) {
                     (None, _) => apart,
                     (Some(piece), _) => match piece {
-                        Ok(piece) => chain(later(line ++ held, piece), apart),
+                        Ok(piece) => later(line ++ held, piece).trans(apart),
                         Err(_) => apart,
                     },
                 },
