@@ -2,25 +2,20 @@
 
 This extension recognizes `.hthr` files and provides Tree-sitter highlighting,
 matching brackets, indentation, outline entries, function/type text objects,
-and compiler diagnostics plus names through `heather-lsp`.
+and errors, goals, names and completion through `heather lsp`.
 
-> The server and the grammar are for the language before December 2026. The
-> server's crate is gone (it is in the tag `legacy-final-2026-12`), and most of
-> `lib/` doesn't parse with the grammar
-> ([issue](../../issues/tree-sitter-grammar-drift.md)). Editor support is
-> being designed again.
+> Most of `lib/` doesn't parse with the grammar yet
+> ([issue](../../issues/tree-sitter-grammar-drift.md)), so colours and the
+> outline are wrong in places. Errors, goals and names come from the server.
 
 ## Language server
 
-The server checks an opened file, including its import closure, from the
-buffer Zed sent rather than from the last saved copy. It checks again when the
-file is saved. Edits between saves update document and workspace symbols but
-do not run the compiler on every keystroke. This keeps large standard-library
-modules responsive while still making save the natural diagnostic boundary.
+The extension starts `heather lsp`, so `heather` has to be on the `PATH`. The
+server checks the text as you type, with the unsaved text of other open files.
+Hover shows the type and, in a proof, the goal.
 
-Open the Heather repository as the Zed project. The server automatically adds
-`lib/std`, `lib`, and the project root to Heather's module search path, so a
-file anywhere under `lib/` can resolve its standard-library imports.
+It finds imports as `heather check` does: from the `heather.toml` above the
+file, or from the folder of the file, and in Heather's library.
 
 ## Local development
 

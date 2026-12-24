@@ -7,7 +7,7 @@ others keeps this up to date, merges tested branches into `master` and pushes it
 
 | Area | Files | Threads | Rule |
 | --- | --- | --- | --- |
-| **Language** | `crates/syntax-v2`, `crates/elab-v2-arena`, `crates/k1-modules` | notation, speed, editor | Everything meets here. One branch is merged at a time |
+| **Language** | `crates/syntax-v2`, `crates/elab-v2-arena`, `crates/k1-modules` | notation, speed | Everything meets here. One branch is merged at a time |
 | **Reader** | `lib/native/read.hthr`, `forms.hthr`, `crates/elab-v2-arena/src/tactics/read*` | reader | Only this thread changes them |
 | **Optimizer** | `lib/native/optimize/` | optimizer | the same |
 | **Machine code** | `lib/native/machine/` | machine code | the same |
@@ -44,7 +44,7 @@ Object files, the kernel review, the scripts, the third step of the notation, an
 `claude/next` holds what is being tested together before it goes to `master`. Nothing at the moment.
 
 1. The cache key from the sources, then reader, optimizer, and object files without C.
-2. The editor, then repairs to language features that the change of kernels lost.
+2. The editor (in), then repairs to language features that the change of kernels lost.
 3. The spelling pass over `lib/`. No other branch may have open changes there.
 4. Library work, many threads at once, one folder each.
 

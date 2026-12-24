@@ -9,10 +9,9 @@ milestone: [none]
 ---
 
 `editors/vscode` is only a grammar. VS Code colours `.hthr` files, and shows no errors
-and no goals. The old toolchain had a server, but only Zed started it.
-
-First a server has to exist again ([[lsp-from-the-meta-layer]]). Then VS Code needs
-- a small extension (`vscode-languageclient`) that starts it over stdio, from `PATH` or
+and no goals. The server is there, `heather lsp` ([[lsp-from-the-meta-layer]]), and
+answers `heather/goal`. VS Code needs
+- a small extension (`vscode-languageclient`) that starts `heather lsp` over stdio, from `PATH` or
   from `target/release` of the workspace,
 - a panel beside the editor that asks for the goal on every move of the cursor and shows
   the hypotheses and the goal. `renderInfo` in `web/src/app.js` draws the same and its
