@@ -1,6 +1,6 @@
 # prefix_sums: a total that is also stored in each round
 
-2026-12-24 01:58 UTC, commit 3f2aa1b62  
+2026-12-24 02:13 UTC, commit c6a199d86  
 Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
@@ -10,16 +10,16 @@ Cycles for one word: the best round, and the worst in brackets.
 
 | size | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|
-| 4,096 | 0.90 (0.99) | 0.92 (0.95) | 0.94 (0.97) |
-| 131,072 | 0.89 (1.26) | 0.89 (0.98) | 0.88 (0.98) |
-| 4,194,304 | 0.96 (1.01) | 0.96 (0.98) | 0.95 (1.02) |
+| 4,096 | 0.91 (0.95) | 0.91 (0.95) | 0.95 (1.00) |
+| 131,072 | 0.90 (0.98) | 0.88 (1.29) | 0.88 (0.92) |
+| 4,194,304 | 0.97 (1.05) | 0.91 (0.97) | 0.93 (1.01) |
 | instructions | 5.02 | 5.02 | 2.44 |
 | bytes of code | 31 | 31 | 127 |
 
 The compiler refuses `prefix_sums`:
 
 ```
-a loop needs a buffer as it was before it changed, or no plan for the registers passed its test
+it needs a buffer as it was before it changed, in a loop or after a call
 ```
 
 ## Heather

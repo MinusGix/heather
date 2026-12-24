@@ -1,25 +1,25 @@
 # quicksort: recursion, and a partition
 
-2026-12-24 01:58 UTC, commit 3f2aa1b62  
+2026-12-24 02:13 UTC, commit c6a199d86  
 Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
-A function that calls itself can't be compiled here yet. The machine code for calls is ready on another branch.
+The loop of `partition` gives back the buffer and a place, and the compiler makes two loops. Recursion itself is fine.
 
 Cycles for one word: the best round, and the worst in brackets.
 
 | size | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|
-| 4,096 | 135.79 (147.97) | 136.11 (145.43) | 125.05 (130.36) |
-| 131,072 | 204.75 (216.65) | 201.23 (222.76) | 187.11 (204.17) |
-| 1,048,576 | 248.60 (270.08) | 252.93 (261.03) | 232.54 (240.23) |
+| 4,096 | 136.77 (145.70) | 144.78 (152.50) | 132.19 (153.03) |
+| 131,072 | 222.39 (236.82) | 202.44 (213.53) | 191.79 (254.35) |
+| 1,048,576 | 275.39 (314.45) | 254.22 (284.52) | 232.83 (250.24) |
 | instructions | 89.41 | 90.86 | 94.60 |
 | bytes of code | 10 | 134 | 5 |
 
 The compiler refuses `quicksort`:
 
 ```
-`read` can't make code for `sort`: this function calls itself. Read it on its own, and `register native` the result (in `quicksort`)
+it needs a buffer as it was before it changed, in a loop or after a call
 ```
 
 ## Heather
@@ -27,6 +27,8 @@ The compiler refuses `quicksort`:
 ```heather
 // Quicksort in place.
 import std::word;
+import native::native;
+import native::forms;
 import std::data::list::buffer;
 
 // Put the words below the last one in front, and the last one after them.
@@ -51,6 +53,11 @@ fn partition(n: Nat, a: &mut Buffer(u32, n), lo, hi: u64, some: lo < hi, fits: h
     i
 }
 
+// Functions that others call, or that call themselves, need these two lines to be compiled.
+fn partition_native → Native(partition) { by read }
+
+register native partition_native;
+
 // Sort what is before and after `m`, where `partition` put the word that belongs there.
 // The first test always passes. It says to `omega` what `partition` gives.
 // workaround: [[decreases-two-calls-after-a-loop]]: `sort(lo, hi)` would call `partition` itself.
@@ -66,6 +73,10 @@ fn sort(n: Nat, a: &mut Buffer(u32, n), lo, hi, m: u64, fits: hi.toNat() <= n) �
         }
     }
 }
+
+fn sort_native → Native(sort) { by read }
+
+register native sort_native;
 
 fn quicksort(xs: List<u32>, n: u64, fits: n.toNat() <= len(xs)) → List<u32> {
     let mut a = Buffer::mk(xs, fits);

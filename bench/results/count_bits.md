@@ -1,28 +1,22 @@
 # count_bits: an instruction that not every processor has
 
-2026-12-24 01:58 UTC, commit 3f2aa1b62  
+2026-12-24 02:13 UTC, commit c6a199d86  
 Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
-The compiler refuses `popcount`, so the bits are counted with masks and a multiplication, in two loops. The instruction `popcnt` would take 1.2 cycles for a word.
+The loop is there twice, and each counts with masks and a multiplication. gcc does the same once, since not every processor has `popcnt`. With that instruction it would take 1.2 cycles for a word.
 
 Cycles for one word: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 2,048 | 7.82 (8.45) | 4.51 (5.03) | 0.30 (0.30) | 2.09 (2.23) |
-| 65,536 | 7.85 (8.03) | 4.39 (4.59) | 0.30 (0.31) | 2.09 (2.15) |
-| 2,097,152 | 8.87 (9.80) | 5.68 (6.16) | 0.74 (0.81) | 2.13 (2.26) |
+| 2,048 | 8.09 (8.31) | 4.69 (4.70) | 0.27 (0.30) | 2.04 (2.13) |
+| 65,536 | 7.90 (8.40) | 4.39 (4.67) | 0.28 (0.33) | 2.09 (2.36) |
+| 2,097,152 | 8.46 (9.00) | 5.45 (5.75) | 0.79 (0.88) | 2.09 (2.30) |
 | instructions | 56.04 | 28.05 | 1.34 | 8.83 |
 | bytes of code | 292 | 74 | 193 | 386 |
 
-The compiler refuses `count_bits`:
-
-```
-it counts bits
-```
-
-## Heather, `count_bits_by_hand` is measured
+## Heather, `count_bits` is measured
 
 ```heather
 // How many bits are set in a list of words.
@@ -96,22 +90,22 @@ L1:                                                 ·  push rbx
     1.00  movabs r9,0x5555555555555555           1.00  mov rdi,QWORD PTR [rbx]
     1.00  and r8,r9                              1.00  add rbx,0x8
     1.00  sub rax,r8                             1.00  call 402130 <__popcountdi2>
-    1.00  movabs r8,0x3333333333333333           1.00  cdqe
-    1.00  mov r9,rax                             1.00  add rbp,rax
-    1.00  and r9,r8                              1.00  cmp r12,rbx
-    1.00  shr rax,0x2                            1.00  jne L1
-    1.00  movabs r8,0x3333333333333333              ·  mov rax,rbp
-    1.00  and rax,r8                                ·  pop rbx
-    1.00  add r9,rax                                ·  pop rbp
-    1.00  mov rax,r9                                ·  pop r12
-    1.00  shr rax,0x4                               ·  ret
-    1.00  add r9,rax                                   cs nop WORD PTR [rax+rax*1+0x0]
-    1.00  movabs rax,0xf0f0f0f0f0f0f0f       L2:
-    1.00  and r9,rax                                   xor ebp,ebp
-    1.00  movabs rax,0x101010101010101                 pop rbx
-    1.00  imul r9,rax                                  mov rax,rbp
-    1.00  shr r9,0x38                                  pop rbp
-    1.00  add rcx,r9                                   pop r12
+    1.00  mov r8,rax                             1.00  cdqe
+    1.00  shr r8,0x2                             1.00  add rbp,rax
+    1.00  movabs r9,0x3333333333333333           1.00  cmp r12,rbx
+    1.00  and r8,r9                              1.00  jne L1
+    1.00  movabs r9,0x3333333333333333              ·  mov rax,rbp
+    1.00  and rax,r9                                ·  pop rbx
+    1.00  add rax,r8                                ·  pop rbp
+    1.00  mov r8,rax                                ·  pop r12
+    1.00  shr r8,0x4                                ·  ret
+    1.00  add rax,r8                                   cs nop WORD PTR [rax+rax*1+0x0]
+    1.00  movabs r8,0xf0f0f0f0f0f0f0f        L2:
+    1.00  and rax,r8                                   xor ebp,ebp
+    1.00  movabs r8,0x101010101010101                  pop rbx
+    1.00  imul rax,r8                                  mov rax,rbp
+    1.00  shr rax,0x38                                 pop rbp
+    1.00  add rcx,rax                                  pop r12
     1.00  mov rax,rdx                                  ret
     1.00  jmp L1                                       nop WORD PTR [rax+rax*1+0x0]
 L2:                                             21.00  in __popcountdi2
@@ -128,22 +122,22 @@ L3:
     1.00  movabs r9,0x5555555555555555
     1.00  and r8,r9
     1.00  sub rax,r8
-    1.00  movabs r8,0x3333333333333333
-    1.00  mov r9,rax
-    1.00  and r9,r8
-    1.00  shr rax,0x2
-    1.00  movabs r8,0x3333333333333333
+    1.00  mov r8,rax
+    1.00  shr r8,0x2
+    1.00  movabs r9,0x3333333333333333
+    1.00  and r8,r9
+    1.00  movabs r9,0x3333333333333333
+    1.00  and rax,r9
+    1.00  add rax,r8
+    1.00  mov r8,rax
+    1.00  shr r8,0x4
+    1.00  add rax,r8
+    1.00  movabs r8,0xf0f0f0f0f0f0f0f
     1.00  and rax,r8
-    1.00  add r9,rax
-    1.00  mov rax,r9
-    1.00  shr rax,0x4
-    1.00  add r9,rax
-    1.00  movabs rax,0xf0f0f0f0f0f0f0f
-    1.00  and r9,rax
-    1.00  movabs rax,0x101010101010101
-    1.00  imul r9,rax
-    1.00  shr r9,0x38
-    1.00  add rcx,r9
+    1.00  movabs r8,0x101010101010101
+    1.00  imul rax,r8
+    1.00  shr rax,0x38
+    1.00  add rcx,rax
     1.00  mov rax,rdx
     1.00  jmp L3
 L4:
@@ -153,4 +147,4 @@ L4:
           xchg ax,ax
 ```
 
-`code` in bench/programs.toml is `9493bd71d0edb345` for this machine code.
+`code` in bench/programs.toml is `a5649ea6a0b3492e` for this machine code.

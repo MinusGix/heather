@@ -1,6 +1,6 @@
 # add_big: a carry from one word to the next
 
-2026-12-24 01:58 UTC, commit 3f2aa1b62  
+2026-12-24 02:13 UTC, commit c6a199d86  
 Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
@@ -10,16 +10,16 @@ Cycles for one word: the best round, and the worst in brackets.
 
 | size | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|
-| 1,024 | 3.59 (3.82) | 3.58 (3.82) | 3.14 (3.30) |
-| 65,536 | 3.57 (3.74) | 3.73 (3.74) | 3.06 (3.27) |
-| 1,048,576 | 3.65 (3.92) | 3.93 (4.16) | 3.39 (3.55) |
+| 1,024 | 3.82 (3.93) | 3.65 (3.80) | 3.20 (3.35) |
+| 65,536 | 3.55 (3.93) | 3.57 (3.74) | 3.12 (3.27) |
+| 1,048,576 | 3.54 (4.06) | 3.59 (3.66) | 3.32 (3.55) |
 | instructions | 12.02 | 12.02 | 5.05 |
 | bytes of code | 67 | 67 | 91 |
 
 The compiler refuses `add_big`:
 
 ```
-a loop needs a buffer as it was before it changed, or no plan for the registers passed its test
+it needs a buffer as it was before it changed, in a loop or after a call
 ```
 
 The compiler refuses `add_big_to`:

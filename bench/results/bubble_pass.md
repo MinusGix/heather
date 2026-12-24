@@ -1,6 +1,6 @@
 # bubble_pass: a swap that happens half of the time
 
-2026-12-24 01:58 UTC, commit 3f2aa1b62  
+2026-12-24 02:13 UTC, commit c6a199d86  
 Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
@@ -10,16 +10,16 @@ Cycles for one word: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 4,096 | 2.70 (3.14) | 1.08 (1.16) | 1.11 (1.14) | 4.42 (4.91) |
-| 131,072 | 4.46 (4.82) | 1.17 (1.21) | 1.17 (1.22) | 4.33 (4.91) |
-| 2,097,152 | 5.51 (5.88) | 2.02 (2.06) | 1.63 (2.51) | 4.96 (5.12) |
+| 4,096 | 3.02 (5.46) | 1.08 (1.40) | 1.13 (2.07) | 4.43 (5.19) |
+| 131,072 | 4.52 (6.04) | 1.14 (1.88) | 1.14 (2.67) | 4.83 (5.66) |
+| 2,097,152 | 5.35 (6.59) | 1.86 (2.72) | 1.79 (3.31) | 5.22 (6.39) |
 | instructions | 17.90 | 8.93 | 8.93 | 8.47 |
 | bytes of code | 97 | 40 | 40 | 136 |
 
 The compiler refuses `bubble_pass`:
 
 ```
-a loop needs a buffer as it was before it changed, or no plan for the registers passed its test
+it needs a buffer as it was before it changed, in a loop or after a call
 ```
 
 ## Heather, `bubble_pass_always` is measured

@@ -1,6 +1,6 @@
 # matmul: three loops, and places that are computed from two counters
 
-2026-12-24 01:58 UTC, commit 3f2aa1b62  
+2026-12-24 02:13 UTC, commit c6a199d86  
 Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
@@ -10,14 +10,14 @@ Cycles for one product: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 1,024 | 5.36 (5.88) | 0.68 (0.69) | 0.23 (0.25) | 0.61 (0.66) |
+| 1,024 | 5.86 (8.81) | 0.68 (0.72) | 0.23 (0.25) | 0.61 (0.68) |
 | instructions | 34.31 | 4.08 | 0.92 | 2.53 |
 | bytes of code | 172 | 151 | 131 | 2189 |
 
 The compiler refuses `matmul_32`:
 
 ```
-a loop needs a buffer as it was before it changed, or no plan for the registers passed its test
+it needs a buffer as it was before it changed, in a loop or after a call
 ```
 
 ## Heather, `row_by_column` is measured
