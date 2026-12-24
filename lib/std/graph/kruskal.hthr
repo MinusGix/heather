@@ -14,7 +14,8 @@ export import self::component;
 export import self::link;
 export import self::weighted;
 import std::core::condition;
-import std::data::vec::sorting;
+import std::cost::merge_sort;
+import std::cost::operation;
 import std::tactic::ground;
 
 fn List::cost<V>(f: List<Link<V>>) → ℕ { f.sum(λ e => e.cost) }
@@ -28,6 +29,9 @@ fn List::take_new<V: Compare>(es, f: List<Link<V>>) → List<Link<V>> {
 }
 
 fn Link::Cheaper<V>(d, e: Link<V>) → Sort { d.cost <= e.cost }
+
+// The question that the sort asks.
+fn Link::cheaper<V> → Plain<Pair<Link<V>, Link<V>>, Bool> { Plain { does: λ p => leb(Succ(p.fst.cost), p.snd.cost) } }
 
 // The cheapest first.
 fn List::ByCost<V>(es: List<Link<V>>) → Sort { Pairwise(es, Link::Cheaper) }
@@ -213,7 +217,7 @@ namespace Weighted<V: Compare> {
     fn link(g: Weighted<V>, p: Pair<V, V>) → Link<V> { Link { cost: g.weight(p.fst, p.snd), a: p.fst, b: p.snd } }
 
     // The edges, the cheapest first.
-    fn links(g: Weighted<V>) → List<Link<V>> { insertion_sort(Link::Cheaper, DecidableRel::mk(λ d e => le_decb(d.cost, e.cost)), map(g.graph.edges.elems, g.link)) }
+    fn links(g: Weighted<V>) → List<Link<V>> { merge_sort(Link::cheaper(), map(g.graph.edges.elems, g.link)).fst }
 
     fn chosen(g: Weighted<V>) → List<Link<V>> { g.links().take_new(Nil) }
 
@@ -223,11 +227,9 @@ namespace Weighted<V: Compare> {
     // What the edges of `h` cost in `g`. An edge that goes both ways counts once.
     fn total(g: Weighted<V>, h: Graph<V>) → ℕ { h.one_way().sum(λ p => g.weight(p.fst, p.snd)) }
 
-    theorem perm_links(g: Weighted<V>): Perm(Link<V>, map(g.graph.edges.elems, g.link), g.links()) { insertion_sort_perm(_, _, _) }
+    theorem perm_links(g: Weighted<V>): Perm(Link<V>, map(g.graph.edges.elems, g.link), g.links()) { perm_merge_sort(_, _) }
 
-    theorem links_by_cost(g: Weighted<V>): g.links().ByCost() {
-        chain_pairs(_, Link::Cheaper, λ a b c h k => le_trans(a.cost, b.cost, c.cost, h, k), insertion_sort_sorted(Link::Cheaper, _, Total::mk(λ d e => le_total(d.cost, e.cost)), _))
-    }
+    theorem links_by_cost(g: Weighted<V>): g.links().ByCost() { sorted_merge_sort(Comparison::along(λ e => e.cost), Link::cheaper(), Plain::answers(_), _) }
 
     theorem mem_links(g: Weighted<V>, e: Link<V>): Mem(e, g.links()) ↔ g.graph.edge(e.a, e.b) = true ∧ e.cost = g.weight(e.a, e.b) {
         let edges := g.graph.edges.elems;

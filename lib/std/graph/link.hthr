@@ -21,10 +21,10 @@ theorem joined_iff<V: Compare>(u, v, x, y: V): joined(u, v, x) = joined(u, v, y)
 }
 
 // One node of the part of the graph that `x` is in. An edge from `a` to `b` gives the part of `b` the label of `a`.
-fn List::label<V: Compare>(f: List<Link<V>>) → V → V {
-    match f {
-        Nil => λ x => x,
-        Cons(e, _) with (label) => λ x => joined(label(e.a), label(e.b), label(x))
+fn List::label<V: Compare>(f: List<Link<V>>, x: V) → V {
+    match f generalizing (x) {
+        Nil => x,
+        Cons(e, _) with (label) => joined(label(e.a), label(e.b), label(x)),
     }
 }
 
