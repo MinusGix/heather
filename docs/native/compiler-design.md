@@ -1341,6 +1341,51 @@ Functions of 8 to 11 words that call each other in a loop, with arguments that g
 
 `fibonacci`, `side` (several results, several ways to call itself), `add_up`, `twice` and two callers were run from C against the same functions there, 200,000 times for `twice`, with all kept registers compared. There was no difference.
 
+#### System calls
+
+*A design (2026-12-24), of which the first part is built.* A program that writes to a file makes a system call. The first idea was an operation for it, with a case in every stage. It takes less: **a system call is a routine.**
+
+```heather
+fn send_all(out: Out, t: List<u8>) → Out   // calls the routine `write`, in a loop
+```
+
+`write` is a routine like `mix`, but its code isn't compiled. It is written by hand, once, with its own proof:
+
+```
+write:  mov  eax, 1
+        syscall
+        ret
+```
+
+What each part of the compiler knows of it is what it knows of any routine:
+
+| | For `write` | Why nothing new is needed |
+| --- | --- | --- |
+| Its [convention](#calls) | the words come in `rdi`, `rsi`, `rdx`, the answer goes back in `rax`, and `rcx` and `r11` aren't kept | a convention is an argument of the compiler, and each routine has its own |
+| What it does | `D(write, (out, t, n), (out', answer))` | a routine is a relation between arguments and results, and may have several results |
+| Which buffers it changes | none for `write`, and the one that it fills for `read` | that is its summary |
+
+So each system call is one more routine with a small proof, and the compiler doesn't change with it. It costs a `call` and a `ret`, next to some hundred cycles in the kernel. An operation could be added later for that, with the same meaning.
+
+**The output is a value that takes no register.** Its type is `Ty::thing`, and its value is a list of the answers that are still to come and a list of the calls made so far, as in
+[section 14 of the outside world](../language/outside-world-design.md). What a buffer has in memory, a thing has in a part of the state that isn't on the processor: the state of the proofs has a `world` beside the bytes, and no instruction changes it.
+
+*Old values are refused*, with what is there for buffers. Every buffer has a number, and a store gives the number a new version. Number 0 is for the constants of the program. The next few are for the things: 1 is the output, 2 the input, and so on. The
+parameters of a routine come after them. So a call that writes to the output changes number 1, and what follows from that at labels, in loops and for callers isn't new.
+
+**In the proofs, every call has an answer.** After the last answer in the list comes the same one for ever. So every way through the code has an end, and the proofs of the stages say, as before, that the thread gets there. They say it with
+`Walk`: the thread gets somewhere by itself (`Eventually`) or makes a call, and goes on with the next answer. A part of a program without system calls has `asks = false`, and for it a `Walk` is an `Eventually` (`Walk::silent`). That is how the C functions
+keep the statement that they have.
+
+A real run may have no answer yet, and that is said once, at the end, for whole programs. [`Proceeds`](../../lib/x86/Thread/Proceeds.hthr) is what the theorems about runs start from, and it stops at a call without an answer. It needs there that the calls made
+so far, with this one, are the first ones of those that the program makes. They are: the `Walk` goes on from there to its end, and each call only adds to the list.
+
+For example, take `out.send_all(b"Hello!\n")` with the answers `[3]`. The meaning is a run with the calls `Hello!\n`, `lo!\n` and so on, where every answer after the first is the fixed one. The real run makes the first call, gets 3, makes the second, and is
+there. Its two calls are the first two of the meaning, which is all that can be said of a run that isn't over.
+
+**Where this stands.** The proofs of all stages carry a world, and C functions get what they got before (`serves_alone`). Next are `Ty::thing`, routines with code that is given, `write` with its proof, `out.send(b"Hello!\n")` as a program, and the step from
+`Walk` to `Proceeds`.
+
 ### What isn't compiled yet
 
 `compile` says `ok = false` for these. For everything else, a plan that doesn't pass is a mistake in the allocator, not in the

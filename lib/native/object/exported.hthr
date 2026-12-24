@@ -23,6 +23,7 @@ import native::machine::place;
 import native::machine::routine;
 import native::machine::called;
 import native::machine::called_back;
+import native::machine::alone;
 import native::machine::finished;
 import native::machine::target;
 import native::machine::parts;
@@ -78,7 +79,7 @@ namespace Elf {
     // Calls of `f` that go to `at_`, by callers whose buffers are separate. `tested` says which
     // preconditions are tested, and the tables start at `home`.
     struct Starts(own: Rights, tables: List<u8>, home, at_: Linear, facts: Native::Facts, A: Sort, f: A, n: Native::NativeCode(A, f), tested: List<Bool>, stack: Option<Nat>) {
-        serves: Native::Implements(n.how)(f, λ vs r => WithStack(stack, λ words => Native::Serves(own, facts.layout(tables), words, home, at_, n.routine, vs, r))),
+        serves: Native::Implements(n.how)(f, λ vs r => WithStack(stack, λ words => Native::Serves_alone(own, facts.layout(tables), words, home, at_, n.routine, vs, r))),
         stops: Native::Fails(n.how)(tested, λ vs => WithStack(stack, λ words => Native::Stops(own, facts.layout(tables), words, home, at_, n.routine, vs)))
     }
 
@@ -121,14 +122,14 @@ namespace Native {
     }
 
     // All that a caller has to do with is in the facts.
-    theorem serves_callers(own: Rights, all: Contents, f: Routine, facts: Facts, known: seen_by_callers(find(all, f)) = Some(facts), words: Nat, home, at_: Linear, vs: Vals(f.params), r: Left(f.ways), h: Serves(own, file_layout(all), words, home, at_, f, vs, r)): Serves(own, facts.layout(all.tables), words, home, at_, f, vs, r) {
+    theorem serves_callers(own: Rights, all: Contents, f: Routine, facts: Facts, known: seen_by_callers(find(all, f)) = Some(facts), words: Nat, home, at_: Linear, vs: Vals(f.params), r: Left(f.ways), h: Serves_alone(own, file_layout(all), words, home, at_, f, vs, r)): Serves_alone(own, facts.layout(all.tables), words, home, at_, f, vs, r) {
         let one := λ(x: Option<Placed>) => Layout::mk(λ f => convention_of(is_guard(x), f), λ _ => (facts_of(x)).summary, λ _ => (facts_of(x)).slots, λ _ => 0, all.tables);
-        have by_place: ((x: Option<Placed>) → seen_by_callers(x) = Some(facts) → Serves(own, one(x), words, home, at_, f, vs, r) → Serves(own, facts.layout(all.tables), words, home, at_, f, vs, r)) := λ x => match x {
+        have by_place: ((x: Option<Placed>) → seen_by_callers(x) = Some(facts) → Serves_alone(own, one(x), words, home, at_, f, vs, r) → Serves_alone(own, facts.layout(all.tables), words, home, at_, f, vs, r)) := λ x => match x {
             None => λ no _ => false_elim(none_is_some(_, no)),
             Some(x) => match x {
                 Placed::mk(part, guard, start, seen, code) => match guard {
                     true => λ no _ => false_elim(none_is_some(_, no)),
-                    false => λ is_ h => Elf::same_claim(λ(x: Facts) => Serves(own, x.layout(all.tables), words, home, at_, f, vs, r), some_same(_, _, is_), h)
+                    false => λ is_ h => Elf::same_claim(λ(x: Facts) => Serves_alone(own, x.layout(all.tables), words, home, at_, f, vs, r), some_same(_, _, is_), h)
                 }
             }
         };
@@ -142,13 +143,13 @@ namespace Native {
     }
 
     // A routine answers whatever the function returns, with that much stack.
-    theorem answers_all(own: Rights, base: Linear, all: Contents, h: FileThere(own, base, all), f: Routine, vs: Vals(f.params), r: Left(f.ways), goes: Returns(program_of(routines(all)))(f, vs, r)): Elf::WithStack(stack_below(file_layout(all), routines(all), f), λ words => Serves(own, file_layout(all), words, base, after_bytes(base, (file_layout(all)).start(f)), f, vs, r)) {
+    theorem answers_all(own: Rights, base: Linear, all: Contents, h: FileThere(own, base, all), f: Routine, vs: Vals(f.params), r: Left(f.ways), goes: Returns(program_of(routines(all)))(f, vs, r)): Elf::WithStack(stack_below(file_layout(all), routines(all), f), λ words => Serves_alone(own, file_layout(all), words, base, after_bytes(base, (file_layout(all)).start(f)), f, vs, r)) {
         let o := file_layout(all);
         let parts := routines(all);
-        let K := λ(words: Nat) => Serves(own, o, words, base, after_bytes(base, o.start(f)), f, vs, r);
+        let K := λ(words: Nat) => Serves_alone(own, o, words, base, after_bytes(base, o.start(f)), f, vs, r);
         match bool_dec(calls_end(callees(parts), len(parts))(f)) {
-            Inl(ends) => Elf::same_claim(λ(b: Bool) => Elf::WithStack(if b { Some(room_in(o, parts, len(parts))(f)) } else { None }, K), flip(ends), answers_there(own, base, o, parts, h.answers, f, ends, vs, r, goes)),
-            Inr(more) => Elf::same_claim(λ(b: Bool) => Elf::WithStack(if b { Some(room_in(o, parts, len(parts))(f)) } else { None }, K), flip(more), Elf::SomeStack::mk(room_in(o, parts, goes.witness)(f), h.answers(goes.witness, f, vs, r, runs_next(program_of(parts), goes.witness)(f, vs, r, goes.proof))))
+            Inl(ends) => Elf::same_claim(λ(b: Bool) => Elf::WithStack(if b { Some(room_in(o, parts, len(parts))(f)) } else { None }, K), flip(ends), serves_alone(own, o, _, _, _, f, vs, r, answers_there(own, base, o, parts, h.answers, f, ends, vs, r, goes))),
+            Inr(more) => Elf::same_claim(λ(b: Bool) => Elf::WithStack(if b { Some(room_in(o, parts, len(parts))(f)) } else { None }, K), flip(more), Elf::SomeStack::mk(room_in(o, parts, goes.witness)(f), serves_alone(own, o, _, _, _, f, vs, r, h.answers(goes.witness, f, vs, r, runs_next(program_of(parts), goes.witness)(f, vs, r, goes.proof)))))
         }
     }
 }

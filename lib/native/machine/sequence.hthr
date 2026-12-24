@@ -66,7 +66,7 @@ namespace Native {
     }
 
     // What the words of a sequence are, when word `k` was the last one.
-    fn outcomes(m: Bytewise, os: List<WordOp>) → Nat → (Nat → Bits(64)) → Nat → Bits(64) {
+    fn outcomes(m: Memory, os: List<WordOp>) → Nat → (Nat → Bits(64)) → Nat → Bits(64) {
         match os {
             Nil => λ _ xs => xs,
             Cons(o, _) with (rest) => λ k xs => rest(Succ(k))(put(xs, Succ(k), op_value(o, Mach::mk(xs, m))))
@@ -96,7 +96,7 @@ namespace Native {
     }
 
     // What the sequence gives for `x`.
-    fn outcome_of(m: Bytewise, os: List<WordOp>, x: Bits(64)) → Bits(64) { outcomes(m, os)(0)(λ _ => x)(past(os)(0)) }
+    fn outcome_of(m: Memory, os: List<WordOp>, x: Bits(64)) → Bits(64) { outcomes(m, os)(0)(λ _ => x)(past(os)(0)) }
 
     // ## Counting bits
     fn long_op(o: AluOp, i: Nat, c: BitVec(64)) → WordOp { WordOp::alu(o, Size::b64, Arg::at_(i), Arg::imm(c)) }

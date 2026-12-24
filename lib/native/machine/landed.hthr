@@ -83,28 +83,28 @@ namespace Native {
 
     // ## What changed on the way to a label
     // The code got to this label, and changed no other buffers on the way.
-    fn WroteTo({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), who: Nat → Nat, next: Nat, o: Option<List<Nat>>, m, m': Bytewise) → Sort {
+    fn WroteTo({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), who: Nat → Nat, next: Nat, o: Option<List<Nat>>, m, m': Memory) → Sort {
         match o {
             None => Empty,
             Some(ws) => Wrote(own, f, may, A, who, next, ws, m, m')
         }
     }
 
-    theorem wrote_more({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), who: Nat → Nat, next: Nat, xs, ys: List<Nat>, a, b: Bytewise, sub_: (i: Nat) → within(i, xs) = true → within(i, ys) = true, h: Wrote(own, f, may, A, who, next, xs, a, b)): Wrote(own, f, may, A, who, next, ys, a, b) { Wrote::mk(λ j low out => h.others(j, low, not_true(_, λ on => impossible_tf(chain(flip(sub_(j, on)), out)))), h.outside) }
+    theorem wrote_more({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), who: Nat → Nat, next: Nat, xs, ys: List<Nat>, a, b: Memory, sub_: (i: Nat) → within(i, xs) = true → within(i, ys) = true, h: Wrote(own, f, may, A, who, next, xs, a, b)): Wrote(own, f, may, A, who, next, ys, a, b) { Wrote::mk(λ j low out => h.others(j, low, not_true(_, λ on => impossible_tf(chain(flip(sub_(j, on)), out)))), h.outside) }
 
-    theorem wrote_again({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), who: Nat → Nat, next: Nat, xs: List<Nat>, a, b, c: Bytewise, h: Wrote(own, f, may, A, who, next, xs, a, b), g: Wrote(own, f, may, A, who, next, xs, b, c)): Wrote(own, f, may, A, who, next, xs, a, c) { Wrote::mk(λ j low out la in_ => chain(g.others(j, low, out)(la, in_), h.others(j, low, out)(la, in_)), λ la out => chain(g.outside(la, out), h.outside(la, out))) }
+    theorem wrote_again({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), who: Nat → Nat, next: Nat, xs: List<Nat>, a, b, c: Memory, h: Wrote(own, f, may, A, who, next, xs, a, b), g: Wrote(own, f, may, A, who, next, xs, b, c)): Wrote(own, f, may, A, who, next, xs, a, c) { Wrote::mk(λ j low out la in_ => chain(g.others(j, low, out)(la, in_), h.others(j, low, out)(la, in_)), λ la out => chain(g.outside(la, out), h.outside(la, out))) }
 
     // As seen from where only the numbers below `next` mean something.
-    theorem wrote_below({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), who: Nat → Nat, next: Nat, who': Nat → Nat, next': Nat, le: next <= next', same_: Same_below(next, who, who'), ws: List<Nat>, m, m': Bytewise, h: Wrote(own, f, may, A, who', next', ws, m, m')): Wrote(own, f, may, A, who, next, only_below(next, ws), m, m') { Wrote::mk(λ j low out => eq_subst_r(λ(i: Nat) => Bytewise::Agree(m', m, A.at_(i)), same_(j, low), h.others(j, lt_of_lt_of_le(_, _, _, low, le), chain(flip(below_out(next, j, ws, low)), out))), h.outside) }
+    theorem wrote_below({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), who: Nat → Nat, next: Nat, who': Nat → Nat, next': Nat, le: next <= next', same_: Same_below(next, who, who'), ws: List<Nat>, m, m': Memory, h: Wrote(own, f, may, A, who', next', ws, m, m')): Wrote(own, f, may, A, who, next, only_below(next, ws), m, m') { Wrote::mk(λ j low out => eq_subst_r(λ(i: Nat) => Bytewise::Agree(m'.bytes, m.bytes, A.at_(i)), same_(j, low), h.others(j, lt_of_lt_of_le(_, _, _, low, le), chain(flip(below_out(next, j, ws, low)), out))), h.outside) }
 
-    theorem wrote_nothing({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), who: Nat → Nat, next: Nat, l: Nat, m, m': Bytewise, h: Wrote(own, f, may, A, who, next, Nil, m, m')): WroteTo(A, who, next, mark_at(mark_only(l))(l), m, m') {
+    theorem wrote_nothing({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), who: Nat → Nat, next: Nat, l: Nat, m, m': Memory, h: Wrote(own, f, may, A, who, next, Nil, m, m')): WroteTo(A, who, next, mark_at(mark_only(l))(l), m, m') {
         match l {
             Zero => h,
             Succ(_) with (ih) => ih
         }
     }
 
-    theorem wrote_after({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), who: Nat → Nat, next: Nat, ws: List<Nat>, a, b, c: Bytewise, h: Wrote(own, f, may, A, who, next, ws, a, b), ms: Marks()): (l: Nat) → WroteTo(A, who, next, mark_at(ms)(l), b, c) → WroteTo(A, who, next, mark_at(marks_after(ws, ms))(l), a, c) {
+    theorem wrote_after({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), who: Nat → Nat, next: Nat, ws: List<Nat>, a, b, c: Memory, h: Wrote(own, f, may, A, who, next, ws, a, b), ms: Marks()): (l: Nat) → WroteTo(A, who, next, mark_at(ms)(l), b, c) → WroteTo(A, who, next, mark_at(marks_after(ws, ms))(l), a, c) {
         match ms {
             Nil => λ _ bad => bad,
             Cons(o, _) with (ih) => λ l g => match l generalizing (g) {
@@ -117,7 +117,7 @@ namespace Native {
         }
     }
 
-    theorem wrote_inner({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), who: Nat → Nat, next: Nat, who': Nat → Nat, next': Nat, le: next <= next', same_: Same_below(next, who, who'), m, m': Bytewise, ms: Marks()): (l: Nat) → WroteTo(A, who', next', mark_at(ms)(l), m, m') → WroteTo(A, who, next, mark_at(marks_below(next, ms))(l), m, m') {
+    theorem wrote_inner({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), who: Nat → Nat, next: Nat, who': Nat → Nat, next': Nat, le: next <= next', same_: Same_below(next, who, who'), m, m': Memory, ms: Marks()): (l: Nat) → WroteTo(A, who', next', mark_at(ms)(l), m, m') → WroteTo(A, who, next, mark_at(marks_below(next, ms))(l), m, m') {
         match ms {
             Nil => λ _ bad => bad,
             Cons(o, _) with (ih) => λ l g => match l generalizing (g) {
@@ -130,7 +130,7 @@ namespace Native {
         }
     }
 
-    theorem wrote_first({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), who: Nat → Nat, next: Nat, m, m': Bytewise, as_: Marks()): (bs: Marks()) → (l: Nat) → WroteTo(A, who, next, mark_at(as_)(l), m, m') → WroteTo(A, who, next, mark_at(marks_either(as_)(bs))(l), m, m') {
+    theorem wrote_first({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), who: Nat → Nat, next: Nat, m, m': Memory, as_: Marks()): (bs: Marks()) → (l: Nat) → WroteTo(A, who, next, mark_at(as_)(l), m, m') → WroteTo(A, who, next, mark_at(marks_either(as_)(bs))(l), m, m') {
         match as_ {
             Nil => λ _ _ bad => false_elim(bad),
             Cons(a, more) with (ih) => λ bs => match bs {
@@ -149,7 +149,7 @@ namespace Native {
         }
     }
 
-    theorem wrote_second({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), who: Nat → Nat, next: Nat, m, m': Bytewise, as_: Marks()): (bs: Marks()) → (l: Nat) → WroteTo(A, who, next, mark_at(bs)(l), m, m') → WroteTo(A, who, next, mark_at(marks_either(as_)(bs))(l), m, m') {
+    theorem wrote_second({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), who: Nat → Nat, next: Nat, m, m': Memory, as_: Marks()): (bs: Marks()) → (l: Nat) → WroteTo(A, who, next, mark_at(bs)(l), m, m') → WroteTo(A, who, next, mark_at(marks_either(as_)(bs))(l), m, m') {
         match as_ {
             Nil => λ _ _ h => h,
             Cons(a, more) with (ih) => λ bs => match bs {
@@ -168,21 +168,21 @@ namespace Native {
         }
     }
 
-    theorem wrote_out({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), who: Nat → Nat, next: Nat, m, m': Bytewise, ms: Marks(), l: Nat, h: WroteTo(A, who, next, mark_at(ms)(Succ(l)), m, m')): WroteTo(A, who, next, mark_at(marks_out(ms))(l), m, m') {
+    theorem wrote_out({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), who: Nat → Nat, next: Nat, m, m': Memory, ms: Marks(), l: Nat, h: WroteTo(A, who, next, mark_at(ms)(Succ(l)), m, m')): WroteTo(A, who, next, mark_at(marks_out(ms))(l), m, m') {
         match ms generalizing (h) {
             Nil => h,
             Cons(_, _) => h
         }
     }
 
-    theorem wrote_in({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), who: Nat → Nat, next: Nat, m, m': Bytewise, o: Option<List<Nat>>, h: WroteTo(A, who, next, o, m, m')): Wrote(own, f, may, A, who, next, areas_in(o), m, m') {
+    theorem wrote_in({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), who: Nat → Nat, next: Nat, m, m': Memory, o: Option<List<Nat>>, h: WroteTo(A, who, next, o, m, m')): Wrote(own, f, may, A, who, next, areas_in(o), m, m') {
         match o generalizing (h) {
             None => false_elim(h),
             Some(_) => h
         }
     }
 
-    theorem wrote_through({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), who: Nat → Nat, next: Nat, a, b, c: Bytewise, o: Option<List<Nat>>, h: WroteTo(A, who, next, o, a, b), ms: Marks(), l: Nat, g: WroteTo(A, who, next, mark_at(ms)(l), b, c)): WroteTo(A, who, next, mark_at(marks_then(o, ms))(l), a, c) {
+    theorem wrote_through({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), who: Nat → Nat, next: Nat, a, b, c: Memory, o: Option<List<Nat>>, h: WroteTo(A, who, next, o, a, b), ms: Marks(), l: Nat, g: WroteTo(A, who, next, mark_at(ms)(l), b, c)): WroteTo(A, who, next, mark_at(marks_then(o, ms))(l), a, c) {
         match o generalizing (h) {
             None => false_elim(h),
             Some(ws) => wrote_after(A, who, next, ws, a, b, c, h, ms)(l, g)
@@ -350,7 +350,7 @@ namespace Native {
         there: (t: Mach) → t.mem = run_all(x.code)(s).mem → Gave(x.moves, run_all(x.code)(s), t) → ParamsAt(under(A, who), us)(vs)(base)(areas)(t)
     }
 
-    theorem buffer_there(area: Nat → Range, w: Width, xs: List<BitVec(bits(w))>, b: Buf, base: Nat, u, t: Mach, h: BufShows(area, w, b, xs, u), mem: t.mem = u.mem, p: t.at(base) = arg_value(u, b.ptr), q: t.at(base + 1) = arg_value(u, b.size)): BufShows(area, w, Buf::mk(Arg::at_(base), Arg::at_(base + 1), b.area, 0), xs, t) { BufShows::mk(chain(q, h.size), eq_subst_l(λ(m: Bytewise) => Lies(w, m, area(b.area), t.at(base), xs), mem, eq_subst_l(λ(p: Bits(64)) => Lies(w, u.mem, area(b.area), p, xs), p, h.lies))) }
+    theorem buffer_there(area: Nat → Range, w: Width, xs: List<BitVec(bits(w))>, b: Buf, base: Nat, u, t: Mach, h: BufShows(area, w, b, xs, u), mem: t.mem = u.mem, p: t.at(base) = arg_value(u, b.ptr), q: t.at(base + 1) = arg_value(u, b.size)): BufShows(area, w, Buf::mk(Arg::at_(base), Arg::at_(base + 1), b.area, 0), xs, t) { BufShows::mk(chain(q, h.size), eq_subst_l(λ(m: Memory) => Lies(w, m.bytes, area(b.area), t.at(base), xs), mem, eq_subst_l(λ(p: Bits(64)) => Lies(w, u.mem.bytes, area(b.area), p, xs), p, h.lies))) }
 
     theorem send_right({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), who: Nat → Nat, next: Nat, now: Versions(), us: List<Ty>): (vs: Vals(us)) → (at_: Nat → Desc) → (base: Nat) → (n: Nat) → (s: Mach) → ((i: Nat) → NotOld(next, now, at_(i))) → ArgsShown(under(A, who), n, us)(vs)(at_)(s) → (send(us)(at_, base, n)).ok = true → SentRight(own, f, may, A, who, next, us, vs, base, sent_areas(us)(at_), n, send(us)(at_, base, n), s) {
         match us {
@@ -407,7 +407,7 @@ namespace Native {
             Cons(u, rest) with (ih) => λ vs base areas k is_ h => match u generalizing (vs, is_, h) {
                 word(_) => (h.fst, ih(vs.snd, base + 1, areas, k, is_, h.snd)),
                 bit => (h.fst, ih(vs.snd, base + 1, areas, k, is_, h.snd)),
-                buffer(w) => (BufShows::mk(h.fst.size, eq_subst_l(λ(r: Range) => Lies(w, s.mem, r, s.at(base), vs.fst), chain(map_eq(area', _, _, flip(nothing_added(k))), chain(is_(0, some_more(buffers_in(rest))), map_eq(area, _, _, nth_first(areas)))), h.fst.lies)), ih(vs.snd, base + 2, later_areas(Ty::buffer(w), areas), Succ(k), λ j small => chain(map_eq(area', _, _, place_after(k, j)), chain(is_(Succ(j), next_below(j, _, small)), map_eq(area, _, _, nth_later(w, areas, j)))), h.snd))
+                buffer(w) => (BufShows::mk(h.fst.size, eq_subst_l(λ(r: Range) => Lies(w, s.mem.bytes, r, s.at(base), vs.fst), chain(map_eq(area', _, _, flip(nothing_added(k))), chain(is_(0, some_more(buffers_in(rest))), map_eq(area, _, _, nth_first(areas)))), h.fst.lies)), ih(vs.snd, base + 2, later_areas(Ty::buffer(w), areas), Succ(k), λ j small => chain(map_eq(area', _, _, place_after(k, j)), chain(is_(Succ(j), next_below(j, _, small)), map_eq(area, _, _, nth_later(w, areas, j)))), h.snd))
             }
         }
     }
@@ -479,7 +479,7 @@ namespace Native {
             bit => λ at' below => chain(below(base, before_next(_, _, le)), h),
             buffer(w) => λ at' below => {
                 let b := before_two(_, _, le);
-                BufShows::mk(chain(below(base + 1, b.snd), h.size), eq_subst_l(λ(p: Bits(64)) => Lies(w, s.mem, area(first_area(areas)), p, v), below(base, b.fst), h.lies))
+                BufShows::mk(chain(below(base + 1, b.snd), h.size), eq_subst_l(λ(p: Bits(64)) => Lies(w, s.mem.bytes, area(first_area(areas)), p, v), below(base, b.fst), h.lies))
             }
         }
     }
@@ -650,7 +650,7 @@ namespace Native {
     }
 
     // Nobody comes to code that `never` stands for.
-    theorem seen_right({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, m: Machine<WordStep(), Ask, Mach>, A: Areas(own, f, may), few: Nat, who: Nat → Nat, next: Nat, who': Nat → Nat, next': Nat, a, b: Bytewise, outs: Ways(), r: Left(outs), ways: Nat → Way, t: Mach, x: Option<Exit>, mark: Option<List<Nat>>, came: WroteTo(A, who, next, mark, a, b), then: Picked, ok: Good(if_seen(x, mark, then)), right: Good(then) → Leaves(m, A, few, who', next', then.code, then.wrote, outs, r, ways, t)): Leaves(m, A, few, who', next', (if_seen(x, mark, then)).code, (if_seen(x, mark, then)).wrote, outs, r, ways, t) {
+    theorem seen_right({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, m: Machine<WordStep(), Ask, Mach>, A: Areas(own, f, may), few: Nat, who: Nat → Nat, next: Nat, who': Nat → Nat, next': Nat, a, b: Memory, outs: Ways(), r: Left(outs), ways: Nat → Way, t: Mach, x: Option<Exit>, mark: Option<List<Nat>>, came: WroteTo(A, who, next, mark, a, b), then: Picked, ok: Good(if_seen(x, mark, then)), right: Good(then) → Leaves(m, A, few, who', next', then.code, then.wrote, outs, r, ways, t)): Leaves(m, A, few, who', next', (if_seen(x, mark, then)).code, (if_seen(x, mark, then)).wrote, outs, r, ways, t) {
         match x generalizing (ok) {
             None => match mark generalizing (came, ok) {
                 None => false_elim(came),

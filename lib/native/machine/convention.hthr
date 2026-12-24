@@ -155,8 +155,8 @@ namespace Native {
     // memory that come back. The program's constants start at `home`.
     struct Calls {
         home: Linear,
-        Runs: Call → (Nat → Bits(64)) → Bytewise → ((Nat → Bits(64)) → Bytewise → Sort) → Sort,
-        weaken: (c: Call) → (xs: Nat → Bits(64)) → (m: Bytewise) → (P, Q: (Nat → Bits(64)) → Bytewise → Sort) → ((ys: Nat → Bits(64)) → (m': Bytewise) → P(ys)(m') → Q(ys)(m')) → Runs(c, xs, m)(P) → Runs(c, xs, m)(Q)
+        Runs: Call → (Nat → Bits(64)) → Memory → ((Nat → Bits(64)) → Memory → Sort) → Sort,
+        weaken: (c: Call) → (xs: Nat → Bits(64)) → (m: Memory) → (P, Q: (Nat → Bits(64)) → Memory → Sort) → ((ys: Nat → Bits(64)) → (m': Memory) → P(ys)(m') → Q(ys)(m')) → Runs(c, xs, m)(P) → Runs(c, xs, m)(Q)
     }
 
     // The constant that is `k` bytes after the first one.

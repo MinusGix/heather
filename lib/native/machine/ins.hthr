@@ -150,8 +150,8 @@ namespace Native {
             shift(o, size, d, k) => over(s, size, d, ShiftOp::apply(Act::low(size, s.at(d)), shift_count(size, s, k), o)),
             extend(sign, from, d, l) => Mach::set(s, d, Sign::extend(64, Act::low(Size32Down::size(from), s.at(l)), sign)),
             sum(d, l, a) => Mach::set(s, d, BitVec::add(s.at(l), a)),
-            load(size, d, r) => Mach::set(s, d, Bits::zext(64, Bytewise::word(s.mem, Size::bits(size), Size::bytes(size), ref_address(s, r)))),
-            store(size, r, l) => Mach::mk(s.at, Bytewise::write(s.mem, Size::bytes(size), ref_address(s, r), Act::low(size, s.at(l)))),
+            load(size, d, r) => Mach::set(s, d, Bits::zext(64, Bytewise::word(s.mem.bytes, Size::bits(size), Size::bytes(size), ref_address(s, r)))),
+            store(size, r, l) => Mach::mk(s.at, Memory::write(s.mem, Size::bytes(size), ref_address(s, r), Act::low(size, s.at(l)))),
             pair(k, l) => paired(k, Act::low(long(is_wide(k)), s.at(0)), Act::low(long(is_wide(k)), s.at(l)), readied(k, s))
         }
     }
@@ -273,7 +273,7 @@ namespace Native {
     // and the slots of its caller, except for those with its arguments.
     fn stays_put(v: Convention, p: Nat) → Bool { way(leb(15, p), leb(15 + v.over, p), within(p, v.kept)) }
 
-    struct PlacesBack(v: Convention, c: Call, s: Mach, ys: Nat → Bits(64), m: Bytewise, t: Mach) {
+    struct PlacesBack(v: Convention, c: Call, s: Mach, ys: Nat → Bits(64), m: Memory, t: Mach) {
         others: (p: Nat) → stays_put(v, p) = true → t.at(p) = s.at(p),
         results: (i: Nat) → i < results_count(c.f) → t.at(nth_place(result_places(v, c.f.ways))(i)) = ys(i),
         mem: t.mem = m
@@ -535,7 +535,7 @@ namespace Native {
         }
     }
 
-    theorem ref_reads({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), size: Size, r: Ref, in_: RefIn(r), can: CanRead(f, Range::mk(ref_address(s, r), Size::bytes(size))), Q: Bits(Size::bits(size)) → View → Sort, then: Q(Bytewise::word(s.mem, Size::bits(size), Size::bytes(size), ref_address(s, r)), v)): Does(own, Act::readMem(size, ref_of(r)), v, Q) { Does::bind(_, _, v, _, ref_does(h, r, in_, _, Does::load(size, ref_address(s, r), v, Q, can.fst, eq_subst_l(λ(x: Bits(Size::bits(size))) => Q(x, v), read_outside(h, _, _, _, can.snd), then)))) }
+    theorem ref_reads({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), size: Size, r: Ref, in_: RefIn(r), can: CanRead(f, Range::mk(ref_address(s, r), Size::bytes(size))), Q: Bits(Size::bits(size)) → View → Sort, then: Q(Bytewise::word(s.mem.bytes, Size::bits(size), Size::bytes(size), ref_address(s, r)), v)): Does(own, Act::readMem(size, ref_of(r)), v, Q) { Does::bind(_, _, v, _, ref_does(h, r, in_, _, Does::load(size, ref_address(s, r), v, Q, can.fst, eq_subst_l(λ(x: Bits(Size::bits(size))) => Q(x, v), read_outside(h, _, _, _, can.snd), then)))) }
 
     theorem widen8(x: Bits(8)): Bits::zext(64, Bits::zext(32, x)) = Bits::zext(64, x) { by bv_decide }
 

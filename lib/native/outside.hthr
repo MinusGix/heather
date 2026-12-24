@@ -1,0 +1,52 @@
+// What a program may ask the outside for, as a value.
+//
+// A thing of the outside, such as the output of a program, is a list of the answers that are
+// still to come, and a list of what it was asked so far. So a function that writes to its
+// output is an ordinary function, from the thing before to the thing afterwards.
+//
+// No run is finished when it has as many answers as calls. After the last answer in the list
+// comes the same one for ever (`Reply::none`), so that each function has a result. A run that
+// got `n` answers is told apart from this by its first `n` calls and the next one alone.
+import std::num;
+import x86::Init::Basic;
+import x86::Std::BitVec;
+
+namespace Native {
+    // One call: its number, the words that aren't addresses, and the bytes that it hands over.
+    struct Request {
+        number: BitVec(64),
+        words: List<BitVec(64)>,
+        text: List<BitVec(8)>
+    }
+
+    struct Reply {
+        word: BitVec(64),
+        bytes: List<BitVec(8)>
+    }
+
+    fn Reply::none → Reply { Reply::mk(BitVec::ofNat(0), Nil) }
+
+    struct Thing {
+        left: List<Reply>,
+        asked: List<Request>
+    }
+
+    namespace Thing {
+        // What it answers next.
+        fn reply(t: Thing) → Reply {
+            match t.left {
+                Nil => Reply::none,
+                Cons(r, _) => r
+            }
+        }
+
+        fn rest(rs: List<Reply>) → List<Reply> {
+            match rs {
+                Nil => Nil,
+                Cons(_, rs) => rs
+            }
+        }
+
+        fn after(t: Thing, r: Request) → Thing { Thing::mk(rest(t.left), append(t.asked, Cons(r, Nil))) }
+    }
+}

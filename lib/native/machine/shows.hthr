@@ -81,7 +81,7 @@ namespace Native {
 
     struct BufShows(at_: Nat → Range, w: Width, b: Buf, xs: List<BitVec(bits(w))>, s: Mach) {
         size: arg_value(s, b.size) = BitVec::ofNat(len(xs)),
-        lies: Lies(w, s.mem, at_(b.area), arg_value(s, b.ptr), xs)
+        lies: Lies(w, s.mem.bytes, at_(b.area), arg_value(s, b.ptr), xs)
     }
 
     // ## Descriptions
@@ -131,12 +131,12 @@ namespace Native {
 
     // ## When memory changes
     // Nothing changed but buffers that the routine may write to.
-    fn OnlyMay({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), m, m': Bytewise) → Sort { (a: Linear) → ((i: Nat) → may(i) = true → Range::Has(A.at_(i), a) → Empty) → m'(a) = m(a) }
+    fn OnlyMay({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), m, m': Memory) → Sort { (a: Linear) → ((i: Nat) → may(i) = true → Range::Has(A.at_(i), a) → Empty) → m'.bytes(a) = m.bytes(a) }
 
     // Of the buffers with numbers below `next`, only those in `areas` changed. And nothing
     // changed but buffers that the routine may write to.
-    struct Wrote(own: Rights, f: Frame(own), may: Nat → Bool, A: Areas(own, f, may), who: Nat → Nat, next: Nat, areas: List<Nat>, m, m': Bytewise) {
-        others: (j: Nat) → j < next → within(j, areas) = false → Bytewise::Agree(m', m, A.at_(who(j))),
+    struct Wrote(own: Rights, f: Frame(own), may: Nat → Bool, A: Areas(own, f, may), who: Nat → Nat, next: Nat, areas: List<Nat>, m, m': Memory) {
+        others: (j: Nat) → j < next → within(j, areas) = false → Bytewise::Agree(m'.bytes, m.bytes, A.at_(who(j))),
         outside: OnlyMay(A, m, m')
     }
 
@@ -144,17 +144,17 @@ namespace Native {
 
     theorem in_stock({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), a: Linear, h: Range::Has(Range::mk(home_of(A), len(A.constants)), a)): Range::Has(A.at_(0), a) { eq_subst_l(λ(n: Nat) => Bits::toNat(BitVec::sub(a, home_of(A))) < n, A.full, h) }
 
-    theorem stocked_later({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), who: Nat → Nat, next: Nat, areas: List<Nat>, m, m': Bytewise, mem: Wrote(own, f, may, A, who, next, areas, m, m'), h: Stocked(A, m)): Stocked(A, m') { λ i small => chain(mem.outside(_, λ j on bad => A.fixed(_, in_stock(A, _, Range::at(home_of(A), _, i, small)), (A.writes(j, on)).fst(_, bad))), h(i, small)) }
+    theorem stocked_later({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), who: Nat → Nat, next: Nat, areas: List<Nat>, m, m': Memory, mem: Wrote(own, f, may, A, who, next, areas, m, m'), h: Stocked(A, m.bytes)): Stocked(A, m'.bytes) { λ i small => chain(mem.outside(_, λ j on bad => A.fixed(_, in_stock(A, _, Range::at(home_of(A), _, i, small)), (A.writes(j, on)).fst(_, bad))), h(i, small)) }
 
     // The area that a description is about didn't change.
-    fn Untouched(area: Nat → Range, d: Desc, m, m': Bytewise) → Sort {
+    fn Untouched(area: Nat → Range, d: Desc, m, m': Memory) → Sort {
         match d {
-            buffer(b) => Bytewise::Agree(m', m, area(b.area)),
+            buffer(b) => Bytewise::Agree(m'.bytes, m.bytes, area(b.area)),
             _ => Unit
         }
     }
 
-    theorem shows_later(area: Nat → Range, t: Ty, v: Val(t), d: Desc, at_: Nat → Bits(64), m, m': Bytewise, h: Shows(area, t)(v)(d)(Mach::mk(at_, m)), g: Untouched(area, d, m, m')): Shows(area, t)(v)(d)(Mach::mk(at_, m')) {
+    theorem shows_later(area: Nat → Range, t: Ty, v: Val(t), d: Desc, at_: Nat → Bits(64), m, m': Memory, h: Shows(area, t)(v)(d)(Mach::mk(at_, m)), g: Untouched(area, d, m, m')): Shows(area, t)(v)(d)(Mach::mk(at_, m')) {
         match t generalizing (v, h) {
             word(w) => match d generalizing (h) {
                 word(a) => match a generalizing (h) {
@@ -173,7 +173,7 @@ namespace Native {
                 _ => h
             },
             buffer(w) => match d generalizing (h, g) {
-                buffer(b) => BufShows::mk(h.size, lies_same(w, m, m', area(b.area), _, v, h.lies, g)),
+                buffer(b) => BufShows::mk(h.size, lies_same(w, m.bytes, m'.bytes, area(b.area), _, v, h.lies, g)),
                 changed(a) => match a generalizing (h) {
                     at_(_) => h,
                     imm(_) => h
@@ -279,7 +279,7 @@ namespace Native {
         size: ds.size = ts.size,
         shows: (k: Nat) → (v: Value) → Table::get(e.vals, k) = Some(v) → Stays(under(A, who), n, v.ty, v.val, desc_at(ds, now, k), s),
         older: (k: Nat) → (b: Buf) → Table::get(ds, k) = Some(Desc::buffer(b)) → Pair<b.version <= version_of(now, b.area), b.area < next>,
-        stocked: Stocked(A, s.mem)
+        stocked: Stocked(A, s.mem.bytes)
     }
 
     // ## Versions
@@ -357,7 +357,7 @@ namespace Native {
         }
     }
 
-    theorem size_shows(area: Nat → Range, t: Ty, v: Val(t), b: Buf, at_: Nat → Bits(64), m, m': Bytewise, h: Shows(area, t)(v)(Desc::buffer(b))(Mach::mk(at_, m))): Shows(area, t)(v)(Desc::changed(b.size))(Mach::mk(at_, m')) {
+    theorem size_shows(area: Nat → Range, t: Ty, v: Val(t), b: Buf, at_: Nat → Bits(64), m, m': Memory, h: Shows(area, t)(v)(Desc::buffer(b))(Mach::mk(at_, m))): Shows(area, t)(v)(Desc::changed(b.size))(Mach::mk(at_, m')) {
         match t generalizing (v, h) {
             word(_) => false_elim(h),
             bit => false_elim(h),
@@ -438,7 +438,7 @@ namespace Native {
             word(_) => h,
             bit => h,
             buffer(w) => match d generalizing (old, h) {
-                buffer(b) => BufShows::mk(h.size, eq_subst_l(λ(r: Range) => Lies(w, s.mem, r, arg_value(s, b.ptr), v), same_(b.area, old.snd), h.lies)),
+                buffer(b) => BufShows::mk(h.size, eq_subst_l(λ(r: Range) => Lies(w, s.mem.bytes, r, arg_value(s, b.ptr), v), same_(b.area, old.snd), h.lies)),
                 _ => h
             }
         }

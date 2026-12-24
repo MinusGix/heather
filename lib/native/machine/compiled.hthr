@@ -61,6 +61,7 @@ import self::target;
 import self::encoded;
 import self::parts;
 import self::called_back;
+import self::arrives;
 import self::names;
 import self::program;
 import self::settled;
@@ -144,7 +145,7 @@ namespace Native {
 
     // If the routines that `f` calls serve their callers, `f` serves its own.
     theorem routine_serves(own: Rights, base: Linear, o: Layout, plans: Part → Picked → Planned, parts: List<Part>, h: InMemory(own, base, o, plans, parts), D: native::code::Native::Does(), below: Routine → Nat, known: (g: Routine) → (vs: Vals(g.params)) → (r: Left(g.ways)) → D(g, vs, r) → Exists<Native::Code(g.ways, Table::of_list(g.params))>(λ c => program_of(parts)(g) = Some(c)), serves: (g: Routine) → (vs: Vals(g.params)) → (r: Left(g.ways)) → D(g, vs, r) → Serves(own, o, below(g), base, after_bytes(base, o.start(g)), g, vs, r), f: Routine, c: Native::Code(f.ways, Table::of_list(f.params)), found: program_of(parts)(f) = Some(c), words: Nat, fits: (g: Routine) → Member(g, calls_in(c)) → (vs: Vals(g.params)) → (r: Left(g.ways)) → D(g, vs, r) → Succ(o.slots(g)) + below(g) <= words, vs: Vals(f.params), r: Left(f.ways), goes: Goes(D, f.ways, Table::of_list(f.params), c)(start(f.params, vs), r)): Serves(own, o, words, base, after_bytes(base, o.start(f)), f, vs, r) {
-        λ fr slots enough A home to regs x arr given => {
+        λ fr slots enough A home to regs o_ x arr given => {
             let conv := o.conv;
             let sums := o.sums;
             let all := o.constants;
@@ -161,10 +162,10 @@ namespace Native {
             };
             have slots': fr.slots = all_slots(m.done.slots, conv(f)) := chain(slots, map_eq(λ(n: Nat) => all_slots(n, conv(f)), _, _, it.slots));
             have arr': Arrived(own, fr, m.done.slots, changing((sums(f)).wrote), A, after_bytes(base, o.start(f)), to, regs, x) := eq_subst_r(λ(n: Nat) => Arrived(own, fr, n, changing((sums(f)).wrote), A, after_bytes(base, o.start(f)), to, regs, x), it.slots, arr);
-            have given': GivenInside(A, m.done.slots, conv(f), f.params, vs, entered(fr, regs, x.mem)) := eq_subst_r(λ(n: Nat) => GivenInside(A, n, conv(f), f.params, vs, entered(fr, regs, x.mem)), it.slots, given);
+            have given': GivenInside(A, m.done.slots, conv(f), f.params, vs, entered(fr, regs, Memory::mk(x.mem, o_))) := eq_subst_r(λ(n: Nat) => GivenInside(A, n, conv(f), f.params, vs, entered(fr, regs, Memory::mk(x.mem, o_))), it.slots, given);
             have entry: Entry(own, fr, m.done.slots, changing((sums(f)).wrote), A, after_bytes(base, o.start(f)), to, routine_lines(Site::mk(o.start(f), o.start), m.done, f.ways), regs, x) := Entry::mk(arr'.at_, mine.there, low_at(_, _, chain(map_eq(after_bytes(after_bytes(base, o.start(f))), _, _, routine_sized(_, m.done, f.ways)), after_two(base, o.start(f), built_size(m))), mine.end), arr'.sp, arr'.regs, arr'.kept, arr'.to_low, arr'.back, arr'.stocked);
-            Eventually::weaken(routine_right(fr, A, D', conv, sums, (sums(f)).back, all, home.same_, Site::mk(o.start(f), o.start), conv(f), f.params, f.ways, c, plans(me, pick_code(conv, sums, all, me)), vs, r, after_bytes(base, o.start(f)), to, calls_run(fr, A, few_of(f.params), some_more(buffers_in(f.params)), D', o, below, base, home, o.start(f), ready), regs, x, slots', ok.fst, it.fits, entry, given', goes_among(D, calls_in(c), _, _, c)(λ _ in_ => in_, _, r, goes)), λ w g => match g {
-                ⟨l, t, came⟩ => ⟨l, t, eq_subst_l(λ(n: Nat) => Came(own, fr, n, changing((sums(f)).wrote), A, few_of(f.params), conv(f), f.ways, (sums(f)).back, r, entered(fr, regs, x.mem), to, w, l, t), it.slots, came)⟩
+            Arrives::weaken(_, x, routine_right(fr, A, D', conv, sums, (sums(f)).back, all, home.same_, Site::mk(o.start(f), o.start), conv(f), f.params, f.ways, c, plans(me, pick_code(conv, sums, all, me)), vs, r, after_bytes(base, o.start(f)), to, calls_run(fr, A, few_of(f.params), some_more(buffers_in(f.params)), D', o, below, base, home, o.start(f), ready), regs, x, o_, slots', ok.fst, it.fits, entry, given', goes_among(D, calls_in(c), _, _, c)(λ _ in_ => in_, _, r, goes)), λ t w g => match g {
+                ⟨l, came⟩ => ⟨l, eq_subst_l(λ(n: Nat) => Came(own, fr, n, changing((sums(f)).wrote), A, few_of(f.params), conv(f), f.ways, (sums(f)).back, r, entered(fr, regs, Memory::mk(x.mem, o_)), to, w, l, t), it.slots, came)⟩
             })
         }
     }
