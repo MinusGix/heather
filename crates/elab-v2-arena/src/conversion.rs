@@ -69,7 +69,8 @@ impl Arena {
         if let Some(&y) = done.get(&x) { return Ok(y) }
         self.tick(d)?;
         let node = self.get(x).map(|part, _| self.plain_in(module, part, done, d + 1))?;
-        let mut y = self.put(node)?;
+        // A binder keeps the name that the source gave it.
+        let mut y = if node == self.get(x) { x } else { let name = self.labelled(x); self.binder(node, name)? };
         if let Some(next) = self.plain_step(module, y, d)? { y = self.plain_in(module, next, done, d + 1)?; }
         done.insert(x, y);
         Ok(y)
