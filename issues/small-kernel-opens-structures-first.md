@@ -49,3 +49,5 @@ The three columns are about the same, and the limit in `library.rs` is down agai
   `Trie::len_onto`, `get_leave`, `agree_remove` and `agree_insert` of `PriorityQueue`, and 8 in `uf`, four of which are its examples. Again the statements are about functions on structures that hold
   proofs. That those are opened first is still a guess for these.
 - 2026-12-24: Both together, after the merge: 412. 366 with `lib/std/memory`, and 46 in `lib/std/data/{tree,map,heap,uf}`. `UnionFind::eight_elements` counts in the group of `std/cost` now, which has all steps.
+- 2026-12-24: Fenwick trees and windows ([fenwick.hthr](../lib/std/data/tree/fenwick.hthr), [window.hthr](../lib/std/data/list/window.hthr)) have 13 more, and one in `leftist.hthr` is gone, so the limit is 424. In `fenwick.hthr` and its
+  imports 22 don't finish in 5 million steps, and 3 don't in 100 million. So nearly all of these are only slow.

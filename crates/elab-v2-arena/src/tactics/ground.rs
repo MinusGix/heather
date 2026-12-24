@@ -323,6 +323,7 @@ impl Elab<'_, '_> {
     fn function_named(&self, i: Index) -> Option<u32> {
         let X::Path(p) = &self.ast[i].kind else { return None };
         if self.local(p[0].kind).is_some() || self.lets.iter().any(|l| l.0 == Some(p[0].kind)) { return None }
+        if self.is_own(p) { return None }
         let id = self.module.lookup(&p.iter().map(|n| self.ast[n.kind]).collect::<Vec<_>>().join("::"))?;
         matches!(self.module.definitions.get(id as usize), Some(Some(_))).then_some(id)
     }

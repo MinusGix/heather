@@ -41,6 +41,32 @@ impl Module {
 }
 
 impl Elab<'_, '_> {
+    /// Whether a path is the name of the declaration that is being made.
+    pub(super) fn is_own(&self, path: &[s::Name]) -> bool {
+        let Some((own, _)) = self.naming.filter(|&(own, _)| path.last().is_some_and(|n| n.kind == own)) else { return false };
+        let name = path.iter().map(|n| self.ast[n.kind]).collect::<Vec<_>>().join("::");
+        self.module.will_mean(&name, &self.module.qualified(self.ast[own]))
+    }
+
+    /// The declaration's own name stands where no recursion is recognized. It
+    /// never means another declaration with that name, which is `other`.
+    #[cold]
+    pub(super) fn itself(&self, name: &str, other: Option<u32>) -> Box<Error> {
+        let (own, what) = self.naming.unwrap();
+        let mut text = format!("`{name}` is {} here", if what == "declaration" { "being declared".to_owned() } else { format!("the {what} that is being declared") });
+        text.push_str(&match what {
+            "function" | "theorem" if self.ast[own] != name && (self.measured.is_some() || !self.children.is_empty()) => format!(". A recursive call is written `{}`", self.ast[own]),
+            "function" => ". It can call itself in the arms of a `match` on a parameter, if that is the whole body. Otherwise write after its type what gets smaller, as in `decreases n`".to_owned(),
+            "theorem" => ". It can use itself only in the arms of a `match` on a parameter, if that is the whole proof".to_owned(),
+            _ => ", so it can't be part of its own type".to_owned(),
+        });
+        // A file outside the project has a path that nobody can write.
+        if let Some(id) = other && let Some(home) = self.module.origin(id).filter(|home| !home.starts_with("::")) {
+            text.push_str(&format!(". For the one that was there before, write `{home}::{}`", self.module.global_name(id)));
+        }
+        tactics::err(text)
+    }
+
     /// The parser lowers an anonymous instance to named fields.
     pub(super) fn dictionary(&mut self, goal: E, fields: &[s::Node<s::Arg>]) -> Result<E> {
         let class = match self.a.head_args(goal).0 { Global(id, _) => self.module.families.get(&id), _ => None };
@@ -329,7 +355,13 @@ impl Elab<'_, '_> {
                         _ => return Err(self.no_method((v, written), field).at(f.span)),
                     };
                     let key = format!("{owner}::{field}");
-                    let id = self.module.method(receiver_type, &key).ok_or_else(|| self.module.ambiguity(&key)
+                    let found = self.module.method(receiver_type, &key);
+                    // A method that stands beside its type goes before one from elsewhere.
+                    let beside = |id| receiver_type.is_some_and(|owner| self.module.origin(owner) == self.module.origin(id));
+                    if self.naming.is_some_and(|(own, _)| self.module.qualified(self.ast[own]) == key) && !found.is_some_and(beside) {
+                        return Err(self.itself(&key, found).at(f.span));
+                    }
+                    let id = found.ok_or_else(|| self.module.ambiguity(&key)
                         .unwrap_or_else(|| tactics::err(format!("unknown field or method `{field}` on `{owner}`"))))?;
                     if self.module.record_info { self.note_member(f.span, id); }
                     slot = receiver_type.and_then(|owner| self.module.receiver_slot(id, owner)).unwrap_or(0);
@@ -401,6 +433,8 @@ impl Elab<'_, '_> {
                 {
                     ensure(!decorated, "recursive calls inherit universes")?;
                     return self.recursive_call(h, header, args, types, d);
+                } else if lexical.is_none() && self.is_own(p) {
+                    return Err(self.itself(&name, self.module.lookup(&name)).at(head_span));
                 } else if let Some(mut id) = self.module.call_head(&name, types.len(), args.len()).or_else(|| self.owned_constructor(p)) {
                     let literal = named && self.ast.tokens.get(self.ast.tokens.partition_point(|t| t.span.start < end))
                         .is_some_and(|t| t.kind == s::Kind::LBrace);
@@ -821,10 +855,10 @@ impl Elab<'_, '_> {
     {
         let X::Path(path) = &self.ast[h].kind else { return Ok(None) };
         if args.iter().any(|a| a.kind.name.is_some()) { return Ok(None) }
+        if self.is_own(path) { return Ok(None) }
         let [head] = path.as_slice() else { return self.owned_expected(path, args, goal, d) };
         let sym = head.kind;
-        if self.local(sym).is_some() || self.lets.iter().any(|l| l.0 == Some(sym))
-            || self.function.is_some_and(|(f, _)| f.name.kind == sym) { return Ok(None) }
+        if self.local(sym).is_some() || self.lets.iter().any(|l| l.0 == Some(sym)) { return Ok(None) }
         // Several types can share a constructor name. The expected type tells
         // which one is meant, so a constructor of another type gives way.
         let mut known = self.module.lookup(self.ast[sym]);

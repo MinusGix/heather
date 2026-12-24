@@ -1498,7 +1498,7 @@ namespace Every {
         })
     }
 
-    theorem append({ P: Line → Sort }, { a, b: List<Line> }, x: Every(P, a), y: Every(P, b)): Every(P, append(a, b)) {
+    theorem append({ P: Line → Sort }, { a, b: List<Line> }, x: Every(P, a), y: Every(P, b)): Every(P, std::data::list::list::append(a, b)) {
         Every(all = |l, m| match Complete::mem_append(a, b, m) {
             inl(c) => x.all(l, c),
             inr(c) => y.all(l, c)
