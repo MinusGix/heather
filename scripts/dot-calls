@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Write `List::len(xs)` as `xs.len()`, after `rename` has moved `len` to `List::len`.
+"""Write `List::len(xs)` as `xs.len`, after `rename` has moved `len` to `List::len`.
 
-    RULES="len=List::len nth=List::get append=List::append"
+    RULES="len==List::len nth==List::get append==List::append"
     cargo run --release -p heather-syntax-v2 --example rename -- --root lib $RULES
     scripts/dot-calls $RULES -- lib             rewrite the .hthr files in there
     scripts/dot-calls --check $RULES -- lib     only list what would change
 
-A rule is `old=Type::new`, as for `rename`. The first argument goes before the dot. `Type::append(a, b)`
+A rule is `old=Type::new` or `old==Type::new`, as for `rename`. The first argument goes before the dot. `Type::append(a, b)`
 becomes `a ++ b`. In comments, where `rename` changes nothing, the old names are looked for.
 
 It reads text and knows no types. What it leaves as it is: a name that isn't called, `@Type::f(…)`,
@@ -170,7 +170,7 @@ def rewritten(text, rules, more):
             alone = BEFORE.search(view[:start]) and AFTER.match(view[end + 1:])
             call = both if alone else f"({both})"
         else:
-            call = f"{x if is_chain(seen) else f'({x})'}.{name}({rest})"
+            call = f"{x if is_chain(seen) else f'({x})'}.{name}" + (f"({rest})" if rest else "")
         text = text[:start] + call + text[end + 1:]
         code = code[:start] + (" " * len(call) if in_comment else blanked(call)[0]) + code[end + 1:]
         if in_comment: comments[comments.index(in_comment)] = (in_comment[0], in_comment[1] + len(call) - (end + 1 - start))
@@ -198,7 +198,7 @@ def main():
     check = "--check" in args
     if "--" not in args: sys.exit(__doc__)
     at = args.index("--")
-    rules = dict(r.split("=") for r in args[:at] if re.fullmatch(r"\w+=\w+(::\w+)+", r))
+    rules = dict(re.split("==?", r) for r in args[:at] if re.fullmatch(r"\w+==?\w+(::\w+)+", r))
     if len(rules) != at - check: sys.exit("a rule is `old=Type::new`, each an argument of its own")
     files = [os.path.join(d, f) for p in args[at + 1:] for d, _, fs in (os.walk(p) if os.path.isdir(p) else [("", 0, [p])]) for f in fs]
     texts, total = {f: open(f, encoding="utf-8").read() for f in sorted(files) if f.endswith(".hthr")}, 0
