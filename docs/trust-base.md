@@ -109,7 +109,7 @@ by the rules. A proof of `Empty` from them would need `Sort(3)` or higher somewh
    a bug, or a rule in Lean says something else, the theorem doesn't notice. A test compares the generated
    types and reductions on three examples. The rest is reading and other tests.
    A declaration that the [checker in Lean](../lean/k1/README.md#a-checker-that-runs) accepts doesn't need this step:
-   that checker is proved to follow the rules. It accepts 20,414 of the 20,498 declarations of `std`, and 20,300 of them
+   that checker is proved to follow the rules. It accepts 20,444 of the 20,498 declarations of `std`, and 20,388 of them
    use nothing that it hasn't accepted. The others need [more time than we gave it](../issues/k1-lean-checker-too-slow.md). It refused none.
 2. **Universes from `Sort(3)` on** are left out. Nothing in `lib/` needs them. The test `the_library_needs_no_sort_3`
    starts from every declaration (43,189 on 2026-12-24) and follows each generic definition to the levels it is used at. The highest
