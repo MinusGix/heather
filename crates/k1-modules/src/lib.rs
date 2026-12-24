@@ -729,19 +729,26 @@ struct Fork {
 /// Do one step. If it asked for more imports, do just that step again, and also
 /// if its error could say more.
 fn attempt<T>(m: &mut Module, load: &mut dyn Load, mut step: impl FnMut(&mut Module) -> Result<T>) -> Result<T> {
-    let (start, reads, asked) = (m.len(), m.registry_reads(), m.asked_count());
+    let start = m.len();
     let mut explain = false;
     loop {
+        let (before, count) = (m.registry_reads(), m.asked_count());
         m.told_less();
         if explain { m.set_format_on_demand(true); }
         let result = step(m);
         if explain { m.set_format_on_demand(false); }
+        // The next attempt asks again. What is asked while imports are loaded has to stay,
+        // since they are loaded only once.
+        let (reads, asked) = (m.registry_reads(), m.take_asked(count));
+        m.restore_reads(before);
         if !load.supply(m, m.len() != start)? {
-            if result.is_ok() || !m.told_less() { return result }
+            if result.is_ok() || !m.told_less() {
+                m.restore_reads(reads);
+                m.restore_asked(&asked);
+                return result
+            }
             explain = true;
         }
-        m.restore_reads(reads.clone());
-        m.forget_asked(asked);
     }
 }
 

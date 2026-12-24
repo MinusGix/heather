@@ -228,14 +228,21 @@ impl Module {
     /// Every name that this module asked its imports for.
     pub fn asked(&self) -> Vec<Arc<str>> { self.names.demand.as_ref().map(|d| d.asked.borrow().list.clone()).unwrap_or_default() }
 
-    /// How many there are now, for [Self::forget_asked].
+    /// How many there are now, for [Self::take_asked].
     pub fn asked_count(&self) -> usize { self.names.demand.as_ref().map_or(0, |d| d.asked.borrow().list.len()) }
 
-    /// Forget all but the first `count`, since the attempt that asked is made again.
-    pub fn forget_asked(&mut self, count: usize) {
-        let Some(d) = &mut self.names.demand else { return };
+    /// Take back all but the first `count`, for an attempt that may be made again.
+    pub fn take_asked(&mut self, count: usize) -> Vec<Arc<str>> {
+        let Some(d) = &mut self.names.demand else { return vec![] };
         let asked = d.asked.get_mut();
-        for name in asked.list.drain(count..) { asked.all.remove(&name); }
+        let taken: Vec<_> = asked.list.drain(count..).collect();
+        for name in &taken { asked.all.remove(name); }
+        taken
+    }
+
+    /// These count after all.
+    pub fn restore_asked(&mut self, names: &[Arc<str>]) {
+        if let Some(d) = &mut self.names.demand { for name in names { d.asked.get_mut().note(name) } }
     }
 
     /// Begin the module's own declarations, after all slots of imports.

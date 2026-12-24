@@ -23,6 +23,26 @@ pub(super) struct Seen<'a> {
     classes: Vec<&'a str>,
 }
 
+/// What [Seen::note] wrote.
+pub(super) struct Record<'d> {
+    loaded: Vec<u64>,
+    interfaces: Hash,
+    asked: Vec<(&'d str, Vec<u32>)>,
+}
+
+impl<'d> Record<'d> {
+    pub fn read(data: &mut &'d [u8]) -> Result<Self> {
+        let count = storage::number(data)? as usize;
+        let loaded = storage::take(data, count * 8)?.chunks(8).map(|code| u64::from_le_bytes(code.try_into().unwrap())).collect();
+        let interfaces = storage::hash(data)?;
+        let asked = (0..storage::number(data)?).map(|_| {
+            let name = storage::text(data)?;
+            Ok((name, (0..storage::number(data)?).map(|_| storage::number(data)).collect::<Result<_>>()?))
+        }).collect::<Result<_>>()?;
+        Ok(Self { loaded, interfaces, asked })
+    }
+}
+
 impl<'a> Seen<'a> {
     pub fn new(contents: &'a Contents<'a>, scope: Option<&'a Symbols>, view: &'a RegistryView) -> Self {
         Self { contents, places: Slots::of(contents.names), scope, classes: view.all_instances().keys().map(String::as_str).collect() }
@@ -79,17 +99,14 @@ impl<'a> Seen<'a> {
 
     /// The slots that these declarations have now, if everything that was
     /// written down still holds.
-    pub fn again(&self, data: &mut &[u8]) -> Result<Vec<u32>> {
-        let count = storage::number(data)?;
-        let codes = storage::take(data, count as usize * 8)?.chunks(8).map(|code| u64::from_le_bytes(code.try_into().unwrap()));
-        let slots = codes.map(|code| self.places.get(&Symbol::by_code(code)?)).collect::<Option<Vec<_>>>();
+    pub fn again(&self, record: &Record<'_>) -> Result<Vec<u32>> {
+        let slots = record.loaded.iter().map(|&code| self.places.get(&Symbol::by_code(code)?)).collect::<Option<Vec<_>>>();
         let slots = slots.filter(|slots| slots.is_sorted_by(|a, b| a < b)).ok_or_else(|| invalid("an import is gone"))?;
-        if self.loaded(&slots) != storage::hash(data)? { return Err(invalid("an import has changed")) }
-        for _ in 0..storage::number(data)? {
-            let answer = self.answer(storage::text(data)?);
-            let known = storage::number(data)?;
-            let known = storage::take(data, known as usize * 4)?.chunks(4).map(|i| slots.get(u32::from_le_bytes(i.try_into().unwrap()) as usize));
-            if !answer.iter().map(Some).eq(known) { return Err(invalid("a name has another meaning")) }
+        if self.loaded(&slots) != record.interfaces { return Err(invalid("an import has changed")) }
+        for (name, known) in &record.asked {
+            if !self.answer(name).iter().map(Some).eq(known.iter().map(|&i| slots.get(i as usize))) {
+                return Err(invalid(format_args!("`{name}` has another meaning")))
+            }
         }
         Ok(slots)
     }

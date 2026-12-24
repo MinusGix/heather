@@ -434,7 +434,11 @@ impl<'a> Index<'a> {
                 loaded.slots = slots;
                 (next, module)
             } else { (0, loaded.begin(name, &start)?) };
-            let result = run(first, &mut m, &mut loaded);
+            // Imports can ask for others while they are loaded, and perhaps no declaration follows.
+            let settled = loop {
+                match loaded.supply(&mut m, false) { Ok(true) => {} Ok(false) => break Ok(()), Err(e) => break Err(e) }
+            };
+            let result = settled.and_then(|()| run(first, &mut m, &mut loaded));
             let touched = (0..self.slots.len()).filter(|&i| loaded.slots[i]).collect::<Vec<_>>();
             if let Some(more) = loaded.restart {
                 start.wanted.extend(touched.into_iter().chain(more));

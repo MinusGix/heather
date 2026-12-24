@@ -628,13 +628,20 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>, (context, for
     let path = dir.join(format!("{hex}.k1s"));
     // What a data type is, by the names in it.
     let target = |of: &str, own: Option<Hash>| targets.get(of).copied().or(own).ok_or_else(|| invalid("missing derivation target"));
-    let open = |mut file: File| -> Result<_> {
+    // With `fresh`, it was just checked with these imports.
+    let open = |mut file: File, fresh: Option<&[u32]>| -> Result<_> {
         let bytes = read_segment(&mut file)?;
         let db = store::Segment::open(&bytes).map_err(invalid)?;
         let (actual, mut data) = module_header(&db)?;
         if actual != key { return Err(invalid("module header")) }
         let (delta, registry_reads, registry_hash) = read_registry(&mut data, &path, &imports)?;
-        let loaded = seen.again(&mut data)?;
+        let record = seen::Record::read(&mut data)?;
+        let loaded = seen.again(&record).or_else(|e| {
+            // Whatever is wrong with the record, the module is correct. It's checked again
+            // next time, and `scripts/test` looks for this name in the profile.
+            let _refused = fresh.map(|_| trace::phase_of("not kept", name));
+            fresh.map(<[u32]>::to_vec).ok_or(e)
+        })?;
         let learned = read_learned(&mut data)?;
         let (schema, all) = expand(unit, data, name, slots)?;
         let mut numbered: Vec<_> = loaded.iter().map(|&slot| slots[slot as usize]).collect();
@@ -707,7 +714,8 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>, (context, for
             imports: unit.imports.clone(), hidden: Symbols::new(), scope: None, public: OnceLock::new(), rests: OnceLock::new(), numbers: OnceLock::new(), slots: numbered, visible: all, phase, rows, blocks, learned, interface: exported.finish(), signatures,
             bodies, registry_delta: delta, registry_reads, registry_view: RegistryView::default() })
     };
-    let kept = if trace::rechecks(name) { Err(invalid("watched")) } else { File::open(&path).and_then(&open).or_else(|_| File::open(older(&path)).and_then(&open)) };
+    let read = |path: &Path| open(File::open(path)?, None);
+    let kept = if trace::rechecks(name) { Err(invalid("watched")) } else { read(&path).or_else(|_| read(&older(&path))) };
     if let Ok(mut seg) = kept {
         seg.registry_view = imports.view;
         return Ok((seg, false))
@@ -742,7 +750,7 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>, (context, for
     if fs::read(&path).is_ok_and(|old| old != bytes) { let _ = fs::rename(&path, older(&path)); }
     let file = publish(&path, &bytes)?;
     drop(bytes);
-    let mut segment = open(file)?;
+    let mut segment = open(file, Some(&loaded))?;
     segment.registry_view = imports.view;
     (segment.hydrated, segment.restarts) = (loaded.len(), compiled.restarts);
     Ok((segment, true))
