@@ -770,7 +770,7 @@ A write to a pipe that nobody reads any more ends the process with SIGPIPE. For 
 *From a file on the disk.* `Image` is what a file says: where to start, and the parts with their addresses and bytes. [`Files`](../../lib/x86/Thread/Programs/Files.hthr) joins this to the format that `heather run` uses (`Elf::read_program` in `lib/native/executable`):
 
 - `Image::of` turns what `Elf::read_program` finds in a file into an image, whose parts come one after another (`program_ordered`).
-- What `Linux::Begins` says of a new program is everything that `Elf::Started` says of its file (`Started::of`). So there is one list of assumptions about the start of a program, and a proof by registers and memory can use it as well as one by system calls.
+- What `Linux::Begins` says of a new program is everything that `Elf::Started` says of its file (`Started::of`), if the processor has what the compiler's code uses (`Offered`, which is `cmov` today). So there is one list of assumptions about the start of a program, and a proof by registers and memory can use it as well as one by system calls.
 - `Hello::file` and the others are the bytes of whole files, and each is a file of its program (`Hello::is_file`). They are the same bytes as the files that were tried on Linux.
 
 **6. What these programs need from the compiler besides:**
@@ -783,7 +783,7 @@ A write to a pipe that nobody reads any more ends the process with SIGPIPE. For 
 
 **An order of work that shows something early:** `out.send(b"Hello!\n")` as a whole program, then `File::send_all`, which is a loop with short writes and signals, then `run` with `greet`, then `cat`. By hand the first two and `cat` are done. The compiler does the first on the branch `claude/machine-code`, and its theorem has the same form.
 
-**What `lib/native` needs for the new requests.** `outside.hthr` has a `match` on all requests, and an `ask` for its own numbers of things. Since `Request` has `open`, `close`, `time` and texts, that file needs these lines and nothing else does.
+**What `lib/native` needs for the new requests.** `outside.hthr` has a `match` on all requests, and an `ask` for its own numbers of things. Since `Request` has `open`, `close`, `time` and texts, that file needs these lines. In `executable/answer.hthr`, `World` becomes `Native::World` in two places (`answer_state` and the field `world`). Nothing else changes, and with this all of `lib/` checks.
 `claude/machine-code` 994099ecc doesn't need them, since it uses `About` instead of numbers.
 
 ```heather

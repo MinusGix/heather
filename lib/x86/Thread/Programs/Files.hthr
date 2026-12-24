@@ -191,7 +191,7 @@ namespace Elf {
         Here(byte = b, is = is, there = eq_subst_r(λ(a: Linear) => (Image::of(program)).at(a) = Some((Use::of(s.may), b)), Linear::reach(s.start, a), there))
     }
 
-    theorem mapped(program: Program, ordered: (Image::of(program)).ordered = true, features: List<Feature>, stack: Stack, apart: (Image::of(program)).Apart(stack), m: Bytewise, there: (la: Linear) → (use: x86::Thread::Image::Use) → (b: Byte) → (Image::of(program)).at(la) = Some((use, b)) → m(la) = b, s: Segment, one: Mem(s, program.segments), low: s.address + len(s.content) + 4096 <= pow(2, 47)): Mapped((Image::of(program)).rights(stack, features), m, s) {
+    theorem mapped(program: Program, ordered: (Image::of(program)).ordered = true, features: List<Feature>, offers: Native::Target::Offered(Native::Target::usual, features), stack: Stack, apart: (Image::of(program)).Apart(stack), m: Bytewise, there: (la: Linear) → (use: x86::Thread::Image::Use) → (b: Byte) → (Image::of(program)).at(la) = Some((use, b)) → m(la) = b, s: Segment, one: Mem(s, program.segments), low: s.address + len(s.content) + 4096 <= pow(2, 47)): Mapped((Image::of(program)).rights(stack, features), m, s) {
         let image := Image::of(program);
         let own := image.rights(stack, features);
         let part := Part::of(s);
@@ -203,7 +203,7 @@ namespace Elf {
                 let (b, is) := has_nth(s.content, i, before);
                 chain(is, map_eq(λ(b: Byte) => Some(b), _, _, flip(there(_, _, b, image.byte_at(ordered, part, one', i, b, chain(same_nth(s.content, i), is))))))
             },
-            λ run => Loaded::mk(image.runs(stack, features, ordered, apart, part, one', map_eq(Use::of, _, _, run)), eq_subst_l(λ(n: Nat) => n + len(s.content) < pow(2, 47), number, page_below(_, _, _, low))),
+            λ run => Loaded::mk(offers, image.runs(stack, features, ordered, apart, part, one', map_eq(Use::of, _, _, run)), eq_subst_l(λ(n: Nat) => n + len(s.content) < pow(2, 47), number, page_below(_, _, _, low))),
             λ write => λ a inside => {
                 let h := here(program, ordered, s, one, a, inside);
                 image.writes(stack, features, a, h.byte, chain(h.there, map_eq(λ(m: May) => Some((Use::of(m), h.byte)), _, _, write)))
@@ -228,8 +228,8 @@ namespace Elf {
     }
 
     // **What Linux gives a new program is what `Started` says of its file.** The program asked for `room` words of
-    // stack.
-    theorem Started::of({ file: List<u8> }, { program: Program }, says: read_program(file) = Some(program), features: List<Feature>, room: Nat, command: Command, stack: Stack, v: View, begins: Linux::Begins(Executable { image: Image::of(program), features: features, room: 8 * room }, command, stack, v)): Started(file, room, (Image::of(program)).rights(stack, features), v) {
+    // stack. `offers` says that the processor has what the compiler's code uses.
+    theorem Started::of({ file: List<u8> }, { program: Program }, says: read_program(file) = Some(program), features: List<Feature>, offers: Native::Target::Offered(Native::Target::usual, features), room: Nat, command: Command, stack: Stack, v: View, begins: Linux::Begins(Executable { image: Image::of(program), features: features, room: 8 * room }, command, stack, v)): Started(file, room, (Image::of(program)).rights(stack, features), v) {
         let image := Image::of(program);
         have ordered := program_ordered(file, program, says);
         let low := v.gpr.rsp + Asm::back(8 * room);
@@ -238,7 +238,7 @@ namespace Elf {
             says,
             image.sound(stack, features, ordered, begins.ends),
             begins.entry,
-            λ s one => mapped(program, ordered, features, stack, begins.apart, v.mem, begins.parts, s, one, program_low(file, program, says, s, one)),
+            λ s one => mapped(program, ordered, features, offers, stack, begins.apart, v.mem, begins.parts, s, one, program_low(file, program, says, s, one)),
             low,
             flip(chain(map_eq(λ(a: Linear) => BitVec::add(a, bv(8 * room, 64)), _, _, flip(BitVec::sub_eq_add_neg(v.gpr.rsp, bv(8 * room, 64)))), BitVec::sub_add_cancel(v.gpr.rsp, bv(8 * room, 64)))),
             begins.room(8 * room, le_refl(_)),
