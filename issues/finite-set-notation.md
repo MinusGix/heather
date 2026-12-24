@@ -19,8 +19,6 @@ ranges over numbers, `∑ i < n, f(i)`. What one writes today, and what one woul
 | `s.sum(λ x => f(x))` | `∑ x ∈ s, f(x)` |
 | `FinSet::of([1, 2])` | `[1, 2]`, where a set is expected |
 
-The operators can be fields of `Operator` classes, as `|` is in `Operator::Bits`. `∈` needs two types, like
-`Operator::Index`.
 `∑ x ∈ s, f(x)` needs what [[big-operator-semantics]] says about bound variables, with a set in place of a bound.
 
 ## Decided (Minus, 2026-12-24)
@@ -40,33 +38,32 @@ The operators can be fields of `Operator` classes, as `|` is in `Operator::Bits`
 
 `a ∉ s` is `¬(a ∈ s)`, and `ground` should take `s.has(a) = false` for it. It fails on that today where it is half of a premise ([[ground-premises-that-are-true]]).
 
-## Proposal: the classes behind the signs
+## Proposal: the functions carry the signs
 
-For the notation thread, which owns the lexer, the parser and how goals are shown. The names can change. These would stand in `lib/std/num/operators.hthr`, beside `Operator::Bits` and
-`Operator::Index`:
+From the notation thread, which owns the lexer, the parser and how goals are shown, with the answers of the thread that owns `lib/std/finite`. A function can carry a sign already, as
+`fn transpose as ᵀ(A: …)` does in `lib/std/linear/matrix.hthr`. So no class `Member` or `Sets` is needed:
 
 ```heather
-// `x ∈ s`. `x ∉ s` is `¬(x ∈ s)`.
-class Member<S: Sort, A: Sort>: Sort(1) { member: S → A → Sort }
-
-// `s ∪ t`, `s ∩ t`, `s ∖ t` and `s ⊆ t`.
-class Sets<S: Sort>: Sort(1) {
-    union: S → S → S,
-    inter: S → S → S,
-    diff: S → S → S,
-    within: S → S → Sort,
+namespace FinSet<A: Compare> {
+    fn has as ∈(s: FinSet<A>, a: A) → Bool { s.elems.has(a) }     // `a ∈ s` is `s.has(a)`: the set comes first, as in every method
+    fn union as ∪(s, t: FinSet<A>) → FinSet<A> { … }
+    fn inter as ∩(s, t: FinSet<A>) → FinSet<A> { … }
+    fn diff as ∖(s, t: FinSet<A>) → FinSet<A> { … }
+    fn le as ⊆(s, t: FinSet<A>) → Sort { … }
 }
-
-// `[x, y]` where an `S` is expected, and `S` isn't `List`.
-class FromList<S: Sort, A: Sort> { of: List<A> → S }
 ```
 
-- The instances for finite sets are `member := λ s a => s.has(a) = true` and functions that exist. So `a ∈ s` unfolds to `s.has(a) = true`. For lists
-  `member` is `Mem`, and for maps `a ∈ m` says that `a` is a key. The classes and these instances were checked on 24 December, without the signs.
-- `∩` and `∖` bind like `*`, `∪` like `+`, and `∈` and `⊆` like `=`, as in Lean.
-- `∑ x ∈ s, f(x)` is `s.sum(λ x => f(x))`.
-- `|`, `&`, `-` and `<=` on finite sets go away when the signs are there, so that there is one spelling.
-- Then `lib/std/finite` and `lib/std/graph` change, about 149 places with `= true` or `= false`. The session that wrote them does it. The terms stay the same, so the proofs should too.
+- **`∈` belongs to `has`, the test.** There is no `Has`. Where a proposition is expected, `a ∈ s` is `s.has(a) = true` ([[bool-as-proposition]]). In a program, `s.filter(λ a => a ∈ t)` needs no second name.
+  Until that is built, `a ∈ s = true` would be the term, so the two belong together.
+- **`a ∉ s`** is `¬(a ∈ s)`, as a proposition. The laws that say `s.has(a) = false` today become `a ∉ s`, and for them `ground` has to take either ([[ground-premises-that-are-true]]).
+- **`∑ x ∈ s, f(x)`** is `s.sum(λ x => f(x))`, and `∏` is `s.prod(…)`: whatever `sum` belongs to the type of `s`. `FinSet` and `Multiset` have it. The `sum` of a `FinMap` takes the key and the value, so it has no sign.
+- **`∩` and `∖` bind like `*`, `∪` like `+`, and `∈` and `⊆` like `=`,** as in Lean.
+- **`|`, `&`, `-` and `<=` on `FinSet` go away** when the signs are there, so there is one way to write each. `Multiset` keeps `+`, `-` and `<=`, since they count.
+- **Maps don't get `∈` now.** `lib/std/finite` asks for a key with `m.get(k)`, and nothing there needs more.
+- **For lists,** `a ∈ xs` is `Mem(a, xs)`, where the element comes first ([[list-membership-notation]]). So a sign has to know which argument is which.
+- **Only `[1, 2]` for a set needs a class:** `class Operator::FromList<S: Sort, A: Sort> { from_list: List<A> → S }`, with an instance by `FinSet::of`, and one for multisets.
+
+Then `lib/std/finite` and `lib/std/graph` change, about 149 places with `= true` or `= false`. The session that wrote them does it. The terms stay the same, so the proofs should too.
 
 ## Done when
 
