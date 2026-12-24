@@ -1,6 +1,6 @@
 ---
 title: Loading imports on demand reports errors that aren't there
-status: open
+status: closed
 labels: [bug,modules,editor]
 area: language
 created: 2026-12-24
@@ -39,3 +39,13 @@ On 056263f41 each order ends in "import changed during replay" for a correct mod
 Related: [[lazy-import-restarts]].
 
 **Done when** a check of all of `lib/` from an empty cache never starts over, and a test says so.
+
+## Log
+
+- 2026-12-24: Done. There were six such modules of `std::memory` by then: `hash_map` and `examples` also import `probing`. Three causes:
+
+  - The registration of an `omega` fact has the names in its term, and a field that no name was made for was written as `#3364`. No importer finds that. It now has the name of the structure, which brings the field along.
+  - A declaration with a loop and an implicit parameter is elaborated again from its source in each module that imports it. What it then asked for led to an error, and now to another start with that loaded, as for the module's own declarations. A loop took "no kernel context yet" for "nothing shows that this loop ends", and now passes it on.
+  - While it was elaborated again, it also asked for instances that are declared after it, which it can't mean. These requests are ignored now.
+
+  `scripts/test` fails if a module of `lib/` starts over, and says which. `unnamed_needs_are_loaded` has a small case for each of the first two. The third shows only in the library.

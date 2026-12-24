@@ -183,13 +183,13 @@ impl Elab<'_, '_> {
         Ok(h?.0)
     }
 
-    fn truth(&mut self, bool: E, yes: bool) -> Result<E> {
+    pub(super) fn truth(&mut self, bool: E, yes: bool) -> Result<E> {
         let (Global(id, ls), _) = self.a.head_args(bool) else { return Err("expected Bool".into()) };
         let ctor = self.module.families[&id].two_valued(yes);
         self.a.put(Global(ctor, ls))
     }
 
-    fn says(&mut self, c: &Condition, yes: bool) -> Result<E> {
+    pub(super) fn says(&mut self, c: &Condition, yes: bool) -> Result<E> {
         let value = self.truth(c.bool, yes)?;
         self.a.put(Id(c.bool, c.bit, value))
     }
@@ -499,6 +499,7 @@ impl Elab<'_, '_> {
         let says = self.says(c, yes)?;
         let level = self.ctx.len();
         self.ctx.push((None, says));
+        self.arms.push((level, false));
         let c = self.lifted(c, 1)?;
         let e = (self.a.put(Var(0))?, self.a.shift(says, 1)?);
         let mut facts = vec![];
@@ -518,6 +519,7 @@ impl Elab<'_, '_> {
         let lift = 1 + facts.len() as u32;
         let goal = self.a.shift(goal, lift)?;
         let x = self.assuming(&facts, name, |el| body(el, yes, goal))?;
+        self.arms.pop();
         self.ctx.truncate(level);
         Ok(x)
     }
@@ -536,7 +538,9 @@ impl Elab<'_, '_> {
     pub(super) fn choose(&mut self, c: &Condition, goal: E, arms: [Index; 2], name: Option<SymId>,
         body: &mut dyn FnMut(&mut Self, bool, E) -> Result<E>, d: usize) -> Result<E>
     {
-        let [yes, no] = arms.map(|i| self.wants_facts(i));
+        // In a proof, a fact can need the step that this arm allows.
+        let proof = self.proving && self.says_something(goal)? && !self.holds_data(goal, &mut vec![], d)?;
+        let [yes, no] = arms.map(|i| proof || self.wants_facts(i));
         let yes = self.side(c, true, yes, name, goal, body)?;
         let no = self.side(c, false, no, name, goal, body)?;
         self.chosen(c, goal, [yes, no], d)
@@ -703,7 +707,7 @@ impl Elab<'_, '_> {
 
     /// Put another term for each eliminator applied to this bit. The flag
     /// says whether it is also applied to `Refl()`, for arms with facts.
-    fn replaced(&mut self, x: E, bit: E, with: &mut dyn FnMut(&mut Self, E, bool) -> Result<E>, d: usize) -> Result<E> {
+    pub(super) fn replaced(&mut self, x: E, bit: E, with: &mut dyn FnMut(&mut Self, E, bool) -> Result<E>, d: usize) -> Result<E> {
         self.a.tick(d)?;
         let node = self.a.get(x);
         match node {

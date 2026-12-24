@@ -180,6 +180,15 @@ theorem Condition::choose_bit_is<P, A>(d: Decide<P>, yes: P → A, no, x: A, hel
 // What an `if` gives is what each branch gives, where it is taken.
 theorem Condition::choose_is<P, A>(d: Decide<P>, yes: P → A, no, x: A, held: (h: P) → x == yes(h), failed: ¬P → x == no): x == Condition::choose(d, yes, no) { Condition::choose_bit_is(d, yes, no, x, held, failed, d.bit, Refl()) }
 
+// What holds for each branch, where it is taken, holds for the `if`.
+theorem Condition::if_rule<P, A>({ d: Decide<P> }, { yes: P → A }, { no: A }, Q: A → Sort, taken: ∀ h: P, Q(yes(h)), skipped: ¬P → Q(no)): Q(Condition::choose(d, yes, no)) {
+    have at: (∀ bit: Bool, ∀ e: d.bit = bit, Q(Condition::choose_bit(d, yes, no, bit, e))) := λ bit => match bit {
+        false => λ e => skipped(Condition::no(d, e)),
+        true => λ e => taken(Condition::yes(d, e))
+    };
+    at(d.bit, Refl())
+}
+
 theorem Condition::choose_bit_same<P, A>(d: Decide<P>, f, g: P → A, a, b: A, held: (h: P) → f(h) == g(h), failed: ¬P → a == b, bit: Bool): (e: d.bit == bit) → Condition::choose_bit(d, f, a, bit, e) == Condition::choose_bit(d, g, b, bit, e) {
     match bit {
         false => λ e => failed(Condition::no(d, e)),

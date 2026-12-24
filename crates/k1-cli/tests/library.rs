@@ -52,7 +52,7 @@ fn replay(name: &str, build: &Build, steps: u64, slow: usize) {
 /// without them, so the loss of one would go unnoticed.
 const RESULTS: &[(&str, &str, &str)] = &[
     ("mathematics", "std::analysis", "UnifCont::ivt_nonconst Contraction::fixed_point Deriv::mul Deriv::chain Deriv::poly \
-        CReal::exp_rat_strict_mono CReal::atanh_strict_mono CReal::log_image_mono Deriv::quotient \
+        exp::lt_iff atanh::lt_iff log::le_iff exp::add log::mul sin_sq_add_cos_sq sin::period Deriv::quotient \
         Deriv::mean_value Deriv::mono Deriv::zero_const taylor_remainder exp_taylor_remainder \
         taylor_polynomial_remainder reciprocal_taylor_remainder uniform_integral HasIntegral::bound \
         integral_derivative derivative_integral HasIntegral::adjacent derivative_of_integral Rat::integral \
@@ -79,6 +79,8 @@ const RESULTS: &[(&str, &str, &str)] = &[
         PriorityQueue::get_first TreeMap::first_least Deque::to_list_pop_front Deque::to_list_pop_back \
         UnionFind::union_joins Equalities::explain_walks Equalities::explain_given Equalities::walk_equal Equalities::equal_values buf_undo \
         rh_lookup_some_iff finite_image_union tree_image_composition tree_of_list_image span_minus_has"),
+    ("std", "std::text", "Utf8::decode_iff Utf8::encode_injective Utf8::valid_iff Utf8::valid_up_to_is Regex::utf8_string \
+        List::distance_way List::distance_least List::distance_symm List::distance_triangle List::distance_end EditRow::distance_is"),
 ];
 
 fn check(name: &str, paths: &[&str], skip: &[&str], steps: u64, slow: usize) {
@@ -117,14 +119,16 @@ fn heather_in_heather_in_the_small_kernel() { check("k1", &["k1"], &[], ALL_STEP
 
 /// Proofs about words rely on the arithmetic of the fast kernel, and the small
 /// one counts in unary. A few steps are enough to tell which they are. Some of
-/// these would finish with more. In `std/number` that is 63 of 608: 40 compute
+/// these would finish with more. In `std/number` that is 63 of 655: 40 compute
 /// with numbers, and 23 are `ring` on `Mod(n)` and equations of functions. In
 /// `std/finite` and `std/graph` it is 79: 21 compute examples, and the others
 /// are about pairs, sets and tables. In `std/memory` it is 71 about its hash
 /// tables, which are structures that hold finite maps. With 20 times the
 /// steps, 36 of the 79 finish and 26 of the 71. The trees, tries,
 /// heaps and union-find in `std/data` have 46 for the same reasons, and
-/// Fenwick trees and windows 12 more
+/// Fenwick trees and windows 12 more. The UTF-8 check has 28 and the edit
+/// distance 20. Of those 20, 16 don't finish with 20 times the steps either,
+/// among them the program with one row: sums of words are counted in unary
 /// (issues/small-kernel-opens-structures-first.md). In `std/world` it is 47, and 4
 /// in `std/core/source`: texts, a `match` on error numbers, and equations of loops
 /// (issues/small-kernel-repeats-shared-terms.md). The heap in `std/memory`
@@ -134,7 +138,7 @@ fn heather_in_heather_in_the_small_kernel() { check("k1", &["k1"], &[], ALL_STEP
 #[test]
 fn the_rest_of_std_in_the_small_kernel() {
     let done: Vec<_> = MATHEMATICS.into_iter().chain(["std/category", "std/cost"]).collect();
-    check("std", &["std"], &done, 5_000_000, 608)
+    check("std", &["std"], &done, 5_000_000, 655)
 }
 
 /// What `omega` proves about a shift. The small kernel would never finish if it

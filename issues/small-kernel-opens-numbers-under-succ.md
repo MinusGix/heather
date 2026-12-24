@@ -24,12 +24,14 @@ The fast kernel takes no time for this. The small one doesn't finish it in 5 mil
 (Succ(x), Succ(y)) => todo.push((x, y)),
 ```
 
-Measured with that line in a build that wasn't committed, and 5 million steps for each theorem. This was before `lib/std/world` and the trees of `lib/std/data` came in, which add 110 to the rest:
+Measured with that line in a build that wasn't committed, on master 851b337c6 with the heap, and 5 million steps for each theorem:
 
 | Unfinished in `lib/std` | Today | With the line |
 | --- | --- | --- |
 | `std/memory/heap` | 134 | 92 |
-| the rest | 364 | 334 |
+| the rest | 521 | 488 |
+
+21 of the 33 others are about words, in `std/data/bitvec`. The theorem `t` about `a < 0xffffffff` in [[small-kernel-opens-structures-first]] doesn't finish with the line either, so that has another cause.
 
 The line isn't in, because the kernels belong to the kernel review ([parallel-work.md](../docs/infrastructure/parallel-work.md)). It only looks, as the other arms do: it answers yes where both sides are written the same, and otherwise the comparison goes on as before.
 

@@ -126,7 +126,7 @@ fn working_examples_check() {
         "examples/compiler-sketch/sketch.hthr".into(), "examples/compiler-sketch/world.hthr".into(),
         "examples/compiler-sketch/in_place.hthr".into(), "examples/compiler-sketch/memory.hthr".into(),
         "examples/compiler-sketch/memory_asking.hthr".into(), "examples/compiler-sketch/memory_effects.hthr".into(),
-        "examples/compiler-sketch/references.hthr".into(), "examples/compiler-sketch/places.hthr".into(),
+        "examples/compiler-sketch/places.hthr".into(),
         "examples/compiler-sketch/meaning.hthr".into(), "examples/compiler-sketch/lanes.hthr".into(),
         "examples/compiler-sketch/ran_out.hthr".into(), "examples/compiler-sketch/heap_for_c.hthr".into()];
     for folder in ["examples/first-steps", "examples/world"] {
@@ -145,8 +145,10 @@ fn working_examples_check() {
         assert!(ok || output.starts_with(&format!("{file}:")), "{output}");
     }
     // These import each other, so imports start in their own folder.
-    let (ok, output) = checkout.run("target/release/heather check --cache target/k1-cache --deny-axioms examples/tactics-sketch");
-    assert!(ok, "{output}");
+    for folder in ["examples/tactics-sketch", "examples/compiler-sketch/references"] {
+        let (ok, output) = checkout.run(&format!("target/release/heather check --cache target/k1-cache --deny-axioms {folder}"));
+        assert!(ok, "{output}");
+    }
 }
 
 #[test]

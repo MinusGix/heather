@@ -1,25 +1,25 @@
 # quicksort: recursion, and a partition
 
-2026-12-24 04:50 UTC, commit 23cbfd8b1  
+2026-12-24 05:50 UTC, commit 9588fd5bc  
 Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
-The loop of `partition` gives back the buffer and a place, and the compiler makes two loops. Recursion itself is fine.
+The loop of `partition` gives back the buffer and a place, and the reader makes two loops. The second needs the buffer as it was. Recursion itself is fine.
 
 Cycles for one word: the best round, and the worst in brackets.
 
 | size | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|
-| 4,096 | 149.82 (170.29) | 149.74 (196.50) | 138.61 (147.13) |
-| 131,072 | 219.47 (253.62) | 215.00 (278.83) | 200.44 (233.77) |
-| 1,048,576 | 264.64 (301.73) | 254.74 (256.31) | 241.55 (278.59) |
+| 4,096 | 148.00 (149.61) | 145.88 (150.12) | 136.75 (138.63) |
+| 131,072 | 219.20 (221.09) | 214.06 (217.93) | 199.61 (200.27) |
+| 1,048,576 | 259.82 (261.30) | 249.56 (252.42) | 235.80 (237.48) |
 | instructions | 89.41 | 90.86 | 94.60 |
 | bytes of code | 10 | 134 | 5 |
 
 The compiler refuses `quicksort`:
 
 ```
-it calls a function without machine code: it needs a buffer as it was before it changed, in a loop or after a call
+it calls a function without machine code: it needs a buffer as it was before it changed, or calls a function that changes a buffer with two that may be the same
 ```
 
 ## Heather

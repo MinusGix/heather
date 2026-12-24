@@ -95,10 +95,22 @@ Lean proofs in [`lean/k1`](../lean/k1/README.md) cover part of it:
 | The core rules can't prove falsehood, in the lowest universes | higher universes in that same proof |
 | The same for all universes, when there are no earlier definitions | the two combined |
 | A checker written in Lean follows the core rules | the two Rust kernels |
-| Some facts about data type declarations, and sets that behave like them | **that data types keep the logic consistent** ([plan](kernel/k1-metatheory.md#plan-data-types-keep-the-logic-consistent)) |
+| Definitions, inductive types, structures and coinductive records keep the logic consistent, in the lowest universes ([how](kernel/k1-metatheory.md#plan-data-types-keep-the-logic-consistent)) | **that the Rust kernels follow these rules** |
 
-The last row matters most: nearly all of the library uses data types. Their rules
-are standard, but we haven't proved that ours are safe.
+The last row matters most, because nearly all of the library uses data types. The theorem
+(`Checked.empty_needs`) says: take any list of declarations without axioms, where each one was checked once
+by the rules. A proof of `Empty` from them would need `Sort(3)` or higher somewhere.
+
+**What still separates this theorem from the Rust code:**
+
+1. **Nobody proved that `crates/k1` follows the rules.** They were written down in Lean by hand. If the program has
+   a bug, or a rule in Lean says something else, the theorem doesn't notice. A test compares the generated
+   types and reductions on three examples. The rest is reading and other tests.
+2. **Universes from `Sort(3)` on** are left out. The library writes nothing above `Sort(1)`, but nobody measured at which
+   levels its generic definitions are used.
+3. **Axioms.** The theorem allows none, so it says nothing about a development that has one.
+4. **`heather check` runs the fast kernel**, `k1-arena`. Only tests connect it with `k1`.
+5. **Lean.** You trust its kernel, and its three standard axioms.
 
 ### 2. The kernel program
 
@@ -317,8 +329,8 @@ run meets all of them. [In detail](native/compiler-design.md#11-the-machine-unde
 ## Known gaps, most important first
 
 1. Compiled functions on `Nat`, and whole programs, have no proof connecting them to their source. Functions on machine words do.
-2. Data types aren't covered by the consistency proof.
-3. Neither Rust kernel is proved to follow the rules.
+2. Neither Rust kernel is proved to follow the rules.
+3. The consistency proof stops below `Sort(3)`.
 4. Nothing shows you the exact statement the kernel checked. So nothing notices either if an import
    changes what a line of yours means.
 5. `--deny-axioms` reads the source instead of asking the kernel.

@@ -1,0 +1,59 @@
+// Finding things by number. Nothing is proved of it: whoever takes something from a
+// shelf looks whether it is the right thing.
+import std::core;
+import std::num::nat;
+import std::data::bitvec::core;
+
+namespace Native {
+    namespace Optimize {
+        // A fork sorts by the lowest bit, and what is below has the rest of the number.
+        inductive Shelf<A> {
+            bare,
+            leaf(key: Nat, xs: List<A>),
+            fork(even, odd: Shelf<A>)
+        }
+
+        namespace Shelf {
+            fn two<A>(fuel: Nat) → (k: Nat) → List<A> → (l: Nat) → List<A> → Shelf<A> {
+                match fuel {
+                    Zero => |k, xs, _, _| Shelf::leaf(k, xs),
+                    Succ(_) with (ih) => |k, xs, l, ys| match (BitVec::digit(k), BitVec::digit(l)) {
+                        ((a, true), (b, true)) => Shelf::fork(Shelf::bare, ih(a, xs, b, ys)),
+                        ((a, false), (b, false)) => Shelf::fork(ih(a, xs, b, ys), Shelf::bare),
+                        ((a, true), (b, false)) => Shelf::fork(Shelf::leaf(b, ys), Shelf::leaf(a, xs)),
+                        ((a, false), (b, true)) => Shelf::fork(Shelf::leaf(a, xs), Shelf::leaf(b, ys))
+                    }
+                }
+            }
+
+            // What was put there last comes first.
+            fn add<A>(s: Shelf<A>, x: A) → (key: Nat) → Shelf<A> {
+                match s {
+                    bare => |k| Shelf::leaf(k, [x]),
+                    leaf(l, xs) => |k| match same(k, l) {
+                        true => Shelf::leaf(l, Cons(x, xs)),
+                        false => two(1000)(k, [x], l, xs)
+                    },
+                    fork(a, b) with (even, odd) => |k| match BitVec::digit(k) {
+                        (h, false) => Shelf::fork(even(h), b),
+                        (h, true) => Shelf::fork(a, odd(h))
+                    }
+                }
+            }
+
+            fn find<A>(s: Shelf<A>) → (key: Nat) → List<A> {
+                match s {
+                    bare => |_| Nil,
+                    leaf(l, xs) => |k| match same(k, l) {
+                        true => xs,
+                        false => Nil
+                    },
+                    fork(_, _) with (even, odd) => |k| match BitVec::digit(k) {
+                        (h, false) => even(h),
+                        (h, true) => odd(h)
+                    }
+                }
+            }
+        }
+    }
+}

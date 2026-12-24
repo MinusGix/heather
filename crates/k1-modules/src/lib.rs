@@ -271,6 +271,7 @@ fn scoped_ast(source: &str) -> s::Ast<'_> {
     }
     let mut ast = s::parse_file(source);
     ast.splice_sections();
+    ast.add_rules();
     for root in std::mem::take(&mut ast.roots) { visit(&mut ast, root, &mut Vec::new()) }
     ast
 }
@@ -1202,7 +1203,8 @@ fn build_one(crew: &Crew, name: &str, project: &Project<'_>, done: &impl Finishe
                 restarts = 1;
             }
             // The profile should tell when a module takes twice the time.
-            let _again = (restarts != 0).then(|| trace::phase("start over with all imports"));
+            // `scripts/test` looks for this name there.
+            let _again = (restarts != 0).then(|| trace::phase_of("start over with all imports", name));
             let (output, m) = compile_full(name, unit, &deps, slots, prefix, view, scope.as_ref())?;
             Ok((Compiled { restarts, ..output }, m))
         })?;

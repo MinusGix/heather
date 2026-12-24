@@ -1,0 +1,47 @@
+// Expressions: operations on operations on variables. The two sides of a rule are
+// expressions, and so is what a rule puts in place of an operation.
+import std::core;
+import std::core::loop;
+import std::num::nat;
+import std::data::bitvec::core;
+import native::table;
+import native::value;
+import native::scope;
+import native::op;
+import native::code;
+
+namespace Native {
+    namespace Optimize {
+        // A list of expressions, one for each type of `ts`. `vars` are the variables.
+        inductive Terms(vars: List<Ty>): List<Ty> → Sort {
+            none: Terms(vars, Nil),
+            var (t: Ty, ts: List<Ty>, x: In<Ty>(vars, t), rest: Terms(vars, ts)): Terms(vars, Cons(t, ts)),
+            op(o: Op, ts: List<Ty>, xs: Terms(vars, takes(o)), rest: Terms(vars, ts)): Terms(vars, Cons(gives(o), ts))
+        }
+
+        fn var_in(vars: List<Ty>, t: Ty, x: In<Ty>(vars, t)) → Vals(vars) → Val(t) {
+            match x {
+                here(_, _) => |v| v.fst,
+                there(_, _, _, _) with (ih) => |v| ih(v.snd)
+            }
+        }
+
+        // What they are, for values of the variables.
+        fn worth({ vars, ts: List<Ty> }, c: Terms(vars, ts), v: Vals(vars)) → Vals(ts) {
+            match c {
+                none => (),
+                var (t, _, x, _) with (rest) => (var_in(vars, t, x)(v), rest),
+                op(o, _, _, _) with (xs, rest) => (compute(o)(xs), rest)
+            }
+        }
+
+        // Every operation in them is allowed.
+        fn Allowed({ vars, ts: List<Ty> }, c: Terms(vars, ts), v: Vals(vars)) → Sort {
+            match c {
+                none => Unit,
+                var (_, _, _, _) with (rest) => rest,
+                op(o, _, xs, _) with (inside, rest) => Pair<Pair<inside, Fine(o)(worth(xs, v))>, rest>
+            }
+        }
+    }
+}
