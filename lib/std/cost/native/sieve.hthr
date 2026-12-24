@@ -40,8 +40,8 @@ fn sieve(xs: List<u8>, n: u64, fits: n.toNat() <= len(xs)) → List<u8> {
 fn sieve_native → Native(sieve) { by read }
 
 namespace Native {
-    // What the tests of the sieve's two loops say.
-    theorem inside(i, n: u64, on: (1 < i && i < n && i * i < n) = true): 1 < i ∧ i < n {
+    // What the tests of the two loops say.
+    theorem sieve_in_range(i, n: u64, on: (1 < i && i < n && i * i < n) = true): 1 < i ∧ i < n {
         let ⟨both, _⟩ := Bool::and_true_split(_, _, on);
         let ⟨some, below⟩ := Bool::and_true_split(_, _, both);
         ⟨is_below(some), is_below(below)⟩
@@ -58,7 +58,7 @@ namespace Native {
         sieve_native.time_by(λ xs _ n _ _ => Account {
             says: (rounds(n.toNat(), λ _ i => n.toNat() - i.toNat()), (rounds(n.toNat(), λ _ j => n.toNat() - j.toNat()), done)),
             holds: λ _ _ => ⟨up_starts(2, n), λ _ i => ⟨λ on => {
-                let at := inside(i, n, on);
+                let at := sieve_in_range(i, n, on);
                 let next := up_goes_on(i, n, at.right);
                 ⟨λ _ => ⟨up_starts(i * i, n), λ _ j => ⟨λ more => crossing_goes_on(i, j, n, at.left, more), λ _ => ⟨λ _ => next, λ _ => next⟩⟩⟩, λ _ => next⟩
             }, λ _ => ()⟩⟩,
