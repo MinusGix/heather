@@ -11,7 +11,7 @@ updated: 2026-12-24
     theorem t(a, b: Nat, h: a = b): a = b { have k: a = a → a = b := λ _ => h; k(Refl()) }
 
 The parser says ``expected ;, found `:=` ``, at the second `:=`. With parentheses around the statement, or without the arrow, it works.
-A `let` with such a type is refused too, with `expected type`.
+A `let` with such a type is refused too, with `expected type`. The same happens with `∧`: `have k: a = a ∧ a = b := …`.
 
 `have k := h;` without a statement is refused as well (``expected typed `have` requires `: T` ``). For a call such as
 `have small := bound(n, h);` the type is known, and writing it is often longer than the proof.
