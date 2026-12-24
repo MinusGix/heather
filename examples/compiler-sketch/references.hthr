@@ -9,7 +9,8 @@
 // names, and programs, some of them refused. The theorems to look at are `never_stuck` (the check
 // has an answer for every program), `references_right` (what passes is right), `one_at_a_time`
 // (two references are apart, or using one ends the other), and `append_in_place` (one program,
-// down to memory). For the short table they are `short_right`, `still_weaker` and `one_or_apart`.
+// down to memory). For the short table they are `short_right`, `call_world`, `way_right`,
+// `loop_right` and `one_or_apart`.
 //
 // Left out: shared references, types with several shapes, ranges of an array, owners that are
 // local to a function, generics with traits, threads, freeing memory and running out of it.
@@ -9961,6 +9962,12 @@ namespace Places {
 
         // The result was read from an owner. Reading it again ends the result.
         theorem agree_loaded_then(): agree_call(2, [Op::lend(0, 0, false), Op::lend(1, 1, false), Op::store_ref(0, 1), Op::lend(2, 0, false)], Call::mk(0, [2], Nil, [(3, 1)]), |_| true, starts_with(1)(0), [Op::lend(0, 0, false), Op::load_ref(1, 0, Nil)], [Op::lend(4, 0, false), Op::load_ref(5, 4, Nil)]) == true { Refl() }
+
+        // The routine stores `x`, and returns what it reads back. Using that leaves the owner alone.
+        theorem agree_read_back(): agree_call(2, [Op::lend(0, 0, false), Op::lend(1, 1, false)], Call::mk(0, [0], [1], [(2, 3)]), |_| true, starts_with(1)(1), [Op::lend(1, 0, false), Op::store_ref(1, 0), Op::lend(2, 0, false), Op::load_ref(3, 2, Nil)], [Op::store_word(2, 2)]) == true { Refl() }
+
+        // It stores a place taken from `x`, and returns `x`. Using the owner leaves `x` alone.
+        theorem agree_parent_back(): agree_call(2, [Op::lend(0, 0, false), Op::lend(1, 1, false)], Call::mk(0, [0], [1], [(2, 0)]), |_| true, starts_with(1)(1), [Op::lend(1, 0, false), Op::same(2, 0), Op::store_ref(1, 2)], [Op::lend(3, 0, false), Op::load_ref(4, 3, Nil), Op::store_word(4, 4)]) == true { Refl() }
 
         // `n` places in one array, each apart from the others. The first comes last in the list.
         fn siblings(n: Nat) → Rows() {
