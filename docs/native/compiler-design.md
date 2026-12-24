@@ -1181,6 +1181,40 @@ What is left is in the machine stage: which address to use, and which register a
 [The race](../../bench/results/README.md) has more programs, with the machine code of each, and `scripts/race` measures them again. In the middle our code took 4 times as long as that of `gcc -O2` before the optimizer. Now it
 is less than 2, and half of the programs that compile are as fast.
 
+### A call of itself at the end
+
+*Built (2026-12-24).* If a routine calls itself, and returns whatever that call returns, the call is the next round of a loop. So the first step of the optimizer puts a loop around the routine ([`again`](../../lib/native/optimize/again.hthr)):
+
+```text
+common(a, b) = if b != 0 { common(b, a % b) } else { a }
+
+repeat (a, b)
+    if b != 0 { again with (b, a % b) } else { return a }
+```
+
+If something is only *added* to what the call returns, the loop carries a sum ([`adding`](../../lib/native/optimize/adding.hthr)). The source stays as it is:
+
+```text
+place(…, free) = if free != 0 { here + place(…, free & (free - 1)) } else { 0 }
+
+repeat (sum = 0, …, free)
+    if free != 0 { again with (sum + here, …, free & (free - 1)) } else { return sum + 0 }
+```
+
+This works for `+`, `*`, `&`, `|` and `^`, since all of these may be regrouped, and for sums like `a + (f(x) + b)`. The routine has to return one word.
+
+| | calls in the code | time before | after |
+| --- | --- | --: | --: |
+| `queens` of the race, 8 rows, for a queen | 2 → 1 | 12.8 cycles | 9.3 (gcc 7.4) |
+| `fibonacci(27)`, for a call as it is written | 2 → 1 | 2.8 ticks | 1.4 |
+
+It comes first, so everything after it sees an ordinary loop: what is the same in all rounds moves out, and the plan of the registers saves words once and not in each round.
+
+*Why it is right.* `looped_runs` and `summed_runs` say it for a whole program: with calls that go no deeper than before, each routine returns what it did. Both walk through the code once and say where a jump to the new round can stand. For the sum there is one thing to keep. If the next round starts with the sum `s` and the arguments `v`, and the routine returns `y` for `v`, then
+`s + y` is what this round's sum and its result would have come to.
+
+*Not there:* a last call of *another* routine is still a call. A word that is made between the call and the sum, as in `f(x) * (a + b)`, stops it. Write `(a + b) * f(x)`.
+
 ### Loops
 
 One theorem covers most: a loop may be replaced by another whose state is *related* to its own, if each
@@ -1685,8 +1719,10 @@ The three languages needed nothing new for this. A call is an instruction, and w
 its own slots and one word for the address to return to. `room` takes the largest of what the routines that are called need:
 
 ```heather
-theorem fibonacci_room(depth: Nat): room(…, depth)(fibonacci) = 2 * depth
+theorem fibonacci_room(depth: Nat): room(…, depth)(fibonacci) = 3 * depth
 ```
+
+That is two slots and the address to return to. `fibonacci` calls itself for `n - 1`, and `n - 2` is [the next round of a loop](#a-call-of-itself-at-the-end).
 
 - **Without recursion**, `room` is one number for the program, and `native_answers` doesn't mention the depth. `no_recursion` is the test for it: neither the routine nor one that it gets to can come back to itself.
 - **With recursion** it grows with the depth, and the depth depends on the arguments. `compiled_right` says it for each depth. Whoever starts the program must give it that much stack, or show that the depth is small. A processor
@@ -1729,8 +1765,8 @@ fn gather(x, y: u64) → u64 { let t := spread(x, y); t.a + 2 * t.b + … + 10 *
 `over` is the larger one of both counts. Register 0 is on the way from slot to slot, and says which way the routine returned, so no result is in it then. C has no results of this kind. It can call `gather`, and `gather` calls `spread`.
 This was a reason to refuse a program until 24 December 2026.
 
-*What it costs.* The bytes of `fibonacci` are what one would write by hand, but for one thing: a word that lives across a call goes to the stack each time, where a register that the callee keeps would sometimes be better (`rbx`, say). In a loop the plan
-[takes such a register](#words-in-a-loop), and elsewhere not yet. A call that comes last could also become a jump, so that `add_up` over a list of a million bytes wouldn't need a million return addresses.
+*What it costs.* A word that lives across a call goes to the stack each time, where a register that the callee keeps would sometimes be better (`rbx`, say). In a loop the plan
+[takes such a register](#words-in-a-loop), and elsewhere not yet.
 
 `fibonacci`, `side` (several results, several ways to call itself), `add_up`, `twice` and two callers were run from C against the same functions there, 200,000 times for `twice`, with all kept registers compared. There was no difference.
 
@@ -1872,8 +1908,10 @@ theorem pass_on_machine(…, did: started.Did(calls, u)): started.Next(World::Pl
 
 The second says: Linux started the file, whatever the arguments, and the program has made the calls `calls` by now. Then the next thing that it does is what the function says for the answers that it got.
 
-*An input has a page.* The bytes that come need a place, and `StandardInput` ([`input`](../../lib/std/world/input.hthr)) has one for 4096 of them. Each `receive` fills it anew, and the piece that it gives is the first part of it, so nothing is copied. Linux gives a program memory with unknown bytes in it, and what `main` does may not depend on them.
-So `heather build` puts a function in front of `main` that fills the page with zeros and makes the `Input`. The proof shows that this gives the same for whatever was there. *Example:* `main(input, out)` becomes `started(copy_over(page, zero_page), …)`, and `copy_over(page, zero_page) = zero_page`. The zeros are a table in the file, so it has 4096 bytes more than its code.
+*An input has a page.* The bytes that come need a place, and `StandardInput` ([`input`](../../lib/std/world/input.hthr)) has one for 4096 of them. Each `receive` fills it anew, and the piece that it gives is the first part of it, so nothing is copied. The page is a part of the program's own memory, and that is zeros when `main` begins: the file says so, Linux does it (`Linux::Begins`), and the theorem about the start hands it on (`Filled`).
+So `heather build` puts a function in front of `main` that only makes the `Input` from the page. A `cat` has 983 bytes.
+
+*That the memory is zeros* is also what a program with a heap needs. It can run out, and where that happens may depend on what is in its room. With zeros in it, it does one thing, and that is its `main` (`Standalone::Does`). Nothing is lost by this: a program that does the same for any memory does it for zeros, and what is proved of the file is as before.
 
 *A loop over what comes.* `for piece in &mut input { … }` is a loop over the list of all pieces that will come, and afterwards `input` is what is left. No program has that list. [`source_in_turns`](../../lib/native/forms.hthr) proves that asking for one piece at a time gives the same loop and the same input afterwards, and it is registered as a pair: `(the loop, the input afterwards) == one loop that gives both`. The reader computes both when it comes to the first.
 
@@ -1886,7 +1924,32 @@ In Heather these are `take(xs, n)` and `drop(xs, n)`, with a test in front unles
 
 *A text to its end.* Linux may take a part of a text, and a signal can come first. `File::send_all` deals with both and calls itself after each. [`sending`](../../lib/native/sending.hthr) proves that it is two loops, one inside the other, and the reader reads those in its place. So it needs no stack.
 
-**What is left.** Files, arguments and an output with a buffer ([in this order](../../issues/executables-without-a-linker.md)). A program that calls itself is refused, because no number says how much stack is enough for it. And the code around a call moves words that could stay where they are ([measured](../../issues/native-moves-around-given-calls.md)).
+Each output has one routine for this, `Output::send_all` and `Errors::send_all`, and every use calls it. Copied into `main` at each place, a program with arguments and an input took more steps than one proof may.
+
+*The arguments of a program.* `fn main(args: List<Text>, out: &mut Output)` gets them, and `for a in args { … }` goes over them. Linux has put them on the stack: how many texts there are, then the address of each, and somewhere behind that the texts, each with a zero byte after it. The first one is the name of the program.
+
+```
+RSP       +8           +16           +24
+2      →  "says"    →  "a"        →  0             says a
+```
+
+- **All of this is one ordinary buffer for the program,** with the address where it begins. [`arguments(from, stack)`](../../lib/native/arguments.hthr) is a function in Heather that says which list of texts these bytes are. The reader has equations for how many there are and for number `i`, so a loop over `args` counts, and `args[i]` is a part of the buffer. There is no new type and no new operation in the compiler, and nothing is copied.
+- **Linux doesn't say how long the buffer is.** So 36 bytes of machine code in front of `main` look for the end of each text and keep the furthest one ([`last_text`](../../lib/native/machine/last_text.hthr)). They go over the arguments once.
+- **The theorem speaks of the arguments that the program was started with:** `started.Next(World::Planned(whole.plan(main, command.args)), …)`. `main` is a function of any list of texts, and the program does what `main` says of `command.args`.
+- **That no argument has a zero byte in it is not told to `main`.** It is so for `command.args`, and `Linux::Begins` says it ([`Marked`](../../lib/x86/Thread/Start.hthr)). It also says that all texts end below address 2 ^ 47. Whoever needs one of these for a proof about a program has it there. In `main` it would be a proof as one more parameter, for something that hardly any program uses.
+
+*A program that may fail.* `main` can return `Result<Unit, Error>`, or `Result<u8, Error>` with a status. Then what Linux starts is `main` with one call after it:
+
+```heather
+let answer := main(&mut out);
+let status := errors.status_of(answer);      // 0, or a line on the errors and 1
+```
+
+- **`errors` is lent for this line,** also if `main` doesn't take it.
+- **The line is `why.text` and a newline,** as in every other program: `no space left`, or `error 104`. A program without memory of its own can't put such a text together, so [`tell`](../../lib/std/world/tell.hthr) sends it in pieces, and a number digit by digit. [`File::sends_error`](../../lib/std/world/tells.hthr) proves that what arrives is that line, or a beginning of it if there was trouble with the errors too. It holds for whatever keeps what it was sent, such as a file on a disk or the pretended Linux of the tests.
+- **It doesn't have the name of the program in front yet,** as in `cat: no space left` (question 158). For that a program without `args` has to look at the stack too.
+
+**What is left.** Files and an output with a buffer ([in this order](../../issues/executables-without-a-linker.md)). A program that calls itself is refused, because no number says how much stack is enough for it. And the code around a call moves words that could stay where they are ([measured](../../issues/native-moves-around-given-calls.md)).
 
 ### What isn't compiled yet
 
@@ -1982,8 +2045,10 @@ whether there is a call.
 - **More words than registers.** A word that the loop never reads, and that is only needed after it, goes to a slot *before* the loop, and not in each round. One of these is what the caller has in `rbx`.
   Code that only runs when the loop is left can stand inside it, and what it reads isn't read by the loop.
 - **A call in the loop.** The words that the loop reads and needs again after the call get registers that the callee keeps. What those held before goes to slots, again before the loop.
+  If there are too few of them, a word that is the same in all rounds goes to a slot instead. It's stored once, and a round only reads it.
 - **A division in the loop.** `div` and the long product use up `rax` and `rdx` and keep all others, so for the plan they are a call with other rules. A word that lives through one gets another register before the loop. So does one that gets its value from such a word at
   the end of a round, as `i` does from `i + 1`. *Example:* `for x in xs { s := (s * 31 + x) % m }` had 15 instructions in a round, four of them only to clear the two registers and fill them again. Now it has 11.
+- **A shift by a word in the loop.** The count has to be in `rcx`, so all others stay out of it, and the count asks for it. If there are two counts, neither gets it, because one move for each shift is cheaper than three. `radix_sort` went from 142 instructions for a word to 106.
 
 An instruction with two operands puts its result over one of them. If the first one is needed later, the result goes over the second one, for `add`, `and`, `or`, `xor` and `imul`. If both are, a sum of two whole words is one
 `lea`, and only the rest is copied first. In `sha256_block` the three rules together took 84 instructions for a byte to 70, and gcc has 61.5.
@@ -2103,11 +2168,18 @@ d00: cmp  r13b, 0             has it run out before?
 
 500 squares were right in the memory afterwards. From 100 to 500 a push takes about 5 cycles, with three larger blocks among them. A heap of 16 pages takes about 6,000 cycles to set up, once.
 
-Two things don't work today, and I'd like to hear early if they are needed:
+**A heap that gets longer while the program runs.** It is needed, since a program [asks Linux by default](program-memory.md). The proofs about machine code know of such memory already (`Areas.clear`, `Came_later`): it is a *thing* that a routine is lent, like its output. It starts at an address that is the same in every program, `Space::first`,
+and Linux puts new pages behind the old ones or refuses. So it takes no register, and nobody hands on a pointer or a length. That is the best form for machine code. How code gets at it:
 
-- **A heap that gets longer while the program runs.** What a thread may write is fixed for the whole run, and a buffer that comes back from a call is one of those that went in. A large room that is there from the beginning needs nothing new, since Linux gives a page when it is first touched. It refuses to start a program whose room is larger than the
-  whole machine has, though. Memory from `mmap` would be a buffer that nobody lent, and that is a change to the central theorem.
-- **Items that aren't as wide as the heap's words.** `load(w8)` reads from a buffer of bytes. For `Vec<u8>` in a heap of `u64` I would add one operation: a part of a buffer, seen as words of another width. It does nothing on the machine, and its value is what the bytes say, lowest first. If the block's type has the width of its items from the start, this can come later.
+| | For | Costs | State |
+| --- | --- | --- | --- |
+| **an entrance** ([`entrance`](../../lib/native/entrance.hthr)): a routine for buffers works on a part of this memory | `take`, `give`, moving a list, a loop over a list | two instructions and a jump, once for each call | what it means is there. The memory session compiles it |
+| **one word in place**: two operations, to read word `i` and to write it | `v[i]`, and a `push` that finds room | `mov rax, [r + 8*i]`, with the start in `r` | proposed, not built |
+
+The second one is what the 14 instructions above need. Through an entrance, each `v[i]` in a loop would be a call and a return for one load. The start doesn't fit into an instruction, so it is a constant in a register, and the plan loads it once before a loop, as any other.
+In the theorem it is a load as from a buffer, allowed if `i` is below the number of words that are there. It adds two operations to `op.hthr`, on `Lent::memory`. **So the reader, the optimizer and the ownership session have to agree first**, and I'd start when the entrance is in.
+
+**Items that aren't as wide as the heap's words** don't work yet. `load(w8)` reads from a buffer of bytes. For `Vec<u8>` in a heap of `u64` I would add one operation: a part of a buffer, seen as words of another width. It does nothing on the machine, and its value is what the bytes say, lowest first. If the block's type has the width of its items from the start, this can come later.
 
 ### The target
 

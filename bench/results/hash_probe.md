@@ -1,7 +1,7 @@
 # hash_probe: multiply, mask, and load from memory that isn't in the cache
 
-2026-12-24 22:27 UTC, commit 00578491a with changes  
-Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
+2026-12-24 20:32 UTC, commit 72f2826f6  
+Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
 One loop with one load. Unlike the C program, it also counts how often it has tried, since a table without a free place would keep it going forever. Most of the time goes into jumps that nobody can predict. **This was written for older machine code, with 39.41 instructions.**
@@ -10,9 +10,9 @@ Cycles for one lookup: the middle of four places for the code, and from the best
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 2,048 | 50.50 (48.35–51.69) | 43.74 (42.10–44.70) | 43.22 (42.36–44.83) | 46.10 (45.60–46.51) |
-| 65,536 | 55.90 (54.36–57.81) | 43.16 (42.13–45.09) | 43.67 (42.19–48.73) | 48.82 (47.29–50.48) |
-| 2,097,152 | 73.91 (72.98–80.80) | 60.19 (58.35–63.99) | 58.22 (56.82–59.22) | 66.70 (62.35–78.03) |
+| 2,048 | 49.95 (48.95–50.39) | 44.30 (43.94–44.45) | 43.86 (43.76–44.28) | 45.94 (45.05–46.73) |
+| 65,536 | 55.42 (53.30–57.02) | 43.36 (42.67–44.47) | 43.55 (42.53–44.55) | 48.48 (47.33–49.54) |
+| 2,097,152 | 82.08 (76.88–87.51) | 62.17 (60.34–73.31) | 62.49 (60.52–75.69) | 73.16 (66.15–78.69) |
 | instructions | 38.41 | 18.91 | 18.91 | 22.78 |
 | bytes of code | 163 | 62 | 61 | 78 |
 
@@ -89,9 +89,9 @@ L1:                                              1.41  jne L1
     1.00  jae L5
 L2:
     2.41  cmp r9,rcx
-    2.41  je L3
+    2.41  je L4
     1.88  cmp r9,0x0
-    1.88  je L4
+    1.88  je L3
     1.41  add rax,0x1
     1.41  add rsi,0x1
     1.41  mov r8,rax
@@ -101,11 +101,11 @@ L2:
     1.41  jb L2
           jmp L5
 L3:
-    0.53  mov rax,r8
-    0.53  jmp L6
-L4:
     0.47  mov rax,r8
     0.47  jmp L6
+L4:
+    0.53  mov rax,r8
+    0.53  jmp L6
 L5:
           mov rax,r8
 L6:

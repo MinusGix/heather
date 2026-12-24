@@ -1,7 +1,7 @@
 # xor_into: two buffers, and a store in each round
 
-2026-12-24 22:27 UTC, commit 00578491a with changes  
-Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
+2026-12-24 20:32 UTC, commit 72f2826f6  
+Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
 64 bytes in a round, with the library's loop for writing. gcc has one byte in a round at `-O2`. With `-O3` and AVX2 it is faster by a half while everything is in the cache, and rustc is as fast as Heather. That the two buffers have nothing in common is tested at the start, where C and Rust trust the caller. **This was written for older machine code, with 0.49 instructions.**
@@ -10,9 +10,9 @@ Cycles for one byte: the middle of four places for the code, and from the best t
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 16,384 | 0.05 (0.05–0.05) | 1.12 (1.07–1.13) | 0.04 (0.04–0.04) | 0.06 (0.06–0.06) |
-| 524,288 | 0.09 (0.09–0.09) | 1.17 (1.12–1.22) | 0.07 (0.07–0.07) | 0.09 (0.09–0.09) |
-| 16,777,216 | 0.27 (0.27–0.27) | 2.15 (1.99–2.24) | 0.26 (0.26–0.28) | 0.27 (0.27–0.27) |
+| 16,384 | 0.05 (0.05–0.05) | 1.13 (1.11–1.13) | 0.04 (0.04–0.04) | 0.06 (0.06–0.06) |
+| 524,288 | 0.09 (0.09–0.09) | 1.12 (1.12–1.12) | 0.07 (0.07–0.07) | 0.09 (0.09–0.09) |
+| 16,777,216 | 0.24 (0.24–0.25) | 2.04 (1.54–2.39) | 0.24 (0.24–0.26) | 0.25 (0.24–0.27) |
 | instructions | 0.46 | 5.02 | 0.24 | 0.39 |
 | bytes of code | 326 | 33 | 447 | 147 |
 

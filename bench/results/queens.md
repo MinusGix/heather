@@ -1,7 +1,7 @@
 # queens: a function that calls itself in a loop
 
-2026-12-24 22:27 UTC, commit 00578491a with changes  
-Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
+2026-12-24 20:32 UTC, commit 72f2826f6  
+Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
 One queen after the other is tried with a call, where gcc has a loop. So we make twice as many calls, and each saves and fetches up to eight words. [A loop around the recursion](../../issues/loop-around-a-call-of-the-function-itself.md) is refused today. [A jump for the last call](../../issues/optimizer-last-call-is-a-jump.md) takes 9.3 cycles by hand, in place of 12.8.
@@ -10,9 +10,9 @@ Cycles for one queen: the middle of four places for the code, and from the best 
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 8 | 13.52 (10.01–15.13) | 7.47 (7.16–7.91) | 4.49 (4.44–4.50) | 7.92 (7.75–8.15) |
-| 10 | 26.69 (19.05–29.11) | 20.66 (17.54–20.78) | 15.99 (15.94–16.13) | 21.28 (20.68–22.22) |
-| 12 | 30.88 (28.90–34.75) | 24.81 (24.18–25.61) | 19.80 (19.57–19.93) | 24.95 (24.69–25.49) |
+| 8 | 13.17 (11.14–15.26) | 7.50 (7.46–7.52) | 4.49 (4.38–4.49) | 7.98 (7.95–8.19) |
+| 10 | 26.66 (25.65–28.22) | 20.86 (20.78–20.87) | 16.04 (15.63–16.67) | 21.22 (20.58–22.04) |
+| 12 | 29.47 (28.41–32.67) | 24.22 (24.10–24.26) | 20.00 (19.92–20.39) | 25.00 (24.82–25.44) |
 | instructions | 60.94 | 48.57 | 28.93 | 48.82 |
 | bytes of code | 293 | 27 | 114 | 26 |
 
@@ -22,6 +22,8 @@ Cycles for one queen: the middle of four places for the code, and from the best 
 // In how many ways can `n` queens stand on a board of `n` rows, so that none attacks another?
 // Each row is a word with a bit for each place.
 import std::word;
+import native::native;
+import native::forms;
 
 // workaround: [[loop-around-a-call-of-the-function-itself]]. The second call is the loop over the free places.
 // All ways to fill the rows from here on. `down`, `left` and `right` are the places that the queens above attack, and
@@ -43,7 +45,9 @@ fn place(all, down, left, right, free, rows: u32) → u64 decreases rows.toNat()
     }
 }
 
+fn place::native → Native(place) { by read }
 
+register native place::native;
 
 fn queens(n: u32) → u64 {
     let all: u32 = (1 << n) - 1;

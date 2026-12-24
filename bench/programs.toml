@@ -230,15 +230,15 @@ instructions = 16.34
 asks = "A function that calls itself in a loop"
 item = "queen"
 forms = ["queens"]
-why = """One queen after the other is tried with a call, where gcc has a loop. So we make twice as many calls, and each saves and fetches up to eight words. [A loop around the recursion](../../issues/loop-around-a-call-of-the-function-itself.md) is refused today. [A jump for the last call](../../issues/optimizer-last-call-is-a-jump.md) takes 9.3 cycles by hand, in place of 12.8."""
-instructions = 60.94
+why = """The second call is a loop with a sum in our code, as in gcc's. Before the first call, the words that it gets are moved into the registers for its arguments one by one, where gcc computes them there."""
+instructions = 57.98
 
 [radix_sort]
 asks = "Counting, places that come from the data, and two buffers that change roles"
 item = "word"
 forms = ["radix_sort"]
-why = """The count of the shift isn't kept in `rcx`, the only register that a shift takes it from. So seven of 18 instructions in the last loop move words out of its way and back. [Without them](../what-if/shift/radix_sort.s) we are faster than gcc -O2: 16.1 cycles. [Issue](../../issues/native-shift-count-stays-in-rcx.md)."""
-instructions = 142.33
+why = """Faster than gcc -O2 with more instructions. The counter of the last loop is a `u32`, and each round copies it to look at it as a `u64`."""
+instructions = 106.32
 
 [interpreter]
 asks = "One of ten things in each round, and nobody knows which"

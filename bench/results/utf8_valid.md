@@ -1,7 +1,7 @@
 # utf8_valid: many tests in a row
 
-2026-12-24 22:27 UTC, commit 00578491a with changes  
-Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
+2026-12-24 20:32 UTC, commit 72f2826f6  
+Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
 One loop that asks first whether a byte is a letter by itself, as gcc does. What is left for a letter is a second jump: it goes to the test at the end of the round, and that goes back. With a copy of this test in its place, made by hand, it is 2.0 cycles in the first cache. **This was written for older machine code, with 8.64 instructions.**
@@ -10,9 +10,9 @@ Cycles for one byte: the middle of four places for the code, and from the best t
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 16,384 | 1.71 (1.66–2.53) | 1.45 (1.25–2.04) | 1.34 (1.20–1.38) | 1.41 (1.17–1.89) |
-| 524,288 | 5.06 (4.11–5.49) | 5.07 (4.84–5.25) | 5.08 (4.90–5.34) | 4.85 (4.26–5.07) |
-| 16,777,216 | 5.62 (5.11–6.19) | 5.43 (5.15–5.61) | 5.67 (5.21–5.73) | 5.24 (4.67–5.63) |
+| 16,384 | 1.69 (1.66–2.70) | 1.49 (1.29–2.05) | 1.31 (1.29–1.37) | 1.38 (1.17–1.91) |
+| 524,288 | 5.25 (4.91–5.56) | 4.98 (4.85–5.17) | 5.33 (5.26–5.39) | 4.95 (4.32–5.15) |
+| 16,777,216 | 5.68 (5.33–6.06) | 5.38 (5.13–5.59) | 5.63 (5.47–5.67) | 5.27 (4.67–5.66) |
 | instructions | 7.64 | 6.74 | 6.74 | 7.25 |
 | bytes of code | 977 | 303 | 303 | 244 |
 

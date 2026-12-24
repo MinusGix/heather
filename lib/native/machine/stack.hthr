@@ -1,0 +1,304 @@
+// The arguments of a program on its stack: `arguments` reads the texts that Linux put there.
+//
+//   On_stack        a text of the list, seen from the stack pointer
+//   Texts_on_stack  all of them, within so many bytes from the stack pointer on
+//   arguments_are   these bytes as a buffer have the arguments of the program
+//
+// lib/native/arguments.hthr has the way back, from the buffer to the texts.
+import std::core;
+import std::core::loop;
+import std::data::bitvec::core;
+import std::data::list::list;
+import std::data::list::tabulate;
+import std::data::list::words;
+import std::num::nat;
+import std::num::nat::{ sub };
+import std::word;
+import std::tactic::bv_decide;
+import std::tactic::ground;
+import x86::Base::Bits;
+import x86::Std::BitVec;
+import x86::Std::List;
+import x86::Thread::Asm;
+import x86::Thread::Calls;
+import x86::Thread::Image;
+import x86::Thread::Compare;
+import x86::Thread::Locate;
+import x86::Thread::Linux;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::Start;
+import x86::Thread::Tree;
+import x86::Thread::View::{ View };
+import native::arguments;
+import native::value;
+import self::room;
+
+namespace Native {
+    // The bytes from `p` on are the text `t`, then a zero, and `t` has no zero.
+    fn Reads_text(m: Bytewise, p: Linear, t: List<Byte>) → Sort {
+        match t generalizing (p) {
+            Nil => m(p) = bv(0, 8),
+            Cons(b, _) with (Rest) => Pair<Pair<m(p) = b, b = bv(0, 8) → Empty>, Rest(p + bv(1, 64))>
+        }
+    }
+
+    // Text number `i` starts `off` bytes behind the stack pointer, and has its address in the list.
+    struct OnStack(m: Bytewise, sp: Linear, size, i: Nat, t: List<Byte>) {
+        off: Nat,
+        address: Bytewise::word(m, 64, 8, sp + bv(8 * i + 8, 64)) = sp + bv(off, 64),
+        ends: off + Succ(List::length(t)) <= size,
+        text: Reads_text(m, sp + bv(off, 64), t)
+    }
+
+    struct AllOnStack(m: Bytewise, sp: Linear, size: Nat, texts: List<List<Byte>>) {
+        small: size <= pow(2, 47),
+        count: Bytewise::word(m, 64, 8, sp) = bv(List::length(texts), 64),
+        few: 8 * List::length(texts) + 8 <= size,
+        each: (i: Nat) → (t: List<Byte>) → nth(texts, i) = Some(t) → OnStack(m, sp, size, i, t)
+    }
+
+    // ## Back from the buffer
+    // The bytes from `p` on, as a buffer.
+    fn bytes_at(m: Bytewise, p: Linear, n: Nat) → List<BitVec(8)> { items_at(Width::w8, m, p, n) }
+
+    theorem marked_there(m: Bytewise, t: List<Byte>): (p: Linear) → (n: Nat) → List::length(t) < n → Reads_text(m, p, t) → Arguments::marked(bytes_at(m, p, n)) = t {
+        match t {
+            Nil => λ p n long zero => match n generalizing (long) {
+                Zero => false_elim(by omega),
+                Succ(n) => Arguments::marked_zero(_, _, Bytewise::one_byte(m, p).trans(zero))
+            },
+            Cons(b, t) with (ih) => λ p n long h => match n generalizing (long) {
+                Zero => false_elim(by omega),
+                Succ(n) => {
+                    have first: Bytewise::word(m, 8, 1, p) = b := Bytewise::one_byte(m, p).trans(h.fst.fst);
+                    Arguments::marked_next(Bytewise::word(m, 8, 1, p), bytes_at(m, p + bv(1, 64), n), λ zero => h.fst.snd(Eq::trans(first, zero))).trans(cong_args(λ(b: Byte)(t: List<Byte>) => Cons(b, t), first, ih(p + bv(1, 64), n, by omega, h.snd)))
+                }
+            }
+        }
+    }
+
+    theorem bytes_later(m: Bytewise, k: Nat): (p: Linear) → (n: Nat) → drop(bytes_at(m, p, k + n), k) = bytes_at(m, p + bv(k, 64), n) {
+        match k {
+            Zero => λ p n => Eq::trans(drop_zero(_), map_eq(λ(p: Linear) => bytes_at(m, p, n), _, _, Linear::plus_zero(p))),
+            Succ(k) with (ih) => λ p n => ih(p + bv(1, 64), n).trans(map_eq(λ(p: Linear) => bytes_at(m, p, n), _, _, Linear::step(p, k)))
+        }
+    }
+
+    theorem nth_byte(m: Bytewise, n: Nat): (p: Linear) → (i: Nat) → i < n → nth(bytes_at(m, p, n), i) = Some(m(p + bv(i, 64))) {
+        match n {
+            Zero => λ _ i low => false_elim(none_there(i, low)),
+            Succ(n) with (ih) => λ p i low => match i generalizing (low) {
+                Zero => map_eq(λ(b: Byte) => Some(b), _, _, Eq::trans(Bytewise::one_byte(m, p), map_eq(m, _, _, Linear::plus_zero(p)))),
+                Succ(i) => ih(p + bv(1, 64), i, one_down(low)).trans(map_eq(λ(a: Linear) => Some(m(a)), _, _, Linear::step(p, i)))
+            }
+        }
+    }
+
+    theorem bytes_count(m: Bytewise, p: Linear, n: Nat): len(bytes_at(m, p, n)) = n { items_count(Width::w8, m, p, n) }
+
+    fn lane_of(x: Bits(64), j: Nat) → u64 { BitVec::resize(Bits::lane(x, 8, j), 64) }
+
+    theorem lanes_of(x: Bits(64)): x = Arguments::joined(lane_of(x, 0), lane_of(x, 1), lane_of(x, 2), lane_of(x, 3), lane_of(x, 4), lane_of(x, 5), lane_of(x, 6), lane_of(x, 7)) { by bv_decide }
+
+    theorem inside_too(i, j, n: Nat, inside: i + 8 <= n, low: j < 8): i + j < n { by omega }
+
+    theorem word_there(m: Bytewise, p: Linear, n: Nat, i: u64, inside: i.toNat() + 8 <= n, small: n <= pow(2, 47)): Arguments::word(bytes_at(m, p, n), i) = Bytewise::word(m, 64, 8, p + bv(i.toNat(), 64)) {
+        let x := Bytewise::word(m, 64, 8, p + bv(i.toNat(), 64));
+        have long := bytes_count(m, p, n);
+        have room: i.toNat() + 8 <= len(bytes_at(m, p, n)) := by omega;
+        have few: len(bytes_at(m, p, n)) < 2 ^ 64 := by omega;
+        have lanes := Arguments::word_is(bytes_at(m, p, n), i, λ j => Bits::lane(x, 8, j), room, few, λ j low => Eq::trans(nth_byte(m, n)(p, i.toNat() + j, inside_too(_, _, _, inside, low)), map_eq(λ(b: Byte) => Some(b), _, _, Bytewise::word_lane(m, 64, 8, p + bv(i.toNat(), 64), Refl(), j, low).trans(map_eq(m, _, _, Linear::plus_plus(p, i.toNat(), j))))));
+        lanes.trans(lanes_of(x).symm)
+    }
+
+    theorem tabulated<A>(f: Nat → A, xs: List<A>, h: (i: Nat) → (x: A) → nth(xs, i) = Some(x) → f(i) = x): List::tabulate(len(xs), f) = xs {
+        match xs generalizing (f, h) {
+            Nil => Refl(),
+            Cons(x, xs) with (ih) => cong_args(λ(x: A)(xs: List<A>) => Cons(x, xs), h(0, x, Refl()), ih(λ i => f(Succ(i)), λ i y there => h(Succ(i), y, there)))
+        }
+    }
+
+    // **The buffer from the stack pointer on has the arguments,** if it is long enough.
+    theorem arguments_are({ m: Bytewise }, { sp: Linear }, { size: Nat }, { name: List<Byte> }, { args: List<List<Byte>> }, h: AllOnStack(m, sp, size, Cons(name, args))): arguments(sp, bytes_at(m, sp, size)) = args {
+        let n := List::length(args);
+        have all: 8 * Succ(n) + 8 <= size := h.few;
+        have small: size <= pow(2, 47) := h.small;
+        let xs := bytes_at(m, sp, size);
+        have first: Arguments::word(xs, 0) = BitVec::ofNat(Succ(n)) := word_there(m, sp, size, 0, by omega, small).trans(map_eq(λ(a: Linear) => Bytewise::word(m, 64, 8, a), _, _, Linear::plus_zero(sp)).trans(h.count));
+        have many: (Arguments::count(xs)).toNat() = len(args) := Arguments::count_is(xs, n, first, by omega);
+        have texts: (i: Nat) → (t: List<Byte>) → nth(args, i) = Some(t) → Arguments::text(sp, xs, BitVec::ofNat(i)) = t := λ i t there => {
+            have low: i < n := nth_some_below(args, i, t)(there);
+            let one := h.each(Succ(i), t, there);
+            have where_: (8 * (BitVec::ofNat(i): u64) + 16).toNat() = 8 * i + 16 := Arguments::address_at(i, by omega);
+            have fits: (8 * (BitVec::ofNat(i): u64) + 16).toNat() + 8 <= size := {
+                rw(where_);
+                by omega
+            };
+            have address: Arguments::word(xs, 8 * BitVec::ofNat(i) + 16) = sp + bv(one.off, 64) := word_there(m, sp, size, _, fits, small).trans(map_eq(λ(k: Nat) => Bytewise::word(m, 64, 8, sp + bv(k, 64)), _, _, where_.trans((by omega: 8 * i + 16 = 8 * Succ(i) + 8))).trans(one.address));
+            let off := one.off;
+            have ends: off + Succ(List::length(t)) <= size := one.ends;
+            have rest: off + (sub(size, off)) = size := by omega;
+            Arguments::text_is(sp, xs, BitVec::ofNat(i), off, by omega, address).trans(Eq::trans(map_eq(λ(k: Nat) => Arguments::marked(drop(bytes_at(m, sp, k), off)), _, _, rest), map_eq(Arguments::marked, _, _, bytes_later(m, off)(sp, sub(size, off))).trans(marked_there(m, t)(sp + bv(off, 64), sub(size, off), by omega, one.text))))
+        };
+        map_eq(λ(k: Nat) => List::tabulate(k, λ i => Arguments::text(sp, xs, BitVec::ofNat(i))), _, _, many).trans(tabulated(_, args, texts))
+    }
+
+    // ## What Linux says at the start
+    // From the stack pointer on a program may read `s.above` bytes, and Linux doesn't say how many that are.
+    // The stack pointer `sp` is the number `s.top`.
+    struct Pointed(s: Stack, sp: Linear) {
+        top: Bits::toNat(sp) = s.top,
+        ends: s.end <= pow(2, 47)
+    }
+
+    theorem readable_between({ s: Stack }, { a: Linear }, h: Rights::Readable(s.given, a)): Pair<s.top <= Bits::toNat(a), Bits::toNat(a) < s.end> {
+        match h {
+            Inl(reads) => {
+                let ⟨from, to⟩ := Bool::and_true_split(_, _, reads);
+                (le_of_leb(_, _, from), le_of_leb(_, _, to))
+            },
+            Inr(none) => impossible_ft(none)
+        }
+    }
+
+    // What may be read is inside.
+    theorem readable_inside({ s: Stack }, { sp: Linear }, p: Pointed(s, sp), k: Nat, near: k <= s.above, h: Rights::Readable(s.given, sp + bv(k, 64))): k < s.above {
+        have room: Bits::toNat(sp) + k < pow(2, 64) := {
+            have top_ := p.top;
+            have ends_ := p.ends;
+            have wide: Bits::toNat(sp) < pow(2, 64) := BitVec::toNat_lt_pow(sp);
+            by omega
+        };
+        have here: Bits::toNat(sp + bv(k, 64)) = s.top + k := Linear::toNat_plus(sp, k, room).trans(map_eq(λ(n: Nat) => n + k, _, _, p.top));
+        have before: Bits::toNat(sp + bv(k, 64)) < s.end := (readable_between(h)).snd;
+        have inside: s.top + k < s.end := eq_subst_r(λ(n: Nat) => n < s.end, here, before);
+        by omega
+    }
+
+    theorem next_inside({ s: Stack }, { sp: Linear }, p: Pointed(s, sp), k: Nat): (n: Nat) → k <= s.above → Rights::Reads(s.given, Range::mk(sp + bv(k, 64), n)) → k + n <= s.above {
+        λ n => match n {
+            Zero => λ near _ => by omega,
+            Succ(n) with (ih) => λ near may => {
+                have so_far: k + n <= s.above := ih(near, λ a at => may(a, Range::part(sp + bv(k, 64), Succ(n), 0, n, by omega, a, eq_subst_r(λ(p: Linear) => Range::Has(Range::mk(p, n), a), Linear::plus_zero(sp + bv(k, 64)), at))));
+                have last: Rights::Readable(s.given, sp + bv(k + n, 64)) := eq_subst_r(λ(a: Linear) => Rights::Readable(s.given, a), Linear::plus_plus(sp, k, n), may(_, Range::at(sp + bv(k, 64), Succ(n), n, by omega)));
+                have more := readable_inside(p, k + n, so_far, last);
+                by omega
+            }
+        }
+    }
+
+    theorem text_ends({ s: Stack }, { sp: Linear }, p: Pointed(s, sp), m: Bytewise, t: List<Byte>): (off: Nat) → off <= s.above → Linux::Text(s.given, m, sp + bv(off, 64), t) → off + List::length(t) <= s.above {
+        match t {
+            Nil => λ off near _ => by omega,
+            Cons(b, t) with (ih) => λ off near h => {
+                have first: off < s.above := readable_inside(p, off, near, h.fst.fst);
+                have rest := ih(Succ(off), by omega, eq_subst_r(λ(a: Linear) => Linux::Text(s.given, m, a, t), Linear::plus_plus(sp, off, 1).trans(map_eq(λ(n: Nat) => sp + bv(n, 64), _, _, (by omega: off + 1 = Succ(off)))), h.snd));
+                by omega
+            }
+        }
+    }
+
+    theorem text_marked({ own: Rights }, m: Bytewise, t: List<Byte>): (p: Linear) → Linux::Text(own, m, p, t ++ [bv(0, 8)]) → List::any(t, λ b => beq(b, bv(0, 8))) = false → Reads_text(m, p, t) {
+        match t {
+            Nil => λ p h _ => h.fst.snd,
+            Cons(b, t) with (ih) => λ p h whole => {
+                let no := Bool::or_false_split(_, _, whole);
+                ((h.fst.snd, λ zero => impossible_ft(Eq::trans(no.left, map_eq(λ(b: Byte) => beq(b, bv(0, 8)), _, _, zero).trans(Compare::same_zero(8))))), ih(p + bv(1, 64), h.snd, no.right))
+            }
+        }
+    }
+
+    theorem text_starts({ s: Stack }, { m: Bytewise }, { at_: Linear }, t: List<Byte>, h: Linux::Text(s.given, m, at_, t ++ [bv(0, 8)])): Pair<s.top <= Bits::toNat(at_), Bits::toNat(at_) < s.end> {
+        match t generalizing (h) {
+            Nil => readable_between(h.fst.fst),
+            Cons(_, _) => readable_between(h.fst.fst)
+        }
+    }
+
+    // How far an address is behind another one.
+    theorem distance(sp, a: Linear, later: Bits::toNat(sp) <= Bits::toNat(a)): Bits::toNat(a - sp) = sub(Bits::toNat(a), Bits::toNat(sp)) {
+        let d := sub(Bits::toNat(a), Bits::toNat(sp));
+        have wide: Bits::toNat(a) < pow(2, 64) := BitVec::toNat_lt_pow(a);
+        have sum: Bits::toNat(sp) + d = Bits::toNat(a) := by omega;
+        have there: sp + bv(d, 64) = a := BitVec::toNat_inj(_, _, Linear::toNat_plus(sp, d, eq_subst_l(λ(n: Nat) => n < pow(2, 64), sum, wide)).trans(sum));
+        Eq::trans(map_eq(λ(a: Linear) => Bits::toNat(a - sp), _, _, there), Linear::between(sp, d, by omega))
+    }
+
+    // A text of Linux, seen from the stack pointer.
+    theorem text_placed({ s: Stack }, { sp: Linear }, p: Pointed(s, sp), m: Bytewise, i: Nat, t: List<Byte>, at_: Linear, word: Bytewise::word(m, 64, 8, sp + bv(8 * i + 8, 64)) = at_, h: Linux::Marked(s.given, m, at_, t)): OnStack(m, sp, s.above, i, t) {
+        let off := Bits::toNat(at_ - sp);
+        have there: sp + bv(off, 64) = at_ := Linear::reach(sp, at_);
+        have near: off <= s.above := {
+            let ⟨from, to⟩ := text_starts(t, h.there);
+            have top_ := p.top;
+            have later: Bits::toNat(sp) <= Bits::toNat(at_) := by omega;
+            have apart: off = sub(Bits::toNat(at_), Bits::toNat(sp)) := distance(sp, at_, later);
+            by omega
+        };
+        have text: Linux::Text(s.given, m, sp + bv(off, 64), t ++ [bv(0, 8)]) := eq_subst_r(λ(a: Linear) => Linux::Text(s.given, m, a, t ++ [bv(0, 8)]), there, h.there);
+        have long: List::length(t ++ [bv(0, 8)]) = Succ(List::length(t)) := len_append(t, [bv(0, 8)]).trans((by omega: List::length(t) + 1 = Succ(List::length(t))));
+        OnStack { off: off, address: word.trans(there.symm), ends: eq_subst_r(λ(n: Nat) => off + n <= s.above, long, text_ends(p, m, t ++ [bv(0, 8)])(off, near, text)), text: text_marked(m, t)(sp + bv(off, 64), text, h.whole) }
+    }
+
+    // The list of addresses from `d` on.
+    theorem addresses_placed({ s: Stack }, { sp: Linear }, p: Pointed(s, sp), m: Bytewise, texts: List<List<Byte>>): (j: Nat) → 8 * j + 8 <= s.above → Linux::Addresses(s.given, m, sp + bv(8 * j + 8, 64), texts) → Pair<8 * (j + List::length(texts)) + 16 <= s.above, (i: Nat) → (t: List<Byte>) → nth(texts, i) = Some(t) → OnStack(m, sp, s.above, j + i, t)> {
+        match texts {
+            Nil => λ j near h => {
+                have inside := next_inside(p, 8 * j + 8)(8, near, h.may);
+                (by omega, λ i t none => absurd_of(none, by ground))
+            },
+            Cons(t, rest) with (ih) => λ j near h => {
+                let at_ := h.fst.fst;
+                let one := h.fst.snd;
+                have inside := next_inside(p, 8 * j + 8)(8, near, one.fst.may);
+                have up: 8 * Succ(j) + 8 = (8 * j + 8) + 8 := by omega;
+                have later := ih(Succ(j), by omega, eq_subst_r(λ(a: Linear) => Linux::Addresses(s.given, m, a, rest), Eq::trans(Linear::plus_plus(sp, 8 * j + 8, 8), map_eq(λ(n: Nat) => sp + bv(n, 64), _, _, up)), h.snd));
+                (eq_subst_r(λ(n: Nat) => 8 * n + 16 <= s.above, (by omega: Succ(j) + List::length(rest) = j + Succ(List::length(rest))), later.fst), λ i u there => match i generalizing (there) {
+                    Zero => eq_subst_r(λ(i: Nat) => OnStack(m, sp, s.above, i, u), (by omega: j = j + 0), eq_subst_r(λ(u: List<Byte>) => OnStack(m, sp, s.above, j, u), lookup_some_injective(_, _, there), text_placed(p, m, j, t, at_, one.fst.is, one.snd))),
+                    Succ(i) => eq_subst_r(λ(i: Nat) => OnStack(m, sp, s.above, i, u), (by omega: Succ(j) + i = j + Succ(i)), later.snd(i, u, there))
+                })
+            }
+        }
+    }
+
+    // **At the first instruction the texts are there:** the name of the program and its arguments.
+    theorem all_on_stack({ program: Executable }, { command: Command }, { stack: Stack }, { v: View }, begins: Linux::Begins(program, command, stack, v)): AllOnStack(v.mem, v.gpr.rsp, stack.above, Cons(command.name, command.args)) {
+        have ends_: stack.end <= pow(2, 47) := begins.ends;
+        have low: stack.top < pow(2, 64) := by omega;
+        let p := Pointed { top: map_eq(λ(a: Linear) => Bits::toNat(a), _, _, begins.top).trans(BitVec::toNat_ofNat(64, stack.top, low)), ends: begins.ends };
+        have first: 0 + 8 <= stack.above := next_inside(p, 0)(8, (by omega: 0 <= stack.above), eq_subst_r(λ(a: Linear) => Rights::Reads(stack.given, Range::mk(a, 8)), Linear::plus_zero(v.gpr.rsp), begins.count.may));
+        let all := addresses_placed(p, v.mem, Cons(command.name, command.args))(0, first, begins.words);
+        let n := List::length(Cons(command.name, command.args));
+        have more: 8 * (0 + n) + 16 <= stack.above := all.fst;
+        have few: 8 * n + 8 <= stack.above := by omega;
+        AllOnStack { small: by omega, count: begins.count.is, few: few, each: λ i t there => eq_subst_r(λ(i: Nat) => OnStack(v.mem, v.gpr.rsp, stack.above, i, t), (by omega: 0 + i = i), all.snd(i, t, there)) }
+    }
+
+    // ## Whose bytes these are
+    theorem above_place({ program: Executable }, { command: Command }, { stack: Stack }, { v: View }, begins: Linux::Begins(program, command, stack, v), la: Linear, inside: Range::Has(Range::mk(v.gpr.rsp, stack.above), la)): Pair<stack.top <= Bits::toNat(la), Bits::toNat(la) < stack.end> {
+        let h := Range::place(begins.ends, stack.top, stack.above, le_refl(_), la, eq_subst_r(λ(start: Linear) => Range::Has(Range::mk(start, stack.above), la), begins.top, inside));
+        (h.left, h.right)
+    }
+
+    theorem both_bits({ a, b: Bool }, h: a = true, g: b = true): (a && b) = true { by ground(h, g) }
+
+    theorem above_covered({ program: Executable }, { command: Command }, { stack: Stack }, { v: View }, begins: Linux::Begins(program, command, stack, v), la: Linear, inside: Range::Has(Range::mk(v.gpr.rsp, stack.above), la)): stack.covers(la) = true {
+        let h := above_place(begins, la, inside);
+        have low: stack.low <= Bits::toNat(la) := le_trans(_, _, _, (by omega: stack.low <= stack.top), h.fst);
+        both_bits(leb_true(_, _, low), leb_true(_, _, h.snd))
+    }
+
+    theorem above_writes({ program: Executable }, { command: Command }, { stack: Stack }, { v: View }, begins: Linux::Begins(program, command, stack, v)): Rights::Writes(program.rights(stack), Range::mk(v.gpr.rsp, stack.above)) { λ a in_ => program.image.stack_writes(stack, program.features, a, above_covered(begins, a, in_)) }
+
+    // The part below the stack pointer is another one.
+    theorem above_apart({ program: Executable }, { command: Command }, { stack: Stack }, { v: View }, begins: Linux::Begins(program, command, stack, v), n: Nat, few: n <= program.room): Range::Apart(Range::mk(v.gpr.rsp + Asm::back(n), n), Range::mk(v.gpr.rsp, stack.above)) {
+        λ a down up => {
+            have low := (begins.below(n, few, a, down)).right;
+            have high := (above_place(begins, a, up)).fst;
+            by omega
+        }
+    }
+
+    theorem fewer_bytes(p: Linear, k, n: Nat, h: k <= n): Range::Inside(Range::mk(p, k), Range::mk(p, n)) { λ a in_ => lt_of_lt_of_le(_, _, _, in_, h) }
+}
