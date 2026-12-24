@@ -214,7 +214,12 @@ def main():
             too long, and those with errors that weren't shown."""
             for f in files:
                 # The copy lies elsewhere, so what names a place relative to it, or itself, changes.
-                parts, text = f.relative_to(root).with_suffix("").parts, now[f][0]
+                text = now[f][0]
+                if not f.is_relative_to(root):
+                    # An example or a test, which only imports from the library.
+                    copies[f].write_text(text, encoding="utf-8")
+                    continue
+                parts = f.relative_to(root).with_suffix("").parts
                 for word, place in (("self", parts[:-1]), ("super", parts[:-2])):
                     text = re.sub(rf"(?m)^((?:export )?import ){word}::", "".join([r"\g<1>", *(p + "::" for p in place)]), text)
                 text = re.sub(rf"(?m)(?<![\w:]){'::'.join(parts)}::(?![^\n]*;\s*$)", copies[f].stem + "::", text)
@@ -238,9 +243,10 @@ def main():
                 if "of which these are the first" in text: unseen.update(set(batch) - seen | {f})
             return errors, slow, unseen
 
-        # The library as it was has to check, and that fills the cache.
+        # The library as it was has to check, and that fills the cache. An example may be there to be refused.
         failed, text = heather(args.paths)
-        if failed: sys.exit("the library has to check before:\n" + text[-3000:])
+        refused = {pathlib.Path(m[1]).resolve() for m in ERROR.finditer(text)}
+        if failed and (not refused or refused & set(tops)): sys.exit("the library has to check before:\n" + text[-3000:])
 
         # First the shortest form for every call, and the next one where there is an error.
         n, todo, tried, alike = 0, set(tops), collections.Counter(), {}
@@ -340,7 +346,8 @@ def main():
             [HERE / "capped", args.heather, "check", "--root", root, "--cache", args.cache, *args.paths],
             capture_output=True, text=True, env={**os.environ, "MEMORY_GIB": "40", "CPU_SECONDS": "3000"}))
         change = {}
-        for m in ERROR.finditer(text) if failed else ():
+        wrong = [m for m in ERROR.finditer(text) if pathlib.Path(m[1]).resolve() not in refused] if failed else []
+        for m in wrong:
             f = pathlib.Path(m[1]).resolve()
             if f not in tops: continue
             body, calls = now[f]
@@ -354,12 +361,12 @@ def main():
             for s in calls: s.level = s.forms() - 1
             now[f] = render(old[f], tops[f])
             f.write_text(now[f][0], encoding="utf-8")
-    if failed: print("still wrong, by hand:\n  " + "\n  ".join(dict.fromkeys(m[0][:200] for m in ERROR.finditer(text))))
+    if wrong: print("still wrong, by hand:\n  " + "\n  ".join(dict.fromkeys(m[0][:200] for m in wrong)))
     levels = collections.Counter((s.name in SYMM, s.level) for f in tops for _, _, s in now[f][1])
     print("h instead of flip(h):", levels[True, 0], " h.symm:", levels[True, 1], " Eq::symm(h):", levels[True, 2])
     print("h.trans(g):", levels[False, 0], " Eq::trans(h, g):", levels[False, 1])
     for message, count in why.most_common(12): print(f"{count:6} tries: {message}")
-    for f in given_up: print(f"not changed: {f.relative_to(root)}:{reasons.get(f, ' too slow')}")
+    for f in given_up: print(f"not changed: {os.path.relpath(f)}:{reasons.get(f, ' too slow')}")
     print("Now `heather fmt --write`, and check everything.")
 
 
