@@ -13,9 +13,10 @@ someone wants after writing a function, and the quickest way to see that a defin
 before proving something about it.
 
 Today there is `heather run main::sum 10,20,12`. It compiles the function with C, so it
-takes and gives only numbers, booleans and lists of numbers, refuses `*`
-([[c-backend-multiplication-and-memory]]), and wants a name instead of an expression.
-These have no way to be printed:
+takes and gives only numbers, booleans and lists of numbers, refuses `*`, and wants a
+name instead of an expression. The C path goes away ([[no-c-in-the-build]]).
+Here it says `cannot compile halves: a compiled function takes and gives only Nat, Bool and
+List<Nat>`:
 
 ```heather
 import std::core;

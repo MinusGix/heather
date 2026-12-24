@@ -21,3 +21,7 @@ Nothing new should build on the C path. It goes in this order:
 - [ ] `heather build` and `heather run` stop writing C, and `crates/k1-codegen` is deleted.
 
 A C compiler is still useful in tests, as a caller of our object files and to compare speed.
+
+## From merged issues
+
+- [[c-backend-multiplication-and-memory]]: Until heather run stops using C, a first project meets two limits: a function that uses * is refused (tested in crates/k1-cli/tests/projects.rs), and a built object has 4096 slots, so a recursive triangle(80) stops with SIGILL. What replaces heather run has to do both.
