@@ -9,8 +9,7 @@ updated: 2026-12-23
 ---
 
 While working on one proof you want an answer about that proof. `heather check` takes only files and folders,
-and an edited file is checked whole. In a file with one slow proof you wait for it each time,
-and an error above yours hides your own ([[check-reports-every-error]]).
+and an edited file is checked whole. In a file with one slow proof you wait for it each time.
 
 The old command took
 

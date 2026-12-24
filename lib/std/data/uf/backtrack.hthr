@@ -11,6 +11,12 @@ struct UfStep<R> {
     forward: Bool,
 }
 
+// A pair that must stay apart, and the links that lead from one end to the other.
+struct UfConflict<R, D> {
+    apart: UfEdge<D>,
+    path: List<UfStep<R>>,
+}
+
 inductive ProofTree<R> {
     UfLeaf(id: Nat),
     UfBridge(left: ProofTree<R>, edge: UfEdge<R>, right: ProofTree<R>),
@@ -51,10 +57,10 @@ struct BacktrackUnionFind<R> {
 
 fn buf_new<R>(n: Nat) → BacktrackUnionFind<R> { BacktrackUnionFind::mk(UfImage::mk(uf_new(n), map(count_from(0, n), |x: Nat| UfLeaf<R>(x))), Nil) }
 
-fn buf_push<R>(u: BacktrackUnionFind<R>) → BacktrackUnionFind<R> {
-    let p := uf_push(u.current.forest);
-    BacktrackUnionFind::mk(UfImage::mk(p.fst, append(u.current.trees, [UfLeaf<R>(p.snd)])), u.saved)
-}
+// One more element, which is alone. Its number is the size from before.
+fn UfImage::push<R>(v: UfImage<R>) → UfImage<R> { UfImage::mk(uf_push(v.forest).fst, append(v.trees, [UfLeaf(v.forest.n)])) }
+
+fn buf_push<R>(u: BacktrackUnionFind<R>) → BacktrackUnionFind<R> { BacktrackUnionFind::mk(u.current.push(), u.saved) }
 
 // The tree at the root of `a` has the elements of its class.
 fn buf_proof<R>(v: UfImage<R>, a: Nat) → ProofTree<R> { Option::unwrap_or(nth(v.trees, uf_find(v.forest, a)), UfLeaf<R>(a)) }

@@ -14,12 +14,10 @@ target/release/heather check --deny-axioms examples/first-steps/sums.hthr
   `3 * 5 = 15`, also for large numbers. `mul(a, b)` is the same as `a * b`.
   `a * b = b * a` doesn't compute. Use `by ring`.
 - `by omega` proves linear Nat arithmetic from the hypotheses in scope, and `P ∧ Q` if it proves both.
-- `by ring` proves polynomial identities. For `=` it takes no arguments and does
-  not accept function applications such as `f(n)` as unknowns. State the identity
-  for a variable and apply it, as `sums.hthr` does.
-- `by ring` also proves `a ≈ b` in any `CommRing`. There
-  `f(n)` can be an unknown, and `by ring(h, g)` uses the equations `h` and `g`:
-  from `h: a * x ≈ 1` it proves `b * a * x ≈ b`. If it fails, it says by how much
+- `by ring` proves polynomial identities on `Nat` and in any `CommRing`, with numbers of any
+  size and powers such as `(a + b) ^ 3`. `f(n)` can be an unknown, and `by ring(h, g)` uses
+  the equations `h` and `g`: from `h: a * x ≈ 1` it proves `b * a * x ≈ b`, and
+  `sums.hthr` uses the claim for `k`. If it fails, it says by how much
   the sides differ. The rings and ordered fields in `std::algebra::field` are such classes.
 - `by linarith` proves `<`, `<=`, `≈` or a contradiction in any `OrderedRing`, such as
   the fields above, when it follows by adding up what is known. It takes whole
@@ -35,6 +33,8 @@ target/release/heather check --deny-axioms examples/first-steps/sums.hthr
 - `2 * x`, `x ^ 2`, `∑ i < n, f(i)`, `∏ i <= n, f(i)` and `|x| <= e` work in every class that has them.
   In the body of `∑ i < n`, `i < n` is known, so `x[i]` finds its proof if `x` has a value everywhere, as a
   matrix does. For a list, say what there is outside: `∑ i < len(xs), if i < len(xs) { xs[i] } else { 0 }`.
+  `A * B` for two types, `Aᵀ` and `A[i, j]` are there for a library that declares them, as
+  `fn Matrix::mul as *<…>(…)` (`crates/k1-cli/tests/matrices.hthr`).
   A numeral takes its type from the other operand or from what is expected, and an exponent is always
   a `Nat`. Where only numbers are written and a class is in scope, say which: `(0: K) < 2`.
   `|x| <= e` means `-e <= x ∧ x <= e`, and `|x|` alone has no meaning. Exclusive or is `⊕`.
@@ -91,8 +91,9 @@ target/release/heather check --deny-axioms examples/first-steps/sums.hthr
   `rw(f, Condition::taken(h))` then takes the branch that `h` decides. If `f` calls itself, a call
   changes only when the value it goes down on has a known form, as in `f(Succ(n))`, and the calls
   inside stay calls of `f`. A function with `decreases` changes by its equation `f_eq`.
-- `by rw(h, k)` proves an equation with equations. What a type is called doesn't matter: a fact
-  about `Byte` also rewrites `Bits(8)`.
+- `by rw(h, k)` proves an equation with equations, and `x ≈ y` if both sides are the same after the
+  steps, as `(A * B) * C ≈ A * (B * C)` by `rw(Matrix::mul_assoc)`. What a type is called doesn't
+  matter: a fact about `Byte` also rewrites `Bits(8)`.
 - `apply f(…); rest` ends the call early, and `rest` proves the one thing it still needs. If it needs
   more, prove them by name: `apply f; ?up := …; ?down := …;`. The names are those of the parameters.
   `apply f;` alone prints what `f` needs.
@@ -105,7 +106,8 @@ target/release/heather check --deny-axioms examples/first-steps/sums.hthr
   mix, and so does your own relation, `Prefix(_, c) := q`, once it has an
   instance of `Trans` from `std::core::relation::laws`. Along `>=` and `>` a
   chain goes down. See [what it joins and what it refuses](tactics/calc-design.md).
-- `?goal` prints what is left to prove and the hypotheses in scope. Goals and
+- `?goal` prints what is left to prove and the hypotheses in scope. A proof can have
+  several, `⟨?one, ?two⟩`, and each is printed, next to every other error. Goals and
   errors show terms the way you write them (`s.a`, `if`, `match`, `s with { … }`,
   `"Hi"`), and nothing is computed first, so a goal can be pasted into a `have`.
   Four things you may meet there:
@@ -146,6 +148,8 @@ target/release/heather check --deny-axioms examples/first-steps/sums.hthr
   that an arm tests is the one recursion goes down on.
 - `C(size := s, ..)` matches fields by name, in any order. `..` stands for all fields that
   aren't written. Patterns without a name come first.
+- In braces the name of a field is also its variable: `C { size, .. }` is `C(size := size, ..)`. For a
+  structure `P`, write `P { a, b := x }` in a `match`, or `let { a, .. } := p;`.
 - Two types may share a constructor name. Then write `Size::b8`, or plain `b8`
   where the expected type says which one is meant, as in patterns.
 - `let x <- action; …` uses the `bind` of the action's own type, such as
@@ -164,6 +168,13 @@ target/release/heather check --deny-axioms examples/first-steps/sums.hthr
 - With `hf: Deriv(d, f, p)`, `hf.add(hg)` is `Deriv::add(hf, hg)`, also when `Deriv` only stands
   for a `∀` or an `∧`. The value before the dot fills the first parameter that is about `Deriv`.
   Leave `()` out when there is nothing in it: `hf.neg`.
+- `d ∣ n` says that `d` divides `n`, on `ℕ`, `Int` and any type with an instance of `Divisibility`. The sign is
+  U+2223, not the `|` of the keyboard. In an editor that uses `heather lsp`, type `\dvd`. It binds like `=` and `<`:
+  `d ∣ a + b` is `d ∣ (a + b)`. On `ℕ` it computes, so `7 ∣ 1001 { Refl() }` checks and
+  `if d ∣ n { … }` works. `omega` reads it for a known `d`, and proves `2 ∣ n → 3 ∣ n → 6 ∣ n`
+  if the file imports `std::num::facts`.
+- `λ => e` is a function whose argument is `Unit`, short for `λ(_: Unit) => e`. For another argument that isn't used,
+  write `λ _ => e`.
 - `f * g`, `c * f`, `-f`, `f ^ 2` and `g ∘ f` are functions if `f` and `g` are: `f * g` is
   `λ x => f(x) * g(x)`, the same term. Goals show such a function as `f * g`.
 - A proof that is in scope can be left out: `K.sub_pos` instead of `K.sub_pos(h)`, or

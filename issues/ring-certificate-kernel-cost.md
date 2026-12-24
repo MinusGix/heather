@@ -1,6 +1,6 @@
 ---
 title: "ring: use the fast normal form on Nat"
-status: open
+status: closed
 labels: [proofs,arithmetic,performance]
 area: tactics
 created: 2026-10-12
@@ -47,3 +47,8 @@ The smallest example: on `Nat`, `(k + 5) * (k + 5) = k * k + 10 * k + 25` fails 
 `Nat` through its image in a field for this reason.
 
 The text before the move to K1: `git show legacy-final-2026-12:issues/ring-certificate-kernel-cost.md`.
+
+## Log
+
+- 2026-12-24: Done for `Nat`. `NatExpr` in `ring.hthr` is an expression with `+`, `*` and numbers; it has the same value in `Int`, where the fast normal form is, and `OfNat` is injective. `(k + 5) * (k + 5) = …` and the same with `k + 1000000` cost 2,000 steps each. The old way through single laws stays for modules below `ring.hthr` (`std::num::nat` alone), and says what to import. std costs 0.5 M steps less in the kernel. `sin_den::eq` goes by `ring` on ℕ now.
+- 2026-12-24: With one product on ℕ that computes, the kernel took `1000003 * k` apart a million times to compare it with its expression. If there is a number above 64, the proof now goes through `add_is` and `mul_is`, one step at a time.

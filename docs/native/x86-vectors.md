@@ -84,6 +84,18 @@ library already had. The state is eight words in memory in their usual order, so
 that `SHA256RNDS2` wants and back. [`Quads`](../../lib/x86/Thread/Quads.hthr) keeps track of that: `Quad(x, a, b, c, d)` says
 that `x` has these four words, and there's a theorem for each instruction that moves them.
 
+[A whole message](../../lib/x86/Thread/Programs/Sha256Blocks.hthr) takes 229 bytes of code: a loop over the blocks, and in it a loop with
+four rounds in each turn. The proof has three layers, and each knows only the one below:
+
+1. [`ShaWords`](../../lib/x86/Thread/ShaWords.hthr) says what each instruction leaves in its four lanes. SHA256MSG1, PALIGNR, PADDD and
+   SHA256MSG2 together are `Sha2::next_four`, the function in [the library](../../lib/std/crypto/sha2_schedule.hthr) that makes four words of the
+   message schedule from the sixteen before.
+2. [`ShaState`](../../lib/x86/Thread/ShaState.hthr) says that one turn of the loop is `Sha2::turn` of the library, for all six registers at
+   once, and [`ShaBlocks`](../../lib/x86/Thread/ShaBlocks.hthr) that PSHUFB gives the words of a block as the standard reads them.
+3. The program is left with addresses and counting. Its invariant is the library's own, `Sha2::Turned`.
+
+So nothing about bits is in the proof of the program, and the kernel never computes a lane there.
+
 ## AES and GCM
 
 `std::crypto::aes` is the cipher as FIPS 197 writes it, and [`AesRounds`](../../lib/x86/Thread/AesRounds.hthr) says of each
