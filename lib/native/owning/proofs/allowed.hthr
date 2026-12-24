@@ -1,14 +1,6 @@
 // What the check makes sure of, for the outline of the compiler's code. The code doesn't know these facts, and
 // without them it and its outline would differ: a call gives back one thing after another there, and all at once
 // here.
-import std::core;
-import std::core::bool::{ impossible_ft };
-import std::num::nat;
-import std::num::nat::{ same };
-import std::data::list::list;
-import native::owning::rules;
-import native::owning::outline;
-import self::rules_right;
 import self::steps_drawn;
 
 namespace Native {
