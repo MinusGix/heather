@@ -29,6 +29,9 @@ Heather. It is in the library today, `lib/std/tactic/arith/cutsat`, and no tacti
 One of them is enough. The first needs a way for a tactic written in Heather to see the goal
 ([[host-elaboration-interface]]).
 
+Since 2026-12-24 the search takes a variable first that an equation gives the value of, such as `n` in `n = 4 * a`. Nothing is lost
+by that, so claims about remainders like `2 ∣ n → 3 ∣ n → 6 ∣ n` check. The example above still doesn't.
+
 ## How often it matters
 
 The old search without CutSat missed 91 of 20,000 generated systems with four inequalities (0.5 %). The first miss

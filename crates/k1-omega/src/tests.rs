@@ -391,6 +391,9 @@ check!(strict_half, t, 1, [t.lt(t.m(lit(2), v(0)), lit(3))], t.le(v(0), lit(1)))
 check!(split_parity, t, 2, [ne(v(0), z()), eq(t.m(lit(2), v(0)), s(t.m(lit(2), v(1))))], bot());
 // Eliminating x from x+y=3 and x=y produces 2*y=3.
 check!(projected_cut, t, 2, [eq(t.add(v(0), v(1)), lit(3)), eq(v(0), v(1))], bot());
+// n = 4*a and 3*n = 2*b+1. Taking n out first loses nothing.
+check!(equation_first, t, 3, [eq(v(0), t.m(lit(4), v(1))), eq(t.m(lit(3), v(0)), s(t.m(lit(2), v(2))))], bot());
+reject!(equation_sat, t, 3, [eq(v(0), t.m(lit(4), v(1))), eq(t.m(lit(3), v(0)), t.m(lit(2), v(2)))], bot(), Unproved(Some(_)));
 
 #[test]
 fn benchmark_integer() {
