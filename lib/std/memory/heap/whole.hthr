@@ -6,6 +6,7 @@
 import std::word;
 import std::num;
 import std::memory::lists;
+import std::memory::rounds;
 import self::bits;
 import self::sums;
 import self::sizes;

@@ -3,6 +3,7 @@
 import std::word;
 import std::num;
 import std::data::bitvec::count;
+import std::memory::rounds;
 import self::bits;
 import self::sums;
 import self::table;
