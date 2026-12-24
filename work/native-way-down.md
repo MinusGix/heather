@@ -31,7 +31,7 @@ Every function that `by read` accepts compiles to x86-64 bytes, with a theorem t
 None is open. Questions 8 to 13 at the end of the [design](../docs/native/compiler-design.md) have their answers there.
 
 ## Resume
-The tests that should be theorems, and then last calls as jumps: a program that is refused is worse than a slow one. A loop that swaps two buffers and gives both back compiles only with `claude/reader`, since the reader here reads it twice. With both branches together, five such programs compile, and `found_before_compiles` in the examples needs more kernel steps than a proof may take.
+The tests that should be theorems, and then last calls as jumps: a program that is refused is worse than a slow one. A loop that swaps two buffers and gives both back compiles, now that the reader reads it once.
 
 The reader has a session of its own (`claude/reader`). It reads every loop and call once now.
 

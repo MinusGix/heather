@@ -75,7 +75,8 @@ code = "c42a71e8ff282ef9"
 asks = "Eight values that change places, rotations, and too few registers"
 item = "byte"
 forms = ["sha256_block"]
-why = """Eight values change places in each round, and each gets a loop of its own, so the function becomes too long."""
+why = """There are more values than registers, so seven moves in a round go to the stack and seven come back, and a rotation takes five instructions and not one. The round itself is one loop. The constants come from the caller, and could be a table now."""
+code = "ee55015420aaefff"
 
 [lower_bound]
 asks = "Branches that nobody can predict"
@@ -95,22 +96,22 @@ code = "3fe5038c4822c7f0"
 asks = "Short inputs, and an answer with two shapes"
 item = "number"
 forms = ["parse_decimal"]
-why = """The loop is there twice: once to see how far it gets, and once for the number. Two equal loops don't become one yet. The test for a number that is too large is made of 0s and 1s, and gcc joins it with the next one."""
-code = "5ee7f40dcd1b4c80"
+why = """One loop with one load. The test for a number that is too large is made of 0s and 1s, which takes 15 of the 26 instructions for a digit."""
+code = "4b4909cdc17858d0"
 
 [utf8_valid]
 asks = "Many tests in a row"
 item = "byte"
 forms = ["utf8_valid"]
-why = """One loop, but each round loads four bytes, with a test for each, before it asks whether the first is a letter by itself. gcc asks that first, and needs 7 instructions for a byte where we need 38."""
-code = "2046d67d03314f4c"
+why = """One loop, but each round loads four bytes, with a test for each, before it asks whether the first is a letter by itself. gcc asks that first, and needs 7 instructions for a byte where we need 30."""
+code = "ccd26af32511fb3a"
 
 [base64]
 asks = "Bytes cut into pieces, and four stores in a round"
 item = "byte"
 forms = ["base64", "base64_lent"]
-why = """Nearly as fast as gcc. The letters are a table in the source, and the code finds it once, before the loop. `base64_lent`, which borrows the letters, has the test `i.toNat() + 2 < len(xs)`, and that sum can't be read."""
-code = "56f515446b33d209"
+why = """Nearly as fast as gcc. The letters are a table in the source, and the code finds it once, before the loop. Four places are computed with an addition each, which could be part of the store. `base64_lent`, which borrows the letters, compiles as well."""
+code = "2cdb7e94cdf78f3f"
 
 [bubble_pass]
 asks = "A swap that happens half of the time"
@@ -123,33 +124,36 @@ code = "57592f557274b730"
 asks = "A short loop inside a loop, on one buffer"
 item = "word"
 forms = ["insertion_sort"]
-why = """The test of the inner loop has three parts and is made with 0s and 1s. In each round a register goes to the stack and back, and the word is loaded twice: once for the test and once to move it."""
-code = "805c851a52731980"
+why = """The inner loop has 12 instructions, and gcc's 8. Two of the four are a test of `j <= i`, which is always true and only there for the proof. The others are a copy and a jump back."""
+code = "9432218e463b356d"
 
 [quicksort]
 asks = "Recursion, and a partition"
 item = "word"
 forms = ["quicksort"]
-why = """The loop of `partition` gives back the buffer and a place, and the reader makes two loops. The second needs the buffer as it was. Recursion itself is fine."""
+why = """One loop for the buffer and the place. Two of its three tests, `lo <= i` and `i <= j`, are always true and only there for the proof."""
+code = "e64c795268904126"
 
 [heapsort]
 asks = "Places that double in each round, so no test may wrap"
 item = "word"
 forms = ["heapsort"]
+why = """The test `2 * i + 1 < m` is made in three parts, 10 instructions, so that nothing in it can wrap: `2 * i` fits, 2 <= m, and `2 * i <= m - 2`. It costs little: gcc needs two thirds of the instructions and is 6 percent faster."""
+code = "2d1c6f7e4cd9237c"
 
 [merge]
 asks = "Three buffers, and two places that move by turns"
 item = "word"
 forms = ["merge"]
-why = """The test is made with 0s and 1s, and a register goes to the stack and back in each round. That costs little next to the jump that nobody can predict: which of the two words is smaller."""
-code = "41b246015da1c266"
+why = """Faster than gcc -O2 here, with nearly the same instructions. Both choose the smaller word with a jump, and add up the place in the result in each round."""
+code = "01f1b01dd03db762"
 
 [sieve]
 asks = "Stores with a stride, in a loop inside a loop"
 item = "byte"
 forms = ["sieve"]
-why = """The test of the inner loop is made with 0s and 1s, and the 1 that it stores is put into a register in each round."""
-code = "de28046f166432f8"
+why = """The step of the inner loop is tested in two parts, `n - i` and then `p < n - i`, since `i + p` could wrap. The loops for 2 and 3 are there a second time, where the optimizer wrote out known rounds."""
+code = "635c08cba927cb78"
 
 [matmul]
 asks = "Three loops, and places that are computed from two counters"
@@ -162,11 +166,12 @@ code = "3db6d0a7cdae105a"
 asks = "Choosing the least of three, and a row that is read and written"
 item = "entry"
 forms = ["levenshtein"]
-why = """Faster than gcc -O2, although two registers go to the stack and back in each round. gcc chooses the least of three without a jump, and then probably waits for the entry before. We jump, and the processor can guess."""
-code = "cf25cc2a93f68b4c"
+why = """Faster than gcc -O2, with one loop and no saves in it. gcc finds the least of three without jumps, and we jump."""
+code = "f79126a632d210bb"
 
 [add_big]
 asks = "A carry from one word to the next"
 item = "word"
 forms = ["add_big", "add_big_to"]
-why = """The buffer and the carry come from one loop now, but C can't take the three words that come back. The second form has a store right after a loop."""
+why = """The carry comes from two jumps that nobody can predict, and gcc and Rust find it without one. This is the second form, with a buffer for the sum. The first gives back three words, and C can receive two."""
+code = "c0b9956dd6257ae6"

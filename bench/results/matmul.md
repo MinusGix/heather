@@ -1,7 +1,7 @@
 # matmul: three loops, and places that are computed from two counters
 
-2026-12-24 05:50 UTC, commit 9588fd5bc  
-Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
+2026-12-24 07:06 UTC, commit 74d79f5b5 with changes  
+Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
 All three loops are ours. Each round adds up both places again, one of them with a shift. A second counter would save two of 13 instructions, but the planner has no room for it: it doesn't see yet that inside another loop it pays to save a register first. gcc uses vectors even with -O2, since it knows that there are 32 rounds.
@@ -10,7 +10,7 @@ Cycles for one product: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 1,024 | 2.00 (2.08) | 0.77 (0.77) | 0.29 (0.31) | 0.67 (0.67) |
+| 1,024 | 1.90 (2.03) | 0.74 (1.02) | 0.31 (0.31) | 0.66 (0.67) |
 | instructions | 13.36 | 4.08 | 0.92 | 2.53 |
 | bytes of code | 602 | 151 | 131 | 2189 |
 
