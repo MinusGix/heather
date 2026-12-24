@@ -211,6 +211,17 @@ theorem Parts::has(parts: List<Part>, from: Nat, ordered: Parts::ordered(parts, 
 
 theorem small_address({ a: Nat }, h: a < 0x8000_0000_0000): Bits::toNat(bv(a, 64)) = a { BitVec::toNat_ofNat(64, a, lt_of_lt_of_le(_, _, _, h, le_of_leb(0x8000_0000_0000, pow(2, 64), Refl()))) }
 
+theorem before_top({ first, i, n, end: Nat }, h: i < n, k: first + n <= end): first + i < end { by omega }
+
+// A byte of these is where one thinks it is.
+theorem Range::place({ end: Nat }, ends: end <= pow(2, 47), first, n: Nat, to: first + n <= end, la: Linear, inside: Range::Has(Range(start = bv(first, 64), size = n), la)): first <= Bits::toNat(la) ∧ Bits::toNat(la) < end {
+    let i := Bits::toNat(la - bv(first, 64));
+    have inside: i < n := inside;
+    have before: first + i < end := before_top(inside, to);
+    have here: Bits::toNat(la) = first + i := Eq::trans(map_eq(λ(a: Linear) => Bits::toNat(a), _, _, Eq::trans(Linear::reach(bv(first, 64), la), BitVec::ofNat_add(64, first, i).symm)), small_address(lt_of_lt_of_le(_, _, _, before, ends)));
+    ⟨eq_subst_l(λ(a: Nat) => first <= a, here, from_start(first, i)), eq_subst_l(λ(a: Nat) => a < end, here, before)⟩
+}
+
 theorem Image::byte_at(image: Image, ordered: image.ordered = true, p: Part, one: Mem(p, image.parts), i: Nat, b: Byte, h: List::get_opt(p.bytes, i) = Some(b)): image.at(bv(p.start, 64) + bv(i, 64)) = Some((p.use, b)) {
     have here := Parts::has(image.parts, 0, ordered, p, one, i, b, h);
     let ⟨_, before⟩ := Parts::between(image.parts, 0, _, _, ordered, here);
