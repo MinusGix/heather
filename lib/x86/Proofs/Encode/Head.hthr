@@ -14,6 +14,7 @@ import x86::Decode::Parser;
 import x86::Encode::Prefixes;
 import x86::Init::Basic;
 import x86::Proofs::Basics;
+import x86::Proofs::Encode::Digits;
 import x86::Proofs::Encode::Feed;
 import x86::Proofs::Equality;
 import x86::Proofs::Laws;
@@ -167,12 +168,33 @@ namespace Head {
 
     fn isVector(d: Dialect, p: Byte) → Bool { Dialect::is64Bit(d) || (Mode::hasVex(d.mode) && beq(Bits::field(p, 6, 2), 3)) }
 
+    // By hand.
+    theorem rest_lt(k, n: Nat): n - k < n + 1 { by ground() }
+
+    theorem twice(k: Nat, h: k < 2): 1 - (1 - k) == k { by ground(h) }
+
+    theorem vvvv_twice(v: Nat, h: v < 16): 15 - (15 - v) == v { by ground(h) }
+
+    theorem with_rest(n, t: Nat, h: t < 2, e: n == 1 - t): n + t == 1 { by ground(h, e) }
+
+    theorem flag_one(m: Nat, h: m < 2): m == Prefixes::flag(beq(m, 1)) { by ground(h, Prefixes::flag) }
+
+    theorem vvvv_sum(p, m, v, t: Nat): (128 * t) + (8 * (15 - v)) + (4 * m) + p == p + 4 * (m + 2 * ((15 - v) + 16 * (t + 2 * 0))) { by ground() }
+
+    theorem vvvv_top(p, m, v, t: Nat, hp: p < 4, hm: m < 2, ht: t < 2, hv: v < 8): Packs((128 * t) + (8 * (15 - v)) + (4 * m) + p, [(64, p + 4 * m + 8 * (7 - v)), (4, 2 * t + 1)]) { (by ground(hv), ((by ground(hp, hm), (by ground(ht), ())), Refl())) }
+
     theorem vvvv_reads(h: Head, top, middle: Nat, v: Lt(h.vvvv, 16), lt: Lt(top, 2), lm: Lt(middle, 2)): {
         let q = Prefixes::vvvvByte(h, top, middle);
         Pair::<(Head::inverted(q, 7, 1) + top) == 1, Pair::<Head::inverted(q, 3, 4) == h.vvvv, Pair::<(Head::inverted(q, 2, 1) + middle) == 1, Pair::<Lt(h.vvvv, 8) → Bits::field(q, 6, 2) == ((2 * top) + 1), Pair::<Bits::bit(q, 2) == beq(middle, 1), Pair::<MandatoryPrefix::ofBits(Bits::slice(q, 0, 2)) == h.pp, Pair::<top == Prefixes::flag(h.w) → Bits::bit(q, 7) == h.w, middle == Bits::toNat(h.ll) → Bits::zext(2, Bits::slice(q, 2, 1)) == h.ll>>>>>>>
     } {
-        let pp = pp_lt(h.pp);
-        (by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, Bits::zext, Bits::slice, Bits::field, Bits::bit, Head::inverted, Prefixes::byte, Prefixes::vvvvByte, Bits::ofNat, Bits::toNat), (by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, Bits::zext, Bits::slice, Bits::field, Bits::bit, Head::inverted, Prefixes::byte, Prefixes::vvvvByte, Bits::ofNat, Bits::toNat), (by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, Bits::zext, Bits::slice, Bits::field, Bits::bit, Head::inverted, Prefixes::byte, Prefixes::vvvvByte, Bits::ofNat, Bits::toNat), (|low| by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, Bits::zext, Bits::slice, Bits::field, Bits::bit, Head::inverted, Prefixes::byte, Prefixes::vvvvByte, Bits::ofNat, Bits::toNat), (by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, Bits::zext, Bits::slice, Bits::field, Bits::bit, Head::inverted, Prefixes::byte, Prefixes::vvvvByte, Bits::ofNat, Bits::toNat), (pp_byte(_, _, by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, Bits::zext, Bits::slice, Bits::field, Bits::bit, Head::inverted, Prefixes::byte, Prefixes::vvvvByte, Bits::ofNat, Bits::toNat)), (|is| bit_byte(_, 7, _, by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, Bits::zext, Bits::slice, Bits::field, Bits::bit, Head::inverted, Prefixes::byte, Prefixes::vvvvByte, Bits::ofNat, Bits::toNat)), |is| ll_byte(_, _, by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, Bits::zext, Bits::slice, Bits::field, Bits::bit, Head::inverted, Prefixes::byte, Prefixes::vvvvByte, Bits::ofNat, Bits::toNat)))))))))
+        let n = (128 * top) + (8 * (15 - h.vvvv)) + (4 * middle) + Prefixes::ppBits(h.pp);
+        let ds: Digits = [(4, Prefixes::ppBits(h.pp)), (2, middle), (16, 15 - h.vvvv), (2, top)];
+        let k: Packs(n, ds) = (vvvv_sum(_, _, _, _), ((pp_lt(h.pp), (lm, (rest_lt(_, 15), (lt, ())))), Refl()));
+        let mid = Packs::reduced(n, ds, 1, 2, 1, k, Refl(), Refl());
+        (with_rest(_, _, lt, Packs::inverted(n, ds, 3, 7, 1, k, Refl(), Refl())), (Path::then(Packs::inverted(n, ds, 2, 3, 4, k, Refl(), Refl()), vvvv_twice(_, v)), (with_rest(_, _, lm, Packs::inverted(n, ds, 1, 2, 1, k, Refl(), Refl())),
+            (|low| Packs::field(_, _, 1, 6, 2, vvvv_top(_, _, _, _, pp_lt(h.pp), lm, lt, low), Refl(), Refl()), (bit_byte(n, 2, _, Path::then(mid, flag_one(middle, lm))),
+                (pp_byte(n, h.pp, Path::then(Path::back(Path::along(|z| z % 4, std::num::nat::div_one(n))), Packs::number(n, ds, 0, 0, 2, k.fst, k.snd.fst, Refl(), Refl()))),
+                    (|w| bit_byte(n, 7, _, Path::then(Packs::reduced(n, ds, 3, 7, 1, k, Refl(), Refl()), w)), |l| ll_byte(n, h.ll, Path::then(Packs::number(n, ds, 1, 2, 1, k.fst, k.snd.fst, Refl(), Refl()), l)))))))))
     }
 
     theorem valid_parts(d: Dialect, h: Head, v: Prefixes::headValid(d, h) == true): Pair::<Prefixes::escapeValid(d, h) == true, Dialect::is64Bit(d) == false → Pair::<(h.r + h.x + h.b) == 0, Lt(h.vvvv, 8)>> { by ground(Prefixes::headValid) }
@@ -185,10 +207,38 @@ namespace Head {
 
     theorem vex_facts(d: Dialect, h: Head, t: Tidy(h), v: Prefixes::headValid(d, h) == true, e: h.encoding == Encoding::vex, m: ¬(h.map == 0)): Pair::<NoEvex(h), Pair::<Mode::hasVex(d.mode) == true, Pair::<Lt(Bits::toNat(h.ll), 2), Pair::<Pair::<Lt(h.r, 16), Pair::<Lt(h.b, 16), h.x4 == 0>>, Pair::<List::contains(Head::vectorMaps, h.map) == true, Pair::<h.lock == false, Pair::<h.rex2 == false, Pair::<h.rex == false, Pair::<h.prefix66 == false, h.rep == Rep::none>>>>>>>>> { by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, valid_parts(d, h, v).fst, noEvex(h), Prefixes::escapeValid, Head::vectorMaps, Bits::toNat, List::contains, List::any) }
 
+    // By hand.
+    theorem bit3_lt(k: Nat): Prefixes::bit3(k) < 2 { by ground(Prefixes::bit3) }
+
+    // Reading an inverted bit inverted gives it back.
+    theorem again(n, r: Nat, h: r < 2, e: n == 1 - (1 - r)): n == r { Path::then(e, twice(r, h)) }
+
+    theorem eight(x: Nat, e: Sum::<x == 0, x == 8>): 8 * Prefixes::bit3(x) == x { by ground(e, Prefixes::bit3) }
+
+    theorem low_eight(r: Nat, e: (r % 8) == 0, l: Lt(r, 16)): 8 * Prefixes::bit3(r) == r { by ground(e, l, Prefixes::bit3) }
+
+    theorem both_zero(r, x: Nat, h: (r + x) == 0): (1 - Prefixes::bit3(x)) + 2 * (1 - Prefixes::bit3(r)) == 3 { by ground(h, Prefixes::bit3) }
+
+    theorem below_32(m: Nat, h: m < 8): m < 32 { by ground(h) }
+
+    theorem vex3_sum(m, b, x, r: Nat): (128 * r) + (64 * x) + (32 * b) + m == m + 32 * (b + 2 * (x + 2 * (r + 2 * 0))) { by ground() }
+
+    theorem vex3_top(m, b, x, r: Nat, hm: m < 8): Packs((128 * (1 - r)) + (64 * (1 - x)) + (32 * (1 - b)) + m, [(64, m + 32 * (1 - b)), (4, (1 - x) + 2 * (1 - r))]) { (by ground(), ((by ground(hm), (by ground(), ())), Refl())) }
+
     theorem vex3_reads(d: Dialect, h: Head, t: Tidy(h), v: Prefixes::headValid(d, h) == true, e: h.encoding == Encoding::vex, m: ¬(h.map == 0)): {
         let p = Prefixes::byte(Prefixes::notRxb(h) + h.map);
         Pair::<Bits::field(p, 0, 5) == h.map, Pair::<(8 * Head::inverted(p, 7, 1)) == h.r, Pair::<(8 * Head::inverted(p, 6, 1)) == h.x, Pair::<(8 * Head::inverted(p, 5, 1)) == h.b, (h.r + h.x) == 0 → Bits::field(p, 6, 2) == 3>>>>
-    } { by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, vex_facts(d, h, t, v, e, m).snd.snd.snd.fst, Bits::zext, Bits::slice, Bits::field, Bits::bit, Head::inverted, Prefixes::byte, Prefixes::notRxb, Prefixes::bit3, Bits::ofNat, Bits::toNat) }
+    } {
+        let f = vex_facts(d, h, t, v, e, m).snd.snd.snd.fst;
+        let n = Prefixes::notRxb(h) + h.map;
+        let k: Packs(n, [(32, h.map), (2, 1 - Prefixes::bit3(h.b)), (2, 1 - Prefixes::bit3(h.x)), (2, 1 - Prefixes::bit3(h.r))]) =
+            (vex3_sum(h.map, _, _, _), ((below_32(h.map, t.map), (rest_lt(_, 1), (rest_lt(_, 1), (rest_lt(_, 1), ())))), Refl()));
+        let r3: Head::inverted(Prefixes::byte(n), 7, 1) == Prefixes::bit3(h.r) = again(_, _, bit3_lt(h.r), Packs::inverted(_, _, 3, 7, 1, k, Refl(), Refl()));
+        let x3: Head::inverted(Prefixes::byte(n), 6, 1) == Prefixes::bit3(h.x) = again(_, _, bit3_lt(h.x), Packs::inverted(_, _, 2, 6, 1, k, Refl(), Refl()));
+        let b3: Head::inverted(Prefixes::byte(n), 5, 1) == Prefixes::bit3(h.b) = again(_, _, bit3_lt(h.b), Packs::inverted(_, _, 1, 5, 1, k, Refl(), Refl()));
+        (Packs::field(_, _, 0, 0, 5, k, Refl(), Refl()), (by rw(r3, low_eight(h.r, t.r.fst, f.fst)), (by rw(x3, eight(h.x, t.x)), (by rw(b3, low_eight(h.b, t.b.fst, f.snd.fst)),
+            |z| Path::then(Packs::field(_, _, 1, 6, 2, vex3_top(h.map, _, _, _, t.map), Refl(), Refl()), both_zero(h.r, h.x, z))))))
+    }
 
     // By hand.
     // Two heads with the same fields are the same.
@@ -302,26 +352,50 @@ namespace Head {
 
     fn evexZ(h: Head) → Byte { Prefixes::byte((128 * Prefixes::flag(h.z)) + (32 * Bits::toNat(h.ll)) + (16 * Prefixes::flag(h.evexB || h.nd)) + (8 * (1 - Prefixes::bit4(h.v4))) + Bits::toNat(h.aaa)) }
 
+    // By hand.
+    theorem bit4_lt(k: Nat): Prefixes::bit4(k) < 2 { by ground(Prefixes::bit4) }
+
+    theorem upper(r: Nat, e: (r % 8) == 0, l: Lt(r, 32)): 8 * Prefixes::bit3(r) + 16 * Prefixes::bit4(r) == r { by ground(e, l, Prefixes::bit3, Prefixes::bit4) }
+
+    theorem no_bit4(b, m: Nat, h: Lt(b, 16)): m + 8 * Prefixes::bit4(b) == m { by ground(h, Prefixes::bit4) }
+
+    theorem evexP_digits(m, b4, r4, b3, x3, r3: Nat, hm: m < 8, h: b4 < 2): {
+        let n = (128 * (1 - r3)) + (64 * (1 - x3)) + (32 * (1 - b3)) + (16 * (1 - r4)) + (8 * b4) + m;
+        Pair::<Packs(n, [(8, m), (2, b4), (2, 1 - r4), (2, 1 - b3), (2, 1 - x3), (2, 1 - r3)]),
+            Packs(n, [(16, m + 8 * b4), (4, (1 - r4) + 2 * (1 - b3)), (4, (1 - x3) + 2 * (1 - r3))])>
+    } {
+        ((by ground(), ((hm, (h, (rest_lt(r4, 1), (rest_lt(b3, 1), (rest_lt(x3, 1), (rest_lt(r3, 1), ())))))), Refl())),
+            (by ground(), ((by ground(hm, h), (by ground(), (by ground(), ()))), Refl())))
+    }
+
     theorem evexP_reads(h: Head, t: Tidy(h)): {
         let p = evexP(h);
         Pair::<Bits::field(p, 0, 3) == h.map, Pair::<((8 * Head::inverted(p, 7, 1)) + (16 * Head::inverted(p, 4, 1))) == h.r, Pair::<(8 * Head::inverted(p, 6, 1)) == h.x, Pair::<((8 * Head::inverted(p, 5, 1)) + (16 * Bits::field(p, 3, 1))) == h.b, Pair::<(h.r + h.x) == 0 → Bits::field(p, 6, 2) == 3, Lt(h.b, 16) → Bits::field(p, 0, 4) == h.map>>>>>
-    } { by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, Bits::zext, Bits::slice, Bits::field, Bits::bit, Head::inverted, Prefixes::byte, Prefixes::notRxb, Prefixes::bit3, Prefixes::bit4, Bits::ofNat, Bits::toNat, evexP) }
+    } {
+        let (k, w) = evexP_digits(h.map, Prefixes::bit4(h.b), Prefixes::bit4(h.r), Prefixes::bit3(h.b), Prefixes::bit3(h.x), Prefixes::bit3(h.r), t.map, bit4_lt(h.b));
+        let r3: Head::inverted(evexP(h), 7, 1) == Prefixes::bit3(h.r) = again(_, _, bit3_lt(h.r), Packs::inverted(_, _, 5, 7, 1, k, Refl(), Refl()));
+        let x3: Head::inverted(evexP(h), 6, 1) == Prefixes::bit3(h.x) = again(_, _, bit3_lt(h.x), Packs::inverted(_, _, 4, 6, 1, k, Refl(), Refl()));
+        let b3: Head::inverted(evexP(h), 5, 1) == Prefixes::bit3(h.b) = again(_, _, bit3_lt(h.b), Packs::inverted(_, _, 3, 5, 1, k, Refl(), Refl()));
+        let r4: Head::inverted(evexP(h), 4, 1) == Prefixes::bit4(h.r) = again(_, _, bit4_lt(h.r), Packs::inverted(_, _, 2, 4, 1, k, Refl(), Refl()));
+        let b4: Bits::field(evexP(h), 3, 1) == Prefixes::bit4(h.b) = Packs::field(_, _, 1, 3, 1, k, Refl(), Refl());
+        (Packs::field(_, _, 0, 0, 3, k, Refl(), Refl()), (by rw(r3, r4, upper(h.r, t.r.fst, t.r.snd)), (by rw(x3, eight(h.x, t.x)), (by rw(b3, b4, upper(h.b, t.b.fst, t.b.snd)),
+            (|z| Path::then(Packs::field(_, _, 2, 6, 2, w, Refl(), Refl()), both_zero(h.r, h.x, z)), |l| Path::then(Packs::field(_, _, 0, 0, 4, w, Refl(), Refl()), no_bit4(h.b, h.map, l)))))))
+    }
+
+    // By hand.
+    theorem sixteen(x: Nat, e: Sum::<x == 0, x == 16>): 16 * Prefixes::bit4(x) == x { by ground(e, Prefixes::bit4) }
+
+    theorem evexZ_sum(a, v, e, l, z: Nat): (128 * z) + (32 * l) + (16 * e) + (8 * v) + a == a + 8 * (v + 2 * (e + 2 * (l + 4 * (z + 2 * 0)))) { by ground() }
 
     theorem evexZ_reads(h: Head, t: Tidy(h)): {
         let z = evexZ(h);
         Pair::<Bits::bit(z, 7) == h.z, Pair::<Bits::bit(z, 4) == (h.evexB || h.nd), Pair::<Bits::slice(z, 5, 2) == h.ll, Pair::<Bits::slice(z, 0, 3) == h.aaa, (16 * Head::inverted(z, 3, 1)) == h.v4>>>>
     } {
-        let a = flag_lt(h.z);
-        {
-            let b = flag_lt(h.evexB || h.nd);
-            {
-                let c = Native::toNat_lt(h.ll);
-                {
-                    let d = Native::toNat_lt(h.aaa);
-                    (bit_byte(_, 7, _, by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, Bits::zext, Bits::slice, Bits::field, Bits::bit, Head::inverted, Prefixes::byte, Prefixes::bit4, Bits::ofNat, Bits::toNat, evexZ)), (bit_byte(_, 4, _, by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, Bits::zext, Bits::slice, Bits::field, Bits::bit, Head::inverted, Prefixes::byte, Prefixes::bit4, Bits::ofNat, Bits::toNat, evexZ)), (slice_byte(_, 5, 2, _, by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, Bits::zext, Bits::slice, Bits::field, Bits::bit, Head::inverted, Prefixes::byte, Prefixes::bit4, Bits::ofNat, Bits::toNat, evexZ)), (slice_byte(_, 0, 3, _, by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, Bits::zext, Bits::slice, Bits::field, Bits::bit, Head::inverted, Prefixes::byte, Prefixes::bit4, Bits::ofNat, Bits::toNat, evexZ)), by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, Bits::zext, Bits::slice, Bits::field, Bits::bit, Head::inverted, Prefixes::byte, Prefixes::bit4, Bits::ofNat, Bits::toNat, evexZ)))))
-                }
-            }
-        }
+        let k: Packs(_, [(8, Bits::toNat(h.aaa)), (2, 1 - Prefixes::bit4(h.v4)), (2, Prefixes::flag(h.evexB || h.nd)), (4, Bits::toNat(h.ll)), (2, Prefixes::flag(h.z))]) =
+            (evexZ_sum(_, _, _, _, _), ((Native::toNat_lt(h.aaa), (rest_lt(_, 1), (flag_lt(_), (Native::toNat_lt(h.ll), (flag_lt(_), ()))))), Refl()));
+        let v4: Head::inverted(evexZ(h), 3, 1) == Prefixes::bit4(h.v4) = again(_, _, bit4_lt(h.v4), Packs::inverted(_, _, 1, 3, 1, k, Refl(), Refl()));
+        (bit_byte(_, 7, _, Packs::reduced(_, _, 4, 7, 1, k, Refl(), Refl())), (bit_byte(_, 4, _, Packs::reduced(_, _, 2, 4, 1, k, Refl(), Refl())),
+            (slice_byte(_, 5, 2, _, Packs::reduced(_, _, 3, 5, 2, k, Refl(), Refl())), (slice_byte(_, 0, 3, _, Packs::reduced(_, _, 0, 0, 3, k, Refl(), Refl())), by rw(v4, sixteen(h.v4, t.v4))))))
     }
 
     // By hand.
@@ -500,10 +574,19 @@ namespace Head {
 
     theorem parse_escape(d: Dialect, h: Head, bs: List<Byte>, m: Lt(h.map, 4), s: startsOpcode(! Dialect::is64Bit(d), Encoding::legacy, h.map, Bits::toNat(h.opcode)) == true): Parser::feed(Head::parse(d, 1, h with { map = 0, opcode = bv(0, 8) }), append(List::getD([Nil, [bv(0x0F, 8)], [bv(0x0F, 8), bv(0x38, 8)]], h.map, [bv(0x0F, 8), bv(0x3A, 8)]), Cons(h.opcode, bs))) == Some((h, bs)) { parse_escape_go(d, h, bs, h.map, m, s) }
 
+    // By hand.
+    theorem rex2_sum(g, f, e, w, c, b, a, m: Nat): (128 * m) + (64 * a) + (32 * b) + (16 * c) + ((8 * w) + (4 * e) + (2 * f) + g) == g + 2 * (f + 2 * (e + 2 * (w + 2 * (c + 2 * (b + 2 * (a + 2 * (m + 2 * 0))))))) { by ground() }
+
     theorem rex2_byte(m: Nat, lm: Lt(m, 2), a: Nat, la: Lt(a, 2), b: Nat, lb: Lt(b, 2), c: Nat, lc: Lt(c, 2), w: Bool, e: Nat, le: Lt(e, 2), f: Nat, lf: Lt(f, 2), g: Nat, lg: Lt(g, 2)): {
         let p = Prefixes::byte((128 * m) + (64 * a) + (32 * b) + (16 * c) + ((8 * Prefixes::flag(w)) + (4 * e) + (2 * f) + g));
         Pair::<Bits::field(p, 7, 1) == m, Pair::<Bits::field(p, 6, 1) == a, Pair::<Bits::field(p, 5, 1) == b, Pair::<Bits::field(p, 4, 1) == c, Pair::<Bits::field(p, 2, 1) == e, Pair::<Bits::field(p, 1, 1) == f, Pair::<Bits::field(p, 0, 1) == g, Bits::bit(p, 3) == w>>>>>>>
-    } { by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, Bits::zext, Bits::slice, Bits::field, Bits::bit, Head::inverted, Prefixes::byte, Prefixes::flag, Bits::ofNat, Bits::toNat) }
+    } {
+        let n = (128 * m) + (64 * a) + (32 * b) + (16 * c) + ((8 * Prefixes::flag(w)) + (4 * e) + (2 * f) + g);
+        let ds: Digits = [(2, g), (2, f), (2, e), (2, Prefixes::flag(w)), (2, c), (2, b), (2, a), (2, m)];
+        let k: Packs(n, ds) = (rex2_sum(_, _, _, _, _, _, _, _), ((lg, (lf, (le, (flag_lt(w), (lc, (lb, (la, (lm, ())))))))), Refl()));
+        (Packs::field(n, ds, 7, 7, 1, k, Refl(), Refl()), (Packs::field(n, ds, 6, 6, 1, k, Refl(), Refl()), (Packs::field(n, ds, 5, 5, 1, k, Refl(), Refl()), (Packs::field(n, ds, 4, 4, 1, k, Refl(), Refl()), (Packs::field(n, ds, 2, 2, 1, k, Refl(), Refl()), (Packs::field(n, ds, 1, 1, 1, k, Refl(), Refl()), (Packs::field(n, ds, 0, 0, 1, k, Refl(), Refl()),
+            bit_byte(_, 3, _, Packs::reduced(n, ds, 3, 3, 1, k, Refl(), Refl())))))))))
+    }
 
     theorem legacy_facts(d: Dialect, h: Head, t: Tidy(h), v: Prefixes::headValid(d, h) == true, e: h.encoding == Encoding::legacy, m: h.modrm == None): Pair::<NoEvex(h), Pair::<h.vvvv == 0, Pair::<h.ll == bv(0, 2), Pair::<h.rex == true → Dialect::is64Bit(d) == true, h.rex2 == true → Pair::<Dialect::apx(d) == true, Pair::<Lt(h.map, 2), Head::allowsRex2(h) == true>>>>>> { by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, valid_parts(d, h, v).fst, noEvex(h), Native::word_ext(h.ll, bv(0, 2)), Prefixes::escapeValid, Bits::toNat) }
 

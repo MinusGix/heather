@@ -213,3 +213,8 @@ theorem rule_for_every_instance(n: Nat, xs: List<Nat>): keep_marked(n, n) = n �
 theorem not_one(m: ℕ, h: m < 2, e: same(m, 1) = false): m = 0 { by ground() }
 
 theorem is_one(m, n: ℕ, h: same(m + n, 1) = true): n <= 1 { by ground() }
+
+// Two claims about a call contradict each other, whatever the function says.
+fn count(a, b, c, d: Bool) → Nat { (if a { 1 } else { 0 }) + (if b { 2 } else { 0 }) + (if c { 3 } else { 0 }) + (if d { 4 } else { 0 }) }
+
+theorem no_need_to_count(a, b, c, d, e: Bool, h: count(a, b, c, d) < 5, k: 5 <= count(a, b, c, d)): e == true { by ground(h, k, count) }

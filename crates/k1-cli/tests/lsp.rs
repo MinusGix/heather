@@ -1301,7 +1301,7 @@ fn nothing_is_left_behind_unless_a_cache_is_named() {
         assert_eq!(fs::read_dir(&temp).unwrap().count(), usize::from(!named));
         client.shutdown();
         assert_eq!(fs::read_dir(&temp).unwrap().count(), 0);
-        assert_eq!(cache.join("segments").is_dir(), named);
+        assert_eq!(heather_k1_modules::folder(&cache).join("segments").is_dir(), named);
     }
     let _ = fs::remove_dir_all(&dir);
     let _ = fs::remove_dir_all(&temp);
