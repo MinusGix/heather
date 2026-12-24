@@ -708,6 +708,63 @@ int main(void) {
         CHECK(any_far(as, 24, bs, 24) == far);
         for (uint64_t k = 0; k < 8; k++) sum16 += (uint16_t)(((uint32_t)as[k] * as[k] - 3) * (uint16_t)(factor + 1) + (uint16_t)~as[k]);
         CHECK(polynomial(as, 24, factor) == sum16);
+        /* What no single instruction does. Close and equal words of 64 bits differ in one half, or not at all. */
+        uint64_t *as64 = room(128), *bs64 = room(64), product64 = 0, away = 0, signs64 = 0;
+        uint8_t product8 = 0, sum8 = 0, cut8 = 0, *sevens = room(16);
+        uint32_t product32 = 0, answers = 0, turned = 0, classes = 0, cut32 = 0, single = 0, either = 0, seven = 0;
+        uint16_t cut16 = 0, *cs = room(32);
+        for (uint64_t k = 0; k < 8; k++) { uint64_t r = next_word(); if (r % 3) bs64[k] = as64[k] + (r % 3 == 1 ? r >> 8 & 1 : (r >> 8 & 3) - 1) * (r >> 16 & 1 ? 4294967296u : 1); }
+        for (uint64_t k = 0; k < 16; k++) product8 ^= (uint8_t)(signs[k] * signs[16 + k]);
+        for (uint64_t k = 0; k < 4; k++) product32 ^= us[k] * us[4 + k];
+        for (uint64_t k = 0; k < 2; k++) product64 ^= as64[k] * as64[2 + k];
+        CHECK(all_products(signs, 32, us, 8, as64, 4) == product8 + (uint64_t)product32 + product64);
+        for (uint64_t k = 0; k < 8; k++) answers |= (uint32_t)(as64[k] < bs64[k]) << k | (uint32_t)((int64_t)as64[k] < (int64_t)bs64[k]) << (8 + k) | (uint32_t)(as64[k] == bs64[k]) << (16 + k);
+        CHECK(long_answers(as64, 8, bs64, 8) == answers);
+        for (uint64_t k = 0; k < 16; k++) sum8 += (uint8_t)((uint8_t)((uint8_t)(left[k] << 3) + (left[k] >> 2)) ^ (uint8_t)((int8_t)left[k] >> 4));
+        CHECK(shifted_bytes(left, 16) == sum8);
+        for (uint64_t k = 0; k < 8; k++) turned += (us[k] >> 7 | us[k] << 25) ^ (uint32_t)((int32_t)us[k] >> 18) ^ us[k] >> 3;
+        CHECK(turned_words(us, 8) == turned);
+        for (uint64_t k = 0; k < 4; k++) away += as64[k] < bs64[k] ? bs64[k] - as64[k] : as64[k] - bs64[k];
+        CHECK(distances(as64, 4, bs64, 4) == away);
+        for (uint64_t k = 0; k < 8; k++) {
+            uint64_t r = next_word();
+            us[k] = r % 5 == 0 ? 7 : r % 5 == 1 ? 200 : r % 5 == 2 ? us[k] : (uint32_t)(r >> 8) % 300;
+            classes += us[k] < 100 ? 1 : us[k] < 200 ? 16 : 256;
+            answers = k ? answers : 0;
+            answers |= (uint32_t)(us[k] < 100 ? us[k] == 7 : us[k] != 200) << k;
+        }
+        CHECK(in_classes(us, 8) == classes + (answers << 16));
+        for (uint64_t k = 0; k < 16; k++) {
+            if (next_word() & 1) cs[k] = (uint16_t)(cs[k] % 512);
+            cut32 += (uint32_t)as64[k];
+            cut16 += (uint16_t)((uint16_t)(vs[k] >> 9) - cs[k]);
+            cut8 ^= (uint8_t)((uint8_t)as64[k] + (cs[k] < 256 ? cs[k] : 255));
+        }
+        CHECK(cut_short(as64, 16, vs, 16, cs, 16) == cut32 + ((uint32_t)cut16 << 8) + cut8);
+        for (uint64_t k = 0; k < 16; k++) {
+            uint64_t r = next_word();
+            if (r % 4) vs[k] = r % 4 == 1 ? 7 : (uint32_t)(r >> 8) % 5;
+            if (r >> 16 & 1) sevens[k] = r >> 17 & 1 ? 7 : 9;
+            seven |= (uint32_t)((vs[k] == 7 && sevens[k] == 7) || (vs[k] < 3 && sevens[k] != 9)) << k;
+        }
+        CHECK(both_seven(vs, 16, sevens, 16) == seven);
+        for (uint64_t k = 0; k < 4; k++) { uint64_t r = next_word(); if (r & 1) bs64[k] = r & 2 ? 7 : (r >> 8) % 1010; either |= (uint32_t)(n & 1 ? bs64[k] == 7 : bs64[k] < 1000) << k; }
+        CHECK(either_test(bs64, 4, n & 1) == either + (either ? 16 : 32));
+        for (uint64_t k = 0; k < 4; k++) single += (uint32_t)__builtin_popcount(us[k]) + (n < 32 ? us[k] >> n : 0) + us[k] / 7;
+        CHECK(one_by_one(us, 4, (uint32_t)n) == single);
+        for (uint64_t k = 0; k < 4; k++) signs64 ^= (uint64_t)((int64_t)as64[k] >> 7);
+        CHECK(far_signs(as64, 4) == signs64);
+        uint16_t least = 65535, most = factor;
+        for (uint64_t k = 0; k < 24; k++) { if (halves[k] < least) least = halves[k]; if (halves[k] > most) most = halves[k]; }
+        CHECK(least_and_most(halves, 24, factor) == (least ^ most));
+        uint8_t *small = room(32), passing = 0;
+        for (uint64_t k = 0; k < 32; k++) { if (n % 3 == 0 || (n % 3 == 1 && k != n % 32)) small[k] %= 100; if (n % 3 == 2) small[k] |= 128; passing += small[k] < 100; }
+        CHECK(one_or_all(small, 32, n & 1) == (passing == 32 ? 1 : passing && (n & 1) ? 2 : 3));
+        CHECK(back_and_forth(x, y) == (y - x) + (x - 5) * ((y - 6) ^ x));
+        uint8_t upper[80], lower[80];
+        for (uint64_t k = 0; k < 80; k++) upper[k] = lower[k] = (uint8_t)(next_word() % 2 ? 90 + next_word() % 40 : next_word());
+        upper_case(upper, 80, n % 81);
+        for (uint64_t k = 0; k < 80; k++) CHECK(upper[k] == (k < n % 81 / 16 * 16 && lower[k] >= 97 && lower[k] <= 122 ? lower[k] - 32 : lower[k]));
         /* What the stores leave, and nothing beyond it. */
         uint32_t cross[64], was[64];
         for (uint64_t k = 0; k < 64; k++) cross[k] = was[k] = (uint32_t)next_word();
@@ -734,7 +791,7 @@ int main(void) {
 #[test]
 fn lanes_give_what_c_gives_one_by_one() {
     let at = Place::new("lanes");
-    let exports = ["mixed", "products", "parity", "common_bits", "over_a_call", "far_apart", "signed_total", "signed_bytes", "two_gib_along", "small_letters", "less_or_seven", "less_with_sign", "any_far", "polynomial", "crossed", "over_one_another"].map(|name| ["--export", name]).concat();
+    let exports = ["mixed", "products", "parity", "common_bits", "over_a_call", "far_apart", "signed_total", "signed_bytes", "two_gib_along", "small_letters", "less_or_seven", "less_with_sign", "any_far", "polynomial", "all_products", "long_answers", "shifted_bytes", "turned_words", "upper_case", "distances", "in_classes", "cut_short", "both_seven", "either_test", "one_by_one", "far_signs", "back_and_forth", "least_and_most", "one_or_all", "crossed", "over_one_another"].map(|name| ["--export", name]).concat();
     at.ok(&[&["build", &format!("{ROOT}/lib/native/examples/lanes.hthr"), "--obj", "lanes.o", "--header", "lanes.h"], &exports[..]].concat());
     at.write("caller.c", LANES_CALLER);
     at.run("cc", &["-std=c99", "-Wall", "-Wextra", "-Werror", "-O2", "caller.c", "lanes.o", "-o", "caller"]);

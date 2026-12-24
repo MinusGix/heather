@@ -466,6 +466,15 @@ impl Reader<'_, '_, '_> {
                 }
             }
         }
+        if id == self.t.id("Lanes::all") && have == 3 {
+            let args = [0, 1, 2].iter().map(|k| self.t.term(&e.args[have - 1 - k])).collect::<Result<Vec<_>>>()?;
+            let lanes = self.t.call("Lanes", &args[..2])?;
+            if let Some(Ty::Answers(n)) = self.machine(lanes)? && let Some((rule, found)) = self.same_answers(args[1], args[2], n)? {
+                let key = self.spelled(e)?;
+                if let Some(held) = self.known.get(&key) { return Ok(Some(View::Held(held.clone()))) }
+                return Ok(Some(View::Run(key, Run::Same(rule, found))))
+            }
+        }
         for (name, at, takes) in [("Lanes::each", 3, 2), ("Lanes::both", 4, 3), ("Lanes::together", 2, 3)] {
             // Its arguments are types, the number of lanes, and what is done with them. None of
             // the rules above has that.

@@ -105,12 +105,22 @@ impl Reader<'_, '_, '_> {
     pub(super) fn answers_of(&mut self, x: Local, count: u64) -> Result<Option<(Rc<Rule>, forms::Found)>> {
         let (_, args) = self.t.el.a.head_args(x);
         let [_, n, items, full] = args[..] else { return Err(err("`read`: these lanes aren't written out")) };
-        // The narrowest words that fill whole registers.
-        let Some(w) = [Width::W8, Width::W16, Width::W32, Width::W64].into_iter().find(|w| (count * w.bits() as u64).is_multiple_of(128)) else { return Ok(None) };
+        let Some(w) = Self::full_answers(count) else { return Ok(None) };
         let w = self.t.width(w)?;
         let found = [n, w, items, full].into_iter().map(|x| Some(self.t.src(x))).collect();
         Ok(Some((self.named_rule("Form::answers::made")?, found)))
     }
+
+    /// The same for one answer `b` in all lanes.
+    pub(super) fn same_answers(&mut self, n: Local, b: Local, count: u64) -> Result<Option<(Rc<Rule>, forms::Found)>> {
+        let Some(w) = Self::full_answers(count) else { return Ok(None) };
+        let w = self.t.width(w)?;
+        let found = [n, w, b].into_iter().map(|x| Some(self.t.src(x))).collect();
+        Ok(Some((self.named_rule("Form::answers::all")?, found)))
+    }
+
+    /// The narrowest words that fill whole registers with so many answers.
+    fn full_answers(count: u64) -> Option<Width> { [Width::W8, Width::W16, Width::W32, Width::W64].into_iter().find(|w| (count * w.bits() as u64).is_multiple_of(128)) }
 
     /// What the body of `f` comes to.
     fn last_of(&mut self, f: Local, count: usize, inputs: &[Local]) -> Result<Option<Last>> {

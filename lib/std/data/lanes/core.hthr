@@ -71,6 +71,21 @@ fn list_of<A>(n: Nat, value: (j: Nat) → j < n → A) → List<A> {
     }
 }
 
+// `op(value(0), op(value(1), …))`, with `unit` last.
+fn fold_of<A>(n: Nat, value: (j: Nat) → j < n → A, op: A → A → A, unit: A) → A {
+    match n generalizing (value) {
+        Zero => unit,
+        Succ(n) with (others) => op(value(0, by omega), others(λ j h => value(Succ(j), by omega)))
+    }
+}
+
+theorem foldr_list_of<A>(n: Nat, value: (j: Nat) → j < n → A, op: A → A → A, unit: A): foldr(list_of(n, value), op, unit) = fold_of(n, value, op, unit) {
+    match n generalizing (value) {
+        Zero => Refl(),
+        Succ(n) with (ih) => cong_fn(op(value(0, _)), ih(λ j h => value(Succ(j), _)))
+    }
+}
+
 theorem len_list_of<A>(n: Nat, value: (j: Nat) → j < n → A): len(list_of(n, value)) = n {
     match n generalizing (value) {
         Zero => Refl(),

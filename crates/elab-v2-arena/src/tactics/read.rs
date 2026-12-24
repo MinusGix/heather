@@ -542,7 +542,7 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
                 ("Op::data", "Form::data", vec![self.t.width(w)?, x, small])
             }
             Ty::Thing(_) => return self.refuse(x, "what a program is lent can only come from outside"),
-            Ty::Lanes(..) | Ty::Answers(_) => return self.refuse(x, "a vector register holds 16 bytes, and this many answers don't fill one or more of them"),
+            Ty::Lanes(..) | Ty::Answers(_) => unreachable!("lanes that are written out have an operation of their own"),
         };
         let op = self.t.call(op, &args[..args.len().min(2)])?;
         let proof = self.t.call(rule, &args)?;
@@ -605,6 +605,7 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
                             let key = self.key(x)?;
                             return self.value_of(View::Run(key, Run::Same(rule, found)), ty, line)
                         }
+                        Ty::Answers(_) => return self.refuse(x, "a vector register holds 16 bytes, and this many answers don't fill one or more of them"),
                         _ if self.t.el.a.is_closed(x) => return self.constant_of(x, t, line),
                         _ => {}
                     }

@@ -29,7 +29,7 @@ const PLACES: Listed = &[
         "Lanes::apart::named_one", "Lanes::apart::named_two", "Lanes::apart::chosen_one", "Lanes::apart::chosen_two",
         "Lanes::apart::one_of_one", "Lanes::apart::two_of_one", "Lanes::apart::one_of_two", "Lanes::apart::two_of_two",
         "Lanes::apart::each_alone", "Lanes::apart::both_alone", "Lanes::apart::together_alone"]),
-    ("native::lanes_forms", &["Form::lanes::made", "Form::answers::made"]),
+    ("native::lanes_forms", &["Form::lanes::made", "Form::answers::made", "Form::answers::all"]),
 ];
 
 /// The names for a goal `Guard(…)`. Without them there is no such goal.

@@ -16,7 +16,7 @@ import self::table;
 import self::value;
 import self::op;
 import self::code;
-import self::lanes_words::{ Native::Form::all_asked, Native::Form::at_most, Native::Form::at_most_twice, Native::Form::complement_is, Native::Form::is_one, Native::Form::neg_is, Native::Form::one_or_zero, Native::Form::resized, Native::Form::resized_by, Native::Form::picked_answer, Native::Form::picked_is, Native::Form::picked_or_zero, Native::Form::zero_or_picked, Native::Form::resized_is, Native::Form::shifted_left, Native::Form::shifted_right, Native::Form::signed_shifted_right, Native::Form::sign_at, Native::Form::signed_is, Native::Form::signed_the_same, Native::Form::signed_resized, Native::Form::top_bit, Native::Form::turned_over };
+import self::lanes_words::{ Native::Form::all_asked, Native::Form::all_of_them, Native::Form::one_of_them, Native::Form::asked_word, Native::Form::at_most, Native::Form::at_most_twice, Native::Form::complement_is, Native::Form::is_one, Native::Form::neg_is, Native::Form::one_or_zero, Native::Form::resized, Native::Form::resized_by, Native::Form::picked_answer, Native::Form::picked_is, Native::Form::picked_or_zero, Native::Form::zero_or_picked, Native::Form::resized_is, Native::Form::shifted_left, Native::Form::shifted_right, Native::Form::signed_shifted_right, Native::Form::sign_at, Native::Form::signed_is, Native::Form::signed_the_same, Native::Form::signed_resized, Native::Form::top_bit, Native::Form::turned_over };
 import self::read;
 
 namespace Native {
@@ -163,12 +163,22 @@ namespace Native {
 
             theorem any(x: Lanes<Bool, n>): Computes(Op::lanes(n, LaneOp::any_lane), (x, ()), Lanes::any(x)) { ((), Refl()) }
 
+            // Does one pass, and do all? Put together one by one, that is a question to all lanes at once.
+            theorem one_passes(x: Lanes<Bool, n>): Lanes::together(Bool::or, false, x) == Lanes::any(x) { one_of_them(x.items) }
+
+            theorem all_pass(x: Lanes<Bool, n>): Lanes::together(Bool::and, true, x) == Bool::not(Lanes::any(Lanes::each(Bool::not, x))) { all_of_them(x.items) }
+
             // The answers as words.
             theorem masks(w: Width, x: Lanes<Bool, n>): Computes(Op::lanes(n, LaneOp::mask_lanes(w)), (x, ()), Lanes::each(mask_of(bits(w)), x)) { ((), Refl()) }
 
             // Answers from as many tests: a word for each, which is 1 or 0, and then all are compared with 1.
             theorem made(w: Width, xs: List<Bool>, full: len(xs) == n): Lanes::mk(xs, full) == Lanes::each(is_one(w), Lanes::mk(map(xs, one_or_zero(w)), chain(len_map(xs, one_or_zero(w)), full))) {
                 Lanes::same_items(Lanes::mk(xs, full), all_asked(w, xs), chain(len_map(map(xs, one_or_zero(w)), is_one(w)), chain(len_map(xs, one_or_zero(w)), full)))
+            }
+
+            // The same answer everywhere.
+            theorem all(w: Width, b: Bool): Lanes::all(n, b) == Lanes::each(is_one(w), Lanes::all(n, one_or_zero(w, b))) {
+                Lanes::apart::same_lanes(_, _, |j, h| chain(Lanes::lane_all(n, b, j, h), flip(chain(Lanes::lane_each(is_one(w), Lanes::all(n, one_or_zero(w, b)), j, h), chain(cong_fn(is_one(w), Lanes::lane_all(n, one_or_zero(w, b), j, h)), asked_word(w, b))))))
             }
 
             // One of them.
@@ -266,6 +276,10 @@ namespace Native {
     register native Form::answers::not;
 
     register native Form::answers::any;
+
+    register native Form::answers::one_passes;
+
+    register native Form::answers::all_pass;
 
     register native Form::answers::masks;
 

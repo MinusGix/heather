@@ -86,6 +86,6 @@ namespace Lanes {
 
         theorem both_alone<A, B, C>(f: A → B → C, x: Lanes<A, n>, y: Lanes<B, n>): both(f, x, y) = of(n, λ j h => f(x.lane(j, h), y.lane(j, h))) { flip(chain(of_both(f, λ j h => x.lane(j, h), λ j h => y.lane(j, h)), cong_args(both(f), of_lanes(x), of_lanes(y)))) }
 
-        theorem together_alone<A>(op: A → A → A, unit: A, x: Lanes<A, n>): together(op, unit, x) = foldr(list_of(n, λ j h => x.lane(j, h)), op, unit) { cong_fn(together(op, unit), flip(of_lanes(x))) }
+        theorem together_alone<A>(op: A → A → A, unit: A, x: Lanes<A, n>): together(op, unit, x) = fold_of(n, λ j h => x.lane(j, h), op, unit) { chain(cong_fn(together(op, unit), flip(of_lanes(x))), foldr_list_of(n, λ j h => x.lane(j, h), op, unit)) }
     }
 }
