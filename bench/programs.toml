@@ -21,14 +21,14 @@ asks = "What do the vector registers bring?"
 item = "word"
 forms = ["checksum"]
 why = """The sum again, with the library's loop for `Lanes<u32, 16>`: 16 words in a round, in four vector registers. The program and its proof are a line each. gcc and rustc have the plain loop: gcc makes no vectors for it at `-O2`, and rustc takes 8 words in a round at `-O`."""
-instructions = 0.99
+instructions = 0.81
 
 [checksum_by_hand]
 asks = "Does the library's loop cost anything?"
 item = "word"
 forms = ["checksum_by_hand"]
-why = """`checksum` with its two loops written in the program. There the length is known before the loop, which saves one instruction in a round and no time."""
-instructions = 0.91
+why = """No. This is `checksum` with its two loops written in the program, and the code of the loops is the same. `checksum` only has a precondition more, [which is tested and always holds](../../issues/native-precondition-that-always-holds.md)."""
+instructions = 0.79
 
 [sum_in_lanes]
 asks = "Words that get longer on the way"

@@ -89,12 +89,13 @@ namespace Native {
             }
 
             // ## Lines
-            // A step that was made, a test or value that is known, what becomes of a loop, a mark that changed
+            // A step that was made, a test or value that is known, what becomes of a loop, one with lanes, a mark that changed
             // nothing, a fact that would help, a test that a proof could answer, and what is left.
             inductive Kind {
                 step,
                 gone,
                 around,
+                wide,
                 mark,
                 fact,
                 test,
@@ -125,6 +126,10 @@ namespace Native {
                 ends: Option<Nat>,
                 asked: Option<Asked>
             }
+
+            // A processor does cheap operations beside others. What they promise didn't show on the clock
+            // (bench/results/gains.md), so it isn't promised until a model of the processor says better.
+            fn worth(gain: Nat) → Nat { one_of(leb(5, gain), gain, 0) }
 
             fn hint(kind: Kind, gain: Nat, what, says: Text()) → Hint() { Hint::mk(kind, Nil, gain, what, says, Nil, Nil, false, None, None) }
 
@@ -437,6 +442,8 @@ namespace Native {
                     repeat(outs, us, vs, start, body) with (rest) => |here, plan, to, G, s| {
                         let k = here.loops;
                         let ns = args(vs, us, to)(start);
+                        // What the first round is certain to ask is known before the loop.
+                        let G = Graph::leading(facts(), t, w, _, _, body)(Table::push_all(ns)(to), G);
                         let F = known_there(t, w, outs, us, vs, ns, body, plan, to, G);
                         let A = Graph::incoming(facts(), vs)(bound_in(here.path, to.size), G);
                         let B = F.place(A.ns, A.graph);

@@ -151,7 +151,7 @@ namespace Native {
             fn use_shown(names: List<Text()>, price: Op → Nat, G: Graph(facts()), u: Use) → List<Hint> {
                 let old = node_shown(names, G, u.old);
                 let new = new_side(names, G, u.n, u.way);
-                one_of(same_text(old)(new), one_of(is_a_load(u.old.op), [hint(Kind::step, 1, old, b" doesn't need the stores before it")], Nil), [hint(Kind::step, std::num::nat::sub(price(u.old.op), price_of(price, u.brings)), old, joined([b" is ", quoted(new)])) with { rule = u.rule }])
+                one_of(same_text(old)(new), one_of(is_a_load(u.old.op), [hint(Kind::step, 0, old, b" doesn't need the stores before it")], Nil), [hint(Kind::step, worth(std::num::nat::sub(price(u.old.op), price_of(price, u.brings))), old, joined([b" is ", quoted(new)])) with { rule = u.rule }])
             }
 
             fn use_line(names: List<Text()>, price: Op → Nat, G: Graph(facts()), all: List<Nat>, u: Use) → List<Hint> {
@@ -189,9 +189,10 @@ namespace Native {
             }
 
             // ## Tests and values that are known
-            // A value as the operation that it was made for, also if its answer is known.
+            // A value as the operation that it was made for, also if its answer is known. Then the class has
+            // joined that of the answer, but it still knows what it was made for.
             fn old_or_known(names: List<Text()>, G: Graph(facts()), n: Nat) → Text() {
-                match Table::get(G.classes, Graph::root(facts(), G, n)) {
+                match Table::get(G.classes, n) {
                     None => b"_",
                     Some(c) => match c.first {
                         None => class_shown(names, G, 4)(op_shown, n),
@@ -245,7 +246,20 @@ namespace Native {
                 match d.node.op {
                     select(_) => {
                         let c = Graph::head_or(0, d.node.args);
-                        one_of(has_answer(G, c), Nil, [hint(Kind::step, choice_enough(false), old_or_known(names, G, c), b" chooses between two words, and there is no jump")])
+                        one_of(has_answer(G, c), Nil, [hint(Kind::step, worth(choice_enough(false)), old_or_known(names, G, c), b" chooses between two words, and there is no jump")])
+                    },
+                    _ => Nil
+                }
+            }
+
+            // A load or a store of `n` neighbours, in a loop. One at a time would be `n` rounds.
+            fn wide(d: Did) → List<Hint> {
+                let say = |n: Nat, w: Width| [hint(Kind::wide, std::num::nat::sub(n, 1), Nil, joined([b"the loop takes ", number_shown(n), one_of(same(bits(w), 8), b" bytes", b" words"), b" in a round"]))];
+                match d.node.op {
+                    lanes(n, o) => match o {
+                        load_lanes(w) => say(n, w),
+                        store_lanes(w) => say(n, w),
+                        _ => Nil
                     },
                     _ => Nil
                 }
@@ -254,6 +268,7 @@ namespace Native {
             fn is_news(h: Hint) → Bool {
                 match h.kind {
                     gone => Bool::not(h.data),
+                    wide => Bool::not(same(loops_deep(h), 0)),
                     _ => true
                 }
             }
@@ -287,9 +302,9 @@ namespace Native {
                         Some(ps) => {
                             let ns = Graph::roots(facts(), G, args(takes(x.op), us, to)(ps));
                             let m = make(x.op, ns, G);
-                            let line = hint(Kind::around, price(x.op), node_shown(names, G, Node::mk(x.op, ns)), b" is computed once, before the loop");
+                            let line = hint(Kind::around, worth(price(x.op)), node_shown(names, G, Node::mk(x.op, ns)), b" is computed once, before the loop");
                             {
-                                let h = Here::saying(one_of(is_constant(x.op), Nil, [line]), ih(Table::push(us, gives(x.op)), Table::push(to, m.n), m.graph));
+                                let h = Here::saying(one_of(Bool::or(is_constant(x.op), is_length(x.op)), Nil, [line]), ih(Table::push(us, gives(x.op)), Table::push(to, m.n), m.graph));
                                 h with { ns = Cons(m.n, h.ns) }
                             }
                         }
@@ -309,7 +324,7 @@ namespace Native {
             fn carried(names: List<Text()>, make: Maker(facts()), us: List<Ty>, m: More(us), ks: List<Nat>, G: Graph(facts())) → Pair<List<Hint>, Graph(facts())> {
                 let shown = terms_shown(names, G, append(us, m.cs), m.ts, m.news)(op_shown, ks);
                 let P = Graph::place(facts(), make, append(us, m.cs), m.ts, m.news)(ks, G);
-                (map(shown, |x| hint(Kind::around, 3, x, b" goes from one round to the next, with a sum in each")), hold_all(P.graph, G.classes.size, P.ns))
+                (map(shown, |x| hint(Kind::around, worth(3), x, b" goes from one round to the next, with a sum in each")), hold_all(P.graph, G.classes.size, P.ns))
             }
 
             fn split(names: List<Text()>, h: Here, k: Nat) → Hint() { hint(Kind::around, 2, old_or_known(names, h.graph, number_in(h.to, k)), b" is tested once, and there is a loop for each answer") }
@@ -416,7 +431,7 @@ namespace Native {
                     None => Nil,
                     Some(c) => match one_of(has_answer(G, n), None, c.first) {
                         None => Nil,
-                        Some(f) => one_of(is_apart(f.op, how), [hint(Kind::step, price(f.op) + 1, node_shown(names, G, f), b" has a jump for each part")], Nil)
+                        Some(f) => one_of(is_apart(f.op, how), [hint(Kind::step, worth(price(f.op) + 1), node_shown(names, G, f), b" has a jump for each part")], Nil)
                     }
                 }
             }
@@ -439,7 +454,7 @@ namespace Native {
             // What was done to this routine, and which marks changed nothing, in the order of the code.
             fn done(t: Tools(facts()), names: List<Text()>, x: Part) → List<Hint> {
                 let w = worker(facts(), t, steps_deep());
-                let say = Say::mk(|G, s| append(uses(names, t.price, G, s), for_all(rev_fast(s.did), |d| append(answer(names, t.price, G, d), choice(names, G, d)))), |us, vs, _, plan, to, G, known, inner| around(names, t.price, w.make, us, vs, plan, to, G, known, inner), |G, ms, how, outs, us, k, n, yes, no| append(apart(names, t.price, G, how, n), mark(names, G, ms, outs, us, k, n, yes, no)));
+                let say = Say::mk(|G, s| append(uses(names, t.price, G, s), for_all(rev_fast(s.did), |d| for_all([answer(names, t.price, G, d), choice(names, G, d), wide(d)], |xs| xs))), |us, vs, _, plan, to, G, known, inner| around(names, t.price, w.make, us, vs, plan, to, G, known, inner), |G, ms, how, outs, us, k, n, yes, no| append(apart(names, t.price, G, how, n), mark(names, G, ms, outs, us, k, n, yes, no)));
                 once(those(same_answers(on_the_way(t, x, say)), is_news))
             }
 
@@ -467,6 +482,7 @@ namespace Native {
                     step => b"step",
                     gone => b"known",
                     around => b"loop",
+                    wide => b"loop",
                     mark => b"mark",
                     fact => b"fact",
                     test => b"test",
