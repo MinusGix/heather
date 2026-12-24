@@ -51,9 +51,6 @@ namespace Matrix {
     fn of<K: Semiring>(rows: List<List<K>>, equal: all_long(rows, width(rows)) = true := by ground) → Matrix<len(rows), width(rows), K> { from_rows(rows) }
 
     fn rows<K>({ m, n: ℕ }, A: Matrix<m, n, K>) → List<List<K>> { List::tabulate(m, λ i => List::tabulate(n, A.entry(i))) }
-
-    // A matrix is a function, so it computes an entry each time that somebody asks. `A.kept` has computed all of them, and looks them up.
-    fn kept<K: Semiring>({ m, n: ℕ }, A: Matrix<m, n, K>) → Matrix<m, n, K> { from_rows(A.rows) }
 }
 
 // # The same matrix
@@ -99,14 +96,6 @@ fn Matrix::same_or_not<K: Setoid>({ m, n: ℕ }, test: DecidableRel<K>(K.same), 
 // For matrices that are written down, `Matrix::by_test(Refl())` compares all entries.
 theorem Matrix::by_test<K: Setoid>({ m, n: ℕ }, { A, B: Matrix<m, n, K> }, inst test: DecidableRel<K>(K.same), equal: or_bit(Matrix::same_or_not(test, A, B)) = true): A ≈ B {
     (or_bit_reflects(Matrix::same_or_not(test, A, B))).left(equal)
-}
-
-theorem Matrix::kept_same<K: Semiring>({ m, n: ℕ }, A: Matrix<m, n, K>): A.kept ≈ A {
-    λ i j row column => {
-        rw(Matrix::at, Matrix::kept, Matrix::from_rows, Matrix::rows, List::nth_tabulate(m, λ i => List::tabulate(n, A.entry(i)), i, row));
-        rw(or_pad, List::nth_tabulate(n, A.entry(i), j, column));
-        K.refl(_)
-    }
 }
 
 // # Vectors

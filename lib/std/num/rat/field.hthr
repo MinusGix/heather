@@ -1,5 +1,6 @@
 // The rational numbers are an ordered field.
 export import std::num::rat;
+export import std::num::rat::reduced;
 export import std::algebra::field;
 import std::core::relation::props;
 
@@ -73,6 +74,7 @@ inst fn Rat::decidable_field → DecidableField<Rat> {
             Inl(zero) => Inl(zero),
             Inr(other) => Inr(⟨recip(x), mul_recip(x, other)⟩),
         },
+        short: λ x => ⟨x.reduced, x.reduced_same⟩,
     }
 }
 

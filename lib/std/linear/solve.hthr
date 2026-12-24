@@ -12,6 +12,7 @@ export import std::algebra::field;
 import std::num::rat::field;
 import std::core;
 import std::core::relation::props;
+import std::data::list::tabulate;
 
 // An answer proves itself.
 inductive Solved<m: ℕ, n: ℕ, K: CommRing>(A: Matrix<m, n, K>, b: Vector<m, K>) {
@@ -168,6 +169,30 @@ namespace Solved<K: CommRing>({ m, n: ℕ }) {
             }),
         }
     }
+}
+
+// # Writing the numbers down
+
+// A matrix is a function, so it computes an entry each time that somebody asks. `A.kept` has computed all of them, writes them as short as
+// possible, and looks them up.
+fn Matrix::kept<K: CommRing + DecidableField>({ m, n: ℕ }, A: Matrix<m, n, K>) → Matrix<m, n, K> {
+    Matrix::from_rows(List::tabulate(m, λ i => List::tabulate(n, λ j => (K.short(A.entry(i, j))).witness)))
+}
+
+theorem Matrix::kept_same<K: CommRing + DecidableField>({ m, n: ℕ }, A: Matrix<m, n, K>): A.kept ≈ A {
+    let entry: ℕ → ℕ → K := λ i j => (K.short(A.entry(i, j))).witness;
+    λ i j row column => {
+        rw(Matrix::at, Matrix::kept, Matrix::from_rows, List::nth_tabulate(m, λ i => List::tabulate(n, entry(i)), i, row));
+        rw(or_pad, List::nth_tabulate(n, entry(i), j, column));
+        (K.short(A.entry(i, j))).proof
+    }
+}
+
+namespace Solved<K: CommRing + DecidableField>({ m, n: ℕ }) {
+    fn none_kept({ A: Matrix<m, n, K> }, { b: Vector<m, K> }, y: Vector<m, K>, gone: A.transpose.mul(y) ≈ 0, one: dot(b, y) ≈ 1) → Solved<m, n, K>(A, b) {
+        have none_left: A.transpose.mul(y.kept) ≈ 0 := (Matrix::setoid).trans(Matrix::mul_congr(λ _ _ _ _ => K.refl(_), y.kept_same), gone);
+        Solved::none(y.kept, none_left, K.trans(dot_congr(λ _ _ _ _ => K.refl(_), y.kept_same), one))
+    }
 
     // `d` is the inverse of the first number in row `p`. With `c(i) = A[i, 0] * d`, taking `c(i)` times row `p` from row `i` makes the first column 0.
     // The other columns are a system `s` with one unknown less, and row `p` says what the first unknown is.
@@ -177,16 +202,16 @@ namespace Solved<K: CommRing>({ m, n: ℕ }) {
         let c: ℕ → K := λ i => A.entry(i, 0) * d;
         match s {
             solution(x, right) => {
-                let first := (b[p] - (A.others.mul(x))[p]) * d;
+                have ⟨first, is_first⟩ := K.short((b[p] - (A.others.mul(x))[p]) * d);
                 Solved::solution(Vector::on_top(first, x), Vector::ext(λ i row => {
                     have others := K.trans(K.symm(A.others.mul_take_row(p, c, x, i, 0, row, by omega)), right(i, 0, row, by omega));
                     calc {
                         (A.mul(Vector::on_top(first, x)))[i] ≈ A.at(i, 0) * first + (A.others.mul(x))[i] := A.mul_on_top(first, x, i, row),
-                        ≈ b[i] := by ring(others),
+                        ≈ b[i] := by ring(others, is_first),
                     }
                 }))
             },
-            none(y, gone, one) => Solved::none(
+            none(y, gone, one) => none_kept(
                 y.put_back(p, c),
                 Vector::ext(λ j column => K.trans(dot_put_back(A.column(j), y, p, c, inside), match j {
                     0 => K.sum_zero(m, λ i row => by ring(inverse)),
@@ -249,3 +274,13 @@ fn Matrix::parallel → Solved<2, 2, Rat>(Matrix::of([[1, 1], [2, 2]]), Matrix::
 
 // The second equation minus twice the first says `0 = 1`.
 theorem Matrix::parallel_answer: Matrix::parallel.is_none_by(Matrix::of([[-2], [1]])) = true { Refl() }
+
+// Hilbert's matrix has the entries `1 / (i + j + 1)`. The fractions on the way stay short because `solve` reduces them.
+fn Matrix::hilbert(n: ℕ) → Matrix<n, n, Rat> { Matrix { entry: λ i j => inv_succ(i + j) } }
+
+fn Matrix::hilbert_system → Solved<10, 10, Rat>(Matrix::hilbert(10), Matrix { entry: λ _ _ => 1 }) { solve(_, _) }
+
+theorem Matrix::hilbert_answer: Matrix::hilbert_system.is(Matrix::of([
+    [-10], [990], [-23760], [240240], [-1261260], [3783780], [-6726720], [7001280], [-3938220], [923780],
+])) = true
+{ Refl() }

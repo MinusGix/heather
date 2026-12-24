@@ -15,6 +15,8 @@ class Archimedean<A: OrderedField> {
 // A field in which a program can divide: it finds the inverse of a number, or that the number is 0. The real numbers aren't one.
 class DecidableField<K: CommRing> {
     inverse: ∀ x: K, x ≈ 0 ∨ ∃ y: K, x * y ≈ 1,
+    // The same number, written as short as possible. A fraction is reduced here.
+    short: ∀ x: K, ∃ y: K, y ≈ x,
 }
 
 fn half<K: OrderedField>(x: K) → K { x * K.inv(2, Inr(K.two_pos)) }

@@ -124,13 +124,14 @@ The recursion is on the columns. A row `p` whose first number isn't 0 is subtrac
 less. Its `x` gets the first unknown from row `p`. Its `y` goes back to the rows of `A` by one theorem, `dot_put_back`, which serves the first column, the others and `b`.
 
 **What the numbers have to do.** `solve` asks one question: is `x` 0, and if not, what is its inverse? That is the class `DecidableField` in
-[field.hthr](../../lib/std/algebra/field.hthr), with this as its only field. The rational numbers and the numbers mod a prime have it. The real numbers can't, since nothing decides whether one is 0.
+[field.hthr](../../lib/std/algebra/field.hthr). It also asks how to write a number as short as possible, which is where a fraction is reduced. The rational numbers and the numbers mod a prime have it. The real numbers can't, since nothing decides whether one is 0.
 
 I first wanted `Field`, with an instance for `Rat`, and `DecidableRel` for the test. But `Rat` is an `OrderedField`, whose `⁻¹` asks for `x < 0 ∨ 0 < x`, and the one of `Field` asks for `¬(x ≈ 0)`.
 With both instances, `1 / 3` in `Rat` has two meanings, and is refused. A class without a symbol can't collide, and one question is easier to answer than two.
 
-**What it computes.** Each step is kept as rows (`Matrix::kept`), and `Solved::replace` takes the answer back to the matrix that was meant. In the kernel, a system mod 7 with 16 unknowns works and
-one with 20 runs out of steps. Over `Rat` it is 6, for the matrices `1 / (i + j + 1)`: nobody reduces the fractions. The rows have to be an argument: bound by `let`, they are no better
+**What it computes.** Each step is kept as rows (`Matrix::kept`), and `Solved::replace` takes the answer back to the matrix that was meant. The rows hold reduced fractions:
+`x.reduced` in [reduced.hthr](../../lib/std/num/rat/reduced.hthr) is `≈ x`, with a numerator and a denominator that are coprime. Without that, every step makes the numbers longer, and 8 unknowns
+were too many for the matrices `1 / (i + j + 1)`. Now 16 work in the kernel, as many as mod 7, and more than that runs out of steps with both. The rows have to be an argument: bound by `let`, they are no better
 than functions ([[let-before-a-matrix-computed-for-each-entry]]).
 
 ## The inverse, and the dimension

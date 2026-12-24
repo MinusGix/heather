@@ -63,6 +63,7 @@ fn Mod::decidable_field({ p: ℕ }, h: Prime(p)) → DecidableField<Mod(p)> {
             Inl(zero) => Inl(zero),
             Inr(other) => Inr(⟨x.inverse, Mod::mul_inverse(h.pos, h.invertible(other))⟩),
         },
+        short: λ x => ⟨x, Refl()⟩,
     }
 }
 
