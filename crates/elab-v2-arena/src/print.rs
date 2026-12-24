@@ -263,11 +263,14 @@ pub(super) struct Printer<'a> {
     /// The next term stands where nothing says that it is a proposition, so
     /// `p(a) = true` can't be written `p(a)`.
     in_full: bool,
+    /// What [Printer::matches_part] found for `at.fst` and `at.snd`, with the types of the
+    /// two and the place of `at`.
+    halves: Vec<(usize, usize, [E; 2], E)>,
 }
 
 impl<'a> Printer<'a> {
     pub(super) fn new(m: &'a Module, a: &'a mut Arena, ast: Option<&'a s::Ast<'a>>, scope: Vec<String>) -> Self {
-        Self { m, a, ast, scope, types: HashMap::default(), signs: HashMap::default(), signatures: HashMap::default(), names: HashMap::default(), decide: None, shows: None, meanings: None, left: 0, deep: 0, max: 0, full: false, message: false, statement: false, in_full: false }
+        Self { m, a, ast, scope, types: HashMap::default(), signs: HashMap::default(), signatures: HashMap::default(), names: HashMap::default(), decide: None, shows: None, meanings: None, left: 0, deep: 0, max: 0, full: false, message: false, statement: false, in_full: false, halves: vec![] }
     }
 
     /// The text of a term. If it is longer than `length`, leave out what is
@@ -1245,14 +1248,55 @@ impl<'a> Printer<'a> {
         Some((params, operands, body))
     }
 
+    /// `at` from the halves that were found: `p` for `p.fst` and `p.snd`, and `(i, j)`
+    /// for others if that is one of the `pairs` to write. False if they don't fit.
+    fn join_halves(&mut self, found: &mut [Option<E>], pairs: bool) -> bool {
+        let halves = std::mem::take(&mut self.halves);
+        for &(at, half, types, x) in &halves {
+            let other = halves.iter().find(|h| h.0 == at && h.1 != half).map(|h| h.3);
+            let whole = |el: &Self, x| match el.a.head_args(x) {
+                (Global(id, _), of) if let [_, _, p] = of[..] && let Some((family, half)) = el.m.projection(id)
+                    && Some(family) == el.m.library(PAIR, "Pair") => Some((p, half)),
+                _ => None,
+            };
+            let place = match (whole(self, x), other.map(|y| whole(self, y))) {
+                (Some((p, own)), None) if own == half => Some(p),
+                (Some((p, own)), Some(Some((q, _)))) if own == half && p == q => Some(p),
+                _ => None,
+            };
+            let place = match (place, other, self.m.library(PAIR, "Pair")) {
+                (Some(p), ..) => p,
+                (None, Some(y), Some(pair)) if pairs && types.iter().all(|&ty| self.a.is_closed(ty)) => {
+                    let given = if half == 0 { [types[0], types[1], x, y] } else { [types[0], types[1], y, x] };
+                    let ctor = self.m.families[&pair].first_ctor();
+                    let Ok(p) = self.a.put(Global(ctor, 0)).and_then(|f| self.a.apply(f, &given)) else { return false };
+                    p
+                }
+                _ => return false,
+            };
+            match found[at] {
+                Some(old) if !self.same(old, place) => return false,
+                _ => found[at] = Some(place),
+            }
+        }
+        true
+    }
+
     /// The symbol that an instance gives to this call, with its operands.
     fn meant(&mut self, t: E) -> Option<(&'static str, Vec<E>)> {
         let Global(id, _) = self.a.head_of(t) else { return None };
         let meanings = self.meanings();
         for x in meanings.get(&id)? {
             let mut found = vec![None; x.params + x.operands];
-            if !self.matches(x.term, t, &mut found) { continue }
-            let Some(given) = found.split_off(x.params).into_iter().collect() else { continue };
+            self.halves.clear();
+            if !self.matches_part(x.term, t, &mut found) { continue }
+            // Without the proof, nothing says that `xs[i]` could be written here.
+            let pairs = x.symbol == "[]" && x.operands == 3 && self.mentions(x.term, 0);
+            if !self.join_halves(&mut found, pairs) { continue }
+            let mut given = found.split_off(x.params);
+            // `xs[i]` can have a proof that is made of the one that the instance gets.
+            if x.symbol == "[]" && given.last() == Some(&None) { given.pop(); }
+            let Some(given) = given.into_iter().collect() else { continue };
             return Some((x.symbol, given))
         }
         None
@@ -1403,8 +1447,8 @@ impl<'a> Printer<'a> {
     /// `xs[i]`, if reading that gives the same term.
     fn element(&mut self, t: E) -> Option<(u8, String)> {
         let ("[]", given) = self.meant(t)? else { return None };
-        let [xs, i, proof] = given[..] else { return None };
-        if self.full || self.is_later(proof) || self.has_other_items(t, xs) { return None }
+        let [xs, i, ref proof @ ..] = given[..] else { return None };
+        if self.full || proof.iter().any(|&p| self.is_later(p)) || self.has_other_items(t, xs) { return None }
         let i = self.position(i).unwrap_or(i);
         let xs = self.term(xs, ATOM, false);
         // `A[i, j]` is `A[(i, j)]`.
@@ -2060,12 +2104,31 @@ impl<'a> Printer<'a> {
     }
 
     fn matches(&mut self, pattern: E, t: E, found: &mut [Option<E>]) -> bool {
+        self.halves.clear();
+        self.matches_part(pattern, t, found) && self.join_halves(found, false)
+    }
+
+    /// `Squash::recover` up to its proof.
+    fn is_recovered(&self, f: E) -> bool {
+        matches!(self.a.head_args(f), (Global(id, _), args) if args.len() == 2 && Some(id) == self.m.library("std::core::bool", "Squash::recover"))
+    }
+
+    fn matches_part(&mut self, pattern: E, t: E, found: &mut [Option<E>]) -> bool {
         match (self.a.get(pattern), self.a.get(t)) {
             (Var(i), _) => {
                 let i = found.len() - 1 - i as usize;
                 match found[i] {
                     Some(old) => self.same(old, t),
                     None => { found[i] = Some(t); true }
+                }
+            }
+            // Half of a place in a matrix.
+            (App(f, x), _) if let Var(i) = self.a.get(x) && let (Global(id, _), of) = self.a.head_args(f) && let [a, b] = of[..]
+                && let Some((family, half)) = self.m.projection(id) && Some(family) == self.m.library(PAIR, "Pair") => {
+                let at = found.len() - 1 - i as usize;
+                match self.halves.iter().find(|h| (h.0, h.1) == (at, half)) {
+                    Some(&(.., old)) => self.same(old, t),
+                    None => { self.halves.push((at, half, [a, b], t)); true }
                 }
             }
             // The place of an index, whatever says what it counts.
@@ -2076,8 +2139,16 @@ impl<'a> Printer<'a> {
                 found[i] = Some(t);
                 true
             }
-            (App(f, x), App(g, y)) => self.matches(f, g, found) && self.matches(x, y, found),
-            (Succ(x), Succ(y)) => self.matches(x, y, found),
+            // Any proof in bars is as good as another, and so is one that comes out of them.
+            (App(f, x), App(g, y)) if self.a.call_takes_bars(self.m, f) => {
+                let recovered = self.is_recovered(f) && self.is_recovered(g);
+                if !recovered && !self.matches_part(f, g, found) { return false }
+                let before = found.to_vec();
+                if !self.matches_part(x, y, found) { found.copy_from_slice(&before); }
+                true
+            }
+            (App(f, x), App(g, y)) => self.matches_part(f, g, found) && self.matches_part(x, y, found),
+            (Succ(x), Succ(y)) => self.matches_part(x, y, found),
             (Global(i, _), Global(j, _)) => i == j,
             (x, y) => self.a.is_closed(pattern) && x == y,
         }
