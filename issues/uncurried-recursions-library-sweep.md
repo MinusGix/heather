@@ -1,6 +1,6 @@
 ---
 title: Give recursive proofs their hypotheses as parameters, with generalizing
-status: closed
+status: open
 labels: [stdlib,cleanup,elaboration,proofs]
 area: language
 created: 2026-09-05
