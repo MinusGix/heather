@@ -72,6 +72,8 @@ const GOALS: &[(&str, &str)] = &[
     ("theorem t: 0 == 0 { by read }", "`read` proves `Native(f)` for a function `f`"),
     ("fn t → Native(|x: BitVec(8)| x) { by read }", "it has no name. Define the function first"),
     ("fn f(x: BitVec(8)) → BitVec(8) { x }\nfn t → Native(f) { by read(f) }", "`read` takes no arguments"),
+    ("fn IsZero(x: u8) → Sort { x = 0 }\nfn t → Native(IsZero) { by read }", "can't make code for `IsZero`: it takes or gives types, and there are none at run time"),
+    ("fn first(A: Type, x: A, y: u8) → u8 { y }\nfn t → Native(first) { by read }", "write one for the type that you want, and let it call `first`"),
 ];
 
 /// Names that the compiler's own library has too.

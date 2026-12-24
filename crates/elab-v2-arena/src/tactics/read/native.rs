@@ -104,6 +104,11 @@ impl Reader<'_, '_, '_> {
         if !self.t.el.a.is_closed(goal) { return Err(err("`read` needs a function that doesn't depend on anything local")) }
         let (a, f) = (self.t.copy(args[0])?, self.t.copy(args[1])?);
         if let N::Global(id, _) = self.t.el.a.get(f) { self.natives.remove(&id); }
+        // `NativeCode` is about functions between values.
+        if self.t.el.carrier_level(a, 0)? != 0 {
+            let f = self.t.show(f);
+            return Err(err(format!("`read` can't make code for `{f}`: it takes or gives types, and there are none at run time. For a function that works for any type, write one for the type that you want, and let it call `{f}`")))
+        }
         // The context of all that follows: a program, what the calls need of
         // it, for a recursion what holds of smaller calls, and the parameters.
         let program = self.t.global("Program")?;
