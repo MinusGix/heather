@@ -19,6 +19,25 @@ theorem Option::cases<A>(o: Option<A>): o = None ∨ (∃ a: A, o = Some(a)) {
     }
 }
 
+theorem Option::pair_inj<A, B>({ a, c: A }, { b, d: B }, h: Some((a, b)) = Some((c, d))): a = c ∧ b = d {
+    let same := Option::some_inj((a, b), (c, d), h);
+    ⟨cong(λ e => e.fst, (a, b), (c, d), same), cong(λ e => e.snd, (a, b), (c, d), same)⟩
+}
+
+theorem Option::of_map<A, B>({ o: Option<A> }, { f: A → B }, { b: B }, h: o.map(f) = Some(b)): ∃ a: A, o = Some(a) ∧ f(a) = b {
+    match o generalizing (h) {
+        None => Option::none_ne_some(b, h, _),
+        Some(a) => ⟨a, Refl(), Option::some_inj(f(a), b, h)⟩,
+    }
+}
+
+theorem Option::of_map_none<A, B>({ o: Option<A> }, { f: A → B }, h: o.map(f) = None): o = None {
+    match o generalizing (h) {
+        None => Refl(),
+        Some(a) => Option::none_ne_some(f(a), sym(_, _, h), _),
+    }
+}
+
 theorem Option::or_none<A>(o: Option<A>): o.or(None) = o {
     match o {
         None => Refl(),

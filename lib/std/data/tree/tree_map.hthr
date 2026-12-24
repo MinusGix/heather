@@ -114,3 +114,83 @@ namespace TreeMap<K: Compare, V: Type> {
         FinMap::ext(λ a => by ground(get_to_map(m, a), get_to_map(n, a), same(a)))
     }
 }
+
+// # The entry with the smallest key
+fn List::first<A>(xs: List<A>) → Option<A> {
+    match xs {
+        Nil => None,
+        Cons(x, _) => Some(x),
+    }
+}
+
+theorem List::first_append<A>(xs: List<A>, x: A, ys: List<A>): (append(xs, [x, ..ys])).first() = xs.first().or(Some(x)) {
+    match xs {
+        Nil => Refl(),
+        Cons(_, _) => Refl(),
+    }
+}
+
+fn Tree::first<K, V>(t: Tree<K, V>) → Option<Pair<K, V>> {
+    match t {
+        leaf => None,
+        node(_, _, k, v, _) with (left, _) => left.or(Some((k, v))),
+    }
+}
+
+theorem Tree::first_eq<K, V>(t: Tree<K, V>): t.first() = t.entries().first() {
+    match t {
+        leaf => Refl(),
+        node(_, l, k, v, r) with (left, _) => {
+            rw(List::first_append(l.entries(), (k, v), r.entries()), -left);
+            Refl()
+        },
+    }
+}
+
+theorem List::first_none<A>({ xs: List<A> }, none: xs.first() = None): xs = Nil {
+    match xs generalizing (none) {
+        Nil => Refl(),
+        Cons(x, _) => Option::none_ne_some(x, sym(_, _, none), _),
+    }
+}
+
+theorem List::first_entry<K: Compare, V>(xs: List<Pair<K, V>>, { k: K }, { v: V }, h: InOrder(xs), first: xs.first() = Some((k, v))): xs.lookup(k) = Some(v) ∧ (∀ a: K, ∀ w: V, xs.lookup(a) = Some(w) → k <= a) {
+    match xs generalizing (h, first) {
+        Nil => Option::none_ne_some((k, v), first, _),
+        Cons(e, t) => {
+            rw(Option::some_inj(e, (k, v), first)) in h;
+            rw(Option::some_inj(e, (k, v), first));
+            ⟨by ground(K.eq_bit(k, k)), λ a w found => if same: a = k {
+                rw(same);
+                K.le_refl(k)
+            } else {
+                have later: t.lookup(a) = Some(w) := by ground(found, same);
+                K.le_of_lt(h.fst(a, mem_map((a, w), t, λ e => e.fst, List::mem_of_lookup(t, a, w, later))))
+            }⟩
+        },
+    }
+}
+
+namespace TreeMap<K: Compare, V: Type> {
+    fn first(m: TreeMap<K, V>) → Option<Pair<K, V>> { m.tree.first() }
+
+    theorem first_entry(m: TreeMap<K, V>): m.first() = m.entries().first() { Tree::first_eq(m.tree) }
+
+    theorem first_none({ m: TreeMap<K, V> }, none: m.first() = None, a: K): m.get(a) = None {
+        rw(first_entry(m)) in none;
+        rw(-lookup_entries(m, a), List::first_none(none));
+        Refl()
+    }
+
+    theorem get_first({ m: TreeMap<K, V> }, { k: K }, { v: V }, first: m.first() = Some((k, v))): m.get(k) = Some(v) {
+        rw(first_entry(m)) in first;
+        rw(-lookup_entries(m, k));
+        (List::first_entry(m.entries(), m.in_order(), first)).left
+    }
+
+    theorem first_least({ m: TreeMap<K, V> }, { k: K }, { v: V }, first: m.first() = Some((k, v)), { a: K }, { w: V }, found: m.get(a) = Some(w)): k <= a {
+        rw(first_entry(m)) in first;
+        rw(-lookup_entries(m, a)) in found;
+        (List::first_entry(m.entries(), m.in_order(), first)).right(a, w, found)
+    }
+}

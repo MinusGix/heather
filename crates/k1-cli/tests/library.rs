@@ -71,6 +71,8 @@ const RESULTS: &[(&str, &str, &str)] = &[
         TreeMap::get_remove TreeMap::to_map_insert TreeMap::to_map_remove TreeMap::depth_bound \
         TrieMap::ext TrieMap::to_map_insert TrieMap::to_map_merge TrieMap::to_map_intersect TrieMap::to_map_difference \
         TrieMap::get_starting_with TrieMap::longest_is_longest \
+        MinHeap::items_rest MinHeap::first_least MinHeap::in_order_of PriorityQueue::get_insert PriorityQueue::first_least \
+        PriorityQueue::get_first TreeMap::first_least Deque::to_list_pop_front Deque::to_list_pop_back \
         rh_lookup_some_iff finite_image_union tree_image_composition tree_of_list_image span_minus_has"),
 ];
 

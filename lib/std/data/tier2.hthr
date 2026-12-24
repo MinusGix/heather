@@ -31,7 +31,7 @@ export import self::uf::cc::apart;
 export import self::uf::cc::complete;
 export import self::uf::cc::index;
 export import self::uf::cc::sound;
-export import self::heap::indexed_heap;
+export import self::heap::priority_queue;
 export import self::tree::interval_tree;
 export import self::list::window;
 export import self::heap::min_heap;
