@@ -177,9 +177,10 @@ theorem clear_of_iff(xs: List<AllocEntry>, r: ℕ, seen: IntervalTree<ℕ>): cle
                 have here: x.loc = Reg(r) := by rw(place, same);
                 if hit: seen.overlaps(x.range.iv) = true {
                     let ⟨j, v, there, yes⟩ := (SummaryMap::overlaps_iff(seen, x.range.iv)).mp(hit);
-                    ⟨λ no => by ground(no, hit), λ h => {
-                        let apart := h.left(j, v, there, x, Inl(Refl()), here);
-                        by ground(apart, yes)
+                    rw(hit);
+                    ⟨λ no => impossible_ft(no), λ h => {
+                        rw(h.left(j, v, there, x, Inl(Refl()), here)) in yes;
+                        impossible_ft(yes)
                     }⟩
                 } else {
                     have fits: seen.overlaps(x.range.iv) = false := by ground(hit);

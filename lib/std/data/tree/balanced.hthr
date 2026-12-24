@@ -343,6 +343,11 @@ namespace Tree<K: Compare, V: Type, M: Summary<K, V>> {
     // Balanced, and with at most one entry less than `t`.
     fn Shrunk(s, t: Tree<K, V, M>) → Sort { Balanced(s) ∧ s.size() <= t.size() ∧ t.size() <= s.size() + 1 }
 
+    theorem shrunk_joined({ s, t, l, r: Tree<K, V, M> }, h: Joined(s, l, r), low: l.size() + r.size() + 1 <= t.size(), high: t.size() <= l.size() + r.size() + 2): Shrunk(s, t) {
+        let ⟨balanced, size⟩ := h;
+        ⟨balanced, by omega, by omega⟩
+    }
+
     theorem shrunk_remove(t: Tree<K, V, M>, a: K): Balanced(t) → Shrunk(t.remove(a), t) {
         match t {
             leaf => λ _ => by ground(remove, Shrunk, Balanced, size),
@@ -352,8 +357,11 @@ namespace Tree<K: Compare, V: Type, M: Summary<K, V>> {
                 let ⟨br, r_low, r_high⟩ := right(hr);
                 have from_l: Joined((l.remove(a)).balance(k, v, r), l.remove(a), r) := joined_balance(l.remove(a), k, v, r, bl, hr, by ground(Almost, Near, weight));
                 have from_r: Joined(l.balance(k, v, r.remove(a)), l, r.remove(a)) := joined_balance(l, k, v, r.remove(a), hl, br, by ground(Almost, Near, weight));
-                if e: a = k { by ground(e, balanced_glue(l, r, hl, hr, near), Shrunk, size) } else {
-                    if le: a <= k { by ground(e, le, Shrunk, Joined) } else { by ground(e, le, Shrunk, Joined) }
+                if e: a = k {
+                    let ⟨glued, sizes⟩ := balanced_glue(l, r, hl, hr, near);
+                    ⟨glued, by omega, by omega⟩
+                } else {
+                    if a <= k { shrunk_joined(from_l, by omega, by omega) } else { shrunk_joined(from_r, by omega, by omega) }
                 }
             }
         }
