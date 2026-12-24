@@ -18,8 +18,8 @@ struct Code<V: Compare, R: Compare> {
 // Along `via` from `a`, the variable `r` is read at the end, and not written before.
 fn Needs<V: Compare, R: Compare>(code: Code<V, R>, r: R, a: V, via: List<V>) → Sort {
     match via generalizing (a) {
-        Nil => (code.reads(a)).has(r) = true,
-        Cons(b, _) with (rest) => code.graph.edge(a, b) = true ∧ (code.writes(a)).has(r) = false ∧ rest(b),
+        Nil => (code.reads(a)).Has(r),
+        Cons(b, _) with (rest) => code.graph.Edge(a, b) ∧ ¬(code.writes(a)).Has(r) ∧ rest(b),
     }
 }
 
@@ -43,7 +43,7 @@ namespace Code<V: Compare, R: Compare> {
         code.flow().solve(code.graph.nodes.sum(λ _ => all.size()))
     }
 
-    theorem live_eq(code: Code<V, R>, { a: V }, here: code.graph.nodes.has(a) = true): code.reads(a) | (code.flow().after(code.live().at, a) - code.writes(a)) = code.live().at(a) {
+    theorem live_eq(code: Code<V, R>, { a: V }, here: code.graph.nodes.Has(a)): code.reads(a) | (code.flow().after(code.live().at, a) - code.writes(a)) = code.live().at(a) {
         let all := code.variables();
         have enough: code.graph.nodes.sum(λ _ => (all - FinSet::empty).size()) <= code.graph.nodes.sum(λ _ => all.size()) := {
             rw(FinSet::diff_empty(all));
@@ -60,13 +60,13 @@ namespace Code<V: Compare, R: Compare> {
         )
     }
 
-    theorem sound(code: Code<V, R>, a: V, r: R): code.live().at(a).has(r) = true → Live(code, a, r) {
+    theorem sound(code: Code<V, R>, a: V, r: R): code.live().at(a).Has(r) → Live(code, a, r) {
         code.flow().solve_keeps(
-            λ a s => ∀ r: R, s.has(r) = true → Live(code, a, r),
+            λ a s => ∀ r: R, s.Has(r) → Live(code, a, r),
             λ _ _ none => impossible_ft(none),
-            λ x ih a here r m => if read: (code.reads(a)).has(r) = true { ⟨Nil, read⟩ } else {
+            λ x ih a here r m => if read: (code.reads(a)).Has(r) { ⟨Nil, read⟩ } else {
                 let after := code.flow().after(x, a);
-                have both: (after.has(r) = true ∧ (code.writes(a)).has(r) = false) := by ground(m, read, FinSet::has_union(code.reads(a), after - code.writes(a), r), FinSet::has_diff(after, code.writes(a), r));
+                have both: (after.Has(r) ∧ ¬(code.writes(a)).Has(r)) := by ground(m, read, FinSet::has_union(code.reads(a), after - code.writes(a), r), FinSet::has_diff(after, code.writes(a), r));
                 let ⟨b, next, m⟩ := List::has_joined(_, x, r, both.left);
                 let ⟨via, needs⟩ := ih(b, r, m);
                 ⟨[b, ..via], trans(_, _, _, sym(_, _, code.graph.has_next(a, b)), (List::has_iff_mem(_, b)).mpr(next)), both.right, needs⟩
@@ -77,7 +77,7 @@ namespace Code<V: Compare, R: Compare> {
         )
     }
 
-    theorem complete(code: Code<V, R>, r: R, via: List<V>, a: V): code.graph.nodes.has(a) = true → Needs(code, r, a, via) → code.live().at(a).has(r) = true {
+    theorem complete(code: Code<V, R>, r: R, via: List<V>, a: V): code.graph.nodes.Has(a) → Needs(code, r, a, via) → code.live().at(a).Has(r) {
         match via generalizing (a) {
             Nil => λ here read => {
                 rw(-(code.live_eq(here)));
@@ -86,14 +86,14 @@ namespace Code<V: Compare, R: Compare> {
             Cons(b, t) with (ih) => λ here needs => {
                 let ⟨e, kept, rest⟩ := needs;
                 let after := code.flow().after(code.live().at, a);
-                have there: after.has(r) = true := code.flow().le_after(code.live().at, e, r, ih(b, (code.graph.ends(e)).right, rest));
+                have there: after.Has(r) := code.flow().le_after(code.live().at, e, r, ih(b, (code.graph.ends(e)).right, rest));
                 rw(-(code.live_eq(here)));
                 by ground(there, kept, FinSet::has_union(code.reads(a), after - code.writes(a), r), FinSet::has_diff(after, code.writes(a), r))
             }
         }
     }
 
-    theorem has_live(code: Code<V, R>, { a: V }, here: code.graph.nodes.has(a) = true, r: R): code.live().at(a).has(r) = true ↔ Live(code, a, r) {
+    theorem has_live(code: Code<V, R>, { a: V }, here: code.graph.nodes.Has(a), r: R): code.live().at(a).Has(r) ↔ Live(code, a, r) {
         ⟨sound(code, a, r), λ h => {
             let ⟨via, needs⟩ := h;
             complete(code, r, via, a, here, needs)

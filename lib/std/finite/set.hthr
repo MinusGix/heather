@@ -25,6 +25,8 @@ namespace FinSet<A: Compare> {
 
     fn has(s: FinSet<A>, a: A) → Bool { s.elems.has(a) }
 
+    fn Has(s: FinSet<A>, a: A) → Sort { s.has(a) = true }
+
     theorem has_of(xs: List<A>, a: A): of(xs).has(a) = xs.has(a) { List::has_distinct(xs, a) }
 
     theorem eq_of_elems({ s, t: FinSet<A> }, h: s.elems = t.elems): s = t { eq_subst_r(λ xs => ∀ i: ∥Increasing(xs)∥, s = FinSet::mk(xs, i), h, λ _ => Refl())(t.increasing) }
@@ -81,7 +83,7 @@ namespace FinSet<A: Compare> {
         trans(_, _, _, has_of(_, a), List::has_filter(s.elems, λ a => ! t.has(a), a))
     }
 
-    fn le(s, t: FinSet<A>) → Sort { ∀ a: A, s.has(a) = true → t.has(a) = true }
+    fn le(s, t: FinSet<A>) → Sort { ∀ a: A, s.Has(a) → t.Has(a) }
 
     instance Operator::Order<FinSet<A>> {
         lt := λ s t => s.le(t) ∧ ¬(t.le(s)),
@@ -100,7 +102,7 @@ theorem FinSet::has_filter<A: Compare>(s: FinSet<A>, p: A → Bool, a: A): s.fil
 // `s.image(f)` has `f(a)` for each `a` in `s`.
 fn FinSet::image<A: Compare, B: Compare>(s: FinSet<A>, f: A → B) → FinSet<B> { FinSet::of(map(s.elems, f)) }
 
-theorem FinSet::has_image<A: Compare, B: Compare>(s: FinSet<A>, f: A → B, b: B): s.image(f).has(b) = true ↔ (∃ a: A, s.has(a) = true ∧ f(a) = b) {
+theorem FinSet::has_image<A: Compare, B: Compare>(s: FinSet<A>, f: A → B, b: B): s.image(f).Has(b) ↔ (∃ a: A, s.Has(a) ∧ f(a) = b) {
     rw(FinSet::has_of(map(s.elems, f), b));
     ⟨λ h => {
         let ⟨a, m, e⟩ := mem_map_inv(s.elems, f, b, (List::has_iff_mem(_, b)).mp(h));
@@ -197,12 +199,12 @@ namespace FinSet<A: Compare> {
 
     fn any(s: FinSet<A>, p: A → Bool) → Bool { s.elems.any(p) }
 
-    theorem all_iff(s: FinSet<A>, p: A → Bool): s.all(p) = true ↔ (∀ a: A, s.has(a) = true → p(a) = true) {
+    theorem all_iff(s: FinSet<A>, p: A → Bool): s.all(p) = true ↔ (∀ a: A, s.Has(a) → p(a) = true) {
         let list := List::all_iff(s.elems, p);
         ⟨λ h a m => list.mp(h)(a, (List::has_iff_mem(_, a)).mp(m)), λ h => list.mpr(λ a m => h(a, (List::has_iff_mem(_, a)).mpr(m)))⟩
     }
 
-    theorem any_iff(s: FinSet<A>, p: A → Bool): s.any(p) = true ↔ (∃ a: A, s.has(a) = true ∧ p(a) = true) {
+    theorem any_iff(s: FinSet<A>, p: A → Bool): s.any(p) = true ↔ (∃ a: A, s.Has(a) ∧ p(a) = true) {
         let list := List::any_iff(s.elems, p);
         ⟨λ h => {
             let ⟨a, m, yes⟩ := list.mp(h);
@@ -214,7 +216,7 @@ namespace FinSet<A: Compare> {
     }
 
     // An element with `P`, or the certainty that there is none.
-    fn find(s: FinSet<A>, P: A → Sort, test: ∀ a: A, Decide<P(a)>) → (∃ a: A, s.has(a) = true ∧ P(a)) ∨ (∀ a: A, s.has(a) = true → ¬P(a)) {
+    fn find(s: FinSet<A>, P: A → Sort, test: ∀ a: A, Decide<P(a)>) → (∃ a: A, s.Has(a) ∧ P(a)) ∨ (∀ a: A, s.Has(a) → ¬P(a)) {
         let some := any_iff(s, λ a => (test(a)).bit);
         if h: s.any(λ a => (test(a)).bit) = true {
             Inl({
@@ -226,9 +228,9 @@ namespace FinSet<A: Compare> {
         }
     }
 
-    theorem has_first({ s: FinSet<A> }, { a: A }, m: s.has(a) = true, other: A): s.has(s.first(other)) = true { List::has_head(s.elems, a, other, m) }
+    theorem has_first({ s: FinSet<A> }, { a: A }, m: s.Has(a), other: A): s.Has(s.first(other)) { List::has_head(s.elems, a, other, m) }
 
-    theorem first_eq({ s: FinSet<A> }, { a: A }, m: s.has(a) = true, x, y: A): s.first(x) = s.first(y) { List::head_eq(s.elems, a, x, y, m) }
+    theorem first_eq({ s: FinSet<A> }, { a: A }, m: s.Has(a), x, y: A): s.first(x) = s.first(y) { List::head_eq(s.elems, a, x, y, m) }
 
     fn le_dec(s, t: FinSet<A>) → s <= t ∨ ¬(s <= t) {
         if h: s.all(t.has) = true { Inl((all_iff(s, t.has)).mp(h)) } else { Inr(λ le => h((all_iff(s, t.has)).mpr(le))) }
@@ -240,20 +242,17 @@ namespace FinSet<A: Compare> {
 
     // To prove `P(s)` for every set, prove it for the empty one, and that one new
     // element keeps it.
-    theorem induct_of(P: FinSet<A> → Sort, zero: P(empty), step: ∀ x: A, ∀ s: FinSet<A>, s.has(x) = false → P(s) → P(single(x) | s), xs: List<A>): Increasing(xs) → P(of(xs)) {
+    theorem induct_of(P: FinSet<A> → Sort, zero: P(empty), step: ∀ x: A, ∀ s: FinSet<A>, ¬s.Has(x) → P(s) → P(single(x) | s), xs: List<A>): Increasing(xs) → P(of(xs)) {
         match xs {
             Nil => λ _ => zero,
             Cons(x, t) with (ih) => λ h => {
                 rw(of_cons(x, t));
-                step(x, of(t), {
-                    rw(has_of(t, x));
-                    Increasing::head_new(h)
-                }, ih(h.snd))
+                step(x, of(t), by ground(has_of(t, x), Increasing::head_new(h)), ih(h.snd))
             }
         }
     }
 
-    theorem induct(P: FinSet<A> → Sort, zero: P(empty), step: ∀ x: A, ∀ s: FinSet<A>, s.has(x) = false → P(s) → P(single(x) | s), s: FinSet<A>): P(s) {
+    theorem induct(P: FinSet<A> → Sort, zero: P(empty), step: ∀ x: A, ∀ s: FinSet<A>, ¬s.Has(x) → P(s) → P(single(x) | s), s: FinSet<A>): P(s) {
         rw(-of_elems(s));
         induct_of(P, zero, step, s.elems, Increasing::recover(s.increasing))
     }
@@ -290,7 +289,7 @@ fn FinSet::below(n: ℕ) → FinSet<ℕ> {
     }
 }
 
-theorem FinSet::has_below(n, a: ℕ): (FinSet::below(n)).has(a) = true ↔ a < n {
+theorem FinSet::has_below(n, a: ℕ): (FinSet::below(n)).Has(a) ↔ a < n {
     match n {
         0 => by ground(FinSet::has_empty(a)),
         m + 1 with (ih) => by ground(ih, FinSet::has_union(FinSet::single(m), FinSet::below(m), a), FinSet::has_single(m, a), Compare::eq_bit(a, m))

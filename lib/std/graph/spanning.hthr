@@ -12,7 +12,7 @@ import std::tactic::ground;
 // `h` has the nodes of `g` and some of its edges, and still connects the same nodes.
 struct Spanning<V: Compare>(h, g: Graph<V>) {
     nodes: h.nodes = g.nodes,
-    edges: ∀ a, b: V, h.edge(a, b) = true → g.edge(a, b) = true,
+    edges: ∀ a, b: V, h.Edge(a, b) → g.Edge(a, b),
     connects: ∀ a, b: V, Reaches(g, a, b) ↔ Reaches(h, a, b),
 }
 
@@ -47,7 +47,7 @@ namespace UEdge {
     }
 
     // Both ways to say what is connected agree.
-    theorem edge_graph({ n: ℕ }, { es: List<UEdge> }, valid: EdgesValid(n, es), a, b: ℕ): (graph(n, es)).edge(a, b) = true ↔ UStep(es, a, b) {
+    theorem edge_graph({ n: ℕ }, { es: List<UEdge> }, valid: EdgesValid(n, es), a, b: ℕ): (graph(n, es)).Edge(a, b) ↔ UStep(es, a, b) {
         rw(Graph::edge_of(FinSet::below(n), link(es), a, b));
         let some := List::any_iff(es, λ e => e.joins(a, b));
         ⟨λ h => {
@@ -94,8 +94,8 @@ namespace UEdge {
         λ h turn span => Graph::ext(span.nodes, λ a b => {
             have back: h.reverse().edge(a, b) = h.edge(b, a) := Graph::edge_reverse(h, a, b);
             rw(turn) in back;
-            have all: ((graph(n, f)).edge(a, b) = true → h.edge(a, b) = true) := λ e => if has: h.edge(a, b) = true { has } else {
-                have other: (∀ x, y: ℕ, h.edge(x, y) = true → UStep(without(f, a, b), x, y)) := λ x y there => {
+            have all: ((graph(n, f)).Edge(a, b) → h.Edge(a, b)) := λ e => if has: h.Edge(a, b) { has } else {
+                have other: (∀ x, y: ℕ, h.Edge(x, y) → UStep(without(f, a, b), x, y)) := λ x y there => {
                     let ⟨e, m, ends⟩ := (edge_graph(valid, x, y)).mp(span.edges(x, y, there));
                     ⟨e, List::filter_keeps(f, _, e, by ground((e.joins_iff(a, b)).mp, ends, there, has, back), m), ends⟩
                 };

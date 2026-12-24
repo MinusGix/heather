@@ -21,7 +21,7 @@ namespace Graph<V: Compare> {
     // The graph without the edges that lead to `a`.
     fn cut(g: Graph<V>, a: V) → Graph<V> { of(g.nodes, λ x y => g.edge(x, y) && y != a) }
 
-    theorem edge_cut(g: Graph<V>, a, x, y: V): (g.cut(a)).edge(x, y) = true ↔ g.edge(x, y) = true ∧ ¬(y = a) {
+    theorem edge_cut(g: Graph<V>, a, x, y: V): (g.cut(a)).Edge(x, y) ↔ g.Edge(x, y) ∧ ¬(y = a) {
         rw(edge_of(g.nodes, λ x y => g.edge(x, y) && y != a, x, y));
         ⟨λ h => by ground(h, V.eq_bit(y, a)), λ h => by ground(h, g.ends(h.left), V.eq_bit(y, a))⟩
     }

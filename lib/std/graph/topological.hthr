@@ -9,18 +9,18 @@ import std::core::condition;
 import std::tactic::ground;
 
 // No edge leads back to where a path came from.
-fn Acyclic<V: Compare>(g: Graph<V>) → Sort { ∀ a, b: V, g.edge(a, b) = true → ¬Reaches(g, b, a) }
+fn Acyclic<V: Compare>(g: Graph<V>) → Sort { ∀ a, b: V, g.Edge(a, b) → ¬Reaches(g, b, a) }
 
 // Every edge between nodes of `xs` goes from an earlier to a later one.
 fn Topological<V: Compare>(g: Graph<V>, xs: List<V>) → Sort {
     match xs {
         Nil => Unit,
-        Cons(x, t) with (rest) => (∀ a: V, Mem(a, [x, ..t]) → g.edge(a, x) = false) ∧ rest
+        Cons(x, t) with (rest) => (∀ a: V, Mem(a, [x, ..t]) → ¬g.Edge(a, x)) ∧ rest
     }
 }
 
 theorem Topological::join<V: Compare>(g: Graph<V>, xs, ys: List<V>):
-    (∀ a, b: V, Mem(a, ys) → Mem(b, xs) → g.edge(a, b) = false) → Topological(g, xs) → Topological(g, ys) → Topological(g, append(xs, ys))
+    (∀ a, b: V, Mem(a, ys) → Mem(b, xs) → ¬g.Edge(a, b)) → Topological(g, xs) → Topological(g, ys) → Topological(g, append(xs, ys))
 {
     match xs {
         Nil => λ _ _ k => k,
@@ -36,16 +36,16 @@ theorem Search::topological<V: Compare>({ g: Graph<V> }, acyclic: Acyclic(g), { 
         Done(_) => Triv,
         Skip(_, _, _, _, _, _) with (ih) => ih,
         Visit(seen, _, inner, later, x, _, inside, after) with (below, rest) => {
-            have back: (∀ a, b: V, Mem(a, [x, ..inner]) → Mem(b, later) → g.edge(a, b) = false) := λ a b m n => Condition::is_false(_, λ e => by ground(
+            have back: (∀ a, b: V, Mem(a, [x, ..inner]) → Mem(b, later) → ¬g.Edge(a, b)) := λ a b m n e => by ground(
                 Search::closed_below(inside, (List::has_iff_mem([x, ..inner], a)).mpr(m), e),
                 (Search::once(after)).right(b, (List::has_iff_mem(later, b)).mpr(n)),
                 List::has_append(inner, seen, b),
                 V.eq_bit(b, x),
-            ));
-            have first: (∀ a: V, Mem(a, [x, ..inner]) → g.edge(a, x) = false) := λ a m => Condition::is_false(_, λ e => acyclic(a, x, e, match m {
+            );
+            have first: (∀ a: V, Mem(a, [x, ..inner]) → ¬g.Edge(a, x)) := λ a m e => acyclic(a, x, e, match m {
                 Inl(same) => ⟨Nil, sym(_, _, same)⟩,
                 Inr(m) => Search::reaches(inside, a, (List::has_iff_mem(inner, a)).mpr(m)),
-            }));
+            });
             Topological::join(g, later, [x, ..inner], back, rest, ⟨first, below⟩)
         }
     }
@@ -58,10 +58,10 @@ namespace Graph<V: Compare> {
 
     theorem searched_all(g: Graph<V>): Search(g, Nil, g.nodes.elems, g.topological_order()) { g.searched(Nil, g.nodes.elems, λ _ m => m) }
 
-    theorem mem_topological_order(g: Graph<V>, a: V): Mem(a, g.topological_order()) ↔ g.nodes.has(a) = true {
+    theorem mem_topological_order(g: Graph<V>, a: V): Mem(a, g.topological_order()) ↔ g.nodes.Has(a) {
         let search := g.searched_all();
         let same := List::has_iff_mem(g.topological_order(), a);
-        ⟨λ m => Search::keeps(λ a => g.nodes.has(a) = true, λ _ _ _ e => (g.ends(e)).right, search, λ _ m => m, a, same.mpr(m)), λ m => same.mp(by ground((Search::closed(search)).left(a)))⟩
+        ⟨λ m => Search::keeps(λ a => g.nodes.Has(a), λ _ _ _ e => (g.ends(e)).right, search, λ _ m => m, a, same.mpr(m)), λ m => same.mp(by ground((Search::closed(search)).left(a)))⟩
     }
 
     theorem nodup_topological_order(g: Graph<V>): NoDup(g.topological_order()) { (Search::once(g.searched_all())).left }
@@ -72,16 +72,16 @@ namespace Graph<V: Compare> {
 // Edges between the nodes of `[x, ..t]` lead to nodes of `t`. So a cycle is in `t`, and
 // there is none in the empty list.
 theorem Topological::forward<V: Compare>(g: Graph<V>, xs: List<V>):
-    Topological(g, xs) → (∀ a, b: V, Mem(a, xs) → g.edge(a, b) = true → Mem(b, xs)) → ∀ a, b: V, Mem(a, xs) → g.edge(a, b) = true → ¬Reaches(g, b, a)
+    Topological(g, xs) → (∀ a, b: V, Mem(a, xs) → g.Edge(a, b) → Mem(b, xs)) → ∀ a, b: V, Mem(a, xs) → g.Edge(a, b) → ¬Reaches(g, b, a)
 {
     match xs {
         Nil => λ _ _ a b none => match none {},
         Cons(x, t) with (ih) => λ h out a b m e path => {
-            have rest: (∀ a, b: V, Mem(a, [x, ..t]) → g.edge(a, b) = true → Mem(b, t)) := λ a b m e => match out(a, b, m, e) {
+            have rest: (∀ a, b: V, Mem(a, [x, ..t]) → g.Edge(a, b) → Mem(b, t)) := λ a b m e => match out(a, b, m, e) {
                 Inl(same) => match (by ground(h.left(a, m)): Empty) {},
                 Inr(m) => m,
             };
-            have within: (∀ a, b: V, Mem(a, t) → g.edge(a, b) = true → Mem(b, t)) := λ a b m => rest(a, b, Inr(m));
+            have within: (∀ a, b: V, Mem(a, t) → g.Edge(a, b) → Mem(b, t)) := λ a b m => rest(a, b, Inr(m));
             ih(h.right, within, a, b, Reaches::keeps(λ c => Mem(c, t), within, rest(a, b, m, e), path), e, path)
         }
     }
@@ -90,7 +90,7 @@ theorem Topological::forward<V: Compare>(g: Graph<V>, xs: List<V>):
 namespace Acyclic<V: Compare> {
     theorem topological({ g: Graph<V> }, h: Acyclic(g)): Topological(g, g.topological_order()) { Search::topological(h, g.searched_all()) }
 
-    theorem of_topological({ g: Graph<V> }, { xs: List<V> }, h: Topological(g, xs), all: ∀ a: V, g.nodes.has(a) = true → Mem(a, xs)): Acyclic(g) {
+    theorem of_topological({ g: Graph<V> }, { xs: List<V> }, h: Topological(g, xs), all: ∀ a: V, g.nodes.Has(a) → Mem(a, xs)): Acyclic(g) {
         λ a b e => Topological::forward(g, xs, h, λ _ b _ e => all(b, (g.ends(e)).right), a, b, all(a, (g.ends(e)).left), e)
     }
 
@@ -99,7 +99,7 @@ namespace Acyclic<V: Compare> {
     theorem iff_test(g: Graph<V>): g.acyclic() = true ↔ Acyclic(g) {
         let test := FinSet::all_iff(g.edges, λ e => ! g.reach(e.snd).has(e.fst));
         ⟨λ h a b e path => by ground(test.mp(h)((a, b), e), (g.has_reach(b, a)).mpr(path)), λ h => test.mpr(λ e m => {
-            have no: g.reach(e.snd).has(e.fst) = false := Condition::is_false(_, λ back => h(e.fst, e.snd, m, (g.has_reach(e.snd, e.fst)).mp(back)));
+            have no: ¬g.reach(e.snd).Has(e.fst) := λ back => h(e.fst, e.snd, m, (g.has_reach(e.snd, e.fst)).mp(back));
             by ground(no)
         })⟩
     }

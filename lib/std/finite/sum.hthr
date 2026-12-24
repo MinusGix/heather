@@ -103,16 +103,16 @@ namespace FinSet<A: Compare, B: AddCommMonoid> {
     }
 
     // One new element.
-    theorem sum_insert({ x: A }, { s: FinSet<A> }, new: s.has(x) = false, f: A → B): (FinSet::single(x) | s).sum(f) ≈ f(x) + s.sum(f) {
+    theorem sum_insert({ x: A }, { s: FinSet<A> }, new: ¬s.Has(x), f: A → B): (FinSet::single(x) | s).sum(f) ≈ f(x) + s.sum(f) {
         have apart: FinSet::single(x) & s = FinSet::empty := FinSet::ext(λ a => by ground(FinSet::has_inter(FinSet::single(x), s, a), FinSet::has_single(x, a), A.eq_bit(a, x), new));
         B.trans(sum_of_union(apart, f), B.add_congr(sum_of_single(x, f), B.refl(_)))
     }
 
-    theorem sum_congr(s: FinSet<A>, { f, g: A → B }, h: ∀ a: A, s.has(a) = true → f(a) ≈ g(a)): s.sum(f) ≈ s.sum(g) {
+    theorem sum_congr(s: FinSet<A>, { f, g: A → B }, h: ∀ a: A, s.Has(a) → f(a) ≈ g(a)): s.sum(f) ≈ s.sum(g) {
         List::sum_congr(s.elems, λ a m => h(a, (List::has_iff_mem(_, a)).mpr(m)))
     }
 
-    theorem sum_zero(s: FinSet<A>, { f: A → B }, h: ∀ a: A, s.has(a) = true → f(a) ≈ 0): s.sum(f) ≈ 0 {
+    theorem sum_zero(s: FinSet<A>, { f: A → B }, h: ∀ a: A, s.Has(a) → f(a) ≈ 0): s.sum(f) ≈ 0 {
         List::sum_zero(s.elems, λ a m => h(a, (List::has_iff_mem(_, a)).mpr(m)))
     }
 

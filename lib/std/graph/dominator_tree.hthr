@@ -157,7 +157,7 @@ namespace SearchOrder<V: Compare>({ g: Rooted<V> }, order: SearchOrder(g.graph, 
     // What dominates `b` was there before the last edge.
     theorem before_link({ b, p: V }, link: g.links().has((b, p)) = true, a: V, d: g.Dominates(a, b)): a = b ∨ g.Dominates(a, p) {
         rw(g.has_links(b, p)) in link;
-        have edge: g.graph.edge(p, b) = true := by ground(link);
+        have edge: g.graph.Edge(p, b) := by ground(link);
         if same: a = b { Inl(same) } else {
             Inr(⟨(reached(order, p)).mp(by ground(link)), Dominates::before(d.right, (⟨edge, Refl()⟩: Path(g.graph, p, [b], b)), λ m => match m {
                 Inl(e) => same(e),

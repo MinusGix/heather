@@ -58,15 +58,15 @@ namespace Graph<V: Compare> {
 
     // One step deeper, there is one node less to find.
     theorem explored(g: Graph<V>, n: ℕ, seen, todo: List<V>):
-        (g.unseen(seen)).size() < n → (∀ x: V, todo.has(x) = true → g.nodes.has(x) = true) → Search(g, seen, todo, g.explore(n, seen, todo))
+        (g.unseen(seen)).size() < n → (∀ x: V, todo.has(x) = true → g.nodes.Has(x)) → Search(g, seen, todo, g.explore(n, seen, todo))
     {
         match n generalizing (seen, todo) {
             0 => λ none => match (by omega: Empty) {},
             m + 1 with (deeper) => match todo generalizing (seen) {
                 Nil => λ _ _ => Search::Done(seen),
                 Cons(x, t) with (rest) => λ enough inside => {
-                    have here: g.nodes.has(x) = true := inside(x, by ground(V.eq_bit(x, x)));
-                    have others: (∀ y: V, t.has(y) = true → g.nodes.has(y) = true) := λ y m => inside(y, by ground(V.eq_bit(y, x)));
+                    have here: g.nodes.Has(x) := inside(x, by ground(V.eq_bit(x, x)));
+                    have others: (∀ y: V, t.has(y) = true → g.nodes.Has(y)) := λ y m => inside(y, by ground(V.eq_bit(y, x)));
                     if old: seen.has(x) = true {
                         Search::Skip(seen, t, _, x, old, rest(seen, enough, others))
                     } else {
@@ -89,7 +89,7 @@ namespace Graph<V: Compare> {
     // A search can't go deeper than there are nodes.
     fn search(g: Graph<V>, seen, todo: List<V>) → List<V> { g.explore(g.nodes.size() + 1, seen, todo) }
 
-    theorem searched(g: Graph<V>, seen, todo: List<V>, inside: ∀ x: V, todo.has(x) = true → g.nodes.has(x) = true): Search(g, seen, todo, g.search(seen, todo)) {
+    theorem searched(g: Graph<V>, seen, todo: List<V>, inside: ∀ x: V, todo.has(x) = true → g.nodes.Has(x)): Search(g, seen, todo, g.search(seen, todo)) {
         have few: (g.unseen(seen)).size() <= g.nodes.size() := FinSet::size_le(λ a m => by ground(g.has_unseen(seen, a)));
         g.explored(g.nodes.size() + 1, seen, todo, by omega, inside)
     }
@@ -97,7 +97,7 @@ namespace Graph<V: Compare> {
 
 namespace Search<V: Compare> {
     // What holds for `todo` and goes along edges holds for all that is found.
-    theorem keeps({ g: Graph<V> }, P: V → Sort, step: ∀ a, b: V, P(a) → g.edge(a, b) = true → P(b), { seen, todo, found: List<V> }, h: Search(g, seen, todo, found)):
+    theorem keeps({ g: Graph<V> }, P: V → Sort, step: ∀ a, b: V, P(a) → g.Edge(a, b) → P(b), { seen, todo, found: List<V> }, h: Search(g, seen, todo, found)):
         (∀ x: V, todo.has(x) = true → P(x)) → ∀ x: V, found.has(x) = true → P(x)
     {
         match h {
@@ -130,7 +130,7 @@ namespace Search<V: Compare> {
     // Every node of `todo` is found or was seen, and so is every node that an edge from a
     // found one leads to.
     theorem closed({ g: Graph<V> }, { seen, todo, found: List<V> }, h: Search(g, seen, todo, found)):
-        (∀ x: V, todo.has(x) = true → (found.has(x) || seen.has(x)) = true) ∧ (∀ a, b: V, found.has(a) = true → g.edge(a, b) = true → (found.has(b) || seen.has(b)) = true)
+        (∀ x: V, todo.has(x) = true → (found.has(x) || seen.has(x)) = true) ∧ (∀ a, b: V, found.has(a) = true → g.Edge(a, b) → (found.has(b) || seen.has(b)) = true)
     {
         match h {
             Done(_) => ⟨λ x none => impossible_ft(none), λ a b none => impossible_ft(none)⟩,
@@ -144,7 +144,7 @@ namespace Search<V: Compare> {
     }
 
     // The same for `x` and what is found below it.
-    theorem closed_below({ g: Graph<V> }, { seen, inner: List<V> }, { x: V }, h: Search(g, [x, ..seen], g.next(x).elems, inner), { a, b: V }, m: [x, ..inner].has(a) = true, e: g.edge(a, b) = true):
+    theorem closed_below({ g: Graph<V> }, { seen, inner: List<V> }, { x: V }, h: Search(g, [x, ..seen], g.next(x).elems, inner), { a, b: V }, m: [x, ..inner].has(a) = true, e: g.Edge(a, b)):
         ([x, ..inner].has(b) || seen.has(b)) = true
     {
         let all := closed(h);
@@ -160,7 +160,7 @@ namespace Search<V: Compare> {
 fn Led<V: Compare>(g: Graph<V>, seen, xs: List<V>) → Sort {
     match xs generalizing (seen) {
         Nil => Unit,
-        Cons(x, _) with (rest) => (∃ a: V, Mem(a, seen) ∧ g.edge(a, x) = true) ∧ rest([x, ..seen])
+        Cons(x, _) with (rest) => (∃ a: V, Mem(a, seen) ∧ g.Edge(a, x)) ∧ rest([x, ..seen])
     }
 }
 
@@ -188,7 +188,7 @@ namespace Led<V: Compare> {
 
 // So a node that isn't in `seen` has an edge from one with an earlier place.
 theorem Led::earlier<V: Compare>(g: Graph<V>, seen, xs: List<V>, b: V):
-    Led(g, seen, xs) → xs.has(b) = true → seen.has(b) = false → (∃ a: V, g.edge(a, b) = true ∧ (seen.has(a) = true ∨ (xs.has(a) = true ∧ xs.place(a) < xs.place(b))))
+    Led(g, seen, xs) → xs.has(b) = true → seen.has(b) = false → (∃ a: V, g.Edge(a, b) ∧ (seen.has(a) = true ∨ (xs.has(a) = true ∧ xs.place(a) < xs.place(b))))
 {
     match xs generalizing (seen) {
         Nil => λ _ none => impossible_ft(none),
@@ -204,7 +204,7 @@ theorem Led::earlier<V: Compare>(g: Graph<V>, seen, xs: List<V>, b: V):
 }
 
 theorem Search::led<V: Compare>({ g: Graph<V> }, { seen, todo, found: List<V> }, h: Search(g, seen, todo, found)):
-    ∀ from: List<V>, (∀ x: V, todo.has(x) = true → ∃ a: V, Mem(a, from) ∧ g.edge(a, x) = true) → Led(g, from, found)
+    ∀ from: List<V>, (∀ x: V, todo.has(x) = true → ∃ a: V, Mem(a, from) ∧ g.Edge(a, x)) → Led(g, from, found)
 {
     match h {
         Done(_) => λ _ _ => Triv,
@@ -230,7 +230,7 @@ namespace Graph<V: Compare> {
     theorem mem_reverse_postorder(g: Graph<V>, s, b: V): Mem(b, g.reverse_postorder(s)) ↔ Reaches(g, s, b) {
         let search := g.searched_next(s);
         let xs := g.reverse_postorder(s);
-        have out: (∀ a, b: V, xs.has(a) = true → g.edge(a, b) = true → xs.has(b) = true) := λ a b m e => by ground(Search::closed_below(search, m, e));
+        have out: (∀ a, b: V, xs.has(a) = true → g.Edge(a, b) → xs.has(b) = true) := λ a b m e => by ground(Search::closed_below(search, m, e));
         ⟨λ m => match m {
             Inl(e) => ⟨Nil, sym(_, _, e)⟩,
             Inr(m) => Search::reaches(search, b, (List::has_iff_mem(_, b)).mpr(m)),
