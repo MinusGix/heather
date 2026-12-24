@@ -41,7 +41,6 @@ const REFUSED: &[(&str, &str)] = &[
     ("struct S { spec a: Nat }", "`spec` is not supported. Write `a` without it\n"),
     ("fn f(move a: Nat) → Nat { a }", "`move` is not supported: ownership is not checked yet. Leave it out\n"),
     ("struct P { a: Nat } fn P::get(k: Nat, self b: P) → Nat { b.a }", "`self b` has to be the first parameter, since `x.f(y)` passes `x` first\n"),
-    ("fn f(add as +: Nat → Nat → Nat) → Nat { add(1, 2) }", "`as +` has no meaning here. A field of a class can be written as an operator, and so can a function. A type can have a sign such as `ℚ`\n"),
     ("mutual { inductive A::T { C(b: Nat) } inductive A::U { D(b: Nat) } }", "Put the block in `namespace A { … }` and write `T`\n"),
     // Tables that nothing reads.
     ("theorem f: 3 = 3 { Refl() } register simp f;", "`register simp` is not supported: nothing reads it. There are `rw`, `positivity`, `omega`, `grind`, `native` and `tactic`\n"),

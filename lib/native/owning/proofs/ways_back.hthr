@@ -1,0 +1,118 @@
+// A call and what follows each way that the routine returns. The step puts a block around the call for each way, one in the
+// other. Nothing here knows what a block of memory is.
+import std::core;
+import std::core::bool::{ impossible_tf };
+import std::num::nat;
+import std::data::list::list;
+import native::table;
+import native::value;
+import native::code;
+import native::program;
+import native::owning::outline;
+import native::owning::written;
+import native::owning::memory;
+import native::owning::memory_says;
+import self::raw_runs;
+import self::ends;
+import self::five_in_step;
+import self::giving_back;
+import self::control_says;
+
+namespace Native {
+    namespace Owning {
+        namespace InHeap {
+            // # How a call ends
+            // The ways come first, and at way `i` the values are due that `W(i)` says. Behind them are the labels outside.
+            fn Ways_due(ways: Ways()) → (Nat → List<Value> → Sort) → End() → End() {
+                match ways {
+                    Nil => |_, Q| Q,
+                    Cons(_, _) with (ih) => |W, Q, k, ys| match k {
+                        Zero => W(0, ys),
+                        Succ(k) => ih(|i| W(Succ(i)), Q)(k, ys)
+                    }
+                }
+            }
+
+            theorem below_empty(i: Nat, no: i < 0): Empty { by omega }
+
+            theorem below_pred(i, n: Nat, low: Succ(i) < Succ(n)): i < n { by omega }
+
+            theorem due_here(ways: Ways()): (W: Nat → List<Value> → Sort) → (Q: End()) → (i: Nat) → (ys: List<Value>) → i < len(ways) → W(i, ys) → Ways_due(ways)(W, Q)(i, ys) {
+                match ways {
+                    Nil => |_, _, i, _, no, _| false_elim(below_empty(i, no)),
+                    Cons(_, ways) with (ih) => |W, Q, i, ys| match i {
+                        Zero => |_, w| w,
+                        Succ(i) => |low, w| ih(|i| W(Succ(i)), Q, i, ys, below_pred(i, len(ways), low), w)
+                    }
+                }
+            }
+
+            theorem more_behind(n, x: Nat): Succ(n + x) == Succ(n) + x { by omega }
+
+            theorem due_behind(ways: Ways()): (W: Nat → List<Value> → Sort) → (Q: End()) → (x: Nat) → (ys: List<Value>) → Q(x, ys) → Ways_due(ways)(W, Q)(len(ways) + x, ys) {
+                match ways {
+                    Nil => |_, _, _, _, q| q,
+                    Cons(us, ways) with (ih) => |W, Q, x, ys, q| carry(|k: Nat| Ways_due(Cons(us, ways))(W, Q)(k, ys), _, _, more_behind(len(ways), x), ih(|i| W(Succ(i)), Q, x, ys, q))
+                }
+            }
+
+            // # The step's code for the ways
+            // What follows a way with values of the types `us`, which leads to the label `l`.
+            fn way_code(C: Heap_code, ls: List<Label>, given: Bool, now: Now, us: List<Ty>, up, l: Nat) → Out {
+                let back = on_side(given, new_heap(C, now), now);
+                leave_to(C, ls, up, l, Outline::from_on(back.size, len(flat(us))), now_with(back, back.size + len(flat(us)), back.heap, back.ours, back.places))
+            }
+
+            theorem ways_no(C: Heap_code, ls: List<Label>, given: Bool, w: Refused, ways: Ways()): (to: List<Nat>) → (up: Nat) → (now: Now) → ways_back(C, ls, given, ways)(to, up, now, Out::no(w)) == Out::no(w) {
+                match ways {
+                    Nil => |_, _, _| Refl(),
+                    Cons(_, _) with (ih) => |to, up, now| ih(Places::Short::tail(to), up - 1, now)
+                }
+            }
+
+            theorem next_label(to: List<Nat>, i: Nat): Places::at_or(Places::Short::tail(to), 0)(i) == Places::at_or(to, 0)(Succ(i)) {
+                match to {
+                    Nil => match i {
+                        _ => Refl()
+                    },
+                    Cons(_, _) => Refl()
+                }
+            }
+
+            theorem new_zero(n: Nat): 0 < Succ(n) { by omega }
+
+            theorem less_up(up, n, g: Nat, long: up + 1 == Succ(n) + g): up == n + g { by omega }
+
+            theorem still_long(up, n, g: Nat, long: up == n + g, some: 0 < n): up - 1 + 1 == n + g { by omega }
+
+            theorem same_place(up, n, g, l: Nat, long: up == n + g): n + (g + l) == up + l { by omega }
+
+            // **If the call ends in one of the ways or outside, and what follows each way leaves as it should, then all of it does.**
+            // `g` is how many blocks are around it that aren't for a way.
+            theorem ways_end(C: Heap_code, D: Does(), ls: List<Label>, given: Bool, now: Now, t: Table<Value>, g: Nat, ways: Ways()): (W: Nat → List<Value> → Sort) → (Q: End()) → (to: List<Nat>) → (up: Nat) → (c, d: Raw) → (0 < len(ways) → up + 1 == len(ways) + g) → ways_back(C, ls, given, ways)(to, up, now, Out::ok(c)) == Out::ok(d)
+                → ((i: Nat) → (us: List<Ty>) → nth(ways, i) == Some(us) → (ys: List<Value>) → W(i, ys) → (up: Nat) → (a: Raw) → way_code(C, ls, given, now, us, up, Places::at_or(to, 0)(i)) == Out::ok(a) → (R: End()) → ((ys: List<Value>) → Q(g + Places::at_or(to, 0)(i), ys) → R(up + Places::at_or(to, 0)(i), ys)) → Ends(D, a, Table::push_all(ys)(t), R))
+                → Ends(D, c, t, Ways_due(ways)(W, Q)) → Ends(D, d, t, Q)
+            {
+                match ways {
+                    Nil => |W, Q, to, up, c, d, _, is, _, h| carry(|c: Raw| Ends(D, c, t, Q), _, _, out_ok(_, _, is), h),
+                    Cons(us, ways) with (ih) => |W, Q, to, up, c, d, long1, is, each, h| {
+                        let long = less_up(up, len(ways), g, long1(new_zero(len(ways))));
+                        let W2 = |i: Nat| W(Succ(i));
+                        let l = Places::at_or(to, 0)(0);
+                        have by_side: (o: Out) → way_code(C, ls, given, now, us, up, l) == o → ways_back(C, ls, given, ways)(Places::Short::tail(to), up - 1, now, both(Out::ok(c), o, Raw::block(with_heap(C, given, us)))) == Out::ok(d) → Ends(D, d, t, Q) = |o| match o {
+                            no(w) => |_, no| out_no((ways_no(C, ls, given, w, ways)(Places::Short::tail(to), up - 1, now)).symm.trans(no), _),
+                            ok(a) => |went, is| {
+                                have on: Ends(D, Raw::block(with_heap(C, given, us), c, a), t, Ways_due(ways)(W2, Q)) = ends_block(D, with_heap(C, given, us), ends_as(h, |k, ys| match k {
+                                    Zero => |due| each(0, us, Refl(), ys, due, up, a, went, Ways_due(ways)(W2, Q), |ys2, q| carry(|k: Nat| Ways_due(ways)(W2, Q)(k, ys2), _, _, same_place(up, len(ways), g, l, long), due_behind(ways)(W2, Q, g + l, ys2, q))),
+                                    Succ(k) => |due| due
+                                }));
+                                ih(W2, Q, Places::Short::tail(to), up - 1, Raw::block(with_heap(C, given, us), c, a), d, |some| still_long(up, len(ways), g, long, some), is, |i, us, at_, ys, w, up, a, went, R, land| each(Succ(i), us, at_, ys, w, up, a, (mapped(|l: Nat| way_code(C, ls, given, now, us, up, l), next_label(to, i))).symm.trans(went), R, |ys2, q| (carry(|l: Nat| Q(g + l, ys2) → R(up + l, ys2), _, _, next_label(to, i), land(ys2)))(q)), on)
+                            }
+                        };
+                        by_side(way_code(C, ls, given, now, us, up, l), Refl(), is)
+                    }
+                }
+            }
+        }
+    }
+}

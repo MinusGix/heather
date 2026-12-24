@@ -46,6 +46,15 @@ namespace Native {
             }
 
             // # What stays the same all the way
+            // What a call comes to: the same as before, or it ran out. (`Outcome`, for any old program.)
+            fn Call_ends<X>(C: Heap_code, D: Does(), K: In_code::<X>(C, D), does_: Does(), asks: Comes(), f: Native::Routine, takes: List<Bool>, v: Vals(f.params), m: X, was: Contents(), new: List<Value>, blocks: List<Option<Nat>>) → Sort {
+                let sent = sent_blocks(true, f.params)(takes, blocks);
+                Or<Exists<Left(f.ways)>(|x| Pair<does_(f, v, x), Came_back(C, D, K.is_, f, m, was, sent, new, x)>), Ran_out(C, D, K, asks(f, v), f, m, was, sent, new)>
+            }
+
+            // Calls of routines with a plan are right, for these depths.
+            fn Calls_right<X>(C: Heap_code, D: Does(), K: In_code::<X>(C, D), does_: Does(), asks: Comes(), plans: Plans()) → Sort { (f: Native::Routine) → (takes: List<Bool>) → plans(f.name) == Some(takes) → (v: Vals(f.params)) → Or<Exists<Left(f.ways)>(|x| does_(f, v, x)), Exists<Nat>(|n| Exists<Outside()>(|w| Pair<pow(2, 64) <= n, asks(f, v, n, w)>))> → (m: X) → (was: Contents()) → K.is_.Holds(m, was) → (new: List<Value>) → (blocks: List<Option<Nat>>) → Kept(was, listed(f.params)(v), new, blocks) → Sent_apart(sent_blocks(true, f.params)(takes, blocks), sent_blocks(false, f.params)(takes, blocks)) → Call_ends(C, D, K, does_, asks, f, takes, v, m, was, new, blocks) }
+
             struct Around<X>(C: Heap_code, D: Does()) {
                 K: In_code::<X>(C, D),
                 was: Contents(),
@@ -56,6 +65,10 @@ namespace Native {
                 one: OneWay(does_),
                 few: Few(does_, asks),
                 plans: Plans(),
+                calls: Calls_right(C, D, K, does_, asks, plans),
+                // A routine without a plan does the same in the new program, and it never asks for memory.
+                same_: (f: Native::Routine) → plans(f.name) == None → (v: Vals(f.params)) → (x: Left(f.ways)) → does_(f, v, x) → D(f, v, x),
+                quiet: (f: Native::Routine) → plans(f.name) == None → (v: Vals(f.params)) → (n: Nat) → (w: Outside()) → asks(f, v, n, w) → Empty,
                 // The things that this routine is lent.
                 mine: List<Lent>
             }
@@ -101,6 +114,23 @@ namespace Native {
                 match f {
                     no(_) => |no| out_no(no, _),
                     ok(ns) => |is| With_found::mk(ns, Refl(), is)
+                }
+            }
+
+            // Before it can run out, the step looks whether all things of ours are the newest ones.
+            theorem asked_ok(asks: Bool, ts: Scope(), now: Now, o: Out, d: Raw): if_asks(asks, ts, now, o) == Out::ok(d) → Pair<o == Out::ok(d), asks == true → all_newest(ts, now, now.ours) == true> {
+                match asks {
+                    false => |is| (is, |no| impossible_tf(no.symm)),
+                    true => {
+                        have by_side: (b: Bool) → on_side(b, o, Out::no(Refused::two_of_a_kind)) == Out::ok(d) → Pair<o == Out::ok(d), b == true> = |b| match b {
+                            true => |is| (is, Refl()),
+                            false => |no| out_no(no, _)
+                        };
+                        |is| {
+                            let x = by_side(all_newest(ts, now, now.ours), is);
+                            (x.fst, |_| x.snd)
+                        }
+                    }
                 }
             }
 

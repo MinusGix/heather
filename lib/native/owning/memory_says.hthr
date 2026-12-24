@@ -51,13 +51,9 @@ namespace Native {
 
             fn outside({ ts: Scope() }, e: Env(ts)) → Outside() { |k| newest_in(e.vals, k, ts.size) }
 
-            // What a routine that was called had by then, and for all else what was there before the call.
-            fn over(a, b: Outside()) → Outside() {
-                |k| match a(k) {
-                    None => b(k),
-                    Some(t) => Some(t)
-                }
-            }
+            // What a routine that was called had by then, of the kinds `ks` that it was lent, and for all else what was there before
+            // the call.
+            fn over(ks: List<Lent>, a, b: Outside()) → Outside() { |k| on_side(is_kind(k, ks), a(k), b(k)) }
 
             fn Same_outside(a, b: Outside()) → Sort { (k: Lent) → a(k) == b(k) }
 
@@ -95,7 +91,7 @@ namespace Native {
                     branch(_, _, c, _, _) with (yes, no) => |e, n, w| Taken(Native::look(e, c), yes(e, n, w), no(e, n, w)),
                     block(outs, ts, us, first_, _) with (first, then) => |e, n, w| Or<first(e, n, w), Exists<Vals(us)>(|v| Pair<Native::Goes(D, Cons(us, outs), ts, first_)(e, Inl(v)), then(push_vals(us)(ts, e, v), n, w)>)>,
                     repeat(outs, ts, us, begin_, body_) with (body) => |e, n, w| Exists<Vals(us)>(|v| Pair<Some_rounds::<Vals(us)>(|s, t| Native::Goes(D, Cons(us, outs), Table::push_all(us)(ts), body_)(push_vals(us)(ts, e, s), Inl(t)), Native::read(us, e)(begin_), v), body(push_vals(us)(ts, e, v), n, w)>),
-                    call(outs, ts, f, xs, _) => |e, n, w| Exists<Outside()>(|inner| Pair<C(f, Native::read(f.params, e)(xs), n, inner), Same_outside(w, over(inner, outside(e)))>)
+                    call(outs, ts, f, xs, _) => |e, n, w| Exists<Outside()>(|inner| Pair<C(f, Native::read(f.params, e)(xs), n, inner), Same_outside(w, over(things_of(f.params), inner, outside(e)))>)
                 }
             }
 
@@ -121,6 +117,8 @@ namespace Native {
                     Cons(u, _) with (ih) => |v| Cons(Value::mk(u, v.fst), ih(v.snd))
                 }
             }
+
+            fn types(vs: List<Value>) → List<Ty> { map(vs, |v| v.ty) }
 
             fn word_value(x: u64) → Value { Value::mk(w64_, x) }
 
@@ -155,7 +153,9 @@ namespace Native {
             // `bs`.
             struct Heap_is<X>(C: Heap_code) {
                 steady: List<Value>,
+                steady_types: types(steady) == C.steady,
                 moving: X → List<Value>,
+                moving_types: (m: X) → types(moving(m)) == C.moving,
                 Holds: X → Contents() → Sort
             }
 

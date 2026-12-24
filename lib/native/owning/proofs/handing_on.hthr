@@ -92,6 +92,13 @@ namespace Native {
                 }
             }
 
+            theorem ours_before({ now, after: Now }, { vs: List<Nat> }, on: Handed_on(now, after, vs), v: Nat, mine: Places::has(after.ours, v) == true): Places::has(now.ours, v) == true {
+                match e: Places::has(vs, v) {
+                    true => impossible_tf(mine.symm.trans((on.gone(v, e)).fst)),
+                    false => (on.others(v, e)).symm.trans(mine)
+                }
+            }
+
             // # Their blocks
             theorem mem_has(c: Nat, xs: List<Nat>): Mem(c, xs) → Places::has(xs, c) == true {
                 match xs {

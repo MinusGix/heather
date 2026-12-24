@@ -125,6 +125,11 @@ mod slots;
 mod rewind;
 pub use rewind::Checkpoint;
 
+/// What was worked out again: types, and calls, some of which nobody had computed.
+/// An unfinished call took more steps than its limit.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Doubts { pub types: u64, pub calls: u64, pub computed: u64, pub unfinished: u64 }
+
 #[derive(Default)]
 pub struct Arena {
     nodes: Vec<Node>,
@@ -135,8 +140,8 @@ pub struct Arena {
     kinds: HashMap<u32, check::Kind>,
     /// Steps taken since the arena was made. They don't depend on the machine.
     pub steps: u64,
-    /// For tests: work out every remembered type again, and count them. See `recheck.rs`.
-    pub doubts: Option<u64>,
+    /// For tests: work out again what is remembered, and count it. See `recheck.rs`.
+    pub doubts: Option<Doubts>,
     // Definitions whose equations were checked. See `fast.rs`.
     fast: HashMap<u32, check::Op>,
     // Data types that are chains of bits. See `words.rs`.
