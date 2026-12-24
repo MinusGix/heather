@@ -182,7 +182,7 @@ impl Elab<'_, '_> {
         let args = operands.map(|value| s::Node {
             span: self.ast[value].span, kind: s::Arg { name: None, value },
         });
-        self.positional(f, t, &args, &[], d)
+        self.positional((f, t), &args, &[], None, d)
     }
 }
 

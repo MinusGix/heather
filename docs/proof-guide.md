@@ -94,6 +94,8 @@ target/release/heather check --deny-axioms examples/first-steps/sums.hthr
   that takes such a tuple is `((x: A, y: B)) → C`.
 - `namespace Bound<K: OrderedRing>({ d: K → Sort }) { … }` puts these parameters in
   front of every `fn` and `theorem` inside. `section<…>(…) { … }` does it without a name.
+- `f(_, _, h)` finds each `_` from `h`, from left to right. If the result then doesn't fit the goal, the goal says what
+  they are, and `h` is checked against that. So with `h: x = y`, `le_of_eq(_, _, h)` proves `x <= y` and `y <= x`.
 - A theorem's name can stand where a `∀` is expected, also when calls leave out some
   of its arguments: `instance Trans<K>(K.lt, K.le, K.lt) { rel_chain := K.lt_of_lt_of_le }`.
 - `⟨a, b, c⟩` builds a value of the one constructor its type has, such as `∃` or
