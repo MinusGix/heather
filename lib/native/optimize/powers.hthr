@@ -19,7 +19,7 @@ import native::table;
 namespace Native {
     namespace Optimize {
         theorem shift_one_twice({ n: Nat }, x: BitVec(n)): BitVec::shift_left_one(x) == x + x {
-            chain(flip(mapped(|x: BitVec(n)| BitVec::shift_left_one(x), BitVec::ofNat_toNat(x))), chain(BitVec::shift_left_one_ofNat(n, BitVec::toNat(x)), word_rep_equal(word_rep_const(n, _), word_rep_add(word_rep(x), word_rep(x)), Refl())))
+            Eq::trans(mapped(|x: BitVec(n)| BitVec::shift_left_one(x), BitVec::ofNat_toNat(x)), BitVec::shift_left_one_ofNat(n, BitVec::toNat(x)).trans(word_rep_equal(word_rep_const(n, _), word_rep_add(word_rep(x), word_rep(x)), Refl())))
         }
 
         theorem mul_shifted({ n: Nat }, x: BitVec(n), k: Nat): BitVec::mul(x, BitVec::shift_left(1, k)) == BitVec::shift_left(x, k) {
@@ -27,7 +27,7 @@ namespace Native {
                 Zero => BitVec::mul_one(x),
                 Succ(k) with (ih) => {
                     let s = BitVec::shift_left(1, k, n := n);
-                    chain(mapped(BitVec::mul(x), shift_one_twice(s)), chain(BitVec::mul_add_distr(x, s, s), chain(flip(shift_one_twice(BitVec::mul(x, s))), mapped(|x: BitVec(n)| BitVec::shift_left_one(x), ih))))
+                    mapped(BitVec::mul(x), shift_one_twice(s)).trans(BitVec::mul_add_distr(x, s, s).trans(Eq::trans(shift_one_twice(BitVec::mul(x, s)), mapped(|x: BitVec(n)| BitVec::shift_left_one(x), ih))))
                 }
             }
         }
@@ -41,13 +41,13 @@ namespace Native {
 
         theorem one_shifted(n, k: Nat, h: k < n): BitVec::toNat(BitVec::shift_left(BitVec::ofNat(1, n := n), k)) == pow(2, k) {
             let one: BitVec::toNat(BitVec::ofNat(1, n := n)) == 1 = BitVec::toNat_ofNat(n, 1, powers_grow(0, n, { by omega }));
-            let times: std::data::bitvec::concat::doubled(BitVec::toNat(BitVec::ofNat(1, n := n)), k) == pow(2, k) = chain(mapped(mul(pow(2, k)), one), unit_product(pow(2, k)));
-            chain(BitVec::toNat_shift_left(n, _, k, carry(|v: Nat| v < pow(2, n), _, _, flip(times), powers_grow(k, n, h))), times)
+            let times: std::data::bitvec::concat::doubled(BitVec::toNat(BitVec::ofNat(1, n := n)), k) == pow(2, k) = mapped(mul(pow(2, k)), one).trans(unit_product(pow(2, k)));
+            Eq::trans(BitVec::toNat_shift_left(n, _, k, carry(|v: Nat| v < pow(2, n), _, _, times, powers_grow(k, n, h))), times)
         }
 
         theorem div_shifted({ n: Nat }, x: BitVec(n), k: Nat, h: k < n): BitVec::udiv(x, BitVec::shift_left(1, k)) == BitVec::shift_right(x, k) {
             let power = one_shifted(n, k, h);
-            BitVec::toNat_inj(_, _, chain(BitVec::toNat_udiv(x, _, carry(|v: Nat| 0 < v, _, _, flip(power), pow_two_pos(k))), chain(mapped(div(BitVec::toNat(x)), power), flip(BitVec::toNat_shift_right(n, x, k)))))
+            BitVec::toNat_inj(_, _, Eq::trans(BitVec::toNat_udiv(x, _, carry(|v: Nat| 0 < v, _, _, power, pow_two_pos(k))), mapped(div(BitVec::toNat(x)), power).trans(BitVec::toNat_shift_right(n, x, k).symm)))
         }
 
         // All bits below `k`. Both are the largest word below 2^k.
@@ -59,13 +59,13 @@ namespace Native {
             let some = pow_two_pos(k);
             let less = Word::sub_known(n, d, 1);
             let value: (d - 1).toNat() + 1 == pow(2, k) = { by omega };
-            let small: m.toNat() < pow(2, k) = carry(|v: Nat| v < pow(2, k), _, _, chain(flip(BitVec::toNat_band_low_mask(n, k, m)), mapped(|x: BitVec(n)| x.toNat(), BitVec::band_self(n, m))), mod_lt(m.toNat(), pow(2, k), some));
+            let small: m.toNat() < pow(2, k) = carry(|v: Nat| v < pow(2, k), _, _, Eq::trans(BitVec::toNat_band_low_mask(n, k, m), mapped(|x: BitVec(n)| x.toNat(), BitVec::band_self(n, m))), mod_lt(m.toNat(), pow(2, k), some));
             let in_: (d - 1) & m == d - 1 = BitVec::band_low_mask_of_lt(n, k, d - 1, { by omega });
             let large: (d - 1).toNat() <= m.toNat() = carry(|x: BitVec(n)| x.toNat() <= m.toNat(), _, _, in_, (Word::band_known(n, d - 1, m)).right);
             BitVec::toNat_inj(_, _, { by omega })
         }
 
-        theorem rem_shifted({ n: Nat }, x: BitVec(n), k: Nat, h: k < n): BitVec::urem(x, BitVec::shift_left(1, k)) == x & (BitVec::shift_left(BitVec::ofNat(1, n := n), k) - 1) { BitVec::toNat_inj(_, _, chain(BitVec::toNat_urem(x, _), chain(mapped(mod(BitVec::toNat(x)), one_shifted(n, k, h)), chain(flip(BitVec::toNat_band_low_mask(n, k, x)), mapped(|m: BitVec(n)| BitVec::toNat(x & m), low_bits(n, k, h)))))) }
+        theorem rem_shifted({ n: Nat }, x: BitVec(n), k: Nat, h: k < n): BitVec::urem(x, BitVec::shift_left(1, k)) == x & (BitVec::shift_left(BitVec::ofNat(1, n := n), k) - 1) { BitVec::toNat_inj(_, _, BitVec::toNat_urem(x, _).trans(mapped(mod(BitVec::toNat(x)), one_shifted(n, k, h)).trans(Eq::trans(BitVec::toNat_band_low_mask(n, k, x), mapped(|m: BitVec(n)| BitVec::toNat(x & m), low_bits(n, k, h)))))) }
 
         // Shifting down makes a word smaller, so what lies `(y - x) >> k` above `x` isn't above `y`.
         theorem shifted_low(n: Nat, x: BitVec(n), k: Nat): (x >> k).toNat() <= x.toNat() { by omega }
@@ -73,6 +73,26 @@ namespace Native {
         theorem next_low(n: Nat, x, z: BitVec(n), h: x < z): (x + 1).toNat() <= z.toNat() { by omega }
 
         theorem less_low(n: Nat, x, c: BitVec(n), h: c <= x): (x - c).toNat() <= x.toNat() { by omega }
+
+        theorem sums_at_most(n: Nat, x, y, c: BitVec(n), hx: x <= 0 - 1 - c, hy: y <= 0 - 1 - c, l: x.toNat() <= y.toNat()): (x + c).toNat() <= (y + c).toNat() { by omega }
+
+        theorem sums_at_most_back(n: Nat, x, y, c: BitVec(n), hx: x <= 0 - 1 - c, hy: y <= 0 - 1 - c, l: (x + c).toNat() <= (y + c).toNat()): x.toNat() <= y.toNat() { by omega }
+
+        theorem sums_below(n: Nat, x, y, c: BitVec(n), hx: x <= 0 - 1 - c, hy: y <= 0 - 1 - c, l: Succ(x.toNat()) <= y.toNat()): Succ((x + c).toNat()) <= (y + c).toNat() { by omega }
+
+        theorem sums_below_back(n: Nat, x, y, c: BitVec(n), hx: x <= 0 - 1 - c, hy: y <= 0 - 1 - c, l: Succ((x + c).toNat()) <= (y + c).toNat()): Succ(x.toNat()) <= y.toNat() { by omega }
+
+        theorem differences_at_most(n: Nat, x, y, c: BitVec(n), some: ¬c == 0, hx: 0 - c <= x, hy: 0 - c <= y, l: x.toNat() <= y.toNat()): (x + c).toNat() <= (y + c).toNat() { by omega }
+
+        theorem differences_at_most_back(n: Nat, x, y, c: BitVec(n), some: ¬c == 0, hx: 0 - c <= x, hy: 0 - c <= y, l: (x + c).toNat() <= (y + c).toNat()): x.toNat() <= y.toNat() { by omega }
+
+        theorem differences_below(n: Nat, x, y, c: BitVec(n), some: ¬c == 0, hx: 0 - c <= x, hy: 0 - c <= y, l: Succ(x.toNat()) <= y.toNat()): Succ((x + c).toNat()) <= (y + c).toNat() { by omega }
+
+        theorem differences_below_back(n: Nat, x, y, c: BitVec(n), some: ¬c == 0, hx: 0 - c <= x, hy: 0 - c <= y, l: Succ((x + c).toNat()) <= (y + c).toNat()): Succ(x.toNat()) <= y.toNat() { by omega }
+
+        theorem at_most_grown(n: Nat, x, y, c: BitVec(n), h: x <= y, hy: y <= 0 - 1 - c): x.toNat() <= (y + c).toNat() { by omega }
+
+        theorem shrunk_at_most(n: Nat, x, y, c: BitVec(n), h: x <= y, some: ¬c == 0, hx: 0 - c <= x): (x + c).toNat() <= y.toNat() { by omega }
 
         theorem middle_low(n: Nat, x, y: BitVec(n), k: Nat, h: x < y): (x + ((y - x) >> k)).toNat() <= y.toNat() { by omega }
 
@@ -102,11 +122,11 @@ namespace Native {
                 let a = BitVec::bit_at(x, i);
                 let b = BitVec::bit_at(y, i);
                 let c = BitVec::bit_at(z, i);
-                let other = chain(BitVec::bit_at_band(n, BitVec::complement(x), z, i), mapped(|a: Bool| Bool::and(a, c), BitVec::bit_at_complement(n, x, i)(low)));
-                let left = chain(joined(x & y, BitVec::complement(x) & z, i), cong_args(join, BitVec::bit_at_band(n, x, y, i), other));
-                let inside = chain(BitVec::bit_at_band(n, x, y ⊕ z, i), mapped(Bool::and(a), BitVec::bit_at_bxor(n, y, z, i)));
-                let right = chain(BitVec::bit_at_bxor(n, z, x & (y ⊕ z), i), mapped(Bool::xor(c), inside));
-                chain(left, chain(each(a, b, c), flip(right)))
+                let other = BitVec::bit_at_band(n, BitVec::complement(x), z, i).trans(mapped(|a: Bool| Bool::and(a, c), BitVec::bit_at_complement(n, x, i)(low)));
+                let left = joined(x & y, BitVec::complement(x) & z, i).trans(cong_args(join, BitVec::bit_at_band(n, x, y, i), other));
+                let inside = BitVec::bit_at_band(n, x, y ⊕ z, i).trans(mapped(Bool::and(a), BitVec::bit_at_bxor(n, y, z, i)));
+                let right = BitVec::bit_at_bxor(n, z, x & (y ⊕ z), i).trans(mapped(Bool::xor(c), inside));
+                left.trans(each(a, b, c).trans(right.symm))
             })
         }
 
@@ -123,10 +143,10 @@ namespace Native {
             match h {
                 Inl(q) => J(|b: Bool, _: false == b| Bool::xor(a, b) == Bool::or(a, b), match a {
                     _ => Refl()
-                }, flip(q)),
+                }, q.symm),
                 Inr(q) => J(|a: Bool, _: false == a| Bool::xor(a, b) == Bool::or(a, b), match b {
                     _ => Refl()
-                }, flip(q))
+                }, q.symm)
             }
         }
 
@@ -137,9 +157,9 @@ namespace Native {
                 let a = BitVec::bit_at(x >> k, i);
                 let one: Or<BitVec::bit_at(x << m, i) == false, a == false> = match lt_or_ge(i, m) {
                     Inl(h) => Inl(BitVec::bit_at_shift_left_lt(n, x, m, i, low, h)),
-                    Inr(h) => Inr(chain(BitVec::bit_at_shift_right(n, x, k, i), BitVec::bit_at_ge(n, x, k + i, past_width(n, k, m, i, whole, h))))
+                    Inr(h) => Inr(BitVec::bit_at_shift_right(n, x, k, i).trans(BitVec::bit_at_ge(n, x, k + i, past_width(n, k, m, i, whole, h))))
                 };
-                chain(BitVec::bit_at_bxor(n, x >> k, x << m, i), chain(one_is_false(a, BitVec::bit_at(x << m, i), one), flip(BitVec::bit_at_bor(n, x >> k, x << m, i))))
+                BitVec::bit_at_bxor(n, x >> k, x << m, i).trans(one_is_false(a, BitVec::bit_at(x << m, i), one).trans(BitVec::bit_at_bor(n, x >> k, x << m, i).symm))
             })
         }
 
@@ -158,7 +178,7 @@ namespace Native {
 
         theorem same_yes(a, b: Bool, f: a == true → b == true, g: b == true → a == true): a == b {
             match a generalizing (f, g) {
-                true => flip(f(Refl())),
+                true => f(Refl()),
                 false => match b generalizing (f, g) {
                     true => g(Refl()),
                     false => Refl()
@@ -177,7 +197,7 @@ namespace Native {
                 BCons(k, b, t) with (ih) => match b {
                     true => |h| {
                         let none: BitVec::count_ones(t) == 0 = { by omega };
-                        let is = chain(mapped(|t: BitVec(k)| BitVec::toNat(t), BitVec::eq_zero_of_count_ones_zero(k, t, none)), BitVec::toNat_zero(k));
+                        let is = mapped(|t: BitVec(k)| BitVec::toNat(t), BitVec::eq_zero_of_count_ones_zero(k, t, none)).trans(BitVec::toNat_zero(k));
                         mapped(|v: Nat| (v + v) + 1, is)
                     },
                     false => |h| {
@@ -209,10 +229,10 @@ namespace Native {
         theorem one_bit({ n: Nat }, c: BitVec(n), pos: 0 < n, h: BitVec::popcount(c) == 1): OneBit(n, c, BitVec::toNat(BitVec::ctz(c))) {
             let some: 1 < pow(2, n) = powers_grow(0, n, pos);
             let one: BitVec::toNat(BitVec::ofNat(1, n := n)) == 1 = BitVec::toNat_ofNat(n, 1, some);
-            let count = chain(flip(BitVec::popcount_toNat(c)), chain(mapped(|x: BitVec(n)| BitVec::toNat(x), h), one));
+            let count = BitVec::popcount_toNat(c).symm.trans(mapped(|x: BitVec(n)| BitVec::toNat(x), h).trans(one));
             let value = one_bit_value(n, c, count);
             let low = power_below(_, n, carry(|v: Nat| v < pow(2, n), _, _, value, BitVec::toNat_lt_pow(c)));
-            carry(|k: Nat| OneBit(n, c, k), _, _, flip(BitVec::ctz_toNat(c)), OneBit::mk(low, BitVec::toNat_inj(_, _, chain(value, flip(one_shifted(n, _, low))))))
+            carry(|k: Nat| OneBit(n, c, k), _, _, BitVec::ctz_toNat(c).symm, OneBit::mk(low, BitVec::toNat_inj(_, _, Eq::trans(value, one_shifted(n, _, low)))))
         }
     }
 }

@@ -1,0 +1,282 @@
+// The second entrance of a routine that works on a buffer of words. Through it, it works on a part
+// of the memory that Linux has given to the program so far.
+//
+//     fn sum(ws: Buffer, x: u64) → u64
+//
+//     sum(ws, x)                          // a pointer and a length
+//     memory.see(start, n, …, λ ws => sum(ws, x))      // the first word of the part, and how many
+//
+// It is the same code. In front of it, two instructions turn the number of the first word into an
+// address, and then the thread jumps to `sum`. So no routine has to know where its buffer lies, and
+// none runs slower there.
+//
+//   Entrance    what one needs to know of the routine
+//   inside      the routine itself. `outside` is what others call
+//   Through     what a call does: what the routine does on this part, and the memory with what
+//               it left there
+//
+// The routine takes the buffer first, and after it only words. It may give the buffer back, at the
+// end of its results. Then it has to be as long as before.
+import std::core;
+import std::core::loop;
+import std::word;
+import std::num::nat;
+import std::data::bitvec::core;
+import std::data::list::list;
+import std::data::list::window;
+import std::memory::space;
+import std::world::thing;
+import self::outside;
+import self::table;
+import self::value;
+import self::scope;
+import self::op;
+import self::code;
+
+namespace Native {
+    fn a_word → Ty { Ty::word(Width::w64) }
+
+    fn the_words → Ty { Ty::buffer(Width::w64) }
+
+    fn the_memory → Ty { Ty::thing(Lent::memory) }
+
+    // A value that is a word, and nothing else.
+    fn plain(t: Ty) → Bool {
+        match t {
+            word(_) => true,
+            bit => true,
+            _ => false
+        }
+    }
+
+    fn all_plain(us: List<Ty>) → Bool {
+        match us {
+            Nil => true,
+            Cons(u, _) with (rest) => Bool::and(plain(u), rest)
+        }
+    }
+
+    // Words, and the buffer at the end if there is one.
+    fn words_then(us: List<Ty>) → Bool {
+        match us {
+            Nil => true,
+            Cons(u, us) with (rest) => match u {
+                word(_) => rest,
+                bit => rest,
+                buffer(w) => match w {
+                    w64 => match us {
+                        Nil => true,
+                        Cons(_, _) => false
+                    },
+                    _ => false
+                },
+                _ => false
+            }
+        }
+    }
+
+    fn all_ways(ways: Ways()) → Bool {
+        match ways {
+            Nil => true,
+            Cons(us, _) with (rest) => Bool::and(words_then(us), rest)
+        }
+    }
+
+    // The memory in place of the buffer.
+    fn way_out(us: List<Ty>) → List<Ty> {
+        match us {
+            Nil => Nil,
+            Cons(u, _) with (rest) => match u {
+                buffer(_) => [the_memory],
+                _ => Cons(u, rest)
+            }
+        }
+    }
+
+    fn ways_out(ways: Ways()) → Ways() {
+        match ways {
+            Nil => Nil,
+            Cons(us, _) with (rest) => Cons(way_out(us), rest)
+        }
+    }
+
+    // And the other way round.
+    fn way_in(us: List<Ty>) → List<Ty> {
+        match us {
+            Nil => Nil,
+            Cons(u, _) with (rest) => match u {
+                thing(_) => [the_words],
+                _ => Cons(u, rest)
+            }
+        }
+    }
+
+    fn ways_in(ways: Ways()) → Ways() {
+        match ways {
+            Nil => Nil,
+            Cons(us, _) with (rest) => Cons(way_in(us), rest)
+        }
+    }
+
+    fn has_words(us: List<Ty>) → Bool {
+        match us {
+            Nil => false,
+            Cons(u, _) with (rest) => match u {
+                buffer(_) => true,
+                _ => rest
+            }
+        }
+    }
+
+    fn gives_words(ways: Ways()) → Bool {
+        match ways {
+            Nil => false,
+            Cons(us, _) with (rest) => Bool::or(has_words(us), rest)
+        }
+    }
+
+    // The routine `name` takes a buffer of words and `rest`, and returns by `ways`.
+    struct Entrance {
+        name: Nat,
+        rest: List<Ty>,
+        ways: Ways()
+    }
+
+    namespace Entrance {
+        fn inside(e: Entrance) → Routine { Routine::mk(e.name, Cons(the_words, e.rest), e.ways) }
+
+        fn params(e: Entrance) → List<Ty> { Cons(the_memory, Cons(a_word, Cons(a_word, e.rest))) }
+
+        // The names of routines are below 2^64.
+        fn outside(e: Entrance) → Routine { Routine::mk(pow(2, 64) + e.name, params(e), ways_out(e.ways)) }
+
+        fn fine(e: Entrance) → Bool { Bool::and(all_plain(e.rest), all_ways(e.ways)) }
+
+        // The buffer comes back on some way. If it doesn't, the routine only reads it.
+        fn changes(e: Entrance) → Bool { gives_words(e.ways) }
+    }
+
+    // # What a call does
+    // The memory with these words from `start` on.
+    fn Space::holding(s: Space, start: u64, xs: List<u64>) → Space { Space { words: put_window(s.words, start.toNat(), xs), linux: s.linux } }
+
+    // The results as the caller gets them.
+    fn values_out(s: Space, start: u64, us: List<Ty>) → Vals(us) → Vals(way_out(us)) {
+        match us {
+            Nil => |v| v,
+            Cons(u, _) with (rest) => match u {
+                buffer(w) => match w {
+                    w64 => |v| (Space::holding(s, start, v.fst), ()),
+                    // This doesn't happen.
+                    _ => |_| (s, ())
+                },
+                word(_) => |v| (v.fst, rest(v.snd)),
+                bit => |v| (v.fst, rest(v.snd)),
+                thing(_) => |v| (v.fst, rest(v.snd)),
+                owning(_) => |v| (v.fst, rest(v.snd)),
+                lanes(_, _) => |v| (v.fst, rest(v.snd))
+            }
+        }
+    }
+
+    fn left_out(s: Space, start: u64, ways: Ways()) → Left(ways) → Left(ways_out(ways)) {
+        match ways {
+            Nil => |x| x,
+            Cons(us, rest_) with (rest) => |x: Or<Vals(us), Left(rest_)>| match x {
+                Inl(v) => Inl(values_out(s, start, us)(v)),
+                Inr(y) => Inr(rest(y))
+            }
+        }
+    }
+
+    // A buffer among these has `n` words.
+    fn as_long(n: Nat, us: List<Ty>) → Vals(us) → Sort {
+        match us {
+            Nil => |_| Unit,
+            Cons(u, _) with (rest) => match u {
+                buffer(_) => |v| Pair<len(v.fst) == n, rest(v.snd)>,
+                _ => |v| rest(v.snd)
+            }
+        }
+    }
+
+    fn left_as_long(n: Nat, ways: Ways()) → Left(ways) → Sort {
+        match ways {
+            Nil => |_| Unit,
+            Cons(us, rest_) with (rest) => |x: Or<Vals(us), Left(rest_)>| match x {
+                Inl(v) => as_long(n, us)(v),
+                Inr(y) => rest(y)
+            }
+        }
+    }
+
+    // The part is there, the routine returns `r` for it, and the caller gets `x`.
+    struct ThroughAs(D: Does(), e: Entrance, v: Vals(Entrance::params(e)), x: Left(ways_out(e.ways)), r: Left(e.ways)) {
+        there: Space::Has(v.fst, v.snd.fst, v.snd.snd.fst),
+        runs: D(Entrance::inside(e), (Space::part(v.fst, v.snd.fst, v.snd.snd.fst), v.snd.snd.snd), r),
+        long: left_as_long((v.snd.snd.fst: u64).toNat(), e.ways)(r),
+        is_: left_out(v.fst, v.snd.fst, e.ways)(r) == x
+    }
+
+    fn Through(D: Does(), e: Entrance) → Vals(Entrance::params(e)) → Left(ways_out(e.ways)) → Sort { |v, x| Exists<Left(e.ways)>(|r| ThroughAs(D, e, v, x, r)) }
+
+    // # Which routine it is
+    // What `f` leads to, if it is called with the memory, a place there, and a number of words.
+    fn entrance_as(name: Nat, params: List<Ty>, ways: Ways()) → Option<Entrance> {
+        match params {
+            Cons(t, Cons(u, Cons(v, rest))) => match t {
+                thing(k) => {
+                    let e = Entrance::mk(sub(name, pow(2, 64)), rest, ways_in(ways));
+                    match Entrance::fine(e) {
+                        true => Some(e),
+                        false => None
+                    }
+                },
+                _ => None
+            },
+            _ => None
+        }
+    }
+
+    fn entrance_of(f: Routine) → Option<Entrance> { entrance_as(f.name, f.params, f.ways) }
+
+    fn moved_through(D: Does(), e: Entrance, b: List<Ty>, w: Ways(), p: Option<Entrance::params(e) == b>, q: Option<ways_out(e.ways) == w>) → Vals(b) → Left(w) → Sort {
+        match p {
+            None => |_, _| Empty,
+            Some(p) => match q {
+                None => |_, _| Empty,
+                Some(q) => J(|w: Ways(), _: ways_out(e.ways) == w| Vals(b) → Left(w) → Sort, J(|a: List<Ty>, _: Entrance::params(e) == a| Vals(a) → Left(ways_out(e.ways)) → Sort, Through(D, e), p), q)
+            }
+        }
+    }
+
+    fn opens_as(D: Does(), o: Option<Entrance>, f: Routine) → Vals(f.params) → Left(f.ways) → Sort {
+        match o {
+            None => |_, _| Empty,
+            Some(e) => moved_through(D, e, f.params, f.ways, same_all(same_ty, Entrance::params(e))(f.params), same_all(same_all(same_ty), ways_out(e.ways))(f.ways))
+        }
+    }
+
+    // A call of `f` with `v` gives `x`, since it is an entrance.
+    fn Opens(D: Does(), f: Routine, v: Vals(f.params), x: Left(f.ways)) → Sort { opens_as(D, entrance_of(f), f)(v)(x) }
+
+    // What holds of each entrance holds of a routine that is one.
+    theorem opens_each.[u](D: Does(), P: (f: Routine) → Vals(f.params) → Left(f.ways) → Sort(u), each: (e: Entrance) → (name: Nat) → entrance_of(Routine::mk(name, Entrance::params(e), ways_out(e.ways))) == Some(e) → (v: Vals(Entrance::params(e))) → (x: Left(ways_out(e.ways))) → Through(D, e)(v)(x) → P(Routine::mk(name, Entrance::params(e), ways_out(e.ways)))(v)(x), f: Routine): (v: Vals(f.params)) → (x: Left(f.ways)) → Opens(D, f, v, x) → P(f)(v)(x) {
+        match f {
+            Routine::mk(name, b, w) => {
+                have by_types: (e: Entrance) → (p: Option<Entrance::params(e) == b>) → (q: Option<ways_out(e.ways) == w>) → entrance_as(name, b, w) == Some(e) → (v: Vals(b)) → (x: Left(w)) → moved_through(D, e, b, w, p, q)(v)(x) → P(Routine::mk(name, b, w))(v)(x) := |e, p, q| match p {
+                    None => |_, _, _, no| false_elim(no),
+                    Some(p) => match q {
+                        None => |_, _, _, no| false_elim(no),
+                        Some(q) => J(|b: List<Ty>, p: Entrance::params(e) == b| entrance_as(name, b, w) == Some(e) → (v: Vals(b)) → (x: Left(w)) → moved_through(D, e, b, w, Some(p), Some(q))(v)(x) → P(Routine::mk(name, b, w))(v)(x), J(|w: Ways(), q: ways_out(e.ways) == w| entrance_as(name, Entrance::params(e), w) == Some(e) → (v: Vals(Entrance::params(e))) → (x: Left(w)) → moved_through(D, e, Entrance::params(e), w, Some(Refl()), Some(q))(v)(x) → P(Routine::mk(name, Entrance::params(e), w))(v)(x), each(e, name), q), p)
+                    }
+                };
+                have by_name: (o: Option<Entrance>) → entrance_as(name, b, w) == o → (v: Vals(b)) → (x: Left(w)) → opens_as(D, o, Routine::mk(name, b, w))(v)(x) → P(Routine::mk(name, b, w))(v)(x) := |o| match o {
+                    None => |_, _, _, no| false_elim(no),
+                    Some(e) => by_types(e, _, _)
+                };
+                by_name(_, Refl())
+            }
+        }
+    }
+}

@@ -1,0 +1,218 @@
+// Kinds of natural numbers: ℕ, and the words `u8` to `u64`.
+//
+// A program that counts can be written for all of them at once:
+//
+//     fn middle<N: Natural>(lo, hi: N) → N { lo + (hi - lo) / 2 }
+//
+// On `u64` this is an addition, a subtraction and a shift, the same machine code as if it were
+// written for `u64`. On ℕ nothing is ever too large, so there one can say how a cost grows.
+//
+// How do they differ? Words wrap around: in `u8`, 200 + 100 is 44, the remainder by 256. ℕ
+// doesn't. But the remainder by 0 is the number itself, `n % 0 = n`. So let `limit` be 256 for
+// `u8`, and 0 for ℕ. Then one law says what a sum is, in every kind:
+//
+//     (x + y).toNat() = (x.toNat() + y.toNat()) % N.limit
+//
+// Nobody wants to compute with remainders in a proof. `omega` knows that a sum is the ordinary
+// one if it is at most some number of the same kind, or if it `Fits`. That is enough for
+// `middle`, since the result is at most `hi`.
+import self::nat;
+import self::facts;
+import self::operators;
+import std::core;
+
+class Natural<N: Type> extends Operator::Add<N>, Operator::Sub<N>, Operator::Mul<N>, Operator::Div<N>, Operator::Rem<N>: Sort(1) {
+    toNat: N → ℕ,
+    of as 2: ℕ → N,
+    // The first number that is too large, or 0 if none is.
+    limit: ℕ,
+    // With a single bit, 2 would be 0 and nothing could be halved.
+    small: limit = 0 ∨ 256 <= limit,
+    of_toNat: ∀ x: N, of(toNat(x)) = x,
+    toNat_of: ∀ n: ℕ, toNat(of(n)) = n % limit,
+    toNat_add: ∀ x, y: N, toNat(x + y) = (toNat(x) + toNat(y)) % limit,
+    toNat_mul: ∀ x, y: N, toNat(x * y) = (toNat(x) * toNat(y)) % limit,
+    toNat_sub: ∀ x, y: N, toNat(y) <= toNat(x) → toNat(x - y) = toNat(x) - toNat(y),
+    toNat_div: ∀ x, y: N, 0 < toNat(y) → toNat(x / y) = toNat(x) / toNat(y),
+    toNat_rem: ∀ x, y: N, toNat(x % y) = toNat(x) % toNat(y),
+    // Whether this kind has the number `n`.
+    Fits: ℕ → Sort,
+    fits_is: ∀ n: ℕ, Fits(n) ↔ limit = 0 ∨ n < limit,
+}
+
+// `Fits<u64>(n)` is `n < 2 ^ 64`, and `Fits<ℕ>(n)` always holds.
+fn Fits<N: Natural>(n: ℕ) → Sort { N.Fits(n) }
+
+// The first number that is too large: the limit, and without one a number above `n`. It is only for `omega`, which can
+// show that `n` is below something, and not that one of two claims holds.
+fn Natural::too_large(limit, n: ℕ) → ℕ {
+    match limit {
+        0 => Succ(n),
+        _ + 1 => limit,
+    }
+}
+
+namespace Natural<N: Natural> {
+    // Numbers are compared as numbers in ℕ, and `xs[i]` is the element at that place.
+    instance Operator::Order<N> {
+        lt := λ x y => x.toNat() < y.toNat(),
+        le := λ x y => x.toNat() <= y.toNat()
+    }
+
+    instance Operator::Position<N> { position := λ x => x.toNat() }
+
+    // ## What `omega` knows
+    theorem small_known: N.limit = 0 ∨ 256 <= N.limit { N.small }
+
+    theorem too_large_known(limit, n: ℕ): (limit = 0 ∧ Natural::too_large(limit, n) = n + 1) ∨ (0 < limit ∧ Natural::too_large(limit, n) = limit) {
+        match limit {
+            0 => Inl(⟨Refl(), by omega⟩),
+            _ + 1 => Inr(⟨by omega, Refl()⟩),
+        }
+    }
+
+    theorem fits_if(n: ℕ, h: n < Natural::too_large(N.limit, n)): N.Fits(n) {
+        (N.fits_is(n)).mpr(match too_large_known(N.limit, n) {
+            Inl(none) => Inl(none.left),
+            Inr(some) => Inr(by omega),
+        })
+    }
+
+    theorem fits_known(n: ℕ, h: N.Fits(n)): N.limit = 0 ∨ n < N.limit { (N.fits_is(n)).mp(h) }
+
+    // What a remainder by the limit is.
+    theorem unwrapped(n: ℕ): n % N.limit = n ∨ (0 < N.limit ∧ N.limit <= n) {
+        match lt_or_ge(0, N.limit) {
+            Inr(none) => {
+                have zero: N.limit = 0 := by omega;
+                rw(zero);
+                Inl(mod_zero(n))
+            },
+            Inl(pos) => match lt_or_ge(n, N.limit) {
+                Inl(low) => Inl(mod_of_lt(n, N.limit, low)),
+                Inr(high) => Inr(⟨pos, high⟩),
+            },
+        }
+    }
+
+    theorem of_known(n: ℕ): (N.of(n)).toNat() = n ∨ (0 < N.limit ∧ N.limit <= n) {
+        rw(N.toNat_of(n));
+        N.unwrapped(n)
+    }
+
+    theorem limit_known(x: N): N.limit = 0 ∨ x.toNat() < N.limit {
+        match lt_or_ge(0, N.limit) {
+            Inr(none) => Inl(by omega),
+            Inl(pos) => {
+                have low: (N.of(x.toNat())).toNat() < N.limit := {
+                    rw(N.toNat_of(x.toNat()));
+                    mod_lt(_, _, pos)
+                };
+                rw(N.of_toNat(x)) in low;
+                Inr(low)
+            },
+        }
+    }
+
+    theorem add_known(x, y: N): (x + y).toNat() = x.toNat() + y.toNat() ∨ (0 < N.limit ∧ N.limit <= x.toNat() + y.toNat()) {
+        rw(N.toNat_add(x, y));
+        N.unwrapped(_)
+    }
+
+    theorem sub_known(x, y: N): (x - y).toNat() + y.toNat() = x.toNat() ∨ x.toNat() < y.toNat() {
+        match lt_or_ge(x.toNat(), y.toNat()) {
+            Inl(low) => Inr(low),
+            Inr(high) => {
+                have less := N.toNat_sub(x, y, high);
+                Inl(by omega)
+            },
+        }
+    }
+
+    theorem same({ x, y: N }, h: x.toNat() = y.toNat()): x = y { N.of_toNat(x).symm.trans(cong_fn(N.of, h).trans(N.of_toNat(y))) }
+
+    // A product and a quotient with a number that is written in the program, such as `x / 2`.
+    theorem scaled_known(x: N, k: ℕ): (N.of(k) * x).toNat() = k * x.toNat() ∨ (0 < N.limit ∧ (N.limit <= k ∨ N.limit <= k * x.toNat())) {
+        match N.of_known(k) {
+            Inr(high) => Inr(⟨high.left, Inl(high.right)⟩),
+            Inl(is) => {
+                rw(N.toNat_mul(N.of(k), x), is);
+                match N.unwrapped(k * x.toNat()) {
+                    Inl(whole) => Inl(whole),
+                    Inr(high) => Inr(⟨high.left, Inr(high.right)⟩),
+                }
+            },
+        }
+    }
+
+    theorem quotient_known(x: N, k: ℕ): k = 0 ∨ (0 < N.limit ∧ N.limit <= k) ∨ ((x / N.of(k)).toNat() * k <= x.toNat() ∧ x.toNat() < (x / N.of(k)).toNat() * k + k) {
+        match lt_or_ge(0, k) {
+            Inr(none) => Inl(by omega),
+            Inl(pos) => match N.of_known(k) {
+                Inr(high) => Inr(Inl(high)),
+                Inl(is) => {
+                    rw(N.toNat_div(x, N.of(k), by omega), is);
+                    have whole := div_mul_add_mod(x.toNat(), k);
+                    have rest := mod_lt(x.toNat(), k, pos);
+                    Inr(Inr(⟨by omega, by omega⟩))
+                },
+            },
+        }
+    }
+
+    theorem remainder_known(x: N, k: ℕ): k = 0 ∨ (0 < N.limit ∧ N.limit <= k) ∨ ((x % N.of(k)).toNat() < k ∧ (x % N.of(k)).toNat() <= x.toNat()) {
+        match lt_or_ge(0, k) {
+            Inr(none) => Inl(by omega),
+            Inl(pos) => match N.of_known(k) {
+                Inr(high) => Inr(Inl(high)),
+                Inl(is) => {
+                    rw(N.toNat_rem(x, N.of(k)), is);
+                    Inr(Inr(⟨mod_lt(_, _, pos), mod_le(_, _)⟩))
+                },
+            },
+        }
+    }
+}
+
+register omega Natural::too_large_known;
+
+register omega Natural::fits_known;
+
+register omega Natural::fits_if;
+
+register omega Natural::small_known;
+
+register omega Natural::limit_known;
+
+register omega Natural::of_known;
+
+register omega Natural::add_known;
+
+register omega Natural::sub_known;
+
+register omega Natural::scaled_known;
+
+register omega Natural::quotient_known;
+
+register omega Natural::remainder_known;
+
+instance Natural<ℕ> {
+    add := λ x y => x + y,
+    sub := λ x y => x - y,
+    mul := λ x y => x * y,
+    div := λ x y => x / y,
+    rem := λ x y => x % y,
+    toNat := λ x => x,
+    of := λ n => n,
+    limit := 0,
+    small := Inl(Refl()),
+    of_toNat := λ _ => Refl(),
+    toNat_of := λ n => mod_zero(n).symm,
+    toNat_add := λ x y => mod_zero(x + y).symm,
+    toNat_mul := λ x y => mod_zero(x * y).symm,
+    toNat_sub := λ _ _ _ => Refl(),
+    toNat_div := λ _ _ _ => Refl(),
+    toNat_rem := λ _ _ => Refl(),
+    Fits := λ _ => Unit,
+    fits_is := λ _ => ⟨λ _ => Inl(Refl()), λ _ => ()⟩,
+}

@@ -24,7 +24,7 @@ theorem tactic_same_refl<A>(t: Tac<A>): TacSame(t, t) {
 
 theorem same_bind<A, B>(t, u: Tac<A>, f, g: A → Tac<B>, next: (a: A) → TacSame(f(a), g(a))): TacSame(t, u) → TacSame(bind(t, f), bind(u, g)) {
     match t generalizing (u) {
-        Pure(a) => |h: u == Pure(a)| J(|x: Tac<A>, e: Pure(a) == x| TacSame(f(a), bind(x, g)), next(a), sym(u, Pure(a), h)),
+        Pure(a) => |h: u == Pure(a)| J(|x: Tac<A>, e: Pure(a) == x| TacSame(f(a), bind(x, g)), next(a), h.symm),
         Ask(r, k) with (ih) => |p: TacSame(Ask<A>(r, k), u)| SameAsk::mk<B>(|x: Resp(r)| bind(p.next(x), g), cong(|v: Tac<A>| bind(v, g), u, Ask<A>(r, p.next), p.at), |x: Resp(r)| ih(x, p.next(x), p.sub(x))),
     }
 }
@@ -77,11 +77,11 @@ fn TacIff<P, Q>() → Sort { Iff<P, Q> }
 
 theorem reply_iff(r: Req, allow: (q: Req) → Resp(q) → Sort, p, q: Resp(r) → Sort, sub: (x: Resp(r)) → TacIff<p(x), q(x)>): TacIff<Reply(r, allow, p), Reply(r, allow, q)> { Iff::mk::<Reply(r, allow, p), Reply(r, allow, q)>(|d: Reply(r, allow, p)| Reply::mk(d.witness, d.ok, sub(d.witness).mp(d.sub)), |d: Reply(r, allow, q)| Reply::mk(d.witness, d.ok, sub(d.witness).mpr(d.sub))) }
 
-theorem move_iff<A>(p: A → Sort, x, y, z: A, eq: z == y, h: TacIff<p(x), p(y)>): TacIff<p(x), p(z)> { J(|w: A, e: y == w| TacIff<p(x), p(w)>, h, sym(z, y, eq)) }
+theorem move_iff<A>(p: A → Sort, x, y, z: A, eq: z == y, h: TacIff<p(x), p(y)>): TacIff<p(x), p(z)> { J(|w: A, e: y == w| TacIff<p(x), p(w)>, h, eq.symm) }
 
 theorem same_under<A>(t, u: Tac<A>, allow: (q: Req) → Resp(q) → Sort, a: A): TacSame(t, u) → TacIff<Under(t, allow, a), Under(u, allow, a)> {
     match t generalizing (u) {
-        Pure(x) => |h: u == Pure(x)| J(|v: Tac<A>, e: Pure(x) == v| TacIff<Under(Pure(x), allow, a), Under(v, allow, a)>, ⟨λ(p: a == x) => p, λ(p: a == x) => p⟩, sym(u, Pure(x), h)),
+        Pure(x) => |h: u == Pure(x)| J(|v: Tac<A>, e: Pure(x) == v| TacIff<Under(Pure(x), allow, a), Under(v, allow, a)>, ⟨λ(p: a == x) => p, λ(p: a == x) => p⟩, h.symm),
         Ask(r, k) with (ih) => |p: TacSame(Ask<A>(r, k), u)| {
             let l := Ask<A>(r, k);
             let v := Ask<A>(r, p.next);

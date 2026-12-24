@@ -20,7 +20,7 @@ namespace Footprint {
 
     theorem apart_of_valid(f, g: Footprint, h: Valid(join(f, g)), x: Nat, hf: span_set_has(f.spans, x) == true, hg: span_set_has(g.spans, x) == true): Empty {
         let clear := Bool::or_false_parts(either(f.clash(x), g.clash(x)), both(span_set_has(f.spans, x), span_set_has(g.spans, x)), h(x));
-        impossible_tf(chain(flip(cong_args(both, hf, hg)), clear.right))
+        impossible_tf(cong_args(both, hf, hg).symm.trans(clear.right))
     }
 
     theorem frame_valid(t: SpanSet, P: Footprint → Sort, r: Footprint, ok: Valid(r), h: Sep<Footprint>(Same, join, |f: Footprint| Same(f, own(t)), P, r)): Valid(join(own(t), h.right)) {
@@ -28,7 +28,7 @@ namespace Footprint {
             let e := h.holds_l(x);
             let clashes := cong(|b: Bool| either(b, h.right.clash(x)), h.left.clash(x), false, e.left);
             let overlap := cong(|b: Bool| both(b, span_set_has(h.right.spans, x)), span_set_has(h.left.spans, x), span_set_has(t, x), e.right);
-            chain(flip(cong_args(either, clashes, overlap)), chain(h.parts(x).left, ok(x)))
+            Eq::trans(cong_args(either, clashes, overlap), h.parts(x).left.trans(ok(x)))
         }
     }
 }
@@ -45,7 +45,7 @@ namespace Footprint {
 
     theorem store_outside<A, C>(space: Space<A>, top: Nat, nb: Numbering<A>(space, top), m: Memory<A, C>, sp: m.space == space, a: A, { k: Nat }, cs: [C; k], fits: nb.number(a) + k <= top, x: A, out: ¬(span_has(Span::mk(nb.number(a), k), nb.number(x)) == true)): Memory::get(Memory::set_span(m, a, cs), x) == Memory::get(m, x) {
         let away := Numbering::outside(space, top, nb, a, k, fits, x, out);
-        Memory::get_set_span_outside(m, a, cs, x, J(|s: Space<A>, e: space == s| Pi(|p: Nat| p < k → s.same(s.offset(a, p), x) == false), away, flip(sp)))
+        Memory::get_set_span_outside(m, a, cs, x, J(|s: Space<A>, e: space == s| Pi(|p: Nat| p < k → s.same(s.offset(a, p), x) == false), away, sp.symm))
     }
 
     theorem store_agrees<A, C>(space: Space<A>, top: Nat, nb: Numbering<A>(space, top), m: Memory<A, C>, sp: m.space == space, a: A, { k: Nat }, cs: [C; k], fits: nb.number(a) + k <= top, s: SpanSet, apart: Pi(|y: Nat| span_has(Span::mk(nb.number(a), k), y) == true → span_set_has(s, y) == true → Empty)): AgreesOn<A, C>(space, top, nb, s, m, Memory::set_span(m, a, cs)) { AgreesOn::mk(Refl(), Refl(), λ x hx => store_outside(space, top, nb, m, sp, a, cs, fits, x, λ hin => apart(nb.number(x), hin, hx))) }

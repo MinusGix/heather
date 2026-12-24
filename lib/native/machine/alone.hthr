@@ -89,8 +89,8 @@ namespace Native {
     theorem serves_alone(own: Rights, o: Layout, below: Nat, base, at_: Linear, g: Routine, vs: Vals(g.params), r: Left(g.ways), never: o.asks = false, h: Serves(own, o, below, base, at_, g, vs, r)): Serves_alone(own, o, below, base, at_, g, vs, r) {
         λ f slots enough A has to regs x a given => {
             let q := quiet(f);
-            let B: Areas(own, q, changing((o.sums(g)).wrote)) := Areas::mk(A.at_, A.apart, A.reads, A.writes, A.constants, A.few, A.full, A.fixed);
-            let run := h(q, λ yes => impossible_ft(chain(flip(never), yes)), slots, enough, B, HasConstants::mk(has.same_, has.home), to, regs, nobody, x, Arrived::mk(a.at_, a.sp, a.row, a.regs, a.kept, a.to_low, a.back, a.stocked, a.up), given);
+            let B: Areas(own, q, changing((o.sums(g)).wrote)) := Areas::mk(A.at_, A.apart, A.reads, A.writes, A.constants, A.few, A.full, A.fixed, A.clear);
+            let run := h(q, λ yes => impossible_ft(Eq::trans(never, yes)), slots, enough, B, HasConstants::mk(has.same_, has.home), to, regs, nobody, x, Arrived::mk(a.at_, a.sp, a.row, a.regs, a.kept, a.to_low, a.back, a.stocked, a.up), given);
             Eventually::weaken(Walk::silent(Refl(), run), λ w found => match found {
                 ⟨t, there⟩ => match there.snd {
                     ⟨l, c⟩ => ⟨l, t, Came::mk(Home::mk(c.home.rip, c.home.sp, c.home.regs, c.home.slots, c.home.mem, c.home.kept, c.home.row, c.home.up), c.who_, c.told_, c.results, c.way_, c.kept, OnlyMay::mk(c.mem.bytes, c.mem.things, c.mem.others))⟩

@@ -16,11 +16,11 @@ namespace BitVec {
 
     theorem rotl_eq_rotr(n: Nat, x: BitVec(n), count: Nat, fits: count <= n): x.rotl(count) == x.rotr(rotation_rest(n, count)) {
         let r = rotation_rest(n, count);
-        J(|c: Nat, e: count == c| x.rotl(count) == x.shift_right(r).bor(x.shift_left(c)), bor_comm(x.shift_left(count), x.shift_right(r)), sym(rotation_rest(n, r), count, sub_sub_self(n, count, fits)))
+        J(|c: Nat, e: count == c| x.rotl(count) == x.shift_right(r).bor(x.shift_left(c)), bor_comm(x.shift_left(count), x.shift_right(r)), sub_sub_self(n, count, fits).symm)
     }
 
     theorem rotr_eq_rotl(n: Nat, x: BitVec(n), count: Nat, fits: count <= n): x.rotr(count) == x.rotl(rotation_rest(n, count)) {
         let r = rotation_rest(n, count);
-        J(|c: Nat, e: count == c| x.rotr(count) == x.shift_left(r).bor(x.shift_right(c)), bor_comm(x.shift_right(count), x.shift_left(r)), sym(rotation_rest(n, r), count, sub_sub_self(n, count, fits)))
+        J(|c: Nat, e: count == c| x.rotr(count) == x.shift_left(r).bor(x.shift_right(c)), bor_comm(x.shift_right(count), x.shift_left(r)), sub_sub_self(n, count, fits).symm)
     }
 }

@@ -2,6 +2,10 @@
 # result, and any branch that someone starts it on by hand. scripts/sentinel is
 # the other check of master (docs/infrastructure/testing-architecture-design.md).
 # The file has its name from the web page that it built until December 2026.
+#
+# It does what `scripts/test` does, on several machines at once. `library` checks
+# all of lib/ from nothing. The others build their tests in the meantime, and
+# take over the modules that it has checked. `result` has the counts of all.
 name: Heather checks
 
 on:
@@ -18,19 +22,98 @@ concurrency:
   group: checks-${{ github.ref }}
   cancel-in-progress: false
 
+permissions:
+  contents: read
+  actions: read
+
 jobs:
-  workspace:
+  library:
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
-      - name: Toolchain
+      - uses: ./.github/actions/toolchain
+      - run: scripts/test --library
+      - run: tar --zstd -cf k1-cache.tar.zst -C target k1-cache
+      - uses: actions/upload-artifact@v4
+        with:
+          name: k1-cache
+          path: k1-cache.tar.zst
+          compression-level: 0
+          retention-days: 1
+
+  # A new lint of a new Rust fails the run, and `scripts/test --lints` finds it
+  # on any machine.
+  lints:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/toolchain
+      - run: scripts/test --lints
+
+  tests:
+    name: ${{ matrix.part }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        # What is in each part: PARTS in scripts/run-test-binaries.
+        part: [small-kernel, programs, race, cli, rest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/toolchain
+      # How long each file took and how much memory, so that two run at once.
+      - uses: actions/cache/restore@v4
+        with:
+          path: target/test-times.json
+          key: test-times-${{ matrix.part }}-${{ github.run_id }}
+          restore-keys: test-times-${{ matrix.part }}-
+      - name: Build
+        run: scripts/run-test-binaries --part ${{ matrix.part }} --build
+      - name: Take over the checked modules
+        if: matrix.part != 'rest'
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          sudo apt-get update -q
-          sudo apt-get install -yq mold
-          rustup toolchain install stable --profile minimal --component clippy
-          rustup default stable
-      # Clippy is part of it. A new lint of a new Rust fails the run, but only
-      # after the tests, and `scripts/test --lints` finds it on any machine.
-      - name: Tests and lints
-        run: scripts/test
+          until gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name k1-cache 2> /dev/null; do
+            library=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs" \
+              --jq '.jobs[] | select(.name == "library") | .conclusion // "running"' || echo unknown)
+            case $library in
+              running | success | unknown) sleep 15 ;;
+              *) echo "lib/ doesn't check, so these tests can't run: see the job \`library\`"; exit 1 ;;
+            esac
+          done
+          mkdir -p target
+          tar --zstd -xf k1-cache.tar.zst -C target
+      - name: Tests
+        run: scripts/test --part ${{ matrix.part }}
+      - uses: actions/cache/save@v4
+        if: success()
+        with:
+          path: target/test-times.json
+          key: test-times-${{ matrix.part }}-${{ github.run_id }}
+
+  result:
+    needs: [library, lints, tests]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: What failed, and the counts of all parts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          jobs=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs" \
+            --jq '.jobs[] | select(.name != "result") | "\(.id) \(.conclusion) \(.name)"')
+          while read -r id conclusion name; do
+            echo "$name: $conclusion"
+            # `gh api` prints no text that has colours in it.
+            curl -sSfL --retry 3 -H "Authorization: Bearer $GH_TOKEN" "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/jobs/$id/logs" |
+              sed 's/^[^ ]* //' > "$id.log" || echo "$name: no log"
+            grep -E '^(test .* \.\.\. FAILED|\[done .*(FAIL|INCOMPLETE)|== (stopped at|lints: FAILED|suite: INCOMPLETE).*)' "$id.log" || true
+          done <<< "$jobs"
+          cat ./*.log | awk '/^== suite: [0-9]+ passed/ { parts++; passed += $3; failed += $5; ignored += $7 }
+            END { printf "== suite: %d passed, %d failed, %d ignored, in %d parts of 5 ==\n", passed, failed, ignored, parts; exit parts != 5 }'
+          if grep -qvE '^[0-9]+ success ' <<< "$jobs"; then exit 1; fi

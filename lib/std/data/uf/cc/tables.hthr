@@ -22,12 +22,12 @@ namespace CCTables {
         let read := λ(o: Option<DataNatMap<ℕ>>) => nat_map_get(Option::unwrap_or(o, MEmpty), q);
         if one: k = l {
             rw(one);
-            trans(_, _, _, cong(read, _, _, nat_map_get_set_same(t.signatures, l, row)), nat_map_get_set_other(cc_sig_row(t, l), r, id, q, λ e => other(⟨one, sym(_, _, e)⟩)))
-        } else { cong(read, _, _, nat_map_get_set_other(t.signatures, l, row, k, λ e => one(sym(_, _, e)))) }
+            cong(read, _, _, nat_map_get_set_same(t.signatures, l, row)).trans(nat_map_get_set_other(cc_sig_row(t, l), r, id, q, λ e => other(⟨one, e⟩)))
+        } else { cong(read, _, _, nat_map_get_set_other(t.signatures, l, row, k, λ e => one(e))) }
     }
 
     theorem row_moved_other(m: DataNatMap<List<ℕ>>, { loser, winner, i: ℕ }, not_l: ¬(i = loser), not_w: ¬(i = winner)): cc_row(cc_move_rows(m, loser, winner), i) = cc_row(m, i) {
-        cong(λ(o: Option<List<ℕ>>) => Option::unwrap_or(o, Nil), _, _, trans(_, _, _, nat_map_get_set_other(nat_map_set(m, loser, Nil), winner, _, i, λ e => not_w(sym(_, _, e))), nat_map_get_set_other(m, loser, Nil, i, λ e => not_l(sym(_, _, e)))))
+        cong(λ(o: Option<List<ℕ>>) => Option::unwrap_or(o, Nil), _, _, nat_map_get_set_other(nat_map_set(m, loser, Nil), winner, _, i, λ e => not_w(e)).trans(nat_map_get_set_other(m, loser, Nil, i, λ e => not_l(e))))
     }
 }
 
@@ -43,9 +43,9 @@ struct Moved(n: ℕ, old, new: ℕ → ℕ, loser, winner: ℕ) {
 }
 
 namespace Moved {
-    theorem other({ n: ℕ }, { old, new: ℕ → ℕ }, { loser, winner: ℕ }, m: Moved(n, old, new, loser, winner), { i: ℕ }, in_i: i < n, not: ¬(old(i) = loser)): new(i) = old(i) { trans(_, _, _, m.now(i, in_i), Condition::skipped(not)) }
+    theorem other({ n: ℕ }, { old, new: ℕ → ℕ }, { loser, winner: ℕ }, m: Moved(n, old, new, loser, winner), { i: ℕ }, in_i: i < n, not: ¬(old(i) = loser)): new(i) = old(i) { m.now(i, in_i).trans(Condition::skipped(not)) }
 
-    theorem gone({ n: ℕ }, { old, new: ℕ → ℕ }, { loser, winner: ℕ }, m: Moved(n, old, new, loser, winner), { i: ℕ }, in_i: i < n, lost: old(i) = loser): new(i) = winner { trans(_, _, _, m.now(i, in_i), Condition::taken(lost)) }
+    theorem gone({ n: ℕ }, { old, new: ℕ → ℕ }, { loser, winner: ℕ }, m: Moved(n, old, new, loser, winner), { i: ℕ }, in_i: i < n, lost: old(i) = loser): new(i) = winner { m.now(i, in_i).trans(Condition::taken(lost)) }
 
     // What was together stays together.
     theorem keeps({ n: ℕ }, { old, new: ℕ → ℕ }, { loser, winner: ℕ }, m: Moved(n, old, new, loser, winner), { i, j: ℕ }, in_i: i < n, in_j: j < n, one: old(i) = old(j)): new(i) = new(j) {
@@ -135,10 +135,10 @@ namespace Tabled {
                 let ⟨y, is_y, at_l, at_r⟩ := back(old_l, old_r);
                 let ⟨_, in_f, in_a⟩ := h.inside(j, y, is_y);
                 ⟨y, is_y, {
-                    rw(m.other(in_f, λ e => not_l(trans(_, _, _, sym(_, _, at_l), e))));
+                    rw(m.other(in_f, λ e => not_l(Eq::trans(at_l, e))));
                     at_l
                 }, {
-                    rw(m.other(in_a, λ e => not_r(trans(_, _, _, sym(_, _, at_r), e))));
+                    rw(m.other(in_a, λ e => not_r(Eq::trans(at_r, e))));
                     at_r
                 }⟩
             }⟩
@@ -209,7 +209,7 @@ namespace Tabled {
             }
         });
         more.done(λ y is_y => {
-            have same: x = y := Option::some_inj(_, _, trans(_, _, _, sym(_, _, is_x), is_y));
+            have same: x = y := Option::some_inj(_, _, Eq::trans(is_x, is_y));
             rw(-same);
             Inr(⟨i, here, Refl()⟩)
         })
@@ -259,9 +259,9 @@ namespace UnionFind {
         let root_a := old(a, in_a);
         let root_b := old(b, in_b);
         if stays: w = uf_find(s, a) {
-            Moved::mk(λ e => apart(trans(_, _, _, sym(_, _, stays), sym(_, _, e))), root_b, ⟨in_w, was⟩, λ i in_i => by ground(rest(i, in_i), stays, apart))
+            Moved::mk(λ e => apart(Eq::trans(stays, e.symm)), root_b, ⟨in_w, was⟩, λ i in_i => by ground(rest(i, in_i), stays, apart))
         } else {
-            Moved::mk(λ e => stays(sym(_, _, e)), root_a, ⟨in_w, was⟩, λ i in_i => by ground(rest(i, in_i), one_of, stays, apart))
+            Moved::mk(λ e => stays(e), root_a, ⟨in_w, was⟩, λ i in_i => by ground(rest(i, in_i), one_of, stays, apart))
         }
     }
 }
@@ -411,16 +411,16 @@ namespace Tabled {
         let after := cc_register(t, i, x, find(x.fn_id), find(x.arg));
         have is_x: after.app(i) = Some(x) := nat_map_get_set_same(t.apps, i, x);
         have others: (∀ k: ℕ, ¬(i = k) → after.app(k) = t.app(k)) := λ k ne => nat_map_get_set_other(t.apps, i, x, k, ne);
-        have still: (∀ k: ℕ, ∀ y: CCApp, t.app(k) = Some(y) → after.app(k) = Some(y)) := λ k y is_y => trans(_, _, _, others(k, λ e => {
+        have still: (∀ k: ℕ, ∀ y: CCApp, t.app(k) = Some(y) → after.app(k) = Some(y)) := λ k y is_y => others(k, λ e => {
             rw(-e, new) in is_y;
             Option::none_ne_some(y, is_y, Empty)
-        }), is_y);
+        }).trans(is_y);
         // Each application of now is the new one, or one from before.
         have which: (∀ k: ℕ, ∀ y: CCApp, after.app(k) = Some(y) → (i = k ∧ x = y) ∨ t.app(k) = Some(y)) := λ k y is_y => {
             if one: i = k {
                 rw(-one) in is_y;
-                Inl(⟨one, Option::some_inj(_, _, trans(_, _, _, sym(_, _, is_x), is_y))⟩)
-            } else { Inr(trans(_, _, _, sym(_, _, others(k, one)), is_y)) }
+                Inl(⟨one, Option::some_inj(_, _, Eq::trans(is_x, is_y))⟩)
+            } else { Inr(others(k, one).symm.trans(is_y)) }
         };
         Tabled::mk(λ k y is_y => {
             match which(k, y, is_y) {
@@ -449,7 +449,7 @@ namespace Tabled {
             }⟩
         }, λ k y is_y => {
             match which(k, y, is_y) {
-                Inl(⟨one, _⟩) => Inl(Inl(sym(_, _, one))),
+                Inl(⟨one, _⟩) => Inl(Inl(one.symm)),
                 Inr(was) => match h.settled(k, y, was) {
                     Inl(waits) => Inl(Inr(waits)),
                     Inr(more) => Inr(more),

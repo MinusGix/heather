@@ -118,4 +118,4 @@ theorem drop_length_strict<T>(source: List<T>, n, m: Nat): n < m → m <= len(so
 }
 
 // Two consecutive suffix operations equal one at the summed offset.
-theorem drop_add<T>(source: List<T>, first, second: Nat): drop(source, first + second) == drop(drop(source, first), second) { sym(drop(drop(source, first), second), drop(source, first + second), drop_drop(source, first, second)) }
+theorem drop_add<T>(source: List<T>, first, second: Nat): drop(source, first + second) == drop(drop(source, first), second) { drop_drop(source, first, second) }

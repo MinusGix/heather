@@ -65,7 +65,7 @@ namespace Blind {
             let b = y(o.value, o.view);
             Outcome(value = b.value, view = b.view, needs = append(o.needs, b.needs))
         };
-        |v, f| chain(map_eq(after, _, _, h(v, f)), map_eq(|b: Outcome<β>| Outcome(value = b.value, view = b.view, needs = append((x(v)).needs, b.needs)), _, _, g((x(v)).value, (x(v)).view, f)))
+        |v, f| map_eq(after, _, _, h(v, f)).trans(map_eq(|b: Outcome<β>| Outcome(value = b.value, view = b.view, needs = append((x(v)).needs, b.needs)), _, _, g((x(v)).value, (x(v)).view, f)))
     }
 
     theorem gpr(g: Gpr): Blind<_>(Act::gpr(g)) {
@@ -395,7 +395,7 @@ namespace Again {
                 let b = y(o.value, u', o.view);
                 Outcome(value = b.value, view = b.view, needs = append(o.needs, b.needs))
             };
-            chain(map_eq(after, _, _, h(v, f)), map_eq(|b: Outcome<Unit>| Outcome(value = b.value, view = b.view, needs = append((x(v)).needs, b.needs)), _, _, g((x(v)).value, u, u', (x(v)).view)))
+            map_eq(after, _, _, h(v, f)).trans(map_eq(|b: Outcome<Unit>| Outcome(value = b.value, view = b.view, needs = append((x(v)).needs, b.needs)), _, _, g((x(v)).value, u, u', (x(v)).view)))
         }
     }
 
@@ -599,7 +599,7 @@ theorem Tell::saves_last(t: Tell, h: Tell::leaves(t) == false): Tell::savesFlags
 // An early step does not save the flags, so a later one does.
 theorem Steps::saves_later(t: Tell, rest: List<Step>, h: Tell::leaves(t) == false, saves: Steps::savesFlags(Cons(Step::tell(t), rest)) == true): Steps::savesFlags(rest) == true { eq_subst_r(|b: Bool| (b || Steps::savesFlags(rest)) == true, Tell::saves_last(t, h), saves) }
 
-theorem Steps::saves_last(t: Tell, saves: Steps::savesFlags([Step::tell(t)]) == true): Tell::savesFlags(t) == true { chain(flip(Bool::or_false_r(Tell::savesFlags(t))), saves) }
+theorem Steps::saves_last(t: Tell, saves: Steps::savesFlags([Step::tell(t)]) == true): Tell::savesFlags(t) == true { Eq::trans(Bool::or_false_r(Tell::savesFlags(t)), saves) }
 
 namespace Again {
     theorem bind_told(t: Tell, x: Tell::In(t), rest: Undefined → Act(Unit), look: Tell::looks(t) == false, h: Again(rest)): Again(|u| Act::bind(Act::told(u, t, x), |_| rest(u))) {

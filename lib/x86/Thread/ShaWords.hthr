@@ -34,7 +34,7 @@ namespace Bits {
     theorem piece_low({ n, m: Nat }, hi: Bits(n), lo: Bits(m), s, r, w, j, i: Nat, at: s + w * j = w * i, inside: w * i + w <= m, room: w * j + w <= r): lane(slice(BitVec::append(hi, lo), s, r), w, j) == lane(lo, w, i) {
         BitVec::ext_bit_at(w, _, _, λ b h => {
             let both := BitVec::append(hi, lo);
-            chain(Lanes::lane_bit(slice(both, s, r), w, j, b, h), chain(slice_bit(both, s, r, w * j + b, by omega), chain(cong_fn(bit(both), (by omega: s + (w * j + b) = w * i + b)), chain(append_low(hi, lo, w * i + b, by omega), flip(Lanes::lane_bit(lo, w, i, b, h))))))
+            Lanes::lane_bit(slice(both, s, r), w, j, b, h).trans(slice_bit(both, s, r, w * j + b, by omega).trans(cong_fn(bit(both), (by omega: s + (w * j + b) = w * i + b)).trans(append_low(hi, lo, w * i + b, by omega).trans(Lanes::lane_bit(lo, w, i, b, h).symm))))
         })
     }
 
@@ -42,7 +42,7 @@ namespace Bits {
     theorem piece_high({ n, m: Nat }, hi: Bits(n), lo: Bits(m), s, r, w, j, i: Nat, at: s + w * j = m + w * i, inside: w * i + w <= n, room: w * j + w <= r): lane(slice(BitVec::append(hi, lo), s, r), w, j) == lane(hi, w, i) {
         BitVec::ext_bit_at(w, _, _, λ b h => {
             let both := BitVec::append(hi, lo);
-            chain(Lanes::lane_bit(slice(both, s, r), w, j, b, h), chain(slice_bit(both, s, r, w * j + b, by omega), chain(cong_fn(bit(both), (by omega: s + (w * j + b) = m + (w * i + b))), chain(append_high(hi, lo, w * i + b, by omega, by omega), flip(Lanes::lane_bit(hi, w, i, b, h))))))
+            Lanes::lane_bit(slice(both, s, r), w, j, b, h).trans(slice_bit(both, s, r, w * j + b, by omega).trans(cong_fn(bit(both), (by omega: s + (w * j + b) = m + (w * i + b))).trans(append_high(hi, lo, w * i + b, by omega, by omega).trans(Lanes::lane_bit(hi, w, i, b, h).symm))))
         })
     }
 }
@@ -66,8 +66,8 @@ namespace Four({ w: Nat }) {
         have one: w * 1 = w + w * 0 := mul_succ(w, 0);
         have two: w * 2 = w + w * 1 := mul_succ(w, 1);
         have three: w * 3 = w + w * 2 := mul_succ(w, 2);
-        have all: 4 * w = w + w * 3 := chain(mul_comm(4, w), mul_succ(w, 3));
-        Four(first = chain(Bits::piece_low(high, x, w, 4 * w, w, 0, 1, by omega, by omega, by omega), h.second), second = chain(Bits::piece_low(high, x, w, 4 * w, w, 1, 2, by omega, by omega, by omega), h.third), third = chain(Bits::piece_low(high, x, w, 4 * w, w, 2, 3, by omega, by omega, by omega), h.fourth), fourth = Bits::piece_high(high, x, w, 4 * w, w, 3, 0, by omega, by omega, by omega))
+        have all: 4 * w = w + w * 3 := mul_comm(4, w).trans(mul_succ(w, 3));
+        Four(first = Bits::piece_low(high, x, w, 4 * w, w, 0, 1, by omega, by omega, by omega).trans(h.second), second = Bits::piece_low(high, x, w, 4 * w, w, 1, 2, by omega, by omega, by omega).trans(h.third), third = Bits::piece_low(high, x, w, 4 * w, w, 2, 3, by omega, by omega, by omega).trans(h.fourth), fourth = Bits::piece_high(high, x, w, 4 * w, w, 3, 0, by omega, by omega, by omega))
     }
 
     fn pushed(z: Bits(w), x: Bits(4 * w)) → Bits(4 * w) { Bits::slice(BitVec::append(z, x), w, 4 * w) }
@@ -80,7 +80,7 @@ namespace Four({ w: Nat }) {
     }
 
     theorem zipped(f: Bits(w) → Bits(w) → Bits(w), whole: (4 * w) / w == 4, { x, y: Bits(4 * w) }, { a, b, c, d, e, g, h, i: Bits(w) }, p: Four(w, x, a, b, c, d), q: Four(w, y, e, g, h, i)): Four(w, Lanes::zipLanes(w, f, x, y), f(a, e), f(b, g), f(c, h), f(d, i)) {
-        have at: ∀ j: Nat, j < 4 → ∀ u, v: Bits(w), Bits::lane(x, w, j) == u → Bits::lane(y, w, j) == v → Bits::lane(Lanes::zipLanes(w, f, x, y), w, j) == f(u, v) := λ j less u v e g => chain(Lanes::zip(w, f, x, y, j, by omega), eq_congr(cong_fn(f, e), g));
+        have at: ∀ j: Nat, j < 4 → ∀ u, v: Bits(w), Bits::lane(x, w, j) == u → Bits::lane(y, w, j) == v → Bits::lane(Lanes::zipLanes(w, f, x, y), w, j) == f(u, v) := λ j less u v e g => Lanes::zip(w, f, x, y, j, by omega).trans(eq_congr(cong_fn(f, e), g));
         Four(first = at(0, by omega, _, _, p.first, q.first), second = at(1, by omega, _, _, p.second, q.second), third = at(2, by omega, _, _, p.third, q.third), fourth = at(3, by omega, _, _, p.fourth, q.fourth))
     }
 
@@ -140,8 +140,8 @@ namespace Sha256 {
         let f := λ(x, y: Bits(32)) => x + (Sha::sha256).smallSigma0(y);
         have each: ∀ x, y: Bits(32), f(x, y) == x + small0(y) := λ x y => cong_fn(λ z => x + z, small0_is(y));
         let made := Four::zipped(f, Refl(), Four::of_quad(p), Four::joined(Four::of_quad(p), Four::of_quad(q)));
-        let is := Quad::same(chain(scheduled_is(ScheduleStep::msg1, a, b, k), first_step(32, Sha::sha256, a, b)), Quad::of_four(made));
-        Quad(first = chain(is.first, each(a0, a1)), second = chain(is.second, each(a1, a2)), third = chain(is.third, each(a2, a3)), fourth = chain(is.fourth, each(a3, b0)))
+        let is := Quad::same(scheduled_is(ScheduleStep::msg1, a, b, k).trans(first_step(32, Sha::sha256, a, b)), Quad::of_four(made));
+        Quad(first = is.first.trans(each(a0, a1)), second = is.second.trans(each(a1, a2)), third = is.third.trans(each(a2, a3)), fourth = is.fourth.trans(each(a3, b0)))
     }
 
     theorem msg2({ a, d, k: Bits(128) }, { a0, a1, a2, a3, d0, d1, d2, d3: Bits(32) }, p: Quad(a, a0, a1, a2, a3), q: Quad(d, d0, d1, d2, d3)):
@@ -149,13 +149,13 @@ namespace Sha256 {
     {
         let f := (Sha::sha256).smallSigma1;
         let made := Four::from_two_back(f, Refl(), Four::of_quad(q), Four::of_quad(p));
-        let is := Quad::same(chain(scheduled_is(ScheduleStep::msg2, a, d, k), second_step(32, Sha::sha256, a, d)), Quad::of_four(made));
-        have each: ∀ x, y, z: Bits(32), y == z → x + f(y) == x + small1(z) := λ x y z e => cong_fn(λ y => x + y, chain(small1_is(y), cong_fn(small1, e)));
-        Quad(first = chain(is.first, each(a0, d2, d2, Refl())), second = chain(is.second, each(a1, d3, d3, Refl())), third = chain(is.third, each(a2, _, _, each(a0, d2, d2, Refl()))), fourth = chain(is.fourth, each(a3, _, _, each(a1, d3, d3, Refl()))))
+        let is := Quad::same(scheduled_is(ScheduleStep::msg2, a, d, k).trans(second_step(32, Sha::sha256, a, d)), Quad::of_four(made));
+        have each: ∀ x, y, z: Bits(32), y == z → x + f(y) == x + small1(z) := λ x y z e => cong_fn(λ y => x + y, small1_is(y).trans(cong_fn(small1, e)));
+        Quad(first = is.first.trans(each(a0, d2, d2, Refl())), second = is.second.trans(each(a1, d3, d3, Refl())), third = is.third.trans(each(a2, _, _, each(a0, d2, d2, Refl()))), fourth = is.fourth.trans(each(a3, _, _, each(a1, d3, d3, Refl()))))
     }
 
     theorem palignr({ high, low: Bits(128) }, { a, b, c, d, e, f, g, h: Bits(32) }, p: Quad(low, a, b, c, d), q: Quad(high, e, f, g, h)): Quad(one_down(high, low), b, c, d, e) {
-        have made: one_down(high, low) == Shuffle::alignRight(32, high, low) := chain(Operands::applied_is(λ n _ => Lanes::zipLanes(Lanes::blockBits(n), Shuffle::alignRight(8 * Bits::toNat(bv(4, 8)))), high, high, low), Lanes::one_block(Shuffle::alignRight(32), high, low));
+        have made: one_down(high, low) == Shuffle::alignRight(32, high, low) := Operands::applied_is(λ n _ => Lanes::zipLanes(Lanes::blockBits(n), Shuffle::alignRight(8 * Bits::toNat(bv(4, 8)))), high, high, low).trans(Lanes::one_block(Shuffle::alignRight(32), high, low));
         Quad::same(made, Quad::of_four(Four::joined(Four::of_quad(p), Four::of_quad(q))))
     }
 

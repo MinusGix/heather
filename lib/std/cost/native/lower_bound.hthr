@@ -1,0 +1,66 @@
+// The one binary search (../lower_bound.hthr) on machine words.
+//
+// `place_of` is `lower_bound` with `N = u64`, for a list of `u32`. The compiler reads it like any
+// other function, and nothing is left of `N` or of the operation that was lent: what comes out
+// are the 18 instructions that it makes of the search written for these types
+// (`lower_bound` in lib/native/examples/buffers.hthr), with the same bound on the time.
+import self::bill;
+import self::examples;
+import self::function;
+import self::time;
+import std::cost::binary_search;
+import std::cost::log2;
+import std::cost::lower_bound::{ Between, lower_bound, lower_bound_finds };
+import std::cost::operation;
+import std::core;
+import std::data::bitvec::natural;
+import std::data::list::list;
+import std::num;
+import std::num::natural;
+import std::word;
+import native::code;
+import native::forms;
+import native::native;
+import native::op::{ Native::Op };
+import native::program;
+import native::scope;
+import native::table;
+import native::value;
+
+// Compares two words, and remembers nothing.
+struct Less {}
+
+fn smaller(p: Pair<u32, u32>) → Bool { BitVec::unsigned_lt_bit(p.fst, p.snd) }
+
+instance Operation<Less, Pair<u32, u32>, Bool> { call := λ less p => (smaller(p), less) }
+
+fn place_of(xs: List<u32>, key: u32, n: u64, fits: n.toNat() <= len(xs)) → u64 { (lower_bound(Less::mk, xs, n, key, fits)).fst }
+
+fn place_of::native → Native(place_of) { by read }
+
+theorem Less::answers: Answers(Less::mk, smaller) {
+    λ asked => match asked {
+        Nil => Refl(),
+        Cons(p, _) with (ih) => cong(Cons(smaller(p)), _, _, ih),
+    }
+}
+
+// All before the place are smaller than the key, and from the place on none is.
+theorem place_of_finds(xs: List<u32>, sorted: Pairwise(xs, λ x y => x <= y), key: u32, n: u64, fits: n.toNat() <= len(xs)): {
+    let place := (place_of(xs, key, n, fits)).toNat();
+    Between(smaller, xs, key, n.toNat(), place, place)
+} {
+    lower_bound_finds(Comparison::along(λ x => x.toNat()), Less::mk, Less::answers, xs, sorted, n, key, fits)
+}
+
+// Word for word the proof for the other one, `lower_bound_time` in examples.hthr.
+theorem place_of_time: place_of::native.time_le(Native::operations, λ xs key n _ => 9 * (n.toNat().log2() + 1) + 3) {
+    place_of::native.time_by(λ xs _ key _ n _ _ => Native::Account {
+        says: Native::rounds(n.toNat().log2() + 1, λ lo hi => width((hi - lo).toNat()), Native::done),
+        holds: λ _ _ => ⟨Native::width_at_first(n), λ lo hi => ⟨λ on => {
+            let half := Native::halves(lo, hi, n, on);
+            ⟨λ _ => half.left, λ _ => half.right⟩
+        }, λ _ => ()⟩⟩,
+        bound: le_refl(_)
+    })
+}

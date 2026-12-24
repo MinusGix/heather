@@ -346,11 +346,7 @@ fn word_rounds(n: u64) → u64 {
 }
 
 theorem word_rounds_is(n: u64): (word_rounds(n)).toNat() = n.toNat() {
-    // workaround: [[goal-is-a-field-of-a-known-instance]]. `omega` doesn't read the goal as it stands.
-    Loop::keeps(word_rounds::loop(n), λ i count => count.toNat() = i, (0, 0), Q = λ count => count.toNat() = n.toNat(), round = λ i count h same => {
-        have next: (count + 1).toNat() = Succ(i.toNat()) := by omega;
-        next
-    })
+    Loop::keeps(word_rounds::loop(n), λ i count => count.toNat() = i, (0, 0), Q = λ count => count.toNat() = n.toNat(), round = λ i count h same => by omega)
 }
 
 fn halvings(n: Nat) → Nat {
@@ -360,5 +356,47 @@ fn halvings(n: Nat) → Nat {
 }
 
 theorem halvings_end(n: Nat): halvings(n) <= 1 {
-    Loop::keeps(halvings::loop, λ left => left <= n, n, Q = λ left => left <= 1, round = λ left more h => by ground(more, h), end = λ left stop h => by omega)
+    rw(halvings);
+    apply Loop::keeps(halvings::loop, λ left => left <= n);
+    ?round := λ left more h => by omega;
+    ?end := λ left stop h => by omega;
+}
+
+// `apply` finds the loop in the goal. Of two, it is the first that the program runs: the
+// second starts with what the first leaves. Here both are even the same loop.
+fn twice_around(n: Nat) → Nat {
+    let mut a := 0;
+    for i in n { a := a + 1; }
+    let mut b := a;
+    for i in n { b := b + 1; }
+    b
+}
+
+theorem twice_around_is(n: Nat): twice_around(n) = n + n {
+    rw(twice_around);
+    apply Loop::keeps(_, λ i a => a = i);
+    ?round := λ i a h same => by omega;
+    ?end := λ a first => {
+        apply Loop::keeps(_, λ i b => b = n + i);
+        ?start := by omega;
+        ?round := λ i b h same => by omega;
+    };
+}
+
+// The result of the loop can stand there more than once, and with an arrow before it.
+fn both_ways(n: Nat) → Pair<Nat, Nat> {
+    let mut up := 0;
+    let mut down := n;
+    while 0 < down {
+        up := up + 1;
+        down := down - 1;
+    }
+    (up, down)
+}
+
+theorem both_ways_is(n: Nat): 0 < n → (both_ways(n)).fst + (both_ways(n)).snd = n {
+    rw(both_ways);
+    apply Loop::keeps(_, λ now => now.fst + now.snd = n);
+    ?round := λ now more so_far => by omega;
+    ?end := λ now over so_far _ => so_far;
 }

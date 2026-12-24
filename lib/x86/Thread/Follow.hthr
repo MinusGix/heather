@@ -83,7 +83,7 @@ namespace Path {
     }
 
     // Where a jump by `by'` goes, seen from the end of its instruction.
-    theorem target_at(base: Linear, end: Nat, pc: Linear, by': Bits(64), here: pc == base + bv(end, 64)): pc + by' == base + bv(target(end, by'), 64) { chain(map_eq(|a: Linear| a + by', _, _, here), chain(BitVec::add_assoc(base, bv(end, 64), by'), map_eq(|x: Bits(64)| base + x, _, _, flip(BitVec::ofNat_toNat(bv(end, 64) + by'))))) }
+    theorem target_at(base: Linear, end: Nat, pc: Linear, by': Bits(64), here: pc == base + bv(end, 64)): pc + by' == base + bv(target(end, by'), 64) { Eq::trans(map_eq(|a: Linear| a + by', _, _, here), Eq::trans(BitVec::add_assoc(base, bv(end, 64), by'), map_eq(|x: Bits(64)| base + x, _, _, BitVec::ofNat_toNat(bv(end, 64) + by')))) }
 }
 
 // One line of the program, at view `v`.
@@ -109,7 +109,7 @@ namespace AsmLine {
 
 theorem View::at_rip(w: View, la: Linear, h: w.rip == la): View::at(w, la) == w {
     match w generalizing (h) {
-        View::mk(gpr, flags, rip, mem, vec, kept) => map_eq(|a: Linear| View::mk(gpr, flags, a, mem, vec, kept), _, _, flip(h))
+        View::mk(gpr, flags, rip, mem, vec, kept) => map_eq(|a: Linear| View::mk(gpr, flags, a, mem, vec, kept), _, _, h)
     }
 }
 
@@ -127,7 +127,7 @@ namespace Path {
         AsmLine::step_with(own := own, sound, Q := Q, v, l, a.here, |u| {
             let o = AsmLine::after(l, v, u);
             let parts = |us: Nat → Undefined| Needing::split(own, o.needs, P := Onward(stops, base, Q, More(us), end, rest, o.view), h(u, us));
-            have there: o.view.rip == base + bv(end, 64) = chain(Steady::instr(u, l.instr, plain)(v with { rip = v.rip + bv(AsmLine::size(l), 64) }), a.ends);
+            have there: o.view.rip == base + bv(end, 64) = Steady::instr(u, l.instr, plain)(v with { rip = v.rip + bv(AsmLine::size(l), 64) }).trans(a.ends);
             ((parts(|_| Undefined::zeros)).fst, Eventually::along(own := own, Q := Q, View::at_rip(o.view, _, there), onward(own, stops, base, Q, More, more, end, rest, a.rest, o.view, |us| (parts(us)).snd)))
         })
     }

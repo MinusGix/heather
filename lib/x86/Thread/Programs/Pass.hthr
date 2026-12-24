@@ -164,14 +164,14 @@ namespace Pass {
     }
 
     theorem first({ own: Rights }, { base: Linear }, p: Program(Rights::using(own, features), base, code), v: View, at: v.rip = base): Eventually(Rights::using(own, features), AtRead(base, v.gpr.rsp + Asm::back(4096)), v) {
-        Program::run(own := Rights::using(own, features), base := base, lines := code, p, [17], AtRead(base, v.gpr.rsp + Asm::back(4096)), 0, v, chain(at, flip(Linear::plus_zero(base))), λ us => AtRead(rip = Refl(), rax = Bits::cleared(_), rdi = Bits::cleared(_), rsi = Refl(), rdx = Refl()))
+        Program::run(own := Rights::using(own, features), base := base, lines := code, p, [17], AtRead(base, v.gpr.rsp + Asm::back(4096)), 0, v, at.trans(Linear::plus_zero(base).symm), λ us => AtRead(rip = Refl(), rax = Bits::cleared(_), rdi = Bits::cleared(_), rsi = Refl(), rdx = Refl()))
     }
 
     theorem after_read({ own: Rights }, { base, buffer: Linear }, p: Program(Rights::using(own, features), base, code), v: View, at: v.rip = base + bv(19, 64), rsi: v.gpr.rsi = buffer): Eventually(Rights::using(own, features), Read(base, buffer, v.gpr.rax, v.mem), v) {
         let x := v.gpr.rax;
         Program::run(own := Rights::using(own, features), base := base, lines := code, p, [17, 49, 63], Read(base, buffer, x, v.mem), 19, v, at, λ us => (λ signal => Read::signal(Compare::equal(x, Asm::back(4), signal), AtRead(rip = Refl(), rax = Bits::cleared(_), rdi = Bits::cleared(_), rsi = rsi, rdx = Refl())), λ real => {
             have real: ¬(x = BitVec::neg(bv(4, 64))) := Compare::unequal(x, Asm::back(4), real);
-            (λ over => Read::over(real, turned(some(x), true, chain(map_eq(λ(b: Bool) => ! b, _, _, flip(Compare::below64(x - bv(1, 64), bv(4096, 64)))), over)), AtExit(rip = Refl(), rax = Refl(), rdi = Bits::cleared(_))), λ fits => Read::piece(turned(some(x), false, chain(map_eq(λ(b: Bool) => ! b, _, _, flip(Compare::below64(x - bv(1, 64), bv(4096, 64)))), fits)), AtWrite(rip = Refl(), rax = Refl(), rdi = Refl(), rsi = rsi, rdx = Refl(), mem = Refl())))
+            (λ over => Read::over(real, turned(some(x), true, map_eq(λ(b: Bool) => ! b, _, _, Compare::below64(x - bv(1, 64), bv(4096, 64)).symm).trans(over)), AtExit(rip = Refl(), rax = Refl(), rdi = Bits::cleared(_))), λ fits => Read::piece(turned(some(x), false, map_eq(λ(b: Bool) => ! b, _, _, Compare::below64(x - bv(1, 64), bv(4096, 64)).symm).trans(fits)), AtWrite(rip = Refl(), rax = Refl(), rdi = Refl(), rsi = rsi, rdx = Refl(), mem = Refl())))
         }))
     }
 
@@ -235,7 +235,7 @@ namespace Pass {
     }
 
     theorem none_is(x: Bits(64), h: some(x) = false): (Bits::toNat(x) = 0) ∨ (4096 < Bits::toNat(x)) {
-        have far: ¬(Bits::toNat(x - bv(1, 64)) < 4096) := λ below => impossible_ft(chain(flip(h), leb_true(_, _, below)));
+        have far: ¬(Bits::toNat(x - bv(1, 64)) < 4096) := λ below => impossible_ft(Eq::trans(h, leb_true(_, _, below)));
         match Word::sub_known(64, x, bv(1, 64)) {
             Inl(small) => {
                 have sum: Bits::toNat(x - bv(1, 64)) + 1 = Bits::toNat(x) := small.right;
@@ -266,7 +266,7 @@ namespace Pass {
         each(_)
     }
 
-    theorem text_length(a: Linux::Reply, n: Nat): len(a.text(n)) = n { chain(SendAll::len_is(a.text(n)), Linux::firsts_length(a.bytes, n)) }
+    theorem text_length(a: Linux::Reply, n: Nat): len(a.text(n)) = n { SendAll::len_is(a.text(n)).trans(Linux::firsts_length(a.bytes, n)) }
 
     theorem follow_some(t: List<Byte>, input: In, out: Out, some: 0 < len(t)): follow(Answer::did(t), input, out) = goes_on(t, input, Out::send(out, t)) {
         match t generalizing (some) {
@@ -337,11 +337,12 @@ namespace Pass {
     record Quiet(o: World) {
         disk: (o.thing(About::disk)).asked = Nil,
         clock: (o.thing(About::clock)).asked = Nil,
+        memory: (o.thing(About::memory)).asked = Nil,
         files: (n: Nat) → (o.thing(About::file(Succ(Succ(n))))).asked = Nil,
     }
 
     // Nothing was said about the end yet.
-    theorem not_yet(asked: List<Linux::Request>, none: asked = Nil): Begins(asked, [exit]) { ⟨[exit], map_eq(λ(asked: List<Linux::Request>) => asked ++ [exit], _, _, flip(none))⟩ }
+    theorem not_yet(asked: List<Linux::Request>, none: asked = Nil): Begins(asked, [exit]) { ⟨[exit], map_eq(λ(asked: List<Linux::Request>) => asked ++ [exit], _, _, none.symm)⟩ }
 
     // `main` is at `o`, and the end is still to come or was the only call besides.
     theorem within(answers: About → List<Linux::Reply>, o: World, so: run(World::start(answers)) = (o.input, o.output), last: (o.thing(About::process)).asked = Nil ∨ (o.thing(About::process)).asked = [exit], quiet: Quiet(o)): Keeps(answers, o) {
@@ -349,14 +350,15 @@ namespace Pass {
             process => impossible_tf(other),
             disk => quiet.disk,
             clock => quiet.clock,
+            memory => quiet.memory,
             file(n) => match n {
-                0 => map_eq(λ(got: Pair<In, Out>) => got.fst.thing.asked, _, _, flip(so)),
-                1 => map_eq(λ(got: Pair<In, Out>) => got.snd.thing.asked, _, _, flip(so)),
+                0 => map_eq(λ(got: Pair<In, Out>) => got.fst.thing.asked, _, _, so),
+                1 => map_eq(λ(got: Pair<In, Out>) => got.snd.thing.asked, _, _, so),
                 Succ(Succ(n)) => quiet.files(n)
             }
         };
         let asked := World::all_asked(o);
-        have same: (i: About) → (asked(i) = plan.asks(answers, i)) → Begins(asked(i), plan.asks(answers, i)) := λ i h => ⟨Nil, flip(chain(append_nil(_), h))⟩;
+        have same: (i: About) → (asked(i) = plan.asks(answers, i)) → Begins(asked(i), plan.asks(answers, i)) := λ i h => ⟨Nil, append_nil(_).trans(h).symm⟩;
         match last {
             Inl(nothing) => World::Within(first = About::end_or_not(λ i => Begins(asked(i), plan.asks(answers, i)), not_yet(_, nothing), λ i other => same(i, others(i, other))), whole = λ some => false_elim(some(nothing))),
             Inr(ended) => {
@@ -382,21 +384,21 @@ namespace Pass {
     theorem call_at({ own: Rights }, base, at: Linear, here: Rights::Holds(Rights::using(own, features), at, SysCall::bytes), w: View, is: w.rip = at): SysCall::Here(Rights::using(own, features), w) { eq_subst_l(λ(a: Linear) => Rights::Holds(Rights::using(own, features), a, SysCall::bytes), is, here) }
 
     // `main` up to its next call.
-    theorem next_is(o: World, a: Linux::Reply, is: (Thing::ask(o.thing(About::input), read)).fst = a): run(o) = follow(In::answer(a), World::input(World::ask(o, About::input, read)), o.output) { chain(once(o.input, o.output), map_eq(λ(a: Linux::Reply) => follow(In::answer(a), World::input(World::ask(o, About::input, read)), o.output), _, _, is)) }
+    theorem next_is(o: World, a: Linux::Reply, is: (Thing::ask(o.thing(About::input), read)).fst = a): run(o) = follow(In::answer(a), World::input(World::ask(o, About::input, read)), o.output) { once(o.input, o.output).trans(map_eq(λ(a: Linux::Reply) => follow(In::answer(a), World::input(World::ask(o, About::input, read)), o.output), _, _, is)) }
 
     // And from there, with the answer to `write`.
     theorem sent_is(input: In, o: World, t: List<Byte>, y: Linux::Reply, is: (Thing::ask(o.thing(About::output), write(t))).fst = y, all: Bool, h: whole(Answer::of(y.word), t) = all): goes_on(t, input, Out::send(o.output, t)) = if all { main(input, World::output(World::ask(o, About::output, write(t)))) } else { (input, World::output(World::ask(o, About::output, write(t)))) } {
         let after := World::output(World::ask(o, About::output, write(t)));
         have answer: goes_on(t, input, Out::send(o.output, t)) = goes_on(t, input, (Answer::of(y.word), after)) := map_eq(λ(y: Linux::Reply) => goes_on(t, input, (Answer::of(y.word), after)), _, _, is);
-        chain(answer, map_eq(λ(all: Bool) => if all { main(input, after) } else { (input, after) }, _, _, h))
+        answer.trans(map_eq(λ(all: Bool) => if all { main(input, after) } else { (input, after) }, _, _, h))
     }
 
     // The last call.
     theorem ends({ own: Rights }, { base: Linear }, p: Program(Rights::using(own, features), base, code), answers: About → List<Linux::Reply>, o: World, same: run(World::start(answers)) = (o.input, o.output), quiet: Quiet(o), early: (o.thing(About::process)).asked = Nil, w: View, at: AtExit(base, w)): Proceeds(Rights::using(own, features), λ _ _ => Empty, Keeps(answers), o, w) {
         let mine := Rights::using(own, features);
         have here: SysCall::Here(mine, w) := call_at(base, _, (Code::placed_from(mine, base, code, 63, p.placed)).fst, w, at.rip);
-        have last: ((World::ask(o, About::process, exit)).thing(About::process)).asked = [exit] := chain(World::asks_one(o.thing(About::process), exit), map_eq(λ(asked: List<Linux::Request>) => asked ++ [exit], _, _, early));
-        Proceeds::exits(Linux::Exiting(here = here, number = at.rax, status = at.rdi), λ _ => within(answers, World::ask(o, About::process, exit), same, Inr(last), Quiet(disk = quiet.disk, clock = quiet.clock, files = quiet.files)))
+        have last: ((World::ask(o, About::process, exit)).thing(About::process)).asked = [exit] := World::asks_one(o.thing(About::process), exit).trans(map_eq(λ(asked: List<Linux::Request>) => asked ++ [exit], _, _, early));
+        Proceeds::exits(Linux::Exiting(here = here, number = at.rax, status = at.rdi), λ _ => within(answers, World::ask(o, About::process, exit), same, Inr(last), Quiet(disk = quiet.disk, clock = quiet.clock, memory = quiet.memory, files = quiet.files)))
     }
 
     // What Linux has put into the buffer is what `main` was given.
@@ -415,47 +417,47 @@ namespace Pass {
         };
         have about: (o: World) → (o.numbers = Numbers::start) → (r: Linux::Request) → (o.numbers.about(r) = Numbers::start.about(r)) := λ o same r => map_eq(λ(n: Numbers) => n.about(r), _, _, same);
         match left generalizing (o, is, at, w, a) {
-            Nil => Proceeds::reads(reading(w, a), about(o, at.numbers, read), λ _ => within(answers, World::ask(o, About::input, read), chain(at.same, next_is(o, _, World::gives_none(o.thing(About::input), read, is))), Inl(at.early), Quiet(disk = at.quiet.disk, clock = at.quiet.clock, files = at.quiet.files)), λ _ _ got _ => false_elim(nil_cons(chain(flip(is), got)))),
-            Cons(answer, left) with (later) => Proceeds::reads(reading(w, a), about(o, at.numbers, read), λ none => false_elim(nil_cons(chain(flip(none), is))), λ x _ got u => {
+            Nil => Proceeds::reads(reading(w, a), about(o, at.numbers, read), λ _ => within(answers, World::ask(o, About::input, read), at.same.trans(next_is(o, _, World::gives_none(o.thing(About::input), read, is))), Inl(at.early), Quiet(disk = at.quiet.disk, clock = at.quiet.clock, memory = at.quiet.memory, files = at.quiet.files)), λ _ _ got _ => false_elim(nil_cons(Eq::trans(is, got)))),
+            Cons(answer, left) with (later) => Proceeds::reads(reading(w, a), about(o, at.numbers, read), λ none => false_elim(nil_cons(Eq::trans(none, is))), λ x _ got u => {
                 let before := w;
                 let after := World::ask(o, About::input, read);
-                have quiet: Quiet(after) := Quiet(disk = at.quiet.disk, clock = at.quiet.clock, files = at.quiet.files);
+                have quiet: Quiet(after) := Quiet(disk = at.quiet.disk, clock = at.quiet.clock, memory = at.quiet.memory, files = at.quiet.files);
                 let n := Bits::toNat(x.word);
                 let t := x.text(n);
                 let w' := Linux::behind(w, Linux::Service::read, x, u);
-                have so: run(World::start(answers)) = run_on(In::answer(x), after) := chain(at.same, next_is(o, x, World::gives_one(o.thing(About::input), read, x, _, got)));
+                have so: run(World::start(answers)) = run_on(In::answer(x), after) := at.same.trans(next_is(o, x, World::gives_one(o.thing(About::input), read, x, _, got)));
                 have rest: (after.thing(About::input)).answers = left := World::takes_one(o.thing(About::input), read, answer, left, is);
-                have rip: w'.rip = base + bv(19, 64) := chain(map_eq(λ(a: Linear) => a + bv(2, 64), _, _, a.rip), Linear::plus_plus(base, 17, 2));
+                have rip: w'.rip = base + bv(19, 64) := map_eq(λ(a: Linear) => a + bv(2, 64), _, _, a.rip).trans(Linear::plus_plus(base, 17, 2));
                 Proceeds::runs(after, w', Read(base, buffer, x.word, w'.mem), after_read(p, w', rip, a.rsi), λ w next => match next {
-                    signal(is, a) => later(after, rest, Where(numbers = at.numbers, same = chain(so, map_eq(λ(answer: Answer<List<Byte>>) => run_on(answer, after), _, _, signal_is(x, is))), quiet = quiet, early = at.early), w, a),
-                    over(real, none, e) => ends(p, answers, after, chain(so, over_is(x, real, none, _, _)), quiet, at.early, w, e),
+                    signal(is, a) => later(after, rest, Where(numbers = at.numbers, same = so.trans(map_eq(λ(answer: Answer<List<Byte>>) => run_on(answer, after), _, _, signal_is(x, is))), quiet = quiet, early = at.early), w, a),
+                    over(real, none, e) => ends(p, answers, after, so.trans(over_is(x, real, none, _, _)), quiet, at.early, w, e),
                     piece(some, b) => {
                         have ok := some_is(x.word, some);
                         let done := World::ask(after, About::output, write(t));
-                        have quiet': Quiet(done) := Quiet(disk = quiet.disk, clock = quiet.clock, files = quiet.files);
-                        have so: run(World::start(answers)) = send_on(t, after) := chain(so, piece_is(x, some, _, _));
+                        have quiet': Quiet(done) := Quiet(disk = quiet.disk, clock = quiet.clock, memory = quiet.memory, files = quiet.files);
+                        have so: run(World::start(answers)) = send_on(t, after) := so.trans(piece_is(x, some, _, _));
                         have here: SysCall::Here(own', w) := call_at(base, _, (Code::placed_from(own', base, code, 49, p.placed)).fst, w, b.rip);
                         have text: Linux::Text(own', w.mem, w.gpr.rsi, t) := eq_subst_l(λ(mem: Bytewise) => Linux::Text(own', mem, w.gpr.rsi, t), b.mem, eq_subst_l(λ(start: Linear) => Linux::Text(own', w'.mem, start, t), b.rsi, in_buffer(mine, before, a, x, u, ok.right)));
-                        have writing: Linux::Writing(own', w, bv(1, 64), t) := Linux::Writing(here = here, number = b.rax, file = b.rdi, size = chain(map_eq(λ(x: Bits(64)) => Bits::toNat(x), _, _, b.rdx), flip(text_length(x, n))), text = text);
+                        have writing: Linux::Writing(own', w, bv(1, 64), t) := Linux::Writing(here = here, number = b.rax, file = b.rdi, size = Eq::trans(map_eq(λ(x: Bits(64)) => Bits::toNat(x), _, _, b.rdx), text_length(x, n)), text = text);
                         Proceeds::writes(writing, about(after, at.numbers, write(t)), λ none => {
                             have zero: ¬(bv(0, 64) = x.word) := λ e => {
                                 have none: 0 = Bits::toNat(x.word) := map_eq(λ(x: Bits(64)) => Bits::toNat(x), _, _, e);
                                 have some := ok.left;
                                 by omega
                             };
-                            within(answers, done, chain(so, sent_is(_, _, t, _, World::gives_none(after.thing(About::output), write(t), none), false, part_is(x, _, zero))), Inl(at.early), quiet')
+                            within(answers, done, so.trans(sent_is(_, _, t, _, World::gives_none(after.thing(About::output), write(t), none), false, part_is(x, _, zero))), Inl(at.early), quiet')
                         }, λ y _ got u => {
                             let v := Linux::behind(w, Linux::Service::write, y, u);
-                            have rip: v.rip = base + bv(51, 64) := chain(map_eq(λ(a: Linear) => a + bv(2, 64), _, _, b.rip), Linear::plus_plus(base, 49, 2));
+                            have rip: v.rip = base + bv(51, 64) := map_eq(λ(a: Linear) => a + bv(2, 64), _, _, b.rip).trans(Linear::plus_plus(base, 49, 2));
                             Proceeds::runs(done, v, Written(base, buffer, v.gpr.rdx, y.word), after_write(p, v, rip, b.rsi), λ z next => match next {
                                 all(is, a) => {
-                                    have is: y.word = x.word := chain(is, b.rdx);
-                                    have taken: whole(Answer::of(y.word), t) = true := chain(map_eq(λ(y: Bits(64)) => whole(Answer::of(y), t), _, _, is), all_is(x, some));
-                                    later(done, rest, Where(numbers = at.numbers, same = chain(so, sent_is(_, _, t, y, World::gives_one(after.thing(About::output), write(t), y, _, got), true, taken)), quiet = quiet', early = at.early), z, a)
+                                    have is: y.word = x.word := is.trans(b.rdx);
+                                    have taken: whole(Answer::of(y.word), t) = true := map_eq(λ(y: Bits(64)) => whole(Answer::of(y), t), _, _, is).trans(all_is(x, some));
+                                    later(done, rest, Where(numbers = at.numbers, same = so.trans(sent_is(_, _, t, y, World::gives_one(after.thing(About::output), write(t), y, _, got), true, taken)), quiet = quiet', early = at.early), z, a)
                                 },
                                 less(not, e) => {
-                                    have not: ¬(y.word = x.word) := λ is => not(chain(is, flip(b.rdx)));
-                                    ends(p, answers, done, chain(so, sent_is(_, _, t, y, World::gives_one(after.thing(About::output), write(t), y, _, got), false, part_is(x, y.word, not))), quiet', at.early, z, e)
+                                    have not: ¬(y.word = x.word) := λ is => not(Eq::trans(is, b.rdx));
+                                    ends(p, answers, done, so.trans(sent_is(_, _, t, y, World::gives_one(after.thing(About::output), write(t), y, _, got), false, part_is(x, y.word, not))), quiet', at.early, z, e)
                                 }
                             })
                         })
@@ -473,8 +475,8 @@ namespace Pass {
             let nothing := λ(_: About) => Nil<Linux::Reply>;
             let start := World::start(nothing);
             have reads: plan.asks(nothing, About::input) = [read] := map_eq(λ(got: Pair<In, Out>) => got.fst.thing.asked, _, _, next_is(start, _, World::gives_none(start.thing(About::input), read, Refl())));
-            have none: Nil = plan.asks(nothing, About::input) := w(λ some => nil_cons(flip(some)), About::input);
-            nil_cons(chain(none, reads))
+            have none: Nil = plan.asks(nothing, About::input) := w(λ some => nil_cons(some.symm), About::input);
+            nil_cons(none.trans(reads))
         }
     }
 
@@ -496,7 +498,7 @@ namespace Pass {
             let start := World::start(answers);
             have p: Program(Rights::using(program.rights(stack), features), v.rip, code) := begins.code(Refl(), code, right, Nil, Inl(Refl()));
             have mine: Mine(program.rights(stack), v.gpr.rsp + Asm::back(4096)) := begins.room(4096, le_refl(_));
-            Proceeds::runs(start, v, AtRead(v.rip, v.gpr.rsp + Asm::back(4096)), first(p, v, Refl()), round(p, mine, answers, answers(About::input), start, Refl(), Where(numbers = Refl(), same = Refl(), quiet = Quiet(disk = Refl(), clock = Refl(), files = λ _ => Refl()), early = Refl())))
+            Proceeds::runs(start, v, AtRead(v.rip, v.gpr.rsp + Asm::back(4096)), first(p, v, Refl()), round(p, mine, answers, answers(About::input), start, Refl(), Where(numbers = Refl(), same = Refl(), quiet = Quiet(disk = Refl(), clock = Refl(), memory = Refl(), files = λ _ => Refl()), early = Refl())))
         }, did)
     }
 }

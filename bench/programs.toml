@@ -21,21 +21,28 @@ asks = "What do the vector registers bring?"
 item = "word"
 forms = ["checksum"]
 why = """The sum again, with the library's loop for `Lanes<u32, 16>`: 16 words in a round, in four vector registers. The program and its proof are a line each. gcc and rustc have the plain loop: gcc makes no vectors for it at `-O2`, and rustc takes 8 words in a round at `-O`."""
-instructions = 1.05
+instructions = 0.81
 
 [checksum_by_hand]
 asks = "Does the library's loop cost anything?"
 item = "word"
 forms = ["checksum_by_hand"]
-why = """`checksum` with its two loops written in the program. There the length is known before the loop, which saves one instruction in a round and no time."""
-instructions = 0.98
+why = """No. This is `checksum` with its two loops written in the program, and the code of the loops is the same. `checksum` only has a precondition more, [which is tested and always holds](../../issues/native-precondition-that-always-holds.md)."""
+instructions = 0.79
+
+[sum_in_lanes]
+asks = "Words that get longer on the way"
+item = "word"
+forms = ["sum_in_lanes"]
+why = """`sum` with the library's loop for `Lanes<u64, 8>`, in a line, and a line of proof. Eight words are read in a round, and each half of a register becomes two words of 64 bits. gcc and rustc have the plain loop: rustc makes nearly the same code from it, gcc does so at `-O3`. With AVX2 gcc's is a tenth faster. A round tests again whether there are eight words at all, which is 2 of its 19 instructions."""
+instructions = 2.38
 
 [xor_into]
 asks = "Two buffers, and a store in each round"
 item = "byte"
 forms = ["xor_into"]
 why = """64 bytes in a round, with the library's loop for writing. gcc has one byte in a round at `-O2`. With `-O3` and AVX2 it is faster by a half while everything is in the cache, and rustc is as fast as Heather. That the two buffers have nothing in common is tested at the start, where C and Rust trust the caller."""
-instructions = 0.51
+instructions = 0.49
 
 [dot]
 asks = "Two lists in step, and a multiplication"
@@ -84,7 +91,7 @@ asks = "Do the vector registers help with two ways out?"
 item = "byte"
 forms = ["find_in_lanes"]
 why = """`find_byte` again, 64 bytes in a round, with a theorem that it is the plain loop. It is 10 to 14 times as fast as gcc and rustc, who have the plain loop: they make no vectors where a loop may stop early. It is also as fast as the `memchr` with AVX2 that is proved from its bytes (`lib/x86/Thread/Programs/MemchrAvx.hthr`), although it uses only what every processor has. That of the C library is about twice as fast while everything is in the cache."""
-instructions = 0.52
+instructions = 0.50
 
 [count_bits]
 asks = "An instruction that not every processor has"
@@ -167,8 +174,8 @@ instructions = 139.45
 asks = "Recursion, and a partition"
 item = "word"
 forms = ["quicksort"]
-why = """One loop for the buffer and the place. Two of its three tests, `lo <= i` and `i <= j`, are always true and only there for the proof. [Without them](../what-if/never_false/quicksort.s) it takes 161 to 166 cycles, so they are half of the distance to gcc. [The rest](../../docs/native/processor-model-design.md#a-second-example-why-quicksort-is-slower-than-gccs) is waiting for wrong guesses, as in gcc's."""
-instructions = 160.26
+why = """One loop for the buffer and the place. Two of its three tests, `lo <= i` and `i <= j`, are only there for the proof. They always hold, and the optimizer leaves them out. What is left are calls: gcc writes `partition` into `sort`, and turns the last call into a loop."""
+instructions = 113.23
 
 [heapsort]
 asks = "Places that double in each round, so no test may wrap"

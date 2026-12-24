@@ -146,8 +146,8 @@ theorem search_from_place<A, F: Operation<Pair<A, A>, Bool>>(
                     let ⟨agree, after⟩ := Answers::next(answers, (xs[middle], key));
                     either_branch(
                         F.call(before, (xs[middle], key)).fst, good,
-                        λ yes => ih(_, after, middle + 1, more - half, _, by omega, λ i x at early => order.down(key, sorted_nth(order, sorted, at, here, by omega), chain(flip(agree), yes)), λ i x at late => right(i, x, at, by omega)),
-                        λ no => ih(_, after, low, half, _, by omega, left, λ i x at late => order.up(key, sorted_nth(order, sorted, here, at, late), chain(flip(agree), no)))
+                        λ yes => ih(_, after, middle + 1, more - half, _, by omega, λ i x at early => order.down(key, sorted_nth(order, sorted, at, here, by omega), agree.symm.trans(yes)), λ i x at late => right(i, x, at, by omega)),
+                        λ no => ih(_, after, low, half, _, by omega, left, λ i x at late => order.up(key, sorted_nth(order, sorted, here, at, late), agree.symm.trans(no)))
                     )
                 },
             }

@@ -112,12 +112,12 @@ namespace Elf {
         let one := Native::lines_append(own, la, first, append([Native::call_line(by_)], last), there);
         let two := Native::lines_append(own, Native::after_bytes(la, n), [Native::call_line(by_)], last, one.snd);
         have sized: Native::code_size(start_lines(ws, home, size, start)) = n + (5 + Native::code_size(last)) := Native::size_append(first, append([Native::call_line(by_)], last));
-        have goes: Native::after_bytes(la, goal) = to := chain(flip(Native::after_two(la, _, start)), map_eq(λ(k: Nat) => Native::after_bytes(Native::after_bytes(la, k), start), _, _, flip(sized)));
+        have goes: Native::after_bytes(la, goal) = to := Eq::trans(Native::after_two(la, _, start), map_eq(λ(k: Nat) => Native::after_bytes(Native::after_bytes(la, k), start), _, _, sized.symm));
         let s := Native::after_all(give_words(ws))(seen(x));
         have runs: Native::Runs_(own, f, give_words(ws), seen(x)) := Native::Runs_::mk(Refl(), ((), ((), ((), ((), ((), ((), ())))))));
         Eventually::then(ins_run(f, give_words(ws))(la, seen(x), x, runs, seen_holds(h), at_, one.fst), λ w g_ => {
             have room: Rights::Writes(own, Range::mk(View::down(w), 8)) := λ a in_ => h.stack(a, Native::slot_inside(h.inner, facts.slots, Native::return_slot(facts.slots, ((facts.layout(tables)).conv(g)).over), a, eq_subst_r(λ(p: Linear) => Range::Has(Range::mk(p, 8), a), down_there(facts, g, few, fits, h, w, g_.fst.sp), in_)));
-            Native::call_on(h.sound, w, Native::after_bytes(la, n), by_, to, g_.snd, two.fst, chain(Native::jump_there(la, n, 5, goal), goes), low, room, then(s, w, AtCall::mk(g_.fst, Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), ()))))))), two.snd))
+            Native::call_on(h.sound, w, Native::after_bytes(la, n), by_, to, g_.snd, two.fst, Native::jump_there(la, n, 5, goal).trans(goes), low, room, then(s, w, AtCall::mk(g_.fst, Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), ()))))))), two.snd))
         })
     }
 
@@ -135,7 +135,7 @@ namespace Elf {
         low: Native::Low(Native::after_bytes(code_at(la, start, g, vs), start))
     }
 
-    theorem data_size(g: Native::Routine, vs: Native::Vals(g.params)): kept_size + len(buffer_bytes(g.params)(vs)) = len(data_of(g, vs)) { flip(Native::len_append(replicate(kept_size, 0), buffer_bytes(g.params)(vs))) }
+    theorem data_size(g: Native::Routine, vs: Native::Vals(g.params)): kept_size + len(buffer_bytes(g.params)(vs)) = len(data_of(g, vs)) { Native::len_append(replicate(kept_size, 0), buffer_bytes(g.params)(vs)) }
 
     // **The program writes what the function returns.**
     theorem writes_it({ own: Rights }, facts: Native::Facts, { tables: List<u8> }, g: Native::Routine, { vs: Native::Vals(g.params) }, { start, under: Nat }, { la: Linear }, { x: View }, h: Begins(own, facts, tables, g, vs, start, under, la, x), r: Native::Left(g.ways), words: Nat, enough: words <= under, does: Native::Handles(own, facts.layout(tables), words, code_at(la, start, g, vs), Native::after_bytes(code_at(la, start, g, vs), start), g, vs, r)): Eventually(own, λ w => Writes(own, g, r, Range::mk(code_at(la, start, g, vs), len(tables)), len(data_of(g, vs)), w), x) {
@@ -149,16 +149,16 @@ namespace Elf {
             let over := hands_over(facts, g, few, h.ok.fits, vs, h.ready, h.ok.kept, s, w, c.now, h.ok.plain, c.mem, c.gives, back, Native::after_bytes(code_at(la, start, g, vs), start), h.back);
             let v := View::called(w, back, Native::after_bytes(code_at(la, start, g, vs), start));
             have found: ((i: Nat) → i < Native::args_count(g) → Native::passed(f, o, g, s.at, v.mem)(i) = Native::word_at(ws, i)) := λ i small => word_found(ws, s.at, c.gives, f, facts.slots, _, v.mem, i, lt_of_lt_of_le(_, _, _, small, few));
-            have separate: Native::HandedSeparate(f, o, g, s.at, v.mem) := Native::found_separate(f, o, g, s.at, v.mem, chain(pairs_same(_, _, _, found, Native::mixable(o, g), Native::pairs_ok(Native::args_count(g), Native::spans(g.params)(0), Native::changes(o, g), Native::spans_ok(g.params)(0))), h.ok.separate));
+            have separate: Native::HandedSeparate(f, o, g, s.at, v.mem) := Native::found_separate(f, o, g, s.at, v.mem, pairs_same(_, _, _, found, Native::mixable(o, g), Native::pairs_ok(Native::args_count(g), Native::spans(g.params)(0), Native::changes(o, g), Native::spans_ok(g.params)(0))).trans(h.ok.separate));
             let comes := (does(f, Refl(), enough, back, s.at, v, over)).separate(separate);
-            have first: Range::Inside(comes.areas.at_(0), Range::mk(code_at(la, start, g, vs), len(tables))) := λ a in_ => eq_subst_r(λ(r: Range) => Range::Has(r, a), cong_args(Range::mk, comes.constants.home, chain(comes.areas.full, map_eq(λ(all: List<u8>) => len(all), _, _, comes.constants.same_))), in_);
+            have first: Range::Inside(comes.areas.at_(0), Range::mk(code_at(la, start, g, vs), len(tables))) := λ a in_ => eq_subst_r(λ(r: Range) => Range::Has(r, a), cong_args(Range::mk, comes.constants.home, comes.areas.full.trans(map_eq(λ(all: List<u8>) => len(all), _, _, comes.constants.same_))), in_);
             // A thing of the outside world has no bytes, and a buffer has those that the program gives it.
             let data := Range::mk(buffers_at, len(buffer_bytes(g.params)(vs)));
             have ranges: ((i: Nat) → Range::Inside(Native::all_ranges(comes.areas.at_(0), Native::handed_ranges(f, o, g, s.at, v.mem))(Succ(i)), data)) := λ i => Native::by_number(λ i r => leb(1, i) = true → Range::Inside(r, data), comes.areas.at_(0), _, λ no => impossible_ft(no), λ _ _ a bad => false_elim(Native::not_nowhere(a, bad)), λ i _ => Native::handed_inside(over, i))(Succ(i))(Refl());
             have later: ((i: Nat) → Range::Inside(comes.areas.at_(Succ(i)), data)) := λ i => eq_subst_l(λ(r: Range) => Range::Inside(r, data), comes.exact(Succ(i)), ranges(i));
             Eventually::then(comes.comes, λ w came => {
                 let t := came.proof;
-                writes_answer(facts, g, few, h.ok.fits, h.ready, size, data_size(g, vs), r, comes.areas, first, later, back, there, w, came.witness, t.witness, t.proof)
+                writes_answer(facts, g, few, h.ok.fits, h.ready, size, data_size(g, vs), r, comes.areas, first, later, λ grows => Native::nowhere_grows(map_eq(λ(r: Range) => r.start, _, _, comes.exact(6)).symm.trans(grows)), back, there, w, came.witness, t.witness, t.proof)
             })
         })
     }

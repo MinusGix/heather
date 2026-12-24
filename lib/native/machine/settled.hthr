@@ -160,7 +160,7 @@ namespace Native {
     theorem not_here(k, i: Nat, le: k <= i, no: same(k, i) = false): Succ(k) <= i {
         match below_or_ge(k, i) {
             Inl(small) => small,
-            Inr(over) => impossible_ft(chain(flip(no), eq_subst_l(λ(n: Nat) => same(n, i) = true, same_place(k, i, le, over), same_self(i))))
+            Inr(over) => impossible_ft(Eq::trans(no, eq_subst_l(λ(n: Nat) => same(n, i) = true, same_place(k, i, le, over), same_self(i))))
         }
     }
 
@@ -172,7 +172,7 @@ namespace Native {
                 match bool_dec(same(k, i)) {
                     Inl(yes) => {
                         have here: within(k, xs) = true := eq_subst_l(λ(k: Nat) => within(k, xs) = true, same_sound(k, i, yes), on);
-                        chain(map_eq(λ(b: Bool) => within(i, way(b, Cons(k, rest), rest)), _, _, here), map_eq(λ(b: Bool) => way(b, true, within(i, rest)), _, _, yes))
+                        map_eq(λ(b: Bool) => within(i, way(b, Cons(k, rest), rest)), _, _, here).trans(map_eq(λ(b: Bool) => way(b, true, within(i, rest)), _, _, yes))
                     },
                     Inr(no) => {
                         have later: within(i, rest) = true := ih(Succ(k), not_here(k, i, le, no), past_first(k, i, n, small));
@@ -190,7 +190,7 @@ namespace Native {
         }
     }
 
-    theorem found_heard(conv: Routine → Convention, sums: Routine → Summary, x: Part): Heard(conv, sums, x, summary_of(conv, sums, x)) { Heard::mk(λ l small => eq_subst_l(λ(o: Option<Homes()>) => Backed(few_of(x.f.params), buffers_in(nth_way(x.f.ways)(l)), exit_to(seen_of(conv, sums, x))(l), o), listed_nth(len(x.f.ways))(λ l => back_of(few_of(x.f.params), exit_to(seen_of(conv, sums, x))(l)), l, small), found_backed(few_of(x.f.params), _, _)), λ i small no on => in_numbers_in(i, all_seen(seen_of(conv, sums, x)), in_all_seen(i, _, len(x.f.ways), on), 5 + buffers_in(x.f.params), 1, not_nothing(i, no), small)) }
+    theorem found_heard(conv: Routine → Convention, sums: Routine → Summary, x: Part): Heard(conv, sums, x, summary_of(conv, sums, x)) { Heard::mk(λ l small => eq_subst_l(λ(o: Option<Homes()>) => Backed(few_of(x.f.params), buffers_in(nth_way(x.f.ways)(l)), exit_to(seen_of(conv, sums, x))(l), o), listed_nth(len(x.f.ways))(λ l => back_of(few_of(x.f.params), exit_to(seen_of(conv, sums, x))(l)), l, small), found_backed(few_of(x.f.params), _, _)), λ i small no on => in_numbers_in(i, all_seen(seen_of(conv, sums, x)), in_all_seen(i, _, len(x.f.ways), on), 6 + buffers_in(x.f.params), 1, not_nothing(i, no), small)) }
 
     theorem own_there(us: List<Ty>): (k, i: Nat) → k <= i → i < k + buffers_in(us) → within(i, own_areas(us)(k)) = true {
         match us {
@@ -205,9 +205,9 @@ namespace Native {
         }
     }
 
-    theorem over_five(n: Nat, small: Succ(Succ(Succ(Succ(Succ(Succ(n)))))) < 6): Empty { by omega }
+    theorem over_things(n: Nat, small: Succ(Succ(Succ(Succ(Succ(Succ(Succ(n))))))) < 7): Empty { by omega }
 
-    theorem first_five(i: Nat, some: 1 <= i, few: i < 6): within(i, [1, 2, 3, 4, 5]) = true {
+    theorem first_things(i: Nat, some: 1 <= i, few: i < 7): within(i, [1, 2, 3, 4, 5, 6]) = true {
         match i generalizing (some, few) {
             0 => false_elim(below_zero(0, some)),
             1 => Refl(),
@@ -215,14 +215,15 @@ namespace Native {
             3 => Refl(),
             4 => Refl(),
             5 => Refl(),
-            n + 6 => false_elim(over_five(n, few))
+            6 => Refl(),
+            n + 7 => false_elim(over_things(n, few))
         }
     }
 
     theorem any_changed(params: List<Ty>, i: Nat, small: i < few_of(params), no: same(i, 0) = false): within(i, can_change(params)) = true {
         match below_or_ge(i, first_own) {
-            Inr(over) => in_right(i, [1, 2, 3, 4, 5], own_areas(params)(first_own), own_there(params)(first_own, i, over, small)),
-            Inl(few) => in_left(i, [1, 2, 3, 4, 5], own_areas(params)(first_own), first_five(i, not_nothing(i, no), few))
+            Inr(over) => in_right(i, [1, 2, 3, 4, 5, 6], own_areas(params)(first_own), own_there(params)(first_own, i, over, small)),
+            Inl(few) => in_left(i, [1, 2, 3, 4, 5, 6], own_areas(params)(first_own), first_things(i, not_nothing(i, no), few))
         }
     }
 

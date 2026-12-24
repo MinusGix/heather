@@ -23,14 +23,14 @@ theorem sum_first(m: Nat, f: Nat → Nat): sum(Succ(m), f) = f(0) + sum(m, λ i 
 theorem sum_more(n: Nat, f: Nat → Nat): ∀ m: Nat, sum(m, λ i => f(i + n)) + sum(n, f) = sum(m + n, f) {
     λ m => match m {
         Zero => Refl(),
-        Succ(m) with (ih) => trans(_, _, _, add_assoc(f(m + n), _, _), cong(λ(k: Nat) => f(m + n) + k, _, _, ih))
+        Succ(m) with (ih) => add_assoc(f(m + n), _, _).trans(cong(λ(k: Nat) => f(m + n) + k, _, _, ih))
     }
 }
 
 theorem ones_are(n: Nat, x: BitVec(n)): BitVec::count_ones(x) = sum(n, λ j => one(BitVec::bit_at(x, j))) {
     match x {
         BNil => Refl(),
-        BCons(k, b, t) with (ih) => trans(_, _, _, cong(λ(m: Nat) => of_bit(b) + m, _, _, ih), sym(_, _, sum_first(k, λ j => one(BitVec::bit_at(BCons(k, b, t), j)))))
+        BCons(k, b, t) with (ih) => cong(λ(m: Nat) => of_bit(b) + m, _, _, ih).trans(sum_first(k, λ j => one(BitVec::bit_at(BCons(k, b, t), j))).symm)
     }
 }
 
@@ -60,9 +60,9 @@ theorem how_many_same(n: Nat, ask, now: Nat → Bool, same: ∀ j: Nat, j < n �
 theorem place_in_word(i, j: Nat, low: j < 64): (j + 64 * i) / 64 = i ∧ (j + 64 * i) % 64 = j { parts_of(j + 64 * i, i, j, by omega, low) }
 
 theorem word_counts(x: u64, i: Nat, ask: Nat → Bool, same: ∀ j: Nat, j / 64 = i → BitVec::bit_at(x, j % 64) = ask(j)): (x.popcount()).toNat() = sum(64, λ j => one(ask(j + 64 * i))) {
-    trans(_, _, _, BitVec::popcount_toNat(x), trans(_, _, _, ones_are(64, x), sum_same(64, _, _, λ j low => {
+    Eq::trans(BitVec::popcount_toNat(x), Eq::trans(ones_are(64, x), sum_same(64, _, _, λ j low => {
         have ⟨row, bit⟩ := place_in_word(i, j, low);
-        cong(one, _, _, trans(_, _, _, cong(λ(k: Nat) => BitVec::bit_at(x, k), _, _, sym(_, _, bit)), same(j + 64 * i, row)))
+        cong(one, _, _, Eq::trans(cong(λ(k: Nat) => BitVec::bit_at(x, k), _, _, bit), same(j + 64 * i, row)))
     })))
 }
 
@@ -77,7 +77,7 @@ theorem count_more(count: u64, word: (i: u64) → i < count → u64, fits: (64 *
         sum_more(64 * i.toNat(), λ j => one(ask(j)), 64)
     };
     have few: how_many(64 * Succ(i.toNat()), ask) <= 64 * Succ(i.toNat()) := at_most(ask, _);
-    trans(_, _, _, plus(n, word(i, low).popcount(), 64 * count, _, _, so_far, here, no_more(all, few, low, fits)), trans(_, _, _, add_comm(_, _), all))
+    plus(n, word(i, low).popcount(), 64 * count, _, _, so_far, here, no_more(all, few, low, fits)).trans(add_comm(_, _).trans(all))
 }
 
 theorem count_round(count: u64, word: (i: u64) → i < count → u64, fits: (64 * count).toNat() = 64 * count.toNat(), ask: Nat → Bool, same: ∀ i: u64, ∀ low: i < count, ∀ j: Nat, j / 64 = i.toNat() → BitVec::bit_at(word(i, low), j % 64) = ask(j), i, n: u64, under: i < count, so_far: n.toNat() = how_many(64 * i.toNat(), ask)): (count_word(count, word, i, n)).toNat() = how_many(64 * Succ(i.toNat()), ask) {

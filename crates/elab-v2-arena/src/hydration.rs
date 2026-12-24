@@ -105,6 +105,8 @@ struct MemberForm {
     generic: usize,
     params: Vec<(Mode, String)>,
     class: bool,
+    /// See [Module::type_sign].
+    sign: Option<String>,
     parents: usize,
     ctors: Vec<CtorForm>,
     projections: Vec<String>,
@@ -135,7 +137,7 @@ impl BlockForm {
                 name: format!("{scope}{own}"),
                 generic: h.params.partition_point(|p| p.kind.generic),
                 params: h.params.iter().map(|p| (p.kind.mode, ast[p.kind.name.kind].to_owned())).collect(),
-                class: nominal::is_class(ast, h), parents: 0, ctors: vec![], projections: vec![], lends: vec![],
+                class: nominal::is_class(ast, h), sign: Module::notation_of(ast, h), parents: 0, ctors: vec![], projections: vec![], lends: vec![],
                 operators: vec![], hidden: vec![], called: vec![],
             };
             match item {
@@ -364,6 +366,7 @@ impl Module {
                     let lends = form.members.iter().flat_map(|f| f.lends.iter().cloned()).collect();
                     m.register_block(range.clone(), b, members, lends, |m, key, id, modes| { m.instances.insert(key, id, modes); });
                     for (i, f) in form.members.iter().enumerate() {
+                        if let Some(sign) = &f.sign { m.import_notation(sign, range.start + i as u32); }
                         let params = f.expanded(b.params.len())?;
                         let labels = params.iter().map(|p| p.1.as_str());
                         m.import_defaults(range.start + i as u32, labels.clone(), learned(i), global)?;

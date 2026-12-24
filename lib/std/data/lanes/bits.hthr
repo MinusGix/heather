@@ -30,7 +30,7 @@ namespace Lanes {
 
         theorem of_lane(j: Nat, less: j < n): passes(x, j) = x.lane(j, less) { of_nth(x, j, at_nth(x.items, j, _)) }
 
-        theorem nth_is(j: Nat, less: j < n): nth(x.items, j) = Some(passes(x, j)) { chain(at_nth(x.items, j, _), cong_fn(λ b => Some(b), flip(of_lane(x, j, less)))) }
+        theorem nth_is(j: Nat, less: j < n): nth(x.items, j) = Some(passes(x, j)) { at_nth(x.items, j, _).trans(cong_fn(λ b => Some(b), of_lane(x, j, less).symm)) }
 
         theorem past(j: Nat, over: n <= j): passes(x, j) = false {
             match o: nth(x.items, j) {
@@ -49,7 +49,7 @@ namespace Lanes {
         theorem within(j: Nat, yes: passes(x, j) = true): j < n {
             match lt_or_ge(j, n) {
                 Inl(less) => less,
-                Inr(over) => false_elim(impossible_tf(chain(flip(yes), past(x, j, over))))
+                Inr(over) => false_elim(impossible_tf(Eq::trans(yes, past(x, j, over))))
             }
         }
 
@@ -63,7 +63,7 @@ namespace Lanes {
         theorem some(yes: any(x) = true): ∃ j: Nat, passes(x, j) = true {
             let one := any_bit_sound(x.items, λ b => b, yes);
             let place := mem_to_nth(x.items, one.witness, one.proof.fst);
-            ⟨place.witness, chain(of_nth(x, place.witness, place.proof.snd), one.proof.snd)⟩
+            ⟨place.witness, of_nth(x, place.witness, place.proof.snd).trans(one.proof.snd)⟩
         }
     }
 
@@ -81,10 +81,10 @@ namespace Lanes {
         let word := bits(x, m := m);
         let ⟨j, yes⟩ := passes::some(x, some);
         have inside: j < n := passes::within(x, j, yes);
-        have low: BitVec::trailing_zeros(word) <= j := BitVec::trailing_zeros_le_of_bit_true(m, word, j, chain(bits_at(x, j, by omega), yes));
+        have low: BitVec::trailing_zeros(word) <= j := BitVec::trailing_zeros_le_of_bit_true(m, word, j, Eq::trans(bits_at(x, j, by omega), yes));
         have there: BitVec::trailing_zeros(word) < n := by omega;
-        FirstLane(there = there, here = chain(passes::nth_is(x, _, there), cong_fn(λ b => Some(b), chain(flip(bits_at(x, _, by omega)), BitVec::bit_at_trailing_zeros(m, word, by omega)))), before = λ j less => {
-            chain(passes::nth_is(x, j, by omega), cong_fn(λ b => Some(b), chain(flip(bits_at(x, j, by omega)), BitVec::bit_at_under_trailing_zeros(m, word, j, less))))
+        FirstLane(there = there, here = passes::nth_is(x, _, there).trans(cong_fn(λ b => Some(b), Eq::trans(Eq::symm(bits_at(x, _, by omega)), BitVec::bit_at_trailing_zeros(m, word, by omega)))), before = λ j less => {
+            passes::nth_is(x, j, by omega).trans(cong_fn(λ b => Some(b), Eq::trans(Eq::symm(bits_at(x, j, by omega)), BitVec::bit_at_under_trailing_zeros(m, word, j, less))))
         })
     }
 }

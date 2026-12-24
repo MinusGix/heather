@@ -21,6 +21,8 @@ This takes one to two minutes, about two more after a change of the compiler or 
 | `scripts/race sum crc32` | only these programs, and only printed |
 | `scripts/race --check` | does everything that compiled in the last full run still compile, and are the answers those of C? `scripts/test` runs this |
 | `scripts/race --with branch=bench/what-if/branch` | also machine code that somebody wrote by hand, or that another version of the compiler made |
+| `scripts/race --report` | what the optimizer says of each program: operations in a round, what saved most, what is left |
+| `scripts/race --gains` | what each rule of the optimizer promises, and what it brings, with the rule off and on. Written to [gains.md](results/gains.md), in about ten minutes |
 | `scripts/race --rounds 9 --ms 100 sum` | more patience |
 
 It uses the compiler in [lib/native](../lib/native) and nothing else. C is here only to compare with.

@@ -228,7 +228,7 @@ theorem zeroProduct(j: Nat): 0 == 0 * j = ring();
 theorem productStep(k, j, x: Nat, h: x == k * j): plus(j, x) == Succ(k) * j {
     let a = natSum(j, x);
     let b: j + (k * j) == Succ(k) * j = ring();
-    trans(plus(j, x), j + x, Succ(k) * j, a, trans(j + x, j + (k * j), Succ(k) * j, cong(|y: Nat| j + y, x, k * j, h), b))
+    a.trans(cong(|y: Nat| j + y, x, k * j, h).trans(b))
 }
 
 theorem natProduct(i, j: Nat): times(i, j) == i * j {
@@ -249,13 +249,13 @@ theorem adjustRep(x: Int, p, n, u, v: Nat, h: Represents(x, p, n), a: u == p, b:
 
 theorem succRight(a, b: Nat): a + Succ(b) == Succ(a + b) = ring();
 
-theorem balStep(p, n, i, j: Nat, h: p + j == n + i): p + Succ(j) == n + Succ(i) { trans(p + Succ(j), Succ(n + i), n + Succ(i), trans(p + Succ(j), Succ(p + j), Succ(n + i), succRight(p, j), cong(|a: Nat| Succ(a), p + j, n + i, h)), sym(n + Succ(i), Succ(n + i), succRight(n, i))) }
+theorem balStep(p, n, i, j: Nat, h: p + j == n + i): p + Succ(j) == n + Succ(i) { succRight(p, j).trans(cong(|a: Nat| Succ(a), p + j, n + i, h)).trans(succRight(n, i).symm) }
 
 theorem diffRep(i, j: Nat): Represents(diff(i, j), i, j) {
     match i generalizing (j) {
         Zero => match j {
             Zero => Refl(),
-            Succ(b) => sym(Succ(b) + 0, Succ(b), natRightZero(Succ(b)))
+            Succ(b) => natRightZero(Succ(b))
         },
         Succ(a) with (ih) => match j {
             Zero => natRightZero(Succ(a)),
@@ -264,17 +264,17 @@ theorem diffRep(i, j: Nat): Represents(diff(i, j), i, j) {
     }
 }
 
-theorem addNN(i, j: Nat): Succ(Succ(plus(i, j))) + 0 == Succ(i) + Succ(j) { trans(Succ(Succ(plus(i, j))) + 0, Succ(Succ(i + j)) + 0, Succ(i) + Succ(j), cong(|n: Nat| Succ(Succ(n)) + 0, plus(i, j), i + j, natSum(i, j)), nnNext(i, j)) }
+theorem addNN(i, j: Nat): Succ(Succ(plus(i, j))) + 0 == Succ(i) + Succ(j) { cong(|n: Nat| Succ(Succ(n)) + 0, plus(i, j), i + j, natSum(i, j)).trans(nnNext(i, j)) }
 
 theorem repSum(x, y: Int): Represents(engine_iadd(x, y), positivePart(x) + positivePart(y), negativePart(x) + negativePart(y)) {
     match x {
         OfNat(i) => match y {
-            OfNat(j) => trans(plus(i, j) + 0, plus(i, j), i + j, natRightZero(plus(i, j)), natSum(i, j)),
+            OfNat(j) => natRightZero(plus(i, j)).trans(natSum(i, j)),
             NegSucc(j) => adjustRep(diff(i, Succ(j)), i, Succ(j), i + 0, Succ(j), diffRep(i, Succ(j)), natRightZero(i), Refl()),
         },
         NegSucc(i) => match y {
             OfNat(j) => adjustRep(diff(j, Succ(i)), j, Succ(i), j, Succ(i) + 0, diffRep(j, Succ(i)), Refl(), natRightZero(Succ(i))),
-            NegSucc(j) => sym(Succ(Succ(plus(i, j))) + 0, Succ(i) + Succ(j), addNN(i, j)),
+            NegSucc(j) => addNN(i, j),
         },
     }
 }
@@ -302,7 +302,7 @@ theorem positiveRep(i: Nat): Represents(OfNat(i), i, 0) { natRightZero(i) }
 theorem negativeRep(i: Nat): Represents(engine_negative(i), 0, i) {
     match i {
         Zero => Refl(),
-        Succ(k) => sym(Succ(k) + 0, Succ(k), natRightZero(Succ(k)))
+        Succ(k) => natRightZero(Succ(k))
     }
 }
 
@@ -312,7 +312,7 @@ fn mulNeg(p, n, u, v: Nat) → Nat { p * v + n * u }
 
 theorem productP00(a, b, k: Nat, h: k == a * b): (a * b) + (0 * 0) == k {
     let t: (a * b) + (0 * 0) == a * b = ring();
-    trans((a * b) + (0 * 0), a * b, k, t, sym(k, a * b, h))
+    t.trans(h.symm)
 }
 
 theorem productN00(a, b, k: Nat, h: k == a * b): (a * 0) + (0 * b) == 0 {
@@ -327,7 +327,7 @@ theorem productP01(a, b, k: Nat, h: k == a * Succ(b)): (a * 0) + (0 * Succ(b)) =
 
 theorem productN01(a, b, k: Nat, h: k == a * Succ(b)): (a * Succ(b)) + (0 * 0) == k {
     let t: (a * Succ(b)) + (0 * 0) == a * Succ(b) = ring();
-    trans((a * Succ(b)) + (0 * 0), a * Succ(b), k, t, sym(k, a * Succ(b), h))
+    t.trans(h.symm)
 }
 
 theorem productP10(a, b, k: Nat, h: k == Succ(a) * b): (0 * b) + (Succ(a) * 0) == 0 {
@@ -337,12 +337,12 @@ theorem productP10(a, b, k: Nat, h: k == Succ(a) * b): (0 * b) + (Succ(a) * 0) =
 
 theorem productN10(a, b, k: Nat, h: k == Succ(a) * b): (0 * 0) + (Succ(a) * b) == k {
     let t: (0 * 0) + (Succ(a) * b) == Succ(a) * b = ring();
-    trans((0 * 0) + (Succ(a) * b), Succ(a) * b, k, t, sym(k, Succ(a) * b, h))
+    t.trans(h.symm)
 }
 
 theorem productP11(a, b, k: Nat, h: k == Succ(a) * Succ(b)): (0 * 0) + (Succ(a) * Succ(b)) == k {
     let t: (0 * 0) + (Succ(a) * Succ(b)) == Succ(a) * Succ(b) = ring();
-    trans((0 * 0) + (Succ(a) * Succ(b)), Succ(a) * Succ(b), k, t, sym(k, Succ(a) * Succ(b), h))
+    t.trans(h.symm)
 }
 
 theorem productN11(a, b, k: Nat, h: k == Succ(a) * Succ(b)): (0 * Succ(b)) + (Succ(a) * 0) == 0 {
@@ -407,19 +407,19 @@ theorem diffCanonical(x: Int): diff(positivePart(x), negativePart(x)) == x {
 theorem sameDiff(p, n, u, v: Nat, h: p + v == n + u): diff(p, n) == diff(u, v) {
     let a: v + p == p + v = ring();
     let b: v + n == n + v = ring();
-    let l = sym(diff(v + p, v + n), diff(p, n), diffPrefix(v, p, n));
+    let l = diffPrefix(v, p, n);
     let r = diffPrefix(n, u, v);
     let step: diff(v + p, v + n) == diff(n + u, n + v) = by rw(a, h, b);
-    let t = trans(diff(v + p, v + n), diff(n + u, n + v), diff(u, v), step, r);
-    trans(diff(p, n), diff(v + p, v + n), diff(u, v), l, t)
+    let t = step.trans(r);
+    Eq::trans(l, t)
 }
 
 theorem engine_recover(x: Int, p, n: Nat, h: Represents(x, p, n)): x == diff(p, n) {
     let d = diff(positivePart(x), negativePart(x));
-    trans(x, d, diff(p, n), sym(d, x, diffCanonical(x)), sameDiff(positivePart(x), negativePart(x), p, n, h))
+    Eq::trans(diffCanonical(x), sameDiff(positivePart(x), negativePart(x), p, n, h))
 }
 
-theorem equalRep(x, y: Int, p, n, u, v: Nat, h: Represents(x, p, n), g: Represents(y, u, v), k: p + v == n + u): x == y { trans(x, diff(p, n), y, engine_recover(x, p, n, h), trans(diff(p, n), diff(u, v), y, sameDiff(p, n, u, v, k), sym(y, diff(u, v), engine_recover(y, u, v, g)))) }
+theorem equalRep(x, y: Int, p, n, u, v: Nat, h: Represents(x, p, n), g: Represents(y, u, v), k: p + v == n + u): x == y { engine_recover(x, p, n, h).trans(sameDiff(p, n, u, v, k).trans(engine_recover(y, u, v, g).symm)) }
 
 theorem sumBalance(p, n, a, b, u, v, c, d: Nat, h: p + b == n + a, g: u + d == v + c): (p + u) + (b + d) == (n + v) + (a + c) {
     let l: (p + u) + (b + d) == (p + b) + (u + d) = ring();
@@ -431,7 +431,7 @@ theorem productBalance(p, n, a, b, u, v: Nat, h: p + b == n + a): (p * u + n * v
     let l: (p * u + n * v) + (a * v + b * u) == (p + b) * u + (n + a) * v = ring();
     let r: (p * v + n * u) + (a * u + b * v) == (n + a) * u + (p + b) * v = ring();
     let t: (p + b) * u + (n + a) * v == (n + a) * u + (p + b) * v = J(|q: Nat, e: p + b == q| (p + b) * u + q * v == q * u + (p + b) * v, Refl(), h);
-    trans((p * u + n * v) + (a * v + b * u), (p + b) * u + (n + a) * v, (p * v + n * u) + (a * u + b * v), l, trans((p + b) * u + (n + a) * v, (n + a) * u + (p + b) * v, (p * v + n * u) + (a * u + b * v), t, sym((p * v + n * u) + (a * u + b * v), (n + a) * u + (p + b) * v, r)))
+    l.trans(t.trans(r.symm))
 }
 
 theorem productRight(p, n, a, b, u, v: Nat, h: p + b == n + a): (u * p + v * n) + (u * b + v * a) == (u * n + v * p) + (u * a + v * b) {
@@ -496,8 +496,8 @@ theorem mulCommInt(x, y: Int): engine_imul(x, y) == engine_imul(y, x) {
 
 theorem swapComponents(x, y, z, w: Nat, h: x == w, g: z == y): x + y == z + w {
     let t = naturalComm(w, y);
-    let k = sym(z, y, g);
-    trans(x + y, w + y, z + w, cong(|i: Nat| i + y, x, w, h), trans(w + y, y + w, z + w, t, cong(|i: Nat| i + w, y, z, k)))
+    let k = g;
+    cong(|i: Nat| i + y, x, w, h).trans(t.trans(cong(|i: Nat| i + w, y, z, k)))
 }
 
 theorem mulAssocIntBalance(xp, xn, yp, yn, zp, zn: Nat): ((xp * yp + xn * yn) * zp + (xp * yn + xn * yp) * zn) + (xp * (yp * zn + yn * zp) + xn * (yp * zp + yn * zn)) == ((xp * yp + xn * yn) * zn + (xp * yn + xn * yp) * zp) + (xp * (yp * zp + yn * zn) + xn * (yp * zn + yn * zp)) {

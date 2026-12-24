@@ -85,6 +85,7 @@ namespace Native {
                             None => false,
                             Some(f) => match f.op {
                                 load(_) => true,
+                                lanes(_, _) => true,
                                 compare(k, w) => one_of(Bool::and(is_order(k), same(bits(w), 64)), holds_for_one(f.args, ih), true),
                                 _ => holds_for_one(f.args, ih)
                             }
@@ -115,7 +116,7 @@ namespace Native {
                                 Cons(_, _) => {
                                     let new = nth_text(terms_shown(names, G, r.vars, [gives(r.top)], i.new)(op_shown, b.ns), 0);
                                     let gain = std::num::nat::sub(t.price(f.op), terms_price(t.price, r.vars, [gives(r.top)], i.new));
-                                    [hint(Kind::fact, gain, node_shown(names, G, f), joined([b" is ", quoted(new)])) with { rule = name, needs = listed(map(open_, quoted)), data = holds_for_one(b.ns, about_data(G, 4)) }]
+                                    [hint(Kind::fact, worth(gain), node_shown(names, G, f), joined([b" is ", quoted(new)])) with { rule = name, needs = listed(map(open_, quoted)), data = holds_for_one(b.ns, about_data(G, 4)) }]
                                 }
                             }
                         }
@@ -142,7 +143,7 @@ namespace Native {
                 }
             }
 
-            fn kept(names: List<Text()>, price: Op → Nat, G: Graph(facts()), o: Op, ns: List<Nat>) → Hint() { hint(Kind::fact, price(o), node_shown(names, G, Node::mk(o, ns)), b" is computed in every round, and could be before the loop") with { needs = quoted(condition_shown(o, map(ns, class_shown(names, G, 4)(part_shown)))) } }
+            fn kept(names: List<Text()>, price: Op → Nat, G: Graph(facts()), o: Op, ns: List<Nat>) → Hint() { hint(Kind::fact, worth(price(o)), node_shown(names, G, Node::mk(o, ns)), b" is computed in every round, and could be before the loop") with { needs = quoted(condition_shown(o, map(ns, class_shown(names, G, 4)(part_shown)))) } }
 
             fn stays(names: List<Text()>, t: Tools(facts()), make: Maker(facts()), xs: List<Early>) → (us: Scope()) → Table<Nat> → Graph(facts()) → List<Hint> {
                 match xs {
@@ -152,7 +153,7 @@ namespace Native {
                         Some(ps) => {
                             let ns = Graph::roots(facts(), G, args(takes(x.op), us, to)(ps));
                             match t.derive.allows(x.op, Graph::knows(facts(), G, takes(x.op))(ns)) {
-                                false => [kept(names, t.price, G, x.op, ns)],
+                                false => one_of(is_length(x.op), Nil, [kept(names, t.price, G, x.op, ns)]),
                                 true => {
                                     let m = make(x.op, ns, G);
                                     ih(Table::push(us, gives(x.op)), Table::push(to, m.n), m.graph)
@@ -218,7 +219,7 @@ namespace Native {
             // first. `code` is what the optimizer made.
             fn help(t: Tools(facts()), names: List<Text()>, f: Routine, code: Code(f.ways, Table::of_list(f.params))) → List<Hint> {
                 let w = worker(facts(), t, steps_deep());
-                let say = Say::mk(|G, s| about(names, t, G, s), |us, _, found, _, to, G, _, inner| (stays(names, t, w.make, found)(us, to, G), inner.snd), |G, _, _, _, _, _, n, _, _| still_tested(names, G, n));
+                let say = Say::mk(|G, s| about(names, t, G, s), |us, _, found, _, to, G, _, inner| Entering::mk(stays(names, t, w.make, found)(us, to, G), Nil, inner.snd), |G, _, _, _, _, _, n, _, _| still_tested(names, G, n));
                 best_first(worth_a_proof(all_seen(say, t, f, code, planned(f.ways, f.params, code))))
             }
 

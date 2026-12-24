@@ -38,11 +38,11 @@ fn LookupOptionNonempty<A>(value: Option<A>) → Sort {
     }
 }
 
-theorem lookup_none_ne_some<A>(x: A, h: None<A> == Some(x)): Empty { J(|o: Option<A>, p: Some(x) == o| LookupOptionNonempty(o), Triv, sym(None<A>, Some(x), h)) }
+theorem lookup_none_ne_some<A>(x: A, h: None<A> == Some(x)): Empty { J(|o: Option<A>, p: Some(x) == o| LookupOptionNonempty(o), Triv, h.symm) }
 
 theorem select_sound<K, V>(Valid: K → V → Sort, q: K, e: CertifiedEntry<K, V>(Valid), d: Or<q == e.key, (q == e.key) → Empty>, rest: Option<V>, v: V, ih: (rest == Some(v)) → Valid(q, v)): (select_row(Valid, q, e, d, rest) == Some(v)) → Valid(q, v) {
     match d {
-        Inl(h) => |ok: Some(e.value) == Some(v)| J(|u: V, p: e.value == u| Valid(q, u), J(|k: K, p: e.key == k| Valid(k, e.value), e.valid, sym(q, e.key, h)), lookup_some_injective(e.value, v, ok)),
+        Inl(h) => |ok: Some(e.value) == Some(v)| J(|u: V, p: e.value == u| Valid(q, u), J(|k: K, p: e.key == k| Valid(k, e.value), e.valid, h.symm), lookup_some_injective(e.value, v, ok)),
         Inr(n) => ih,
     }
 }

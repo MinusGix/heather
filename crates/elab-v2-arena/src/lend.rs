@@ -4,7 +4,7 @@
 //! A call that lends runs before the rest of its statement. From there on the
 //! place has its new value, and the call stands for its answer. Statements of
 //! programs, theorems and proofs all come through here.
-use super::{condition::parts, *};
+use super::{condition::parts, leave::Ended, *};
 use s::Stmt;
 
 
@@ -120,9 +120,9 @@ fn callee_text(ast: &s::Ast<'_>, h: Index) -> String {
     }
 }
 
-/// The calls that surely run when this expression does, in that order. A call
-/// comes after those in its arguments.
-fn sure_calls(ast: &s::Ast<'_>, i: Index) -> Vec<Index> {
+/// The calls and `e?` that surely run when this expression does, in that order.
+/// A call comes after those in its arguments.
+pub(super) fn sure_steps(ast: &s::Ast<'_>, i: Index) -> Vec<Index> {
     let (mut todo, mut calls) = (vec![(i, false)], vec![]);
     while let Some((i, ready)) = todo.pop() {
         if ready { calls.push(i); continue }
@@ -139,6 +139,7 @@ fn sure_calls(ast: &s::Ast<'_>, i: Index) -> Vec<Index> {
             X::Format(values, _) => values.iter().for_each(|v| then(v.1)),
             X::If { cond: x, .. } | X::Match(x, ..) => then(*x),
             X::Block(ss, Some(x)) if ss.is_empty() => then(*x),
+            &X::Try(x) => { then(x); todo.push((i, true)) }
             X::Call(h, args) => {
                 then(*h);
                 args.iter().for_each(|a| then(a.kind.value));
@@ -178,12 +179,14 @@ pub(super) struct Ending {
     /// A function returns pairs of the library. Inside of one, a join of two
     /// branches is a plain tuple.
     pub inside: bool,
+    /// Whether what it gives says that this goes on, where it could also leave.
+    pub stays: Option<super::leave::Stays>,
 }
 
 impl Ending {
     /// The end of a branch that has no value of its own.
     pub(super) fn state(slots: &[usize]) -> Self {
-        Self { slots: slots.to_vec(), count: slots.len(), answers: false, inside: true }
+        Self { slots: slots.to_vec(), count: slots.len(), answers: false, inside: true, stays: None }
     }
 }
 
@@ -247,7 +250,15 @@ impl<'a> Elab<'a, '_> {
     /// `mut` or `&mut`.
     pub(super) fn check_body(&mut self, i: Index, ty: E, params: &[s::Node<s::Param>], lends: Option<&Lends>) -> Result<E> {
         let own = (0..params.len()).filter(|&j| params[j].kind.mode == Mode::Mut);
+        let exits = self.ast.exits && super::leave::returns(self.ast, i);
         let Some(lends) = lends else {
+            if exits {
+                let start = self.lets.len();
+                let slots = own.map(|j| self.variable(j)).collect::<Result<_>>()?;
+                let x = self.left_early(i, ty, &Ending { slots, count: 0, answers: true, inside: true, stays: None }, 1);
+                self.lets.truncate(start);
+                return x
+            }
             if let X::Block(ss, tail) = &self.ast[i].kind {
                 let own: Vec<_> = own.collect();
                 if !own.is_empty() {
@@ -264,8 +275,8 @@ impl<'a> Elab<'a, '_> {
         let lent = self.lent_params(params);
         let (count, start) = (lent.len(), self.lets.len());
         let slots = lent.into_iter().chain(own).map(|j| self.variable(j)).collect::<Result<_>>()?;
-        let end = Ending { slots, count, answers: lends.answers, inside: false };
-        let x = self.ending(i, ty, &end, 1);
+        let end = Ending { slots, count, answers: lends.answers, inside: false, stays: None };
+        let x = if exits { self.left_early(i, ty, &end, 1) } else { self.ending(i, ty, &end, 1) };
         // These only name the parameters.
         self.lets.truncate(start);
         x
@@ -552,21 +563,31 @@ impl<'a> Elab<'a, '_> {
     }
 
     fn lend_in(&mut self, i: Index, slots: &mut [usize], d: usize) -> Result<()> {
-        let (mut roots, mut lent) = (vec![], vec![]);
-        for call in sure_calls(self.ast, i) {
-            let Some(loans) = self.loans(call, slots, d).map_err(|e| e.at(self.ast[call].span))? else { continue };
-            for &place in &loans.places {
-                if let Some((at, name, _)) = path(self.ast, place) { roots.push(at); lent.push((call, name.kind)) }
-            }
-            self.lend(call, loans, slots, d).map_err(|e| e.at(self.ast[call].span))?;
+        let mut lent = vec![];
+        for call in sure_steps(self.ast, i) {
+            lent.extend(self.lend_one(call, slots, d).map_err(|e| e.at(self.ast[call].span))?);
         }
+        self.read_before(i, &lent)
+    }
+
+    /// Run a call that lends, unless it did already. Return what it lends:
+    /// the call, the place and the name of the variable.
+    pub(super) fn lend_one(&mut self, call: Index, slots: &mut [usize], d: usize) -> Result<Vec<(Index, Index, SymId)>> {
+        if self.ran.iter().any(|r| r.0 == call) { return Ok(vec![]) }
+        let Some(loans) = self.loans(call, slots, d)? else { return Ok(vec![]) };
+        let lent = loans.places.iter().filter_map(|&place| path(self.ast, place).map(|(at, name, _)| (call, at, name.kind))).collect();
+        self.lend(call, loans, slots, d)?;
+        Ok(lent)
+    }
+
+    /// The calls ran first. A value read before them would be the wrong one.
+    pub(super) fn read_before(&self, i: Index, lent: &[(Index, Index, SymId)]) -> Result<()> {
         if lent.is_empty() { return Ok(()) }
-        // The calls ran first. A value read before them would be the wrong one.
         let mut todo = vec![i];
         while let Some(i) = todo.pop() {
-            if let X::Path(p) = &self.ast[i].kind && let [name] = p.as_slice() && !roots.contains(&i) {
+            if let X::Path(p) = &self.ast[i].kind && let [name] = p.as_slice() && !lent.iter().any(|l| l.1 == i) {
                 let at = self.ast[i].span;
-                for &(call, root) in &lent {
+                for &(call, _, root) in lent {
                     if root == name.kind && at.start < self.ast[call].span.start {
                         let x = self.ast[name.kind];
                         return Err(tactics::err(format!("`{x}` is read here before a call in the same statement changes it. \
@@ -729,13 +750,15 @@ impl<'a> Elab<'a, '_> {
         let (old, ty) = self.read_slot(slots[place.slot])?;
         let value = self.with_part((old, ty), &place.fields, new, d).map_err(|e| e.at(self.ast[place.at].span))?;
         let name = self.lets[slots[place.slot]].0;
+        self.now(slots[place.slot], self.lets.len());
         slots[place.slot] = self.lets.len();
         self.lets.push((name, self.ctx.len(), value, ty));
         Ok(())
     }
 
     /// A field of a value. One that was just put in comes out as it is.
-    fn part(&mut self, (x, ty): (E, E), field: &str, d: usize) -> Result<(E, E)> {
+    pub(super) fn part(&mut self, (x, ty): (E, E), field: &str, d: usize) -> Result<(E, E)> {
+        if let Some(found) = self.named_part(x, ty, field, d)? { return Ok(found) }
         let ty = self.a.whnf(self.module, ty, d)?;
         if let Sigma(a, b) = self.a.get(ty) {
             let fst = if let Pair(_, x, _) = self.a.get(x) { x } else { self.a.put(Fst(x))? };
@@ -756,6 +779,10 @@ impl<'a> Elab<'a, '_> {
     fn with_part(&mut self, (x, ty): (E, E), fields: &[String], new: E, d: usize) -> Result<E> {
         let Some((field, inner)) = fields.split_first() else { return Ok(new) };
         self.a.tick(d)?;
+        if let Some((names, ty)) = self.a.part_names(self.module, ty)? && let Some(i) = names.iter().position(|n| n == field) {
+            let path: Vec<_> = named::steps(i, names.len()).map(str::to_owned).chain(inner.iter().cloned()).collect();
+            return self.with_part((x, ty), &path, new, d + 1)
+        }
         let ty = self.a.whnf(self.module, ty, d)?;
         let old = self.part((x, ty), field, d)?;
         let new = self.with_part(old, inner, new, d + 1)?;
@@ -816,7 +843,10 @@ impl<'a> Elab<'a, '_> {
 
     /// An expression whose value goes on together with those of the slots.
     pub(super) fn ending(&mut self, i: Index, goal: E, end: &Ending, d: usize) -> Result<E> {
-        self.ending_inner(i, goal, end, d + 1).map_err(|e| e.at(self.ast[i].span))
+        let before = self.left_slots();
+        let x = self.ending_inner(i, goal, end, d + 1).map_err(|e| e.at(self.ast[i].span));
+        self.put_back(before);
+        x
     }
 
     fn ending_inner(&mut self, i: Index, goal: E, end: &Ending, d: usize) -> Result<E> {
@@ -824,8 +854,10 @@ impl<'a> Elab<'a, '_> {
         let (start, guesses) = (self.lets.len(), self.guessed.len());
         let mut slots = end.slots.clone();
         let within = |slots: &[usize]| Ending { slots: slots.to_vec(), ..end.clone() };
-        let joins = end.answers || !end.inside;
+        let leaves = self.can_leave(i);
+        let joins = end.answers || !end.inside || leaves;
         let x = match &self.ast[i].kind {
+            _ if leaves && let Some(x) = self.leaving_end(i, goal, end, d)? => x,
             X::Group(x) => return self.ending(*x, goal, end, d),
             X::Block(ss, tail) => {
                 let answer = if end.answers { Some(self.answer_type(goal, end, d)?) } else { None };
@@ -868,7 +900,9 @@ impl<'a> Elab<'a, '_> {
     }
 
     /// A `match` whose arms all end like this.
-    pub(super) fn arms(&mut self, i: Index, goal: E, end: Ending, d: usize) -> Result<E> {
+    pub(super) fn arms(&mut self, i: Index, goal: E, end: Ending, d: usize) -> Result<E> { self.arms_to(i, goal, Ended { end, rest: None }, d) }
+
+    pub(super) fn arms_to(&mut self, i: Index, goal: E, end: Ended<'a>, d: usize) -> Result<E> {
         let X::Match(_, _, _, arms) = &self.ast[i].kind else { unreachable!() };
         let known = self.ends.len();
         let end = std::rc::Rc::new(end);
@@ -881,14 +915,30 @@ impl<'a> Elab<'a, '_> {
     /// The body of an arm.
     pub(super) fn arm_body(&mut self, i: Index, goal: E, d: usize) -> Result<E> {
         let Some(end) = self.ends.iter().rev().find(|e| e.0 == i).map(|e| e.1.clone()) else { return self.check(i, goal, d) };
-        let lets = self.lets.len();
-        let slots = self.entered(&end.slots)?;
-        let x = self.ending(i, goal, &Ending { slots, ..(*end).clone() }, d);
+        let (lets, before) = (self.lets.len(), self.left_slots());
+        let slots = self.entered(&end.end.slots)?;
+        // Those that this match doesn't change can be other variables in it too.
+        for (&old, &new) in end.end.slots.iter().zip(&slots) { self.now(old, new) }
+        for old in before.iter().flatten().filter(|id| !end.end.slots.contains(id)) {
+            let new = self.entered(&[*old])?[0];
+            self.now(*old, new);
+        }
+        let now = Ending { slots, ..end.end.clone() };
+        let x = match &end.rest {
+            Some(rest) => self.value_to(i, rest, goal, &now, d),
+            None => self.ending(i, goal, &now, d),
+        };
+        self.put_back(before);
         self.lets.truncate(lets);
         x
     }
 
-    fn answer_type(&mut self, goal: E, end: &Ending, d: usize) -> Result<E> {
+    pub(super) fn answer_type(&mut self, goal: E, end: &Ending, d: usize) -> Result<E> {
+        if let Some(stays) = &end.stays {
+            let state = self.staying(stays)?;
+            let Sigma(a, _) = self.a.get(state) else { return Err("expected Pair".into()) };
+            return Ok(a)
+        }
         if end.count == 0 { return Ok(goal) }
         let goal = self.a.whnf(self.module, goal, d)?;
         match self.a.get(goal) {
@@ -898,11 +948,21 @@ impl<'a> Elab<'a, '_> {
         }
     }
 
-    fn gathered(&mut self, answer: E, goal: E, end: &Ending, d: usize) -> Result<E> {
+    pub(super) fn gathered(&mut self, answer: E, goal: E, end: &Ending, d: usize) -> Result<E> {
+        if let Some(stays) = &end.stays {
+            let slots = &end.slots[..end.count];
+            let ty = self.staying(stays)?;
+            let x = if end.answers {
+                let x = self.pack(slots)?.0;
+                self.a.put(Pair(ty, answer, x))?
+            } else { self.pack_as(slots, ty)? };
+            return self.stayed(stays, slots, x, d)
+        }
         if end.count == 0 { return if end.answers { Ok(answer) } else { self.a.put(Triv(0)) } }
         if end.inside {
-            let values = self.pack(&end.slots[..end.count])?.0;
-            if !end.answers { return Ok(values) }
+            let slots = &end.slots[..end.count];
+            if !end.answers { return self.pack_as(slots, goal) }
+            let values = self.pack(slots)?.0;
             let goal = self.a.whnf(self.module, goal, d)?;
             return self.a.put(Pair(goal, answer, values))
         }
@@ -931,7 +991,7 @@ impl<'a> Elab<'a, '_> {
 
     /// The pair that these are the two parts of. A body that ends with a call
     /// that lends returns what the call does, and goals show it that way.
-    fn halves(&mut self, x: E, y: E) -> Result<Option<E>> {
+    pub(super) fn halves(&mut self, x: E, y: E) -> Result<Option<E>> {
         let ((Global(i, _), xs), (Global(j, _), ys)) = (self.a.head_args(x), self.a.head_args(y)) else { return Ok(None) };
         let (Some(&of), Some(&same)) = (xs.last(), ys.last()) else { return Ok(None) };
         let pair = i.checked_sub(2).and_then(|id| self.module.families.get(&id))
@@ -960,13 +1020,13 @@ impl<'a> Elab<'a, '_> {
             return Err(tactics::err(format!("this gives a value and also changes `{}`. Write the type of the value, as in `let r: T = …`",
                 self.ast[x])).at(self.ast[i].span))
         };
-        let state = self.pack(&inner)?.1;
-        let state = self.a.shift(state, 1)?;
+        let joined = self.pack(&inner)?.1;
+        let state = self.a.shift(joined, 1)?;
         let whole = self.a.put(Sigma(ty, state))?;
-        let end = Ending { count: inner.len(), slots: inner.clone(), answers: true, inside: true };
+        let end = Ending { count: inner.len(), slots: inner.clone(), answers: true, inside: true, stays: None };
         let x = self.ending(at, whole, &end, d)?;
         let rest = self.a.put(Snd(x))?;
-        self.unpack(rest, &inner, slots)?;
+        self.unpack((rest, joined), &inner, slots)?;
         Ok(Some((self.a.put(Fst(x))?, ty)))
     }
 
@@ -976,6 +1036,8 @@ impl<'a> Elab<'a, '_> {
         match self.ast[i].kind {
             X::Group(x) => return self.effect(x, slots, last, d),
             X::If { .. } => return self.if_statement(i, slots, d),
+            X::Path(ref p) if let [name] = p.as_slice() && matches!(self.ast[name.kind], "break" | "continue") && self.visible(name.kind).is_none() =>
+                return Err(self.cannot_leave(self.ast[name.kind]).at(self.ast[i].span)),
             X::Match(x, ..) => return self.lending(x, slots, d, |el, slots| el.update(slots, vec![i], None,
                 |el, inner, ty| el.arms(i, ty, Ending::state(inner), d + 1))).map_err(|e| e.at(self.ast[i].span)),
             _ => {}
@@ -985,9 +1047,10 @@ impl<'a> Elab<'a, '_> {
             if let Some((_, ty)) = el.answered(i)? {
                 let ty = el.a.whnf(el.module, ty, d)?;
                 if matches!(el.a.get(ty), Unit(_)) { return Ok(()) }
-                let X::Call(h, _) = el.ast[i].kind else { unreachable!() };
-                return Err(tactics::err(format!("`{}` also gives an answer, which would be lost here. Use it, or write `let _ = …`",
-                    callee_text(el.ast, h))))
+                let mut from = i;
+                while let X::Try(x) | X::Group(x) = el.ast[from].kind { from = x }
+                return Err(tactics::err(format!("{} also gives an answer, which would be lost here. Use it, or write `let _ = …`",
+                    if let X::Call(h, _) = el.ast[from].kind { format!("`{}`", callee_text(el.ast, h)) } else { "this".into() })))
             }
             let callee = if let X::Call(h, args) = &el.ast[i].kind {
                 // A place that can't be lent has its own reason, and so has a name that isn't known.

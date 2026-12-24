@@ -24,9 +24,9 @@ namespace Condition {
     theorem no<P>(d: Decide<P>, e: d.bit == false): ¬P { d.reflects.right(e) }
 
     // An `if` takes the branch that a proof says.
-    theorem taken<P, A>(inst d: Decide<P>, h: P, { x, y: A }): (if P { x } else { y }) == x { J(|b: Bool, q: true == b| Bool::select(b, x, y) == x, Refl(), sym(d.bit, true, decide_bit_of(d, h))) }
+    theorem taken<P, A>(inst d: Decide<P>, h: P, { x, y: A }): (if P { x } else { y }) == x { J(|b: Bool, q: true == b| Bool::select(b, x, y) == x, Refl(), decide_bit_of(d, h).symm) }
 
-    theorem skipped<P, A>(inst d: Decide<P>, n: ¬P, { x, y: A }): (if P { x } else { y }) == y { J(|b: Bool, q: false == b| Bool::select(b, x, y) == y, Refl(), sym(d.bit, false, decide_bit_of_not(d, n))) }
+    theorem skipped<P, A>(inst d: Decide<P>, n: ¬P, { x, y: A }): (if P { x } else { y }) == y { J(|b: Bool, q: false == b| Bool::select(b, x, y) == y, Refl(), decide_bit_of_not(d, n).symm) }
 
     // The facts that a branch gets from a compound condition.
     theorem left<P, Q>(h: And<P, Q>): P { h.left }
@@ -118,7 +118,7 @@ namespace Condition {
     // Where `a` holds and `a && b` fails, `b` fails.
     theorem also_fails_at(b: Bool, then: b == true → Bool, x: Bool): (e: b == x) → ¬(also_at(b, then, x, e) == true) → b == true → ∃ h: b == true, then(h) == false {
         match x {
-            false => λ e _ h => false_elim(impossible_ft(trans(false, b, true, sym(b, false, e), h))),
+            false => λ e _ h => false_elim(impossible_ft(Eq::trans(e, h))),
             true => λ e no _ => ⟨e, is_false(then(e), no)⟩
         }
     }
@@ -153,7 +153,7 @@ theorem Bool::again_is(p: true == true): p == Refl(true) { J(λ b p => p == Bool
 
 theorem Bool::yes_unique({ b: Bool }, p, q: b == true): p == q {
     match b generalizing (p, q) {
-        true => trans(p, Refl(true), q, Bool::again_is(p), sym(q, Refl(true), Bool::again_is(q))),
+        true => Bool::again_is(p).trans(Bool::again_is(q).symm),
         false => impossible_ft(p)
     }
 }
@@ -163,7 +163,7 @@ namespace Condition {
     theorem also_yes_at(b: Bool, then: b == true → Bool, x: Bool, e: b == x, h: b == true, holds: then(h) == true): also_at(b, then, x, e) == true {
         match x generalizing (e) {
             true => J(λ e _ => then(e) == true, holds, Bool::yes_unique(h, e)),
-            false => impossible_ft(trans(false, b, true, sym(b, false, e), h))
+            false => impossible_ft(Eq::trans(e, h))
         }
     }
 

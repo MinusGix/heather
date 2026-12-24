@@ -150,7 +150,7 @@ namespace Gprs {
         }
     }
 
-    theorem first(r: Gpr, rest: List<Gpr>): among(Cons(r, rest), Gpr::position(r)) == true { eq_subst_r(|b: Bool| (if b { true } else { among(rest, Gpr::position(r)) }) == true, flip(self_nat(Gpr::position(r))), Refl()) }
+    theorem first(r: Gpr, rest: List<Gpr>): among(Cons(r, rest), Gpr::position(r)) == true { eq_subst_r(|b: Bool| (if b { true } else { among(rest, Gpr::position(r)) }) == true, self_nat(Gpr::position(r)).symm, Refl()) }
 
     theorem later(first, r: Gpr, rest: List<Gpr>, h: among(rest, Gpr::position(r)) == true): among(Cons(first, rest), Gpr::position(r)) == true {
         have either: (b: Bool) → (if b { true } else { among(rest, Gpr::position(r)) }) == true = |b| match b {
@@ -162,7 +162,7 @@ namespace Gprs {
 
     theorem apart(regs: List<Gpr>, r, other: Gpr, h: among(regs, Gpr::position(r)) == true, k: among(regs, Gpr::position(other)) == false): beq(Gpr::position(r), Gpr::position(other)) == false {
         have either: (b: Bool) → beq(Gpr::position(r), Gpr::position(other)) == b → b == false = |b| match b {
-            true => |e| impossible_tf(chain(flip(h), chain(map_eq(among(regs), _, _, same_sound(_, _, e)), k))),
+            true => |e| impossible_tf(Eq::trans(h, map_eq(among(regs), _, _, same_sound(_, _, e)).trans(k))),
             false => |_| Refl()
         };
         either(beq(Gpr::position(r), Gpr::position(other)), Refl())
@@ -180,7 +180,7 @@ namespace Vecs {
 
     theorem apart(vecs: List<Nat>, n, k: Nat, h: among(vecs, n) == true, g: among(vecs, k) == false): beq(n, k) == false {
         have either: (b: Bool) → beq(n, k) == b → b == false = |b| match b {
-            true => |e| impossible_tf(chain(flip(h), chain(map_eq(among(vecs), _, _, same_sound(_, _, e)), g))),
+            true => |e| impossible_tf(Eq::trans(h, map_eq(among(vecs), _, _, same_sound(_, _, e)).trans(g))),
             false => |_| Refl()
         };
         either(beq(n, k), Refl())
@@ -188,7 +188,7 @@ namespace Vecs {
 
     theorem apart_from(vecs: List<Nat>, n, k: Nat, h: among(vecs, n) == true, g: among(vecs, k) == false): beq(k, n) == false {
         have either: (b: Bool) → beq(k, n) == b → b == false = |b| match b {
-            true => |e| impossible_tf(chain(flip(h), chain(map_eq(among(vecs), _, _, flip(same_sound(_, _, e))), g))),
+            true => |e| impossible_tf(h.symm.trans(Eq::trans(map_eq(among(vecs), _, _, same_sound(_, _, e)), g))),
             false => |_| Refl()
         };
         either(beq(k, n), Refl())
@@ -247,7 +247,7 @@ record Held(t: Touched, v, w: View) {
 namespace Held {
     theorem same(t: Touched, v: View): Held(t, v, v) { Held(gpr = |_, _| Refl(), flags = |_| Refl(), rip = Refl(), mem = |_| Refl(), vec = |_, _| Refl(), kept = Refl()) }
 
-    theorem then({ t: Touched }, { u, v, w: View }, a: Held(t, u, v), b: Held(t, v, w)): Held(t, u, w) { Held(gpr = |r, h| chain(b.gpr(r, h), a.gpr(r, h)), flags = |h| chain(b.flags(h), a.flags(h)), rip = chain(b.rip, a.rip), mem = |h| chain(b.mem(h), a.mem(h)), vec = |x, h| chain(b.vec(x, h), a.vec(x, h)), kept = chain(b.kept, a.kept)) }
+    theorem then({ t: Touched }, { u, v, w: View }, a: Held(t, u, v), b: Held(t, v, w)): Held(t, u, w) { Held(gpr = |r, h| b.gpr(r, h).trans(a.gpr(r, h)), flags = |h| b.flags(h).trans(a.flags(h)), rip = b.rip.trans(a.rip), mem = |h| b.mem(h).trans(a.mem(h)), vec = |x, h| b.vec(x, h).trans(a.vec(x, h)), kept = b.kept.trans(a.kept)) }
 }
 
 namespace Touched {
@@ -498,11 +498,11 @@ namespace Keeps {
 
     theorem flags({ t: Touched }): Keeps(t, Act::flags) { |v| Held::same(t, v) }
 
-    theorem setFlags({ t: Touched }, f: Flags → Flags, h: t.flags == true): Keeps(t, Act::setFlags(f)) { |v| Held(gpr = |_, _| Refl(), flags = |n| impossible_tf(chain(flip(h), n)), rip = Refl(), mem = |_| Refl(), vec = |_, _| Refl(), kept = Refl()) }
+    theorem setFlags({ t: Touched }, f: Flags → Flags, h: t.flags == true): Keeps(t, Act::setFlags(f)) { |v| Held(gpr = |_, _| Refl(), flags = |n| impossible_tf(Eq::trans(h, n)), rip = Refl(), mem = |_| Refl(), vec = |_, _| Refl(), kept = Refl()) }
 
     theorem effect({ t: Touched }, own: Flags, c: FlagChange, e: FlagEffect, h: t.flags == true): Keeps(t, Act::effect(own, c, e)) {
         match e {
-            _ => |v| Held(gpr = |_, _| Refl(), flags = |n| impossible_tf(chain(flip(h), n)), rip = Refl(), mem = |_| Refl(), vec = |_, _| Refl(), kept = Refl())
+            _ => |v| Held(gpr = |_, _| Refl(), flags = |n| impossible_tf(Eq::trans(h, n)), rip = Refl(), mem = |_| Refl(), vec = |_, _| Refl(), kept = Refl())
         }
     }
 
@@ -540,7 +540,7 @@ namespace Keeps {
 
     theorem load({ t: Touched }, sz: Size, la: Linear): Keeps(t, Act::load(sz, la)) { |v| Held::same(t, v) }
 
-    theorem store({ t: Touched }, sz: Size, la: Linear, x: Bits(Size::bits(sz)), h: t.mem == true): Keeps(t, Act::store(sz, la, x)) { |v| Held(gpr = |_, _| Refl(), flags = |_| Refl(), rip = Refl(), mem = |n| impossible_tf(chain(flip(h), n)), vec = |_, _| Refl(), kept = Refl()) }
+    theorem store({ t: Touched }, sz: Size, la: Linear, x: Bits(Size::bits(sz)), h: t.mem == true): Keeps(t, Act::store(sz, la, x)) { |v| Held(gpr = |_, _| Refl(), flags = |_| Refl(), rip = Refl(), mem = |n| impossible_tf(Eq::trans(h, n)), vec = |_, _| Refl(), kept = Refl()) }
 
     theorem origin({ t: Touched }, o: AddrOrigin): Keeps(t, Act::origin(o)) {
         match o {
@@ -688,8 +688,8 @@ namespace Keeps {
             have by_reg: (o: Option<Xmm>) → Xmm::of(r) == o → Held(t, v, (Act::setVecOf(o, e, l, y, v)).view) = |o| match o {
                 Some(x) => |at| {
                     let new = Ymm::written(e, l, Vecs::get(v.vec, x), y);
-                    have there: Vecs::among(t.vecs, Xmm::number(x)) == true = chain(map_eq(Vecs::among(t.vecs), _, _, Xmm::number_of(r, x, at)), h);
-                    Held(gpr = |_, _| Refl(), flags = |_| Refl(), rip = Refl(), mem = |_| Refl(), vec = |k, other| chain(Vecs::get_set(v.vec, x, new, k), map_eq(|b: Bool| if b { new } else { Vecs::get(v.vec, k) }, _, _, Vecs::apart_from(t.vecs, Xmm::number(x), Xmm::number(k), there, other))), kept = Refl())
+                    have there: Vecs::among(t.vecs, Xmm::number(x)) == true = map_eq(Vecs::among(t.vecs), _, _, Xmm::number_of(r, x, at)).trans(h);
+                    Held(gpr = |_, _| Refl(), flags = |_| Refl(), rip = Refl(), mem = |_| Refl(), vec = |k, other| Vecs::get_set(v.vec, x, new, k).trans(map_eq(|b: Bool| if b { new } else { Vecs::get(v.vec, k) }, _, _, Vecs::apart_from(t.vecs, Xmm::number(x), Xmm::number(k), there, other))), kept = Refl())
                 },
                 None => |_| Held::same(t, v)
             };
@@ -724,7 +724,7 @@ namespace Keeps {
 
     theorem loadSpan({ t: Touched }, w: Span, la: Linear): Keeps(t, Act::loadSpan(w, la)) { |v| Held::same(t, v) }
 
-    theorem storeVec({ t: Touched }, l: Length, la: Linear, x: Bits(Length::bits(l)), h: t.mem == true): Keeps(t, Act::storeVec(l, la, x)) { |v| Held(gpr = |_, _| Refl(), flags = |_| Refl(), rip = Refl(), mem = |n| impossible_tf(chain(flip(h), n)), vec = |_, _| Refl(), kept = Refl()) }
+    theorem storeVec({ t: Touched }, l: Length, la: Linear, x: Bits(Length::bits(l)), h: t.mem == true): Keeps(t, Act::storeVec(l, la, x)) { |v| Held(gpr = |_, _| Refl(), flags = |_| Refl(), rip = Refl(), mem = |n| impossible_tf(Eq::trans(h, n)), vec = |_, _| Refl(), kept = Refl()) }
 
     theorem multiple({ t: Touched }, n: Nat, a: Address): Keeps(t, Act::multiple(n, a)) {
         let last = |la: Linear| Act::need(Need::holds(beq(Bits::toNat(la) % n, 0)));
@@ -1177,8 +1177,8 @@ namespace Keeps {
             StringInstr::mk(op, sz, width) => match width {
                 b64 => match op {
                     movs(seg, t) => match Bool::decide(Act::flat(seg)) {
-                        Inl(e) => eq_subst_r(|b: Bool| Keeps(Touched::string, if b { Act::copyString(sz, t) } else { Act::never(()) }), flip(e), copyString(sz, t)),
-                        Inr(e) => eq_subst_r(|b: Bool| Keeps(Touched::string, if b { Act::copyString(sz, t) } else { Act::never(()) }), flip(e), never(()))
+                        Inl(e) => eq_subst_r(|b: Bool| Keeps(Touched::string, if b { Act::copyString(sz, t) } else { Act::never(()) }), e.symm, copyString(sz, t)),
+                        Inr(e) => eq_subst_r(|b: Bool| Keeps(Touched::string, if b { Act::copyString(sz, t) } else { Act::never(()) }), e.symm, never(()))
                     },
                     stos(t) => fillString(sz, t),
                     _ => never(())

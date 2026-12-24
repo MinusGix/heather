@@ -77,12 +77,34 @@ impl Trie {
         })
     }
 }
+/// The operators of a class that make a proposition.
+const RELATIONS: [&str; 6] = ["<", "<=", "≈", "∣", "∈", "⊆"];
+
 impl Module {
     /// What a search tries, in this order: what this module declares, and then
     /// the most special first. Of those, the youngest module and its last one.
-    fn candidates(&self, key: Key) -> Vec<&Entry> {
+    pub(super) fn candidates(&self, key: Key) -> Vec<&Entry> {
         let mut found: Vec<_> = self.instances.candidates(key).filter(|x| self.knows(x.0)).collect();
         if found.len() > 1 { found.sort_by_cached_key(|x| (!self.names.own(x.0), Reverse((x.2, x.3, self.names.age(self.names.origin(x.0).unwrap_or_default()))))); }
+        found
+    }
+
+    /// The instances that are about a relation such as `x < y` in any order, where
+    /// the key has something else last. It can be what `<` is somewhere.
+    fn about_relations(&self, key: &[Head]) -> Vec<&Entry> {
+        let [before @ .., Head::Global(_) | Head::Any] = key else { return vec![] };
+        if before.is_empty() { return vec![] }
+        let mut found = vec![];
+        for &class in self.operator_classes.iter().filter(|&&id| self.knows(id)) {
+            for (_, field) in self.families[&class].operators.iter().filter(|o| RELATIONS.contains(&&*o.0)) {
+                let relation = Head::Global(class + 2 + *field as u32);
+                let key = [before, &[relation]].concat();
+                self.request_instances(&key);
+                // They name a head at every place, so the relation too.
+                found.extend(self.instances.candidates(key).filter(|x| x.3 as usize == before.len() && self.knows(x.0)));
+            }
+        }
+        found.sort_by_cached_key(|x| (!self.names.own(x.0), Reverse((x.2, self.names.age(self.names.origin(x.0).unwrap_or_default()))), self.global_name(x.0)));
         found
     }
 
@@ -155,6 +177,26 @@ impl Arena {
         Ok(found)
     }
 
+    /// `t` is about `?x < ?y` in some order, and `ty` about `List::Lt(a, b)`. If that is
+    /// the `<` of an order, `?x` is `a`, `?y` is `b`, and their type tells which order.
+    /// Whether it is, is seen by comparing the two once the order is found.
+    fn is_relation(&mut self, module: &Module, t: E, ty: E) -> Result<bool> {
+        let [(f, xs), (g, ys)] = [t, ty].map(|x| self.head_args(x));
+        let ([xs @ .., x], [ys @ .., y]) = (&xs[..], &ys[..]) else { return Ok(false) };
+        if !matches!((f, g), (Global(f, _), Global(g, _)) if f == g) || xs.len() != ys.len() { return Ok(false) }
+        let [(relation, given), (claim, claimed)] = [*x, *y].map(|x| self.head_args(x));
+        let (Global(relation, ls), Global(claim, claim_ls)) = (relation, claim) else { return Ok(false) };
+        let Some(&(class, _)) = module.observations.get(&relation) else { return Ok(false) };
+        let (instance, operands) = given.split_at(given.len().min(module.families[&class].params.len() + 1));
+        let Some(before) = claimed.len().checked_sub(operands.len()) else { return Ok(false) };
+        let related = [self.fields(module, relation, ls, instance)?, self.fields(module, claim, claim_ls, &claimed[..before])?];
+        let [Pi(open, _), Pi(of, _)] = related.map(|x| self.get(x)) else { return Ok(false) };
+        for (x, y) in [(open, of)].into_iter().chain(xs.iter().copied().zip(ys.iter().copied())).chain(operands.iter().copied().zip(claimed[before..].iter().copied())) {
+            self.attempt(module, x, y, false)?;
+        }
+        Ok(true)
+    }
+
     /// Whether a class says nothing about the type that it should be for: `Compare<?>`.
     fn is_vague(&mut self, module: &Module, t: E) -> Result<bool> {
         let t = self.zonk(t)?;
@@ -196,19 +238,27 @@ impl Arena {
         Ok(size)
     }
 
+    fn is_about_a_hole(&self, class: E) -> bool { self.head_args(class).1.first().is_some_and(|&of| self.open_head(of)) }
+
     /// Take the first goal about a type that is known, or else the first one. In
     /// `F: Write, D: Files<F>` the instance for `D` can tell what `F` is, and
     /// without that any instance of `Write` would do.
     fn next_known<T>(&mut self, goals: &mut std::collections::VecDeque<T>, ty: impl Fn(&T) -> E) -> Result<Option<T>> {
         for i in 0..goals.len() {
-            let (_, args) = self.head_args(ty(&goals[i]));
-            let known = match args.first() {
-                Some(&of) if self.unsolved(of)? != 0 => { let of = self.zonk(of)?; !matches!(self.head_of(of), Meta(_)) }
-                _ => true,
-            };
-            if known { return Ok(goals.remove(i)) }
+            if self.is_known(ty(&goals[i]))? { return Ok(goals.remove(i)) }
         }
         Ok(goals.pop_front())
+    }
+    fn is_known(&mut self, class: E) -> Result<bool> {
+        let (_, args) = self.head_args(class);
+        Ok(match args.first() {
+            Some(&of) if self.unsolved(of)? != 0 => { let of = self.zonk(of)?; !matches!(self.head_of(of), Meta(_)) }
+            _ => true,
+        })
+    }
+    fn any_known<T>(&mut self, goals: &std::collections::VecDeque<T>, ty: impl Fn(&T) -> E) -> Result<bool> {
+        for goal in goals { if self.is_known(ty(goal))? { return Ok(true) } }
+        Ok(false)
     }
 }
 #[derive(Clone)]
@@ -467,13 +517,47 @@ impl Elab<'_, '_> {
             if done { return Ok(()) }
         }
     }
+    /// A theorem says `?x ≈ ?y` of any structure, and it is used for `a = b` or `a ≈ b`.
+    /// If nothing else says which structure is meant, it is one on the type of `a`, and
+    /// `?x` is `a`. Tells whether there was such a use.
+    fn guess_structure(&mut self) -> Result<bool> {
+        for (scope, [x, y]) in self.a.still_open() {
+            let outer = std::mem::replace(self.ctx, scope.iter().map(|&ty| (None, ty)).collect());
+            let found = self.structure_from(x, y).and_then(|found| if found { Ok(true) } else { self.structure_from(y, x) });
+            *self.ctx = outer;
+            if found? { return Ok(true) }
+        }
+        Ok(false)
+    }
+    fn structure_from(&mut self, open: E, known: E) -> Result<bool> {
+        let (open, known) = (self.a.zonk(open)?, self.a.zonk(known)?);
+        let (&[.., x, y], Some((relation, a, b))) = (&self.a.head_args(open).1[..], self.sides(known)?) else { return Ok(false) };
+        if !self.a.is_flex(x) { return Ok(false) }
+        let of = self.neutral_type(x, 0)?;
+        let of = self.a.zonk(of)?;
+        if !self.a.open_head(of) { return Ok(false) }
+        let ty = if let Lam(ty, _) = self.a.get(relation) { ty } else {
+            let ty = self.neutral_type(relation, 0)?;
+            let Pi(ty, _) = self.a.whnf(self.module, ty, 0).map(|ty| self.a.get(ty))? else { return Ok(false) };
+            ty
+        };
+        self.equate(of, ty)?;
+        for (x, a) in [(x, a), (y, b)] { let _ = self.tried(|el| el.equate(x, a))?; }
+        Ok(true)
+    }
+
     pub fn resolve(&mut self) -> Result<()> {
         let (mut found, mut goals) = (vec![], std::collections::VecDeque::from(std::mem::take(&mut self.pending)));
+        let mut reads = vec![];
         while let Some(goal) = goals.front() {
             // What waited for the others can tell which class this is.
             if !found.is_empty() && self.a.unsolved(goal.ty)? != 0 { self.a.fill(self.module, &std::mem::take(&mut found))?; }
+            // Before any instance is taken for a type that nothing tells.
+            if goals.iter().any(|g| self.a.is_about_a_hole(g.ty)) { self.a.types_from_equations(self.module)?; }
+            if !self.a.any_known(&goals, |g| g.ty)? && self.guess_structure()? { continue }
             let Some(mut goal) = self.a.next_known(&mut goals, |g| g.ty)? else { break };
             let ty = goal.ty;
+            if let Some(list) = self.in_scope(&mut goal, |el| el.open_list(ty))? { reads.push((list, goal)); continue }
             match self.in_scope(&mut goal, |el| el.algebra_instance(ty)) {
                 Ok(value) => found.push((goal.hole, value)),
                 Err(e) if e.message == NONE || e.message == DEEP => return Err(self.no_instance(&mut goal, e.message == DEEP)),
@@ -481,6 +565,12 @@ impl Elab<'_, '_> {
             }
         }
         self.a.fill(self.module, &found)?;
+        while let Some(&((list, element), _)) = reads.first() {
+            let (mut same, rest): (Vec<_>, _) = reads.into_iter().partition(|x| x.0.0 == list);
+            reads = rest;
+            let terms: Vec<_> = same.iter().map(|x| (x.1.hole, x.1.ty)).collect();
+            self.in_scope(&mut same[0].1, |el| el.collect_unknowns(list, element, &terms))?;
+        }
         // Type holes can be solved after leaving the binder that created
         // them. Recover their universe in the original context.
         while let Some(goal) = self.inferred.pop() {
@@ -517,6 +607,8 @@ struct Search<'a> {
     /// Instances that differ in their proofs alone.
     alike: &'a [[u32; 2]],
     conflict: Cell<Option<Conflict>>,
+    /// Whether the candidate that is tried next is from [Module::about_relations].
+    relation: Cell<bool>,
 }
 
 /// All ways to decide some propositions, one after another. Which one comes first
@@ -589,7 +681,7 @@ type Path = Vec<(Head, usize, E)>;
 
 impl<'a> Search<'a> {
     fn new(ctx: &'a [(Option<SymId>, E)], locals: &'a [usize]) -> Self {
-        Self { ctx, locals, deep: Cell::new(false), ways: None, used: RefCell::default(), asking: Cell::new(false), alike: &[], conflict: Cell::new(None) }
+        Self { ctx, locals, deep: Cell::new(false), ways: None, used: RefCell::default(), asking: Cell::new(false), alike: &[], conflict: Cell::new(None), relation: Cell::new(false) }
     }
 
     fn run(&self, module: &Module, a: &mut Arena, ty: E) -> Result<E> {
@@ -605,6 +697,7 @@ impl<'a> Search<'a> {
         if !a.is_closed(ty) || a.unsolved(ty)? != 0 { return Ok(None) }
         let Some(mut question) = a.pattern_key(ty) else { return Ok(None) };
         question.push(id as u64);
+        question.push(self.relation.get() as u64);
         for &i in self.locals {
             let ty = a.zonk(self.ctx[i].1)?;
             let Some(key) = a.pattern_key(ty) else { return Ok(None) };
@@ -748,7 +841,11 @@ impl<'a> Search<'a> {
         }
         let start = self.start();
         path.push((key[0], weight, ty));
-        let found = self.first(module, a, ty, &self.candidates(module, a, ty, key.clone()), path, failed);
+        let direct = self.candidates(module, a, ty, key.clone());
+        let mut found = self.first(module, a, ty, &direct, None, path, failed);
+        if let Ok((None, cycle)) = found && a.unsolved(ty)? == 0 && let others = module.about_relations(&key) && !others.is_empty() {
+            found = self.first(module, a, ty, &others, Some(direct.len()), path, failed).map(|(x, again)| (x, cycle | again));
+        }
         path.pop();
         // With one in this file, two others would be no trouble.
         if found.as_ref().is_err_and(|e| e.message == TWO) { module.missing.no_instance(&key); }
@@ -764,25 +861,29 @@ impl<'a> Search<'a> {
     }
 
     /// The first candidate that fits, or an older one that is the same. The flag
-    /// says whether one failed because it needed itself.
-    fn first(&self, module: &Module, a: &mut Arena, ty: E, candidates: &[&Entry], path: &mut Path, failed: &mut HashSet<Vec<u64>>)
+    /// says whether one failed because it needed itself. Those about a relation come
+    /// `after` so many others.
+    #[allow(clippy::too_many_arguments)]
+    fn first(&self, module: &Module, a: &mut Arena, ty: E, candidates: &[&Entry], after: Option<usize>, path: &mut Path, failed: &mut HashSet<Vec<u64>>)
         -> Result<(Option<E>, bool)>
     {
+        let (relation, after) = (after.is_some(), after.unwrap_or(0));
         // Whoever asks for all ways to decide something takes any.
         let several = !self.asking.get() && self.ways.is_none() && candidates.len() > 1;
         // What was found says which type this is. So ask before that.
         let open = if several && a.unsolved(ty)? != 0 { Some(self.fitting(module, a, ty, candidates, path)?) } else { None };
         let mut cycle = false;
         // Those before this one were tried in an earlier search.
-        for (i, entry) in candidates.iter().enumerate().skip(self.start().unwrap_or(0)) {
+        for (i, entry) in candidates.iter().enumerate().skip(self.start().unwrap_or(0).saturating_sub(after)) {
             a.tick(0)?;
             let (mark, used, size) = (a.mark(), self.used.borrow().len(), self.ways.map(|ways| ways.borrow().size()));
-            if let Some(ways) = self.ways && let Some(c) = ways.borrow_mut().open.last_mut() { c.taken.push(i); }
+            if let Some(ways) = self.ways && let Some(c) = ways.borrow_mut().open.last_mut() { c.taken.push(after + i); }
             let mut own_cycle = false;
+            self.relation.set(relation);
             match self.fit(module, a, ty, entry, path, failed, &mut own_cycle) {
                 Ok(x) => {
                     if !several || module.names.own(entry.0) { return Ok((Some(x), cycle)) }
-                    let oldest = match self.oldest(module, a, (ty, x), candidates, i, open.as_deref(), used, path) {
+                    let oldest = match self.oldest(module, a, (ty, x), candidates, relation, i, open.as_deref(), used, path) {
                         Ok(oldest) => oldest,
                         Err(e) => {
                             // Show an unknown type as it was, and not as the first one that fits.
@@ -793,6 +894,7 @@ impl<'a> Search<'a> {
                     if oldest == i { return Ok((Some(x), cycle)) }
                     a.rollback(mark);
                     self.used.borrow_mut().truncate(used);
+                    self.relation.set(relation);
                     return self.fit(module, a, ty, candidates[oldest], path, &mut HashSet::default(), &mut false).map(|x| (Some(x), cycle))
                 }
                 Err(e) if e.is_resource_error() => return Err(e),
@@ -814,14 +916,15 @@ impl<'a> Search<'a> {
         let question = self.question(a, ty, entry.0)?;
         if question.as_ref().is_some_and(|q| a.misfits.contains(q)) { return Err(NONE.into()) }
         let mut own_cycle = false;
-        let found = self.fit_once(module, a, ty, entry, path, failed, &mut own_cycle);
+        let relation = self.relation.take();
+        let found = self.fit_once(module, a, ty, entry, relation, path, failed, &mut own_cycle);
         if !own_cycle && found.as_ref().is_err_and(|e| !e.is_resource_error()) { a.misfits.extend(question); }
         *cycle |= own_cycle;
         found
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn fit_once(&self, module: &Module, a: &mut Arena, ty: E, (id, modes, ..): &Entry, path: &mut Path, failed: &mut HashSet<Vec<u64>>, cycle: &mut bool)
+    fn fit_once(&self, module: &Module, a: &mut Arena, ty: E, (id, modes, ..): &Entry, relation: bool, path: &mut Path, failed: &mut HashSet<Vec<u64>>, cycle: &mut bool)
         -> Result<E>
     {
         let mark = a.mark();
@@ -842,6 +945,7 @@ impl<'a> Search<'a> {
         let late = match a.attempt(module, t, ty, false) {
             Ok(()) => None,
             Err(e) if e.is_resource_error() => return Err(e),
+            Err(_) if relation && a.is_relation(module, t, ty)? => Some(t),
             Err(e) => {
                 let Some(open) = self.without_needs(module, a, ty)? else { return Err(e) };
                 a.attempt(module, t, open, false)?;
@@ -894,7 +998,7 @@ impl<'a> Search<'a> {
     /// Candidate `i` fits, as `x`. What else fits has to be equal to it, unless it
     /// comes with it in any case. Tells which one is the oldest.
     #[allow(clippy::too_many_arguments)]
-    fn oldest(&self, module: &Module, a: &mut Arena, (ty, x): (E, E), candidates: &[&Entry], i: usize, open: Option<&[(usize, usize)]>,
+    fn oldest(&self, module: &Module, a: &mut Arena, (ty, x): (E, E), candidates: &[&Entry], relation: bool, i: usize, open: Option<&[(usize, usize)]>,
         used: usize, path: &mut Path) -> Result<usize>
     {
         let about = module.homes(&a.mentioned(ty)?);
@@ -912,6 +1016,7 @@ impl<'a> Search<'a> {
         };
         for (j, leaves) in others {
             let ids = [candidates[i].0, candidates[j].0];
+            self.relation.set(relation);
             let found = self.ask(module, a, ty, candidates[j], path, |a, y, used| {
                 let home = module.homes(used);
                 if homes.iter().any(|h| module.come_together(&about, h, &home)) { return Ok(()) }

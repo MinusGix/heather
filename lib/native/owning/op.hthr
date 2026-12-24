@@ -1,6 +1,7 @@
 // The operations on places: what each takes, gives and computes, and when it is allowed.
 // docs/native/place-operations.md explains them. `Native::Op::owning` takes them in as a whole, so
-// one more of them changes this file and no other.
+// the compiler outside of this folder needs no change for one more. What names each of them: `outline` and its proofs,
+// `memory`, and what they cost, in std/cost/native/adding_up.
 //
 // These are about values only. Whether the machine still has the right address is the question of the
 // check (`check`), and `Fine` doesn't ask it.
@@ -9,6 +10,7 @@ import std::num::nat;
 import std::data::bitvec::core;
 import std::data::bitvec::resize;
 import std::data::list::list;
+import std::data::list::words;
 import native::value;
 import self::paths;
 import self::things;
@@ -76,8 +78,20 @@ namespace Native {
             // Any other place that goes along. It lies in one of the lent things.
             into(reads: Bool, ways: List<How>),
             take_back(ways: List<How>),
-            out_of(reads: Bool, ways: List<How>)
+            out_of(reads: Bool, ways: List<How>),
+            // A block of one's own (docs/native/push-to-memory.md). So many places as both numbers together, and
+            // nobody has written to them. It is the only operation that asks for memory.
+            take_block(w: Width),
+            // The block with this word at this place. The block from before can't be used any more.
+            write_block(w: Width),
+            // A place that was written.
+            read_block(w: Width),
+            size_of_block(w: Width),
+            // From one place on, so many, as a buffer to read. They were all written. Nothing is copied.
+            part_of_block(w: Width)
         }
+
+        fn block_ty(w: Width) → Ty { Ty::owning(Kind::block(Item::word(bits(w)))) }
 
         fn ref_kind(reads: Bool) → Kind {
             match reads {
@@ -124,7 +138,12 @@ namespace Native {
                 named(r, _) => [ref_ty(r)],
                 into(r, ways) => Cons(ref_ty(r), map(ways, how_ty)),
                 take_back(ways) => Cons(all(), Cons(all(), map(ways, how_ty))),
-                out_of(r, ways) => Cons(ref_ty(r), map(ways, how_ty))
+                out_of(r, ways) => Cons(ref_ty(r), map(ways, how_ty)),
+                take_block(_) => [index(), index()],
+                write_block(w) => [block_ty(w), index(), Ty::word(w)],
+                read_block(w) => [block_ty(w), index()],
+                size_of_block(w) => [block_ty(w)],
+                part_of_block(w) => [block_ty(w), index(), index()]
             }
         }
 
@@ -143,7 +162,12 @@ namespace Native {
                 named(r, _) => ref_ty(r),
                 into(r, _) => ref_ty(r),
                 take_back(_) => all(),
-                out_of(r, _) => ref_ty(r)
+                out_of(r, _) => ref_ty(r),
+                take_block(w) => block_ty(w),
+                write_block(w) => block_ty(w),
+                read_block(w) => Ty::word(w),
+                size_of_block(_) => index(),
+                part_of_block(w) => Ty::buffer(w)
             }
         }
 
@@ -204,6 +228,75 @@ namespace Native {
             }
         }
 
+        // ## Blocks
+        fn unwritten<A>(n: Nat) → List<Option<A>> { replicate(n, None) }
+
+        fn place_at<A>(xs: List<Option<A>>, i: Nat) → Option<A> { Option::bind(nth(xs, i), |x| x) }
+
+        fn or_zero({ n: Nat }, x: Option<BitVec(n)>) → BitVec(n) {
+            match x {
+                None => BitVec::ofNat(0),
+                Some(x) => x
+            }
+        }
+
+        // Those that were written.
+        fn written<A>(xs: List<Option<A>>) → List<A> {
+            match xs {
+                Nil => Nil,
+                Cons(x, _) with (ih) => match x {
+                    None => ih,
+                    Some(x) => Cons(x, ih)
+                }
+            }
+        }
+
+        fn all_there<A>(xs: List<Option<A>>) → Bool {
+            match xs {
+                Nil => true,
+                Cons(x, _) with (ih) => Bool::and(Option::is_some(x), ih)
+            }
+        }
+
+        // `n` places from number `i` on.
+        fn places_from<A>(xs: List<Option<A>>, i, n: Nat) → List<Option<A>> { take(drop(xs, i), n) }
+
+        theorem written_few<A>(xs: List<Option<A>>): len(written(xs)) <= len(xs) {
+            match xs {
+                Nil => le_refl(0),
+                Cons(x, _) with (ih) => match x {
+                    None => le_succ_r(_, _, ih),
+                    Some(_) => nat_lift_le(_, _, ih)
+                }
+            }
+        }
+
+        theorem take_few<A>(xs: List<A>): (n: Nat) → len(take(xs, n)) <= len(xs) {
+            match xs {
+                Nil => |n| match n {
+                    _ => le_refl(0)
+                },
+                Cons(_, xs) with (ih) => |n| match n {
+                    Zero => nonneg(_),
+                    Succ(n) => nat_lift_le(_, _, ih(n))
+                }
+            }
+        }
+
+        theorem drop_few<A>(xs: List<A>): (n: Nat) → len(drop(xs, n)) <= len(xs) {
+            match xs {
+                Nil => |n| match n {
+                    _ => le_refl(0)
+                },
+                Cons(_, xs) with (ih) => |n| match n {
+                    Zero => le_refl(_),
+                    Succ(n) => le_succ_r(_, _, ih(n))
+                }
+            }
+        }
+
+        theorem part_few<A>(xs: List<Option<A>>, i, n: Nat): len(written(places_from(xs, i, n))) <= len(xs) { le_trans(_, _, _, written_few(_), le_trans(_, _, _, take_few(_)(n), drop_few(xs)(i))) }
+
         fn stepped(p: Place(), i: Nat) → Place() { Option::map(p, |c| Cons(i, c)) }
 
         fn compute(o: Op) → Vals(takes(o)) → Val(gives(o)) {
@@ -219,9 +312,14 @@ namespace Native {
                 surely_apart(_, _) => |_| true,
                 lend(ways) => |v| lent(loans(ways)(v.snd), v.fst),
                 named(r, j) => |v| as_ref(r)(Option::map(at_ref(r)(v.fst), |_| [j])),
-                into(r, ways) => |v| as_ref(r)(Option::and_then(at_ref(r)(v.fst), inward(loans(ways)(v.snd)))),
+                into(r, ways) => |v| as_ref(r)(Option::bind(at_ref(r)(v.fst), inward(loans(ways)(v.snd)))),
                 take_back(ways) => |v| given_back(loans(ways)(v.snd.snd), v.fst, v.snd.fst),
-                out_of(r, ways) => |v| as_ref(r)(Option::and_then(at_ref(r)(v.fst), outward(loans(ways)(v.snd))))
+                out_of(r, ways) => |v| as_ref(r)(Option::bind(at_ref(r)(v.fst), outward(loans(ways)(v.snd)))),
+                take_block(_) => |v| unwritten(BitVec::toNat(v.fst) + BitVec::toNat(v.snd.fst)),
+                write_block(_) => |v| replace(v.fst, BitVec::toNat(v.snd.fst), Some(v.snd.snd.fst)),
+                read_block(_) => |v| or_zero(place_at(v.fst, BitVec::toNat(v.snd.fst))),
+                size_of_block(_) => |v| BitVec::ofNat(len(v.fst)),
+                part_of_block(_) => |v| written(places_from(v.fst, BitVec::toNat(v.snd.fst), BitVec::toNat(v.snd.snd.fst)))
             }
         }
 
@@ -326,6 +424,11 @@ namespace Native {
                 into(r, ways) => |v| Goes(inward(loans(ways)(v.snd)), at_ref(r)(v.fst)),
                 take_back(ways) => |v| Fits(v.fst, v.snd.fst, loans(ways)(v.snd.snd), loans(ways)(v.snd.snd))(0),
                 out_of(r, ways) => |v| Goes(outward(loans(ways)(v.snd)), at_ref(r)(v.fst)),
+                // Nobody has more room than that. So a program that asks for it has run out.
+                take_block(_) => |v| BitVec::toNat(v.fst) + BitVec::toNat(v.snd.fst) < pow(2, 64),
+                write_block(_) => |v| BitVec::toNat(v.snd.fst) < len(v.fst),
+                read_block(_) => |v| Option::IsSome(place_at(v.fst, BitVec::toNat(v.snd.fst))),
+                part_of_block(_) => |v| all_there(places_from(v.fst, BitVec::toNat(v.snd.fst), BitVec::toNat(v.snd.snd.fst))) == true,
                 _ => |_| Unit
             }
         }

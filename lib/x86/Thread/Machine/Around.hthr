@@ -87,7 +87,7 @@ theorem others_key<A>({ n: Nat }, t: Table<Fin(n), A>, i: Fin(n), a: A, j: Fin(n
 theorem turned_fin({ n: Nat }, i, j: Fin(n), h: beq(j, i) == false): beq(i, j) == false {
     match Bool::decide(beq(i, j)) {
         Inr(e) => e,
-        Inl(e) => impossible_tf(chain(flip(self_fin(j)), eq_subst_r(|i: Fin(n)| beq(j, i) == false, same_fin(e), h)))
+        Inl(e) => impossible_tf(Eq::trans(self_fin(j), eq_subst_r(|i: Fin(n)| beq(j, i) == false, same_fin(e), h)))
     }
 }
 
