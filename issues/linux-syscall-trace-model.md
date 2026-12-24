@@ -66,3 +66,8 @@ The text before the move to K1: `git show legacy-final-2026-12:issues/linux-sysc
 - [[native-target-minimal-system-assumptions]]: With few assumptions, a theorem asks only for these: the file is loaded at its addresses, it starts at its entry, and the calls that this program makes are answered as Linux documents. The command line is an assumption only for programs that read it. Signals are either assumed not to come, or their default action is modelled. A program with its own stack needs no limit from outside the file, but has no guard page.
 - [[native-syscall-model]]: The old code had a first version of such a description: a record with the places for the number, the first three arguments and the result, and one record for each call with arguments named as in its manual page (git show legacy-final-2026-12:lib/native/native_compile.hthr, Abi).
 - [[native-compile-stat]]: The calls should include stat and fstat. GNU's cat needs them to refuse an input that is also its output, and wc for the width of its columns. Whether Linux may have written part of the record when the call fails has to be settled.
+
+## Log
+
+- 2026-12-24: What the library needs from it is written down in [§14 of the outside world](../docs/language/outside-world-design.md#14-what-machine-code-has-to-give): the registers of a call, a meaning for calls whose answers aren't
+  known, a theorem for runs that aren't over, and which call each operation becomes. `lib/std/world/linux.hthr` has the assumptions (`Takes`, `Gives`, `Renames`). §13 there says which files of the old model are worth keeping.

@@ -4,7 +4,11 @@ Status: **agreed in outline with Minus, 2026-12-22**: programs get *things* and 
 compiling and not a kernel rule. `main` is generic too, so there is no `Io` type at the bottom (§7). The details are proposals, above all
 callbacks (§8) and the meaning of loops without an end (§9). §11 has the open questions.
 
-What is called *proved* is in [`world.hthr`](../../examples/compiler-sketch/world.hthr) or [`in_place.hthr`](../../examples/compiler-sketch/in_place.hthr). Both check without axioms.
+**The library is built, 2026-12-24.** [What is built](#13-what-is-built) shows it, with seven programs, the three assumptions about Linux, and what
+came out different from the plan. [What machine code has to give](#14-what-machine-code-has-to-give) is for the thread that compiles `main`.
+
+What is called *proved* in §2 to §9 is in [`world.hthr`](../../examples/compiler-sketch/world.hthr) or [`in_place.hthr`](../../examples/compiler-sketch/in_place.hthr),
+the first sketches. Both check without axioms.
 Earlier designs ([one `Io` world](effects-capabilities-design.md), [interfaces over it](effects-locality-design.md)) describe the
 toolchain before K1.
 
@@ -14,7 +18,7 @@ toolchain before K1.
 
 ```heather
 fn greet<W: Write>(w: &mut W, name: Text) {
-    w.write("Hi ");
+    w.write(b"Hi ");
     w.write(name);
 }
 ```
@@ -29,7 +33,7 @@ fn greet<W: Write>(w: &mut W, name: Text) {
 **The language needs two things for this.** `&mut` is built ([how to use it](../proof-guide.md#lending-with-mut)). What is missing: the compiler has to refuse a program that
 copies or loses a file. Everything else is library code.
 
-`Text` is bytes here, written `Text()` in the sketch, and a literal is `b"Hi "`. Apart from that, the program above checks today. The sketch has it as `greet`.
+`Text` is bytes, and `b"Hi "` is one.
 
 ## 2. The options
 
@@ -59,38 +63,42 @@ class Write<W> { write: &mut W → Text → Unit }               // 1. what one 
 
 inst fn in_memory → Write<Text> { … }                        // 2. how this type does it
 
-record Writes<W>(c: Write<W>) {                              // 3. what it means
+class Writes<W: Write> {                                     // 3. what it means
     text: W → Text,
-    adds: ∀ w t. text(c.write(w, t)) == append(text(w), t)
+    adds: ∀ w: W, ∀ t: Text, text(W.write(w, t)) = text(w) ++ t
 }
 ```
 
 `write` takes a `W` and returns the new one, so its type is `W → Text → W`. Written without `&mut`, as in `adds`, a call gives that new value.
 
-**A `class` is found, a `record` is given.** That is the only difference between the two words. For `greet(w, name)`, Heather looks
-up how a `W` is written to. A record is an ordinary value that you pass yourself. I use a class for operations, since a type has one obvious way. I
-use a record for meanings, since one type may have several.
+**A `class` is found, a `struct` is given.** That is the only difference between the two words. For `greet(w, name)`, Heather looks
+up how a `W` is written to. A struct is an ordinary value that you pass yourself. The sketch gave the meaning as a struct, since one type may have several.
+In the library it is a class too: each type had one, and a theorem then says `<W: Writes>` and nothing else.
 
 **When compiled, both disappear.** The compiler makes a `greet` for each `W` that is used, as Rust does. The call to `write` then goes straight to that type's
 own function, and may be placed inside.
 
-**Most proofs don't need part 3.** I expected each theorem to ask for the laws of `W`. It is simpler to say *what happens*:
+**A program has one proof, for anything that it can write to.** It says what is added:
 
 ```heather
-theorem cat_does(…): cat(r, w).snd == each(from.coming(r), w)
+theorem copy_adds<R: Read, W: Writes>(from: R, to: W): {
+    let was := to.text;
+    let all := contents(from);
+    copy(&mut from, &mut to);
+    to.text = was ++ all
+}
 ```
 
-"`cat` writes each thing that comes, in order." `each` is a loop of `write`. No law about writing is used, and none is mentioned. Then each kind of thing adds
-its meaning once, for all programs:
+Then each kind of thing adds its own meaning once, for all programs:
 
-| The thing | What follows for `cat` |
+| The thing | What follows for `copy` |
 | --- | --- |
-| anything with a text | the text grows by all that came (`each_writes`) |
-| a buffer in front of it | the same, after a flush (`buffered_cat`) |
-| a writer that can fail half way | what came out is a beginning, and all of it if no failure is reported (`try_cat_all`) |
-| a log, next to a socket | all of it was logged, and nothing was sent (`cat_into_log`) |
+| a text in memory | it is that text |
+| a buffer in front of anything | the same, once it is closed (`Buffered::adds`, `close_text`) |
+| a file, which can fail half way | what arrived is a beginning, and all of it if no failure is reported (`writer_adds`) |
+| a log next to a terminal | which came first (`Logged`, §5) |
 
-`cat` has one proof. That is what I like most about this design.
+That is what I like most about this design.
 
 ## 4. May things be separate values?
 
@@ -125,28 +133,31 @@ need to say it, hold both in one value. It is as in Rust: what can't be split is
 "Write to the log before you answer" is the usual example. I expected this to be the ugly part. It isn't:
 
 ```heather
-record Both<A, B> {
-    log: A,
-    out: B,
-    order: List<Did>          // only for proofs
+struct Logged<L, W> {
+    log: L,
+    out: W,
+    order: List<Did>,         // only for proofs, the last one first
 }
 ```
 
-There are two ways to write to a `Both`: `on_log` and `on_out`. Each writes to its part and notes that in `order`. The functions that do the work know nothing about
-it:
+`shop.note(t)` writes to the log and `shop.write(t)` to the other output. Each notes that in `order`. A `Logged` is itself something to write to, so the functions that do
+the work know nothing about it:
 
 ```heather
-fn serve(b: &mut Both<A, B>, name: Text) {
-    note(&mut b, name, to := on_log());
-    greet(&mut b, name, to := on_out());
+fn welcome<L: Write, W: Write>(both: &mut Logged<L, W>, name: Text) {
+    both.note(name);
+    greet(&mut both, name);
 }
 
-theorem log_first(…): let before = b.order; serve(&mut b, name);
-    b.order == [sent(name), sent("Hi "), logged(name), logged("got ")] ++ before { Refl() }
+theorem log_first<L: Write, W: Write>(both: Logged<L, W>, name: Text): {
+    let before := both.order;
+    welcome(&mut both, name);
+    both.order = [Did::sent(b"!\n"), Did::sent(name), Did::sent(b"Hello, "), Did::logged(name)] ++ before
+} { Refl() }
 ```
 
-(Newest first.) The proof is `Refl()`: Heather runs `serve` and looks. With the two calls swapped, it is refused. `server_logs_first` proves it for a server at
-every moment.
+The proof is `Refl()`: Heather runs `welcome` and looks. With the two calls swapped, it is refused. [`shop.hthr`](../../examples/world/shop.hthr) proves it for a server at
+every moment: nothing is confirmed that isn't in the log. The first list in `order` has every moment in it, since what was done before is the rest of the list.
 
 **So `greet` doesn't change when somebody starts to care about order.** Only the one who cares does. And at run time `order` doesn't exist.
 
@@ -234,7 +245,7 @@ A field that another field says something about can't be lent by itself, as `n` 
 *Not built: elements.* This could go further than Rust, since what counts is a proof that two parts are apart: `&mut xs[i]` and `&mut xs[j]` are fine if you know `i ≠ j`.
 [The issue](../../issues/lending-in-k1.md) says what it needs.
 
-*Not built either: a type with its own rule.* Only a type that keeps something *about* its parts has to say more. `Both` (§5) must note each write in `order`. If one could take `b.out` out and put it back, the note would be missing. So such a type
+*Not built either: a type with its own rule.* Only a type that keeps something *about* its parts has to say more. `Logged` (§5) must note each write in `order`. If one could take `b.out` out and put it back, the note would be missing. So such a type
 replaces the usual way for its fields. That is rare, and only its author sees it. Today nothing stops a program from lending `b.out`.
 
 ### Keeping the order
@@ -242,7 +253,7 @@ replaces the usual way for its fields. That is rare, and only its author sees it
 **Inside one thing, order is part of the function's value.** `v2` is made from `v1`. A compiler that swaps the two writes computes another value, and can't be proved correct.
 
 **Between two separate things there is no such link.** The function's value is the same in either order, so a proof about the function can't protect it.
-`Both` repairs exactly this: the second write needs the `order` that the first one made. The link is there again, although the program never sees it.
+`Logged` repairs exactly this: the second write needs the `order` that the first one made. The link is there again, although the program never sees it.
 
 So the compiler keeps the order of the source as a matter of habit. If you need a *theorem* about it, hold both.
 
@@ -251,35 +262,51 @@ So the compiler keeps the order of the source as a matter of habit. If you need 
 **There is no `Io` type, at the bottom either.** `main` is generic like everything else:
 
 ```heather
-fn main<F: Files, O: Write>(files: &mut F, out: &mut O) { … }
+fn main<R: Fetch, D: Files<R>, O: Write, E: Write>(args: List<Text>, out: &mut O, errors: &mut E, disk: &mut D) → u8 { … }
 ```
 
-The target says what `F` and `O` are and which system calls their operations become. In Heather they stay unknown types. The compiler's theorem, still to be proved, would be:
+The names of its parameters say what it gets (`args`, `input`, `out`, `errors`, `disk`, `clock`), and its answer is the exit status. The target says what the types are and which system calls their operations become. In Heather they stay unknown types. The compiler's theorem, still to be proved, would be:
 
-> Take any run of the bytes in a system for which the assumptions hold. Then there are things, giving the answers that this run got, so that
-> the program's system calls are exactly those that `main` makes with them.
+> Take any run of the bytes in a system for which the assumptions hold, and any number `n`. Then there are things, giving the answers that this run got, so that
+> the first `n` system calls of the run are the first `n` that `main` makes with them.
 
 A list of calls and answers appears in that statement. It is part of the statement, and nothing that a program can name.
 
-**Assumptions are small and have names.** They don't come as one bundle. Take files:
+**Assumptions are small and have names.** One class has a call, and says nothing about its answer. Another says what we believe:
 
 ```heather
-class Files<F> { save: …, load: … }                          // says nothing about what a load gives
+class Send<F> {
+    send: &mut F → Text → Answer<Nat>,      // `did(n)`: it took n bytes. Or a signal came first, or it failed
+    …
+}
 
-class Undisturbed<F>(files: Files<F>) {                      // nobody else changes our files
-    kept: ∀ f name text. files.load(files.save(f, name, text), name).fst == Some(text)
+class Takes<F: Send> {                      // if it says that it took `n` bytes, it took the first `n`
+    sent: F → Text,
+    took: ∀ file: F, ∀ t: Text, Took(sent, file, t, F.send(file, t)),
 }
 ```
 
-`Files` can't promise that a file is unchanged. A theorem that needs it takes `Undisturbed` as an argument, where everyone sees it. **One can't use
-it by accident:** `not_everywhere` proves that it can't be proved for all systems, by giving a disk where someone else always writes last. A program
-that can't assume it does what programs do, which is to look: `load_or` acts on what was really read.
+There are three, all in [`linux.hthr`](../../lib/std/world/linux.hthr):
 
-The standard assumptions for Linux would be the harmless ones, such as "a descriptor that I opened stays mine". `Undisturbed` isn't among them.
+| Assumption | What it says |
+| --- | --- |
+| `Takes` | If `write` says that it took `n` bytes, then the first `n` of those that it was given are now at the end of the output. If it says anything else, it took nothing |
+| `Gives` | The bytes that `read` gives are the next ones of the input. No bytes mean the end. A signal loses none |
+| `Renames` | `rename` puts the whole new file in the place of the old one, or does nothing. The other calls leave all names alone. This includes that nobody else writes to these names meanwhile |
+
+A theorem names those that it uses, as in `copy_on_linux<R: Gives, F: Takes, D: Renames<F>>`. What `ask` answers needs none of them: it holds for whatever was typed.
+
+**What isn't in the list is checked, or not claimed:**
+
+- *A count that can't be true*, such as 100 bytes taken of 12, is noticed (`Error::impossible`). It costs one comparison.
+- *A clock that goes back* is held at the last time (`Forward`).
+- *What a file has in it* is never assumed. `Open` says that a name gives a file or a reason why not, and nothing more. The sketch proves that one can't have more by accident:
+  `not_everywhere` gives a disk where someone else always writes last.
+- *That input ends*, and that signals do, looks like an assumption, since the classes have a number that gets smaller. It isn't one. The theorem above speaks of the first `n` calls, and for those one can take
+  things that end after the run's answers so far.
+
 `heather check` should list what a theorem assumes, as it does for axioms. The [trust base](../trust-base.md) has to say which ones the tests
 compare with a real kernel.
-
-**Opening a file while running** is the same. `open` gives a new thing or nothing. What it will give when read isn't known, and `show_does` needs no more than that.
 
 ### Specific when you want it
 
@@ -302,6 +329,7 @@ Linux can do things that we don't see. They are of different kinds, and need dif
 | We don't know what a call will answer | The theorem holds for every answer. Nothing to assume |
 | Someone changes a file between two of our calls | The same. The next answer is one more that we don't know |
 | Linux answers something impossible, such as 5000 bytes read into 4096 | The code checks it, which costs one comparison. Then it needn't be assumed |
+| The power fails while a file is replaced | The text is on the disk before the name stands for it (`sync`, then `rename`). So the name has the old text or the new one, but which one isn't promised |
 | A write "worked", but the power fails before it is on the disk | `write` never claimed that. It says that Linux took the text. "On the disk" is another statement, for `sync` |
 | Something changes our memory: a debugger, a bug in Linux, a broken chip | Nobody can check that. It is an assumption, it is in the list, and if it is false the theorem says nothing |
 
@@ -381,6 +409,12 @@ not pretend that it does.
 **What it costs:** a function that calls such a loop may not end either, and its type says so. I think that is bearable, because it is nearly always the outermost loop. A
 server's round, or the evaluation of one line in a shell, is an ordinary function. *This is the part that I'm least sure of.* The next test is a program with such a loop inside another one.
 
+**Perhaps `Run` isn't needed for most of this** ([question 150](../questions.md)). While building the library I didn't use it once. A server's loop is a `for` over what comes in, and everything that comes in
+has an end in Heather. That is no lie, because the theorem about `main` (§7) speaks of the first `n` calls, for every `n`. A server that has run for a year has made some number of calls. Take the input that
+gives the answers of that year and then ends: `main` made the same calls with it. So whatever is proved for inputs that end holds at every moment of a run without one.
+
+What is left is a loop that only writes, as in `yes | head`. It would need the same for writing: an output that fails after some number of writes. Nobody has written that yet.
+
 **Killed half way** is the same statement. The run was at some moment, and what holds at every moment holds then. One thing is missing: a kill can come between two
 writes of one round. So "every moment" must also mean between any two system calls. A theorem about `order` can say that, because each entry is one call.
 The compiler's theorem has to be stated per system call too, and not per round.
@@ -398,28 +432,27 @@ The compiler's theorem has to be stated per system call too, and not per round.
 
 **2. How do failures work?** The point is that one can't miss one. There are three parts, all in the sketch:
 
-*A file isn't something you can `Write` to.* It has only `attempt`, which says whether it worked. So `greet(&mut file, name)` doesn't check. You have to say what should happen if it
-fails:
+*A file isn't something you can `Write` to.* It has only `attempt`, which says whether it worked. So `greet(&mut file, name)` doesn't check
+([`unheard.hthr`](../../examples/world/unheard.hthr)). You have to say what should happen if it fails:
 
 | You want | You write | Then |
 | --- | --- | --- |
-| to know at the end (a report, `cat`) | `Careful(file)` | It is a `Write`. After a failure it writes no more, and remembers |
+| to know at the end (a report, `cat`) | `writer(file)` | It is a `Write`, with a buffer. After a failure it writes no more, and remembers |
 | to act at once (a database) | `file.attempt(text)` | You get the answer now, and have to look at it |
-| not to care (a debug log) | `Ignore(file)` | It says so in the source |
 
-*One can't forget to ask.* A `Careful` can't be lost (§6). The file inside comes back only through `finish`, and that has two cases:
+*One can't forget to ask.* The file inside comes back only through `finish`, and that has two cases:
 
 ```heather
-match finish(out) {
-    complete(file, all) => …,             // `all` proves that everything was written
-    failed(file, missing, some) => …      // something wasn't
+match out.close.finish {
+    complete(file, whole) => …,           // `whole` proves that everything was written
+    failed(file, why, some) => …          // something wasn't, and `some` proves that a beginning was
 }
 ```
 
-So "I thought it was written" isn't possible. Whoever wants the proof `all` has to be in the first case.
+So "I thought it was written" isn't possible. Whoever wants the proof `whole` has to be in the first case. Dropping `out` without a word is refused only by the used-once condition (§6), which isn't built.
 
-*One gap:* a loop without an end, such as `yes | head`. The reader goes away, `Careful` remembers it, and the loop goes on forever, writing nothing. So such a loop has to look each round, and
-its theorem should be impossible to prove otherwise. I haven't tried that. Reading needs the same care: `None` means "the end" and also "it failed" today. It should be three answers.
+*Reading* has three answers: a piece, the end, or a failure. `Input::new(file)` makes a `Read` of it, for which both of the last two are the end. `input.close` then says whether there was trouble.
+Around `main` that happens by itself, and the exit status can't be 0 then.
 
 **3. What may a program assume about files?** Nothing by default. The list grows only when a theorem needs something (§7).
 
@@ -437,17 +470,134 @@ its theorem should be impossible to prove otherwise. I haven't tried that. Readi
 
 A mark would only be a promise: "tell me if some program does read this", since then the list would really be built and grow. That can come later, if somebody misses it.
 
-One thing to fix in the sketch for this: its `cat` walks along the list `coming`, so as written it does look at it. The real one is a `while` with `decreases`.
+The programs now ask for one piece at a time. Only proofs look at the list of all pieces.
 
-**8. What is least tested?** Two claims carry the rest. The step of §6 is proved only for code without branches, loops and calls. And the theorem about `main` (§7) hasn't been
-tried at all, not even for a tiny program. Both come before more library.
+**8. What is least tested?** Two claims carry the rest. The step of §6 is proved only for code without branches, loops and calls. And the theorem about `main` (§7) is stated and has never been
+proved, not even for a tiny program. Both come before more library.
 
 ## 12. What to build
 
 1. **String literals.** Done: `"Hi"`, `'é'`, `b"Hi\n"`.
 2. **Lending.** Done: `&mut` in parameters, class fields and at calls, in programs and theorems. Callbacks that lend are records one writes. [Elements of a list](../../issues/lending-in-k1.md) are left.
 3. **Types that replace the usual way to lend a part** (question 1).
-4. **The library**: reading, writing, buffers, failures, `Both`, files.
-5. **`Run` as the meaning of a `while` without a reason to end.**
+4. **The library.** Done ([§13](#13-what-is-built)): reading, writing, buffers, failures, order, files, time, and what stands around `main`.
+5. **`Run` as the meaning of a `while` without a reason to end**, if question 150 leaves anything for it.
 6. **The used-once condition**, first as a small check, then as ownership.
-7. **`main` and the compiler's theorem**, with `cat` as the first program and one without an end as the second.
+7. **`main` and the compiler's theorem**, with `cat` as the first program and one without an end as the second. The Heather side is ready ([`main.hthr`](../../lib/std/world/main.hthr)).
+   [§14](#14-what-machine-code-has-to-give) has what is missing below it.
+
+## 13. What is built
+
+[`lib/std/world`](../../lib/std/world), or `import std::world;`. It has three layers. Each has a theorem that uses only the one below:
+
+| | What it speaks of | In |
+| --- | --- | --- |
+| **What a program sees** | A text that grows, and pieces that come: `Write`, `Read`, `Lines`, `Files`, `Drafts`, `Clock`, `Logged` | `write` `read` `lines` `number` `files` `drafts` `clock` `logged` |
+| **What buffers and failures do** | Small writes are collected. After trouble nothing more is written, and it isn't forgotten: `Buffered`, `Careful`, `Input` | `write` `read` |
+| **What Linux's calls answer** | It did it, a signal came first, or it failed. It may take or give less than was asked for: `Send`, `Receive`, `Open`, `Rename`, `Tell` | `linux` |
+
+`main` has what stands around a `main`, and `pretend` a Linux for tests, which answers what the test says. All three assumptions hold there, so they don't contradict each other.
+
+**From top to bottom, with `grep`.** The program is written and proved for anything to read and write:
+
+```heather
+fn grep<R: Read, W: Write>(word: Text, input: &mut R, out: &mut W) {
+    let mut each := Lines::new(input);
+    for line in &mut each {
+        if has(word, line) {
+            out.write(line);
+        }
+    }
+    input := each.inner;
+}
+```
+
+`grep_adds` says that `out` grows by `joined(filter(lines(all), has(word)))`, where `all` is everything that comes. The layers below turn that into a claim about a run of `grep WORD < file > found` on Linux:
+
+```heather
+theorem grep_on_linux<R: Gives, W: Takes, E: Write>(word: Text, input: R, out: W, errors: E): {
+    let mut found := File { raw: out };
+    let status := run(Program { main: main([word]) }, File { raw: input }, &mut found, &mut errors);
+    status = 0 → W.sent(found.raw) = W.sent(out) ++ joined(filter(lines(R.rest(input)), has(word)))
+}
+```
+
+If the status is 0, then `found` has exactly the lines with the word. Pieces that end in the middle of a line, short writes, signals and full disks are all covered, and the author of `grep` didn't have to think of them.
+
+**The programs**, in [`examples/world`](../../examples/world). `cat`, `wc`, `grep` and `copy` have a theorem down to Linux's calls, the others one for anything to read from and write to:
+
+| Program | What is proved |
+| --- | --- |
+| `cat` | All files that can be read, in order, and a line for each one that can't. If the status is 0, the output has each file to its last byte |
+| `wc` | The three numbers are those of the whole file, wherever the pieces are cut |
+| `grep` | As above |
+| `copy` | Whoever opens the name sees the old text or all of the new one, never a part. *Writing over the old file doesn't have that property*, and `writing_over_is_not_safe` proves so |
+| `ask` | The answer is the first line that is a number, and the lines after it are left for whoever asks next |
+| `timed` | The number is the time that the copying took |
+| `shop` | Nothing is confirmed that isn't in the log |
+| `unheard` | *Refused:* it writes to a file and doesn't look whether that worked |
+
+**What came out different from the plan:**
+
+- **Meanings are classes** and not structs that one passes (§3).
+- **Linux's calls are apart from files.** The sketch had `attempt` at the bottom. Now `File` makes that out of `send`, which may take only a part or be interrupted. That is the one place where a program tries again.
+- **Replacing a file is a thing of its own** (`Drafts`). Opening a file for writing makes it empty first, so it can't be half written only if the new text goes somewhere else. What a name has held is a list of texts.
+- **How long something took is a claim about two things**, a clock and a file. So one thing has to hold both (`Beside`), as for the order of two outputs. A program doesn't notice.
+- **`Run` wasn't needed** ([question 150](../questions.md), §9).
+- **`Ignore` and `Undisturbed` aren't there**, since no program asked for them.
+
+**What isn't there yet:** adding to a file, reading from the middle, folders, `stat`, the environment, waiting, sockets. Without `stat`, `cat` can't refuse an output that is also one of its inputs, as GNU's does.
+`input.close` closes a file, and nothing stops a program from forgetting it. That is for the used-once condition (§6).
+
+**The old models** in `lib/std/sys/os/linux` are built around one `Io` world and trees of requests, on the x86 model that `lib/x86` replaced. Worth keeping when that model goes:
+
+- `calls.hthr`: what each call may answer, down to the range of the error numbers, and that a descriptor is only the low 32 bits of a register. The layer `linux` agrees with it.
+- `x86_64/io.hthr`: which registers a call uses and which it destroys. §14 has that.
+- `elf64/core.hthr`, `x86_64/image.hthr` and `x86_64/stack_growth.hthr`: how a file is loaded, and how the stack grows. The theorem about `main` starts there.
+
+The rest (`world/`, `trees/`, `x86_64/sim*`, `wp`, `determinism`) says in another way what §4 and `linux` say now, and can go with the old x86 model.
+
+## 14. What machine code has to give
+
+For the thread that owns `lib/native/machine`, for step 7. The issue is [linux-syscall-trace-model](../../issues/linux-syscall-trace-model.md).
+
+**1. An operation for a system call.** It takes a number that is known when compiling, up to six words, and perhaps a buffer that Linux may fill. It gives a word, and that buffer with new contents.
+
+| | |
+| --- | --- |
+| Before | The number is in RAX, the words in RDI, RSI, RDX, **R10**, R8, R9. (A function call has RCX in the fourth place) |
+| After | The answer is in RAX. RCX, R11 and all flags can be anything. Every other register is as before |
+| Memory | Only the buffer that Linux may fill has changed, and it can hold anything, also after a call that failed |
+
+`Answer::of(rax)` reads the word: from `-4095` to `-1` it is an error, and `-4` a signal. A count is compared with the size of the buffer before anyone uses it.
+
+**2. A meaning.** A call with the same words answers something else each time, so it isn't a function of its arguments. **Proposed:** what the outside will answer is one more argument, a list that has no register.
+The operation takes the first answer, and the calls made so far are a list too. A routine then *is* a function of all its arguments, and `Answers` can stay as it is.
+If no answer is left, the routine stops there. That is what makes the next point simple.
+
+**3. A theorem for a run that isn't over.** `Answers` says what holds when a routine comes back, and `main` may never do that. For every `n`: the first `n` calls of the run are those that the meaning makes with the `n`
+answers that it got. So what is needed from the processor's side is the list of calls in a run, as each `SYSCALL` leaves the thread and comes back. `calls_so_far` in
+[`pretend.hthr`](../../lib/std/world/pretend.hthr) shows the lists for one small program.
+
+**4. What each operation of the library becomes:**
+
+| In `linux.hthr` | On x86-64 | |
+| --- | --- | --- |
+| `Send::send(file, t)` | `write` (1) | |
+| `Receive::receive(file)` | `read` (0) into a buffer that is used again | The text is the first `n` bytes, if `n` isn't more than there was room for. Otherwise `Error::impossible` |
+| `Receive::close(file)` | `close` (3) | Never a second time, whatever it answers: the number may belong to another file by then |
+| `Open::open(disk, name)` | `openat` (257) with `AT_FDCWD` and `O_RDONLY \| O_CLOEXEC` | The name needs a zero byte at its end. A name with one inside fails without a call |
+| `Rename::create(disk, name)` | `openat` with `O_WRONLY \| O_CREAT \| O_EXCL \| O_CLOEXEC` | A new name in the same folder, and another one if it exists |
+| `Rename::sync(disk, file)` | `fsync` (74) | |
+| `Rename::rename(disk, file, name)` | `close`, then `renameat` (264) | If that fails, `unlinkat` too |
+| `Rename::remove(disk, file)` | `close`, then `unlinkat` (263) | |
+| `Tell::tell(clock)` | `clock_gettime` (228) with `CLOCK_MONOTONIC` | It fills 16 bytes |
+| the answer of `run` | `exit_group` (231) | |
+
+**5. The start.** At the entry RSP points to the number of arguments, and their addresses follow. Each ends with a zero byte, and the first one is the name of the program, which `main` doesn't get.
+`input`, `out` and `errors` are the descriptors 0, 1 and 2. `disk` and `clock` need no register at all.
+
+**6. What these programs need from the compiler besides:** a part of a buffer without a copy (`drop(t, n)`, for the rest after a short write), a buffer with room at its end (`Buffered` holds at most 4096 bytes, by `Buffered::fits`), and, until
+ownership is there, a check that no old value of a file is used.
+
+**An order of work that shows something early:** `out.send(b"Hello!\n")` as a whole program, then `File::send_all`, which is a loop with short writes and signals, then `run` with `greet`, then `cat`.

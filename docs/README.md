@@ -43,7 +43,7 @@ Language:
 - [Working on goals](language/working-on-goals-design.md): `rw`, goals by name, `apply`, and one tactic for several goals.
 - [Division](language/division-design.md): `x⁻¹`, `x / y`, and the tactic `positivity` that finds the proof they need.
 - [Method calls, operators on functions, and bundles](language/calls-and-bundles-design.md): `hf.add(hg)`, `f * g`, and structs for arguments that travel together.
-- [Programs and the outside world](language/outside-world-design.md) says how programs read, write, wait and run forever: they are lent things with `&mut`, without effects or an `Io` value.
+- [Programs and the outside world](language/outside-world-design.md) says how programs read, write, wait and run forever: they are lent things with `&mut`, without effects or an `Io` value. §13 shows the library for it, `std::world`, with `cat`, `wc` and `grep` proved down to Linux's calls.
 - [Ownership for the new compiler](language/ownership-k1-design.md): what a reference is, which ones may still be used, what one writes, the proof, and what we take from the old checker.
 - [Operations on places](native/place-operations.md): what references add to the compiler's language. One page, for whoever works on the reader, the optimizer or machine code.
 - [Memory](native/memory-design.md): who gives it, what happens when there is none left, what new memory holds, who gives it back, and why that needs no effects.
