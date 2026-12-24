@@ -5,7 +5,7 @@ labels: [cryptography,native,design,metaprogramming]
 area: heather-in-heather
 milestone: [hih-crypto]
 created: 2026-11-10
-updated: 2026-11-10
+updated: 2026-12-24
 ---
 
 Stage C5 of `docs/native/native-lexer-crypto-roadmap.md` §4. Poly1305 (mod
@@ -42,3 +42,9 @@ vectors passing on the ladder built over it.
 
 - **[[x86-wide-multiply-and-carry]]** owns the instructions.
 - **[[bitvec-rotates-and-wide-ops]]** owns `mul_wide` and `adc`.
+
+## Log
+
+- 2026-12-24: [limbs.hthr](../lib/std/number/limbs.hthr) has the multiplication with one theorem for every modulus of this shape, and its bounds by
+  evaluation. The proposal for the rest, with questions, is
+  [field-arithmetic-design.md](../docs/native/field-arithmetic-design.md).

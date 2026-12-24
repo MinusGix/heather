@@ -5,7 +5,7 @@ labels: [k1,modules,diagnostics]
 area: infrastructure
 milestone: [none]
 created: 2026-12-21
-updated: 2026-12-21
+updated: 2026-12-24
 ---
 
 Modules may declare the same name since the front-door repair, and a shared
@@ -19,3 +19,8 @@ name is an error only where it is used (`crates/elab-v2-arena/src/names.rs`,
   No two `lib/std` areas conflict today.
 - [ ] An own declaration that shadows an import is silent. A review-mode
   note might help.
+
+## Log
+
+- 2026-12-24: The first point cost some time: with `import std::number;`, `product(xs)` said "name `product` is private or not exported here. Its full
+  path is `std::core::fintype::product`", where the name meant was another one, from a file that the facade exports. It is `Nat::product` now.

@@ -1,11 +1,11 @@
 ---
 title: "gcd, Bezout, coprimality, primes and the Chinese remainder theorem"
-status: open
+status: closed
 labels: [stdlib,mathematics,number-theory]
 area: mathematics
 milestone: [math-number-theory]
 created: 2026-11-10
-updated: 2026-11-10
+updated: 2026-12-24
 ---
 
 Area 4 of the 2026-11-10 ranking.
@@ -40,3 +40,10 @@ function with its law, and CRT is stated with a computed witness.
 
 - **[[univariate-polynomials]]** is the same milestone's independent
   round. Assumed here: nothing; polynomial gcd is its own later step.
+
+## Log
+
+- 2026-12-24: All of the scope is in [lib/std/number](../lib/std/number/README.md): `gcd`, `lcm` and `bezout` with their
+  theorems, `Coprime`, `Prime` with a test, unique factorization, and the Chinese remainder theorem for two moduli
+  and for a list, with the number computed. `gcd(1071, 462) = 21` is `Refl()`. `Mod::inverse` is the inverse, with
+  `Mod::mul_inverse` as its law. Fermat's and Euler's theorems are there too.
