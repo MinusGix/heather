@@ -23,6 +23,14 @@ theorem end_from_start: Reaches(graph, 0, 5) { (graph.has_reach(0, 5)).mp(Refl()
 
 theorem no_way_back: ¬Reaches(graph, 5, 0) { λ way => impossible_ft((graph.has_reach(5, 0)).mpr(way)) }
 
+// The order in which a compiler looks at the nodes.
+theorem order: graph.reverse_postorder(0) = [0, 1, 5, 2, 3, 4] { Refl() }
+
+theorem has_cycles: ¬Acyclic(graph) { (Acyclic::test(g := graph)).reflects.right(Refl()) }
+
+// Seen from far enough away, there are none: 0, then the circle, then 5.
+theorem parts: graph.condensed().topological_order() = [0, 1, 5] { Refl() }
+
 theorem circle: graph.component(3) = FinSet::of([1, 2, 3, 4]) { Refl() }
 
 // Two loops, the one of node 3 inside the one of node 1.
@@ -73,3 +81,11 @@ theorem in_the_inner_loop: code.live().at(3) = FinSet::of([i, j, n, s]) { Refl()
 theorem at_the_start: code.live().at(0) = FinSet::of([n, s]) { Refl() }
 
 theorem at_the_end: code.live().at(5) = FinSet::of([s]) { Refl() }
+
+// Tasks that wait for others: 4 has to be done before 0 and 1, and so on.
+fn tasks → Graph<ℕ> {
+    let before := FinSet::of([(4, 0), (4, 1), (0, 2), (1, 2), (3, 1)]);
+    Graph::of(FinSet::of([0, 1, 2, 3, 4]), λ a b => before.has((a, b)))
+}
+
+theorem one_after_the_other: tasks.topological_order() = [4, 3, 1, 0, 2] { Refl() }
