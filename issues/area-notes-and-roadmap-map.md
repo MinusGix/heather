@@ -1,10 +1,10 @@
 ---
 title: Area notes and a roadmap map: how good each area is, and why
-status: open
+status: closed
 labels: [tooling,meta,tracker,design]
 area: infrastructure
 created: 2026-11-02
-updated: 2026-11-02
+updated: 2026-12-24
 ---
 
 The roadmap says where effort goes; nothing says how good each part is.
@@ -81,3 +81,7 @@ localhost-only and writes through the same functions as the CLI.
 
 Minus can see, per area and milestone, how good it is and why, star a gap,
 and have the next round in that area read it.
+
+## Log
+
+- 2026-12-24: Closed: this can't come up any more. The notes in work/ and the queue took this place: Minus's priorities, the state of each piece of work, and what to do next. The roadmap says where each area stands. work/queue.toml, work/README.md, scripts/issue queue; docs/roadmap.md 'Where it stands'
