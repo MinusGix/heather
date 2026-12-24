@@ -236,6 +236,11 @@ terms for the same, the kernel would accept a false proof, so you do trust it. A
 hash can be found in a few seconds, so equal hashes never decide either. The tests in
 `crates/k1/src/tests.rs` give every kind of term the same hash and change one part at a time.
 
+**After a change to `crates/k1`,** two scripts test it beyond the ordinary tests. `scripts/kernel-damage --base COMMIT`
+damages the library in many places and compares what the kernel says with and without the change.
+`scripts/kernel-mutants --kind chosen` puts 21 mistakes into `same`, one at a time, and fails if the tests
+don't notice one.
+
 ### How fast arithmetic is checked
 
 When you define a function, the kernel looks at its shape. If it could be one of the
