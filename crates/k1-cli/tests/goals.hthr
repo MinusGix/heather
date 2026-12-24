@@ -7,7 +7,7 @@ import std::analysis::calculus::integral;
 import std::analysis::calculus::mean_value;
 import std::analysis::supremum;
 import std::data::bitvec::bits;
-import std::data::graph::dijkstra;
+import std::data::map::nat_map;
 import std::num;
 
 // A goal has a name where it is used, and its proof comes later in the block.
@@ -166,16 +166,16 @@ theorem two_ors(a, b, c: Nat, h: a = 0 ∨ a = 1, g: b = 0 ∨ b = 1): a + b <= 
 }
 
 // `rw` in a goal and in a hypothesis.
-theorem dijk_known(g: WGraph, s: Nat, st: DijkInv(g, s), u, d: Nat, opt: DijkOpt(g, s, u, d), v, c: Nat, h: nat_map_get(nat_map_set(st.dist, u, d), v) = Some(c)): DijkOpt(g, s, v, c) {
+theorem known_after_set(dist: DataNatMap<Nat>, P: Nat → Nat → Sort, known: ∀ v, d: Nat, nat_map_get(dist, v) = Some(d) → P(v, d), u, d: Nat, new: P(u, d), v, c: Nat, h: nat_map_get(nat_map_set(dist, u, d), v) = Some(c)): P(v, c) {
     match eq_dec(u, v) {
         Inl(eq) => {
-            rw(-eq, nat_map_get_set_same(st.dist, u, d)) in h;
+            rw(-eq, nat_map_get_set_same(dist, u, d)) in h;
             rw(-eq, -Option::some_inj(d, c, h));
-            opt
+            new
         },
         Inr(ne) => {
-            rw(nat_map_get_set_other(st.dist, u, d, v, ne)) in h;
-            st.known(v, c, h)
+            rw(nat_map_get_set_other(dist, u, d, v, ne)) in h;
+            known(v, c, h)
         },
     }
 }

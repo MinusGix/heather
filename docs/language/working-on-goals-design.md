@@ -39,7 +39,7 @@ So `rw` matters most, by a wide margin. `.. := t` was left out.
 
 ## Before and after
 
-**Rewriting.** From `lib/std/data/graph/dijkstra.hthr`. Setting the distance of `u` and then
+**Rewriting.** From Dijkstra's algorithm, as `lib/std/data/graph` had it until 2026-12-24. Setting the distance of `u` and then
 reading the one of `v` gives two cases. Today:
 
 ```

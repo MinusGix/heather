@@ -1,5 +1,6 @@
 // What a thread and the kernel say to each other: which system calls the thread makes, and what each
-// answer leads to. The machine is in Thread/Conversation. This file is ours.
+// answer leads to. The machine is in Thread/Conversation. For a program, prove `Proceeds` (Thread/Proceeds):
+// `Talks` is what it means for one run. This file is ours.
 import std::core::loop::{ chain };
 import std::num;
 import x86::Base::Bits;
@@ -49,34 +50,4 @@ inductive Talks(own: Rights, kernel: Kernel, Says: History → Sight → Sort, Q
     done(h: History, v: View, holds: Q(h, v)): Talks(own, kernel, Says, Q, h, v),
     runs(h: History, v: View, K: Views, gets: Eventually(own, K, v), next: (w: View) → K(w) → Talks(own, kernel, Says, Q, h, w)): Talks(own, kernel, Says, Q, h, v),
     asks(h: History, v: View, here: SysCall::Here(own, v), known: kernel.knows(v), says: (s: Sight) → Sight::Of(own, v, s) → Says(h, s), next: (w: View, s, s': Sight) → kernel.answers(v, w) → Sight::Of(own, v, s) → Sight::Of(own, w, s') → Talks(own, kernel, Says, Q, Cons(Answered(asked = s, answer = s'), h), w)): Talks(own, kernel, Says, Q, h, v),
-}
-
-namespace Talks {
-    // One piece of a program after another.
-    theorem then({ own: Rights }, { kernel: Kernel }, { Says: History → Sight → Sort }, { K, Q: History → Views }, { h: History }, { v: View }, first: Talks(own, kernel, Says, K, h, v), next: (h: History, w: View) → K(h, w) → Talks(own, kernel, Says, Q, h, w)): Talks(own, kernel, Says, Q, h, v) {
-        match first {
-            done(h, v, holds) => next(h, v, holds),
-            runs(h, v, K', gets, _) with (later) => Talks::runs(h, v, K', gets, later),
-            asks(h, v, here, known, says, _) with (later) => Talks::asks(h, v, here, known, says, later)
-        }
-    }
-
-    // The same with a weaker rule for what may be asked.
-    theorem allow({ own: Rights }, { kernel: Kernel }, { Says, Says': History → Sight → Sort }, { Q: History → Views }, { h: History }, { v: View }, sub: (h: History, s: Sight) → Says(h, s) → Says'(h, s), talks: Talks(own, kernel, Says, Q, h, v)): Talks(own, kernel, Says', Q, h, v) {
-        match talks {
-            done(h, v, holds) => Talks::done(h, v, holds),
-            runs(h, v, K, gets, _) with (later) => Talks::runs(h, v, K, gets, later),
-            asks(h, v, here, known, says, _) with (later) => Talks::asks(h, v, here, known, λ s sees => sub(h, s, says(s, sees)), later)
-        }
-    }
-
-    theorem mono({ own: Rights }, { kernel: Kernel }, { Says: History → Sight → Sort }, { K, Q: History → Views }, { h: History }, { v: View }, sub: (h: History, w: View) → K(h, w) → Q(h, w), first: Talks(own, kernel, Says, K, h, v)): Talks(own, kernel, Says, Q, h, v) { then(first, λ h w holds => Talks::done(h, w, sub(h, w, holds))) }
-}
-
-// Each call was one that `Says` allows after the calls before it.
-fn AsSaid(Says: History → Sight → Sort, calls: History) → Sort {
-    match calls {
-        Nil => Unit,
-        Cons(last, before) => Pair<Says(before, last.asked), AsSaid(Says, before)>
-    }
 }

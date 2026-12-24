@@ -140,24 +140,27 @@ namespace Native {
         }
     }
 
-    theorem encoded_arms(a: Arms, c: Cond, size: Nat, yes, no: Placing(), y: (k: Nat) → (to: Nat → Nat) → (next: Option<Nat>) → From_encoder(yes(k, to, next)), n: (k: Nat) → (to: Nat → Nat) → (next: Option<Nat>) → From_encoder(no(k, to, next)), k: Nat, to: Nat → Nat, next: Option<Nat>): From_encoder(arms_lines(a, c, size, yes, no)(k, to, next)) {
-        match a {
-            yes_leaves(_) => (Inl(Refl()), n(_, to, next)),
-            no_leaves(_) => (Inl(Refl()), y(_, to, next)),
-            neither => (Inl(Refl()), encoded_both(_, _, y(_, to, None), n(_, to, next)))
+    theorem encoded_way(b: Bool, xs, ys: List<AsmLine>, x: From_encoder(xs), y: From_encoder(ys)): From_encoder(way(b, xs, ys)) {
+        match b {
+            true => x,
+            false => y
         }
     }
 
-    theorem encoded_place<I, C>(ins: I → Nat, test: C → Nat, lines: Nat → I → List<AsmLine>, tests: C → List<AsmLine>, cond: C → Cond, each: (k: Nat) → (i: I) → From_encoder(lines(k, i)), asks: (c: C) → From_encoder(tests(c)), f: Native::Flow<I, C>): (k: Nat) → (to: Nat → Nat) → (next: Option<Nat>) → From_encoder(place(ins, test, lines, tests, cond, f)(k, to, next)) {
-        match f {
-            go(l) => λ k to next => match is_next(next, l) {
-                true => (),
-                false => (Inl(Refl()), ())
+    theorem encoded_piece<I, C>(z: Coding<I, C>, each: (k: Nat) → (i: I) → From_encoder(z.lines(k, i)), asks: (c: C) → From_encoder(z.test(c)), is_: List<I>, e: Onward<C>): (k: Nat) → (at_: Goto → Nat) → (next: Goto) → From_encoder(piece_lines(z, is_, e)(k, at_, next)) {
+        match is_ {
+            Nil => λ k at_ next => match e {
+                on(to) => encoded_way(same_spot(next, to), _, _, (), (Inl(Refl()), ())),
+                fork(c, yes, no) => encoded_both(_, _, asks(c), encoded_way(same_spot(next, no), _, _, (Inl(Refl()), ()), encoded_way(same_spot(next, yes), _, _, (Inl(Refl()), ()), (Inl(Refl()), (Inl(Refl()), ())))))
             },
-            run(i, _) with (ih) => λ k to next => encoded_both(_, _, each(k, i), ih(_, to, next)),
-            branch(c, a, b) with (yes, no) => λ k to next => encoded_both(_, _, asks(c), encoded_arms(_, cond(c), _, _, _, yes, no, _, to, next)),
-            block(_, _) with (first, then) => λ k to next => encoded_both(_, _, first(k, _, _), then(_, to, next)),
-            repeat(_) with (body) => λ k to next => body(k, _, _)
+            Cons(i, _) with (ih) => λ k at_ next => encoded_both(_, _, each(k, i), ih(_, at_, next))
+        }
+    }
+
+    theorem encoded_rows<I, C>(z: Coding<I, C>, each: (k: Nat) → (i: I) → From_encoder(z.lines(k, i)), asks: (c: C) → From_encoder(z.test(c)), rows: List<Row<I, C>>): (k: Nat) → (at_: Goto → Nat) → From_encoder(rows_lines(z, rows)(k, at_)) {
+        match rows {
+            Nil => λ _ _ => (),
+            Cons(r, _) with (ih) => λ k at_ => encoded_both(_, _, encoded_piece(z, each, asks, r.piece.ins, r.piece.last)(k, at_, _), ih(_, at_))
         }
     }
 
@@ -168,7 +171,7 @@ namespace Native {
         }
     }
 
-    theorem encoded_routine(at_: Site, f: Finished, ways: Ways()): From_encoder(routine_lines(at_, f, ways)) { encoded_both(_, _, encoded_lines(_), encoded_both(_, _, encoded_place(_, _, _, _, _, encoded_step(at_), λ t => encoded_lines(_), f.flow)(_, _, _), encoded_returns(_, _, _)(0))) }
+    theorem encoded_routine(at_: Site, f: Finished, ways: Ways()): From_encoder(routine_lines(at_, f, ways)) { encoded_both(_, _, encoded_lines(_), encoded_both(_, _, encoded_rows(step_coding(at_), encoded_step(at_), λ t => encoded_lines(_), ordered(f.flow))(_, _), encoded_returns(_, _, _)(0))) }
 
     // ## The test
     // The encoder knows each instruction, and the bytes by hand are ones that it gives when

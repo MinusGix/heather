@@ -74,7 +74,60 @@ namespace Places {
         // `finish` needn't be written: it is what the check finds.
         fn routine(rs: List<Program>, count: Nat, steady, closed: List<Bool>, start: Known, c: Code) → Program {
             let g = Signature::mk(count, steady, closed, start, start, false);
-            Program::mk(Signature::mk(count, steady, closed, start, end_of(finds(rs, g, c), start), false), Body::code(c))
+            Program::mk(Signature::mk(count, steady, closed, start, end_of(finds(rs, g, c), start), false), Body::code(0, c))
+        }
+
+        // ## With variables of its own
+        fn from_own(n: Nat, from: List<Source>) → Bool {
+            match from {
+                Nil => false,
+                Cons(z, _) with (ih) => Bool::or(match z {
+                    own(j) => leb(n, j),
+                    name(_) => false
+                }, ih)
+            }
+        }
+
+        fn among(i: Nat, xs: List<Nat>) → Bool {
+            match xs {
+                Nil => false,
+                Cons(x, _) with (ih) => Bool::or(same(i, x), ih)
+            }
+        }
+
+        fn only_old(n: Nat, from: List<Source>) → List<Source> {
+            match from {
+                Nil => Nil,
+                Cons(z, _) with (ih) => on_side(from_own(n, [z]), ih, Cons(z, ih))
+            }
+        }
+
+        fn near_closed(n, own: Nat, near: List<Near>) → List<Near> {
+            match near {
+                Nil => Nil,
+                Cons(e, _) with (ih) => on_side(leb(Succ(e.who), n), Cons(e, ih), on_side(leb(Succ(e.who), n + own), ih, Cons(Near::mk(e.who - own, e.says), ih)))
+            }
+        }
+
+        // What is left at the end for the caller: not the routine's own variables, and no reference to one
+        // of them. Those in `returns` stay, whatever they are, and then the check says what is wrong.
+        fn row_closed(n, own: Nat, returns: List<Nat>, t: Known, i: Nat) → Row {
+            match row_at(t.rows, on_side(leb(Succ(i), n), i, i + own)) {
+                gone(by) => Row::gone(by),
+                here(use_, mine, near, from) => {
+                    let asked = Bool::or(leb(Succ(i), n), among(i, each(|r| up(n, now(t)(r)), returns)));
+                    on_side(Bool::and(from_own(n, from), Bool::not(asked)), Row::gone(i), Row::here(use_, mine, near_closed(n, own, near), only_old(n, from)))
+                }
+            }
+        }
+
+        fn at_its_end(n, own: Nat, returns: List<Nat>, t: Known) → Known { Known::mk(all_rows(row_closed(n, own, returns, t), t.rows.size - own), t.now) }
+
+        // `own` variables, and the registers that it returns.
+        fn routine_with(rs: List<Program>, count, own: Nat, start: Known, returns: List<Nat>, c: Code) → Program {
+            let g = Signature::mk(count, Nil, Nil, start, start, false);
+            let end = flow(sigs(table_of(rs)), count + own, firm_of(g), open_in(g), c)(opened(count, own, start));
+            Program::mk(Signature::mk(count, Nil, Nil, start, at_its_end(count, own, returns, end_of(end, opened(count, own, start))), false), Body::code(own, c))
         }
 
         fn nils(n: Nat) → List<List<Near>> {
@@ -95,6 +148,14 @@ namespace Places {
         fn answer(r: Found) → Answer {
             match r {
                 refused(w) => Answer::no(w),
+                _ => Answer::fine
+            }
+        }
+
+        // Why is it refused?
+        fn verdict(rs: List<Program>, p: Program) → Answer {
+            match p.body {
+                code(own, c) => answer(check_code(sigs(table_of(rs)), p.sig, own, c)),
                 _ => Answer::fine
             }
         }
@@ -265,7 +326,62 @@ namespace Places {
 
         theorem two_from_list(): passes(2, two_of_list(regs([4]))) == Answer::fine { Refl() }
 
+        // ## Variables of its own
+        // They are owners like those that the routine is lent, and come behind them.
+        //
+        // fn insert_at(at: &mut List, x: u64) {
+        //     let mut new = Cons(x, Nil);
+        //     swap(at, &mut new.rest);
+        //     swap(at, &mut new);
+        // }
+        fn insert_at() → Program { routine_with(library(), 1, 1, plain(1, 1), Nil, one_after([let_(7, 0), let_(8, 1), lend(1, 0), lend(2, 1), insert(2), step(3, 2, 7), store(3, 0), step(4, 2, 8), swap_(1, 4), swap_(1, 2)])) }
+
+        // fn add_one(xs: &mut List) { for x in xs.iter_mut() { *x += 1; } }
+        // The iterator is a variable of its own, and holds a reference to what was lent.
+        fn iterate(body: List<Code>) → List<Code> { [lend(0, 1), lend(1, 0), store_ref(0, 1), along_(1, 0), loop_(one_after([next_call(2, 3), Code::branch(2, one_after(body), Code::leave(0))]))] }
+
+        fn adds_all() → Program { routine_with(library(), 1, 1, plain(1, 0), Nil, one_after(iterate([load(4, 3), plus_one(4, 4), store(3, 4)]))) }
+
+        // let mut last: Option<&mut u64> = None;
+        // for x in xs.iter_mut() { if *x != 0 { last = Some(x); } }
+        // if let Some(x) = last { *x = 7; }
+        // Register 5 says whether there is one, and register 6 has it. `None` puts the number 0 there: a
+        // place is what the program means there only if there is one.
+        fn nowhere(d: Nat) → Code { let_(d, 0) }
+
+        fn find_last() → List<Code> { Cons(let_(5, 0), Cons(nowhere(6), iterate([load(4, 3), Code::branch(4, one_after([let_(5, 1), same_(6, 3)]), Code::skip)]))) }
+
+        fn change_last() → Code { one_after([let_(7, 7), Code::branch(5, store(6, 7), Code::skip)]) }
+
+        fn sets_last() → Program { routine_with(library(), 1, 1, plain(1, 0), Nil, one_after(append(find_last(), [change_last()]))) }
+
+        // let mut a = Nil; insert(&mut a); loop { … }    Two of its own, which are apart.
+        fn two_own() → Program { routine_with(library(), 0, 2, plain(0, 1), Nil, one_after([lend(1, 0), lend(2, 1), insert(1), insert(2), loop_(Code::branch(0, swap_(1, 2), Code::leave(0))), full(3, 2)])) }
+
+        theorem inserts_there(): passes_check(table_of(library()), insert_at()) == true { Refl() }
+
+        theorem adds_to_all(): passes_check(table_of(library()), adds_all()) == true { Refl() }
+
+        theorem changes_last(): passes_check(table_of(library()), sets_last()) == true { Refl() }
+
+        theorem has_two(): passes_check(table_of(library()), two_own()) == true { Refl() }
+
         // ## Refused
+        // fn of_mine() → &mut u64 { let mut x = 5; &mut x }
+        // The variable ends with the function, and the reference would lead to memory that is free again.
+        theorem not_of_its_own(): verdict(library(), routine_with(library(), 0, 1, plain(0, 0), [1], lend(1, 0))) == Answer::no(Why::outlives(Name::reg(1), 0)) { Refl() }
+
+        // fn longer(xs: &mut List) → &mut List { let mut mine = Nil; longest(xs, &mut mine, true) }
+        // It may be one of the two.
+        theorem maybe_its_own(): verdict(library(), routine_with(library(), 1, 1, plain(1, 0), [3], one_after([let_(0, 1), lend(1, 0), lend(2, 1), call(3, [1, 2], [0], [(3, 1)])]))) == Answer::no(Why::outlives(Name::reg(3), 1)) { Refl() }
+
+        // fn keep(slot: &mut &mut List) { let mut mine = Nil; *slot = &mut mine; }
+        // Nothing is returned, and the caller still finds it.
+        theorem not_stored_either(): verdict(library(), routine_with(library(), 1, 1, plain(1, 0), Nil, one_after([lend(1, 0), lend(2, 1), store_ref(1, 2)]))) == Answer::no(Why::outlives(Name::root(0), 1)) { Refl() }
+
+        // The last one is kept, and the list is lent to somebody else in between.
+        theorem last_is_stale(): verdict(library(), routine_with(library(), 1, 1, plain(1, 0), Nil, one_after(append(find_last(), [lend(8, 0), insert(8), change_last()])))) == Answer::no(Why::ended(6)) { Refl() }
+
         // let b = a; *b = 5; *a = 5; *b = 5;
         theorem used_in_between(): passes(1, [let_(4, 5), lend(1, 0), same_(2, 1), store(2, 4), store(1, 4), store(2, 4)]) == Answer::no(Why::ended(2)) { Refl() }
 
@@ -324,7 +440,7 @@ namespace Places {
 
         // fn poke(it: &mut Iter, xs: &mut List) { xs[0] = 5; }
         // It would have to say that `it` can't be used behind it, and it promises the opposite.
-        theorem keeps_quiet(): answer(check_code(sigs(table_of(library())), Signature::mk(2, Nil, Nil, iter_starts(), iter_starts(), false), one_after([let_(4, 5), let_(5, 0), lend(6, 1), step(6, 6, 5), store(6, 4)]))) == Answer::no(Why::promise) { Refl() }
+        theorem keeps_quiet(): answer(check_code(sigs(table_of(library())), Signature::mk(2, Nil, Nil, iter_starts(), iter_starts(), false), 0, one_after([let_(4, 5), let_(5, 0), lend(6, 1), step(6, 6, 5), store(6, 4)]))) == Answer::no(Why::promise) { Refl() }
 
         // let x = &mut a[0]; loop { *x = 5; swap(a, b); }
         // It is right the first time round, and wrong the second.
@@ -343,7 +459,7 @@ namespace Places {
         // fn spot(t: &mut List) → &mut{t} u64
         // It goes to the end, puts an empty node there, and returns its place. So it may move what is
         // in `t`, and doesn't promise otherwise.
-        fn spot() → Program { routine(library0(), 1, Nil, Nil, plain(1, 1), append_code()) }
+        fn spot() → Program { routine(library0(), 1, Nil, Nil, plain(1, 0), append_code()) }
 
         fn with_spot() → List<Program> { append(library(), [spot()]) }
 
@@ -371,7 +487,7 @@ namespace Places {
         theorem not_the_whole(): tries_shop(append(five_spots(), append([spot_in(12, 0)], five_fills()))) == Answer::no(Why::ended(6)) { Refl() }
 
         // `it` holds a place in `xs`, and only `it` is lent. The routine couldn't say what that place is.
-        theorem list_not_lent(): passes(2, append(iter_start(), [call(2, [0], Nil, Nil)])) == Answer::no(Why::escapes(Call::mk(2, [0], Nil, Nil))) { Refl() }
+        theorem list_not_lent(): passes(2, append(iter_start(), [let_(9, 5), call(2, [0], [9], Nil)])) == Answer::no(Why::escapes(Call::mk(2, [0], [9], Nil))) { Refl() }
 
         // `append` promises to leave the nodes where they are, and puts one in.
         theorem breaks_its_word(): answer(finds(library(), Signature::mk(1, [true], Nil, plain(1, 1), plain(1, 1), false), append_code())) == Answer::no(Why::unsteady(Call::mk(0, [1], Nil, Nil))) { Refl() }

@@ -335,6 +335,10 @@ namespace Native {
                     size(w) => same_one(Op::size, widths(v, w)),
                     _ => None
                 },
+                high_product => match b {
+                    high_product => Some(Refl()),
+                    _ => None
+                },
                 known => match b {
                     known => Some(Refl()),
                     _ => None
@@ -354,6 +358,7 @@ namespace Native {
                 shift(k, w) => 400 + mul(8, shift_number(k)) + width_number(w),
                 divide(k, w) => 500 + mul(8, divide_number(k)) + width_number(w),
                 logic(k) => 600 + logic_number(k),
+                high_product => 612,
                 invert => 610,
                 select(w) => 620 + width_number(w),
                 resize(v, w) => 700 + mul(8, width_number(v)) + width_number(w),

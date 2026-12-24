@@ -63,6 +63,9 @@ namespace Places {
             unsteady(c: Call),
             // A place that goes along may lie in something that isn't lent.
             escapes(c: Call),
+            // What `x` holds may lie in the owner `j`, a variable of the routine's own. That one ends
+            // with the routine.
+            outlives(x: Name, j: Nat),
             // The routine doesn't keep what `finish` says.
             promise,
             // What is known at the start of this loop didn't settle.
@@ -449,28 +452,77 @@ namespace Places {
             go(sent)(0, Known::mk(Native::Table::push(owners_hold(holds, start_rows(k)), Row::gone(k)), Nil))
         }
 
+        // ## Variables of its own
+        // They are the owners behind those that it is lent. So every number from there on moves up.
+        fn moved_up(n, own, i: Nat) → Nat { on_side(leb(Succ(i), n), i, i + own) }
+
+        fn moved_near(n, own: Nat, e: Near) → Near { Near::mk(moved_up(n, own, e.who), e.says) }
+
+        fn moved_row(n, own: Nat, r: Row) → Row {
+            match r {
+                gone(by) => Row::gone(moved_up(n, own, by)),
+                here(use_, mine, near, from) => Row::here(use_, mine, each(moved_near(n, own), near), from)
+            }
+        }
+
+        fn row_opened(n, own: Nat, t: Rows(), i: Nat) → Row { on_side(leb(Succ(i), n), moved_row(n, own, row_at(t, i)), on_side(leb(Succ(i), n + own), owner_row(i), moved_row(n, own, row_at(t, i - own)))) }
+
+        fn all_rows(f: Nat → Row, m: Nat) → Rows() {
+            match m {
+                Zero => Native::Table::empty(),
+                Succ(i) with (ih) => Native::Table::push(ih, f(i))
+            }
+        }
+
+        // What is known at the start of the code. The new owners hold no places.
+        fn opened(n, own: Nat, p: Known) → Known { Known::mk(all_rows(row_opened(n, own, p.rows), p.rows.size + own), p.now) }
+
+        fn first_below(n: Nat, why: Nat → Option<Why>) → Option<Why> {
+            match n {
+                Zero => None,
+                Succ(i) with (ih) => first_of(ih, why(i))
+            }
+        }
+
+        // What the caller gets may not lie in one of them: no result, and nothing that is stored in
+        // what was lent.
+        fn stays_out(g: Signature, own: Nat, t: Known, j: Nat) → Option<Why> {
+            let test = |x: Name, asks: Bool| or_why(Bool::or(Bool::not(asks), (what(g.count + own, t)).not_from(x, Source::own(j))), Why::outlives(x, j));
+            first_of(first_below(len(g.finish.now), |r| test(Name::reg(r), gives(g, r))), first_below(g.count, |i| test(Name::root(i), true)))
+        }
+
+        fn left_behind(g: Signature, own: Nat, t: Known) → Option<Why> { first_below(own, |i| stays_out(g, own, t, g.count + i)) }
+
+        // ## The end
         fn is_from(k: Nat, p: Known, x, y: Name) → Bool { from_arg(number(k, name_there(now(p), y)), false, |j| (about(near_of(row_named(k, p, x)), j)).up) }
 
         // Whose turn it is: what `a` has left, `b` has too, and it was taken from no more.
-        fn turn_kept(k, n: Nat, a, b: Known) → Bool {
+        // `b` has `h` owners, and `k` of them are those of `a`.
+        fn turn_kept(k, h, n: Nat, a, b: Known) → Bool {
             every(n, |i| {
                 let x = name(k, i);
-                Bool::and(le_bit(is_mine(row_named(k, a, x)), is_mine(row_named(k, b, x))), every(n, |j| Bool::or(same(i, j), le_bit(is_from(k, b, x, name(k, j)), is_from(k, a, x, name(k, j))))))
+                Bool::and(le_bit(is_mine(row_named(k, a, x)), is_mine(row_named(h, b, x))), every(n, |j| Bool::or(same(i, j), le_bit(is_from(h, b, x, name(k, j)), is_from(k, a, x, name(k, j))))))
             })
         }
 
-        fn kept_from(k: Nat, a, b: Known, x: Name) → Bool { all_from(from_of(row_named(k, a, x)), from_of(row_named(k, b, x))) }
+        // `finish` may leave out a register, even if something is known of it.
+        fn kept_from(k, h: Nat, a, b: Known, x: Name) → Bool {
+            match row_named(k, a, x) {
+                gone(_) => true,
+                here(_, _, _, from) => all_from(from, from_of(row_named(h, b, x)))
+            }
+        }
 
-        fn keeps_word(g: Signature, t: Known) → Bool { Bool::and(tells(g.count, names_in(g.count, g.finish), what(g.count, g.finish), what(g.count, t), kept_from(g.count, g.finish, t)), turn_kept(g.count, names_in(g.count, g.finish), g.finish, t)) }
+        fn keeps_word(g: Signature, own: Nat, t: Known) → Bool { Bool::and(tells(g.count, names_in(g.count, g.finish), what(g.count, g.finish), what(g.count + own, t), kept_from(g.count, g.count + own, g.finish, t)), turn_kept(g.count, g.count + own, names_in(g.count, g.finish), g.finish, t)) }
 
-        fn keeps_promise(g: Signature, r: Found) → Found {
+        fn keeps_promise(g: Signature, own: Nat, r: Found) → Found {
             and_if(r, |n, xs| match n {
                 None => Found::ok(None, xs),
-                Some(t) => on_side(keeps_word(g, t), Found::ok(Some(t), xs), Found::refused(Why::promise))
+                Some(t) => unless(left_behind(g, own, t), on_side(keeps_word(g, own, t), Found::ok(Some(t), xs), Found::refused(Why::promise)))
             })
         }
 
-        fn check_code(G: Nat → Signature, g: Signature, c: Code) → Found { keeps_promise(g, flow(G, g.count, firm_of(g), open_in(g), c)(g.start)) }
+        fn check_code(G: Nat → Signature, g: Signature, own: Nat, c: Code) → Found { keeps_promise(g, own, flow(G, g.count + own, firm_of(g), open_in(g), c)(opened(g.count, own, g.start))) }
 
         // The two that are built in. `fresh` counts on nothing. `swap` wants trees with no places in them.
         fn fresh_sig() → Signature { Signature::mk(1, Nil, Nil, Known::mk(Native::Table::empty(), Nil), begins(1, Nil, Nil), true) }
@@ -522,7 +574,7 @@ namespace Places {
         // The two that are built in have the signatures above, whatever is written there.
         fn sig_of(p: Program) → Signature {
             match p.body {
-                code(_) => p.sig,
+                code(_, _) => p.sig,
                 fresh(_) => fresh_sig(),
                 swap => swap_sig()
             }
@@ -530,7 +582,9 @@ namespace Places {
 
         fn sigs(P: Nat → Program) → Nat → Signature { |i| sig_of(P(i)) }
 
-        fn routines(P: Nat → Program) → Nat → Routine { |i| Routine::mk((sig_of(P(i))).empty, (P(i)).body) }
+        fn routine_of(p: Program) → Routine { Routine::mk((sig_of(p)).count, (sig_of(p)).empty, p.body) }
+
+        fn routines(P: Nat → Program) → Nat → Routine { |i| routine_of(P(i)) }
 
         fn is_ok(r: Found) → Bool {
             match r {
@@ -542,7 +596,7 @@ namespace Places {
         // The whole check of one routine, with the signatures of all that it may call.
         fn passes_check(P: Nat → Program, p: Program) → Bool {
             match p.body {
-                code(c) => Bool::and(Bool::and(in_order(p.sig.count, p.sig.start), in_order(p.sig.count, p.sig.finish)), is_ok(check_code(sigs(P), p.sig, c))),
+                code(own, c) => Bool::and(Bool::and(in_order(p.sig.count, p.sig.start), in_order(p.sig.count, p.sig.finish)), is_ok(check_code(sigs(P), p.sig, own, c))),
                 _ => true
             }
         }

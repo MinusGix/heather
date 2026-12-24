@@ -1,0 +1,50 @@
+// What Linux does when it starts a program: the only thing that is assumed about it before the
+// first system call.
+// docs/native/compiler-design.md, section 12, explains it.
+import std::core;
+import std::num::nat;
+import std::data::bitvec::core;
+import std::data::list::list;
+import x86::Base::Bits;
+import x86::Base::Prelude;
+import x86::Std::BitVec;
+import x86::Thread::Ranges::{ Range, Rights::Reads, Rights::Writes };
+import x86::Thread::Shows;
+import x86::Thread::Tree;
+import x86::Thread::View;
+import native::object::linked;
+import self::format;
+
+namespace Elf {
+    fn Segment::start(s: Segment) → Linear { BitVec::ofNat(s.address) }
+
+    fn Segment::range(s: Segment) → Range { Range::mk(s.start, len(s.content)) }
+
+    // The segment is in memory `m`, and the program may do with it what the file says and no more.
+    struct Mapped(own: Rights, m: Bytewise, s: Segment) {
+        reads: Rights::Reads(own, s.range),
+        bytes: (i: Nat) → i < len(s.content) → nth(s.content, i) = Some(m(BitVec::add(s.start, BitVec::ofNat(i)))),
+        runs: s.may = May::run → Loaded(own, s.start, s.content),
+        writes: s.may = May::write → Rights::Writes(own, s.range),
+        fixed: (s.may = May::write → Empty) → (a: Linear) → Range::Has(s.range, a) → own.writes(a) = true → Empty
+    }
+
+    // This is an assumption about Linux: it follows the format. `x` is what the first thread has
+    // before its first instruction. `read_program` says what is in a file, and nothing is assumed about a
+    // file that it refuses.
+    //
+    // There are `room` words of stack below the stack pointer. Nothing is said of what lies above
+    // it, where Linux puts the arguments of the command, or of any other register.
+    struct Started(file: List<u8>, room: Nat, own: Rights, x: View) {
+        program: Program,
+        says: read_program(file) = Some(program),
+        sound: Rights::Sound(own),
+        at_: x.rip = BitVec::ofNat(program.entry),
+        mapped: (s: Segment) → Mem(s, program.segments) → Mapped(own, x.mem, s),
+        // The stack.
+        low: Linear,
+        top: x.gpr.rsp = BitVec::add(low, BitVec::ofNat(8 * room)),
+        stack: Rights::Writes(own, Range::mk(low, 8 * room)),
+        apart: (s: Segment) → Mem(s, program.segments) → Range::Apart(Range::mk(low, 8 * room), s.range)
+    }
+}

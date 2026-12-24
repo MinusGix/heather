@@ -32,7 +32,8 @@ namespace Elf {
     // This is an assumption about the linker and the loader: they follow the format. Each
     // section that the program runs gets a place, and a function's address is the place of its
     // section plus its value. `Elf::read` says which sections and symbols a file has, and
-    // nothing is assumed about a file that it refuses.
+    // nothing is assumed about a file that it refuses, or about the names that are only for
+    // people (`Object::inside`).
     struct Linked(file: List<u8>, own: Rights, address: List<u8> → Linear) {
         object: Object,
         says: read(file) = Some(object),
@@ -67,15 +68,15 @@ namespace Elf {
     fn Linked::code({ file: List<u8> }, { own: Rights }, { address: List<u8> → Linear }, l: Linked(file, own, address)) → Linear { l.place(2) }
 
     // The code of a file is in memory from `base` on, and each function where the file says.
-    struct CodeThere(own: Rights, address: List<u8> → Linear, base: Linear, code: List<u8>, fs: List<Function>) {
+    struct CodeThere(own: Rights, address: List<u8> → Linear, base: Linear, code: List<u8>, fs: List<Named>) {
         there: Loaded(own, base, code),
-        at_: (f: Function) → Mem(f, fs) → address(f.name) = BitVec::add(base, BitVec::ofNat(f.start))
+        at_: (f: Named) → Mem(f, fs) → address(f.name) = BitVec::add(base, BitVec::ofNat(f.start))
     }
 
     // **Whoever links and loads a file that we write finds the code in memory, and each
     // function in it at the address of its name.**
-    theorem code_there({ code: List<u8> }, { fs: List<Function> }, { file: List<u8> }, written: object(code, fs) = Some(file), { own: Rights }, { address: List<u8> → Linear }, l: Linked(file, own, address)): CodeThere(own, address, l.code, code, fs) {
-        have is_: l.object = object_of(code, fs) := Option::some_inj(_, _, chain(flip(l.says), object_reads(code, fs, file, written)));
+    theorem code_there({ code: List<u8> }, { inside, fs: List<Named> }, { file: List<u8> }, written: object(code, inside, fs) = Some(file), { own: Rights }, { address: List<u8> → Linear }, l: Linked(file, own, address)): CodeThere(own, address, l.code, code, fs) {
+        have is_: l.object = object_of(code, inside, fs) := Option::some_inj(_, _, chain(flip(l.says), object_reads(code, inside, fs, file, written)));
         have there: Loaded(own, l.place(2), code) := l.loaded(2, Section::mk(b".text", Use::code, code), map_eq(λ(o: Object) => numbered(o.sections, 2), _, _, is_), Refl());
         CodeThere::mk(there, λ f in_ => l.symbols(symbol_of(f), eq_subst_l(λ(o: Object) => Mem(symbol_of(f), o.symbols), is_, mem_map(f, fs, symbol_of, in_))))
     }
@@ -161,9 +162,12 @@ namespace Elf {
         }
     }
 
-    theorem can_be_linked({ code: List<u8> }, { fs: List<Function> }, { file: List<u8> }, written: object(code, fs) = Some(file), la: Linear, room: BitVec::toNat(la) + len(code) < pow(2, 47)): Linked(file, rights_at(la, code), address_in(la, symbols_of(fs))) {
+    // Wherever the code is in memory, that is what a linker could have made of the file.
+    fn linked_there({ code: List<u8> }, { inside, fs: List<Named> }, { file: List<u8> }, written: object(code, inside, fs) = Some(file), { own: Rights }, la: Linear, loaded: Loaded(own, la, code)) → Linked(file, own, address_in(la, symbols_of(fs))) {
         let w := when_written(_, _, _, written);
-        let differ := (both(_, _, (both(_, _, (both(_, _, w.fst)).fst)).fst)).snd;
-        Linked::mk(object_of(code, fs), object_reads(code, fs, file, written), λ _ => la, λ k s is_ use_ => eq_subst_l(λ(b: List<u8>) => Loaded(rights_at(la, code), la, b), code_section(code, _, _, k)(s, is_, use_), loaded_at(la, code, room)), λ y in_ => address_of(la, symbols_of(fs))(differ, y, in_))
+        let differ := (can_write_parts(code, inside, fs, w.fst)).differ;
+        Linked::mk(object_of(code, inside, fs), object_reads(code, inside, fs, file, written), λ _ => la, λ k s is_ use_ => eq_subst_l(λ(b: List<u8>) => Loaded(own, la, b), code_section(code, _, _, k)(s, is_, use_), loaded), λ y in_ => address_of(la, symbols_of(fs))(differ, y, in_))
     }
+
+    theorem can_be_linked({ code: List<u8> }, { inside, fs: List<Named> }, { file: List<u8> }, written: object(code, inside, fs) = Some(file), la: Linear, room: BitVec::toNat(la) + len(code) < pow(2, 47)): Linked(file, rights_at(la, code), address_in(la, symbols_of(fs))) { linked_there(written, la, loaded_at(la, code, room)) }
 }
