@@ -594,7 +594,7 @@ So `Answers` doesn't stay word for word: it gets the lists before and after, and
 Two more things for whoever builds on it. The new contents of a buffer come with the answer, and are laid over the old ones, so its length stays. And `SYSCALL` isn't an instruction that a thread runs in `lib/x86/Thread`: the run stops in front of
 it and goes on behind it with the answer. That can be said beside `Eventually`, without a change there. The registers are one more `Convention`: R10 in the fourth place, and RCX and R11 not kept.
 
-**The form that we want from [Outside.hthr](../../lib/x86/Thread/Outside.hthr)**, for whoever proves the calls of a run. It is `Eventually` with a world beside the thread: `left`, the answers that are still to come for each thing, and
+**The form that we want from `lib/x86/Thread/Outside.hthr`**, for whoever proves the calls of a run. It is `Eventually` with a world beside the thread: `left`, the answers that are still to come for each thing, and
 `calls`, those made so far.
 
 ```heather
