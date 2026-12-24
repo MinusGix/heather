@@ -17,6 +17,11 @@ namespace Divides {
         ⟨n / d, by omega⟩
     }
 
+    theorem times_quotient({ d, n: ℕ }, h: d ∣ n): d * (n / d) = n {
+        have parts: d * (n / d) + n % d = n := Nat::div_add_mod(n, d);
+        by omega
+    }
+
     theorem of({ d, n: ℕ }, k: ℕ, h: n = d * k): d ∣ n {
         match d generalizing (h) {
             0 => by omega,
