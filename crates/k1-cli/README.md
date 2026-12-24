@@ -66,7 +66,8 @@ then one graph, and each module is checked once, as soon as its imports are.
 longest chain of imports, which no number of cores can shorten.
 `--profile FILE` writes what each phase and each declaration took as JSON,
 and `--watch NAME` adds what was done for one declaration of the input
-(see [perf/README.md](../../perf/README.md)).
+(see [perf/README.md](../../perf/README.md)). `heather run` takes the first two
+as well, before the name of the function.
 A wire output requires one entry and includes its imports. A denied
 axiom anywhere in the import graph prevents publication. Without `--cache`,
 the modules of a file in no project are kept in a temporary directory.

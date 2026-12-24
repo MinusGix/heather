@@ -1857,8 +1857,8 @@ arguments. Then the theorem says only that some number is enough. The header has
 
 A theorem that evaluates a program may take 100 million steps, ten times as many as others. So there is room for about 2,500 bytes of code in one function. A long
 row of operations is dearer, at about a million steps for each, so [about 100 of them](../../issues/native-reader-long-functions.md) fit. The reader itself takes 500. A longer function is refused, with that reason. A file can have many functions, since each has its own theorem.
-A build of five functions takes 7 seconds. Most of it is [loading what each question to the compiler needs](../../issues/compiler-questions-load-the-rules-again.md),
-and [`lib/native`](../../issues/many-imports-rescope-names.md).
+A build of five functions takes 4 seconds. Most of it is [opening the modules of `lib/native`](../../issues/many-imports-rescope-names.md)
+and [loading what the proofs mention](../../issues/proof-loads-what-it-mentions.md).
 
 So there is one kind of file, and none whose bytes were only computed by a program that nobody checked. When the compiled compiler
 runs (stage 3 below), that will be a second kind, and the output must say which one it is.
@@ -1940,7 +1940,7 @@ For Minus. Each works in the recommended way today.
 25. **Where are the library's checked modules kept?** The first `heather run` or `heather build` checks this compiler's proofs, 41 seconds on four cores. They are kept in `~/.cache/heather` for all projects of a user. On
    2026-12-23 you agreed that each project keeps everything in its own `target/cache`, before the compiler was among it, and then each new project would start with that wait. *Recommended:* the library's modules in one
    place, a project's own in its `target/cache`. [Decision 1 of the projects](../infrastructure/projects-and-packaging-design.md#6-decisions-for-minus) has the reasons on both sides.
-26. **Does `heather run` check the proof about the bytes that it runs?** *Example:* `heather run main::sum 10,20,12` takes about 3 seconds ([it can come down further](../../issues/compiler-questions-load-the-rules-again.md)), and most of that is loading the compiler and checking. *Recommended:* yes, and it does since 2026-12-24. Before,
+26. **Does `heather run` check the proof about the bytes that it runs?** *Example:* `heather run main::sum 10,20,12` takes 1.7 seconds, and most of that is [loading the compiler and what the proof mentions](../../issues/proof-loads-what-it-mentions.md). *Recommended:* yes, and it does since 2026-12-24. Before,
    the recommendation was no. Answer 23 speaks for it, and without C nothing else stands behind the answer on the screen. The other way is faster, and then the output has to say that nothing was checked.
 29. **What happens when a test at the entry fails?** *Example:* C calls `memcpy(to, 4, from, 4, 9)`. The program stops at a `ud2`, and the shell says "Illegal instruction". *Recommended:* leave it so. The C signature is the same as without
    tests, nobody can overlook it, and nothing was changed. The other way is one more way to return, which C has to look at and can forget. `memcpy` has no room for it: its result already takes both registers that C reads.

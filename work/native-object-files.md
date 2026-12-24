@@ -23,7 +23,7 @@ reviewed: 2026-12-24
 - A file has one section, the code, with the tables of constants in front of it. There are no relocations.
 - A debugger shows the names of all routines, but no lines of the source. There are no tables for unwinding (`.eh_frame`), so it guesses who called one.
 - A called function needs `register native` in Heather first, as the reader says.
-- A build of five functions takes 7 seconds, and `heather run` 3. Most of it is loading, for each question to the compiler again: [[compiler-questions-load-the-rules-again]], [[proof-loads-what-it-mentions]]. The first one of a user takes about a minute.
+- `heather run` takes 1.7 seconds and a build of five functions 4. Most of it is opening all modules and loading the model of x86: [[proof-loads-what-it-mentions]]. The first one of a user takes about a minute.
 - The theorem about the program of `heather run` ends at its first system call. [[executables-without-a-linker]] says what is missing for programs of one's own.
 - Heather can't call C yet: [[c-functions-are-axioms]].
 
@@ -38,5 +38,5 @@ Tables of constants in a section that nobody may run: describe it in `Elf::read`
 - The tests: `lib/native/guard.hthr` finds those of the preconditions, `lib/native/clear.hthr` and `lib/native/machine/separate.hthr` are about buffers. `machine/guarded.hthr` proves what code with a guard does, and `machine/handed.hthr` says it for any buffers of a caller.
 - `lib/native/executable/`: `format` (what a program's file means, and writing one), `started` (what is assumed about Linux), `starts` (that it can hold), `arguments` (the values of a call as words and bytes), `start` and `program` (the start code, and the file for a call), `called`, `answer` and `begins` (from the first instruction to the call, and from there to the output), `runs` (the claim), `outcome` (what the command asks the kernel).
 - Where the line to machine code is: `lib/native/machine/compiled.hthr` says what a program in memory does (`InMemory`, `answers_there`), for any layout. `object/placed.hthr` shows that a file is one. `compile_native` lays a program out by itself for `examples/machine.hthr`.
-- `crates/k1-cli/src/build/native.rs` is the command, and `crates/k1-cli/tests/objects.rs` the tests. `Client::elaborate` in `crates/k1-modules/src/lazy.rs` elaborates one source and evaluates it.
+- `crates/k1-cli/src/build/native.rs` is the command, and `crates/k1-cli/tests/objects.rs` the tests. `Client::elaborate` in `crates/k1-modules/src/lazy.rs` elaborates one source and evaluates it, starting from what the ones before it have loaded. `heather run --timings` says where the time goes.
 - [[many-imports-rescope-names]] is the time, [[native-reader-long-functions]] the limit on one function. [[recursion-with-a-proof-parameter-runs-out-of-steps]], [[certificates-bundled-with-a-binary]] and [[foreign-code-checked-properties]] came up on the way.

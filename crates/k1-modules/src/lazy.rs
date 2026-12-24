@@ -822,6 +822,50 @@ mod tests {
         fs::remove_dir_all(dir).unwrap();
     }
 
+    /// Each question to a client starts with what the ones before it have loaded. It gets
+    /// the same answer as if it were the first, whichever these were.
+    #[test]
+    fn a_question_finds_what_it_finds_alone() {
+        let dir = std::env::temp_dir().join(format!("k1-questions-{}", std::process::id()));
+        let base = "fn three → Nat { 3 }
+            fn six → Nat { three + three }
+            inductive Color { Red, Blue }
+            fn swap(x: Color) → Color { match x { Red => Blue, Blue => Red } }
+            class Named<A> { name: A → Nat }
+            instance Named<Color> { name := |_| six }
+            theorem twice(x: Color): swap(swap(x)) == x { match x { Red => Refl(), Blue => Refl() } }";
+        let questions = [
+            "fn a → Nat { three }",
+            "fn a → Nat { six }",
+            "fn a → Nat { three + six } fn b → Color { swap(Red) }",
+            "theorem a: three == six { Refl() }",
+            "fn a → Nat { Red.name() }",
+            "theorem a(x: Color): swap(swap(x)) == x { twice(x) }",
+            "fn a → Nat { nothing }",
+            "fn a → Nat { three }",
+        ].map(|q| format!("import base; {q}"));
+        let build = open(&dir, &[("base", base), ("client", "import base;")]).unwrap();
+        let ask = |client: &Client<'_>, q: &str| client.compile(q).map(|(found, _)| (found.output, found.layout)).map_err(|e| e.to_string());
+        let alone = questions.each_ref().map(|q| build.with_client("client", |client| Ok(ask(client, q))).unwrap());
+        assert_eq!(alone.each_ref().map(|found| found.is_ok()), [true, true, true, false, true, true, false, true]);
+        for order in [[0, 1, 2, 3, 4, 5, 6, 7], [7, 6, 5, 4, 3, 2, 1, 0], [3, 6, 1, 5, 0, 4, 2, 7]] {
+            build.with_client("client", |client| {
+                let loaded = || client.kept.borrow().as_ref().map_or(0, |kept| kept.slots.iter().filter(|&&there| there).count());
+                let mut before = 0;
+                for i in order {
+                    assert_eq!(ask(client, &questions[i]), alone[i], "{}", questions[i]);
+                    assert!(loaded() >= before, "a question took away what was loaded");
+                    before = loaded();
+                }
+                let all = before;
+                for q in &questions { let _ = ask(client, q); }
+                assert_eq!(loaded(), all, "a question that was asked before loads nothing");
+                Ok(())
+            }).unwrap();
+        }
+        fs::remove_dir_all(dir).unwrap();
+    }
+
     /// Whatever goes wrong between modules, a theorem says the same everywhere.
     /// Here the imports get the wrong numbers.
     #[test]

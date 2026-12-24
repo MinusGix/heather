@@ -1,6 +1,6 @@
 ---
 title: Each question to the compiler loads again what the one before it had loaded
-status: open
+status: closed
 labels: [native,performance,modules]
 area: heather-in-heather
 created: 2026-12-24
@@ -13,8 +13,8 @@ Each question to the compiler is a small module that imports it (`Client::elabor
 question these were 5,741, which took 0.41 seconds, and 0.30 of that was for 38 definitions with their proof inside: the `rules` of each `rule theorem` in `lib/native/optimize/standard.hthr`. **Those proofs aren't loaded any more**, which
 was more than half of a run, and 40% of a build of five functions (11.4 to 6.8 seconds).
 
-**What would still help:** a question that starts from what the one before it had loaded. A copy of a module takes 10 to 20 milliseconds, and loading took 500 before this change.
-
-The rest is what [[proof-loads-what-it-mentions]] describes: before the first question, 1.4 seconds go to opening 758 modules.
-
 **Done when** `heather run` takes less than 2 seconds again.
+
+**Repaired.** A question starts from what the ones before it have loaded, so the five give 8,903 imports to the kernel, and not 27,984. A run takes 1.7 seconds now, and one that is refused after the first question takes 1.0.
+Half a second came from the opening of the modules ([[many-imports-rescope-names]]). `run_loads_an_import_once` in `crates/k1-cli/tests/projects.rs` counts the imports,
+and `heather run --timings` shows where the time goes. What is left is in [[proof-loads-what-it-mentions]].

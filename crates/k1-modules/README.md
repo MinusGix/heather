@@ -288,9 +288,13 @@ scripts/test -p heather-k1-modules --test read_back -- --nocapture
 
 ## Repeated client edits
 
-For a non-exporting client, `build.with_client(name, |client| ...)` prepares
+`open` and `open_files` build, and keep the parsed texts to ask questions with.
+For a non-exporting client, `opened.with_client(name, |client| ...)` prepares
 one index over the build's pinned dependencies. `client.check(source)` checks
 an edit and returns its imported slot count. It does not write a segment.
+The next edit starts from the imports that this one has loaded, and gets the
+same answer as alone. Only one that uses `grind` begins anew, since that tactic
+tries every rule in scope.
 Use a fresh build for import changes, dependency edits or publication.
 Ordinary `build` and `build_file` calls include source discovery, parsing,
 signature validation and complete slot planning on each invocation.

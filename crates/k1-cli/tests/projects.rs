@@ -320,6 +320,30 @@ fn many(xs, ys, zs: List<u8>, n: u64) → u64 { n }
     }
 }
 
+/// A run asks the compiler five questions, and each starts from what the ones before it have
+/// loaded. If this fails, a question loads again what is there, or a definition that the
+/// compiler computes with brings more along, such as a proof: see
+/// `issues/proof-loads-what-it-mentions.md`. A run's time goes to this more than to all else.
+#[test]
+fn run_loads_an_import_once() {
+    let home = Home::hello("loads");
+    let run = |args: &[&str]| -> (bool, u64, u64) {
+        let (ok, _) = home.output("hello", &[&["run", "--profile", "run.json"], args].concat());
+        let profile: serde_json::Value = serde_json::from_str(&home.read("hello/run.json")).unwrap();
+        let main = profile["jobs"].as_array().unwrap().iter().find(|job| job["kind"] == "main").unwrap();
+        let count = |name: &str, detail: &str| main["phases"].as_array().unwrap().iter()
+            .find(|p| p[0] == name && p[1] == detail).map_or(0, |p| p[2].as_u64().unwrap());
+        (ok, count("load imports", ""), count("kernel", "imports"))
+    };
+    let (ok, questions, all) = run(&["main::sum", "10,20,12"]);
+    assert!(ok && questions == 5, "{questions} questions");
+    assert!(all < 12_000, "{all} imports for the kernel");
+    // It is refused after the first question.
+    let (ok, questions, some) = run(&["main::sum", "ten"]);
+    assert!(!ok && questions == 1, "{questions} questions");
+    assert!(some < 6_000 && some < all, "{some} imports for the kernel");
+}
+
 #[test]
 fn watch_checks_again_after_an_edit() {
     let home = Home::hello("watch");

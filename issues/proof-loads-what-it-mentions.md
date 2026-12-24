@@ -28,4 +28,10 @@ first time. Then a body that nobody unfolds brings nothing. The declarations tha
 This isn't only about native code. Any file that applies one theorem of a large library pays for it, and it grows with what the
 library's definitions mention, not with the file.
 
+Since 2026-12-24 the questions of `heather run` share what they load ([[compiler-questions-load-the-rules-again]]). The fourth and the fifth need 7,500 declarations more than those before, nearly all of them
+the model of x86, which `Elf::Runs` mentions. That is 0.45 of the 1.7 seconds. All modules are still opened before the first question, 0.5 seconds, also those that only have proofs.
+
+**It needs the kernel.** An import that is there with its type and without its body was tried from outside, for the definitions of x86. The module is refused, since the types of other imports are only
+right when these definitions unfold: `bits(w)` in the type of a theorem has to compute. Nobody can say beforehand which ones. So the kernel would have to say which body it asks for, get it, and go on.
+
 [[declarations-restart-for-imports]] is about imports that are asked for too late, and [[many-imports-rescope-names]] about opening the modules.
