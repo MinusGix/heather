@@ -59,11 +59,11 @@ struct Basis<K: CommRing, V: Space<K>>(e: List<V>) {
 
 // `e * (A * x) = (e * A) * x`
 theorem combine_mul<K: CommRing, V: Space<K>>(e: List<V>, { n: ℕ }, A: Matrix<len(e), n, K>, x: Vector<n, K>):
-    combine(e, A.mul(x)) ≈ ∑ j < n, (∑ i < len(e), (e.at(i)).scale(A.entry(i, j))).scale(x[j])
+    combine(e, A * x) ≈ ∑ j < n, (∑ i < len(e), (e.at(i)).scale(A.entry(i, j))).scale(x[j])
 {
     let m := len(e);
     calc {
-        combine(e, A.mul(x)) ≈ ∑ i < m, ∑ j < n, (e.at(i)).scale(A.entry(i, j) * x[j]) := V.sum_congr(m, λ i _ => Space::scale_sum(n, e.at(i), _)),
+        combine(e, A * x) ≈ ∑ i < m, ∑ j < n, (e.at(i)).scale(A.entry(i, j) * x[j]) := V.sum_congr(m, λ i _ => Space::scale_sum(n, e.at(i), _)),
         ≈ ∑ j < n, ∑ i < m, (e.at(i)).scale(A.entry(i, j) * x[j]) := V.sum_swap(m, n, _),
         ≈ ∑ j < n, ∑ i < m, ((e.at(i)).scale(A.entry(i, j))).scale(x[j]) := V.sum_congr(n, λ j _ => V.sum_congr(m, λ i _ => V.symm(V.scale_scale(_, _, _)))),
         ≈ ∑ j < n, (∑ i < m, (e.at(i)).scale(A.entry(i, j))).scale(x[j]) := V.sum_congr(n, λ j _ => V.symm(Space::sum_scale(m, _, _))),
@@ -84,7 +84,7 @@ namespace Basis<K: CommRing, V: Space<K>>({ e: List<V> }) {
     // The matrix of `v(0), …, v(n - 1)`: column `j` has the coordinates of `v(j)`.
     fn matrix(h: Basis<K, V>(e), { n: ℕ }, v: ℕ → V) → Matrix<len(e), n, K> { Matrix { entry: λ i j => (h.coordinates(v(j))).entry(i, 0) } }
 
-    theorem matrix_right(h: Basis<K, V>(e), { n: ℕ }, v: ℕ → V, x: Vector<n, K>): combine(e, (h.matrix(v)).mul(x)) ≈ ∑ j < n, (v(j)).scale(x[j]) {
+    theorem matrix_right(h: Basis<K, V>(e), { n: ℕ }, v: ℕ → V, x: Vector<n, K>): combine(e, h.matrix(v) * x) ≈ ∑ j < n, (v(j)).scale(x[j]) {
         V.trans(combine_mul(e, h.matrix(v), x), V.sum_congr(n, λ j _ => V.scale_congr((h.spans(v(j))).proof, K.refl(_))))
     }
 }
@@ -97,7 +97,7 @@ theorem Basis::not_longer<K: CommRing + DecidableField, V: Space<K>>({ e, f: Lis
     if more: len(e) < len(f) {
         let A: Matrix<len(e), len(f), K> := he.matrix(f.at);
         have ⟨x, gone, j, inside, one⟩ := A.more_unknowns(more);
-        have nothing: combine(e, A.mul(x)) ≈ combine(f, x) := he.matrix_right(f.at, x);
+        have nothing: combine(e, A * x) ≈ combine(f, x) := he.matrix_right(f.at, x);
         rw(gone, combine_zero) in nothing;
         have zero: x[j] ≈ 0 := hf.independent(x, V.symm(nothing), j, 0, inside, by omega);
         false_elim(K.one_ne_zero(K.trans(K.symm(one), zero)))
@@ -149,12 +149,12 @@ namespace Linear<K: CommRing, V: Space<K>, W: Space<K>>({ map: V → W }) {
 
     // A linear map is a matrix.
     theorem is_matrix(h: Linear<K, V, W>(map), { e: List<V> }, he: Basis<K, V>(e), { f: List<W> }, hf: Basis<K, W>(f), x: Vector<len(e), K>):
-        map(combine(e, x)) ≈ combine(f, (h.matrix(he, hf)).mul(x))
+        map(combine(e, x)) ≈ combine(f, h.matrix(he, hf) * x)
     {
         calc {
             map(combine(e, x)) ≈ ∑ j < len(e), map((e.at(j)).scale(x[j])) := h.sum(len(e), _),
             ≈ ∑ j < len(e), (map(e.at(j))).scale(x[j]) := W.sum_congr(len(e), λ j _ => h.scale(_, _)),
-            ≈ combine(f, (h.matrix(he, hf)).mul(x)) := W.symm(hf.matrix_right(λ j => map(e.at(j)), x)),
+            ≈ combine(f, h.matrix(he, hf) * x) := W.symm(hf.matrix_right(λ j => map(e.at(j)), x)),
         }
     }
 }

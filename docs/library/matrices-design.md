@@ -20,7 +20,7 @@ theorem transpose_mul<K: CommSemiring>({ m, n, p: ℕ }, A: Matrix<m, n, K>, B: 
 theorem dot_transpose<K: CommSemiring>({ m, n: ℕ }, A: Matrix<m, n, K>, x: Vector<n, K>, y: Vector<m, K>): dot(A * x, y) ≈ dot(x, Aᵀ * y)
 ```
 
-All of this is checked, in the spelling of the trials: `A.mul(B)` and `A.transpose`. Since then it can be written as here
+All of this is checked. The first three trials still write `A.mul(B)` and `A.transpose`, since they are older than the symbols
 ([what was missing](#what-is-missing-in-the-language)). `Matrix::of` takes both sizes from the rows. A row that is too short is an error there, and so is
 `Matrix<2, 4, Int>` for `A`.
 
@@ -203,7 +203,7 @@ In the order in which I would like them. I leave all of them to whoever has the 
 5. [[calc-along-an-instance-of-setoid]]: `calc` chains `A ≈ B ≈ C` for matrices only with an instance that says so (`Matrix::steps`).
 6. [[ring-without-commutativity]]: `by ring` for `n × n` matrices.
 
-The first file does without them, with `A.mul(B)` and `A.transpose`. When the symbols come, only the spelling changes.
+When the symbols came, only the spelling changed: 73 lines by a script, and no proof.
 
 ## Programs
 
@@ -212,7 +212,7 @@ The first file does without them, with `A.mul(B)` and `A.transpose`. When the sy
   the first is arithmetic ([[omega-forgets-products-of-its-numbers]]), and the second is the inner loop.
 - The compiler. `matmul_32` of [`bench/programs`](../../bench/programs/matmul/matmul.hthr) takes and returns `Rows<32, 32, u32>`, with 64-bit words as counters, and so does a sum over
   `Rows<1, n.toNat(), u32>`, whose size is only known when it runs. Two theorems meet there. [matmul.hthr](../../bench/programs/matmul/matmul.hthr) proves
-  `(matmul_32(to, a, b)).matrix ≈ a.matrix.mul(b.matrix)`, and [compiled.hthr](../../bench/programs/matmul/compiled.hthr) proves the same of a call of the machine code. C passes a pointer and a
+  `(matmul_32(to, a, b)).matrix ≈ a.matrix * b.matrix`, and [compiled.hthr](../../bench/programs/matmul/compiled.hthr) proves the same of a call of the machine code. C passes a pointer and a
   length, and the size of the matrix is listed under "Assumed about the caller", where it was tested before ([[proof-in-an-argument-is-not-tested]]).
 
 Questions 233 to 236 in [questions.md](../questions.md) are about this page.

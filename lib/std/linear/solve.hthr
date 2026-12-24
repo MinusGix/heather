@@ -3,7 +3,7 @@
 //     2x + 3y = 7
 //     4x -  y = 3
 //
-// is `A.mul(x) ≈ b` with `A = [[2, 3], [4, -1]]` and `b = [[7], [3]]`. `solve(A, b)` finds `x = [[8/7], [11/7]]`, and proves that it
+// is `A * x ≈ b` with `A = [[2, 3], [4, -1]]` and `b = [[7], [3]]`. `solve(A, b)` finds `x = [[8/7], [11/7]]`, and proves that it
 // is right. If a system has no solution, `solve` proves that. It works for every system over a field in which a program can tell whether
 // a number is 0, such as the rational numbers or the numbers mod a prime. The examples are at the end.
 export import self::matrix;
@@ -16,13 +16,13 @@ import std::data::list::tabulate;
 
 // An answer proves itself.
 inductive Solved<m: ℕ, n: ℕ, K: CommRing>(A: Matrix<m, n, K>, b: Vector<m, K>) {
-    solution(x: Vector<n, K>, right: A.mul(x) ≈ b),
+    solution(x: Vector<n, K>, right: A * x ≈ b),
     // Take `y[i]` times equation `i`, and add them all up. All unknowns are gone, and what is left says `0 = 1`.
-    none(y: Vector<m, K>, gone: A.transpose.mul(y) ≈ 0, one: dot(b, y) ≈ 1),
+    none(y: Vector<m, K>, gone: Aᵀ * y ≈ 0, one: dot(b, y) ≈ 1),
 }
 
-// If there is a `y` like this, a solution would make 0 and 1 the same: `dot(A.mul(x), y)` is 1, and `dot(x, A.transpose.mul(y))` is 0.
-theorem Solved::none_is_right<K: CommRing>({ m, n: ℕ }, A: Matrix<m, n, K>, b, y: Vector<m, K>, gone: A.transpose.mul(y) ≈ 0, one: dot(b, y) ≈ 1, x: Vector<n, K>, right: A.mul(x) ≈ b): (1: K) ≈ 0 {
+// If there is a `y` like this, a solution would make 0 and 1 the same: `dot(A * x, y)` is 1, and `dot(x, Aᵀ * y)` is 0.
+theorem Solved::none_is_right<K: CommRing>({ m, n: ℕ }, A: Matrix<m, n, K>, b, y: Vector<m, K>, gone: Aᵀ * y ≈ 0, one: dot(b, y) ≈ 1, x: Vector<n, K>, right: A * x ≈ b): (1: K) ≈ 0 {
     have both := dot_transpose(A, x, y);
     rw(right, one, gone, dot_zero) in both;
     both
@@ -63,7 +63,7 @@ fn Vector::on_top<K>({ n: ℕ }, first: K, x: Vector<n, K>) → Vector<Succ(n), 
 }
 
 theorem Matrix::mul_on_top<K: Semiring>({ m, n: ℕ }, A: Matrix<m, Succ(n), K>, first: K, x: Vector<n, K>, i: ℕ, row: i < m):
-    (A.mul(Vector::on_top(first, x)))[i] ≈ A.entry(i, 0) * first + (A.others.mul(x))[i]
+    (A * Vector::on_top(first, x))[i] ≈ A.entry(i, 0) * first + (A.others * x)[i]
 {
     K.sum_first(n, λ j => A.entry(i, j) * (Vector::on_top(first, x)).entry(j, 0))
 }
@@ -73,7 +73,7 @@ namespace Solved<K: CommRing>({ m, n: ℕ }) {
     fn any_first({ A: Matrix<m, Succ(n), K> }, { b: Vector<m, K> }, zero: ∀ i: ℕ, i < m → A.entry(i, 0) ≈ 0, s: Solved<m, n, K>(A.others, b)) → Solved<m, Succ(n), K>(A, b) {
         match s {
             solution(x, right) => Solved::solution(Vector::on_top(0, x), Vector::ext(λ i row => calc {
-                (A.mul(Vector::on_top(0, x)))[i] ≈ A.entry(i, 0) * 0 + (A.others.mul(x))[i] := A.mul_on_top(0, x, i, row),
+                (A * Vector::on_top(0, x))[i] ≈ A.entry(i, 0) * 0 + (A.others * x)[i] := A.mul_on_top(0, x, i, row),
                 ≈ b[i] := by ring(right(i, 0, row, by omega)),
             })),
             none(y, gone, one) => Solved::none(y, Vector::ext(λ j inside => match j {
@@ -97,7 +97,7 @@ theorem sum_take_row<K: CommRing>(n: ℕ, f, g, h: ℕ → K, c: K): ∑ j < n, 
 }
 
 // What the unknowns give changes in the same way as what they have to give.
-theorem Matrix::mul_take_row<K: CommRing>({ m, n: ℕ }, A: Matrix<m, n, K>, p: ℕ, c: ℕ → K, x: Vector<n, K>): (A.take_row(p, c)).mul(x) ≈ (A.mul(x)).take_row(p, c) {
+theorem Matrix::mul_take_row<K: CommRing>({ m, n: ℕ }, A: Matrix<m, n, K>, p: ℕ, c: ℕ → K, x: Vector<n, K>): A.take_row(p, c) * x ≈ (A * x).take_row(p, c) {
     λ i j _ _ => sum_take_row(n, A.entry(i), A.entry(p), λ k => x.entry(k, j), c(i))
 }
 
@@ -152,14 +152,14 @@ namespace Solved<K: CommRing>({ m, n: ℕ }) {
     fn replace({ A, A': Matrix<m, n, K> }, { b, b': Vector<m, K> }, h: A ≈ A', g: b ≈ b', s: Solved<m, n, K>(A, b)) → Solved<m, n, K>(A', b') {
         match s {
             solution(x, right) => {
-                have right': A'.mul(x) ≈ b' := {
+                have right': A' * x ≈ b' := {
                     rw(-h, -g);
                     right
                 };
                 Solved::solution(x, right')
             },
             none(y, gone, one) => {
-                have gone': A'.transpose.mul(y) ≈ 0 := {
+                have gone': A'ᵀ * y ≈ 0 := {
                     rw(-h);
                     gone
                 };
@@ -191,8 +191,8 @@ theorem Matrix::kept_same<K: CommRing + DecidableField>({ m, n: ℕ }, A: Matrix
 }
 
 namespace Solved<K: CommRing + DecidableField>({ m, n: ℕ }) {
-    fn none_kept({ A: Matrix<m, n, K> }, { b: Vector<m, K> }, y: Vector<m, K>, gone: A.transpose.mul(y) ≈ 0, one: dot(b, y) ≈ 1) → Solved<m, n, K>(A, b) {
-        have gone': A.transpose.mul(y.kept) ≈ 0 := {
+    fn none_kept({ A: Matrix<m, n, K> }, { b: Vector<m, K> }, y: Vector<m, K>, gone: Aᵀ * y ≈ 0, one: dot(b, y) ≈ 1) → Solved<m, n, K>(A, b) {
+        have gone': Aᵀ * y.kept ≈ 0 := {
             rw(Matrix::kept_same);
             gone
         };
@@ -211,11 +211,11 @@ namespace Solved<K: CommRing + DecidableField>({ m, n: ℕ }) {
         let c: ℕ → K := λ i => A.entry(i, 0) * d;
         match s {
             solution(x, right) => {
-                have ⟨first, is_first⟩ := K.short((b[p] - (A.others.mul(x))[p]) * d);
+                have ⟨first, is_first⟩ := K.short((b[p] - (A.others * x)[p]) * d);
                 Solved::solution(Vector::on_top(first, x), Vector::ext(λ i row => {
                     have others := K.trans(K.symm(A.others.mul_take_row(p, c, x, i, 0, row, by omega)), right(i, 0, row, by omega));
                     calc {
-                        (A.mul(Vector::on_top(first, x)))[i] ≈ A.entry(i, 0) * first + (A.others.mul(x))[i] := A.mul_on_top(first, x, i, row),
+                        (A * Vector::on_top(first, x))[i] ≈ A.entry(i, 0) * first + (A.others * x)[i] := A.mul_on_top(first, x, i, row),
                         ≈ b[i] := by ring(others, is_first),
                     }
                 }))

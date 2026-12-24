@@ -17,7 +17,7 @@ fn Matrix::with_column<K>({ n, p: ℕ }, X: Matrix<n, p, K>, x: Vector<n, K>) �
 
 // `solve` for several right sides at once, the columns of `B`.
 fn solve_all<K: CommRing + DecidableField>({ m, n: ℕ }, p: ℕ, A: Matrix<m, n, K>, B: Matrix<m, p, K>) →
-    (∃ X: Matrix<n, p, K>, A.mul(X) ≈ B) ∨ (∃ y: Vector<m, K>, A.transpose.mul(y) ≈ 0 ∧ ∃ j: ℕ, ∃ inside: j < p, dot(B.column(j), y) ≈ 1)
+    (∃ X: Matrix<n, p, K>, A * X ≈ B) ∨ (∃ y: Vector<m, K>, Aᵀ * y ≈ 0 ∧ ∃ j: ℕ, ∃ inside: j < p, dot(B.column(j), y) ≈ 1)
 {
     match p generalizing (B) {
         0 => Inl(⟨0, λ i j row column => false_elim(by omega)⟩),
@@ -55,12 +55,12 @@ theorem only_zero<K: CommRing>(collapse: (1: K) ≈ 0, x: K): x ≈ 0 {
     }
 }
 
-// If `A.mul(B)` is the identity, `B.mul(A)` is, too.
-theorem Matrix::other_side<K: CommRing + DecidableField>({ n: ℕ }, A, B: Matrix<n, n, K>, right: A.mul(B) ≈ Matrix::identity): B.mul(A) ≈ Matrix::identity {
+// If `A * B` is the identity, `B * A` is, too.
+theorem Matrix::other_side<K: CommRing + DecidableField>({ n: ℕ }, A, B: Matrix<n, n, K>, right: A * B ≈ Matrix::identity): B * A ≈ Matrix::identity {
     match solve_all(n, B, Matrix::identity) {
-        // Then `C` is `A`, since `A.mul(B.mul(C))` is both.
+        // Then `C` is `A`, since `A * (B * C)` is both.
         Inl(⟨C, inverse⟩) => {
-            have same: A.mul(B.mul(C)) ≈ C := {
+            have same: A * (B * C) ≈ C := {
                 rw(-Matrix::mul_assoc(A, B, C), right, Matrix::identity_mul);
                 (Matrix::setoid).refl(_)
             };
@@ -68,20 +68,20 @@ theorem Matrix::other_side<K: CommRing + DecidableField>({ n: ℕ }, A, B: Matri
             rw(same);
             inverse
         },
-        // The equations `B.mul(z) ≈ 0` have an answer with a 1 in it: `y` shows that row `j` follows from the others. But `A.mul(B.mul(z))` is `z`.
+        // The equations `B * z ≈ 0` have an answer with a 1 in it: `y` shows that row `j` follows from the others. But `A * (B * z)` is `z`.
         Inr(⟨y, gone, j, inside, one⟩) => match n generalizing (A, B, right, y, gone, j, inside, one) {
             0 => false_elim(by omega),
             k + 1 => {
                 have y_j: y[j] ≈ 1 := K.trans(K.symm(dot_unit(y, j, inside)), one);
                 have ⟨z, few, l, here, one⟩ := (B.without_row(j)).more_unknowns(by omega);
-                have others: (∀ i: ℕ, ∀ row: i < Succ(k), ¬(i = j) → (B.mul(z))[i] ≈ 0) := λ i row other => B.other_rows(j, z, inside, few, i, row, other);
-                have at_j: (B.mul(z))[j] ≈ 0 := calc {
-                    (B.mul(z))[j] ≈ (B.mul(z))[j] * y[j] := by ring(y_j),
-                    ≈ dot(B.mul(z), y) := K.symm(K.sum_single(j, inside, λ i row other => by ring(others(i, row, other)))),
-                    ≈ dot(z, B.transpose.mul(y)) := dot_transpose(B, z, y),
+                have others: (∀ i: ℕ, ∀ row: i < Succ(k), ¬(i = j) → (B * z)[i] ≈ 0) := λ i row other => B.other_rows(j, z, inside, few, i, row, other);
+                have at_j: (B * z)[j] ≈ 0 := calc {
+                    (B * z)[j] ≈ (B * z)[j] * y[j] := by ring(y_j),
+                    ≈ dot(B * z, y) := K.symm(K.sum_single(j, inside, λ i row other => by ring(others(i, row, other)))),
+                    ≈ dot(z, Bᵀ * y) := dot_transpose(B, z, y),
                     ≈ 0 := K.sum_zero(Succ(k), λ i row => by ring(gone(i, 0, row, by omega))),
                 };
-                have all: B.mul(z) ≈ 0 := Vector::ext(λ i row => if same: i = j {
+                have all: B * z ≈ 0 := Vector::ext(λ i row => if same: i = j {
                     rw(same);
                     at_j
                 } else { others(i, row, same) });
@@ -94,9 +94,9 @@ theorem Matrix::other_side<K: CommRing + DecidableField>({ n: ℕ }, A, B: Matri
 }
 
 inductive Inverse<n: ℕ, K: CommRing>(A: Matrix<n, n, K>) {
-    found(B: Matrix<n, n, K>, right: A.mul(B) ≈ Matrix::identity, left: B.mul(A) ≈ Matrix::identity),
+    found(B: Matrix<n, n, K>, right: A * B ≈ Matrix::identity, left: B * A ≈ Matrix::identity),
     // `y[i]` times row `i`, all added up, is 0, and `y` isn't.
-    none(y: Vector<n, K>, gone: A.transpose.mul(y) ≈ 0, j: ℕ, inside: j < n, one: y[j] ≈ 1),
+    none(y: Vector<n, K>, gone: Aᵀ * y ≈ 0, j: ℕ, inside: j < n, one: y[j] ≈ 1),
 }
 
 fn Matrix::inverse<K: CommRing + DecidableField>({ n: ℕ }, A: Matrix<n, n, K>) → Inverse<n, K>(A) {
@@ -107,7 +107,7 @@ fn Matrix::inverse<K: CommRing + DecidableField>({ n: ℕ }, A: Matrix<n, n, K>)
 }
 
 // If there is a `y` like this, an inverse would make 1 and 0 the same.
-theorem Inverse::none_is_right<K: CommRing>({ n: ℕ }, A, B: Matrix<n, n, K>, y: Vector<n, K>, gone: A.transpose.mul(y) ≈ 0, j: ℕ, inside: j < n, one: y[j] ≈ 1, right: A.mul(B) ≈ Matrix::identity): (1: K) ≈ 0 {
+theorem Inverse::none_is_right<K: CommRing>({ n: ℕ }, A, B: Matrix<n, n, K>, y: Vector<n, K>, gone: Aᵀ * y ≈ 0, j: ℕ, inside: j < n, one: y[j] ≈ 1, right: A * B ≈ Matrix::identity): (1: K) ≈ 0 {
     Solved::none_is_right(A, (Matrix::identity<n, K>).column(j), y, gone, K.trans(dot_unit(y, j, inside), one), B.column(j), Vector::ext(λ i row => right(i, j, row, inside)))
 }
 

@@ -16,9 +16,9 @@ theorem four_at_once<K: Semiring>({ m, n, p, q, r: ℕ }, A: Matrix<m, n, K>, B:
 | --- | --- |
 | [matrix.hthr](matrix.hthr) | `Matrix<m, n, K>` and `Vector<n, K>`, `A * B`, `Aᵀ`, `dot`, and that the matrices of size `n × n` are a semiring |
 | [paths.hthr](paths.hthr) | The powers of a matrix count the ways through a graph |
-| [solve.hthr](solve.hthr) | `solve(A, b)` finds `x` with `A.mul(x) ≈ b`, or proves that there is none. An example with two unknowns and fractions is at the end |
+| [solve.hthr](solve.hthr) | `solve(A, b)` finds `x` with `A * x ≈ b`, or proves that there is none. An example with two unknowns and fractions is at the end |
 | [inverse.hthr](inverse.hthr) | `A.inverse`, or a proof that there is none, and that a right inverse is a left inverse |
-| [unknowns.hthr](unknowns.hthr) | With more unknowns than equations, `A.mul(x) ≈ 0` has an answer apart from 0. So a matrix with an inverse is a square |
+| [unknowns.hthr](unknowns.hthr) | With more unknowns than equations, `A * x ≈ 0` has an answer apart from 0. So a matrix with an inverse is a square |
 | [rows.hthr](rows.hthr) | `Rows<m, n, K>`, a matrix in memory, for programs. `R.matrix` is the matrix that it means. `import std::linear::rows;` |
 
 `matmul_32` in [bench/programs/matmul](../../../bench/programs/matmul/matmul.hthr) is a program on `Rows` with the theorem that it computes the product.

@@ -1,7 +1,7 @@
 // A matrix in memory: one list, row after row. A program works on `Rows`, and `R.matrix` is the matrix that it means. So
 // one says what a program does with the matrices of matrix.hthr, as in bench/programs/matmul:
 //
-//     (matmul_32(to, a, b)).matrix ≈ a.matrix.mul(b.matrix)
+//     (matmul_32(to, a, b)).matrix ≈ a.matrix * b.matrix
 export import self::matrix;
 import std::core;
 import std::core::loop;
