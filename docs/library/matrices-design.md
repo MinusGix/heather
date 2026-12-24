@@ -138,6 +138,8 @@ The first file does without them, with `A.mul(B)` and `A.transpose`. When the sy
 
 - `mul_into_right` has 35 lines, and two of its three loops only say "everything up to here is written". That is the same for each program that fills a matrix. One theorem about
   `out[i, j] := value(i, j)` should do it, as `Written` does for lists. Planned.
-- The compiler: `mul_into` counts with `ℕ`, and `matmul_32` in `bench/programs` with 64-bit words. I haven't tried whether `Rows` compiles, or whether the theorem carries over.
+- The compiler. `matmul_32` of `bench/programs` compiles with `Rows<32, 32, u32>` for its arguments and its result, with 64-bit words as counters (tried), and so does a sum over
+  `Rows<1, n.toNat(), u32>`, whose size is only known when it runs. C passes a pointer and a length, and the size of the matrix is listed under "Assumed about the caller". For now, the proof that the
+  result is long enough has to be a theorem of its own ([[publishing-a-function-with-loops-panics]]). The theorem that connects `matmul_32` with `R.matrix.mul(S.matrix)` is planned.
 
 Questions 233 to 235 in [questions.md](../questions.md) are about this page.
