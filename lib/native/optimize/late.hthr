@@ -1,0 +1,351 @@
+// The pass that writes something where it is used: an operation that only one arm of a test
+// uses goes into that arm, and so does a block that only gives values. A load is no longer
+// made when nobody asks for the word.
+//
+// From the end of a program to its start it is found out who wants each value. What is
+// wanted in one arm waits, and is written where that arm starts. The proof doesn't ask
+// whether the wishes are right: whatever uses a value has it written first, if it still waits.
+// docs/native/compiler-design.md, section 9, explains it.
+import std::core;
+import std::core::loop;
+import std::num::nat;
+import native::table;
+import native::value;
+import native::scope;
+import native::op;
+import native::code;
+import native::move;
+import native::read;
+import self::graph;
+import self::join;
+import self::write;
+import self::places;
+import self::labels;
+import self::entering;
+import self::lines;
+import self::alone;
+import self::thin;
+import self::waiting;
+
+namespace Native {
+    namespace Optimize {
+        // ## Who wants a value
+        // Place number `place` is wanted at once if `arm` is 0. Else it is wanted only in the arm
+        // with this number.
+        record Want {
+            place: Nat,
+            arm: Nat
+        }
+
+        // The largest place is the first, as in `Places`.
+        namespace Wants {
+            fn at(arm: Nat, ns: List<Nat>) → List<Want> {
+                match ns {
+                    Nil => Nil,
+                    Cons(n, _) with (ih) => Cons(Want::mk(n, arm), ih)
+                }
+            }
+
+            fn all_in(arm: Nat, xs: List<Want>) → List<Want> {
+                match xs {
+                    Nil => Nil,
+                    Cons(x, _) with (ih) => Cons(Want::mk(x.place, arm), ih)
+                }
+            }
+
+            // The arms of the first part of a block get even numbers, those of the second odd ones.
+            fn side(last: Nat, xs: List<Want>) → List<Want> {
+                match xs {
+                    Nil => Nil,
+                    Cons(x, _) with (ih) => Cons(Want::mk(x.place, one_of(same(x.arm, 0), 0, x.arm + x.arm + last)), ih)
+                }
+            }
+
+            // Wanted in two arms is wanted at once.
+            fn merge(xs: List<Want>) → List<Want> → List<Want> {
+                match xs {
+                    Nil => |ys| ys,
+                    Cons(x, xs) with (ih) => |ys| match ys {
+                        Nil => Cons(x, xs),
+                        Cons(y, ys) with (after) => one_of(same(x.place, y.place), Cons(Want::mk(x.place, one_of(same(x.arm, y.arm), x.arm, 0)), ih(ys)), one_of(leb(x.place, y.place), Cons(y, after), Cons(x, ih(Cons(y, ys)))))
+                    }
+                }
+            }
+
+            fn below(k: Nat, xs: List<Want>) → List<Want> {
+                match xs {
+                    Nil => Nil,
+                    Cons(x, xs) with (ih) => one_of(leb(k, x.place), ih, Cons(x, xs))
+                }
+            }
+
+            fn at_once(xs: List<Want>) → List<Nat> {
+                match xs {
+                    Nil => Nil,
+                    Cons(x, _) with (ih) => one_of(same(x.arm, 0), Cons(x.place, ih), ih)
+                }
+            }
+
+            // The arm that wants all that is wanted of the places from number `k` on.
+            fn one_arm(k: Nat, xs: List<Want>) → Option<Nat> {
+                match xs {
+                    Nil => None,
+                    Cons(x, _) with (ih) => one_of(leb(k, x.place), match ih {
+                        None => one_of(same(x.arm, 0), None, Some(x.arm)),
+                        Some(a) => one_of(same(x.arm, a), Some(a), None)
+                    }, None)
+                }
+            }
+        }
+
+        // ## What is found out about a part
+        // Besides the wishes: whether something may not pass it, since it stores or calls. How far
+        // its jumps go: 1 if they all go to the innermost label. Whether anything in it waits.
+        // The labels are those of the old code.
+        record Late(outs: Ways()) {
+            wants: List<Want>,
+            firm: Bool,
+            far: Nat,
+            moves: Bool,
+            make: State → (ts: Scope()) → Code(outs, ts)
+        }
+
+        fn LateIs(D: Does(), outs: Ways(), us: Scope(), old: Env(us) → Left(outs) → Sort, make: State → (ts: Scope()) → Code(outs, ts)) → Sort { (s: State) → (ts: Scope()) → (e: Env(ts)) → (d: Env(us)) → (x: Left(outs)) → Held(D, s, d.vals, e.vals) → old(d, x) → Goes(D, outs, ts, make(s, ts))(e, x) }
+
+        fn none_waiting(n: Nat) → Table<Bool> {
+            match n {
+                Zero => Table::empty(),
+                Succ(_) with (ih) => Table::push(ih, false)
+            }
+        }
+
+        theorem none_waiting_size(n: Nat): (none_waiting(n)).size == n {
+            match n {
+                Zero => Refl(),
+                Succ(k) with (ih) => chain(mapped(|m: Nat| m + 1, ih), one_more(k))
+            }
+        }
+
+        theorem none_waiting_at(n, k: Nat): flag_in(none_waiting(n), k) == false {
+            match n {
+                Zero => mapped(flag_of, Table::get_above(none_waiting(0), k, nonneg(k))),
+                Succ(n) with (ih) => {
+                    let t = none_waiting(n);
+                    match lt_or_ge(k, t.size + 1) {
+                        Inl(low) => match split(k, t.size, low) {
+                            before(low) => chain(flag_older(t, false, k, low), ih),
+                            last(e) => flag_newest(t, false, k, e)
+                        },
+                        Inr(high) => mapped(flag_of, Table::get_above(Table::push(t, false), k, high))
+                    }
+                }
+            }
+        }
+
+        fn first_state(n: Nat) → State { State::mk(count_up(n), none_waiting(n), Nil) }
+
+        theorem first_held(D: Does(), us: Scope(), d: Env(us)): Held(D, first_state(us.size), d.vals, d.vals) {
+            Held::mk(chain(count_size(us.size), flip(env_size(d))), chain(none_waiting_size(us.size), flip(env_size(d))), (), |n, w, q| carry(|f: Bool| Somewhere(f, number_in(count_up(us.size), n), Nil, d.vals, n, w), false, _, flip(none_waiting_at(us.size, n)), chain(mapped(Table::get(d.vals), count_at(us.size, n, carry(|k: Nat| n < k, _, _, env_size(d), Table::get_below(d.vals, n, w, q)))), q)))
+        }
+
+        // ## Jumps and calls
+        fn label_number(outs: Ways(), us: List<Ty>, l: In<List<Ty>>(outs, us)) → Nat {
+            match l {
+                here(_, _) => 1,
+                there(_, _, _, _) with (ih) => ih + 1
+            }
+        }
+
+        fn late_jump(outs: Ways(), us: List<Ty>, l: In<List<Ty>>(outs, us), ns: List<Nat>) → Late(outs) {
+            let need = Places::all_of(ns);
+            Late::mk(Wants::at(0, need), false, label_number(outs, us, l), false, |s, ts| settle(outs, need, s, ts, |s, ts| jump_at(outs, ts, us, l, moved(s.to, ns))))
+        }
+
+        theorem late_jump_is(D: Does(), outs: Ways(), us: Scope(), vs: List<Ty>, l: In<List<Ty>>(outs, vs), xs: Places(us, vs)): LateIs(D, outs, us, |d, x| leave(outs, vs, l)(read(vs, d)(xs)) == x, (late_jump(outs, vs, l, numbers(us, vs)(xs))).make) { |s, ts, e, d, x, a, q| settle_goes(D, outs, _, s, ts, _, d.vals, e, x, a, |s, ts, e, _, i| ends_goes(D, outs, ts, _, e, x, jump_ends(D, outs, ts, vs, l, _, e, |r| r == x, read(vs, d)(xs), moved_held(_, s.to, d.vals, e.vals, i, vs)(_, |_, h| h, _, numbers_are(vs, us, d)(xs)), q))) }
+
+        fn late_call(outs: Ways(), f: Routine, ns: List<Nat>, ls: Routes(outs, f.ways)) → Late(outs) {
+            let need = Places::all_of(ns);
+            Late::mk(Wants::at(0, need), true, 0, false, |s, ts| settle(outs, need, s, ts, |s, ts| call_at(outs, ts, f, moved(s.to, ns), ls)))
+        }
+
+        theorem late_call_is(D: Does(), outs: Ways(), us: Scope(), f: Routine, xs: Places(us, f.params), ls: Routes(outs, f.ways)): LateIs(D, outs, us, Goes(D, outs, us, Code::call(outs, us, f, xs, ls)), (late_call(outs, f, numbers(us, f.params)(xs), ls)).make) { |s, ts, e, d, x, a, was| settle_goes(D, outs, _, s, ts, _, d.vals, e, x, a, |s, ts, e, _, i| ends_goes(D, outs, ts, _, e, x, call_ends(D, outs, ts, f, _, ls, e, |r| r == x, read(f.params, d)(xs), moved_held(_, s.to, d.vals, e.vals, i, f.params)(_, |_, h| h, _, numbers_are(f.params, us, d)(xs)), was.witness, was.proof.fst, was.proof.snd))) }
+
+        // ## Operations
+        // The arm that an operation goes into.
+        fn arm_of(o: Op, k: Nat, xs: List<Want>) → Option<Nat> { one_of(Bool::or(changes(o), is_known(o)), None, Wants::one_arm(k, xs)) }
+
+        fn late_set(outs: Ways(), k: Nat, o: Op, ns: List<Nat>, rest: Late(outs)) → Late(outs) {
+            let need = Places::all_of(ns);
+            match arm_of(o, k, rest.wants) {
+                Some(j) => Late::mk(Wants::merge(Wants::at(j, need))(Wants::below(k, rest.wants)), rest.firm, rest.far, true, |s, ts| rest.make(State::later(s, waiting_op(k, o, ns)), ts)),
+                None => Late::mk(Wants::merge(Wants::at(0, need))(one_of(changes(o), Wants::all_in(0, Wants::below(k, rest.wants)), Wants::below(k, rest.wants))), Bool::or(changes(o), rest.firm), rest.far, rest.moves, |s, ts| settle(outs, need, s, ts, |s, ts| set_at(outs, ts, o, moved(s.to, ns), rest.make(State::found(s, ts.size), Table::push(ts, gives(o))))))
+            }
+        }
+
+        theorem late_set_is(D: Does(), outs: Ways(), us: Scope(), o: Op, xs: Places(us, takes(o)), then: Env(Table::push(us, gives(o))) → Left(outs) → Sort, rest: Late(outs), ih: LateIs(D, outs, Table::push(us, gives(o)), then, rest.make)): LateIs(D, outs, us, |d, x| Pair<Fine(o)(read(takes(o), d)(xs)), then(push(d, compute(o)(read(takes(o), d)(xs))), x)>, (late_set(outs, us.size, o, numbers(us, takes(o))(xs), rest)).make) {
+            let ns = numbers(us, takes(o))(xs);
+            let go: (a: Option<Nat>) → LateIs(D, outs, us, |d, x| Pair<Fine(o)(read(takes(o), d)(xs)), then(push(d, compute(o)(read(takes(o), d)(xs))), x)>, (match a {
+                Some(j) => Late::mk(Wants::merge(Wants::at(j, Places::all_of(ns)))(Wants::below(us.size, rest.wants)), rest.firm, rest.far, true, |s, ts| rest.make(State::later(s, waiting_op(us.size, o, ns)), ts)),
+                None => Late::mk(Wants::merge(Wants::at(0, Places::all_of(ns)))(one_of(changes(o), Wants::all_in(0, Wants::below(us.size, rest.wants)), Wants::below(us.size, rest.wants))), Bool::or(changes(o), rest.firm), rest.far, rest.moves, |s, ts| settle(outs, Places::all_of(ns), s, ts, |s, ts| set_at(outs, ts, o, moved(s.to, ns), rest.make(State::found(s, ts.size), Table::push(ts, gives(o))))))
+            }).make) = |a| match a {
+                Some(_) => |s, ts, e, d, x, a, was| {
+                    let v = read(takes(o), d)(xs);
+                    ih(_, ts, e, push(d, compute(o)(v)), x, held_waits(D, s, waiting_op(us.size, o, ns), us, d, (compute(o)(v), ()), e.vals, a, flip(env_size(d)), waiting_op_is(D, us, d, o, ns, v, numbers_are(takes(o), us, d)(xs), was.fst)), was.snd)
+                },
+                None => |s, ts, e, d, x, a, was| settle_goes(D, outs, _, s, ts, _, d.vals, e, x, a, |s, ts, e, a, i| {
+                    let v = read(takes(o), d)(xs);
+                    let e2 = push(e, compute(o)(v));
+                    ends_goes(D, outs, ts, _, e, x, set_ends(D, outs, ts, o, _, _, e, |r| r == x, v, moved_held(_, s.to, d.vals, e.vals, i, takes(o))(ns, |_, h| h, _, numbers_are(takes(o), us, d)(xs)), was.fst, goes_ends(D, outs, _, _, e2, x, ih(_, _, e2, push(d, compute(o)(v)), x, held_found(D, s, d.vals, e2.vals, held_later(D, s, d.vals, e.vals, e2.vals, grows_with(e, gives(o), _), a), ts.size, _, get_pushed(e, compute(o)(v))), was.snd))))
+                })
+            };
+            go(_)
+        }
+
+        // ## Tests
+        // What the arm wants at once is written at its start.
+        fn start_arm(outs: Ways(), a: Late(outs), s: State, ts: Scope()) → Code(outs, ts) { settle(outs, Wants::at_once(a.wants), s, ts, a.make) }
+
+        fn late_branch(outs: Ways(), c: Nat, yes, no: Late(outs)) → Late(outs) { Late::mk(Wants::merge(Wants::at(0, [c]))(Wants::merge(Wants::all_in(1, yes.wants))(Wants::all_in(2, no.wants))), Bool::or(yes.firm, no.firm), max(yes.far, no.far), Bool::or(yes.moves, no.moves), |s, ts| settle(outs, [c], s, ts, |s, ts| branch_at(outs, ts, number_in(s.to, c), start_arm(outs, yes, s, ts), start_arm(outs, no, s, ts)))) }
+
+        theorem start_arm_is(D: Does(), outs: Ways(), us: Scope(), old: Env(us) → Left(outs) → Sort, a: Late(outs), ih: LateIs(D, outs, us, old, a.make)): LateIs(D, outs, us, old, start_arm(outs, a)) { |s, ts, e, d, x, h, was| settle_goes(D, outs, _, s, ts, a.make, d.vals, e, x, h, |s, ts, e, h, _| ih(s, ts, e, d, x, h, was)) }
+
+        theorem late_branch_is(D: Does(), outs: Ways(), us: Scope(), c: Place(us, Ty::bit), oldyes, oldno: Env(us) → Left(outs) → Sort, yes, no: Late(outs), a: LateIs(D, outs, us, oldyes, yes.make), b: LateIs(D, outs, us, oldno, no.make)): LateIs(D, outs, us, |d, x| Taken(look(d, c), oldyes(d, x), oldno(d, x)), (late_branch(outs, c.n, yes, no)).make) {
+            |s, ts, e, d, x, h, was| settle_goes(D, outs, _, s, ts, _, d.vals, e, x, h, |s, ts, e, h, i| {
+                let go: (t: Bool) → Taken(t, oldyes(d, x), oldno(d, x)) → Taken(t, Ends(D, outs, ts, start_arm(outs, yes, s, ts))(e, |r| r == x), Ends(D, outs, ts, start_arm(outs, no, s, ts))(e, |r| r == x)) = |t| match t {
+                    true => |was| goes_ends(D, outs, ts, _, e, x, start_arm_is(D, outs, us, oldyes, yes, a)(s, ts, e, d, x, h, was)),
+                    false => |was| goes_ends(D, outs, ts, _, e, x, start_arm_is(D, outs, us, oldno, no, b)(s, ts, e, d, x, h, was))
+                };
+                ends_goes(D, outs, ts, _, e, x, branch_ends(D, outs, ts, _, _, _, e, |r| r == x, look(d, c), i.each(c.n, same_first(c.n), _, look_held(d, c)), go(_, was)))
+            })
+        }
+
+        // ## Blocks
+        // The first part of a block by itself, without what it doesn't use.
+        fn by_itself(us: Scope(), vs: List<Ty>, c: Code([vs], us)) → Thin([vs], (None, ())) { Loose::whole((study(true, [vs], us, c)).thin(first_lines(us))((None, ()))) }
+
+        fn one_arm_gets(us: Scope(), vs: List<Ty>, j: Nat, c: Option<Code([vs], us)>) → Option<Pair<Nat, Thin([vs], (None, ()))>> { if_one(|c: Code([vs], us)| (j, by_itself(us, vs, c)), c) }
+
+        // The arm that the first part of a block goes into, if one alone wants its values, and it
+        // does nothing but give them.
+        fn block_arm(outs: Ways(), us: Scope(), vs: List<Ty>, first: Code(Cons(vs, outs), us), stays: Bool, arm: Option<Nat>) → Option<Pair<Nat, Thin([vs], (None, ()))>> {
+            match arm {
+                None => None,
+                Some(j) => one_of(stays, None, one_arm_gets(us, vs, j, alone(Cons(vs, outs), us, first)([vs])((Some(In::here(Nil, vs)), none_over([vs], outs)))))
+            }
+        }
+
+        // It can wait: it gives its values whenever it is written.
+        fn CanWait(D: Does(), outs: Ways(), us: Scope(), vs: List<Ty>, old: Env(us) → Left(Cons(vs, outs)) → Sort, p: Pair<Nat, Thin([vs], (None, ()))>) → Sort { (d: Env(us)) → (z: Left(Cons(vs, outs))) → old(d, z) → Exists<Vals(vs)>(|v| Pair<z == Inl(v), (before: Table<Nat>) → before.size == d.vals.size → WaitingIs(D, waiting_block(us.size, vs, before, p.snd), push_vals(vs)(us, d, v).vals)>) }
+
+        theorem none_left(ps, outs: Ways()): (x: Left(outs)) → (y: Left(ps)) → SameWay(ps, outs)(none_over(ps, outs), x, y) → Empty {
+            match outs {
+                Nil => |x, _, _| x,
+                Cons(_, _) with (ih) => |x, y| match x {
+                    Inl(_) => |a| a,
+                    Inr(x) => ih(x, y)
+                }
+            }
+        }
+
+        theorem block_arm_is(D: Does(), outs: Ways(), us: Scope(), vs: List<Ty>, first: Code(Cons(vs, outs), us), stays: Bool, arm: Option<Nat>): Perhaps(CanWait(D, outs, us, vs, Goes(D, Cons(vs, outs), us, first)), block_arm(outs, us, vs, first, stays, arm)) {
+            match arm {
+                None => (),
+                Some(j) => {
+                    let k: LeftOver([vs], Cons(vs, outs)) = (Some(In::here(Nil, vs)), none_over([vs], outs));
+                    one_of_is(Perhaps(CanWait(D, outs, us, vs, Goes(D, Cons(vs, outs), us, first))), stays, None, _, (), if_one_is(_, _, _, |c, f, d, z, was| {
+                        let r = f(d, z, was);
+                        let go: (z: Or<Vals(vs), Left(outs)>) → SameWay([vs], Cons(vs, outs))(k, z, r.witness) → Exists<Vals(vs)>(|v| Pair<z == Inl(v), Inl(v) == r.witness>) = |z| match z {
+                            Inl(v) => |q| ⟨v, (Refl(), q)⟩,
+                            Inr(x) => |a| false_elim(none_left([vs], outs)(x, r.witness, a))
+                        };
+                        let v = go(z, r.proof.snd);
+                        let t = (study(true, [vs], us, c)).thin(first_lines(us))((None, ()));
+                        ⟨v.witness, (v.proof.fst, |before, size| waiting_block_is(D, us, d, vs, before, size, by_itself(us, vs, c), _, whole_is(D, [vs], us, _, (None, ()), t, (study_is(true, D, [vs], us, c)).thin(first_lines(us))((None, ()))), v.witness, (own_lines_right(us, d), carry(Goes(D, [vs], us, c)(d), r.witness, Inl(v.witness), flip(v.proof.snd), r.proof.fst))))⟩
+                    }, _, alone_follows(D, Cons(vs, outs), us, first)([vs], k)))
+                }
+            }
+        }
+
+        fn less_far(n: Nat) → Nat { sub(n, 1) }
+
+        fn block_as(outs: Ways(), us: Scope(), vs: List<Ty>, a: Late(Cons(vs, outs)), b: Late(outs), arm: Option<Pair<Nat, Thin([vs], (None, ()))>>) → Late(outs) {
+            let after = Wants::below(us.size, b.wants);
+            match arm {
+                Some(p) => Late::mk(Wants::merge(Wants::at(p.fst, p.snd.live))(after), b.firm, b.far, true, |s, ts| b.make(State::later(s, waiting_block(us.size, vs, s.to, p.snd)), ts)),
+                None => Late::mk(Wants::merge(Wants::side(0, a.wants))(one_of(a.firm, Wants::all_in(0, after), Wants::side(1, after))), Bool::or(a.firm, b.firm), max(less_far(a.far), b.far), Bool::or(a.moves, b.moves), |s, ts| Code::block(outs, ts, vs, a.make(s, ts), b.make(State::come_in(vs)(ts.size, s), Table::push_all(vs)(ts))))
+            }
+        }
+
+        fn late_block(outs: Ways(), us: Scope(), vs: List<Ty>, first: Code(Cons(vs, outs), us), a: Late(Cons(vs, outs)), b: Late(outs)) → Late(outs) { block_as(outs, us, vs, a, b, block_arm(outs, us, vs, first, Bool::or(a.firm, leb(2, a.far)), Wants::one_arm(us.size, b.wants))) }
+
+        theorem late_block_is(D: Does(), outs: Ways(), us: Scope(), vs: List<Ty>, first: Code(Cons(vs, outs), us), then: Env(Table::push_all(vs)(us)) → Left(outs) → Sort, a: Late(Cons(vs, outs)), b: Late(outs), ia: LateIs(D, Cons(vs, outs), us, Goes(D, Cons(vs, outs), us, first), a.make), ib: LateIs(D, outs, Table::push_all(vs)(us), then, b.make)): LateIs(D, outs, us, OldBlock(outs, us, vs, Goes(D, Cons(vs, outs), us, first), then), (late_block(outs, us, vs, first, a, b)).make) {
+            let go: (o: Option<Pair<Nat, Thin([vs], (None, ()))>>) → Perhaps(CanWait(D, outs, us, vs, Goes(D, Cons(vs, outs), us, first)), o) → LateIs(D, outs, us, OldBlock(outs, us, vs, Goes(D, Cons(vs, outs), us, first), then), (block_as(outs, us, vs, a, b, o)).make) = |o| match o {
+                Some(p) => |wait, s, ts, e, d, x, h, was| {
+                    let r = wait(d, was.witness, was.proof.fst);
+                    let v = r.witness;
+                    let next: then(push_vals(vs)(us, d, v), x) = carry(|z: Or<Vals(vs), Left(outs)>| After(z, |v| then(push_vals(vs)(us, d, v), x), x), was.witness, Inl(v), r.proof.fst, was.proof.snd);
+                    ib(_, ts, e, push_vals(vs)(us, d, v), x, held_waits(D, s, waiting_block(us.size, vs, s.to, p.snd), us, d, v, e.vals, h, flip(env_size(d)), r.proof.snd(s.to, h.size)), next)
+                },
+                None => |_, s, ts, e, d, x, h, was| {
+                    let one = ia(s, ts, e, d, was.witness, h, was.proof.fst);
+                    ⟨was.witness, (one, after_more(|v| then(push_vals(vs)(us, d, v), x), |v| Goes(D, outs, _, b.make(State::come_in(vs)(ts.size, s), Table::push_all(vs)(ts)))(push_vals(vs)(ts, e, v), x), x, |v, g| {
+                        let e2 = push_vals(vs)(ts, e, v);
+                        ib(_, _, e2, push_vals(vs)(us, d, v), x, held_come_in(D, e2.vals, vs)(ts.size, s, us, d, v, held_later(D, s, d.vals, e.vals, e2.vals, push_all_grows(vs)(ts, e, v), h), pushed_from(vs)(ts, e, v)), g)
+                    }, was.witness)(was.proof.snd))⟩
+                }
+            };
+            go(_, block_arm_is(D, outs, us, vs, first, _, _))
+        }
+
+        // ## Loops
+        // Nothing waits for a loop to begin: it would be done again in each round.
+        fn late_loop(outs: Ways(), k: Nat, vs: List<Ty>, ns: List<Nat>, body: Late(Cons(vs, outs))) → Late(outs) {
+            let need = Places::merge(Places::all_of(ns))(Wants::at_once(Wants::all_in(0, Wants::below(k, body.wants))));
+            Late::mk(Wants::at(0, need), body.firm, less_far(body.far), body.moves, |s, ts| settle(outs, need, s, ts, |s, ts| repeat_at(outs, ts, vs, moved(s.to, ns), body.make(State::come_in(vs)(ts.size, s), Table::push_all(vs)(ts)))))
+        }
+
+        theorem late_loop_is(D: Does(), outs: Ways(), us: Scope(), vs: List<Ty>, start: Places(us, vs), old: Env(Table::push_all(vs)(us)) → Left(Cons(vs, outs)) → Sort, body: Late(Cons(vs, outs)), ih: LateIs(D, Cons(vs, outs), Table::push_all(vs)(us), old, body.make)): LateIs(D, outs, us, |d, x| Rounds::<Vals(vs), Left(outs)>(OldRound(outs, us, vs, old, d), read(vs, d)(start), x), (late_loop(outs, us.size, vs, numbers(us, vs)(start), body)).make) {
+            |s, ts, e, d, x, h, was| settle_goes(D, outs, _, s, ts, _, d.vals, e, x, h, |s, ts, e, h, i| {
+                let v = read(vs, d)(start);
+                let c = body.make(State::come_in(vs)(ts.size, s), Table::push_all(vs)(ts));
+                let round = |t: Vals(vs), z: Or<Vals(vs), Left(outs)>| Goes(D, Cons(vs, outs), _, c)(push_vals(vs)(ts, e, t), z);
+                let new = rounds_same::<Vals(vs), Left(outs)>(OldRound(outs, us, vs, old, d), round, |t, z, g| {
+                    let e2 = push_vals(vs)(ts, e, t);
+                    ih(_, _, e2, push_vals(vs)(us, d, t), z, held_come_in(D, e2.vals, vs)(ts.size, s, us, d, t, held_later(D, s, d.vals, e.vals, e2.vals, push_all_grows(vs)(ts, e, t), h), pushed_from(vs)(ts, e, t)), g)
+                }, v, x, was);
+                ends_goes(D, outs, ts, _, e, x, with_places_ends(D, outs, ts, vs, _, _, e, |r| r == x, v, moved_held(_, s.to, d.vals, e.vals, i, vs)(numbers(us, vs)(start), subset_left(_, _), _, numbers_are(vs, us, d)(start)), |_, q| ⟨x, (carry(|t: Vals(vs)| Rounds::<Vals(vs), Left(outs)>(round, t, x), v, _, flip(q), new), Refl())⟩))
+            })
+        }
+
+        // ## A whole program
+        fn later(outs: Ways(), us: Scope(), c: Code(outs, us)) → Late(outs) {
+            match c {
+                jump(outs, us, vs, l, xs) => late_jump(outs, vs, l, numbers(us, vs)(xs)),
+                set(outs, us, o, xs, _) with (rest) => late_set(outs, us.size, o, numbers(us, takes(o))(xs), rest),
+                branch(outs, _, c, _, _) with (yes, no) => late_branch(outs, c.n, yes, no),
+                block(outs, us, vs, first, _) with (a, b) => late_block(outs, us, vs, first, a, b),
+                repeat(outs, us, vs, start, _) with (body) => late_loop(outs, us.size, vs, numbers(us, vs)(start), body),
+                call(outs, us, f, xs, ls) => late_call(outs, f, numbers(us, f.params)(xs), ls)
+            }
+        }
+
+        theorem later_is(D: Does(), outs: Ways(), us: Scope(), c: Code(outs, us)): LateIs(D, outs, us, Goes(D, outs, us, c), (later(outs, us, c)).make) {
+            match c {
+                jump(outs, us, vs, l, xs) => late_jump_is(D, outs, us, vs, l, xs),
+                set(outs, us, o, xs, rest) with (ih) => late_set_is(D, outs, us, o, xs, Goes(D, outs, _, rest), _, ih),
+                branch(outs, us, c, yes, no) with (a, b) => late_branch_is(D, outs, us, c, Goes(D, outs, us, yes), Goes(D, outs, us, no), _, _, a, b),
+                block(outs, us, vs, first, then) with (a, b) => late_block_is(D, outs, us, vs, first, Goes(D, outs, _, then), _, _, a, b),
+                repeat(outs, us, vs, start, body) with (a) => late_loop_is(D, outs, us, vs, start, Goes(D, Cons(vs, outs), _, body), _, a),
+                call(outs, us, f, xs, ls) => late_call_is(D, outs, us, f, xs, ls)
+            }
+        }
+
+        fn if_moves(outs: Ways(), us: Scope(), c: Code(outs, us), r: Late(outs)) → Code(outs, us) { one_of(r.moves, r.make(first_state(us.size), us), c) }
+
+        // The program `c`, where what only one arm uses is in that arm.
+        fn delayed(outs: Ways(), us: Scope(), c: Code(outs, us)) → Code(outs, us) { if_moves(outs, us, c, later(outs, us, c)) }
+
+        // If the old program leaves in some way, the new one leaves in the same way.
+        theorem delayed_goes(D: Does(), outs: Ways(), us: Scope(), c: Code(outs, us), d: Env(us), x: Left(outs), was: Goes(D, outs, us, c)(d, x)): Goes(D, outs, us, delayed(outs, us, c))(d, x) { one_of_is(|c: Code(outs, us)| Goes(D, outs, us, c)(d, x), (later(outs, us, c)).moves, _, _, later_is(D, outs, us, c)(first_state(us.size), us, d, d, x, first_held(D, us, d), was), was) }
+    }
+}

@@ -1,0 +1,141 @@
+// Values side by side, as `std::data::lanes` has them, in registers of 128 bits. A value may take several
+// registers, and an operation on it is one instruction for each. This file is ours.
+//
+// `docs/native/vectors-in-the-source.md` says what a compiler needs these for.
+import std::core::loop::{ chain, flip };
+import std::data::bitvec::bits;
+import std::data::lanes::core;
+import std::data::lanes::halves;
+import std::data::list::list;
+import std::data::list::total;
+import std::data::list::written;
+import std::num;
+import std::num::nat::{ mul };
+import std::tactic;
+import x86::Arith::Lanes;
+import x86::Arith::Packed;
+import x86::Arith::Shuffle;
+import x86::Base::Bits;
+import x86::Base::Prelude;
+import x86::Init::Basic;
+import x86::Std::BitVec;
+import x86::Std::List;
+import x86::Thread::Bytes;
+import x86::Thread::LaneBits;
+import x86::Thread::Limbs;
+import x86::Thread::Made;
+import x86::Thread::Pieces;
+import x86::Thread::Quads;
+import x86::Thread::Splice;
+import x86::Thread::Tree;
+import x86::Thread::VecRecipe;
+
+// The `p` lanes of the value from `from` on are in the register, the lowest first.
+fn InLanes({ n, w: Nat }, x: Lanes(n, Bits(w)), from, p: Nat, a: Bits(128)) → Sort { ∀ j: Nat, j < p → nth(x.items, from + j) == Some(Bits::lane(a, w, j)) }
+
+namespace InLanes({ n, w, from, p: Nat }) {
+    theorem same({ x: Lanes(n, Bits(w)) }, { a, b: Bits(128) }, e: b == a, h: InLanes(x, from, p, a)): InLanes(x, from, p, b) { eq_subst_r(λ a => InLanes(x, from, p, a), flip(e), h) }
+
+    // One register needs no other, so a value is held register by register.
+    theorem each(f: Bits(w) → Bits(w), { x: Lanes(n, Bits(w)) }, { a: Bits(128) }, h: InLanes(x, from, p, a), room: p <= 128 / w): InLanes(Lanes::each(f, x), from, p, Lanes::mapLanes(w, f, a)) {
+        λ j less => chain(nth_map_some(x.items, f, from + j, _, h(j, less)), cong_fn(λ v => Some(v), flip(Lanes::map(w, f, a, j, by omega))))
+    }
+
+    theorem both(f: Bits(w) → Bits(w) → Bits(w), { x, y: Lanes(n, Bits(w)) }, { a, b: Bits(128) }, h: InLanes(x, from, p, a), g: InLanes(y, from, p, b), room: p <= 128 / w): InLanes(Lanes::both(f, x, y), from, p, Lanes::zipLanes(w, f, a, b)) {
+        λ j less => chain(nth_pairwise(f, x.items, y.items, from + j, h(j, less), g(j, less)), cong_fn(λ v => Some(v), flip(Lanes::zip(w, f, a, b, j, by omega))))
+    }
+
+    // The same value everywhere.
+    theorem all(v: Bits(w), inside: from + p <= n, room: p <= 128 / w): InLanes(Lanes::all(n, v), from, p, Shuffle::replicate(128, v)) {
+        λ j less => chain(nth_replicate(v, n, from + j, by omega), cong_fn(λ v => Some(v), flip(Lanes::copies(128, v, j, by omega))))
+    }
+
+    theorem as_it_is({ x: Lanes(n, Bits(w)) }, { a: Bits(128) }, h: InLanes(x, from, p, a)): InLanes(Lanes::each(λ v => v, x), from, p, a) { λ j less => nth_map_some(x.items, λ v => v, from + j, _, h(j, less)) }
+
+    // Zero everywhere.
+    theorem zero(inside: from + p <= n): InLanes(std::data::lanes::core::Lanes::all(n, bv(0, w)), from, p, bv(0, 128)) {
+        λ j less => chain(nth_replicate(bv(0, w), n, from + j, by omega), cong_fn(λ v => Some(v), BitVec::ext_bit_at(w, _, _, λ b inside => chain(BitVec::bit_at_ofNat_zero(w, b), flip(chain(Lanes::lane_bit(bv(0, 128), w, j, b, inside), BitVec::bit_at_ofNat_zero(128, _)))))))
+    }
+
+    // Fewer lanes of the same register.
+    theorem fewer({ x: Lanes(n, Bits(w)) }, { a: Bits(128) }, k: Nat, h: InLanes(x, from, p, a), less: k <= p): InLanes(x, from, k, a) { λ j below => h(j, by omega) }
+
+    // The lanes from `k` on, once they were moved to the start of a register.
+    theorem moved({ x: Lanes(n, Bits(w)) }, { a, b: Bits(128) }, k, q: Nat, h: InLanes(x, from, p, a), inside: k + q <= p, down: ∀ j: Nat, j < q → Bits::lane(b, w, j) == Bits::lane(a, w, k + j)): InLanes(x, from + k, q, b) {
+        λ j less => chain(cong_fn(nth(x.items), by omega), chain(h(k + j, by omega), cong_fn(λ v => Some(v), flip(down(j, less)))))
+    }
+}
+
+namespace InLanes({ n, w: Nat }) {
+    // Adding up starts with the upper half on top of the lower one, whether they are in two registers or in one.
+    theorem halved(f: Bits(w) → Bits(w) → Bits(w), { x: Lanes(n + n, Bits(w)) }, { a, b: Bits(128) }, h: InLanes(x, 0, n, a), g: InLanes(x, n, n, b), room: n <= 128 / w): InLanes(Lanes::halved(f, x), 0, n, Lanes::zipLanes(w, f, a, b)) {
+        have low: InLanes(Lanes::lower(x), 0, n, a) := λ j less => chain(cong_fn(nth((Lanes::lower(x)).items), by omega), chain(Lanes::nth_lower(x, j, less), chain(cong_fn(nth(x.items), by omega), h(j, less))));
+        have high: InLanes(Lanes::upper(x), 0, n, b) := λ j less => chain(cong_fn(nth((Lanes::upper(x)).items), by omega), chain(Lanes::nth_upper(x, j), g(j, less)));
+        both(f, low, high, room)
+    }
+}
+
+namespace Bits {
+    theorem down_index(c, d, e, b: Nat, h: e == c + d): c + (d + b) == e + b { by omega }
+
+    // A shift by `k` lanes.
+    theorem lane_down(x: Bits(128), w, c, k, j: Nat, e: c == w * k): lane(x >> c, w, j) == lane(x, w, k + j) {
+        have place: w * (k + j) == c + w * j := chain(mul_add_distr(w, k, j), cong_fn(λ c => c + w * j, flip(e)));
+        BitVec::ext_bit_at(w, _, _, λ b less => chain(Lanes::lane_bit(x >> c, w, j, b, less), chain(shr_bit(x, c, _), chain(cong_fn(bit(x), down_index(c, w * j, _, b, place)), flip(Lanes::lane_bit(x, w, k + j, b, less))))))
+    }
+}
+
+// # Memory
+namespace Bytewise {
+    // `n` items of `k` bytes from `la` on.
+    fn items(m: Bytewise, k: Nat, la: Linear, n: Nat) → List<Bits(mul(8, k))> { list_of(n, λ i _ => word(m, mul(8, k), k, la + bv(mul(k, i), 64))) }
+
+    theorem len_items(m: Bytewise, k: Nat, la: Linear, n: Nat): len(items(m, k, la, n)) == n { len_list_of(n, _) }
+
+    theorem nth_items(m: Bytewise, k: Nat, la: Linear, n, i: Nat, less: i < n): nth(items(m, k, la, n), i) == Some(word(m, mul(8, k), k, la + bv(mul(k, i), 64))) { nth_list_of(n, _, i, less) }
+
+    // Neighbours in memory are read at once.
+    theorem loaded(m: Bytewise, k: Nat, la: Linear, count, i, n: Nat, there: i + n <= len(items(m, k, la, count)), from, p: Nat, inside: from + p <= n, room: mul(k, p) <= 16): InLanes(Lanes::load(items(m, k, la, count), i, n, there), from, p, word(m, 128, 16, la + bv(mul(k, i + from), 64))) {
+        have whole: i + n <= count := {
+            rw(flip(len_items(m, k, la, count)));
+            there
+        };
+        λ j less => {
+            have place: la + bv(mul(k, i + from), 64) + bv(mul(k, j), 64) == la + bv(mul(k, i + (from + j)), 64) := chain(Linear::plus_plus(la, mul(k, i + from), mul(k, j)), cong_fn(λ a => la + bv(a, 64), chain(flip(mul_add_distr(k, i + from, j)), cong_fn(mul(k), by omega))));
+            have small: Le(mul(k, Succ(j)), 16) := le_trans(_, _, _, mul_le_mono_l(k, Succ(j), p, less), room);
+            chain(Lanes::nth_load(items(m, k, la, count), i, n, there, from + j, by omega), chain(nth_items(m, k, la, count, i + (from + j), by omega), cong_fn(λ v => Some(v), chain(cong_fn(word(m, mul(8, k), k), flip(place)), flip(lane_there(m, 128, 16, la + bv(mul(k, i + from), 64), k, j, Refl(), small))))))
+        }
+    }
+}
+
+// # What the instructions leave
+namespace InLanes {
+    // A `PackedOp` of a register and another one, lane by lane: PADDD, PXOR and so on.
+    fn packed(w: Nat, op: PackedOp, x, y: Bits(128)) → Bits(128) { Made::by (Operands::applied(|_, _| Lanes::zipLanes(w, |a, b| PackedOp::apply(a, b, op)), 128, 128), (x, (x, (y, ())))) }
+
+    theorem packed_is(w: Nat, op: PackedOp, x, y: Bits(128)): packed(w, op, x, y) == Lanes::zipLanes(w, |a, b| PackedOp::apply(a, b, op), x, y) { Operands::applied_is(|_, _| Lanes::zipLanes(w, |a, b| PackedOp::apply(a, b, op)), x, x, y) }
+
+    fn dropped(count: Nat) → VecFn { |n, _, _| Lanes::mapLanes(Lanes::blockBits(n), |x| Direction::shift(x, 8 * Bits::toNat(bv(count, 8)), Direction::right)) }
+
+    // PSRLDQ by a constant.
+    fn down(count: Nat, old, x: Bits(128)) → Bits(128) { Made::by (Operands::applied(dropped(count), 128, 128), (old, (old, (x, ())))) }
+
+    theorem down_is(count: Nat, old, x: Bits(128)): down(count, old, x) == x >>(8 * Bits::toNat(bv(count, 8))) {
+        let shifted: Bits(128) → Bits(128) = λ x => x >>(8 * Bits::toNat(bv(count, 8)));
+        chain(Operands::applied_is(dropped(count), old, old, x), chain(flip(Lanes::only(Lanes::mapLanes(128, shifted, x))), chain(Lanes::map(128, shifted, x, 0, le_of_leb(1, 1, Refl())), cong_fn(shifted, Lanes::only(x)))))
+    }
+
+    // PXOR of a register with itself.
+    theorem cleared(x: Bits(128)): packed(64, PackedOp::pxor, x, x) == bv(0, 128) { chain(Quad::xored_is(x, x), BitVec::xor_self(128, x)) }
+
+    // And once more within one register: a copy of it, moved down by half of the lanes, is added to it.
+    theorem halved_down({ n: Nat }, w: Nat, op: PackedOp, count: Nat, { x: Lanes(n + n, Bits(w)) }, { old, a: Bits(128) }, h: InLanes(x, 0, n + n, a), half: 8 * Bits::toNat(bv(count, 8)) == w * n, room: n <= 128 / w): InLanes(Lanes::halved(λ a b => PackedOp::apply(a, b, op), x), 0, n, packed(w, op, a, down(count, old, a))) {
+        let f: Bits(w) → Bits(w) → Bits(w) = λ a b => PackedOp::apply(a, b, op);
+        let c := 8 * Bits::toNat(bv(count, 8));
+        have high: InLanes(x, 0 + n, n, a >> c) := moved(n, n, h, by omega, λ j _ => Bits::lane_down(a, w, c, n, j, half));
+        have there: InLanes(x, n, n, a >> c) := eq_subst_r(λ q => InLanes(x, q, n, a >> c), (by omega: n = 0 + n), high);
+        have low: InLanes(x, 0, n, a) := fewer(n, h, by omega);
+        have made: packed(w, op, a, down(count, old, a)) == Lanes::zipLanes(w, f, a, a >> c) := chain(packed_is(w, op, a, down(count, old, a)), cong_fn(Lanes::zipLanes(w, f, a), down_is(count, old, a)));
+        same(made, halved(f, low, there, room))
+    }
+}

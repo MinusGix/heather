@@ -1,0 +1,370 @@
+// `sum` over 32-bit words, from the loop that somebody writes to its bytes: eight words in a round, in two
+// registers of 128 bits. The code is what a compiler could make of the loop with lanes. This file is ours.
+//
+// It is the trial for `docs/native/vectors-in-the-source.md`.
+import std::algebra::algebra;
+import std::core::bool::{ impossible_tf };
+import std::core::loop::{ chain, flip };
+import std::data::lanes::core;
+import std::data::lanes::fold;
+import std::data::lanes::halves;
+import std::data::lanes::word;
+import std::data::list::words::{ at };
+import std::num;
+import std::num::nat::{ mul, sub };
+import std::tactic;
+import std::word;
+import x86::Arith::Lanes;
+import x86::Arith::Packed;
+import x86::Arith::Shuffle;
+import x86::Base::Bits;
+import x86::Base::Size;
+import x86::Config::Feature;
+import x86::Init::Basic;
+import x86::State::Regs;
+import x86::Std::BitVec;
+import x86::Std::List;
+import x86::Syntax::General;
+import x86::Syntax::Instr;
+import x86::Syntax::Operand;
+import x86::Syntax::Simd;
+import x86::Thread::Act;
+import x86::Thread::Asm;
+import x86::Thread::Calls;
+import x86::Thread::Compare;
+import x86::Thread::Count;
+import x86::Thread::Encoded;
+import x86::Thread::Ends::{ Views };
+import x86::Thread::ItemCount;
+import x86::Thread::LaneBits;
+import x86::Thread::LaneRegs;
+import x86::Thread::Limbs;
+import x86::Thread::Made;
+import x86::Thread::Path;
+import x86::Thread::Placed;
+import x86::Thread::Program;
+import x86::Thread::Ranges;
+import x86::Thread::Rules;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Tree;
+import x86::Thread::VecRecipe;
+import x86::Thread::Vecs;
+import x86::Thread::View;
+import x86::Thread::View::{ View };
+
+namespace Asm {
+    // `[base + 4 * index + d]`
+    fn fourTimes(base, index: Gpr, d: Nat) → Address { Address(seg = Seg::ds, origin = AddrOrigin::regs(Some(base), Some(Index(reg = index, scale = Scale::x4))), disp = bv(d, 64), addressSize = Size16Up::b64) }
+
+    fn lea(dst: Gpr, a: Address) → Instr { Instr::move(Move::lea(Size16Up::b64, dst, a)) }
+
+    fn movd(dst: Gpr, src: Xmm) → Instr { Instr::simdMove(SimdMove::movToInt(Encoding::legacy, Size16Up::b32, GprMem::reg(dst), Xmm::reg(src))) }
+
+    fn psrldq(dst: Xmm, count: Nat) → Instr { Instr::simdShuffle(SimdShuffle::shiftBytes(Direction::right, Shifted::legacy(Xmm::reg(dst)), bv(count, 8))) }
+}
+
+// # The loops
+namespace SumLanes {
+    fn sum(xs: List<u32>) → u32 {
+        let mut total: u32 := 0;
+        for x in xs {
+            total := total + x;
+        }
+        total
+    }
+
+    theorem some: 0 < 8 { by omega }
+
+    fn in_lanes(xs: List<u32>, fits: len(xs) < pow(2, 64)) → u32 { Lanes::each_by(8, some, λ total x => total + x, 0, λ x => x, xs, 0, fits) }
+
+    // By the theorem of the library. The reader would find it.
+    theorem sum_in_lanes(xs: List<u32>, fits: len(xs) < pow(2, 64)): sum(xs) = in_lanes(xs, fits) := Loop::each_in_lanes(8, some, xs, 0, fits);
+}
+
+// # The code
+namespace SumLanes {
+    // RDI is the array, RSI how many words it has. RCX counts, and XMM0 and XMM1 hold the eight totals.
+    fn code → Code {
+        [
+            asm([0x31, 0xC9], Asm::alu(AluOp::xor, Size::b32, Gpr::rcx, Gpr::rcx)),
+            asm([0x66, 0x0F, 0xEF, 0xC0], Asm::simd(PackedOp::pxor, Size::b64, Xmm::x0, Xmm::x0)),
+            asm([0x66, 0x0F, 0xEF, 0xC9], Asm::simd(PackedOp::pxor, Size::b64, Xmm::x1, Xmm::x1)),
+            // 10: eight in a round, as long as there are eight more.
+            asm([0x48, 0x8D, 0x41, 0x08], Asm::lea(Gpr::rax, Asm::after(Gpr::rcx, 8))),
+            asm([0x48, 0x39, 0xC6], Asm::cmp(Size::b64, Gpr::rsi, Gpr::rax)),
+            asm([0x72, 0x18], Asm::jcc(Cond::below, bv(24, 64))),
+            asm([0xF3, 0x0F, 0x6F, 0x14, 0x8F], Asm::movdqu(Xmm::x2, Asm::fourTimes(Gpr::rdi, Gpr::rcx, 0))),
+            asm([0x66, 0x0F, 0xFE, 0xC2], Asm::simd(PackedOp::padd, Size::b32, Xmm::x0, Xmm::x2)),
+            asm([0xF3, 0x0F, 0x6F, 0x54, 0x8F, 0x10], Asm::movdqu(Xmm::x2, Asm::fourTimes(Gpr::rdi, Gpr::rcx, 16))),
+            asm([0x66, 0x0F, 0xFE, 0xCA], Asm::simd(PackedOp::padd, Size::b32, Xmm::x1, Xmm::x2)),
+            asm([0x48, 0x89, 0xC1], Asm::mov(Size::b64, Gpr::rcx, Gpr::rax)),
+            asm([0xEB, 0xDF], Asm::jmp(Asm::back(33))),
+            // 43: the eight totals become four, two and one.
+            asm([0x66, 0x0F, 0xFE, 0xC1], Asm::simd(PackedOp::padd, Size::b32, Xmm::x0, Xmm::x1)),
+            asm([0x66, 0x0F, 0x6F, 0xC8], Asm::movdqa(Xmm::x1, Xmm::x0)),
+            asm([0x66, 0x0F, 0x73, 0xD9, 0x08], Asm::psrldq(Xmm::x1, 8)),
+            asm([0x66, 0x0F, 0xFE, 0xC1], Asm::simd(PackedOp::padd, Size::b32, Xmm::x0, Xmm::x1)),
+            asm([0x66, 0x0F, 0x6F, 0xC8], Asm::movdqa(Xmm::x1, Xmm::x0)),
+            asm([0x66, 0x0F, 0x73, 0xD9, 0x04], Asm::psrldq(Xmm::x1, 4)),
+            asm([0x66, 0x0F, 0xFE, 0xC1], Asm::simd(PackedOp::padd, Size::b32, Xmm::x0, Xmm::x1)),
+            asm([0x66, 0x0F, 0x7E, 0xC0], Asm::movd(Gpr::rax, Xmm::x0)),
+            // 77: the others, one by one.
+            asm([0x48, 0x39, 0xF1], Asm::cmp(Size::b64, Gpr::rcx, Gpr::rsi)),
+            asm([0x74, 0x08], Asm::jcc(Cond::equal, bv(8, 64))),
+            asm([0x03, 0x04, 0x8F], Asm::aluLoad(AluOp::add, Size::b32, Gpr::rax, Asm::fourTimes(Gpr::rdi, Gpr::rcx, 0))),
+            asm([0x48, 0xFF, 0xC1], Asm::inc(Size::b64, Gpr::rcx)),
+            asm([0xEB, 0xF3], Asm::jmp(Asm::back(13))),
+            // 90
+            asm([0xC3], Asm::ret)
+        ]
+    }
+
+    fn features → List<Feature> { [Feature::sse2] }
+
+    theorem right: Code::RightWith(features, code) { Code::encoded(features, code, Refl()) }
+
+    // ## What it may assume and what it owes
+    fn count(v: View) → Nat { Bits::toNat(v.gpr.rsi) }
+
+    fn words(v: View) → List<u32> { Bytewise::items(v.mem, 4, v.gpr.rdi, count(v)) }
+
+    theorem len_words(v: View): len(words(v)) == count(v) { Bytewise::len_items(v.mem, 4, v.gpr.rdi, count(v)) }
+
+    theorem fits(v: View): len(words(v)) < pow(2, 64) {
+        have small: count(v) < pow(2, 64) := BitVec::toNat_lt_pow(v.gpr.rsi);
+        rw(len_words(v));
+        small
+    }
+
+    record Given(own: Rights, v: View) {
+        call: Called(own, v),
+        reads: Rights::Reads(own, Range::mk(v.gpr.rdi, 4 * count(v))),
+        whole: 4 * count(v) < pow(2, 64)
+    }
+
+    record Done(v, w: View) {
+        returned: HasReturned(v, w),
+        result: w.gpr.rax == Bits::zext(64, sum(words(v))),
+        memory: w.mem == v.mem
+    }
+
+    // ## The loops for these words
+    fn none → Lanes(8, u32) { std::data::lanes::core::Lanes::all(8, 0) }
+
+    // The loop with eight in a round, from a state on.
+    fn rounds(v: View, x: Lanes(8, u32), i: u64) → Sigma(|_: Lanes(8, u32)| u64) { Loop::run(Lanes::count_gathered::loop(8, 8, len(words(v)), some, fits(v), λ total x => total + x, λ x => x, λ i there => Lanes::each(λ x => x, Lanes::load(words(v), i, 8, there))), (x, i)) }
+
+    // The loop after it.
+    fn others(v: View, i: u64, total: u32) → u32 { (Loop::run(Lanes::count_gathered::loop2(len(words(v)), fits(v), λ total x => total + x, λ i h => at(words(v), i, h)), (i, total))).snd }
+
+    fn together(x: Lanes(8, u32)) → u32 { 0 + Lanes::together(λ total x => total + x, 0, x) }
+
+    theorem in_lanes_is(v: View): in_lanes(words(v), fits(v)) == others(v, (rounds(v, none, 0)).snd, together((rounds(v, none, 0)).fst)) { Refl() }
+
+    fn eight(v: View, i: u64, there: i.toNat() + 8 <= len(words(v))) → Lanes(8, u32) { Lanes::each(λ x => x, Lanes::load(words(v), i.toNat(), 8, there)) }
+
+    theorem round_on(v: View, x: Lanes(8, u32), i: u64, there: i.toNat() + 8 <= len(words(v))): rounds(v, x, i) == rounds(v, Lanes::both(λ total x => total + x, x, eight(v, i, there)), i + bv(8, 64)) { Lanes::next_round(x, i, there) }
+
+    theorem rounds_end(v: View, x: Lanes(8, u32), i: u64, no: ¬(i.toNat() + 8 <= len(words(v)))): rounds(v, x, i) == (x, i) { Lanes::no_round(x, i, no) }
+
+    theorem other_on(v: View, i: u64, total: u32, there: i.toNat() < len(words(v))): others(v, i, total) == others(v, i + 1, total + at(words(v), i.toNat(), there)) { cong_fn(λ s => s.snd, Lanes::next_one(i, total, there)) }
+
+    theorem others_end(v: View, i: u64, total: u32, no: ¬(i.toNat() < len(words(v)))): others(v, i, total) == total { cong_fn(λ s => s.snd, Lanes::no_more(i, total, no)) }
+
+    // ## What the processor has in between
+    record Mess {
+        rax: Bits(64),
+        rcx: Bits(64),
+        low0: Bits(128),
+        low1: Bits(128),
+        y2: Ymm,
+        flags: Flags
+    }
+
+    // The upper halves of the registers stay as they are.
+    fn over(y: Ymm, low: Bits(128)) → Ymm { Ymm::halves(low, Ymm::high(y)) }
+
+    fn standing(v: View, base: Linear, k: Nat, s: Mess) → View {
+        v with {
+            gpr = v.gpr with { rax = s.rax, rcx = s.rcx },
+            vec = v.vec with { y0 = over(v.vec.y0, s.low0), y1 = over(v.vec.y1, s.low1), y2 = s.y2 },
+            flags = s.flags,
+            rip = base + bv(k, 64)
+        }
+    }
+
+    // The eight totals are in XMM0 and XMM1.
+    record Totals(x: Lanes(8, u32), a, b: Bits(128)) {
+        low: InLanes(x, 0, 4, a),
+        high: InLanes(x, 4, 4, b)
+    }
+
+    // After some rounds. What is left of the loop gives the same as the whole one.
+    record Rounds(v: View, base: Linear, k: Nat, w: View) {
+        x: Lanes(8, u32),
+        s: Mess,
+        left: Bits::toNat(s.rcx) + k == count(v),
+        same: rounds(v, x, s.rcx) == rounds(v, none, 0),
+        held: Totals(x, s.low0, s.low1),
+        at: w == standing(v, base, 10, s)
+    }
+
+    record Summed(v: View, base: Linear, w: View) {
+        x: Lanes(8, u32),
+        s: Mess,
+        inside: Bits::toNat(s.rcx) <= count(v),
+        same: rounds(v, none, 0) == (x, s.rcx),
+        held: Totals(x, s.low0, s.low1),
+        at: w == standing(v, base, 43, s)
+    }
+
+    // The total is in EAX, and `k` words are left.
+    record Others(v: View, base: Linear, k: Nat, w: View) {
+        total: u32,
+        s: Mess,
+        left: Bits::toNat(s.rcx) + k == count(v),
+        same: others(v, s.rcx, total) == in_lanes(words(v), fits(v)),
+        held: s.rax == Bits::zext(64, total),
+        at: w == standing(v, base, 77, s)
+    }
+
+    // ## Places
+    theorem times4(x: Bits(64)): (x << 2) == bv(4, 64) * x { by bv_decide }
+
+    // The address of word `i`, as the instruction computes it.
+    theorem place(p: Linear, i: Bits(64)): p + Act::scaled(i, Scale::x4) == p + bv(4 * Bits::toNat(i), 64) {
+        have four: bv(4, 64) * i == bv(4 * Bits::toNat(i), 64) := chain(cong_fn(λ x => bv(4, 64) * x, flip(BitVec::ofNat_toNat(i))), flip(BitVec::ofNat_mul(64, 4, Bits::toNat(i))));
+        cong_fn(λ x => p + x, chain(times4(i), four))
+    }
+
+    theorem reading({ own: Rights }, v: View, g: Given(own, v), p: Linear, d, n: Nat, e: p == v.gpr.rdi + bv(d, 64), inside: d + n <= 4 * count(v)): Rights::Reads(own, Range::mk(p, n)) {
+        eq_subst_r(λ p => Rights::Reads(own, Range::mk(p, n)), flip(e), λ a there => g.reads(a, Range::part(v.gpr.rdi, 4 * count(v), d, n, inside, a, there)))
+    }
+
+    theorem not_below(a, b: Nat, h: blt(a, b) == false): b <= a { le_of_not_lt(a, b, λ less => impossible_tf(chain(flip(leb_true(_, _, less)), h))) }
+
+    // ## From the start to the loop
+    theorem begins({ own: Rights }, { base: Linear }, p: Program(Rights::using(own, features), base, code), v: View, start: v.rip == base): Eventually(Rights::using(own, features), Rounds(v, base, count(v)), v) {
+        have clear: Bits::zext(64, Bits::zext(32, v.gpr.rcx) ⊕ Bits::zext(32, v.gpr.rcx)) == bv(0, 64) := Bits::cleared(v.gpr.rcx);
+        have low: InLanes(none, 0, 4, InLanes::packed(64, PackedOp::pxor, Ymm::low(v.vec.y0), Ymm::low(v.vec.y0))) := InLanes::same(InLanes::cleared(_), InLanes::zero(by omega));
+        have high: InLanes(none, 4, 4, InLanes::packed(64, PackedOp::pxor, Ymm::low(v.vec.y1), Ymm::low(v.vec.y1))) := InLanes::same(InLanes::cleared(_), InLanes::zero(by omega));
+        have all: Bits::toNat(Bits::zext(64, Bits::zext(32, v.gpr.rcx) ⊕ Bits::zext(32, v.gpr.rcx))) + count(v) == count(v) := chain(cong_fn(λ x => Bits::toNat(x) + count(v), clear), Lanes::from_zero(count(v)));
+        Program::run(own := Rights::using(own, features), base := base, lines := code, p, [10], Rounds(v, base, count(v)), 0, v, chain(start, flip(Linear::plus_zero(base))), |us| Rounds(x = none, s = _, left = all, same = cong_fn(rounds(v, none), clear), held = Totals(low = low, high = high), at = Refl()))
+    }
+
+    // ## One round of eight
+    theorem loaded(v: View, i: Bits(64), there: Bits::toNat(i) + 8 <= len(words(v)), a: Linear, from, d: Nat, inside: from + 4 <= 8, far: d = 4 * (Bits::toNat(i) + from), e: a == v.gpr.rdi + bv(d, 64)): InLanes(eight(v, i, there), from, 4, Bytewise::word(v.mem, 128, 16, a)) {
+        InLanes::same(cong_fn(Bytewise::word(v.mem, 128, 16), chain(e, cong_fn(λ d => v.gpr.rdi + bv(d, 64), far))), InLanes::as_it_is(Bytewise::loaded(v.mem, 4, v.gpr.rdi, count(v), Bits::toNat(i), 8, there, from, 4, inside, le_of_leb(16, 16, Refl()))))
+    }
+
+    // The first address of a round is `d` bytes from the start, and so on.
+    theorem at_half(v: View, i: Bits(64), from: Nat): v.gpr.rdi + Act::scaled(i, Scale::x4) + bv(4 * from, 64) == v.gpr.rdi + bv(4 * (Bits::toNat(i) + from), 64) {
+        chain(cong_fn(λ a => a + bv(4 * from, 64), place(v.gpr.rdi, i)), chain(Linear::plus_plus(v.gpr.rdi, 4 * Bits::toNat(i), 4 * from), cong_fn(λ d => v.gpr.rdi + bv(d, 64), by omega)))
+    }
+
+    theorem round({ own: Rights }, { base: Linear }, p: Program(Rights::using(own, features), base, code), v: View, g: Given(own, v), k: Nat, w: View, h: Rounds(v, base, k, w)): Eventually(Rights::using(own, features), Eventually::Around(Rounds(v, base), Summed(v, base), k), standing(v, base, 10, h.s)) {
+        let s := h.s;
+        let i := Bits::toNat(s.rcx);
+        let next := s.rcx + bv(8, 64);
+        have left: i + k == count(v) := h.left;
+        have within: i <= count(v) := by omega;
+        have up: Bits::toNat(next) == i + 8 := word_on(s.rcx, 8, count(v), within, by omega, g.whole);
+        have all: len(words(v)) == count(v) := len_words(v);
+        let first := v.gpr.rdi + Act::scaled(s.rcx, Scale::x4);
+        let second := first + bv(16, 64);
+        have first_is: first == v.gpr.rdi + bv(4 * (i + 0), 64) := chain(place(v.gpr.rdi, s.rcx), cong_fn(λ d => v.gpr.rdi + bv(d, 64), by omega));
+        have second_is: second == v.gpr.rdi + bv(4 * (i + 4), 64) := at_half(v, s.rcx, 4);
+        Program::run(own := Rights::using(own, features), base := base, lines := code, p, [10, 43], Eventually::Around(Rounds(v, base), Summed(v, base), k), 10, standing(v, base, 10, s), Refl(), |us| (|above| {
+            have past: count(v) < Bits::toNat(next) := le_of_leb(_, _, chain(flip(Compare::below64(v.gpr.rsi, next)), above));
+            have no: ¬(i + 8 <= len(words(v))) := λ there => by omega;
+            Eventually::Around::left(Summed(x = h.x, s = Mess(rax = next, rcx = s.rcx, low0 = s.low0, low1 = s.low1, y2 = s.y2, flags = _), inside = within, same = chain(flip(h.same), rounds_end(v, h.x, s.rcx, no)), held = h.held, at = Refl()))
+        }, |more| {
+            have room: Bits::toNat(next) <= count(v) := not_below(_, _, chain(flip(Compare::below64(v.gpr.rsi, next)), more));
+            have there: i + 8 <= len(words(v)) := by omega;
+            have fewer: sub(k, 8) < k := by omega;
+            have rest: Bits::toNat(next) + sub(k, 8) == count(v) := by omega;
+            (Rights::reading(first, 16, reading(v, g, first, _, 16, first_is, by omega)), (Rights::reading(second, 16, reading(v, g, second, _, 16, second_is, by omega)),
+                Eventually::Around::turned(sub(k, 8), fewer, Rounds(x = _, s = _, left = rest, same = chain(flip(round_on(v, h.x, s.rcx, there)), h.same), held = Totals(
+                    low = InLanes::same(InLanes::packed_is(32, PackedOp::padd, s.low0, _), InLanes::both(λ total x => total + x, h.held.low, loaded(v, s.rcx, there, first, 0, _, by omega, Refl(), first_is), le_of_leb(4, 4, Refl()))),
+                    high = InLanes::same(InLanes::packed_is(32, PackedOp::padd, s.low1, _), InLanes::both(λ total x => total + x, h.held.high, loaded(v, s.rcx, there, second, 4, _, by omega, Refl(), second_is), le_of_leb(4, 4, Refl())))
+                ), at = Refl()))))
+        }))
+    }
+
+    // ## The eight totals become one
+    // Half of the lanes and half of them again, and the total stays the same.
+    fn plus(a, b: Bits(32)) → Bits(32) { PackedOp::apply(a, b, PackedOp::padd) }
+
+    // Eight totals become four, two and one.
+    fn last(x: Lanes(8, u32)) → Lanes(1, u32) { Lanes::halved(n := 1, plus, Lanes::halved(n := 2, plus, Lanes::halved(n := 4, plus, x))) }
+
+    theorem together_is(x: Lanes(8, u32), a: Bits(128), h: InLanes(last(x), 0, 1, a)): together(x) == Bits::lane(a, 32, 0) {
+        let laws: CommMonoid<u32>(λ total x => total + x) = BitVec::add_monoid(n := 32);
+        let one := Lanes::halved(n := 4, plus, x);
+        let two := Lanes::halved(n := 2, plus, one);
+        have halves: Lanes::together(λ total x => total + x, 0, x) == Bits::lane(a, 32, 0) :=
+            chain(flip(Lanes::together_halved(n := 4, laws, x)), chain(flip(Lanes::together_halved(n := 2, laws, one)), chain(flip(Lanes::together_halved(n := 1, laws, two)), Lanes::together_one(laws, _, _, h(0, le_of_leb(1, 1, Refl()))))));
+        chain(BitVec::zero_add(_), halves)
+    }
+
+    theorem adds_up({ own: Rights }, { base: Linear }, p: Program(Rights::using(own, features), base, code), v, w: View, h: Summed(v, base, w)): Eventually(Rights::using(own, features), Others(v, base, sub(count(v), Bits::toNat(h.s.rcx))), standing(v, base, 43, h.s)) {
+        let s := h.s;
+        let a := InLanes::packed(32, PackedOp::padd, s.low0, s.low1);
+        let b := InLanes::packed(32, PackedOp::padd, a, InLanes::down(8, a, a));
+        let c := InLanes::packed(32, PackedOp::padd, b, InLanes::down(4, b, b));
+        have four: InLanes(Lanes::halved(n := 4, plus, h.x), 0, 4, a) := InLanes::same(InLanes::packed_is(32, PackedOp::padd, s.low0, s.low1), InLanes::halved(n := 4, plus, h.held.low, h.held.high, le_of_leb(4, 4, Refl())));
+        have two: InLanes(Lanes::halved(n := 2, plus, Lanes::halved(n := 4, plus, h.x)), 0, 2, b) := InLanes::halved_down(n := 2, 32, PackedOp::padd, 8, four, Refl(), le_of_leb(2, 4, Refl()));
+        have one: InLanes(last(h.x), 0, 1, c) := InLanes::halved_down(n := 1, 32, PackedOp::padd, 4, two, Refl(), le_of_leb(1, 4, Refl()));
+        have left: Bits::toNat(s.rcx) + sub(count(v), Bits::toNat(s.rcx)) == count(v) := {
+            have inside: Bits::toNat(s.rcx) <= count(v) := h.inside;
+            by omega
+        };
+        have same: others(v, s.rcx, together(h.x)) == in_lanes(words(v), fits(v)) := cong_fn(λ w => others(v, w.snd, together(w.fst)), flip(h.same));
+        Program::run(own := Rights::using(own, features), base := base, lines := code, p, [77], Others(v, base, sub(count(v), Bits::toNat(s.rcx))), 43, standing(v, base, 43, s), Refl(), |us| Others(total = together(h.x), s = Mess(rax = _, rcx = s.rcx, low0 = c, low1 = _, y2 = s.y2, flags = _), left = left, same = same, held = cong_fn(Bits::zext(64), flip(together_is(h.x, c, one))), at = Refl()))
+    }
+
+    // ## The words that are left, one by one
+    theorem word_at(v: View, i: Nat, there: i < len(words(v))): at(words(v), i, there) == Bytewise::word(v.mem, 32, 4, v.gpr.rdi + bv(4 * i, 64)) {
+        have inside: i < count(v) := {
+            rw(flip(len_words(v)));
+            there
+        };
+        Option::some_inj(_, _, chain(flip(at_nth(words(v), i, there)), Bytewise::nth_items(v.mem, 4, v.gpr.rdi, count(v), i, inside)))
+    }
+
+    theorem low_again(a: Bits(64), t: u32, h: a == Bits::zext(64, t)): Bits::zext(32, a) == t { chain(cong_fn(λ a => Bits::zext(32, a), h), Bits::low32(t)) }
+
+    theorem other({ own: Rights }, { base: Linear }, p: Program(Rights::using(own, features), base, code), v: View, g: Given(own, v), k: Nat, w: View, h: Others(v, base, k, w)): Eventually(Rights::using(own, features), Eventually::Around(Others(v, base), Done(v), k), standing(v, base, 77, h.s)) {
+        let s := h.s;
+        let i := Bits::toNat(s.rcx);
+        have left: i + k == count(v) := h.left;
+        have all: len(words(v)) == count(v) := len_words(v);
+        let here := v.gpr.rdi + Act::scaled(s.rcx, Scale::x4);
+        have here_is: here == v.gpr.rdi + bv(4 * i, 64) := place(v.gpr.rdi, s.rcx);
+        Program::run(own := Rights::using(own, features), base := base, lines := code, p, [77], Eventually::Around(Others(v, base), Done(v), k), 77, standing(v, base, 77, s), Refl(), |us| (|end| {
+            have same: i == count(v) := cong_fn(Bits::toNat, Compare::equal(s.rcx, v.gpr.rsi, end));
+            have no: ¬(i < len(words(v))) := λ there => by omega;
+            have total: h.total == sum(words(v)) := chain(flip(others_end(v, s.rcx, h.total, no)), chain(h.same, flip(sum_in_lanes(words(v), fits(v)))));
+            (Rights::reading(v.gpr.rsp, 8, g.call.readable), (g.call.lands, Eventually::Around::left(Done(returned = HasReturned(rip = Refl(), rsp = Refl(), saved = Refl(), kept = Refl()), result = chain(h.held, cong_fn(Bits::zext(64), total)), memory = Refl()))))
+        }, |more| {
+            have apart: ¬(i = count(v)) := λ e => Compare::unequal(s.rcx, v.gpr.rsi, more, BitVec::toNat_inj(s.rcx, v.gpr.rsi, e));
+            have inside: i < count(v) := by omega;
+            have there: i < len(words(v)) := by omega;
+            have fewer: sub(k, 1) < k := by omega;
+            have up: Bits::toNat(s.rcx + bv(1, 64)) == i + 1 := word_on(s.rcx, 1, count(v), le_of_lt(_, _, inside), by omega, g.whole);
+            have rest: Bits::toNat(s.rcx + bv(1, 64)) + sub(k, 1) == count(v) := by omega;
+            have now: Bits::zext(32, s.rax) + Bytewise::word(v.mem, 32, 4, here) == h.total + at(words(v), i, there) := binary(λ a b => a + b, _, _, _, _, low_again(s.rax, h.total, h.held), flip(chain(word_at(v, i, there), cong_fn(Bytewise::word(v.mem, 32, 4), flip(here_is)))));
+            (Rights::reading(here, 4, reading(v, g, here, _, 4, here_is, by omega)),
+                Eventually::Around::turned(sub(k, 1), fewer, Others(total = h.total + at(words(v), i, there), s = _, left = rest, same = chain(flip(other_on(v, s.rcx, h.total, there)), h.same), held = cong_fn(Bits::zext(64), now), at = Refl())))
+        }))
+    }
+
+    // # From its first byte, it returns, and with the sum that the plain loop gives
+    theorem works({ own: Rights }, { base: Linear }, p: Program(Rights::using(own, features), base, code), v: View, g: Given(own, v), start: v.rip == base): Eventually(Rights::using(own, features), Done(v), v) {
+        let mine := Rights::using(own, features);
+        let summed: ∀ w: View, Rounds(v, base, count(v), w) → Eventually(mine, Summed(v, base), w) = λ w h => Eventually::loop(own := mine, Rounds(v, base), Q := Summed(v, base), |k, w, h| Eventually::along(own := mine, Q := Eventually::Around(Rounds(v, base), Summed(v, base), k), flip(h.at), round(p, v, g, k, w, h)), count(v), w, h);
+        let others_done: ∀ k: Nat, ∀ w: View, Others(v, base, k, w) → Eventually(mine, Done(v), w) = λ k w h => Eventually::loop(own := mine, Others(v, base), Q := Done(v), |k, w, h| Eventually::along(own := mine, Q := Eventually::Around(Others(v, base), Done(v), k), flip(h.at), other(p, v, g, k, w, h)), k, w, h);
+        let rest: ∀ w: View, Summed(v, base, w) → Eventually(mine, Done(v), w) = λ w h => Eventually::along(own := mine, Q := Done(v), flip(h.at), Eventually::then(own := mine, P := Others(v, base, sub(count(v), Bits::toNat(h.s.rcx))), Q := Done(v), v := _, adds_up(p, v, w, h), others_done(_)));
+        Eventually::then(own := mine, P := Summed(v, base), Q := Done(v), v := v, Eventually::then(own := mine, P := Rounds(v, base, count(v)), Q := Summed(v, base), v := v, begins(p, v, start), summed), rest)
+    }
+}

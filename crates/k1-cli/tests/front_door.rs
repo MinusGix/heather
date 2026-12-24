@@ -128,6 +128,7 @@ fn working_examples_check() {
         "examples/compiler-sketch/memory_asking.hthr".into(), "examples/compiler-sketch/memory_effects.hthr".into(),
         "examples/compiler-sketch/places.hthr".into(),
         "examples/compiler-sketch/meaning.hthr".into(), "examples/compiler-sketch/lanes.hthr".into(),
+        "examples/compiler-sketch/second_row.hthr".into(), "examples/compiler-sketch/lane_ops.hthr".into(),
         "examples/compiler-sketch/ran_out.hthr".into(), "examples/compiler-sketch/heap_for_c.hthr".into()];
     for folder in ["examples/first-steps", "examples/world"] {
         for entry in fs::read_dir(checkout.0.join(folder)).unwrap() {

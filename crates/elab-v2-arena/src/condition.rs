@@ -132,10 +132,25 @@ impl Elab<'_, '_> {
             if matches!(self.ast[i].kind, X::By(_) | X::Hole(_)) || self.unbound_tactic(i).is_some() || self.element(i).is_some() { return true }
             if let (X::Path(p), Some(m)) = (&self.ast[i].kind, self.measured)
                 && let [name] = p.as_slice() && name.kind == m.header.name.kind { return true }
+            if self.has_own_tactic(i) { return true }
             parts(self.ast, i, &mut todo, &mut stmts);
             if stmts.iter().any(|&id| matches!(self.ast[id].kind, s::Stmt::While(..))) { return true }
         }
         false
+    }
+
+    /// Whether this can be a function that finds a proof itself, as with
+    /// `h: i < n := by omega`. What a method is about isn't known yet.
+    fn has_own_tactic(&self, i: Index) -> bool {
+        match &self.ast[i].kind {
+            X::Path(p) if self.local(p[0].kind).is_none() && !self.is_own(p) => {
+                let name = p.iter().map(|n| self.ast[n.kind]).collect::<Vec<_>>().join("::");
+                let tactics = self.module.lookup(&name).and_then(|id| self.module.defaults.get(&id));
+                tactics.is_some_and(|ps| ps.iter().any(|p| p.tactic.is_some()))
+            }
+            X::Call(h, _) => matches!(self.ast[*h].kind, X::Project(..)),
+            _ => false,
+        }
     }
 
     /// A declaration of the library that a language form stands for. A file
