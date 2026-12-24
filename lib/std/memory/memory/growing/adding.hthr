@@ -435,7 +435,7 @@ theorem Growing::try_size_right(h, g: Growing, ps: List<Piece>, held: Held(h.spa
 }
 
 // One round of `add_large`.
-fn size_round(least: u64, g: Growing, size: u64, done: Bool) → Sigma(λ(_: Growing) => Sigma(λ(_: u64) => Bool)) {
+fn size_round(least: u64, g: Growing, size: u64, done: Bool) → (self: Growing, size: u64, done: Bool) {
     let next := Growing::try_size(g, size, done, least);
     if ! done && least < size { (next.fst, (next.snd.fst, next.snd.snd)) } else { (g, (size, done)) }
 }

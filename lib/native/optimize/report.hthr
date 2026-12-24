@@ -82,21 +82,22 @@ namespace Native {
                 }
             }
 
-            // The classes that the code for class `n` computes, down to this many operations.
+            // The classes that the code for class `n` computes, down to this many operations. What is in scope
+            // already isn't computed.
             fn written(G: Graph(facts()), depth: Nat) → Nat → List<Nat> {
                 match depth {
                     Zero => |_| Nil,
-                    Succ(_) with (ih) => |n| Cons(n, match Table::get(G.classes, n) {
+                    Succ(_) with (ih) => |n| match Table::get(G.classes, n) {
                         None => Nil,
                         Some(c) => match c.held {
                             Some(_) => Nil,
                             // What stays in order, such as a store, has no cheapest form.
-                            None => inside(G, match c.cheap {
+                            None => Cons(n, inside(G, match c.cheap {
                                 None => c.first,
                                 Some(f) => Some(f)
-                            }, ih)
+                            }, ih))
                         }
-                    })
+                    }
                 }
             }
 
@@ -267,11 +268,12 @@ namespace Native {
                 }
             }
 
-            // What was said, and where the code goes on.
+            // What was said, where the code goes on, and the classes that are computed.
             struct Here {
                 lines: List<Hint>,
                 to: Table<Nat>,
-                graph: Graph(facts())
+                graph: Graph(facts()),
+                ns: List<Nat>
             }
 
             fn Here::saying(x: List<Hint>, h: Here) → Here() { h with { lines = append(x, h.lines) } }
@@ -279,14 +281,17 @@ namespace Native {
             // `xs` are computed before the loop, one after the other.
             fn before(names: List<Text()>, price: Op → Nat, make: Maker(facts()), xs: List<Early>) → (us: Scope()) → Table<Nat> → Graph(facts()) → Here() {
                 match xs {
-                    Nil => |_, to, G| Here::mk(Nil, to, G),
+                    Nil => |_, to, G| Here::mk(Nil, to, G, Nil),
                     Cons(x, _) with (ih) => |us, to, G| match places_at(us, takes(x.op))(x.args) {
-                        None => Here::mk(Nil, to, G),
+                        None => Here::mk(Nil, to, G, Nil),
                         Some(ps) => {
                             let ns = Graph::roots(facts(), G, args(takes(x.op), us, to)(ps));
                             let m = make(x.op, ns, G);
                             let line = hint(Kind::around, price(x.op), node_shown(names, G, Node::mk(x.op, ns)), b" is computed once, before the loop");
-                            Here::saying(one_of(is_constant(x.op), Nil, [line]), ih(Table::push(us, gives(x.op)), Table::push(to, m.n), m.graph))
+                            {
+                                let h = Here::saying(one_of(is_constant(x.op), Nil, [line]), ih(Table::push(us, gives(x.op)), Table::push(to, m.n), m.graph));
+                                h with { ns = Cons(m.n, h.ns) }
+                            }
                         }
                     }
                 }
@@ -320,12 +325,16 @@ namespace Native {
                 }
             }
 
-            fn around(names: List<Text()>, price: Op → Nat, make: Maker(facts()), us: Scope(), vs: List<Ty>, plan: Plan, to: Table<Nat>, G: Graph(facts()), known: List<Nat>, inner: Pair<Table<Nat>, Graph(facts())>) → Pair<List<Hint>, Graph(facts())> {
+            fn around(names: List<Text()>, price: Op → Nat, make: Maker(facts()), us: Scope(), vs: List<Ty>, plan: Plan, to: Table<Nat>, G: Graph(facts()), known: List<Nat>, inner: Pair<Table<Nat>, Graph(facts())>) → Entering() {
                 let m = Plan::carried(plan, vs);
                 let h = before(names, price, make, Plan::early(plan))(us, to, G);
-                let c = carried(names, make, vs, m, append(map(range_from(us.size, len(vs)), number_in(inner.fst)), map(m.from, number_in(to))), inner.snd);
+                // A round begins with these values too, so nothing in it is computed for them.
+                let e = before(names, price, make, Plan::early(plan))(us, to, inner.snd);
+                let within = hold_all(e.graph, e.graph.classes.size, e.ns);
+                let c = carried(names, make, vs, m, append(map(range_from(us.size, len(vs)), number_in(inner.fst)), map(m.from, number_in(to))), within);
                 let start = map(known, |n| hint(Kind::around, 0, old_or_known(names, inner.snd, n), b" holds at the start of each round"));
-                (for_all([written_out(Plan::peel(plan)), start, h.lines, map(Plan::splits(plan), split(names, h)), c.fst], |x| x), c.snd)
+                let all = for_all(Graph::roots(facts(), h.graph, h.ns), written(h.graph, 6));
+                Entering::mk(for_all([written_out(Plan::peel(plan)), start, h.lines, map(Plan::splits(plan), split(names, h)), c.fst], |x| x), for_all(rev_fast(h.graph.used), use_line(names, price, h.graph, all)), c.snd)
             }
 
             // ## Marks
@@ -421,12 +430,17 @@ namespace Native {
             }
 
             // ## The report
+            // The code that the walk of the optimizer begins with, and what `say` says of it.
+            fn on_the_way(t: Tools(facts()), x: Part, say: Say) → List<Hint> {
+                let code = prepared(x.f.ways, x.f.params, x.code);
+                all_seen(say, t, x.f, code, planned(x.f.ways, x.f.params, code))
+            }
+
             // What was done to this routine, and which marks changed nothing, in the order of the code.
             fn done(t: Tools(facts()), names: List<Text()>, x: Part) → List<Hint> {
                 let w = worker(facts(), t, steps_deep());
-                let code = prepared(x.f.ways, x.f.params, x.code);
                 let say = Say::mk(|G, s| append(uses(names, t.price, G, s), for_all(rev_fast(s.did), |d| append(answer(names, t.price, G, d), choice(names, G, d)))), |us, vs, _, plan, to, G, known, inner| around(names, t.price, w.make, us, vs, plan, to, G, known, inner), |G, ms, how, outs, us, k, n, yes, no| append(apart(names, t.price, G, how, n), mark(names, G, ms, outs, us, k, n, yes, no)));
-                once(those(same_answers(all_seen(say, t, x.f, code, planned(x.f.ways, x.f.params, code))), is_news))
+                once(those(same_answers(on_the_way(t, x, say)), is_news))
             }
 
             // A line for each step. `names` are the parameters.
@@ -460,16 +474,23 @@ namespace Native {
                 }
             }
 
+            // Every rule that was used on the way, also where another form was cheaper in the end, or to find
+            // the answer of a test.
+            fn rules_used(t: Tools(facts()), x: Part) → List<Text()> {
+                let say = Say::mk(|G, _| once(map(G.used, |u: Use| hint(Kind::step, 0, u.rule, Nil))), |_, _, _, _, _, _, _, inner| Entering::mk(Nil, Nil, inner.snd), |_, _, _, _, _, _, _, _, _| Nil);
+                map(once(on_the_way(t, x, say)), |h: Hint| h.what)
+            }
+
             fn as_fields(h: Hint) → Text() { fields([kind_shown(h.kind), number_shown(loops_deep(h)), number_shown(h.gain), one_of(h.data, b"data", Nil), h.what, h.says, h.rule, h.needs]) }
 
-            fn round_fields(name: Text(), r: Pair<Nat, Tally>) → Text() { fields([name, number_shown(r.fst), number_shown(r.snd.operations), number_shown(r.snd.loads), number_shown(r.snd.stores), number_shown(r.snd.tests)]) }
+            fn round_fields(name: Text(), r: Pair<Nat, Tally>) → Text() { fields([name, number_shown(r.fst), number_shown(r.snd.cost), number_shown(r.snd.operations), number_shown(r.snd.loads), number_shown(r.snd.stores), number_shown(r.snd.tests)]) }
 
             // What a round does before and after, then what was done, and then what would help and what is
             // left, each with the largest gain first.
             fn everything(rules: Rules(), names: List<Text()>, x: Part) → Text() {
                 let t = usual_tools(rules);
                 let code = last_code(t, x);
-                joined([fields([b"params", number_shown(len(x.f.params))]), round_fields(b"before", dearest_round(_, _, x.code)), round_fields(b"after", dearest_round(_, _, code)), joined(map(best_first(done(t, names, x)), as_fields)), joined(map(help(t, names, x.f, code), as_fields))])
+                joined([fields([b"params", number_shown(len(x.f.params))]), fields(Cons(b"rules", rules_used(t, x))), round_fields(b"before", dearest_round(t.price, _, _, x.code)), round_fields(b"after", dearest_round(t.price, _, _, code)), joined(map(best_first(done(t, names, x)), as_fields)), joined(map(help(t, names, x.f, code), as_fields))])
             }
         }
     }

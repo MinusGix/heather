@@ -110,7 +110,7 @@ fn FreeRun(count: u64, s: Pages(count), p, k: Nat) → Sort { ∀ i: Nat, i < k 
 fn Passed(count: u64, s: Pages(count), k, p, n: Nat) → Sort { n <= p ∧ p <= count.toNat() + 64 ∧ (∀ q: Nat, FreeRun(count, s, q, k) → p <= q + n) }
 
 namespace Pages({ count: u64 }) {
-    fn PassedAt(s: Pages(count), k: Nat, q: Sigma(λ(_: u64) => u64)) → Sort { Passed(count, s, k, q.fst.toNat(), q.snd.toNat()) }
+    fn PassedAt(s: Pages(count), k: Nat, q: (p: u64, long: u64)) → Sort { Passed(count, s, k, q.p.toNat(), q.long.toNat()) }
 
     theorem pass_round(s: Pages(count), k: Nat, some: 1 <= k, p, n: u64, low: p < count, more: n.toNat() < k, so_far: Passed(count, s, k, p.toNat(), n.toNat())): s.PassedAt(k, if s.free_from(p, low) == 0 { (p + s.step_from(p, low), 0) } else { (p + s.free_from(p, low), n + s.free_from(p, low)) }) {
         have few: (s.free_from(p, low)).toNat() <= 64 := few_zeros(_);
@@ -148,10 +148,10 @@ namespace Pages({ count: u64 }) {
 }
 
 // Where the search ends.
-fn SearchEnd(count: u64, s: Pages(count), k: u64, q: Sigma(λ(_: u64) => u64)) → Sort { ¬(q.fst < count ∧ q.snd < k) ∧ s.PassedAt(k.toNat(), q) }
+fn SearchEnd(count: u64, s: Pages(count), k: u64, q: (p: u64, long: u64)) → Sort { ¬(q.p < count ∧ q.long < k) ∧ s.PassedAt(k.toNat(), q) }
 
 namespace Pages({ count: u64 }) {
-    theorem search_end(s: Pages(count), k: u64, some: 1 <= k): SearchEnd(count, s, k, Loop::run(Pages::run::loop(s, k), (0, 0))) { Loop::repeat_rule(Pages::run::loop(s, k), Refl(), λ q => s.PassedAt(k.toNat(), q), λ q => SearchEnd(count, s, k, q), λ q on so_far => s.pass_round(k.toNat(), some, q.fst, q.snd, _, on.right, so_far), λ q stop so_far => ⟨stop, so_far⟩, (0, 0), ⟨by omega, by omega, λ q _ => by omega⟩) }
+    theorem search_end(s: Pages(count), k: u64, some: 1 <= k): SearchEnd(count, s, k, Loop::run(Pages::run::loop(s, k), (0, 0))) { Loop::repeat_rule(Pages::run::loop(s, k), Refl(), λ q => s.PassedAt(k.toNat(), q), λ q => SearchEnd(count, s, k, q), λ q on so_far => s.pass_round(k.toNat(), some, q.p, q.long, _, on.right, so_far), λ q stop so_far => ⟨stop, so_far⟩, (0, 0), ⟨by omega, by omega, λ q _ => by omega⟩) }
 
     theorem none_after(s: Pages(count), k, p, n: u64, some: 1 <= k, stop: ¬(p < count ∧ n < k), passed: Passed(count, s, k.toNat(), p.toNat(), n.toNat()), no: (if k <= n { Some(p - n) } else { None }) = None, q: Nat, run: FreeRun(count, s, q, k.toNat())): Empty {
         if enough: k <= n { none_or_some(sym(_, _, no)) } else {

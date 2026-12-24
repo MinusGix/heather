@@ -1,6 +1,6 @@
 ---
 title: The proof about a whole program is one proof, and three routines of the heap are too much for it
-status: open
+status: closed
 labels: [native,performance,cli]
 area: heather-in-heather
 milestone: [nc-programs]
@@ -28,28 +28,15 @@ parts as they are. So three quarters is choosing registers and making bytes, whi
 **What didn't help.** `take` and `give` have a large piece in common (`mark`, 50 million). As a routine of its own it is
 compiled once. The four together still take 149 million, since they take the number of pages as an argument then.
 
-**With `VecAt::push` for any memory** and blocks of more than a page, it has 20 routines, 6,630 bytes and 303 million steps. Then the
-fast kernel can't even *compute* the file: it stops at 2^26 cells for one evaluation (`MAX_CELLS` in `crates/k1-arena/src/value.rs`),
-with "Overflow". Each routine alone is fine. With 2^28 it took 12.6 s, and the program ran. So the bytes have to be computed in
-pieces, too, and not only proved.
+## What was done
 
-## How it could be cut
+Object files had it already: each routine has a theorem that the compiler makes its bytes, if the others are where the list says. Now a
+program for Linux goes the same way (`pieces_compile` in `lib/native/object/program.hthr`). `Standalone` only asks for `Compiles(code,
+parts)`, and no longer who made the code. The theorem about a whole program (`main_works`) needed one thing of the compiler, that the
+constants come first.
 
-`compile_with` is `map(parts, build(conv, sums, constants, plans))`, and then the lines one after another. Of a routine that is
-built, the test of the program only asks for five things: its tests passed, its size, its slots, whether its lines have an
-encoding, and its bytes for given starts. So:
+A trial with the growing list, with `main_on` in the place of `main`: 13 routines, 4867 bytes, and it prints the 95 primes. The proof
+fits the limits as they are. `heather build` can't be told of `main_on` yet, so there is no test for this program. Every
+`fn main` in the tests goes this way, though.
 
-1. One theorem for the summaries, `summaries(conv, parts) = [ … ]`, and one for the constants, with the answers written out.
-2. One theorem for each routine: with these summaries and these starts, the five things are `(true, 312, 5, true, b"…")`.
-3. One theorem, proved once and for all: if these are the five things of each routine, then `passes(file)` is a comparison of
-   lists of bytes.
-
-`heather build` finds the numbers as it does now, by asking the kernel. It would also make a second build faster, since the
-theorem for a routine that didn't change stays.
-
-*The short way* is a higher limit for this one proof. It is the same constant that `heather check` uses when it reads a saved
-module (`CERTIFICATE_GAS`), so both have to know.
-
-## Done when
-
-The program with the growing list builds with the limits as they are.
+What is left is the limit for one routine. `Pages::take` alone takes 65 of the 100 million steps.

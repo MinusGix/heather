@@ -63,7 +63,7 @@ impl<'a> From<&'a [Surface]> for Annotations<'a> {
                 Goal(id, _) | Decreasing(id, _) | Induction(id) | CodeBlock(id) |
                 CodeMatch(id) | Injection(id, _) | RestUpdate(id) | HaveParts(id) | WithinUntyped(id, _) |
                 QuestionHole(id) | OpenRange(id, _) | ArgumentMode(id) | AllGoals(id) |
-                View(id) | NamedResult(id, _) | Index(id) | Splice(id, _) | Range(id, _, _) | Over(id, _) | Each(id, _) | NotIn(id) => {
+                View(id) | NamedTuple(id, _) | Index(id) | Splice(id, _) | Range(id, _, _) | Over(id, _) | Each(id, _) | NotIn(id) => {
                     a.extra.insert(id, entry);
                 }
                 Varies(id, n) => { a.varies.insert(id, n); }
@@ -423,7 +423,11 @@ impl<'a> Printer<'a> {
             let braced = self.notes.braced.contains(&id);
             if braced && matches!(self.ast[id].kind, Path(..)) { self.text(" "); }
             self.text(if braced { "{ " } else { "(" });
-            self.list(xs, ", ", |p, &x| p.pattern(x));
+            let tuple = !braced && matches!(self.ast[id].kind, Tuple(_));
+            self.list(xs, ", ", |p, &x| match p.ast[x].kind {
+                Field(n, inner) if tuple => { p.name(n); p.text(": "); p.pattern(inner); }
+                _ => p.pattern(x),
+            });
             self.text(if braced { " }" } else { ")" });
         }
     }
@@ -633,7 +637,7 @@ impl<'a> Printer<'a> {
                     todo.extend([E(*x), S(" decreasing "), S(self.ast[name.kind])]);
                 }
                 Group(x) => todo.extend([S("("), E(*x), S(")")]),
-                Tuple(_) if let Some(Surface::NamedResult(_, params)) = self.notes.extra.get(&id) => {
+                Tuple(_) if let Some(Surface::NamedTuple(_, params)) = self.notes.extra.get(&id) => {
                     self.params(params, false);
                 }
                 Tuple(xs) | Universes(_, xs) => {
@@ -828,6 +832,11 @@ impl<'a> Printer<'a> {
                 }
                 Block(..) if let Some((value, ty)) = self.ascription(id) => {
                     todo.extend([S("("), E(value), S(": "), E(ty), S(")")]);
+                }
+                Block(stmts, None) if let [s] = stmts[..] && self.ast[s].span == self.ast[id].span => {
+                    let Stmt::Return(x) = self.ast[s].kind else { unreachable!() };
+                    self.text("return");
+                    if let Some(x) = x { self.text(" "); todo.push(E(x)); }
                 }
                 Block(..) => self.braces(|p| p.block(id)),
             }
@@ -1246,7 +1255,7 @@ fn space_between(source: &str, a: Token, b: Token) -> bool {
         (_, Question) => !matches!(a.kind, Ident | RParen | RBracket | Gt | LParen | LBracket | LAngle),
         (_, Comma | Semi | Colon | RParen | RBracket | RAngle | Scope)
         | (LParen | LBracket | LAngle | Scope | At | Not, _) | (LBrace, RBrace) => false,
-        (Ident, LParen) if matches!(&source[a.span], "with" | "generalizing" | "as") => true,
+        (Ident, LParen) if matches!(&source[a.span], "with" | "generalizing" | "as" | "decreases" | "decreasing") => true,
         (Ident | RParen | RBracket | Gt | Sort, LParen) => false,
         (Comma | Semi | Colon | Assign | Define | Arrow | FatArrow | LBrace, _) => true,
         (_, Arrow | FatArrow | RBrace) | (Gt, LBrace) => true,

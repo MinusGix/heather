@@ -73,7 +73,7 @@ namespace Trie<K: Route, V: Type> {
     // Change each value, or drop it. `f` may look at the key.
     fn change<W>(t: Trie<Pair<K, V>>, f: K → V → Option<W>) → Trie<Pair<K, W>> { t.filter_map(λ e => f(e.fst, e.snd).map(λ w => (e.fst, w))) }
 
-    theorem value_at_change<W>({ t: Trie<Pair<K, V>> }, f: K → V → Option<W>, h: InPlace(t), a: K): Trie::value_at(change(t, f), a) = value_at(t, a).and_then(f(a)) {
+    theorem value_at_change<W>({ t: Trie<Pair<K, V>> }, f: K → V → Option<W>, h: InPlace(t), a: K): Trie::value_at(change(t, f), a) = value_at(t, a).bind(f(a)) {
         rw(get_filter_map(t, λ e => f(e.fst, e.snd).map(λ w => (e.fst, w)), K.path(a)));
         have found: (∀ e: Pair<K, V>, t.get(K.path(a)) = Some(e) → e.fst = a) := λ e at => K.path_inj(e.fst, a, h(_, e, at));
         by ground(found)

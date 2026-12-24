@@ -1,5 +1,9 @@
 # Result propagation
 
+> **Built in K1 since 2026-12-24,** for `Option` and `Result`, with `return`, `break` and `continue`, and in functions that change something through `&mut`.
+> What one writes and what goals show is in the [proof guide](../proof-guide.md#leaving-early), and the code in `crates/elab-v2-arena/src/leave.rs`.
+> The rules below are those of the language before K1. What differs: `and_then` is called `bind`, nothing is imported but `std::core`, `?` doesn't leave a `λ`, and `?` after `&&` or in one branch of a value is refused with a message.
+
 `e?` extracts the success payload of `result::Result<A,E>` and propagates its
 error from the nearest function or lambda. Ordinary nested blocks and match
 arms are transparent. A successful body still writes `Ok(value)`. There is no

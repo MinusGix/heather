@@ -7,6 +7,7 @@ import importlib.util
 import io
 import os
 from pathlib import Path
+import re
 import sys
 import tempfile
 import time
@@ -79,6 +80,27 @@ class Runner(unittest.TestCase):
             # Together they do run at once: only one can make the directory.
             with patch.object(runner, "available", return_value=100 * runner.GIB):
                 self.assertEqual(run(dict(a=step, b=step, c=step), width=3)[1], 102)
+
+    def test_the_parts_are_the_whole(self):
+        with contextlib.chdir(HERE.parent):
+            files = [str(path) for path in Path("crates").glob("*/tests/*.rs")]
+            parts = {part: {file for file in files if runner.part_of(file) == part} for part in runner.PARTS}
+            self.assertTrue(all(parts.values()), parts)
+            built = {part: runner.build_arguments(part) for part in runner.PARTS}
+            # What a part runs, it builds.
+            for part, mine in parts.items():
+                words = built[part]
+                for file in mine:
+                    crate, _, name = file.partition("/tests/")
+                    named = {words[i + 1] for i, word in enumerate(words) if word == "--test"}
+                    crates = {words[i + 1] for i, word in enumerate(words) if word == ("--exclude" if part == "rest" else "-p")}
+                    self.assertEqual(runner.package(crate) in crates, part != "rest", file)
+                    self.assertTrue(name.removesuffix(".rs") in named or "--tests" in words, file)
+            with patch.dict(runner.PARTS, race=["crates/k1-cli/tests/gone.rs"]), self.assertRaises(SystemExit):
+                runner.build_arguments("race")
+            # GitHub runs each of them.
+            matrix = re.search(r"^ +part: \[(.*)\]$", Path(".github/workflows/web.yml").read_text(), re.M)[1]
+            self.assertEqual(matrix.split(", "), list(runner.PARTS))
 
     def test_interrupt_stops_what_is_running(self):
         with tempfile.TemporaryDirectory() as d:

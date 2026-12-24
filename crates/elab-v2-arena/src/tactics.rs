@@ -14,6 +14,8 @@ mod ground;
 mod linear;
 mod ordered;
 mod read;
+pub(super) mod reading;
+mod say;
 mod relation;
 mod positivity;
 mod sums;
@@ -55,7 +57,7 @@ pub(super) fn constant(e: &E) -> Option<u32> {
 }
 
 pub(super) fn is_tactic(name: &str) -> bool {
-    matches!(name, "decide" | "bv_decide" | "grind" | "abel" | "ring" | "linarith" | "linarith_chain" | "expose" | "unfold_eq" | "ext_pi" | "ext_sigma"
+    matches!(name, "decide" | "compute" | "bv_decide" | "grind" | "abel" | "ring" | "linarith" | "linarith_chain" | "expose" | "unfold_eq" | "ext_pi" | "ext_sigma"
         | "omega" | "positivity" | "le_unique" | "cutsat" | "rw" | "simp" | "finite_cases" | "rewrite_exact"
         | "ground" | "frame" | "chain_eq" | "congr_args" | "nat_ring" | "defer" | "apply" | "read" | "rule" | "rules")
 }
@@ -68,6 +70,12 @@ pub(super) struct Passed { name: s::SymId, i: Index, ty: Local, ctx: Vec<(Option
 impl Elab<'_, '_> {
     #[cold]
     pub(super) fn by_call(&mut self, name: &str, args: &[Node<Arg>], goal: Local, d: usize) -> Result<Local> {
+        if let Some((goal, why)) = self.or_say(goal)? {
+            return self.by_call(name, args, goal, d).map_err(|mut e| {
+                if !e.resource && !e.wants_more() && let Some(text) = self.said(why) { e.shown = Some(text.into()); }
+                e
+            })
+        }
         let _phase = trace::phase_of("tactic", name);
         if !trace::watched() { return self.call_tactic(name, args, goal, d) }
         let steps = self.a.levels.steps();
@@ -103,6 +111,7 @@ impl Elab<'_, '_> {
             "defer" => return self.defer_goal(args, goal),
             "apply" => return self.apply_tactic(args, goal, d),
             "bv_decide" => return self.bv_decide(args, goal, d),
+            "compute" => return self.compute(args, goal, d),
             "ground" => return self.ground(args, goal, d),
             "read" => return self.read(args, goal, d),
             "rule" => return self.optimizer_rules(args, goal, d),
@@ -138,6 +147,31 @@ impl Elab<'_, '_> {
             let proof = el.tactic(name, goal, args, d)?;
             el.a.proof(el.module, &proof, &mut Default::default(), d)
         })
+    }
+
+    /// Both sides of an equation come to the same value. The kernel finds out when it
+    /// checks the proof. Only if it refuses, it is asked about this equation alone.
+    fn compute(&mut self, args: &[Node<Arg>], goal: Local, d: usize) -> Result<Local> {
+        use super::solve::Node as S;
+        if let Some(a) = args.first() { return Err(err("compute takes no arguments").at(a.span)) }
+        self.resolve()?;
+        let equation = self.a.whnf(self.module, goal, d)?;
+        let S::Id(ty, x, y) = self.a.get(equation) else {
+            let goal = self.format_local(goal, self.ctx.len());
+            return Err(err(format!("`by compute` proves that two things have the same value, and this is `{goal}`")))
+        };
+        if self.a.unsolved(equation)? > 0 { return Err(err("compute needs a goal with nothing left open")) }
+        if self.module.explaining && self.in_kernel(|el| el.a.ask_same(el.module, x, y))? == Some(false) { return Err(self.unequal("by compute", goal, x, y, d)) }
+        let x = self.a.shorter(x, y)?;
+        self.a.put(S::Refl(ty, x))
+    }
+
+    /// Ask the kernel something about terms in this scope.
+    fn in_kernel<T>(&mut self, ask: impl FnOnce(&mut Self) -> T) -> T {
+        self.a.scope = self.ctx.iter().map(|&(_, ty)| ty).collect();
+        let answer = ask(self);
+        self.a.scope.clear();
+        answer
     }
 
     /// The two halves of a goal that is an `∧`, perhaps by a name for it.
@@ -208,12 +242,20 @@ impl Elab<'_, '_> {
         let (h,args) = match &self.ast[call].kind {
             X::Call(h,args) => (*h,args.as_slice()),
             X::Path(_) => (call,&[][..]),
+            X::Generic(..) => return self.check(call, goal, d),
             _ => return Err(err("expected one tactic call in by block")),
         };
         if self.steps(h, args).is_some() { return self.check(call, goal, d) }
-        let X::Path(p) = &self.ast[h].kind else { return Err(err("expected tactic name")) };
-        let [n] = p.as_slice() else { return Err(err("expected one tactic call in by block")) };
+        // Any theorem can stand here too. It is used as if there were no `by`.
+        let X::Path(p) = &self.ast[h].kind else { return self.check(call, goal, d) };
+        let [n] = p.as_slice() else { return self.check(call, goal, d) };
         let name = self.ast[n.kind];
+        let m = self.module;
+        if !is_tactic(name) && !m.producers.contains_key(name) && !m.registrations.tactics.contains_key(name)
+            && !m.registrations.ambiguous.contains(name) && !self.unbound(h, name) { return self.check(call, goal, d) }
+        if is_tactic(name) && !m.producers.contains_key(name) && let Some(id) = m.lookup(name) && self.is_theorem(id) {
+            return Err(err(format!("`{name}` is a tactic, and here it is a theorem too. Give the theorem another name, or use it without `by`")).at(self.ast[h].span))
+        }
         if self.module.registrations.tactics.contains_key(name)
             && (self.local(n.kind).is_some() || self.lets.iter().any(|l| l.0 == Some(n.kind))) {
             return Err(err("registered tactic is shadowed"));
@@ -229,6 +271,13 @@ impl Elab<'_, '_> {
         } else {
             res
         }
+    }
+
+    /// Whether a declaration is an axiom or was proved, so that nothing computes with it.
+    fn is_theorem(&self, id: u32) -> bool {
+        let m = self.module;
+        !m.families.contains_key(&id) && !m.observations.contains_key(&id) && m.built_by(id).is_none()
+            && !matches!(m.definitions.get(id as usize), Some(Some(_)))
     }
 
     /// A tactic that says by itself what it proves.
@@ -298,10 +347,11 @@ impl Elab<'_, '_> {
     }
 
     #[cold]
-    pub(super) fn unequal(&mut self, goal: Local, x: Local, y: Local, d: usize) -> Box<Error> {
+    pub(super) fn unequal(&mut self, by: &str, goal: Local, x: Local, y: Local, d: usize) -> Box<Error> {
         let n = self.ctx.len();
         let mut e: Box<Error> = "type mismatch".into();
-        let mut text = format!("`Refl()` proves an equality only when both sides compute to the same value\n goal: {}",
+        if let Ok(Some((_, why))) = self.or_say(goal) && let Some(text) = self.said(why) { e.shown = Some(text.into()); return e }
+        let mut text = format!("`{by}` proves an equality only when both sides compute to the same value\n goal: {}",
             self.format_local(goal, n));
         let mut values = vec![];
         for (side, term) in [(" left", x), ("right", y)] {
@@ -629,8 +679,7 @@ impl Elab<'_, '_> {
         if name == "linarith" && args.is_empty() && let Some(proof) = self.rat_linarith(expected)? {
             return Ok(proof);
         }
-        if name == "ring" && (!args.is_empty() || !matches!(self.a.get(self.a.solved(expected)), super::Id(..)))
-            && let Some(proof) = self.relation_ring(expected, args, d)? {
+        if name == "ring" && let Some(proof) = self.relation_ring(expected, args, d)? {
             return Ok(proof);
         }
         if matches!(name, "abel" | "omega" | "linarith" | "ring" | "le_unique" | "cutsat")
@@ -645,7 +694,6 @@ impl Elab<'_, '_> {
             }
         }
         if name == "ring" && args.is_empty() {
-            if let Some(proof) = self.relation_ring(expected, args, d)? { return Ok(proof) }
             let goal = self.a.beta(expected)?;
             if self.sums_of(goal)?.is_some() {
                 return Err(err("`ring` needs a type with a `CommRing` instance, and this one only has a `+`. `by abel` proves equations that change the order of a sum"))

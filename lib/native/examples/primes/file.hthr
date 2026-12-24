@@ -1,9 +1,9 @@
 // The program of `primes.hthr`, as the file that Linux starts.
 //
 // `primes_does` says that its code does what `main` says. `outcome` has the bytes of the file, after a 1.
-// That the compiler makes these bytes is one more proof, which takes 303 million steps. One proof may take
-// 100 million today (issues/proof-about-a-program-in-pieces.md), so it isn't here. The fast kernel can't
-// compute the file with its usual limit either: `MAX_CELLS` has to be 2^28 for it. Then:
+// That the compiler makes these bytes takes 303 million steps in one proof, and one may take 100 million.
+// In pieces, as `heather build` does it (`pieces_compile`), each stays below that. But the command can't be
+// told yet that `main_on` is the code for `main`, so the theorem about the file isn't here. To have the file:
 //
 //   cargo build --release -p heather-k1-bench --example print
 //   target/release/examples/print lib target/k1-cache lib/native/examples/primes/file.hthr Native::outcome primes
@@ -16,6 +16,7 @@ import native::native::{ Native };
 import native::native;
 import native::value;
 import native::outside;
+import native::compile;
 import native::program;
 import native::native::{ Native::LinkedCode, Native::link, Native::runs };
 import native::lent;
@@ -34,7 +35,9 @@ import self::in_room;
 namespace Native {
     fn heap_words → Room { Room::mk(Width::w64, 8192) }
 
-    fn primes_program → Standalone { Standalone { target: Target::usual, rules: usual_rules, parts: [part(write::native), part(write_errors::native), part(heap_mark::native), part(heap_take::native), part(heap_give::native), part(heap_run::native), part(heap_take_run::native), part(heap_give_run::native), part(new_heap::native), part(fixed_new::native), part(room_take::native), part(room_give::native), part(fixed_copy::native), part(heap_push::native), part(new_room::native), part(divided::native), part(digit::native), part(number::native), part(print_in_room::native), part(main_on::native)], name: main_on::native.routine.name, room: heap_words, lent: [Lent::output, Lent::errors], status: true } }
+    fn primes_parts → List<Part> { [part(write::native), part(write_errors::native), part(heap_mark::native), part(heap_take::native), part(heap_give::native), part(heap_run::native), part(heap_take_run::native), part(heap_give_run::native), part(new_heap::native), part(fixed_new::native), part(room_take::native), part(room_give::native), part(fixed_copy::native), part(heap_push::native), part(new_room::native), part(divided::native), part(digit::native), part(number::native), part(print_in_room::native), part(main_on::native)] }
+
+    fn primes_program → Standalone { Standalone::in_one(Target::usual, usual_rules, primes_parts, main_on::native.routine.name, heap_words, [Lent::output, Lent::errors], true) }
 
     fn program → Program() { program_of(primes_program.parts) }
 

@@ -1,93 +1,166 @@
-# From `v.push(x)` to memory
+# From `Vec` to memory
 
-Status: **proposed, 2026-12-24, please object.** Nothing of it is built. It is for the sessions that work on the reader, on memory and on ownership. [Who does what](#who-does-what) has the borders.
-
-Today somebody has to write by hand what a program does with its memory: [`main_on`](../../lib/native/examples/primes/in_room.hthr) for the primes, and [its proof](../../lib/std/memory/examples/primes/right.hthr). `heather build` should do that.
+Status: **proposed, 2026-12-24.** Minus prefers this way: `Vec` is a type of the library, made of an owned block, and the compiler knows only blocks. In the compiler nothing is built. What the page says about the source is checked in two examples, [`blocks.hthr`](../../examples/compiler-sketch/blocks.hthr) and [`blocks_in_heap.hthr`](../../examples/compiler-sketch/blocks_in_heap.hthr).
 
 ## In short
 
-- **The reader treats a `Vec` as a value,** as it treats a buffer. `push` gives a list that is one longer. The reader knows nothing of a heap.
-- **One step of the compiler puts the memory in.** It takes code with lists and returns code with a heap, by itself. We prove that step *once*, for all programs. So nobody writes `main_on`, and there is no proof for each program.
-- **For a list in a variable, the check is small:** each list is used once for changing, and given back where nobody needs it any more. The check with references is needed when a program lends `&mut v[i]`, or has lists in lists.
-- **The step doesn't know where the room comes from.** It is proved for every heap that keeps the [contract](../../lib/std/memory/heap/contract.hthr).
+- **The compiler gets one new thing: an owned block of `n` places.** One can take it, write a place, read a place that was written, and it is given back.
+- **What it has to prove about that is the contract of the heap,** plus one sentence: *a place that was written holds that*. Proved for every heap, in 72 lines.
+- **The reader can read nearly all of it today.** A struct with a block, its room and a proof that the length fits, in a loop, with a write in each round: that compiles. What is missing is a *new* block, whose places aren't written yet.
+- **A program that uses `Vec { items }` gets the one with blocks by a rule.** The law "each kept value means one value" is enough for that, also with an owner inside. It isn't enough at the lowest step, from a block to an address.
 
-## The smallest program
-
-One list, one loop, one `push`, and one item that is read again, so that the memory matters:
+## One program, all the way
 
 ```heather
-fn remember(n, k: u64) → u64 {
-    let mut seen: Vec<u64> := Vec::new();
+fn remember(n, k: ℕ) → Option<ℕ> {
+    let mut seen: Vec<ℕ> := Vec::new();
     for i in n { seen.push(i * i); }
-    match seen.get(k.toNat()) { Some(x) => x, None => 0 }
+    seen.get(k)
 }
 ```
 
-### 1. The reader
-
-It writes the code of the function with four new operations. In a proof, a value of the new type is a list of words.
-
-| Operation | Takes | Gives |
+| Step | What stands there | Who proves it, and how often |
 | --- | --- | --- |
-| `none` | | `[]` |
-| `push` | a list, a word | the list with the word at its end |
-| `length` | a list | how many there are, as a word |
-| `item` | a list, a word | the item there. It asks that there is one |
+| 1. What you write | a list that grows | |
+| 2. `Vec` as a block | `push` is library code: if it is full, take a larger block, move the items, give the old one back. Then write | the library, once for each operation. A rule puts the program together |
+| 3. The block as an address | `take`, `store`, `load` and `give` of a heap | the compiler, once for all programs |
+| 4. Machine code | as today | as today |
 
-```
-loop with (i = 0, v = none)
-    while i < n
-    x = i * i
-    w = push(v, x)
-    again with (i + 1, w)
-after it: l = length(v);  if k < l then item(v, k) else 0
+**Step 2 is checked for this program.** `remember_by_rule` says that both compute the same. Its proof has two lines, and a rule can write them:
+
+```heather
+let ⟨full, same⟩ := loop_fits(in_block, n, _, _, λ i h => push_fits(i * i), …);   // each round fits, so the loop does
+trans(…, get_items(_, full, k), …)                                                // and reading at the end
 ```
 
-The theorem of the reader is the one of today: this code computes `remember(n, k)`. There is nothing new to think about, since `push` *is* `++ [x]` there.
+`push_fits` and `get_items` are from the library. `loop_fits` is one theorem for all loops of the form `for i in n`. (In the example `grow` still copies with `++`, and rooms are `ℕ`. With a loop that moves each item it is in [`vec_with_room.hthr`](../../examples/compiler-sketch/vec_with_room.hthr).)
 
-*Today it stops here:* `` `read` can't make code for `v3.snd.items`: this is not there at run time ``.
+**Who wants to speak about memory does it in step 2.** `room` is a field there. And a proof that doesn't want to, sees `v.items()`: `turns_are` is about two vectors that grow in turn, and its proof speaks of lists only. These are proved:
 
-### 2. Each list once
+| Question | In the source? | |
+| --- | --- | --- |
+| How much does this value hold? | **Yes.** `n` pushes end with room for at most `2 * n + 4` | `fill_room` |
+| Does this loop ask anybody? | **Yes** | [`squares_ask_once`](../../examples/compiler-sketch/raw_vec.hthr) |
+| How much has this vector asked for, all in all? | **Yes.** Its room never gets smaller, so its room at the end says it: at most twice as much | `all_asked` |
+| How much does a *function* hold on its way? | **No** | `once_is_twice` |
 
-`w = push(v, x)` changes the memory of `v`. So `v` must not be used after it. That is the whole rule for a list in a variable, and it is the same as for a buffer. The step goes through the code and keeps the set of lists that are *ours* at this point:
+The last row doesn't change with a room that one can see. `once` makes one vector and asks for its length twice. `twice` makes two and holds both. Each returns a number, and `once = twice` is proved by `Refl()`. So [`needs`](memory-design.md) stays a question about the code. It gets easier to answer, though: the code says which blocks are there at the same time, and the source says how large each one is.
 
-| | what is ours |
+## 1. The block
+
+**Its value** is a list of places, each written with something or not: `[Some(7), None, None]`. That is `Slots<A, n>` of the library.
+
+| Operation | Gives | Allowed if |
+| --- | --- | --- |
+| `take(n)` | `n` places, none written | |
+| `write(b, i, x)` | the block with `x` at `i`. The old `b` is gone | `i < n` |
+| `read(b, i)` | what is there | it was written |
+| `part(b, from, m)` | `m` places from there on, as a buffer, for reading | all of them were written |
+| `give(b)` | | the compiler puts it in, right after the last use of `b` |
+
+**What the theorem says.** `Has(h, s, b, slots)` means: in the heap `s` there is a block at `b`, and each place that is written in `slots` holds that word. Under a place that isn't written there can be anything. Then:
+
+| | For its own block | For every other block `c` |
+| --- | --- | --- |
+| `taken` | it has `n` places, none written, *whatever* the heap found there | is as it was |
+| `wrote` | the place has `x` | is as it was |
+| `reads` | the word that is there is the one that was written | |
+| `gave` | | is as it was |
+
+*Is that the contract with other names?* **Yes, but for one thing.** The second column is the contract as it stands. The first adds only `Has`: that a written place holds its word.
+
+*Right after the last use* matters for `grow`. The old block and the new one are both there while the items move, and then nobody needs the old one. If it went back only where the code jumps or returns, a round in which two vectors grow would hold both old blocks to its end, and a bound for one vector would be no bound for two.
+
+`in_turn` is the witness for the second column: of two blocks each is written in turn, and afterwards the first still has its 1.
+
+**The step in the compiler** then goes through code and puts a heap in. Its theorem:
+
+> Take any heap that keeps the contract, and a run of the program. The new program returns the same, **or it ran out**. If it ran out, what it had printed by then is a beginning of what the program prints. All blocks that belong to others are as they were.
+
+- *Printing is in it from the start.* The things that a program is lent (its output) go along, and on "ran out" they come back as they are at that moment. "A beginning" is needed because a program could otherwise print nonsense and then run out.
+- *Before a line of its proof,* `remember`, `turns` and the primes have to meet all conditions, with a memory and a run, as [`whole.hthr`](../../lib/native/owning/examples/whole.hthr) does for the check.
+
+**When the heap asks Linux for more,** four things are different from a fixed room:
+
+1. **The contract is the class [`Remembers`](../../lib/std/memory/memory.hthr),** and not [`Heap` and `Limit`](../../lib/std/memory/heap/contract.hthr), which the example still uses. Those have two promises that only a fixed room can keep. After a no they say nothing about the heap, but a heap that asks Linux *has* asked, so it is another heap with the same blocks. And they say that what is left depends only on what the blocks hold. With Linux it depends on what Linux says next. A fixed room, an arena and the heap that asks Linux all keep `Remembers`.
+2. **"It ran out" has to say at which request, and why.** Otherwise a heap that always says no would keep it. `Short(s, log)` is the reason. For the heap that asks Linux it says: no piece had room for these `n` words, and Linux said no to what would have been enough.
+3. **The heap is no buffer in the compiler's language.** What a routine may touch as a buffer is fixed when it is called, and this gets longer while it runs. It is one row of words from a fixed address, and a program is lent it, as it is lent its output. It takes no register. So `read` and `write` become calls, and not loads and stores in a buffer.
+4. **A part of it *is* a buffer,** for the routine that gets it. Every routine that works on a buffer gets a second entrance for that, two instructions long. So a loop over the items is a routine of its own, and runs as fast as on any buffer. (This is being built.)
+
+What the step needs from a heap is then the same for all three: the types of its value, and routines for `take`, `give`, `read` and `write` with their theorems. More than one vector is no problem for any of them: [`Now::push`, `Now::give_back` and `Pushed::other`](../../lib/std/memory/vec/among.hthr) say that every other block is as it was.
+
+**A loop over a `Vec` in the vector registers.** `part` gives the items as a buffer. On the machine that is an address in the heap and a length. No item is copied, and its value is the list `v.items()`. So all rules about lists hold for it, `Loop::each_in_lanes` too, whether they come before this step or after it. The buffer may only be used until the next `write` or `take`.
+
+## 2. What the reader needs
+
+I tried it with today's reader:
+
+| | |
 | --- | --- |
-| at the start of a round | `v` |
-| after `w = push(v, x)` | `w`. No longer `v` |
-| at `again with (i + 1, w)` | nothing. `w` is handed on to the next round |
-| after the loop | `v` |
-| after `item(v, k)`, before the function returns | `v` is still ours, and nobody gets it. So **here it is given back** |
+| `struct V { room: u64, block: Sized(room.toNat()), len: u64, fits: len <= room }` | **works.** It is three words. The type that depends on the room and the proof `fits` make no trouble |
+| `if free: v.len < v.room { put(v, x, free) } else { v }`, in a loop that has `v` as its state | **works** |
+| `room: ℕ` | refused: "no word holds this number" |
+| `Slots<u64, n>` | refused, since it is a list of `Option`. **This is the form that is missing:** a `Slots` is one value, the block |
+| `Slots::new<A, n>()` | comes with it, as `take` |
 
-*That is the answer to "who finds the last use":* wherever the code jumps, returns or splits, a list that is ours and isn't handed on is given back. Later we can give it back earlier, right after its last use. Then a program needs less memory at one time.
+So `raw_vec.hthr` needs two changes. `len` becomes a `u64`. And `room` stays in the type, but isn't stored a second time: it is the size of the block, as `len(xs)` is that of a buffer.
 
-### 3. The memory
+**One real snag: a room that no word holds.** `grow` asks for twice as many places. In the source that is a `ℕ` and always works. In a word it can be too large. Nobody can prove that it isn't, and nobody has to, because no heap has so much. So `take` gets its size as a sum of two words, and if that is too large, it has run out.
 
-A list becomes three words: where it begins, how long it is, and how much room it has. The heap goes along as one more value.
+**For the user this is the same as "it ran out", and so it is one case in the theorem.** That case says: *the program came to a `take` of `n` places, and there weren't `n` places.* Whether `n` is a million or more than 2⁶⁴ makes no difference in it. The reader's theorem speaks of the same point: "it computes `f`, or it comes to a `take` of more places than a word can count". The step then turns both reasons into one.
 
-| Before | After |
-| --- | --- |
-| `none` | the words 0, 0, 0 |
-| `length(v)` | the second word. No code at all |
-| `item(v, k)` | a read in the heap |
-| `w = push(v, x)` | a call of [`VecAt::push`](../../lib/std/memory/vec/at.hthr), with [two ways to return](ran-out.md): with the new three words, or "ran out" |
-| `v` is given back | a call of `give` |
-| a routine with a list as a parameter | the same routine with the heap and three words |
-| a routine that can run out | one more way to return |
+## 3. The law
 
-What comes out is ordinary code with a buffer and words. The optimizer and the machine code get nothing new to do.
+```heather
+struct KeptAs(A, R: Sort) { means: R → A, good: R → Sort }
+```
 
-## What is proved, once
+and an operation fits if `means(raw(r)) = f(means(r))` for each good `r`, and the result is good again.
 
-> Take a program that passes, and any heap that keeps the contract, in which each list that the routine gets lies where its three words say. If the routine returns some values, then the new routine returns the same ones, with the lists in the heap, **or it ran out, and the heap had refused a request.**
->
-> The blocks that belong to others are as they were. On "done", what is in use afterwards is what was in use before and what the result owns.
+**It is enough from the source down to blocks.** Checked: `Vec` by a block with `push` and `get`, whole loops (`loop_fits`), two steps one after the other (`then_fits`), and a list of kept things (`each`). For `Option<Handle>` in a word it is `Represented` without `put`.
 
-The first half is what `main_on_right` says for the primes. The second is why it works for a program of several routines: a caller has to know that its *other* lists are still there.
+**An owner inside does no harm.** At this step a block is a value like any other. But there are two things that the law can't see, and that somebody else must look after:
 
-"It ran out" stays in the theorem. That a certain program has enough room is a theorem about that program, as `sixteen_pages` is for the primes.
+| | The law says | Who sees it |
+| --- | --- | --- |
+| the old vector is used again after a `push` | fine, both are values | the compiler, in step 3: each block is used once for changing |
+| a block is forgotten | fine, `means` doesn't mention it | step 3 as well: a block that is still ours is given back |
 
-## One that is refused
+**It isn't enough for step 3.** An address alone means nothing. What it means depends on the heap, and that changes. So there the law needs two more things: `means` gets the heap, and each operation says that all other blocks are as they were. That is `Has` and the second column above. It is needed in this one place, and everything above it is free of it.
+
+**What else came up:**
+
+- *Results of another type.* `get` goes from `R` to an `Option`. So "fits" is between two kept types, and a plain type is kept as itself.
+- *Comparing.* `v = w` for two vectors is no question about their blocks, since the rooms may differ. It needs an operation of its own.
+- *Where a compiled function takes a `Vec` from outside,* `Passing` asks for a function from the value to words. There is none here, since the room can't be known from the items. For C one exports the function on blocks.
+
+## `Vec<Vec<u64>>`
+
+It is a block whose places hold blocks. The type of the step doesn't change, only what a place can hold: a word, or a small struct with owners in it. So the type of the block should have that from the start: `block(of: Item)`, with `Item` a word, or a row of items, or an owner.
+
+- *What it means* is what is checked as `blocks_in_block`: first the block means a list of blocks, and then each of these means a list.
+- *Changing an inner one* needs no reference: `xss[i].push(x)` moves the inner vector out of its place, pushes, and puts it back. `Slots` has `take` for that. On the machine that is three words read and three written.
+- *Giving it back* means giving back each inner one first. The block doesn't know which places are written, but its type does: "the first `len`". So **a type with a block of owners has to say how it is given back**, as `drop` in Rust. Without that it is refused.
+- *`&mut xss[i]`* that lives longer than one line is a reference into a block, and there the check of ownership begins.
+
+## Rules for the block
+
+[The proofs about references](../language/ownership-k1-design.md#what-would-have-made-it-small) became large for reasons that one can avoid from the start:
+
+1. **A block has one name for good.** Not "the rest of the first list", which is only right for one routine and until something moves. A call works on the same heap with the same names, and nothing is renamed on the way in or out. *Example:* that a write leaves all other blocks alone is half a line in [`blocks_in_heap.hthr`](../../examples/compiler-sketch/blocks_in_heap.hthr):
+
+   ```heather
+   λ c other => stays(h, s, _, c, trans(_, _, _, now(c), another(other)))
+   ```
+
+   For the trees of the check it is a part of what is true of all memory, and is shown again for each operation and each call.
+2. **What the compiler finds out, it compares, and nobody proves how it was found.** Which blocks are ours at a label is a proposal. A test says whether it fits at each jump, and one theorem says that the test is enough. Such a set has a few blocks, so the comparison is cheap. For the check of references [it isn't](../../issues/ownership-compare-tables.md).
+3. **Values, and no registers that are written again.** A changed block is a new value, as everywhere in the compiler's language.
+4. **Each theorem about whole programs comes with a program** that meets all its conditions: `remember`, two vectors that grow in turn, and the primes.
+
+## A program that is refused
+
+The law can't see this mistake, since both vectors are fine values. So the compiler has to, and it names both lines: the one that changed the block, and the one that uses the old one.
 
 ```heather
 let old := seen;
@@ -98,207 +171,37 @@ old.get(0)
 ```text
 error: `old` is used after `seen.push(1)` has changed it
   2 | seen.push(1);
-    |      ^^^^ the same list, which grows in place here
+    |      ^^^^ the same block, which is changed in place or given back here
   3 | old.get(0)
     | --- used here
   help: read `old.get(0)` before line 2, or make a copy: `let old := seen.copy()`
 ```
 
-In a proof this is fine, and `old` is the list from before. The compiler doesn't put in the copy itself.
+## Why not a list type in the compiler
 
-## What the check of ownership gives, and what it doesn't
+That was my first proposal: a type for lists that grow, with `push` as an operation of the compiler.
 
-| | |
-| --- | --- |
-| **It gives,** proved | if a program with `&mut` passes, the machine does what the code says ([`passes_so_runs`](../../lib/native/owning/proofs/check_allows.hthr)). It names the second use when it refuses |
-| **It doesn't find last uses.** | It says that a name must *not* be used any more. That one *won't* be used any more is another question, and part 2 above answers it |
-| **It has no operation that makes a new node.** | The small language has one, `fresh`, with its proof. The compiler's code doesn't yet |
-| **For a list in a variable it isn't needed.** | There is no reference that could go stale |
-
-So the first programs with `push` don't have to wait for the ownership check. These do:
-
-| Program | Why |
-| --- | --- |
-| `let r := &mut v[i]; *r := 5;` | `r` leads into the block, and a `push` in between moves it |
-| `fn longer(a, b: &mut Vec<u64>) → &mut Vec<u64>` | the caller doesn't know which one it gets |
-| `Vec<Vec<u64>>`, a tree, a hash table with lists | an owner lies in the memory of another one, and giving one back means giving back all in it |
-
-For the last row, owners in the check and lists here have to become one thing: a list is an owner whose block can grow. That is where this page and parts 6 to 8 of the [plan](../language/ownership-k1-design.md#the-plan-for-the-move) meet. I'd build the small thing first, and not wait with it.
+- Doubling, copying and giving back would have been proved *in* the compiler. Now they are library code, and the next container needs no change of the compiler.
+- Nobody could have said anything about the room in the source.
+- It would have been less work for the first program, because `Vec { items }` is already the value of such a type. That is what step 2 has to do now, and it turned out to be small.
 
 ## Who does what
 
-| | Has to do | Doesn't have to know |
-| --- | --- | --- |
-| **Reader** | `Vec::new`, `push`, `len`, `get` and `v[i]` as the four operations. A `Vec` in the state of a loop, as a parameter, and as a result. For the primes also `list_any_bit(primes.items, …)`, which is a loop over the items | that there is a heap, and which use is the last |
-| **Memory** | `push`, reading and giving back, as routines with their code. **Their theorems for a heap in which other lists lie too** (below) | how code looks |
-| **Ownership** (this session) | the type and the four operations in [`owning/op.hthr`](../../lib/native/owning/op.hthr), the step with its proof, the refusals | how a heap finds room |
-| **Machine code, optimizer** | nothing for the smallest program | |
-
-**1. For the memory session: more than one list.** [`Lies`](../../lib/std/memory/vec/right.hthr) says today that the heap has heard only the requests of this one list (`heard: Heard(heap(count), s0, asked(step), s)`). With two lists that is false after the first `push` of the second one. What the step needs of `push(h, v, x)`:
-
-```heather
-// `v` lies in `s`. On "done", `after` does in `s2`, with `x` behind it, and every other block is as it was.
-(b: Nat) → (b = v.start → Empty) → (b = after.start → Empty) → s2.block(b) = s.block(b)
-```
-
-The requests are only needed for "is there enough", so they can be a theorem of their own.
-
-**2. For the memory session: what is the heap in code?** Today it is one buffer, `Pages(count).words`. If it asks Linux for more, is it still one buffer at one address, with room at its end that isn't ours yet? Then nothing changes here. If it becomes several pieces, the machine code needs to know of them, and I'd like to know early.
-
-**3. For the reader:** is it easier to get `push` as an operation, as I propose, or as a call of a routine? With an operation, `Vec` needs a line like those for buffers. I propose operations, because then the code says which list grows, and the step doesn't have to look for names of routines.
-
-## Why not otherwise
-
 | | |
 | --- | --- |
-| **Write `main_on` for each program, with its proof** | That is what stands there for the primes: 89 lines and 166 of proof. A machine would have to find that proof anew for each program, with its loops and its invariants. The invariant is always the same one, "each list lies where its words say". So it belongs into one theorem |
-| **Let the reader do it** | The reader ties code to a function. It would have to know owners, last uses and the heap, and its rules for loops would all get a second form |
-| **Do it all with the trees and references of the check** | It is the right thing for lists in lists, and needs parts 6 to 8 first. A list in a variable has no reference, and shouldn't wait |
-| **After the optimizer instead of before it** | Then it would have to move `push` and `item` past each other, and know that they are about the same memory. Before it, they are stores and loads in a buffer, which it already leaves in order |
+| **Reader** | a form for `Slots<u64, n>`, and for `len` of it as the size. Then the rule of step 2: in a program on `Vec`, a value that means `r` is kept as `r`, and each operation is replaced by the one that fits |
+| **Memory** | `RawVec` with `push`, `get` and `grow` as a loop, the theorems `push_fits` and `get_items` for it, and the heap that asks Linux, with its contract. Done: the contract, the heap in the source, and its theorems for many vectors at a time |
+| **Ownership** (this session) | the type and the operations of the block, step 3 with its theorem, what is refused |
+| **Optimizer** | nothing for the first program. For lanes over `part`: that a buffer made before a loop stays outside of it |
 
 ## The order
 
-1. The type and the operations. A program written in code, by hand, with one list. Everything that reads operations takes `owning(o)` as a whole, so this touches the files in `lib/native/owning` and few others.
-2. The step, and what it makes of `remember`, compared by running both.
-3. The proof, against the contract. First for one routine with a loop, then for calls.
-4. With the reader: `remember` from its source. Then the primes, and `in_room.hthr` and `right.hthr` are deleted.
+1. The block in the compiler's language. It is one more type in `lib/native/owning`, where everything outside takes `owning(…)` as a whole.
+2. Step 3 without a proof, on code written by hand: `remember`, `turns`, a block that waits while another one goes through a routine. Run before and after, with the same results.
+3. The statement, with `remember`, `turns` and the primes as witnesses. **Then a look at it, before its proof.**
+4. The reader's form for `Slots`, and `remember` on `RawVec` from its source to bytes.
+5. The rule of step 2, and `remember` as you wrote it.
 
-**It is done when** `heather build` takes `primes.hthr` as it is, without the files beside it, and the theorem about the file is the one that is there now, plus "or it ran out".
+If the proof of step 3 grows too large: it can also be left out, and the compiler proves for each program that this one is right, always with the same claim, `Has` for each block. It takes longer for each build, and the theorem about the file is the same.
 
-**What I am least sure of:** the size of step 3. My estimates were too low every time. What speaks for a smaller one here is that no names of places are translated at calls, which was most of the work in part 5. What speaks against it is "ran out": at each call there are two ways on, and on one of them everything that is ours goes back.
-
-## From the memory session
-
-Asked on 24 December: is there one thing between `Vec { items }` and `VecAt`, is an owned block all that the compiler has to know, and what can be proved about memory in the source? And before that: is the contract right for a heap that asks Linux?
-
-### `Vec` as Rust has it, and what one sees of it
-
-In Rust the compiler knows nothing of `Vec`. It is a library type with three words: a block, a length and the room. `push` is library code, and it is the library that asks the allocator. The compiler knows who owns the block, and gives it back when nobody uses it any more.
-
-The same can be written in Heather, and it checks today: [`RoomVec`](../../examples/compiler-sketch/vec_with_room.hthr), 236 lines with its proofs.
-
-```heather
-struct RoomVec<A> {
-    room: ℕ,                                       // how many places there are
-    slots: Slots<A, room>,                         // the block
-    len: ℕ,                                        // how many are used
-    fits: len <= room,
-    filled: ∀ i: ℕ, i < len → slots.Written(i),    // so an item can be read
-}
-```
-
-`Vec { items }` is what one sees of it if one doesn't care about room. The function for that is `view`:
-
-| Theorem | It says |
-| --- | --- |
-| `push_view` | `v.push(x).view() = Vec::push(v.view(), x)`, whatever room `v` has |
-| `new_view` | `RoomVec::with_room(n).view() = Vec::new()`, for every `n` |
-| `push_stays` | as long as there is room, nobody is asked |
-| `fill_room` | `n` pushes end with room for at most `2 * n + 4` |
-
-**So yes, there is one thing between the two, and I propose both types.** `Vec` stays for programs that don't care: two with the same items are equal. `RoomVec` is for those that do, and it is how `Vec` works.
-
-**What stays a step of the compiler,** and what doesn't:
-
-| In the library | In the step |
-| --- | --- |
-| when a list grows, how much larger it gets, what is copied | where a block lies, who is asked for it, when it is given back, "ran out" |
-
-The right half can't be in the source. An address isn't something that a theorem about `push` should see, and "ran out" would be in every type. The left half should be, since that is what one wants to reason about.
-
-**The order I'd take:** first `RoomVec`, then `Vec`. A function on `RoomVec` needs nothing new in the reader but blocks: it is a struct, and its value says which words it is. A `Vec` doesn't say that, since many `RoomVec` look like the same one. So the theorem about a function `f` on `Vec` has to be: for *every* `RoomVec` that looks like `v`, it returns *one* that looks like `f(v)`. The steps for that are `push_view` and its like, one for each operation.
-
-### Is an owned block enough?
-
-Then the step knows a block instead of a list: take one with `n` places, read a place, write a place, give it back.
-
-| | What it is made of | Are the four enough? |
-| --- | --- | --- |
-| `Slots<A, n>` | it *is* the block | yes. Reading takes a proof that the place was written, so nobody reads what lies there by chance |
-| `RoomVec` | one block | yes |
-| `Marked<A, n>` | two: the marks and the slots | yes. All marks are cleared first, which is a loop of writes |
-| `Table`, `HashMap` | the same two | yes. Growing puts each entry into the new table |
-
-**They are enough for items that are words.** Items that own something themselves, as in `Vec<Vec<u64>>`, need two things more:
-
-1. **Taking out.** Reading such an item moves it, and then the place counts as not written. Otherwise two would own the same block. `Slots::take` is this.
-2. **What to do at the end.** A block doesn't know which of its places are written. `RoomVec` does, and `Marked` does. So the type has to say how it is given back, as with `Drop` in Rust.
-
-**What `grow` needs so that the old block goes back in time:**
-
-```heather
-let mut new: Slots<A, more> := Slots::new();       // from here on, both are there
-for i in self.len { new.set(i, self.slots.get(i, …)); }
-self := RoomVec { room: more, slots: new, … };     // nobody uses the old one any more
-```
-
-It needs the rule "give back right after the last use". The rule above gives back where the code jumps, returns or splits. That is the same moment as long as `grow` is a routine of its own. But take a round of a loop in which two lists grow, with both `grow`s written into it: then both old blocks stay until the end of the round. The program holds more than it has to, and the bound for one list is no bound for two. So I'd make it the rule from the beginning.
-
-If there is no room for `new`, nothing has changed yet, and the old block is still there. That is the way back that says "ran out".
-
-A fifth operation, "make this block larger where it lies", is only about speed. The library can use it when it is there.
-
-### What can be proved about memory in the source
-
-| Question | In the source? | |
-| --- | --- | --- |
-| How much does this value hold? | **Yes.** It is a field | `fill_room` |
-| Does this loop ask anybody? | **Yes** | `push_stays`, and `squares_ask_once` in [raw_vec.hthr](../../examples/compiler-sketch/raw_vec.hthr) |
-| How much has this list asked for, all in all? | **Yes.** Its room never gets smaller, so its room at the end says it: at most twice as much | `all_asked` |
-| How much does a *function* hold on its way? | **No** | `once_is_twice` |
-
-The last row doesn't change with a visible room. `once` makes one list and asks it twice. `twice` makes two and holds both:
-
-```heather
-fn once(n: ℕ) → ℕ { let v := squares(…, n); v.len + v.len }
-fn twice(n: ℕ) → ℕ { let v := squares(…, n); let w := squares(…, n); v.len + w.len }
-
-theorem once_is_twice: once = twice { Refl() }
-```
-
-Two functions are different only if they *return* different room. These return a number.
-
-So `needs` stays a question about the code, as in the [memory design](memory-design.md). But it gets much easier to answer. The code says which blocks are there at the same time, and the source says how large each one is. The proof of `fill_needs` carries "the room is at most `2 * i + 2`" through the code of one program. Here that is `push_tight`, proved once for all lists.
-
-### The contract, if the heap asks Linux
-
-**[contract.hthr](../../lib/std/memory/heap/contract.hthr) isn't the right one.** Two things in it only a fixed room can keep:
-
-1. **After a no, nothing is said about the heap.** With a fixed room nothing has happened then. A heap that asks Linux *has* asked. It is another heap, with the same blocks.
-2. **`Limit.same`:** "what is left depends only on what the blocks hold". With Linux it depends on what Linux says next.
-
-The one to prove against is the class [`Remembers`](../../lib/std/memory/memory.hthr). A fixed room, an arena and the heap that asks Linux all keep it, and the primes run on any of them.
-
-**Does "the heap had refused a request" say what question 113 agreed to?** Only if the theorem also says *which* request, and why. A heap that always says no would keep the short form. `Short(s, log)` has the reason:
-
-| | What `Short` says |
-| --- | --- |
-| Fixed room | the requests need more pages than there are, or one is for more than a page |
-| Asking Linux | no piece has room for these `n` words, and Linux said no to what was enough for them |
-
-The second one still allows two other reasons: more than 32 TiB, and more than 255 pieces. I want to get rid of the pieces.
-
-**More than one list.** This is done, for any memory: [among.hthr](../../lib/std/memory/vec/among.hthr).
-
-| Theorem | It says |
-| --- | --- |
-| `Now::push` | the item is behind the others, and every other block is as it was. Or there was no room, and all blocks are as they were |
-| `Now::give_back` | the block is gone, and all others are as they were |
-| `Pushed::other` | another list still lies where it did, and still shares no block with this one |
-
-Which requests came before doesn't matter there. "Is there enough" is a question of its own.
-
-### What the heap is in code
-
-**One row of words from a fixed address, which only gets longer.** A position is a number of a word, as today. The pieces are the heap's own business.
-
-**But it isn't a buffer.** What a routine may touch as a buffer is fixed when it is called, and this gets longer while it runs. So for the compiler it is a thing that the program is lent, like its output. It takes no register.
-
-For the step this means: don't write `item(v, k)` as a load from a buffer. I'd give the step, for each heap,
-
-- the types of the heap's value: one buffer for a fixed room, the thing and one word for Linux,
-- the routines `take`, `give`, `word` and `set_word`, with their theorems.
-
-Then the step is the same for all three, and it makes calls. A loop over many items gets them as an ordinary buffer: any routine that works on a buffer can be called on a part of the heap. I am building that now.
-
-A call for each single word is slower than a load. Making it one load again is possible later, and is a change in one place of the machine's proofs, since what a thread may touch is already allowed to grow there.
+**Least sure of:** step 3 for calls. A routine gets blocks, changes some, and the caller's others have to stay. In `blocks_in_heap` this is the second column and costs nothing, because a block has the same name everywhere. [Part 5](../language/ownership-k1-design.md#what-would-have-made-it-small) shows what it costs if that isn't so.

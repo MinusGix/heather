@@ -262,7 +262,7 @@ fn list_monad() → Monad(TypeCat(), list_functor()) { Monad::mk(NatTrans::mk(λ
 
 // The abstract extension operation computes the standard Option bind
 // and performs ordered concatenation for lists.
-theorem option_kleisli_bind<A, B>(f: A → Option<B>, x: Option<A>): kleisli_extend(TypeCat(), option_functor(), option_monad(), A, B, f, x) == Option::and_then(x, f) {
+theorem option_kleisli_bind<A, B>(f: A → Option<B>, x: Option<A>): kleisli_extend(TypeCat(), option_functor(), option_monad(), A, B, f, x) == Option::bind(x, f) {
     match x {
         None => Refl(),
         Some(a) => Refl()
