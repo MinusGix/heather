@@ -78,7 +78,13 @@ impl Elab<'_, '_> {
 
     /// The call that `apply` begins with, as a proof of the goal.
     fn call_for(&mut self, call: Index, goal: E, d: usize) -> Result<E> {
-        if self.ends_in_its_own(call)? { return self.call_alone(call, goal, d) }
+        if self.ends_in_its_own(call)? {
+            // Where the call says what `Q` is, this is a call like any other.
+            return match self.tried(|el| el.call_alone(call, goal, d))? {
+                Err(e) if e.message == "type mismatch" => self.tried(|el| el.check(call, goal, d))?.map_err(|_| e),
+                found => found,
+            }
+        }
         match self.tried(|el| el.check(call, goal, d))? {
             // Without its last arguments, a theorem is a function, and that is
             // what an implication asks for. If it isn't this one, they are goals.
