@@ -4,9 +4,7 @@
 export import self::rational_points;
 export import self::sqrt;
 import std::num::rat::round;
-import std::float::elementary::real;
-import std::float::creal_interval;
-import std::float::interval;
+import self::rounded_series;
 
 class Approx(x: CReal) {
     at: ℕ → Rat,
@@ -30,8 +28,6 @@ namespace Bound<K: OrderedField>({ x, y, z, a, b, c, e: K }) {
     theorem same_right(h: |x - y| <= e, same: z ≈ y): |x - z| <= e { by linarith }
 
     theorem wider(h: |x - y| <= a, more: a <= e): |x - y| <= e { by linarith }
-
-    theorem of_enclosure(low: y <= x, high: x <= z, narrow: z <= a, sum: a ≈ y + e, he: 0 < e): |x - y| <= e { by linarith }
 
     theorem below(hx: |x - a| <= b, hb: b <= 1, hy: |x - y| <= 1, ha: a <= c, next: z ≈ c + 1, last: e ≈ z + 1): y <= e { by linarith }
 
@@ -77,6 +73,8 @@ namespace Approx {
         CReal::same_of_none(Bound::of_close(close))
     }
 
+    fn of_same({ x, y: CReal }, way: Approx(y), h: x ≈ y) → Approx(x) { Approx { at: way.at, near: λ n => Bound::same_left(way.near(n), h) } }
+
     fn of_real({ x: CReal }, y: CReal, h: x ≈ y) → Approx(x) { Approx { at: y.at, near: λ n => Bound::same_left(CReal::near_at(y, n), h) } }
 
     inst fn rational({ q: Rat }) → Approx(ofRat(q)) { of_real(ofRat(q), CReal::field.refl(_)) }
@@ -116,51 +114,17 @@ fn Approx::through({ x: CReal }, { f: CReal → CReal }, way: Approx(x), at_rat:
     }
 }
 
-fn Approx::choose<P, Q>(c: P ∨ Q, a, b: Rat) → Rat {
-    match c {
-        Inl(_) => a,
-        Inr(_) => b,
-    }
+fn Approx::of_digits({ x: CReal }, digits: ∀ n: ℕ, ∃ r: Rat, |x - ofRat(r)| <= ofRat(inv_pow2(n))) → Approx(x) { Approx { at: λ n => (digits(n)).witness, near: λ n => (digits(n)).proof } }
+
+// The sum of a series, computed with `extra` more places than wanted. If the errors of the
+// rounded terms were too large after all, the exact partial sum is the answer.
+fn Approx::series({ x: CReal }, s: Series, extra: ℕ, h: x ≈ series_real(s)) → Approx(x) {
+    let slow := of_real(series_real(s), h);
+    of_digits(λ n => RoundedSum::pick(RoundedSum::of(s, n + width(n) + extra), h, ⟨slow.at(n), slow.near(n)⟩))
 }
 
-theorem Approx::choose_near<P, Q>({ x, e: CReal }, { a, b: Rat }, c: P ∨ Q, left: P → |x - ofRat(a)| <= e, right: |x - ofRat(b)| <= e): |x - ofRat(choose(c, a, b))| <= e {
-    match c {
-        Inl(p) => left(p),
-        Inr(_) => right,
-    }
-}
-
-// The lower end of an interval around `x`, if the interval is narrow enough. Otherwise
-// `slow`, which always is.
-fn Approx::pick(I: DyadicInterval, slow: Rat, n: ℕ) → Rat {
-    match I {
-        Bnd(low, high) => choose(rle_dec(drat(high), drat(low) + inv_pow2(n)), drat(low), slow),
-        Whole => slow,
-    }
-}
-
-theorem Approx::pick_near({ x: CReal }, { slow: Rat }, n: ℕ, h: |x - ofRat(slow)| <= ofRat(inv_pow2(n)), I: DyadicInterval, inside: interval_has_real(I, x)): |x - ofRat(pick(I, slow, n))| <= ofRat(inv_pow2(n)) {
-    match I generalizing (inside) {
-        Bnd(low, high) => {
-            have low_end: ofRat(drat(low)) <= x := (CReal::le_iff(_, _)).mpr(inside.left);
-            have high_end: x <= ofRat(drat(high)) := (CReal::le_iff(_, _)).mpr(inside.right);
-            choose_near(_, λ narrow => Bound::of_enclosure(low_end, high_end, ofRat::le(narrow), ofRat::add(_, _), CReal::pow2_pos(n)), h)
-        },
-        Whole => h,
-    }
-}
-
-fn extra_places(q: Rat) → ℕ { mul(4, abs_ceil(q)) + 10 }
-
-// Sums of fractions have large denominators. The interval arithmetic of the floating point
-// numbers rounds at every step, so it is much faster. It needs a few more binary places
-// than the result has.
-fn Approx::enclosed({ x: CReal }, extra: ℕ, e: Enclosed, h: x ≈ e.x) → Approx(x) {
-    Approx {
-        at: λ n => pick(e.at(0, n + extra), e.x.at(n), n),
-        near: λ n => Bound::same_left(pick_near(n, CReal::near_at(e.x, n), _, e.has(0, n + extra)), h),
-    }
-}
+// The terms of `exp(q)` first grow, up to `4^|q|`.
+fn extra_places(q: Rat) → ℕ { mul(2, abs_ceil(q)) + 8 }
 
 theorem CReal::halves_succ(n: ℕ): 2 * ofRat(inv_pow2(Succ(n))) ≈ ofRat(inv_pow2(n)) {
     have same: n + 1 = Succ(n) := by omega;
@@ -199,7 +163,7 @@ namespace Approx {
 
     inst fn exp({ x: CReal }, inst wx: Approx(x)) → Approx(exp(x)) {
         let m := size(wx);
-        through(f = exp, wx, λ q => enclosed(extra_places(q), exp_rat_enclosed(interval_mul, checked_mul(), q), exp::at_rat(q)), m + m, λ q n h => {
+        through(f = exp, wx, λ q => series(exp_series(q), extra_places(q), exp::at_rat(q)), m + m, λ q n h => {
             have close: |x - ofRat(q)| <= 1 := by linarith(h, CReal::pow2_le_one(n + (m + m)));
             have few: |exp(x) - exp(ofRat(q))| <= 4 ^ m * ofRat(inv_pow2(n + (m + m))) := exp::steady(below_size(wx, by linarith(CReal::field.zero_lt_one)), below_size(wx, close), h);
             Halving::scale(few, CReal::pow2_add(n, m + m), CReal::pow_four(m))
@@ -207,11 +171,11 @@ namespace Approx {
     }
 
     inst fn sin({ x: CReal }, inst wx: Approx(x)) → Approx(sin(x)) {
-        through(f = sin, wx, λ q => enclosed(extra_places(q), sin_rat_enclosed(interval_mul, checked_mul(), q), sin::at_rat(q)), 0, λ q n h => Bound::wider(sin::steady(h), ofRat::le(inv_pow2_antitone(n, n + 0, by omega))))
+        through(f = sin, wx, λ q => series(sin_series(q), extra_places(q), sin::at_rat(q)), 0, λ q n h => Bound::wider(sin::steady(h), ofRat::le(inv_pow2_antitone(n, n + 0, by omega))))
     }
 
     inst fn cos({ x: CReal }, inst wx: Approx(x)) → Approx(cos(x)) {
-        through(f = cos, wx, λ q => enclosed(extra_places(q), cos_rat_enclosed(interval_mul, checked_mul(), q), cos::at_rat(q)), 0, λ q n h => Bound::wider(cos::steady(h), ofRat::le(inv_pow2_antitone(n, n + 0, by omega))))
+        through(f = cos, wx, λ q => series(cos_series(q), extra_places(q), cos::at_rat(q)), 0, λ q n h => Bound::wider(cos::steady(h), ofRat::le(inv_pow2_antitone(n, n + 0, by omega))))
     }
 }
 
@@ -259,4 +223,49 @@ inst fn Approx::sqrt({ x: CReal }, { h: 0 <= x }, inst wx: Approx(x)) → Approx
 theorem approx::lt({ x, y: CReal }, n: ℕ, inst wx: Approx(x), inst wy: Approx(y), check: lt_bool(approx(x, n) + inv_pow2(n), approx(y, n) - inv_pow2(n)) = true): x < y {
     let e := inv_pow2(n);
     Bound::apart(near(x, n), near(y, n), ofRat::lt(lt_of_bool(_, _, check)), ofRat::add(approx(x, n), e), ofRat::sub(approx(y, n), e))
+}
+
+// `1, 2, 4, 8, …`
+fn doubled(k: ℕ) → ℕ {
+    match k {
+        0 => 1,
+        j + 1 with (n) => n + n,
+    }
+}
+
+theorem doubled::eq(k: ℕ): doubled(k) = pow(2, k) {
+    match k {
+        0 => Refl(),
+        j + 1 with (ih) => {
+            have next: pow(2, Succ(j)) = pow(2, j) + pow(2, j) := pow_two_succ_add(j);
+            by omega
+        },
+    }
+}
+
+theorem doubled::pos(k: ℕ): 0 < doubled(k) {
+    rw(doubled::eq(k));
+    pow_two_pos(k)
+}
+
+theorem doubled::reaches(n: ℕ): n <= doubled(width(n)) {
+    have above: n < pow(2, width(n)) := lt_pow_width(n);
+    rw(doubled::eq(width(n)));
+    by omega
+}
+
+// A step that squares the error, repeated from an error of at most `1/2`. This is how `pi`
+// and `log` are computed.
+fn Approx::steps({ x: CReal }, start: ∃ p: Rat, |x - ofRat(p)| <= ofRat(inv_pow2(1)), next: ∀ p: Rat, ∀ n: ℕ, 0 < n → |x - ofRat(p)| <= ofRat(inv_pow2(n)) → ∃ r: Rat, |x - ofRat(r)| <= ofRat(inv_pow2(n + n)), k: ℕ) → ∃ p: Rat, |x - ofRat(p)| <= ofRat(inv_pow2(doubled(k))) {
+    match k {
+        0 => start,
+        j + 1 with (last) => next(last.witness, doubled(j), doubled::pos(j), last.proof),
+    }
+}
+
+fn Approx::squaring({ x: CReal }, start: ∃ p: Rat, |x - ofRat(p)| <= ofRat(inv_pow2(1)), next: ∀ p: Rat, ∀ n: ℕ, 0 < n → |x - ofRat(p)| <= ofRat(inv_pow2(n)) → ∃ r: Rat, |x - ofRat(r)| <= ofRat(inv_pow2(n + n))) → Approx(x) {
+    of_digits(λ n => {
+        have ⟨p, near⟩ := steps(start, next, width(n));
+        ⟨p, Bound::wider(near, ofRat::le(inv_pow2_antitone(n, doubled(width(n)), doubled::reaches(n))))⟩
+    })
 }
