@@ -225,6 +225,114 @@ namespace Poly2 {
 
     theorem reduce_same({ w: Nat }, low, b: BitVec(w)): reduce(low, b) == b { BitVec::ext_bit_at(w, _, _, λ i h => bit_reduced(low, b, le_refl(w), i, h)) }
 
+    // # The whole product, and its remainder
+    // PCLMULQDQ gives all coefficients of a product, and what is above `x ^ w` is reduced later.
+    theorem times_none({ w, n: Nat }, low, u: BitVec(w), b: BitVec(n), none: ∀ i: Nat, BitVec::bit_at(b, i) == false): times(low, u, b) == 0 {
+        match b generalizing (none) {
+            BNil => Refl(),
+            BCons(k, bit, rest) with (ih) => {
+                have first: bit == false := none(0);
+                chain(cong_fn(λ c => plus_if(c, u, times_x(low, times(low, u, rest))), first), chain(cong_fn(times_x(low), ih(λ i => none(Succ(i)))), times_x_zero(low)))
+            }
+        }
+    }
+
+    // A factor is no more than its coefficients. Zeros above them change nothing.
+    theorem times_same({ w, n, m: Nat }, low, u: BitVec(w), b: BitVec(n), c: BitVec(m), same: ∀ i: Nat, BitVec::bit_at(b, i) == BitVec::bit_at(c, i)): times(low, u, b) == times(low, u, c) {
+        match b generalizing (m, c, same) {
+            BNil => flip(times_none(low, u, c, λ i => flip(same(i)))),
+            BCons(k, bit, rest) with (ih) => match c {
+                BNil => times_none(low, u, BCons(k, bit, rest), same),
+                BCons(j, other, more) => {
+                    have first: bit == other := same(0);
+                    chain(cong_fn(λ c => plus_if(c, u, times_x(low, times(low, u, rest))), first), cong_fn(λ r => plus_if(other, u, times_x(low, r)), ih(j, more, λ i => same(Succ(i)))))
+                }
+            }
+        }
+    }
+
+    theorem add_times({ w, n: Nat }, low, u: BitVec(w), b, c: BitVec(n)): times(low, u, b ⊕ c) == times(low, u, b) ⊕ times(low, u, c) {
+        match b generalizing (c) {
+            BNil => chain(flip(add_zero((0: BitVec(w)))), cong_fn(λ t => 0 ⊕ t, flip(times_none(low, u, c, λ i => BitVec::bit_at_ge(0, c, i, by omega))))),
+            BCons(k, x, rest) with (ih) => {
+                let y := BitVec::head_bit(c);
+                let more := BitVec::tail_bits(c);
+                have after: times_x(low, times(low, u, rest ⊕ more)) == times_x(low, times(low, u, rest)) ⊕ times_x(low, times(low, u, more)) := chain(cong_fn(times_x(low), ih(more)), times_x_add(low, _, _));
+                have right: times(low, u, c) == when(y, u) ⊕ times_x(low, times(low, u, more)) := chain(cong_fn(times(low, u), flip(BitVec::rebuild_eq(c))), times_is(low, u, y, more));
+                have sum: times(low, u, BCons(k, x, rest) ⊕ c) == (when(x, u) ⊕ when(y, u)) ⊕ (times_x(low, times(low, u, rest)) ⊕ times_x(low, times(low, u, more))) := chain(times_is(low, u, Bool::xor(x, y), rest ⊕ more), eq_congr(cong_fn(BitVec::bxor, when_xor(x, y, u)), after));
+                chain(sum, chain(swap_middle(_, _, _, _), flip(eq_congr(cong_fn(BitVec::bxor, times_is(low, u, x, rest)), right))))
+            }
+        }
+    }
+
+    // `a * b` in `w` bits. That is all of it if `w` is large enough.
+    fn product({ n, m: Nat }, w: Nat, a: BitVec(n), b: BitVec(m)) → BitVec(w) { times(0, BitVec::resize(a, w), b) }
+
+    theorem reduce_times_x({ w, d: Nat }, low: BitVec(d), c: BitVec(w), small: BitVec::sign_bit(c) == false): reduce(low, BitVec::shift_left_one(c)) == times_x(low, reduce(low, c)) {
+        times_same(low, _, _, BCons(w, false, c), λ i => if less: i < w {
+            chain(bit_shifted(c, i, less), match i {
+                0 => Refl(),
+                k + 1 => Refl()
+            })
+        } else {
+            chain(BitVec::bit_at_ge(w, _, i, by omega), match i generalizing (less) {
+                0 => Refl(),
+                k + 1 => if inside: k < w {
+                    have top: Nat::pred(w) = k := by omega;
+                    chain(flip(small), cong_fn(BitVec::bit_at(c), top))
+                } else { flip(BitVec::bit_at_ge(w, c, k, by omega)) }
+            })
+        })
+    }
+
+    theorem bit_resized({ n: Nat }, w: Nat, a: BitVec(n), room: n <= w, i: Nat): BitVec::bit_at(BitVec::resize(a, w), i) == BitVec::bit_at(a, i) {
+        if inside: i < w { BitVec::bit_at_resize(a, w, i, inside) } else { chain(BitVec::bit_at_ge(w, _, i, by omega), flip(BitVec::bit_at_ge(n, a, i, by omega))) }
+    }
+
+    theorem bit_of_when({ w: Nat }, b: Bool, a: BitVec(w), i: Nat, none: BitVec::bit_at(a, i) == false): BitVec::bit_at(when(b, a), i) == false {
+        match b {
+            true => none,
+            false => BitVec::bit_at_ofNat_zero(w, i)
+        }
+    }
+
+    // The degree of a product is below `n + m`, so nothing is reduced on the way.
+    theorem product_high({ n, m: Nat }, w: Nat, a: BitVec(n), b: BitVec(m), room: n + m <= w, i: Nat, h: n + m <= i): BitVec::bit_at(product(w, a, b), i) == false {
+        match b generalizing (room, i, h) {
+            BNil => BitVec::bit_at_ofNat_zero(w, i),
+            BCons(k, bit, rest) with (ih) => {
+                let u := BitVec::resize(a, w);
+                let before := product(w, a, rest);
+                have next: times_x(0, before) == BitVec::shift_left_one(before) := times_x_small(0, before, ih(by omega, _, by omega));
+                have first: BitVec::bit_at(when(bit, u), i) == false := bit_of_when(bit, u, i, chain(bit_resized(w, a, by omega, i), BitVec::bit_at_ge(n, a, i, by omega)));
+                have second: BitVec::bit_at(BitVec::shift_left_one(before), i) == false := if inside: i < w {
+                    chain(bit_shifted(before, i, inside), match i generalizing (h) {
+                        0 => Refl(),
+                        j + 1 => ih(by omega, j, by omega)
+                    })
+                } else { BitVec::bit_at_ge(w, _, i, by omega) };
+                chain(cong_fn(λ c => BitVec::bit_at(c, i), chain(times_is(0, u, bit, rest), cong_fn(λ c => when(bit, u) ⊕ c, next))), chain(BitVec::bit_at_bxor(w, _, _, i), eq_congr(cong_fn(Bool::xor, first), second)))
+            }
+        }
+    }
+
+    theorem reduce_product({ n, m, d: Nat }, w: Nat, low: BitVec(d), a: BitVec(n), b: BitVec(m), room: n + m <= w): reduce(low, product(w, a, b)) == times(low, reduce(low, a), b) {
+        match b generalizing (room) {
+            BNil => times_none(low, _, _, BitVec::bit_at_ofNat_zero(w)),
+            BCons(k, bit, rest) with (ih) => {
+                let before := product(w, a, rest);
+                have small: BitVec::sign_bit(before) == false := product_high(w, a, rest, by omega, _, by omega);
+                have open: product(w, a, b) == when(bit, BitVec::resize(a, w)) ⊕ BitVec::shift_left_one(before) := chain(times_is(0, _, bit, rest), cong_fn(λ c => when(bit, BitVec::resize(a, w)) ⊕ c, times_x_small(0, before, small)));
+                have first: reduce(low, when(bit, BitVec::resize(a, w))) == when(bit, reduce(low, a)) := match bit {
+                    true => times_same(low, _, _, a, bit_resized(w, a, by omega)),
+                    false => times_none(low, _, _, BitVec::bit_at_ofNat_zero(w))
+                };
+                have second: reduce(low, BitVec::shift_left_one(before)) == times_x(low, times(low, reduce(low, a), rest)) := chain(reduce_times_x(low, before, small), cong_fn(times_x(low), ih(by omega)));
+                chain(cong_fn(reduce(low), open), chain(add_times(low, _, _, _), chain(eq_congr(cong_fn(BitVec::bxor, first), second), flip(times_is(low, _, bit, rest)))))
+            }
+        }
+    }
+
     // # The laws of a commutative ring
     theorem mul_comm({ w: Nat }, low, a, b: BitVec(w)): mul(low, a, b) == mul(low, b, a) {
         chain(cong_fn(λ c => times(low, c, b), flip(reduce_same(low, a))), chain(times_swap(low, _, a, b), cong_fn(λ c => times(low, c, a), reduce_same(low, b))))

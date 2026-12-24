@@ -2,7 +2,6 @@ export import self::bitvec::words;
 export import self::bitvec::bits;
 export import self::bitvec::count;
 export import self::bitvec::div_resize;
-export import self::bitvec::polynomial;
 export import self::bitvec::zero_mask;
 
 // A carry out of a two-bit register wraps to zero.

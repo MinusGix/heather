@@ -326,6 +326,32 @@ namespace Aes {
 
     theorem times_inverse: ∀ b: u8, times(b, inverse(b)) == (if BitVec::eq_bit(b, 0) { 0 } else { 1 }) { each_byte(Refl()) }
 
+    // `b^254` in another order, `(… ((b)^2 b)^2 …)^2`: times `b` and then squared, seven times.
+    fn by_squares(b: u8, k: Nat) → u8 {
+        match k {
+            0 => 1,
+            _ + 1 with (before) => times(times(before, b), times(before, b))
+        }
+    }
+
+    theorem two_orders<K: CommRing>(b, p: K): (p * b) * (p * b) ≈ p * (p * (b * b)) { by ring }
+
+    theorem later_square<K: CommRing>(p, u, v: K): (p * u) * v ≈ (p * v) * u { by ring }
+
+    // Before round `k` the product is `by_squares(b, k)`, and times `b^2` it is the square of the square.
+    fn Squares(b: u8, k: Nat, square, product: u8) → Sort { product == by_squares(b, k) ∧ times(product, times(b, b)) == times(square, square) }
+
+    theorem next_square(b: u8, k: Nat, square, product: u8, h: Squares(b, k, square, product)): Squares(b, Succ(k), times(square, square), times(product, times(square, square))) {
+        let next := times(square, square);
+        have regroup: times(product, next) == times(times(product, b), times(product, b)) := chain(cong_fn(times(product), flip(h.right)), flip(@two_orders(u8, field, b, product)));
+        ⟨chain(regroup, cong_fn(λ r => times(times(r, b), times(r, b)), h.left)), chain(@later_square(u8, field, product, next, times(b, b)), cong_fn(λ c => times(c, next), h.right))⟩
+    }
+
+    theorem inverse_by_squares(b: u8): inverse(b) == by_squares(b, 7) {
+        let all := Loop::count_rule(inverse::loop, Refl(), λ k s => Squares(b, k, s.fst, s.snd), λ k s h so_far => next_square(b, k, s.fst, s.snd, so_far), (b, 1), ⟨Refl(), Poly2::one_mul(0x1b, _)⟩);
+        all.left
+    }
+
     theorem inv_affine_affine: ∀ b: u8, inv_affine(affine(b)) == b { each_byte(Refl()) }
 
     // (4.10)
@@ -500,4 +526,23 @@ namespace Aes {
     }
 
     theorem decrypt_is(nk: Nat, key: Buffer(u8, mul(4, nk)), block: State): decrypt(nk, key, block) == eq_inv_cipher(block, eq_schedule(key_expansion(nk, key))) { flip(eq_inv_cipher_is(block, key_expansion(nk, key))) }
+
+    // ## Other ways to compute them
+    // Whoever goes from state to state as the cipher does, computes the cipher. So for AESENC it's enough to
+    // look at one round.
+    theorem cipher_by({ nr: Nat }, w: Buffer(Word, mul(4, nr + 1)), input, out: State, state: Nat → State, start: ∀ there: 0 <= nr, state(0) == add_round_key(input, round_key(w, 0, there)), step: ∀ k: Nat, ∀ there: Succ(k) <= nr, state(Succ(k)) == round(state(k), round_key(w, Succ(k), there)), last: ∀ there: nr <= nr, out == last_round(state(nr - 1), round_key(w, nr, there))):
+        out == cipher(input, w)
+    {
+        have rounds: Loop::run(cipher::loop(w), (0, add_round_key(input, round_key(w, 0, by omega)))) == state(nr - 1) :=
+            Loop::count_rule(cipher::loop(w), Refl(), λ k s => s == state(k), λ k s h so_far => flip(chain(step(k, by omega), eq_congr(cong_fn(round, flip(so_far)), same_at(round_key(w), by omega, _, _)))), _, flip(start(by omega)));
+        chain(last(by omega), cong_fn(λ s => last_round(s, round_key(w, nr, by omega)), flip(rounds)))
+    }
+
+    theorem eq_inv_cipher_by({ nr: Nat }, dw: Buffer(Word, mul(4, nr + 1)), input, out: State, state: Nat → State, start: ∀ there: nr <= nr, state(0) == add_round_key(input, round_key(dw, nr, there)), step: ∀ k: Nat, k < nr - 1 → ∀ there: nr - 1 - k <= nr, state(Succ(k)) == eq_inv_round(state(k), round_key(dw, nr - 1 - k, there)), last: ∀ there: 0 <= nr, out == eq_inv_last_round(state(nr - 1), round_key(dw, 0, there))):
+        out == eq_inv_cipher(input, dw)
+    {
+        have rounds: Loop::run(eq_inv_cipher::loop(dw), (0, add_round_key(input, round_key(dw, nr, by omega)))) == state(nr - 1) :=
+            Loop::count_rule(eq_inv_cipher::loop(dw), Refl(), λ k s => s == state(k), λ k s h so_far => flip(chain(step(k, h, by omega), cong_fn(λ s => eq_inv_round(s, round_key(dw, nr - 1 - k, by omega)), flip(so_far)))), _, flip(start(by omega)));
+        chain(last(by omega), cong_fn(λ s => eq_inv_last_round(s, round_key(dw, 0, by omega)), flip(rounds)))
+    }
 }
