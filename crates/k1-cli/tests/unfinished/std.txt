@@ -77,7 +77,6 @@ std::crypto::ghash::Gcm::ups_times
 std::crypto::ghash::Gcm::ups_up
 std::crypto::ghash::Gcm::ups_when
 # std::crypto::sha2_lanes: SHA-2 by four, for the same reason as std::data::lanes
-std::crypto::sha2_lanes::Sha2::begins
 std::crypto::sha2_lanes::Sha2::compress_by_four_is
 std::crypto::sha2_lanes::Sha2::four_rounds_is
 std::crypto::sha2_lanes::Sha2::four_steps
@@ -85,7 +84,9 @@ std::crypto::sha2_lanes::Sha2::hash_by_four::loop_eq
 std::crypto::sha2_lanes::Sha2::hash_by_four_is
 std::crypto::sha2_lanes::Sha2::run_by_four::loop_eq
 std::crypto::sha2_lanes::Sha2::run_by_four_is
+std::crypto::sha2_lanes::Sha2::turn_is
 # std::crypto::sha2_schedule: SHA-2 by four, for the same reason as std::data::lanes
+std::crypto::sha2_schedule::Sha2::next_four_is
 std::crypto::sha2_schedule::Sha2::schedule_word
 # std::data: trees, tries, heaps, union-find and congruence closure are structures that hold lists and finite maps (issues/small-kernel-opens-structures-first.md)
 # std::data::bitvec: arithmetic on words, which the small kernel does in unary (issues/small-kernel-doubles-its-work-with-each-bit.md)
@@ -133,7 +134,6 @@ std::data::lanes::word::Loop::count_in_lanes
 std::data::lanes::word::Loop::each_in_groups
 std::data::lanes::word::Loop::each_in_lanes
 std::data::lanes::word::Loop::write_in_lanes
-std::data::lanes::write::Lanes::write::loop2_eq
 std::data::lanes::write::Lanes::write::loop_eq
 std::data::list::window::window_window
 std::data::map::examples::entries
@@ -232,6 +232,15 @@ std::memory::examples::count_words_right
 std::memory::examples::finds
 std::memory::examples::grows
 std::memory::examples::more_after
+std::memory::examples::primes::Output::number::loop
+std::memory::examples::primes::Output::number::loop_eq
+std::memory::examples::primes::asks::Along::memory_says
+std::memory::examples::primes::asks::as_many_primes
+std::memory::examples::primes::asks::counted
+std::memory::examples::primes::asks::linux_is_asked_six_times
+std::memory::examples::primes::asks::primes_ask_for
+std::memory::examples::primes::asks::room_with_95
+std::memory::examples::primes::asks::same_primes
 std::memory::examples::primes::from_linux::all_or_refused
 std::memory::examples::primes::from_linux::either
 std::memory::examples::primes::in_room::always_enough
@@ -243,14 +252,19 @@ std::memory::examples::primes::on_memory::print_primes_on::loop_eq
 std::memory::examples::primes::print_primes::loop_eq
 std::memory::examples::primes::right::Along::prints
 std::memory::examples::primes::right::Along::start
+std::memory::examples::primes::right::Going::ends
 std::memory::examples::primes::right::Rest::next
 std::memory::examples::primes::right::digit_began
-std::memory::examples::primes::right::number_began
+std::memory::examples::primes::right::digits_began
+std::memory::examples::primes::right::place_began
 std::memory::examples::primes::right::print_primes_is
 std::memory::examples::primes::right::print_primes_right
 std::memory::examples::primes::right::rest_began
 std::memory::examples::primes::right::rounds_right
 std::memory::examples::small_again
+std::memory::examples::squares::one_answer
+std::memory::examples::squares::quiet_fill
+std::memory::examples::squares::squares_ask_once
 std::memory::hash::Nat::hash#agrees
 std::memory::hash::Nat::hash_eq
 std::memory::hash::mix_zero
@@ -441,7 +455,6 @@ std::memory::heap::whole::Whole::took_run
 std::memory::heap::whole::Whole::took_words
 std::memory::heap::whole::size_of_pages
 std::memory::marked::Marked::get_take
-std::memory::marked::Marked::took_out
 std::memory::memory::arena::$instance
 std::memory::memory::arena::Arena::begins
 std::memory::memory::arena::Arena::place
@@ -501,6 +514,7 @@ std::memory::memory::growing::held::as_words
 std::memory::memory::growing::held::few_pages
 std::memory::memory::growing::held::piece_yes
 std::memory::memory::growing::held::words_long
+std::memory::memory::growing::last_word
 std::memory::memory::growing::longer
 std::memory::memory::growing::one_is_few
 std::memory::memory::growing::piece_new_long
@@ -522,11 +536,13 @@ std::memory::memory::growing::right::few_block_pages
 std::memory::memory::growing::right::not_below_most
 std::memory::memory::growing::right::over_page
 std::memory::memory::growing::right::over_twice
+std::memory::memory::growing::right::place
 std::memory::memory::growing::right::shifted
 std::memory::memory::growing::right::small_page
 std::memory::memory::growing::right::some_below
 std::memory::memory::growing::right::with_table_pages
 std::memory::memory::growing::set_first
+std::memory::memory::growing::set_first_long
 std::memory::memory::growing::taking::Growing::take_any_right
 std::memory::memory::growing::taking::Growing::take_from_right
 std::memory::memory::growing::taking::Growing::take_in_right
@@ -537,6 +553,7 @@ std::memory::probing::Marked::shift_in#agrees
 std::memory::probing::Marked::shift_in_eq
 std::memory::rounds::Loop::words_rule
 std::memory::rounds::round_first
+std::memory::space::bytes::little_bit
 # std::memory::store: the hash table on the blocks of the heap, for the same reason as std::memory::heap
 std::memory::store::examples::it_grows
 std::memory::store::examples::it_is_busy
@@ -719,12 +736,13 @@ std::tactic::ground::tests::large_constants
 std::tactic::ground::tests::numbers_multiply
 # std::text: UTF-8, literals and the edit distance: sums of words are counted in unary (issues/small-kernel-opens-structures-first.md)
 std::text::edit_distance::List::distance_after
-std::text::edit_row::EditRow::distance::loop
-std::text::edit_row::EditRow::distance::loop3
+std::text::edit_row::EditRow::distance
+std::text::edit_row::EditRow::distance::loop2_eq
 std::text::edit_row::EditRow::distance::loop3_eq
 std::text::edit_row::EditRow::distance::loop_eq
 std::text::edit_row::EditRow::entry_is
 std::text::edit_row_is::EditRow::cost_is
+std::text::edit_row_is::EditRow::distance_is
 std::text::edit_row_is::EditRow::fill
 std::text::edit_row_is::EditRow::fill_round
 std::text::edit_row_is::EditRow::first_between
