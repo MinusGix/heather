@@ -35,4 +35,13 @@ The compiler, the reader and the tactics don't know the name. These files do:
 | Comparison with C and Rust | 13 programs in `bench/programs`: `add_big`, `base64`, `bubble_pass`, `copy_bytes`, `insertion_sort`, `levenshtein`, `matmul`, `merge`, `prefix_sums`, `quicksort`, `reverse`, `sha256_block`, `sieve`. Their pages in `bench/results` quote them |
 | Documents | one line in `docs/proof-guide.md`, one in `lib/std/memory/README.md` |
 
-On 2026-12-24 there were open changes to `objects.rs` on `claude/machine-code`, `claude/more-instructions`, `claude/optimizer` and `claude/reader`, and to the proof guide on five branches. Nobody had changed the others, apart from `ran_out.hthr`, which came from the branch for memory.
+On 2026-12-24 these branches had open changes to the files above, or new files with the name:
+
+| Branch | Changed | New files with the name |
+| --- | --- | --- |
+| `claude/next`, `claude/machine-code` | `levenshtein.hthr`, `objects.rs`, the proof guide | `loops.hthr` and `missing.hthr` in `lib/native/examples`, `edit_row.hthr` and `edit_row_is.hthr` in `lib/std/text` |
+| `claude/optimizer` | `objects.rs`, the proof guide | `loops.hthr`, `missing.hthr`, `proved.hthr` |
+| `claude/object-files`, `claude/real-functions` | `objects.rs`, the proof guide | `loops.hthr`, `missing.hthr` |
+| `claude/reader` | `objects.rs` | `choices.hthr`, `once.hthr`, `sums.hthr` |
+
+So the moment is after these are merged.

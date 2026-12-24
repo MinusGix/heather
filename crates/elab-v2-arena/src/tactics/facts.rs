@@ -271,19 +271,9 @@ impl Problem<'_> {
         }
     }
 
-    /// A word's literal or a power of two, for which a theorem says what it is.
+    /// A word's literal, for which a theorem says what it holds.
     fn stated_value(&mut self, t: &E, value: u64) -> Option<E> {
         let at = self.values.iter().position(|v| v.term == *t).or_else(|| {
-            // `pow(2, 9)`, as in what a shift by 9 does. To see that `mul(pow(2, 9), x)`
-            // is `mul(512, x)`, the small kernel would open `x`.
-            if let Some((base, n)) = self.signature.pair(t, self.module.library("std::num::nat", "pow")) {
-                let law = self.module.library("std::num::facts", "Nat::power_value")?;
-                let (NatLit(2), NatLit(_)) = (&**base, &**n) else { return None };
-                let v = NatLit(value).expr();
-                let proof = Const(law, vec![]).expr().apps([n.clone(), v.clone(), Refl(Nat.expr(), v).expr()]);
-                self.values.push(Value { term: t.clone(), value, proof });
-                return Some(self.values.len() - 1)
-            }
             let [to_nat, of_nat] = ["BitVec::toNat", "BitVec::ofNat"].map(|name| self.module.library("std::data::bitvec::core", name));
             let law = self.module.library("std::data::bitvec::facts", "Word::literal_value")?;
             let (width, word) = self.signature.pair(t, to_nat)?;
@@ -298,6 +288,25 @@ impl Problem<'_> {
             Some(self.values.len() - 1)
         })?;
         Some(Const(VALUE - at as u32, vec![]).expr())
+    }
+
+    /// A factor or a summand, such as the two `pow(2, 9)` in what a shift by 9
+    /// does. A theorem says what they are. Without it, the small kernel would
+    /// open `x` to see that `mul(pow(2, 9), x)` is `mul(512, x)`.
+    fn part(&mut self, t: &E, d: usize) -> Result<E> {
+        let pow = self.module.library("std::num::nat", "pow");
+        if let Some((base, n)) = self.signature.pair(t, pow) && let (NatLit(2), NatLit(_)) = (&**base, &**n)
+            && let Some(law) = self.module.library("std::num::facts", "Nat::power_value")
+            && let Some(v) = self.value(t) && let NatLit(value) = *v && value <= LARGE
+        {
+            let at = self.values.iter().position(|v| v.term == *t).unwrap_or_else(|| {
+                let proof = Const(law, vec![]).expr().apps([n.clone(), v.clone(), Refl(Nat.expr(), v.clone()).expr()]);
+                self.values.push(Value { term: t.clone(), value, proof });
+                self.values.len() - 1
+            });
+            return Ok(Const(VALUE - at as u32, vec![]).expr())
+        }
+        self.number(t, d)
     }
 
     /// The value that stands for a term, if `t` is one of `values`.
@@ -388,10 +397,10 @@ impl Problem<'_> {
     fn linear(&mut self, t: &E, d: usize) -> Result<Option<E>> {
         let binary = |id: u32, a: E, b: E| Const(id, vec![]).expr().apps([a, b]);
         if let Some((a, b)) = self.signature.pair(t, Some(self.signature.add)) {
-            return Ok(Some(binary(self.signature.add, self.number(a, d + 1)?, self.number(b, d + 1)?)))
+            return Ok(Some(binary(self.signature.add, self.part(a, d + 1)?, self.part(b, d + 1)?)))
         }
         if let Some((a, b)) = self.signature.pair(t, Some(self.signature.mul)) {
-            let (a, b) = (self.number(a, d + 1)?, self.number(b, d + 1)?);
+            let (a, b) = (self.part(a, d + 1)?, self.part(b, d + 1)?);
             let literal = |t: &E| matches!(**t, Zero | NatLit(_)) || self.valued(t).is_some();
             return Ok(if literal(&a) || literal(&b) { Some(binary(self.signature.mul, a, b)) } else { None })
         }
