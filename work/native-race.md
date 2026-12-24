@@ -7,6 +7,7 @@ Heather's compiler takes about as long as `gcc -O2` on small programs that look 
 
 ## Evidence
 - `scripts/race` compiles 23 programs with our compiler, gcc and rustc, compares their answers, counts instructions and takes the time. The [last run](../bench/results/README.md) has a page for each program, with our machine code next to gcc's.
+- The full `scripts/test` on `3185c10ae`, with `master` at `68787615b`: 1206 passed, 0 failed, 27 ignored (2026-12-24). `scripts/race --check` is one of these tests.
 - `lower_bound` finds a word among 4,096 in 1,130 cycles, and gcc's code in 200. With one loop instead of three, a shift for `/ 2` and two jumps it takes 205. That was tried by hand.
 
 ## Remaining
