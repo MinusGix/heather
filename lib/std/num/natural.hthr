@@ -35,25 +35,13 @@ class Natural<N: Type> extends Operator::Add<N>, Operator::Sub<N>, Operator::Mul
     toNat_sub: ∀ x, y: N, toNat(y) <= toNat(x) → toNat(x - y) = toNat(x) - toNat(y),
     toNat_div: ∀ x, y: N, 0 < toNat(y) → toNat(x / y) = toNat(x) / toNat(y),
     toNat_rem: ∀ x, y: N, toNat(x % y) = toNat(x) % toNat(y),
-}
-
-// The first number that is too large: the limit, and without one a number above `n`.
-fn Natural::too_large(limit, n: ℕ) → ℕ {
-    match limit {
-        0 => Succ(n),
-        _ + 1 => limit,
-    }
-}
-
-theorem Natural::too_large_known(limit, n: ℕ): (limit = 0 ∧ Natural::too_large(limit, n) = n + 1) ∨ (0 < limit ∧ Natural::too_large(limit, n) = limit) {
-    match limit {
-        0 => Inl(⟨Refl(), by omega⟩),
-        _ + 1 => Inr(⟨by omega, Refl()⟩),
-    }
+    // `n` fits if it is below this: the limit, or `n + 1` if there is none.
+    room: ℕ → ℕ,
+    room_is: ∀ n: ℕ, (limit = 0 ∧ room(n) = n + 1) ∨ (0 < limit ∧ room(n) = limit),
 }
 
 // `Fits<u64>(n)` is `n < 2 ^ 64`, and `Fits<ℕ>(n)` always holds.
-fn Fits<N: Natural>(n: ℕ) → Sort { n < Natural::too_large(N.limit, n) }
+fn Fits<N: Natural>(n: ℕ) → Sort { n < N.room(n) }
 
 namespace Natural<N: Natural> {
     // Numbers are compared as numbers in ℕ, and `xs[i]` is the element at that place.
@@ -66,6 +54,8 @@ namespace Natural<N: Natural> {
 
     // ## What `omega` knows
     theorem small_known: N.limit = 0 ∨ 256 <= N.limit { N.small }
+
+    theorem room_known(n: ℕ): (N.limit = 0 ∧ N.room(n) = n + 1) ∨ (0 < N.limit ∧ N.room(n) = N.limit) { N.room_is(n) }
 
     // What a remainder by the limit is.
     theorem unwrapped(n: ℕ): n % N.limit = n ∨ (0 < N.limit ∧ N.limit <= n) {
@@ -161,7 +151,7 @@ namespace Natural<N: Natural> {
     }
 }
 
-register omega Natural::too_large_known;
+register omega Natural::room_known;
 
 register omega Natural::small_known;
 
@@ -196,4 +186,6 @@ instance Natural<ℕ> {
     toNat_sub := λ _ _ _ => Refl(),
     toNat_div := λ _ _ _ => Refl(),
     toNat_rem := λ _ _ => Refl(),
+    room := λ n => n + 1,
+    room_is := λ _ => Inl(⟨Refl(), Refl()⟩),
 }

@@ -26,7 +26,7 @@ fn checksum(xs: List<u32>) → u32 {
 // Both add up the list.
 fn sum(xs: List<u32>) → u32 { foldr(xs, λ a b => a + b, 0) }
 
-theorem checksum_adds(xs: List<u32>, fits: len(xs) < 2 ^ 64): checksum(xs) == sum(xs) {
+theorem checksum_adds(xs: List<u32>, fits: Fits<u64>(len(xs))): checksum(xs) == sum(xs) {
     let laws: CommMonoid<u32>(λ a b => a + b) := BitVec::add_monoid;
     let left := CommMonoid::left(laws, xs);
     let together := λ(totals: Lanes<u32, 16>) => Lanes::together(λ a b => a + b, 0, totals);
