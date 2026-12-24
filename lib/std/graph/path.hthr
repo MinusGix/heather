@@ -63,6 +63,70 @@ namespace Path<V: Compare> {
     }
 }
 
+// Paths without detours.
+theorem List::nodup_later<A>(xs, ys: List<A>): NoDup(append(xs, ys)) → NoDup(ys) {
+    match xs {
+        Nil => λ h => h,
+        Cons(_, _) with (ih) => λ h => ih(h.snd)
+    }
+}
+
+theorem List::nodup_apart<A>(xs, ys: List<A>, x: A): NoDup(append(xs, ys)) → Mem(x, xs) → ¬Mem(x, ys) {
+    match xs {
+        Nil => λ _ none => match none {},
+        Cons(z, t) with (ih) => λ h m there => match m {
+            Inl(e) => h.fst({
+                rw(-e);
+                mem_append_r(x, t, ys, there)
+            }),
+            Inr(m) => ih(h.snd, m, there),
+        }
+    }
+}
+
+namespace Path<V: Compare> {
+    // A path through `x` is one to `x` and one from there on.
+    theorem part_at(g: Graph<V>, a, b, x: V, via: List<V>): Path(g, a, via, b) → Mem(x, via) → (∃ xs, ys: List<V>, via = append(xs, [x, ..ys]) ∧ Path(g, a, append(xs, [x]), x) ∧ Path(g, x, ys, b)) {
+        match via generalizing (a) {
+            Nil => λ _ none => match none {},
+            Cons(y, t) with (ih) => λ p m => match m {
+                Inl(e) => {
+                    rw(e);
+                    ⟨Nil, t, Refl(), ⟨p.left, Refl()⟩, p.right⟩
+                },
+                Inr(m) => {
+                    let ⟨xs, ys, all, first, rest⟩ := ih(y, p.right, m);
+                    ⟨[y, ..xs], ys, by rw(all), ⟨p.left, first⟩, rest⟩
+                },
+            }
+        }
+    }
+
+    // Leaving out the rounds gives a path that visits no node twice.
+    theorem simple(g: Graph<V>, a, b: V, via: List<V>): Path(g, a, via, b) → (∃ ws: List<V>, Path(g, a, ws, b) ∧ NoDup([a, ..ws]) ∧ (∀ x: V, Mem(x, ws) → Mem(x, via))) {
+        match via generalizing (a) {
+            Nil => λ p => ⟨Nil, p, ⟨λ none => none, Triv⟩, λ x none => none⟩,
+            Cons(x, t) with (ih) => λ p => {
+                let ⟨ws, rest, once, from⟩ := ih(x, p.right);
+                have within: (∀ y: V, Mem(y, [x, ..ws]) → Mem(y, [x, ..t])) := λ y m => match m {
+                    Inl(e) => Inl(e),
+                    Inr(m) => Inr(from(y, m)),
+                };
+                if back: [x, ..ws].has(a) = true {
+                    let ⟨xs, ys, all, _, short⟩ := part_at(g, a, b, a, [x, ..ws], ⟨p.left, rest⟩, (List::has_iff_mem(_, a)).mp(back));
+                    rw(all) in once;
+                    ⟨ys, short, List::nodup_later(xs, [a, ..ys], once), λ y m => within(y, {
+                        rw(all);
+                        mem_append_r(y, xs, [a, ..ys], Inr(m))
+                    })⟩
+                } else {
+                    ⟨[x, ..ws], ⟨p.left, rest⟩, ⟨λ again => back((List::has_iff_mem(_, a)).mpr(again)), once⟩, within⟩
+                }
+            }
+        }
+    }
+}
+
 namespace Reaches<V: Compare> {
     theorem refl(g: Graph<V>, a: V): Reaches(g, a, a) { ⟨Nil, Refl()⟩ }
 
