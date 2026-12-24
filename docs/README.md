@@ -21,6 +21,7 @@ Kernels:
 
 - [The kernel's rules](kernel/k1-spec.md) and [what is proved about them](kernel/k1-metatheory.md).
 - [The fast kernel](kernel/k1-fast-kernel-design.md): design for lazy evaluation, real numbers and packed words in `k1-arena`, with the same rules as `k1`. All of it is built.
+- [Review of the two K1 kernels](kernel/k1-review-2026-12.md), December 2026: what was found, which rules and checks have a test, what is left to look at, and how to run the checks again.
 
 Compiler:
 

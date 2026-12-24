@@ -94,6 +94,7 @@ impl Checker<'_> {
             (ElimSquash(_, b, _), MkSquash(_, x)) => b.app(x.clone()),
             (ElimNat(_, b, _, _), Zero | NatLit(0)) => b.clone(),
             (ElimNat(m, b, s, _), t) => {
+                self.f.charge(t.bulk())?;
                 let pred = match t {
                     Succ(x) => x.clone(),
                     _ => match t.pred() {

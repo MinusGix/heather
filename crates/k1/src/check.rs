@@ -27,7 +27,9 @@ impl Checker<'_> {
         self.whnf(&ty)
     }
     pub(super) fn sort(&mut self, e: &Expr) -> Result<L> {
-        match &*self.inferred_head(e)? {
+        let head = self.inferred_head(e)?;
+        self.f.charge(head.bulk())?;
+        match &*head {
             Sort(l) => Ok(l.clone()),
             _ => Err(Error::Expected("sort")),
         }
@@ -56,7 +58,7 @@ impl Checker<'_> {
         result
     }
     fn infer_inner(&mut self, e: &Expr) -> Result<Expr> {
-        self.f.tick()?;
+        self.f.charge(1 + e.bulk())?;
         let level = |l: &L| l.validate(self.universes);
         Ok(match &**e {
             Var(i) => {
@@ -221,7 +223,7 @@ impl Checker<'_> {
         result
     }
     fn equal_inner(&mut self, a: &Expr, b: &Expr, ty: &Expr) -> Result<bool> {
-        self.f.tick()?;
+        self.f.charge(1 + a.bulk() + b.bulk())?;
         if same_atom(a, b) {
             return Ok(true);
         }
@@ -290,7 +292,7 @@ impl Checker<'_> {
             let Some((x, y)) = todo.pop() else {
                 return Ok(true);
             };
-            self.f.tick()?;
+            self.f.charge(1 + x.bulk() + y.bulk())?;
             if same_atom(x, y) {
                 continue;
             }
@@ -330,12 +332,13 @@ impl Checker<'_> {
         // Charge each predecessor comparison without nesting Rust calls.
         let (mut left, mut right) = (a.clone(), b.clone());
         let (x, y) = loop {
-            self.f.tick()?;
+            self.f.charge(1 + left.bulk() + right.bulk())?;
             if same_atom(&left, &right) {
                 return Ok(true);
             }
             let x = self.whnf(&left)?;
             let y = self.whnf(&right)?;
+            self.f.charge(x.bulk() + y.bulk())?;
             (left, right) = match (&*x, &*y) {
                 (Succ(a), Succ(b)) => (a.clone(), b.clone()),
                 (Succ(a), n) | (n, Succ(a)) => match n.pred() {
