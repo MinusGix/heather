@@ -611,9 +611,9 @@ impl<'e, 'a, 'b> Terms<'e, 'a, 'b> {
         let mut trees = s.trees.clone();
         let new = if let [.., b, a] = trees[..] && a.size == b.size {
             trees.truncate(trees.len() - 2);
-            let (near, far) = (self.at(a.value)?, self.at(b.value)?);
-            let tree = self.call("Tree::node", &[value, held, near, far])?;
-            Tree { size: 2 * a.size + 1, ty: self.call("Tree::node", &[elem, ty, a.ty, b.ty])?, value: self.name(tree)? }
+            let (near, far, half) = (self.at(a.value)?, self.at(b.value)?, self.number(a.size)?);
+            let tree = self.call("Tree::node", &[value, held, half, near, far])?;
+            Tree { size: 2 * a.size + 1, ty: self.call("Tree::node", &[elem, ty, half, a.ty, b.ty])?, value: self.name(tree)? }
         } else {
             let tree = self.call("Tree::one", &[value, held])?;
             Tree { size: 1, ty: self.call("Tree::one", &[elem, ty])?, value: self.name(tree)? }

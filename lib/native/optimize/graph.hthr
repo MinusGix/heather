@@ -47,7 +47,7 @@ namespace Native {
 
         struct Graph(p: Property) {
             classes: Table<Class(p)>,
-            shelf: Shelf
+            shelf: Shelf<Nat>
         }
 
         // ## What it says
@@ -245,6 +245,6 @@ namespace Native {
         }
 
         // The shelf only suggests.
-        theorem shelf_holds(p: Property, g, vals: Table<Value>, G: Graph(p), h: Holds(p, g, vals, G), s: Shelf): Holds(p, g, vals, Graph::mk(G.classes, s)) { Holds::mk(h.size, h.each) }
+        theorem shelf_holds(p: Property, g, vals: Table<Value>, G: Graph(p), h: Holds(p, g, vals, G), s: Shelf<Nat>): Holds(p, g, vals, Graph::mk(G.classes, s)) { Holds::mk(h.size, h.each) }
     }
 }

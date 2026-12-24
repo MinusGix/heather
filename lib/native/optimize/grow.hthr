@@ -19,6 +19,7 @@ import self::find;
 import self::join;
 import self::matching;
 import self::ask;
+import self::sight;
 
 namespace Native {
     namespace Optimize {
@@ -27,8 +28,8 @@ namespace Native {
         struct Tools(p: Property) {
             derive: Derivation(p),
             price: Op → Nat,
-            rules: Table<Rule(p)>,
-            shelf: Shelf
+            // The rules by the number of the operation that they are for.
+            rules: Shelf<Entry(p)>
         }
 
         // Some more values, and everything that the graph says is true of them.
@@ -433,29 +434,35 @@ namespace Native {
         }
 
         namespace Graph {
-            fn try_rule(p: Property, t: Tools(p), again: Nat → Graph(p) → Graph(p), make: Maker(p), n: Nat, f: Node, r: Option<Rule(p)>, G: Graph(p)) → Graph(p) {
-                match r {
-                    None => G,
-                    Some(r) => for_each(p, accept(p, again, make, n), suggestions(p, t.derive, G, r, f))(G)
+            fn try_rule(p: Property, t: Tools(p), again: Nat → Graph(p) → Graph(p), make: Maker(p), n: Nat, f: Node, may: Bool, r: Rule(p), G: Graph(p)) → Graph(p) {
+                match may {
+                    false => G,
+                    true => for_each(p, accept(p, again, make, n), suggestions(p, t.derive, G, r, f))(G)
                 }
             }
 
             // Class `n` is computed by `f`, and the rules may know other ways.
-            fn try_rules(p: Property, t: Tools(p), again: Nat → Graph(p) → Graph(p), make: Maker(p), n: Nat, f: Node) → Graph(p) → Graph(p) { for_each(p, |r, G| try_rule(p, t, again, make, n, f, Table::get(t.rules, r), G), Shelf::find(t.shelf)(op_number(f.op))) }
-        }
-
-        theorem try_rule_keeps(p: Property, t: Tools(p), vals: Table<Value>, again: Nat → Graph(p) → Graph(p), k: (n: Nat) → Keeps(p, vals, again(n)), make: Maker(p), makes: Makes(p, vals, make), g: Table<Value>, G: Graph(p), h: Holds(p, g, vals, G), n: Nat, f: Node, w: Value, x: Table::get(g, n) == Some(w), i: NodeIs(g, f, w), r: Option<Rule(p)>): Later(p, g, vals, Graph::try_rule(p, t, again, make, n, f, r, G)) {
-            match r {
-                None => later_self(p, g, vals, G, h),
-                Some(r) => accept_all_keeps(p, vals, again, k, make, makes, n, w, _)(g, G, h, x, suggestions_are(p, t.derive, g, vals, G, h, r, f, w, i))
+            fn try_rules(p: Property, t: Tools(p), again: Nat → Graph(p) → Graph(p), make: Maker(p), n: Nat, f: Node) → Graph(p) → Graph(p) {
+                |G| {
+                    let turns = commutes(f.op);
+                    let seen = sights(p, G, f.args);
+                    for_each(p, |e, G| try_rule(p, t, again, make, n, f, may_fit(turns, e.needs, seen), e.rule, G), Shelf::find(t.rules)(op_number(f.op)))(G)
+                }
             }
         }
 
-        theorem try_rules_keeps(p: Property, t: Tools(p), vals: Table<Value>, again: Nat → Graph(p) → Graph(p), k: (n: Nat) → Keeps(p, vals, again(n)), make: Maker(p), makes: Makes(p, vals, make), n: Nat, f: Node, w: Value, rs: List<Nat>): (g: Table<Value>) → (G: Graph(p)) → Holds(p, g, vals, G) → Table::get(g, n) == Some(w) → NodeIs(g, f, w) → Later(p, g, vals, Graph::for_each(p, |r, G| Graph::try_rule(p, t, again, make, n, f, Table::get(t.rules, r), G), rs)(G)) {
+        theorem try_rule_keeps(p: Property, t: Tools(p), vals: Table<Value>, again: Nat → Graph(p) → Graph(p), k: (n: Nat) → Keeps(p, vals, again(n)), make: Maker(p), makes: Makes(p, vals, make), g: Table<Value>, G: Graph(p), h: Holds(p, g, vals, G), n: Nat, f: Node, w: Value, x: Table::get(g, n) == Some(w), i: NodeIs(g, f, w), may: Bool, r: Rule(p)): Later(p, g, vals, Graph::try_rule(p, t, again, make, n, f, may, r, G)) {
+            match may {
+                false => later_self(p, g, vals, G, h),
+                true => accept_all_keeps(p, vals, again, k, make, makes, n, w, _)(g, G, h, x, suggestions_are(p, t.derive, g, vals, G, h, r, f, w, i))
+            }
+        }
+
+        theorem try_rules_keeps(p: Property, t: Tools(p), vals: Table<Value>, again: Nat → Graph(p) → Graph(p), k: (n: Nat) → Keeps(p, vals, again(n)), make: Maker(p), makes: Makes(p, vals, make), n: Nat, f: Node, w: Value, may: Entry(p) → Bool, rs: List<Entry(p)>): (g: Table<Value>) → (G: Graph(p)) → Holds(p, g, vals, G) → Table::get(g, n) == Some(w) → NodeIs(g, f, w) → Later(p, g, vals, Graph::for_each(p, |e, G| Graph::try_rule(p, t, again, make, n, f, may(e), e.rule, G), rs)(G)) {
             match rs {
                 Nil => |g, G, h, _, _| later_self(p, g, vals, G, h),
                 Cons(r, _) with (ih) => |g, G, h, x, i| {
-                    let l = try_rule_keeps(p, t, vals, again, k, make, makes, g, G, h, n, f, w, x, i, Table::get(t.rules, r));
+                    let l = try_rule_keeps(p, t, vals, again, k, make, makes, g, G, h, n, f, w, x, i, may(r), r.rule);
                     let m = ih(l.now, _, l.holds, l.more(n, w, x), node_grows(g, l.now, l.more, f, w, i));
                     Later::mk(m.now, grows_after(g, _, _, l.more, m.more), m.holds)
                 }
@@ -624,7 +631,7 @@ namespace Native {
                 Succ(d) with (ih) => {
                     let less = worker(p, t, d);
                     let rules = Graph::try_rules(p, t, less.again, less.make);
-                    let after: Follows(p, vals, rules) = |n, f, w| try_rules_keeps(p, t, vals, less.again, ih.again, less.make, ih.make, n, f, w, _);
+                    let after: Follows(p, vals, rules) = |n, f, w, g, G| try_rules_keeps(p, t, vals, less.again, ih.again, less.make, ih.make, n, f, w, |e| may_fit(commutes(f.op), e.needs, sights(p, G, f.args)), _)(g, G);
                     Works::mk(|n, g, G, h| visit_at_keeps(p, t, vals, less.again, ih.again, rules, after, g, G, h, _, _)(Refl()), make_is(p, t, vals, less.again, ih.again, rules, after))
                 }
             }

@@ -7,6 +7,8 @@ import native::op;
 import self::pieces;
 import self::shelf;
 import self::graph;
+import self::same;
+import self::sight;
 import self::grow;
 import self::facts;
 import self::derive;
@@ -14,30 +16,16 @@ import self::price;
 
 namespace Native {
     namespace Optimize {
-        // The rules by number, and the numbers by the operation that they are for.
-        fn all_of<A>(xs: List<A>) → Table<A> → Table<A> {
+        // The rules by the operation that they are for.
+        fn by_top(p: Property, xs: Rules()) → Shelf<Entry(p)> {
             match xs {
-                Nil => |t| t,
-                Cons(x, _) with (ih) => |t| ih(Table::push(t, x))
-            }
-        }
-
-        fn by_top(xs: Rules()) → Nat → Shelf → Shelf {
-            match xs {
-                Nil => |_, s| s,
-                Cons(x, _) with (ih) => |n, s| ih(n + 1, Shelf::add(s, n)(op_number(x.top)))
-            }
-        }
-
-        fn as_rules(p: Property, xs: Rules()) → List<Rule(p)> {
-            match xs {
-                Nil => Nil,
-                Cons(x, _) with (ih) => Cons(Equation::rule(x, p), ih)
+                Nil => Shelf::bare,
+                Cons(x, _) with (ih) => Shelf::add(ih, x.entry(p))(op_number(x.top))
             }
         }
 
         fn usual_tools(rules: Rules()) → Tools(facts()) {
-            Tools::mk(deriving(), usual_price, all_of(as_rules(facts(), rules))(Table::empty()), by_top(rules)(0, Shelf::bare))
+            Tools::mk(deriving(), usual_price, by_top(facts(), rules))
         }
     }
 }
