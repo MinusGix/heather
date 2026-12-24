@@ -189,7 +189,11 @@ fn pow_slope<K: OrderedField>(x: K, n: Nat) → K {
     }
 }
 
-theorem pow_slope_step<K: OrderedField>(x: K, n: Nat): x ^ n * 1 + x * pow_slope(x, n) ≈ pow_slope(x, Succ(n)) { match n { _ => by ring } }
+theorem pow_slope_step<K: OrderedField>(x: K, n: Nat): x ^ n * 1 + x * pow_slope(x, n) ≈ pow_slope(x, Succ(n)) {
+    match n {
+        _ => by ring
+    }
+}
 
 theorem Bounded::pow_slope<K: OrderedField>({ d: K → Sort }, { m: K }, small: Bounded(d, λ x => x, m), n: Nat): Bounded(d, λ x => pow_slope(x, n), pow_slope(m, n)) {
     match n {
