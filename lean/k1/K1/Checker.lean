@@ -388,7 +388,7 @@ def scan (L : Expr) (hL : Fixed L) (tL : ∀ G, HasType D G L (.Pi .Nat P.Scan))
   for i in [false, true] do for j in [false, true] do for v in [false, true] do rows := rows.push (← table (P := P) t L i j v)
   let row (i j v : Bool) := rows.getD (4 * i.toNat + 2 * j.toNat + v.toNat) (false, false)
   let ⟨s⟩ ← each fun _ => each fun _ => each fun _ => t.same _ _ _ _
-  return ⟨fun v n a b => Words.scanned (row · · · |>.1) (row · · · |>.2) n a b v, fun G n a b v => W.scan hL tL _ _ (fun _ v => z v _) s n a b v⟩
+  return ⟨fun v n a b => Words.scanned (row · · · |>.1) (row · · · |>.2) n a b v, fun _ n a b v => W.scan hL tL _ _ (fun _ v => z v _) s n a b v⟩
 
 /-- A function that has no carry, written as one that has. -/
 def carried (P : Parts) (body : Expr) : Expr := .Lam .Nat (.Lam (.App P.W (.Var 0)) (.Lam (.App P.W (.Var 1)) (.Lam P.B body)))
@@ -761,7 +761,7 @@ partial def along (G : Ctx) (f : Equal D G) (ps : List (Equal D G)) : M D (Equal
   match ps with
   | [] => return f
   | ⟨C, x, y, p⟩ :: ps =>
-    let ⟨.Pi A B, g, h, q⟩ := f | refuse "not a function"
+    let ⟨.Pi A B, _, h, q⟩ := f | refuse "not a function"
     let ⟨p⟩ ← if eq : C = A then pure (f := M D) (PLift.up (eq ▸ p)) else do
       let ⟨_, t⟩ ← sameType G C A
       let ⟨hx⟩ ← verify G x A
@@ -790,7 +790,7 @@ partial def word {P : Word.Parts} (G : Ctx) (W : Word.Words D P) (n : Nat) (x : 
     let (.App (.App (.App (.Const c []) _) b) r) := id y | return none
     unless c = P.w + 2 do return none
     let some ⟨v, hb⟩ ← bit G P b | return none
-    let some ⟨a, hr⟩ ← word G W n r | return none
+    let some ⟨_, hr⟩ ← word G W n r | return none
     let ⟨c⟩ ← sameTerm G (P.T (n+1)) y (P.put (.NatLit n) b r)
     return some ⟨_, p.trans (q.trans (c.trans (W.join v hb hr)))⟩
 
