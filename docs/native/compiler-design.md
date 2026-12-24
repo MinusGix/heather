@@ -457,7 +457,7 @@ No theorem about a caller looks into the code of what it calls. A program with o
 **Agreed:** optimizations are theorems, anyone can add them, and we go to e-graphs directly. **Built** in
 [`lib/native/optimize`](../../lib/native/optimize/walk.hthr): the graph, rules from theorems, facts, and the walk over a program that uses them.
 [`compile_native`](../../lib/native/compile.hthr) runs it on every routine, and there is no way around it. Its theorem says that *the bytes* return what
-*the source* says, so it covers the optimizer. Of the loop optimizations, moving work out is built. `heather build --missing-facts` says which facts would have helped.
+*the source* says, so it covers the optimizer. Of the loop optimizations, moving work out, splitting on a test and writing out a few known rounds are built. `heather build --missing-facts` says which facts would have helped.
 
 ```heather
 // The machine code of a program. `rules` are what the optimizer may use.
@@ -660,6 +660,8 @@ Operations without the constants, which are mostly part of an instruction. The f
 | `crc32` | 2 + 9 | 1 + 10 | *refused* | *refused: no tables of constants yet* |
 | `fill_sum`, with `a * b + 7` in its loop | 0 + 14 | 2 + 5 | | |
 | `table_sum`, with `y * w + x` in the inner loop | 0 + 36 | 0 + 9 | | |
+| `scaled`, which divides `a / b` in its loop | 0 + 14, with 2 divisions | 2 + 10, one division, before the loop | | |
+| `four_products`, a loop of 4 rounds | 0 + 12 | 15 + 0 | | |
 | `digit`, which is `(x / 10, x % 10)` | 2, both divisions | 6, no division | | |
 
 What a loop does once when it ends counts as inside where it stands there. That is why `crc32` seems to get worse: its last operation has moved to the exit.
@@ -686,8 +688,19 @@ round keeps the relation and both leave together.
 before the loop. The plan says which of them happen.
 
 **Moving work out is built.** The plan looks for values that don't change from round to round, and the walk computes them before the loop. It does so only where the graph knows that the operation is
-allowed there, so a division that a test inside the loop protects stays inside, and so does what comes after it. A round that didn't need the value, or a loop without rounds, then has the work done for
+allowed there. A round that didn't need the value, or a loop without rounds, then has the work done for
 nothing. That costs a little and changes nothing.
+
+**Splitting on a test is built.** Operations in Heather come with tests that C doesn't have: a division gives a constant for 0, a shift by a word tests that it is small. In a loop the answer is often the same in each
+round, and the test keeps the division inside. So the walk makes the test once, before the loop, and writes the loop for each answer. Each of the two has learnt the answer, so the test is gone, and the division is
+allowed before the loop. It is the same proof as for a branch, with the same code on both sides. The limit is 48 operations for all copies together. Nested loops count with their copies, so code grows by a factor
+and not exponentially.
+
+**A few known rounds are written out.** Where a loop counts from one constant to another, and all its rounds together have at most 48 operations, they stand one after the other, and the graph works out that the last test ends it.
+This uses the rounds that may stand before a loop. The plan only guesses their number. A wrong guess leaves a loop behind the rounds.
+
+The theorem also covers two things that no plan asks for yet: strength reduction, and several rounds in one when their number isn't known. On x86-64 a multiplication takes three cycles and addresses have a factor for free, so both need the model of the
+processor to say when they pay.
 
 A user can give their own relation. It is an invariant, which is what people prove about loops anyway.
 

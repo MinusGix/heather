@@ -43,3 +43,41 @@ fn swapped(xs: List<u64>, n, i: u64, room: n.toNat() <= len(xs), fits: i.toNat()
 }
 
 fn swapped_native → Native(swapped) { by read }
+
+// A division by a word gives a constant for 0, so there is a test in each round. The answer is
+// always the same, so there is a loop for each of the two, and the division is before one of them.
+fn scaled(xs: List<u64>, n, a, b: u64, fits: n.toNat() <= len(xs)) → u64 {
+    let mut s: u64 = 0;
+    for i in n {
+        s := s + (xs[i] ⊕ BitVec::udiv(a, b));
+    }
+    s
+}
+
+fn scaled_native → Native(scaled) { by read }
+
+// The same with more work in a round. That is too much to have it twice, so the test and the
+// division stay.
+fn scaled_hashes(xs: List<u64>, n, a, b: u64, fits: n.toNat() <= len(xs)) → u64 {
+    let mut s: u64 = 0;
+    for i in n {
+        let x: u64 = xs[i] ⊕ BitVec::udiv(a, b);
+        let y: u64 = (x ⊕ (x >> 30)) * 13787848793156543929;
+        let z: u64 = (y ⊕ (y >> 27)) * 10723151780598845931;
+        s := (s ⊕ z ⊕ (z >> 31)) * 5 + (z >> 3) + (y >> 7) + (x >> 11);
+    }
+    s
+}
+
+fn scaled_hashes_native → Native(scaled_hashes) { by read }
+
+// Four rounds, which is known here. They stand one after the other.
+fn four_products(xs, ys: List<u64>, a: 4 <= len(xs), b: 4 <= len(ys)) → u64 {
+    let mut s: u64 = 0;
+    for i in 4 {
+        s := s + xs[i] * ys[i];
+    }
+    s
+}
+
+fn four_products_native → Native(four_products) { by read }

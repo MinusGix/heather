@@ -315,10 +315,11 @@ namespace Native {
             }
 
             // ## Going through the code
+            // Tests are left out: that one would help to know its answer goes without saying.
             fn about(names: List<Text()>, t: Tools(facts()), G: Graph(facts()), made: List<Nat>) → List<Text()> {
                 joined_lists(map(made, |n| match Table::get(G.classes, Graph::root(facts(), G, n)) {
                     None => Nil,
-                    Some(c) => match c.first {
+                    Some(c) => match one_of(Graph::has_type(facts(), Ty::bit, Some(c)), None, c.first) {
                         None => Nil,
                         Some(f) => waiting_for(names, t, G, Node::mk(f.op, Graph::roots(facts(), G, f.args)))
                     }
@@ -349,7 +350,7 @@ namespace Native {
                     },
                     repeat(_, us, vs, _, body) with (rest) => |to, G, made| {
                         let inner = comes_in(vs, to, G);
-                        append(about(names, t, G, made), append(stays(names, t, w.make, same_each_round(_, us, vs, body))(us, to, G), rest(inner.fst, inner.snd, Nil)))
+                        append(about(names, t, G, made), append(stays(names, t, w.make, (same_each_round(_, us, vs, body)).found)(us, to, G), rest(inner.fst, inner.snd, Nil)))
                     },
                     call(_, _, _, _, _) => |_, G, made| about(names, t, G, made)
                 }

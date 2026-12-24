@@ -32,10 +32,11 @@ namespace Native {
             inline(first, then: Plan),
             // The second part is a label. Before that, `needs` are computed.
             label(needs: List<Nat>, first, then: Plan),
-            // Before the loop, `early` are computed: what is the same in every round. The new loop
+            // Before the loop, `early` are computed: what is the same in every round. There is a
+            // loop for each answer to the tests `splits`, which are among those. The new loop
             // carries `plus` too. `peel` rounds stand before it, and one round of it
             // is `turns` more than one of the old.
-            loop(us: List<Ty>, needs: List<Nat>, early: List<Early>, plus: More(us), peel, turns: Nat, body: Plan)
+            loop(us: List<Ty>, needs: List<Nat>, early: List<Early>, splits: List<Nat>, plus: More(us), peel, turns: Nat, body: Plan)
         }
 
         // ## Reading a plan
@@ -82,7 +83,7 @@ namespace Native {
                     sides(_, a, _) => a,
                     inline(a, _) => a,
                     label(_, a, _) => a,
-                    loop(_, _, _, _, _, _, a) => a,
+                    loop(_, _, _, _, _, _, _, a) => a,
                     simple => Plan::simple
                 }
             }
@@ -100,35 +101,42 @@ namespace Native {
                 match p {
                     sides(ns, _, _) => ns,
                     label(ns, _, _) => ns,
-                    loop(_, ns, _, _, _, _, _) => ns,
+                    loop(_, ns, _, _, _, _, _, _) => ns,
                     _ => Nil
                 }
             }
 
             fn early(p: Plan) → List<Early> {
                 match p {
-                    loop(_, _, xs, _, _, _, _) => xs,
+                    loop(_, _, xs, _, _, _, _, _) => xs,
+                    _ => Nil
+                }
+            }
+
+            fn splits(p: Plan) → List<Nat> {
+                match p {
+                    loop(_, _, _, ks, _, _, _, _) => ks,
                     _ => Nil
                 }
             }
 
             fn carried(p: Plan, us: List<Ty>) → More(us) {
                 match p {
-                    loop(vs, _, _, m, _, _, _) => more_as(us, vs, m, same_tys(vs)(us)),
+                    loop(vs, _, _, _, m, _, _, _) => more_as(us, vs, m, same_tys(vs)(us)),
                     _ => no_more(us)
                 }
             }
 
             fn peel(p: Plan) → Nat {
                 match p {
-                    loop(_, _, _, _, n, _, _) => n,
+                    loop(_, _, _, _, _, n, _, _) => n,
                     _ => 0
                 }
             }
 
             fn turns(p: Plan) → Nat {
                 match p {
-                    loop(_, _, _, _, _, n, _) => n,
+                    loop(_, _, _, _, _, _, n, _) => n,
                     _ => 0
                 }
             }

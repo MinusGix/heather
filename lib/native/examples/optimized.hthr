@@ -84,6 +84,14 @@ namespace Native {
 
         theorem table_sum_less: (before(work, table_sum_native), after(work, table_sum_native)) == ((0, 36), (0, 9)) { Refl() }
 
+        // Two loops with 5 each. Before them are the test and the division, which was in each round.
+        theorem scaled_less: (before(work, scaled_native), after(work, scaled_native)) == ((0, 14), (2, 10)) { Refl() }
+
+        theorem scaled_divides_once: (before(divisions, scaled_native), after(divisions, scaled_native)) == ((0, 2), (1, 0)) { Refl() }
+
+        // No loop: 8 loads, 4 products and 3 sums.
+        theorem four_products_less: (before(work, four_products_native), after(work, four_products_native)) == ((0, 12), (15, 0)) { Refl() }
+
         theorem swapped_less: (before(work, swapped_native), after(work, swapped_native)) == ((8, 0), (6, 0)) { Refl() }
 
         theorem digit_less: (before(work, digit_native), after(work, digit_native)) == ((2, 0), (6, 0)) { Refl() }

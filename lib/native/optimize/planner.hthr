@@ -4,7 +4,7 @@
 import std::core;
 import std::core::loop;
 import std::num::nat;
-import std::data::list::list::{ rev_acc };
+import std::data::list::list::{ rev_acc, map };
 import native::table;
 import native::value;
 import native::scope;
@@ -70,11 +70,13 @@ namespace Native {
         // those that can.
         struct Same {
             found: List<Early>,
-            next: Nat
+            next: Nat,
+            // The tests of branches.
+            tests: List<Nat>
         }
 
-        // Worth computing before a loop: a word that takes an instruction. A constant is found too,
-        // since others need it, but isn't kept in a register for that.
+        // Worth computing before a loop: a word that takes an instruction. A constant or a test is
+        // found too, since others need it, but isn't kept in a register for that.
         fn moves_out(o: Op) → Bool {
             match o {
                 word(_, _) => true,
@@ -84,6 +86,13 @@ namespace Native {
                 divide(_, _) => true,
                 resize(_, _) => true,
                 signed_resize(_, _) => true,
+                flag(_) => true,
+                compare(_, _) => true,
+                logic(_) => true,
+                invert => true,
+                bit_of_word(_) => true,
+                word_of_bit(_) => true,
+                select(_) => true,
                 _ => false
             }
         }
@@ -122,7 +131,14 @@ namespace Native {
         fn same_set(o: Op, xs: Option<List<Nat>>, rest: Table<Option<Nat>> → Same → Same, inside: Table<Option<Nat>>, s: Same) → Same {
             match one_of(moves_out(o), xs, None) {
                 None => rest(Table::push(inside, None), s),
-                Some(xs) => rest(Table::push(inside, Some(s.next)), Same::mk(Cons(Early::mk(o, xs), s.found), s.next + 1))
+                Some(xs) => rest(Table::push(inside, Some(s.next)), Same::mk(Cons(Early::mk(o, xs), s.found), s.next + 1, s.tests))
+            }
+        }
+
+        fn same_test(c: Option<List<Nat>>, s: Same) → Same {
+            match c {
+                None => s,
+                Some(cs) => Same::mk(s.found, s.next, append(cs, s.tests))
             }
         }
 
@@ -130,15 +146,34 @@ namespace Native {
             match c {
                 jump(_, _, _, _, _) => |_, _, s| s,
                 set(_, us, o, xs, _) with (rest) => |base, inside, s| same_set(o, before(base, inside, numbers(us, takes(o))(xs)), rest(base), inside, s),
-                branch(_, _, _, _, _) with (yes, no) => |base, inside, s| no(base, inside, yes(base, inside, s)),
+                branch(_, _, c, _, _) with (yes, no) => |base, inside, s| no(base, inside, yes(base, inside, same_test(before(base, inside, [c.n]), s))),
                 block(_, _, vs, _, _) with (first, then) => |base, inside, s| then(base, changing(vs)(inside), first(base, inside, s)),
                 repeat(_, _, vs, _, _) with (body) => |base, inside, s| body(base, changing(vs)(inside), s),
                 call(_, _, _, _, _) => |_, _, s| s
             }
         }
 
-        // The operations of a loop's body that compute the same in every round.
-        fn same_each_round(outs: Ways(), us: Scope(), vs: List<Ty>, body: Code(outs, Table::push_all(vs)(us))) → List<Early> { rev_acc((same_in(outs, _, body)(us.size, changing(vs)(Table::empty()), Same::mk(Nil, us.size))).found, Nil) }
+        // The operations of a loop's body that compute the same in every round, and the tests, both
+        // in the order of the program.
+        fn same_each_round(outs: Ways(), us: Scope(), vs: List<Ty>, body: Code(outs, Table::push_all(vs)(us))) → Same {
+            let s = same_in(outs, _, body)(us.size, changing(vs)(Table::empty()), Same::mk(Nil, us.size, Nil));
+            Same::mk(rev_acc(s.found, Nil), s.next, rev_acc(s.tests, Nil))
+        }
+
+        // How many operations may stand in place of a loop, when it is split or its rounds are written
+        // one after the other.
+        fn copies_enough → Nat { 48 }
+
+        // The tests on which a loop of this size is split: the first ones, while there is room.
+        fn chosen(ks: List<Nat>) → Nat → List<Nat> {
+            match ks {
+                Nil => |_| Nil,
+                Cons(k, _) with (ih) => |size| match leb(size + size, copies_enough) {
+                    true => Cons(k, ih(size + size)),
+                    false => Nil
+                }
+            }
+        }
 
         // ## Notes about a part of a program
         struct Notes {
@@ -174,24 +209,98 @@ namespace Native {
             }
         }
 
-        // A loop of which no round leads to another is one round.
-        fn noted_loop(k: Nat, us: List<Ty>, starts: List<Nat>, early: List<Early>, body: Notes) → Notes {
-            let outer = Places::below(k, body.live);
-            Notes::mk(Places::merge(Places::all_of(starts))(outer), other_counts(body.jumps), body.size, false, Plan::loop(us, outer, early, no_more(us), one_of(same(first_count(body.jumps), 0), 1, 0), 0, body.plan))
-        }
-
-        fn noted(outs: Ways(), us: Scope(), c: Code(outs, us)) → Notes {
-            match c {
-                jump(outs, us, vs, l, xs) => Notes::mk(Places::all_of(numbers(us, vs)(xs)), one_jump(outs, vs, l), 0, false, Plan::simple),
-                set(_, us, o, xs, _) with (rest) => noted_set(us.size, numbers(us, takes(o))(xs), rest),
-                branch(_, _, c, _, _) with (yes, no) => noted_branch(c.n, yes, no),
-                block(_, us, _, _, _) with (first, then) => noted_block(us.size, first, then),
-                repeat(outs, us, vs, start, c) with (body) => noted_loop(us.size, vs, numbers(us, vs)(start), same_each_round(_, us, vs, c), body),
-                call(outs, us, f, xs, ls) => Notes::mk(Places::all_of(numbers(us, f.params)(xs)), call_jumps(outs, f.ways)(ls), 1, false, Plan::simple)
+        // ## A known number of rounds
+        // The value of a constant.
+        fn constant_of(o: Op) → Option<Nat> {
+            match o {
+                word(_, v) => Some(BitVec::toNat(v)),
+                _ => None
             }
         }
 
-        // The plan for a program.
-        fn planned(outs: Ways(), us: Scope(), c: Code(outs, us)) → Plan { (noted(outs, us, c)).plan }
+        fn known_place(known: Table<Option<Nat>>, n: Nat) → Option<Nat> {
+            match Table::get(known, n) {
+                None => None,
+                Some(x) => x
+            }
+        }
+
+        fn all_known_as(xs: List<Option<Nat>>) → Table<Option<Nat>> → Table<Option<Nat>> {
+            match xs {
+                Nil => |known| known,
+                Cons(x, _) with (ih) => |known| ih(Table::push(known, x))
+            }
+        }
+
+        fn steps_between(xs: List<Option<Nat>>) → Option<Nat> {
+            match xs {
+                Cons(Some(a), Cons(Some(b), Nil)) => Some(sub(b, a)),
+                _ => None
+            }
+        }
+
+        fn below_test(o: Op) → Bool {
+            match o {
+                compare(k, _) => match k {
+                    below => true,
+                    _ => false
+                },
+                _ => false
+            }
+        }
+
+        // How far it is to the end, in the first test `i < n` of a round for which both are known.
+        fn rounds_left(outs: Ways(), us: Scope(), c: Code(outs, us)) → Table<Option<Nat>> → Option<Nat> {
+            match c {
+                set(_, us, o, xs, _) with (rest) => |known| match one_of(below_test(o), steps_between(map(numbers(us, takes(o))(xs), known_place(known))), None) {
+                    None => rest(Table::push(known, constant_of(o))),
+                    Some(n) => Some(n)
+                },
+                block(_, _, _, _, _) with (first, _) => first,
+                _ => |_| None
+            }
+        }
+
+        // A loop that counts so few rounds is written as its rounds, and one test more, which ends
+        // it. For that, a round has to lead to the next in one place.
+        fn rounds_written(jumps, size: Nat, n: Option<Nat>) → Option<Nat> {
+            match n {
+                None => None,
+                Some(n) => one_of(Bool::and(same(jumps, 1), Bool::and(leb(1, n), leb(std::num::nat::mul(n, size), copies_enough))), Some(n), None)
+            }
+        }
+
+        // A loop of which no round leads to another is one round.
+        fn noted_loop(k: Nat, us: List<Ty>, starts: List<Nat>, s: Same, n: Option<Nat>, body: Notes) → Notes {
+            let outer = Places::below(k, body.live);
+            let live = Places::merge(Places::all_of(starts))(outer);
+            let jumps = other_counts(body.jumps);
+            match rounds_written(first_count(body.jumps), body.size, n) {
+                Some(n) => Notes::mk(live, times(n + 1, jumps), std::num::nat::mul(n, body.size), body.tests, Plan::loop(us, outer, s.found, Nil, no_more(us), n + 1, 0, body.plan)),
+                None => {
+                    let splits = chosen(s.tests)(body.size);
+                    let copies = pow(2, len(splits));
+                    Notes::mk(live, times(copies, jumps), std::num::nat::mul(copies, body.size), false, Plan::loop(us, outer, s.found, splits, no_more(us), one_of(same(first_count(body.jumps), 0), 1, 0), 0, body.plan))
+                }
+            }
+        }
+
+        // `known` has the constants among the places.
+        fn noted(outs: Ways(), us: Scope(), c: Code(outs, us)) → Table<Option<Nat>> → Notes {
+            match c {
+                jump(outs, us, vs, l, xs) => |_| Notes::mk(Places::all_of(numbers(us, vs)(xs)), one_jump(outs, vs, l), 0, false, Plan::simple),
+                set(_, us, o, xs, _) with (rest) => |known| noted_set(us.size, numbers(us, takes(o))(xs), rest(Table::push(known, constant_of(o)))),
+                branch(_, _, c, _, _) with (yes, no) => |known| noted_branch(c.n, yes(known), no(known)),
+                block(_, us, vs, _, _) with (first, then) => |known| noted_block(us.size, first(known), then(changing(vs)(known))),
+                repeat(outs, us, vs, start, c) with (body) => |known| {
+                    let starts = numbers(us, vs)(start);
+                    noted_loop(us.size, vs, starts, same_each_round(_, us, vs, c), rounds_left(_, _, c)(all_known_as(map(starts, known_place(known)))(known)), body(changing(vs)(known)))
+                },
+                call(outs, us, f, xs, ls) => |_| Notes::mk(Places::all_of(numbers(us, f.params)(xs)), call_jumps(outs, f.ways)(ls), 1, false, Plan::simple)
+            }
+        }
+
+        // The plan for a program with these parameters.
+        fn planned(outs: Ways(), vs: List<Ty>, c: Code(outs, Table::of_list(vs))) → Plan { (noted(outs, _, c)(changing(vs)(Table::empty()))).plan }
     }
 }
