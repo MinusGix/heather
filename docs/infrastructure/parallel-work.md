@@ -17,7 +17,8 @@ others keeps this up to date, merges tested branches into `master` and pushes it
 | **The processor's view** | `lib/x86/Thread/Act.hthr`, `Eager.hthr`, `Touches.hthr`, `Insn/` | more instructions | the same. Machine code only uses them |
 | **Measuring compiled code** | `bench/` | race against C and Rust | It changes nothing in `lib/native`, and tells the thread whose part is slow |
 | **Kernels** | `crates/k1`, `crates/k1-arena` | kernel review | Nobody else changes them |
-| **Library** | `lib/std` | nobody yet | Waits for the spelling pass. Then it is split by folder |
+| **New mathematics** | `lib/std/number/`; `lib/std/cost/`; `lib/std/finite/` and `lib/std/graph/` | number theory; costs; finite things and graphs | One folder or two for each thread, all of it new. What is missing in existing files goes on a list, and small additions there are fine |
+| **Library** | the rest of `lib/std` | nobody yet | Waits for the spelling pass. Then it is split by folder |
 | **Records** | `issues/`, `work/`, `docs/roadmap.md` | issue cleanup | Others touch only the issues of their own work |
 | **Scripts** | `scripts/`, `.github/` | scripts | |
 
@@ -45,12 +46,10 @@ When a thread finishes, the next one in this list starts that isn't waiting for 
 
 | | Work | Waits for |
 | --- | --- | --- |
-| 143 | Number theory in a new folder: gcd, primes, numbers mod n, fast multiplication mod n | nothing |
-| 144 | Costs in a new folder: growth rates, sums, amortised cost, and `sort` as the first use | nothing |
 | 145 | ARM: the model, and the view of one thread | calls in `lib/native/machine` |
 | 146 | Several threads: whoever holds a lock can reason as if alone | the ownership design |
 | 147 | `exp`, `log`, `sin`, `cos` and `sqrt` on the reals again | the third step of the notation |
-| 148 | Collections and graphs: permutations, multisets, dominators, and lost proofs about trees and maps | the list of what was lost |
+| 148 | The lost proofs about trees, maps, heaps and union-find | the list of what was lost |
 | 149 | Tactics written in Heather | the design waits for nothing, building it for the editor |
 
 A library thread first finishes one file for Minus to read. The others are written like it.
