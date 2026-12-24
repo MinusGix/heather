@@ -35,7 +35,7 @@ theorem Option::of_map<A, B>({ o: Option<A> }, { f: A → B }, { b: B }, h: o.ma
 theorem Option::of_map_none<A, B>({ o: Option<A> }, { f: A → B }, h: o.map(f) = None): o = None {
     match o generalizing (h) {
         None => Refl(),
-        Some(a) => Option::none_ne_some(f(a), flip(h), _),
+        Some(a) => Option::none_ne_some(f(a), h, _),
     }
 }
 

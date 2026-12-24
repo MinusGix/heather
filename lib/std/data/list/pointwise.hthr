@@ -130,14 +130,14 @@ fn foldl<A, B>(xs: List<A>, f: B → A → B, z: B) → B {
 theorem foldr_ext<A, B>(xs: List<A>, f, g: A → B → B, z: B, h: (x: A) → (y: B) → f(x, y) == g(x, y)): foldr(xs, f, z) == foldr(xs, g, z) {
     match xs {
         Nil => Refl(),
-        Cons(x, t) with (ih) => trans(f(x, foldr(t, f, z)), f(x, foldr(t, g, z)), g(x, foldr(t, g, z)), cong(f(x), foldr(t, f, z), foldr(t, g, z), ih), h(x, foldr(t, g, z))),
+        Cons(x, t) with (ih) => cong(f(x), foldr(t, f, z), foldr(t, g, z), ih).trans(h(x, foldr(t, g, z))),
     }
 }
 
 theorem foldl_ext<A, B>(xs: List<A>, f, g: B → A → B, h: (y: B) → (x: A) → f(y, x) == g(y, x)): (z: B) → foldl(xs, f, z) == foldl(xs, g, z) {
     match xs {
         Nil => |z: B| Refl(),
-        Cons(x, t) with (ih) => |z: B| trans(foldl(t, f, f(z, x)), foldl(t, f, g(z, x)), foldl(t, g, g(z, x)), cong(foldl(t, f), f(z, x), g(z, x), h(z, x)), ih(g(z, x))),
+        Cons(x, t) with (ih) => |z: B| cong(foldl(t, f), f(z, x), g(z, x), h(z, x)).trans(ih(g(z, x))),
     }
 }
 

@@ -120,7 +120,7 @@ theorem count_more({ count, room: u64 }, { size: Nat }, there: Bool, counted: co
                 have next: (count + 1).toNat() = size + 1 := by omega;
                 next
             },
-            Inr(no) => false_elim(no_true(sym(_, _, no)))
+            Inr(no) => false_elim(no_true(no))
         }
     }
 }

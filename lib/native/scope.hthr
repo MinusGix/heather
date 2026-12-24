@@ -50,13 +50,13 @@ namespace Native {
         fits: Squash(Fits(ts, vals))
     }
 
-    theorem place_has(ts: Scope(), t: Ty, vals: Table<Value>, n: Nat, h: Fits(ts, vals), p: Table::get(ts, n) == Some(t)): Has(val_of(Table::get(vals, n), t)) { has_val(Table::get(vals, n), t, chain(h.types(n), p)) }
+    theorem place_has(ts: Scope(), t: Ty, vals: Table<Value>, n: Nat, h: Fits(ts, vals), p: Table::get(ts, n) == Some(t)): Has(val_of(Table::get(vals, n), t)) { has_val(Table::get(vals, n), t, h.types(n).trans(p)) }
 
     fn look({ ts: Scope() }, { t: Ty }, e: Env(ts), x: Place(ts, t)) → Val(t) { known(val_of(Table::get(e.vals, x.n), t), squash_bind(e.fits, |h| squash_map(x.ok, place_has(ts, t, e.vals, x.n, h)))) }
 
-    theorem look_is({ ts: Scope() }, { t: Ty }, e: Env(ts), x: Place(ts, t), v: Val(t), p: Table::get(e.vals, x.n) == Some(Value::mk(t, v))): look(e, x) == v { known_is(_, _, v, chain(cong(|v: Option<Value>| val_of(v, t), _, _, p), Value::as_own(t, v))) }
+    theorem look_is({ ts: Scope() }, { t: Ty }, e: Env(ts), x: Place(ts, t), v: Val(t), p: Table::get(e.vals, x.n) == Some(Value::mk(t, v))): look(e, x) == v { known_is(_, _, v, cong(|v: Option<Value>| val_of(v, t), _, _, p).trans(Value::as_own(t, v))) }
 
-    theorem known_same<A>({ o, p: Option<A> }, h: Squash(Has(o)), g: Squash(Has(p)), q: o == p): known(o, h) == known(p, g) { known_is(o, h, known(p, g), chain(q, known_right(p, g))) }
+    theorem known_same<A>({ o, p: Option<A> }, h: Squash(Has(o)), g: Squash(Has(p)), q: o == p): known(o, h) == known(p, g) { known_is(o, h, known(p, g), q.trans(known_right(p, g))) }
 
     // Which number it is decides everything about a place.
     theorem look_same({ ts, us: Scope() }, { t: Ty }, e: Env(ts), d: Env(us), x: Place(ts, t), y: Place(us, t), p: Table::get(e.vals, x.n) == Table::get(d.vals, y.n)): look(e, x) == look(d, y) { known_same(_, _, mapped(|v: Option<Value>| val_of(v, t), p)) }
@@ -77,24 +77,24 @@ namespace Native {
         }
     }
 
-    theorem newest_ty(ts: Scope(), t: Ty, n: Nat, p: n == ts.size): Table::get(Table::push(ts, t), n) == Some(t) { chain(mapped(Table::get(Table::push(ts, t)), p), Table::get_newest(ts, t)) }
+    theorem newest_ty(ts: Scope(), t: Ty, n: Nat, p: n == ts.size): Table::get(Table::push(ts, t), n) == Some(t) { mapped(Table::get(Table::push(ts, t)), p).trans(Table::get_newest(ts, t)) }
 
-    theorem older_ty(ts: Scope(), a, t: Ty, n: Nat, p: Table::get(ts, n) == Some(t)): Table::get(Table::push(ts, a), n) == Some(t) { chain(Table::get_older(ts, a, n, Table::get_below(ts, n, t, p)), p) }
+    theorem older_ty(ts: Scope(), a, t: Ty, n: Nat, p: Table::get(ts, n) == Some(t)): Table::get(Table::push(ts, a), n) == Some(t) { Table::get_older(ts, a, n, Table::get_below(ts, n, t, p)).trans(p) }
 
     fn newest({ ts: Scope() }, { t: Ty }) → Place(Table::push(ts, t), t) { Place::mk(ts.size, Squash::mk(Table::get_newest(ts, t))) }
 
     fn older({ ts: Scope() }, { a, t: Ty }, x: Place(ts, t)) → Place(Table::push(ts, a), t) { Place::mk(x.n, squash_map(x.ok, older_ty(ts, a, t, x.n))) }
 
-    theorem outside(ts: Scope(), vals: Table<Value>, h: Fits(ts, vals), n: Nat): Table::get(vals, n) == None → Table::get(ts, n) == None { |p| chain(flip(h.types(n)), mapped(ty_of, p)) }
+    theorem outside(ts: Scope(), vals: Table<Value>, h: Fits(ts, vals), n: Nat): Table::get(vals, n) == None → Table::get(ts, n) == None { |p| Eq::trans(h.types(n), mapped(ty_of, p)) }
 
     theorem push_fits(ts: Scope(), t: Ty, vals: Table<Value>, v: Val(t), h: Fits(ts, vals)): Fits(Table::push(ts, t), Table::push(vals, Value::mk(t, v))) {
         let sizes = h.size;
         let new = Value::mk(t, v);
         Fits::mk(mapped(|n: Nat| n + 1, sizes), |n| match below_or_ge(n, ts.size + 1) {
-            Inr(over) => chain(mapped(ty_of, Table::get_above(Table::push(vals, new), n, carry(|k: Nat| k + 1 <= n, ts.size, vals.size, flip(sizes), over))), flip(Table::get_above(Table::push(ts, t), n, over))),
+            Inr(over) => Eq::trans(mapped(ty_of, Table::get_above(Table::push(vals, new), n, carry(|k: Nat| k + 1 <= n, ts.size, vals.size, sizes, over))), Table::get_above(Table::push(ts, t), n, over)),
             Inl(low) => match split(n, ts.size, low) {
-                before(low) => chain(mapped(ty_of, Table::get_older(vals, new, n, carry(|k: Nat| n < k, ts.size, vals.size, flip(sizes), low))), chain(h.types(n), flip(Table::get_older(ts, t, n, low)))),
-                last(p) => chain(mapped(ty_of, chain(mapped(Table::get(Table::push(vals, new)), chain(p, flip(sizes))), Table::get_newest(vals, new))), flip(newest_ty(ts, t, n, p)))
+                before(low) => Eq::trans(mapped(ty_of, Table::get_older(vals, new, n, carry(|k: Nat| n < k, ts.size, vals.size, sizes, low))), Eq::trans(h.types(n), Table::get_older(ts, t, n, low))),
+                last(p) => Eq::trans(mapped(ty_of, Eq::trans(mapped(Table::get(Table::push(vals, new)), Eq::trans(p, sizes)), Table::get_newest(vals, new))), newest_ty(ts, t, n, p))
             }
         })
     }
@@ -109,11 +109,11 @@ namespace Native {
 
     theorem place_below({ ts: Scope() }, { t: Ty }, x: Place(ts, t)): x.n < ts.size { Table::get_below(ts, x.n, t, found_some(_, _, x.ok)) }
 
-    theorem get_pushed({ ts: Scope() }, { t: Ty }, e: Env(ts), v: Val(t)): Table::get(push(e, v).vals, ts.size) == Some(Value::mk(t, v)) { chain(mapped(Table::get(push(e, v).vals), flip(env_size(e))), Table::get_newest(e.vals, Value::mk(t, v))) }
+    theorem get_pushed({ ts: Scope() }, { t: Ty }, e: Env(ts), v: Val(t)): Table::get(push(e, v).vals, ts.size) == Some(Value::mk(t, v)) { mapped(Table::get(push(e, v).vals), env_size(e).symm).trans(Table::get_newest(e.vals, Value::mk(t, v))) }
 
     theorem look_newest({ ts: Scope() }, { t: Ty }, e: Env(ts), v: Val(t)): look(push(e, v), newest()) == v { look_is(push(e, v), newest(), v, get_pushed(e, v)) }
 
-    theorem look_older({ ts: Scope() }, { a, t: Ty }, e: Env(ts), v: Val(a), x: Place(ts, t)): look(push(e, v), older(x)) == look(e, x) { look_same(push(e, v), e, older(x), x, Table::get_older(e.vals, Value::mk(a, v), x.n, carry(|k: Nat| x.n < k, ts.size, e.vals.size, flip(env_size(e)), place_below(x)))) }
+    theorem look_older({ ts: Scope() }, { a, t: Ty }, e: Env(ts), v: Val(a), x: Place(ts, t)): look(push(e, v), older(x)) == look(e, x) { look_same(push(e, v), e, older(x), x, Table::get_older(e.vals, Value::mk(a, v), x.n, carry(|k: Nat| x.n < k, ts.size, e.vals.size, env_size(e), place_below(x)))) }
 
     // ## Several places and several values
     fn Places(ts: Scope(), us: List<Ty>) → Sort {
@@ -181,14 +181,14 @@ namespace Native {
         }, Table::get_older(to, k, n, h))
     }
 
-    theorem number_newest(to: Table<Nat>, k, n: Nat, p: n == to.size): number_in(Table::push(to, k), n) == k { number_of(Table::push(to, k), n, k, chain(mapped(Table::get(Table::push(to, k)), p), Table::get_newest(to, k))) }
+    theorem number_newest(to: Table<Nat>, k, n: Nat, p: n == to.size): number_in(Table::push(to, k), n) == k { number_of(Table::push(to, k), n, k, mapped(Table::get(Table::push(to, k)), p).trans(Table::get_newest(to, k))) }
 
     theorem weaken_leads(us, ts: Scope(), a: Ty, to: Table<Nat>, h: Leads(us, ts, to)): Leads(us, Table::push(ts, a), to) { Leads::mk(h.size, |n, t, p| older_ty(ts, a, t, number_in(to, n), h.types(n, t, p))) }
 
     theorem add_leads(us, ts: Scope(), a: Ty, to: Table<Nat>, k: Nat, g: Table::get(ts, k) == Some(a), h: Leads(us, ts, to)): Leads(Table::push(us, a), ts, Table::push(to, k)) {
         Leads::mk(mapped(|n: Nat| n + 1, h.size), |n, t, p| match split(n, us.size, Table::get_below(Table::push(us, a), n, t, p)) {
-            before(low) => chain(mapped(Table::get(ts), number_older(to, k, n, carry(|m: Nat| n < m, us.size, to.size, flip(h.size), low))), h.types(n, t, chain(flip(Table::get_older(us, a, n, low)), p))),
-            last(q) => chain(mapped(Table::get(ts), number_newest(to, k, n, chain(q, flip(h.size)))), chain(g, chain(flip(newest_ty(us, a, n, q)), p)))
+            before(low) => mapped(Table::get(ts), number_older(to, k, n, carry(|m: Nat| n < m, us.size, to.size, h.size, low))).trans(h.types(n, t, Table::get_older(us, a, n, low).symm.trans(p))),
+            last(q) => mapped(Table::get(ts), number_newest(to, k, n, Eq::trans(q, h.size))).trans(g.trans(Eq::trans(newest_ty(us, a, n, q), p)))
         })
     }
 
@@ -213,24 +213,24 @@ namespace Native {
 
     theorem move_weaken({ us, ts: Scope() }, { a, t: Ty }, m: Moves(us, ts), x: Place(us, t)): move_place(weaken::<us, ts, a>(m), x) == older::<ts, a, t>(move_place(m, x)) { Refl() }
 
-    theorem same_weaken({ us, ts: Scope() }, { a: Ty }, m: Moves(us, ts), e: Env(ts), d: Env(us), h: Alike(m, e, d), v: Val(a)): Alike(weaken::<us, ts, a>(m), push(e, v), d) { |t, x| chain(mapped(look::<Table::push(ts, a), t>(push(e, v)), move_weaken::<us, ts, a, t>(m, x)), chain(look_older(e, v, move_place(m, x)), h(t, x))) }
+    theorem same_weaken({ us, ts: Scope() }, { a: Ty }, m: Moves(us, ts), e: Env(ts), d: Env(us), h: Alike(m, e, d), v: Val(a)): Alike(weaken::<us, ts, a>(m), push(e, v), d) { |t, x| mapped(look::<Table::push(ts, a), t>(push(e, v)), move_weaken::<us, ts, a, t>(m, x)).trans(look_older(e, v, move_place(m, x)).trans(h(t, x))) }
 
     theorem move_size({ us, ts: Scope() }, m: Moves(us, ts)): m.to.size == us.size { found_nat(_, _, squash_map(m.ok, |h: Leads(us, ts, m.to)| h.size)) }
 
-    theorem same_last({ us, ts: Scope() }, { a: Ty }, e: Env(ts), d: Env(us), x: Place(ts, a), v: Val(a), p: look(e, x) == v, n: Nat, held: Table::get(d.vals, n) == Some(Value::mk(a, v)), k: Nat, to: k == x.n, t: Ty, kind: a == t): (ok: Squash(Table::get(ts, k) == Some(t))) → (yes: Squash(Table::get(us, n) == Some(t))) → look(e, Place::mk(k, ok)) == look(d, Place::mk(n, yes)) { J(|t: Ty, _: a == t| (ok: Squash(Table::get(ts, k) == Some(t))) → (yes: Squash(Table::get(us, n) == Some(t))) → look(e, Place::mk(k, ok)) == look(d, Place::mk(n, yes)), |ok, yes| chain(look_same(e, e, Place::mk(k, ok), x, mapped(Table::get(e.vals), to)), chain(p, flip(look_is(d, Place::mk(n, yes), v, held)))), kind) }
+    theorem same_last({ us, ts: Scope() }, { a: Ty }, e: Env(ts), d: Env(us), x: Place(ts, a), v: Val(a), p: look(e, x) == v, n: Nat, held: Table::get(d.vals, n) == Some(Value::mk(a, v)), k: Nat, to: k == x.n, t: Ty, kind: a == t): (ok: Squash(Table::get(ts, k) == Some(t))) → (yes: Squash(Table::get(us, n) == Some(t))) → look(e, Place::mk(k, ok)) == look(d, Place::mk(n, yes)) { J(|t: Ty, _: a == t| (ok: Squash(Table::get(ts, k) == Some(t))) → (yes: Squash(Table::get(us, n) == Some(t))) → look(e, Place::mk(k, ok)) == look(d, Place::mk(n, yes)), |ok, yes| look_same(e, e, Place::mk(k, ok), x, mapped(Table::get(e.vals), to)).trans(p.trans(look_is(d, Place::mk(n, yes), v, held).symm)), kind) }
 
     // A place that holds this value stands for the new one.
     theorem same_extend({ us, ts: Scope() }, { a: Ty }, m: Moves(us, ts), e: Env(ts), d: Env(us), h: Alike(m, e, d), x: Place(ts, a), v: Val(a), p: look(e, x) == v): Alike(extend(m, x), e, push(d, v)) {
         |t, y| match split(y.n, us.size, place_below(y)) {
             before(low) => {
-                let old: Place(us, t) = Place::mk(y.n, squash_map(y.ok, |g| chain(flip(Table::get_older(us, a, y.n, low)), g)));
-                let to: move_place(extend(m, x), y).n == move_place(m, old).n = number_older(m.to, x.n, y.n, carry(|k: Nat| y.n < k, us.size, m.to.size, flip(move_size(m)), low));
-                chain(look_same(e, e, move_place(extend(m, x), y), move_place(m, old), mapped(Table::get(e.vals), to)), chain(h(t, old), look_same(d, push(d, v), old, y, flip(Table::get_older(d.vals, Value::mk(a, v), y.n, carry(|k: Nat| y.n < k, us.size, d.vals.size, flip(env_size(d)), low))))))
+                let old: Place(us, t) = Place::mk(y.n, squash_map(y.ok, |g| Table::get_older(us, a, y.n, low).symm.trans(g)));
+                let to: move_place(extend(m, x), y).n == move_place(m, old).n = number_older(m.to, x.n, y.n, carry(|k: Nat| y.n < k, us.size, m.to.size, move_size(m), low));
+                look_same(e, e, move_place(extend(m, x), y), move_place(m, old), mapped(Table::get(e.vals), to)).trans(h(t, old).trans(look_same(d, push(d, v), old, y, Table::get_older(d.vals, Value::mk(a, v), y.n, carry(|k: Nat| y.n < k, us.size, d.vals.size, env_size(d), low)))))
             },
             last(q) => {
-                let held: Table::get(push(d, v).vals, y.n) == Some(Value::mk(a, v)) = chain(mapped(Table::get(push(d, v).vals), q), get_pushed(d, v));
-                let to: move_place(extend(m, x), y).n == x.n = number_newest(m.to, x.n, y.n, chain(q, flip(move_size(m))));
-                let kind: a == t = Option::some_inj(a, t, chain(flip(newest_ty(us, a, y.n, q)), found_some(_, _, y.ok)));
+                let held: Table::get(push(d, v).vals, y.n) == Some(Value::mk(a, v)) = mapped(Table::get(push(d, v).vals), q).trans(get_pushed(d, v));
+                let to: move_place(extend(m, x), y).n == x.n = number_newest(m.to, x.n, y.n, q.trans(move_size(m).symm));
+                let kind: a == t = Option::some_inj(a, t, newest_ty(us, a, y.n, q).symm.trans(found_some(_, _, y.ok)));
                 same_last(e, push(d, v), x, v, p, y.n, held, move_place(extend(m, x), y).n, to, t, kind)(_, _)
             }
         }
@@ -294,7 +294,7 @@ namespace Native {
     theorem count_size(n: Nat): count_up(n).size == n {
         match n {
             Zero => Refl(),
-            Succ(k) with (ih) => chain(mapped(|m: Nat| m + 1, ih), one_more(k))
+            Succ(k) with (ih) => mapped(|m: Nat| m + 1, ih).trans(one_more(k))
         }
     }
 
@@ -304,13 +304,13 @@ namespace Native {
         match n {
             Zero => |h| false_elim(below_zero(k, h)),
             Succ(n) with (ih) => |h| match split(k, n, as_sum(k, n, h)) {
-                before(low) => chain(number_older(count_up(n), n, k, carry(|m: Nat| k < m, n, count_up(n).size, flip(count_size(n)), low)), ih(low)),
-                last(p) => chain(number_newest(count_up(n), n, k, chain(p, flip(count_size(n)))), flip(p))
+                before(low) => number_older(count_up(n), n, k, carry(|m: Nat| k < m, n, count_up(n).size, count_size(n), low)).trans(ih(low)),
+                last(p) => number_newest(count_up(n), n, k, p.trans(count_size(n).symm)).trans(p.symm)
             }
         }
     }
 
-    fn stay(ts: Scope()) → Moves(ts, ts) { Moves::mk(count_up(ts.size), Squash::mk(Leads::mk(count_size(ts.size), |n, t, p| chain(mapped(Table::get(ts), count_at(ts.size, n, Table::get_below(ts, n, t, p))), p)))) }
+    fn stay(ts: Scope()) → Moves(ts, ts) { Moves::mk(count_up(ts.size), Squash::mk(Leads::mk(count_size(ts.size), |n, t, p| mapped(Table::get(ts), count_at(ts.size, n, Table::get_below(ts, n, t, p))).trans(p)))) }
 
     theorem same_stay({ ts: Scope() }, e: Env(ts)): Alike(stay(ts), e, e) { |t, x| look_same(e, e, move_place(stay(ts), x), x, mapped(Table::get(e.vals), count_at(ts.size, x.n, place_below(x)))) }
 
@@ -325,7 +325,7 @@ namespace Native {
     theorem look_over(vs: List<Ty>): (ts: Scope()) → (t: Ty) → (x: Place(ts, t)) → (e: Env(ts)) → (s: Vals(vs)) → look(push_vals(vs)(ts, e, s), over(vs)(ts, t, x)) == look(e, x) {
         match vs {
             Nil => |ts, t, x, e, s| Refl(),
-            Cons(v, _) with (ih) => |ts, t, x, e, s| chain(ih(Table::push(ts, v), t, older(x), push(e, s.fst), s.snd), look_older(e, s.fst, x))
+            Cons(v, _) with (ih) => |ts, t, x, e, s| ih(Table::push(ts, v), t, older(x), push(e, s.fst), s.snd).trans(look_older(e, s.fst, x))
         }
     }
 

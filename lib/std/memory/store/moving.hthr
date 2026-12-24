@@ -26,11 +26,11 @@ namespace Rows({ n: u64 }, { homes: u64 }, { room: Nat }) {
     theorem same_move(r: Rows(n), t: Table<u64, u64, homes.toNat(), room>, same: r.Shows(t), { m: u64 }, from: Rows(m), i: u64, low: i < m, slot: Option<Pair<Pair<Nat, u64>, u64>>, is: slot = entry(from.home(i, low), from.key(i, low), from.value(i, low))): ∀ fits: t.count + List::used([slot]) <= room, (Rows::move_one(r, homes, from, i, low)).Shows(t.with_slot(slot, fits)) {
         match zero_or_not(from.home(i, low)) {
             Inl(none) => {
-                rw(trans(_, _, _, is, entry_none(_, _, none)));
+                rw(is.trans(entry_none(_, _, none)));
                 λ _ => eq_subst_l(λ(after: Rows(n)) => after.Shows(t), r.moves_none(homes, from, i, low, none), same)
             },
             Inr(some) => {
-                rw(trans(_, _, _, is, entry_some(_, _, _, some)));
+                rw(is.trans(entry_some(_, _, _, some)));
                 λ fits => {
                     let e := ((from.home(i, low).toNat() - 1, from.key(i, low)), from.value(i, low));
                     eq_subst_l(λ(after: Rows(n)) => after.Shows((Table::insert(t, from.key(i, low), from.value(i, low), t.has_room(e, fits))).snd), r.moves_some(homes, from, i, low, some), r.same_set(t, same, from.key(i, low), from.value(i, low), t.fits_put(from.key(i, low), t.has_room(e, fits))))
@@ -76,7 +76,7 @@ namespace Rows({ n: u64 }, { homes: u64 }, { room: Nat }) {
 
     // The same where a loop counts the slots that are done.
     theorem pour_step(r: Rows(n), { m: u64 }, from: Rows(m), goal: u64 → Option<u64>, i: u64, low: i < m, there: m - 1 - i < m, p: Pouring(n, homes, room, from.slots(), goal, m.toNat() - i.toNat(), r)): Pouring(n, homes, room, from.slots(), goal, m.toNat() - Succ(i.toNat()), Rows::move_one(r, homes, from, m - 1 - i, there)) {
-        have before: Pouring(n, homes, room, from.slots(), goal, Succ((m - 1 - i).toNat()), r) := eq_subst_l(λ(left: Nat) => Pouring(n, homes, room, from.slots(), goal, left, r), sym(_, _, left_before(low)), p);
+        have before: Pouring(n, homes, room, from.slots(), goal, Succ((m - 1 - i).toNat()), r) := eq_subst_l(λ(left: Nat) => Pouring(n, homes, room, from.slots(), goal, left, r), left_before(low), p);
         eq_subst_l(λ(left: Nat) => Pouring(n, homes, room, from.slots(), goal, left, Rows::move_one(r, homes, from, m - 1 - i, there)), left_after(low), r.pour_round(from, goal, m - 1 - i, there, before))
     }
 
@@ -95,16 +95,16 @@ namespace Holds({ n, homes: u64 }, { room: Nat }, { r: Rows(n) }) {
     // A table without entries, filled with those of another one, has the same map.
     theorem pour(h: Holds(n, homes, room, r, FinMap::empty), { m, old_homes: u64 }, { old_room: Nat }, { from: Rows(m) }, { map: FinMap<u64, u64> }, old: Holds(m, old_homes, old_room, from, map), fits: map.size() <= room): Holds(n, homes, room, Rows::pour(r, homes, from), map) {
         have size: len(from.slots()) = m.toNat() := from.has_slots();
-        have whole: take(from.slots(), m.toNat()) = from.slots() := trans(_, _, _, cong(λ(k: Nat) => take(from.slots(), k), _, _, sym(_, _, size)), take_len(from.slots()));
+        have whole: take(from.slots(), m.toNat()) = from.slots() := Eq::trans(cong(λ(k: Nat) => take(from.slots(), k), _, _, size), take_len(from.slots()));
         have entries: from.slots().contents() = old.table.entries() := cong(List::contents, _, _, old.shows);
-        have used: List::used(from.slots()) = map.size() := trans(_, _, _, cong(len, _, _, entries), trans(_, _, _, old.table.size(), old.count()));
-        have none: h.table.count = 0 := trans(_, _, _, h.count(), Refl());
+        have used: List::used(from.slots()) = map.size() := cong(len, _, _, entries).trans(old.table.size().trans(old.count()));
+        have none: h.table.count = 0 := h.count().trans(Refl());
         have start: Pouring(n, homes, room, from.slots(), λ a => map.get(a), m.toNat(), r) := Pouring::mk(h.table, h.shows, {
             rw(whole, used, none);
             fits
         }, λ a => {
             rw(whole, entries, h.means, FinMap::get_empty(a), std::memory::moving::Option::or_none(_));
-            trans(_, _, _, sym(_, _, FinMap::get_of(old.table.entries().plain(), a)), cong(λ(m: FinMap<u64, u64>) => m.get(a), _, _, old.means))
+            FinMap::get_of(old.table.entries().plain(), a).symm.trans(cong(λ(m: FinMap<u64, u64>) => m.get(a), _, _, old.means))
         });
         have done: Pouring(n, homes, room, from.slots(), λ a => map.get(a), 0, Rows::pour(r, homes, from)) := r.poured(from, _, start);
         Holds::mk(done.table, done.shows, FinMap::ext(λ a => {
@@ -117,10 +117,10 @@ namespace Holds({ n, homes: u64 }, { room: Nat }, { r: Rows(n) }) {
 
 // # Clearing
 theorem slots_empty<A>(xs: List<Option<A>>, n: Nat, size: len(xs) = n, empty: ∀ i: Nat, i < n → xs.slot(i) = None): xs = replicate(n, None<A>) {
-    List::slots_ext(_, _, trans(_, _, _, size, sym(_, _, len_replicate(n, None<A>))), λ i => trans(_, _, _, match lt_or_ge(i, n) {
+    List::slots_ext(_, _, size.trans(len_replicate(n, None<A>).symm), λ i => Eq::trans(match lt_or_ge(i, n) {
         Inl(low) => empty(i, low),
         Inr(past) => slot_past(xs, i, by omega)
-    }, sym(_, _, List::slot_replicate(n, i))))
+    }, List::slot_replicate(n, i)))
 }
 
 namespace Rows({ n: u64 }) {
@@ -131,7 +131,7 @@ namespace Rows({ n: u64 }) {
             rw(r.slots_clear(i, there), List::slot_replace(r.slots(), None, i.toNat(), j, size));
             match eq_dec(j, i.toNat()) {
                 Inl(same) => Condition::taken(same),
-                Inr(other) => trans(_, _, _, Condition::skipped(other), so_far(j, by omega))
+                Inr(other) => Condition::skipped(other).trans(so_far(j, by omega))
             }
         }
     }
@@ -147,7 +147,7 @@ namespace Rows({ n: u64 }) {
 
     // Whatever was in the memory, it is a table without entries then.
     theorem holds_nothing(r: Rows(n), homes: u64, room: Nat, some: 0 < homes.toNat(), size: n.toNat() = homes.toNat() + room): Holds(n, homes, room, Rows::clear(r), FinMap::empty) {
-        have empty: (Rows::clear(r)).slots() = replicate(homes.toNat() + room, None) := slots_empty(_, _, trans(_, _, _, (Rows::clear(r)).has_slots(), size), λ j low => r.cleared(j, by omega));
+        have empty: (Rows::clear(r)).slots() = replicate(homes.toNat() + room, None) := slots_empty(_, _, (Rows::clear(r)).has_slots().trans(size), λ j low => r.cleared(j, by omega));
         Holds::mk(Table::new(some), empty, Table::map_new(some))
     }
 }

@@ -102,7 +102,7 @@ theorem Along::start(words: List<u64>, long: len(words) = 8192, limit: u64, out:
     Along::mk(Nil, eq_subst_r(λ(h: Pages(16)) => Lies(16, new_own(words, room16(long), region16), h, VecAt::none, Nil), new16_is(words, long), Lies::new(new_own(words, room16(long), region16))), le_refl(0), Refl(), λ i none => {
         have is: i = 0 := BitVec::toNat_inj(_, _, none);
         rw(is);
-        sym(_, _, print_primes_is(limit, out))
+        print_primes_is(limit, out)
     })
 }
 

@@ -58,7 +58,7 @@ namespace BitVec {
         match x generalizing (some) {
             BNil => false_elim(some(Refl())),
             BCons(k, d, t) with (ih) => match d generalizing (some) {
-                true => map_eq(|y: BitVec(k)| Succ(count_ones(y)), _, _, chain(map_eq(band(t), _, _, minus_none(t)), same_and(t))),
+                true => map_eq(|y: BitVec(k)| Succ(count_ones(y)), _, _, map_eq(band(t), _, _, minus_none(t)).trans(same_and(t))),
                 false => ih(|e| some(map_eq(BCons(k, false), _, _, e)))
             }
         }
@@ -72,7 +72,7 @@ theorem Bits::minus_one(x: Bits(64)): x - bv(1, 64) == BitVec::sub_bits(x, BitVe
     eq_subst_r(|x: Bits(64)| BitVec::sub(x, bv(1, 64)) == BitVec::sub_bits(x, BitVec::zero(n := 64), true), BitVec::cons_head_tail(x), parts(BitVec::head_bit(x), BitVec::tail_bits(x)))
 }
 
-theorem Bits::lowest_cleared(x: Bits(64), some: beq(x, bv(0, 64)) == false): Succ(BitVec::count_ones(x & (x - bv(1, 64)))) == BitVec::count_ones(x) { chain(map_eq(|y: Bits(64)| Succ(BitVec::count_ones(x & y)), _, _, minus_one(x)), BitVec::one_fewer(x, |e| impossible_ft(chain(flip(some), eq_subst_r(|y: Bits(64)| beq(y, bv(0, 64)) == true, flip(e), Refl()))))) }
+theorem Bits::lowest_cleared(x: Bits(64), some: beq(x, bv(0, 64)) == false): Succ(BitVec::count_ones(x & (x - bv(1, 64)))) == BitVec::count_ones(x) { map_eq(|y: Bits(64)| Succ(BitVec::count_ones(x & y)), _, _, minus_one(x)).trans(BitVec::one_fewer(x, |e| impossible_ft(Eq::trans(some, eq_subst_r(|y: Bits(64)| beq(y, bv(0, 64)) == true, e.symm, Refl()))))) }
 
 theorem Bits::is_zero(x: Bits(64), h: beq(x, bv(0, 64)) == true): x == BitVec::zero(n := 64) { BitVec::toNat_inj(x, bv(0, 64), same_sound(_, _, h)) }
 
@@ -122,12 +122,12 @@ namespace Popcount {
 
     theorem turn({ own: Rights }, { base: Linear }, p: Program(Rights::using(own, features), base, code), v: View, g: Called(own, v), k, i: Nat, x: Bits(64), f: Flags, up: f.df == false, some: BitVec::count_ones(x) == k, left: i + k == BitVec::count_ones(v.gpr.rdi)): Eventually(Rights::using(own, features), Eventually::Around(Counted(v, base), Done(v), k), head(v, base, x, bv(i, 64), f)) {
         Program::run(own := Rights::using(own, features), base := base, lines := code, p, [2], Eventually::Around(Counted(v, base), Done(v), k), 2, head(v, base, x, bv(i, 64), f), Refl(), |us| (|none| {
-            have all: i == BitVec::count_ones(v.gpr.rdi) = chain(end_here(i, k, chain(flip(some), chain(map_eq(|y: Bits(64)| BitVec::count_ones(y), _, _, Bits::is_zero(x, none)), BitVec::count_ones_zero(64)))), left);
+            have all: i == BitVec::count_ones(v.gpr.rdi) = end_here(i, k, Eq::trans(some, map_eq(|y: Bits(64)| BitVec::count_ones(y), _, _, Bits::is_zero(x, none)).trans(BitVec::count_ones_zero(64)))).trans(left);
             (Rights::reading(v.gpr.rsp, 8, g.readable), (g.lands, Eventually::Around::left(Done(returned = HasReturned(rip = Refl(), rsp = Refl(), saved = Refl(), kept = Refl(), up = up), result = map_eq(|n: Nat| bv(n, 64), _, _, all), memory = Refl()))))
         }, |more| {
             let y = x & (x - bv(1, 64));
-            have fewer: Succ(BitVec::count_ones(y)) == k = chain(Bits::lowest_cleared(x, more), some);
-            Eventually::Around::turned(BitVec::count_ones(y), eq_subst_r(|n: Nat| Lt(BitVec::count_ones(y), n), fewer, le_refl(Succ(BitVec::count_ones(y)))), Counted(i = Succ(i), x = y, flags = _, some = Refl(), left = one_over(i, BitVec::count_ones(y), chain(map_eq(|n: Nat| i + n, _, _, fewer), left)), at = head_at(v, base, Bits::count_up(i)), up = up))
+            have fewer: Succ(BitVec::count_ones(y)) == k = Bits::lowest_cleared(x, more).trans(some);
+            Eventually::Around::turned(BitVec::count_ones(y), eq_subst_r(|n: Nat| Lt(BitVec::count_ones(y), n), fewer, le_refl(Succ(BitVec::count_ones(y)))), Counted(i = Succ(i), x = y, flags = _, some = Refl(), left = one_over(i, BitVec::count_ones(y), map_eq(|n: Nat| i + n, _, _, fewer).trans(left)), at = head_at(v, base, Bits::count_up(i)), up = up))
         }))
     }
 
@@ -136,7 +136,7 @@ namespace Popcount {
         let mine = Rights::using(own, features);
         let Inv = Counted(v, base);
         let n = BitVec::count_ones(v.gpr.rdi);
-        let first = Program::run(own := mine, base := base, lines := code, p, [2], Inv(n), 0, v, chain(start, flip(Linear::plus_zero(base))), |us| Counted(i = 0, x = v.gpr.rdi, flags = _, some = Refl(), left = Refl(), at = head_at(v, base, Bits::cleared(v.gpr.rax)), up = g.up));
-        Eventually::then(own := mine, P := Inv(n), Q := Done(v), v := v, first, |w, h| Eventually::loop(own := mine, Inv, Q := Done(v), |k, w, h| Eventually::along(own := mine, Q := Eventually::Around(Inv, Done(v), k), flip(h.at), turn(own := own, base := base, p, v, g, k, h.i, h.x, h.flags, h.up, h.some, h.left)), n, w, h))
+        let first = Program::run(own := mine, base := base, lines := code, p, [2], Inv(n), 0, v, start.trans(Linear::plus_zero(base).symm), |us| Counted(i = 0, x = v.gpr.rdi, flags = _, some = Refl(), left = Refl(), at = head_at(v, base, Bits::cleared(v.gpr.rax)), up = g.up));
+        Eventually::then(own := mine, P := Inv(n), Q := Done(v), v := v, first, |w, h| Eventually::loop(own := mine, Inv, Q := Done(v), |k, w, h| Eventually::along(own := mine, Q := Eventually::Around(Inv, Done(v), k), h.at, turn(own := own, base := base, p, v, g, k, h.i, h.x, h.flags, h.up, h.some, h.left)), n, w, h))
     }
 }

@@ -26,7 +26,7 @@ class DecidableRel<A>(R: A → A → Sort) {
 }
 
 // Identity is an equivalence on every carrier. Register it for Nat below.
-fn relid_equivalence<A>() → Equivalence<A>(RelId<A>) { Equivalence::mk(Reflexive::mk(λ x => Refl()), Symmetric::mk(λ x y h => rel_symm(h)), RelTransitive::mk(λ x y z hxy hyz => rel_comp_eq(hxy, hyz))) }
+fn relid_equivalence<A>() → Equivalence<A>(RelId<A>) { Equivalence::mk(Reflexive::mk(λ x => Refl()), Symmetric::mk(λ x y h => h.symm), RelTransitive::mk(λ x y z hxy hyz => hxy.trans(hyz))) }
 
 inst fn relid_nat_equivalence() → Equivalence<Nat>(RelId<Nat>) { relid_equivalence<Nat>() }
 
@@ -78,7 +78,7 @@ theorem relation_step<A>(R: A → A → Sort, inst d: RelTransitive<A>(R), a, b,
 
 theorem relation_trans<A>(R, S, T: A → A → Sort, inst d: Trans<A>(R, S, T), a, b, c: A, first: R(a, b), rest: S(b, c)): T(a, c) { d.rel_chain(a, b, c, first, rest) }
 
-theorem relation_eq_l<A>(R: A → A → Sort, a, b, c: A, first: a = b, rest: R(b, c)): R(a, c) { j(rel_symm(first), λ y q => R(y, c), rest) }
+theorem relation_eq_l<A>(R: A → A → Sort, a, b, c: A, first: a = b, rest: R(b, c)): R(a, c) { j(first.symm, λ y q => R(y, c), rest) }
 
 theorem relation_eq_r<A>(R: A → A → Sort, a, b, c: A, first: R(a, b), rest: b = c): R(a, c) { j(rest, λ y q => R(a, y), first) }
 

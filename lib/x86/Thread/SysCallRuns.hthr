@@ -133,7 +133,7 @@ namespace Bits {
                     false => start
                 };
                 have parts: (leaves(q, p) = true) ∧ (List::all(rest, leaves(q)) = true) := by ground(all);
-                flags_leave(q, h, rest, setBit(x, p.fst, p.snd), chain(setBit_at(x, p.fst, p.snd, q, h), either(beq(q, p.fst), p.snd, parts.left)), parts.right)
+                flags_leave(q, h, rest, setBit(x, p.fst, p.snd), setBit_at(x, p.fst, p.snd, q, h).trans(either(beq(q, p.fst), p.snd, parts.left)), parts.right)
             }
         }
     }
@@ -216,7 +216,7 @@ namespace SysCall {
         None => landed(p, cs, ss, watched, ssp),
         Some(t) => Regs::withTracker(landed(p, cs, ss, watched, ssp), t)
     }) {
-        have others: (g: Gpr) → (beq(g, Gpr::rcx) = false) → (beq(g, Gpr::r11) = false) → (Table::get(Table::set(Table::set(p.gpr, Gpr::rcx, p.rip), Gpr::r11, Regs::rflags(p)), g) = Table::get(p.gpr, g)) := λ g c r => chain(map_eq(λ(b: Bool) => if b { Regs::rflags(p) } else { if beq(g, Gpr::rcx) { p.rip } else { Table::get(p.gpr, g) } }, _, _, r), map_eq(λ(b: Bool) => if b { p.rip } else { Table::get(p.gpr, g) }, _, _, c));
+        have others: (g: Gpr) → (beq(g, Gpr::rcx) = false) → (beq(g, Gpr::r11) = false) → (Table::get(Table::set(Table::set(p.gpr, Gpr::rcx, p.rip), Gpr::r11, Regs::rflags(p)), g) = Table::get(p.gpr, g)) := λ g c r => map_eq(λ(b: Bool) => if b { Regs::rflags(p) } else { if beq(g, Gpr::rcx) { p.rip } else { Table::get(p.gpr, g) } }, _, _, r).trans(map_eq(λ(b: Bool) => if b { p.rip } else { Table::get(p.gpr, g) }, _, _, c));
         match t {
             None => Enters(ring = Refl(), gpr = others, back = Refl(), vec = Refl(), kept = Refl(), trap = trap),
             Some(_) => Enters(ring = Refl(), gpr = others, back = Refl(), vec = Refl(), kept = Refl(), trap = trap)
@@ -228,8 +228,8 @@ namespace SysCall {
         let r := Regs::asUser(q);
         have flags: Bits::bit(Flags::toBits(r.flags), 8) = false := Bits::flags_leave(8, by omega, _, bv(0, 64), Refl(), Refl());
         have others: Bits::bit(SystemFlags::toBits(r.systemFlags), 8) = false := Bits::flags_leave(8, by omega, _, bv(0, 64), Refl(), Refl());
-        have all: Bits::bit(Regs::rflags(r), 8) = false := chain(BitVec::bit_at_bor(64, Flags::toBits(r.flags), SystemFlags::toBits(r.systemFlags), 8), by ground(flags, others));
-        chain(BitVec::bit_at_band(64, Regs::rflags(r), BitVec::complement(q.fmask), 8), map_eq(λ(b: Bool) => b && Bits::bit(BitVec::complement(q.fmask), 8), _, _, all))
+        have all: Bits::bit(Regs::rflags(r), 8) = false := Eq::trans(BitVec::bit_at_bor(64, Flags::toBits(r.flags), SystemFlags::toBits(r.systemFlags), 8), by ground(flags, others));
+        BitVec::bit_at_band(64, Regs::rflags(r), BitVec::complement(q.fmask), 8).trans(map_eq(λ(b: Bool) => b && Bits::bit(BitVec::complement(q.fmask), 8), _, _, all))
     }
 
     fn last(p: Regs, ss: Segment) → Sem(Unit) {
@@ -249,13 +249,13 @@ namespace SysCall {
     // An address that fits passes the check of a jump.
     theorem passes(env: Env, q: Regs, la: Linear, fits: Segmentation::canonical(Regs::asUser(q), la) = true): Stack::checkTarget(la)(env, Regs::asUser(q)) = Prog::ret(((), Regs::asUser(q))) {
         let r := Regs::asUser(q);
-        have all: Segmentation::canonicalRange(r, la, 1) = true := chain(map_eq(λ(b: Bool) => b && Segmentation::canonical(r, Segmentation::lastByte(la, 1)), _, _, fits), eq_subst_r(λ(a: Linear) => Segmentation::canonical(r, a) = true, flip(Linear::plus_zero(la)), fits));
-        have linear: Segmentation::linear(r, Seg::cs, la, 1, AccessKind::execute) = Prog::ret(la) := chain(map_eq(λ(a: Linear) => Segmentation::checked(r, Seg::cs, a, 1), _, _, InHalf::start(q, Seg::cs, Refl(), la)), map_eq(λ(b: Bool) => if b { Prog::ret(la) } else { Segmentation::refuse(Seg::cs) }, _, _, all));
+        have all: Segmentation::canonicalRange(r, la, 1) = true := map_eq(λ(b: Bool) => b && Segmentation::canonical(r, Segmentation::lastByte(la, 1)), _, _, fits).trans(eq_subst_r(λ(a: Linear) => Segmentation::canonical(r, a) = true, Linear::plus_zero(la), fits));
+        have linear: Segmentation::linear(r, Seg::cs, la, 1, AccessKind::execute) = Prog::ret(la) := map_eq(λ(a: Linear) => Segmentation::checked(r, Seg::cs, a, 1), _, _, InHalf::start(q, Seg::cs, Refl(), la)).trans(map_eq(λ(b: Bool) => if b { Prog::ret(la) } else { Segmentation::refuse(Seg::cs) }, _, _, all));
         map_eq(λ(t: Prog<Linear>) => Prog::bind(Prog::bind(Prog::bind(t, λ a => Prog::ret((a, r))), λ x => InHalf::rest(r, Seg::cs, la, 1, AccessKind::execute, x.fst)(env, x.snd)), λ x => Prog::ret(((), x.snd))), _, _, linear)
     }
 
     theorem fast_target({ P: Regs → Sort }, env: Env, q: Regs, la: Linear, fits: Segmentation::canonical(Regs::asUser(q), la) = true, then: P(Regs::asUser(q))): Sets(env, KernelEntry::checkFastTarget(la), Regs::asUser(q), P) {
-        usually(P := P, env, Quirk::syscallChecksTarget, Stack::checkTarget(la), Regs::asUser(q), eq_subst_r(λ(t: Prog<Pair<Unit, Regs>>) => Prog::Only(λ x => P(x.snd), t), flip(passes(env, q, la, fits)), then), then)
+        usually(P := P, env, Quirk::syscallChecksTarget, Stack::checkTarget(la), Regs::asUser(q), eq_subst_r(λ(t: Prog<Pair<Unit, Regs>>) => Prog::Only(λ x => P(x.snd), t), passes(env, q, la, fits).symm, then), then)
     }
 
     // SYSCALL once its target is checked, where `bad` says whether the target is out of range.
@@ -281,7 +281,7 @@ namespace SysCall {
     theorem runs_long(env: Env, q: Regs, fits: Segmentation::canonical(Regs::asUser(q), q.lstar) = true): Sets(env, KernelEntry::syscallLongMode, Regs::asUser(q), Enters(Regs::asUser(q))) {
         let p := Regs::asUser(q);
         have fine: (! Segmentation::canonical(p, q.lstar)) = false := map_eq(λ(b: Bool) => ! b, _, _, fits);
-        have rest: Sets(env, onward(p, ! Segmentation::canonical(p, q.lstar)), p, Enters(p)) := eq_subst_r(λ(bad: Bool) => Sets(env, onward(p, bad), p, Enters(p)), flip(fine), runs_onward(env, q));
+        have rest: Sets(env, onward(p, ! Segmentation::canonical(p, q.lstar)), p, Enters(p)) := eq_subst_r(λ(bad: Bool) => Sets(env, onward(p, bad), p, Enters(p)), fine, runs_onward(env, q));
         and_then(P := Enters(p), env, KernelEntry::checkFastTarget(q.lstar), λ _ => onward(p, ! Segmentation::canonical(p, q.lstar)), p, fast_target(P := λ r => Sets(env, onward(p, ! Segmentation::canonical(p, q.lstar)), r, Enters(p)), env, q, q.lstar, fits, rest))
     }
 
@@ -304,7 +304,7 @@ namespace SysCall {
     theorem runs_instr(env: Env, user: InUser(env.start), q: Regs, on: Switches::calls(Regs::switches(q)) = true): Sets(env, Instr::run(instr), Regs::asUser(q), Enters(Regs::asUser(q))) {
         let p := Regs::asUser(q);
         have here: Sets(env, Instr::dispatch(instr), p, Enters(p)) := runs(env, q, on);
-        have ready: Sets(env, ControlFlow::checkEndbranch, p, λ r => Sets(env, Instr::dispatch(instr), r, Enters(p))) := eq_subst_r(λ(t: Prog<Pair<Unit, Regs>>) => Prog::Only(λ x => Sets(env, Instr::dispatch(instr), x.snd, Enters(p)), t), flip(Follows::no_endbranch_at(env, user, p)), here);
+        have ready: Sets(env, ControlFlow::checkEndbranch, p, λ r => Sets(env, Instr::dispatch(instr), r, Enters(p))) := eq_subst_r(λ(t: Prog<Pair<Unit, Regs>>) => Prog::Only(λ x => Sets(env, Instr::dispatch(instr), x.snd, Enters(p)), t), Follows::no_endbranch_at(env, user, p).symm, here);
         let waits := ! Instr::isBranchTarget(p, instr);
         and_then(P := Enters(p), env, Sem::when(waits, ControlFlow::checkEndbranch), λ _ => Instr::dispatch(instr), p, if_so(P := λ r => Sets(env, Instr::dispatch(instr), r, Enters(p)), env, waits, ControlFlow::checkEndbranch, p, ready, here))
     }
@@ -316,7 +316,7 @@ namespace SysCall {
     }
 
     // What a SYSCALL does to `p'` it does to registers `p` that hold the same.
-    theorem begun(p, p', r: Regs, gpr: p'.gpr = p.gpr, rip: p'.rip = p.rip, vec: p'.vec = p.vec, kept: Regs::kept(p') = Regs::kept(p), h: Enters(p', r)): Enters(p, r) { Enters(trap = h.trap, p := p, r := r, ring = h.ring, gpr = λ g c d => chain(h.gpr(g, c, d), map_eq(λ(t: Table<Gpr, Bits(64)>) => Table::get(t, g), _, _, gpr)), back = chain(h.back, rip), vec = chain(h.vec, vec), kept = chain(h.kept, kept)) }
+    theorem begun(p, p', r: Regs, gpr: p'.gpr = p.gpr, rip: p'.rip = p.rip, vec: p'.vec = p.vec, kept: Regs::kept(p') = Regs::kept(p), h: Enters(p', r)): Enters(p, r) { Enters(trap = h.trap, p := p, r := r, ring = h.ring, gpr = λ g c d => h.gpr(g, c, d).trans(map_eq(λ(t: Table<Gpr, Bits(64)>) => Table::get(t, g), _, _, gpr)), back = h.back.trans(rip), vec = h.vec.trans(vec), kept = h.kept.trans(kept)) }
 
     // The instruction once it is fetched, from a user's registers. No debugger watches it, no jump is
     // waited for, and user code doesn't run step by step.
@@ -325,25 +325,25 @@ namespace SysCall {
         let p' := Follows::begin(p);
         have ran: Sets(env, Instr::run(instr), p', Enters(p)) := Prog::only_mono(λ x h => begun(p, p', x.snd, Refl(), Linear::wrap(p.rip), Refl(), Refl(), h), Instr::run(instr)(env, p'), runs_instr(env, user, p', on));
         let watched := Breakpoint::watchingAccesses(Instr::trapChoice(instr), Instr::run(instr));
-        have watches: Sets(env, watched, p', Enters(p)) := eq_subst_r(λ(t: Prog<Pair<Unit, Regs>>) => Prog::Only(λ x => Enters(p, x.snd), t), flip(Follows::unwatched_tree(Instr::trapChoice(instr), Instr::run(instr), env, p')), ran);
+        have watches: Sets(env, watched, p', Enters(p)) := eq_subst_r(λ(t: Prog<Pair<Unit, Regs>>) => Prog::Only(λ x => Enters(p, x.snd), t), Follows::unwatched_tree(Instr::trapChoice(instr), Instr::run(instr), env, p'), ran);
         let last := λ(_: Unit) => Cycle::singleStep(instr, Regs::asUser(start));
-        and_then(P := Enters(p), env, watched, last, p', Prog::only_mono(λ x h => eq_subst_r(λ(t: Prog<Pair<Unit, Regs>>) => Prog::Only(λ y => Enters(p, y.snd), t), flip(no_trap(env, start, x.snd, h.trap)), h), watched(env, p'), watches))
+        and_then(P := Enters(p), env, watched, last, p', Prog::only_mono(λ x h => eq_subst_r(λ(t: Prog<Pair<Unit, Regs>>) => Prog::Only(λ y => Enters(p, y.snd), t), no_trap(env, start, x.snd, h.trap).symm, h), watched(env, p'), watches))
     }
 
     // Whatever a user's registers `p` show of a view, the kernel finds.
     theorem finds(cx: Running, v: View, p, r: Regs, w: Working(cx, v with { rip = v.rip + bv(2, 64) }, p), h: Enters(p, r)): Entered(v, r) {
         have gpr: (g: Gpr, x: Bits(64)) → (spoils(g) = false) → (Gprs::get(v.gpr, g) = Some(x)) → (Table::get(r.gpr, g) = x) := λ g x other at => {
             have neither: (beq(g, Gpr::rcx) = false) ∧ (beq(g, Gpr::r11) = false) := by ground(other);
-            chain(h.gpr(g, neither.left, neither.right), w.regs.gpr(g, x, at))
+            h.gpr(g, neither.left, neither.right).trans(w.regs.gpr(g, x, at))
         };
-        Entered(v := v, r := r, ring = h.ring, gpr = gpr, back = chain(h.back, w.regs.rip), vec = eq_subst_r(λ(x: Table<VReg, Bits(512)>) => Vecs::Are(x, v.vec), flip(h.vec), w.regs.vec), kept = chain(h.kept, w.regs.kept))
+        Entered(v := v, r := r, ring = h.ring, gpr = gpr, back = h.back.trans(w.regs.rip), vec = eq_subst_r(λ(x: Table<VReg, Bits(512)>) => Vecs::Are(x, v.vec), h.vec, w.regs.vec), kept = h.kept.trans(w.regs.kept))
     }
 
     // Code whose outcome is known, then code that ends anyhow.
     theorem then_runs<α, β>({ cx: Running }, v: View, code: Sem(α), f: α → Sem(β), x: Act(α), { done: Pair<β, Regs> → Regs → Bytewise → Sort }, first: From(cx, false, false, v, code, λ _ => x), met: Meets(cx.own, x(v).needs), next: (p, s: Regs, m: Bytewise) → Working(cx, x(v).view, p) → SameBytes(m, x(v).view.mem) → Clean(cx, s, m) → Prog::Runs(cx.own, Frames::place(cx.frames), done, λ e s m => Refused(cx.own, cx.again, cx.env.start, e, s, m), f(x(v).value)(cx.env, p), s, m), p, s: Regs, m: Bytewise, w: Working(cx, v, p), same: SameBytes(m, v.mem), clean: Clean(cx, s, m)): Prog::Runs(cx.own, Frames::place(cx.frames), done, λ e s m => Refused(cx.own, cx.again, cx.env.start, e, s, m), Sem::bind(code, f)(cx.env, p), s, m) {
         Prog::runs_bind(λ r => f(r.fst)(cx.env, r.snd), code(cx.env, p), s, m, Prog::runs_mono(own := cx.own, λ r s' m' h => {
             let g := h.snd;
-            eq_subst_r(λ(a: α) => Prog::Runs(cx.own, Frames::place(cx.frames), done, λ e s m => Refused(cx.own, cx.again, cx.env.start, e, s, m), f(a)(cx.env, r.snd), s', m'), flip(g.value), next(r.snd, s', m', g.regs, g.mem, g.clean(Refl())))
+            eq_subst_r(λ(a: α) => Prog::Runs(cx.own, Frames::place(cx.frames), done, λ e s m => Refused(cx.own, cx.again, cx.env.start, e, s, m), f(a)(cx.env, r.snd), s', m'), g.value, next(r.snd, s', m', g.regs, g.mem, g.clean(Refl())))
         }, λ _ _ _ h => h, code(cx.env, p), s, m, first(p, s, m, w, same, λ _ => clean, λ _ => met)))
     }
 
@@ -379,7 +379,7 @@ namespace SysCall {
             let choosing := λ(_: Unit) => Sem::bind(Fetch::dialectOf(q), fetching);
             have ran: Prog::Runs(own, Frames::place(f), done, bad, Follows::cycleFrom(q)(cx.env, q), r, v.mem) := then_runs(cx := cx, v, Cycle::beforeFetch(q), choosing, Act::pure(()), done := done, Follows::before_fetch(cx, r)(v), (), two, q, r, v.mem, start, λ _ => Refl(), clean);
             have ran': Prog::Runs(own, Frames::place(f), done, bad, Cycle::cycleWithin(Follows::every)(cx.env, r), r, v.mem) := eq_subst_l(λ(q: Regs) => Prog::Runs(own, Frames::place(f), done, bad, Follows::cycleFrom(q)(cx.env, q), r, v.mem), user, ran);
-            eq_subst_r(λ(t: Prog<Regs>) => Prog::Runs(own, Frames::place(f), λ r' _ m => Asked(I, r', m), bad, t, r, v.mem), flip(InstrAt::plain_isa(cpu, r, regs.user)), Prog::runs_bind(λ(x: Pair<Unit, Regs>) => Prog::ret(x.snd), Cycle::cycleWithin(Follows::every)(cx.env, r), r, v.mem, ran'))
+            eq_subst_r(λ(t: Prog<Regs>) => Prog::Runs(own, Frames::place(f), λ r' _ m => Asked(I, r', m), bad, t, r, v.mem), InstrAt::plain_isa(cpu, r, regs.user), Prog::runs_bind(λ(x: Pair<Unit, Regs>) => Prog::ret(x.snd), Cycle::cycleWithin(Follows::every)(cx.env, r), r, v.mem, ran'))
         }
     }
 }

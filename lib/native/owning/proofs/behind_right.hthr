@@ -60,7 +60,7 @@ namespace Places {
                 Zero => |h| false_elim(below_zero(i, h)),
                 Succ(j) with (ih) => |h| match same_or_less(i, j, h) {
                     Inl(low) => Inr(ih(low)),
-                    Inr(p) => Inl(flip(p))
+                    Inr(p) => Inl(p.symm)
                 }
             }
         }
@@ -78,13 +78,13 @@ namespace Places {
             }
         }
 
-        theorem holder(k, i: Nat, low: i < k, xs: List<Near>, no: is_apart(about(xs, i).back) == false): Listed(holders(k, xs), i) { along(|js: List<Nat>| Listed(js, i), holders_homes(k, xs), homes_all(k, i, low, each(turn_over, xs))(chain(mapped(|s: Says| is_apart(s.to), about_over(xs, i)), no))) }
+        theorem holder(k, i: Nat, low: i < k, xs: List<Near>, no: is_apart(about(xs, i).back) == false): Listed(holders(k, xs), i) { along(|js: List<Nat>| Listed(js, i), holders_homes(k, xs), homes_all(k, i, low, each(turn_over, xs))(mapped(|s: Says| is_apart(s.to), about_over(xs, i)).trans(no))) }
 
         theorem holder_all(k: Nat, t: Rows(), i: Nat, low: i < k, js: List<Nat>, j: Nat, no: is_apart(pair_of(t, j, i).back) == false): Listed(js, j) → Listed(holders_all(k, t, js), i) {
             match js {
                 Nil => |h| false_elim(h),
                 Cons(x, js) with (ih) => |h| all_listed_numbers(holders(k, near_of(row_at(t, x))))(holders_all(k, t, js), i, match h {
-                    Inl(e) => Inl(holder(k, i, low, _, along(|j: Nat| is_apart(pair_of(t, j, i).back) == false, flip(e), no))),
+                    Inl(e) => Inl(holder(k, i, low, _, along(|j: Nat| is_apart(pair_of(t, j, i).back) == false, e, no))),
                     Inr(h) => Inr(ih(h))
                 })
             }
@@ -125,7 +125,7 @@ namespace Places {
 
         theorem shut_self(r: Row): Shut(r, r) { Shut::mk(dimmer_self(r), Refl(), Refl()) }
 
-        theorem shut_past({ r, q, p: Row }, a: Shut(r, q), b: Shut(q, p)): Shut(r, p) { Shut::mk(Dimmer::mk(|h| a.dim.here_(b.dim.here_(h)), |h| b.dim.back(a.dim.back(h)), |h| a.dim.use_(b.dim.use_(h)), chain(b.dim.near, a.dim.near), chain(b.dim.from, a.dim.from), |h| a.dim.mine(b.dim.mine(h)), chain(b.dim.kind, a.dim.kind)), chain(b.use_, a.use_), chain(b.there_, a.there_)) }
+        theorem shut_past({ r, q, p: Row }, a: Shut(r, q), b: Shut(q, p)): Shut(r, p) { Shut::mk(Dimmer::mk(|h| a.dim.here_(b.dim.here_(h)), |h| b.dim.back(a.dim.back(h)), |h| a.dim.use_(b.dim.use_(h)), b.dim.near.trans(a.dim.near), b.dim.from.trans(a.dim.from), |h| a.dim.mine(b.dim.mine(h)), b.dim.kind.trans(a.dim.kind)), b.use_.trans(a.use_), b.there_.trans(a.there_)) }
 
         // `Hit(n)` says which names have to end if they are an `&`.
         struct Blinded(t, v: Rows(), Hit: Nat → Sort) {
@@ -134,7 +134,7 @@ namespace Places {
             over: (n: Nat) → Hit(n) → only_reads(kind_in(row_at(t, n))) == true → is_mine(row_at(v, n)) == false
         }
 
-        theorem still_over({ r, q: Row }, S: Shut(r, q), h: is_mine(r) == false): is_mine(q) == false { not_true(_, |yes| impossible_tf(chain(flip(S.dim.mine(yes)), h))) }
+        theorem still_over({ r, q: Row }, S: Shut(r, q), h: is_mine(r) == false): is_mine(q) == false { not_true(_, |yes| impossible_tf(Eq::trans(S.dim.mine(yes), h))) }
 
         theorem blinded_one(t: Rows(), n: Nat, r: Row): row_at(t, n) == r → Blinded(t, blind(t, n, r), |i| n == i) {
             let same_: is_mine(row_at(t, n)) == false → Blinded(t, t, |i| n == i) = |no| Blinded::mk(Refl(), |i| shut_self(_), |i, e, _| along(|i: Nat| is_mine(row_at(t, i)) == false, e, no));
@@ -142,26 +142,26 @@ namespace Places {
                 gone(_) => |p| same_(mapped(is_mine, p)),
                 here(u, m, a, near, from) => |p| {
                     let R = Row::here(u, false, a, near, from);
-                    let low = here_below(t, n, along(Here, flip(p), ()));
+                    let low = here_below(t, n, along(Here, p.symm, ()));
                     side_when(Bool::and(m, only_reads(a)), |v: Rows()| Blinded(t, v, |i| n == i), |_| {
                         let new_ = put_same(t, n, R, low);
                         Blinded::mk(Refl(), |i| match eq_dec(n, i) {
-                            Inl(e) => along(|i: Nat| Shut(row_at(t, i), row_at(Native::Table::put(t, n, R), i)), e, along(Shut(row_at(t, n)), flip(new_), along(|r: Row| Shut(r, R), flip(p), Shut::mk(Dimmer::mk(|_| (), |_| (), |h| h, Refl(), Refl(), |h| impossible_ft(h), Refl()), Refl(), Refl())))),
-                            Inr(no) => along(Shut(row_at(t, i)), flip(put_other(t, n, R, i, low, no)), shut_self(_))
+                            Inl(e) => along(|i: Nat| Shut(row_at(t, i), row_at(Native::Table::put(t, n, R), i)), e, along(Shut(row_at(t, n)), new_, along(|r: Row| Shut(r, R), p.symm, Shut::mk(Dimmer::mk(|_| (), |_| (), |h| h, Refl(), Refl(), |h| impossible_ft(h), Refl()), Refl(), Refl())))),
+                            Inr(no) => along(Shut(row_at(t, i)), put_other(t, n, R, i, low, no), shut_self(_))
                         }, |i, e, _| along(|i: Nat| is_mine(row_at(Native::Table::put(t, n, R), i)) == false, e, mapped(is_mine, new_)))
                     }, |no| Blinded::mk(Refl(), |i| shut_self(_), |i, e, reads| along(|i: Nat| is_mine(row_at(t, i)) == false, e, not_true(_, |mine| {
                         let is_ = mapped(is_mine, p);
                         let kind_ = mapped(|r: Row| only_reads(kind_in(r)), p);
-                        impossible_tf(chain(flip(and_true(_, _, chain(flip(is_), mine), chain(flip(kind_), along(|i: Nat| only_reads(kind_in(row_at(t, i))) == true, flip(e), reads)))), no))
+                        impossible_tf(Eq::trans(and_true(_, _, is_.symm.trans(mine), kind_.symm.trans(along(|i: Nat| only_reads(kind_in(row_at(t, i))) == true, e, reads))), no))
                     }))))
                 }
             }
         }
 
         theorem blinded_past({ t, u, v: Rows() }, { A, B, C: Nat → Sort }, a: Blinded(t, u, A), b: Blinded(u, v, B), or_: (n: Nat) → C(n) → Or<A(n), B(n)>): Blinded(t, v, C) {
-            Blinded::mk(chain(b.size, a.size), |n| shut_past(a.rows(n), b.rows(n)), |n, h, reads| match or_(n, h) {
+            Blinded::mk(b.size.trans(a.size), |n| shut_past(a.rows(n), b.rows(n)), |n, h, reads| match or_(n, h) {
                 Inl(h) => still_over(b.rows(n), a.over(n, h, reads)),
-                Inr(h) => b.over(n, h, chain(mapped(only_reads, (a.rows(n)).dim.kind), reads))
+                Inr(h) => b.over(n, h, mapped(only_reads, (a.rows(n)).dim.kind).trans(reads))
             })
         }
 
@@ -180,13 +180,13 @@ namespace Places {
                     // It is about this entry or about the rest.
                     let or_: (n: Nat) → is_apart(about(Cons(e, xs), n).back) == false → Or<Pair<e.who == n, is_apart(e.says.back) == false>, is_apart(about(xs, n).back) == false> = |n, h| match eq_dec(e.who, n) {
                         Inl(p) => match told_bool(is_apart(e.says.back)) {
-                            Inl(far) => Inr(not_apart_right(_, _, chain(mapped(|s: Says| is_apart(s.back), of_same(e, n, p)), far), h)),
+                            Inl(far) => Inr(not_apart_right(_, _, mapped(|s: Says| is_apart(s.back), of_same(e, n, p)).trans(far), h)),
                             Inr(no) => Inl((p, no))
                         },
                         Inr(no) => Inr(not_apart_right(_, _, mapped(|s: Says| is_apart(s.back), of_other(e, n, not_same(_, _, no))), h))
                     };
                     side_when(is_apart(e.says.back), |w: Rows()| Blinded(t, w, |n| is_apart(about(Cons(e, xs), n).back) == false), |far| Blinded::mk(ih.size, ih.rows, |n, h, reads| match or_(n, h) {
-                        Inl(two) => impossible_tf(chain(flip(far), two.snd)),
+                        Inl(two) => impossible_tf(Eq::trans(far, two.snd)),
                         Inr(h) => ih.over(n, h, reads)
                     }), |_| blinded_past(ih, blinded_one(v, e.who, row_at(v, e.who))(Refl()), |n, h| match or_(n, h) {
                         Inl(two) => Inr(two.fst),
@@ -205,7 +205,7 @@ namespace Places {
                 Cons(j, js) with (ih) => blinded_past(ih, blinded_each(blind_all(t, js), near_of(row_at(t, j))), |n, h| {
                     let ⟨i, in_, no⟩ = h;
                     match in_ {
-                        Inl(e) => Inr(along(|i: Nat| is_apart(pair_of(t, i, n).back) == false, flip(e), no)),
+                        Inl(e) => Inr(along(|i: Nat| is_apart(pair_of(t, i, n).back) == false, e, no)),
                         Inr(in_) => Inl(⟨i, (in_, no)⟩)
                     }
                 })

@@ -33,7 +33,7 @@ namespace Bytes {
             Nil => Refl(),
             Cons(x, rest) => {
                 have first: (if beq(a, x.fst) { x.snd } else { b }) == b = by rw(miss_first(x, h));
-                chain(same_image(|c| Address::byteAfter(a, c, rest), first), missed(rest, a, b, miss_later(x, h)))
+                same_image(|c| Address::byteAfter(a, c, rest), first).trans(missed(rest, a, b, miss_later(x, h)))
             }
         }
     }
@@ -42,7 +42,7 @@ namespace Bytes {
     theorem all_missed(stores: List<Bytes>, a: PAddr, b: Byte, h: (s: Bytes) → Member<_>(s, stores) → Miss(s, a)): List::foldl(Address::byteAfter(a), b, stores) == b {
         match stores generalizing (h) {
             Nil => Refl(),
-            Cons(s, rest) => chain(same_image(|c| List::foldl(Address::byteAfter(a), c, rest), missed(s, a, b, h(s, Member::head(rest)))), all_missed(rest, a, b, |s', m| h(s', Member::tail(s, rest, m))))
+            Cons(s, rest) => same_image(|c| List::foldl(Address::byteAfter(a), c, rest), missed(s, a, b, h(s, Member::head(rest)))).trans(all_missed(rest, a, b, |s', m| h(s', Member::tail(s, rest, m))))
         }
     }
 
@@ -60,10 +60,10 @@ namespace Bytes {
                 misses(free) => match Bool::decide(beq(a, x.fst)) {
                     Inl(e) => Effect::sets(x.snd, or_first(List::contains(Bytes::loc(rest), a), e), |b| {
                         have first: (if beq(a, x.fst) { x.snd } else { b }) == x.snd = by rw(e);
-                        chain(same_image(|c| Address::byteAfter(a, c, rest), first), missed(rest, a, x.snd, free))
+                        same_image(|c| Address::byteAfter(a, c, rest), first).trans(missed(rest, a, x.snd, free))
                     }),
                     Inr(e) => Effect::misses(|b, m| match Member::cases(m) {
-                        Inl(here) => true_not_false(chain(same_image(|z| beq(a, z.fst), flip(here)), self_nat(a)), e),
+                        Inl(here) => true_not_false(same_image(|z| beq(a, z.fst), here.symm).trans(self_nat(a)), e),
                         Inr(m) => free(b, m)
                     })
                 }
@@ -84,7 +84,7 @@ namespace Bytes {
         match l generalizing (h, hits) {
             Nil => impossible_ft(hits),
             Cons(x, rest) => match or_cases(hits) {
-                Inl(here) => chain(same_image(|x| List::contains(m, x), same_nat(a, x, here)), neither_first(h)),
+                Inl(here) => same_image(|x| List::contains(m, x), same_nat(a, x, here)).trans(neither_first(h)),
                 Inr(later) => not_shared(rest, m, a, neither_second(h), later)
             }
         }
@@ -94,7 +94,7 @@ namespace Bytes {
         match bytes generalizing (h) {
             Nil => |b, m| Member::none(m),
             Cons(x, rest) => |b, m| match Member::cases(m) {
-                Inl(here) => true_not_false(chain(same_image(|z| beq(a, z.fst), flip(here)), self_nat(a)), neither_first(h)),
+                Inl(here) => true_not_false(same_image(|z| beq(a, z.fst), here.symm).trans(self_nat(a)), neither_first(h)),
                 Inr(m) => miss_of_loc(rest, a, neither_second(h), b, m)
             }
         }
@@ -114,12 +114,12 @@ namespace Bytes {
             misses(miss) => {
                 have start: Address::byteAfter(a, c, e) == c = missed(e, a, c, miss);
                 have skip: Address::byteAfter(a, List::foldl(f, c, older), e) == List::foldl(f, c, older) = missed(e, a, List::foldl(f, c, older), miss);
-                chain(same_image(|c| List::foldl(f, c, append(older, newer)), start), chain(List::foldl_append(f, c, older, newer), flip(chain(List::foldl_append(f, c, older, Cons(e, newer)), same_image(|c| List::foldl(f, c, newer), skip)))))
+                Eq::trans(same_image(|c| List::foldl(f, c, append(older, newer)), start), Eq::trans(List::foldl_append(f, c, older, newer), List::foldl_append(f, c, older, Cons(e, newer)).trans(same_image(|c| List::foldl(f, c, newer), skip))))
             },
             sets(d, hits, all) => {
                 have clear: (b: Byte) → List::foldl(f, b, older) == b = |b| all_missed(older, a, b, |s, m| miss_of_loc(s, a, not_shared(Bytes::loc(e), Bytes::loc(s), a, free(s, m), hits)));
-                have landed: Address::byteAfter(a, c, e) == Address::byteAfter(a, List::foldl(f, c, older), e) = chain(all(c), flip(all(List::foldl(f, c, older))));
-                chain(List::foldl_append(f, f(c, e), older, newer), chain(same_image(|c| List::foldl(f, c, newer), chain(clear(f(c, e)), landed)), flip(List::foldl_append(f, c, older, Cons(e, newer)))))
+                have landed: Address::byteAfter(a, c, e) == Address::byteAfter(a, List::foldl(f, c, older), e) = Eq::trans(all(c), all(List::foldl(f, c, older)));
+                Eq::trans(List::foldl_append(f, f(c, e), older, newer), Eq::trans(same_image(|c| List::foldl(f, c, newer), clear(f(c, e)).trans(landed)), List::foldl_append(f, c, older, Cons(e, newer))))
             }
         }
     }
@@ -128,8 +128,8 @@ namespace Bytes {
     theorem lands_twice(e: Bytes, older, newer: List<Bytes>, a: PAddr, c: Byte, free: (s: Bytes) → Member<_>(s, older) → Address::overlap(Bytes::loc(e), Bytes::loc(s)) == false): List::foldl(Address::byteAfter(a), Address::byteAfter(a, c, e), append(older, Cons(e, newer))) == List::foldl(Address::byteAfter(a), c, append(older, Cons(e, newer))) {
         have twice: Address::byteAfter(a, Address::byteAfter(a, c, e), e) == Address::byteAfter(a, c, e) = match effect(e, a) {
             misses(miss) => missed(e, a, Address::byteAfter(a, c, e), miss),
-            sets(d, hits, all) => chain(all(Address::byteAfter(a, c, e)), flip(all(c)))
+            sets(d, hits, all) => all(Address::byteAfter(a, c, e)).trans(all(c).symm)
         };
-        chain(flip(lands_first(e, older, newer, a, Address::byteAfter(a, c, e), free)), chain(same_image(|c| List::foldl(Address::byteAfter(a), c, append(older, newer)), twice), lands_first(e, older, newer, a, c, free)))
+        Eq::trans(lands_first(e, older, newer, a, Address::byteAfter(a, c, e), free), same_image(|c| List::foldl(Address::byteAfter(a), c, append(older, newer)), twice).trans(lands_first(e, older, newer, a, c, free)))
     }
 }

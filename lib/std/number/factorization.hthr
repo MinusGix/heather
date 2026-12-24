@@ -36,11 +36,11 @@ fn prime_factors(n: ℕ) → List<ℕ> decreases n {
 
 theorem factors_of_360: prime_factors(360) = [2, 2, 2, 3, 3, 5] { Refl() }
 
-theorem prime_factors_none(n: ℕ, h: n < 2): prime_factors(n) = Nil { chain(prime_factors_eq(n), Condition::taken(h)) }
+theorem prime_factors_none(n: ℕ, h: n < 2): prime_factors(n) = Nil { prime_factors_eq(n).trans(Condition::taken(h)) }
 
 theorem prime_factors_step({ n: ℕ }, large: 2 <= n): prime_factors(n) = Cons(least_factor(n), prime_factors(n / least_factor(n))) {
     have more: ¬(n < 2) := by omega;
-    chain(prime_factors_eq(n), Condition::skipped(more))
+    prime_factors_eq(n).trans(Condition::skipped(more))
 }
 
 theorem prime_factors_all_prime(n: ℕ): AllPrime(prime_factors(n)) {
@@ -116,7 +116,7 @@ theorem Nat::product_perm({ xs, ys: List<ℕ> }, h: Perm(ℕ, xs, ys)): Nat::pro
             rw(Nat::product_cons(x, Cons(y, t)), Nat::product_cons(y, t), Nat::product_cons(y, Cons(x, t)), Nat::product_cons(x, t));
             order(Nat::product(t))
         },
-        PTrans(xs, ys, zs, _, _) with (first, second) => trans(_, _, _, first, second),
+        PTrans(xs, ys, zs, _, _) with (first, second) => first.trans(second),
     }
 }
 

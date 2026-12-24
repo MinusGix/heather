@@ -282,7 +282,7 @@ namespace Native {
                 Nil => |_, _, _| (),
                 Cons(_, _) with (ih) => |ns, v| match ns {
                     Nil => |a| false_elim(a),
-                    Cons(_, ns) => |a| (|_, q| Option::some_inj(_, _, chain(flip(q), a.fst)), ih(ns, v.snd, a.snd))
+                    Cons(_, ns) => |a| (|_, q| Option::some_inj(_, _, Eq::trans(q, a.fst)), ih(ns, v.snd, a.snd))
                 }
             }
         }
@@ -312,7 +312,7 @@ namespace Native {
                 None => (),
                 Some(x) => match b generalizing (i) {
                     None => (),
-                    Some(y) => one_of_true(Perhaps(P), same(x, y), Some(x), None, |q| carry(P, y, x, flip(same_sound(x, y, q)), i), ())
+                    Some(y) => one_of_true(Perhaps(P), same(x, y), Some(x), None, |q| carry(P, y, x, same_sound(x, y, q), i), ())
                 }
             }
         }

@@ -37,7 +37,7 @@ theorem decimal_one(fuel, m: Nat, small: m <= 9): decimal_digits(fuel, m) == [di
 
 theorem decimal_more(fuel, m: Nat, big: 10 <= m): decimal_digits(Succ(fuel), m) == append(decimal_digits(fuel, div(m, 10)), [digit(mod(m, 10))]) { cong(|b: Bool| decimal_step(b, m, decimal_digits(fuel, div(m, 10))), leb(m, 9), false, leb_no(m, 9, big)) }
 
-theorem decimal_extend(fuel, m: Nat, big: 10 <= m, xs: List<BitVec(8)>, h: decimal_digits(fuel, div(m, 10)) == xs): decimal_digits(Succ(fuel), m) == append(xs, [digit(mod(m, 10))]) { trans(decimal_digits(Succ(fuel), m), append(decimal_digits(fuel, div(m, 10)), [digit(mod(m, 10))]), append(xs, [digit(mod(m, 10))]), decimal_more(fuel, m, big), cong_append_l(decimal_digits(fuel, div(m, 10)), xs, [digit(mod(m, 10))], h)) }
+theorem decimal_extend(fuel, m: Nat, big: 10 <= m, xs: List<BitVec(8)>, h: decimal_digits(fuel, div(m, 10)) == xs): decimal_digits(Succ(fuel), m) == append(xs, [digit(mod(m, 10))]) { decimal_more(fuel, m, big).trans(cong_append_l(decimal_digits(fuel, div(m, 10)), xs, [digit(mod(m, 10))], h)) }
 
 theorem decimal_lt_10(x, m: Nat, e: x == 10, hi: m <= 99): m < x + (x + (x + (x + (x + (x + (x + (x + (x + (x + (0)))))))))) { by omega }
 
@@ -134,7 +134,7 @@ theorem tens_lead(j, m: Nat, lead: 1 <= tens(j, div(m, 10))): 10 <= m {
     match lt_or_ge(m, 10) {
         Inr(big) => big,
         Inl(small) => {
-            let e := trans(tens(j, div(m, 10)), tens(j, 0), 0, nat_cong(tens(j), div(m, 10), 0, div_of_lt(m, 10, small)), tens_of_zero(j));
+            let e := nat_cong(tens(j), div(m, 10), 0, div_of_lt(m, 10, small)).trans(tens_of_zero(j));
             false_elim(nat_succ_not_le_zero(0, J(|v: Nat, q: tens(j, div(m, 10)) == v| 1 <= v, lead, e)))
         },
     }
@@ -156,7 +156,7 @@ theorem decimal_inner(j, n: Nat, h: 1 <= tens(j, n)): Leads(j, n) {
 
 theorem decimal_places(k, fuel, m: Nat, room: k <= fuel, top: tens(k, m) <= 9, lead: Leads(k, m)): decimal_digits(fuel, m) == places(Succ(k), m) {
     match k generalizing (fuel, m, room, top, lead) {
-        Zero => trans(decimal_digits(fuel, m), [digit(m)], [digit(mod(m, 10))], decimal_one(fuel, m, top), cong(|v: Nat| [digit(v)], m, mod(m, 10), sym(mod(m, 10), m, mod_of_lt(m, 10, nat_lift_le(m, 9, top))))),
+        Zero => decimal_one(fuel, m, top).trans(cong(|v: Nat| [digit(v)], m, mod(m, 10), mod_of_lt(m, 10, nat_lift_le(m, 9, top)))),
         Succ(j) with (ih) => match fuel generalizing (room) {
             Zero => false_elim(nat_succ_not_le_zero(j, room)),
             Succ(rest) => decimal_extend(rest, m, tens_lead(j, m, lead), places(Succ(j), div(m, 10)), ih(rest, div(m, 10), nat_lower_le(j, rest, room), top, decimal_inner(j, div(m, 10), lead))),
@@ -173,8 +173,8 @@ theorem ten_pow_positive(k: Nat): 0 < pow(10, k) {
 
 theorem tens_is_div(k, n: Nat): tens(k, n) == div(n, pow(10, k)) {
     match k generalizing (n) {
-        Zero => sym(div(n, 1), n, div_one(n)),
-        Succ(j) with (ih) => trans(tens(Succ(j), n), div(div(n, 10), pow(10, j)), div(n, pow(10, Succ(j))), ih(div(n, 10)), trans(div(div(n, 10), pow(10, j)), div(n, mul(10, pow(10, j))), div(n, pow(10, Succ(j))), div_div(n, 10, pow(10, j), nat_lift_le(0, 9, nonneg(9)), ten_pow_positive(j)), nat_cong(div(n), mul(10, pow(10, j)), mul(pow(10, j), 10), mul_comm(10, pow(10, j))))),
+        Zero => div_one(n),
+        Succ(j) with (ih) => ih(div(n, 10)).trans(div_div(n, 10, pow(10, j), nat_lift_le(0, 9, nonneg(9)), ten_pow_positive(j)).trans(nat_cong(div(n), mul(10, pow(10, j)), mul(pow(10, j), 10), mul_comm(10, pow(10, j))))),
     }
 }
 

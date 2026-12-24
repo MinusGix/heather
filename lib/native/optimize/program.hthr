@@ -76,7 +76,7 @@ namespace Native {
         theorem program_improved(t: Tools(facts()), f: Routine, parts: List<Part>): program_of(map(parts, improved_part(t)))(f) == then_some(improved_code(t, f), program_of(parts)(f)) {
             match parts {
                 Nil => Refl(),
-                Cons(x, parts) with (ih) => chain(mapped(|o: Option<Code(f.ways, Table::of_list(f.params))>| or_later(o, program_of(map(parts, improved_part(t)))(f)), the_code_improved(t, x, f)), or_later_then(improved_code(t, f), the_code(x, f), program_of(parts)(f), _, ih))
+                Cons(x, parts) with (ih) => mapped(|o: Option<Code(f.ways, Table::of_list(f.params))>| or_later(o, program_of(map(parts, improved_part(t)))(f)), the_code_improved(t, x, f)).trans(or_later_then(improved_code(t, f), the_code(x, f), program_of(parts)(f), _, ih))
             }
         }
 
@@ -94,7 +94,7 @@ namespace Native {
             let q = program_of(map(parts, improved_part(t)));
             match depth {
                 Zero => |f, v, x, h| h,
-                Succ(depth) with (ih) => |f, v, x, h| carry(|body: Option<Code(f.ways, Table::of_list(f.params))>| RunsOnce(RunsTo(q, depth), f, body, v, x), _, _, flip(program_improved(t, f, parts)), once_improved(t, RunsTo(q, depth), f, p(f), v, x, once_within(RunsTo(p, depth), RunsTo(q, depth), ih, f, p(f), v, x, h)))
+                Succ(depth) with (ih) => |f, v, x, h| carry(|body: Option<Code(f.ways, Table::of_list(f.params))>| RunsOnce(RunsTo(q, depth), f, body, v, x), _, _, program_improved(t, f, parts), once_improved(t, RunsTo(q, depth), f, p(f), v, x, once_within(RunsTo(p, depth), RunsTo(q, depth), ih, f, p(f), v, x, h)))
             }
         }
 

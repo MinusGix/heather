@@ -159,7 +159,7 @@ namespace Native {
             Nil => impossible_ft(h),
             Cons(d, cs) with (ih) => match bool_dec(same(Given::name(c), Given::name(d))) {
                 Inl(yes) => eq_subst_r(λ(d: Given) => Member(c, Cons(d, cs)), same_given(c, d, yes), Member::head(_)),
-                Inr(no) => Member::tail(_, _, ih(chain(flip(way_false(_, _, _, no)), h)))
+                Inr(no) => Member::tail(_, _, ih(way_false(_, _, _, no).symm.trans(h)))
             }
         }
     }
@@ -271,8 +271,8 @@ namespace Native {
         let b := both_true(_, _, fits.snd);
         let c := lines_give_right(Target::usual, lines)(x.code, (both_true(_, _, b.snd)).fst);
         have bytes: bytes_of_lines(lines) = x.code := c.snd;
-        have size: len(x.code) = built_size(m) := chain(map_eq(λ(xs: List<u8>) => len(xs), _, _, flip(bytes)), chain(flip(Elf::length_same(bytes_of_lines(lines))), chain(size_bytes(lines), routine_sized(_, m.done, f.ways))));
-        have end: after_bytes(base, o.start(f) + built_size(m)) = after_bytes(after_bytes(base, o.start(f)), len(x.code)) := chain(flip(after_two(base, _, _)), map_eq(after_bytes(after_bytes(base, o.start(f))), _, _, flip(size)));
+        have size: len(x.code) = built_size(m) := Eq::trans(map_eq(λ(xs: List<u8>) => len(xs), _, _, bytes), Elf::length_same(bytes_of_lines(lines)).symm.trans(size_bytes(lines).trans(routine_sized(_, m.done, f.ways))));
+        have end: after_bytes(base, o.start(f) + built_size(m)) = after_bytes(after_bytes(base, o.start(f)), len(x.code)) := Eq::trans(after_two(base, _, _), map_eq(after_bytes(after_bytes(base, o.start(f))), _, _, size.symm));
         RoutineThere::mk(a.fst, fits.fst, same_sound(_, _, b.fst), RoutineAt::mk(code_there(own, Target::usual, h.there.offers, _, lines, encoded_routine(_, m.done, f.ways), c.fst, eq_subst_l(λ(xs: List<u8>) => Rights::Holds(own, after_bytes(base, o.start(f)), xs), bytes, h.there.there)), low_at(_, _, end, low_end(_, _, h.there.low))))
     }
 
@@ -287,7 +287,7 @@ namespace Native {
             None => λ _ no => false_elim(none_is_some(_, no)),
             Some(x) => λ is_ h => Found::mk(x, is_, some_same(_, _, h))
         };
-        by_place(_, Refl(), chain(flip(nth_map(all.placed, λ x => x.part, _)), part_right(routines(all), f, c, found)))
+        by_place(_, Refl(), nth_map(all.placed, λ x => x.part, _).symm.trans(part_right(routines(all), f, c, found)))
     }
 
     theorem no_part(parts: List<Part>, f: Routine, none: program_of(parts)(f) = None): nth(parts, part_number(parts)(f)) = None {
@@ -299,7 +299,7 @@ namespace Native {
                     Some(_) => 0
                 }) = None) := λ o => match o {
                     None => λ h => ih(h),
-                    Some(d) => λ h => false_elim(none_is_some(_, flip(h)))
+                    Some(d) => λ h => false_elim(none_is_some(_, h.symm))
                 };
                 by_code(_, none)
             }
@@ -310,17 +310,17 @@ namespace Native {
     theorem before_none(t: Optimize::Tools(Optimize::facts()), parts: List<Part>, f: Routine, none: program_of(map(parts, Optimize::improved_part(t)))(f) = None): program_of(parts)(f) = None {
         have by_code: ((x: Option<Code(f.ways, Table::of_list(f.params))>) → Optimize::then_some(Optimize::improved_code(t, f), x) = None → x = None) := λ x => match x {
             None => λ _ => Refl(),
-            Some(_) => λ no => false_elim(none_is_some(_, flip(no)))
+            Some(_) => λ no => false_elim(none_is_some(_, no.symm))
         };
-        by_code(_, chain(flip(Optimize::program_improved(t, f, parts)), none))
+        by_code(_, Eq::trans(Optimize::program_improved(t, f, parts), none))
     }
 
     theorem not_found(all: Contents, f: Routine, none: program_of(routines(all))(f) = None): find(all, f) = None {
         have by_place: ((x: Option<Placed>) → map_option(λ(x: Placed) => x.part)(x) = None → x = None) := λ x => match x {
             None => λ _ => Refl(),
-            Some(_) => λ no => false_elim(none_is_some(_, flip(no)))
+            Some(_) => λ no => false_elim(none_is_some(_, no.symm))
         };
-        by_place(_, chain(flip(nth_map(all.placed, λ x => x.part, _)), no_part(routines(all), f, none)))
+        by_place(_, nth_map(all.placed, λ x => x.part, _).symm.trans(no_part(routines(all), f, none)))
     }
 
     // **The file's code is a program.** What is known of programs in memory holds of it.
@@ -342,7 +342,7 @@ namespace Native {
             let right := calls_right(cs, _, quiet, g, in_);
             let front := front_there(own, base, all, there);
             have not_ours: find(all, q) = None := not_found(all, q, before_none(t, routines(all), q, none));
-            GivenThere::mk(front.offers, chain(map_eq(λ(x: Option<Placed>) => conv_of(x, q), _, _, not_ours), usual_given(g)), chain(map_eq(λ(x: Option<Placed>) => sum_of(x, q), _, _, not_ours), stranger_given(g)), map_eq(λ(x: Option<Placed>) => (facts_of(x)).slots, _, _, not_ours), λ asks => impossible_tf(chain(flip(asks), right.asks)), eq_subst_l(λ(n: Nat) => Rights::Holds(own, after_bytes(base, n), Given::bytes(g)), map_eq(λ(x: Option<Placed>) => start_of(all, x, q), _, _, not_ours), given_there(own, base, g, cs, right.there)(_, front.there)))
+            GivenThere::mk(front.offers, map_eq(λ(x: Option<Placed>) => conv_of(x, q), _, _, not_ours).trans(usual_given(g)), map_eq(λ(x: Option<Placed>) => sum_of(x, q), _, _, not_ours).trans(stranger_given(g)), map_eq(λ(x: Option<Placed>) => (facts_of(x)).slots, _, _, not_ours), λ asks => impossible_tf(Eq::trans(asks, right.asks)), eq_subst_l(λ(n: Nat) => Rights::Holds(own, after_bytes(base, n), Given::bytes(g)), map_eq(λ(x: Option<Placed>) => start_of(all, x, q), _, _, not_ours), given_there(own, base, g, cs, right.there)(_, front.there)))
         })
     }
 

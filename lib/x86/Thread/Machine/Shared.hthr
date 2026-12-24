@@ -48,29 +48,29 @@ namespace Agent {
     theorem turned({ n: Nat }, a, b: Agent<Fin(n)>, h: beq(a, b) == false): beq(b, a) == false {
         match Bool::decide(beq(b, a)) {
             Inr(e) => e,
-            Inl(e) => impossible_tf(chain(flip(self(b)), eq_subst_l(|c: Agent<Fin(n)>| beq(c, b) == false, same_agent(e), h)))
+            Inl(e) => impossible_tf(Eq::trans(self(b), eq_subst_l(|c: Agent<Fin(n)>| beq(c, b) == false, same_agent(e), h)))
         }
     }
 }
 
 namespace PageEntry {
-    theorem agree_trans({ c, d, e: PageEntry }, h: Agree(c, d), k: Agree(d, e)): Agree(c, e) { Agree(flagged = trans(flagged(c), flagged(d), flagged(e), h.flagged, k.flagged)) }
+    theorem agree_trans({ c, d, e: PageEntry }, h: Agree(c, d), k: Agree(d, e)): Agree(c, e) { Agree(flagged = h.flagged.trans(k.flagged)) }
 
-    theorem agree_turn({ d, e: PageEntry }, h: Agree(d, e)): Agree(e, d) { Agree(flagged = sym(flagged(d), flagged(e), h.flagged)) }
+    theorem agree_turn({ d, e: PageEntry }, h: Agree(d, e)): Agree(e, d) { Agree(flagged = h.flagged) }
 
     theorem agree_same({ d, e: PageEntry }, h: d == e): Agree(d, e) { eq_subst_r(|x: PageEntry| Agree(d, x), h, Agree(flagged = Refl())) }
 }
 
 namespace Holding {
     // What another state of memory must keep to hold the same.
-    theorem kept({ n: Nat }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { m, m': Memory<Fin(n)> }, { mem: Bytewise }, h: Holding(_, own, f, t, j, m, mem), entries: (a: PAddr, e: PageEntry) → t(a) == Some(e) → Memory::Says(m.contents, a, e) → Memory::Says(m'.contents, a, e), seen: (la: Linear) → Rights::Owned(own, la) → seenAt(m', j, f, la) == seenAt(m, j, f, la), others: (a: Agent<Fin(n)>) → beq(a, Agent::processor(j)) == false → AllAvoid(own, f, t, Table::get(m'.buffer, a)), pending: AllAvoid(Rights::fixed(own), f, t, Table::get(m'.buffer, Agent::processor(j))), copies: RightCopies(own, f, Table::get(m'.prefetched, Agent::processor(j)))): Holding(_, own, f, t, j, m', mem) { Holding(entries = |a, e, says| entries(a, e, says, h.entries(a, e, says)), data = |la, r| trans(seenAt(m', j, f, la), seenAt(m, j, f, la), mem(la), seen(la, Inl(r)), h.data(la, r)), code = |la, b, c| trans(seenAt(m', j, f, la), seenAt(m, j, f, la), b, seen(la, Inr((b, c))), h.code(la, b, c)), others = others, pending = pending, copies = copies) }
+    theorem kept({ n: Nat }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { m, m': Memory<Fin(n)> }, { mem: Bytewise }, h: Holding(_, own, f, t, j, m, mem), entries: (a: PAddr, e: PageEntry) → t(a) == Some(e) → Memory::Says(m.contents, a, e) → Memory::Says(m'.contents, a, e), seen: (la: Linear) → Rights::Owned(own, la) → seenAt(m', j, f, la) == seenAt(m, j, f, la), others: (a: Agent<Fin(n)>) → beq(a, Agent::processor(j)) == false → AllAvoid(own, f, t, Table::get(m'.buffer, a)), pending: AllAvoid(Rights::fixed(own), f, t, Table::get(m'.buffer, Agent::processor(j))), copies: RightCopies(own, f, Table::get(m'.prefetched, Agent::processor(j)))): Holding(_, own, f, t, j, m', mem) { Holding(entries = |a, e, says| entries(a, e, says, h.entries(a, e, says)), data = |la, r| seen(la, Inl(r)).trans(h.data(la, r)), code = |la, b, c| seen(la, Inr((b, c))).trans(h.code(la, b, c)), others = others, pending = pending, copies = copies) }
 
     // Nothing that a list avoids is at a place it holds.
     theorem avoid_byte({ own: Rights }, { f: Frames }, { t: Tables }, { bytes: Bytes }, h: Avoids(own, f, t, bytes), la: Linear, owned: Rights::Owned(own, la)): Bytes::Miss(bytes, Frames::place(f, la)) { |b, m| h(Frames::place(f, la), b, m, Private::byte(la, owned, Refl())) }
 
     theorem avoid_entry({ own: Rights }, { f: Frames }, { t: Tables }, { bytes: Bytes }, h: Avoids(own, f, t, bytes), a: PAddr, holds: Tables::Holds(t, a), x: PAddr, low: Le(a, x), high: Lt(x, a + 8)): Bytes::Miss(bytes, x) { |b, m| h(x, b, m, Private::entry(a, holds, low, high)) }
 
-    theorem untouched(m: Contents, bytes: Bytes, x: PAddr, h: Bytes::Miss(bytes, x)): Table::get(Contents::write(m, bytes), x) == Table::get(m, x) { trans(Table::get(Contents::write(m, bytes), x), Address::byteAfter(x, Table::get(m, x), bytes), Table::get(m, x), Bytes::written(m, bytes, x), Bytes::missed(bytes, x, Table::get(m, x), h)) }
+    theorem untouched(m: Contents, bytes: Bytes, x: PAddr, h: Bytes::Miss(bytes, x)): Table::get(Contents::write(m, bytes), x) == Table::get(m, x) { Bytes::written(m, bytes, x).trans(Bytes::missed(bytes, x, Table::get(m, x), h)) }
 
     // A write that avoids the tables keeps their entries.
     theorem entry_kept({ own: Rights }, { f: Frames }, { t: Tables }, { bytes: Bytes }, m: Contents, h: Avoids(own, f, t, bytes), a: PAddr, holds: Tables::Holds(t, a)): Memory::entryAt(Contents::write(m, bytes), a) == Memory::entryAt(m, a) { Memory::entry_same(m, Contents::write(m, bytes), a, |x, low, high| untouched(m, bytes, x, avoid_entry(h, a, holds, x, low, high))) }

@@ -100,7 +100,7 @@ theorem difference(a, b: Nat): DiffSpec(a, b, subNatNat(a, b)) {
 
 theorem subtraction(a, b: Nat): DiffSpec(a, b, isub(OfNat(a), OfNat(b))) {
     match b {
-        Zero => |h: 0 <= a + 0| ⟨nonneg(a), sym(iadd(OfNat(a), OfNat(0)), OfNat(a), add_zero(OfNat(a)))⟩,
+        Zero => |h: 0 <= a + 0| ⟨nonneg(a), add_zero(OfNat(a))⟩,
         Succ(k) => difference(a, Succ(k)),
     }
 }
@@ -177,7 +177,7 @@ theorem unsigned_fit(F: Nat → Sort, z: Int, h: Squash(nonnegative_fit(F, z))):
 
 theorem unsigned_sign(F: Nat → Sort, z: Int, h: Squash(nonnegative_fit(F, z))): iLe(OfNat(0), z) = recover(ElimSquash(|q: Squash(nonnegative_fit(F, z))| iLe(OfNat(0), z), |p: nonnegative_fit(F, z)| Squash::mk(p.left), h), ile_dec(OfNat(0), z));
 
-fn unsigned_repr<C>(f: C → Nat, F: Nat → Sort, r: SubRepr<C, Nat>(f, F)) → SubRepr<C, Int>(unsigned(f), nonnegative_fit(F)) { SubRepr::mk(|x: C| ⟨nonneg(f(x)), r.self_fit(x)⟩, |z: Int, h: Squash(nonnegative_fit(F, z))| r.of_model(toNat(z), unsigned_fit(F, z, h)), |z: Int, h: Squash(nonnegative_fit(F, z))| trans(OfNat(f(r.of_model(toNat(z), unsigned_fit(F, z, h)))), OfNat(toNat(z)), z, cong_ofnat(f(r.of_model(toNat(z), unsigned_fit(F, z, h))), toNat(z), r.section(toNat(z), unsigned_fit(F, z, h))), ofNat_toNat(z, unsigned_sign(F, z, h))), |a, b: C, e: unsigned(f, a) == unsigned(f, b)| r.inj(a, b, ofnat_inj(f(a), f(b), e))) }
+fn unsigned_repr<C>(f: C → Nat, F: Nat → Sort, r: SubRepr<C, Nat>(f, F)) → SubRepr<C, Int>(unsigned(f), nonnegative_fit(F)) { SubRepr::mk(|x: C| ⟨nonneg(f(x)), r.self_fit(x)⟩, |z: Int, h: Squash(nonnegative_fit(F, z))| r.of_model(toNat(z), unsigned_fit(F, z, h)), |z: Int, h: Squash(nonnegative_fit(F, z))| cong_ofnat(f(r.of_model(toNat(z), unsigned_fit(F, z, h))), toNat(z), r.section(toNat(z), unsigned_fit(F, z, h))).trans(ofNat_toNat(z, unsigned_sign(F, z, h))), |a, b: C, e: unsigned(f, a) == unsigned(f, b)| r.inj(a, b, ofnat_inj(f(a), f(b), e))) }
 
 theorem toNat_mono(x, b: Int): iLe(x, b) → toNat(x) <= toNat(b) {
     match x {

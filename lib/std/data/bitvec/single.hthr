@@ -131,7 +131,7 @@ namespace BitVec {
                             rw(here);
                             ⟨Refl(), λ i set => match i {
                                 0 => by omega,
-                                i + 1 => impossible_ft(trans(_, _, _, sym(_, _, no_bits(rest, i)), set))
+                                i + 1 => impossible_ft(no_bits(rest, i).symm.trans(set))
                             }⟩
                         },
                     }
@@ -173,7 +173,7 @@ namespace BitVec {
             },
             y + 1 => {
                 let ⟨set, above⟩ := bit_at_last(rest, y, long);
-                let ⟨there, early⟩ := (both_leb(bit_at(w, y), y, j)).mp(trans(_, _, _, sym(_, _, bits(y)), set));
+                let ⟨there, early⟩ := (both_leb(bit_at(w, y), y, j)).mp(bits(y).symm.trans(set));
                 ⟨there, early, λ z le there => above(z, by ground(bits(z), le, there))⟩
             },
         }

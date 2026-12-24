@@ -47,7 +47,7 @@ namespace BitVec {
 
     theorem umin_all_ones_l({ n: Nat }, x: BitVec(n)): umin(all_ones(), x) == x = toNat_inj(umin(all_ones(), x), x, nchain(toNat_umin(all_ones(), x), min_eq_r(toNat(all_ones(n := n)), toNat(x), toNat_le_all_ones(x))));
 
-    theorem umin_all_ones_r({ n: Nat }, x: BitVec(n)): umin(x, all_ones()) == x = trans(umin(x, all_ones()), umin(all_ones(), x), x, umin_comm(x, all_ones()), umin_all_ones_l(x));
+    theorem umin_all_ones_r({ n: Nat }, x: BitVec(n)): umin(x, all_ones()) == x = umin_comm(x, all_ones()).trans(umin_all_ones_l(x));
 }
 
 namespace BitVec {

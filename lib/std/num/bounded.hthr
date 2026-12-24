@@ -76,7 +76,7 @@ struct Pow2Index<C>(f: C → Nat, F: Nat → Sort) {
 
 fn wrap_inc<C>(f: C → Nat, F: Nat → Sort, d: Pow2Index<C>(f, F), x: C, m: Nat, one: Squash(F(1)), h: Squash(F(f(x) + 1))) → C { d.reduce(d.arith.base.repr.of_model(f(x) + 1, h), m) }
 
-theorem to_nat_wrap_inc<C>(f: C → Nat, F: Nat → Sort, d: Pow2Index<C>(f, F), x: C, m: Nat, one: Squash(F(1)), h: Squash(F(f(x) + 1))): f(wrap_inc(f, F, d, x, m, one, h)) == mod(f(x) + 1, pow(2, m)) = trans(f(wrap_inc(f, F, d, x, m, one, h)), mod(f(d.arith.base.repr.of_model(f(x) + 1, h)), pow(2, m)), mod(f(x) + 1, pow(2, m)), d.reduce_law(d.arith.base.repr.of_model(f(x) + 1, h), m), nat_cong(|v: Nat| mod(v, pow(2, m)), f(d.arith.base.repr.of_model(f(x) + 1, h)), f(x) + 1, d.arith.base.repr.section(f(x) + 1, h)));
+theorem to_nat_wrap_inc<C>(f: C → Nat, F: Nat → Sort, d: Pow2Index<C>(f, F), x: C, m: Nat, one: Squash(F(1)), h: Squash(F(f(x) + 1))): f(wrap_inc(f, F, d, x, m, one, h)) == mod(f(x) + 1, pow(2, m)) = d.reduce_law(d.arith.base.repr.of_model(f(x) + 1, h), m).trans(nat_cong(|v: Nat| mod(v, pow(2, m)), f(d.arith.base.repr.of_model(f(x) + 1, h)), f(x) + 1, d.arith.base.repr.section(f(x) + 1, h)));
 
 theorem lt_reflects<C>(f: C → Nat, F: Nat → Sort, d: NatArith<C>(f, F), a, b: C): NatReflects::<f(a) < f(b)>(lt_bit(f, F, d, a, b)) = leb_reflects(Succ(f(a)), f(b));
 
@@ -88,7 +88,7 @@ fn inc_below<C>(f: C → Nat, F: Nat → Sort, d: NatArith<C>(f, F), x, lim, one
 
 theorem succ_add_one(n: Nat): Succ(n) == n + 1 = by omega;
 
-theorem inc_below_to_nat<C>(f: C → Nat, F: Nat → Sort, d: NatArith<C>(f, F), x, lim, one: C, unit: f(one) == 1, h: Squash(f(x) < f(lim))): f(inc_below(f, F, d, x, lim, one, unit, h)) == f(x) + 1 = trans(f(inc_below(f, F, d, x, lim, one, unit, h)), Succ(f(x)), f(x) + 1, d.base.repr.section(Succ(f(x)), step_fits(f, F, d, x, lim, h)), succ_add_one(f(x)));
+theorem inc_below_to_nat<C>(f: C → Nat, F: Nat → Sort, d: NatArith<C>(f, F), x, lim, one: C, unit: f(one) == 1, h: Squash(f(x) < f(lim))): f(inc_below(f, F, d, x, lim, one, unit, h)) == f(x) + 1 = d.base.repr.section(Succ(f(x)), step_fits(f, F, d, x, lim, h)).trans(succ_add_one(f(x)));
 
 fn when_below<C, P>(x: C, step: P → C, c: Or::<P, P → Empty>) → C {
     match c {
@@ -108,7 +108,7 @@ fn inc_if_lt<C>(f: C → Nat, F: Nat → Sort, d: NatArith<C>(f, F), x, lim, one
 
 theorem step_value<C>(f: C → Nat, F: Nat → Sort, d: NatArith<C>(f, F), x, lim, one: C, unit: f(one) == 1, h: f(x) < f(lim)): f(inc_if_lt(f, F, d, x, lim, one, unit)) == Succ(f(x)) = step_taken(f, x, |p: f(x) < f(lim)| inc_below(f, F, d, x, lim, one, unit, Squash::mk(p)), |p: f(x) < f(lim)| d.base.repr.section(Succ(f(x)), step_fits(f, F, d, x, lim, Squash::mk(p))), nat_le_dec(Succ(f(x)), f(lim)), h);
 
-theorem inc_if_lt_to_nat<C>(f: C → Nat, F: Nat → Sort, d: NatArith<C>(f, F), x, lim, one: C, unit: f(one) == 1, h: f(x) < f(lim)): f(inc_if_lt(f, F, d, x, lim, one, unit)) == f(x) + 1 = trans(f(inc_if_lt(f, F, d, x, lim, one, unit)), Succ(f(x)), f(x) + 1, step_value(f, F, d, x, lim, one, unit, h), succ_add_one(f(x)));
+theorem inc_if_lt_to_nat<C>(f: C → Nat, F: Nat → Sort, d: NatArith<C>(f, F), x, lim, one: C, unit: f(one) == 1, h: f(x) < f(lim)): f(inc_if_lt(f, F, d, x, lim, one, unit)) == f(x) + 1 = step_value(f, F, d, x, lim, one, unit, h).trans(succ_add_one(f(x)));
 
 theorem smaller(i, j, n: Nat, h: i < n, e: j == Succ(i)): sub(n, j) < sub(n, i) {
     rw(e);

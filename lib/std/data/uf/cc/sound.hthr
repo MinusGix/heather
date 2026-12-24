@@ -18,13 +18,13 @@ theorem cc_match_sound<A>(f: UnionFind, x, y: CCApp, h: cc_matches(f, x, y) == t
     binary(op, den(x.fn_id), den(y.fn_id), den(x.arg), den(y.arg), ok(x.fn_id, y.fn_id, p.fst), ok(x.arg, y.arg, p.snd))
 }
 
-theorem cc_congruence_sound<A>(f: UnionFind, c: CCCong, h: cc_matches(f, c.lhs, c.rhs) == true, den: Nat → A, ok: CCRespects<A>(f, den), op: A → A → A, l: den(c.a) == cc_eval(op, den, c.lhs), r: den(c.b) == cc_eval(op, den, c.rhs)): den(c.a) == den(c.b) { trans(den(c.a), cc_eval(op, den, c.lhs), den(c.b), l, trans(cc_eval(op, den, c.lhs), cc_eval(op, den, c.rhs), den(c.b), cc_match_sound(f, c.lhs, c.rhs, h, den, ok, op), data_sym(den(c.b), cc_eval(op, den, c.rhs), r))) }
+theorem cc_congruence_sound<A>(f: UnionFind, c: CCCong, h: cc_matches(f, c.lhs, c.rhs) == true, den: Nat → A, ok: CCRespects<A>(f, den), op: A → A → A, l: den(c.a) == cc_eval(op, den, c.lhs), r: den(c.b) == cc_eval(op, den, c.rhs)): den(c.a) == den(c.b) { l.trans(cc_match_sound(f, c.lhs, c.rhs, h, den, ok, op).trans(r.symm)) }
 
 // Parent labels agree on every edge, including reads that default to 0.
 // Every registered application is interpreted by the same binary operation.
 fn CCSemantics<R, A>(s: IncrementalCC<R>, den: Nat → A, op: A → A → A) → Sort { Pair<UFParents<A>(s.forest.current.forest.parent, den), (i: Nat) → (x: CCApp) → nat_map_get(s.tables.apps, i) == Some(x) → den(i) == cc_eval(op, den, x)> }
 
-theorem cc_connected_sound<A>(f: UnionFind, den: Nat → A, ok: UFParents<A>(f.parent, den)): CCRespects<A>(f, den) { |a, b: Nat, h: uf_connected(f, a, b) == true| trans(den(a), den(uf_find(f, a)), den(b), uf_find_den<A>(f, a, den, ok), trans(den(uf_find(f, a)), den(uf_find(f, b)), den(b), cong(den, uf_find(f, a), uf_find(f, b), uf_connected_sound(f, a, b, h)), data_sym(den(b), den(uf_find(f, b)), uf_find_den<A>(f, b, den, ok)))) }
+theorem cc_connected_sound<A>(f: UnionFind, den: Nat → A, ok: UFParents<A>(f.parent, den)): CCRespects<A>(f, den) { |a, b: Nat, h: uf_connected(f, a, b) == true| uf_find_den<A>(f, a, den, ok).trans(cong(den, uf_find(f, a), uf_find(f, b), uf_connected_sound(f, a, b, h)).trans(uf_find_den<A>(f, b, den, ok).symm)) }
 
 // A run preserves history unconditionally and preserves any input model.
 struct CCEffect<R, A>(s, t: IncrementalCC<R>, den: Nat → A, op: A → A → A) {

@@ -21,28 +21,28 @@ fn digits(v, m: Nat) → Nat {
 
 theorem digits_value(v, m: Nat): digits(v, m) == v % pow(256, m) {
     match m generalizing (v) {
-        Zero => flip(mod_one(v)),
+        Zero => mod_one(v),
         Succ(m) => {
             have parts: mod(v, mul(256, pow(256, m))) == mul(mod(div(v, 256), pow(256, m)), 256) + mod(v, 256) = div_mul_parts(v, 256, pow(256, m), pos256, pow_pos(256, m, pos256)).right;
             have rest: digits(v / 256, m) == mod(div(v, 256), pow(256, m)) = digits_value(v / 256, m);
-            have turn: (a, b, x: Nat) → b == x → add(a, mul(256, b)) == add(mul(x, 256), a) = |a, b, x, h| chain(same_image(|c| add(a, mul(256, c)), h), chain(add_comm(a, mul(256, x)), same_image(|c| add(c, a), mul_comm(256, x))));
-            chain(turn(mod(v, 256), digits(v / 256, m), mod(div(v, 256), pow(256, m)), rest), chain(flip(parts), same_image(|b| mod(v, b), mul_comm(256, pow(256, m)))))
+            have turn: (a, b, x: Nat) → b == x → add(a, mul(256, b)) == add(mul(x, 256), a) = |a, b, x, h| same_image(|c| add(a, mul(256, c)), h).trans(add_comm(a, mul(256, x)).trans(same_image(|c| add(c, a), mul_comm(256, x))));
+            turn(mod(v, 256), digits(v / 256, m), mod(div(v, 256), pow(256, m)), rest).trans(Eq::trans(parts, same_image(|b| mod(v, b), mul_comm(256, pow(256, m)))))
         }
     }
 }
 
 theorem lane_digit({ n: Nat }, x: Bits(n), k: Nat, h: Le(8 * k, n)): Bits::toNat(Bits::lane(x, 8, k)) == div(Bits::toNat(x), pow(2, 8 * k)) % 256 {
     have count: min(8 * k, n) == 8 * k = min_eq_l(8 * k, n, h);
-    have shifted: BitVec::toNat(BitVec::shift_right(x, min(8 * k, n))) == div(BitVec::toNat(x), pow(2, 8 * k)) = chain(same_image(|c| BitVec::toNat(BitVec::shift_right(x, c)), count), BitVec::toNat_shift_right(n, x, 8 * k));
-    chain(BitVec::toNat_ofNat_mod(8, BitVec::toNat(BitVec::shift_right(x, min(8 * k, n)))), same_image(|v| mod(v, 256), shifted))
+    have shifted: BitVec::toNat(BitVec::shift_right(x, min(8 * k, n))) == div(BitVec::toNat(x), pow(2, 8 * k)) = same_image(|c| BitVec::toNat(BitVec::shift_right(x, c)), count).trans(BitVec::toNat_shift_right(n, x, 8 * k));
+    BitVec::toNat_ofNat_mod(8, BitVec::toNat(BitVec::shift_right(x, min(8 * k, n)))).trans(same_image(|v| mod(v, 256), shifted))
 }
 
 fn bytesOf(x: Bits(64)) → List<Byte> { List::map(|k| Bits::lane(x, 8, k), List::range(8)) }
 
 theorem next_shift(v, k: Nat): div(v, pow(2, 8 * Succ(k))) == div(div(v, pow(2, 8 * k)), 256) {
     have more: 8 * Succ(k) == 8 * k + 8 = eight_more(k);
-    have wider: pow(2, 8 * Succ(k)) == mul(pow(2, 8 * k), 256) = chain(same_image(|e| pow(2, e), more), pow_add(2, 8 * k, 8));
-    chain(same_image(div(v), wider), flip(div_div(v, pow(2, 8 * k), 256, pow_pos(2, 8 * k, self_succ(1)), pos256)))
+    have wider: pow(2, 8 * Succ(k)) == mul(pow(2, 8 * k), 256) = same_image(|e| pow(2, e), more).trans(pow_add(2, 8 * k, 8));
+    same_image(div(v), wider).trans(div_div(v, pow(2, 8 * k), 256, pow_pos(2, 8 * k, self_succ(1)), pos256).symm)
 }
 
 theorem same_digits({ a, b, c, d: Nat }, h: a == b, k: c == d): a + (256 * c) == b + (256 * d) { by rw(h, k) }
@@ -52,7 +52,7 @@ theorem some_bytes({ n: Nat }, x: Bits(n), k, m: Nat, h: Le(8 * (k + m), n)): Li
         Zero => Refl(),
         Succ(m) => {
             have here: Bits::toNat(Bits::lane(x, 8, k)) == mod(div(Bits::toNat(x), pow(2, 8 * k)), 256) = lane_digit(x, k, byte_within(k, m, h));
-            have rest: List::foldr(|x: Byte, v| Bits::toNat(x) + (pow(2, 8) * v), 0, List::map(|k| Bits::lane(x, 8, k), List::range'(Succ(k), m))) == digits(div(div(Bits::toNat(x), pow(2, 8 * k)), 256), m) = chain(some_bytes(x, Succ(k), m, one_down(k, m, h)), same_image(|v| digits(v, m), next_shift(Bits::toNat(x), k)));
+            have rest: List::foldr(|x: Byte, v| Bits::toNat(x) + (pow(2, 8) * v), 0, List::map(|k| Bits::lane(x, 8, k), List::range'(Succ(k), m))) == digits(div(div(Bits::toNat(x), pow(2, 8 * k)), 256), m) = some_bytes(x, Succ(k), m, one_down(k, m, h)).trans(same_image(|v| digits(v, m), next_shift(Bits::toNat(x), k)));
             same_digits(here, rest)
         }
     }
@@ -62,9 +62,9 @@ theorem wide(n: Nat): pow(256, n) == pow(2, 8 * n) {
     match n {
         Zero => Refl(),
         Succ(n) => {
-            have more: pow(2, 8 * Succ(n)) == mul(pow(2, 8 * n), 256) = chain(same_image(|e| pow(2, e), eight_more(n)), pow_add(2, 8 * n, 8));
+            have more: pow(2, 8 * Succ(n)) == mul(pow(2, 8 * n), 256) = same_image(|e| pow(2, e), eight_more(n)).trans(pow_add(2, 8 * n, 8));
             have rest: mul(pow(256, n), 256) == mul(pow(2, 8 * n), 256) = same_image(|e| mul(e, 256), wide(n));
-            chain(rest, flip(more))
+            rest.trans(more.symm)
         }
     }
 }
@@ -73,16 +73,16 @@ theorem wide(n: Nat): pow(256, n) == pow(2, 8 * n) {
 theorem value_of_bytes(n: Nat, x: Bits(8 * n)): Bits::ofBytes(8 * n, List::map(|k| Bits::lane(x, 8, k), List::range(n))) == x {
     let v = Bits::toNat(x);
     have small: Lt(v, pow(256, n)) = eq_subst_l(|p: Nat| Lt(v, p), wide(n), BitVec::toNat_lt_pow(x));
-    have value: digits(v, n) == v = chain(digits_value(v, n), mod_of_lt(v, pow(256, n), small));
-    have made: digits(div(v, 1), n) == v = chain(same_image(|v| digits(v, n), div_one(v)), value);
+    have value: digits(v, n) == v = digits_value(v, n).trans(mod_of_lt(v, pow(256, n), small));
+    have made: digits(div(v, 1), n) == v = same_image(|v| digits(v, n), div_one(v)).trans(value);
     have all: Le(8 * (0 + n), 8 * n) = eq_subst_l(|k: Nat| Le(8 * k, 8 * n), from_zero(n), le_refl(8 * n));
-    chain(same_image(|v| Bits::ofNat(8 * n, v), chain(some_bytes(x, 0, n, all), made)), BitVec::ofNat_toNat(x))
+    same_image(|v| Bits::ofNat(8 * n, v), some_bytes(x, 0, n, all).trans(made)).trans(BitVec::ofNat_toNat(x))
 }
 
 // The eight bytes of a word make it up again.
 theorem word_of_bytes(x: Bits(64)): Bits::ofBytes(64, bytesOf(x)) == x {
     let v = Bits::toNat(x);
-    have value: digits(v, 8) == v = chain(digits_value(v, 8), mod_of_lt(v, pow(256, 8), BitVec::toNat_lt_pow(x)));
-    have made: digits(div(v, 1), 8) == v = chain(same_image(|v| digits(v, 8), div_one(v)), value);
-    chain(same_image(|v| Bits::ofNat(64, v), chain(some_bytes(x, 0, 8, le_refl(64)), made)), BitVec::ofNat_toNat(x))
+    have value: digits(v, 8) == v = digits_value(v, 8).trans(mod_of_lt(v, pow(256, 8), BitVec::toNat_lt_pow(x)));
+    have made: digits(div(v, 1), 8) == v = same_image(|v| digits(v, 8), div_one(v)).trans(value);
+    same_image(|v| Bits::ofNat(64, v), some_bytes(x, 0, 8, le_refl(64)).trans(made)).trans(BitVec::ofNat_toNat(x))
 }

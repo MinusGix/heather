@@ -15,11 +15,11 @@ namespace Compare {
     theorem same_zero(n: Nat): beq(bv(0, n), bv(0, n)) == true { self_nat(Bits::toNat(bv(0, n))) }
 
     // JE and JNE, in the words that a path through a program asks with.
-    theorem equal({ n: Nat }, a, b: Bits(n), h: beq(a - b, bv(0, n)) == true): a == b { chain(flip(BitVec::sub_add_cancel(a, b)), chain(map_eq(|x: Bits(n)| x + b, _, _, BitVec::toNat_inj(a - b, bv(0, n), same_sound(_, _, h))), BitVec::zero_add(b))) }
+    theorem equal({ n: Nat }, a, b: Bits(n), h: beq(a - b, bv(0, n)) == true): a == b { BitVec::sub_add_cancel(a, b).symm.trans(map_eq(|x: Bits(n)| x + b, _, _, BitVec::toNat_inj(a - b, bv(0, n), same_sound(_, _, h))).trans(BitVec::zero_add(b))) }
 
     theorem unequal({ n: Nat }, a, b: Bits(n), h: beq(a - b, bv(0, n)) == false, e: a == b): Empty {
-        have none: a - b == bv(0, n) = chain(map_eq(|x: Bits(n)| a - x, _, _, flip(e)), chain(BitVec::sub_eq_add_neg(a, a), BitVec::add_neg(a)));
-        impossible_ft(chain(flip(h), eq_subst_r(|x: Bits(n)| beq(x, bv(0, n)) == true, flip(none), same_zero(n))))
+        have none: a - b == bv(0, n) = Eq::trans(map_eq(|x: Bits(n)| a - x, _, _, e), BitVec::sub_eq_add_neg(a, a).trans(BitVec::add_neg(a)));
+        impossible_ft(Eq::trans(h, eq_subst_r(|x: Bits(n)| beq(x, bv(0, n)) == true, none.symm, same_zero(n))))
     }
 
     // JNE jumps if the flag is clear.

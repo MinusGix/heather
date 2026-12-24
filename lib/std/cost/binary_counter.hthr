@@ -72,11 +72,11 @@ theorem number_increment<F: Operation<Bool, Bool>>(flips: Flips::<F>(), flip: F,
                 let next = increment(F.call(flip, true).snd, more).fst;
                 let carried := ih(F.call(flip, true).snd);
                 have whole: number(next) + number(next) = Succ(number(more) + number(more)) + 1 := by omega;
-                trans(_, _, _, cong(λ bit => number(Cons(bit, next)), _, _, flips(flip, true)), whole)
+                cong(λ bit => number(Cons(bit, next)), _, _, flips(flip, true)).trans(whole)
             },
             false => {
                 have whole: Succ(number(more) + number(more)) = number(more) + number(more) + 1 := by omega;
-                trans(_, _, _, cong(λ bit => number(Cons(bit, more)), _, _, flips(flip, false)), whole)
+                cong(λ bit => number(Cons(bit, more)), _, _, flips(flip, false)).trans(whole)
             },
         },
     }

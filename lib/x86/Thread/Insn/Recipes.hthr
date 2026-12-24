@@ -127,7 +127,7 @@ namespace Recipe {
 }
 
 namespace Follows {
-    theorem made({ widths: List<Nat> }, { n: Nat }, cx: Running, b: Bool, f: Words(widths) → Bits(n), x: Words(widths)): Follows(cx, b, b, Sem::pure(f(x)), |_| Act::pure(Made::by (f, x))) { eq_subst_r(|y: Bits(n)| Follows(cx, b, b, Sem::pure(f(x)), |_| Act::pure(y)), flip(Made::is(f, x)), pure(cx := cx, b := b, f(x))) }
+    theorem made({ widths: List<Nat> }, { n: Nat }, cx: Running, b: Bool, f: Words(widths) → Bits(n), x: Words(widths)): Follows(cx, b, b, Sem::pure(f(x)), |_| Act::pure(Made::by (f, x))) { eq_subst_r(|y: Bits(n)| Follows(cx, b, b, Sem::pure(f(x)), |_| Act::pure(y)), Made::is(f, x), pure(cx := cx, b := b, f(x))) }
 
     theorem asked(cx: Running, a: Ask, x: Ask::In(a), stored: Bool, early: (stored && Ask::faults(a)) == false): Follows(cx, stored, stored || Ask::stores(a), Ask::model(a, x), |_| Act::asked(a, x)) {
         match stored generalizing (early) {
@@ -254,14 +254,14 @@ namespace Follows {
                 have later: Stays(cx, Steps::savesFlags(rest), Steps::tears(rest), |u| Act::recipe(u, next), o.view) = Stays(flags = |saves, u| eq_subst_r(|w: Act(Unit)| Persists(cx, (Act::recipe(u, next)((w(v)).view)).view.flags), told_same(t, x, late, u, Undefined::some), keeps.flags(or_right(Tell::savesFlags(t), saves), u)), mem = |tears, u| eq_subst_r(|w: Act(Unit)| Endures(cx, (Act::recipe(u, next)((w(v)).view)).view.mem), told_same(t, x, late, u, Undefined::some), keeps.mem(or_right(Tell::tears(t), tears), u)));
                 told_then(cx, t, x, stored, h.early, late, v, Recipe::model(next), |u| Act::recipe(u, next), rec(_, h.rest, o.view, later))
             },
-            last(t, x) => told_last(cx, t, x, stored, (Fits::first(fits)).early, v, Stays(flags = |saves| keeps.flags(chain(Bool::or_false_r(Tell::savesFlags(t)), saves)), mem = |tears| keeps.mem(chain(Bool::or_false_r(Tell::tears(t)), tears))))
+            last(t, x) => told_last(cx, t, x, stored, (Fits::first(fits)).early, v, Stays(flags = |saves| keeps.flags(Bool::or_false_r(Tell::savesFlags(t)).trans(saves)), mem = |tears| keeps.mem(Bool::or_false_r(Tell::tears(t)).trans(tears))))
         }
     }
 
     // An instruction whose code is its recipe.
     theorem described(cx: Running, code: Sem(Unit), o: Option<Described>, h: Recipe::Runs(code, o), fits: Described::fit(o) == true, v: View, keeps: Stays(cx, Described::savesFlags(o), Described::tears(o), |u| Act::described(u, o), v)): From(cx, false, true, v, code, |u| Act::described(u, o)) {
         match o generalizing (h, fits, keeps) {
-            Some(d) => eq_subst_r(|code: Sem(Unit)| From(cx, false, true, v, code, |u| Act::recipe(u, d.recipe)), flip(h), recipe(cx, d.recipe, false, fits, v, keeps)),
+            Some(d) => eq_subst_r(|code: Sem(Unit)| From(cx, false, true, v, code, |u| Act::recipe(u, d.recipe)), h, recipe(cx, d.recipe, false, fits, v, keeps)),
             None => never(cx := cx, a := false, b := true, code, ())(v)
         }
     }
@@ -359,11 +359,11 @@ namespace BitString {
         match offset {
             imm(v) => {
                 let k = Bits::ofNat(64, Bits::toNat(v) % Size::bits(sz));
-                eq_subst_r(|read: word| code(read, k) == steps(read, k), flip(a.reads), Refl())
+                eq_subst_r(|read: word| code(read, k) == steps(read, k), a.reads.symm, Refl())
             },
             reg(o) => {
                 let b = Reg::through(o);
-                eq_subst_r(|read: word| Sem::bind(offsetCode(ReadWrite::readReg(o)), code(read)) == Sem::bind(ReadWrite::readReg(o), |k| steps(read, Bits::sext(64, k))), flip(a.reads), eq_subst_r(|from: word| Sem::bind(offsetCode(from), code(Sem::bind(Registers::gpr(a.gpr), |x| Sem::pure(a.get(x))))) == Sem::bind(from, |k| steps(Sem::bind(Registers::gpr(a.gpr), |x| Sem::pure(a.get(x))), Bits::sext(64, k))), flip(b.reads), Refl()))
+                eq_subst_r(|read: word| Sem::bind(offsetCode(ReadWrite::readReg(o)), code(read)) == Sem::bind(ReadWrite::readReg(o), |k| steps(read, Bits::sext(64, k))), a.reads, eq_subst_r(|from: word| Sem::bind(offsetCode(from), code(Sem::bind(Registers::gpr(a.gpr), |x| Sem::pure(a.get(x))))) == Sem::bind(from, |k| steps(Sem::bind(Registers::gpr(a.gpr), |x| Sem::pure(a.get(x))), Bits::sext(64, k))), b.reads.symm, Refl()))
             }
         }
     }
@@ -371,7 +371,7 @@ namespace BitString {
     theorem test_mem_runs({ sz: Size }, a: Address, offset: RegImm(sz)): testCode(RegMem::mem(a), offset) == Recipe::model(testMem(a, offset)) {
         match offset {
             imm(v) => Refl(),
-            reg(k) => eq_subst_r(|read: Sem(Bits(Size::bits(sz)))| Sem::bind(offsetCode(read), |k| Sem::bind(BitOps::readBit(k, RegMem::mem::<sz>(a)), BitOps::setBitTestFlags)) == Sem::bind(read, |k| Sem::bind(BitOps::readBit(Bits::sext(64, k), RegMem::mem::<sz>(a)), BitOps::setBitTestFlags)), flip((Reg::through(k)).reads), Refl())
+            reg(k) => eq_subst_r(|read: Sem(Bits(Size::bits(sz)))| Sem::bind(offsetCode(read), |k| Sem::bind(BitOps::readBit(k, RegMem::mem::<sz>(a)), BitOps::setBitTestFlags)) == Sem::bind(read, |k| Sem::bind(BitOps::readBit(Bits::sext(64, k), RegMem::mem::<sz>(a)), BitOps::setBitTestFlags)), (Reg::through(k)).reads.symm, Refl())
         }
     }
 
@@ -387,12 +387,12 @@ namespace BitString {
         match offset {
             imm(v) => {
                 let k = Bits::ofNat(64, Bits::toNat(v) % Size::bits(sz));
-                eq_subst_r(|read: word| code(read, ReadWrite::writeReg(r), k) == steps(read, ReadWrite::writeReg(r), k), flip(a.reads), eq_subst_r(|write: into| code(read', write, k) == steps(read', write, k), flip(a.writes), Refl()))
+                eq_subst_r(|read: word| code(read, ReadWrite::writeReg(r), k) == steps(read, ReadWrite::writeReg(r), k), a.reads.symm, eq_subst_r(|write: into| code(read', write, k) == steps(read', write, k), a.writes.symm, Refl()))
             },
             reg(o) => {
                 let b = Reg::through(o);
                 let from' = Sem::bind(Registers::gpr(b.gpr), |x| Sem::pure(b.get(x)));
-                eq_subst_r(|from: word| Sem::bind(offsetCode(from), code(ReadWrite::readReg(r), ReadWrite::writeReg(r))) == Sem::bind(from, |k| steps(ReadWrite::readReg(r), ReadWrite::writeReg(r), Bits::sext(64, k))), flip(b.reads), eq_subst_r(|read: word| Sem::bind(offsetCode(from'), code(read, ReadWrite::writeReg(r))) == Sem::bind(from', |k| steps(read, ReadWrite::writeReg(r), Bits::sext(64, k))), flip(a.reads), eq_subst_r(|write: into| Sem::bind(offsetCode(from'), code(read', write)) == Sem::bind(from', |k| steps(read', write, Bits::sext(64, k))), flip(a.writes), Refl())))
+                eq_subst_r(|from: word| Sem::bind(offsetCode(from), code(ReadWrite::readReg(r), ReadWrite::writeReg(r))) == Sem::bind(from, |k| steps(ReadWrite::readReg(r), ReadWrite::writeReg(r), Bits::sext(64, k))), b.reads, eq_subst_r(|read: word| Sem::bind(offsetCode(from'), code(read, ReadWrite::writeReg(r))) == Sem::bind(from', |k| steps(read, ReadWrite::writeReg(r), Bits::sext(64, k))), a.reads, eq_subst_r(|write: into| Sem::bind(offsetCode(from'), code(read', write)) == Sem::bind(from', |k| steps(read', write, Bits::sext(64, k))), a.writes.symm, Refl())))
             }
         }
     }
@@ -400,7 +400,7 @@ namespace BitString {
     theorem change_mem_runs({ sz: Size }, op: BtOp, a: Address, offset: RegImm(sz)): changeCode(op, RmwDest::mem(Lock::unlocked, a), offset) == Recipe::model(changeMem(op, a, offset)) {
         match offset {
             imm(v) => Refl(),
-            reg(k) => eq_subst_r(|read: Sem(Bits(Size::bits(sz)))| Sem::bind(offsetCode(read), |k| Sem::bind(BtOp::run(op, k, RmwDest::mem::<sz>(Lock::unlocked, a)), BitOps::setBitTestFlags)) == Sem::bind(read, |k| Sem::bind(BtOp::run(op, Bits::sext(64, k), RmwDest::mem::<sz>(Lock::unlocked, a)), BitOps::setBitTestFlags)), flip((Reg::through(k)).reads), Refl())
+            reg(k) => eq_subst_r(|read: Sem(Bits(Size::bits(sz)))| Sem::bind(offsetCode(read), |k| Sem::bind(BtOp::run(op, k, RmwDest::mem::<sz>(Lock::unlocked, a)), BitOps::setBitTestFlags)) == Sem::bind(read, |k| Sem::bind(BtOp::run(op, Bits::sext(64, k), RmwDest::mem::<sz>(Lock::unlocked, a)), BitOps::setBitTestFlags)), (Reg::through(k)).reads.symm, Refl())
         }
     }
 }

@@ -156,10 +156,10 @@ namespace BitLevels {
             } else {
                 match h {
                     Inl(yes) => match (by omega: Empty) {},
-                    Inr(empty) => trans(_, _, _, word_past(replace(ws, i, v), i, {
+                    Inr(empty) => word_past(replace(ws, i, v), i, {
                         rw(length_replace(ws, i, v));
                         by omega
-                    }), sym(_, _, empty)),
+                    }).trans(empty.symm),
                 }
             }
         } else {
@@ -196,7 +196,7 @@ namespace BitLevels {
             } else {
                 have other: ¬(y = x) := λ e => p(by rw(e));
                 rw(bits);
-                have here: (level(ws, above)).has(y) = (word(ws, x / 64)).bit_at(y % 64) := by rw(sym(_, _, w));
+                have here: (level(ws, above)).has(y) = (word(ws, x / 64)).bit_at(y % 64) := by rw(w);
                 rw(here);
                 by ground(p, other)
             }
@@ -288,7 +288,7 @@ namespace BitLevels {
                         covers
                     }, λ i => {
                         rw(words(i), some);
-                        trans(_, _, _, has_remove(above, x / 64, i), if here: i = x / 64 { by ground(some) } else { by ground(agree(i)) })
+                        Eq::trans(has_remove(above, x / 64, i), if here: i = x / 64 { by ground(some) } else { by ground(agree(i)) })
                     }⟩
                 }
             },
@@ -296,9 +296,9 @@ namespace BitLevels {
     }
 
     // A number that is there marks its word on the level above.
-    theorem has_above({ ws: List<u64> }, { above: BitLevels }, agree: ∀ i: ℕ, above.has(i) = occupied(word(ws, i)), { z: ℕ }, there: (level(ws, above)).has(z) = true): above.has(z / 64) = true { trans(_, _, _, agree(z / 64), bit_occupied(there)) }
+    theorem has_above({ ws: List<u64> }, { above: BitLevels }, agree: ∀ i: ℕ, above.has(i) = occupied(word(ws, i)), { z: ℕ }, there: (level(ws, above)).has(z) = true): above.has(z / 64) = true { agree(z / 64).trans(bit_occupied(there)) }
 
-    theorem has_in(ws: List<u64>, above: BitLevels, { z, i: ℕ }, w: z / 64 = i): (level(ws, above)).has(z) = (word(ws, i)).bit_at(z % 64) { by rw(sym(_, _, w)) }
+    theorem has_in(ws: List<u64>, above: BitLevels, { z, i: ℕ }, w: z / 64 = i): (level(ws, above)).has(z) = (word(ws, i)).bit_at(z % 64) { by rw(w) }
 
     theorem has_place(ws: List<u64>, above: BitLevels, i, j: ℕ, h: j < 64): (level(ws, above)).has(64 * i + j) = (word(ws, i)).bit_at(j) {
         have at: (level(ws, above)).has(64 * i + j) = (word(ws, (64 * i + j) / 64)).bit_at((64 * i + j) % 64) := Refl();
@@ -316,11 +316,11 @@ namespace BitLevels {
                     Some(j) => {
                         let ⟨set, late, least⟩ := here;
                         have small: j < 64 := BitVec::bit_at_lt_of_true(64, _, j, set);
-                        ⟨trans(_, _, _, has_place(ws, above, x / 64, j, small), set), by omega, λ z le there => {
+                        ⟨has_place(ws, above, x / 64, j, small).trans(set), by omega, λ z le there => {
                             match later(le) {
                                 Inl(after) => by omega,
                                 Inr(⟨w, p⟩) => {
-                                    have low: j <= z % 64 := least(z % 64, p, trans(_, _, _, sym(_, _, has_in(ws, above, w)), there));
+                                    have low: j <= z % 64 := least(z % 64, p, Eq::trans(has_in(ws, above, w), there));
                                     by omega
                                 },
                             }
@@ -328,33 +328,33 @@ namespace BitLevels {
                     },
                     None => match above.next_ge(x / 64 + 1) {
                         None => λ z le => match later(le) {
-                            Inl(after) => empty_word(trans(_, _, _, sym(_, _, agree(z / 64)), there(z / 64, after)), z % 64),
-                            Inr(⟨w, p⟩) => trans(_, _, _, has_in(ws, above, w), here(z % 64, p)),
+                            Inl(after) => empty_word(Eq::trans(agree(z / 64), there(z / 64, after)), z % 64),
+                            Inr(⟨w, p⟩) => has_in(ws, above, w).trans(here(z % 64, p)),
                         },
                         Some(i) => {
                             let ⟨some, after, least⟩ := there;
-                            have full: occupied(word(ws, i)) = true := trans(_, _, _, sym(_, _, agree(i)), some);
+                            have full: occupied(word(ws, i)) = true := Eq::trans(agree(i), some);
                             have low: FirstFrom((word(ws, i)).bit_at, 0, BitVec::first_from(word(ws, i), 0)) := BitVec::first_from_first(_, _);
                             match BitVec::first_from(word(ws, i), 0) {
                                 None => {
                                     let ⟨j, set⟩ := occupied_bit(full);
-                                    impossible_ft(trans(_, _, _, sym(_, _, low(j, by omega)), set))
+                                    impossible_ft(Eq::trans(low(j, by omega), set))
                                 },
                                 Some(j) => {
                                     let ⟨set, _, lowest⟩ := low;
                                     have small: j < 64 := BitVec::bit_at_lt_of_true(64, _, j, set);
-                                    ⟨trans(_, _, _, has_place(ws, above, i, j, small), set), by omega, λ z le there => {
+                                    ⟨has_place(ws, above, i, j, small).trans(set), by omega, λ z le there => {
                                         match later(le) {
                                             Inl(more) => {
                                                 have first: i <= z / 64 := least(z / 64, more, has_above(agree, there));
                                                 if w: z / 64 = i {
-                                                    have low: j <= z % 64 := lowest(z % 64, by omega, trans(_, _, _, sym(_, _, has_in(ws, above, w)), there));
+                                                    have low: j <= z % 64 := lowest(z % 64, by omega, Eq::trans(has_in(ws, above, w), there));
                                                     by omega
                                                 } else {
                                                     by omega
                                                 }
                                             },
-                                            Inr(⟨w, p⟩) => impossible_ft(trans(_, _, _, sym(_, _, trans(_, _, _, has_in(ws, above, w), here(z % 64, p))), there)),
+                                            Inr(⟨w, p⟩) => impossible_ft(Eq::trans(has_in(ws, above, w).trans(here(z % 64, p)), there)),
                                         }
                                     }⟩
                                 },
@@ -376,46 +376,46 @@ namespace BitLevels {
                     Some(j) => {
                         let ⟨set, early, most⟩ := here;
                         have small: j < 64 := BitVec::bit_at_lt_of_true(64, _, j, set);
-                        ⟨trans(_, _, _, has_place(ws, above, x / 64, j, small), set), by omega, λ z le there => {
+                        ⟨has_place(ws, above, x / 64, j, small).trans(set), by omega, λ z le there => {
                             match later(le) {
                                 Inl(before) => by omega,
                                 Inr(⟨w, p⟩) => {
-                                    have w: z / 64 = x / 64 := sym(_, _, w);
-                                    have high: z % 64 <= j := most(z % 64, p, trans(_, _, _, sym(_, _, has_in(ws, above, w)), there));
+                                    have w: z / 64 = x / 64 := w;
+                                    have high: z % 64 <= j := most(z % 64, p, Eq::trans(has_in(ws, above, w), there));
                                     by omega
                                 },
                             }
                         }⟩
                     },
                     None => {
-                        have not_here: (∀ z: ℕ, z <= x → z / 64 = x / 64 → (level(ws, above)).has(z) = false) := λ z le w => trans(_, _, _, has_in(ws, above, w), here(z % 64, by omega));
+                        have not_here: (∀ z: ℕ, z <= x → z / 64 = x / 64 → (level(ws, above)).has(z) = false) := λ z le w => has_in(ws, above, w).trans(here(z % 64, by omega));
                         match block: x / 64 {
                             0 => λ z le => not_here(z, le, by omega),
                             k + 1 => {
                                 have there: LastTo(above.has, k, above.prev_le(k)) := ih(k, rest);
                                 match above.prev_le(k) {
                                     None => λ z le => if w: z / 64 = Succ(k) { not_here(z, le, w) } else {
-                                        empty_word(trans(_, _, _, sym(_, _, agree(z / 64)), there(z / 64, by omega)), z % 64)
+                                        empty_word(Eq::trans(agree(z / 64), there(z / 64, by omega)), z % 64)
                                     },
                                     Some(i) => {
                                         let ⟨some, before, most⟩ := there;
-                                        have full: occupied(word(ws, i)) = true := trans(_, _, _, sym(_, _, agree(i)), some);
+                                        have full: occupied(word(ws, i)) = true := Eq::trans(agree(i), some);
                                         have high: LastTo((word(ws, i)).bit_at, 63, BitVec::last_to(word(ws, i), 63)) := BitVec::last_to_last(_, _);
                                         match BitVec::last_to(word(ws, i), 63) {
                                             None => {
                                                 let ⟨j, set⟩ := occupied_bit(full);
                                                 have small: j < 64 := BitVec::bit_at_lt_of_true(64, _, j, set);
-                                                impossible_ft(trans(_, _, _, sym(_, _, high(j, by omega)), set))
+                                                impossible_ft(Eq::trans(high(j, by omega), set))
                                             },
                                             Some(j) => {
                                                 let ⟨set, small, highest⟩ := high;
-                                                ⟨trans(_, _, _, has_place(ws, above, i, j, by omega), set), by omega, λ z le there => {
+                                                ⟨has_place(ws, above, i, j, by omega).trans(set), by omega, λ z le there => {
                                                     if w: z / 64 = Succ(k) {
-                                                        impossible_ft(trans(_, _, _, sym(_, _, not_here(z, le, w)), there))
+                                                        impossible_ft(Eq::trans(not_here(z, le, w), there))
                                                     } else {
                                                         have last: z / 64 <= i := most(z / 64, by omega, has_above(agree, there));
                                                         if w: z / 64 = i {
-                                                            have low: z % 64 <= j := highest(z % 64, by omega, trans(_, _, _, sym(_, _, has_in(ws, above, w)), there));
+                                                            have low: z % 64 <= j := highest(z % 64, by omega, Eq::trans(has_in(ws, above, w), there));
                                                             by omega
                                                         } else {
                                                             by omega
