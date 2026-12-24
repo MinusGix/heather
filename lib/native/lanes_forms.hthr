@@ -1,0 +1,77 @@
+// What expressions on lanes become: `Lanes<A, n>` is in vector registers.
+//
+// There is a theorem for each function that a processor can do with all lanes at once. `λ a b => a + b` is
+// `BitVec::add` here too.
+import std::core;
+import std::data::bitvec::core;
+import std::data::lanes::core::{ Lanes, Lanes::all, Lanes::both, Lanes::load, Lanes::together };
+import std::num::operators;
+import self::table;
+import self::value;
+import self::op;
+import self::code;
+import self::read;
+
+namespace Native {
+    namespace Form {
+        namespace lanes(n: Nat, w: Width) {
+            theorem add(x, y: Lanes<BitVec(bits(w)), n>): Computes(Op::lanes(n, LaneOp::each(Arith::plus, w)), (x, (y, ())), Lanes::both(BitVec::add, x, y)) { ((), Refl()) }
+
+            theorem sub(x, y: Lanes<BitVec(bits(w)), n>): Computes(Op::lanes(n, LaneOp::each(Arith::minus, w)), (x, (y, ())), Lanes::both(BitVec::sub, x, y)) { ((), Refl()) }
+
+            theorem band(x, y: Lanes<BitVec(bits(w)), n>): Computes(Op::lanes(n, LaneOp::each(Arith::both, w)), (x, (y, ())), Lanes::both(BitVec::band, x, y)) { ((), Refl()) }
+
+            theorem bor(x, y: Lanes<BitVec(bits(w)), n>): Computes(Op::lanes(n, LaneOp::each(Arith::either, w)), (x, (y, ())), Lanes::both(BitVec::bor, x, y)) { ((), Refl()) }
+
+            theorem bxor(x, y: Lanes<BitVec(bits(w)), n>): Computes(Op::lanes(n, LaneOp::each(Arith::differ, w)), (x, (y, ())), Lanes::both(BitVec::bxor, x, y)) { ((), Refl()) }
+
+            // One word in every lane.
+            theorem all(x: BitVec(bits(w))): Computes(Op::lanes(n, LaneOp::all(w)), (x, ()), Lanes::all(n, x)) { ((), Refl()) }
+
+            // The words of a buffer from place `k` on.
+            theorem load(xs: List<BitVec(bits(w))>, i: BitVec(64), k: Nat, there: k + n <= len(xs), p: BitVec::toNat(i) == k): Computes(Op::lanes(n, LaneOp::load(w)), (xs, (i, ())), Lanes::load(xs, k, n, there)) {
+                (along(|k: Nat| k + n <= len(xs), flip(p), there), chain(mapped(|k: Nat| neighbours(n, xs, k), p), neighbours_are(n, xs, k, there)))
+            }
+
+            // All lanes together, for the operations that may take them in any order.
+            theorem sum(x: Lanes<BitVec(bits(w)), n>): Computes(Op::lanes(n, LaneOp::folded(Arith::plus, w)), (x, ()), Lanes::together(BitVec::add, BitVec::ofNat(0), x)) { ((), Refl()) }
+
+            theorem every(x: Lanes<BitVec(bits(w)), n>): Computes(Op::lanes(n, LaneOp::folded(Arith::both, w)), (x, ()), Lanes::together(BitVec::band, BitVec::all_ones(), x)) { ((), Refl()) }
+
+            theorem some(x: Lanes<BitVec(bits(w)), n>): Computes(Op::lanes(n, LaneOp::folded(Arith::either, w)), (x, ()), Lanes::together(BitVec::bor, BitVec::ofNat(0), x)) { ((), Refl()) }
+
+            theorem parity(x: Lanes<BitVec(bits(w)), n>): Computes(Op::lanes(n, LaneOp::folded(Arith::differ, w)), (x, ()), Lanes::together(BitVec::bxor, BitVec::ofNat(0), x)) { ((), Refl()) }
+        }
+
+        // The processor multiplies lanes of 16 bits.
+        theorem lanes::mul(n: Nat, x, y: Lanes<BitVec(16), n>): Computes(Op::lanes(n, LaneOp::each(Arith::times, Width::w16)), (x, (y, ())), Lanes::both(BitVec::mul, x, y)) { ((), Refl()) }
+
+        theorem lanes::product(n: Nat, x: Lanes<BitVec(16), n>): Computes(Op::lanes(n, LaneOp::folded(Arith::times, Width::w16)), (x, ()), Lanes::together(BitVec::mul, BitVec::ofNat(1), x)) { ((), Refl()) }
+    }
+
+    register native Form::lanes::add;
+
+    register native Form::lanes::sub;
+
+    register native Form::lanes::mul;
+
+    register native Form::lanes::band;
+
+    register native Form::lanes::bor;
+
+    register native Form::lanes::bxor;
+
+    register native Form::lanes::all;
+
+    register native Form::lanes::load;
+
+    register native Form::lanes::sum;
+
+    register native Form::lanes::product;
+
+    register native Form::lanes::every;
+
+    register native Form::lanes::some;
+
+    register native Form::lanes::parity;
+}
