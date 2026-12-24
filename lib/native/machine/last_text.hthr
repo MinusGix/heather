@@ -313,7 +313,7 @@ namespace LastText {
 
     theorem le_zero_n(i: Nat): 0 <= i { by omega }
 
-    theorem found({ own: Rights }, { base: Linear }, { v: View }, { most: Nat }, { texts: List<List<Byte>> }, g: Given(own, v, most, texts), { w: View }, l: Left(own, v, base, most, texts, g, 36, 0, w)): Found(v, base, most, texts, w) { Found(size = l.size, a = l.a, flags = l.flags, fits = l.fits, all = Native::AllOnStack { small: at_most_below(_, _, _, l.fits, g.all.small), count: g.all.count, few: l.list, each: λ i t there => l.seen(i, t, there, le_zero_n(i)) }, at_ = l.at_) }
+    theorem found({ own: Rights }, { base: Linear }, { v: View }, { most: Nat }, { texts: List<List<Byte>> }, g: Given(own, v, most, texts), { w: View }, l: Left(own, v, base, most, texts, g, 36, 0, w)): Found(v, base, most, texts, w) { Found(size = l.size, a = l.a, flags = l.flags, fits = l.fits, all = Native::AllOnStack { small: le_trans(_, _, _, l.fits, g.all.small), count: g.all.count, few: l.list, each: λ i t there => l.seen(i, t, there, le_zero_n(i)) }, at_ = l.at_) }
 
     theorem list_ends(sp: Linear, n: Nat): end_of_list(sp, bv(n, 64)) = sp + bv(8 * n + 8, 64) { chain(map_eq(λ(x: Bits(64)) => (sp + x) + bv(8, 64), _, _, chain(Bits::times8(bv(n, 64)), flip(BitVec::ofNat_mul(64, 8, n)))), Linear::plus_plus(sp, 8 * n, 8)) }
 
