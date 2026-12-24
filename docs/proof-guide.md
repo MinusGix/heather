@@ -101,6 +101,21 @@ target/release/heather check --deny-axioms examples/first-steps/sums.hthr
   - `?3` is something the elaborator still has to find.
 - `match` on an argument is induction. Call the theorem on the smaller value. A part
   of a part is smaller too: `Cons(a, Cons(b, rest))` may recurse on `rest`.
+- In an arm of `match x { … }`, `x` is what the arm says it is, in the goal and in everything in scope
+  that mentions it. With `h: 0 < n`, the first arm of `match n { 0 => …, k + 1 => … }` has `h: 0 < 0`.
+  `match f(n) { true => …, false => … }` does the same for `f(n)`, as far as it is written that way. Three
+  rules go with it:
+  - `match h: f(n) { … }` gives each arm `h: f(n) = true` or `h: f(n) = false`. Use it for a lemma that
+    isn't in scope. A fact in scope says `true` already, and takes `h` too. `if let h: Some(x) = o { … } else { … }`
+    has `h: o = None` in the `else`.
+  - A call in the goal that computes by the value takes its step: in the `true` arm of `match p(k)`,
+    `count(Succ(k), p)` is `count(k, p) + 1`. The same goes for `if`, so
+    `theorem le_max(a, b: ℕ): a <= max(a, b) { if h: a <= b { h } else { by omega } }` needs no lemma about
+    `max`. A lemma that says what the call does finds nothing to rewrite afterwards. Leave it out.
+  - With `k + 1 with (ih)`, `ih` takes the facts about `n` as arguments: `ih(by omega)`. A call of the
+    theorem itself, `t(k, by omega)`, reads better.
+- `generalizing (acc)` after the value is only for `with (ih)`, and for something that doesn't mention the
+  value, so that `ih` holds for any `acc`. For a fact about the value it does nothing.
 - `P ∧ Q`, `P ∨ Q` and `P ↔ Q` are `And<P, Q>`, `Or<P, Q>` and `Iff<P, Q>`. With
   `h: P ↔ Q`, `h.mp` goes from left to right and `h.mpr` back. `&&` and `||` are
   for `Bool`.
@@ -194,7 +209,9 @@ theorem both_bumps(app: App): let was = app.log; let _ = both(&mut app); app.log
 
 - `fn f(…) → T decreases m { … }` may call itself wherever `m` goes down. `omega` finds
   that from the hypotheses in scope, and each arm of an `if`, `&&`, `||`, `!` or `match`
-  knows how its test came out.
+  knows how its test came out. Without `decreases`, a function can call itself only in the
+  arms of a `match` on a parameter, if that is the whole body. Its name never means another
+  function: `BitVec::mul` calls the one for numbers as `std::num::nat::mul`.
 - `f_eq(args)` proves that a call equals the body. After it, `Condition::taken(h)` and
   `Condition::skipped(h)` pick the side of an `if` whose test holds or fails:
   `chain(f_eq(i, s), Condition::taken(h))`. `Refl()` can take a step only while the measure
@@ -240,7 +257,7 @@ fn memchr(xs: List<u8>, c: u8, n: u64, fits: n.toNat() <= len(xs)) → u64 {
 ```
 
 - `u8`, `u16`, `u32` and `u64` are names for `BitVec(8)` and so on. `x.toNat()` is the number that a word holds.
-- `+ - * / %`, `-x`, `& | ^`, `<<`, `>>` and the comparisons work on words, without signs. `x + y` *is*
+- `+ - * / %`, `-x`, `& | ⊕`, `<<`, `>>` and the comparisons work on words, without signs. `x + y` *is*
   `BitVec::add(x, y)`, so theorems about one are about the other. Arithmetic wraps, `x / 0` is the largest word, and
   `x % 0` is `x`. The count of a shift can be a number or a word.
 - **A number takes the type that is expected**, also inside `Some(0)`, `Cons(1, xs)` or `[1, 2]`. In `x + 1` it is the
@@ -261,6 +278,8 @@ fn memchr(xs: List<u8>, c: u8, n: u64, fits: n.toNat() <= len(xs)) → u64 {
 `Operator::Add`, `Operator::Literal`, `Operator::Index`, `Operator::Position` for a type that counts something, and
 `Operator::Count` for `for`. The term is what the instance says, with no sign of the class. An operator without one is
 an error that names the class.
+
+A file uses its own instances and those of the modules that it imports, directly or through others, unless they are `priv`.
 
 **To teach `omega` a fact** about a function of yours, prove a theorem and write `register omega name;`. If its conclusion is
 about `f(x)`, `omega` uses it wherever `f(…)` occurs in the goal or a hypothesis. A last assumption between numbers can also say when. It is

@@ -22,10 +22,12 @@ import std::core;
 import std::num;
 import std::algebra;
 import std::data::list::list;
+import std::finite::compare;
 import std::tactic::ground;
 
-// Something that takes an `X`, gives a `Y`, and may remember that it did. It's part of a
-// running program, so `F`, `X` and `Y` are types of the lowest universe.
+// Something that takes an `X`, gives a `Y`, and may remember that it did. The lowest
+// universe is enough for what a program works with, and without a universe to fill in,
+// the small kernel checks the theorems about these programs much faster.
 class Operation<F: Type, X: Type, Y: Type> {
     call: &mut F → X → Y
 }
@@ -130,5 +132,19 @@ fn Comparison::along<A>(age: A → ℕ) → Comparison::<A>(λ x y => age(x) <= 
             have not_younger: ¬(age(x) < age(y)) := not_le_of_leb(_, _, h);
             by omega
         }
+    }
+}
+
+// Whatever can be compared. `x` goes before `y` if `y <= x` is false.
+fn goes_before<A: Compare>(p: Pair<A, A>) → Bool { Bool::not(Compare::is_le(p.snd, p.fst)) }
+
+fn Comparison::of<A: Compare> → Comparison::<A>(A.le, goes_before) {
+    Comparison {
+        trans: λ x y z h k => A.le_trans(h, k),
+        yes: λ x y h => {
+            let less: x < y := (Compare::le_bit(y, x)).right((Bool::not_true_iff(_)).mp(h));
+            ⟨A.le_of_lt(less), Order::not_le_of_lt(less)⟩
+        },
+        no: λ x y h => (Compare::le_bit(y, x)).left((Bool::not_false_iff(_)).mp(h))
     }
 }

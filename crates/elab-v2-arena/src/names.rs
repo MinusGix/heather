@@ -217,8 +217,40 @@ impl Module {
     }
 
     pub(super) fn fresh(&self, name: &str) -> Result<()> {
-        if !self.declared(name) { return Ok(()) }
-        Err(tactics::err(format!("`{name}` is already declared in this module")))
+        if self.declared(name) { return Err(tactics::err(format!("`{name}` is already declared in this module"))) }
+        // These have slots of their own, though only the syntax for them finds them.
+        let Some((owner, part)) = name.rsplit_once("::") else { return Ok(()) };
+        let Some(family) = self.names.peek(owner).filter(|&id| self.names.own(id)).and_then(|id| self.families.get(&id)) else { return Ok(()) };
+        if family.projections.iter().any(|p| p == part) {
+            return Err(tactics::err(format!("`{owner}` has a field `{part}`, so nothing else can be called `{name}`")))
+        }
+        if part == if family.co { "corec" } else { "rec" } && !family.eta {
+            return Err(tactics::err(format!("`{name}` is the recursion that comes with `{owner}`, so nothing else can have this name")))
+        }
+        Ok(())
+    }
+
+    /// The same for the parts that a type is about to get.
+    pub(super) fn fresh_parts(&self, ast: &s::Ast<'_>, root: s::DeclId) -> Result<()> {
+        let twice = |at: s::Name| Err(tactics::err(format!("every type has a `{0}` of its own already. Choose another name than `{0}`", ast[at.kind])).at(at.span));
+        let (h, parts) = match &ast[root].kind.item {
+            Item::Mutual(ids) => return ids.iter().try_for_each(|&id| self.fresh_parts(ast, id)),
+            Item::Struct(h, _, fields) => {
+                if let Some(f) = fields.iter().find(|f| ast[f.kind.name.kind] == "mk") { return twice(f.kind.name) }
+                (h, nominal::parents(ast, h).iter().map(|p| p.0).chain(fields.iter().map(|f| f.kind.name.kind)).map(|n| ast[n]).collect())
+            }
+            Item::Coinductive(h, _, fields) => (h, fields.iter().map(|f| ast[f.kind.name.kind]).chain(["corec"]).collect()),
+            Item::Inductive(h, _, cs) => {
+                if let Some(c) = cs.iter().find(|c| ast[c.kind.name.kind] == "rec" && ast.shares_name(c.kind.name)) { return twice(c.kind.name) }
+                (h, vec!["rec"])
+            }
+            _ => return Ok(()),
+        };
+        let owner = self.qualified(ast[h.name.kind]);
+        match parts.into_iter().find(|part| self.declared(&format!("{owner}::{part}"))) {
+            Some(part) => Err(tactics::err(format!("`{owner}::{part}` is already declared in this module, and `{owner}` would have a part with that name")).at(h.name.span)),
+            None => Ok(()),
+        }
     }
 
     fn find(&self, name: &str) -> Found {
@@ -240,6 +272,20 @@ impl Module {
             scope = parent.rfind("::").map_or("", |i| &parent[..i + 2]);
         }
         (self.find(name), Cow::Owned(name.to_owned()))
+    }
+
+    /// Whether a name will mean `own`, once that is declared. It is the full
+    /// name of a declaration in the scope that is open now.
+    pub(super) fn will_mean(&self, name: &str, own: &str) -> bool {
+        if !own.ends_with(name) { return false }
+        let mut scope = self.scope.as_str();
+        loop {
+            let key = format!("{scope}{name}");
+            if key == own { return true }
+            let Some(parent) = scope.strip_suffix("::") else { return false };
+            if !matches!(self.find(&key), Found::Absent) { return false }
+            scope = parent.rfind("::").map_or("", |i| &parent[..i + 2]);
+        }
     }
 
     /// The type that a constructor builds.

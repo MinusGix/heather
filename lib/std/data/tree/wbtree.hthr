@@ -132,10 +132,7 @@ theorem wb_refl<A>(x: A): x == x { Refl() }
 theorem wb_cached_node<K, V>(o: WBOrder<K>, k: K, v: V, l, r: WBTree<K, V>, hl: WBCached(o, l), hr: WBCached(o, r)): WBCached(o, wb_node(o, k, v, l, r)) { ((wb_refl(Succ(wb_size(l) + wb_size(r))), wb_refl(max(o.measure(k), max(wb_high(l), wb_high(r))))), (hl, hr)) }
 
 theorem wb_length_step(a, b, c, d, n: Nat, p: a == c, q: b == d, size: n == Succ(c + d)): a + Succ(b) == n {
-    let step: c + Succ(d) == Succ(c + d) = match c {
-        Zero => Refl(),
-        Succ(k) with (ih) => cong(|m: Nat| Succ(m), k + Succ(d), Succ(k + d), ih),
-    };
+    have step: c + Succ(d) = Succ(c + d) := by omega;
     trans(a + Succ(b), c + Succ(d), n, trans(a + Succ(b), c + Succ(b), c + Succ(d), cong(|x: Nat| x + Succ(b), a, c, p), cong(|y: Nat| c + Succ(y), b, d, q)), trans(c + Succ(d), Succ(c + d), n, step, sym(n, Succ(c + d), size)))
 }
 

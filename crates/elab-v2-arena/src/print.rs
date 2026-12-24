@@ -863,7 +863,7 @@ impl<'a> Printer<'a> {
             let family = &m.families[&class];
             let Some(field) = family.projections.iter().position(|p| p == method) else { continue };
             let ids: Vec<_> = m.instances.candidates(std::iter::once(instance::Head::Global(class))
-                .chain(family.params.iter().map(|_| instance::Head::Any)).collect()).map(|x| x.0).collect();
+                .chain(family.params.iter().map(|_| instance::Head::Any)).collect()).map(|x| x.0).filter(|&id| m.knows(id)).collect();
             for id in ids {
                 let Some((params, operands, term)) = self.method(id, class, field) else { continue };
                 let (Global(head, _), args) = self.a.head_args(term) else { continue };
@@ -1399,7 +1399,7 @@ impl<'a> Printer<'a> {
         let m = self.m;
         if !matches!(self.a.head_of(bit), Global(..)) { return None }
         let class = *self.decide.get_or_insert_with(|| m.families.iter().find(|(_, f)| f.class && f.owner == "Decide").map(|(&id, _)| id));
-        let ids: Vec<_> = m.instances.candidates(vec![instance::Head::Global(class?), instance::Head::Any]).map(|x| x.0).collect();
+        let ids: Vec<_> = m.instances.candidates(vec![instance::Head::Global(class?), instance::Head::Any]).map(|x| x.0).filter(|&id| m.knows(id)).collect();
         for id in ids {
             let Some(&Some(body)) = m.definitions.get(id as usize) else { continue };
             let ty = m.arena().decl_type(id).ok()?;

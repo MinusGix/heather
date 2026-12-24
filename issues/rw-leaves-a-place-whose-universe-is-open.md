@@ -27,3 +27,7 @@ The first is better if nothing in a proof can still change what the statement sa
 ## Done when
 
 The example checks, and `rw` says so if it leaves a place that would be equal.
+
+## Log
+
+- 2026-12-24: `by rw(…)` fails with another message where a universe is open: [[by-rw-refuses-an-open-universe]].

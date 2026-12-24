@@ -418,7 +418,7 @@ impl<'a> Unit<'a> {
             if !tactics.is_empty() { runs.push((ast[h.name.kind], tactics)); }
             let plain = h.params.iter().all(|p| p.kind.mode == s::Mode::Explicit) && given().next().is_none();
             let params = if plain { vec![] } else { h.params.iter().map(|p| (p.kind.mode, ast[p.kind.name.kind].to_owned())).collect() };
-            forms.insert(widths.len(), Shape::Terms(Form { params, generic: h.params.partition_point(|p| p.kind.generic), lends, instance: decl.kind.instance, notation: Module::notation_of(&ast, h) }, measured));
+            forms.insert(widths.len(), Shape::Terms(Form { params, generic: h.params.partition_point(|p| p.kind.generic), lends, instance: decl.kind.instance, private: hidden, notation: Module::notation_of(&ast, h) }, measured));
             if measured {
                 if tag == MODULE_OPAQUE {
                     private.insert(format!("{name}#step"));
@@ -629,6 +629,15 @@ fn access(open: bool, private: bool) -> Access {
 fn private_slots(deps: &[Import<'_>]) -> Vec<bool> {
     deps.iter().flat_map(|dep| dep.rows.iter()
         .map(|&i| dep.segment.private.contains(&dep.segment.declarations()[i].name))).collect()
+}
+
+/// The class of an operator, as the module that linked it meant it. `named`
+/// has all slots with the name of that class.
+fn class_of(deps: &[Import<'_>], slots: &[Symbol], row: &DesignationRow, named: &[usize]) -> Result<usize> {
+    let owner = deps.iter().find(|d| d.segment.registry_delta.designations.contains(row))
+        .ok_or_else(|| invalid("unknown designation"))?.segment;
+    let class = owner.known_as(&row.class_sym);
+    named.iter().copied().find(|&i| Some(&slots[i]) == class).ok_or_else(|| invalid("unknown designation class"))
 }
 
 fn compare(seg: &Segment, locals: &[usize], slots: &[Symbol], rows: Output,

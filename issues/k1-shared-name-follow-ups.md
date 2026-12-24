@@ -18,7 +18,7 @@ name is an error only where it is used (`crates/elab-v2-arena/src/names.rs`,
   should name both sources and say that they clash.
 - [ ] Conflicting operator designations are still an error at the import.
   No two `lib/std` areas conflict today.
-- [ ] A private instance or operator is still used by importers:
+- [x] A private instance or operator is still used by importers:
   [[private-instances-reach-importers]].
 - [ ] An own declaration that shadows an import is silent. A review-mode
   note might help.

@@ -51,13 +51,13 @@ namespace Path {
             },
             false => |e| ((), Eventually::along(own := own, Q := Q, map_eq(View::at(v), _, _, flip(a.ends)), onward(own, stops, base, Q, More, more, end, rest, a.rest, v, |us| (h(us)).snd(e))))
         };
-        AsmLine::step(own := own, sound, Q := Q, v, l, a.here, |u| either(Cond::holds(v.flags, cond), Refl()))
+        AsmLine::step_with(own := own, sound, Q := Q, v, l, a.here, |u| either(Cond::holds(v.flags, cond), Refl()))
     }
 
     theorem to(own: Rights, sound: Rights::Sound(own), base: Linear, lines: Code, stops: List<Nat>, Q: Views, More: (Nat → Undefined) → Nat → Code → View → Sort, more: Rest(own, base, Q, More), end: Nat, rest: Code, v: View, bytes: List<Byte>, by': Bits(64), a: Around(own, base, lines, end, rest, v, AsmLine::mk(bytes, Instr::branch(Branch::jmp(Size16Up::b64, by')))), h: (us: Nat → Undefined) → Jump(own, lines, stops, base, Q, More(us), target(end, by'), v)): Eventually(own, Q, v) {
         let pc = v.rip + bv(List::length(bytes), 64);
         let r = hop(own, sound, base, lines, a.whole, stops, Q, More, more, target(end, by'), v, pc + by', target_at(base, end, pc, by', a.ends), h);
-        AsmLine::step(own := own, sound, Q := Q, v, AsmLine::mk(bytes, Instr::branch(Branch::jmp(Size16Up::b64, by'))), a.here, |u| ((r.fst, ()), r.snd))
+        AsmLine::step_with(own := own, sound, Q := Q, v, AsmLine::mk(bytes, Instr::branch(Branch::jmp(Size16Up::b64, by'))), a.here, |u| ((r.fst, ()), r.snd))
     }
 
     theorem call(own: Rights, sound: Rights::Sound(own), base: Linear, lines: Code, stops: List<Nat>, Q: Views, More: (Nat → Undefined) → Nat → Code → View → Sort, more: Rest(own, base, Q, More), end: Nat, rest: Code, v: View, bytes: List<Byte>, by': Bits(64), a: Around(own, base, lines, end, rest, v, AsmLine::mk(bytes, Instr::branch(Branch::call(Size16Up::b64, by')))), h: (us: Nat → Undefined) → Needing(own, (Act::push(Size::b64, base + bv(end, 64))(v)).needs, Jump(own, lines, stops, base, Q, More(us), target(end, by'), (Act::push(Size::b64, base + bv(end, 64))(v)).view))): Eventually(own, Q, v) {
@@ -68,11 +68,11 @@ namespace Path {
         let parts = |us: Nat → Undefined| Needing::split(own, (o(here)).needs, P := Jump(own, lines, stops, base, Q, More(us), target(end, by'), (o(here)).view), h(us));
         let r = hop(own, sound, base, lines, a.whole, stops, Q, More, more, target(end, by'), (o(here)).view, here + by', target_at(base, end, here, by', Refl()), |us| (parts(us)).snd);
         have all: All(pc) = J(|pc: Linear, q: here == pc| All(pc), (((parts(|_| Undefined::zeros)).fst, r.fst), r.snd), flip(a.ends));
-        AsmLine::step(own := own, sound, Q := Q, v, AsmLine::mk(bytes, Instr::branch(Branch::call(Size16Up::b64, by'))), a.here, |u| ((all.fst.fst.fst, (all.fst.snd, ())), all.snd))
+        AsmLine::step_with(own := own, sound, Q := Q, v, AsmLine::mk(bytes, Instr::branch(Branch::call(Size16Up::b64, by'))), a.here, |u| ((all.fst.fst.fst, (all.fst.snd, ())), all.snd))
     }
 
-    theorem away({ own: Rights }, sound: Rights::Sound(own), { Q: Views }, v: View, l: AsmLine, here: AsmLine::Here(own, v, l), h: (u: Undefined) → Needing(own, (AsmLine::after(l, v, u)).needs, Q((AsmLine::after(l, v, u)).view))): Eventually(own, Q, v) {
-        AsmLine::step(own := own, sound, Q := Q, v, l, here, |u| {
+    theorem away({ own: Rights }, sound: Rights::Sound(own), { Q: Views }, v: View, l: AsmLine, here: AsmLine::HereWith(own, v, l), h: (u: Undefined) → Needing(own, (AsmLine::after(l, v, u)).needs, Q((AsmLine::after(l, v, u)).view))): Eventually(own, Q, v) {
+        AsmLine::step_with(own := own, sound, Q := Q, v, l, here, |u| {
             let o = AsmLine::after(l, v, u);
             let r = Needing::split(own, o.needs, P := Q(o.view), h(u));
             (r.fst, Eventually::now(o.view, r.snd))

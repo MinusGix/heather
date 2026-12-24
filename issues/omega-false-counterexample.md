@@ -49,3 +49,7 @@ error: omega: counterexample to BitVec::magnitude(x).toNat() <= 2 ^ 31 [x.toNat(
 
 This is true, and 257 is no counterexample. A model that gives a large number another value than its own shouldn't be shown
 as one. With a fact such as `2 * pow(2, n) == pow(2, n + 1)` for two powers that occur, the claim would be proved.
+
+## Log
+
+- 2026-12-24: Seen again with a false claim: i + 32 <= n on u64 doesn't give i.toNat() + 32 <= n.toNat(), since i + 32 can wrap. omega refuses it, but shows i.toNat() = 480 and (i + 32).toNat() = 0, which no u64 does. With u8 it shows 224 and 0, which is right. It looks like the same cause: 2^64 is above LARGE, and 480 + 32 = 0 fits if it is taken as 512.

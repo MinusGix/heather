@@ -54,3 +54,4 @@ Or the replay takes the stored parameters. Also see [[instance-named-as-a-field]
   An importer loads its imports a second time when it can't be checked with only those that it reads, for example after an error of its own. So a file with a mistake is a better test than `halves`. That is why my sweep missed `merge_sort_counted`.
 
   Operations can go back to any universe then. With `class Operation<F, X, Y>` all 14 files of `lib/std/cost` check on `claude/next`, and a file that imports one of them and has a mistake gets its own error, 14 times out of 14. On `master` the same test fails for `merge_sort`.
+- 2026-12-24: The repair is on `master`, and `lib/std/cost` checks there without `: Type`. The library keeps it all the same, for another reason: [[small-kernel-copies-bodies-with-a-universe]].

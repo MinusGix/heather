@@ -111,7 +111,10 @@ fn a_c_program_links_and_calls_proved_code() {
     for (level, layout) in [("-O0", "-no-pie"), ("-O2", "-pie"), ("-O2", "-static")] {
         let place = if layout == "-pie" { "-fPIE" } else { "-fno-pie" };
         at.run("cc", &["-std=c99", "-Wall", "-Wextra", "-Werror", "-fno-builtin", level, place, layout, "-Wl,--fatal-warnings", "caller.c", "found.o", "-o", "caller"]);
-        at.run("./caller", &[]);
+        // This `memcmp` takes the place of the C library's, also for the library itself (see the README
+        // of the CLI). A static program calls it when it starts, to compare the paths in this variable.
+        let out = Command::new("./caller").env_remove("LD_LIBRARY_PATH").current_dir(&at.0).output().unwrap();
+        assert!(out.status.success(), "{level} {layout}: {}\n{}", out.status, String::from_utf8_lossy(&out.stdout));
     }
     // The file asks for no stack that can run, and has nothing else in it.
     let symbols = Command::new("nm").arg("found.o").current_dir(&at.0).output().unwrap();
@@ -159,6 +162,10 @@ fn copied(from, to: List<u16>, n: u64, room: n.toNat() <= len(to), fits: n.toNat
     }
     out.items
 }
+fn odds → List<u16> { [1, 3, 5, 7, 65535] }
+fn odd(i: u64, small: i.toNat() < 5) → u16 { odds()[i] }
+fn the_odds(n: u64) → List<u16> { odds() }
+fn odd_or(xs: List<u16>, some: 5 <= len(xs), b: Bool, i: u64, small: i.toNat() < 5) → u16 { if b { odds()[i] } else { xs[i] } }
 "#;
 const SHAPES_CALLER: &str = r#"
 #define _DEFAULT_SOURCE
@@ -194,6 +201,15 @@ int main(void) {
     CHECK(to[0] == 1 && to[1] == 2 && to[2] == 65535 && to[3] == 9 && to[4] == 9);
     c = copied(NULL, 0, NULL, 0, 0);
     CHECK(c.items == NULL && c.length == 0);
+
+    /* Tables of constants. */
+    const uint16_t odds[5] = {1, 3, 5, 7, 65535};
+    struct the_odds_result o = the_odds(0);
+    CHECK(o.length == 5);
+    for (uint64_t i = 0; i < 5; i++) {
+        CHECK(odd(i) == odds[i] && o.items[i] == odds[i]);
+        CHECK(odd_or(to, 5, true, i) == odds[i] && odd_or(to, 5, false, i) == to[i]);
+    }
     return 0;
 }
 "#;
@@ -202,7 +218,7 @@ int main(void) {
 fn the_header_fits_the_code() {
     let at = Place::new("shapes");
     at.write("shapes.hthr", &format!("{IMPORTS}{SHAPES}"));
-    let exports = ["sort_of", "halves", "same_bits", "six", "count_down", "taken", "copied"].map(|name| ["--export", name]).concat();
+    let exports = ["sort_of", "halves", "same_bits", "six", "count_down", "taken", "copied", "odd", "the_odds", "odd_or"].map(|name| ["--export", name]).concat();
     at.ok(&[&["build", "shapes.hthr", "--obj", "shapes.o", "--header", "shapes.h"], &exports[..]].concat());
     let header = at.read("shapes.h");
     for part in ["enum { sort_of_nothing, sort_of_small, sort_of_flagged, sort_of_large };", " * Tested at the start. If one of these doesn't hold, the program stops there:\n *   - room: n.toNat() <= len(to)\n",
@@ -399,12 +415,161 @@ fn a_file_has_each_function_once() {
     at.run("./caller", &[]);
 }
 
+/// More words of arguments than C has registers for. The others are on the
+/// stack, from C, between our own functions, and in a loop.
+const MANY: &str = r#"
+fn eight(a: u8, b: u16, c: u32, d: u64, e: u8, f: u64, g: u16, h: Bool) → u64 { if h { d - f + a.resize(64) + b.resize(64) + c.resize(64) + e.resize(64) + g.resize(64) } else { g.resize(64) } }
+fn eight_native → Native(eight) { by read }
+register native eight_native;
+
+// Its own arguments on the stack go to those of the function that it calls, in another order.
+fn turned(a, b, c, d, e, f, g, h, i: u64) → u64 { let x := eight(i.resize(8), h.resize(16), g.resize(32), f, e.resize(8), d, c.resize(16), b < a); x + eight(1, 2, 3, i, 5, h, 7, true) * i + g }
+fn turned_native → Native(turned) { by read }
+register native turned_native;
+
+// Four buffers, so the last one and more are on the stack. The tests of the preconditions
+// find them there.
+fn four(a, b, c, d: List<u8>, i: u64, ha: i.toNat() < len(a), hb: i.toNat() < len(b), hc: i.toNat() < len(c), hd: i.toNat() < len(d)) → u8 { a[i] + b[i] * 2 + c[i] * 4 + d[i] * 8 }
+
+// A buffer on the stack that changes, a test of the others against it, and a number after it.
+fn added(a, b, c, to: List<u16>, n: u64, room: n.toNat() <= len(to), fa: n.toNat() <= len(a), fb: n.toNat() <= len(b), fc: n.toNat() <= len(c)) → List<u16> {
+    let mut out = Buffer::mk(to, room);
+    for i in n { out[i] := a[i] + b[i] + c[i]; }
+    out.items
+}
+
+fn sum_turned(n, a, b, c, d, e, f, g: u64) → u64 {
+    let mut s: u64 = 0;
+    for i in n {
+        s := s + turned(i, a, b, c, d, e, f, g, s);
+    }
+    s + g
+}
+"#;
+const MANY_CALLER: &str = r#"
+#define _DEFAULT_SOURCE
+#include "many.h"
+#include <signal.h>
+#include <sys/mman.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#define STOPS(x, code) do { int how; pid_t child = fork(); if (!child) { (void)(x); _exit(0); } \
+    if (waitpid(child, &how, 0) != child || !WIFSIGNALED(how) || WTERMSIG(how) != SIGILL) return code; } while (0)
+static uint64_t plain_eight(uint8_t a, uint16_t b, uint32_t c, uint64_t d, uint8_t e, uint64_t f, uint16_t g, bool h) { return h ? d - f + a + b + c + e + g : g; }
+static uint64_t plain_turned(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f, uint64_t g, uint64_t h, uint64_t i) { return plain_eight(i, h, g, f, e, d, c, b < a) + plain_eight(1, 2, 3, i, 5, h, 7, 1) * i + g; }
+static uint64_t x = 88172645463325252u;
+static uint64_t next(void) { x ^= x << 13; x ^= x >> 7; x ^= x << 17; return x; }
+int main(void) {
+    for (int k = 0; k < 20000; k++) {
+        uint64_t a[9]; for (int j = 0; j < 9; j++) a[j] = next();
+        if (eight(a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7] & 1) != plain_eight(a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7] & 1)) return 1;
+        if (turned(a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7], a[8]) != plain_turned(a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7], a[8])) return 2;
+        uint8_t p[3] = {a[0], a[1], a[2]}, q[4] = {a[3], a[4], a[5], 1}, s[5] = {a[6], a[7], a[8], 2, 3}, t[6] = {a[1], 7, a[2]};
+        for (uint64_t i = 0; i < 3; i++) if (four(p, 3, q, 4, s, 5, t, 6, i) != (uint8_t)(p[i] + q[i] * 2 + s[i] * 4 + t[i] * 8)) return 3;
+        uint64_t n = k % 7, want = 0;
+        for (uint64_t i = 0; i < n; i++) want += plain_turned(i, a[0], a[1], a[2], a[3], a[4], a[5], a[6], want);
+        if (sum_turned(n, a[0], a[1], a[2], a[3], a[4], a[5], a[6]) != want + a[6]) return 4;
+    }
+    uint8_t p[3] = {1, 2, 3}, q[4] = {4, 5, 6, 7};
+    STOPS(four(p, 3, q, 4, q, 4, q, 4, 3), 5);
+    STOPS(four(q, 4, q, 4, q, 4, p, 3, 3), 6);
+    uint16_t *m = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+    for (uint16_t i = 0; i < 40; i++) m[i] = i;
+    added(m, 10, m + 5, 10, m, 10, m + 20, 10, 10);
+    for (uint16_t i = 0; i < 40; i++) if (m[i] != (i >= 20 && i < 30 ? 3 * (i - 20) + 5 : i)) return 7;
+    STOPS(added(m, 10, m + 5, 10, m, 10, m + 20, 10, 11), 8);
+    STOPS(added(m, 10, m + 5, 10, m, 10, m + 9, 10, 10), 9);
+    STOPS(added(m + 12, 10, m, 10, m, 10, m + 20, 10, 0), 10);
+    STOPS(added(m, 10, m, 10, m + 29, 10, m + 20, 10, 10), 11);
+    return m[9] != 9 || m[29] != 32;
+}
+"#;
+
+#[test]
+fn arguments_on_the_stack_are_where_c_has_them() {
+    let at = Place::new("many");
+    at.write("many.hthr", &format!("{IMPORTS}import std::data::list::buffer;\n{MANY}"));
+    at.write("caller.c", MANY_CALLER);
+    let exports = ["eight", "turned", "four", "sum_turned", "added"].map(|name| ["--export", name]).concat();
+    at.ok(&[&["build", "many.hthr", "--obj", "many.o", "--header", "many.h"], &exports[..]].concat());
+    for level in ["-O0", "-O2"] {
+        at.run("cc", &["-std=c99", "-Wall", "-Wextra", "-Werror", level, "caller.c", "many.o", "-o", "caller"]);
+        at.run("./caller", &[]);
+    }
+}
+
+/// What a function has is one of two buffers, or of a buffer and a table, or its own buffer
+/// after a call of itself. Tables are used by functions, by one that they call, and by a test
+/// of a precondition. The file has each table once.
+const CHOSEN: &str = r#"
+fn pick(xs, ys: List<u8>, n: u64) → List<u8> { if n == 0 { ys } else { xs } }
+fn first_of(xs, ys: List<u8>, n: u64) → u8 {
+    let zs := if n == 0 { ys } else { xs };
+    if h: 0 < len(zs) { zs[0] } else { 0 }
+}
+fn down(xs: List<u64>, n: u64) → List<u64> decreases n.toNat() {
+    if n == 0 { xs } else {
+        let mut ys := xs;
+        if h: 0 < len(ys) { ys[0] := ys[0] * 3 + n; }
+        down(ys, n - 1)
+    }
+}
+fn small → List<u8> { [5, 6, 255] }
+fn or_small(xs: List<u8>, b: Bool) → List<u8> { if b { small() } else { xs } }
+fn at(i: u64) → u8 { if h: i.toNat() < 3 { small()[i] } else { 0 } }
+fn at_native → Native(at) { by read }
+register native at_native;
+fn odds → List<u16> { [1, 3, 5, 7, 65535] }
+fn odd(i: u64, h: at(i) == 6) → u16 { if h: i.toNat() < 5 { odds()[i] } else { 0 } }
+"#;
+const CHOSEN_CALLER: &str = r#"
+#define _GNU_SOURCE
+#include "chosen.h"
+#include <signal.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+int main(void) {
+    uint8_t p[3] = {1, 2, 3}, q[2] = {8, 9};
+    struct pick_result a = pick(p, 3, q, 2, 0), b = pick(p, 3, q, 2, 5);
+    if (a.items != q || a.length != 2 || b.items != p || b.length != 3) return 1;
+    if (first_of(p, 3, q, 2, 0) != 8 || first_of(p, 3, q, 2, 1) != 1 || first_of(p, 3, q, 0, 0) != 0) return 2;
+    uint64_t xs[2] = {7, 70}, want = 7;
+    for (uint64_t n = 9; n > 0; n--) want = want * 3 + n;
+    struct down_result d = down(xs, 2, 9);
+    if (d.items != xs || d.length != 2 || xs[0] != want || xs[1] != 70) return 3;
+    struct or_small_result s = or_small(p, 3, false), t = or_small(p, 3, true);
+    if (s.items != p || t.length != 3 || t.items[0] != 5 || t.items[2] != 255) return 4;
+    if (at(0) != 5 || at(2) != 255 || at(3) != 0 || odd(1) != 3) return 5;
+    pid_t child = fork();
+    if (child == 0) { odd(2); _exit(0); }
+    int status;
+    waitpid(child, &status, 0);
+    return !(WIFSIGNALED(status) && WTERMSIG(status) == SIGILL);
+}
+"#;
+
+#[test]
+fn buffers_and_tables_that_are_chosen_when_the_program_runs() {
+    let at = Place::new("chosen");
+    at.write("chosen.hthr", &format!("{IMPORTS}import std::data::list::buffer;\n{CHOSEN}"));
+    at.write("caller.c", CHOSEN_CALLER);
+    let exports = ["pick", "first_of", "down", "or_small", "at", "odd"].map(|name| ["--export", name]).concat();
+    at.ok(&[&["build", "chosen.hthr", "--obj", "chosen.o", "--header", "chosen.h"], &exports[..]].concat());
+    let count = fs::read(at.0.join("chosen.o")).unwrap().windows(3).filter(|w| *w == [5, 6, 255]).count();
+    assert_eq!(count, 1);
+    for level in ["-O0", "-O2"] {
+        at.run("cc", &["-std=c99", "-Wall", "-Wextra", "-Werror", level, "caller.c", "chosen.o", "-o", "caller"]);
+        at.run("./caller", &[]);
+    }
+}
+
 /// Functions that have no object file, and what the message says. The first
 /// ones reach the compiler, and the others stop at the reader.
 const REFUSED: &[(&str, &str)] = &[
-    ("fn small → List<u16> { [5, 6, 65535] }\nfn f(i: u64, h: i.toNat() < 3) → u16 { small()[i] }", "it has a table of constants"),
-    ("fn small → List<u16> { [5, 6, 65535] }\nfn at(i: u64, h: i.toNat() < 3) → u16 { small()[i] }\nfn at_native → Native(at) { by read }\nregister native at_native;\nfn f(x: u64, h: x.toNat() < 3) → u16 { at(x, h) + 1 }", "it calls a function without machine code: it has a table of constants"),
-    ("fn f(a, b, c, d: List<u8>) → u64 { BitVec::ofNat(1) }", "its arguments take more than six words"),
+    ("fn small → List<u16> { [5, 6, 65535] }\nfn f(x: u16, i: u64, h: i.toNat() < 3) → u16 {\n    let mut ys = small();\n    ys[1] := x;\n    ys[i]\n}", "it writes to a table of constants"),
+    ("fn small → List<u16> { [5, 6, 65535] }\nfn at(x: u16, i: u64, h: i.toNat() < 3) → u16 {\n    let mut ys = small();\n    ys[1] := x;\n    ys[i]\n}\nfn at_native → Native(at) { by read }\nregister native at_native;\nfn f(x: u64, h: x.toNat() < 3) → u16 { at(7, x, h) + 1 }", "it calls a function without machine code: it writes to a table of constants"),
+    ("fn f(xs, ys: List<u8>, n: u64) → u8 {\n    let mut zs := if n == 0 { ys } else { xs };\n    if h: 0 < len(zs) { zs[0] := 7; }\n    if h: 0 < len(xs) { xs[0] } else { 0 }\n}", "it needs a buffer as it was before it changed"),
     ("fn f(x: u64) → Option<Pair<u64, u64>> { Some(Pair::mk(x, x)) }", "and C can receive two words in all"),
     ("fn f(x: BitVec(24)) → BitVec(24) { x }", "no register or buffer holds it"),
     ("fn f(x, y: u64) → u64 { LONG }", "it is too long"),

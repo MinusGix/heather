@@ -84,10 +84,9 @@ theorem more_after<K: Hash + Compare>(m: HashMap<K, Nat>, w: K, rest: List<K>, k
     have count: ([w, ..rest].count(k) = (if k = w { 1 } else { 0 }) + rest.count(k)) := Refl();
     rw(count, HashMap::get_insert(m, w, _, k));
     if h: k = w {
-        rw(Condition::taken(h), Condition::taken(h), h);
+        rw(h);
         more_same(m.get(w), rest.count(w))
     } else {
-        rw(Condition::skipped(h), Condition::skipped(h));
         Refl()
     }
 }

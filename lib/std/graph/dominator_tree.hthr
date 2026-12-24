@@ -108,7 +108,7 @@ theorem Above::trans<V>({ up: V → V }, { a, b, c: V }, h: Above(up, a, b), k: 
 }
 
 // `b` can be reached, and `a` dominates it.
-fn Rooted::Dominates<V: Compare>(g: Rooted<V>, a, b: V) → Sort { Reaches(g.graph, g.start, b) ∧ Dominates(g.graph, g.start, a, b) }
+fn Rooted::Dominates<V: Compare>(g: Rooted<V>, a, b: V) → Sort { Reaches(g.graph, g.start, b) ∧ std::graph::dominates::Dominates(g.graph, g.start, a, b) }
 
 // `p` can be the parent of `b`: it comes earlier, and no dominator gets lost.
 struct Parent<V: Compare>(g: Rooted<V>, b, p: V) {
@@ -174,10 +174,15 @@ namespace ParentTable<V: Compare>({ g: Rooted<V> }, { t: FinMap<V, V> }, h: Pare
             itself => Inl(Refl()),
             higher(c, _) with (ih) => if first: c = g.start {
                 have top: g.up(t, g.start) = g.start := by ground(h.keys(g.start), h.order.start_once());
-                rw(first, top) in ih;
-                rw(first);
-                ih
-            } else { by ground(ih, (h.parent(c, first)).earlier) }
+                by ground(ih, first, top)
+            } else {
+                // workaround: [[fact-in-an-arm-does-not-fit-the-goal]]. `by ground(ih, (h.parent(c, first)).earlier)`
+                // should be enough.
+                have less: a = c ∨ g.place(a) < g.place(c) := by ground(ih, (h.parent(c, first)).earlier);
+                have place: g.place(c) = Succ(g.rest.place(c)) := Condition::skipped(first);
+                rw(place) in less;
+                less
+            }
         }
     }
 
@@ -236,21 +241,16 @@ namespace ParentTable<V: Compare>({ g: Rooted<V> }, { t: FinMap<V, V> }, h: Pare
         match n generalizing (p, q) {
             0 => λ less => false_elim(by omega),
             m + 1 with (ih) => λ low => if same: p = q {
-                have stop: g.meet(t, Succ(m), p, q) = p := Condition::taken(same);
-                rw(stop, same);
+                rw(same);
                 ⟨itself, itself, λ a d _ => d⟩
             } else {
                 if earlier: g.place(p) < g.place(q) {
-                    have next: g.meet(t, Succ(m), p, q) = g.meet(t, m, p, g.up(t, q)) := trans(_, _, _, Condition::skipped(same), Condition::taken(earlier));
                     let ⟨less, both⟩ := common(h, same, by omega);
                     let ⟨left, right, keeps⟩ := ih(p, g.up(t, q), by omega);
-                    rw(next);
                     ⟨left, higher(_, right), λ a dp dq => keeps(a, dp, both(a, dp, dq))⟩
                 } else {
-                    have next: g.meet(t, Succ(m), p, q) = g.meet(t, m, g.up(t, p), q) := trans(_, _, _, Condition::skipped(same), Condition::skipped(earlier));
                     let ⟨less, both⟩ := common(h, λ e => same(sym(_, _, e)), by omega);
                     let ⟨left, right, keeps⟩ := ih(g.up(t, p), q, by omega);
-                    rw(next);
                     ⟨higher(_, left), right, λ a dp dq => keeps(a, both(a, dq, dp), dq)⟩
                 }
             }
@@ -351,12 +351,8 @@ namespace ParentTable<V: Compare>({ g: Rooted<V> }) {
             m + 1 with (ih) => λ h enough => {
                 let ⟨next, change⟩ := steps(g.links(), h, λ _ m => (List::has_iff_mem(_, _)).mpr(m));
                 if lower: g.height(g.round(t)) < g.height(t) {
-                    have on: g.settle(Succ(m), t) = g.settle(m, g.round(t)) := Condition::taken(lower);
-                    rw(on);
                     ih(g.round(t), next, by omega)
                 } else {
-                    have stop: g.settle(Succ(m), t) = t := Condition::skipped(lower);
-                    rw(stop);
                     ⟨h, match change {
                         Inl(⟨_, all⟩) => all,
                         Inr(less) => false_elim(lower(less)),

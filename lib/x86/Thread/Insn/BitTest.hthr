@@ -1,0 +1,133 @@
+import std::core::bool::{ impossible_ft, impossible_tf };
+import std::core::loop::{ chain, flip };
+import std::num;
+import x86::Base::Address;
+import x86::Base::Bits;
+import x86::Base::Prelude;
+import x86::Base::Size;
+import x86::Base::Table;
+import x86::Config::Choice::{ Choice };
+import x86::Config::Config;
+import x86::Init::Basic;
+import x86::Arith::Scalar;
+import x86::Config::ChipResult::{ ChipResult };
+import x86::Insn::General::Arithmetic;
+import x86::Insn::General::BitOps;
+import x86::Insn::General::FlagChange;
+import x86::Insn::General::Move;
+import x86::Insn::General::Shift;
+import x86::Insn::ReadWrite;
+import x86::Machine::Prog;
+import x86::Machine::Memory;
+import x86::Sem::Access;
+import x86::Sem::Fault;
+import x86::Sem::Physical;
+import x86::Sem::Registers;
+import x86::Sem::Segmentation;
+import x86::Sem::Sem;
+import x86::State::Control;
+import x86::State::Interrupt;
+import x86::State::Mode;
+import x86::State::Regs;
+import x86::State::Translation;
+import x86::State::Virt;
+import x86::Std::BitVec;
+import x86::Std::List;
+import x86::Std::Nat;
+import x86::Syntax::General::{ Sign };
+import x86::Syntax::General;
+import x86::Syntax::Operand;
+import x86::Syntax::Instr;
+import x86::Thread::Act;
+import x86::Thread::Again;
+import x86::Thread::Ends::{ Ends, Refused, Views };
+import x86::Thread::Flags;
+import x86::Thread::Follows;
+import x86::Thread::LoadStore;
+import x86::Thread::Locate;
+import x86::Thread::Low;
+import x86::Thread::Machine::Lists;
+import x86::Thread::Memory;
+import x86::Thread::Modify;
+import x86::Thread::Operands;
+import x86::Thread::Pieces;
+import x86::Thread::Quiet;
+import x86::Thread::Tree;
+import x86::Thread::Update;
+import x86::Thread::View::{ View };
+import x86::Thread::Insn::Common;
+import x86::Thread::Words;
+import x86::Insn::General::Exchange;
+import x86::Insn::System::FlagInstr;
+import x86::Thread::Recipe;
+import x86::Thread::Recipe::{ Ask, Step };
+import x86::Arith::Lanes;
+
+// Rules for steps that may leave something undefined, and the flags after a bit test. This file is
+// ours.
+
+namespace Follows {
+    // Two parts that may each leave something undefined. `pick` says what the two amount to.
+    theorem then_any<α, β>({ cx: Running }, { a, b, c: Bool }, code: Sem(α), f: α → Sem(β), x: Undefined → Act(α), y: α → Undefined → Act(β), z: Undefined → Act(β), v: View, pick: (u, u': Undefined) → Undefined, covers: (u, u': Undefined) → Outcome::Covers<_>(cx.own, Act::bind(x(u), |r| y(r, u'))(v), z(pick(u, u'))(v)), first: From(cx, a, b, v, code, x), next: (r: α) → Follows(cx, b, c, f(r), y(r))): From(cx, a, c, v, Sem::bind(code, f), z) {
+        |p, s, m, w, same, clean, met| {
+            have needs: (u, u': Undefined) → Meets(cx.own, append((x(u)(v)).needs, (y((x(u)(v)).value, u')((x(u)(v)).view)).needs)) = |u, u'| (covers(u, u')).needs(met(pick(u, u')));
+            Prog::runs_bind(|r| f(r.fst, cx.env, r.snd), code(cx.env, p), s, m, Prog::runs_mono(own := cx.own, |r, s', m', h| {
+                let g = h.snd;
+                let u = h.fst;
+                let o = x(u)(v);
+                have after: (u': Undefined) → Meets(cx.own, (y(r.fst, u')(o.view)).needs) = |u'| eq_subst_r(|a: α| Meets(cx.own, (y(a, u')(o.view)).needs), flip(g.value), each_append(o.needs, _, needs(u, u')).snd);
+                Prog::runs_mono(own := cx.own, |z', s'', m'', i| {
+                    let k = covers(u, i.fst);
+                    (pick(u, i.fst), relabel(Act::bind(x(u), |r| y(r, i.fst))(v), z(pick(u, i.fst))(v), k.value, k.view, joined(x(u), y, v, r.fst, g.value, i.fst, z', s'', m'', i.snd)))
+                }, |e, s'', m'', i| i, f(r.fst, cx.env, r.snd), s', m', next(r.fst, o.view, r.snd, s', m', g.regs, g.mem, g.clean, after))
+            }, |e, s', m', h| h, code(cx.env, p), s, m, first(p, s, m, w, same, clean, |u| each_append((x(u)(v)).needs, _, needs(u, Undefined::some)).fst)))
+        }
+    }
+
+    // After a step that may have stored something, no fault may come.
+    theorem ends<α>(cx: Running, stored: Bool, { b: Bool }, code: Sem(α), x: Undefined → Act(α), h: Follows(cx, stored, b, code, x)): Follows(cx, stored, true, code, x) {
+        match b generalizing (h) {
+            true => h,
+            false => later(cx := cx, a := stored, code := code, x := x, h)
+        }
+    }
+
+    theorem read_flags({ cx: Running }, { b: Bool }): Follows(cx, b, b, Sem::bind(Sem::regs, |r| Sem::pure(r.flags)), |_| Act::flags) { |v| with_flags(cx := cx, a := b, c := b, Sem::pure, |f, _| Act::pure(f), v, pure(cx := cx, b := b, v.flags)(v)) }
+
+    theorem tested_flags(free: Bool, own, own': Flags, bit: Bool, f: Flags): {
+        let g = Act::undefined(own, [Flag::pf, Flag::af, Flag::sf, Flag::of], Flags::set(f, bit, Flag::cf));
+        let h = if free { Flags::set(g, own'.zf, Flag::zf) } else { g };
+        h == Act::bitTested(h, bit, Flags::set(f, bit, Flag::cf))
+    } {
+        match free {
+            true => Refl(),
+            false => Refl()
+        }
+    }
+
+    // The flags after a bit test. Some processors leave ZF undefined too.
+    theorem bit_test({ cx: Running }, { b: Bool }, bit: Bool): Follows(cx, b, b, BitOps::setBitTestFlags(bit), |u| Act::setFlags(Act::bitTested(u.flags, bit))) {
+        let some = [Flag::pf, Flag::af, Flag::sf, Flag::of];
+        let first = |f: Flags| Flags::set(f, bit, Flag::cf);
+        let zero = |u: Undefined| Act::setFlags(|f| if u.free { Flags::set(f, u.flags.zf, Flag::zf) } else { f });
+        let last = Sem::whenShown(Choice::bitTestFreesZero, Sem::bind(Sem::anyBool, |c| Registers::setFlag(Flag::zf, c)));
+        have either: Follows(cx, b, b, last, zero) = |v| shown(cx := cx, a := b, b := b, Choice::bitTestFreesZero, |c| Sem::when(c, Sem::bind(Sem::anyBool, |c| Registers::setFlag(Flag::zf, c))), zero, v, |c| match c {
+            true => |p, s, m, w, same, clean, met| |n, _| {
+                let c = bne(n, 0);
+                picked(cx := cx, a := b, b := b, v, Registers::setFlag(Flag::zf, c), |_| Act::setFlags(|f| Flags::set(f, c, Flag::zf)), zero, |_| Undefined(flags = Flags::set(v.flags, c, Flag::zf), free = true), |u| covers(Act::setFlags(|f| Flags::set(f, c, Flag::zf))(v), zero(Undefined(flags = Flags::set(v.flags, c, Flag::zf), free = true))(v), Refl(), Refl(), |met| met), set_flags(cx := cx, b := b, |f| Flags::set(f, c, Flag::zf))(v))(p, s, m, w, same, clean, met)
+            },
+            false => picked(cx := cx, a := b, b := b, v, Sem::pure(()), |_| Act::pure(()), zero, |_| Undefined(flags = v.flags, free = false), |u| covers(Act::pure(())(v), zero(Undefined(flags = v.flags, free = false))(v), Refl(), Refl(), |met| met), pure(cx := cx, b := b, ())(v))
+        });
+        |v| {
+            let v' = v with { flags = first(v.flags) };
+            let goal = |u: Undefined| Act::setFlags(Act::bitTested(u.flags, bit));
+            let middle = |u: Undefined| Act::setFlags(Act::undefined(u.flags, some));
+            let rest = Sem::bind(Registers::undefine(ChipResult::bitTest, [Bits::ofBool(1, bit)], some), |_| last);
+            let long = |u, u': Undefined| Act::bind(middle(u), |_| zero(u'));
+            let reached = |u, u': Undefined| ((long(u, u'))(v')).view.flags;
+            have next: From(cx, b, b, v', rest, goal) = then_any(cx := cx, a := b, b := b, c := b, Registers::undefine(ChipResult::bitTest, [Bits::ofBool(1, bit)], some), |_| last, middle, |_, u| zero(u), goal, v', |u, u'| Undefined(flags = reached(u, u'), free = false), |u, u'| covers(long(u, u')(v'), goal(Undefined(flags = reached(u, u'), free = false))(v'), Refl(), map_eq(|f: Flags| v' with { flags = f }, _, _, tested_flags(u'.free, u.flags, u'.flags, bit, v.flags)), |met| met), undefine(cx := cx, b := b, ChipResult::bitTest, [Bits::ofBool(1, bit)], some)(v'), |_| either);
+            let whole = |u: Undefined| Act::bind(Act::setFlags(first), |_| goal(u));
+            covered_from(cx := cx, a := b, b := b, v, Sem::bind(Registers::setFlag(Flag::cf, bit), |_| rest), whole, goal, |u| covers(whole(u)(v), goal(u)(v), Refl(), Refl(), |met| met), step(cx := cx, a := b, b := b, c := b, Registers::setFlag(Flag::cf, bit), |_| rest, Act::setFlags(first), |_, u| goal(u), v, set_flags(cx := cx, b := b, first)(v), next))
+        }
+    }
+}

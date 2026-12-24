@@ -147,14 +147,12 @@ impl Needs {
         let signs = uses("positivity");
         if uses("ring") || uses("linarith") || signs { Module::ring_names().for_each(|name| add(&name)); }
         if uses("linarith") || signs { Module::order_names().for_each(|name| add(&name)); }
-        let tokens: BTreeSet<_> = ast.tokens.iter().map(|t| &source[t.span]).collect();
+        let tokens = written(source, ast, s::Span { start: 0, end: u32::MAX });
         for (op, class) in [("!", "Not"), ("&&", "And"), ("||", "Or"), ("<=", "Ord"), ("∧", "And"), ("∨", "Or"), ("↔", "Iff")] {
             if tokens.contains(op) { add(class); }
         }
-        // The lexer leaves the two halves of a shift apart.
-        let shifts = [("<", "<<"), (">", ">>")].into_iter().filter(|(half, _)| tokens.contains(half)).map(|s| s.1);
         let known = |op: &&str| !view.designations(op).is_empty();
-        let operators = tokens.iter().copied().chain(shifts).filter(known).map(str::to_owned).collect();
+        let operators = tokens.iter().copied().filter(known).map(str::to_owned).collect();
         let declared = tokens.iter().flat_map(|token| Module::declared_rows(token)).filter(known).collect();
         // `read` takes whatever is registered for native code, and no `spec fn`.
         if uses("read") { tables.extend(["native", "spec"]); }
@@ -182,6 +180,14 @@ impl Needs {
     pub(super) fn live(&self) -> bool { !self.tactics.is_empty() }
 }
 
+/// The tokens of a part of a source.
+fn written<'a>(source: &'a str, ast: &s::Ast<'_>, span: s::Span) -> BTreeSet<&'a str> {
+    let mut tokens: BTreeSet<_> = ast.tokens.iter().filter(|t| span.start <= t.span.start && t.span.end <= span.end).map(|t| &source[t.span]).collect();
+    // The lexer leaves the two halves of a shift apart.
+    for (half, shift) in [("<", "<<"), (">", ">>")] { if tokens.contains(half) { tokens.insert(shift); } }
+    tokens
+}
+
 /// The imports of one module so far.
 struct Loaded<'i, 'a> {
     index: &'i Index<'a>,
@@ -189,6 +195,8 @@ struct Loaded<'i, 'a> {
     /// Live producers audit the proofs that they use, too.
     live: bool,
     grind: bool,
+    /// Whether to bring the theorems of `omega` along with the names in them.
+    facts: bool,
     /// What to begin again with. Some imports can't come late.
     restart: Option<Vec<usize>>,
 }
@@ -271,17 +279,7 @@ impl<'a> Index<'a> {
         out
     }
 
-    /// The class of an operator, as the module that linked it meant it.
-    fn class_of(&self, row: &DesignationRow) -> Result<usize> {
-        let owner = self.deps.iter().find(|d| d.segment.registry_delta.designations.contains(row))
-            .ok_or_else(|| invalid("unknown designation"))?.segment;
-        let ids = self.named(&row.class_sym);
-        ids.iter().copied().find(|&i| self.slots[i].module == owner.name)
-            .or_else(|| ids.iter().copied().find(|&i| {
-                let s = &self.slots[i];
-                owner.scope.as_ref().map_or_else(|| owner.slots.contains(s), |scope| scope.contains(s))
-            })).ok_or_else(|| invalid("unknown designation class"))
-    }
+    fn class_of(&self, row: &DesignationRow) -> Result<usize> { class_of(self.deps, self.slots, row, &self.named(&row.class_sym)) }
 
     pub(super) fn compile(&self, crew: &Crew, name: &str, unit: &Unit<'_>) -> Result<(Compiled, Module)> {
         let ast = unit.ast();
@@ -324,14 +322,28 @@ impl<'a> Index<'a> {
         self.within_text(name, unit.source, &unit.ast(), rows, fork, run)
     }
 
+    /// What a text probably needs besides the names that it has in full. In
+    /// `K.mul_le(h)` that is `OrderedRing::mul_le`, if `OrderedRing` is there too.
+    /// A declaration that asks for an import later starts again, so it's worth
+    /// loading a few that nothing needs.
+    fn likely(&self, ast: &s::Ast<'_>) -> impl Iterator<Item = usize> {
+        let words: HashSet<&str> = ast.symbols.iter().flat_map(|name| name.split("::")).collect();
+        self.slots.iter().enumerate().filter(move |&(i, slot)| self.catalog.access[i] != Access::Private
+            && slot.name.rsplit_once("::").is_some_and(|(space, last)| words.contains(last) && words.contains(space.rsplit("::").next().unwrap())))
+            .map(|(i, _)| i)
+    }
+
     /// The same for a text that an editor has, which may have errors.
     pub(super) fn within_text<'n, T>(&self, name: &str, source: &str, ast: &s::Ast<'_>, rows: impl Iterator<Item = &'n str>,
         mut fork: Option<Fork>, run: impl Fn(usize, &mut Module, &mut dyn Load) -> Result<T>) -> Result<Found<T>>
     {
         let view = self.view;
         let needs = Needs::of(source, ast, &implied(ast, self.deps), view);
-        let mut wanted = BTreeSet::new();
+        let mut wanted: BTreeSet<_> = self.likely(ast).collect();
         let mut seed = |name: &str| wanted.extend(self.named(name));
+        let facts = ["omega", "ground", "linarith", "positivity"].iter().any(|name| ast.symbols.contains(name));
+        if facts { Module::library_names().for_each(|name| seed(&name)); }
+        if ast.symbols.contains(&"bv_decide") { Module::bv_names().for_each(&mut seed); }
         for name in &ast.symbols { seed(name); }
         for name in rows { seed(name); }
         for expr in &ast.exprs {
@@ -355,7 +367,7 @@ impl<'a> Index<'a> {
         loop {
             // The profile should tell when a module takes twice the time.
             let _again = (restarts != 0).then(|| trace::phase("start over"));
-            let mut loaded = Loaded { index: self, slots: vec![false; self.slots.len()], live, grind: needs.grind, restart: None };
+            let mut loaded = Loaded { index: self, slots: vec![false; self.slots.len()], live, grind: needs.grind, facts, restart: None };
             let (first, mut m) = if let Some(Fork { module, slots, next }) = fork.take() {
                 loaded.slots = slots;
                 (next, module)
@@ -414,7 +426,7 @@ impl<'a> Index<'a> {
                     Form { lends: None, notation: None, ..form.clone() }
                 } else {
                     // Only a loop has parameters there.
-                    Form { params: learned.map_or_else(Vec::new, |l| l.params.clone()), ..Form::default() }
+                    Form { private: form.private, params: learned.map_or_else(Vec::new, |l| l.params.clone()), ..Form::default() }
                 };
                 let anonymous = sig.name.starts_with('$').then(|| format!("$instance{slot}"));
                 let bytes = if sig.opens(live) { seg.body_bytes(local)? } else { seg.signature_bytes(local) };
@@ -436,7 +448,8 @@ impl Loaded<'_, '_> {
         loop {
             let Some(i) = round.pop() else {
                 if pending.is_empty() {
-                    pending.extend(index.instances.iter().filter(|x| !self.slots[x.1 as usize] && applies(x, |i| self.slots[i as usize])).map(|x| x.1 as usize));
+                    let facts = index.catalog.facts.iter().filter(|_| self.facts);
+                    pending.extend(index.instances.iter().chain(facts).filter(|x| !self.slots[x.1 as usize] && applies(x, |i| self.slots[i as usize])).map(|x| x.1 as usize));
                     if pending.is_empty() { break }
                 }
                 round = std::mem::take(&mut pending);

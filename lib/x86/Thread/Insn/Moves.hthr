@@ -55,21 +55,26 @@ import x86::Thread::Tree;
 import x86::Thread::Update;
 import x86::Thread::View::{ View };
 import x86::Thread::Insn::Common;
+import x86::Syntax::Instr;
+import x86::Thread::Again;
+import x86::Thread::InstrRecipe;
+import x86::Thread::Recipe;
+import x86::Thread::Insn::Recipes;
 
 namespace Follows {
-    theorem mov(cx: Running, sz: Size, p: TwoOperands(sz)): Follows(cx, false, true, Move::run(Move::mov(sz, p)), |_| Act::move(Move::mov(sz, p))) { then(cx := cx, a := false, b := false, c := true, TwoOperands::readRight(p), |x| RegMem::write(TwoOperands::left(p), x), Act::readRight(p), |x, _| Act::writeRegMem(TwoOperands::left(p), x), read_right(cx, p), |x| write_reg_mem(cx, TwoOperands::left(p), x)) }
+    theorem mov(cx: Running, sz: Size, p: TwoOperands(sz)): Follows(cx, false, true, Move::run(Move::mov(sz, p)), |u| Act::move(u, Move::mov(sz, p))) { then(cx := cx, a := false, b := false, c := true, TwoOperands::readRight(p), |x| RegMem::write(TwoOperands::left(p), x), Act::readRight(p), |x, _| Act::writeRegMem(TwoOperands::left(p), x), read_right(cx, p), |x| write_reg_mem(cx, TwoOperands::left(p), x)) }
 
-    theorem extend(cx: Running, sign: Sign, size: Size16Up, dst: Gpr, from: Size32Down, src: RegMem(Size32Down::size(from))): Follows(cx, false, false, Move::run(Move::extend(sign, size, dst, from, src)), |_| Act::move(Move::extend(sign, size, dst, from, src))) {
+    theorem extend(cx: Running, sign: Sign, size: Size16Up, dst: Gpr, from: Size32Down, src: RegMem(Size32Down::size(from))): Follows(cx, false, false, Move::run(Move::extend(sign, size, dst, from, src)), |u| Act::move(u, Move::extend(sign, size, dst, from, src))) {
         let value = |x: Bits(Size::bits(Size32Down::size(from)))| Sign::extend(Size16Up::bits(size), x, sign);
         then(cx := cx, a := false, b := false, c := false, RegMem::read(src), |x| ReadWrite::writeGpr(Size16Up::size(size), dst, value(x)), Act::readRegMem(src), |x, _| Act::writeGpr(Size16Up::size(size), dst, value(x)), read_reg_mem(cx, src), |x| write_gpr(cx := cx, b := false, Size16Up::size(size), dst, value(x)))
     }
 
-    theorem cwd(cx: Running, size: Size16Up): Follows(cx, false, false, Move::run(Move::cwd(size)), |_| Act::move(Move::cwd(size))) {
+    theorem cwd(cx: Running, size: Size16Up): Follows(cx, false, false, Move::run(Move::cwd(size)), |u| Act::move(u, Move::cwd(size))) {
         let value = |x: Bits(Size::bits(Size16Up::size(size)))| Bits::sshiftRight(x, Size16Up::bits(size));
         then(cx := cx, a := false, b := false, c := false, ReadWrite::readGpr(Size16Up::size(size), Gpr::rax), |x| ReadWrite::writeGpr(Size16Up::size(size), Gpr::rdx, value(x)), Act::readGpr(Size16Up::size(size), Gpr::rax), |x, _| Act::writeGpr(Size16Up::size(size), Gpr::rdx, value(x)), read_gpr(cx := cx, b := false, Size16Up::size(size), Gpr::rax), |x| write_gpr(cx := cx, b := false, Size16Up::size(size), Gpr::rdx, value(x)))
     }
 
-    theorem lea(cx: Running, size: Size16Up, dst: Gpr, src: Address): Follows(cx, false, false, Move::run(Move::lea(size, dst, src)), |_| Act::move(Move::lea(size, dst, src))) {
+    theorem lea(cx: Running, size: Size16Up, dst: Gpr, src: Address): Follows(cx, false, false, Move::run(Move::lea(size, dst, src)), |u| Act::move(u, Move::lea(size, dst, src))) {
         have part: (x: Bits(64)) → Bits::zext(Size16Up::bits(size), x) == Act::low(Size16Up::size(size), x) = |x| low_part(Size16Up::size(size), x);
         then(cx := cx, a := false, b := false, c := false, ReadWrite::effectiveAddress(src), |x| ReadWrite::writeGpr(Size16Up::size(size), dst, Bits::zext(Size16Up::bits(size), x)), Act::offset(src), |x, _| Act::writeGpr(Size16Up::size(size), dst, Act::low(Size16Up::size(size), x)), offset(cx := cx, b := false, src), |x| eq_subst_r(|y: Bits(Size16Up::bits(size))| Follows(cx, false, false, ReadWrite::writeGpr(Size16Up::size(size), dst, Bits::zext(Size16Up::bits(size), x)), |_| Act::writeGpr(Size16Up::size(size), dst, y)), part(x), write_gpr(cx := cx, b := false, Size16Up::size(size), dst, Bits::zext(Size16Up::bits(size), x))))
     }
@@ -107,25 +112,26 @@ namespace Follows {
         }
     }
 
-    theorem cmov(cx: Running, cond: Cond, size: Size16Up, dst: Gpr, src: RegMem(Size16Up::size(size))): Follows(cx, false, false, Move::run(Move::cmovcc(cond, size, Ndd::inPlace(dst), src)), |_| Act::move(Move::cmovcc(cond, size, Ndd::inPlace(dst), src))) {
+    theorem cmov(cx: Running, cond: Cond, size: Size16Up, dst: Gpr, src: RegMem(Size16Up::size(size))): Follows(cx, false, false, Move::run(Move::cmovcc(cond, size, Ndd::inPlace(dst), src)), |u| Act::move(u, Move::cmovcc(cond, size, Ndd::inPlace(dst), src))) {
         let sz = Size16Up::size(size);
         let code = |taken: Bool| Sem::bind(if taken { Sem::pure(false) } else { Sem::shows(Choice::cmovSkipsLoad) }, |skip| Sem::bind(ReadWrite::readGpr(sz, dst), |old| Sem::bind(if skip { Sem::pure(old) } else { RegMem::read(src) }, |new| ReadWrite::writeGpr(sz, dst, if taken { new } else { old }))));
         let does = |taken: Bool| Act::bind(Act::readGpr(sz, dst), |old| Act::bind(Act::readRegMem(src), |new| Act::writeGpr(sz, dst, if taken { new } else { old })));
         |v| with_flags(cx := cx, a := false, c := false, |f| code(Cond::holds(f, cond)), |f, _| does(Cond::holds(f, cond)), v, cmov_known(cx, size, dst, src, Cond::holds(v.flags, cond))(v))
     }
 
-    theorem move(cx: Running, i: Move): Follows(cx, false, true, Move::run(i), |_| Act::move(i)) {
-        match i {
-            mov(sz, p) => mov(cx, sz, p),
-            extend(sign, size, dst, from, src) => later(cx := cx, a := false, code := Move::run(Move::extend(sign, size, dst, from, src)), x := |_| Act::move(Move::extend(sign, size, dst, from, src)), extend(cx, sign, size, dst, from, src)),
-            cwd(size) => later(cx := cx, a := false, code := Move::run(Move::cwd(size)), x := |_| Act::move(Move::cwd(size)), cwd(cx, size)),
-            lea(size, dst, src) => later(cx := cx, a := false, code := Move::run(Move::lea(size, dst, src)), x := |_| Act::move(Move::lea(size, dst, src)), lea(cx, size, dst, src)),
+    theorem move(cx: Running, i: Move, v: View, keeps: Stays(cx, Instr::savesFlags(Instr::move(i)), Instr::tears(Instr::move(i)), |u| Act::move(u, i), v)): From(cx, false, true, v, Move::run(i), |u| Act::move(u, i)) {
+        have loads: (i: Move) → Follows(cx, false, false, Move::run(i), |u| Act::move(u, i)) → From(cx, false, true, v, Move::run(i), |u| Act::move(u, i)) = |i, h| later(cx := cx, a := false, code := Move::run(i), x := |u| Act::move(u, i), h)(v);
+        match i generalizing (keeps) {
+            mov(sz, p) => mov(cx, sz, p)(v),
+            extend(sign, size, dst, from, src) => loads(Move::extend(sign, size, dst, from, src), extend(cx, sign, size, dst, from, src)),
+            cwd(size) => loads(Move::cwd(size), cwd(cx, size)),
+            lea(size, dst, src) => loads(Move::lea(size, dst, src), lea(cx, size, dst, src)),
             cmovcc(cond, size, d, src) => match d {
-                inPlace(dst) => later(cx := cx, a := false, code := Move::run(Move::cmovcc(cond, size, Ndd::inPlace(dst), src)), x := |_| Act::move(Move::cmovcc(cond, size, Ndd::inPlace(dst), src)), cmov(cx, cond, size, dst, src)),
-                into(dst, r) => never(cx := cx, a := false, b := true, Move::run(Move::cmovcc(cond, size, Ndd::into(dst, r), src)), ())
+                inPlace(dst) => loads(Move::cmovcc(cond, size, Ndd::inPlace(dst), src), cmov(cx, cond, size, dst, src)),
+                into(dst, r) => never(cx := cx, a := false, b := true, Move::run(Move::cmovcc(cond, size, Ndd::into(dst, r), src)), ())(v)
             },
-            nop => later(cx := cx, a := false, code := Sem::pure(()), x := |_| Act::pure(()), pure(cx := cx, b := false, ())),
-            _ => never(cx := cx, a := false, b := true, Move::run(i), ())
+            nop => loads(Move::nop, pure(cx := cx, b := false, ())),
+            _ => described(cx, Move::run(i), Move::recipe(i), Move::recipe_runs(i), Instr::recipe_fits(Instr::move(i)), v, keeps)
         }
     }
 }

@@ -32,21 +32,11 @@ fn Domain::solve<L: Domain>(f: L → L, n: ℕ, x: L) → L {
 }
 
 namespace Domain<L: Domain> {
-    theorem solve_stop(f: L → L, m: ℕ, { x: L }, h: f(x) <= x): L.solve(f, Succ(m), x) = x { Condition::taken(h) }
-
-    theorem solve_step(f: L → L, m: ℕ, { x: L }, h: ¬(f(x) <= x)): L.solve(f, Succ(m), x) = L.solve(f, m, f(x)) { Condition::skipped(h) }
-
     // What each step keeps true holds in the end.
     theorem solve_keeps(f: L → L, P: L → Sort, step: ∀ x: L, P(x) → P(f(x)), n: ℕ, x: L): P(x) → P(L.solve(f, n, x)) {
         match n generalizing (x) {
             0 => λ h => h,
-            m + 1 with (ih) => λ h => if stop: f(x) <= x {
-                rw(solve_stop(f, m, stop));
-                h
-            } else {
-                rw(solve_step(f, m, stop));
-                ih(f(x), step(x, h))
-            }
+            m + 1 with (ih) => λ h => if f(x) <= x { h } else { ih(f(x), step(x, h)) }
         }
     }
 
@@ -74,13 +64,9 @@ namespace Domain<L: Domain> {
                 have absurd: Empty := by omega;
                 match absurd {}
             },
-            m + 1 with (ih) => λ below rise enough => if stop: f(x) <= x {
-                rw(solve_stop(f, m, stop));
-                ⟨stop, rise⟩
-            } else {
+            m + 1 with (ih) => λ below rise enough => if stop: f(x) <= x { ⟨stop, rise⟩ } else {
                 have within: f(x) <= p := L.le_trans(mono(x, p, below), solution);
                 have next: room(f(x)) < room(x) := less(x, f(x), within, rise, stop);
-                rw(solve_step(f, m, stop));
                 ih(f(x), within, mono(x, f(x), rise), by omega)
             }
         }

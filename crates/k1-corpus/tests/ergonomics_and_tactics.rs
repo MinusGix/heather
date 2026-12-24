@@ -126,8 +126,9 @@ fn methods() {
         inductive List<A> { Nil, Cons(x: A, xs: List<A>) }
         fn List::len<A>(xs: List<A>) -> Nat { match xs { Nil => 0, Cons(_, t) => Succ(len(t)) } }
         struct Mapper { apply: Nat -> Nat }
-        fn Mapper::apply(m: Mapper,n: Nat) -> Nat { 0 }
-        theorem precedence: Mapper { apply: |n: Nat| n }.apply(7) == 7 = Refl();
+        fn Mapper::zero(m: Mapper,n: Nat) -> Nat { 0 }
+        theorem field: Mapper { apply: |n: Nat| n }.apply(7) == 7 = Refl();
+        theorem method: Mapper { apply: |n: Nat| n }.zero(7) == 0 = Refl();
         fn size<A>(xs: List<A>) -> Nat { xs.len() }
         fn Alias -> Type { Nat }
         fn Nat::next(x: Nat) -> Nat { Succ(x) }

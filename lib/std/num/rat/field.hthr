@@ -67,7 +67,7 @@ theorem Rat::lt_add_nonneg({ x, y, z: Rat }, h: x < y, hz: 0 <= z): x < y + z {
 inst fn Rat::archimedean → Archimedean<Rat> {
     Archimedean {
         below_nat: λ x => {
-            let near := archimedean(x);
+            let near := std::num::rat::archimedean(x);
             ⟨near.index, near.proof⟩
         },
     }
