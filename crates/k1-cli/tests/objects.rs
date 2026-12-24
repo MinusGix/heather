@@ -207,13 +207,22 @@ fn odd(i: u64, small: i.toNat() < 5) → u16 { odds()[i] }
 fn the_odds(n: u64) → List<u16> { odds() }
 fn odd_or(xs: List<u16>, some: 5 <= len(xs), b: Bool, i: u64, small: i.toNat() < 5) → u16 { if b { odds()[i] } else { xs[i] } }
 fn both_halves(x, y: u64) → Pair<u64, u64> { (x * y, Native::high_half(x, y)) }
-fn tenth(x: u64) → u64 { Native::high_half(x, 14757395258967641293) >> 3 }
+// Each constant takes another way: a word as its factor, one of 65 bits, and a shift first.
+fn tenth(x: u64) → u64 { x / 10 }
+fn seventh(x: u64) → u64 { x / 7 }
+fn fourteenth(x: u64) → u64 { x / 14 }
+fn after_seconds(x: u64) → u64 { x % 1000000000 }
+fn by_the_largest(x: u64) → u64 { x / 18446744073709551615 }
 "#;
 const SHAPES_CALLER: &str = r#"
 #define _DEFAULT_SOURCE
 #include "shapes.h"
 #include <stdio.h>
 #define CHECK(x) do { if (!(x)) { printf("%s\n", #x); return 1; } } while (0)
+
+static bool divided(uint64_t x) {
+    return tenth(x) == x / 10 && seventh(x) == x / 7 && fourteenth(x) == x / 14 && after_seconds(x) == x % 1000000000 && by_the_largest(x) == x / UINT64_MAX;
+}
 
 int main(void) {
     struct sort_of_result r = sort_of(0, 1);
@@ -257,7 +266,11 @@ int main(void) {
     for (int i = 0; i < 20000; i++) {
         struct both_halves_result p = both_halves(x, y);
         __extension__ unsigned __int128 all = (unsigned __int128)x * y;
-        CHECK(p.first == (uint64_t)all && p.second == (uint64_t)(all >> 64) && tenth(x) == x / 10);
+        CHECK(p.first == (uint64_t)all && p.second == (uint64_t)(all >> 64));
+        /* Words of all lengths, and the neighbours of multiples: there a factor that is too small shows. */
+        uint64_t z = x >> (i % 64);
+        CHECK(divided(z) && divided(z / 10 * 10 - 1) && divided(z / 7 * 7) && divided(z / 7 * 7 - 1) && divided(z / 14 * 14 - 1));
+        CHECK(divided(z / 1000000000 * 1000000000 - 1) && divided(~z));
         y = x;
         x ^= x << 13; x ^= x >> 7; x ^= x << 17;
     }
@@ -311,7 +324,7 @@ fn the_facts_that_would_have_helped_are_named() {
 fn the_header_fits_the_code() {
     let at = Place::new("shapes");
     at.write("shapes.hthr", &format!("{IMPORTS}{SHAPES}"));
-    let exports = ["sort_of", "halves", "same_bits", "six", "count_down", "taken", "copied", "odd", "the_odds", "odd_or", "both_halves", "tenth"].map(|name| ["--export", name]).concat();
+    let exports = ["sort_of", "halves", "same_bits", "six", "count_down", "taken", "copied", "odd", "the_odds", "odd_or", "both_halves", "tenth", "seventh", "fourteenth", "after_seconds", "by_the_largest"].map(|name| ["--export", name]).concat();
     at.ok(&[&["build", "shapes.hthr", "--obj", "shapes.o", "--header", "shapes.h"], &exports[..]].concat());
     let header = at.read("shapes.h");
     for part in ["enum { sort_of_nothing, sort_of_small, sort_of_flagged, sort_of_large };", " * Tested at the start. If one of these doesn't hold, the program stops there:\n *   - room: n.toNat() <= len(to)\n",
@@ -696,11 +709,11 @@ fn a_copy_is_one_instruction() {
     let at = Place::new("copies");
     at.write("copies.hthr", COPIES);
     at.write("caller.c", COPIES_CALLER);
-    at.ok(&["build", "copies.hthr", "--export", "over", "--export", "twice", "--obj", "copies.o", "--header", "copies.h", "--proof", "proof.hthr"]);
+    at.beside(&["build", "copies.hthr", "--export", "over", "--export", "twice", "--obj", "copies.o", "--header", "copies.h", "--proof", "proof.hthr"]);
     assert_eq!(at.symbols("copies.o").iter().filter(|name| *name == "t Native::Given::copy").count(), 1);
     at.run("cc", &["-std=c99", "-Wall", "-Wextra", "-Werror", "-O2", "caller.c", "copies.o", "-o", "caller"]);
     at.run("./caller", &[]);
-    at.ok(&["check", "proof.hthr"]);
+    at.beside(&["check", "proof.hthr"]);
 }
 
 /// What a function has is one of two buffers, or of a buffer and a table, or its own buffer

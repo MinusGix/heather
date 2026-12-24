@@ -18,6 +18,7 @@ import native::forms;
 import native::table;
 import self::powers;
 import self::reciprocal;
+import self::high_reciprocal;
 import self::stored;
 import self::rules;
 
