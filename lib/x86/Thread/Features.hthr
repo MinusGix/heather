@@ -1,6 +1,7 @@
 // Which parts of a processor a thread may use: features that not every processor has, and registers
 // that the kernel switches on. This file is ours.
 import std::num;
+import x86::Base::Address;
 import x86::Config::Config;
 import x86::Config::Feature;
 import x86::State::Control;
@@ -13,11 +14,13 @@ import x86::Std::List;
 record Switches {
     // This has CR0, CR3 and CR4 in it.
     paging: Paging,
-    xcr0: Xcr0
+    xcr0: Xcr0,
+    // Where SYSCALL goes on.
+    entry: Bits(64)
 }
 
 namespace Regs {
-    fn switches(r: Regs) → Switches { Switches(paging = paging(r), xcr0 = r.xcr0) }
+    fn switches(r: Regs) → Switches { Switches(paging = paging(r), xcr0 = r.xcr0, entry = r.lstar) }
 }
 
 namespace Switches {
@@ -27,6 +30,10 @@ namespace Switches {
 
     // The same for the 256-bit ones.
     fn avx(s: Switches) → Bool { sse(s) && s.paging.cr4.osxsave && s.xcr0.sse && s.xcr0.avx }
+
+    // The kernel has switched SYSCALL on, and it goes on at an address that fits. It doesn't use FRED, with
+    // which SYSCALL also writes to a stack of the kernel.
+    fn calls(s: Switches) → Bool { s.paging.efer.sce && (! s.paging.cr4.fred) && Address::canonicalAt(Cr4::linearBits(s.paging.cr4), s.entry) }
 }
 
 // The processor has all of these features.
@@ -34,11 +41,12 @@ fn CpuModel::HasAll(cpu: CpuModel, features: List<Feature>) → Sort { (f: Featu
 
 // The processor has the features, and the kernel has switched on the registers that they use. A thread
 // that uses 128-bit vectors names `sse2`, and one that uses 256-bit vectors, or the instructions of AVX,
-// names `avx`.
+// names `avx`. One that makes system calls names `syscall`.
 record Offers(features: List<Feature>, cpu: CpuModel, s: Switches) {
     has: CpuModel::HasAll(cpu, features),
     sse: List::contains(features, Feature::sse2) == true → Switches::sse(s) == true,
-    avx: List::contains(features, Feature::avx) == true → Switches::avx(s) == true
+    avx: List::contains(features, Feature::avx) == true → Switches::avx(s) == true,
+    calls: List::contains(features, Feature::syscall) == true → Switches::calls(s) == true
 }
 
-theorem Offers::fewer(some, more: List<Feature>, cpu: CpuModel, s: Switches, within: (f: Feature) → List::contains(some, f) == true → List::contains(more, f) == true, h: Offers(more, cpu, s)): Offers(some, cpu, s) { Offers(has = |f, in'| h.has(f, within(f, in')), sse = |in'| h.sse(within(Feature::sse2, in')), avx = |in'| h.avx(within(Feature::avx, in'))) }
+theorem Offers::fewer(some, more: List<Feature>, cpu: CpuModel, s: Switches, within: (f: Feature) → List::contains(some, f) == true → List::contains(more, f) == true, h: Offers(more, cpu, s)): Offers(some, cpu, s) { Offers(has = |f, in'| h.has(f, within(f, in')), sse = |in'| h.sse(within(Feature::sse2, in')), avx = |in'| h.avx(within(Feature::avx, in')), calls = |in'| h.calls(within(Feature::syscall, in'))) }

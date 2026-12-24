@@ -1,0 +1,93 @@
+// An ordered field from the laws that say something new. `OrderedField` has every
+// law that a proof likes to cite, such as `x * 1 ≈ x` next to `1 * x ≈ x`. Whoever
+// makes a new field proves the ones below, and `FieldLaws::field` adds the rest.
+export import std::algebra::field;
+
+class FieldLaws<A> {
+    same as ≈: A → A → Sort,
+    lt as <: A → A → Sort,
+    zero as 0: A,
+    one as 1: A,
+    add as +: A → A → A,
+    neg as -: A → A,
+    mul as *: A → A → A,
+    inv: ∀ x: A, x < 0 ∨ 0 < x → A,
+    refl: ∀ x: A, x ≈ x,
+    symm: ∀ { x, y: A }, x ≈ y → y ≈ x,
+    trans: ∀ { x, y, z: A }, x ≈ y → y ≈ z → x ≈ z,
+    add_congr: ∀ { x, x2, y, y2: A }, x ≈ x2 → y ≈ y2 → x + y ≈ x2 + y2,
+    add_assoc: ∀ x, y, z: A, (x + y) + z ≈ x + (y + z),
+    add_comm: ∀ x, y: A, x + y ≈ y + x,
+    zero_add: ∀ x: A, 0 + x ≈ x,
+    add_neg: ∀ x: A, x + -x ≈ 0,
+    mul_congr: ∀ { x, x2, y, y2: A }, x ≈ x2 → y ≈ y2 → x * y ≈ x2 * y2,
+    mul_assoc: ∀ x, y, z: A, (x * y) * z ≈ x * (y * z),
+    mul_comm: ∀ x, y: A, x * y ≈ y * x,
+    one_mul: ∀ x: A, 1 * x ≈ x,
+    zero_mul: ∀ x: A, 0 * x ≈ 0,
+    mul_add: ∀ x, y, z: A, x * (y + z) ≈ x * y + x * z,
+    mul_inv: ∀ x: A, ∀ h: x < 0 ∨ 0 < x, x * inv(x, h) ≈ 1,
+    lt_congr: ∀ { x, x2, y, y2: A }, x < y → x ≈ x2 → y ≈ y2 → x2 < y2,
+    lt_irrefl: ∀ x: A, ¬(x < x),
+    lt_trans: ∀ { x, y, z: A }, x < y → y < z → x < z,
+    lt_split: ∀ { x, y: A }, x < y → ∀ z: A, x < z ∨ z < y,
+    same_of_not_lt: ∀ { x, y: A }, ¬(x < y) → ¬(y < x) → x ≈ y,
+    zero_lt_one: (0: A) < 1,
+    add_lt: ∀ { x, y: A }, x < y → ∀ z: A, x + z < y + z,
+    mul_pos: ∀ { x, y: A }, 0 < x → 0 < y → 0 < x * y,
+    pos_of_mul_pos: ∀ { x, y: A }, 0 < x → 0 < x * y → 0 < y,
+}
+
+fn FieldLaws::of_nat<K: FieldLaws>(n: ℕ) → K {
+    match n {
+        0 => 0,
+        m + 1 => of_nat(m) + 1,
+    }
+}
+
+// Here `x <= y` means that `y < x` is false.
+fn FieldLaws::field<K: FieldLaws> → OrderedField<K> {
+    OrderedField {
+        zero: 0,
+        one: 1,
+        add: K.add,
+        neg: K.neg,
+        mul: K.mul,
+        same: K.same,
+        lt: K.lt,
+        le: λ x y => ¬(y < x),
+        inv: λ x h => K.inv(x, h),
+        refl: K.refl,
+        symm: K.symm,
+        trans: K.trans,
+        of_nat: FieldLaws::of_nat,
+        of_nat_zero: K.refl(0),
+        of_nat_succ: λ n => K.refl(_),
+        add_congr: K.add_congr,
+        add_assoc: K.add_assoc,
+        add_comm: K.add_comm,
+        zero_add: K.zero_add,
+        mul_congr: K.mul_congr,
+        mul_assoc: K.mul_assoc,
+        one_mul: K.one_mul,
+        mul_one: λ x => K.trans(K.mul_comm(x, 1), K.one_mul(x)),
+        zero_mul: K.zero_mul,
+        mul_zero: λ x => K.trans(K.mul_comm(x, 0), K.zero_mul(x)),
+        add_mul: λ x y z => K.trans(K.mul_comm(x + y, z), K.trans(K.mul_add(z, x, y), K.add_congr(K.mul_comm(z, x), K.mul_comm(z, y)))),
+        mul_add: K.mul_add,
+        add_neg: K.add_neg,
+        mul_comm: K.mul_comm,
+        lt_congr: K.lt_congr,
+        lt_irrefl: K.lt_irrefl,
+        lt_trans: K.lt_trans,
+        lt_split: K.lt_split,
+        le_of_not_lt: λ x y h => h,
+        not_lt_of_le: λ x y h => h,
+        le_antisymm: λ x y h g => K.same_of_not_lt(g, h),
+        zero_lt_one: K.zero_lt_one,
+        add_lt: K.add_lt,
+        mul_pos: K.mul_pos,
+        pos_of_mul_pos: K.pos_of_mul_pos,
+        mul_inv: K.mul_inv,
+    }
+}

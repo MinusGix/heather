@@ -21,6 +21,7 @@ import native::machine::target;
 import native::machine::parts;
 import native::machine::program;
 import native::machine::compiled;
+import native::compile;
 import native::machine::convention;
 import native::machine::encoded;
 import native::machine::handed;
@@ -104,7 +105,7 @@ namespace Native {
 
     fn settle_own(conv: Routine → Convention, sums: Routine → Summary, x: Part, rounds: Nat) → Summary → Summary {
         match rounds {
-            Zero => λ own => own,
+            Zero => λ _ => any_summary(x),
             Succ(_) with (rest) => λ own => {
                 let next := summary_of(conv, with_own(sums, x, own), x);
                 way(same_summaries([x])([own], [next]), own, rest(next))
@@ -112,7 +113,10 @@ namespace Native {
         }
     }
 
-    fn own_summary(conv: Routine → Convention, sums: Routine → Summary, x: Part) → Summary { settle_own(conv, sums, x, way(any_calls([x]), all_rounds([x]), 0))(summary_of(conv, with_own(sums, x, nothing_known), x)) }
+    fn own_summary(conv: Routine → Convention, sums: Routine → Summary, x: Part) → Summary {
+        let first := summary_of(conv, with_own(sums, x, nothing_known), x);
+        way(any_calls([x]), settle_own(conv, sums, x, all_rounds([x]))(first), first)
+    }
 
     fn pair_bytes(ps: List<Pair<Span, Span>>) → List<Nat> {
         match ps {
@@ -132,14 +136,15 @@ namespace Native {
     // For a routine that comes after `before`, in a file with these tables: a one, the buffers that it changes, those
     // that each way to return gives back, the pairs of buffers that callers may not mix up
     // with the words that their test takes, its words of stack, and its code. Or a zero and the reason why there is none.
-    fn outcome(tables: List<u8>, before: List<Placed>, guard: Bool, start: Nat, x: Part) → Nat {
-        let trial := λ(facts: Facts) => file_layout(Contents::mk(tables, append(before, [Placed::mk(x, guard, start, facts, Nil)])));
-        let own := own_summary((trial(Facts::mk(Nil, Nil, 0))).conv, (file_layout(Contents::mk(tables, before))).sums, x);
+    fn outcome(rules: Optimize::Rules(), tables: List<u8>, before: List<Placed>, guard: Bool, start: Nat, x: Part) → Nat {
+        let better := Optimize::improved_part(Optimize::usual_tools(rules), x);
+        let trial := λ(facts: Facts) => file_layout(Contents::mk(tables, append(before, [Placed::mk(Nil, x, guard, start, facts, Nil)])));
+        let own := own_summary((trial(Facts::mk(Nil, Nil, 0))).conv, (file_layout(Contents::mk(tables, before))).sums, better);
         let facts := Facts::mk(own.wrote, listed(len(x.f.ways))(own.back), 0);
         let o := trial(facts);
-        let m := build(o.conv, o.sums, o.constants, choose_plan(o.conv), x);
+        let m := build(o.conv, o.sums, o.constants, choose_plan(o.conv), better);
         let lines := routine_lines(Site::mk(start, o.start), m.done, x.f.ways);
-        1 * as_number(if and_then(m.ok, well_encoded(Target::usual, lines)) { Cons(as_byte(1), append(listed_bytes(facts.wrote), Cons(as_byte(len(facts.back)), append(back_bytes(facts.back), append(listed_bytes(mixed(x.f, mixable(o, x.f))), append(Elf::number_bytes(8)(m.done.slots), bytes_of_lines(lines))))))) } else { Cons(as_byte(0), unfit(o.conv, o.sums, x)) })(1)
+        1 * as_number(if and_then(m.ok, well_encoded(Target::usual, lines)) { Cons(as_byte(1), append(listed_bytes(facts.wrote), Cons(as_byte(len(facts.back)), append(back_bytes(facts.back), append(listed_bytes(mixed(x.f, mixable(o, x.f))), append(Elf::number_bytes(8)(m.done.slots), bytes_of_lines(lines))))))) } else { Cons(as_byte(0), unfit(o.conv, o.sums, better)) })(1)
     }
 
     // ## The whole file
@@ -150,27 +155,25 @@ namespace Native {
         }
     }
 
-    fn each_export(all: Contents, es: List<Export>) → Nat → List<u8> {
+    fn each_export(all: Contents, es: List<Export>) → List<u8> {
         match es {
-            Nil => λ _ => Nil,
-            Cons(e, _) with (rest) => λ at_ => append(Elf::number_bytes(8)(e.start(file_layout(all), at_)), append(stack_bytes(export_stack(all, facts_of(find(all, e.f)), e)), rest(at_ + e.size)))
+            Nil => Nil,
+            Cons(e, _) with (rest) => append(stack_bytes(export_stack(all, facts_of(find(all, e.f)), e)), rest)
         }
     }
 
-    // For each function that other files can call: where it starts, whether the stack that it
-    // needs is always the same, and its words for the tests and for the functions that it calls.
-    fn exports_outcome(all: Contents, es: List<Export>) → Nat { 1 * as_number(each_export(all, es)(len(code_of(all))))(1) }
-
-    fn code_outcome(all: Contents, es: List<Export>) → Nat { 1 * as_number(file_code(all, es))(1) }
+    // For each function that other files can call: whether the stack that it needs is always the same, and
+    // its words for the tests and for the functions that it calls.
+    fn exports_outcome(all: Contents, es: List<Export>) → Nat { 1 * as_number(each_export(all, es))(1) }
 
     // Nothing if `object` refuses the functions.
-    fn file_outcome(all: Contents, es: List<Export>) → Nat { 1 * as_number(if_there(Elf::object(file_code(all, es), functions(all, es)), Nil))(1) }
+    fn file_outcome(all: Contents, es: List<Export>) → Nat { 1 * as_number(if_there(Elf::object(file_code(all, es), names_inside(all, es), functions(all, es)), Nil))(1) }
 }
 
 namespace Elf {
-    // Bytes that are written in lines, for `heather build`. One long string would be a term
-    // that is nested as deeply as it has bytes, and there is a limit to that.
-    fn lines(each: List<List<u8>>) → List<u8> {
+    // A list that is written in lines, for `heather build` and `heather run`. One long line would be a term
+    // that is nested as deeply as it has items, and there is a limit to that.
+    fn lines<A>(each: List<List<A>>) → List<A> {
         match each {
             Nil => Nil,
             Cons(line, _) with (more) => append(line, more)

@@ -1,3 +1,4 @@
+import std::word;
 import std::data::bitvec::nat;
 import std::text::utf8;
 import self::language;
@@ -284,7 +285,7 @@ fn Regex::byte_value(b: BitVec(8)) → Nat { BitVec::toNat(b) }
 
 fn Regex::byte_values(bs: List<BitVec(8)>) → List<Nat> { map(bs, Regex::byte_value) }
 
-fn Regex::utf8_bytes(c: Nat) → List<Nat> { Regex::byte_values(encode_width(width_of(c), c)) }
+fn Regex::utf8_bytes(c: Nat) → List<Nat> { Regex::byte_values(Utf8::write(BitVec::ofNat(c))) }
 
 fn Regex::utf8_all(cs: List<Nat>) → List<Nat> { Regex::spell(Regex::utf8_bytes, cs) }
 
@@ -292,40 +293,14 @@ fn Regex::Utf8In(lo, hi: Nat, w: List<Nat>) → Sort { Regex::In(Regex::utf8_byt
 
 // An ASCII interval is already a byte interval. Preserve it as a single
 // range, avoiding the expansion into individual literals.
-theorem Regex::ascii_scalar(c: Nat, h: c < 128): scalar(c) {
-    let top = lt_of_lt_of_le(c, 128, 1114112, h, le_of_leb(128, 1114112, Refl()));
-    let low = lt_of_lt_of_le(c, 128, 55296, h, le_of_leb(128, 55296, Refl()));
-    Bool::is_true_and_intro(leb(Succ(c), 1114112), Bool::not(surrogate(c)), Bool::is_true_of_eq(leb(Succ(c), 1114112), leb_true(Succ(c), 1114112, top)), Bool::is_true_not_intro(surrogate(c), λ p => {
-        let b = Bool::is_true_and(leb(55296, c), leb(Succ(c), 57344), p).left;
-        let n = le_of_leb(55296, c, eq_true_of_is_true(leb(55296, c), b));
-        lt_irrefl(c, lt_of_lt_of_le(c, 55296, c, low, n))
-    }))
-}
+theorem Regex::ascii_scalar(c: Nat, h: c < 128): scalar(c) { scalar_complete(c, by omega, λ gap => by omega) }
 
-theorem Regex::zero_header(n: Nat, q: BitVec(n)): BitVec::toNat(BitVec::concat(q, BCons(0, false, BNil))) == BitVec::toNat(q) {
-    match q {
-        BNil => Refl(),
-        BCons(k, b, t) with (ih) => nunder(|x: Nat| x + x + of_bit(b), ih),
-    }
-}
-
-theorem Regex::ascii_value(q: BitVec(7)): BitVec::toNat(ascii_byte(q)) == BitVec::toNat(q) { Regex::zero_header(7, q) }
-
-theorem Regex::width_one(b: Bool, c: Nat): b == true → (match b {
-    true => W1,
-    false => width_ge_80(c)
-}) == W1 {
-    match b {
-        true => λ h => Refl(),
-        false => λ h => impossible_ft(h)
-    }
-}
-
-theorem Regex::bytes_1(c: Nat, h: c < 128): Regex::utf8_bytes(c) == [c] {
-    let w = Regex::width_one(leb(Succ(c), 128), c, leb_true(Succ(c), 128, h));
-    let b = BitVec::ofNat(c, n := 7);
-    let v = nchain(Regex::ascii_value(b), BitVec::toNat_ofNat(7, c, h));
-    trans(Regex::utf8_bytes(c), Regex::byte_values(encode_1(c)), [c], cong_fn(|u: Width| Regex::byte_values(encode_width(u, c)), w), cong_fn(|j: Nat| [j], v))
+theorem Regex::bytes_1(c: Nat, h: c < 128): Regex::utf8_bytes(c) = [c] {
+    let x: u32 := BitVec::ofNat(c);
+    have number: x.toNat() = c := BitVec::toNat_ofNat(32, c, by omega);
+    have byte: (x.resize(8)).toNat() = c := by omega;
+    have written: Utf8::write(x) = [x.resize(8)] := Utf8::write_ascii(x, by omega);
+    trans(_, _, _, cong(Regex::byte_values, _, _, written), cong(λ n => [n], _, _, byte))
 }
 
 theorem Regex::ascii_bound(c, hi: Nat, h: c <= hi, p: hi < 128): c < 128 { by omega }

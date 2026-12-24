@@ -1,0 +1,150 @@
+// Writing to `n` places at a time.
+import std::core::loop;
+import std::number::division;
+import std::word;
+import super::list::buffer;
+import super::list::written;
+import self::core;
+
+namespace Lanes {
+    theorem room({ n, m, i: Nat }, { A: Sort }, x: Lanes(n, A), there: i + n <= m): i + len(x.items) <= m {
+        have full: len(x.items) = n := x.full;
+        by omega
+    }
+
+    fn store<A>({ n, m: Nat }, out: Buffer(A, m), i: Nat, x: Lanes(n, A), there: i + n <= m) → Buffer(A, m) { Buffer::set_all(out, i, x.items, room(x, there)) }
+
+    // The lanes that are there now.
+    fn present<A>(n: Nat, { m: Nat }, out: Buffer(A, m), i: Nat, there: i + n <= m) → Lanes(n, A) { load(out.items, i, n, le_trans(_, _, _, there, out.room)) }
+
+    // `out[i] := value(i, out[i])` for all places.
+    fn write<A>(n, m: Nat, value: (i: Nat) → i < m → A → A, block: (i: Nat) → i + n <= m → Lanes(n, A) → Lanes(n, A), out: Buffer(A, m)) → Buffer(A, m) {
+        let mut out = out;
+        for k in m / n {
+            have there: n * k + n <= m := round_there(n, m, k, by omega);
+            out := store(out, n * k, block(n * k, there, present(n, out, n * k, there)), there);
+        }
+        for r in m % n {
+            have there: n * (m / n) + r < m := rest_there(n, m, r, by omega);
+            out[n * (m / n) + r] := value(n * (m / n) + r, there, out[n * (m / n) + r]);
+        }
+        out
+    }
+
+    // `block` gives the values, whatever there is now.
+    fn GivesNew<A>(n, m: Nat, value: (i: Nat) → i < m → A → A, block: (i: Nat) → i + n <= m → Lanes(n, A) → Lanes(n, A)) → Sort {
+        ∀ b: Buffer(A, m), Gives(n, m, λ i h => value(i, h, Buffer::get(m, b, i, h)), λ i there => block(i, there, present(n, b, i, there)))
+    }
+
+    theorem write_round<A>({ n, m: Nat }, { value: (i: Nat) → i < m → A → A }, { block: (i: Nat) → i + n <= m → Lanes(n, A) → Lanes(n, A) }, gives: GivesNew(n, m, value, block), b: Buffer(A, m), i: Nat, there: i + n <= m):
+        Written(m, value, i, i + n, b, store(b, i, block(i, there, present(n, b, i, there)), there))
+    {
+        let x := block(i, there, present(n, b, i, there));
+        have full: len(x.items) = n := x.full;
+        Written::up_to(cong_fn(add(i), full), Written::many(b, i, x.items, room(x, there), λ j h less => gives(b, i, j, there, h, by omega)))
+    }
+
+    theorem write_same<A>(n, m: Nat, { value: (i: Nat) → i < m → A → A }, { block: (i: Nat) → i + n <= m → Lanes(n, A) → Lanes(n, A) }, gives: GivesNew(n, m, value, block), out: Buffer(A, m)): write(n, m, value, block, out) = write_each(m, value, out) {
+        let done := n * (m / n);
+        have parts: done + m % n = m := Nat::div_add_mod(m, n);
+        let blocked := Loop::run(write::loop(n, m, block), (0, out));
+        have first: Written(m, value, 0, done, out, blocked) := Loop::count_rule(write::loop(n, m, block), Refl(), λ k b => Written(m, value, 0, n * k, out, b),
+            λ k b h before => {
+                have next: n * k + n = n * Succ(k) := by ring;
+                have up: 0 <= n * k := by omega;
+                have on: n * k <= n * k + n := by omega;
+                Written::up_to(next, Written::then(up, on, before, write_round(gives, b, n * k, _)))
+            },
+            out, Written::up_to(by omega, Written::none(0, out)));
+        have rest: Written(m, value, done, done + m % n, blocked, write(n, m, value, block, out)) := Loop::count_rule(write::loop2(n, m, value), Refl(), λ r b => Written(m, value, done, done + r, blocked, b),
+            λ r b h before => Written::up_to(by omega, Written::then(by omega, by omega, before, Written::one(b, done + r))),
+            blocked, Written::up_to(by omega, Written::none(done, blocked)));
+        Written::unique(le_refl(m), Written::then(by omega, by omega, first, Written::up_to(parts, rest)), Written::of_loop(out))
+    }
+}
+
+// # As a processor counts
+namespace Lanes {
+    // `out[i] := value(i, out[i])` for all places, `n` in a round.
+    fn write_by<A>(n, m: Nat, some: 0 < n, fits: m < pow(2, 64), value: (i: Nat) → i < m → A → A, block: (i: Nat) → i + n <= m → Lanes(n, A) → Lanes(n, A), out: Buffer(A, m)) → Buffer(A, m) {
+        let mut out = out;
+        let mut i: u64 = 0;
+        while i.toNat() + n <= m decreases m - i.toNat() {
+            have there: i.toNat() + n <= m := by omega;
+            out := store(out, i.toNat(), block(i.toNat(), there, present(n, out, i.toNat(), there)), there);
+            i := i + BitVec::ofNat(n);
+        }
+        while i.toNat() < m decreases m - i.toNat() {
+            have there: i.toNat() < m := by omega;
+            out[i.toNat()] := value(i.toNat(), there, out[i.toNat()]);
+            i := i + 1;
+        }
+        out
+    }
+
+    // The places before `i` are written.
+    fn Before<A>({ m: Nat }, value: (i: Nat) → i < m → A → A, old: Buffer(A, m), i: Nat, new: Buffer(A, m)) → Sort { i <= m ∧ Written(m, value, 0, i, old, new) }
+
+    theorem Before::next<A>({ m: Nat }, { value: (i: Nat) → i < m → A → A }, { old, b, c: Buffer(A, m) }, { i, k: Nat }, up: i <= k, most: k <= m, h: Before(value, old, i, b), round: Written(m, value, i, k, b, c)): Before(value, old, k, c) {
+        ⟨most, Written::then(by omega, up, h.right, round)⟩
+    }
+}
+
+namespace Lanes {
+    // One by one from `i` on.
+    theorem rest_written<A>(m: Nat, fits: m < pow(2, 64), value: (i: Nat) → i < m → A → A, old, b: Buffer(A, m), i: u64, h: Before(value, old, i.toNat(), b)): Written(m, value, 0, m, old, (Loop::run(write_by::loop2(m, fits, value), (b, i))).fst) {
+        Loop::repeat_rule(write_by::loop2(m, fits, value), Refl(), λ s => Before(value, old, s.snd.toNat(), s.fst), λ s => Written(m, value, 0, m, old, s.fst), λ s more h => {
+            have next: Succ(s.snd.toNat()) = (s.snd + 1).toNat() := by omega;
+            Before::next(by omega, by omega, h, Written::up_to(next, Written::one(s.fst, s.snd.toNat())))
+        }, λ s stop h => {
+            have inside: s.snd.toNat() <= m := h.left;
+            Written::up_to(by omega, h.right)
+        }, start = h)
+    }
+}
+
+theorem Lanes::write_by_written<A>(n, m: Nat, some: 0 < n, { value: (i: Nat) → i < m → A → A }, { block: (i: Nat) → i + n <= m → Lanes(n, A) → Lanes(n, A) }, gives: Lanes::GivesNew(n, m, value, block), out: Buffer(A, m), fits: m < pow(2, 64)):
+    Written(m, value, 0, m, out, Lanes::write_by(n, m, some, fits, value, block, out))
+{
+    have low: 0 <= m := by omega;
+    let blocked := Loop::run(Lanes::write_by::loop(n, m, some, fits, block), (out, 0));
+    have first: Lanes::Before(value, out, blocked.snd.toNat(), blocked.fst) := Loop::repeat_rule(Lanes::write_by::loop(n, m, some, fits, block), Refl(), λ s => Lanes::Before(value, out, s.snd.toNat(), s.fst), λ s => Lanes::Before(value, out, s.snd.toNat(), s.fst), λ s more h => {
+        have next: s.snd.toNat() + n = (s.snd + BitVec::ofNat(n)).toNat() := by omega;
+        have round: ∀ there: s.snd.toNat() + n <= m, Lanes::Before(value, out, (s.snd + BitVec::ofNat(n)).toNat(), Lanes::store(s.fst, s.snd.toNat(), block(s.snd.toNat(), there, Lanes::present(n, s.fst, s.snd.toNat(), there)), there)) :=
+            λ there => Lanes::Before::next(by omega, by omega, h, Written::up_to(next, Lanes::write_round(gives, s.fst, s.snd.toNat(), there)));
+        round(_)
+    }, λ s stop h => h, start = ⟨low, Written::none(0, out)⟩);
+    Lanes::rest_written(m, fits, value, out, _, _, first)
+}
+
+namespace Lanes {
+    // The new values for `n` places, one lane at a time. A compiler takes this apart with the equations about `of`.
+    fn change<A>(n, m: Nat, value: (i: Nat) → i < m → A → A, i: Nat, there: i + n <= m, now: Lanes(n, A)) → Lanes(n, A) { of(n, λ j less => value(i + j, in_block(there, less), now.lane(j, less))) }
+
+    theorem change_gives<A>(n, m: Nat, value: (i: Nat) → i < m → A → A): GivesNew(n, m, value, change(n, m, value)) {
+        λ b i j there h less => {
+            let now := present(n, b, i, there);
+            have same: now.lane(j, less) = Buffer::get(m, b, i + j, h) := at_of_nth(_, _, _, _, chain(nth_load(b.items, i, n, le_trans(_, _, _, there, b.room), j, less), at_nth(b.items, i + j, _)));
+            chain(nth_list_of(n, λ j less => value(i + j, in_block(there, less), now.lane(j, less)), j, less), binary(λ g x => Some(value(i + j, g, x)), _, _, _, _, le_unique(_, _, _, h), same))
+        }
+    }
+}
+
+namespace Loop {
+    // `out[i] := value(i, out[i])`. `here` and `there` are the proofs that the place is in the buffer.
+    theorem change_in_lanes<A>(n, m: Nat, some: 0 < n, out: Buffer(A, m), value: (i: Nat) → i < m → A → A, { here, there: ∀ i: Nat, i < m → i < m }, fits: m < pow(2, 64)):
+        Loop::run(Loop::count(m, λ i out h => Buffer::set(m, out, i, value(i, h, Buffer::get(m, out, i, here(i, h))), there(i, h))), (0, out)) = Lanes::write_by(n, m, some, fits, value, Lanes::change(n, m, value), out)
+    {
+        let body := λ(i: Nat)(out: Buffer(A, m))(h: i < m) => Buffer::set(m, out, i, value(i, h, Buffer::get(m, out, i, here(i, h))), there(i, h));
+        have plain: Written(m, value, 0, m, out, Loop::run(Loop::count(m, body), (0, out))) :=
+            Loop::count_rule(Loop::count(m, body), Refl(), λ i b => Written(m, value, 0, i, out, b), λ i b h before => Written::then(by omega, by omega, before, Written::one(b, i)), out, Written::none(0, out));
+        Written::unique(le_refl(m), plain, Lanes::write_by_written(n, m, some, Lanes::change_gives(n, m, value), out, fits))
+    }
+
+    // `out[i] := value(i)`
+    theorem write_in_lanes<A>(n, m: Nat, some: 0 < n, out: Buffer(A, m), { value: (i: Nat) → i < m → A }, { there: ∀ i: Nat, i < m → i < m }, fits: m < pow(2, 64)):
+        Loop::run(Loop::count(m, λ i out h => Buffer::set(m, out, i, value(i, h), there(i, h))), (0, out)) = Lanes::write_by(n, m, some, fits, λ i h _ => value(i, h), λ i there _ => Lanes::of(n, λ j less => value(i + j, Lanes::in_block(there, less))), out)
+    {
+        change_in_lanes(n, m, some, out, λ i h _ => value(i, h), here := λ i h => h, fits)
+    }
+}

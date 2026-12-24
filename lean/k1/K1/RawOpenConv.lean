@@ -402,6 +402,7 @@ private theorem interpretConv (t : Conv bare G A x y) :
   · intros; rename_i a b c d e f; intro o; exact Link.j e.2.2 e.1 f.1 o
   · intros; intro _origin; rename_i a b c
     intro k ρ n R h; exact Link.nat a.1 b.1 c.1 h
+  · intros; exact (Bare.struct (by assumption)).elim
 
 theorem fundamentalConv (c : Conv bare G A x y) : Related G A x y :=
   (interpretConv c).1

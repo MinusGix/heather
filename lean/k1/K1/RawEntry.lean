@@ -157,7 +157,7 @@ theorem entry_iff_crossing : NatEntry bare ↔ Crossing := by
 
 open Gpd.Interp.Test
 
-theorem exclude_both_of_no_crossing {D : Signature} (h : ¬ Crossing)
+theorem exclude_both_of_no_crossing {D : Signature} [Bare D] (h : ¬ Crossing)
     (ng : ∀ i, D.arity i = none) :
     (∀ f, ¬ HasType D [] f kSchema) ∧ (∀ f, ¬ HasType D [] f uipSchema) :=
   exclude_both_of_no_nat_entry (fun e => h (entry_iff_crossing.mp e)) ng
@@ -176,7 +176,7 @@ private theorem Stuck.stop (h : Stuck x) (s : Step bare x y) : False := by
   induction h generalizing y with
   | left | right => cases s <;> rename_i t <;> cases t
   | fst h ih | snd h ih | app h ih =>
-    cases s <;> first | exact ih (by assumption) | cases h
+    cases s <;> first | exact ih (by assumption) | contradiction | cases h
 
 private theorem Stuck.noCode (h : Stuck x) (d : Decodes n x R) : False := by
   cases d with
@@ -451,7 +451,7 @@ private theorem traceLambda {G} (no : ¬ LambdaExit) (r : Trace bare G T) : Keep
 theorem no_crossing_of_no_lambda_exit (h : ¬ LambdaExit) : ¬ Crossing :=
   fun c => traceLambda h (entry_iff_crossing.mpr c).trace rfl noLambdaNat
 
-theorem exclude_both_of_no_lambda_exit {D : Signature} (h : ¬ LambdaExit)
+theorem exclude_both_of_no_lambda_exit {D : Signature} [Bare D] (h : ¬ LambdaExit)
     (ng : ∀ i, D.arity i = none) :
     (∀ f, ¬ HasType D [] f kSchema) ∧ (∀ f, ¬ HasType D [] f uipSchema) :=
   exclude_both_of_no_crossing (no_crossing_of_no_lambda_exit h) ng
@@ -817,18 +817,12 @@ theorem exit_zero_iff_k :
     have a := HasType.direct (baseTyped (G := []))
     exact ⟨_,.change (.pair a (.nil a) f (.direct .zero)) atKZero.symm⟩
 
-theorem exclude_both_of_no_exit_zero {D : Signature}
+theorem exclude_both_of_no_exit_zero {D : Signature} [Bare D]
     (h : ¬ ∃ b, HasType bare [] b (.App exitMotive .Zero))
     (ng : ∀ i, D.arity i = none) :
     (∀ f, ¬ HasType D [] f kSchema) ∧ (∀ f, ¬ HasType D [] f uipSchema) := by
-  have zero : LevelSubst D bare (fun _ => .zero) := {
-    valid := fun _ => by simp [Valid, Level.Canonical, Level.zero, Level.constant]
-    inst := fun i => by have e := i.1; rw [ng] at e; contradiction
-    typeAt := fun i => by have e := i.1; rw [ng] at e; contradiction
-    bodyAt := fun i _ => by have e := i.1; rw [ng] at e; contradiction
-  }
   have noK : ∀ f, ¬ HasType D [] f kSchema :=
-    fun _ t => h (exit_zero_iff_k.mpr ⟨_,t.substLevel zero⟩)
+    fun _ t => h (exit_zero_iff_k.mpr ⟨_,t.substLevel (zeroLevels ng)⟩)
   exact ⟨noK,fun _ t => noK _ (abstract_k (specialize_uip_k t))⟩
 
 /-- Restrict the first projection case to formed domains and a
@@ -871,7 +865,7 @@ theorem crossing_iff_first_exit : Crossing ↔ FirstExit := by
     exact entry_iff_crossing.mp (trace_nat_iff_entry.mp
       (t.closed_nat .empty a (.direct (.fst p))))
 
-theorem exclude_both_of_no_first_exit {D : Signature} (h : ¬ FirstExit)
+theorem exclude_both_of_no_first_exit {D : Signature} [Bare D] (h : ¬ FirstExit)
     (ng : ∀ i, D.arity i = none) :
     (∀ f, ¬ HasType D [] f kSchema) ∧ (∀ f, ¬ HasType D [] f uipSchema) :=
   exclude_both_of_no_crossing (fun c => h (crossing_iff_first_exit.mp c)) ng

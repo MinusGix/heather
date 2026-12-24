@@ -23,3 +23,14 @@ for the instance of the class anew in each call.
 ## Done when
 
 A goal of this size costs what `omega` costs for `0 < n + 1`, and `crates/k1-bench/src/lib.rs` has a program for it.
+
+## Log
+
+- 2026-12-24: The time goes into comparing terms that are already written the same. `positivity` found out again and again whether the zero of a rule is the zero of the goal, and each time that took about 590 steps: the two were alike
+  but for the number of a list of universes, and the shortcut for equal terms (`alike` in `solve.rs`) gave up there, so unification unfolded the class hierarchy. Now `positivity` remembers which terms are zero, and `alike`
+  compares the universes too, last of all.
+
+  In steps of the elaborator, which are the same on every run: `0 < e / 2` with `0 < e` in scope took 22,187 for the whole declaration, and the tactic itself about 13,900. Remembering the zeros brings that to 14,120 and 5,800, and
+  the new `alike` brings the declaration to about 10,000. "signs in a sum" in `growth.tsv` went from 1,499,220 to 577,172. There is a program for halves there too now, "signs of quotients".
+
+  Still open: `omega` takes 637 for `0 < n + 1`, the declaration included. Most of what is left is finding the order of the goal (`goal_order`), and elaborating a statement about an ordered field.

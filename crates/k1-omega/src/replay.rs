@@ -23,7 +23,7 @@ impl Path {
     /// Whether both ends are the same by computation. Such a step needs no
     /// law, since whatever uses the path compares its ends.
     fn computes(&self) -> bool { matches!(*self.p, Refl(..)) }
-    fn then(self, l: &NatArithLemmas, next: Self) -> Self {
+    fn then(self, l: &laws::Within, next: Self) -> Self {
         if next.computes() { return Self { to: next.to, ..self } }
         if self.computes() { return Self { from: self.from, ..next } }
         let p = c(l.trans).apps([self.from.clone(), self.to, next.to.clone(), self.p, next.p]);
@@ -33,14 +33,14 @@ impl Path {
             p,
         }
     }
-    fn back(self, l: &NatArithLemmas) -> Expr {
+    fn back(self, l: &laws::Within) -> Expr {
         if self.computes() { return self.p }
         c(l.sym).apps([self.from, self.to, self.p])
     }
-    fn reverse(self, l: &NatArithLemmas) -> Self {
+    fn reverse(self, l: &laws::Within) -> Self {
         Self { from: self.to.clone(), to: self.from.clone(), p: self.back(l) }
     }
-    fn succ(self, l: &NatArithLemmas) -> Self {
+    fn succ(self, l: &laws::Within) -> Self {
         if self.computes() { return Self { from: s(self.from), ..Self::same(s(self.to)) } }
         let p = c(l.succ_cong).apps([self.from.clone(), self.to.clone(), self.p]);
         Self {

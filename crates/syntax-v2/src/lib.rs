@@ -6,6 +6,7 @@ mod fmt;
 mod wrap;
 mod lex;
 mod parser;
+pub mod rules;
 mod section;
 mod readers;
 pub use fmt::{format_ast, format_source, format_width};
@@ -69,6 +70,8 @@ pub struct Ast<'s> {
     pub selections: Vec<(DeclId, Vec<Name>)>,
     /// The names of the equations in `match h: x`, by the `match`, in order.
     pub equations: Vec<(ExprId, Name)>,
+    /// The `match`es that were written as `let (a, b) := v;`, in order.
+    pub parts: Vec<ExprId>,
     /// Sparse syntax annotations for forms without a dedicated core variant.
     pub syntax: Vec<Surface>,
     pub stmts: Vec<Node<Stmt>>,
@@ -83,6 +86,9 @@ impl Ast<'_> {
     pub fn equation(&self, id: ExprId) -> Option<Name> {
         self.equations.binary_search_by_key(&id.0, |e| e.0.0).ok().map(|i| self.equations[i].1)
     }
+
+    /// Whether this `match` was written as `let (a, b) := v;`.
+    pub fn takes_apart(&self, id: ExprId) -> bool { self.parts.binary_search_by_key(&id.0, |x| x.0).is_ok() }
 
     /// Whether another declaration beside this constructor's type has the same
     /// name. Such a constructor is published as `Type::name` alone, and one
@@ -119,7 +125,6 @@ pub enum Surface {
     WithinFor(ExprId, Name, ExprId),
     Require(StmtId, Name),
     Invert(StmtId, Vec<Name>),
-    RecordBind(StmtId, Vec<(Name, Name)>),
     Decreasing(ExprId, Name),
     /// `?name`, whose proof comes later in the block. The tree has the proof
     /// here, so that is where it is checked.
@@ -135,12 +140,11 @@ pub enum Surface {
     /// True when the lower endpoint is absent.
     OpenRange(ExprId, bool),
     ListPattern(PatId, Option<PatId>),
+    /// `C { a, .. }`, or `{ a, .. }` without the constructor.
     BracedPattern(PatId),
     Suffices(StmtId, Option<Name>, ExprId),
     /// True for the right alternative in a sum constructor.
     Injection(ExprId, bool),
-    /// True for monadic destructuring with a left arrow.
-    RecordPattern(StmtId, Vec<(Name, Option<PatId>)>, bool),
     RestUpdate(ExprId),
     /// A block for `have ⟨x, h⟩ := v;` and what follows it.
     HaveParts(ExprId),
@@ -344,7 +348,8 @@ pub enum Pattern {
     Nat(SymId),
     Path(Path, Option<Vec<PatId>>),
     Tuple(Vec<PatId>),
-    /// `field := pattern`, only directly inside a constructor.
+    /// `field := pattern`, only directly inside a constructor. In braces
+    /// `field` alone is short for `field := field`.
     Field(Name, PatId),
     /// `..` for all other fields, in the same place.
     Rest,

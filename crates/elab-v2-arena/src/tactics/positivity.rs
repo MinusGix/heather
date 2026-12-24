@@ -96,6 +96,8 @@ type Seen = HashMap<(Sign, [u64; 2]), Option<Plan>>;
 struct Signs {
     o: Order,
     zero: Local,
+    /// Which terms are zero.
+    zeros: HashMap<Local, bool>,
     r: Option<Reader>,
     rules: Vec<Rule>,
     known: Vec<Known>,
@@ -225,20 +227,20 @@ impl Elab<'_, '_> {
 
     fn signs(&mut self, o: Order, scope: Vec<(Local, Local, u64)>) -> Result<Signs> {
         let zero = self.order_field(&o, "zero")?.0;
-        let mut s = Signs { o, zero, r: None, rules: vec![], known: vec![], scope, sums: vec![], limit: u64::MAX, arithmetic: false, seen: Seen::default() };
+        let mut s = Signs { o, zero, zeros: HashMap::default(), r: None, rules: vec![], known: vec![], scope, sums: vec![], limit: u64::MAX, arithmetic: false, seen: Seen::default() };
         for (proof, ty, age) in s.scope.clone() {
             if let Some((sign, x)) = self.sign_of(&mut s, ty)? {
                 s.known.push(Known { sign, x, proof, age });
                 if sign == Sign::Apart { continue }
             } else if self.for_all(ty)? {
-                let made = self.rule_made(zero, ty)?;
+                let made = self.rule_made(zero, None, ty)?;
                 s.rules.push(Rule { f: proof, ty, age, made, sign: None });
                 continue
             }
             let mut facts = vec![];
             self.facts_in(&mut s.o, proof, ty, 0, &mut facts)?;
             for f in facts {
-                let (low, high) = (self.is_zero(&s, f.left)?, self.is_zero(&s, f.right)?);
+                let (low, high) = (self.is_zero(&mut s, f.left)?, self.is_zero(&mut s, f.right)?);
                 if low { s.known.push(Known { sign: if f.strict { Sign::Pos } else { Sign::NonNeg }, x: f.right, proof: f.proof, age }); }
                 if high { s.known.push(Known { sign: if f.strict { Sign::Neg } else { Sign::NonPos }, x: f.left, proof: f.proof, age }); }
                 s.sums.push((f, age));
@@ -267,7 +269,7 @@ impl Elab<'_, '_> {
         for r in rules.iter().filter(|r| all || used.contains(&r.about)) {
             let mark = self.a.mark();
             match self.rule_here(r.id, &s.o, &mut instances) {
-                Ok((f, ty)) => { let made = self.rule_made(s.zero, ty)?; s.rules.push(Rule { f, ty, age: 0, made, sign: Some(r.sign) }); }
+                Ok((f, ty)) => { let made = self.rule_made(s.zero, Some(r.sign), ty)?; s.rules.push(Rule { f, ty, age: 0, made, sign: Some(r.sign) }); }
                 Err(e) if e.is_resource_error() => return Err(e),
                 // It is about a class that this type isn't in.
                 Err(_) => { self.a.rollback(mark); instances.clear(); }
@@ -305,13 +307,19 @@ impl Elab<'_, '_> {
     }
 
     /// What makes the number that a rule is about.
-    fn rule_made(&mut self, zero: Local, mut ty: Local) -> Result<Made> {
+    fn rule_made(&mut self, zero: Local, sign: Option<Sign>, mut ty: Local) -> Result<Made> {
         let mut n = 0;
         while let S::Pi(_, rest) = self.a.get(ty) { (n, ty) = (n + 1, rest); }
         if let Some((_, [_, above])) = self.either(ty) { ty = above; }
-        let zero = self.a.shift(zero, n)?;
-        let Some((_, x, y)) = self.sides(ty)? else { return Ok(Made { written: S::Zero, computed: S::Zero }) };
-        let x = if x == zero || self.a.equal_within(self.module, x, zero) { y } else { x };
+        let Some((mut relation, x, y)) = self.sides(ty)? else { return Ok(Made { written: S::Zero, computed: S::Zero }) };
+        let above = match sign {
+            Some(sign) => matches!(sign, Sign::Pos | Sign::NonNeg | Sign::Apart),
+            None => { let zero = self.a.shift(zero, n)?; x == zero || self.a.equal_within(self.module, x, zero) }
+        };
+        let (mut low, x) = if above { (x, y) } else { (y, x) };
+        // These two aren't about the variables of the rule. Make them now as they
+        // are outside of it, so that what is found out about them is kept.
+        for _ in 0..n { (relation, low) = (self.a.sub(relation, zero)?, self.a.sub(low, zero)?); }
         self.made(x)
     }
 
@@ -353,10 +361,13 @@ impl Elab<'_, '_> {
         Some((head, args.try_into().ok()?))
     }
 
-    fn is_zero(&mut self, s: &Signs, x: Local) -> Result<bool> {
+    fn is_zero(&mut self, s: &mut Signs, x: Local) -> Result<bool> {
         if x == s.zero { return Ok(true) }
+        if let Some(&known) = s.zeros.get(&x) { return Ok(known) }
         if self.a.open_head(x) || matches!(self.a.head_of(x), S::Var(_)) { return Ok(false) }
-        Ok(self.a.equal_within(self.module, x, s.zero))
+        let zero = self.a.equal_within(self.module, x, s.zero);
+        s.zeros.insert(x, zero);
+        Ok(zero)
     }
 
     /// What a statement says about one number.
@@ -389,11 +400,13 @@ impl Elab<'_, '_> {
         self.find_sign(s, sign, x, d)
     }
 
-    /// Try something and undo it, with what was noted about its terms.
+    /// Try something and undo it, with what was noted about its terms. What was
+    /// found out about older terms stays.
     fn trying<T>(&mut self, s: &mut Signs, f: impl FnOnce(&mut Self, &mut Signs) -> Result<T>) -> Result<std::result::Result<T, Box<Error>>> {
-        let seen = s.o.seen.clone();
+        let end = self.a.term_count();
         let result = self.undoing(|_| true, |el| f(el, s));
-        s.o.seen = seen;
+        s.o.seen.retain(|x, _| x.index() < end);
+        s.zeros.retain(|x, _| x.index() < end);
         result
     }
 

@@ -167,8 +167,8 @@ fn k1db_rows_and_wrong_source_recovery() {
     let bytes = fs::read(path).unwrap();
     let db = heather_k1_store::Segment::open(&bytes).unwrap();
     assert_eq!(db.len(), 3);
-    // The key, and that it uses no imports.
-    assert_eq!(db.get(0).unwrap().interface().unwrap().len(), 32 + 36);
+    // The key, that it uses no imports, and that nobody learned anything.
+    assert_eq!(db.get(0).unwrap().interface().unwrap().len(), 32 + 36 + 4);
     assert!(db.get(1).unwrap().body().unwrap().is_empty());
     assert!(!db.get(2).unwrap().body().unwrap().is_empty());
 
@@ -633,16 +633,16 @@ fn shared_tactics_and_opaque_edits() {
         build.verify_segment_arena("b", FUEL).unwrap();
         build.verify_segment("b", FUEL).unwrap();
         assert!(build.modules.values().all(|m| m.decoded_bodies() == 0));
-        assert_eq!(build.modules["app"].id("b", "use_a"), Some(71 + 6));
+        assert_eq!(build.modules["app"].id("b", "use_a"), Some(72 + 6));
         build
     };
     let cold = load(TACTIC_A, TACTIC_B, &["a", "b", "app"]);
     let warm = load(TACTIC_A, TACTIC_B, &[]);
     for build in [&cold, &warm] {
         let a = &build.modules["a"];
-        assert_eq!(a.id("a", "start"), Some(60));
-        assert_eq!(a.id("a", "chain"), Some(73));
-        assert_eq!(a.declarations().len(), 71 + 4);
+        assert_eq!(a.id("a", "start"), Some(61));
+        assert_eq!(a.id("a", "chain"), Some(74));
+        assert_eq!(a.declarations().len(), 72 + 4);
         assert_eq!(build.modules["b"].declarations().len(), 3);
     }
     let a = TACTIC_A.replace("Refl(1)", "Refl(keep(1))");
@@ -661,7 +661,7 @@ fn shared_tactics_and_opaque_edits() {
     let plain = a.replace("by omega", "Refl(x)").replace("have low: x <= x := by linarith; ", "");
     let moved = load(&plain, &b, &["a", "b", "app"]);
     assert_eq!(moved.modules["a"].declarations().len(), 4);
-    assert_eq!(moved.modules["b"].declarations().len(), 59 + 12 + 3);
+    assert_eq!(moved.modules["b"].declarations().len(), 60 + 12 + 3);
     load(&plain, &b, &[]);
 }
 
@@ -683,10 +683,10 @@ fn tactic_cache_rejects_corrupt_counts() {
         let mut header = rows[0].interface.to_vec();
         match case {
             0 => {
-                // After the key, the imports in use and the first offset comes
-                // the producer width.
-                let width = 32 + 36 + 4;
-                assert_eq!(header[width], 59);
+                // After the key, the imports in use, a count and the first offset
+                // comes the producer width.
+                let width = 32 + 36 + 4 + 4;
+                assert_eq!(header[width], 60);
                 header[width] -= 1;
                 rows[0].interface = &header;
             }
@@ -709,9 +709,9 @@ fn missing_entire_omega_installation_rebuilds() {
     let path = original.modules["m"].path();
     let bytes = fs::read(path).unwrap();
     let db = store::Segment::open(&bytes).unwrap();
-    assert_eq!(db.len(), 1 + 59 + 1);
+    assert_eq!(db.len(), 1 + 60 + 1);
     // Keep the key and the complete theorem row, then recompute K1DB checksums.
-    let mut rows = [0, 60].map(|i| {
+    let mut rows = [0, 61].map(|i| {
         let r = db.get(i).unwrap();
         store::Decl { kind: r.kind, flags: r.flags,
             interface: r.interface().unwrap(), body: r.body().unwrap() }
@@ -741,9 +741,9 @@ fn independent_sibling_tactic_orders() {
         let load = |a: &str, b: &str, misses: &[&str]| {
             let build = build(&c.0, &[("A", a), ("B", b), ("app", &app)]).unwrap();
             checked(&build, misses);
-            assert_eq!(build.modules["A"].id("A", "a"), Some(59));
+            assert_eq!(build.modules["A"].id("A", "a"), Some(60));
             assert_eq!(build.modules["B"].id("B", "bc"), Some(12));
-            assert_eq!(build.modules["app"].id("app", "left"), Some(71 + 4));
+            assert_eq!(build.modules["app"].id("app", "left"), Some(72 + 4));
             build.verify_project_arena(FUEL).unwrap();
             build.verify_project_k1(FUEL).unwrap();
             build.verify_segment_arena("app", FUEL).unwrap();
@@ -753,7 +753,7 @@ fn independent_sibling_tactic_orders() {
         };
         let cold = load(a, b, &["A", "B", "app"]);
         load(a, b, &[]);
-        for (name, row, edited) in [("A", 59, load(&edit_a, b, &["A"])),
+        for (name, row, edited) in [("A", 60, load(&edit_a, b, &["A"])),
             ("B", 12, load(&edit_a, &edit_b, &["B"]))] {
             let old = &cold.modules[name];
             let new = &edited.modules[name];
@@ -1178,7 +1178,7 @@ fn inline_arithmetic_and_specialized_universes_replay() {
 }
 
 #[test]
-fn transferred_prefix_matches_replay_from_disk() {
+fn an_import_from_disk_gives_the_same_bytes() {
     let cache = Cache::new();
     let sources = [
         ("a", "axiom small(T: Sort, x: T): x == x;
@@ -1610,8 +1610,8 @@ fn bounds_before_implicit_values_import() {
 }
 
 // A function with a measure comes with its form, although two theorems about it
-// follow. One with a loop is elaborated from its source, and its caller doesn't
-// say that this needs the theorems about loops.
+// follow. One with a loop needs the theorems about loops, and its caller doesn't
+// say so.
 #[test]
 fn measures_and_loops_reach_importers_at_once() {
     let c = Cache::new();
@@ -1633,19 +1633,97 @@ fn measures_and_loops_reach_importers_at_once() {
     }
 }
 
-// A declaration with a default argument is elaborated from its source, so it
-// can't come late. One restart has to be enough for it, and none if the text
-// names its type.
+// Nobody names the last import, and only the tactics' own copy of the arena is
+// there when the measure is checked.
 #[test]
-fn late_defaults_restart_once() {
+fn the_last_import_comes_late() {
     let cache = Cache::new();
-    let base = "struct Key { n: Nat } fn Key::plus(k: Key, by: Nat := 0) -> Nat { k.n } fn some -> Key { ⟨3⟩ }";
+    let base = "struct Key { n: Nat } fn Key::half(k: Key) -> Nat { k.n }";
+    let app = "import base; fn count(k: Key, n: Nat) -> Nat decreases n { match n { Zero => k.half(), Succ(m) => count(k, m) } }";
     build(&cache.0, &[("base", base)]).unwrap();
-    for (get, restarts) in [("get -> Nat { some.plus() }", 1), ("get(k: Key) -> Nat { k.plus() }", 0)] {
-        let app = format!("import base; fn first -> Nat {{ 1 }} fn {get}");
-        let b = build(&cache.0, &[("base", base), ("app", &app)]).unwrap();
-        assert_eq!(b.modules["app"].restarts, restarts, "{get}");
-        b.verify_project_k1(FUEL).unwrap();
+    let b = build(&cache.0, &[("base", base), ("app", app)]).unwrap();
+    assert_eq!(b.modules["app"].restarts, 0);
+    b.verify_project_k1(FUEL).unwrap();
+}
+
+// `omega` asks for the facts whose terms it can see. A field is a term too.
+#[test]
+fn facts_about_a_field_are_loaded() {
+    let cache = Cache::new();
+    let base = "theorem start(x: Nat): x == x = by omega;
+        struct None { n: Nat, zero: n == 0 }
+        theorem None::is_zero(x: None): x.n == 0 { x.zero }
+        register omega None::is_zero;";
+    let app = "import base; theorem added(x: None, y: Nat): y == y + x.n = by omega;";
+    build(&cache.0, &[("base", base)]).unwrap();
+    let b = build(&cache.0, &[("base", base), ("app", app)]).unwrap();
+    assert_eq!(b.modules["app"].restarts, 0);
+    b.verify_project_k1(FUEL).unwrap();
+}
+
+// A default can mention what its importer doesn't see, or names otherwise.
+#[test]
+fn defaults_come_from_their_own_module() {
+    let cache = Cache::new();
+    let base = "priv fn start -> Nat { 0 }
+        struct Key { n: Nat }
+        fn Key::plus(k: Key, by: Nat := start) -> Nat { by }
+        class Size<A> { size: A -> Nat }
+        fn sized<A: Size>(x: A, n: Nat := A.size(x)) -> Nat { n }
+        theorem same(k: Key, n: Nat := k.n): n == n { Refl() }
+        struct Pair2 { a: Nat, b: Nat := a }";
+    let app = "import base; fn start -> Nat { 1 }
+        instance Size<Key> { size := |k: Key| k.n }
+        fn get(k: Key) -> Nat { k.plus() }
+        theorem zero(k: Key): get(k) == k.plus() = Refl();
+        theorem own(k: Key): sized(k) == k.n = Refl();
+        theorem field(k: Key): k.n == k.n { same(k) }
+        fn pair -> Pair2 { Pair2 { a: 2 } }
+        theorem second: pair.b == 2 = Refl();";
+    build(&cache.0, &[("base", base)]).unwrap();
+    let b = build(&cache.0, &[("base", base), ("app", app)]).unwrap();
+    assert_eq!(b.modules["app"].restarts, 0);
+    b.verify_project_k1(FUEL).unwrap();
+}
+
+// After a function with a measure come its equations, which are called alike.
+#[test]
+fn measured_functions_keep_their_parameters() {
+    let cache = Cache::new();
+    let base = "fn count<A>(x: A, n: Nat) -> Nat decreases n { match n { Zero => 0, Succ(k) => count(x, k) } }";
+    let app = "import base; theorem none<A>(x: A): count(x, 0) == 0 = Refl();
+        theorem step<A>(x: A, k: Nat): count(x, Succ(k)) == count(x, k) = count_eq(x, Succ(k));";
+    build(&cache.0, &[("base", base)]).unwrap();
+    let b = build(&cache.0, &[("base", base), ("app", app)]).unwrap();
+    assert_eq!(b.modules["app"].restarts, 0);
+    b.verify_project_k1(FUEL).unwrap();
+}
+
+// Nobody asks by name for these: a fact about a field, which `omega` finds by
+// its term, and what a function with a loop comes with.
+#[test]
+fn unnamed_needs_are_loaded() {
+    let facts = "import std::num; import std::data::list::list;
+        struct Row<A>(n: Nat) { items: List<A>, size: len(items) = n }
+        theorem Row::has_size<A>({ n: Nat }, r: Row<A>(n)): len(r.items) = n { r.size }
+        register omega Row::has_size;";
+    let loops = "import std::core; import std::num;
+        fn up({ n: Nat }, f: Nat → Bool, least: n = n) → Nat {
+            let mut i := 0;
+            while i < n && f(i) { i := i + 1; }
+            i
+        }";
+    let cache = Cache::new();
+    for (base, text, app) in [
+        ("facts", facts, "import self::facts; import std::num; theorem below({ n: Nat }, r: Row<Nat>(n), i: Nat, h: i < n): i < len(r.items) { by omega }"),
+        ("loops", loops, "import self::loops; fn high(n: Nat, f: Nat → Bool) → Nat { up(f, Refl(n)) }"),
+    ] {
+        std_project(&cache, base, text);
+        let path = cache.0.join("app.hthr");
+        fs::write(&path, app).unwrap();
+        let b = heather_k1_modules::build_file(&cache.0, &path, Some(&cache.0)).unwrap();
+        let (loaded, all) = (b.modules["app"].hydrated, b.modules.values().map(|m| m.declarations().len()).sum::<usize>());
+        assert!(0 < loaded && loaded < all / 2, "{base}: {loaded} of {all}");
     }
 }
 

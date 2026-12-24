@@ -75,15 +75,11 @@ instance Drafts<Disk, Text> {
     discard := λ disk _ => disk
 }
 
-theorem Disk::places(disk: Disk, draft, name: Text): Placed(Disk::held(disk, name), Disk::held((Disk::place(disk, draft, name)).snd, name), draft, None) { by ground(Placed, Disk::held, Disk::place, named_itself(name, draft)) }
-
-theorem Disk::leaves_others(disk: Disk, draft, name, other: Text, apart: ¬(other = name)): Disk::held((Disk::place(disk, draft, name)).snd, other) = Disk::held(disk, other) { by ground(Disk::held, Disk::place, named_other(name, other, draft, apart)) }
-
 instance Safe<Disk, Text> {
     held := Disk::held,
     fresh := λ _ _ => Refl(),
     drafted := λ _ _ _ => Refl(),
     discarded := λ _ _ _ => Refl(),
-    placed := Disk::places,
-    beside := Disk::leaves_others
+    placed := λ _ draft name => by ground(Placed, Disk::held, Disk::place, named_itself(name, draft)),
+    beside := λ _ draft name other apart => by ground(Disk::held, Disk::place, named_other(name, other, draft, apart))
 }

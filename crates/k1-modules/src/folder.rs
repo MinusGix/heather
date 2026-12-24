@@ -63,7 +63,12 @@ impl Folder {
 fn hold(dir: &Path) -> Result<Option<File>> {
     let path = dir.join(LOCK);
     loop {
-        fs::create_dir_all(dir)?;
+        match fs::create_dir_all(dir) {
+            // It was there, and was deleted before `create_dir_all` could see that it is a folder.
+            // Something else with this name stays an error.
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists && fs::symlink_metadata(dir).map_or(true, |m| m.is_dir()) => continue,
+            made => made?,
+        }
         let lock = match File::options().create(true).truncate(false).write(true).open(&path) {
             Ok(lock) => lock,
             // Deleted since the line above.
@@ -250,6 +255,15 @@ mod tests {
         for path in mine.iter().chain([&kept]) { assert!(path.exists(), "{}", path.display()) }
         assert_eq!(fs::read_dir(old.join("segments")).unwrap().count(), 1);
         assert!(!old.join("receipts").exists());
+    }
+
+    #[test]
+    fn a_file_in_the_place_of_a_folder_is_an_error() {
+        let c = Cache::new("file");
+        let (file, link) = (c.0.join("file"), c.0.join("link"));
+        fs::write(&file, "mine").unwrap();
+        std::os::unix::fs::symlink(c.0.join("nowhere"), &link).unwrap();
+        for place in [file, link] { assert_eq!(hold(&place).unwrap_err().kind(), io::ErrorKind::AlreadyExists) }
     }
 
     /// Many threads use and delete the same few folders. Nobody may lose a file

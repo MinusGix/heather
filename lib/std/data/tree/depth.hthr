@@ -5,14 +5,14 @@ export import self::tree_map;
 import std::finite::product;
 import std::tactic::ground;
 
-theorem pow_succ(a, n: ℕ): a ^ Succ(n) = a * a ^ n { trans(_, _, _, mul_comm(a ^ n, a), sym(_, _, times_eq_mul(a, a ^ n))) }
+theorem pow_succ(a, n: ℕ): a ^ Succ(n) = a * a ^ n { mul_comm(a ^ n, a) }
 
-namespace Tree<K: Type, V: Type> {
+namespace Tree<K: Type, V: Type, M: Summary<K, V>> {
     // The nodes on the longest way down.
-    fn depth(t: Tree<K, V>) → ℕ {
+    fn depth(t: Tree<K, V, M>) → ℕ {
         match t {
             leaf => 0,
-            node(_, _, _, _, _) with (left, right) => Succ(max(left, right))
+            node(_, _, _, _, _, _) with (left, right) => Succ(max(left, right))
         }
     }
 
@@ -30,18 +30,18 @@ namespace Tree<K: Type, V: Type> {
         three_quarters(h, near)
     }
 
-    theorem depth_bound(t: Tree<K, V>): Balanced(t) → 4 ^ t.depth() <= 3 ^ t.depth() * t.weight() {
+    theorem depth_bound(t: Tree<K, V, M>): Balanced(t) → 4 ^ t.depth() <= 3 ^ t.depth() * t.weight() {
         match t {
             leaf => λ _ => by ground(pow, weight, size),
-            node(n, l, k, v, r) with (left, right) => λ h => {
-                let ⟨total, near, hl, hr⟩ := h;
-                have whole: (node(n, l, k, v, r)).weight() = l.weight() + r.weight() := by ground(weight, size, total);
+            node(n, s, l, k, v, r) with (left, right) => λ h => {
+                let ⟨⟨total, _⟩, near, hl, hr⟩ := h;
+                have whole: (node(n, s, l, k, v, r)).weight() = l.weight() + r.weight() := by ground(weight, size, total);
                 if deeper: l.depth() <= r.depth() {
-                    have level: (node(n, l, k, v, r)).depth() = Succ(r.depth()) := by ground(depth, max, deeper);
+                    have level: (node(n, s, l, k, v, r)).depth() = Succ(r.depth()) := by ground(depth, max, deeper);
                     rw(level, whole, add_comm(l.weight(), r.weight()));
                     one_deeper(right(hr), near.right)
                 } else {
-                    have level: (node(n, l, k, v, r)).depth() = Succ(l.depth()) := by ground(depth, max, deeper);
+                    have level: (node(n, s, l, k, v, r)).depth() = Succ(l.depth()) := by ground(depth, max, deeper);
                     rw(level, whole);
                     one_deeper(left(hl), near.left)
                 }
@@ -50,6 +50,6 @@ namespace Tree<K: Type, V: Type> {
     }
 }
 
-theorem TreeMap::depth_bound<K: Compare, V>(m: TreeMap<K, V>): 4 ^ m.tree.depth() <= 3 ^ m.tree.depth() * (m.size() + 1) {
+theorem SummaryMap::depth_bound<K: Compare, V, M: Summary<K, V>>(m: SummaryMap<K, V, M>): 4 ^ m.tree.depth() <= 3 ^ m.tree.depth() * (m.size() + 1) {
     Squash::recover_with(squash_map(m.balanced, λ b => Tree::depth_bound(m.tree, b)), nat_le_dec(_, _))
 }

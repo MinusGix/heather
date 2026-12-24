@@ -33,7 +33,7 @@ fn copy_to<R: Fetch, F: Attempts, D: Drafts<F>>(from: R, disk: &mut D, name: Tex
 theorem copied: {
     let mut disk := Disk { files: [(b"notes", b"old")] };
     let trouble := copy_to(b"new text", &mut disk, b"notes");
-    trouble = None ∧ Disk::held(disk, b"notes") = [b"new text", b"old"]
+    trouble = None ∧ disk.held(b"notes") = [b"new text", b"old"]
 } { ⟨Refl(), Refl()⟩ }
 
 // If nothing is said to be wrong, all of the text is in the draft.
@@ -42,7 +42,7 @@ theorem fill_whole<R: Fetches, F: Attempts>(draft: F, from: R, empty: F.text(dra
     (_, Some(_)) => Unit,
 } {
     let input := Input::new(from);
-    let out := (copy(input, writer(draft))).snd;
+    let (_, out) := copy(input, writer(draft));
     have all: out.close.text = F.text(draft) ++ contents(input) := writer_text(copy_adds(input, writer(draft)));
     rw(empty) in all;
     have came := Input::reads(from);
@@ -95,7 +95,7 @@ theorem copy_on_linux<R: Gives, F: Takes, D: Renames<F>>(from: R, disk: D, name:
 fn copied_with(answers: List<Answer<Nat>>) → Pair<Option<Error>, List<Text>> {
     let mut folder := Folder { raw: Drawer { disk: Disk { files: [(b"notes", b"old")] }, answers: answers } };
     let trouble := copy_to(b"new text", &mut folder, b"notes");
-    (trouble, Disk::held(folder.raw.disk, b"notes"))
+    (trouble, folder.raw.disk.held(b"notes"))
 }
 
 theorem in_parts: copied_with([Answer::did(3), Answer::interrupted, Answer::did(1)]) = (None, [b"new text", b"old"]) { Refl() }

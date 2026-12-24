@@ -62,6 +62,7 @@ impl Module {
             for x in [&mut found.term, &mut found.ty, &mut found.equation.0, &mut found.equation.1] { *x = a.zonk(*x)? }
             let name = format!("{name}::{short}");
             for name in [name.clone(), format!("{name}_eq")] {
+                if self.written.borrow().is_some() { break }
                 self.fresh(&name).map_err(|mut e| {
                     e.message = format!("the loop here is declared as `{name}`, but this module already declares that name");
                     e.at(ast[stmt].span)
@@ -83,7 +84,7 @@ impl Module {
     }
 
     /// The declarations of the loops. From here on each loop is its name.
-    pub(super) fn export_loops(&mut self, loops: &[Named], sealed: bool, a: &mut Arena, memo: &mut Vec<Option<k1_arena::ExprId>>,
+    pub(super) fn export_loops(&mut self, loops: &[Named], a: &mut Arena, memo: &mut Vec<Option<k1_arena::ExprId>>,
         params: u16) -> Result<Vec<Decl>>
     {
         let mut out = vec![];
@@ -95,8 +96,7 @@ impl Module {
             let id = first + out.len() as u32;
             memo[found.term.index()] = Some(self.db.get_mut().constant(id, &levels).map_err(|_| "arena overflow")?);
             let (proof, eq) = (a.export(self, found.equation.0, memo, 0)?, a.export(self, found.equation.1, memo, 0)?);
-            // The proof runs the loop, which isn't possible once it is sealed.
-            out.extend(if sealed { [Decl::Theorem(ty, term), Decl::Axiom(eq)] } else { [Decl::Def(ty, term), Decl::Theorem(eq, proof)] });
+            out.extend([Decl::Def(ty, term), Decl::Theorem(eq, proof)]);
         }
         Ok(out)
     }
@@ -108,6 +108,7 @@ impl Module {
         for (id, Named { name, modes: [modes, eq], .. }) in (first..).step_by(2).zip(loops) {
             self.register(&format!("{name}_eq"), id + 1, eq);
             self.register(&name, id, modes);
+            self.loops.extend([id, id + 1]);
         }
     }
 }
@@ -212,7 +213,7 @@ impl Elab<'_, '_> {
                 let sizes = (self.ctx.len(), self.lets.len(), self.facts.len());
                 match self.decrease(goal, d) {
                     Ok(proof) => { (less, p.chosen, first) = (proof, i, None); break }
-                    Err(e) if e.message == hooks::SYNC || e.message == omega::MISSING_ARITHMETIC => return Err(e),
+                    Err(e) if e.wants_more() => return Err(e),
                     Err(e) => {
                         self.ctx.truncate(sizes.0);
                         self.lets.truncate(sizes.1);

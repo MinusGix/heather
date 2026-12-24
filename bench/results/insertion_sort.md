@@ -1,25 +1,19 @@
 # insertion_sort: a short loop inside a loop, on one buffer
 
-2026-12-24 04:50 UTC, commit 23cbfd8b1  
+2026-12-24 09:24 UTC, commit 1297548e1  
 Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
-A store right after the inner loop can't be read.
+The inner loop has 12 instructions, and gcc's 8. Two of the four are a test of `j <= i`, which is always true and only there for the proof. The others are a copy and a jump back. **This was written for older machine code.**
 
 Cycles for one word: the best round, and the worst in brackets.
 
-| size | gcc -O2 | gcc -O3 -march=native | rustc -O |
-|--:|--:|--:|--:|
-| 64 | 43.38 (45.37) | 43.32 (44.25) | 49.94 (50.80) |
-| 1,024 | 264.69 (329.92) | 265.74 (266.85) | 372.00 (416.25) |
-| instructions | 136.55 | 136.55 | 107.39 |
-| bytes of code | 81 | 81 | 84 |
-
-The compiler refuses `insertion_sort`:
-
-```
-`read` can't make code for `Loop::run(Loop::mk(|x: …| …, |x: …| …), (v5.snd, v5.fst)).fst.items`: this is not there at run time (in `Buffer::set`, used by `Pass::when_bit`, used by `Loop::repeat`, used by `Loop::count_by`, used by `loop`, used by `insertion_sort`)
-```
+| size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
+|--:|--:|--:|--:|--:|
+| 64 | 48.56 (48.98) | 43.31 (44.74) | 43.36 (45.48) | 51.81 (52.18) |
+| 1,024 | 272.88 (276.25) | 266.18 (266.64) | 266.18 (266.62) | 372.13 (373.85) |
+| instructions | 139.45 | 136.55 | 136.55 | 107.39 |
+| bytes of code | 145 | 81 | 81 | 84 |
 
 ## Heather
 
@@ -69,37 +63,56 @@ void insertion_sort(uint32_t *xs, size_t n) {
 In front of each instruction is how often it runs for one word. A dot stands for a few times in all, and nothing for never.
 
 ```
-gcc -O2
-    0.02  test rsi,rsi
-    0.02  je L4
-    0.02  mov ecx,DWORD PTR [rdi]
-    0.02  mov r9,rdi
-    0.02  xor r10d,r10d
-    0.02  nop DWORD PTR [rax]
-L1:
-    0.06  mov r8,rdi
-L2:
-    1.00  add r10,0x1
-    1.00  mov DWORD PTR [r8],ecx
-    1.00  add r9,0x4
-    1.00  cmp rsi,r10
-    1.00  je L4
-    0.98  mov ecx,DWORD PTR [r9]
-    0.98  mov rax,r9
-    0.98  nop DWORD PTR [rax+0x0]
-L3:
-   16.52  mov edx,DWORD PTR [rax-0x4]
-   16.52  mov r8,rax
-   16.52  cmp ecx,edx
-   16.52  jae L2
-   15.58  mov DWORD PTR [rax],edx
-   15.58  sub rax,0x4
-   15.58  cmp rax,rdi
-   15.58  jne L3
-    0.05  jmp L1
-          nop WORD PTR [rax+rax*1+0x0]
-L4:
+Heather                                      gcc -O2
+L1:                                              0.02  test rsi,rsi
+    0.02  mov eax,0x0                            0.02  je L4
+    0.02  cmp rax,rdx                            0.02  mov ecx,DWORD PTR [rdi]
+    0.02  jae L8                                 0.02  mov r9,rdi
+L2:                                              0.02  xor r10d,r10d
+    1.00  mov ecx,DWORD PTR [rdi+rax*4]          0.02  nop DWORD PTR [rax]
+    1.00  mov r8,rax                         L1:
+    1.00  cmp rax,0x0                            0.06  mov r8,rdi
+    1.00  je L4                              L2:
+L3:                                              1.00  add r10,0x1
+   16.52  lea r9,[rax-0x1]                       1.00  mov DWORD PTR [r8],ecx
+   16.52  mov r10d,DWORD PTR [rdi+r9*4]          1.00  add r9,0x4
+   16.52  cmp ecx,r10d                           1.00  cmp rsi,r10
+   16.52  jae L5                                 1.00  je L4
+   15.58  mov DWORD PTR [rdi+rax*4],r10d         0.98  mov ecx,DWORD PTR [r9]
+   15.58  mov rax,r9                             0.98  mov rax,r9
+   15.58  cmp rax,0x0                            0.98  nop DWORD PTR [rax+0x0]
+   15.58  jne L3                             L3:
+L4:                                             16.52  mov edx,DWORD PTR [rax-0x4]
+    0.06  mov DWORD PTR [rdi+rax*4],ecx         16.52  mov r8,rax
+    0.06  lea rax,[r8+0x1]                      16.52  cmp ecx,edx
+    0.06  jmp L7                                16.52  jae L2
+L5:                                             15.58  mov DWORD PTR [rax],edx
+    0.94  cmp rax,rdx                           15.58  sub rax,0x4
+    0.94  jae L6                                15.58  cmp rax,rdi
+    0.94  mov DWORD PTR [rdi+rax*4],ecx         15.58  jne L3
+    0.94  lea rax,[r8+0x1]                       0.05  jmp L1
+    0.94  jmp L7                                       nop WORD PTR [rax+rax*1+0x0]
+L6:                                          L4:
+          lea rax,[r8+0x1]                       0.02  ret
+L7:                                                    cs nop WORD PTR [rax+rax*1+0x0]
+    1.00  cmp rax,rdx                                  nop DWORD PTR [rax+rax*1+0x0]
+    1.00  jb L2
+L8:
+    0.02  mov rax,rdi
+    0.02  mov rdx,rsi
     0.02  ret
+L9:
+    0.02  mov eax,0x0
+    0.02  cmp rdx,rsi
+    0.02  setbe al
+    0.02  ret
+a call starts here:
+    0.02  call L9
+    0.02  cmp eax,0x0
+    0.02  jne L1
+          ud2
           cs nop WORD PTR [rax+rax*1+0x0]
           nop DWORD PTR [rax+rax*1+0x0]
 ```
+
+`code` in bench/programs.toml is `3a5d65b44b6c3c5c` for this machine code.

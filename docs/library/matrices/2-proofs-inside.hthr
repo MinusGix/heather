@@ -1,0 +1,108 @@
+// Trial 2: an entry asks for the proofs that its place is inside. It works, and needs a second
+// copy of every theorem about sums. `beside_assoc` of trial 1 fails here, see the design.
+import std::algebra::ring::sums;
+import std::num::operators;
+import std::data::list::list;
+import std::num::int;
+import std::num::int::ring;
+import std::num;
+import std::core;
+
+struct Matrix<m: ℕ, n: ℕ, K> {
+    entry: (i, j: ℕ) → i < m → j < n → K
+}
+
+namespace Semiring<K: Semiring> {
+    // `∑ k < n, f(k)` where `f` may use that `k < n`.
+    fn sum_below(n: ℕ, f: (k: ℕ) → k < n → K) → K {
+        match n {
+            0 => 0,
+            m + 1 with (ih) => ih(λ k h => f(k, by omega)) + f(m, by omega),
+        }
+    }
+
+    theorem below_congr(n: ℕ, f, g: (k: ℕ) → k < n → K, h: ∀ k: ℕ, ∀ x: k < n, f(k, x) ≈ g(k, x)): K.sum_below(n, f) ≈ K.sum_below(n, g) {
+        match n {
+            0 => K.refl(0),
+            m + 1 with (ih) => K.add_congr(ih(_, _, λ k x => h(k, _)), h(m, _)),
+        }
+    }
+
+    theorem below_zero(n: ℕ): K.sum_below(n, λ _ _ => 0) ≈ 0 {
+        match n {
+            0 => K.refl(0),
+            m + 1 with (ih) => K.trans(K.add_congr(ih, K.refl(0)), K.zero_add(0)),
+        }
+    }
+
+    theorem below_add(n: ℕ, f, g: (k: ℕ) → k < n → K): K.sum_below(n, λ k x => f(k, x) + g(k, x)) ≈ K.sum_below(n, f) + K.sum_below(n, g) {
+        match n {
+            0 => K.symm(K.zero_add(0)),
+            m + 1 with (ih) => K.trans(K.add_congr(ih(_, _), K.refl(_)), K.add_add_comm(_, _, _, _)),
+        }
+    }
+
+    theorem below_swap(m, n: ℕ, f: (i, j: ℕ) → i < m → j < n → K):
+        K.sum_below(m, λ i x => K.sum_below(n, λ j y => f(i, j, x, y))) ≈ K.sum_below(n, λ j y => K.sum_below(m, λ i x => f(i, j, x, y)))
+    {
+        match m {
+            0 => K.symm(K.below_zero(n)),
+            k + 1 with (ih) => K.trans(K.add_congr(ih(λ i j x y => f(i, j, _, y)), K.refl(_)), K.symm(K.below_add(n, _, _))),
+        }
+    }
+
+    theorem mul_below(c: K, n: ℕ, f: (k: ℕ) → k < n → K): c * K.sum_below(n, f) ≈ K.sum_below(n, λ k x => c * f(k, x)) {
+        match n {
+            0 => K.mul_zero(c),
+            m + 1 with (ih) => K.trans(K.mul_add(c, _, _), K.add_congr(ih(_), K.refl(_))),
+        }
+    }
+
+    theorem below_mul(n: ℕ, f: (k: ℕ) → k < n → K, c: K): K.sum_below(n, f) * c ≈ K.sum_below(n, λ k x => f(k, x) * c) {
+        match n {
+            0 => K.zero_mul(c),
+            m + 1 with (ih) => K.trans(K.add_mul(_, _, c), K.add_congr(ih(_), K.refl(_))),
+        }
+    }
+}
+
+namespace Matrix<m: ℕ, n: ℕ, K: Setoid> {
+    inst fn setoid → Setoid<Matrix<m, n, K>> {
+        Setoid {
+            same: λ A B => ∀ i, j: ℕ, ∀ x: i < m, ∀ y: j < n, A.entry(i, j, x, y) ≈ B.entry(i, j, x, y),
+            refl: λ A i j _ _ => K.refl(_),
+            symm: λ A B h i j x y => K.symm(h(i, j, x, y)),
+            trans: λ A B C h g i j x y => K.trans(h(i, j, x, y), g(i, j, x, y)),
+        }
+    }
+}
+
+fn Matrix::transpose<m: ℕ, n: ℕ, K>(A: Matrix<m, n, K>) → Matrix<n, m, K> { Matrix { entry: λ i j x y => A.entry(j, i, y, x) } }
+
+fn Matrix::mul<m: ℕ, n: ℕ, p: ℕ, K: Semiring>(A: Matrix<m, n, K>, B: Matrix<n, p, K>) → Matrix<m, p, K> {
+    Matrix { entry: λ i j x y => K.sum_below(n, λ k z => A.entry(i, k, x, z) * B.entry(k, j, z, y)) }
+}
+
+theorem Matrix::mul_assoc<m: ℕ, n: ℕ, p: ℕ, q: ℕ, K: Semiring>(A: Matrix<m, n, K>, B: Matrix<n, p, K>, C: Matrix<p, q, K>):
+    A.mul(B).mul(C) ≈ A.mul(B.mul(C))
+{
+    λ i j x y => calc {
+        K.sum_below(p, λ l t => K.sum_below(n, λ k s => A.entry(i, k, x, s) * B.entry(k, l, s, t)) * C.entry(l, j, t, y))
+            ≈ K.sum_below(p, λ l t => K.sum_below(n, λ k s => A.entry(i, k, x, s) * B.entry(k, l, s, t) * C.entry(l, j, t, y))) := K.below_congr(p, _, _, λ l _ => K.below_mul(n, _, _)),
+        ≈ K.sum_below(n, λ k s => K.sum_below(p, λ l t => A.entry(i, k, x, s) * B.entry(k, l, s, t) * C.entry(l, j, t, y))) := K.below_swap(p, n, λ l k t s => A.entry(i, k, x, s) * B.entry(k, l, s, t) * C.entry(l, j, t, y)),
+        ≈ K.sum_below(n, λ k s => K.sum_below(p, λ l t => A.entry(i, k, x, s) * (B.entry(k, l, s, t) * C.entry(l, j, t, y)))) := K.below_congr(n, _, _, λ k _ => K.below_congr(p, _, _, λ l _ => K.mul_assoc(_, _, _))),
+        ≈ K.sum_below(n, λ k s => A.entry(i, k, x, s) * K.sum_below(p, λ l t => B.entry(k, l, s, t) * C.entry(l, j, t, y))) := K.below_congr(n, _, _, λ k _ => K.symm(K.mul_below(_, p, _))),
+    }
+}
+
+theorem Matrix::transpose_mul<m: ℕ, n: ℕ, p: ℕ, K: CommRing>(A: Matrix<m, n, K>, B: Matrix<n, p, K>):
+    A.mul(B).transpose ≈ B.transpose.mul(A.transpose)
+{
+    λ i j _ _ => K.below_congr(n, _, _, λ k _ => K.mul_comm(_, _))
+}
+
+fn turned<m: ℕ, K>(A: Matrix<m + 1, 2, K>) → Matrix<1 + m, 2, K> { Matrix { entry: λ i j x y => A.entry(i, j, by omega, y) } }
+
+fn Matrix::beside<m: ℕ, n: ℕ, p: ℕ, K>(A: Matrix<m, n, K>, B: Matrix<m, p, K>) → Matrix<m, n + p, K> {
+    Matrix { entry: λ i j x y => if h: j < n { A.entry(i, j, x, h) } else { B.entry(i, j - n, x, by omega) } }
+}

@@ -8,13 +8,6 @@ use super::*;
 use heather_elab_v2_arena::{Imports, registry::LAWS};
 use std::sync::Arc;
 
-struct Source<'a> {
-    ast: s::Ast<'a>,
-    roots: Vec<s::DeclId>,
-    /// The modules that it can use something of.
-    known: HashSet<&'a str>,
-}
-
 #[derive(Clone, Copy)]
 struct Row {
     part: usize,
@@ -96,6 +89,10 @@ impl Imports for Catalog {
         }
     }
 
+    fn classes_with(&self, member: &str, found: &mut dyn FnMut(u32)) {
+        for class in self.instances.keys() { self.named(&format!("{class}::{member}"), found) }
+    }
+
     fn facts(&self, loaded: &dyn Fn(u32) -> bool, found: &mut dyn FnMut(u32)) {
         self.facts.iter().filter(|fact| applies(fact, loaded)).for_each(|(_, id)| found(*id))
     }
@@ -118,7 +115,6 @@ pub(super) struct Index<'a> {
     catalog: Arc<Catalog>,
     /// Instances, with their class and the types that they are for.
     instances: Vec<Mentions>,
-    scope: Option<&'a Symbols>,
 }
 
 /// What has to be there before the first declaration of a text, besides the
@@ -147,7 +143,9 @@ impl Needs {
         let mut tables = vec![];
         let mut add = |name: &str| { names.insert(name.to_owned()); };
         let uses = |name| ast.symbols.contains(&name) || implied.contains(name);
-        if uses("read") { Module::read_names().for_each(|name| add(&name)); }
+        let (rules, reads) = (uses("rule") || uses("rules"), uses("read") || uses("rule") || uses("rules"));
+        if reads { Module::read_names().for_each(|name| add(&name)); }
+        if rules { Module::rule_names().for_each(|name| add(&name)); }
         if uses("ground") { Module::ground_names().for_each(&mut add); }
         if ast.exprs.iter().any(|e| matches!(e.kind, s::Expr::Nat(..))) { add("Operator::Literal"); }
         if ast.exprs.iter().any(|e| matches!(&e.kind, s::Expr::Tuple(xs) if xs.len() == 2)) { add("Pair::mk"); }
@@ -163,7 +161,7 @@ impl Needs {
         let operators = tokens.iter().copied().filter(known).map(str::to_owned).collect();
         let declared = tokens.iter().flat_map(|token| Module::declared_rows(token)).filter(known).collect();
         // `read` takes whatever is registered for native code, and no `spec fn`.
-        if uses("read") { tables.extend(["native", "spec"]); }
+        if reads { tables.extend(["native", "rule", "spec"]); }
         if signs { tables.push("positivity"); }
         if uses(":rw") || uses(":rw_in") {
             tables.push("rw");
@@ -199,8 +197,6 @@ fn written<'a>(source: &'a str, ast: &s::Ast<'_>, span: s::Span) -> BTreeSet<&'a
 /// The imports of one module so far.
 struct Loaded<'i, 'a> {
     index: &'i Index<'a>,
-    /// The parts whose text is elaborated again.
-    sources: HashMap<usize, Source<'a>>,
     slots: Vec<bool>,
     /// Live producers audit the proofs that they use, too.
     live: bool,
@@ -250,7 +246,7 @@ impl<'a> Index<'a> {
         let mut tactics = HashMap::<_, Vec<_>>::default();
         let mut rules = HashMap::<_, Vec<_>>::default();
         for row in view.table("tactic").iter().chain(view.table("GrindRule"))
-            .chain(view.table("grind").iter().filter(|r| r.grind_rule().is_some())).chain(view.table("native")).chain(view.table("spec")).chain(view.table("omega"))
+            .chain(view.table("grind").iter().filter(|r| r.grind_rule().is_some())).chain(view.table("native")).chain(view.table("rule")).chain(view.table("spec")).chain(view.table("omega"))
             .chain(LAWS.iter().flat_map(|t| view.table(t))) {
             let target = if let Some((_, name)) = row.tactic() {
                 tactics.entry(name.rsplit("::").next().unwrap()).or_default().push(row);
@@ -260,7 +256,7 @@ impl<'a> Index<'a> {
                 rule.lemma
             } else if let Some((name, _)) = row.law() {
                 name
-            } else if matches!(&*row.table, "native" | "spec") {
+            } else if matches!(&*row.table, "native" | "rule" | "spec") {
                 row.head.as_str()
             } else if let Some((_, name)) = row.fact() {
                 name
@@ -276,7 +272,7 @@ impl<'a> Index<'a> {
             let types = heads.iter().filter(|head| *head != "_").map(|head| catalog.meanings(head)).filter(|slots| !slots.is_empty());
             (std::iter::once(catalog.meanings(class)).chain(types).collect(), *id)
         })).collect();
-        Ok(Self { deps, slots, rows, instances, catalog, scope, helpers, tactics, rules, view })
+        Ok(Self { deps, slots, rows, instances, catalog, helpers, tactics, rules, view })
     }
 
     fn global(&self, owner: &Segment, id: u32) -> k::Result<u32> {
@@ -290,16 +286,6 @@ impl<'a> Index<'a> {
     }
 
     fn class_of(&self, row: &DesignationRow) -> Result<usize> { class_of(self.deps, self.slots, row, &self.named(&row.class_sym)) }
-
-    /// The operators that are linked for a root of an import, and that it has
-    /// among its tokens, with their classes.
-    fn links(&self, dep: &Import<'a>, ast: &s::Ast<'_>, root: usize) -> Result<Vec<(&'a DesignationRow, usize)>> {
-        let mut rows = links_before(dep, ast, root).peekable();
-        if rows.peek().is_none() { return Ok(vec![]) }
-        let tokens = written(dep.unit.source, ast, ast[leaf(ast, ast.roots[root]).1].span);
-        rows.filter(|row| Module::linked_operator(row).is_some_and(|(op, _)| tokens.contains(op)))
-            .map(|row| Ok((row, self.class_of(row)?))).collect()
-    }
 
     pub(super) fn compile(&self, crew: &Crew, name: &str, unit: &Unit<'_>) -> Result<(Compiled, Module)> {
         let ast = unit.ast();
@@ -318,6 +304,7 @@ impl<'a> Index<'a> {
         let mut first = passes.pop().unwrap();
         let agreed = others.iter().all(|o| o.value.prints.iter().zip(&first.value.prints[o.value.first..]).all(|(a, b)| a == b));
         if !agreed {
+            let _again = trace::phase_of("check again on one core", name);
             first = self.within(name, unit, None, |first, m, load| pass::<()>(unit, first, m, load, None))?;
             first.restarts += 1;
         }
@@ -331,7 +318,7 @@ impl<'a> Index<'a> {
             touched.extend(other.touched);
             first.restarts = first.restarts.max(other.restarts);
         }
-        Ok((assemble(unit, first.value, Some(touched.into_iter().collect()), first.restarts)?, first.module))
+        Ok((assemble(unit, first.value, &first.module, touched.into_iter().collect(), first.restarts)?, first.module))
     }
 
     /// Run something in a module that has just the imports it asks for. It
@@ -384,7 +371,10 @@ impl<'a> Index<'a> {
         let mut wanted: Vec<_> = wanted.into_iter().collect();
         let mut restarts = 0;
         loop {
-            let mut loaded = Loaded { index: self, sources: HashMap::default(), slots: vec![false; self.slots.len()], live, grind: needs.grind, facts, restart: None };
+            // The profile should tell when a module takes twice the time.
+            // `scripts/test` looks for this name there.
+            let _again = (restarts != 0).then(|| trace::phase_of("start over", name));
+            let mut loaded = Loaded { index: self, slots: vec![false; self.slots.len()], live, grind: needs.grind, facts, restart: None };
             let (first, mut m) = if let Some(Fork { module, slots, next }) = fork.take() {
                 loaded.slots = slots;
                 (next, module)
@@ -416,7 +406,7 @@ impl<'a> Index<'a> {
     }
 
     /// Import the declaration that starts at a slot.
-    fn import(&self, m: &mut Module, i: usize, live: bool, sources: &mut HashMap<usize, Source<'a>>) -> Result<()> {
+    fn import(&self, m: &mut Module, i: usize, live: bool) -> Result<()> {
         let r = self.rows[i];
         let dep = &self.deps[r.part];
         let seg = dep.segment;
@@ -427,67 +417,28 @@ impl<'a> Index<'a> {
             return Ok(())
         }
         let mut global = |id| self.global(seg, id);
-        match dep.unit.forms.get(&r.root) {
-            Some(Shape::Block(form)) => {
+        match &dep.unit.forms[&r.root] {
+            Shape::Block(form) => {
                 let block = seg.blocks.get(&r.local).ok_or_else(|| invalid("missing block"))?;
-                m.import_block(slot, form, block, &mut global).map_err(invalid)
+                m.import_block(slot, form, block, |i| seg.learned.get(&(r.local + i)), &mut global).map_err(invalid)
             }
-            Some(Shape::Terms(form, measured)) => (r.local..r.local + r.width).enumerate().try_for_each(|(j, local)| {
+            Shape::Terms(form, measured) => (r.local..r.local + r.width).enumerate().try_for_each(|(j, local)| {
                 let sig = &seg.declarations()[local];
+                let learned = seg.learned.get(&local);
                 let left = r.width - j;
                 // After a function with a measure come `f#agrees` and `f_eq`.
-                let main = if *measured { left == 3 } else { left == 1 };
+                let main = left == if *measured { 3 } else { 1 };
                 let slot = slot + j as u32;
-                let form = Form {
-                    params: if main || left == 1 { form.params.clone() } else { vec![] },
-                    generic: if main || left == 1 { form.generic } else { 0 },
-                    lends: form.lends.clone().filter(|_| main),
-                    instance: form.instance,
-                    private: form.private,
-                    tactics: if main || left == 1 { form.tactics.clone() } else { vec![] },
-                    notation: form.notation.clone().filter(|_| main),
+                let form = if main { form.clone() } else if left == 1 {
+                    Form { lends: None, notation: None, ..form.clone() }
+                } else {
+                    // Only a loop has parameters there.
+                    Form { private: form.private, params: learned.map_or_else(Vec::new, |l| l.params.clone()), ..Form::default() }
                 };
                 let anonymous = sig.name.starts_with('$').then(|| format!("$instance{slot}"));
                 let bytes = if sig.opens(live) { seg.body_bytes(local)? } else { seg.signature_bytes(local) };
-                m.import_term(slot, anonymous.as_ref().unwrap_or(&sig.name), &form, |db| db.decode_local(bytes, &mut global)).map_err(invalid)
+                m.import_term(slot, anonymous.as_ref().unwrap_or(&sig.name), &form, learned, bytes, &mut global).map_err(invalid)
             }),
-            None => {
-                // Elaborate the source again, which has the default arguments.
-                // Parse it once for each part.
-                let source = sources.entry(r.part).or_insert_with(|| {
-                    let mut ast = dep.unit.ast();
-                    let roots = std::mem::take(&mut ast.roots);
-                    Source { ast, roots, known: seg.dependencies.iter().chain([&seg.name]).map(String::as_str).collect() }
-                });
-                // It means what it meant in its own module.
-                source.ast.roots.clone_from(&source.roots);
-                let links = self.links(dep, &source.ast, r.root)?;
-                let known = &source.known;
-                m.scope_operators(|id| known.contains(&*self.slots[id as usize].module));
-                let links = m.import_links(links.into_iter().map(|(row, class)| (row, class as u32))).map_err(invalid)?;
-                source.ast.roots.clear();
-                source.ast.roots.push(source.roots[r.root]);
-                // Specializing a signature changes the syntax, so do that to
-                // another copy.
-                let mut own;
-                let ast = if r.width == 1 && sig.proof.is_some() && !live {
-                    own = dep.unit.ast();
-                    own.roots.clone_from(&source.ast.roots);
-                    import_signature(&mut own, 0, dep.phase, sig);
-                    &mut own
-                } else { &mut source.ast };
-                let scope = |id: u32| {
-                    if self.scope.is_none() { return Access::Open }
-                    let s = &self.slots[id as usize];
-                    let open = s.module == seg.name || seg.scope.as_ref().map_or_else(|| seg.dependencies.contains(&s.module), |scope| scope.contains(s));
-                    let owner = &self.deps[self.rows[id as usize].part];
-                    access(open, owner.segment.private.contains(&s.name))
-                };
-                m.import_source(slot, &seg.name, scope, ast, |_| {}).map_err(|e| inside(&seg.name, rejected(e)))?;
-                m.scope_operators(|_| true);
-                m.restore_links(links);
-                Ok(())
-            }
         }
     }
 }
@@ -516,20 +467,6 @@ impl Loaded<'_, '_> {
             };
             let r = index.rows[i];
             if index.slots[i].name.starts_with('#') { pending.extend(&index.helpers); continue }
-            let dep = &index.deps[r.part];
-            if i == r.first && !dep.unit.forms.contains_key(&r.root) {
-                // This is elaborated again, so its operators need their meaning,
-                // and its loops and measures the theorems about them.
-                let source = dep.unit.ast();
-                let span = source[leaf(&source, source.roots[r.root]).1].span;
-                let (view, tokens) = (&dep.segment.registry_view, written(dep.unit.source, &source, span));
-                for row in tokens.iter().copied().flat_map(Module::declared_rows).flat_map(|op| view.designations(op)) {
-                    pending.push(index.class_of(row)?);
-                }
-                pending.extend(index.links(dep, &source, r.root)?.into_iter().map(|l| l.1));
-                let forms = ["decreases", "while", "for", "mut"].iter().any(|t| tokens.contains(t));
-                if forms { pending.extend(Module::condition_names(|t| tokens.contains(t)).flat_map(|name| index.named(name))); }
-            }
             if i == r.first { pending.extend(r.first + 1..r.first + r.width); } else { pending.push(r.first); }
             let seg = index.deps[r.part].segment;
             // A block mentions everything that its generated rows do.
@@ -571,7 +508,7 @@ impl Loaded<'_, '_> {
             first += dep.rows.len() as u32;
         }
         m.expect(name, runs, index.slots.len(), index.catalog.clone());
-        for i in all { if i == index.rows[i].first { index.import(m, i, self.live, &mut self.sources)?; } }
+        for i in all { if i == index.rows[i].first { index.import(m, i, self.live)?; } }
         for &(row, class) in links { m.import_designation(row, class as u32).map_err(invalid)?; }
         m.begin();
         m.import_registrations(&RegistryView::merge(&[&registered])).map_err(invalid)
@@ -588,17 +525,12 @@ impl Load for Loaded<'_, '_> {
         if wanted.is_empty() { return Ok(false) }
         let new = self.close(&wanted)?;
         let index = self.index;
-        // Source sees the names that are loaded before it, helpers change what
-        // `+` means, and the order of rules matters.
-        let early = |i: usize| {
-            let r = index.rows[i];
-            index.slots[i].name.starts_with('#') || !index.deps[r.part].unit.forms.contains_key(&r.root)
-        };
-        if published || new.iter().any(|&i| early(i)) || self.rules(&new).next().is_some() {
+        // Helpers change what `+` means, and the order of rules matters.
+        if published || new.iter().any(|&i| index.slots[i].name.starts_with('#')) || self.rules(&new).next().is_some() {
             self.restart = Some(new);
             return Err(invalid("begin again"))
         }
-        for i in new { if i == index.rows[i].first { index.import(m, i, self.live, &mut self.sources)?; } }
+        for i in new { if i == index.rows[i].first { index.import(m, i, self.live)?; } }
         Ok(true)
     }
 }
@@ -661,7 +593,7 @@ impl Statements<'_> {
         if !ast.roots.iter().any(|&root| states(&ast, root)) { return Ok(vec![]) }
         let mut parts = vec![];
         imports(unit, seg, &mut parts);
-        let run = |m: &mut Module, load: &mut dyn Load| {
+        let run = |_, m: &mut Module, load: &mut dyn Load| {
             let mut ast = unit.ast();
             let roots = std::mem::take(&mut ast.roots);
             let mut rows = seg.declarations().iter().peekable();
@@ -675,9 +607,9 @@ impl Statements<'_> {
                     // Proofs take most of the time and don't matter here,
                     // unless the arithmetic of later statements comes from them.
                     let sig = if width == 0 { None } else { rows.nth(width - 1) };
-                    if width == 1 && !installs && let Some(sig) = sig { import_signature(&mut ast, 0, part.phase, sig); }
+                    if width == 1 && !installs && let Some(sig) = sig { state_checked(&mut ast, 0, part.phase, sig); }
                     let stated = width == 1 && states(&ast, roots[i]);
-                    attempt(m, load, |m| elaborate(m, &mut ast, false))?;
+                    attempt(m, load, |m| elaborate(m, &mut ast))?;
                     ast.roots.clear();
                     if !stated { continue }
                     let id = m.len() as u32 - 1;
@@ -687,10 +619,7 @@ impl Statements<'_> {
             }
             Ok(found)
         };
-        // As when compiling, load everything where the short way fails.
-        let scope = seg.scope.as_ref();
-        if !slots.is_empty() && let Ok(found) = Index::new(&deps, &slots, scope, &seg.registry_view)?.within(name, unit, None, |_, m, load| run(m, load)) { return Ok(found.value) }
-        run(&mut with_imports(name, &deps, &slots, None, false, &seg.registry_view, scope)?, &mut Everything)
+        Ok(Index::new(&deps, &slots, seg.scope.as_ref(), &seg.registry_view)?.within(name, unit, None, run)?.value)
     }
 }
 
@@ -698,7 +627,7 @@ impl Client<'_> {
     /// Elaborate an edit against the pinned imports. Returns the number of
     /// imported slots in the checking arena. No segment is published.
     pub fn check(&self, source: &str) -> Result<usize> {
-        Ok(self.compile(source)?.0.touched.map_or(self.index.slots.len(), |t| t.len()))
+        Ok(self.compile(source)?.0.touched.len())
     }
 
     /// The same, and keep what came out.
@@ -714,8 +643,7 @@ impl Client<'_> {
         }
         let crew = Crew::new(1);
         let _busy = crew.at_work();
-        if unit.derives.is_empty() && let Ok(result) = self.index.compile(&crew, &self.name, &unit) { return Ok(result) }
-        compile_full(&self.name, &unit, self.index.deps, self.index.slots, None, self.index.view, self.index.scope)
+        self.index.compile(&crew, &self.name, &unit)
     }
 }
 
@@ -777,7 +705,10 @@ mod tests {
                 theorem any(x: α): x == x {{ Refl() }}
             }}");
         let good = format!("import base;{}", (0..40).map(some).collect::<String>());
-        let bad = format!("{good} theorem wrong: swap(Red) == Red {{ Refl() }}");
+        // Everyone meets the wrong function, and only one each wrong theorem.
+        let wrong = |i: usize| format!("{} theorem wrong{i}: swap(color{i}) == color{i} {{ Refl() }} {}", some(i),
+            if i > 20 { format!("fn wrong_too{i} -> Color {{ 1 }}") } else { String::new() });
+        let bad = format!("import base;{}", (0..40).map(|i| if i % 9 == 5 { wrong(i) } else { some(i) }).collect::<String>());
         // Here nobody waits for the proof, which says the same about `α`. So
         // the walkers can disagree, and then one checks everything again.
         let bounded = |i: usize| format!("{} theorem bounded{i}<α: Plain>(x: α): x == x {{ kept(x) }}", some(i));
@@ -790,6 +721,9 @@ mod tests {
             };
             let (one, mut many) = (Crew::new(1), Crew::new(8));
             many.eager = true;
+            let refused = |crew| find(crew, &bad).err().expect("a wrong theorem").to_string();
+            let first = refused(&one);
+            assert!(first.contains("swap(color5)"), "{first}");
             for source in [&good, &again] {
                 let alone = find(&one, source)?.0;
                 for _ in 0..20 {
@@ -797,10 +731,10 @@ mod tests {
                     assert_eq!((&found.output, &found.layout, &found.delta), (&alone.output, &alone.layout, &alone.delta));
                     assert_eq!((&found.reads, &found.touched), (&alone.reads, &alone.touched));
                     assert!(source != &good || found.restarts == 0, "the walkers found different statements");
-                    assert!(find(&many, &bad).is_err());
+                    let found = refused(&many);
+                    assert_eq!(found, first);
                 }
             }
-            assert!(find(&one, &bad).is_err());
             Ok(())
         }).unwrap();
         fs::remove_dir_all(dir).unwrap();
@@ -826,7 +760,7 @@ mod tests {
             assert_eq!(find(index, same), None);
 
             // `small` says `four = 3` where it is used, which isn't so.
-            let mut mixed = Index::new(index.deps, index.slots, index.scope, index.view)?;
+            let mut mixed = Index::new(index.deps, index.slots, None, index.view)?;
             let ids = &mut Arc::get_mut(&mut mixed.catalog).unwrap().ids;
             let [three, four] = ["three", "four"].map(|name| Symbol::new("base", name));
             let (a, b) = (ids[&three], ids[&four]);
@@ -865,35 +799,6 @@ mod tests {
         assert!(written("fn low → Nat { 1 } fn top → Nat { low }", Some(&old)).1.unwrap_err().contains("an import has changed"));
         assert!(written("fn high → Nat { 0 } fn top → Nat { high }", Some(&old)).1.unwrap_err().contains("an import has changed"));
         assert_eq!(written(first, Some(&old)).1, Ok(true));
-        fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[test]
-    fn compact_output_matches_full_replay() {
-        let dir = std::env::temp_dir().join(format!("k1-compact-{}", std::process::id()));
-        let base = "fn unused -> Nat { 9 }
-            inductive Color { Red, Blue }
-            fn N::id(x: Color) -> Color { x }
-            fn spare -> Nat { 0 }";
-        let src = "import base; fn first -> Color { N::id(Red) }
-            theorem law: first == Red = Refl();
-            register native law;";
-        let build = build(&dir, &[("base", base), ("client", src)]).unwrap();
-        build.with_client("client", |client| {
-            let index = &client.index;
-            let unit = &client.original;
-            let crew = Crew::new(1);
-            let _busy = crew.at_work();
-            let (small, m) = index.compile(&crew, "client", unit)?;
-            let (all, full) = compile_full("client", unit, index.deps, index.slots, None, index.view, index.scope)?;
-            assert_eq!(small.touched.as_ref().unwrap().len() + 2, index.slots.len());
-            assert_eq!((small.restarts, m.len()), (0, full.len()));
-            assert_eq!(small.output, all.output);
-            assert_eq!(small.layout, all.layout);
-            assert_eq!(small.delta, all.delta);
-            assert_eq!(small.reads, all.reads);
-            Ok(())
-        }).unwrap();
         fs::remove_dir_all(dir).unwrap();
     }
 }

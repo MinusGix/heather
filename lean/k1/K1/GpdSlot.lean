@@ -89,17 +89,21 @@ theorem forced_levels (h : LevelSubst D E σ) (r : forced D G T) :
     forced E (G.map (Expr.substLevel σ)) (T.substLevel σ) :=
   r _ ((forced_closed E).levels h)
 
-theorem zeroLevels {F : Signature} (ng : ∀ i, D.arity i = none) :
+theorem zeroLevels [Bare D] {F : Signature} (ng : ∀ i, D.arity i = none) :
     LevelSubst D F (fun _ => .zero) where
   valid _ := ⟨⟨.nil, by simp [Level.zero, Level.constant]⟩,
     by simp [Level.zero, Level.constant]⟩
   inst i := by have e := i.1; rw [ng] at e; contradiction
   typeAt i := by have e := i.1; rw [ng] at e; contradiction
   bodyAt i := by have e := i.1; rw [ng] at e; contradiction
+  bodyNone i := by have e := i.1; rw [ng] at e; contradiction
+  target t := (Bare.target t).elim
+  rule i := by have e := i.1; rw [ng] at e; contradiction
+  struct _ s := (Bare.struct s).elim
 
 /-- A raw context may supply a term at an invalid sort. Substituting zero
 for every parameter makes even that level valid, preserving the demand. -/
-theorem SlotFree.no_sort (s : SlotFree D) (ng : ∀ i, D.arity i = none)
+theorem SlotFree.no_sort [Bare D] (s : SlotFree D) (ng : ∀ i, D.arity i = none)
     {x u} (a : HasType D G x (.Sort u)) : ¬ forced D G (.Sort u) := by
   intro r
   have h := zeroLevels (F := D) ng
@@ -108,7 +112,7 @@ theorem SlotFree.no_sort (s : SlotFree D) (ng : ∀ i, D.arity i = none)
 
 /-- In the absence of globals the six terminal exclusions are equivalent
 to just the lookup exclusion. No normalization or Exposure premise. -/
-theorem no_clash_iff_slotFree (ng : ∀ i, D.arity i = none) :
+theorem no_clash_iff_slotFree [Bare D] (ng : ∀ i, D.arity i = none) :
     ¬ TerminalClash D ↔ SlotFree D := by
   constructor
   · exact fun n {_ _ _} l r => n ⟨_,_,r,.slot l⟩
@@ -123,10 +127,10 @@ theorem no_clash_iff_slotFree (ng : ∀ i, D.arity i = none) :
   | strict a x => exact s.no_nat G (forced_nat_of_inhabited
       (.direct (.seq a x x)) (.direct (.srefl a x)) r)
 
-theorem no_hit_of_slotFree (ng : ∀ i, D.arity i = none) (s : SlotFree D) : ¬ Hit D :=
+theorem no_hit_of_slotFree [Bare D] (ng : ∀ i, D.arity i = none) (s : SlotFree D) : ¬ Hit D :=
   fun h => (no_clash_iff_slotFree ng).mpr s (clash_of_hit ng h)
 
-theorem exclude_both_of_slotFree (ng : ∀ i, D.arity i = none) (s : SlotFree D) :
+theorem exclude_both_of_slotFree [Bare D] (ng : ∀ i, D.arity i = none) (s : SlotFree D) :
     (∀ f, ¬ HasType D [] f kSchema) ∧ (∀ f, ¬ HasType D [] f uipSchema) :=
   exclude_both_of_no_clash ng ((no_clash_iff_slotFree ng).mpr s)
 
@@ -358,14 +362,14 @@ private theorem routePi {A B} : Route D G (.Pi A B) ↔ Route D (A :: G) B :=
 private theorem routeStep (e : Step D S T) : Route D G S ↔ Route D G T :=
   ⟨fun r => r.move ⟨_,_,.step e .stop,.stop⟩, fun r => r.move ⟨_,_,.stop,.step e .stop⟩⟩
 
-theorem route_conv {u} (e : Conv D G (.Sort u) S T) : Route D G S ↔ Route D G T :=
+theorem route_conv [Bare D] {u} (e : Conv D G (.Sort u) S T) : Route D G S ↔ Route D G T :=
   conv_of_residual routeStep routePi
     (fun a b c => ⟨fun r => r.jump (.residual a b c), fun r => r.jump (.reverse a b c)⟩)
     (fun c a => ⟨fun r => r.jump (.binder c a), fun r => r.jump (.restore c a)⟩) e
 
 def RouteHit (D : Signature) := ∃ G T x, Route D G T ∧ Direct D G x T
 
-private theorem stopAt {x} (h : HasType D G x T) (r : Route D G T) : RouteHit D := by
+private theorem stopAt [Bare D] {x} (h : HasType D G x T) (r : Route D G T) : RouteHit D := by
   cases h with
   | direct d => exact ⟨_,_,_,r,d⟩
   | change d c => exact ⟨_,_,_,(route_conv c).mpr r,d⟩
@@ -373,7 +377,7 @@ private theorem stopAt {x} (h : HasType D G x T) (r : Route D G T) : RouteHit D 
 /-- Before using any of the nine omitted rules, its typing premises
 already give an inhabitant at the input. Stop there and undo any final
 conversion on that inhabitant. -/
-theorem Trace.cut (t : Trace D G T) : Route D G T ∨ RouteHit D := by
+theorem Trace.cut [Bare D] (t : Trace D G T) : Route D G T ∨ RouteHit D := by
   induction t with
   | loop => exact .inl (.start ⟨_,_,.stop,.stop⟩)
   | step e _ ih => exact ih.imp_left (routeStep e).mp
@@ -397,10 +401,10 @@ theorem Trace.cut (t : Trace D G T) : Route D G T ∨ RouteHit D := by
   | empty t m _ ih => exact .inr (ih.elim (stopAt (.direct (.elimEmpty t m))) id)
   | sempty t m _ ih => exact .inr (ih.elim (stopAt (.direct (.elimSEmpty t m))) id)
 
-theorem routeHit_of_point_trace (t : Trace D loops.raw (.Var 2)) : RouteHit D :=
+theorem routeHit_of_point_trace [Bare D] (t : Trace D loops.raw (.Var 2)) : RouteHit D :=
   t.cut.elim (stopAt (.direct (.var (i := 1) (A := .Var 0) rfl))) id
 
-theorem slotFree_iff_no_routeHit (ng : ∀ i, D.arity i = none) : SlotFree D ↔ ¬ RouteHit D := by
+theorem slotFree_iff_no_routeHit [Bare D] (ng : ∀ i, D.arity i = none) : SlotFree D ↔ ¬ RouteHit D := by
   constructor
   · rintro s ⟨_,_,_,r,d⟩
     exact (no_clash_iff_slotFree ng).mpr s (forced_terminal ng (.direct d) r.trace.forces)
@@ -460,14 +464,17 @@ theorem point_trace_iff_inhabited :
 
 /-- The remaining exclusion can be tested at one signature with no
 universe parameters. Level substitution preserves the closed Nat demand. -/
-def bare : Signature := ⟨0, fun _ => none, fun _ _ => .Nat, fun _ _ => none⟩
+def bare : Signature :=
+  { universes := 0, arity := fun _ => none, typeAt := fun _ _ => .Nat, bodyAt := fun _ _ => none }
+
+instance : Bare bare := ⟨nofun, nofun⟩
 
 theorem no_point_trace_iff_bare :
-    (∀ {E : Signature}, (∀ i, E.arity i = none) → ¬ Trace E loops.raw (.Var 2)) ↔
+    (∀ {E : Signature} [Bare E], (∀ i, E.arity i = none) → ¬ Trace E loops.raw (.Var 2)) ↔
       ¬ Trace bare [] .Nat := by
   constructor
   · exact fun h t => h (E := bare) (fun _ => rfl) (point_trace_iff_closed_nat.mpr t)
-  intro n E ng t
+  intro n E _ ng t
   exact not_forced_iff.mpr n
     (forced_levels (zeroLevels (F := bare) ng) (point_trace_iff_closed_nat.mp t).forces)
 

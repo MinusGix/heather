@@ -38,12 +38,15 @@ const REFUSED: &[(&str, &[&str])] = &[
     ("theorem low<K: OrderedRing>({ a, b: K }, ha: 0 <= a, hb: 0 <= b): 0 <= a + b { by linarith }
         theorem t<K: OrderedRing>(a, b: K): 0 <= a + b { low(a := a, b := b) }",
         &["`low` needs these, and nothing in scope proves them:\n", "\n  ha: 0 <= a\n  hb: 0 <= b\n"]),
+    ("theorem t(i, m: Nat, h: i < m): i < m ∧ 1 < m { by omega }", &["omega: counterexample to 1 < m [m = 1, i = 0]"]),
     // `rw` has to find what it changes, and a reason for `≈`.
     ("theorem t(a, b, c: Nat, h: a = b, p: b < c): b < c { rw(h); p }", &["rw found no `a` in the goal\n", "\n  b < c\n"]),
     ("theorem t(a, b, c: Nat, h: a = b, p: b < c): b < c { rw(h) in p; p }", &["rw found no `a` in this hypothesis\n", "\n  b < c\n"]),
     ("theorem t(a, b, c: Nat, h: a < b, p: b < c): b < c { rw(h); p }", &["rw takes proofs of `=` and `≈`, and this proves `a < b`"]),
     ("theorem t<K: Order>(f: K → K, a, b, c: K, h: a ≈ b, p: f(b) <= c): f(a) <= c { rw(h); p }",
         &["rw can't change `a` to `b` in `f(a)`: no theorem says that this respects `≈`. One that does can be added with `register rw name;`"]),
+    ("theorem t<A: Setoid, B: Setoid>(f: A → B → A, a, b: A, c: B, h: a ≈ b): f(a, c) ≈ f(b, c) { rw(h); A.refl(_) }",
+        &["rw can't change `a` to `b` in `f(a, c)`: no theorem says that this respects `≈`."]),
     ("register rw Order::le_trans;", &["`Order::le_trans` can't be a rule of `rw`. One says `f(x) ≈ f(y)`, or takes a statement and proves it about other values"]),
     ("register rw Order::le_congruent;", &["unknown register target"]),
     ("theorem t(a, b: Nat, h: a = b, p: b < 3): a < 4 { let q := { rw(h); p }; by omega }", &["`rw` works on a goal, and nothing here says what to prove"]),
@@ -60,6 +63,15 @@ const REFUSED: &[(&str, &[&str])] = &[
     // `xs[i] := v` uses what is in scope, so the goal shows a name and no long proof.
     ("import std::memory::marked;
         theorem t({ n: Nat }, s: Marked<Nat>(n), i: Nat, h: i < n): { s[i] := 3; s.get(i) = Some(3) } { ?g }", &["\ngoal: Marked::get(Marked::set(s, i, 3, h), i) == Some(3)\n"]),
+    // The operation of a class, by the type that has it or by the parameter.
+    ("import std::data::list::list;\nclass Has<A> { get: A → Nat }\nstruct U { n: Nat }\ninstance Has<U> { get := λ _ => 0 }\ninstance Has<List<U>> { get := λ _ => 1 }
+        fn all<A: Has>(a: A) → Nat { A.get(a) }
+        theorem t(u, w: U, us: List<U>): all(u) = all(w) + all(us) { rw(all); ?g }", &["\ngoal: U.get(u) == U.get(w) + List<U>.get(us)\n"]),
+    ("class Has<A> { get: A → Nat }\nclass Knows<A: Has> { known: A → Nat }
+        theorem t<A: Knows>(a: A): A.known(a) = A.get(a) { ?g }", &["\ngoal: A.known(a) == A.get(a)\n"]),
+    ("class One<A> { get: A → Nat }\nclass Two<A> { get: A → Nat }\nstruct U { n: Nat }\ninstance One<U> { get := λ _ => 0 }\ninstance Two<U> { get := λ _ => 1 }
+        fn read(u: U) → Nat { u.get }", &["`get` could be from `One` or from `Two` here, since `U` has an instance of both. In a function for any `A: One`, `A.get` is the one of `One`"]),
+    ("class Has<A> { get: A → Nat }\nstruct U { n: Nat }\nfn read(u: U) → Nat { u.get }", &["unknown field or method `get` on `U`"]),
     // A chain of an order has no sums, so the message doesn't mention them.
     ("theorem t<K: Order>(x, y, z: K, h: x <= y, g: y <= z): x < z { by linarith }",
         &["linarith failed: no chain of these gives x < z\n", "\n  x <= y\n  y <= z\n"]),

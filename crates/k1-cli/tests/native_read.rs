@@ -34,34 +34,66 @@ fn check(test: &str, sources: &[String]) -> Vec<(bool, String)> {
     out
 }
 
-/// Each function `f`, with the expression that the message has to name and why.
-const REFUSED: &[(&str, &str, &str)] = &[
+/// Each function `f`, with the expression that the message has to name, where in
+/// the source that is, and why.
+const REFUSED: &[(&str, &str, &str, &str)] = &[
     // Results that the code would leave out. Without a check these are accepted,
     // and the theorem says nothing.
-    ("fn f(n: Nat) → Nat { n }", "Nat", "no register or buffer holds it"),
-    ("fn f(x: BitVec(24)) → BitVec(24) { x }", "BitVec(24)", "no register or buffer holds it"),
-    ("fn f(n: Nat, x: BitVec(n)) → BitVec(n) { x }", "BitVec(arg1)", "no register or buffer holds it"),
-    ("fn f(x: BitVec(8), xs: List<List<BitVec(8)>>) → Pair<BitVec(8), List<List<BitVec(8)>>> { Pair::mk(x, xs) }", "List<List<BitVec(8)>>", "no register or buffer holds it"),
-    ("fn f(x: BitVec(8), n: Nat) → Option<Pair<Nat, BitVec(8)>> { Some(Pair::mk(n, x)) }", "Nat", "no register or buffer holds it"),
-    ("fn f(x: BitVec(8), g: BitVec(8) → BitVec(8)) → Pair<BitVec(8), BitVec(8) → BitVec(8)> { Pair::mk(x, g) }", "BitVec(8) -> BitVec(8)", "no register or buffer holds it"),
+    ("fn f(n: Nat) → Nat { n }", "Nat", "Nat {", "no register or buffer holds it"),
+    ("fn f(x: BitVec(24)) → BitVec(24) { x }", "BitVec(24)", "BitVec(24) {", "no register or buffer holds it"),
+    ("fn f(n: Nat, x: BitVec(n)) → BitVec(n) { x }", "BitVec(n)", "BitVec(n) {", "no register or buffer holds it"),
+    ("fn f(x: BitVec(8), xs: List<List<BitVec(8)>>) → Pair<BitVec(8), List<List<BitVec(8)>>> { Pair::mk(x, xs) }", "List<List<BitVec(8)>>", "Pair<", "no register or buffer holds it"),
+    ("fn f(x: BitVec(8), n: Nat) → Option<Pair<Nat, BitVec(8)>> { Some(Pair::mk(n, x)) }", "Nat", "Option<", "no register or buffer holds it"),
+    ("fn f(x: BitVec(8), g: BitVec(8) → BitVec(8)) → Pair<BitVec(8), BitVec(8) → BitVec(8)> { Pair::mk(x, g) }", "BitVec(8) -> BitVec(8)", "Pair<", "no register or buffer holds it"),
     // Values that are not there at run time.
-    ("fn f(n: Nat, x: BitVec(8)) → BitVec(8) {\n    match n {\n        Zero => x,\n        Succ(_) => BitVec::add(x, x)\n    }\n}", "arg1", "this is a match on a number, which no word holds"),
-    ("fn f(xs: List<BitVec(8)>, i: Nat, h: i < len(xs)) → BitVec(8) { at(xs, i, h) }", "arg2", "no word holds this number"),
-    ("fn f(xs: List<u8>, i: Nat, h: i < len(xs)) → u8 { xs[i] }", "arg2", "no word holds this number"),
-    ("fn f(n: Nat, x: u8) → u8 {\n    let mut t = 0;\n    for i in n { t := t + x; }\n    t\n}", "arg1", "no word holds this number"),
-    ("fn f(x: Option<BitVec(8)>) → BitVec(8) {\n    match x {\n        None => BitVec::zero(),\n        Some(y) => y\n    }\n}", "arg1", "A choice between constructors can't be passed or stored"),
-    ("fn f(g: BitVec(8) → BitVec(8), x: BitVec(8)) → BitVec(8) { g(x) }", "arg1(arg2)", "the function that is called here isn't known"),
+    ("fn f(n: Nat, x: BitVec(8)) → BitVec(8) {\n    match n {\n        Zero => x,\n        Succ(_) => BitVec::add(x, x)\n    }\n}", "n", "match n {", "this is a match on a number, which no word holds"),
+    ("fn f(xs: List<BitVec(8)>, i: Nat, h: i < len(xs)) → BitVec(8) { at(xs, i, h) }", "i", "at(xs, i, h)", "no word holds this number"),
+    ("fn f(xs: List<u8>, i: Nat, h: i < len(xs)) → u8 { xs[i] }", "i", "xs[i]", "no word holds this number"),
+    ("fn f(xs: List<u8>, i: u64) → Bool { i.toNat() * len(xs) + 1 < 9 }", "i.toNat() * len(xs)", "i.toNat() * len(xs)", "a product of two numbers"),
+    ("fn f(xs: List<u8>, i: u64) → Bool { 5000000000 * i.toNat() + 1 < 2 * len(xs) }", "5000000000 * i.toNat()", "5000000000 * i.toNat()", "less than 2 ^ 32 together"),
+    ("fn f(xs: List<u8>, i: u64) → Bool { 5000000000 * (5000000000 * i.toNat()) < len(xs) }", "5000000000 * i.toNat()", "(5000000000 * i.toNat())", "this factor doesn't fit in 64 bits"),
+    ("fn f(xs: List<u8>, i: u64, n: Nat) → Bool { i.toNat() + n < len(xs) }", "n", "i.toNat() + n < len(xs)", "no word holds this number"),
+    ("fn f(n: Nat, x: u8) → u8 {\n    let mut t = 0;\n    for i in n { t := t + x; }\n    t\n}", "n", "for i in n", "no word holds this number"),
+    ("inductive Tree {\n    leaf,\n    node(left: Tree, item: u8, right: Tree)\n}\n\nfn f(x: Tree) → u8 {\n    match x {\n        leaf => 0,\n        node(_, item, _) => item\n    }\n}", "x", "x {", "values of its type have others of the same type in them"),
+    ("fn f(x: u8, h: x == 0 ∨ x == 1) → u8 {\n    match h {\n        Inl(_) => 5,\n        Inr(_) => 6\n    }\n}", "h", "h {", "a disjunction is a proof"),
+    ("fn f(x: Option<Nat>, y: u8) → u8 {\n    match x {\n        None => y,\n        Some(n) => if n == 0 { 0 } else { y }\n    }\n}", "v4", "if n == 0", "no word holds this number"),
+    ("fn f(g: BitVec(8) → BitVec(8), x: BitVec(8)) → BitVec(8) { g(x) }", "g(x)", "g(x)", "the function that is called here isn't known"),
     // Buffers and words are read whole.
-    ("fn f(xs: List<BitVec(8)>) → BitVec(8) {\n    match xs {\n        Nil => BitVec::zero(),\n        Cons(x, _) with (rest) => BitVec::add(x, rest)\n    }\n}", "arg1", "Use a loop over its places"),
-    ("fn f(x: BitVec(8), xs: List<BitVec(8)>) → List<BitVec(8)> { Cons(x, xs) }", "Cons(arg1, arg2)", "one piece at a time"),
-    ("fn f(x: BitVec(24)) → Bool { BitVec::eq_bit(x, x) }", "24", "a word of this width has no register"),
+    ("fn f(xs: List<BitVec(8)>) → BitVec(8) {\n    match xs {\n        Nil => BitVec::zero(),\n        Cons(x, _) with (rest) => BitVec::add(x, rest)\n    }\n}", "xs", "xs {", "Use a loop over its places"),
+    ("fn f(x: BitVec(8), xs: List<BitVec(8)>) → List<BitVec(8)> { Cons(x, xs) }", "Cons(x, xs)", "Cons(x, xs)", "one piece at a time"),
+    ("fn f(x: BitVec(24)) → Bool { BitVec::eq_bit(x, x) }", "24", "BitVec::eq_bit(x, x)", "a word of this width has no register"),
+];
+
+/// The same where the function has others in it, or loops.
+const REFUSED_WITHIN: &[(&str, &str, &str, &str)] = &[
+    ("fn pick(xs: List<u8>, i: Nat, h: i < len(xs)) → u8 {\n    let y: u8 = 5;\n    y + xs[i]\n}\n\nfn f(xs: List<u8>, h: 7 < len(xs), i: u8) → u8 {\n    let mut t = i;\n    for j in i { t := t + pick(xs, len(xs) / 2, by omega); }\n    t\n}", "match xs { Nil => 0, Cons(_, _) with (ih) => Succ(ih) }", "y + xs[i]", "used by `pick`"),
+    ("struct Range {\n    from: u64,\n    to: u64\n}\n\nfn width(r: Range, n: Nat) → u64 {\n    if r.from < r.to { r.to - r.from } else {\n        let y: u64 = if n == 2 { 1 } else { 2 };\n        r.from * y\n    }\n}\n\nfn f(r: Range, n: Nat, x: u64) → u64 {\n    let once = width(r, n) + x;\n    once * once\n}", "n", "n == 2", "(in `width`, used by `f`)"),
+    ("fn f(xs: List<u8>, n: u64, h: n.toNat() <= len(xs), g: u8 → u8) → u8 {\n    let mut t: u8 = 0;\n    for i in n {\n        let x = xs[i];\n        t := t + x;\n        if x < 10 {\n            t := t + g(x);\n        }\n    }\n    t\n}", "g(xs[v6.fst])", "g(x)", "the function that is called here isn't known"),
 ];
 
 /// Goals that aren't a function to read, and what the message says.
 const GOALS: &[(&str, &str)] = &[
+    ("fn all(n: Nat) → u8 → u8 {\n    match n {\n        Zero => |x| x,\n        Succ(_) with (rest) => |x| rest(x * x + 1)\n    }\n}\n\nfn f(x: u8) → u8 { all(1000000)(x) }\n\nfn f_native → Native(f) { by read }", "more than 4,000 steps in a row"),
     ("theorem t: 0 == 0 { by read }", "`read` proves `Native(f)` for a function `f`"),
     ("fn t → Native(|x: BitVec(8)| x) { by read }", "it has no name. Define the function first"),
     ("fn f(x: BitVec(8)) → BitVec(8) { x }\nfn t → Native(f) { by read(f) }", "`read` takes no arguments"),
+    ("fn IsZero(x: u8) → Sort { x = 0 }\nfn t → Native(IsZero) { by read }", "can't make code for `IsZero`: it takes or gives types, and there are none at run time"),
+    ("fn first(A: Type, x: A, y: u8) → u8 { y }\nfn t → Native(first) { by read }", "write one for the type that you want, and let it call `first`"),
+];
+
+/// A `rule theorem` that can't be a rule for the optimizer, and what the message says.
+const RULES: &[(&str, &str)] = &[
+    // It isn't true.
+    ("rule theorem t(x, y: BitVec(64)): x - y == y - x { by bv_decide }", "bv_decide: the goal can be false"),
+    // It is true, and the compiler can't use it.
+    ("rule theorem t(x: BitVec(64)): x & 255 < 256 { by bv_decide }", "a rule is a theorem that ends in `l == r`"),
+    ("rule theorem t(x, y: BitVec(64)): x - x == y - y { by bv_decide }", "the left side of this rule doesn't mention `y`"),
+    ("rule theorem t(x: BitVec(64)): x == x + 0 { by bv_decide }", "the left side of a rule is an operation on something"),
+    ("rule theorem t(x: BitVec(64)): x + 0 == (if x < 5 { x } else { x }) { by bv_decide }", "a side of this rule has an `if`, a `match` or a loop"),
+    ("rule theorem t(xs: List<u8>): len(xs) == len(xs) { Refl() }", "a variable of a rule is a word or a bit"),
+    ("rule theorem t(x: BitVec(64), k: Nat): x << k == x << k { Refl() }", "A width comes before all of those"),
+    ("rule theorem t(x, y: BitVec(64), h: Native::Constant(x + y)): x + y == y + x { by bv_decide }", "`Constant` takes a variable of the rule"),
+    ("rule theorem t({ n: Nat }, x: BitVec(n), h: n < 8): x + x == x + x { Refl() }", "no widths fulfill the conditions of this rule"),
 ];
 
 /// Names that the compiler's own library has too.
@@ -76,16 +108,47 @@ fn the_names_of_the_compiler_are_free() {
     assert!(ok, "{text}");
 }
 
+/// Some hundred operations in a row can be read. Beyond what a proof may nest,
+/// the message names the function that is at fault and says what the limit is.
+#[test]
+fn long_functions_are_read() {
+    let mix = |n: usize| format!("fn f(x, y: u64) → u64 {{ {} }}", (0..n).map(|k| format!("(x * {k} + y)")).collect::<Vec<_>>().join(" ⊕ "));
+    let lets = |n: usize| format!("fn f(x: u64) → u64 {{\n    let a0 = x;\n{}    a{n}\n}}", (0..n).map(|k| format!("    let a{} = a{k} * {} + x;\n", k + 1, k + 3)).collect::<String>());
+    let read = |f: String| format!("{f}\n\nfn f_native → Native(f) {{ by read }}");
+    let [mixed, bound, deep] = &check("long", &[read(mix(500)), read(lets(500)), read(mix(600))])[..] else { unreachable!() };
+    assert!(mixed.0, "{}", mixed.1);
+    assert!(bound.0, "{}", bound.1);
+    assert!(!deep.0 && deep.1.contains(":6:1: error: the term that `f_native` was elaborated to nests more than 4000 levels deep"), "{}", deep.1);
+}
+
+/// Whether the first message is about the part of the source that starts so.
+fn points_at(source: &str, text: &str, place: &str) -> bool {
+    let mut at = text.split(':').skip(1).map_while(|n| n.parse::<usize>().ok());
+    let (Some(line), Some(column)) = (at.next(), at.next()) else { return false };
+    let line = source.lines().nth(line - 1 - IMPORTS.lines().count()).unwrap_or_default();
+    line.chars().skip(column - 1).collect::<String>().starts_with(place)
+}
+
 #[test]
 fn what_has_no_code_is_refused_with_the_expression_at_fault() {
     // Each problem, with the start of its message and the reason in it.
-    let mut cases: Vec<_> = REFUSED.iter().map(|(f, at, why)| {
-        (format!("{f}\n\nfn f_native → Native(f) {{ by read }}"), format!("`read` can't make code for `{at}`: "), *why)
+    let mut cases: Vec<_> = REFUSED.iter().chain(REFUSED_WITHIN).map(|(f, at, place, why)| {
+        (format!("{f}\n\nfn f_native → Native(f) {{ by read }}"), format!("`read` can't make code for `{at}`: "), *place, *why)
     }).collect();
-    cases.extend(GOALS.iter().map(|(goal, why)| (goal.to_string(), String::new(), *why)));
+    cases.extend(GOALS.iter().map(|(goal, why)| (goal.to_string(), String::new(), "", *why)));
     let sources: Vec<_> = cases.iter().map(|c| c.0.clone()).collect();
     let wrong: Vec<_> = cases.iter().zip(check("refused", &sources))
-        .filter(|((_, start, why), (ok, text))| *ok || !text.contains(start) || !text.contains(why))
-        .map(|((source, start, why), (_, text))| format!("{source}\nexpected `{start}` … `{why}` in\n{text}")).collect();
+        .filter(|((source, start, place, why), (ok, text))| *ok || !text.contains(start) || !text.contains(why) || !points_at(source, text, place))
+        .map(|((source, start, place, why), (_, text))| format!("{source}\nexpected `{start}` … `{why}` at `{place}` in\n{text}")).collect();
     assert!(wrong.is_empty(), "{} of {}:\n\n{}", wrong.len(), cases.len(), wrong.join("\n\n"));
+}
+
+#[test]
+fn what_can_not_be_a_rule_is_refused_where_it_is_stated() {
+    let mut sources: Vec<_> = RULES.iter().map(|(rule, _)| format!("import std::tactic::bv_decide;\nimport native::optimize::rules;\n\n{rule}")).collect();
+    sources.push("import std::tactic::bv_decide;\n\nrule theorem t(x: BitVec(64)): x + 0 == x { by bv_decide }".into());
+    let whys = RULES.iter().map(|r| r.1).chain(["a `rule theorem` needs `import native::optimize::rules;`"]);
+    let wrong: Vec<_> = sources.iter().zip(whys).zip(check("rules", &sources)).filter(|((_, why), (ok, text))| *ok || !text.contains(why))
+        .map(|((source, why), (_, text))| format!("{source}\nexpected `{why}` in\n{text}")).collect();
+    assert!(wrong.is_empty(), "{} of {}:\n\n{}", wrong.len(), sources.len(), wrong.join("\n\n"));
 }

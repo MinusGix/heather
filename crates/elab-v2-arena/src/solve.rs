@@ -264,6 +264,8 @@ struct Slot {
     ty: ExprId,
     solution: Option<ExprId>,
     watch: Option<usize>,
+    /// Whether a class is about it, as in `CommMonoid<u64>(?op)`.
+    asked: bool,
 }
 struct Equation {
     /// The kernel compares these sides anyway, so they only matter while they
@@ -804,6 +806,7 @@ impl Arena {
             ty,
             solution: None,
             watch: None,
+            asked: false,
         });
         let mut x = self.put(Meta(m))?;
         for i in (0..ctx.len()).rev() {
@@ -970,16 +973,27 @@ impl Arena {
     /// A bound on the variables a term mentions, except through metavariables.
     pub fn bound(&self, x: ExprId) -> u32 { self.about[x.index()].loose }
     /// Whether a term mentions no variables, except through metavariables.
-    pub fn is_closed(&self, x: ExprId) -> bool { self.about[x.index()].loose == 0 }
+    pub fn is_closed(&self, x: ExprId) -> bool { self.loose(x) == 0 }
+    /// One more than the largest index of a variable that is free in `x`, or 0.
+    pub fn loose(&self, x: ExprId) -> u32 { self.about[x.index()].loose }
 
     pub fn depends_on(&mut self, x: ExprId, index: u32, d: usize) -> Result<bool> {
+        self.finds(x, index, d, &mut HashSet::default())
+    }
+
+    /// `without` has the terms that don't mention the variable. A term that is
+    /// used in many places is looked through once.
+    fn finds(&mut self, x: ExprId, index: u32, d: usize, without: &mut HashSet<(ExprId, u32)>) -> Result<bool> {
         if self.about[x.index()].loose <= index { return Ok(false) }
+        if let Var(i) = self.get(x) { return Ok(i == index) }
+        if without.contains(&(x, index)) { return Ok(false) }
         self.tick(d)?;
-        let mut found = self.get(x) == Var(index);
+        let mut found = false;
         self.get(x).map(|child, bind| {
-            found = found || self.depends_on(child, index + bind, d + 1)?;
+            found = found || self.finds(child, index + bind, d + 1, without)?;
             Ok(child)
         })?;
+        if !found { without.insert((x, index)); }
         Ok(found)
     }
 
@@ -1218,9 +1232,9 @@ impl Arena {
             };
         }
         let new = MetaId(self.slots.len().try_into().map_err(|_| "meta overflow")?);
-        let Slot { site, scope, .. } = self.slots[m.0 as usize];
+        let Slot { site, scope, asked, .. } = self.slots[m.0 as usize];
         let scope = keep.iter().take(scope).filter(|k| **k).count();
-        self.slots.push(Slot { site, scope, ty, solution: None, watch: None });
+        self.slots.push(Slot { site, scope, ty, solution: None, watch: None, asked });
         let mut body = self.put(Meta(new))?;
         for (k, _) in keep.iter().enumerate().filter(|(_, keep)| **keep) {
             let v = self.put(Var((keep.len() - 1 - k) as u32))?;
@@ -1437,17 +1451,14 @@ impl Arena {
         Ok(Some(seen.len()))
     }
     /// Whether two terms are written the same, seeing through solved
-    /// metavariables. Those give one term several IDs, and unfolding
-    /// both can cost millions of steps. Gives up on very large terms.
-    pub(super) fn alike(&mut self, a: ExprId, b: ExprId) -> Result<bool> { self.written_alike(a, b, false) }
-    /// The same for `rw`, which has to find every place. Each use of a name
-    /// finds its universes by itself, so equal ones differ in ID. Comparing
-    /// them is too much for a shortcut that often fails.
-    pub(super) fn alike_with_universes(&mut self, a: ExprId, b: ExprId) -> Result<bool> { self.written_alike(a, b, true) }
-    fn written_alike(&mut self, a: ExprId, b: ExprId, universes: bool) -> Result<bool> {
+    /// metavariables. Those give one term several IDs, and so do universes,
+    /// which each use of a name finds by itself. Unfolding both can cost
+    /// millions of steps. Gives up on very large terms.
+    pub(super) fn alike(&mut self, a: ExprId, b: ExprId) -> Result<bool> {
         const VISITS: usize = 4096;
         if self.get(a) == self.get(b) { return Ok(true); }
         let mut todo = vec![(a, b)];
+        let mut lists = vec![];
         let mut seen = HashSet::default();
         while let Some((x, y)) = todo.pop() {
             // A solved hole is a function of its whole context, whose types
@@ -1458,8 +1469,7 @@ impl Arena {
             self.tick(0)?;
             if seen.len() > VISITS || std::mem::discriminant(&l) != std::mem::discriminant(&r) { return Ok(false) }
             let levels = match (l, r) {
-                _ if !universes && l.children().len() == 0 => return Ok(false),
-                (Global(i, a), Global(j, b)) | (Rec(i, a), Rec(j, b)) if i == j => self.levels.agree(a, b),
+                (Global(i, a), Global(j, b)) | (Rec(i, a), Rec(j, b)) if i == j => { if !lists.contains(&(a, b)) { lists.push((a, b)); } Ok(()) }
                 _ if l.level().is_some() => self.levels.agree_one(l.level().unwrap(), r.level().unwrap()),
                 _ if l.children().len() == 0 => return Ok(false),
                 _ => Ok(()),
@@ -1471,6 +1481,14 @@ impl Arena {
             }
             // The last child is usually what differs, so look there first.
             todo.extend(l.children().zip(r.children()));
+        }
+        // Few terms differ in their universes alone, so this comes last.
+        for (a, b) in lists {
+            match self.levels.agree(a, b) {
+                Ok(()) => {}
+                Err(e) if e.is_resource_error() => return Err(e),
+                Err(_) => return Ok(false),
+            }
         }
         Ok(true)
     }
@@ -1639,6 +1657,42 @@ impl Arena {
             }
         }
         Ok(())
+    }
+    /// The class of an instance that is still to be found.
+    pub(super) fn asked_about(&mut self, class: ExprId) -> Result<()> {
+        let class = self.zonk(class)?;
+        for arg in self.head_args(class).1 {
+            if let Some(m) = self.flex(arg) { self.slots[m.0 as usize].asked = true; }
+        }
+        Ok(())
+    }
+    /// If `?op(t, ?f(x))` is `xor(t, count(x))`, take `xor` for `?op` and `count(x)` for `?f(x)`. This is a
+    /// guess, and only for a function that a class is about. Without it, the first instance for the
+    /// type would say what the function is.
+    fn names_function(&mut self, module: &Module, call: ExprId, value: ExprId, d: usize) -> Result<bool> {
+        let Some(m) = self.flex(call) else { return Ok(false) };
+        let Slot { asked: true, scope, .. } = self.slots[m.0 as usize] else { return Ok(false) };
+        let (mut f, mut g) = (self.zonk(call)?, self.beta(value)?);
+        // The first arguments of a hole are what it can see where it was made.
+        let given = self.head_args(f).1.len().saturating_sub(scope);
+        let mut args = vec![];
+        for _ in 0..given {
+            let (App(h, x), App(k, y)) = (self.get(f), self.get(g)) else { return Ok(false) };
+            args.push((x, y));
+            (f, g) = (h, k);
+        }
+        if given == 0 { return Ok(false) }
+        let mark = self.mark();
+        let agree = self.assign(module, f, g).and_then(|done| {
+            ensure(done, "non-pattern")?;
+            args.into_iter().rev().try_for_each(|(x, y)| self.compare(module, x, y, d + 1, false))
+        });
+        match agree {
+            Ok(()) => { module.presumed.set(true); return Ok(true) }
+            Err(e) if e.is_resource_error() => return Err(e),
+            Err(_) => self.rollback(mark),
+        }
+        Ok(false)
     }
     /// Nothing else will fill the holes that equations still wait for, so
     /// compare each one now.
@@ -1849,6 +1903,10 @@ impl Arena {
             for x in [a, b] {
                 if let Some((m, n)) = self.unknown_record(module, x, d)? && self.expand(module, m, n)? { return Ok(Some((a, b))) }
             }
+        }
+        if self.eager && !self.trying && left.is_some() != right.is_some() {
+            let (hole, value) = if left.is_some() { (a, original.1) } else { (b, original.0) };
+            if self.names_function(module, hole, value, d)? { return Ok(None) }
         }
         let blockers = if self.trying || !self.patient || left.or(right).is_some() { [None; 2] } else {
             [self.blocker(module, a, d)?, self.blocker(module, b, d)?]

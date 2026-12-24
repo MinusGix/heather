@@ -110,7 +110,7 @@ theorem transport_iff_probe : TransportSound ↔ ProbeSound := by
     rw [probe_refl,probe_refl] at eq
     exact congrArg C.map eq
 
-theorem exclude_both_of_transportSound {D : Signature} (law : TransportSound)
+theorem exclude_both_of_transportSound {D : Signature} [Bare D] (law : TransportSound)
     (ng : ∀ i, D.arity i = none) :
     (∀ f, ¬ HasType D [] f kSchema) ∧ (∀ f, ¬ HasType D [] f uipSchema) :=
   exclude_both_of_arrowSound
@@ -337,7 +337,7 @@ theorem changeJ_raw (d : Direct bare Γ f T) (c : Conv bare Γ (.Sort l) T U)
 
 end Frame
 
-theorem exclude_both_of_probeSound {D : Signature} (law : ProbeSound)
+theorem exclude_both_of_probeSound {D : Signature} [Bare D] (law : ProbeSound)
     (ng : ∀ i, D.arity i = none) :
     (∀ f, ¬ HasType D [] f kSchema) ∧ (∀ f, ¬ HasType D [] f uipSchema) :=
   exclude_both_of_transportSound (transport_iff_probe.mpr law) ng

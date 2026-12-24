@@ -198,7 +198,7 @@ theorem probe_iff_boundary : ProbeSound ↔ BoundarySound := by
       (fun ⟨k⟩ => congrArg Subtype.val k.down.down)
       (fun b => law wf ctx e d l r s t b)
 
-theorem exclude_both_of_boundarySound {D : Signature} (law : BoundarySound)
+theorem exclude_both_of_boundarySound {D : Signature} [Bare D] (law : BoundarySound)
     (ng : ∀ i, D.arity i = none) :
     (∀ f, ¬ HasType D [] f kSchema) ∧ (∀ f, ¬ HasType D [] f uipSchema) :=
   exclude_both_of_probeSound (probe_iff_boundary.mpr law) ng
@@ -298,7 +298,7 @@ theorem no_loopBreak_iff : ¬ LoopBreak ↔ ∀ f, ¬ HasType bare loops.raw f k
 
 /-- The operational test is necessary and sufficient for each signature
 without globals. Both directions erase all level parameters to zero. -/
-theorem no_loopBreak_iff_exclusion {D : Signature} (ng : ∀ i, D.arity i = none) :
+theorem no_loopBreak_iff_exclusion {D : Signature} [Bare D] (ng : ∀ i, D.arity i = none) :
     ¬ LoopBreak ↔
       (∀ f, ¬ HasType D [] f kSchema) ∧ (∀ f, ¬ HasType D [] f uipSchema) := by
   rw [no_loopBreak_iff]

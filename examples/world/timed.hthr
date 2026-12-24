@@ -60,16 +60,18 @@ theorem nothing_is_cut_off<R: Read, C: Clock, W: Write>(from: R, on: Beside<Forw
     let took := timed_copy(&mut from, &mut on);
     start + took = on.clock.last
 } {
-    let begun := (Beside::now(on)).snd;
-    let after := (copy(from, begun)).snd;
+    let (_, begun) := Beside::now(on);
+    let (_, after) := copy(from, begun);
     have untouched: after.clock = begun.clock := copy_same(λ _ now => now.clock, λ _ _ _ => Refl(), from, begun);
+    let (start, _) := Forward::now(on.clock);
+    let (end, asked) := Forward::now(after.clock);
     let ⟨_, start_is⟩ := Forward::later(on.clock);
     let ⟨later, end_is⟩ := Forward::later(after.clock);
-    have order: (Forward::now(on.clock)).fst <= (Forward::now(after.clock)).fst := calc {
-        (Forward::now(on.clock)).fst = begun.clock.last := flip(start_is),
+    have order: start <= end := calc {
+        start = begun.clock.last := flip(start_is),
         = after.clock.last := by rw(untouched),
-        <= (Forward::now(after.clock)).fst := later,
+        <= end := later,
     };
-    have whole: (Forward::now(on.clock)).fst + ((Forward::now(after.clock)).fst - (Forward::now(on.clock)).fst) = (Forward::now(after.clock)).snd.last := by omega;
+    have whole: start + (end - start) = asked.last := by omega;
     whole
 }

@@ -69,12 +69,7 @@ namespace Native {
         }
     }
 
-    theorem none_is_some<A>(x: A, h: None::<A> = Some(x)): Empty {
-        impossible_ft(map_eq(λ(o: Option<A>) => match o {
-            None => false,
-            Some(_) => true
-        }, _, _, h))
-    }
+    theorem some_same<A>(x, y: A, h: Some(x) = Some(y)): x = y { map_eq(λ(o: Option<A>) => if_there(o, x), _, _, h) }
 
     theorem moved_part(name: Nat, a, b: List<Ty>, u, w: Ways(), p: Option<a = b>, q: Option<u = w>, c: Native::Code(u, Table::of_list(a)), d: Native::Code(w, Table::of_list(b)), h: moved(a, b, u, w, p, q, c) = Some(d)): Part::mk(Routine::mk(name, a, u), c) = Part::mk(Routine::mk(name, b, w), d) {
         match p generalizing (h) {

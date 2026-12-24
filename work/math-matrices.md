@@ -1,19 +1,19 @@
 ---
 title: Write matrix proofs once for any size
-reviewed: 2026-12-23
+reviewed: 2026-12-24
 milestone: [math-finite, math-classes, ml-layers]
 ---
 ## Done when
 You can multiply a matrix by a vector and prove that moving the matrix to the other side of a dot product transposes it. The same proof works for rectangular matrices and empty dimensions.
 
 ## Evidence
-Heather can sum over a range, rename the indices (`lib/std/algebra/big_operator.hthr`) and swap the order of two sums (`range_swap` in the same file). Those are the main steps in the pencil-and-paper proof. Finite types with a count are in `lib/std/core/fintype.hthr`.
+[lib/std/linear](../lib/std/linear/README.md) has matrices of any size over a semiring: `(A * B) * C ≈ A * (B * C)`, `(A * B)ᵀ ≈ Bᵀ * Aᵀ` and `dot(A * x, y) ≈ dot(x, Aᵀ * y)`, without casts, and that the powers of a matrix count the ways through a graph. The [design](../docs/library/matrices-design.md) has trials for blocks, for a program with three loops on rows in one list that is proved to compute the product, and for elimination: `solve` finds an `x` with `A * x ≈ b` or a `y` that shows that there is none, for every system over a field with a test for zero.
 
 ## Remaining
-Make dimensions part of the types and check how much you have to spell out to use the result with rational and real numbers. Try it in the backwards pass of a linear layer.
+Elimination in the library, with a class for the test for zero and `Field<Rat>`. Then `Rows` and blocks in the library, `matmul_32` as a program with the theorem that it computes the product, and the backwards pass of a linear layer as a user.
 
 ## Resume
-Build dot, matvec and transpose over `Fin n`. Use `range_swap` for the interchange law, and see whether its explicit relation and operation can be found by a class. Check a concrete 2 by 3 example.
+Minus reads `lib/std/linear/matrix.hthr` first, and the others are written like it. Then elimination, as in the design.
 
 ## Handoff
-See [[finite-linear-algebra]] and [[finite-sums-and-products]]. Keep the scalar assumptions as weak as the identity allows. Record any extra instance arguments a second caller needs.
+See [[finite-linear-algebra]]. The design lists what the language lacks. The most important is [[rw-between-two-types]]. Questions 233 to 235 are for Minus, and the file follows what they recommend.

@@ -432,29 +432,21 @@ impl EditorSession {
             let mut walk = Walk::new(text, &ast, &roots, &infos, m, load, stop.clone());
             walk.check(&start, plan, control.decl_timeout, &mut |notice| (on_decl.borrow_mut())(notice), &save)
         };
-        // Only what derives something needs all imports.
-        let on_demand = !upstream.slots.is_empty() && !start.derives;
         let mut done = None;
         if let Some(plan) = &plan {
             let mut probe = DemandProbe { slots: plan.from.slots.clone(), asked: false };
-            let load: &mut dyn Load = if on_demand { &mut probe } else { &mut Everything };
-            let result = run(&mut plan.from.module(), load, Some(plan));
+            let result = run(&mut plan.from.module(), &mut probe, Some(plan));
             if !probe.asked { done = Some(result); }
         }
         let done = match done {
             Some(done) => done,
             None if stop.asked() => return Ok(()),
-            None if on_demand => {
+            None => {
                 let fork = plan.as_ref().map(|p| Fork { module: p.from.module(), slots: p.from.slots.clone(), next: p.from.root });
                 // A fork that has to begin again begins at the first declaration.
                 let forked = std::cell::Cell::new(fork.is_some());
                 upstream.within(text, &ast, &own, start.scope.as_ref(), fork, |_, m, load| run(m, load, plan.as_ref().filter(|_| forked.replace(false))))
             }
-            None => upstream.project().and_then(|project| {
-                let (slots, deps) = import_plan(&upstream.order, &project, &upstream.build.modules)?;
-                let mut m = with_imports(&upstream.module_name, &deps, &slots, None, start.needs.live(), &upstream.view, start.scope.as_ref())?;
-                run(&mut m, &mut Everything, None)
-            }),
         };
         let outcome = done.map_err(at_start)?;
         // An interrupted check that began at a change in a proof knows less
@@ -545,7 +537,7 @@ impl<'w> Walk<'w> {
         self.m.set_format_on_demand(explain);
         let answer = attempt(self.m, self.load, |m| {
             let mut batch = vec![];
-            Ok(m.extend_in_place(&mut self.work, false, |d| batch.push(d)).map(|()| batch))
+            Ok(m.extend_in_place(&mut self.work, |d| batch.push(d)).map(|()| batch))
         });
         self.m.set_format_on_demand(false);
         self.m.stop_when(None);
@@ -663,9 +655,7 @@ impl<'w> Walk<'w> {
             let mut answer = self.root(i, false, &limited)?;
             // The first run doesn't print terms, since most failures there
             // only mean that an import is missing.
-            if let Err(e) = &answer && !e.is_resource_error() && !limited.asked()
-                && (e.message == "type mismatch" && e.to_string() == "type mismatch" || e.message == "K1 rejected declaration")
-            {
+            if let Err(e) = &answer && !e.is_resource_error() && !limited.asked() && self.m.told_less() {
                 let again = self.root(i, true, &limited)?;
                 if again.is_err() { answer = again; }
             }

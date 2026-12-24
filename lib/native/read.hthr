@@ -150,9 +150,19 @@ namespace Native {
         }
     }
 
+    // The answer of a system call is a word.
+    theorem small_gives(f: Routine, v: Vals(f.params), x: Left(f.ways), d: Option<Vals(f.params) → Left(f.ways)>): given(f) == d → Gives(f, d, v, x) → small_left(f.ways)(x) {
+        match d {
+            None => |_, no| false_elim(no),
+            Some(d) => |is, p| along(small_left(f.ways), p, given_each(|f, d| (v: Vals(f.params)) → small_left(f.ways)(d(v)), |c| match c {
+                Given::write(_) => |_| ((), ((), ()))
+            }, f, d, is, v))
+        }
+    }
+
     theorem small_once(D: Does(), keeps: Keeps(D), f: Routine, body: Option<Code(f.ways, Table::of_list(f.params))>, v: Vals(f.params), x: Left(f.ways), h: small_all(f.params)(v)): RunsOnce(D, f, body, v, x) → small_left(f.ways)(x) {
         match body {
-            None => |p| false_elim(p),
+            None => small_gives(f, v, x, _, Refl()),
             Some(c) => small_goes(D, keeps, f.ways, Table::of_list(f.params), c)(start(f.params, v), x, small_start(f.params, v, h))
         }
     }
@@ -266,6 +276,9 @@ namespace Native {
     // Another way to write the same value.
     theorem read_same<A>(p: Program(), outs: Ways(), ts: Scope(), c: Code(outs, ts), e: Env(ts), P: A → Left(outs), x, y: A, is: x == y, h: Reads(p, outs, ts, c, e, P(y))): Reads(p, outs, ts, c, e, P(x)) { along(|x| Reads(p, outs, ts, c, e, P(x)), flip(is), h) }
 
+    // An operation that computes `y` computes `x`.
+    theorem computes_same(o: Op, v: Vals(takes(o)), x, y: Val(gives(o)), is: x == y, h: Computes(o, v, y)): Computes(o, v, x) { along(|z: Val(gives(o))| Computes(o, v, z), flip(is), h) }
+
     // A function is its step, if both give the same.
     theorem step_same<A>(x, step, y: A, f: x == y, s: step == y): x == step { chain(f, flip(s)) }
 
@@ -278,14 +291,159 @@ namespace Native {
     theorem read_never(p: Program(), outs: Ways(), ts: Scope(), e: Env(ts), r: Left(outs), h: Empty): Reads(p, outs, ts, never(outs, ts), e, r) { false_elim(h) }
 
     // ## What the reader keeps for the values in scope
-    // The same as `push`, with its table given in full. Then finding a value takes
-    // a few steps however many came into scope since.
-    theorem as_pushed<A>(n: Nat, s, t: Items<A>, a: A, is: Items::push(s, a) == t, h: Full(n, s)): Full(n + 1, t) { along(|t| Full(n + 1, t), is, push_full(n, s, a, h)) }
+    // A table given by its trees, each with the proof that it is complete. The proof
+    // for a tree has those for its two halves in it, so it is as deep as the tree is.
+    // `push` would have the proof for every table before it in it, and a function of
+    // some hundred operations would nest too deep to be stored.
+    fn Whole<A>(t: Tree<A>) → Nat → Sort {
+        match t {
+            one(_) => |n| n == 1,
+            node(_, h, _, _) with (near, far) => |n| Pair<n == Succ(h + h), Pair<near(h), far(h)>>
+        }
+    }
 
-    fn with_items<A>(t: Table<A>, a: A, size: Nat, items: Items<A>, more: Squash(t.size + 1 == size), is: Squash(Items::push(t.items, a) == items)) → Table<A> { Table::mk(size, items, squash_bind(more, |more| squash_bind(is, |is| squash_map(t.full, |h| along(|n: Nat| Full(n, items), more, as_pushed(t.size, t.items, items, a, is, h)))))) }
+    theorem whole_one<A>(a: A): Whole(Tree::one(a))(1) { Refl() }
 
-    theorem same_fits(ts, us: Scope(), vals, vals2: Table<Value>, p: ts == us, q: vals == vals2, h: Fits(ts, vals)): Fits(us, vals2) { along(|ts| Fits(ts, vals2), p, along(|vals| Fits(ts, vals), q, h)) }
+    theorem whole_node<A>(a: A, h: Nat, near, far: Tree<A>, n: Nat, is: n == Succ(h + h), p: Whole(near)(h), q: Whole(far)(h)): Whole(Tree::node(a, h, near, far))(n) { (is, (p, q)) }
 
-    // `push(e, v)` in the scope `us`, which is `ts` with one more value.
-    fn grown({ ts: Scope() }, { t: Ty }, e: Env(ts), v: Val(t), us: Scope(), vals: Table<Value>, p: Squash(Table::push(ts, t) == us), q: Squash(Table::push(e.vals, Value::mk(t, v)) == vals)) → Env(us) { Env::mk(vals, squash_bind(p, |p| squash_bind(q, |q| squash_map(e.fits, |h| same_fits(_, us, _, vals, p, q, push_fits(ts, t, e.vals, v, h)))))) }
+    theorem past_one(n, i: Nat, p: n == 1, h: Succ(i) < n): Empty { by omega }
+
+    theorem in_half(n, h, i: Nat, p: n == Succ(h + h), l: Succ(i) < n, g: h <= i, k: Nat, q: k + h == i): k < h { by omega }
+
+    theorem whole_find<A>(t: Tree<A>): (n: Nat) → Whole(t)(n) → (i: Nat) → i < n → Has(Tree::find(t)(i)) {
+        match t {
+            one(a) => |n, w, i| match i {
+                Zero => |_| (),
+                Succ(i) => |h| false_elim(past_one(n, i, w, h))
+            },
+            node(a, half, _, _) with (near, far) => |n, w, i| match i {
+                Zero => |_| (),
+                Succ(i) => |h| match below_or_ge(i, half) {
+                    Inl(low) => has_same(_, _, near_side(i, half, low, _, _), near(half, w.snd.fst, i, low)),
+                    Inr(high) => has_same(_, _, far_side(i, half, high, _, _), far(half, w.snd.snd, sub(i, half), in_half(n, half, i, w.fst, h, high, _, sub_add_cancel(half, i, high))))
+                }
+            }
+        }
+    }
+
+    fn Whole_items<A>(s: Items<A>) → Nat → Sort {
+        match s {
+            none => |n| n == 0,
+            more(k, t, _) with (rest) => |n| Pair<Whole(t)(k), rest(sub(n, k))>
+        }
+    }
+
+    theorem whole_none<A>: Whole_items(Items::none::<A>)(0) { Refl() }
+
+    theorem whole_more<A>(k: Nat, t: Tree<A>, rest: Items<A>, n: Nat, p: Whole(t)(k), q: Whole_items(rest)(sub(n, k))): Whole_items(Items::more(k, t, rest))(n) { (p, q) }
+
+    theorem none_below(n, i: Nat, p: n == 0, h: i < n): Empty { by omega }
+
+    theorem later_below(n, k, i: Nat, h: i < n, g: k <= i): sub(i, k) < sub(n, k) { by omega }
+
+    theorem whole_items_find<A>(s: Items<A>): (n: Nat) → Whole_items(s)(n) → Full(n, s) {
+        match s {
+            none => |n, w, i, h| false_elim(none_below(n, i, w, h)),
+            more(k, t, _) with (rest) => |n, w, i, h| match below_or_ge(i, k) {
+                Inl(low) => has_same(_, _, near_side(i, k, low, _, _), whole_find(t)(k, w.fst, i, low)),
+                Inr(high) => has_same(_, _, far_side(i, k, high, _, _), rest(sub(n, k), w.snd, sub(i, k), later_below(n, k, i, h, high)))
+            }
+        }
+    }
+
+    fn filled<A>(size: Nat, items: Items<A>, w: Whole_items(items)(size)) → Table<A> { Table::mk(size, items, Squash::mk(whole_items_find(items)(size, w))) }
+
+    // The same places, with values of these types.
+    fn Alike(t: Tree<Ty>) → Tree<Value> → Sort {
+        match t {
+            one(a) => |v| match v {
+                one(b) => b.ty == a,
+                node(_, _, _, _) => Empty
+            },
+            node(a, h, _, _) with (near, far) => |v| match v {
+                one(_) => Empty,
+                node(b, k, l, r) => Pair<b.ty == a, Pair<k == h, Pair<near(l), far(r)>>>
+            }
+        }
+    }
+
+    theorem alike_one(t: Ty, v: Val(t)): Alike(Tree::one(t))(Tree::one(Value::mk(t, v))) { Refl() }
+
+    theorem alike_node(t: Ty, v: Val(t), h: Nat, near, far: Tree<Ty>, l, r: Tree<Value>, p: Alike(near)(l), q: Alike(far)(r)): Alike(Tree::node(t, h, near, far))(Tree::node(Value::mk(t, v), h, l, r)) { (Refl(), (Refl(), (p, q))) }
+
+    // The type of what is `n` away, if the types of both sides are known.
+    theorem same_distance(d: Nat, v: Option<Value>, vs: Nat → Option<Value>, t: Option<Ty>, ts: Nat → Option<Ty>, p: ty_of(v) == t, q: (j: Nat) → ty_of(vs(j)) == ts(j)): ty_of(by_distance(d, v, vs)) == by_distance(d, t, ts) {
+        match d {
+            Zero => p,
+            Succ(j) => q(j)
+        }
+    }
+
+    theorem alike_find(t: Tree<Ty>): (v: Tree<Value>) → Alike(t)(v) → (i: Nat) → ty_of(Tree::find(v)(i)) == Tree::find(t)(i) {
+        match t {
+            one(a) => |v| match v {
+                one(b) => |p, i| match i {
+                    Zero => mapped(Some::<Ty>, p),
+                    Succ(_) => Refl()
+                },
+                node(_, _, _, _) => |p, _| false_elim(p)
+            },
+            node(a, h, s, u) with (near, far) => |v| match v {
+                one(_) => |p, _| false_elim(p),
+                node(b, k, l, r) => |p, i| match i {
+                    Zero => mapped(Some::<Ty>, p.fst),
+                    Succ(i) => J(|h: Nat, _: k == h| ty_of(by_distance(sub(Succ(i), k), Tree::find(l)(i), Tree::find(r))) == by_distance(sub(Succ(i), h), Tree::find(s)(i), Tree::find(u)), same_distance(sub(Succ(i), k), _, _, _, _, near(l, p.snd.snd.fst, i), far(r, p.snd.snd.snd)), p.snd.fst)
+                }
+            }
+        }
+    }
+
+    fn Alike_items(s: Items<Ty>) → Items<Value> → Sort {
+        match s {
+            none => |v| match v {
+                none => Unit,
+                more(_, _, _) => Empty
+            },
+            more(k, t, _) with (rest) => |v| match v {
+                none => Empty,
+                more(m, u, r) => Pair<m == k, Pair<Alike(t)(u), rest(r)>>
+            }
+        }
+    }
+
+    theorem alike_none: Alike_items(Items::none)(Items::none) { () }
+
+    theorem alike_more(k: Nat, t: Tree<Ty>, s: Items<Ty>, u: Tree<Value>, r: Items<Value>, p: Alike(t)(u), q: Alike_items(s)(r)): Alike_items(Items::more(k, t, s))(Items::more(k, u, r)) { (Refl(), (p, q)) }
+
+    theorem alike_items_find(s: Items<Ty>): (v: Items<Value>) → Alike_items(s)(v) → (i: Nat) → ty_of(Items::find(v)(i)) == Items::find(s)(i) {
+        match s {
+            none => |v| match v {
+                none => |_, _| Refl(),
+                more(_, _, _) => |p, _| false_elim(p)
+            },
+            more(k, t, s) with (rest) => |v| match v {
+                none => |p, _| false_elim(p),
+                more(m, u, r) => |p, i| J(|k: Nat, _: m == k| ty_of(Items::find(Items::more(m, u, r))(i)) == by_distance(sub(Succ(i), k), Tree::find(t)(i), Items::find(s)), same_distance(sub(Succ(i), m), _, _, _, _, alike_find(t)(u, p.snd.fst, i), rest(r, p.snd.snd)), p.fst)
+            }
+        }
+    }
+
+    theorem has_of_ty(v: Option<Value>, t: Option<Ty>): ty_of(v) == t → Has(t) → Has(v) {
+        match v {
+            None => |p, h| has_same(t, None, p, h),
+            Some(_) => |_, _| ()
+        }
+    }
+
+    theorem ty_below(b: Bool, v: Option<Value>): ty_of(if_below(b, v)) == if_below(b, ty_of(v)) {
+        match b {
+            true => Refl(),
+            false => Refl()
+        }
+    }
+
+    theorem alike_full(ts: Scope(), items: Items<Value>, w: Alike_items(ts.items)(items), h: Full(ts.size, ts.items)): Full(ts.size, items) { |i, low| has_of_ty(_, _)(alike_items_find(ts.items)(items, w, i), h(i, low)) }
+
+    // Values for a scope.
+    fn valued(ts: Scope(), items: Items<Value>, w: Alike_items(ts.items)(items)) → Env(ts) { Env::mk(Table::mk(ts.size, items, squash_map(ts.full, alike_full(ts, items, w))), Squash::mk(Fits::mk(Refl(), |n| chain(ty_below(_, _), mapped(if_below(leb(Succ(n), ts.size)), alike_items_find(ts.items)(items, w, sub(ts.size, Succ(n)))))))) }
 }

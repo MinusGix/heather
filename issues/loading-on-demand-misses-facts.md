@@ -1,6 +1,6 @@
 ---
 title: Loading imports on demand reports errors that aren't there
-status: open
+status: closed
 labels: [bug,modules,editor]
 area: language
 created: 2026-12-24
@@ -39,3 +39,19 @@ On 056263f41 each order ends in "import changed during replay" for a correct mod
 Related: [[lazy-import-restarts]].
 
 **Done when** a check of all of `lib/` from an empty cache never starts over, and a test says so.
+
+## Repaired
+
+There is no second pass any more. What it hid had five causes:
+
+- `marked`, `probing`: a fact for `omega` is loaded when all names in its term are. A field such as `s.slots` had no name there, only a number, so a fact about one was never loaded.
+- `std::cost::merge_sort`, which had started to need it: an import that filled the last slot wasn't given to the tactics' own copy of the arena.
+- `table`, `moving` and two more: `Marked::seek` has a loop and generic parameters. Which of them the loop takes isn't in the checked type, so it was elaborated again from its source, among the names of the importer.
+  The module keeps this now, and the values of default arguments, which had the same reason.
+- A function with `decreases` and implicit or generic parameters got them all as explicit ones. No module of the library was refused for that.
+- `generate ext(…)` always loaded everything, without need.
+
+The two causes above for wrong errors in the second pass went with it, "import width" for `std::tactic::names::tests` included. All 502 modules of `lib/std`, imported in three orders by a file with one mistake, give that mistake each time.
+
+So an error that a file has is the error that it shows. `heather run other::twice 2` is refused after 0.85 seconds (it was 5.7), and checking `lib/` from an empty cache takes a quarter less time.
+`scripts/test` fails if a module of the library starts over.

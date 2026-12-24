@@ -57,6 +57,9 @@ impl Family {
         self.ctors[k].children.iter().map(|&(field, _, arity)| (field, arity)).collect()
     }
 
+    /// How much an arm of a match gets: the fields, and the results for the children.
+    pub(super) fn inputs_of(&self, k: usize) -> usize { self.ctors[k].fields + self.ctors[k].children.len() }
+
     pub(super) fn has_constructor(&self, id: u32) -> bool {
         id.checked_sub(self.first_ctor).is_some_and(|i| (i as usize) < self.ctors.len())
     }
@@ -524,7 +527,7 @@ impl Module {
                 let checked = Checked::Coind(block);
                 let Checked::Coind(block) = &checked else { unreachable!() };
                 self.settled()?;
-                let _checking = trace::phase_of(trace::KERNEL, if self.importing { "imports" } else { "declarations" });
+                let _checking = trace::phase_of(trace::KERNEL, "declarations");
                 let range = if self.tactics.as_ref().is_some_and(|s| !s.pending.is_empty()) {
                     self.publish(univ_params, &[], &checked, GAS, accept)
                 } else { self.db.get_mut().add_coind(block, GAS) }.map_err(|e| Error::kernel(e, "K1 rejected coinductive"))?;
@@ -550,7 +553,7 @@ impl Module {
         let checked = Checked::Block(block);
         let Checked::Block(block) = &checked else { unreachable!() };
         self.settled()?;
-        let _checking = trace::phase_of(trace::KERNEL, if self.importing { "imports" } else { "declarations" });
+        let _checking = trace::phase_of(trace::KERNEL, "declarations");
         let range = if self.tactics.as_ref().is_some_and(|s| !s.pending.is_empty()) {
             self.publish(block.univ_params, &[], &checked, GAS, accept)
         } else { self.db.get_mut().add_ind(block, GAS) }.map_err(|e| Error::kernel(e, "K1 rejected block"))?;
@@ -1301,7 +1304,7 @@ impl Elab<'_, '_> {
 
     // Only the field's own constructors compete with bare binders once
     // the carrier is known. IHs bypass this test entirely.
-    fn field_constructor(&mut self, mut ty: E, name: &str, d: usize) -> Result<bool> {
+    pub(super) fn field_constructor(&mut self, mut ty: E, name: &str, d: usize) -> Result<bool> {
         let builtin = matches!(name, "Zero" | "Succ");
         if self.a.get(ty) == Nat { return Ok(builtin) }
         ty = self.a.whnf(self.module, ty, d)?;
@@ -1318,8 +1321,10 @@ impl Elab<'_, '_> {
             Var(_) => Ok(false),
             Pi(..) | Sigma(..) | Sort(_) | Unit(_) | Empty(_) | Id(..) | SEq(..) | Squash(_) => Ok(false),
             // A meta or stuck computation may later expose this
-            // constructor. Counting it as a binder would lose a test.
-            _ if builtin || self.module.families.values().any(owns_ctor) =>
+            // constructor. Counting it as a binder would lose a test. A type
+            // that this module can't name doesn't count: it is loaded because
+            // of another one, and then this source is read for that one again.
+            _ if builtin || self.module.families.iter().any(|(&id, family)| owns_ctor(family) && self.module.denotes(&family.owner, id)) =>
                 Err("ambiguous constructor pattern: specify the field type or rename the binder".into()),
             _ => Ok(false),
         }
@@ -1386,7 +1391,8 @@ impl Elab<'_, '_> {
             let h = &ast[name.kind];
             if annotation.is_some() { return Err(tactics::err(format!("`match {h}: …` can't have a type after `as`. Leave out `as`, or `{h}: `")).at(name.span)) }
         }
-        if let X::Tuple(xs) = &self.ast[scrutinee].kind && xs.len() > 1
+        let apart = self.proving && ast.takes_apart(i);
+        if !apart && let X::Tuple(xs) = &self.ast[scrutinee].kind && xs.len() > 1
             && (arms.iter().any(|a| matches!(self.ast[a.kind.pat].kind, Pattern::Tuple(_)))
                 || matches!(&arms[..], [a] if matches!(self.ast[a.kind.pat].kind, Pattern::Wild)))
         {
@@ -1398,6 +1404,7 @@ impl Elab<'_, '_> {
             return self.several(scrutinee, &values, (None, false), arms, expected, d);
         }
         let (x, ty) = self.infer(scrutinee, d)?;
+        if apart && let Some(found) = self.named_parts((x, ty), &arms[0].kind, expected, d)? { return Ok(found) }
         let ty = self.a.whnf(self.module, ty, d)?;
         let name = equation.map(|n| n.kind);
         let expected = if name.is_some() { Some(self.match_goal(expected)?) } else { expected };
@@ -1991,12 +1998,13 @@ impl Elab<'_, '_> {
     }
 
     fn split(
-        &mut self, (x, ty): (E, E), rows: Vec<Row>, goal: E, annotation: Option<Index>,
+        &mut self, (x, ty): (E, E), mut rows: Vec<Row>, goal: E, annotation: Option<Index>,
         matrix: &mut Matrix<'_>, d: usize,
     ) -> Result<E> {
         self.a.tick(d)?;
         let below = std::mem::take(&mut matrix.below);
-        for row in &rows {
+        for row in &mut rows {
+            if let Some(Test::Path(pat)) = row.test && self.names_structure(pat, ty) { row.test = Some(Test::Tuple(pat, 0)); }
             match row.test {
                 Some(Test::Nat(_)) => ensure(self.a.get(ty) == Nat, "numeric pattern requires Nat")?,
                 Some(Test::Path(pat)) if let Pattern::Path(path, _) = &self.ast[pat].kind
@@ -2010,6 +2018,16 @@ impl Elab<'_, '_> {
                         let ty = self.format_local(ty, self.ctx.len());
                         return Err(tactics::err(format!("`{owner}::{}` isn't a constructor of `{ty}`", self.ast[name.kind])).at(self.ast[pat].span))
                     }
+                }
+                // With arguments it can't be a variable.
+                Some(Test::Path(pat)) if let Pattern::Path(path, Some(_)) = &self.ast[pat].kind && let [name] = path.as_slice()
+                    && let Global(id, _) = self.a.head_of(ty) && let Some(family) = self.module.families.get(&id)
+                    // The arms may be of any type that is defined together with this one.
+                    && !(family.first..family.first + family.members).any(|id| self.module.families[&id].named_constructor(self.ast[name.kind]).is_some()) => {
+                    let own: Vec<_> = family.ctors.iter().map(|c| if c.name == "mk" { format!("`{}::mk`", family.owner) } else { format!("`{}`", c.name) }).collect();
+                    let own = if own.is_empty() { String::new() } else { format!(". It has {}", own.join(", ")) };
+                    let ty = self.format_local(ty, self.ctx.len());
+                    return Err(tactics::err(format!("`{}` isn't a constructor of `{ty}`{own}", self.ast[name.kind])).at(self.ast[pat].span))
                 }
                 Some(Test::Tuple(pat, _)) => {
                     let single = matches!(self.a.get(ty), Sigma(..)) || matches!(self.a.head_of(ty), Global(id, _)
@@ -2643,11 +2661,28 @@ impl Elab<'_, '_> {
         Ok(value)
     }
 
+    /// Whether this is `P { a, .. }`, where `P` is a type with one constructor,
+    /// and the type of the value.
+    fn names_structure(&self, pat: s::PatId, ty: E) -> bool {
+        let Pattern::Path(path, Some(ps)) = &self.ast[pat].kind else { return false };
+        let Global(id, _) = self.a.head_of(ty) else { return false };
+        let Some(family) = self.module.families.get(&id) else { return false };
+        if family.ctors.len() != 1 || family.named_constructor(self.ast[path.last().unwrap().kind]).is_some() || !self.by_name(ps) { return false }
+        let name = path.iter().map(|n| self.ast[n.kind]).collect::<Vec<_>>().join("::");
+        self.module.denotes(&name, id)
+    }
+
+    /// Whether fields are written as `field := pattern` or `..`.
+    pub(super) fn by_name(&self, ps: &[s::PatId]) -> bool {
+        ps.iter().any(|&p| matches!(self.ast[p].kind, Pattern::Field(..) | Pattern::Rest))
+    }
+
     /// The patterns of a constructor in the order of its fields, where some are
     /// written `field := pattern` or `..`.
-    fn in_order(&self, (ctor, labels): (&str, &[String]), fields: usize, ps: &[s::PatId]) -> Result<Vec<s::PatId>> {
+    pub(super) fn in_order(&self, (ctor, labels): (&str, &[String]), fields: usize, ps: &[s::PatId]) -> Result<Vec<s::PatId>> {
         let mut found = vec![None; fields];
         let (mut named, mut rest) = (false, None);
+        let ctor = if ctor == "mk" { "this structure".to_owned() } else { format!("`{ctor}`") };
         for (i, &p) in ps.iter().enumerate() {
             let refuse = |message: String| Err(tactics::err(message).at(self.ast[p].span));
             let (at, pat) = match self.ast[p].kind {
@@ -2658,15 +2693,15 @@ impl Elab<'_, '_> {
                     let name = self.ast[name.kind];
                     let Some(at) = labels.iter().position(|l| l == name) else {
                         let own: Vec<_> = labels.iter().filter(|l| *l != "_").map(|l| format!("`{l}`")).collect();
-                        return refuse(if own.is_empty() { format!("the fields of `{ctor}` have no names. Write their patterns in order") }
-                            else { format!("`{ctor}` has no field `{name}`. It has {}", own.join(", ")) })
+                        return refuse(if own.is_empty() { format!("the fields of {ctor} have no names. Write their patterns in order") }
+                            else { format!("{ctor} has no field `{name}`. It has {}", own.join(", ")) })
                     };
                     (at, pat)
                 }
                 _ if named => return refuse("a pattern without a name can't follow one with a name".into()),
                 _ => (i, p),
             };
-            let Some(place) = found.get_mut(at) else { return refuse(format!("`{ctor}` has no field left for this pattern")) };
+            let Some(place) = found.get_mut(at) else { return refuse(format!("{ctor} has no field left for this pattern")) };
             if place.replace(pat).is_some() { return refuse(format!("`{}` has a pattern already", labels[at])) }
         }
         let missing: Vec<_> = (0..fields).filter(|&i| rest.is_none() && found[i].is_none()).map(|i| format!("`{}`", labels[i])).collect();
@@ -2710,7 +2745,7 @@ impl Elab<'_, '_> {
             let mut rest = None;
             let ordered;
             let ps = match &self.ast[pat].kind {
-                Pattern::Path(_, Some(ps)) if ps.iter().any(|&p| matches!(self.ast[p].kind, Pattern::Field(..) | Pattern::Rest)) => {
+                Pattern::Path(_, Some(ps)) | Pattern::Tuple(ps) if self.by_name(ps) => {
                     ordered = self.in_order((name, labels), fields, ps).map_err(|e| e.at(self.ast[pat].span))?;
                     &ordered
                 }
@@ -3180,7 +3215,7 @@ impl Arena {
         Ok(None)
     }
 
-    fn projection(&mut self, module: &Module, x: E, ty: E, name: &str) -> Result<(E, E)> {
+    pub(super) fn projection(&mut self, module: &Module, x: E, ty: E, name: &str) -> Result<(E, E)> {
         let (Global(id, ls), args) = self.head_args(ty) else {
             return Err("expected struct".into());
         };

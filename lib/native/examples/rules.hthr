@@ -1,0 +1,28 @@
+// Rules for the optimizer, in a file like any other. A `rule theorem` is a theorem, and the
+// compiler can put its right side in place of its left side from then on. A rule that is
+// wrong isn't a theorem, and so there is no such rule.
+// docs/native/compiler-design.md, section 9, says which theorems can be rules.
+import std::word;
+import std::data::bitvec::ring;
+import std::tactic::bv_decide;
+import native::native;
+import native::forms;
+import native::optimize::rules;
+
+// `x - (x & y)` keeps the bits of `x` that `y` doesn't have.
+rule theorem clear_bits(x, y: BitVec(64)): x - (x & y) == x & (x ⊕ y) { by bv_decide }
+
+// A condition is asked of what the compiler knows at that point.
+rule theorem small_byte(x: BitVec(64), h: x < 256): x & 255 == x { by bv_decide }
+
+// `Constant(c)` is for constants. The compiler computes `b + c`.
+rule theorem two_steps(x, b, c: BitVec(32), kb: Native::Constant(b), kc: Native::Constant(c)): (x + b) + c == x + (b + c) { by bv_decide }
+
+// A rule for words of every width. The compiler takes it for 8, 16, 32 and 64 bits.
+rule theorem without_carry({ n: Nat }, x, y: BitVec(n)): (x + y) - y == x { BitVec::add_sub_cancel(x, y) }
+
+// This looks like a rule, and isn't true. With `rule` in front, the proof would be missing.
+theorem no_rule_for_swapped: ¬((x, y: BitVec(64)) → x - y == y - x) {
+    let differ: ¬BitVec::sub(0, 1, n := 64) == BitVec::sub(1, 0) = by bv_decide;
+    |h| differ(h(0, 1))
+}

@@ -141,10 +141,42 @@ None of this is built yet. Today the pieces of a routine lie in the order in whi
 But that also forbids something that we want. If nobody uses the second box, its call should go. Then the heap that comes back is another one, and with little memory the way is another one too: "done" where it was "ran out". There are two places for it:
 
 - *Before you.* Whoever turns `both` into `both_code` leaves out boxes that nobody uses. Your theorem stays. What only shows after a routine was placed inside another one is missed.
-- *In your part.* The theorem becomes "it returns the same, or the old one ran out, and it needs no more than before". The second half is what [question 114](memory-design.md#16-questions-for-minus) wants from each pass anyway.
+- *In your part.* The theorem becomes weaker: "each of the two returns the same, or it ran out, and the new one never holds more than the old one". I first wrote "it returns the same, or the old one ran out", and [that is wrong](#a-box-that-nobody-uses).
 
 I would begin with the first, and take the second when the need is counted (step 6).
 *Can your theorem get this weaker form later without a change to every rule, for instance as a choice for the calls of the heap alone?*
+
+**Answer of the optimizer (2026-12-24): yes, later, and no rule changes. But "it needs no more than before" isn't true of our heap, so the weaker form has to say something else.**
+
+*Why no rule changes.* A rule says that two values are equal, and nothing about what a routine does. So does all that the graph knows. Only three theorems speak about runs: those of the walk, of a program, and of the file.
+
+*It is a pass of its own, though, and not a choice for the calls of the heap.* The walk rests on this: each value of the new code is one that the old code had. Without the second box, the heap that comes back is another one, and every later box is somewhere else. So this would be wrong for most of the code after
+such a call, and not only at the call. A pass that only leaves out boxes has the weaker theorem, the walk keeps its own, and the two are put together at the end. The pass can run before the walk, and again after a routine was placed inside another one. So we don't have to choose one of your two places.
+
+*Why the second half is wrong.* I ran this with the kernel on your heap (commit 140ab7974), with two free pages of 512 words:
+
+```heather
+let x := h.take(256);          // nobody uses x
+let a := h.take(256);
+let b := h.take(256);
+let c := h.take(256);
+h.give(x, 256);
+h.give(a, 256);
+h.take(512)                    // gets a page. Without x, it runs out
+```
+
+With `x`, the first page has `x` and `a`, and is free again at the end. Without `x`, it has `a` and `b`, and `c` is alone on the second page, so no page is free. At each point the program without `x` holds the same or less, and it runs out where the other one doesn't. The same can happen with any pass that leaves out or moves a request.
+
+So the weaker form can only be this: **each of the two returns the same, or it ran out, and the new one never holds more than the old one.** That it doesn't run out follows from what is held, by the theorem about the heap (`served`). A step from "the old one didn't run out" to "the new one doesn't" isn't there.
+Your first place doesn't have this question at all: the source says nothing about memory, so there is no old run to compare with. I would begin with it too.
+
+*What we need to know now, so that this stays possible:*
+
+1. **Which way is "ran out".** Today a way is a number, and the theorem of the pass has to speak about this one. A hint in `Convention` that a way is rare isn't enough for that, since nothing rests on a hint.
+2. **A box isn't a number yet when the pass runs.** With `a` as a `u64`, the program could compute `a ^ b`, and then its result does change with the box that is left out. The pass has to see places, as in [place-operations.md](place-operations.md), where nothing speaks of addresses.
+3. **Theorems about routines say "for every heap"**, as `both_right` does. A caller without a box calls the others with another heap.
+
+*What the walk does today:* it keeps every call, in the order of the source, and returns the same on the same way for every heap that goes in. So it runs out exactly when the old code does, and the line that [question 114](memory-design.md#16-questions-for-minus) wants from each pass costs nothing here.
 
 ## What comes later
 
@@ -155,6 +187,29 @@ I would begin with the first, and take the second when the need is counted (step
 | `attempt` | the one place where "ran out" turns into a value | 5 |
 | Functions for C | a status, and the results through a pointer. C can receive two words, and a way with two results is refused today | 5 |
 | Programs without any `attempt` | the heap can stop the program at once, and no routine needs the second way. That needs "it comes back, or the program stopped" from the machine code | 7 |
+
+## A box that nobody uses
+
+Leaving it out can make a program run out that didn't before. The example is the optimizer's, and it runs in [examples.hthr](../../lib/std/memory/heap/examples.hthr) as `lucky`. It takes four blocks of half a page, `x`, `a`, `b` and `c`, gives back `x` and `a`, and asks for a whole page. The other program does the same without `x`:
+
+| | With `x` | Without `x` |
+| --- | --- | --- |
+| the first page has | `x` and `a`, and is empty at the end | `a` and `b` |
+| the second page has | `b` and `c` | `c` |
+| on 2 pages | it gets everything | **it is refused** |
+| most blocks of half a page at one time | 4, so 2 pages | 3, so 2 pages |
+| the count, with the page at the end | 3 pages | 3 pages |
+| on 3 pages | it gets everything | it gets everything |
+
+So with 2 pages the first program was lucky. What stays true after a box is left out is about the *count*:
+
+- **The count doesn't grow.** If a program never holds more blocks of any class than another one, it needs no more pages. This is `pages_less` in [fewer.hthr](../../lib/std/memory/heap/fewer.hthr). The two may also ask at different times.
+- **What the count says is enough, is enough** (`region_enough` in [memory.hthr](../../examples/compiler-sketch/memory.hthr)). So a theorem "100 pages are enough" is still true after the pass, and that is the theorem that people prove.
+- **What may change:** a program that has less than its count, and got through.
+
+**Which way is "ran out"** is therefore said in two places. The list of rare ways in `Convention` is a hint, as machine code wants it, and may be wrong. The theorem of a pass that leaves out boxes names the way itself, as the optimizer wants it, and there it can't be wrong.
+
+**Is there a heap where leaving out a box never hurts?** Two that I know: an arena, where nothing comes back, and a heap where a page stays with the class that first got it. Both have the trap that this heap was built to avoid: [all memory is free again, and one can't have it](memory-design.md#6-how-much-is-enough). As soon as an empty page goes back to all, it matters which blocks are together on a page. I wouldn't give that up for the stronger sentence.
 
 ## What I am least sure of
 

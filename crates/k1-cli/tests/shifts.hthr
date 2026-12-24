@@ -1,0 +1,9 @@
+// `omega` on words, with proofs that the small kernel checks in few steps
+// (`shifts_in_the_small_kernel` in library.rs).
+import std::word;
+
+theorem shifted(b: u64): 8 * (b >> 3).toNat() <= b.toNat() { by omega }
+
+theorem page_start(b: u64): 512 * (b >> 9).toNat() <= b.toNat() { by omega }
+
+theorem page_end(b: u64): b.toNat() < 512 * (b >> 9).toNat() + 512 { by omega }

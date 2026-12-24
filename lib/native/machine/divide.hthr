@@ -10,6 +10,7 @@ import std::num::nat::{ div, mul, sub };
 import std::data::bitvec::core;
 import std::data::bitvec::resize;
 import std::data::bitvec::sresize;
+import std::data::bitvec::shift_nat;
 import std::tactic::bv_decide;
 import x86::Arith::Scalar;
 import x86::Base::Bits;
@@ -20,6 +21,8 @@ import x86::Syntax::General;
 import x86::Syntax::General::{ Sign };
 import x86::Thread::Act;
 import native::table;
+import native::value;
+import native::op;
 import self::laid;
 
 namespace Native {
@@ -36,6 +39,8 @@ namespace Native {
             signed => BitVec::srem(x, y)
         }
     }
+
+    fn part_of({ n: Nat }, rest: Bool, sign: Sign, x, y: BitVec(n)) → BitVec(n) { way(rest, remainder_of(sign, x, y), quotient_of(sign, x, y)) }
 
     // The one signed division whose result doesn't fit.
     fn too_big({ n: Nat }, x, y: BitVec(n)) → Bool { Bool::and(BitVec::eq_bit(x, BitVec::shift_left(BitVec::one(), sub(n, 1))), BitVec::eq_bit(y, BitVec::complement(BitVec::zero()))) }
@@ -74,6 +79,69 @@ namespace Native {
             signed => Bits::sshiftRight(x, long_bits(wide))
         }
     }
+
+    // ## Two words in, two words out
+    // An instruction that takes one word in register 0 and another one elsewhere, and leaves
+    // its results in registers 0 and 2.
+    inductive Paired {
+        // The quotient, and the remainder.
+        divide(sign: Sign, wide: Bool),
+        // The lower half and the upper half of a product.
+        product
+    }
+
+    fn is_wide(k: Paired) → Bool {
+        match k {
+            divide(_, wide) => wide,
+            product => true
+        }
+    }
+
+    fn half_bits(k: Paired) → Nat { long_bits(is_wide(k)) }
+
+    fn long_product({ n: Nat }, x, y: Bits(n)) → Bits(2 * n) { Sign::product(Sign::unsigned, x, y) }
+
+    // The half of a product that starts at bit `lo`.
+    fn product_half(sign: Sign, size: Size, x, y: Bits(Size::bits(size)), lo: Nat) → Bits(Size::bits(size)) { Bits::slice(Sign::product(sign, x, y), lo, Size::bits(size)) }
+
+    fn first_result(k: Paired) → Bits(half_bits(k)) → Bits(half_bits(k)) → Bits(half_bits(k)) {
+        match k {
+            divide(sign, _) => λ x y => quotient_of(sign, x, y),
+            product => λ x y => product_half(Sign::unsigned, Size::b64, x, y, 0)
+        }
+    }
+
+    fn second_result(k: Paired) → Bits(half_bits(k)) → Bits(half_bits(k)) → Bits(half_bits(k)) {
+        match k {
+            divide(sign, _) => λ x y => remainder_of(sign, x, y),
+            product => λ x y => high_half(x, y)
+        }
+    }
+
+    fn Possible(k: Paired) → Bits(half_bits(k)) → Bits(half_bits(k)) → Sort {
+        match k {
+            divide(sign, _) => λ x y => CanDivide(sign, x, y),
+            product => λ _ _ => Unit
+        }
+    }
+
+    theorem product_fits(a, b, m: Nat, some: 0 < m, h: a < m, g: b < m): mul(a, b) < mul(m, m) { le_trans(_, _, _, succ_mono_le(_, _, mul_le_mono_l(a, b, m, le_of_lt(_, _, g))), eq_subst_l(λ(k: Nat) => k < mul(m, m), mul_comm(a, m), mul_lt_mono_l(m, a, m, some, h))) }
+
+    theorem product_whole({ n: Nat }, x, y: Bits(n)): BitVec::toNat(long_product(x, y)) = mul(BitVec::toNat(x), BitVec::toNat(y)) {
+        have twice_: n + n = 2 * n := by omega;
+        have le: n <= 2 * n := by omega;
+        let same_ := λ(z: Bits(n)) => BitVec::resize_toNat(n, 2 * n, le, z);
+        have small: mul(BitVec::toNat(x), BitVec::toNat(y)) < bv_limit(2 * n) := eq_subst_r(λ(k: Nat) => mul(BitVec::toNat(x), BitVec::toNat(y)) < bv_limit(k), twice_, eq_subst_l(λ(k: Nat) => mul(BitVec::toNat(x), BitVec::toNat(y)) < k, pow_add(2, n, n), product_fits(_, _, bv_limit(n), pow_two_pos(n), BitVec::toNat_lt_pow(x), BitVec::toNat_lt_pow(y))));
+        chain(BitVec::toNat_mul_mod(_, _), chain(cong_args(λ(a: Nat)(b: Nat) => mod(mul(a, b), bv_limit(2 * n)), same_(x), same_(y)), mod_of_lt(_, _, small)))
+    }
+
+    theorem upper_half({ n: Nat }, x, y: Bits(n)): Bits::slice(long_product(x, y), n, n) = high_half(x, y) {
+        have within_: min(n, 2 * n) = n := min_eq_l(n, 2 * n, by omega);
+        let shifted := chain(map_eq(λ(k: Nat) => BitVec::toNat(BitVec::shift_right(long_product(x, y), k)), _, _, within_), BitVec::toNat_shift_right(2 * n, long_product(x, y), n));
+        map_eq(λ(k: Nat) => BitVec::ofNat(k, n := n), _, _, chain(shifted, map_eq(λ(k: Nat) => div(k, pow(2, n)), _, _, product_whole(x, y))))
+    }
+
+    theorem product_high(size: Size, x, y: Bits(Size::bits(size))): product_half(Sign::unsigned, size, x, y, Size::bits(size)) = high_half(x, y) { upper_half(x, y) }
 
     fn size_of_(sign: Sign, { n: Nat }, x: BitVec(n)) → BitVec(n) {
         match sign {

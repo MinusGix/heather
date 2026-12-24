@@ -185,6 +185,13 @@ today has no string lexer by design), case mapping, graphemes.
 
 ## 5. Round 2: UTF-8 encode/decode and the `Utf8` type
 
+> **Replaced on 2026-12-24.** This section is about the encoder of the kernel before K1 and is kept as a record. Today
+> [utf8.hthr](../../lib/std/text/utf8.hthr) works on words (`u8`, `u32`) with shifts and masks, and `by bv_decide` settles what
+> the bits do, so the byte classes, the split of `BitVec` and the inversion lemmas below are gone. `decode_iff` says
+> that `encode` and `decode` undo each other. [utf8_check.hthr](../../lib/std/text/utf8_check.hthr) has the loop that checks bytes in
+> memory, with the theorem that it is exact. The type `Utf8` had no user and is gone too: the bytes of a
+> string `s` are `Utf8::encode(s)`.
+
 Charter 2026-09-18, after round 1 landed. Pure mathematics on the spec side;
 nothing here waits on `issues/byte-memory-access-model.md`. `encode` is also
 the `abs` the future byte repr will use.

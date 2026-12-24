@@ -1,0 +1,282 @@
+//! Choices that are kept. A value of a type with several constructors, such as
+//! `Option<u64>`, is usually taken apart where it is made, and then the code only
+//! goes to one place or another. It has to be held when it is part of a struct
+//! or of the state of a loop, when it is passed, and when a `let` names it and
+//! it is used later, or more than once.
+//!
+//! It is held as which constructor it is, and then the fields. Constructors
+//! share the places for their fields. A constructor that has nothing for a place
+//! puts a constant there. So for `inductive Shape { dot, square(u64), box(u64, u64) }`
+//! there is a number below 3 and two words, and `square(5)` is held as 1, 5, 0.
+use super::*;
+
+/// How values of a type are held. The terms belong to the present context.
+pub(super) struct Kept {
+    ty: Local,
+    ctors: Vec<Way>,
+    /// Which constructor it is, unless there is only one, and then the fields.
+    slots: Vec<Ty>,
+    tagged: bool,
+    /// The slots with the parts of each constructor.
+    of: Vec<Vec<usize>>,
+}
+
+impl Kept {
+    /// The order in which the code asks for the constructors. The tag of two is
+    /// a bit that says whether it is the second one.
+    fn order(&self) -> Vec<usize> { if self.ctors.len() == 2 { vec![1, 0] } else { (0..self.ctors.len()).collect() } }
+
+    fn tags(&self) -> usize { usize::from(self.tagged) }
+
+    /// Which part of constructor `k` is in slot `j`.
+    fn part(&self, k: usize, j: usize) -> Option<usize> { self.of[k].iter().position(|&i| i == j) }
+}
+
+/// A held choice that is taken apart: where it is, and where each constructor goes.
+struct Asked<'x> { at: &'x [(usize, Ty)], dest: &'x Dest, labels: &'x [usize] }
+
+impl Reader<'_, '_, '_> {
+    /// How a choice is held, if `ty` is one. A disjunction is a proof, and a pass
+    /// of a loop says where the code goes next. Neither is a value to hold.
+    pub(super) fn kept(&mut self, ty: Local) -> Result<Option<Rc<Kept>>> {
+        let ty = self.t.whnf(ty)?;
+        if let Some(kept) = self.choices_kept.get(&ty) { return Ok(kept.clone()) }
+        let kept = self.how_kept(ty)?.map(Rc::new);
+        self.choices_kept.insert(ty, kept.clone());
+        Ok(kept)
+    }
+
+    fn how_kept(&mut self, ty: Local) -> Result<Option<Kept>> {
+        let Some((id, _, _, ctors)) = self.choices(ty)? else { return Ok(None) };
+        if ctors.is_empty() || ctors.len() > 256 || id == self.t.known("Or")? || id == self.t.id("Pass") { return Ok(None) }
+        let (ty, ctors) = self.choice(ty)?.unwrap();
+        let tagged = ctors.len() > 1;
+        let mut slots = match ctors.len() { 1 => vec![], 2 => vec![Ty::Bit], _ => vec![Ty::Word(Width::W8)] };
+        let mut of = vec![];
+        for (_, _, us) in &ctors {
+            let mut mine: Vec<usize> = vec![];
+            for &u in us {
+                let free = (usize::from(tagged)..slots.len()).find(|j| slots[*j] == u && !mine.contains(j));
+                mine.push(free.unwrap_or_else(|| { slots.push(u); slots.len() - 1 }));
+            }
+            of.push(mine);
+        }
+        Ok(Some(Kept { ty, ctors, slots, tagged, of }))
+    }
+
+    /// What is in each place for the choice `x`.
+    pub(super) fn kept_parts(&mut self, kept: &Kept, x: Local) -> Result<Vec<(Local, Ty)>> {
+        (0..kept.slots.len()).map(|j| Ok((self.slot(kept, j, x)?, kept.slots[j]))).collect()
+    }
+
+    fn slot(&mut self, kept: &Kept, j: usize, x: Local) -> Result<Local> {
+        let t = kept.slots[j];
+        let ty = self.t.val(t)?;
+        self.by_cases(kept.ty, ty, &kept.ctors, x, |me, k, fields| {
+            if j < kept.tags() { return me.tag(kept, k) }
+            match kept.part(k, j) {
+                Some(i) => Ok(me.handed(&kept.ctors[k].1, fields, fields.len())?[i]),
+                None => me.nothing(t),
+            }
+        })
+    }
+
+    /// The fields of `x`, if it is constructor `k`, as one tuple.
+    fn slots_of(&mut self, kept: &Kept, k: usize, x: Local) -> Result<Local> {
+        let xs = kept.of[k].iter().map(|&j| self.slot(kept, j, x)).collect::<Result<Vec<_>>>()?;
+        self.t.tuple(&kept.ctors[k].2, &xs)
+    }
+
+    fn tag(&mut self, kept: &Kept, k: usize) -> Result<Local> {
+        if kept.ctors.len() == 2 { self.bit(k == 1) } else { self.word_of(Width::W8, k) }
+    }
+
+    fn word_of(&mut self, w: Width, n: usize) -> Result<Local> {
+        let (bits, n) = (self.t.number(w.bits() as usize)?, self.t.number(n)?);
+        self.known_call("BitVec::ofNat", &[bits, n])
+    }
+
+    fn known_call(&mut self, name: &str, args: &[Local]) -> Result<Local> {
+        let f = self.t.known(name)?;
+        let f = self.t.global_id(f)?;
+        self.t.apply(f, args)
+    }
+
+    /// What is in a place that a constructor has nothing for.
+    fn nothing(&mut self, t: Ty) -> Result<Local> {
+        match t {
+            Ty::Bit => self.bit(false),
+            Ty::Word(w) => self.word_of(w, 0),
+            Ty::Buffer(w) => {
+                let elem = self.t.val(Ty::Word(w))?;
+                self.t.list_of(elem, &[])
+            }
+        }
+    }
+
+    /// The places of a constructor that was just made, given those of its parts.
+    pub(super) fn keep(&mut self, kept: &Kept, k: usize, at: &[(usize, Ty)], line: &mut Line) -> Result<Vec<(usize, Ty)>> {
+        let mut out = vec![];
+        for (j, &t) in kept.slots.iter().enumerate() {
+            if let Some(i) = kept.part(k, j) { out.push(at[i]); continue }
+            let x = if j < kept.tags() { self.tag(kept, k)? } else { self.nothing(t)? };
+            out.push(self.constant_of(x, t, line)?.at[0]);
+        }
+        Ok(out)
+    }
+
+    /// Go to the label for the constructor that the held choice is, with its
+    /// fields: `if tag == 0 { jump … } else { if tag == 1 { … } else { … } }`.
+    pub(super) fn which(&mut self, held: &Held, ty: Local, line: &mut Line, dest: &Dest, labels: &[usize]) -> Result<Read> {
+        let x = self.held(held.term)?;
+        let kept = match self.kept(ty)? {
+            Some(kept) if !kept.slots.is_empty() && held.at.len() == kept.slots.len() => kept,
+            _ => return self.refuse(x, "there is no code that decides which constructor this is"),
+        };
+        if kept.tagged {
+            let tag = self.slot(&kept, 0, x)?;
+            let key = self.key(tag)?;
+            self.note(key, Held { term: key, at: vec![held.at[0]] });
+        }
+        self.ask(0, ty, x, line, &Asked { at: &held.at, dest, labels })
+    }
+
+    /// Whether `x` is constructor number `i` of the order, as a bit.
+    fn asked(&mut self, kept: &Kept, i: usize, x: Local) -> Result<Local> {
+        let tag = self.slot(kept, 0, x)?;
+        if kept.ctors.len() == 2 { return Ok(tag) }
+        let (bits, k) = (self.t.number(8)?, self.word_of(Width::W8, i)?);
+        self.known_call("BitVec::eq_bit", &[bits, tag, k])
+    }
+
+    /// Ask from number `i` of the order on. The last `i` entries of the context
+    /// say that it is none of those before.
+    fn ask(&mut self, i: usize, ty: Local, x: Local, line: &mut Line, all: &Asked<'_>) -> Result<Read> {
+        let kept = self.kept(ty)?.unwrap();
+        if i + 1 == kept.ctors.len() { return self.found_out(i, false, ty, x, line, all) }
+        let mark = self.log.len();
+        let mut line = Line { scope: line.scope.clone(), steps: vec![], outs: line.outs.clone() };
+        let bool_ = self.t.global_id(self.boolean)?;
+        let asked = self.asked(&kept, i, x)?;
+        let e = self.t.exp(asked);
+        let bit = self.value(&e, bool_, &mut line)?;
+        let mut arms = vec![];
+        for yes in [false, true] {
+            let c = self.bit(yes)?;
+            let fact = self.t.put(N::Id(bool_, asked, c))?;
+            self.t.ctx.push(fact);
+            let (x, ty) = (self.t.shift(x, 1)?, self.t.shift(ty, 1)?);
+            let read = if yes { self.found_out(i, true, ty, x, &line, all)? } else { self.ask(i + 1, ty, x, &mut line, all)? };
+            let proof = self.t.at(read.proof)?;
+            arms.push((read.code, self.t.leave(proof)?));
+        }
+        let ((no, n), (yes, y)) = (arms[0], arms[1]);
+        // Whatever the answer is, the same is left to do.
+        let (dest, b) = (all.dest, self.held(bit.term)?);
+        let r = self.out(dest, x)?;
+        self.t.ctx.push(bool_);
+        let (b1, c) = (self.t.shift(b, 1)?, self.t.var(0)?);
+        let fact = self.t.put(N::Id(bool_, b1, c))?;
+        self.t.ctx.push(fact);
+        let either = self.t.shift(r, 2)?;
+        let either = self.t.leave(either)?;
+        let either = self.t.leave(either)?;
+        let (p, ts, env) = (self.program()?, line.scope.ts, self.t.at(line.scope.env)?);
+        let (place, is) = (self.t.place(ts, bit.at[0])?, self.t.holds_at(Ty::Bit, b)?);
+        let code = self.t.call("Code::branch", &[dest.ways, ts, place, yes, no])?;
+        let proof = self.t.call("read_if", &[p, dest.ways, ts, place, yes, no, env, b, is, either, y, n])?;
+        let end = self.done(code, proof, x, dest)?;
+        self.finish(line, end, dest, mark)
+    }
+
+    /// It is number `i` of the order: hand over its fields. The context ends
+    /// with the answers: that it is none of those before, and, with `yes`, that
+    /// it is this one. Otherwise there is no other left.
+    fn found_out(&mut self, i: usize, yes: bool, ty: Local, x: Local, line: &Line, all: &Asked<'_>) -> Result<Read> {
+        let (kept, dest) = (self.kept(ty)?.unwrap(), all.dest);
+        let order = kept.order();
+        let (k, answers) = (order[i], i + usize::from(yes));
+        let at: Vec<_> = kept.of[k].iter().map(|&j| all.at[j]).collect();
+        let left = self.t.left(dest.ways)?;
+        // What the answers say of a choice `z`, at the end of the context.
+        let bool_ = self.t.global_id(self.boolean)?;
+        let answer = |me: &mut Self, j: usize, ty: Local, z: Local| -> Result<()> {
+            let (ty, z) = (me.t.shift(ty, j)?, me.t.shift(z, j)?);
+            let kept = me.kept(ty)?.unwrap();
+            let (asked, c) = (me.asked(&kept, j, z)?, me.bit(yes && j == i)?);
+            let fact = me.t.put(N::Id(bool_, asked, c))?;
+            me.t.ctx.push(fact);
+            Ok(())
+        };
+        // Then its fields are what is left to hand over: `leave(fields(z)) == out(z)`.
+        let same = |me: &mut Self, ty: Local, z: Local| -> Result<(Local, Local)> {
+            let (ty, z) = (me.t.shift(ty, answers)?, me.t.shift(z, answers)?);
+            let kept = me.kept(ty)?.unwrap();
+            let xs = me.slots_of(&kept, k, z)?;
+            let r = me.out(dest, z)?;
+            let leaves = me.leaving(&dest.outs, all.labels[k], xs)?;
+            Ok((me.t.put(N::Id(left, leaves, r))?, r))
+        };
+        self.t.ctx.push(kept.ty);
+        let (ty1, z) = (self.t.shift(ty, 1)?, self.t.var(0)?);
+        for j in 0..answers { answer(self, j, ty1, z)?; }
+        let mut motive = same(self, ty1, z)?.0;
+        for _ in 0..answers {
+            let fact = self.t.ctx.pop().unwrap();
+            motive = self.t.put(N::Pi(fact, motive))?;
+        }
+        let motive = self.t.leave(motive)?;
+        let mut is = self.recursor_of(kept.ty, motive)?;
+        for (c, (ctor, domains, _)) in kept.ctors.iter().enumerate() {
+            let made = self.enter_arm(*ctor, domains, x, kept.ty)?;
+            let N::Id(ty, _, made) = self.t.el.a.get(made) else { unreachable!() };
+            for j in 0..answers { answer(self, j, ty, made)?; }
+            let (goal, r) = same(self, ty, made)?;
+            let mut arm = if c == k { self.t.refl(left, r)? } else {
+                // One of the answers is wrong for this constructor.
+                let j = order.iter().position(|&o| o == c).unwrap().min(i);
+                let h = self.t.var(answers - 1 - j)?;
+                self.known_call(if j < i { "impossible_tf" } else { "impossible_ft" }, &[goal, h])?
+            };
+            for _ in 0..answers + domains.len() { arm = self.t.leave(arm)?; }
+            is = self.t.apply(is, &[arm])?;
+        }
+        is = self.t.apply(is, &[x])?;
+        for j in (0..answers).rev() { let h = self.t.var(j)?; is = self.t.apply(is, &[h])?; }
+        self.jump_as(all.labels[k], &at, x, is, line, dest)
+    }
+
+    /// A call that gives back a choice, which has to be held. It is taken apart
+    /// and made again: `match f(x) { None => None, Some(y) => Some(y) }`.
+    pub(super) fn made_again(&mut self, view: View, ty: Local, line: &mut Line, dest: &Dest) -> Result<Read> {
+        let x = self.view_term(&view)?;
+        let (ty, ctors) = self.choice(ty)?.unwrap();
+        let N::Global(family, _) = self.t.el.a.head_of(ty) else { unreachable!() };
+        let motive = { let to = self.t.shift(ty, 1)?; self.t.lam(ty, to)? };
+        let head = self.recursor_of(ty, motive)?;
+        let arms = ctors.iter().map(|c| self.t.src(c.0)).collect();
+        let rest = self.split(Cases { family, head, motive, arms, on: view, extra: vec![] }, ty, line, dest)?;
+        // For any `z`, `z == match z { … }`: for each constructor by `Refl`.
+        self.t.ctx.push(ty);
+        let (ty1, z) = (self.t.shift(ty, 1)?, self.t.var(0)?);
+        let (ty1, there) = self.choice(ty1)?.unwrap();
+        let again = self.by_cases(ty1, ty1, &there, z, |me, k, fields| {
+            let ctor = me.t.shift(there[k].0, fields.len())?;
+            me.t.apply(ctor, fields)
+        })?;
+        let same = self.t.put(N::Id(ty1, z, again))?;
+        let motive = self.t.leave(same)?;
+        let mut is = self.recursor_of(ty, motive)?;
+        for (ctor, domains, _) in &ctors {
+            let made = self.enter_arm(*ctor, domains, x, ty)?;
+            let N::Id(ty, _, made) = self.t.el.a.get(made) else { unreachable!() };
+            let mut arm = self.t.refl(ty, made)?;
+            for _ in domains { arm = self.t.leave(arm)?; }
+            is = self.t.apply(is, &[arm])?;
+        }
+        is = self.t.apply(is, &[x])?;
+        let (p, env, out, h, y) = (self.program()?, self.t.at(line.scope.env)?, self.t.at(dest.out)?, self.t.at(rest.proof)?, self.t.at(rest.value)?);
+        let proof = self.t.call("read_same", &[ty, p, dest.ways, line.scope.ts, rest.code, env, out, x, y, is, h])?;
+        self.done(rest.code, proof, x, dest)
+    }
+}

@@ -95,10 +95,22 @@ Lean proofs in [`lean/k1`](../lean/k1/README.md) cover part of it:
 | The core rules can't prove falsehood, in the lowest universes | higher universes in that same proof |
 | The same for all universes, when there are no earlier definitions | the two combined |
 | A checker written in Lean follows the core rules | the two Rust kernels |
-| Some facts about data type declarations, and sets that behave like them | **that data types keep the logic consistent** ([plan](kernel/k1-metatheory.md#plan-data-types-keep-the-logic-consistent)) |
+| Definitions, inductive types, structures and coinductive records keep the logic consistent, in the lowest universes ([how](kernel/k1-metatheory.md#plan-data-types-keep-the-logic-consistent)) | **that the Rust kernels follow these rules** |
 
-The last row matters most: nearly all of the library uses data types. Their rules
-are standard, but we haven't proved that ours are safe.
+The last row matters most, because nearly all of the library uses data types. The theorem
+(`Checked.empty_needs`) says: take any list of declarations without axioms, where each one was checked once
+by the rules. A proof of `Empty` from them would need `Sort(3)` or higher somewhere.
+
+**What still separates this theorem from the Rust code:**
+
+1. **Nobody proved that `crates/k1` follows the rules.** They were written down in Lean by hand. If the program has
+   a bug, or a rule in Lean says something else, the theorem doesn't notice. A test compares the generated
+   types and reductions on three examples. The rest is reading and other tests.
+2. **Universes from `Sort(3)` on** are left out. The library writes nothing above `Sort(1)`, but nobody measured at which
+   levels its generic definitions are used.
+3. **Axioms.** The theorem allows none, so it says nothing about a development that has one.
+4. **`heather check` runs the fast kernel**, `k1-arena`. Only tests connect it with `k1`.
+5. **Lean.** You trust its kernel, and its three standard axioms.
 
 ### 2. The kernel program
 
@@ -257,7 +269,7 @@ the same thing depends on how you built it.
 
 `heather build` and `heather run` have one compiler, which is written and proved in Heather. It makes code for functions
 on machine words, `Bool` and lists of words, and refuses all others. No C compiler takes part.
-[What the proof rests on](#object-files) is below.
+What the proof rests on is below, for [object files](#object-files) and for [`heather run`](#programs-that-heather-run-starts).
 
 The previous toolchain had a proved optimizing compiler. It's archived under the tag
 `legacy-final-2026-12` and doesn't run on K1. The
@@ -288,6 +300,16 @@ processor and the system, and on these:
 A test links the four functions `sum`, `memchr`, `memcmp` and `lower_bound` into C programs in three ways and compares their answers with
 plain C. It is there to check these assumptions.
 
+### Programs that `heather run` starts
+
+`heather run` writes a program that calls the function and starts it, without a linker. The theorem (`Elf::Runs` in [`lib/native/executable`](../lib/native/executable/runs.hthr)) says: when Linux has started this
+file, the program gets to the system call that writes the function's result, or it stops because a precondition doesn't hold. It uses no axioms. Instead of a linker, a caller and a header, it rests on these:
+
+- **Linux starts a program as the format says** (`Elf::Started`). Our description of the format is [`Elf::read_program`](../lib/native/executable/format.hthr). Linux puts each segment in memory at its address
+  and with its rights, starts at the entry, and `rsp` points to the end of a stack that is apart from the segments. Nothing is assumed about the other registers. That this *can* hold for each such program is proved (`can_be_started`).
+- **There is enough stack.** The theorem names the number of words, except for functions that call themselves.
+- **Linux writes the bytes that it is asked to write**, and the command shows them as the right value. The theorem ends at the system call, and Rust code does the rest.
+
 ### Proofs about machine code in `lib/x86/Thread`
 
 The compiler's theorem is built on these.
@@ -302,8 +324,11 @@ assumptions. They use no axioms. They rest on:
   place (`Shows`).
 - **The system leaves the thread undisturbed** (`Undisturbed`). Nobody else writes its memory
   or page tables while it runs, and the kernel brings it back as it was after each interrupt.
+- **The kernel answers system calls as they are documented** (`Heeds`, with one line for each call in
+  `Thread/Linux`), for programs that make some. It changes only what the call says, and may never
+  come back.
 
-The last two are hypotheses in the theorem, so you can read them there. The last one isn't quite true of
+The last three are hypotheses in the theorem, so you can read them there. `Undisturbed` isn't quite true of
 Linux, which may change page tables while a thread runs, and nobody has proved that any
 run meets all of them. [In detail](native/compiler-design.md#11-the-machine-underneath).
 
@@ -317,8 +342,8 @@ run meets all of them. [In detail](native/compiler-design.md#11-the-machine-unde
 ## Known gaps, most important first
 
 1. Compiled functions on `Nat`, and whole programs, have no proof connecting them to their source. Functions on machine words do.
-2. Data types aren't covered by the consistency proof.
-3. Neither Rust kernel is proved to follow the rules.
+2. Neither Rust kernel is proved to follow the rules.
+3. The consistency proof stops below `Sort(3)`.
 4. Nothing shows you the exact statement the kernel checked. So nothing notices either if an import
    changes what a line of yours means.
 5. `--deny-axioms` reads the source instead of asking the kernel.

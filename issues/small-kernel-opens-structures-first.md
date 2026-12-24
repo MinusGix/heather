@@ -45,9 +45,42 @@ The three columns are about the same, and the limit in `library.rs` is down agai
   pairs, finite sets and tables, which are structures, and whose orders are instances made of smaller instances. With 100 million steps, 44 are left, 24 of them general, such as `List::has_row` (one induction and one
   `ground`) and `Flow::solve_le`. It isn't shown yet that opening structures first is the reason here too. `heather wire` on a file that imports `std::graph::graph`, and `heather replay --partial --json`, show the smallest ones.
 - 2026-12-24: `lib/std/memory` has 71 more, nearly all about its hash tables, so the limit in `library.rs` is 366 now. With 100 million steps, 45 of the 71 are left, and 7 others appear: these use a definition that didn't finish before, so they weren't tried. A small one is `Table::count_put` in [hash_map.hthr](../lib/std/memory/hash_map.hthr). It says how many entries a table has after `put`, takes two cases and `omega`, and compares two tables that the small kernel opens.
+- 2026-12-24: the real numbers (`CReal`, a structure of a sequence and a proof) got around this without a change to `ring` or the kernel, and their group still allows no unfinished proof.
+  The four facts that helped, in [creal/field.hthr](../lib/std/num/creal/field.hthr) and [approx.hthr](../lib/std/analysis/functions/approx.hthr):
+  - The instance comes out of a theorem, `inst fn CReal::field → OrderedField<CReal> { CReal::operations.field }`. A theorem isn't opened, so `x + y` stays `x + y`. The equations with the
+    operations that compute are other fields of the same theorem. Proofs about `pi` went from more than 150 million steps to less than 10. This may help `Mod(n)`, where nothing evaluates in the general theorems.
+  - A general theorem about any ordered field, used at an instance that *can* be opened, doesn't help: the statement alone took more than 20 million steps.
+  - `exp`, `log` and the others are taken out of an existence theorem in the same way.
+  - A function returns a number together with its proof, `∃ r: Rat, |x - ofRat(r)| <= ofRat(e)`. Then no theorem has to compare the number with its unfolded definition.
 - 2026-12-24: The tries, heaps and union-find with proofs as fields (`lib/std/data/{map,heap,uf}`) have 43 more, so the limit is 344. 19 of them compute examples. With 100 million steps 12 are left:
   `Trie::len_onto`, `get_leave`, `agree_remove` and `agree_insert` of `PriorityQueue`, and 8 in `uf`, four of which are its examples. Again the statements are about functions on structures that hold
   proofs. That those are opened first is still a guess for these.
 - 2026-12-24: Both together, after the merge: 412. 366 with `lib/std/memory`, and 46 in `lib/std/data/{tree,map,heap,uf}`. `UnionFind::eight_elements` counts in the group of `std/cost` now, which has all steps.
 - 2026-12-24: Fenwick trees and windows ([fenwick.hthr](../lib/std/data/tree/fenwick.hthr), [window.hthr](../lib/std/data/list/window.hthr)) have 13 more, and one in `leftist.hthr` is gone, so the limit is 424. In `fenwick.hthr` and its
   imports 22 don't finish in 5 million steps, and 3 don't in 100 million. So nearly all of these are only slow.
+- 2026-12-24: The UTF-8 check has 28 more and the edit distance 20 ([edit_distance.hthr](../lib/std/text/edit_distance.hthr), [edit_row.hthr](../lib/std/text/edit_row.hthr), [edit_row_is.hthr](../lib/std/text/edit_row_is.hthr)), so the limit is 472. Most of
+  the 20 are not only slow: with 100 million steps 16 are left, among them the program `EditRow::distance` itself and not just proofs about it. The others are the example `kitten`, the equations of the three loops, `entry_is`, and all ten in
+  `edit_row_is.hthr`. For the UTF-8 files the run with 100 million steps was killed at its memory or time limit, so nothing is known there.
+  Here the reason isn't structures. This small theorem doesn't finish either, and with `100` in place of `0xffffffff` a sum of two words does:
+
+  ```heather
+  import std::word; import std::num; import std::num::facts; import std::data::list::list;
+  theorem t(a: u32, h: a.toNat() < 0xffffffff): (a + 1).toNat() = a.toNat() + 1 { by omega }
+  ```
+
+  `b <= a` and `a < 0xffffffff` give `b < 0xffffffff` without trouble, so it is the remainder by `2^32` in the sum of words that is likely counted in unary. A loop that reads and writes `r[j + 1]` with `j: u64` has the same trouble.
+- 2026-12-24: The balanced tree with summaries and the interval tree have 5 more, and 2 in `wbtree.hthr` are gone, so the limit is 525. With 100 million steps 4 of the 5 finish. The other is `clear_of_iff` in
+  [regalloc.hthr](../lib/std/sys/regalloc.hthr), an induction whose cases are lemmas about `SummaryMap`, a structure with proofs and three instances. A proof by `ground` over the opened definitions of a tree (`Tree::shrunk_remove`) didn't
+  finish either, until its cases were lemmas about sizes that `omega` proves.
+- 2026-12-24: What each of the two ways is worth, for two of the theorems about `Mod(n)`, `Invertible::mul` and `Invertible::cancel`. The small kernel finishes with this many steps, up to the next power of two:
+
+  | | `ring` at `Mod(n)`, as now | the same, proved for any ring and then applied |
+  | --- | --- | --- |
+  | both theorems | 67 million | 4.2 million |
+  | `a * b * c * d * e = a * (b * (c * (d * e)))` | 16.8 million | below 0.8 |
+  | with six factors | 67 million | 3.2 million |
+
+  The fast kernel takes 13 thousand steps for each of the two, and about 2400 more for each factor. So the cause is only in how the small kernel opens structures. A change in `ring` makes it 15 to 20 times
+  faster, but it still grows, since the statement alone is opened in the same way (eight factors: more than 13 million). Only the change in the kernel ends the growth.
+  Cheaper normal forms ([[ring-certificate-kernel-cost]]) don't help here: the same 522 proofs of the group `std` are unfinished with and without them.
+- 2026-12-24: The heap in `lib/std/memory/heap` has 134 more. There the reason is another one: [[small-kernel-opens-numbers-under-succ]].

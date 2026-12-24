@@ -17,8 +17,8 @@ fn first_two(xs: List<u8>, n: u64, h: n.toNat() <= len(xs)) → u64 {
 }
 ```
 
-Today `xs[1]` is allowed because `omega` runs in the source. The compiler has no search of its own: `lib/native/knowledge.hthr` can carry facts through
-code and nothing collects them. Someone whose code is slow because of one unknown fact isn't told.
+Today `xs[1]` is allowed because `omega` runs in the source. The optimizer (`lib/native/optimize`) finds facts for itself: from tests on the way, from ranges, and from rules.
+`heather build --missing-facts` says which fact would have helped. A fact *proved in the source* counts where the program says `proved(h)`. What is missing is that hypotheses count by themselves, and one search for both.
 
 The previous toolchain had a first version: a request for a fact, with a list of ways to find it and a limit on the work, and a verified range analysis
 as one of them.
@@ -34,7 +34,8 @@ says, analyses such as ranges, theorems that are marked for it, then `omega` and
   compiler.
 - Both sides of a test are known where they matter. In the old compiler, with `let a := x < y; let b := y < z;` made before the branches, the arm where both failed knew
   only one of the two.
-- Two facts give a third: `a <= b` and `b <= c` give `a <= c`.
+- *(Works in the new one: `Graph::tell` passes facts backwards.)*
+- *(Not in the optimizer yet.)* Two facts give a third: `a <= b` and `b <= c` give `a <= c`.
 
 ## Done when
 

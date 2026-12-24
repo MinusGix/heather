@@ -1,6 +1,6 @@
 ---
 title: partial fn is accepted and means fn, and six other words do nothing
-status: open
+status: closed
 labels: [bug, syntax, elaborator, lost-in-cutover]
 area: language
 created: 2026-12-24
@@ -27,3 +27,7 @@ A word with no effect is an error that says so, as for `runtime fn`. The list is
 ## Done when
 
 Each word above either does something or is refused by name, with a test for each.
+
+## Log
+
+- 2026-12-24: Closed. The notation session made each of these words an error that names it, except `rule theorem`, which the optimizer reads now. `crates/k1-cli/tests/unread_syntax.rs` has a line for each. What `partial` could mean is [[partial-functions-coinductive]].

@@ -162,7 +162,7 @@ theorem forced_closed (D : Signature) : ClosedTests D (forced D) where
   empty t m h P c := c.empty t m (h P c)
   sempty t m h P c := c.sempty t m (h P c)
 
-theorem invariant_closed (ok : Invariant D R) : ClosedTests D (Reject D R) where
+theorem invariant_closed [Bare D] (ok : Invariant D R) : ClosedTests D (Reject D R) where
   loop := .loop no_k_section
   step := reject_step
   pi := reject_pi
@@ -289,17 +289,17 @@ theorem forced_invariant (e : Exposure D) (s : SlotFree D) : Invariant D (forced
   sempty := forced_sempty
 
 /-- Any solution must already realize every forced demand. -/
-theorem forced_le (ok : Invariant D R) (h : forced D G T) : Reject D R G T :=
+theorem forced_le [Bare D] (ok : Invariant D R) (h : forced D G T) : Reject D R G T :=
   h _ (invariant_closed ok)
 
-theorem invariant_exists_iff :
+theorem invariant_exists_iff [Bare D] :
     (∃ R : TestRel, Invariant D R) ↔ Exposure D ∧ SlotFree D := by
   constructor
   · rintro ⟨_,ok⟩
     exact ⟨fun h => reject_observable (forced_le ok h), fun l h => ok.slot l (forced_le ok h)⟩
   · exact fun ⟨e,s⟩ => ⟨_,forced_invariant e s⟩
 
-theorem no_hit_of_forced (ng : ∀ i, D.arity i = none) (e : Exposure D) (s : SlotFree D) :
+theorem no_hit_of_forced [Bare D] (ng : ∀ i, D.arity i = none) (e : Exposure D) (s : SlotFree D) :
     ¬ Hit D :=
   no_hit_of_invariant ng (forced_invariant e s)
 

@@ -301,8 +301,7 @@ impl Elab<'_, '_> {
                     global = Some(id);
                     self.global(id, levels)?
                 } else {
-                    if matches!(self.a.get(ty), Sort(_)) && matches!(self.a.get(v), Var(_))
-                        && let Some(pair) = self.bound_receiver(v, field)? {
+                    if matches!(self.a.get(ty), Sort(_)) && let Some(pair) = self.class_receiver(v, field)? {
                         (v, ty) = pair;
                         bound = true;
                     }
@@ -317,25 +316,15 @@ impl Elab<'_, '_> {
                         return self.positional(pair.0, pair.1, args, types, d);
                     }
                     // For a type that is a parameter, its bounds have the methods.
-                    if matches!(self.a.get(ty), Var(_)) && let Some((class, of)) = self.bound_receiver(ty, field)?
-                        && let Global(id, _) = self.a.head_of(of)
-                        && let Some(i) = self.module.families[&id].projections.iter().position(|p| p == field)
-                    {
+                    if matches!(self.a.get(ty), Var(_)) && let Some(class) = self.bound_receiver(ty, field)?
+                        && let Some(op) = self.operation_of(class, (v, ty), (whole, *f), d)? {
                         ensure(!decorated, "expected global")?;
-                        if self.module.record_info { self.note_member(f.span, id); }
-                        self.may_change(whole, id + 2 + i as u32, 0)?;
-                        let (x, t) = self.project(class, of, field)?;
-                        let t = self.a.whnf(self.module, t, d)?;
-                        let Pi(dom, cod) = self.a.get(t) else { return Err(tactics::err(format!("`{field}` is not a method")).at(f.span)) };
-                        self.a.attempt(self.module, ty, dom, true).map_err(|e| self.mismatch(e, dom, ty))?;
-                        let (x, t) = (self.a.put(App(x, v))?, self.a.sub(cod, v)?);
-                        return self.positional(x, t, args, types, d);
+                        return self.positional(op.0, op.1, args, types, d);
                     }
                     let head = self.a.head_of(ty);
                     let receiver_type = if let Global(id, _) = head { Some(id) } else { None };
                     let owner = match head {
-                        Global(id, _) => {
-                            let Some(family) = self.module.families.get(&id) else { return Err(self.no_method((v, written), field).at(f.span)) };
+                        Global(id, _) if let Some(family) = self.module.families.get(&id) => {
                             if family.projections.iter().any(|s| s == field) {
                                 ensure(!decorated, "expected global")?;
                                 if self.module.record_info { self.note_member(f.span, id); }
@@ -348,21 +337,32 @@ impl Elab<'_, '_> {
                                 if self.module.record_info && let Global(id, _) = self.a.head_of(ty) { self.note_member(f.span, id); }
                                 return self.field_call((parent, ty), field, args, types, whole, d);
                             }
-                            family.owner.as_str()
+                            Some(family.owner.as_str())
                         }
-                        Nat => "Nat",
-                        Squash(_) => "Squash",
-                        _ => return Err(self.no_method((v, written), field).at(f.span)),
+                        Nat => Some("Nat"),
+                        Squash(_) => Some("Squash"),
+                        _ => None,
                     };
-                    let key = format!("{owner}::{field}");
-                    let found = self.module.method(receiver_type, &key);
+                    let key = owner.map(|owner| format!("{owner}::{field}"));
+                    let found = key.as_ref().and_then(|key| self.module.method(receiver_type, key));
                     // A method that stands beside its type goes before one from elsewhere.
                     let beside = |id| receiver_type.is_some_and(|owner| self.module.origin(owner) == self.module.origin(id));
-                    if self.naming.is_some_and(|(own, _)| self.module.qualified(self.ast[own]) == key) && !found.is_some_and(beside) {
-                        return Err(self.itself(&key, found).at(f.span));
+                    if let Some(key) = &key && self.naming.is_some_and(|(own, _)| self.module.qualified(self.ast[own]) == *key) && !found.is_some_and(beside) {
+                        return Err(self.itself(key, found).at(f.span));
                     }
-                    let id = found.ok_or_else(|| self.module.ambiguity(&key)
-                        .unwrap_or_else(|| tactics::err(format!("unknown field or method `{field}` on `{owner}`"))))?;
+                    let Some(id) = found else {
+                        let error = match (owner, &key) {
+                            (Some(owner), Some(key)) => self.module.ambiguity(key)
+                                .unwrap_or_else(|| tactics::err(format!("unknown field or method `{field}` on `{owner}`"))),
+                            _ => self.no_method((v, written), field).at(f.span),
+                        };
+                        // What a type has itself goes before what its classes have.
+                        if let Some(class) = self.instance_receiver(written, field)? && let Some(op) = self.operation_of(class, (v, written), (whole, *f), d)? {
+                            ensure(!decorated, "expected global")?;
+                            return self.positional(op.0, op.1, args, types, d);
+                        }
+                        return Err(error)
+                    };
                     if self.module.record_info { self.note_member(f.span, id); }
                     slot = receiver_type.and_then(|owner| self.module.receiver_slot(id, owner)).unwrap_or(0);
                     self.may_change(whole, id, slot)?;
@@ -472,7 +472,9 @@ impl Elab<'_, '_> {
                         }
                     }
                     global = Some(id);
-                    self.global(id, levels)?
+                    // `mul(a, b)` is `a * b`. Alone, `mul` keeps its name.
+                    let operator = if args.len() == 2 { self.module.operator_named(id) } else { None };
+                    self.global(operator.unwrap_or(id), levels)?
                 } else if let Some(e) = self.module.ambiguity(&name).or_else(|| self.module.withheld(&name)) {
                     return Err(e.at(head_span));
                 } else if sequence {
@@ -903,6 +905,20 @@ impl Elab<'_, '_> {
         let (x, result) = self.positional(x, ty, args, &[], d)?;
         self.equate(result, goal)?;
         Ok(x)
+    }
+
+    /// `x.f`, for an operation of a class at the type of `x`. A law isn't one.
+    fn operation_of(&mut self, (class, of): (E, E), (x, ty): (E, E), (whole, f): (Index, s::Name), d: usize) -> Result<Option<(E, E)>> {
+        let field = self.ast[f.kind];
+        let Global(id, _) = self.a.head_of(of) else { return Ok(None) };
+        let Some(i) = self.module.families[&id].projections.iter().position(|p| p == field) else { return Ok(None) };
+        if self.module.record_info { self.note_member(f.span, id); }
+        self.may_change(whole, id + 2 + i as u32, 0)?;
+        let (g, t) = self.project(class, of, field)?;
+        let t = self.a.whnf(self.module, t, d)?;
+        let Pi(dom, cod) = self.a.get(t) else { return Err(tactics::err(format!("`{field}` is not a method")).at(f.span)) };
+        self.a.attempt(self.module, ty, dom, true).map_err(|e| self.mismatch(e, dom, ty))?;
+        Ok(Some((self.a.put(App(g, x))?, self.a.sub(cod, x)?)))
     }
 
     /// `x.field(args)`, where the field can have arguments in braces, and names

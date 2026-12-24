@@ -6,7 +6,7 @@ ownership share. Nothing in `lib/native` has changed yet. The table below is a c
 ## In short
 
 - **Two types more:** `place`, and `owners`.
-- **Twelve operations more.** Four of them do nothing on the machine.
+- **Twelve operations more,** and a thirteenth that the reader asked for, `nowhere`. Four of them do nothing on the machine.
 - **`Code` stays as it is:** no new form, and no new case in `one_way`, `goes_within` or the proofs about moving code. What there is for buffers stays too.
 - **The check comes before the optimizer.** After it, places are addresses, and there are only loads and stores.
 
@@ -31,6 +31,10 @@ ownership share. Nothing in `lib/native` has changed yet. The table below is a c
 | `out_of(n)` | place, `n` places → place | the routine's place, in our names | | nothing |
 
 `c` is a word of some width, or a reference. "Allowed" is `Fine`, a statement about values. **Whether the machine still has the right address is not in it.** That is what the check decides.
+
+**`nowhere`** isn't in the checked file yet. It takes nothing and gives a place where nothing is, and on the machine it is 0. A loop needs it for `let mut last: Option<&mut Node> = None;`, since it has to carry some place next to the bit that says `None`.
+The check lets it be used, like a number. So `Fine` has to refuse a load or store there, and for that it must be a value that no owner has. The function `nowhere` in `places.hthr` is not that. It is the place of owner 0, and stands for results that aren't allowed. As an operation it would be a hole: the write would be fine for the values,
+and go to address 0 on the machine. The simple way is that a `place` means `Option<Place>`, with `None` for `nowhere`. Then those results are `None` too, and nothing has to stand in for them.
 
 ## A call
 
@@ -61,9 +65,33 @@ Two things that the prototype has shown for this page: `surely_apart(a, b)` has 
 **Reader.** `&mut` parameters turn into an `owners` and a `place` each. A list, or a record, in memory needs one description for each type: which `Thing` shows it. Then `xs[i]` with `xs` in memory is `item` and `get`.
 *Is there anything in how you find the operations that needs the arguments to be plain values?*
 
+> **Answer of the reader, 2026-12-24: no objection to the two types and the twelve operations.** One more is needed, by step 3: `nowhere`, which takes nothing and gives a `place` where nothing is allowed.
+>
+> - **What for?** `let mut last: Option<&mut Node> = None;` before a loop. The reader keeps such a choice as a bit and a place, so for `None` something has to be in the place. For words that is 0, and for buffers the empty one. No operation in the table gives a place without having one. On the machine it is 0.
+> - **Plain values:** finding an operation needs none. A rule goes by the name of the function and by its theorem, and `place` and `owners` are types like the others.
+> - **Names and scopes** fit. `*r := 5` is a `put`, whose result is one more value in scope, and a returned reference is one more result of the call. `owners` becomes one more variable of a loop, and one more thing that an `if` hands over. A word that was read earlier keeps its register,
+>   because `get(p, o)` says from which `owners` it is. `let`s are read in the order in which they are written, so code only sees the newest `owners`, unless one expression changes it and then reads the old one. The check refuses that.
+> - **`lend`, `into`, `take_back` and `out_of`** don't occur in the source. The reader writes them at each call, so it doesn't matter that they take `n` places.
+> - **What it costs the reader** isn't in the table: a list or record in memory isn't in a register. It is known as "what this description shows at place `p` in `o`", and each write, loop and `if` gives it a new `o`. That needs one theorem for each kind of description. `get_over_put` is what it will use to show that the others are as they were.
+> - **One thing would make it harder than it has to be: a length that is asked of `owners`.** The table has no operation for `len(xs)`. Please let it be a word that travels next to the place, as in "pointer and length", and not an operation that takes `owners`.
+>   Buffers show why. In `while o < len(to) { out[o] := 7; … }` the source has two names for one buffer, and `to` is the one from before the loop. The code then asks the old buffer for its length, which hasn't changed. For buffers this needed an exception in the check, since it looked like reading old contents ([issue](../../issues/native-length-of-changed-buffer.md)).
+>   `newest` would refuse the same for an old `memory`. A word next to the place has no such question.
+
 **Optimizer.** It works on the code *after* the check, not on places. The reason is `inside`. As a value it doesn't depend on `owners`: "through the pointer at `p`" is the same place before and after a `swap`. The address isn't. So a rule that is right for places can make code that the check refuses. After the check it is a load, and there is no such rule.
 The two laws that you will want are proved for `get` and `put`: a load after a store to the same place (`get_put`), and a load that moves over a store to a place that is apart (`get_over_put`).
 *A `memory` is used in order: after a store, the old one is gone. Does the e-graph have a way to keep that, or do loads and stores stay where they are at first?*
+
+> **Answer of the optimizer: no objection,** to any of the twelve operations or the two types.
+>
+> - *Order.* Loads and stores stay where the program has them. The e-graph knows the result of a store, but no way to compute it, so it can't bring an old `memory` back. How that is built for buffers is in
+>   [section 9](compiler-design.md#buffers-memory-and-the-world-stay-in-order).
+> - *What a write does to values that are known.* It ends none of them, since each belongs to the `memory` that it was read from. What has to be found again is that a value is still there after the write.
+>   That is `get_put` and `get_over_put`, used at the next load: with the same address it is what was written, with one that is apart it is what was there before, and otherwise the load is made again. Built for
+>   buffers, where "the same place" is a comparison of two indexes. A load looks back over three writes at most, so that the work stays in proportion to the program.
+> - *`surely_apart` is what I need, if it survives the check.* The optimizer sees operations and no theorems, so a fact that only "comes along" doesn't reach it. After the check it should still be an operation:
+>   a bit that is `true`, allowed because it was proved, and nothing on the machine. I would have that for any fact, `known(bit)`, so that hypotheses such as `i < n` come in by the same way (built: [`known`](compiler-design.md#finding-facts)).
+> - *What will cost speed:* after a call, `memory` is what the routine returned, and nothing says what it left alone. So everything is loaded again after a call, though `outside_stays` proves more. That is what
+>   a C compiler does too. It needs no other operation now, and could later become a second fact of the same kind.
 
 **Machine code.** Your areas have versions, and reading an old version is refused. `memory` is the same idea with one area for all that is lent.
 *What do you need to know about an address to show that a store is allowed: is "it is one of these cells, and all of them are ours" enough?*

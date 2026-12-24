@@ -213,4 +213,62 @@ impl Elab<'_, '_> {
         }
         Ok(found)
     }
+
+    /// The class that `K.f` means, for a type `K`.
+    pub(super) fn class_receiver(&mut self, carrier: E, field: &str) -> Result<Option<(E, E)>> {
+        if matches!(self.a.get(carrier), Var(_)) && let Some(pair) = self.bound_receiver(carrier, field)? { return Ok(Some(pair)) }
+        self.instance_receiver(carrier, field)
+    }
+
+    /// The same for a type that has an instance, as `U.get(u)` with `instance Has<U>`.
+    /// The classes behind `+` and `xs[i]` count only if no other has the name.
+    pub(super) fn instance_receiver(&mut self, carrier: E, field: &str) -> Result<Option<(E, E)>> {
+        if let Some(d) = &self.module.names.demand { d.classes_with(field) }
+        let kind = self.carrier_level(carrier, 0)?;
+        let kind = self.a.put(Sort(kind))?;
+        let mut classes: Vec<_> = self.module.families.iter()
+            .filter(|(id, f)| f.class && !f.params.is_empty() && self.module.knows(**id) && (f.projections.iter().any(|p| p == field)
+                || self.module.method(Some(**id), &format!("{}::{field}", f.owner)).is_some()))
+            .map(|(&id, f)| (f.owner.starts_with("Operator::"), id)).collect();
+        classes.sort_unstable();
+        let mut found: Option<(u32, (E, E))> = None;
+        for (operator, id) in classes {
+            if operator && found.is_some() { break }
+            let mark = self.a.mark();
+            let Some(pair) = self.instance_for(id, carrier, kind)? else { self.a.rollback(mark); continue };
+            if let Some((other, _)) = found {
+                let (a, b) = (self.module.global_name(other), self.module.global_name(id));
+                let of = self.format_local(carrier, self.ctx.len());
+                return Err(tactics::err(format!("`{field}` could be from `{a}` or from `{b}` here, since `{of}` has an instance of both. \
+                    In a function for any `A: {a}`, `A.{field}` is the one of `{a}`")))
+            }
+            found = Some((id, pair));
+        }
+        Ok(found.map(|f| f.1))
+    }
+
+    // An instance of a class at a type. It says what the other parameters are.
+    fn instance_for(&mut self, class: u32, carrier: E, kind: E) -> Result<Option<(E, E)>> {
+        let ls = self.a.levels.fresh_args(self.module.arity(class))?;
+        let mut goal = self.a.put(Global(class, ls))?;
+        let ty = self.module.db.borrow().decl_type(class).map_err(|_| "invalid class")?;
+        let mut ty = self.a.import(self.module, ty, ls, 0)?;
+        for i in 0..self.module.families[&class].params.len() {
+            let Pi(dom, rest) = self.a.get(ty) else { return Ok(None) };
+            let x = if i > 0 { self.a.fresh(self.ctx, dom)? } else {
+                match self.a.attempt(self.module, kind, dom, true) {
+                    Ok(()) => carrier,
+                    Err(e) if e.is_resource_error() => return Err(e),
+                    Err(_) => return Ok(None),
+                }
+            };
+            goal = self.a.put(App(goal, x))?;
+            ty = self.a.sub(rest, x)?;
+        }
+        match self.algebra_instance(goal) {
+            Ok(x) => Ok(Some((x, self.a.zonk(goal)?))),
+            Err(e) if e.is_resource_error() => Err(e),
+            Err(_) => Ok(None),
+        }
+    }
 }

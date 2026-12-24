@@ -48,19 +48,15 @@ fn Takers::send(self: &mut Takers, t: Text) → Answer<Nat> {
     }
 }
 
-theorem Takers::less(file: Takers, t: Text): Answer::Less(λ file => len(file.answers), file, Takers::send(file, t)) { by ground(Takers::send, Answer::Less, len) }
-
-theorem Takers::took(file: Takers, t: Text): Took(λ file => file.sent, file, t, Takers::send(file, t)) { by ground(Takers::send, Took, take_len) }
-
 instance Send<Takers> {
     send := Takers::send,
     signals := λ file => len(file.answers),
-    less := Takers::less
+    less := λ _ _ => by ground(Takers::send, Answer::Less, len)
 }
 
 instance Takes<Takers> {
     sent := λ file => file.sent,
-    took := Takers::took
+    took := λ _ _ => by ground(Takers::send, Took, take_len)
 }
 
 fn greeted(answers: List<Answer<Nat>>) → Pair<Option<Error>, Takers> {
@@ -110,13 +106,11 @@ fn Givers::receive(self: &mut Givers) → Answer<Text> {
     }
 }
 
-theorem Givers::less(file: Givers): Received::Less(λ file => len(file.answers), file, Givers::receive(file)) { by ground(Givers::receive, Received::Less, len) }
-
 instance Receive<Givers> {
     receive := Givers::receive,
     close := λ _ => (),
     left := λ file => len(file.answers),
-    less := Givers::less
+    less := λ _ => by ground(Givers::receive, Received::Less, len)
 }
 
 namespace Givers {
@@ -173,7 +167,7 @@ struct Drawer {
 }
 
 fn Drawer::rename(self: &mut Drawer, file: Takers, name: Text) → Answer<Unit> {
-    let _ := Disk::place(&mut self.disk, file.sent, name);
+    let _ := self.disk.place(file.sent, name);
     Answer::did(())
 }
 
@@ -187,10 +181,10 @@ instance Rename<Drawer, Takers> {
 }
 
 instance Renames<Drawer, Takers> {
-    held := λ drawer name => Disk::held(drawer.disk, name),
+    held := λ drawer name => drawer.disk.held(name),
     created := λ _ _ => ⟨λ _ => Refl(), Refl()⟩,
     synced := λ _ _ _ => Refl(),
     removed := λ _ _ _ => Refl(),
-    renamed := λ drawer file name => Disk::places(drawer.disk, file.sent, name),
-    beside := λ drawer file name other apart => Disk::leaves_others(drawer.disk, file.sent, name, other, apart)
+    renamed := λ drawer file name => Disk.placed(drawer.disk, file.sent, name),
+    beside := λ drawer file name other apart => Disk.beside(drawer.disk, file.sent, name, other, apart)
 }

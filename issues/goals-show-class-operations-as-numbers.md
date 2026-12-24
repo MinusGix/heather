@@ -1,6 +1,6 @@
 ---
 title: A goal shows the operation of a class as `#2239(…)`
-status: open
+status: closed
 labels: [diagnostics,display,classes]
 area: language
 milestone: [none]
@@ -28,3 +28,6 @@ With a type parameter it prints `$bound.text(out)`, which can't be typed either.
 The goal says `U.get(u) == U.get(w) + 1`, and `W.text(out)` for a parameter. [[class-operations-of-a-named-type]] would make the first one something that one can write.
 
 Found while writing [lib/std/world](../lib/std/world), for [[effects-uniqueness-surface]].
+
+## Log
+- 2026-12-24: **Done.** The goal says `U.get(u) == U.get(w) + 1`, and `A.get(a)` for a parameter whose class needs another one. A type with arguments is shown as in `List<U>.get(us)`. The tests are in `crates/k1-cli/tests/goals.rs`.

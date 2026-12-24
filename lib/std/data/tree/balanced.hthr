@@ -8,101 +8,119 @@
 // Each node knows its size. No side weighs more than three times the other, where
 // the weight is the size plus one. (Adams 1992; Hirai and Yamamoto 2011, who found
 // that 3 and 2 are the right numbers.)
+//
+// Each node also keeps a summary of the entries below it, which `Summary` makes from
+// those of its two sides. A map without one has `Unit` there. An interval tree keeps
+// the largest end, to skip whole branches (`interval_tree.hthr`).
 export import self::around;
 import std::core::condition;
 import std::tactic::ground;
 
-inductive Tree<K, V> {
-    leaf,
-    node(size: ℕ, left: Tree<K, V>, key: K, value: V, right: Tree<K, V>),
+class Summary<M, K, V> {
+    none: M,
+    join: M → K → V → M → M,
 }
 
-// workaround: [[nat-times-sealed-in-refl]]. With `2 * n` and `3 * n` here, `Refl()`
-// could not run a program that uses a tree.
-fn Tree::twice(n: ℕ) → ℕ { n + n }
+instance<K, V> Summary<Unit, K, V> {
+    none := Triv,
+    join := λ _ _ _ _ => Triv
+}
 
-fn Tree::triple(n: ℕ) → ℕ { n + n + n }
+inductive Tree<K, V, M> {
+    leaf,
+    node(size: ℕ, sum: M, left: Tree<K, V, M>, key: K, value: V, right: Tree<K, V, M>),
+}
 
-namespace Tree<K: Type, V: Type> {
+namespace Tree<K: Type, V: Type, M: Summary<K, V>> {
     // From left to right.
-    fn entries(t: Tree<K, V>) → List<Pair<K, V>> {
+    fn entries(t: Tree<K, V, M>) → List<Pair<K, V>> {
         match t {
             leaf => Nil,
-            node(_, _, k, v, _) with (left, right) => append(left, [(k, v), ..right])
+            node(_, _, _, k, v, _) with (left, right) => append(left, [(k, v), ..right])
         }
     }
 
-    fn size(t: Tree<K, V>) → ℕ {
+    fn size(t: Tree<K, V, M>) → ℕ {
         match t {
             leaf => 0,
-            node(n, _, _, _, _) => n
+            node(n, _, _, _, _, _) => n
         }
     }
 
-    fn weight(t: Tree<K, V>) → ℕ { t.size() + 1 }
+    fn sum(t: Tree<K, V, M>) → M {
+        match t {
+            leaf => M.none,
+            node(_, m, _, _, _, _) => m
+        }
+    }
 
-    fn branch(l: Tree<K, V>, k: K, v: V, r: Tree<K, V>) → Tree<K, V> { node(l.size() + r.size() + 1, l, k, v, r) }
+    fn weight(t: Tree<K, V, M>) → ℕ { t.size() + 1 }
 
-    fn turn_right(l: Tree<K, V>, k: K, v: V, r: Tree<K, V>) → Tree<K, V> {
+    fn branch(l: Tree<K, V, M>, k: K, v: V, r: Tree<K, V, M>) → Tree<K, V, M> { node(l.size() + r.size() + 1, M.join(l.sum(), k, v, r.sum()), l, k, v, r) }
+
+    fn turn_right(l: Tree<K, V, M>, k: K, v: V, r: Tree<K, V, M>) → Tree<K, V, M> {
         match l {
             leaf => l.branch(k, v, r),
-            node(_, a, i, u, m) => if m.weight() < twice(a.weight()) { a.branch(i, u, m.branch(k, v, r)) } else {
+            node(_, _, a, i, u, m) => if m.weight() < 2 * a.weight() { a.branch(i, u, m.branch(k, v, r)) } else {
                 match m {
                     leaf => l.branch(k, v, r),
-                    node(_, b, j, w, c) => (a.branch(i, u, b)).branch(j, w, c.branch(k, v, r))
+                    node(_, _, b, j, w, c) => (a.branch(i, u, b)).branch(j, w, c.branch(k, v, r))
                 }
             }
         }
     }
 
-    fn turn_left(l: Tree<K, V>, k: K, v: V, r: Tree<K, V>) → Tree<K, V> {
+    fn turn_left(l: Tree<K, V, M>, k: K, v: V, r: Tree<K, V, M>) → Tree<K, V, M> {
         match r {
             leaf => l.branch(k, v, r),
-            node(_, m, i, u, c) => if m.weight() < twice(c.weight()) { (l.branch(k, v, m)).branch(i, u, c) } else {
+            node(_, _, m, i, u, c) => if m.weight() < 2 * c.weight() { (l.branch(k, v, m)).branch(i, u, c) } else {
                 match m {
                     leaf => l.branch(k, v, r),
-                    node(_, a, j, w, b) => (l.branch(k, v, a)).branch(j, w, b.branch(i, u, c))
+                    node(_, _, a, j, w, b) => (l.branch(k, v, a)).branch(j, w, b.branch(i, u, c))
                 }
             }
         }
     }
 
-    fn balance(l: Tree<K, V>, k: K, v: V, r: Tree<K, V>) → Tree<K, V> {
-        if triple(r.weight()) < l.weight() { l.turn_right(k, v, r) } else {
-            if triple(l.weight()) < r.weight() { l.turn_left(k, v, r) } else { l.branch(k, v, r) }
+    fn balance(l: Tree<K, V, M>, k: K, v: V, r: Tree<K, V, M>) → Tree<K, V, M> {
+        if 3 * r.weight() < l.weight() { l.turn_right(k, v, r) } else {
+            if 3 * l.weight() < r.weight() { l.turn_left(k, v, r) } else { l.branch(k, v, r) }
         }
     }
 }
 
-namespace Tree<K: Type, V: Type> {
-    theorem entries_turn_right(l: Tree<K, V>, k: K, v: V, r: Tree<K, V>): l.turn_right(k, v, r).entries() = append(l.entries(), [(k, v), ..r.entries()]) {
+namespace Tree<K: Type, V: Type, M: Summary<K, V>> {
+    theorem entries_turn_right(l: Tree<K, V, M>, k: K, v: V, r: Tree<K, V, M>): l.turn_right(k, v, r).entries() = append(l.entries(), [(k, v), ..r.entries()]) {
         match l {
             leaf => Refl(),
-            node(_, _, _, _, leaf) => by ground(turn_right, branch, entries, append_assoc),
-            node(_, _, _, _, node(_, _, _, _, _)) => by ground(turn_right, branch, entries, append_assoc),
+            node(_, _, _, _, _, leaf) => by ground(turn_right, branch, entries, append_assoc),
+            node(_, _, _, _, _, node(_, _, _, _, _, _)) => by ground(turn_right, branch, entries, append_assoc),
         }
     }
 
-    theorem entries_turn_left(l: Tree<K, V>, k: K, v: V, r: Tree<K, V>): l.turn_left(k, v, r).entries() = append(l.entries(), [(k, v), ..r.entries()]) {
+    theorem entries_turn_left(l: Tree<K, V, M>, k: K, v: V, r: Tree<K, V, M>): l.turn_left(k, v, r).entries() = append(l.entries(), [(k, v), ..r.entries()]) {
         match r {
             leaf => Refl(),
-            node(_, leaf, _, _, _) => by ground(turn_left, branch, entries, append_assoc),
-            node(_, node(_, _, _, _, _), _, _, _) => by ground(turn_left, branch, entries, append_assoc),
+            node(_, _, leaf, _, _, _) => by ground(turn_left, branch, entries, append_assoc),
+            node(_, _, node(_, _, _, _, _, _), _, _, _) => by ground(turn_left, branch, entries, append_assoc),
         }
     }
 
-    theorem entries_balance(l: Tree<K, V>, k: K, v: V, r: Tree<K, V>): l.balance(k, v, r).entries() = append(l.entries(), [(k, v), ..r.entries()]) {
+    theorem entries_balance(l: Tree<K, V, M>, k: K, v: V, r: Tree<K, V, M>): l.balance(k, v, r).entries() = append(l.entries(), [(k, v), ..r.entries()]) {
         by ground(balance, branch, entries, entries_turn_left(l, k, v, r), entries_turn_right(l, k, v, r))
     }
 }
 
-namespace Tree<K: Type, V: Type> {
+namespace Tree<K: Type, V: Type, M: Summary<K, V>> {
     fn Near(a, b: ℕ) → Sort { a <= 3 * b ∧ b <= 3 * a }
 
-    fn Balanced(t: Tree<K, V>) → Sort {
+    // The size and the summary are what they should be.
+    fn Whole(n: ℕ, m: M, l: Tree<K, V, M>, k: K, v: V, r: Tree<K, V, M>) → Sort { n = l.size() + r.size() + 1 ∧ m = M.join(l.sum(), k, v, r.sum()) }
+
+    fn Balanced(t: Tree<K, V, M>) → Sort {
         match t {
             leaf => Unit,
-            node(n, l, _, _, r) with (left, right) => n = l.size() + r.size() + 1 ∧ Near(l.weight(), r.weight()) ∧ left ∧ right
+            node(n, m, l, k, v, r) with (left, right) => Whole(n, m, l, k, v, r) ∧ Near(l.weight(), r.weight()) ∧ left ∧ right
         }
     }
 
@@ -110,48 +128,48 @@ namespace Tree<K: Type, V: Type> {
     fn Almost(a, b: ℕ) → Sort { a <= 3 * b + 3 ∧ b <= 3 * a + 3 }
 
     // Balanced, with one entry more than both sides.
-    fn Joined(t, l, r: Tree<K, V>) → Sort { Balanced(t) ∧ t.size() = l.size() + r.size() + 1 }
+    fn Joined(t, l, r: Tree<K, V, M>) → Sort { Balanced(t) ∧ t.size() = l.size() + r.size() + 1 }
 
-    theorem joined_turn_right(l: Tree<K, V>, k: K, v: V, r: Tree<K, V>, hl: Balanced(l), hr: Balanced(r), heavy: 3 * r.weight() < l.weight(), near: l.weight() <= 3 * r.weight() + 3): Joined(l.turn_right(k, v, r), l, r) {
+    theorem joined_turn_right(l: Tree<K, V, M>, k: K, v: V, r: Tree<K, V, M>, hl: Balanced(l), hr: Balanced(r), heavy: 3 * r.weight() < l.weight(), near: l.weight() <= 3 * r.weight() + 3): Joined(l.turn_right(k, v, r), l, r) {
         match l generalizing (hl, heavy, near) {
             leaf => by ground(weight, size),
-            node(_, a, _, _, leaf) => by ground(turn_right, twice, branch, Joined, Balanced, Near, weight, size),
-            node(_, a, _, _, node(_, _, _, _, _)) => by ground(turn_right, twice, branch, Joined, Balanced, Near, weight, size),
+            node(_, _, a, _, _, leaf) => by ground(turn_right, branch, Joined, Balanced, Whole, Near, weight, size),
+            node(_, _, a, _, _, node(_, _, _, _, _, _)) => by ground(turn_right, branch, Joined, Balanced, Whole, Near, weight, size),
         }
     }
 
-    theorem joined_turn_left(l: Tree<K, V>, k: K, v: V, r: Tree<K, V>, hl: Balanced(l), hr: Balanced(r), heavy: 3 * l.weight() < r.weight(), near: r.weight() <= 3 * l.weight() + 3): Joined(l.turn_left(k, v, r), l, r) {
+    theorem joined_turn_left(l: Tree<K, V, M>, k: K, v: V, r: Tree<K, V, M>, hl: Balanced(l), hr: Balanced(r), heavy: 3 * l.weight() < r.weight(), near: r.weight() <= 3 * l.weight() + 3): Joined(l.turn_left(k, v, r), l, r) {
         match r generalizing (hr, heavy, near) {
             leaf => by ground(weight, size),
-            node(_, leaf, _, _, _) => by ground(turn_left, twice, branch, Joined, Balanced, Near, weight, size),
-            node(_, node(_, _, _, _, _), _, _, _) => by ground(turn_left, twice, branch, Joined, Balanced, Near, weight, size),
+            node(_, _, leaf, _, _, _) => by ground(turn_left, branch, Joined, Balanced, Whole, Near, weight, size),
+            node(_, _, node(_, _, _, _, _, _), _, _, _) => by ground(turn_left, branch, Joined, Balanced, Whole, Near, weight, size),
         }
     }
 
-    theorem joined_balance(l: Tree<K, V>, k: K, v: V, r: Tree<K, V>, hl: Balanced(l), hr: Balanced(r), near: Almost(l.weight(), r.weight())): Joined(l.balance(k, v, r), l, r) {
-        by ground(balance, triple, branch, Joined, Balanced, Near, Almost, joined_turn_left(l, k, v, r, hl, hr), joined_turn_right(l, k, v, r, hl, hr))
+    theorem joined_balance(l: Tree<K, V, M>, k: K, v: V, r: Tree<K, V, M>, hl: Balanced(l), hr: Balanced(r), near: Almost(l.weight(), r.weight())): Joined(l.balance(k, v, r), l, r) {
+        by ground(balance, branch, Joined, Balanced, Whole, Near, Almost, joined_turn_left(l, k, v, r, hl, hr), joined_turn_right(l, k, v, r, hl, hr))
     }
 }
 
 // # The operations
-namespace Tree<K: Compare, V: Type> {
-    fn get(t: Tree<K, V>, a: K) → Option<V> {
+namespace Tree<K: Compare, V: Type, M: Summary<K, V>> {
+    fn get(t: Tree<K, V, M>, a: K) → Option<V> {
         match t {
             leaf => None,
-            node(_, _, k, v, _) with (left, right) => if a = k { Some(v) } else { if a <= k { left } else { right } }
+            node(_, _, _, k, v, _) with (left, right) => if a = k { Some(v) } else { if a <= k { left } else { right } }
         }
     }
 
-    fn insert(t: Tree<K, V>, a: K, w: V) → Tree<K, V> {
+    fn insert(t: Tree<K, V, M>, a: K, w: V) → Tree<K, V, M> {
         match t {
             leaf => leaf.branch(a, w, leaf),
-            node(n, l, k, v, r) with (into_l, into_r) => if a = k { node(n, l, a, w, r) } else { if a <= k { into_l.balance(k, v, r) } else { l.balance(k, v, into_r) } }
+            node(n, _, l, k, v, r) with (into_l, into_r) => if a = k { l.branch(a, w, r) } else { if a <= k { into_l.balance(k, v, r) } else { l.balance(k, v, into_r) } }
         }
     }
 
     // What is first in a tree that starts with another one, if `first` is what is
     // first there.
-    fn first_of(first: Option<Pair<Pair<K, V>, Tree<K, V>>>, k: K, v: V, r: Tree<K, V>) → Pair<Pair<K, V>, Tree<K, V>> {
+    fn first_of(first: Option<Pair<Pair<K, V>, Tree<K, V, M>>>, k: K, v: V, r: Tree<K, V, M>) → Pair<Pair<K, V>, Tree<K, V, M>> {
         match first {
             None => ((k, v), r),
             Some((e, rest)) => (e, rest.balance(k, v, r))
@@ -159,15 +177,15 @@ namespace Tree<K: Compare, V: Type> {
     }
 
     // The first entry, and the tree without it.
-    fn pop_first(t: Tree<K, V>) → Option<Pair<Pair<K, V>, Tree<K, V>>> {
+    fn pop_first(t: Tree<K, V, M>) → Option<Pair<Pair<K, V>, Tree<K, V, M>>> {
         match t {
             leaf => None,
-            node(_, _, k, v, r) with (first, _) => Some(first_of(first, k, v, r))
+            node(_, _, _, k, v, r) with (first, _) => Some(first_of(first, k, v, r))
         }
     }
 
     // `l`, and to the right of it what `pop_first` gave for another tree.
-    fn followed_by(l: Tree<K, V>, first: Option<Pair<Pair<K, V>, Tree<K, V>>>) → Tree<K, V> {
+    fn followed_by(l: Tree<K, V, M>, first: Option<Pair<Pair<K, V>, Tree<K, V, M>>>) → Tree<K, V, M> {
         match first {
             None => l,
             Some(((k, v), rest)) => l.balance(k, v, rest)
@@ -175,22 +193,22 @@ namespace Tree<K: Compare, V: Type> {
     }
 
     // Two trees side by side.
-    fn glue(l, r: Tree<K, V>) → Tree<K, V> { l.followed_by(r.pop_first()) }
+    fn glue(l, r: Tree<K, V, M>) → Tree<K, V, M> { l.followed_by(r.pop_first()) }
 
-    fn remove(t: Tree<K, V>, a: K) → Tree<K, V> {
+    fn remove(t: Tree<K, V, M>, a: K) → Tree<K, V, M> {
         match t {
             leaf => leaf,
-            node(_, l, k, v, r) with (from_l, from_r) => if a = k { l.glue(r) } else { if a <= k { from_l.balance(k, v, r) } else { l.balance(k, v, from_r) } }
+            node(_, _, l, k, v, r) with (from_l, from_r) => if a = k { l.glue(r) } else { if a <= k { from_l.balance(k, v, r) } else { l.balance(k, v, from_r) } }
         }
     }
 }
 
 // # What they do to the entries
-namespace Tree<K: Compare, V: Type> {
-    theorem get_eq(t: Tree<K, V>, a: K): InOrder(t.entries()) → t.get(a) = t.entries().lookup(a) {
+namespace Tree<K: Compare, V: Type, M: Summary<K, V>> {
+    theorem get_eq(t: Tree<K, V, M>, a: K): InOrder(t.entries()) → t.get(a) = t.entries().lookup(a) {
         match t {
             leaf => λ _ => Refl(),
-            node(_, l, k, v, r) with (left, right) => λ h => {
+            node(_, _, l, k, v, r) with (left, right) => λ h => {
                 let ⟨in_l, _, in_r, _⟩ := InOrder::split(h);
                 rw(InOrder::lookup_around(h, a), -left(in_l), -right(in_r));
                 Refl()
@@ -198,10 +216,10 @@ namespace Tree<K: Compare, V: Type> {
         }
     }
 
-    theorem entries_insert(t: Tree<K, V>, a: K, w: V): InOrder(t.entries()) → t.insert(a, w).entries() = t.entries().put(a, w) {
+    theorem entries_insert(t: Tree<K, V, M>, a: K, w: V): InOrder(t.entries()) → t.insert(a, w).entries() = t.entries().put(a, w) {
         match t {
             leaf => λ _ => Refl(),
-            node(_, l, k, v, r) with (left, right) => λ h => {
+            node(_, _, l, k, v, r) with (left, right) => λ h => {
                 let ⟨in_l, _, in_r, _⟩ := InOrder::split(h);
                 rw(InOrder::put_around(l.entries(), h, a, w), -left(in_l), -right(in_r), -entries_balance(l.insert(a, w), k, v, r), -entries_balance(l, k, v, r.insert(a, w)));
                 InOrder::in_each_case(a, k, Tree::entries)
@@ -209,22 +227,22 @@ namespace Tree<K: Compare, V: Type> {
         }
     }
 
-    theorem entries_pop_first(t: Tree<K, V>): t.entries() = (match t.pop_first() {
+    theorem entries_pop_first(t: Tree<K, V, M>): t.entries() = (match t.pop_first() {
         None => Nil,
         Some((e, rest)) => [e, ..rest.entries()]
     }) {
         match t {
             leaf => Refl(),
-            node(_, l, k, v, r) with (left, _) => by ground(left, first_of, entries_balance)
+            node(_, _, l, k, v, r) with (left, _) => by ground(left, first_of, entries_balance)
         }
     }
 
-    theorem entries_glue(l, r: Tree<K, V>): l.glue(r).entries() = append(l.entries(), r.entries()) { by ground(glue, followed_by, entries_pop_first(r), entries_balance, append_nil(l.entries())) }
+    theorem entries_glue(l, r: Tree<K, V, M>): l.glue(r).entries() = append(l.entries(), r.entries()) { by ground(glue, followed_by, entries_pop_first(r), entries_balance, append_nil(l.entries())) }
 
-    theorem entries_remove(t: Tree<K, V>, a: K): InOrder(t.entries()) → t.remove(a).entries() = t.entries().without(a) {
+    theorem entries_remove(t: Tree<K, V, M>, a: K): InOrder(t.entries()) → t.remove(a).entries() = t.entries().without(a) {
         match t {
             leaf => λ _ => Refl(),
-            node(_, l, k, v, r) with (left, right) => λ h => {
+            node(_, _, l, k, v, r) with (left, right) => λ h => {
                 let ⟨in_l, _, in_r, _⟩ := InOrder::split(h);
                 rw(InOrder::without_around(h, a), -left(in_l), -right(in_r), -entries_glue(l, r), -entries_balance(l.remove(a), k, v, r), -entries_balance(l, k, v, r.remove(a)));
                 InOrder::in_each_case(a, k, Tree::entries)
@@ -233,13 +251,13 @@ namespace Tree<K: Compare, V: Type> {
     }
 }
 
-namespace Tree<K: Compare, V: Type> {
-    theorem ordered_insert(t: Tree<K, V>, a: K, w: V, h: InOrder(t.entries())): InOrder(t.insert(a, w).entries()) {
+namespace Tree<K: Compare, V: Type, M: Summary<K, V>> {
+    theorem ordered_insert(t: Tree<K, V, M>, a: K, w: V, h: InOrder(t.entries())): InOrder(t.insert(a, w).entries()) {
         rw(entries_insert(t, a, w, h));
         InOrder::put(t.entries(), a, w, h)
     }
 
-    theorem ordered_remove(t: Tree<K, V>, a: K, h: InOrder(t.entries())): InOrder(t.remove(a).entries()) {
+    theorem ordered_remove(t: Tree<K, V, M>, a: K, h: InOrder(t.entries())): InOrder(t.remove(a).entries()) {
         rw(entries_remove(t, a, h));
         InOrder::without(t.entries(), a, h)
     }
@@ -249,20 +267,20 @@ namespace Tree<K: Compare, V: Type> {
 //
 // An insert makes a side at most one larger and a remove at most one smaller,
 // which `balance` can repair.
-namespace Tree<K: Compare, V: Type> {
+namespace Tree<K: Compare, V: Type, M: Summary<K, V>> {
     // Balanced, and with at most one entry more than `t`.
-    fn Grown(s, t: Tree<K, V>) → Sort { Balanced(s) ∧ t.size() <= s.size() ∧ s.size() <= t.size() + 1 }
+    fn Grown(s, t: Tree<K, V, M>) → Sort { Balanced(s) ∧ t.size() <= s.size() ∧ s.size() <= t.size() + 1 }
 
-    theorem grown_joined({ s, t, l, r: Tree<K, V> }, h: Joined(s, l, r), low: t.size() <= l.size() + r.size() + 1, high: l.size() + r.size() <= t.size()): Grown(s, t) {
+    theorem grown_joined({ s, t, l, r: Tree<K, V, M> }, h: Joined(s, l, r), low: t.size() <= l.size() + r.size() + 1, high: l.size() + r.size() <= t.size()): Grown(s, t) {
         let ⟨balanced, size⟩ := h;
         ⟨balanced, by omega, by omega⟩
     }
 
-    theorem grown_insert(t: Tree<K, V>, a: K, w: V): Balanced(t) → Grown(t.insert(a, w), t) {
+    theorem grown_insert(t: Tree<K, V, M>, a: K, w: V): Balanced(t) → Grown(t.insert(a, w), t) {
         match t {
-            leaf => λ _ => by ground(insert, branch, Grown, Balanced, Near, weight, size),
-            node(n, l, k, v, r) with (left, right) => λ h => {
-                let ⟨total, near, hl, hr⟩ := h;
+            leaf => λ _ => by ground(insert, branch, Grown, Balanced, Whole, Near, weight, size),
+            node(n, _, l, k, v, r) with (left, right) => λ h => {
+                let ⟨⟨total, _⟩, near, hl, hr⟩ := h;
                 let ⟨bl, l_low, l_high⟩ := left(hl);
                 let ⟨br, r_low, r_high⟩ := right(hr);
                 have into_l: Joined((l.insert(a, w)).balance(k, v, r), l.insert(a, w), r) := joined_balance(l.insert(a, w), k, v, r, bl, hr, by ground(Almost, Near, weight));
@@ -275,17 +293,17 @@ namespace Tree<K: Compare, V: Type> {
     }
 }
 
-namespace Tree<K: Compare, V: Type> {
+namespace Tree<K: Compare, V: Type, M: Summary<K, V>> {
     // What there is to say about the sizes when `first` is what `t.pop_first()` gives.
-    fn Popped(t: Tree<K, V>, first: Option<Pair<Pair<K, V>, Tree<K, V>>>) → Sort {
+    fn Popped(t: Tree<K, V, M>, first: Option<Pair<Pair<K, V>, Tree<K, V, M>>>) → Sort {
         match first {
             None => t.size() = 0,
             Some((_, rest)) => Balanced(rest) ∧ t.size() = rest.size() + 1
         }
     }
 
-    theorem popped_node({ n: ℕ }, { l: Tree<K, V> }, { k: K }, { v: V }, { r: Tree<K, V> }, h: Balanced(node(n, l, k, v, r)), first: Option<Pair<Pair<K, V>, Tree<K, V>>>, popped: Popped(l, first)): Popped(node(n, l, k, v, r), Some(first_of(first, k, v, r))) {
-        let ⟨total, near, hl, hr⟩ := h;
+    theorem popped_node({ n: ℕ }, { m: M }, { l: Tree<K, V, M> }, { k: K }, { v: V }, { r: Tree<K, V, M> }, h: Balanced(node(n, m, l, k, v, r)), first: Option<Pair<Pair<K, V>, Tree<K, V, M>>>, popped: Popped(l, first)): Popped(node(n, m, l, k, v, r), Some(first_of(first, k, v, r))) {
+        let ⟨⟨total, _⟩, near, hl, hr⟩ := h;
         match first generalizing (popped) {
             None => by ground(first_of, Popped, size),
             Some((_, rest)) => {
@@ -295,14 +313,14 @@ namespace Tree<K: Compare, V: Type> {
         }
     }
 
-    theorem balanced_pop_first(t: Tree<K, V>): Balanced(t) → Popped(t, t.pop_first()) {
+    theorem balanced_pop_first(t: Tree<K, V, M>): Balanced(t) → Popped(t, t.pop_first()) {
         match t {
             leaf => λ _ => Refl(),
-            node(_, l, _, _, _) with (left, _) => λ h => popped_node(h, l.pop_first(), left(h.right.right.left))
+            node(_, _, l, _, _, _) with (left, _) => λ h => popped_node(h, l.pop_first(), left(h.right.right.left))
         }
     }
 
-    theorem balanced_followed_by(l, r: Tree<K, V>, hl: Balanced(l), near: Near(l.weight(), r.weight()), first: Option<Pair<Pair<K, V>, Tree<K, V>>>, popped: Popped(r, first)): Balanced(l.followed_by(first)) ∧ (l.followed_by(first)).size() = l.size() + r.size() {
+    theorem balanced_followed_by(l, r: Tree<K, V, M>, hl: Balanced(l), near: Near(l.weight(), r.weight()), first: Option<Pair<Pair<K, V>, Tree<K, V, M>>>, popped: Popped(r, first)): Balanced(l.followed_by(first)) ∧ (l.followed_by(first)).size() = l.size() + r.size() {
         match first generalizing (popped) {
             None => by ground(followed_by, Popped),
             Some(((k, v), rest)) => {
@@ -312,35 +330,66 @@ namespace Tree<K: Compare, V: Type> {
         }
     }
 
-    theorem balanced_glue(l, r: Tree<K, V>, hl: Balanced(l), hr: Balanced(r), near: Near(l.weight(), r.weight())): Balanced(l.glue(r)) ∧ (l.glue(r)).size() = l.size() + r.size() {
+    theorem balanced_glue(l, r: Tree<K, V, M>, hl: Balanced(l), hr: Balanced(r), near: Near(l.weight(), r.weight())): Balanced(l.glue(r)) ∧ (l.glue(r)).size() = l.size() + r.size() {
         balanced_followed_by(l, r, hl, near, r.pop_first(), balanced_pop_first(r, hr))
     }
 
     // Balanced, and with at most one entry less than `t`.
-    fn Shrunk(s, t: Tree<K, V>) → Sort { Balanced(s) ∧ s.size() <= t.size() ∧ t.size() <= s.size() + 1 }
+    fn Shrunk(s, t: Tree<K, V, M>) → Sort { Balanced(s) ∧ s.size() <= t.size() ∧ t.size() <= s.size() + 1 }
 
-    theorem shrunk_remove(t: Tree<K, V>, a: K): Balanced(t) → Shrunk(t.remove(a), t) {
+    theorem shrunk_joined({ s, t, l, r: Tree<K, V, M> }, h: Joined(s, l, r), low: l.size() + r.size() + 1 <= t.size(), high: t.size() <= l.size() + r.size() + 2): Shrunk(s, t) {
+        let ⟨balanced, size⟩ := h;
+        ⟨balanced, by omega, by omega⟩
+    }
+
+    theorem shrunk_remove(t: Tree<K, V, M>, a: K): Balanced(t) → Shrunk(t.remove(a), t) {
         match t {
             leaf => λ _ => by ground(remove, Shrunk, Balanced, size),
-            node(n, l, k, v, r) with (left, right) => λ h => {
-                let ⟨total, near, hl, hr⟩ := h;
+            node(n, _, l, k, v, r) with (left, right) => λ h => {
+                let ⟨⟨total, _⟩, near, hl, hr⟩ := h;
                 let ⟨bl, l_low, l_high⟩ := left(hl);
                 let ⟨br, r_low, r_high⟩ := right(hr);
                 have from_l: Joined((l.remove(a)).balance(k, v, r), l.remove(a), r) := joined_balance(l.remove(a), k, v, r, bl, hr, by ground(Almost, Near, weight));
                 have from_r: Joined(l.balance(k, v, r.remove(a)), l, r.remove(a)) := joined_balance(l, k, v, r.remove(a), hl, br, by ground(Almost, Near, weight));
-                if e: a = k { by ground(e, balanced_glue(l, r, hl, hr, near), Shrunk, size) } else {
-                    if le: a <= k { by ground(e, le, Shrunk, Joined) } else { by ground(e, le, Shrunk, Joined) }
+                if e: a = k {
+                    let ⟨glued, sizes⟩ := balanced_glue(l, r, hl, hr, near);
+                    ⟨glued, by omega, by omega⟩
+                } else {
+                    if a <= k { shrunk_joined(from_l, by omega, by omega) } else { shrunk_joined(from_r, by omega, by omega) }
                 }
             }
         }
     }
 }
 
-namespace Tree<K: Type, V: Type> {
-    theorem len_entries(t: Tree<K, V>): Balanced(t) → len(t.entries()) = t.size() {
+namespace Tree<K: Type, V: Type, M: Summary<K, V>> {
+    theorem len_entries(t: Tree<K, V, M>): Balanced(t) → len(t.entries()) = t.size() {
         match t {
             leaf => λ _ => Refl(),
-            node(_, l, k, v, r) with (left, right) => λ h => by ground(left(h.right.right.left), right(h.right.right.right), h.left, len_append(l.entries(), [(k, v), ..r.entries()]))
+            node(_, _, l, k, v, r) with (left, right) => λ h => by ground(left(h.right.right.left), right(h.right.right.right), h.left.left, len_append(l.entries(), [(k, v), ..r.entries()]))
+        }
+    }
+}
+
+// One can find out whether a tree is balanced, if its summaries can be compared.
+theorem Tree::balanced_or_not<K, V, M: Summary<K, V>>(t: Tree<K, V, M>, same: ∀ a, b: M, a = b ∨ ¬(a = b)): Tree::Balanced(t) ∨ ¬Tree::Balanced(t) {
+    match t {
+        leaf => Inl(Triv),
+        node(n, m, l, k, v, r) with (left, right) => {
+            have test: (Tree::Whole(n, m, l, k, v, r) ∧ Tree::Near(l.weight(), r.weight())) ∨ ¬(Tree::Whole(n, m, l, k, v, r) ∧ Tree::Near(l.weight(), r.weight())) := match same(m, M.join(l.sum(), k, v, r.sum())) {
+                Inl(yes) => if h: n = l.size() + r.size() + 1 ∧ l.weight() <= 3 * r.weight() ∧ r.weight() <= 3 * l.weight() { Inl(⟨⟨h.left, yes⟩, h.right⟩) } else { Inr(λ g => h(⟨g.left.left, g.right⟩)) },
+                Inr(no) => Inr(λ g => no(g.left.right)),
+            };
+            match test {
+                Inr(no) => Inr(λ g => no(⟨g.left, g.right.left⟩)),
+                Inl(here) => match left {
+                    Inr(no) => Inr(λ g => no(g.right.right.left)),
+                    Inl(hl) => match right {
+                        Inr(no) => Inr(λ g => no(g.right.right.right)),
+                        Inl(hr) => Inl(⟨here.left, here.right, hl, hr⟩),
+                    },
+                },
+            }
         }
     }
 }

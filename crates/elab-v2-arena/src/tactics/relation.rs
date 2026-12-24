@@ -355,11 +355,10 @@ impl Elab<'_, '_> {
         self.semiring_law(r, law, &args).map(Some)
     }
 
-    /// `m + n` (0) or `mul(m, n)` (1) in `Nat`.
+    /// `m + n` (0) or `m * n` (1) in `Nat`.
     fn nat_sum(&mut self, n: Local) -> Option<(usize, Vec<Local>)> {
         let (S::Global(id, _), args) = self.a.head_args(n) else { return None };
-        let i = [("+", "add"), ("*", "mul")].iter()
-            .position(|&(op, name)| self.module.arith_op(id) == Some(op) || self.module.library("std::num::nat", name) == Some(id))?;
+        let i = match self.module.arith_op(id)? { "+" => 0, "*" => 1, _ => return None };
         Some((i, args.to_vec()))
     }
 

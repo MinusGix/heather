@@ -42,110 +42,53 @@ theorem Regex::map_injective<A>(f: A → Nat, inj: (x, y: A) → f(x) == f(y) �
     }
 }
 
-theorem Regex::encode_char_bytes(c: Char): Regex::byte_values(encode_char(c)) == Regex::utf8_bytes(c.code) { Refl() }
+theorem Regex::encode_char_bytes(c: Char): Regex::byte_values(Utf8::encode_char(c)) == Regex::utf8_bytes(c.code) { Refl() }
 
-theorem Regex::encode_chars_bytes(cs: List<Char>): Regex::byte_values(encode_chars(cs)) == Regex::utf8_all(Regex::char_codes(cs)) {
+theorem Regex::encode_chars_bytes(cs: List<Char>): Regex::byte_values(Utf8::encode_chars(cs)) == Regex::utf8_all(Regex::char_codes(cs)) {
     match cs {
         Nil => Refl(),
-        Cons(c, t) with (ih) => trans(Regex::byte_values(encode_chars(Cons(c, t))), append(Regex::utf8_bytes(c.code), Regex::byte_values(encode_chars(t))), Regex::utf8_all(Regex::char_codes(Cons(c, t))), map_append(encode_char(c), encode_chars(t), Regex::byte_value), cong_fn(append<Nat>(Regex::utf8_bytes(c.code)), ih)),
+        Cons(c, t) with (ih) => trans(Regex::byte_values(Utf8::encode_chars(Cons(c, t))), append(Regex::utf8_bytes(c.code), Regex::byte_values(Utf8::encode_chars(t))), Regex::utf8_all(Regex::char_codes(Cons(c, t))), map_append(Utf8::encode_char(c), Utf8::encode_chars(t), Regex::byte_value), cong_fn(append<Nat>(Regex::utf8_bytes(c.code)), ih)),
     }
 }
 
 theorem Regex::byte_values_inj(xs, ys: List<BitVec(8)>, h: Regex::byte_values(xs) == Regex::byte_values(ys)): xs == ys { Regex::map_injective(Regex::byte_value, |x: BitVec(8), y: BitVec(8)| BitVec::toNat_inj(x, y), xs, ys, h) }
 
-theorem Regex::spelled_codes(s: String, cs: List<Nat>, p: Regex::AllScalar(cs), h: Regex::byte_values(encode(s)) == Regex::utf8_all(cs)): cs == Regex::codes(s) {
+theorem Regex::spelled_codes(s: String, cs: List<Nat>, p: Regex::AllScalar(cs), h: Regex::byte_values(Utf8::encode(s)) == Regex::utf8_all(cs)): cs == Regex::codes(s) {
     let t = String::mk(Regex::chars_of(cs, p));
     let codes = Regex::codes_of(cs, p);
-    let mine = trans(Regex::byte_values(encode(t)), Regex::utf8_all(Regex::codes(t)), Regex::utf8_all(cs), Regex::encode_chars_bytes(t.chars), cong_fn(Regex::utf8_all, codes));
-    let e = trans(Regex::byte_values(encode(s)), Regex::utf8_all(cs), Regex::byte_values(encode(t)), h, sym(Regex::byte_values(encode(t)), Regex::utf8_all(cs), mine));
-    let st = encode_injective(s, t, Regex::byte_values_inj(encode(s), encode(t), e));
+    let mine = trans(Regex::byte_values(Utf8::encode(t)), Regex::utf8_all(Regex::codes(t)), Regex::utf8_all(cs), Regex::encode_chars_bytes(t.chars), cong_fn(Regex::utf8_all, codes));
+    let e = trans(Regex::byte_values(Utf8::encode(s)), Regex::utf8_all(cs), Regex::byte_values(Utf8::encode(t)), h, sym(Regex::byte_values(Utf8::encode(t)), Regex::utf8_all(cs), mine));
+    let st = Utf8::encode_injective(s, t, Regex::byte_values_inj(Utf8::encode(s), Utf8::encode(t), e));
     trans(cs, Regex::codes(t), Regex::codes(s), sym(Regex::codes(t), cs, codes), cong_fn(Regex::codes, sym(s, t, st)))
 }
 
-theorem Regex::utf8_of_string(r: Regex, s: String): Iff<Regex::Utf8Of(r, Regex::byte_values(encode(s))), Regex::Denotes(r, Regex::codes(s))> { ⟨λ h => Regex::move(Regex::Denotes(r), h.codes, Regex::codes(s), Regex::spelled_codes(s, h.codes, h.valid, h.bytes), h.accepts), λ d => Regex::Spelling::mk(Regex::codes(s), Regex::all_scalar_chars(s.chars), Regex::encode_chars_bytes(s.chars), d)⟩ }
+theorem Regex::utf8_of_string(r: Regex, s: String): Iff<Regex::Utf8Of(r, Regex::byte_values(Utf8::encode(s))), Regex::Denotes(r, Regex::codes(s))> { ⟨λ h => Regex::move(Regex::Denotes(r), h.codes, Regex::codes(s), Regex::spelled_codes(s, h.codes, h.valid, h.bytes), h.accepts), λ d => Regex::Spelling::mk(Regex::codes(s), Regex::all_scalar_chars(s.chars), Regex::encode_chars_bytes(s.chars), d)⟩ }
 
-theorem Regex::utf8_string(r: Regex, s: String): Iff<Regex::Denotes(Regex::utf8(r), Regex::byte_values(encode(s))), Regex::Denotes(r, Regex::codes(s))> { iff_trans(Regex::utf8_denotes(r, Regex::byte_values(encode(s))), Regex::utf8_of_string(r, s)) }
+theorem Regex::utf8_string(r: Regex, s: String): Iff<Regex::Denotes(Regex::utf8(r), Regex::byte_values(Utf8::encode(s))), Regex::Denotes(r, Regex::codes(s))> { iff_trans(Regex::utf8_denotes(r, Regex::byte_values(Utf8::encode(s))), Regex::utf8_of_string(r, s)) }
 
 fn Regex::native_accepts(x: BitVec(64)) → Sort { x == BitVec::ofNat(1, n := 64) }
 
-theorem Regex::native_string(r: Regex, run: List<BitVec(8)> → BitVec(64), native: (bs: List<BitVec(8)>) → Iff::<Regex::native_accepts(run(bs)), Regex::Utf8Of(r, Regex::byte_values(bs))>, s: String): Iff::<Regex::native_accepts(run(encode(s))), Regex::Denotes(r, Regex::codes(s))> { iff_trans(native(encode(s)), Regex::utf8_of_string(r, s)) }
+theorem Regex::native_string(r: Regex, run: List<BitVec(8)> → BitVec(64), native: (bs: List<BitVec(8)>) → Iff::<Regex::native_accepts(run(bs)), Regex::Utf8Of(r, Regex::byte_values(bs))>, s: String): Iff::<Regex::native_accepts(run(Utf8::encode(s))), Regex::Denotes(r, Regex::codes(s))> { iff_trans(native(Utf8::encode(s)), Regex::utf8_of_string(r, s)) }
 
 // The byte matcher can be used directly on untrusted input. A successful
 // match supplies a decoded string, including proof of its scalar-language match.
 struct Regex::Decoded(r: Regex, bs: List<BitVec(8)>) {
     value: String,
-    decoded: decode(bs) == Some(value),
+    decoded: Utf8::decode(bs) == Some(value),
     matches: Regex::Denotes(r, Regex::codes(value)),
 }
 
 theorem Regex::decode_spelling(r: Regex, bs: List<BitVec(8)>, h: Regex::Utf8Of(r, Regex::byte_values(bs))): Regex::Decoded(r, bs) {
     let s = String::mk(Regex::chars_of(h.codes, h.valid));
     let codes = Regex::codes_of(h.codes, h.valid);
-    let bytes = trans(Regex::byte_values(encode(s)), Regex::utf8_all(Regex::codes(s)), Regex::utf8_all(h.codes), Regex::encode_chars_bytes(s.chars), cong_fn(Regex::utf8_all, codes));
-    let e = Regex::byte_values_inj(bs, encode(s), trans(Regex::byte_values(bs), Regex::utf8_all(h.codes), Regex::byte_values(encode(s)), h.bytes, sym(Regex::byte_values(encode(s)), Regex::utf8_all(h.codes), bytes)));
-    Regex::Decoded::mk(s, trans(decode(bs), decode(encode(s)), Some(s), cong_fn(decode, e), decode_encode(s)), Regex::move(Regex::Denotes(r), h.codes, Regex::codes(s), sym(Regex::codes(s), h.codes, codes), h.accepts))
+    let bytes = trans(Regex::byte_values(Utf8::encode(s)), Regex::utf8_all(Regex::codes(s)), Regex::utf8_all(h.codes), Regex::encode_chars_bytes(s.chars), cong_fn(Regex::utf8_all, codes));
+    let e = Regex::byte_values_inj(bs, Utf8::encode(s), trans(Regex::byte_values(bs), Regex::utf8_all(h.codes), Regex::byte_values(Utf8::encode(s)), h.bytes, sym(Regex::byte_values(Utf8::encode(s)), Regex::utf8_all(h.codes), bytes)));
+    Regex::Decoded::mk(s, trans(Utf8::decode(bs), Utf8::decode(Utf8::encode(s)), Some(s), cong_fn(Utf8::decode, e), Utf8::decode_encode(s)), Regex::move(Regex::Denotes(r), h.codes, Regex::codes(s), sym(Regex::codes(s), h.codes, codes), h.accepts))
 }
 
-theorem Regex::utf8_decoded(r: Regex, bs: List<BitVec(8)>): Iff<Regex::Denotes(Regex::utf8(r), Regex::byte_values(bs)), Regex::Decoded(r, bs)> { ⟨λ h => Regex::decode_spelling(r, bs, Regex::utf8_denotes(r, Regex::byte_values(bs)).mp(h)), λ d => Regex::move(Regex::Denotes(Regex::utf8(r)), Regex::byte_values(encode(d.value)), Regex::byte_values(bs), cong_fn(Regex::byte_values, encode_decode(bs, d.value, d.decoded)), Regex::utf8_string(r, d.value).mpr(d.matches))⟩ }
+theorem Regex::utf8_decoded(r: Regex, bs: List<BitVec(8)>): Iff<Regex::Denotes(Regex::utf8(r), Regex::byte_values(bs)), Regex::Decoded(r, bs)> { ⟨λ h => Regex::decode_spelling(r, bs, Regex::utf8_denotes(r, Regex::byte_values(bs)).mp(h)), λ d => Regex::move(Regex::Denotes(Regex::utf8(r)), Regex::byte_values(Utf8::encode(d.value)), Regex::byte_values(bs), cong_fn(Regex::byte_values, Utf8::encode_decode(d.decoded)), Regex::utf8_string(r, d.value).mpr(d.matches))⟩ }
 
-theorem Regex::utf8_reject_invalid(r: Regex, bs: List<BitVec(8)>, bad: decode(bs) == None, h: Regex::Denotes(Regex::utf8(r), Regex::byte_values(bs))): Empty {
+theorem Regex::utf8_reject_invalid(r: Regex, bs: List<BitVec(8)>, bad: Utf8::decode(bs) == None, h: Regex::Denotes(Regex::utf8(r), Regex::byte_values(bs))): Empty {
     let d = Regex::utf8_decoded(r, bs).mp(h);
-    Option::none_ne_some(d.value, trans(None, decode(bs), Some(d.value), sym(decode(bs), None, bad), d.decoded), Empty)
-}
-
-// Numeric UTF-8 headers and the base-64 split used by the encoder.
-theorem Regex::split6(m: Nat, p: BitVec(6 + m)): p.toNat() == BitVec::take_low(6, m, p).toNat() + mul(64, BitVec::drop_low(6, m, p).toNat()) {
-    let lo = BitVec::take_low(6, m, p);
-    let hi = BitVec::drop_low(6, m, p);
-    nchain(nflip(cong_fn(|x: BitVec(6 + m)| x.toNat(), BitVec::concat_take_drop(6, m, p))), nchain(BitVec::toNat_concat(6, m, lo, hi), nunder(|x: Nat| lo.toNat() + x, doubled_factor(6, 64, hi.toNat(), Refl()))))
-}
-
-theorem Regex::low6(m: Nat, p: BitVec(6 + m)): And::<div(p.toNat(), 64) == BitVec::drop_low(6, m, p).toNat(), mod(p.toNat(), 64) == BitVec::take_low(6, m, p).toNat()> {
-    let a = BitVec::take_low(6, m, p);
-    let b = BitVec::drop_low(6, m, p);
-    div_mod_unique(p.toNat(), 64, b.toNat(), a.toNat(), nchain(nunder(|x: Nat| x + a.toNat(), mul_comm(b.toNat(), 64)), nchain(add_comm(mul(64, b.toNat()), a.toNat()), nflip(Regex::split6(m, p)))), BitVec::toNat_lt_pow(a))
-}
-
-theorem Regex::header_step(x, k, j, v, w: Nat, next: Succ(k) == j, e: doubled(x, k) == v, h: v + v == w): doubled(x, j) == w { nchain(nflip(nunder(doubled(x), next)), nchain(doubled_succ(x, k), nchain(nunder(|y: Nat| y + y, e), h))) }
-
-theorem Regex::header_value(n, m: Nat, q: BitVec(n), head: BitVec(m), v, base: Nat, h: head.toNat() == v, e: doubled(v, n) == base): BitVec::concat(q, head).toNat() == q.toNat() + base {
-    let offset = nchain(nunder(|x: Nat| doubled(x, n), h), e);
-    nchain(BitVec::toNat_concat(n, m, q, head), nunder(|x: Nat| q.toNat() + x, offset))
-}
-
-theorem Regex::lead2_value(q: BitVec(5)): lead2_byte(q).toNat() == q.toNat() + 192 {
-    let h0 = mul_left_one(6);
-    let h1 = Regex::header_step(6, 0, 1, 6, 12, Refl(), h0, Refl());
-    let h2 = Regex::header_step(6, 1, 2, 12, 24, Refl(), h1, Refl());
-    let h3 = Regex::header_step(6, 2, 3, 24, 48, Refl(), h2, Refl());
-    let h4 = Regex::header_step(6, 3, 4, 48, 96, Refl(), h3, Refl());
-    let h5 = Regex::header_step(6, 4, 5, 96, 192, Refl(), h4, Refl());
-    Regex::header_value(5, 3, q, BCons(2, false, BCons(1, true, BCons(0, true, BNil))), 6, 192, Refl(), h5)
-}
-
-theorem Regex::lead3_value(q: BitVec(4)): lead3_byte(q).toNat() == q.toNat() + 224 {
-    let h0 = mul_left_one(14);
-    let h1 = Regex::header_step(14, 0, 1, 14, 28, Refl(), h0, Refl());
-    let h2 = Regex::header_step(14, 1, 2, 28, 56, Refl(), h1, Refl());
-    let h3 = Regex::header_step(14, 2, 3, 56, 112, Refl(), h2, Refl());
-    let h4 = Regex::header_step(14, 3, 4, 112, 224, Refl(), h3, Refl());
-    Regex::header_value(4, 4, q, BCons(3, false, BCons(2, true, BCons(1, true, BCons(0, true, BNil)))), 14, 224, Refl(), h4)
-}
-
-theorem Regex::lead4_value(q: BitVec(3)): lead4_byte(q).toNat() == q.toNat() + (120 + 120) {
-    let h0 = mul_left_one(30);
-    let h1 = Regex::header_step(30, 0, 1, 30, 60, Refl(), h0, Refl());
-    let h2 = Regex::header_step(30, 1, 2, 60, 120, Refl(), h1, Refl());
-    Regex::header_value(3, 5, q, BCons(4, false, BCons(3, true, BCons(2, true, BCons(1, true, BCons(0, true, BNil))))), 30, 120 + 120, Refl(), Regex::header_step(30, 2, 3, 120, 120 + 120, Refl(), h2, Refl()))
-}
-
-theorem Regex::cont_value(q: BitVec(6)): cont_byte(q).toNat() == q.toNat() + 128 {
-    let h0 = mul_left_one(2);
-    let h1 = Regex::header_step(2, 0, 1, 2, 4, Refl(), h0, Refl());
-    let h2 = Regex::header_step(2, 1, 2, 4, 8, Refl(), h1, Refl());
-    let h3 = Regex::header_step(2, 2, 3, 8, 16, Refl(), h2, Refl());
-    let h4 = Regex::header_step(2, 3, 4, 16, 32, Refl(), h3, Refl());
-    let h5 = Regex::header_step(2, 4, 5, 32, 64, Refl(), h4, Refl());
-    let h6 = Regex::header_step(2, 5, 6, 64, 128, Refl(), h5, Refl());
-    Regex::header_value(6, 2, q, BCons(1, false, BCons(0, true, BNil)), 2, 128, Refl(), h6)
+    Option::none_ne_some(d.value, trans(None, Utf8::decode(bs), Some(d.value), sym(Utf8::decode(bs), None, bad), d.decoded), Empty)
 }

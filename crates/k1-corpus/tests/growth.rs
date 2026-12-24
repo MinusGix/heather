@@ -63,10 +63,12 @@ fn measure(case: &Case) -> [Cost; 3] {
 
 #[test]
 fn growth() {
-    let results: Vec<_> = heather_k1::nesting::deep(|| std::thread::scope(|scope| {
-        let running: Vec<_> = CASES.iter().map(|c| heather_k1::nesting::spawn(scope, || measure(c))).collect();
-        running.into_iter().map(|r| r.join().expect("a case failed")).collect()
-    }));
+    // Each thread reserves a large stack. All cases at once came close to the 12 GiB of
+    // address space that `scripts/test` allows, and sometimes went over it.
+    let results: Vec<_> = heather_k1::nesting::deep(|| CASES.chunks(8).flat_map(|cases| std::thread::scope(|scope| {
+        let running: Vec<_> = cases.iter().map(|c| heather_k1::nesting::spawn(scope, || measure(c))).collect();
+        running.into_iter().map(|r| r.join().expect("a case failed")).collect::<Vec<_>>()
+    })).collect());
     let text = fs::read_to_string(TABLE).unwrap_or_default();
     let allowed: BTreeMap<&str, Vec<u64>> = text.lines().skip(1).filter_map(|line| {
         let (name, costs) = line.split_once('\t')?;

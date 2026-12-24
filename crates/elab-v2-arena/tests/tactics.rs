@@ -865,7 +865,7 @@ fn late_kernel_failure_discards_the_entire_installation() {
         assert!(m.arena().decl_type(1).is_err());
     }
     m.extend(&parse_file("theorem retry(x: Nat): x == x = by omega;")).unwrap();
-    assert_eq!(m.lookup("retry"), Some(60));
+    assert_eq!(m.lookup("retry"), Some(61));
 }
 
 #[test]

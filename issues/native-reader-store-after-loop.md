@@ -1,6 +1,6 @@
 ---
 title: A store into a buffer right after a loop can't be read
-status: open
+status: closed
 labels: [k1,native,reader]
 area: heather-in-heather
 milestone: [none]
@@ -31,3 +31,8 @@ that gets the buffer after a loop, with the same message, and so does a function
 the inner loop is the usual way to write one, so this comes first of what is still refused.
 
 **Done when** the function above is read, and those five programs get to the next stage.
+
+## Closed
+
+The reader now keeps everything that a loop gave, so the store finds the buffer and `j` in registers. [once.hthr](../lib/native/examples/once.hthr) has this program (`mark_end`), with a
+theorem that its code has one loop and two stores. `insertion_sort`, `sieve`, `merge` and `add_big_to` are read. `levenshtein` had its other reason left, [[native-reader-sums-in-tests]].

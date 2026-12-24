@@ -1,6 +1,6 @@
 ---
 title: In a proof, `let (a, b) := (x, y)` forgets what a and b are
-status: open
+status: closed
 labels: [elaborator,proofs,diagnostics]
 area: language
 milestone: [none]
@@ -27,3 +27,7 @@ Nothing in the message says why `a` isn't `1`. Two `let`s work.
 `two` checks, also where the pair is a call (`let (a, b) := f(x)` with `a` for `f(x).fst`). If that can't be, the message says that `a` has no value here.
 
 Found while writing [lib/std/world](../lib/std/world), for [[effects-uniqueness-surface]].
+
+## Log
+- 2026-12-24: **Done.** In a theorem, `let (a, b) := v` names the parts of `v`, also of a call, of a pair in a pair and of other records. The tests are at the end of `crates/k1-cli/tests/goals.hthr`.
+  - It is still a `match` in a function, for a pair that a theorem gives, and for `let ⟨x, h⟩`. There the names stand for some parts, so no goal shows the whole proof.

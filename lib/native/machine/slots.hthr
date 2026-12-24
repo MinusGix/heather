@@ -98,8 +98,6 @@ namespace Native {
         }
     }
 
-    theorem both_hold(a, b: Bool, h: a = true, g: b = true): and_then(a, b) = true { chain(map_eq(λ(a: Bool) => and_then(a, b), _, _, h), g) }
-
     // Setting a register leaves the slots as they are.
     theorem slots_stay(up: Nat, n, p: Nat, x: Bits(64), w, s: Mach, h: p < 15, g: InSlots(up, n, w, s)): InSlots(up, n, w, Mach::set(s, p, x)) { λ k small => chain(put_other(s.at, p, 15 + (up + k), x, reg_apart(up, p, k, h)), g(k, small)) }
 
@@ -432,7 +430,7 @@ namespace Native {
             def(d, o) => larger_of(Succ(d), args_top(op_args(o))),
             moves(ms) => moves_top(ms),
             store(_, r, x) => args_top(Cons(x, at_args(r))),
-            divide(_, _, _, d, x, y) => larger_of(Succ(d), args_top([x, y]))
+            pair(_, _, d, x, y) => larger_of(Succ(d), args_top([x, y]))
         }
     }
 
@@ -450,7 +448,7 @@ namespace Native {
             def(d, o) => run_all(fetch(up, operands(op_args(o))(0)), run_all(emit(in_regs(o), 0), run_all([Ins::save(15 + (up + d), 0)], rest))),
             moves(ms) => run_all(stash(up, ms)(n), deliver(up, ms)(n, rest)),
             store(size, r, x) => run_all(fetch(up, operands(Cons(x, at_args(r)))(0)), run_all([Ins::store(size, ref_for(at_with(r, Arg::at_(1), Arg::at_(2))), 0)], rest)),
-            divide(rest_, sign, wide, d, x, y) => run_all(fetch(up, operands([x, y])(0)), run_all([Ins::divide(sign, wide, 1)], run_all([Ins::save(15 + (up + d), way(rest_, 2, 0))], rest)))
+            pair(p, rest_, d, x, y) => run_all(fetch(up, operands([x, y])(0)), run_all([Ins::pair(p, 1)], run_all([Ins::save(15 + (up + d), way(rest_, 2, 0))], rest)))
         }
     }
 
@@ -500,25 +498,25 @@ namespace Native {
                 have same_: t.mem = w.mem := chain(r.same_mem, mem);
                 let to := at_with(a, Arg::at_(1), Arg::at_(2));
                 have there: ref_address(t, ref_for(to)) = at_address(w, a) := chain(ref_same(to, t, index_reg(a.index, 2)), same_at_address(a, Arg::at_(1), λ j => Arg::at_(Succ(Succ(j))), w, t, r.agree.snd.fst, r.agree.snd.snd));
-                run_first(conv, K, _, _, Q, s, r.runs, run_first(conv, K, [Ins::store(size, ref_for(to), 0)], rest, Q, t, Runs_::mk(both_hold(_, _, index_reg_ok(a.index, 2, Refl()), Refl()), (eq_subst_l(λ(a: Linear) => CanWrite(f, Range::mk(a, Size::bytes(size))), there, fine), ())), then(ins_after(Ins::store(size, ref_for(to), 0), t), r.slots, chain(cong_args(λ(a: Linear)(v: Bits(64)) => Bytewise::write(t.mem, Size::bytes(size), a, Act::low(size, v)), there, r.agree.fst), map_eq(λ(m: Bytewise) => Bytewise::write(m, Size::bytes(size), at_address(w, a), Act::low(size, arg_value(w, x))), _, _, same_)))))
+                run_first(conv, K, _, _, Q, s, r.runs, run_first(conv, K, [Ins::store(size, ref_for(to), 0)], rest, Q, t, Runs_::mk(both_hold(_, _, index_reg_ok(a.index, 2, Refl()), Refl()), (eq_subst_l(λ(a: Linear) => CanWrite(f, Range::mk(a, Size::bytes(size))), there, fine), ())), then(ins_after(Ins::store(size, ref_for(to), 0), t), r.slots, chain(cong_args(λ(a: Linear)(v: Bits(64)) => Memory::write(t.mem, Size::bytes(size), a, Act::low(size, v)), there, r.agree.fst), map_eq(λ(m: Memory) => Memory::write(m, Size::bytes(size), at_address(w, a), Act::low(size, arg_value(w, x))), _, _, same_)))))
             },
-            divide(rest_, sign, wide, d, x, y) => {
+            pair(p, rest_, d, x, y) => {
                 have le: up + n <= f.slots := by omega;
                 let a := larger_right(_, _, _, top);
                 let r := operands_ready(up, f, n, le, [x, y], w, s, le_of_leb(2, 4, Refl()), a.snd, g);
                 let t := after_all(fetch(up, operands([x, y])(0)))(s);
                 have same_: t.mem = w.mem := chain(r.same_mem, mem);
-                let low := λ(a: Bits(64)) => Act::low(long(wide), a);
-                have p: low(t.at(0)) = low(arg_value(w, x)) := map_eq(low, _, _, r.agree.fst);
-                have q: low(t.at(1)) = low(arg_value(w, y)) := map_eq(low, _, _, r.agree.snd.fst);
+                let low := λ(a: Bits(64)) => Act::low(long(is_wide(p)), a);
+                have left_: low(t.at(0)) = low(arg_value(w, x)) := map_eq(low, _, _, r.agree.fst);
+                have right_: low(t.at(1)) = low(arg_value(w, y)) := map_eq(low, _, _, r.agree.snd.fst);
                 let x' := low(t.at(0));
                 let y' := low(t.at(1));
-                let got := divided_got(rest_, wide, upper(sign, wide, x'), quotient_of(sign, x', y'), remainder_of(sign, x', y'), t);
-                have value: grown(wide, part_of(rest_, sign, x', y')) = grown(wide, part_of(rest_, sign, low(arg_value(w, x)), low(arg_value(w, y)))) := cong_args(λ(a: Bits(long_bits(wide)))(b: Bits(long_bits(wide))) => grown(wide, part_of(rest_, sign, a, b)), p, q);
-                have can: CanDivide(sign, x', y') := eq_subst_l(λ(a: Bits(long_bits(wide))) => CanDivide(sign, a, y'), p, eq_subst_l(λ(b: Bits(long_bits(wide))) => CanDivide(sign, low(arg_value(w, x)), b), q, fine));
-                let u := ins_after(Ins::divide(sign, wide, 1), t);
+                let got := paired_got(p, rest_, x', y', t);
+                have value: grown(is_wide(p), one_result(p, rest_, x', y')) = grown(is_wide(p), one_result(p, rest_, low(arg_value(w, x)), low(arg_value(w, y)))) := cong_args(λ(a: Bits(half_bits(p)))(b: Bits(half_bits(p))) => grown(is_wide(p), one_result(p, rest_, a, b)), left_, right_);
+                have can: Possible(p)(x', y') := eq_subst_l(λ(a: Bits(half_bits(p))) => Possible(p)(a, y'), left_, eq_subst_l(λ(b: Bits(half_bits(p))) => Possible(p)(low(arg_value(w, x)), b), right_, fine));
+                let u := ins_after(Ins::pair(p, 1), t);
                 have old: InSlots(up, n, w, u) := λ k small => chain(got.others(15 + (up + k), from_two(up, rest_, k)), chain(put_other(t.at, way(rest_, 0, 2), 15 + (up + k), _, not_two(up, rest_, k)), r.slots(k, small)));
-                run_first(conv, K, _, _, Q, s, r.runs, run_first(conv, K, [Ins::divide(sign, wide, 1)], _, Q, t, Runs_::mk(both_hold(_, _, both_hold(_, _, reg_in(f.slots, 1, Refl()), Refl()), Refl()), (can, ())), run_first(conv, K, [Ins::save(15 + (up + d), way(rest_, 2, 0))], rest, Q, u, Runs_::mk(both_hold(_, _, save_ok(up, f.slots, d, way(rest_, 2, 0), reg_two(rest_), slot_room(up, d, n, f.slots, a.fst, le)), Refl()), ((), ())), then(ins_after(Ins::save(15 + (up + d), way(rest_, 2, 0)), u), put_away(up, n, d, way(rest_, 2, 0), _, w, u, reg_ok(_, reg_two(rest_)), old, chain(got.there, value)), same_))))
+                run_first(conv, K, _, _, Q, s, r.runs, run_first(conv, K, [Ins::pair(p, 1)], _, Q, t, Runs_::mk(both_hold(_, _, both_hold(_, _, reg_in(f.slots, 1, Refl()), Refl()), Refl()), (can, ())), run_first(conv, K, [Ins::save(15 + (up + d), way(rest_, 2, 0))], rest, Q, u, Runs_::mk(both_hold(_, _, save_ok(up, f.slots, d, way(rest_, 2, 0), reg_two(rest_), slot_room(up, d, n, f.slots, a.fst, le)), Refl()), ((), ())), then(ins_after(Ins::save(15 + (up + d), way(rest_, 2, 0)), u), put_away(up, n, d, way(rest_, 2, 0), _, w, u, reg_ok(_, reg_two(rest_)), old, chain(got.there, value)), chain(got.mem, same_)))))
             }
         }
     }
@@ -568,10 +566,6 @@ namespace Native {
     }
 
     theorem apart_stays(up, n, m, p: Nat, x: Bits(64), w, s: Mach, h: usable(up, n, m, p) = true, g: InSlots(up, n, w, s)): InSlots(up, n, w, Mach::set(s, p, x)) { λ k small => chain(put_other(s.at, p, 15 + (up + k), x, word_apart(up, n, m, p, k, h, small)), g(k, small)) }
-
-    theorem way_true<A>(b: Bool, x, y: A, h: b = true): way(b, x, y) = x { map_eq(λ(b: Bool) => way(b, x, y), _, _, h) }
-
-    theorem way_false<A>(b: Bool, x, y: A, h: b = false): way(b, x, y) = y { map_eq(λ(b: Bool) => way(b, x, y), _, _, h) }
 
     // The words go to these places. On the way to a slot, a word is in register 0.
     fn bring(up: Nat, hs: Know()) → List<Ins> {
@@ -805,7 +799,7 @@ namespace Native {
             let u := Mach::mk(λ k => e.at(15 + (up + k)), m);
             run_first(conv, K, _, rest, Q, t', q.runs, then(u, e, go(u, WordsBack::mk(λ k small => chain(q.before(k, small), chain(back.others(15 + (up + k), slot_stays(up, v, k, few)), r.slots(k, by omega))), λ i small => chain(q.there(i, small), back.results(i, small)), Refl())), λ _ _ => Refl(), chain(q.same_mem, back.mem)))
         }, h.proof.snd);
-        run_first(conv, K, _, _, Q, s, r.runs, (both_hold(_, _, leb_true(_, _, (by omega: v.over <= f.slots)), b.fst), ⟨xs, (there, eq_subst_l(λ(m: Bytewise) => K.Runs(c.c, xs, m)(λ ys m => (t': Mach) → PlacesBack(v, c.c, t, ys, m, t') → Ends(machine(f, conv, K), last)(Q)(t')), chain(r.same_mem, mem), runs))⟩))
+        run_first(conv, K, _, _, Q, s, r.runs, (both_hold(_, _, leb_true(_, _, (by omega: v.over <= f.slots)), b.fst), ⟨xs, (there, eq_subst_l(λ(m: Memory) => K.Runs(c.c, xs, m)(λ ys m => (t': Mach) → PlacesBack(v, c.c, t, ys, m, t') → Ends(machine(f, conv, K), last)(Q)(t')), chain(r.same_mem, mem), runs))⟩))
     }
 
     // ## Whole flows

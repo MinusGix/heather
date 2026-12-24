@@ -30,8 +30,9 @@ projects of a user. Deleting either folder is safe.
 
 `run` prints the answer of one function. An argument is a number, `true` or
 `false`, or a list such as `10,20,12`. The function is compiled as
-by `heather build`, and the kernel checks the same proof before anything starts. `src/run/start.rs`
-puts the code in a small Linux program that calls the function, so neither a C compiler nor
+by `heather build`, and the kernel checks the same proof before anything starts. The
+compiler also writes the small Linux program that calls the function, with a theorem about
+it, and `src/run/start.rs` starts it. So neither a C compiler nor
 a linker is needed. `watch` takes what `check` takes, looks
 for changed files five times a second, and checks again after a change to a
 file under `src` or to `heather.toml`.
@@ -118,8 +119,11 @@ header to `target`. The first build or run checks `lib/native`, which takes abou
 - A list is passed as a pointer and a number of items. `NULL` is fine for an empty one. A `Bool` argument is a `uint64_t` that is 0 or 1.
 - A result with several constructors is a struct. Its `way` says which one it is, with names such as `memchr_None` and `memchr_Some` from the header.
 - C can't pass proofs. So the code tests the preconditions that it can before anything else, and that a buffer that changes has no byte in common with another one. If a test fails, the program stops there with an illegal instruction (`SIGILL`).
-  What can't be tested, such as whether a buffer is as long as the caller says, is assumed. The output and the header list both.
+  What can't be tested, such as whether a buffer is as long as the caller says, is assumed. The output and the header list both, and if a precondition has no code, the output says which function is the reason.
 - `--proof <file>` keeps the proof. It is a Heather module, and `heather check --root lib --deny-axioms <file>` checks it again.
+- `--missing-facts` also says which facts would have made the code better, for example that `(x + y) & 255` is `x + y`, if `(x + y) <= 255` is known, with the place in your file and the theorem behind it. It names the rules that fit but for a
+  condition that the compiler doesn't know, and work that stays in a loop since it may not be allowed before it. After an `if` that tests a condition, it is known.
+  A name such as `v5` stands for a value of a loop.
 - [What the proof rests on](../../docs/trust-base.md#object-files) is short, and worth reading.
 - An export with the name of a C library function, such as `memchr`, replaces it in the whole program. Compile the callers with
   `-fno-builtin`, or choose another name. In a static program the C library calls the new one too, with its own arguments, and `memcmp` can then crash. So choose

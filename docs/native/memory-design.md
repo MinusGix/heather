@@ -1,6 +1,6 @@
 # Memory: who gives it, and what happens when there is none left
 
-Status: **proposed, 2026-12-24**, for parts E and G of [the native compiler](compiler-design.md). It is a design with prototypes. Nothing in the compiler is built. §16 has the questions for Minus, numbered from 110.
+Status: **proposed, 2026-12-24**, for parts E and G of [the native compiler](compiler-design.md). It is a design with prototypes. The first three steps of §15 are done: the types, "ran out" on paper, and a heap. The compiler doesn't use them yet. §16 has the questions for Minus, numbered from 110.
 
 *Proved* means that it is in one of three files, which check without axioms:
 
@@ -217,21 +217,34 @@ The second kind can be had today, since it is only a proof that is missing. The 
 | `attempt_right` | never has a hole | the most that was held at one time is more than the room |
 | `classes_right` | rounds sizes up to classes, and a free block serves only its own class | all that has to be cut, a new block whenever its class has none free, is more than the room |
 | `arena_right` | gets nothing back | all requests together are more than the room |
+| `region_right` | **the real one**, [`std::memory::heap`](../../lib/std/memory/README.md#the-heap): pages, classes, and an empty page goes back to all | the pages for the most that each class held at one time are more than there are, or a block of more than a page was asked for |
 
 - **`enough`**: turned round, with enough room there is an answer. For the first heap.
 - **All of it comes back**, also after `None` (`Back` in `attempt_right`). For the first heap. An arena is different (§8).
-- **`served`**: a server gives each request its right answer, or that request needs more than the room *at the start*. For the first heap.
+- **`served`**: a server gives each request its right answer, or that request needs more than the room *at the start*. For the first heap, and as `region_served` for the real one.
 - **`fill_needs`**: `3 * n + 1` is enough for `n` pushes.
 - **`load_right`**: what was written is what one reads, whatever was in the block (§7).
+
+The first three heaps are models. The real one is a program in Heather. It hands out words of a list, keeps its own table in that list, and whole programs run on it in the checker: `six_runs` has 3 pages and gets its six numbers, `six_refused` has 2 and gets `None`.
 
 `answer` and the needs are functions of the program. None mentions a machine. Growing takes the new block *before* it gives the old one back, so "it is all there while copying" isn't assumed.
 
 **What it doesn't have:**
 
-- *Bytes and addresses.* A block has a number, and holds numbers. A heap is a value beside the blocks. A real one lives in the same memory, and its own table has to be shown to be apart from them.
+- *Bytes.* A block of the real heap has a place in a list of words. That the list is memory, and the place an address, is what the machine code proves for every program.
 - *Results that keep memory.* Each answer is copied out. So `served` isn't yet about the server of §2, whose store grows.
 - *An `attempt` in the middle of a program,* and with it the theorem that joins the two files.
 - References, vectors in vectors, recursion, and threads. Nothing was compiled.
+
+**As machine code.** `take` and `give` of the real heap compile, with the proof about their bytes. That needs the reader of `claude/reader`, which returns `Some` and `None` next to a changed `&mut`. [heap_for_c.hthr](../../examples/compiler-sketch/heap_for_c.hthr) is built and [run from C](../../examples/compiler-sketch/heap_for_c.c): it gives the same blocks as in the checker. For blocks of 3 words:
+
+| | Instructions |
+| --- | --- |
+| `take`, with an open page | 213 |
+| `give` | 143 |
+| both, measured | 27 to 31 ns, where `malloc` and `free` of glibc take 8 to 10 |
+
+So it is about three times as slow, on a machine that was doing other work too. Most of it is reading and writing the table again for each block. `Pages::new` is too large to be built today: the kernel reaches its nesting limit.
 
 **It fits the ownership prototype.** There, memory is numbered blocks of words too, a block is in use or not, and there is always a free one. `new_block` says what our heap's *yes* means in those words: the block wasn't in use, now it is, and no word outside of it has changed. What changes for them is only that the answer can be *no*, and that a new block isn't full of zeros.
 
@@ -387,11 +400,17 @@ Appel and Naumann proved a `malloc` correct and [gave up on one number](https://
 > The heap that we build decides which number is true. I'd take **classes for small blocks and whole pages for large ones**.
 
 **Classes have a trap of their own,** *proved* as `stays_with_class`. What was cut for a class stays with it. A vector of 6 fits into 24. After two small ones were there and are gone, it doesn't fit any more, though all the memory is free again. For a server this would mean that the thousandth request has less room than the first. So a page whose blocks are all free has to go back to where every class can get it.
-Then `served` should hold for this heap too. That is the part of step 3 that isn't in the sketch.
+**The heap of step 3 does that,** and `served` holds for it. Its number, for a new heap (`region_enough`):
+
+> For each class, the most blocks that were held at one time, rounded up to whole pages. All of these together, and the pages of the table.
+
+It counts as if all classes had their most at the same moment. So it is always enough and sometimes too much: 14 numbers in a vector count as 3 pages, and 2 will do, since the first is empty again when the last is asked for (`page_comes_back`).
+
+**A run that got through says nothing about another one.** A program that leaves out a block that nobody uses can be refused where it wasn't before, because the others lie together in another way ([an example that runs](ran-out.md#a-box-that-nobody-uses)). Only the number can't grow. So a promise about memory is always a promise about the number.
 
 **Code that asks for itself** gets a list that depends on the answers. One counts as if each answer were yes. That is enough for the theorem: until the first no, everything went as on that path, so if there is a no, that path needs more than there is. For one `attempt` in the middle: what is held at that moment and what the piece needs are together more than the room.
 
-**When does one compute it?** The optimizer changes code. So the need is computed from `code(f)`, the compiler's own form of `f` *before* it is optimized, and each pass proves one more thing: *it needs no more than before*. Then a new version of the compiler doesn't break a theorem about need. Most passes only remove requests. Two can add to the need: sharing a result keeps
+**When does one compute it?** The optimizer changes code. So the need is computed from `code(f)`, the compiler's own form of `f` *before* it is optimized, and each pass proves one more thing: *it never holds more than before*. Then the number doesn't grow (`pages_less`), and a new version of the compiler doesn't break a theorem about need. It isn't the promise that a run which had enough by luck still has enough. Most passes only remove requests. Two can add to the need: sharing a result keeps
 it longer, and moving work out of a loop does it even if the loop runs zero times. They may do that with words in registers, and with a request only if the need doesn't grow.
 
 CakeML measures [in the middle of its compiler](https://research.chalmers.se/publication/535760/file/535760_Fulltext.pdf) instead, and says why not at the source: their passes would have to be repeated in the measure.
@@ -520,7 +539,7 @@ So most theorems don't mention it, and `heather check` lists it for those that d
 - *(a) On demand.* The heap asks Linux whenever what it has isn't enough. "What there was" is what the heap has from Linux at the moment when Linux refuses. So the theorem says two things: *Linux refused a request, and the need is more than what the heap had.* A program that stops without asking Linux isn't right. How much it will be, nobody knows beforehand. Linux can also refuse because this process has a limit.
 - *(b) A fixed room,* taken at the start. Then it is a number, and `enough` applies: with `needs(…) <= room` the program doesn't run out. If Linux says no, it says so before the program has done anything.
 
-I'd take (a), and let a program ask for (b). Question 113. With (b) the pages are there already, and large blocks have to share them. Either they are moved to addresses side by side (`mremap`, which can fail too), or holes come back into the count. Step 3 has to try that.
+I'd take (a), and let a program ask for (b). Question 113. With (b) the pages are there already, and large blocks have to share them. Either they are moved to addresses side by side (`mremap`, which can fail too), or holes come back into the count. The heap of step 3 has no large blocks yet, and [question 121](#16-questions-for-minus) is about this.
 
 **The theorem about a program,** in the words of [the outside world](../language/outside-world-design.md#7-what-we-assume-about-linux):
 
@@ -784,16 +803,16 @@ Each step is useful if the next one never comes.
 | --- | --- | --- | --- |
 | 1 | **The types:** `Vec`, `Buffer(n)`, `Slots(n)` in `lib/std`, with their meaning and theorems. No compiler | a hash table with marks is written and proved with them | nothing. **Done:** [lib/std/memory](../../lib/std/memory/README.md). [Question 120](#16-questions-for-minus) is about its size |
 | 2 | **A second way to return,** "ran out" | a routine calls one that may run out, and both theorems say so | nothing, it turned out: the code has it already. [Written down](ran-out.md), with two questions for the others, and proved for [one program](../../examples/compiler-sketch/ran_out.hthr) |
-| 3 | **A heap:** pages, and classes for small blocks, where an empty page goes back to all. Written in Heather and compiled like everything else | it meets the contract `Heap` of the sketch, with real addresses. `classes_right` and `served` hold for it | 2 |
+| 3 | **A heap:** pages, and classes for small blocks, where an empty page goes back to all. Written in Heather and compiled like everything else | it meets the contract `Heap` of the sketch, with real addresses. `classes_right` and `served` hold for it | 2. **Done** for a region that somebody hands to it: [lib/std/memory/heap](../../lib/std/memory/README.md#the-heap). More memory from Linux is step 7, and blocks of more than a page are [question 121](#16-questions-for-minus) |
 | 4 | **`push` and giving back** | `Vec` grows in a loop. "Right, or it needs more than there is" and "nothing is lost" hold for the bytes | 3, and ownership: assumptions 1, 3 and 6 |
 | 5 | **`attempt` and `NeverStops`,** with their messages. `attempt_change` too, if it is agreed | the server of §2 compiles, `goes_on` is proved, and its three broken versions are refused with those texts. The import of §11 runs with too little memory and has whole rows, in the form that is agreed by then. One theorem joins the source's `attempt` with the machine's | 4, and ownership: assumption 4, and 7 for `attempt_change` |
-| 6 | **The need:** `needs` on the code before the optimizer, "no more than before" for each pass, bounds for the library's containers | `fill_needs` for a real `Vec`, in a few lines. `heather build` prints the list | 4, and the optimizer's agreement on one more line in the theorem of a pass |
+| 6 | **The need:** `needs` on the code before the optimizer, "it never holds more than before" for each pass, bounds for the library's containers | `fill_needs` for a real `Vec`, in a few lines. `heather build` prints the list | 4. The optimizer [agrees](ran-out.md#who-has-to-look-at-what): today it keeps every call, so there the line costs nothing |
 | 7 | **Programs:** pages and the first stack from Linux, `Backed`, the theorem about `main` | the server runs for a day in 1 MiB, and answers `busy` when it should | 5, and part G |
 | 8 | **Arenas,** two heaps, small arrays in the frame, long chains without stack | a parser that never heard of arenas runs in one | 5, and ownership: assumption 2 |
 
 **What would help with a heap in one's own hands,** and is small: `v.push(&mut a, 1) && w.push(&mut b, 2)` is [refused today](../../issues/lending-after-and-or.md), since the second call may not run. It could be read as the `if` that it is.
 
-**Least tested:** that "ran out" costs as little as I think, step 3's proof with real addresses, and whether "take first, then change" is comfortable in a program of a few thousand lines. The import of §11 is a first answer to the last one, on paper.
+**Least tested:** that "ran out" costs as little as I think, and whether "take first, then change" is comfortable in a program of a few thousand lines. The import of §11 is a first answer to the last one, on paper.
 
 ## 16. Questions for Minus
 
@@ -835,7 +854,9 @@ Choices: (a) On demand, and a program can choose a fixed room. On demand the the
 
 *Agreed on 2026-12-23: (a).*
 
-Choices: (a) Before, and each pass proves that it needs no more. A number stays true with a new compiler, but is sometimes too large. (b) After: exact, and it may change with each version. *Recommended:* (a). It costs one more line in the theorem of each pass. Sharing results and moving work out of loops would have to leave requests alone, unless the need doesn't grow. For the stack only the depth can be known before, since frames get their size at the end.
+Choices: (a) Before, and each pass proves that it never holds more. The number stays true with a new compiler, but is sometimes too large. (b) After: exact, and it may change with each version. *Recommended:* (a). It costs one more line in the theorem of each pass. Sharing results and moving work out of loops would have to leave requests alone, unless the need doesn't grow. For the stack only the depth can be known before, since frames get their size at the end.
+
+*Added on 2026-12-24, and it doesn't change the answer:* "needs no more" has to be about the number, and not about a run. With exactly as much memory as before, a program that asks for less can still be refused ([an example](ran-out.md#a-box-that-nobody-uses)). With as much as the number says, it can't.
 
 **115. May a program look at what it found in new memory?**
 
@@ -890,3 +911,14 @@ Choices: (a) After the last use, so `long_work` has that room. (b) At the closin
 
 *Recommended:* (a). It gives the plainest theorem, `HashMap::ext`. A program that works at a border, or can't afford a move, says how many entries there can be and takes `Table`, which never moves.
 A table in one piece can't have everything: if it is always the same for the same entries, it has to move at some border, in both directions.
+
+**121. A program with a fixed room: is that one piece of memory, or a number of pages?**
+
+*New, from step 3. It matters for step 7.*
+
+A server gets 1 MiB. Its hash table grows and asks for 80 KiB. Today's heap says no to every block over 4 KiB, since a block has to lie in one page.
+
+- (a) One piece of memory, and a large block takes pages side by side. It works without an operating system. But there can be holes: 20 pages are free, and no 20 in a row. The number of §6 then has to be several times as large as what is held, for the worst case.
+- (b) A number of pages, 256 here. Small blocks come from pages as now. For a large block, Linux moves free pages to addresses side by side (`mremap`). There are plenty of addresses, so there are no holes, and "it held more than there was" stays the truth. The price is a call to Linux for each large block, and one more thing that Linux can refuse: a process may have about 65,000 such pieces. That needs an assumption next to `Backed`. A vector that grows makes few of these calls.
+
+*Recommended:* (b), and (a) later for programs without an operating system. The theorems count pages already, and don't ask where they lie.

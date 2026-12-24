@@ -1,0 +1,135 @@
+// How the model multiplies polynomials of bits, in the words of `std::data::bitvec::polynomial`. The model
+// adds a shifted word for each bit that is set and then takes the remainder. The library has one
+// recursion for both. AESENC, PCLMULQDQ and GF2P8MULB rest on this. This file is ours.
+import std::core::loop::{ chain, flip };
+import std::data::bitvec;
+import std::data::bitvec::polynomial;
+import std::num;
+import std::num::nat::{ sub };
+import std::tactic;
+import x86::Arith::Crypto::Polynomial;
+import x86::Arith::Crypto::Words;
+import x86::Base::Bits;
+import x86::Init::Basic;
+import x86::Std::BitVec;
+import x86::Std::List;
+import x86::Std::Nat;
+import x86::Thread::Bytes;
+
+namespace Polynomial {
+    // # Shifts
+    fn moved({ n: Nat }, x: Bits(n), s, i: Nat) → Bool { if s <= i { Bits::bit(x, sub(i, s)) } else { false } }
+
+    theorem bit_moved({ n: Nat }, x: Bits(n), s, i: Nat, h: i < n): Bits::bit(x << s, i) == moved(x, s, i) {
+        if high: s <= i {
+            have split: s + (sub(i, s)) = i := by omega;
+            chain(cong_fn(Bits::bit(x << s), flip(split)), Bits::shl_high(x, s, sub(i, s), by omega))
+        } else { Bits::shl_low(x, s, i, h, by omega) }
+    }
+
+    theorem shift_add({ n: Nat }, x, y: Bits(n), s: Nat): (x ⊕ y) << s == (x << s) ⊕ (y << s) {
+        BitVec::ext_bit_at(n, _, _, λ i h => {
+            have both: moved(x ⊕ y, s, i) == Bool::xor(moved(x, s, i), moved(y, s, i)) := if high: s <= i { BitVec::bit_at_bxor(n, x, y, sub(i, s)) } else { Refl() };
+            chain(bit_moved(_, s, i, h), chain(both, flip(chain(BitVec::bit_at_bxor(n, _, _, i), eq_congr(cong_fn(Bool::xor, bit_moved(x, s, i, h)), bit_moved(y, s, i, h))))))
+        })
+    }
+
+    fn one_lower({ n: Nat }, x: Bits(n), m: Nat) → Bool {
+        match m {
+            0 => false,
+            k + 1 => Bits::bit(x, k)
+        }
+    }
+
+    theorem moved_again({ n: Nat }, x: Bits(n), s, i: Nat, h: i < n): moved(BitVec::shift_left_one(x), s, i) == moved(x, Succ(s), i) {
+        if high: s <= i {
+            have before: BitVec::bit_at(BitVec::shift_left_one(x), sub(i, s)) == one_lower(x, sub(i, s)) := Poly2::bit_shifted(x, sub(i, s), by omega);
+            if more: Succ(s) <= i {
+                have place: sub(i, s) = Succ(sub(i, Succ(s))) := by omega;
+                chain(before, cong_fn(one_lower(x), place))
+            } else {
+                have place: sub(i, s) = 0 := by omega;
+                chain(before, cong_fn(one_lower(x), place))
+            }
+        } else if more: Succ(s) <= i { false_elim(by omega) } else { Refl() }
+    }
+
+    theorem shift_again({ n: Nat }, x: Bits(n), s: Nat): BitVec::shift_left_one(x) << s == x << Succ(s) { BitVec::ext_bit_at(n, _, _, λ i h => chain(bit_moved(_, s, i, h), chain(moved_again(x, s, i, h), flip(bit_moved(x, Succ(s), i, h))))) }
+
+    theorem shift_none({ n: Nat }, x: Bits(n)): x << 0 == x { BitVec::ext_bit_at(n, _, _, λ i h => bit_moved(x, 0, i, h)) }
+
+    // # The remainder
+    theorem times_x_is({ d: Nat }, low, a: Bits(d)): timesX(low, a) == Poly2::times_x(low, a) {
+        have up: a << 1 == BitVec::shift_left_one(a) := chain(flip(shift_again(a, 0)), shift_none(_));
+        have term: (if Bits::msb(a) { low } else { bv(0, d) }) == Poly2::when(BitVec::sign_bit(a), low) := Refl();
+        chain(eq_congr(cong_fn(BitVec::bxor, up), term), chain(BitVec::bxor_comm(d, _, _), flip(Poly2::times_x_is(low, a))))
+    }
+
+    theorem of_bool(d: Nat, b: Bool): Bits::ofBool(d, b) == Poly2::when(b, BitVec::one()) {
+        match b {
+            false => Refl(),
+            true => Refl()
+        }
+    }
+
+    // The bits of `b` are those of `a` from `s` on.
+    theorem reduce_from({ n, d, k: Nat }, low: Bits(d), a: Bits(n), s: Nat, b: Bits(k), same: ∀ i: Nat, i < k → Bits::bit(a, s + i) == BitVec::bit_at(b, i)):
+        List::foldr(|i, r| timesX(low, r) ⊕ Bits::ofBool(d, Bits::bit(a, i)), bv(0, d), List::range'(s, k)) == Poly2::reduce(low, b)
+    {
+        match b generalizing (s, same) {
+            BNil => Refl(),
+            BCons(j, bit, rest) with (ih) => {
+                have first: Bits::bit(a, s) == bit := chain(cong_fn(Bits::bit(a), by omega), same(0, by omega));
+                let later := ih(Succ(s), λ i h => chain(cong_fn(Bits::bit(a), by omega), same(Succ(i), by omega)));
+                chain(eq_congr(cong_fn(BitVec::bxor, chain(times_x_is(low, _), cong_fn(Poly2::times_x(low), later))), chain(of_bool(d, _), cong_fn(λ c => Poly2::when(c, BitVec::one()), first))), chain(BitVec::bxor_comm(d, _, _), flip(Poly2::times_is(low, _, bit, rest))))
+            }
+        }
+    }
+
+    theorem reduce_is({ n, d: Nat }, low: Bits(d), a: Bits(n)): reduce(low, a) == Poly2::reduce(low, a) { reduce_from(low, a, 0, a, λ i h => cong_fn(Bits::bit(a), by omega)) }
+
+    // # The product
+    theorem zero_moved({ w: Nat }, s: Nat): (0: Bits(w)) << s == 0 {
+        BitVec::ext_bit_at(w, _, _, λ i h => chain(bit_moved(_, s, i, h), if high: s <= i {
+            chain(BitVec::bit_at_ofNat_zero(w, _), flip(BitVec::bit_at_ofNat_zero(w, i)))
+        } else { flip(BitVec::bit_at_ofNat_zero(w, i)) }))
+    }
+
+    theorem times_zero_x({ w: Nat }, a: Bits(w)): Poly2::times_x(0, a) == BitVec::shift_left_one(a) { chain(Poly2::times_x_is(0, a), chain(cong_fn(λ c => c ⊕ BitVec::shift_left_one(a), Poly2::when_zero(_)), Poly2::zero_add(_))) }
+
+    // The words that are added for the bits from `s` on make the product of the higher part, moved up by `s`.
+    theorem sum_from({ w, n, k: Nat }, u, start: Bits(w), b: Bits(n), s: Nat, part: Bits(k), same: ∀ i: Nat, i < k → Bits::bit(b, s + i) == BitVec::bit_at(part, i)):
+        List::foldl(|x, y| x ⊕ y, start, List::map(|i| u << i, List::filter(Bits::bit(b), List::range'(s, k)))) == start ⊕ (Poly2::times(0, u, part) << s)
+    {
+        match part generalizing (start, s, same) {
+            BNil => flip(chain(cong_fn(BitVec::bxor(start), zero_moved(s)), Poly2::add_zero(start))),
+            BCons(j, bit, rest) with (ih) => {
+                have first: Bits::bit(b, s) == bit := chain(cong_fn(Bits::bit(b), by omega), same(0, by omega));
+                let above := Poly2::times(0, u, rest);
+                let later := λ(from: Bits(w)) => ih(from, Succ(s), λ i h => chain(cong_fn(Bits::bit(b), by omega), same(Succ(i), by omega)));
+                have whole: Poly2::times(0, u, part) << s == (Poly2::when(bit, u) << s) ⊕ (above << Succ(s)) := {
+                    have open: Poly2::times(0, u, part) == Poly2::when(bit, u) ⊕ BitVec::shift_left_one(above) := chain(Poly2::times_is(0, u, bit, rest), cong_fn(BitVec::bxor(Poly2::when(bit, u)), times_zero_x(above)));
+                    chain(cong_fn(λ x => x << s, open), chain(shift_add(_, _, s), cong_fn(BitVec::bxor(Poly2::when(bit, u) << s), shift_again(above, s))))
+                };
+                let rest_of := List::filter(Bits::bit(b), List::range'(Succ(s), j));
+                let sum := λ(c: Bool) => List::foldl(|x: Bits(w), y: Bits(w)| x ⊕ y, start, List::map(|i: Nat| u << i, match c {
+                    true => Cons(s, rest_of),
+                    false => rest_of
+                }));
+                have each: ∀ c: Bool, sum(c) == start ⊕ ((Poly2::when(c, u) << s) ⊕ (above << Succ(s))) := λ c => match c {
+                    true => chain(later(start ⊕ (u << s)), BitVec::bxor_assoc(w, _, _, _)),
+                    false => chain(later(start), cong_fn(BitVec::bxor(start), flip(chain(cong_fn(λ x => x ⊕ (above << Succ(s)), zero_moved(s)), Poly2::zero_add(_)))))
+                };
+                chain(cong_fn(sum, first), chain(each(bit), cong_fn(BitVec::bxor(start), flip(whole))))
+            }
+        }
+    }
+
+    theorem mul_is({ n: Nat }, a, b: Bits(n)): mul(a, b) == Poly2::product(2 * n, a, b) {
+        chain(sum_from(Bits::zext(2 * n, a), 0, b, 0, b, λ i h => cong_fn(Bits::bit(b), by omega)), chain(Poly2::zero_add(_), shift_none(_)))
+    }
+
+    theorem mulReduce_is({ d: Nat }, low, a, b: Bits(d)): mulReduce(low, a, b) == Poly2::mul(low, a, b) {
+        chain(cong_fn(reduce(low), mul_is(a, b)), chain(reduce_is(low, _), chain(Poly2::reduce_product(2 * d, low, a, b, by omega), cong_fn(λ c => Poly2::times(low, c, b), Poly2::reduce_same(low, a)))))
+    }
+}

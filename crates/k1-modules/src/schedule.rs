@@ -5,7 +5,7 @@
 //! a long chain of imports is not left for the end. The outcome does not
 //! depend on timing: of several failing modules, the first in the order of
 //! `Build::batches` is reported.
-use super::{trace, Build, Crew, Hash, Module, Project, Segment, build_one, folder::Folders, invalid, receipt::{self, Offer, Receipt}, render};
+use super::{trace, Build, Crew, Hash, Project, Segment, build_one, folder::Folders, invalid, receipt::{self, Offer, Receipt}, render};
 use heather_k1::hash::HashMap;
 use std::{collections::{BTreeMap, BTreeSet}, io::Result, ops::Index, panic,
     sync::{OnceLock, atomic::{AtomicUsize, Ordering}, mpsc}, thread, time::{Duration, Instant}};
@@ -45,7 +45,7 @@ impl Index<&str> for Done<'_> {
 
 /// What a worker returns: the module, its arena if it was checked, and its
 /// receipt, unless there is one already.
-type Outcome = Result<(Segment, Option<Module>, Option<Receipt>)>;
+type Outcome = Result<(Segment, bool, Option<Receipt>)>;
 
 /// The modules in an order that lists imports first, and how far each is.
 struct Graph<'p> {
@@ -154,7 +154,6 @@ pub(super) fn run<'p>(build: &mut Build, project: &'p Project<'_>, folders: &Fol
     let crew = Crew::new(width());
     let width = crew.width;
     let done = Done(graph.order.iter().map(|name| (*name, OnceLock::new())).collect());
-    let mut arenas: HashMap<usize, Module> = HashMap::default();
     let mut failed: Option<(usize, std::io::Error)> = None;
     let (checked, times) = (&mut build.checked, &mut build.times);
     thread::scope(|scope| {
@@ -164,7 +163,7 @@ pub(super) fn run<'p>(build: &mut Build, project: &'p Project<'_>, folders: &Fol
             while running < width && let Some((_, i)) = graph.ready.pop_first() {
                 // Only an earlier module could still change what is reported.
                 if failed.as_ref().is_some_and(|(first, _)| i > *first) { continue }
-                let (name, prefix, send, done, busy) = (graph.order[i], arenas.remove(&i), send.clone(), &done, crew.at_work());
+                let (name, send, done, busy) = (graph.order[i], send.clone(), &done, crew.at_work());
                 let crew = &crew;
                 let imports = graph.offers[i].is_none().then(|| graph.offered(i));
                 let text = graph.receipts[i].0;
@@ -174,14 +173,14 @@ pub(super) fn run<'p>(build: &mut Build, project: &'p Project<'_>, folders: &Fol
                     let work = panic::AssertUnwindSafe(|| {
                         let declared = &project.0[name].parse()?.declared;
                         let folder = folders.of(&project.0[name]);
-                        let (segment, arena) = build_one(crew, name, project, done, &folder.segments, prefix)?;
+                        let (segment, checked) = build_one(crew, name, project, done, &folder.segments)?;
                         let receipt = imports.map(|imports| {
                             let _phase = trace::phase("write receipts");
                             let offer = Offer::of(&segment, declared, &imports);
                             let receipt = Receipt::new(text, receipt::stamp(name, text, &imports), offer, declared.clone());
                             receipt.write(&folder.receipts, name).map(|()| receipt)
                         }).transpose()?;
-                        Ok((segment, arena, receipt))
+                        Ok((segment, checked, receipt))
                     });
                     let outcome = panic::catch_unwind(work)
                         .unwrap_or_else(|_| Err(invalid((name, "worker panic"))));
@@ -194,7 +193,7 @@ pub(super) fn run<'p>(build: &mut Build, project: &'p Project<'_>, folders: &Fol
             if running == 0 { break }
             let (i, time, outcome) = receive.recv().expect("a worker is running");
             running -= 1;
-            let (segment, arena, receipt) = match outcome {
+            let (segment, new, receipt) = match outcome {
                 Ok(result) => result,
                 Err(e) => {
                     if failed.as_ref().is_none_or(|(first, _)| i < *first) { failed = Some((i, e)) }
@@ -202,19 +201,9 @@ pub(super) fn run<'p>(build: &mut Build, project: &'p Project<'_>, folders: &Fol
                 }
             };
             times.insert(graph.order[i].to_owned(), time);
-            let rootless = segment.import_count() == 0;
             let _ = done.0[graph.order[i]].set(segment);
             graph.open(i, receipt);
-            if let Some(arena) = arena {
-                checked.insert(graph.order[i].to_owned());
-                // The first module importing nothing else may continue in the
-                // arena of its import. A cache hit never produces one. Bound
-                // the arenas kept, even on very wide graphs.
-                let heir = graph.users[i].iter().copied().find(|&u| graph.imports[u].len() == 1);
-                if rootless && arenas.len() < width && let Some(user) = heir && graph.wanted[user] {
-                    arenas.insert(user, arena);
-                }
-            }
+            if new { checked.insert(graph.order[i].to_owned()); }
         }
     });
     if let Some((i, e)) = failed { return Err(render(graph.order[i], e, project)) }

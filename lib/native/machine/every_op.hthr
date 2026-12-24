@@ -55,8 +55,9 @@ namespace Native {
     // ## Every operation
     theorem choose_right({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), who: Nat → Nat, next: Nat, n: Nat, now: Versions(), o: Op, v: Vals(takes(o)), at_: Nat → Desc, s: Mach, h: ArgsShown(under(A, who), n, takes(o))(v)(at_)(s), olds: (i: Nat) → NotOld(next, now, at_(i)), can: Nat → Bool, touch: Nat → List<Nat>, stores: Stores(may, who, next, can, touch), fine: Fine(o)(v), ok: (choose_op(can, touch, o, at_, now, n)).ok = true): ChosenRight(own, f, may, A, who, next, n, now, choose_op(can, touch, o, at_, now, n), gives(o), compute(o)(v), s) {
         match o generalizing (v, h, fine, ok) {
-            word(w, c) => no_code(A, who, next, n, now, true, _, _, _, s, λ _ _ => widened_low(w, c), ()),
+            word(w, c) => no_code(A, who, next, n, now, true, _, _, _, s, λ _ _ => (widened_low(w, c), map_eq(λ(x: BitVec(bits(w))) => BitVec::resize(x, 64), _, _, widened_low(w, c))), ()),
             flag(b) => no_code(A, who, next, n, now, true, _, _, _, s, λ _ _ => Refl(), ()),
+            known => no_code(A, who, next, n, now, true, _, _, _, s, λ _ _ => Refl(), ()),
             data(_, _) => impossible_ft(ok),
             arith(k, w) => match k generalizing (ok) {
                 times => {
@@ -90,6 +91,12 @@ namespace Native {
                 let b := both_true(is_word(at_(0)), is_word(at_(1)), chain(flip(divide_words_ok(_, k, w, _, _, n)), ok));
                 division_right(A, who, next, n, now, _, k, w, _, _, _, _, s, word_right(A, who, next, n, w, _, _, s, h.fst, b.fst), λ at' below => word_stays(A, who, next, n, w, _, _, s, h.snd.fst, b.snd)(at', below), fine)
             },
+            high_product => {
+                let b := both_true(_, _, ok);
+                let p := word_right(A, who, next, n, Width::w64, _, _, s, h.fst, b.fst);
+                let q := word_right(A, who, next, n, Width::w64, _, _, s, h.snd.fst, b.snd);
+                pair_chosen(A, who, next, n, now, _, Paired::product, true, Width::w64, _, _, _, s, (), chain(product_value(_, _), cong_args(λ(x: Bits(64))(y: Bits(64)) => high_half(x, y), p, q)))
+            },
             logic(k) => {
                 let b := both_true(_, _, ok);
                 two_bits_right(A, who, next, n, now, k, at_(0), at_(1), v.fst, v.snd.fst, s, h.fst, h.snd.fst, b.fst, b.snd)
@@ -101,11 +108,14 @@ namespace Native {
                 let r := select_right(A, who, next, n, now, w, at_(0), at_(1), at_(2), v.fst, v.snd.fst, v.snd.snd.fst, s, h.fst, h.snd.fst, h.snd.snd.fst, b.snd, c.fst, c.snd);
                 ChosenRight::mk(r.ran, r.shows, r.old)
             },
-            resize(a, w) => resized(A, who, next, n, now, a, w, v.fst, at_(0), s, h.fst, narrower(a, w), Refl(), ok),
+            resize(a, w) => resized(A, who, next, n, now, a, w, v.fst, at_(0), s, h.fst, must_clear(a, w, at_(0)), Refl(), ok),
             signed_resize(a, w) => signed_resized(A, who, next, n, now, a, w, v.fst, at_(0), s, h.fst, narrower(a, w), Refl(), ok),
             word_of_bit(w) => {
                 let r := settle_right(A, who, next, n, at_(0), v.fst, s, h.fst, ok);
-                ChosenRight::mk(r.ran, λ at' below => chain(map_eq(low_part(w), _, _, r.is_(at', below)), bit_low(w, v.fst)), ())
+                ChosenRight::mk(r.ran, λ at' below => {
+                    let is_ := r.is_(at', below);
+                    (chain(map_eq(low_part(w), _, _, is_), bit_low(w, v.fst)), eq_subst_l(λ(x: Bits(64)) => Clear_from(Width::w8, x), is_, clear_bit(v.fst)))
+                }, ())
             },
             bit_of_word(w) => {
                 let b := both_true(_, _, ok);

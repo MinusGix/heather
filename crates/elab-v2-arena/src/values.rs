@@ -13,6 +13,7 @@ pub(super) struct Bound {
     moves: usize,
     children: Option<Vec<Child>>,
     equations: usize,
+    arms: usize,
     /// Whether the goal has a call written out, for the arms to go on with.
     pub written: bool,
 }
@@ -29,18 +30,40 @@ impl Arena {
                 Fst(p) | Snd(p) => p,
                 _ => return Ok(false),
             };
-            if self.alike_with_universes(x, value)? { return Ok(true) }
+            if self.alike(x, value)? { return Ok(true) }
         }
     }
 }
 
 impl Arena {
     /// `inside` is what the call `x` does. Where that goes on with a part of
-    /// an argument, as `f(k)` in `f(Succ(k))`, say so with a call as well.
+    /// an argument, as `f(k, y + 1)` in `f(Succ(k), y)`, say so with a call.
     fn with_calls(&mut self, module: &Module, mut inside: E, x: E, d: usize) -> Result<E> {
-        let (head, args) = self.head_args(x);
-        let head = self.put(head)?;
+        self.tick(d)?;
+        let (Global(id, levels), args) = self.head_args(x) else { return Ok(inside) };
+        // To take a step, the calls in its arguments took one too.
+        for &y in &args { inside = self.with_calls(module, inside, y, d + 1)?; }
+        let Some(&Some(body)) = module.definitions.get(id as usize) else { return Ok(inside) };
+        let mut body = self.import(module, body, levels, 0)?;
+        for _ in 0..args.len() { let Lam(_, inner) = self.get(body) else { return Ok(inside) }; body = inner; }
+        // What comes after the value that it takes apart can change from call to
+        // call. Each of these has to be a parameter.
+        let (head, given) = self.head_args(body);
+        let after = match head {
+            Rec(id, _) => Self::major(module, id).map_or(given.len(), |at| given.len().min(at + 1)),
+            ElimNat(..) => 0,
+            _ => return Ok(inside),
+        };
+        let mut moving = vec![];
+        for &y in &given[after..] {
+            match self.get(y) {
+                Var(v) if (v as usize) < args.len() && !moving.contains(&(args.len() - 1 - v as usize)) => moving.push(args.len() - 1 - v as usize),
+                _ => { moving.clear(); break }
+            }
+        }
+        let head = self.put(Global(id, levels))?;
         for (i, &arg) in args.iter().enumerate() {
+            if moving.contains(&i) { continue }
             let parts = match self.head_args(arg) {
                 (Succ(k), _) => vec![k],
                 (Global(id, _), parts) if module.built_by(id).is_some() => parts,
@@ -51,12 +74,37 @@ impl Arena {
                 args[i] = part;
                 let call = self.apply(head, &args)?;
                 let does = self.unfold(module, call)?;
+                let does = self.beta_inside(does, &mut HashMap::default(), d)?;
                 if !matches!(self.head_of(does), Rec(..) | ElimNat(..)) { continue }
-                let found = self.abstracted(inside, does)?;
-                if self.depends_on(found, 0, d)? { inside = self.sub(found, call)?; }
+                let Some(does) = self.before(does, moving.len()).map(|x| x.0) else { continue };
+                inside = self.called_again(inside, does, head, &args, &moving, d)?;
             }
         }
         Ok(inside)
+    }
+
+    /// A term without its last `n` arguments, and these.
+    fn before(&self, mut x: E, n: usize) -> Option<(E, Vec<E>)> {
+        let mut last = vec![];
+        for _ in 0..n { let App(f, y) = self.get(x) else { return None }; last.push(y); x = f; }
+        last.reverse();
+        Some((x, last))
+    }
+
+    /// Put a call of `f` where `x` has `does` and then the `moving` arguments.
+    fn called_again(&mut self, x: E, does: E, f: E, args: &[E], moving: &[usize], d: usize) -> Result<E> {
+        self.tick(d)?;
+        if let Some((start, last)) = self.before(x, moving.len()) && self.alike(start, does)? {
+            let mut now = args.to_vec();
+            for (&i, y) in moving.iter().zip(last) { now[i] = self.called_again(y, does, f, args, moving, d + 1)?; }
+            return self.apply(f, &now)
+        }
+        let node = self.get(x).map(|y, binds| {
+            let does = self.shift(does, binds)?;
+            let args = args.iter().map(|&y| self.shift(y, binds)).collect::<Result<Vec<_>>>()?;
+            self.called_again(y, does, f, &args, moving, d + 1)
+        })?;
+        self.put(node)
     }
 
     /// Take the arm of each match on a constructor, outside of binders.
@@ -106,7 +154,7 @@ impl Elab<'_, '_> {
 
     /// A term where `value` has the next variable in its place. If something
     /// in the term only makes sense for the value itself, it stays as it is.
-    fn with_variable(&mut self, x: E, (value, ty): (E, E), d: usize) -> Result<E> {
+    pub(super) fn with_variable(&mut self, x: E, (value, ty): (E, E), d: usize) -> Result<E> {
         let shown = self.showing(x, value, d)?;
         let new = self.a.abstracted(shown, value)?;
         if !self.a.depends_on(new, 0, d)? { return Ok(new) }
@@ -196,8 +244,10 @@ impl Elab<'_, '_> {
         if inside != x { return Ok(inside) }
         if let (Global(id, _), _) = self.a.head_args(x) && matches!(self.module.definitions.get(id as usize), Some(Some(_))) {
             let inside = self.a.whnf(self.module, x, d)?;
+            if inside == x { return Ok(x) }
+            let inside = self.a.beta_inside(inside, &mut HashMap::default(), d)?;
             // If an argument shows the choice, the call can stay.
-            if inside != x && self.a.waits_for(self.module, inside, value)? && !self.chooses_by(x, value, d)? {
+            if self.a.waits_for(self.module, inside, value)? && !self.chooses_by(x, value, d)? {
                 return self.a.with_calls(self.module, inside, x, d)
             }
         }
@@ -217,7 +267,7 @@ impl Elab<'_, '_> {
             if !matches!(self.a.get(x), Var(_)) { new.push((self.settled(x)?, self.a.zonk(ty)?)); }
         }
         if new.is_empty() { return Ok(None) }
-        let mut bound = Bound { args: new.iter().map(|x| x.0).collect(), outer, moves: self.moved.len(), children: None, equations: self.equations.len(), written: false };
+        let mut bound = Bound { args: new.iter().map(|x| x.0).collect(), outer, moves: self.moved.len(), children: None, equations: self.equations.len(), arms: self.arms.len(), written: false };
         let mut goal = self.a.zonk(goal)?;
         if follow {
             let before = goal;
@@ -229,7 +279,17 @@ impl Elab<'_, '_> {
         let n = new.len();
         let mut found = vec![];
         let shown = if follow { self.through(goal, &new, d)? } else { self.a.shift(goal, n as u32)? };
-        let mut needed = always || equation.is_some();
+        // What each value is. In a proof an arm needs that also without a name, for
+        // the facts that come later. With one constructor there is no case to know.
+        let mut knows = vec![];
+        for (i, &(_, ty)) in new.iter().enumerate() {
+            let known = self.proving && {
+                let ty = self.a.whnf(self.module, ty, d)?;
+                matches!(self.a.head_of(ty), Global(id, _) if self.module.families.get(&id).is_some_and(|f| f.constructor_count() > 1)) || ty == E::NAT
+            };
+            knows.push(known || i == 0 && equation.is_some());
+        }
+        let mut needed = always || knows.contains(&true);
         for v in 0..n as u32 { needed = needed || self.a.depends_on(shown, v, d)?; }
         if follow {
             for i in 0..outer {
@@ -265,15 +325,19 @@ impl Elab<'_, '_> {
             }
         }
         let mut goal = self.a.transport(shown, outer + n, self.ctx.len(), &map)?;
-        if let Some(name) = equation {
-            let (value, ty) = new[0];
+        for (i, &(x, ty)) in (0u32..).zip(&new) {
+            if !knows[i as usize] { continue }
+            let name = equation.filter(|_| i == 0);
             let by = (self.ctx.len() - outer) as u32;
-            let (x, ty) = (self.a.shift(value, by)?, self.a.shift(ty, by)?);
-            let v = self.a.put(Var(by - 1))?;
+            let own = self.a.put(Refl(ty, x))?;
+            let own = self.a.instantiate(own, &bound.args[..i as usize])?;
+            let (x, ty) = (self.a.shift(x, by - i)?, self.a.shift(ty, by - i)?);
+            let v = self.a.put(Var(by - 1 - i))?;
             let says = self.a.put(Id(ty, x, v))?;
-            self.ctx.push((Some(name), says));
-            self.equations.push(name);
-            bound.args.push(self.a.put(Refl(new[0].1, value))?);
+            self.arms.push((self.ctx.len(), name.is_none()));
+            self.ctx.push((name, says));
+            self.equations.extend(name);
+            bound.args.push(own);
             goal = self.a.shift(goal, 1)?;
         }
         let (by, mut at) = ((self.ctx.len() - outer) as u32, 0);
@@ -315,6 +379,7 @@ impl Elab<'_, '_> {
         let x = x?;
         self.ctx.truncate(bound.outer);
         self.equations.truncate(bound.equations);
+        self.arms.truncate(bound.arms);
         self.moved.truncate(bound.moves);
         self.facts.retain(|&i| i < bound.outer);
         self.a.instantiate(x, &bound.args)

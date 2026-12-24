@@ -21,6 +21,7 @@ import native::code;
 import self::flow;
 import self::laid;
 import self::place;
+import self::order;
 import self::frame;
 import self::convention;
 import self::does;
@@ -59,11 +60,10 @@ namespace Native {
     // The buffers with these numbers may change.
     fn changing(areas: List<Nat>) → Nat → Bool { λ i => within(i, areas) }
 
-    fn param_descs(x: Edges, params: List<Ty>) → Table<Desc> { push_params(params, Nil)(Table::empty(), x.first, own_areas(params)(1)) }
+    fn param_descs(x: Edges, params: List<Ty>) → Table<Desc> { push_params(params, Nil)(Table::empty(), x.first, own_areas(params)(first_own)) }
 
-    // The buffers among the parameters have the numbers from 1 on. This is the first one after
-    // them.
-    fn few_of(params: List<Ty>) → Nat { Succ(buffers_in(params)) }
+    // The first number after those of the parameters.
+    fn few_of(params: List<Ty>) → Nat { first_own + buffers_in(params) }
 
     fn homes_told(o: Option<Homes()>) → Homes() {
         match o {
@@ -93,7 +93,7 @@ namespace Native {
     fn select_all(sums: Routine → Summary, may: Nat → Bool, told: Nat → Option<Homes()>, all: List<BitVec(8)>, x: Edges, params: List<Ty>, ways: Ways(), code: Native::Code(ways, Table::of_list(params))) → Picked {
         let few := few_of(params);
         let p := select_code(sums, few, may, all, code)(x.out + most_words(ways), few, Nil, param_descs(x, params), Nil, ways_back(x.out, few, told));
-        Picked::mk(and_then(p.ok, as_told(len(ways))(told, mark_at(p.wrote))), p.code, p.wrote)
+        Picked::mk(p.ok, and_then(p.fits, as_told(len(ways))(told, mark_at(p.wrote))), p.code, p.wrote)
     }
 
     // The flow for a routine, with its plan tested.
@@ -187,25 +187,28 @@ namespace Native {
         }
     }
 
-    // How long the flow is, when the first return comes after it.
-    fn flow_length(flow: PlaceFlow()) → Nat { flow_size(step_size, λ t => code_size(lines_of([compare_code(t)])), flow)(Some(0)) }
+    // The pieces of the flow, in their order.
+    fn ordered(flow: PlaceFlow()) → List<Row<PlaceStep(), Test>> { rows_of(flow, good_order(flow)) }
 
     // The room on the stack, the flow, and then the returns, one for each way.
     fn whole_lines(at_: Site, n: Nat, flow: PlaceFlow(), many: Bool, count: Nat) → List<AsmLine> {
         let start := lines_of(stack_by(AluOp::sub, n));
         let size := code_size(start);
         let rs := returns(n, many, count)(0);
-        append(start, append(flow_lines(at_, flow)(size, starts(rs)(size + flow_length(flow)), Some(0)), all_lines(rs)))
+        let rows := ordered(flow);
+        let s := starts_of(step_sizing, rows)(size);
+        append(start, append(stand(step_coding(at_), rows, s, starts(rs)(s.end), size), all_lines(rs)))
     }
 
     fn routine_lines(at_: Site, f: Finished, ways: Ways()) → List<AsmLine> { whole_lines(at_, f.slots, f.flow, many_ways(ways), len(ways)) }
 
     // How long it is, wherever it lies.
-    fn routine_size(f: Finished, ways: Ways()) → Nat { code_size(lines_of(stack_by(AluOp::sub, f.slots))) + (flow_length(f.flow) + code_size(all_lines(returns(f.slots, many_ways(ways), len(ways))(0)))) }
+    fn routine_size(f: Finished, ways: Ways()) → Nat { (starts_of(step_sizing, ordered(f.flow))(code_size(lines_of(stack_by(AluOp::sub, f.slots))))).end + code_size(all_lines(returns(f.slots, many_ways(ways), len(ways))(0))) }
+
+    theorem flow_sized(at_: Site, flow: PlaceFlow(), k: Nat, out: Nat → Nat): k + code_size(stand(step_coding(at_), ordered(flow), starts_of(step_sizing, ordered(flow))(k), out, k)) = (starts_of(step_sizing, ordered(flow))(k)).end { rows_sized(step_coding(at_), λ i k => step_sized(at_, i, k), λ t => Refl(), ordered(flow))(k, _) }
 
     theorem routine_sized(at_: Site, f: Finished, ways: Ways()): code_size(routine_lines(at_, f, ways)) = routine_size(f, ways) {
         let size := code_size(lines_of(stack_by(AluOp::sub, f.slots)));
-        let rs := returns(f.slots, many_ways(ways), len(ways))(0);
-        chain(size_append(_, _), map_eq(λ(n: Nat) => size + n, _, _, both_sums(_, _, _, _, lines_sized(step_size, λ t => code_size(lines_of([compare_code(t)])), code_of_step(at_), λ t => lines_of([compare_code(t)]), λ t => t.cond, λ i k => step_sized(at_, i, k), λ t => Refl(), f.flow)(size, starts(rs)(size + flow_length(f.flow)), Some(0)), Refl())))
+        chain(size_append(_, _), chain(map_eq(λ(n: Nat) => size + n, _, _, size_append(_, _)), chain(add_assoc_r(size, _, _), map_eq(λ(n: Nat) => n + code_size(all_lines(returns(f.slots, many_ways(ways), len(ways))(0))), _, _, flow_sized(at_, f.flow, size, _)))))
     }
 }

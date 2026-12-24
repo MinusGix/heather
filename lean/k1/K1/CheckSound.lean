@@ -383,7 +383,7 @@ theorem check_sound (h : check D n G e A = true) : HasType D G e A :=
   ((verify (search D n).1 (search D n).2.1 G e A).get h).down
 
 /- Executable regressions. -/
-private def emptySig : Signature := ⟨0, fun _ => none, fun _ _ => .Nat, fun _ _ => none⟩
+private def emptySig : Signature := { universes := 0, arity := fun _ => none, typeAt := fun _ _ => .Nat, bodyAt := fun _ _ => none }
 
 #guard check emptySig fuel [] (.Lam (.Sort .zero) (.Lam (.Var 0) (.Var 0)))
   (.Pi (.Sort .zero) (.Pi (.Var 0) (.Var 1)))
@@ -406,7 +406,8 @@ private def emptySig : Signature := ⟨0, fun _ => none, fun _ _ => .Nat, fun _ 
 #guard check emptySig fuel [.Squash (.Empty .zero)] (.UnsquashEmpty (.Var 0)) (.Empty .zero)
 
 private def aliasSig : Signature :=
-  ⟨0, fun i => if i = 0 then some 0 else none, fun _ _ => .Sort .zero, fun _ _ => some .Nat⟩
+  { universes := 0, arity := fun i => if i = 0 then some 0 else none,
+    typeAt := fun _ _ => .Sort .zero, bodyAt := fun _ _ => some .Nat }
 
 #guard check aliasSig fuel [] .Zero (.Const 0 [])
 #guard (infer aliasSig fuel [] (.Const 0 [.zero])).isNone

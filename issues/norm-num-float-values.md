@@ -15,10 +15,10 @@ Both names are gone, and people have to know which of the others happens to work
 | Claim | Today |
 |---|---|
 | `18446744073709551616 + 1 = 18446744073709551617` | `Refl()` works, `omega` prints a false counterexample |
-| `3 * 5 = 15` | `ring` and `omega` work, `Refl()` is refused ([[nat-times-sealed-in-refl]]) |
-| `123456789 * 987654321 = 121932631112635269` | `ring`: "exhausted its rewrite or kernel budget"; `omega`: false counterexample |
+| `3 * 5 = 15` | `Refl()`, `ring` and `omega` work |
+| `123456789 * 987654321 = 121932631112635269` | `Refl()` works, `omega` only with `std::num::facts`; `ring`: "exhausted its rewrite or kernel budget" |
 | `7 < 100` | `omega` works, `decide` says "false or unsupported goal" |
-| `1234567 < 7654321` | `omega`: "exhausted fuel" |
+| `1234567 < 7654321` | `omega` works with `std::num::facts`, and says "exhausted fuel" without |
 | `0 < 1` in an ordered ring | `linarith` works |
 
 ## Wanted

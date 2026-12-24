@@ -65,7 +65,7 @@ impl Module {
     pub fn library_names() -> impl Iterator<Item = String> {
         let classes = operators::OPERATORS.iter().map(|o| o.1).chain(["Literal", "Position", "Index", "Store", "Count"]);
         classes.map(|class| format!("Operator::{class}")).chain([
-            "Bool", "And", "Or", "Exists", "Not", "sub", "div", "mod", "mul", "pow", "le_of_leb", "Nat::large_power", "Nat::power_gap",
+            "Bool", "And", "Or", "Exists", "Not", "sub", "div", "mod", "mul", "pow", "le_of_leb", "Nat::large_power", "Nat::power_gap", "Nat::power_value",
             "BitVec::toNat", "BitVec::ofNat", "Word::literal_value", "iLe", "rSame",
         ].map(str::to_owned))
     }
@@ -132,10 +132,25 @@ impl Elab<'_, '_> {
             if matches!(self.ast[i].kind, X::By(_) | X::Hole(_)) || self.unbound_tactic(i).is_some() || self.element(i).is_some() { return true }
             if let (X::Path(p), Some(m)) = (&self.ast[i].kind, self.measured)
                 && let [name] = p.as_slice() && name.kind == m.header.name.kind { return true }
+            if self.has_own_tactic(i) { return true }
             parts(self.ast, i, &mut todo, &mut stmts);
             if stmts.iter().any(|&id| matches!(self.ast[id].kind, s::Stmt::While(..))) { return true }
         }
         false
+    }
+
+    /// Whether this can be a function that finds a proof itself, as with
+    /// `h: i < n := by omega`. What a method is about isn't known yet.
+    fn has_own_tactic(&self, i: Index) -> bool {
+        match &self.ast[i].kind {
+            X::Path(p) if self.local(p[0].kind).is_none() && !self.is_own(p) => {
+                let name = p.iter().map(|n| self.ast[n.kind]).collect::<Vec<_>>().join("::");
+                let tactics = self.module.lookup(&name).and_then(|id| self.module.defaults.get(&id));
+                tactics.is_some_and(|ps| ps.iter().any(|p| p.tactic.is_some()))
+            }
+            X::Call(h, _) => matches!(self.ast[*h].kind, X::Project(..)),
+            _ => false,
+        }
     }
 
     /// A declaration of the library that a language form stands for. A file
@@ -183,13 +198,13 @@ impl Elab<'_, '_> {
         Ok(h?.0)
     }
 
-    fn truth(&mut self, bool: E, yes: bool) -> Result<E> {
+    pub(super) fn truth(&mut self, bool: E, yes: bool) -> Result<E> {
         let (Global(id, ls), _) = self.a.head_args(bool) else { return Err("expected Bool".into()) };
         let ctor = self.module.families[&id].two_valued(yes);
         self.a.put(Global(ctor, ls))
     }
 
-    fn says(&mut self, c: &Condition, yes: bool) -> Result<E> {
+    pub(super) fn says(&mut self, c: &Condition, yes: bool) -> Result<E> {
         let value = self.truth(c.bool, yes)?;
         self.a.put(Id(c.bool, c.bit, value))
     }
@@ -288,14 +303,17 @@ impl Elab<'_, '_> {
         Ok((self.a.put(Lam(says, y.bit))?, self.a.put(Pi(says, y.bool))?))
     }
 
-    pub(super) fn tested(&mut self, x: E, ty: E, d: usize) -> Result<Condition> {
+    pub(super) fn tested(&mut self, x: E, ty: E, d: usize) -> Result<Condition> { self.tested_by(x, ty, d, &mut |el, goal| el.algebra_instance(goal)) }
+
+    /// The same, where `find` finds the instances of `Decide`.
+    pub(super) fn tested_by(&mut self, x: E, ty: E, d: usize, find: &mut dyn FnMut(&mut Self, E) -> Result<E>) -> Result<Condition> {
         let found = self.a.whnf(self.module, ty, d)?;
         let claim = match self.a.get(found) {
             // A negation, written `¬P` or `x != y`.
             Sort(_) if let shown = self.a.whnf(self.module, x, d)? && let Pi(p, never) = self.a.get(shown)
                 && !self.a.depends_on(never, 0, d)?
                 && let never = self.a.whnf(self.module, never, d)? && matches!(self.a.get(never), Empty(_)) => {
-                let c = self.tested(p, ty, d + 1)?;
+                let c = self.tested_by(p, ty, d + 1, find)?;
                 return self.joined("not", &[&c], Shape::Not(Box::new(c.clone())));
             }
             Sort(_) => x,
@@ -312,13 +330,18 @@ impl Elab<'_, '_> {
             }
         };
         let (_, goal) = self.decided((claim, claim))?;
-        let decision = self.algebra_instance(goal).map_err(|e| {
+        let decision = find(self, goal).map_err(|e| {
             if e.is_resource_error() { return e }
             let claim = self.format_local(claim, self.ctx.len());
             let why = if e.message == instance::DEEP { format!("no `Decide` instance was found for this proposition, since {}", instance::DEEP) }
                 else { "this proposition has no `Decide` instance, so it can't be tested".to_owned() };
             tactics::err(format!("{why}: {claim}"))
         })?;
+        self.by_instance(claim, decision, goal, d)
+    }
+
+    /// The condition that an instance of `Decide` decides. `goal` is its type.
+    pub(super) fn by_instance(&mut self, claim: E, decision: E, goal: E, d: usize) -> Result<Condition> {
         let (mut bit, bool) = self.project(decision, goal, "bit")?;
         let bool = self.a.whnf(self.module, bool, d)?;
         // Show the comparison that an instance uses, not the way to it.
@@ -499,6 +522,7 @@ impl Elab<'_, '_> {
         let says = self.says(c, yes)?;
         let level = self.ctx.len();
         self.ctx.push((None, says));
+        self.arms.push((level, false));
         let c = self.lifted(c, 1)?;
         let e = (self.a.put(Var(0))?, self.a.shift(says, 1)?);
         let mut facts = vec![];
@@ -518,6 +542,7 @@ impl Elab<'_, '_> {
         let lift = 1 + facts.len() as u32;
         let goal = self.a.shift(goal, lift)?;
         let x = self.assuming(&facts, name, |el| body(el, yes, goal))?;
+        self.arms.pop();
         self.ctx.truncate(level);
         Ok(x)
     }
@@ -536,7 +561,9 @@ impl Elab<'_, '_> {
     pub(super) fn choose(&mut self, c: &Condition, goal: E, arms: [Index; 2], name: Option<SymId>,
         body: &mut dyn FnMut(&mut Self, bool, E) -> Result<E>, d: usize) -> Result<E>
     {
-        let [yes, no] = arms.map(|i| self.wants_facts(i));
+        // In a proof, a fact can need the step that this arm allows.
+        let proof = self.proving && self.says_something(goal)? && !self.holds_data(goal, &mut vec![], d)?;
+        let [yes, no] = arms.map(|i| proof || self.wants_facts(i));
         let yes = self.side(c, true, yes, name, goal, body)?;
         let no = self.side(c, false, no, name, goal, body)?;
         self.chosen(c, goal, [yes, no], d)
@@ -703,13 +730,13 @@ impl Elab<'_, '_> {
 
     /// Put another term for each eliminator applied to this bit. The flag
     /// says whether it is also applied to `Refl()`, for arms with facts.
-    fn replaced(&mut self, x: E, bit: E, with: &mut dyn FnMut(&mut Self, E, bool) -> Result<E>, d: usize) -> Result<E> {
+    pub(super) fn replaced(&mut self, x: E, bit: E, with: &mut dyn FnMut(&mut Self, E, bool) -> Result<E>, d: usize) -> Result<E> {
         self.a.tick(d)?;
         let node = self.a.get(x);
         match node {
             Lam(..) | Pi(..) | Sigma(..) => return Ok(x),
-            App(f, refl) if let App(f, b) = self.a.get(f) && matches!(self.a.get(refl), Refl(..)) && self.splits_on(f) && self.a.alike_with_universes(b, bit)? => return with(self, f, true),
-            App(f, b) if self.splits_on(f) && self.a.alike_with_universes(b, bit)? => return with(self, f, false),
+            App(f, refl) if let App(f, b) = self.a.get(f) && matches!(self.a.get(refl), Refl(..)) && self.splits_on(f) && self.a.alike(b, bit)? => return with(self, f, true),
+            App(f, b) if self.splits_on(f) && self.a.alike(b, bit)? => return with(self, f, false),
             _ => {}
         }
         let node = node.map(|child, _| self.replaced(child, bit, with, d + 1))?;

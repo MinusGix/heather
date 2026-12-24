@@ -1,0 +1,52 @@
+// The whole optimizer for one routine: leaving out what nothing uses, moving what one arm uses
+// into it, and then a walk with a plan. What the walk finds makes more go away, and opens the way for another round.
+import std::core;
+import native::table;
+import native::value;
+import native::scope;
+import native::op;
+import native::code;
+import native::read;
+import self::ask;
+import self::grow;
+import self::write;
+import self::thin;
+import self::late;
+import self::plan;
+import self::planner;
+import self::walk;
+
+namespace Native {
+    namespace Optimize {
+        fn one_round(p: Property, t: Tools(p), outs: Ways(), vs: List<Ty>, c: Code(outs, Table::of_list(vs))) → Code(outs, Table::of_list(vs)) {
+            let c = delayed(outs, _, thinned(true, outs, _, c));
+            optimized(p, t, outs, vs, c, planned(outs, vs, c))
+        }
+
+        theorem one_round_goes(p: Property, t: Tools(p), D: Does(), outs: Ways(), vs: List<Ty>, c: Code(outs, Table::of_list(vs)), v: Vals(vs), x: Left(outs), was: Goes(D, outs, _, c)(start(vs, v), x)): Goes(D, outs, _, one_round(p, t, outs, vs, c))(start(vs, v), x) {
+            let c2 = delayed(outs, _, thinned(true, outs, _, c));
+            let r = optimized_ends(p, t, D, outs, vs, c2, planned(outs, vs, c2), v, x, delayed_goes(D, outs, _, _, start(vs, v), x, thinned_goes(true, D, outs, _, c, start(vs, v), x, was)));
+            carry(Goes(D, outs, _, one_round(p, t, outs, vs, c))(start(vs, v)), r.witness, x, r.proof.snd, r.proof.fst)
+        }
+
+        // The facts are still in it.
+        fn rounds_done(p: Property, t: Tools(p), rounds: Nat, outs: Ways(), vs: List<Ty>) → Code(outs, Table::of_list(vs)) → Code(outs, Table::of_list(vs)) {
+            match rounds {
+                Zero => |c| c,
+                Succ(_) with (ih) => |c| ih(one_round(p, t, outs, vs, c))
+            }
+        }
+
+        theorem rounds_done_goes(p: Property, t: Tools(p), D: Does(), rounds: Nat, outs: Ways(), vs: List<Ty>, v: Vals(vs), x: Left(outs)): (c: Code(outs, Table::of_list(vs))) → Goes(D, outs, _, c)(start(vs, v), x) → Goes(D, outs, _, rounds_done(p, t, rounds, outs, vs)(c))(start(vs, v), x) {
+            match rounds {
+                Zero => |_, was| was,
+                Succ(_) with (ih) => |c, was| ih(_, one_round_goes(p, t, D, outs, vs, c, v, x, was))
+            }
+        }
+
+        fn improved(p: Property, t: Tools(p), rounds: Nat, outs: Ways(), vs: List<Ty>) → Code(outs, Table::of_list(vs)) → Code(outs, Table::of_list(vs)) { |c| thinned(false, outs, _, rounds_done(p, t, rounds, outs, vs)(c)) }
+
+        // If a routine goes out some way with these values, it still does.
+        theorem improved_goes(p: Property, t: Tools(p), D: Does(), rounds: Nat, outs: Ways(), vs: List<Ty>, v: Vals(vs), x: Left(outs)): (c: Code(outs, Table::of_list(vs))) → Goes(D, outs, _, c)(start(vs, v), x) → Goes(D, outs, _, improved(p, t, rounds, outs, vs)(c))(start(vs, v), x) { |c, was| thinned_goes(false, D, outs, _, _, _, x, rounds_done_goes(p, t, D, rounds, outs, vs, v, x)(c, was)) }
+    }
+}

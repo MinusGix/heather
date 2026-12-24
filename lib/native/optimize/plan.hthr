@@ -1,0 +1,193 @@
+// What to do with the shape of a program: which blocks go away, what goes through a
+// label, how often a round of a loop is copied. A plan runs beside the code. Nothing is
+// proved of it, and where it says nothing, everything stays as it is.
+import std::core;
+import std::core::loop;
+import std::num::nat;
+import native::table;
+import native::value;
+import native::scope;
+import native::op;
+import native::code;
+import self::terms;
+import self::pieces;
+import self::incoming;
+
+namespace Native {
+    namespace Optimize {
+        // An operation that a plan adds. It works on places of the old program, and on what was
+        // added before it, as if it stood behind them.
+        struct Early {
+            op: Op,
+            args: List<Nat>
+        }
+
+        // The values that a jump brings, as numbers where they are known.
+        struct Arrival {
+            values: List<Option<Nat>>
+        }
+
+        inductive Plan {
+            simple,
+            // An operation.
+            step(rest: Plan),
+            // Before the test, the values `needs` are computed: those that both sides use. `twice`
+            // says of each side whether it may be written more than once.
+            sides(needs: List<Nat>, twice: Pair<Bool, Bool>, yes, no: Plan),
+            // The second part stands where the first jumps to it.
+            inline(first, then: Plan),
+            // The second part is a label. Before that, `needs` are computed. For a jump that brings
+            // what one of `known` says, the second part stands there too, since little is left of it.
+            label(needs: List<Nat>, known: List<Arrival>, first, then: Plan),
+            // Before the loop, `early` are computed: what is the same in every round. There is a
+            // loop for each answer to the tests `splits`, which are among those. The new loop
+            // carries `plus` too, and knows in each round those of `guesses` that seem to hold. `peel`
+            // rounds stand before it, and one round of it is `turns` more than one of the old.
+            loop(us: List<Ty>, needs: List<Nat>, early: List<Early>, splits: List<Nat>, plus: More(us), guesses: List<Guess(us)>, peel, turns: Nat, body: Plan)
+        }
+
+        // ## Reading a plan
+        // A proof that computes, since data is carried along it.
+        fn same_cons(t, u: Ty, ts, us: List<Ty>, p: t == u, q: ts == us) → Cons(t, ts) == Cons(u, us) { J(|u: Ty, _: t == u| Cons(t, ts) == Cons(u, us), J(|us: List<Ty>, _: ts == us| Cons(t, ts) == Cons(t, us), Refl(), q), p) }
+
+        fn same_tys(us: List<Ty>) → (vs: List<Ty>) → Option<us == vs> {
+            match us {
+                Nil => |vs| match vs {
+                    Nil => Some(Refl()),
+                    Cons(_, _) => None
+                },
+                Cons(u, us) with (ih) => |vs| match vs {
+                    Nil => None,
+                    Cons(v, vs) => match same_ty(u, v) {
+                        None => None,
+                        Some(p) => match ih(vs) {
+                            None => None,
+                            Some(q) => Some(same_cons(u, v, us, vs, p, q))
+                        }
+                    }
+                }
+            }
+        }
+
+        fn more_as(us, vs: List<Ty>, m: More(vs), q: Option<vs == us>) → More(us) {
+            match q {
+                None => no_more(us),
+                Some(q) => carry(More, vs, us, q, m)
+            }
+        }
+
+        fn guesses_as(us, vs: List<Ty>, xs: List<Guess(vs)>, q: Option<vs == us>) → List<Guess(us)> {
+            match q {
+                None => Nil,
+                Some(q) => carry(|us: List<Ty>| List<Guess(us)>, vs, us, q, xs)
+            }
+        }
+
+        namespace Plan {
+            fn is_inline(p: Plan) → Bool {
+                match p {
+                    inline(_, _) => true,
+                    _ => false
+                }
+            }
+
+            fn first(p: Plan) → Plan {
+                match p {
+                    step(a) => a,
+                    sides(_, _, a, _) => a,
+                    inline(a, _) => a,
+                    label(_, _, a, _) => a,
+                    loop(_, _, _, _, _, _, _, _, a) => a,
+                    simple => Plan::simple
+                }
+            }
+
+            fn second(p: Plan) → Plan {
+                match p {
+                    sides(_, _, _, b) => b,
+                    inline(_, b) => b,
+                    label(_, _, _, b) => b,
+                    _ => Plan::simple
+                }
+            }
+
+            fn needs(p: Plan) → List<Nat> {
+                match p {
+                    sides(ns, _, _, _) => ns,
+                    label(ns, _, _, _) => ns,
+                    loop(_, ns, _, _, _, _, _, _, _) => ns,
+                    _ => Nil
+                }
+            }
+
+            fn known(p: Plan) → List<Arrival> {
+                match p {
+                    label(_, ks, _, _) => ks,
+                    _ => Nil
+                }
+            }
+
+            fn twice(p: Plan) → Pair<Bool, Bool> {
+                match p {
+                    sides(_, two, _, _) => two,
+                    _ => (false, false)
+                }
+            }
+
+            fn early(p: Plan) → List<Early> {
+                match p {
+                    loop(_, _, xs, _, _, _, _, _, _) => xs,
+                    _ => Nil
+                }
+            }
+
+            fn splits(p: Plan) → List<Nat> {
+                match p {
+                    loop(_, _, _, ks, _, _, _, _, _) => ks,
+                    _ => Nil
+                }
+            }
+
+            fn carried(p: Plan, us: List<Ty>) → More(us) {
+                match p {
+                    loop(vs, _, _, _, m, _, _, _, _) => more_as(us, vs, m, same_tys(vs)(us)),
+                    _ => no_more(us)
+                }
+            }
+
+            fn guesses(p: Plan, us: List<Ty>) → List<Guess(us)> {
+                match p {
+                    loop(vs, _, _, _, _, xs, _, _, _) => guesses_as(us, vs, xs, same_tys(vs)(us)),
+                    _ => Nil
+                }
+            }
+
+            // Without guesses. Those of a loop are tried by following the plan of its body, and if
+            // that tried others, the work would double with each loop inside another.
+            fn quick(p: Plan) → Plan {
+                match p {
+                    simple => Plan::simple,
+                    step(_) with (a) => Plan::step(a),
+                    sides(ns, two, _, _) with (a, b) => Plan::sides(ns, two, a, b),
+                    inline(_, _) with (a, b) => Plan::inline(a, b),
+                    label(ns, ks, _, _) with (a, b) => Plan::label(ns, ks, a, b),
+                    loop(us, ns, xs, ks, m, _, n, k, _) with (a) => Plan::loop(us, ns, xs, ks, m, Nil, n, k, a)
+                }
+            }
+
+            fn peel(p: Plan) → Nat {
+                match p {
+                    loop(_, _, _, _, _, _, n, _, _) => n,
+                    _ => 0
+                }
+            }
+
+            fn turns(p: Plan) → Nat {
+                match p {
+                    loop(_, _, _, _, _, _, _, n, _) => n,
+                    _ => 0
+                }
+            }
+        }
+    }
+}

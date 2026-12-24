@@ -4,7 +4,8 @@
 //
 // A theorem that ends in `Computes(o, …, e)` reads `e` as one operation. One that
 // ends in `toNat(x) == e` says which word holds the number `e`. Any other
-// equation `e == f` says to read `f` in place of `e`.
+// equation `e == f` says to read `f` in place of `e`. In one of these, `total(s)`
+// stands for any sum of numbers that words hold.
 import std::core;
 import std::core::loop;
 import std::core::range;
@@ -28,8 +29,15 @@ import self::op;
 import self::code;
 import self::program;
 import self::read;
+import self::sums;
 
 namespace Native {
+    fn proved_bit(b: Bool, _h: b == true) → Bool { b }
+
+    // A test that the source proves. It is `true` and costs nothing, but the optimizer hears of
+    // it: with `h: x < 256`, nothing is left of `if proved(h) { x & 255 } else { 0 }` but `x`.
+    fn proved<P>(inst d: Decide<P>, h: P) → Bool { proved_bit(d.bit, decide_bit_of(d, h)) }
+
     namespace Form {
         theorem computed(o: Op, v: Vals(takes(o)), h: Fine(o)(v)): Computes(o, v, compute(o)(v)) { (h, Refl()) }
 
@@ -86,6 +94,8 @@ namespace Native {
 
         // ## Bits
         theorem not(a: Bool): Computes(Op::invert, (a, ()), Bool::not(a)) { ((), Refl()) }
+
+        theorem proved(b: Bool, h: b == true): Computes(Op::known, (b, ()), Native::proved_bit(b, h)) { (h, flip(h)) }
 
         theorem and(a, b: Bool): Computes(Op::logic(Logic::and), (a, (b, ())), Bool::and(a, b)) { ((), Refl()) }
 
@@ -152,6 +162,14 @@ namespace Native {
         theorem divide(w: Width, x, y: BitVec(bits(w)), h: BitVec::eq_bit(y, BitVec::zero()) == false): Computes(Op::divide(Divide::quotient, w), (x, (y, ())), udiv_by(x, y, h)) { (h, Refl()) }
 
         theorem remainder(w: Width, x, y: BitVec(bits(w)), h: BitVec::eq_bit(y, BitVec::zero()) == false): Computes(Op::divide(Divide::remainder, w), (x, (y, ())), urem_by(x, y, h)) { (h, Refl()) }
+
+        // The high half of a product, for programs that ask for it.
+        theorem high_product(x, y: BitVec(64)): Computes(Op::high_product, (x, (y, ())), high_half(x, y)) { ((), Refl()) }
+
+        // Without a test, for a word that is seen not to be zero, such as the one of `x / 2`.
+        theorem divide_known(w: Width, x, y: BitVec(bits(w)), h: BitVec::eq_bit(y, BitVec::zero()) == false): Computes(Op::divide(Divide::quotient, w), (x, (y, ())), BitVec::udiv(x, y)) { (h, Refl()) }
+
+        theorem remainder_known(w: Width, x, y: BitVec(bits(w)), h: BitVec::eq_bit(y, BitVec::zero()) == false): Computes(Op::divide(Divide::remainder, w), (x, (y, ())), BitVec::urem(x, y)) { (h, Refl()) }
 
         // What the library's division gives for zero.
         theorem udiv({ n: Nat }, x, y: BitVec(n)): BitVec::udiv(x, y) == by_test(BitVec::eq_bit(y, BitVec::zero()), |_| BitVec::all_ones(), |h| udiv_by(x, y, h)) { by_test_is(_, _, _, _, |h| chain(mapped(BitVec::udiv(x), BitVec::eq_of_eq_bit(n, y, BitVec::zero(), h)), BitVec::udiv_zero(x)), |_| Refl()) }
@@ -232,7 +250,13 @@ namespace Native {
 
     register native Form::number_eq;
 
+    register native Sum::compares;
+
+    register native Sum::equals;
+
     register native Form::not;
+
+    register native Form::proved;
 
     register native Form::and;
 
@@ -241,6 +265,8 @@ namespace Native {
     register native Form::xor;
 
     register native Form::length;
+
+    register native Sum::difference;
 
     register native Form::size;
 
@@ -269,6 +295,12 @@ namespace Native {
     register native Form::divide;
 
     register native Form::remainder;
+
+    register native Form::high_product;
+
+    register native Form::divide_known;
+
+    register native Form::remainder_known;
 
     register native Form::udiv;
 

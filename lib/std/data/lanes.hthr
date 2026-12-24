@@ -1,0 +1,119 @@
+// Many values side by side, for processors that do 16 or 32 bytes with one instruction.
+//
+// Each program here comes twice. The first goes over single items, and is the one to write. The
+// second, `…_by(n, …)`, takes `n` items in a round, and a theorem says that both give the same, for
+// every `n`. How the rounds work is in `lanes/fold`, `lanes/first` and `lanes/write`. `lanes/word` has
+// the rounds as a processor counts them, and says that they are what `for` stands for. `lanes/halves`
+// adds up at the end as a processor does.
+// docs/native/vectors-in-the-source.md says how a program gets from the first to the second.
+import std::data::bitvec::ring;
+import std::word;
+import self::list::buffer;
+export import self::lanes::core;
+export import self::lanes::first;
+export import self::lanes::fold;
+export import self::lanes::halves;
+export import self::lanes::word;
+export import self::lanes::write;
+
+// # Adding up
+fn Bytes::sum(xs: List<u8>) → u8 {
+    let mut total = 0;
+    for x in xs {
+        total := total + x;
+    }
+    total
+}
+
+// `n` totals side by side, which are added at the end.
+fn Bytes::sum_by(n: Nat, xs: List<u8>) → u8 { 0 + Lanes::fold_list(n, BitVec::word_add(8), 0, λ x => x, xs) }
+
+theorem Bytes::sum_by_same(n: Nat, xs: List<u8>): Bytes::sum_by(n, xs) = Bytes::sum(xs) { Lanes::fold_list_same(n, BitVec::word_add(8), λ x => x, xs, 0) }
+
+// # Finding
+// The first place of `c`, or the length of the list. C calls it `memchr`.
+fn Bytes::find(xs: List<u8>, c: u8) → Nat {
+    let mut i = 0;
+    while i < len(xs) && xs[i] != c {
+        i := i + 1;
+    }
+    i
+}
+
+// Compares `n` bytes with `c` at once.
+fn Bytes::find_by(n: Nat, xs: List<u8>, c: u8) → Nat { Lanes::first(n, len(xs), λ i h => xs[i] == c, λ i there => Lanes::each(λ x => x == c, Lanes::load(xs, i, n, there))) }
+
+theorem Bytes::find_by_same(n: Nat, xs: List<u8>, c: u8): Bytes::find_by(n, xs, c) = Bytes::find(xs, c) { Lanes::first_same(n, len(xs), Gives::each(λ x => x == c, Gives::load(n, len(xs), xs))) }
+
+// # Writing
+fn Bytes::add(m: Nat, xs, ys: List<u8>, out: Buffer(u8, m), p: m <= len(xs), q: m <= len(ys)) → Buffer(u8, m) {
+    let mut out = out;
+    for i in m {
+        out[i] := xs[i] + ys[i];
+    }
+    out
+}
+
+fn Bytes::add_by(n, m: Nat, xs, ys: List<u8>, out: Buffer(u8, m), p: m <= len(xs), q: m <= len(ys)) → Buffer(u8, m) {
+    Lanes::write(n, m, λ i h _ => xs[i] + ys[i], λ i there _ => Lanes::both(λ x y => x + y, Lanes::load(xs, i, n, by omega), Lanes::load(ys, i, n, by omega)), out)
+}
+
+theorem Bytes::add_by_same(n, m: Nat, xs, ys: List<u8>, out: Buffer(u8, m), p: m <= len(xs), q: m <= len(ys)): Bytes::add_by(n, m, xs, ys, out, p, q) = Bytes::add(m, xs, ys, out, p, q) {
+    Lanes::write_same(n, m, λ _ => Gives::both(λ x y => x + y, Gives::load(n, m, xs), Gives::load(n, m, ys)), out)
+}
+
+// A place may look at what it had.
+fn Bytes::mask(m: Nat, key: u8, out: Buffer(u8, m)) → Buffer(u8, m) {
+    let mut out = out;
+    for i in m {
+        out[i] := out[i] ⊕ key;
+    }
+    out
+}
+
+fn Bytes::mask_by(n, m: Nat, key: u8, out: Buffer(u8, m)) → Buffer(u8, m) { Lanes::write(n, m, λ _ _ x => x ⊕ key, λ _ _ x => Lanes::each(λ x => x ⊕ key, x), out) }
+
+theorem Bytes::mask_by_same(n, m: Nat, key: u8, out: Buffer(u8, m)): Bytes::mask_by(n, m, key, out) = Bytes::mask(m, key, out) { Lanes::write_same(n, m, λ b => Gives::each(λ x => x ⊕ key, Gives::load(n, m, b.items)), out) }
+
+// # Totals that are wider than the items
+fn Words::sum(xs: List<u32>) → u64 {
+    let mut total = 0;
+    for x in xs {
+        total := total + x.resize(64);
+    }
+    total
+}
+
+fn Words::sum_by(n: Nat, xs: List<u32>) → u64 { 0 + Lanes::fold_list(n, BitVec::word_add(64), 0, λ x => x.resize(64), xs) }
+
+theorem Words::sum_by_same(n: Nat, xs: List<u32>): Words::sum_by(n, xs) = Words::sum(xs) { Lanes::fold_list_same(n, BitVec::word_add(64), λ x => x.resize(64), xs, 0) }
+
+fn Words::dot(m: Nat, xs, ys: List<u32>, p: m <= len(xs), q: m <= len(ys)) → u64 {
+    let mut total = 0;
+    for i in m {
+        total := total + xs[i].resize(64) * ys[i].resize(64);
+    }
+    total
+}
+
+fn Words::dot_by(n, m: Nat, xs, ys: List<u32>, p: m <= len(xs), q: m <= len(ys)) → u64 {
+    0 + Lanes::fold(n, m, BitVec::word_add(64), 0, λ i h => xs[i].resize(64) * ys[i].resize(64), λ i there => Lanes::both(λ x y => x.resize(64) * y.resize(64), Lanes::load(xs, i, n, by omega), Lanes::load(ys, i, n, by omega)))
+}
+
+theorem Words::dot_by_same(n, m: Nat, xs, ys: List<u32>, p: m <= len(xs), q: m <= len(ys)): Words::dot_by(n, m, xs, ys, p, q) = Words::dot(m, xs, ys, p, q) {
+    Lanes::fold_same(n, m, BitVec::word_add(64), Gives::both(λ x y => x.resize(64) * y.resize(64), Gives::load(n, m, xs), Gives::load(n, m, ys)), 0)
+}
+
+// Bytes into 64 bits. With `n` totals of 64 bits a round takes `n * 8` bytes, and eight neighbours
+// are added up at once. x86-64 has PSADBW for that.
+fn Bytes::total(xs: List<u8>) → u64 {
+    let mut total = 0;
+    for x in xs {
+        total := total + x.resize(64);
+    }
+    total
+}
+
+fn Bytes::total_by(n: Nat, xs: List<u8>) → u64 { 0 + Lanes::fold_list_groups(n, 8, BitVec::word_add(64), 0, λ x => x.resize(64), xs) }
+
+theorem Bytes::total_by_same(n: Nat, xs: List<u8>): Bytes::total_by(n, xs) = Bytes::total(xs) { Lanes::fold_list_groups_same(n, 8, BitVec::word_add(64), λ x => x.resize(64), xs, 0) }

@@ -1,0 +1,375 @@
+// Comparing operations, and a number for each to look it up by.
+import std::core;
+import std::core::loop;
+import std::num::nat;
+import std::data::bitvec::core;
+import std::data::bitvec::nat;
+import native::table;
+import native::value;
+import native::op;
+
+namespace Native {
+    namespace Optimize {
+        // Values of a type with a few constructors are compared by their numbers.
+        fn same_kind<K>(number: K → Nat, back: Nat → K, right: (k: K) → back(number(k)) == k, a, b: K) → Option<a == b> {
+            match eq_dec(number(a), number(b)) {
+                Inl(p) => Some(chain(flip(right(a)), chain(mapped(back, p), right(b)))),
+                Inr(_) => None
+            }
+        }
+
+        fn arith_number(k: Arith) → Nat {
+            match k {
+                plus => 0,
+                minus => 1,
+                times => 2,
+                both => 3,
+                either => 4,
+                differ => 5
+            }
+        }
+
+        fn arith_back(n: Nat) → Arith {
+            match n {
+                0 => Arith::plus,
+                1 => Arith::minus,
+                2 => Arith::times,
+                3 => Arith::both,
+                4 => Arith::either,
+                _ => Arith::differ
+            }
+        }
+
+        theorem arith_right(k: Arith): arith_back(arith_number(k)) == k {
+            match k {
+                _ => Refl()
+            }
+        }
+
+        fn unary_number(k: Unary) → Nat {
+            match k {
+                flip_bits => 0,
+                negate => 1,
+                count_ones => 2,
+                leading_zeros => 3,
+                trailing_zeros => 4
+            }
+        }
+
+        fn unary_back(n: Nat) → Unary {
+            match n {
+                0 => Unary::flip_bits,
+                1 => Unary::negate,
+                2 => Unary::count_ones,
+                3 => Unary::leading_zeros,
+                _ => Unary::trailing_zeros
+            }
+        }
+
+        theorem unary_right(k: Unary): unary_back(unary_number(k)) == k {
+            match k {
+                _ => Refl()
+            }
+        }
+
+        fn compare_number(k: Compare) → Nat {
+            match k {
+                equal => 0,
+                below => 1,
+                at_most => 2,
+                signed_below => 3
+            }
+        }
+
+        fn compare_back(n: Nat) → Compare {
+            match n {
+                0 => Compare::equal,
+                1 => Compare::below,
+                2 => Compare::at_most,
+                _ => Compare::signed_below
+            }
+        }
+
+        theorem compare_right(k: Compare): compare_back(compare_number(k)) == k {
+            match k {
+                _ => Refl()
+            }
+        }
+
+        fn shift_number(k: Shift) → Nat {
+            match k {
+                left => 0,
+                right => 1,
+                signed_right => 2
+            }
+        }
+
+        fn shift_back(n: Nat) → Shift {
+            match n {
+                0 => Shift::left,
+                1 => Shift::right,
+                _ => Shift::signed_right
+            }
+        }
+
+        theorem shift_right(k: Shift): shift_back(shift_number(k)) == k {
+            match k {
+                _ => Refl()
+            }
+        }
+
+        fn divide_number(k: Divide) → Nat {
+            match k {
+                quotient => 0,
+                remainder => 1,
+                signed_quotient => 2,
+                signed_remainder => 3
+            }
+        }
+
+        fn divide_back(n: Nat) → Divide {
+            match n {
+                0 => Divide::quotient,
+                1 => Divide::remainder,
+                2 => Divide::signed_quotient,
+                _ => Divide::signed_remainder
+            }
+        }
+
+        theorem divide_right(k: Divide): divide_back(divide_number(k)) == k {
+            match k {
+                _ => Refl()
+            }
+        }
+
+        fn logic_number(k: Logic) → Nat {
+            match k {
+                and => 0,
+                or => 1,
+                xor => 2
+            }
+        }
+
+        fn logic_back(n: Nat) → Logic {
+            match n {
+                0 => Logic::and,
+                1 => Logic::or,
+                _ => Logic::xor
+            }
+        }
+
+        theorem logic_right(k: Logic): logic_back(logic_number(k)) == k {
+            match k {
+                _ => Refl()
+            }
+        }
+
+        fn width_number(k: Width) → Nat {
+            match k {
+                w8 => 0,
+                w16 => 1,
+                w32 => 2,
+                w64 => 3
+            }
+        }
+
+        fn width_back(n: Nat) → Width {
+            match n {
+                0 => Width::w8,
+                1 => Width::w16,
+                2 => Width::w32,
+                _ => Width::w64
+            }
+        }
+
+        theorem width_right(k: Width): width_back(width_number(k)) == k {
+            match k {
+                _ => Refl()
+            }
+        }
+
+        fn same_bit(a, b: Bool) → Option<a == b> {
+            match a {
+                true => match b {
+                    true => Some(Refl()),
+                    false => None
+                },
+                false => match b {
+                    true => None,
+                    false => Some(Refl())
+                }
+            }
+        }
+
+        // ## Operations
+        fn same_word(v, w: Width, x: BitVec(bits(v)), y: BitVec(bits(w)), p: Option<v == w>) → Option<Op::word(v, x) == Op::word(w, y)> {
+            match p {
+                None => None,
+                Some(p) => J(|w: Width, _: v == w| (y: BitVec(bits(w))) → Option<Op::word(v, x) == Op::word(w, y)>, |y| match BitVec::eq_dec(x, y) {
+                    Inl(q) => Some(mapped(|y: BitVec(bits(v))| Op::word(v, y), q)),
+                    Inr(_) => None
+                }, p)(y)
+            }
+        }
+
+        fn same_items({ n: Nat }, xs, ys: List<BitVec(n)>) → Option<xs == ys> {
+            match xs {
+                Nil => match ys {
+                    Nil => Some(Refl()),
+                    Cons(_, _) => None
+                },
+                Cons(x, xs) => match ys {
+                    Nil => None,
+                    Cons(y, ys) => match BitVec::eq_dec(x, y) {
+                        Inl(p) => match same_items(xs, ys) {
+                            None => None,
+                            Some(q) => Some(cong_args(|x: BitVec(n), xs: List<BitVec(n)>| Cons(x, xs), p, q))
+                        },
+                        Inr(_) => None
+                    }
+                }
+            }
+        }
+
+        fn same_table(v, w: Width, xs: List<BitVec(bits(v))>, ys: List<BitVec(bits(w))>, p: Option<v == w>) → Option<Op::data(v, xs) == Op::data(w, ys)> {
+            match p {
+                None => None,
+                Some(p) => J(|w: Width, _: v == w| (ys: List<BitVec(bits(w))>) → Option<Op::data(v, xs) == Op::data(w, ys)>, |ys| match same_items(xs, ys) {
+                    None => None,
+                    Some(q) => Some(mapped(|ys: List<BitVec(bits(v))>| Op::data(v, ys), q))
+                }, p)(ys)
+            }
+        }
+
+        fn same_with<A, B>(make: A → B → Op, { a, c: A }, { b, d: B }, p: Option<a == c>, q: Option<b == d>) → Option<make(a, b) == make(c, d)> {
+            match p {
+                None => None,
+                Some(p) => match q {
+                    None => None,
+                    Some(q) => Some(cong_args(make, p, q))
+                }
+            }
+        }
+
+        fn same_one<A>(make: A → Op, { a, b: A }, p: Option<a == b>) → Option<make(a) == make(b)> {
+            match p {
+                None => None,
+                Some(p) => Some(mapped(make, p))
+            }
+        }
+
+        fn widths(a, b: Width) → Option<a == b> { same_kind(width_number, width_back, width_right, a, b) }
+
+        fn same_op(a, b: Op) → Option<a == b> {
+            match a {
+                // `same_width` gives a proof that computes, which the values are carried along.
+                word(v, x) => match b {
+                    word(w, y) => same_word(v, w, x, y, same_width(v, w)),
+                    _ => None
+                },
+                flag(x) => match b {
+                    flag(y) => same_one(Op::flag, same_bit(x, y)),
+                    _ => None
+                },
+                data(v, xs) => match b {
+                    data(w, ys) => same_table(v, w, xs, ys, same_width(v, w)),
+                    _ => None
+                },
+                arith(k, v) => match b {
+                    arith(l, w) => same_with(Op::arith, same_kind(arith_number, arith_back, arith_right, k, l), widths(v, w)),
+                    _ => None
+                },
+                unary(k, v) => match b {
+                    unary(l, w) => same_with(Op::unary, same_kind(unary_number, unary_back, unary_right, k, l), widths(v, w)),
+                    _ => None
+                },
+                compare(k, v) => match b {
+                    compare(l, w) => same_with(Op::compare, same_kind(compare_number, compare_back, compare_right, k, l), widths(v, w)),
+                    _ => None
+                },
+                shift(k, v) => match b {
+                    shift(l, w) => same_with(Op::shift, same_kind(shift_number, shift_back, shift_right, k, l), widths(v, w)),
+                    _ => None
+                },
+                divide(k, v) => match b {
+                    divide(l, w) => same_with(Op::divide, same_kind(divide_number, divide_back, divide_right, k, l), widths(v, w)),
+                    _ => None
+                },
+                logic(k) => match b {
+                    logic(l) => same_one(Op::logic, same_kind(logic_number, logic_back, logic_right, k, l)),
+                    _ => None
+                },
+                invert => match b {
+                    invert => Some(Refl()),
+                    _ => None
+                },
+                select(v) => match b {
+                    select(w) => same_one(Op::select, widths(v, w)),
+                    _ => None
+                },
+                resize(u, v) => match b {
+                    resize(t, w) => same_with(Op::resize, widths(u, t), widths(v, w)),
+                    _ => None
+                },
+                signed_resize(u, v) => match b {
+                    signed_resize(t, w) => same_with(Op::signed_resize, widths(u, t), widths(v, w)),
+                    _ => None
+                },
+                word_of_bit(v) => match b {
+                    word_of_bit(w) => same_one(Op::word_of_bit, widths(v, w)),
+                    _ => None
+                },
+                bit_of_word(v) => match b {
+                    bit_of_word(w) => same_one(Op::bit_of_word, widths(v, w)),
+                    _ => None
+                },
+                load(v) => match b {
+                    load(w) => same_one(Op::load, widths(v, w)),
+                    _ => None
+                },
+                store(v) => match b {
+                    store(w) => same_one(Op::store, widths(v, w)),
+                    _ => None
+                },
+                size(v) => match b {
+                    size(w) => same_one(Op::size, widths(v, w)),
+                    _ => None
+                },
+                high_product => match b {
+                    high_product => Some(Refl()),
+                    _ => None
+                },
+                known => match b {
+                    known => Some(Refl()),
+                    _ => None
+                }
+            }
+        }
+
+        // Different operations may have the same number, but few do.
+        fn op_number(o: Op) → Nat {
+            match o {
+                word(w, v) => mul(8, BitVec::toNat(v)) + width_number(w),
+                flag(b) => 4 + of_bit(b),
+                data(_, _) => 6,
+                arith(k, w) => 100 + mul(8, arith_number(k)) + width_number(w),
+                unary(k, w) => 200 + mul(8, unary_number(k)) + width_number(w),
+                compare(k, w) => 300 + mul(8, compare_number(k)) + width_number(w),
+                shift(k, w) => 400 + mul(8, shift_number(k)) + width_number(w),
+                divide(k, w) => 500 + mul(8, divide_number(k)) + width_number(w),
+                logic(k) => 600 + logic_number(k),
+                high_product => 612,
+                invert => 610,
+                select(w) => 620 + width_number(w),
+                resize(v, w) => 700 + mul(8, width_number(v)) + width_number(w),
+                signed_resize(v, w) => 800 + mul(8, width_number(v)) + width_number(w),
+                word_of_bit(w) => 630 + width_number(w),
+                bit_of_word(w) => 640 + width_number(w),
+                load(w) => 650 + width_number(w),
+                store(w) => 660 + width_number(w),
+                size(w) => 670 + width_number(w),
+                known => 611
+            }
+        }
+    }
+}

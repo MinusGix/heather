@@ -1,4 +1,8 @@
+export import self::crypto::aes;
+export import self::crypto::gcm;
+export import self::crypto::ghash;
 export import self::crypto::sha2;
+export import self::crypto::sha2_lanes;
 export import self::crypto::sha2_stream;
 
 theorem sha224_words(): Sha2::sha224().output == 7 { Refl() }

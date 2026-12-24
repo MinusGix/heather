@@ -49,3 +49,7 @@ New since then: in a class, `↑n` with `n: Nat` is `K.of_nat(n)`, the function 
 - `i + n` says that `n` is a `Nat` and suggests `↑n`.
 
 The text before the move to K1: `git show legacy-final-2026-12:issues/casting-standard.md`.
+
+## Log
+
+- 2026-12-24: A second use, from the [design for matrices](../docs/library/matrices-design.md): `↑A` from `Matrix<m + n, 2, K>` to `Matrix<n + m, 2, K>`, where `omega` proves the sizes equal. The value is `Matrix { entry: A.entry }`, so an entry of `↑A` computes to the entry of `A`, which it doesn't after `rw(add_comm(n, m)); A`. Question 235 asks Minus.

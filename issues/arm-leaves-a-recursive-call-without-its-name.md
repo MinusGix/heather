@@ -1,6 +1,6 @@
 ---
 title: After a step in an arm, the rest of a recursive call shows as a `match`, and no lemma finds it
-status: open
+status: closed
 labels: [elaborator,match,proofs]
 area: language
 created: 2026-12-24
@@ -41,3 +41,7 @@ Before the change, a lemma for each of the two steps did it: `rw(skip(Succ(n), a
 ## Done when
 
 The example checks, and the goal shows `count(Succ(n), a, b + 1)`.
+
+## Log
+
+- 2026-12-24: What is left of a call has its name back, also if it passes on other arguments, and so do the calls in its arguments (`with_calls` in `crates/elab-v2-arena/src/values.rs`). A test under a function argument, as `home(f(x))` for `(λ x => home(f(x)))(x)`, is recognised too. Tests in `crates/k1-cli/tests/matches.hthr`.

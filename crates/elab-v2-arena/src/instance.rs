@@ -2,7 +2,7 @@
 //! either side broaden the search. Always recheck under a solver mark.
 use heather_k1::hash::HashSet;
 use super::*;
-use std::{cell::Cell, collections::BinaryHeap};
+use std::{cell::{Cell, RefCell}, collections::BinaryHeap};
 
 #[derive(Clone, Copy, Debug, Hash, Eq, PartialEq)]
 pub(super) enum Head {
@@ -178,8 +178,17 @@ impl Elab<'_, '_> {
         Search::new(self.ctx, &self.locals).run(self.module, self.a, ty)
     }
 
+    /// The next of the `ways` to decide something. There may be no more.
+    pub(super) fn next_way(&mut self, goal: E, ways: &RefCell<Ways>) -> Result<E> {
+        ways.borrow_mut().begin();
+        let mut search = Search::new(self.ctx, &self.locals);
+        search.ways = Some(ways);
+        search.run(self.module, self.a, goal)
+    }
+
     pub fn defer(&mut self, ty: E) -> Result<E> {
         let hole = self.a.fresh(self.ctx, ty)?;
+        self.a.asked_about(ty)?;
         self.pending.push(Goal {
             hole,
             ty,
@@ -311,9 +320,72 @@ struct Search<'a> {
     locals: &'a [usize],
     /// Whether it stopped somewhere because of `DEPTH`.
     deep: Cell<bool>,
+    /// If it isn't enough to find one instance.
+    ways: Option<&'a RefCell<Ways>>,
+}
+
+/// All ways to decide some propositions, one after another. Which one comes first
+/// doesn't depend on what else is imported.
+///
+/// Each proposition has its own choices, also one that another needs for its
+/// decision. So `P ∧ Q` takes as many tries as `P` and `Q` one after the other.
+#[derive(Default)]
+pub(super) struct Ways {
+    class: Option<u32>,
+    known: HashMap<Vec<u64>, Way>,
+    /// The propositions that are being decided, from the outside in.
+    open: Vec<Choices>,
+    /// Those that are decided. What one needs comes before it.
+    made: Vec<Decided>,
+}
+#[derive(Clone)]
+enum Way {
+    /// These choices, or the next ones that lead somewhere.
+    From(Vec<usize>),
+    /// These work.
+    Good(Vec<usize>),
+    None,
+}
+/// Which candidate each goal takes, in the order in which they are met.
+#[derive(Default)]
+struct Choices { first: Vec<usize>, taken: Vec<usize> }
+/// A decision with its type, and the choices that led there.
+#[derive(Clone)]
+pub(super) struct Decided { pub value: E, pub ty: E, claim: Vec<u64>, taken: Vec<usize> }
+
+impl Ways {
+    pub fn new(class: u32) -> Self { Self { class: Some(class), ..Self::default() } }
+    fn begin(&mut self) { self.open.clear(); self.made.clear(); }
+
+    /// What the last search decided, without what is known to work.
+    pub fn untested(&self) -> Vec<Decided> {
+        self.made.iter().filter(|d| !matches!(self.known.get(&d.claim), Some(Way::Good(_)))).cloned().collect()
+    }
+    /// Whether this decision is of use. If not, the next search makes another one.
+    pub fn tested(&mut self, d: Decided, good: bool) {
+        let mut taken = d.taken;
+        let way = match taken.last_mut() {
+            _ if good => Way::Good(taken),
+            Some(last) => { *last += 1; Way::From(taken) }
+            None => Way::None,
+        };
+        self.known.insert(d.claim, way);
+    }
+
+    /// Where to start with the candidates for the next goal, if not every way is
+    /// open there.
+    fn start(&self) -> Option<usize> {
+        let Choices { first, taken } = self.open.last()?;
+        if first.starts_with(taken) { first.get(taken.len()).copied() } else { None }
+    }
+    fn size(&self) -> (usize, usize) { (self.made.len(), self.open.last().map_or(0, |c| c.taken.len())) }
+    fn back(&mut self, (made, taken): (usize, usize)) {
+        self.made.truncate(made);
+        if let Some(c) = self.open.last_mut() { c.taken.truncate(taken); }
+    }
 }
 impl<'a> Search<'a> {
-    fn new(ctx: &'a [(Option<SymId>, E)], locals: &'a [usize]) -> Self { Self { ctx, locals, deep: Cell::new(false) } }
+    fn new(ctx: &'a [(Option<SymId>, E)], locals: &'a [usize]) -> Self { Self { ctx, locals, deep: Cell::new(false), ways: None } }
 
     fn run(&self, module: &Module, a: &mut Arena, ty: E) -> Result<E> {
         let found = self.search(module, a, ty, &mut vec![], &mut HashSet::default(), &mut false);
@@ -337,6 +409,26 @@ impl<'a> Search<'a> {
         a.apply(head, &args).map(Some)
     }
 
+    /// The candidates for a goal, the best one first. With `ways`, those of the
+    /// library come first, and before those the ones of `std::core` and of the
+    /// modules that declare what the goal is about. So an import can't get ahead
+    /// of an instance that was always there.
+    fn candidates<'m>(&self, module: &'m Module, a: &Arena, ty: E, key: Key) -> Vec<&'m (u32, Vec<Mode>, i32, u8)> {
+        let mut found: Vec<_> = module.instances.candidates(key).filter(|x| module.knows(x.0)).collect();
+        if self.ways.is_none() { return found }
+        let (mut homes, mut todo) = (HashSet::default(), vec![ty]);
+        while let Some(x) = todo.pop() {
+            if let Global(id, _) = a.get(x) { homes.insert(module.origin(id)); }
+            todo.extend(a.get(x).children());
+        }
+        found.sort_by_cached_key(|&&(id, _, priority, specific)| {
+            let home = module.origin(id);
+            let within = |root: &str| home.is_some_and(|name| name.strip_prefix(root).is_some_and(|rest| rest.starts_with("::")));
+            (!homes.contains(&home) && !within("std::core"), !within("std"), std::cmp::Reverse((priority, specific)), home, module.global_name(id))
+        });
+        found
+    }
+
     fn search(
         &self,
         module: &Module,
@@ -349,6 +441,39 @@ impl<'a> Search<'a> {
         a.tick(path.len())?;
         let ty = a.zonk(ty)?;
         let key = a.key(module, ty)?;
+        let claim = match self.ways {
+            Some(ways) if matches!(key[0], Head::Global(id) if Some(id) == ways.borrow().class) && a.unsolved(ty)? == 0 => a.pattern_key(ty),
+            _ => None,
+        };
+        let (Some(ways), Some(claim)) = (self.ways, claim) else { return self.search_with(module, a, (ty, key), path, failed, hit_cycle) };
+        let first = match ways.borrow().known.get(&claim).cloned() {
+            Some(Way::None) => return Err(NONE.into()),
+            Some(Way::From(first) | Way::Good(first)) => first,
+            None => vec![],
+        };
+        ways.borrow_mut().open.push(Choices { first, taken: vec![] });
+        let mut cycle = false;
+        let found = self.search_with(module, a, (ty, key), path, failed, &mut cycle);
+        *hit_cycle |= cycle;
+        let mut ways = ways.borrow_mut();
+        let taken = ways.open.pop().unwrap().taken;
+        match &found {
+            Ok(value) => ways.made.push(Decided { value: *value, ty, claim, taken }),
+            Err(e) if e.message == NONE && !cycle => { ways.known.insert(claim, Way::None); }
+            Err(_) => {}
+        }
+        found
+    }
+
+    fn search_with(
+        &self,
+        module: &Module,
+        a: &mut Arena,
+        (ty, key): (E, Key),
+        path: &mut Vec<(Head, usize, E)>,
+        failed: &mut HashSet<Vec<u64>>,
+        hit_cycle: &mut bool,
+    ) -> Result<E> {
         module.request_instances(&key);
         module.reads.borrow_mut().record_class(module.head_name(key[0]));
         // Check local dictionary hypotheses before consulting negative memoization.
@@ -397,9 +522,12 @@ impl<'a> Search<'a> {
         }
         let parent = (key[0], weight, ty);
         let mut local_cycle = false;
-        for (id, modes, _, _) in module.instances.candidates(key.clone()).filter(|x| module.knows(x.0)) {
+        // Those before this one were tried in an earlier search.
+        let start = self.ways.and_then(|ways| ways.borrow().start());
+        for (at, (id, modes, _, _)) in self.candidates(module, a, ty, key.clone()).into_iter().enumerate().skip(start.unwrap_or(0)) {
             a.tick(0)?;
-            let mark = a.mark();
+            let (mark, size) = (a.mark(), self.ways.map(|ways| ways.borrow().size()));
+            if let Some(ways) = self.ways && let Some(c) = ways.borrow_mut().open.last_mut() { c.taken.push(at); }
             path.push(parent);
             let mut sub_cycle = false;
             let result: Result<E> = (|| {
@@ -448,10 +576,11 @@ impl<'a> Search<'a> {
             }
             local_cycle |= sub_cycle;
             a.rollback(mark);
+            if let (Some(ways), Some(size)) = (self.ways, size) { ways.borrow_mut().back(size); }
         }
         if local_cycle {
             *hit_cycle = true;
-        } else if let Some(mk) = memo_key {
+        } else if let Some(mk) = memo_key && start.is_none() {
             failed.insert(mk);
         }
         Err(NONE.into())

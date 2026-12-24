@@ -79,6 +79,33 @@ fn insist<F, A>(left: F → Nat, call: F → Pair<Answer<A>, F>, less: ∀ from:
     }
 }
 
+// What comes of one call, if `again` is what comes of all the others.
+fn settled<F, A>(got: Pair<Answer<A>, F>, again: F → Pair<Result<A, Error>, F>) → Pair<Result<A, Error>, F> {
+    match got {
+        (Answer::did(a), after) => (Ok(a), after),
+        (Answer::interrupted, after) => again(after),
+        (Answer::failed(why), after) => (Err(why), after),
+    }
+}
+
+theorem Went::settles<F, A>(left: F → Nat, from: F, again: F → Pair<Result<A, Error>, F>, got: Pair<Answer<A>, F>, less: Answer::Less(left, from, got)): settled(got, again) = match Went::known(left, from, got, less) {
+    did(a, after) => (Ok(a), after),
+    interrupted(after, _) => again(after),
+    failed(why, after) => (Err(why), after),
+} {
+    match got {
+        (Answer::did(_), _) => Refl(),
+        (Answer::interrupted, _) => Refl(),
+        (Answer::failed(_), _) => Refl(),
+    }
+}
+
+// `insist` without the reason why it ends.
+theorem insist_is<F, A>(left: F → Nat, call: F → Pair<Answer<A>, F>, less: ∀ from: F, Answer::Less(left, from, call(from)), from: F): insist(left, call, less, from) = settled(call(from), insist(left, call, less)) {
+    rw(insist);
+    flip(Went::settles(left, from, insist(left, call, less), call(from), less(from)))
+}
+
 // What holds of one call that wasn't interrupted, and isn't lost by one that was, holds
 // when all is done.
 fn Insist<F, A>(P: F → Pair<Result<A, Error>, F> → Sort, from: F, got: Pair<Answer<A>, F>) → Sort {

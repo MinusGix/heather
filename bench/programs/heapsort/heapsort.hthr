@@ -1,0 +1,70 @@
+// Heapsort in place. The word at `i` is at least as large as those at `2 * i + 1` and
+// `2 * i + 2`, so the largest is in front.
+import std::word;
+import native::native;
+import native::forms;
+import std::data::list::buffer;
+
+// The larger of the words at `left` and next to it.
+fn larger(n: Nat, a: Buffer(u32, n), left, m: u64, some: left < m, fits: m.toNat() <= n) → u64 {
+    if left + 1 < m {
+        if a[left] < a[left + 1] { left + 1 } else { left }
+    } else {
+        left
+    }
+}
+
+theorem either(P: u64 → Sort, a, b: u64, c: Bool, h: P(a), g: P(b)): P(if c { a } else { b }) {
+    match c {
+        true => h,
+        false => g
+    }
+}
+
+theorem larger_is_there(n: Nat, a: Buffer(u32, n), left, m: u64, some: left < m, fits: m.toNat() <= n): And::<left <= larger(n, a, left, m, some, fits), larger(n, a, left, m, some, fits) < m> {
+    have first: And::<left <= left, left < m> := And::mk(by omega, some);
+    if right: left + 1 < m { either(|k| And::<left <= k, k < m>, _, _, _, And::mk(by omega, right), first) } else { first }
+}
+
+// Let the word at `start` sink below the larger ones, among the first `m`.
+fn sink(n: Nat, a: &mut Buffer(u32, n), start, m: u64, fits: m.toNat() <= n) → Unit {
+    let mut i = start;
+    while 2 * i.toNat() + 1 < m.toNat() decreases m.toNat() - i.toNat() {
+        have some: 2 * i + 1 < m := by omega;
+        let k = larger(n, a, 2 * i + 1, m, some, fits);
+        have there: And::<2 * i + 1 <= k, k < m> := larger_is_there(n, a, 2 * i + 1, m, some, fits);
+        have after: 2 * i + 1 <= k := there.left;
+        have before: k < m := there.right;
+        let x = a[i];
+        if x < a[k] {
+            a[i] := a[k];
+            a[k] := x;
+            i := k;
+        } else {
+            i := m;
+        }
+    }
+}
+
+// Functions that others call need these two lines to be compiled.
+fn sink_native → Native(sink) { by read }
+
+register native sink_native;
+
+fn heapsort(xs: List<u32>, n: u64, fits: n.toNat() <= len(xs)) → List<u32> {
+    let mut a = Buffer::mk(xs, fits);
+    let mut i = n >> 1;
+    while 0 < i {
+        i := i - 1;
+        sink(n.toNat(), &mut a, i, n, by omega);
+    }
+    let mut m = n;
+    while 1 < m && m <= n {
+        m := m - 1;
+        let x = a[0];
+        a[0] := a[m];
+        a[m] := x;
+        sink(n.toNat(), &mut a, 0, m, by omega);
+    }
+    a.items
+}

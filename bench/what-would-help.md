@@ -2,15 +2,18 @@
 
 Written on 2026-12-24 for commit a1a8ee2d9, with an Intel Xeon (family 6, model 207). The [last run](results/README.md) may be newer.
 
-**Today the 14 programs that compile take about 4 times as long as with `gcc -O2`, in the middle.** With each loop read once, which is done on the reader's branch, that is 2.4 times, and
-`prefix_sums`, `sha256_block` and `add_big` run too. With the changes 4 to 7, 9 and 10 made by hand it is 1.1 to 1.2 times for these 17. So nothing in the design stands in the way of code as good as gcc's without vectors.
+**Changes 1 and 2 are done.** The reader reads everything once, a store after a loop, and sums in tests. So 22 of 23 programs compiled and took about 2 times as long as with `gcc -O2`, in the middle. Before that it was 14 programs and 4 times.
+With the changes 4 to 7, 9 and 10 made by hand it was 1.1 to 1.2 times for the 17 programs that compiled with change 1. So nothing in the design stands in the way of code as good as gcc's without vectors.
+
+**Since 2026-12-24 much of this is done.** The optimizer has the shift of 6 and most of 7, and writes the copies of 1 only once, unless they are two loops of their own (`parse_decimal`). Tables (8) are in, and of 9 only the clearing is left. [The last run](results/README.md) shows what each program lacks now.
+With all three together, 24 of 24 programs compile and take 1.6 times as long as with `gcc -O2`, in the middle. The list below is as it was measured before that.
 
 The order is by how much all 23 programs gain together. "1.3 times" means 1.3 times as fast. A range is for the three sizes.
 
 | | Change | For | What it brings |
 | --- | --- | --- | --- |
-| 1 | **Read a loop once, not once for each value.** Done on `claude/fervent-gauss-9xhxga` | reader | `lower_bound` 2.3 to 3.4 times, `utf8_valid` 3.6 to 4.1, `find_byte` 2.3 to 3.2, `parse_decimal` 2.2 to 3.0, `sum` 2.5, `fnv1a` 2.0, `count_bits` 1.9 to 2.2, `dot` 1.9, `matmul` 1.6, `hash_probe` 1.1 to 1.2. And `prefix_sums`, `sha256_block`, `add_big`, and the first forms of `bubble_pass` and `matmul` compile |
-| 2 | **Read a store that comes right after a loop**, and tests like `i + 2 < len(xs)` | reader | `insertion_sort`, `sieve`, `merge` and `levenshtein` get through. [Stores](../issues/native-reader-store-after-loop.md), [tests](../issues/native-reader-sums-in-tests.md) |
+| 1, done | **Read a loop once, not once for each value** | reader | `lower_bound` 2.3 to 3.4 times, `utf8_valid` 3.6 to 4.1, `find_byte` 2.3 to 3.2, `parse_decimal` 2.2 to 3.0, `sum` 2.5, `fnv1a` 2.0, `count_bits` 1.9 to 2.2, `dot` 1.9, `matmul` 1.6, `hash_probe` 1.1 to 1.2. And `prefix_sums`, `sha256_block`, `add_big`, and the first forms of `bubble_pass` and `matmul` compile |
+| 2, done | **Read a store that comes right after a loop**, and tests like `i + 2 < len(xs)` | reader | `insertion_sort`, `quicksort`, `sieve`, `merge`, `add_big` and `levenshtein` compile. `base64` compiles since machine code allows [the length of a buffer that has changed](../issues/native-length-of-changed-buffer.md) |
 | 3 | **Vectors** | optimizer, processor's view | `reverse` 2.3 to 6.5 times, `matmul` 6.5, `count_bits` 1.8 to 4.4, `sum` 2.6, `dot` 1.5 to 2.3, all on top of the changes below. The most work of all |
 | 4 | **A loop that copies is `rep movsb`** | optimizer or library | `copy_bytes` 55 times with 16 KB, 18 with 512 KB, 7 with 16 MB |
 | 5 | **Step a place or a pointer, and don't compute it from the counter** | optimizer | `bubble_pass` 2.4 to 3.8 times, `matmul` 2.0 |
@@ -60,7 +63,7 @@ mov rdx,r11
 
 ## How the numbers were made
 
-Change 1 is the code of the reader's branch. Changes 4 to 7, 9 and 10 were made by hand in that code, one at a time, in [what-if](what-if). Change 3 is the distance from our
+Change 1 is the code of the reader's branch before change 2. Changes 4 to 7, 9 and 10 were made by hand in that code, one at a time, in [what-if](what-if). Change 3 is the distance from our
 best code by hand to `gcc -O3 -march=native`. All gave the right answers. They were measured together, in a run of their own, so the cycles here can differ by some percent from the
 [last full run](results/README.md). This compares them again:
 

@@ -22,6 +22,7 @@ import x86::State::Interrupt;
 import x86::State::Mode;
 import x86::State::Paging;
 import x86::State::Regs;
+import x86::State::Segment;
 import x86::State::Translation;
 import x86::Std::BitVec;
 import x86::Std::Fin::{ Fin };
@@ -33,6 +34,12 @@ import std::num;
 
 // The processor turns to the kernel: it takes an interrupt or an exception.
 fn EntersKernel({ n: Nat }, j: Fin(n), l: Label(n)) → Sort { Or::<Sigma(|e: Accepted| l == Label::processor(j, ProcessorEvent::interrupt(e))), Sigma(|e: Exception| l == Label::processor(j, ProcessorEvent::raise(e)))> }
+
+// It completes an instruction that takes it out of user code: SYSCALL. The kernel goes on from there.
+fn LeavesUser({ n: Nat }, j: Fin(n), l: Label(n)) → Sort { Sigma(|r: Regs| Pair<l == Label::processor(j, ProcessorEvent::commit(EntryPoint::instruction, r)), beq(r.cpl, Segment::ring3) == false>) }
+
+// Neither of the two: the processor stays with the thread.
+fn Remains({ n: Nat }, j: Fin(n), l: Label(n)) → Sort { Pair<¬EntersKernel(j, l), ¬LeavesUser(j, l)> }
 
 // It completes an instruction. A string instruction with a repeat prefix also gives up the processor
 // when it is only partly done, with the resume flag, RF, set. Then it has not completed.
@@ -47,8 +54,8 @@ record Undisturbed(n: Nat, isa: Isa, cfg: Config(n), own: Rights, run: Lts::Run<
     runs: Nat → Option<Home(n)>,
     // Nobody else writes the thread's memory or its page tables while it runs.
     alone: (t: Nat, h: Home(n), a: Agent<Fin(n)>, e: MemEvent) → runs(t) == Some(h) → Label::access(run.label(t)) == Some((a, e)) → beq(a, Agent::processor(h.processor)) == false → Harmless(own, h.frames, h.tables, e),
-    // Only an interrupt or an exception takes the processor away or moves the thread.
-    stays: (t: Nat, h: Home(n)) → runs(t) == Some(h) → ¬EntersKernel(h.processor, run.label(t)) → runs(t + 1) == Some(h),
+    // Only an interrupt, an exception or a system call takes the processor away or moves the thread.
+    stays: (t: Nat, h: Home(n)) → runs(t) == Some(h) → Remains(h.processor, run.label(t)) → runs(t + 1) == Some(h),
     // The kernel handles it, and later the thread is back with the same view, perhaps on another
     // processor, in other frames and with other page tables.
     returns: (t: Nat, h: Home(n), v: View) → runs(t) == Some(h) → Shows(_, cfg, own, run.state(t), h, v) → EntersKernel(h.processor, run.label(t)) → Allowed(own, h.processor, run.label(t)) → Sigma(|u: Nat| Pair<Pair<Lt(t, u), (w: Nat) → Lt(t, w) → Lt(w, u) → runs(w) == None>, Sigma(|g: Home(n)| Pair<runs(u) == Some(g), Pair<Shows(_, cfg, own, run.state(u), g, v), Table::get(run.state(u).processors, g.processor).status == Status::ready>>)>),

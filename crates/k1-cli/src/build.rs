@@ -1,4 +1,5 @@
 pub(super) mod native;
+mod place;
 
 use heather_k1::hash::HashSet;
 use super::{Args, Workspace, check_output, files, help, project};
@@ -38,7 +39,7 @@ impl<'a> Export<'a> {
 pub fn run(flags: &[&str]) -> Result<(), String> {
     let args = Args::parse(
         flags,
-        &[],
+        &["--missing-facts"],
         &[
             "--export", "--obj", "--header", "--proof", "--root", "--cache",
         ],
@@ -64,7 +65,7 @@ To compile a function of a file that is in no project, see `heather build --help
         fs::create_dir_all(&target).map_err(|e| format!("{}: {e}", files::label(&target)))?;
         let made = |ending| files::label(&target.join(format!("{}.{ending}", project.name)));
         let (obj, header) = (made("o"), made("h"));
-        let out = Output { obj: args.get("--obj").unwrap_or(&obj), header: Some(args.get("--header").unwrap_or(&header)), proof: args.get("--proof") };
+        let out = Output { obj: args.get("--obj").unwrap_or(&obj), header: Some(args.get("--header").unwrap_or(&header)), proof: args.get("--proof"), missing: args.has("--missing-facts") };
         return build(&Workspace::new(args.get("--cache").map(Path::new), Some(target.join("cache")))?, &roots, &exports, &out)
     }
     let path = args.one()?;
@@ -75,11 +76,11 @@ To compile a function of a file that is in no project, see `heather build --help
     let work = project::work(&args)?;
     let exports: Vec<_> = args.exports.iter()
         .map(|&name| Export { entry: path.into(), name, prefix: "", refuse: Box::new(move |message: &str| format!("{path}: {message}")) }).collect();
-    let out = Output { obj, header: args.get("--header"), proof: args.get("--proof") };
+    let out = Output { obj, header: args.get("--header"), proof: args.get("--proof"), missing: args.has("--missing-facts") };
     build(&Workspace::new(args.get("--cache").map(Path::new), work[0].cache())?, &work[0].roots, &exports, &out)
 }
 
-struct Output<'a> { obj: &'a str, header: Option<&'a str>, proof: Option<&'a str> }
+struct Output<'a> { obj: &'a str, header: Option<&'a str>, proof: Option<&'a str>, missing: bool }
 
 fn build(workspace: &Workspace, roots: &files::Roots, exports: &[Export<'_>], out: &Output<'_>) -> Result<(), String> {
     let mut entries: Vec<_> = exports.iter().map(|export| export.entry.as_path()).collect();
@@ -98,13 +99,14 @@ fn build(workspace: &Workspace, roots: &files::Roots, exports: &[Export<'_>], ou
         if let Some(why) = native::bad_name(short) { return Err(refuse(&format!("cannot compile {name}: {why}"))) }
         names.push(short)
     }
-    let made = native::build(workspace, roots, exports, out.proof.is_some())?;
+    let made = native::build(workspace, roots, exports, out.proof.is_some(), out.missing)?;
     let mut staged = vec![Stage::write(out.obj, &made.object)?];
     for (path, text) in [(out.header, &made.header), (out.proof, &made.proof)] {
         if let Some(out) = path { staged.push(Stage::write(out, text.as_bytes())?) }
     }
     publish(staged)?;
     println!("{}\nwrote {} (export {})", native::report(&made, names.len()), written.join(", "), names.join(", "));
+    if out.missing { println!("\nFacts that would have helped the optimizer:\n{}", made.facts.join("\n")) }
     Ok(())
 }
 

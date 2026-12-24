@@ -138,3 +138,20 @@ namespace InOrder<K: Compare, V: Type> {
         pairwise_filter(xs.keys(), _, _, h)
     }
 }
+
+// A lookup finds what is in the list. `List::mem_of_lookup` is the other direction.
+theorem InOrder::lookup_mem<K: Compare, V>(xs: List<Pair<K, V>>, a: K, v: V): InOrder(xs) → Mem((a, v), xs) → xs.lookup(a) = Some(v) {
+    match xs {
+        Nil => λ _ none => match none {},
+        Cons(e, t) with (ih) => λ h m => match m {
+            Inl(same) => {
+                rw(-same);
+                by ground(K.eq_bit(a, a))
+            },
+            Inr(m) => {
+                let later := K.ne_of_lt(h.fst(a, mem_map((a, v), t, λ e => e.fst, m)));
+                by ground(ih(h.snd, m), later, K.eq_bit(a, e.fst))
+            },
+        }
+    }
+}

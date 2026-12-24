@@ -7,7 +7,7 @@ import std::analysis::calculus::integral;
 import std::analysis::calculus::mean_value;
 import std::analysis::supremum;
 import std::data::bitvec::bits;
-import std::data::graph::dijkstra;
+import std::data::map::nat_map;
 import std::num;
 
 // A goal has a name where it is used, and its proof comes later in the block.
@@ -166,16 +166,16 @@ theorem two_ors(a, b, c: Nat, h: a = 0 ∨ a = 1, g: b = 0 ∨ b = 1): a + b <= 
 }
 
 // `rw` in a goal and in a hypothesis.
-theorem dijk_known(g: WGraph, s: Nat, st: DijkInv(g, s), u, d: Nat, opt: DijkOpt(g, s, u, d), v, c: Nat, h: nat_map_get(nat_map_set(st.dist, u, d), v) = Some(c)): DijkOpt(g, s, v, c) {
+theorem known_after_set(dist: DataNatMap<Nat>, P: Nat → Nat → Sort, known: ∀ v, d: Nat, nat_map_get(dist, v) = Some(d) → P(v, d), u, d: Nat, new: P(u, d), v, c: Nat, h: nat_map_get(nat_map_set(dist, u, d), v) = Some(c)): P(v, c) {
     match eq_dec(u, v) {
         Inl(eq) => {
-            rw(-eq, nat_map_get_set_same(st.dist, u, d)) in h;
+            rw(-eq, nat_map_get_set_same(dist, u, d)) in h;
             rw(-eq, -Option::some_inj(d, c, h));
-            opt
+            new
         },
         Inr(ne) => {
-            rw(nat_map_get_set_other(st.dist, u, d, v, ne)) in h;
-            st.known(v, c, h)
+            rw(nat_map_get_set_other(dist, u, d, v, ne)) in h;
+            known(v, c, h)
         },
     }
 }
@@ -246,6 +246,77 @@ theorem with_a_rule<K: Ring>(a, b, c: K, h: a ≈ b, p: Twice(c, b * b)): Twice(
     p
 }
 
+fn keep<A, B>(x: A, y: B) → A { x }
+
+theorem keep_congr<A: Setoid, B: Setoid>({ x, x': A }, { y, y': B }, h: x ≈ x', g: y ≈ y'): keep(x, y) ≈ keep(x', y') { h }
+
+register rw keep_congr;
+
+// Each part of a call has the `≈` of its own type.
+section<A: Setoid, B: Setoid> {
+    theorem beside_another_type(f: A → B → A, respects: ∀ x, y: A, ∀ u, v: B, x ≈ y → u ≈ v → f(x, u) ≈ f(y, v), a, b: A, c: B, h: a ≈ b): f(a, c) ≈ f(b, c) {
+        rw(h);
+        A.refl(_)
+    }
+
+    theorem into_another_type(f: A → B, respects: ∀ x, y: A, x ≈ y → f(x) ≈ f(y), a, b: A, c: B, h: a ≈ b, p: f(b) ≈ c): f(a) ≈ c {
+        rw(h);
+        p
+    }
+
+    theorem into_another_type_in(f: A → B, respects: ∀ x, y: A, x ≈ y → f(x) ≈ f(y), a, b: A, c: B, h: a ≈ b, p: f(a) ≈ c): f(b) ≈ c {
+        rw(h) in p;
+        p
+    }
+
+    theorem both_types(a, b: A, c, d: B, h: a ≈ b, g: c ≈ d): keep(keep(a, c), keep(c, a)) ≈ keep(b, d) {
+        rw(h, g);
+        A.refl(_)
+    }
+}
+
+// The size is in the type, so `A`, `B` and `A.join(B)` have three types.
+struct Row<n: ℕ, K> {
+    at: ℕ → K
+}
+
+inst fn Row::setoid<n: ℕ, K: Setoid> → Setoid<Row<n, K>> {
+    Setoid {
+        same: λ A B => ∀ i: ℕ, i < n → A.at(i) ≈ B.at(i),
+        refl: λ A i _ => K.refl(_),
+        symm: λ A B h i x => K.symm(h(i, x)),
+        trans: λ A B C h g i x => K.trans(h(i, x), g(i, x)),
+    }
+}
+
+namespace Row<K: Setoid>({ m, n, p: ℕ }) {
+    fn same(A: Row<n, K>) → Row<n, K> { Row { at: λ i => A.at(i) } }
+
+    theorem same_same(A: Row<n, K>): A.same.same ≈ A { λ i _ => K.refl(_) }
+
+    // The rule says nothing about its row, and `same` computes to any value. It is still about a row.
+    theorem finds_the_row(A: Row<n, K>): A.same.same ≈ A {
+        rw(Row::same_same);
+        (Row::setoid<n, K>).refl(_)
+    }
+
+    fn join(A: Row<m, K>, B: Row<n, K>) → Row<m + n, K> { Row { at: λ i => if i < m { A.at(i) } else { B.at(i - m) } } }
+
+    theorem join_congr({ A, A': Row<m, K> }, { B, B': Row<n, K> }, h: A ≈ A', g: B ≈ B'): A.join(B) ≈ A'.join(B') {
+        λ i small => {
+            rw(Row::join);
+            if first: i < m { h(i, first) } else { g(i - m, by omega) }
+        }
+    }
+}
+
+register rw Row::join_congr;
+
+theorem three_sizes<K: Setoid>({ m, n, p: ℕ }, A: Row<m, K>, B, C: Row<n, K>, D: Row<p, K>, h: B ≈ C): A.join(B).join(D) ≈ A.join(C.same.same).join(D) {
+    rw(h, Row::same_same);
+    (Row::setoid<m + n + p, K>).refl(_)
+}
+
 // `count` is written out until the rule fits.
 fn count(xs: List<Nat>) → Nat { len(xs) + 0 }
 
@@ -253,6 +324,26 @@ theorem inside_a_function(xs: List<Nat>, n: Nat, h: len(xs) = n, p: n + 0 <= 3):
     rw(h);
     p
 }
+
+// `omega` proves both halves of `∧`, also where a name stands for it.
+theorem both_halves(i, m: ℕ, h: i < m): (i < m ∧ 0 < m) ∧ i <= m { by omega }
+
+fn Inside(i, m: ℕ) → Sort { i < m ∧ 0 < m }
+
+theorem both_by_name(i, m: ℕ, h: i < m): Inside(i, m) { by omega }
+
+theorem both_in_a_witness(i, m: ℕ, h: i < m): ∃ x: ℕ, x <= i ∧ x < m { ⟨i, by omega⟩ }
+
+fn inside(i, m: ℕ, h: i < m ∧ 0 < m := by omega) → ℕ { i }
+
+fn asks_for_both(n: ℕ) → ℕ { inside(n, n + 1) }
+
+// The call finds its proof itself, and what the condition says helps.
+fn List::at<K>(xs: List<K>, i: ℕ, h: i < len(xs) := by omega) → K { xs[i] }
+
+fn at_or(xs: List<ℕ>, i: ℕ) → ℕ { if i < len(xs) { List::at(xs, i) } else { 0 } }
+
+fn at_or_by_method(xs: List<ℕ>, i: ℕ) → ℕ { if i < len(xs) { xs.at(i) + 1 } else { 0 } }
 
 // `linarith` with only an order.
 theorem max_congr<K: Order + Max>({ x, y, z: K }, h: x ≈ y): K.max(x, z) ≈ K.max(y, z) {
@@ -463,7 +554,10 @@ theorem index_in_a_later_type(
 
 // `rw` in a goal that binds a proof about the old value. That proof is about the
 // new one then, so nothing is in the way.
-struct Few { items: List<Nat>, few: ∥len(items) <= 3∥ }
+struct Few {
+    items: List<Nat>,
+    few: ∥len(items) <= 3∥
+}
 
 theorem Few::known_by_items(m, n: Few, h: m.items = n.items): m = n {
     have fields: (∀ xs: List<Nat>, m.items = xs → ∀ few: ∥len(xs) <= 3∥, m = Few::mk(xs, few)) := λ xs h => {
@@ -478,3 +572,65 @@ theorem rw_everywhere<A>(x: A, xs, ys: List<A>, h: append(xs, xs) = ys): append(
     rw(h);
     ⟨(Refl(): append(ys, [x]) = append(ys, [x])), Refl()⟩
 }
+
+// `let (a, b) := v` in a proof names the parts of `v`, as `let a := v` names a value.
+theorem parts_of_a_pair(P: Nat → Sort, h: P(1)): P(1) {
+    let (a, _) := (1, 2);
+    have x: P(a) := h;
+    x
+}
+
+theorem parts_of_a_call(f: Nat → Pair<Nat, Pair<Nat, Nat>>, P: Nat → Sort, h: ∀ n: Nat, P(f(n).snd.snd)): P(f(3).snd.snd) {
+    let (_, (_, c)) := f(3);
+    let (_, _, last) := f(3);
+    have x: P(c) := h(3);
+    have y: P(last) := x;
+    y
+}
+
+theorem parts_of_a_variable(p: Pair<Nat, Nat>, P: Nat → Sort, h: ∀ p: Pair<Nat, Nat>, P(p.fst)): P(p.fst) {
+    let (a, _) := p;
+    have x: P(a) := h(p);
+    x
+}
+
+fn swapped(p: Pair<Nat, Nat>) → Pair<Nat, Nat> {
+    let (a, b) := p;
+    (b, a)
+}
+
+theorem parts_in_a_function(f: Nat → Pair<Nat, Nat>, h: f(3).fst = 0): swapped(f(3)) = (f(3).snd, 0) {
+    let (a, _) := f(3);
+    have zero: a = 0 := h;
+    rw(swapped, zero);
+    Refl()
+}
+
+// The operations and laws of a class, for a type that has an instance.
+class Sized<A> {
+    size: A → Nat,
+    some: ∀ a: A, 0 < size(a),
+}
+
+struct Box {
+    width: Nat
+}
+
+instance Sized<Box> {
+    size := λ box => box.width + 1,
+    some := λ _ => by omega
+}
+
+theorem Sized::twice<A: Sized>(a: A): 0 < A.size(a) + A.size(a) {
+    have some := A.some(a);
+    by omega
+}
+
+theorem size_of_a_box(box: Box): Box.size(box) = box.size ∧ 0 < box.size { ⟨Refl(), Box.some(box)⟩ }
+
+theorem theorem_about_the_class(box: Box): 0 < box.size + box.size { Box.twice(box) }
+
+// What the type has itself comes first after the dot of a value.
+fn Box::some(box: Box) → Nat { box.width }
+
+theorem its_own_first(box: Box): box.some = box.width ∧ 0 < box.size { ⟨Refl(), Box.some(box)⟩ }

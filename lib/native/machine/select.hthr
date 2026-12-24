@@ -36,6 +36,7 @@ import self::ins;
 import self::words;
 import self::sequence;
 import self::facts;
+import self::high;
 import self::divide;
 import self::dividing;
 import self::constants;
@@ -55,6 +56,8 @@ namespace Native {
     inductive Desc {
         // The low part of this word.
         word(a: Arg),
+        // The same, and this word is clear from bit `high` on.
+        narrow(a: Arg, high: Width),
         known(b: Bool),
         // The answer to a comparison that hasn't been made yet.
         asked(q: Ask),
@@ -63,6 +66,8 @@ namespace Native {
         buffer(b: Buf),
         // A buffer that has changed since. Only its length is still right.
         changed(size: Arg),
+        // What a thing from outside is after this many changes.
+        thing(k: Lent, version: Nat),
         // Nothing is known.
         gone
     }
@@ -89,6 +94,7 @@ namespace Native {
     fn fresh_desc(now: Versions(), d: Desc) → Desc {
         match d {
             buffer(b) => way(same(b.version, version_of(now, b.area)), d, Desc::changed(b.size)),
+            thing(k, version) => way(same(version, version_of(now, Lent::area(k))), d, Desc::gone),
             _ => d
         }
     }
@@ -116,6 +122,7 @@ namespace Native {
     fn word_arg(d: Desc) → Arg {
         match d {
             word(a) => a,
+            narrow(a, _) => a,
             held(a) => a,
             _ => Arg::imm(BitVec::ofNat(0))
         }
@@ -124,7 +131,16 @@ namespace Native {
     fn is_word(d: Desc) → Bool {
         match d {
             word(_) => true,
+            narrow(_, _) => true,
             _ => false
+        }
+    }
+
+    // From which bit on a word is clear.
+    fn high_of(d: Desc) → Width {
+        match d {
+            narrow(_, h) => h,
+            _ => Width::w64
         }
     }
 
@@ -163,6 +179,13 @@ namespace Native {
         }
     }
 
+    fn is_thing(d: Desc) → Bool {
+        match d {
+            thing(_, _) => true,
+            _ => false
+        }
+    }
+
     // The length of a buffer doesn't change, so the one of an old buffer will do.
     fn has_size(d: Desc) → Bool {
         match d {
@@ -194,7 +217,7 @@ namespace Native {
     fn just(ok: Bool, d: Desc, n: Nat) → Chosen { Chosen::mk(ok, Nil, d, n, Nil) }
 
     // One new word.
-    fn word_is(ok: Bool, n: Nat, o: WordOp) → Chosen { Chosen::mk(ok, [WordIns::def(n, o)], Desc::word(Arg::at_(n)), n + 1, Nil) }
+    fn word_is(ok: Bool, n: Nat, o: WordOp) → Chosen { Chosen::mk(ok, [WordIns::def(n, o)], Desc::narrow(Arg::at_(n), high_after(o)), n + 1, Nil) }
 
     // A bit as a word that is one or zero.
     struct Settled {
@@ -248,7 +271,7 @@ namespace Native {
         }
     }
 
-    fn division(k: Divide, wide: Bool, d: Nat, x, y: Arg) → WordIns { WordIns::divide(takes_rest(k), sign_of(k), wide, d, x, y) }
+    fn division(k: Divide, wide: Bool, d: Nat, x, y: Arg) → WordIns { WordIns::pair(Paired::divide(sign_of(k), wide), takes_rest(k), d, x, y) }
 
     // Narrow words are made longer first.
     fn short_division(ok: Bool, k: Divide, from: Size32Down, x, y: Arg, n: Nat) → Chosen { Chosen::mk(ok, [WordIns::def(n, WordOp::extend(sign_of(k), from, x)), WordIns::def(n + 1, WordOp::extend(sign_of(k), from, y)), division(k, false, n + 1 + 1, Arg::at_(n), Arg::at_(n + 1))], Desc::word(Arg::at_(n + 1 + 1)), n + 1 + 1 + 1, Nil) }
@@ -288,6 +311,9 @@ namespace Native {
         }
     }
 
+    // A longer word is the same word, if it is clear there already.
+    fn must_clear(v, w: Width, d: Desc) → Bool { and_then(narrower(v, w), narrower(v, high_of(d))) }
+
     // `can` says through which buffers a store may go, and `touch` which numbers may mean the
     // same one.
     fn choose_op(can: Nat → Bool, touch: Nat → List<Nat>, o: Op, at_: Nat → Desc, now: Versions(), n: Nat) → Chosen {
@@ -296,7 +322,7 @@ namespace Native {
         let one := is_word(at_(0));
         let two := and_then(one, is_word(at_(1)));
         match o {
-            word(w, v) => just(true, Desc::word(Arg::imm(BitVec::resize(v, 64))), n),
+            word(w, v) => just(true, Desc::narrow(Arg::imm(BitVec::resize(v, 64)), w), n),
             flag(b) => just(true, Desc::known(b), n),
             // It isn't computed from words. `with_constant` has it.
             data(_, _) => just(false, Desc::gone, n),
@@ -312,17 +338,19 @@ namespace Native {
             compare(k, w) => just(two, Desc::asked(Ask::mk(cond_of(k), size_of(w), x, y)), n),
             shift(k, w) => word_is(two, n, shift_for(k, w, x, y)),
             divide(k, w) => divide_words(two, k, w, x, y, n),
+            high_product => Chosen::mk(two, [WordIns::pair(Paired::product, true, n, x, y)], Desc::word(Arg::at_(n)), n + 1, Nil),
             logic(k) => two_bits(k, at_(0), at_(1), n),
             invert => just(is_bit(at_(0)), invert_desc(at_(0)), n),
+            known => just(true, Desc::known(true), n),
             select(w) => {
                 let c := select_word(at_(0), y, word_arg(at_(2)), n);
                 Chosen::mk(and_then(and_then(is_word(at_(1)), is_word(at_(2))), c.ok), c.code, c.desc, c.next, c.wrote)
             },
-            resize(v, w) => way(narrower(v, w), word_is(one, n, WordOp::extend(Sign::unsigned, from_size(v), x)), just(one, at_(0), n)),
+            resize(v, w) => way(must_clear(v, w, at_(0)), word_is(one, n, WordOp::extend(Sign::unsigned, from_size(v), x)), just(one, at_(0), n)),
             signed_resize(v, w) => way(narrower(v, w), word_is(one, n, WordOp::extend(Sign::signed, from_size(v), x)), just(one, at_(0), n)),
             word_of_bit(_) => {
                 let b := settle(at_(0), n);
-                Chosen::mk(is_bit(at_(0)), b.code, Desc::word(b.arg), b.next, Nil)
+                Chosen::mk(is_bit(at_(0)), b.code, Desc::narrow(b.arg, Width::w8), b.next, Nil)
             },
             bit_of_word(w) => Chosen::mk(two, [WordIns::def(n, WordOp::shift_by(ShiftOp::shr, size_of(w), x, y)), WordIns::def(n + 1, WordOp::alu(AluOp::and, Size::b64, Arg::at_(n), Arg::imm(BitVec::ofNat(1))))], Desc::held(Arg::at_(n + 1)), n + 1 + 1, Nil),
             load(w) => word_is(and_then(is_buffer(at_(0)), is_word(at_(1))), n, WordOp::load(size_of(w), place_in(w, buf_of(at_(0)).ptr, y))),
@@ -366,7 +394,8 @@ namespace Native {
         match t {
             word(_) => Desc::word(Arg::at_(base)),
             bit => Desc::held(Arg::at_(base)),
-            buffer(_) => Desc::buffer(Buf::mk(Arg::at_(base), Arg::at_(base + 1), first_area(areas), version_of(now, first_area(areas))))
+            buffer(_) => Desc::buffer(Buf::mk(Arg::at_(base), Arg::at_(base + 1), first_area(areas), version_of(now, first_area(areas)))),
+            thing(k) => Desc::thing(k, version_of(now, Lent::area(k)))
         }
     }
 
@@ -436,13 +465,19 @@ namespace Native {
                         let b := buf_of(at_(0));
                         let r := more(later, base + 2, n);
                         Sent::mk(and_then(is_buffer(at_(0)), r.ok), r.code, Cons((base, b.ptr), Cons((base + 1, b.size), r.moves)), r.next)
+                    },
+                    // It has to be the last value of this thing.
+                    thing(_) => {
+                        let r := more(later, base + 0, n);
+                        Sent::mk(and_then(is_thing(at_(0)), r.ok), r.code, r.moves, r.next)
                     }
                 }
             }
         }
     }
 
-    // Each goes to its own word, and none of these is below `base`.
+    // Each goes to its own word, and none of these is below `base`. `sent_sorted` proves it of
+    // what `send` gives.
     fn gives_arg(o: Option<Arg>, a: Arg) → Bool {
         match o {
             None => false,
@@ -622,13 +657,17 @@ namespace Native {
         }
     }
 
+    fn exit_after(ws: List<Nat>, o: Option<Exit>) → Option<Exit> {
+        match o {
+            None => None,
+            Some(x) => Some(Exit::mk(x.homes, together(ws, x.wrote)))
+        }
+    }
+
     fn seen_after(ws: List<Nat>, seen: Seen()) → Seen() {
         match seen {
             Nil => Nil,
-            Cons(o, _) with (rest) => Cons(match o {
-                None => None,
-                Some(x) => Some(Exit::mk(x.homes, together(ws, x.wrote)))
-            }, rest)
+            Cons(o, _) with (rest) => Cons(exit_after(ws, o), rest)
         }
     }
 
@@ -652,13 +691,17 @@ namespace Native {
         }
     }
 
+    fn exit_below(k: Nat, o: Option<Exit>) → Option<Exit> {
+        match o {
+            None => None,
+            Some(x) => Some(Exit::mk(homes_below(k, x.homes), only_below(k, x.wrote)))
+        }
+    }
+
     fn seen_below(k: Nat, seen: Seen()) → Seen() {
         match seen {
             Nil => Nil,
-            Cons(o, _) with (rest) => Cons(match o {
-                None => None,
-                Some(x) => Some(Exit::mk(homes_below(k, x.homes), only_below(k, x.wrote)))
-            }, rest)
+            Cons(o, _) with (rest) => Cons(exit_below(k, o), rest)
         }
     }
 
@@ -714,10 +757,11 @@ namespace Native {
 
     // What is known of the buffers at the start of each round, if `body` says what a round
     // does when it starts with that. One that swaps two buffers needs two looks: at first
-    // each is the one from before the loop, and then it may be either.
-    fn look_around(k: Nat, body: Homes() → Seen(), rounds: Nat) → Homes() → Pair<Homes(), Seen()> {
+    // each is the one from before the loop, and then it may be either. Should the rounds run
+    // out, then each of the `n` buffers may be any. That is right for every loop.
+    fn look_around(k, n: Nat, body: Homes() → Seen(), rounds: Nat) → Homes() → Pair<Homes(), Seen()> {
         match rounds {
-            Zero => λ homes => (homes, body(homes)),
+            Zero => λ _ => (any_homes(k, n), body(any_homes(k, n))),
             Succ(_) with (rest) => λ homes => {
                 let seen := body(homes);
                 let more := joined_homes(homes_below(k, homes_of(exit_to(seen)(0))))(homes);
@@ -772,7 +816,7 @@ namespace Native {
             },
             repeat(outs, ts, us, begin_, _) with (body) => λ ds names k => {
                 let sent := areas_of(us, ds)(begin_);
-                let a := (look_around(k, λ homes => body(push_params(us, Nil)(ds, 0, own_areas(us)(k)), names_with(names, k, homes), k + buffers_in(us)), most_looks(k, buffers_in(us)))(homes_sent(names, sent, sent)(0))).snd;
+                let a := (look_around(k, buffers_in(us), λ homes => body(push_params(us, Nil)(ds, 0, own_areas(us)(k)), names_with(names, k, homes), k + buffers_in(us)), most_looks(k, buffers_in(us)))(homes_sent(names, sent, sent)(0))).snd;
                 seen_below(k, seen_after(wrote_of(exit_to(a)(0)), seen_out(a)))
             },
             call(outs, ts, f, xs, ls) => λ ds names k => {
@@ -785,7 +829,11 @@ namespace Native {
 
     // ## Code
     struct Picked {
+        // Something in the program keeps it from having code, if this is false.
         ok: Bool,
+        // The translation agrees with what `see` said. It always does (`agrees`), so this isn't
+        // worked out when a program is compiled.
+        fits: Bool,
         code: WordFlow(),
         wrote: Marks()
     }
@@ -822,14 +870,14 @@ namespace Native {
         }
     }
 
-    // Jump to a label, or go into a loop, with the parameters from `base` on.
-    fn hand_over(x: Sent, base: Nat, rest: Picked) → Picked { Picked::mk(and_then(and_then(x.ok, sorted_out(x.moves, x.moves, base)), rest.ok), run_words(append(x.code, [WordIns::moves(x.moves)]), rest.code), rest.wrote) }
+    // Jump to a label, or go into a loop, after the parameters are in their words.
+    fn hand_over(x: Sent, rest: Picked) → Picked { Picked::mk(and_then(x.ok, rest.ok), rest.fits, run_words(append(x.code, [WordIns::moves(x.moves)]), rest.code), rest.wrote) }
 
     // Only one of them if it is known which.
     fn two_ways(d: Desc, a, b: Picked) → Picked {
         match d {
             known(c) => way(c, a, b),
-            _ => Picked::mk(and_then(is_bit(d), and_then(a.ok, b.ok)), Native::Flow::branch(ask_of(d), a.code, b.code), marks_either(a.wrote)(b.wrote))
+            _ => Picked::mk(and_then(is_bit(d), and_then(a.ok, b.ok)), and_then(a.fits, b.fits), Native::Flow::branch(ask_of(d), a.code, b.code), marks_either(a.wrote)(b.wrote))
         }
     }
 
@@ -847,13 +895,13 @@ namespace Native {
 
     // Code that nobody comes to: after a loop that never ends, or after a call that doesn't
     // return.
-    fn never(ok: Bool) → Picked { Picked::mk(ok, Native::Flow::repeat(Native::Flow::go(0)), Nil) }
+    fn never(fits: Bool) → Picked { Picked::mk(true, fits, Native::Flow::repeat(Native::Flow::go(0)), Nil) }
 
     // Go to a label with these values. `names` are the numbers here, and the label has some
     // of its own.
     fn go_to({ outs: Ways() }, names: Names(), us: List<Ty>, l: In<List<Ty>>(outs, us), at_: Nat → Desc, to: Way, n: Nat) → Picked {
         let sent := sent_areas(us)(at_);
-        hand_over(send(us)(at_, to.base, n), to.base, Picked::mk(names_fit(names, to.names, to.next, sent, sent)(0), Native::Flow::go(label_number(l)), mark_only(label_number(l))))
+        hand_over(send(us)(at_, to.base, n), Picked::mk(true, names_fit(names, to.names, to.next, sent, sent)(0), Native::Flow::go(label_number(l)), mark_only(label_number(l))))
     }
 
     // One way back from a call: the results go to its label.
@@ -937,10 +985,10 @@ namespace Native {
     // has the constants of all its routines.
     fn at_constant(k: Option<Nat>, c: Constant, n: Nat, ds: Table<Desc>, now: Versions(), then: Nat → Table<Desc> → Versions() → Picked) → Picked {
         match k {
-            None => Picked::mk(false, Native::Flow::go(0), Nil),
+            None => Picked::mk(false, true, Native::Flow::go(0), Nil),
             Some(k) => {
                 let r := then(Succ(n), Table::push(ds, constant_desc(c, now, n)), now);
-                Picked::mk(r.ok, Native::Flow::run(Step::address(n, k), r.code), marks_after(Nil, r.wrote))
+                Picked::mk(r.ok, r.fits, Native::Flow::run(Step::address(n, k), r.code), marks_after(Nil, r.wrote))
             }
         }
     }
@@ -951,7 +999,7 @@ namespace Native {
         match o {
             None => {
                 let r := then(x.next, Table::push(ds, x.desc), bump_all(now, x.wrote));
-                Picked::mk(and_then(x.ok, r.ok), run_words(x.code, r.code), marks_after(x.wrote, r.wrote))
+                Picked::mk(and_then(x.ok, r.ok), r.fits, run_words(x.code, r.code), marks_after(x.wrote, r.wrote))
             },
             Some(c) => at_constant(find_bytes(c.bytes, all), c, n, ds, now, then)
         }
@@ -987,7 +1035,7 @@ namespace Native {
                 let mark := mark_at(a.wrote)(0);
                 let later := bump_all(now, only_below(k, areas_in(mark)));
                 let b := if_seen(x, mark, two(m, k + buffers_in(us), to, push_params(us, later)(ds, n, own_areas(us)(k)), later, ways));
-                Picked::mk(and_then(a.ok, b.ok), Native::Flow::block(a.code, b.code), marks_either(marks_out(a.wrote))(marks_then(mark, marks_below(k, b.wrote))))
+                Picked::mk(and_then(a.ok, b.ok), and_then(a.fits, b.fits), Native::Flow::block(a.code, b.code), marks_either(marks_out(a.wrote))(marks_then(mark, marks_below(k, b.wrote))))
             },
             repeat(outs, ts, us, begin_, body) with (round) => λ n k names ds now ways => {
                 let m := after_params(us)(n);
@@ -995,12 +1043,12 @@ namespace Native {
                 let sent := sent_areas(us)(at_);
                 let own := own_areas(us)(k);
                 let next := k + buffers_in(us);
-                let look := look_around(k, λ homes => see(sums, body)(push_params(us, Nil)(ds, 0, own), names_with(names, k, homes), next), most_looks(k, buffers_in(us)))(homes_sent(names, sent, sent)(0));
+                let look := look_around(k, buffers_in(us), λ homes => see(sums, body)(push_params(us, Nil)(ds, 0, own), names_with(names, k, homes), next), most_looks(k, buffers_in(us)))(homes_sent(names, sent, sent)(0));
                 let to := names_with(names, k, look.fst);
                 let wrote := only_below(k, wrote_of(exit_to(look.snd)(0)));
                 let later := bump_all(now, wrote);
                 let a := round(m, next, to, push_params(us, later)(ds, n, own), later, with_way(Way::mk(n, k, to), ways));
-                hand_over(send(us)(at_, n, m), n, Picked::mk(and_then(and_then(names_fit(names, to, k, sent, sent)(0), all_within(only_below(k, areas_in(mark_at(a.wrote)(0))), wrote)), a.ok), Native::Flow::repeat(a.code), marks_after(wrote, marks_below(k, marks_out(a.wrote)))))
+                hand_over(send(us)(at_, n, m), Picked::mk(a.ok, and_then(and_then(names_fit(names, to, k, sent, sent)(0), all_within(only_below(k, areas_in(mark_at(a.wrote)(0))), wrote)), a.fits), Native::Flow::repeat(a.code), marks_after(wrote, marks_below(k, marks_out(a.wrote)))))
             },
             // The arguments get words of their own, and the results come after them.
             call(outs, ts, f, xs, ls) => λ n k names ds now ways => {
@@ -1013,7 +1061,7 @@ namespace Native {
                 let from := x.next + results_from(f.ways);
                 let then := take_routes(names, k, numbered(sent), f.ways)(ls, 0, it.back, x.next, from, x.next + results_count(f), ways);
                 let ok := and_then(call_fits(few, may, sums, c.c), and_then(leb(len(f.ways), pow(2, 32)), then.ok));
-                hand_over(x, n, Picked::mk(ok, Native::Flow::run(Step::call(c), then.code), marks_after(all_contacts(names, numbered(sent), it.wrote), then.wrote)))
+                hand_over(x, Picked::mk(ok, then.fits, Native::Flow::run(Step::call(c), then.code), marks_after(all_contacts(names, numbered(sent), it.wrote), then.wrote)))
             }
         }
     }

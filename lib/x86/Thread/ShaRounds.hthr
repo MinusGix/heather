@@ -2,8 +2,10 @@
 // ours.
 import std::core::loop::{ chain, flip };
 import std::crypto::sha2;
+import std::crypto::sha2_lanes;
 import std::data::bitvec;
 import std::data::bitvec::rotate;
+import std::data::lanes::core;
 import std::num;
 import std::tactic;
 import x86::Arith::Crypto::Sha;
@@ -93,5 +95,23 @@ namespace Sha256 {
         have first: plain(one) == round(s, k0, w0) = chain(round_is(start, _, k0, w0, q.first), map_eq(|s: State| round(s, k0, w0), _, _, held_is(s, abef, cdgh, h)));
         have second: plain(two) == round(round(s, k0, w0), k1, w1) = chain(round_is(one, _, k1, w1, q.second), map_eq(|s: State| round(s, k1, w1), _, _, first));
         Held(first = eq_subst_r(|t: State| Quad(twice(cdgh, abef, words), t.f, t.e, t.b, t.a), second, of_plain(two, _, Quad::same(made, in_registers(two)))), second = older(s, k0, w0, k1, w1, abef, h.first))
+    }
+
+    // The program in `std::crypto::sha2_lanes` has the state in the same two vectors. Its two rounds are
+    // this one instruction.
+    fn holds(v: Bits(128), x: std::data::lanes::core::Lanes(4, Bits(32))) → Sort { Quad(v, x.lane(0), x.lane(1), x.lane(2), x.lane(3)) }
+
+    fn with_sum(s: State, x: Bits(32)) → State { std::crypto::sha2_lanes::Sha2::round_with(std::crypto::sha2::Sha2::sha256(), s, x) }
+
+    theorem with_sum_is(s: State, x: Bits(32)): round(s, x, bv(0, 32)) == with_sum(s, x) { chain(flip(std::crypto::sha2_lanes::Sha2::round_with_is(std::crypto::sha2::Sha2::sha256(), s, x, bv(0, 32))), cong_fn(with_sum(s), by ring)) }
+
+    theorem two_rounds_in_lanes(state: Sha2Halves(32), abef, cdgh, words: Bits(128), first: holds(abef, state.abef), second: holds(cdgh, state.cdgh), x, y, z, u: Bits(32), q: Quad(words, x, y, z, u)):
+        holds(twice(cdgh, abef, words), std::crypto::sha2_lanes::Sha2::two_rounds(std::crypto::sha2::Sha2::sha256(), state, x, y))
+    {
+        let zero := bv(0, 32);
+        have sums: Quad(words, zero + x, zero + y, z, u) := Quad(first = chain(q.first, flip(BitVec::zero_add(x))), second = chain(q.second, flip(BitVec::zero_add(y))), third = q.third, fourth = q.fourth);
+        let after := (two_rounds(state.state(), abef, cdgh, words, Held(first = first, second = second), x, zero, y, zero, z, u, sums)).first;
+        have same: round(round(state.state(), x, zero), y, zero) = with_sum(with_sum(state.state(), x), y) := chain(with_sum_is(_, y), cong_fn(λ t => with_sum(t, y), with_sum_is(_, x)));
+        eq_subst_r(λ(t: State) => Quad(twice(cdgh, abef, words), t.f, t.e, t.b, t.a), same, after)
     }
 }

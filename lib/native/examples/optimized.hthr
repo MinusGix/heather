@@ -1,0 +1,227 @@
+// What the optimizer does to the examples: how many operations are left, outside loops and
+// in them. Each theorem fails if the optimizer gets worse at it.
+import std::core;
+import std::num::nat;
+import native::native;
+import native::compile;
+import native::optimize::rounds;
+import native::optimize::tools;
+import self::arms;
+import self::buffers;
+import self::crc32;
+import self::division;
+import self::loops;
+import self::many;
+import self::proved;
+import self::sort;
+import self::stores;
+
+namespace Native {
+    namespace Examples {
+        fn one(counts, inside: Bool) → Pair<Nat, Nat> {
+            match (counts, inside) {
+                (false, _) => (0, 0),
+                (true, false) => (1, 0),
+                (true, true) => (0, 1)
+            }
+        }
+
+        fn added(a, b: Pair<Nat, Nat>) → Pair<Nat, Nat> { (a.fst + b.fst, a.snd + b.snd) }
+
+        // The operations of one kind, outside loops and inside. In both arms of a test.
+        fn operations(which: Op → Bool, outs: Ways(), ts: Scope(), c: Code(outs, ts)) → Bool → Pair<Nat, Nat> {
+            match c {
+                jump(_, _, _, _, _) => |_| (0, 0),
+                set(_, _, o, _, _) with (rest) => |inside| added(one(which(o), inside), rest(inside)),
+                branch(_, _, _, _, _) with (yes, no) => |inside| added(yes(inside), no(inside)),
+                block(_, _, _, _, _) with (first, rest) => |inside| added(first(inside), rest(inside)),
+                repeat(_, _, _, _, _) with (body) => |_| body(true),
+                call(_, _, _, _, _) => |_| (0, 0)
+            }
+        }
+
+        fn less(a, b: Nat) → Nat { if leb(a, b) { a } else { b } }
+
+        // The operations of one kind that every run of code without loops makes.
+        fn fewest(which: Op → Bool, outs: Ways(), ts: Scope(), c: Code(outs, ts)) → Nat {
+            match c {
+                set(_, _, o, _, _) with (rest) => (if which(o) { 1 } else { 0 }) + rest,
+                branch(_, _, _, _, _) with (yes, no) => less(yes, no),
+                block(_, _, _, _, _) with (first, rest) => first + rest,
+                _ => 0
+            }
+        }
+
+        fn fewest_before({ A: Sort }, { f: A }, which: Op → Bool, n: NativeCode(A, f)) → Nat { fewest(which, _, _, n.code) }
+
+        fn fewest_after({ A: Sort }, { f: A }, which: Op → Bool, n: NativeCode(A, f)) → Nat { fewest(which, _, _, Optimize::improved_code(Optimize::usual_tools(usual_rules), n.routine)(n.code)) }
+
+        fn before({ A: Sort }, { f: A }, which: Op → Bool, n: NativeCode(A, f)) → Pair<Nat, Nat> { operations(which, _, _, n.code)(false) }
+
+        fn after({ A: Sort }, { f: A }, which: Op → Bool, n: NativeCode(A, f)) → Pair<Nat, Nat> { operations(which, _, _, Optimize::improved_code(Optimize::usual_tools(usual_rules), n.routine)(n.code))(false) }
+
+        // A constant is mostly part of the instruction that uses it.
+        fn work(o: Op) → Bool {
+            match o {
+                word(_, _) => false,
+                flag(_) => false,
+                data(_, _) => false,
+                _ => true
+            }
+        }
+
+        fn stores(o: Op) → Bool {
+            match o {
+                store(_) => true,
+                _ => false
+            }
+        }
+
+        fn compares(o: Op) → Bool {
+            match o {
+                compare(_, _) => true,
+                _ => false
+            }
+        }
+
+        fn tables(o: Op) → Bool {
+            match o {
+                data(_, _) => true,
+                _ => false
+            }
+        }
+
+        fn loads(o: Op) → Bool {
+            match o {
+                load(_) => true,
+                _ => false
+            }
+        }
+
+        fn divisions(o: Op) → Bool {
+            match o {
+                divide(_, _) => true,
+                _ => false
+            }
+        }
+
+        // Before and after, outside loops and inside. What a loop does once when it ends counts
+        // as inside, where the optimizer has put it there.
+        theorem sum_less: (before(work, sum_native), after(work, sum_native)) == ((1, 4), (1, 4)) { Refl() }
+
+        theorem memchr_less: (before(work, memchr_native), after(work, memchr_native)) == ((1, 5), (0, 4)) { Refl() }
+
+        theorem memcmp_less: (before(work, memcmp_native), after(work, memcmp_native)) == ((5, 5), (0, 7)) { Refl() }
+
+        theorem memcpy_less: (before(work, memcpy_native), after(work, memcpy_native)) == ((0, 4), (0, 4)) { Refl() }
+
+        theorem lower_bound_less: (before(work, lower_bound_native), after(work, lower_bound_native)) == ((0, 9), (0, 7)) { Refl() }
+
+        // `hi <= n` holds at the start of every round, so the test is gone.
+        theorem lower_bound_tests: (before(compares, lower_bound_native), after(compares, lower_bound_native)) == ((0, 3), (0, 2)) { Refl() }
+
+        theorem both_ends_tests: (before(compares, both_ends_native), after(compares, both_ends_native)) == ((0, 2), (0, 1)) { Refl() }
+
+        // Here it holds only in the first one.
+        theorem wanders_tests: (before(compares, wanders_native), after(compares, wanders_native)) == ((0, 2), (0, 2)) { Refl() }
+
+        // Nothing goes away here. It is about the time that this takes: `Refl()` has 10 million
+        // steps, and it would need 30 if each test looked at those before it.
+        theorem band_tests: (before(compares, band_native), after(compares, band_native)) == ((24, 0), (24, 0)) { Refl() }
+
+        // Three of the four zeros are overwritten before anyone reads them.
+        theorem filled_stores: (before(stores, filled_native), after(stores, filled_native)) == ((7, 0), (4, 0)) { Refl() }
+
+        // What is read before the second store is at another index.
+        theorem between_stores: (before(stores, between_native), after(stores, between_native)) == ((2, 0), (1, 0)) { Refl() }
+
+        // One in each arm.
+        theorem chosen_stores: (before(stores, chosen_native), after(stores, chosen_native)) == ((3, 0), (2, 0)) { Refl() }
+
+        // The load can be at the same index, so the first store has to stay.
+        theorem seen_stores: (before(stores, seen_native), after(stores, seen_native)) == ((2, 0), (2, 0)) { Refl() }
+
+        // Only one arm uses the word, so the other doesn't load it.
+        theorem one_load_waits: (fewest_before(loads, one_load_native), fewest_after(loads, one_load_native)) == (1, 0) { Refl() }
+
+        // The second byte is loaded if the first isn't a letter by itself.
+        theorem first_width_waits: (fewest_before(loads, first_width_native), fewest_after(loads, first_width_native)) == (2, 1) { Refl() }
+
+        // A store stands between the load and the arm, so the load stays.
+        theorem load_before_stays: (fewest_before(loads, load_before_native), fewest_after(loads, load_before_native)) == (1, 1) { Refl() }
+
+        theorem crc32_less: (before(work, crc_native), after(work, crc_native)) == ((2, 9), (1, 10)) { Refl() }
+
+        // The place of its table is computed once, and not in each round.
+        theorem crc32_finds_its_table_once: (before(tables, crc_native), after(tables, crc_native)) == ((0, 1), (1, 0)) { Refl() }
+
+        theorem sort_less: (before(work, sort_native), after(work, sort_native)) == ((0, 15), (0, 12)) { Refl() }
+
+        theorem fill_sum_less: (before(work, fill_sum_native), after(work, fill_sum_native)) == ((0, 7), (2, 5)) { Refl() }
+
+        // One more, since the step to the next `x` is now in both arms of the test. Each round does
+        // one of them, and `y * w` is computed once for each `y`.
+        theorem table_sum_less: (before(work, table_sum_native), after(work, table_sum_native)) == ((0, 8), (0, 9)) { Refl() }
+
+        // Two loops with 5 each. Before them are the test and the division, which was in each round.
+        theorem scaled_less: (before(work, scaled_native), after(work, scaled_native)) == ((0, 7), (2, 10)) { Refl() }
+
+        theorem scaled_divides_once: (before(divisions, scaled_native), after(divisions, scaled_native)) == ((0, 1), (1, 0)) { Refl() }
+
+        // No loop: 8 loads, 4 products and 3 sums.
+        theorem four_products_less: (before(work, four_products_native), after(work, four_products_native)) == ((0, 6), (15, 0)) { Refl() }
+
+        // Two loads, two bytes made wide, a shift, and three additions, one of them for `i + 1`.
+        theorem get_less: (before(work, get_native), after(work, get_native)) == ((9, 0), (8, 0)) { Refl() }
+
+        fn products(o: Op) → Bool {
+            match o {
+                arith(k, _) => match k {
+                    times => true,
+                    _ => false
+                },
+                shift(_, _) => true,
+                _ => false
+            }
+        }
+
+        // A test, a load, and three additions, one of which steps to the next row. The product
+        // is gone.
+        theorem column_sum_less: (before(work, column_sum_native), after(work, column_sum_native)) == ((0, 6), (0, 5)) { chain(Refl(), Refl()) }
+
+        theorem column_sum_steps: (before(products, column_sum_native), after(products, column_sum_native)) == ((0, 1), (0, 0)) { chain(Refl(), Refl()) }
+
+        // Both tests leave the loop directly, so neither answer is ever made into a value.
+        theorem leading_number_less: (before(work, leading_number_native), after(work, leading_number_native)) == ((0, 10), (0, 8)) { Refl() }
+
+        // The optimizer took a time that grew exponentially with tests inside each other. This one
+        // has 21 operations.
+        theorem character_width_less: (before(work, character_width_native), after(work, character_width_native)) == ((21, 0), (18, 0)) { chain(Refl(), Refl()) }
+
+        theorem swapped_less: (before(work, swapped_native), after(work, swapped_native)) == ((8, 0), (6, 0)) { Refl() }
+
+        theorem digit_less: (before(work, digit_native), after(work, digit_native)) == ((2, 0), (6, 0)) { Refl() }
+
+        theorem weekday_less: (before(work, weekday_native), after(work, weekday_native)) == ((1, 0), (8, 0)) { Refl() }
+
+        theorem thousands_less: (before(work, thousands_native), after(work, thousands_native)) == ((1, 0), (4, 0)) { Refl() }
+
+        // No division is left, and what was stored isn't loaded again.
+        theorem digit_multiplies: (before(divisions, digit_native), after(divisions, digit_native)) == ((2, 0), (0, 0)) { Refl() }
+
+        theorem weekday_multiplies: (after(divisions, weekday_native), after(divisions, thousands_native)) == ((0, 0), (0, 0)) { Refl() }
+
+        theorem swapped_loads: (before(loads, swapped_native), after(loads, swapped_native)) == ((4, 0), (2, 0)) { Refl() }
+
+        // `x & 255` is `x`, since the source proves that `x < 256`.
+        theorem low_byte_is_free: (before(work, low_byte_native), after(work, low_byte_native)) == ((3, 0), (0, 0)) { Refl() }
+
+        // The write is at a place that the source proves to be another one, so nothing is read
+        // again after it.
+        theorem kept_loads_once: (before(loads, kept_native), after(loads, kept_native)) == ((2, 0), (1, 0)) { Refl() }
+
+        // The source proves that it doesn't divide by 0. So the division is before the loop, and
+        // nothing tests for 0.
+        theorem scaled_down_divides_once: after(divisions, scaled_down_native) == (1, 0) { chain(Refl(), Refl()) }
+    }
+}

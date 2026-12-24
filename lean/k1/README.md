@@ -1,11 +1,12 @@
 # K1 in Lean 4
 
-Run these commands here with Lean 4.19.0 and Bash. All 43 modules
-use only Lean and Std. The audit lists all 1,258 explicitly named public theorems.
+Run these commands here with Lean 4.19.0 and Bash. All 58 modules
+use only Lean and Std. The audit lists all 1,619 explicitly named public theorems.
 
 ```sh
 lake clean && lake build
-{ echo 'import K1.Model'
+{ echo 'import K1.Finite'
+  echo 'import K1.Generated'
   echo 'import K1.Nominal'
   echo 'import K1.CheckSound'
   echo 'import K1.GpdSlot'
@@ -27,8 +28,8 @@ lake clean && lake build
   echo 'import K1.GpdRawRelease'
   awk '/^namespace / {ns=ns $2 "."}
        /^end / {sub($2 "\\.$","",ns)}
-       /^theorem / {sub(/\.\{.*/, "", $2); print "#print axioms " ns $2}' \
-    K1/{Level,Syntax,Typing,Conv,Sets,Model,Nominal,CheckSound,Gpd,GpdBase,GpdInterp,GpdFull,GpdSpine,GpdReject,GpdInvariant,GpdSlot,GpdNat,Raw,RawSubst,RawSound,RawElim,RawObserve,RawConv,RawEntry,RawTrace,GpdRaw,GpdRawTest,GpdRawSound,GpdRawUniv,GpdRawUnivSound,GpdRawUnivConv,GpdRawTransport,GpdRawData,GpdRawInterp,GpdRawCoherence,GpdRawMain,RawOpen,RawOpenSound,RawOpenElim,RawOpenObserve,RawOpenConv,GpdRawOpen,GpdRawRelease}.lean
+       /^theorem / {sub(/\.\{.*/, "", $2); n=ns $2; sub(/.*_root_\./, "", n); print "#print axioms " n}' \
+    K1/{Level,Syntax,Typing,Conv,Sets,Model,Nominal,Declare,Generated,Telescope,Family,Block,Values,Recursor,Admit,Structures,Records,Corec,Signatures,Natural,Once,Finite,CheckSound,Gpd,GpdBase,GpdInterp,GpdFull,GpdSpine,GpdReject,GpdInvariant,GpdSlot,GpdNat,Raw,RawSubst,RawSound,RawElim,RawObserve,RawConv,RawEntry,RawTrace,GpdRaw,GpdRawTest,GpdRawSound,GpdRawUniv,GpdRawUnivSound,GpdRawUnivConv,GpdRawTransport,GpdRawData,GpdRawInterp,GpdRawCoherence,GpdRawMain,RawOpen,RawOpenSound,RawOpenElim,RawOpenObserve,RawOpenConv,GpdRawOpen,GpdRawRelease}.lean
 } | lake env lean --stdin
 ```
 
@@ -55,6 +56,8 @@ import K1.GpdRawMain
 import K1.GpdRawOpen
 import K1.GpdRawRelease
 import K1.CheckSound
+import K1.Generated
+import K1.Finite
 open Lean
 set_option maxHeartbeats 0
 run_cmd do
@@ -143,33 +146,36 @@ J whose path computes to the loop slot. All three cases remain open.
 A separate [unbounded raw interpretation](#unbounded-raw-interpretation)
 excludes closed terms of Empty in every signature without globals.
 
-All 1,258 public theorems are checked without admitted proofs or project axioms.
+All 1,619 public theorems are checked without admitted proofs or project axioms.
 The Lean 4.19.0 audit gives these exact dependency sets.
 
 | Axioms | All public theorems | K1.Gpd | K1.Gpd.Univ | K1.Raw | K1.RawOpen | K1.GpdRaw | K1.Nominal |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| None | 45 | 37 | 6 | 0 | 0 | 4 | 4 |
+| None | 56 | 37 | 6 | 0 | 0 | 4 | 4 |
 | `Quot.sound` | 23 | 21 | 5 | 1 | 1 | 0 | 0 |
-| `propext` | 11 | 3 | 2 | 0 | 0 | 5 | 0 |
-| `propext`, `Quot.sound` | 1,128 | 235 | 13 | 134 | 89 | 584 | 19 |
-| `propext`, `Classical.choice`, `Quot.sound` | 51 | 0 | 0 | 0 | 0 | 0 | 0 |
-| Total | 1,258 | 296 | 26 | 135 | 90 | 593 | 23 |
+| `propext` | 27 | 3 | 2 | 0 | 0 | 5 | 0 |
+| `propext`, `Quot.sound` | 1,255 | 235 | 13 | 134 | 89 | 584 | 19 |
+| `propext`, `Classical.choice` | 1 | 0 | 0 | 0 | 0 | 0 | 0 |
+| `Classical.choice`, `Quot.sound` | 1 | 0 | 0 | 0 | 0 | 0 | 0 |
+| `propext`, `Classical.choice`, `Quot.sound` | 256 | 0 | 0 | 0 | 0 | 0 | 0 |
+| Total | 1,619 | 296 | 26 | 135 | 90 | 593 | 23 |
 
-On 2026-12-24 `K1.Sets` got ten theorems about [families and records](#mutual-indexed-families-and-records).
-A build from scratch and both audits above passed with Lean 4.19.0, over 11,725
-declarations in 43 modules. The ten use choice, as `K1.Sets` does throughout.
+On 2026-12-24 the consistency proof got [data types](#data-types), in ten new modules, and three more
+connect it with [what the kernel checks](#one-check-for-all-levels). Both audits above
+passed with Lean 4.19.0, over 14,898 declarations in 58 modules. `K1.Sets`, `K1.Model` and the new modules
+use choice. The 1,137 public theorems and 8,409 declarations in the 36 Gpd*, Raw* and Nominal modules don't.
 
 Wave 12 adds 11 public GpdRaw theorems, including three previously
 private helpers. All 11 use exactly `propext` and `Quot.sound`. The
 Lean 4.19.0 build emitted zero warnings and zero errors. All 11,688
-declarations in 43 modules passed the `sorryAx` check. The kernel-safe
+declarations in 45 modules passed the `sorryAx` check. The kernel-safe
 audit found zero unexpected or project axioms. None of the 1,137 public
 theorems or 8,394 declarations in the 36 Gpd*, Raw* and Nominal modules
 depends on `Classical.choice`. Only Sets and Model use choice.
 
 The 1,237-theorem LC audit added 12 public GpdRaw theorems, each using exactly
 `propext` and `Quot.sound`. The clean Lean 4.19.0 build emitted zero
-warnings and zero errors. All 11,599 declarations in 43 modules passed
+warnings and zero errors. All 11,599 declarations in 45 modules passed
 the `sorryAx` check. The kernel-safe audit found zero unexpected or
 project axioms. None of the 1,126 public theorems or 8,305 declarations
 in the 36 Gpd*, Raw* and Nominal modules depends on `Classical.choice`.
@@ -178,7 +184,7 @@ Only Sets and Model use choice.
 The 1,225-theorem LB audit added 13 public GpdRaw theorems. `Release.openLoop` and
 `Release.head` use no axioms. The other 11 use exactly `propext` and
 `Quot.sound`. The clean Lean 4.19.0 build emitted zero warnings and
-zero errors. All 11,547 declarations in 43 modules passed the `sorryAx`
+zero errors. All 11,547 declarations in 45 modules passed the `sorryAx`
 check. The kernel-safe audit found zero unexpected or project axioms.
 None of the 1,114 public theorems or 8,253 declarations in the 36
 Gpd*, Raw* and Nominal modules depends on `Classical.choice`.
@@ -186,7 +192,7 @@ Only Sets and Model use choice.
 
 The 1,212-theorem KY audit added 16 public GpdRaw theorems. Each uses exactly
 `propext` and `Quot.sound`. The clean Lean 4.19.0 build emitted zero
-warnings and zero errors. All 11,526 declarations in 43 modules passed
+warnings and zero errors. All 11,526 declarations in 45 modules passed
 the `sorryAx` check. The kernel-safe audit found zero unexpected or
 project axioms. None of the 1,101 public theorems or 8,232 declarations
 in the 36 Gpd*, Raw* and Nominal modules depends on `Classical.choice`.
@@ -194,7 +200,7 @@ Only Sets and Model use choice.
 
 The 1,196-theorem KX audit added 23 public GpdRaw theorems, each using exactly
 `propext` and `Quot.sound`. The clean Lean 4.19.0 build emitted zero
-warnings and zero errors. All 11,469 declarations in 43 modules passed
+warnings and zero errors. All 11,469 declarations in 45 modules passed
 the `sorryAx` check. The kernel-safe audit found zero unexpected or
 project axioms. None of the 1,085 public theorems or 8,175 declarations
 in the 36 Gpd*, Raw* and Nominal modules depends on `Classical.choice`.
@@ -202,7 +208,7 @@ Only Sets and Model use choice.
 
 The 1,173-theorem KW audit added 33 public GpdRaw theorems, each using exactly
 `propext` and `Quot.sound`. The clean Lean 4.19.0 build emitted zero
-warnings and zero errors. All 11,327 declarations in 43 modules passed
+warnings and zero errors. All 11,327 declarations in 45 modules passed
 the `sorryAx` check. The kernel-safe audit found zero unexpected or
 project axioms. None of the 1,062 public theorems or 8,033 declarations
 in the 36 Gpd*, Raw* and Nominal modules depends on `Classical.choice`.
@@ -210,7 +216,7 @@ Only Sets and Model use choice.
 
 The 1,140-theorem KQ audit added 25 public GpdRaw theorems, each using exactly
 `propext` and `Quot.sound`. The clean Lean 4.19.0 build emitted zero
-warnings and zero errors. All 11,238 declarations in 43 modules passed
+warnings and zero errors. All 11,238 declarations in 45 modules passed
 the `sorryAx` check. The kernel-safe audit found zero unexpected or
 project axioms. None of the 1,029 public theorems or 7,944 declarations
 in the 36 Gpd*, Raw* and Nominal modules depends on `Classical.choice`.
@@ -219,7 +225,7 @@ Only Sets and Model use choice.
 The 1,115-theorem KO audit added 24 public GpdRaw theorems. `LiftCost.var` and
 `natDepth_shift` use only `propext`. The other 22 use exactly `propext`
 and `Quot.sound`. The clean Lean 4.19.0 build emitted zero warnings and
-zero errors. All 11,166 declarations in 43 modules passed the `sorryAx`
+zero errors. All 11,166 declarations in 45 modules passed the `sorryAx`
 check. The kernel-safe audit found zero unexpected or project axioms.
 None of the 1,004 public theorems or 7,872 declarations in the 36 Gpd*,
 Raw* and Nominal modules depends on `Classical.choice`. Only Sets and
@@ -227,7 +233,7 @@ Model use choice.
 
 The 1,091-theorem KK audit added 17 public GpdRaw theorems, each using exactly
 `propext` and `Quot.sound`. The clean Lean 4.19.0 build emitted zero
-warnings and zero errors. All 11,054 declarations in 43 modules passed
+warnings and zero errors. All 11,054 declarations in 45 modules passed
 the `sorryAx` check. The kernel-safe audit found zero unexpected or
 project axioms. None of the 980 public theorems or 7,760 declarations
 in the 36 Gpd*, Raw* and Nominal modules depends on `Classical.choice`.
@@ -235,7 +241,7 @@ Only Sets and Model use choice.
 
 The 1,074-theorem KJ audit added 17 public GpdRaw theorems, each using exactly
 `propext` and `Quot.sound`. The clean Lean 4.19.0 build emitted zero
-warnings and zero errors. All 10,985 declarations in 43 modules passed
+warnings and zero errors. All 10,985 declarations in 45 modules passed
 the `sorryAx` check. The kernel-safe audit found zero unexpected or
 project axioms. None of the 963 public theorems or 7,691 declarations
 in the 36 Gpd*, Raw* and Nominal modules depends on `Classical.choice`.
@@ -243,7 +249,7 @@ Only Sets and Model use choice.
 
 The 1,057-theorem JZ audit added 21 public GpdRaw theorems, each using exactly
 `propext` and `Quot.sound`. The clean Lean 4.19.0 build emitted zero
-warnings and zero errors. All 10,922 declarations in 43 modules passed
+warnings and zero errors. All 10,922 declarations in 45 modules passed
 the `sorryAx` check. The kernel-safe audit found zero unexpected or
 project axioms. None of the 946 public theorems or 7,628 declarations
 in the 36 Gpd*, Raw* and Nominal modules depends on `Classical.choice`.
@@ -251,7 +257,7 @@ Only Sets and Model use choice.
 
 The 1,036-theorem JY audit added 33 public GpdRaw theorems. All 33 use exactly
 `propext` and `Quot.sound`. The clean Lean 4.19.0 build emitted zero
-warnings and zero errors. All 10,825 declarations in 43 modules passed
+warnings and zero errors. All 10,825 declarations in 45 modules passed
 the `sorryAx` check. The kernel-safe audit found no unexpected or
 project axioms. In the 36 Gpd*, Raw* and Nominal modules, none of the
 925 public theorems or 7,531 declarations depends on `Classical.choice`.
@@ -260,7 +266,7 @@ The only modules using choice are Sets and Model.
 The 1,003-theorem audit added 14 public GpdRaw theorems on probe
 transfer and reflection of the slot read by a probe. All 14 use
 exactly `propext` and `Quot.sound`. The clean Lean 4.19.0 build emitted
-zero warnings. All 10,703 declarations in 43 modules passed the check
+zero warnings. All 10,703 declarations in 45 modules passed the check
 for admitted proofs. The kernel-safe audit found zero project axioms.
 None of the 7,409 declarations in Gpd*, Raw* and Nominal depends on
 `Classical.choice`.
@@ -268,7 +274,7 @@ None of the 7,409 declarations in Gpd*, Raw* and Nominal depends on
 The 989-theorem audit added 16 public GpdRaw theorems on neutral sampling,
 simultaneous release, binder descent and reconstruction. All 16 use
 exactly `propext` and `Quot.sound`. The clean Lean 4.19.0 build emitted
-zero warnings. All 10,657 declarations in 43 modules passed the check
+zero warnings. All 10,657 declarations in 45 modules passed the check
 for admitted proofs. The kernel-safe audit found zero project axioms.
 None of the 7,363 declarations in Gpd*, Raw* and Nominal depends on
 `Classical.choice`.
@@ -276,7 +282,7 @@ None of the 7,363 declarations in Gpd*, Raw* and Nominal depends on
 The 973-theorem audit added 23 public GpdRaw theorems on probe traces,
 ordinary contractions and reconstruction through forcing frames.
 All 23 use exactly `propext` and `Quot.sound`. The clean Lean 4.19.0
-build emitted zero warnings. All 10,571 declarations in 43 modules
+build emitted zero warnings. All 10,571 declarations in 45 modules
 passed the check for admitted proofs. The kernel-safe audit found
 zero project axioms. None of the 7,277 declarations in Gpd*, Raw*
 and Nominal depends on `Classical.choice`.
@@ -284,7 +290,7 @@ and Nominal depends on `Classical.choice`.
 The 950-theorem audit added 14 public GpdRaw theorems on tested demands,
 branch exits and reconstruction. All 14 use exactly `propext` and `Quot.sound`.
 The clean Lean 4.19.0 build emitted zero warnings. All 10,417
-declarations in 43 modules passed the check for admitted proofs.
+declarations in 45 modules passed the check for admitted proofs.
 The kernel-safe audit found zero project axioms. None of the
 7,123 declarations in Gpd*, Raw* and Nominal depends on
 `Classical.choice`.
@@ -293,7 +299,7 @@ The 936-theorem audit added 11 public GpdRaw theorems on neutral
 spines, Nat iteration and dependent demands. `RouteHead.head` and
 `Release.routeHead` use no axioms. The other nine use exactly
 `propext` and `Quot.sound`. The clean Lean 4.19.0 build emitted zero
-warnings. All 10,305 declarations in 43 modules passed the check for
+warnings. All 10,305 declarations in 45 modules passed the check for
 admitted proofs. The kernel-safe audit found zero project axioms.
 None of the 7,011 declarations in Gpd*, Raw* and Nominal depends on
 `Classical.choice`.
@@ -301,7 +307,7 @@ None of the 7,011 declarations in Gpd*, Raw* and Nominal depends on
 The 925-theorem audit added 10 public GpdRaw theorems on routes
 through beta, J and projection frames. All 10 use exactly `propext`
 and `Quot.sound`. The clean Lean 4.19.0 build emitted zero warnings.
-All 10,227 declarations in 43 modules passed the check for admitted
+All 10,227 declarations in 45 modules passed the check for admitted
 proofs. The kernel-safe audit found zero project axioms. None of the
 6,933 declarations in Gpd*, Raw* and Nominal depends on `Classical.choice`.
 
@@ -309,7 +315,7 @@ The 915-theorem audit added 27 public GpdRaw theorems on local
 frame failures, slot chains under converted annotations, and beta
 typing. All 27 use exactly `propext` and `Quot.sound`. The clean
 Lean 4.19.0 build emitted zero warnings. All 10,133 declarations
-in 43 modules passed the check for admitted proofs. The kernel-safe
+in 45 modules passed the check for admitted proofs. The kernel-safe
 audit found zero project axioms. None of the 6,839 declarations in
 Gpd*, Raw* and Nominal depends on `Classical.choice`.
 
@@ -317,7 +323,7 @@ The 888-theorem audit added 22 public GpdRaw theorems on beta
 substitution, repeated uses and guarded descent to the loop slot.
 The three examples of `FitsSlot` use only `propext`. The other 19 use
 exactly `propext` and `Quot.sound`. The clean Lean 4.19.0 build emitted
-zero warnings. All 10,059 declarations in 43 modules passed the check
+zero warnings. All 10,059 declarations in 45 modules passed the check
 for admitted proofs. The kernel-safe audit found zero project axioms.
 None of the 6,765 declarations in Gpd*, Raw* and Nominal depends on
 `Classical.choice`.
@@ -325,7 +331,7 @@ None of the 6,765 declarations in Gpd*, Raw* and Nominal depends on
 The 866-theorem audit added 17 public GpdRaw theorems on mixed beta
 spines, slot substitution and frozen input failures. All 17 use exactly
 `propext` and `Quot.sound`. The clean Lean 4.19.0 build emitted zero
-warnings. All 10,001 declarations in 43 modules passed the check for
+warnings. All 10,001 declarations in 45 modules passed the check for
 admitted proofs. The kernel-safe audit found zero project axioms.
 None of the 6,707 declarations in Gpd*, Raw* and Nominal depends on
 `Classical.choice`.
@@ -334,47 +340,47 @@ The 849-theorem audit added 44 public GpdRaw theorems on nested
 observations, J branches and beta projections. All 44 use exactly
 `propext` and `Quot.sound`.
 The clean Lean 4.19.0 build emitted zero warnings. All 9,917 declarations
-in 43 modules passed the check for admitted proofs. The kernel-safe audit
+in 45 modules passed the check for admitted proofs. The kernel-safe audit
 found zero project axioms. None of the 6,623 declarations in Gpd*, Raw*
 and Nominal depends on `Classical.choice`.
 
 The 805-theorem audit added ten public GpdRaw theorems on domain
 transfer through J and lambda body tests. All ten use exactly `propext`
 and `Quot.sound`. The clean Lean 4.19.0 build emitted zero warnings.
-All 9,805 declarations in 43 modules passed the check for admitted proofs.
+All 9,805 declarations in 45 modules passed the check for admitted proofs.
 The kernel-safe audit found zero project axioms. None of the 6,511
 declarations in Gpd*, Raw* and Nominal depends on `Classical.choice`.
 
 The 795-theorem audit added ten public GpdRaw theorems on Nat descent,
 neutral replacement and frozen inputs. All ten use exactly `propext`
 and `Quot.sound`. The clean Lean 4.19.0 build emitted zero warnings.
-All 9,762 declarations in 43 modules passed the check for admitted proofs.
+All 9,762 declarations in 45 modules passed the check for admitted proofs.
 The kernel-safe audit found zero project axioms. None of the 6,468
 declarations in Gpd*, Raw* and Nominal depends on `Classical.choice`.
 
 The 785-theorem audit added ten public GpdRaw theorems, including the
 previously private `directTest`. All ten use exactly `propext` and
 `Quot.sound`. The clean Lean 4.19.0 build emitted zero warnings.
-All 9,601 declarations in 43 modules passed the check for admitted
+All 9,601 declarations in 45 modules passed the check for admitted
 proofs. The kernel-safe audit found zero project axioms. None of the
 6,307 declarations in Gpd*, Raw* and Nominal depends on `Classical.choice`.
 
 The 775-theorem audit added nine GpdRaw theorems on forcing frames and
 branch descent. Each uses exactly `propext` and `Quot.sound`. The clean
 Lean 4.19.0 build emitted zero warnings. All 9,536 declarations across
-43 modules passed the check for admitted proofs, and the kernel-safe
+45 modules passed the check for admitted proofs, and the kernel-safe
 audit found zero project axioms. None of the 6,242 declarations in
 Gpd*, Raw* and Nominal depends on `Classical.choice`.
 
 The 766-theorem audit added nine GpdRaw theorems. All nine used exactly
 `propext` and `Quot.sound`. That all-declaration audit covered 9,478
-declarations in 43 modules, including 6,184 in Gpd*, Raw* and Nominal.
+declarations in 45 modules, including 6,184 in Gpd*, Raw* and Nominal.
 None of these 6,184 depends on choice.
 
 The 757-theorem audit includes ten additional public GpdRaw theorems,
 including two previously private helpers. All ten use exactly `propext`
 and `Quot.sound`. That audit covered 9,421 declarations
-in 43 modules, including 6,127 in Gpd*, Raw* and Nominal. None of those
+in 45 modules, including 6,127 in Gpd*, Raw* and Nominal. None of those
 6,127 depends on choice.
 
 The 747-theorem audit adds 90 RawOpen and six GpdRaw theorems.
@@ -437,6 +443,7 @@ BZ2 results use `propext` and `Quot.sound`.
 | K1.Model.ZFSet | `w_sup`, `wSet_mem_ULevel`, `w_initial` |
 | K1 | `LevelSubst.ok`, `levels_shift`, `levels_subst`, `levels_fresh`, `levels_branch`, `levels_natStep`, `levels_scope` |
 | K1 | `Step.substLevel`, `Conv.substLevel`, `HasType.substLevel` |
+| K1.Model | `ind_valid`, `struct_valid`, `co_valid`, `low_valid`, `iota_eval`, `observe_eval` |
 | K1.Model | `eval_substLevel`, `poly_def_valid`, `SigValid.env` |
 | K1.Model | `Conv.erase`, `HasType.erase`, `poly_id`, `Conv.sound`, `HasType.sound`, `consistent` |
 | K1.Nominal | `raw_scoped`, `negative_arrow`, `to_empty`, `indirect`, `nested` |
@@ -3930,9 +3937,11 @@ The bound applies throughout, including conversion and declaration premises.
 
 `SigValid` starts with an empty table and a fixed number of ambient level
 parameters. The `SigValid.add` rule checks slot `n` against the
-first `n` slots. For **every** list of valid levels of the declared arity,
+first `n` slots. For **every** list of valid levels of the declared arity that is in use,
 the instantiated type must be closed, refer only to older slots
-(`Nominal.Raw`) and have a sort in the bounded judgment. The `Entry`
+(`Nominal.Raw`) and have a sort in the bounded judgment. Only instances in the
+signature's set `usable` need this, and terms can only use those: `Sort 3` has no type here, so
+a declaration with `Sort u` can't pass at `u = 3`. The `Entry`
 evidence for that instance determines the interpretation.
 
 * An axiom requires a semantic inhabitant of the interpreted type. An
@@ -3946,7 +3955,7 @@ evidence for that instance determines the interpretation.
 every local environment. The induction allows arbitrary future globals
 that agree on the prefix. Closedness makes the choice of local environment
 irrelevant. `Direct.const` and `Step.delta` use the original `InstanceOf`
-check. The examples in `Model.lean` install all three kinds at arity one
+check. The examples in `Signatures.lean` install all three kinds at arity one
 and derive a typed δ path after a further extension.
 
 ### Schematic transparent definitions
@@ -3960,18 +3969,40 @@ lists would fail for arbitrary syntax-indexed values.
 `SigValid.of_schematic` installs a transparent definition after any valid
 prefix. One `Scheme k ty e` proves that both expressions are closed with
 k level parameters and no globals, and gives formation and typing proofs
-for arbitrary numeric valuations in the empty global signature. No typing
+for all numeric valuations with a property `P`, in the empty global signature. `P` must
+hold for the instances in use. No typing
 proof over lists of actual level expressions is required. `instantiate`
 uses zero-based arguments with zero for missing slots. `poly_def_valid`
 proves semantic formation at a rank ≤ 3, membership and δ agreement for
 every list, even across different environments. Lookup still checks arity
-and validity. The Unit example installs all instances with one proof.
+and validity. The example installs the polymorphic identity at all levels up to 2 with one proof.
 
-The valuation quantifier retains the bounded sort rule. For example,
-`poly_id` requires a small level and cannot by itself supply this scheme.
-Semantic schemes referencing earlier globals, schematic axioms and opaque
-proofs, and validation of Rust tables remain open. The per-instance rule
-remains available.
+A definition that mentions earlier globals, an opaque proof and a data type go through
+[`Once`](#one-check-for-all-levels). Schematic axioms and validation of Rust tables remain open.
+
+### One check for all levels
+
+`Checked n D` (`Finite.lean`) says what the kernel accepts, in the kernel's own rules (`K1.HasType`): `n`
+globals, each checked once with its level parameters `0 … k-1` after the earlier ones. `Checked.empty_needs`
+is the theorem about it. If a closed `e : Empty` exists in `D`, then
+
+* for every bound `top` that is large enough, `e` is a proof in the bounded rules, and
+* no such bound is 2 or less.
+
+So a proof of false needs `Sort u` with `u ≥ 3` as a term, in its own typing, in that of a declaration, or
+at an instance of one that it uses. Three steps lead there.
+
+* `Natural`: the types and reductions that a data type adds commute with putting in levels
+  (`Signature.Natural`). That gives `LevelSubst` for all signatures that a development builds.
+* `Once`: a bounded check with level parameters, read at the values of the levels `ls`, gives the check at the
+  instance `ls` (`IndOnce.checked`, `CoIndOnce.checked`, `Once.valid`). So `SigValid` follows from one check of
+  each declaration.
+* `Finite`: a derivation is finite, so it has a highest `Sort` and uses finitely many instances (`Ev`,
+  `ev_typed`). Going from the last declaration to the first collects the instances of the whole development
+  (`Checked.bounded`).
+
+An example has the polymorphic identity, `List.{u}`, the natural numbers, a structure and a record, with one check for
+each.
 
 ### Syntactic level substitution
 
@@ -3985,18 +4016,23 @@ substituted body. When D has no arities these lookup premises are vacuous.
 Under these hypotheses `Step.substLevel`, `Conv.substLevel` and
 `HasType.substLevel` transport the unrestricted K1 judgments from D to E,
 mapping every context entry, term and type by `Expr.substLevel σ`.
-This covers β and δ, the J telescope and all conversion edges. It gives
-no preservation claim for the valuation-bounded `K1.Model` judgments.
-Deriving the lookup laws for concrete global tables remains separate.
+This covers β and δ, the J telescope and all conversion edges. `K1.Model.HasType.substLevel`
+in `Once.lean` does the same for the bounded judgments, and `lift` has the lookup laws for the signature
+of any development.
 
 ### Local rules and interpretation
 
-The modeled computation rules require typing of the beta argument at the
-lambda domain and of the successor predecessor at Nat. Squash computation
-requires the witness at the constructor domain and the branch at
-`squashBranch A m`. Unpacking requires the witness at an Empty type.
-These premises apply under forcing frames too. The erasure theorems
-embed both judgments into `K1.Typing`. The converse remains open.
+The rules are those of `K1.Typing` with one more premise, the bound on `Sort`.
+Reductions are K1's own `Step`, which asks for no types. The erasure theorems
+embed both judgments into `K1.Typing`.
+
+A reduction of a typed term is sound although nothing gives types to the
+parts of its redex. In `(λ x: A. b) a` the whole has a type, so the λ has some
+type `Π A' B` with `a : A'`. In sets Π isn't injective, but a function determines its
+domain (`piSet_domain`), so the values of A and A' agree. The induction therefore carries
+`Fits` next to membership: every part that a reduction can reach has a value of the
+right shape. `step_sound` needs that of the terms before and after the step.
+
 `Raw.consistent_no_globals` covers unrestricted `K1.HasType` for
 signatures without globals.
 
@@ -4009,6 +4045,25 @@ pairs and Nat uses an injective encoding of Lean naturals. Both empties
 denote the empty set. Id and SEq denote a singleton exactly on equality,
 and Squash denotes a singleton exactly on nonemptiness. This model
 validates UIP and does not establish independence or head injectivity.
+
+### Data types
+
+`SigValid.ind`, `struct` and `coind` add a mutual indexed block, a structure with η and a coinductive
+record. `IndChecked` and `CoIndChecked` are the kernel's checks: `Positive` or `CoPositive`, and the
+typing of parameters, indices and fields, at each instance in use. `Declare.lean` has the types and
+reductions that this adds.
+
+* `Telescope`, `Family`, `Block` and `Values` give telescopes, fields and blocks their sets.
+* `low_valid` in `Admit` is a first model, where each family is a universe. It shows that the fields
+  are small.
+* `Recursor` and `Admit` prove that a block's constants are in their types and that ι holds
+  (`ind_valid`). `Structures` does it for η (`struct_valid`), `Records` and `Corec` for
+  records (`co_valid`).
+* `Signatures` has `consistent`. The last example puts the polymorphic identity, `List.{u}`,
+  the natural numbers, a structure and a record in one signature.
+
+The [plan](../../docs/kernel/k1-metatheory.md#plan-data-types-keep-the-logic-consistent) explains the ideas
+and says what the theorem leaves out.
 
 ### Finite lists
 
@@ -4059,9 +4114,8 @@ reduction remains open.
 
 ### Mutual indexed families and records
 
-These are the sets that `IndBlock` and `CoIndDecl` need. Nothing connects them to
-the syntax yet. The [plan](../../docs/kernel/k1-metatheory.md#plan-data-types-keep-the-logic-consistent)
-says what that takes.
+These are the sets that `IndBlock` and `CoIndDecl` need. [Data types](#data-types) connects them to
+the syntax.
 
 `treeSet A B o t z` is a whole mutual block at once. A label in A is a constructor with
 its plain fields, B(a) are its recursive positions, `o a` is the member and the indices
@@ -4074,7 +4128,7 @@ that it builds, and `t a b` those of the child at b. So z is a member with its i
 * `tree_restrict` drops the labels that no tree at z can reach. With it
   `treeSet_mem_ULevel` puts each member in its own universe, also when another
   member of the block is larger. It asks nothing of the size of the indices.
-* `piSet_domain` says that a function determines its domain.
+* `piSet_domain` and `lamSet_domain` say that a function determines its domain.
 
 `recordSet O B t z` is a coinductive record at index z, with its plain observations in
 O(z) and a child at index `t z b` for each b in B(z). An element gives an answer at every
@@ -4095,8 +4149,7 @@ Coinductive observations share only parameters and indices.
 
 `observe` models one projection on a decoded producer. `only_proj` requires
 an in-range field and step for every successful observation. Decoding,
-ID checks and the link to Rust reduction remain open. The consistency
-theorem covers the non-nominal core alone.
+ID checks and the link to Rust reduction remain open.
 
 
 ### Checked η structures

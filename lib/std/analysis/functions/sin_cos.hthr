@@ -1,0 +1,124 @@
+// Sine and cosine: `sin(x)` is `x - x^3/3! + x^5/5! - …`, and `cos` is its derivative.
+export import std::analysis::functions::derivative;
+import std::analysis::functions::series;
+
+// `0, 1, 0, -1`, and again from the start.
+fn sin_coef<K: OrderedField>(n: ℕ) → K {
+    match n {
+        0 => 0,
+        1 => 1,
+        m + 2 => -sin_coef(m),
+    }
+}
+
+theorem sin_coef::small<K: OrderedField>(n: ℕ): |sin_coef<K>(n)| <= 1 {
+    match n {
+        0 => by linarith(K.zero_lt_one),
+        1 => by linarith(K.zero_lt_one),
+        m + 2 => small(m).neg,
+    }
+}
+
+fn sin<K: OrderedField + Archimedean + CauchyComplete>(x: K) → K { exp_sum(sin_coef, sin_coef::small, x) }
+
+fn cos<K: OrderedField + Archimedean + CauchyComplete>(x: K) → K { exp_sum(λ n => sin_coef(Succ(n)), λ n => sin_coef::small(Succ(n)), x) }
+
+namespace sin<K: OrderedField + Archimedean + CauchyComplete> {
+    theorem deriv: HasDeriv<K>(sin, cos) { exp_sum::has_deriv(sin_coef::small) }
+
+    theorem congr({ x, y: K }, h: x ≈ y): sin(x) ≈ sin(y) { deriv.respects(h) }
+
+    theorem zero: sin<K>(0) ≈ 0 { exp_sum::at_zero(sin_coef::small) }
+}
+
+namespace cos<K: OrderedField + Archimedean + CauchyComplete> {
+    theorem deriv: HasDeriv<K>(cos, λ x => -sin(x)) {
+        exp_sum::has_deriv(_).congr(λ x => K.refl(_), λ x => exp_sum::neg(_, sin_coef::small, λ n => K.refl(_), x))
+    }
+
+    theorem congr({ x, y: K }, h: x ≈ y): cos(x) ≈ cos(y) { deriv.respects(h) }
+
+    theorem zero: cos<K>(0) ≈ 1 { exp_sum::at_zero(λ n => sin_coef::small(Succ(n))) }
+}
+
+// The curve `(cos(t), sin(t))` stays on the circle and has speed one. The sum formulas:
+// turn by `t` and then by `x + y - t`, and the result doesn't depend on `t`.
+namespace sin<K: OrderedField + Archimedean + CauchyComplete> {
+    theorem rest(c: K): HasDeriv(λ t => sin(c - t), λ t => cos(c - t) * (0 - 1)) ∧ HasDeriv(λ t => cos(c - t), λ t => -sin(c - t) * (0 - 1)) {
+        let back: HasDeriv(λ t => c - t, λ _ => 0 - 1) := HasDeriv::constant(c).sub(HasDeriv::id);
+        ⟨back.chain(deriv), back.chain(cos::deriv)⟩
+    }
+
+    theorem add(x, y: K): sin(x + y) ≈ sin(x) * cos(y) + cos(x) * sin(y) {
+        let c := x + y;
+        let ⟨s, k⟩ := rest(c);
+        have same: sin<K>(0) * cos(c - 0) + cos<K>(0) * sin(c - 0) ≈ sin(x) * cos(c - x) + cos(x) * sin(c - x) :=
+            deriv.mul(k).add(cos::deriv.mul(s)).constant_of_zero(λ t => by ring, 0, x);
+        by ring(same, zero<K>, cos::zero<K>, congr((by ring: c - 0 ≈ c)), congr((by ring: c - x ≈ y)), cos::congr((by ring: c - x ≈ y)))
+    }
+}
+
+namespace cos<K: OrderedField + Archimedean + CauchyComplete> {
+    theorem add(x, y: K): cos(x + y) ≈ cos(x) * cos(y) - sin(x) * sin(y) {
+        let c := x + y;
+        let ⟨s, k⟩ := sin::rest(c);
+        have same: cos<K>(0) * cos(c - 0) - sin<K>(0) * sin(c - 0) ≈ cos(x) * cos(c - x) - sin(x) * sin(c - x) :=
+            deriv.mul(k).sub(sin::deriv.mul(s)).constant_of_zero(λ t => by ring, 0, x);
+        by ring(same, sin::zero<K>, zero<K>, congr((by ring: c - 0 ≈ c)), congr((by ring: c - x ≈ y)), sin::congr((by ring: c - x ≈ y)))
+    }
+}
+
+theorem sin_sq_add_cos_sq<K: OrderedField + Archimedean + CauchyComplete>(x: K): sin(x) ^ 2 + cos(x) ^ 2 ≈ 1 {
+    have same: sin<K>(0) * sin<K>(0) + cos<K>(0) * cos<K>(0) ≈ sin(x) * sin(x) + cos(x) * cos(x) :=
+        sin::deriv.mul(sin::deriv).add(cos::deriv.mul(cos::deriv)).constant_of_zero(λ t => by ring, 0, x);
+    by ring(same, sin::zero<K>, cos::zero<K>)
+}
+
+// `x` and `-x` add up to `0`, and the circle equation takes the two sums apart.
+theorem opposite_point<K: OrderedField>({ s, c, a, b: K }, circle: s ^ 2 + c ^ 2 ≈ 1, hs: s * b + c * a ≈ 0, hc: c * b - s * a ≈ 1): a ≈ -s ∧ b ≈ c {
+    have sine: a * (s ^ 2 + c ^ 2) ≈ c * (s * b + c * a) - s * (c * b - s * a) := by ring;
+    have cosine: b * (s ^ 2 + c ^ 2) ≈ s * (s * b + c * a) + c * (c * b - s * a) := by ring;
+    ⟨by ring(sine, circle, hs, hc), by ring(cosine, circle, hs, hc)⟩
+}
+
+namespace sin<K: OrderedField + Archimedean + CauchyComplete> {
+    theorem opposite(x: K): sin(-x) ≈ -sin(x) ∧ cos(-x) ≈ cos(x) {
+        have none: x + -x ≈ 0 := by ring;
+        opposite_point(
+            sin_sq_add_cos_sq(x),
+            by linarith(add(x, -x), congr(none), zero<K>),
+            by linarith(cos::add(x, -x), cos::congr(none), cos::zero<K>),
+        )
+    }
+
+    theorem neg(x: K): sin(-x) ≈ -sin(x) { opposite(x).left }
+
+    theorem sub(x, y: K): sin(x - y) ≈ sin(x) * cos(y) - cos(x) * sin(y) { by ring(add(x, -y), neg(y), opposite(y).right) }
+
+    theorem double(x: K): sin(2 * x) ≈ 2 * (sin(x) * cos(x)) { by linarith(add(x, x), congr((by ring: x + x ≈ 2 * x))) }
+
+    theorem bound(x: K): |sin(x)| <= 1 { Bound::of_square(K.le_of_lt(K.zero_lt_one), by linarith(sin_sq_add_cos_sq(x), K.square_nonneg(cos(x)))) }
+}
+
+namespace cos<K: OrderedField + Archimedean + CauchyComplete> {
+    theorem neg(x: K): cos(-x) ≈ cos(x) { sin::opposite(x).right }
+
+    theorem sub(x, y: K): cos(x - y) ≈ cos(x) * cos(y) + sin(x) * sin(y) { by ring(add(x, -y), neg(y), sin::neg(y)) }
+
+    theorem double(x: K): cos(2 * x) ≈ 1 - 2 * sin(x) ^ 2 { by linarith(add(x, x), congr((by ring: x + x ≈ 2 * x)), sin_sq_add_cos_sq(x)) }
+
+    theorem bound(x: K): |cos(x)| <= 1 { Bound::of_square(K.le_of_lt(K.zero_lt_one), by linarith(sin_sq_add_cos_sq(x), K.square_nonneg(sin(x)))) }
+}
+
+namespace sin<K: OrderedField + Archimedean + CauchyComplete>({ x, y, e: K }) {
+    // Sine and cosine change at most as fast as their argument.
+    theorem steady(h: |x - y| <= e): |sin(x) - sin(y)| <= e {
+        by linarith(deriv.steady(a = x - e, b = x + e, K.le_of_lt(K.zero_lt_one), λ t _ => cos::bound(t), by linarith, by linarith, h))
+    }
+}
+
+namespace cos<K: OrderedField + Archimedean + CauchyComplete>({ x, y, e: K }) {
+    theorem steady(h: |x - y| <= e): |cos(x) - cos(y)| <= e {
+        by linarith(deriv.steady(a = x - e, b = x + e, K.le_of_lt(K.zero_lt_one), λ t _ => sin::bound(t).neg, by linarith, by linarith, h))
+    }
+}

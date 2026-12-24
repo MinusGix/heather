@@ -1,0 +1,38 @@
+import std::word;
+import std::data::list::buffer;
+import native::native::{ Native };
+import native::read;
+import native::forms;
+import native::machine::parts;
+import native::optimize::program;
+import native::optimize::standard;
+import native::optimize::missing;
+import self::loops;
+
+// What the compiler says about facts that it doesn't have. `heather build --missing-facts`
+// prints these lines.
+
+fn low_byte(x, y: u64) → u64 { (x + y) & 255 }
+
+fn low_byte_native → Native(low_byte) { by read }
+
+// With small words, that is their sum.
+fn small_low_byte(x, y: u64) → u64 {
+    if x < 100 {
+        if y < 100 { (x + y) & 255 } else { 0 }
+    } else { 0 }
+}
+
+fn small_low_byte_native → Native(small_low_byte) { by read }
+
+namespace Native {
+    namespace Examples {
+        theorem low_byte_missing: Optimize::Missing::lines(usual_rules, [b"x", b"y"], part(low_byte_native)) = [b"`(x + y) & 255` is `x + y` by the rule `Native::Optimize::Standard::and_low`, if this is known: `(x + y) <= 255`"] { Refl() }
+
+        theorem small_low_byte_missing: Optimize::Missing::lines(usual_rules, [b"x", b"y"], part(small_low_byte_native)) = [] { Refl() }
+
+        theorem scaled_missing: Optimize::Missing::lines(usual_rules, [b"xs", b"n", b"a", b"b"], part(scaled_native)) = [] { chain(Refl(), Refl()) }
+
+        theorem scaled_hashes_missing: Optimize::Missing::lines(usual_rules, [b"xs", b"n", b"a", b"b"], part(scaled_hashes_native)) = [b"`a / b` is computed in every round, and could be before the loop, if this is known: `b != 0`"] { chain(Refl(), Refl()) }
+    }
+}

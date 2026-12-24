@@ -43,12 +43,11 @@ inductive FieldDecl where
 
 /-- Instantiate the family only in the final codomain. All parameters
 are synthesized in declaration order, never supplied by the field. -/
-def fieldTy (p : Prefix) (params n : Nat) : FieldDecl → Expr
+def fieldTy (base : Nat) (ls : List Level) (params n : Nat) : FieldDecl → Expr
   | .Plain t => t
   | .Rec j ts is =>
-    let head := Expr.Const (p.base + j) ((List.range p.levels).map Level.param)
     let args := (List.range params).map fun i => Expr.Var (n + ts.length - 1 - i)
-    ts.foldr Expr.Pi ((args ++ is).foldl Expr.App head)
+    ts.foldr Expr.Pi (apps (.Const (base + j) ls) (args ++ is))
 
 -- Sorts annotate the results of Rust's sort calls, including on fieldTy.
 abbrev Domain := Expr × Level

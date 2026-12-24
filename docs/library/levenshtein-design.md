@@ -4,6 +4,11 @@ This tracks what was awkward to write, what other programs could reuse and
 what the compiler could do for us. Check off an item when its example uses
 the result. Link the proof, test or issue that settled it.
 
+> **2026-12-24, on K1.** The files under `examples/owned-native` that this page links are only in the tag `legacy-final-2026-12`. The library has
+> [edit_distance.hthr](../../lib/std/text/edit_distance.hthr) (the least number of edits, for lists of anything that can be compared, symmetric, with the triangle inequality) and
+> [edit_row.hthr](../../lib/std/text/edit_row.hthr) (one row, proved). So "Split the specification", the symmetry under "Make the fast path easy to call safely" and
+> "Prove the row implementation" below are done. Myers' method is still to be rewritten.
+
 ## What works today
 
 - [x] [Wagner–Fischer](../../examples/owned-native/levenshtein_spec.hthr)

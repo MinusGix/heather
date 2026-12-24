@@ -1,0 +1,242 @@
+// From the graph back to code. A value is written out where it is first needed, in the
+// cheapest way that is known there. What is never needed is never written.
+//
+// Each step takes what comes after it as a function, since only that knows which code
+// follows.
+import std::core;
+import std::core::loop;
+import std::num::nat;
+import native::table;
+import native::value;
+import native::scope;
+import native::op;
+import native::code;
+import self::same;
+import self::pieces;
+import self::graph;
+import self::write;
+import self::find;
+import self::join;
+import self::matching;
+import self::ask;
+import self::grow;
+
+namespace Native {
+    namespace Optimize {
+        // ## Writing a value out
+        namespace Graph {
+            fn held_at(p: Property, m: Nat, c: Class(p)) → Class(p) { c with { held = Some(m), cost = 0 } }
+
+            // Class `n` is now at place `m`.
+            fn hold(p: Property, G: Graph(p), n, m: Nat) → Graph(p) { edit(p, G, n, held_at(p, m)) }
+
+            // A constant is written out again at each use, right before it, where it can become
+            // a part of the instruction.
+            fn hold_result(p: Property, G: Graph(p), o: Op, n, m: Nat) → Graph(p) { one_of(is_constant(o), G, hold(p, G, n, m)) }
+
+            fn constant_first(p: Property, G: Graph(p), ns: List<Nat>) → Bool {
+                match ns {
+                    Nil => false,
+                    Cons(n, _) => constant_class(p, Table::get(G.classes, root(p, G, n)))
+                }
+            }
+
+            // Of two arguments in any order, a constant comes last.
+            fn in_best_order(p: Property, G: Graph(p), f: Node) → Node { Node::mk(f.op, one_of(commutes(f.op), one_of(constant_first(p, G, f.args), turned(f.args), f.args), f.args)) }
+        }
+
+        // The code that follows, once the scope and the graph are known.
+        fn Next(p: Property, os: Ways(), R: Sort) → Sort { (ts: Scope()) → Graph(p) → R → Code(os, ts) }
+
+        // How a class becomes a place.
+        fn Finder(p: Property, os: Ways()) → Sort { (ts: Scope()) → Graph(p) → Nat → Next(p, os, Nat) → Code(os, ts) }
+
+        fn find_each(p: Property, os: Ways(), f: Finder(p, os), ns: List<Nat>) → (ts: Scope()) → Graph(p) → Next(p, os, List<Nat>) → Code(os, ts) {
+            match ns {
+                Nil => |ts, G, then| then(ts, G, Nil),
+                Cons(n, _) with (ih) => |ts, G, then| f(ts, G, n, |ts, G, m| ih(ts, G, |ts, G, ms| then(ts, G, Cons(m, ms))))
+            }
+        }
+
+        // Writes the operation `c`, which computes class `n`.
+        fn write_out(p: Property, os: Ways(), f: Finder(p, os), ts: Scope(), G: Graph(p), n: Nat, c: Node, then: Next(p, os, Nat)) → Code(os, ts) { find_each(p, os, f, c.args)(ts, G, |ts, G, ms| set_at(os, ts, c.op, ms, then(Table::push(ts, gives(c.op)), Graph::hold_result(p, G, c.op, n, ts.size), ts.size))) }
+
+        fn from_first(p: Property, os: Ways(), f: Finder(p, os), ts: Scope(), G: Graph(p), n: Nat, c: Option<Class(p)>, then: Next(p, os, Nat)) → Code(os, ts) {
+            match c {
+                None => endless(os, ts),
+                Some(c) => match c.held {
+                    Some(m) => then(ts, G, m),
+                    None => match c.first {
+                        None => endless(os, ts),
+                        Some(f1) => write_out(p, os, f, ts, G, n, f1, then)
+                    }
+                }
+            }
+        }
+
+        // Class `n` below `bound`, as it was computed at first. This is always there. It is for
+        // when a class has no cheap way, or a chain of cheap ways is very long.
+        fn need_first(p: Property, os: Ways(), bound: Nat) → Finder(p, os) {
+            match bound {
+                Zero => |ts, _, _, _| endless(os, ts),
+                Succ(_) with (less) => |ts, G, n, then| from_first(p, os, less, ts, G, n, Table::get(G.classes, n), then)
+            }
+        }
+
+        fn from_cheap(p: Property, os: Ways(), f: Finder(p, os), ts: Scope(), G: Graph(p), n: Nat, c: Option<Class(p)>, then: Next(p, os, Nat)) → Code(os, ts) {
+            match c {
+                None => endless(os, ts),
+                Some(c) => match c.held {
+                    Some(m) => then(ts, G, m),
+                    None => match c.cheap {
+                        None => need_first(p, os, G.classes.size)(ts, G, n, then),
+                        Some(f1) => write_out(p, os, f, ts, G, n, Graph::in_best_order(p, G, f1), then)
+                    }
+                }
+            }
+        }
+
+        // The cheapest way, at most this many operations deep.
+        fn need_cheap(p: Property, os: Ways(), depth: Nat) → Finder(p, os) {
+            match depth {
+                Zero => |ts, G, n, then| need_first(p, os, G.classes.size)(ts, G, n, then),
+                Succ(_) with (less) => |ts, G, n, then| from_cheap(p, os, less, ts, G, Graph::root(p, G, n), Table::get(G.classes, Graph::root(p, G, n)), then)
+            }
+        }
+
+        // Each way costs more than its arguments do, so a chain of them ends by itself.
+        fn deep_enough → Nat { 1000000 }
+
+        // Class `n` is needed: go on with its place, after writing out what it takes.
+        fn need(p: Property, os: Ways()) → Finder(p, os) { need_cheap(p, os, deep_enough()) }
+
+        fn need_all(p: Property, os: Ways(), ns: List<Nat>) → (ts: Scope()) → Graph(p) → Next(p, os, List<Nat>) → Code(os, ts) { find_each(p, os, need(p, os), ns) }
+
+        // Whatever comes next ends well, if the graph is still true there and it is given
+        // something that `Is` accepts.
+        fn NextEnds(p: Property, D: Does(), os: Ways(), g, vals: Table<Value>, Q: Left(os) → Sort, R: Sort, Is: Table<Value> → R → Sort, then: Next(p, os, R)) → Sort { (ts: Scope()) → (e: Env(ts)) → (G: Graph(p)) → (r: R) → Grows(vals, e.vals) → Holds(p, g, e.vals, G) → Is(e.vals, r) → Ends(D, os, ts, then(ts, G, r))(e, Q) }
+
+        // It finds the classes that `Low` allows.
+        fn Finds(p: Property, D: Does(), os: Ways(), g: Table<Value>, Q: Left(os) → Sort, Low: Nat → Sort, f: Finder(p, os)) → Sort { (ts: Scope()) → (e: Env(ts)) → (G: Graph(p)) → (n: Nat) → (w: Value) → (then: Next(p, os, Nat)) → Low(n) → Holds(p, g, e.vals, G) → Table::get(g, n) == Some(w) → NextEnds(p, D, os, g, e.vals, Q, Nat, |vals, m| Table::get(vals, m) == Some(w), then) → Ends(D, os, ts, f(ts, G, n, then))(e, Q) }
+
+        theorem find_each_ends(p: Property, D: Does(), os: Ways(), g: Table<Value>, Q: Left(os) → Sort, Low: Nat → Sort, f: Finder(p, os), finds: Finds(p, D, os, g, Q, Low, f), us: List<Ty>): (ns: List<Nat>) → (v: Vals(us)) → AllOf(Low, ns) → HeldAll(g, us)(ns, v) → (ts: Scope()) → (e: Env(ts)) → (G: Graph(p)) → (then: Next(p, os, List<Nat>)) → Holds(p, g, e.vals, G) → NextEnds(p, D, os, g, e.vals, Q, List<Nat>, |vals, ms| HeldAll(vals, us)(ms, v), then) → Ends(D, os, ts, find_each(p, os, f, ns)(ts, G, then))(e, Q) {
+            match us {
+                Nil => |ns, v| match ns {
+                    Nil => |_, _, ts, e, G, then, h, k| k(ts, e, G, Nil, grows_self(e.vals), h, ()),
+                    Cons(_, _) => |_, a| false_elim(a)
+                },
+                Cons(u, us) with (ih) => |ns, v| match ns {
+                    Nil => |_, a| false_elim(a),
+                    Cons(n, ns) => |low, a, ts, e, G, then, h, k| finds(ts, e, G, n, _, _, low.fst, h, a.fst, |ts2, e2, G2, m, more, h2, x| ih(ns, v.snd, low.snd, a.snd, ts2, e2, G2, _, h2, |ts3, e3, G3, ms, more3, h3, y| k(ts3, e3, G3, Cons(m, ms), grows_after(e.vals, e2.vals, e3.vals, more, more3), h3, (more3(m, _, x), y))))
+                }
+            }
+        }
+
+        theorem in_best_order_is(p: Property, g: Table<Value>, G: Graph(p), f: Node, w: Value, i: NodeIs(g, f, w)): NodeIs(g, Graph::in_best_order(p, G, f), w) { one_of_true(|ns: List<Nat>| NodeIs(g, Node::mk(f.op, ns), w), commutes(f.op), _, f.args, |q| one_of_is(|ns: List<Nat>| NodeIs(g, Node::mk(f.op, ns), w), _, turned(f.args), f.args, node_turned(g, f.op, f.args, w)(q, i), i), i) }
+
+        theorem hold_holds(p: Property, g, vals: Table<Value>, G: Graph(p), h: Holds(p, g, vals, G), n, m: Nat, w: Value, x: Table::get(g, n) == Some(w), y: Table::get(vals, m) == Some(w)): Holds(p, g, vals, Graph::hold(p, G, n, m)) { edit_holds(p, g, vals, G, h, n, Graph::held_at(p, m), |c, i| ClassIs::mk(i.v, i.here, i.known, i.forms, i.cheap, i.head, chain(y, chain(flip(x), i.here)), ready_held(g, n, c.first, c.held, m, _, i.ready))) }
+
+        theorem write_out_ends(p: Property, D: Does(), os: Ways(), g: Table<Value>, Q: Left(os) → Sort, Low: Nat → Sort, f: Finder(p, os), finds: Finds(p, D, os, g, Q, Low, f), ts: Scope(), e: Env(ts), G: Graph(p), h: Holds(p, g, e.vals, G), n: Nat, w: Value, x: Table::get(g, n) == Some(w), c: Node, low: AllOf(Low, c.args), i: NodeIs(g, c, w), then: Next(p, os, Nat), k: NextEnds(p, D, os, g, e.vals, Q, Nat, |vals, m| Table::get(vals, m) == Some(w), then)): Ends(D, os, ts, write_out(p, os, f, ts, G, n, c, then))(e, Q) {
+            find_each_ends(p, D, os, g, Q, Low, f, finds, takes(c.op))(_, i.vs, low, i.args, ts, e, G, _, h, |ts2, e2, G2, ms, more, h2, a| {
+                let new = push(e2, compute(c.op)(i.vs));
+                let here: Table::get(new.vals, ts2.size) == Some(w) = chain(get_pushed(e2, compute(c.op)(i.vs)), mapped(Some::<Value>, flip(i.is)));
+                let grown = grows_with(e2, gives(c.op), compute(c.op)(i.vs));
+                let later = holds_later(p, g, e2.vals, new.vals, grown, G2, h2);
+                set_ends(D, os, ts2, c.op, ms, _, e2, Q, i.vs, a, i.fine, k(_, new, _, ts2.size, grows_after(e.vals, e2.vals, new.vals, more, grown), one_of_is(Holds(p, g, new.vals), is_constant(c.op), G2, _, later, hold_holds(p, g, new.vals, G2, later, n, ts2.size, w, x, here)), here))
+            })
+        }
+
+        // The graph has every class of which it is said that it has a value.
+        theorem class_there(p: Property, g, vals: Table<Value>, G: Graph(p), h: Holds(p, g, vals, G), n: Nat, w: Value, x: Table::get(g, n) == Some(w)): Has(Table::get(G.classes, n)) { Table::get_has(G.classes, n, carry(|m: Nat| n < m, _, _, flip(h.size), Table::get_below(g, n, w, x))) }
+
+        theorem need_first_finds(p: Property, D: Does(), os: Ways(), g: Table<Value>, Q: Left(os) → Sort, bound: Nat): Finds(p, D, os, g, Q, |n| n < bound, need_first(p, os, bound)) {
+            match bound {
+                Zero => |_, _, _, n, _, _, low, _, _, _| false_elim(below_zero(n, low)),
+                Succ(b) with (ih) => |ts, e, G, n, w, then, low, h, x, k| {
+                    let go: (c: Option<Class(p)>) → Has(c) → Table::get(G.classes, n) == c → Ends(D, os, ts, from_first(p, os, need_first(p, os, b), ts, G, n, c, then))(e, Q) = |c| match c {
+                        None => |i| false_elim(i),
+                        Some(c) => |_, q| {
+                            let i = h.each(n, c, q);
+                            let same_: Value::mk(c.ty, i.v) == w = Option::some_inj(_, _, chain(flip(i.here), x));
+                            let on: (m: Option<Nat>) → At(e.vals, m, w) → Ready(g, n, c.first, m, w) → Ends(D, os, ts, match m {
+                                Some(m) => then(ts, G, m),
+                                None => match c.first {
+                                    None => endless(os, ts),
+                                    Some(f) => write_out(p, os, need_first(p, os, b), ts, G, n, f, then)
+                                }
+                            })(e, Q) = |m| match m {
+                                Some(m) => |z, _| k(ts, e, G, m, grows_self(e.vals), h, z),
+                                None => |_| {
+                                    let last: (f: Option<Node>) → Ready(g, n, f, None, w) → Ends(D, os, ts, match f {
+                                        None => endless(os, ts),
+                                        Some(f) => write_out(p, os, need_first(p, os, b), ts, G, n, f, then)
+                                    })(e, Q) = |f| match f {
+                                        None => |a| false_elim(a),
+                                        Some(f) => |a| write_out_ends(p, D, os, g, Q, |n| n < b, need_first(p, os, b), ih, ts, e, G, h, n, w, x, f, all_of_map(|m: Nat| m < n, |m: Nat| m < b, |m, r| less_still(m, n, b, r, low), f.args)(a.args), a.is, then, k)
+                                    };
+                                    last(c.first)
+                                }
+                            };
+                            on(c.held, carry(At(e.vals, c.held), _, w, same_, i.held), carry(Ready(g, n, c.first, c.held), _, w, same_, i.ready))
+                        }
+                    };
+                    go(_, class_there(p, g, e.vals, G, h, n, w, x), Refl())
+                }
+            }
+        }
+
+        // Any class.
+        fn Any(_: Nat) → Sort { Unit }
+
+        theorem any_of(ns: List<Nat>): AllOf(Any, ns) {
+            match ns {
+                Nil => (),
+                Cons(_, _) with (ih) => ((), ih)
+            }
+        }
+
+        theorem need_any(p: Property, D: Does(), os: Ways(), g: Table<Value>, Q: Left(os) → Sort): Finds(p, D, os, g, Q, Any, |ts, G, n, then| need_first(p, os, G.classes.size)(ts, G, n, then)) { |ts, e, G, n, w, then, _, h, x, k| need_first_finds(p, D, os, g, Q, G.classes.size)(ts, e, G, n, w, then, carry(|m: Nat| n < m, _, _, flip(h.size), Table::get_below(g, n, w, x)), h, x, k) }
+
+        theorem need_cheap_finds(p: Property, D: Does(), os: Ways(), g: Table<Value>, Q: Left(os) → Sort, depth: Nat): Finds(p, D, os, g, Q, Any, need_cheap(p, os, depth)) {
+            match depth {
+                Zero => need_any(p, D, os, g, Q),
+                Succ(d) with (ih) => |ts, e, G, n, w, then, _, h, x, k| {
+                    let r = Graph::root(p, G, n);
+                    let y = root_is(p, g, e.vals, G, h, n, w, x);
+                    let go: (c: Option<Class(p)>) → Has(c) → Table::get(G.classes, r) == c → Ends(D, os, ts, from_cheap(p, os, need_cheap(p, os, d), ts, G, r, c, then))(e, Q) = |c| match c {
+                        None => |i| false_elim(i),
+                        Some(c) => |_, q| {
+                            let i = h.each(r, c, q);
+                            let same_: Value::mk(c.ty, i.v) == w = Option::some_inj(_, _, chain(flip(i.here), y));
+                            let on: (m: Option<Nat>) → At(e.vals, m, w) → Ends(D, os, ts, match m {
+                                Some(m) => then(ts, G, m),
+                                None => match c.cheap {
+                                    None => need_first(p, os, G.classes.size)(ts, G, r, then),
+                                    Some(f) => write_out(p, os, need_cheap(p, os, d), ts, G, r, Graph::in_best_order(p, G, f), then)
+                                }
+                            })(e, Q) = |m| match m {
+                                Some(m) => |z| k(ts, e, G, m, grows_self(e.vals), h, z),
+                                None => |_| {
+                                    let last: (f: Option<Node>) → MaybeIs(g, f, w) → Ends(D, os, ts, match f {
+                                        None => need_first(p, os, G.classes.size)(ts, G, r, then),
+                                        Some(f) => write_out(p, os, need_cheap(p, os, d), ts, G, r, Graph::in_best_order(p, G, f), then)
+                                    })(e, Q) = |f| match f {
+                                        None => |_| need_any(p, D, os, g, Q)(ts, e, G, r, w, then, (), h, y, k),
+                                        Some(f) => |a| write_out_ends(p, D, os, g, Q, Any, need_cheap(p, os, d), ih, ts, e, G, h, r, w, y, _, any_of(_), in_best_order_is(p, g, G, f, w, a), then, k)
+                                    };
+                                    last(c.cheap, carry(MaybeIs(g, c.cheap), _, w, same_, i.cheap))
+                                }
+                            };
+                            on(c.held, carry(At(e.vals, c.held), _, w, same_, i.held))
+                        }
+                    };
+                    go(_, class_there(p, g, e.vals, G, h, r, w, y), Refl())
+                }
+            }
+        }
+
+        theorem need_finds(p: Property, D: Does(), os: Ways(), g: Table<Value>, Q: Left(os) → Sort): Finds(p, D, os, g, Q, Any, need(p, os)) { need_cheap_finds(p, D, os, g, Q, deep_enough()) }
+
+        theorem need_all_ends(p: Property, D: Does(), os: Ways(), g: Table<Value>, Q: Left(os) → Sort, us: List<Ty>, ns: List<Nat>, v: Vals(us), a: HeldAll(g, us)(ns, v), ts: Scope(), e: Env(ts), G: Graph(p), then: Next(p, os, List<Nat>), h: Holds(p, g, e.vals, G), k: NextEnds(p, D, os, g, e.vals, Q, List<Nat>, |vals, ms| HeldAll(vals, us)(ms, v), then)): Ends(D, os, ts, need_all(p, os, ns)(ts, G, then))(e, Q) { find_each_ends(p, D, os, g, Q, Any, need(p, os), need_finds(p, D, os, g, Q), us)(ns, v, any_of(ns), a, ts, e, G, then, h, k) }
+    }
+}

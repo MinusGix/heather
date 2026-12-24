@@ -124,6 +124,90 @@ impl Elab<'_, '_> {
         Ok((self.a.put(App(x, v))?, self.a.sub(found, v)?))
     }
 
+    /// `let (a, b) := v; …` in a proof, where `a` is the first part of `v` and
+    /// `b` the second. A match would forget that. It still is one if the pair is
+    /// from a theorem, as nothing more is known about that, and for other types.
+    pub(super) fn named_parts(&mut self, (x, ty): (E, E), arm: &s::Arm, goal: Option<E>, d: usize) -> Result<Option<(E, E)>> {
+        let (x, ty) = (self.a.zonk(x)?, self.a.zonk(ty)?);
+        if let Global(id, _) = self.a.head_of(x) && self.module.built_by(id).is_none() && self.proves(id) { return Ok(None) }
+        let mut parts = vec![];
+        if !self.parts_of(arm.pat, (x, ty), &mut parts, d)? { return Ok(None) }
+        let start = self.lets.len();
+        // The kernel sees all of the value, also where a part has no name.
+        self.lets.push((None, self.ctx.len(), x, ty));
+        for (name, x, ty) in parts {
+            self.define(name.kind, x, ty);
+            if self.module.record_info { self.note_inferred(name.span, ty); }
+        }
+        let (body, ty) = match goal {
+            Some(goal) => (self.check(arm.body, goal, d)?, goal),
+            None => self.infer(arm.body, d)?,
+        };
+        Ok(Some((self.close_block(start, body)?, ty)))
+    }
+
+    /// The names in a pattern, with what each one is. False if the pattern
+    /// can fail, or if a type isn't a record.
+    fn parts_of(&mut self, pat: s::PatId, (x, ty): (E, E), out: &mut Vec<(s::Name, E, E)>, d: usize) -> Result<bool> {
+        let ast = self.ast;
+        let pats = match &ast[pat].kind {
+            s::Pattern::Wild | s::Pattern::Rest => return Ok(true),
+            s::Pattern::Path(path, None) if let &[name] = &path[..] => {
+                let free = matches!(self.field_constructor(ty, ast[name.kind], d), Ok(false));
+                if free { out.push((name, x, ty)); }
+                return Ok(free)
+            }
+            s::Pattern::Tuple(pats) => pats,
+            _ => return Ok(false),
+        };
+        let (mut x, mut ty) = (x, ty);
+        let ordered;
+        let mut left = &pats[..];
+        if self.by_name(pats) {
+            ty = self.a.whnf(self.module, ty, d)?;
+            let Global(id, _) = self.a.head_of(ty) else { return Ok(false) };
+            let Some(family) = self.module.families.get(&id).filter(|f| f.eta) else { return Ok(false) };
+            ordered = self.in_order(("mk", &family.projections), family.projections.len(), pats).map_err(|e| e.at(ast[pat].span))?;
+            left = &ordered;
+        }
+        // In `(a, b, c)` the last part is itself `(b, c)`.
+        while !left.is_empty() {
+            self.a.tick(d)?;
+            let Some(fields) = self.record_parts(x, ty, d)? else { return Ok(false) };
+            if fields.len() < 2 || left.len() < fields.len() { return Ok(false) }
+            let last = fields.len() - 1;
+            let more = left.len() > fields.len();
+            for (&pat, &field) in left.iter().zip(&fields[..if more { last } else { last + 1 }]) {
+                if !self.parts_of(pat, field, out, d)? { return Ok(false) }
+            }
+            if !more { break }
+            left = &left[last..];
+            (x, ty) = fields[last];
+        }
+        Ok(true)
+    }
+
+    /// The parts of a pair or of another record, with their types.
+    fn record_parts(&mut self, x: E, ty: E, d: usize) -> Result<Option<Vec<(E, E)>>> {
+        let ty = self.a.whnf(self.module, ty, d)?;
+        if let Sigma(first, second) = self.a.get(ty) {
+            let (a, b) = match self.a.get(x) { Pair(_, a, b) => (a, b), _ => (self.a.put(Fst(x))?, self.a.put(Snd(x))?) };
+            let second = self.a.supply(self.module, second, a)?;
+            return Ok(Some(vec![(a, first), (b, second)]))
+        }
+        let Global(id, _) = self.a.head_of(ty) else { return Ok(None) };
+        let Some(family) = self.module.families.get(&id).filter(|f| f.eta && f.indices == 0) else { return Ok(None) };
+        // The parts of a record that is written out are those written there.
+        let (head, args) = self.a.head_args(x);
+        let written = matches!(head, Global(id, _) if family.has_constructor(id)) && args.len() == family.params.len() + family.projections.len();
+        let mut fields = vec![];
+        for (i, name) in family.projections.iter().enumerate() {
+            let (part, ty) = self.a.projection(self.module, x, ty, name)?;
+            fields.push((if written { args[family.params.len() + i] } else { part }, ty));
+        }
+        Ok(Some(fields))
+    }
+
     pub(super) fn statements(&mut self, ss: &[s::StmtId], slots: &mut Vec<usize>, tail: Option<(Index, E)>,
         d: usize) -> Result<()>
     {

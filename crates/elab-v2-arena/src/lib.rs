@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 //! Declaration-local, elaboration experiment.
+mod blame;
 mod block;
 mod condition;
 mod loops;
@@ -43,7 +44,7 @@ mod hydration;
 mod info;
 mod stop;
 pub use stop::Stop;
-pub use hydration::{BlockForm, Form, Imports};
+pub use hydration::{BlockForm, Form, Imports, Learned, LeftOut, Slots};
 pub use info::{GoalAt, InfoItem, InfoKind, TypeAt, goal_at, member_at, type_at};
 pub use linked::OPERATOR_PRELUDE;
 pub use registry::{RegistryDelta, RegistryReads};
@@ -55,6 +56,7 @@ use heather_k1::hash::HashMap;
 use names::Names;
 mod nominal;
 mod values;
+mod arms;
 pub use nominal::parents;
 mod side;
 mod solve;
@@ -288,7 +290,8 @@ pub struct Module {
     vars: [k1_arena::ExprId; 8],
     arities: HashMap<u32, u16>,
     names: Names,
-    importing: bool,
+    /// The loops in functions, and their equations.
+    loops: heather_k1::hash::HashSet<u32>,
     scope: String,
     defaults: HashMap<u32, Vec<defaults::DefaultArg>>,
     /// The functions and fields that take something as `&mut`.
@@ -320,6 +323,8 @@ pub struct Module {
     explaining: bool,
     // Format type mismatches and kernel rejections even with imports on demand.
     format_on_demand: bool,
+    /// Whether an error left that out. See [Self::told_less].
+    told_less: std::cell::Cell<bool>,
     // Record on-demand editor info (goals, types, block scopes). Off by default.
     record_info: bool,
     info: std::cell::RefCell<Vec<InfoItem>>,
@@ -334,6 +339,10 @@ pub struct Module {
     /// Whether a default ran a tactic, which the source here doesn't mention.
     asked: std::cell::Cell<bool>,
     certain: bool,
+    /// A refusal that belongs where the source of a function is, and the
+    /// expressions of the function that is looked at for that.
+    blamed: std::cell::RefCell<Option<blame::Blamed>>,
+    written: std::cell::RefCell<Option<blame::Written>>,
 }
 impl Default for Module {
     fn default() -> Self {
@@ -367,7 +376,7 @@ impl Module {
             arities: HashMap::default(),
             db: db.into(),
             names: Names::default(),
-            importing: false,
+            loops: Default::default(),
             scope: String::new(),
             defaults: HashMap::default(),
             lends: HashMap::default(),
@@ -392,6 +401,7 @@ impl Module {
             private: Default::default(),
             explaining: false,
             format_on_demand: false,
+            told_less: Default::default(),
             record_info: false,
             info: Default::default(),
             stop: None,
@@ -400,6 +410,8 @@ impl Module {
             presumed: std::cell::Cell::new(false),
             asked: std::cell::Cell::new(false),
             certain: false,
+            blamed: Default::default(),
+            written: Default::default(),
         }
     }
 }
@@ -411,27 +423,12 @@ impl Module {
         })
     }
 
-    /// Replay checked dependencies with module-local unfoldings sealed.
-    pub fn extend_import(&mut self, ast: &s::Ast<'_>, accept: impl FnMut(Checked))
-        -> std::result::Result<(), Error>
-    {
-        self.importing = true;
-        let result = self.extend_with(ast, accept);
-        self.importing = false;
-        result
-    }
-
-    /// The same as [Self::extend_with], or with `imported` as
-    /// [Self::extend_import], for syntax that can change on the way. It is as
-    /// before afterwards. Use this to elaborate a file one declaration at a
-    /// time: the others copy the file if a declaration in it has class bounds.
-    pub fn extend_in_place(&mut self, ast: &mut s::Ast<'_>, imported: bool, accept: impl FnMut(Checked))
-        -> std::result::Result<(), Error>
-    {
+    /// The same as [Self::extend_with] for syntax that can change on the way. It
+    /// is as before afterwards. Use this to elaborate a file one declaration at
+    /// a time: the others copy the file if a declaration in it has class bounds.
+    pub fn extend_in_place(&mut self, ast: &mut s::Ast<'_>, accept: impl FnMut(Checked)) -> std::result::Result<(), Error> {
         let mut tree = Cow::Owned(std::mem::take(ast));
-        self.importing = imported;
         let result = self.extend_tree(&mut tree, accept);
-        self.importing = false;
         *ast = tree.into_owned();
         result
     }
@@ -440,6 +437,17 @@ impl Module {
     pub fn stop_when(&mut self, stop: Option<Stop>) { self.stop = stop; }
 
     pub fn set_format_on_demand(&mut self, on: bool) { self.format_on_demand = on; }
+
+    /// Whether an error since the last call said less than it can with
+    /// [Self::set_format_on_demand]. Most errors with imports on demand only
+    /// mean that one is missing, and formatting them takes long.
+    pub fn told_less(&self) -> bool { self.told_less.take() }
+
+    fn tells_all(&self) -> bool {
+        let all = !self.on_demand() || self.format_on_demand;
+        if !all { self.told_less.set(true) }
+        all
+    }
 
     pub fn set_recording_info(&mut self, on: bool) {
         self.record_info = on;
@@ -506,12 +514,13 @@ impl Module {
             return Err(Error { span: e.span, .."parse error".into() });
         }
         if ast.has_sections() { ast.to_mut().splice_sections(); }
+        if ast.has_rules() { ast.to_mut().add_rules(); }
         // Reuse small working sets across incremental edits and namespace
         // boundaries. No scratch ID is visible after the next reset.
         self.grind.begin(ast, self.count);
         let roots = ast.roots.clone();
         let mut scratch = self.scratch.take().unwrap_or_default();
-        scratch.arena.levels.stop = self.stop.clone().filter(|_| !self.importing);
+        scratch.arena.levels.stop = self.stop.clone();
         // A file can introduce prerequisites before its first omega proof.
         // Stage their IDs too: switching arenas after publication is unsafe.
         if self.auto_intern && self.is_empty()
@@ -520,7 +529,6 @@ impl Module {
                 || decreases::has_decreases(ast))
         {
             let mut candidate = Self::with_interning(true);
-            candidate.importing = self.importing;
             candidate.grind.begin(ast, 0);
             candidate.producers.clone_from(&self.producers);
             let mut staged = vec![];
@@ -537,7 +545,7 @@ impl Module {
             }
             // Rebuild any accepted prefix in the original arena on failure.
         }
-        let _phase = (!self.importing).then(|| trace::phase("elaborate"));
+        let _phase = trace::phase("elaborate");
         let result = self.items(ast, &roots, &mut accept, &mut scratch);
         self.steps += scratch.arena.levels.take_steps();
         if scratch.arena.small() && scratch.memo.capacity() <= 1024 && scratch.children.capacity() <= 1024 {
@@ -619,7 +627,7 @@ impl Module {
             let expansion = self.expand_bounds(ast, root);
             let first = self.count as u32;
             let outer = trace::watched();
-            let mut timed = (!self.importing).then(|| trace::declaration(|| self.title(ast, root)));
+            let mut timed = trace::declaration(|| self.title(ast, root));
             let steps = (scratch.arena.levels.steps(), self.db.get_mut().steps);
             let watched = !outer && trace::watched();
             if watched { k1_arena::tally::start() }
@@ -630,14 +638,12 @@ impl Module {
                 .or_else(|e| self.retry_certain(ast, root, &mut emit, scratch, e))
                 .or_else(|e| self.explain(ast, root, &mut emit, scratch, e));
             if watched { self.count_opened("other"); k1_arena::tally::stop() }
-            if let Some(timed) = &mut timed {
-                timed.steps(scratch.arena.levels.steps() - steps.0, self.db.get_mut().steps.saturating_sub(steps.1));
-            }
+            timed.steps(scratch.arena.levels.steps() - steps.0, self.db.get_mut().steps.saturating_sub(steps.1));
             if Self::modifier(ast, root) == Some("priv") { self.private.extend(first..self.count as u32); }
             let result = result.and_then(|()| self.mark_spec(ast, root));
             self.scope.truncate(start);
             expansion.undo(ast);
-            result.map_err(|e| e.at(ast[root].span))?;
+            result.map_err(|e| self.blame(ast, e).at(ast[root].span))?;
             self.derivations.append(first, &mut published);
         }
         Ok(())
@@ -682,7 +688,7 @@ impl Module {
         &mut self, ast: &s::Ast<'_>, root: s::DeclId,
         accept: &mut impl FnMut(Checked), scratch: &mut Scratch, rejected: Box<Error>,
     ) -> Result<()> {
-        if rejected.message != "K1 rejected declaration" || rejected.resource || (self.on_demand() && !self.format_on_demand) {
+        if rejected.message != "K1 rejected declaration" || rejected.resource || !self.tells_all() {
             return Err(rejected);
         }
         self.explaining = true;
@@ -769,7 +775,7 @@ impl Module {
             && ast.syntax.iter().any(|s| matches!(s, s::Surface::Instance(id) if *id == root));
         let name = if anonymous { format!("$instance{}", self.len()).into() }
             else { self.qualified(ast[h.name.kind]) };
-        self.fresh(&name).map_err(|e| e.at(h.name.span))?;
+        if self.written.get_mut().is_none() { self.fresh(&name).map_err(|e| e.at(h.name.span))?; }
         arena.levels.bind(ast, h)?;
         let mut el = Elab::new(ast, self, arena, ctx, children);
         el.naming = (!anonymous).then_some((h.name.kind, "declaration"));
@@ -848,14 +854,19 @@ impl Module {
             (Item::Fn(..), Some(b)) if !instance => self.named_loops(ast, h, &name, b, &mut found, arena)?,
             _ => vec![],
         };
+        if let Some(mut written) = self.written.take() {
+            let loops: Vec<_> = named.iter().filter_map(|l| Some((l.found.term, self.names.get(&l.name)?, ast[l.found.stmt].span))).collect();
+            let end = written.finish(self, ast, arena, &loops);
+            *self.written.get_mut() = Some(written);
+            return Err(end)
+        }
         let ty = arena.zonk(ty)?;
         let body = body.map(|x| arena.zonk(x)).transpose()?;
-        let sealed = self.importing && matches!(Self::modifier(ast, root), Some("interface" | "priv"));
         self.settled()?;
         let cp = self.db.get_mut().checkpoint();
         let exporting = trace::phase("export");
         let inputs = (|| {
-            let loops = self.export_loops(&named, sealed, arena, memo, univ_params)?;
+            let loops = self.export_loops(&named, arena, memo, univ_params)?;
             let defaults = self.export_defaults(ast, h, arena, defaults, memo, univ_params)?;
             let mut export = |x| arena.export(self, x, memo, 0);
             let mut ty = export(ty)?;
@@ -879,13 +890,13 @@ impl Module {
             }
         };
         let decl = match body {
-            Some(b) if matches!(item, Item::Fn(..)) && !sealed => Decl::Def(ty, b),
+            Some(b) if matches!(item, Item::Fn(..)) => Decl::Def(ty, b),
             Some(b) => Decl::Theorem(ty, b),
             None => Decl::Axiom(ty),
         };
         let checked = Checked::Term(CheckedTerm { decl, univ_params });
         drop(exporting);
-        let checking = trace::phase_of(trace::KERNEL, if self.importing { "imports" } else { "declarations" });
+        let checking = trace::phase_of(trace::KERNEL, "declarations");
         let id = if !loops.is_empty() || self.tactics.as_ref().is_some_and(|s| !s.pending.is_empty()) {
             self.publish(univ_params, &loops, &checked, arena.fuel, accept)
                 .map(|range| range.start)
@@ -1039,6 +1050,9 @@ struct Elab<'a, 'b> {
     moved: Vec<(usize, usize)>,
     // The names of the equations in `match h: x { … }` around this place.
     equations: Vec<SymId>,
+    // Where the context has the equations of the arms around this place, and
+    // which come from a `match` that doesn't name them.
+    arms: Vec<(usize, bool)>,
     // The names declared with `mut`.
     vars: Vec<SymId>,
     // The operators that the class being declared gives a meaning to, with the
@@ -1096,6 +1110,7 @@ impl<'a, 'b> Elab<'a, 'b> {
             ends: vec![],
             moved: vec![],
             equations: vec![],
+            arms: vec![],
             vars: vec![],
             guessed: vec![],
             leaves: false,
@@ -1172,6 +1187,7 @@ impl<'a> Elab<'a, '_> {
     fn check_now(&mut self, i: Index, t: E, d: usize, body: bool) -> Result<E> {
         let (base, leave) = ((self.late.len(), self.guesses.len()), std::mem::take(&mut self.leaves));
         let x = self.check_inner(i, t, d, body).map_err(|e| e.at(self.ast[i].span));
+        if let Ok(x) = x { self.wrote(x, i) }
         if !leave || x.is_err() { return self.close(base, x, d) }
         self.settle(base, true, d)?;
         x
@@ -1239,8 +1255,9 @@ impl<'a> Elab<'a, '_> {
     /// Whether this is a number of a type that something else has to tell.
     /// It is one of `Nat` if nothing does.
     fn is_open_number(&mut self, i: Index, t: E, d: usize) -> Result<bool> {
-        let others = self.has_declared() || self.module.library(operators::HOME, "Operator::Literal").is_some();
-        if !others || !self.only_numbers(i) { return Ok(false) }
+        // Looking for a name imports it, so that comes last.
+        let others = |el: &Self| el.has_declared() || el.module.library(operators::HOME, "Operator::Literal").is_some();
+        if !self.only_numbers(i) || !others(self) { return Ok(false) }
         let t = self.a.whnf(self.module, t, d)?;
         Ok(self.a.open_head(t))
     }
@@ -1362,7 +1379,8 @@ impl<'a> Elab<'a, '_> {
         // `f` can take entries off these, as well as add some.
         let kept = (self.pending.clone(), self.inferred.clone(), self.late.clone(), self.unfilled.clone(), self.guesses.clone());
         let sizes = [self.ctx.len(), self.lets.len(), self.locals.len(), self.children.len(), self.loops.len(), self.choices.len(),
-            self.ran.len(), self.open.len(), self.ends.len(), self.moved.len(), self.vars.len(), self.guessed.len(), self.starts.len(), self.splits.len(), self.notes.len(), self.equations.len()];
+            self.ran.len(), self.open.len(), self.ends.len(), self.moved.len(), self.vars.len(), self.guessed.len(), self.starts.len(), self.splits.len(), self.notes.len(), self.equations.len(), self.arms.len()];
+        let written = self.module.written.borrow().as_ref().map_or(0, |w| w.len());
         let (span, steps) = (trace::span("attempt", None, String::new), self.a.levels.steps());
         let result = f(self);
         let undone = undo(&result);
@@ -1388,7 +1406,9 @@ impl<'a> Elab<'a, '_> {
             self.starts.truncate(sizes[12]);
             self.splits.truncate(sizes[13]);
             self.notes.truncate(sizes[14]);
+            if let Some(w) = &mut *self.module.written.borrow_mut() { w.truncate(written); }
             self.equations.truncate(sizes[15]);
+            self.arms.truncate(sizes[16]);
             self.a.rollback(mark);
         }
         Ok(result)
@@ -1604,6 +1624,13 @@ impl<'a> Elab<'a, '_> {
                     let x = self.a.shorter(x, y)?;
                     return self.a.put(Refl(a, x));
                 }
+                if !open && !self.arms.is_empty() && self.tried(|el| el.equate(x, y))?.is_err() {
+                    let (next, steps) = self.arm_steps(t, d)?;
+                    if !steps.is_empty() && let Id(a, x, y) = self.a.get(next) && self.tried(|el| el.equate(x, y))?.is_ok() {
+                        let same = self.a.put(Refl(a, x))?;
+                        return self.step_back(same, &steps)
+                    }
+                }
                 let compared = if open { self.match_sides(scope, x, y) } else if self.module.explaining { self.equate(x, y) } else { Ok(()) };
                 if compared.is_err_and(|e| e.message == "type mismatch") {
                     return Err(self.unequal(t, x, y, d));
@@ -1636,7 +1663,7 @@ impl<'a> Elab<'a, '_> {
                     ensure(self.ast[p.kind.name.kind] == "_"
                         || !self.ctx[start..].iter().any(|x| x.0 == Some(p.kind.name.kind)), "bad parameter")?;
                     if matches!(self.ast[p.kind.ty].kind, X::Hole(None)) {
-                        ensure(self.ctx.len() < 63 && p.kind.mode == Mode::Explicit, "bad parameter")?;
+                        ensure(p.kind.mode == Mode::Explicit, "bad parameter")?;
                         self.ctx.push((Some(p.kind.name.kind), dom));
                     } else {
                         self.params(std::slice::from_ref(p), d)?;
@@ -1718,7 +1745,6 @@ impl<'a> Elab<'a, '_> {
         for _ in 0..left_out {
             goal = self.a.whnf(self.module, goal, d)?;
             let Pi(dom, rest) = self.a.get(goal) else { break };
-            if self.ctx.len() >= 63 { break }
             self.ctx.push((None, dom));
             goal = rest;
             let filled = self.tried(|el| {
@@ -1745,7 +1771,7 @@ impl<'a> Elab<'a, '_> {
         // by K1. Avoid normalizing both equality endpoints twice. Nested
         // checks and comparisons that could solve implicits still run here.
         if body && !self.module.explaining && matches!(self.a.get(t), Id(..)) && matches!(self.a.get(u), Id(..))
-            && self.a.finish().is_ok()
+            && self.arms.is_empty() && self.a.finish().is_ok()
         {
             return Ok(x);
         }
@@ -1766,6 +1792,7 @@ impl<'a> Elab<'a, '_> {
         if comparison.as_ref().is_err_and(|e| e.message == "type mismatch") && self.resolve_known()? {
             comparison = self.equate(u, t);
         }
+        if comparison.as_ref().is_err_and(|e| e.message == "type mismatch") && let Some(x) = self.fitted(x, u, t, d)? { return Ok(x) }
         if !matches!(self.ast[i].kind, X::Path(_)) && let Refl(carrier, _) = self.a.get(x)
             && let Id(expected, _, _) = self.a.get(t)
             && comparison.as_ref().is_err_and(|e| e.message == "type mismatch")
@@ -1926,6 +1953,7 @@ impl<'a> Elab<'a, '_> {
     fn infer(&mut self, i: Index, d: usize) -> Result<(E, E)> {
         let base = (self.late.len(), self.guesses.len());
         let x = self.infer_open(i, d);
+        if let Ok((x, _)) = x { self.wrote(x, i) }
         self.close(base, x, d)
     }
 

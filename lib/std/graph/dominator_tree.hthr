@@ -175,14 +175,7 @@ namespace ParentTable<V: Compare>({ g: Rooted<V> }, { t: FinMap<V, V> }, h: Pare
             higher(c, _) with (ih) => if first: c = g.start {
                 have top: g.up(t, g.start) = g.start := by ground(h.keys(g.start), h.order.start_once());
                 by ground(ih, first, top)
-            } else {
-                // workaround: [[fact-in-an-arm-does-not-fit-the-goal]]. `by ground(ih, (h.parent(c, first)).earlier)`
-                // should be enough.
-                have less: a = c ∨ g.place(a) < g.place(c) := by ground(ih, (h.parent(c, first)).earlier);
-                have place: g.place(c) = Succ(g.rest.place(c)) := Condition::skipped(first);
-                rw(place) in less;
-                less
-            }
+            } else { by ground(ih, (h.parent(c, first)).earlier) }
         }
     }
 

@@ -22,6 +22,7 @@ fn unresolved(name: &str, got: usize) -> Box<Error> {
     if let Some(&(_, want)) = ARITIES.iter().find(|p| p.0 == name) {
         return tactics::err(format!("`{name}` takes {want} argument{}, got {got}", plural(want)))
     }
+    if name == s::rules::SIDES { return tactics::err("a `rule theorem` needs `import native::optimize::rules;`") }
     let mut message = format!("unknown name `{name}`");
     if let Some((home, owner)) = name.rfind("Mk").map(|i| (&name[..i], &name[i + 2..]))
         && (home.is_empty() || home.ends_with("::")) && owner.starts_with(char::is_uppercase)
