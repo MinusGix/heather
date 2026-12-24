@@ -1595,8 +1595,24 @@ one more section that `Elf::read` accepts, and one more sentence in `Linked`: wh
 **There is one path.** What this compiler refuses is an error that names the function and the reason, and nothing is written. A function on `Nat` is refused with the advice to use `u64`. A function that is marked `spec fn`, or
 calls one, is refused. So is one in a file with an axiom, or that imports one, since the proof would be worth as much as the axiom.
 
-**`heather run`** makes the same code and checks the same proof before it starts anything. Then it writes a small Linux program around the code, without a C compiler or a linker. That program has
-[no theorem yet](../../issues/executables-without-a-linker.md).
+**`heather run`** makes the same code and checks the same proof before it starts anything. Then it starts a small Linux program with the arguments in it, which needs no C compiler and no linker.
+The compiler in the library writes this program too, and there is a theorem about it, in [lib/native/executable](../../lib/native/executable):
+
+| Part | What it is | Trusted? |
+| --- | --- | --- |
+| `Elf::read_program` | the format: segments, their rights, and the first instruction | yes, it is the specification |
+| `Elf::Started` | what Linux has done before the first instruction | yes, an assumption about Linux. `can_be_started` proves that it can hold |
+| `call_file` | writes the program for one function and its arguments | no, `program_reads` says what `Elf::read_program` finds in it |
+| `Runs` | the claim | read it to know what you get |
+
+*Example:* `heather run main::sum 10,20,12`. The program has two segments. The first may be written, and holds room for nine registers and then the numbers 10, 20 and 12. The second may be run. It sets `rdi` and `rsi`, calls `sum`, stores the registers of
+the result, and asks Linux to write the first segment to the output. The claim, `Runs`, holds for all arguments:
+
+> When Linux has started this file, the thread gets to the `syscall` that writes to the output, and the bytes to write are the result of `sum` on the arguments in the file, or it gets to the `ud2` of a precondition that doesn't hold.
+
+Before the command starts the file, the kernel checks that its bytes are those of `call_file` for the arguments that were given (`program_written`). The claim ends at the system call. What Linux does with the bytes isn't in it, and
+neither is the Rust code that reads the arguments and shows the result as `42`. It asks for enough stack, as the header does for C: a function that calls itself has no fixed number.
+The words of `Started` are those of `lib/x86/Thread`, so [programs that do more than one system call](../language/outside-world-design.md) can start from the same assumption.
 
 **The header isn't proved.** The command writes it from the convention that the proof uses, and the source gives the names. A result with several ways to return has an `enum` with the constructors' names, such as `memchr_None`. What a caller has to know is in comments: what is tested, what is assumed, and which
 buffers change. A test calls one function of each shape from C.
