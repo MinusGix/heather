@@ -317,8 +317,9 @@ namespace Table<K: Hash + Compare, V>({ homes, room: Nat }) {
         cases(_)
     }
 
-    // Sets what `k` has, and gives back what it had before.
-    fn insert(self: &mut Table<K, V>(homes, room), k: K, v: V, h: self.count < room := by omega) → Option<V> {
+    // Sets what `k` has, and gives back what it had before. A full table takes this for a
+    // key that it has already.
+    fn put(self: &mut Table<K, V>(homes, room), k: K, v: V, fits: (if self.get(k).is_some() { self.count } else { self.count + 1 }) <= room) → Option<V> {
         let p := place(homes, k);
         let at := self.slots.seek(p);
         let old := self.slots.read(at, p);
@@ -327,10 +328,13 @@ namespace Table<K: Hash + Compare, V>({ homes, room: Nat }) {
         self := Table {
             slots: slots,
             count: if old.is_some() { self.count } else { self.count + 1 },
-            sound: sound_at(slots, self.entries().put(p, v), self.written(k, v), self.known().some_home, self.ordered_put(k, v), Placed::put(self.entries(), self.placed(), k, v), self.size_put(k, v), self.fits_put(k, h))
+            sound: sound_at(slots, self.entries().put(p, v), self.written(k, v), self.known().some_home, self.ordered_put(k, v), Placed::put(self.entries(), self.placed(), k, v), self.size_put(k, v), fits)
         };
         old
     }
+
+    // Sets what `k` has, and gives back what it had before.
+    fn insert(self: &mut Table<K, V>(homes, room), k: K, v: V, h: self.count < room := by omega) → Option<V> { self.put(k, v, self.fits_put(k, h)) }
 
     // Removes `k`, and gives back what it had.
     fn remove(self: &mut Table<K, V>(homes, room), k: K) → Option<V> {
@@ -394,10 +398,10 @@ namespace Table<K: Hash + Compare, V>({ homes, room: Nat }) {
         }
     }
 
-    theorem entries_insert(t: Table<K, V>(homes, room), k: K, v: V, h: t.count < room): (Table::insert(t, k, v, h)).snd.entries() = t.entries().put(place(homes, k), v) {
+    theorem entries_put(t: Table<K, V>(homes, room), k: K, v: V, fits: (if t.get(k).is_some() { t.count } else { t.count + 1 }) <= room): (Table::put(t, k, v, fits)).snd.entries() = t.entries().put(place(homes, k), v) {
         have fits: len(t.entries().put(place(homes, k), v)) <= room := {
             rw(t.size_put(k, v));
-            t.fits_put(k, h)
+            fits
         };
         trans(_, _, _, cong(List::contents, _, _, t.written(k, v)), contents_laid(t.known().some_home, t.entries().put(place(homes, k), v), Placed::put(t.entries(), t.placed(), k, v), fits))
     }
@@ -410,17 +414,23 @@ namespace Table<K: Hash + Compare, V>({ homes, room: Nat }) {
         trans(_, _, _, cong(List::contents, _, _, t.removed(k)), contents_laid(t.known().some_home, t.entries().without(place(homes, k)), Placed::without(t.entries(), t.placed(), place(homes, k)), fits))
     }
 
-    // What `insert` and `remove` do to the map.
+    // What `put`, `insert` and `remove` do to the map.
+    theorem map_put(t: Table<K, V>(homes, room), k: K, v: V, fits: (if t.get(k).is_some() { t.count } else { t.count + 1 }) <= room): {
+        let was := t;
+        let old := t.put(k, v, fits);
+        old = was.map().get(k) ∧ t.map() = was.map().insert(k, v)
+    } {
+        ⟨t.get_map(k), FinMap::ext(λ a => {
+            rw(FinMap::get_insert(t.map(), k, v, a), (Table::put(t, k, v, fits)).snd.map_lookup(t.entries_put(k, v, fits), a), List::lookup_put(t.entries(), place(homes, k), v, place(homes, a)), t.map_lookup(Refl(), a));
+            place_test(a, k, _, _)
+        })⟩
+    }
+
     theorem map_insert(t: Table<K, V>(homes, room), k: K, v: V, h: t.count < room): {
         let was := t;
         let old := t.insert(k, v, h);
         old = was.map().get(k) ∧ t.map() = was.map().insert(k, v)
-    } {
-        ⟨t.get_map(k), FinMap::ext(λ a => {
-            rw(FinMap::get_insert(t.map(), k, v, a), (Table::insert(t, k, v, h)).snd.map_lookup(t.entries_insert(k, v, h), a), List::lookup_put(t.entries(), place(homes, k), v, place(homes, a)), t.map_lookup(Refl(), a));
-            place_test(a, k, _, _)
-        })⟩
-    }
+    } { t.map_put(k, v, t.fits_put(k, h)) }
 
     theorem map_remove(t: Table<K, V>(homes, room), k: K): {
         let was := t;

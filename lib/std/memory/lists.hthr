@@ -29,6 +29,14 @@ theorem Bool::if_rule<A>(b: Bool): ∀ yes: b = true → A, ∀ no: A, ∀ Q: A 
     }
 }
 
+// The same when both sides use what the test found.
+theorem Bool::if_both<A>(b: Bool): ∀ yes: b = true → A, ∀ no: b = false → A, ∀ Q: A → Sort, (∀ h: b = true, Q(yes(h))) → (∀ h: b = false, Q(no(h))) → Q(if h: b { yes(h) } else { no(h) }) {
+    match b {
+        false => λ _ _ _ _ skipped => skipped(Refl()),
+        true => λ _ _ _ taken _ => taken(Refl())
+    }
+}
+
 // When it is known how the test goes, `if h: P { … } else { … }` is one of its sides.
 // Such an `if` looks at the bit of the test, so `yes` gets what that says.
 theorem Condition::if_taken<P, A>(inst d: Decide<P>, { yes: d.bit = true → A }, { no: A }, h: P, { side: A }, same: ∀ e: d.bit = true, yes(e) = side): (if e: d.bit { yes(e) } else { no }) = side { Bool::if_rule(d.bit, yes, no, λ r => r = side, same, λ off => false_elim(Condition::no(d, off, h))) }
