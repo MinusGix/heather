@@ -33,3 +33,10 @@ It stood for "everything else is as before". Minus: "I don't wholly like the cha
 
 A function with ten things that it may change, and a theorem about each path. Then the full theorem is long, whatever the form. Two ways to look at when there is such a program: one struct that holds the ten (`app`), with `app.log = was.log` found by computing. Or a pure function that says what the program adds, as `new` in the sketch, with all other theorems about that function
 ([[linked-views]]).
+
+## The same text isn't the same value
+
+Found when the proofs were tried ([the design](../docs/tactics/proofs-that-follow-the-program-design.md#what-a-loop-doesnt-change)): `cat_tells` speaks about the *text* of `errors`. For any `E: Write`, two values with the same text may differ. Whoever needs that `errors` itself is as before has a theorem of its own,
+`cat_is_quiet` in [cat.hthr](../examples/loops-sketch/cat.hthr), checked for the `cat` of today: `fine = true → errors = was`.
+
+At a loop nothing is needed. What it never assigns isn't part of its state. For what it assigns only in some rounds one says when: `now.fine → now.errors = errors`.

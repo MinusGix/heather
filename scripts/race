@@ -4,6 +4,7 @@
     scripts/race                   compile, check, count and time everything, then write bench/results
     scripts/race sum crc32         only these programs, printed and not written
     scripts/race --check           only what compiled in the last full run: does it still, and are the answers C's?
+    scripts/race --report          what the optimizer says of the programs: what would help, and which fact is missing most often
     scripts/race --with if=DIR     also race other machine code: DIR/<program>.s for each program that has one,
                                    and DIR/../<program>.h if our compiler refuses the program
     scripts/race --rounds N        take turns N times (3)
@@ -41,6 +42,16 @@ def parallel(work, items):
 
 # ## Compiling
 
+def build_alone(program, f, *more):
+    """Each function has a project of its own, so that where its code starts doesn't depend on others."""
+    place = OUT / "projects" / f
+    shutil.rmtree(place, ignore_errors=True)
+    (place / "src").mkdir(parents=True)
+    shutil.copy(BENCH / "programs" / program / f"{program}.hthr", place / "src")
+    (place / "heather.toml").write_text(f'[package]\nname = "race"\n\n[build]\nexports = ["{program}::{f}"]\n')
+    return place, subprocess.run([ROOT / "scripts/capped", HEATHER, "build", "--cache", CACHE, *more], cwd=place, capture_output=True, text=True, env={**os.environ, "CPU_SECONDS": "600"})
+
+
 def build_forms(programs):
     """Compile all forms of the Heather functions, and return {form: {ok, said, code, header}}.
     What was compiled before with the same compiler and library is taken from target/race."""
@@ -51,13 +62,7 @@ def build_forms(programs):
     todo = [f for f in forms if not keys[f].exists()]
 
     def build(f):
-        """Each function has a project of its own, so that where its code starts doesn't depend on others."""
-        place = OUT / "projects" / f
-        shutil.rmtree(place, ignore_errors=True)
-        (place / "src").mkdir(parents=True)
-        shutil.copy(BENCH / "programs" / forms[f] / f"{forms[f]}.hthr", place / "src")
-        (place / "heather.toml").write_text(f'[package]\nname = "race"\n\n[build]\nexports = ["{forms[f]}::{f}"]\n')
-        done = subprocess.run([ROOT / "scripts/capped", HEATHER, "build", "--cache", CACHE], cwd=place, capture_output=True, text=True, env={**os.environ, "CPU_SECONDS": "600"})
+        place, done = build_alone(forms[f], f)
         if done.returncode == 0:
             found = {"ok": True, "said": "", **machine_code(place / "target/race.o", f), "header": (place / "target/race.h").read_text()}
         else:
@@ -70,6 +75,20 @@ def build_forms(programs):
     seen.touch()
     parallel(build, todo)
     return {f: json.loads(k.read_text()) for f, k in keys.items()}
+
+
+def report(programs, forms):
+    """What the optimizer says about each program, as one project."""
+    chosen = {p: f for p, about in programs.items() if (f := next((f for f in about["forms"] if forms[f]["ok"]), None))}
+    place = OUT / "report"
+    shutil.rmtree(place, ignore_errors=True)
+    (place / "src").mkdir(parents=True)
+    for p in chosen: shutil.copy(BENCH / "programs" / p / f"{p}.hthr", place / "src")
+    exports = ", ".join(f'"{p}::{f}"' for p, f in chosen.items())
+    (place / "heather.toml").write_text(f'[package]\nname = "race"\n\n[build]\nexports = [{exports}]\n')
+    done = subprocess.run([ROOT / "scripts/capped", HEATHER, "build", "--cache", CACHE, "--report"], cwd=place, capture_output=True, text=True, env={**os.environ, "CPU_SECONDS": "900", "MEMORY_GIB": "16"})
+    if done.returncode: sys.exit(done.stdout + done.stderr)
+    print(done.stdout.split("\n\n", 1)[1] if "\n\n" in done.stdout else done.stdout, end="")
 
 
 def machine_code(obj, name):
@@ -173,6 +192,7 @@ def main():
     args = argparse.ArgumentParser(usage=__doc__, add_help=True)
     args.add_argument("programs", nargs="*")
     args.add_argument("--check", action="store_true")
+    args.add_argument("--report", action="store_true")
     args.add_argument("--with", dest="also", action="append", default=[])
     args.add_argument("--rounds", type=int, default=3)
     args.add_argument("--ms", type=int, default=30)
@@ -190,6 +210,7 @@ def main():
         chosen = {p: {**a, "forms": [before[p]["form"]]} for p, a in chosen.items() if before.get(p, {}).get("form")}
     if "HEATHER" not in os.environ: subprocess.run(["cargo", "build", "--release", "-q", "-p", "heather-k1-cli"], cwd=ROOT, check=True)
     forms = build_forms(chosen)
+    if args.report: return report(chosen, forms)
     built = dict(zip(chosen, parallel(lambda p: executables(p, chosen[p], forms, also, ["gcc"] if args.check else ["gcc", "gccv", "rust"]), chosen)))
 
     # Is it right?

@@ -1,0 +1,156 @@
+// The walk of union-find to the root, which makes the way shorter as it goes. The program is the one of
+// bench/programs/kruskal/kruskal.hthr. What it relies on is in forest.hthr.
+import std::core::condition;
+import std::core::loop;
+import std::num::facts;
+import std::word;
+import std::data::list::buffer;
+import std::tactic::ground;
+import loops;
+import forest;
+
+// The root of `x`. Each number on the way gets the parent of its parent, so the next way is shorter.
+// `left` ends the walk even if the parents go in a circle, which they never do.
+fn root(k: Nat, parents: &mut Buffer(u32, k), n, x: u64, fits: n.toNat() <= k) → u64 {
+    let mut at = x;
+    let mut left = n;
+    while 0 < left && at < n decreases left.toNat() {
+        let up = parents[at].resize(64);
+        if up < n && up != at {
+            parents[at] := parents[up];
+            at := up;
+            left := left - 1;
+        } else {
+            left := 0;
+        }
+    }
+    at
+}
+
+fn up({ k: ℕ }, parents: Buffer(u32, k), i: ℕ) → ℕ { (nth(parents.items, i)).unwrap_or(0).toNat() }
+
+theorem up_get({ k: ℕ }, { parents: Buffer(u32, k) }, { i: ℕ }, { h: i < k }): Buffer::get(k, parents, i, h).toNat() = up(parents, i) {
+    flip(cong(λ o => (o.unwrap_or(0)).toNat(), _, _, (read_index(parents.items, i, _)).found))
+}
+
+// The same as a word of 64 bits.
+theorem next_is({ k: ℕ }, { parents: Buffer(u32, k) }, { i: ℕ }, { h: i < k }): ((Buffer::get(k, parents, i, h)).resize(64)).toNat() = up(parents, i) {
+    have here: (Buffer::get(k, parents, i, h)).toNat() = up(parents, i) := up_get();
+    by omega
+}
+
+theorem up_set({ k: ℕ }, { parents: Buffer(u32, k) }, { p: ℕ }, { v: u32 }, { h: p < k }): Put(up(parents), up(Buffer::set(k, parents, p, v, h)), p, v.toNat()) {
+    ⟨cong(λ o => (o.unwrap_or(0)).toNat(), _, _, nth_put_at_same(parents.items, p, v, _)), λ i other => cong(λ o => (o.unwrap_or(0)).toNat(), _, _, nth_put_at_other(parents.items, p, v, _, i, other))⟩
+}
+
+// The parent of `j` is stored at `i`.
+theorem put_next({ k: ℕ }, { parents: Buffer(u32, k) }, { i, j, p: ℕ }, { in_i: i < k }, { in_j: j < k }, is: j = p): Put(up(parents), up(Buffer::set(k, parents, i, Buffer::get(k, parents, j, in_j), in_i)), i, up(parents, p)) {
+    have found: (Buffer::get(k, parents, j, in_j)).toNat() = up(parents, j) := up_get();
+    rw(-is, -found);
+    up_set()
+}
+
+// What one round of `root` does, without words: `at` gets the parent of its parent, and the walk goes on at the old one.
+struct Climbs(k, n: ℕ, now: Buffer(u32, k), at, left: u64, then: Buffer(u32, k), next, rest: u64) {
+    low: up(now, at.toNat()) < n,
+    higher: ¬(up(now, at.toNat()) = at.toNat()),
+    is: next.toNat() = up(now, at.toNat()),
+    one: rest.toNat() + 1 = left.toNat(),
+    put: Put(up(now), up(then), at.toNat(), up(now, up(now, at.toNat()))),
+}
+
+// Or `at` is its own parent, and the walk stays there.
+struct Stays(k, n: ℕ, now: Buffer(u32, k), at: u64, then: Buffer(u32, k), next: u64) {
+    own: up(now, at.toNat()) < n → up(now, at.toNat()) = at.toNat(),
+    parents: then = now,
+    place: next = at,
+}
+
+// What each round keeps: the walk is still below the same top, and the steps that are allowed are enough for the rest of it.
+struct Walk(k, n: ℕ, top, depth: ℕ → ℕ, x: ℕ, now: Buffer(u32, k), at, left: u64) {
+    leads: Roots(n, up(now), top, depth),
+    inside: at.toNat() < n,
+    same: top(at.toNat()) = top(x),
+    enough: Roots::steps(n, depth, at.toNat()) < left.toNat() ∨ up(now, at.toNat()) = at.toNat(),
+}
+
+theorem one_less({ w: u64 }, more: 0 < w): (w - 1).toNat() + 1 = w.toNat() { by omega }
+
+namespace Walk {
+    theorem climbs({ k, n: ℕ }, { top, depth: ℕ → ℕ }, { x: ℕ }, { now, then: Buffer(u32, k) }, { at, left, next, rest: u64 }, walk: Walk(k, n, top, depth, x, now, at, left), round: Climbs(k, n, now, at, left, then, next, rest)): Walk(k, n, top, depth, x, then, next, rest) {
+        let ⟨leads, inside, same, enough⟩ := walk;
+        let ⟨low, higher, is, one, put⟩ := round;
+        have shorter := Roots::steps_lt(depth, low, leads.down(at.toNat(), inside, higher));
+        Walk {
+            leads: Roots::halve(leads, inside, higher, put),
+            inside: by ground(is, low),
+            same: by ground(is, leads.same(at.toNat(), inside), same),
+            enough: match enough {
+                Inl(few) => Inl({
+                    rw(is);
+                    by omega
+                }),
+                Inr(own) => match higher(own) {},
+            },
+        }
+    }
+
+    theorem stays({ k, n: ℕ }, { top, depth: ℕ → ℕ }, { x: ℕ }, { now, then: Buffer(u32, k) }, { at, left, next, rest: u64 }, walk: Walk(k, n, top, depth, x, now, at, left), round: Stays(k, n, now, at, then, next)): Walk(k, n, top, depth, x, then, next, rest) {
+        let ⟨leads, inside, same, enough⟩ := walk;
+        let ⟨own, parents, place⟩ := round;
+        rw(parents, place);
+        Walk { leads: leads, inside: inside, same: same, enough: Inr(own(leads.inside(at.toNat(), inside))) }
+    }
+
+    theorem ends({ k, n: ℕ }, { top, depth: ℕ → ℕ }, { x: ℕ }, { now: Buffer(u32, k) }, { at, left: u64 }, walk: Walk(k, n, top, depth, x, now, at, left), stop: left.toNat() = 0): at.toNat() = top(x) ∧ Roots(n, up(now), top, depth) {
+        let ⟨leads, inside, same, enough⟩ := walk;
+        have own: up(now, at.toNat()) = at.toNat() := match enough {
+            Inl(more) => false_elim(by omega),
+            Inr(own) => own,
+        };
+        ⟨chain(flip(leads.ends(at.toNat(), inside, own)), same), leads⟩
+    }
+}
+
+theorem climbs({ k: ℕ }, { n: u64 }, { now: Buffer(u32, k) }, { at, left: u64 }, { in_i, again: at.toNat() < k }, { in_j: ((Buffer::get(k, now, at.toNat(), in_i)).resize(64)).toNat() < k }, more: 0 < left, on: (Buffer::get(k, now, at.toNat(), in_i)).resize(64) < n ∧ (Buffer::get(k, now, at.toNat(), in_i)).resize(64) != at): {
+    let next := (Buffer::get(k, now, at.toNat(), in_i)).resize(64);
+    Climbs(k, n.toNat(), now, at, left, Buffer::set(k, now, at.toNat(), Buffer::get(k, now, next.toNat(), in_j), again), next, left - 1)
+} {
+    let next := (Buffer::get(k, now, at.toNat(), in_i)).resize(64);
+    have is: next.toNat() = up(now, at.toNat()) := next_is();
+    have low: next < n := on.left;
+    Climbs { low: by omega, higher: λ own => on.right(BitVec::toNat_inj(next, at, chain(is, own))), is: is, one: one_less(more), put: put_next(is) }
+}
+
+theorem stays({ k: ℕ }, { n: u64 }, { now: Buffer(u32, k) }, { at: u64 }, { in_i: at.toNat() < k }, off: ¬((Buffer::get(k, now, at.toNat(), in_i)).resize(64) < n ∧ (Buffer::get(k, now, at.toNat(), in_i)).resize(64) != at)): Stays(k, n.toNat(), now, at, now, at) {
+    let next := (Buffer::get(k, now, at.toNat(), in_i)).resize(64);
+    have is: next.toNat() = up(now, at.toNat()) := next_is();
+    Stays { own: λ low => if at_top: next = at { by omega } else { match off(⟨by omega, at_top⟩) {} }, parents: Refl(), place: Refl() }
+}
+
+theorem says({ a, b, n: u64 }, e: (leb(Succ(a.toNat()), n.toNat()) && ! BitVec::eq_bit(a, b)) = true): a < n ∧ a != b {
+    if on: a < n && a != b { on } else { impossible_ft(e) }
+}
+
+theorem denies({ a, b, n: u64 }, e: (leb(Succ(a.toNat()), n.toNat()) && ! BitVec::eq_bit(a, b)) = false): ¬(a < n ∧ a != b) {
+    if on: a < n && a != b { impossible_tf(e) } else { on }
+}
+
+theorem root_is({ k: ℕ }, parents: Buffer(u32, k), n, x: u64, fits: n.toNat() <= k, { top, depth: ℕ → ℕ }, leads: Roots(n.toNat(), up(parents), top, depth), inside: x < n): {
+    let found := root(k, parents, n, x, fits);
+    found.fst.toNat() = top(x.toNat()) ∧ Roots(n.toNat(), up(found.snd), top, depth)
+} {
+    apply Loop::repeat_rule(root::loop(k, parents, n, x, fits), Refl(),
+        λ s => Walk(k, n.toNat(), top, depth, x.toNat(), s.fst, s.snd.fst, s.snd.snd),
+        λ s => s.snd.fst.toNat() = top(x.toNat()) ∧ Roots(n.toNat(), up(s.fst), top, depth),
+        start = Walk { leads: leads, inside: inside, same: Refl(), enough: Inl(Roots::steps_small(depth, inside)) });
+    ?keeps := λ s h walk => {
+        apply Bool::either_with(_, Refl(), λ(t: Sigma(λ(_: Buffer(u32, k)) => Sigma(λ(_: u64) => u64))) => Walk(k, n.toNat(), top, depth, x.toNat(), t.fst, t.snd.fst, t.snd.snd));
+        ?taken := λ e => walk.climbs(climbs(h.left, says(e)));
+        ?skipped := λ e => walk.stays(stays(denies(e)));
+    };
+    ?done := λ s stop walk => {
+        have no: ¬(0 < s.snd.snd ∧ s.snd.fst < n) := stop;
+        walk.ends(if more: 0 < s.snd.snd { false_elim(no(⟨more, walk.inside⟩)) } else { by omega })
+    };
+}

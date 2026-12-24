@@ -1,0 +1,61 @@
+// Where a `Vec` lies on a heap, and its operations on the words themselves.
+//
+//     let mut v := VecAt::none;      // takes nothing yet
+//     v.push(&mut h, 7)              // true: room for 4 came from the heap
+//     v.at(h, 0)                     // 7
+//
+// This is what a compiled program does for `v.push(7)`. A person writes `Vec`, and nothing
+// about a heap. `Lies(s0, s, v, xs)` says that the list `xs` lies at `v` in the heap `s`, and
+// `push_right` that a push puts `x` behind it, or that the heap has no larger block.
+//
+// If there is no room left, it takes a block twice as large, copies the items, and gives the
+// old one back. Both are there for a moment.
+import std::word;
+import std::num;
+import std::memory::heap;
+
+// The items are the first `len` words of a block of `room` words. With `room = 0` there is no
+// block.
+struct VecAt {
+    start: u64,
+    len: u64,
+    room: u64
+}
+
+namespace VecAt {
+    fn none → VecAt { VecAt::mk(0, 0, 0) }
+
+    fn at({ count: u64 }, v: VecAt, h: Pages(count), i: u64) → u64 { h.word(v.start, i) }
+
+    // How much room it takes next.
+    fn next_room(v: VecAt) → u64 { if v.room = 0 { 4 } else { v.room + v.room } }
+
+    // Moves to the block at `b`, which has just come from the heap.
+    fn move_to({ count: u64 }, self: &mut VecAt, h: &mut Pages(count), b, x, room: u64) {
+        h.copy_words(self.start, b, self.len);
+        h.set_word(b, self.len, x);
+        if self.room != 0 {
+            h.give(self.start, self.room);
+        }
+        self := VecAt::mk(b, self.len + 1, room);
+    }
+
+    fn grow({ count: u64 }, self: &mut VecAt, h: &mut Pages(count), x: u64) → Bool {
+        match h.take(self.next_room()) {
+            None => false,
+            Some(b) => {
+                self.move_to(&mut h, b, x, self.next_room());
+                true
+            }
+        }
+    }
+
+    // `false`: the heap has no room for it, and nothing has changed.
+    fn push({ count: u64 }, self: &mut VecAt, h: &mut Pages(count), x: u64) → Bool {
+        if self.len < self.room {
+            h.set_word(self.start, self.len, x);
+            self := VecAt::mk(self.start, self.len + 1, self.room);
+            true
+        } else { self.grow(&mut h, x) }
+    }
+}
