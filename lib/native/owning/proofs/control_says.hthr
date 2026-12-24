@@ -99,11 +99,18 @@ namespace Native {
             fn Labels_fit(ls: List<Label>, vals, t: Table<Value>) → Sort { (l: Nat) → Label_fits(label_at(ls, l), vals, t) }
 
             // **What the step does for this code is right.** The step's code `d` is run from any state in which both are in step.
-            fn Right_for<X>({ C: Heap_code }, { D: Does() }, A: Around::<X>(C, D), outs: Ways(), ts: Scope(), c: Code(outs, ts)) → Sort {
-                (ls: List<Label>) → len(ls) == len(outs) → (now: Now) → (d: Raw) → place(C, A.plans, A.mine, outs, ts, c)(ls, now) == Out::ok(d) → (e: Env(ts)) → (t: Table<Value>) → (m: X) → (s: In_step(C, A.K.is_, A.was, A.given, now, e.vals, t, m)) → Labels_fit(ls, e.vals, t) → Gets_there(outs, Native::Goes(A.does_, outs, ts, c)(e), Asks(A.does_, A.asks, outs, ts, c)(e)) → Ends(D, d, t, Good_end(A, now, t, s.who, s.bs, ls, outs, Native::Goes(A.does_, outs, ts, c)(e), Asks(A.does_, A.asks, outs, ts, c)(e)))
+            fn Right_at<X>({ C: Heap_code }, { D: Does() }, A: Around::<X>(C, D), outs: Ways(), ts: Scope(), c: Code(outs, ts), step: List<Label> → Now → Out) → Sort {
+                (ls: List<Label>) → len(ls) == len(outs) → (now: Now) → (d: Raw) → step(ls, now) == Out::ok(d) → (e: Env(ts)) → (t: Table<Value>) → (m: X) → (s: In_step(C, A.K.is_, A.was, A.given, now, e.vals, t, m)) → Labels_fit(ls, e.vals, t) → Gets_there(outs, Native::Goes(A.does_, outs, ts, c)(e), Asks(A.does_, A.asks, outs, ts, c)(e)) → Ends(D, d, t, Good_end(A, now, t, s.who, s.bs, ls, outs, Native::Goes(A.does_, outs, ts, c)(e), Asks(A.does_, A.asks, outs, ts, c)(e)))
             }
 
+            fn Right_for<X>({ C: Heap_code }, { D: Does() }, A: Around::<X>(C, D), outs: Ways(), ts: Scope(), c: Code(outs, ts)) → Sort { Right_at(A, outs, ts, c, place(C, A.plans, A.mine, outs, ts, c)) }
+
             // # Small steps of the step
+            // What the step makes of an operation with what comes after it, and of a call.
+            fn set_step<X>({ C: Heap_code }, { D: Does() }, A: Around::<X>(C, D), outs: Ways(), ts: Scope(), o: Native::Op, xs: Native::Places(ts, native::op::Native::takes(o)), rest: Code(outs, Table::push(ts, native::op::Native::gives(o)))) → Coded() { set_here(C, A.mine, ts, o, number_in(native::op::Native::takes(o), xs), place(C, A.plans, A.mine, outs, Table::push(ts, native::op::Native::gives(o)), rest)) }
+
+            fn call_steps<X>({ C: Heap_code }, { D: Does() }, A: Around::<X>(C, D), outs: Ways(), ts: Scope(), f: Native::Routine, xs: Native::Places(ts, f.params), to: Routes(outs, f.ways)) → Coded() { call_here(C, A.plans(f.name), A.mine, ts, f, number_in(f.params, xs), Outline::routes(outs, f.ways)(to)) }
+
             struct With_found(f: Found, more: List<Nat> → Out, d: Raw) {
                 ns: List<Nat>,
                 found: f == Found::ok(ns),
@@ -205,7 +212,7 @@ namespace Native {
 
             theorem taken_so(b, way: Bool, yes, no: Sort, is: b == way, h: Taken(way, yes, no)): Taken(b, yes, no) { carry(|b: Bool| Taken(b, yes, no), _, _, is.symm, h) }
 
-            theorem branch_right<X>({ C: Heap_code }, { D: Does() }, A: Around::<X>(C, D), outs: Ways(), ts: Scope(), c: Native::Place(ts, Ty::bit), yes, no: Code(outs, ts), a: Right_for(A, outs, ts, yes), b: Right_for(A, outs, ts, no)): Right_for(A, outs, ts, Code::branch(outs, ts, c, yes, no)) {
+            theorem branch_at<X>({ C: Heap_code }, { D: Does() }, A: Around::<X>(C, D), outs: Ways(), ts: Scope(), c: Native::Place(ts, Ty::bit), yes, no: Code(outs, ts), a: Right_for(A, outs, ts, yes), b: Right_for(A, outs, ts, no)): Right_at(A, outs, ts, Code::branch(outs, ts, c, yes, no), branch_here(ts.size, c.n, place(C, A.plans, A.mine, outs, ts, yes), place(C, A.plans, A.mine, outs, ts, no))) {
                 |ls, long, now, d, is, e, t, m, s, fits, gets| {
                     let f = with_found_ok(_, _, d, is);
                     let two = both_went(_, _, _, d, f.went);

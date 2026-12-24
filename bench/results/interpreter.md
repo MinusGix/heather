@@ -1,6 +1,6 @@
 # interpreter: one of ten things in each round, and nobody knows which
 
-2026-12-24 20:02 UTC, commit fdc6c4a4b  
+2026-12-24 20:32 UTC, commit 72f2826f6  
 Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
@@ -10,9 +10,9 @@ Cycles for one instruction: the middle of four places for the code, and from the
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 4,096 | 9.64 (8.82–10.74) | 7.16 (6.93–7.78) | 7.17 (6.99–8.59) | 6.75 (6.50–6.84) |
-| 65,536 | 9.82 (9.45–10.78) | 7.47 (7.27–8.19) | 7.43 (7.30–8.84) | 7.06 (6.89–7.13) |
-| 1,048,576 | 10.53 (10.21–11.22) | 7.70 (7.49–8.45) | 7.68 (7.52–10.38) | 7.24 (7.10–7.31) |
+| 4,096 | 9.73 (9.42–10.14) | 7.16 (6.97–7.74) | 7.19 (6.99–8.58) | 6.73 (6.57–6.82) |
+| 65,536 | 9.89 (9.59–10.59) | 7.49 (7.31–8.17) | 7.46 (7.23–9.77) | 7.07 (6.89–7.15) |
+| 1,048,576 | 10.49 (10.31–11.25) | 7.67 (7.50–8.33) | 7.70 (7.42–10.44) | 7.27 (7.00–7.35) |
 | instructions | 32.95 | 23.23 | 23.23 | 18.65 |
 | bytes of code | 768 | 288 | 288 | 233 |
 
@@ -28,6 +28,7 @@ fn interpreter(code: List<u32>, registers: List<u64>, n, steps: u64, fits: n.toN
     let mut r = Buffer::mk(registers, all);
     let mut at: u64 = 0;
     let mut left = steps;
+    // workaround: [[loop-with-two-tests-and-many-arms]]. Without the `decreases`, Heather looks for it too long.
     while at < n && 0 < left decreases left.toNat() {
         let i = code[at];
         let what: u8 = i.resize(8);
@@ -107,7 +108,7 @@ L1:                                               ·  test rdx,rdx
        ·  jae L15                                 ·  je L6
 L2:                                               ·  push rbx
     1.00  cmp r9,0x0                              ·  mov r8,rdi
-    1.00  je L14                                  ·  mov r10,rdx
+    1.00  jbe L14                                 ·  mov r10,rdx
     1.00  mov esi,DWORD PTR [rdi+rax*4]           ·  xor edi,edi
     1.00  cmp sil,0x0                             ·  nop DWORD PTR [rax+0x0]
     1.00  jne L3                           L1:
