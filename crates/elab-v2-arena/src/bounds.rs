@@ -155,7 +155,7 @@ impl Module {
     }
 
     /// The operators that a class and those it extends give a meaning to.
-    fn gives_operators(&self, class: u32) -> Vec<&str> {
+    pub(super) fn gives_operators(&self, class: u32) -> Vec<&str> {
         let (mut todo, mut out) = (vec![class], vec![]);
         while let Some(f) = todo.pop().and_then(|id| self.families.get(&id)) {
             out.extend(f.operators.iter().map(|o| &*o.0));

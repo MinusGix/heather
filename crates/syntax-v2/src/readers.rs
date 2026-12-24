@@ -13,6 +13,8 @@ struct Places {
     operators: HashSet<u32>,
     /// The first parameter that a call writes.
     receivers: HashSet<u32>,
+    /// The names of parameters.
+    params: HashSet<u32>,
     /// The types in `mutual`, whose names have no scope of their own.
     mutual: HashSet<u32>,
 }
@@ -27,9 +29,16 @@ impl Places {
                     if matches!(d.kind.item, Item::Fn(..)) { found.operators.insert(h.name.span.start); }
                     let first = h.params.iter().find(|p| p.kind.mode.calling() == Mode::Explicit);
                     found.receivers.extend(first.map(|p| p.kind.name.span.start));
+                    found.params.extend(h.params.iter().map(|p| p.kind.name.span.start));
                 }
-                Item::Struct(h, _, fields) => found.operators.extend(std::iter::once(h.name.span.start).chain(fields.iter().map(|f| f.kind.name.span.start))),
-                Item::Inductive(h, ..) => { found.operators.insert(h.name.span.start); }
+                Item::Struct(h, _, fields) => {
+                    found.params.extend(h.params.iter().map(|p| p.kind.name.span.start));
+                    found.operators.extend(std::iter::once(h.name.span.start).chain(fields.iter().map(|f| f.kind.name.span.start)));
+                }
+                Item::Inductive(h, ..) => {
+                    found.params.extend(h.params.iter().map(|p| p.kind.name.span.start));
+                    found.operators.insert(h.name.span.start);
+                }
                 Item::Mutual(ids) => found.mutual.extend(ids.iter().filter_map(|&id| match &ast[id].kind.item {
                     Item::Inductive(h, ..) => Some(h.name.span.start),
                     _ => None,
@@ -87,7 +96,9 @@ impl Ast<'_> {
             }
             Qualifier(..) => return None,
             Alias(name, _) if places.operators.contains(&name.span.start) => return None,
-            Alias(_, op) => (op.span, format!("`as {}` has no meaning here. A field of a class can be written as an operator, and so can a function. A type can have a sign such as `ℚ`", self[op.kind])),
+            // The elaborator says which symbols a parameter can have.
+            Alias(name, _) if places.params.contains(&name.span.start) => return None,
+            Alias(_, op) => (op.span, format!("`as {}` has no meaning here. A field of a class can be written as an operator, and so can a function or a parameter. A type can have a sign such as `ℚ`", self[op.kind])),
             // `x.f(y)` puts `x` first.
             Receiver(name) if places.receivers.contains(&name.span.start) => return None,
             Receiver(name) => (name.span, format!("`self {0}` has to be the first parameter, since `x.f(y)` passes `x` first", self[name.kind])),
