@@ -132,9 +132,7 @@ fn proof(head: &str, definitions: &str, main: &Compiled<'_>, shape: &Shape, code
 // `heather check` proves it again.
 {head}
 namespace Proof {{
-{definitions}    theorem tested: whole.ok = true {{ chain(Refl(), Refl()) }}
-
-    fn program → Native::Program() {{ Native::program_of(whole.parts) }}
+{definitions}    fn program → Native::Program() {{ Native::program_of(whole.parts) }}
 {}
     // The status that `main` returns, and how the things of the program are then.
     fn main → whole.Main {{
@@ -148,10 +146,11 @@ namespace Proof {{
 
     fn file → List<u8> {{ {} }}
 
-    theorem written: whole.elf = Some(file) {{ Elf::program_is(whole.elf, file, chain(Refl(), Refl())) }}
+    // The compiler makes this file.
+    theorem passes: whole.passes(file) = true {{ chain(Refl(), Refl()) }}
 
     // Whoever starts the file gets what `main` says.
-    theorem made: whole.Made(main, file) {{ whole.made(main, does, tested, file, written) }}
+    theorem made: whole.Made(main, file) {{ whole.made(main, does, file, passes) }}
 }}
 ", links(code), literal(file))
 }
