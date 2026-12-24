@@ -1,6 +1,5 @@
 // How lib/std/data/tree/seg_tree.hthr could look. This is a trial and has never been
-// checked: a symbol on a parameter, `op as ⋄`, isn't built, and nor are the methods of
-// lists. The proofs use facts about lists that would stand with the lists: `len_append`,
+// checked, since the methods of lists aren't built. The proofs use facts about lists that would stand with the lists: `len_append`,
 // `sum_append`, `update_append`, `window_append`, `window_none`, `window_all`,
 // `update_one` and `take_append_drop`.
 //

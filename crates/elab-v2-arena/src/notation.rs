@@ -30,7 +30,7 @@ pub(super) const JOINED: &str = "++";
 pub(super) const CONCAT: &str = "Concat";
 /// `Aᵀ`. The parser makes it a call, as for `xs ++ ys`.
 pub(super) const TRANSPOSED: &str = "ᵀ";
-const SYMBOLS: [&str; 12] = [POWER, "∑", "∏", WITHIN, JOINED, TRANSPOSED, two_types::TIMES, sets::MEMBER, "∪", "∩", "∖", sets::WITHIN];
+const SYMBOLS: [&str; 13] = [POWER, "∑", "∏", WITHIN, JOINED, TRANSPOSED, two_types::TIMES, sets::MEMBER, "∪", "∩", "∖", sets::WITHIN, cast::UP];
 
 /// The signs that a type can have.
 const KINDS: [&str; 4] = ["ℤ", "ℚ", "ℝ", "ℂ"];
@@ -46,14 +46,19 @@ impl Module {
             s::Surface::Alias(name, op) if name.span == h.name.span => Some(*op),
             _ => None,
         }) else { return Ok(()) };
-        let given = h.params.iter().filter(|p| !p.kind.generic && p.kind.mode == Mode::Explicit).count();
+        let mut given = h.params.iter().filter(|p| !p.kind.generic && p.kind.mode == Mode::Explicit).count();
+        if ast[op.kind] == cast::UP {
+            // It can ask for a proof that nothing is lost, if a tactic finds it.
+            given -= h.params.iter().filter(|p| ast.defaults.binary_search_by_key(&p.kind.ty.0, |x| x.0.0).is_ok()).count();
+        }
         let refuse = |e: String| Err(tactics::err(e).at(op.span));
         let Some(symbol) = SYMBOLS.into_iter().find(|s| *s == ast[op.kind]) else {
-            return refuse(format!("a function can't be written as `{}`. A class can declare operators such as `+`, and a function `^`, `∑`, `∏`, `++`, `ᵀ`, `|_| <=`, `∈`, `∪`, `∩`, `∖`, `⊆`, or `*` for two types", ast[op.kind]))
+            return refuse(format!("a function can't be written as `{}`. A class can declare operators such as `+`, and a function `^`, `∑`, `∏`, `++`, `ᵀ`, `|_| <=`, `∈`, `∪`, `∩`, `∖`, `⊆`, `↑`, or `*` for two types", ast[op.kind]))
         };
-        let (takes, values) = if symbol == TRANSPOSED { (1, "one value") } else { (2, "two values") };
+        let (takes, values) = if symbol == TRANSPOSED || symbol == cast::UP { (1, "one value") } else { (2, "two values") };
         if given != takes { return refuse(format!("`{symbol}` takes {values}, and this function takes {given}")) }
         if (symbol == two_types::TIMES || sets::SIGNS.contains(&symbol)) && let Some(why) = self.refuses_sign(symbol, id) { return refuse(why) }
+        if symbol == cast::UP && let Err(why) = self.step_of(id) { return refuse(format!("a function can only be `↑` if {why}")) }
         self.notations.push((symbol, id));
         let name = self.global_name(id);
         self.delta.designations.push(registry::DesignationRow { op: format!("{}{symbol}", declared::DECLARED), class_sym: name.clone(), method_sym: name });
@@ -410,7 +415,7 @@ impl Elab<'_, '_> {
     // A function about all types of a class. If this isn't one of them, the
     // name of the class.
     #[allow(clippy::type_complexity)]
-    fn class_function(&mut self, f: E, sort: E, rest: E, carrier: E, d: usize) -> Result<std::result::Result<((E, E), Vec<u32>), Option<String>>> {
+    pub(super) fn class_function(&mut self, f: E, sort: E, rest: E, carrier: E, d: usize) -> Result<std::result::Result<((E, E), Vec<u32>), Option<String>>> {
         let level = self.carrier_level(carrier, d)?;
         let own = self.a.put(Sort(level))?;
         self.a.attempt(self.module, sort, own, false)?;

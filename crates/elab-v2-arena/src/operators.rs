@@ -62,6 +62,8 @@ impl Elab<'_, '_> {
         match self.ast[i].kind {
             X::Nat(_) => true,
             X::Group(x) | X::Unary(s::Unary::Neg, x) => self.only_numbers(x),
+            // Its type is the one that its place wants.
+            _ if self.raised(i).is_some() => true,
             _ if let Some(notation::Written::Repeated { body, .. }) = self.notated(i) => matches!(self.ast[body].kind, X::Lambda(_, x) if self.only_numbers(x)),
             _ => self.number_operator(i).is_some_and(|(count, a, b)| self.only_numbers(a) && (count || self.only_numbers(b))),
         }
@@ -234,7 +236,7 @@ impl Elab<'_, '_> {
             return Ok(y)
         }
         if let Some((y, other)) = known && self.tried(|el| el.a.attempt(el.module, other, t, true))?.is_ok() { return Ok(y) }
-        self.check(second, t, d)
+        self.check(second, t, d).map_err(|e| self.could_go_up_first(first, t, second, e, d))
     }
 
     /// `+ - * / %` and the comparisons.
@@ -439,7 +441,7 @@ impl Elab<'_, '_> {
 
     /// An operator on numbers alone, where the type is expected.
     pub(super) fn numeric(&mut self, i: Index, t: E, d: usize) -> Result<Option<E>> {
-        if t == E::NAT || matches!(self.ast[i].kind, X::Nat(_) | X::Group(_)) || !self.only_numbers(i) { return Ok(None) }
+        if t == E::NAT || matches!(self.ast[i].kind, X::Nat(_) | X::Group(_)) || self.raised(i).is_some() || !self.only_numbers(i) { return Ok(None) }
         let head = self.a.whnf(self.module, t, d)?;
         if self.a.open_head(head) || self.a.get(head) == Nat { return Ok(None) }
         let (x, _) = match self.ast[i].kind {

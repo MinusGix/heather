@@ -31,9 +31,9 @@ inst fn default_list<A>() → Default<List<A>> { Default::mk(Nil) }
 
 inst fn default_option<A>() → Default<Option<A>> { Default::mk(None) }
 
-fn identity_monoid<A>(op: A → A → A, e: A, assoc: ∀ x, y, z: A, op(op(x, y), z) = op(x, op(y, z)), left: ∀ x: A, op(e, x) = x, right: ∀ x: A, op(x, e) = x) → Monoid<A>(op) { Monoid::mk(MonoidRel::mk(λ x => Refl(), sym<A>, trans<A>, binary(op), assoc, e, left, right)) }
+fn identity_monoid<A>(op as ⋄: A → A → A, e: A, assoc: ∀ x, y, z: A, (x ⋄ y) ⋄ z = x ⋄ (y ⋄ z), left: ∀ x: A, e ⋄ x = x, right: ∀ x: A, x ⋄ e = x) → Monoid<A>(op) { Monoid::mk(MonoidRel::mk(λ x => Refl(), sym<A>, trans<A>, binary(op), assoc, e, left, right)) }
 
-fn identity_comm_monoid<A>(op: A → A → A, e: A, assoc: ∀ x, y, z: A, op(op(x, y), z) = op(x, op(y, z)), left: ∀ x: A, op(e, x) = x, comm: ∀ x, y: A, op(x, y) = op(y, x)) → CommMonoid<A>(op) {
+fn identity_comm_monoid<A>(op as ⋄: A → A → A, e: A, assoc: ∀ x, y, z: A, (x ⋄ y) ⋄ z = x ⋄ (y ⋄ z), left: ∀ x: A, e ⋄ x = x, comm: ∀ x, y: A, x ⋄ y = y ⋄ x) → CommMonoid<A>(op) {
     let m := identity_monoid(op, e, assoc, left, λ x => comm(x, e).trans(left(x)));
     CommMonoid::mk(CommMonoidRel::mk(m.laws, comm))
 }
@@ -49,13 +49,13 @@ inst fn bool_and_comm_monoid() → CommMonoid<Bool>(Bool::and) { identity_comm_m
 inst fn bool_or_comm_monoid() → CommMonoid<Bool>(Bool::or) { identity_comm_monoid(Bool::or, false, Bool::or_assoc, Bool::or_false_l, Bool::or_comm) }
 
 // Project parent dictionaries without selecting a default operation.
-inst fn comm_as_monoid<A>(implicit op: A → A → A, inst d: CommMonoid<A>(op)) → Monoid<A>(op) { Monoid::mk(d.laws.monoid) }
+inst fn comm_as_monoid<A>(implicit op as ⋄: A → A → A, inst d: CommMonoid<A>(op)) → Monoid<A>(op) { Monoid::mk(d.laws.monoid) }
 
-inst fn group_as_monoid<A>(implicit op: A → A → A, inst d: Group<A>(op)) → Monoid<A>(op) { Monoid::mk(d.laws.monoid) }
+inst fn group_as_monoid<A>(implicit op as ⋄: A → A → A, inst d: Group<A>(op)) → Monoid<A>(op) { Monoid::mk(d.laws.monoid) }
 
 inst fn monoid_as_semigroup<A>(implicit op: A → A → A, inst d: Monoid<A>(op)) → Semigroup<A>(op) {
     let m := d.laws;
     Semigroup::mk(SemigroupRel::mk(Equivalence { rel_refl: m.refl, rel_sym: m.sym, rel_trans: m.trans }, m.cong, m.assoc))
 }
 
-theorem op_inv_unique<A>(op: A → A → A, g: Group<A>(op), x, y: A, h: op(x, y) = g.laws.monoid.unit): y = g.laws.inv(x) { GroupRel::inv_unique(RelId<A>, op, g.laws, x, y, h) }
+theorem op_inv_unique<A>(op as ⋄: A → A → A, g: Group<A>(op), x, y: A, h: x ⋄ y = g.laws.monoid.unit): y = g.laws.inv(x) { GroupRel::inv_unique(RelId<A>, op, g.laws, x, y, h) }
