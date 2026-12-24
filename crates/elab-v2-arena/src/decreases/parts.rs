@@ -283,6 +283,9 @@ impl Elab<'_, '_> {
 }
 
 /// The types of a block, and recursion over them.
+/// Gives the type of the result for a value of one of the types, given its indices.
+type Motive<'m, Elab> = &'m mut dyn FnMut(&mut Elab, usize, &[E], E) -> Result<E>;
+
 impl Elab<'_, '_> {
     fn types_of(&self, block: &Block) -> usize { block.first.map_or(1, |f| self.module.families[&f.0].block().len()) }
 
@@ -376,7 +379,7 @@ impl Elab<'_, '_> {
     /// parameters, of the indices and of the value. `motive` gives the type of
     /// the result for a value, and `arm` the result for a constructor.
     fn recursion(&mut self, block: &Block, level: u32,
-        motive: &mut dyn FnMut(&mut Self, usize, &[E], E) -> Result<E>,
+        motive: Motive<'_, Self>,
         arm: &mut dyn FnMut(&mut Self, usize, &Built) -> Result<E>) -> Result<Vec<E>>
     {
         self.ctx.clear();
@@ -424,7 +427,7 @@ impl Elab<'_, '_> {
             let x = self.at_variables(x, on.len())?;
             let x = if block.first.is_none() { self.a.beta(x)? } else { x };
             let x = self.a.bind(&on, x)?;
-            found.push(self.a.bind(&self.ctx, x)?);
+            found.push(self.a.bind(self.ctx, x)?);
         }
         Ok(found)
     }
