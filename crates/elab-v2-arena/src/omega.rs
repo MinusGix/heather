@@ -103,6 +103,8 @@ impl Module {
             hidden_classes: self.hidden_classes.clone(),
             explaining: self.explaining,
             format_on_demand: self.format_on_demand,
+            record_info: false,
+            info: Default::default(),
             steps: self.steps,
             forward: self.forward,
             presumed: self.presumed.clone(),

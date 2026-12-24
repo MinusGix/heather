@@ -6,6 +6,7 @@
 //! limit, restarting the worker if a proof hits a limit and skipping the
 //! offending declaration until it is edited.
 
+pub mod hover;
 pub mod protocol;
 pub mod supervisor;
 pub mod worker;

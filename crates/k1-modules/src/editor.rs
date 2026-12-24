@@ -13,7 +13,7 @@
 //! - Cooperative cancellation (`heather_k1::cancel`) stops out-of-date checks
 //!   without corrupting the previous completed session state.
 use super::*;
-use heather_elab_v2_arena::Checked;
+use heather_elab_v2_arena::{Checked, InfoItem};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
@@ -133,6 +133,7 @@ struct FileState {
 pub struct EditorSession {
     upstream: Option<PinnedUpstream>,
     state: Option<FileState>,
+    info_cache: Option<(usize, Hash, Vec<InfoItem>)>,
 }
 
 /// One-shot stateless check (fresh open, no retained checkpoints).
@@ -173,6 +174,130 @@ impl EditorSession {
     pub fn clear(&mut self) {
         self.upstream = None;
         self.state = None;
+        self.info_cache = None;
+    }
+
+    /// Upstream module sources pinned by the latest check (for hover docs and navigation).
+    pub fn upstream_sources(&self) -> &[files::Source] {
+        self.upstream.as_ref().map_or(&[], |p| &p.upstream)
+    }
+
+    /// Resolved direct imports `(module_name, span, path)` from the latest check.
+    pub fn direct_import_targets(&self) -> Vec<(String, s::Span, PathBuf)> {
+        let Some(p) = &self.upstream else { return Vec::new() };
+        p.direct_imports
+            .iter()
+            .filter_map(|(name, span)| {
+                let src = p.upstream.iter().find(|s| s.name == *name)?;
+                Some((name.clone(), *span, src.path.clone()))
+            })
+            .collect()
+    }
+
+    /// Collect on-demand info items (goals, types, block scopes) for the
+    /// declaration containing UTF-8 byte offset `pos`. Re-elaborates only that
+    /// single declaration from its preceding checkpoint and caches the result
+    /// until that declaration's text changes.
+    pub fn info_at(&mut self, text: &str, pos: u32) -> &[InfoItem] {
+        let mut decl_ast = scoped_ast(text);
+        decl_ast.errors.clear();
+        let decl_roots: Vec<s::DeclId> = decl_ast
+            .roots
+            .iter()
+            .copied()
+            .filter(|&r| !matches!(decl_ast[leaf(&decl_ast, r).1].kind.item, Item::Import(_)))
+            .collect();
+        decl_ast.roots = decl_roots.clone();
+
+        let Some(k) = decl_roots.iter().position(|&r| {
+            let sp = decl_ast[r].span;
+            sp.start <= pos && pos <= sp.end
+        }) else {
+            return &[];
+        };
+        let target_span = decl_ast[decl_roots[k]].span;
+        let raw_hash = digest(text[target_span].as_bytes());
+        if self
+            .info_cache
+            .as_ref()
+            .is_some_and(|(idx, h, _)| *idx == k && *h == raw_hash)
+        {
+            return &self.info_cache.as_ref().unwrap().2;
+        }
+
+        let Some(st) = &self.state else { return &[] };
+        let max_cp = if st.uses_grind { 0 } else { k };
+        let Some(cp) = st.checkpoints.iter().rfind(|cp| cp.root_index <= max_cp) else {
+            return &[];
+        };
+
+        let items = self.elaborate_single_with_info(text, &decl_ast, &decl_roots, k, cp);
+        self.info_cache = Some((k, raw_hash, items));
+        &self.info_cache.as_ref().unwrap().2
+    }
+
+    fn elaborate_single_with_info(
+        &self,
+        text: &str,
+        decl_ast: &s::Ast<'_>,
+        decl_roots: &[s::DeclId],
+        target_k: usize,
+        cp: &Checkpoint,
+    ) -> Vec<InfoItem> {
+        let Some(st) = &self.state else { return Vec::new() };
+        let mut work_ast = decl_ast.clone();
+        let mut m = cp.module.copy();
+        let mut probe = DemandProbe {
+            slots: cp.loaded_slots.clone(),
+            needed_index: false,
+        };
+        if let Ok(items) = run_single_info(
+            &mut work_ast,
+            decl_ast,
+            decl_roots,
+            cp.root_index,
+            target_k,
+            st,
+            &mut m,
+            &mut probe,
+        ) {
+            return items;
+        }
+        if !probe.needed_index {
+            return Vec::new();
+        }
+        // Fallback if the declaration demanded an unloaded import slot.
+        let Some(pinned) = &self.upstream else { return Vec::new() };
+        let Ok(upstream_project) = pinned
+            .upstream
+            .iter()
+            .map(|src| {
+                let mut u = Unit::parse(&src.text)?;
+                u.label = files::label(&src.path);
+                u.imports.clone_from(&src.imports);
+                Ok((src.name.clone(), u))
+            })
+            .collect::<Result<Project<'_>>>()
+        else {
+            return Vec::new();
+        };
+        let Ok((slots, deps)) = import_plan(&pinned.order, &upstream_project, &pinned.build.modules) else {
+            return Vec::new();
+        };
+        let Ok(idx) = lazy::Index::new(&deps, &slots, None, &pinned.view) else {
+            return Vec::new();
+        };
+        let fork = Fork {
+            module: cp.module.copy(),
+            slots: cp.loaded_slots.clone(),
+            next: cp.root_index,
+        };
+        idx.within_ast(&pinned.module_name, text, decl_ast, &[], Some(fork), |start, m, load| {
+            let mut w = decl_ast.clone();
+            run_single_info(&mut w, decl_ast, decl_roots, start, target_k, st, m, load)
+        })
+        .map(|f| f.value)
+        .unwrap_or_default()
     }
 
     /// Check `text` incrementally against pinned imports and checkpoints.
@@ -647,6 +772,60 @@ impl EditorSession {
             }
         }
     }
+}
+
+/// Fast-forward `start..target_k` without recording, then elaborate `target_k`
+/// with `record_info` enabled and return its harvested `InfoItem`s.
+#[allow(clippy::too_many_arguments)]
+fn run_single_info(
+    work_ast: &mut s::Ast<'_>,
+    base_ast: &s::Ast<'_>,
+    decl_roots: &[s::DeclId],
+    start: usize,
+    target_k: usize,
+    st: &FileState,
+    m: &mut Module,
+    load: &mut dyn Load,
+) -> Result<Vec<InfoItem>> {
+    for i in start..target_k {
+        let root = decl_roots[i];
+        let (_, id) = leaf(work_ast, root);
+        if let Some(old) = st.roots.get(i)
+            && st.can_short_circuit_proofs
+            && old.is_theorem
+            && !old.failed
+            && old.slot_delta == 1
+        {
+            let known = old.stmt_known.as_ref().map(|(u, ty)| (*u, ty));
+            state(work_ast, id, known);
+            work_ast.roots.clear();
+            work_ast.roots.push(root);
+            if attempt_elab(m, load, work_ast, false)?.is_ok() {
+                continue;
+            }
+            work_ast.decls[id.0 as usize] = base_ast.decls[id.0 as usize].clone();
+        }
+        work_ast.roots.clear();
+        work_ast.roots.push(root);
+        if attempt_elab(m, load, work_ast, false)?.is_err()
+            && matches!(work_ast[id].kind.item, Item::Theorem(..))
+        {
+            state(work_ast, id, None);
+            work_ast.roots.clear();
+            work_ast.roots.push(root);
+            let _ = attempt_elab(m, load, work_ast, false)?;
+        }
+    }
+    let target_root = decl_roots[target_k];
+    work_ast.roots.clear();
+    work_ast.roots.push(target_root);
+    m.set_recording_info(true);
+    let res = attempt_elab(m, load, work_ast, false);
+    let items = m.take_info();
+    m.set_recording_info(false);
+    // Propagate restarts (`Err(io::Error)`), but keep harvested info on elab failure!
+    let _ = res?;
+    Ok(items)
 }
 
 fn build_pinned_upstream(

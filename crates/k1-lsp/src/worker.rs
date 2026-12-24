@@ -2,7 +2,8 @@
 //! of edits, cancels out-of-date checks immediately when a newer edit arrives,
 //! and checks open buffers incrementally via `EditorSession`.
 use crate::Resolver;
-use crate::protocol::{hex_decode_32, hex_encode, path_from_uri, range, read_message, write_message};
+use crate::hover::{goal_response, hover_response};
+use crate::protocol::{byte_at, hex_decode_32, hex_encode, path_from_uri, range, read_message, write_message};
 use heather_k1_modules::Hash;
 use heather_k1_modules::editor::{CheckControl, Diagnostic, EditorSession, Severity};
 use serde_json::{Value, json};
@@ -189,6 +190,10 @@ impl<W: io::Write> Worker<'_, W> {
                                 "openClose": true,
                                 "change": 1,
                                 "save": { "includeText": false }
+                            },
+                            "hoverProvider": true,
+                            "experimental": {
+                                "goalProvider": "heather/goal"
                             }
                         },
                         "serverInfo": {
@@ -269,6 +274,17 @@ impl<W: io::Write> Worker<'_, W> {
                 {
                     self.skip.entry(uri.to_owned()).or_default().insert(hash);
                 }
+            }
+            (Some("textDocument/hover"), Some(id)) => {
+                // Ensure the document's latest edits in this batch are checked first.
+                self.flush_dirty()?;
+                let result = self.handle_hover(&msg);
+                self.send(json!({ "jsonrpc": "2.0", "id": id, "result": result }))?;
+            }
+            (Some("heather/goal"), Some(id)) => {
+                self.flush_dirty()?;
+                let result = self.handle_goal(&msg);
+                self.send(json!({ "jsonrpc": "2.0", "id": id, "result": result }))?;
             }
             (Some(_), Some(id)) => {
                 self.send(json!({
@@ -378,6 +394,26 @@ impl<W: io::Write> Worker<'_, W> {
         Ok(())
     }
 
+    fn handle_hover(&mut self, msg: &Value) -> Value {
+        let Some((uri, pos)) = position_params(msg) else { return Value::Null };
+        let Some(text) = self.documents.get(&uri).cloned() else { return Value::Null };
+        let byte = byte_at(&text, pos.0, pos.1) as u32;
+        let Some(session) = self.sessions.get_mut(&uri) else { return Value::Null };
+        let imports = session.direct_import_targets();
+        let items = session.info_at(&text, byte).to_vec();
+        let upstream = session.upstream_sources();
+        hover_response(&text, &items, upstream, &imports, byte)
+    }
+
+    fn handle_goal(&mut self, msg: &Value) -> Value {
+        let Some((uri, pos)) = position_params(msg) else { return Value::Null };
+        let Some(text) = self.documents.get(&uri).cloned() else { return Value::Null };
+        let byte = byte_at(&text, pos.0, pos.1) as u32;
+        let Some(session) = self.sessions.get_mut(&uri) else { return Value::Null };
+        let items = session.info_at(&text, byte);
+        goal_response(&text, items, byte)
+    }
+
     fn publish_diagnostics(&mut self, uri: &str, text: &str, diags: &[Diagnostic]) -> io::Result<()> {
         let items: Vec<Value> = diags
             .iter()
@@ -404,6 +440,13 @@ impl<W: io::Write> Worker<'_, W> {
             }
         }))
     }
+}
+
+fn position_params(msg: &Value) -> Option<(String, (u32, u32))> {
+    let uri = msg.pointer("/params/textDocument/uri")?.as_str()?.to_owned();
+    let line = msg.pointer("/params/position/line")?.as_u64()? as u32;
+    let character = msg.pointer("/params/position/character")?.as_u64()? as u32;
+    Some((uri, (line, character)))
 }
 
 fn canonical_or_raw(uri: &str) -> Option<PathBuf> {
