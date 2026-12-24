@@ -298,22 +298,36 @@ namespace World {
     // What each thing was asked then.
     theorem so_far(whose: Linux::Request → Nat, lists: Nat → List<Linux::Reply>, h: History, r: Linux::Request, i: Nat): (ask(after(whose, start(lists), h), whose(r), r)(i)).asked = requests(whose, h, i) ++ mine(whose, r, i, r) { chain(one_more(whose, after(whose, start(lists), h), r, i), map_eq(λ(l: List<Linux::Request>) => l ++ mine(whose, r, i, r), _, _, was_asked(whose, start(lists), h, i))) }
 
-    // What a program asks of each thing, with these answers.
-    fn Plan → Sort { (Nat → List<Linux::Reply>) → Nat → List<Linux::Request> }
-
-    // Every thing was asked only what the plan asks of it, in this order.
-    fn Within(plan: Plan, answers: Nat → List<Linux::Reply>, o: World) → Sort { (i: Nat) → Begins((o(i)).asked, plan(answers, i)) }
-
-    // The same about the calls of a run: those about the thing `i` are the first that the plan asks of it.
-    fn Planned(whose: Linux::Request → Nat, plan: Plan, h: History, s: Sight) → Sort {
-        let r := Linux::Sight::request(s);
-        (more: Nat → List<Linux::Reply>) → more(whose(r)) = Nil → (i: Nat) → Begins(requests(whose, h, i) ++ mine(whose, r, i, r), plan(λ i => answers(whose, h, i) ++ more(i), i))
+    // What a program asks of each thing, with these answers. When it asks something of the thing `last`, as for
+    // its end, it has asked for everything else.
+    struct Plan {
+        asks: (Nat → List<Linux::Reply>) → Nat → List<Linux::Request>,
+        last: Nat,
     }
 
-    theorem planned(whose: Linux::Request → Nat, plan: Plan, h: History, s: Sight, follows: Follows(whose, Within(plan), h, s)): Planned(whose, plan, h, s) {
-        λ more none i => {
+    // What the things were asked is what the plan asks of them first, in this order.
+    record Within(plan: Plan, answers: Nat → List<Linux::Reply>, asked: Nat → List<Linux::Request>) {
+        first: (i: Nat) → Begins(asked(i), plan.asks(answers, i)),
+        whole: ¬(asked(plan.last) = Nil) → (i: Nat) → asked(i) = plan.asks(answers, i),
+    }
+
+    fn all_asked(o: World) → Nat → List<Linux::Request> { λ i => (o(i)).asked }
+
+    // The same about the calls of a run up to `s`.
+    fn Planned(whose: Linux::Request → Nat, plan: Plan, h: History, s: Sight) → Sort {
+        let r := Linux::Sight::request(s);
+        (more: Nat → List<Linux::Reply>) → more(whose(r)) = Nil → Within(plan, λ i => answers(whose, h, i) ++ more(i), λ i => requests(whose, h, i) ++ mine(whose, r, i, r))
+    }
+
+    theorem planned(whose: Linux::Request → Nat, plan: Plan, h: History, s: Sight, follows: Follows(whose, λ answers o => Within(plan, answers, all_asked(o)), h, s)): Planned(whose, plan, h, s) {
+        λ more none => {
+            let r := Linux::Sight::request(s);
             let lists := λ(i: Nat) => answers(whose, h, i) ++ more(i);
-            eq_subst_r(λ(l: List<Linux::Request>) => Begins(l, plan(lists, i)), so_far(whose, lists, h, Linux::Sight::request(s), i), follows(more, none, i))
+            have w := follows(more, none);
+            Within(
+                first = λ i => eq_subst_r(λ(l: List<Linux::Request>) => Begins(l, plan.asks(lists, i)), so_far(whose, lists, h, r, i), w.first(i)),
+                whole = λ some i => chain(flip(so_far(whose, lists, h, r, i)), w.whole(λ nothing => some(chain(flip(so_far(whose, lists, h, r, plan.last)), nothing)), i))
+            )
         }
     }
 }
@@ -377,7 +391,8 @@ theorem calls_of_a_program(
     AsksNext(time = next.time, home = next.home, regs = next.regs, call = next.call, says = follows, going = next.going)
 }
 
-// For a program with a plan for each thing: all calls up to this one are those of the plan.
+// For a program with a plan for each thing: all calls up to this one are the first of the plan, and all of it
+// when this one is about the last thing.
 theorem calls_of_a_plan(
     { n: Nat }, cfg: Config(n), own: Rights,
     run: Lts::Run<_, _>(Step::machine(Isa::x86Isa, cfg)),
@@ -386,10 +401,10 @@ theorem calls_of_a_plan(
     uses: List::contains(own.features, Feature::syscall) = true,
     whose: Linux::Request → Nat, plan: World::Plan,
     t: Nat, v: View, at: Stands(n, cfg, own, run, calm, t, v),
-    program: (answers: Nat → List<Linux::Reply>) → Proceeds(own, whose, λ _ _ => Empty, World::Within(plan, answers), World::start(answers), v),
+    program: (answers: Nat → List<Linux::Reply>) → Proceeds(own, whose, λ _ _ => Empty, λ o => World::Within(plan, answers, World::all_asked(o)), World::start(answers), v),
     calls: History, u: Nat, made: Made(n, cfg, own, run, calm, t, calls, u),
 ):
     AsksNext(n, cfg, own, run, calm, World::Planned(whose, plan), calls, u)
 {
-    AsksNext::allow(World::planned(whose, plan, calls), calls_of_a_program(cfg, own, run, calm, heeds, uses, whose, World::Within(plan), t, v, at, program, calls, u, made))
+    AsksNext::allow(World::planned(whose, plan, calls), calls_of_a_program(cfg, own, run, calm, heeds, uses, whose, λ answers o => World::Within(plan, answers, World::all_asked(o)), t, v, at, program, calls, u, made))
 }

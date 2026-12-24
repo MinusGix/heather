@@ -657,7 +657,7 @@ answers that it got. `calls_so_far` in [`pretend.hthr`](../../lib/std/world/pret
 | [`Linux`](../../lib/x86/Thread/Linux.hthr) | One table with a line for each call: its number, the bytes that Linux may fill, and whether it comes back |
 | [`Proceeds`](../../lib/x86/Thread/Proceeds.hthr) | **What to prove about a program**, as above: for lists of answers, with nothing about runs or the kernel in it |
 | [`SystemCalls`](../../lib/x86/Thread/SystemCalls.hthr) | A rule for each call: `writes`, `reads`, `exits` |
-| [`WholeRun`](../../lib/x86/Thread/WholeRun.hthr) | **What follows for a run.** `calls_of_a_program`: a program with `Proceeds` for all lists of answers does, at any time of any run, what `Stopped` says for the answers of this run, and gets to its next call. `calls_of_a_plan` is the same for a program that says what it asks of each thing |
+| [`WholeRun`](../../lib/x86/Thread/WholeRun.hthr) | **What follows for a run.** `calls_of_a_program`: a program with `Proceeds` for all lists of answers does, at any time of any run, what `Stopped` says for the answers of this run, and gets to its next call. `calls_of_a_plan` is the same for a program with a plan: what it asks of each thing, and which thing comes last |
 | [`Outside`](../../lib/x86/Thread/Outside.hthr) | The standard output and input as lists of answers, for `main` in Heather. `calls_of_main`: all calls of a run, the next one included, are the first that `main` makes with these answers |
 | [`Talks`](../../lib/x86/Thread/Talks.hthr), [`Conversation`](../../lib/x86/Thread/Conversation.hthr) | The step in between, about calls and answers in one row. Nobody has to use it |
 | [`Hello`](../../lib/x86/Thread/Programs/Hello.hthr) | `out.send(b"Hello!\n")` as a whole program, from the function in Heather down to the calls on the full machine. The 33 bytes of code were written by hand, and make the same two calls on a real Linux |
@@ -667,7 +667,8 @@ answers that it got. `calls_so_far` in [`pretend.hthr`](../../lib/std/world/pret
 
 *How several lists become one history.* A run has calls and answers in one row. `whose` sorts them, so the answers that a thing gave are a list, and with these lists `Proceeds` follows the run up to the call that has no answer yet. There
 `Stopped` holds, for the lists of this run and for **any answers after them** of the other things. So what a thread asks for can't depend on an answer that nobody has given yet, and that is as much of the order between two things as the
-meaning of `main` has: `Pass` can't write what it hasn't read. Which of two calls came first when neither needs the other isn't said.
+meaning of `main` has: `Pass` can't write what it hasn't read. Which of two calls came first when neither needs the other isn't said, with one exception: the end.
+Without more, a program that ends at once would fit too, since it has asked each thing for the first part of what `main` asks. So a plan names the thing that comes last, and when that is asked, everything else was asked completely. `Pass::not_at_once` is the test of it.
 
 `Proceeds` for the lists of a run, and not `Talks` for all answers at once: with a longer list the proof starts again at the first view, and nothing says that it takes the same way through the views in between.
 

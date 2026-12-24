@@ -342,19 +342,37 @@ namespace Pass {
         }
     }
 
-    // What `main` asks of its input and its output, and then the program ends with the status 0.
-    fn plan → World::Plan { λ answers => asked(run(World::start(answers))) }
+    // What `main` asks of its input and its output, and after all of that the program ends with the status 0.
+    fn plan → World::Plan { World::Plan { asks: λ answers => asked(run(World::start(answers))), last: 2 } }
 
-    theorem within(answers: Nat → List<Linux::Reply>, o: World, so: run(World::start(answers)) = (In { thing: o(0) }, Out { thing: o(1) }), last: Begins((o(2)).asked, [exit]), quiet: (i: Nat) → (o(Succ(Succ(Succ(i))))).asked = Nil): World::Within(plan, answers, o) {
-        λ i => match i {
-            Zero => ⟨Nil, chain(map_eq(λ(got: Pair<In, Out>) => got.fst.thing.asked, _, _, so), flip(append_nil(_)))⟩,
-            Succ(i) => match i {
-                Zero => ⟨Nil, chain(map_eq(λ(got: Pair<In, Out>) => got.snd.thing.asked, _, _, so), flip(append_nil(_)))⟩,
-                Succ(i) => match i {
-                    Zero => last,
-                    Succ(i) => ⟨Nil, flip(chain(append_nil(_), quiet(i)))⟩
+    fn Keeps(answers: Nat → List<Linux::Reply>) → World → Sort { λ o => World::Within(plan, answers, World::all_asked(o)) }
+
+    // Nothing was said about the end yet.
+    theorem not_yet(asked: List<Linux::Request>, none: asked = Nil): Begins(asked, [exit]) { ⟨[exit], map_eq(λ(asked: List<Linux::Request>) => asked ++ [exit], _, _, flip(none))⟩ }
+
+    // `main` is at `o`, and the end is still to come or was the only call besides.
+    theorem within(answers: Nat → List<Linux::Reply>, o: World, so: run(World::start(answers)) = (In { thing: o(0) }, Out { thing: o(1) }), last: (o(2)).asked = Nil ∨ (o(2)).asked = [exit], quiet: (i: Nat) → (o(Succ(Succ(Succ(i))))).asked = Nil): Keeps(answers, o) {
+        have most: (i: Nat) → ((o(2)).asked = [exit]) ∨ ¬(i = 2) → (o(i)).asked = plan.asks(answers, i) := λ i h => match i generalizing (h) {
+            Zero => map_eq(λ(got: Pair<In, Out>) => got.fst.thing.asked, _, _, flip(so)),
+            Succ(i) => match i generalizing (h) {
+                Zero => map_eq(λ(got: Pair<In, Out>) => got.snd.thing.asked, _, _, flip(so)),
+                Succ(i) => match i generalizing (h) {
+                    Zero => match h {
+                        Inl(ended) => ended,
+                        Inr(other) => false_elim(other(Refl()))
+                    },
+                    Succ(i) => quiet(i)
                 }
             }
+        };
+        let asked := World::all_asked(o);
+        have same: (i: Nat) → asked(i) = plan.asks(answers, i) → Begins(asked(i), plan.asks(answers, i)) := λ i h => ⟨Nil, flip(chain(append_nil(_), h))⟩;
+        match last {
+            Inl(nothing) => World::Within(
+                first = λ i => if two: i = 2 { eq_subst_l(λ(i: Nat) => Begins(asked(i), plan.asks(answers, i)), two, not_yet(_, nothing)) } else { same(i, most(i, Inr(two))) },
+                whole = λ some => false_elim(some(nothing))
+            ),
+            Inr(ended) => World::Within(first = λ i => same(i, most(i, Inl(ended))), whole = λ _ i => most(i, Inl(ended)))
         }
     }
 
@@ -380,15 +398,12 @@ namespace Pass {
         chain(answer, map_eq(λ(all: Bool) => if all { main(input, after) } else { (input, after) }, _, _, h))
     }
 
-    // Nothing was said about the end yet.
-    theorem not_yet(asked: List<Linux::Request>, none: asked = Nil): Begins(asked, [exit]) { ⟨[exit], map_eq(λ(asked: List<Linux::Request>) => asked ++ [exit], _, _, flip(none))⟩ }
-
     // The last call.
-    theorem ends({ own: Rights }, { base: Linear }, p: Program(Rights::using(own, features), base, code), answers: Nat → List<Linux::Reply>, o: World, same: run(World::start(answers)) = (In { thing: o(0) }, Out { thing: o(1) }), quiet: (i: Nat) → (o(Succ(Succ(i)))).asked = Nil, w: View, at: AtExit(base, w)): Proceeds(Rights::using(own, features), whose, λ _ _ => Empty, World::Within(plan, answers), o, w) {
+    theorem ends({ own: Rights }, { base: Linear }, p: Program(Rights::using(own, features), base, code), answers: Nat → List<Linux::Reply>, o: World, same: run(World::start(answers)) = (In { thing: o(0) }, Out { thing: o(1) }), quiet: (i: Nat) → (o(Succ(Succ(i)))).asked = Nil, w: View, at: AtExit(base, w)): Proceeds(Rights::using(own, features), whose, λ _ _ => Empty, Keeps(answers), o, w) {
         let mine := Rights::using(own, features);
         have here: SysCall::Here(mine, w) := call_at(base, _, (Code::placed_from(mine, base, code, 63, p.placed)).fst, w, at.rip);
-        have last: Begins((World::ask(o, 2, exit)(2)).asked, [exit]) := ⟨Nil, flip(chain(append_nil(_), chain(World::asks_one(o(2), exit), map_eq(λ(asked: List<Linux::Request>) => asked ++ [exit], _, _, quiet(0)))))⟩;
-        Proceeds::exits(Linux::Exiting(here = here, number = at.rax, status = at.rdi), λ _ => within(answers, World::ask(o, 2, exit), same, last, λ i => quiet(Succ(i))))
+        have last: (World::ask(o, 2, exit)(2)).asked = [exit] := chain(World::asks_one(o(2), exit), map_eq(λ(asked: List<Linux::Request>) => asked ++ [exit], _, _, quiet(0)));
+        Proceeds::exits(Linux::Exiting(here = here, number = at.rax, status = at.rdi), λ _ => within(answers, World::ask(o, 2, exit), same, Inr(last), λ i => quiet(Succ(i))))
     }
 
     // What Linux has put into the buffer is what `main` was given.
@@ -399,14 +414,14 @@ namespace Pass {
     }
 
     // From the first SYSCALL on, whatever the answers are.
-    theorem round({ own: Rights }, { base, buffer: Linear }, p: Program(Rights::using(own, features), base, code), mine: Mine(own, buffer), answers: Nat → List<Linux::Reply>, left: List<Linux::Reply>, o: World, is: (o(0)).answers = left, at: Where(answers, o), w: View, a: AtRead(base, buffer, w)): Proceeds(Rights::using(own, features), whose, λ _ _ => Empty, World::Within(plan, answers), o, w) {
+    theorem round({ own: Rights }, { base, buffer: Linear }, p: Program(Rights::using(own, features), base, code), mine: Mine(own, buffer), answers: Nat → List<Linux::Reply>, left: List<Linux::Reply>, o: World, is: (o(0)).answers = left, at: Where(answers, o), w: View, a: AtRead(base, buffer, w)): Proceeds(Rights::using(own, features), whose, λ _ _ => Empty, Keeps(answers), o, w) {
         let own' := Rights::using(own, features);
         have reading: (w: View) → AtRead(base, buffer, w) → Linux::Reading(own', w, bv(0, 64), 4096) := λ w a => {
             have here: SysCall::Here(own', w) := call_at(base, _, (Code::placed_from(own', base, code, 17, p.placed)).fst, w, a.rip);
             Linux::Reading(here = here, number = a.rax, file = a.rdi, size = map_eq(λ(x: Bits(64)) => Bits::toNat(x), _, _, a.rdx), mine = eq_subst_l(λ(start: Linear) => Rights::Writes(own, Range(start = start, size = 4096)), a.rsi, mine))
         };
         match left generalizing (o, is, at, w, a) {
-            Nil => Proceeds::reads(reading(w, a), λ _ => within(answers, World::ask(o, 0, read), chain(at.same, next_is(o, _, World::gives_none(o(0), read, is))), not_yet(_, at.quiet(0)), λ i => at.quiet(Succ(i))), λ _ _ got _ => false_elim(nil_cons(chain(flip(is), got)))),
+            Nil => Proceeds::reads(reading(w, a), λ _ => within(answers, World::ask(o, 0, read), chain(at.same, next_is(o, _, World::gives_none(o(0), read, is))), Inl(at.quiet(0)), λ i => at.quiet(Succ(i))), λ _ _ got _ => false_elim(nil_cons(chain(flip(is), got)))),
             Cons(answer, left) with (later) => Proceeds::reads(reading(w, a), λ none => false_elim(nil_cons(chain(flip(none), is))), λ x _ got u => {
                 let before := w;
                 let after := World::ask(o, 0, read);
@@ -432,7 +447,7 @@ namespace Pass {
                                 have some := ok.left;
                                 by omega
                             };
-                            within(answers, done, chain(so, sent_is(_, _, t, _, World::gives_none(after(1), write(t), none), false, part_is(x, _, zero))), not_yet(_, at.quiet(0)), λ i => at.quiet(Succ(i)))
+                            within(answers, done, chain(so, sent_is(_, _, t, _, World::gives_none(after(1), write(t), none), false, part_is(x, _, zero))), Inl(at.quiet(0)), λ i => at.quiet(Succ(i)))
                         }, λ y _ got u => {
                             let v := Linux::behind(w, Linux::Service::write, y, u);
                             have rip: v.rip = base + bv(51, 64) := chain(map_eq(λ(a: Linear) => a + bv(2, 64), _, _, b.rip), Linear::plus_plus(base, 49, 2));
@@ -454,10 +469,21 @@ namespace Pass {
         }
     }
 
+    // A program that ends at once isn't one of these.
+    theorem not_at_once(s: Sight, ends: Linux::Sight::request(s) = exit): ¬World::Planned(whose, plan, Nil, s) {
+        λ planned => {
+            let ended := λ(r: Linux::Request) => (more: Nat → List<Linux::Reply>) → more(whose(r)) = Nil → World::Within(plan, λ i => Nil ++ more(i), λ i => Nil ++ World::mine(whose, r, i, r));
+            have w := (eq_subst_r(ended, ends, planned))(λ _ => Nil, Refl());
+            let nothing := λ(_: Nat) => Nil<Linux::Reply>;
+            have reads: plan.asks(nothing, 0) = [read] := map_eq(λ(got: Pair<In, Out>) => got.fst.thing.asked, _, _, next_is(World::start(nothing), _, World::gives_none(World::start(nothing)(0), read, Refl())));
+            nil_cons(chain(w.whole(λ none => nil_cons(flip(none)), 0), reads))
+        }
+    }
+
     // On the full machine, in every run where the thread is undisturbed and Linux does as assumed: whatever the
     // calls so far, those about the input are the first that `main` makes about its input, with the answers of
-    // this run, and those about the output are the first that it makes about its output. When `main` is through,
-    // the program ends with the status 0, and it asks for nothing else.
+    // this run, and those about the output are the first that it makes about its output. The program ends
+    // when `main` is through, and not before, with the status 0, and it asks for nothing else.
     theorem on_machine(
         { n: Nat }, { cfg: Config(n) }, { own: Rights },
         { run: Lts::Run<_, _>(Step::machine(Isa::x86Isa, cfg)) },
