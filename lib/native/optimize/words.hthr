@@ -166,7 +166,8 @@ namespace Native {
                     invert_lanes => append(b"!", nth_text(xs, 0)),
                     any_lane => called(b"Lanes::any", xs),
                     lane_bits(_) => called(b"Lanes::bits", xs),
-                    store_lanes(_) => called(b"Lanes::store", xs)
+                    store_lanes(_) => called(b"Lanes::store", xs),
+                    pair_lanes(_) => called(b"pairs", xs)
                 }
             }
 

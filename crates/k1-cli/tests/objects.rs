@@ -674,6 +674,19 @@ int main(void) {
         for (uint64_t k = 0; k < 8; k++) { shorts[count + k] |= 1; product = (uint16_t)(product * (uint16_t)((uint32_t)shorts[count + k] * factor)); }
         CHECK(products(shorts, 8 + count, factor, count) == product);
 
+        /* Longer words, where half of the lanes have the top bit. */
+        uint8_t *left = room(16), *right = room(16), *signs = room(32);
+        uint16_t *halves = room(48);
+        uint64_t apart = 0, total = 0;
+        uint32_t of_bytes = 0;
+        for (uint64_t k = 0; k < 16; k++) apart ^= (uint64_t)left[k] - (uint64_t)right[k];
+        CHECK(far_apart(left, 16, right, 16) == apart);
+        for (uint64_t k = 0; k < 24; k++) total += (uint64_t)(int64_t)(int16_t)halves[k];
+        for (uint64_t k = 0; k < 8; k++) total += (uint64_t)(int64_t)(int32_t)ys[k];
+        CHECK(signed_total(halves, 24, ys, 8) == total);
+        for (uint64_t k = 0; k < 32; k++) of_bytes += (uint32_t)(int32_t)(int8_t)signs[k];
+        CHECK(signed_bytes(signs, 32) == of_bytes);
+
         /* Answers to tests, for close and equal values too, and for ones with the top bit. */
         uint8_t *text = room(32 + count);
         uint32_t *us = room(64), *vs = room(64), *few = room(16), letters = 0, less = 0;
@@ -721,7 +734,7 @@ int main(void) {
 #[test]
 fn lanes_give_what_c_gives_one_by_one() {
     let at = Place::new("lanes");
-    let exports = ["mixed", "products", "parity", "common_bits", "over_a_call", "two_gib_along", "small_letters", "less_or_seven", "less_with_sign", "any_far", "polynomial", "crossed", "over_one_another"].map(|name| ["--export", name]).concat();
+    let exports = ["mixed", "products", "parity", "common_bits", "over_a_call", "far_apart", "signed_total", "signed_bytes", "two_gib_along", "small_letters", "less_or_seven", "less_with_sign", "any_far", "polynomial", "crossed", "over_one_another"].map(|name| ["--export", name]).concat();
     at.ok(&[&["build", &format!("{ROOT}/lib/native/examples/lanes.hthr"), "--obj", "lanes.o", "--header", "lanes.h"], &exports[..]].concat());
     at.write("caller.c", LANES_CALLER);
     at.run("cc", &["-std=c99", "-Wall", "-Wextra", "-Werror", "-O2", "caller.c", "lanes.o", "-o", "caller"]);
@@ -1068,7 +1081,8 @@ fn a_main_becomes_a_program_without_a_linker() {
     let at = Place::new("program");
     at.write("prints.hthr", PRINTS);
     let said = at.beside(&["build", "prints.hthr", "--proof", "proof.hthr"]);
-    assert!(said.contains("Proved: when Linux starts the program, ") && said.ends_with("wrote prints, proof.hthr\n"), "{said}");
+    // The first build after a change of the compiler also says that it checks the compiler.
+    assert!(said.contains("Proved: when Linux starts the program, ") && said.contains("\nwrote prints, proof.hthr\n"), "{said}");
     let start = |to: Stdio| Command::new(at.0.join("prints")).env_clear().stdout(to).stderr(Stdio::piped()).output().unwrap();
     let out = start(Stdio::piped());
     assert_eq!((out.status.code(), &*out.stdout, &*out.stderr), (Some(200), &b"...HELLO\nend\n"[..], &b"hello\n"[..]));

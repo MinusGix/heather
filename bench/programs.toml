@@ -30,6 +30,13 @@ forms = ["checksum_by_hand"]
 why = """`checksum` with its two loops written in the program. There the length is known before the loop, which saves one instruction in a round and no time."""
 instructions = 0.98
 
+[sum_in_lanes]
+asks = "Words that get longer on the way"
+item = "word"
+forms = ["sum_in_lanes"]
+why = """`sum` with the library's loop for `Lanes<u64, 8>`, in a line, and a line of proof. Eight words are read in a round, and each half of a register becomes two words of 64 bits. gcc and rustc have the plain loop: rustc makes nearly the same code from it, gcc does so at `-O3`. A round tests twice whether there are eight words at all, which is 3 of its 20 instructions."""
+instructions = 2.51
+
 [xor_into]
 asks = "Two buffers, and a store in each round"
 item = "byte"

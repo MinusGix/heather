@@ -415,13 +415,20 @@ namespace Native {
                 let to := and_then(is_buffer(at_(0)), and_then(can(b.area), arg_below(b.ptr, n)));
                 Chosen::mk(and_then(to, and_then(and_then(Spread::whole(m, w), Spread::reaches(r, count)), and_then(is_word(at_(1)), and_then(is_lanes(at_(2)), Spread::low_registers(x, count, n))))), Spread::store_code(r, x, count), buffer_after(b, now, touch), n, touch(b.area))
             },
+            pair_lanes(w) => {
+                let a := registers_of(at_(0));
+                let b := registers_of(at_(1));
+                let count := registers_for(m, w);
+                Chosen::mk(and_then(and_then(Spread::has_wider(w), Spread::whole(m, w)), and_then(and_then(is_lanes(at_(0)), Spread::low_registers(a, count, n)), and_then(is_lanes(at_(1)), Spread::low_registers(b, count, n)))), Spread::pairs_code(w, a, b, n, count), Desc::lanes(Spread::from_(n), wider(w)), n + 2 * (2 * count), Nil)
+            },
             fold_lanes(k, w) => {
                 let a := registers_of(at_(0));
                 let count := registers_for(m, w);
-                let t := Spread::halvings(count)(count);
+                let c := Spread::halvings(count)(count);
+                let more := std::num::nat::sub(c.fst, 1);
                 match Spread::adds_up(k, w) {
                     None => just(false, Desc::gone, n),
-                    Some(o) => Chosen::mk(and_then(Spread::whole(m, w), and_then(same(Spread::doubled(t), count), and_then(is_lanes(at_(0)), Spread::low_registers(a, count, n)))), Spread::together_code(o, w, t, a, n), Desc::word(Arg::at_(Spread::together_place(w, t, n))), Succ(Spread::together_place(w, t, n)), Nil)
+                    Some(o) => Chosen::mk(and_then(Spread::whole(m, w), and_then(same(Spread::doubled_from(Succ(more), c.snd), count), and_then(is_lanes(at_(0)), Spread::low_registers(a, count, n)))), Spread::together_code(o, w, more, c.snd, a, n), Desc::word(Arg::at_(Spread::together_place(w, more, c.snd, n))), Succ(Spread::together_place(w, more, c.snd, n)), Nil)
                 }
             },
             compare_lanes(k, w) => {
