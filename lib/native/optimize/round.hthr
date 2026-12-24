@@ -16,15 +16,17 @@ import self::words;
 namespace Native {
     namespace Optimize {
         namespace Report {
-            // Operations with their comparisons, and the jumps on tests beside them.
+            // Operations with their comparisons, and the jumps on tests beside them. `cost` is what all of it
+            // costs by the prices of the optimizer, where a jump costs 1.
             struct Tally {
+                cost: Nat,
                 operations: Nat,
                 loads: Nat,
                 stores: Nat,
                 tests: Nat
             }
 
-            fn no_work → Tally() { Tally::mk(0, 0, 0, 0) }
+            fn no_work → Tally() { Tally::mk(0, 0, 0, 0, 0) }
 
             // Constants are part of the instruction that uses them, and some operations are no code.
             fn is_work(o: Op) → Bool {
@@ -40,8 +42,8 @@ namespace Native {
                 }
             }
 
-            fn with_op(o: Op, a: Tally) → Tally() {
-                let b = one_of(is_work(o), a with { operations = Succ(a.operations) }, a);
+            fn with_op(price: Op → Nat, o: Op, a: Tally) → Tally() {
+                let b = one_of(is_work(o), a with { cost = price(o) + a.cost, operations = Succ(a.operations) }, a);
                 match o {
                     load(_) => b with { loads = Succ(b.loads) },
                     store(_) => b with { stores = Succ(b.stores) },
@@ -57,7 +59,7 @@ namespace Native {
                     None => b,
                     Some(x) => match b {
                         None => a,
-                        Some(y) => one_of(leb(x.operations + x.tests, y.operations + y.tests), b, a)
+                        Some(y) => one_of(leb(x.cost, y.cost), b, a)
                     }
                 }
             }
@@ -140,17 +142,17 @@ namespace Native {
                 }
             }
 
-            fn work_in(outs: Ways(), us: Scope(), c: Code(outs, us)) → (loops: Nat) → List<Tallies()> → Work() {
+            fn work_in(price: Op → Nat, outs: Ways(), us: Scope(), c: Code(outs, us)) → (loops: Nat) → List<Tallies()> → Work() {
                 match c {
                     jump(outs, _, vs, l, _) => |_, ls| Work::mk(label_ways(outs, vs, l)(ls), Nil),
                     set(_, _, o, _, _) with (rest) => |k, ls| {
                         let w = rest(k, ls);
-                        w with { ways = map(w.ways, |x: Option<Tally>| Option::map(x, with_op(o))) }
+                        w with { ways = map(w.ways, |x: Option<Tally>| Option::map(x, with_op(price, o))) }
                     },
                     branch(_, _, _, _, _) with (yes, no) => |k, ls| {
                         let a = yes(k, ls);
                         let b = no(k, ls);
-                        Work::mk(map(dearest(a.ways)(b.ways), |x: Option<Tally>| Option::map(x, |t: Tally| t with { tests = Succ(t.tests) })), append(a.loops, b.loops))
+                        Work::mk(map(dearest(a.ways)(b.ways), |x: Option<Tally>| Option::map(x, |t: Tally| t with { cost = Succ(t.cost), tests = Succ(t.tests) })), append(a.loops, b.loops))
                     },
                     block(_, _, _, _, _) with (first, then) => |k, ls| {
                         let b = then(k, ls);
@@ -169,7 +171,7 @@ namespace Native {
             fn deeper(a, b: Round) → Round() {
                 let m = count(a.rounds);
                 let n = count(b.rounds);
-                one_of(same(m, n), one_of(leb(a.tally.operations + a.tally.tests, b.tally.operations + b.tally.tests), b, a), one_of(leb(m, n), b, a))
+                one_of(same(m, n), one_of(leb(a.tally.cost, b.tally.cost), b, a), one_of(leb(m, n), b, a))
             }
 
             fn deepest(rs: List<Round>) → Option<Round> {
@@ -184,8 +186,8 @@ namespace Native {
 
             // How deep the innermost loop is, and its dearest round. Without a loop it is the dearest way through
             // the function, 0 loops deep. For that, the ways out of the function count as one more loop around.
-            fn dearest_round(outs: Ways(), us: Scope(), c: Code(outs, us)) → Pair<Nat, Tally> {
-                let w = work_in(outs, us, c)(1, map(outs, |_| next_round(0)));
+            fn dearest_round(price: Op → Nat, outs: Ways(), us: Scope(), c: Code(outs, us)) → Pair<Nat, Tally> {
+                let w = work_in(price, outs, us, c)(1, map(outs, |_| next_round(0)));
                 match deepest(w.loops) {
                     Some(r) => (std::num::nat::sub(count(r.rounds), 1), r.tally),
                     None => (0, match tally_of(0)(w.ways) {

@@ -323,7 +323,7 @@ fn the_report_has_three_forms() {
     let build = ["build", "facts.hthr", "--export", "low", "--export", "sum_of", "--export", "mixed", "--export", "either", "--export", "half", "--obj", "facts.o"];
     let all = |name: &str| at.answer(&[&build[..], &[&format!("--report={name}")]].concat()).split_once(&format!("\n\n{name}\n")).unwrap().1.to_owned();
     // With the place of the expression and the name of the rule, which is a theorem.
-    let low = |value: &str, limit: u64| format!("`({value}) & {limit}` is `{value}` by the rule `Native::Optimize::Standard::and_low`, if this is known: `({value}) <= {limit}`. That would save about 1 cycle");
+    let low = |value: &str, limit: u64| format!("`({value}) & {limit}` is `{value}` by the rule `Native::Optimize::Standard::and_low`, if this is known: `({value}) <= {limit}`");
     let said = all("low");
     assert!(said.ends_with(&format!("  did\n    nothing\n\n  is left\n    no load, store, division or test\n\n  would help\n    {}27: {}\n", line("fn low"), low("x + y", 255))), "{said}");
     assert!(all("sum_of").ends_with("  would help\n    no fact that a rule asks for is missing\n"));
@@ -334,7 +334,7 @@ fn the_report_has_three_forms() {
     // The deepest loop first. An expression is written as in the source, and a name stands for its value.
     let mixed = all("mixed");
     let help: Vec<_> = mixed.split("would help\n").nth(1).unwrap().lines().take(2).collect();
-    assert!(help[0].contains(&format!("{}14: ", line("(i * k)"))) && help[0].ends_with("(i * k) <= 65535`. That would save about 1 cycle in each round"), "{mixed}");
+    assert!(help[0].contains(&format!("{}14: ", line("(i * k)"))) && help[0].ends_with("(i * k) <= 65535`"), "{mixed}");
     assert_eq!(help[1], format!("    {}10: {}", line("(both & 255)"), low("x + k", 255).replacen("(x + k) & 255", "both & 255", 1)));
     // Two loops have such an expression, so it names neither.
     let either = all("either");
@@ -344,7 +344,7 @@ fn the_report_has_three_forms() {
     let short = at.answer(&[&build[..], &["--report"]].concat());
     let row = short.lines().find(|l| l.starts_with("half ")).unwrap();
     assert!(row.contains(&format!("`(hi - lo) / 2` is `(hi - lo) >> 1` (line {})", line("(hi - lo) / 2").split(':').nth(1).unwrap())) && row.ends_with("2 tests"), "{short}");
-    assert!(short.contains("\nwould help most\n  ") && short.contains("\n    saves about 1 cycle in each round\n"), "{short}");
+    assert!(short.contains("\nwould help most\n  ") && short.contains("\n    saves about 2 cycles in each round\n"), "{short}");
 
     // Nothing but JSON, with the same lines.
     let json: serde_json::Value = serde_json::from_str(&at.answer(&[&build[..], &["--report", "--json"]].concat())).unwrap();
@@ -674,6 +674,19 @@ int main(void) {
         for (uint64_t k = 0; k < 8; k++) { shorts[count + k] |= 1; product = (uint16_t)(product * (uint16_t)((uint32_t)shorts[count + k] * factor)); }
         CHECK(products(shorts, 8 + count, factor, count) == product);
 
+        /* Longer words, where half of the lanes have the top bit. */
+        uint8_t *left = room(16), *right = room(16), *signs = room(32);
+        uint16_t *halves = room(48);
+        uint64_t apart = 0, total = 0;
+        uint32_t of_bytes = 0;
+        for (uint64_t k = 0; k < 16; k++) apart ^= (uint64_t)left[k] - (uint64_t)right[k];
+        CHECK(far_apart(left, 16, right, 16) == apart);
+        for (uint64_t k = 0; k < 24; k++) total += (uint64_t)(int64_t)(int16_t)halves[k];
+        for (uint64_t k = 0; k < 8; k++) total += (uint64_t)(int64_t)(int32_t)ys[k];
+        CHECK(signed_total(halves, 24, ys, 8) == total);
+        for (uint64_t k = 0; k < 32; k++) of_bytes += (uint32_t)(int32_t)(int8_t)signs[k];
+        CHECK(signed_bytes(signs, 32) == of_bytes);
+
         /* Answers to tests, for close and equal values too, and for ones with the top bit. */
         uint8_t *text = room(32 + count);
         uint32_t *us = room(64), *vs = room(64), *few = room(16), letters = 0, less = 0;
@@ -721,7 +734,7 @@ int main(void) {
 #[test]
 fn lanes_give_what_c_gives_one_by_one() {
     let at = Place::new("lanes");
-    let exports = ["mixed", "products", "parity", "common_bits", "over_a_call", "two_gib_along", "small_letters", "less_or_seven", "less_with_sign", "any_far", "polynomial", "crossed", "over_one_another"].map(|name| ["--export", name]).concat();
+    let exports = ["mixed", "products", "parity", "common_bits", "over_a_call", "far_apart", "signed_total", "signed_bytes", "two_gib_along", "small_letters", "less_or_seven", "less_with_sign", "any_far", "polynomial", "crossed", "over_one_another"].map(|name| ["--export", name]).concat();
     at.ok(&[&["build", &format!("{ROOT}/lib/native/examples/lanes.hthr"), "--obj", "lanes.o", "--header", "lanes.h"], &exports[..]].concat());
     at.write("caller.c", LANES_CALLER);
     at.run("cc", &["-std=c99", "-Wall", "-Wextra", "-Werror", "-O2", "caller.c", "lanes.o", "-o", "caller"]);
@@ -1002,25 +1015,24 @@ fn object_of(test: &str, text: &str) -> Vec<u8> {
     fs::read(at.0.join("one.o")).unwrap()
 }
 
-/// `lower_bound` of std::cost is written for any kind of number, any elements and any comparison
-/// that it is lent. On words that must not cost anything: the object files are equal, byte for byte.
+/// `lower_bound` of std::cost is written for any kind of number, and for elements of any type that
+/// can be compared. On words that must not cost anything: the object files are equal, byte for byte.
 #[test]
 fn a_program_for_any_kind_of_number_is_as_good_as_one_for_words() {
     let any = r#"
 import std::word;
+import std::finite::orders;
 import std::cost::lower_bound;
-import std::cost::operation;
-struct Less { }
-instance Operation<Less, Pair<u32, u32>, Bool> { call := λ less p => (BitVec::unsigned_lt_bit(p.fst, p.snd), less) }
-fn f(xs: List<u32>, key: u32, n: u64, fits: n.toNat() <= len(xs)) → u64 { (lower_bound(Less::mk, xs, n, key, fits)).fst }
+fn f(xs: List<u32>, key: u32) → u64 { lower_bound(xs, key) }
 "#;
     let words = r#"
 import std::word;
-fn f(xs: List<u32>, key: u32, n: u64, fits: n.toNat() <= len(xs)) → u64 {
-    let mut lo = 0;
-    let mut hi = n;
+fn f(xs: List<u32>, key: u32) → u64 {
+    let n: u64 := BitVec::ofNat(len(xs));
+    let mut lo := 0;
+    let mut hi := n;
     while lo < hi && hi <= n {
-        let m = lo + (hi - lo) / 2;
+        let m := lo + (hi - lo) / 2;
         if xs[m] < key { lo := m + 1; } else { hi := m; }
     }
     lo
@@ -1112,7 +1124,8 @@ fn a_main_becomes_a_program_without_a_linker() {
     let at = Place::new("program");
     at.write("prints.hthr", PRINTS);
     let said = at.beside(&["build", "prints.hthr", "--proof", "proof.hthr"]);
-    assert!(said.contains("Proved: when Linux starts the program, ") && said.ends_with("wrote prints, proof.hthr\n"), "{said}");
+    // The first build after a change of the compiler also says that it checks the compiler.
+    assert!(said.contains("Proved: when Linux starts the program, ") && said.contains("\nwrote prints, proof.hthr\n"), "{said}");
     let start = |to: Stdio| Command::new(at.0.join("prints")).env_clear().stdout(to).stderr(Stdio::piped()).output().unwrap();
     let out = start(Stdio::piped());
     assert_eq!((out.status.code(), &*out.stdout, &*out.stderr), (Some(200), &b"...HELLO\nend\n"[..], &b"hello\n"[..]));

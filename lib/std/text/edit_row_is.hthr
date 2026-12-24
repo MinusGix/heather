@@ -172,7 +172,7 @@ namespace EditRow {
         have more: len(Cons(x, rest)) = Succ(len(rest)) := Refl();
         have longer: len(append(done, [x])) = len(done) + 1 := len_append(done, [x]);
         have start: Between(done, x, ys, t, i, i + 1, 0) := first_between(done, x, ys, r, t, i, by omega, count, is_row, put);
-        ⟨append(done, [x]), trans(_, _, _, append_assoc(done, [x], rest), whole), by omega, inner(row, xs, ys, room, small, done, by omega, short_y, x, t, i, i + 1, start)⟩
+        ⟨append(done, [x]), append_assoc(done, [x], rest).trans(whole), by omega, inner(row, xs, ys, room, small, done, by omega, short_y, x, t, i, i + 1, start)⟩
     }
 
     theorem outer(row: List<u32>, xs, ys: List<u8>, room: len(ys) < len(row), small: Fits<u64>(len(row)), short: len(xs) < 0xffffffff, short_y: len(ys) < 0xffffffff, r: Buffer(u32, Succ(len(ys))), start: IsRow(Nil, ys, r)): IsRow(xs, ys, (Loop::run(distance::loop2(row, xs, ys, room, small), (xs, (r, 0)))).r) {
@@ -230,7 +230,7 @@ namespace EditRow {
                 rw(put_other(j, here));
                 filled.right(j, by omega)
             };
-            trans(_, _, _, value, sym(_, _, size))
+            value.trans(size.symm)
         }
     }
 

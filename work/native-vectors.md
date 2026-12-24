@@ -16,6 +16,8 @@ A heap that asks Linux when it has no room left, which is what a program gets if
 Step 4 waits for references in the new compiler (assumptions 1, 3 and 6 in §14 of the design). The compiler takes `take`, `give` and `Pages::new` of the heap, and a test runs them from C (`the_heap_runs_in_c`).
 
 ## Handoff
-On 2026-12-24 a program with a growing list in a fixed room went all the way to a file that Linux starts ([primes](../lib/native/examples/primes.hthr)), with a theorem about it. With `claude/next` ee5aa96e1 the full `scripts/test` passed: 1272 passed, 0 failed, 12 ignored (commit e6c5930e6). Many of its proofs rest on the fast kernel alone ([[small-kernel-opens-numbers-under-succ]]). The machine's side of the two calls to Linux is asked for in [[heap-asks-linux-to-move-pages]].
+On the same day `print_primes_on<M: Memory>` was written once for three memories: one that asks Linux, a fixed room, and an arena ([one page about it](../docs/native/program-memory.md)). All three are proved in the source, and the fixed room is compiled. With `claude/next` 5a7dd570b the full `scripts/test` passed on c8ea7efa3: 1300 passed, 0 failed, 12 ignored.
+
+On 2026-12-24 a program with a growing list in a fixed room went all the way to a file that Linux starts ([primes](../lib/native/examples/primes/file.hthr)), with a theorem about it. With `claude/next` ee5aa96e1 the full `scripts/test` passed: 1272 passed, 0 failed, 12 ignored (commit e6c5930e6). Many of its proofs rest on the fast kernel alone ([[small-kernel-opens-numbers-under-succ]]). The machine's side of the two calls to Linux is asked for in [[heap-asks-linux-to-move-pages]].
 
 [Running out of memory](../docs/native/ran-out.md) says how a routine comes back with "ran out", and asks machine code one question. See `docs/native/native-heap-arena-design.md` for the reasons behind the old arena, and [[arena-handles-push-and-new-vec]]. Bring the same operations back to the growable map.

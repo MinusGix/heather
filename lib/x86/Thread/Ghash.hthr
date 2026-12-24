@@ -44,13 +44,13 @@ namespace Ghash {
             have parts: mul(j, 32) + b = i := std::num::nat::div_mul_add_mod(i, 32);
             have inside: b < 32 := by omega;
             have place: i = mul(32, j) + b := by omega;
-            have at: ∀ z: Bits(128), Bits::bit(z, i) == Bits::bit(Bits::lane(z, 32, j), b) := λ z => chain(cong_fn(Bits::bit(z), place), flip(Lanes::lane_bit(z, 32, j, b, inside)));
-            chain(at(x), chain(cong_fn(λ w => Bits::bit(w, b), same(j, by omega)), flip(at(y))))
+            have at: ∀ z: Bits(128), Bits::bit(z, i) == Bits::bit(Bits::lane(z, 32, j), b) := λ z => Eq::trans(cong_fn(Bits::bit(z), place), Lanes::lane_bit(z, 32, j, b, inside));
+            Eq::trans(at(x), Eq::trans(cong_fn(λ w => Bits::bit(w, b), same(j, by omega)), at(y)))
         })
     }
 
     theorem half_is(x: Bits(128), i: Nat): Bits::lane(x, 64, i) == Gcm::half(x, i) {
-        BitVec::ext_bit_at(64, _, _, λ b h => chain(Lanes::lane_bit(x, 64, i, b, h), flip(BitVec::bit_at_bits_from(128, 64, x, mul(64, i), b, h))))
+        BitVec::ext_bit_at(64, _, _, λ b h => Lanes::lane_bit(x, 64, i, b, h).trans(BitVec::bit_at_bits_from(128, 64, x, mul(64, i), b, h).symm))
     }
 
     // # PCLMULQDQ
@@ -60,17 +60,17 @@ namespace Ghash {
 
     theorem multiplied_is(leftHalf, rightHalf: Half, x, y: Bits(128)): multiplied(leftHalf, rightHalf, x, y) == Gcm::carryless(Gcm::half(x, Half::index(leftHalf)), Gcm::half(y, Half::index(rightHalf))) {
         let f := λ(x, y: Bits(128)) => Polynomial::mul(Bits::lane(x, 64, Half::index(leftHalf)), Bits::lane(y, 64, Half::index(rightHalf)));
-        chain(Operands::applied_is(|_, _| Lanes::zipLanes(128, f), x, x, y), chain(Lanes::one_block(f, x, y), chain(Polynomial::mul_is(_, _), eq_congr(cong_fn(Gcm::carryless, half_is(x, _)), half_is(y, _)))))
+        Operands::applied_is(|_, _| Lanes::zipLanes(128, f), x, x, y).trans(Lanes::one_block(f, x, y).trans(Eq::trans(Polynomial::mul_is(_, _), eq_congr(cong_fn(Gcm::carryless, half_is(x, _)), half_is(y, _)))))
     }
 
     // # PSHUFD that swaps the halves
     fn turned_over(old, left, x: Bits(128)) → Bits(128) { Made::by (Operands::applied(Quad::swizzled(0x4e), 128, 128), (old, (left, (x, ())))) }
 
     theorem turned_over_is(old, left, x: Bits(128)): turned_over(old, left, x) == Gcm::swapped(x) {
-        have inner: ∀ z: Bits(128), ∀ i, k: Nat, k < 2 → Bits::lane(z, 32, 2 * i + k) == Bits::lane(Gcm::half(z, i), 32, k) := λ z i k h => chain(flip(Lanes::inner(z, 64, 32, 2, i, k, Refl(), h)), cong_fn(λ v => Bits::lane(v, 32, k), half_is(z, i)));
+        have inner: ∀ z: Bits(128), ∀ i, k: Nat, k < 2 → Bits::lane(z, 32, 2 * i + k) == Bits::lane(Gcm::half(z, i), 32, k) := λ z i k h => Eq::trans(Lanes::inner(z, 64, 32, 2, i, k, Refl(), h), cong_fn(λ v => Bits::lane(v, 32, k), half_is(z, i)));
         have halves: (Gcm::half(Gcm::swapped(x), 0) == Gcm::half(x, 1)) ∧ (Gcm::half(Gcm::swapped(x), 1) == Gcm::half(x, 0)) := Gcm::Halves::are(Gcm::Halves::of_swapped(x));
         have word: ∀ from, to, k: Nat, k < 2 → Bits::lane(turned_over(old, left, x), 32, 2 * to + k) == Bits::lane(x, 32, 2 * from + k) → Gcm::half(Gcm::swapped(x), to) == Gcm::half(x, from) → Bits::lane(turned_over(old, left, x), 32, 2 * to + k) == Bits::lane(Gcm::swapped(x), 32, 2 * to + k) :=
-            λ from to k h e same => chain(e, chain(inner(x, from, k, h), chain(cong_fn(λ v => Bits::lane(v, 32, k), flip(same)), flip(inner(Gcm::swapped(x), to, k, h)))));
+            λ from to k h e same => Eq::trans(e, Eq::trans(inner(x, from, k, h), Eq::trans(cong_fn(λ v => Bits::lane(v, 32, k), same.symm), inner(Gcm::swapped(x), to, k, h))));
         same_words(_, _, λ j h => match j {
             0 => word(1, 0, 0, by omega, Quad::swizzle(0x4e, 0, by omega), halves.left),
             1 => word(1, 0, 1, by omega, Quad::swizzle(0x4e, 1, by omega), halves.left),
@@ -97,7 +97,7 @@ namespace Ghash {
 
     // Sixteen bytes that are loaded and then turned around are a block.
     theorem reversed_is(bs: List<Byte>, sixteen: len(bs) = 16): reversed(Bits::ofBytes(128, bs)) == Gcm::block(bs) {
-        Lanes::same_bytes(16, reversed(Bits::ofBytes(128, bs)), Gcm::block(bs), λ i h => chain(reversed_byte(Bits::ofBytes(128, bs), i, h), chain(BigEndian::loaded_byte(bs, sub(15, i), by omega), flip(block_byte(bs, sixteen, i, h)))))
+        Lanes::same_bytes(16, reversed(Bits::ofBytes(128, bs)), Gcm::block(bs), λ i h => reversed_byte(Bits::ofBytes(128, bs), i, h).trans(BigEndian::loaded_byte(bs, sub(15, i), by omega).trans(block_byte(bs, sixteen, i, h).symm)))
     }
 
     // # Many blocks in memory
@@ -117,21 +117,21 @@ namespace Ghash {
             k + 1 with (ih) => {
                 let next := la + bv(16, 64);
                 let from := λ(ps: List<List<Byte>>)(y: Bits(128)) => foldl(ps, λ y x => Gcm::times(y ⊕ Gcm::block(x), h), y);
-                have parts: BigEndian::bytes(m, la, mul(16, Succ(k))) == append(BigEndian::bytes(m, la, 16), BigEndian::bytes(m, next, mul(16, k))) := chain(cong_fn(BigEndian::bytes(m, la), by omega), BigEndian::bytes_add(m, la, 16, mul(16, k)));
-                have cut: Sha2::pieces(16, Succ(k), BigEndian::bytes(m, la, mul(16, Succ(k)))) == Cons(BigEndian::bytes(m, la, 16), Sha2::pieces(16, k, BigEndian::bytes(m, next, mul(16, k)))) := chain(cong_fn(Sha2::pieces(16, Succ(k)), parts), Sha2::pieces_head(16, k, BigEndian::bytes(m, la, 16), _, BigEndian::len_bytes(m, la, 16)));
-                have one: f(y ⊕ reversed(Bytewise::word(m, 128, 16, la))) == Gcm::times(y ⊕ Gcm::block(BigEndian::bytes(m, la, 16)), h) := chain(same(_), cong_fn(λ b => Gcm::times(y ⊕ b, h), reversed_is(BigEndian::bytes(m, la, 16), BigEndian::len_bytes(m, la, 16))));
-                chain(ih(next, _), chain(cong_fn(from(Sha2::pieces(16, k, BigEndian::bytes(m, next, mul(16, k)))), one), flip(cong_fn(λ ps => from(ps, y), cut))))
+                have parts: BigEndian::bytes(m, la, mul(16, Succ(k))) == append(BigEndian::bytes(m, la, 16), BigEndian::bytes(m, next, mul(16, k))) := Eq::trans(cong_fn(BigEndian::bytes(m, la), by omega), BigEndian::bytes_add(m, la, 16, mul(16, k)));
+                have cut: Sha2::pieces(16, Succ(k), BigEndian::bytes(m, la, mul(16, Succ(k)))) == Cons(BigEndian::bytes(m, la, 16), Sha2::pieces(16, k, BigEndian::bytes(m, next, mul(16, k)))) := cong_fn(Sha2::pieces(16, Succ(k)), parts).trans(Sha2::pieces_head(16, k, BigEndian::bytes(m, la, 16), _, BigEndian::len_bytes(m, la, 16)));
+                have one: f(y ⊕ reversed(Bytewise::word(m, 128, 16, la))) == Gcm::times(y ⊕ Gcm::block(BigEndian::bytes(m, la, 16)), h) := same(_).trans(cong_fn(λ b => Gcm::times(y ⊕ b, h), reversed_is(BigEndian::bytes(m, la, 16), BigEndian::len_bytes(m, la, 16))));
+                ih(next, _).trans(cong_fn(from(Sha2::pieces(16, k, BigEndian::bytes(m, next, mul(16, k)))), one).trans(cong_fn(λ ps => from(ps, y), cut).symm))
             }
         }
     }
 
     // If `key` is the hash key times `x`, that is GHASH.
     theorem ghash_is(m: Bytewise, la: Linear, n: Nat, key, h: Bits(128), ready: key == Gcm::up(h)): hashed(λ a => Gcm::reduced(a, key), m, la, n, 0) == Gcm::ghash(h, BigEndian::bytes(m, la, mul(16, n))) {
-        have product: ∀ a: Bits(128), Gcm::reduced(a, key) == Gcm::times(a, h) := λ a => chain(cong_fn(Gcm::reduced(a), ready), Gcm::reduced_times(a, h));
+        have product: ∀ a: Bits(128), Gcm::reduced(a, key) == Gcm::times(a, h) := λ a => cong_fn(Gcm::reduced(a), ready).trans(Gcm::reduced_times(a, h));
         have count: n = std::num::nat::div(len(BigEndian::bytes(m, la, mul(16, n))) + 15, 16) := {
             have length: len(BigEndian::bytes(m, la, mul(16, n))) = mul(16, n) := BigEndian::len_bytes(m, la, mul(16, n));
             by omega
         };
-        chain(hashed_is(_, h, product, m, la, n, 0), cong_fn(λ k => foldl(Sha2::pieces(16, k, BigEndian::bytes(m, la, mul(16, n))), λ y x => Gcm::times(y ⊕ Gcm::block(x), h), 0), count))
+        hashed_is(_, h, product, m, la, n, 0).trans(cong_fn(λ k => foldl(Sha2::pieces(16, k, BigEndian::bytes(m, la, mul(16, n))), λ y x => Gcm::times(y ⊕ Gcm::block(x), h), 0), count))
     }
 }

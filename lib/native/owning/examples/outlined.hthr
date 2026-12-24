@@ -1,7 +1,6 @@
 // The programs of docs/language/ownership-k1-design.md in the compiler's own code, and what the check says.
 //
-// A program is written with the numbers of its values: the parameters first, and then each result. `typed`
-// finds the types. If one doesn't fit, there is no program.
+// A program is written with the numbers of its values (`written`).
 import std::core;
 import std::num::nat;
 import std::data::bitvec::core;
@@ -17,107 +16,12 @@ import native::owning::check;
 import native::owning::things;
 import native::owning::op;
 import native::owning::outline;
+import native::owning::written;
 import native::owning::examples::programs;
 
 namespace Native {
     namespace Owning {
         namespace Outlined {
-            // # Writing code
-            inductive Raw {
-                jump(l: Nat, xs: List<Nat>),
-                set(o: Native::Op, xs: List<Nat>, rest: Raw),
-                branch(c: Nat, yes, no: Raw),
-                block(us: List<Ty>, first, then: Raw),
-                repeat(us: List<Ty>, start_: List<Nat>, body: Raw),
-                // `to` has a label for each way that the routine can return.
-                call(f: Native::Routine, xs, to: List<Nat>)
-            }
-
-            fn place_is(ts: Scope(), t, u: Ty, n: Nat, e: Table::get(ts, n) == Some(u), p: u == t) → Native::Place(ts, t) { Native::Place::mk(n, Squash::mk(chain(e, mapped(Some::<Ty>, p)))) }
-
-            fn typed_place(ts: Scope(), t: Ty, n: Nat) → Option<Native::Place(ts, t)> {
-                match e: Table::get(ts, n) {
-                    None => None,
-                    Some(u) => match same_ty(u, t) {
-                        None => None,
-                        Some(p) => Some(place_is(ts, t, u, n, e, p))
-                    }
-                }
-            }
-
-            fn typed_places(ts: Scope(), us: List<Ty>) → List<Nat> → Option<Native::Places(ts, us)> {
-                match us {
-                    Nil => |xs| match xs {
-                        Nil => Some(()),
-                        Cons(_, _) => None
-                    },
-                    Cons(u, _) with (ih) => |xs| match xs {
-                        Nil => None,
-                        Cons(x, xs) => Option::bind(typed_place(ts, u, x), |p| Option::map(ih(xs), |ps| (p, ps)))
-                    }
-                }
-            }
-
-            struct Found_label(outs: Ways()) {
-                us: List<Ty>,
-                at: In<List<Ty>>(outs, us)
-            }
-
-            fn label_of(outs: Ways()) → Nat → Option<Found_label(outs)> {
-                match outs {
-                    Nil => |_| None,
-                    Cons(us, outs) with (ih) => |l| match l {
-                        Zero => Some(Found_label::mk(us, In::here(outs, us))),
-                        Succ(l) => Option::map(ih(l), |f| Found_label::mk(f.us, In::there(outs, f.us, us, f.at)))
-                    }
-                }
-            }
-
-            // This has to compute, so it isn't a theorem.
-            fn same_cons(u, v: Ty, us, vs: List<Ty>, p: u == v, q: us == vs) → Cons(u, us) == Cons(v, vs) { J(|x: Ty, _: u == x| Cons(u, us) == Cons(x, vs), J(|xs: List<Ty>, _: us == xs| Cons(u, us) == Cons(u, xs), Refl(), q), p) }
-
-            fn same_tys(us, vs: List<Ty>) → Option<us == vs> {
-                match us generalizing (vs) {
-                    Nil => match vs {
-                        Nil => Some(Refl()),
-                        Cons(_, _) => None
-                    },
-                    Cons(u, us) with (ih) => match vs {
-                        Nil => None,
-                        Cons(v, vs) => Option::bind(same_ty(u, v), |p| Option::map(ih(vs), |q| same_cons(u, v, us, vs, p, q)))
-                    }
-                }
-            }
-
-            fn typed_routes(outs, os: Ways()) → List<Nat> → Option<Routes(outs, os)> {
-                match os {
-                    Nil => |_| Some(()),
-                    Cons(o, _) with (ih) => |to| match to {
-                        Nil => None,
-                        Cons(l, to) => Option::bind(label_of(outs)(l), |f| Option::bind(same_tys(f.us, o), |p| Option::map(ih(to), |more| (carry(|us: List<Ty>| In<List<Ty>>(outs, us), f.us, o, p, f.at), more))))
-                    }
-                }
-            }
-
-            fn typed(c: Raw) → (outs: Ways()) → (ts: Scope()) → Option<Code(outs, ts)> {
-                match c {
-                    jump(l, xs) => |outs, ts| Option::bind(label_of(outs)(l), |f| Option::map(typed_places(ts, f.us)(xs), |ps| Code::jump(outs, ts, f.us, f.at, ps))),
-                    set(o, xs, _) with (rest) => |outs, ts| Option::bind(typed_places(ts, Native::takes(o))(xs), |ps| Option::map(rest(outs, Table::push(ts, Native::gives(o))), |c| Code::set(outs, ts, o, ps, c))),
-                    branch(c, _, _) with (yes, no) => |outs, ts| Option::bind(typed_place(ts, Ty::bit, c), |p| Option::bind(yes(outs, ts), |a| Option::map(no(outs, ts), |b| Code::branch(outs, ts, p, a, b)))),
-                    block(us, _, _) with (first, then) => |outs, ts| Option::bind(first(Cons(us, outs), ts), |a| Option::map(then(outs, Table::push_all(us)(ts)), |b| Code::block(outs, ts, us, a, b))),
-                    repeat(us, start_, _) with (body) => |outs, ts| Option::bind(typed_places(ts, us)(start_), |ps| Option::map(body(Cons(us, outs), Table::push_all(us)(ts)), |b| Code::repeat(outs, ts, us, ps, b))),
-                    call(f, xs, to) => |outs, ts| Option::bind(typed_places(ts, f.params)(xs), |ps| Option::map(typed_routes(outs, f.ways)(to), |ls| Code::call(outs, ts, f, ps, ls)))
-                }
-            }
-
-            // Steps one after another, and then the end.
-            fn steps(xs: List<Pair<Native::Op, List<Nat>>>, end_: Raw) → Raw {
-                match xs {
-                    Nil => end_,
-                    Cons(x, _) with (ih) => Raw::set(x.fst, x.snd, ih)
-                }
-            }
-
             // # Routines
             // What is written at a routine: what each thing is lent for, what stays where it is, and which
             // stored references may lead where.

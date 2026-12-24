@@ -1,6 +1,6 @@
 ---
 title: ground doesn't see what an instance has determined in its goal
-status: open
+status: closed
 labels: [elaborator,tactics,ergonomics]
 area: language
 milestone: [lang-proof-modularity]
@@ -31,3 +31,7 @@ It is the same if the goal comes from `apply about(0);`.
 ## Where it was met
 
 `Loop::reads` (`lib/std/loop.hthr`) needs the rounds of the loop as a function. Today it finds them with the argument `same: l = Loop::each(body)`, for which everyone writes `Refl()`. A class `Loop::Each(l, body)` finds them as well, without the argument, and the statement checks. But then the goal about a round has `?32` in the place of the round when `ground` gets it, as in the proof of `cat_does` in `examples/loops-sketch/cat.hthr`.
+
+## Done
+
+2026-12-24. Every tactic looks for the instances first if its goal has a hole (`run_tactic`), and so does a goal after `apply` (`goal_by`). `Loop::reads` finds the rounds with the class `Loop::Each`, without `Refl()`.

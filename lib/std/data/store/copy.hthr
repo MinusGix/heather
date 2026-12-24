@@ -116,7 +116,7 @@ theorem free_length<V>(n: Nat): capacity(frees<V>(n)) == n {
     }
 }
 
-theorem frees_inj<V>(x, y: Nat, e: frees<V>(x) == frees<V>(y)): x == y { trans(x, capacity(frees<V>(x)), y, sym(capacity(frees<V>(x)), x, free_length<V>(x)), trans(capacity(frees<V>(x)), capacity(frees<V>(y)), y, cong(capacity<V>, frees<V>(x), frees<V>(y), e), free_length<V>(y))) }
+theorem frees_inj<V>(x, y: Nat, e: frees<V>(x) == frees<V>(y)): x == y { Eq::trans(free_length<V>(x), cong(capacity<V>, frees<V>(x), frees<V>(y), e).trans(free_length<V>(y))) }
 
 // Number fixed-width byte strings by bounded naturals. A decoder can
 // only reach finitely many capacities. Sum them to obtain an upper bound.
@@ -160,7 +160,7 @@ theorem overflow(x, y: Nat, h: x <= y, e: x == Succ(y)): Empty { by omega }
 
 fn sizes<V>(s: Stored<SlotStore<V>>, i: Nat) → Nat { capacity(s.read(i)) }
 
-theorem too_large<V>(s: Stored<SlotStore<V>>, b: Bound(sizes(s), s.limit)): Empty { overflow(sizes(s, s.write_code(frees<V>(Succ(b.high)))), b.high, b.covers(s.write_code(frees<V>(Succ(b.high))), s.sized(frees<V>(Succ(b.high)))), trans(sizes(s, s.write_code(frees<V>(Succ(b.high)))), capacity(frees<V>(Succ(b.high))), Succ(b.high), cong(capacity<V>, s.read(s.write_code(frees<V>(Succ(b.high)))), frees<V>(Succ(b.high)), s.round(frees<V>(Succ(b.high)))), free_length<V>(Succ(b.high)))) }
+theorem too_large<V>(s: Stored<SlotStore<V>>, b: Bound(sizes(s), s.limit)): Empty { overflow(sizes(s, s.write_code(frees<V>(Succ(b.high)))), b.high, b.covers(s.write_code(frees<V>(Succ(b.high))), s.sized(frees<V>(Succ(b.high)))), cong(capacity<V>, s.read(s.write_code(frees<V>(Succ(b.high)))), frees<V>(Succ(b.high)), s.round(frees<V>(Succ(b.high)))).trans(free_length<V>(Succ(b.high)))) }
 
 theorem no_codec<V>(s: Stored<SlotStore<V>>): Empty { too_large(s, bounded(s.limit, sizes(s))) }
 

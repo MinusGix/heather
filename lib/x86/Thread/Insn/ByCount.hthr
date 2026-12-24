@@ -73,7 +73,7 @@ namespace Follows {
             };
             Prog::runs_mono(own := cx.own, |x, s', m', k| {
                 let g = k.snd;
-                have mem: SameBytes(m', Bytewise::write(v'.mem, Size::bytes(sz), at, f(old))) = |la| chain(g.mem(la), chain(flip(Bytewise::write_back(v'.mem, Size::bits(sz), Size::bytes(sz), at, eight_bytes(sz), la)), map_eq(|x: Bits(Size::bits(sz))| Bytewise::write(v'.mem, Size::bytes(sz), at, x, la), _, _, flip(h(old)))));
+                have mem: SameBytes(m', Bytewise::write(v'.mem, Size::bytes(sz), at, f(old))) = |la| g.mem(la).trans(Eq::trans(Bytewise::write_back(v'.mem, Size::bits(sz), Size::bytes(sz), at, eight_bytes(sz), la), map_eq(|x: Bits(Size::bits(sz))| Bytewise::write(v'.mem, Size::bytes(sz), at, x, la), _, _, h(old).symm)));
                 (k.fst, Good(value = g.value, regs = working_mem(cx, v', x.snd, g.regs, Bytewise::write(v'.mem, Size::bytes(sz), at, f(old))), mem = mem, clean = |e| impossible_tf(e)))
             }, |e, s', m', k| k, ReadWrite::readMem(sz, a)(cx.env, p), s, m, read_mem(cx, sz, a)(v, p, s, m, w, same, clean, |_| needs))
         }

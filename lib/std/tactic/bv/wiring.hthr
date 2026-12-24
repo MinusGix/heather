@@ -15,7 +15,7 @@ namespace BvDecide {
 
     theorem index_after(i, k, n: Nat, h: i < n): sub(i, k) < n { le_trans(Succ(sub(i, k)), Succ(i), n, nat_lift_le(sub(i, k), i, sub_le(i, k)), h) }
 
-    theorem shift_left_is(value: Nat → Nat → Bool, n: Nat, x: BitVec(n), w: Wire, h: WordIs(value, n, x, w), k: Nat): WordIs(value, n, BitVec::shift_left(x, k), Join(k, nothing(), w)) { λ i p => join_read(value, k, nothing(), w, i, BitVec::bit_at(BitVec::shift_left(x, k), i), λ q => BitVec::bit_at_shift_left_lt(n, x, k, i, p, q), λ q => trans(BitVec::bit_at(BitVec::shift_left(x, k), i), BitVec::bit_at(x, sub(i, k)), carried(value, w, sub(i, k)), BitVec::bit_at_shift_left_ge(n, x, k, i, p, q), h(sub(i, k), index_after(i, k, n, p)))) }
+    theorem shift_left_is(value: Nat → Nat → Bool, n: Nat, x: BitVec(n), w: Wire, h: WordIs(value, n, x, w), k: Nat): WordIs(value, n, BitVec::shift_left(x, k), Join(k, nothing(), w)) { λ i p => join_read(value, k, nothing(), w, i, BitVec::bit_at(BitVec::shift_left(x, k), i), λ q => BitVec::bit_at_shift_left_lt(n, x, k, i, p, q), λ q => BitVec::bit_at_shift_left_ge(n, x, k, i, p, q).trans(h(sub(i, k), index_after(i, k, n, p)))) }
 
     theorem below_rest_when(n, k, i, s: Nat, e: k + s == n, h: i < s): k + i < n { by omega }
 
@@ -37,9 +37,9 @@ namespace BvDecide {
         }
     }
 
-    theorem shift_right_is(value: Nat → Nat → Bool, n: Nat, x: BitVec(n), w: Wire, h: WordIs(value, n, x, w), k: Nat): WordIs(value, n, BitVec::shift_right(x, k), Join(sub(n, k), Skip(k, w), nothing())) { λ i p => trans(BitVec::bit_at(BitVec::shift_right(x, k), i), BitVec::bit_at(x, k + i), carried(value, Join(sub(n, k), Skip(k, w), nothing()), i), BitVec::bit_at_shift_right(n, x, k, i), join_read(value, sub(n, k), Skip(k, w), nothing(), i, BitVec::bit_at(x, k + i), λ q => h(k + i, below_rest(n, k, i, q)), λ q => past_end(n, x, k + i, above_rest(n, k, i, q)))) }
+    theorem shift_right_is(value: Nat → Nat → Bool, n: Nat, x: BitVec(n), w: Wire, h: WordIs(value, n, x, w), k: Nat): WordIs(value, n, BitVec::shift_right(x, k), Join(sub(n, k), Skip(k, w), nothing())) { λ i p => BitVec::bit_at_shift_right(n, x, k, i).trans(join_read(value, sub(n, k), Skip(k, w), nothing(), i, BitVec::bit_at(x, k + i), λ q => h(k + i, below_rest(n, k, i, q)), λ q => past_end(n, x, k + i, above_rest(n, k, i, q)))) }
 
-    theorem resize_is(value: Nat → Nat → Bool, n: Nat, x: BitVec(n), w: Wire, h: WordIs(value, n, x, w), m: Nat): WordIs(value, m, BitVec::resize(x, m), Join(n, w, nothing())) { λ i p => trans(BitVec::bit_at(BitVec::resize(x, m), i), BitVec::bit_at(x, i), carried(value, Join(n, w, nothing()), i), BitVec::bit_at_resize(x, m, i, p), join_read(value, n, w, nothing(), i, BitVec::bit_at(x, i), λ q => h(i, q), λ q => past_end(n, x, i, q))) }
+    theorem resize_is(value: Nat → Nat → Bool, n: Nat, x: BitVec(n), w: Wire, h: WordIs(value, n, x, w), m: Nat): WordIs(value, m, BitVec::resize(x, m), Join(n, w, nothing())) { λ i p => BitVec::bit_at_resize(x, m, i, p).trans(join_read(value, n, w, nothing(), i, BitVec::bit_at(x, i), λ q => h(i, q), λ q => past_end(n, x, i, q))) }
 
     // An arithmetic shift copies the top bit into the places it empties.
     fn or_sign(n: Nat, x: BitVec(n), i: Nat) → Bool { select(leb(Succ(i), n), BitVec::bit_at(x, i), BitVec::sign_bit(x)) }
@@ -50,7 +50,7 @@ namespace BvDecide {
 
     theorem or_sign_late(n: Nat, x: BitVec(n), i: Nat, h: n <= Succ(i)): or_sign(n, x, i) == BitVec::sign_bit(x) {
         match lt_or_ge(i, n) {
-            Inl(p) => trans(or_sign(n, x, i), BitVec::bit_at(x, i), BitVec::sign_bit(x), or_sign_inside(n, x, i, p), map_eq(|j: Nat| BitVec::bit_at(x, j), i, Nat::pred(n), map_eq(Nat::pred, Succ(i), n, le_antisym(Succ(i), n, p, h)))),
+            Inl(p) => or_sign_inside(n, x, i, p).trans(map_eq(|j: Nat| BitVec::bit_at(x, j), i, Nat::pred(n), map_eq(Nat::pred, Succ(i), n, le_antisym(Succ(i), n, p, h)))),
             Inr(p) => or_sign_past(n, x, i, p)
         }
     }
@@ -62,7 +62,7 @@ namespace BvDecide {
         }
     }
 
-    theorem shift_one_bit(n: Nat, x: BitVec(n), i: Nat, h: i < n): BitVec::bit_at(BitVec::arithmetic_shift_right_one(x), i) == or_sign(n, x, Succ(i)) { trans(BitVec::bit_at(BitVec::arithmetic_shift_right_one(x), i), select(leb(n, Succ(i)), BitVec::sign_bit(x), BitVec::bit_at(x, Succ(i))), or_sign(n, x, Succ(i)), BitVec::bit_at_tabulate(n, |j: Nat| select(leb(n, Succ(j)), BitVec::sign_bit(x), BitVec::bit_at(x, Succ(j))), i, h), swapped(leb(n, Succ(i)), leb(Succ(Succ(i)), n), BitVec::sign_bit(x), BitVec::bit_at(x, Succ(i)), not_less(n, Succ(i)))) }
+    theorem shift_one_bit(n: Nat, x: BitVec(n), i: Nat, h: i < n): BitVec::bit_at(BitVec::arithmetic_shift_right_one(x), i) == or_sign(n, x, Succ(i)) { BitVec::bit_at_tabulate(n, |j: Nat| select(leb(n, Succ(j)), BitVec::sign_bit(x), BitVec::bit_at(x, Succ(j))), i, h).trans(swapped(leb(n, Succ(i)), leb(Succ(Succ(i)), n), BitVec::sign_bit(x), BitVec::bit_at(x, Succ(i)), not_less(n, Succ(i)))) }
 
     theorem late_index(n, k, i: Nat, h: n <= Succ(i)): n <= Succ(k + i) { by omega }
 
@@ -84,23 +84,23 @@ namespace BvDecide {
 
     theorem signed_shift_step(n: Nat, x, y: BitVec(n), k: Nat, ih: (i: Nat) → i < n → BitVec::bit_at(y, i) == or_sign(n, x, k + i), i: Nat, h: i < n): or_sign(n, y, Succ(i)) == or_sign(n, x, Succ(k) + i) {
         match lt_or_ge(Succ(i), n) {
-            Inl(p) => trans(or_sign(n, y, Succ(i)), BitVec::bit_at(y, Succ(i)), or_sign(n, x, Succ(k) + i), or_sign_inside(n, y, Succ(i), p), trans(BitVec::bit_at(y, Succ(i)), or_sign(n, x, k + Succ(i)), or_sign(n, x, Succ(k) + i), ih(Succ(i), p), map_eq(|j: Nat| or_sign(n, x, j), k + Succ(i), Succ(k) + i, next_index(k, i)))),
-            Inr(p) => trans(or_sign(n, y, Succ(i)), BitVec::sign_bit(y), or_sign(n, x, Succ(k) + i), or_sign_past(n, y, Succ(i), p), trans(BitVec::sign_bit(y), BitVec::sign_bit(x), or_sign(n, x, Succ(k) + i), trans(BitVec::sign_bit(y), or_sign(n, x, k + Nat::pred(n)), BitVec::sign_bit(x), ih(Nat::pred(n), last_inside(n, i, h)), or_sign_late(n, x, k + Nat::pred(n), last_index_late(n, k, i, h))), sym(or_sign(n, x, Succ(k) + i), BitVec::sign_bit(x), or_sign_past(n, x, Succ(k) + i, late_index(n, k, i, p)))))
+            Inl(p) => or_sign_inside(n, y, Succ(i), p).trans(ih(Succ(i), p).trans(map_eq(|j: Nat| or_sign(n, x, j), k + Succ(i), Succ(k) + i, next_index(k, i)))),
+            Inr(p) => or_sign_past(n, y, Succ(i), p).trans(ih(Nat::pred(n), last_inside(n, i, h)).trans(or_sign_late(n, x, k + Nat::pred(n), last_index_late(n, k, i, h))).trans(or_sign_past(n, x, Succ(k) + i, late_index(n, k, i, p)).symm))
         }
     }
 
     theorem signed_shift_bit(n: Nat, x: BitVec(n), k: Nat): (i: Nat) → i < n → BitVec::bit_at(BitVec::arithmetic_shift_right(x, k), i) == or_sign(n, x, k + i) {
         match k {
-            Zero => λ i h => sym(or_sign(n, x, i), BitVec::bit_at(x, i), or_sign_inside(n, x, i, h)),
-            Succ(j) with (ih) => λ i h => trans(BitVec::bit_at(BitVec::arithmetic_shift_right_one(BitVec::arithmetic_shift_right(x, j)), i), or_sign(n, BitVec::arithmetic_shift_right(x, j), Succ(i)), or_sign(n, x, Succ(j) + i), shift_one_bit(n, BitVec::arithmetic_shift_right(x, j), i, h), signed_shift_step(n, x, BitVec::arithmetic_shift_right(x, j), j, ih, i, h))
+            Zero => λ i h => or_sign_inside(n, x, i, h),
+            Succ(j) with (ih) => λ i h => shift_one_bit(n, BitVec::arithmetic_shift_right(x, j), i, h).trans(signed_shift_step(n, x, BitVec::arithmetic_shift_right(x, j), j, ih, i, h))
         }
     }
 
-    theorem or_sign_is(value: Nat → Nat → Bool, n: Nat, x: BitVec(n), w: Wire, h: WordIs(value, n, x, w), some: 0 < n, i: Nat): or_sign(n, x, i) == carried(value, Join(n, w, Spread(Nat::pred(n), w)), i) { join_read(value, n, w, Spread(Nat::pred(n), w), i, or_sign(n, x, i), λ q => trans(or_sign(n, x, i), BitVec::bit_at(x, i), carried(value, w, i), or_sign_inside(n, x, i, q), h(i, q)), λ q => trans(or_sign(n, x, i), BitVec::sign_bit(x), carried(value, w, Nat::pred(n)), or_sign_past(n, x, i, q), h(Nat::pred(n), last_inside(n, 0, some)))) }
+    theorem or_sign_is(value: Nat → Nat → Bool, n: Nat, x: BitVec(n), w: Wire, h: WordIs(value, n, x, w), some: 0 < n, i: Nat): or_sign(n, x, i) == carried(value, Join(n, w, Spread(Nat::pred(n), w)), i) { join_read(value, n, w, Spread(Nat::pred(n), w), i, or_sign(n, x, i), λ q => or_sign_inside(n, x, i, q).trans(h(i, q)), λ q => or_sign_past(n, x, i, q).trans(h(Nat::pred(n), last_inside(n, 0, some)))) }
 
-    theorem signed_shift_is(value: Nat → Nat → Bool, n: Nat, x: BitVec(n), w: Wire, h: WordIs(value, n, x, w), some: leb(1, n) == true, k: Nat): WordIs(value, n, BitVec::arithmetic_shift_right(x, k), Skip(k, Join(n, w, Spread(Nat::pred(n), w)))) { λ i p => trans(BitVec::bit_at(BitVec::arithmetic_shift_right(x, k), i), or_sign(n, x, k + i), carried(value, Join(n, w, Spread(Nat::pred(n), w)), k + i), signed_shift_bit(n, x, k, i, p), or_sign_is(value, n, x, w, h, le_of_leb(1, n, some), k + i)) }
+    theorem signed_shift_is(value: Nat → Nat → Bool, n: Nat, x: BitVec(n), w: Wire, h: WordIs(value, n, x, w), some: leb(1, n) == true, k: Nat): WordIs(value, n, BitVec::arithmetic_shift_right(x, k), Skip(k, Join(n, w, Spread(Nat::pred(n), w)))) { λ i p => signed_shift_bit(n, x, k, i, p).trans(or_sign_is(value, n, x, w, h, le_of_leb(1, n, some), k + i)) }
 
-    theorem sign_extend_is(value: Nat → Nat → Bool, n: Nat, x: BitVec(n), w: Wire, h: WordIs(value, n, x, w), some: leb(1, n) == true, m: Nat): WordIs(value, m, BitVec::sresize(x, m), Join(n, w, Spread(Nat::pred(n), w))) { λ i p => trans(BitVec::bit_at(BitVec::sresize(x, m), i), or_sign(n, x, i), carried(value, Join(n, w, Spread(Nat::pred(n), w)), i), trans(BitVec::bit_at(BitVec::sresize(x, m), i), select(leb(n, i), BitVec::sign_bit(x), BitVec::bit_at(x, i)), or_sign(n, x, i), BitVec::bit_at_tabulate(m, |j: Nat| select(leb(n, j), BitVec::sign_bit(x), BitVec::bit_at(x, j)), i, p), swapped(leb(n, i), leb(Succ(i), n), BitVec::sign_bit(x), BitVec::bit_at(x, i), not_less(n, i))), or_sign_is(value, n, x, w, h, le_of_leb(1, n, some), i)) }
+    theorem sign_extend_is(value: Nat → Nat → Bool, n: Nat, x: BitVec(n), w: Wire, h: WordIs(value, n, x, w), some: leb(1, n) == true, m: Nat): WordIs(value, m, BitVec::sresize(x, m), Join(n, w, Spread(Nat::pred(n), w))) { λ i p => BitVec::bit_at_tabulate(m, |j: Nat| select(leb(n, j), BitVec::sign_bit(x), BitVec::bit_at(x, j)), i, p).trans(swapped(leb(n, i), leb(Succ(i), n), BitVec::sign_bit(x), BitVec::bit_at(x, i), not_less(n, i))).trans(or_sign_is(value, n, x, w, h, le_of_leb(1, n, some), i)) }
 
     // Words put together from parts.
     theorem empty_is(value: Nat → Nat → Bool): WordIs(value, 0, BNil, nothing()) { λ i p => false_elim(nat_succ_not_le_zero(i, p)) }
@@ -126,7 +126,7 @@ namespace BvDecide {
 
     theorem rest_index(i, n, m: Nat, h: i < n + m, q: n <= i): sub(i, n) < m { rest_index_when(i, n, m, sub(i, n), le_add(n, i, q), h) }
 
-    theorem concat_is(value: Nat → Nat → Bool, n, m: Nat, x: BitVec(n), y: BitVec(m), wx, wy: Wire, hx: WordIs(value, n, x, wx), hy: WordIs(value, m, y, wy)): WordIs(value, n + m, BitVec::concat(x, y), Join(n, wx, wy)) { λ i p => join_read(value, n, wx, wy, i, BitVec::bit_at(BitVec::concat(x, y), i), λ q => trans(BitVec::bit_at(BitVec::concat(x, y), i), select(leb(Succ(i), n), BitVec::bit_at(x, i), BitVec::bit_at(y, sub(i, n))), carried(value, wx, i), concat_bit(n, m, x, y, i), trans(select(leb(Succ(i), n), BitVec::bit_at(x, i), BitVec::bit_at(y, sub(i, n))), BitVec::bit_at(x, i), carried(value, wx, i), map_eq(|b: Bool| select(b, BitVec::bit_at(x, i), BitVec::bit_at(y, sub(i, n))), leb(Succ(i), n), true, leb_true(Succ(i), n, q)), hx(i, q))), λ q => trans(BitVec::bit_at(BitVec::concat(x, y), i), select(leb(Succ(i), n), BitVec::bit_at(x, i), BitVec::bit_at(y, sub(i, n))), carried(value, wy, sub(i, n)), concat_bit(n, m, x, y, i), trans(select(leb(Succ(i), n), BitVec::bit_at(x, i), BitVec::bit_at(y, sub(i, n))), BitVec::bit_at(y, sub(i, n)), carried(value, wy, sub(i, n)), map_eq(|b: Bool| select(b, BitVec::bit_at(x, i), BitVec::bit_at(y, sub(i, n))), leb(Succ(i), n), false, leb_false(Succ(i), n, nat_lift_le(n, i, q))), hy(sub(i, n), rest_index(i, n, m, p, q))))) }
+    theorem concat_is(value: Nat → Nat → Bool, n, m: Nat, x: BitVec(n), y: BitVec(m), wx, wy: Wire, hx: WordIs(value, n, x, wx), hy: WordIs(value, m, y, wy)): WordIs(value, n + m, BitVec::concat(x, y), Join(n, wx, wy)) { λ i p => join_read(value, n, wx, wy, i, BitVec::bit_at(BitVec::concat(x, y), i), λ q => concat_bit(n, m, x, y, i).trans(map_eq(|b: Bool| select(b, BitVec::bit_at(x, i), BitVec::bit_at(y, sub(i, n))), leb(Succ(i), n), true, leb_true(Succ(i), n, q)).trans(hx(i, q))), λ q => concat_bit(n, m, x, y, i).trans(map_eq(|b: Bool| select(b, BitVec::bit_at(x, i), BitVec::bit_at(y, sub(i, n))), leb(Succ(i), n), false, leb_false(Succ(i), n, nat_lift_le(n, i, q))).trans(hy(sub(i, n), rest_index(i, n, m, p, q))))) }
 
     theorem tail_read(k: Nat, y: BitVec(Succ(k)), i: Nat): BitVec::bit_at(BitVec::tail_bits(y), i) == BitVec::bit_at(y, Succ(i)) { map_eq(|v: BitVec(Succ(k))| BitVec::bit_at(v, Succ(i)), BCons(k, BitVec::head_bit(y), BitVec::tail_bits(y)), y, BitVec::cons_head_tail(y)) }
 
@@ -135,7 +135,7 @@ namespace BvDecide {
             Zero => λ x i p => false_elim(nat_succ_not_le_zero(i, p)),
             Succ(k) with (ih) => λ x i => match i {
                 Zero => λ p => head_read(k + m, x),
-                Succ(j) => λ p => trans(BitVec::bit_at(BitVec::take_low(k, m, BitVec::tail_bits(x)), j), BitVec::bit_at(BitVec::tail_bits(x), j), BitVec::bit_at(x, Succ(j)), ih(BitVec::tail_bits(x), j, nat_lower_le(Succ(j), k, p)), tail_read(k + m, x, j))
+                Succ(j) => λ p => ih(BitVec::tail_bits(x), j, nat_lower_le(Succ(j), k, p)).trans(tail_read(k + m, x, j))
             }
         }
     }
@@ -143,7 +143,7 @@ namespace BvDecide {
     theorem drop_low_bit(n, m: Nat): (x: BitVec(n + m)) → (i: Nat) → BitVec::bit_at(BitVec::drop_low(n, m, x), i) == BitVec::bit_at(x, n + i) {
         match n {
             Zero => λ x i => Refl(),
-            Succ(k) with (ih) => λ x i => trans(BitVec::bit_at(BitVec::drop_low(k, m, BitVec::tail_bits(x)), i), BitVec::bit_at(BitVec::tail_bits(x), k + i), BitVec::bit_at(x, Succ(k + i)), ih(BitVec::tail_bits(x), i), tail_read(k + m, x, k + i))
+            Succ(k) with (ih) => λ x i => ih(BitVec::tail_bits(x), i).trans(tail_read(k + m, x, k + i))
         }
     }
 
@@ -151,9 +151,9 @@ namespace BvDecide {
 
     theorem high_index(i, n, m: Nat, h: i < m): n + i < n + m { by omega }
 
-    theorem take_low_is(value: Nat → Nat → Bool, n, m: Nat, x: BitVec(n + m), w: Wire, h: WordIs(value, n + m, x, w)): WordIs(value, n, BitVec::take_low(n, m, x), w) { λ i p => trans(BitVec::bit_at(BitVec::take_low(n, m, x), i), BitVec::bit_at(x, i), carried(value, w, i), take_low_bit(n, m, x, i, p), h(i, low_index(i, n, m, p))) }
+    theorem take_low_is(value: Nat → Nat → Bool, n, m: Nat, x: BitVec(n + m), w: Wire, h: WordIs(value, n + m, x, w)): WordIs(value, n, BitVec::take_low(n, m, x), w) { λ i p => take_low_bit(n, m, x, i, p).trans(h(i, low_index(i, n, m, p))) }
 
-    theorem drop_low_is(value: Nat → Nat → Bool, n, m: Nat, x: BitVec(n + m), w: Wire, h: WordIs(value, n + m, x, w)): WordIs(value, m, BitVec::drop_low(n, m, x), Skip(n, w)) { λ i p => trans(BitVec::bit_at(BitVec::drop_low(n, m, x), i), BitVec::bit_at(x, n + i), carried(value, w, n + i), drop_low_bit(n, m, x, i), h(n + i, high_index(i, n, m, p))) }
+    theorem drop_low_is(value: Nat → Nat → Bool, n, m: Nat, x: BitVec(n + m), w: Wire, h: WordIs(value, n + m, x, w)): WordIs(value, m, BitVec::drop_low(n, m, x), Skip(n, w)) { λ i p => drop_low_bit(n, m, x, i).trans(h(n + i, high_index(i, n, m, p))) }
 
     theorem repeat_bit_read(n: Nat, b: Bool): (i: Nat) → i < n → BitVec::bit_at(BitVec::repeat_bit(b, n := n), i) == b {
         match n {
@@ -165,7 +165,7 @@ namespace BvDecide {
         }
     }
 
-    theorem repeat_is(value: Nat → Nat → Bool, n: Nat, b: Bool, w: Wire, h: BitIs(value, b, w)): WordIs(value, n, BitVec::repeat_bit(b), Spread(0, w)) { λ i p => trans(BitVec::bit_at(BitVec::repeat_bit(b, n := n), i), b, carried(value, w, 0), repeat_bit_read(n, b, i, p), h) }
+    theorem repeat_is(value: Nat → Nat → Bool, n: Nat, b: Bool, w: Wire, h: BitIs(value, b, w)): WordIs(value, n, BitVec::repeat_bit(b), Spread(0, w)) { λ i p => repeat_bit_read(n, b, i, p).trans(h) }
 
     theorem no_width(value: Nat → Nat → Bool, x: BitVec(0)): WordIs(value, 0, x, nothing()) { λ i p => false_elim(nat_succ_not_le_zero(i, p)) }
 }

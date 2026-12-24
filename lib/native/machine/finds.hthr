@@ -381,8 +381,8 @@ namespace Native {
                 vex => Prefixes::vexEscape(h),
                 evex => Prefixes::evexEscape(h)
             }) = List::length(Prefixes::legacyPrefixes(h)) + List::length(Prefixes::legacyEscape(h)), old, Feed::length_append(_, _));
-            have head: List::length(Prefixes::headBytes(h)) = List::length(Prefixes::addressPrefixes(h)) + (List::length(Prefixes::legacyPrefixes(h)) + List::length(Prefixes::legacyEscape(h))) + 1 := chain(Feed::length_append(_, _), map_eq(λ(n: Nat) => n + 1, _, _, chain(Feed::length_append(_, _), map_eq(λ(n: Nat) => List::length(Prefixes::addressPrefixes(h)) + n, _, _, escape))));
-            have all: List::length(whole(d, f, o)) = List::length(Prefixes::addressPrefixes(h)) + (List::length(Prefixes::legacyPrefixes(h)) + List::length(Prefixes::legacyEscape(h))) + 1 + List::length(o) + List::length(f.operands.imm) := chain(Feed::length_append(_, _), map_eq(λ(n: Nat) => n + List::length(f.operands.imm), _, _, chain(Feed::length_append(_, _), map_eq(λ(n: Nat) => n + List::length(o), _, _, head))));
+            have head: List::length(Prefixes::headBytes(h)) = List::length(Prefixes::addressPrefixes(h)) + (List::length(Prefixes::legacyPrefixes(h)) + List::length(Prefixes::legacyEscape(h))) + 1 := Feed::length_append(_, _).trans(map_eq(λ(n: Nat) => n + 1, _, _, Feed::length_append(_, _).trans(map_eq(λ(n: Nat) => List::length(Prefixes::addressPrefixes(h)) + n, _, _, escape))));
+            have all: List::length(whole(d, f, o)) = List::length(Prefixes::addressPrefixes(h)) + (List::length(Prefixes::legacyPrefixes(h)) + List::length(Prefixes::legacyEscape(h))) + 1 + List::length(o) + List::length(f.operands.imm) := Feed::length_append(_, _).trans(map_eq(λ(n: Nat) => n + List::length(f.operands.imm), _, _, Feed::length_append(_, _).trans(map_eq(λ(n: Nat) => n + List::length(o), _, _, head))));
             eq_subst_l(λ(n: Nat) => n <= 15, all, in_all(_, _, _, _, _, _, k, map_eq(λ(xs: List<Byte>) => List::length(xs), _, _, near), escape_size(h, few), room, small))
         }
 

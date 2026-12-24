@@ -63,8 +63,8 @@ namespace Native {
             data(w, xs) => {
                 let same_c := Option::some_inj(_, _, is_);
                 let p := constant_at(home_of(A), k);
-                have lies: Lies(w, s.mem.bytes, A.at_(who(0)), p, xs) := eq_subst_l(λ(i: Nat) => Lies(w, s.mem.bytes, A.at_(i), p, xs), zero_, constant_lies(A, w, xs, s.mem.bytes, k, h, find_right(table_bytes(w, xs), A.constants, k, chain(map_eq(λ(c: Constant) => find_bytes(c.bytes, A.constants), _, _, same_c), at_))));
-                λ at' below => BufShows::mk(map_eq(λ(c: Constant) => BitVec::ofNat(c.size), _, _, flip(same_c)), eq_subst_l(λ(p: Bits(64)) => Lies(w, s.mem.bytes, A.at_(who(0)), p, xs), chain(below(n, by omega), put_same(s.at, n, p)), lies))
+                have lies: Lies(w, s.mem.bytes, A.at_(who(0)), p, xs) := eq_subst_l(λ(i: Nat) => Lies(w, s.mem.bytes, A.at_(i), p, xs), zero_, constant_lies(A, w, xs, s.mem.bytes, k, h, find_right(table_bytes(w, xs), A.constants, k, map_eq(λ(c: Constant) => find_bytes(c.bytes, A.constants), _, _, same_c).trans(at_))));
+                λ at' below => BufShows::mk(map_eq(λ(c: Constant) => BitVec::ofNat(c.size), _, _, same_c), eq_subst_l(λ(p: Bits(64)) => Lies(w, s.mem.bytes, A.at_(who(0)), p, xs), below(n, by omega).trans(put_same(s.at, n, p)), lies))
             },
             _ => Option::none_ne_some(c, is_, _)
         }
@@ -181,7 +181,7 @@ namespace Native {
         let fits := both_true(_, _, ok.fits);
         let choice := λ(can: Nat → Bool) => choose_op(ahead, can, contacts(names), o, at_, now, n);
         let P := λ(x: Chosen) => Good(with_op(c, x, A.constants, n, ds, now, then)) → Leaves(word_machine(f, K), A, few, who, next, (with_op(c, x, A.constants, n, ds, now, then)).code, (with_op(c, x, A.constants, n, ds, now, then)).wrote, outs, r, ways, s);
-        have e: choice(may_through(few, not_table, names)) = choice(may_through(few, may, names)) := same_choice(ahead, may_through(few, not_table, names), may_through(few, may, names), contacts(names), o, at_, now, n, chain(no_table_there(ahead, few, names, o, at_, now, n, A.constants, ds, then, c, is_, ok.ok), flip(fits.fst)));
+        have e: choice(may_through(few, not_table, names)) = choice(may_through(few, may, names)) := same_choice(ahead, may_through(few, not_table, names), may_through(few, may, names), contacts(names), o, at_, now, n, no_table_there(ahead, few, names, o, at_, now, n, A.constants, ds, then, c, is_, ok.ok).trans(fits.fst.symm));
         eq_subst_l(P, e, λ ok => op_right(A, K, home, few, who, next, names, means, some, first, n, o, ahead, xs, s, outs, r, ways, reach, h, fine, then, rest, c, is_, ok))(Good::mk(ok.ok, fits.snd))
     }
 
@@ -259,7 +259,7 @@ namespace Native {
                 let vs := read(us, e)(xs);
                 let same_ := rel_later(h, now, Nil, same_versions(now), m, more, s, λ _ _ => Refl(), wrote_none(A, who, k, Nil, s.mem));
                 let known := all_known(h, us)(xs);
-                let x := send_right(A, who, k, now, us)(vs, at_, n, m, s, known, args_shown(same_, us)(xs), b.fst);
+                let x := send_right(A, who, h.common.memory, k, now, us)(vs, at_, n, m, s, known, args_shown(same_, us)(xs), b.fst);
                 let j := handed(A, who, k, us, vs, n, m, more, areas, sent, s, x, sends_sorted(us, at_, n, m));
                 let is_ := append(sent.code, [WordIns::moves(sent.moves)]);
                 let t := run_all(is_)(s);

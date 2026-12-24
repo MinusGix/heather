@@ -392,6 +392,15 @@ impl<'a> Printer<'a> {
 
     fn pattern(&mut self, id: PatId) {
         use Pattern::*;
+        if let Some(&rest) = self.notes.lists.get(&id) {
+            let (mut items, mut at) = (vec![], id);
+            while Some(at) != rest && let Path(_, Some(parts)) = &self.ast[at].kind && let [x, more] = parts[..] { items.push(x); at = more; }
+            self.text("[");
+            self.list(&items, ", ", |p, &x| p.pattern(x));
+            if let Some(rest) = rest { self.text(", .."); self.pattern(rest); }
+            self.text("]");
+            return;
+        }
         let args = match &self.ast[id].kind {
             Wild => { self.text("_"); return; }
             Nat(s) => { self.text(self.ast[*s]); return; }
@@ -408,15 +417,6 @@ impl<'a> Printer<'a> {
                 return;
             }
             Path(path, args) => { self.path(path); args.as_ref() }
-            Tuple(xs) if let Some(&tail) = self.notes.lists.get(&id) => {
-                self.text("["); self.list(xs, ", ", |p, &x| p.pattern(x));
-                if let Some(x) = tail {
-                    if !xs.is_empty() { self.text(", "); }
-                    self.text(".."); self.pattern(x);
-                }
-                self.text("]");
-                return;
-            }
             Tuple(xs) => Some(xs),
         };
         if let Some(xs) = args {
@@ -763,6 +763,11 @@ impl<'a> Printer<'a> {
                     && let [op] = path.as_slice() && self.ast[op.kind] == "Same"
                     && self.ast[a.kind.value].span.end <= op.span.start => {
                     todo.extend([E(a.kind.value), S(" ≈ "), E(b.kind.value)]);
+                }
+                // `x ⋄ y`, where the head is the name of the parameter `op as ⋄`.
+                Call(f, args) if let [a, b] = args.as_slice() && matches!(&self.ast[*f].kind, Path(path) if path.len() == 1)
+                    && self.ast[a.kind.value].span.end <= self.ast[*f].span.start && self.ast[*f].span.end - self.ast[*f].span.start == "⋄".len() as u32 => {
+                    todo.extend([E(a.kind.value), S(" ⋄ "), E(b.kind.value)]);
                 }
                 Call(_, args) if self.notes.calculations.contains(&id) => {
                     self.text("calc ");

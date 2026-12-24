@@ -163,8 +163,8 @@ namespace Native {
         match c {
             jump(_, _, _, _, _) => λ K k notes facts => Refl(),
             set(_, _, _, _, _) with (rest) => λ K k notes facts => rest(K, k, _, _),
-            branch(outs, ts, _, a, b) with (yes, no) => λ K k notes facts => chain(mapped(others(outs, ts, b)(K), yes(_, _, notes, _)), no(K, k, notes, _)),
-            block(_, _, _, _, b) with (first, then) => λ K k notes facts => chain(mapped(others(_, _, b)(K), first(_, _, notes, facts)), then(K, k, _, _)),
+            branch(outs, ts, _, a, b) with (yes, no) => λ K k notes facts => mapped(others(outs, ts, b)(K), yes(_, _, notes, _)).trans(no(K, k, notes, _)),
+            block(_, _, _, _, b) with (first, then) => λ K k notes facts => mapped(others(_, _, b)(K), first(_, _, notes, facts)).trans(then(K, k, _, _)),
             repeat(_, _, _, _, _) with (body) => λ K k notes facts => body(K, k, _, _),
             call(_, _, _, _, _) => λ K k notes facts => Refl(),
         }

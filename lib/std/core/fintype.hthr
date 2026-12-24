@@ -43,7 +43,7 @@ fn Search<A>(xs: List<A>, p: A → Bool, o: Option<A>) → Sort {
 
 theorem skip_head<A>(x: A, t: List<A>, p: A → Bool, bad: p(x) == false, rest: (a: A) → Mem(a, t) → p(a) == false, a: A, m: Or<a == x, Mem(a, t)>): p(a) == false {
     match m {
-        Inl(e) => trans(p(a), p(x), false, cong(p, a, x, e), bad),
+        Inl(e) => cong(p, a, x, e).trans(bad),
         Inr(k) => rest(a, k),
     }
 }
@@ -102,7 +102,7 @@ theorem present_hit<A>(xs: List<A>, p: A → Bool, o: Option<A>): Search(xs, p, 
 theorem absent<A>(o: Option<A>): (present(o) == false) → o == None<A> {
     match o {
         None => |e: false == false| Refl(),
-        Some(x) => |e: true == false| impossible(sym(true, false, e)),
+        Some(x) => |e: true == false| impossible(e),
     }
 }
 
@@ -119,7 +119,7 @@ theorem data_flip_yes(b: Bool): (neg(b) == true) → b == false {
 
 theorem data_flip_no(b: Bool): (neg(b) == false) → b == true {
     match b {
-        false => |h: true == false| impossible(sym(true, false, h)),
+        false => |h: true == false| impossible(h),
         true => |h: false == false| Refl()
     }
 }
@@ -137,7 +137,7 @@ fn data_decide_bit<P>(b: Bool, yes: (b == true) → P, no: (b == false) → P �
     }
 }
 
-theorem conflict(b: Bool, n: b == false, y: b == true): Empty { impossible(trans(false, b, true, sym(b, false, n), y)) }
+theorem conflict(b: Bool, n: b == false, y: b == true): Empty { impossible(Eq::trans(n, y)) }
 
 theorem not_all<A>(p: A → Bool, w: ∃ a: A, p(a) == false, f: (a: A) → p(a) == true): Empty { conflict(p(w.witness), w.proof, f(w.witness)) }
 
@@ -289,7 +289,7 @@ theorem exclude<A, B>(xs: List<A>, f: A → B, rest: List<B>, b: B, miss: Mem(b,
 theorem fresh<A, B>(xs: List<A>, f: A → B, rest: List<B>, dr: NoDup(rest), inj: (a: A) → (b: A) → (f(a) == f(b)) → a == b): NoDup(xs) → ((a: A) → Mem(a, xs) → Mem(f(a), rest) → Empty) → NoDup(prepend(xs, f, rest)) {
     match xs {
         Nil => |u: Unit, h: (a: A) → Empty → Mem(f(a), rest) → Empty| dr,
-        Cons(x, t) with (ih) => |d: Pair<Mem(x, t) → Empty, NoDup(t)>, h: (a: A) → Mem(a, Cons(x, t)) → Mem(f(a), rest) → Empty| (exclude(t, f, rest, f(x), h(x, Inl<x == x, Mem(x, t)>(Refl())), |a: A, p: Mem(a, t), e: f(x) == f(a)| d.fst(J(|v: A, q: a == v| Mem(v, t), p, sym(x, a, inj(x, a, e))))), ih(d.snd, |a: A, p: Mem(a, t)| h(a, Inr<a == x, Mem(a, t)>(p)))),
+        Cons(x, t) with (ih) => |d: Pair<Mem(x, t) → Empty, NoDup(t)>, h: (a: A) → Mem(a, Cons(x, t)) → Mem(f(a), rest) → Empty| (exclude(t, f, rest, f(x), h(x, Inl<x == x, Mem(x, t)>(Refl())), |a: A, p: Mem(a, t), e: f(x) == f(a)| d.fst(J(|v: A, q: a == v| Mem(v, t), p, inj(x, a, e).symm))), ih(d.snd, |a: A, p: Mem(a, t)| h(a, Inr<a == x, Mem(a, t)>(p)))),
     }
 }
 
@@ -364,7 +364,7 @@ theorem product_mem<A, B>(xs: List<A>, ys: List<B>, x: A, y: B, my: Mem(y, ys)):
     match xs {
         Nil => |m: Empty| m,
         Cons(a, t) with (ih) => |m: Or<x == a, Mem(x, t)>| match m {
-            Inl(e) => J(|v: A, h: a == v| Mem((v, y), product(Cons(a, t), ys)), before(ys, pair_with<A, B>(a), product(t, ys), y, my), sym(x, a, e)),
+            Inl(e) => J(|v: A, h: a == v| Mem((v, y), product(Cons(a, t), ys)), before(ys, pair_with<A, B>(a), product(t, ys), y, my), e.symm),
             Inr(k) => after(ys, pair_with<A, B>(a), product(t, ys), (x, y), ih(k)),
         },
     }

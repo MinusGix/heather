@@ -52,7 +52,7 @@ theorem of_index(x: Flag): Flag::ofIndex(Flag::index(x)) == x {
     }
 }
 
-theorem same_flag_eq(x, y: Flag, h: same_flag(x, y) == true): x == y { chain(flip(of_index(x)), chain(map_eq(Flag::ofIndex, _, _, same_sound(Flag::index(x), Flag::index(y), h)), of_index(y))) }
+theorem same_flag_eq(x, y: Flag, h: same_flag(x, y) == true): x == y { Eq::trans(of_index(x), map_eq(Flag::ofIndex, _, _, same_sound(Flag::index(x), Flag::index(y), h)).trans(of_index(y))) }
 
 namespace Flags {
     theorem get_set(f: Flags, b: Bool, x, y: Flag): get(set(f, b, x), y) == (if same_flag(y, x) { b } else { get(f, y) }) {
@@ -80,11 +80,11 @@ namespace Flags {
                 have pick: (b, c: Bool) → same_flag(y, x) == c → (if b { get(own, y) } else { if c { get(own, x) } else { get(f, y) } }) == (if (if b { true } else { c }) { get(own, y) } else { get(f, y) }) = |b, c| match b {
                     true => |_| Refl(),
                     false => match c {
-                        true => |e| map_eq(get(own), _, _, flip(same_flag_eq(y, x, e))),
+                        true => |e| map_eq(get(own), _, _, same_flag_eq(y, x, e)),
                         false => |_| Refl()
                     }
                 };
-                chain(get_undefined(own, rest, set(f, get(own, x), x), y), chain(map_eq(|z: Bool| if has_flag(y, rest) { get(own, y) } else { z }, _, _, get_set(f, get(own, x), x, y)), pick(has_flag(y, rest), same_flag(y, x), Refl())))
+                get_undefined(own, rest, set(f, get(own, x), x), y).trans(map_eq(|z: Bool| if has_flag(y, rest) { get(own, y) } else { z }, _, _, get_set(f, get(own, x), x, y)).trans(pick(has_flag(y, rest), same_flag(y, x), Refl())))
             }
         }
     }
@@ -92,14 +92,14 @@ namespace Flags {
     theorem undefined_df(own: Flags, xs: List<Flag>, f: Flags): (Act::undefined(own, xs, f)).df == f.df {
         match xs generalizing (f) {
             Nil => Refl(),
-            Cons(x, rest) => chain(undefined_df(own, rest, set(f, get(own, x), x)), set_df(f, get(own, x), x))
+            Cons(x, rest) => undefined_df(own, rest, set(f, get(own, x), x)).trans(set_df(f, get(own, x), x))
         }
     }
 
     // If each flag of `x :: rest` gets some value, the last flags themselves tell which.
     theorem undefined_last(own: Flags, x: Flag, rest: List<Flag>, f: Flags, b: Bool): Act::undefined(own, rest, set(f, b, x)) == Act::undefined(Act::undefined(own, rest, set(f, b, x)), Cons(x, rest), f) {
         let last = Act::undefined(own, rest, set(f, b, x));
-        have at: (y: Flag) → get(last, y) == (if has_flag(y, rest) { get(own, y) } else { if same_flag(y, x) { b } else { get(f, y) } }) = |y| chain(get_undefined(own, rest, set(f, b, x), y), map_eq(|z: Bool| if has_flag(y, rest) { get(own, y) } else { z }, _, _, get_set(f, b, x, y)));
+        have at: (y: Flag) → get(last, y) == (if has_flag(y, rest) { get(own, y) } else { if same_flag(y, x) { b } else { get(f, y) } }) = |y| get_undefined(own, rest, set(f, b, x), y).trans(map_eq(|z: Bool| if has_flag(y, rest) { get(own, y) } else { z }, _, _, get_set(f, b, x, y)));
         have pick: (y: Flag, h, c: Bool) → get(last, y) == (if h { get(own, y) } else { if c { b } else { get(f, y) } }) → get(last, y) == (if (if h { true } else { c }) { get(last, y) } else { get(f, y) }) = |y, h, c| match h {
             true => |_| Refl(),
             false => match c {
@@ -107,7 +107,7 @@ namespace Flags {
                 false => |e| e
             }
         };
-        ext(last, Act::undefined(last, Cons(x, rest), f), |y| chain(pick(y, has_flag(y, rest), same_flag(y, x), at(y)), flip(get_undefined(last, Cons(x, rest), f, y))), chain(undefined_df(own, rest, set(f, b, x)), chain(set_df(f, b, x), flip(undefined_df(last, Cons(x, rest), f)))))
+        ext(last, Act::undefined(last, Cons(x, rest), f), |y| pick(y, has_flag(y, rest), same_flag(y, x), at(y)).trans(get_undefined(last, Cons(x, rest), f, y).symm), undefined_df(own, rest, set(f, b, x)).trans(set_df(f, b, x).trans(undefined_df(last, Cons(x, rest), f).symm)))
     }
 }
 

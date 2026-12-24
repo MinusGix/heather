@@ -32,9 +32,9 @@ theorem Bool::if_both<A>(b: Bool): ∀ yes: b = true → A, ∀ no: b = false �
 
 // When it is known how the test goes, `if h: P { … } else { … }` is one of its sides.
 // Such an `if` looks at the bit of the test, so `yes` gets what that says.
-theorem Bool::if_taken<A>({ b: Bool }, { yes: b = true → A }, { no: A }, on: b = true, { side: A }, same: ∀ e: b = true, yes(e) = side): (if e: b { yes(e) } else { no }) = side { Bool::if_rule(b, yes, no, λ r => r = side, same, λ off => false_elim(clash(trans(_, _, _, sym(_, _, off), on)))) }
+theorem Bool::if_taken<A>({ b: Bool }, { yes: b = true → A }, { no: A }, on: b = true, { side: A }, same: ∀ e: b = true, yes(e) = side): (if e: b { yes(e) } else { no }) = side { Bool::if_rule(b, yes, no, λ r => r = side, same, λ off => false_elim(clash(Eq::trans(off, on)))) }
 
-theorem Bool::if_skipped<A>({ b: Bool }, { yes: b = true → A }, { no: A }, off: b = false): (if e: b { yes(e) } else { no }) = no { Bool::if_rule(b, yes, no, λ r => r = no, λ on => false_elim(clash(trans(_, _, _, sym(_, _, off), on))), λ _ => Refl()) }
+theorem Bool::if_skipped<A>({ b: Bool }, { yes: b = true → A }, { no: A }, off: b = false): (if e: b { yes(e) } else { no }) = no { Bool::if_rule(b, yes, no, λ r => r = no, λ on => false_elim(clash(Eq::trans(off, on))), λ _ => Refl()) }
 
 theorem Bool::on_or_off(b: Bool): b = true ∨ b = false {
     match b {
@@ -97,7 +97,7 @@ namespace List<A> {
         by omega
     }
 
-    theorem put_at_fits(xs: List<A>, { i, n: Nat }, x: A, h: i < len(xs), fits: len(xs) <= n): len(put_at(xs, i, x, h)) <= n { by omega }
+    theorem put_at_fits(xs: List<A>, { i, n: Nat }, x: A, h: ∥i < len(xs)∥, fits: len(xs) <= n): len(put_at(xs, i, x, h)) <= n { by omega }
 
     theorem replicate_fits(n: Nat, x: A): len(replicate(n, x)) <= n {
         have same: len(replicate(n, x)) = n := len_replicate(n, x);
@@ -189,7 +189,7 @@ namespace List<A> {
         }
     }
 
-    theorem size_replace(xs: List<Option<A>>, i: Nat, x: Option<A>, { n: Nat }, size: len(xs) = n): len(replace(xs, i, x)) = n { trans(_, _, _, length_replace(xs, i, x), size) }
+    theorem size_replace(xs: List<Option<A>>, i: Nat, x: Option<A>, { n: Nat }, size: len(xs) = n): len(replace(xs, i, x)) = n { length_replace(xs, i, x).trans(size) }
 
     theorem slots_ext(xs: List<Option<A>>): ∀ ys: List<Option<A>>, len(xs) = len(ys) → (∀ i: Nat, slot(xs, i) = slot(ys, i)) → xs = ys {
         match xs {

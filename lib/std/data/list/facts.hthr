@@ -5,7 +5,7 @@ import std::num::nat;
 import std::num::facts;
 
 namespace List {
-    theorem replaced_known<A>(xs: List<A>, i: Nat, v: A, h: i < len(xs)): len(put_at(xs, i, v, h)) == len(xs) { len_put_at(xs, i, v, h) }
+    theorem replaced_known<A>(xs: List<A>, i: Nat, v: A, h: ∥i < len(xs)∥): len(put_at(xs, i, v, h)) == len(xs) { len_put_at(xs, i, v, h) }
 
     theorem take_known<A>(xs: List<A>, n: Nat): len(take(xs, n)) == min(n, len(xs)) {
         match xs generalizing (n) {

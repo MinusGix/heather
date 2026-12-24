@@ -32,7 +32,7 @@ namespace Slots<A, n: Nat> {
 
     fn get(self: Slots<A, n>, i: Nat, h: self.Written(i)) → A { Option::get(self.look(i), h) }
 
-    fn set(self: &mut Slots<A, n>, i: Nat, x: A, h: i < n := by omega) {
+    fn set(self: &mut Slots<A, n>, i: Nat, x: A, h: ∥i < n∥ := by omega) {
         self := Slots { slots: replace(self.slots, i, Some(x)), size: Squash::mk(List::size_replace(self.slots, i, Some(x), self.has_size())) };
     }
 
@@ -85,6 +85,6 @@ theorem Slots::look_take<A, n: Nat>(s: Slots<A, n>, i: Nat, h: s.Written(i), j: 
 
 // Slots are known by what `look` says.
 theorem Slots::ext<A, n: Nat>({ s, t: Slots<A, n> }, same: ∀ i: Nat, s.look(i) = t.look(i)): s = t {
-    have slots: s.slots = t.slots := List::slots_ext(s.slots, t.slots, trans(_, _, _, s.has_size(), sym(_, _, t.has_size())), same);
+    have slots: s.slots = t.slots := List::slots_ext(s.slots, t.slots, s.has_size().trans(t.has_size().symm), same);
     eq_subst_r(λ xs => ∀ size: ∥len(xs) = n∥, s = Slots::mk(xs, size), slots, λ _ => Refl())(t.size)
 }

@@ -102,12 +102,12 @@ namespace Native {
     }
 
     // One instruction whose lines are at `la`: what it does, then on to the next line.
-    theorem line_does(own: Rights, sound: Rights::Sound(own), P: Views, v: View, la: Linear, bytes: List<Byte>, i: Instr, plain: Instr::branches(i) = false, at_: v.rip = la, there: Lines(own, la, [AsmLine::mk(bytes, i)]), h: (u: Undefined) → Does(own, Act::run(u, i), View::at(v, past_line(v.rip, bytes)), λ _ w => P(w))): Eventually(own, λ w => Pair<P(w), w.rip = past_line(la, bytes)>, v) { step_lines(own, sound, _, v, la, bytes, i, at_, there, λ u => ((h(u)).fst, Eventually::now(_, ((h(u)).snd, chain(Steady::instr(u, i, plain)(View::at(v, past_line(v.rip, bytes))), map_eq(λ(a: Linear) => past_line(a, bytes), _, _, at_)))))) }
+    theorem line_does(own: Rights, sound: Rights::Sound(own), P: Views, v: View, la: Linear, bytes: List<Byte>, i: Instr, plain: Instr::branches(i) = false, at_: v.rip = la, there: Lines(own, la, [AsmLine::mk(bytes, i)]), h: (u: Undefined) → Does(own, Act::run(u, i), View::at(v, past_line(v.rip, bytes)), λ _ w => P(w))): Eventually(own, λ w => Pair<P(w), w.rip = past_line(la, bytes)>, v) { step_lines(own, sound, _, v, la, bytes, i, at_, there, λ u => ((h(u)).fst, Eventually::now(_, ((h(u)).snd, Steady::instr(u, i, plain)(View::at(v, past_line(v.rip, bytes))).trans(map_eq(λ(a: Linear) => past_line(a, bytes), _, _, at_)))))) }
 }
 
 namespace Native {
     // ## Words at numbered places
-    theorem word_bit(m: Bytewise, w, n: Nat, la: Linear, b, c: Nat, small: c < 8, inside: b < n, fits: 8 * b + c < w): Bits::bit(Bytewise::word(m, w, n, la), 8 * b + c) = Bits::bit(m(BitVec::add(la, BitVec::ofNat(b))), c) { chain(Bits::ofBytes_bit(w, List::map(m, Linear::span(la, n)), b, c, small, fits), map_eq(λ(x: Byte) => Bits::bit(x, c), _, _, Linear::span_get(m, BitVec::ofNat(0), la, n, b, inside))) }
+    theorem word_bit(m: Bytewise, w, n: Nat, la: Linear, b, c: Nat, small: c < 8, inside: b < n, fits: 8 * b + c < w): Bits::bit(Bytewise::word(m, w, n, la), 8 * b + c) = Bits::bit(m(BitVec::add(la, BitVec::ofNat(b))), c) { Bits::ofBytes_bit(w, List::map(m, Linear::span(la, n)), b, c, small, fits).trans(map_eq(λ(x: Byte) => Bits::bit(x, c), _, _, Linear::span_get(m, BitVec::ofNat(0), la, n, b, inside))) }
 
     theorem byte_inside(i, b, c, w, n: Nat, is_: i = 8 * b + c, g: i < w, wide: w = 8 * n): b < n { by omega }
 
@@ -121,7 +121,7 @@ namespace Native {
             let c := in_byte(i);
             have b: c.byte < n := byte_inside(i, c.byte, c.bit, w, n, c.is, g, wide);
             have fits: 8 * c.byte + c.bit < w := eq_subst_r(λ(k: Nat) => k < w, c.is, g);
-            have same_: Bits::bit(Bytewise::word(m, w, n, la), 8 * c.byte + c.bit) = Bits::bit(Bits::zext(w, Bytewise::word(m, 64, 8, la)), 8 * c.byte + c.bit) := chain(word_bit(m, w, n, la, c.byte, c.bit, c.small, b, fits), flip(chain(Bits::zext_bit(w, Bytewise::word(m, 64, 8, la), _, fits), word_bit(m, 64, 8, la, c.byte, c.bit, c.small, within_eight(_, n, b, few), at_eight(c.byte, c.bit, i, c.is, c.small, within_eight(_, n, b, few))))));
+            have same_: Bits::bit(Bytewise::word(m, w, n, la), 8 * c.byte + c.bit) = Bits::bit(Bits::zext(w, Bytewise::word(m, 64, 8, la)), 8 * c.byte + c.bit) := Eq::trans(word_bit(m, w, n, la, c.byte, c.bit, c.small, b, fits), Bits::zext_bit(w, Bytewise::word(m, 64, 8, la), _, fits).trans(word_bit(m, 64, 8, la, c.byte, c.bit, c.small, within_eight(_, n, b, few), at_eight(c.byte, c.bit, i, c.is, c.small, within_eight(_, n, b, few)))));
             eq_subst_l(λ(k: Nat) => Bits::bit(Bytewise::word(m, w, n, la), k) = Bits::bit(Bits::zext(w, Bytewise::word(m, 64, 8, la)), k), c.is, same_)
         })
     }
@@ -176,7 +176,7 @@ namespace Native {
     theorem slot_reads({ own: Rights }, f: Frame(own), sz: Size, j: Nat, h: j < f.slots): Rights::Reads(own, Range::mk(slot_at(f, j), Size::bytes(sz))) { λ a in_ => Inr(f.writes(a, slot_inside(f, j, h, a, inside_first(_, _, 8, few_bytes_8(sz), a, in_)))) }
 
     theorem read_slot({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), sz: Size, l: Nat, below: sub(l, 15) < f.slots, p: 15 + sub(l, 15) = l, Q: Bits(Size::bits(sz)) → View → Sort, then: Q(Act::low(sz, s.at(l)), v)): Does(own, Act::readMem(sz, slot_address(l)), v, Q) {
-        have word: Act::low(sz, s.at(l)) = Bytewise::word(v.mem, Size::bits(sz), Size::bytes(sz), slot_at(f, sub(l, 15))) := flip(chain(word_low(v.mem, sz, _), map_eq(Act::low(sz), _, _, chain(h.slots(sub(l, 15), below), map_eq(s.at, _, _, p)))));
+        have word: Act::low(sz, s.at(l)) = Bytewise::word(v.mem, Size::bits(sz), Size::bytes(sz), slot_at(f, sub(l, 15))) := word_low(v.mem, sz, _).trans(map_eq(Act::low(sz), _, _, h.slots(sub(l, 15), below).trans(map_eq(s.at, _, _, p))));
         Does::bind(Act::address(slot_address(l)), Act::load(sz), v, Q, Does::near_address(Gpr::rsp, _, f.sp, v, _, map_eq(λ(x: Bits(64)) => Some(x), _, _, h.sp), Does::load(sz, slot_at(f, sub(l, 15)), v, Q, slot_reads(f, sz, _, below), eq_subst_r(λ(x: Bits(Size::bits(sz))) => Q(x, v), word, then))))
     }
 
@@ -234,7 +234,7 @@ namespace Native {
     // keeps the other bits.
     theorem write_reg({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), sz: Size, l: Nat, below: l < 15, x: Bits(Size::bits(sz)), Q: Unit → View → Sort, then: (w: View) → Holds(own, f, Mach::set(s, l, Act::merged(sz, s.at(l), x)), w) → Q((), w)): Does(own, Act::writeGpr(sz, reg(l), x), v, Q) { Does::write_gpr(sz, reg(l), x, s.at(l), v, Q, holds_reg(h, l, below), then(_, holds_set(h, l, below, _))) }
 
-    theorem set_flags({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), g: Flags → Flags, up: Keeps_up(g)): Does(own, Act::setFlags(g), v, λ _ w => Holds(own, f, s, w)) { ((), holds_flags(h, _, λ was => chain(up(v.flags), h.up(was)))) }
+    theorem set_flags({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), g: Flags → Flags, up: Keeps_up(g)): Does(own, Act::setFlags(g), v, λ _ w => Holds(own, f, s, w)) { ((), holds_flags(h, _, λ was => up(v.flags).trans(h.up(was)))) }
 
     // What an instruction does to the flags, whatever it leaves undefined.
     theorem set_effect({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), given: Flags, c: FlagChange, up: Keeps_up(sets(c))): Does(own, Act::effect(given, c, FlagEffect::set), v, λ _ w => Holds(own, f, s, w)) { set_flags(h, _, changed_up(given, c, up)) }

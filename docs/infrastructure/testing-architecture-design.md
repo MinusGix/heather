@@ -109,9 +109,9 @@ but `scripts/master-status` asks GitHub how the last run on `master` ended, and 
 
 `.github/workflows/nightly.yml` has what takes too long for each push: the checker in Lean over all
 of `std`, mistakes in the small kernel that a test has to notice (`scripts/kernel-mutants --kind chosen`),
-and damaged declarations, other ones in each run (`scripts/kernel-damage`). It starts by hand, and at the
-top of the file is what it needs to start each night. If a part fails on `master`, `scripts/master-status`
-names it, and so does the end of every `scripts/test`.
+and damaged declarations, other ones in each run (`scripts/kernel-damage`). It runs every night on
+`master`, and by hand. If a part fails on `master`, `scripts/master-status` names it, and so does the
+end of every `scripts/test`.
 
 ## 5. Before a branch is merged
 

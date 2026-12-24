@@ -1,0 +1,91 @@
+// The primes of `std::memory::examples::primes`, compiled for a room of 16 pages. The compiler will
+// put the memory in one day. Until then `print_primes_on` has it at hand, for any memory.
+import std::std;
+import std::word;
+import std::num;
+import std::core::bool::{ impossible_ft };
+import std::core::condition;
+import std::memory::vec;
+import std::memory::lists;
+import std::memory::heap;
+import std::memory::heap::table;
+import std::memory::memory;
+import std::memory::memory::fixed;
+import std::memory::vec::at;
+import std::memory::vec::right;
+import std::memory::examples::primes;
+import std::memory::examples::primes::on_memory;
+import std::memory::examples::primes::in_room;
+import std::memory::examples::primes::right;
+import std::world::output;
+import native::native::{ Native };
+import native::native;
+import native::forms;
+import native::lent;
+import native::heap;
+
+fn new_room(mem: List<u64>, long: len(mem) = 8192) → Fixed(16) { fixed_new(16, mem, room16(long), region16, small16) }
+
+fn new_room::native → Native(new_room) { by read }
+
+register native new_room::native;
+
+fn divided::native → Native(divided_in) { by read }
+
+register native divided::native;
+
+fn digit::native → Native(Output::digit) { by read }
+
+register native digit::native;
+
+fn number::native → Native(Output::number) { by read }
+
+register native number::native;
+
+fn print_in_room(count: u64, h: &mut Fixed(count), out: &mut Output, limit: u64) → Bool { print_primes_on(&mut h, &mut out, limit) }
+
+fn print_in_room::native → Native(print_in_room) { by read }
+
+register native print_in_room::native;
+
+// # `main` with its memory at hand
+fn main_until(mem: List<u64>, long: len(mem) = 8192, out: &mut Output, errors: &mut Errors, limit: u64) → u8 {
+    let mut h := new_room(mem, long);
+    if print_in_room(16, &mut h, &mut out, limit) { 0 } else {
+        let _ := errors.write(b"out of memory\n");
+        71
+    }
+}
+
+fn main_on(mem: List<u64>, long: len(mem) = 8192, out: &mut Output, errors: &mut Errors) → u8 { main_until(mem, long, &mut out, &mut errors, 500) }
+
+fn main_on::native → Native(main_on) { by read }
+
+// What the last step makes of the answer.
+fn ended(r: Pair<Bool, Pair<Fixed(16), Output>>, errors: Errors) → Pair<u8, Pair<Output, Errors>> {
+    if r.fst { (0, (r.snd.snd, errors)) } else { (71, (r.snd.snd, (Errors::write(errors, b"out of memory\n")).snd)) }
+}
+
+theorem main_until_is(mem: List<u64>, long: len(mem) = 8192, out: Output, errors: Errors, limit: u64): main_until(mem, long, out, errors, limit) = ended(print_primes_on(room(mem, long), out, limit), errors) { Refl() }
+
+theorem ended_right(r: Pair<Bool, Pair<Fixed(16), Output>>, errors: Errors, all: Output, fine: r.fst = true, is: r.snd.snd = all): ended(r, errors) = (0, (all, errors)) {
+    match r generalizing (fine, is) {
+        (b, (h, out)) => match b generalizing (fine) {
+            true => cong(λ(o: Output) => (0, (o, errors)), _, _, is),
+            false => impossible_ft(fine)
+        }
+    }
+}
+
+theorem main_until_right(mem: List<u64>, long: len(mem) = 8192, out: Output, errors: Errors, limit: u64, end: limit <= 500): main_until(mem, long, out, errors, limit) = (0, (print_primes(out, limit), errors)) {
+    have ⟨fine, is⟩ := always_enough(mem, long, limit, end, out);
+    rw(main_until_is);
+    ended_right(_, errors, _, fine, is)
+}
+
+// **Whatever is in the room, `main_on` does what `main` says.** The numbers go to the output, nothing goes to
+// the errors, and the status is 0.
+theorem main_on_right(mem: List<u64>, long: len(mem) = 8192, out: Output, errors: Errors): main_on(mem, long, out, errors) = (0, (main(out), errors)) {
+    rw(main_on, main);
+    main_until_right(mem, long, out, errors, 500, by omega)
+}

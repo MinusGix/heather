@@ -27,7 +27,7 @@ namespace Trie<V: Type> {
     theorem get_below(t: Trie<V>, p, q: List<Bool>): (t.below(p)).get(append(p, q)) = t.get(append(p, q)) {
         match p generalizing (t) {
             Nil => Refl(),
-            Cons(b, s) with (ih) => trans(_, _, _, cong(λ x => Trie::get(x, append(s, q)), _, _, down_with_down(_, b, _)), ih(t.down(b))),
+            Cons(b, s) with (ih) => cong(λ x => Trie::get(x, append(s, q)), _, _, down_with_down(_, b, _)).trans(ih(t.down(b))),
         }
     }
 
@@ -35,13 +35,13 @@ namespace Trie<V: Type> {
         match p generalizing (t, q, h) {
             Nil => ⟨q, Refl()⟩,
             Cons(b, s) with (ih) => match q generalizing (h) {
-                Nil => Option::none_ne_some(v, trans(_, _, _, sym(_, _, here_branch(None, _, _)), h), _),
+                Nil => Option::none_ne_some(v, here_branch(None, _, _).symm.trans(h), _),
                 Cons(c, u) => if same: c = b {
                     rw(same) in h;
-                    let ⟨r, e⟩ := ih(t.down(b), u, trans(_, _, _, sym(_, _, cong(λ x => Trie::get(x, u), _, _, down_with_down(leaf, b, _))), h));
+                    let ⟨r, e⟩ := ih(t.down(b), u, cong(λ x => Trie::get(x, u), _, _, down_with_down(leaf, b, _)).symm.trans(h));
                     ⟨r, by rw(same, e)⟩
                 } else {
-                    Option::none_ne_some(v, trans(_, _, _, sym(_, _, trans(_, _, _, cong(λ x => Trie::get(x, u), _, _, down_with_other(leaf, _, same)), get_leaf(u))), h), _)
+                    Option::none_ne_some(v, Eq::trans(cong(λ x => Trie::get(x, u), _, _, down_with_other(leaf, _, same)).trans(get_leaf(u)), h), _)
                 },
             },
         }
@@ -139,10 +139,10 @@ namespace List {
             Cons(x, t) with (ih) => match ys generalizing (h) {
                 Nil => by ground(h),
                 Cons(y, u) => if same: x = y {
-                    let ⟨zs, e⟩ := ih(u, trans(_, _, _, sym(_, _, Condition::taken(same)), h));
+                    let ⟨zs, e⟩ := ih(u, Condition::taken(same).symm.trans(h));
                     ⟨zs, by rw(same, e)⟩
                 } else {
-                    by ground(trans(_, _, _, sym(_, _, Condition::skipped(same)), h))
+                    by ground(Condition::skipped(same).trans(h))
                 },
             },
         }
@@ -207,7 +207,7 @@ namespace TrieMap<A: Route, V: Type> {
                 let ⟨r, at⟩ := Trie::below_starts(m.trie, List::path(xs), p, e, found);
                 rw(at) in found;
                 rw(at);
-                h(_, e, trans(_, _, _, sym(_, _, Trie::get_below(m.trie, List::path(xs), r)), found))
+                h(_, e, Eq::trans(Trie::get_below(m.trie, List::path(xs), r), found))
             }),
         }
     }
@@ -263,6 +263,6 @@ namespace TrieMap<A: Route, V: Type> {
         have at: List::path(e.fst) = q := Trie::in_place_recover(m.in_place)(q, e, found);
         have shorter: len(List::path(xs)) <= len(q) := most(List::path(xs), List::path(zs), by rw(begins, List::path_append(xs, zs)), λ none => some(cong(λ o => Option::map(o, λ e => e.snd), _, _, none)));
         rw(-at) in shorter;
-        List::len_le_of_path(xs, e.fst, zs, rest, trans(_, _, _, sym(_, _, begins), split), shorter)
+        List::len_le_of_path(xs, e.fst, zs, rest, Eq::trans(begins, split), shorter)
     }
 }

@@ -16,11 +16,11 @@ namespace WordRepr {
 
     fn Exact<T>({ w: Nat }, r: WordRepr<T>(w)) → Sort { (b: BitVec(w)) → r.encode(r.decode(b)) == b }
 
-    theorem to_bits_inj<T>({ w: Nat }, r: WordRepr<T>(w), x, y: T, same: r.encode(x) == r.encode(y)): x == y { chain(flip(r.roundtrip(x)), chain(cong_fn(r.decode, same), r.roundtrip(y))) }
+    theorem to_bits_inj<T>({ w: Nat }, r: WordRepr<T>(w), x, y: T, same: r.encode(x) == r.encode(y)): x == y { Eq::trans(r.roundtrip(x), cong_fn(r.decode, same).trans(r.roundtrip(y))) }
 
     fn bits(w: Nat) → WordRepr<BitVec(w)>(w) { WordRepr::mk(|b: BitVec(w)| b, |b: BitVec(w)| b, λ b => Refl()) }
 
-    fn map<A, B>({ w: Nat }, r: WordRepr<A>(w), to: A → B, from: B → A, back: (b: B) → to(from(b)) == b) → WordRepr<B>(w) { WordRepr::mk(|b: B| r.encode(from(b)), |bits: BitVec(w)| to(r.decode(bits)), λ b => chain(cong_fn(to, r.roundtrip(from(b))), back(b))) }
+    fn map<A, B>({ w: Nat }, r: WordRepr<A>(w), to: A → B, from: B → A, back: (b: B) → to(from(b)) == b) → WordRepr<B>(w) { WordRepr::mk(|b: B| r.encode(from(b)), |bits: BitVec(w)| to(r.decode(bits)), λ b => cong_fn(to, r.roundtrip(from(b))).trans(back(b))) }
 }
 
 // The abstraction can use validity but cannot distinguish its proofs.
@@ -54,7 +54,7 @@ namespace PackedRepr {
         }
     }
 
-    theorem abs_encode<T>({ w: Nat }, p: PackedRepr<T>(w), x: T, ok: Squash(p.inv(p.encode(x)))): p.abs(p.encode(x), ok) == x { chain(cong_fn(p.abs(p.encode(x)), squash_unique(ok, Squash::mk(p.encode_ok(x)))), p.roundtrip(x)) }
+    theorem abs_encode<T>({ w: Nat }, p: PackedRepr<T>(w), x: T, ok: Squash(p.inv(p.encode(x)))): p.abs(p.encode(x), ok) == x { cong_fn(p.abs(p.encode(x)), squash_unique(ok, Squash::mk(p.encode_ok(x)))).trans(p.roundtrip(x)) }
 
     theorem decode_with_encode<T>({ w: Nat }, p: PackedRepr<T>(w), fallback, x: T, d: Decision(p.inv(p.encode(x)))): decode_with(p, fallback, p.encode(x), d) == x {
         match d {
@@ -193,5 +193,5 @@ namespace Stored {
 
     fn of_u8_repr<T>(r: WordRepr<T>(8)) → Stored<T> { of_word_repr_le(1, r) }
 
-    theorem exact_of_word_repr_be<T>(k: Nat, r: WordRepr<T>(byte_width(k)), exact: WordRepr::Exact(r)): Exact(of_word_repr_be(k, r)) { λ bytes sized => chain(cong_fn(be_bytes(k).write, exact(be_bytes(k).read(bytes))), exact_be_bytes(k, bytes, sized)) }
+    theorem exact_of_word_repr_be<T>(k: Nat, r: WordRepr<T>(byte_width(k)), exact: WordRepr::Exact(r)): Exact(of_word_repr_be(k, r)) { λ bytes sized => cong_fn(be_bytes(k).write, exact(be_bytes(k).read(bytes))).trans(exact_be_bytes(k, bytes, sized)) }
 }

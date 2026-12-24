@@ -2063,6 +2063,11 @@ impl Elab<'_, '_> {
     /// Refuse a pattern that can't be about a value of this type.
     pub(super) fn fits_type(&mut self, pat: s::PatId, ty: E) -> Result<()> {
         let family = if let Global(id, _) = self.a.head_of(ty) { self.module.families.get(&id).map(|f| (id, f)) } else { None };
+        let list = |f: &Family| f.named_constructor("Nil").is_some() && f.named_constructor("Cons").is_some();
+        if !family.is_some_and(|(_, f)| list(f)) && self.ast.syntax.iter().any(|note| matches!(note, s::Surface::ListPattern(id, _) if *id == pat)) {
+            let ty = self.format_local(ty, self.ctx.len());
+            return Err(tactics::err(format!("`[…]` takes a list apart, and this is a `{ty}`")).at(self.ast[pat].span))
+        }
         match &self.ast[pat].kind {
             Pattern::Path(path, _) if let [owner @ .., name] = path.as_slice() && !owner.is_empty() => {
                 let owner = owner.iter().map(|n| self.ast[n.kind]).collect::<Vec<_>>().join("::");

@@ -41,7 +41,7 @@ namespace Native {
         fn WaitingIs(D: Does(), p: Waiting, old: Table<Value>) → Sort { Exists<Vals(p.types)>(|v| Pair<From(old, p.types)(p.first, v), Makes(D, p, old, v)>) }
 
         // What a part does is shown with the values that were there when it began to wait.
-        theorem waiting_from(D: Does(), p: Waiting, us: Scope(), d: Env(us), size: d.vals.size == p.first, v: Vals(p.types), a: Makes(D, p, d.vals, v)): WaitingIs(D, p, push_vals(p.types)(us, d, v).vals) { ⟨v, (carry(|k: Nat| From(push_vals(p.types)(us, d, v).vals, p.types)(k, v), us.size, p.first, chain(flip(env_size(d)), size), pushed_from(p.types)(us, d, v)), |to, os, ts, rest, e, r, s| a(to, os, ts, rest, e, r, |n, h, low, w, q| s(n, h, low, w, push_all_grows(p.types)(us, d, v)(n, w, q))))⟩ }
+        theorem waiting_from(D: Does(), p: Waiting, us: Scope(), d: Env(us), size: d.vals.size == p.first, v: Vals(p.types), a: Makes(D, p, d.vals, v)): WaitingIs(D, p, push_vals(p.types)(us, d, v).vals) { ⟨v, (carry(|k: Nat| From(push_vals(p.types)(us, d, v).vals, p.types)(k, v), us.size, p.first, env_size(d).symm.trans(size), pushed_from(p.types)(us, d, v)), |to, os, ts, rest, e, r, s| a(to, os, ts, rest, e, r, |n, h, low, w, q| s(n, h, low, w, push_all_grows(p.types)(us, d, v)(n, w, q))))⟩ }
 
         theorem from_later(g, h: Table<Value>, more: Grows(g, h), us: List<Ty>): (k: Nat) → (v: Vals(us)) → From(g, us)(k, v) → From(h, us)(k, v) {
             match us {
@@ -80,7 +80,7 @@ namespace Native {
         theorem equal_or(n, k: Nat): Or<n == k, n == k → Empty> {
             let go: (b: Bool) → same(n, k) == b → Or<n == k, n == k → Empty> = |b| match b {
                 true => |q| Inl(same_sound(n, k, q)),
-                false => |q| Inr(|e| impossible_ft(chain(flip(q), chain(mapped(same(n), flip(e)), same_self(n)))))
+                false => |q| Inr(|e| impossible_ft(q.symm.trans(Eq::trans(mapped(same(n), e), same_self(n)))))
             };
             go(_, Refl())
         }
@@ -160,7 +160,7 @@ namespace Native {
 
         theorem flag_older(t: Table<Bool>, b: Bool, n: Nat, h: n < t.size): flag_in(Table::push(t, b), n) == flag_in(t, n) { mapped(flag_of, Table::get_older(t, b, n, h)) }
 
-        theorem flag_newest(t: Table<Bool>, b: Bool, n: Nat, e: n == t.size): flag_in(Table::push(t, b), n) == b { mapped(flag_of, chain(mapped(Table::get(Table::push(t, b)), e), Table::get_newest(t, b))) }
+        theorem flag_newest(t: Table<Bool>, b: Bool, n: Nat, e: n == t.size): flag_in(Table::push(t, b), n) == b { mapped(flag_of, mapped(Table::get(Table::push(t, b)), e).trans(Table::get_newest(t, b))) }
 
         // Where the value `w` of place `n` is.
         fn Somewhere(waits: Bool, m: Nat, late: List<Waiting>, new: Table<Value>, n: Nat, w: Value) → Sort {
@@ -188,7 +188,7 @@ namespace Native {
 
         theorem somewhere_moved(late: List<Waiting>, new: Table<Value>, n, m, k: Nat, w: Value, e: k == m, b: Bool): Somewhere(b, m, late, new, n, w) → Somewhere(b, k, late, new, n, w) {
             match b {
-                false => |p| chain(mapped(Table::get(new), e), p),
+                false => |p| mapped(Table::get(new), e).trans(p),
                 true => |g| g
             }
         }
@@ -205,12 +205,12 @@ namespace Native {
                 let P = |b: Bool| Somewhere(b, number_in(Table::push(s.to, m), n), s.late, new, n, u);
                 match split(n, old.size, Table::get_below(Table::push(old, w), n, u, q)) {
                     before(low) => {
-                        let was: Table::get(old, n) == Some(u) = chain(flip(Table::get_older(old, w, n, low)), q);
-                        carry(P, _, _, flip(flag_older(s.waits, false, n, carry(|k: Nat| n < k, old.size, s.waits.size, flip(a.flags), low))), somewhere_moved(s.late, new, n, _, _, u, number_older(s.to, m, n, carry(|k: Nat| n < k, old.size, s.to.size, flip(a.size), low)), _, a.each(n, u, was)))
+                        let was: Table::get(old, n) == Some(u) = Table::get_older(old, w, n, low).symm.trans(q);
+                        carry(P, _, _, flag_older(s.waits, false, n, carry(|k: Nat| n < k, old.size, s.waits.size, a.flags, low)), somewhere_moved(s.late, new, n, _, _, u, number_older(s.to, m, n, carry(|k: Nat| n < k, old.size, s.to.size, a.size, low)), _, a.each(n, u, was)))
                     },
                     last(e) => {
-                        let is: w == u = Option::some_inj(w, u, chain(flip(Table::get_newest(old, w)), chain(mapped(Table::get(Table::push(old, w)), flip(e)), q)));
-                        carry(P, _, _, flip(flag_newest(s.waits, false, n, chain(e, flip(a.flags)))), chain(mapped(Table::get(new), number_newest(s.to, m, n, chain(e, flip(a.size)))), chain(i, mapped(Some::<Value>, is))))
+                        let is: w == u = Option::some_inj(w, u, Eq::trans(Table::get_newest(old, w), mapped(Table::get(Table::push(old, w)), e.symm).trans(q)));
+                        carry(P, _, _, flag_newest(s.waits, false, n, Eq::trans(e, a.flags)).symm, mapped(Table::get(new), number_newest(s.to, m, n, Eq::trans(e, a.size))).trans(i.trans(mapped(Some::<Value>, is))))
                     }
                 }
             })
@@ -269,9 +269,9 @@ namespace Native {
                     let r = ih(Table::push(ts, u), push(d, v.fst), v.snd, Table::push(to, 0), Table::push(waits, true), mapped(|n: Nat| n + 1, p), mapped(|n: Nat| n + 1, q));
                     Widened::mk(r.size, r.flags, |n, low| {
                         let a = r.old(n, low_next(n, k, low));
-                        (chain(a.fst, number_older(to, 0, n, carry(|k: Nat| n < k, k, to.size, flip(p), low))), chain(a.snd, flag_older(waits, true, n, carry(|k: Nat| n < k, k, waits.size, flip(q), low))))
+                        (a.fst.trans(number_older(to, 0, n, carry(|k: Nat| n < k, k, to.size, p, low))), a.snd.trans(flag_older(waits, true, n, carry(|k: Nat| n < k, k, waits.size, q, low))))
                     }, |n, a| match a {
-                        Inl(e) => chain((r.old(n, carry(|m: Nat| m < k + 1, k, n, flip(e), new_last(k)))).snd, flag_newest(waits, true, n, chain(e, flip(q)))),
+                        Inl(e) => (r.old(n, carry(|m: Nat| m < k + 1, k, n, e, new_last(k)))).snd.trans(flag_newest(waits, true, n, e.trans(q.symm))),
                         Inr(a) => r.new(n, a)
                     }, |n, low| match r.all(n, low) {
                         Inl(low) => match split(n, k, low) {
@@ -288,7 +288,7 @@ namespace Native {
             match us {
                 Nil => |_, _, _, _, a| false_elim(a),
                 Cons(_, _) with (ih) => |k, n, v, f, a| match a {
-                    Inl(e) => carry(|m: Nat| m < g.size, k, n, flip(e), Table::get_below(g, k, _, f.fst)),
+                    Inl(e) => carry(|m: Nat| m < g.size, k, n, e, Table::get_below(g, k, _, f.fst)),
                     Inr(b) => ih(k + 1, n, v.snd, f.snd, b)
                 }
             }
@@ -307,18 +307,18 @@ namespace Native {
             let now = push_vals(p.types)(ts, d, v).vals;
             let r = all_wait_is(p.types)(ts, d, v, s.to, s.waits, a.size, a.flags);
             let more = push_all_grows(p.types)(ts, d, v);
-            Held::mk(r.size, r.flags, ((carry(|n: Nat| n <= now.size, k, p.first, flip(at_), pushed_size(p.types)(ts, d, v)), |n, h| from_below(now, p.types)(p.first, n, i.witness, i.proof.fst, h)), (i, all_later(D, d.vals, now, more, s.late)(k, p.first, carry(|n: Nat| k <= n, k, p.first, flip(at_), le_refl(k)), a.late))), |n, w, q| {
+            Held::mk(r.size, r.flags, ((carry(|n: Nat| n <= now.size, k, p.first, at_, pushed_size(p.types)(ts, d, v)), |n, h| from_below(now, p.types)(p.first, n, i.witness, i.proof.fst, h)), (i, all_later(D, d.vals, now, more, s.late)(k, p.first, carry(|n: Nat| k <= n, k, p.first, at_, le_refl(k)), a.late))), |n, w, q| {
                 let P = |b: Bool| Somewhere(b, number_in(t.fst, n), Cons(p, s.late), new, n, w);
                 match r.all(n, Table::get_below(now, n, w, q)) {
                     Inl(low) => {
                         let same = r.old(n, low);
                         let go: (o: Option<Value>) → Table::get(d.vals, n) == o → Has(o) → Table::get(d.vals, n) == Some(w) = |o| match o {
                             None => |_, h| false_elim(h),
-                            Some(u) => |i, _| chain(i, chain(flip(more(n, u, i)), q))
+                            Some(u) => |i, _| i.trans(Eq::trans(more(n, u, i), q))
                         };
-                        carry(P, _, _, flip(same.snd), somewhere_before(p, s.late, new, n, w, carry(|k: Nat| n < k, k, p.first, flip(at_), low), _, _, somewhere_moved(s.late, new, n, _, _, w, same.fst, _, a.each(n, w, go(_, Refl(), Table::get_has(d.vals, n, low))))))
+                        carry(P, _, _, same.snd, somewhere_before(p, s.late, new, n, w, carry(|k: Nat| n < k, k, p.first, at_, low), _, _, somewhere_moved(s.late, new, n, _, _, w, same.fst, _, a.each(n, w, go(_, Refl(), Table::get_has(d.vals, n, low))))))
                     },
-                    Inr(b) => carry(P, _, _, flip(r.new(n, b)), Inl(carry(|k: Nat| Within(p.types)(k, n), k, p.first, flip(at_), b)))
+                    Inr(b) => carry(P, _, _, r.new(n, b).symm, Inl(carry(|k: Nat| Within(p.types)(k, n), k, p.first, at_, b)))
                 }
             })
         }
@@ -348,21 +348,21 @@ namespace Native {
                     let s2 = State::mk(Table::put(s.to, k, m), Table::put(s.waits, k, false), s.late);
                     let r = ih(k + 1, m + 1, s2, v.snd, f.snd, g.snd, p, q);
                     let low = Table::get_below(old, k, _, f.fst);
-                    let number_k: number_in(s2.to, k) == m = number_of(s2.to, k, m, Table::get_put(s.to, k, m, carry(|n: Nat| k < n, _, _, flip(p), low)));
-                    let flag_k: flag_in(s2.waits, k) == false = mapped(flag_of, Table::get_put(s.waits, k, false, carry(|n: Nat| k < n, _, _, flip(q), low)));
+                    let number_k: number_in(s2.to, k) == m = number_of(s2.to, k, m, Table::get_put(s.to, k, m, carry(|n: Nat| k < n, _, _, p, low)));
+                    let flag_k: flag_in(s2.waits, k) == false = mapped(flag_of, Table::get_put(s.waits, k, false, carry(|n: Nat| k < n, _, _, q, low)));
                     Arrived::mk(r.size, r.flags, r.late, |n, a| match within_or(us)(k + 1, n) {
                         Inl(b) => r.here(n, b),
                         Inr(no) => match a {
                             Inl(e) => {
                                 let o = r.other(n, no);
-                                (chain(o.snd, chain(mapped(flag_in(s2.waits), e), flag_k)), |w, h| chain(mapped(Table::get(new), chain(o.fst, chain(mapped(number_in(s2.to), e), number_k))), chain(g.fst, chain(flip(f.fst), chain(mapped(Table::get(old), flip(e)), h)))))
+                                (o.snd.trans(mapped(flag_in(s2.waits), e).trans(flag_k)), |w, h| mapped(Table::get(new), o.fst.trans(mapped(number_in(s2.to), e).trans(number_k))).trans(g.fst.trans(Eq::trans(f.fst, mapped(Table::get(old), e.symm).trans(h)))))
                             },
                             Inr(b) => false_elim(no(b))
                         }
                     }, |n, no| {
                         let o = r.other(n, |b| no(Inr(b)));
-                        let apart: k == n → Empty = |e| no(Inl(flip(e)));
-                        (chain(o.fst, mapped(number_from, Table::get_put_other(s.to, k, m, n, carry(|n: Nat| k < n, _, _, flip(p), low), apart))), chain(o.snd, mapped(flag_of, Table::get_put_other(s.waits, k, false, n, carry(|n: Nat| k < n, _, _, flip(q), low), apart))))
+                        let apart: k == n → Empty = |e| no(Inl(e.symm));
+                        (o.fst.trans(mapped(number_from, Table::get_put_other(s.to, k, m, n, carry(|n: Nat| k < n, _, _, p, low), apart))), o.snd.trans(mapped(flag_of, Table::get_put_other(s.waits, k, false, n, carry(|n: Nat| k < n, _, _, q, low), apart))))
                     })
                 }
             }
@@ -380,7 +380,7 @@ namespace Native {
             match ns {
                 Nil => |a| a,
                 Cons(m, ns) with (ih) => |a| match or_split(same(n, m), _, a) {
-                    Inl(e) => carry(|b: Bool| Places::has(n, one_of(b, Cons(m, still(waits, ns)), still(waits, ns))) == true, true, _, flip(chain(mapped(flag_in(waits), flip(same_sound(n, m, e))), h)), or_first(same(n, m), _, e)),
+                    Inl(e) => carry(|b: Bool| Places::has(n, one_of(b, Cons(m, still(waits, ns)), still(waits, ns))) == true, true, _, Eq::symm(Eq::trans(mapped(flag_in(waits), same_sound(n, m, e)), h)), or_first(same(n, m), _, e)),
                     Inr(b) => one_of_is(|ns: List<Nat>| Places::has(n, ns) == true, flag_in(waits, m), _, _, or_after(same(n, m), _, ih(b)), ih(b))
                 }
             }
@@ -399,11 +399,11 @@ namespace Native {
                 Nil => |_, h| impossible_ft(h),
                 Cons(m, ns) with (ih) => |a, h| {
                     let go: (b: Bool) → leb(k, m) == b → one_of(b, true, any_from(k, ns)) == false → n < k = |b| match b {
-                        true => |_, a| impossible_ft(flip(a)),
+                        true => |_, a| impossible_ft(a),
                         false => |q, a| match or_split(same(n, m), _, h) {
                             Inl(e) => match lt_or_ge(n, k) {
                                 Inl(low) => low,
-                                Inr(high) => impossible_ft(chain(flip(q), leb_true(k, m, carry(|n: Nat| k <= n, n, m, same_sound(n, m, e), high))))
+                                Inr(high) => impossible_ft(Eq::trans(q, leb_true(k, m, carry(|n: Nat| k <= n, n, m, same_sound(n, m, e), high))))
                             },
                             Inr(h) => ih(a, h)
                         }
@@ -472,13 +472,13 @@ namespace Native {
                             Inr(high) => {
                                 let o = t.other(n, high);
                                 let go: (f: Bool) → Somewhere(f, number_in(to, n), Cons(p, late), e.vals, n, w) → Somewhere(f, number_in(s.to, n), Cons(p, s.late), e2.vals, n, w) = |f| match f {
-                                    false => |i| chain(mapped(Table::get(e2.vals), o.fst), more(_, _, i)),
+                                    false => |i| mapped(Table::get(e2.vals), o.fst).trans(more(_, _, i)),
                                     true => |g| match g {
                                         Inl(g) => Inl(g),
                                         Inr(g) => false_elim(not_both(c, n, high, g.fst))
                                     }
                                 };
-                                carry(|f: Bool| Somewhere(f, number_in(s.to, n), Cons(p, s.late), e2.vals, n, w), _, _, flip(o.snd), go(_, a(n, low, w, q)))
+                                carry(|f: Bool| Somewhere(f, number_in(s.to, n), Cons(p, s.late), e2.vals, n, w), _, _, o.snd, go(_, a(n, low, w, q)))
                             }
                         }, |n, _, h| t.here(n, not_from(c, n, ns, hit, h), h), t.kept, |n, high| t.other(n, le_trans(c, b, n, all.fst.fst, high))))),
                         true => |_| {
@@ -510,35 +510,35 @@ namespace Native {
                                     go(_, a(n, low, w, q))
                                 };
                                 let P = |n: Nat, w: Value, f: Bool| Somewhere(f, number_in(now.to, n), now.late, e3.vals, n, w);
-                                i.proof.snd(s.to, os, ts2, _, e2, r, serves, k(now, _, e3, grows_after(e.vals, e2.vals, e3.vals, more, grow), Settled::mk(chain(u.size, t.size), chain(u.flags, t.flags), carry(|l: List<Waiting>| AllWait(D, old, l)(b), s.late, now.late, flip(u.late), all_later(D, old, old, grows_self(old), s.late)(c, b, all.fst.fst, t.late)), |n, low, w, q| match within_or(p.types)(c, n) {
+                                i.proof.snd(s.to, os, ts2, _, e2, r, serves, k(now, _, e3, grows_after(e.vals, e2.vals, e3.vals, more, grow), Settled::mk(u.size.trans(t.size), u.flags.trans(t.flags), carry(|l: List<Waiting>| AllWait(D, old, l)(b), s.late, now.late, u.late, all_later(D, old, old, grows_self(old), s.late)(c, b, all.fst.fst, t.late)), |n, low, w, q| match within_or(p.types)(c, n) {
                                     Inl(is) => {
                                         let h = u.here(n, is);
-                                        carry(P(n, w), false, _, flip(h.fst), h.snd(w, q))
+                                        carry(P(n, w), false, _, h.fst, h.snd(w, q))
                                     },
                                     Inr(no) => {
                                         let o = u.other(n, no);
                                         match lt_or_ge(n, c) {
-                                            Inl(low) => carry(P(n, w), _, _, flip(o.snd), somewhere_moved(now.late, e3.vals, n, _, _, w, o.fst, _, somewhere_later(now.late, e2.vals, e3.vals, grow, n, _, w, _, carry(|l: List<Waiting>| Somewhere(flag_in(s.waits, n), number_in(s.to, n), l, e2.vals, n, w), s.late, now.late, flip(u.late), t.each(n, low, w, q))))),
+                                            Inl(low) => carry(P(n, w), _, _, o.snd, somewhere_moved(now.late, e3.vals, n, _, _, w, o.fst, _, somewhere_later(now.late, e2.vals, e3.vals, grow, n, _, w, _, carry(|l: List<Waiting>| Somewhere(flag_in(s.waits, n), number_in(s.to, n), l, e2.vals, n, w), s.late, now.late, u.late, t.each(n, low, w, q))))),
                                             Inr(high) => {
                                                 let f = found(n, low, high, no, w, q);
                                                 let was = t.other(n, high);
-                                                carry(P(n, w), false, _, flip(chain(o.snd, chain(was.snd, f.fst))), chain(mapped(Table::get(e3.vals), chain(o.fst, was.fst)), grow(_, _, more(_, _, f.snd))))
+                                                carry(P(n, w), false, _, o.snd.trans(was.snd.trans(f.fst)), mapped(Table::get(e3.vals), o.fst.trans(was.fst)).trans(grow(_, _, more(_, _, f.snd))))
                                             }
                                         }
                                     }
                                 }, |n, low, h, w, q| match within_or(p.types)(c, n) {
                                     Inl(is) => (u.here(n, is)).fst,
-                                    Inr(no) => chain((u.other(n, no)).snd, match lt_or_ge(n, c) {
+                                    Inr(no) => (u.other(n, no)).snd.trans(match lt_or_ge(n, c) {
                                         Inl(low) => t.here(n, low, has_right(n, still(waits, p.needs))(Places::below(c, ns), has_below(c, n, low, ns)(h)), w, q),
-                                        Inr(high) => chain((t.other(n, high)).snd, (found(n, low, high, no, w, q)).fst)
+                                        Inr(high) => (t.other(n, high)).snd.trans((found(n, low, high, no, w, q)).fst)
                                     })
                                 }, |n, h| match within_or(p.types)(c, n) {
                                     Inl(is) => (u.here(n, is)).fst,
-                                    Inr(no) => chain((u.other(n, no)).snd, t.kept(n, h))
+                                    Inr(no) => (u.other(n, no)).snd.trans(t.kept(n, h))
                                 }, |n, high| {
                                     let o = u.other(n, |is| not_both(b, n, high, all.fst.snd(n, is)));
                                     let was = t.other(n, le_trans(c, b, n, all.fst.fst, high));
-                                    (chain(o.fst, was.fst), chain(o.snd, was.snd))
+                                    (o.fst.trans(was.fst), o.snd.trans(was.snd))
                                 })))
                             })
                         }
@@ -565,7 +565,7 @@ namespace Native {
         theorem not_waiting(waits: Table<Bool>, ns: List<Nat>, n: Nat, e: still(waits, ns) == Nil, h: Places::has(n, ns) == true): flag_in(waits, n) == false {
             let go: (f: Bool) → flag_in(waits, n) == f → f == false = |f| match f {
                 false => |_| Refl(),
-                true => |q| impossible_ft(chain(mapped(Places::has(n), flip(e)), still_has(waits, n, q, ns, h)))
+                true => |q| impossible_ft(mapped(Places::has(n), e.symm).trans(still_has(waits, n, q, ns, h)))
             };
             go(_, Refl())
         }
@@ -636,12 +636,12 @@ namespace Native {
 
         theorem told_one_other(to: Table<Nat>, k, m, n: Nat, no: k == n → Empty): number_in(told_one(to, k, m), n) == number_in(to, n) { one_of_true(|t: Table<Nat>| number_in(t, n) == number_in(to, n), leb(Succ(k), to.size), _, _, |low| mapped(number_from, Table::get_put_other(to, k, m, n, le_of_leb(Succ(k), to.size, low), no)), Refl()) }
 
-        theorem told_one_here(to: Table<Nat>, n, m: Nat, low: n < to.size): number_in(told_one(to, n, m), n) == m { chain(mapped(|b: Bool| number_in(one_of(b, Table::put(to, n, m), to), n), leb_true(Succ(n), to.size, low)), number_of(_, n, m, Table::get_put(to, n, m, low))) }
+        theorem told_one_here(to: Table<Nat>, n, m: Nat, low: n < to.size): number_in(told_one(to, n, m), n) == m { mapped(|b: Bool| number_in(one_of(b, Table::put(to, n, m), to), n), leb_true(Succ(n), to.size, low)).trans(number_of(_, n, m, Table::get_put(to, n, m, low))) }
 
         theorem told_size(now: Table<Nat>, ns: List<Nat>): (to: Table<Nat>) → (told(now, ns)(to)).size == to.size {
             match ns {
                 Nil => |_| Refl(),
-                Cons(n, _) with (ih) => |to| chain(ih(_), told_one_size(to, n, _))
+                Cons(n, _) with (ih) => |to| ih(_).trans(told_one_size(to, n, _))
             }
         }
 
@@ -652,7 +652,7 @@ namespace Native {
                     Inr(q) => q
                 },
                 Cons(m, ns) with (ih) => |to, low, a| {
-                    let low2 = carry(|k: Nat| n < k, to.size, _, flip(told_one_size(to, m, _)), low);
+                    let low2 = carry(|k: Nat| n < k, to.size, _, told_one_size(to, m, _).symm, low);
                     match equal_or(n, m) {
                         Inl(e) => ih(_, low2, Inr(carry(|m: Nat| number_in(told_one(to, m, number_in(now, m)), n) == number_in(now, n), n, m, e, told_one_here(to, n, _, low)))),
                         Inr(no) => ih(_, low2, match a {
@@ -660,7 +660,7 @@ namespace Native {
                                 Inl(e) => false_elim(no(same_sound(n, m, e))),
                                 Inr(h) => Inl(h)
                             },
-                            Inr(q) => Inr(chain(told_one_other(to, m, _, n, |e| no(flip(e))), q))
+                            Inr(q) => Inr(told_one_other(to, m, _, n, |e| no(e)).trans(q))
                         })
                     }
                 }
@@ -673,9 +673,9 @@ namespace Native {
         theorem waiting_block_is(D: Does(), us: Scope(), d: Env(us), vs: List<Ty>, before: Table<Nat>, size: before.size == d.vals.size, t: Thin([vs], (None, ())), old: Env(us) → Left([vs]) → Sort, is: ThinIs(D, [vs], us, old, (None, ()), t), v: Vals(vs), was: old(d, Inl(v))): WaitingIs(D, waiting_block(us.size, vs, before, t), push_vals(vs)(us, d, v).vals) {
             waiting_from(D, waiting_block(us.size, vs, before, t), us, d, env_size(d), v, |to, os, ts, rest, e, r, s, g| {
                 let here: Labels(Cons(vs, os), [vs])((None, ())) = (In::here(os, vs), ());
-                let shown: Shown(t.live, told(to, t.live)(before), d.vals, e.vals) = Shown::mk(chain(told_size(to, t.live)(before), size), |n, h, w, q| {
+                let shown: Shown(t.live, told(to, t.live)(before), d.vals, e.vals) = Shown::mk(told_size(to, t.live)(before).trans(size), |n, h, w, q| {
                     let low = Table::get_below(d.vals, n, w, q);
-                    chain(mapped(Table::get(e.vals), told_at(to, n, t.live)(before, carry(|k: Nat| n < k, _, _, flip(size), low), Inl(h))), s(n, h, carry(|k: Nat| n < k, _, _, env_size(d), low), w, q))
+                    mapped(Table::get(e.vals), told_at(to, n, t.live)(before, carry(|k: Nat| n < k, _, _, size, low), Inl(h))).trans(s(n, h, carry(|k: Nat| n < k, _, _, env_size(d), low), w, q))
                 });
                 let first = is(_, Cons(vs, os), here, ts, e, d, Inl(v), |q: Left(Cons(vs, os))| q == Inl(v), shown, was, Refl());
                 ⟨Inl(v), (ends_goes(D, Cons(vs, os), ts, _, e, Inl(v), first), g)⟩

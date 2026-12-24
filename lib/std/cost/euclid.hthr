@@ -48,10 +48,9 @@ theorem width_mod_lt(a, b: ℕ, some: 0 < b, h: b <= a): width(a % b) < width(a)
 
 theorem euclid_rounds(a, b: ℕ, h: b <= a): Loop::round_count(euclid::loop, (a, b)) <= width(a) + width(b) {
     Loop::round_count_le(
-        euclid::loop, Refl(), λ s => width(s.fst) + width(s.snd), λ s => s.snd <= s.fst,
-        λ s some h => {
-            let a = s.fst;
-            let b = s.snd;
+        euclid::loop, Refl(), λ now => width(now.a) + width(now.b), λ now => now.b <= now.a,
+        λ now some h => {
+            let (a, b) := now;
             let shorter := width_mod_lt(a, b, some, h);
             let rest := mod_lt(a, b, some);
             ⟨(by omega: a % b <= b), (by omega: width(b) + width(a % b) < width(a) + width(b))⟩

@@ -45,7 +45,7 @@ namespace BitVec {
         let q = udiv(a, d);
         let r = urem(a, d);
         let t = mul(d, q);
-        trans(r, sub(add(r, t), t), sub(a, t), sym(sub(add(r, t), t), r, add_sub_cancel(r, t)), map_eq(|x: BitVec(n)| sub(x, t), add(r, t), a, word_quotient_parts(a, d, q, r, udivrem_spec(a, d).left)))
+        add_sub_cancel(r, t).symm.trans(map_eq(|x: BitVec(n)| sub(x, t), add(r, t), a, word_quotient_parts(a, d, q, r, udivrem_spec(a, d).left)))
     }
 }
 
@@ -60,11 +60,11 @@ namespace BitVec {
         let q = udiv(a, d);
         let t = reciprocal_shift(toNat(a), m, k);
         let e = nchain(shr_eq_div(word_product(toNat(a), m), k), div_by_reciprocal(toNat(a), toNat(d), m, bv_limit(k), pos, low, close));
-        trans(q, ofNat(toNat(q)), ofNat(t), sym(ofNat(toNat(q)), q, ofNat_toNat(q)), map_eq(|v: Nat| ofNat(v, n := n), toNat(q), t, nchain(toNat_udiv(a, d, pos), nflip(e))))
+        Eq::trans(ofNat_toNat(q), map_eq(|v: Nat| ofNat(v, n := n), toNat(q), t, nchain(toNat_udiv(a, d, pos), nflip(e))))
     }
 
     theorem urem_by_reciprocal({ n: Nat }, a, d: BitVec(n), m, k: Nat, pos: 0 < toNat(d), low: bv_limit(k) <= word_product(m, toNat(d)), close: reciprocal_close(toNat(a), toNat(d), m, k)): urem(a, d) == sub(a, mul(d, ofNat(reciprocal_shift(toNat(a), m, k)))) {
         let q = ofNat(reciprocal_shift(toNat(a), m, k), n := n);
-        trans(urem(a, d), sub(a, mul(d, udiv(a, d))), sub(a, mul(d, q)), urem_eq_sub_mul_udiv(a, d), map_eq(|v: BitVec(n)| sub(a, mul(d, v)), udiv(a, d), q, udiv_by_reciprocal(a, d, m, k, pos, low, close)))
+        urem_eq_sub_mul_udiv(a, d).trans(map_eq(|v: BitVec(n)| sub(a, mul(d, v)), udiv(a, d), q, udiv_by_reciprocal(a, d, m, k, pos, low, close)))
     }
 }

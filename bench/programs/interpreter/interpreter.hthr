@@ -1,0 +1,46 @@
+// A machine with 256 registers. An instruction is a word: what to do in the lowest byte, and then
+// three registers, or one and a number.
+import std::word;
+import std::data::list::buffer;
+
+fn interpreter(code: List<u32>, registers: List<u64>, n, steps: u64, fits: n.toNat() <= len(code), all: 256 <= len(registers)) → List<u64> {
+    let mut r = Buffer::mk(registers, all);
+    let mut at: u64 = 0;
+    let mut left = steps;
+    // workaround: [[loop-with-two-tests-and-many-arms]]. Without the `decreases`, Heather looks for it too long.
+    while at < n && 0 < left decreases left.toNat() {
+        let i = code[at];
+        let what: u8 = i.resize(8);
+        let a: u8 = (i >> 8).resize(8);
+        let b: u8 = (i >> 16).resize(8);
+        let c: u8 = (i >> 24).resize(8);
+        at := at + 1;
+        left := left - 1;
+        if what == 0 {
+            at := n;
+        } else if what == 1 {
+            r[a] := (i >> 16).resize(64);
+        } else if what == 2 {
+            r[a] := r[b] + r[c];
+        } else if what == 3 {
+            r[a] := r[b] - r[c];
+        } else if what == 4 {
+            r[a] := r[b] * r[c];
+        } else if what == 5 {
+            r[a] := r[b] ⊕ r[c];
+        } else if what == 6 {
+            r[a] := r[b] >>(r[c] & 63);
+        } else if what == 7 {
+            if r[a] < r[b] {
+                at := c.resize(64);
+            }
+        } else if what == 8 {
+            if r[a] == 0 {
+                at := c.resize(64);
+            }
+        } else {
+            at := c.resize(64);
+        }
+    }
+    r.items
+}

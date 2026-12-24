@@ -85,13 +85,13 @@ namespace Code {
                 have inside: (c: Bool) → blt(k, n) == c → Placed(own, la + bv(k, 64), if c { Nil } else { from(rest, k - n) }) = |c| match c {
                     true => |_| (),
                     false => |e| {
-                        have there: (la + bv(n, 64)) + bv(k - n, 64) == la + bv(k, 64) = chain(Linear::plus_plus(la, n, k - n), map_eq(|k: Nat| la + bv(k, 64), _, _, split_at(n, k, le_of_not_lt(k, n, not_le_of_leb(Succ(k), n, e)))));
+                        have there: (la + bv(n, 64)) + bv(k - n, 64) == la + bv(k, 64) = Linear::plus_plus(la, n, k - n).trans(map_eq(|k: Nat| la + bv(k, 64), _, _, split_at(n, k, le_of_not_lt(k, n, not_le_of_leb(Succ(k), n, e)))));
                         eq_subst_r(|a: Linear| Placed(own, a, from(rest, k - n)), there, placed_from(own, la + bv(n, 64), rest, k - n, h.snd))
                     }
                 };
                 have here: (c: Bool) → beq(k, 0) == c → Placed(own, la + bv(k, 64), if c { Cons(l, rest) } else { if blt(k, n) { Nil } else { from(rest, k - n) } }) = |c| match c {
                     true => |e| {
-                        have there: la == la + bv(k, 64) = chain(flip(Linear::plus_zero(la)), map_eq(|k: Nat| la + bv(k, 64), _, _, flip(same_sound(k, 0, e))));
+                        have there: la == la + bv(k, 64) = Eq::trans(Linear::plus_zero(la), map_eq(|k: Nat| la + bv(k, 64), _, _, same_sound(k, 0, e).symm));
                         eq_subst_r(|a: Linear| Placed(own, a, Cons(l, rest)), there, h)
                     },
                     false => |_| inside(blt(k, n), Refl())

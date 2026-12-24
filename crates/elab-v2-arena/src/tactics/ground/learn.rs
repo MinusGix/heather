@@ -491,7 +491,8 @@ impl Ground<'_, '_, '_> {
                 inner = guards.len();
             }
             let theorem = matches!(self.el.a.get(x), N::App(..)) && self.is_opaque(x);
-            todo.extend(self.el.a.get(x).children().map(|y| (y, inner, theorem)));
+            // An equation is of no use inside a proof in bars.
+            todo.extend(self.telling(x)?.map(|y| (y, inner, theorem)));
         }
         Ok(None)
     }
@@ -633,7 +634,7 @@ impl Ground<'_, '_, '_> {
             if let Some(e) = self.next_redex(s, prop, &mut done)? {
                 let motive = self.motive(e.ty, e.left, e.left, prop)?;
                 proof = self.el.a.put(N::J(motive, proof, e.proof))?;
-                prop = self.swapped(prop, e.left, e.right)?;
+                prop = self.swapped_along(prop, e.left, e.right, e.ty, e.proof)?;
                 continue;
             }
             if let Some((call, body)) = self.unlocked(s, prop, &opened)? {
@@ -675,22 +676,7 @@ impl Ground<'_, '_, '_> {
             N::Pi(p, _) if let N::Id(ty, x, y) = self.el.a.get(p) && x != y && matches!(self.compare(ty, x, y)?, Compared::Different) => return Ok(None),
             _ => {}
         }
-        if let Some((ctor, params, fields)) = self.structure(prop)? {
-            let family = self.el.module.built_by(ctor).unwrap();
-            if self.el.module.families[&family].eta {
-                let N::Global(_, levels) = self.el.a.head_of(prop) else { unreachable!() };
-                let mut ty = self.constructor_type(ctor, prop, &params)?;
-                for i in 0..fields {
-                    let N::Pi(field, rest) = self.el.a.get(ty) else { return Err(err("ground: field type")) };
-                    let g = self.el.a.put(N::Global(family + 2 + i as u32, levels))?;
-                    let g = self.el.a.apply(g, &params)?;
-                    let x = self.el.a.put(N::App(g, proof))?;
-                    s.queue.push_back(Fact { prop: field, proof: x });
-                    ty = self.el.a.sub(rest, x)?;
-                }
-                return Ok(None);
-            }
-        }
+        if let Some(parts) = self.parts_of(prop, proof)? { s.queue.extend(parts); return Ok(None) }
         if self.inductive(prop).is_some_and(|s| s.constructors == 0) {
             let shape = self.shape(prop)?;
             let empty = self.el.a.put(N::Empty(0))?;
@@ -701,6 +687,25 @@ impl Ground<'_, '_, '_> {
         if let Some(bad) = self.misfit(prop, proof)? { return Ok(Some(bad)) }
         if !s.facts.iter().any(|f| f.prop == prop) { s.facts.push(Fact { prop, proof }) }
         Ok(None)
+    }
+
+    /// What a structure of claims says, field by field.
+    pub(super) fn parts_of(&mut self, prop: Local, proof: Local) -> Result<Option<Vec<Fact>>> {
+        let Some((ctor, params, fields)) = self.structure(prop)? else { return Ok(None) };
+        let family = self.el.module.built_by(ctor).unwrap();
+        if !self.el.module.families[&family].eta { return Ok(None) }
+        let N::Global(_, levels) = self.el.a.head_of(prop) else { unreachable!() };
+        let mut ty = self.constructor_type(ctor, prop, &params)?;
+        let mut parts = vec![];
+        for i in 0..fields {
+            let N::Pi(field, rest) = self.el.a.get(ty) else { return Err(err("ground: field type")) };
+            let g = self.el.a.put(N::Global(family + 2 + i as u32, levels))?;
+            let g = self.el.a.apply(g, &params)?;
+            let x = self.el.a.put(N::App(g, proof))?;
+            parts.push(Fact { prop: field, proof: x });
+            ty = self.el.a.sub(rest, x)?;
+        }
+        Ok(Some(parts))
     }
 
     /// Empty, from a value of an indexed type whose index no constructor has,
@@ -833,7 +838,7 @@ impl Ground<'_, '_, '_> {
             if x == part { return Ok(true) }
             if !self.may_wait_for(x, part)? || !seen.insert(x) || self.is_fixed(x, part)? { continue }
             self.el.a.tick(0)?;
-            todo.extend(self.el.a.get(x).children());
+            todo.extend(self.telling(x)?);
             todo.extend(self.blocked.get(&x));
         }
         Ok(false)
@@ -1108,8 +1113,8 @@ impl Ground<'_, '_, '_> {
         let mut goal = self.value(claim)?;
         while let Some(e) = self.next_redex(s, goal, &mut done)? {
             let back = self.turned(e.ty, e.left, e.proof)?;
-            moves.push((self.motive(e.ty, e.left, e.right, goal)?, back));
-            goal = self.swapped(goal, e.left, e.right)?;
+            moves.push((self.motive_back(&e, goal)?, back));
+            goal = self.swapped_along(goal, e.left, e.right, e.ty, e.proof)?;
             goal = self.value(goal)?;
         }
         let proof = match self.el.a.get(goal) {

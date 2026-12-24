@@ -39,7 +39,7 @@ theorem swap_step<A>(xs, ys: List<A>, x: A): interleave(Cons(x, xs), ys) == Cons
 theorem join_halves<A>(xs: List<A>): interleave(halves(xs).fst, halves(xs).snd) == xs {
     match xs {
         Nil => Refl(),
-        Cons(x, t) with (ih) => trans(interleave(Cons(x, halves(t).snd), halves(t).fst), Cons(x, interleave(halves(t).fst, halves(t).snd)), Cons(x, t), swap_step(halves(t).snd, halves(t).fst, x), cong(|l: List<A>| Cons(x, l), interleave(halves(t).fst, halves(t).snd), t, ih)),
+        Cons(x, t) with (ih) => swap_step(halves(t).snd, halves(t).fst, x).trans(cong(|l: List<A>| Cons(x, l), interleave(halves(t).fst, halves(t).snd), t, ih)),
     }
 }
 
@@ -50,7 +50,7 @@ theorem second_half<A>(xs: List<A>): array_alternate(tail(xs)) == halves(xs).snd
     }
 }
 
-theorem array_interleave<A>(xs: List<A>): interleave(array_alternate(xs), array_alternate(tail(xs))) == xs { trans(interleave(array_alternate(xs), array_alternate(tail(xs))), interleave(halves(xs).fst, halves(xs).snd), xs, cong(interleave(array_alternate(xs)), array_alternate(tail(xs)), halves(xs).snd, second_half(xs)), join_halves(xs)) }
+theorem array_interleave<A>(xs: List<A>): interleave(array_alternate(xs), array_alternate(tail(xs))) == xs { cong(interleave(array_alternate(xs)), array_alternate(tail(xs)), halves(xs).snd, second_half(xs)).trans(join_halves(xs)) }
 
 fn twice(i: Nat) → Nat {
     match i {
@@ -144,23 +144,23 @@ fn dense<A>(m: DataNatMap<A>) → List<A> {
 
 fn Exact<A>(m: DataNatMap<A>, xs: List<A>) → Sort { (i: Nat) → at_key(m, i) == nth(xs, i) }
 
-theorem left_exact<A>(x, y: A, l, r: DataNatMap<A>, t: List<A>, h: Exact(MNode(Some(x), l, r), Cons(y, t)), i: Nat): at_key(l, i) == nth(array_alternate(t), i) { trans(at_key(l, i), branch(at_key(l), at_key(r), data_bits(twice(i))), nth(array_alternate(t), i), cong(branch(at_key(l), at_key(r)), (0, i), data_bits(twice(i)), sym(data_bits(twice(i)), (0, i), even_bits(i))), trans(branch(at_key(l), at_key(r), data_bits(twice(i))), nth(t, twice(i)), nth(array_alternate(t), i), h(Succ(twice(i))), sym(nth(array_alternate(t), i), nth(t, twice(i)), array_alternate_nth(t, i)))) }
+theorem left_exact<A>(x, y: A, l, r: DataNatMap<A>, t: List<A>, h: Exact(MNode(Some(x), l, r), Cons(y, t)), i: Nat): at_key(l, i) == nth(array_alternate(t), i) { cong(branch(at_key(l), at_key(r)), (0, i), data_bits(twice(i)), even_bits(i)).trans(h(Succ(twice(i))).trans(array_alternate_nth(t, i).symm)) }
 
-theorem right_exact<A>(x, y: A, l, r: DataNatMap<A>, t: List<A>, h: Exact(MNode(Some(x), l, r), Cons(y, t)), i: Nat): at_key(r, i) == nth(array_alternate(tail(t)), i) { trans(at_key(r, i), branch(at_key(l), at_key(r), data_bits(Succ(twice(i)))), nth(array_alternate(tail(t)), i), cong(branch(at_key(l), at_key(r)), (1, i), data_bits(Succ(twice(i))), sym(data_bits(Succ(twice(i))), (1, i), odd_bits(i))), trans(branch(at_key(l), at_key(r), data_bits(Succ(twice(i)))), nth(t, Succ(twice(i))), nth(array_alternate(tail(t)), i), h(Succ(Succ(twice(i)))), trans(nth(t, Succ(twice(i))), nth(tail(t), twice(i)), nth(array_alternate(tail(t)), i), array_nth_tail(t, twice(i)), sym(nth(array_alternate(tail(t)), i), nth(tail(t), twice(i)), array_alternate_nth(tail(t), i))))) }
+theorem right_exact<A>(x, y: A, l, r: DataNatMap<A>, t: List<A>, h: Exact(MNode(Some(x), l, r), Cons(y, t)), i: Nat): at_key(r, i) == nth(array_alternate(tail(t)), i) { cong(branch(at_key(l), at_key(r)), (1, i), data_bits(Succ(twice(i))), odd_bits(i)).trans(h(Succ(Succ(twice(i)))).trans(array_nth_tail(t, twice(i)).trans(array_alternate_nth(tail(t), i).symm))) }
 
 fn Correct<A>(m: DataNatMap<A>) → Sort { (xs: List<A>) → Exact(m, xs) → dense(m) == xs }
 
 theorem nonempty_exact<A>(x: A, l, r: DataNatMap<A>, il: Correct(l), ir: Correct(r), xs: List<A>): Exact(MNode(Some(x), l, r), xs) → dense(MNode(Some(x), l, r)) == xs {
     match xs {
-        Nil => |h: Exact(MNode(Some(x), l, r), Nil)| false_elim(lookup_none_ne_some(x, sym(Some(x), None<A>, h(0)))),
-        Cons(y, t) => |h: Exact(MNode(Some(x), l, r), Cons(y, t))| binary(|a: A, v: List<A>| Cons(a, v), x, y, interleave(dense(l), dense(r)), t, lookup_some_injective(x, y, h(0)), trans(interleave(dense(l), dense(r)), interleave(array_alternate(t), array_alternate(tail(t))), t, binary(interleave<A>, dense(l), array_alternate(t), dense(r), array_alternate(tail(t)), il(array_alternate(t), left_exact(x, y, l, r, t, h)), ir(array_alternate(tail(t)), right_exact(x, y, l, r, t, h))), array_interleave(t))),
+        Nil => |h: Exact(MNode(Some(x), l, r), Nil)| false_elim(lookup_none_ne_some(x, h(0))),
+        Cons(y, t) => |h: Exact(MNode(Some(x), l, r), Cons(y, t))| binary(|a: A, v: List<A>| Cons(a, v), x, y, interleave(dense(l), dense(r)), t, lookup_some_injective(x, y, h(0)), binary(interleave<A>, dense(l), array_alternate(t), dense(r), array_alternate(tail(t)), il(array_alternate(t), left_exact(x, y, l, r, t, h)), ir(array_alternate(tail(t)), right_exact(x, y, l, r, t, h))).trans(array_interleave(t))),
     }
 }
 
 theorem missing_root<A>(m: DataNatMap<A>, absent: at_key(m, 0) == None<A>, empty: dense(m) == Nil<A>, xs: List<A>): Exact(m, xs) → dense(m) == xs {
     match xs {
         Nil => |h: Exact(m, Nil)| empty,
-        Cons(y, t) => |h: Exact(m, Cons(y, t))| false_elim(lookup_none_ne_some(y, trans(None<A>, at_key(m, 0), Some(y), sym(at_key(m, 0), None<A>, absent), h(0)))),
+        Cons(y, t) => |h: Exact(m, Cons(y, t))| false_elim(lookup_none_ne_some(y, Eq::trans(absent, h(0)))),
     }
 }
 

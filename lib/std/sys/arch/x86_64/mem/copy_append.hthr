@@ -2,9 +2,9 @@ import self::copy_readable;
 
 theorem SpanCopy::append_snapshot<M>(data: ByteReadAccess<M>, spans: Spans, before, mid, after: M, dst, src: Loc, n: Nat, copy: SpanCopy<M>(data, spans, before, mid, dst, src, n), bytes: List<BitVec(8)>, prefix: Pi(|i: Nat| i < n → copy_read(data, spans, after, dst, i) == copy_read(data, spans, mid, dst, i)), stored: Pi(|i: Nat| n <= i → i < n + len(bytes) → copy_read(data, spans, after, dst, i) == nth(bytes, sub(i, n))), saved: Pi(|i: Nat| n <= i → i < n + len(bytes) → copy_read(data, spans, before, src, i) == nth(bytes, sub(i, n))), frame: Pi(|c, j: Nat| j < spans.size(c) → CopyApart(dst, n + len(bytes), c, j) → data.read(after, Spans::byte(spans, c, j)) == data.read(mid, Spans::byte(spans, c, j)))): SpanCopy<M>(data, spans, before, after, dst, src, n + len(bytes)) {
     SpanCopy::mk(|i: _, short: _| match lt_or_ge(i, n) {
-        Inl(here) => chain(prefix(i, here), copy.moved(i, here)),
-        Inr(later) => chain(stored(i, later, short), flip(saved(i, later, short))),
-    }, |c: _, j: _, short: _, away: _| chain(frame(c, j, short, away), copy.kept(c, j, short, match away {
+        Inl(here) => prefix(i, here).trans(copy.moved(i, here)),
+        Inr(later) => stored(i, later, short).trans(saved(i, later, short).symm),
+    }, |c: _, j: _, short: _, away: _| frame(c, j, short, away).trans(copy.kept(c, j, short, match away {
         Inl(other) => Inl(other),
         Inr(side) => Inr(match side {
             Inl(low) => Inl(low),

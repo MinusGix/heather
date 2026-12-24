@@ -25,11 +25,11 @@ fn store_replace<A>(k: SlotKey, v: A, e: SlotEntry<A>) → SlotEntry<A> {
 
 fn store_put<A>(s: SlotMap<A>, k: SlotKey, v: A) → SlotMap<A> { SlotMap::mk(update(s.entries, k.idx, store_replace(k, v))) }
 
-theorem store_reads<A>(s: SlotMap<A>, k: SlotKey, v: A, h: nth(s.entries, k.idx) == Some(Occupied(k.generation, v))): store_get(s, k) == Some(v) { trans(store_get(s, k), store_read_slot(k, Some(Occupied(k.generation, v))), Some(v), cong_fn(store_read_slot<A>(k), h), cong_fn(|b: Bool| choose(b, Some(v), None<A>), same_self(k.generation))) }
+theorem store_reads<A>(s: SlotMap<A>, k: SlotKey, v: A, h: nth(s.entries, k.idx) == Some(Occupied(k.generation, v))): store_get(s, k) == Some(v) { cong_fn(store_read_slot<A>(k), h).trans(cong_fn(|b: Bool| choose(b, Some(v), None<A>), same_self(k.generation))) }
 
 theorem store_alloc_reads<A>(s: SlotMap<A>, v: A): store_get(slot_alloc(s, v).fst, slot_alloc(s, v).snd) == Some(v) { store_reads(slot_alloc(s, v).fst, slot_alloc(s, v).snd, v, slot_alloc_nth_fresh(s, v)) }
 
-theorem store_put_valid<A>(s: SlotMap<A>, k: SlotKey, v: A, h: slot_Has(s, k)): nth(store_put(s, k, v).entries, k.idx) == Some(Occupied(k.generation, v)) { trans(nth(store_put(s, k, v).entries, k.idx), Some(store_replace(k, v, Occupied(k.generation, h.witness))), Some(Occupied(k.generation, v)), nth_update_here(s.entries, k.idx, store_replace(k, v), Occupied(k.generation, h.witness), h.proof), cong_fn(|b: Bool| Some(Occupied(k.generation, choose(b, v, h.witness))), same_self(k.generation))) }
+theorem store_put_valid<A>(s: SlotMap<A>, k: SlotKey, v: A, h: slot_Has(s, k)): nth(store_put(s, k, v).entries, k.idx) == Some(Occupied(k.generation, v)) { nth_update_here(s.entries, k.idx, store_replace(k, v), Occupied(k.generation, h.witness), h.proof).trans(cong_fn(|b: Bool| Some(Occupied(k.generation, choose(b, v, h.witness))), same_self(k.generation))) }
 
 theorem store_put_reads<A>(s: SlotMap<A>, k: SlotKey, v: A, h: slot_Has(s, k)): store_get(store_put(s, k, v), k) == Some(v) { store_reads(store_put(s, k, v), k, v, store_put_valid(s, k, v, h)) }
 
@@ -43,7 +43,7 @@ theorem store_get_of_slot<A>({ s, t: SlotMap<A> }, j: SlotKey, h: nth(t.entries,
 theorem store_none<A>(s: SlotMap<A>, j: SlotKey, h: ¬slot_Has(s, j)): store_get(s, j) = None {
     match at: nth(s.entries, j.idx) {
         None => cong(store_read_slot<A>(j), _, _, at),
-        Some(e) => trans(_, _, _, cong(store_read_slot<A>(j), _, _, at), {
+        Some(e) => Eq::trans(cong(store_read_slot<A>(j), _, _, at), {
             match e generalizing (at) {
                 Vacant(g) => Refl(),
                 Occupied(g, x) => {
@@ -62,14 +62,14 @@ theorem store_none<A>(s: SlotMap<A>, j: SlotKey, h: ¬slot_Has(s, j)): store_get
 theorem store_remove_other<A>(s: SlotMap<A>, k, j: SlotKey, ne: j ≠ k): store_get(slot_remove(s, k), j) = store_get(s, j) {
     match slot_remove_nth_other(s, k, j, ne) {
         Inl(same) => store_get_of_slot(j, same),
-        Inr(both) => trans(_, _, _, store_none(slot_remove(s, k), j, both.snd.snd), sym(_, _, store_none(s, j, both.snd.fst))),
+        Inr(both) => store_none(slot_remove(s, k), j, both.snd.snd).trans(store_none(s, j, both.snd.fst).symm),
     }
 }
 
 theorem store_alloc_other<A>(s: SlotMap<A>, v: A, j: SlotKey, ne: j ≠ slot_alloc(s, v).snd): store_get(slot_alloc(s, v).fst, j) = store_get(s, j) {
     match slot_alloc_nth_other(s, v, j, ne) {
         Inl(same) => store_get_of_slot(j, same),
-        Inr(both) => trans(_, _, _, store_none(slot_alloc(s, v).fst, j, both.snd.snd.snd), sym(_, _, store_none(s, j, both.snd.snd.fst))),
+        Inr(both) => store_none(slot_alloc(s, v).fst, j, both.snd.snd.snd).trans(store_none(s, j, both.snd.snd.fst).symm),
     }
 }
 
@@ -92,7 +92,7 @@ fn Option::keep<A>(o: Option<A>, keep: A → Bool) → Option<A> {
 
 // A key reads what it read, if that is kept, and otherwise nothing.
 theorem store_retain_get<A>(s: SlotMap<A>, keep: A → Bool, k: SlotKey): store_get(store_retain(s, keep), k) = Option::keep(store_get(s, k), keep) {
-    trans(_, _, _, cong(store_read_slot<A>(k), _, _, nth_map(s.entries, store_kept(keep), k.idx)), {
+    Eq::trans(cong(store_read_slot<A>(k), _, _, nth_map(s.entries, store_kept(keep), k.idx)), {
         match nth(s.entries, k.idx) {
             None => Refl(),
             Some(e) => match e {

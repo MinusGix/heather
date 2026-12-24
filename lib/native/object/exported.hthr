@@ -127,7 +127,7 @@ namespace Native {
         have by_place: ((x: Option<Placed>) → seen_by_callers(x) = Some(facts) → Serves_alone(own, one(x), words, home, at_, f, vs, r) → Serves_alone(own, facts.layout(all.tables), words, home, at_, f, vs, r)) := λ x => match x {
             None => λ no _ => false_elim(none_is_some(_, no)),
             Some(x) => match x {
-                Placed::mk(name, part, guard, start, seen, code) => match guard {
+                Placed::mk(name, part, guard, unused, start, seen, code) => match guard {
                     true => λ no _ => false_elim(none_is_some(_, no)),
                     false => λ is_ h => Elf::same_claim(λ(x: Facts) => Serves_alone(own, x.layout(all.tables), words, home, at_, f, vs, r), some_same(_, _, is_), h)
                 }
@@ -148,8 +148,8 @@ namespace Native {
         let parts := routines(all);
         let K := λ(words: Nat) => Serves_alone(own, o, words, base, after_bytes(base, o.start(f)), f, vs, r);
         match bool_dec(calls_end(callees(parts), len(parts))(f)) {
-            Inl(ends) => Elf::same_claim(λ(b: Bool) => Elf::WithStack(if b { Some(room_in(o, parts, len(parts))(f)) } else { None }, K), flip(ends), serves_alone(own, o, _, _, _, f, vs, r, Refl(), answers_there(own, base, o, parts, h.answers, f, found, ends, vs, r, goes))),
-            Inr(more) => Elf::same_claim(λ(b: Bool) => Elf::WithStack(if b { Some(room_in(o, parts, len(parts))(f)) } else { None }, K), flip(more), Elf::SomeStack::mk(room_in(o, parts, goes.witness)(f), serves_alone(own, o, _, _, _, f, vs, r, Refl(), h.answers(goes.witness, f, found, vs, r, runs_next(program_of(parts), goes.witness)(f, vs, r, goes.proof)))))
+            Inl(ends) => Elf::same_claim(λ(b: Bool) => Elf::WithStack(if b { Some(room_in(o, parts, len(parts))(f)) } else { None }, K), ends.symm, serves_alone(own, o, _, _, _, f, vs, r, Refl(), answers_there(own, base, o, parts, h.answers, f, found, ends, vs, r, goes))),
+            Inr(more) => Elf::same_claim(λ(b: Bool) => Elf::WithStack(if b { Some(room_in(o, parts, len(parts))(f)) } else { None }, K), more.symm, Elf::SomeStack::mk(room_in(o, parts, goes.witness)(f), serves_alone(own, o, _, _, _, f, vs, r, Refl(), h.answers(goes.witness, f, found, vs, r, runs_next(program_of(parts), goes.witness)(f, vs, r, goes.proof)))))
         }
     }
 }

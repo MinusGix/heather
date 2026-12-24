@@ -144,7 +144,7 @@ theorem either_left(a, b: Bool): either(a, b) == false → a == false {
 theorem either_right(a, b: Bool): either(a, b) == false → b == false {
     match a {
         false => |h: b == false| h,
-        true => |h: true == false| impossible(sym(true, false, h)),
+        true => |h: true == false| impossible(h),
     }
 }
 
@@ -167,7 +167,7 @@ theorem equal_sound(a, b: Bool): equal(a, b) == true → a == b {
             false => |h: true == true| Refl(),
             true => |h: false == true| h,
         },
-        true => |h: b == true| sym(b, true, h),
+        true => |h: b == true| h,
     }
 }
 
@@ -184,7 +184,7 @@ fn Invariant<A>(p: Nat → A → Sort, m: NatMap<A>) → Sort { (i: Nat) → Val
 theorem put_case<A>(p: Nat → A → Sort, m: NatMap<A>, k: Nat, x: A, old: Invariant(p, m), ok: p(k, x), i: Nat, b: Bool): same(i, k) == b → Valid(p, i, choose(b, Some(x), m(i))) {
     match b {
         false => |h: same(i, k) == false| old(i),
-        true => |h: same(i, k) == true| J(|j: Nat, e: k == j| p(j, x), ok, sym(i, k, same_sound(i, k, h))),
+        true => |h: same(i, k) == true| J(|j: Nat, e: k == j| p(j, x), ok, same_sound(i, k, h).symm),
     }
 }
 
@@ -293,7 +293,7 @@ fn EngineInvariant<A>(p: Nat → A → Sort, m: NatMap<A>) → Sort { Invariant(
 theorem engine_put_case<A>(p: Nat → A → Sort, m: NatMap<A>, k: Nat, x: A, old: Invariant(p, m), ok: p(k, x), i: Nat, b: Bool): same(i, k) == b → Valid(p, i, choose(b, Some(x), m(i))) {
     match b {
         false => |h: same(i, k) == false| old(i),
-        true => |h: same(i, k) == true| J(|j: Nat, e: k == j| p(j, x), ok, sym(i, k, same_sound(i, k, h))),
+        true => |h: same(i, k) == true| J(|j: Nat, e: k == j| p(j, x), ok, same_sound(i, k, h).symm),
     }
 }
 

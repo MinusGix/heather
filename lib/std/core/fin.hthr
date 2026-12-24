@@ -68,7 +68,7 @@ theorem fin_to_nat_inj(n: Nat, a, b: DataFin(n)): fin_to_nat(n, a) == fin_to_nat
                 Some(j) => |p: 0 == Succ(fin_to_nat(k, j))| false_elim(impossible_size(fin_to_nat(k, j), p)),
             },
             Some(i) => match b {
-                None => |p: Succ(fin_to_nat(k, i)) == 0| false_elim(impossible_size(fin_to_nat(k, i), sym(Succ(fin_to_nat(k, i)), 0, p))),
+                None => |p: Succ(fin_to_nat(k, i)) == 0| false_elim(impossible_size(fin_to_nat(k, i), p)),
                 Some(j) => |p: Succ(fin_to_nat(k, i)) == Succ(fin_to_nat(k, j))| cong(fin_succ(k), i, j, ih(i, j, list_succ_inj(fin_to_nat(k, i), fin_to_nat(k, j), p))),
             },
         },
@@ -112,9 +112,9 @@ theorem fin_nat_inj_surj(n: Nat, f: Nat → Nat, bound: (i: Nat) → i < n → f
     let g = fin_lift(n, f, bound);
     let v = fin_to_nat(n);
     let eq = fin_lift_eq(n, f, bound);
-    let w = fin_inj_surj(n, g, |a: DataFin(n), b: DataFin(n), e: g(a) == g(b)| fin_to_nat_inj(n, a, b, inj(v(a), v(b), fin_to_nat_lt(n, a), fin_to_nat_lt(n, b), trans(f(v(a)), v(g(a)), f(v(b)), sym(v(g(a)), f(v(a)), eq(a)), trans(v(g(a)), v(g(b)), f(v(b)), cong(v, g(a), g(b), e), eq(b))))), fin_of_nat(n, y, h));
+    let w = fin_inj_surj(n, g, |a: DataFin(n), b: DataFin(n), e: g(a) == g(b)| fin_to_nat_inj(n, a, b, inj(v(a), v(b), fin_to_nat_lt(n, a), fin_to_nat_lt(n, b), Eq::trans(eq(a), cong(v, g(a), g(b), e).trans(eq(b))))), fin_of_nat(n, y, h));
     let x = w.witness;
-    ⟨v(x), (fin_to_nat_lt(n, x), trans(f(v(x)), v(g(x)), y, sym(v(g(x)), f(v(x)), eq(x)), trans(v(g(x)), v(fin_of_nat(n, y, h)), y, cong(v, g(x), fin_of_nat(n, y, h), w.proof), fin_to_nat_of_nat(n, y, h))))⟩
+    ⟨v(x), (fin_to_nat_lt(n, x), Eq::trans(eq(x), cong(v, g(x), fin_of_nat(n, y, h), w.proof).trans(fin_to_nat_of_nat(n, y, h))))⟩
 }
 
 fn fin_value(implicit n: Nat, i: DataFin(n)) → Nat { fin_to_nat(n, i) }

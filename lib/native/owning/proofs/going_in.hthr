@@ -41,27 +41,27 @@ namespace Native {
                             let on: (b: Bool) → Bool::or(is_ref(u), is_owners(u)) == b → Exists<Places::Cell>(|c| Pair<Places::Runs(L, Places::on_side(b, let_(to, 0), does(Places::Op::word(to, first_number, [x]))))(s, None, Places::State::mk(Places::set(s.regs, to, c), s.tree)), Numeric(u) → Kept(u)(vs.fst)(c)>) → Passes(L, Cons(Places::on_side(b, let_(to, 0), does(Places::Op::word(to, first_number, [x]))), passed(us)(Succ(to), xs)), to, Cons(u, us), vs, s) = |b, _, one| {
                                 let ⟨c, h⟩ = one;
                                 let t = Places::State::mk(Places::set(s.regs, to, c), s.tree);
-                                let rest = ih(Succ(to), xs, vs.snd, t, le_next(le), |n, low| chain(set_above(s.regs, to, c, n, lt_of_lt_of_le(n, size, to, low, le)), old(n, low)), args.snd, fine.snd);
+                                let rest = ih(Succ(to), xs, vs.snd, t, le_next(le), |n, low| set_above(s.regs, to, c, n, lt_of_lt_of_le(n, size, to, low, le)).trans(old(n, low)), args.snd, fine.snd);
                                 Passes::mk(rest.regs, ⟨t, (h.fst, rest.runs)⟩, |i, v, e, k| match i generalizing (e) {
                                     Zero => {
                                         have v_ := Option::some_inj(_, _, e);
                                         rw(-v_) in k;
                                         rw(-v_);
-                                        rw(chain(Places::mapped(rest.regs, at_first(to)), chain(rest.low(to, one_less(to)), set_here(s.regs, to, c))));
+                                        rw(Places::mapped(rest.regs, at_first(to)).trans(rest.low(to, one_less(to)).trans(set_here(s.regs, to, c))));
                                         h.snd(k)
                                     },
                                     Succ(i) => {
                                         rw(Places::mapped(rest.regs, one_on(to, i)));
                                         rest.words(i, v, e, k)
                                     }
-                                }, |n, low| chain(rest.low(n, still_less(n, to, low)), set_above(s.regs, to, c, n, low)))
+                                }, |n, low| rest.low(n, still_less(n, to, low)).trans(set_above(s.regs, to, c, n, low)))
                             };
                             let one: (b: Bool) → Bool::or(is_ref(u), is_owners(u)) == b → Exists<Places::Cell>(|c| Pair<Places::Runs(L, Places::on_side(b, let_(to, 0), does(Places::Op::word(to, first_number, [x]))))(s, None, Places::State::mk(Places::set(s.regs, to, c), s.tree)), Numeric(u) → Kept(u)(vs.fst)(c)>) = |b| match b {
-                                true => |e| ⟨Places::Cell::num(0), (let_does(S, to, 0, s), |k| impossible_tf(chain(flip(e), numeric_not(u, k))))⟩,
+                                true => |e| ⟨Places::Cell::num(0), (let_does(S, to, 0, s), |k| impossible_tf(Eq::trans(e, numeric_not(u, k))))⟩,
                                 false => |e| {
                                     let k = fine.fst(e);
                                     let n = number(u)(vs.fst);
-                                    have reg: s.regs(x) == Places::Cell::num(n) := chain(old(x, below_size(sh, x, _, args.fst)), number_kept(u, k.fst, vs.fst, _, kept_value(sh, x, _, args.fst, k.snd)));
+                                    have reg: s.regs(x) == Places::Cell::num(n) := old(x, below_size(sh, x, _, args.fst)).trans(number_kept(u, k.fst, vs.fst, _, kept_value(sh, x, _, args.fst, k.snd)));
                                     ⟨Places::Cell::num(n), ((Refl(), S.op(_, s, _, Places::Does::word(to, first_number, [x], [n], s, (reg, Refl())))), |_| kept_number(u, k.fst, vs.fst))⟩
                                 }
                             };
@@ -185,20 +185,20 @@ namespace Native {
                 match v generalizing (r, k) {
                     mk(t, v) => {
                         let ⟨b, e⟩ = r;
-                        J(|t: Ty, _: ref_ty(b) == t| (v: Val(t)) → Kept(t)(v)(c) → c == as_cell(place_in(Value::mk(t, v))), |v, k| chain(kept_ref(b, v, c, k), Places::mapped(as_cell, flip(place_in_ref(b, v)))), flip(e))(v, k)
+                        J(|t: Ty, _: ref_ty(b) == t| (v: Val(t)) → Kept(t)(v)(c) → c == as_cell(place_in(Value::mk(t, v))), |v, k| Eq::trans(kept_ref(b, v, c, k), Places::mapped(as_cell, place_in_ref(b, v))), e.symm)(v, k)
                     }
                 }
             }
 
             // Its register has the place `p`.
-            theorem place_reg({ a: At }, { size: Nat }, { g: Values() }, { s: Places::State }, sh: Shown(a, size, g, s), x: Nat, p: Place(), at_: Place_at(g, x, p), ok: no_place(a, x) == None<Not>): s.regs(x) == as_cell(p) { chain(kept_place(at_.value, at_.ref_, _, kept_value(sh, x, at_.value, at_.there, ok)), Places::mapped(as_cell, at_.is_)) }
+            theorem place_reg({ a: At }, { size: Nat }, { g: Values() }, { s: Places::State }, sh: Shown(a, size, g, s), x: Nat, p: Place(), at_: Place_at(g, x, p), ok: no_place(a, x) == None<Not>): s.regs(x) == as_cell(p) { kept_place(at_.value, at_.ref_, _, kept_value(sh, x, at_.value, at_.there, ok)).trans(Places::mapped(as_cell, at_.is_)) }
 
             theorem some_one(a, b: Pair<List<Places::Code>, Nat>, e: Some(a) == Some(b)): a == b { Option::some_inj(_, _, e) }
 
             theorem taken_right({ L: Places::Language(Places::State) }, S: Speaks(L), { a: At }, { size: Nat }, { g: Values() }, { s0: Places::State }, sh: Shown(a, size, g, s0), x, free: Nat, way: Option<Places::Way>, one: Pair<List<Places::Code>, Nat>, p: Place(), s: Places::State, le: size <= free, old: (n: Nat) → n < size → s.regs(n) == s0.regs(n), at_: Place_at(g, x, p), ok: no_place(a, x) == None<Not>, there_: (c: Places::Path()) → p == Some(c) → Places::There(s.tree, c)): taken_as(a, x, free, way) == Some(one) → Taken_so(L, one, size, free, p, s) {
                 let low = is_low_(sh, x, ok);
                 match way {
-                    None => |d| Places::along(|one: Pair<List<Places::Code>, Nat>| Taken_so(L, one, size, free, p, s), some_one(_, _, d), Taken_so::mk(s.regs, Refl(), chain(old(x, low), place_reg(sh, x, p, at_, ok)), Inl(low), |_, _| Refl())),
+                    None => |d| Places::along(|one: Pair<List<Places::Code>, Nat>| Taken_so(L, one, size, free, p, s), some_one(_, _, d), Taken_so::mk(s.regs, Refl(), old(x, low).trans(place_reg(sh, x, p, at_, ok)), Inl(low), |_, _| Refl())),
                     Some(way) => {
                         let on: (i: Is) → is_at(a, x) == i → (match i {
                             own(j) => Some(([does(Places::Op::lend(free, j, way))], free)),
@@ -206,9 +206,9 @@ namespace Native {
                         }) == Some(one) → Taken_so(L, one, size, free, p, s) = |i| match i {
                             own(j) => |i, d| {
                                 let it: Right(Is::own(j), at_.value, g, s0.regs(x)) = Places::along(|i: Is| Right(i, at_.value, g, s0.regs(x)), i, sh.values(x, at_.value, at_.there));
-                                have p_: p == Some([j]) := chain(flip(at_.is_), it.snd);
+                                have p_: p == Some([j]) := Eq::trans(at_.is_, it.snd);
                                 let t = Places::State::mk(Places::set(s.regs, free, Places::Cell::ref([j])), s.tree);
-                                Places::along(|one: Pair<List<Places::Code>, Nat>| Taken_so(L, one, size, free, p, s), some_one(_, _, d), Taken_so::mk(t.regs, one_op(S, _, s, t, Places::Does::lend(free, j, way, s, there_([j], p_))), chain(set_here(s.regs, free, _), Places::mapped(as_cell, flip(p_))), Inr(Refl()), |n, l| set_above(s.regs, free, _, n, l)))
+                                Places::along(|one: Pair<List<Places::Code>, Nat>| Taken_so(L, one, size, free, p, s), some_one(_, _, d), Taken_so::mk(t.regs, one_op(S, _, s, t, Places::Does::lend(free, j, way, s, there_([j], p_))), set_here(s.regs, free, _).trans(Places::mapped(as_cell, p_.symm)), Inr(Refl()), |n, l| set_above(s.regs, free, _, n, l)))
                             },
                             _ => |_, d| Option::none_ne_some(one, d, _)
                         };
@@ -222,7 +222,7 @@ namespace Native {
             theorem in_here(size, free, k, x: Nat, h: Or<x < size, x == free>): Or<x < size, Pair<free <= x, x < free + Succ(k)>> {
                 match h {
                     Inl(l) => Inl(l),
-                    Inr(e) => Inr((Places::along(|x: Nat| free <= x, flip(e), le_refl(free)), Places::along(|x: Nat| x < free + Succ(k), flip(e), (on_step_up(free, k)).fst)))
+                    Inr(e) => Inr((Places::along(|x: Nat| free <= x, e, le_refl(free)), Places::along(|x: Nat| x < free + Succ(k), e, (on_step_up(free, k)).fst)))
                 }
             }
 
@@ -243,8 +243,8 @@ namespace Native {
                             let O = one_lent_so(a, x, free, _, _, _, l, d);
                             let T = taken_right(S, sh, x, free, _, O.one, p, s, le, old, at_.fst, ok.fst, there_.fst, O.taken);
                             let t = Places::State::mk(T.regs, s.tree);
-                            let R = ih(Places::Short::tail(ways), Places::Short::tail(hows), Succ(free), ps, O.more, t, le_next(le), |n, low| chain(T.low(n, lt_of_lt_of_le(n, size, free, low, le)), old(n, low)), at_.snd, ok.snd, there_.snd, O.rest_);
-                            Places::along(|l: Lent| Lends_so(L, l, size, free, Cons(x, refs), Cons(p, ps), ways, hows, s), O.all_, Lends_so::mk(R.regs, through_both(L, O.one.fst, O.more.code)(s, t, _, T.runs, R.runs), (chain(R.low(O.one.snd, lent_low(size, free, O.one.snd, le, T.where_)), T.place), R.places), (in_here(size, free, len(refs), O.one.snd, T.where_), all_in_up(O.more.regs, size, free, len(refs), R.in_)), |n, low| chain(R.low(n, still_less(n, free, low)), T.low(n, low)), (O.same_, R.same_)))
+                            let R = ih(Places::Short::tail(ways), Places::Short::tail(hows), Succ(free), ps, O.more, t, le_next(le), |n, low| T.low(n, lt_of_lt_of_le(n, size, free, low, le)).trans(old(n, low)), at_.snd, ok.snd, there_.snd, O.rest_);
+                            Places::along(|l: Lent| Lends_so(L, l, size, free, Cons(x, refs), Cons(p, ps), ways, hows, s), O.all_, Lends_so::mk(R.regs, through_both(L, O.one.fst, O.more.code)(s, t, _, T.runs, R.runs), (R.low(O.one.snd, lent_low(size, free, O.one.snd, le, T.where_)).trans(T.place), R.places), (in_here(size, free, len(refs), O.one.snd, T.where_), all_in_up(O.more.regs, size, free, len(refs), R.in_)), |n, low| R.low(n, still_less(n, free, low)).trans(T.low(n, low)), (O.same_, R.same_)))
                         }
                     }
                 }
@@ -274,12 +274,12 @@ namespace Native {
 
             theorem spots_right(at_: Nat → Places::Cell, S: Nat → Places::Cell, regs: List<Nat>): (ps: List<Place()>) → (ways: List<How>) → (k: Nat) → ((i: Nat) → S(k + i) == Places::lent_value(at_, Places::arg(regs, i))) → Has_places(at_, regs)(ps) → All_some(ps) → Spots(S, loans_of(ps)(ways))(k) {
                 match regs {
-                    Nil => |ps, ways, k, _, e, _| Places::along(|ps: List<Place()>| Spots(S, loans_of(ps)(ways))(k), flip(e), ()),
+                    Nil => |ps, ways, k, _, e, _| Places::along(|ps: List<Place()>| Spots(S, loans_of(ps)(ways))(k), Eq::symm(e), ()),
                     Cons(x, regs) with (ih) => |ps, ways, k, same_| match ps {
                         Nil => |h, _| false_elim(h),
                         Cons(p, ps) => |h, some| {
                             let ⟨q, e⟩ = some.fst;
-                            (⟨q, (e, chain(Places::mapped(S, flip(first_sum(k))), chain(same_(0), chain(h.fst, Places::mapped(as_cell, e)))))⟩, ih(ps, Places::Short::tail(ways), Succ(k), |i| chain(Places::mapped(S, flip(next_sum(k, i))), same_(Succ(i))), h.snd, some.snd))
+                            (⟨q, (e, Eq::trans(Places::mapped(S, first_sum(k)), same_(0).trans(h.fst.trans(Places::mapped(as_cell, e)))))⟩, ih(ps, Places::Short::tail(ways), Succ(k), |i| Eq::trans(Places::mapped(S, next_sum(k, i)), same_(Succ(i))), h.snd, some.snd))
                         }
                     }
                 }
@@ -294,7 +294,7 @@ namespace Native {
 
             theorem as_many_regs(at_: Nat → Places::Cell, regs: List<Nat>): (ps: List<Place()>) → Has_places(at_, regs)(ps) → len(regs) == len(ps) {
                 match regs {
-                    Nil => |ps, e| flip(Places::mapped(|ps: List<Place()>| len(ps), e)),
+                    Nil => |ps, e| Places::mapped(|ps: List<Place()>| len(ps), e),
                     Cons(_, _) with (ih) => |ps| match ps {
                         Nil => |h| false_elim(h),
                         Cons(_, ps) => |h| Places::mapped(|n: Nat| Succ(n), ih(ps, h.snd))
@@ -304,7 +304,7 @@ namespace Native {
 
             theorem as_many_places(g: Values(), ns: List<Nat>): (ps: List<Place()>) → Places_at(g, ns)(ps) → len(ns) == len(ps) {
                 match ns {
-                    Nil => |ps, e| flip(Places::mapped(|ps: List<Place()>| len(ps), e)),
+                    Nil => |ps, e| Places::mapped(|ps: List<Place()>| len(ps), e),
                     Cons(_, _) with (ih) => |ps| match ps {
                         Nil => |h| false_elim(h),
                         Cons(_, ps) => |h| Places::mapped(|n: Nat| Succ(n), ih(ps, h.snd))
@@ -317,8 +317,8 @@ namespace Native {
                 match k generalizing (n, i, low) {
                     Zero => false_elim(no_low(i, low)),
                     Succ(k) with (ih) => match i generalizing (low) {
-                        Zero => Places::mapped(Some::<Nat>, flip(first_sum(n))),
-                        Succ(i) => chain(ih(Succ(n), i, less_one(i, k, low)), Places::mapped(Some::<Nat>, flip(next_sum(n, i))))
+                        Zero => Places::mapped(Some::<Nat>, first_sum(n)),
+                        Succ(i) => Eq::trans(ih(Succ(n), i, less_one(i, k, low)), Places::mapped(Some::<Nat>, next_sum(n, i)))
                     }
                 }
             }
@@ -353,17 +353,18 @@ namespace Native {
                         let ⟨p, h⟩ = it;
                         let ⟨q, lent_⟩ = nth_place(g, refs)(ps, j, low, at_, some);
                         have p_: p == Some(q) := same_place(g, _, p, Some(q), Places::along(|n: Nat| Place_at(g, n, p), same_sound(_, _, more.snd), h.fst), lent_);
-                        (chain(h.snd, chain(Places::mapped(|p: Place()| Option::map(p, |_| [i]), p_), Places::mapped(|i: Nat| Some([i]), same_sound(i, j, two.fst)))), there_(j, low))
+                        (h.snd.trans(Places::mapped(|p: Place()| Option::map(p, |_| [i]), p_).trans(Places::mapped(|i: Nat| Some([i]), same_sound(i, j, two.fst)))), there_(j, low))
                     },
-                    _ => Option::none_ne_some(_, flip(ok), _)
+                    _ => Option::none_ne_some(_, ok.symm, _)
                 }
             }
 
             theorem word_there(a: At, u: Ty, x: Nat, r: is_ref(u) == false, o: is_owners(u) == false, ok: no_value_there(a, u, x) == None<Not>): Pair<Numeric(u), no_place(a, x) == None<Not>> {
                 match u generalizing (r, o, ok) {
-                    thing(_) => Option::none_ne_some(_, flip(ok), _),
+                    thing(_) => Option::none_ne_some(_, ok.symm, _),
                     owning(k) => match k generalizing (r, o, ok) {
                         owners => impossible_tf(o),
+                        block(_) => Option::none_ne_some(_, ok.symm, _),
                         _ => impossible_tf(r)
                     },
                     _ => ((), ok)

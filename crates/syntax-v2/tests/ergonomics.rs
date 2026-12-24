@@ -56,3 +56,35 @@ fn a_claim_can_follow_statements() {
         assert!(ast.errors[0].expected.contains(reason), "{src}: {:?}", ast.errors);
     }
 }
+
+/// `<` right after a name starts type arguments, if no operand follows the `>`.
+#[test]
+fn a_value_with_a_type_argument_can_be_subtracted_from() {
+    use heather_syntax_v2::parse_file;
+    let printed = |src: &str| {
+        let ast = parse_file(src);
+        assert!(ast.errors.is_empty(), "{src}: {:?}", ast.errors);
+        format_ast(&ast)
+    };
+    let text = printed("theorem t<K: Ring>(x: K): zero<K> - x = -x { Refl() }");
+    assert!(text.contains("zero<K> - x == -x"), "{text}");
+    // A sign is right before its number.
+    let text = printed("fn f(a, b, c: Bool) → Bool { (a<b) == (b> -c) }");
+    assert!(text.contains("a < b"), "{text}");
+}
+
+#[test]
+fn a_symbol_stands_between_two_values() {
+    use heather_syntax_v2::parse_file;
+    let printed = |src: &str| {
+        let ast = parse_file(src);
+        assert!(ast.errors.is_empty(), "{src}: {:?}", ast.errors);
+        format_ast(&ast)
+    };
+    let text = printed("theorem t<A>(op as ⋄: A → A → A, x, y: A): (x ⋄ y) ⋄ x = x ⋄ (y ⋄ x) { Refl() }");
+    assert!(text.contains("op as ⋄: A -> A -> A") && text.contains("(x ⋄ y) ⋄ x == x ⋄ (y ⋄ x)"), "{text}");
+    assert_eq!(printed(&text), text);
+    let text = printed("theorem t(n: ℕ, k: ℕ): (↑n ^ k: ℤ) = ↑(n ^ k) { Refl() }");
+    assert!(text.contains("(↑n ^ k: ℤ) == ↑(n ^ k)"), "{text}");
+    assert_eq!(printed(&text), text);
+}

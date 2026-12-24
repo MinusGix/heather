@@ -74,7 +74,7 @@ namespace Every {
             true => Refl(),
             false => Refl()
         };
-        chain(Native::mapped(Native::if_below(leb(Succ(i), t.size)), items_found(t.items, b)(sub(t.size, Succ(i)))), below(_, _))
+        Native::mapped(Native::if_below(leb(Succ(i), t.size)), items_found(t.items, b)(sub(t.size, Succ(i)))).trans(below(_, _))
     }
 
     // # All values

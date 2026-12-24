@@ -9,6 +9,34 @@ import std::data::bitvec::nat;
 namespace Native {
     theorem mapped<A, B>(f: A → B, { x, y: A }, p: x == y): f(x) == f(y) { by rw(p) }
 
+    // Two numbers compared, with an answer that computes.
+    fn at_next(n, m: Nat, p: Option<n == m>) → Option<Succ(n) == Succ(m)> {
+        match p {
+            None => None,
+            Some(p) => Some(J(|x: Nat, _: n == x| Succ(n) == Succ(x), Refl(), p))
+        }
+    }
+
+    fn same_count(n: Nat) → (m: Nat) → Option<n == m> {
+        match n {
+            Zero => |m| match m {
+                Zero => Some(Refl()),
+                Succ(_) => None
+            },
+            Succ(n) with (ih) => |m| match m {
+                Zero => None,
+                Succ(m) => at_next(n, m, ih(m))
+            }
+        }
+    }
+
+    theorem same_count_self(n: Nat): same_count(n)(n) == Some(Refl()) {
+        match n {
+            Zero => Refl(),
+            Succ(n) with (ih) => mapped(at_next(n, n), ih)
+        }
+    }
+
     // A tree of 1, 3, 7, 15, … values. The first is on top, then come the `half` values of the
     // near tree, and then those of the far one.
     inductive Tree<A> {
@@ -134,10 +162,10 @@ namespace Native {
 
     theorem doubled<A>(a: A, w: Nat, t, u: Tree<A>, r: Items<A>): Pushed(Items::more(w, t, Items::more(w, u, r)), a, Items::more(Succ(w + w), Tree::node(a, w, t, u), r)) {
         (near_side(0, Succ(w + w), above_zero(w + w), _, _), |i| match below_or_ge(i, w) {
-            Inl(h) => chain(near_side(Succ(i), Succ(w + w), succ_mono(_, _, in_first(i, w, h)), _, _), chain(near_side(i, w, h, _, _), flip(near_side(i, w, h, _, _)))),
+            Inl(h) => Eq::trans(near_side(Succ(i), Succ(w + w), succ_mono(_, _, in_first(i, w, h)), _, _), Eq::trans(near_side(i, w, h, _, _), near_side(i, w, h, _, _))),
             Inr(h) => match below_or_ge(sub(i, w), w) {
-                Inl(g) => chain(near_side(Succ(i), Succ(w + w), succ_mono(_, _, in_second(i, w, _, sub_add_cancel(w, i, h), g)), _, _), chain(far_side(i, w, h, _, _), flip(chain(far_side(i, w, h, _, _), near_side(sub(i, w), w, g, _, _))))),
-                Inr(g) => chain(far_side(Succ(i), Succ(w + w), succ_mono_le(_, _, in_neither(i, w, _, sub_add_cancel(w, i, h), g)), _, _), chain(mapped(Items::find(r), past_two(i, w, h, g)), flip(chain(far_side(i, w, h, _, _), far_side(sub(i, w), w, g, _, _)))))
+                Inl(g) => Eq::trans(near_side(Succ(i), Succ(w + w), succ_mono(_, _, in_second(i, w, _, sub_add_cancel(w, i, h), g)), _, _), Eq::trans(far_side(i, w, h, _, _), far_side(i, w, h, _, _).trans(near_side(sub(i, w), w, g, _, _)))),
+                Inr(g) => Eq::trans(far_side(Succ(i), Succ(w + w), succ_mono_le(_, _, in_neither(i, w, _, sub_add_cancel(w, i, h), g)), _, _), Eq::trans(mapped(Items::find(r), past_two(i, w, h, g)), far_side(i, w, h, _, _).trans(far_side(sub(i, w), w, g, _, _))))
             }
         })
     }
@@ -188,15 +216,15 @@ namespace Native {
     // Two parts, one before the distance `n` and one from there on.
     theorem replaced_side<A>(n, i: Nat, b: A, was1, now1, was2: Nat → Option<A>, now2: Nat → Nat → Option<A>, r1: Replaced(was1, now1, i, b), r2: Replaced(was2, now2(sub(i, n)), sub(i, n), b)): Replaced(|j| by_distance(sub(Succ(j), n), was1(j), was2), |j| by_distance(sub(Succ(i), n), by_distance(sub(Succ(j), n), now1(j), was2), |k| by_distance(sub(Succ(j), n), was1(j), now2(k))), i, b) {
         match below_or_ge(i, n) {
-            Inl(h) => (|has| chain(near_side(i, n, h, _, _), chain(near_side(i, n, h, _, _), r1.fst(eq_subst_l(Has<A>, flip(near_side(i, n, h, was1(i), was2)), has)))), |j, no| chain(near_side(i, n, h, _, _), mapped(|x: Option<A>| by_distance(sub(Succ(j), n), x, was2), r1.snd(j, no)))),
-            Inr(h) => (|has| chain(far_side(i, n, h, _, _), chain(far_side(i, n, h, _, _), r2.fst(eq_subst_l(Has<A>, flip(far_side(i, n, h, was1(i), was2)), has)))), |j, no| chain(far_side(i, n, h, _, _), match below_or_ge(j, n) {
-                Inl(g) => chain(near_side(j, n, g, _, _), flip(near_side(j, n, g, _, _))),
-                Inr(g) => chain(far_side(j, n, g, _, _), chain(r2.snd(sub(j, n), no_shift(i, j, n, h, g, no)), flip(far_side(j, n, g, _, _))))
+            Inl(h) => (|has| near_side(i, n, h, _, _).trans(near_side(i, n, h, _, _).trans(r1.fst(eq_subst_l(Has<A>, near_side(i, n, h, was1(i), was2), has)))), |j, no| near_side(i, n, h, _, _).trans(mapped(|x: Option<A>| by_distance(sub(Succ(j), n), x, was2), r1.snd(j, no)))),
+            Inr(h) => (|has| far_side(i, n, h, _, _).trans(far_side(i, n, h, _, _).trans(r2.fst(eq_subst_l(Has<A>, far_side(i, n, h, was1(i), was2), has)))), |j, no| Eq::trans(far_side(i, n, h, _, _), match below_or_ge(j, n) {
+                Inl(g) => Eq::trans(near_side(j, n, g, _, _), near_side(j, n, g, _, _)),
+                Inr(g) => Eq::trans(far_side(j, n, g, _, _), Eq::trans(r2.snd(sub(j, n), no_shift(i, j, n, h, g, no)), far_side(j, n, g, _, _)))
             }))
         }
     }
 
-    fn replaced_as<A>(was, now, now2: Nat → Option<A>, i: Nat, b: A, r: Replaced(was, now, i, b), same: (j: Nat) → now2(j) == now(j)) → Replaced(was, now2, i, b) { (|has| chain(same(i), r.fst(has)), |j, no| chain(same(j), r.snd(j, no))) }
+    fn replaced_as<A>(was, now, now2: Nat → Option<A>, i: Nat, b: A, r: Replaced(was, now, i, b), same: (j: Nat) → now2(j) == now(j)) → Replaced(was, now2, i, b) { (|has| same(i).trans(r.fst(has)), |j, no| same(j).trans(r.snd(j, no))) }
 
     theorem replaced_below<A>(a, b: A, i: Nat, was, now: Nat → Option<A>, r: Replaced(was, now, i, b)): Replaced(|j| match j {
         Zero => Some(a),
@@ -236,7 +264,7 @@ namespace Native {
                     Succ(i) => {
                         let side = replaced_side(half, i, b, find(l), find(put(l, b)(i)), find(r), |k| find(put(r, b)(k)), near(i), far(sub(i, half)));
                         let at_ = |k: Nat, t: Tree<A>| find(t)(k);
-                        replaced_as(find(node(a, half, l, r)), _, find(put(node(a, half, l, r), b)(Succ(i))), Succ(i), b, replaced_below(a, b, i, _, _, side), |j| chain(by_distance_both(sub(Succ(i), half), at_(j), node(a, half, put(l, b)(i), r), |k| node(a, half, l, put(r, b)(k))), match j {
+                        replaced_as(find(node(a, half, l, r)), _, find(put(node(a, half, l, r), b)(Succ(i))), Succ(i), b, replaced_below(a, b, i, _, _, side), |j| by_distance_both(sub(Succ(i), half), at_(j), node(a, half, put(l, b)(i), r), |k| node(a, half, l, put(r, b)(k))).trans(match j {
                             Zero => same_sides(sub(Succ(i), half), Some(a)),
                             Succ(_) => Refl()
                         }))
@@ -313,7 +341,7 @@ namespace Native {
 
     theorem below_bit(n, m: Nat): n < m → leb(Succ(n), m) == true { |h| leb_true(Succ(n), m, h) }
 
-    theorem last_first(n: Nat): sub(n + 1, Succ(n)) == 0 { chain(nat_cong(|m| sub(m, Succ(n)), _, _, one_more(n)), sub_self(Succ(n))) }
+    theorem last_first(n: Nat): sub(n + 1, Succ(n)) == 0 { nat_cong(|m| sub(m, Succ(n)), _, _, one_more(n)).trans(sub_self(Succ(n))) }
 
     theorem new_last(n: Nat): n < n + 1 { by omega }
 
@@ -325,7 +353,7 @@ namespace Native {
 
     theorem one_between(m, n: Nat, h: n < m): sub(m, n) == Succ(sub(m, Succ(n))) { next_apart(n, m, _, _, sub_add_cancel(n, m, less_le(n, m, h)), sub_add_cancel(Succ(n), m, h)) }
 
-    theorem one_further(m, n: Nat, h: n < m): sub(m + 1, Succ(n)) == Succ(sub(m, Succ(n))) { chain(nat_cong(|k| sub(k, Succ(n)), _, _, one_more(m)), one_between(m, n, h)) }
+    theorem one_further(m, n: Nat, h: n < m): sub(m + 1, Succ(n)) == Succ(sub(m, Succ(n))) { nat_cong(|k| sub(k, Succ(n)), _, _, one_more(m)).trans(one_between(m, n, h)) }
 
     theorem away_less(n, m, x: Nat, h: n < m, p: x + Succ(n) == m): x < m { by omega }
 
@@ -353,9 +381,9 @@ namespace Native {
 
         theorem get_there<A>(t: Table<A>, n: Nat, h: n < t.size): get(t, n) == Items::find(t.items)(sub(t.size, Succ(n))) { mapped(|b: Bool| if_below(b, Items::find(t.items)(sub(t.size, Succ(n)))), below_bit(n, t.size, h)) }
 
-        theorem get_newest<A>(t: Table<A>, a: A): get(push(t, a), t.size) == Some(a) { chain(get_there(push(t, a), t.size, new_last(t.size)), chain(mapped(Items::find(Items::push(t.items, a)), last_first(t.size)), push_right(t.items, a).fst)) }
+        theorem get_newest<A>(t: Table<A>, a: A): get(push(t, a), t.size) == Some(a) { get_there(push(t, a), t.size, new_last(t.size)).trans(mapped(Items::find(Items::push(t.items, a)), last_first(t.size)).trans(push_right(t.items, a).fst)) }
 
-        theorem get_older<A>(t: Table<A>, a: A, n: Nat, h: n < t.size): get(push(t, a), n) == get(t, n) { chain(get_there(push(t, a), n, new_later(n, t.size, h)), chain(mapped(Items::find(Items::push(t.items, a)), one_further(t.size, n, h)), chain(push_right(t.items, a).snd(sub(t.size, Succ(n))), flip(get_there(t, n, h))))) }
+        theorem get_older<A>(t: Table<A>, a: A, n: Nat, h: n < t.size): get(push(t, a), n) == get(t, n) { get_there(push(t, a), n, new_later(n, t.size, h)).trans(mapped(Items::find(Items::push(t.items, a)), one_further(t.size, n, h)).trans(push_right(t.items, a).snd(sub(t.size, Succ(n))).trans(get_there(t, n, h).symm))) }
 
         // Only numbers that were given out have a value, and all of them do.
         theorem get_below<A>(t: Table<A>, n: Nat, a: A, h: get(t, n) == Some(a)): n < t.size { from_leb(Succ(n), t.size, if_below_some(leb(Succ(n), t.size), Items::find(t.items)(sub(t.size, Succ(n))), a)(h)) }
@@ -366,12 +394,12 @@ namespace Native {
 
         theorem get_has<A>(t: Table<A>, n: Nat, h: n < t.size): Has(get(t, n)) { has_same(_, _, get_there(t, n, h), found(t, _, away_less(n, t.size, _, h, sub_add_cancel(Succ(n), t.size, h)))) }
 
-        theorem get_put<A>(t: Table<A>, n: Nat, a: A, h: n < t.size): get(put(t, n, a), n) == Some(a) { chain(get_there(put(t, n, a), n, h), Items::put_right(t.items, a)(sub(t.size, Succ(n))).fst(found(t, _, away_less(n, t.size, _, h, sub_add_cancel(Succ(n), t.size, h))))) }
+        theorem get_put<A>(t: Table<A>, n: Nat, a: A, h: n < t.size): get(put(t, n, a), n) == Some(a) { get_there(put(t, n, a), n, h).trans(Items::put_right(t.items, a)(sub(t.size, Succ(n))).fst(found(t, _, away_less(n, t.size, _, h, sub_add_cancel(Succ(n), t.size, h))))) }
 
         theorem get_put_other<A>(t: Table<A>, n: Nat, a: A, m: Nat, g: n < t.size, h: n == m → Empty): get(put(t, n, a), m) == get(t, m) {
             match below_or_ge(m, t.size) {
-                Inl(low) => chain(get_there(put(t, n, a), m, low), chain(Items::put_right(t.items, a)(sub(t.size, Succ(n))).snd(sub(t.size, Succ(m)), |p| h(same_away(n, m, t.size, _, _, sub_add_cancel(Succ(n), t.size, g), sub_add_cancel(Succ(m), t.size, low), p))), flip(get_there(t, m, low)))),
-                Inr(over) => chain(get_above(put(t, n, a), m, over), flip(get_above(t, m, over)))
+                Inl(low) => get_there(put(t, n, a), m, low).trans(Items::put_right(t.items, a)(sub(t.size, Succ(n))).snd(sub(t.size, Succ(m)), |p| h(same_away(n, m, t.size, _, _, sub_add_cancel(Succ(n), t.size, g), sub_add_cancel(Succ(m), t.size, low), p))).trans(get_there(t, m, low).symm)),
+                Inr(over) => get_above(put(t, n, a), m, over).trans(get_above(t, m, over).symm)
             }
         }
     }

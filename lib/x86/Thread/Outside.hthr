@@ -141,17 +141,19 @@ theorem About::end_or_not(P: About → Sort, ends: P(About::process), rest: (i: 
         process => ends,
         disk => rest(About::disk, Refl()),
         clock => rest(About::clock, Refl()),
+        memory => rest(About::memory, Refl()),
         file(n) => rest(About::file(n), Refl())
     }
 }
 
 namespace World {
-    // One list for each thing.
+    // One list for each thing. A program that asks for memory has a plan of another kind.
     fn each<A>(process, disk, clock: List<A>, file: Nat → List<A>) → About → List<A> {
         λ i => match i {
             process => process,
             disk => disk,
             clock => clock,
+            memory => Nil,
             file(n) => file(n)
         }
     }
@@ -167,11 +169,11 @@ namespace World {
     fn Takes(left: About → List<Linux::Request>, j: About, r: Linux::Request, left': About → List<Linux::Request>) → Sort { (i: About) → left(i) = mine(j, i, r) ++ left'(i) }
 
     theorem after_one({ plan: Plan }, { answers: About → List<Linux::Reply> }, { o: World }, { left, left': About → List<Linux::Request> }, owes: Owes(plan, answers, o, left), { j: About }, { r: Linux::Request }, takes: Takes(left, j, r, left'), i: About): plan.asks(answers, i) = ((ask(o, j, r)).thing(i)).asked ++ left'(i) {
-        chain(owes.so(i), chain(map_eq(λ(l: List<Linux::Request>) => (o.thing(i)).asked ++ l, _, _, takes(i)), chain(flip(append_assoc((o.thing(i)).asked, mine(j, i, r), left'(i))), map_eq(λ(l: List<Linux::Request>) => l ++ left'(i), _, _, flip(one_more(o, j, r, i))))))
+        Eq::trans(owes.so(i), Eq::trans(map_eq(λ(l: List<Linux::Request>) => (o.thing(i)).asked ++ l, _, _, takes(i)), Eq::trans(append_assoc((o.thing(i)).asked, mine(j, i, r), left'(i)).symm, map_eq(λ(l: List<Linux::Request>) => l ++ left'(i), _, _, one_more(o, j, r, i)))))
     }
 
     theorem still_early({ plan: Plan }, { answers: About → List<Linux::Reply> }, { o: World }, { left: About → List<Linux::Request> }, owes: Owes(plan, answers, o, left), j: About, r: Linux::Request, other: About::same(plan.last, j) = false): ((ask(o, j, r)).thing(plan.last)).asked = Nil {
-        chain(one_more(o, j, r, plan.last), chain(map_eq(λ(l: List<Linux::Request>) => l ++ mine(j, plan.last, r), _, _, owes.early), map_eq(λ(b: Bool) => if b { [r] } else { Nil }, _, _, other)))
+        one_more(o, j, r, plan.last).trans(map_eq(λ(l: List<Linux::Request>) => l ++ mine(j, plan.last, r), _, _, owes.early).trans(map_eq(λ(b: Bool) => if b { [r] } else { Nil }, _, _, other)))
     }
 
     // It asks for that, and goes on with what is left then.
@@ -183,11 +185,11 @@ namespace World {
     // It asks for the last thing, and that was all.
     theorem Owes::ends({ plan: Plan }, { answers: About → List<Linux::Reply> }, { o: World }, { left: About → List<Linux::Request> }, owes: Owes(plan, answers, o, left), r: Linux::Request, last: Takes(left, plan.last, r, λ _ => Nil)): Within(plan, answers, all_asked(ask(o, plan.last, r))) {
         have so := after_one(owes, last);
-        Within(first = λ i => ⟨Nil, so(i)⟩, whole = λ _ i => flip(chain(so(i), append_nil(_))))
+        Within(first = λ i => ⟨Nil, so(i)⟩, whole = λ _ i => so(i).trans(append_nil(_)))
     }
 
     // At the start it owes the whole plan.
-    theorem Owes::begins(plan: Plan, answers: About → List<Linux::Reply>): Owes(plan, answers, start(answers), plan.asks(answers)) { Owes(so = λ _ => Refl(), early = Refl()) }
+    theorem Owes::begins(plan: Plan, answers: About → List<Linux::Reply>): Owes(plan, answers, start(plan.sorts, answers), plan.asks(answers)) { Owes(so = λ _ => Refl(), early = Refl()) }
 }
 
 // # A part of a program that asks only one thing
@@ -208,7 +210,7 @@ namespace World {
     // Asking the thing `j` first, and then only that thing again.
     theorem Only::after({ j: About }, { left: List<Linux::Reply> }, { numbers: Numbers }, { o, o': World }, r: Linux::Request, h: Only(j, left, numbers, ask(o, j, r), o')): Only(j, left, numbers, o, o') {
         let asked := (Thing::ask(o.thing(j), r)).snd;
-        Only(numbers = h.numbers, mine = h.mine, others = λ i other => chain(h.others(i, other), map_eq(λ(b: Bool) => (if b { asked } else { o.thing(i) }).answers, _, _, other)))
+        Only(numbers = h.numbers, mine = h.mine, others = λ i other => h.others(i, other).trans(map_eq(λ(b: Bool) => (if b { asked } else { o.thing(i) }).answers, _, _, other)))
     }
 
     theorem answers_first(t: Thing, r: Linux::Request, a: Linux::Reply, left: List<Linux::Reply>, is: t.answers = Cons(a, left)): (Thing::ask(t, r)).fst = a {
@@ -227,13 +229,13 @@ namespace World {
     theorem others_after(o: World, j: About, r: Linux::Request, i: About, other: About::same(i, j) = false): ((ask(o, j, r)).thing(i)).answers = (o.thing(i)).answers { map_eq(λ(b: Bool) => (if b { (Thing::ask(o.thing(j), r)).snd } else { o.thing(i) }).answers, _, _, other) }
 
     // One answer less is left then.
-    theorem after_ask(o: World, j: About, r: Linux::Request, a: Linux::Reply, left: List<Linux::Reply>, is: (o.thing(j)).answers = Cons(a, left)): ((ask(o, j, r)).thing(j)).answers = left { chain(map_eq(λ(b: Bool) => (if b { (Thing::ask(o.thing(j), r)).snd } else { o.thing(j) }).answers, _, _, About::same_self(j)), takes_one(o.thing(j), r, a, left, is)) }
+    theorem after_ask(o: World, j: About, r: Linux::Request, a: Linux::Reply, left: List<Linux::Reply>, is: (o.thing(j)).answers = Cons(a, left)): ((ask(o, j, r)).thing(j)).answers = left { map_eq(λ(b: Bool) => (if b { (Thing::ask(o.thing(j), r)).snd } else { o.thing(j) }).answers, _, _, About::same_self(j)).trans(takes_one(o.thing(j), r, a, left, is)) }
 
     // One call, with the answer `a`.
     theorem Only::one(o: World, j: About, r: Linux::Request, a: Linux::Reply, left: List<Linux::Reply>, is: (o.thing(j)).answers = Cons(a, left), { numbers: Numbers }, same: o.numbers.after(r, a) = numbers): Only(j, left, numbers, o, ask(o, j, r)) {
         let after := ask(o, j, r);
         have mine: Only(j, left, after.numbers, after, after) := eq_subst_r(λ(l: List<Linux::Reply>) => Only(j, l, after.numbers, after, after), after_ask(o, j, r, a, left, is), Only::itself(j, after));
-        Only::after(r, eq_subst_r(λ(n: Numbers) => Only(j, left, n, after, after), chain(numbers_after(o, j, r, a, left, is), same), mine))
+        Only::after(r, eq_subst_r(λ(n: Numbers) => Only(j, left, n, after, after), numbers_after(o, j, r, a, left, is).trans(same), mine))
     }
 }
 
@@ -251,13 +253,14 @@ namespace World {
         })
     }
 
-    fn writes(main: Out → Out) → Plan { Plan { asks: λ answers => to_output(Program::asks(main, answers(About::output))), last: About::process } }
+    fn writes(main: Out → Out) → Plan { Plan { asks: λ answers => to_output(Program::asks(main, answers(About::output))), last: About::process, sorts: About::apart } }
 
     theorem next_to_output(r: Linux::Request, left: List<Linux::Request>): Takes(to_output(Cons(r, left)), About::output, r, to_output(left)) {
         λ i => match i {
             process => Refl(),
             disk => Refl(),
             clock => Refl(),
+            memory => Refl(),
             file(n) => match n {
                 0 => Refl(),
                 1 => Refl(),
@@ -271,6 +274,7 @@ namespace World {
             process => Refl(),
             disk => Refl(),
             clock => Refl(),
+            memory => Refl(),
             file(n) => match n {
                 0 => Refl(),
                 1 => Refl(),

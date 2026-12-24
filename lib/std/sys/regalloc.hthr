@@ -162,11 +162,11 @@ theorem apart_from_insert({ x: AllocEntry }, { xs: List<AllocEntry> }, { r: ℕ 
         Inr(m) => if new: i = x.range.iv {
             rw(new);
             h.left(x.range.iv, x.range.vreg, SummaryMap::get_insert_here(seen, x.range.iv, x.range.vreg), y, m, in_r)
-        } else { h.left(i, v, trans(_, _, _, SummaryMap::get_insert_other(seen, x.range.vreg, new), there), y, m, in_r) },
+        } else { h.left(i, v, SummaryMap::get_insert_other(seen, x.range.vreg, new).trans(there), y, m, in_r) },
     }, ⟨λ y m _ in_r => h.left(x.range.iv, x.range.vreg, SummaryMap::get_insert_here(seen, x.range.iv, x.range.vreg), y, m, in_r), h.right⟩⟩, λ h => ⟨λ i v there y m in_r => if new: i = x.range.iv {
         rw(new);
         h.right.fst(y, m, here, in_r)
-    } else { h.left(i, v, trans(_, _, _, sym(_, _, SummaryMap::get_insert_other(seen, x.range.vreg, new)), there), y, Inr(m), in_r) }, h.right.snd⟩⟩
+    } else { h.left(i, v, SummaryMap::get_insert_other(seen, x.range.vreg, new).symm.trans(there), y, Inr(m), in_r) }, h.right.snd⟩⟩
 }
 
 theorem clear_of_iff(xs: List<AllocEntry>, r: ℕ, seen: IntervalTree<ℕ>): clear_of(xs, r, seen) = true ↔ ApartFrom(xs, r, seen) ∧ Pairwise(xs, ApartIn(r)) {
@@ -204,7 +204,7 @@ theorem verify_reg_iff(xs: List<AllocEntry>, r: ℕ): verify_reg(xs, r) = true �
 fn Apart(a, b: AllocEntry) → Sort { (∀ r: ℕ, ApartIn(r, a, b)) ∧ (∀ i: ℕ, a.loc = Spill(i) → ¬(b.loc = Spill(i))) }
 
 theorem apart_symm(a, b: AllocEntry, h: Apart(a, b)): Apart(b, a) {
-    ⟨λ r in_b in_a => trans(_, _, _, Interval::overlaps_symm(b.range.iv, a.range.iv), h.left(r, in_a, in_b)), λ i in_b in_a => h.right(i, in_a, in_b)⟩
+    ⟨λ r in_b in_a => Interval::overlaps_symm(b.range.iv, a.range.iv).trans(h.left(r, in_a, in_b)), λ i in_b in_a => h.right(i, in_a, in_b)⟩
 }
 
 // # The scan keeps a rule
@@ -692,7 +692,7 @@ namespace Scan {
         };
         let values := map(s.active, |y: Held| y.range);
         have parts: AllocEntry::ranges(s.entries()) = append(values, AllocEntry::ranges(s.done)) :=
-            trans(_, _, _, map_append(map(s.active, Held::entry), s.done, |e: AllocEntry| e.range), by rw(map_map(s.active, Held::entry, |e: AllocEntry| e.range)));
+            Eq::trans(map_append(map(s.active, Held::entry), s.done, |e: AllocEntry| e.range), by rw(map_map(s.active, Held::entry, |e: AllocEntry| e.range)));
         have everyone: filter(values, lives) = values := filter_all(values, lives, λ z m => {
             let ⟨y, there, same⟩ := mem_map_inv(s.active, |y: Held| y.range, z, m);
             have first: y.range.iv.lo <= p := h.begun(y, there);
@@ -704,7 +704,7 @@ namespace Scan {
         rw(parts, filter_append(append(values, AllocEntry::ranges(s.done)), [x, ..rest], lives), filter_append(values, AllocEntry::ranges(s.done), lives), everyone) in count;
         rw(len_append(append(values, filter(AllocEntry::ranges(s.done), lives)), filter([x, ..rest], lives)), len_append(values, filter(AllocEntry::ranges(s.done), lives)), len_map(s.active, |y: Held| y.range)) in count;
         have here: lives(x) = true := by ground(LiveRange::lives_at, proper);
-        have one: len(filter([x, ..rest], lives)) = 1 + len(filter(rest, lives)) := trans(_, _, _, len_filter_cons(x, rest, lives), by rw(here));
+        have one: len(filter([x, ..rest], lives)) = 1 + len(filter(rest, lives)) := Eq::trans(len_filter_cons(x, rest, lives), by rw(here));
         have goal: k < len(filter(all, lives)) := by omega;
         goal
     }
@@ -798,7 +798,7 @@ theorem few_live({ k: ℕ }, ys: List<AllocEntry>, regs: AllocEntry::InRegisters
     };
     have count := nodup_sub_len(_, _, distinct, small);
     rw(len_map(here, |e: AllocEntry| e.loc.number()), len_range(k)) in count;
-    have same: LiveRange::live(AllocEntry::ranges(ys), p) = len(here) := trans(_, _, _, cong(|xs: List<LiveRange>| len(xs), _, _, filter_map(ys, |e: AllocEntry| e.range, LiveRange::lives_at(p))), len_map(here, |e: AllocEntry| e.range));
+    have same: LiveRange::live(AllocEntry::ranges(ys), p) = len(here) := cong(|xs: List<LiveRange>| len(xs), _, _, filter_map(ys, |e: AllocEntry| e.range, LiveRange::lives_at(p))).trans(len_map(here, |e: AllocEntry| e.range));
     rw(same);
     count
 }

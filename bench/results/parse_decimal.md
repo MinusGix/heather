@@ -1,18 +1,18 @@
 # parse_decimal: short inputs, and an answer with two shapes
 
-2026-12-24 16:43 UTC, commit 5bda407bb  
+2026-12-24 20:02 UTC, commit fdc6c4a4b  
 Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
-One loop with one load, and 13 instructions for a digit, where gcc has 16. In the first cache the same code takes [31 to 49 cycles, depending on where it starts](../../issues/native-loop-placement.md). The second part of the test for a number that is too large is behind a jump of its own, since only the largest numbers need it.
+One loop with one load, and 13 instructions for a digit, where gcc has 16. In the first cache the same code takes [31 to 49 cycles, depending on where it starts](../../issues/native-loop-placement.md). The second part of the test for a number that is too large is behind a jump of its own, since only the largest numbers need it. That puts two jumps in the way of each digit, and gcc's code has one. With more than 300 numbers, the processor can't remember all of them any more, and [ours gets slow first](../../issues/optimizer-infers-from-a-processor-model.md#two-findings-from-the-race-for-the-optimizer).
 
-Cycles for one number: the best round, and the worst in brackets.
+Cycles for one number: the middle of four places for the code, and from the best to the worst place in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 600 | 36.84 (46.26) | 32.26 (32.76) | 32.23 (32.54) | 23.42 (23.84) |
-| 20,000 | 62.21 (70.51) | 57.96 (58.18) | 57.39 (57.46) | 51.43 (51.85) |
-| 600,000 | 68.10 (81.66) | 65.85 (66.96) | 65.17 (66.36) | 59.06 (60.22) |
+| 600 | 44.81 (37.76–52.85) | 33.23 (32.95–33.26) | 33.14 (32.94–33.80) | 24.86 (24.27–25.36) |
+| 20,000 | 63.47 (59.93–71.59) | 56.85 (56.35–57.98) | 56.88 (56.52–57.76) | 50.31 (49.68–51.99) |
+| 600,000 | 70.53 (65.99–75.92) | 65.25 (61.97–67.52) | 64.65 (63.10–65.93) | 59.27 (58.80–61.01) |
 | instructions | 158.83 | 176.17 | 176.17 | 141.14 |
 | bytes of code | 165 | 113 | 113 | 78 |
 

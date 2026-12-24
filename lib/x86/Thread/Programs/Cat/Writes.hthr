@@ -124,7 +124,7 @@ namespace Cat {
     theorem not_zero(x: Bits(64), h: beq(x & x, bv(0, 64)) = false): 0 < Bits::toNat(x) {
         have real: ¬(Bits::toNat(x) = 0) := λ zero => {
             have zero: x = bv(0, 64) := BitVec::toNat_inj(x, bv(0, 64), zero);
-            impossible_tf(chain(flip(map_eq(λ(x: Bits(64)) => beq(x & x, bv(0, 64)), _, _, zero)), h))
+            impossible_tf(map_eq(λ(x: Bits(64)) => beq(x & x, bv(0, 64)), _, _, zero).symm.trans(h))
         };
         by omega
     }
@@ -140,7 +140,7 @@ namespace Cat {
         by ground(h)
     }
 
-    theorem nothing(r: List<Byte>, size: Bits(64), sized: Bits::toNat(size) = len(r), h: beq(size & size, bv(0, 64)) = true): r = Nil { is_empty(r, chain(flip(sized), is_zero(size, h))) }
+    theorem nothing(r: List<Byte>, size: Bits(64), sized: Bits::toNat(size) = len(r), h: beq(size & size, bv(0, 64)) = true): r = Nil { is_empty(r, Eq::trans(sized, is_zero(size, h))) }
 
     theorem something(r: List<Byte>, size: Bits(64), sized: Bits::toNat(size) = len(r), h: beq(size & size, bv(0, 64)) = false): ¬(r = Nil) { is_some(r, eq_subst_r(λ(n: Nat) => 0 < n, sized, not_zero(size, h))) }
 
@@ -151,7 +151,7 @@ namespace Cat {
         }, λ is => {
             have is: beq(bit(broken) & bit(broken), bv(0, 64)) = true := eq_subst_r(λ(x: Bits(64)) => beq(x & x, bv(0, 64)) = true, flag, not_true(is));
             have fine := bit_zero(broken, is);
-            (λ none => (lands, Goes::through(Inr(nothing(t, v.gpr.rdx, piece.sized, none)), Refl(), flag, Refl())), λ some => Goes::asks(fine, something(t, v.gpr.rdx, piece.sized, some), Refl(), Refl(), chain(flag, map_eq(bit, _, _, fine)), piece, Refl()))
+            (λ none => (lands, Goes::through(Inr(nothing(t, v.gpr.rdx, piece.sized, none)), Refl(), flag, Refl())), λ some => Goes::asks(fine, something(t, v.gpr.rdx, piece.sized, some), Refl(), Refl(), flag.trans(map_eq(bit, _, _, fine)), piece, Refl()))
         }))
     }
 
@@ -186,10 +186,10 @@ namespace Cat {
             have real: ¬(x = BitVec::neg(bv(4, 64))) := Compare::unequal(x, Asm::back(4), real);
             (λ zero => {
                 have bad := (Sink::did_not(x, t, real, Inl(is_zero(x, zero)))).left;
-                (lands, Tries::stops(bad, Refl(), map_eq(bit, _, _, flip(bad)), Refl()))
+                (lands, Tries::stops(bad, Refl(), map_eq(bit, _, _, bad), Refl()))
             }, λ some => (λ above => {
                 have bad := (Sink::did_not(x, t, real, Inr(eq_subst_r(λ(n: Nat) => n < Bits::toNat(x), piece.sized, larger(x, v.gpr.rdx, above))))).left;
-                (lands, Tries::stops(bad, Refl(), map_eq(bit, _, _, flip(bad)), Refl()))
+                (lands, Tries::stops(bad, Refl(), map_eq(bit, _, _, bad), Refl()))
             }, λ part => {
                 have some := not_zero(x, some);
                 have part: Bits::toNat(x) <= len(t) := eq_subst_r(λ(n: Nat) => Bits::toNat(x) <= n, piece.sized, not_larger(x, v.gpr.rdx, part));
@@ -206,7 +206,7 @@ namespace Cat {
         let r := SendAll::left(v.gpr.rax, t);
         let broken := Sink::breaks(v.gpr.rax, t);
         have all: Eventually(mine(own), Goes(own, base, saved(v), r, broken), v) := Eventually::then(answered(p, t, v, lands_at(v, same, lands), at, flag, piece), λ w h => match h {
-            tries(fine, rip, flag, piece, same') => Eventually::then(tries_on(p, r, w, lands_at(w, chain(same', same), lands), rip, flag, piece), λ w' h => Eventually::now(w', eq_subst_l(λ(broken: Bool) => Goes(own, base, saved(v), r, broken, w'), fine, eq_subst_r(λ(k: Saved) => Goes(own, base, k, r, false, w'), same', h)))),
+            tries(fine, rip, flag, piece, same') => Eventually::then(tries_on(p, r, w, lands_at(w, same'.trans(same), lands), rip, flag, piece), λ w' h => Eventually::now(w', eq_subst_l(λ(broken: Bool) => Goes(own, base, saved(v), r, broken, w'), fine, eq_subst_r(λ(k: Saved) => Goes(own, base, k, r, false, w'), same', h)))),
             stops(bad, rip, flag, same') => Eventually::now(w, Goes::through(Inl(bad), rip, flag, same'))
         });
         J(λ k _ => Eventually(mine(own), Goes(own, base, k, r, broken), v), all, same)
@@ -240,7 +240,7 @@ namespace Cat {
     // A call that only shows something leaves the rest as it is.
     theorem written(w: View, x: Linux::Reply, u: Spoilt): saved(Linux::behind(w, Linux::Service::write, x, u)) = saved(w) { Refl() }
 
-    theorem behind({ base: Linear }, w: View, x: Linux::Reply, u: Spoilt, n: Nat, at: w.rip = base + bv(n, 64)): (Linux::behind(w, Linux::Service::write, x, u)).rip = base + bv(n + 2, 64) { chain(map_eq(λ(a: Linear) => a + bv(2, 64), _, _, at), Linear::plus_plus(base, n, 2)) }
+    theorem behind({ base: Linear }, w: View, x: Linux::Reply, u: Spoilt, n: Nat, at: w.rip = base + bv(n, 64)): (Linux::behind(w, Linux::Service::write, x, u)).rip = base + bv(n + 2, 64) { map_eq(λ(a: Linear) => a + bv(2, 64), _, _, at).trans(Linear::plus_plus(base, n, 2)) }
 
     theorem through({ own: Rights }, { plan: World::Plan }, { answers: About → List<Linux::Reply> }, { number: Bits(64) }, { j: About }, { at: List<Linux::Request> → About → List<Linux::Request> }, rest: List<Linux::Request>, k: Saved, left: List<Linux::Reply>, o: World, is: (o.thing(j)).answers = left, t: List<Byte>, broken: Bool, owes: World::Owes(plan, answers, o, at((Sink { number: number, answers: left, broken: broken }).asks(t) ++ rest)), w: View, why: (broken = true) ∨ (t = Nil), rip: w.rip = k.r13, flag: w.gpr.r8 = bit(broken), same: saved(w) = k): Proceeds(mine(own), Through(plan, answers, j, at(rest), k, (Sink { number: number, answers: left, broken: broken }).after(t), o), λ o => World::Within(plan, answers, World::all_asked(o)), o, w) {
         let s := Sink { number: number, answers: left, broken: broken };
@@ -252,13 +252,13 @@ namespace Cat {
     }
 
     theorem goes_on({ own: Rights }, { base: Linear }, { plan: World::Plan }, { answers: About → List<Linux::Reply> }, { number: Bits(64) }, { j: About }, { at: List<Linux::Request> → About → List<Linux::Request> }, c: Writes(own, base, plan, answers, number, j, at), rest: List<Linux::Request>, k: Saved, lands: Bits::toNat(k.r13) < pow(2, 47), to: k.rdi = number, left: List<Linux::Reply>, o: World, about: (t: List<Byte>) → o.numbers.about(Linux::Request::write(number, t)) = j, is: (o.thing(j)).answers = left, t: List<Byte>, broken: Bool, owes: World::Owes(plan, answers, o, at((Sink { number: number, answers: left, broken: broken }).asks(t) ++ rest)), w: View, h: Goes(own, base, k, t, broken, w)): Proceeds(mine(own), Through(plan, answers, j, at(rest), k, (Sink { number: number, answers: left, broken: broken }).after(t), o), λ o => World::Within(plan, answers, World::all_asked(o)), o, w) {
-        have writing: (t: List<Byte>, w: View) → (w.rip = base + bv(518, 64)) → (w.gpr.rax = bv(1, 64)) → PieceAt(own, t)(w) → (saved(w) = k) → Linux::Writing(mine(own), w, number, t) := λ t w rip rax piece same => Linux::Writing(here = calls_at(c.program, w, rip), number = rax, file = chain(map_eq(λ(k: Saved) => k.rdi, _, _, same), to), size = chain(piece.sized, SendAll::len_is(t)), text = piece.there);
+        have writing: (t: List<Byte>, w: View) → (w.rip = base + bv(518, 64)) → (w.gpr.rax = bv(1, 64)) → PieceAt(own, t)(w) → (saved(w) = k) → Linux::Writing(mine(own), w, number, t) := λ t w rip rax piece same => Linux::Writing(here = calls_at(c.program, w, rip), number = rax, file = map_eq(λ(k: Saved) => k.rdi, _, _, same).trans(to), size = piece.sized.trans(SendAll::len_is(t)), text = piece.there);
         match left generalizing (o, about, is, t, broken, owes, w, h) {
             Nil => match h {
                 asks(fine, some, rip, rax, flag, piece, same) => {
                     rw(fine) in owes;
                     rw(Sink::asks_none(number, t, some)) in owes;
-                    Proceeds::writes(writing(t, w, rip, rax, piece, same), about(t), λ _ => (owes.asks(j, _, _, c.places(_, _), c.other)).waits, λ _ _ some _ => false_elim(nil_cons(chain(flip(is), some))))
+                    Proceeds::writes(writing(t, w, rip, rax, piece, same), about(t), λ _ => (owes.asks(j, _, _, c.places(_, _), c.other)).waits, λ _ _ some _ => false_elim(nil_cons(Eq::trans(is, some))))
                 },
                 through(why, rip, flag, same) => through(number := number, at := at, rest, k, Nil, o, is, t, broken, owes, w, why, rip, flag, same)
             },
@@ -267,8 +267,8 @@ namespace Cat {
                     rw(fine) in owes;
                     rw(Sink::asks_next(number, a, left, t, some)) in owes;
                     rw(fine, Sink::after_next(number, a, left, t, some));
-                    Proceeds::writes(writing(t, w, rip, rax, piece, same), about(t), λ none => false_elim(nil_cons(chain(flip(none), is))), λ x _ got u => {
-                        have one: a = x := (cons_inj(_, _, _, _, chain(flip(is), got))).fst;
+                    Proceeds::writes(writing(t, w, rip, rax, piece, same), about(t), λ none => false_elim(nil_cons(Eq::trans(none, is))), λ x _ got u => {
+                        have one: a = x := (cons_inj(_, _, _, _, is.symm.trans(got))).fst;
                         rw(one) in owes;
                         rw(one);
                         let write := Linux::Request::write(number, t);
@@ -279,7 +279,7 @@ namespace Cat {
                         have is1: (o1.thing(j)).answers = left := World::after_ask(o, j, write, a, left, is);
                         have owes1: World::Owes(plan, answers, o1, at((Sink { number: number, answers: left, broken: broken' }).asks(t') ++ rest)) := owes.asks(j, _, _, c.places(_, _), c.other);
                         have rip1: w1.rip = base + bv(520, 64) := behind(w, x, u, 518, rip);
-                        have same1: saved(w1) = k := chain(written(w, x, u), same);
+                        have same1: saved(w1) = k := written(w, x, u).trans(same);
                         Proceeds::runs(o1, w1, Goes(own, base, k, t', broken'), next(c.program, t, k, w1, same1, lands, rip1, flag, piece), λ w' h => Proceeds::mono(λ o' w h => Through::after(write, Refl(), o', w, h), later(o1, about, is1, t', broken', owes1, w', h)))
                     })
                 },

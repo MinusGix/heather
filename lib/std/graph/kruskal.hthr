@@ -15,7 +15,6 @@ export import self::link;
 export import self::weighted;
 import std::core::condition;
 import std::cost::merge_sort;
-import std::cost::operation;
 import std::tactic::ground;
 
 fn List::cost<V>(f: List<Link<V>>) → ℕ { ∑ e ∈ f, e.cost }
@@ -33,9 +32,6 @@ fn List::take_new<V: Compare>(es, f: List<Link<V>>) → List<Link<V>> {
 }
 
 fn Link::Cheaper<V>(d, e: Link<V>) → Sort { d.cost <= e.cost }
-
-// The question that the sort asks.
-fn Link::cheaper<V> → Plain<Pair<Link<V>, Link<V>>, Bool> { Plain { does: λ p => leb(Succ(p.fst.cost), p.snd.cost) } }
 
 // The cheapest first.
 fn List::ByCost<V>(es: List<Link<V>>) → Sort { Pairwise(es, Link::Cheaper) }
@@ -217,7 +213,7 @@ namespace Weighted<V: Compare> {
     fn link(g: Weighted<V>, p: Pair<V, V>) → Link<V> { Link { cost: g.weight(p.fst, p.snd), a: p.fst, b: p.snd } }
 
     // The edges, the cheapest first.
-    fn links(g: Weighted<V>) → List<Link<V>> { merge_sort(Link::cheaper(), map(g.graph.edges.elems, g.link)).fst }
+    fn links(g: Weighted<V>) → List<Link<V>> { merge_sort(λ e => e.cost, map(g.graph.edges.elems, g.link)) }
 
     fn chosen(g: Weighted<V>) → List<Link<V>> { g.links().take_new(Nil) }
 
@@ -229,7 +225,7 @@ namespace Weighted<V: Compare> {
 
     theorem perm_links(g: Weighted<V>): Perm(Link<V>, map(g.graph.edges.elems, g.link), g.links()) { perm_merge_sort(_, _) }
 
-    theorem links_by_cost(g: Weighted<V>): g.links().ByCost() { sorted_merge_sort(Comparison::along(λ e => e.cost), Link::cheaper(), Plain::answers(_), _) }
+    theorem links_by_cost(g: Weighted<V>): g.links().ByCost() { sorted_merge_sort(λ e => e.cost, _) }
 
     theorem mem_links(g: Weighted<V>, e: Link<V>): e ∈ g.links() ↔ g.graph.edge(e.a, e.b) ∧ e.cost = g.weight(e.a, e.b) {
         let edges := g.graph.edges.elems;
@@ -266,7 +262,7 @@ namespace Weighted<V: Compare> {
                 let ⟨e, m, ends⟩ := Link::edge_graph(g.chosen_within(), a, b).mp(h);
                 by ground(g.mem_chosen(m).left, ends, Undirected::turn(both.graph, a, b))
             },
-            connects: λ a b => ⟨λ way => reaches(a, b).mpr(Reaches::keeps(λ z => g.chosen().label(a) = g.chosen().label(z), λ x y same step => chain(same, g.chosen_joins(step)), Refl(), way)), λ way => {
+            connects: λ a b => ⟨λ way => reaches(a, b).mpr(Reaches::keeps(λ z => g.chosen().label(a) = g.chosen().label(z), λ x y same step => same.trans(g.chosen_joins(step)), Refl(), way)), λ way => {
                 have there := Link::to_label(both.graph, g.chosen(), λ e m => g.mem_chosen(m).left);
                 have first := there(a);
                 rw(reaches(a, b).mp(way)) in first;
@@ -281,7 +277,7 @@ namespace Weighted<V: Compare> {
         let cost: Pair<V, V> → ℕ := λ p => g.weight(p.fst, p.snd);
         have each: (∀ e ∈ g.chosen(), cost(e.upward()) = e.cost) := λ e m => {
             let ⟨_, price⟩ := g.mem_chosen(m);
-            if up: e.a <= e.b { flip(price) } else { chain(both.weight(e.b, e.a), flip(price)) }
+            if up: e.a <= e.b { price.symm } else { both.weight(e.b, e.a).trans(price.symm) }
         };
         have some: (∀ p: Pair<V, V>, p ∈ g.spanning_forest().one_way() → p ∈ map(g.chosen(), Link::upward)) := λ p m => {
             let ⟨x, y⟩ := p;
@@ -304,7 +300,7 @@ namespace Weighted<V: Compare> {
             mem_map(e, g.chosen(), Link::upward, there)
         };
         have less := FinSet::sum_le_list(map(g.chosen(), Link::upward), cost, _, some);
-        have same: map(g.chosen(), Link::upward).sum(cost) = g.chosen().cost() := chain(List::sum_map(g.chosen(), Link::upward, cost), List::sum_congr(g.chosen(), f := λ e => cost(e.upward()), g := λ e => e.cost)(each));
+        have same: map(g.chosen(), Link::upward).sum(cost) = g.chosen().cost() := List::sum_map(g.chosen(), Link::upward, cost).trans(List::sum_congr(g.chosen(), f := λ e => cost(e.upward()), g := λ e => e.cost)(each));
         rw(same) in less;
         less
     }
@@ -318,7 +314,7 @@ namespace Weighted<V: Compare> {
         have mem_other: (∀ a, b: V, t.edge(a, b) → a <= b → g.link((a, b)) ∈ other) := λ a b h le =>
             mem_map((a, b), once.elems, g.link, List::has_iff_mem(_, _).mp(t.has_one_way(a, b).mpr(⟨h, le⟩)));
         have other_joins: (∀ a, b: V, t.edge(a, b) → other.label(a) = other.label(b)) := λ a b h => if le: a <= b { Link::label_mem(mem_other(a, b, h, le)) } else {
-            flip(Link::label_mem(mem_other(b, a, by ground(Undirected::turn(turn, a, b), h), V.le_of_lt(Compare::lt_of_not_le(le)))))
+            Link::label_mem(mem_other(b, a, by ground(Undirected::turn(turn, a, b), h), V.le_of_lt(Compare::lt_of_not_le(le)))).symm
         };
         have inside: (∀ d ∈ other, d ∈ g.links()) := λ d m => {
             let ⟨p, there, is_d⟩ := mem_map_inv(once.elems, g.link, d, m);
@@ -329,7 +325,7 @@ namespace Weighted<V: Compare> {
         have covers: Link::Covers(other ++ Nil, g.links()) := λ d m => {
             rw(append_nil(other));
             have way := spans.connects(d.a, d.b).mp(Reaches::edge(g.mem_links(d).mp(m).left));
-            Reaches::keeps(λ z => other.label(d.a) = other.label(z), λ x y same step => chain(same, other_joins(x, y, step)), Refl(), way)
+            Reaches::keeps(λ z => other.label(d.a) = other.label(z), λ x y same step => same.trans(other_joins(x, y, step)), Refl(), way)
         };
         have least := Link::take_least(g.links(), g.links_by_cost(), Nil, other, λ d m => Inr(inside(d, m)), covers);
         have price: other.cost() = g.total(t) := List::sum_map(once.elems, g.link, λ e => e.cost);
@@ -350,7 +346,7 @@ namespace Weighted<V: Compare> {
         };
         have joined: (∀ x, y: V, Connected(g.graph, x, y) → label(x) = label(y)) := λ x y way => Link::reaches_graph(g.chosen_within(), x, y).mp(g.spanning_forest_spans(both).connects(x, y).mp(way.left));
         // Each part has one label and one root.
-        have same: s.image(label).image(root) = s.image(root) := chain(FinSet::image_image(s, label, root), FinSet::image_congr(s, λ x _ => g.graph.root_eq(label(x), x).mpr(Connected::sym(to_label(x)))));
+        have same: s.image(label).image(root) = s.image(root) := FinSet::image_image(s, label, root).trans(FinSet::image_congr(s, λ x _ => g.graph.root_eq(label(x), x).mpr(Connected::sym(to_label(x)))));
         have apart: FinSet::InjectiveOn(s.image(label), root) := λ a b in_a in_b h => {
             let ⟨x, _, is_a⟩ := FinSet::has_image(s, label, a).mp(in_a);
             let ⟨y, _, is_b⟩ := FinSet::has_image(s, label, b).mp(in_b);

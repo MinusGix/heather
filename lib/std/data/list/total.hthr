@@ -62,52 +62,52 @@ theorem nth_group_totals<A>(op: A → A → A, unit: A, g, n: Nat, xs: List<A>, 
     match n generalizing (xs, j, h) {
         Zero => false_elim(by omega),
         Succ(n) with (rest) => match j generalizing (h) {
-            Zero => cong_fn(λ ys => Some(foldr(take(ys, g), op, unit)), x = xs, chain(flip(drop_zero(xs)), cong_fn(drop(xs), by omega))),
-            Succ(j) => chain(rest(drop(xs, g), j, by omega), chain(cong_fn(λ ys => Some(foldr(take(ys, g), op, unit)), drop_drop(xs, g, mul(g, j))), cong_fn(λ from => Some(foldr(take(drop(xs, from), g), op, unit)), flip(mul_succ(g, j)))))
+            Zero => cong_fn(λ ys => Some(foldr(take(ys, g), op, unit)), x = xs, Eq::trans(drop_zero(xs).symm, cong_fn(drop(xs), by omega))),
+            Succ(j) => rest(drop(xs, g), j, by omega).trans(cong_fn(λ ys => Some(foldr(take(ys, g), op, unit)), drop_drop(xs, g, mul(g, j))).trans(cong_fn(λ from => Some(foldr(take(drop(xs, from), g), op, unit)), mul_succ(g, j).symm)))
         }
     }
 }
 
-namespace CommMonoid<A>({ op: A → A → A }, laws: CommMonoid<A>(op)) {
+namespace CommMonoid<A>({ op as ⋄: A → A → A }, laws: CommMonoid<A>(op)) {
     fn unit → A { laws.laws.monoid.unit }
 
     fn total(xs: List<A>) → A { foldr(xs, op, laws.laws.monoid.unit) }
 
-    theorem swap(a, b, c, d: A): op(op(a, b), op(c, d)) = op(op(a, c), op(b, d)) {
+    theorem swap(a, b, c, d: A): a ⋄ b ⋄ (c ⋄ d) = a ⋄ c ⋄ (b ⋄ d) {
         let m := laws.laws.monoid;
         calc {
-            op(op(a, b), op(c, d)) = op(a, op(b, op(c, d))) := m.assoc(a, b, op(c, d)),
-            = op(a, op(op(b, c), d)) := by rw(m.assoc(b, c, d)),
-            = op(a, op(op(c, b), d)) := by rw(laws.laws.comm(b, c)),
-            = op(a, op(c, op(b, d))) := by rw(m.assoc(c, b, d)),
-            = op(op(a, c), op(b, d)) := flip(m.assoc(a, c, op(b, d))),
+            a ⋄ b ⋄ (c ⋄ d) = a ⋄ (b ⋄ (c ⋄ d)) := m.assoc(a, b, c ⋄ d),
+            = a ⋄ (b ⋄ c ⋄ d) := by rw(m.assoc(b, c, d)),
+            = a ⋄ (c ⋄ b ⋄ d) := by rw(laws.laws.comm(b, c)),
+            = a ⋄ (c ⋄ (b ⋄ d)) := by rw(m.assoc(c, b, d)),
+            = a ⋄ c ⋄ (b ⋄ d) := m.assoc(a, c, b ⋄ d),
         }
     }
 
-    theorem of_append(xs, ys: List<A>): total(laws, append(xs, ys)) = op(total(laws, xs), total(laws, ys)) {
+    theorem of_append(xs, ys: List<A>): total(laws, append(xs, ys)) = total(laws, xs) ⋄ total(laws, ys) {
         match xs {
-            Nil => flip(laws.laws.monoid.unit_l(_)),
-            Cons(x, xs) with (rest) => chain(cong_fn(op(x), rest), flip(laws.laws.monoid.assoc(x, _, _)))
+            Nil => laws.laws.monoid.unit_l(_),
+            Cons(x, xs) with (rest) => cong_fn(op(x), rest).trans(laws.laws.monoid.assoc(x, _, _).symm)
         }
     }
 
     theorem of_units(n: Nat): total(laws, replicate(n, laws.laws.monoid.unit)) = laws.laws.monoid.unit {
         match n {
             Zero => Refl(),
-            Succ(_) with (rest) => chain(laws.laws.monoid.unit_l(_), rest)
+            Succ(_) with (rest) => laws.laws.monoid.unit_l(_).trans(rest)
         }
     }
 
     // Two lists added item by item have the total of both.
-    theorem of_pairwise(xs, ys: List<A>, h: len(xs) = len(ys)): total(laws, pairwise(op, xs, ys)) = op(total(laws, xs), total(laws, ys)) {
+    theorem of_pairwise(xs, ys: List<A>, h: len(xs) = len(ys)): total(laws, pairwise(op, xs, ys)) = total(laws, xs) ⋄ total(laws, ys) {
         match xs generalizing (ys, h) {
             Nil => match ys generalizing (h) {
-                Nil => flip(laws.laws.monoid.unit_l(_)),
+                Nil => laws.laws.monoid.unit_l(_),
                 Cons(_, _) => false_elim(by omega)
             },
             Cons(x, xs) with (rest) => match ys generalizing (h) {
                 Nil => false_elim(by omega),
-                Cons(y, ys) => chain(cong_fn(op(op(x, y)), rest(ys, by omega)), swap(laws, x, y, _, _))
+                Cons(y, ys) => cong_fn(op(x ⋄ y), rest(ys, by omega)).trans(swap(laws, x, y, _, _))
             }
         }
     }
@@ -116,7 +116,7 @@ namespace CommMonoid<A>({ op: A → A → A }, laws: CommMonoid<A>(op)) {
     theorem of_groups(g, n: Nat, xs: List<A>, full: len(xs) = n * g): total(laws, group_totals(op, laws.laws.monoid.unit, g, n, xs)) = total(laws, xs) {
         match n generalizing (xs, full) {
             Zero => {
-                have none: len(xs) = 0 := chain(full, by ring);
+                have none: len(xs) = 0 := Eq::trans(full, by ring);
                 match xs generalizing (none) {
                     Nil => Refl(),
                     Cons(_, _) => false_elim(by omega)
@@ -124,7 +124,7 @@ namespace CommMonoid<A>({ op: A → A → A }, laws: CommMonoid<A>(op)) {
             },
             Succ(n) with (rest) => {
                 have more: Succ(n) * g = g + n * g := by ring;
-                chain(cong_fn(op(total(laws, take(xs, g))), rest(drop(xs, g), by omega)), chain(flip(of_append(laws, take(xs, g), drop(xs, g))), cong_fn(total(laws), take_append_drop(xs, g))))
+                cong_fn(op(total(laws, take(xs, g))), rest(drop(xs, g), by omega)).trans(of_append(laws, take(xs, g), drop(xs, g)).symm.trans(cong_fn(total(laws), take_append_drop(xs, g))))
             }
         }
     }

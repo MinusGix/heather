@@ -88,7 +88,7 @@ namespace Native {
             Inl(there) => there,
             Inr(over) => {
                 rw(-(env_size(e))) in over;
-                Option::none_ne_some(a, chain(flip(mapped(number_held, Table::get_above(e.vals, n, over))), h), _)
+                Option::none_ne_some(a, mapped(number_held, Table::get_above(e.vals, n, over)).symm.trans(h), _)
             },
         }
     }
@@ -301,7 +301,7 @@ namespace Native {
                 None => λ no => Option::none_ne_some(z, no, _),
                 Some(y) => λ h => {
                     let ⟨is, one⟩ := if_some_is(_, _, z, h);
-                    ⟨one, chain(mapped(λ y => Some(y), flip(right(x, y, is))), one)⟩
+                    ⟨one, mapped(λ y => Some(y), right(x, y, is).symm).trans(one)⟩
                 },
             },
         }
@@ -339,22 +339,22 @@ namespace Native {
         facts: All(Fact(seen(args, e)), facts)
     }
 
-    theorem pushed({ ts: Scope() }, { t: Ty }, args: ℕ → ℕ, e: Env(ts), v: Val(t)): Into(seen(args, e), seen(args, push(e, v))) { Into { args: λ t => le_refl(_), inside: λ n => new_later(n, _), holds: λ n old p at => chain(flip(held_older(e, v, n, old)), at) } }
+    theorem pushed({ ts: Scope() }, { t: Ty }, args: ℕ → ℕ, e: Env(ts), v: Val(t)): Into(seen(args, e), seen(args, push(e, v))) { Into { args: λ t => le_refl(_), inside: λ n => new_later(n, _), holds: λ n old p at => held_older(e, v, n, old).symm.trans(at) } }
 
     theorem noted_push({ ts: Scope() }, { t: Ty }, { args: ℕ → ℕ }, { notes: Table<Note> }, { facts: Facts() }, e: Env(ts), v: Val(t), note: Note, h: Noted(ts, args, notes, facts, e), new: Holds(seen(args, e), note, as_number(t)(v))): Noted(Table::push(ts, t), args, Table::push(notes, note), facts, push(e, v)) {
         Noted {
             size: mapped(λ n => n + 1, h.size),
             each: λ n a is found g => match split(n, notes.size, Table::get_below(Table::push(notes, note), n, found, g)) {
                 before(old) => {
-                    let old_note := chain(flip(Table::get_older(notes, note, n, old)), g);
+                    let old_note := Table::get_older(notes, note, n, old).symm.trans(g);
                     rw(h.size) in old;
-                    holds_into(pushed(args, e, v), h.each(n, a, chain(flip(held_older(e, v, n, old)), is), found, old_note))
+                    holds_into(pushed(args, e, v), h.each(n, a, held_older(e, v, n, old).symm.trans(is), found, old_note))
                 },
                 last(at_end) => {
                     rw(at_end) in g;
                     rw(at_end, h.size) in is;
-                    let same_note := Option::some_inj(_, _, chain(flip(Table::get_newest(notes, note)), g));
-                    let same_number := Option::some_inj(_, _, chain(flip(held_newest(e, v)), is));
+                    let same_note := Option::some_inj(_, _, Table::get_newest(notes, note).symm.trans(g));
+                    let same_number := Option::some_inj(_, _, held_newest(e, v).symm.trans(is));
                     rw(-same_note, -same_number);
                     holds_into(pushed(args, e, v), new)
                 },
