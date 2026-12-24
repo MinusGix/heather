@@ -33,7 +33,7 @@ const REFUSED: &[(&str, &[&str])] = &[
 
 #[test]
 fn it_has_to_be_imported() {
-    let sources = ["import std::algebra::ring;\nfn f<A: CommRing + Decidable(≈)>(x: A) → A { x }\n".to_owned(),
+    let sources = ["import std::category::groupoid;\nfn f<A: Decidable(=)>(x: A) → A { x }\n".to_owned(),
         "import std::algebra::order;\nfn f<A: Order + Decidable(<)>(x, y: A) → A { if x < y { y } else { x } }\n".to_owned()];
     let found = check("decidable_imports", &sources);
     assert!(found[0].1.contains("name `Decidable` is private or not exported here. Its full path is `std::core::bool::Decidable`"), "{}", found[0].1);
