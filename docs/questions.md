@@ -234,7 +234,7 @@ Files that show the style of new library code. The others will be written like t
 - [vec.hthr](../lib/std/memory/vec.hthr): the list that grows, as programs will use it
 - [merge_sort.hthr](../lib/std/cost/merge_sort.hthr) and [growth.hthr](../lib/std/cost/growth.hthr): how much work a program does
 - [write.hthr](../lib/std/world/write.hthr): writing, buffers and failures, and
-  [grep.hthr](../examples/world/grep.hthr), a program down to Linux
+  [hgrep.hthr](../examples/world/hgrep.hthr), a program down to Linux. Its last theorem says what each exit status promises
 - [multiset.hthr](../lib/std/finite/multiset.hthr): finite things
 - [matrix.hthr](../lib/std/linear/matrix.hthr): matrices, and [its README](../lib/std/linear/README.md). Questions 234 and 235 are about how they are written
 - [solve.hthr](../lib/std/linear/solve.hthr): `solve(A, b)` finds an `x` with `A * x ≈ b`, or the reason that there is none
