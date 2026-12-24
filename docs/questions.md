@@ -57,7 +57,7 @@ A yes takes the recommendation. The link has the reasons.
 | **120** | When does a hash table shrink? `HashMap` has room for 3, 6, 12, 24, … entries, and today it moves back as soon as the smaller table is enough. Then the same entries always give the same table, whatever was done before. The price: adding and removing one entry again and again, just at a border, moves all of them each time | As it is. A program that can't afford a move takes `Table`, which has a fixed size | |
 | **170** | How does a loop that copies bytes become `rep movsb`? It is 7 to 55 times as fast. The compiler can recognise the loop, or the library has a function `copy` that becomes this instruction | The function. A loop that looks a little different would lose the speed without a word. Recognising loops can come later, as a rule that reports what it missed | |
 | **171** | When do vectors come? They bring 1.5 to 6.5 times in `sum`, `dot`, `reverse`, `count_bits` and `matmul`, and are the most work of all | After the changes without vectors, which bring us from 4 times `gcc -O2` to 1.1 or 1.2 times | |
-| **290** | The compiler will do a loop over bytes 32 at a time where it can prove that this is the same. Where it can't, as in a hash, the output has a line: `hash: one word at a time: there is no instance of CommMonoid<u64>(mixed)`. Is that enough, or should one be able to say in the source that a loop must be fast? | The line is enough. Whoever needs it writes `fold_by(32, …)`, which always goes 32 at a time. So the language gets no new word | |
+| **290** | The compiler will do a loop over bytes 32 at a time where it can prove that this is the same. Where it can't, as in a hash, the output has a line: `hash: one word at a time: there is no instance of CommMonoid<u64>(mixed)`. Is that enough, or should one be able to say in the source that a loop must be fast? | The line is enough. Whoever needs it writes `Lanes::fold_list(32, …)`, which always goes 32 at a time. So the language gets no new word | |
 | **302** | A `rule theorem` is a theorem that the optimizer may use: `x - (x & y) == x & (x ⊕ y)`. If a file has such rules, does everybody who imports it get them? Then an import can change which code is made, and never what it returns | Yes. The other way is a list in `heather.toml`, which people would forget | |
 | **281** | May every theorem stand after `by`, without `register tactic`? `by monoid` would use the theorem `monoid` and find its arguments | Yes | |
 | **282** | What does a generator make? A description of the type as data, with ordinary functions and theorems on it, or new declarations such as `red_is_not_blue`? | Descriptions first. The other way only for what needs a name or a fast program | |
@@ -162,7 +162,7 @@ So what is proved about the calls of `main`, for every input that ends, holds at
 - (b) `Run` for every program that may not end. Then a loop over a terminal has another type than a loop over a file, and so has everything that calls it.
 
 Read: [programs that may never end](language/outside-world-design.md#9-programs-that-may-never-end), at "Perhaps `Run` isn't needed", and [the statement about `main`](language/outside-world-design.md#7-what-we-assume-about-linux).
-Waits: the theorem about `main`.
+Waits: the theorem about `main`, on the side of the compiler. The processor's side is proved and fits both answers: it speaks of the calls so far, also for [`yes`](../lib/x86/Thread/Programs/Yes.hthr), which never ends.
 
 ### 280. How does one write a tactic?
 

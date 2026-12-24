@@ -14,13 +14,13 @@ others keeps this up to date, merges tested branches into `master` and pushes it
 | **Object files** | `lib/native/object/`, `crates/k1-cli/src/build/` | object files | the same |
 | **Ownership** | its design, `examples/compiler-sketch/` | ownership, memory model | Designs, prototypes and now `lib/native/owning/`, on `claude/owning`. New operations in `op.hthr` only when reader, optimizer and machine code have no objections |
 | **The outside world** | `lib/std/world/`, and its [design](../language/outside-world-design.md) | files and terminal | Nobody else changes them |
-| **The processor's view** | `lib/x86/Thread/Act.hthr`, `Eager.hthr`, `Touches.hthr`, `Insn/` | more instructions | the same. Machine code only uses them |
+| **The processor's view** | `lib/x86/Thread/Act.hthr`, `Eager.hthr`, `Touches.hthr`, `Insn/` | more instructions. System calls and whole runs in the same folder: files and terminal | the same. Machine code only uses them |
 | **Measuring compiled code** | `bench/` | nobody at the moment. The race is on `master`: `scripts/race` | It changes nothing in `lib/native`, and tells the thread whose part is slow |
 | **Kernels** | `crates/k1`, `crates/k1-arena`, `lean/` | kernel review. That data types keep the logic consistent is proved. One commit of `claude/nice-einstein-bw01bs` waits for [question 101](../questions.md) | Nobody else changes them |
 | **Tactics for numbers and words** | `crates/k1-omega`, `ground` | speed | Others file an issue |
 | **New mathematics** | `lib/std/analysis/functions/` (sine, `exp` and so on). `lib/std/number/`, `cost/`, `finite/`, `graph/` and `memory/` are on `master` | number theory | One folder or two for each thread, all of it new. What is missing in existing files goes on a list, and small additions there are fine |
-| **Real functions** | `lib/std/num/creal.hthr`, `lib/std/analysis/real` and new files beside it | number theory, on `claude/real-functions` | Nobody else changes them |
-| **Maps and trees** | `lib/std/data/tree`, `map`, `heap`, `graph`, `uf` | issue cleanup, on `claude/maps` | the same. Each type carries the proof that it is well formed |
+| **Real functions** | `lib/std/num/creal.hthr`, `lib/std/analysis/real` and new files beside it | number theory | Nobody else changes them |
+| **Maps and trees** | `lib/std/data/tree`, `map`, `heap`, `graph`, `uf` | issue cleanup, on `claude/blissful-goodall-qb1x8u` | the same. Each type carries the proof that it is well formed |
 | **Memory in the library** | `lib/std/memory/` | memory model | the same |
 | **Library** | the rest of `lib/std` | nobody yet | Waits for the spelling pass. Then it is split by folder |
 | **Records** | `issues/`, `work/`, `docs/roadmap.md` | issue cleanup | Others touch only the issues of their own work |
@@ -39,11 +39,12 @@ A small change in another area is fine if you say so in the commit. For a large 
 
 ## Order
 
-Object files, the kernel review, the scripts, the third step of the notation, and the designs of ownership and memory are in.
-`claude/next` holds what is being tested together before it goes to `master`: the optimizer, the functions on real numbers with their digits, UTF-8 and edit distance, the ownership prototype, imports that are complete at the first try, the Lean proof that data types keep the logic consistent, what an arm knows, and operations of a class at a named type.
-That an importer has exactly what was checked is on `master` already, because it closes a hole.
+On `master` are the optimizer, object files, what an arm knows, operations of a class at a named type, the functions on real numbers with their digits, UTF-8 and
+edit distance, the ownership prototype, and the Lean proof that data types keep the logic consistent.
+`claude/next` holds what is being tested together before it goes there: the system calls of a whole run, interval trees, a cheaper `ring`,
+many values side by side with SHA-2 on vectors, and machine code that proves what it used to test.
 
-1. The optimizer, then reader and memory, in whatever order they are tested. Machine code with tables of constants is in, and so is the outside world with its library `std::world`. Object files, more x86 instructions and matches that know their case are on `master`.
+1. Reader, memory, object files and the optimizer's next steps, in whatever order they are tested. Each merges `master` first.
 2. Repairs to language features that the change of kernels lost. The editor, private instances, and a name that never means another declaration are in.
 3. The spelling pass over `lib/`. No other branch may have open changes there.
 4. Library work, many threads at once, one folder each.

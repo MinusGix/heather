@@ -1203,6 +1203,7 @@ fn build_one(crew: &Crew, name: &str, project: &Project<'_>, done: &impl Finishe
                 restarts = 1;
             }
             // The profile should tell when a module takes twice the time.
+            // `scripts/test` looks for this name there.
             let _again = (restarts != 0).then(|| trace::phase_of("start over with all imports", name));
             let (output, m) = compile_full(name, unit, &deps, slots, prefix, view, scope.as_ref())?;
             Ok((Compiled { restarts, ..output }, m))

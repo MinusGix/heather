@@ -77,7 +77,10 @@ namespace Native {
         // Buffers. `size` is how many words one has.
         load(w: Width),
         store(w: Width),
-        size(w: Width)
+        size(w: Width),
+        // A bit that is `true`, because the source proves it. There is no code for this. It is how
+        // the optimizer hears of it.
+        known
     }
 
     fn two(w: Width) → List<Ty> { [Ty::word(w), Ty::word(w)] }
@@ -101,7 +104,8 @@ namespace Native {
             bit_of_word(w) => two(w),
             load(w) => [Ty::buffer(w), Ty::word(Width::w64)],
             store(w) => [Ty::buffer(w), Ty::word(Width::w64), Ty::word(w)],
-            size(w) => [Ty::buffer(w)]
+            size(w) => [Ty::buffer(w)],
+            known => [Ty::bit]
         }
     }
 
@@ -124,7 +128,8 @@ namespace Native {
             bit_of_word(_) => Ty::bit,
             load(w) => Ty::word(w),
             store(w) => Ty::buffer(w),
-            size(_) => Ty::word(Width::w64)
+            size(_) => Ty::word(Width::w64),
+            known => Ty::bit
         }
     }
 
@@ -215,7 +220,8 @@ namespace Native {
             bit_of_word(_) => |v| BitVec::bit_at(v.fst, BitVec::toNat(v.snd.fst)),
             load(_) => |v| word_at(v.fst, BitVec::toNat(v.snd.fst)),
             store(_) => |v| replace(v.fst, BitVec::toNat(v.snd.fst), v.snd.snd.fst),
-            size(_) => |v| BitVec::ofNat(len(v.fst))
+            size(_) => |v| BitVec::ofNat(len(v.fst)),
+            known => |_| true
         }
     }
 
@@ -246,6 +252,7 @@ namespace Native {
             store(_) => |v| BitVec::toNat(v.snd.fst) < len(v.fst),
             size(_) => |v| len(v.fst) < pow(2, 64),
             data(_, xs) => |_| len(xs) < pow(2, 64),
+            known => |v| v.fst == true,
             _ => |_| Unit
         }
     }

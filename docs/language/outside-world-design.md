@@ -485,8 +485,8 @@ proved, not even for a tiny program. Both come before more library.
 4. **The library.** Done ([§13](#13-what-is-built)): reading, writing, buffers, failures, order, files, time, and what stands around `main`.
 5. **`Run` as the meaning of a `while` without a reason to end**, if question 150 leaves anything for it.
 6. **The used-once condition**, first as a small check, then as ownership.
-7. **`main` and the compiler's theorem**, with `cat` as the first program and one without an end as the second. The Heather side is ready ([`main.hthr`](../../lib/std/world/main.hthr)).
-   [§14](#14-what-machine-code-has-to-give) has what is missing below it.
+7. **`main` and the compiler's theorem**, with `cat` as the first program and one without an end as the second. The Heather side is ready ([`main.hthr`](../../lib/std/world/main.hthr)), and so is the processor's
+   (§14, point 3). [§14](#14-what-machine-code-has-to-give) has what is missing between them.
 
 ## 13. What is built
 
@@ -577,9 +577,69 @@ For the thread that owns `lib/native/machine`, for step 7. The issue is [linux-s
 The operation takes the first answer, and the calls made so far are a list too. A routine then *is* a function of all its arguments, and `Answers` can stay as it is.
 If no answer is left, the routine stops there. That is what makes the next point simple.
 
+*Answer from the machine code side (2026-12-24, nothing of it is built):* **a list without a register fits.** Three things make it so, and one changes:
+
+- *No words.* A type whose values take no words needs no place, so plans, slots and frames stay as they are. The state that the proofs carry gets one field for it, which every instruction but a system call leaves alone.
+- *Old values are refused.* Each thing is treated like a buffer, with a version. A call makes a new version, as a store does. Code that uses `out` as it was before the call is refused, as for an old buffer. So the last point of 6 comes with this.
+- *One list for each thing*, and not one for all. `out` and `disk` are separate values, so each has its own answers and its own calls so far. A run gives both lists: each call says which thing it belongs to. The order
+  between two things isn't in this theorem, which is what section 6 says of them.
+- **Changed: when no answer is left, the meaning goes on.** If the routine had no value there, `Answers` would say nothing about such a run, and that is the run of point 3. So the operation gives a fixed answer when the list is empty,
+  and `Answers` says: the routine comes back with its value, *or* it is at a system call whose thing has no answer left, and the calls made so far begin those in its value. Lists of calls only grow, so the second half stays true for a
+  routine that calls this one.
+
+For example, `out.send_all(b"Hello!\n")` with the answers `[3, -4]`: the run writes `Hello!\n`, then `lo!\n`, a signal comes, and it is at the third call. The value has at least the calls `[Hello!\n, lo!\n, lo!\n, …]`. The two that were made begin
+it, and the third is the one that the processor is about to make. Point 3 is then `Answers` for `main` with the first `n` answers of a run.
+
+So `Answers` doesn't stay word for word: it gets the lists before and after, and the second way to finish. Routines without such an argument keep today's statement as a special case.
+Two more things for whoever builds on it. The new contents of a buffer come with the answer, and are laid over the old ones, so its length stays. And `SYSCALL` isn't an instruction that a thread runs in `lib/x86/Thread`: the run stops in front of
+it and goes on behind it with the answer. That can be said beside `Eventually`, without a change there. The registers are one more `Convention`: R10 in the fourth place, and RCX and R11 not kept.
+
+**The form that we want from `lib/x86/Thread/Outside.hthr`**, for whoever proves the calls of a run. It is `Eventually` with a world beside the thread: `left`, the answers that are still to come for each thing, and
+`calls`, those made so far.
+
+```heather
+inductive Goes(own: Rights, Q, Stopped: World → Views): World → View → Sort(1) {
+    // The thread gets there by itself, and the world stays.
+    runs(o, v, h: Eventually(own, λ w => Goes(own, Q, Stopped)(o, w), v)),
+    ends(o, v, h: Q(o, v)),
+    // It is at SYSCALL, and an answer is left. For every RCX, R11 and flags, it goes on behind the instruction.
+    answered(o, v, which: Nat, at_: AtCall(own, v), some: next(o, which) = Some(a), h: (u: Undefined) → Goes(own, Q, Stopped)(after(o, which, v, a), behind(v, a, u))),
+    // It is at SYSCALL, and none is left.
+    waits(o, v, which: Nat, at_: AtCall(own, v), none: next(o, which) = None, h: Stopped(o, v))
+}
+```
+
+The names are only a sketch, and it needn't be one inductive type if two are easier. What counts for us:
+
+1. `Eventually` goes in as it is, so that the theorems for each instruction and for calls between routines stay.
+2. There is a `then`: if `Q` holds after the first part and the second part starts from there, both go together, with the *same* `Stopped`. That is how code after a system call is joined, and how a routine is called.
+3. `Stopped` can be weakened, since a caller knows less about where a callee stopped.
+4. An answer is the word in RAX and, for a call that fills a buffer, the bytes of that buffer. `after` writes these bytes and nothing else, and needs that the thread may write there.
+5. Which thing a call belongs to is said by the code, and not found out from the number in RDI.
+
 **3. A theorem for a run that isn't over.** `Answers` says what holds when a routine comes back, and `main` may never do that. For every `n`: the first `n` calls of the run are those that the meaning makes with the `n`
-answers that it got. So what is needed from the processor's side is the list of calls in a run, as each `SYSCALL` leaves the thread and comes back. `calls_so_far` in
-[`pretend.hthr`](../../lib/std/world/pretend.hthr) shows the lists for one small program.
+answers that it got. `calls_so_far` in [`pretend.hthr`](../../lib/std/world/pretend.hthr) shows the lists for one small program.
+
+*The processor's side is built* (2026-12-24), in `lib/x86/Thread`:
+
+| | |
+| --- | --- |
+| [`SysCallRuns`](../../lib/x86/Thread/SysCallRuns.hthr) | `SYSCALL` on the full model: it ends in the kernel, with all registers but RCX and R11 and all memory as they were, or in a page fault on its own bytes |
+| [`Talks`](../../lib/x86/Thread/Talks.hthr) | **What to prove about a program.** `Talks(own, kernel, Says, Q, h, v)`: from the view `v`, after the calls `h`, it only asks for what `Says` allows, whatever it is answered, or gets to `Q` |
+| [`Conversation`](../../lib/x86/Thread/Conversation.hthr) | `calls_of_a_run`: at any time of any run, each call so far was allowed by the calls and answers before it, and the thread gets to the next one |
+| [`Linux`](../../lib/x86/Thread/Linux.hthr) | One table with a line for each call: its number, the bytes that Linux may fill, and whether it comes back |
+| [`Outside`](../../lib/x86/Thread/Outside.hthr) | The outside as a list of answers. `Program::Says(main)` is the rule "what `main` asks for next with these answers" |
+| [`Hello`](../../lib/x86/Thread/Programs/Hello.hthr) | `out.send(b"Hello!\n")` as a whole program, from the function in Heather down to the calls on the full machine. The 33 bytes of code were written by hand, and make the same two calls on a real Linux |
+| [`WriteAll`](../../lib/x86/Thread/Programs/WriteAll.hthr) | `File::send_all` as a program: Linux may take a part of the text, be interrupted, or refuse, and what it asks next depends on that. [`SendAll`](../../lib/x86/Thread/SendAll.hthr) says for the function in Heather which calls it makes with which answers |
+| [`Yes`](../../lib/x86/Thread/Programs/Yes.hthr) | A program without an end, which writes `y` in a line again and again. However many calls a run has made, each was that one, and the next one comes |
+
+The first `n` calls are a list of that length, so nothing depends on [question 150](../questions.md). A program with an end makes a last call that is never answered. A server gives a condition that holds again after each round,
+and each round makes at least one call.
+
+*Assumed of the kernel* (`Heeds`, with the table in `Linux`): if a thread is back from a call, it shows its old view but for RAX, RCX, R11, the flags and the bytes that this call may fill. Nobody promises that it comes back.
+A call that Linux starts again by itself, as after a stop and `fg`, counts as one. The thread has no handlers for signals.
+
+*What the compiler has to give for this:* `Talks` for the code of `main`, with `Program::Says(main)`. `Talks::runs` takes what the compiler proves already, `Eventually` up to the next `SYSCALL`, and `Talks::then` puts pieces together.
 
 **4. What each operation of the library becomes:**
 
@@ -596,7 +656,8 @@ answers that it got. So what is needed from the processor's side is the list of 
 | `Tell::tell(clock)` | `clock_gettime` (228) with `CLOCK_MONOTONIC` | It fills 16 bytes |
 | the answer of `run` | `exit_group` (231) | |
 
-**5. The start.** At the entry RSP points to the number of arguments, and their addresses follow. Each ends with a zero byte, and the first one is the name of the program, which `main` doesn't get.
+**5. The start.** `calls_of_a_run` begins at a time where the thread shows a view (`Stands`), and its rights name `Feature::syscall`. That adds one condition to the start: the kernel has turned `SYSCALL` on (EFER.SCE, with a proper address in
+LSTAR) and FRED off, which would send it elsewhere (`Switches::calls`). Nothing else is new. At the entry RSP points to the number of arguments, and their addresses follow. Each ends with a zero byte, and the first one is the name of the program, which `main` doesn't get.
 `input`, `out` and `errors` are the descriptors 0, 1 and 2. `disk` and `clock` need no register at all.
 A write to a pipe that nobody reads any more ends the process with SIGPIPE. For the theorem that is a run that isn't over. If the program should get an error instead, the start has to ignore that signal (`rt_sigaction`, 13).
 
@@ -608,4 +669,4 @@ A write to a pipe that nobody reads any more ends the process with SIGPIPE. For 
 - a piece that `read` gave is gone after the next `read`, as its buffer is used again. What a program keeps of it has to be a copy;
 - until ownership is there, a check that no old value of a file is used.
 
-**An order of work that shows something early:** `out.send(b"Hello!\n")` as a whole program, then `File::send_all`, which is a loop with short writes and signals, then `run` with `greet`, then `cat`.
+**An order of work that shows something early:** `out.send(b"Hello!\n")` as a whole program, then `File::send_all`, which is a loop with short writes and signals, then `run` with `greet`, then `cat`. The first two are done for code written by hand.
