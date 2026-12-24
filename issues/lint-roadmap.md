@@ -50,10 +50,15 @@ matter of taste.
 | A lambda around one call | `λ x => f(x)` | `f` | wanted, never built |
 | All arms are the same | `match b { true => n, false => n }` | `n` | wanted, never built |
 | A type argument that would be found | `Some<Nat>(n)` | `Some(n)` | wanted, never built |
+| A named operation that has a symbol here | `le_trans(add(a, b), c)` | `le_trans(a + b, c)` | wanted, never built ([[stdlib-surface-style-lint]]) |
+| Arguments given one by one | `f(a)(b)` | `f(a, b)` | wanted, never built |
 
 Spelling (`|x| e`, `And<P, Q>`, `= proof;`) isn't here. The formatter does that
 ([[one-spelling-pass]]). An arm that can't be reached is an error today, so it
 needs no lint.
+
+A named operation stays when it is passed on as a function (`foldr(add, 0, xs)`), and `f(a)(b)` stays when `f(a)` means something
+by itself.
 
 ## What the old ones taught
 
