@@ -87,6 +87,8 @@ pub struct Error {
     resource: bool,
     /// Text for the reader in place of `message`, naming the terms involved.
     shown: Option<Box<str>>,
+    /// Whether it is about what a declaration states. See [Module::stating].
+    stating: bool,
 }
 const HOLE: &str = "unsolved hole `";
 const REJECTED: &str = "K1 rejected declaration";
@@ -160,6 +162,7 @@ impl From<&'static str> for Error {
                 | "level overflow" | "expression overflow" | "index overflow"),
             message: message.into(),
             shown: None,
+            stating: false,
         }
     }
 }
@@ -360,13 +363,15 @@ pub struct Module {
     steps: u64,
     /// Whether the type expected of a call fills holes before its arguments
     /// are checked. See [Self::retry_forward].
-    forward: bool,
+    forward: std::cell::Cell<bool>,
     /// Whether a hole was filled by taking the arguments of two calls as equal,
     /// and whether that is allowed. See [Self::retry_certain].
     presumed: std::cell::Cell<bool>,
     /// Whether a default ran a tactic, which the source here doesn't mention.
     asked: std::cell::Cell<bool>,
-    certain: bool,
+    certain: std::cell::Cell<bool>,
+    /// Whether another try is for the statement too. See [Self::stating].
+    restate: bool,
     /// How the declaration that is being made calls itself, if not in the arms
     /// of a `match` that is its whole body.
     plan: Option<recursion::Plan>,
@@ -444,10 +449,11 @@ impl Module {
             info: Default::default(),
             stop: None,
             steps: 0,
-            forward: false,
+            forward: Default::default(),
             presumed: std::cell::Cell::new(false),
             asked: std::cell::Cell::new(false),
-            certain: false,
+            certain: Default::default(),
+            restate: false,
             plan: None,
             dry: false,
             blamed: Default::default(),
@@ -715,16 +721,19 @@ impl Module {
     /// Arguments are checked from left to right, and what is expected of a
     /// call comes last. If that leaves a hole or meets a type that isn't known
     /// yet, start with what is expected instead.
+    ///
+    /// Several threads can check a module, and all but one take a theorem as it is
+    /// stated. So whatever can be stated gets this second try, with a proof or without.
     #[cold]
     fn retry_forward(
         &mut self, ast: &s::Ast<'_>, root: s::DeclId,
         accept: &mut impl FnMut(Checked), scratch: &mut Scratch, original: Box<Error>,
     ) -> Result<()> {
-        if self.forward || original.is_lost() || !matches!(ast[root].kind.item, Item::Theorem(..) | Item::Fn(..)) { return Err(original) }
-        self.forward = true;
+        if self.forward.get() || original.is_lost() || !original.stating && !matches!(ast[root].kind.item, Item::Theorem(..) | Item::Fn(..)) { return Err(original) }
+        (*self.forward.get_mut(), self.restate) = (true, original.stating);
         let result = self.item(ast, root, accept, scratch)
             .or_else(|e| self.retry_tactics(ast, root, accept, scratch, e));
-        self.forward = false;
+        (*self.forward.get_mut(), self.restate) = (false, false);
         result.map_err(|_| original)
     }
 
@@ -737,10 +746,10 @@ impl Module {
     ) -> Result<()> {
         if !self.presumed.get() || matches!(ast[root].kind.item, Item::Namespace(..))
             || original.resource && original.message == LONG_CERTIFICATE { return Err(original) }
-        self.certain = true;
+        (*self.certain.get_mut(), self.restate) = (true, original.stating);
         let result = self.item(ast, root, accept, scratch)
             .or_else(|e| self.retry_tactics(ast, root, accept, scratch, e));
-        self.certain = false;
+        (*self.certain.get_mut(), self.restate) = (false, false);
         // If a hole has no other answer than the guess that the kernel refused,
         // the hole is what to look at.
         result.map_err(|again| if original.message == REJECTED && again.is_hole() { again } else { original })
@@ -768,6 +777,18 @@ impl Module {
             Some(_) => Box::new(Error { message: rejected.message, ..*found }),
             None => rejected,
         })
+    }
+
+    /// Elaborate what a declaration states. Another try is for its proof, so the
+    /// statement is read as it was the first time, unless that is what failed.
+    /// It could be written differently otherwise, depending on the proof, and
+    /// whoever takes the theorem as stated knows nothing of that.
+    fn stating<T>(&self, read: impl FnOnce() -> Result<T>) -> Result<T> {
+        let ways = [&self.forward, &self.certain];
+        let set = ways.map(|way| way.replace(self.restate && way.get()));
+        let result = read();
+        for (way, set) in ways.into_iter().zip(set) { way.set(set); }
+        result.map_err(|e| Box::new(Error { stating: true, ..*e }))
     }
 
     /// Whether a `?` was found in this declaration.
@@ -844,17 +865,21 @@ impl Module {
         el.naming = (!anonymous).then_some((h.name.kind, "declaration"));
         let instance = ast[root].kind.instance;
         let function = matches!(item, Item::Fn(..));
-        let defaults = el.header(h, function && !instance)?;
+        let module = el.module;
+        let defaults = module.stating(|| el.header(h, function && !instance))?;
         let (ty, body, lends, key, mut found) = el.run_and_harvest(|el| {
-            let mut ty = if function { el.ty(t, 0)?.0 } else { el.claimed(t, &h.params)? };
             let lends = if function { Lends::of(ast, &h.params, t) } else { None };
-            if let Some(lends) = &lends {
-                ty = el.returned(ty, lends.answers(), &el.lent_params(&h.params))?;
-                el.own = Some((h.name.kind, lends.clone()));
-            }
-            if !function { el.settle_statement()?; }
-            if !el.unfilled.is_empty() { el.fill_statement()?; }
-            el.a.finish_statement(el.module)?;
+            let ty = module.stating(|| {
+                let mut ty = if function { el.ty(t, 0)?.0 } else { el.claimed(t, &h.params)? };
+                if let Some(lends) = &lends {
+                    ty = el.returned(ty, lends.answers(), &el.lent_params(&h.params))?;
+                    el.own = Some((h.name.kind, lends.clone()));
+                }
+                if !function { el.settle_statement()?; }
+                if !el.unfilled.is_empty() { el.fill_statement()?; }
+                el.a.finish_statement(module)?;
+                Ok(ty)
+            })?;
             if let Some((_, what)) = &mut el.naming { *what = if function { "function" } else { "theorem" }; }
             if el.module.record_info { el.note_header(h, ty); }
             el.proving = matches!(item, Item::Theorem(..));
@@ -1007,12 +1032,8 @@ impl Module {
             self.grind.publish(self.db.get_mut(), id, ty);
         }
         if let Decl::Def(_, body) = decl { self.unfolds(id, body); }
-        let modes: Vec<_> =
-            if instance || matches!(item, Item::Theorem(..)) || h.params.iter().any(|p| p.kind.mode != Mode::Explicit) {
-                h.params.iter().map(|p| Parameter::named(p.kind.mode.calling(), ast[p.kind.name.kind])).collect()
-            } else {
-                vec![]
-            };
+        // An axiom can be a theorem that another thread proves, so it has what a theorem has.
+        let modes = decreases::modes(ast, h, !function || instance);
         if let Some(key) = key {
             self.add_instance(key, id, modes.iter().map(|p|p.mode).collect());
         }
@@ -1435,7 +1456,7 @@ impl<'a> Elab<'a, '_> {
     /// Match the sides noted since `base`, as far as they are still open. Those
     /// for outer calls come last and say more about the holes.
     fn guess(&mut self, base: usize) -> Result<()> {
-        if self.guesses.len() > base && !self.module.certain && !self.module.explaining {
+        if self.guesses.len() > base && !self.module.certain.get() && !self.module.explaining {
             // If this fills only some holes, matching the sides costs more than before.
             let filled = self.tried(|el| {
                 ensure(el.a.presume_functions(el.module)?, "nothing to presume")?;
@@ -1470,7 +1491,7 @@ impl<'a> Elab<'a, '_> {
         if !self.pending.is_empty() { self.resolve_known()?; }
         // Each such proof that is written may cost a declaration's worth.
         self.a.levels.raise(GAS as usize);
-        if !self.module.certain && !self.module.explaining {
+        if !self.module.certain.get() && !self.module.explaining {
             let mark = self.a.mark();
             if self.match_at_once(scope.clone(), x, y).unwrap_or(false) {
                 self.module.presumed.set(true);
@@ -1924,7 +1945,7 @@ impl<'a> Elab<'a, '_> {
 
     /// Infer what this is, and compare it with what is expected.
     fn check_inferred(&mut self, i: Index, t: E, d: usize, body: bool) -> Result<E> {
-        if self.module.forward && matches!(self.ast[i].kind, X::Call(..)) { self.aim = Some(t); }
+        if self.module.forward.get() && matches!(self.ast[i].kind, X::Call(..)) { self.aim = Some(t); }
         let found = self.infer_open(i, d + 1)?;
         let (x, u) = self.with_rest(i, t, found, d)?;
         if self.crossed(u, t)? && let Some(x) = self.turned_to((x, u), t, d)? { return Ok(x) }
