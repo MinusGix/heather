@@ -14,7 +14,7 @@ struct Buffer<A>(n: Nat) {
 }
 
 namespace Buffer<A>({ n: Nat }) {
-    fn len(self: Buffer<A>(n)) → Nat { len(self.items) }
+    fn len(self: Buffer<A>(n)) → Nat { std::data::store::support::len(self.items) }
 
     fn get(self: Buffer<A>(n), i: Nat) → Option<A> { nth(self.items, i) }
 

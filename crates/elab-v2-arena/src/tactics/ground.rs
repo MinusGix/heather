@@ -191,6 +191,7 @@ impl Elab<'_, '_> {
     pub(super) fn ground(&mut self, args: &[Node<Arg>], goal: Local, d: usize) -> Result<Local> {
         // The call gets another try once its goal is known.
         if self.a.unsolved(goal)? != 0 { self.resolve_known()?; }
+        let outer = self.waiting_instances();
         let given = self.ground_arguments(args, d)?;
         if given.at.is_some() {
             let (proof, ty) = self.rewritten(given, d)?;
@@ -210,7 +211,7 @@ impl Elab<'_, '_> {
             }
             return Err(self.report_goal("ground: the goal isn't known in full", goal))
         }
-        self.resolve()?;
+        self.resolve_rules(&outer)?;
         // The branch of a `match` comes as a motive applied to a constructor,
         // whose type can mention what the facts replace.
         let goal = self.a.beta(goal)?;
@@ -322,6 +323,7 @@ impl Elab<'_, '_> {
     fn function_named(&self, i: Index) -> Option<u32> {
         let X::Path(p) = &self.ast[i].kind else { return None };
         if self.local(p[0].kind).is_some() || self.lets.iter().any(|l| l.0 == Some(p[0].kind)) { return None }
+        if self.is_own(p) { return None }
         let id = self.module.lookup(&p.iter().map(|n| self.ast[n.kind]).collect::<Vec<_>>().join("::"))?;
         matches!(self.module.definitions.get(id as usize), Some(Some(_))).then_some(id)
     }

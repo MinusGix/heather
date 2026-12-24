@@ -89,7 +89,7 @@ namespace Nat {
     // The quotient and the remainder are the only two numbers with this.
     theorem div_mod_unique({ n, d, q, r: ℕ }, parts: n = d * q + r, small: r < d): n / d = q ∧ n % d = r {
         have swap: d * q = q * d := by ring;
-        div_mod_unique(n, d, q, r, by omega, small)
+        std::num::nat::div_mod_unique(n, d, q, r, by omega, small)
     }
 
     theorem mul_pos({ a, b: ℕ }, h: 0 < a, g: 0 < b): 0 < a * b {
