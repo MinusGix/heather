@@ -426,9 +426,27 @@ impl Elab<'_, '_> {
         // Finding the value can change what is around it.
         let now = self.infer(xs, d)?;
         if now.0 != old.0 { (found, _) = self.access("Store", names, now, xs, i, d)?; }
-        let proof = self.in_range(found.bound, i, d)?;
+        let proof = self.may_store(found.bound, i, d)?;
         let x = self.a.apply(found.run, &[v, proof])?;
         self.a.beta(x)
+    }
+
+    /// A proof that this place can be written. It becomes a part of the new
+    /// value, and goals show it, so a hypothesis that says this comes before
+    /// `omega`. The oldest one is taken, so that one that is added later
+    /// changes nothing.
+    fn may_store(&mut self, bound: E, i: Index, d: usize) -> Result<E> {
+        let bound = self.a.zonk(bound)?;
+        if self.a.unsolved(bound)? == 0 {
+            for k in (0..self.ctx.len() as u32).rev() {
+                let ty = self.ctx[self.ctx.len() - 1 - k as usize].1;
+                if !self.same_relation(ty, bound) || self.a.unsolved(ty)? != 0 { continue }
+                let ty = self.a.shift(ty, k + 1)?;
+                let ty = self.a.zonk(ty)?;
+                if ty == bound || self.peeked(|el| Ok(el.equate(ty, bound).is_ok()))? { return self.a.put(Var(k)) }
+            }
+        }
+        self.in_range(bound, i, d)
     }
 
     fn in_range(&mut self, bound: E, i: Index, d: usize) -> Result<E> {

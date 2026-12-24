@@ -490,7 +490,7 @@ fn state(ast: &mut s::Ast<'_>, id: s::DeclId, known: Option<(u16, &Expr)>) {
     if let Some((univ_params, mut ty)) = known && let Item::Theorem(h, ..) | Item::Fn(h, ..) = &ast[id].kind.item {
         let mut arity = h.universes.len();
         let mut small = Vec::new();
-        for p in &h.params {
+        for (i, p) in h.params.iter().enumerate() {
             let Node::Pi(domain, rest) = &**ty else { return };
             ty = rest;
             // `M` in `<M: Monoid>` is a type too, and its universe can't be
@@ -498,14 +498,22 @@ fn state(ast: &mut s::Ast<'_>, id: s::DeclId, known: Option<(u16, &Expr)>) {
             if p.kind.generic && p.kind.mode == s::Mode::Annotated && matches!(&**domain, Node::Sort(_)) { return }
             if matches!(ast[p.kind.ty].kind, s::Expr::InferredSort) {
                 if matches!(&**domain, Node::Sort(l) if *l == k::LevelExpr::zero()) {
-                    small.push(p.kind.ty);
+                    small.push(i);
                 } else {
                     arity += 1;
                 }
             }
         }
         if usize::from(univ_params) != arity { return }
-        for i in small { ast.exprs[i.0 as usize].kind = s::Expr::Sort(None) }
+        // Declarations of one `namespace` or `section` share the syntax of its
+        // parameters, so this one gets a type of its own.
+        for i in small {
+            let own = s::ExprId(ast.exprs.len() as u32);
+            let (Item::Theorem(h, ..) | Item::Fn(h, ..)) = &mut ast.decls[id.0 as usize].kind.item else { unreachable!() };
+            let span = h.params[i].span;
+            h.params[i].kind.ty = own;
+            ast.exprs.push(s::Node { span, kind: s::Expr::Sort(None) });
+        }
     }
     let item = &mut ast.decls[id.0 as usize].kind.item;
     if let Item::Theorem(h, t, _) | Item::Fn(h, t, _) = item {
@@ -905,7 +913,7 @@ fn canonical_hash(slots: &[Symbol],
 
 /// Part of every key in the cache. It changes when the elaborator may
 /// produce something else for the same text.
-const KEY: &[u8] = b"K1DB/modules16/notation-objects-generate-1";
+const KEY: &[u8] = b"K1DB/modules18/stored-and-instances-1";
 
 /// The folders of a cache.
 const SEGMENTS: &str = "segments";

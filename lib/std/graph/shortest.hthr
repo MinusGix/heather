@@ -1,0 +1,114 @@
+// What Dijkstra's algorithm computes: distances, and nothing exactly where there is no path.
+//
+// The algorithm in `std::data::graph::dijkstra` has a graph of its own, made for running: for each
+// node a list of edges. Here it is read as a `Weighted` graph, and what is known about the
+// algorithm becomes a claim about that.
+export import self::weighted;
+export import std::data::graph::dijkstra;
+import std::tactic::ground;
+
+// In a `WGraph`, several edges can lead from one node to another. Only the
+// lightest one matters for distances.
+fn WEdge::lightest(es: List<WEdge>, b: ℕ) → Option<ℕ> {
+    match es {
+        Nil => None,
+        Cons(e, _) with (rest) => if e.to = b { Some(min(e.weight, rest.unwrap_or(e.weight))) } else { rest }
+    }
+}
+
+namespace WEdge {
+    theorem lightest_in(es: List<WEdge>, b, w: ℕ): lightest(es, b) = Some(w) → Mem(WEdge::mk(b, w), es) {
+        match es {
+            Nil => λ none => by ground(),
+            Cons(e, t) with (ih) => λ h => {
+                have cases: (e.to = b ∧ e.weight = w) ∨ lightest(t, b) = Some(w) := by ground(lightest, min, h, Compare::eq_bit(e.to, b));
+                match cases {
+                    Inl(here) => Inl(by rw(-here.left, -here.right)),
+                    Inr(there) => Inr(ih(there)),
+                }
+            }
+        }
+    }
+
+    theorem lightest_le(es: List<WEdge>, e: WEdge): Mem(e, es) → (lightest(es, e.to)).is_some() = true ∧ (lightest(es, e.to)).unwrap_or(0) <= e.weight {
+        match es {
+            Nil => λ none => match none {},
+            Cons(x, _) with (ih) => λ m => by ground(lightest, min, Mem, m, ih, Compare::eq_bit(x.to, e.to))
+        }
+    }
+}
+
+fn WGraph::weighted(g: WGraph) → Weighted<ℕ> {
+    Weighted {
+        graph: Graph::of(FinSet::below(g.n), λ a b => (WEdge::lightest(g.adj(a), b)).is_some()),
+        weight: λ a b => (WEdge::lightest(g.adj(a), b)).unwrap_or(0),
+    }
+}
+
+namespace WGraph {
+    theorem edge_weighted(g: WGraph, a, b: ℕ): (g.weighted()).graph.edge(a, b) = true ↔ a < g.n ∧ b < g.n ∧ (WEdge::lightest(g.adj(a), b)).is_some() = true {
+        rw(Graph::edge_of(FinSet::below(g.n), λ a b => (WEdge::lightest(g.adj(a), b)).is_some(), a, b));
+        by ground(FinSet::has_below(g.n, a), FinSet::has_below(g.n, b))
+    }
+
+    // A path in `g.weighted()` is one in `g`.
+    theorem path({ g: WGraph }, { a, b, c: ℕ }, inside: a < g.n, h: Costs(g.weighted(), a, b, c)): WPath(g, a, b, c) {
+        have walk: (∀ via: List<ℕ>, ∀ a: ℕ, a < g.n → Path((g.weighted()).graph, a, via, b) → WPath(g, a, b, (g.weighted()).cost(a, via))) := λ via => match via {
+            Nil => λ a inside p => {
+                have same: a = b := p;
+                rw(-same);
+                WPathNil(g, a, inside)
+            },
+            Cons(x, _) with (ih) => λ a inside p => {
+                let ⟨_, next, some⟩ := (g.edge_weighted(a, x)).mp(p.left);
+                have edge: Mem(WEdge::mk(x, (g.weighted()).weight(a, x)), g.adj(a)) := WEdge::lightest_in(g.adj(a), x, _, by ground(some));
+                wpath_append(g, a, x, b, _, _, wpath_single(g, a, x, _, inside, edge), ih(x, next, p.right))
+            }
+        };
+        let ⟨via, p, cost⟩ := h;
+        rw(-cost);
+        walk(via, a, inside, p)
+    }
+
+    // A path in `g` is one in `g.weighted()`, where it can cost less.
+    theorem costs(g: WGraph, a, k: ℕ): ∀ b, c: ℕ, WPathN(g, a, k, b, c) → (∃ d: ℕ, Costs(g.weighted(), a, b, d) ∧ d <= c) {
+        match k {
+            0 => λ b c p => {
+                let ⟨_, end, free⟩ := p;
+                rw(end);
+                ⟨0, Costs::refl(g.weighted(), a), by omega⟩
+            },
+            m + 1 with (ih) => λ b c p => {
+                let ⟨last, before, edge, end, sum⟩ := p;
+                let ⟨d, first, le⟩ := ih(last.vertex, last.cost, before);
+                let ⟨_, inside⟩ := wpath_endpoints_n(g, a, m, last.vertex, last.cost, before);
+                let ⟨some, lighter⟩ := WEdge::lightest_le(g.adj(last.vertex), last.edge, edge);
+                have step: (g.weighted()).graph.edge(last.vertex, last.edge.to) = true := (g.edge_weighted(_, _)).mpr(⟨inside, g.valid(last.vertex, inside, last.edge, edge), some⟩);
+                rw(end);
+                ⟨d + (g.weighted()).weight(last.vertex, last.edge.to), Costs::trans(first, Costs::edge(g.weighted(), step)), by omega⟩
+            }
+        }
+    }
+
+    theorem distance({ g: WGraph }, { s, v, d: ℕ }, h: nat_map_get(dijkstra(g, s), v) = Some(d)): Distance(g.weighted(), s, v, d) {
+        have p: WPath(g, s, v, d) := dijkstra_sound(g, s, v, d, h);
+        have inside: s < g.n := (wpath_endpoints(g, s, v, d, p)).fst;
+        have least: (∀ c: ℕ, Costs(g.weighted(), s, v, c) → d <= c) := λ c k => dijkstra_optimal(g, s, v, d, c, h, path(inside, k));
+        let ⟨e, costs, le⟩ := g.costs(s, p.witness, v, d, p.proof);
+        have same: e = d := by ground(le, least(e, costs));
+        rw(same) in costs;
+        ⟨costs, least⟩
+    }
+
+    // A number that isn't a node still has the empty path to itself, and the algorithm finds nothing.
+    // So `s` has to be a node.
+    theorem unreachable({ g: WGraph }, { s, v: ℕ }, inside: s < g.n, h: nat_map_get(dijkstra(g, s), v) = None): ¬Reaches((g.weighted()).graph, s, v) {
+        λ way => {
+            let ⟨via, p⟩ := way;
+            dijkstra_unreachable(g, s, v, _, inside, h, path(inside, ⟨via, p, Refl()⟩))
+        }
+    }
+}
+
+// From 0 to 2, the way through 1 costs 1 + 2, and the direct edge 5.
+theorem small_distance: Distance((dijk_demo()).weighted(), 0, 2, 3) { WGraph::distance(Refl()) }
