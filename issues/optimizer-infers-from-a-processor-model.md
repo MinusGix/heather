@@ -26,6 +26,23 @@ These are measured, and a model that is worth having gets them right:
 - **A search in 4 million words** takes 1007 cycles with a jump and 953 without. A jump that is guessed right has already asked for the next word, and that is worth nearly as much as the wrong guesses cost.
 - **`a || b` with a random `a`**, where `b` is true whenever `a` isn't: a jump for each part takes 8.3 cycles, and one for both 3.6.
 
+## What a very small model says
+
+A trial on 24 December 2026, not kept as a program. It has three numbers: 6 operations at once, 5 cycles for a load, 14 to 17 for a wrong guess. It follows only which instruction waits for which, with a window of 512, and lets the test and its jump count as one. On loops without wrong guesses it was within 10% for `sum`, `dot`, `prefix_sums`, `find_byte`, `count_bits`,
+`fnv1a`, `crc32` and `add_big`. It said 9.8 for the 13.6 cycles of SHA-256, and 1.5 for the 4.8 of `bubble_pass`, since it knew nothing of a stored word that is loaded again.
+
+| Cycles | a choice | a jump, guessed right to half wrong | measured: choice, jump |
+| --- | --: | --: | --: |
+| a round of `merge` | 9.0 | 1.5 to 13 | 10.4 and 2.7 learned, 11.0 and 11.2 not learned |
+| a search in 4,096 words | 25 | 18 to 186 | 50, 193 |
+| a search in 4 million words | 500 | 106 to 960 | 953, 1007 |
+
+- **Both are decided rightly without knowing the data,** by taking the smaller risk. In the merge a choice can lose 7.5 cycles for a round and a jump 4. In the search a choice can lose 7 for the whole search and a jump 160.
+- **Why they differ:** in both, each round waits for the one before. But a search is over after 12 rounds, and what comes after it doesn't wait, so the processor does two searches at once. The merge goes on, so nothing is left to do beside it. So a model has to know whether a loop is short, and loops that halve something are.
+- **Where it is too good:** in tables larger than the first cache its times for a choice are half of the measured ones.
+
+[What each rule promises and brings](../bench/results/gains.md) is a second test: the column "the round" is one number for a round, by the prices of today.
+
 ## What the compiler can know without being told
 
 - **From the shape of the loop.** A loop that halves `hi - lo` in each round gets one bit of information from each test. If all answers are equally likely, no test in it can be guessed.

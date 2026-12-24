@@ -1,14 +1,5 @@
 // What a routine can reach, as the tree of the rules: at each place the same cell. A write in one is a
 // write in the other.
-import std::core;
-import std::core::bool::{ impossible_ft, impossible_tf };
-import std::num::nat;
-import std::num::nat::{ same };
-import std::data::bitvec::core;
-import std::data::list::list;
-import native::owning::rules;
-import native::owning::things;
-import self::rules_right;
 import self::things_right;
 
 namespace Native {

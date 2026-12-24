@@ -120,18 +120,18 @@ theorem lower_bound_finds<N: Natural, A: Compare>(xs: List<A>, key: A, sorted: S
     };
     rw(lower_bound);
     // while lo < hi && hi <= n
-    apply Loop::keeps(lower_bound::loop(xs, key), λ now => Found(xs, key, now.fst.toNat(), now.snd.toNat()), _, Q = λ end => Found(xs, key, end.fst.toNat(), end.fst.toNat()), start = start);
+    apply Loop::keeps(lower_bound::loop(xs, key), λ now => Found(xs, key, now.lo.toNat(), now.hi.toNat()), _, Q = λ end => Found(xs, key, end.lo.toNat(), end.lo.toNat()), start = start);
     ?round := λ now more known => {
         let (lo, hi) := now;
         let mid := middle(lo, hi, more.left);
         // if xs[m] < key
-        apply either_branch(_, λ(then: Sigma(λ(_: N) => N)) => Found(xs, key, then.fst.toNat(), then.snd.toNat()));
+        apply either_branch(_, λ(then: (lo: N, hi: N)) => Found(xs, key, then.lo.toNat(), then.hi.toNat()));
         ?yes := λ yes => Found::above(sorted, known, mid, _, (A.lt_test()).reflects.left(yes));
         ?no := λ no => Found::below(sorted, known, mid, _, (A.lt_test()).reflects.right(no));
     };
     ?end := λ now over known => {
         rw(N.whole(fits)) in over;
-        have met: now.snd.toNat() = now.fst.toNat() := if more: now.fst < now.snd { false_elim(over(⟨more, known.inside⟩)) } else { le_antisym(_, _, by omega, known.order) };
+        have met: now.hi.toNat() = now.lo.toNat() := if more: now.lo < now.hi { false_elim(over(⟨more, known.inside⟩)) } else { le_antisym(_, _, by omega, known.order) };
         rw(met) in known;
         known
     };
@@ -140,7 +140,7 @@ theorem lower_bound_finds<N: Natural, A: Compare>(xs: List<A>, key: A, sorted: S
 // ## How many rounds it makes
 // What is left has a binary digit less after each round, and the width of `n` is `log₂ n + 1`. A round compares once.
 theorem lower_bound_rounds<N: Natural, A: Compare>(xs: List<A>, key: A): Loop::round_count(lower_bound::loop<N, A>(xs, key), (0, N.of(len(xs)))) <= width(len(xs)) {
-    let left := λ(now: Sigma(λ(_: N) => N)) => width(now.snd.toNat() - now.fst.toNat());
+    let left := λ(now: (lo: N, hi: N)) => width(now.hi.toNat() - now.lo.toNat());
     have rounds: Loop::round_count(lower_bound::loop<N, A>(xs, key), (0, N.of(len(xs)))) <= left((0, N.of(len(xs)))) := {
         apply Loop::round_count_le(lower_bound::loop(xs, key), Refl(), left, λ _ => 0 = 0, start = Refl());
         ?round := λ now more _ => {

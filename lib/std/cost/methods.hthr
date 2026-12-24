@@ -214,20 +214,20 @@ theorem lower_bound_is_halves<N: Natural, A: Compare>(xs: List<A>, key: A, fits:
             ⟨le_refl(_), Refl()⟩
         };
         rw(lower_bound);
-        apply Loop::keeps(lower_bound::loop<N, A>(xs, key), λ now => now.snd.toNat() <= len(xs) ∧ (halves(now.fst.toNat(), now.snd.toNat())).result(says) = place, _, Q = λ end => end.fst.toNat() = place, start = start);
+        apply Loop::keeps(lower_bound::loop<N, A>(xs, key), λ now => now.hi.toNat() <= len(xs) ∧ (halves(now.lo.toNat(), now.hi.toNat())).result(says) = place, _, Q = λ end => end.lo.toNat() = place, start = start);
         ?round := λ now more so_far => {
             let (lo, hi) := now;
             let ⟨is, next⟩ := middle_is(lo, hi, more.left);
             let mid := middle(lo, hi, more.left);
             have low: (lo + (hi - lo) / 2).toNat() <= len(xs) := le_trans(_, _, _, le_of_lt(_, _, mid.high), so_far.left);
-            apply either_branch(_, λ(then: Sigma(λ(_: N) => N)) => then.snd.toNat() <= len(xs) ∧ (halves(then.fst.toNat(), then.snd.toNat())).result(says) = place);
+            apply either_branch(_, λ(then: (lo: N, hi: N)) => then.hi.toNat() <= len(xs) ∧ (halves(then.lo.toNat(), then.hi.toNat())).result(says) = place);
             ?yes := λ yes => ⟨so_far.left, chain(flip(((halves_next(xs, key, more.left, is, next, _)).left((A.lt_test()).reflects.left(yes))).left), so_far.right)⟩;
             ?no := λ no => ⟨low, chain(flip(((halves_next(xs, key, more.left, is, next, _)).right((A.lt_test()).reflects.right(no))).left), so_far.right)⟩;
         };
         ?end := λ now stop so_far => {
             have same := so_far.right;
             rw(whole) in stop;
-            rw(halves_over(over(now.fst.toNat(), now.snd.toNat(), stop, so_far.left))) in same;
+            rw(halves_over(over(now.lo.toNat(), now.hi.toNat(), stop, so_far.left))) in same;
             same
         };
     }, {
@@ -237,19 +237,19 @@ theorem lower_bound_is_halves<N: Natural, A: Compare>(xs: List<A>, key: A, fits:
         };
         have inside_all: (N.of(len(xs))).toNat() <= len(xs) := by omega;
         have rounds: Loop::round_count(lower_bound::loop<N, A>(xs, key), (0, N.of(len(xs)))) = (halves((N.of(0)).toNat(), (N.of(len(xs))).toNat())).questions(says) := {
-            apply Loop::round_count_is(lower_bound::loop<N, A>(xs, key), Refl(), λ now => (halves(now.fst.toNat(), now.snd.toNat())).questions(says), λ now => now.snd.toNat() <= len(xs), start = inside_all);
+            apply Loop::round_count_is(lower_bound::loop<N, A>(xs, key), Refl(), λ now => (halves(now.lo.toNat(), now.hi.toNat())).questions(says), λ now => now.hi.toNat() <= len(xs), start = inside_all);
             ?round := λ now more inside => {
                 let (lo, hi) := now;
                 let ⟨is, next⟩ := middle_is(lo, hi, more.left);
                 let mid := middle(lo, hi, more.left);
                 have low: (lo + (hi - lo) / 2).toNat() <= len(xs) := le_trans(_, _, _, le_of_lt(_, _, mid.high), inside);
-                apply either_branch(_, λ(then: Sigma(λ(_: N) => N)) => then.snd.toNat() <= len(xs) ∧ (halves(then.fst.toNat(), then.snd.toNat())).questions(says) + 1 = (halves(lo.toNat(), hi.toNat())).questions(says));
+                apply either_branch(_, λ(then: (lo: N, hi: N)) => then.hi.toNat() <= len(xs) ∧ (halves(then.lo.toNat(), then.hi.toNat())).questions(says) + 1 = (halves(lo.toNat(), hi.toNat())).questions(says));
                 ?yes := λ yes => ⟨inside, flip(((halves_next(xs, key, more.left, is, next, _)).left((A.lt_test()).reflects.left(yes))).right)⟩;
                 ?no := λ no => ⟨low, flip(((halves_next(xs, key, more.left, is, next, _)).right((A.lt_test()).reflects.right(no))).right)⟩;
             };
             ?done := λ now stop inside => {
                 rw(whole) in stop;
-                rw(halves_over(over(now.fst.toNat(), now.snd.toNat(), stop, inside)));
+                rw(halves_over(over(now.lo.toNat(), now.hi.toNat(), stop, inside)));
                 Refl()
             };
         };

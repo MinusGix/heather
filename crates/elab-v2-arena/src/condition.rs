@@ -48,10 +48,10 @@ impl Module {
                 "Nat::le_decide", "Nat::eq_decide"][..]),
             (&["&&"], &["Condition::also", "Condition::also_left", "Condition::also_right", "Condition::is_false"]),
             (&["||"], &["Condition::unless", "Condition::unless_left", "Condition::unless_right", "Condition::is_false"]),
-            (&["while", "for"], &["Loop::run", "Pair::mk"]),
+            (&["while", "for"], &["Loop::run", "Pair::mk", "Pair::Named"]),
             (&["while"], &["sub"]),
             (&["while"], &["Loop::repeat", "Loop::repeat_unfold", "Loop::repeat_next", "Condition::positive_if", "Condition::positive_unless"]),
-            (&["mut"], &["Pair", "Pair::mk"]),
+            (&["mut"], &["Pair", "Pair::mk", "Pair::Named"]),
             (&["?", "return", "break", "continue"], &["Leaving", "Leaving::then", "Lower", "Lower::mk", "Loop::repeat_until", "Loop::repeat_until_unfold", "Loop::repeat_until_next",
                 "Loop::count_until", "Loop::count_until_unfold", "Loop::count_until_next", "Loop::count_by_until", "Loop::count_by_until_unfold", "Loop::count_by_until_next", "Loop::each_until", "Loop::each_until_unfold"]),
             (&["for"], &["Loop::count", "Loop::count_unfold", "Loop::count_next", "Loop::count_by", "Loop::count_by_unfold", "Loop::count_by_next", "Operator::Count", "Nat::le_decide", "Loop::each", "Loop::each_unfold", "List", "Operator::Source", "coming", "ended"]),
@@ -816,7 +816,12 @@ impl Elab<'_, '_> {
         Ok(match node {
             Fst(p) if let Pair(_, a, _) = self.a.get(p) => a,
             Snd(p) if let Pair(_, _, b) = self.a.get(p) => b,
-            node => self.a.put(node)?,
+            node => {
+                let y = self.a.put(node)?;
+                if y == x { return Ok(x) }
+                let part = matches!(node, App(..)) && matches!(self.a.head_of(y), Global(id, _) if self.module.observations.contains_key(&id));
+                if part { self.a.plain_step(self.module, y, d)?.unwrap_or(y) } else { y }
+            }
         })
     }
 

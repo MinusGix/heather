@@ -25,14 +25,15 @@ Every function that `by read` accepts compiles to x86-64 bytes, with a theorem t
 - A short test of a loop stands at the end of each arm that goes on with it, a stored word that the next round reads has its address first, and a constant is stored without a register. `bubble_pass` went from 4.9 cycles for each item to 1.7 (gcc 1.3), and `utf8_valid` from 3.8 to 1.7. None of these can make code wrong: they are guesses before the proof.
 - If the direction flag was clear at the call, it's clear at the return, and nothing is assumed about the caller (`Still_up` in `frame`).
 - Values of 128 bits go to the vector registers (from the x86 session).
-- The last full `scripts/test` that finished was on ae6094bb3: 1239 passed, 1 failed, 17 ignored. The failure was this branch's (`near_sub` read back as another type), and f2aab9393 repairs it.
+- The last full `scripts/test` was on ff3414b0a: 1272 passed, 0 failed, 12 ignored.
+- The proof about a whole program is put together from one for each routine (`pieces_compile`), so only a single routine can be too long. The program with a growing list, 13 routines, was built that way in a trial.
 - `program_good`: every line of a program below 2 GiB has bytes. `compile` tests only the length.
 - `always_fits`: the look ahead at buffers and the translation never disagree, for programs with any loops and calls. `has_code` lists what can keep a routine from having code.
 
 ## Remaining
 - Refused: changing a table of constants.
 - No test that can refuse a program is only the compiler's any more. Section 10 of the design lists those that are left, which are up to the author.
-- The operations for owned data (`Owning::Op`) have no machine code yet. A program with one is refused.
+- Blocks of the heap become a buffer and words before machine code is made, so they need no new instructions. [What they need for good code](../docs/native/compiler-design.md#what-blocks-will-need) is written down. An address that is a [number of the program](../issues/native-heap-at-a-known-place.md) would free three registers. Until that step exists, a program with an `Owning::Op` is refused.
 - Outside loops, words that live across a call go to the stack. A last call isn't a jump. A word is moved more often than needed [around a call to the outside](../issues/native-moves-around-given-calls.md).
 - Nothing follows the processor model yet, and nobody chooses where a loop starts ([[native-loop-placement]]).
 - Object files are in a [note of their own](native-object-files.md).
@@ -41,7 +42,7 @@ Every function that `by read` accepts compiles to x86-64 bytes, with a theorem t
 None is open. Questions 8 to 13 at the end of the [design](../docs/native/compiler-design.md) have their answers there.
 
 ## Resume
-In this order: code for owned data (`Owning::Op`), once its operations stand still; last calls as jumps; the moves around a call. [Short jumps](../issues/native-short-jumps.md) make the code 12% smaller and no faster, so they can wait. Before you believe a time of `scripts/race`, look at the number of instructions, and at [where the loop starts](../issues/native-loop-placement.md).
+In this order: [where a loop starts](../issues/native-loop-placement.md); the heap at a [known place](../issues/native-heap-at-a-known-place.md), once the step from blocks to a heap exists; last calls as jumps; the moves around a call. [Short jumps](../issues/native-short-jumps.md) make the code 12% smaller and no faster, so they can wait. Before you believe a time of `scripts/race`, look at the number of instructions, and at [where the loop starts](../issues/native-loop-placement.md).
 
 The other threads are in [parallel work](../docs/infrastructure/parallel-work.md).
 

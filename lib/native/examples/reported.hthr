@@ -12,7 +12,8 @@ import self::guessing;
 import self::loops;
 
 // What the compiler says that it did. `heather build --report=NAME` prints these lines, with the place
-// in the source and the names of its variables. Here `v4` is the value at place 4.
+// in the source and the names of its variables. Here `v4_3` is the value at place 4
+// that part 3 of the code brings.
 
 namespace Native {
     namespace Examples {
@@ -25,17 +26,17 @@ namespace Native {
 
         // `hi <= n` is a part of the loop's test. It holds in each round, so it isn't tested.
         theorem search_plain_did: Optimize::Report::did(usual_rules, [b"xs", b"n", b"c"], part(search_plain::native)) = [
-            b"`v5 <= n` holds at the start of each round",
-            b"`v5 <= n` always holds",
-            b"`(v5 - v4) / 2` is `(v5 - v4) >> 1` by the rule `Native::Optimize::Standard::div_power`"
+            b"`v5_2 <= n` holds at the start of each round",
+            b"`v5_2 <= n` always holds",
+            b"`(v5_2 - v4_2) / 2` is `(v5_2 - v4_2) >> 1` by the rule `Native::Optimize::Standard::div_power`"
         ]
         { Refl() }
 
         // With a choice, the optimizer doesn't see that any more.
         theorem search_did: Optimize::Report::did(usual_rules, [b"xs", b"n", b"c"], part(search::native)) = [
-            b"`(v4 < v5) && (v5 <= n)` has a jump for each part",
-            b"`xs[(v4 + ((_ - _) / 2))] < c` chooses between two words, and there is no jump",
-            b"`(v5 - v4) / 2` is `(v5 - v4) >> 1` by the rule `Native::Optimize::Standard::div_power`"
+            b"`(v4_2 < v5_2) && (v5_2 <= n)` has a jump for each part",
+            b"`xs[(v4_2 + ((_ - _) / 2))] < c` chooses between two words, and there is no jump",
+            b"`(v5_2 - v4_2) / 2` is `(v5_2 - v4_2) >> 1` by the rule `Native::Optimize::Standard::div_power`"
         ]
         { Refl() }
 
@@ -48,7 +49,7 @@ namespace Native {
 
         // The product `k * 32` isn't mentioned, since nothing needs it any more.
         theorem column_sum_did: Optimize::Report::did(usual_rules, [b"xs", b"j"], part(column_sum::native)) = [
-            b"`(v5 * 32) + j` goes from one round to the next, with a sum in each"
+            b"`(v5_2 * 32) + j` goes from one round to the next, with a sum in each"
         ]
         { Refl() }
 

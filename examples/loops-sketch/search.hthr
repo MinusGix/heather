@@ -74,7 +74,7 @@ theorem lower_bound_is(xs: List<u32>, c: u32, n: u64, fits: n.toNat() <= len(xs)
     have all: Between(xs, c, n, 0, n) := Between { order: by omega, fits: le_refl(_), smaller: λ i less => match (by omega: Empty) {}, others: λ i above less => match (by omega: Empty) {} };
 
     // while lo < hi && hi <= n
-    apply Loop::keeps(lower_bound::loop(xs, c, n, fits), λ now => Between(xs, c, n, now.fst, now.snd), _, Q = λ end => Found(xs, c, n.toNat(), end.fst.toNat()));
+    apply Loop::keeps(lower_bound::loop(xs, c, n, fits), λ now => Between(xs, c, n, now.lo, now.hi), _, Q = λ end => Found(xs, c, n.toNat(), end.lo.toNat()));
     ?round := λ now more so_far => {
         let (lo, hi) := now;
         let m := lo + (hi - lo) / 2;
@@ -82,7 +82,7 @@ theorem lower_bound_is(xs: List<u32>, c: u32, n: u64, fits: n.toNat() <= len(xs)
         have low: lo.toNat() <= m.toNat() := by omega;
         have high: m.toNat() < hi.toNat() := by omega;
         // if xs[m] < c
-        apply Bool::either(_, Refl(), λ(then: Sigma(λ(_: u64) => u64)) => Between(xs, c, n, then.fst, then.snd));
+        apply Bool::either(_, Refl(), λ(then: (lo: u64, hi: u64)) => Between(xs, c, n, then.lo, then.hi));
         ?taken := λ e => so_far.after(sorted, fits, m, high, found_less(e));
         ?skipped := λ e => so_far.before(sorted, fits, m, low, high, found_more(e));
     };

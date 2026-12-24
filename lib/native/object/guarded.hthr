@@ -182,7 +182,7 @@ namespace Native {
     }
 
     struct FileMade(all: Contents, es: List<Export>, file: List<u8>) {
-        fits: FileFits(all),
+        fits: FileFits(false, all),
         encoded: stubs_encoded(file_layout(all), es)(len(code_of(all))) = true,
         written: Elf::object(file_code(all, es), names_inside(all, es), functions(all, es)) = Some(file)
     }
@@ -201,7 +201,7 @@ namespace Native {
     }
 
     // ## In memory
-    theorem plain_there(own: Rights, base: Linear, all: Contents, ok: FileFits(all), there: Elf::Loaded(own, base, code_of(all))): FileThere(own, base, all) {
+    theorem plain_there(own: Rights, base: Linear, all: Contents, ok: FileFits(false, all), there: Elf::Loaded(own, base, code_of(all))): FileThere(own, base, all) {
         FileThere::mk(file_answers(own, base, all, ok, there), λ f c found => {
             let x := found_is(all, f, c, found);
             let at_ := placed_at(own, base, all, ok, there, _, x.x, x.is_);

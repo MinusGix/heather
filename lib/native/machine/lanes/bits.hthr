@@ -213,7 +213,7 @@ namespace Native {
             }
         }
 
-        theorem join_code_shows(w: Width, F: Nat → Nat → Bool, a: Registers, p, m: Nat, room: p <= 128 / bits(w), count: Nat): (q: Nat) → q + count <= m → (acc, d: Nat) → Succ(acc) < d → Low(a, m, d) → (g: Nat → Bool) → (s: Mach) → Flags(w, g, p, both_at(s.at, acc)) → (∀ i: Nat, i < m → Flags(w, F(i), p, both_at(s.at, register(a, i)))) → Flags(w, on_top(F, count)(q)(g), p, both_at((run_all(join_code(a, count)(q)(acc)(d))(s)).at, join_place(count)(acc)(d))) {
+        theorem join_code_shows(w: Width, F: Nat → Nat → Bool, a: Registers, p, m: Nat, room: p <= 128 / bits(w), count: Nat): (q: Nat) → q + count <= m → (acc, d: Nat) → Succ(acc) < d → Low(a, m, d) → (g: Nat → Bool) → (s: Mach) → Flags(w, g, p, both_at(s.at, acc)) → (∀ i: Nat, i < m → Flags(w, F(i), p, both_at(s.at, register(a, i)))) → Flags(w, on_top(F, count)(q)(g), p, both_at((run_all(join_code(joined_to(), a, count)(q)(acc)(d))(s)).at, join_place(count)(acc)(d))) {
             match count {
                 Zero => λ _ _ _ _ _ _ _ _ h _ => h,
                 Succ(count) with (ih) => λ q inside acc d free low g s h all => {
@@ -326,7 +326,7 @@ namespace Native {
             }
         }
 
-        fn joined(a: Registers, more, d: Nat, s: Mach) → Bits(128) { both_at((run_all(join_code(a, more)(1)(register(a, 0))(d))(s)).at, join_place(more)(register(a, 0))(d)) }
+        fn joined(a: Registers, more, d: Nat, s: Mach) → Bits(128) { both_at((run_all(join_code(joined_to(), a, more)(1)(register(a, 0))(d))(s)).at, join_place(more)(register(a, 0))(d)) }
 
         // **`none` for a value of several registers,** `more` instructions besides PMOVMSKB and the test.
         theorem none_code_shows(w: Width, { n: Nat }, { x: Lanes<Bool, n> }, a: Registers, more, p, d: Nat, s: Mach, h: ShowsMasks(n, bits(w), p, Succ(more), x, a, s), whole: mul(Succ(more), p) = n, full: mul(bytes_of(w), p) = 16, room: p <= 128 / bits(w), low: Low(a, Succ(more), d)): BitVec::eq_bit(byte_signs(joined(a, more, d, s)), bv(0, 64)) = Bool::not(Lanes::any(x)) {

@@ -302,7 +302,7 @@ impl Elab<'_, '_> {
     /// A block that starts with `have h: T := v;`, as `(λ h: T. …)(v)`.
     fn after_fact(&mut self, ss: &[s::StmtId], tail: Option<Index>, goal: Option<E>, d: usize) -> Result<(E, E)> {
         let Stmt::Bind { name, ty, value, .. } = self.ast[ss[0]].kind else { unreachable!() };
-        let ty = ty.map(|ty| self.ty(ty, d)).transpose()?.map(|ty| ty.0);
+        let ty = ty.map(|ty| self.ty(ty, d).map_err(|e| self.one_part(e, (name, value), ty))).transpose()?.map(|ty| ty.0);
         let (v, ty) = self.right_side(value, ty, &mut [], d)?;
         let (v, ty) = (self.a.zonk(v)?, self.a.zonk(ty)?);
         let goal = goal.map(|t| self.a.shift(t, 1)).transpose()?;
@@ -357,7 +357,10 @@ impl Elab<'_, '_> {
         let (mut x, mut ty) = (x, ty);
         let ordered;
         let mut left = &pats[..];
-        if self.by_name(pats) {
+        if let Some(parts) = self.order_parts(pat, ty)? {
+            ordered = parts.to_vec();
+            left = &ordered;
+        } else if self.by_name(pats) {
             ty = self.a.whnf(self.module, ty, d)?;
             let Global(id, _) = self.a.head_of(ty) else { return Ok(false) };
             let Some(family) = self.module.families.get(&id).filter(|f| f.eta) else { return Ok(false) };
@@ -411,7 +414,7 @@ impl Elab<'_, '_> {
             match stmt.kind {
                 Stmt::Bind { name, ty, value, .. } => {
                     let guessed = if ty.is_none() { self.guessed_type(id, d)? } else { None };
-                    let expected = if let Some(i) = ty { Some(self.ty(i, d)?.0) }
+                    let expected = if let Some(i) = ty { Some(self.ty(i, d).map_err(|e| self.one_part(e, (name, value), i))?.0) }
                         else if guessed.is_some() { guessed }
                         else { tail.filter(|&(i, _)| j + 1 == ss.len()
                             && self.name(i) == Some(self.ast[name.kind])).map(|t| t.1) };
@@ -521,11 +524,11 @@ impl Elab<'_, '_> {
     {
         let mut inner = self.assigned(inside, slots)?;
         inner.retain(|&id| self.shown(id) && self.lets[id].0 != hidden);
-        let ty = self.pack(&inner)?.1;
+        let ty = self.pack_named(&inner)?.1;
         let state = state(self, &inner, ty)?;
         // Even an empty state must check both branches.
         if inner.is_empty() { self.lets.push((None, self.ctx.len(), state, ty)); }
-        self.unpack(state, &inner, slots)
+        self.unpack((state, ty), &inner, slots)
     }
 
     pub(super) fn pack(&mut self, slots: &[usize]) -> Result<(E, E)> {
@@ -542,19 +545,48 @@ impl Elab<'_, '_> {
         Ok((value, ty))
     }
 
-    pub(super) fn unpack(&mut self, mut state: E, visible: &[usize], slots: &mut [usize]) -> Result<()> {
+    /// The same for a state that people see, after a loop, an `if` or a `match`: a pair of the
+    /// library, with a type that says what the variables are called.
+    pub(super) fn pack_named(&mut self, slots: &[usize]) -> Result<(E, E)> {
+        let Some((&last, rest)) = slots.split_last().filter(|x| !x.1.is_empty()) else { return self.pack(slots) };
+        let mut whole = self.read_slot(last)?;
+        for &slot in rest.iter().rev() {
+            let part = self.read_slot(slot)?;
+            let both = self.paired(part, whole)?;
+            whole = (self.halves(part.0, whole.0)?.unwrap_or(both.0), both.1);
+        }
+        let (value, ty) = whole;
+        let names: Vec<_> = slots.iter().map(|&i| self.lets[i].0.map_or("_", |n| self.ast[n])).collect();
+        Ok((value, self.with_names(&names, ty)?))
+    }
+
+    /// The values of the variables as a `ty`, which is one of these two.
+    pub(super) fn pack_as(&mut self, slots: &[usize], ty: E) -> Result<E> {
+        Ok(if matches!(self.a.get(ty), Sigma(..)) { self.pack(slots)? } else { self.pack_named(slots)? }.0)
+    }
+
+    /// `first` and `rest` of what `pack` or `pack_named` made.
+    pub(super) fn first_and_rest(&mut self, state: E, ty: E) -> Result<[(E, E); 2]> {
+        let ty = self.a.part_names(self.module, ty)?.map_or(ty, |t| t.1);
+        Ok([self.part((state, ty), "fst", 0)?, self.part((state, ty), "snd", 0)?])
+    }
+
+    pub(super) fn unpack(&mut self, (mut state, mut whole): (E, E), visible: &[usize], slots: &mut [usize]) -> Result<()> {
         let mut remaining = visible.iter().peekable();
         for slot in slots {
             if remaining.peek().copied() != Some(&*slot) { continue }
             remaining.next();
             let last = remaining.peek().is_none();
             let ty = self.read_slot(*slot)?.1;
-            let value = if last { state } else { self.a.put(Fst(state))? };
+            let (value, more) = if last { (state, None) } else {
+                let [first, rest] = self.first_and_rest(state, whole)?;
+                (first.0, Some(rest))
+            };
             let new = self.define(self.lets[*slot].0.unwrap(), value, ty);
             self.now(*slot, new);
             *slot = new;
-            if last { break }
-            state = self.a.put(Snd(state))?;
+            let Some(more) = more else { break };
+            (state, whole) = more;
         }
         Ok(())
     }

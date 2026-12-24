@@ -419,10 +419,12 @@ over numbers is fine! [...] Though not everything needs to be generic over the n
 | `n` beside `xs`, with a proof that it is right | gone. `N.of(len(xs))` is never more than `len(xs)`, whatever the limit, and `omega` knows it |
 | `nth(xs, i) = Some(x)` in place of `xs[i]` | gone. A theorem about `xs[m]` takes the proof that `m` is inside as an argument, so it is about any such proof |
 | `hi <= n` in the test | still there, until a loop can say what it keeps ([issue](../../issues/loop-invariant-in-source-k1.md)) |
-| `now.fst`, and a type for the state | still there, until the state of a loop has names ([issue](../../issues/tuples-with-names.md)) |
+| `now.snd.fst` | gone. The state of a loop has the names of its variables, `now.lo` and `now.hi` |
 | `either_branch`, and `A.lt_test().reflects` | still there. The step that a proof takes with `if on: xs[m] < key` doesn't find the program's `if`, since that has another proof inside of `xs[m]`. `if on: _`, "the next test in the goal", is agreed ([issue](../../issues/rules-for-an-if-that-uses-its-test.md)) and would do it. `ground` is no way around: it takes `xs` apart to look for `xs[m]`, and doesn't know that `is_le(key, x) = false` is `x < key` |
 
-**203. Which programs are written like this?** Answered: where it helps, and not everywhere. An algorithm that is used on words and whose growth matters gets `N`.
+**203. Which programs are written like this?** Answered: where it helps, and not everywhere. An algorithm that is used on words and whose growth matters gets `N`. Others say ℕ or `u64`.
+
+**The other way,** ℕ in the source that the compiler keeps in a word, "is also troublesome" (Minus, the same day). The trouble is in the numbers in between: `lo` and `hi` are at most `len(xs)`, but `lo + hi` need not fit. [Which numbers of this search can be too large](../native/representations-design.md#ℕ-in-the-source-a-word-in-the-machine-what-binary-search-shows), and what proves that they aren't, stands there.
 
 ## 1. The problem
 
