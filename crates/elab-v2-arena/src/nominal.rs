@@ -43,6 +43,8 @@ impl Family {
 
     pub(super) fn first_constructor(&self) -> u32 { self.first_ctor }
     pub(super) fn constructor_count(&self) -> usize { self.ctors.len() }
+    /// All types that are defined together with this one, itself included.
+    pub(super) fn block(&self) -> std::ops::Range<u32> { self.first..self.first + self.members }
     /// Whether no other type is defined together with this one.
     pub(super) fn alone(&self) -> bool { !self.co && self.members == 1 }
 
@@ -930,12 +932,22 @@ impl Arena {
         let (head, mut args) = self.head_args(fold);
         let Rec(rec, _) = head else { return Err(captured.into()) };
         let family = module.recursors.get(&rec).and_then(|id| module.families.get(id)).ok_or(captured)?;
-        ensure(family.members == 1 && family.indices == 0 && !family.co, captured)?;
-        let count = args.len().checked_sub(family.ctors.len() + 1).ok_or(captured)?;
-        let Lam(ty, _) = self.get(args[count]) else { return Err(captured.into()) };
+        ensure(family.indices == 0 && !family.co, captured)?;
+        // After the parameters come the motives and the arms of all types that
+        // are defined together.
+        let (mut before, mut all) = (0, 0);
+        for id in family.block() {
+            let other = &module.families[&id];
+            if other.first_ctor < family.first_ctor { before += other.ctors.len(); }
+            all += other.ctors.len();
+        }
+        let members = family.members as usize;
+        let count = args.len().checked_sub(all + members).ok_or(captured)?;
+        let own = count + module.recursors[&rec].checked_sub(family.first).ok_or(captured)? as usize;
+        let Lam(ty, _) = self.get(args[own]) else { return Err(captured.into()) };
         let (Global(_, ls), params) = self.head_args(ty) else { return Err(captured.into()) };
         for (k, shape) in family.ctors.iter().enumerate() {
-            let slot = count + 1 + k;
+            let slot = count + members + before + k;
             if !self.depends_on(args[slot], parent, 0)? { continue }
             let width = shape.fields + shape.children.len();
             let (mut body, mut domains) = (args[slot], vec![]);
@@ -2252,6 +2264,7 @@ impl Elab<'_, '_> {
             }
             impossible.contains(&true).then_some(case)
         } else { None };
+        let alone = family.members > 1 && annotation.is_none() && !self.folds_all(&rows, matrix.arms, id, ty)?;
         let mut motives = vec![];
         for (j, member) in members.clone().enumerate() {
             let count = self.module.families[&member].indices;
@@ -2275,6 +2288,8 @@ impl Elab<'_, '_> {
                     self.index_goal(case, goal, level)?
                 } else if member == id && matrix.inferred != Some(goal) {
                     self.a.abstract_vars(goal, &targets)?
+                } else if alone && member != id {
+                    self.a.put(Unit(level))?
                 } else {
                     self.a.shift(goal, count as u32 + 1)?
                 };
@@ -2300,11 +2315,11 @@ impl Elab<'_, '_> {
                 // direct recursive field available via its checked IH.
                 let saved = self.children.len();
                 if matrix.recursive && self.function.is_some_and(|(h, _)| h.params.len() == start)
-                    && let Var(index) = self.a.get(x) && family.members == 1
+                    && let Var(index) = self.a.get(x) && (family.members == 1 || alone && member == id)
                     && annotation.is_none() && family.indices == 0 && !family.co
                 {
                     let parameter = start - 1 - index as usize;
-                    for (index, &(pos, _, arity)) in shape.children.iter().enumerate() {
+                    for (index, &(pos, _, arity)) in shape.children.iter().enumerate().filter(|(_, c)| family.first + c.1 as u32 == id) {
                         self.children.push(Child {
                             parameter, varied: matrix.varied, field: start + pos, ih: start + n + index, arity,
                             below: self.deep.then(Vec::new),
@@ -2322,7 +2337,7 @@ impl Elab<'_, '_> {
                 }
                 let result = self.a.shift(t, ih as u32)?;
                 let refined = (member == id && follows).then(|| self.refined(x, start, value, (family.indices != 0).then_some(result))).flatten();
-                let minor = if split.is_some() && impossible[k] {
+                let minor = if split.is_some() && impossible[k] || alone && member != id {
                     self.a.put(Triv(level))?
                 } else if let Some(case) = split
                     && let App(_, index) = self.a.get(t)
@@ -2359,6 +2374,28 @@ impl Elab<'_, '_> {
         }
         let r = self.a.apply(r.ok_or("missing constructor")?, indices)?;
         self.a.put(App(r, x))
+    }
+
+    /// Whether these arms are one recursion over all types that are defined
+    /// together with this one. Then an arm uses a hypothesis, and the others
+    /// need arms too. Any other `match` has the arms of its own type alone.
+    fn folds_all(&mut self, rows: &Rows<'_>, arms: &[s::Node<s::Arm>], id: u32, ty: E) -> Result<bool> {
+        let own = &self.module.families[&id];
+        let mut other = None;
+        for row in &rows.rows {
+            if arms[row.arm].kind.ih.is_some() { return Ok(true) }
+            let Some(Test::Path(pat)) = row.test else { continue };
+            let Pattern::Path(path, ps) = &self.ast[pat].kind else { continue };
+            let name = self.ast[path.last().unwrap().kind];
+            let shape = own.block().find_map(|id| self.module.families[&id].ctors.iter().find(|c| c.name == name));
+            if let (Some(shape), Some(ps)) = (shape, ps) && ps.len() > shape.fields { return Ok(true) }
+            if own.named_constructor(name).is_none() { other = Some((pat, name)); }
+        }
+        let Some((pat, name)) = other else { return Ok(false) };
+        let own: Vec<_> = own.ctors.iter().map(|c| format!("`{}`", c.name)).collect();
+        let ty = self.format_local(ty, self.ctx.len());
+        Err(tactics::err(format!("`{name}` isn't a constructor of `{ty}`. It has {}. The types that are defined together with it need arms only if one uses a hypothesis (`with`)",
+            own.join(", "))).at(self.ast[pat].span))
     }
 
     pub(super) fn push_fields(&mut self, mut t: E, count: usize) -> Result<E> {
