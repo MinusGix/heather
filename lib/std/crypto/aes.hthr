@@ -70,6 +70,13 @@ namespace Aes {
 
     fn State::byte(s: State, i: Nat) → u8 { State::at(s, i % 4, i / 4) }
 
+    fn State::bytes(s: State) → List<u8> {
+        [
+            s.v0.a0, s.v0.a1, s.v0.a2, s.v0.a3, s.v1.a0, s.v1.a1, s.v1.a2, s.v1.a3,
+            s.v2.a0, s.v2.a1, s.v2.a2, s.v2.a3, s.v3.a0, s.v3.a1, s.v3.a2, s.v3.a3
+        ]
+    }
+
     // # 4. A byte is a polynomial, modulo x^8 + x^4 + x^3 + x + 1
     // 4.2
     fn times(a, b: u8) → u8 { Poly2::mul(0x1b, a, b) }
@@ -545,4 +552,105 @@ namespace Aes {
             Loop::count_rule(eq_inv_cipher::loop(dw), Refl(), λ k s => s == state(k), λ k s h so_far => flip(chain(step(k, h, by omega), cong_fn(λ s => eq_inv_round(s, round_key(dw, nr - 1 - k, by omega)), flip(so_far)))), _, flip(start(by omega)));
         chain(last(by omega), cong_fn(λ s => eq_inv_last_round(s, round_key(dw, 0, by omega)), flip(rounds)))
     }
+
+    // ## With the table
+    // The same cipher with `sbox_table` in the place of `sbox`, and `xtimes` in the place of `times`. It's for
+    // examples: the checker computes it in a small part of the steps. It isn't for secrets either, as the top of
+    // this file says.
+    fn table_word(w: Word) → Word { Word::map(w, lookup(sbox_table)) }
+
+    theorem table_word_is(w: Word): table_word(w) == sub_word(w) { Word::ext(sbox_is_table(w.a0), sbox_is_table(w.a1), sbox_is_table(w.a2), sbox_is_table(w.a3)) }
+
+    fn table_key_expansion(nk: Nat, key: Buffer(u8, mul(4, nk))) → Buffer(Word, mul(4, rounds(nk) + 1)) {
+        let mut w := Buffer::filled(mul(4, rounds(nk) + 1), Word::mk(0, 0, 0, 0));
+        for i in nk {
+            w[i] := Word::mk(key[mul(4, i)], key[mul(4, i) + 1], key[mul(4, i) + 2], key[mul(4, i) + 3]);
+        }
+        for j in mul(4, rounds(nk) + 1) - nk {
+            let i := j + nk;
+            let mut temp := w[i - 1];
+            if i % nk == 0 {
+                temp := Word::add(table_word(rot_word(temp)), rcon(i / nk));
+            } else if nk > 6 && i % nk == 4 {
+                temp := table_word(temp);
+            }
+            w[i] := Word::add(w[i - nk], temp);
+        }
+        w
+    }
+
+    theorem table_key_expansion_is(nk: Nat, key: Buffer(u8, mul(4, nk))): table_key_expansion(nk, key) == key_expansion(nk, key) {
+        Loop::count_same(table_key_expansion::loop2(nk), key_expansion::loop2(nk), Refl(), Refl(), λ j w h => {
+            let i := j + nk;
+            let before := w[i - 1];
+            // A round, given the two words that come from the S-box.
+            let next := λ(turned, plain: Word) => {
+                let mut w := w;
+                let mut temp := before;
+                if i % nk == 0 {
+                    temp := Word::add(turned, rcon(i / nk));
+                } else if nk > 6 && i % nk == 4 {
+                    temp := plain;
+                }
+                w[i] := Word::add(w[i - nk], temp);
+                w
+            };
+            eq_congr(cong_fn(next, table_word_is(rot_word(before))), table_word_is(before))
+        }, _)
+    }
+
+    theorem table_bytes_is(s: State): State::map(s, table_word) == sub_bytes(s) { State::ext(table_word_is(s.v0), table_word_is(s.v1), table_word_is(s.v2), table_word_is(s.v3)) }
+
+    fn table_column(w: Word) → Word {
+        let d := Word::map(w, xtimes);
+        Word {
+            a0: d.a0 ⊕ (d.a1 ⊕ w.a1) ⊕ w.a2 ⊕ w.a3,
+            a1: w.a0 ⊕ d.a1 ⊕ (d.a2 ⊕ w.a2) ⊕ w.a3,
+            a2: w.a0 ⊕ w.a1 ⊕ d.a2 ⊕ (d.a3 ⊕ w.a3),
+            a3: (d.a0 ⊕ w.a0) ⊕ w.a1 ⊕ w.a2 ⊕ d.a3,
+        }
+    }
+
+    theorem times_one: ∀ b: u8, b == times(1, b) { each_byte(Refl()) }
+
+    theorem times_two: ∀ b: u8, xtimes(b) == times(2, b) { each_byte(Refl()) }
+
+    theorem times_three: ∀ b: u8, xtimes(b) ⊕ b == times(3, b) { each_byte(Refl()) }
+
+    theorem table_column_is(w: Word): table_column(w) == matrix(Word::mk(0x02, 0x01, 0x01, 0x03), w) {
+        have four: ∀ a, b, c, d, a', b', c', d': u8, a == a' → b == b' → c == c' → d == d' → a ⊕ b ⊕ c ⊕ d == a' ⊕ b' ⊕ c' ⊕ d' := λ a b c d a' b' c' d' h g e f => eq_congr(cong_fn(BitVec::bxor, eq_congr(cong_fn(BitVec::bxor, eq_congr(cong_fn(BitVec::bxor, h), g)), e)), f);
+        Word::ext(
+            four(_, _, _, _, _, _, _, _, times_two(w.a0), times_three(w.a1), times_one(w.a2), times_one(w.a3)),
+            four(_, _, _, _, _, _, _, _, times_one(w.a0), times_two(w.a1), times_three(w.a2), times_one(w.a3)),
+            four(_, _, _, _, _, _, _, _, times_one(w.a0), times_one(w.a1), times_two(w.a2), times_three(w.a3)),
+            four(_, _, _, _, _, _, _, _, times_three(w.a0), times_one(w.a1), times_one(w.a2), times_two(w.a3))
+        )
+    }
+
+    fn table_round(s, key: State) → State { add_round_key(State::map(shift_rows(State::map(s, table_word)), table_column), key) }
+
+    theorem table_round_is(s, key: State): table_round(s, key) == round(s, key) {
+        have columns: ∀ s: State, State::map(s, table_column) == mix_columns(s) := λ s => State::ext(table_column_is(s.v0), table_column_is(s.v1), table_column_is(s.v2), table_column_is(s.v3));
+        cong_fn(λ s => add_round_key(s, key), chain(columns(_), cong_fn(λ s => mix_columns(shift_rows(s)), table_bytes_is(s))))
+    }
+
+    fn table_cipher({ nr: Nat }, input: State, w: Buffer(Word, mul(4, nr + 1))) → State {
+        let mut state := add_round_key(input, round_key(w, 0, by omega));
+        for i in nr - 1 {
+            state := table_round(state, round_key(w, i + 1, by omega));
+        }
+        add_round_key(shift_rows(State::map(state, table_word)), round_key(w, nr, by omega))
+    }
+
+    theorem table_cipher_is({ nr: Nat }, input: State, w: Buffer(Word, mul(4, nr + 1))): table_cipher(input, w) == cipher(input, w) {
+        let start := add_round_key(input, round_key(w, 0, by omega));
+        have rounds: Loop::run(table_cipher::loop(w), (0, start)) == Loop::run(cipher::loop(w), (0, start)) :=
+            Loop::count_same(table_cipher::loop(w), cipher::loop(w), Refl(), Refl(), λ i s h => table_round_is(s, _), start);
+        let last := λ(s: State) => add_round_key(shift_rows(s), round_key(w, nr, by omega));
+        chain(cong_fn(λ s => last(State::map(s, table_word)), rounds), cong_fn(last, table_bytes_is(_)))
+    }
+
+    fn table_encrypt(nk: Nat, key: Buffer(u8, mul(4, nk)), block: State) → State { table_cipher(block, table_key_expansion(nk, key)) }
+
+    theorem table_encrypt_is(nk: Nat, key: Buffer(u8, mul(4, nk)), block: State): table_encrypt(nk, key, block) == encrypt(nk, key, block) { chain(table_cipher_is(block, _), cong_fn(cipher(block), table_key_expansion_is(nk, key))) }
 }
