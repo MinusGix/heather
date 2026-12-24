@@ -3,7 +3,7 @@ title: A type that a statement leaves out is still open when its proof is checke
 status: open
 labels: [diagnostics,classes]
 area: language
-milestone: [lang-type-classes]
+milestone: [lang-proof-modularity]
 created: 2026-12-24
 updated: 2026-12-24
 ---
