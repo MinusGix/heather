@@ -1,10 +1,10 @@
 ---
 title: Give an if-let failure branch evidence that the pattern did not match
-status: open
+status: closed
 labels: [frontend,elaboration,patterns,proofs,design]
 area: language
 created: 2026-08-19
-updated: 2026-08-19
+updated: 2026-12-24
 ---
 
 After [[let-else-sugar]] lands its V1 one-pattern match, allow the `else`
@@ -63,4 +63,4 @@ name in a way that gives it unrelated types without clear branch scopes.
   content without a `Matches` proposition. This issue's general form (several
   remaining constructors, the equation to the scrutinee, a nameable binder)
   stays open.
-
+- 2026-12-24: Closed: merged into [[match-arm-equation-k1]]. Evidence in the `else` of an `if let` belongs to the same work

@@ -1,10 +1,10 @@
 ---
 title: Refinement between open components: CompCertO-style language interfaces
-status: open
+status: closed
 labels: [compiler,abi,semantics,design,research]
 area: heather-in-heather
 created: 2026-09-24
-updated: 2026-09-24
+updated: 2026-12-24
 ---
 
 Investigate **refinement between open components** in the style of
@@ -37,3 +37,7 @@ suggests yes).
 - **[[named-abi-contracts]]** owns what a convention says. Assumed here:
   only that it is a relation between caller and callee states, which is
   what a simulation convention is.
+
+## Log
+
+- 2026-12-24: Closed: merged into [[named-abi-contracts]]. A question about the same thing: what a calling convention is

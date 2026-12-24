@@ -4,11 +4,11 @@ status: open
 labels: [stdlib,mathematics,locale-theory,codata,research]
 area: mathematics
 created: 2026-11-10
-updated: 2026-11-10
+updated: 2026-12-24
 ---
 
 The tool that presents the real line (`Cover`, `Cover::hom`, `FormalPoint`,
-lib/std/locale/presentation.hthr) presents other spaces with one axiom each.
+lib/std/topology/locale/presentation.hthr) presents other spaces with one axiom each.
 Cantor space: basis finite lists of bits ordered by extension, axiom "a
 prefix is covered by its two one-bit extensions". Baire space: the same over
 `Nat`, an infinitary axiom, which `Cover`'s function-valued premise already
@@ -31,3 +31,5 @@ allows.
 - The two presentations, compactness of Cantor space, points from
   `Nat → Bool`, and one uniform-continuity statement with its modulus
   computed in a probe.
+
+The text before the move to K1: `git show legacy-final-2026-12:issues/presented-spaces-cantor-baire.md`.

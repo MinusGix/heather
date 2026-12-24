@@ -1,10 +1,10 @@
 ---
 title: "A declaration replayed after an edit keeps the section header it was elaborated under"
-status: open
+status: closed
 labels: [cache,soundness,sections]
 area: infrastructure
 created: 2026-11-11
-updated: 2026-11-11
+updated: 2026-12-24
 ---
 
 Found 2026-11-11 while building `lib/std/algebra/fixpoint.hthr`
@@ -59,3 +59,7 @@ and `--pr` lanes replay.
 ## What it assumes from elsewhere
 
 - **[[declaration-slice-replay]]** owns slice replay and its keys.
+
+## Log
+
+- 2026-12-24: Closed: merged into [[declaration-slice-replay]]. Today a changed file is checked whole, so it can't happen; the lesson is in the target

@@ -1,49 +1,41 @@
 ---
-title: IEEE interchange encodings for binary16, binary32 and binary64
+title: Read and write the bits of binary16, binary32 and binary64
 status: open
 labels: [floating-point,mathematics]
 area: mathematics
 milestone: [math-float]
 created: 2026-12-11
-updated: 2026-12-11
+updated: 2026-12-23
 ---
 
-`lib/std/num/float` has no reading of an IEEE 754 interchange bit pattern.
-`Float(F)` is a sign, a significand and an exponent with a canonicity proof,
-or an infinity, or the one NaN. What turns `0x3F800000` into the binary32
-value 1 today is Python in
-`scripts/float-conformance/gen_probes.py`, which is the one thing every
-hardware probe trusts beyond the processor. (P3109 codes have an encoding,
-[[float-p3109-encoding]]; binary16, binary32 and binary64 do not.)
+The float library can't read or write the bits of a binary32 or binary64 number.
+`Float(F)` is a sign, a magnitude and an exponent, or an infinity, or the one NaN. So a
+program that loads four bytes and adds them as a float can't be specified, and the check
+against a processor decodes patterns in Python (`scripts/float-conformance/gen_probes.py`).
+P3109 formats do have codes, with proved round trips (`p3109_encode_decode` and
+`p3109_decode_encode` in `lib/std/float/p3109/codes.hthr`). The x86 model has its own
+decoder, `Ieee::unpack` (`lib/x86/Arith/Ieee.hthr`), with no link to the library.
 
 ## Scope
 
-- `Float::of_bits(F, w)` and `Float::to_bits`, generic in the format's
-  fraction and exponent widths, for the three IEEE formats: sign bit, biased
-  exponent, fraction; exponent zero is zero or a subnormal, all ones is an
-  infinity or a NaN.
-- The round trip: `of_bits(to_bits(x)) = x`, and `to_bits(of_bits(w)) = w`
-  for every `w` that is not a NaN.
-- Order: on nonnegative finite patterns, `of_bits` is strictly increasing in
-  the pattern read as a number, and consecutive patterns are consecutive
-  floats. This is the fact that makes rounding "by encoding" (find the
-  largest pattern not above the value, look at the next) the same as
-  rounding on the value grid, and it is what
-  [[float-model-rounding-rounds-to]] needs first.
-- The significand's parity is the pattern's low bit, across a binade
-  boundary too.
+- `of_bits(F, w)` and `to_bits`, generic in the widths of the fraction and the exponent, for
+  binary16, bfloat16, binary32 and binary64: exponent zero is zero or a subnormal, all ones
+  is an infinity or a NaN.
+- The round trips: `of_bits(to_bits(x)) = x`, and `to_bits(of_bits(w)) = w` for every `w`
+  that is not a NaN.
+- Order: on patterns that aren't negative or NaN, `of_bits` is strictly increasing in the
+  pattern read as a number, and consecutive patterns are consecutive floats. The low bit of
+  the pattern says whether the magnitude is even, also where the exponent changes.
+- That `Ieee::unpack` with DAZ clear gives the same value. This is the first step of
+  [[float-ops-agree-with-sse-model]].
 
-## NaNs
+## NaN
 
-`to_bits` of the library's NaN has to choose bits, and `of_bits` forgets
-which NaN it read. Until [[float-nan-payloads]] decides otherwise: `to_bits`
-gives the default quiet NaN of the target as a parameter (x86's has the sign
-bit set, A64's does not), and theorems about bits say "is a NaN pattern"
-for NaN results.
+`to_bits` of the one NaN has to choose bits, and `of_bits` forgets which NaN it read. Until
+[[float-nan-payloads]] says otherwise, the default NaN of the target is a parameter (x86's
+has the sign bit set, A64's doesn't), and theorems about bits say "is a NaN pattern".
 
-## Done when
+Done when the round trips and the order are proved for all four formats, and
+[[float-conformance-vectors]] states its operands and results as the processor printed them.
 
-- The probe generator emits `Float::of_bits(binary32(), 0x…)` and no longer
-  decodes in Python; `hardware_tests.hthr` shrinks to operands and results
-  as the processor printed them.
-- The order and parity lemmas are in the library.
+The text before the move to K1: `git show legacy-final-2026-12:issues/float-ieee-interchange-encoding.md`.

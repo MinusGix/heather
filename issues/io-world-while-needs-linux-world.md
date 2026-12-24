@@ -1,11 +1,11 @@
 ---
 title: A while over io::World needs import linux_world to recover the world's type
-status: open
+status: closed
 labels: [ownership,io,elaboration]
 area: heather-in-heather
 milestone: [nh-ownership]
 created: 2026-12-03
-updated: 2026-12-03
+updated: 2026-12-24
 ---
 
 `io::World` is `def World: Type = Io` (lib/lang/ownership/io.hthr). A
@@ -23,3 +23,7 @@ lib/_tests/lang/ownership/io_tests.hthr).
 
 Wanted: the recovered type keeps the parameter's spelling, or is named
 through the module that defines it whether or not it is imported.
+
+## Log
+
+- 2026-12-24: Closed: done. A while over a lent writer of any type checks; there is no world type to import. examples/compiler-sketch/world.hthr; tried `while i < n { w.write([1]); … }` with `W: Write`

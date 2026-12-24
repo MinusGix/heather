@@ -1,10 +1,10 @@
 ---
 title: Develop a bounded list, trapping stack API, and representation interface
-status: open
+status: closed
 labels: [stdlib,semantics,design]
 area: heather-in-heather
 created: 2026-08-25
-updated: 2026-08-25
+updated: 2026-12-23
 ---
 
 A bounded list is the common logical core: a capacity, `List` contents, and
@@ -103,3 +103,4 @@ machine-specific `PUSH` theorem can reuse generic LIFO and capacity results.
   canonical public spelling is therefore receiver-only; `list_len` and
   `bounded_len` remain plainly named traversal/delegation helpers, and the
   library plus open-receiver probes migrated to the public spelling.
+- 2026-12-23: Closed: merged into [[state-location-and-frame-kit]]. BoundedList is built; the stack held in memory is an item of the target

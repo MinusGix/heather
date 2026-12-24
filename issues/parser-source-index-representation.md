@@ -1,10 +1,10 @@
 ---
 title: Make parser source identity explicit in the cursor representation
-status: open
+status: closed
 labels: [stdlib,parsing,proofs]
 area: heather-in-heather
 created: 2026-09-15
-updated: 2026-09-15
+updated: 2026-12-24
 ---
 
 ## Problem
@@ -20,3 +20,7 @@ Acceptance: documented representation decision, checked source preservation, and
 ## What it assumes from elsewhere
 
 [[parser-cached-cursor-cost]] owns caching and its performance comparison; this issue owns source-index semantics.
+
+## Log
+
+- 2026-12-24: Closed: merged into [[parser-cached-cursor-cost]]. What ties a position to its input is a point of the target

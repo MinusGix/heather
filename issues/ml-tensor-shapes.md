@@ -5,7 +5,7 @@ labels: [design,machine-learning]
 area: machine-learning
 milestone: [ml-layers]
 created: 2026-10-21
-updated: 2026-10-22
+updated: 2026-12-24
 ---
 
 Design Heather's tensor representation for the ML area
@@ -30,7 +30,8 @@ than lists), and what that needs from the heap.
 
 - **[[big-operator-semantics]]** owns the sum notation. Assumed here: only
   that finite sums over a computed finite index type exist.
-- **[[byte-memory-access-model]]** owns heap memory. Assumed here: only that
-  a native array of scalars can eventually be allocated.
+- **`docs/language/ownership-k1-design.md`** owns buffers in compiled code.
+  Assumed here: only that a native array of scalars can eventually be
+  allocated.
 
-## Log
+The text before the move to K1: `git show legacy-final-2026-12:issues/ml-tensor-shapes.md`.

@@ -1,5 +1,5 @@
 ---
-title: Patterns in `λ`, in a statement's `let`, and `have` without a type
+title: "Patterns in `λ`, in a statement's `let`, and in a `have` with a type"
 status: open
 labels: [language,syntax]
 area: language
@@ -13,14 +13,12 @@ Found while writing [lib/std/number](../lib/std/number.hthr).
 ```heather
 have f: (∃ j: ℕ, j = 1) → 0 = 0 := λ ⟨j, hj⟩ => Refl();      // expected ;, found `⟨`
 theorem t(p: Pair<ℕ, ℕ>): let ⟨a, b⟩ := p; a = a { Refl() }   // expected identifier
-have x := h;                                                  // typed `have` requires `: T`
 have ⟨c, hc⟩: ∃ c: ℕ, n = d * c := …;                         // the type isn't allowed here
 ```
 
-Each has a longer form that works. The last two are the opposite ends of one thing: `have` with a name needs a type, and `have` with a pattern can't have one.
-
-[[have-destructuring]] added the pattern to `have`.
+Today one takes `λ h =>` and a `have ⟨j, hj⟩ := h;` in the body, `p.fst` and `p.snd` in the statement, and a second name for the third.
+[[have-destructuring]] has the forms of `have` without a type.
 
 ## Done when
 
-All four are accepted.
+All three are accepted.

@@ -1,11 +1,11 @@
 ---
 title: Grow a native arena with mmap as a Linux call
-status: open
+status: closed
 labels: [native,memory,linux]
 area: heather-in-heather
 milestone: [nh-heap]
 created: 2026-11-02
-updated: 2026-11-02
+updated: 2026-12-24
 ---
 
 A native arena today is a `Source` buffer in the data segment, sized when the
@@ -31,3 +31,7 @@ nothing there changes.
 
 `sort` runs on an input larger than its data-segment arena by mapping more,
 and still exits with its message when `mmap` fails.
+
+## Log
+
+- 2026-12-24: Closed: merged into [[arena-handles-push-and-new-vec]]. Asking Linux for memory is a line of the target

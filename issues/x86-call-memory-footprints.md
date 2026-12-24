@@ -1,11 +1,11 @@
 ---
 title: Specify caller and callee memory footprints across calls
-status: open
+status: closed
 labels: [compiler,x86,memory,proofs]
 area: heather-in-heather
 milestone: [hih-memory, nh-library]
 created: 2026-09-07
-updated: 2026-11-11
+updated: 2026-12-24
 ---
 
 ## Scope
@@ -56,3 +56,4 @@ separation logic or an allocator.
 - 2026-11-09: 2026-11-09: footprints as interval sets are filed as [[address-interval-sets]].
 - 2026-11-11: The call contract of the proved function compiler now states its stores: `Stack::Wrote(i, before, after)`, stores of words below the return address at offset `i` (docs/native/native-one-compiler-design.md §2.1, round U1). Callee-local bytes may stay changed; the caller's words and the return address follow (`wrote_unchanged`), nested calls compose by `wrote_deeper` and `wrote_trans`. Still here: authorized writes to shared memory (U4's lent spans written) and the controls for them.
 - 2026-11-11: Authorized writes to shared memory are stated (U4 step 4a-1 of [[native-one-compiler]], `lib/std/arch/x86_64/x86_64_lending.hthr`): `Stack::WroteIn(i, spans, before, after)` is stores of the callee's own words below `i` or of one byte of a span it was lent to write, and `Loan` is what the caller owes for the spans (the aliasing, disjointness, canonical-address and writability premises, as laws at every memory). What a caller keeps follows: its words up to `top`, the code, a span nobody writes. The controls so far are abstract (`x86_64_lending_tests.hthr`: a store into a span lent to read is not such a store; no lending has a written span that starts where another does). The function compiler's contract uses them from step 4a-3; this issue closes when a compiled function that writes a span is held to them.
+- 2026-12-24: Closed: done. Theorems say which memory code may read and write, and that the rest stays. lib/x86/Thread/Ranges.hthr (Range::Apart), lib/x86/Thread/Inside.hthr, lib/x86/Thread/Programs/Call.hthr; for compiled code the Home and Came structures in lib/native/machine/called.hthr and lib/native/machine/finished.hthr

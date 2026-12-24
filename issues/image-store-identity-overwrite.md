@@ -1,10 +1,10 @@
 ---
 title: Let two compiler builds share an image store without overwriting each other
-status: open
+status: closed
 labels: [tooling, infrastructure, cache]
 area: infrastructure
 created: 2026-11-04
-updated: 2026-11-04
+updated: 2026-12-24
 ---
 
 A module image's key (`ModuleCacheKey`, `crates/cache/src/module_image.rs`)
@@ -31,3 +31,4 @@ and eviction treats each identity's images like any other. The `.latest` and
 ## Log
 
 - 2026-11-05: gardener: cites a file it shares with [[testing-architecture]] (`crates/cache/src/module_image.rs`).
+- 2026-12-24: Closed: merged into [[module-interface-schema-hardening]]. Two builds overwriting each other's entries is the same question of the key

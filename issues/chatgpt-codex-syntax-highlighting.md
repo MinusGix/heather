@@ -4,7 +4,8 @@ status: open
 labels: [tooling,editor,syntax,research]
 area: language
 created: 2026-08-20
-updated: 2026-08-20
+updated: 2026-12-24
+milestone: [none]
 ---
 
 Heather code shown in ChatGPT or Codex conversations is usually an unrecognized
@@ -35,12 +36,10 @@ presentation, with clear limits).
 
 ## What it assumes from elsewhere
 
-- **[[tree-sitter-zed-language-support]]** and
-  **[[textmate-vscode-syntax-highlighting]]** own reusable grammar artifacts.
-  This issue only asks whether an OpenAI product can consume one of them.
-- **[[machine-readable-syntax-manifest]]** owns a smaller portable lexical
-  artifact if a supported preview hook accepts token metadata rather than a
-  full editor grammar.
+- **[[tree-sitter-grammar-drift]]** owns the grammars for editors. This issue
+  only asks whether an OpenAI product can use one of them.
+
+The text before the move to K1: `git show legacy-final-2026-12:issues/chatgpt-codex-syntax-highlighting.md`.
 
 ## Log
 

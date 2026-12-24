@@ -1,10 +1,10 @@
 ---
 title: "Investigate first-class function composition notation"
-status: open
+status: closed
 labels: [frontend,syntax,operators,functions,programming,ergonomics]
 area: language
 created: 2026-08-22
-updated: 2026-08-22
+updated: 2026-12-24
 ---
 
 Investigate first-class function composition, provisionally `f ∘ g`, whose
@@ -38,3 +38,4 @@ inferable function value.
 
 - 2026-08-22: Filed as an independent function-producing construct rather
   than a compact spelling of an `apply` chain.
+- 2026-12-24: Closed: merged into [[functions-written-pointwise]]. `g ∘ f` is decided there.

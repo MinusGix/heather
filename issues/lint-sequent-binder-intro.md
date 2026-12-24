@@ -1,10 +1,10 @@
 ---
 title: "Lint proof lambdas that read better as sequent binders"
-status: open
+status: closed
 labels: [tooling,lint,syntax,proofs,stdlib,ergonomics]
 area: language
 created: 2026-08-22
-updated: 2026-08-22
+updated: 2026-12-24
 ---
 
 The checking-position sequent binder is Heather's proof-introduction spelling,
@@ -55,3 +55,4 @@ as first-class values remain ordinary lambdas.
 - 2026-08-22: Filed from the std warning cleanup, where checking-position
   rewrites left several proof branches expressed with function-construction
   punctuation instead of Heather's introduction form.
+- 2026-12-24: Closed: this can't come up any more. There is one lambda now, `λ x => e`, so there is nothing to choose between. docs/style-guide.md, "A lambda is `λ x => e`"; the formatter does the rest ([[one-spelling-pass]])

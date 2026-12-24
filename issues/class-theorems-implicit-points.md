@@ -1,11 +1,11 @@
 ---
 title: Move the ordered-algebra class theorems to implicit points
-status: open
+status: closed
 labels: [stdlib,ergonomics,traits,tactics]
 area: language
 milestone: [math-classes]
 created: 2026-11-08
-updated: 2026-11-08
+updated: 2026-12-24
 ---
 
 Since [[generic-theorem-implicit-points]], a class theorem whose points are
@@ -53,3 +53,7 @@ about 700 calls to the theorems of lib/std/algebra/ordered_field.hthr across
   only that a call whose hypotheses mention every implicit point infers them.
 - **[[mono-class-laws]]** owns how `mono` finds class laws. Assumed here:
   nothing about its shape; step 3 reads it.
+
+## Log
+
+- 2026-12-24: Closed: done. The points of the order and ring laws are implicit, so a proof is `K.lt_trans(h, g)`. lib/std/algebra/ordered_ring.hthr; Tried on 2026-12-24 with the current checker: the call checks without points

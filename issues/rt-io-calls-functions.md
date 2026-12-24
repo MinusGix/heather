@@ -1,11 +1,11 @@
 ---
 title: A computation over Io calls a compiled function on its buffer
-status: open
+status: closed
 labels: [native,effects,runtime]
 area: heather-in-heather
 milestone: [nh-effects]
 created: 2026-11-11
-updated: 2026-11-12
+updated: 2026-12-24
 ---
 
 A computation over `Io` (`ETm`, `lib/native/runtime/rt_io.hthr`) can
@@ -69,3 +69,4 @@ lowering.
   `ELoop` term, not reflected from its surface method. Found:
   [[rt-io-exit-on-failed-write]], [[rt-io-bit-variable-condition]],
   [[rt-io-loop-word-bound]].
+- 2026-12-24: Closed: merged into [[effects-uniqueness-surface]]. Handing the bytes just read to a function is step 3 of the target

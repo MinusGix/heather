@@ -1,10 +1,10 @@
 ---
 title: A match with an equation: the kernel refuses the False arm when the goal unfolds to the scrutinee
-status: open
+status: closed
 labels: [elaboration,motives,bug]
 area: language
 created: 2026-12-18
-updated: 2026-12-18
+updated: 2026-12-24
 ---
 
 A `match e: c { True => …, False => … }` whose goal mentions `c` only after unfolding a definition is accepted by the elaborator, and the kernel refuses the `False` arm (`NotConvertible`, "that type has no surface spelling"). The `True` arm of the same match is accepted, and both arms check when the same terms are returned from a helper that matches on a `Bool` variable instead.
@@ -46,3 +46,7 @@ Workaround in use: state the arm as a lemma over `(c: Bool) → p(a) = c → goa
 ## Done when
 
 The example above checks, with a test under `crates/elab` or `lib/_tests` that keeps it checking.
+
+## Log
+
+- 2026-12-24: Closed: merged into [[match-arm-equation-k1]]. Same form; the old bug of the `False` arm is one more test for it

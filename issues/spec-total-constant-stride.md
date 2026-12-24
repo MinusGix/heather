@@ -1,11 +1,11 @@
 ---
 title: Recognize safe constant-stride countdowns in SpecTotal automation
-status: open
+status: closed
 labels: [ownership,loops,proofs]
 area: heather-in-heather
 milestone: [nh-ownership,self-lexer]
 created: 2026-12-13
-updated: 2026-12-13
+updated: 2026-12-24
 ---
 
 The [slot reader](../lib/lang/lexer/lexer_slot.hthr) in [[self-lexer-linked]]
@@ -30,3 +30,7 @@ A useful extension would infer a descending rank for literal guards and
 positive constant strides where the guard guarantees no underflow. Exercise
 `4 < left` with a decrement of 3 and reject a decrement of 6 under that
 guard. Keep the existing unit-step cases and the checked certificate.
+
+## Log
+
+- 2026-12-24: Closed: done. A loop that counts down by 3 while 4 < left needs no decreases and is read. lib/native/read.hthr; tried `while 4 < left { left := left - 3; }` with `by read`

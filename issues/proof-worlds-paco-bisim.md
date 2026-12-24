@@ -1,39 +1,31 @@
 ---
-title: Parameterized coinduction (Paco) and up-to proof world for Bisim and Eutt
+title: Coinductive proofs about infinite runs that may use their hypothesis under bind and trans
 status: open
 labels: [stdlib,itrees,coinduction,proofs]
 area: language
 milestone: [lang-proof-modularity]
 created: 2026-11-24
-updated: 2026-11-24
+updated: 2026-12-24
 ---
 
-Follow-up to [[proof-worlds-native-wp]] targeting `lib/std/itree/` (`coitree.hthr`,
-`coitree_eutt.hthr`, `coitree_rec.hthr`).
+A proof that two infinite runs agree should be able to use its own hypothesis under the usual lemmas, such as symmetry, `bind` and, for `Bisim`, transitivity. In Rocq this is parameterized coinduction (paco, `euttG`).
 
-## Motivation
+Today such a proof can't be written step by step. `Bisim` in `lib/std/codata/coitree/core.hthr` is agreement at every depth, and `Eutt` in `eutt.hthr` is agreement of traces in both directions. A new law goes by induction on the depth, with a relation between two states that has to be guessed first. `StackSync` in `rec.hthr` is such a relation, written for one theorem.
 
-Today, every `Bisim` or `Eutt` theorem must be written directly as a
-syntactically guarded corecursive `fn`: you cannot compose a coinductive
-hypothesis with `Bisim::trans`, `Bisim::sym`, `Eutt::tau_l`, or
-`CoTree::bind_cong`, because placing any lemma around a corecursive call fails
-the syntactic guardedness check. Proofs like `Bisim::mrec_bind_from`
-(`lib/std/itree/coitree_rec.hthr`) therefore introduce bespoke step inductives
-(`MrecBindStep`) and manually push `j` / `obs_bind_at` / `mrec_at` proofs under
-constructors.
+The previous toolchain had `Eutt` as a coinductive relation, with proofs by corecursion ([[codata-up-to-friends-round-2]]). It didn't have what is asked for here.
 
 ## Sketch
 
-1. **Parameterized coinduction (`Paco`):** define `PacoBisim(r, t, u)` and
-   `PacoEutt(r, t, u)` as `codata` greatest fixed points `ν X. F(r ∪ X)` (zero
-   kernel changes — uses Heather's existing `codata` / `M`).
-2. **Up-to closure (`UpTo(r)`):** close `r` under `refl`, `sym`, `trans`,
-   `bind_cong` (and `tau_l`/`tau_r` for `Eutt`) and prove compatibility once
-   (`Paco::up_to : UpTo(Paco(r)) → Paco(r)`).
-3. **`Setoid` + `within Bisim` / `within Eutt`:** give `UpTo(Paco(r))` a
-   `Setoid` instance so `calc { … ≈ … }` works directly inside a coinductive
-   proof after taking a single guarded step (`step_tau` / `step_vis`), and exit
-   at `r := ∅` to produce an ordinary `Bisim` or `Eutt`.
+1. For a relation `r`, define agreement "up to `r`": one step, then either agreement again or `r`. At the empty relation this is `Bisim` (or `Eutt`).
+2. Close `r` under reflexivity, symmetry and `bind`, and prove once that the closure adds nothing. For `Bisim`, close it under transitivity too. For `Eutt`, transitivity is only allowed with `Bisim` on one side. With all of `Eutt::trans`, the false `spin ≈ CTau(CRet(0))` would prove itself.
+3. Let `calc` with `≈` work inside, so that the proof reads as a chain after its first step.
 
+With the definitions of today, step 1 can be an induction on depth: assume agreement at depth `n` for all pairs in `r`, and show it at `n + 1`. That may be enough, without a new coinductive type. Try it on `Bisim::mrec_bind`.
 
+[[eutt-tactics]] would be the surface.
 
+## Done when
+
+`Bisim::mrec_bind` or `Eutt::iter_cong` is proved again through this, shorter than now and without a relation made for it alone.
+
+The text before the move to K1: `git show legacy-final-2026-12:issues/proof-worlds-paco-bisim.md`.

@@ -1,10 +1,10 @@
 ---
 title: Inverse and power notation without junk values
-status: open
+status: closed
 labels: [stdlib,mathematics,reals,syntax]
 area: mathematics
 created: 2026-10-18
-updated: 2026-11-06
+updated: 2026-12-24
 ---
 
 Write `x⁻¹` and `x ^ n` the way Lean does, with `x ^ (-1)` agreeing with
@@ -32,3 +32,4 @@ docs/library/inverse-power-notation-design.md.
 
 - 2026-10-19: `inv` is now stated once ([[constructive-ordered-field-interface]]: `OrderedField.inv` at apartness, `inv_unique`/`inv_respects` generic). A generic `pow` is not; it stays here.
 - 2026-11-06: The division round (docs/library/division-design.md) closed two of the leftovers: `apart_of_nonzero` is a rule over a one-place `x.Nonzero()`, so a local `¬(x ≈ 0)` gives `x⁻¹` at `Rat`, and `CReal` has `apart_mul`, `apart_inv`, `apart_div`. Integer-exponent laws remain.
+- 2026-12-24: Closed: merged into [[k1-math-notation]]. x⁻¹ and x / y are designed again in division-design.md, and x ^ n is built.

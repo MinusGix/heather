@@ -1,11 +1,11 @@
 ---
 title: Explore composable proof-carrying function analysis interfaces
-status: open
+status: closed
 labels: [metaprogramming,elaboration,design]
 area: heather-in-heather
 milestone: [hih-passes]
 created: 2026-09-07
-updated: 2026-09-07
+updated: 2026-12-24
 ---
 
 Explore a LifetimeFn-style trait that records analysis requirements and guarantees
@@ -33,3 +33,7 @@ This is a design issue, not a commitment to a complete Rust-like language.
 - [[scoped-declaration-generators]] owns syntax lowering and checked expansion.
 - [[byte-memory-access-model]] owns memory access semantics, not lifetime analysis.
 - [[runtime-compile-opt-in]] owns subsequent compilation eligibility.
+
+## Log
+
+- 2026-12-24: Closed: merged into [[facts-on-demand]]. Analyses that a library adds, with proofs about one exact function, are wanted there

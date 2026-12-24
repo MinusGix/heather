@@ -1,10 +1,10 @@
 ---
 title: The kernel refuses a proof about an observation of a corec function
-status: open
+status: closed
 labels: [elaborator,kernel,codata]
 area: kernel
 created: 2026-12-22
-updated: 2026-12-22
+updated: 2026-12-24
 ---
 
 The elaborator accepts this and the kernel refuses it with "K1 rejected declaration" and no reason:
@@ -25,3 +25,7 @@ without `.now`, and the proof `let r = run(b, s); …`. Naming the run in a func
 
 Not yet known: whether the elaborator builds a wrong term or the kernel is missing a comparison. Nothing false
 is accepted either way.
+
+## Log
+
+- 2026-12-24: Closed: done. Both programs of the issue check. Run on 2026-12-24 with the checker of 469b9d7ac: the example of the issue, and look(n, run(b, s)) = look(n, run(b, s)) by Refl(). Coinductive types are in crates/k1/src/nominal.rs

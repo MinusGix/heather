@@ -1,10 +1,10 @@
 ---
 title: Stop resolving the CollectionLiteral dictionary afresh at every list literal
-status: open
+status: closed
 labels: [elaboration,performance,traits]
 area: language
 created: 2026-10-29
-updated: 2026-10-29
+updated: 2026-12-24
 ---
 
 Found by the 2026-10-29 cold-checking profile ([[native-tool-test-cold-certificate-rail]]'s
@@ -40,3 +40,7 @@ is a registry search plus a kernel check of the candidate.
 The per-literal cost of a collection literal at a carrier already used in the
 declaration is attributed, and either no longer pays a resolution or the
 reason it must is written here.
+
+## Log
+
+- 2026-12-24: Closed: merged into [[collection-literal-spread]]. A list literal needs no class today; the lesson about cost is kept there.

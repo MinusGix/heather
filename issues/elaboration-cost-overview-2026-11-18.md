@@ -1,10 +1,10 @@
 ---
 title: Where cold elaboration of the library goes on 2026-11-18
-status: open
+status: closed
 labels: [performance,overview,elab,kernel]
 area: infrastructure
 created: 2026-11-18
-updated: 2026-11-18
+updated: 2026-12-24
 ---
 
 A cold check of the whole library, one process, attributed by `--timings`, taken because the core language should not be this slow before any image reuse (Minus, 2026-11-18). The aim is not a faster number on this run but benchmarks that poke at the costs it shows, so a slope says which part to optimize (`perf/bench/`, `scripts/bench-frontend`). It follows [[performance-overview-2026-11-11]] and [[small-step-reducer-on-computed-terms]].
@@ -109,3 +109,4 @@ A random sample, stratified by dominant phase, of the 1 to 10 s and 0.1 to 1 s b
 ## Log
 
 - 2026-11-18: measured and filed; the heaviest declarations and a sample of the bands profiled, four issues filed or logged, the bench families and probe cases above added.
+- 2026-12-24: Closed: done. Its aim, benchmarks that show which part to improve, exists for the new checker. crates/k1-bench/src/lib.rs has a program per construct with its slope; perf/README.md, What is measured; perf/history.jsonl: std cold takes 30 s of CPU where the old library took 1,667

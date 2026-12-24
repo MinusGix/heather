@@ -1,10 +1,10 @@
 ---
 title: Model ELF flags and segment kinds with explicit wire values
-status: open
+status: closed
 labels: [compiler,elf]
 area: heather-in-heather
 created: 2026-09-07
-updated: 2026-09-07
+updated: 2026-12-24
 ---
 
 ## Scope
@@ -29,3 +29,7 @@ and from program-header kinds and OS extensions.
 
 - [[elf64-structured-image]] owns header records and image serialization.
 - [[x86-static-elf-executable]] owns the supported executable profile.
+
+## Log
+
+- 2026-12-24: Closed: merged into [[elf64-structured-image]]. Part of the same file format, and in the new text

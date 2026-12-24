@@ -1,11 +1,11 @@
 ---
 title: Runs over literals wider than a word cost superlinear time in the bit width
-status: open
+status: closed
 labels: [kernel,performance]
 area: kernel
 code: crates/kernel/src/value/program.rs @ 91339c55
 created: 2026-11-20
-updated: 2026-11-20
+updated: 2026-12-24
 ---
 
 Found by the bench families `run/affine-literal`, `run/sync-literal`,
@@ -42,3 +42,4 @@ families' bands record today's exponent instead.
 ## Log
 
 - 2026-11-20: found by the new bench families; not investigated further.
+- 2026-12-24: Closed: done. Sums near 2^256, 2^4096 and 2^65536 check in the same time. Run on 2026-12-24: (pow(2, b) - 1) + 7 = (pow(2, b) - 4) + 10 by Refl(); crates/k1-arena/src/nat.rs

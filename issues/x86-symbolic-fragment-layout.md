@@ -1,10 +1,10 @@
 ---
 title: Lay out certified code fragments and resolve symbolic references
-status: open
+status: closed
 labels: [compiler,x86,proofs]
 area: heather-in-heather
 created: 2026-09-07
-updated: 2026-10-07
+updated: 2026-12-24
 ---
 
 ## Scope
@@ -41,3 +41,4 @@ internal composition model.
 - 2026-09-07: The three-fragment customer now builds and runs a 334-byte final ELF. Its caller-to-leaf rel32 is negative, with a checked modular target proof; layout tests cover signed bounds, duplicate/unresolved symbols, and code/stack overlap. No external linker or relocatable object is used. General fragment alignment, exported interfaces, and data placement remain open.
 - 2026-09-07: Reusable placed-function summaries now have a separate owner, [[x86-reusable-callee-certificates]]. This issue retains placement, symbol resolution, and relocation obligations.
 - 2026-10-07: A first customer inside one fragment: [[native-label-assembler]] (labels instead of `elf64_command`'s hand-closed offsets).
+- 2026-12-24: Closed: merged into [[elf64-structured-image]]. Placing functions and symbols in a file is in the new text

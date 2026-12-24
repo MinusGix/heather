@@ -34,7 +34,7 @@ enough to dominate below them.
 - **Prove `laid_out` once for every emission**, not per program: a theorem
   over `Stmt::emit` that its output names labels uniquely, lands every jump
   and names every target, given the shape's counter discipline. This is the
-  compiler-proved-once direction ([[program-logic-design]]) and removes the
+  compiler-proved-once direction (`docs/native/native-program-logic-design.md`) and removes the
   stretch family outright.
 - **A verified label table** for the byte pieces: build the label → offset
   map once (a bit-trie over label numbers, or a `List` indexed by label since

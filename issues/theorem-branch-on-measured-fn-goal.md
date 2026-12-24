@@ -2,7 +2,7 @@
 title: A proof by `if h:` over a measured call's `.after` is accepted by the elaborator and refused by the kernel
 status: closed
 labels: [elaborator, matching]
-area: elaborator
+area: language
 created: 2026-11-15
 updated: 2026-11-15
 ---

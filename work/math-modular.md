@@ -1,13 +1,13 @@
 ---
 title: Use the same modular arithmetic for numbers and machine words
-reviewed: 2026-12-17
+reviewed: 2026-12-23
 milestone: math-number-theory
 ---
 ## Done when
 You can prove a calculation modulo 256 once and use it for an 8-bit word. Heather shows that 3 has an inverse and explains why 2 doesn’t.
 
 ## Evidence
-Heather already reasons about fixed-width words and ordinary integers. The number theory plan calls for one account of arithmetic modulo any positive number.
+Words of a fixed size are a ring, and `toNat` takes a sum to the sum modulo a power of two (`lib/std/data/bitvec`). `div` and `mod` on numbers are in `lib/std/num`. `ModEq` in `lib/std/num/nat.hthr` says that two numbers are equal modulo any m. There is no greatest common divisor, no type of numbers modulo m, and no division there.
 
 ## Remaining
 Connect greatest common divisors to when division is possible. Show that addition and multiplication give the same answers after converting to words and back.

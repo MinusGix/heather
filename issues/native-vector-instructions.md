@@ -1,40 +1,33 @@
 ---
-title: Vector instructions in compiled Heather: byte scanning, table probes, AES
+title: Use vector instructions in compiled code
 status: open
 labels: [native,compiler,x86,arm64,simd]
 area: heather-in-heather
 created: 2026-12-10
-updated: 2026-12-10
+updated: 2026-12-24
+milestone: [none]
 ---
 
-The generated x86-64 model has SSE and AVX (`PCMPEQB`, `PMOVMSKB`, the
-packed moves and logic, FMA, gathers), AES and `PCLMULQDQ`; the A64 model
-has ASIMD with AES, SHA and PMULL behind its feature record.
-[[verified-lowering-instruction-coverage]] records vector instructions as
-not scheduled; this issue is where they get scheduled, now that their
-semantics no longer has to be written by hand.
+`memchr` from `lib/native` looks at one byte at a time. C's looks at 16 or 32. The same holds for the
+lexer, for the lookup in a hash table with groups of control bytes, and for AES.
 
-## Candidates, by how directly the library wants them
+`lib/x86` has all the instructions, up to AVX-512, with AES and SHA, and most were compared with real
+processors. Two things are missing:
 
-1. **Byte scanning**: the lexer's scanner and `memchr`-shaped loops,
-   sixteen bytes at a time with compare and move-mask.
-2. **`SwissTable` group probes**, which are the same compare and
-   move-mask over control bytes.
-3. **AES rounds** for the crypto milestone, on both ISAs.
+- **Proofs about one thread.** The view (`lib/x86/Thread`) treats the vector registers as one value
+  that never changes ([[x86-view-more-instructions]]).
+- **The compiler.** It has no vector values. `docs/native/compiler-design.md` §10 plans them as one
+  more type of value with its own row of 16 registers.
 
-## What it needs
+## What it takes
 
-- Vector registers in the compiler's machine state and calling convention
-  (which are callee-saved, alignment of loads).
-- A value-level meaning for each instruction used, proved against the
-  generated model, so program proofs talk about sixteen bytes and not
-  about a 128-bit word.
-- A feature guard: code using an extension is correct on processors that
-  have it. A64's model takes the feature record explicitly.
+- A meaning in the library for each operation used: sixteen bytes compared with one, giving sixteen
+  bits, and not a statement about a 128-bit word.
+- **Features.** Code with AVX2 is wrong on a processor without it. Either the theorem assumes the
+  feature by name, or the program asks the processor and picks a version. SSE2 is always there.
+- No register for vectors is kept across a call.
 
-## Not here
+Order: `memchr` with SSE2, then hash tables, then SHA and AES. How fast it is is measured and not
+proved.
 
-- SHA extensions on x86-64 and AVX-512 are not in the generated model.
-- Timing. The model says nothing about it, so constant-time claims for
-  vector code stay with [[native-constant-time]]. Minus (2026-12-10):
-  wanted eventually, not yet.
+The text before the move to K1: `git show legacy-final-2026-12:issues/native-vector-instructions.md`.
