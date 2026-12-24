@@ -2808,7 +2808,7 @@ example : Deriv kNames.raw (Given kNames)
   .app (a := .nat) (Deriv.lam (X := kNames.raw) (R := Given kNames) (a := .nat)
     (.var (.there (Given.refl (N := kNames) false)))) .zero
 
-private def emptySig : Signature := ⟨0, fun _ => none, fun _ _ => .Nat, fun _ _ => none⟩
+private def emptySig : Signature := { universes := 0, arity := fun _ => none, typeAt := fun _ _ => .Nat, bodyAt := fun _ _ => none }
 
 theorem no_k_deriv (e : Expr) :
     ¬ Deriv kNames.raw (Given kNames) e (.atom (.eq false true)) := by

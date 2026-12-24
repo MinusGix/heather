@@ -215,7 +215,7 @@ theorem arrowSound_iff_parallel : ArrowSound ↔ ParallelSound := by
       | var w => exact ⟨⟨⟨Subtype.ext (h wf ctx (.var w) b c l r g e)⟩⟩⟩
       | id => exact arrow_higher _ _
 
-theorem exclude_both_of_parallelSound {D : Signature} (law : ParallelSound)
+theorem exclude_both_of_parallelSound {D : Signature} [Bare D] (law : ParallelSound)
     (ng : ∀ i, D.arity i = none) :
     (∀ f, ¬ HasType D [] f kSchema) ∧ (∀ f, ¬ HasType D [] f uipSchema) :=
   exclude_both_of_arrowSound (arrowSound_iff_parallel.mpr law) ng
