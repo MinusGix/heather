@@ -1,17 +1,23 @@
 #!/usr/bin/env python3
 """Rename `lower_bound_native` to `lower_bound::native`, in the whole checkout.
 
-What belongs to a function stands below its name (docs/library/surface-plan.md).
-Run it on your branch and commit, *before* you merge the branch that has the new
-names, and once more after the merge:
+What belongs to a function stands below its name (docs/library/surface-plan.md). A
+second run changes nothing.
 
+For whoever renames on claude/next: commit what the script does by itself, and what you
+change by hand in another commit. Say which commit RENAME is.
+
+For a branch that doesn't have RENAME yet:
+
+    git merge RENAME^            # all that came before it. Solve conflicts as always
     scripts/native-names && git commit -am "f_native is f::native now"
+    git merge -X ours RENAME     # your side has this already
     git merge origin/claude/next
-    scripts/native-names
+    scripts/native-names         # for names that came from other branches
 
-Then both sides have changed the same lines in the same way, and git sees no
-conflict. A second run changes nothing. Delete this script when no branch has the
-old names any more.
+Without the first step, git sees a conflict in each line that claude/next has changed
+since your last merge. `-X ours` is right only for RENAME, which has nothing but the new
+names. Delete this script when no branch has the old ones any more.
 
 A name is changed if some file declares it as the code of a function,
 `fn f_native → Native(f)`, in the old form or in the new one. So `compile_native` and
@@ -85,8 +91,7 @@ def main():
             (ROOT / name).write_bytes(new.encode())
             changed[name] += sum(a != b for a, b in zip(text.split("\n"), new.split("\n")))
 
-    print(f"{changed.total()} lines changed in {len(changed)} files")
-    for name, lines in changed.items(): print(f"  {lines:4} {name}")
+    print(f"{changed.total()} lines changed in {len(changed)} files", *(f"  {n:4} {name}" for name, n in changed.items()), sep="\n")
     if left: print("These lines have both forms. Look at them yourself:", *left, sep="\n  ")
 
 
