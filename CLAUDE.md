@@ -165,9 +165,9 @@ specific situation gives a clear reason not to:
   extend existing docs rather than multiplying them, delete or archive
   (`docs/archive/`) docs in the same change when their code is removed.
 - **`owned fn` and `runtime fn` do not exist in K1.** Ordinary functions are
-  compiled. `heather build` goes through C, and the new compiler in
-  `lib/native` proves x86-64 bytes for functions on words and buffers
-  (`docs/native/compiler-design.md`). Whether `owned` comes back, as a check
+  compiled. `heather build` uses the compiler in `lib/native`, which proves
+  x86-64 bytes for functions on words and buffers
+  (`docs/native/compiler-design.md`). Functions on `Nat` still go through C. Whether `owned` comes back, as a check
   on ordinary functions, is being designed. `runtime fn` doesn't.
 - **Commits**: keep verified changes in narrowly scoped, descriptive commits
   so work is easy to review and resume.
