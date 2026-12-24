@@ -61,7 +61,8 @@ const RESULTS: &[(&str, &str, &str)] = &[
         p3109_encode_decode p3109_decode_encode series_enclose_auto_has round_signed_correct round_at_correct \
         round_real_correct round_quot_correct round_rat_correct fproject_correct op_add_projects op_mul_projects \
         op_fma_projects op_div_projects"),
-    ("cost", "std::cost", "merge_sort_comparisons merge_sort_counted perm_merge_sort sorted_merge_sort search_questions search_finds push_all_copies count_to_flips \
+    ("cost", "std::cost", "merge_sort_comparisons merge_sort_counted perm_merge_sort sorted_merge_sort stable_merge_sort \
+        merge_sort_is_sort search_questions search_finds push_all_copies count_to_flips \
         euclid_rounds UnionFind::find_in_log2_steps Recurrence::top_heavy Recurrence::balanced Recurrence::bottom_heavy \
         OrderedField::harmonic_le_log2 Int::square_not_n_log2 Loop::watched_result"),
     ("category", "std::category", "op_op recover_unit recover_forth interchange pullback_cancel_right inverse_unique \
@@ -70,7 +71,13 @@ const RESULTS: &[(&str, &str, &str)] = &[
         list_join_assoc option_join_assoc nat_comp_example"),
     ("std", "std::data", "XorFilter::no_false_negatives uf_find_is_root uf_find_compress_valid uf_union_parents \
         eg_close_agrees eg_preview_spec eg_winner_minimum eg_advance_exact cc_undo_restore cc_close_connected_sound \
-        cc_rollback_close fenwick_range_sum_spec seg_lookup_modify_other seg_query_modify wb_insert_spec \
+        cc_rollback_close FenwickTree::prefix_add FenwickTree::prefix_of nth_window nth_put_window seg_lookup_modify_other seg_query_modify TreeMap::get_insert \
+        TreeMap::get_remove TreeMap::to_map_insert TreeMap::to_map_remove TreeMap::depth_bound \
+        TrieMap::ext TrieMap::to_map_insert TrieMap::to_map_merge TrieMap::to_map_intersect TrieMap::to_map_difference \
+        TrieMap::get_starting_with TrieMap::longest_is_longest \
+        MinHeap::items_rest MinHeap::first_least MinHeap::in_order_of PriorityQueue::get_insert PriorityQueue::first_least \
+        PriorityQueue::get_first TreeMap::first_least Deque::to_list_pop_front Deque::to_list_pop_back \
+        UnionFind::union_joins Equalities::explain_walks Equalities::explain_given Equalities::walk_equal Equalities::equal_values buf_undo \
         rh_lookup_some_iff finite_image_union tree_image_composition tree_of_list_image span_minus_has"),
 ];
 
@@ -103,18 +110,24 @@ fn category_theory_in_the_small_kernel() { check("category", &["std/category"], 
 /// functions with several `&mut` (issues/small-kernel-repeats-shared-terms.md).
 /// The others are examples that count in unary.
 #[test]
-fn costs_in_the_small_kernel() { check("cost", &["std/cost"], &[], 20_000_000, 32) }
+fn costs_in_the_small_kernel() { check("cost", &["std/cost"], &[], 20_000_000, 29) }
 
 #[test]
 fn heather_in_heather_in_the_small_kernel() { check("k1", &["k1"], &[], ALL_STEPS, 0) }
 
 /// Proofs about words rely on the arithmetic of the fast kernel, and the small
 /// one counts in unary. A few steps are enough to tell which they are. Some of
-/// these would finish with more. In `std/number` that is 63 of 216: 40 compute
-/// with numbers, and 23 are `ring` on `Mod(n)` and equations of functions
+/// these would finish with more. In `std/number` that is 63 of 424: 40 compute
+/// with numbers, and 23 are `ring` on `Mod(n)` and equations of functions. In
+/// `std/finite` and `std/graph` it is 79: 21 compute examples, and the others
+/// are about pairs, sets and tables. In `std/memory` it is 71, nearly all about
+/// hash tables, which are structures that hold finite maps. With 20 times the
+/// steps, 36 of the 79 finish and 26 of the 71. The trees, tries,
+/// heaps and union-find in `std/data` have 46 for the same reasons, and
+/// Fenwick trees and windows 12 more
 /// (issues/small-kernel-opens-structures-first.md).
 #[test]
 fn the_rest_of_std_in_the_small_kernel() {
     let done: Vec<_> = MATHEMATICS.into_iter().chain(["std/category", "std/cost"]).collect();
-    check("std", &["std"], &done, 5_000_000, 216)
+    check("std", &["std"], &done, 5_000_000, 424)
 }

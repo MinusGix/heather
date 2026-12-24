@@ -74,7 +74,7 @@ fn fields_and_methods() {
         namespace N {
             struct Box { get: Nat → Nat }
             namespace Box {
-                fn get(b: Box, n: Nat) -> Nat { 0 }
+                fn zero(b: Box, n: Nat) -> Nat { 0 }
                 fn read(b: Box, n: Nat := 1) -> Nat { b.get(n) }
             }
         }
@@ -86,6 +86,7 @@ fn fields_and_methods() {
                 match o { None => e, Some(v) => v }
             }
         }
+        theorem method: N::Box::mk(|n| n).zero(2) = 0 { Refl() }
         theorem picked: Some(3).fallback(2) = 3 { Refl() }
     ",
     )
@@ -228,9 +229,9 @@ fn namespaced_field_patterns_are_not_catch_alls() {
 fn motive_uses_the_carrier_universe() {
     extend(&mut Module::default(), "
         inductive B { F, T }
-        fn choose(b: B) -> Sort { match b : |x: B| Sort { F => Nat, T => Unit } }
+        fn choose(b: B) -> Sort { match b as |x: B| Sort { F => Nat, T => Unit } }
         fn higher(A: Sort(1), a: A, b: B) -> A {
-            match b : |x: B| A { F => a, T => a }
+            match b as |x: B| A { F => a, T => a }
         }
         fn inferred(A: Sort(1), a: A, b: B) -> A { match b { F => a, T => a } }
     ").unwrap();

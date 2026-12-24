@@ -109,17 +109,15 @@ fn offline_gc() {
     let root = p.0.to_str().unwrap();
     let app = p.put("app.hthr", "axiom x: Nat; register native x;");
     run(&["check", "--cache", root, &app], true);
-    let dir = p.0.join("segments");
+    let dir = heather_k1_modules::folder(&p.0).join("segments");
     let before = fs::read_dir(&dir).unwrap().count();
     assert!(before >= 2);
-    let orphan = p.put(
-        &format!("segments/{}.{}.k1r", "0".repeat(64), "1".repeat(64)),
-        "stale",
-    );
+    let orphan = dir.join(format!("{}.{}.k1r", "0".repeat(64), "1".repeat(64)));
+    fs::write(&orphan, "stale").unwrap();
     assert!(run(&["gc", "--dry-run", root], true).contains("1 files, 5 bytes"));
     assert_eq!(fs::read_to_string(&orphan).unwrap(), "stale");
     assert!(run(&["gc", root], true).contains("1 files, 5 bytes"));
-    assert!(!std::path::Path::new(&orphan).exists());
+    assert!(!orphan.exists());
     assert_eq!(fs::read_dir(dir).unwrap().count(), before);
     assert!(run(&["gc", root], true).contains("0 files, 0 bytes"));
 }

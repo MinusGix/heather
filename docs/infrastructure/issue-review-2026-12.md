@@ -167,10 +167,10 @@ The first five are programs that check today and mean something else than they s
 | What happens | Issue |
 | --- | --- |
 | `match r { mk(h := x, w := y) => x }` gives the first field, which is `w`. The names are dropped. | [named-and-partial-patterns](../../issues/named-and-partial-patterns.md) |
-| `fn half(n) { … half(n - 2) … }` calls the library's `half`, not itself, wherever a call isn't seen as recursion. So `half(9) = 3` checks for a function that always gives 0. | [fn-recursion-means-the-function](../../issues/fn-recursion-means-the-function.md) |
-| `codata Stream<A> { … }` declares a finite type, so one can prove that no stream exists. | [codata-means-inductive](../../issues/codata-means-inductive.md) |
+| `fn half(n) { … half(n - 2) … }` calls the library's `half`, not itself, wherever a call isn't seen as recursion. So `half(9) = 3` checks for a function that always gives 0. Repaired on 2026-12-24. | [fn-recursion-means-the-function](../../issues/fn-recursion-means-the-function.md) |
+| `codata Stream<A> { … }` declares a finite type, so one can prove that no stream exists. Refused since 2026-12-24. | [codata-means-inductive](../../issues/codata-means-inductive.md) |
 | `partial fn`, and even `nonsense fn`, means `fn`. `while c invariant (1 = 2)` isn't checked. | [forms-that-are-read-and-ignored](../../issues/forms-that-are-read-and-ignored.md) |
-| `priv inst fn` is used by every file that imports the module. | [private-instances-reach-importers](../../issues/private-instances-reach-importers.md) |
+| `priv inst fn` is used by every file that imports the module. Repaired on 2026-12-24. | [private-instances-reach-importers](../../issues/private-instances-reach-importers.md) |
 | After a change to the checker itself, the cache gives the old results, unless somebody remembered to change a key. | [module-interface-schema-hardening](../../issues/module-interface-schema-hardening.md) |
 | The nightly check of master still builds the old program, so it can't finish. The last commit known to be green is from 2026-12-19. | [sentinel-seed-follows-master](../../issues/sentinel-seed-follows-master.md) |
 

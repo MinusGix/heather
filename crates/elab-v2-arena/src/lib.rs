@@ -54,6 +54,7 @@ use heather_trace as trace;
 use heather_k1::hash::HashMap;
 use names::Names;
 mod nominal;
+mod values;
 pub use nominal::parents;
 mod side;
 mod solve;
@@ -308,11 +309,13 @@ pub struct Module {
     links: HashMap<String, (u32, String)>,
     // Operators that the module being replayed knows nothing of.
     unlinked: Vec<String>,
-    // Classes that declare operators, functions with a symbol, and those of
-    // both that a replayed module doesn't know.
+    // Classes that declare operators, and functions with a symbol.
     operator_classes: Vec<u32>,
     notations: Vec<(&'static str, u32)>,
-    hidden_classes: Vec<u32>,
+    /// Those of both that a replayed module doesn't know, and instances.
+    unknown: heather_k1::hash::HashSet<u32>,
+    /// What is declared as `priv`. See [Module::knows].
+    private: heather_k1::hash::HashSet<u32>,
     // Compare types the kernel would otherwise compare, to locate a rejection.
     explaining: bool,
     // Format type mismatches and kernel rejections even with imports on demand.
@@ -385,7 +388,8 @@ impl Module {
             unlinked: vec![],
             operator_classes: vec![],
             notations: vec![],
-            hidden_classes: vec![],
+            unknown: Default::default(),
+            private: Default::default(),
             explaining: false,
             format_on_demand: false,
             record_info: false,
@@ -619,7 +623,7 @@ impl Module {
             let steps = (scratch.arena.levels.steps(), self.db.get_mut().steps);
             let watched = !outer && trace::watched();
             if watched { k1_arena::tally::start() }
-            let started = if self.begins_with_tactics(ast, root) { Err(hooks::SYNC.into()) } else { self.item(ast, root, &mut emit, scratch) };
+            let started = if let Err(e) = self.fresh_parts(ast, root) { Err(e) } else if self.begins_with_tactics(ast, root) { Err(hooks::SYNC.into()) } else { self.item(ast, root, &mut emit, scratch) };
             let result = started
                 .or_else(|e| self.retry_tactics(ast, root, &mut emit, scratch, e))
                 .or_else(|e| self.retry_forward(ast, root, &mut emit, scratch, e))
@@ -629,6 +633,7 @@ impl Module {
             if let Some(timed) = &mut timed {
                 timed.steps(scratch.arena.levels.steps() - steps.0, self.db.get_mut().steps.saturating_sub(steps.1));
             }
+            if Self::modifier(ast, root) == Some("priv") { self.private.extend(first..self.count as u32); }
             let result = result.and_then(|()| self.mark_spec(ast, root));
             self.scope.truncate(start);
             expansion.undo(ast);
@@ -709,8 +714,8 @@ impl Module {
             Item::Axiom(..) if let Some(request) = derive_wire::request(ast, root)? => {
                 return self.generate(request, accept)
             }
-            Item::Register(table, path) => return self.register_entry(ast, *table, path),
-            Item::LinkedDesignation(op, path) => return self.link(ast, *op, path),
+            Item::Register(table, path) => return self.register_entry(ast, root, *table, path),
+            Item::LinkedDesignation(op, path) => return self.link(ast, root, *op, path),
             _ => {}
         }
         let Scratch { arena, ctx, memo, children } = scratch;
@@ -767,6 +772,7 @@ impl Module {
         self.fresh(&name).map_err(|e| e.at(h.name.span))?;
         arena.levels.bind(ast, h)?;
         let mut el = Elab::new(ast, self, arena, ctx, children);
+        el.naming = (!anonymous).then_some((h.name.kind, "declaration"));
         let instance = ast[root].kind.instance;
         let function = matches!(item, Item::Fn(..));
         let defaults = el.header(h, function && !instance)?;
@@ -778,6 +784,7 @@ impl Module {
                 el.own = Some((h.name.kind, lends.clone()));
             }
             el.a.finish_statement(el.module)?;
+            if let Some((_, what)) = &mut el.naming { *what = if function { "function" } else { "theorem" }; }
             if el.module.record_info { el.note_header(h, ty); }
             el.proving = matches!(item, Item::Theorem(..));
             // Only a direct match body can use its minors as the
@@ -789,8 +796,9 @@ impl Module {
                     el.recursive_defaults = &defaults;
                 }
             }
-            let mut body = if anonymous {
-                let Some(X::Call(_, fields)) = b.map(|i| &ast[i].kind) else { return Err("instance fields".into()) };
+            // An import can come without its body.
+            let mut body = if anonymous && let Some(i) = b {
+                let X::Call(_, fields) = &ast[i].kind else { return Err("instance fields".into()) };
                 Some(el.dictionary(ty, fields)?)
             } else if let Some(i) = b && !function && let X::Block(ss, tail) = &ast[i].kind
                 && let own = el.changed_params(i, &h.params)? && !own.is_empty()
@@ -976,6 +984,8 @@ struct Elab<'a, 'b> {
     ast: &'a s::Ast<'a>,
     module: &'b Module,
     function: Option<(&'a s::Header, Index)>,
+    /// The declaration that is being made: its name, and what it is once its type is known.
+    naming: Option<(SymId, &'static str)>,
     // Whether it calls itself on parts of parts.
     deep: bool,
     recursive_defaults: &'b [(usize, defaults::Given)],
@@ -1027,6 +1037,8 @@ struct Elab<'a, 'b> {
     ends: Vec<(Index, std::rc::Rc<lend::Ending>)>,
     // Where a match put a variable that it generalized, by context position.
     moved: Vec<(usize, usize)>,
+    // The names of the equations in `match h: x { … }` around this place.
+    equations: Vec<SymId>,
     // The names declared with `mut`.
     vars: Vec<SymId>,
     // The operators that the class being declared gives a meaning to, with the
@@ -1057,6 +1069,7 @@ impl<'a, 'b> Elab<'a, 'b> {
             notes: vec![],
             block_end: 0,
             function: None,
+            naming: None,
             deep: false,
             recursive_defaults: &[],
             recursive_parent: None,
@@ -1082,6 +1095,7 @@ impl<'a, 'b> Elab<'a, 'b> {
             open: vec![],
             ends: vec![],
             moved: vec![],
+            equations: vec![],
             vars: vec![],
             guessed: vec![],
             leaves: false,
@@ -1348,7 +1362,7 @@ impl<'a> Elab<'a, '_> {
         // `f` can take entries off these, as well as add some.
         let kept = (self.pending.clone(), self.inferred.clone(), self.late.clone(), self.unfilled.clone(), self.guesses.clone());
         let sizes = [self.ctx.len(), self.lets.len(), self.locals.len(), self.children.len(), self.loops.len(), self.choices.len(),
-            self.ran.len(), self.open.len(), self.ends.len(), self.moved.len(), self.vars.len(), self.guessed.len(), self.starts.len(), self.splits.len(), self.notes.len()];
+            self.ran.len(), self.open.len(), self.ends.len(), self.moved.len(), self.vars.len(), self.guessed.len(), self.starts.len(), self.splits.len(), self.notes.len(), self.equations.len()];
         let (span, steps) = (trace::span("attempt", None, String::new), self.a.levels.steps());
         let result = f(self);
         let undone = undo(&result);
@@ -1374,6 +1388,7 @@ impl<'a> Elab<'a, '_> {
             self.starts.truncate(sizes[12]);
             self.splits.truncate(sizes[13]);
             self.notes.truncate(sizes[14]);
+            self.equations.truncate(sizes[15]);
             self.a.rollback(mark);
         }
         Ok(result)
@@ -1492,6 +1507,8 @@ impl<'a> Elab<'a, '_> {
         self.a.tick(d)?;
         if !self.guessed.is_empty() { self.reconsider(i, t, d)? }
         match &self.ast[i].kind {
+            X::Path(path) if let [name] = path.as_slice() && self.equations.contains(&name.kind)
+                && let Some(x) = self.settled_equation(name.kind, t, d)? => return Ok(x),
             X::Nat(n) if t != E::NAT => if let Some(x) = self.literal_of(self.ast[*n], t, d)? { return Ok(x) },
             X::Binary(..) | X::Unary(s::Unary::Not, _) if let Some((x, _)) = self.tested_bit(i, Some(t), d)? => return Ok(x),
             X::Binary(..) | X::Unary(s::Unary::Neg, _) | X::Call(..) if let Some(x) = self.numeric(i, t, d)? => return Ok(x),
@@ -1657,8 +1674,8 @@ impl<'a> Elab<'a, '_> {
                 init,
                 fields,
             } => return self.corec(target, *init, fields, t, d + 1),
-            X::Match(x, n, motive, arms) => {
-                return self.cases((*x, n), arms, *motive, Some(t), d + 1).map(|r| r.0);
+            X::Match(..) => {
+                return self.cases(i, Some(t), d + 1).map(|r| r.0);
             }
             _ => (),
         }
@@ -1733,7 +1750,8 @@ impl<'a> Elab<'a, '_> {
         }
         // An explicit reflexivity proof can have convertible endpoints
         // (e.g. a projection of a constructed record). Check its carrier
-        // here and leave endpoint reduction to the kernel.
+        // here and leave endpoint reduction to the kernel. A name says what
+        // it proves, so that has to fit.
         if self.module.has_parents && let Global(from, _) = self.a.head_of(u)
             && self.module.families.get(&from).is_some_and(|f| !f.parents.is_empty())
             && let Global(to, _) = self.a.head_of(t) && from != to
@@ -1747,7 +1765,7 @@ impl<'a> Elab<'a, '_> {
         if comparison.as_ref().is_err_and(|e| e.message == "type mismatch") && self.resolve_known()? {
             comparison = self.equate(u, t);
         }
-        if let Refl(carrier, _) = self.a.get(x)
+        if !matches!(self.ast[i].kind, X::Path(_)) && let Refl(carrier, _) = self.a.get(x)
             && let Id(expected, _, _) = self.a.get(t)
             && comparison.as_ref().is_err_and(|e| e.message == "type mismatch")
         {
@@ -1943,8 +1961,8 @@ impl<'a> Elab<'a, '_> {
                 self.block_end = prev;
                 return out;
             }
-            X::Match(x, n, motive, arms) if n.is_empty() => {
-                return self.cases((*x, n), arms, *motive, None, d);
+            X::Match(_, n, ..) if n.is_empty() => {
+                return self.cases(i, None, d);
             }
             &X::If { cond, capture, yes, no } => return self.conditional((cond, capture, yes, no), None, d),
             X::Project(..) | X::Generic(..) | X::Universes(..) | X::Unary(s::Unary::Explicit, _) => return self.call(i, &[], false, d),
@@ -2046,8 +2064,7 @@ impl<'a> Elab<'a, '_> {
         let [head] = path.as_slice() else { return false };
         self.ast[head.kind] == name && self.local(head.kind).is_none()
             && !self.lets.iter().any(|l| l.0 == Some(head.kind))
-            && !(self.function.is_some_and(|(h, _)| h.name.kind == head.kind) && !self.children.is_empty())
-            && self.module.lookup(name).is_none()
+            && !self.is_own(path) && self.module.lookup(name).is_none()
     }
     /// Whether this is `Squash::mk` of the built-in `Squash`.
     fn packs(&self, i: Index) -> bool {

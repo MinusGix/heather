@@ -30,6 +30,7 @@ What isn't `+`, `*`, `^` or a number should be an unknown, the same term twice b
 
 ## Log
 
+- 2026-12-24: Met again in `lib/std/finite/product.hthr`: `len(ys) + len(t) * len(ys) = Succ(len(t)) * len(ys)` is refused, and is proved for variables first (`List::len_pairs`).
 - 2026-12-24: Three more that `by ring` refuses on `Nat` with "ring expected a Nat polynomial", found with `lib/std/cost/merge_sort.hthr`:
 
   ```heather

@@ -1017,6 +1017,23 @@ fn bounds_before_hidden_parameters_reach_importers() {
     assert_eq!(built.modules["app"].restarts, 0);
 }
 
+/// `narrow` is only for a small `α`, and says nothing about the `α` of `put`,
+/// which has the same place in the text. The real error comes through.
+#[test]
+fn a_narrow_theorem_leaves_its_namespace_alone() {
+    let c = Cache::new();
+    let base = "theorem kept({ α: Type }, x: α): x == x { Refl() }
+        struct Box<α> { value: α }
+        namespace Box<α> {
+            theorem narrow(b: Box<α>): b == b { kept(b) }
+            fn put(x: α) -> Box<α> { Box { value: x } }
+        }";
+    build(&c.0, &[("base", base)]).unwrap();
+    let app = "import base; theorem wrong(x: Nat): Box::put(x).value == Succ(x) { Refl() }";
+    let error = build(&c.0, &[("app", app), ("base", base)]).unwrap_err().to_string();
+    assert!(error.contains("both sides compute to the same value"), "{error}");
+}
+
 /// A class that needs another one brings it along, from the cache too.
 #[test]
 fn needs_of_a_class_reach_importers() {
@@ -1055,6 +1072,25 @@ fn proof_constrains_inferred_universe() {
         ("b", "import a; theorem useIt: 1 == 1 = specialized(1);"),
     ]).unwrap();
     assert_eq!(b.modules["a"].declarations()[1].univ_params, 0);
+}
+
+/// The theorems of a namespace share the syntax of `A`, and the proof of one of
+/// them can make its own `A` small. The others keep theirs when a module starts over
+/// with all imports, as it does to report an error.
+#[test]
+fn theorems_of_a_namespace_have_universes_of_their_own() {
+    let cache = Cache::new();
+    let part = "axiom small(T: Sort, x: T): x == x;
+        namespace N<A> {
+            theorem open(x: A): x == x = Refl(x);
+            theorem narrowed(x: A): x == x = small(A, x);
+            theorem last(x: A): x == x = Refl(x);
+        }";
+    let project = build(&cache.0, &[("a", part), ("b", "import a; theorem used: 1 == 1 = N::open(1);")]).unwrap();
+    let params = |name: &str| project.modules["a"].declarations().iter().find(|d| d.name == name).unwrap().univ_params;
+    assert_eq!(["N::open", "N::narrowed", "N::last"].map(params), [1, 0, 1]);
+    let error = format!("{:?}", build(&cache.0, &[("a", part), ("b", "import a; theorem wrong: 1 == 2 = N::open(1);")]).err().unwrap());
+    assert!(error.contains("type mismatch"), "{error}");
 }
 
 /// After an error, a module is checked again with all of its imports, and these
@@ -1553,16 +1589,19 @@ fn bounds_before_implicit_values_import() {
 }
 
 // A declaration with a default argument is elaborated from its source, so it
-// can't come late. One restart has to be enough for it.
+// can't come late. One restart has to be enough for it, and none if the text
+// names its type.
 #[test]
 fn late_defaults_restart_once() {
     let cache = Cache::new();
-    let base = "struct Key { n: Nat } fn Key::plus(k: Key, by: Nat := 0) -> Nat { k.n }";
-    let app = "import base; fn first -> Nat { 1 } fn get(k: Key) -> Nat { k.plus() }";
+    let base = "struct Key { n: Nat } fn Key::plus(k: Key, by: Nat := 0) -> Nat { k.n } fn some -> Key { ⟨3⟩ }";
     build(&cache.0, &[("base", base)]).unwrap();
-    let b = build(&cache.0, &[("base", base), ("app", app)]).unwrap();
-    assert_eq!(b.modules["app"].restarts, 1);
-    b.verify_project_k1(FUEL).unwrap();
+    for (get, restarts) in [("get -> Nat { some.plus() }", 1), ("get(k: Key) -> Nat { k.plus() }", 0)] {
+        let app = format!("import base; fn first -> Nat {{ 1 }} fn {get}");
+        let b = build(&cache.0, &[("base", base), ("app", &app)]).unwrap();
+        assert_eq!(b.modules["app"].restarts, restarts, "{get}");
+        b.verify_project_k1(FUEL).unwrap();
+    }
 }
 
 // The client can load either meaning of a name first. It still has to be told

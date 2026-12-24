@@ -67,12 +67,16 @@ impl Ground<'_, '_, '_> {
         Ok(())
     }
 
+    /// Whether `a` is what a rule assumes, in `a → b`. What `b` mentions is a value
+    /// to find, also if its type is a variable and so could be a claim.
+    fn is_condition(&mut self, a: Local, b: Local) -> Result<bool> { Ok(self.el.a.is_closed(b) && self.claims(a)?) }
+
     fn offer_from(&mut self, f: Fact, loose: Vec<u16>) -> Result<Option<Rule>> {
         let (mut vars, mut conditions, mut memo) = (vec![], vec![], HashMap::default());
         let (mut prop, mut proof) = (self.unfilled(f.prop, &mut vars, &mut memo)?, self.unfilled(f.proof, &mut vars, &mut memo)?);
         while let N::Pi(a, b) = self.el.a.get(prop) {
             let x = self.variable(a)?;
-            if self.claims(a)? { conditions.push((x, self.value(a)?)) } else { vars.push(x) }
+            if self.is_condition(a, b)? { conditions.push((x, self.value(a)?)) } else { vars.push(x) }
             prop = self.el.a.sub(b, x)?;
             proof = self.el.a.put(N::App(proof, x))?;
         }
@@ -140,7 +144,7 @@ impl Ground<'_, '_, '_> {
             match self.el.a.get(prop) {
                 N::Pi(a, b) => {
                     let x = self.variable(a)?;
-                    if self.claims(a)? { conditions.push((x, self.value(a)?)) } else { vars.push(x) }
+                    if self.is_condition(a, b)? { conditions.push((x, self.value(a)?)) } else { vars.push(x) }
                     prop = self.el.a.sub(b, x)?;
                     proof = self.el.a.put(N::App(proof, x))?;
                 }

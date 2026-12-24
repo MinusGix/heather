@@ -773,8 +773,10 @@ namespace Fits {
     // By hand.
     theorem regFits_not(b: Bool, h: b == true → Void): (! b) == true { by ground(h) }
 
+    theorem rex_made(m, r, l, w, t, a, b: Bool, e: l == true, h: Sum::<a == true, b == true>): (m || r || (l && (w || t || a || b))) == true { by ground(e, h) }
+
     theorem regFits_rex(d: Dialect, f: Form, e: f.variant.encoding == Encoding::legacy, m: Sum::<RegField::needsRex(Form::reg(f)) == true, RegField::needsRex(RmField::register(Form::rm(f))) == true>): Form::head(d, f).rex == true {
-        by ground(e, m, Form::head)
+        rex_made(_, _, _, _, _, _, _, Path::along(|z| beq(z, Encoding::legacy), e), m)
     }
 
     theorem regFits_map(d: Dialect, f: Form, e: Form::mapOf(Form::opcodeKey(f)) == 4): Form::head(d, f).rex == true {
@@ -872,15 +874,39 @@ namespace Fits {
 
     theorem below_evexB(w: Seen, E: Slots, f: Form, n: Nat, k: Complete::Fits(w, E, f, n)): Form::head(w.d, f).evexB == true → w.h.evexB == true { by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, broadcast(k), rounded(k), Form::head, Form::upper, Prefixes::bit3, Prefixes::bit4, Select::lengthOf, Bits::toNat, Option::any, List::any, List::contains, Option::isSome) }
 
+    // By hand.
+    // The upper bits of a number that fits, as the head has them.
+    theorem upper_le(n, m: Nat, w: Within(n, m), e: (m % 8) == 0, l: Lt(m, 32)): Le(Form::upper(n), m) { by ground(w.snd.fst, w.snd.snd, e, l, Form::upper, Prefixes::bit3, Prefixes::bit4) }
+
+    theorem index_le(n, x, y: Nat, w: Within(n, x + y), a: Sum::<x == 0, x == 8>, b: Sum::<y == 0, y == 16>): Pair::<Le(8 * Prefixes::bit3(n), x), Le(16 * Prefixes::bit4(n), y)> { by ground(w.snd.fst, w.snd.snd, a, b, Prefixes::bit3, Prefixes::bit4) }
+
+    theorem v4_le(n, m: Nat, w: Le(Prefixes::bit4(n), Prefixes::bit4(m)), a: Sum::<m == 0, m == 16>): Le(16 * Prefixes::bit4(n), m) { by ground(w, a, Prefixes::bit4) }
+
+    theorem ll_le(h: Head, m: Byte, a: Bits(2), c: Nat, e: h.evexB == false, is: Bits::toNat(a) == c, le: Le(c, Select::lengthOf(h, m))): Le(Bits::toNat(a), Bits::toNat(h.ll)) { by ground(e, is, le, Select::lengthOf) }
+
+    theorem no_flag<A>(h: false == true): A { by ground(h) }
+
+    theorem below_bits({ w: Seen }, { E: Slots }, { f: Form }, { n: Nat }, k: Complete::Fits(w, E, f, n)): Pair::<Le(Form::head(w.d, f).r, w.h.r), Pair::<Le(Form::head(w.d, f).x, w.h.x), Pair::<Le(Form::head(w.d, f).b, w.h.b), Pair::<Le(Form::head(w.d, f).x4, w.h.x4), Le(Form::head(w.d, f).v4, w.h.v4)>>>> {
+        let t = w.parsed.tidy;
+        let i = index_le(_, _, _, rm(k).snd.snd.fst, t.x, t.x4);
+        (upper_le(_, _, reg(k).snd, t.r.fst, t.r.snd), (i.fst, (upper_le(_, _, rm(k).snd.fst, t.b.fst, t.b.snd), (i.snd, v4_le(_, _, vvvv(k).snd.fst, t.v4)))))
+    }
+
+    theorem below_ll({ w: Seen }, { E: Slots }, { f: Form }, { n: Nat }, k: Complete::Fits(w, E, f, n)): w.h.evexB == false → Le(Bits::toNat(Form::head(w.d, f).ll), Bits::toNat(w.h.ll)) {
+        |e| Basics::by_option(f.operands.rounding,
+            |a| ll_le(w.h, w.m, _, _, e, ll(f, w.d, a), length_le(k)),
+            |r, a| no_flag(Path::then(Path::back(e), (rounded(k, Path::along(|x| Option::isSome(x), a))).fst)))
+    }
+
     theorem below({ w: Seen }, { E: Slots }, { f: Form }, { n: Nat }, k: Complete::Fits(w, E, f, n)): Complete::Below(w.d, Form::head(w.d, f), w.h) {
         Complete::Below(
             same = (k.encoding, (map(k), opcode(k))),
             flags = (k.ok.lock, (below_addr(w, E, f, n, k), (rex(k).fst, (rex(k).snd, (wide(k), (below_evexB(w, E, f, n, k), k.ok.nd)))))),
             legacy = prefixes(k),
             seg = (seg(k).fst, |e| seg(k).snd(e).fst),
-            bits = by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, reg(k).snd, rm(k).snd.fst, rm(k).snd.snd.fst, vvvv(k).snd.fst, Form::head, Form::upper, Prefixes::bit3, Prefixes::bit4, Select::lengthOf, Bits::toNat, Option::any, List::any, List::contains, Option::isSome),
+            bits = below_bits(k),
             vvvv = (vvvv(k).snd.snd.fst, vvvv(k).snd.snd.snd.fst),
-            ll = by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, ll(f, w.d), rounded(k), length_le(k), Form::head, Form::upper, Prefixes::bit3, Prefixes::bit4, Select::lengthOf, Bits::toNat, Option::any, List::any, List::contains, Option::isSome),
+            ll = below_ll(k),
             mask = |e| (Basics::by_cases(beq(Option::getD(f.operands.mask, bv(0, 3)), bv(0, 3)), Basics::eq_of_beq(_, _), |a| by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, e(k.ok.mask(Sum::inl(Native::ne_of_beq_false(_, _, a)))), Form::head, Form::upper, Prefixes::bit3, Prefixes::bit4, Select::lengthOf, Bits::toNat, Option::any, List::any, List::contains, Option::isSome)), Basics::false_of_not(_, |a| e(k.ok.mask(Sum::inr(a)))))
         )
     }
@@ -1472,7 +1498,7 @@ namespace Every {
         })
     }
 
-    theorem append({ P: Line → Sort }, { a, b: List<Line> }, x: Every(P, a), y: Every(P, b)): Every(P, append(a, b)) {
+    theorem append({ P: Line → Sort }, { a, b: List<Line> }, x: Every(P, a), y: Every(P, b)): Every(P, std::data::list::list::append(a, b)) {
         Every(all = |l, m| match Complete::mem_append(a, b, m) {
             inl(c) => x.all(l, c),
             inr(c) => y.all(l, c)

@@ -30,7 +30,7 @@ match h.attempt(λ => self.larger()) {
 
 - **`h` is a heap that one is lent**, as a file is. Whether there is room can differ from day to day, so it comes in as an argument.
 - **A program that must not stop can say so.** `NeverStops(native(serve))` is a statement about compiled code. It is refused with the line of the `push` that spoils it.
-- **A piece may also change what it is lent, if it takes all its memory first:** `h.attempt_change(&mut shop, λ shop => shop.add(r))`. This is new since the first version, and comes from an import that touches five tables (§11).
+- **A piece may also change what it is lent, if it takes all its memory first:** `h.attempt_change(&mut shop, λ shop => shop.add(r))`. It comes from an import that touches five tables (§11), and **isn't decided yet** (question 111).
 - **New memory holds nothing until one writes to it.** Reading it earlier isn't undefined. There is no way to write it down.
 - **Memory goes back after its last use,** and that nothing is lost is part of the theorem.
 - **No effects.** I had one agent argue for them as hard as it could, and another for this (§11). They do some things better, and those stay without an answer here. I think a second kind of function costs more than they are worth.
@@ -330,7 +330,7 @@ h.attempt(λ => table.insert(k, v))                    // refused: `table` is ou
 **Take first, then change.** All that may ask comes first. What changes the table comes after it, and never asks. There are two forms:
 
 1. **The piece makes new things, and one puts them in after it.** That is `make_room` in §2, and needs only the rule above.
-2. **The piece changes `t` itself, and nothing in it asks after the first change:**
+2. *Proposed, not decided:* **the piece changes `t` itself, and nothing in it asks after the first change:**
 
 ```heather
 h.attempt_change(&mut table, λ table => table.insert(k, v))
@@ -362,7 +362,7 @@ With effects, the last one can say more: each place where the program may stop i
 Two ways, and I'd take the first:
 
 - **A second way to return.** After a call that may run out there is one test, or one jump that is never taken. The way back gives back what this routine holds, as its normal end does. It is ordinary code, and the compiler already has [routines with several ways to return](compiler-design.md#19-open-questions). It
-  costs a little code for each call.
+  costs a little code for each call. [One page](ran-out.md) follows a small routine through it, with today's bytes.
 - **A jump to the `attempt`,** which frees everything that was taken since. That is less code, but the heap must know "since", and every proof about a call has to know that the call may never come back.
 
 **Which heap a silent `push` uses** is one hidden argument, a pointer in a register. Outside any `attempt` it is the main heap.
@@ -441,8 +441,11 @@ theorem load_right(…): Holds(slots)(mem) → slot_at(slots)(i) = Some(x) → l
 ```
 
 - *Reading needs a proof* that the slot was written. Without it there is no call that one could write. So it is impossible, and not undefined.
-- *Asking "was it written?"* is fine in a proof. Compiled, it is refused, because nobody remembers. A hash table remembers in marks of its own: one byte for each slot, filled at the start, and `same: ∀ i. marks[i] = 1 → slots.written(i)` in its record. Then finding a mark *is* the proof.
+- *Asking "was it written?"* is fine in a proof. Compiled, it is refused, because nobody remembers. A hash table remembers in marks of its own: one byte for each slot, filled at the start, and a proof in its record that the marks tell the truth. Then finding a mark *is* the proof. The library has this as a type, `Marked<A>(n)`.
 - *If the elements own memory,* giving back the table means giving back each written one. Only the marks know which. So a type with `Slots` of such elements has to say how it finds them, with a proof that it agrees. `Vec` and `Buffer` say "the first `len`".
+
+**In the library** these are in [lib/std/memory](../../lib/std/memory/README.md), with their theorems and two hash tables on top. `Slots` calls it `s.Written(i)`, and `s.look(i)` is what a proof may ask.
+`Table<K, V>(homes, room)` has a fixed size and asks once. `HashMap<K, V>` grows. In both, the entries stand in the order of their homes and keys, so where they are doesn't depend on how they got there.
 
 **A list of `n` zeros** is something else: `List::filled(n, 0)` has contents, the same ones each time, and somebody has to write them. New pages from Linux are zero, so a large one can be free. That uses a promise of Linux, with a name of its own: `ZeroPages`.
 
@@ -779,11 +782,11 @@ Each step is useful if the next one never comes.
 
 | | Step | Strong when | Needs |
 | --- | --- | --- | --- |
-| 1 | **The types:** `Vec`, `Buffer(n)`, `Slots(n)` in `lib/std`, with their meaning and theorems. No compiler | a hash table with marks is written and proved with them | nothing. Can start now |
-| 2 | **A second way to return,** "ran out" | a routine calls one that may run out, and both theorems say so | calls in `lib/native/machine` |
+| 1 | **The types:** `Vec`, `Buffer(n)`, `Slots(n)` in `lib/std`, with their meaning and theorems. No compiler | a hash table with marks is written and proved with them | nothing. **Done:** [lib/std/memory](../../lib/std/memory/README.md). [Question 120](#16-questions-for-minus) is about its size |
+| 2 | **A second way to return,** "ran out" | a routine calls one that may run out, and both theorems say so | nothing, it turned out: the code has it already. [Written down](ran-out.md), with two questions for the others, and proved for [one program](../../examples/compiler-sketch/ran_out.hthr) |
 | 3 | **A heap:** pages, and classes for small blocks, where an empty page goes back to all. Written in Heather and compiled like everything else | it meets the contract `Heap` of the sketch, with real addresses. `classes_right` and `served` hold for it | 2 |
 | 4 | **`push` and giving back** | `Vec` grows in a loop. "Right, or it needs more than there is" and "nothing is lost" hold for the bytes | 3, and ownership: assumptions 1, 3 and 6 |
-| 5 | **`attempt`, `attempt_change` and `NeverStops`,** with their messages | the server of §2 compiles, `goes_on` is proved, and its three broken versions are refused with those texts. The import of §11 runs with too little memory and has whole rows. One theorem joins the source's `attempt` with the machine's | 4, and ownership: assumptions 4 and 7 |
+| 5 | **`attempt` and `NeverStops`,** with their messages. `attempt_change` too, if it is agreed | the server of §2 compiles, `goes_on` is proved, and its three broken versions are refused with those texts. The import of §11 runs with too little memory and has whole rows, in the form that is agreed by then. One theorem joins the source's `attempt` with the machine's | 4, and ownership: assumption 4, and 7 for `attempt_change` |
 | 6 | **The need:** `needs` on the code before the optimizer, "no more than before" for each pass, bounds for the library's containers | `fill_needs` for a real `Vec`, in a few lines. `heather build` prints the list | 4, and the optimizer's agreement on one more line in the theorem of a pass |
 | 7 | **Programs:** pages and the first stack from Linux, `Backed`, the theorem about `main` | the server runs for a day in 1 MiB, and answers `busy` when it should | 5, and part G |
 | 8 | **Arenas,** two heaps, small arrays in the frame, long chains without stack | a parser that never heard of arenas runs in one | 5, and ownership: assumption 2 |
@@ -794,7 +797,11 @@ Each step is useful if the next one never comes.
 
 ## 16. Questions for Minus
 
+**Answered on 2026-12-23,** passed on by the session that coordinates the work: 110 and 112 to 119 as recommended, and `attempt` in its first form for 111. `λ => e` for a function without arguments is agreed too. **Not decided: `attempt_change`,** the second form in 111. Nothing may depend on it until it is.
+
 **110. Does `v.push(x)` say nothing about memory?**
+
+*Agreed on 2026-12-23: (a).*
 
 ```heather
 fn squares(n: u64) → Vec<u64> { let mut v := Vec::new(); for i in n { v.push(i * i); } v }
@@ -805,28 +812,40 @@ Choices: (a) Yes. The source has the plain theorem, and the compiled one adds "o
 
 **111. Is `h.attempt(λ => …)` the way to go on, with the rule that the piece only reads what is outside?**
 
-*Changed after the first version: (d) is new, and I recommend it now in place of (a).*
+*Agreed on 2026-12-23: (a). (d) is open.*
+
+*(d) came after the first version, and I recommend it in place of (a).*
 
 Choices: (a) Yes, and `try_push` only for containers on a heap of one's own. (b) `try_push`, `try_insert` and so on in the whole library, as was once proposed for Rust. (c) `attempt` without the rule: after a no, what the piece was changing is whatever it was at that moment.
 (d) As (a), and a second form `h.attempt_change(&mut shop, λ shop => shop.add(r))`: the piece may change `shop`, if nothing in it asks after the first change. *Recommended:* (d). In both forms, after a no everything is as before. The import of §11 shows why (a) alone is too tight. The price is "take first, then change", and a library that offers both halves. (c) can come later as a third form, `attempt_on`, for things that one throws away after a no (§5).
 
 **112. Must a program that may stop say so?**
 
+*Agreed on 2026-12-23: (a).*
+
 Choices: (a) No. `heather build` prints where it can stop, and who cares writes `NeverStops`. (b) Yes: `main` says `may stop`, or it is refused. *Recommended:* (a). Most programs may stop, and a word that is always there isn't read.
 
 **113. Does the main heap ask Linux when it needs more, or take a fixed room at the start?**
+
+*Agreed on 2026-12-23: (a).*
 
 Choices: (a) On demand, and a program can choose a fixed room. On demand the theorem is "it stopped because Linux refused, and it needed more than it had". With a fixed room, `needs(…) <= room` can be proved to be enough. (b) Always fixed. That is what CakeML does. *Recommended:* (a). Most programs don't know a good number.
 
 **114. Is the need computed before the optimizer or after it?**
 
+*Agreed on 2026-12-23: (a).*
+
 Choices: (a) Before, and each pass proves that it needs no more. A number stays true with a new compiler, but is sometimes too large. (b) After: exact, and it may change with each version. *Recommended:* (a). It costs one more line in the theorem of each pass. Sharing results and moving work out of loops would have to leave requests alone, unless the need doesn't grow. For the stack only the depth can be known before, since frames get their size at the end.
 
 **115. May a program look at what it found in new memory?**
 
+*Agreed on 2026-12-23: (a).*
+
 Choices: (a) No. (b) As an answer of the heap: `h.found(n)` gives bytes that nothing is known about. *Recommended:* (a), until somebody has a program that is much faster with (b).
 
 **116. Is `Vec`'s room invisible, with `Buffer(n)` for who needs to see it?**
+
+*Agreed on 2026-12-23: (a).*
 
 ```heather
 Vec::with_room(100) = Vec::new()                                  // holds by Refl()
@@ -836,13 +855,19 @@ Choices: (a) Yes. (b) `v.room()` exists, and two vectors with the same elements 
 
 **117. Where does a small array go: is that the compiler's choice?**
 
+*Agreed on 2026-12-23: (a).*
+
 `let mut line := Buffer::new(4096)`. Choices: (a) Yes. Into the frame if its size is known, it is below a limit, and it doesn't leave the function. (b) A word for it, such as `Buffer::on_stack(4096)`, that is refused if it can't be done. *Recommended:* (a). `NeverStops` finds out if it went to the heap.
 
 **118. Do we close the question of effects for memory?**
 
+*Agreed on 2026-12-23: (b), as described.*
+
 Choices: (a) Yes. If they come one day, then for another reason. (b) Leave it open until step 5 has run on a larger program. *Recommended:* (b) in this form: we build steps 1 to 5 without them, and look again if "take first, then change" turns out too tight. Nothing in those steps would be thrown away. The import of §11 didn't change this: it needed a better rule, and no effects. It is one program, on paper.
 
 **119. When does memory go back: after the last use, or at the end of the scope?**
+
+*Agreed on 2026-12-23: (a).*
 
 ```heather
 let big := read_all(file);
@@ -851,3 +876,17 @@ long_work(n);
 ```
 
 Choices: (a) After the last use, so `long_work` has that room. (b) At the closing brace, as in Rust. *Recommended:* (a). Rust waits because giving back can *do* something there, such as opening a lock. Here it only gives memory back, and no value can tell when. The ownership design has (b) today, so this one is for both.
+
+**120. When does a hash table shrink?**
+
+*New, from step 1.*
+
+`HashMap` has room for 3, 6, 12, 24, … entries. With the 13th entry it moves to a table for 24. Now one entry is removed.
+
+- (a) It moves back at once. The size always follows from the number of entries. So two tables with the same entries are the same, and no operation's cost depends on what was done before. This is what is written and proved now.
+  A program that adds and removes one entry again and again, just at 12 and 13, moves all of them each time.
+- (b) It stays large until the program says `m.shrink()`, as in Rust. No such border, but the size then remembers the largest number there ever was: two tables with the same entries can differ, and going over a table that was large once stays slow.
+- (c) It moves back when it is only a quarter full. Moves are rare, as adding many entries pays for them, and the size still remembers a little: the same entries can be in one of two sizes.
+
+*Recommended:* (a). It gives the plainest theorem, `HashMap::ext`. A program that works at a border, or can't afford a move, says how many entries there can be and takes `Table`, which never moves.
+A table in one piece can't have everything: if it is always the same for the same entries, it has to move at some border, in both directions.

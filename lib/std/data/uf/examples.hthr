@@ -1,0 +1,17 @@
+// Equalities with reasons, in a small program that computes.
+import self::equalities;
+
+// 0 = 1 by 10, 2 = 1 by 20, and 3 = 4 by 30.
+fn three → Equalities<ℕ> { Equalities::new(5).add(0, 1, 10).add(2, 1, 20).add(3, 4, 30) }
+
+theorem follows: three().equal(0, 2) = true { Refl() }
+
+theorem apart: three().equal(0, 3) = false { Refl() }
+
+// From 0 to 1, and then the second equality from its right to its left.
+theorem why: three().explain(0, 2) = Some([UfStep::mk(UfEdge::mk(0, 1, 10), true), UfStep::mk(UfEdge::mk(2, 1, 20), false)]) { Refl() }
+
+theorem no_reason: three().explain(0, 3) = None { Refl() }
+
+// The union-find with checkpoints is back where it was.
+theorem undone: buf_rollback(buf_unions(buf_checkpoint(buf_new<ℕ>(5)), [UfEdge::mk(0, 1, 10), UfEdge::mk(1, 2, 20)])) = buf_new(5) { buf_undo(buf_new(5), _) }

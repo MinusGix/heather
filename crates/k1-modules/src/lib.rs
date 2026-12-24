@@ -12,10 +12,13 @@ use heather_syntax_v2::{self as s, Item};
 use std::{collections::{BTreeMap, BTreeSet}, fs, io::{self, Result}, path::{Path, PathBuf}, sync::OnceLock, time::Duration};
 pub mod editor;
 pub mod files;
+mod folder;
+pub use folder::folder;
 mod nominal;
 mod lazy;
 mod symbol;
 pub use symbol::Symbol;
+use symbol::{Names, Symbols};
 pub use lazy::{Client, Elaborated, Statements};
 pub use heather_elab_v2_arena::registry;
 mod registry_cache;
@@ -73,6 +76,8 @@ pub struct Build {
     pub declared: BTreeMap<String, Declared>,
     /// How long each of `modules` took, whether checked or read from the cache.
     pub times: BTreeMap<String, Duration>,
+    /// Nobody deletes the results while they are in use.
+    _folders: Option<folder::Folders>,
 }
 
 #[derive(Debug)]
@@ -89,6 +94,9 @@ pub struct Signature {
 impl Signature {
     pub fn reducible(&self) -> bool { self.unfolding.is_some() }
     pub fn is_theorem(&self) -> bool { self.proof.is_some() && !self.module_opaque }
+    /// Whether an importer looks at its body. A tactic written in Heather
+    /// looks at proofs.
+    fn opens(&self, live: bool) -> bool { self.reducible() || live && self.proof.is_some() }
 }
 
 fn invalid(e: impl std::fmt::Debug) -> io::Error {
@@ -207,6 +215,8 @@ struct Unit<'a> {
     filters: Vec<Filter>,
     private: BTreeSet<String>,
     source: &'a str,
+    /// Every name in the text, once.
+    symbols: Vec<&'a str>,
     imports: Vec<String>,
     // Name, kind and frontend facts (including named/implicit parameters).
     rows: Vec<Row>,
@@ -426,7 +436,7 @@ impl<'a> Unit<'a> {
                 let params = if explicit && tactics.is_empty() { vec![] } else {
                     h.params.iter().map(|p| (p.kind.mode, ast[p.kind.name.kind].to_owned())).collect()
                 };
-                forms.insert(widths.len(), Shape::Terms(Form { params, generic: h.params.partition_point(|p| p.kind.generic), lends, instance: decl.kind.instance, tactics, notation: Module::notation_of(&ast, h) }, measured));
+                forms.insert(widths.len(), Shape::Terms(Form { params, generic: h.params.partition_point(|p| p.kind.generic), lends, instance: decl.kind.instance, private: hidden, tactics, notation: Module::notation_of(&ast, h) }, measured));
             }
             if measured {
                 if tag == MODULE_OPAQUE {
@@ -445,7 +455,7 @@ impl<'a> Unit<'a> {
                 rows.push((name, tag, facts));
             }
         }
-        Ok(Self { label: String::new(), declared: Declared::of(&ast), import_spans, source, imports, filters, private, rows, widths, forms, tokens, derives, runs })
+        Ok(Self { label: String::new(), declared: Declared::of(&ast), import_spans, source, symbols: ast.symbols, imports, filters, private, rows, widths, forms, tokens, derives, runs })
     }
 
     /// Whether each row is a declaration of its own that no search finds.
@@ -487,10 +497,10 @@ fn state(ast: &mut s::Ast<'_>, id: s::DeclId, known: Option<(u16, &Expr)>) {
     // telescope. Each remaining inferred sort can generalize at most one
     // parameter. Keep the proof for more complex constraints (e.g. two
     // binders unified by its body). Replay still compares the entire type.
+    let mut small = Vec::new();
     if let Some((univ_params, mut ty)) = known && let Item::Theorem(h, ..) | Item::Fn(h, ..) = &ast[id].kind.item {
         let mut arity = h.universes.len();
-        let mut small = Vec::new();
-        for p in &h.params {
+        for (i, p) in h.params.iter().enumerate() {
             let Node::Pi(domain, rest) = &**ty else { return };
             ty = rest;
             // `M` in `<M: Monoid>` is a type too, and its universe can't be
@@ -498,17 +508,23 @@ fn state(ast: &mut s::Ast<'_>, id: s::DeclId, known: Option<(u16, &Expr)>) {
             if p.kind.generic && p.kind.mode == s::Mode::Annotated && matches!(&**domain, Node::Sort(_)) { return }
             if matches!(ast[p.kind.ty].kind, s::Expr::InferredSort) {
                 if matches!(&**domain, Node::Sort(l) if *l == k::LevelExpr::zero()) {
-                    small.push(p.kind.ty);
+                    small.push(i);
                 } else {
                     arity += 1;
                 }
             }
         }
         if usize::from(univ_params) != arity { return }
-        for i in small { ast.exprs[i.0 as usize].kind = s::Expr::Sort(None) }
     }
     let item = &mut ast.decls[id.0 as usize].kind.item;
     if let Item::Theorem(h, t, _) | Item::Fn(h, t, _) = item {
+        // The declarations of a namespace share the types of its parameters,
+        // so a type that changes here becomes one of its own.
+        for i in small {
+            let p = &mut h.params[i];
+            ast.exprs.push(s::Node { span: p.span, kind: s::Expr::Sort(None) });
+            p.kind.ty = s::ExprId(ast.exprs.len() as u32 - 1);
+        }
         let header = s::Header { name: h.name, universes: std::mem::take(&mut h.universes),
             params: std::mem::take(&mut h.params) };
         *item = Item::Axiom(header, *t);
@@ -633,6 +649,38 @@ fn private_slots(deps: &[Import<'_>]) -> Vec<bool> {
         .map(|&i| dep.segment.private.contains(&dep.segment.declarations()[i].name))).collect()
 }
 
+/// The operators that are linked where a root of a module stands. Its imports
+/// link some, and so do the directives before that root.
+fn links_before<'a>(dep: &Import<'a>, ast: &s::Ast<'_>, root: usize) -> impl Iterator<Item = &'a DesignationRow> {
+    let seg = dep.segment;
+    let own = ast.roots[..root].iter().filter(|&&root| matches!(ast[leaf(ast, root).1].kind.item, Item::LinkedDesignation(..))).count();
+    linked(&seg.registry_view).chain(seg.registry_delta.designations.iter().filter(|row| Module::linked_operator(row).is_some()).take(own))
+}
+
+/// The operators that these modules link for others.
+fn linked(view: &RegistryView) -> impl Iterator<Item = &DesignationRow> {
+    view.all_designations().values().flatten().filter(|row| Module::linked_operator(row).is_some_and(|(_, private)| !private))
+}
+
+/// The class of an operator, as the module that linked it meant it. `named`
+/// has all slots with the name of that class.
+fn class_of(deps: &[Import<'_>], slots: &[Symbol], row: &DesignationRow, named: &[usize]) -> Result<usize> {
+    let owner = deps.iter().find(|d| d.segment.registry_delta.designations.contains(row))
+        .ok_or_else(|| invalid("unknown designation"))?.segment;
+    let class = owner.known_as(&row.class_sym);
+    named.iter().copied().find(|&i| Some(&slots[i]) == class).ok_or_else(|| invalid("unknown designation class"))
+}
+
+/// Link these operators, and no others, where all imports are loaded in order.
+fn link_all<'r>(m: &mut Module, deps: &[Import<'_>], slots: &[Symbol], rows: impl Iterator<Item = &'r DesignationRow>) -> Result<()> {
+    let rows = rows.map(|row| {
+        let named: Vec<_> = slots.iter().enumerate().filter(|(_, s)| s.name == row.class_sym).map(|(i, _)| i).collect();
+        Ok((row, class_of(deps, slots, row, &named)? as u32))
+    }).collect::<Result<Vec<_>>>()?;
+    m.import_links(rows.into_iter()).map_err(invalid)?;
+    Ok(())
+}
+
 fn replay_imports(m: &mut Module, deps: &[Import<'_>], slots: &[Symbol], keep_proofs: bool, scoped: bool) -> Result<()> {
     // Resolve persistent symbols once per import plan, not by scanning
     // the full namespace for each constant in each declaration.
@@ -644,9 +692,9 @@ fn replay_imports(m: &mut Module, deps: &[Import<'_>], slots: &[Symbol], keep_pr
         m.scope_operators(|id| seg.slots.contains(&slots[id as usize]));
         if scoped {
             // Replay each source in its own scope, including its private locals.
-            let visible: HashSet<_> = seg.slots.iter().enumerate().filter_map(|(i, sym)| {
+            let visible: Symbols = seg.slots.iter().enumerate().filter_map(|(i, sym)| {
                 (i >= seg.import_count() || seg.scope.as_ref().is_none_or(|s| s.contains(sym)))
-                    .then_some(sym)
+                    .then_some(*sym)
             }).collect();
             m.import_scope(|id| access(visible.contains(&slots[id as usize]), private[id as usize]));
         }
@@ -654,6 +702,7 @@ fn replay_imports(m: &mut Module, deps: &[Import<'_>], slots: &[Symbol], keep_pr
             seg.symbol(id).and_then(|s| ids.get(s)).copied().ok_or(k::Error::Unknown(id))
         });
         let mut ast = dep.unit.ast();
+        link_all(m, deps, slots, links_before(dep, &ast, dep.roots.start))?;
         ast.roots = ast.roots[dep.roots.clone()].to_vec();
         // Generated arithmetic helpers precede the source declaration.
         let mut rows = dep.rows.iter().map(|&i| &seg.declarations()[i]).peekable();
@@ -705,7 +754,7 @@ fn compare(seg: &Segment, locals: &[usize], slots: &[Symbol], rows: Output,
 }
 
 fn compile_full(name: &str, unit: &Unit<'_>, deps: &[Import<'_>], slots: &[Symbol], prefix: Option<Module>,
-    view: &RegistryView, scope: Option<&HashSet<Symbol>>) -> Result<(Compiled, Module)>
+    view: &RegistryView, scope: Option<&Symbols>) -> Result<(Compiled, Module)>
 {
     let ast = unit.ast();
     // Live producers audit transitive assumptions. An inherited prefix
@@ -719,7 +768,7 @@ fn compile_full(name: &str, unit: &Unit<'_>, deps: &[Import<'_>], slots: &[Symbo
 }
 
 fn with_imports(name: &str, deps: &[Import<'_>], slots: &[Symbol], prefix: Option<Module>, live: bool,
-    view: &RegistryView, scope: Option<&HashSet<Symbol>>) -> Result<Module>
+    view: &RegistryView, scope: Option<&Symbols>) -> Result<Module>
 {
     let loading = trace::phase_of("load imports", "all");
     let mut m = if let Some(m) = prefix {
@@ -737,6 +786,7 @@ fn with_imports(name: &str, deps: &[Import<'_>], slots: &[Symbol], prefix: Optio
         let private = private_slots(deps);
         m.import_scope(|id| access(scope.contains(&slots[id as usize]), private[id as usize]));
     }
+    link_all(&mut m, deps, slots, linked(view))?;
     m.import_registrations(view).map_err(invalid)?;
     m.take_registry();
     Ok(m)
@@ -903,13 +953,9 @@ fn canonical_hash(slots: &[Symbol],
     Ok(digest(&bytes))
 }
 
-/// Part of every key in the cache. It changes when the elaborator may
-/// produce something else for the same text.
-const KEY: &[u8] = b"K1DB/modules17/function-instances-1";
-
-/// The folders of a cache.
-const SEGMENTS: &str = "segments";
-const RECEIPTS: &str = "receipts";
+/// Part of every key in the cache: a hash of the checker's own sources, which
+/// `build.rs` computes. So a change to them never meets old results.
+const KEY: &[u8] = env!("CACHE_KEY").as_bytes();
 
 /// The files of a project. Each is parsed when it is first needed.
 struct Project<'a>(BTreeMap<String, File<'a>>);
@@ -945,7 +991,7 @@ impl<'a> FromIterator<(String, Unit<'a>)> for Project<'a> {
 
 // Selecting a carrier also selects its constructors and own members.
 // Use the origin block even when the selection crosses another facade.
-fn select_family(done: &impl Finished, sym: &Symbol, selected: &mut HashSet<Symbol>) {
+fn select_family(done: &impl Finished, sym: &Symbol, selected: &mut Symbols) {
     let owner = &done[sym.module.as_str()];
     for (&start, block) in &owner.blocks {
         let Decl::IndBlock(b) = block else { continue };
@@ -967,7 +1013,7 @@ fn select_family(done: &impl Finished, sym: &Symbol, selected: &mut HashSet<Symb
 // An explicit facade forwards only its export edges. Union paths by
 // original symbol so a direct import can widen a diamond's selected view.
 fn visibility(unit: &Unit<'_>, done: &impl Finished, slots: &[Symbol])
-    -> Result<(Option<HashSet<Symbol>>, HashSet<Symbol>)>
+    -> Result<(Option<Symbols>, Symbols)>
 {
     let own: HashSet<&str> = unit.rows.iter().map(|r| r.0.as_str()).collect();
     let mut errors = Vec::new();
@@ -986,66 +1032,63 @@ fn visibility_of(
     done: &impl Finished,
     slots: &[Symbol],
     errors: &mut Vec<(s::Span, String)>,
-) -> (Option<HashSet<Symbol>>, HashSet<Symbol>) {
+) -> (Option<Symbols>, Symbols) {
     let facade = filters.iter().any(|f| f.export);
     let source = |s: &&Symbol| !s.name.starts_with(['#', '$']);
     // Importing a module gives each name the meaning it has there, so its
     // own declaration also hides an import of that name from its importers.
-    let shadowed = || slots.iter().filter(source).filter(|s| own.contains(s.name.as_str())).cloned();
-    let mut names = HashSet::default();
+    let own = Names::new(own.iter().copied());
+    let shadowed = || slots.iter().filter(|s| own.contains(s)).filter(source).copied();
+    let mut names = Names::default();
     if !facade && filters.iter().all(|f| f.selection.is_none())
         && imports.iter().all(|dep| done[dep.as_str()].hidden.is_empty() && done[dep.as_str()].scope.is_none())
-        && slots.iter().filter(source).all(|s| names.insert(s.name.as_str()))
+        && slots.iter().filter(source).all(|s| names.insert(s))
     { return (None, shadowed().collect()) }
-    let mut chosen = HashSet::default();
-    let mut scope = HashSet::default();
-    let mut hidden: HashSet<_> = slots.iter().cloned().collect();
-    let mut globs = HashSet::default();
+    let [mut chosen, mut scope, mut shown, mut globs] = [const { Symbols::new() }; 4];
     for ((dep, filter), &span) in imports.iter().zip(filters).zip(import_spans) {
         let parent = &done[dep.as_str()];
-        let mut missing = filter.selection.clone().unwrap_or_default();
-        let public = parent.slots.iter().filter(|s| !parent.hidden.contains(*s));
-        let mut family = HashSet::default();
-        if let Some(names) = &filter.selection {
-            for sym in public.clone().filter(|s| names.contains(&s.name)) {
+        let mut found = Symbols::new();
+        let all = if let Some(names) = &filter.selection {
+            let mut missing = names.clone();
+            for sym in parent.slots.iter().filter(|s| names.contains(&s.name) && parent.public().contains(s)) {
                 missing.remove(&sym.name);
-                select_family(done, sym, &mut family);
+                found.insert(*sym);
+                select_family(done, sym, &mut found);
             }
-        }
-        for sym in public {
-            if filter.export && filter.selection.is_none() {
-                globs.insert(sym);
-                continue
+            for name in missing {
+                errors.push((span, format!("module `{dep}` has no importable name `{name}` (it is private or unknown)")));
             }
-            if filter.selection.as_ref().is_some_and(|s| !s.contains(&sym.name)) && !family.contains(sym) {
-                continue
-            }
-            if filter.selection.is_some() { chosen.insert(sym); }
-            scope.insert(*sym);
-            if !facade || filter.export { hidden.remove(sym); }
+            found.keep(parent.public());
+            chosen.add(&found);
+            &found
+        } else { parent.public() };
+        if filter.export && filter.selection.is_none() {
+            globs.add(all);
+            continue
         }
-        for name in missing {
-            errors.push((span, format!("module `{dep}` has no importable name `{name}` (it is private or unknown)")));
-        }
+        scope.add(all);
+        if !facade || filter.export { shown.add(all) }
     }
+    let mut hidden: Symbols = slots.iter().copied().collect();
+    hidden.remove(&shown);
     // Selecting a name settles which module supplies it here.
-    let selected: HashSet<_> = chosen.iter().map(|s| s.name.as_str()).collect();
-    scope.retain(|s| {
-        let keep = !selected.contains(s.name.as_str()) || chosen.contains(s);
-        if !keep { hidden.insert(*s); }
-        keep
-    });
-    // A glob loses to an explicit name or another origin with that name.
-    let mut taken: HashSet<_> = own.iter().copied().chain(scope.iter().map(|s| s.name.as_str())).collect();
-    let mut clashes = HashSet::default();
-    for sym in &globs {
-        if !taken.insert(sym.name.as_str()) { clashes.insert(sym.name.as_str()); }
+    if !chosen.is_empty() {
+        let mut selected = Names::default();
+        for sym in chosen.list() { selected.insert(&sym); }
+        let lost = scope.list().into_iter().filter(|s| selected.contains(s) && !chosen.contains(s)).collect();
+        scope.remove(&lost);
+        hidden.add(&lost);
     }
-    for sym in globs {
-        if !clashes.contains(sym.name.as_str()) || scope.contains(sym) {
-            hidden.remove(sym);
-            scope.insert(*sym);
-        }
+    // A glob loses to an explicit name or another origin with that name.
+    if !globs.is_empty() {
+        let mut taken = own.clone();
+        for sym in scope.list() { taken.insert(&sym); }
+        let globs = globs.list();
+        let mut clashes = Names::default();
+        for sym in &globs { if !taken.insert(sym) { clashes.insert(sym); } }
+        let won = globs.into_iter().filter(|s| !clashes.contains(s) || scope.contains(s)).collect();
+        hidden.remove(&won);
+        scope.add(&won);
     }
     hidden.extend(shadowed());
     (Some(scope), hidden)
@@ -1245,18 +1288,17 @@ impl<'a> From<&'a Path> for Caches<'a> {
 impl<'a> From<&'a PathBuf> for Caches<'a> {
     fn from(dir: &'a PathBuf) -> Self { dir.as_path().into() }
 }
-impl Caches<'_> {
-    fn of(&self, file: &File<'_>) -> &Path { if file.library { self.library } else { self.own } }
-}
 
 /// How many of these files a check may have to look at. Imports come first.
 pub fn unchecked(caches: Caches<'_>, files: &[files::Source]) -> usize {
+    let receipts = schedule::map(files, |file| {
+        let dir = folder::receipts(if file.library { caches.library } else { caches.own });
+        (digest(file.text.as_bytes()), Receipt::read(&dir, &file.name))
+    });
     let mut offers = HashMap::default();
-    for file in files {
-        let text = digest(file.text.as_bytes());
+    for (file, (text, old)) in files.iter().zip(receipts) {
         let imports: Option<Vec<_>> = file.imports.iter().map(|name| Some((name.as_str(), *offers.get(name.as_str())?))).collect();
-        let dir = if file.library { caches.library } else { caches.own };
-        if let (Some(imports), Some(old)) = (imports, Receipt::read(&dir.join(RECEIPTS), &file.name))
+        if let (Some(imports), Some(old)) = (imports, old)
             && old.text == text && old.matches(receipt::stamp(&file.name, text, &imports))
         {
             offers.insert(file.name.as_str(), old.offer);
@@ -1313,9 +1355,7 @@ fn build_project(caches: Caches<'_>, project: &Project<'_>, all: bool) -> Result
     }
     let blocked: Vec<_> = pending.iter().filter(|(_, n)| **n > 0).collect();
     if !blocked.is_empty() { return Err(invalid(("import cycle blocks", blocked))) }
-    for cache in [caches.own, caches.library] {
-        for dir in [SEGMENTS, RECEIPTS] { fs::create_dir_all(cache.join(dir))? }
-    }
+    let folders = folder::Folders::open(caches)?;
     // A text with a receipt was parsed before. All others are parsed first,
     // since no module is checked while one doesn't parse.
     let files: Vec<_> = project.0.iter().collect();
@@ -1323,9 +1363,9 @@ fn build_project(caches: Caches<'_>, project: &Project<'_>, all: bool) -> Result
         let _job = trace::job("parse", || (*name).clone());
         let reading = trace::phase("read receipts");
         let text = digest(file.source.as_bytes());
-        let old = if all || trace::rechecks(name) { None } else { Receipt::read(&caches.of(file).join(RECEIPTS), name) }.filter(|old| old.text == text);
+        let old = if trace::rechecks(name) { None } else { Receipt::read(&folders.of(file).receipts, name) }.filter(|old| old.text == text);
         drop(reading);
-        if old.is_none() { file.parse()?; }
+        if all || old.is_none() { file.parse()?; }
         Ok((name.as_str(), (text, old)))
     });
     let mut receipts = HashMap::default();
@@ -1341,7 +1381,8 @@ fn build_project(caches: Caches<'_>, project: &Project<'_>, all: bool) -> Result
         let first = result.batches.iter().flatten().find_map(|name| failed.iter().position(|(n, _)| n == name));
         return Err(failed.swap_remove(first.unwrap()).1)
     }
-    schedule::run(&mut result, project, caches, receipts)?;
+    schedule::run(&mut result, project, &folders, receipts, all)?;
+    result._folders = Some(folders);
     Ok(result)
 }
 
