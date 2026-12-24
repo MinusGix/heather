@@ -20,8 +20,8 @@ theorem transpose_mul<K: CommSemiring>({ m, n, p: ℕ }, A: Matrix<m, n, K>, B: 
 theorem dot_transpose<K: CommSemiring>({ m, n: ℕ }, A: Matrix<m, n, K>, x: Vector<n, K>, y: Vector<m, K>): dot(A * x, y) ≈ dot(x, Aᵀ * y)
 ```
 
-All of this is checked, apart from the spelling. Today `A * B` is `A.mul(B)` when the sizes differ, and `Aᵀ` is `A.transpose`
-([what is missing](#what-is-missing-in-the-language)). `Matrix::of` takes both sizes from the rows. A row that is too short is an error there, and so is
+All of this is checked, in the spelling of the trials: `A.mul(B)` and `A.transpose`. Since then it can be written as here
+([what was missing](#what-is-missing-in-the-language)). `Matrix::of` takes both sizes from the rows. A row that is too short is an error there, and so is
 `Matrix<2, 4, Int>` for `A`.
 
 No statement and no proof here has a cast. `B` has `n` rows since `A` has `n` columns, and both say `n`.
@@ -143,7 +143,7 @@ In the order in which I would like them. I leave all of them to whoever has the 
 
 1. [[rw-between-two-types]]: `rw(h)` with `h: A ≈ B` in `A * C`. **Done**, also for `rw(Matrix::mul_assoc)` without arguments. It needs
    `register rw Matrix::mul_congr;`.
-2. [[matrix-symbols]]: `A * B` and `c * A` for two types, `Aᵀ`, `A[i, j]`, and goals that show them.
+2. [[matrix-symbols]]: `A * B` and `c * A` for two types, `Aᵀ`, and goals that show them. **Done**. `A[i, j]` is `A[(i, j)]` until question 233 is decided. It is written like that in `crates/k1-cli/tests/matrices.hthr`. The goal shows an entry as `A.entry(i, j)`.
 3. [[sum-body-knows-its-range]]: `∑ k < n, A[i, k]` has to know that `k < n`. **Done.** For `∑ i < len(xs), xs[i]` the message says what to write.
 4. [[omega-proves-and]]: the bound of `A[i, j]` is `i < m ∧ j < n`. **Done.**
 5. [[calc-along-an-instance-of-setoid]]: `calc` doesn't chain `A ≈ B ≈ C` for matrices, though it does for numbers.

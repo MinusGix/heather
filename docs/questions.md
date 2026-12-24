@@ -64,16 +64,11 @@ A yes takes the recommendation. The link has the reasons.
 | **171** | When do vectors come? They bring 1.5 to 6.5 times in `sum`, `dot`, `reverse`, `count_bits` and `matmul`, and are the most work of all | After the changes without vectors, which bring us from 4 times `gcc -O2` to 1.1 or 1.2 times | |
 | **290** | The compiler will do a loop over bytes 32 at a time where it can prove that this is the same. Where it can't, as in a hash, the output has a line: `hash: one word at a time: there is no instance of CommMonoid<u64>(mixed)`. Is that enough, or should one be able to say in the source that a loop must be fast? | The line is enough. Whoever needs it writes `Lanes::fold_list(32, …)`, which always goes 32 at a time. So the language gets no new word | |
 | **302** | A `rule theorem` is a theorem that the optimizer may use: `x - (x & y) == x & (x ⊕ y)`. If a file has such rules, does everybody who imports it get them? Then an import can change which code is made, and never what it returns | Yes. The other way is a list in `heather.toml`, which people would forget | |
-| **281** | May every theorem stand after `by`, without `register tactic`? `by monoid` would use the theorem `monoid` and find its arguments | Yes | |
-| **282** | What does a generator make? A description of the type as data, with ordinary functions and theorems on it, or new declarations such as `red_is_not_blue`? | Descriptions first. The other way only for what needs a name or a fast program | |
-| **283** | Does today's `Tac<Expr>` go away when requests with typed answers exist? No file in `lib` runs one | Yes, and nothing is added to it until then | |
-| **284** | Should the type of a tactic say whether "no" means "it is false" or "I didn't find it"? | Yes, two types: `Answer` and `Step` | |
-| **285** | When a solver is compiled one day, does its answer count as a proof? | No. It finds, and the kernel checks | |
+| **305** | In a binary search the processor can't guess the `if`, and code without a jump would be four times as fast. In a merge it is four times as slow. The compiler can't see which it is. How does the programmer say it? | A mark that means nothing, and that only the optimizer reads: `if Native::unguessable(xs[m] < c) { … }`. Proofs stay as they are | |
+| **285** | When a solver is compiled one day, does its answer count as a proof? You want this kept open: a compiled *check* with a proof is what large theorems from outside need | Decide when a real file is too large for the kernel. Such a theorem would say that it rests on a run ([more](metaprogramming/tactics-in-heather-design.md#compiled-answers-question-285)) | Nothing |
 | **101** | May the small kernel have one shortcut? To compare `f(a, b)` with `f(a, c)`, it would compare `b` with `c` first, and only unfold `f` if they differ. We agreed that it gets no shortcuts, so that it stays easy to trust. It is about 40 lines, and a yes from it is always the ordinary rule for calls. With it, 231 proofs of `lib/std` are too slow for the small kernel, and without it 424 | **Wait** (changed on 24 December). A checker written in Lean, proved to follow the rules, now accepts 18,604 of the 19,378 declarations of `std`. A shortcut *there* costs no trust, since its proof covers it. So the small kernel may not need one. We are counting which proofs neither of the two finishes | The last commit of the kernel review |
 | **100** | May the fast kernel remember the type of a term by the variables that the term mentions, and not by all that are in scope? Then it would find the type again in more places. But this is trusted code | Yes, try it, and keep it only if it's clearly faster | Nothing is built before your answer |
 | **102** | May the fast kernel take over what another part of the same run has just checked? Each module has a kernel of its own, and it checks all imports again. [Taking them over](../issues/kernel-takes-over-what-it-checked.md) would save 6% of the time for all of `lib/x86`, and next to nothing when you edit one file. It is trusted code | Not now. The gain is small for something that has to be right, and the design stays in the issue | Nothing is built before your answer |
-| **96** | May there be an `&` to something that holds an `&mut`? Asking an iterator how many are left would then be `it: &Iter`. But the number behind the `&mut` could still change through a copy that was taken out before, so `&` would not mean the value there | No, for now. Such a function takes `&mut Iter`. A finer rule, like Rust's, can come later, and no program breaks | |
-| **97** | May one thing be lent for reading twice in one call, as in `same(&xs, &xs)`? It is proved in the prototype. Its price is a more careful rule about what the caller knows after such a call | Yes. Comparing a thing with itself is common, and otherwise one of the two would have to be a copy | |
 | **151** | Going through an input reads `for line in &mut input { … }`, as in Rust. Afterwards `input` is what is left. Is that the spelling? | Yes. `for line in input` stays for a list, which doesn't change | |
 | **152** | Does `main` get its things by the names of its parameters? `fn main(args: List<Text>, input: &mut R, out: &mut W, errors: &mut E) → u8`. The names would be `args`, `input`, `out`, `errors`, `disk` and `clock`, in any order, and the answer is the exit status | Yes. A type can't say which it is, since `out` and `errors` are both `Write`. A name that isn't one of these is an error | Step 7 of [the outside world](language/outside-world-design.md#12-what-to-build) |
 
@@ -81,9 +76,9 @@ Reasons: [60 to 69](infrastructure/issue-review-2026-12.md#questions-for-minus),
 [160 and 161](native/x86-vectors.md#floating-point-and-mxcsr), [162 and 163](native/x86-instructions.md#string-instructions),
 [181 and 182](../issues/divides-and-congruence-notation.md),
 [120 and 121](native/memory-design.md#16-questions-for-minus), [183](../issues/division-mod-a-prime.md), [184 to 186](native/field-arithmetic-design.md#questions), [270 to 272](native/arm-design.md#questions),
-[96 and 97](language/ownership-k1-design.md#t-means-the-value), [240](infrastructure/projects-and-packaging-design.md#6-decisions-for-minus),
+[240](infrastructure/projects-and-packaging-design.md#6-decisions-for-minus),
 [241](../issues/declarations-in-any-order.md), [242](../issues/testing-architecture.md), [243](../issues/furnace-concurrent-jobs.md),
-[244](../issues/enabling-area-directions.md), [290](native/vectors-in-the-source.md#who-has-to-look-at-what), [300 to 304](native/compiler-design.md#19-open-questions), [170 and 171](../bench/what-would-help.md), changes 4 and 3,
+[244](../issues/enabling-area-directions.md), [290](native/vectors-in-the-source.md#who-has-to-look-at-what), [300 to 305](native/compiler-design.md#19-open-questions), [170 and 171](../bench/what-would-help.md), changes 4 and 3,
 [25, 26, 29 and 30](native/compiler-design.md#questions-about-object-files), [27 and 28](native/representations-design.md#questions-for-minus).
 
 ## Needs some thought
@@ -199,23 +194,6 @@ So what is proved about the calls of `main`, for every input that ends, holds at
 Read: [programs that may never end](language/outside-world-design.md#9-programs-that-may-never-end), at "Perhaps `Run` isn't needed", and [the statement about `main`](language/outside-world-design.md#7-what-we-assume-about-linux).
 Waits: the theorem about `main`, on the side of the compiler. The processor's side is proved and fits both answers: it speaks of the calls so far, also for [`yes`](../lib/x86/Thread/Programs/Yes.hthr), which never ends.
 
-### 280. How does one write a tactic?
-
-As a function whose type says that the answer is right. This one decides every equation of its kind, and both answers carry their proof:
-
-```heather
-fn solve(e: Equation) → Answer(e)
-```
-
-The elaborator only turns the goal into `e`, and the kernel evaluates `solve(e)`.
-
-- (a) This way, and requests to the elaborator with typed answers where no small language covers the goals. *Recommended.*
-- (b) Only requests: a tactic is a program that asks about the goal and builds a term.
-- (c) A language of its own for tactics, with patterns and backtracking.
-
-Read: [in short, and one program step by step](metaprogramming/tactics-in-heather-design.md#1-in-short), then [side by side](metaprogramming/tactics-in-heather-design.md#6-side-by-side).
-Waits: everything about tactics and generators in Heather.
-
 ## Worth reading
 
 In this order. The parts named are enough to object to the design.
@@ -223,7 +201,7 @@ In this order. The parts named are enough to object to the design.
 1. **[Ownership](language/ownership-k1-design.md)**: §1, §2, the programs in §3, and §6. It has your answers now, and the compiler is built on it next.
 2. **[Memory](native/memory-design.md)**: §1, §2, and in §11 the program with five tables. You have agreed to its questions, except 111.
 3. **[What to bring back first](infrastructure/issue-review-2026-12.md#what-to-bring-back-first)**: fifteen things that the change of kernels lost, in order. Is the order right?
-4. **[Tactics written in Heather](metaprogramming/tactics-in-heather-design.md)**: §1 and §3. It goes with question 280.
+4. **[Tactics written in Heather](metaprogramming/tactics-in-heather-design.md)**: §10 is new: your answers, and what follows from "goals are return types".
 5. **[A small elaborator that does a lot](elaborator/small-elaborator-design.md)**: §1, §2 and §6. It has been a proposal since 22 December.
 
 Files that show the style of new library code. The others will be written like them:

@@ -39,6 +39,7 @@ mod declared;
 mod guess;
 mod operators;
 mod notation;
+mod two_types;
 mod registrations;
 mod hydration;
 mod info;
@@ -1707,7 +1708,15 @@ impl<'a> Elab<'a, '_> {
                         self.ctx.push((Some(p.kind.name.kind), dom));
                     } else {
                         self.params(std::slice::from_ref(p), d)?;
-                        self.equate(self.ctx.last().unwrap().1, dom)?;
+                        // `λ => e`, where the parser put both at the `λ`.
+                        let unwritten = self.ast[p.kind.ty].span == p.kind.name.span;
+                        let given = self.ctx.last().unwrap().1;
+                        if unwritten && self.tried(|el| el.equate(given, dom))?.is_err() {
+                            let ty = self.format_local(dom, self.ctx.len() - 1);
+                            return Err(tactics::err(format!("`λ =>` makes a function of `Unit`, and this one takes a `{ty}`. If the argument isn't used, write `λ _ =>`"))
+                                .at(p.kind.name.span))
+                        }
+                        self.equate(given, dom)?;
                     }
                     goal = cod;
                 }
@@ -2060,7 +2069,7 @@ impl<'a> Elab<'a, '_> {
             }
             X::Unary(s::Unary::Neg, a) => return self.negated(*a, None, d),
             &X::Binary(op @ (Binary::Add | Binary::Sub | Binary::Mul | Binary::Div | Binary::Rem | Binary::Lt | Binary::Le
-                | Binary::Gt | Binary::Ge), a, b) => return self.arithmetic(op, a, b, None, d),
+                | Binary::Gt | Binary::Ge | Binary::Divides), a, b) => return self.arithmetic(op, a, b, None, d),
             &X::Binary(Binary::Compose, g, f) => return self.composed(g, f, d),
             X::Binary(Binary::Ne, a, b) => {
                 let (eq, sort) = self.identity(None, *a, *b, d)?;

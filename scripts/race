@@ -214,7 +214,7 @@ def main():
 
     found = {}
     for p in chosen:
-        found[p] = {"form": built[p][1], "code": digest(forms[built[p][1]]["code"]) if built[p][1] else None, "refused": {f: forms[f]["said"] for f in chosen[p]["forms"] if not forms[f]["ok"]}, "versions": {}}
+        found[p] = {"form": built[p][1], "refused": {f: forms[f]["said"] for f in chosen[p]["forms"] if not forms[f]["ok"]}, "versions": {}}
         for v in built[p][0]:
             c, t = counts[p, v], times[p, v]
             sizes = [{"size": r[0][0], "cycles": min(x[1] for x in r), "worst": max(x[1] for x in r), "half": min(x[2] for x in r)} for r in zip(*t)]
@@ -289,11 +289,18 @@ def difference(name, before, now):
 def speed(f, version): return f["versions"][version]["sizes"][0]["cycles"]
 
 
+def changed_much(then, now):
+    """What an explanation was written for, if the code for an item has changed since. A jump at the start of a function doesn't count, or a register."""
+    if then is None or now is None: return "" if then == now else "before it compiled" if now else f"with {then:.2f} instructions"
+    return f"with {then:.2f} instructions" if abs(then - now) > now / 100 else ""
+
+
 def page(name, about, f, facts):
     source, versions, form = BENCH / "programs" / name, f["versions"], f["form"]
     out = [f"# {name}: {about['asks'][0].lower() + about['asks'][1:]}\n", facts]
-    old = "why" in about and about.get("code") != f["code"]
-    out.append(about.get("why", "Nobody has looked into this one yet.") + (" **This was written for older machine code.**" if old else "") + "\n")
+    now = versions["heather"]["instructions"] if form else None
+    old = "why" in about and changed_much(about.get("instructions"), now)
+    out.append(about.get("why", "Nobody has looked into this one yet.") + (f" **This was written for older machine code, {old}.**" if old else "") + "\n")
     out.append(f"Cycles for one {about['item']}: the best round, and the worst in brackets.\n\n| size | " + " | ".join(NAMES[v] for v in versions) + " |\n|--:|" + "--:|" * len(versions))
     for i, s in enumerate(versions["gcc"]["sizes"]):
         out.append(f"| {s['size']:,} | " + " | ".join(f"{r['sizes'][i]['cycles']:.2f} ({r['sizes'][i]['worst']:.2f})" for r in versions.values()) + " |")
@@ -307,7 +314,7 @@ def page(name, about, f, facts):
     rows = max(len(s[1]) for s in sides)
     lines = ["".join(h.ljust(wide) for h, _ in sides).rstrip()] + ["".join((s[i] if i < len(s) else "").ljust(wide) for _, s in sides).rstrip() for i in range(rows)]
     out.append("## Machine code\n\nIn front of each instruction is how often it runs for one " + about["item"] + ". A dot stands for a few times in all, and nothing for never.\n\n```\n" + "\n".join(lines) + "\n```\n")
-    if form: out.append(f"`code` in bench/programs.toml is `{f['code']}` for this machine code.\n")
+    if form: out.append(f"`instructions` in bench/programs.toml is {now:.2f} for this machine code.\n")
     return "\n".join(out)
 
 

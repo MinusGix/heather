@@ -11,7 +11,7 @@ pub enum Kind {
     LParen, RParen, LBrace, RBrace, LBracket, RBracket,
     Dot, Comma, Semi, Colon, Scope, Question, At, Pipe,
     Assign, Define, FatArrow, Arrow, Iff, Or, And, Disj, Conj, Eq, Ne, Lt, Le, Gt, Ge,
-    Concat, Approx, Then, Compose, LAngle, RAngle, Plus, Minus, Star, Slash, Percent, Bang, Not, Turnstile, Squash, Exists, LeftArrow,
+    Concat, Approx, Divides, Then, Compose, LAngle, RAngle, Plus, Minus, Star, Slash, Percent, Bang, Not, Turnstile, Squash, Exists, LeftArrow,
     Invalid, Eof,
 }
 
@@ -107,7 +107,8 @@ pub fn lex(source: &str) -> Vec<Token> {
                 valid
             } => Str,
             'b' if take(&mut chars, '"') => string(&mut chars),
-            c if c.is_alphabetic() || c == '_' => {
+            // `Aᵀ` is the transpose of `A`, and not a name.
+            c if c != 'ᵀ' && c.is_alphabetic() || c == '_' => {
                 let rest = chars.as_str();
                 let mut i = 0;
                 while let Some(&byte) = rest.as_bytes().get(i) {
@@ -117,7 +118,7 @@ pub fn lex(source: &str) -> Vec<Token> {
                         break;
                     } else {
                         let ch = rest[i..].chars().next().unwrap();
-                        if !ch.is_alphanumeric() { break; }
+                        if ch == 'ᵀ' || !ch.is_alphanumeric() { break; }
                         i += ch.len_utf8();
                     }
                 }
@@ -180,7 +181,7 @@ pub fn lex(source: &str) -> Vec<Token> {
             '|' if take(&mut chars, '|') => Or,
             '&' if take(&mut chars, '&') => And,
             '+' if take(&mut chars, '+') => Concat,
-            '≫' => Then, '∘' => Compose, '≈' => Approx, '⟨' => LAngle, '⟩' => RAngle,
+            '≫' => Then, '∘' => Compose, '≈' => Approx, '∣' => Divides, '⟨' => LAngle, '⟩' => RAngle,
             '←' => LeftArrow, '∃' => Exists, '¬' => Not, '⊢' => Turnstile, '∥' => Squash,
             '⊥' => Ident,
             '→' => Arrow, '↔' => Iff, '∨' => Disj, '∧' => Conj,

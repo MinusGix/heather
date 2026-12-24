@@ -935,7 +935,8 @@ fn detect_unused_imports(source: &str, ast: &s::Ast<'_>, build: &Build, imports:
                     | s::Binary::Lt
                     | s::Binary::Le
                     | s::Binary::Gt
-                    | s::Binary::Ge,
+                    | s::Binary::Ge
+                    | s::Binary::Divides,
                 ..
             )
         )

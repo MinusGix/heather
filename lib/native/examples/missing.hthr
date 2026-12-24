@@ -17,10 +17,10 @@ fn low_byte(x, y: u64) → u64 { (x + y) & 255 }
 fn low_byte_native → Native(low_byte) { by read }
 
 // With small words, that is their sum.
-fn small_low_byte(x, y: u64) → u64 {
+fn small_low_byte(x, y: u64) → Option<u64> {
     if x < 100 {
-        if y < 100 { (x + y) & 255 } else { 0 }
-    } else { 0 }
+        if y < 100 { Some((x + y) & 255) } else { None }
+    } else { None }
 }
 
 fn small_low_byte_native → Native(small_low_byte) { by read }

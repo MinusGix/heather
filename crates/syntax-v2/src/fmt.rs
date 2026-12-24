@@ -718,14 +718,14 @@ impl<'a> Printer<'a> {
                 }
                 Call(f, args) if let Path(path) = &self.ast[*f].kind
                     && let [op] = path.as_slice()
-                    && matches!(self.ast[op.kind], "|-" | "~" | "↑" | ".." | "∙" | "⊓" | "⊔" | "⁻¹" | "<-" | "<<" | ">>" | "|" | "&" | "⊕" | "^") =>
+                    && matches!(self.ast[op.kind], "|-" | "~" | "↑" | ".." | "∙" | "⊓" | "⊔" | "⁻¹" | "ᵀ" | "<-" | "<<" | ">>" | "|" | "&" | "⊕" | "^") =>
                 {
                     let op = self.ast[op.kind];
                     let x = E(args[0].kind.value);
                     match op {
                         "~" | "↑" => todo.extend([S(op), x]),
                         "<-" => todo.extend([S("<- "), x]),
-                        "⁻¹" => todo.extend([x, S(op)]),
+                        "⁻¹" | "ᵀ" => todo.extend([x, S(op)]),
                         _ => todo.extend([x, S(" "), S(op), S(" "), E(args[1].kind.value)]),
                     }
                 }
@@ -814,7 +814,7 @@ fn operator(op: Binary) -> &'static str {
     use Binary::*;
     match op {
         Arrow => " -> ", Iff => " ↔ ", Or => " || ", And => " && ", Disj => " ∨ ", Conj => " ∧ ",
-        Eq => " == ", Ne => " != ", Lt => " < ", Le => " <= ", Gt => " > ", Ge => " >= ",
+        Eq => " == ", Ne => " != ", Lt => " < ", Le => " <= ", Gt => " > ", Ge => " >= ", Divides => " ∣ ",
         Add => " + ", Sub => " - ", Mul => " * ", Div => " / ", Rem => " % ",
         Then => " ≫ ", Compose => " ∘ ",
     }
