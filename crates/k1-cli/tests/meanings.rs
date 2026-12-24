@@ -1,6 +1,6 @@
 //! A program means what it says, or it is refused.
 mod programs;
-use programs::{check, wrong_refusals};
+use programs::{check, check_files, wrong_refusals};
 
 /// A declaration's own name never means another one that has the same name.
 #[test]
@@ -35,4 +35,136 @@ fn a_name_in_its_own_definition_is_itself() {
         // A parameter hides the function.
         "fn half(half: Nat → Nat) → Nat { half(3) } theorem three: half(λ n => n) = 3 { Refl() }",
     ].map(|source| format!("{library}{source}\n"))) { assert!(ok, "{text}"); }
+}
+
+/// What the last file of each project says. The others are `a.hthr`, `b.hthr`
+/// and so on, and an empty text means that it checks.
+fn wrong_projects(name: &str, shared: &[&str], last: &[(&str, &str)]) {
+    let wrong: Vec<_> = last.iter().enumerate().filter_map(|(i, (source, why))| {
+        let files: Vec<_> = shared.iter().chain([source]).map(|text| format!("import std::core;\nimport std::num;\n{text}\n")).collect();
+        let (ok, text) = check_files(&format!("{name}-{i}"), &files);
+        let right = if why.is_empty() { ok } else { !ok && text.contains(why) };
+        (!right).then(|| format!("{source}\nexpected `{why}` in\n{text}"))
+    }).collect();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n\n"));
+}
+
+/// `priv` on an instance or an operator hides more than the name.
+#[test]
+fn what_is_private_serves_its_own_module_only() {
+    let a = "class C<A> { c: A → Nat }
+        priv inst fn hidden() → C<Nat> { C { c: λ x => 7 } }
+        fn use<A: C>(a: A) → Nat { A.c(a) }
+        fn seven() → Nat { use(3) }
+        fn given(n: Nat := use(3)) → Nat { n }
+        theorem used(): use(3) = 7 { Refl() }
+        struct V { x: Nat }
+        priv fn grow as ^(a: V, b: Nat) → V { V { x: a.x + b } }
+        theorem grown(a: V): a ^ 3 = grow(a, 3) { Refl() }
+        priv class Plus<A> { plus as +: A → A → A }
+        inst fn plus_v() → Plus<V> { Plus { plus: λ x y => V { x: x.x + y.x } } }
+        theorem added(a: V): (a + a).x = a.x + a.x { Refl() }
+        class Seq<A> { seq: A → A → A }
+        inst fn seq_nat() → Seq<Nat> { Seq { seq: λ x y => 5 } }
+        priv designation ≫ := Seq::seq;
+        fn joined(n: Nat := 1 ≫ 2) → Nat { n }
+        theorem linked(): (1 ≫ 2) = 5 { Refl() }";
+    let hidden = "there is no instance of `C<Nat>`";
+    let why = "There is one in `a`, but it is private to that module";
+    // `b` passes on what `a` has.
+    wrong_projects("private", &[a, "export import a;"], &[
+        ("import a; fn t() → Nat { use(3) }", hidden),
+        ("import a; fn t() → Nat { use(3) }", why),
+        ("import b; fn t() → Nat { use(3) }", why),
+        ("import a; fn t(a: V) → V { a ^ 3 }", "`^` has no meaning"),
+        ("import b; fn t(a: V) → V { a ^ 3 }", "`^` has no meaning"),
+        ("import a; fn t(a: V) → V { a + a }", "`+` has no meaning on `V`"),
+        ("import a; fn t() → Nat { 1 ≫ 2 }", ":3:26: error: unsupported expression"),
+        ("import a; fn t() → Nat { hidden.c(3) }", "name `hidden` is private"),
+        // Its public functions still use what is private.
+        ("import a; theorem t(): given() = seven() { Refl() }", ""),
+        ("import a; theorem t(): joined() = 5 { Refl() }", ""),
+        // An importer can have its own.
+        ("import a; inst fn mine() → C<Nat> { C { c: λ x => 1 } } theorem t(): use(3) = 1 { Refl() } theorem u(): given() = seven() { Refl() }", ""),
+        ("import a; fn wide as ^(a: V, b: Nat) → V { a } theorem t(a: V): a ^ 3 = a { Refl() }", ""),
+    ]);
+    let public = a.replace("priv ", "");
+    wrong_projects("public", &[&public, "export import a;"], &[
+        ("import b; theorem t(): use(3) = 7 { Refl() }", ""),
+        ("import b; theorem t(a: V): (a ^ 3).x = a.x + 3 { Refl() }", ""),
+        ("import b; theorem t(a: V): (a + a).x = a.x + a.x { Refl() }", ""),
+        ("import b; theorem t(): (1 ≫ 2) = 5 { Refl() }", ""),
+    ]);
+}
+
+/// A module has its own instances and those of its imports. `u` stays 7 beside
+/// a module with another instance, also when an importer has a mistake. Then
+/// all imports are loaded a second time, and `u` was 9 there: "import changed
+/// during replay" stood in the place of the mistake.
+#[test]
+fn instances_come_from_the_imports_only() {
+    wrong_projects("instances", &[
+        "class C<A> { c: A → Nat } inst fn seven() → C<Nat> { C { c: λ x => 7 } } fn use<A: C>(a: A) → Nat { A.c(a) }",
+        "import a; inst fn nine() → C<Nat> { C { c: λ x => 9 } }",
+        "import a; fn u() → Nat { use(3) }",
+        "import b; import c;",
+    ], &[
+        ("import a; import c; import d; theorem t(): u() = 7 { Refl() }", ""),
+        ("import a; import c; theorem t(): use(3) = 7 { Refl() }", ""),
+        ("import a; import d; theorem t(): use(3) = 9 { Refl() }", ""),
+        ("import d; theorem t(): 0 = 1 { Refl() }", ":3:32: error: `Refl()` proves an equality only when"),
+    ]);
+}
+
+/// A rule of a tactic is private with its theorem, or by itself.
+#[test]
+fn a_private_rule_serves_its_own_module_only() {
+    let rules = |line: &str, theorem: &str| format!("import std::tactic;
+        fn size(n: Nat) → Nat {{ match n {{ Zero => 0, Succ(k) => Succ(Succ(size(k))) }} }}
+        {theorem}theorem size_even(n: Nat): size(n) = 2 * n {{ match n {{
+            Zero => {{ have h: size(0) = 0 := Refl(); by omega }},
+            Succ(k) => {{ have ih: size(k) = 2 * k := size_even(k); have h: size(Succ(k)) = Succ(Succ(size(k))) := Refl(); by omega }}
+        }} }}
+        {line}register omega size_even;
+        theorem here(n: Nat): size(n) ≤ 3 * n {{ by omega }}");
+    let last = "import a; import std::tactic; theorem t(n: Nat): size(n) ≤ 3 * n { by omega }";
+    wrong_projects("rule", &[&rules("", "")], &[(last, "")]);
+    let alone = "omega: counterexample to size(n) <= 3 * n";
+    wrong_projects("private-line", &[&rules("priv ", "")], &[(last, alone)]);
+    wrong_projects("private-theorem", &[&rules("", "priv ")], &[(last, alone)]);
+}
+
+/// The default of an argument is elaborated again for importers.
+#[test]
+fn a_default_means_what_it_meant_in_its_module() {
+    let a = "class C<A> { c: A → Nat }
+        inst fn seven() → C<Nat> { C { c: λ x => 7 } }
+        fn use<A: C>(a: A) → Nat { A.c(a) }
+        class K<A> { op: A → A → A }
+        inst fn k() → K<Nat> { K { op: λ x y => 5 } }";
+    // Others have another instance, and another meaning of `+`.
+    let b = "import a; inst fn nine() → C<Nat> { C { c: λ x => 9 } }";
+    let c = "import a; fn first(n: Nat := use(3)) → Nat { n } fn early(n: Nat := 1 + 2) → Nat { n }
+        designation + := K::op; fn late(n: Nat := 1 + 2) → Nat { n }";
+    let all = "import a; import b; import c;";
+    wrong_projects("defaults", &[a, b, c], &[
+        (&format!("{all} theorem t(): first() = 7 {{ Refl() }}"), ""),
+        (&format!("{all} theorem t(): first() = 9 {{ Refl() }}"), "`Refl()` proves an equality only when"),
+        (&format!("{all} theorem t(): early() = 3 {{ Refl() }}"), ""),
+        (&format!("{all} theorem t(): late() = 5 {{ Refl() }}"), ""),
+        // This was accepted.
+        (&format!("{all} theorem t(): late() = 3 {{ Refl() }}"), "`Refl()` proves an equality only when"),
+        (&format!("{all} theorem t(): use(3) = 9 {{ Refl() }}"), ""),
+    ]);
+}
+
+/// Two classes with one name can both be linked to `+`. The first one was taken.
+#[test]
+fn an_operator_has_one_meaning() {
+    let link = |v: u8| format!("class K<A> {{ op: A → A → A }} inst fn k() → K<Nat> {{ K {{ op: λ x y => {v} }} }} designation + := K::op;");
+    wrong_projects("two-links", &[&link(5), &link(6)], &[
+        ("import a; theorem t(): (1 + 2) = 5 { Refl() }", ""),
+        ("import b; theorem t(): (1 + 2) = 6 { Refl() }", ""),
+        ("import a; import b; theorem t(): (1 + 2) = 5 { Refl() }", "imported modules give `+` two meanings, `a::K::op` and `b::K::op`"),
+    ]);
 }

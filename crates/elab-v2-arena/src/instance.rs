@@ -44,6 +44,8 @@ impl Trie {
         self.entries.push((id, modes, priority, specificity));
         (priority, specificity)
     }
+    pub fn ids(&self) -> impl Iterator<Item = u32> { self.entries.iter().map(|e| e.0) }
+
     pub(super) fn candidates(&self, key: Key) -> impl Iterator<Item = &(u32, Vec<Mode>, i32, u8)> {
         let mut frontier: Vec<u32> = (0..u32::from(!self.nodes.is_empty())).collect();
         let mut next = vec![];
@@ -181,6 +183,11 @@ impl Elab<'_, '_> {
         if counts && let Some((_, Some(number))) = goal.call && let X::Nat(n) = self.ast[number].kind {
             let n = self.ast[n];
             text.push_str(&format!(". Nothing says which type `{n}` has here, so it is a `Nat`. Write the type, as in `({n}: T)`"));
+        }
+        if !deep && let Ok(key) = self.a.key(self.module, ty)
+            && let Some(home) = self.module.instances.candidates(key).find_map(|x| self.module.keeper(x.0))
+        {
+            text.push_str(&format!(". There is one in `{home}`, but it is private to that module"));
         }
         let error = tactics::err(text);
         if let Some((h, _)) = goal.call { error.at(self.ast[h].span) } else { error }
@@ -323,7 +330,7 @@ impl<'a> Search<'a> {
         }
         let parent = (key[0], weight, ty);
         let mut local_cycle = false;
-        for (id, modes, _, _) in module.instances.candidates(key.clone()) {
+        for (id, modes, _, _) in module.instances.candidates(key.clone()).filter(|x| module.knows(x.0)) {
             a.tick(0)?;
             let mark = a.mark();
             path.push(parent);

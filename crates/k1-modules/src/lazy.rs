@@ -11,6 +11,8 @@ use std::sync::Arc;
 struct Source<'a> {
     ast: s::Ast<'a>,
     roots: Vec<s::DeclId>,
+    /// The modules that it can use something of.
+    known: HashSet<&'a str>,
 }
 
 #[derive(Clone, Copy)]
@@ -153,14 +155,12 @@ impl Needs {
         let signs = uses("positivity");
         if uses("ring") || uses("linarith") || signs { Module::ring_names().for_each(|name| add(&name)); }
         if uses("linarith") || signs { Module::order_names().for_each(|name| add(&name)); }
-        let tokens: BTreeSet<_> = ast.tokens.iter().map(|t| &source[t.span]).collect();
+        let tokens = written(source, ast, s::Span { start: 0, end: u32::MAX });
         for (op, class) in [("!", "Not"), ("&&", "And"), ("||", "Or"), ("<=", "Ord"), ("∧", "And"), ("∨", "Or"), ("↔", "Iff")] {
             if tokens.contains(op) { add(class); }
         }
-        // The lexer leaves the two halves of a shift apart.
-        let shifts = [("<", "<<"), (">", ">>")].into_iter().filter(|(half, _)| tokens.contains(half)).map(|s| s.1);
         let known = |op: &&str| !view.designations(op).is_empty();
-        let operators = tokens.iter().copied().chain(shifts).filter(known).map(str::to_owned).collect();
+        let operators = tokens.iter().copied().filter(known).map(str::to_owned).collect();
         let declared = tokens.iter().flat_map(|token| Module::declared_rows(token)).filter(known).collect();
         // `read` takes whatever is registered for native code, and no `spec fn`.
         if uses("read") { tables.extend(["native", "spec"]); }
@@ -186,6 +186,14 @@ impl Needs {
     /// Whether a tactic written in Heather can run. It looks at the proofs of
     /// what it uses.
     pub(super) fn live(&self) -> bool { !self.tactics.is_empty() }
+}
+
+/// The tokens of a part of a source.
+fn written<'a>(source: &'a str, ast: &s::Ast<'_>, span: s::Span) -> BTreeSet<&'a str> {
+    let mut tokens: BTreeSet<_> = ast.tokens.iter().filter(|t| span.start <= t.span.start && t.span.end <= span.end).map(|t| &source[t.span]).collect();
+    // The lexer leaves the two halves of a shift apart.
+    for (half, shift) in [("<", "<<"), (">", ">>")] { if tokens.contains(half) { tokens.insert(shift); } }
+    tokens
 }
 
 /// The imports of one module so far.
@@ -279,21 +287,16 @@ impl<'a> Index<'a> {
         out
     }
 
-    /// The class of an operator, as the module that linked it meant it.
-    fn class_of(&self, row: &DesignationRow) -> Result<usize> {
-        let owner = self.deps.iter().find(|d| d.segment.registry_delta.designations.contains(row))
-            .ok_or_else(|| invalid("unknown designation"))?.segment;
-        let ids = self.named(&row.class_sym);
-        ids.iter().copied().find(|&i| self.slots[i].module == owner.name)
-            .or_else(|| ids.iter().copied().find(|&i| {
-                let s = &self.slots[i];
-                owner.scope.as_ref().map_or_else(|| owner.slots.contains(s), |scope| scope.contains(s))
-            })).ok_or_else(|| invalid("unknown designation class"))
-    }
+    fn class_of(&self, row: &DesignationRow) -> Result<usize> { class_of(self.deps, self.slots, row, &self.named(&row.class_sym)) }
 
-    /// The classes that say what the operators among these tokens mean.
-    fn operator_classes<'t>(&self, tokens: impl Iterator<Item = &'t str>, view: &RegistryView) -> Result<BTreeSet<usize>> {
-        tokens.flat_map(Module::declared_rows).flat_map(|op| view.designations(op)).map(|row| self.class_of(row)).collect()
+    /// The operators that are linked for a root of an import, and that it has
+    /// among its tokens, with their classes.
+    fn links(&self, dep: &Import<'a>, ast: &s::Ast<'_>, root: usize) -> Result<Vec<(&'a DesignationRow, usize)>> {
+        let mut rows = links_before(dep, ast, root).peekable();
+        if rows.peek().is_none() { return Ok(vec![]) }
+        let tokens = written(dep.unit.source, ast, ast[leaf(ast, ast.roots[root]).1].span);
+        rows.filter(|row| Module::linked_operator(row).is_some_and(|(op, _)| tokens.contains(op)))
+            .map(|row| Ok((row, self.class_of(row)?))).collect()
     }
 
     pub(super) fn compile(&self, crew: &Crew, name: &str, unit: &Unit<'_>) -> Result<(Compiled, Module)> {
@@ -423,6 +426,7 @@ impl<'a> Index<'a> {
                     generic: if main || left == 1 { form.generic } else { 0 },
                     lends: form.lends.clone().filter(|_| main),
                     instance: form.instance,
+                    private: form.private,
                     tactics: if main || left == 1 { form.tactics.clone() } else { vec![] },
                     notation: form.notation.clone().filter(|_| main),
                 };
@@ -436,8 +440,14 @@ impl<'a> Index<'a> {
                 let source = sources.entry(r.part).or_insert_with(|| {
                     let mut ast = dep.unit.ast();
                     let roots = std::mem::take(&mut ast.roots);
-                    Source { ast, roots }
+                    Source { ast, roots, known: seg.dependencies.iter().chain([&seg.name]).map(String::as_str).collect() }
                 });
+                // It means what it meant in its own module.
+                source.ast.roots.clone_from(&source.roots);
+                let links = self.links(dep, &source.ast, r.root)?;
+                let known = &source.known;
+                m.scope_operators(|id| known.contains(&*self.slots[id as usize].module));
+                let links = m.import_links(links.into_iter().map(|(row, class)| (row, class as u32))).map_err(invalid)?;
                 source.ast.roots.clear();
                 source.ast.roots.push(source.roots[r.root]);
                 // Specializing a signature changes the syntax, so do that to
@@ -457,9 +467,9 @@ impl<'a> Index<'a> {
                     let owner = &self.deps[self.rows[id as usize].part];
                     access(open, owner.segment.private.contains(&s.name))
                 };
-                m.scope_operators(|id| seg.slots.contains(&self.slots[id as usize]));
                 m.import_source(slot, &seg.name, scope, ast, |d| batch.push(d)).map_err(|e| inside(&seg.name, rejected(e)))?;
                 m.scope_operators(|_| true);
+                m.restore_links(links);
                 compare(seg, &locals, self.slots, exported(m, i, &batch)?, link)
             }
         }
@@ -494,8 +504,11 @@ impl Loaded<'_, '_> {
                 // This is elaborated again, so its operators need their meaning.
                 let source = dep.unit.ast();
                 let span = source[leaf(&source, source.roots[r.root]).1].span;
-                let tokens = source.tokens.iter().filter(|t| span.start <= t.span.start && t.span.end <= span.end);
-                pending.extend(index.operator_classes(tokens.map(|t| &dep.unit.source[t.span]), &dep.segment.registry_view)?);
+                let view = &dep.segment.registry_view;
+                for row in written(dep.unit.source, &source, span).into_iter().flat_map(Module::declared_rows).flat_map(|op| view.designations(op)) {
+                    pending.push(index.class_of(row)?);
+                }
+                pending.extend(index.links(dep, &source, r.root)?.into_iter().map(|l| l.1));
             }
             if i == r.first { pending.extend(r.first + 1..r.first + r.width); } else { pending.push(r.first); }
             let seg = index.deps[r.part].segment;

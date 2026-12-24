@@ -56,7 +56,7 @@ impl Module {
 
     /// The symbol to print for a function.
     pub(super) fn symbol_of(&self, id: u32) -> Option<&'static str> {
-        self.notations.iter().find(|n| n.1 == id && !self.hidden_classes.contains(&id)).map(|n| n.0)
+        self.notations.iter().find(|n| n.1 == id && self.knows(id)).map(|n| n.0)
     }
 }
 
@@ -144,8 +144,14 @@ impl Elab<'_, '_> {
     fn symbol_at(&mut self, symbol: &str, carrier: E, d: usize) -> Result<E> {
         let shown = if symbol == WITHIN { "|x| <= e" } else { symbol };
         let carrier = self.a.zonk(carrier)?;
-        let ids: Vec<_> = self.module.notations.iter().filter(|n| n.0 == symbol && !self.module.hidden_classes.contains(&n.1)).map(|n| n.1).collect();
-        if ids.is_empty() { return Err(tactics::err(format!("`{shown}` has no meaning here: nothing that is imported declares it, as `fn name as {symbol}(…)` would"))) }
+        let ids: Vec<_> = self.module.notations.iter().filter(|n| n.0 == symbol && self.module.knows(n.1)).map(|n| n.1).collect();
+        if ids.is_empty() {
+            let hidden = self.module.notations.iter().find(|n| n.0 == symbol).and_then(|n| self.module.keeper(n.1));
+            return Err(tactics::err(match hidden {
+                Some(home) => format!("`{shown}` has no meaning here: the function that declares it is private to `{home}`"),
+                None => format!("`{shown}` has no meaning here: nothing that is imported declares it, as `fn name as {symbol}(…)` would"),
+            }))
+        }
         let mut needed = None;
         let mut found: Vec<(u32, E)> = vec![];
         for id in ids {

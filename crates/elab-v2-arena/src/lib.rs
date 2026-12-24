@@ -309,11 +309,13 @@ pub struct Module {
     links: HashMap<String, (u32, String)>,
     // Operators that the module being replayed knows nothing of.
     unlinked: Vec<String>,
-    // Classes that declare operators, functions with a symbol, and those of
-    // both that a replayed module doesn't know.
+    // Classes that declare operators, and functions with a symbol.
     operator_classes: Vec<u32>,
     notations: Vec<(&'static str, u32)>,
-    hidden_classes: Vec<u32>,
+    /// Those of both that a replayed module doesn't know, and instances.
+    unknown: heather_k1::hash::HashSet<u32>,
+    /// What is declared as `priv`. See [Module::knows].
+    private: heather_k1::hash::HashSet<u32>,
     // Compare types the kernel would otherwise compare, to locate a rejection.
     explaining: bool,
     // Format type mismatches and kernel rejections even with imports on demand.
@@ -386,7 +388,8 @@ impl Module {
             unlinked: vec![],
             operator_classes: vec![],
             notations: vec![],
-            hidden_classes: vec![],
+            unknown: Default::default(),
+            private: Default::default(),
             explaining: false,
             format_on_demand: false,
             record_info: false,
@@ -630,6 +633,7 @@ impl Module {
             if let Some(timed) = &mut timed {
                 timed.steps(scratch.arena.levels.steps() - steps.0, self.db.get_mut().steps.saturating_sub(steps.1));
             }
+            if Self::modifier(ast, root) == Some("priv") { self.private.extend(first..self.count as u32); }
             let result = result.and_then(|()| self.mark_spec(ast, root));
             self.scope.truncate(start);
             expansion.undo(ast);
@@ -710,8 +714,8 @@ impl Module {
             Item::Axiom(..) if let Some(request) = derive_wire::request(ast, root)? => {
                 return self.generate(request, accept)
             }
-            Item::Register(table, path) => return self.register_entry(ast, *table, path),
-            Item::LinkedDesignation(op, path) => return self.link(ast, *op, path),
+            Item::Register(table, path) => return self.register_entry(ast, root, *table, path),
+            Item::LinkedDesignation(op, path) => return self.link(ast, root, *op, path),
             _ => {}
         }
         let Scratch { arena, ctx, memo, children } = scratch;
@@ -792,8 +796,9 @@ impl Module {
                     el.recursive_defaults = &defaults;
                 }
             }
-            let mut body = if anonymous {
-                let Some(X::Call(_, fields)) = b.map(|i| &ast[i].kind) else { return Err("instance fields".into()) };
+            // An import can come without its body.
+            let mut body = if anonymous && let Some(i) = b {
+                let X::Call(_, fields) = &ast[i].kind else { return Err("instance fields".into()) };
                 Some(el.dictionary(ty, fields)?)
             } else if let Some(i) = b && !function && let X::Block(ss, tail) = &ast[i].kind
                 && let own = el.changed_params(i, &h.params)? && !own.is_empty()

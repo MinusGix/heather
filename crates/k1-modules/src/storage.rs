@@ -56,6 +56,11 @@ impl Segment {
     pub(super) fn local_symbol(&self, i: usize) -> &Symbol {
         &self.slots[self.slots.len() - self.rows.len() + i]
     }
+    /// What a full name in its registrations is about.
+    pub(super) fn known_as(&self, name: &str) -> Option<&Symbol> {
+        let named = || self.slots.iter().filter(|s| s.name == name);
+        named().find(|s| s.module == self.name).or_else(|| named().find(|s| self.scope.as_ref().is_none_or(|scope| scope.contains(s))))
+    }
     pub(super) fn import_count(&self) -> usize { self.slots.len() - self.rows.len() }
     /// Its own rows that are instances, in order.
     fn instance_rows(&self) -> BTreeSet<usize> {

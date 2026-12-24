@@ -37,6 +37,18 @@ same constructor, each is published only as `Type::name`. A bare name still
 works where the expected type picks the constructor, as it does in patterns.
 A constructor whose name nothing else declares stays available on its own.
 
+A module uses the instances that it declares and those in the modules that it
+imports, directly or through others, unless they are `priv`. What else is loaded
+beside it changes nothing.
+
+`priv` keeps a declaration in its module. Importers can't use its name, and an
+instance, a symbol such as `fn pow as ^`, a `designation`, a class with operators
+or a `register` line that is `priv` does nothing for them, also through a second
+module. A rule that is registered for a private theorem is private too. Public
+functions can still use all of these inside. So does the default of an argument:
+importers elaborate it again, with the instances and operators that its own
+module knows and no others.
+
 Elaborated declarations refer to global slots. Names never reach the wire
 format or the kernels. `crates/elab-v2-arena/src/names.rs` holds the rules.
 Declare `namespace Foo { ... }` to use `Foo::name`. Paths do not introduce
