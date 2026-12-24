@@ -11,7 +11,7 @@
 //! functions can have one symbol, and the type decides which is meant. A
 //! function about one type, such as the power on `Nat`, comes before one
 //! about all types of a class.
-use super::*;
+use super::{*, declared::Meaning};
 
 const POWER: &str = "^";
 /// `|x| <= e`.
@@ -233,7 +233,8 @@ impl Elab<'_, '_> {
     fn symbol_at(&mut self, symbol: &str, carrier: E, d: usize) -> Result<E> {
         let shown = if symbol == WITHIN { "|x| <= e" } else { symbol };
         let carrier = self.a.zonk(carrier)?;
-        let ids: Vec<_> = self.module.notations.iter().filter(|n| n.0 == symbol && self.module.knows(n.1)).map(|n| n.1).collect();
+        let mut ids: Vec<_> = self.module.notations.iter().filter(|n| n.0 == symbol && self.module.knows(n.1)).map(|n| n.1).collect();
+        ids.sort_by_key(|&id| self.module.age_of(&[id]));
         if ids.is_empty() {
             let hidden = self.module.notations.iter().find(|n| n.0 == symbol).and_then(|n| self.module.keeper(n.1));
             return Err(tactics::err(match hidden {
@@ -242,15 +243,19 @@ impl Elab<'_, '_> {
             }))
         }
         let mut needed = None;
-        let mut found: Vec<(u32, E)> = vec![];
+        let mut found: Vec<Meaning> = vec![];
         // One about this type alone comes first. What isn't taken leaves nothing
         // behind, not even the universe that it was tried at.
-        let mut general = vec![];
+        let (mut alone, mut general) = (None, vec![]);
         for id in ids {
             let mark = self.a.mark();
             let (f, ty) = self.global(id, None)?;
             if let Pi(sort, _) = self.a.get(ty) && let Sort(_) = self.a.get(sort) { general.push(id); }
-            else if self.is_about(ty, carrier)? { return Ok(f) }
+            else if self.is_about(ty, carrier)? {
+                let new = Meaning::from((f, ty), vec![id]);
+                alone = Some(match alone { None => new, Some(old) => self.one_meaning(shown, carrier, old, new)? });
+                continue
+            }
             self.a.rollback(mark);
         }
         for id in general {
@@ -258,13 +263,17 @@ impl Elab<'_, '_> {
             let (f, ty) = self.global(id, None)?;
             let Pi(sort, rest) = self.a.get(ty) else { unreachable!() };
             match self.class_function(f, sort, rest, carrier, d)? {
-                Ok(f) => found.push((id, f)),
+                Ok(((f, ty), by)) => found.push(Meaning::from((f, ty), [vec![id], by].concat())),
                 Err(class) => { self.a.rollback(mark); needed = needed.or(class); }
             }
         }
+        if let Some(mut alone) = alone {
+            for other in found { alone = self.own_or_made(shown, carrier, Some(alone), other)?; }
+            return Ok(alone.f)
+        }
         let ty = |el: &mut Self| el.format_local(carrier, el.ctx.len());
-        match found[..] {
-            [(_, f)] => Ok(f),
+        match &found[..] {
+            [one] => Ok(one.f),
             [] => {
                 let ty = ty(self);
                 Err(tactics::err(match needed {
@@ -272,9 +281,9 @@ impl Elab<'_, '_> {
                     None => format!("`{shown}` has no meaning for `{ty}`"),
                 }))
             }
-            [(a, _), (b, _), ..] => {
-                let (a, b, ty) = (self.module.global_name(a), self.module.global_name(b), ty(self));
-                Err(tactics::err(format!("`{shown}` has two meanings for `{ty}`, `{a}` and `{b}`")))
+            [a, b, ..] => {
+                let (a, b, ty) = (self.module.global_name(a.by[0]), self.module.global_name(b.by[0]), ty(self));
+                Err(instance::two_meanings(format!("`{shown}` has two meanings for `{ty}`, `{a}` and `{b}`")))
             }
         }
     }
@@ -282,26 +291,26 @@ impl Elab<'_, '_> {
     // A function about all types of a class. If this isn't one of them, the
     // name of the class.
     #[allow(clippy::type_complexity)]
-    fn class_function(&mut self, f: E, sort: E, rest: E, carrier: E, d: usize) -> Result<std::result::Result<E, Option<String>>> {
+    fn class_function(&mut self, f: E, sort: E, rest: E, carrier: E, d: usize) -> Result<std::result::Result<((E, E), Vec<u32>), Option<String>>> {
         let level = self.carrier_level(carrier, d)?;
         let own = self.a.put(Sort(level))?;
         self.a.attempt(self.module, sort, own, false)?;
         let mut f = self.a.put(App(f, carrier))?;
-        let mut ty = self.a.sub(rest, carrier)?;
+        let (mut ty, mut by) = (self.a.sub(rest, carrier)?, vec![]);
         loop {
             ty = self.a.whnf(self.module, ty, d)?;
             let Pi(class, rest) = self.a.get(ty) else { return Ok(Err(None)) };
             let Global(id, _) = self.a.head_of(class) else { break };
             if !self.module.families.get(&id).is_some_and(|f| f.class) { break }
-            let instance = match self.algebra_instance(class) {
-                Ok(x) => x,
+            let instance = match self.instance_from(class) {
+                Ok((x, used)) => { by.extend(used); x }
                 Err(e) if e.is_resource_error() => return Err(e),
                 Err(_) => return Ok(Err(Some(self.module.families[&id].owner.clone()))),
             };
             f = self.a.put(App(f, instance))?;
             ty = self.a.sub(rest, instance)?;
         }
-        Ok(Ok(f))
+        Ok(Ok(((f, ty), by)))
     }
 
     // Whether a function without type parameters gives a value of this type, or

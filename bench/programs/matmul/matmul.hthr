@@ -9,7 +9,7 @@ import std::linear::rows;
 fn matmul_32(to, a, b: Rows<u32, 32, 32>) → Rows<u32, 32, 32> {
     have p: 1024 <= len(a.items) := a.full;
     have q: 1024 <= len(b.items) := b.full;
-    let mut out: Buffer(u32, 1024) := Buffer::mk(to.items, to.full);
+    let mut out: Buffer<u32, 1024> := Buffer::mk(to.items, to.full);
     for i in (32: u64) {
         for j in (32: u64) {
             let mut total = 0;

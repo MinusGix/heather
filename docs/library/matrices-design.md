@@ -2,8 +2,8 @@
 
 A design for `lib/std/linear`. The [first file](../../lib/std/linear/matrix.hthr) is there. What isn't in the library yet stands in trials in
 [matrices/](matrices), and all of it passes `check --deny-axioms`. **Checked** means that the library or a trial contains it, or, for something that is refused, that I
-tried it. **Planned** means that nobody has. The trials go when the library has what they show. [5-after.hthr](matrices/5-after.hthr) is only about how the file reads
-([why](surface-plan.md#minuss-reading-of-matrixhthr-2026-12-24)).
+tried it. **Planned** means that nobody has. The trials go when the library has what they show. [5-after.hthr](matrices/5-after.hthr) is only about how the file reads,
+and can't be checked yet ([why](surface-plan.md#minuss-reading-of-matrixhthr-2026-12-24)).
 
 ## What one writes
 

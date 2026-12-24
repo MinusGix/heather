@@ -167,8 +167,9 @@ with that before its result counts, and so is what a module from the cache rests
 | What a name, an operator, an instance, a `register` line or a default argument means in the module's own text | **nothing** | **no** |
 
 The last row can't make the kernel accept a false statement. It decides what your text says, so it belongs to [the
-statement](#3-the-statement). One case is known: when two instances fit equally well, the order of
-the imports [decides](../issues/instances-depend-on-import-order.md). A module from the cache has the meaning that it had when it was
+statement](#3-the-statement). An import can't change it without a word: if instances of two modules fit, they have to be
+[equal by computing](../crates/k1-modules/README.md#names), or it is an error. The exception is a `designation`, which only
+the x86 model [exports](../issues/x86-import-changes-number-operators.md). A module from the cache has the meaning that it had when it was
 checked, and only its key says that a new check would give the same.
 
 **`--wire-out` with `heather replay` is the stronger check.** It puts all modules in one file with one numbering, and one

@@ -1,15 +1,18 @@
-// Trial 5: lib/std/linear/matrix.hthr as it would look with the answers of 24 December 2026 to
-// docs/library/surface-plan.md. Whether `entry` asks for proofs is still open (question 404 in docs/questions.md). It isn't part of the library, and it goes when matrix.hthr looks like this. It passes `check --deny-axioms`.
+// lib/std/linear/matrix.hthr as it would look with Minus's answers of 24 December 2026. They are in
+// docs/library/surface-plan.md. It isn't part of the library, and it goes when matrix.hthr looks like this.
 //
-// matrix.hthr has the order `Matrix<K, m, n>`, `x.dot(y)`, `A.rows()` and the comments now. What is left are the lists: `xs.len()`,
-// `rows.get(i).unwrap_or([])` and `rows.all(…)`.
+// **It can't be checked yet.** Three things in it aren't built:
 //
-// What it doesn't have, because the language can't do it yet, is in docs/library/surface-plan.md, "Minus's reading of
-// matrix.hthr".
+// - `∀ i < m, P` for `∀ i: ℕ, i < m → P` (issues/bounded-forall.md).
+// - A test as a statement, `equal: rows.all(…)` (issues/bool-as-proposition.md). Until then, `= true` stands behind it.
+// - `h.symm` for `h: a ≈ b` (issues/special-forms-as-declarations.md). Until then, it is `K.symm(h)`.
+//
+// Whether `entry` asks for proofs is open, question 404 in docs/questions.md. Here it is as in matrix.hthr.
 
 // # What has to move first
 //
-// These belong into lib/std/data/list. Today they are `len(xs)`, `nth(xs, i)` and `map(xs, f)`, without a namespace.
+// These belong into lib/std/data/list. Today they are `len(xs)`, `nth(xs, i)`, `map(xs, f)` and `range(n)`, without a
+// namespace.
 export import std::algebra::ring::sums;
 export import std::algebra::ring::naturals;
 import std::core;
@@ -26,6 +29,9 @@ namespace List<A> {
 
     fn map<B>(xs: List<A>, f: A → B) → List<B> { std::data::store::support::map(xs, f) }
 }
+
+// The numbers below `n`, from 0 on.
+fn Nat::range(n: ℕ) → List<ℕ> { range(n) }
 
 // How long the first row is. If all rows are equally long, this is the width.
 fn List::width<A>(rows: List<List<A>>) → ℕ { rows.get(0).unwrap_or([]).len() }
@@ -65,21 +71,21 @@ instance<K, m: ℕ, n: ℕ> Operator::Index<Matrix<K, m, n>, Pair<ℕ, ℕ>, K> 
 namespace Matrix {
     // `Matrix::of([[1, 2, 3], [4, 5, 6]])` has 2 rows and 3 columns. If the rows aren't equally long, `ground` can't prove
     // `equal`, and that is the error. The two `unwrap_or` are only reached outside of the matrix.
-    fn of<K: Semiring>(rows: List<List<K>>, equal: rows.all(λ row => row.len() == rows.width()) = true := by ground) → Matrix<K, rows.len(), rows.width()> {
+    fn of<K: Semiring>(rows: List<List<K>>, equal: rows.all(λ row => row.len() == rows.width()) := by ground) → Matrix<K, rows.len(), rows.width()> {
         Matrix { entry: λ i j => rows.get(i).unwrap_or([]).get(j).unwrap_or(0) }
     }
 
     // The other way: the entries as lists, to look at a result.
-    fn rows<K>({ m, n: ℕ }, A: Matrix<K, m, n>) → List<List<K>> { range(m).map(λ i => range(n).map(λ j => A.entry(i, j))) }
+    fn rows<K>({ m, n: ℕ }, A: Matrix<K, m, n>) → List<List<K>> { m.range().map(λ i => n.range().map(λ j => A.entry(i, j))) }
 }
 
 // # The same matrix
 
 instance<K: Setoid, m: ℕ, n: ℕ> Setoid<Matrix<K, m, n>> {
-    same := λ A B => ∀ i, j: ℕ, ∀ row: i < m, ∀ column: j < n, A[i, j] ≈ B[i, j],
-    refl := λ A i j _ _ => K.refl,
-    symm := λ A B h i j row column => K.symm(h(i, j, row, column)),
-    trans := λ A B C h g i j row column => K.trans(h(i, j, row, column), g(i, j, row, column))
+    same := λ A B => ∀ i < m, ∀ j < n, A[i, j] ≈ B[i, j],
+    refl := λ A i _ j _ => K.refl,
+    symm := λ A B h i row j column => h(i, row, j, column).symm,
+    trans := λ A B C h g i row j column => h(i, row, j, column).trans(g(i, row, j, column))
 }
 
 // # Vectors
@@ -93,13 +99,14 @@ instance<K, n: ℕ> Operator::Index<Vector<K, n>, ℕ, K> {
 }
 
 // Vectors have one column, so `i` is enough.
-theorem Vector::ext<K: Setoid>({ n: ℕ }, { x, y: Vector<K, n> }, same: ∀ i: ℕ, ∀ inside: i < n, x[i] ≈ y[i]): x ≈ y {
-    λ i j row column => match j {
+theorem Vector::ext<K: Setoid>({ n: ℕ }, { x, y: Vector<K, n> }, same: ∀ i < n, x[i] ≈ y[i]): x ≈ y {
+    λ i row j column => match j {
         0 => same(i, row),
         k + 1 => false_elim(by omega),
     }
 }
 
+// `x.dot(y)`. It is `Matrix::dot`, so that one can also write `(A * x).dot(y)`: the type of `A * x` is `Matrix<K, m, 1>`.
 fn Matrix::dot<K: Semiring>({ n: ℕ }, x, y: Vector<K, n>) → K { ∑ i < n, x[i] * y[i] }
 
 // # Rows, columns and the transpose
@@ -121,10 +128,10 @@ namespace Matrix<K>({ m, n: ℕ }) {
 instance<K: AddCommMonoid, m: ℕ, n: ℕ> AddCommMonoid<Matrix<K, m, n>> {
     zero := Matrix { entry: λ _ _ => 0 },
     add := λ A B => Matrix { entry: λ i j => A.entry(i, j) + B.entry(i, j) },
-    add_congr := λ A A' B B' h g i j row column => K.add_congr(h(i, j, row, column), g(i, j, row, column)),
-    add_assoc := λ A B C i j _ _ => K.add_assoc,
-    add_comm := λ A B i j _ _ => K.add_comm,
-    zero_add := λ A i j _ _ => K.zero_add
+    add_congr := λ A A' B B' h g i row j column => K.add_congr(h(i, row, j, column), g(i, row, j, column)),
+    add_assoc := λ A B C i _ j _ => K.add_assoc,
+    add_comm := λ A B i _ j _ => K.add_comm,
+    zero_add := λ A i _ j _ => K.zero_add
 }
 
 // Row times column. The number of columns of `A` is the number of rows of `B`, and the types say so.
@@ -132,18 +139,18 @@ fn Matrix::mul as *<K: Semiring>({ m, n, p: ℕ }, A: Matrix<K, m, n>, B: Matrix
     Matrix { entry: λ i j => ∑ k < n, A.entry(i, k) * B.entry(k, j) }
 }
 
-theorem Matrix::mul_at<K: Semiring>({ m, n, p: ℕ }, A: Matrix<K, m, n>, B: Matrix<K, n, p>, i, j: ℕ, row: i < m, column: j < p): (A * B)[i, j] = (A.row(i)).dot(B.column(j)) { Refl() }
+theorem Matrix::mul_at<K: Semiring>({ m, n, p: ℕ }, A: Matrix<K, m, n>, B: Matrix<K, n, p>, i, j: ℕ, row: i < m, column: j < p): (A * B)[i, j] = A.row(i).dot(B.column(j)) { Refl() }
 
-theorem Matrix::apply_at<K: Semiring>({ m, n: ℕ }, A: Matrix<K, m, n>, x: Vector<K, n>, i: ℕ, inside: i < m): (A * x)[i] = (A.row(i)).dot(x) { Refl() }
+theorem Matrix::apply_at<K: Semiring>({ m, n: ℕ }, A: Matrix<K, m, n>, x: Vector<K, n>, i: ℕ, inside: i < m): (A * x)[i] = A.row(i).dot(x) { Refl() }
 
-// Each proof looks at one entry, `λ i j _ _ =>`, and there it is a theorem about sums.
+// Each proof looks at one entry, `λ i _ j _ =>`, and there it is a theorem about sums. The two `_` are `i < m` and `j < p`.
 namespace Matrix<K: Semiring>({ m, n, p: ℕ }) {
     theorem mul_congr({ A, A': Matrix<K, m, n> }, { B, B': Matrix<K, n, p> }, h: A ≈ A', g: B ≈ B'): A * B ≈ A' * B' {
-        λ i j row column => K.sum_congr(n, λ k inside => K.mul_congr(h(i, k, row, inside), g(k, j, inside, column)))
+        λ i row j column => K.sum_congr(n, λ k inside => K.mul_congr(h(i, row, k, inside), g(k, inside, j, column)))
     }
 
     theorem mul_add(A: Matrix<K, m, n>, B, C: Matrix<K, n, p>): A * (B + C) ≈ A * B + A * C {
-        λ i j _ _ => calc {
+        λ i _ j _ => calc {
             ∑ k < n, A[i, k] * (B[k, j] + C[k, j])
                 ≈ ∑ k < n, A[i, k] * B[k, j] + A[i, k] * C[k, j] := K.sum_congr(n, λ k _ => K.mul_add),
             ≈ (∑ k < n, A[i, k] * B[k, j]) + ∑ k < n, A[i, k] * C[k, j] := K.sum_add,
@@ -151,25 +158,25 @@ namespace Matrix<K: Semiring>({ m, n, p: ℕ }) {
     }
 
     theorem add_mul(A, B: Matrix<K, m, n>, C: Matrix<K, n, p>): (A + B) * C ≈ A * C + B * C {
-        λ i j _ _ => calc {
+        λ i _ j _ => calc {
             ∑ k < n, (A[i, k] + B[i, k]) * C[k, j]
                 ≈ ∑ k < n, A[i, k] * C[k, j] + B[i, k] * C[k, j] := K.sum_congr(n, λ k _ => K.add_mul),
             ≈ (∑ k < n, A[i, k] * C[k, j]) + ∑ k < n, B[i, k] * C[k, j] := K.sum_add,
         }
     }
 
-    theorem zero_mul(B: Matrix<K, n, p>): (0: Matrix<K, m, n>) * B ≈ 0 { λ i j _ _ => K.sum_zero(n, λ k _ => K.zero_mul) }
+    theorem zero_mul(B: Matrix<K, n, p>): (0: Matrix<K, m, n>) * B ≈ 0 { λ i _ j _ => K.sum_zero(n, λ k _ => K.zero_mul) }
 
-    theorem mul_zero(A: Matrix<K, m, n>): A * (0: Matrix<K, n, p>) ≈ 0 { λ i j _ _ => K.sum_zero(n, λ k _ => K.mul_zero) }
+    theorem mul_zero(A: Matrix<K, m, n>): A * (0: Matrix<K, n, p>) ≈ 0 { λ i _ j _ => K.sum_zero(n, λ k _ => K.mul_zero) }
 
     // Both sides add `A[i, k] * B[k, l] * C[l, j]` for all `k` and `l`. The left side takes `l` first, and the right side `k`.
     theorem mul_assoc({ q: ℕ }, A: Matrix<K, m, n>, B: Matrix<K, n, p>, C: Matrix<K, p, q>): A * B * C ≈ A * (B * C) {
-        λ i j _ _ => calc {
+        λ i _ j _ => calc {
             ∑ l < p, (∑ k < n, A[i, k] * B[k, l]) * C[l, j]
                 ≈ ∑ l < p, ∑ k < n, A[i, k] * B[k, l] * C[l, j] := K.sum_congr(p, λ l _ => K.sum_mul),
             ≈ ∑ k < n, ∑ l < p, A[i, k] * B[k, l] * C[l, j] := K.sum_swap,
             ≈ ∑ k < n, ∑ l < p, A[i, k] * (B[k, l] * C[l, j]) := K.sum_congr(n, λ k _ => K.sum_congr(p, λ l _ => K.mul_assoc)),
-            ≈ ∑ k < n, A[i, k] * ∑ l < p, B[k, l] * C[l, j] := K.sum_congr(n, λ k _ => K.symm(K.mul_sum)),
+            ≈ ∑ k < n, A[i, k] * ∑ l < p, B[k, l] * C[l, j] := K.sum_congr(n, λ k _ => K.mul_sum.symm),
         }
     }
 }
@@ -179,24 +186,24 @@ register rw Matrix::mul_congr;
 
 // Transposing turns a product around, if the order of two numbers doesn't matter.
 theorem Matrix::transpose_mul<K: CommSemiring>({ m, n, p: ℕ }, A: Matrix<K, m, n>, B: Matrix<K, n, p>): (A * B)ᵀ ≈ Bᵀ * Aᵀ {
-    λ i j _ _ => K.sum_congr(n, λ k _ => K.mul_comm)
+    λ i _ j _ => K.sum_congr(n, λ k _ => K.mul_comm)
 }
 
 // Both sides are the one entry of `xᵀ * Aᵀ * y`.
 theorem Matrix::dot_transpose<K: CommSemiring>({ m, n: ℕ }, A: Matrix<K, m, n>, x: Vector<K, n>, y: Vector<K, m>): (A * x).dot(y) ≈ x.dot(Aᵀ * y) {
     have same: (A * x)ᵀ * y ≈ xᵀ * (Aᵀ * y) := by rw(Matrix::transpose_mul, Matrix::mul_assoc);
-    same(0, 0, by omega, by omega)
+    same(0, by omega, 0, by omega)
 }
 
 // # Square matrices
 
 // Ones on the diagonal.
-fn Matrix::identity<K: Semiring, n: ℕ> → Matrix<K, n, n> { Matrix { entry: λ i j => if i = j { 1 } else { 0 } } }
+fn Matrix::identity<K: Semiring, n: ℕ>() → Matrix<K, n, n> { Matrix { entry: λ i j => if i = j { 1 } else { 0 } } }
 
 // Of the sum for an entry of `1 * A`, only the term with `k = i` isn't 0, and that one is `1 * A[i, j]`.
 namespace Matrix<K: Semiring>({ m, n: ℕ }) {
-    theorem identity_mul(A: Matrix<K, m, n>): Matrix::identity<K, m> * A ≈ A {
-        λ i j row _ => calc {
+    theorem identity_mul(A: Matrix<K, m, n>): Matrix::identity<K, m>() * A ≈ A {
+        λ i row j _ => calc {
             ∑ k < m, (if i = k { (1: K) } else { 0 }) * A[k, j]
                 ≈ (if i = i { (1: K) } else { 0 }) * A[i, j] := K.sum_single(i, row, λ k _ other => {
                     have apart: ¬(i = k) := λ same => other(by omega);
@@ -210,8 +217,8 @@ namespace Matrix<K: Semiring>({ m, n: ℕ }) {
         }
     }
 
-    theorem mul_identity(A: Matrix<K, m, n>): A * Matrix::identity<K, n> ≈ A {
-        λ i j _ column => calc {
+    theorem mul_identity(A: Matrix<K, m, n>): A * Matrix::identity<K, n>() ≈ A {
+        λ i _ j column => calc {
             ∑ k < n, A[i, k] * (if k = j { 1 } else { 0 })
                 ≈ A[i, j] * (if j = j { 1 } else { 0 }) := K.sum_single(j, column, λ k _ other => {
                     rw(Condition::skipped(other));
@@ -229,7 +236,7 @@ namespace Matrix<K: Semiring>({ m, n: ℕ }) {
 // the diagonal. What `Semiring` needs of `+` and `≈` is found above.
 inst fn Matrix::semiring<K: Semiring, n: ℕ> → Semiring<Matrix<K, n, n>> {
     Semiring {
-        one: Matrix::identity,
+        one: Matrix::identity(),
         mul: Matrix::mul,
         mul_congr: Matrix::mul_congr,
         mul_assoc: Matrix::mul_assoc,
@@ -240,12 +247,12 @@ inst fn Matrix::semiring<K: Semiring, n: ℕ> → Semiring<Matrix<K, n, n>> {
         zero_mul: Matrix::zero_mul,
         mul_zero: Matrix::mul_zero,
         of_nat: λ c => Matrix { entry: λ i j => if i = j { K.of_nat(c) } else { 0 } },
-        of_nat_zero: λ i j _ _ => if same: i = j { K.of_nat_zero } else { K.refl(0) },
-        of_nat_succ: λ c i j _ _ => {
-            have entry: (if i = j { K.of_nat(Succ(c)) } else { 0 }) ≈ (if i = j { K.of_nat(c) } else { 0 }) + (if i = j { 1 } else { 0 }) := if same: i = j {
+        of_nat_zero: λ i _ j _ => if same: i = j { K.of_nat_zero } else { K.refl(0) },
+        of_nat_succ: λ c i _ j _ => {
+            have entry: (if i = j { K.of_nat(c + 1) } else { 0 }) ≈ (if i = j { K.of_nat(c) } else { 0 }) + (if i = j { 1 } else { 0 }) := if same: i = j {
                 K.of_nat_succ(c)
             } else {
-                K.symm(K.zero_add(0))
+                K.zero_add(0).symm
             };
             entry
         },
@@ -261,7 +268,7 @@ theorem Matrix::mul_eq<K: Semiring, n: ℕ>(A, B: Matrix<K, n, n>): Matrix::semi
 theorem Matrix::example_same: ∃ A, B: Matrix<ℕ, 1, 1>, A ≈ B ∧ ¬(A = B) {
     let A: Matrix<ℕ, 1, 1> := Matrix { entry: λ _ _ => 0 };
     let B: Matrix<ℕ, 1, 1> := Matrix { entry: λ i _ => i };
-    ⟨A, B, λ i j row _ => (by omega: 0 = i), λ equal => {
+    ⟨A, B, λ i row j _ => (by omega: 0 = i), λ equal => {
         have one: 0 = 1 := cong_fn(λ M => M.entry(1, 0), equal);
         by omega
     }⟩
@@ -270,8 +277,8 @@ theorem Matrix::example_same: ∃ A, B: Matrix<ℕ, 1, 1>, A ≈ B ∧ ¬(A = B)
 theorem Matrix::example_product: (Matrix::of([[1, 2, 3], [4, 5, 6]]) * Matrix::of([[1, 2], [3, 4], [5, 6]])).rows() = [[22, 28], [49, 64]] { Refl() }
 
 // Roads between three towns: both ways between 0 and 1 and between 0 and 2, and one way from 1 to 2.
-fn Matrix::example_roads → Matrix<ℕ, 3, 3> { Matrix::of([[0, 1, 1], [1, 0, 1], [1, 0, 0]]) }
+fn Matrix::example_roads() → Matrix<ℕ, 3, 3> { Matrix::of([[0, 1, 1], [1, 0, 1], [1, 0, 0]]) }
 
 // `roads ^ k` counts the ways of `k` steps. So there are two of three steps from 0 to 1, and none from 2 to 1.
 // `len_ways` in paths.hthr proves it for every graph.
-theorem Matrix::example_three_steps: (Matrix::example_roads ^ 3).rows() = [[1, 2, 2], [2, 1, 2], [2, 0, 1]] { Refl() }
+theorem Matrix::example_three_steps: (Matrix::example_roads() ^ 3).rows() = [[1, 2, 2], [2, 1, 2], [2, 0, 1]] { Refl() }
