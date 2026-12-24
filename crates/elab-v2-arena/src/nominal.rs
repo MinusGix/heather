@@ -1371,9 +1371,9 @@ impl Elab<'_, '_> {
         // So are the hypotheses that are named.
         if annotation.is_none() && arms.iter().all(|a| a.kind.ih.is_none())
             && let Some(goal) = expected && !matches!(self.a.get(x), Var(_))
-            && (!names.is_empty() || { let x = self.settled(x)?; self.a.has_part(x, goal)? })
+            && let Some(goal) = if names.is_empty() { let x = self.settled(x)?; self.showing_plainly(&[x], goal, d)? } else { Some(goal) }
         {
-            return self.several(scrutinee, &[scrutinee], names, arms, expected, d);
+            return self.several(scrutinee, &[scrutinee], names, arms, Some(goal), d);
         }
         let goal = self.match_goal(expected)?;
         // Abstract the selected telescope in context order. Each domain
@@ -1693,11 +1693,19 @@ impl Elab<'_, '_> {
         self.a.zonk(x)
     }
 
-    // `t`, with the operations of known instances written out if only that
-    // shows one of `args`.
+    // `t`, after the steps that are plain to see and with the operations of known
+    // instances written out, if only that shows one of `args`.
     fn showing(&mut self, args: &[E], t: E, d: usize) -> Result<E> {
-        for &x in args { if self.a.has_part(x, t)? { return Ok(t) } }
+        if let Some(t) = self.showing_plainly(args, t, d)? { return Ok(t) }
         self.opened(t, d)
+    }
+
+    // `t` after the steps that are plain to see, if it has one of `args`. Without them
+    // it could show one in one place and hide it in another.
+    fn showing_plainly(&mut self, args: &[E], t: E, d: usize) -> Result<Option<E>> {
+        let t = self.a.plain(self.module, t, d)?;
+        for &x in args { if self.a.has_part(x, t)? { return Ok(Some(t)) } }
+        Ok(None)
     }
 
     // `t` with a variable for each of `args`, the last one innermost.

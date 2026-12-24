@@ -169,7 +169,7 @@ namespace Lines {
     } {
         rw(gather_eq(from, line, held));
         match cut(held) {
-            None => pull_is<R, Text, Pair<Option<Text>, Lines<R>>>(from, λ after => (unless_empty(line ++ held), Lines { inner: after, held: b"", ended: true }), λ piece after => gather(after, line ++ held, piece)),
+            None => pull_is(from, _, _),
             Some(_) => Refl(),
         }
     }

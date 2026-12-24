@@ -57,6 +57,51 @@ impl Arena {
         }
     }
 
+    /// `x` after the steps that are plain to see: arguments put into a function,
+    /// a `match` on a constructor, and a part of a pair that is written out.
+    /// No definition is unfolded.
+    pub(super) fn plain(&mut self, module: &Module, x: E, d: usize) -> Result<E> {
+        let x = self.zonk(x)?;
+        self.plain_in(module, x, &mut HashMap::default(), d)
+    }
+
+    fn plain_in(&mut self, module: &Module, x: E, done: &mut HashMap<E, E>, d: usize) -> Result<E> {
+        if let Some(&y) = done.get(&x) { return Ok(y) }
+        self.tick(d)?;
+        let node = self.get(x).map(|part, _| self.plain_in(module, part, done, d + 1))?;
+        let mut y = self.put(node)?;
+        if let Some(next) = self.plain_step(module, y, d)? { y = self.plain_in(module, next, done, d + 1)?; }
+        done.insert(x, y);
+        Ok(y)
+    }
+
+    fn plain_step(&mut self, module: &Module, x: E, d: usize) -> Result<Option<E>> {
+        if let Fst(p) | Snd(p) = self.get(x) {
+            let Pair(_, a, b) = self.get(p) else { return Ok(None) };
+            return Ok(Some(if matches!(self.get(x), Fst(_)) { a } else { b }))
+        }
+        if !matches!(self.get(x), App(..)) { return Ok(None) }
+        let (head, mut args) = self.head_args(x);
+        if let Lam(..) = head { return self.beta(x).map(Some) }
+        let built = |a: &Self, x: E| matches!(a.head_args(x).0, Global(id, _) if module.built_by(id).is_some());
+        let major = match head {
+            Rec(id, _) => Self::major(module, id),
+            Global(id, _) => module.observations.get(&id).map(|(of, _)| &module.families[of])
+                .filter(|family| family.eta && !family.class).map(|family| family.params.len() + family.indices),
+            _ => None,
+        };
+        if !major.and_then(|i| args.get(i)).is_some_and(|&x| built(self, x)) { return Ok(None) }
+        args.reverse();
+        let next = match head {
+            Rec(id, level) => self.iota(module, id, level, &mut args, d)?,
+            Global(id, _) => self.observe(module, id, module.observations[&id], &mut args, d)?,
+            _ => None,
+        };
+        let Some(next) = next else { return Ok(None) };
+        args.reverse();
+        self.apply(next, &args).map(Some)
+    }
+
     // Only a saturated projection can take a corecursor step. Recursive
     // observations return another suspended corecursor at the field's indices.
     fn observe(

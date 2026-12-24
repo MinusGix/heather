@@ -107,7 +107,7 @@ theorem coming_next<R, A>(inst source: Operator::Source<R, A>, from: R): coming(
     (Some(a), after) => Cons(a, coming(after)),
 } {
     rw(coming_eq(from));
-    pull_is(from, λ _ => Nil, λ a after => Cons(a, coming(after)))
+    pull_is(from, _, _)
 }
 
 theorem ended_next<R, A>(inst source: Operator::Source<R, A>, from: R): ended(from) = match source.next(from) {
@@ -115,7 +115,7 @@ theorem ended_next<R, A>(inst source: Operator::Source<R, A>, from: R): ended(fr
     (Some(_), after) => ended(after),
 } {
     rw(ended_eq(from));
-    pull_is(from, λ after => after, λ _ after => ended(after))
+    pull_is(from, _, _)
 }
 
 theorem in_turn_next<R, A, S>(inst source: Operator::Source<R, A>, body: A → S → S, from: R, s: S): in_turn(body, from, s) = match source.next(from) {
@@ -123,7 +123,7 @@ theorem in_turn_next<R, A, S>(inst source: Operator::Source<R, A>, body: A → S
     (Some(a), after) => in_turn(body, after, body(a, s)),
 } {
     rw(in_turn_eq(body, from, s));
-    pull_is(from, λ after => (after, s), λ a after => in_turn(body, after, body(a, s)))
+    pull_is(from, _, _)
 }
 
 // The rounds of a loop over a list, one after the other.

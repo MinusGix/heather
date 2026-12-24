@@ -338,3 +338,20 @@ theorem through_an_instance(a: Count, P: Count → Sort, h: P(Count { n: a.n + a
     rw(double_is(a), Count::plus_is(a, a));
     h
 }
+
+// The goal shows `f(n)` once the `match` on `Some(n)` has taken its step.
+theorem in_a_known_case(f: Nat → Option<Nat>, o: Option<Nat>): (match o {
+    None => 0,
+    Some(n) => match f(n) {
+        None => 0,
+        Some(_) => 0,
+    },
+}) = 0 {
+    match o {
+        None => Refl(),
+        Some(n) => match f(n) {
+            None => Refl(),
+            Some(_) => Refl(),
+        },
+    }
+}

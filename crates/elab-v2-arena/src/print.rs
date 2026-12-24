@@ -96,6 +96,12 @@ impl Elab<'_, '_> {
         self.format_named(t, names, LENGTH)
     }
 
+    /// The same, after the steps that are plain to see.
+    pub(super) fn format_plain(&mut self, t: E, depth: usize) -> String {
+        let t = self.a.plain(self.module, t, 0).unwrap_or(t);
+        self.format_local(t, depth)
+    }
+
     /// A term whose type is plain, so that a numeral can stand for itself.
     pub(super) fn format_number(&mut self, t: E) -> String {
         let names = self.context_names(self.ctx.len());
