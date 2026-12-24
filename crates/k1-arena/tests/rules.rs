@@ -678,3 +678,91 @@ fn reduction_needs_a_type() {
         assert_eq!(db.whnf(0, bad, GAS), Err(Mismatch));
     }
 }
+
+/// The fast kernel remembers that two terms are equal by their spelling, not
+/// by their type. So compare the same shapes first at a type where any two are
+/// equal, and then at one where they aren't, in one declaration.
+#[test]
+fn equal_at_one_type_and_not_at_another() {
+    let mut w = world();
+    let sum = |a: Expr, b: Expr| Sigma(a, b).expr();
+    let pair = |t: Expr, a: Expr, b: Expr| Pair(t, a, b).expr();
+    let sq = |n| MkSquash(nat(), lit(n)).expr();
+    let holder = |eta, field| Decl::IndBlock(IndBlock { eta, univ_params: 0, params: vec![sort(0)], members: vec![IndDecl {
+        indices: vec![], sort: L::zero(), ctors: vec![CtorDecl { fields: vec![Plain(field)], result_indices: vec![] }],
+    }] });
+    let (plain, eta) = (w.k.add(holder(false, v(0))), w.k.add(holder(true, v(0))));
+    let units = w.k.add(block(true, vec![], vec![(vec![Plain(unit(0)), Plain(unit(0))], vec![])]));
+    // `by(0)` is `Unit`, and `by(1)` is `Nat`.
+    let by = w.k.add(def(pi(nat(), sort(0)),
+        lam(nat(), ElimNat(lam(nat(), sort(0)), unit(0), lam(nat(), lam(sort(0), nat())), v(0)).expr())));
+    let of = |n| con(by).app(lit(n));
+    // Forgets a term of any type, so two calls are equal whatever they hold.
+    let forget = w.k.add(def(pi(sort(0), pi(v(0), nat())), lam(sort(0), lam(v(0), lit(0)))));
+    let same = w.k.add(def(pi(sort(0), pi(v(0), v(1))), lam(sort(0), lam(v(0), v(0)))));
+    let opaque = w.k.add(axiom(pi(sort(0), pi(v(0), v(1)))));
+
+    let any = [unit(0), empty(0), SEmpty(L::zero()).expr(), Squash(nat()).expr(), SEq(nat(), lit(0), lit(0)).expr(),
+        pi(nat(), unit(0)), sum(unit(0), unit(0)), con(units), of(0), con(eta).app(unit(0))];
+    // Two unknown values of `plain` differ, even when its field can't.
+    let not = [nat(), con(w.bit), pi(unit(0), nat()), sum(unit(0), nat()), con(w.a), of(1), con(eta).app(nat()), con(plain).app(unit(0))];
+
+    // Every shape holds the variable `i` of type `t`.
+    type Shape<'a> = (&'a str, Box<dyn Fn(&Expr, u32) -> (Expr, Expr) + 'a>);
+    let shapes: Vec<Shape> = vec![
+        ("variable", Box::new(|t, i| (t.clone(), v(i)))),
+        ("pair", Box::new(|t, i| { let s = sum(t.clone(), t.clone()); (s.clone(), pair(s, v(i), v(i))) })),
+        ("pair with a type", Box::new(|t, i| { let s = sum(sort(0), v(0)); (s.clone(), pair(s, t.clone(), v(i))) })),
+        ("pair with a number", Box::new(|t, i| { let s = sum(nat(), t.clone()); (s.clone(), pair(s, lit(0), v(i))) })),
+        ("λ", Box::new(|t, i| (pi(nat(), t.clone()), lam(nat(), v(i + 1))))),
+        ("λ of a function", Box::new(|t, i| {
+            let f = pi(t.clone(), t.clone());
+            (pi(f.clone(), t.clone()), lam(f, v(0).app(v(i + 1))))
+        })),
+        ("constructor", Box::new(|t, i| (con(plain).app(t.clone()), con(plain + 1).app(t.clone()).app(v(i))))),
+        ("structure", Box::new(|t, i| (con(eta).app(t.clone()), con(eta + 1).app(t.clone()).app(v(i))))),
+        ("call", Box::new(|t, i| (t.clone(), con(same).app(t.clone()).app(v(i))))),
+        ("unknown call", Box::new(|t, i| (t.clone(), con(opaque).app(t.clone()).app(v(i))))),
+        ("recursion", Box::new(|t, i| (t.clone(),
+            ElimNat(lam(nat(), t.clone()), v(i), lam(nat(), lam(t.clone(), v(0))), con(w.n)).expr()))),
+    ];
+    // `λ x y: t. Refl x`, which says that a shape with `x` is one with `y`.
+    let claim = |shape: &Shape, t: &Expr| {
+        let ((ty, x), (_, y)) = ((shape.1)(t, 1), (shape.1)(t, 0));
+        (pi(t.clone(), pi(t.clone(), id(ty.clone(), x.clone(), y))), lam(t.clone(), lam(t.clone(), refl(ty, x))))
+    };
+    // The same inside `forget`. The arguments are compared first, in an attempt.
+    let forgotten = |shape: &Shape, t: &Expr| {
+        let hide = |(ty, x): (Expr, Expr)| con(forget).app(ty).app(x);
+        let (x, y) = (hide((shape.1)(t, 1)), hide((shape.1)(t, 0)));
+        (pi(t.clone(), pi(t.clone(), id(nat(), x.clone(), y))), lam(t.clone(), lam(t.clone(), refl(nat(), x))))
+    };
+    let both = |(s, p): (Expr, Expr), (t, q): (Expr, Expr)| {
+        let all = sum(s, t);
+        def(all.clone(), pair(all, p, q))
+    };
+    for (i, shape) in shapes.iter().enumerate() {
+        for (j, a) in any.iter().enumerate() {
+            let (fits, name) = (claim(shape, a), format!("{} at {a:?}", shape.0));
+            w.k.takes(&name, &both(fits.clone(), claim(&shapes[(i + 1) % shapes.len()], &any[(j + 1) % any.len()])));
+            for b in &not {
+                w.k.refuses(&name, "then where it matters", &both(fits.clone(), claim(shape, b)), Mismatch);
+                w.k.refuses(&name, "first where it matters", &both(claim(shape, b), fits.clone()), Mismatch);
+                // `forget` only takes small types.
+                if shape.0 == "pair with a type" { continue }
+                w.k.takes(&name, &both(forgotten(shape, b), fits.clone()));
+                w.k.takes(&name, &both(fits.clone(), forgotten(shape, b)));
+                w.k.refuses(&name, "after an attempt", &both(forgotten(shape, b), claim(shape, b)), Mismatch);
+            }
+        }
+    }
+
+    // Values inside `Squash` are never compared, and then they are.
+    let eq = |t: Expr, a: Expr, b: Expr| (id(t.clone(), a.clone(), b), refl(t, a));
+    let squashed = || eq(Squash(nat()).expr(), sq(1), sq(2));
+    w.k.takes("Squash", &both(squashed(), eq(nat(), lit(1), lit(1))));
+    w.k.refuses("Squash", "and then its value", &both(squashed(), eq(nat(), lit(1), lit(2))), Mismatch);
+    let mixed = sum(Squash(nat()).expr(), nat());
+    let with = |n| pair(mixed.clone(), sq(n), lit(n));
+    w.k.refuses("Squash", "next to its value", &both(squashed(), eq(mixed.clone(), with(1), with(2))), Mismatch);
+}
