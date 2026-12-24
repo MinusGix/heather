@@ -65,6 +65,13 @@ namespace Nat {
         div_mul_add_mod(n, d)
     }
 
+    theorem le_square(n: ℕ): n <= n * n {
+        le_of_not_lt(n * n, n, λ less => {
+            have more: 1 * n <= n * n := mul_le(by omega, le_refl(n));
+            by omega
+        })
+    }
+
     // Division with remainder.
     theorem divide(n, d: ℕ, pos: 0 < d): ∃ q, r: ℕ, n = d * q + r ∧ r < d {
         ⟨n / d, n % d, sym(_, _, div_add_mod(n, d)), by omega⟩

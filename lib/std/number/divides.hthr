@@ -148,4 +148,19 @@ namespace Divides {
             },
         }
     }
+
+    theorem mul_div({ d, n: ℕ }, h: Divides(d, n)): d * (n / d) = n {
+        have parts: d * (n / d) + n % d = n := Nat::div_add_mod(n, d);
+        by omega
+    }
+
+    // What a smaller divisor leaves is a divisor too, and more than `1`.
+    theorem cofactor({ d, n: ℕ }, h: Divides(d, n), less: d < n): ∃ k: ℕ, 2 <= k ∧ n = d * k {
+        have ⟨k, hk⟩ := factor(h);
+        have more: 2 <= k := lt_of_not_le(1, k, λ few => {
+            have all: d * k <= d * 1 := Nat::mul_le(le_refl(d), few);
+            by omega
+        });
+        ⟨k, more, hk⟩
+    }
 }

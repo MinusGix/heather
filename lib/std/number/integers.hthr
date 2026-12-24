@@ -113,10 +113,12 @@ namespace Int {
         ⟨a / OfNat(n) - b / OfNat(n), by ring(h, div_add_mod(a, OfNat(n)), div_add_mod(b, OfNat(n)))⟩
     }
 
+    theorem mod_mod(a: Int, n: ℕ): a % OfNat(n) % OfNat(n) = a % OfNat(n) { mod_eq(-(a / OfNat(n)), by ring(div_add_mod(a, OfNat(n)))) }
+
     theorem mod_of_nat(a, n: ℕ): OfNat(a) % OfNat(n) = OfNat(a % n) {
         match n {
             0 => by rw(mod_zero(a)),
-            m + 1 => by rw(-ldiv_mod(a, Succ(m), by omega)),
+            m + 1 => Refl(),
         }
     }
 }
