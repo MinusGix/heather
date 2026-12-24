@@ -44,11 +44,11 @@ theorem grep_adds<R: Read, W: Writes>(word: Text, input: R, out: W): {
     let was := out.text;
     let all := contents(input);
     grep(word, &mut input, &mut out);
-    out.text = was ++ (filter(lines(all), has(word))).flatten
+    out.text = was ++ filter(all.lines, has(word)).flatten
 } {
     let adds := λ(line: Text) => if has(word, line) { line } else { b"" };
     let each := each_adds(grep::loop(word), Refl(), λ out => W.text(out), adds, λ line out => by ground(W.adds(_, _), append_nil), coming(Lines::new(input)), out);
-    rw(each, lines_come(input), List::flatten_filter(lines(contents(input)), has(word)));
+    rw(each, lines_come(input), List::flatten_filter(contents(input).lines, has(word)));
     Refl()
 }
 
@@ -77,9 +77,9 @@ fn main<R: Read, W: Write, E: Write>(
 theorem grep_on_linux<R: Gives, W: Takes, E: Write>(word: Text, input: R, out: W, errors: E): {
     let mut found := File { raw: out };
     let status := run(Program { main: main([word]) }, File { raw: input }, &mut found, &mut errors);
-    status = 0 → W.sent(found.raw) = W.sent(out) ++ (filter(lines(R.rest(input)), has(word))).flatten
+    status = 0 → W.sent(found.raw) = W.sent(out) ++ filter(R.rest(input).lines, has(word)).flatten
 } {
     let from := File { raw: input };
     let to := File { raw: out };
-    zero_means_all(Program { main: main([word]) }, λ t => (filter(lines(t), has(word))).flatten, from, to, errors, λ _ => ⟨lines_drain(Input::new(from)), grep_adds(word, Input::new(from), writer(to))⟩)
+    zero_means_all(Program { main: main([word]) }, λ t => filter(t.lines, has(word)).flatten, from, to, errors, λ _ => ⟨lines_drain(Input::new(from)), grep_adds(word, Input::new(from), writer(to))⟩)
 }

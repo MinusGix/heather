@@ -1,0 +1,105 @@
+// What is in a list that is made of others. Each is one `↔`: `Mem::append.mp(h)` takes
+// `h: x ∈ xs ++ ys` apart, and `.mpr` puts it together. For the step that is taken most,
+// `h.left` is `x ∈ xs ++ ys` for `h: x ∈ xs`, and `h.right` for `h: x ∈ ys`.
+import self::list;
+import std::core::equality;
+import std::tactic::ground;
+
+namespace Mem {
+    theorem append<A>({ xs, ys: List<A> }, { x: A }): x ∈ xs ++ ys ↔ x ∈ xs ∨ x ∈ ys {
+        match xs {
+            [] => ⟨Inr, λ h => by ground(h)⟩,
+            [_, .._] with (ih) => ⟨λ h => by ground(h, ih.mp), λ h => by ground(h, ih.mpr)⟩,
+        }
+    }
+
+    theorem left<A>({ xs, ys: List<A> }, { x: A }, h: x ∈ xs): x ∈ xs ++ ys { append.mpr(Inl(h)) }
+
+    theorem right<A>({ xs, ys: List<A> }, { x: A }, h: x ∈ ys): x ∈ xs ++ ys { append.mpr(Inr(h)) }
+
+    // The function has its full name here, since `filter` is the theorem.
+    theorem filter<A>({ xs: List<A> }, { x: A }, { p: A → Bool }): x ∈ std::data::store::support::filter(xs, p) ↔ x ∈ xs ∧ p(x) {
+        match xs {
+            [] => ⟨λ h => match h {}, λ h => h.left⟩,
+            [_, .._] with (ih) => ⟨λ h => by ground(h, ih.mp, std::data::store::support::filter), λ h => by ground(h, ih.mpr, std::data::store::support::filter)⟩,
+        }
+    }
+
+    theorem map<A, B>({ xs: List<A> }, { f: A → B }, { y: B }): y ∈ std::data::store::support::map(xs, f) ↔ ∃ x ∈ xs, f(x) = y {
+        match xs {
+            [] => ⟨λ h => match h {}, λ h => match h.proof.left {}⟩,
+            [x, .._] with (ih) => ⟨λ h => match h {
+                Inl(first) => ⟨x, Inl(Refl()), first.symm⟩,
+                Inr(later) => match ih.mp(later) {
+                    ⟨a, there, same⟩ => ⟨a, Inr(there), same⟩
+                },
+            }, λ h => match h {
+                ⟨_, Inl(first), same⟩ => Inl(by rw(-same, first)),
+                ⟨a, Inr(later), same⟩ => Inr(ih.mpr(⟨a, later, same⟩)),
+            }⟩,
+        }
+    }
+
+    theorem reverse<A>({ xs: List<A> }, { x: A }): x ∈ rev(xs) ↔ x ∈ xs {
+        match xs {
+            [] => Iff::refl,
+            [_, .._] with (ih) => ⟨λ h => match append.mp(h) {
+                Inl(later) => Inr(ih.mp(later)),
+                Inr(last) => by ground(last),
+            }, λ h => match h {
+                Inl(first) => right(Inl(first)),
+                Inr(later) => left(ih.mpr(later)),
+            }⟩,
+        }
+    }
+
+    // So `if x ∈ xs` works.
+    inst fn decide<A: DecEq>({ x: A }, { xs: List<A> }) → Decide<x ∈ xs> {
+        match xs {
+            [] => Decide::void_dec(),
+            [_, .._] with (ih) => @Decide::or_dec(_, _, DecEq::decides, ih),
+        }
+    }
+}
+
+// # Tests of all elements
+namespace List {
+    fn all<A>(xs: List<A>, p: A → Bool) → Bool {
+        match xs {
+            [] => true,
+            [x, ..rest] => p(x) && rest.all(p),
+        }
+    }
+
+    fn any<A>(xs: List<A>, p: A → Bool) → Bool {
+        match xs {
+            [] => false,
+            [x, ..rest] => p(x) || rest.any(p),
+        }
+    }
+
+    theorem all_iff<A>({ xs: List<A> }, { p: A → Bool }): xs.all(p) ↔ ∀ x ∈ xs, p(x) {
+        match xs {
+            [] => ⟨λ _ _ m => match m {}, λ _ => Refl()⟩,
+            [_, .._] with (ih) => ⟨λ h x m => match m {
+                Inl(same) => by ground(h, same),
+                Inr(m) => ih.mp(by ground(h), x, m),
+            }, λ h => by ground(h(_, Inl(Refl())), ih.mpr(λ x m => h(x, Inr(m))))⟩,
+        }
+    }
+
+    theorem any_iff<A>({ xs: List<A> }, { p: A → Bool }): xs.any(p) ↔ ∃ x ∈ xs, p(x) {
+        match xs {
+            [] => ⟨λ h => by ground(h), λ h => by ground(h.proof)⟩,
+            [_, .._] with (ih) => ⟨λ h => match Bool::or_true_iff(_, _).mp(h) {
+                Inl(h) => ⟨_, Inl(Refl()), h⟩,
+                Inr(h) => match ih.mp(h) {
+                    ⟨x, m, h⟩ => ⟨x, Inr(m), h⟩
+                },
+            }, λ h => match h {
+                ⟨_, Inl(same), h⟩ => by ground(same, h),
+                ⟨x, Inr(m), h⟩ => by ground(ih.mpr(⟨x, m, h⟩)),
+            }⟩,
+        }
+    }
+}

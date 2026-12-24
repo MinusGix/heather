@@ -1,27 +1,34 @@
 ---
-title: The library reads well
+title: The library should read well
 reviewed: 2026-12-24
 ---
 ## Done when
-Minus reads a file of `lib/std` and finds nothing in the way: methods, signs, lists as `[x, ..rest]`, no `= true`, and one `↔` with implicit parameters for each fact. The rules are in [the style guide, section 5](../docs/library/program-and-proof-style.md#5-what-a-finished-file-reads-like), with [regex.hthr](../examples/compiler-sketch/regex.hthr) as the model.
+Minus has read files from each folder of `lib/std` and finds in them what the style guide asks for.
+
+## Evidence
+- [regex](../lib/std/text/regex/language.hthr) is written anew: 1,060 lines and not 1,830. For Minus to read, with [grep.hthr](../examples/compiler-sketch/grep.hthr).
 
 ## Resume
-The editor session does it, in the cloud, since it needs a machine where `heather check` can run every minute. First the names of part 1, then `lib/std/text/regex` and `grep.hthr`, which Minus reads before the other folders follow. All of what follows is by the style thread, 2026-12-24, and from reading only.
+`List::map` and the other list functions move in one commit, by a script that branches can run too. Then folder by folder, beginning with the rest of `std/text`.
 
-## Handoff
 
-`[]`, `[x, y]` and `[x, ..rest]` are patterns, and goals show lists like this (660962a53). Nothing in the library uses them yet. `Cons(…)` and `Nil` mean
+From the style thread, 2026-12-24, evening. The task is Minus's, in their words in [the style guide, section 5](../docs/library/program-and-proof-style.md#5-what-a-finished-file-reads-like), with
+[regex.hthr](../examples/compiler-sketch/regex.hthr) as the model. It needs a machine where `heather check` can run every minute, so a cloud session does it.
+
+## Done
+
+`[]`, `[x, y]` and `[x, ..rest]` are patterns, and goals show lists like this (660962a53). `Cons(…)` and `Nil` mean
 the same, so a script can change them anywhere: the terms stay the same (`scripts/same-terms`).
 
-## 1. Names that every file needs
+## 1. Names that every file needs: done
 
-Only new names, so no branch breaks. In `lib/std/core/logic.hthr`: `Iff::refl`, `Iff::symm`, `Iff::trans` (today `iff_refl`, `iff_sym`, `iff_trans`; `h.symm` and `h.trans(g)`
-work on `↔` already). Beside `Mem` in `std/data/list`: `Mem::append`, `Mem::filter`, `Mem::map`, `Mem::reverse`, each one `↔` with implicit parameters. The proofs are there, as
-`mem_append_iff`, `filter_member` with `mem_filter_of`, `mem_map` with `mem_map_inv`, `mem_rev`. `Mem::left` and `Mem::right` for the step that is taken most.
-`mem_filter_of`, which I wrote on 2026-12-24, then goes: one user, grep.hthr.
+- `Iff::refl`, `Iff::symm`, `Iff::trans` in `lib/std/core/logic.hthr`.
+- [mem.hthr](../lib/std/data/list/mem.hthr): `Mem::append`, `Mem::filter`, `Mem::map` and `Mem::reverse`, each one `↔` with implicit parameters. `h.left` and `h.right` for `x ∈ xs ++ ys`.
+  `if x ∈ xs` works. `List::all` and `List::any` with `List::all_iff` and `List::any_iff`.
+- [flatten.hthr](../lib/std/data/list/flatten.hthr): where `xs ++ ys` and `xss.flatten` begin, and what `map(xs, f) = ys ++ zs` says of `xs`.
+- `t.lines`, `t.cut` and their theorems in `namespace Text`, in `std/world/text.hthr`.
 
-`Text` is `fn Text → Sort { List<u8> }` in `std/world/text.hthr`, and `lines` is in `std/world/lines.hthr`, which imports reading and writing. For `t.lines`, `cut`, `onto`, `lines` and
-their theorems go to `std/world/text.hthr`, in `namespace Text`.
+`mem_filter_of` has five users in files of other sessions (`graph`, `number`, `data/tree`), so it stays until those are read through. The proofs of the old `mem_…` lemmas can become one line each then, or go.
 
 ## 2. `List::map` and the others
 
@@ -35,23 +42,20 @@ and branches run the same script, by the recipe in `scripts/native-names`.
 - `lib/x86` has a `List::map(f, xs)` of its own, with the arguments the other way round, and also `filter`, `foldl`, `foldr`, `take`, `drop`. 25 files see both.
 - I'd move all of the table in issues/names-into-namespaces.md at once, and not just four: each such commit costs every branch a merge by the recipe.
 
-## 3. `lib/std/text/regex`
+## 3. `lib/std/text/regex`: done, for Minus to read
 
-Who uses it from outside: `lib/std/text.hthr`, grep.hthr, a line in `crates/k1-cli/tests/library.rs`, and four names in `crates/k1-cli/tests/unfinished/std.txt`. So the names inside are free, but for `Regex`,
-`parse`, `parse_codes`, `codes`, `accepts`, `matches`, `Denotes`, `matches_iff`, `Dfa`, `Dfa::longest`, `automaton_simp`, `RegexTable` and `utf8_string`.
+1,060 lines, and it was 1,830. What helped, and may help in the next folder:
 
-The order: core, language, then dfa, longest, table, utf8, utf8_string, each checked before the next.
+- **Definitions first.** With `Denotes` by `∃` and `∀` the five structs were gone, and with them `congr`, `move` and `mono` lemmas for each.
+- **What is left is about lists.** The case of `Star` was 40 lines about regular expressions. It rests on one fact about `flatten` now, and that is in `List`.
+- **An instance of `Setoid` with `register rw`** turns an induction over an expression into `by rw(…)` for each case.
+- **Ask what the proof needs.** `table` found the largest cut below a character, with ten lemmas on `max`. It only needs that there is a cut with the same answers: one induction.
+- **An `Option` in place of "0 means none, k + 1 means k"** made 14 arithmetic lemmas go.
+- **The type that has the proof inside.** `utf8` carried "all of these codes are valid" through 200 lines. A list of `Char` has that already.
+- `have` with a type before a `rw`, and `by ground(h, ih.mp)` for a step that only sorts cases.
 
-- **core**: the definitions of the sketch, `matches` by `foldl` as today, since `matches([c, ..w])` then computes to the next step. `in_range` is `lo <= c && c <= hi`. The parser: one struct `Parsed`, and `let p <- …;` on `Option` in place
-  of `match … { None => None, Some(p) => … }`, which is ten times in there. `RegexDefinition` has no user.
-- **language**: `Denotes` as in the sketch. That replaces `Split`, `Letter`, `Starred`, `Each` and `move`. `Each(P, ws)` is `∀ p ∈ ws, P(p)`.
-  Every fact is there up to three times: `nullable_iff`, `nullable_sound`, `nullable_complete`, and so for `deriv`, `matches`. Keep the `↔`, callers write `.mp` and `.mpr`.
-- **dfa**: `Regex::eqb` with its two theorems is what `DecidableEq` derives. `same_refl`, `same_sym`, `same_trans` are a `Setoid`, and then `rw` works along it. `run_from_both` and `run_from_either` are `run_from_product`.
-- **longest**: the `Succ(k)` for "a prefix of length k" and 0 for "none" is an `Option<ℕ>`. This makes the arithmetic lemmas (`decode`, `not_none`, `name_one`, `name_step`, `bound_*`) go away.
-- **table**: the chains of `Bool::and_true_split` go away with `&&` read as `∧`. `list_any_bit` and `list_all_bit` are `List::any` and `List::all`.
-- **utf8**: `le_decb(lo, hi)` as a parameter is `if lo <= hi`. `Regex::advance(lo, k)` is `lo + k`.
-
-This is from reading. None of it is checked.
+What was missing in the language: [[lambda-takes-a-pattern]] (43 places), [[methods-of-a-type-that-has-a-name]], [[facts-show-a-recursion-opened]] and [[small-gaps-met-in-the-regex-files]].
+A mistake in `ground` with functions that give a function is mended.
 
 ## 4. `↔` as a rule
 
