@@ -57,7 +57,7 @@ namespace Places {
     theorem past(n, j: Nat, over: n <= j, low: j < n): Empty { by omega }
 
     // What was there before isn't one of them.
-    theorem was_other({ n: Nat }, own: Nat, { t: Tree() }, { at_: Path() → Adr }, { m: Memory }, l: Lies(n, t, at_, m), c: Path(), h: There(t, c)): is_own_cell(n, own, c) == false { by_own(|b| b == false, |j, over, _, is_| false_elim(past(n, j, over, l.no_more(j, along(There(t), is_, h)))), |_| Refl()) }
+    theorem was_other({ fixed: Nat → Bool }, { n: Nat }, own: Nat, { t: Tree() }, { at_: Path() → Adr }, { m: Memory }, l: Lies(n, fixed, t, at_, m), c: Path(), h: There(t, c)): is_own_cell(n, own, c) == false { by_own(|b| b == false, |j, over, _, is_| false_elim(past(n, j, over, l.no_more(j, along(There(t), is_, h)))), |_| Refl()) }
 
     fn Tree_own(n, own: Nat, t: Tree()) → Tree() { |c| on_side(is_own_cell(n, own, c), Cell::num(0), t(c)) }
 
@@ -83,7 +83,7 @@ namespace Places {
         there: There(Tree_own(n, own, t), c)
     }
 
-    theorem was({ n: Nat }, own, b: Nat, { t: Tree() }, { at_: Path() → Adr }, { m: Memory }, l: Lies(n, t, at_, m), c: Path(), h: There(t, c)): Was(n, own, b, t, at_, c) {
+    theorem was({ fixed: Nat → Bool }, { n: Nat }, own, b: Nat, { t: Tree() }, { at_: Path() → Adr }, { m: Memory }, l: Lies(n, fixed, t, at_, m), c: Path(), h: There(t, c)): Was(n, own, b, t, at_, c) {
         let no = was_other(own, l, c, h);
         let holds = side_false(_, Cell::num(0), t(c), no);
         Was::mk(holds, side_false(_, _, _, no), |g| h(chain(flip(holds), g)))
@@ -95,7 +95,7 @@ namespace Places {
 
     theorem zero_least(n: Nat): 0 <= n { by omega }
 
-    theorem open_lies({ n: Nat }, own, b: Nat, { t: Tree() }, { at_: Path() → Adr }, m: Memory, l: Lies(n, t, at_, m), new: m.used(b) == false): Lies(n + own, Tree_own(n, own, t), framed(n, own, b, at_), take(m, b)) {
+    theorem open_lies({ fixed: Nat → Bool }, { n: Nat }, own, b: Nat, { t: Tree() }, { at_: Path() → Adr }, m: Memory, l: Lies(n, fixed, t, at_, m), new: m.used(b) == false): Lies(n + own, fixed, Tree_own(n, own, t), framed(n, own, b, at_), take(m, b)) {
         let T = Tree_own(n, own, t);
         let to = framed(n, own, b, at_);
         let see = seen_own(n, own, b, t, at_);
@@ -121,7 +121,7 @@ namespace Places {
             other(there, _, lies) => along(|a: Adr| taken(m, b)(a.block) == true, flip(lies), or_other(_, _, l.used(c, there)))
         }, |c, d, h, g, e| match see(c, h) {
             mine(i, _, _, is_, _, lies) => match see(d, g) {
-                mine(j, _, _, is2, _, lies2) => chain(is_, chain(mapped(|i: Nat| [i], same_index(chain(flip(lies), chain(e, lies2)))), flip(is2))),
+                mine(j, _, _, is2, _, lies2) => Inl(chain(is_, chain(mapped(|i: Nat| [i], same_index(chain(flip(lies), chain(e, lies2)))), flip(is2)))),
                 other(there, _, lies2) => false_elim(far(d, there, same_block(chain(flip(lies2), chain(flip(e), lies)))))
             },
             other(there, _, lies) => match see(d, g) {
@@ -183,12 +183,12 @@ namespace Places {
         Apart::mk(|u| no(root_of(p, h.j, j, under_in(h), u)), |u| no(flip(single(h.j, j, under_trans(_, _, _, u, under_in(h))))))
     }
 
-    theorem old_owner({ n: Nat }, { t: Tree() }, { at_: Path() → Adr }, { m: Memory }, l: Lies(n, t, at_, m), c: Path(), j: Nat, h: There(t, c), u: Under(c, [j])): j < n {
+    theorem old_owner({ fixed: Nat → Bool }, { n: Nat }, { t: Tree() }, { at_: Path() → Adr }, { m: Memory }, l: Lies(n, fixed, t, at_, m), c: Path(), j: Nat, h: There(t, c), u: Under(c, [j])): j < n {
         let ⟨i, low, v⟩ = under_root(l, c, h);
         along(|i: Nat| i < n, root_of(c, i, j, v, u), low)
     }
 
-    theorem held_before({ n: Nat }, own: Nat, { s: State }, { at_: Path() → Adr }, { m: Memory }, l: Lies(n, s.tree, at_, m), x: Name, p: Path(), h: Holds(with_own(n, own, s), x, p)): Pair<Holds(s, x, p), Old_name(n, x)> {
+    theorem held_before({ fixed: Nat → Bool }, { n: Nat }, own: Nat, { s: State }, { at_: Path() → Adr }, { m: Memory }, l: Lies(n, fixed, s.tree, at_, m), x: Name, p: Path(), h: Holds(with_own(n, own, s), x, p)): Pair<Holds(s, x, p), Old_name(n, x)> {
         match x generalizing (h) {
             reg(_) => (h, ()),
             root(j) => {
@@ -201,7 +201,7 @@ namespace Places {
         }
     }
 
-    theorem still_held({ n: Nat }, own: Nat, { s: State }, { at_: Path() → Adr }, { m: Memory }, l: Lies(n, s.tree, at_, m), x: Name, p: Path(), h: Holds(s, x, p)): Holds(with_own(n, own, s), x, p) {
+    theorem still_held({ fixed: Nat → Bool }, { n: Nat }, own: Nat, { s: State }, { at_: Path() → Adr }, { m: Memory }, l: Lies(n, fixed, s.tree, at_, m), x: Name, p: Path(), h: Holds(s, x, p)): Holds(with_own(n, own, s), x, p) {
         match x generalizing (h) {
             reg(_) => h,
             root(_) => {
@@ -211,21 +211,21 @@ namespace Places {
         }
     }
 
-    theorem from_before({ n: Nat }, own: Nat, { s: State }, { at_: Path() → Adr }, { m: Memory }, l: Lies(n, s.tree, at_, m), z: Source, p: Path(), h: From(n, s, z, p)): From(n + own, with_own(n, own, s), z, p) {
+    theorem from_before({ fixed: Nat → Bool }, { n: Nat }, own: Nat, { s: State }, { at_: Path() → Adr }, { m: Memory }, l: Lies(n, fixed, s.tree, at_, m), z: Source, p: Path(), h: From(n, s, z, p)): From(n + own, with_own(n, own, s), z, p) {
         match z generalizing (h) {
             name(x) => still_held(own, l, x, p, h),
             own(j) => (below_more(j, n, own, h.fst), h.snd)
         }
     }
 
-    theorem open_right({ n: Nat }, own, b: Nat, { f, g: Facts }, { s: State }, { m: Machine }, { at_: Path() → Adr }, w: World(n, s, f, s, m, at_), O: Opens(n, f, g), held: Owned(n, s), new: m.mem.used(b) == false): World(n + own, with_own(n, own, s), g, with_own(n, own, s), with_frame(n, b, m), framed(n, own, b, at_)) {
+    theorem open_right({ fixed: Nat → Bool }, { n: Nat }, own, b: Nat, { f, g: Facts }, { s: State }, { m: Machine }, { at_: Path() → Adr }, w: World(n, Start::mk(s, fixed), f, s, m, at_), O: Opens(n, f, g), held: Owned(n, s), new: m.mem.used(b) == false): World(n + own, Start::mk(with_own(n, own, s), fixed), g, with_own(n, own, s), with_frame(n, b, m), framed(n, own, b, at_)) {
         let l = w.lies;
         let to = framed(n, own, b, at_);
         let live: (p: Path()) → (x: Word) → Live(s.tree, at_, p, x) → Live(Tree_own(n, own, s.tree), to, p, x) = |p, x, h| {
             let o = was(own, b, l, p, h.fst);
             (o.there, chain(h.snd, mapped(|a: Adr| Word::adr(a), flip(o.lies))))
         };
-        World::mk(open_lies(own, b, m.mem, l, new), |j, low| match below_or_ge(j, n) {
+        World::mk(open_lies(own, b, m.mem, l, new), |_, _, _, _| Refl(), |j, low| match below_or_ge(j, n) {
             Inl(low) => chain(side_true(_, _, _, leb_true(_, _, low)), chain(w.roots(j, low), flip((was(own, b, l, [j], l.roots(j, low))).lies))),
             Inr(over) => chain(side_false(_, _, _, not_true(_, |yes| past(n, j, over, le_of_leb(_, _, yes)))), flip(side_true(_, _, _, own_yes(n, own, j, over, low))))
         }, w.words, |r, p, u, h| live(p, _, w.live(r, p, O.use_(Name::reg(r), (), u), h)), |j, c, p, may, u, h| match seen_own(n, own, b, s.tree, at_, c, there_(Tree_own(n, own, s.tree), c, _, h, ())) {
@@ -282,31 +282,64 @@ namespace Places {
 
     theorem ours_there({ n: Nat }, { t: Tree() }, { c: Path() }, h: In(n, c), g: There(t, c)): There(Tree_ours(n, t), c) { |e| g(chain(flip((ours_in(t, c, h)).holds), e)) }
 
+    // What nothing changes stays where it was, so the frame isn't there.
+    theorem fixed_stays({ n, own, b: Nat }, { fixed, firm: Nat → Bool }, { f: Facts }, { s, v: State }, { m, mv: Machine }, { at_, to: Path() → Adr }, l: Lies(n, fixed, s.tree, at_, m.mem), w: World(n + own, Start::mk(with_own(n, own, s), fixed), f, v, mv, to), K: Kept(fixed, firm, with_own(n, own, s), with_frame(n, b, m), framed(n, own, b, at_), v, mv, to), sure: (j: Nat) → fixed(j) == true → firm(j) == true, c: Path(), in_: In(n, c), yes: fixed(in_.j) == true): Pair<v.tree(c) == s.tree(c), to(c) == at_(c)> {
+        let not_own: is_own_cell(n, own, c) == false = by_own(|x| x == false, |j, over, _, is_| false_elim(past(n, j, over, in_single(j, along(In(n), is_, in_)))), |_| Refl());
+        let root = (was(own, b, l, [in_.j], l.roots(in_.j, in_.low))).there;
+        (chain(w.same_(in_.j, c, yes, under_in(in_)), side_false(_, _, _, not_own)), chain((K.firm_(in_.j, c, sure(_, yes), root, under_in(in_))).snd, side_false(_, _, _, not_own)))
+    }
+
     // The frame has nothing else in it, so it can be given back.
-    theorem not_in_frame({ n, own, b: Nat }, { firm: Nat → Bool }, { s, v: State }, { m, mv: Machine }, { at_, to: Path() → Adr }, l: Lies(n, s.tree, at_, m.mem), r: Lies(n + own, v.tree, to, mv.mem), K: Kept(firm, with_own(n, own, s), with_frame(n, b, m), framed(n, own, b, at_), v, mv, to), new: m.mem.used(b) == false, c: Path(), in_: In(n, c), h: There(v.tree, c)): (to(c)).block == b → Empty {
-        |e| {
-            let a = to(c);
-            let T = Tree_own(n, own, s.tree);
-            let far: (d: Path()) → There(s.tree, d) → (at_(d)).block == a.block → Empty = |d, h, g| unused(m.mem, b, new, at_(d), l.used(d, h), chain(g, e));
-            let away: Foreign(T, framed(n, own, b, at_), a) = |d, there| match seen_own(n, own, b, s.tree, at_, d, there) {
-                mine(j, over, low, is_, holds, lies) => (|g| {
-                    let root: There(T, [j]) = along(There(T), is_, there);
-                    let one = chain(K.cells(j, root), chain(mapped(framed(n, own, b, at_), flip(is_)), g));
-                    let same_ = r.apart([j], c, r.roots(j, low), h, one);
-                    past(n, j, over, in_single(j, along(In(n), flip(same_), in_)))
-                }, |i, node, _| no_num_node(0, i, chain(flip(holds), node))),
-                other(there, holds, lies) => (|g| far(d, there, same_block(chain(flip(lies), g))), |i, node, g| {
-                    let node = chain(flip(holds), node);
-                    let child = l.down(d, i, node, 0, zero_least(i));
-                    far(Cons(0, d), child, chain(flip(same_block((was(own, b, l, Cons(0, d), child)).lies)), g))
-                })
-            };
-            let used_: taken(m.mem, b)(a.block) == true = along(|x: Nat| taken(m.mem, b)(x) == true, flip(e), mapped(|x: Bool| Bool::or(x, m.mem.used(b)), same_self(b)));
-            ((K.others(a, used_, away)).snd(c, h)).fst(Refl())
+    theorem not_in_frame({ n, own, b: Nat }, { fixed, firm: Nat → Bool }, { f: Facts }, { s, v: State }, { m, mv: Machine }, { at_, to: Path() → Adr }, l: Lies(n, fixed, s.tree, at_, m.mem), w: World(n + own, Start::mk(with_own(n, own, s), fixed), f, v, mv, to), K: Kept(fixed, firm, with_own(n, own, s), with_frame(n, b, m), framed(n, own, b, at_), v, mv, to), sure: (j: Nat) → fixed(j) == true → firm(j) == true, new: m.mem.used(b) == false, c: Path(), in_: In(n, c), h: There(v.tree, c)): (to(c)).block == b → Empty {
+        match told_bool(fixed(in_.j)) {
+            Inl(yes) => {
+                let two = fixed_stays(l, w, K, sure, c, in_, yes);
+                |e| unused(m.mem, b, new, at_(c), l.used(c, |g| h(chain(two.fst, g))), chain(flip(same_block(two.snd)), e))
+            },
+            Inr(no) => |e| {
+                let r = w.lies;
+                let free_ = not_fixed(in_, no);
+                let a = to(c);
+                let T = Tree_own(n, own, s.tree);
+                let far: (d: Path()) → There(s.tree, d) → (at_(d)).block == a.block → Empty = |d, h, g| unused(m.mem, b, new, at_(d), l.used(d, h), chain(g, e));
+                let away: Foreign(fixed, T, framed(n, own, b, at_), a) = |d, _, there| match seen_own(n, own, b, s.tree, at_, d, there) {
+                    mine(j, over, low, is_, holds, lies) => (|g| {
+                        let root: There(T, [j]) = along(There(T), is_, there);
+                        let one = chain(K.cells(j, root), chain(mapped(framed(n, own, b, at_), flip(is_)), g));
+                        let same_ = not_both(r.apart([j], c, r.roots(j, low), h, one), free_);
+                        past(n, j, over, in_single(j, along(In(n), flip(same_), in_)))
+                    }, |i, node, _| no_num_node(0, i, chain(flip(holds), node))),
+                    other(there, holds, lies) => (|g| far(d, there, same_block(chain(flip(lies), g))), |i, node, g| {
+                        let node = chain(flip(holds), node);
+                        let child = l.down(d, i, node, 0, zero_least(i));
+                        far(Cons(0, d), child, chain(flip(same_block((was(own, b, l, Cons(0, d), child)).lies)), g))
+                    })
+                };
+                let used_: taken(m.mem, b)(a.block) == true = along(|x: Nat| taken(m.mem, b)(x) == true, flip(e), mapped(|x: Bool| Bool::or(x, m.mem.used(b)), same_self(b)));
+                ((K.others(a, used_, away)).snd(c, free_, h)).fst(Refl())
+            }
         }
     }
 
-    theorem close_lies({ n, own, b: Nat }, { t: Tree() }, { to: Path() → Adr }, m: Memory, r: Lies(n + own, t, to, m), clear: (c: Path()) → In(n, c) → There(t, c) → (to(c)).block == b → Empty): Lies(n, Tree_ours(n, t), to, free(m, b)) {
+    // What is fixed is still as it was, seen from the caller.
+    theorem close_same({ n, own: Nat }, { fixed: Nat → Bool }, { f: Facts }, { s, v: State }, { mv: Machine }, { at_, to: Path() → Adr }, { m: Memory }, l: Lies(n, fixed, s.tree, at_, m), w: World(n + own, Start::mk(with_own(n, own, s), fixed), f, v, mv, to), j: Nat, c: Path(), yes: fixed(j) == true, u: Under(c, [j])): Tree_ours(n, v.tree)(c) == s.tree(c) {
+        let go: (x: Bool) → rooted(n, c) == x → IsRooted(n, c, x) → on_side(x, v.tree(c), Cell::none) == s.tree(c) = |x, _, r| match r {
+            yes(i) => chain(w.same_(j, c, yes, u), side_false(_, _, _, by_own(|x| x == false, |j, over, _, is_| false_elim(past(n, j, over, in_single(j, along(In(n), is_, i)))), |_| Refl()))),
+            no(no) => {
+                let none_: (y: Cell) → s.tree(c) == y → Cell::none == y = |y| match y {
+                    none => |_| Refl(),
+                    _ => |h| {
+                        let ⟨i, low, u⟩ = under_root(l, c, there_(s.tree, c, _, h, ()));
+                        false_elim(no(in_under(i, low, u)))
+                    }
+                };
+                none_(_)(Refl())
+            }
+        };
+        go(_)(Refl(), is_rooted(n, c))
+    }
+
+    theorem close_lies({ fixed: Nat → Bool }, { n, own, b: Nat }, { t: Tree() }, { to: Path() → Adr }, m: Memory, r: Lies(n + own, fixed, t, to, m), clear: (c: Path()) → In(n, c) → There(t, c) → (to(c)).block == b → Empty): Lies(n, fixed, Tree_ours(n, t), to, free(m, b)) {
         let see: (c: Path()) → (v: Cell) → Tree_ours(n, t)(c) == v → IsSome(v) → Pair<In(n, c), t(c) == v> = |c, v, h, some| {
             let o = ours(t, c, there_(Tree_ours(n, t), c, v, h, some));
             (o.in_, chain(flip(o.holds), h))
@@ -358,7 +391,7 @@ namespace Places {
     }
 
     // Where a place that is ours can come from.
-    theorem from_after({ n, own: Nat }, { s: State }, { at_: Path() → Adr }, { m: Memory }, l: Lies(n, s.tree, at_, m), z: Source, q: Path(), h: From(n + own, with_own(n, own, s), z, q), before: (j: Nat) → z == Source::own(j) → j < n + own → j < n): From(n, s, z, q) {
+    theorem from_after({ fixed: Nat → Bool }, { n, own: Nat }, { s: State }, { at_: Path() → Adr }, { m: Memory }, l: Lies(n, fixed, s.tree, at_, m), z: Source, q: Path(), h: From(n + own, with_own(n, own, s), z, q), before: (j: Nat) → z == Source::own(j) → j < n + own → j < n): From(n, s, z, q) {
         match z generalizing (h, before) {
             name(x) => (held_before(own, l, x, q, h)).fst,
             own(j) => (before(j, Refl(), h.fst), h.snd)
@@ -389,7 +422,7 @@ namespace Places {
     }
 
     // A place that is ours comes from something that was there before, whatever the test says.
-    theorem born_ours({ n, own: Nat }, { f, g: Facts }, { s, v: State }, { m: Memory }, { mv: Machine }, { at_, to: Path() → Adr }, l: Lies(n, s.tree, at_, m), held: Owned(n, s), w: World(n + own, with_own(n, own, s), f, v, mv, to), less: Weaker(g, f), x: Name, p: Path(), h: Holds(v, x, p), in_: In(n, p)): Born(n, s, g.not_from(x), p) {
+    theorem born_ours({ fixed: Nat → Bool }, { n, own: Nat }, { f, g: Facts }, { s, v: State }, { m: Memory }, { mv: Machine }, { at_, to: Path() → Adr }, l: Lies(n, fixed, s.tree, at_, m), held: Owned(n, s), w: World(n + own, Start::mk(with_own(n, own, s), fixed), f, v, mv, to), less: Weaker(g, f), x: Name, p: Path(), h: Holds(v, x, p), in_: In(n, p)): Born(n, s, g.not_from(x), p) {
         let c = w.born(x, p, h);
         Born::mk(c.z, c.q, not_true(_, |yes| impossible_tf(chain(flip(less.not_from(x, c.z, yes)), c.maybe))), from_after(l, c.z, c.q, c.from_, |j, e, _| {
             let is_ = (along(|z: Source| From(n + own, with_own(n, own, s), z, c.q), e, c.from_)).snd;
@@ -397,7 +430,7 @@ namespace Places {
         }), c.under)
     }
 
-    theorem close_right({ n, own, b: Nat }, { f, g: Facts }, { firm: Nat → Bool }, { s, v: State }, { m, mv: Machine }, { at_, to: Path() → Adr }, l: Lies(n, s.tree, at_, m.mem), held: Owned(n, s), new: m.mem.used(b) == false, w: World(n + own, with_own(n, own, s), f, v, mv, to), K: Kept(firm, with_own(n, own, s), with_frame(n, b, m), framed(n, own, b, at_), v, mv, to), E: Leaves_none(n, own, g, f)): World(n, s, g, without_own(n, v), without_frame(b, m, mv), to) {
+    theorem close_right({ fixed: Nat → Bool }, { n, own, b: Nat }, { f, g: Facts }, { firm: Nat → Bool }, { s, v: State }, { m, mv: Machine }, { at_, to: Path() → Adr }, l: Lies(n, fixed, s.tree, at_, m.mem), held: Owned(n, s), new: m.mem.used(b) == false, w: World(n + own, Start::mk(with_own(n, own, s), fixed), f, v, mv, to), K: Kept(fixed, firm, with_own(n, own, s), with_frame(n, b, m), framed(n, own, b, at_), v, mv, to), sure: (j: Nat) → fixed(j) == true → firm(j) == true, E: Leaves_none(n, own, g, f)): World(n, Start::mk(s, fixed), g, without_own(n, v), without_frame(b, m, mv), to) {
         let r = w.lies;
         // It comes from something that was there before, if the test says so.
         let traced: (x: Name) → (p: Path()) → Holds(v, x, p) → ((j: Nat) → n <= j → j < n + own → f.not_from(x, Source::own(j)) == true) → Pair<Born(n, s, g.not_from(x), p), In(n, p)> = |x, p, h, test| {
@@ -425,7 +458,7 @@ namespace Places {
             along(|i: Nat| i < n, root_of(c, i.j, j, under_in(i), u), i.low)
         };
         let stored: (j: Nat) → (c, p: Path()) → Under(c, [j]) → Tree_ours(n, v.tree)(c) == Cell::ref(p) → Pair<Born(n, s, g.not_from(Name::root(j)), p), In(n, p)> = |j, c, p, u, h| traced(Name::root(j), p, ⟨c, (u, (see(c, p, h)).snd)⟩, |i| E.roots(j, i, owner(j, c, p, u, h)));
-        World::mk(close_lies(mv.mem, r, not_in_frame(l, r, K, new)), |j, low| {
+        World::mk(close_lies(mv.mem, r, not_in_frame(l, w, K, sure, new)), close_same(l, w), |j, low| {
             // The owner's cell is still where it was.
             chain(flip(side_true(_, m.roots(j), Adr::mk(b, j), leb_true(_, _, low))), chain(flip(K.roots(j)), w.roots(j, below_more(j, n, own, low))))
         }, |r, i, h| w.words(r, i, still_is(n, _, _, (), h)), |r, p, u, h| {
@@ -450,26 +483,26 @@ namespace Places {
         })
     }
 
-    theorem close_kept({ n, own, b: Nat }, { firm: Nat → Bool }, { s, v: State }, { m, mv: Machine }, { at_, to: Path() → Adr }, l: Lies(n, s.tree, at_, m.mem), new: m.mem.used(b) == false, K: Kept(firm, with_own(n, own, s), with_frame(n, b, m), framed(n, own, b, at_), v, mv, to)): Kept(firm, s, m, at_, without_own(n, v), without_frame(b, m, mv), to) {
+    theorem close_kept({ fixed: Nat → Bool }, { n, own, b: Nat }, { firm: Nat → Bool }, { s, v: State }, { m, mv: Machine }, { at_, to: Path() → Adr }, l: Lies(n, fixed, s.tree, at_, m.mem), new: m.mem.used(b) == false, K: Kept(fixed, firm, with_own(n, own, s), with_frame(n, b, m), framed(n, own, b, at_), v, mv, to)): Kept(fixed, firm, s, m, at_, without_own(n, v), without_frame(b, m, mv), to) {
         let T = Tree_own(n, own, s.tree);
         Kept::mk(|a, used_, foreign| {
             let no = unused(m.mem, b, new, a, used_);
-            let k = K.others(a, or_other(_, _, used_), |c, there| match seen_own(n, own, b, s.tree, at_, c, there) {
+            let k = K.others(a, or_other(_, _, used_), |c, loose, there| match seen_own(n, own, b, s.tree, at_, c, there) {
                 mine(_, _, _, _, holds, lies) => (|e| no(flip(same_block(chain(flip(lies), e)))), |i, node, _| no_num_node(0, i, chain(flip(holds), node))),
-                other(there, holds, lies) => (|e| (foreign(c, there)).fst(chain(flip(lies), e)), |i, node, e| {
+                other(there, holds, lies) => (|e| (foreign(c, loose, there)).fst(chain(flip(lies), e)), |i, node, e| {
                     let node = chain(flip(holds), node);
-                    (foreign(c, there)).snd(i, node, chain(flip(same_block((was(own, b, l, Cons(0, c), l.down(c, i, node, 0, zero_least(i)))).lies)), e))
+                    (foreign(c, loose, there)).snd(i, node, chain(flip(same_block((was(own, b, l, Cons(0, c), l.down(c, i, node, 0, zero_least(i)))).lies)), e))
                 })
             });
-            ((and_true(_, _, mapped(Bool::not, not_true(_, |yes| no(same_sound(_, _, yes)))), k.fst.fst), chain(k.fst.snd, clear_at(m.mem, b, a, no))), |c, there| {
+            ((and_true(_, _, mapped(Bool::not, not_true(_, |yes| no(same_sound(_, _, yes)))), k.fst.fst), chain(k.fst.snd, clear_at(m.mem, b, a, no))), |c, loose, there| {
                 let o = ours(v.tree, c, there);
-                let far = k.snd(c, |g| there(chain(o.holds, g)));
+                let far = k.snd(c, loose, |g| there(chain(o.holds, g)));
                 (far.fst, |i, node| far.snd(i, chain(flip(o.holds), node)))
             })
-        }, |j, c, yes, u, there| {
-            let o = was(own, b, l, c, there);
-            let k = K.firm_(j, c, yes, u, o.there);
-            (ours_there(in_under(j, old_owner(l, c, j, there, u), u), k.fst), chain(k.snd, o.lies))
+        }, |j, c, yes, root, u| {
+            let in_ = in_under(j, l.no_more(j, root), u);
+            let k = K.firm_(j, c, yes, (was(own, b, l, [j], root)).there, u);
+            (|there| ours_there(in_, k.fst((was(own, b, l, c, there)).there)), chain(k.snd, side_false(_, _, _, by_own(|x| x == false, |j, over, _, is_| false_elim(past(n, j, over, in_single(j, along(In(n), is_, in_)))), |_| Refl()))))
         }, |j, there| {
             let o = was(own, b, l, [j], there);
             chain(K.cells(j, o.there), o.lies)

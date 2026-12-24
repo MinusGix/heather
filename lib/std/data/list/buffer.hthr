@@ -19,6 +19,13 @@ namespace Buffer {
 
     theorem kept<A>(n: Nat, b: Buffer(A, n), i: Nat, v: A, h: i < n): n <= len(put_at(b.items, i, v, within(n, b, i, h))) { keeps_room(n, b.items, i, v, within(n, b, i, h), b.room) }
 
+    fn filled<A>(n: Nat, v: A) → Buffer(A, n) {
+        Buffer::mk(replicate(n, v), {
+            have many: len(replicate(n, v)) = n := len_replicate(n, v);
+            by omega
+        })
+    }
+
     fn get<A>(n: Nat, b: Buffer(A, n), i: Nat, h: i < n) → A { at(b.items, i, within(n, b, i, h)) }
 
     fn set<A>(n: Nat, b: Buffer(A, n), i: Nat, v: A, h: i < n) → Buffer(A, n) { Buffer::mk(put_at(b.items, i, v, within(n, b, i, h)), kept(n, b, i, v, h)) }

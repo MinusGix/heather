@@ -78,7 +78,7 @@ The price is `A.row(i)` for a row, since `A[i]` with one number is only there fo
 
 | Sizes | Today | Then |
 | --- | --- | --- |
-| `Matrix<2 * 3, …>` and `Matrix<6, …>` | different | the same, once `*` computes ([[nat-times-sealed-in-refl]], decided and being built) |
+| `Matrix<2 * 3, …>` and `Matrix<6, …>` | different | the same: `*` computes ([[nat-times-sealed-in-refl]], done after the trials) |
 | `m + 1`, `1 + m` and `Succ(m)` | `1 + m` is `Succ(m)`, and `m + 1` isn't | all three the same, once `m + 1` is read as `Succ(m)` ([[k1-math-notation]], decided) |
 | `m + n` and `n + m`, or `m + (n + p)` and `(m + n) + p` | different | different, and `↑A` goes from one to the other |
 
@@ -193,11 +193,11 @@ I took the three laws and not the sum over all permutations, since the laws are 
 
 In the order in which I would like them. I leave all of them to whoever has the elaborator.
 
-1. [[rw-between-two-types]]: `rw(h)` with `h: A ≈ B` in `A * C`. With three different sizes it is refused, and in one case the kernel refuses the finished proof. This is the
-   only one that makes proofs longer.
+1. [[rw-between-two-types]]: `rw(h)` with `h: A ≈ B` in `A * C`. **Done**, also for `rw(Matrix::mul_assoc)` without arguments. It needs
+   `register rw Matrix::mul_congr;`.
 2. [[matrix-symbols]]: `A * B` and `c * A` for two types, `Aᵀ`, `A[i, j]`, and goals that show them.
-3. [[sum-body-knows-its-range]]: `∑ k < n, A[i, k]` has to know that `k < n`. The same is refused today for `∑ i < len(xs), xs[i]`.
-4. [[omega-proves-and]]: the bound of `A[i, j]` is `i < m ∧ j < n`.
+3. [[sum-body-knows-its-range]]: `∑ k < n, A[i, k]` has to know that `k < n`. **Done.** For `∑ i < len(xs), xs[i]` the message says what to write.
+4. [[omega-proves-and]]: the bound of `A[i, j]` is `i < m ∧ j < n`. **Done.**
 5. [[calc-along-an-instance-of-setoid]]: `calc` chains `A ≈ B ≈ C` for matrices only with an instance that says so (`Matrix::steps`).
 6. [[ring-without-commutativity]]: `by ring` for `n × n` matrices.
 

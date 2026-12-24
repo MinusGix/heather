@@ -103,8 +103,8 @@ code = "4b4909cdc17858d0"
 asks = "Many tests in a row"
 item = "byte"
 forms = ["utf8_valid"]
-why = """One loop, but each round loads four bytes, with a test for each, before it asks whether the first is a letter by itself. gcc asks that first, and needs 7 instructions for a byte where we need 30."""
-code = "ccd26af32511fb3a"
+why = """One loop that asks first whether a byte is a letter by itself, as gcc does. What is left for a letter is a second jump: it goes to the test at the end of the round, and that goes back. With a copy of this test in its place, made by hand, it is 2.0 cycles in the first cache."""
+code = "7bd4aefbd26f6fb9"
 
 [base64]
 asks = "Bytes cut into pieces, and four stores in a round"
