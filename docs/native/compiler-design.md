@@ -1168,9 +1168,17 @@ relocations, or with a kind of section that isn't described, is refused. Accepti
 **What the linker is assumed to do**, in words: each section that the program has in memory gets an address, its bytes are there, all of it is in the lower half of the
 addresses, and a global symbol's address is the start of its section plus the symbol's value. The code section holds what the thread may run (`Rights::Holds`).
 
-**What the theorem says.** `Exported(file, name, n)`: for all arguments of the function, whoever links and loads this file and calls the address of `name` with the arguments in
+**What the theorem says.** `Exported(file, name, parts, n, stack)`: for all arguments of the function, whoever links and loads this file and calls the address of `name` with the arguments in
 place gets the function's result, as in `Answers` (§10). The three facts that `Answers` asks for, that the bytes are there, that they are in the lower half, and that the call goes to
 their first byte, come from `Linked`. The others stay with the caller: the stack, the return address, the buffers.
+
+**A function that calls others** has them in its own code. `parts` is a program: the function first, then all that it calls, directly or not. The command finds
+them in the `needs` of the code (§7), and the whole program is what stands at the function's name. So no linker has to join calls, and the proof about one name
+needs no other. Two exported functions that call the same third one have a copy each. One copy needs either one theorem for the whole file, which is longer than
+one proof may be for more than a few functions, or relocations.
+
+`stack` is how many words the caller has to leave free below the function's own. It is a number that the kernel computed, or `None` for a function that calls itself, where the number depends on the
+arguments. Then the theorem says only that some number is enough. The header has it in bytes: `Uses 48 bytes of stack.`
 
 **What the kernel evaluates: all of it.** For each function the kernel checks that `compile` gives these literal bytes, and once that `object` gives this literal file. Measured in its steps:
 
