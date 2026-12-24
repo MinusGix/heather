@@ -23,7 +23,7 @@ others keeps this up to date, merges tested branches into `master` and pushes it
 | **Matrices** | `lib/std/linear/`, new | number theory, on `claude/matrices` | the same |
 | **Maps and trees** | `lib/std/data/tree`, `map`, `heap`, `graph`, `uf` | issue cleanup, on `claude/blissful-goodall-qb1x8u` | the same. Each type carries the proof that it is well formed |
 | **Memory in the library** | `lib/std/memory/` | memory model | the same |
-| **Library** | the rest of `lib/std`: `text`, `parse`, `core`, `num`, `data/list` | style thread, [folder by folder](../library/program-and-proof-style.md#5-what-a-finished-file-reads-like) | What a script can do comes from `scripts/respell` (notation), so that branches can follow |
+| **Library** | the rest of `lib/std`: `text`, `parse`, `core`, `num`, `data/list` | editor session, [folder by folder](../library/program-and-proof-style.md#5-what-a-finished-file-reads-like) | What a script can do comes from `scripts/respell` (notation), so that branches can follow |
 | **Records** | `issues/`, `work/`, `docs/roadmap.md` | issue cleanup | Others touch only the issues of their own work |
 | **Scripts** | `scripts/`, `.github/` | scripts | |
 
@@ -52,9 +52,9 @@ Next in line, each when its session says that it is ready. The first five follow
 2. Arguments of a program, and one law for how a value is kept (object files).
 3. Vector registers with a product of two short words, and `Lanes::both_by` (instructions session).
 4. One `Matrix` and one `Vector` on `Array`, written as `[[3, 2], [1, 4]]` (numbers session).
-5. The regex files and the sketch of `grep` in the new style (style thread). Then the library, folder by folder.
+5. The regex files and the sketch of `grep` in the new style (editor session, [notes](../../work/library-style.md)). Then the library, folder by folder.
 6. `Decidable(<)`, then the rest of the spelling pass over `lib/` by a script that can run twice (notation).
-7. The trial for `Index(xs)` (issue session).
+7. `rw` along `↔`, and then the trial for `Index(xs)` (issue session).
 8. `claude/reader`, after it has merged `claude/next`.
 9. Question 104 on `claude/fast-kernel-types`, when the kernels session has reviewed it. 100 is in.
 
