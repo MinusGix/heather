@@ -12,15 +12,15 @@ fn Output::digit(self: &mut Output, d: u64) {
     let _: u64 := if d = 0 { self.write(b"0") } else if d = 1 { self.write(b"1") } else if d = 2 { self.write(b"2") } else if d = 3 { self.write(b"3") } else if d = 4 { self.write(b"4") } else if d = 5 { self.write(b"5") } else if d = 6 { self.write(b"6") } else if d = 7 { self.write(b"7") } else if d = 8 { self.write(b"8") } else { self.write(b"9") };
 }
 
-// A number below 1000, and a new line.
+// The digits of `n`, the first one first, and a new line.
 fn Output::number(self: &mut Output, n: u64) {
-    if 100 <= n {
-        self.digit(n / 100);
+    let mut unit: u64 := 10_000_000_000_000_000_000;
+    for i in(20: u64) {
+        if unit <= n || unit == 1 {
+            self.digit(n / unit % 10);
+        }
+        unit := unit / 10;
     }
-    if 10 <= n {
-        self.digit(n / 10 % 10);
-    }
-    self.digit(n % 10);
     let _ := self.write(b"\n");
 }
 
