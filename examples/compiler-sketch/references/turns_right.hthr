@@ -665,7 +665,7 @@ namespace Places {
                 filled(d, _) => turn_plain(k, t, T, d, G, R, fits.fst),
                 lend(d, j, way) => turn_lend(k, t, T, _, d, j, way, G, R, fits.fst, fits.snd),
                 same(d, r, _) => turn_below(k, t, T, d, r, _, Nil, G, R, fits.fst, fits.snd),
-                step(d, r, _, far) => turn_below(k, t, T, d, r, _, far, G, R, fits.fst, fits.snd),
+                step(d, r, _, _, far) => turn_below(k, t, T, d, r, _, far, G, R, fits.fst, fits.snd),
                 full(d, r) => {
                     let U = used_right(k, t, up(k, r), Use::read, G, fits.snd);
                     turn_plain(k, _, _, d, U.good, turn_use_reg(r, Use::read, G, fits.snd, R, kinds_right(k, t), _, weaker_self(_)), chain(U.size, fits.fst))

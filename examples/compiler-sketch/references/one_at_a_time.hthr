@@ -112,7 +112,7 @@ namespace Places {
                 word(_, _, _) => |h| h,
                 lend(_, _, _) => |h| h,
                 same(_, _, _) => |h| h,
-                step(_, _, _, _) => |h| h,
+                step(_, _, _, _, _) => |h| h,
                 full(q, r) => |h| (mapped(n, h.fst), h.snd),
                 filled(_, _) => |h| h,
                 load_word(q, r) => |h| (mapped(n, h.fst), h.snd),
@@ -139,7 +139,7 @@ namespace Places {
                 word(d, _, _) => |h| Kept_name::mk((new_(d, h)).fst, (new_(d, h)).snd),
                 lend(d, _, _) => |h| Kept_name::mk((new_(d, h)).fst, (new_(d, h)).snd),
                 same(d, _, _) => |h| Kept_name::mk((new_(d, h)).fst, (new_(d, h)).snd),
-                step(d, _, _, _) => |h| Kept_name::mk((new_(d, h)).fst, (new_(d, h)).snd),
+                step(d, _, _, _, _) => |h| Kept_name::mk((new_(d, h)).fst, (new_(d, h)).snd),
                 full(d, _) => |h| Kept_name::mk((new_(d, h)).fst, (new_(d, h)).snd),
                 filled(d, _) => |h| Kept_name::mk((new_(d, h)).fst, (new_(d, h)).snd),
                 load_word(d, _) => |h| Kept_name::mk((new_(d, h)).fst, (new_(d, h)).snd),
@@ -459,7 +459,7 @@ namespace Places {
 
         // What two references mean is apart, or both only read, or using one of them ends the other. It
         // holds wherever the check has come to. `references_right` says that `what(k, t)` is true there.
-        theorem one_at_a_time(G: Nat → Signature, ends: (i: Nat) → Fine((G(i)).count, (G(i)).finish), k: Nat, t: Known, F: Fine(k, t), { s0: Start }, { s: State }, { m: Machine }, { at_: Path() → Adr }, w: World(k, s0, what(k, t), s, m, at_), x, y: Nat, differ: x == y → Empty, p, q: Path(), h: s.regs(x) == Cell::ref(p), g: s.regs(y) == Cell::ref(q)): Or<Apart(p, q), Or<Both_read(k, t, x, y), Or<Ends(G, k, t, y, x), Ends(G, k, t, x, y)>>> {
+        theorem one_at_a_time(G: Nat → Signature, ends: (i: Nat) → Fine((G(i)).count, (G(i)).finish), k: Nat, t: Known, F: Fine(k, t), { s0: Start }, { s: State }, { m: Machine }, { at_: Path() → Adr }, w: World(k, s0, what(k, t), s, m, at_), x, y: Nat, differ: x == y → Empty, p, q: Path(), h: Points(s.regs(x), p), g: Points(s.regs(y), q)): Or<Apart(p, q), Or<Both_read(k, t, x, y), Or<Ends(G, k, t, y, x), Ends(G, k, t, x, y)>>> {
             match told_bool(Bool::and(only_reads(kind_now(k, t, x)), only_reads(kind_now(k, t, y)))) {
                 Inl(both) => Inr(Inl(and_parts_(_, _, both))),
                 Inr(_) => match one_ends(w, kinds_now(k, t), turn_now(k, t), Name::reg(x), Name::reg(y), not_true(_, |e| false_elim(differ(flip(same_eq(_, _, e))))), not_true(_, |e| false_elim(differ(same_eq(_, _, e)))), p, q, h, g) {

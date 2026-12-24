@@ -1,0 +1,178 @@
+// Programs with slices, for the check in `check`: quicksort on two halves, two elements of one
+// array, and the ones that are refused.
+import std::core;
+import std::num::nat;
+import std::num::nat::{ same, leb, sub };
+import std::data::list::list;
+import native::table;
+import self::rules;
+import self::rules_right;
+import self::table;
+import self::check;
+import self::programs;
+
+namespace Places {
+    // # Why `far` holds
+    // A step may say what the new place is apart from, and the program proves it. For two parts of
+    // one array that is a question about numbers: one ends before the other begins.
+    fn Before(x, m, y, l: Nat) → Sort { Or<x + m <= y, y + l <= x> }
+
+    // The cells of what a step takes: one, or those of a slice.
+    theorem cut_cells({ regs: Nat → Cell }, long: Option<Nat>, q: Path(), x, m: Nat, p: Path()): Long(regs, long, m) → Points(cut_at(long, q, x, m), p) → Exists<Nat>(|i| Pair<i < m, Cons(x + i, q) == p>) {
+        match long {
+            None => |one, h| ⟨0, (along(|m: Nat| 0 < m, flip(one), first_low(0)), chain(mapped(|i: Nat| Cons(i, q), std::num::nat::plus_zero_right(x)), h))⟩,
+            Some(_) => |_, h| h
+        }
+    }
+
+    theorem cells_apart(q: Path(), i, j: Nat, no: i == j → Empty): Apart(Cons(i, q), Cons(j, q)) {
+        let go: (i, j: Nat) → (i == j → Empty) → Under(Cons(i, q), Cons(j, q)) → Empty = |i, j, no, h| match under_cases(i, q, Cons(j, q), h) {
+            Inl(e) => no(same_head(e)),
+            Inr(u) => append_some(u.witness, [j], |e| cons_ne_nil(j, Nil, e), append_same(append(u.witness, [j]), Nil, q, chain(append_assoc(u.witness, [j], q), u.proof)))
+        };
+        Apart::mk(go(i, j, no), go(j, i, |e| no(flip(e))))
+    }
+
+    theorem no_common(x, m, y, l, i, j: Nat, h: Before(x, m, y, l), a: i < m, b: j < l, e: y + j == x + i): Empty {
+        match h {
+            Inl(h) => by omega,
+            Inr(h) => by omega
+        }
+    }
+
+    // `split`: the second half is apart from the first one, which is in register `d`. And
+    // `&mut xs[i], &mut xs[j]` is the same with two parts of one cell.
+    theorem parts_far(s: State, d: Nat, q: Path(), x, m, y, l: Nat, one, two: Option<Nat>, holds: s.regs(d) == cut_at(one, q, x, m), a: Long(s.regs, one, m), b: Long(s.regs, two, l), h: Before(x, m, y, l)): All_far(s, [Name::reg(d)], cut_at(two, q, y, l)) {
+        |p, at_p| (|z, at_z| {
+            let ⟨j, low, is_p⟩ = cut_cells(two, q, y, l, p, b, at_p);
+            let ⟨i, less, is_z⟩ = cut_cells(one, q, x, m, z, a, along(|v: Cell| Points(v, z), holds, at_z));
+            along(|p: Path()| Apart(p, z), is_p, along(Apart(Cons(y + j, q)), is_z, cells_apart(q, y + j, x + i, |e| no_common(x, m, y, l, i, j, h, less, low, e))))
+        }, ())
+    }
+
+    theorem before_or(i, j: Nat, no: i == j → Empty): Before(i, 1, j, 1) {
+        match below_or_ge(i, j) {
+            Inl(h) => Inl(by omega),
+            Inr(h) => Inr(by omega)
+        }
+    }
+
+    theorem cells_far(s: State, d: Nat, q: Path(), i, j: Nat, holds: s.regs(d) == Cell::ref(Cons(i, q)), no: i == j → Empty): All_far(s, [Name::reg(d)], Cell::ref(Cons(j, q))) { parts_far(s, d, q, i, 1, j, 1, None, None, holds, Refl(), Refl(), before_or(i, j, no)) }
+
+    namespace Short {
+        // `&mut xs[i..i + n]` of an array, and of a slice. A slice is an address, and its length is an
+        // ordinary number beside it.
+        fn slice_(d, r, i, n: Nat, far: List<Nat>) → Code { Code::op(Op::step(d, r, i, Cut::mk(false, Some(n)), regs(far))) }
+
+        fn part_(d, r, i, n: Nat, far: List<Nat>) → Code { Code::op(Op::step(d, r, i, Cut::mk(true, Some(n)), regs(far))) }
+
+        // `&mut xs[i]` of a slice.
+        fn cell_(d, r, i: Nat, far: List<Nat>) → Code { Code::op(Op::step(d, r, i, Cut::mk(true, None), regs(far))) }
+
+        fn on_two(f: Nat → Nat → Nat, d, x, y: Nat) → Code { Code::op(Op::word(d, |xs| f(at_or(xs, 0)(0), at_or(xs, 0)(1)), [x, y])) }
+
+        fn less(d, x, y: Nat) → Code { on_two(|a, b| on_side(leb(Succ(a), b), 1, 0), d, x, y) }
+
+        fn differ_(d, x, y: Nat) → Code { on_two(|a, b| on_side(same(a, b), 0, 1), d, x, y) }
+
+        fn minus(d, x, y: Nat) → Code { on_two(sub, d, x, y) }
+
+        // A call that lends one slice, with its length.
+        fn call_slice(i, xs, n: Nat, back: List<Pair<Nat, Nat>>) → Code { Code::call(Call::mk(i, [xs], [0], [xs, n], back)) }
+
+        // A slice goes in twice: as the owner 0, whose cells are the slice's, and as a reference that
+        // was taken from it.
+        fn the_slice() → List<Near> { [Near::mk(0, Says::mk(Know::nothing, Know::apart, true, false, false))] }
+
+        // A call that lends a slice and a place.
+        fn add_call(xs, x: Nat) → Code { Code::call(Call::mk(9, [xs, x], [0], [xs, 21], Nil)) }
+
+        // fn f(xs: &mut [u64]): the slice is in register 0, and its length in register 1.
+        fn of_slice() → Known { begins(1, Nil, [the_slice(), Nil]) }
+
+        // if i != j { swap(&mut xs[i], &mut xs[j]); }
+        // The test is the proof that the two are apart.
+        fn swap_cells(i, j: Nat) → Code { one_after([differ_(11, i, j), Code::branch(11, one_after([cell_(12, 0, i, Nil), cell_(13, 0, j, [12]), swap_(12, 13)]), Code::skip)]) }
+
+        // fn partition(xs: &mut [u64]) → u64 {
+        //     let last = xs.len() - 1;
+        //     let mut i = 0;
+        //     for j in 0..last {
+        //         if xs[j] < xs[last] { swap(&mut xs[i], &mut xs[j]); i += 1; }
+        //     }
+        //     swap(&mut xs[i], &mut xs[last]);
+        //     i
+        // }
+        fn partition() → Program { routine(library0(), 1, Nil, Nil, of_slice(), one_after([let_(2, 0), let_(3, 0), let_(5, 1), minus(4, 1, 5), loop_(one_after([less(5, 3, 4), Code::branch(5, one_after([cell_(6, 0, 3, Nil), load(7, 6), cell_(8, 0, 4, Nil), load(9, 8), less(10, 7, 9), Code::branch(10, one_after([swap_cells(2, 3), plus_one(2, 2)]), Code::skip), plus_one(3, 3)]), Code::leave(0))])), swap_cells(2, 4)])) }
+
+        // fn sort(xs: &mut [u64]) {
+        //     if xs.len() < 2 { return; }
+        //     let p = partition(xs);
+        //     let (left, rest) = xs.split_at_mut(p);
+        //     sort(left);
+        //     sort(&mut rest[1..]);
+        // }
+        fn halves() → List<Code> { [let_(4, 0), part_(5, 0, 4, 3, Nil), plus_one(6, 3), minus(7, 1, 6), part_(8, 0, 6, 7, [5])] }
+
+        fn sort_code() → Code { one_after([let_(2, 2), less(2, 1, 2), Code::branch(2, Code::skip, one_after(append([call_slice(6, 0, 1, [(3, 2)])], append(halves(), [call_slice(7, 5, 3, Nil), call_slice(7, 8, 7, Nil)]))))]) }
+
+        fn sort() → Program { Program::mk(Signature::mk(1, Nil, Nil, of_slice(), plain(1, 0), false), Body::code(0, sort_code())) }
+
+        // fn from(xs: &mut [u64], i: u64) → &mut [u64] { &mut xs[i..] }
+        // The caller gets the slice, and beside it the length.
+        fn rest_from() → Program { routine(library0(), 1, Nil, Nil, of_slice(), one_after([minus(3, 1, 2), part_(4, 0, 2, 3, Nil)])) }
+
+        // fn add_to(xs: &mut [u64], x: &mut u64)    Two things that are apart, of which one is a slice.
+        fn add_to() → Program { routine(library0(), 2, Nil, Nil, begins(2, Nil, [the_slice(), Nil]), one_after([lend(2, 1), load(3, 2), let_(4, 0), cell_(5, 0, 4, Nil), store(5, 3), store(2, 1)])) }
+
+        fn sorting() → List<Program> { append(library(), [partition(), sort(), rest_from(), add_to()]) }
+
+        fn sorted_with(p: Program) → Bool { passes_check(table_of(sorting()), p) }
+
+        theorem sorts(): Bool::and(sorted_with(partition()), Bool::and(sorted_with(sort()), Bool::and(sorted_with(rest_from()), sorted_with(add_to())))) == true { Refl() }
+
+        // An array is lent to register 1. Registers 20, 21 and 22 have numbers.
+        fn of_array(c: List<Code>) → Answer { check(sorting(), 2, plain(2, 1), one_after(append([let_(20, 0), let_(21, 1), let_(22, 1), lend(1, 0)], c))) }
+
+        fn set_in(xs: Nat) → Code { one_after([cell_(10, xs, 20, Nil), store(10, 21)]) }
+
+        fn in_two(far: List<Nat>) → List<Code> { [slice_(2, 1, 20, 21, Nil), slice_(3, 1, 21, 22, far)] }
+
+        // let (a, b) = xs.split_at_mut(n);
+        // a[i] = 1; b[i] = 1; a[i] = 1; sort(a); b[i] = 1; xs[i] = 1;
+        theorem splits(): of_array(append(in_two([2]), [set_in(2), set_in(3), set_in(2), call_slice(7, 2, 21, Nil), set_in(3), step(4, 1, 20), store(4, 21)])) == Answer::fine { Refl() }
+
+        // let rest = from(a, i); rest[0] = 1; a[0] = 1;
+        theorem uses_returned(): of_array(append(in_two([2]), [call_slice(8, 2, 21, [(5, 4), (6, 3)]), set_in(5), set_in(3), set_in(2)])) == Answer::fine { Refl() }
+
+        // let a = &xs[0..4]; let b = &xs[2..6]; a[i]; b[i]; a[i];
+        fn look_at(xs: Nat) → Code { one_after([cell_(10, xs, 20, Nil), load(11, 10)]) }
+
+        theorem readers_overlap(): of_array(append(Cons(Code::op(Op::lend(1, 0, Way::read)), in_two(Nil)), [look_at(2), look_at(3), look_at(2)])) == Answer::fine { Refl() }
+
+        // add_to(a, &mut b[i]); add_to(a, &mut ys);
+        theorem slice_and_other(): of_array(append(in_two([2]), [cell_(4, 3, 20, Nil), add_call(2, 4), lend(5, 1), add_call(2, 5), set_in(3)])) == Answer::fine { Refl() }
+
+        // ## Refused
+        // let a = &mut xs[0..4]; let b = &mut xs[2..6]; b[i] = 1; a[i] = 1;
+        theorem slices_overlap(): of_array(append(in_two(Nil), [set_in(3), set_in(2)])) == Answer::no(Why::ended(2)) { Refl() }
+
+        // The first half is given back when `xs` is used.
+        theorem array_between(): of_array(append(in_two([2]), [step(4, 1, 20), store(4, 21), set_in(2)])) == Answer::no(Why::ended(2)) { Refl() }
+
+        // swap(&mut xs, &mut ys); a[i] = 1;
+        theorem array_replaced(): of_array(append(in_two([2]), [lend(4, 1), swap_(1, 4), set_in(2)])) == Answer::no(Why::ended(2)) { Refl() }
+
+        // let rest = from(a, i); a[0] = 1; rest[0] = 1;
+        theorem returned_ends(): of_array(append(in_two([2]), [call_slice(8, 2, 21, [(5, 4), (6, 3)]), set_in(2), set_in(5)])) == Answer::no(Why::ended(5)) { Refl() }
+
+        // add_to(a, &mut a[i]);
+        theorem slice_and_its_own(): of_array(append(in_two([2]), [cell_(4, 2, 20, Nil), add_call(2, 4)])) == Answer::no(Why::overlap(2, 4)) { Refl() }
+
+        // let x = &mut a[i]; let y = &mut a[j]; *y = 1; *x = 1;
+        theorem cells_of_slice(): of_array(append(in_two([2]), [cell_(4, 2, 20, Nil), cell_(5, 2, 21, Nil), store(5, 21), store(4, 21)])) == Answer::no(Why::ended(4)) { Refl() }
+
+        // fn of_mine() → &mut [u64] { let mut xs = …; &mut xs[..] }
+        theorem slice_of_its_own(): verdict(library(), routine_with(library(), 0, 1, plain(0, 0), [1], one_after([lend(2, 0), slice_(1, 2, 20, 21, Nil)]))) == Answer::no(Why::outlives(Name::reg(1), 0)) { Refl() }
+    }
+}

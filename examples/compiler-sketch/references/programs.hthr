@@ -36,10 +36,10 @@ namespace Places {
 
         fn same_(d, r: Nat) → Code { Code::op(Op::same(d, r, false)) }
 
-        fn step(d, r, i: Nat) → Code { Code::op(Op::step(d, r, i, Nil)) }
+        fn step(d, r, i: Nat) → Code { Code::op(Op::step(d, r, i, one_cell(), Nil)) }
 
         // ... with a proof that the new place is apart from what `far` holds.
-        fn step_far(d, r, i: Nat, far: List<Name>) → Code { Code::op(Op::step(d, r, i, far)) }
+        fn step_far(d, r, i: Nat, far: List<Name>) → Code { Code::op(Op::step(d, r, i, one_cell(), far)) }
 
         fn full(d, r: Nat) → Code { Code::op(Op::full(d, r)) }
 
@@ -64,7 +64,7 @@ namespace Places {
         // `loop { … }`, where `leave(0)` is `break`.
         fn loop_(body: Code) → Code { Code::block(Code::repeat(body)) }
 
-        fn call(i: Nat, lent, passed: List<Nat>, back: List<Pair<Nat, Nat>>) → Code { Code::call(Call::mk(i, lent, passed, back)) }
+        fn call(i: Nat, lent, passed: List<Nat>, back: List<Pair<Nat, Nat>>) → Code { Code::call(Call::mk(i, lent, Nil, passed, back)) }
 
         fn table_of(rs: List<Program>) → Nat → Program { at_or(rs, Program::mk(swap_sig(), Body::swap)) }
 
@@ -530,7 +530,7 @@ namespace Places {
         // For `T = &mut u64` it would give out just such an `&`. The routine doesn't know of the `&mut`.
         fn peek() → Program { routine(library0(), 2, Nil, [Way::write, Way::along], holding(Kind::none, iter_starts()), one_after([lend(1, 0), share(2, 1)])) }
 
-        theorem no_look_by_call(): check(append(library(), [peek()]), 2, plain(2, 1), one_after(append(iter_start(), [call(6, [0, 1], Nil, [(4, 2)])]))) == Answer::no(Why::asks(Call::mk(6, [0, 1], Nil, [(4, 2)]))) { Refl() }
+        theorem no_look_by_call(): check(append(library(), [peek()]), 2, plain(2, 1), one_after(append(iter_start(), [call(6, [0, 1], Nil, [(4, 2)])]))) == Answer::no(Why::asks(Call::mk(6, [0, 1], Nil, Nil, [(4, 2)]))) { Refl() }
 
         // let r = if c { &mut a } else { &mut b }; let z = *r; *z = 5;    One of them holds an `&`.
         fn out_of_two(i: Nat) → Answer { passes(3, [lend(1, i), look(2, 2), store_ref(1, 2), Code::branch(0, lend(3, 0), lend(3, 1)), load_ref(4, 3), let_(5, 5), store(4, 5)]) }
@@ -561,7 +561,7 @@ namespace Places {
         theorem no_reader_passed(): check(append(library(), [sets()]), 2, plain(2, 1), one_after([look(1, 1), lend(2, 0), look(3, 1), call(6, [2, 3], [1], Nil)])) == Answer::no(Why::constant(Name::reg(1))) { Refl() }
 
         // let it = xs.iter(); it.next();    A `next` that gives out an `&mut`.
-        theorem no_reader_stored(): reads_well(2, iter_ref([call(10, [0, 1], Nil, [(3, 4)])])) == Answer::no(Why::asks(Call::mk(10, [0, 1], Nil, [(3, 4)]))) { Refl() }
+        theorem no_reader_stored(): reads_well(2, iter_ref([call(10, [0, 1], Nil, [(3, 4)])])) == Answer::no(Why::asks(Call::mk(10, [0, 1], Nil, Nil, [(3, 4)]))) { Refl() }
 
         // let z = &xs[i]; insert(&mut xs); *z;
         theorem moves_under_reader(): passes(1, [look(1, 0), step(2, 1, 7), lend(3, 0), insert(3), load(5, 2)]) == Answer::no(Why::ended(2)) { Refl() }
@@ -646,11 +646,11 @@ namespace Places {
         // The place is stored in `it`, and the call to `next` counts on it.
         fn next_after_swap() → List<Code> { append(iter_start(), [lend(5, 2), loop_(one_after([next_call(2, 3), lend(6, 1), swap_(6, 5)]))]) }
 
-        theorem stale_in_iter(): passes(3, next_after_swap()) == Answer::no(Why::asks(Call::mk(4, [0, 1], Nil, [(3, 4)]))) { Refl() }
+        theorem stale_in_iter(): passes(3, next_after_swap()) == Answer::no(Why::asks(Call::mk(4, [0, 1], Nil, Nil, [(3, 4)]))) { Refl() }
 
         // let mut it = xs.iter_mut(); xs[0] = 5; it.next();
         // What `it` holds has ended, although the place itself is as good as before.
-        theorem used_under_iter(): passes(2, [lend(0, 0), lend(1, 1), store_ref(0, 1), let_(4, 5), let_(5, 0), lend(6, 1), step(6, 6, 5), store(6, 4), along_(1, 1), next_call(2, 3)]) == Answer::no(Why::asks(Call::mk(4, [0, 1], Nil, [(3, 4)]))) { Refl() }
+        theorem used_under_iter(): passes(2, [lend(0, 0), lend(1, 1), store_ref(0, 1), let_(4, 5), let_(5, 0), lend(6, 1), step(6, 6, 5), store(6, 4), along_(1, 1), next_call(2, 3)]) == Answer::no(Why::asks(Call::mk(4, [0, 1], Nil, Nil, [(3, 4)]))) { Refl() }
 
         // fn poke(it: &mut Iter, xs: &mut List) { xs[0] = 5; }
         // It would have to say that `it` can't be used behind it, and it promises the opposite.
@@ -703,9 +703,9 @@ namespace Places {
         // `it` holds a place in `xs`, and only `it` is lent. The routine couldn't say what that place is.
         fn one_iter() → Program { routine(library0(), 1, Nil, Nil, begins(1, [(0, Nil)], Nil), Code::skip) }
 
-        theorem list_not_lent(): check(append(library(), [one_iter()]), 2, plain(2, 1), one_after(append(iter_start(), [call(6, [0], Nil, Nil)]))) == Answer::no(Why::escapes(Call::mk(6, [0], Nil, Nil))) { Refl() }
+        theorem list_not_lent(): check(append(library(), [one_iter()]), 2, plain(2, 1), one_after(append(iter_start(), [call(6, [0], Nil, Nil)]))) == Answer::no(Why::escapes(Call::mk(6, [0], Nil, Nil, Nil))) { Refl() }
 
         // `append` promises to leave the nodes where they are, and puts one in.
-        theorem breaks_its_word(): answer(finds(library(), Signature::mk(1, [true], Nil, plain(1, 1), plain(1, 1), false), append_code())) == Answer::no(Why::unsteady(Call::mk(0, [1], Nil, Nil))) { Refl() }
+        theorem breaks_its_word(): answer(finds(library(), Signature::mk(1, [true], Nil, plain(1, 1), plain(1, 1), false), append_code())) == Answer::no(Why::unsteady(Call::mk(0, [1], Nil, Nil, Nil))) { Refl() }
     }
 }

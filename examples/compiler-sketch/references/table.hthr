@@ -382,7 +382,7 @@ namespace Places {
                 word(_, _, _) => enter(k, t, Use::none, true, true, Kind::none, Nil, Nil),
                 lend(_, j, way) => enter(k, t, lend_use(way), true, takes_turn(way), kind_of(way), cells(k, j, near_of(row_at(t, j))), [Source::own(j)]),
                 same(_, r, reads) => made_below(k, t, row_at(t, up(k, r)), on_side(reads, Kind::reads, Kind::writes), Nil),
-                step(_, r, _, far) => made_below(k, t, row_at(t, up(k, r)), kind_in(row_at(t, up(k, r))), far),
+                step(_, r, _, _, far) => made_below(k, t, row_at(t, up(k, r)), kind_in(row_at(t, up(k, r))), far),
                 full(_, r) => enter(k, use_one(k, t, up(k, r), Use::read), Use::none, true, true, Kind::none, Nil, Nil),
                 filled(_, _) => enter(k, t, Use::none, true, true, Kind::none, Nil, Nil),
                 load_word(_, r) => enter(k, use_one(k, t, up(k, r), Use::read), Use::none, true, true, Kind::none, Nil, Nil),

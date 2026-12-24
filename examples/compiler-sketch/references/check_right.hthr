@@ -365,29 +365,25 @@ namespace Places {
             }
         }
 
-        theorem kept_trans({ fixed, firm: Nat → Bool }, { s, s2, s3: State }, { m, m2, m3: Machine }, { at_, to, to2: Path() → Adr }, a: Kept(fixed, firm, s, m, at_, s2, m2, to), b: Kept(fixed, firm, s2, m2, to, s3, m3, to2), roots: (j: Nat) → There(s.tree, [j]) → There(s2.tree, [j])): Kept(fixed, firm, s, m, at_, s3, m3, to2) {
+        theorem kept_trans({ fixed, firm: Nat → Bool }, { s, s2, s3: State }, { m, m2, m3: Machine }, { at_, to, to2: Path() → Adr }, a: Kept(fixed, firm, s, m, at_, s2, m2, to), b: Kept(fixed, firm, s2, m2, to, s3, m3, to2)): Kept(fixed, firm, s, m, at_, s3, m3, to2) {
             Kept::mk(|x, used, foreign| {
                 let one = a.others(x, used, foreign);
                 let two = b.others(x, one.fst.fst, one.snd);
                 ((two.fst.fst, chain(two.fst.snd, one.fst.snd)), two.snd)
-            }, |j, c, yes, there, u| {
-                let one = a.firm_(j, c, yes, there, u);
-                let two = b.firm_(j, c, yes, roots(j, there), u);
+            }, |j, c, p, yes, above, below, there| {
+                let one = a.firm_(j, c, p, yes, above, below, there);
+                let up = a.firm_(j, p, p, yes, under_self(p), below, there);
+                let two = b.firm_(j, c, p, yes, above, below, up.fst(there));
                 (|h| two.fst(one.fst(h)), chain(two.snd, one.snd))
-            }, |j, there| chain(b.cells(j, roots(j, there)), a.cells(j, there)), |j| chain(b.roots(j), a.roots(j)))
+            }, |i, c, there, none_| {
+                let one = a.cells(i, c, there, none_);
+                let two = b.cells(i, c, one.there, one.alone);
+                Stays::mk(two.there, two.alone, chain(two.same_, one.same_))
+            }, |j| chain(b.roots(j), a.roots(j)))
         }
-
-        theorem stands_lies({ k: Nat }, { s0: Start }, o: Option<Known>, { s: State }, { m: Machine }, { at_: Path() → Adr }): Stands(k, s0, o, s, m, at_) → Lies(k, s0.fixed, s.tree, at_, m.mem) {
-            match o {
-                None => |h| false_elim(h),
-                Some(t) => |w| w.lies
-            }
-        }
-
-        theorem roots_stay({ k: Nat }, { fixed: Nat → Bool }, { t, u: Tree() }, { at_, to: Path() → Adr }, { m, m2: Memory }, a: Lies(k, fixed, t, at_, m), b: Lies(k, fixed, u, to, m2), j: Nat, h: There(t, [j])): There(u, [j]) { b.roots(j, a.no_more(j, h)) }
 
         // One run after the other.
-        theorem ran_then({ k: Nat }, { s0: Start }, { firm: Nat → Bool }, { o, o2: Option<Known> }, { s, s2, s3: State }, { m: Machine }, { at_: Path() → Adr }, { A: Machine → Sort }, B: Machine → Machine → Sort, C: Machine → Sort, l: Lies(k, s0.fixed, s.tree, at_, m.mem), r: Ran(k, s0, firm, o, s, m, at_, s2, A), q: Ran(k, s0, firm, o2, s2, r.machine, r.to, s3, B(r.machine)), acts: (x, y: Machine) → A(x) → B(x)(y) → C(y)): Ran(k, s0, firm, o2, s, m, at_, s3, C) { Ran::mk(q.machine, q.to, acts(r.machine, q.machine, r.acts, q.acts), q.world, kept_trans(r.kept, q.kept, roots_stay(l, stands_lies(o, r.world)))) }
+        theorem ran_then({ k: Nat }, { s0: Start }, { firm: Nat → Bool }, { o, o2: Option<Known> }, { s, s2, s3: State }, { m: Machine }, { at_: Path() → Adr }, { A: Machine → Sort }, B: Machine → Machine → Sort, C: Machine → Sort, r: Ran(k, s0, firm, o, s, m, at_, s2, A), q: Ran(k, s0, firm, o2, s2, r.machine, r.to, s3, B(r.machine)), acts: (x, y: Machine) → A(x) → B(x)(y) → C(y)): Ran(k, s0, firm, o2, s, m, at_, s3, C) { Ran::mk(q.machine, q.to, acts(r.machine, q.machine, r.acts, q.acts), q.world, kept_trans(r.kept, q.kept)) }
 
         theorem ran_as({ k: Nat }, { s0: Start }, { firm: Nat → Bool }, { o, o2: Option<Known> }, { s, s2: State }, { m: Machine }, { at_: Path() → Adr }, { A, B: Machine → Sort }, r: Ran(k, s0, firm, o, s, m, at_, s2, A), acts: (x: Machine) → A(x) → B(x), world: (x: Machine) → (to: Path() → Adr) → Stands(k, s0, o, s2, x, to) → Stands(k, s0, o2, s2, x, to)): Ran(k, s0, firm, o2, s, m, at_, s2, B) { Ran::mk(r.machine, r.to, acts(_, r.acts), world(_, _, r.world), r.kept) }
 
@@ -456,7 +452,7 @@ namespace Places {
                                     let ⟨s2, first, then⟩ = h;
                                     let r = one(s, m, at_, w, None, s2, first);
                                     let q = two(s2, r.machine, r.to, r.world, e, s3, then);
-                                    ran_then(|x| Runs(A, b)(x)(e), Runs(A, Code::seq(a, b))(m)(e), w.lies, r, ran_as(q, |_, h| h, |_, _, h| exits_or(F, o, xs, ys, E.snd, |l| exit_past(E.fst, _, B.snd(l)), e, h)), |x, _, h, g| Inl(⟨x, (h, g)⟩))
+                                    ran_then(|x| Runs(A, b)(x)(e), Runs(A, Code::seq(a, b))(m)(e), r, ran_as(q, |_, h| h, |_, _, h| exits_or(F, o, xs, ys, E.snd, |l| exit_past(E.fst, _, B.snd(l)), e, h)), |x, _, h, g| Inl(⟨x, (h, g)⟩))
                                 },
                                 Inr(h) => {
                                     let ⟨l, is_, first⟩ = h;
@@ -525,7 +521,7 @@ namespace Places {
                 again(s, s2, s3, e, h, _) with (ih) => |m, at_, w| {
                     let r = one(s, m, at_, w, None, s2, h);
                     let q = ih(r.machine, r.to, back(s2, r.machine, r.to, r.world));
-                    ran_then(|x, y| Turns::<Machine>(A, x, e, y), |y| Turns::<Machine>(A, m, e, y), w.lies, r, q, |x, y, h, g| Turns::again(m, x, y, e, h, g))
+                    ran_then(|x, y| Turns::<Machine>(A, x, e, y), |y| Turns::<Machine>(A, m, e, y), r, q, |x, y, h, g| Turns::again(m, x, y, e, h, g))
                 }
             }
         }
@@ -647,16 +643,16 @@ namespace Places {
             let n = count(c);
             |x, p, h| match x generalizing (h) {
                 reg(r) => {
-                    let go: (o: Option<Nat>) → from_arg(o, Cell::none, |a| into(n, ps, s.regs(a))) == Cell::ref(p) → In(n, p) = |o| match o {
-                        None => |h| false_elim(along(IsSome, flip(h), ())),
-                        Some(a) => |h| (into_ref(s.regs(a), p, h)).in_
+                    let go: (o: Option<Nat>) → from_arg(o, Cell::none, |a| into(n, ps, s.regs(a))) == (Places::enter(c, s)).regs(r) → In(n, p) = |o| match o {
+                        None => |e| false_elim(along(|v: Cell| Points(v, p), flip(e), h)),
+                        Some(a) => |e| ours_in((into_points(s.regs(a), p, along(|v: Cell| Points(v, p), flip(e), h))).fst)
                     };
-                    go(arg(c.passed, r), h)
+                    go(arg(c.passed, r), Refl())
                 },
                 root(_) => {
                     let ⟨z, _, h⟩ = h;
                     let see = Places::seen(s.tree, z, there_(inside(n, ps, s.tree), z, _, h, ()));
-                    (into_ref(_, p, chain(flip(see.is_), h))).in_
+                    ours_in((into_ref(_, p, chain(flip(see.is_), h))).in_)
                 }
             }
         }

@@ -173,7 +173,7 @@ namespace Places {
                     Inr(no) => impossible_tf(chain(flip(mapped(|b: Bool| Bool::and(Bool::not(b), true), no)), h))
                 }),
                 same(_, r, _) => within_enter(W, k, _, _, _, _, _, _, W(up(k, r))),
-                step(_, r, _, _) => within_enter(W, k, _, _, _, _, _, _, W(up(k, r))),
+                step(_, r, _, _, _) => within_enter(W, k, _, _, _, _, _, _, W(up(k, r))),
                 full(_, r) => within_enter(within_use(W, k, up(k, r), _), k, _, _, _, _, _, _, from_none(P)),
                 load_word(_, r) => within_enter(within_use(W, k, up(k, r), _), k, _, _, _, _, _, _, from_none(P)),
                 load_ref(_, r, _) => {
@@ -1368,7 +1368,7 @@ namespace Places {
                 lend(_, j, _) => own(j, le_of_leb(_, _, none_or(_, _, (none_first(_, _, (none_first(_, _, h)).snd)).fst))),
                 word(_, _, _) => (),
                 same(_, _, _) => (),
-                step(_, _, _, _) => (),
+                step(_, _, _, _, _) => (),
                 full(_, _) => (),
                 filled(_, _) => (),
                 load_word(_, _) => (),
