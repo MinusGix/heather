@@ -2022,7 +2022,8 @@ impl Elab<'_, '_> {
                 // With arguments it can't be a variable.
                 Some(Test::Path(pat)) if let Pattern::Path(path, Some(_)) = &self.ast[pat].kind && let [name] = path.as_slice()
                     && let Global(id, _) = self.a.head_of(ty) && let Some(family) = self.module.families.get(&id)
-                    && family.named_constructor(self.ast[name.kind]).is_none() => {
+                    // The arms may be of any type that is defined together with this one.
+                    && !(family.first..family.first + family.members).any(|id| self.module.families[&id].named_constructor(self.ast[name.kind]).is_some()) => {
                     let own: Vec<_> = family.ctors.iter().map(|c| if c.name == "mk" { format!("`{}::mk`", family.owner) } else { format!("`{}`", c.name) }).collect();
                     let own = if own.is_empty() { String::new() } else { format!(". It has {}", own.join(", ")) };
                     let ty = self.format_local(ty, self.ctx.len());
