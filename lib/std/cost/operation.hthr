@@ -1,62 +1,62 @@
-// Who answers a program's questions, and what the answers cost.
+// Operations that are lent to a program, and what they cost.
 //
 // A sort asks one question again and again: does `x` go before `y`? How often it
 // asks can't be seen from what it returns, since a slow sort returns the same
-// list. But the sort doesn't answer the question itself. It is lent a judge:
+// list. But the sort doesn't answer the question itself. It is lent an operation
+// that does, and calls it:
 //
-//     merge_sort(&mut judge, [5, 2, 8, 1])
+//     merge_sort(&mut before, [5, 2, 8, 1])
 //
-// `judge.before(5, 2)` answers `false`, and may change the judge. The everyday
-// judge is `Plain`: it holds a function and never changes. `Counting` asks
-// another judge and adds 1 to a number:
+// `before.call((2, 5))` answers `true`, and may change `before`. The everyday
+// operation is `Plain`: it holds a function and never changes. `Counting` hands
+// each call on to another operation, and adds 1 to a number:
 //
-//     let mut judge = Counting { judge: Plain { smaller: … }, asked: 0 };
-//     let sorted = merge_sort(&mut judge, [5, 2, 8, 1]);     // [1, 2, 5, 8]
-//     judge.asked                                            // 5
+//     let mut before = Counting { does: Plain { does: … }, calls: 0 };
+//     let sorted = merge_sort(&mut before, [5, 2, 8, 1]);     // [1, 2, 5, 8]
+//     before.calls                                            // 5
 //
 // It is the same `merge_sort` both times. A theorem about its cost is about every
-// judge, so it also holds for the one that a program uses. `docs/library/cost-design.md`
-// compares this with other ways to speak of costs.
+// operation that one may lend it, so it also holds for the one that a program uses.
+// `docs/library/cost-design.md` compares this with other ways to speak of costs.
 import std::core;
 import std::num;
 import std::algebra;
 
-// Says whether `x` goes before `y`, and may remember that it was asked.
-class Judge<J, A> {
-    before: &mut J → A → A → Bool
+// Something that takes an `X`, gives a `Y`, and may remember that it did.
+class Operation<F, X, Y> {
+    call: &mut F → X → Y
 }
 
-struct Plain<A> {
-    smaller: A → A → Bool
+struct Plain<X, Y> {
+    does: X → Y
 }
 
-inst fn plain_judge<A> → Judge<Plain<A>, A> { Judge::mk(λ plain x y => (plain.smaller(x, y), plain)) }
+inst fn plain_operation<X, Y> → Operation<Plain<X, Y>, X, Y> { Operation::mk(λ f x => (f.does(x), f)) }
 
-struct Counting<J> {
-    judge: J,
-    asked: ℕ
+struct Counting<F> {
+    does: F,
+    calls: ℕ
 }
 
-inst fn counting_judge<A, J: Judge<A>> → Judge<Counting<J>, A> {
-    Judge::mk(λ counting x y => {
-        let answer = J.before(counting.judge, x, y);
-        (answer.fst, Counting { judge: answer.snd, asked: Succ(counting.asked) })
+inst fn counting_operation<X, Y, F: Operation<X, Y>> → Operation<Counting<F>, X, Y> {
+    Operation::mk(λ f x => {
+        let done = F.call(f.does, x);
+        (done.fst, Counting { does: done.snd, calls: Succ(f.calls) })
     })
 }
 
-// How to read off a judge what it has cost so far. Every question adds at most
-// `price`. If a judge has a clock, `spent` is the time and `price` is the longest
-// that an answer takes.
-struct Meter<A, J: Judge<A>, K: OrderedRing>(spent: J → K, price: K) {
-    nonneg: 0 <= price,
-    each: ∀ j: J, ∀ x, y: A, spent(J.before(j, x, y).snd) <= spent(j) + price,
+// How to read off an operation what it has cost so far. A call with `x` adds at most
+// `price(x)`. If the operation has a clock, `spent` is the time, and `price(x)` is
+// the longest that a call with `x` takes.
+struct Meter<X, Y, F: Operation<X, Y>, K: OrderedRing>(spent: F → K, price: X → K) {
+    each: ∀ f: F, ∀ x: X, spent(F.call(f, x).snd) <= spent(f) + price(x)
 }
 
-theorem Counting::meter<A, J: Judge<A>, K: OrderedRing>(): Meter::<A, Counting<J>, K>(λ counting => K.of_nat(counting.asked), 1) {
-    Meter { nonneg: by linarith, each: λ counting x y => by linarith }
+theorem Counting::meter<X, Y, F: Operation<X, Y>, K: OrderedRing>(): Meter::<X, Y, Counting<F>, K>(λ f => K.of_nat(f.calls), λ _ => 1) {
+    Meter { each: λ f x => by linarith }
 }
 
-// Where a counting judge starts at 0, a cost in an ordered ring is a number of questions.
-theorem Counting::asked_le<K: OrderedRing>({ asked, most: ℕ }, cost: K.of_nat(asked) <= K.of_nat(0) + K.of_nat(most) * 1): asked <= most {
+// Where counting starts at 0, a cost in an ordered ring is a number of calls.
+theorem Counting::calls_le<K: OrderedRing>({ calls, most: ℕ }, cost: K.of_nat(calls) <= K.of_nat(0) + K.of_nat(most) * 1): calls <= most {
     K.le_of_of_nat(by linarith(cost))
 }
