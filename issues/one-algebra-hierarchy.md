@@ -25,8 +25,8 @@ Agreed, and the classes are built. The analysis is in
   `CommSemiring` proved the binomial theorem at `Nat`. Today `CommRing::add_pow` in
   `lib/std/algebra/binomial.hthr` needs a `CommRing`, and at `Nat` it says "no instance" (tried 2026-12-24).
   Eight old files used the class (`git show legacy-final-2026-12:lib/std/algebra/difference.hthr`, line 239).
-- [ ] The `Algebra` namespace in `classes.hthr` still has classes over `=` for `abel`,
-  `linarith` and the operators of `Int` and `Bool`. They should be the same classes.
+- [x] The `Algebra` namespace in `classes.hthr` had classes over `=` for `abel`, `linarith` and the operators of `Int` and `Bool`. It is
+  deleted, and so is the tactic that read it ([[classes-made-twice]]).
 - [x] An instance over many levels can be one literal: [[deep-class-literal-cost]].
 
 The library had two hierarchies. `lib/std/algebra/classes.hthr` holds the

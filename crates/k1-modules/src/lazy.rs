@@ -154,6 +154,7 @@ impl Needs {
         // `positivity` asks `linarith`.
         let signs = uses("positivity");
         if uses("ring") || uses("linarith") || signs { Module::ring_names().for_each(|name| add(&name)); }
+        if uses("abel") || uses("ring") { Module::sum_names().for_each(|name| add(&name)); }
         if uses("linarith") || signs { Module::order_names().for_each(|name| add(&name)); }
         let tokens = written(source, ast, s::Span { start: 0, end: u32::MAX });
         for (op, class) in [("!", "Not"), ("&&", "And"), ("||", "Or"), ("<=", "Ord"), ("∧", "And"), ("∨", "Or"), ("↔", "Iff")] {
@@ -474,8 +475,9 @@ impl<'a> Index<'a> {
                 let left = r.width - j;
                 // After a function with a measure come `f#agrees` and `f_eq`.
                 let main = left == if *measured { 3 } else { 1 };
+                let equation = (*measured && main).then_some(2);
                 let slot = slot + j as u32;
-                let form = if main { form.clone() } else if left == 1 {
+                let form = if main { Form { equation, ..form.clone() } } else if left == 1 {
                     Form { lends: None, notation: None, ..form.clone() }
                 } else {
                     // Only a loop has parameters there.
@@ -484,6 +486,11 @@ impl<'a> Index<'a> {
                 let anonymous = sig.name.starts_with('$').then(|| format!("$instance{slot}"));
                 let bytes = if sig.opens(live) { seg.body_bytes(local)? } else { seg.signature_bytes(local) };
                 m.import_term(slot, anonymous.as_ref().unwrap_or(&sig.name), &form, learned, bytes, &mut global).map_err(invalid)
+            }),
+            Shape::Together(forms) => forms.iter().enumerate().try_for_each(|(j, form)| {
+                let sig = &seg.declarations()[r.local + j];
+                let bytes = if sig.opens(live) { seg.body_bytes(r.local + j)? } else { seg.signature_bytes(r.local + j) };
+                m.import_term(slot + j as u32, &sig.name, form, None, bytes, &mut global).map_err(invalid)
             }),
         }
     }
