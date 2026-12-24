@@ -1424,7 +1424,7 @@ bytes that we emit.
 | say that ranges don't overlap, and read memory after a write | `Range::Apart`, `Bytewise::word_written`, `write_elsewhere` ([`Ranges`](../../lib/x86/Thread/Ranges.hthr)) |
 | use a proof about some memory inside more memory | `Eventually::inside`. What wasn't given for writing stays as it was ([`Inside`](../../lib/x86/Thread/Inside.hthr)) |
 | get to the full machine | `Eventually::on_machine` ([`Machine`](../../lib/x86/Thread/Programs/Machine.hthr)) |
-| say what a program asks the kernel for, also one without an end | `Talks` ([`Talks`](../../lib/x86/Thread/Talks.hthr)). `calls_of_a_run` takes it to the full machine ([`Conversation`](../../lib/x86/Thread/Conversation.hthr), and [an example](../../lib/x86/Thread/Programs/Hello.hthr)) |
+| say what a program asks the kernel for, also one without an end | `Proceeds`, for lists of answers ([`Proceeds`](../../lib/x86/Thread/Proceeds.hthr)), with a rule for each call ([`SystemCalls`](../../lib/x86/Thread/SystemCalls.hthr)). `calls_of_main` takes it to the full machine ([`Outside`](../../lib/x86/Thread/Outside.hthr), and [an example](../../lib/x86/Thread/Programs/Hello.hthr)) |
 | know what an instruction can change | `Touches` ([`Touches`](../../lib/x86/Thread/Touches.hthr)) |
 
 **Instructions.** One function, [`Act`](../../lib/x86/Thread/Act.hthr), says what each instruction does to a view, using the model's own

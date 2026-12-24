@@ -394,7 +394,7 @@ namespace Pass {
     // What Linux has put into the buffer is what `main` was given.
     theorem in_buffer({ own: Rights }, { base, buffer: Linear }, mine: Mine(own, buffer), w: View, a: AtRead(base, buffer, w), x: Linux::Reply, u: Spoilt, few: Bits::toNat(x.word) <= 4096): Linux::Text(Rights::using(own, features), (Linux::behind(w, Linux::Service::read, x, u)).mem, buffer, x.text(Bits::toNat(x.word))) {
         have full: Bits::toNat(w.gpr.rdx) = 4096 := map_eq(λ(x: Bits(64)) => Bits::toNat(x), _, _, a.rdx);
-        have lies: Linux::Text(Rights::using(own, features), Linux::overlay(w.mem, buffer, 4096, x.bytes), buffer, x.text(Bits::toNat(x.word))) := Linux::has_read(w.mem, buffer, 4096, Bits::toNat(x.word), x, few, by omega, mine);
+        have lies: Linux::Text(Rights::using(own, features), Linux::overlay(w.mem, buffer, 4096, x.bytes), buffer, x.text(Bits::toNat(x.word))) := Linux::has_read(w.mem, buffer, 4096, Bits::toNat(x.word), x, few, le_of_leb(_, _, Refl()), mine);
         eq_subst_l(λ(start: Linear) => Linux::Text(Rights::using(own, features), Linux::overlay(w.mem, start, Bits::toNat(w.gpr.rdx), x.bytes), buffer, x.text(Bits::toNat(x.word))), a.rsi, eq_subst_l(λ(size: Nat) => Linux::Text(Rights::using(own, features), Linux::overlay(w.mem, buffer, size, x.bytes), buffer, x.text(Bits::toNat(x.word))), full, lies))
     }
 
