@@ -33,6 +33,7 @@ has to be left out. A proof that gets much slower without
 `generalizing` keeps it. What was left out is listed at the end, and a file that can't be mended
 like this stays as it was.
 
+The first files of `lib/std/core` stay as they are, because the parser written in Heather reads them too.
 `lib/c0` has a root of its own, and an `And` of its own: `scripts/respell --root lib/c0 --without logic lib/c0`.
 
 A second run changes nothing. It works before `scripts/equations` or after it, on `lib/` or on the
@@ -44,6 +45,10 @@ HERE = pathlib.Path(__file__).resolve().parent
 ERROR = re.compile(r"(?m)^(\S+\.hthr):(\d+):(\d+): error: (.*)")
 # The likeliest to change something come first.
 RULES = ["generalizing", "truth", "list", "pair", "range", "equal", "logic", "exists", "forall", "pattern", "define", "proof", "lambda", "cons", "bool", "iff", "nat"]
+
+
+# Heather's parser in lib/k1 reads these too, and it knows the older spelling (crates/k1-corpus/tests/k1_in_k1.rs).
+SECOND_READER = [f"std/core/{name}.hthr" for name in ("logic", "bool", "option", "pair", "result")]
 
 
 def search(now):
@@ -109,6 +114,7 @@ def main():
     if failed and (not refused or any(f.is_relative_to(root) for f in refused)): sys.exit("the library has to check before:\n" + text[-3000:])
     for i, f in enumerate(files):
         if f in refused: given_up[i] = "has errors already"
+        elif any(f == root / name for name in SECOND_READER): given_up[i] = "the parser in lib/k1 reads it, and doesn't know the new forms"
 
     with tempfile.TemporaryDirectory() as scratch:
         scratch = pathlib.Path(scratch)

@@ -29,6 +29,7 @@ each, and how `scripts/same-terms` shows that no file says something else. A tri
 of `lib/` worked.
 
 - 2026-12-24: `scripts/respell` is ready. On a copy of all of `lib/` it changed 1360 files, and everything checks and says the same afterwards ([numbers](../docs/library/spelling-pass.md)). It hasn't been run on `lib/` itself.
+- 2026-12-24: It also writes `[x, ..xs]`, `&&`, `ℕ` and `h.symm` for `↔` now, and compares the terms of each declaration by itself. On a copy it changed 1512 files, and none of them says something else.
 
 ## From the audit of 2026-12-24
 

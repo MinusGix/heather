@@ -16,6 +16,7 @@ cargo build --release -p heather-syntax-v2 --example respell
 cargo build --release -p heather-k1-modules --example same_terms
 scripts/respell lib/std lib/k1 lib/native lib/x86        # or only the folders with changes
 scripts/respell --root lib/c0 --without logic lib/c0     # it has an `And` of its own
+scripts/respell --without bool lib/x86/Thread/SendAll.hthr
 target/release/heather fmt --write lib/std lib/k1 lib/native lib/x86 lib/c0
 ```
 
@@ -25,24 +26,21 @@ target/release/heather fmt --write lib/std lib/k1 lib/native lib/x86 lib/c0
 
 ## What it did to a copy
 
-On all of `lib/` of 16defa9fd, 4 cores with other work on them:
+On `lib/` of b001d6708 without `std/text`, on 2 of 4 cores, with the full suite beside it:
 
 | Part | Files changed | Time | What was left as it was |
 |---|---|---|---|
-| `std`, `k1`, `native`, `x86` | 1335 of 1581 | 33 minutes | 611 `generalizing`, 5 of them because they get slower, and 1 `==` |
-| `c0` | 25 of 25 | 1 minute | 45 `generalizing` |
+| `std`, `k1`, `native`, `x86` | 1512 of 1653 | 43 minutes | 618 `generalizing`, 111 `Bool::and`, `or` and `not`, 23 `= true` and 15 others |
+| `c0` | 25 of 25 | 21 seconds | 45 `generalizing` |
 
-Everything checks afterwards. The terms, for the top files that import the rest:
+Everything checks afterwards, and no declaration of any file is another term. The script prints each place that it left, with the reason. Most reasons are "another term":
 
-| File | Declarations | Say something else | Other proof |
-|---|---|---|---|
-| `std/std`, `analysis`, `graph`, `cost` | 5501, 3908, 3879, 4127 | 0 | 0 |
-| `std/linear` | 3605 | 0 | 1 |
-| `x86/entry` | 26512 | 0 | 5 |
-| `native/whole` | 28526 | 3 | 15 |
+- **`Bool::and(a, b)`** in `x86` and `native`. `designation && := Logic::and;` in `x86/Init/Basic.hthr` links the sign to a class there, for modules that import it.
+- **`= true`** between two values of a type that computes to `Bool`. Without it the term says `Bool`, and before it said the longer name of the type.
+- `x86/Thread/SendAll.hthr` came out unchanged, because the proof that breaks isn't the one with the `&&`. With `--without bool` it works.
 
-The three in `native` are definitions with an equation between two values of a type that computes to `Bool`. Without `= true` the term says `Bool` there, and before it said the longer name of the type. The kernel
-takes one for the other.
+**Five files have a second reader.** The parser written in Heather (`lib/k1`) reads `std/core/logic`, `bool`, `option`, `pair` and `result`, and `core_in_order` in `crates/k1-corpus` compares what it finds. Each rule was tried
+alone on them. The parser reads `=`, and none of the others that apply there. So the script leaves these files out, until that parser knows the forms ([[parser-in-heather-reads-the-notation]]).
 
 ## Which rewrites
 
@@ -72,17 +70,14 @@ out of a copy everywhere, and putting it back where a file no longer checked, sh
 
 | From | To | Rule | Places | Left as it was |
 |---|---|---|---|---|
-| `Cons(x, Cons(y, xs))`, `Nil` | `[x, y, ..xs]`, `[]` | `list` | @LIST | @ |
-| the same in patterns | `[x, y, ..xs]`, `[]` | `cons` | @CONS | @ |
-| `Bool::and(a, b)`, `Bool::or(a, b)`, `Bool::not(a)` | `a && b`, `a \|\| b`, `! a` | `bool` | @BOOL | @ |
-| `Nat` | `ℕ` | `nat` | @NAT | @ |
-| `iff_refl()`, `iff_sym(h)`, `iff_trans(h, k)` | `Iff::refl`, `h.symm`, `h.trans(k)` | `iff` | @IFF | @ |
+| `Cons(x, Cons(y, xs))`, `Nil` | `[x, y, ..xs]`, `[]` | `list` | 9401 | 4 |
+| the same in patterns | `[x, y, ..xs]`, `[]` | `cons` | 8909 | 0 |
+| `Bool::and(a, b)`, `Bool::or(a, b)`, `Bool::not(a)` | `a && b`, `a \|\| b`, `! a` | `bool` | 1920 | 111, and `SendAll` |
+| `Nat` | `ℕ` | `nat` | 39121 | 1 |
+| `iff_refl()`, `iff_sym(h)`, `iff_trans(h, k)` | `Iff::refl`, `h.symm`, `h.trans(k)` | `iff` | 56 | 3, the declarations themselves |
 
 - `Bool::select(c, a, b)` stays. `if c { a } else { b }` is another term, although `Refl()` proves that they are equal.
-- `&&` and `||` are another term where a module links them to a class of operators, as those in `native/optimize` do.
 - `Nil<A>`, where the type is written, stays too. `(a && b) = true` keeps its `= true`: a claim is `a ∧ b`, and that is another one.
-- In `Cons(n, x) == z` with `z: Path`, which is a name for `List<ℕ>`, the brackets would give an equation of `Path`. The comparison finds this.
-  With bf051ecb4, `[n, ..x] == z` is an equation of `List<ℕ>` too, so a run after that commit changes more of them.
 
 Not in it: `mul(a, b)` on `ℕ` to `a * b`, `Rat` to `ℚ`, and `K.of_nat(n)` or `OfNat(n)` to `↑n`. For these one has to know what a name means at its place, so they go with the folders.
 
@@ -194,7 +189,9 @@ term where `m + 1 =>` leaves `Nat`. So `same-terms` first reduces each λ that i
 exits with 1 if a statement or a definition differs, and only reports a proof that
 differs.
 
-For the pass: one comparison for each top file, which is `lib/std/*.hthr`,
+`scripts/respell` does the same comparison for each file that it changes, with `crates/k1-modules/examples/same_terms.rs`, and also counts a proof that differs. To check the script itself, one can compare all at once, as follows.
+
+One comparison for each top file, which is `lib/std/*.hthr`,
 `lib/k1/entry.hthr`, `lib/c0/entry.hthr` and those of `x86` and `native`. What is not
 reached from one of them is compared by itself. All must say "0 say something else, 0 have
 another proof". A file that doesn't is put back and changed by hand, or left out and named
@@ -212,9 +209,8 @@ During the freeze:
 
 | Step | Machine time, 4 cores |
 |---|---|
-| Merge `master`, run `respell` and `fmt` | 35 minutes |
+| Merge `master`, run `respell` and `fmt` | 45 minutes |
 | Check all of `lib/` from an empty cache | 5 to 10 |
-| Compare the terms | 10 |
 | The full suite | 15 |
 | Put back or repair single files, and check again | 10 to 20 |
 
