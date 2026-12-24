@@ -1,6 +1,5 @@
 // A vector in memory, loaded or stored as a whole by an instruction. An operand of 32 or 64 bytes
 // may be two accesses, whose checks and pieces mix. This file is ours.
-import std::core::bool::{ impossible_ft, impossible_tf };
 import std::core::logic;
 import std::core::loop::{ chain, flip };
 import std::data::bitvec;
@@ -206,5 +205,84 @@ namespace Prog {
             false => together
         };
         cases(_, ble(256, n))
+    }
+}
+
+// ## The store
+namespace Points {
+    // Only an address of 32 bits can wrap here.
+    theorem no_wrap({ env: Env }, { q: Regs }, { a: Address }, { la: Linear }, h: Points(env, q, a, la)): ReadWrite::checkAlignedWrap(a)(env, Regs::asUser(q)) == Prog::ret(((), Regs::asUser(q))) { eq_subst_r(|s: Size16Up| ReadWrite::checkAlignedWrap(Address(seg = a.seg, origin = a.origin, disp = a.disp, addressSize = s))(env, Regs::asUser(q)) == Prog::ret(((), Regs::asUser(q))), flip(h.size), Refl()) }
+}
+
+namespace Prog {
+    theorem fills_storeUnmasked({ own: Rights }, { f: Frames }, { see: Seen }, { want: Bytewise }, { env: Env }, { q: Regs }, { a: Address }, { la: Linear }, atomicity: Atomicity, kind: StoreKind, { n: Nat }, v: Bits(n), sizes: Halved(n), p: Points(env, q, a, la), low: AllLow(la, n / 8), allows: Allows(own, AccessKind::write, la, n / 8), wants: Wants(want, la, n / 8, v), wrote: List<Linear>): Fills(Fill(own = own, place = Frames::place(f), kind = kind, see = see, want = want), PageFault(own), |x, wrote| Pair<x.snd == Regs::asUser(q), Written(la, n / 8, wrote)>, VecMemory::storeUnmasked(atomicity, kind, a, v)(env, Regs::asUser(q)), wrote) {
+        let place = Frames::place(f);
+        let user = Regs::asUser(q);
+        let fill = Fill(own = own, place = place, kind = kind, see = see, want = want);
+        let w = n / 2;
+        let h = n / 16;
+        let len = n / 2 / 8;
+        let half: Nat → Sem(Unit) = |i| ReadWrite::writeWide(atomicity, kind, Address::half(a, n, i), Bits::lane(v, w, i));
+        let Whole = |x: Pair<Unit, Regs>, wrote: List<Linear>| Pair<x.snd == user, Written(la, n / 8, wrote)>;
+        have size: h == len = flip(sizes.same);
+        have someLen: Lt(0, len) = eq_subst_r(|x: Nat| Lt(0, x), size, sizes.someHalf);
+        have wideLen: Le(len, 4096) = eq_subst_r(|x: Nat| Le(x, 4096), size, sizes.wideHalf);
+        have both: len + len == n / 8 = eq_subst_r(|x: Nat| x + x == n / 8, size, sizes.both);
+        have at_zero: h * 0 == 0 = mul_zero(h);
+        have at_one: h * 1 == len = chain(just_once(h), size);
+        have fits_zero: Le((h * 0) + len, n / 8) = eq_subst_r(|x: Nat| Le(x + len, n / 8), flip(at_zero), lower_fits(len, n / 8, both));
+        have fits_one: Le((h * 1) + len, n / 8) = eq_subst_r(|x: Nat| Le(x + len, n / 8), flip(at_one), upper_fits(len, n / 8, both));
+        have one: (i: Nat, wrote: List<Linear>) → Le((h * i) + len, n / 8) → Fills(fill, PageFault(own), |_, wrote| Written(la + bv(h * i, 64), len, wrote), half(i)(env, user), wrote) = |i, wrote, inside| fills_mono(|_, _, k| k.snd, |_, e| e, _, wrote, fills_writeWide(own := own, f := f, see := see, want := want, atomicity, kind, Bits::lane(v, w, i), someLen, wideLen, Points::plus(p, h * i), AllLow::part(la, h * i, len, n / 8, inside, low), Allows::part(h * i, len, someLen, inside, allows), |j, l| chain(map_eq(want, _, _, Linear::plus_plus(la, h * i, j)), chain(wants((h * i) + j, last_inside(h * i, len, n / 8, j, inside, l)), flip(Bits::lane_lane(v, w, h, i, j, chain(sizes.half, map_eq(|x: Nat| 8 * x, _, _, sizes.same)), eq_subst_r(|x: Nat| Lt(j, x), sizes.same, l))))), wrote));
+        have both_written: (wrote: List<Linear>) → Written(la + bv(h * 0, 64), len, wrote) → Written(la + bv(h * 1, 64), len, wrote) → Written(la, n / 8, wrote) = |wrote, k0, k1| |j, l| match lt_or_ge(j, len) {
+            Inl(g) => eq_subst_r(|a: Linear| Member<_>(a + bv(j, 64), wrote), chain(map_eq(|x: Nat| la + bv(x, 64), _, _, at_zero), Linear::plus_zero(la)), k0(j, g)),
+            Inr(g) => {
+                let d = sub(j, len);
+                have split: len + d == j = split_at(len, j, g);
+                eq_subst_r(|a: Linear| Member<_>(a, wrote), chain(Linear::plus_plus(la, h * 1, d), map_eq(|x: Nat| la + bv(x, 64), _, _, chain(map_eq(|x: Nat| x + d, _, _, at_one), split))), k1(d, rest_of(len, d, j, n / 8, both, split, l)))
+            }
+        };
+        let stores: Sem(Unit) = Sem::void(Sem::parUnder(Choice::storesReorder, half(0), half(1)));
+        have stored: (wrote: List<Linear>) → Fills(fill, PageFault(own), Whole, stores(env, user), wrote) = |wrote| fills_then(_, Sem::parUnder(Choice::storesReorder, half(0), half(1))(env, user), wrote, fills_parUnder(left := |_, wrote| Written(la + bv(h * 0, 64), len, wrote), right := |_, wrote| Written(la + bv(h * 1, 64), len, wrote), |_, _, _, more, k| |j, l| more(_, k(j, l)), |_, _, _, more, k| |j, l| more(_, k(j, l)), Choice::storesReorder, half(0), half(1), env, user, wrote, one(0, wrote, fits_zero), one(1, wrote, fits_one)), |_, wrote, k| (k.snd, both_written(wrote, k.fst.fst, k.fst.snd)));
+        let find: Nat → Sem(Unit) = |i| Sem::void(ReadWrite::locateMem(Address::half(a, n, i), h, AccessKind::write));
+        have finds: (i: Nat) → Le((h * i) + len, n / 8) → Looks(own, place, see, PageFault(own), |x| x.snd == user, find(i)(env, user)) = |i, inside| {
+            have inside': Le((h * i) + h, n / 8) = eq_subst_r(|x: Nat| Le((h * i) + x, n / 8), sizes.same, inside);
+            looks_then(_, ReadWrite::locateMem(Address::half(a, n, i), h, AccessKind::write)(env, user), looks_locateMem(own := own, f := f, see := see, h, AccessKind::write, sizes.someHalf, sizes.wideHalf, Points::plus(p, h * i), AllLow::part(la, h * i, h, n / 8, inside', low), Allows::part(h * i, h, sizes.someHalf, inside', allows)), |_, e| e)
+        };
+        have checked: Looks(own, place, see, PageFault(own), |x| x.snd == user, VecMemory::checkHalves(n, a)(env, user)) = looks_then(_, find(0)(env, user), finds(0, fits_zero), |x, e| eq_subst_r(|r: Regs| Looks(own, place, see, PageFault(own), |x| x.snd == user, Sem::forM(find, [1])(env, r)), flip(e), looks_then(_, find(1)(env, user), finds(1, fits_one), |_, e| e)));
+        let apart: Sem(Unit) = Sem::bind(Sem::unlessShown(Choice::partOrderFree, VecMemory::checkHalves(n, a)), |_| stores);
+        have halves: Fills(fill, PageFault(own), Whole, apart(env, user), wrote) = |free| match free {
+            true => stored(wrote),
+            false => fills_look(_, VecMemory::checkHalves(n, a)(env, user), wrote, checked, |x, e| eq_subst_r(|r: Regs| Fills(fill, PageFault(own), Whole, stores(env, r), wrote), flip(e), stored(wrote)))
+        };
+        have together: Fills(fill, PageFault(own), Whole, ReadWrite::writeWide(atomicity, kind, a, v)(env, user), wrote) = fills_writeWide(own := own, f := f, see := see, want := want, atomicity, kind, v, sizes.some, sizes.wide, p, low, allows, wants, wrote);
+        let rest: Unit → Sem(Unit) = |_| Sem::bind(VecMemory::inHalves(n, AccessKind::write), |b| if b { apart } else { ReadWrite::writeWide(atomicity, kind, a, v) });
+        have cases: (d: Choice, wide: Bool) → Fills(fill, PageFault(own), Whole, Sem::bind(Sem::showsIf(d, wide), |b| if b { apart } else { ReadWrite::writeWide(atomicity, kind, a, v) })(env, user), wrote) = |d, wide| match wide {
+            true => |b| match b {
+                true => halves,
+                false => together
+            },
+            false => together
+        };
+        have after: Fills(fill, PageFault(own), Whole, rest(())(env, user), wrote) = cases(_, ble(256, n));
+        have start: (b: Bool) → Fills(fill, PageFault(own), Whole, Sem::bind(Sem::when(b, ReadWrite::checkAlignedWrap(a)), rest)(env, user), wrote) = |b| match b {
+            true => eq_subst_r(|t: Prog<Pair<Unit, Regs>>| Fills(fill, PageFault(own), Whole, bind(t, |x| rest(x.fst)(env, x.snd)), wrote), flip(Points::no_wrap(p)), after),
+            false => after
+        };
+        start(beq(n, 512) && VecMemory::mustAlign(atomicity))
+    }
+
+    // ## Run from a memory
+    // The load gives the word that is in memory, and changes nothing.
+    theorem quiet_loadUnmasked({ own: Rights }, { f: Frames }, { m: Bytewise }, { env: Env }, { q: Regs }, { a: Address }, { la: Linear }, atomicity: Atomicity, l: Length, p: Points(env, q, a, la), low: AllLow(la, Length::bits(l) / 8), allows: Allows(own, AccessKind::read, la, Length::bits(l) / 8)): Quiet(own, Frames::place(f), m, PageFault(own), |x| x == (Bytewise::word(m, Length::bits(l), Length::bits(l) / 8, la), Regs::asUser(q)), VecMemory::loadUnmasked(atomicity, Length::bits(l), a)(env, Regs::asUser(q))) { looks_loadUnmasked(own := own, f := f, see := Seen::all(m), atomicity, Length::bits(l), Halved::length(l), p, low, allows, |_, _| ()) }
+
+    // The store writes all of its operand. If it meets a page fault, each byte is the old one or the
+    // new one. The saved registers `r` stay as they are.
+    theorem runs_storeUnmasked({ own: Rights }, { f: Frames }, { env: Env }, { q: Regs }, { a: Address }, { la: Linear }, { done: Pair<Unit, Regs> → Regs → Bytewise → Sort }, { fault: Exception → Regs → Bytewise → Sort }, atomicity: Atomicity, l: Length, v: Bits(Length::bits(l)), p: Points(env, q, a, la), low: AllLow(la, Length::bits(l) / 8), allows: Allows(own, AccessKind::write, la, Length::bits(l) / 8), r: Regs, m: Bytewise, onDone: (m': Bytewise) → ((b: Linear) → m'(b) == Bytewise::write(m, Length::bits(l) / 8, la, v)(b)) → done(((), Regs::asUser(q)), r, m'), onFault: (e: Exception, m': Bytewise) → PageFault(own, e) → Torn(m, Bytewise::write(m, Length::bits(l) / 8, la, v), m') → fault(e, r, m')): Runs(own, Frames::place(f), done, fault, VecMemory::storeUnmasked(atomicity, StoreKind::plain, a, v)(env, Regs::asUser(q)), r, m) {
+        let n = Length::bits(l) / 8;
+        let want = Bytewise::write(m, n, la, v);
+        let see = Seen(mem = m, sure = |_| Empty);
+        let place = Frames::place(f);
+        have small: Le(n, pow(2, 64)) = le_trans(n, 4096, pow(2, 64), (Halved::length(l)).wide, le_of_leb(4096, _, Refl()));
+        fills_all(own := own, place := place, see := see, want := want, |_, no| false_elim(no), r, |x, m', e, k| eq_subst_r(|x: Pair<Unit, Regs>| done(x, r, m'), flip(same_pair(x, ((), Regs::asUser(q)), Refl(), e)), onDone(m', k)), onFault, _, fills_mono(|x, wrote, k| (k.fst, written_full(m, la, n, v, wrote, k.snd)), |_, e| e, _, Nil, fills_storeUnmasked(own := own, f := f, see := see, want := want, atomicity, StoreKind::plain, v, Halved::length(l), p, low, allows, wants_write(m, la, n, v, small), Nil)))
     }
 }
