@@ -31,6 +31,7 @@ import x86::Thread::Programs::RepMovs;
 import x86::Thread::Programs::RepStos;
 import x86::Thread::Programs::Call;
 import x86::Thread::Programs::Sum;
+import x86::Thread::Programs::SumLanes;
 import x86::Thread::Shows;
 import x86::Thread::Steps::{ Eventually };
 import x86::Thread::Theorem;
@@ -86,3 +87,6 @@ theorem GhashBlocks::on_machine({ n: Nat }, { cfg: Config(n) }, { own, all: Righ
 
 // SSE2, which every x86-64 processor has.
 theorem MulAdd::on_machine({ n: Nat }, { cfg: Config(n) }, { own, all: Rights }, sub: Rights::Within(Rights::using(own, MulAdd::features), all), { run: Lts::Run<_, _>(Step::machine(Isa::x86Isa, cfg)) }, { calm: Undisturbed(_, Isa::x86Isa, cfg, all, run) }, { t: Nat }, { v: View }, at: Stands(n, cfg, all, run, calm, t, v), p: Program(Rights::using(own, MulAdd::features), v.rip, MulAdd::code), given: MulAdd::Given(own, v)): Arrives(n, cfg, all, run, calm, Eventually::Keeping(Rights::using(own, MulAdd::features), v.mem, MulAdd::Done(v)), t) { Eventually::on_machine(n := n, cfg := cfg, own := Rights::using(own, MulAdd::features), all := all, sub, run := run, calm := calm, Q := MulAdd::Done(v), t := t, v := v, at, MulAdd::works(own := own, base := v.rip, p, v, given, Refl())) }
+
+// Eight words in a round. This one needs SSE2 as well, and that the system has switched it on.
+theorem SumLanes::on_machine({ n: Nat }, { cfg: Config(n) }, { own, all: Rights }, sub: Rights::Within(Rights::using(own, SumLanes::features), all), { run: Lts::Run<_, _>(Step::machine(Isa::x86Isa, cfg)) }, { calm: Undisturbed(_, Isa::x86Isa, cfg, all, run) }, { t: Nat }, { v: View }, at: Stands(n, cfg, all, run, calm, t, v), p: Program(Rights::using(own, SumLanes::features), v.rip, SumLanes::code), given: SumLanes::Given(own, v)): Arrives(n, cfg, all, run, calm, Eventually::Keeping(Rights::using(own, SumLanes::features), v.mem, SumLanes::Done(v)), t) { Eventually::on_machine(n := n, cfg := cfg, own := Rights::using(own, SumLanes::features), all := all, sub, run := run, calm := calm, Q := SumLanes::Done(v), t := t, v := v, at, SumLanes::works(own := own, base := v.rip, p, v, given, Refl())) }
