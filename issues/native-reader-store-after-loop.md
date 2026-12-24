@@ -18,7 +18,7 @@ fn f(xs: List<u32>, n: u64, fits: n.toNat() <= len(xs)) → List<u32> {
     if 0 < n { a[0] := 1; }
     a.items
 }
-fn f_native → Native(f) { by read }
+fn f::native → Native(f) { by read }
 ```
 
 > `read` can't make code for `Loop::run(Loop::mk(…), (Buffer::mk(arg1, arg3), 0)).fst.items`: this is not there at run time (in `Buffer::set`, used by `f`)

@@ -202,6 +202,14 @@ namespace Native {
         }
 
         // What is known without knowing all arguments.
+        // A buffer has as many words after a store as before.
+        fn lanes_derived(n: Nat, o: LaneOp) → Each(facts(), lanes_take(n, o)) → Fact(lanes_give(n, o)) {
+            match o {
+                store_lanes(_) => |a| a.fst,
+                _ => |_| no_fact(lanes_give(n, o))
+            }
+        }
+
         fn derived(o: Op) → Each(facts(), takes(o)) → Fact(gives(o)) {
             match o {
                 word(w, _) => |_| Range::all(bits(w)),
@@ -228,7 +236,14 @@ namespace Native {
                 suffix(_) => |a| rest_length(a.fst, a.snd.fst),
                 known => |_| Some(true),
                 random => |a| a.fst,
-                lanes(n, o) => |_| no_fact(lanes_give(n, o))
+                lanes(n, o) => lanes_derived(n, o)
+            }
+        }
+
+        theorem lanes_derived_right(n: Nat, o: LaneOp): (k: Each(facts(), lanes_take(n, o))) → (v: Vals(lanes_take(n, o))) → EachIs(facts(), lanes_take(n, o), k, v) → Lanes_fine(n, o)(v) → FactIs(lanes_give(n, o))(lanes_derived(n, o)(k), lanes_compute(n, o)(v)) {
+            match o {
+                store_lanes(_) => |a, v, i, there| carry(|n: Nat| Pair<a.fst.least <= n, at_most_some(n, a.fst.most)>, _, _, flip(lanes_stored(v.fst, BitVec::toNat(v.snd.fst), v.snd.snd.fst, there)), i.fst),
+                _ => |_, _, _, _| no_fact_right(lanes_give(n, o))(_)
             }
         }
 
@@ -258,7 +273,7 @@ namespace Native {
                 suffix(_) => |a, v, i, _| rest_length_right(v.fst, a.fst, a.snd.fst, _, i.fst.fst, i.fst.snd, i.snd.fst),
                 known => |_, _, _, _| Refl(),
                 random => |_, _, i, _| i.fst,
-                lanes(n, o) => |_, _, _, _| no_fact_right(lanes_give(n, o))(_)
+                lanes(n, o) => lanes_derived_right(n, o)
             }
         }
 
@@ -461,6 +476,7 @@ namespace Native {
         fn lanes_may(n: Nat, o: LaneOp) → Each(facts(), lanes_take(n, o)) → Bool {
             match o {
                 load_lanes(_) => |a| leb(a.snd.fst.hi + n, a.fst.least),
+                store_lanes(_) => |a| leb(a.snd.fst.hi + n, a.fst.least),
                 _ => |_| true
             }
         }
@@ -531,6 +547,7 @@ namespace Native {
         theorem lanes_may_right(n: Nat, o: LaneOp): (k: Each(facts(), lanes_take(n, o))) → (v: Vals(lanes_take(n, o))) → EachIs(facts(), lanes_take(n, o), k, v) → lanes_may(n, o)(k) == true → Lanes_fine(n, o)(v) {
             match o {
                 load_lanes(_) => |a, _, i, t| le_trans(_, _, _, up_by(_, _, n, i.snd.fst.snd), le_trans(_, _, _, yes_le(_, _, t), i.fst.fst)),
+                store_lanes(_) => |a, _, i, t| le_trans(_, _, _, up_by(_, _, n, i.snd.fst.snd), le_trans(_, _, _, yes_le(_, _, t), i.fst.fst)),
                 _ => |_, _, _, _| ()
             }
         }

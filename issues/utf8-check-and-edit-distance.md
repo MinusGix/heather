@@ -33,10 +33,10 @@ makes code for the step and for the loop within 3 seconds:
 ```heather
 fn step(s: u64, b: u8) → u64 { if s == 0 { if b < 0x80 { 0 } else if b < 0xC2 { 8 } else … } else … }
 fn valid(xs: List<u8>) → Bool { let mut s: u64 := 0; for x in xs { s := step(s, x); } s == 0 }
-fn valid_native → Native(valid) { by read }
+fn valid::native → Native(valid) { by read }
 ```
 
-Then `(compile_native(step_native)).ok = true { Refl() }` says `the kernel ran out of steps before it could decide this
+Then `(compile_native(step::native)).ok = true { Refl() }` says `the kernel ran out of steps before it could decide this
 declaration`. The step alone, about 25 comparisons, is too large ([[self-hosted-compiler]]).
 
 ## What should happen

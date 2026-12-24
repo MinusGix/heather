@@ -617,7 +617,8 @@ impl Elab<'_, '_> {
         for _ in 0..8 {
             let sides = self.sides(ty)?;
             if let Some((relation, ..)) = sides {
-                let known = matches!(self.a.get(ty), S::Id(..)) || match self.setoid_of(relation) {
+                // `≈` by its name is known, whatever the type turns out to be.
+                let known = matches!(self.a.get(ty), S::Id(..)) || self.named_setoid(relation).is_some() || match self.setoid_of(relation) {
                     Err(e) if e.is_resource_error() => return Err(e),
                     other => other.is_ok(),
                 };
@@ -634,15 +635,7 @@ impl Elab<'_, '_> {
             return Err(err(format!("rw takes proofs of `=` and `≈`, and this proves `{ty}`")).at(span))
         };
         let equation = if let S::Id(own, ..) = self.a.get(ty) { Some(own) } else { None };
-        if reverse {
-            if let Some(own) = equation {
-                proof = self.turn_equation(own, &Rule { relation, from, to, proof, equation })?;
-            } else {
-                let setoid = self.setoid_of(relation)?;
-                proof = self.turn(setoid, from, to, proof)?;
-            }
-            (from, to) = (to, from);
-        }
+        if reverse { (from, to) = (to, from); }
         from = self.a.zonk(from)?;
         if self.a.unsolved(from)? != 0 {
             let mut places = vec![];
@@ -677,6 +670,14 @@ impl Elab<'_, '_> {
                 if self.tried(|el| el.equate(from, x))?.is_ok() { from = x; break }
             }
         }
+        if reverse {
+            // Only now is the type known, and so whose `≈` it is.
+            let relation = self.a.zonk(relation)?;
+            proof = match equation {
+                Some(own) => self.turn_equation(own, &Rule { relation, from: to, to: from, proof, equation })?,
+                None => { let setoid = self.setoid_of(relation)?; self.turn(setoid, to, from, proof)? }
+            };
+        }
         Ok(Rule { relation: self.a.zonk(relation)?, from: self.a.zonk(from)?, to: self.a.zonk(to)?, proof: self.a.zonk(proof)?, equation: equation.map(|t| self.a.zonk(t)).transpose()? })
     }
 
@@ -694,6 +695,16 @@ impl Elab<'_, '_> {
         self.a.put(S::J(motive, same, rule.proof))
     }
 
+    /// The instance in `Setoid::same<A>(instance)`, which is how a statement
+    /// has its `≈`. Another one for the same type can have a `≈` of its own.
+    fn named_setoid(&self, relation: Local) -> Option<Local> {
+        let (S::Global(id, _), args) = self.a.head_args(relation) else { return None };
+        let &[_, instance] = &args[..] else { return None };
+        let &(class, _) = self.module.observations.get(&id)?;
+        // `same` is the first field.
+        (id == class + 2 && self.module.library(CLASSES, "Setoid") == Some(class)).then_some(instance)
+    }
+
     /// The `Setoid` whose `≈` this is.
     pub(super) fn setoid_of(&mut self, relation: Local) -> Result<(Local, Local)> {
         let ty = self.neutral_type(relation, 0)?;
@@ -701,6 +712,10 @@ impl Elab<'_, '_> {
         let S::Pi(carrier, _) = self.a.get(ty) else { return Err(err("rw expected a relation")) };
         let (_, ty) = self.law_at((CLASSES, "Setoid::same_of_eq"), carrier)?;
         let S::Pi(class, _) = self.a.get(ty) else { return Err(err("rw: the laws of `≈`")) };
+        if let Some(own) = self.named_setoid(relation) {
+            let own = self.a.zonk(own)?;
+            if !self.a.open_head(own) { return Ok((own, class)) }
+        }
         match self.algebra_instance(class) {
             Ok(found) => {
                 let setoid = (found, self.a.zonk(class)?);

@@ -33,7 +33,7 @@ fn power(i: u64, h: i.toNat() < 4) → u64 {
 
 ## Done when
 
-`crc32` compiles, `(compile_native(crc_native)).ok = true` is a theorem in
+`crc32` compiles, `(compile_native(crc32::native)).ok = true` is a theorem in
 `lib/native/examples/machine.hthr`, and its loop has one load from the table for each byte.
 
 ## What it assumes from elsewhere

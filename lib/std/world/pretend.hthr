@@ -255,8 +255,7 @@ instance Talk<Keyboard> {
 theorem in_turn: {
     let mut terminal := Console::new(File { raw: Keyboard::new([Answer::interrupted, Answer::did(b"A"), Answer::did(b"da\nmore")]) });
     let name := ask(&mut terminal, b"Who is there? ");
-    terminal.write(b"Hello, ");
-    terminal.write(name.unwrap_or(b"nobody\n"));
+    terminal.write(f"Hello, {name.unwrap_or(b"nobody\n")}");
     let file := match terminal.finish {
         complete(file, _) => file,
         failed(file, _, _) => file,

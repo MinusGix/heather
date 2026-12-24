@@ -285,6 +285,13 @@ namespace Native {
 
     theorem only_one(i, a: Nat, h: within(i, Cons(a, Nil)) = true): a = i { same_sound(a, i, only_if(same(a, i), h)) }
 
+    theorem buffer_known(next: Nat, now: Versions(), d: Desc, is_: is_buffer(d) = true, old: NotOld(next, now, d)): (buf_of(d)).area < next {
+        match d generalizing (is_, old) {
+            buffer(_) => old.snd,
+            _ => impossible_ft(is_)
+        }
+    }
+
     // `can` says through which buffers a store may go, and `touch` which numbers may mean the
     // same one.
     struct Stores(may: Nat → Bool, who: Nat → Nat, next: Nat, can: Nat → Bool, touch: Nat → List<Nat>) {

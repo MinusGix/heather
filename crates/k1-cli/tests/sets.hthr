@@ -56,6 +56,15 @@ theorem both: [1, 2] ∪ [2, 3] = ([1, 2]: Set<ℕ>) ∪ [2, 3] { Refl() }
 
 theorem argument: Set::Within([1], [1]) { λ a h => h }
 
+// The function of the instance can be written out.
+struct Sack<A> {
+    items: List<A>
+}
+
+instance<A> Operator::FromList<Sack<A>, A> { from_list := λ xs => Sack { items: xs } }
+
+theorem written_out: ([1, 2]: Sack<ℕ>).items = [1, 2] { Refl() }
+
 theorem inside: [[1], []] = Cons(Cons(1, Nil), Cons(Nil, Nil)) { Refl() }
 
 // It is still a list where nothing says anything else.
@@ -107,6 +116,70 @@ theorem in_list(xs: List<ℕ>, h: 1 ∈ xs): Mem(1, xs) ∧ 2 ∈ [1, 2] { ⟨h,
 fn power_test(x, y: ℕ) → Decide<x ^ 2 = y> { Decide::of(eq_dec(x ^ 2, y)) }
 
 fn all_test(p: Decide<∀ x: ℕ, x ^ 2 = x>) → Bool { p.bit }
+
+// A type that needs an instance has the literals too.
+class Keyed<A> {
+    key: A → ℕ
+}
+
+class Ranked<A: Keyed> {
+    top: A
+}
+
+inst fn keyed_nat → Keyed<ℕ> { Keyed { key: λ n => n } }
+
+inst fn ranked_nat → Ranked<ℕ> { Ranked { top: 0 } }
+
+struct Pile<A: Ranked> {
+    items: List<A>
+}
+
+namespace Pile<A: Ranked> {
+    instance Operator::FromList<Pile<A>, A> { from_list := λ xs => Pile { items: xs } }
+
+    instance Operator::Add<Pile<A>> { add := λ p q => Pile { items: p.items ++ q.items } }
+}
+
+// In the arms of a `match`, where the variable is a constructor.
+fn arms(n: ℕ) → Pile<ℕ> {
+    match n {
+        0 => [],
+        k + 1 => [k]
+    }
+}
+
+fn later_arm(b: Bool) → Pile<ℕ> {
+    match b {
+        true => [1],
+        false => ([])
+    }
+}
+
+theorem arms_are_piles(n: ℕ): arms(0).items = [] ∧ arms(Succ(n)).items = [n] { ⟨Refl(), Refl()⟩ }
+
+// As an argument whose type only the whole call says.
+fn some_pile → Option<Pile<ℕ>> { Some([1]) }
+
+fn no_pile → Pair<ℕ, Option<Pile<ℕ>>> { (1, Some([])) }
+
+fn piles → List<Pile<ℕ>> { Cons([1], Nil) }
+
+// It stays a list if nothing says more.
+theorem some_list: Some([1]) = Some(Cons(1, Nil)) { Refl() }
+
+fn first_of_some → ℕ {
+    match Some([1, 2]) {
+        Some(xs) => len(xs),
+        None => 0
+    }
+}
+
+// The other operand says what the literal is, on both sides.
+theorem left(p: Pile<ℕ>): Pile { items: [1] } + p = [1] + p { Refl() }
+
+theorem right(p: Pile<ℕ>): p + Pile { items: [1] } = p + [1] { Refl() }
+
+theorem neither(p: Pile<ℕ>): [] + p = p { Refl() }
 
 // A list that a program declares itself has the literals too.
 namespace Own {

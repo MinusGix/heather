@@ -2,6 +2,7 @@
 // `std::world::pretend` has a Linux for tests.
 export import std::data::list::equal;
 export import self::world::text;
+export import std::text::show;
 export import self::world::error;
 export import self::world::write;
 export import self::world::read;

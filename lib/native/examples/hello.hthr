@@ -25,6 +25,7 @@ import native::machine::target;
 import native::machine::arrives;
 import native::machine::compiled;
 import native::machine::main;
+import native::machine::room;
 import native::machine::names;
 import native::machine::parts;
 
@@ -32,10 +33,10 @@ fn hello(out: &mut Output) {
     let _ := out.send(b"Hello!\n");
 }
 
-fn hello_native → Native(hello) { by read }
+fn hello::native → Native(hello) { by read }
 
 namespace Native {
-    fn hello_program → Standalone { Standalone { target: Target::usual, rules: usual_rules, parts: [part(hello_native), part(write_native)], name: hello_native.routine.name, buffer: 0, lent: [Lent::output], status: false } }
+    fn hello_program → Standalone { Standalone { target: Target::usual, rules: usual_rules, parts: [part(hello::native), part(write::native)], name: hello::native.routine.name, room: Room::none, lent: [Lent::output], status: false } }
 
     theorem hello_ok: hello_program.ok = true { Refl() }
 
@@ -46,9 +47,9 @@ namespace Native {
     // The code does that.
     theorem hello_does: hello_program.Does(hello_main) {
         let program := program_of(hello_program.parts);
-        have writes: LinkedCode(_, _, write_native, program) := link(write_native, program, Refl(), Refl());
-        have linked: LinkedCode(_, _, hello_native, program) := link(hello_native, program, Refl(), (writes, ()));
-        Standalone::Does::mk(⟨_, Refl()⟩, λ o _ _ => runs(hello_native, program, linked)(Output { thing: o.thing(About::output) }, ((), ())))
+        have writes: LinkedCode(_, _, write::native, program) := link(write::native, program, Refl(), Refl());
+        have linked: LinkedCode(_, _, hello::native, program) := link(hello::native, program, Refl(), (writes, ()));
+        Standalone::Does::mk(⟨_, Refl()⟩, λ o _ _ => runs(hello::native, program, linked)(Output { thing: o.thing(About::output) }, ((), ())))
     }
 
     // **From `out.send(b"Hello!\n")` to the machine.** Linux started the file with whatever
