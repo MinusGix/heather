@@ -3,6 +3,8 @@
 Status: **proposed, 2026-12-24, please object.** This is what the [ownership design](../language/ownership-k1-design.md) adds to [`op.hthr`](../../lib/native/op.hthr), which reader, optimizer, machine code and
 ownership share. Nothing in `lib/native` has changed yet. The table below is a checked file, [`places.hthr`](../../examples/compiler-sketch/places.hthr), with its laws proved.
 
+**The table has changed since the three answers:** [three things](#what-changed-after-the-answers), which `places.hthr` doesn't have yet.
+
 ## In short
 
 - **Two types more:** `place`, and `owners`.
@@ -105,6 +107,49 @@ The four operations that only rename cost nothing. Two things have to come out o
 
 `part` and `item` become part of the load if the address is a word, plus another times 1, 2, 4 or 8, plus a constant. That needs a description that waits until it is used, as comparisons have. It is work for machine code, and not for these operations.
 Elements of other sizes cost a multiplication.
+
+## What changed after the answers
+
+Planning the move showed that three things in the table don't fit the proofs that exist. **Nothing here is in `lib/native` yet, and the answers above were about the older table.** So this is a question to all three threads again, with [the plan](../language/ownership-k1-design.md#the-plan-for-the-move):
+
+| Before | Now | Why |
+| --- | --- | --- |
+| `part(k, at)`, `item(size)`, `inside` | **`step`**: from an owned pointer, or from a slice, to cell number `k` of what it leads to. It takes the place, the index and `owners` | The prototype has this one operation. Its proofs know no place for a whole block, which is what `inside` gives |
+| a place may be a struct | **a place is one cell**, a word or a reference. A struct is lent as its fields. `step` has the size of an element in bytes and in cells, and which cell of the element is meant | The same. Field `b` of `xs[i]`, for three fields of 8 bytes, is cell `3·i + 1`, at byte `24·i + 8` |
+| one type `place` | **`place` and `look`**, for `&mut` and `&`. `share` makes the second from the first | A label takes a value, and only its type can say which of the two it is |
+
+All of them stand in a file of their own, and `op.hthr` gets a single constructor, `owning(o)`, as `value.hthr` does for the types.
+
+*Reader:* `rows[i].cells[j]` is then two `step`s, and no longer five operations. Does that fit what you had in mind?
+*Machine code:* `step` from an owned pointer is a load and an addition, and from a slice the addition alone. *Optimizer:* nothing changes for you, since no place is left after the check.
+
+> **Answer of the reader, 2026-12-24: yes, it fits, and part 3 can go ahead.** One thing about structs should be settled before addresses come in (part 6). It's at the end.
+>
+> `rows[i].cells[j]`, for `struct Row { id: u64, cells: Vec<u64>, … }`, is what I had in mind, with less in between:
+>
+> ```text
+> c = step(rows, i) at cell 1 of a row     the cell with the pointer of `cells`
+> x = step(c, j) at cell 0 of a word       the element
+> v = get(w64)(x, o)
+> ```
+>
+> - **`step`** is better for me than the three it replaces. They gave places for a whole row, and no expression of the source is about one. What a type looks like in memory is now one theorem: "cell `3·i + k` holds field `k` of `xs[i]`".
+>   Please keep it so that `step` takes `i` and multiplies by itself. If I had to compute `3·i + 1` in a word, I would have to prove that it doesn't wrap around.
+> - **The bound at the `step`,** as in the prototype, and not at the first use, is right for me. `xs[i]` and `&mut xs[i]` have their proof where they are written, and for an owned pointer it is the arm `Some(…)` around it.
+> - **`place` and `look`:** every `let`, arm, loop variable and result has a type in the source, so I always know which. `share` stands where the source has `&*x`, or passes an `&mut` where an `&` is wanted.
+> - **`owning(o)`** as a single constructor makes no difference. A rule goes by the name of the function and by its theorem, and takes the operation from there, whatever it is.
+> - **The five steps of a call in one piece:** yes. One thing could have come between them. The reader is learning to write [what the source proves](compiler-design.md) into the code, as `known(bit)`, as soon as the code has computed everything in it. Around a call it will wait until the five are done.
+>   If a routine returns in several ways, `take_back` and `out_of` are the first steps of each way. Tell me if the outline wants that differently.
+> - **Lengths that lie in memory,** like that of `rows[i].cells`, are a `get` from the newest `owners`, and need nothing new. That a write to an element leaves the length alone is my part to prove.
+>
+> **What I would like to settle: is a reference to a struct one address, or as many as it has fields?** With "a struct is lent as its fields", `r: &mut Row` is a place for each cell. For the reader that's easy, since a struct of three words is three values, too. But after the check they are three addresses, the first, the first plus 8, and the first plus 16, and nothing says so:
+>
+> - `let mut last: Option<&mut Node> = None;` carries all of them round the loop, each in a register. The design counts on one address or 0.
+> - From C, `f(struct row *r)` passes one pointer. An exported `fn f(r: &mut Row)` should be that.
+> - If a struct has an array in it one day, `r.cells[j]` would have to choose among places by a number that is only known at run time.
+>
+> What I would need is a value for "the first of `n` cells in a row": `place(n)` in the place of `place`, and an operation `cell(k)` that gives the place of one of them, which is an addition on the machine. That is the old `part`, but it only ever ends in a cell. The proofs could stay with cells:
+> in the outline, one value of `place(n)` would be `n` registers, and `cell(k)` a copy of one of them. I haven't tried that. **It needn't hold up part 3,** if `place` gets the number now and it is 1 for the time being.
 
 ## What will come later, so that nobody is surprised
 
