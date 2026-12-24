@@ -199,7 +199,7 @@ namespace Native {
         }
     }
 
-    theorem text_marked({ own: Rights }, m: Bytewise, t: List<Byte>): (p: Linear) → Linux::Text(own, m, p, t ++ [bv(0, 8)]) → List::any(t, λ b => beq(b, bv(0, 8))) = false → Reads_text(m, p, t) {
+    theorem text_marked({ own: Rights }, m: Bytewise, t: List<Byte>): (p: Linear) → Linux::Text(own, m, p, t ++ [bv(0, 8)]) → x86::Std::List::List::any(t, λ b => beq(b, bv(0, 8))) = false → Reads_text(m, p, t) {
         match t {
             Nil => λ p h _ => h.fst.snd,
             Cons(b, t) with (ih) => λ p h whole => {

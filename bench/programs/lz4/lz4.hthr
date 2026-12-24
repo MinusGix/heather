@@ -1,8 +1,6 @@
 // Decode a block of LZ4: a number of bytes as they are, then a copy of some that are already out, and so on.
 import std::word;
 import std::data::list::buffer;
-import native::native;
-import native::forms;
 
 struct Length {
     value: u64,
@@ -76,10 +74,6 @@ fn part(m: Nat, out: &mut Buffer(u8, m), xs: List<u8>, n, i, o, end: u64, fits: 
         broken
     }
 }
-
-fn part::native → Native(part) { by read }
-
-register native part::native;
 
 // The answer is how many bytes came out, or `None` if the block is broken or the room too small.
 fn lz4(m: u64, out: &mut Buffer(u8, m.toNat()), xs: List<u8>, n: u64, fits: n.toNat() <= len(xs)) → Option<u64> {

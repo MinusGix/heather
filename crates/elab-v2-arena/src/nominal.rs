@@ -255,6 +255,8 @@ struct Matrix<'a> {
     rebind: Vec<usize>,
     // Where the splits of this match begin.
     first: usize,
+    // Where the values are, if it is on several.
+    values: Vec<usize>,
     // A name for the equation of each case, and where the value is.
     equation: Option<(SymId, usize)>,
     // Whether the goal has a call written out that goes on with the value.
@@ -1419,6 +1421,18 @@ impl Elab<'_, '_> {
 
     /// `match x { … }`, given its place in the source.
     pub(super) fn cases(&mut self, i: Index, expected: Option<E>, d: usize) -> Result<(E, E)> {
+        self.cases_at(i, expected, d).map_err(|mut e| {
+            // In `let ⟨a, b⟩ := x;` and `λ ⟨a, b⟩ => …`, the pattern comes first.
+            if e.span.end == 0 && let X::Match(x, _, _, arms) = &self.ast[i].kind && let [arm] = &arms[..] && self.ast[arm.kind.pat].span.start <= self.ast[*x].span.start
+                && let Some(other) = e.shown.as_ref().and_then(|text| text.strip_prefix(MISSING)?.strip_prefix(" for ")) {
+                e.shown = Some(format!("this pattern doesn't fit {other}. Use a `match`, with an arm for each case").into());
+                return e.at(self.ast[arm.kind.pat].span)
+            }
+            e
+        })
+    }
+
+    fn cases_at(&mut self, i: Index, expected: Option<E>, d: usize) -> Result<(E, E)> {
         let ast = self.ast;
         let X::Match(scrutinee, names, annotation, arms) = &ast[i].kind else { unreachable!() };
         let (scrutinee, annotation) = (*scrutinee, *annotation);
@@ -1648,7 +1662,7 @@ impl Elab<'_, '_> {
         }
         let mut matrix = Matrix {
             arms, nat_motive: None, rebind: vec![], first: self.splits.len(), used: vec![false; arms.len()],
-            general, varied, recursive, below, dependent, written,
+            general, varied, recursive, below, dependent, written, values: vec![],
             equation: self.place_of(x).and_then(|pos| Some((equation?, pos))),
             inferred: expected.is_none().then_some(goal),
             case: vec![], others: 0, failed: vec![], leaves: vec![], known: known.map(Vec::into_iter),
@@ -1830,7 +1844,7 @@ impl Elab<'_, '_> {
         }
         let mut matrix = Matrix {
             arms, nat_motive: None, rebind: vec![], first: self.splits.len(), used: vec![false; arms.len()],
-            general: vec![], varied: 0, below: false, dependent, written, equation: equation.map(|name| (name, positions[0])),
+            general: vec![], varied: 0, below: false, dependent, written, values: if xs.len() > 1 { positions.clone() } else { vec![] }, equation: equation.map(|name| (name, positions[0])),
             recursive: self.function.is_some_and(|(_, target)| target == scrutinee),
             inferred: expected.is_none().then_some(inner),
             case: vec![], others: 0, failed: vec![], leaves: vec![], known: None,
@@ -2667,6 +2681,20 @@ impl Elab<'_, '_> {
         Ok(found)
     }
 
+    /// The pattern that no arm has. The splits of this match lead to it.
+    #[cold]
+    fn missing_arm(&mut self, matrix: &Matrix<'_>) -> Result<Box<Error>> {
+        let known = self.standing(matrix.first)?;
+        let pattern = if matrix.values.is_empty() { known.first().map_or("_".into(), |k| self.a.pattern_of(self.module, k.value)) } else {
+            let parts: Vec<_> = matrix.values.iter()
+                .map(|&pos| known.iter().find(|k| k.pos == pos).map_or("_".into(), |k| self.a.pattern_of(self.module, k.value))).collect();
+            format!("({})", parts.join(", "))
+        };
+        let mut e: Box<Error> = MISSING.into();
+        e.shown = Some(format!("{MISSING} for `{pattern}`").into());
+        Ok(e)
+    }
+
     fn specialize(&mut self, motive: E, start: usize, ty: E, params: usize, value: E) -> Result<E> {
         let (_, args) = self.a.head_args(ty);
         let m = self.a.shift(motive, (self.ctx.len() - start) as u32)?;
@@ -2954,7 +2982,7 @@ impl Elab<'_, '_> {
         // the field carrier. Resolve all rows at the chosen column so
         // binders fall through into both branches.
         loop {
-            let first = selected.first().ok_or("missing arm")?;
+            let Some(first) = selected.first() else { return Err(self.missing_arm(matrix)?) };
             let Some(&(pos, _)) = first.columns.first() else { break };
             for row in &mut selected {
                 if let Some(i) = row.columns.iter().position(|c| c.0 == pos)
@@ -3516,5 +3544,35 @@ impl Module {
             members.push(k::IndDecl { indices, sort, ctors });
         }
         Ok(k::Decl::IndBlock(k::IndBlock { eta: f.eta, univ_params, params, members }))
+    }
+}
+
+impl solve::Arena {
+    /// A value made of constructors as a pattern, with `_` for the rest of it.
+    #[cold]
+    fn pattern_of(&self, module: &Module, x: E) -> String {
+        let (mut x, mut over) = (x, 0u64);
+        while let Succ(inner) = self.get(x) { (x, over) = (inner, over + 1); }
+        let number = match self.get(x) { Zero => Some(0), Lit(n) => Some(n), _ => None };
+        if let Some(n) = number.and_then(|n| n.checked_add(over)) { return n.to_string() }
+        if over > 0 { return format!("_ + {over}") }
+        let parts = |xs: &[E]| xs.iter().map(|&x| self.pattern_of(module, x)).collect::<Vec<_>>().join(", ");
+        if let Pair(_, a, b) = self.get(x) { return format!("({})", parts(&[a, b])) }
+        let (Global(id, _), args) = self.head_args(x) else { return "_".into() };
+        let Some(family) = module.built_by(id) else { return "_".into() };
+        let f = &module.families[&family];
+        let ctor = &f.ctors[(id - f.first_ctor) as usize];
+        let args = &args[f.params.len().min(args.len())..];
+        match (&*f.owner, &*ctor.name, args) {
+            ("List", "Nil", _) => "[]".into(),
+            ("List", "Cons", &[first, rest]) => match &*self.pattern_of(module, rest) {
+                "[]" => format!("[{}]", parts(&[first])),
+                "_" => format!("[{}, .._]", parts(&[first])),
+                more => format!("[{}, {}", parts(&[first]), more.trim_start_matches('[')),
+            },
+            _ if f.ctors.len() == 1 => format!("⟨{}⟩", parts(args)),
+            (_, name, []) => name.into(),
+            (_, name, _) => format!("{name}({})", parts(args)),
+        }
     }
 }

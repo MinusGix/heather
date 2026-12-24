@@ -1,4 +1,5 @@
 import self::nat;
+import std::tactic::ground;
 
 // C locale byte classes. Whitespace includes vertical tab.
 namespace BitVec {
@@ -33,4 +34,6 @@ namespace BitVec {
     theorem byte_range_value(b, lo, hi: BitVec(8), x, l, u: Nat, p: toNat(b) == x, q: toNat(lo) == l, r: toNat(hi) == u): in_range(b, lo, hi) == Bool::and(Bool::not(leb(Succ(x), l)), Bool::not(leb(Succ(u), x))) { Bool::and_cong(map_eq(Bool::not, unsigned_lt_bit(b, lo), leb(Succ(x), l), cong_args(leb, nunder(|v: Nat| Succ(v), p), q)), map_eq(Bool::not, unsigned_lt_bit(hi, b), leb(Succ(u), x), cong_args(leb, nunder(|v: Nat| Succ(v), r), p))) }
 
     theorem byte_range_ofNat(x, l, u: Nat, p: x < bv_limit(8), q: l < bv_limit(8), r: u < bv_limit(8)): in_range(ofNat(x), ofNat(l), ofNat(u)) == Bool::and(Bool::not(leb(Succ(x), l)), Bool::not(leb(Succ(u), x))) { byte_range_value(ofNat(x), ofNat(l), ofNat(u), x, l, u, byte_value(x, p), byte_value(l, q), byte_value(u, r)) }
+
+    theorem is_digit_iff({ c: BitVec(8) }): is_digit(c) ↔ 48 <= toNat(c) ∧ toNat(c) <= 57 { ⟨λ h => by ground(h, is_digit, in_range, unsigned_lt_bit), λ h => by ground(h, is_digit, in_range, unsigned_lt_bit)⟩ }
 }

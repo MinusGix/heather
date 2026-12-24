@@ -1,0 +1,621 @@
+// The next line of a text that a pattern is in, found with a table of bytes.
+import self::bytes;
+import std::world::text;
+import std::data::list::loop;
+import std::data::list::window;
+import std::tactic::ground;
+
+// `line` says of a line, without its newline, whether it is wanted. This goes through a whole
+// text, and stops at `None` when it has read the first line that is wanted, with its newline.
+fn Dfa::search<S>(line: Dfa<S>) → Dfa<Option<S>> {
+    Dfa {
+        start: Some(line.start),
+        step: λ s c => match s {
+            None => None,
+            Some(q) => if c = 10 { if line.accept(q) { None } else { Some(line.start) } } else { Some(line.step(q, c)) },
+        },
+        accept: λ s => match s {
+            None => true,
+            Some(_) => false,
+        },
+    }
+}
+
+// Where the first line from `from` on that is wanted stops, or `from` if there is none. `class` and
+// `next` are a table for `line.search`. The row for `None` is 0, and `start` is the one to begin with.
+fn find_line(class: List<u8>, next: List<u16>, start: u64, xs: List<u8>, n, from: u64, fits: n.toNat() <= len(xs)) → u64 {
+    let mut row = start;
+    let mut i = from;
+    while i < n && row != 0 {
+        row := ByteTable::step(class, next, row, xs[i]);
+        i := i + 1;
+    }
+    if row == 0 { i } else {
+        // The last line may lack its newline.
+        if from < i && i <= n && xs[i - 1] != 10 && ByteTable::step(class, next, row, 10) == 0 { i } else { from }
+    }
+}
+
+// # What it finds
+// A line without its newline.
+fn letters(line: Text) → List<ℕ> { filter(Regex::byte_codes(line), λ c => c != 10) }
+
+// The lines of a text that are wanted. A grep prints these.
+fn Dfa::wanted<S>(line: Dfa<S>, text: Text) → List<Text> { filter(text.lines, λ l => line.run(letters(l))) }
+
+theorem letters_append(a, b: Text): letters(a ++ b) = letters(a) ++ letters(b) {
+    rw(letters, Regex::byte_codes, map_append(_, _, _), filter_append(_, _, _));
+    Refl()
+}
+
+theorem letters_plain(t: Text, plain: t.cut = None): letters(t) = Regex::byte_codes(t) {
+    match t {
+        [] => Refl(),
+        [c, ..rest] with (ih) => {
+            rw(Text::cut) in plain;
+            if newline: c = Text::newline { by ground(plain, newline) } else {
+                have other: ¬(c.toNat() = 10) := λ same => newline(BitVec::toNat_inj(c, Text::newline, same));
+                match open: Text::cut(rest) generalizing (plain) {
+                    None => by ground(ih(open), other, letters, Regex::byte_codes),
+                    Some(_) => by ground(plain, newline),
+                }
+            }
+        },
+    }
+}
+
+// `k` letters of `text` are read: lines that aren't wanted, and then `line`, which has no newline yet.
+struct Part<S>(d: Dfa<S>, text: Text, k: ℕ) {
+    before: Text,
+    line: Text,
+    rest: Text,
+    whole: text = before ++ (line ++ rest),
+    place: k = len(before) + len(line),
+    plain: line.cut = None,
+    skipped: d.wanted(text) = d.wanted(line ++ rest),
+    fresh: before = [] ∨ ∃ b: Text, before = b ++ [10]
+}
+
+// The first line that is wanted stops after `k` letters.
+struct Found<S>(d: Dfa<S>, text: Text, k: ℕ) {
+    before: Text,
+    line: Text,
+    rest: Text,
+    whole: text = before ++ (line ++ rest),
+    place: k = len(before) + len(line),
+    some: 0 < len(line),
+    first: d.wanted(text) = [line, ..d.wanted(rest)],
+    one: ∀ j: ℕ, j + 1 < len(line) → ¬(nth(line, j) = Some(10)),
+    fresh: before = [] ∨ ∃ b: Text, before = b ++ [10]
+}
+
+theorem wanted_line<S>(d: Dfa<S>, line, rest: Text, plain: line.cut = None): d.wanted(line ++ [10, ..rest]) = if d.run(Regex::byte_codes(line)) { [line ++ [10], ..d.wanted(rest)] } else { d.wanted(rest) } {
+    have cut: Text::cut(line ++ [10, ..rest]) = Some((line ++ [10], rest)) := {
+        rw(Text::cut_append(line, [10, ..rest]), plain);
+        Refl()
+    };
+    have ends: letters(line ++ [10]) = Regex::byte_codes(line) := {
+        rw(letters_append(line, [10]), letters_plain(line, plain));
+        append_nil(_)
+    };
+    rw(Dfa::wanted, Text::lines_cut(line ++ [10, ..rest]), cut);
+    by ground(ends)
+}
+
+theorem plain_more(line: Text, c: u8, plain: line.cut = None, other: ¬(c.toNat() = 10)): Text::cut(line ++ [c]) = None {
+    have other: ¬(c = Text::newline) := λ same => other(cong_fn(λ c => c.toNat(), same));
+    rw(Text::cut_append(line, [c]), plain);
+    by ground(other, Text::cut)
+}
+
+theorem plain_has_none(line: Text, plain: line.cut = None): ¬(10 ∈ line) {
+    match line {
+        [] => λ h => match h {},
+        [c, ..rest] with (ih) => {
+            rw(Text::cut) in plain;
+            if newline: c = Text::newline { by ground(plain, newline) } else {
+                match open: Text::cut(rest) generalizing (plain) {
+                    None => λ h => match h {
+                        Inl(same) => newline(same.symm),
+                        Inr(more) => ih(open, more),
+                    },
+                    Some(_) => by ground(plain, newline),
+                }
+            }
+        },
+    }
+}
+
+theorem Part::rest_is<S>({ d: Dfa<S> }, { text: Text }, { k: ℕ }, p: Part(d, text, k)): drop(text, k) = p.rest {
+    have whole: text = (p.before ++ p.line) ++ p.rest := p.whole.trans((append_assoc(p.before, p.line, p.rest)).symm);
+    have place: k = len(p.before ++ p.line) := p.place.trans((len_append(p.before, p.line)).symm);
+    cong_args(λ(t: Text, k: ℕ) => drop(t, k), whole, place).trans(window_drop_prefix(p.before ++ p.line, p.rest))
+}
+
+// What the state of `d.search` says after `k` letters.
+fn Reads<S>(d: Dfa<S>, text: Text, k: ℕ, s: Option<S>) → Sort {
+    match s {
+        None => Found(d, text, k),
+        Some(q) => ∃ p: Part(d, text, k), q = foldl(Regex::byte_codes(p.line), d.step, d.start),
+    }
+}
+
+theorem reads_none<S>(d: Dfa<S>, text: Text): Reads(d, text, 0, d.search.start) {
+    ⟨Part { before: b"", line: b"", rest: text, whole: Refl(), place: Refl(), plain: Refl(), skipped: Refl(), fresh: Inl(Refl()) }, Refl()⟩
+}
+
+theorem reads_next<S>({ d: Dfa<S> }, { text: Text }, { k: ℕ }, { q: S }, h: Reads(d, text, k, Some(q)), c: u8, here: nth(text, k) = Some(c)): Reads(d, text, k + 1, d.search.step(Some(q), c.toNat())) {
+    let ⟨p, state⟩ := h;
+    let after := drop(text, Succ(k));
+    have inside: k < len(text) := nth_some_below(_, _, _, here);
+    have rest: p.rest = [c, ..after] := p.rest_is.symm.trans(drop_here(text, k, inside).trans(cong_fn(λ c => [c, ..after], Option::some_inj(_, _, (at_nth(text, k, inside)).symm.trans(here)))));
+    have joined: p.line ++ [c, ..after] = (p.line ++ [c]) ++ after := (append_assoc(p.line, [c], after)).symm;
+    have whole: text = p.before ++ ((p.line ++ [c]) ++ after) := p.whole.trans(cong_fn(λ r => p.before ++ r, (cong_fn(λ r => p.line ++ r, rest)).trans(joined)));
+    have skipped: d.wanted(text) = d.wanted(p.line ++ [c, ..after]) := p.skipped.trans(cong_fn(λ r => d.wanted(p.line ++ r), rest));
+    have longer: len(p.line ++ [c]) = len(p.line) + 1 := len_append(p.line, [c]);
+    have place := p.place;
+    rw(Dfa::search);
+    if newline: c.toNat() = 10 {
+        have newline: c = 10 := BitVec::toNat_inj(c, 10, newline);
+        have ran: d.run(Regex::byte_codes(p.line)) = d.accept(q) := cong_fn(d.accept, state.symm);
+        have line := wanted_line(d, p.line, after, p.plain);
+        rw(newline) in whole;
+        rw(newline) in skipped;
+        rw(newline) in longer;
+        rw(ran, skipped.symm) in line;
+        match wants: d.accept(q) generalizing (line) {
+            true => Found {
+                before: p.before, line: p.line ++ [10], rest: after, whole: whole, place: by omega, some: by omega, first: line, one: λ j before here => {
+                    rw(nth_append_lt(p.line, [10], j, by omega)) in here;
+                    plain_has_none(p.line, p.plain, nth_mem(p.line, j, 10, here))
+                }, fresh: p.fresh
+            },
+            false => {
+                have all: len(p.before ++ (p.line ++ [10])) = len(p.before) + len(p.line ++ [10]) := len_append(_, _);
+                ⟨Part { before: p.before ++ (p.line ++ [10]), line: b"", rest: after, whole: whole.trans((append_assoc(p.before, p.line ++ [10], after)).symm), place: by omega, plain: Refl(), skipped: line, fresh: Inr(⟨p.before ++ p.line, (append_assoc(p.before, p.line, [10])).symm⟩) }, Refl()⟩
+            },
+        }
+    } else {
+        have plain := plain_more(p.line, c, p.plain, newline);
+        ⟨Part { before: p.before, line: p.line ++ [c], rest: after, whole: whole, place: by omega, plain: plain, skipped: skipped.trans(cong_fn(d.wanted, joined)), fresh: p.fresh }, {
+            rw(Regex::byte_codes, map_append(p.line, [c], _), foldl_append(_, _, _, _), state);
+            Refl()
+        }⟩
+    }
+}
+
+// # A table for it
+fn even_line<S>(even: S → Bool, s: Option<S>) → Bool {
+    match s {
+        None => true,
+        Some(q) => even(q),
+    }
+}
+
+// The row of `None` is the first one, and then comes the one for the start.
+fn rows<S>(d: Dfa<S>, others: List<S>) → List<Option<S>> { [None, ..map([d.start, ..others], Some)] }
+
+// A newline is a class of its own.
+fn ByteTable::searches<S: DecEq>(t: ByteTable, d: Dfa<S>, cuts: List<ℕ>, even: S → Bool, others: List<S>) → Bool { 0 < t.width && t.width < 2 ^ 16 && t.check(d.search, [10, 11, ..cuts], even_line(even), rows(d, others)) }
+
+theorem ten_too({ c, e: ℕ }, least: 10 <= c ↔ 10 <= e, most: 11 <= c ↔ 11 <= e, ten: c = 10): e = 10 {
+    have from_ten := least.mp(by omega);
+    if more: 11 <= e {
+        have too := most.mpr(more);
+        by omega
+    } else { by omega }
+}
+
+theorem even_search<S>({ d: Dfa<S> }, { cuts: List<ℕ> }, { even: S → Bool }, tells: Dfa::EvenOn(d, cuts, even)): Dfa::EvenOn(d.search, [10, 11, ..cuts], even_line(even)) {
+    Dfa::EvenOn {
+        same: λ s good c e same => match s {
+            None => Refl(),
+            Some(q) => {
+                have others := tells.same(q, good, c, e, λ cut m => same(cut, Inr(Inr(m))));
+                have least := same(10, Inl(Refl()));
+                have most := same(11, Inr(Inl(Refl())));
+                have alike: c = 10 ↔ e = 10 := ⟨ten_too(least, most), ten_too(least.symm, most.symm)⟩;
+                rw(Dfa::search);
+                if c = 10 { by ground(alike) } else { by ground(alike, others) }
+            },
+        },
+    }
+}
+
+// Row 0 is for `None`, and for nothing else.
+theorem row_is_none<S>({ t: ByteTable }, { d: Dfa<S> }, { others: List<S> }, wide: 0 < t.width, { row: u64 }, { s: Option<S> }, here: t.Is(rows(d, others), row, s)): row = 0 ↔ s = None {
+    let ⟨i, there, place, _⟩ := here;
+    match i generalizing (there, place) {
+        0 => ⟨λ _ => (Option::some_inj(_, _, there)).symm, λ _ => BitVec::toNat_inj(row, 0, by omega)⟩,
+        Succ(j) => ⟨λ zero => {
+            have none: row.toNat() = 0 := cong_fn(λ r => r.toNat(), zero);
+            have some: Succ(j) * t.width = j * t.width + t.width := by ring;
+            false_elim(by omega)
+        }, λ none => {
+            rw(none) in there;
+            have ⟨q, _, same⟩ := mem_map_inv([d.start, ..others], λ q => Some(q), None, nth_mem(_, j, None, there));
+            by ground(same)
+        }⟩,
+    }
+}
+
+// # The loop
+// Where the first line that is wanted stops, or `0` if there is none.
+fn Next<S>(d: Dfa<S>, text: Text, k: ℕ) → Sort {
+    match k {
+        0 => d.wanted(text) = [],
+        Succ(_) => Found(d, text, k),
+    }
+}
+
+// What is true each time around: `row` is the row of a state, and the state is right for what is read.
+struct Walked<S>(t: ByteTable, d: Dfa<S>, others: List<S>, xs: Text, n, from, row, i: u64) {
+    after: from.toNat() <= i.toNat(),
+    inside: i.toNat() <= n.toNat(),
+    state: Option<S>,
+    row_of: t.Is(rows(d, others), row, state),
+    reads: Reads(d, window(xs, from.toNat(), n.toNat()), i.toNat() - from.toNat(), state)
+}
+
+theorem Walked::more<S: DecEq>({ t: ByteTable }, { d: Dfa<S> }, { cuts: List<ℕ> }, { even: S → Bool }, { others: List<S> }, right: t.searches(d, cuts, even, others), tells: Dfa::EvenOn(d, cuts, even), { xs: Text }, { n, from, row, i: u64 }, h: Walked(t, d, others, xs, n, from, row, i), going: ¬(row = 0), less: i.toNat() < n.toNat(), there: i.toNat() < len(xs)):
+    Walked(t, d, others, xs, n, from, ByteTable::step(t.class, t.next, row, xs[i]), i + 1)
+{
+    let ⟨after, inside, state, row_of, reads⟩ := h;
+    have ⟨widths, table⟩ := Bool::and_true_iff(_, _).mp(right);
+    have ⟨wide, _⟩ := Bool::and_true_iff(_, _).mp(widths);
+    match state generalizing (row_of, reads) {
+        None => false_elim(going((row_is_none(le_of_leb(_, _, wide), row_of)).mpr(Refl()))),
+        Some(q) => {
+            have on: (i + 1).toNat() = i.toNat() + 1 := by omega;
+            have count: (i + 1).toNat() - from.toNat() = (i.toNat() - from.toNat()) + 1 := by omega;
+            have place: from.toNat() + (i.toNat() - from.toNat()) = i.toNat() := by omega;
+            have inside_text: from.toNat() + (i.toNat() - from.toNat()) < n.toNat() := by omega;
+            have here: nth(window(xs, from.toNat(), n.toNat()), i.toNat() - from.toNat()) = Some(xs[i]) := {
+                rw(nth_window(xs, inside_text), place);
+                at_nth(xs, i.toNat(), there)
+            };
+            have reads := reads_next(reads, xs[i], here);
+            rw(count.symm) in reads;
+            Walked { after: by omega, inside: by omega, state: d.search.step(Some(q), (xs[i]).toNat()), row_of: ByteTable::step_is(table, even_search(tells), row_of, xs[i]), reads: reads }
+        },
+    }
+}
+
+theorem walk_ends<S: DecEq>({ t: ByteTable }, { d: Dfa<S> }, { cuts: List<ℕ> }, { even: S → Bool }, { others: List<S> }, right: t.searches(d, cuts, even, others), tells: Dfa::EvenOn(d, cuts, even), start: u64, first: start.toNat() = t.width, xs: Text, n, from: u64, fits: n.toNat() <= len(xs), inside: from.toNat() <= n.toNat()):
+    let p = Loop::run(find_line::loop(t.class, t.next, start, xs, n, from, fits), (start, from));
+Walked(t, d, others, xs, n, from, p.row, p.i) ∧ (p.row = 0 ∨ p.i = n)
+{
+    apply Loop::repeat_rule(find_line::loop(t.class, t.next, start, xs, n, from, fits), Refl(), λ(p: (row: u64, i: u64)) => Walked(t, d, others, xs, n, from, p.row, p.i), λ(p: (row: u64, i: u64)) => Walked(t, d, others, xs, n, from, p.row, p.i) ∧ (p.row = 0 ∨ p.i = n));
+    ?start := {
+        have ⟨widths, _⟩ := Bool::and_true_iff(_, _).mp(right);
+        have ⟨_, narrow⟩ := Bool::and_true_iff(_, _).mp(widths);
+        have none: from.toNat() - from.toNat() = 0 := by omega;
+        have reads := reads_none(d, window(xs, from.toNat(), n.toNat()));
+        have small := le_of_leb(_, _, narrow);
+        rw(none.symm) in reads;
+        Walked { after: by omega, inside: inside, state: Some(d.start), row_of: ⟨1, Refl(), by omega, by omega⟩, reads: reads }
+    };
+    ?keeps := λ p more so_far => so_far.more(right, tells, more.right, by omega, _);
+    ?done := λ p stop so_far => ⟨so_far, if zero: p.row = 0 { Inl(zero) } else {
+        if on: p.i < n { false_elim(stop(⟨on, zero⟩)) } else {
+            {
+                have within := so_far.inside;
+                Inr(BitVec::toNat_inj(_, _, by omega))
+            }
+        }
+    }⟩;
+}
+
+// # The end of the text
+theorem wanted_last<S>(d: Dfa<S>, line: Text, plain: line.cut = None): d.wanted(line) = if 0 < len(line) && d.run(Regex::byte_codes(line)) { [line] } else { [] } {
+    have same := letters_plain(line, plain);
+    rw(Dfa::wanted, Text::lines_cut(line), plain);
+    match line {
+        [] => Refl(),
+        [c, ..rest] => by ground(same, Text::last_line),
+    }
+}
+
+// The last letter that is read is a newline exactly if no line is begun.
+theorem last_is_newline(before, line: Text, fresh: before = [] ∨ ∃ b: Text, before = b ++ [10], some: 0 < len(before ++ line), c: u8, last: nth(before ++ line, len(before ++ line) - 1) = Some(c), plain: line.cut = None): c = 10 ↔ len(line) = 0 {
+    have joined := len_append(before, line);
+    if begun: 0 < len(line) {
+        have place: len(before ++ line) - 1 = len(before) + (len(line) - 1) := by omega;
+        rw(place, nth_append_r(before, line, len(line) - 1)) in last;
+        have there: c ∈ line := nth_mem(line, len(line) - 1, c, last);
+        ⟨λ newline => {
+            rw(newline) in there;
+            false_elim(plain_has_none(line, plain, there))
+        }, λ none => by omega⟩
+    } else {
+        have none: line = [] := match line generalizing (begun) {
+            [] => Refl(),
+            [_, .._] => false_elim(begun(by omega)),
+        };
+        match fresh {
+            Inl(first) => {
+                rw(first, none) in some;
+                false_elim(by omega)
+            },
+            Inr(⟨b, ends⟩) => {
+                have place: len((b ++ [10]) ++ []) - 1 = len(b) := {
+                    rw(append_nil(b ++ [10]), len_append(b, [10]));
+                    by omega
+                };
+                rw(ends, none, place, append_nil(b ++ [10]), list_nth_snoc_here(b, 10)) in last;
+                ⟨λ _ => by omega, λ _ => (Option::some_inj(_, _, last)).symm⟩
+            },
+        }
+    }
+}
+
+// The text is read to its end, and `c` is its last letter. A line without a newline is wanted if the state is a good one.
+theorem at_end<S>({ d: Dfa<S> }, { text: Text }, { k: ℕ }, { q: S }, reads: Reads(d, text, k, Some(q)), whole: k = len(text), some: 0 < k, c: u8, last: nth(text, k - 1) = Some(c)):
+    (¬(c = 10) → d.accept(q) → Found(d, text, k)) ∧ (c = 10 ∨ d.accept(q) = false → d.wanted(text) = [])
+{
+    let ⟨p, state⟩ := reads;
+    have nothing: p.rest = [] := p.rest_is.symm.trans(drop_all(text, k, by omega));
+    have all: text = p.before ++ p.line := {
+        have whole := p.whole;
+        rw(nothing, append_nil(p.line)) in whole;
+        whole
+    };
+    have ran: d.run(Regex::byte_codes(p.line)) = d.accept(q) := cong_fn(d.accept, state.symm);
+    have wants: d.wanted(text) = if 0 < len(p.line) && d.accept(q) { [p.line] } else { [] } := {
+        rw(p.skipped, nothing, append_nil(p.line), wanted_last(d, p.line, p.plain), ran);
+        Refl()
+    };
+    rw(whole, all) in some;
+    rw(whole, all) in last;
+    have newline := last_is_newline(p.before, p.line, p.fresh, some, c, last, p.plain);
+    if begun: 0 < len(p.line) {
+        ⟨λ _ good => {
+            have first: d.wanted(text) = [p.line, ..d.wanted(p.rest)] := {
+                rw(nothing);
+                by ground(wants, begun, good)
+            };
+            Found { before: p.before, line: p.line, rest: p.rest, whole: p.whole, place: p.place, some: begun, first: first, one: λ j _ here => plain_has_none(p.line, p.plain, nth_mem(p.line, j, 10, here)), fresh: p.fresh }
+        }, λ h => match h {
+            Inl(ten) => {
+                have none := newline.mp(ten);
+                false_elim(by omega)
+            },
+            Inr(bad) => by ground(wants, bad),
+        }⟩
+    } else { ⟨λ other _ => false_elim(other(newline.mpr(by omega))), λ _ => by ground(wants, begun)⟩ }
+}
+
+// # The theorem
+theorem newline_ends<S>(d: Dfa<S>, q: S): d.search.step(Some(q), 10) = None ↔ d.accept(q) {
+    rw(Dfa::search);
+    match d.accept(q) {
+        true => ⟨λ _ => Refl(), λ _ => Refl()⟩,
+        false => ⟨λ h => by ground(h), λ h => by ground(h)⟩,
+    }
+}
+
+theorem nothing_there<A>(xs: List<A>, none: len(xs) = 0): xs = [] {
+    match xs {
+        [] => Refl(),
+        [_, .._] => false_elim(by omega),
+    }
+}
+
+theorem Found::next<S>({ d: Dfa<S> }, { text: Text }, { k: ℕ }, h: Found(d, text, k)): Next(d, text, k) {
+    match k generalizing (h) {
+        0 => {
+            have place := h.place;
+            have some := h.some;
+            false_elim(by omega)
+        },
+        Succ(_) => h,
+    }
+}
+
+// What `find_line` answers when its loop is through.
+theorem Next::found<S>({ d: Dfa<S> }, { text: Text }, { k: ℕ }, h: Next(d, text, k), some: 0 < k): Found(d, text, k) {
+    match k generalizing (h) {
+        0 => false_elim(by omega),
+        Succ(_) => h,
+    }
+}
+
+fn answer(class: List<u8>, next: List<u16>, xs: List<u8>, n, from: u64, fits: n.toNat() <= len(xs), row, i: u64) → u64 {
+    if row == 0 { i } else {
+        if from < i && i <= n && xs[i - 1] != 10 && ByteTable::step(class, next, row, 10) == 0 { i } else { from }
+    }
+}
+
+// The two answers, one after the other.
+theorem either_right<S>({ d: Dfa<S> }, { text: Text }, { from, i, to: u64 }, after: from.toNat() <= i.toNat(), h: (to = i ∧ Found(d, text, i.toNat() - from.toNat())) ∨ (to = from ∧ d.wanted(text) = [])):
+    from.toNat() <= to.toNat() ∧ Next(d, text, to.toNat() - from.toNat())
+{
+    match h {
+        Inl(⟨stops, found⟩) => {
+            rw(stops);
+            ⟨after, Found::next(found)⟩
+        },
+        Inr(⟨stays, nothing⟩) => {
+            have none: from.toNat() - from.toNat() = 0 := by omega;
+            rw(stays, none);
+            ⟨le_refl(_), nothing⟩
+        },
+    }
+}
+
+theorem answer_right<S: DecEq>({ t: ByteTable }, { d: Dfa<S> }, { cuts: List<ℕ> }, { even: S → Bool }, { others: List<S> }, right: t.searches(d, cuts, even, others), tells: Dfa::EvenOn(d, cuts, even), { xs: Text }, { n, from, row, i: u64 }, fits: n.toNat() <= len(xs), walked: Walked(t, d, others, xs, n, from, row, i), ends: row = 0 ∨ i = n):
+    let stop = (answer(t.class, t.next, xs, n, from, fits, row, i)).toNat();
+from.toNat() <= stop ∧ Next(d, window(xs, from.toNat(), n.toNat()), stop - from.toNat())
+{
+    let ⟨after, below, state, row_of, reads⟩ := walked;
+    have ⟨widths, table⟩ := Bool::and_true_iff(_, _).mp(right);
+    have ⟨wide, _⟩ := Bool::and_true_iff(_, _).mp(widths);
+    have wide := le_of_leb(_, _, wide);
+    apply either_right(after);
+    match state generalizing (row_of, reads) {
+        None => Inl(⟨{
+            have zero := (row_is_none(wide, row_of)).mpr(Refl());
+            by ground(answer, zero)
+        }, reads⟩),
+        Some(q) => {
+            have some: ¬(row = 0) := λ zero => by ground((row_is_none(wide, row_of)).mp(zero));
+            have text_end: i.toNat() - from.toNat() = len(window(xs, from.toNat(), n.toNat())) := {
+                have same: i = n := match ends {
+                    Inl(zero) => false_elim(some(zero)),
+                    Inr(same) => same,
+                };
+                rw(same);
+                (len_window(xs, from.toNat(), n.toNat(), fits)).symm
+            };
+            have accepts: ByteTable::step(t.class, t.next, row, 10) = 0 ↔ d.accept(q) := (row_is_none(wide, ByteTable::step_is(table, even_search(tells), row_of, 10))).trans(newline_ends(d, q));
+            rw(answer);
+            if zero: row = 0 { false_elim(some(zero)) } else {
+                if begun: from < i {
+                    if i <= n {
+                        have place: from.toNat() + (i.toNat() - from.toNat() - 1) = (i - 1).toNat() := by omega;
+                        have inside_text: from.toNat() + (i.toNat() - from.toNat() - 1) < n.toNat() := by omega;
+                        have last: nth(window(xs, from.toNat(), n.toNat()), i.toNat() - from.toNat() - 1) = Some(xs[i - 1]) := {
+                            rw(nth_window(xs, inside_text), place);
+                            at_nth(xs, (i - 1).toNat(), _)
+                        };
+                        have ⟨found, none⟩ := at_end(reads, text_end, by omega, xs[i - 1], last);
+                        if newline: xs[i - 1] = 10 { Inr(⟨by ground(newline), none(Inl(newline))⟩) } else {
+                            if stops: ByteTable::step(t.class, t.next, row, 10) = 0 { Inl(⟨by ground(newline, stops), found(newline, accepts.mp(stops))⟩) } else { Inr(⟨by ground(newline, stops), none(Inr(by ground(accepts, stops)))⟩) }
+                        }
+                    } else { false_elim(by omega) }
+                } else {
+                    have empty: window(xs, from.toNat(), n.toNat()) = [] := nothing_there(_, {
+                        rw(len_window(xs, from.toNat(), n.toNat(), fits));
+                        by omega
+                    });
+                    Inr(⟨Refl(), cong_fn(d.wanted, empty)⟩)
+                }
+            }
+        },
+    }
+}
+
+// From `from` on, `find_line` stops after the first line that is wanted, or at `from` if there is none.
+theorem find_line_finds<S: DecEq>({ t: ByteTable }, { d: Dfa<S> }, { cuts: List<ℕ> }, { even: S → Bool }, { others: List<S> }, right: t.searches(d, cuts, even, others), tells: Dfa::EvenOn(d, cuts, even), start: u64, first: start.toNat() = t.width, xs: Text, n, from: u64, fits: n.toNat() <= len(xs), inside: from.toNat() <= n.toNat()):
+    let stop = (find_line(t.class, t.next, start, xs, n, from, fits)).toNat();
+from.toNat() <= stop ∧ Next(d, window(xs, from.toNat(), n.toNat()), stop - from.toNat())
+{
+    have ⟨walked, ends⟩ := walk_ends(right, tells, start, first, xs, n, from, fits, inside);
+    answer_right(right, tells, fits, walked, ends)
+}
+
+// # Where the line starts
+// `stop` is where a line ends that starts at `from` or after a newline.
+fn line_start(xs: List<u8>, from, stop: u64, fits: stop.toNat() <= len(xs)) → u64 {
+    let mut i = stop - 1;
+    while from < i && i <= stop && xs[i - 1] != 10 {
+        i := i - 1;
+    }
+    i
+}
+
+theorem line_start_is(before, line: Text, xs: Text, from, stop: u64, fits: stop.toNat() <= len(xs), some: 0 < len(line), place: stop.toNat() = from.toNat() + len(before) + len(line), same: ∀ k: ℕ, k < len(before) + len(line) → nth(xs, from.toNat() + k) = nth(before ++ line, k), one: ∀ j: ℕ, j + 1 < len(line) → ¬(nth(line, j) = Some(10)), fresh: before = [] ∨ ∃ b: Text, before = b ++ [10]):
+    (line_start(xs, from, stop, fits)).toNat() = from.toNat() + len(before)
+{
+    rw(line_start);
+    apply Loop::repeat_rule(line_start::loop(xs, from, stop, fits), Refl(), λ(i: u64) => from.toNat() + len(before) <= i.toNat() ∧ i.toNat() < stop.toNat(), λ(i: u64) => i.toNat() = from.toNat() + len(before));
+    ?start := ⟨by omega, by omega⟩;
+    ?keeps := λ i more so_far => {
+        have ⟨after, _⟩ := Bool::and_true_iff(_, _).mp(Condition::also_left(_, _, more));
+        have after := le_of_leb(_, _, after);
+        have less: (i - 1).toNat() = i.toNat() - 1 := by omega;
+        have other := BitVec::ne_of_eq_bit(_, _, _, data_flip_yes(_, Condition::also_right(_, _, more)));
+        if on: from.toNat() + len(before) < i.toNat() {
+            rw(less);
+            ⟨by omega, by omega⟩
+        } else {
+            match fresh {
+                Inl(none) => {
+                    rw(none) in on;
+                    false_elim(on(by omega))
+                },
+                Inr(⟨b, ends⟩) => {
+                    have longer: len(before) = len(b) + 1 := cong_fn(λ x => len(x), ends).trans(len_append(b, [10]));
+                    have at_: (i - 1).toNat() = from.toNat() + len(b) := by omega;
+                    have there := same(len(b), by omega);
+                    rw(at_.symm, nth_append_lt(before, line, len(b), by omega), ends, list_nth_snoc_here(b, 10), at_nth(xs, (i - 1).toNat(), by omega)) in there;
+                    false_elim(other(Option::some_inj(_, _, there)))
+                },
+            }
+        }
+    };
+    ?done := λ i stops so_far => {
+        if on: from.toNat() + len(before) < i.toNat() {
+            let j := i.toNat() - 1 - from.toNat() - len(before);
+            have at_: (i - 1).toNat() = from.toNat() + (len(before) + j) := by omega;
+            have there := same(len(before) + j, by omega);
+            rw(at_.symm, nth_append_r(before, line, j), at_nth(xs, (i - 1).toNat(), by omega)) in there;
+            have ⟨_, ten⟩ := Condition::also_fails(_, _, stops, (Bool::and_true_iff(_, _)).mpr(⟨leb_true(_, _, by omega), leb_true(_, _, by omega)⟩));
+            have ten := BitVec::eq_of_eq_bit(_, _, _, data_flip_no(_, ten));
+            false_elim(one(j, by omega, there.symm.trans(cong_fn(λ c => Some(c), ten))))
+        } else { by omega }
+    };
+}
+
+// # One line after the other
+theorem window_middle<A>(before, line, rest: List<A>): window(before ++ (line ++ rest), len(before), len(before) + len(line)) = line {
+    rw(window, window_drop_prefix(before, line ++ rest), window_width(len(before), len(line)));
+    take_append_len(line, rest)
+}
+
+// Three parts of a window are windows too.
+theorem parts_there<A>(xs: List<A>, from, n: ℕ, before, line, rest: List<A>, whole: window(xs, from, n) = before ++ (line ++ rest), all: from + len(before) + len(line) + len(rest) = n):
+    window(xs, from + len(before), from + len(before) + len(line)) = line ∧ window(xs, from + len(before) + len(line), n) = rest
+{
+    have found: window(xs, from + len(before), from + (len(before) + len(line))) = line := (window_window(xs, from, n, len(before), len(before) + len(line), by omega)).symm.trans(cong_fn(λ text => window(text, len(before), len(before) + len(line)), whole).trans(window_middle(before, line, rest)));
+    have joined: before ++ (line ++ rest) = (before ++ line) ++ (rest ++ []) := {
+        rw(append_nil(rest));
+        (append_assoc(before, line, rest)).symm
+    };
+    have after: window(xs, from + (len(before) + len(line)), from + (len(before) + len(line) + len(rest))) = rest := {
+        have middle := window_middle(before ++ line, rest, []);
+        rw(joined.symm, len_append(before, line), whole.symm) in middle;
+        (window_window(xs, from, n, len(before) + len(line), len(before) + len(line) + len(rest), by omega)).symm.trans(middle)
+    };
+    have stop: from + (len(before) + len(line)) = from + len(before) + len(line) := by omega;
+    have end: from + (len(before) + len(line) + len(rest)) = n := by omega;
+    rw(stop) in found;
+    rw(end, stop) in after;
+    ⟨found, after⟩
+}
+
+theorem found_there<S>({ d: Dfa<S> }, xs: Text, n, from, stop: u64, fits: n.toNat() <= len(xs), inside: from.toNat() <= n.toNat(), found: Found(d, window(xs, from.toNat(), n.toNat()), stop.toNat() - from.toNat()), there: stop.toNat() <= len(xs)):
+    d.wanted(window(xs, from.toNat(), n.toNat())) = [window(xs, (line_start(xs, from, stop, there)).toNat(), stop.toNat()), ..d.wanted(window(xs, stop.toNat(), n.toNat()))]
+{
+    let ⟨before, line, rest, whole, place, some, first, one, fresh⟩ := found;
+    have text := len_window(xs, from.toNat(), n.toNat(), fits);
+    have parts: len(window(xs, from.toNat(), n.toNat())) = len(before) + (len(line) + len(rest)) := cong_fn(λ t => len(t), whole).trans(len_append(before, line ++ rest).trans(cong_fn(λ k => len(before) + k, len_append(line, rest))));
+    have stops: stop.toNat() = from.toNat() + len(before) + len(line) := by omega;
+    have ⟨the_line, after⟩ := parts_there(xs, from.toNat(), n.toNat(), before, line, rest, whole, by omega);
+    have start := line_start_is(before, line, xs, from, stop, there, some, stops, λ k less => {
+        have all: before ++ (line ++ rest) = (before ++ line) ++ rest := (append_assoc(before, line, rest)).symm;
+        have joined := len_append(before, line);
+        have within: from.toNat() + k < n.toNat() := by omega;
+        (nth_window(xs, within)).symm.trans(cong_fn(λ t => nth(t, k), whole.trans(all)).trans(nth_append_lt(before ++ line, rest, k, by omega)))
+    }, one, fresh);
+    rw(start, stops, the_line, after);
+    first
+}
+
+// The lines from `from` on that are wanted are the one that is found, and those that come after it.
+theorem next_line<S: DecEq>({ t: ByteTable }, { d: Dfa<S> }, { cuts: List<ℕ> }, { even: S → Bool }, { others: List<S> }, right: t.searches(d, cuts, even, others), tells: Dfa::EvenOn(d, cuts, even), start: u64, first: start.toNat() = t.width, xs: Text, n, from: u64, fits: n.toNat() <= len(xs), inside: from.toNat() <= n.toNat(), there: (find_line(t.class, t.next, start, xs, n, from, fits)).toNat() <= len(xs)):
+    let stop = find_line(t.class, t.next, start, xs, n, from, fits);
+d.wanted(window(xs, from.toNat(), n.toNat())) = if stop = from { [] } else { [window(xs, (line_start(xs, from, stop, there)).toNat(), stop.toNat()), ..d.wanted(window(xs, stop.toNat(), n.toNat()))] }
+{
+    have ⟨after, next⟩ := find_line_finds(right, tells, start, first, xs, n, from, fits, inside);
+    if none: find_line(t.class, t.next, start, xs, n, from, fits) = from {
+        have zero: (find_line(t.class, t.next, start, xs, n, from, fits)).toNat() - from.toNat() = 0 := by rw(none, sub_self(from.toNat()));
+        rw(zero) in next;
+        next
+    } else {
+        have some: 0 < (find_line(t.class, t.next, start, xs, n, from, fits)).toNat() - from.toNat() := {
+            if same: (find_line(t.class, t.next, start, xs, n, from, fits)).toNat() = from.toNat() { false_elim(none(BitVec::toNat_inj(_, _, same))) } else { by omega }
+        };
+        found_there(xs, n, from, _, fits, inside, next.found(some), there)
+    }
+}

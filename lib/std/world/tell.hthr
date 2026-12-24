@@ -1,64 +1,59 @@
-// How a compiled program says a number, and what went wrong.
+// How a program says a number, and what went wrong.
 //
 // Nothing here collects a text in memory first: a number goes out digit by digit. So a program without memory of its own can say
-// it too. What arrives is the same as with `show`.
+// it too. What arrives is the same as with `show` (`tells.hthr`).
 import self::error;
-import self::linux;
 import self::output;
 import self::text;
+import self::thing;
+import self::write;
 import std::core::result;
-import std::text::decimal;
-import std::text::show;
+import std::core::option_result;
 import std::num;
 import std::word;
 
-namespace File {
-    // The digit of `n` at `place`, which is 1, 10, 100 and so on. Zeros in front are left out, and after a trouble nothing is sent.
-    fn send_digit<F: Send>(file: &mut F, n, place: u64, before: Result<Unit, Error>) → Result<Unit, Error> {
-        before?;
-        if place <= n || place = 1 { send_all(&mut file, take(drop(b"0123456789", (n / place % 10).toNat()), 1)) } else { Ok(()) }
-    }
-
-    // All of `n`, as `show` writes it.
-    fn send_number<F: Send>(file: &mut F, n: u64) → Result<Unit, Error> {
-        let mut place: u64 := 10_000_000_000_000_000_000;
-        let mut answer: Result<Unit, Error> := Ok(());
-        while place != 0 {
-            answer := send_digit(&mut file, n, place, answer);
-            place := place / 10;
-        }
-        answer
-    }
-
-    // The words for an error, or none if it is told with its number (`Error::told`).
-    fn words(number: u64) → Text {
-        if number = 0 { b"impossible answer" } else if number = 2 { b"no such file" } else if number = 13 { b"permission denied" } else if number = 17 { b"exists already" } else if number = 21 { b"is a directory" } else if number = 28 { b"no space left" } else { b"" }
-    }
-
-    fn send_numbered<F: Send>(file: &mut F, number: u64) → Result<Unit, Error> {
-        send_all(&mut file, b"error ")?;
-        send_number(&mut file, number)
-    }
-
-    fn end_line<F: Send>(file: &mut F, before: Result<Unit, Error>) → Result<Unit, Error> {
-        before?;
-        send_all(&mut file, b"\n")
-    }
-
-    // One line that says what went wrong.
-    fn send_error<F: Send>(file: &mut F, why: Error) → Result<Unit, Error> {
-        let words := words(why.number);
-        let said: Result<Unit, Error> := if words = b"" { send_numbered(&mut file, why.number) } else { send_all(&mut file, words) };
-        end_line(&mut file, said)
-    }
+// The digit of `n` at `place`, which is 1, 10, 100 and so on. Zeros in front are left out.
+fn write_digit<W: Write>(out: &mut W, n, place: u64) → Result<Unit, Error> {
+    if place <= n || place = 1 { out.write(take(drop(b"0123456789", (n / place % 10).toNat()), 1)) } else { Ok(()) }
 }
 
-// The exit status of a `main` that may fail. If `errors` can't be written either, there is nobody left to tell.
+// All of `n`, as `show` writes it.
+fn write_number<W: Write>(out: &mut W, n: u64) → Result<Unit, Error> {
+    let mut place: u64 := 10_000_000_000_000_000_000;
+    while 0 < place decreasing place.toNat() {
+        write_digit(&mut out, n, place)?;
+        place := place / 10;
+    }
+    Ok(())
+}
+
+// The words for an error, or none if it is told with its number (`Error::told`).
+fn Error::words(self: Error) → Text {
+    if self.number = 0 { b"impossible answer" } else if self.number = 2 { b"no such file" } else if self.number = 13 { b"permission denied" } else if self.number = 17 { b"exists already" } else if self.number = 21 { b"is a directory" } else if self.number = 28 { b"no space left" } else { b"" }
+}
+
+// What `why.text` says.
+fn write_error<W: Write>(out: &mut W, why: Error) → Result<Unit, Error> {
+    let words := why.words;
+    if words = b"" {
+        out.write(b"error ")?;
+        write_number(&mut out, why.number)
+    } else { out.write(words) }
+}
+
+// # The end of a program
+// One line that says what went wrong. If that can't be written either, there is nobody left to tell.
+fn Errors::line(self: &mut Errors, why: Error) {
+    let _ := write_error(&mut self, why);
+    let _ := self.write(b"\n");
+}
+
+// The exit status of a `main` that may fail.
 fn Errors::status(self: &mut Errors, answer: Result<u8, Error>) → u8 {
     match answer {
         Ok(status) => status,
         Err(why) => {
-            let _ := File::send_error(&mut self, why);
+            self.line(why);
             1
         },
     }
@@ -69,7 +64,7 @@ fn Errors::status_of(self: &mut Errors, answer: Result<Unit, Error>) → u8 {
     match answer {
         Ok(_) => 0,
         Err(why) => {
-            let _ := File::send_error(&mut self, why);
+            self.line(why);
             1
         },
     }

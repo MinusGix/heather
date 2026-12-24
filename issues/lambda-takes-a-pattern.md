@@ -1,6 +1,6 @@
 ---
 title: λ (a, b) => …
-status: open
+status: closed
 labels: [syntax,elaboration,ergonomics]
 area: language
 created: 2026-12-24

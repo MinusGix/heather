@@ -1,7 +1,5 @@
 // Quicksort in place.
 import std::word;
-import native::native;
-import native::forms;
 import std::data::list::buffer;
 
 // Put the words below the last one in front, and the last one after them.
@@ -27,9 +25,7 @@ fn partition(n: Nat, a: &mut Buffer(u32, n), lo, hi: u64, some: lo < hi, fits: h
 }
 
 // Functions that others call, or that call themselves, need these two lines to be compiled.
-fn partition::native → Native(partition) { by read }
 
-register native partition::native;
 
 // Sort what is before and after `m`, where `partition` put the word that belongs there.
 // The first test always passes. It says to `omega` what `partition` gives.
@@ -47,9 +43,7 @@ fn sort(n: Nat, a: &mut Buffer(u32, n), lo, hi, m: u64, fits: hi.toNat() <= n) �
     }
 }
 
-fn sort::native → Native(sort) { by read }
 
-register native sort::native;
 
 fn quicksort(xs: List<u32>, n: u64, fits: n.toNat() <= len(xs)) → List<u32> {
     let mut a = Buffer::mk(xs, fits);

@@ -1018,9 +1018,7 @@ One difference to GNU's `cat`: if the line on `errors` can't be written, ours st
 
 **The `cat` in machine code** (`lib/x86/Thread/Programs/Cat`) was written by hand for the old way: it remembers a trouble and goes on to the end. Its theorem speaks in those words, and [`Quietly.hthr`](../../lib/x86/Thread/Quietly.hthr) has them for it alone. Both go when the compiler makes `cat` from its source.
 
-### What a compiled program needs
-
-*Agreed with the thread of the compiler, 2026-12-24, and built.* `echo` with one argument on each line is a test in `crates/k1-cli/tests/objects.rs`:
+### What a compiled program has
 
 ```heather
 fn main(args: List<Text>, out: &mut Output) → Result<Unit, Error> {
@@ -1032,15 +1030,12 @@ fn main(args: List<Text>, out: &mut Output) → Result<Unit, Error> {
 }
 ```
 
-With `/dev/full` as its output it writes `no space left` once and ends with status 1.
+This is `echo` with one argument on each line, a program of 2717 bytes. With `/dev/full` as its output it writes `no space left` once, and its status is 1. `cat a b c`, with a disk and a line for each file that can't be read, has 4460. Both are tests in `crates/k1-cli/tests/objects.rs`.
 
-- **`Output::write` and `Errors::write` are one routine each** in the program, however often it writes. The single call to Linux is `Output::call`.
-- **An `Err` of `main` is a line on the errors and the status 1.** The line is `why.text`, sent in pieces by [`tell`](../../lib/std/world/tell.hthr), since a program without memory of its own can't put a text together. `File::sends_error` proves that what arrives is that line, or a beginning of it.
+- **There is one way to write,** `out.write(t)`. `Output::call` is the single call of Linux, for whoever wants to see its answer.
+- **An `Err` of `main`** is a line on the errors, `why.text`, and the status 1. The name of the program isn't in front of it yet (question 158).
+- **What has no text yet** is written in pieces: `write_number(&mut out, n)` and `write_error(&mut errors, why)` ([`tell`](../../lib/std/world/tell.hthr)). [`writes_number`](../../lib/std/world/tells.hthr) and `writes_error` prove that this gives the output `n.shown` and `why.text`. They hold for any `W: Write`, and `Given::tells` says what is there afterwards.
+- **If the memory runs out,** `errors.out_of_memory()` is the ending, with the status 71 (`AllOrOutOfMemory`).
+- **One loop can't be left with `return` yet:** one that has an output beside it and [doesn't use it](../../issues/reader-leaves-a-loop-beside-an-output.md).
 
-What is left:
-
-| What | Who |
-| --- | --- |
-| **The name in front,** `cat: no space left` (question 158). `run` of `std::world::main` has it, and a compiled program not yet. The name is on the stack in front of the arguments | the compiler and this library |
-| **A loop that doesn't use the output** beside it [can't be left with `return`](../../issues/reader-leaves-a-loop-beside-an-output.md) | the reader |
-| **`print` for anything that can be shown,** as `out.print(n)` for a number | Minus: is it wanted? |
+Is there also a `print`? *Recommended:* only for what isn't a text yet, as `out.print(n)` for a number. For a text it would be a second name for `write`. Minus decides.

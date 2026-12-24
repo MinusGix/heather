@@ -100,6 +100,13 @@ forms = ["find_in_lanes"]
 why = """`find_byte` again, 64 bytes in a round, with a theorem that it is the plain loop. It is 10 to 14 times as fast as gcc and rustc, who have the plain loop: they make no vectors where a loop may stop early. It is also as fast as the `memchr` with AVX2 that is proved from its bytes (`lib/x86/Thread/Programs/MemchrAvx.hthr`), although it uses only what every processor has. That of the C library is about twice as fast while everything is in the cache."""
 instructions = 0.50
 
+[find_word]
+asks = "A search for a word, with vector registers and a comparison where they say yes"
+item = "byte"
+forms = ["find_word"]
+why = """The first place of a word in a text, with a theorem that it is the first one. At 64 places in a round the first and the last letter are compared, and all letters only where both are right. C has `memmem` of its library here, which is made for this and takes about twice as long. Rust compares at each place, as `windows` and `position` say."""
+instructions = 2.21
+
 [count_bits]
 asks = "An instruction that not every processor has"
 item = "word"
@@ -181,22 +188,22 @@ instructions = 139.45
 asks = "Recursion, and a partition"
 item = "word"
 forms = ["quicksort"]
-why = """One loop for the buffer and the place. Two of its three tests, `lo <= i` and `i <= j`, are only there for the proof. They always hold, and the optimizer leaves them out. What is left are calls: gcc writes `partition` into `sort`, and turns the last call into a loop."""
-instructions = 113.23
+why = """One loop for the buffer and the place. Two of its three tests, `lo <= i` and `i <= j`, are only there for the proof. They always hold, and the optimizer leaves them out. The partition is written into the sort, as gcc does it."""
+instructions = 109.63
 
 [heapsort]
 asks = "Places that double in each round, so no test may wrap"
 item = "word"
 forms = ["heapsort"]
 why = """The test `2 * i + 1 < m` is made in three parts, 10 instructions, so that nothing in it can wrap: `2 * i` fits, 2 <= m, and `2 * i <= m - 2`. It costs little: gcc needs two thirds of the instructions and is only a few percent faster."""
-instructions = 220.01
+instructions = 189.35
 
 [kruskal]
 asks = "A whole algorithm: a sort, a union-find, and a buffer that nobody gets back"
 item = "road"
 forms = ["kruskal", "kruskal_lists"]
-why = """As fast as gcc within the noise, with 140 instructions more for a road. The heap has the most, 197 of the 350, and tests `2 * i + 1 < m` in three parts, as in heapsort. The walks to the root have 71, with two tests for places and one that ends the walk, which C does without. 30 of the 64 in the loop save words around its two calls. The first form is a list of roads, which the reader can't take yet, and gives back three words, and C can receive two."""
-instructions = 350.11
+why = """As fast as gcc within the noise, with 77 instructions more for a road. The heap has the most, and tests `2 * i + 1 < m` in three parts, as in heapsort. The walks to the root have two tests for places and one that ends the walk, which C does without. The first form is a list of roads, which the reader can't take yet, and gives back three words, and C can receive two."""
+instructions = 287.60
 
 [merge]
 asks = "Three buffers, and two places that move by turns"
@@ -272,12 +279,12 @@ instructions = 13.03
 asks = "Loops in a loop, lengths from the data, and copies that overlap"
 item = "byte"
 forms = ["lz4", "lz4_into"]
-why = """In the first cache gcc is twice as fast. We copy one byte at a time, and gcc calls `memcpy` for the bytes that come as they are. Larger data is 1.1 times gcc's, and as fast as Rust's. [Which functions are routines](../../issues/optimizer-chooses-what-is-a-routine.md) matters: with four in place of one it takes 5.8 cycles. The first form gives back the length too, and C can't receive that."""
-instructions = 11.01
+why = """In the first cache gcc is 1.6 times as fast. We copy one byte at a time, and gcc calls `memcpy` for the bytes that come as they are. Larger data is 1.1 times gcc's, and as fast as Rust's. [Which functions are routines](../../docs/native/compiler-design.md#which-functions-are-routines) matters: now it's all one, and with four routines it took 5.8 cycles. The first form gives back the length too, and C can't receive that."""
+instructions = 9.97
 
 [json_scan]
 asks = "Branches that depend on each byte, with small loops behind them"
 item = "byte"
 forms = ["json_scan"]
 why = """One comparison and then four, without a jump, for each byte of a number or word, to find where it ends. The compiler [asks the first one by itself](../../docs/native/compiler-design.md#one-word-against-many-numbers). Without it the program took 6.5 cycles."""
-instructions = 21.03
+instructions = 20.46

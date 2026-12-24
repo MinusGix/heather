@@ -8,8 +8,8 @@ import std::tactic::ground;
 namespace Mem {
     theorem append<A>({ xs, ys: List<A> }, { x: A }): x ∈ xs ++ ys ↔ x ∈ xs ∨ x ∈ ys {
         match xs {
-            [] => ⟨Inr, λ h => by ground(h)⟩,
-            [_, .._] with (ih) => ⟨λ h => by ground(h, ih.mp), λ h => by ground(h, ih.mpr)⟩,
+            [] => by ground,
+            [_, .._] with (ih) => by ground(ih),
         }
     }
 
@@ -21,7 +21,7 @@ namespace Mem {
     theorem filter<A>({ xs: List<A> }, { x: A }, { p: A → Bool }): x ∈ std::data::store::support::filter(xs, p) ↔ x ∈ xs ∧ p(x) {
         match xs {
             [] => ⟨λ h => match h {}, λ h => h.left⟩,
-            [_, .._] with (ih) => ⟨λ h => by ground(h, ih.mp, std::data::store::support::filter), λ h => by ground(h, ih.mpr, std::data::store::support::filter)⟩,
+            [_, .._] with (ih) => by ground(ih, std::data::store::support::filter),
         }
     }
 
@@ -62,7 +62,28 @@ namespace Mem {
     }
 }
 
-// # Tests of all elements
+// # What all elements have
+namespace List {
+    theorem each_nil<A>({ P: A → Sort }): ∀ x ∈ [], P(x) { λ _ m => match m {} }
+
+    theorem each_cons<A>({ P: A → Sort }, { x: A }, { xs: List<A> }): (∀ y ∈ [x, ..xs], P(y)) ↔ P(x) ∧ ∀ y ∈ xs, P(y) {
+        ⟨λ each => ⟨each(x, Inl(Refl())), λ y m => each(y, Inr(m))⟩, λ ⟨first, each⟩ y m => match m {
+            Inl(same) => {
+                rw(same);
+                first
+            },
+            Inr(m) => each(y, m),
+        }⟩
+    }
+
+    theorem each_map<A, B>({ P: B → Sort }, { f: A → B }, { xs: List<A> }): (∀ y ∈ map(xs, f), P(y)) ↔ ∀ x ∈ xs, P(f(x)) {
+        match xs {
+            [] => ⟨λ _ => each_nil, λ _ => each_nil⟩,
+            [_, .._] with (ih) => each_cons.trans(iff_and_congr(Iff::refl, ih)).trans(each_cons.symm),
+        }
+    }
+}
+
 namespace List {
     fn all<A>(xs: List<A>, p: A → Bool) → Bool {
         match xs {
@@ -78,19 +99,31 @@ namespace List {
         }
     }
 
+    // Whether the first element is such a one. An empty list has none.
+    fn starts<A>(xs: List<A>, p: A → Bool) → Bool {
+        match xs {
+            [] => false,
+            [x, .._] => p(x),
+        }
+    }
+
+    theorem all_append<A>(xs, ys: List<A>, p: A → Bool): (xs ++ ys).all(p) = (xs.all(p) && ys.all(p)) {
+        match xs {
+            [] => Refl(),
+            [_, ..rest] => by ground(all_append(rest, ys, p), all),
+        }
+    }
+
     theorem all_iff<A>({ xs: List<A> }, { p: A → Bool }): xs.all(p) ↔ ∀ x ∈ xs, p(x) {
         match xs {
-            [] => ⟨λ _ _ m => match m {}, λ _ => Refl()⟩,
-            [_, .._] with (ih) => ⟨λ h x m => match m {
-                Inl(same) => by ground(h, same),
-                Inr(m) => ih.mp(by ground(h), x, m),
-            }, λ h => by ground(h(_, Inl(Refl())), ih.mpr(λ x m => h(x, Inr(m))))⟩,
+            [] => ⟨λ _ => List::each_nil, λ _ => Refl()⟩,
+            [_, .._] with (ih) => Bool::and_true_iff(_, _).trans(iff_and_congr(Iff::refl, ih)).trans(List::each_cons.symm),
         }
     }
 
     theorem any_iff<A>({ xs: List<A> }, { p: A → Bool }): xs.any(p) ↔ ∃ x ∈ xs, p(x) {
         match xs {
-            [] => ⟨λ h => by ground(h), λ h => by ground(h.proof)⟩,
+            [] => by ground,
             [_, .._] with (ih) => ⟨λ h => match Bool::or_true_iff(_, _).mp(h) {
                 Inl(h) => ⟨_, Inl(Refl()), h⟩,
                 Inr(h) => match ih.mp(h) {

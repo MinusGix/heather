@@ -7,7 +7,7 @@ import std::world::text;
 import std::world::error;
 import std::core::result;
 import std::data::list::equal;
-import std::finite::distinct;
+import std::data::list::mem;
 import std::tactic::ground;
 
 // # Things to write to

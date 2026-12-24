@@ -1,0 +1,440 @@
+// Searching a text for the lines that have a pattern in them.
+// docs/library/text-search-design.md explains it. All of this checks today, and the statements
+// whose proofs are still to be written are functions into `Type`.
+import std::std;
+import std::world::text;
+import std::world::lines;
+import std::data::lanes;
+import std::text::regex::table;
+
+// # What a pattern means
+
+// What stands beside a place in a line.
+inductive Side {
+    Nothing,
+    Word,
+    Other
+}
+
+// `^`, `$`, `\b` and `\B`. They take no letter, and look at both sides of a place.
+inductive Anchor {
+    Start,
+    End,
+    WordEdge,
+    NoWordEdge
+}
+
+inductive Pattern {
+    Plain(r: Regex),
+    At(a: Anchor),
+    Seq(a, b: Pattern),
+    Alt(a, b: Pattern),
+    Star(p: Pattern)
+}
+
+namespace Side {
+    fn of(c: ℕ) → Side { if 48 <= c && c <= 57 || 65 <= c && c <= 90 || c == 95 || 97 <= c && c <= 122 { Word } else { Other } }
+
+    fn is_word(s: Side) → Bool {
+        match s {
+            Word => true,
+            _ => false
+        }
+    }
+
+    fn is_nothing(s: Side) → Bool {
+        match s {
+            Nothing => true,
+            _ => false
+        }
+    }
+
+    // What stands before a place, once `w` lies between.
+    fn past(before: Side, w: List<ℕ>) → Side decreases len(w) {
+        match w {
+            [] => before,
+            [c, ..rest] => (Side::of(c)).past(rest)
+        }
+    }
+
+    // What stands after a place, if `w` comes first.
+    fn ahead(after: Side, w: List<ℕ>) → Side {
+        match w {
+            [] => after,
+            [c, .._] => Side::of(c)
+        }
+    }
+}
+
+fn Anchor::holds(a: Anchor, before, after: Side) → Bool {
+    match a {
+        Start => before.is_nothing,
+        End => after.is_nothing,
+        WordEdge => before.is_word != after.is_word,
+        NoWordEdge => before.is_word == after.is_word,
+    }
+}
+
+namespace Pattern {
+    // One part after the other, each beside its neighbours.
+    fn Each(M: Side → List<ℕ> → Side → Type, parts: List<List<ℕ>>) → Side → Side → Type {
+        match parts {
+            [] => λ _ _ => Unit,
+            [part, ..rest] => λ before after => M(before, part, after.ahead(rest.flatten)) ∧ Each(M, rest)(before.past(part), after)
+        }
+    }
+
+    // `p` is `w`, where `before` and `after` stand beside it.
+    fn Matches(p: Pattern) → Side → List<ℕ> → Side → Type {
+        match p {
+            Plain(r) => λ _ w _ => r.Denotes(w),
+            At(a) => λ before w after => w = [] ∧ a.holds(before, after),
+            Seq(a, b) => λ before w after => ∃ u: List<ℕ>, ∃ v: List<ℕ>, w = u ++ v ∧ a.Matches(before, u, after.ahead(v)) ∧ b.Matches(before.past(u), v, after),
+            Alt(a, b) => λ before w after => a.Matches(before, w, after) ∨ b.Matches(before, w, after),
+            Star(q) => λ before w after => ∃ parts: List<List<ℕ>>, w = parts.flatten ∧ Each(q.Matches, parts)(before, after)
+        }
+    }
+
+    // `p` is somewhere in the line.
+    fn Within(p: Pattern, line: List<ℕ>) → Type {
+        ∃ before: List<ℕ>, ∃ part: List<ℕ>, ∃ after: List<ℕ>, line = before ++ part ++ after ∧ p.Matches(Nothing.past(before), part, Nothing.ahead(after))
+    }
+
+    // # How it is decided
+    // The empty word, at a place.
+    fn nullable(p: Pattern, before, after: Side) → Bool {
+        match p {
+            Plain(r) => r.nullable,
+            At(a) => a.holds(before, after),
+            Seq(a, b) => a.nullable(before, after) && b.nullable(before, after),
+            Alt(a, b) => a.nullable(before, after) || b.nullable(before, after),
+            Star(_) => true,
+        }
+    }
+
+    // What is left of `p` once the letter `c` has been read.
+    fn deriv(p: Pattern, before: Side, c: ℕ) → Pattern {
+        match p {
+            Plain(r) => Plain(r.deriv(c)),
+            At(_) => Plain(NoMatch),
+            Seq(a, b) => if a.nullable(before, Side::of(c)) { Alt(Seq(a.deriv(before, c), b), b.deriv(before, c)) } else { Seq(a.deriv(before, c), b) },
+            Alt(a, b) => Alt(a.deriv(before, c), b.deriv(before, c)),
+            Star(q) => Seq(q.deriv(before, c), Star(q)),
+        }
+    }
+
+    fn matches(p: Pattern, before: Side, w: List<ℕ>) → Bool decreases len(w) {
+        match w {
+            [] => p.nullable(before, Nothing),
+            [c, ..rest] => (p.deriv(before, c)).matches(Side::of(c), rest),
+        }
+    }
+
+    fn anything → Pattern { Plain(Regex::Star(Regex::Range(0, 255))) }
+
+    fn anywhere(p: Pattern) → Pattern { Seq(anything, Seq(p, anything)) }
+
+    fn within(p: Pattern, line: List<ℕ>) → Bool { p.anywhere.matches(Nothing, line) }
+}
+
+generate decidable_eq(Side);
+
+generate decidable_eq(Anchor);
+
+generate decidable_eq(Pattern);
+
+// # As an automaton
+// The alternatives of a pattern. Those that match nothing are left out, so that only a few
+// different ones come up, however long the text.
+fn Regex::choices(r: Regex) → List<Regex> {
+    match r {
+        NoMatch => [],
+        Alt(a, b) => a.choices ++ b.choices,
+        Seq(a, b) => List::flat_map(a.choices, λ x => if x = Eps { b.choices } else { [Seq(x, b)] }),
+        _ => [r]
+    }
+}
+
+fn Pattern::choices(p: Pattern) → List<Pattern> {
+    match p {
+        Plain(r) => map(r.choices, Pattern::Plain),
+        Alt(a, b) => a.choices ++ b.choices,
+        Seq(a, b) => List::flat_map(a.choices, λ x => if x = Plain(Eps) { b.choices } else { [Seq(x, b)] }),
+        _ => [p]
+    }
+}
+
+fn Pattern::looks(p: Pattern) → Bool {
+    match p {
+        Plain(_) => false,
+        At(_) => true,
+        Seq(a, b) => a.looks || b.looks,
+        Alt(a, b) => a.looks || b.looks,
+        Star(q) => q.looks,
+    }
+}
+
+fn once(ps: List<Pattern>) → List<Pattern> {
+    match ps {
+        [] => [],
+        [p, ..rest] => [p, ..filter(once(rest), λ q => q != p)]
+    }
+}
+
+// In the middle of a line: one of `left` has to match the rest.
+struct Reading {
+    left: List<Pattern>,
+    before: Side
+}
+
+generate decidable_eq(Reading);
+
+fn Reading::of(left: List<Pattern>, before: Side) → Reading { Reading::mk(left, if list_any_bit(left, Pattern::looks) { before } else { Nothing }) }
+
+// Says of a line whether the pattern is in it.
+fn Pattern::line(p: Pattern) → Dfa<Reading> {
+    Dfa {
+        start: Reading::of([p.anywhere], Nothing),
+        step: λ s c => Reading::of(once(List::flat_map(s.left, λ q => (q.deriv(s.before, c)).choices)), Side::of(c)),
+        accept: λ s => list_any_bit(s.left, λ q => q.nullable(s.before, Nothing)),
+    }
+}
+
+// Goes through a whole text, and stops at `None` when it has found a line with the pattern in it.
+fn Pattern::text(p: Pattern) → Dfa<Option<Reading>> {
+    let line := p.line;
+    let sure: Reading → Bool := λ s => list_any_bit(s.left, λ q => q == anything);
+    Dfa {
+        start: Some(line.start),
+        step: λ s c => match s {
+            None => None,
+            Some(q) => if c == 10 { if line.accept(q) { None } else { Some(line.start) } } else { if sure(line.step(q, c)) { None } else { Some(line.step(q, c)) } }
+        },
+        accept: λ s => s = None,
+    }
+}
+
+// # As a table
+// Two letters are in one class if no state tells them apart. `next[row + class[b]]` is where the
+// next row starts. Row 0 is for `None`, and row `width` for the start.
+struct Table {
+    class: List<u8>,
+    next: List<u16>,
+    width: ℕ
+}
+
+namespace Regex {
+    fn cuts(r: Regex) → List<ℕ> {
+        match r {
+            Range(lo, hi) => [lo, hi + 1],
+            Seq(a, b) => a.cuts ++ b.cuts,
+            Alt(a, b) => a.cuts ++ b.cuts,
+            Star(q) => q.cuts,
+            _ => [],
+        }
+    }
+}
+
+namespace Pattern {
+    fn cuts(p: Pattern) → List<ℕ> {
+        match p {
+            Plain(r) => r.cuts,
+            At(_) => [48, 58, 65, 91, 95, 96, 97, 123],
+            Seq(a, b) => a.cuts ++ b.cuts,
+            Alt(a, b) => a.cuts ++ b.cuts,
+            Star(q) => q.cuts,
+        }
+    }
+}
+
+fn place<S>(same: S → S → Bool, rows: List<S>, s: S) → ℕ {
+    match rows {
+        [] => 0,
+        [r, ..rest] => if same(r, s) { 0 } else { place(same, rest, s) + 1 }
+    }
+}
+
+// The states that can be reached, in the order in which they are found.
+fn Dfa::reach<S>(d: Dfa<S>, same: S → S → Bool, letters: List<ℕ>, fuel: ℕ, rows: List<S>, i: ℕ) → List<S> {
+    match fuel generalizing (rows, i) {
+        Zero => rows,
+        Succ(less) => match nth(rows, i) {
+            None => rows,
+            Some(s) => {
+                let more := foldl(letters, λ found c => {
+                    let next := d.step(s, c);
+                    if place(same, found, next) < len(found) { found } else { found ++ [next] }
+                }, rows);
+                Dfa::reach(d, same, letters, less, more, i + 1)
+            }
+        }
+    }
+}
+
+fn Table::of<S>(d: Dfa<S>, same: S → S → Bool, stop: S, cuts: List<ℕ>, fuel: ℕ) → Table {
+    let starts := filter(range(256), λ c => list_any_bit(cuts, λ cut => cut == c));
+    let letters := [0, ..starts];
+    let width := len(letters);
+    let rows := d.reach(same, letters, fuel, [stop, d.start], 0);
+    Table(
+        class := map(range(256), λ c => BitVec::ofNat(len(filter(starts, λ cut => cut <= c)))),
+        next := List::flat_map(rows, λ s => map(letters, λ c => BitVec::ofNat(place(same, rows, d.step(s, c)) * width))),
+        width := width
+    )
+}
+
+// No row leads out of the table, and its places fit in 16 bits. A pattern can have too many states.
+fn Table::closed(t: Table) → Bool { list_all_bit(t.next, λ row => row.toNat() + t.width <= len(t.next)) && len(t.next) <= 2 ^ 16 }
+
+fn Pattern::table(p: Pattern) → Table { Table::of(p.text, λ a b => a = b, None, [10, 11] ++ p.cuts, 100) }
+
+// # On the bytes of a buffer
+struct Line {
+    start: u64,
+    stop: u64
+}
+
+// Where the row that starts at `row` leads with the letter `b`.
+fn Table::step(t: Table, row: u64, b: u8) → u64 {
+    let class := nth(t.class, b.toNat()).unwrap_or(0);
+    nth(t.next, row.toNat() + class.toNat()).unwrap_or(0).resize(64)
+}
+
+// Goes on from `from`, where a line starts, until a line has the pattern in it, and gives a place
+// in that line, or `n` if there is none.
+fn Table::walk(t: Table, xs: List<u8>, n, from: u64, fits: n.toNat() <= len(xs)) → u64 {
+    let mut row: u64 = BitVec::ofNat(t.width);
+    let mut i = from;
+    while i < n && row != 0 {
+        row := t.step(row, xs[i]);
+        i := i + 1;
+    }
+    // The last line may lack its newline.
+    if row != 0 && from < i && t.step(row, b'\n') == 0 && nth(xs, i.toNat() - 1).unwrap_or(10) != b'\n' {
+        row := 0;
+    }
+    if row == 0 { i - 1 } else { n }
+}
+
+fn line_start(xs: List<u8>, from, at: u64, there: at.toNat() < len(xs)) → u64 {
+    let mut i = at;
+    while from < i && i <= at && xs[i - 1] != b'\n' {
+        i := i - 1;
+    }
+    i
+}
+
+fn line_stop(xs: List<u8>, n, at: u64, fits: n.toNat() <= len(xs)) → u64 {
+    let mut i = at;
+    while i < n && xs[i] != b'\n' {
+        i := i + 1;
+    }
+    if i < n { i + 1 } else { n }
+}
+
+// The first line from `from` on that has the pattern in it.
+fn Table::next_line(t: Table, xs: List<u8>, n, from: u64, fits: n.toNat() <= len(xs)) → Option<Line> {
+    let at := t.walk(xs, n, from, fits);
+    if h: at < n { Some(Line::mk(line_start(xs, from, at, by omega), line_stop(xs, n, at, fits))) } else { None }
+}
+
+// # What is to be shown
+// The letters of a line, without the newline at its end.
+fn letters(line: Text) → List<ℕ> { filter(map(line, λ b => b.toNat()), λ c => c != 10) }
+
+// The lines that have the pattern in them. This is what a grep prints.
+fn Pattern::grep(p: Pattern, text: Text) → List<Text> { filter(text.lines, λ line => p.within(letters(line))) }
+
+fn piece(xs: Text, l: Line) → Text { take(drop(xs, l.start.toNat()), l.stop.toNat() - l.start.toNat()) }
+
+// `found` is the next line with the pattern in it: the lines from `from` on are this one, and those
+// that come after it.
+fn IsNext(p: Pattern, xs: Text, from: u64, found: Option<Line>) → Type {
+    p.grep(drop(xs, from.toNat())) = match found {
+        None => [],
+        Some(l) => [piece(xs, l), ..p.grep(drop(xs, l.stop.toNat()))]
+    }
+}
+
+// The table goes where `d` goes. `states` says which state each row is for.
+struct Table::Follows<S>(t: Table, d: Dfa<S>, states: List<S>) {
+    start: nth(states, 1) = Some(d.start),
+    step: ∀ i: ℕ, ∀ s: S, nth(states, i) = Some(s) → ∀ row: u64, row.toNat() = i * t.width → ∀ b: u8,
+        ∃ j: ℕ, nth(states, j) = Some(d.step(s, b.toNat())) ∧ (t.step(row, b)).toNat() = j * t.width
+}
+
+// The derivatives decide what the pattern means, and the table finds the lines.
+fn DerivativesDecide → Type { ∀ p: Pattern, ∀ line: List<ℕ>, p.within(line) ↔ p.Within(line) }
+
+fn WalkFinds → Type { ∀ p: Pattern, ∀ whole: p.table.closed, ∀ xs: Text, ∀ from: u64, ∀ small: len(xs) < 2 ^ 64, IsNext(p, xs, from, p.table.next_line(xs, BitVec::ofNat(len(xs)), from, by omega)) }
+
+// # Faster, by words that each match has
+// Each match has one of these words in it, and if `exact`, it is one of them. `[]` as a word says
+// that nothing is known.
+struct Words {
+    some: List<List<ℕ>>,
+    exact: Bool
+}
+
+namespace Words {
+    fn shortest(w: Words) → ℕ { foldl(w.some, λ least word => min(least, len(word)), 100) }
+
+    fn then(a, b: Words) → Words {
+        if a.exact && b.exact && len(a.some) * len(b.some) <= 16 {
+            Words::mk(List::flat_map(a.some, λ u => map(b.some, λ v => u ++ v)), true)
+        } else { if a.shortest < b.shortest { b with { exact = false } } else { a with { exact = false } } }
+    }
+
+    fn or(a, b: Words) → Words { Words::mk(a.some ++ b.some, a.exact && b.exact) }
+}
+
+fn Regex::words(r: Regex) → Words {
+    match r {
+        NoMatch => Words::mk([], true),
+        Eps => Words::mk([[]], true),
+        Range(lo, hi) => if hi < lo + 4 { Words::mk(map(range(hi + 1 - lo), λ k => [lo + k]), true) } else { Words::mk([[]], false) },
+        Seq(a, b) => a.words.then(b.words),
+        Alt(a, b) => a.words.or(b.words),
+        Star(_) => Words::mk([[]], false),
+    }
+}
+
+fn Pattern::words(p: Pattern) → Words {
+    match p {
+        Plain(r) => r.words,
+        At(_) => Words::mk([[]], true),
+        Seq(a, b) => a.words.then(b.words),
+        Alt(a, b) => a.words.or(b.words),
+        Star(_) => Words::mk([[]], false),
+    }
+}
+
+fn EachMatchHasAWord → Type {
+    ∀ p: Pattern, ∀ before, after: Side, ∀ w: List<ℕ>, p.Matches(before, w, after) → ∃ word: List<ℕ>, word ∈ p.words.some ∧ ∃ u: List<ℕ>, ∃ v: List<ℕ>, w = u ++ word ++ v
+}
+
+// At which of the 64 places from `i` on a word may start whose first letter is `first`, and whose
+// last one is `last`, `gap` places later. Where a word does start, the answer is yes.
+fn maybe(xs: List<u8>, i, gap: ℕ, first, last: u8, there: i + gap + 64 <= len(xs)) → Lanes<Bool, 64> {
+    Lanes::both(λ(a, b: Bool) => a && b, Lanes::each(λ x => x == first, Lanes::load(xs, i, 64, by omega)), Lanes::each(λ x => x == last, Lanes::load(xs, i + gap, 64, by omega)))
+}
+
+// # Trying it
+fn cat → Regex { Regex::Seq(Regex::Range(99, 99), Regex::Seq(Regex::Range(97, 97), Regex::Range(116, 116))) }
+
+// `\bcat\b`
+fn cat_alone → Pattern { Seq(At(WordEdge), Seq(Plain(cat), At(WordEdge))) }
+
+theorem a_cat: cat_alone.within(letters(b"a cat.")) { Refl() }
+
+theorem no_cat: ¬cat_alone.within(letters(b"concat")) { λ h => impossible(h) }
+
+fn story → Text { b"concat\nno cats\nthe cat\nsat\ncat" }
+
+theorem in_story: cat_alone.grep(story) = [b"the cat\n", b"cat"] { Refl() }
+
+theorem first_found: cat_alone.table.next_line(story, 30, 0, by decide) = Some(Line::mk(15, 23)) { Refl() }
+
+theorem closed: cat_alone.table.closed { Refl() }
+
+theorem the_word: cat_alone.words = Words::mk([[99, 97, 116]], true) { Refl() }
