@@ -129,6 +129,21 @@ impl Arena {
         }
         Ok(size)
     }
+
+    /// Take the first goal about a type that is known, or else the first one. In
+    /// `F: Write, D: Files<F>` the instance for `D` can tell what `F` is, and
+    /// without that any instance of `Write` would do.
+    fn next_known<T>(&mut self, goals: &mut std::collections::VecDeque<T>, ty: impl Fn(&T) -> E) -> Result<Option<T>> {
+        for i in 0..goals.len() {
+            let (_, args) = self.head_args(ty(&goals[i]));
+            let known = match args.first() {
+                Some(&of) if self.unsolved(of)? != 0 => { let of = self.zonk(of)?; !matches!(self.head_of(of), Meta(_)) }
+                _ => true,
+            };
+            if known { return Ok(goals.remove(i)) }
+        }
+        Ok(goals.pop_front())
+    }
 }
 #[derive(Clone)]
 pub(super) struct Goal {
@@ -208,10 +223,11 @@ impl Elab<'_, '_> {
     }
 
     pub fn resolve(&mut self) -> Result<()> {
-        let mut found = vec![];
-        for goal in std::mem::take(&mut self.pending) {
+        let (mut found, mut goals) = (vec![], std::collections::VecDeque::from(std::mem::take(&mut self.pending)));
+        while let Some(goal) = goals.front() {
             // What waited for the others can tell which class this is.
             if !found.is_empty() && self.a.unsolved(goal.ty)? != 0 { self.a.fill(self.module, &std::mem::take(&mut found))?; }
+            let Some(goal) = self.a.next_known(&mut goals, |g| g.ty)? else { break };
             let mut failed: HashSet<Vec<u64>> = HashSet::default();
             let mut hit_cycle = false;
             let search = Search { ctx: &goal.ctx, locals: &goal.locals };
@@ -321,14 +337,14 @@ impl Search<'_> {
                     module.db.borrow().decl_type(*id).map_err(|_| "missing instance")?,
                     ls, 0,
                 )?;
-                let mut subgoals = vec![];
+                let mut subgoals = std::collections::VecDeque::new();
                 for mode in modes {
                     let Pi(dom, cod) = a.get(t) else {
                         return Err("instance arity".into());
                     };
                     let arg = a.fresh(self.ctx, dom)?;
                     if *mode == Mode::Inst {
-                        subgoals.push((arg, dom))
+                        subgoals.push_back((arg, dom))
                     }
                     x = a.put(App(x, arg))?;
                     t = a.sub(cod, arg)?;
@@ -345,7 +361,7 @@ impl Search<'_> {
                         Some(open)
                     }
                 };
-                for (hole, dom) in subgoals {
+                while let Some((hole, dom)) = a.next_known(&mut subgoals, |g| g.1)? {
                     let value = self.search(module, a, dom, path, failed, &mut sub_cycle)?;
                     a.attempt(module, hole, value, false)?;
                 }
