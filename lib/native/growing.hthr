@@ -483,6 +483,36 @@ theorem calls_add(h: Growing, count: u64): Growing::add(h, count) = growing_add(
 
 register native calls_add;
 
+fn growing_add_large(h: &mut Growing, least, tries: u64) → Bool { h.add_large(least, tries) }
+
+fn growing_add_large::native → Native(growing_add_large) { by read }
+
+register native growing_add_large::native;
+
+theorem calls_add_large(h: Growing, least, tries: u64): Growing::add_large(h, least, tries) = growing_add_large(h, least, tries) { Refl() }
+
+register native calls_add_large;
+
+fn growing_begin(h: &mut Growing) → Bool { h.begin() }
+
+fn growing_begin::native → Native(growing_begin) { by read }
+
+register native growing_begin::native;
+
+theorem calls_begin(h: Growing): Growing::begin(h) = growing_begin(h) { Refl() }
+
+register native calls_begin;
+
+fn growing_take_more(h: &mut Growing, n, tries: u64) → Option<u64> { h.take_more(n, tries) }
+
+fn growing_take_more::native → Native(growing_take_more) { by read }
+
+register native growing_take_more::native;
+
+theorem calls_take_more(h: Growing, n, tries: u64): Growing::take_more(h, n, tries) = growing_take_more(h, n, tries) { Refl() }
+
+register native calls_take_more;
+
 fn growing_take_new(h: &mut Growing, n, tries: u64) → Option<u64> { h.take_new(n, tries) }
 
 fn growing_take_new::native → Native(growing_take_new) { by read }
