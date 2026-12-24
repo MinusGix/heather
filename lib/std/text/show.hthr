@@ -51,4 +51,4 @@ fn Text::right(t: Text, width: Nat) → Text { replicate(width - len(t), b' ') +
 
 fn Text::left(t: Text, width: Nat) → Text { t ++ replicate(width - len(t), b' ') }
 
-theorem shown_in_hex: f"{190.hex(4)}" = b"00be" { Refl() }
+theorem shown_in_hex: f"{48879.hex(8)}" = b"0000beef" { Refl() }

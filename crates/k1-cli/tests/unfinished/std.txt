@@ -628,6 +628,7 @@ std::text::regex::utf8::Regex::ascii_denotes
 std::text::regex::utf8::Regex::bytes_1
 std::text::regex::utf8_string::Regex::encode_char_bytes
 std::text::regex::utf8_string::Regex::encode_chars_bytes
+std::text::show::shown_in_hex
 std::text::utf8::Utf8::char
 std::text::utf8::Utf8::char_is
 std::text::utf8::Utf8::decode_chars#agrees
