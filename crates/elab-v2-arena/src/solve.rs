@@ -1560,7 +1560,7 @@ impl Arena {
         self.attempt(&Module::default(), a, b, false)
     }
     pub fn attempt(&mut self, module: &Module, a: ExprId, b: ExprId, defer: bool) -> Result<()> {
-        if module.certain || self.eager || self.trying || self.slots.len() == self.trail.len() { return self.attempt_once(module, a, b, defer) }
+        if module.certain.get() || self.eager || self.trying || self.slots.len() == self.trail.len() { return self.attempt_once(module, a, b, defer) }
         if self.unsolved(a)? + self.unsolved(b)? == 0 { return self.attempt_once(module, a, b, defer) }
         // `f(?x)` and `f(a)` can unfold to terms that no longer show `?x`, so
         // first try taking the arguments of such calls as equal. If that
@@ -1753,7 +1753,7 @@ impl Arena {
             self.retired.push(j);
             self.scope = eq.scope.clone();
             let (a, b) = (eq.lhs, eq.rhs);
-            self.eager = !module.certain;
+            self.eager = !module.certain.get();
             let guess = self.attempt_once(module, a, b, true);
             self.eager = false;
             if guess.is_err() { self.attempt_once(module, a, b, true)?; }
@@ -1788,7 +1788,7 @@ impl Arena {
     pub(super) fn compare(&mut self, module: &Module, mut a: ExprId, mut b: ExprId, d: usize, defer: bool) -> Result<()> {
         // Matching the sides of a proof is to fill its holes. The kernel compares
         // the parts without any, and if they differ, `retry_certain` does too.
-        if self.proving && !self.trying && !module.certain && !module.explaining {
+        if self.proving && !self.trying && !module.certain.get() && !module.explaining {
             (a, b) = (self.zonk(a)?, self.zonk(b)?);
             if !self.about[a.index()].holes && !self.about[b.index()].holes {
                 module.presumed.set(true);
@@ -2027,8 +2027,8 @@ impl Arena {
             (Zero, Lit(0)) | (Lit(0), Zero) => Ok(None),
             // `()` is the only value of `Unit`. Whether that is the type of the
             // other side isn't known here, so the kernel has the last word.
-            (Triv(_), _) if !module.certain && self.stuck(module, b) => { module.presumed.set(true); Ok(None) }
-            (_, Triv(_)) if !module.certain && self.stuck(module, a) => { module.presumed.set(true); Ok(None) }
+            (Triv(_), _) if !module.certain.get() && self.stuck(module, b) => { module.presumed.set(true); Ok(None) }
+            (_, Triv(_)) if !module.certain.get() && self.stuck(module, a) => { module.presumed.set(true); Ok(None) }
             _ => Err("type mismatch".into()),
         }
     }

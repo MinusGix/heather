@@ -801,7 +801,9 @@ mod tests {
         let base = "inductive Color { Red, Blue }
             theorem kept({ α: Type }, x: α): x == x { Refl() }
             class Plain<A> { some: A }
-            fn swap(x: Color) -> Color { match x { Red => Blue, Blue => Red } }";
+            fn swap(x: Color) -> Color { match x { Red => Blue, Blue => Red } }
+            struct Near(a, b: Color) { same: swap(a) == swap(b) }
+            theorem near({ a, b: Color }, h: a == b): Near(a, b) { J(|z: Color, q: a == z| Near(a, z), Near::mk(Refl()), h) }";
         // The proof of `narrow` says that `α` is small. In `Shared`, both
         // theorems have the same `α` in the syntax, and only one is narrow.
         let some = |i: usize| format!("
@@ -823,6 +825,14 @@ mod tests {
         // the walkers can disagree, and then one checks everything again.
         let bounded = |i: usize| format!("{} theorem bounded{i}<α: Plain>(x: α): x == x {{ kept(x) }}", some(i));
         let again = format!("import base;{}", (0..40).map(bounded).collect::<String>());
+        // A theorem is used in the same way whether this walker proved it or not.
+        // In `turned`, the parameters of `close` get their values from the goal, and
+        // then `h` can be turned round. In `named`, they give the goals their names.
+        let uses = |i: usize| format!("{}
+            theorem close{i}(a, b: Color, h: a == b): Near(a, b) {{ near(h) }}
+            theorem turned{i}(x, y: Color, h: x == y): Near(y, x) {{ close{i}(_, _, h) }}
+            theorem named{i}(x, y: Color, f: Color -> x == y): Near(x, y) {{ apply close{i}; ?h := f(x); }}", some(i));
+        let uses = format!("import base;{}", (0..40).map(uses).collect::<String>());
         let build = open(&dir, &[("base", base), ("client", &good)]).unwrap();
         build.with_client("client", |client| {
             let find = |crew: &Crew, source| {
@@ -834,13 +844,13 @@ mod tests {
             let refused = |crew| find(crew, &bad).err().expect("a wrong theorem").to_string();
             let first = refused(&one);
             assert!(first.contains("swap(color5)"), "{first}");
-            for source in [&good, &again] {
+            for source in [&good, &again, &uses] {
                 let alone = find(&one, source)?.0;
                 for _ in 0..20 {
                     let found = find(&many, source)?.0;
                     assert_eq!((&found.output, &found.layout, &found.delta), (&alone.output, &alone.layout, &alone.delta));
                     assert_eq!((&found.reads, &found.touched), (&alone.reads, &alone.touched));
-                    assert!(source != &good || found.restarts == 0, "the walkers found different statements");
+                    assert!(source == &again || found.restarts == 0, "the walkers found different statements");
                     let found = refused(&many);
                     assert_eq!(found, first);
                 }
