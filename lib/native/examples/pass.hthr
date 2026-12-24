@@ -1,8 +1,11 @@
 // A small `cat`, from Heather to the machine that runs it: the input goes to the output, a piece
 // at a time. `heather build` writes all but the first function by itself, for any `main`.
 import std::core;
+import std::core::result::{ Result };
+import std::core::source;
 import std::num::nat;
 import std::data::list::copied;
+import std::world::error;
 import std::world::input;
 import std::world::linux;
 import std::world::output;
@@ -39,34 +42,33 @@ import native::machine::room;
 import native::machine::names;
 import native::machine::parts;
 
-fn pass<R: Read>(input: &mut R, out: &mut Output) {
+fn pass<R: Read>(input: &mut R, out: &mut Output) → Result<Unit, Error> {
     for piece in &mut input {
-        match piece {
-            Ok(t) => {
-                let _ := File::send_all(&mut out, t);
-            },
-            Err(_) => {},
-        }
+        out.write(piece?)?;
     }
+    Ok(())
 }
 
-// The same with a page for what comes in.
-fn pass_with(page: Text, input: Native::Unread, out: Output) → Pair<Native::Unread, Output> {
+// The same with a page for what comes in, and the status of the program.
+fn pass_with(page: Text, input: Native::Unread, out: Output) → Pair<u8, Pair<Native::Unread, Output>> {
     let mut from := Input::new(File { raw: StandardInput { thing: input.thing, page: page } });
     let mut out := out;
-    pass(&mut from, &mut out);
-    (Native::Unread { thing: from.inner.raw.thing }, out)
+    let status: u8 := match pass(&mut from, &mut out) {
+        Ok(_) => 0,
+        Err(_) => 1,
+    };
+    (status, (Native::Unread { thing: from.inner.raw.thing }, out))
 }
 
 // Linux gives the page with unknown bytes in it, so zeros come first.
-fn pass_start(page: Text, input: Native::Unread, out: Output) → Pair<Native::Unread, Output> { pass_with(copy_over(page, Native::zero_page), input, out) }
+fn pass_start(page: Text, input: Native::Unread, out: Output) → Pair<u8, Pair<Native::Unread, Output>> { pass_with(copy_over(page, Native::zero_page), input, out) }
 
 fn pass::native → Native(pass_start) { by read }
 
 namespace Native {
     fn pass_parts → List<Part> { [part(copy_over::native), part(fill::native), part(write::native), part(pass::native)] }
 
-    fn pass_program → Standalone { Standalone::in_one(Target::usual, usual_rules, pass_parts, pass::native.routine.name, Room::mk(Width::w8, 4096), [Lent::input, Lent::output], false) }
+    fn pass_program → Standalone { Standalone::in_one(Target::usual, usual_rules, pass_parts, pass::native.routine.name, Room::mk(Width::w8, 4096), [Lent::input, Lent::output], true) }
 
     // The kernel runs the compiler for this. With one `Refl()` the elaborator would do it first,
     // and it may take a tenth of the steps.
@@ -76,9 +78,9 @@ namespace Native {
 
     fn output_of(o: World) → Output { Output { thing: o.thing(About::output) } }
 
-    fn pass_after(page: Text, o: World) → Vals(back_types(false, [Lent::input, Lent::output])) {
-        let after := pass_with(page, input_of(o), output_of(o));
-        (after.fst.thing, (after.snd.thing, ()))
+    fn pass_after(page: Text, o: World) → Vals(back_types(true, [Lent::input, Lent::output])) {
+        let (status, (input, out)) := pass_with(page, input_of(o), output_of(o));
+        (status, (input.thing, (out.thing, ())))
     }
 
     // How the things are after `pass`.

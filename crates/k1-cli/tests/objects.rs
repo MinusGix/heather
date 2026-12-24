@@ -1183,20 +1183,21 @@ import std::world::linux;
 import std::world::output;
 import std::world::read;
 
-fn main(errors: &mut Errors, input: &mut Input<File<StandardInput>>, out: &mut Output) → u8 {
-    let mut status: u8 := 0;
+fn pass<R: Read>(input: &mut R, out: &mut Output) → Result<Unit, Error> {
     for piece in &mut input {
-        match piece {
-            Ok(t) => {
-                let _ := out.write(t);
-            },
-            Err(why) => {
-                let _ := errors.write(b"can't read\n");
-                status := BitVec::resize(why.number, 8);
-            },
-        }
+        out.write(piece?)?;
     }
-    status
+    Ok(())
+}
+
+fn main(errors: &mut Errors, input: &mut Input<File<StandardInput>>, out: &mut Output) → u8 {
+    match pass(&mut input, &mut out) {
+        Ok(_) => 0,
+        Err(why) => {
+            let _ := errors.write(b"it stopped\n");
+            BitVec::resize(why.number, 8)
+        },
+    }
 }
 "#;
 
@@ -1216,7 +1217,11 @@ fn a_program_reads_its_input_to_the_end() {
     }
     // Linux can't read a directory like a file. That is the error 21.
     let out = start("passes", fs::File::open(&at.0).unwrap().into());
-    assert_eq!((out.status.code(), &*out.stdout, &*out.stderr), (Some(21), &b""[..], &b"can't read\n"[..]));
+    assert_eq!((out.status.code(), &*out.stdout, &*out.stderr), (Some(21), &b""[..], &b"it stopped\n"[..]));
+    // Nor is there room on this device. That is the error 28, and the loop is left.
+    let full = fs::OpenOptions::new().write(true).open("/dev/full").unwrap();
+    let out = Command::new(at.0.join("passes")).stdin(fs::File::open(at.0.join("text")).unwrap()).stdout(full).output().unwrap();
+    assert_eq!((out.status.code(), &*out.stderr), (Some(28), &b"it stopped\n"[..]));
     // Pieces come as they are written, and not when there is a whole page.
     let slow = Command::new("sh").current_dir(&at.0).args(["-c", "(printf one; sleep 0.2; printf two) | ./passes"]).output().unwrap();
     assert_eq!((slow.status.code(), &*slow.stdout), (Some(0), &b"onetwo"[..]));
