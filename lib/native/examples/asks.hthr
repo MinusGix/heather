@@ -1,0 +1,69 @@
+// A routine that asks Linux to write, written in the compiler's own language. `read` doesn't make
+// these yet. The bytes and what is proved of them are the whole of it: the last theorem goes from
+// `Thing::ask` to a call of the bytes.
+import std::core;
+import std::core::loop;
+import std::num::nat;
+import std::data::bitvec::core;
+import std::data::list::list;
+import std::world::thing;
+import native::table;
+import native::value;
+import native::scope;
+import native::op;
+import native::code;
+import native::given;
+import native::program;
+import native::native;
+import native::optimize::write;
+import native::optimize::tools;
+import native::optimize::standard;
+import native::optimize::rules;
+import native::machine::target;
+import native::machine::convention;
+import native::machine::given;
+import native::machine::called_back;
+import native::machine::parts;
+import native::machine::program;
+import native::machine::compiled;
+import native::compile;
+
+namespace Native {
+    fn send_text(out: Thing, text: List<BitVec(8)>) → Pair<Linux::Reply, Thing> { Thing::ask(out, Linux::Request::write(1, text)) }
+
+    // `out.send(text)` twice. It gives back both answers together.
+    fn two_sends → Part {
+        let W := [Ty::word(Width::w64), Ty::thing(Lent::output)];
+        let f := Routine::mk(1000, [Ty::thing(Lent::output), Ty::buffer(Width::w8)], [W]);
+        let ts := Table::of_list(f.params);
+        let send := Given::routine(Given::write(Sink::output));
+        let out := In::here(Nil, W);
+        let once := Table::push_all(W)(ts);
+        let again := Table::push_all(W)(once);
+        Part::mk(f, Native::Code::block([W], ts, W, Optimize::call_at([W, W], ts, send, [0, 1], (In::here([W], W), ())),
+            Native::Code::block([W], once, W, Optimize::call_at([W, W], once, send, [3, 1], (In::here([W], W), ())),
+                Optimize::set_at([W], again, Op::arith(Arith::plus, Width::w64), [2, 4], Optimize::jump_at([W], _, W, out, [6, 5])))))
+    }
+
+    theorem sends_compile: (compile_native(Target::usual, usual_rules, [two_sends])).ok = true { Refl() }
+
+    // What it returns: both counts together, and the output after both.
+    fn both_sent(out: Thing, text: List<BitVec(8)>) → Left([[Ty::word(Width::w64), Ty::thing(Lent::output)]]) {
+        let first := send_text(out, text);
+        let second := send_text(first.snd, text);
+        Inl((BitVec::add(first.fst.word, second.fst.word), (second.snd, ())))
+    }
+
+    theorem sends_run(out: Thing, text: List<BitVec(8)>): RunsTo(program_of([two_sends]), 2)(two_sends.f, (out, (text, ())), both_sent(out, text)) {
+        let first := send_text(out, text);
+        let second := send_text(first.snd, text);
+        ⟨Inl((first.fst.word, (first.snd, ()))), (⟨_, (Refl(), Refl())⟩, ⟨Inl((second.fst.word, (second.snd, ()))), (⟨_, (Refl(), Refl())⟩, (Triv, Refl()))⟩)⟩
+    }
+
+    // **From `Thing::ask` to the bytes.** Wherever the program is in memory, a call of its bytes
+    // makes the two system calls and comes back with what the two answers say.
+    theorem sends_right(out: Thing, text: List<BitVec(8)>): Answers(compile_native(Target::usual, usual_rules, [two_sends]), room(compile_native(Target::usual, usual_rules, [two_sends]), 1)(two_sends.f), two_sends.f, (out, (text, ())), both_sent(out, text)) { native_runs(Target::usual, usual_rules, [two_sends], sends_compile, 1, two_sends.f, ⟨_, Refl()⟩, (out, (text, ())), both_sent(out, text), sends_run(out, text)) }
+
+    // One word of stack for the calls, the address to return to.
+    theorem sends_room: room(compile_native(Target::usual, usual_rules, [two_sends]), 1)(two_sends.f) = 1 { Refl() }
+}

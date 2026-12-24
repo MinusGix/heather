@@ -1,0 +1,90 @@
+// The code of the system calls. It is written by hand. `given_right` proves that it does what
+// `native/given` says.
+// docs/native/compiler-design.md, section 10, "System calls", explains it.
+import std::core;
+import std::core::loop;
+import std::num::nat;
+import std::data::bitvec::core;
+import std::data::list::list;
+import x86::Base::Bits;
+import x86::Base::Prelude;
+import x86::Base::Size;
+import x86::Std::BitVec;
+import x86::Std::List;
+import x86::Syntax::General;
+import x86::Syntax::Instr;
+import x86::Syntax::Operand;
+import x86::Thread::Asm;
+import x86::Thread::SysCallRuns;
+import native::table;
+import native::value;
+import native::scope;
+import native::op;
+import native::code;
+import native::given;
+import native::outside;
+import self::convention;
+import self::names;
+import self::encoded;
+import self::x86;
+
+namespace Native {
+    namespace Given {
+        // The text is where Linux wants it, so only the number of the file and of the call are
+        // missing. All registers but those of the two numbers and the two that SYSCALL spoils
+        // are kept.
+        fn convention(c: Given) → Convention {
+            match c {
+                write(_) => Convention::mk([3, 2], [0], [2, 3, 5, 6, 7, 9, 10, 11, 12, 13, 14], 0)
+            }
+        }
+
+        // It changes nothing but the thing that it asks.
+        fn summary(c: Given) → Summary {
+            match c {
+                write(k) => Summary::mk([Lent::area(Sink::lent(k))], λ l => match l {
+                    Zero => Some(Nil),
+                    Succ(_) => None
+                })
+            }
+        }
+
+        // The instructions in front of the SYSCALL. After it there is only a return.
+        fn before(c: Given) → List<Instr> {
+            match c {
+                write(k) => [Asm::movImm(Size::b32, Gpr::rdi, Sink::file(k)), Asm::movImm(Size::b32, Gpr::rax, 1)]
+            }
+        }
+
+        fn bytes(c: Given) → List<Byte> { append(bytes_of_lines(lines_of(before(c))), append(SysCall::bytes, bytes_of_lines(lines_of([Asm::ret])))) }
+
+        theorem named_self(c: Given): named(name(c)) = Some(c) {
+            match c {
+                write(k) => match k {
+                    Sink::output => Refl(),
+                    Sink::errors => Refl()
+                }
+            }
+        }
+    }
+
+    // Which system call `f` is. Both the name and the types have to be right.
+    fn given_of(f: Routine) → Option<Given> {
+        match native::given::Native::given(f) {
+            None => None,
+            Some(_) => Given::named(f.name)
+        }
+    }
+
+    // Two with the same name are the same.
+    theorem same_given(c, d: Given, h: same(Given::name(c), Given::name(d)) = true): c = d { Option::some_inj(_, _, chain(flip(Given::named_self(c)), chain(map_eq(Given::named, _, _, same_sound(_, _, h)), Given::named_self(d)))) }
+
+    theorem given_of_self(c: Given): given_of(Given::routine(c)) = Some(c) {
+        match c {
+            write(k) => match k {
+                Sink::output => Refl(),
+                Sink::errors => Refl()
+            }
+        }
+    }
+}

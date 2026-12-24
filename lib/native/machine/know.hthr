@@ -42,6 +42,15 @@ namespace Native {
     // ## Looking it up
     fn either(a, b: Bool) → Bool { way(a, true, b) }
 
+    theorem either_last(a, b: Bool, h: b = true): either(a, b) = true {
+        match a {
+            true => Refl(),
+            false => h
+        }
+    }
+
+    theorem either_first(a, b: Bool, h: a = true): either(a, b) = true { map_eq(λ(a: Bool) => either(a, b), _, _, h) }
+
     fn has(hs: Know(), p: Nat, a: Arg) → Bool {
         match hs {
             Nil => false,

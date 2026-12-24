@@ -72,36 +72,6 @@ namespace Native {
     // Each comparison computes to `Refl()` for equal things, so code that is
     // carried along one isn't stuck, and `p(routine) == Some(code)` is `Refl()` for a
     // program that is written out.
-    fn cons_same<A>(x, y: A, xs, ys: List<A>, p: Option<x == y>, q: Option<xs == ys>) → Option<Cons(x, xs) == Cons(y, ys)> {
-        match p {
-            None => None,
-            Some(p) => match q {
-                None => None,
-                Some(q) => Some(J(|z: A, _: x == z| Cons(x, xs) == Cons(z, ys), J(|zs: List<A>, _: xs == zs| Cons(x, xs) == Cons(x, zs), Refl(), q), p))
-            }
-        }
-    }
-
-    fn same_all<A>(same_one: (a, b: A) → Option<a == b>, xs: List<A>) → (ys: List<A>) → Option<xs == ys> {
-        match xs {
-            Nil => |ys| match ys {
-                Nil => Some(Refl()),
-                Cons(_, _) => None
-            },
-            Cons(x, xs) with (ih) => |ys| match ys {
-                Nil => None,
-                Cons(y, ys) => cons_same(x, y, xs, ys, same_one(x, y), ih(ys))
-            }
-        }
-    }
-
-    theorem same_all_self<A>(same_one: (a, b: A) → Option<a == b>, self_: (a: A) → same_one(a, a) == Some(Refl()), xs: List<A>): same_all(same_one, xs)(xs) == Some(Refl()) {
-        match xs {
-            Nil => Refl(),
-            Cons(x, xs) with (ih) => cong_args(|p, q| cons_same(x, x, xs, xs, p, q), self_(x), ih)
-        }
-    }
-
     fn moved(a, b: List<Ty>, u, w: Ways(), p: Option<a == b>, q: Option<u == w>, c: Code(u, Table::of_list(a))) → Option<Code(w, Table::of_list(b))> {
         match p {
             None => None,

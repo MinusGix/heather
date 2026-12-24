@@ -1376,16 +1376,17 @@ Functions of 8 to 11 words that call each other in a loop, with arguments that g
 
 #### System calls
 
-*A design (2026-12-24), of which the first part is built.* A program that writes to a file makes a system call. The first idea was an operation for it, with a case in every stage. It takes less: **a system call is a routine.**
+*Built for writing (2026-12-24).* A program that writes to a file makes a system call. The first idea was an operation for it, with a case in every stage. It takes less: **a system call is a routine.**
 
 ```heather
 fn send_all(out: Out, t: List<u8>) → Out   // calls the routine `write`, in a loop
 ```
 
-`write` is a routine like `mix`, but its code isn't compiled. It is written by hand, once, with its own proof:
+`write` is a routine like `mix`, but its code isn't compiled. It is written by hand, once, with its own proof (`machine/given_right`):
 
 ```
-write:  mov  eax, 1
+write:  mov  edi, 1        the output. The errors are 2
+        mov  eax, 1        the number of the call
         syscall
         ret
 ```
@@ -1394,8 +1395,8 @@ What each part of the compiler knows of it is what it knows of any routine:
 
 | | For `write` | Why nothing new is needed |
 | --- | --- | --- |
-| Its [convention](#calls) | the words come in `rdi`, `rsi`, `rdx`, the answer goes back in `rax`, and `rcx` and `r11` aren't kept | a convention is an argument of the compiler, and each routine has its own |
-| What it does | `D(write, (out, t, n), (out', answer))` | a routine is a relation between arguments and results, and may have several results |
+| Its [convention](#calls) | the pointer comes in `rsi` and the length in `rdx`, where Linux wants them, and the answer goes back in `rax`. Every register is kept but `rax`, `rcx`, `rdi` and `r11` | a convention is an argument of the compiler, and each routine has its own |
+| What it does | `write(out, t)` returns `Thing::ask(out, Request::write(1, t))`: the next answer, and the output afterwards | a routine is a relation between arguments and results, and may have several results |
 | Which buffers it changes | none for `write`, and the one that it fills for `read` | that is its summary |
 
 So each system call is one more routine with a small proof, and the compiler doesn't change with it. It costs a `call` and a `ret`, next to some hundred cycles in the kernel. An operation could be added later for that, with the same meaning.
@@ -1416,8 +1417,23 @@ so far, with this one, are the first ones of those that the program makes. They 
 For example, take `out.send_all(b"Hello!\n")` with the answers `[3]`. The meaning is a run with the calls `Hello!\n`, `lo!\n` and so on, where every answer after the first is the fixed one. The real run makes the first call, gets 3, makes the second, and is
 there. Its two calls are the first two of the meaning, which is all that can be said of a run that isn't over.
 
-**Where this stands.** The proofs of all stages carry a world, and C functions get what they got before (`serves_alone`). Next are `Ty::thing`, routines with code that is given, `write` with its proof, `out.send(b"Hello!\n")` as a program, and the step from
-`Walk` to `Proceeds`.
+**How the pieces meet.** [`given`](../../lib/native/given.hthr) is the list of these routines: a name, the types, and what the routine returns. A program calls one without having its code. So the meaning of a call has two cases: what the routine's code does if the program
+has it (`Some(c)`), and otherwise what `given` says. No program gives them another meaning, since the list is fixed. The names are 1 and 2, and the other routines have digests as names, which are far larger.
+
+`compile` puts the code of the ones that the program calls behind its own routines, and says in the layout that the program asks (`Layout.asks`). A caller of such a program has to allow it. The theorem about all calls, `serves_to`, goes by how deep they are. At the bottom it needs one thing of each routine
+that is called, `CanCall`, and that comes from the compiled code or from `given_right`.
+
+```heather
+theorem sends_right(out: Thing, text: List<BitVec(8)>):   // examples/asks: `text` is sent twice
+    Answers(compile_native(…, [two_sends]), …, two_sends.f, (out, (text, ())), both_sent(out, text))
+```
+
+This goes from `Thing::ask` to the bytes. The two answers and the output after the second call are in `both_sent`.
+
+*Refused:* a function for C that makes a system call. C would get a number that doesn't depend on the arguments alone, and the statement about such functions has no place for that. An object file tests it for each routine (`asks_nothing`).
+
+**What is left.** `read` doesn't make these calls yet: `out.send(t)` has to become the routine `write`. The routine `read` changes a buffer of its caller, so its summary names that buffer beside the input, and Linux has to leave everything else as it was. The start of a program and its exit are there, by hand, in
+[`Programs/Hello`](../../lib/x86/Thread/Programs/Hello.hthr). Then comes the step from `Walk` to `Proceeds`.
 
 ### What isn't compiled yet
 
@@ -1441,7 +1457,7 @@ The aim is that a program is refused only for something that its author can see.
 | an item of an old buffer is used, or a call that changes a buffer gets two that may be the same. The length of an old buffer is fine, since it can't change | the author, in the source | ownership (§13). Then a theorem: a program that keeps to it never needs a description that is `changed` |
 | at most 8 words of results | nobody should | places in the caller's frame |
 | code and frames below 2 GiB, and fewer than 2³² ways to return | the author | stays, as a condition on sizes |
-| every routine that is called is given to `compile` | the author | stays |
+| every routine that is called is given to `compile`, or is a system call | the author | stays |
 | the plan for the registers passes, `assign` | nobody | done: `needs_no_plan`, below |
 | the moves into a label's words are in order, `sorted_out` | nobody | done: `sent_sorted` |
 | what goes to a label fits what is known there: which buffers it may be, and which have changed (`names_fit`) | nobody | done: `agrees`, below |
@@ -1469,7 +1485,7 @@ out when a program is compiled.
 *A loop* needs what is true in every round, so `look_around` looks again until nothing new comes out. That a certain number of looks is enough would be a proof about counting. It isn't needed: if the looks run out,
 each buffer may be any of them. That is less than could be known, and it is right for every loop. `settle` does the same for the summaries of routines that call each other. Neither has happened.
 
-`has_code` puts the pieces together. For C's convention there are four things that can keep a routine from having code: its own code (`ok`), more than eight words of results, in it or in what it calls, and a frame of 2 GiB.
+`has_code` puts the pieces together. For C's convention, with the one of each system call beside it, there are four things that can keep a routine from having code: its own code (`ok`), more than eight words of results, in it or in what it calls, and a frame of 2 GiB.
 
 **A plan can never fail**, because none is needed. `in_slots` makes code without any choice: each word has a slot of its own, an instruction takes its operands to the registers 0
 to 3, computes there, and puts the result back.
