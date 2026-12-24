@@ -149,7 +149,7 @@ Often one also wants to know that something is as before. [No word is needed for
 - **What it assigns only in some rounds** needs a sentence, because it depends on what happened. In `cat`, `errors` stays as it was *if all went well*. That is one more thing that the loop keeps (checked, `cat_is_quiet`):
 
 ```heather
-Loop::keeps(cat::loop<R, D, O, E>, λ _ now => now.snd.snd.snd = true → now.snd.snd.fst = errors, …, round = …)
+Loop::keeps(cat::loop<R, D, O, E>, λ _ now => now.fine = true → now.errors = errors, …, round = …)
 // with names:  apply Loop::keeps(λ _ now => now.fine → now.errors = errors);
 ```
 
@@ -266,7 +266,7 @@ Union-find. `Walk` says that the walk is still below the same top, and that the 
 
 The others are whole in [checksum.hthr](../../examples/loops-sketch/checksum.hthr) (17 lines with its statement), [search.hthr](../../examples/loops-sketch/search.hthr) (21) and [root.hthr](../../examples/loops-sketch/root.hthr) (18).
 
-- `checksum` shows what the direction does. The proof before it began with the *second* loop, because the first had to say what the second will do with its result. Forwards, the first fact is called `by_sixteen`, and the second loop starts with it. [The program in the race](../../bench/programs/checksum/checksum.hthr) has this proof now.
+- `checksum` shows what the direction does. The proof before it began with the *second* loop, because the first had to say what the second will do with its result. Forwards, the first fact is called `by_sixteen`, and the second loop starts with it. [`checksum_by_hand` in the race](../../bench/programs/checksum_by_hand/checksum_by_hand.hthr) has this proof now.
 - It also shows what the *facts* do. Minus about the older proof: "The proof feels overly complex and indirect, should take some lessons from the cat code. the `let laws: CommMonoid` ... why does that have to be defined at all, etc. Wonky." The laws, `flip`, `chain` and `rw(next)` were there because the library's facts were equations about `left`. Now they say what a round needs: [`sum_start`, `sum_next` and `sum_end`](../../lib/std/data/list/sum_loop.hthr) take `so_far` and give the same claim after the round. So **a fact for a loop should have the form of its `start`, `round` or `end`**, and the arithmetic in it (`next = i + 1`) should be a default.
 - `cat` got a little *longer* than [it is today](../../examples/world/cat.hthr): 11 lines for 10, and 829 characters for 625. It says forwards what it does, but the state is written as a tuple three times, and the laws of `++` are called by name.
   So the direction alone doesn't answer Minus. The names and the way in which `one_does` is used do.
@@ -429,7 +429,7 @@ Each is useful without the ones after it.
 | 2b | **`apply` for a goal with an arrow.** Today it leaves no goals if what is to be proved is itself `A → B`. [Issue](../../issues/apply-leaves-no-goals-if-the-goal-has-an-arrow.md) | claims such as `now.fine → …` | `apply` |
 | 3 | **The next test in the goal,** `if on: _`, also in the parts of a pair | rounds with an `if` | `condition.rs`, which can find that test already |
 | 4 | **A function with a theorem in the list stays closed,** in `ground` | `by ground(one_does)` | `ground` |
-| 5 | **Names for the state of a loop,** as [tuples with names](../../issues/tuples-with-names.md). Underneath they are the pairs of today, so the proofs that exist go on working | goals, messages, `now.out` | `loops.rs`, printing |
+| 5 | **Names for the state of a loop,** as [tuples with names](../../issues/tuples-with-names.md). Underneath they are the pairs of today, so the proofs that exist go on working | goals, messages, `now.out`. **Done** | `loops.rs`, `block.rs`, `named.rs` |
 | 6 | **`follow`** | the rest: it stops at the first loop, and prints it under `where` | a step like `rw` |
 
 1 to 4 make the four proofs short. 5 and 6 make them readable.

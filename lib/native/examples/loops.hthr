@@ -179,3 +179,32 @@ fn mark_every(xs: List<u8>, n, step: u64, fits: n.toNat() <= len(xs)) → List<u
 }
 
 fn mark_every::native → Native(mark_every) { by read }
+
+// Two places that go up, `i` never past `j`. So `lo <= i` and `i <= j` hold in each round, and only
+// `j < hi - 1` is tested. The words below `c` are counted by `i`.
+fn count_below(xs: List<u32>, lo, hi: u64, c: u32, fits: hi.toNat() <= len(xs), some: lo < hi) → u64 {
+    let mut i = lo;
+    let mut j = lo;
+    while lo <= i && i <= j && j < hi - 1 {
+        if xs[j] < c {
+            i := i + 1;
+        }
+        j := j + 1;
+    }
+    i - lo
+}
+
+fn count_below::native → Native(count_below) { by read }
+
+// `16 <= n` is the same in each round, so it is tested once, before the loop.
+fn every_sixteenth(xs: List<u64>, n: u64, fits: n.toNat() <= len(xs)) → u64 {
+    let mut s: u64 = 0;
+    let mut i: u64 = 0;
+    while 16 <= n && i <= n - 16 {
+        s := s + xs[i];
+        i := i + 16;
+    }
+    s
+}
+
+fn every_sixteenth::native → Native(every_sixteenth) { by read }

@@ -63,6 +63,10 @@ fn an_order_has_to_go_down() {
             "this can't be what gets smaller: nothing says which values of `Bool` are smaller. An instance of `Descent` from"),
         ("fn f(n: ℕ, b: Bool) → ℕ decreases (n, b) { if b { f(n, false) } else { 0 } }",
             "this can't be what gets smaller: nothing says which values of `Nat × Bool` are smaller."),
+        ("fn f(n: ℕ) → ℕ decreases ℕ { if 0 < n { f(n - 1) } else { 0 } }",
+            ":2:26: error: this can't be what gets smaller: `Nat` is a type, and a value has to get smaller. Write the one that does at each call, as in `decreases n`\n"),
+        ("fn f(n, m: ℕ) → ℕ decreases (n, ℕ) { if 0 < n { f(n - 1, m) } else { 0 } }",
+            ":2:33: error: this can't be what gets smaller: `Nat` is a type"),
         ("fn f(n: ℕ) → ℕ decreases missing { if 0 < n { f(n - 1) } else { 0 } }",
             "this can't be what gets smaller: unknown name `missing`\n"),
         ("import std::data::list::work;\nfn f(todo: List<ℕ>) → ℕ decreases Work::mk(todo) { match todo { Nil => 0, Cons(n, rest) => f(rest) } }",
@@ -78,6 +82,8 @@ fn an_order_has_to_go_down() {
     wrong_refusals("descent-not-there", "", &[
         ("fn f(m, n: Nat) → Nat decreases (m, n) { f(m, n) }",
             "this can't be what gets smaller: a pair of numbers is compared from left to right with an order of the library. Add `import std::core;`\n"),
+        ("inductive Two { A, B }\nfn f(x: Two) → Nat decreases x { f(x) }",
+            "this can't be what gets smaller: its type is `Two`, and only numbers have an order here. The library has orders for other types. Add `import std::core;`\n"),
     ]);
 }
 

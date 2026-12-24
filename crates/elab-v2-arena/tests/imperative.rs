@@ -35,8 +35,11 @@ fn reassign_reads_previous_version() {
 
 #[test]
 fn branches_join_and_respect_shadowing() {
+    // The variables that an `if` changes come out of it as one tuple with their names.
     good(r#"
         inductive Bool { True, False }
+        struct Pair<A, B> { fst: A, snd: B }
+        fn Pair::Named(names: Nat, T: Sort) -> Sort { T }
         fn choose(b: Bool) -> Nat {
             var x := 1;
             var y := 2;

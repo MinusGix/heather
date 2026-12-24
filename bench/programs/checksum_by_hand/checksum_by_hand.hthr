@@ -38,7 +38,7 @@ theorem one_by_one_adds(xs: List<u32>): one_by_one(xs) = ∑ x ∈ xs, x {
 }
 
 // workaround: [[inferred-word-type-is-a-type-mismatch]]. That is why the facts about sums say `<u32>`.
-theorem checksum_by_hand_adds(xs: List<u32>, fits: len(xs) < 2 ^ 64): checksum_by_hand(xs) = ∑ x ∈ xs, x {
+theorem checksum_by_hand_adds(xs: List<u32>, fits: Fits<u64>(len(xs))): checksum_by_hand(xs) = ∑ x ∈ xs, x {
     let all := ∑ x ∈ xs, x;
     let left := λ(i: u64) => ∑ x ∈ drop(xs, i.toNat()), x;
 
@@ -60,4 +60,4 @@ theorem checksum_by_hand_adds(xs: List<u32>, fits: len(xs) < 2 ^ 64): checksum_b
         end = λ now over so_far => List::sum_end<u32>(so_far))
 }
 
-theorem checksum_by_hand_is_the_loop(xs: List<u32>, fits: len(xs) < 2 ^ 64): checksum_by_hand(xs) = one_by_one(xs) { chain(checksum_by_hand_adds(xs, fits), flip(one_by_one_adds(xs))) }
+theorem checksum_by_hand_is_the_loop(xs: List<u32>, fits: Fits<u64>(len(xs))): checksum_by_hand(xs) = one_by_one(xs) { chain(checksum_by_hand_adds(xs, fits), flip(one_by_one_adds(xs))) }
