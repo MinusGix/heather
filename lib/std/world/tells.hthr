@@ -39,10 +39,10 @@ fn Digits::from(k, n: ℕ) → Text {
 
 theorem Digits::front(j: ℕ): ∀ n: ℕ, places(Succ(j), n) = Cons(digit(n / 10 ^ j % 10), places(j, n)) {
     match j {
-        0 => λ n => cong(λ m => [digit(m % 10)], _, _, flip(div_one(n))),
+        0 => λ n => cong(λ m => [digit(m % 10)], _, _, div_one(n).symm),
         Succ(i) with (ih) => λ n => {
-            have down: n / 10 / 10 ^ i = n / 10 ^ Succ(i) := chain(div_div(n, 10, 10 ^ i, by omega, ten_pow_positive(i)), cong(λ m => n / m, _, _, chain(mul_comm(10, 10 ^ i), flip(tenfold(i)))));
-            chain(map_eq(λ(t: Text) => t ++ [digit(n % 10)], _, _, ih(n / 10)), cong(λ m => Cons(digit(m % 10), places(Succ(i), n)), _, _, down))
+            have down: n / 10 / 10 ^ i = n / 10 ^ Succ(i) := div_div(n, 10, 10 ^ i, by omega, ten_pow_positive(i)).trans(cong(λ m => n / m, _, _, mul_comm(10, 10 ^ i).trans(tenfold(i))));
+            map_eq(λ(t: Text) => t ++ [digit(n % 10)], _, _, ih(n / 10)).trans(cong(λ m => Cons(digit(m % 10), places(Succ(i), n)), _, _, down))
         },
     }
 }
@@ -63,7 +63,7 @@ theorem Digits::all(k, n: ℕ, big: 10 ^ k <= n): Digits::from(k, n) = places(Su
             have big: 10 ^ Succ(j) <= n := big;
             have more := tenfold(j);
             have less: 10 ^ j <= n := by omega;
-            if h: 10 ^ Succ(j) <= n { chain(cong(λ rest => Cons(digit(n / 10 ^ Succ(j) % 10), rest), _, _, ih(less)), flip(Digits::front(Succ(j))(n))) } else { false_elim(h(big)) }
+            if h: 10 ^ Succ(j) <= n { cong(λ rest => Cons(digit(n / 10 ^ Succ(j) % 10), rest), _, _, ih(less)).trans(Digits::front(Succ(j))(n).symm) } else { false_elim(h(big)) }
         },
     }
 }
@@ -72,7 +72,7 @@ theorem Digits::whole(k, n: ℕ, small: n < 10 ^ Succ(k)): Digits::from(k, n) = 
     match k generalizing (small) {
         0 => {
             have small: n < 10 := small;
-            chain(cong(λ m => [digit(m)], _, _, mod_of_lt(n, 10, small)), flip(decimal_one(n, n, by omega)))
+            cong(λ m => [digit(m)], _, _, mod_of_lt(n, 10, small)).trans(decimal_one(n, n, by omega).symm)
         },
         Succ(j) with (ih) => if big: 10 ^ Succ(j) <= n {
             have top: tens(Succ(j), n) <= 9 := {
@@ -86,8 +86,8 @@ theorem Digits::whole(k, n: ℕ, small: n < 10 ^ Succ(k)): Digits::from(k, n) = 
                 le_div_of_mul_le(n, 10 ^ Succ(j), 1, ten_pow_positive(Succ(j)), by omega)
             };
             have room: Succ(j) <= n := le_trans(_, _, _, below_power(Succ(j)), big);
-            have all: Digits::from(Succ(j), n) = decimal(n) := chain(Digits::all(Succ(j), n, big), flip(decimal_places(Succ(j), n, n, room, top, lead)));
-            chain(flip(Digits::here(j, n, big)), all)
+            have all: Digits::from(Succ(j), n) = decimal(n) := Digits::all(Succ(j), n, big).trans(decimal_places(Succ(j), n, n, room, top, lead).symm);
+            Digits::here(j, n, big).trans(all)
         } else { ih(by omega) },
     }
 }
@@ -126,7 +126,7 @@ theorem Digits::value(n, place: u64, k: ℕ, there: place.toNat() = 10 ^ k): (n 
         rw(there);
         ten_pow_positive(k)
     };
-    chain(BitVec::toNat_urem(n / place, 10), cong(λ m => m % 10, _, _, chain(BitVec::toNat_udiv(n, place, some), cong(λ d => n.toNat() / d, _, _, there))))
+    BitVec::toNat_urem(n / place, 10).trans(cong(λ m => m % 10, _, _, BitVec::toNat_udiv(n, place, some).trans(cong(λ d => n.toNat() / d, _, _, there))))
 }
 
 theorem Digits::first({ place: u64 }, there: place.toNat() = 10 ^ 0): place = 1 {
@@ -189,7 +189,7 @@ theorem File::sends_digit<F: Takes>(file: F, n, place: u64, trouble: Option<Erro
             } else {
                 have before: F.sent(file) = all := before;
                 rw(Digits::left_out(n, place, k, there, h));
-                chain(before, flip(append_nil(all)))
+                before.trans(append_nil(all).symm)
             }
         },
     }
@@ -230,7 +230,7 @@ theorem File::sends_number<F: Takes>(file: F, n: u64): {
 } {
     have start: (10_000_000_000_000_000_000: u64).toNat() = 10 ^ 19 := {
         have here: (10_000_000_000_000_000_000: u64).toNat() = 10_000_000_000_000_000_000 := by omega;
-        chain(here, Refl())
+        here.trans(Refl())
     };
     have all := File::sends_from(n, 19, file, 10_000_000_000_000_000_000, None, F.sent(file), start, Refl());
     rw(Digits::whole(19, n.toNat(), le_trans(_, _, _, BitVec::toNat_lt_pow(n), le_of_leb(2 ^ 64, 10 ^ 20, Refl())))) in all;

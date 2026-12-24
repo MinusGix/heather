@@ -72,8 +72,8 @@ namespace Native {
 
     theorem hands_run({ own: Rights }, { base: Linear }, width: Width, count: Nat, pr: x86::Thread::Program::Program(own, base, hands_over(Room::mk(width, count, true))), v, w: View, n: Nat, start: w.rip = base, sp: w.gpr.rsp = v.gpr.rsp, mem: w.mem = v.mem, end_: w.gpr.r8 = w.gpr.rsp + bv(n, 64)): Eventually(own, λ x => Pair<x.rip = base + bv(List::length(Code::bytes(hands_over(Room::mk(width, count, true)))), 64), Pair<x.gpr.rsp = v.gpr.rsp, Pair<x.mem = v.mem, ArgsPassed(Room::mk(width, count, true), x, n)>>>, w) {
         match count generalizing (pr) {
-            Zero => x86::Thread::Program::Program::run(own := own, base := base, lines := hands_over(Room::mk(width, 0, true)), pr, [], _, 0, w, chain(start, flip(Linear::plus_zero(base))), λ us => (Refl(), (sp, (mem, (Refl(), (Refl(), chain(map_eq(λ(x: Bits(64)) => x - w.gpr.rsp, _, _, end_), taken_back(w.gpr.rsp, bv(n, 64))))))))),
-            Succ(k) => x86::Thread::Program::Program::run(own := own, base := base, lines := hands_over(Room::mk(width, Succ(k), true)), pr, [], _, 0, w, chain(start, flip(Linear::plus_zero(base))), λ us => (Refl(), (sp, (mem, (Refl(), (Refl(), chain(map_eq(λ(x: Bits(64)) => x - w.gpr.rsp, _, _, end_), taken_back(w.gpr.rsp, bv(n, 64)))))))))
+            Zero => x86::Thread::Program::Program::run(own := own, base := base, lines := hands_over(Room::mk(width, 0, true)), pr, [], _, 0, w, Eq::trans(start, Linear::plus_zero(base)), λ us => (Refl(), (sp, (mem, (Refl(), (Refl(), map_eq(λ(x: Bits(64)) => x - w.gpr.rsp, _, _, end_).trans(taken_back(w.gpr.rsp, bv(n, 64))))))))),
+            Succ(k) => x86::Thread::Program::Program::run(own := own, base := base, lines := hands_over(Room::mk(width, Succ(k), true)), pr, [], _, 0, w, Eq::trans(start, Linear::plus_zero(base)), λ us => (Refl(), (sp, (mem, (Refl(), (Refl(), map_eq(λ(x: Bits(64)) => x - w.gpr.rsp, _, _, end_).trans(taken_back(w.gpr.rsp, bv(n, 64)))))))))
         }
     }
 
@@ -83,18 +83,18 @@ namespace Native {
     theorem search_runs({ own: Rights }, { base: Linear }, r: Room, sound: Rights::Sound(own), first: Code::RightWith(own.features, LastText::code), second: Code::RightWith(own.features, hands_over(r)), held: Rights::Holds(own, base, Code::bytes(arguments_code(r))), v: View, start: v.rip = base, most, n: Nat, texts: List<List<Byte>>, some: List::length(texts) = Succ(n), g: LastText::Given(own, v, most, texts)): Eventually(own, Searched(r, v, most, texts, base + bv(arguments_size(r), 64)), v) {
         match r generalizing (second, held) {
             Room::mk(width, count, args) => match args generalizing (held) {
-                false => Eventually::now(v, Searched(size = most, fits = le_refl(_), all = g.all, rip = chain(start, flip(Linear::plus_zero(base))), sp = Refl(), mem = Refl(), passed = ())),
+                false => Eventually::now(v, Searched(size = most, fits = le_refl(_), all = g.all, rip = start.trans(Linear::plus_zero(base).symm), sp = Refl(), mem = Refl(), passed = ())),
                 true => {
                     let r := Room::mk(width, count, true);
                     let two := held_parts(own, Code::bytes(LastText::code), Code::bytes(hands_over(r)))(base, held);
                     have one: x86::Thread::Program::Program(own, base, LastText::code) := x86::Thread::Program::Program(sound = sound, right = first, placed = Code::placed_in(own, base, LastText::code, Code::bytes(hands_over(r)), held));
-                    have next: x86::Thread::Program::Program(own, base + bv(36, 64), hands_over(r)) := x86::Thread::Program::Program(sound = sound, right = second, placed = Code::placed_in(own, base + bv(36, 64), hands_over(r), Nil, eq_subst_r(λ(bytes: List<Byte>) => Rights::Holds(own, base + bv(36, 64), bytes), flip(append_nil(Code::bytes(hands_over(r)))), two.snd)));
+                    have next: x86::Thread::Program::Program(own, base + bv(36, 64), hands_over(r)) := x86::Thread::Program::Program(sound = sound, right = second, placed = Code::placed_in(own, base + bv(36, 64), hands_over(r), Nil, eq_subst_r(λ(bytes: List<Byte>) => Rights::Holds(own, base + bv(36, 64), bytes), append_nil(Code::bytes(hands_over(r))), two.snd)));
                     Eventually::then(LastText::finds(one, v, start, most, n, texts, some, g), λ w f => {
                         have rip: w.rip = base + bv(36, 64) := map_eq(λ(w: View) => w.rip, _, _, f.at_);
                         have sp: w.gpr.rsp = v.gpr.rsp := map_eq(λ(w: View) => w.gpr.rsp, _, _, f.at_);
                         have mem: w.mem = v.mem := map_eq(λ(w: View) => w.mem, _, _, f.at_);
-                        have end_: w.gpr.r8 = w.gpr.rsp + bv(f.size, 64) := chain(map_eq(λ(w: View) => w.gpr.r8, _, _, f.at_), map_eq(λ(sp: Linear) => sp + bv(f.size, 64), _, _, flip(sp)));
-                        Eventually::weaken(hands_run(width, count, next, v, w, f.size, rip, sp, mem, end_), λ x h => Searched(size = f.size, fits = f.fits, all = f.all, rip = chain(h.fst, Linear::plus_plus(base, 36, List::length(Code::bytes(hands_over(r))))), sp = h.snd.fst, mem = h.snd.snd.fst, passed = h.snd.snd.snd))
+                        have end_: w.gpr.r8 = w.gpr.rsp + bv(f.size, 64) := map_eq(λ(w: View) => w.gpr.r8, _, _, f.at_).trans(map_eq(λ(sp: Linear) => sp + bv(f.size, 64), _, _, sp.symm));
+                        Eventually::weaken(hands_run(width, count, next, v, w, f.size, rip, sp, mem, end_), λ x h => Searched(size = f.size, fits = f.fits, all = f.all, rip = h.fst.trans(Linear::plus_plus(base, 36, List::length(Code::bytes(hands_over(r))))), sp = h.snd.fst, mem = h.snd.snd.fst, passed = h.snd.snd.snd))
                     })
                 }
             }

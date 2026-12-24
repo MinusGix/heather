@@ -137,7 +137,7 @@ namespace Native {
     theorem args_kept(width: Width, k: Nat, args: Bool, v, w: View, sp: w.gpr.rsp = v.gpr.rsp, same: SameThree(v, w), n: Nat, h: ArgsPassed(Room::mk(width, Succ(k), args), v, n)): ArgsPassed(Room::mk(width, Succ(k), args), w, n) {
         match args generalizing (h) {
             false => (),
-            true => (chain(same.fst, chain(h.fst, flip(sp))), (chain(same.snd.fst, chain(h.snd.fst, flip(sp))), chain(same.snd.snd, h.snd.snd)))
+            true => (Eq::trans(same.fst, Eq::trans(h.fst, sp)), (Eq::trans(same.snd.fst, Eq::trans(h.snd.fst, sp)), same.snd.snd.trans(h.snd.snd)))
         }
     }
 
@@ -152,7 +152,7 @@ namespace Native {
                     let one := two_parts(own, la, [i], [j], there);
                     let P1 := λ(w: View) => Pair<w.gpr.rsp = v.gpr.rsp, Pair<w.gpr.rdi = room_start, Pair<w.mem = v.mem, SameThree(v, w)>>>;
                     let P2 := λ(w: View) => Pair<w.gpr.rsp = v.gpr.rsp, Pair<w.gpr.rdi = room_start, Pair<w.gpr.rsi = Bits::zext(64, BitVec::ofNat(count, n := 32)), Pair<w.mem = v.mem, SameThree(v, w)>>>>;
-                    Eventually::then(line_does(own, sound, P1, v, la, _, i, Refl(), at_, one.fst, λ u => ((), (Refl(), (small_word(room_at, le_of_leb(_, _, Refl())), (Refl(), (Refl(), (Refl(), Refl()))))))), λ x h => Eventually::weaken(line_does(own, sound, P2, x, _, _, j, Refl(), h.snd, one.snd, λ u => ((), (h.fst.fst, (h.fst.snd.fst, (Refl(), (h.fst.snd.snd.fst, h.fst.snd.snd.snd)))))), λ z e => WithRoom::mk(e.snd, e.fst.fst, e.fst.snd.snd.snd.fst, (e.fst.snd.fst, chain(e.fst.snd.snd.fst, small_word(count, small))), args_kept(width, n, args, v, z, e.fst.fst, e.fst.snd.snd.snd.snd))))
+                    Eventually::then(line_does(own, sound, P1, v, la, _, i, Refl(), at_, one.fst, λ u => ((), (Refl(), (small_word(room_at, le_of_leb(_, _, Refl())), (Refl(), (Refl(), (Refl(), Refl()))))))), λ x h => Eventually::weaken(line_does(own, sound, P2, x, _, _, j, Refl(), h.snd, one.snd, λ u => ((), (h.fst.fst, (h.fst.snd.fst, (Refl(), (h.fst.snd.snd.fst, h.fst.snd.snd.snd)))))), λ z e => WithRoom::mk(e.snd, e.fst.fst, e.fst.snd.snd.snd.fst, (e.fst.snd.fst, e.fst.snd.snd.fst.trans(small_word(count, small))), args_kept(width, n, args, v, z, e.fst.fst, e.fst.snd.snd.snd.snd))))
                 }
             }
         }
@@ -183,8 +183,8 @@ namespace Native {
         match n {
             Zero => λ _ i low => false_elim(none_there(i, low)),
             Succ(n) with (ih) => λ p i low => match i generalizing (low) {
-                Zero => map_eq(λ(a: Linear) => Bytewise::word(m, bits(w), bytes_of(w), a), _, _, chain(map_eq(λ(k: Nat) => BitVec::add(p, BitVec::ofNat(k)), _, _, mul_zero(bytes_of(w))), Linear::plus_zero(p))),
-                Succ(i) => chain(map_eq(λ(a: Linear) => Bytewise::word(m, bits(w), bytes_of(w), a), _, _, flip(chain(Linear::plus_plus(p, bytes_of(w), bytes_of(w) * i), map_eq(λ(k: Nat) => BitVec::add(p, BitVec::ofNat(k)), _, _, times_next(bytes_of(w), i))))), ih(_, i, one_down(low)))
+                Zero => map_eq(λ(a: Linear) => Bytewise::word(m, bits(w), bytes_of(w), a), _, _, map_eq(λ(k: Nat) => BitVec::add(p, BitVec::ofNat(k)), _, _, mul_zero(bytes_of(w))).trans(Linear::plus_zero(p))),
+                Succ(i) => Eq::trans(map_eq(λ(a: Linear) => Bytewise::word(m, bits(w), bytes_of(w), a), _, _, Linear::plus_plus(p, bytes_of(w), bytes_of(w) * i).trans(map_eq(λ(k: Nat) => BitVec::add(p, BitVec::ofNat(k)), _, _, times_next(bytes_of(w), i)))), ih(_, i, one_down(low)))
             }
         }
     }
