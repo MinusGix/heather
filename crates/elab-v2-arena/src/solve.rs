@@ -392,6 +392,9 @@ pub(super) struct Arena {
     /// Closed terms without holes, as the kernel has them.
     pub(super) sent: Memo<ExprId, heather_k1::Expr>,
     pub(super) questions: super::ask::Questions,
+    /// The instances that were tried in this declaration and don't fit, each with
+    /// the type and the instances that were in scope.
+    pub(super) misfits: HashSet<Vec<u64>>,
     /// The same for the current [Arena::rewrite] alone.
     rewritten: super::side::Rewritten,
     seen: super::side::Marks,
@@ -577,6 +580,7 @@ impl Arena {
         self.rollback(Mark(0, 0, 0, Default::default(), Default::default(), (0, 0), [0; 4]));
         self.leaves.clear();
         self.questions.clear();
+        self.misfits.clear();
         self.stated = 0;
         self.has_lets = false;
         // A declaration's cost must not depend on the ones before it.

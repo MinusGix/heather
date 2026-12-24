@@ -3,85 +3,52 @@ import std::world;
 import std::text::decimal;
 import std::tactic::ground;
 
-// `None` if no more lines come.
-fn ask<R: Read, W: Write>(from: &mut R, out: &mut W, question: Text) → Option<Nat> decreases R.left(from) {
-    out.write(question);
-    match pull(from) {
-        none(after) => {
-            from := after;
-            None
-        },
-        some(line, after, _) => {
-            from := after;
-            match number(line) {
-                Some(n) => Some(n),
-                None => {
-                    out.write(b"Please type a number.\n");
-                    ask(&mut from, &mut out, question)
-                },
-            }
-        },
-    }
-}
+fn question → Text { b"How old are you? " }
 
-fn next_year<R: Read, W: Write>(lines: &mut R, out: &mut W) {
-    match ask(&mut lines, &mut out, b"How old are you? ") {
+fn again → Text { b"Please type a number.\n" }
+
+fn next_year<T: Terminal>(terminal: &mut T) {
+    match ask_until(&mut terminal, question, number, again) {
         None => (),
         Some(n) => {
-            out.write(b"Next year you will be ");
-            out.write(decimal(n + 1));
-            out.write(b".\n");
+            terminal.write(b"Next year you will be ");
+            terminal.write(decimal(n + 1));
+            terminal.write(b".\n");
         },
     }
 }
 
-theorem talk: {
-    let mut lines := Lines::new([b"ol", b"d\n4", b"1\nbye\n"]);
-    let mut out := b"";
-    next_year(&mut lines, &mut out);
-    out = b"How old are you? Please type a number.\nHow old are you? Next year you will be 42.\n" ∧ lines.text = b"bye\n"
-} { ⟨Refl(), Refl()⟩ }
-
-// # What it does
-// The first line that is a number, and the lines after it.
-fn answer(lines: List<Text>) → Option<Pair<Nat, List<Text>>> {
-    match lines {
-        Nil => None,
-        Cons(line, rest) => match number(line) {
-            None => answer(rest),
-            Some(n) => Some((n, rest)),
-        },
-    }
-}
-
-theorem answer_next(line: Text, rest: List<Text>): answer(Cons(line, rest)) = match number(line) {
-    None => answer(rest),
-    Some(n) => Some((n, rest)),
+// Bo looks at the screen, and answers only when the question is there.
+theorem bo: {
+    let mut someone := Someone::new([(question, b"old\n"), (question, b"41\n")]);
+    next_year(&mut someone);
+    someone.screen = b"How old are you? Please type a number.\nHow old are you? Next year you will be 42.\n"
 } { Refl() }
 
-// The answer is the first line that is a number. The lines after it are still to come, for
-// whoever asks next.
-theorem ask_answers<R: Read, W: Write>(from: R, out: W, question: Text): {
-    let typed := coming(from);
-    match ask(&mut from, &mut out, question) {
-        None => answer(typed) = None,
-        Some(n) => answer(typed) = Some((n, coming(from))),
+// # At any terminal
+fn reply(got: Option<Nat>) → List<Said> {
+    match got {
+        None => [],
+        Some(n) => [Said::shown(b"Next year you will be "), Said::shown(decimal(n + 1)), Said::shown(b".\n")],
     }
+}
+
+// Every question is shown before its answer is typed. The one that counts is the first that is
+// a number, and the reply comes after it.
+theorem next_year_says<T: Talks>(terminal: T): {
+    let was := terminal.said;
+    next_year(&mut terminal);
+    ∃ got: Option<Nat>, ∃ happened: List<Said>, Said::Until(question, number, again, got, happened) ∧ terminal.said = was ++ happened ++ reply(got)
 } {
-    Read::induct(λ(from: R) => ∀ out: W, match ask(from, out, question) {
-        (None, _) => answer(coming(from)) = None,
-        (Some(n), (after, _)) => answer(coming(from)) = Some((n, coming(after))),
-    }, λ from later out => {
-        rw(ask_eq(from, out, question), pull_is(from, _, _), coming_next(from));
-        match R.next(from) {
-            (None, _) => Refl(),
-            (Some(line), after) => {
-                rw(answer_next(line, coming(after)));
-                match number(line) {
-                    None => later(_),
-                    Some(_) => Refl(),
-                }
+    let ⟨happened, then, asked⟩ := ask_until_says(terminal, question, number, again);
+    ⟨(ask_until(terminal, question, number, again)).fst, happened, asked, {
+        rw(next_year);
+        match ask_until(terminal, question, number, again) generalizing (then) {
+            (None, _) => chain(then, map_eq(λ later => T.said(terminal) ++ later, _, _, flip(append_nil(happened)))),
+            (Some(n), after) => {
+                rw(T.shows(_, _), T.shows(_, _), T.shows(_, _), then);
+                by ground(append_assoc)
             },
         }
-    }, from, out)
+    }⟩
 }

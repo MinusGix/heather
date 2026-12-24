@@ -1,7 +1,7 @@
 # sum: one loop and one running total
 
-2026-12-24 13:05 UTC, commit 7bd18ad01  
-Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
+2026-12-24 14:16 UTC, commit 53cc62933  
+Intel(R) Xeon(R) Processor @ 2.80GHz, family 6 model 85, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
 The same loop as gcc's, instruction for instruction. gcc's vectors bring another 2.5 times.
@@ -10,9 +10,9 @@ Cycles for one word: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 4,096 | 1.00 (1.00) | 0.99 (1.00) | 0.39 (0.39) | 0.37 (0.37) |
-| 131,072 | 0.96 (0.98) | 0.97 (0.98) | 0.35 (0.36) | 0.35 (0.35) |
-| 4,194,304 | 1.07 (1.07) | 1.04 (1.06) | 0.53 (0.62) | 0.55 (0.56) |
+| 4,096 | 1.02 (1.43) | 1.43 (1.97) | 0.39 (0.39) | 0.52 (0.56) |
+| 131,072 | 0.98 (1.43) | 1.40 (1.93) | 0.36 (0.37) | 0.55 (0.66) |
+| 4,194,304 | 1.70 (2.44) | 1.81 (2.10) | 0.48 (0.95) | 1.33 (1.74) |
 | instructions | 5.03 | 5.02 | 1.23 | 2.32 |
 | bytes of code | 48 | 35 | 297 | 119 |
 

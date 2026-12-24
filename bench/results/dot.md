@@ -1,7 +1,7 @@
 # dot: two lists in step, and a multiplication
 
-2026-12-24 13:05 UTC, commit 7bd18ad01  
-Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
+2026-12-24 14:16 UTC, commit 53cc62933  
+Intel(R) Xeon(R) Processor @ 2.80GHz, family 6 model 85, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
 The same loop as gcc's, instruction for instruction. gcc's vectors bring another 2 times.
@@ -10,9 +10,9 @@ Cycles for one word: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 4,096 | 1.01 (1.01) | 1.00 (1.01) | 0.52 (0.52) | 0.71 (0.72) |
-| 65,536 | 1.02 (1.02) | 0.99 (1.02) | 0.49 (0.49) | 0.69 (0.69) |
-| 2,097,152 | 1.33 (1.42) | 1.40 (1.45) | 1.02 (1.06) | 1.06 (1.07) |
+| 4,096 | 1.52 (1.54) | 1.54 (2.05) | 0.52 (0.60) | 0.73 (0.73) |
+| 65,536 | 1.54 (2.43) | 1.54 (2.20) | 0.50 (0.64) | 0.71 (0.73) |
+| 2,097,152 | 1.92 (3.67) | 1.87 (3.19) | 0.85 (1.69) | 1.42 (1.51) |
 | instructions | 7.07 | 7.03 | 1.72 | 3.82 |
 | bytes of code | 95 | 55 | 373 | 159 |
 

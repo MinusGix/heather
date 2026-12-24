@@ -1,0 +1,272 @@
+// One round of `cat` for a file that was opened: it is shown and closed, and if something was wrong, `cat` says so.
+// This file is ours.
+import std::core::loop::{ chain };
+import std::data::list::list;
+import std::num;
+import std::tactic;
+import std::world::error::{ Error };
+import std::world::error;
+import x86::Arith::Scalar;
+import x86::Base::Bits;
+import x86::Base::Size;
+import x86::Config::Feature;
+import x86::Init::Basic;
+import x86::State::Regs;
+import x86::State::Segment;
+import x86::Std::BitVec;
+import x86::Std::List;
+import x86::Syntax::Operand;
+import x86::Thread::Asm;
+import x86::Thread::Calls;
+import x86::Thread::Compare;
+import x86::Thread::Conversation;
+import x86::Thread::Copy;
+import x86::Thread::Encoded;
+import x86::Thread::Exchanges::{ Reads };
+import x86::Thread::Exchanges;
+import x86::Thread::Image;
+import x86::Thread::Linux;
+import x86::Thread::Outside;
+import x86::Thread::Path;
+import x86::Thread::Pieces;
+import x86::Thread::Placed;
+import x86::Thread::Proceeds;
+import x86::Thread::Program::{ Program };
+import x86::Thread::Program;
+import x86::Thread::Programs::Cat::Between;
+import x86::Thread::Programs::Cat::Calls;
+import x86::Thread::Programs::Cat::Code;
+import x86::Thread::Programs::Cat::Complains;
+import x86::Thread::Programs::Cat::Digits;
+import x86::Thread::Programs::Cat::Explains;
+import x86::Thread::Programs::Cat::Opens;
+import x86::Thread::Programs::Cat::Reads;
+import x86::Thread::Programs::Cat::Rounds;
+import x86::Thread::Programs::Cat::Tells;
+import x86::Thread::Programs::Cat::Writes;
+import x86::Thread::Ranges::{ Range };
+import x86::Thread::Ranges;
+import x86::Thread::Rules;
+import x86::Thread::SendAll;
+import x86::Thread::Start;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::SysCallRuns;
+import x86::Thread::SystemCalls;
+import x86::Thread::Tree::{ Rights, Linear };
+import x86::Thread::View::{ View };
+import x86::Thread::View;
+import x86::Thread::WholeRun;
+
+namespace Cat {
+    // # What is left while a file is read
+    fn Left::reading(l: Left, count: Nat, file, out: List<Linux::Request>) → Left { Left { disk: l.disk, out: out, errors: l.errors, file: λ j => if beq(j, count) { file } else { l.file(j) }, status: l.status } }
+
+    theorem one_file(b: Bool, r: Linux::Request, rest, other: List<Linux::Request>): (if b { Cons(r, rest) } else { other }) = (if b { [r] } else { Nil }) ++ (if b { rest } else { other }) {
+        match b {
+            true => Refl(),
+            false => Refl()
+        }
+    }
+
+    theorem file_places(l: Left, count: Nat, out: List<Linux::Request>): World::Places(About::file(3 + count), λ file => (l.reading(count, file, out)).things) {
+        λ r rest i => match i {
+            process => Refl(),
+            disk => Refl(),
+            clock => Refl(),
+            file(n) => match n {
+                0 => Refl(),
+                1 => Refl(),
+                2 => Refl(),
+                Succ(Succ(Succ(j))) => one_file(beq(j, count), r, rest, l.file(j))
+            }
+        }
+    }
+
+    theorem out_places(l: Left, count: Nat, file: List<Linux::Request>): World::Places(About::output, λ out => (l.reading(count, file, out)).things) {
+        λ r rest i => match i {
+            process => Refl(),
+            disk => Refl(),
+            clock => Refl(),
+            file(n) => match n {
+                0 => Refl(),
+                1 => Refl(),
+                2 => Refl(),
+                Succ(Succ(Succ(j))) => Refl()
+            }
+        }
+    }
+
+    theorem done_file(l: Left, count: Nat, none: l.file(count) = Nil, j: Nat): (if beq(j, count) { Nil } else { l.file(j) }) = l.file(j) {
+        match here: beq(j, count) {
+            true => flip(chain(map_eq(l.file, _, _, same_sound(j, count, here)), none)),
+            false => Refl()
+        }
+    }
+
+    // Nothing is left of the file, as `l` says too.
+    theorem file_done(l: Left, count: Nat, none: l.file(count) = Nil, i: About): (l.reading(count, Nil, l.out)).things(i) = l.things(i) {
+        match i {
+            process => Refl(),
+            disk => Refl(),
+            clock => Refl(),
+            file(n) => match n {
+                0 => Refl(),
+                1 => Refl(),
+                2 => Refl(),
+                Succ(Succ(Succ(j))) => done_file(l, count, none, j)
+            }
+        }
+    }
+
+    theorem World::Owes::as ({ plan: World::Plan }, { answers: About → List<Linux::Reply> }, { o: World }, { left, left': About → List<Linux::Request> }, owes: World::Owes(plan, answers, o, left), same: (i: About) → left(i) = left'(i)): World::Owes(plan, answers, o, left') { World::Owes(so = λ i => chain(owes.so(i), map_eq(λ(l: List<Linux::Request>) => (o.thing(i)).asked ++ l, _, _, same(i))), early = owes.early) }
+
+    // # A file is open
+    record Reading(files: Nat → List<Linux::Reply>, s: Now, number: Bits(64), o: World) {
+        disk: (o.thing(About::disk)).answers = s.disk,
+        out: (o.thing(About::output)).answers = s.out.answers,
+        errors: (o.thing(About::errors)).answers = s.errors.answers,
+        out_number: s.out.number = bv(1, 64),
+        errors_number: s.errors.number = bv(2, 64),
+        one: o.numbers.file(bv(1, 64)) = Some(1),
+        two: o.numbers.file(bv(2, 64)) = Some(2),
+        count: o.numbers.count = 3 + Succ(s.count),
+        number: o.numbers.file(number) = Some(3 + s.count),
+        others: (j: Nat) → (s.count <= j) → (o.thing(About::file(3 + j))).answers = files(j),
+    }
+
+    fn closed(n: Numbers, number: Bits(64)) → Numbers { Numbers { file: λ x => if beq(x, number) { None } else { n.file(x) }, count: n.count } }
+
+    // From `o` to `o'` the file `j` was closed.
+    record Shut(j: About, number: Bits(64), o, o': World) {
+        numbers: o'.numbers = closed(o.numbers, number),
+        others: (i: About) → About::same(i, j) = false → (o'.thing(i)).answers = (o.thing(i)).answers,
+    }
+
+    // Behind the call that closes it.
+    record Shutting(base: Linear, plan: World::Plan, answers: About → List<Linux::Reply>, j: About, left: About → List<Linux::Request>, k: Held, number, r9: Bits(64), o, o': World, w: View) {
+        to: Goes_to(base, k, r9, w),
+        shut: Shut(j, number, o, o'),
+        owes: World::Owes(plan, answers, o', left),
+    }
+
+    theorem closes({ own: Rights }, { base: Linear }, { plan: World::Plan }, { answers: About → List<Linux::Reply> }, { j: About }, { left, left': About → List<Linux::Request> }, p: Program(mine(own), base, code), o: World, v: View, rip: v.rip = base + bv(165, 64), number: Bits(64), is: v.gpr.r10 = number, about: o.numbers.about(Linux::Request::close(number)) = j, other: About::same(plan.last, j) = false, takes: World::Takes(left, j, Linux::Request::close(number), left'), owes: World::Owes(plan, answers, o, left)): Proceeds(mine(own), Shutting(base, plan, answers, j, left', held(v), number, v.gpr.r9, o), λ o => World::Within(plan, answers, World::all_asked(o)), o, v) {
+        Proceeds::runs(o, v, Shuts(base, held(v), v.gpr.r10, v.gpr.r9), shuts(p, v, rip), λ w h => {
+            have here: SysCall::Here(mine(own), w) := eq_subst_l(λ(a: Linear) => Rights::Holds(mine(own), a, SysCall::bytes), h.rip, (Code::placed_from(mine(own), base, code, 173, p.placed)).fst);
+            have next: World::Owes(plan, answers, World::ask(o, j, Linux::Request::close(number)), left') := owes.asks(j, _, left', takes, other);
+            Proceeds::closes(Linux::Closing(here = here, number = h.rax, file = chain(h.rdi, is)), about, λ _ => next.waits, λ a rest got u => {
+                let w1 := Linux::behind(w, Linux::Service::close, a, u);
+                have rip1: w1.rip = base + bv(175, 64) := chain(map_eq(λ(a: Linear) => a + bv(2, 64), _, _, h.rip), Linear::plus_plus(base, 173, 2));
+                have goes: Eventually(mine(own), Goes_to(base, held(v), v.gpr.r9), w1) := J(λ k _ => Eventually(mine(own), Goes_to(base, k, v.gpr.r9), w1), J(λ r9 _ => Eventually(mine(own), Goes_to(base, held(w1), r9), w1), goes_to(p, w1, rip1), h.r9), h.same);
+                Proceeds::runs(_, w1, Goes_to(base, held(v), v.gpr.r9), goes, λ w2 to => Proceeds::ends(_, w2, Shutting(to = to, shut = Shut(numbers = Refl(), others = λ i away => World::others_after(o, j, _, i, away)), owes = next)))
+            })
+        })
+    }
+
+    theorem about_file({ n: Numbers }, { number: Bits(64) }, { k: Nat }, is: n.file(number) = Some(k)): n.about(Reads::read(number)) = About::file(k) ∧ n.about(Linux::Request::close(number)) = About::file(k) {
+        let of := λ(f: Option<Nat>) => match f {
+            Some(n) => About::file(n),
+            None => About::process
+        };
+        ⟨map_eq(of, _, _, is), map_eq(of, _, _, is)⟩
+    }
+
+    theorem closed_other(n: Numbers, number, x: Bits(64), other: beq(x, number) = false): (closed(n, number)).file(x) = n.file(x) { map_eq(λ(b: Bool) => if b { None<Nat> } else { n.file(x) }, _, _, other) }
+
+    theorem other_file(j, k: Nat, after: Succ(k) <= j): About::same(About::file(3 + j), About::file(3 + k)) = false {
+        have here: About::same(About::file(3 + j), About::file(3 + k)) = std::num::nat::same(j, k) := Refl();
+        chain(here, match same: std::num::nat::same(j, k) {
+            false => Refl(),
+            true => {
+                have is: j = k := same_sound(j, k, same);
+                false_elim(by omega)
+            }
+        })
+    }
+
+    // An open file never has the number of the output or the errors.
+    theorem still_open({ n: Numbers }, { number: Bits(64) }, { k: Nat }, is: n.file(number) = Some(k), x: Bits(64), { m: Nat }, has: n.file(x) = Some(m), other: ¬(k = m)): (closed(n, number)).file(x) = Some(m) {
+        match here: beq(x, number) {
+            false => {
+                have kept := closed_other(n, number, x, here);
+                chain(kept, has)
+            },
+            true => {
+                have x_is: x = number := BitVec::toNat_inj(x, number, same_sound(Bits::toNat(x), Bits::toNat(number), here));
+                false_elim(other(Option::some_inj(_, _, chain(flip(is), chain(map_eq(n.file, _, _, flip(x_is)), has)))))
+            }
+        }
+    }
+
+    // After it was shown and closed, all is as between two names.
+    theorem Reading::over({ files: Nat → List<Linux::Reply> }, { s: Now }, { number: Bits(64) }, { o, o', o'': World }, h: Reading(files, s, number, o), r: Reads, two: Two(About::file(3 + s.count), s.out.after_all(r.pieces), o, o'), shut: Shut(About::file(3 + s.count), number, o', o'')): Stand(files, s.shown(r), o'') {
+        have same: o''.numbers = closed(o.numbers, number) := chain(shut.numbers, map_eq(λ(n: Numbers) => closed(n, number), _, _, two.numbers));
+        Stand(disk = chain(shut.others(About::disk, Refl()), chain(two.others(About::disk, Refl(), Refl()), h.disk)), out = chain(shut.others(About::output, Refl()), two.out), errors = chain(shut.others(About::errors, Refl()), chain(two.others(About::errors, Refl(), Refl()), h.errors)), out_number = chain(all_number(s.out, r.pieces), h.out_number), errors_number = h.errors_number, one = {
+            rw(same);
+            still_open(h.number, _, h.one, by omega)
+        }, two = {
+            rw(same);
+            still_open(h.number, _, h.two, by omega)
+        }, count = {
+            rw(same);
+            h.count
+        }, others = λ j from => {
+            have away: About::same(About::file(3 + j), About::file(3 + s.count)) = false := other_file(j, s.count, from);
+            chain(shut.others(About::file(3 + j), away), chain(two.others(About::file(3 + j), away, Refl()), h.others(j, by omega)))
+        })
+    }
+
+    fn held_kept(k: Kept) → Held { Held { rbx: k.rbx, rbp: k.rbp, rsp: k.rsp, r12: k.r12, r14: k.r14, r15: k.r15, mem: k.mem } }
+
+    fn Held::shown(k: Held, broken: Bits(64), mem: Bytewise) → Held { k with { r12 = broken, mem = mem } }
+
+    // # The round
+    // From the first read to the next name. `more` is what is left for the names after this one.
+    theorem file_round({ own, given: Rights }, { base: Linear }, { plan: World::Plan }, { answers: About → List<Linux::Reply> }, { files: Nat → List<Linux::Reply> }, { rsp: Bits(64) }, { mem: Bytewise }, c: Whole(own, given, base, plan, rsp, mem), more: Left, name: List<Byte>, s: Now, none: more.file(s.count) = Nil, number: Bits(64), { rbx, place: Bits(64) }, marked: Linux::Marked(given, mem, rbx, name), o: World, v: View, rip: v.rip = base + bv(74, 64), r10: v.gpr.r10 = number, same: held(v) = s.held(rbx, place, rsp, v.mem), only: Range::Only(under(rsp), mem, v.mem), reading: Reading(files, s, number, o), owes: World::Owes(plan, answers, o, (Left::showing(s, number, Reads::of(number, files(s.count)), Left::telling(s.shown(Reads::of(number, files(s.count))), name, (Reads::of(number, files(s.count))).trouble, more))).things)): Proceeds(mine(own), Round(base, plan, answers, files, rsp, mem, (s.shown(Reads::of(number, files(s.count)))).told(name, (Reads::of(number, files(s.count))).trouble), place, more), λ o => World::Within(plan, answers, World::all_asked(o)), o, v) {
+        let r := Reads::of(number, files(s.count));
+        let s1 := s.shown(r);
+        let l := Left::telling(s1, name, r.trouble, more);
+        let j := About::file(3 + s.count);
+        let k := kept(v);
+        let close := [Linux::Request::close(number)];
+        have r12: v.gpr.r12 = bit(s.out.broken) := map_eq(λ(k: Held) => k.r12, _, _, same);
+        have rsp_is: v.gpr.rsp = rsp := map_eq(λ(k: Held) => k.rsp, _, _, same);
+        have reads: Shows(own, base, plan, answers, number, j, λ file out => (l.reading(s.count, file, out)).things, k) := Shows(program = c.program, low = c.low, file = λ out => file_places(l, s.count, out), out = λ file => out_places(l, s.count, file), other_file = not_last(c.last, j, Refl()), other_out = not_last(c.last, About::output, Refl()), apart = Refl(), apart' = Refl(), number = r10, room = eq_subst_l(λ(rsp: Bits(64)) => Rights::Writes(mine(own), under(rsp)), rsp_is, c.room));
+        have about := about_file(reading.number);
+        have amid: Amid(k, s.out, v) := Amid(same = map_eq(λ(r12: Bits(64)) => k.but(r12, v.mem), _, _, r12), only = Range::Only::none(k.buffer, v.mem));
+        Proceeds::then(shows(reads, close, l.out, files(s.count), o, about.left, λ t => about_output(reading.one, t), reading.others(s.count, le_refl(_)), s.out, reading.out_number, reading.out, owes, v, rip, amid), λ o1 w h => {
+            have r10: w.gpr.r10 = number := chain(map_eq(λ(k: Kept) => k.r10, _, _, h.amid.same), r10);
+            have about1: o1.numbers.about(Linux::Request::close(number)) = j := eq_subst_l(λ(n: Numbers) => n.about(Linux::Request::close(number)) = j, h.two.numbers, about.right);
+            have held1: held(w) = s1.held(rbx, place, rsp, w.mem) := chain(map_eq(λ(k: Kept) => held_kept(k), _, _, h.amid.same), map_eq(λ(k: Held) => k.shown(bit(s1.out.broken), w.mem), _, _, same));
+            have only1: Range::Only(under(rsp), mem, w.mem) := Range::Only::then(only, eq_subst_r(λ(rsp: Bits(64)) => Range::Only(under(rsp), v.mem, w.mem), rsp_is, h.amid.only));
+            Proceeds::then(closes(c.program, o1, w, h.rip, number, r10, about1, not_last(c.last, j, Refl()), file_places(l, s.count, l.out)(Linux::Request::close(number), Nil), h.owes), λ o2 w2 g => {
+                have owes2: World::Owes(plan, answers, o2, l.things) := g.owes.as (file_done(l, s.count, none));
+                have stand: Stand(files, s1, o2) := reading.over(r, h.two, g.shut);
+                have mid: (held(w2) = held(w)) → Mid(plan, answers, files, rsp, mem, s1, rbx, place, l, o2, w2) := λ same2 => {
+                    have mem2: w2.mem = w.mem := map_eq(λ(k: Held) => k.mem, _, _, same2);
+                    Mid(same = eq_subst_l(λ(m: Bytewise) => held(w2) = s1.held(rbx, place, rsp, m), mem2, chain(same2, held1)), only = eq_subst_l(λ(m: Bytewise) => Range::Only(under(rsp), mem, m), mem2, only1), stand = stand, owes = owes2)
+                };
+                let Goal := λ(t: Option<Error>) => Proceeds(mine(own), Round(base, plan, answers, files, rsp, mem, s1.told(name, t), place, more), λ o => World::Within(plan, answers, World::all_asked(o)), o2, w2);
+                match h.tells {
+                    fine(is, whole) => match g.to {
+                        next(_, rip2, same2) => {
+                            have m := mid(same2);
+                            have rbx2: w2.gpr.rbx = rbx := map_eq(λ(k: Held) => k.rbx, _, _, m.same);
+                            have owes3: World::Owes(plan, answers, o2, (Left::telling(s1, name, None, more)).things) := eq_subst_r(λ(t: Option<Error>) => World::Owes(plan, answers, o2, (Left::telling(s1, name, t, more)).things), is, owes2);
+                            J(λ t _ => Goal(t), Proceeds::ends(o2, w2, Round(rip = rip2, mid = Mid(same = eq_subst_l(λ(rbx: Bits(64)) => held(w2) = (s1.told(name, None)).held(rbx, place, rsp, w2.mem), rbx2, m.same), only = m.only, stand = Stand(disk = stand.disk, out = stand.out, errors = stand.errors, out_number = stand.out_number, errors_number = stand.errors_number, one = stand.one, two = stand.two, count = stand.count, others = stand.others), owes = owes3))), flip(is))
+                        },
+                        tells(wrong, _, _, _) => false_elim(wrong(whole))
+                    },
+                    bad(is, wrong) => match g.to {
+                        next(whole, _, _) => false_elim(wrong(whole)),
+                        tells(_, rip2, r9, same2) => {
+                            have m := mid(same2);
+                            have is: r.trouble = Some(Error::mk(Bits::toNat(w2.gpr.r9))) := chain(is, map_eq(λ(x: Bits(64)) => Some(Error::mk(Bits::toNat(x))), _, _, flip(r9)));
+                            have owes3: World::Owes(plan, answers, o2, (Left::telling(s1, name, Some(Error::mk(Bits::toNat(w2.gpr.r9))), more)).things) := eq_subst_r(λ(t: Option<Error>) => World::Owes(plan, answers, o2, (Left::telling(s1, name, t, more)).things), is, owes2);
+                            J(λ t _ => Goal(t), tells_round(c, more, name, s1, marked, o2, w2, rip2, Mid(same = m.same, only = m.only, stand = m.stand, owes = owes3)), flip(is))
+                        }
+                    }
+                }
+            })
+        })
+    }
+}

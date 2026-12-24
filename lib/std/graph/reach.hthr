@@ -21,15 +21,15 @@ namespace Graph<V: Compare> {
 
     theorem after_mono(g: Graph<V>, { s, t: FinSet<V> }, h: s <= t): g.after(s) <= g.after(t) {
         λ b m => {
-            let ⟨a, there, e⟩ := (g.has_after(s, b)).mp(m);
-            (g.has_after(t, b)).mpr(⟨a, h(a, there), e⟩)
+            let ⟨a, there, e⟩ := g.has_after(s, b).mp(m);
+            g.has_after(t, b).mpr(⟨a, h(a, there), e⟩)
         }
     }
 
     theorem after_le(g: Graph<V>, s: FinSet<V>): g.after(s) <= g.nodes {
         λ b m => {
-            let ⟨a, _, e⟩ := (g.has_after(s, b)).mp(m);
-            (g.ends(e)).right
+            let ⟨a, _, e⟩ := g.has_after(s, b).mp(m);
+            g.ends(e).right
         }
     }
 
@@ -53,12 +53,12 @@ namespace Graph<V: Compare> {
                 rw(same);
                 Reaches::refl(g, a)
             } else {
-                let ⟨y, there, e⟩ := (g.has_after(s, x)).mp(by ground(FinSet::has_union(FinSet::single(a), g.after(s), x), FinSet::has_single(a, x), same, m));
+                let ⟨y, there, e⟩ := g.has_after(s, x).mp(by ground(FinSet::has_union(FinSet::single(a), g.after(s), x), FinSet::has_single(a, x), same, m));
                 Reaches::trans(ih(y, there), Reaches::edge(e))
             },
         );
         ⟨sound(b), λ h => Reaches::closed(
-            λ x y there e => by ground(step(y), (g.has_after(g.reach(a), y)).mpr(⟨x, there, e⟩)),
+            λ x y there e => by ground(step(y), g.has_after(g.reach(a), y).mpr(⟨x, there, e⟩)),
             by ground(step(a), FinSet::has_single(a, a), V.eq_bit(a, a)),
             h,
         )⟩

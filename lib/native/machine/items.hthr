@@ -1,0 +1,35 @@
+// The bytes of a buffer: each one is in one of its words, and all of them are in the buffer's area.
+// docs/native/compiler-design.md, section 12, explains it.
+import std::num::nat::{ div, mod, mul };
+import self::shows;
+
+namespace Native {
+    theorem byte_place(k, b, n: Nat, h: k < n * b): div(k, b) < n { div_lt_of_lt_mul(k, b, n, eq_subst_r(λ(m: Nat) => k < m, mul_comm(n, b), h)) }
+
+    theorem byte_parts(k, b: Nat): b * div(k, b) + mod(k, b) = k { chain(map_eq(λ(m: Nat) => m + mod(k, b), _, _, mul_comm(b, div(k, b))), div_mul_add_mod(k, b)) }
+
+    theorem item_end(b, n, i: Nat, h: i < n): b * i + b <= n * b { eq_subst_r(λ(m: Nat) => m <= n * b, chain(mul_comm(Succ(i), b), chain(mul_succ(b, i), add_comm(b, b * i))), mul_le_mono_r(b, Succ(i), n, h)) }
+
+    theorem some_bytes(w: Width): 0 < bytes_of(w) {
+        match w {
+            w8 => by omega,
+            w16 => by omega,
+            w32 => by omega,
+            w64 => by omega
+        }
+    }
+
+    // An address among the bytes of a buffer is in one of its items.
+    theorem in_item(w: Width, p: Bits(64), n: Nat, a: Linear, h: Range::Has(Range::mk(p, n * bytes_of(w)), a)): Range::Has(element(w, p, div(BitVec::toNat(BitVec::sub(a, p)), bytes_of(w))), a) {
+        let b := bytes_of(w);
+        let k := BitVec::toNat(BitVec::sub(a, p));
+        let start_ := BitVec::add(p, BitVec::ofNat(b * div(k, b)));
+        have there: BitVec::add(start_, BitVec::ofNat(mod(k, b))) = a := chain(Linear::plus_plus(p, b * div(k, b), mod(k, b)), chain(map_eq(λ(m: Nat) => BitVec::add(p, BitVec::ofNat(m)), _, _, byte_parts(k, b)), Linear::reach(p, a)));
+        eq_subst_r(λ(a: Linear) => Range::Has(element(w, p, div(k, b)), a), there, Range::at(start_, b, mod(k, b), mod_lt(k, b, some_bytes(w))))
+    }
+
+    // And every item is among them.
+    theorem item_in(w: Width, p: Bits(64), n, i: Nat, below: i < n): Range::Inside(element(w, p, i), Range::mk(p, n * bytes_of(w))) { Range::part(p, n * bytes_of(w), bytes_of(w) * i, bytes_of(w), item_end(bytes_of(w), n, i, below)) }
+
+    theorem bytes_inside(w: Width, m: Bytewise, r: Range, p: Bits(64), xs: List<BitVec(bits(w))>, h: Lies(w, m, r, p, xs)): Range::Inside(Range::mk(p, len(xs) * bytes_of(w)), r) { λ a in_ => h.inside(_, byte_place(_, _, _, in_), a, in_item(w, p, len(xs), a, in_)) }
+}
