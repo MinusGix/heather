@@ -18,6 +18,7 @@
 // The routine takes the buffer first, and after it only words. It may give the buffer back, at the
 // end of its results. Then it has to be as long as before.
 import std::core;
+import std::core::bool::{ impossible_ft };
 import std::core::loop;
 import std::word;
 import std::num::nat;
@@ -222,16 +223,25 @@ namespace Native {
 
     // # Which routine it is
     // What `f` leads to, if it is called with the memory, a place there, and a number of words.
+    fn is_some<A>(o: Option<A>) → Bool {
+        match o {
+            None => false,
+            Some(_) => true
+        }
+    }
+
+    // A routine with this name and these types is the entrance `e`.
+    fn as_entrance(e: Entrance, name: Nat, params: List<Ty>, ways: Ways()) → Option<Entrance> {
+        match Bool::and(Bool::and(leb(pow(2, 64), name), Entrance::fine(e)), Bool::and(is_some(same_all(same_ty, Entrance::params(e))(params)), is_some(same_all(same_all(same_ty), ways_out(e.ways))(ways)))) {
+            true => Some(e),
+            false => None
+        }
+    }
+
     fn entrance_as(name: Nat, params: List<Ty>, ways: Ways()) → Option<Entrance> {
         match params {
             Cons(t, Cons(u, Cons(v, rest))) => match t {
-                thing(k) => {
-                    let e = Entrance::mk(sub(name, pow(2, 64)), rest, ways_in(ways));
-                    match Entrance::fine(e) {
-                        true => Some(e),
-                        false => None
-                    }
-                },
+                thing(_) => as_entrance(Entrance::mk(sub(name, pow(2, 64)), rest, ways_in(ways)), name, params, ways),
                 _ => None
             },
             _ => None
@@ -239,6 +249,55 @@ namespace Native {
     }
 
     fn entrance_of(f: Routine) → Option<Entrance> { entrance_as(f.name, f.params, f.ways) }
+
+    theorem from_some<A>({ a, b: A }, o: Option<a == b>, h: is_some(o) == true): a == b {
+        match o generalizing (h) {
+            None => impossible_ft(h),
+            Some(e) => e
+        }
+    }
+
+    // It has the types of that.
+    struct Has_types(e: Entrance, params: List<Ty>, ways: Ways()) {
+        params_: Entrance::params(e) == params,
+        ways_: ways_out(e.ways) == ways
+    }
+
+    theorem as_entrance_types(e, d: Entrance, name: Nat, params: List<Ty>, ways: Ways(), h: as_entrance(e, name, params, ways) == Some(d)): Has_types(d, params, ways) {
+        have by_test: (b: Bool) → Bool::and(Bool::and(leb(pow(2, 64), name), Entrance::fine(e)), Bool::and(is_some(same_all(same_ty, Entrance::params(e))(params)), is_some(same_all(same_all(same_ty), ways_out(e.ways))(ways)))) == b → (match b {
+            true => Some(e),
+            false => None
+        }) == Some(d) → Has_types(d, params, ways) := |b| match b {
+            true => |yes, is_| {
+                let two = Bool::and_true_split(_, _, yes);
+                let types = Bool::and_true_split(_, _, two.right);
+                have mine: Has_types(e, params, ways) := Has_types::mk(from_some(_, types.left), from_some(_, types.right));
+                J(|d: Entrance, _: e == d| Has_types(d, params, ways), mine, Option::some_inj(_, _, is_))
+            },
+            false => |_, no| Option::none_ne_some(d, no)(_)
+        };
+        by_test(_, Refl(), h)
+    }
+
+    theorem entrance_types(name: Nat, params: List<Ty>, ways: Ways(), e: Entrance, h: entrance_as(name, params, ways) == Some(e)): Has_types(e, params, ways) {
+        match params generalizing (h) {
+            Nil => Option::none_ne_some(e, h)(_),
+            Cons(t, more) => match more generalizing (h) {
+                Nil => Option::none_ne_some(e, h)(_),
+                Cons(u, more) => match more generalizing (h) {
+                    Nil => Option::none_ne_some(e, h)(_),
+                    Cons(v, rest) => match t generalizing (h) {
+                        thing(k) => as_entrance_types(_, e, name, Cons(Ty::thing(k), Cons(u, Cons(v, rest))), ways, h),
+                        word(_) => Option::none_ne_some(e, h)(_),
+                        bit => Option::none_ne_some(e, h)(_),
+                        buffer(_) => Option::none_ne_some(e, h)(_),
+                        owning(_) => Option::none_ne_some(e, h)(_),
+                        lanes(_, _) => Option::none_ne_some(e, h)(_)
+                    }
+                }
+            }
+        }
+    }
 
     fn moved_through(D: Does(), e: Entrance, b: List<Ty>, w: Ways(), p: Option<Entrance::params(e) == b>, q: Option<ways_out(e.ways) == w>) → Vals(b) → Left(w) → Sort {
         match p {

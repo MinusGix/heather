@@ -35,6 +35,8 @@ import native::machine::parts;
 import native::machine::program;
 import native::machine::given;
 import native::given;
+import native::entrance;
+import native::machine::entrances;
 import native::machine::compiled;
 import native::machine::given_served;
 import native::compile;
@@ -153,8 +155,23 @@ namespace Native {
         }
     }
 
+    // Entrances aren't made in pieces yet.
+    fn no_entrances(fs: List<Routine>) → Bool {
+        match fs {
+            Nil => true,
+            Cons(f, _) with (rest) => and_then(Bool::not(is_some(entrance_of(f))), rest)
+        }
+    }
+
+    theorem no_entrance_in(f: Routine, fs: List<Routine>, in_: Member(f, fs), e: Entrance, is_: entrance_of(f) = Some(e)): no_entrances(fs) = true → Empty {
+        match in_ {
+            Member::head(_) => λ h => impossible_ft(chain(flip(map_eq(λ(o: Option<Entrance>) => Bool::not(is_some(o)), _, _, is_)), (both_true(_, _, h)).fst)),
+            Member::tail(_, _, _) with (ih) => λ h => ih((both_true(_, _, h)).snd)
+        }
+    }
+
     // The file has what these calls need, and none of them asks if it may not.
-    fn calls_there(asks: Bool, cs: List<Given>, fs: List<Routine>) → Bool { all_there(asks, cs, calls_made_by(fs, Given::all)) }
+    fn calls_there(asks: Bool, cs: List<Given>, fs: List<Routine>) → Bool { and_then(all_there(asks, cs, calls_made_by(fs, Given::all)), no_entrances(fs)) }
 
     theorem in_list_right(c: Given, cs: List<Given>, h: in_list(c, cs) = true): Member(c, cs) {
         match cs generalizing (h) {
@@ -188,7 +205,7 @@ namespace Native {
         }
     }
 
-    theorem calls_right(asks: Bool, cs: List<Given>, fs: List<Routine>, h: calls_there(asks, cs, fs) = true, c: Given, in_: Member(Given::routine(c), fs)): CallThere(asks, cs, c) { there_right(asks, cs, c, _, call_kept(fs, c, named_in(c, fs, in_), Given::all, in_all(c)), h) }
+    theorem calls_right(asks: Bool, cs: List<Given>, fs: List<Routine>, h: calls_there(asks, cs, fs) = true, c: Given, in_: Member(Given::routine(c), fs)): CallThere(asks, cs, c) { there_right(asks, cs, c, _, call_kept(fs, c, named_in(c, fs, in_), Given::all, in_all(c)), (both_true(_, _, h)).fst) }
 
     // The compiler makes these bytes of the routine, and its own tests pass. The optimizer uses
     // `rules`.
@@ -329,6 +346,15 @@ namespace Native {
     theorem file_there({ asks: Bool }, own: Rights, base: Linear, all: Contents, ok: FileFits(asks, all), there: Elf::Loaded(own, base, code_of(all))): InMemory(own, base, layout_in(asks, all), choose_plan((layout_in(asks, all)).conv), Optimize::improved_parts(ok.rules, routines(all))) {
         let t := Optimize::usual_tools(ok.rules);
         let here := λ(p: Part) => RoutineThere(own, base, layout_in(asks, all), choose_plan((layout_in(asks, all)).conv), p);
+        // The calls of each routine passed their test.
+        have checked: (f: Routine) → (c: Code(f.ways, Table::of_list(f.params))) → program_of(Optimize::improved_parts(ok.rules, routines(all)))(f) = Some(c) → calls_there(asks, all.given, calls_in(c)) = true := λ f c found => {
+            let was := before_better(t, routines(all), f, c, found);
+            let x := found_is(all, f, was.code, was.found);
+            let cs := all.given;
+            let tests := both_true(_, _, (placed_at(own, base, all, ok, there, _, x.x, x.is_)).made_);
+            let last := both_true(_, _, (both_true(_, _, (both_true(_, _, tests.snd)).snd)).snd);
+            eq_subst_r(λ(c: Code(f.ways, Table::of_list(f.params))) => calls_there(asks, cs, calls_in(c)) = true, was.better, eq_subst_r(λ(p: Part) => calls_there(asks, cs, calls_in((Optimize::improved_part(t, p)).code)) = true, x.part, (both_true(_, _, last.snd)).snd))
+        };
         InMemory::mk(λ f c found => {
             let was := before_better(t, routines(all), f, c, found);
             let x := found_is(all, f, was.code, was.found);
@@ -338,14 +364,12 @@ namespace Native {
             let x := found_is(all, f, was.code, was.found);
             let q := Given::routine(g);
             let cs := all.given;
-            let tests := both_true(_, _, (placed_at(own, base, all, ok, there, _, x.x, x.is_)).made_);
-            let last := both_true(_, _, (both_true(_, _, (both_true(_, _, tests.snd)).snd)).snd);
-            have fine_calls: calls_there(asks, cs, calls_in(c)) = true := eq_subst_r(λ(c: Code(f.ways, Table::of_list(f.params))) => calls_there(asks, cs, calls_in(c)) = true, was.better, eq_subst_r(λ(p: Part) => calls_there(asks, cs, calls_in((Optimize::improved_part(t, p)).code)) = true, x.part, (both_true(_, _, last.snd)).snd));
+            have fine_calls := checked(f, c, found);
             let right := calls_right(asks, cs, _, fine_calls, g, in_);
             let front := front_there(own, base, all, there);
             have not_ours: find(all, q) = None := not_found(all, q, before_none(t, routines(all), q, none));
             GivenThere::mk(front.offers, chain(map_eq(λ(x: Option<Placed>) => conv_of(x, q), _, _, not_ours), usual_given(g)), chain(map_eq(λ(x: Option<Placed>) => sum_of(x, q), _, _, not_ours), stranger_given(g)), map_eq(λ(x: Option<Placed>) => (facts_of(x)).slots, _, _, not_ours), right.may, eq_subst_l(λ(n: Nat) => Rights::Holds(own, after_bytes(base, n), Given::bytes(g)), map_eq(λ(x: Option<Placed>) => start_of(all, x, q), _, _, not_ours), given_there(own, base, g, cs, right.there)(_, front.there)))
-        })
+        }, λ f c found g in_ _ _ e is_ => false_elim(no_entrance_in(g, _, in_, e, is_)((both_true(_, _, checked(f, c, found))).snd)))
     }
 
     // So its routines answer what the routines in the list return.

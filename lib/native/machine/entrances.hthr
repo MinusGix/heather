@@ -190,16 +190,16 @@ namespace Native {
         }
     }
 
-    fn none_there(xs: List<Nat>) → Bool {
+    fn nothing_in(xs: List<Nat>) → Bool {
         match xs {
             Nil => true,
             Cons(_, _) => false
         }
     }
 
-    fn told_ok(e: Entrance, told: Summary) → Bool { and_then(all_first(told.wrote), and_then(either(Entrance::changes(e), none_there(told.wrote)), ways_ok(e.ways)(told.back))) }
+    fn told_ok(e: Entrance, told: Summary) → Bool { and_then(all_first(told.wrote), and_then(either(Entrance::changes(e), nothing_in(told.wrote)), ways_ok(e.ways)(told.back))) }
 
-    theorem some_there(xs: List<Nat>, i: Nat, in_: within(i, xs) = true, none: none_there(xs) = true): Empty {
+    theorem some_there(xs: List<Nat>, i: Nat, in_: within(i, xs) = true, none: nothing_in(xs) = true): Empty {
         match xs generalizing (in_, none) {
             Nil => impossible_ft(in_),
             Cons(_, _) => impossible_ft(none)
@@ -211,7 +211,7 @@ namespace Native {
         let b := both_true(_, _, a.snd);
         Told_right::mk(λ i on => first_only(told.wrote, a.fst)(i, on), λ i on => match bool_dec(Entrance::changes(e)) {
             Inl(yes) => yes,
-            Inr(no) => false_elim(some_there(told.wrote, i, on, chain(flip(map_eq(λ(b: Bool) => either(b, none_there(told.wrote)), _, _, no)), b.fst)))
+            Inr(no) => false_elim(some_there(told.wrote, i, on, chain(flip(map_eq(λ(b: Bool) => either(b, nothing_in(told.wrote)), _, _, no)), b.fst)))
         }, λ l homes on is_ a' in_ => first_only((nth_maybe(homes)(0)).near, ways_right(e.ways)(told.back, b.snd, l, homes, on, is_))(a', in_))
     }
 
@@ -347,6 +347,88 @@ namespace Native {
         match es {
             Nil => λ _ => (),
             Cons(_, _) with (ih) => λ at_ => encoded_both(_, _, encoded_both(_, _, encoded_lines(entrance_code), (Inl(Refl()), ())), ih(_))
+        }
+    }
+
+    theorem as_many_ways(ways: Ways()): many_ways(ways_out(ways)) = many_ways(ways) {
+        match ways {
+            Nil => Refl(),
+            Cons(_, rest) => match rest {
+                Nil => Refl(),
+                Cons(_, _) => Refl()
+            }
+        }
+    }
+
+    // # Words
+    theorem more_words(n, k: Nat): n <= n + k { by omega }
+
+    // # Words
+    theorem none_or_more(n, k: Nat): n + 0 <= n + k { by omega }
+
+    theorem count_goes_up(us: List<Ty>): (n: Nat) → n <= after_params(us)(n) {
+        match us {
+            Nil => λ n => le_refl(n),
+            Cons(u, _) with (ih) => λ n => le_trans(_, _, _, more_words(n, words_in(u)), ih(n + words_in(u)))
+        }
+    }
+
+    // The memory takes no words, so an entrance has no more results.
+    theorem fewer_out(us: List<Ty>): (n: Nat) → after_params(way_out(us))(n) <= after_params(us)(n) {
+        match us {
+            Nil => λ n => le_refl(n),
+            Cons(u, us) with (ih) => match u {
+                buffer(_) => λ n => le_trans(_, _, _, none_or_more(n, 2), count_goes_up(us)(n + 2)),
+                word(w) => λ n => ih(n + 1),
+                bit => λ n => ih(n + 1),
+                thing(_) => λ n => ih(n + 0),
+                owning(k) => λ n => ih(n + words_in(Ty::owning(k))),
+                lanes(m, k) => λ n => ih(n + words_in(Ty::lanes(m, k)))
+            }
+        }
+    }
+
+    theorem below_that(b, a: Nat, h: Succ(b) <= a): b <= a { by omega }
+
+    theorem not_above(b, a: Nat, h: leb(Succ(b), a) = false): a <= b {
+        match lt_or_ge(b, a) {
+            Inl(lower) => impossible_tf(chain(flip(leb_true(_, _, lower)), h)),
+            Inr(upper) => upper
+        }
+    }
+
+    theorem larger_first(a, b: Nat): a <= larger_of(a, b) {
+        match on: leb(Succ(b), a) {
+            true => eq_subst_l(λ(t: Bool) => a <= way(t, a, b), on, le_refl(a)),
+            false => eq_subst_l(λ(t: Bool) => a <= way(t, a, b), on, not_above(b, a, on))
+        }
+    }
+
+    theorem larger_second(a, b: Nat): b <= larger_of(a, b) {
+        match on: leb(Succ(b), a) {
+            true => eq_subst_l(λ(t: Bool) => b <= way(t, a, b), on, below_that(b, a, le_of_leb(_, _, on))),
+            false => eq_subst_l(λ(t: Bool) => b <= way(t, a, b), on, le_refl(b))
+        }
+    }
+
+    theorem larger_least(a, b, m: Nat, h: a <= m, g: b <= m): larger_of(a, b) <= m {
+        match leb(Succ(b), a) {
+            true => h,
+            false => g
+        }
+    }
+
+    theorem larger_both(a, b, c, d: Nat, h: a <= c, g: b <= d): larger_of(b, a) <= larger_of(d, c) {
+        match bool_dec(leb(Succ(a), b)) {
+            Inl(_) => larger_least(_, _, _, le_trans(_, _, _, g, larger_first(d, c)), le_trans(_, _, _, h, larger_second(d, c))),
+            Inr(_) => larger_least(_, _, _, le_trans(_, _, _, g, larger_first(d, c)), le_trans(_, _, _, h, larger_second(d, c)))
+        }
+    }
+
+    theorem most_out(ways: Ways()): most_words(ways_out(ways)) <= most_words(ways) {
+        match ways {
+            Nil => le_refl(0),
+            Cons(us, _) with (ih) => larger_both(_, _, _, _, ih, fewer_out(us)(0))
         }
     }
 }

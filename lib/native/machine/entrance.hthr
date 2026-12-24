@@ -505,16 +505,6 @@ namespace Native {
         }
     }
 
-    theorem as_many_ways(ways: Ways()): many_ways(ways_out(ways)) = many_ways(ways) {
-        match ways {
-            Nil => Refl(),
-            Cons(_, rest) => match rest {
-                Nil => Refl(),
-                Cons(_, _) => Refl()
-            }
-        }
-    }
-
     theorem some_buffer(us: List<Ty>, h: has_words(us) = true): 0 < buffers_in(us) {
         match us generalizing (h) {
             Nil => impossible_ft(h),

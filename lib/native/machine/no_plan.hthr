@@ -69,20 +69,38 @@ import self::program;
 import self::given;
 import self::know;
 import native::given;
+import native::entrance;
+import self::entrances;
 
 namespace Native {
     // ## What C's convention has to say
-    // What holds of C's convention, and of the system calls, holds of the usual one.
-    theorem usual_cases(P: (f: Routine) → Convention → Sort, own: (f: Routine) → P(f, plain_convention(f)), theirs: (c: Given) → P(Given::routine(c), Given::convention(c)), f: Routine): P(f, usual_convention(f)) {
+    // What holds of C's convention, of the system calls and of the entrances, holds of the usual one.
+    theorem usual_cases(P: (f: Routine) → Convention → Sort, own: (f: Routine) → P(f, plain_convention(f)), theirs: (c: Given) → P(Given::routine(c), Given::convention(c)), entrance: (name: Nat) → (e: Entrance) → P(Routine::mk(name, Entrance::params(e), ways_out(e.ways)), plain_convention(Entrance::inside(e))), f: Routine): P(f, usual_convention(f)) {
+        let Behind := λ(p: Option<Entrance>) => P(f, match p {
+            Some(e) => plain_convention(Entrance::inside(e)),
+            None => plain_convention(f)
+        });
+        have behind: (p: Option<Entrance>) → entrance_of(f) = p → Behind(p) := λ p => match p {
+            None => λ _ => own(f),
+            Some(e) => λ is_ => match f generalizing (is_) {
+                Routine::mk(name, params, ways) => {
+                    let t := entrance_types(name, params, ways, e, is_);
+                    J(λ(params: List<Ty>)(_: Entrance::params(e) = params) => P(Routine::mk(name, params, ways), plain_convention(Entrance::inside(e))), J(λ(ways: Ways())(_: ways_out(e.ways) = ways) => P(Routine::mk(name, Entrance::params(e), ways), plain_convention(Entrance::inside(e))), entrance(name, e), t.ways_), t.params_)
+                }
+            }
+        };
         let Usual := λ(o: Option<Vals(f.params) → Left(f.ways)>) => P(f, match (match o {
             None => None,
             Some(_) => Given::named(f.name)
         }) {
-            None => plain_convention(f),
-            Some(c) => Given::convention(c)
+            Some(c) => Given::convention(c),
+            None => match entrance_of(f) {
+                Some(e) => plain_convention(Entrance::inside(e)),
+                None => plain_convention(f)
+            }
         });
         have by_kind: ((o: Option<Vals(f.params) → Left(f.ways)>) → native::given::Native::given(f) = o → Usual(o)) := λ o => match o {
-            None => λ _ => own(f),
+            None => λ _ => behind(_, Refl()),
             Some(d) => λ is_ => eq_subst_r(Usual, is_, given_each(λ(f: Routine)(_: Vals(f.params) → Left(f.ways)) => P(f, usual_convention(f)), λ c => eq_subst_l(λ(v: Convention) => P(Given::routine(c), v), usual_given(c), theirs(c)), f, d, is_))
         };
         by_kind(_, Refl())
@@ -245,6 +263,11 @@ namespace Native {
                 LinuxCall::receive => Refl()
             },
             Given::copy => Refl()
+        }, λ name e => {
+            let g := Entrance::inside(e);
+            let v := plain_convention(g);
+            have results: way(many_ways(ways_out(e.ways)), 1, 0) + most_words(ways_out(e.ways)) <= len(way(many_ways(ways_out(e.ways)), Cons(0, v.results), v.results)) := enough_with_way(_, _, _, le_trans(_, _, _, most_out(e.ways), enough_results(args_count(g), e.ways)));
+            chain(way_true(_, _, _, leb_true(_, _, enough_places(args_count(g), e.ways))), leb_true(_, _, results))
         }, f)
     }
 
@@ -259,6 +282,12 @@ namespace Native {
                 LinuxCall::receive => λ _ => Refl()
             },
             Given::copy => λ _ => Refl()
+        }, λ name e over => {
+            let g := Entrance::inside(e);
+            let v := plain_convention(g);
+            let o := larger_right(_, _, _, over);
+            have results: can_take(up, n, m, result_places(v, ways_out(e.ways))) = true := eq_subst_l(λ(b: Bool) => can_take(up, n, m, way(b, Cons(0, v.results), v.results)) = true, as_many_ways(e.ways), results_taken(up, n, m, le, e.ways, o.snd));
+            both_hold(_, _, args_apart(up, n, m, le, args_count(g), e.ways, o.fst), results)
         }, f)(over)))
     }
 
@@ -431,16 +460,22 @@ namespace Native {
     // **What can keep a routine from having code.** The two conditions are all: nothing in the
     // program itself is in the way (`picked.ok`), and its frame is below 2 GiB. The code
     // always fits what the callers were told (`always_fits`).
-    theorem has_code(sums: Routine → Summary, all: List<BitVec(8)>, plans: Part → Picked → Planned, x: Part, ours: given_of(x.f) = None, chosen: (pick_code(usual_convention, sums, all, x)).ok = true, small: leb(Succ(8 * all_slots((finish(usual_convention, sums, all, plans, x)).slots, usual_convention(x.f))), pow(2, 31)) = true): built_ok(usual_convention, sums, all, plans, x) = true {
+    theorem has_code(sums: Routine → Summary, all: List<BitVec(8)>, plans: Part → Picked → Planned, x: Part, ours: given_of(x.f) = None, no_entrance: entrance_of(x.f) = None, chosen: (pick_code(usual_convention, sums, all, x)).ok = true, small: leb(Succ(8 * all_slots((finish(usual_convention, sums, all, plans, x)).slots, usual_convention(x.f))), pow(2, 31)) = true): built_ok(usual_convention, sums, all, plans, x) = true {
         let f := x.f;
         let picked := λ(v: Convention) => select_all(sums, changing((sums(f)).wrote), (sums(f)).back, all, edges_for(v, f.params), f.params, f.ways, x.code);
         let done := λ(v: Convention) => finish_with(usual_convention, plans(x, picked(v)), v, f.params, f.ways, picked(v));
         let Right := λ(v: Convention) => (picked(v)).ok = true → leb(Succ(8 * all_slots((done(v)).slots, v)), pow(2, 31)) = true → and_then((done(v)).ok, and_then(of_regs(v), leb(Succ(8 * all_slots((done(v)).slots, v)), pow(2, 31)))) = true;
         have plain: Right(plain_convention(f)) := λ chosen small => both_hold(_, _, needs_no_plan(plans(x, picked(plain_convention(f))), f.params, f.ways, _, chosen), both_hold(_, _, usual_regs(args_count(f), f.ways), small));
-        have is_: usual_convention(f) = plain_convention(f) := map_eq(λ(o: Option<Given>) => match o {
-            None => plain_convention(f),
-            Some(c) => Given::convention(c)
-        }, _, _, ours);
+        have is_: usual_convention(f) = plain_convention(f) := chain(map_eq(λ(o: Option<Given>) => match o {
+            Some(c) => Given::convention(c),
+            None => match entrance_of(f) {
+                Some(e) => plain_convention(Entrance::inside(e)),
+                None => plain_convention(f)
+            }
+        }, _, _, ours), map_eq(λ(o: Option<Entrance>) => match o {
+            Some(e) => plain_convention(Entrance::inside(e)),
+            None => plain_convention(f)
+        }, _, _, no_entrance));
         eq_subst_l(Right, is_, plain)(chosen, small)
     }
 }
