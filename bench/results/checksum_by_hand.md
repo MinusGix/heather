@@ -1,7 +1,7 @@
 # checksum_by_hand: does the library's loop cost anything?
 
-2026-12-24 17:58 UTC, commit 43e999a7d with changes  
-Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
+2026-12-24 18:23 UTC, commit c1fe25bd7  
+Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
 `checksum` with its two loops written in the program. There the length is known before the loop, which saves one instruction in a round and no time. **This was written for older machine code, with 0.98 instructions.**
@@ -10,11 +10,11 @@ Cycles for one word: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 4,096 | 0.13 (0.13) | 0.96 (1.00) | 0.15 (0.15) | 0.16 (0.17) |
-| 131,072 | 0.17 (0.18) | 0.98 (0.98) | 0.12 (0.13) | 0.16 (0.17) |
-| 4,194,304 | 0.51 (0.60) | 1.08 (1.18) | 0.51 (0.52) | 0.50 (0.54) |
-| instructions | 0.79 | 4.02 | 0.61 | 0.95 |
-| bytes of code | 213 | 35 | 246 | 116 |
+| 4,096 | 0.15 (0.15) | 1.01 (1.03) | 0.15 (0.15) | 0.18 (0.18) |
+| 131,072 | 0.17 (0.17) | 1.00 (1.00) | 0.12 (0.13) | 0.17 (0.17) |
+| 4,194,304 | 0.56 (0.59) | 1.21 (2.82) | 0.46 (0.53) | 0.54 (0.56) |
+| instructions | 0.91 | 4.02 | 0.61 | 0.95 |
+| bytes of code | 190 | 35 | 246 | 116 |
 
 ## Heather
 
@@ -103,19 +103,19 @@ In front of each instruction is how often it runs for one word. A dot stands for
 
 ```
 Heather                                               gcc -O2
-       ·  cmp rsi,0x10                                       ·  test rsi,rsi
-       ·  jb L3                                              ·  je L2
-       ·  lea rax,[rsi-0x10]                                 ·  lea rdx,[rdi+rsi*4]
-       ·  mov ecx,0x0                                        ·  xor eax,eax
-       ·  movq xmm0,rcx                                      ·  nop DWORD PTR [rax+rax*1+0x0]
-       ·  pshufd xmm0,xmm0,0x0                        L1:
-       ·  mov ecx,0x0                                     1.00  add eax,DWORD PTR [rdi]
-       ·  movdqa xmm1,xmm0                                1.00  add rdi,0x4
-       ·  movdqa xmm2,xmm0                                1.00  cmp rdi,rdx
-       ·  movdqa xmm3,xmm0                                1.00  jne L1
-       ·  cmp rcx,rax                                        ·  ret
-       ·  ja L2                                                 nop DWORD PTR [rax+0x0]
-L1:                                                   L2:
+       ·  lea rax,[rsi-0x10]                                 ·  test rsi,rsi
+       ·  mov ecx,0x0                                        ·  je L2
+       ·  movq xmm0,rcx                                      ·  lea rdx,[rdi+rsi*4]
+       ·  pshufd xmm0,xmm0,0x0                               ·  xor eax,eax
+       ·  mov ecx,0x0                                        ·  nop DWORD PTR [rax+rax*1+0x0]
+       ·  movdqa xmm1,xmm0                            L1:
+       ·  movdqa xmm2,xmm0                                1.00  add eax,DWORD PTR [rdi]
+       ·  movdqa xmm3,xmm0                                1.00  add rdi,0x4
+       ·  cmp rsi,0x10                                    1.00  cmp rdi,rdx
+       ·  jb L3                                           1.00  jne L1
+L1:                                                          ·  ret
+    0.07  cmp rcx,rax                                           nop DWORD PTR [rax+0x0]
+    0.07  ja L2                                       L2:
     0.06  movdqu xmm4,XMMWORD PTR [rdi+rcx*4]                   xor eax,eax
     0.06  movdqu xmm5,XMMWORD PTR [rdi+rcx*4+0x10]              ret
     0.06  movdqu xmm6,XMMWORD PTR [rdi+rcx*4+0x20]              cs nop WORD PTR [rax+rax*1+0x0]
@@ -125,19 +125,14 @@ L1:                                                   L2:
     0.06  paddd xmm1,xmm6
     0.06  paddd xmm3,xmm7
     0.06  add rcx,0x10
-    0.06  cmp rcx,rax
-    0.06  jbe L1
+    0.06  cmp rsi,0x10
+    0.06  jae L1
+          jmp L3
 L2:
        ·  mov rax,rcx
        ·  jmp L4
 L3:
-          mov eax,0x0
-          movq xmm0,rax
-          pshufd xmm0,xmm0,0x0
-          mov eax,0x0
-          movdqa xmm1,xmm0
-          movdqa xmm2,xmm0
-          movdqa xmm3,xmm0
+          mov rax,rcx
 L4:
        ·  paddd xmm0,xmm1
        ·  paddd xmm2,xmm3
@@ -158,8 +153,7 @@ L5:
 L6:
        ·  mov rax,rcx
        ·  ret
-          cs nop WORD PTR [rax+rax*1+0x0]
-          nop
+          xchg ax,ax
 ```
 
-`instructions` in bench/programs.toml is 0.79 for this machine code.
+`instructions` in bench/programs.toml is 0.91 for this machine code.

@@ -28,10 +28,10 @@ ticks a byte and GCC's 0.63, a search in a table 800 a call and GCC's 144.
 
 - Done: `scripts/race` runs 23 programs next to GCC's and Rust's code, keeps the numbers, and names each program whose instructions
   got more or fewer ([bench](../bench/README.md)). Clang isn't in it.
-- Partly done: each program's page has our machine code next to GCC's, and how often each instruction runs. Which chain of instructions
-  makes a loop slow is still found by hand. `llvm-mca` does much of this for a plain listing.
-- The compiler is to choose by a model of the processor (`docs/native/compiler-design.md` §10). The
-  same model should explain its choice.
+- Partly done: each program's page has our machine code next to GCC's, and how often each instruction runs. `scripts/clock --why` replays a program in
+  [a model of the processor](../bench/clock/README.md), and says for each instruction how long it waits and how often it is guessed wrong. `--without` says what would be won if some of them weren't there.
+- The compiler is to choose by [the small model](../docs/native/processor-model-design.md), and the
+  same model should explain its choice: [[optimizer-infers-from-a-processor-model]].
 
 An exact simulator is worth it only if the first two are not enough.
 
