@@ -18,6 +18,7 @@ Every function that `by read` accepts compiles to x86-64 bytes, with a theorem t
 - Counting ones and zeros needs no newer processor. The three operations were compared with C at each width, for 2 million inputs.
 - `sum`, `memchr`, `memcmp`, `memcpy`, binary search, division at every width and `twice` were each called 200,000 times from C, with the same answers and with all registers that C wants back unchanged. `fibonacci`, `side` and `add_up` ran for all small arguments.
 - For the byte loops the code takes 1.5 to 3 times as long as gcc `-O2` without vectors, and for binary search 5.6 times. Most of the difference is in the code that arrives: loops are there two or three times.
+- On 126a89c6f, which has `claude/next` fef251cf8: `scripts/test` gives 1153 passed, 1 failed, 17 ignored, and the lints pass. The one is `the_rest_of_std_in_the_small_kernel` (424 unfinished, 412 allowed). It fails with the same number on fef251cf8 alone, and nothing in `lib/std` is different here.
 
 ## Remaining
 - Refused: `sort` and `planned`, which the reader reads twice. Changing a table of constants.
@@ -32,7 +33,7 @@ Every function that `by read` accepts compiles to x86-64 bytes, with a theorem t
 None is open. Questions 8 to 13 at the end of the [design](../docs/native/compiler-design.md) have their answers there.
 
 ## Resume
-The tests that should be theorems, and then last calls as jumps: a program that is refused is worse than a slow one. A loop that swaps two buffers and gives both back compiles only with `claude/reader`, since the reader here reads it twice.
+The tests that should be theorems, and then last calls as jumps: a program that is refused is worse than a slow one. A loop that swaps two buffers and gives both back compiles only with `claude/reader`, since the reader here reads it twice. With both branches together, five such programs compile, and `found_before_compiles` in the examples needs more kernel steps than a proof may take.
 
 The reader has a session of its own (`claude/reader`). A change that reads every loop and call once is on `claude/fervent-gauss-9xhxga`, with [its issue](../issues/native-reader-one-loop-for-all-values.md).
 
