@@ -165,7 +165,7 @@ is the whole list, in three parts.
 
 - Before: [matrix.hthr](../../lib/std/linear/matrix.hthr), as Minus read it.
 - After: [5-after.hthr](matrices/5-after.hthr), the whole file as it would look by these rules. What is open is in
-  [questions 404 and 408](../questions.md#404-and-408-how-library-code-is-written). It is a trial. Nothing in `lib/` has changed, and it is **not checked yet**.
+  [questions 404, 408 and 409](../questions.md#404-408-and-409-how-library-code-is-written). It is a trial. Nothing in `lib/` has changed, and it is **not checked yet**.
 
 Three pieces of it:
 
