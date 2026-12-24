@@ -31,10 +31,11 @@ pub(super) struct Unfilled {
     pub name: Option<String>,
 }
 
-/// A name in scope, with what it stands for and its type.
+/// Something in scope, with its value and its type. The condition of an `if`
+/// or a loop has no name.
 #[derive(Clone, Copy)]
 struct Known {
-    name: SymId,
+    name: Option<SymId>,
     value: E,
     ty: E,
 }
@@ -302,7 +303,7 @@ impl Elab<'_, '_> {
                     el.equate(k.ty, goal)?;
                     el.equate(x.hole, k.value)?;
                     fits = true;
-                    s.picked[i] = Some(k.name);
+                    s.picked[i] = k.name;
                     ensure(el.search(s)?, "type mismatch")
                 })?;
                 if result.is_ok() { return Ok(true) }
@@ -346,7 +347,18 @@ impl Elab<'_, '_> {
         }
     }
 
-    /// What can be written at a hole. For a theorem the nearest comes first. In
+    /// Whether nothing can write this name.
+    fn nameless(&self, name: SymId) -> bool { self.ast[name] == "_" || self.ast[name].starts_with('$') }
+
+    /// Whether the variable with `depth - 1` others outside of it lost its name
+    /// to a later one.
+    pub(super) fn renamed(&self, depth: usize) -> bool {
+        let Some(name) = self.ctx[depth - 1].0.filter(|name| !self.nameless(*name)) else { return false };
+        self.ctx[depth..].iter().any(|c| c.0 == Some(name)) || self.visible(name).is_some_and(|id| self.lets[id].1 >= depth)
+    }
+
+    /// What can stand at a hole. If a tactic is the other choice, that includes
+    /// what has no name. For a theorem the nearest comes first. In
     /// a function the proof is a part of the value, so there the oldest does,
     /// and what is added later changes nothing.
     fn known_names(&mut self, x: &Unfilled) -> Result<Vec<Known>> {
@@ -357,13 +369,13 @@ impl Elab<'_, '_> {
         for depth in (0..=n).rev() {
             for id in (0..x.lets.len()).rev() {
                 let (Some(name), at, value, ty) = x.lets[id] else { continue };
-                if at == depth && self.visible(name) == Some(id) { found.push((name, value, ty, (n - depth) as u32)); }
+                if at == depth && self.visible(name) == Some(id) { found.push((Some(name), value, ty, (n - depth) as u32)); }
             }
             if depth == 0 { break }
-            let (Some(name), ty) = x.ctx[depth - 1] else { continue };
-            let hidden = x.ctx[depth..].iter().any(|c| c.0 == Some(name)) || self.visible(name).is_some_and(|id| x.lets[id].1 >= depth);
-            let text = self.ast[name];
-            if hidden || text == "_" || text.starts_with('$') { continue }
+            if self.renamed(depth) { continue }
+            let (name, ty) = x.ctx[depth - 1];
+            let name = name.filter(|name| !self.nameless(*name));
+            if name.is_none() && x.tactic.is_none() { continue }
             let by = (n - depth) as u32;
             found.push((name, self.a.put(Var(0))?, self.a.shift(ty, 1)?, by));
         }
@@ -617,7 +629,7 @@ impl Elab<'_, '_> {
         if !near.is_empty() { text += "\nin scope:"; }
         for (_, _, k) in near {
             let ty = self.format_local(k.ty, x.ctx.len());
-            text += &format!("\n  {}: {ty}", self.ast[k.name]);
+            text += &format!("\n  {}: {ty}", k.name.map_or("_", |name| &self.ast[name]));
         }
         Ok(tactics::err(text).at(span))
     }

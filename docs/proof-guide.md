@@ -305,6 +305,8 @@ fn memchr(xs: List<u8>, c: u8, n: u64, fits: n.toNat() <= len(xs)) → u64 {
 - **`xs[i]`** takes a number or a word, reads, and with `xs[i] := v;` writes. `omega` finds that `i` is in range from
   the tests around it and the hypotheses. If it can't, the error shows values for which it isn't: `counterexample to
   i.toNat() < len(xs)`. In `a && xs[i] == 0`, the second part knows that `a` holds.
+  If a hypothesis `h` says exactly that `i` is in range, `h` is the proof, so `xs[i]` is `at(xs, i, h)`. Of several,
+  the first counts. An argument with `:= by omega` that a call leaves out is found in the same way.
 - `omega` knows how words count: that `i < n` keeps `i + 1` from wrapping, what `/`, `%`, `&` and shifts bound, and that
   words with the same number are equal. It also uses what you proved before with `have h: i.toNat() < len(xs) := …;`.
 - `for i in n` counts from 0 to a number or a word. In the body it knows `i < n`. `for x in xs` goes over a list,
