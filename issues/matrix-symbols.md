@@ -42,3 +42,7 @@ A goal shows an entry as `A.entry(i, j)`, which is what `A[(i, j)]` stands for. 
 
 `A[i, j]` for `A[(i, j)]` is question 233 in [questions](../docs/questions.md). It is built on the branch `claude/matrix-entries`: seven lines in the parser and
 seven where goals are shown. With `A[i, j, k]` it says "unsupported expression", since a tuple has two parts. Close this issue with it.
+
+## Log
+
+- 2026-12-24: `lib/std/linear/matrix.hthr` is written, with `A.mul(B)`, `A.transpose` and `A.at(i, j)`. About goals: if a field of an instance is a function with a name, goals show that name, `Matrix::add(A, B)`. With `λ A B => …` in its place they show `A + B`. So `+` has a `λ` there, and `*` for square matrices shows as `Matrix::mul(A, B)`.

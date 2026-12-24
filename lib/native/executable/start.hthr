@@ -115,10 +115,10 @@ namespace Elf {
     // Where the store with number `k` goes.
     theorem kept_at(s: Native::Mach, home: Linear, base: s.at(9) = home, k: Nat): Native::ref_address(s, Native::Ref::mk(9, None, BitVec::ofNat(k))) = BitVec::add(home, BitVec::ofNat(k)) { chain(no_index(s.at(9), _), map_eq(λ(a: Linear) => BitVec::add(a, BitVec::ofNat(k)), _, _, base)) }
 
-    theorem words_kept(home: Linear, ps: List<Nat>): (k: Nat) → (s: Native::Mach) → s.at(9) = home → Native::after_all(keep_words(ps)(k))(s) = Native::Mach::mk(s.at, Bytewise::store(s.mem, home, k, map(ps, s.at))) {
+    theorem words_kept(home: Linear, ps: List<Nat>): (k: Nat) → (s: Native::Mach) → s.at(9) = home → Native::after_all(keep_words(ps)(k))(s) = Native::Mach::mk(s.at, Native::Memory::mk(Bytewise::store(s.mem.bytes, home, k, map(ps, s.at)), s.mem.world)) {
         match ps {
             Nil => λ _ _ _ => Refl(),
-            Cons(p, ps) with (ih) => λ k s base => chain(map_eq(λ(a: Linear) => Native::after_all(keep_words(ps)(8 + k))(Native::Mach::mk(s.at, Bytewise::write(s.mem, 8, a, s.at(p)))), _, _, chain(kept_at(s, home, base, k), flip(Bytewise::spot_is(home, k)))), ih(8 + k, Native::Mach::mk(s.at, Bytewise::write(s.mem, 8, Bytewise::spot(home, k), s.at(p))), base))
+            Cons(p, ps) with (ih) => λ k s base => chain(map_eq(λ(a: Linear) => Native::after_all(keep_words(ps)(8 + k))(Native::Mach::mk(s.at, Native::Memory::write(s.mem, 8, a, s.at(p)))), _, _, chain(kept_at(s, home, base, k), flip(Bytewise::spot_is(home, k)))), ih(8 + k, Native::Mach::mk(s.at, Native::Memory::write(s.mem, 8, Bytewise::spot(home, k), s.at(p))), base))
         }
     }
 }

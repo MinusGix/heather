@@ -2389,6 +2389,20 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
         Ok(PatId(self.ast.patterns.len() as u32 - 1))
     }
 
+    /// The fields in `C { a, b := x, .. }`, where `a` is short for `a := a`.
+    fn braced_fields(&mut self) -> Parsed<Vec<PatId>> {
+        self.list(RBrace, |p| {
+            let after = p.ast[TokId(p.pos.0+1)];
+            if p.kind() == Dot || (p.kind() == Ident && after.kind == Define) { return p.pattern_field() }
+            let name = p.name()?;
+            if !matches!(after.kind, Comma | RBrace) { return p.error("`:=`, a comma or `}` after the name of a field") }
+            p.ast.patterns.push(Node { span: name.span, kind: Pattern::Path(vec![name], None) });
+            let inner = PatId(p.ast.patterns.len() as u32 - 1);
+            p.ast.patterns.push(Node { span: name.span, kind: Pattern::Field(name, inner) });
+            Ok(PatId(p.ast.patterns.len() as u32 - 1))
+        })
+    }
+
     fn pattern(&mut self) -> Parsed<PatId> {
         self.nested(|p| {
             let start = p.start();
@@ -2402,7 +2416,7 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                     let args = if p.eat(LParen) {
                         Some(p.list(RParen, Self::pattern_field)?)
                     } else if p.eat(LBrace) {
-                        let fields = p.list(RBrace, Self::pattern_field)?;
+                        let fields = p.braced_fields()?;
                         p.ast.syntax.push(Surface::BracedPattern(PatId(p.ast.patterns.len() as u32)));
                         Some(fields)
                     } else { None };
@@ -2425,6 +2439,12 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                     }
                     p.ast.syntax.push(Surface::ListPattern(PatId(p.ast.patterns.len() as u32), tail));
                     Pattern::Tuple(items)
+                }
+                LBrace => {
+                    p.bump();
+                    let fields = p.braced_fields()?;
+                    p.ast.syntax.push(Surface::BracedPattern(PatId(p.ast.patterns.len() as u32)));
+                    Pattern::Tuple(fields)
                 }
                 LAngle => { p.bump(); Pattern::Tuple(p.list(RAngle, Self::pattern)?) }
                 LParen => { p.bump(); Pattern::Tuple(p.list(RParen, Self::pattern)?) }
@@ -2482,6 +2502,7 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                 if close == RParen && fields.len() < 2 { return self.error("at least two destructured fields"); }
                 Pattern::Tuple(fields)
             }
+            LBrace => return self.pattern(),
             Hole => { self.bump(); Pattern::Wild }
             _ => Pattern::Path(vec![self.name()?], None),
         };
@@ -2493,7 +2514,7 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
     fn destructure(&mut self, start: u32) -> Parsed<ExprId> {
         let at = self.start();
         // `⟨x, h⟩` is for proofs, and what those say of `x` is all there is.
-        let data = self.kind() == LParen;
+        let data = self.kind() != LAngle;
         let pat = self.binding_pattern()?;
         let binding = self.bind_arrow();
         if binding && self.bump().kind == Lt { self.bump(); }
@@ -2670,36 +2691,6 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                 self.ast.syntax.push(Surface::CodeBind(StmtId(self.ast.stmts.len() as u32)));
                 Stmt::Bind { binding: Binding::Let, name, ty: None, value }
             }
-            Let if self.ast[TokId(self.pos.0+1)].kind == LBrace => {
-                self.bump();
-                self.bump();
-                if self.kind() == RBrace { return self.error("record field"); }
-                let fields = self.list(RBrace, |p| {
-                    if p.kind() == Dot {
-                        let at = p.bump().span.start;
-                        p.need(Dot, "..")?;
-                        return Ok((p.intern_name(p.node(at, ()).span, ".."), None));
-                    }
-                    let field = p.name()?;
-                    let pat = if p.eat(Define) { Some(p.pattern()?) } else { None };
-                    Ok((field, pat))
-                })?;
-                let bind = self.bind_arrow();
-                if bind {
-                    if self.bump().kind == Lt { self.bump(); }
-                } else { self.need(Define, ":=")?; }
-                let value = self.expr()?;
-                self.need(Semi, ";")?;
-                let id = StmtId(self.ast.stmts.len() as u32);
-                let simple = fields.iter().map(|&(n, pat)| match &self.ast[pat?].kind {
-                    Pattern::Path(path, None) if path.len() == 1 => Some((n, path[0])),
-                    _ => None,
-                }).collect::<Option<Vec<_>>>();
-                self.ast.syntax.push(if !bind && let Some(names) = simple {
-                    Surface::RecordBind(id, names)
-                } else { Surface::RecordPattern(id, fields, bind) });
-                Stmt::Eval(value)
-            }
             _ => return Ok(None),
         };
         Ok(Some(stmt))
@@ -2740,7 +2731,7 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                         Let if self.eat(Mut) => Binding::Var,
                         Let => Binding::Let, Ident => Binding::Have, Const => Binding::Const, _ => Binding::Var,
                     };
-                    if k == Let && matches!(self.kind(), LParen | LAngle) {
+                    if k == Let && matches!(self.kind(), LParen | LAngle | LBrace) {
                         tail = Some(self.destructure(start)?);
                         break;
                     }
