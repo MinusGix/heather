@@ -33,7 +33,7 @@ namespace Places {
         inductive Row {
             // Using or changing `by` ended this name.
             gone(by: Nat),
-            here(use_: Bool, mine: Bool, near: List<Near>, from: List<Source>)
+            here(use_: Bool, mine: Bool, kind: Kind, near: List<Near>, from: List<Source>)
         }
 
         // Names by number, the owners first.
@@ -49,28 +49,35 @@ namespace Places {
         fn near_of(r: Row) → List<Near> {
             match r {
                 gone(_) => Nil,
-                here(_, _, near, _) => near
+                here(_, _, _, near, _) => near
             }
         }
 
         fn from_of(r: Row) → List<Source> {
             match r {
                 gone(_) => Nil,
-                here(_, _, _, from) => from
+                here(_, _, _, _, from) => from
             }
         }
 
         fn usable(r: Row) → Bool {
             match r {
                 gone(_) => false,
-                here(u, _, _, _) => u
+                here(u, _, _, _, _) => u
             }
         }
 
         fn is_mine(r: Row) → Bool {
             match r {
                 gone(_) => false,
-                here(_, m, _, _) => m
+                here(_, m, _, _, _) => m
+            }
+        }
+
+        fn kind_in(r: Row) → Kind {
+            match r {
+                gone(_) => Kind::none,
+                here(_, _, a, _, _) => a
             }
         }
 
@@ -114,8 +121,8 @@ namespace Places {
         // ## Using a name
         fn flipped(s: Says) → Says { Says::mk(s.back, s.to, s.down, s.up, s.both) }
 
-        // Does `x` stay when `y` is used? `s` is what the row of `y` says of it.
-        fn remains(k, y, x: Nat, s: Says) → Bool { Bool::or(Bool::and(s.up, Bool::not(s.down)), Bool::and(Bool::or(leb(Succ(x), k), is_apart(s.to)), Bool::and(Bool::or(leb(Succ(y), k), is_apart(s.back)), Bool::not(s.both)))) }
+        // Does `x` stay when `y` is used? `s` is what the row of `y` says of it, and `a` is what `x` is.
+        fn remains(k, y, x: Nat, a: Kind, s: Says) → Bool { Bool::or(Bool::and(Bool::or(same(x, y), Bool::not(only_reads(a))), Bool::and(s.up, Bool::not(s.down))), Bool::and(Bool::or(leb(Succ(x), k), is_apart(s.to)), Bool::and(Bool::or(leb(Succ(y), k), is_apart(s.back)), Bool::not(s.both)))) }
 
         struct Seen {
             rows: Rows(),
@@ -126,18 +133,18 @@ namespace Places {
         // may be the same memory, that name is gone. An owner stays, but what it holds may not be
         // used. So does a name that only goes along with calls: it had no turn to lose. A name that
         // stays gets an entry for `y`, if that one is new.
-        fn meet_one(k, y: Nat, uses, new: Bool, t: Seen, e: Near, r: Row) → Seen {
+        fn meet_one(k, y: Nat, uses: Use, new: Bool, t: Seen, e: Near, r: Row) → Seen {
             match r {
                 gone(_) => t,
-                here(u, m, near, from) => {
-                    let ends = Bool::and(uses, Bool::not(remains(k, y, e.who, e.says)));
+                here(u, m, a, near, from) => {
+                    let ends = Bool::and(hits(uses, a), Bool::not(remains(k, y, e.who, a, e.says)));
                     let near = on_side(new, Cons(Near::mk(y, flipped(e.says)), near), near);
-                    on_side(Bool::and(ends, Bool::and(leb(k, e.who), m)), Seen::mk(Native::Table::put(t.rows, e.who, Row::gone(y)), t.near), Seen::mk(on_side(Bool::or(ends, new), Native::Table::put(t.rows, e.who, Row::here(u, Bool::and(m, Bool::not(ends)), near, from)), t.rows), Cons(e, t.near)))
+                    on_side(Bool::and(ends, Bool::and(leb(k, e.who), m)), Seen::mk(Native::Table::put(t.rows, e.who, Row::gone(y)), t.near), Seen::mk(on_side(Bool::or(ends, new), Native::Table::put(t.rows, e.who, Row::here(u, Bool::and(m, Bool::not(ends)), a, near, from)), t.rows), Cons(e, t.near)))
                 }
             }
         }
 
-        fn meet_each(k: Nat, t: Rows(), y: Nat, uses, new: Bool, xs: List<Near>) → Seen {
+        fn meet_each(k: Nat, t: Rows(), y: Nat, uses: Use, new: Bool, xs: List<Near>) → Seen {
             match xs {
                 Nil => Seen::mk(t, Nil),
                 Cons(e, _) with (ih) => meet_one(k, y, uses, new, ih, e, row_at(ih.rows, e.who))
@@ -148,18 +155,18 @@ namespace Places {
 
         // Every new name is this, however it is made: what it may have to do with, and where it may
         // come from.
-        fn enter(k: Nat, t: Rows(), uses, use_, mine: Bool, xs: List<Near>, from: List<Source>) → Rows() {
+        fn enter(k: Nat, t: Rows(), uses: Use, use_, mine: Bool, a: Kind, xs: List<Near>, from: List<Source>) → Rows() {
             let s = meet_each(k, t, t.size, uses, true, tidy(xs));
-            Native::Table::push(s.rows, Row::here(use_, mine, Cons(Near::mk(t.size, itself()), s.near), from))
+            Native::Table::push(s.rows, Row::here(use_, mine, a, Cons(Near::mk(t.size, itself()), s.near), from))
         }
 
         // ... and every use of an old one.
-        fn use_one(k: Nat, t: Rows(), y: Nat) → Rows() {
+        fn use_one(k: Nat, t: Rows(), y: Nat, uses: Use) → Rows() {
             match row_at(t, y) {
                 gone(_) => t,
-                here(u, m, near, from) => {
-                    let s = meet_each(k, t, y, true, false, tidy(near));
-                    Native::Table::put(s.rows, y, Row::here(u, m, s.near, from))
+                here(u, m, a, near, from) => {
+                    let s = meet_each(k, t, y, uses, false, tidy(near));
+                    Native::Table::put(s.rows, y, Row::here(u, m, a, s.near, from))
                 }
             }
         }
@@ -276,7 +283,7 @@ namespace Places {
         fn change(t: Rows(), n: Nat, f: List<Near> → List<Near>) → Rows() {
             match row_at(t, n) {
                 gone(_) => t,
-                here(u, m, near, from) => Native::Table::put(t, n, Row::here(u, m, f(near), from))
+                here(u, m, a, near, from) => Native::Table::put(t, n, Row::here(u, m, a, f(near), from))
             }
         }
 
@@ -291,9 +298,9 @@ namespace Places {
 
         // `j` has `xs` from now on. The names that it had to do with, and those that it has to do
         // with now, are told.
-        fn set_row(t: Rows(), j: Nat, use_, mine: Bool, xs: List<Near>, from: List<Source>) → Rows() {
+        fn set_row(t: Rows(), j: Nat, use_, mine: Bool, a: Kind, xs: List<Near>, from: List<Source>) → Rows() {
             let ys = tidy(merge(xs)(each(hushed, near_of(row_at(t, j)))));
-            Native::Table::put(tell_each(j, t, ys), j, Row::here(use_, mine, few(ys), from))
+            Native::Table::put(tell_each(j, t, ys), j, Row::here(use_, mine, a, few(ys), from))
         }
 
         // ## A reference goes into an owner
@@ -309,7 +316,7 @@ namespace Places {
         fn fill_owner(k, j: Nat, whole: Bool, x: Row, t: Rows()) → Rows() {
             match row_at(t, j) {
                 gone(_) => t,
-                here(u, m, near, from) => set_row(t, j, on_side(whole, usable(x), Bool::and(u, usable(x))), Bool::and(is_mine(x), on_side(whole, true, m)), filled(k, j, whole, near, near_of(x)), on_side(whole, from_of(x), also_from(from_of(x), from)))
+                here(u, m, a, near, from) => set_row(t, j, on_side(whole, usable(x), Bool::and(u, usable(x))), Bool::and(is_mine(x), on_side(whole, true, m)), on_side(whole, kind_in(x), kind_or(a, kind_in(x))), filled(k, j, whole, near, near_of(x)), on_side(whole, from_of(x), also_from(from_of(x), from)))
             }
         }
 
@@ -346,31 +353,50 @@ namespace Places {
             }
         }
 
-        fn made_below(k: Nat, t: Rows(), r: Row, far: List<Name>) → Rows() { enter(k, t, true, usable(r), true, except(k, numbers(k, far), each(below, near_of(r))), from_of(r)) }
+        fn made_below(k: Nat, t: Rows(), r: Row, a: Kind, far: List<Name>) → Rows() { enter(k, t, use_of(a), usable(r), true, a, except(k, numbers(k, far), each(below, near_of(r))), from_of(r)) }
 
-        // An owner that may hold one place twice.
-        fn not_twice(r: Row, j: Nat) → Bool { every_near(|e: Near| Bool::not(Bool::and(same(j, e.who), e.says.both)), near_of(r)) }
+        // The owner `j` surely doesn't hold one place twice, or only for reading.
+        fn not_twice(r: Row, j: Nat) → Bool { Bool::or(only_reads(kind_in(r)), every_near(|e: Near| Bool::not(Bool::and(same(j, e.who), e.says.both)), near_of(r))) }
+
+        fn kind_all(t: Rows(), js: List<Nat>) → Kind {
+            match js {
+                Nil => Kind::none,
+                Cons(j, _) with (ih) => kind_or(kind_in(row_at(t, j)), ih)
+            }
+        }
 
         fn all_homes(p: Nat → Bool, js: List<Nat>) → Bool { all_of(js, p) }
 
+        // What goes along has no turn, and takes none.
+        fn takes_turn(way: Way) → Bool {
+            match way {
+                along => false,
+                _ => true
+            }
+        }
+
+        fn lend_use(way: Way) → Use { on_side(takes_turn(way), use_of(kind_of(way)), Use::none) }
+
         fn after_op(k: Nat, t: Rows(), o: Op) → Rows() {
             match o {
-                word(_, _, _) => enter(k, t, false, true, true, Nil, Nil),
-                lend(_, j, goes) => enter(k, t, Bool::not(goes), true, Bool::not(goes), cells(k, j, near_of(row_at(t, j))), [Source::own(j)]),
-                same(_, r) => made_below(k, t, row_at(t, up(k, r)), Nil),
-                step(_, r, _, far) => made_below(k, t, row_at(t, up(k, r)), far),
-                full(_, r) => enter(k, use_one(k, t, up(k, r)), false, true, true, Nil, Nil),
-                load_word(_, r) => enter(k, use_one(k, t, up(k, r)), false, true, true, Nil, Nil),
+                word(_, _, _) => enter(k, t, Use::none, true, true, Kind::none, Nil, Nil),
+                lend(_, j, way) => enter(k, t, lend_use(way), true, takes_turn(way), kind_of(way), cells(k, j, near_of(row_at(t, j))), [Source::own(j)]),
+                same(_, r, reads) => made_below(k, t, row_at(t, up(k, r)), on_side(reads, Kind::reads, Kind::writes), Nil),
+                step(_, r, _, far) => made_below(k, t, row_at(t, up(k, r)), kind_in(row_at(t, up(k, r))), far),
+                full(_, r) => enter(k, use_one(k, t, up(k, r), Use::read), Use::none, true, true, Kind::none, Nil, Nil),
+                filled(_, _) => enter(k, t, Use::none, true, true, Kind::none, Nil, Nil),
+                load_word(_, r) => enter(k, use_one(k, t, up(k, r), Use::read), Use::none, true, true, Kind::none, Nil, Nil),
                 load_ref(_, r, far) => {
                     let js = homes(k, near_of(row_at(t, up(k, r))));
-                    let t = use_one(k, t, up(k, r));
-                    enter(k, t, true, all_homes(|j| usable(row_at(t, j)), js), all_homes(|j| Bool::and(is_mine(row_at(t, j)), not_twice(row_at(t, j), j)), js), except(k, numbers(k, far), merge_all(|j| stored(k, j, near_of(row_at(t, j))), js)), joined(|j| from_of(row_at(t, j)), js))
+                    let a = kind_all(t, js);
+                    let t = use_one(k, t, up(k, r), Use::read);
+                    enter(k, t, use_of(a), all_homes(|j| usable(row_at(t, j)), js), all_homes(|j| Bool::and(is_mine(row_at(t, j)), not_twice(row_at(t, j), j)), js), a, except(k, numbers(k, far), merge_all(|j| stored(k, j, near_of(row_at(t, j))), js)), joined(|j| from_of(row_at(t, j)), js))
                 },
-                store_word(r, _) => use_one(k, t, up(k, r)),
+                store_word(r, _) => use_one(k, t, up(k, r), Use::write),
                 store_ref(r, x) => {
                     let xs = near_of(row_at(t, up(k, r)));
                     let new = row_at(t, up(k, x));
-                    let t = use_one(k, use_one(k, t, up(k, r)), up(k, x));
+                    let t = use_one(k, use_one(k, t, up(k, r), Use::write), up(k, x), use_of(kind_in(new)));
                     fill_each(k, all_of_one(xs, homes(k, xs)), new, t, homes(k, xs))
                 }
             }
@@ -405,12 +431,27 @@ namespace Places {
             }
         }
 
+        // A row at the start of a loop may say `writes` of what only reads, and not the other way.
+        fn le_kind(a, b: Kind) → Bool {
+            match a {
+                none => true,
+                reads => match b {
+                    none => false,
+                    _ => true
+                },
+                writes => match b {
+                    writes => true,
+                    _ => false
+                }
+            }
+        }
+
         fn row_still(n: Nat, near: Bool, a, b: Row) → Bool {
             match a {
                 gone(_) => true,
-                here(u, m, xs, from) => match b {
+                here(u, m, x, xs, from) => match b {
                     gone(_) => false,
-                    here(v, w, ys, more) => on_side(le_bit(u, v), on_side(le_bit(m, w), on_side(near, on_side(all_from(from, more), allows_all(n, tidy(ys))(tidy(xs)), false), true), false), false)
+                    here(v, w, y, ys, more) => on_side(le_bit(u, v), on_side(Bool::and(le_bit(m, w), le_kind(y, x)), on_side(near, on_side(all_from(from, more), allows_all(n, tidy(ys))(tidy(xs)), false), true), false), false)
                 }
             }
         }
@@ -441,7 +482,7 @@ namespace Places {
         fn there(r: Row) → Bool {
             match r {
                 gone(_) => false,
-                here(_, _, _, _) => true
+                here(_, _, _, _, _) => true
             }
         }
 
@@ -456,7 +497,7 @@ namespace Places {
 
         // ## The start of a function
         // Only the owners are there, each apart from the others.
-        fn owner_row(j: Nat) → Row { Row::here(true, true, [Near::mk(j, Says::mk(Know::apart, Know::apart, true, false, false))], [Source::name(Name::root(j))]) }
+        fn owner_row(j: Nat) → Row { Row::here(true, true, Kind::none, [Near::mk(j, Says::mk(Know::apart, Know::apart, true, false, false))], [Source::name(Name::root(j))]) }
 
         fn start_rows(k: Nat) → Rows() {
             match k {
@@ -471,9 +512,9 @@ namespace Places {
         fn lessen(r, q: Row) → Row {
             match r {
                 gone(b) => Row::gone(b),
-                here(v, w, near, from) => match q {
+                here(v, w, a, near, from) => match q {
                     gone(b) => Row::gone(b),
-                    here(u, m, _, _) => Row::here(Bool::and(v, u), Bool::and(w, m), near, from)
+                    here(u, m, b, _, _) => Row::here(Bool::and(v, u), Bool::and(w, m), kind_or(a, b), near, from)
                 }
             }
         }
@@ -481,9 +522,9 @@ namespace Places {
         fn loses(r, q: Row) → Bool {
             match r {
                 gone(_) => false,
-                here(v, w, _, _) => match q {
+                here(v, w, a, _, _) => match q {
                     gone(_) => true,
-                    here(u, m, _, _) => Bool::not(Bool::and(le_bit(v, u), le_bit(w, m)))
+                    here(u, m, b, _, _) => Bool::not(Bool::and(le_bit(v, u), Bool::and(le_bit(w, m), le_kind(b, a))))
                 }
             }
         }
@@ -505,7 +546,7 @@ namespace Places {
 
         // What two old names have to do with each other only changes if one of them is an owner. An
         // owner's row that isn't the same as before gets what either way says.
-        fn meet_owner(n: Nat, a, b, v: Rows(), j: Nat) → Rows() { on_side(Bool::and(row_still(n, true, row_at(v, j), row_at(a, j)), row_still(n, true, row_at(v, j), row_at(b, j))), v, set_row(v, j, usable(row_at(v, j)), is_mine(row_at(v, j)), merge(cut(n, near_of(row_at(a, j))))(cut(n, near_of(row_at(b, j)))), also_from(from_of(row_at(a, j)), from_of(row_at(b, j))))) }
+        fn meet_owner(n: Nat, a, b, v: Rows(), j: Nat) → Rows() { on_side(Bool::and(row_still(n, true, row_at(v, j), row_at(a, j)), row_still(n, true, row_at(v, j), row_at(b, j))), v, set_row(v, j, usable(row_at(v, j)), is_mine(row_at(v, j)), kind_in(row_at(v, j)), merge(cut(n, near_of(row_at(a, j))))(cut(n, near_of(row_at(b, j)))), also_from(from_of(row_at(a, j)), from_of(row_at(b, j))))) }
 
         fn meet_owners(n: Nat, a, b, t: Rows()) → Nat → Rows() {
             |m| match m {
@@ -538,7 +579,7 @@ namespace Places {
                 Cons(r, _) with (ih) => |v, g, h| {
                     let p = row_at(a, r.fst);
                     let q = row_at(b, r.snd);
-                    ih(enter(k, v, false, Bool::and(usable(p), usable(q)), Bool::and(is_mine(p), is_mine(q)), merge(seen(n, g, near_of(p)))(seen(n, h, near_of(q))), also_from(from_of(p), from_of(q))), Cons((v.size, r.fst), g), Cons((v.size, r.snd), h))
+                    ih(enter(k, v, Use::none, Bool::and(usable(p), usable(q)), Bool::and(is_mine(p), is_mine(q)), kind_or(kind_in(p), kind_in(q)), merge(seen(n, g, near_of(p)))(seen(n, h, near_of(q))), also_from(from_of(p), from_of(q))), Cons((v.size, r.fst), g), Cons((v.size, r.snd), h))
                 }
             }
         }
@@ -594,7 +635,7 @@ namespace Places {
         }
 
         // A row of the routine, for our names.
-        fn came(k: Nat, t: Rows(), c: Call, r: Row, says: Nat → Says) → Row { Row::here(usable(r), is_mine(r), merge(of_lent(k, t, c, says)(count(c)))(merged(sent(k, t, c), from_of(r))), joined(sent_from(k, t, c), from_of(r))) }
+        fn came(k: Nat, t: Rows(), c: Call, r: Row, says: Nat → Says) → Row { Row::here(usable(r), is_mine(r), kind_in(r), merge(of_lent(k, t, c, says)(count(c)))(merged(sent(k, t, c), from_of(r))), joined(sent_from(k, t, c), from_of(r))) }
 
         // Two of its owners may hold one place at the end. Then ours may too.
         fn holds_too(s: Says) → Says { on_side(s.both, Says::mk(Know::apart, Know::nothing, false, false, false), quiet()) }
@@ -625,15 +666,16 @@ namespace Places {
                     let l = up(count(c), b.snd);
                     let x = result(k, t, c, end, l);
                     let near = near_of(row_at(end, l));
-                    ih(enter(k, v, false, usable(x), is_mine(x), append(each(|e: Pair<Nat, Nat>| Near::mk(e.fst, about(near, e.snd)), gave), near_of(x)), from_of(x)), Cons((v.size, l), gave))
+                    ih(enter(k, v, Use::none, usable(x), is_mine(x), kind_in(x), append(each(|e: Pair<Nat, Nat>| Near::mk(e.fst, about(near, e.snd)), gave), near_of(x)), from_of(x)), Cons((v.size, l), gave))
                 }
             }
         }
 
-        fn use_all(k: Nat, t: Rows(), ys: List<Nat>) → Rows() {
+        // `u` says how a name of each kind is used.
+        fn use_all(k: Nat, u: Kind → Use, t: Rows(), ys: List<Nat>) → Rows() {
             match ys {
                 Nil => t,
-                Cons(y, _) with (ih) => use_one(k, ih, y)
+                Cons(y, _) with (ih) => use_one(k, ih, y, u(kind_in(row_at(t, y))))
             }
         }
 
@@ -641,7 +683,7 @@ namespace Places {
         fn dim_row(t: Rows(), n: Nat, r: Row) → Rows() {
             match r {
                 gone(_) => t,
-                here(_, m, near, from) => Native::Table::put(t, n, Row::here(false, m, near, from))
+                here(_, m, a, near, from) => Native::Table::put(t, n, Row::here(false, m, a, near, from))
             }
         }
 
@@ -675,11 +717,45 @@ namespace Places {
         // They come after the owners from which something is lent, so that those are used last.
         fn turns(k: Nat, t: Rows(), c: Call, open: Nat → Bool) → List<Nat> { append(lent_owners(k, t, c)(k), each(up(k), sent_regs(c, open))) }
 
-        fn after_call(k: Nat, t: Rows(), c: Call, open, steady: Nat → Bool, end: Rows()) → Rows() {
-            let v = use_all(k, t, turns(k, t, c, open));
-            let v = dim_all(k, t, c, steady, v)(count(c));
-            let v = put_each(k, homes_of(k, t, c), left_in(k, t, c, end), v)(count(c));
-            give_back(k, t, c, end, c.back)(v, Nil)
+        // ### Two places that may be the same memory
+        // That is allowed if both are lent for reading. Two names of the routine may be the same
+        // memory then too, whatever it says of them. Only who was taken from whom stays.
+        fn all_apart(k: Nat, t: Rows(), c: Call) → Bool { every(count(c), |i| every(count(c), |j| Bool::or(same(i, j), from_arg(arg(c.lent, i), false, |a| from_arg(arg(c.lent, j), false, |b| is_apart(pair_of(t, up(k, a), up(k, b)).to)))))) }
+
+        fn vague(m, i, j: Nat, s: Says) → Says { on_side(same(i, j), Says::mk(s.to, s.back, s.up, s.down, Bool::or(leb(Succ(i), m), s.both)), Says::mk(Know::nothing, Know::nothing, s.up, s.down, true)) }
+
+        fn said(f: Nat → Says) → Nat → List<Near> {
+            |n| match n {
+                Zero => Nil,
+                Succ(j) with (ih) => Cons(Near::mk(j, f(j)), ih)
+            }
         }
+
+        fn vague_row(m, n, i: Nat, r: Row) → Row {
+            match r {
+                gone(b) => Row::gone(b),
+                here(u, w, a, near, from) => Row::here(u, w, a, said(|j| vague(m, i, j, about(near, j)))(n), from)
+            }
+        }
+
+        fn vague_rows(m: Nat, t: Rows()) → Nat → Rows() {
+            |n| match n {
+                Zero => Native::Table::empty(),
+                Succ(i) with (ih) => Native::Table::push(ih, vague_row(m, t.size, i, row_at(t, i)))
+            }
+        }
+
+        // What we may believe of the table at the end of the routine.
+        fn believed(k: Nat, t: Rows(), c: Call, end: Rows()) → Rows() { on_side(all_apart(k, t, c), end, vague_rows(count(c), end)(end.size)) }
+
+        // `end` is that table, and `v` ours when the routine starts.
+        fn after_routine(k: Nat, t: Rows(), c: Call, end, v: Rows()) → Rows() { give_back(k, t, c, end, c.back)(put_each(k, homes_of(k, t, c), left_in(k, t, c, end), v)(count(c)), Nil) }
+
+        // What is lent to go along may be written to. That ends each `&` that isn't apart from it.
+        fn along_regs(c: Call, open: Nat → Bool) → List<Nat> { lent_open(c.lent)(|j| Bool::not(open(j))) }
+
+        fn use_sent(k: Nat, t: Rows(), c: Call, open: Nat → Bool) → Rows() { use_all(k, use_of, use_all(k, along_of, t, each(up(k), along_regs(c, open))), turns(k, t, c, open)) }
+
+        fn after_call(k: Nat, t: Rows(), c: Call, open, steady: Nat → Bool, end: Rows()) → Rows() { after_routine(k, t, c, believed(k, t, c, end), dim_all(k, t, c, steady, use_sent(k, t, c, open))(count(c))) }
     }
 }

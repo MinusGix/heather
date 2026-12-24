@@ -42,6 +42,15 @@ namespace Native {
     // ## Looking it up
     fn either(a, b: Bool) → Bool { way(a, true, b) }
 
+    theorem either_last(a, b: Bool, h: b = true): either(a, b) = true {
+        match a {
+            true => Refl(),
+            false => h
+        }
+    }
+
+    theorem either_first(a, b: Bool, h: a = true): either(a, b) = true { map_eq(λ(a: Bool) => either(a, b), _, _, h) }
+
     fn has(hs: Know(), p: Nat, a: Arg) → Bool {
         match hs {
             Nil => false,
@@ -388,7 +397,7 @@ namespace Native {
         }
     }
 
-    theorem known_mem(hs: Know(), w: Mach, m: Bytewise, s: Mach, k: Known(hs, w, s)): Known(hs, Mach::mk(w.at, m), s) {
+    theorem known_mem(hs: Know(), w: Mach, m: Memory, s: Mach, k: Known(hs, w, s)): Known(hs, Mach::mk(w.at, m), s) {
         match hs generalizing (k) {
             Nil => (),
             Cons(h, hs) => (chain(k.fst, match h.snd {
@@ -398,7 +407,7 @@ namespace Native {
         }
     }
 
-    theorem known_here(hs: Know(), w, s: Mach, m: Bytewise, k: Known(hs, w, s)): Known(hs, w, Mach::mk(s.at, m)) {
+    theorem known_here(hs: Know(), w, s: Mach, m: Memory, k: Known(hs, w, s)): Known(hs, w, Mach::mk(s.at, m)) {
         match hs generalizing (k) {
             Nil => (),
             Cons(h, hs) => (k.fst, known_here(hs, w, s, m, k.snd))
@@ -464,7 +473,7 @@ namespace Native {
                 have a: Agree(Cons(x, at_args(r)), at_, w, s) := agree_right(hs, _, at_, w, s, k, b.fst);
                 have to: ref_address(s, ref_for(at_with(r, at_(1), at_(2)))) = at_address(w, r) := chain(ref_same(at_with(r, at_(1), at_(2)), s, c.fst), same_at_address(r, at_(1), λ j => at_(Succ(Succ(j))), w, s, a.snd.fst, a.snd.snd));
                 have val: s.at(place_of(at_(0))) = arg_value(w, x) := chain(at_value(at_(0), s, c.snd), a.fst);
-                ((eq_subst_l(λ(a: Linear) => CanWrite(f, Range::mk(a, Size::bytes(size))), to, fine), ()), (known_mem(hs, w, _, _, known_here(hs, w, s, _, k)), chain(cong_args(λ(a: Linear)(v: Bits(64)) => Bytewise::write(s.mem, Size::bytes(size), a, Act::low(size, v)), to, val), map_eq(λ(m: Bytewise) => Bytewise::write(m, Size::bytes(size), at_address(w, r), Act::low(size, arg_value(w, x))), _, _, mem))))
+                ((eq_subst_l(λ(a: Linear) => CanWrite(f, Range::mk(a, Size::bytes(size))), to, fine), ()), (known_mem(hs, w, _, _, known_here(hs, w, s, _, k)), chain(cong_args(λ(a: Linear)(v: Bits(64)) => Memory::write(s.mem, Size::bytes(size), a, Act::low(size, v)), to, val), map_eq(λ(m: Memory) => Memory::write(m, Size::bytes(size), at_address(w, r), Act::low(size, arg_value(w, x))), _, _, mem))))
             },
             pair(p, rest, j, x, y) => {
                 let b := both_true(_, _, ok);

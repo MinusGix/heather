@@ -33,11 +33,11 @@ theorem rsa({ p, q, e, d: ℕ }, hp: Prime(p), hq: Prime(q), apart: ¬(p = q), k
     have ⟨k, hk⟩ := Nat::of_mod_eq(key);
     let a := x.remainder;
     have left: a ^ (e * d) % p = a % p := {
-        rw(hk, Nat::times_assoc(u, v, k));
+        rw(hk, mul_assoc(u, v, k));
         hp.pow_back_nat(a, v * k)
     };
     have right: a ^ (e * d) % q = a % q := {
-        rw(hk, Nat::times_comm(u, v), Nat::times_assoc(v, u, k));
+        rw(hk, mul_comm(u, v), mul_assoc(v, u, k));
         hq.pow_back_nat(a, u * k)
     };
     have coprime: Coprime(p, q) := hp.coprime(λ divides => apart(hp.same_of_divides(hq, divides)));
@@ -54,11 +54,7 @@ theorem rsa({ p, q, e, d: ℕ }, hp: Prime(p), hq: Prime(q), apart: ¬(p = q), k
 
 // `p = 61`, `q = 53`, so `n = 3233`; the public `e` is `17` and the secret `d` is `2753`.
 theorem rsa_3233(x: Mod(61 * 53)): (x ^ 17) ^ 2753 = x {
-    have key: 17 * 2753 % (60 * 52) = 1 := {
-        // workaround: [[nat-times-sealed-in-refl]]. `Refl()` can't multiply with `*`.
-        rw(Nat::mul_eq(17, 2753), Nat::mul_eq(60, 52));
-        Refl()
-    };
+    have key: 17 * 2753 % (60 * 52) = 1 := Refl();
     rsa(Prime::by_test(Refl()), Prime::by_test(Refl()), by omega, key, x)
 }
 

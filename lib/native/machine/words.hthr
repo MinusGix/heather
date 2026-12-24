@@ -103,7 +103,7 @@ namespace Native {
             shift_by(o, size, x, y) => put_over(size, arg_value(s, x), ShiftOp::apply(Act::low(size, arg_value(s, x)), low_count(size, arg_value(s, y)), o)),
             extend(sign, from, x) => Sign::extend(64, Act::low(Size32Down::size(from), arg_value(s, x)), sign),
             sum(x, a) => BitVec::add(arg_value(s, x), a),
-            load(size, r) => Bits::zext(64, Bytewise::word(s.mem, Size::bits(size), Size::bytes(size), at_address(s, r)))
+            load(size, r) => Bits::zext(64, Bytewise::word(s.mem.bytes, Size::bits(size), Size::bytes(size), at_address(s, r)))
         }
     }
 
@@ -141,7 +141,7 @@ namespace Native {
         match i {
             def(d, o) => Mach::set(s, d, op_value(o, s)),
             moves(ms) => Mach::mk(moved_to(ms, s), s.mem),
-            store(size, r, x) => Mach::mk(s.at, Bytewise::write(s.mem, Size::bytes(size), at_address(s, r), Act::low(size, arg_value(s, x)))),
+            store(size, r, x) => Mach::mk(s.at, Memory::write(s.mem, Size::bytes(size), at_address(s, r), Act::low(size, arg_value(s, x)))),
             pair(k, second, d, x, y) => Mach::set(s, d, grown(is_wide(k), one_result(k, second, Act::low(long(is_wide(k)), arg_value(s, x)), Act::low(long(is_wide(k)), arg_value(s, y)))))
         }
     }
@@ -164,7 +164,7 @@ namespace Native {
         d: Nat
     }
 
-    struct WordsBack(c: WordCall, s: Mach, ys: Nat → Bits(64), m: Bytewise, u: Mach) {
+    struct WordsBack(c: WordCall, s: Mach, ys: Nat → Bits(64), m: Memory, u: Mach) {
         others: (k: Nat) → k < c.d → u.at(k) = s.at(k),
         results: (i: Nat) → i < results_count(c.c.f) → u.at(c.d + i) = ys(i),
         mem: u.mem = m
@@ -298,7 +298,7 @@ namespace Native {
             shift_by(o, size, x, y) => cong_args(λ(a: Bits(64))(b: Bits(64)) => put_over(size, a, ShiftOp::apply(Act::low(size, a), low_count(size, b), o)), h.fst, h.snd.fst),
             extend(sign, from, x) => map_eq(λ(a: Bits(64)) => Sign::extend(64, Act::low(Size32Down::size(from), a), sign), _, _, h.fst),
             sum(x, a) => map_eq(λ(b: Bits(64)) => BitVec::add(b, a), _, _, h.fst),
-            load(size, r) => cong_args(λ(m: Bytewise)(a: Linear) => Bits::zext(64, Bytewise::word(m, Size::bits(size), Size::bytes(size), a)), mem, same_at_address(r, at_(0), λ j => at_(Succ(j)), w, s, h.fst, h.snd))
+            load(size, r) => cong_args(λ(m: Memory)(a: Linear) => Bits::zext(64, Bytewise::word(m.bytes, Size::bits(size), Size::bytes(size), a)), mem, same_at_address(r, at_(0), λ j => at_(Succ(j)), w, s, h.fst, h.snd))
         }
     }
 
@@ -566,7 +566,7 @@ namespace Native {
             },
             extend(sign, from, x) => (((), ()), got_set(s, d, _, _, map_eq(λ(a: Bits(64)) => Sign::extend(64, Act::low(Size32Down::size(from), a), sign), _, _, at_value(x, s, ok)))),
             sum(x, a) => (((), ()), got_set(s, d, _, _, map_eq(λ(b: Bits(64)) => BitVec::add(b, a), _, _, at_value(x, s, ok)))),
-            load(size, r) => ((eq_subst_l(λ(a: Linear) => CanRead(f, Range::mk(a, Size::bytes(size))), ref_same(r, s, ok), mem), ()), got_set(s, d, _, _, map_eq(λ(a: Linear) => Bits::zext(64, Bytewise::word(s.mem, Size::bits(size), Size::bytes(size), a)), _, _, ref_same(r, s, ok))))
+            load(size, r) => ((eq_subst_l(λ(a: Linear) => CanRead(f, Range::mk(a, Size::bytes(size))), ref_same(r, s, ok), mem), ()), got_set(s, d, _, _, map_eq(λ(a: Linear) => Bits::zext(64, Bytewise::word(s.mem.bytes, Size::bits(size), Size::bytes(size), a)), _, _, ref_same(r, s, ok))))
         }
     }
 }

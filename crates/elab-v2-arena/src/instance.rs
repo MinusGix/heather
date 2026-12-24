@@ -188,6 +188,7 @@ impl Elab<'_, '_> {
 
     pub fn defer(&mut self, ty: E) -> Result<E> {
         let hole = self.a.fresh(self.ctx, ty)?;
+        self.a.asked_about(ty)?;
         self.pending.push(Goal {
             hole,
             ty,

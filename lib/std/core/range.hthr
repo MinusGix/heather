@@ -30,3 +30,24 @@ theorem Loop::count_is_by<I, S>(c: Operator::Count<I>, x: I, body: (i: Nat) → 
 
 // What holds before round `i`, for each `i`, holds at the end for `n`.
 theorem Loop::count_by_rule<I, S>(c: Operator::Count<I>, n: I, body: (i: Nat) → S → i < c.number(n) → S, Holds: Nat → S → Sort, keeps: (i: Nat) → (s: S) → (h: i < c.number(n)) → Holds(i, s) → Holds(Succ(i), body(i, s, h)), s: S, start: Holds(0, s)): Holds(c.number(n), Loop::run(Loop::count_by(c, n, λ i s h => body(c.number(i), s, h)), (c.first, s))) { eq_subst_l(Holds(c.number(n)), flip(Loop::count_is_by(c, n, body, s)), Loop::count_rule(Loop::count(c.number(n), body), Refl(), Holds, keeps, s, start)) }
+
+// # Two loops with the same rounds
+// The state before round `k`, without a loop.
+fn Loop::before_round<S>({ n: Nat }, body: (i: Nat) → S → i < n → S, s: S, k: Nat, there: k <= n) → S {
+    match k generalizing (there) {
+        0 => s,
+        i + 1 with (before) => body(i, before(by omega), by omega)
+    }
+}
+
+theorem Loop::round_at<S>({ n: Nat }, body: (i: Nat) → S → i < n → S, k: Nat, { t, u: S }, same: t == u, a, b: k < n): body(k, t, a) == body(k, u, b) { J(λ u _ => body(k, t, a) == body(k, u, b), J(λ b _ => body(k, t, a) == body(k, t, b), Refl(), le_unique(_, _, a, b)), same) }
+
+theorem Loop::count_is_rounds<S>({ n: Nat }, { body: (i: Nat) → S → i < n → S }, l: Loop<Pair<Nat, S>, S>, same: l == Loop::count(n, body), s: S): ∀ all: n <= n, Loop::run(l, (0, s)) == Loop::before_round(body, s, n, all) {
+    Loop::count_rule(l, same, λ k t => ∀ there: k <= n, t == Loop::before_round(body, s, k, there), λ k t h so_far there => Loop::round_at(body, k, so_far(_), h, _), s, λ there => Refl())
+}
+
+theorem Loop::count_same<S>({ n: Nat }, { f, g: (i: Nat) → S → i < n → S }, l, m: Loop<Pair<Nat, S>, S>, is_f: l == Loop::count(n, f), is_g: m == Loop::count(n, g), same: ∀ i: Nat, ∀ s: S, ∀ h: i < n, f(i, s, h) == g(i, s, h), s: S): Loop::run(l, (0, s)) == Loop::run(m, (0, s)) {
+    have rounds: ∀ all: n <= n, Loop::run(l, (0, s)) == Loop::before_round(g, s, n, all) :=
+        Loop::count_rule(l, is_f, λ k t => ∀ there: k <= n, t == Loop::before_round(g, s, k, there), λ k t h so_far there => chain(same(k, t, h), Loop::round_at(g, k, so_far(_), h, _)), s, λ there => Refl());
+    chain(rounds(by omega), flip(Loop::count_is_rounds(m, is_g, s, _)))
+}

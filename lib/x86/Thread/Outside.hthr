@@ -1,59 +1,59 @@
 // What a program written in Heather asks Linux for. The outside is a value here: the answers that it will
-// give, and what it was asked so far. So the program is an ordinary function of the answers.
-//
-// The answers of a run are known only one by one. That is no harm: what a program asks next depends on
-// the answers before it alone. This file is ours.
-import std::core::loop::{ chain, flip };
+// give, and what it was asked so far. So the program is an ordinary function of the answers. This file is ours.
 import std::data::list::list;
 import std::num;
-import std::tactic::ground;
-import std::world::linux::{ Answer, Send };
+import std::world::error::{ Error };
+import std::world::linux::{ Answer, Receive, Received::Less, Send };
 import x86::Base::Bits;
-import x86::Base::Table;
+import x86::Base::Lts;
+import x86::Config::Config;
+import x86::Config::Feature;
 import x86::Init::Basic;
-import x86::State::Regs;
+import x86::Isa;
+import x86::Machine::Machine;
 import x86::Std::BitVec;
 import x86::Std::List;
+import x86::Thread::Assumptions;
+import x86::Thread::Conversation;
 import x86::Thread::Linux;
-import x86::Thread::SysCall;
+import x86::Thread::Proceeds;
+import x86::Thread::Replies;
+import x86::Thread::SystemCalls;
 import x86::Thread::Talks;
+import x86::Thread::Theorem;
 import x86::Thread::Tree;
+import x86::Thread::View;
+import x86::Thread::WholeRun;
 
 // The standard output of a program.
 struct Out {
-    answers: List<Sight>,
-    asked: List<Linux::Request>,
+    thing: Thing,
 }
 
 namespace Out {
     fn number → Bits(64) { bv(1, 64) }
 
-    // If there is no answer left, what comes back doesn't matter: the run is still waiting for it.
     fn send(self: &mut Out, t: List<Byte>) → Answer<Nat> {
-        self.asked := self.asked ++ [Linux::Request::write(number, t)];
-        match self.answers {
-            Nil => Answer::did(0),
-            Cons(answer, rest) => {
-                self.answers := rest;
-                Answer::of(Table::get(answer.gpr, Gpr::rax))
-            }
-        }
+        let answer := self.thing.ask(Linux::Request::write(number, t));
+        Answer::of(answer.word)
     }
 
     // Each answer is given once. So signals can't go on for ever.
-    theorem fewer(out: Out, t: List<Byte>): Answer::Less(λ out => List::length(out.answers), out, send(out, t)) {
+    theorem fewer(out: Out, t: List<Byte>): Answer::Less(λ out => List::length(out.thing.answers), out, send(out, t)) {
         match out {
-            Out::mk(answers, asked) => match answers {
-                Nil => (),
-                Cons(answer, rest) => {
-                    let left := λ(out: Out) => List::length(out.answers);
-                    let from := Out { answers: Cons(answer, rest), asked: asked };
-                    let after := (send(from, t)).snd;
-                    have any: (a: Answer<Nat>) → Answer::Less(left, from, (a, after)) := λ a => match a {
-                        Answer::interrupted => le_refl(Succ(List::length(rest))),
-                        _ => ()
-                    };
-                    any(Answer::of(Table::get(answer.gpr, Gpr::rax)))
+            Out::mk(thing) => match thing {
+                Thing::mk(answers, asked) => match answers {
+                    Nil => (),
+                    Cons(answer, rest) => {
+                        let left := λ(out: Out) => List::length(out.thing.answers);
+                        let from := Out { thing: Thing { answers: Cons(answer, rest), asked: asked } };
+                        let after := (send(from, t)).snd;
+                        have any: (a: Answer<Nat>) → Answer::Less(left, from, (a, after)) := λ a => match a {
+                            Answer::interrupted => le_refl(Succ(List::length(rest))),
+                            _ => ()
+                        };
+                        any(Answer::of(answer.word))
+                    }
                 }
             }
         }
@@ -62,45 +62,112 @@ namespace Out {
 
 instance Send<Out> {
     send := Out::send,
-    signals := λ out => List::length(out.answers),
+    signals := λ out => List::length(out.thing.answers),
     less := Out::fewer
+}
+
+// Its standard input.
+struct In {
+    thing: Thing,
+}
+
+namespace In {
+    fn number → Bits(64) { bv(0, 64) }
+
+    // It reads into a buffer of this size.
+    fn room → Nat { 4096 }
+
+    // What it gives for an answer of Linux: a number, and what is in the buffer now.
+    fn given(got: Answer<Nat>, a: Linux::Reply) → Answer<List<Byte>> {
+        match got {
+            Answer::did(n) => if n <= room { Answer::did(a.text(n)) } else { Answer::failed(Error::impossible) },
+            Answer::interrupted => Answer::interrupted,
+            Answer::failed(why) => Answer::failed(why)
+        }
+    }
+
+    fn answer(a: Linux::Reply) → Answer<List<Byte>> { given(Answer::of(a.word), a) }
+
+    fn receive(self: &mut In) → Answer<List<Byte>> { answer(self.thing.ask(Linux::Request::read(number, room))) }
+
+    fn left(input: In) → Nat { List::length(input.thing.answers) }
+
+    // The answers end. If there is none left, that is the end of the input.
+    theorem fewer(input: In): Received::Less(left, input, receive(input)) {
+        match input {
+            In::mk(thing) => match thing {
+                Thing::mk(answers, asked) => match answers {
+                    Nil => (),
+                    Cons(a, rest) => {
+                        let from := In { thing: Thing { answers: Cons(a, rest), asked: asked } };
+                        let after := (receive(from)).snd;
+                        have any: (answer: Answer<List<Byte>>) → Received::Less(left, from, (answer, after)) := λ answer => match answer {
+                            Answer::interrupted => le_refl(Succ(List::length(rest))),
+                            Answer::did(t) => match t {
+                                Nil => (),
+                                Cons(_, _) => le_refl(Succ(List::length(rest)))
+                            },
+                            Answer::failed(_) => ()
+                        };
+                        any(answer(a))
+                    }
+                }
+            }
+        }
+    }
+}
+
+instance Receive<In> {
+    receive := In::receive,
+    close := λ _ => (),
+    left := In::left,
+    less := In::fewer
 }
 
 namespace Program {
     // A program that is lent its output is a function from the output before it to the one after it.
     // This is all that `main` asks for, if these are the answers. At last it ends with the status 0.
-    fn asks(main: Out → Out, answers: List<Sight>) → List<Linux::Request> {
-        let out := main(Out { answers: answers, asked: Nil });
-        out.asked ++ [Linux::Request::exit(bv(0, 64))]
+    fn asks(main: Out → Out, answers: List<Linux::Reply>) → List<Linux::Request> {
+        let out := main(Out { thing: Thing { answers: answers, asked: Nil } });
+        out.thing.asked ++ [Linux::Request::exit(bv(0, 64))]
     }
 
-    // The answers to these calls, the first one first.
-    fn answers(h: History) → List<Sight> { List::reverse(List::map(λ(c: Answered) => c.answer, h)) }
+    // There is only the output, so every call is about it, the one that ends the program too.
+    fn whose → Linux::Request → Nat { λ _ => 0 }
 
-    // After the calls `h` the thread asks for what `main` asks for next, with the answers that it got.
-    fn Says(main: Out → Out, h: History, s: Sight) → Sort { List::get_opt(asks(main, answers(h)), List::length(h)) = Some(Linux::Sight::request(s)) }
+    // The answers to these calls and what they asked for, the first one first.
+    fn answers(h: History) → List<Linux::Reply> { World::answers(whose, h, 0) }
 
-    theorem reversed<A>(xs, done: List<A>): List::reverse_onto(xs, done) = List::reverse(xs) ++ done {
-        match xs generalizing (done) {
-            Nil => Refl(),
-            Cons(x, xs) with (later) => chain(later(Cons(x, done)), chain(flip(append_assoc(List::reverse(xs), [x], done)), map_eq(λ(front: List<A>) => front ++ done, _, _, flip(later([x])))))
-        }
+    fn requests(h: History) → List<Linux::Request> { World::requests(whose, h, 0) }
+
+    // The thread asks for the first things that `main` asks for with these answers.
+    fn Asked(main: Out → Out, answers: Nat → List<Linux::Reply>, o: World) → Sort { Begins((o(0)).asked, asks(main, answers(0))) }
+
+    // The calls `h` and then `s` are the first that `main` makes with the answers to `h`.
+    fn Says(main: Out → Out, h: History, s: Sight) → Sort { Begins(requests(h) ++ [Linux::Sight::request(s)], asks(main, answers(h))) }
+
+    theorem says(main: Out → Out, h: History, s: Sight, follows: World::Follows(whose, Asked(main), h, s)): Says(main, h, s) {
+        let lists := λ(i: Nat) => World::answers(whose, h, i) ++ Nil;
+        have first: Begins(requests(h) ++ [Linux::Sight::request(s)], asks(main, answers(h) ++ Nil)) := eq_subst_r(λ(l: List<Linux::Request>) => Begins(l, asks(main, answers(h) ++ Nil)), World::so_far(whose, lists, h, Linux::Sight::request(s), 0), follows(λ _ => Nil, Refl()));
+        eq_subst_r(λ(l: List<Linux::Reply>) => Begins(requests(h) ++ [Linux::Sight::request(s)], asks(main, l)), append_nil(answers(h)), first)
     }
+}
 
-    theorem one_longer<A>(xs: List<A>, x: A): List::length(xs ++ [x]) = Succ(List::length(xs)) {
-        match xs {
-            Nil => Refl(),
-            Cons(_, _) with (same) => map_eq(λ(n: Nat) => Succ(n), _, _, same)
-        }
-    }
-
-    // The answers so far, and then this one.
-    theorem one_answer(h: History, c: Answered): Program::answers(Cons(c, h)) = Program::answers(h) ++ [c.answer] { reversed(List::map(λ(c: Answered) => c.answer, h), [c.answer]) }
-
-    theorem as_many(h: History): List::length(Program::answers(h)) = List::length(h) {
-        match h {
-            Nil => Refl(),
-            Cons(c, h) with (same) => chain(map_eq(λ(l: List<Sight>) => List::length(l), _, _, one_answer(h, c)), chain(one_longer(Program::answers(h), c.answer), map_eq(λ(n: Nat) => Succ(n), _, _, same)))
-        }
-    }
+// Take machine code that is proved to make the calls of `main`, whatever the answers. Then in every run in
+// which the thread is undisturbed and Linux keeps to its part, its calls are the first that `main` makes with
+// the answers of this run, for any number of calls. And after each answer it gets to the next one.
+theorem calls_of_main(
+    { n: Nat }, { cfg: Config(n) }, { own: Rights },
+    { run: Lts::Run<_, _>(Step::machine(Isa::x86Isa, cfg)) },
+    { calm: Undisturbed(_, Isa::x86Isa, cfg, own, run) },
+    linux: Heeds(n, cfg, own, run, calm, Linux::kernel(own)),
+    uses: List::contains(own.features, Feature::syscall) = true,
+    main: Out → Out,
+    { t: Nat }, { v: View }, at: Stands(n, cfg, own, run, calm, t, v),
+    program: (answers: Nat → List<Linux::Reply>) → Proceeds(own, Program::whose, λ _ _ => Empty, Program::Asked(main, answers), World::start(answers), v),
+    { calls: History }, { u: Nat }, made: Made(n, cfg, own, run, calm, t, calls, u),
+):
+    AsksNext(n, cfg, own, run, calm, Program::Says(main), calls, u)
+{
+    AsksNext::allow(Program::says(main, calls), calls_of_a_program(cfg, own, run, calm, linux, uses, Program::whose, Program::Asked(main), t, v, at, program, calls, u, made))
 }

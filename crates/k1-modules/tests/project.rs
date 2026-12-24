@@ -633,16 +633,16 @@ fn shared_tactics_and_opaque_edits() {
         build.verify_segment_arena("b", FUEL).unwrap();
         build.verify_segment("b", FUEL).unwrap();
         assert!(build.modules.values().all(|m| m.decoded_bodies() == 0));
-        assert_eq!(build.modules["app"].id("b", "use_a"), Some(71 + 6));
+        assert_eq!(build.modules["app"].id("b", "use_a"), Some(72 + 6));
         build
     };
     let cold = load(TACTIC_A, TACTIC_B, &["a", "b", "app"]);
     let warm = load(TACTIC_A, TACTIC_B, &[]);
     for build in [&cold, &warm] {
         let a = &build.modules["a"];
-        assert_eq!(a.id("a", "start"), Some(60));
-        assert_eq!(a.id("a", "chain"), Some(73));
-        assert_eq!(a.declarations().len(), 71 + 4);
+        assert_eq!(a.id("a", "start"), Some(61));
+        assert_eq!(a.id("a", "chain"), Some(74));
+        assert_eq!(a.declarations().len(), 72 + 4);
         assert_eq!(build.modules["b"].declarations().len(), 3);
     }
     let a = TACTIC_A.replace("Refl(1)", "Refl(keep(1))");
@@ -661,7 +661,7 @@ fn shared_tactics_and_opaque_edits() {
     let plain = a.replace("by omega", "Refl(x)").replace("have low: x <= x := by linarith; ", "");
     let moved = load(&plain, &b, &["a", "b", "app"]);
     assert_eq!(moved.modules["a"].declarations().len(), 4);
-    assert_eq!(moved.modules["b"].declarations().len(), 59 + 12 + 3);
+    assert_eq!(moved.modules["b"].declarations().len(), 60 + 12 + 3);
     load(&plain, &b, &[]);
 }
 
@@ -686,7 +686,7 @@ fn tactic_cache_rejects_corrupt_counts() {
                 // After the key, the imports in use, a count and the first offset
                 // comes the producer width.
                 let width = 32 + 36 + 4 + 4;
-                assert_eq!(header[width], 59);
+                assert_eq!(header[width], 60);
                 header[width] -= 1;
                 rows[0].interface = &header;
             }
@@ -709,9 +709,9 @@ fn missing_entire_omega_installation_rebuilds() {
     let path = original.modules["m"].path();
     let bytes = fs::read(path).unwrap();
     let db = store::Segment::open(&bytes).unwrap();
-    assert_eq!(db.len(), 1 + 59 + 1);
+    assert_eq!(db.len(), 1 + 60 + 1);
     // Keep the key and the complete theorem row, then recompute K1DB checksums.
-    let mut rows = [0, 60].map(|i| {
+    let mut rows = [0, 61].map(|i| {
         let r = db.get(i).unwrap();
         store::Decl { kind: r.kind, flags: r.flags,
             interface: r.interface().unwrap(), body: r.body().unwrap() }
@@ -741,9 +741,9 @@ fn independent_sibling_tactic_orders() {
         let load = |a: &str, b: &str, misses: &[&str]| {
             let build = build(&c.0, &[("A", a), ("B", b), ("app", &app)]).unwrap();
             checked(&build, misses);
-            assert_eq!(build.modules["A"].id("A", "a"), Some(59));
+            assert_eq!(build.modules["A"].id("A", "a"), Some(60));
             assert_eq!(build.modules["B"].id("B", "bc"), Some(12));
-            assert_eq!(build.modules["app"].id("app", "left"), Some(71 + 4));
+            assert_eq!(build.modules["app"].id("app", "left"), Some(72 + 4));
             build.verify_project_arena(FUEL).unwrap();
             build.verify_project_k1(FUEL).unwrap();
             build.verify_segment_arena("app", FUEL).unwrap();
@@ -753,7 +753,7 @@ fn independent_sibling_tactic_orders() {
         };
         let cold = load(a, b, &["A", "B", "app"]);
         load(a, b, &[]);
-        for (name, row, edited) in [("A", 59, load(&edit_a, b, &["A"])),
+        for (name, row, edited) in [("A", 60, load(&edit_a, b, &["A"])),
             ("B", 12, load(&edit_a, &edit_b, &["B"]))] {
             let old = &cold.modules[name];
             let new = &edited.modules[name];

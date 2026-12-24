@@ -210,7 +210,7 @@ namespace Mod {
         match k {
             0 => Refl(),
             j + 1 with (ih) => {
-                have parts: a ^ j * a = a ^ Succ(j) := Nat::mul_eq(a ^ j, a);
+                have parts: a ^ j * a = a ^ Succ(j) := Refl();
                 calc {
                     (of_nat(a): Mod(n)) ^ Succ(j) = (of_nat(a ^ j): Mod(n)) * of_nat(a) := by rw(-ih),
                     _ = of_nat(a ^ j * a) := of_nat_mul(n, a ^ j, a),
@@ -236,10 +236,7 @@ theorem Mod::one_pow(n, k: ℕ): (1: Mod(n)) ^ k = 1 {
 }
 
 theorem pow_twice({ n: ℕ }, x: Mod(n), j, k: ℕ): (x ^ j) ^ k = x ^ (j * k) {
-    have swap: j * k = mul(k, j) := calc {
-        j * k = k * j := by ring,
-        _ = mul(k, j) := Nat::mul_eq(k, j),
-    };
+    have swap: j * k = k * j := by ring;
     rw(swap);
     sym(_, _, Semiring::pow_mul(x, k, j))
 }
@@ -261,7 +258,7 @@ fn fast_pow({ n: ℕ }, x: Mod(n), e: ℕ) → Mod(n) decreases e {
 
 theorem pow_half({ n: ℕ }, x: Mod(n), e: ℕ): x ^ e = (x ^ 2) ^ (e / 2) * x ^ (e % 2) {
     calc {
-        x ^ e = x ^ (mul(e / 2, 2) + e % 2) := by rw(div_mul_add_mod(e, 2)),
+        x ^ e = x ^ ((e / 2) * 2 + e % 2) := by rw(div_mul_add_mod(e, 2)),
         _ = (x ^ 2) ^ (e / 2) * x ^ (e % 2) := by ring,
     }
 }

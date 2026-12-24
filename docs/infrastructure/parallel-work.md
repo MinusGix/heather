@@ -40,12 +40,14 @@ A small change in another area is fine if you say so in the commit. For a large 
 
 ## Order
 
-On `master` are the optimizer, the reader that reads each loop once, object files, what an arm knows, operations of a class at a named type, the functions on real
-numbers with their digits, UTF-8 and edit distance, the ownership prototype, and the Lean proof that data types keep the logic consistent.
-`claude/next` holds what is being tested together before it goes there: the system calls of a whole run, interval trees, a cheaper `ring`, many values side by side
-with SHA-2 on vectors, machine code that proves what it used to test, a heap, equal terms with different universes, the ownership check for whole programs, and the design for matrices.
+On `master` are the optimizer, the reader that reads each loop once, object files, a proof about the program that `heather run` starts, machine code whose loops test at their end, a heap, the system calls of a whole run,
+interval trees, many values side by side with SHA-2 on vectors, UTF-8 and edit distance, the functions on real numbers with their digits, a cheaper `ring`, the ownership
+prototype with its check for whole programs, and the Lean proof that data types keep the logic consistent.
+`claude/next` holds what is being tested together before it goes there: one product on ℕ (`*` computes), the optimizer's facts about loops, a function's own variables in the ownership
+prototype and its references that only read, Dijkstra on any graph, a register allocator that spills only if needed, a small `cat` that is proved for every run,
+`rw` along the ≈ of each part, builds that don't load the proofs of the optimizer's rules, and AES, GCM and loops over lanes.
 
-1. One product on ℕ, machine code, the optimizer's next steps, and object files, in whatever order they are tested. Each merges `master` first.
+1. System calls in the compiler's language, matrices, and a heap for large blocks, in whatever order they are tested. Each merges `master` first.
 2. Repairs to language features that the change of kernels lost. The editor, private instances, and a name that never means another declaration are in.
 3. The spelling pass over `lib/`. No other branch may have open changes there.
 4. Library work, many threads at once, one folder each.
