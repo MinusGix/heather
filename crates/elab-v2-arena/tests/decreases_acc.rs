@@ -339,3 +339,17 @@ fn a_parameter_hides_the_recursive_name() {
     assert!(ast.errors.is_empty(), "{:?}", ast.errors);
     Module::default().extend(&ast).unwrap();
 }
+
+/// The kernel computes such a call, however short it is. The proof that it ends
+/// is closed to everyone else.
+#[test]
+fn a_type_can_depend_on_a_closed_call() {
+    let start = "fn halve(n: Nat) -> Nat decreases n {
+            match n { Zero => 0, Succ(m) => match m { Zero => 0, Succ(k) => Succ(halve(k)) } }
+        }
+        fn Small(n: Nat) -> Sort { match n { Zero => Unit, Succ(_) => Empty } }";
+    let check = |theorem: &str| Module::default().extend_with(&parse_file(&format!("{start}\n{theorem}")), drop);
+    check("theorem one: Small(halve(1)) { Triv } theorem two(h: Small(halve(2))): Empty { h }").unwrap();
+    let e = check("theorem two: Small(halve(2)) { Triv }").unwrap_err();
+    assert!(e.message.contains("type mismatch"), "{e:?}");
+}

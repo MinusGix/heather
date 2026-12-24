@@ -318,6 +318,11 @@ fn err_at(span: Span, message: impl Into<String>) -> Box<Error> {
 }
 
 impl Module {
+    /// Whether this is the recursor of `Acc`, which functions with a measure use.
+    pub(super) fn recurses_along_proof(&self, id: u32) -> bool {
+        self.tactics.as_ref().and_then(|s| s.decreases).is_some_and(|d| d.rec == id)
+    }
+
     #[cold]
     #[allow(clippy::too_many_arguments)]
     pub(super) fn decreases_fn(
