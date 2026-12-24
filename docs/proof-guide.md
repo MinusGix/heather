@@ -81,7 +81,7 @@ target/release/heather check --deny-axioms examples/first-steps/sums.hthr
   names stay free. See
   [what it reads and what it refuses](native/compiler-design.md#7-reading-a-function).
 - `rule theorem name(…): left == right { … }` is a theorem that the compiler also uses: it may compute `right` in place of `left`.
-  Import `native::optimize::rules`. See [examples](../lib/native/examples/rules.hthr) and
+  Import `native::native`, `native::forms` and `native::optimize::rules`. See [examples](../lib/native/examples/rules.hthr) and
   [which theorems can be rules](native/compiler-design.md#rules).
 - `rw(h); p` changes `a` to `b` everywhere in the goal, where `h: a = b` or `h: a ≈ b`, and `p`
   proves what is left. `rw(-h)` goes from `b` to `a`, and `rw(h, g)` does one after the other.
