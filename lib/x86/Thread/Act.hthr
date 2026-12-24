@@ -19,6 +19,7 @@ import x86::Insn::ExecUnit;
 import x86::Insn::ReadWrite;
 import x86::Sem::Physical;
 import x86::State::Control;
+import x86::State::Mxcsr;
 import x86::State::Regs;
 import x86::Std::BitVec;
 import x86::Std::List;
@@ -26,8 +27,11 @@ import x86::Std::Nat;
 import x86::Std::Option;
 import x86::Syntax::General;
 import x86::Syntax::Instr;
+import x86::Syntax::LaneSize;
 import x86::Syntax::Operand;
+import x86::Syntax::Simd;
 import x86::Syntax::VecShape;
+import x86::Thread::FloatSteps;
 import x86::Thread::LoadStore;
 import x86::Thread::Pieces;
 import x86::Thread::Made;
@@ -396,6 +400,27 @@ namespace Act {
         }
     }
 
+    // ## Numbers
+    // The view has MXCSR without the flags of the exceptions that were raised. No instruction here can see
+    // them, but one that raises an exception faults unless MXCSR masks it. So each asks for all to be
+    // masked.
+    fn settings → Act(Mxcsr) { |v| Outcome(value = v.kept.mxcsr, view = v, needs = [Need::holds(Mxcsr::masksAll(v.kept.mxcsr))]) }
+
+    fn readFloat(r: FloatRead) → Act(Bits(FloatRead::bits(r))) {
+        match r {
+            nowhere => pure(bv(0, 0)),
+            source(s, w, x) => readSource(s, w, x),
+            scalar(s, x) => readScalar(s, x)
+        }
+    }
+
+    fn float(a: FloatAsk, t: Words(a.widths)) → Act(Bits(a.n)) { bind(readFloat(a.from), |y| bind(settings, |c| pure(FloatAsk::value(a, c, y, t)))) }
+
+    fn order(p: SsePrecision, e: Encoding, left: VReg, right: VecMem) → Act(FloatOrder) {
+        let lane = Precision::lane(SsePrecision::precision(p));
+        bind(settings, |c| bind(part(Span::low(lane), left), |x| bind(readScalar(Shape::whole(e, Length::v128, lane), VecMem::source(right)), |y| pure(FloatOrder::seen(p, c, x, y)))))
+    }
+
     fn vecAsked(a: VecAsk, x: VecAsk::In(a)) → Act(VecAsk::Out(a)) {
         match a generalizing (x) {
             part(w, r) => part(w, r),
@@ -404,7 +429,9 @@ namespace Act {
             alignment(x, s, a) => unmasked(s.masking, Atomicity::move, moveAligned(x, Shape::bytes(s), a)),
             load(s, a) => unmasked(s.masking, bv(0, Shape::bits(s)), bind(address(a), loadSpan(Span::vec(s.length)))),
             scalar(s, x) => readScalar(s, x),
-            general(sz, x) => readGeneral(sz, x)
+            general(sz, x) => readGeneral(sz, x),
+            float(a) => float(a, x),
+            order(_, p, e, left, right) => order(p, e, left, right)
         }
     }
 
@@ -413,6 +440,7 @@ namespace Act {
             lanes(s, r) => unmasked(s.masking, (), setVec(s.encoding, s.length, r, x)),
             whole(e, l, r) => setVec(e, l, r, x),
             scalar(s, r) => unmasked(s.masking, (), setVec(s.encoding, Length::v128, r, x)),
+            half(s, r) => unmasked(s.masking, (), setVec(s.encoding, Length::v128, r, Bits::zext(128, x))),
             store(s, a) => unmasked(s.masking, (), bind(address(a), |la| storeVec(s.length, la, x.snd))),
             general(sz, d) => writeGeneral(sz, d, x),
             gpr(g) => setGpr(g, x)

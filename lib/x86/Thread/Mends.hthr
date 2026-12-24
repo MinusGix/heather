@@ -7,16 +7,20 @@ import x86::Base::Bits;
 import x86::Base::Prelude;
 import x86::Base::Size;
 import x86::Init::Basic;
+import x86::State::Mxcsr;
 import x86::State::Regs;
 import x86::Std::BitVec;
 import x86::Std::List;
 import x86::Std::Nat;
 import x86::Syntax::General;
 import x86::Syntax::Instr;
+import x86::Syntax::LaneSize;
 import x86::Syntax::Operand;
+import x86::Syntax::Simd;
 import x86::Syntax::VecShape;
 import x86::Thread::Act;
 import x86::Thread::Again;
+import x86::Thread::FloatSteps;
 import x86::Thread::LoadStore;
 import x86::Thread::Made;
 import x86::Thread::Recipe;
@@ -195,11 +199,26 @@ namespace Unread {
         }
     }
 
+    theorem settings: Unread<_>(Act::settings) { Unread(reads = |_, _| Refl(), writes = |_| Refl()) }
+
+    theorem readFloat(r: FloatRead, h: FloatRead::faults(r) == false): Unread<_>(Act::readFloat(r)) {
+        match r generalizing (h) {
+            nowhere => pure(bv(0, 0)),
+            _ => impossible_tf(h)
+        }
+    }
+
+    theorem float(a: FloatAsk, x: Words(a.widths), h: FloatRead::faults(a.from) == false): Unread<_>(Act::float(a, x)) {
+        let last = |y: Bits(FloatRead::bits(a.from)), c: Mxcsr| Act::pure(FloatAsk::value(a, c, y, x));
+        bind(Act::readFloat(a.from), |y| Act::bind(Act::settings, last(y)), readFloat(a.from, h), |y| bind(Act::settings, last(y), settings, |c| pure(FloatAsk::value(a, c, y, x))))
+    }
+
     // Only the steps that read no memory.
     theorem vecAsked(a: VecAsk, x: VecAsk::In(a), h: VecAsk::faults(a) == false): Unread<_>(Act::vecAsked(a, x)) {
         match a generalizing (x, h) {
             part(w, r) => part(w, r),
             alignment(x, s, a) => unmasked(s.masking, Atomicity::move, Act::moveAligned(x, Shape::bytes(s), a), moveAligned(x, Shape::bytes(s), a)),
+            float(a) => float(a, x, h),
             _ => impossible_tf(h)
         }
     }
@@ -209,6 +228,7 @@ namespace Unread {
             lanes(s, r) => unmasked(s.masking, (), Act::setVec(s.encoding, s.length, r, x), setVec(s.encoding, s.length, r, x)),
             whole(e, l, r) => setVec(e, l, r, x),
             scalar(s, r) => unmasked(s.masking, (), Act::setVec(s.encoding, Length::v128, r, x), setVec(s.encoding, Length::v128, r, x)),
+            half(s, r) => unmasked(s.masking, (), Act::setVec(s.encoding, Length::v128, r, Bits::zext(128, x)), setVec(s.encoding, Length::v128, r, Bits::zext(128, x))),
             gpr(g) => setGpr(g, x),
             _ => impossible_tf(h)
         }

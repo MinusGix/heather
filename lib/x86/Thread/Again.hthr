@@ -20,6 +20,7 @@ import x86::Insn::ExecUnit;
 import x86::Insn::ReadWrite;
 import x86::Sem::Physical;
 import x86::State::Control;
+import x86::State::Mxcsr;
 import x86::State::Regs;
 import x86::Std::BitVec;
 import x86::Std::List;
@@ -27,8 +28,11 @@ import x86::Std::Nat;
 import x86::Std::Option;
 import x86::Syntax::General;
 import x86::Syntax::Instr;
+import x86::Syntax::LaneSize;
 import x86::Syntax::Operand;
+import x86::Syntax::Simd;
 import x86::Syntax::VecShape;
+import x86::Thread::FloatSteps;
 import x86::Thread::LoadStore;
 import x86::Thread::Pieces;
 import x86::Thread::Tree;
@@ -262,6 +266,28 @@ namespace Blind {
         }
     }
 
+    theorem settings: Blind<_>(Act::settings) { |_, _| Refl() }
+
+    theorem readFloat(r: FloatRead): Blind<_>(Act::readFloat(r)) {
+        match r {
+            nowhere => pure(bv(0, 0)),
+            source(s, w, x) => readSource(s, w, x),
+            scalar(s, x) => readScalar(s, x)
+        }
+    }
+
+    theorem float(a: FloatAsk, x: Words(a.widths)): Blind<_>(Act::float(a, x)) {
+        let last = |y: Bits(FloatRead::bits(a.from)), c: Mxcsr| Act::pure(FloatAsk::value(a, c, y, x));
+        bind(Act::readFloat(a.from), |y| Act::bind(Act::settings, last(y)), readFloat(a.from), |y| bind(Act::settings, last(y), settings, |c| pure(FloatAsk::value(a, c, y, x))))
+    }
+
+    theorem order(p: SsePrecision, e: Encoding, left: VReg, right: VecMem): Blind<_>(Act::order(p, e, left, right)) {
+        let lane = Precision::lane(SsePrecision::precision(p));
+        let from = Act::readScalar(Shape::whole(e, Length::v128, lane), VecMem::source(right));
+        let last = |c: Mxcsr, x, y: Bits(Size::bits(lane))| Act::pure(FloatOrder::seen(p, c, x, y));
+        bind(Act::settings, |c| Act::bind(Act::part(Span::low(lane), left), |x| Act::bind(from, last(c, x))), settings, |c| bind(Act::part(Span::low(lane), left), |x| Act::bind(from, last(c, x)), part(Span::low(lane), left), |x| bind(from, last(c, x), readScalar(Shape::whole(e, Length::v128, lane), VecMem::source(right)), |y| pure(FloatOrder::seen(p, c, x, y)))))
+    }
+
     theorem vecAsked(a: VecAsk, x: VecAsk::In(a)): Blind<_>(Act::vecAsked(a, x)) {
         match a generalizing (x) {
             part(w, r) => part(w, r),
@@ -270,7 +296,9 @@ namespace Blind {
             alignment(x, s, a) => unmasked(s.masking, Atomicity::move, Act::moveAligned(x, Shape::bytes(s), a), moveAligned(x, Shape::bytes(s), a)),
             load(s, a) => unmasked(s.masking, bv(0, Shape::bits(s)), Act::bind(Act::address(a), Act::loadSpan(Span::vec(s.length))), bind(Act::address(a), Act::loadSpan(Span::vec(s.length)), address(a), loadSpan(Span::vec(s.length)))),
             scalar(s, x) => readScalar(s, x),
-            general(sz, x) => readGeneral(sz, x)
+            general(sz, x) => readGeneral(sz, x),
+            float(a) => float(a, x),
+            order(_, p, e, left, right) => order(p, e, left, right)
         }
     }
 
@@ -279,6 +307,7 @@ namespace Blind {
             lanes(s, r) => unmasked(s.masking, (), Act::setVec(s.encoding, s.length, r, x), setVec(s.encoding, s.length, r, x)),
             whole(e, l, r) => setVec(e, l, r, x),
             scalar(s, r) => unmasked(s.masking, (), Act::setVec(s.encoding, Length::v128, r, x), setVec(s.encoding, Length::v128, r, x)),
+            half(s, r) => unmasked(s.masking, (), Act::setVec(s.encoding, Length::v128, r, Bits::zext(128, x)), setVec(s.encoding, Length::v128, r, Bits::zext(128, x))),
             store(s, a) => unmasked(s.masking, (), Act::bind(Act::address(a), |la| Act::storeVec(s.length, la, x.snd)), bind(Act::address(a), |la| Act::storeVec(s.length, la, x.snd), address(a), |la| storeVec(s.length, la, x.snd))),
             general(sz, d) => match d {
                 reg(g) => setGpr(g, Act::widened(sz, x)),
