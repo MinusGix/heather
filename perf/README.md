@@ -15,6 +15,9 @@ scripts/perf functions x86  # which Rust functions take the time?
 scripts/perf functions --of Arena::walk   # who calls this one, and for what?
 ```
 
+[2026-12-check-speed.md](2026-12-check-speed.md) says what made checking from an
+empty cache cheaper in December 2026, what didn't, and what is largest now.
+
 `scripts/perf ab` builds both and runs them in turns. Use it to judge a
 change, since anything else the machine does then disturbs both alike.
 
