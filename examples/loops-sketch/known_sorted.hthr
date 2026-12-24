@@ -6,6 +6,7 @@
 //
 // A trial of the reader did just that for these two. It isn't built, so here is only what it needs: the functions and the proof.
 import std::core;
+import std::cost::run::{ either_branch };
 import std::core::condition;
 import std::core::loop;
 import std::num;
@@ -77,11 +78,10 @@ theorem contains_answers(xs: List<u32>, c: u32, n: u64, fits: n.toNat() <= len(x
         match (by omega: Empty) {}
     };
     ?round := λ i now h so_far => {
-        have at_i: (xs[i]).toNat() = num(xs, i.toNat()) := num_is(_);
         apply or_same_answers(now);
-        ?yes := λ here => ⟨i.toNat(), by omega, by omega⟩;
+        ?yes := λ here => ⟨i.toNat(), by omega, chain(flip(num_is(_)), cong(λ(x: u32) => x.toNat(), _, _, here))⟩;
         ?no := λ here => {
-            have other: ¬num(xs, i.toNat()) = c.toNat() := by omega;
+            have other: ¬num(xs, i.toNat()) = c.toNat() := λ same => here(BitVec::toNat_inj(_, _, chain(num_is(_), same)));
             match now generalizing (so_far) {
                 true => {
                     let ⟨k, less, same⟩ := so_far;

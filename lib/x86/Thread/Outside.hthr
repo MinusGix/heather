@@ -189,7 +189,7 @@ namespace World {
     }
 
     // At the start it owes the whole plan.
-    theorem Owes::begins(plan: Plan, answers: About → List<Linux::Reply>): Owes(plan, answers, start(answers), plan.asks(answers)) { Owes(so = λ _ => Refl(), early = Refl()) }
+    theorem Owes::begins(plan: Plan, answers: About → List<Linux::Reply>): Owes(plan, answers, start(plan.sorts, answers), plan.asks(answers)) { Owes(so = λ _ => Refl(), early = Refl()) }
 }
 
 // # A part of a program that asks only one thing
@@ -253,7 +253,7 @@ namespace World {
         })
     }
 
-    fn writes(main: Out → Out) → Plan { Plan { asks: λ answers => to_output(Program::asks(main, answers(About::output))), last: About::process } }
+    fn writes(main: Out → Out) → Plan { Plan { asks: λ answers => to_output(Program::asks(main, answers(About::output))), last: About::process, sorts: About::apart } }
 
     theorem next_to_output(r: Linux::Request, left: List<Linux::Request>): Takes(to_output(Cons(r, left)), About::output, r, to_output(left)) {
         λ i => match i {

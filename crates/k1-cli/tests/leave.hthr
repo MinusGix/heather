@@ -425,3 +425,74 @@ fn quiet(disk: &mut Disk, names: List<Nat>, out: &mut List<Nat>) → Bool {
 }
 
 theorem quiet_is(files: List<Nat>): quiet(⟨files, 0⟩, [1, 0], []) = (false, (⟨files, 1⟩, [404, 11])) { Refl() }
+
+// # A loop over `&mut from` that ends early leaves the rest there
+fn count_to_seven(from: &mut List<Text>) → Nat {
+    let mut n := 0;
+    for t in &mut from {
+        if len(t) = 7 {
+            break;
+        }
+        n := n + 1;
+    }
+    n
+}
+
+theorem break_leaves: count_to_seven([b"a", b"1234567", b"b"]) = (1, [b"b"]) { Refl() }
+
+theorem end_leaves: count_to_seven([b"a", b"b"]) = (2, []) { Refl() }
+
+struct Two {
+    left: List<Text>,
+    right: List<Text>
+}
+
+// From a field, and with `continue`.
+fn long_ones(two: &mut Two, out: &mut Text) → Result<Unit, Nat> {
+    for t in &mut two.left {
+        if len(t) = 1 {
+            continue;
+        }
+        if len(t) = 3 {
+            return Err(3);
+        }
+        out.write(t);
+    }
+    Ok(())
+}
+
+theorem field_leaves: long_ones(Two { left: [b"a", b"xy", b"abc", b"z"], right: [b"r"] }, b"") = (Err(3), (Two { left: [b"z"], right: [b"r"] }, b"xy")) { Refl() }
+
+// One in the other, both of them left by one `return`.
+fn pairs(a: &mut List<Text>, b: &mut List<Text>, out: &mut Text) → Option<Nat> {
+    for x in &mut a {
+        for y in &mut b {
+            if x == y {
+                return Some(len(y));
+            }
+            out.write(y);
+        }
+        out.write(x);
+    }
+    None
+}
+
+theorem both_leave: pairs([b"p", b"q"], [b"u", b"v"], b"") = (None, ([], ([], b"uvpq"))) ∧ pairs([b"p", b"q"], [b"u", b"p", b"v"], b"") = (Some(1), ([b"q"], ([b"v"], b"u"))) { ⟨Refl(), Refl()⟩ }
+
+// A theorem about one round, for whatever gives the pieces.
+fn copy_until<R: Read, W: Write>(from: &mut R, to: &mut W, stop: Text) → Bool {
+    for t in &mut from {
+        if t == stop {
+            return true;
+        }
+        to.write(t);
+    }
+    false
+}
+
+theorem copy_until_next<R: Read, W: Write>(from: R, to: W, stop: Text): copy_until(from, to, stop) = match R.next(from) {
+    (None, after) => (false, (after, to)),
+    (Some(t), after) => if t == stop { (true, (after, to)) } else { copy_until(after, W.write(to, t), stop) },
+} {
+    by ground(copy_until, Source::round(copy_until::loop<R, W>(stop), Refl(), from, _))
+}

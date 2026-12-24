@@ -92,11 +92,27 @@ namespace Rights {
 theorem Eventually::with_more({ own, all: Rights }, sub: Rights::Within(own, all), { Q: Views }, { v: View }, h: Eventually(own, Q, v)): Eventually(all, Q, v) { Eventually::weaken(Eventually::inside(sub, h), λ _ g => g.fst) }
 
 namespace Linux {
+    // Linux looks at a name of `n` bytes, and at the zero behind it, but at no more than `most` in all.
+    fn few(most, n: Nat) → Nat { if n < most { 1 + n } else { most } }
+
+    theorem few_within(most, n, k: Nat, h: k < few(most, n)): k < 1 + n ∧ k < most {
+        have both: k < few(most, n) → k < 1 + n ∧ k < most := {
+            rw(few);
+            if n < most { λ h => by omega } else { λ h => by omega }
+        };
+        both(h)
+    }
+
+    theorem few_has(most, n, k: Nat, a: k < 1 + n, b: k < most): k < few(most, n) {
+        rw(few);
+        if n < most { by omega } else { by omega }
+    }
+
     // The thread may read what the call shows to Linux.
     fn Look::Shown(own: Rights, look: Look, word: Gpr → Bits(64), mem: Bytewise) → Sort {
         match look {
             counted(start, size) => Rights::Reads(own, Range(start = word(start), size = Bits::toNat(word(size)))),
-            name(start) => Rights::Reads(own, Range(start = word(start), size = 1 + List::length(Linux::name(mem, word(start), longest))))
+            name(start) => Rights::Reads(own, Range(start = word(start), size = few(longest, List::length(Linux::name(mem, word(start), longest)))))
         }
     }
 
