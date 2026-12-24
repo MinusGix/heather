@@ -758,9 +758,10 @@ std::text::edit_row_is::EditRow::outer_round
 std::text::edit_row_is::kitten
 std::text::literal_escapes
 std::text::literal_escapes_len
+std::text::regex::core::Regex::parse_digits
 std::text::regex::utf8::Regex::spelled_small
-std::text::regex::utf8::Regex::spelling_iff
-std::text::regex::utf8::Regex::utf8_range_iff
+std::text::regex::utf8::Regex::spelling_same
+std::text::regex::utf8::Regex::utf8_range_same
 std::text::show::shown_in_hex
 std::text::utf8::Utf8::char
 std::text::utf8::Utf8::char_is
@@ -833,6 +834,7 @@ std::world::main::talk_says
 std::world::number::before_newline_digits
 std::world::number::number_empty
 std::world::number::number_maybe
+std::world::number::number_of_decimal
 std::world::number::number_of_digits
 std::world::number::number_seven
 std::world::output::$instance

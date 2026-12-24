@@ -28,8 +28,11 @@ theorem List::drop_more<A>({ x: A }, { more: List<A> }, xs: List<A>, n: ℕ, h: 
     }
 }
 
-// A place in `text`: how far it is, and what is left to read there. The offset stands beside the
-// rest, though it could be computed, since `many` asks after each item whether something was read.
+// A place in `text`: how far it is, and what is left to read there.
+//
+// The offset is the length of the text without the rest, and still a field. `many` asks after each
+// item whether something was read, and would count all that is left each time. The checker then
+// runs out of steps before 800 items, and like this it reads 3200.
 struct Cursor<T>(text: List<T>) {
     offset: ℕ,
     rest: List<T>,

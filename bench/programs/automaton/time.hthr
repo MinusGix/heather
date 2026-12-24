@@ -1,0 +1,20 @@
+// How long a match of a regular expression takes: at most `12 * n + 3` operations for a text of `n` bytes,
+// whatever the expression is.
+//
+// The program is the one of the race, as it is there. Nobody says how many rounds its loop makes, since Heather finds that.
+// The operations are those of the compiler's language. The second theorem is about the code after the optimizer, from which
+// the machine code is made.
+import self::automaton;
+import native::forms;
+import native::native;
+import std::cost::native::function;
+import std::cost::native::optimized;
+import std::cost::native::time;
+import std::num;
+import std::word;
+
+fn automaton::native → native::native::Native(automaton) { by read }
+
+theorem automaton_time: automaton::native.time_le(Native::operations, λ table xs n states accepts _ _ => 14 * n.toNat() + 6) { automaton::native.time_counted(Refl()) }
+
+theorem automaton_better_time: automaton::native.code_time_le(Native::operations, automaton::native.better(), λ table xs n states accepts _ _ => 12 * n.toNat() + 3) { automaton::native.code_time_counted(Refl()) }

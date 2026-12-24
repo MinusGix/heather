@@ -202,13 +202,13 @@ theorem print_matches_tells<Fits: Text → Sort, R: Read, W: Write>(search: Sear
     let pieces := coming(lines);
     let found := search.lines(texts_of(pieces));
     let printed := print_matches(search, &mut lines, &mut out, &mut some);
-    Copied(first_error(pieces), found.flatten, was.out, out, printed) ∧ (printed = Ok(()) → some = (was.some || is_some(found)))
+    Copied(first_error(pieces), found.flatten(), was.out, out, printed) ∧ (printed = Ok(()) → some = (was.some || is_some(found)))
 } {
     let Tells := λ(lines: R) => ∀ out: W, ∀ some: Bool, {
         let pieces := coming(lines);
         let found := search.lines(texts_of(pieces));
         let (printed, (_, (after, now))) := print_matches(search, lines, out, some);
-        Copied(first_error(pieces), found.flatten, out, after, printed) ∧ (printed = Ok(()) → now = (some || is_some(found)))
+        Copied(first_error(pieces), found.flatten(), out, after, printed) ∧ (printed = Ok(()) → now = (some || is_some(found)))
     };
     (Read::induct(Tells, λ lines later out some => {
         rw(print_matches_next(search, lines, out, some), coming_next(lines));
@@ -237,9 +237,9 @@ theorem print_matches_tells<Fits: Text → Sort, R: Read, W: Write>(search: Sear
 }
 
 // The lines of a file, as far as it could be read.
-fn Found::lines(file: Found) → List<Text> { (Reading { text: file.text, trouble: file.trouble }).lines }
+fn Found::lines(file: Found) → List<Text> { (Reading { text: file.text, trouble: file.trouble }).lines() }
 
-theorem Found::all_lines(file: Found, whole: file.trouble = None): file.lines = file.text.lines {
+theorem Found::all_lines(file: Found, whole: file.trouble = None): file.lines() = file.text.lines() {
     rw(Found::lines, Reading::lines);
     match file.trouble generalizing (whole) {
         None => Refl(),
@@ -252,16 +252,16 @@ theorem Found::all_lines(file: Found, whole: file.trouble = None): file.lines = 
 fn Tells<Fits: Text → Sort, W: Write>(search: Search(Fits), trouble: Option<Error>, all: List<Text>, was, out: W, answer: Result<Bool, CopyError>) → Sort {
     let found := search.lines(all);
     match answer {
-        Ok(some) => trouble = None ∧ some = is_some(found) ∧ Given(was, found.flatten, out, Ok(())),
-        Err(CopyError::reading(why)) => trouble = Some(why) ∧ Given(was, found.flatten, out, Ok(())),
-        Err(CopyError::writing(why)) => Given(was, found.flatten, out, Err(why)),
+        Ok(some) => trouble = None ∧ some = is_some(found) ∧ Given(was, found.flatten(), out, Ok(())),
+        Err(CopyError::reading(why)) => trouble = Some(why) ∧ Given(was, found.flatten(), out, Ok(())),
+        Err(CopyError::writing(why)) => Given(was, found.flatten(), out, Err(why)),
     }
 }
 
 theorem grep_tells<Fits: Text → Sort, R: Read, W: Write>(search: Search(Fits), input: R, out: W): {
     let read := (Read::all(input)).fst;
     let (answer, (_, after)) := grep(search, input, out);
-    Tells(search, read.trouble, read.lines, out, after, answer)
+    Tells(search, read.trouble, read.lines(), out, after, answer)
 } {
     let ⟨lines, trouble⟩ := lines_come(input);
     have tells := print_matches_tells(search, Lines::new(input), out, false);
@@ -284,7 +284,7 @@ theorem grep_file_is<Fits: Text → Sort, R: Read, D: Files<R>, W: Write>(search
 theorem grep_file_tells<Fits: Text → Sort, R: Read, D: Files<R>, W: Write>(search: Search(Fits), disk: D, name: Text, out: W): {
     let file := (Files::find(disk, name)).fst;
     let (answer, (_, after)) := grep_file(search, disk, name, out);
-    Tells(search, file.trouble, file.lines, out, after, answer)
+    Tells(search, file.trouble, file.lines(), out, after, answer)
 } {
     rw(Files::find, grep_file_is);
     match D.open(disk, name) {
@@ -325,9 +325,9 @@ fn verdict(lines: List<Text>) → u8 { if is_some(lines) { 0 } else { 1 } }
 theorem main_gives<R: Read, D: Files<R>, O: Write, E: Write>(word, name: Text, out: O, errors: E, disk: D): {
     let was := out;
     let file := (Files::find(disk, name)).fst;
-    let lines := filter(file.text.lines, has(word));
+    let lines := filter(file.text.lines(), has(word));
     let said := main([word, name], &mut out, &mut errors, &mut disk);
-    ∀ status: u8, status != 2 → said = Ok(status) → file.trouble = None ∧ status = verdict(lines) ∧ Given(was, lines.flatten, out, Ok(()))
+    ∀ status: u8, status != 2 → said = Ok(status) → file.trouble = None ∧ status = verdict(lines) ∧ Given(was, lines.flatten(), out, Ok(()))
 } {
     have tells := grep_file_tells(Search::word(word), disk, name, out);
     let file := (Files::find(disk, name)).fst;
@@ -353,8 +353,8 @@ theorem main_gives<R: Read, D: Files<R>, O: Write, E: Write>(word, name: Text, o
 // If the file can be read and there is room, then that is what `main` says.
 theorem main_works<R: Read, D: Files<R>, O: Write, E: Write>(word, name: Text, out: O, errors: E, disk: D): {
     let file := (Files::find(disk, name)).fst;
-    let lines := filter(file.text.lines, has(word));
-    file.trouble = None → Takes(out, lines.flatten) → (main([word, name], out, errors, disk)).fst = Ok(verdict(lines))
+    let lines := filter(file.text.lines(), has(word));
+    file.trouble = None → Takes(out, lines.flatten()) → (main([word, name], out, errors, disk)).fst = Ok(verdict(lines))
 } {
     have tells := grep_file_tells(Search::word(word), disk, name, out);
     let file := (Files::find(disk, name)).fst;
@@ -377,14 +377,14 @@ theorem judged<W: Write>(
     { lines: List<Text> },
     { was: W },
     { before, now: Text },
-    says: ∀ s: u8, s != 2 → status = s → trouble = None ∧ s = verdict(lines) ∧ now = before ++ lines.flatten,
-    works: trouble = None → Takes(was, lines.flatten) → status = verdict(lines),
+    says: ∀ s: u8, s != 2 → status = s → trouble = None ∧ s = verdict(lines) ∧ now = before ++ lines.flatten(),
+    works: trouble = None → Takes(was, lines.flatten()) → status = verdict(lines),
 ): if status = 0 {
-    trouble = None ∧ lines != [] ∧ now = before ++ lines.flatten
+    trouble = None ∧ lines != [] ∧ now = before ++ lines.flatten()
 } else if status = 1 {
     trouble = None ∧ lines = [] ∧ now = before
 } else {
-    ¬(trouble = None ∧ Takes(was, lines.flatten))
+    ¬(trouble = None ∧ Takes(was, lines.flatten()))
 } {
     if zero: status = 0 {
         have ⟨read, is, arrived⟩ := says(0, by bv_decide, zero);
@@ -421,40 +421,40 @@ theorem not_two(lines: List<Text>): verdict(lines) != 2 {
 theorem hgrep_promises<I: Receive, R: Receive, D: Open<R>, O: TakesPart, E: Write>(word, name: Text, input: I, out: O, errors: E, disk: D): {
     let mut found := File { raw: out };
     let mut folder := Folder { raw: disk };
-    let file := (Files::find(R := Input<File<R>>, folder, name)).fst;
-    let lines := filter(file.text.lines, has(word));
-    let status := run(started(R := Input<File<R>>, [word, name]), b"hgrep", File { raw: input }, &mut found, &mut errors, &mut folder);
+    let file := (Files::find(R = Input<File<R>>, folder, name)).fst;
+    let lines := filter(file.text.lines(), has(word));
+    let status := run(started(R = Input<File<R>>, [word, name]), b"hgrep", File { raw: input }, &mut found, &mut errors, &mut folder);
     let arrived := O.sent(found.raw);
 
     // `lines` are the lines of the file with the word in them, and no others.
-    (∀ line: Text, line ∈ lines ↔ line ∈ file.text.lines ∧ Has(word, line)) ∧
+    (∀ line: Text, line ∈ lines ↔ line ∈ file.text.lines() ∧ Has(word, line)) ∧
         if status = 0 {
             // There are some, and all of them arrived, in the order of the file.
-            file.trouble = None ∧ lines != [] ∧ arrived = O.sent(out) ++ lines.flatten
+            file.trouble = None ∧ lines != [] ∧ arrived = O.sent(out) ++ lines.flatten()
         } else if status = 1 {
             // The file was read to its end, and there are none.
             file.trouble = None ∧ lines = [] ∧ arrived = O.sent(out)
         } else {
             // Something went wrong: the file can't be read, or there was no room for the lines. What
             // arrived until then isn't said here.
-            ¬(file.trouble = None ∧ Takes(File { raw: out }, lines.flatten))
+            ¬(file.trouble = None ∧ Takes(File { raw: out }, lines.flatten()))
         }
 } {
     let to := File { raw: out };
     let folder := Folder { raw: disk };
     let from := File { raw: input };
-    let program := started(R := Input<File<R>>, [word, name]);
+    let program := started(R = Input<File<R>>, [word, name]);
     have gives := main_gives(word, name, Buffered::new(to), errors, folder);
     have these := λ(line: Text) => Mem::filter.trans(iff_and_congr(Iff::refl, has_iff(word, line)));
-    let file := (Files::find(R := Input<File<R>>, folder, name)).fst;
-    let lines := filter(file.text.lines, has(word));
+    let file := (Files::find(R = Input<File<R>>, folder, name)).fst;
+    let lines := filter(file.text.lines(), has(word));
     let (status, (found, _)) := run(program, b"hgrep", from, to, errors, folder);
-    have says: ∀ s: u8, s != 2 → status = s → file.trouble = None ∧ s = verdict(lines) ∧ O.sent(found.raw) = O.sent(out) ++ lines.flatten := λ s fine ended => {
+    have says: ∀ s: u8, s != 2 → status = s → file.trouble = None ∧ s = verdict(lines) ∧ O.sent(found.raw) = O.sent(out) ++ lines.flatten() := λ s fine ended => {
         let ⟨said, arrived⟩ := status_says(program, b"hgrep", from, to, errors, folder, fine, λ said => (gives(s, fine, said)).right.right, ended);
         let ⟨whole, is, _⟩ := gives(s, fine, said);
         ⟨whole, is, Given::tells(arrived)⟩
     };
-    have works: file.trouble = None → Takes(to, lines.flatten) → status = verdict(lines) := λ whole room => {
+    have works: file.trouble = None → Takes(to, lines.flatten()) → status = verdict(lines) := λ whole room => {
         have said := main_works(word, name, Buffered::new(to), errors, folder, whole, Buffered::takes(room));
         status_is(program, b"hgrep", from, to, errors, folder, not_two(lines), λ said => (gives(verdict(lines), not_two(lines), said)).right.right, said, room)
     };

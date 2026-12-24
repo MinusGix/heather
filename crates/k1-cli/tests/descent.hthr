@@ -3,6 +3,7 @@ import std::core;
 import std::num;
 import std::data;
 import std::data::list::work;
+import std::text::string;
 
 // Two numbers, compared from left to right. This is found if it isn't written.
 fn ack(m, n: ℕ) → ℕ {
@@ -151,3 +152,14 @@ fn rounds(todo: List<ℕ>) → ℕ decreases Work::mk(todo) {
 }
 
 theorem rounds_ex: rounds([3]) = 16 { Refl() }
+
+// What is known about other terms costs nothing. Here that is six tests of `c`, and
+// `omega` has to find that `rest` is shorter than `cs`.
+fn vowels(cs: List<Char>, n: ℕ) → ℕ decreases len(cs) {
+    match cs {
+        [] => n,
+        [c, ..rest] => if c.code == 'a'.code { vowels(rest, n + 1) } else if c.code == 'e'.code { vowels(rest, n + 1) } else if c.code == 'i'.code { vowels(rest, n + 1) } else if c.code == 'o'.code { vowels(rest, n + 1) } else if c.code == 'u'.code { vowels(rest, n + 1) } else if c.code == 'y'.code { vowels(rest, n + 1) } else { vowels(rest, n) }
+    }
+}
+
+theorem vowels_ex: vowels("derivative".chars, 0) = 5 { Refl() }

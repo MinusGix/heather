@@ -96,19 +96,23 @@ fn jump(ast: &s::Ast<'_>, i: Index) -> Option<Way> {
 
 /// Whether running this can leave the function, and whether it can leave the
 /// loop around it.
-fn leaves(ast: &s::Ast<'_>, i: Index) -> [bool; 2] {
-    let (mut found, mut todo) = ([false; 2], vec![(i, true)]);
+fn leaves(ast: &s::Ast<'_>, i: Index) -> [bool; 2] { exits(ast, i).map(|e| e.is_some()) }
+
+/// What in this leaves the function, and what leaves the loop around it.
+fn exits(ast: &s::Ast<'_>, i: Index) -> [Option<(&'static str, s::Span)>; 2] {
+    let (mut found, mut todo) = ([None; 2], vec![(i, true)]);
+    let jumps = |i: Index, own| if own { jump(ast, i).map(|way| (way.word(), ast[i].span)) } else { None };
     while let Some((i, own)) = todo.pop() {
         match &ast[i].kind {
             // What a function does when it is called is its own.
             X::Lambda(..) | X::By(_) => continue,
-            X::Try(_) => found[0] = true,
+            X::Try(_) => found[0] = found[0].or(Some(("?", ast[i].span))),
             X::Block(ss, tail) => {
-                found[1] |= own && tail.is_some_and(|i| jump(ast, i).is_some());
+                found[1] = found[1].or(tail.and_then(|i| jumps(i, own)));
                 for &id in ss {
                     match ast[id].kind {
-                        Stmt::Return(_) => found[0] = true,
-                        Stmt::Eval(i) => found[1] |= own && jump(ast, i).is_some(),
+                        Stmt::Return(_) => found[0] = found[0].or(Some(("return", ast[id].span))),
+                        Stmt::Eval(i) => found[1] = found[1].or(jumps(i, own)),
                         Stmt::While(cond, body) => { todo.extend([(cond, own), (body, false)]); continue }
                         Stmt::For { iter, body, .. } => { todo.extend([(iter, own), (body, false)]); continue }
                         _ => {}
@@ -148,6 +152,7 @@ fn goes_on(ast: &s::Ast<'_>, i: Index) -> bool {
             Stmt::Bind { value: x, .. } | Stmt::Assign(_, x) => goes_on(ast, x),
             _ => true,
         }) && tail.is_none_or(|i| jump(ast, i).is_none() && goes_on(ast, i)),
+        X::Call(..) if let Some(block) = ast.names_first(i) => goes_on(ast, block),
         &X::If { yes, no, .. } => goes_on(ast, yes) || goes_on(ast, no),
         X::Match(_, _, _, arms) => arms.is_empty() || arms.iter().any(|a| goes_on(ast, a.kind.body)),
         _ => true,
@@ -160,6 +165,14 @@ impl<'a> Elab<'a, '_> {
         if self.targets.is_empty() { return false }
         let [function, own] = leaves(self.ast, i);
         function && self.targets[0].result.is_none() || own
+    }
+
+    /// Refuse a statement with a branch that can leave, where nothing says what
+    /// comes after it. Its value would be taken for that of the variables.
+    pub(super) fn stays_here(&self, i: Index) -> Result<()> {
+        if !self.branches_leave(i) { return Ok(()) }
+        let (word, span) = exits(self.ast, i).into_iter().flatten().next().unwrap();
+        Err(self.cannot_leave(word).at(span))
     }
 
     fn statement_leaves(&self, id: s::StmtId) -> bool {
@@ -398,6 +411,14 @@ impl<'a> Elab<'a, '_> {
         match &ast[i].kind {
             X::Group(_) => return Ok(None),
             X::Block(ss, tail) => self.sequence_of(ss, *tail, None, goal, end, d),
+            X::Call(..) if let Some(block) = ast.names_first(i) => {
+                let X::Block(ss, tail) = &ast[block].kind else { unreachable!() };
+                if end.answers {
+                    let ty = self.answer_type(goal, end, d)?;
+                    self.types_below(i, ss, ty, d)?;
+                }
+                self.sequence_of(ss, *tail, None, goal, end, d)
+            }
             &X::If { cond, capture, yes, no } => self.tried_first(&[cond], goal, &end.slots, d, &mut |el, slots, goal| el.lending(cond, slots, d, |el, slots| {
                 let c = el.condition(cond, d)?;
                 let end = within(slots);
@@ -525,6 +546,7 @@ impl<'a> Elab<'a, '_> {
             &X::If { yes, no, .. } => self.can_leave(yes) || self.can_leave(no),
             X::Match(_, _, _, arms) => arms.iter().any(|a| self.can_leave(a.kind.body)),
             X::Block(..) => self.can_leave(i),
+            X::Call(..) => self.ast.names_first(i).is_some() && self.can_leave(i),
             _ => false,
         }
     }
@@ -542,6 +564,14 @@ impl<'a> Elab<'a, '_> {
         match &ast[i].kind {
             &X::Group(x) => return self.value_to(x, rest, goal, end, d),
             X::Block(ss, tail) if self.can_leave(i) || !ss.is_empty() => return self.sequence_of(ss, *tail, Some(rest), goal, end, d),
+            X::Call(..) if let Some(block) = ast.names_first(i) && self.can_leave(i) => {
+                let X::Block(ss, tail) = &ast[block].kind else { unreachable!() };
+                if let Some(ty) = rest.expected {
+                    let ty = self.at(ty)?;
+                    self.types_below(i, ss, ty, d)?;
+                }
+                return self.sequence_of(ss, *tail, Some(rest), goal, end, d)
+            }
             &X::If { cond, capture, yes, no } if self.branches_leave(i) => return self.tried_first(&[cond], goal, &end.slots, d, &mut |el, slots, goal| {
                 if goes_on(ast, yes) && goes_on(ast, no) { return el.joined_to(i, rest, goal, &within(slots), d) }
                 el.lending(cond, slots, d, |el, slots| {
@@ -810,7 +840,7 @@ impl<'a> Elab<'a, '_> {
     pub(super) fn cannot_leave(&self, word: &str) -> Box<Error> {
         tactics::err(if word == "break" || word == "continue" { format!("`{word}` is for a loop, and there is none around it") }
         else if self.targets.is_empty() { format!("`{word}` leaves a function, and here is none that says what it returns") }
-        else { format!("`{word}` can't stand here, since this may run later or not at all. Name the value first, as in `let x := …;`") })
+        else { format!("`{word}` can't stand here, since this may run later or not at all. Name the value first, as in `let x := …;`, or begin with the call, as in `apply Some;`") })
     }
 }
 

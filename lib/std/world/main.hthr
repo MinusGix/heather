@@ -150,7 +150,7 @@ theorem talk_says<F: TwoWay, E: Write, X: Type>(program: Conversation<Console<F>
             have told := Console::close_tells(terminal);
             match Console::close(terminal) generalizing (told) {
                 (closed, after) => λ zero => {
-                    let ⟨said, closed⟩ := (ends_well(name, 1, said, closed, errors, status := 0, by bv_decide)).mp(zero);
+                    let ⟨said, closed⟩ := (ends_well(name, 1, said, closed, errors, status = 0, by bv_decide)).mp(zero);
                     rw(closed) in told;
                     ⟨said, told⟩
                 },

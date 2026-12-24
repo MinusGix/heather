@@ -1,0 +1,116 @@
+// An automaton that reads bytes, as two lists of numbers for a program. Each step is two loads.
+//
+// A table from anywhere can be checked against a `Dfa`, and then it goes where the `Dfa` goes.
+import self::table;
+import self::utf8;
+import std::word;
+import std::data::list::equal;
+import std::data::list::tabulate;
+
+// Bytes that no state tells apart are one class. `next` has a row of `width` numbers for each
+// state, one for each class: the place where the row of the next state starts.
+struct ByteTable {
+    class: List<u8>,
+    next: List<u16>,
+    width: ℕ
+}
+
+// The states of `d` that `even` accepts tell no two characters of a class apart.
+struct Dfa::EvenOn<S>(d: Dfa<S>, cuts: List<ℕ>, even: S → Bool) {
+    same: ∀ s: S, even(s) → ∀ c, e: ℕ, Regex::SameClass(cuts, c, e) → d.step(s, c) = d.step(s, e)
+}
+
+namespace ByteTable {
+    fn class_of(t: ByteTable, b: ℕ) → ℕ { nth(t.class, b).unwrap_or(0).toNat() }
+
+    // Where the row that starts at `row` leads with `b`. The tests always hold for a table that passes `check`.
+    fn step(class: List<u8>, next: List<u16>, row: u64, b: u8) → u64 {
+        if b.toNat() < len(class) {
+            let place = row + class[b].resize(64);
+            if place.toNat() < len(next) { next[place].resize(64) } else { 0 }
+        } else { 0 }
+    }
+
+    // `row` is where the row of `s` starts. `states` says which state each row is for.
+    fn Is<S>(t: ByteTable, states: List<S>, row: u64, s: S) → Sort { ∃ i: ℕ, nth(states, i) = Some(s) ∧ row.toNat() = i * t.width ∧ row.toNat() < 2 ^ 16 }
+
+    // The byte `p` leads from row `i`, the one for `s`, where `d` says.
+    fn leads_right<S: DecEq>(t: ByteTable, d: Dfa<S>, states: List<S>, i: ℕ, s: S, p: ℕ) → Bool {
+        match nth(t.next, i * t.width + t.class_of(p)) {
+            None => false,
+            Some(to) => nth(states, to.toNat() / t.width) == Some(d.step(s, p)) && to.toNat() / t.width * t.width == to.toNat(),
+        }
+    }
+
+    // One byte of each class: `0`, and each cut that is a byte.
+    fn samples(cuts: List<ℕ>) → List<ℕ> { filter([0, ..cuts], λ p => p < 256) }
+
+    // The class of each byte is that of the cut below it.
+    fn classes(cuts: List<ℕ>) → List<u8> { List::tabulate(256, λ b => BitVec::ofNat(Regex::class_of(cuts, b))) }
+
+    fn row_right<S: DecEq>(t: ByteTable, d: Dfa<S>, cuts: List<ℕ>, even: S → Bool, states: List<S>, i: ℕ) → Bool {
+        match nth(states, i) {
+            None => true,
+            Some(s) => even(s) && samples(cuts).all(t.leads_right(d, states, i, s)),
+        }
+    }
+
+    fn check<S: DecEq>(t: ByteTable, d: Dfa<S>, cuts: List<ℕ>, even: S → Bool, states: List<S>) → Bool {
+        t.class == classes(cuts) && List::all(List::tabulate(len(states), λ i => i), t.row_right(d, cuts, even, states))
+    }
+
+    theorem class_is({ t: ByteTable }, { cuts: List<ℕ> }, same: t.class = classes(cuts), b: ℕ, small: b < 256): t.class_of(b) = (BitVec::ofNat(Regex::class_of(cuts, b)): u8).toNat() {
+        rw(class_of, same, classes, List::nth_tabulate(256, _, b, small));
+        Refl()
+    }
+
+    // Each byte is in the class of one of the samples.
+    theorem has_sample({ t: ByteTable }, { cuts: List<ℕ> }, same: t.class = classes(cuts), b: ℕ, small: b < 256): ∃ p ∈ samples(cuts), Regex::SameClass(cuts, p, b) ∧ t.class_of(p) = t.class_of(b) {
+        let ⟨p, there, below, together⟩ := Regex::class_has(cuts, b);
+        ⟨p, Mem::filter.mpr(⟨there, by ground(below, small)⟩), together, by rw(class_is(same, p, by omega), class_is(same, b, small), Regex::class_same(together))⟩
+    }
+
+    theorem step_loads({ t: ByteTable }, { row: u64 }, { i: ℕ }, { b: u8 }, { to: u16 }, full: len(t.class) = 256, place: row.toNat() = i * t.width, small: row.toNat() < 2 ^ 16, found: nth(t.next, i * t.width + t.class_of(b.toNat())) = Some(to)): step(t.class, t.next, row, b) = to.resize(64) {
+        have inside: b.toNat() < len(t.class) := by omega;
+        have class: t.class_of(b.toNat()) = t.class[b].toNat() := cong_fn(λ c => c.unwrap_or(0).toNat(), at_nth(t.class, b.toNat(), inside));
+        let place := row + t.class[b].resize(64);
+        have is_: place.toNat() = i * t.width + t.class_of(b.toNat()) := by omega;
+        have there := nth_some_below(_, _, _, found);
+        rw(is_.symm) in found;
+        rw(is_.symm) in there;
+        rw(step);
+        if inside: b.toNat() < len(t.class) {
+            if there: (row + t.class[b].resize(64)).toNat() < len(t.next) { cong_fn(λ(x: u16) => x.resize(64), Option::some_inj(_, _, (at_nth(t.next, place.toNat(), there)).symm.trans(found))) } else { false_elim(by omega) }
+        } else { false_elim(by omega) }
+    }
+
+    // A table that passes goes where `d` goes, with one byte.
+    theorem step_is<S: DecEq>({ t: ByteTable }, { d: Dfa<S> }, { cuts: List<ℕ> }, { even: S → Bool }, { states: List<S> }, right: t.check(d, cuts, even, states), tells: Dfa::EvenOn(d, cuts, even), { row: u64 }, { s: S }, here: t.Is(states, row, s), b: u8):
+        t.Is(states, step(t.class, t.next, row, b), d.step(s, b.toNat()))
+    {
+        have ⟨class, rows⟩ := Bool::and_true_iff(_, _).mp(right);
+        have made: t.class = classes(cuts) := Condition::yes(DecEq::decides, class);
+        let ⟨i, there, place⟩ := here;
+        have here := List::all_iff.mp(rows, i, nth_mem(_, i, i, List::nth_tabulate(len(states), λ i => i, i, nth_some_below(_, _, _, there))));
+        rw(row_right, there) in here;
+        have ⟨good, each⟩ := Bool::and_true_iff(_, _).mp(here);
+        let ⟨p, sampled, together, class⟩ := has_sample(made, b.toNat(), b.toNat_lt_pow);
+        have leads := List::all_iff.mp(each, p, sampled);
+        rw(leads_right, class) in leads;
+        rw(-tells.same(s, good, _, _, together));
+        match found: nth(t.next, i * t.width + t.class_of(b.toNat())) {
+            None => impossible(leads),
+            Some(to) => {
+                have ⟨state, whole⟩ := Bool::and_true_iff(_, _).mp(leads);
+                have full: len(t.class) = 256 := (cong_fn(λ c => len(c), made)).trans(List::len_tabulate(256, _));
+                have same: to.resize(64).toNat() = to.toNat() := by omega;
+                have small := to.toNat_lt_pow;
+                rw(step_loads(full, place.left, place.right, found));
+                ⟨to.toNat() / t.width, Condition::yes(DecEq::decides, state), same.trans((Condition::yes(DecEq::decides, whole)).symm), by omega⟩
+            },
+        }
+    }
+}
+
+// # The automaton of an expression
+theorem Regex::even_on_cuts(r: Regex, cuts: List<ℕ>): Dfa::EvenOn(r.automaton_simp, cuts, λ s => s.is_cut_by(cuts)) { Dfa::EvenOn { same: λ s cut _ _ same => s.deriv_simp_class(same, cut) } }

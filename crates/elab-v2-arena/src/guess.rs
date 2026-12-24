@@ -22,6 +22,8 @@ pub(super) type Guesses = BTreeMap<u32, k::Expr>;
 impl Elab<'_, '_> {
     /// What an earlier attempt found out about this binding.
     pub(super) fn guessed_type(&mut self, stmt: s::StmtId, d: usize) -> Result<Option<E>> {
+        // Or what the call above it says.
+        if let Some(&(_, (t, depth))) = self.below.iter().rev().find(|b| b.0 == stmt) { return self.a.shift(t, (self.ctx.len() - depth) as u32).map(Some) }
         let Some(t) = self.module.guesses.borrow().get(&stmt.0).cloned() else { return Ok(None) };
         self.a.proof(self.module, &t, &mut Default::default(), d).map(Some)
     }

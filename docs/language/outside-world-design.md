@@ -526,22 +526,22 @@ theorem hgrep_promises<I: Receive, R: Receive, D: Open<R>, O: TakesPart, E: Writ
     let mut found := File { raw: out };
     let mut folder := Folder { raw: disk };
     let file := (Files::find(folder, name)).fst;
-    let lines := filter(file.text.lines, has(word));
+    let lines := filter(file.text.lines(), has(word));
     let status := run(started([word, name]), b"hgrep", File { raw: input }, &mut found, &mut errors, &mut folder);
     let arrived := O.sent(found.raw);
 
     // `lines` are the lines of the file with the word in them, and no others.
-    (∀ line: Text, line ∈ lines ↔ line ∈ file.text.lines ∧ Has(word, line)) ∧
+    (∀ line: Text, line ∈ lines ↔ line ∈ file.text.lines() ∧ Has(word, line)) ∧
         if status = 0 {
             // There are some, and all of them arrived, in the order of the file.
-            file.trouble = None ∧ lines != [] ∧ arrived = O.sent(out) ++ lines.flatten
+            file.trouble = None ∧ lines != [] ∧ arrived = O.sent(out) ++ lines.flatten()
         } else if status = 1 {
             // The file was read to its end, and there are none.
             file.trouble = None ∧ lines = [] ∧ arrived = O.sent(out)
         } else {
             // Something went wrong: the file can't be read, or there was no room for the lines. What
             // arrived until then isn't said here.
-            ¬(file.trouble = None ∧ Takes(File { raw: out }, lines.flatten))
+            ¬(file.trouble = None ∧ Takes(File { raw: out }, lines.flatten()))
         }
 } ```
 
@@ -1047,7 +1047,7 @@ One difference to GNU's `cat`: if the line on `errors` can't be written, ours st
 
 ### The status for errors
 
-**Question 165: how does a program say which status an error has?** `hgrep` needs it, since 1 means "not found" there, and so do `diff` and `cmp`. In the proofs it is the field `failed` of `Program`. In the source there is nothing for it yet. *Recommended:* a constant beside `main`, and 1 if there is none:
+**Question 168: how does a program say which status an error has?** `hgrep` needs it, since 1 means "not found" there, and so do `diff` and `cmp`. In the proofs it is the field `failed` of `Program`. In the source there is nothing for it yet. *Recommended:* a constant beside `main`, and 1 if there is none:
 
 ```heather
 fn main::failed → u8 { 2 }
@@ -1074,6 +1074,6 @@ This is `echo` with one argument on each line, a program of 2717 bytes. With `/d
 - **What has no text yet** is written in pieces: `write_number(&mut out, n)` and `write_error(&mut errors, why)` ([`tell`](../../lib/std/world/tell.hthr)). [`writes_number`](../../lib/std/world/tells.hthr) and `writes_error` prove that this gives the output `n.shown` and `why.text`. They hold for any `W: Write`, and `Given::tells` says what is there afterwards.
 - **If the memory runs out,** `errors.out_of_memory()` is the ending, with the status 71 (`AllOrOutOfMemory`).
 - **One loop can't be left with `return` yet:** one that has an output beside it and [doesn't use it](../../issues/reader-leaves-a-loop-beside-an-output.md).
-- **The status after an error is always 1** in a compiled program. `hgrep` needs 2: question 165, above.
+- **The status after an error is always 1** in a compiled program. `hgrep` needs 2: question 168, above.
 
 Is there also a `print`? *Recommended:* only for what isn't a text yet, as `out.print(n)` for a number. For a text it would be a second name for `write`. Minus decides.

@@ -10,7 +10,7 @@ import std::tactic::ground;
 fn before_newline(line: Text) → Text {
     match line {
         [] => [],
-        [c, ..rest] => if c == Text::newline { [] } else { [c, ..before_newline(rest)] },
+        [c, ..rest] => if c == Text::newline() { [] } else { [c, ..before_newline(rest)] },
     }
 }
 
@@ -32,7 +32,7 @@ theorem before_newline_digits(ds: Text, all: ds.all(BitVec::is_digit)): before_n
         [c, ..rest] => {
             have later := before_newline_digits(rest, by ground(all, List::all));
             have digit := BitVec::is_digit_iff.mp((by ground(all, List::all): c.is_digit()));
-            by ground(later, digit, before_newline, Text::newline, same_sound(c.toNat(), 10))
+            by ground(later, digit, before_newline, Text::newline(), same_sound(c.toNat(), 10))
         },
     }
 }
