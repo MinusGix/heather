@@ -3,7 +3,7 @@
 Written on 2026-12-24 for commit a1a8ee2d9, with an Intel Xeon (family 6, model 207). The [last run](results/README.md) may be newer.
 
 **Changes 1 and 2 are done.** The reader reads everything once, a store after a loop, and sums in tests. So 22 of 23 programs compile and take about 2 times as long as with `gcc -O2`, in the middle. Before that it was 14 programs and 4 times.
-With the changes 4 to 7, 9 and 10 made by hand it is 1.1 to 1.2 times. So nothing in the design stands in the way of code as good as gcc's without vectors.
+With the changes 4 to 7, 9 and 10 made by hand it was 1.1 to 1.2 times for the 17 programs that compiled with change 1. So nothing in the design stands in the way of code as good as gcc's without vectors.
 
 The order is by how much all 23 programs gain together. "1.3 times" means 1.3 times as fast. A range is for the three sizes.
 
