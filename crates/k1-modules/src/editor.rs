@@ -36,6 +36,7 @@ pub struct Diagnostic {
 #[derive(Clone, Debug, Default)]
 pub struct CheckResult {
     pub diagnostics: Vec<Diagnostic>,
+    pub unused_imports: Vec<(String, s::Span)>,
     pub checked_decls: usize,
     pub direct_imports: Vec<PathBuf>,
     /// True if checking was stopped early by an external cancellation flag.
@@ -431,6 +432,7 @@ impl EditorSession {
                     });
                     return CheckResult {
                         diagnostics,
+                        unused_imports: Vec::new(),
                         checked_decls: 0,
                         direct_imports: direct_import_paths,
                         cancelled: false,
@@ -749,8 +751,21 @@ impl EditorSession {
                 });
                 diagnostics.extend(pass.diagnostics);
                 diagnostics.sort_by_key(|d| (d.span.start, d.span.end));
+                let unused_imports = if diagnostics.is_empty() && !valid_imports.is_empty() {
+                    detect_unused_imports(
+                        text,
+                        &decl_ast,
+                        pinned,
+                        &valid_imports,
+                        &valid_filters,
+                        &valid_spans,
+                    )
+                } else {
+                    Vec::new()
+                };
                 CheckResult {
                     diagnostics,
+                    unused_imports,
                     checked_decls: pass.checked_decls,
                     direct_imports: pinned.direct_import_paths.clone(),
                     cancelled: false,
@@ -765,6 +780,7 @@ impl EditorSession {
                 });
                 CheckResult {
                     diagnostics,
+                    unused_imports: Vec::new(),
                     checked_decls: 0,
                     direct_imports: pinned.direct_import_paths.clone(),
                     cancelled: false,
@@ -1605,6 +1621,100 @@ fn collect_declared_names(ast: &s::Ast<'_>, scope: &str, id: s::DeclId, out: &mu
         }
         _ => {}
     }
+}
+
+/// Conservatively detect direct imports that contribute no referenced names,
+/// operators, instances, tactics, or exports to the current clean file.
+fn detect_unused_imports(
+    source: &str,
+    ast: &s::Ast<'_>,
+    pinned: &PinnedUpstream,
+    valid_imports: &[String],
+    valid_filters: &[Filter],
+    valid_spans: &[s::Span],
+) -> Vec<(String, s::Span)> {
+    let tokens: BTreeSet<&str> = ast.tokens.iter().map(|t| &source[t.span]).collect();
+    let syms: BTreeSet<&str> = ast.symbols.iter().copied().collect();
+    let uses_tactics = Module::uses_tactics(ast, s::Span { start: 0, end: u32::MAX });
+    let uses_loops_or_mut = ["while", "for", "decreases", "mut"].iter().any(|k| tokens.contains(k));
+    let uses_arith = ast.exprs.iter().any(|e| {
+        matches!(
+            e.kind,
+            s::Expr::Binary(
+                s::Binary::Add
+                    | s::Binary::Mul
+                    | s::Binary::Sub
+                    | s::Binary::Div
+                    | s::Binary::Rem
+                    | s::Binary::Lt
+                    | s::Binary::Le
+                    | s::Binary::Gt
+                    | s::Binary::Ge,
+                ..
+            )
+        )
+    });
+    let mut path_strings: BTreeSet<String> = BTreeSet::new();
+    for expr in &ast.exprs {
+        if let s::Expr::Path(parts) = &expr.kind && parts.len() > 1 {
+            path_strings.insert(parts.iter().map(|n| ast[n.kind]).collect::<Vec<_>>().join("::"));
+        }
+    }
+
+    let mut unused = Vec::new();
+    for ((dep, filter), &span) in valid_imports.iter().zip(valid_filters).zip(valid_spans) {
+        if filter.export {
+            continue;
+        }
+        let Some(seg) = pinned.build.modules.get(dep.as_str()) else { continue };
+        // Check if any public symbol exported by `dep` (or its transitive chain) is mentioned.
+        let mut used = false;
+        for sym in &seg.slots {
+            if seg.hidden.contains(sym) || sym.name.starts_with(['#', '$']) {
+                continue;
+            }
+            if let Some(sel) = &filter.selection && !sel.contains(&sym.name) {
+                continue;
+            }
+            let short = sym.name.rsplit("::").next().unwrap_or(&sym.name);
+            if syms.contains(short)
+                || syms.contains(sym.name.as_str())
+                || path_strings.contains(&sym.name)
+                || path_strings.contains(&format!("{}::{}", sym.module, sym.name))
+            {
+                used = true;
+                break;
+            }
+        }
+        if used {
+            continue;
+        }
+        // Check registries (operators, instances, tactics, omega/grind rules) in `dep` and its deps.
+        for mod_name in std::iter::once(dep).chain(seg.dependencies.iter()) {
+            let Some(mseg) = pinned.build.modules.get(mod_name.as_str()) else { continue };
+            let delta = &mseg.registry_delta;
+            if delta.designations.iter().any(|d| tokens.contains(d.op.as_str())) {
+                used = true;
+                break;
+            }
+            if !delta.instances.is_empty() && (uses_arith || uses_tactics || uses_loops_or_mut) {
+                used = true;
+                break;
+            }
+            if !delta.entries.is_empty() && uses_tactics {
+                used = true;
+                break;
+            }
+            if uses_loops_or_mut && (mod_name.ends_with("::loop") || mod_name.ends_with("::condition")) {
+                used = true;
+                break;
+            }
+        }
+        if !used {
+            unused.push((dep.clone(), span));
+        }
+    }
+    unused
 }
 
 fn collect_registry_view(

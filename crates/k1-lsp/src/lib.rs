@@ -6,6 +6,8 @@
 //! limit, restarting the worker if a proof hits a limit and skipping the
 //! offending declaration until it is edited.
 
+pub mod actions;
+pub mod complete;
 pub mod hover;
 pub mod nav;
 pub mod protocol;
@@ -19,4 +21,5 @@ use std::path::{Path, PathBuf};
 /// matching `heather check`'s project and library discovery.
 pub trait Resolver: Send + Sync {
     fn resolve(&self, file: &Path) -> Result<(Roots, Option<PathBuf>), String>;
+    fn library_dir(&self) -> Option<PathBuf> { None }
 }

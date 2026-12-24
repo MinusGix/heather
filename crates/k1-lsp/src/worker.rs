@@ -2,11 +2,14 @@
 //! of edits, cancels out-of-date checks immediately when a newer edit arrives,
 //! and checks open buffers incrementally via `EditorSession`.
 use crate::Resolver;
+use crate::actions::{code_actions, format_document};
+use crate::complete::complete;
 use crate::hover::{goal_response, hover_response};
-use crate::nav::{definition, document_symbols, extract_workspace_roots, references, workspace_symbols};
+use crate::nav::{DeclEntry, collect_decls, definition, document_symbols, extract_workspace_roots, references, workspace_symbols};
 use crate::protocol::{byte_at, hex_decode_32, hex_encode, path_from_uri, range, read_message, write_message};
 use heather_k1_modules::Hash;
 use heather_k1_modules::editor::{CheckControl, Diagnostic, EditorSession, Severity};
+use heather_syntax_v2::{Span, parse_file};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -94,6 +97,8 @@ pub fn run(resolver: &dyn Resolver, config: WorkerConfig) -> Result<(), String> 
         paths: BTreeMap::new(),
         sessions: BTreeMap::new(),
         direct_imports: BTreeMap::new(),
+        last_good_decls: BTreeMap::new(),
+        unused_imports: BTreeMap::new(),
         skip: BTreeMap::new(),
         workspace_roots: Vec::new(),
         dirty: Vec::new(),
@@ -149,6 +154,8 @@ struct Worker<'a, W: io::Write> {
     paths: BTreeMap<String, PathBuf>,
     sessions: BTreeMap<String, EditorSession>,
     direct_imports: BTreeMap<String, Vec<PathBuf>>,
+    last_good_decls: BTreeMap<String, Vec<DeclEntry>>,
+    unused_imports: BTreeMap<String, Vec<(String, Span)>>,
     skip: BTreeMap<String, BTreeSet<Hash>>,
     workspace_roots: Vec<PathBuf>,
     dirty: Vec<String>,
@@ -202,6 +209,13 @@ impl<W: io::Write> Worker<'_, W> {
                             "referencesProvider": true,
                             "documentSymbolProvider": true,
                             "workspaceSymbolProvider": true,
+                            "completionProvider": {
+                                "triggerCharacters": [".", ":"]
+                            },
+                            "documentFormattingProvider": true,
+                            "codeActionProvider": {
+                                "codeActionKinds": ["quickfix"]
+                            },
                             "experimental": {
                                 "goalProvider": "heather/goal"
                             }
@@ -268,9 +282,11 @@ impl<W: io::Write> Worker<'_, W> {
                     self.documents.remove(uri);
                     self.sessions.remove(uri);
                     self.direct_imports.remove(uri);
+                    self.last_good_decls.remove(uri);
+                    self.unused_imports.remove(uri);
                     let closed_path = self.paths.remove(uri);
                     self.dirty.retain(|u| u != uri);
-                    self.publish_diagnostics(uri, "", &[])?;
+                    self.publish_diagnostics(uri, "", &[], &[])?;
                     if let Some(path) = closed_path {
                         self.mark_importers_dirty(&path);
                     }
@@ -312,6 +328,19 @@ impl<W: io::Write> Worker<'_, W> {
             (Some("textDocument/references"), Some(id)) => {
                 self.flush_dirty()?;
                 let result = self.handle_references(&msg);
+                self.send(json!({ "jsonrpc": "2.0", "id": id, "result": result }))?;
+            }
+            (Some("textDocument/completion"), Some(id)) => {
+                let result = self.handle_completion(&msg);
+                self.send(json!({ "jsonrpc": "2.0", "id": id, "result": result }))?;
+            }
+            (Some("textDocument/formatting"), Some(id)) => {
+                let result = self.handle_formatting(&msg);
+                self.send(json!({ "jsonrpc": "2.0", "id": id, "result": result }))?;
+            }
+            (Some("textDocument/codeAction"), Some(id)) => {
+                self.flush_dirty()?;
+                let result = self.handle_code_action(&msg);
                 self.send(json!({ "jsonrpc": "2.0", "id": id, "result": result }))?;
             }
             (Some(_), Some(id)) => {
@@ -360,7 +389,7 @@ impl<W: io::Write> Worker<'_, W> {
                         severity: Severity::Error,
                         message: msg,
                     };
-                    self.publish_diagnostics(&uri, &text, &[diag])?;
+                    self.publish_diagnostics(&uri, &text, &[diag], &[])?;
                     continue;
                 }
             };
@@ -416,8 +445,12 @@ impl<W: io::Write> Worker<'_, W> {
                 }
                 break;
             }
+            if parse_file(&text).errors.is_empty() {
+                self.last_good_decls.insert(uri.clone(), collect_decls(&text));
+            }
             self.direct_imports.insert(uri.clone(), result.direct_imports);
-            self.publish_diagnostics(&uri, &text, &result.diagnostics)?;
+            self.unused_imports.insert(uri.clone(), result.unused_imports.clone());
+            self.publish_diagnostics(&uri, &text, &result.diagnostics, &result.unused_imports)?;
         }
         Ok(())
     }
@@ -517,8 +550,82 @@ impl<W: io::Write> Worker<'_, W> {
         ))
     }
 
-    fn publish_diagnostics(&mut self, uri: &str, text: &str, diags: &[Diagnostic]) -> io::Result<()> {
-        let items: Vec<Value> = diags
+    fn handle_completion(&mut self, msg: &Value) -> Value {
+        let Some((uri, pos)) = position_params(msg) else { return json!([]) };
+        let Some(text) = self.documents.get(&uri).cloned() else { return json!([]) };
+        let Some(path) = self.paths.get(&uri).cloned() else { return json!([]) };
+        let byte = byte_at(&text, pos.0, pos.1) as u32;
+        let open_docs = self.open_docs_by_path();
+        let roots = self.effective_workspace_roots(Some(&path));
+        let lib_dir = self.resolver.library_dir();
+        let last_good = self.last_good_decls.get(&uri).cloned().unwrap_or_default();
+        let (items, upstream) = match self.sessions.get_mut(&uri) {
+            Some(session) => {
+                let items = session.info_at(&text, byte).to_vec();
+                let upstream: Vec<_> = session
+                    .upstream_sources()
+                    .iter()
+                    .map(|s| heather_k1_modules::files::Source {
+                        path: s.path.clone(),
+                        text: s.text.clone(),
+                        name: s.name.clone(),
+                        imports: s.imports.clone(),
+                    })
+                    .collect();
+                (items, upstream)
+            }
+            None => (Vec::new(), Vec::new()),
+        };
+        Value::Array(complete(
+            &path,
+            &text,
+            byte,
+            &items,
+            &last_good,
+            &upstream,
+            &open_docs,
+            &roots,
+            lib_dir.as_deref(),
+        ))
+    }
+
+    fn handle_formatting(&self, msg: &Value) -> Value {
+        let Some(uri) = msg.pointer("/params/textDocument/uri").and_then(Value::as_str) else {
+            return json!([]);
+        };
+        let Some(text) = self.documents.get(uri) else {
+            return json!([]);
+        };
+        Value::Array(format_document(text))
+    }
+
+    fn handle_code_action(&self, msg: &Value) -> Value {
+        let Some(uri) = msg.pointer("/params/textDocument/uri").and_then(Value::as_str) else {
+            return json!([]);
+        };
+        let Some(text) = self.documents.get(uri) else {
+            return json!([]);
+        };
+        let Some(unused) = self.unused_imports.get(uri) else {
+            return json!([]);
+        };
+        let start_line = msg.pointer("/params/range/start/line").and_then(Value::as_u64).unwrap_or(0) as u32;
+        let start_char = msg.pointer("/params/range/start/character").and_then(Value::as_u64).unwrap_or(0) as u32;
+        let end_line = msg.pointer("/params/range/end/line").and_then(Value::as_u64).unwrap_or(start_line as u64) as u32;
+        let end_char = msg.pointer("/params/range/end/character").and_then(Value::as_u64).unwrap_or(start_char as u64) as u32;
+        let req_start = byte_at(text, start_line, start_char) as u32;
+        let req_end = byte_at(text, end_line, end_char) as u32;
+        Value::Array(code_actions(uri, text, req_start, req_end, unused))
+    }
+
+    fn publish_diagnostics(
+        &mut self,
+        uri: &str,
+        text: &str,
+        diags: &[Diagnostic],
+        unused_imports: &[(String, Span)],
+    ) -> io::Result<()> {
+        let mut items: Vec<Value> = diags
             .iter()
             .map(|d| {
                 let severity = match d.severity {
@@ -534,6 +641,16 @@ impl<W: io::Write> Worker<'_, W> {
                 })
             })
             .collect();
+        for (name, span) in unused_imports {
+            items.push(json!({
+                "range": range(text, *span),
+                "severity": 2,
+                "code": "unused-import",
+                "tags": [1],
+                "source": "heather",
+                "message": format!("unused import `{name}`"),
+            }));
+        }
         self.send(json!({
             "jsonrpc": "2.0",
             "method": "textDocument/publishDiagnostics",

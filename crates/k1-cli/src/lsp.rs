@@ -20,6 +20,10 @@ impl Resolver for CliResolver {
         let roots = Roots::new(start, &library::find())?;
         Ok((roots, None))
     }
+
+    fn library_dir(&self) -> Option<PathBuf> {
+        library::find().ok()
+    }
 }
 
 fn parse_u64_opt(args: &Args, flag: &str, env_var: &str, default: u64) -> Result<u64, String> {
