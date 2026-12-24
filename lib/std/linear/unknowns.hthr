@@ -64,14 +64,14 @@ theorem Matrix::more_unknowns<K: CommRing + DecidableField>({ m, n: ℕ }, A: Ma
 
 // # The size of an inverse
 
+// `B.mul(A.mul(X))` is `X`, and it is 0.
 theorem Matrix::zero_of_left_inverse<K: Semiring>({ m, n, p: ℕ }, A: Matrix<m, n, K>, B: Matrix<n, m, K>, left: B.mul(A) ≈ Matrix::identity, X: Matrix<n, p, K>, gone: A.mul(X) ≈ 0): X ≈ 0 {
-    calc {
-        X ≈ (Matrix::identity<n, K>).mul(X) := (Matrix::setoid).symm(Matrix::identity_mul(X)),
-        ≈ (B.mul(A)).mul(X) := Matrix::mul_congr((Matrix::setoid).symm(left), (Matrix::setoid).refl(X)),
-        ≈ B.mul(A.mul(X)) := Matrix::mul_assoc(B, A, X),
-        ≈ B.mul(0) := Matrix::mul_congr((Matrix::setoid).refl(B), gone),
-        ≈ 0 := Matrix::mul_zero(B),
-    }
+    have both: B.mul(A.mul(X)) ≈ X := {
+        rw(-Matrix::mul_assoc(B, A, X), left, Matrix::identity_mul);
+        (Matrix::setoid).refl(_)
+    };
+    rw(gone, Matrix::mul_zero) in both;
+    (Matrix::setoid).symm(both)
 }
 
 // Nothing but 0 becomes 0, so there can't be more columns than rows.

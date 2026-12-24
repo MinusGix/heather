@@ -21,15 +21,11 @@ inductive Solved<m: ℕ, n: ℕ, K: CommRing>(A: Matrix<m, n, K>, b: Vector<m, K
     none(y: Vector<m, K>, gone: A.transpose.mul(y) ≈ 0, one: dot(b, y) ≈ 1),
 }
 
-// If there is a `y` like this, a solution would make `0` and `1` the same.
-theorem Solved::none_is_right<K: CommRing>({ m, n: ℕ }, A: Matrix<m, n, K>, b, y: Vector<m, K>, gone: A.transpose.mul(y) ≈ 0, one: dot(b, y) ≈ 1, x: Vector<n, K>, right: A.mul(x) ≈ b): (0: K) ≈ 1 {
-    calc {
-        0 ≈ dot(x, 0) := K.symm(K.sum_zero(n, λ _ _ => K.mul_zero(_))),
-        ≈ dot(x, A.transpose.mul(y)) := dot_congr((Matrix::setoid).refl(x), (Matrix::setoid).symm(gone)),
-        ≈ dot(A.mul(x), y) := K.symm(dot_transpose(A, x, y)),
-        ≈ dot(b, y) := dot_congr(right, (Matrix::setoid).refl(y)),
-        ≈ 1 := one,
-    }
+// If there is a `y` like this, a solution would make 0 and 1 the same: `dot(A.mul(x), y)` is 1, and `dot(x, A.transpose.mul(y))` is 0.
+theorem Solved::none_is_right<K: CommRing>({ m, n: ℕ }, A: Matrix<m, n, K>, b, y: Vector<m, K>, gone: A.transpose.mul(y) ≈ 0, one: dot(b, y) ≈ 1, x: Vector<n, K>, right: A.mul(x) ≈ b): (1: K) ≈ 0 {
+    have both := dot_transpose(A, x, y);
+    rw(right, one, gone, dot_zero) in both;
+    both
 }
 
 // # Looking for a number that isn't 0
@@ -155,18 +151,24 @@ namespace Solved<K: CommRing>({ m, n: ℕ }) {
     // The same system, written in another way.
     fn replace({ A, A': Matrix<m, n, K> }, { b, b': Vector<m, K> }, h: A ≈ A', g: b ≈ b', s: Solved<m, n, K>(A, b)) → Solved<m, n, K>(A', b') {
         match s {
-            solution(x, right) => Solved::solution(x, calc {
-                A'.mul(x) ≈ A.mul(x) := Matrix::mul_congr((Matrix::setoid).symm(h), (Matrix::setoid).refl(x)),
-                ≈ b := right,
-                ≈ b' := g,
-            }),
-            none(y, gone, one) => Solved::none(y, calc {
-                A'.transpose.mul(y) ≈ A.transpose.mul(y) := Matrix::mul_congr(λ i j row column => K.symm(h(j, i, column, row)), (Matrix::setoid).refl(y)),
-                ≈ 0 := gone,
-            }, calc {
-                dot(b', y) ≈ dot(b, y) := dot_congr((Matrix::setoid).symm(g), (Matrix::setoid).refl(y)),
-                ≈ 1 := one,
-            }),
+            solution(x, right) => {
+                have right': A'.mul(x) ≈ b' := {
+                    rw(-h, -g);
+                    right
+                };
+                Solved::solution(x, right')
+            },
+            none(y, gone, one) => {
+                have gone': A'.transpose.mul(y) ≈ 0 := {
+                    rw(-h);
+                    gone
+                };
+                have one': dot(b', y) ≈ 1 := {
+                    rw(-g);
+                    one
+                };
+                Solved::none(y, gone', one')
+            },
         }
     }
 }
@@ -190,8 +192,15 @@ theorem Matrix::kept_same<K: CommRing + DecidableField>({ m, n: ℕ }, A: Matrix
 
 namespace Solved<K: CommRing + DecidableField>({ m, n: ℕ }) {
     fn none_kept({ A: Matrix<m, n, K> }, { b: Vector<m, K> }, y: Vector<m, K>, gone: A.transpose.mul(y) ≈ 0, one: dot(b, y) ≈ 1) → Solved<m, n, K>(A, b) {
-        have none_left: A.transpose.mul(y.kept) ≈ 0 := (Matrix::setoid).trans(Matrix::mul_congr(λ _ _ _ _ => K.refl(_), y.kept_same), gone);
-        Solved::none(y.kept, none_left, K.trans(dot_congr(λ _ _ _ _ => K.refl(_), y.kept_same), one))
+        have gone': A.transpose.mul(y.kept) ≈ 0 := {
+            rw(Matrix::kept_same);
+            gone
+        };
+        have one': dot(b, y.kept) ≈ 1 := {
+            rw(Matrix::kept_same);
+            one
+        };
+        Solved::none(y.kept, gone', one')
     }
 
     // `d` is the inverse of the first number in row `p`. With `c(i) = A[i, 0] * d`, taking `c(i)` times row `p` from row `i` makes the first column 0.

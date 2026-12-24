@@ -123,6 +123,8 @@ theorem dot_congr<K: Semiring>({ n: ℕ }, { x, x', y, y': Vector<n, K> }, h: x 
     K.sum_congr(n, λ i inside => K.mul_congr(h(i, 0, inside, by omega), g(i, 0, inside, by omega)))
 }
 
+register rw dot_congr;
+
 theorem dot_comm<K: CommSemiring>({ n: ℕ }, x, y: Vector<n, K>): dot(x, y) ≈ dot(y, x) { K.sum_congr(n, λ _ _ => K.mul_comm(_, _)) }
 
 // # Rows, columns and the transpose
@@ -150,6 +152,8 @@ inst fn Matrix::sums<m: ℕ, n: ℕ, K: AddCommMonoid> → AddCommMonoid<Matrix<
         zero_add: λ A i j _ _ => K.zero_add(_),
     }
 }
+
+theorem dot_zero<K: Semiring>({ n: ℕ }, x: Vector<n, K>): dot(x, 0) ≈ 0 { K.sum_zero(n, λ _ _ => K.mul_zero(_)) }
 
 fn Matrix::mul<K: Semiring>({ m, n, p: ℕ }, A: Matrix<m, n, K>, B: Matrix<n, p, K>) → Matrix<m, p, K> {
     Matrix { entry: λ i j => ∑ k < n, A.entry(i, k) * B.entry(k, j) }
@@ -198,6 +202,12 @@ namespace Matrix<K: Semiring>({ m, n, p: ℕ }) {
         }
     }
 }
+
+register rw Matrix::mul_congr;
+
+theorem Matrix::transpose_congr<K: Setoid>({ m, n: ℕ }, { A, B: Matrix<m, n, K> }, h: A ≈ B): A.transpose ≈ B.transpose { λ i j row column => h(j, i, column, row) }
+
+register rw Matrix::transpose_congr;
 
 // Transposing turns a product around, if the order of two numbers doesn't matter.
 theorem Matrix::transpose_mul<K: CommSemiring>({ m, n, p: ℕ }, A: Matrix<m, n, K>, B: Matrix<n, p, K>):

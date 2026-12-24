@@ -58,16 +58,15 @@ theorem only_zero<K: CommRing>(collapse: (1: K) ≈ 0, x: K): x ≈ 0 {
 // If `A.mul(B)` is the identity, `B.mul(A)` is, too.
 theorem Matrix::other_side<K: CommRing + DecidableField>({ n: ℕ }, A, B: Matrix<n, n, K>, right: A.mul(B) ≈ Matrix::identity): B.mul(A) ≈ Matrix::identity {
     match solve_all(n, B, Matrix::identity) {
-        // Then this is `A`.
+        // Then `C` is `A`, since `A.mul(B.mul(C))` is both.
         Inl(⟨C, inverse⟩) => {
-            have same: A ≈ C := calc {
-                A ≈ A.mul(Matrix::identity) := (Matrix::setoid).symm(Matrix::mul_identity(A)),
-                ≈ A.mul(B.mul(C)) := Matrix::mul_congr((Matrix::setoid).refl(A), (Matrix::setoid).symm(inverse)),
-                ≈ (A.mul(B)).mul(C) := (Matrix::setoid).symm(Matrix::mul_assoc(A, B, C)),
-                ≈ (Matrix::identity<n, K>).mul(C) := Matrix::mul_congr(right, (Matrix::setoid).refl(C)),
-                ≈ C := Matrix::identity_mul(C),
+            have same: A.mul(B.mul(C)) ≈ C := {
+                rw(-Matrix::mul_assoc(A, B, C), right, Matrix::identity_mul);
+                (Matrix::setoid).refl(_)
             };
-            (Matrix::setoid).trans(Matrix::mul_congr((Matrix::setoid).refl(B), same), inverse)
+            rw(inverse, Matrix::mul_identity) in same;
+            rw(same);
+            inverse
         },
         // The equations `B.mul(z) ≈ 0` have an answer with a 1 in it: `y` shows that row `j` follows from the others. But `A.mul(B.mul(z))` is `z`.
         Inr(⟨y, gone, j, inside, one⟩) => match n generalizing (A, B, right, y, gone, j, inside, one) {
@@ -107,8 +106,8 @@ fn Matrix::inverse<K: CommRing + DecidableField>({ n: ℕ }, A: Matrix<n, n, K>)
     }
 }
 
-// If there is a `y` like this, an inverse would make `1` and `0` the same.
-theorem Inverse::none_is_right<K: CommRing>({ n: ℕ }, A, B: Matrix<n, n, K>, y: Vector<n, K>, gone: A.transpose.mul(y) ≈ 0, j: ℕ, inside: j < n, one: y[j] ≈ 1, right: A.mul(B) ≈ Matrix::identity): (0: K) ≈ 1 {
+// If there is a `y` like this, an inverse would make 1 and 0 the same.
+theorem Inverse::none_is_right<K: CommRing>({ n: ℕ }, A, B: Matrix<n, n, K>, y: Vector<n, K>, gone: A.transpose.mul(y) ≈ 0, j: ℕ, inside: j < n, one: y[j] ≈ 1, right: A.mul(B) ≈ Matrix::identity): (1: K) ≈ 0 {
     Solved::none_is_right(A, (Matrix::identity<n, K>).column(j), y, gone, K.trans(dot_unit(y, j, inside), one), B.column(j), Vector::ext(λ i row => right(i, j, row, inside)))
 }
 
