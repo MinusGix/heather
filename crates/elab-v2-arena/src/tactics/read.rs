@@ -21,7 +21,7 @@ mod native;
 mod rule;
 mod terms;
 mod view;
-use forms::{Reason, Rule};
+use forms::{Reason, Rule, Same};
 use terms::{Exp, Fun, Scope, Spot, Src, Terms, Ty, Width};
 use view::{Callee, Cases, Run, View};
 
@@ -68,7 +68,8 @@ type Way = (Local, Vec<Local>, Vec<Ty>);
 
 /// A step before the rest of the code.
 enum Step {
-    Set { op: Local, xs: Vec<Place>, value: Fun, reason: Reason, before: Scope },
+    /// What the operation gives is `value`, or `same` says what else it is.
+    Set { op: Local, xs: Vec<Place>, value: Fun, reason: Reason, same: Option<Same>, before: Scope },
     Block { first: Read, us: Vec<Ty>, values: Fun, before: Scope },
 }
 
@@ -497,7 +498,7 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
         let op = self.t.call(op, &args[..args.len().min(2)])?;
         let proof = self.t.call(rule, &args)?;
         let proof = self.t.name(proof)?;
-        self.set(op, vec![], x, t, Reason::Is(proof), line)
+        self.set(op, vec![], x, t, Reason::Is(proof), None, line)
     }
 
     /// `b == true` for a test that the kernel evaluates.
@@ -526,13 +527,13 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
         Ok(None)
     }
 
-    fn set(&mut self, op: Local, xs: Vec<Place>, x: Local, gives: Ty, reason: Reason, line: &mut Line) -> Result<Held> {
+    fn set(&mut self, op: Local, xs: Vec<Place>, x: Local, gives: Ty, reason: Reason, same: Option<Same>, line: &mut Line) -> Result<Held> {
         if let Some(held) = self.look(x)? { return Ok(held) }
         if line.scope.size >= MOST { return self.refuse(x, TOO_LONG) }
         let value = self.t.name(x)?;
         let before = line.scope.clone();
         line.scope = self.grow(&line.scope, gives, x)?;
-        line.steps.push(Step::Set { op, xs, value, reason, before });
+        line.steps.push(Step::Set { op, xs, value, reason, same, before });
         let key = self.key(x)?;
         let held = Held { term: key, at: vec![(line.scope.size - 1, gives)] };
         self.note(key, held.clone());
@@ -588,7 +589,27 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
                 let mut outs = vec![us.clone()];
                 outs.extend(line.outs.iter().cloned());
                 let dest = self.dest(outs, To::Label(0), ty, put)?;
-                let first = self.tail_of(other, ty, line.scope.clone(), &dest)?;
+                let first = if let View::Run(_, Run::Same(rule, found)) = other {
+                    let (equation, same) = self.equation(&rule, found, line)?;
+                    let (e, ty1) = (self.t.exp(equation[2]), self.t.shift(ty, 1)?);
+                    let mark = self.log.len();
+                    let inside = |line: &Line| Line { scope: line.scope.clone(), steps: vec![], outs: dest.outs.clone() };
+                    let mut steps = inside(line);
+                    let mut view = self.view(e.clone(), &mut steps)?;
+                    if steps.steps.iter().all(|step| matches!(step, Step::Set { .. })) && let View::Op(op, found) = view {
+                        if let Some(held) = self.on_line(equation, same, &op, found, steps, line)? {
+                            self.t.ctx.pop();
+                            self.note(key.unwrap(), held.clone());
+                            return Ok(held)
+                        }
+                        self.forget(mark);
+                        steps = inside(line);
+                        view = self.view(e, &mut steps)?;
+                    }
+                    let end = self.end(view, ty1, &mut steps, &dest)?;
+                    let rest = self.finish(steps, end, &dest, mark)?;
+                    self.by_equation(equation, rest, &line.scope, &dest)?
+                } else { self.tail_of(other, ty, line.scope.clone(), &dest)? };
                 let x = self.t.at(first.value)?;
                 let before = line.scope.clone();
                 let mut at = vec![];
@@ -808,7 +829,7 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
         for step in line.steps.into_iter().rev() {
             let (p, r) = (self.program()?, self.t.at(end.left)?);
             (end.code, h) = match step {
-                Step::Set { op, xs, value, reason, before } => {
+                Step::Set { op, xs, value, reason, same, before } => {
                     let (at, vs): (Vec<_>, Vec<_>) = xs.into_iter().unzip();
                     let vs = vs.into_iter().map(|v| self.held(v)).collect::<Result<Vec<_>>>()?;
                     let (env, x, places) = (self.t.at(before.env)?, self.held(Key::Fun(value))?, self.t.places(before.ts, &at)?);
@@ -817,7 +838,12 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
                     let small = self.t.call("Small", &[before.ts, env])?;
                     self.t.ctx.push(small);
                     let s = self.t.var(0)?;
-                    let is = self.reason(&reason, &before, s)?;
+                    let mut is = self.reason(&reason, &before, s)?;
+                    if let Some(same) = same {
+                        let (y, equal) = self.same_at(&same, &before, s)?;
+                        let (given, x) = (self.t.shift(given, 1)?, self.t.shift(x, 1)?);
+                        is = self.t.call("computes_same", &[op, given, x, y, equal, is])?;
+                    }
                     let is = self.t.leave(is)?;
                     (self.t.call("Code::set", &[dest.ways, before.ts, op, places, end.code])?,
                         self.t.call("read_set", &[p, dest.ways, before.ts, op, places, end.code, env, given, x, r, has, is, h])?)
@@ -847,18 +873,11 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
                 self.done(code, proof, value, dest)
             }
             (View::Run(_, Run::Same(rule, found)), _) => {
-                let [ty_, x, y, is] = self.equation(&rule, found, line)?;
-                let e = self.t.exp(y);
+                let (equation, _) = self.equation(&rule, found, line)?;
+                let e = self.t.exp(equation[2]);
                 let ty1 = self.t.shift(ty, 1)?;
                 let rest = self.tail(e, ty1, line.scope.clone(), dest)?;
-                let (p, env, out, h, y) = (self.program()?, self.t.at(line.scope.env)?, self.t.at(dest.out)?, self.t.at(rest.proof)?, self.t.at(rest.value)?);
-                let proof = self.t.call("read_same", &[ty_, p, dest.ways, line.scope.ts, rest.code, env, out, x, y, is, h])?;
-                // The source doesn't mention that proof.
-                let x = self.t.without(x)?;
-                let h = self.t.leave(proof)?;
-                let (p, env, r) = (self.program()?, self.t.at(line.scope.env)?, self.out(dest, x)?);
-                let proof = self.t.call("with_small", &[p, dest.ways, line.scope.ts, rest.code, env, r, h])?;
-                self.done(rest.code, proof, x, dest)
+                self.by_equation(equation, rest, &line.scope, dest)
             }
             (View::Run(_, Run::Cast { motive, base, proof }), _) => self.cast(motive, base, proof, ty, line, dest),
             (view @ View::Run(_, Run::Call { .. }), To::Label(_)) if self.kept(ty)?.is_some() => self.made_again(view, ty, line, dest),
@@ -906,6 +925,39 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
                 self.refuse(x, "there is no code that decides which constructor this is")
             }
         }
+    }
+
+    /// Code for `y`, where `x == y`, is code for `x`. The equation is what `equation`
+    /// gives, and the innermost entry of the context is the one that it leaves there.
+    fn by_equation(&mut self, [ty, x, _, is]: [Local; 4], rest: Read, scope: &Scope, dest: &Dest) -> Result<Read> {
+        let (p, env, out, h, y) = (self.program()?, self.t.at(scope.env)?, self.t.at(dest.out)?, self.t.at(rest.proof)?, self.t.at(rest.value)?);
+        let proof = self.t.call("read_same", &[ty, p, dest.ways, scope.ts, rest.code, env, out, x, y, is, h])?;
+        // The source doesn't mention that proof.
+        let x = self.t.without(x)?;
+        let h = self.t.leave(proof)?;
+        let (p, env, r) = (self.program()?, self.t.at(scope.env)?, self.out(dest, x)?);
+        let proof = self.t.call("with_small", &[p, dest.ways, scope.ts, rest.code, env, r, h])?;
+        self.done(rest.code, proof, x, dest)
+    }
+
+    /// `x` as a single operation, where `x == y`, and `y` is that operation after the
+    /// steps in `inside`. Such a value needs no block, and what the operation takes is
+    /// there for later code too.
+    fn on_line(&mut self, [_, x, ..]: [Local; 4], same: Same, rule: &Rule, found: forms::Found, mut inside: Line, line: &mut Line) -> Result<Option<Held>> {
+        let level = self.t.level() - 1;
+        inside.outs = line.outs.clone();
+        let x = self.t.without(x)?;
+        let x1 = self.t.shift(x, 1)?;
+        let held = self.operation_as(rule, found, Some((x1, same)), &mut inside)?;
+        // The line doesn't have the innermost entry of the context.
+        let fits = inside.steps.iter().all(|step| match step {
+            Step::Set { value, reason, before, .. } => value.level <= level && before.env.level <= level && self.is_within(reason, level),
+            Step::Block { first, values, before, .. } => [first.proof, first.value, first.left, *values, before.env].iter().all(|f| f.level <= level),
+        });
+        if !fits { return Ok(None) }
+        line.steps.append(&mut inside.steps);
+        line.scope = inside.scope;
+        Ok(Some(held))
     }
 
     /// Hand over values that are in scope.

@@ -440,14 +440,20 @@ This goes on for any number of terms on both sides: the first on the left is tak
 `i < len(xs) + 1` is one comparison, `i <= len(xs)`. One theorem covers all of these, `Sum::compares` in [sums.hthr](../../lib/native/sums.hthr). In it `total(s)` stands for a sum, and the
 reader finds the `s` whose total is what the source says. *We decided against* a theorem for each form, such as `i + k < n`, since the next program has `i + j + k`,
 and against asking for a proof that the sum fits, which the source would have to give in each loop. `==` is read as `<=` in both directions, so it takes two tests.
-`len(xs) - 1`, which is 0 for an empty list, is a word of its own: a test, and then a subtraction. 
+`len(xs) - 1`, which is 0 for an empty list, is a word of its own: a test, and then a subtraction.
+
+The code for these tests has no branch. It works out `len(xs) - 3` even if there are fewer than three, which gives a large number that nothing uses, since the `&&` is `false` then.
+A step that always runs can be moved. So in a loop, the optimizer takes `len(xs) - 3` out of it, and makes a jump of each part of the `&&` where a branch is on it. The first version had a branch here,
+`if 3 <= len(xs) { i <= len(xs) - 3 } else { false }`, and nothing could be moved past it. There is also no block around such a test: when a rule says `e == e2`, and `e2` is a single operation in the end,
+the reader writes this operation down as one that computes `e`. `heapsort` and the form of `base64` with a given buffer have such tests in their loops.
+
 **A test with a constant times an index.** A heap looks at the places `2 * i + 1` and `2 * i + 2`, so its loop goes on while `2 * i + 1 < n`. Here the product may not fit
 in a word either, so the code makes it only if it fits:
 
 ```text
 2 * i.toNat() + 1 < len(xs)
   2 taken times [i], and 2  against  the words [len(xs)], and 0
-  i <= 0x7fff_ffff_ffff_ffff                      2 * i fits. If it doesn't, the answer is no
+  i <= 0x7fff_ffff_ffff_ffff                      whether 2 * i fits. If it doesn't, the answer is no
     && 2 <= len(xs)  &&  2 * i <= len(xs) - 2     the test for sums, with the word 2 * i in it
 ```
 

@@ -97,16 +97,15 @@ namespace Native {
             }
         }
 
-        // All of `xs` together is at most `y`.
+        // All of `xs` together is at most `y`. The second test is made even if the first one says
+        // no: `y - x` means nothing then, and does no harm. So there is no branch in the code, and
+        // the optimizer decides where one is good.
         fn within(xs: Words) → u64 → Bool {
             match xs {
                 empty => |_| true,
                 put(x, more) with (rest) => |y| match more {
                     empty => BitVec::unsigned_le_bit(x, y),
-                    put(_, _) => match BitVec::unsigned_le_bit(x, y) {
-                        true => rest(y - x),
-                        false => false
-                    }
+                    put(_, _) => BitVec::unsigned_le_bit(x, y) && rest(y - x)
                 }
             }
         }
@@ -295,6 +294,27 @@ namespace Native {
         // The largest word that can be taken `k` times.
         fn most(k: Nat) → u64 { BitVec::ofNat(div(18446744073709551615, k), n := 64) }
 
+        // `rest`, or else `large`. The code works out both `fits` and `rest`, without a branch.
+        fn if_fits(large, fits, rest: Bool) → Bool {
+            match large {
+                true => Bool::not(fits) || rest,
+                false => fits && rest
+            }
+        }
+
+        theorem if_fits_is(large, fits, rest: Bool): if_fits(large, fits, rest) == match fits {
+            true => rest,
+            false => large
+        } {
+            match large {
+                true => match fits {
+                    true => Refl(),
+                    false => Refl()
+                },
+                false => Refl()
+            }
+        }
+
         // The products are made, and `after` gets the words. If one doesn't fit, the
         // answer is `large`.
         fn made(ts: Terms) → Bool → (Words → Bool) → Bool {
@@ -304,10 +324,7 @@ namespace Native {
                     Zero => rest(large, after),
                     Succ(j) => match j {
                         Zero => rest(large, |xs| after(Words::put(x, xs))),
-                        Succ(_) => match BitVec::unsigned_le_bit(x, most(k)) {
-                            true => rest(large, |xs| after(Words::put(BitVec::ofNat(k, n := 64) * x, xs))),
-                            false => large
-                        }
+                        Succ(_) => if_fits(large, BitVec::unsigned_le_bit(x, most(k)), rest(large, |xs| after(Words::put(BitVec::ofNat(k, n := 64) * x, xs))))
                     }
                 }
             }
@@ -390,7 +407,7 @@ namespace Native {
                                     flip(stays(mul(Succ(Succ(i)), x.toNat()) + Terms::worth(rest), by omega))
                                 }
                             };
-                            on(_, Refl())
+                            chain(if_fits_is(large, _, _), on(_, Refl()))
                         }
                     }
                 }

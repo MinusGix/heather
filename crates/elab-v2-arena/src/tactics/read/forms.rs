@@ -39,6 +39,10 @@ enum Kind {
 pub(super) enum Reason { Is(Fun), Small(usize, Ty, Fun), By(Local, Rc<Vec<Reason>>) }
 
 pub(super) type Found = Vec<Option<Src>>;
+
+/// An equation that a rule gives, with the reasons for its parameters.
+pub(super) struct Same { rule: Rc<Rule>, reasons: Rc<Vec<Reason>> }
+
 /// The parameters of a rule, the reasons for them, and where its places are.
 type Filled = (Vec<Local>, Vec<Reason>, HashMap<usize, (usize, Ty)>);
 
@@ -366,23 +370,26 @@ impl Reader<'_, '_, '_> {
         env
     }
 
-    pub(super) fn operation(&mut self, rule: &Rule, found: Found, line: &mut Line) -> Result<Held> {
+    pub(super) fn operation(&mut self, rule: &Rule, found: Found, line: &mut Line) -> Result<Held> { self.operation_as(rule, found, None, line) }
+
+    /// The same, for a value that is this one by an equation.
+    pub(super) fn operation_as(&mut self, rule: &Rule, found: Found, given: Option<(Local, Same)>, line: &mut Line) -> Result<Held> {
         let (terms, reasons, places) = self.fill(rule, found, line)?;
         let Does::Op { op, xs, e } = &rule.does else { unreachable!() };
         let env = self.with(&terms);
         let op = self.t.term(&Src { x: *op, ..env.clone() })?;
-        let x = self.t.term(&Src { x: *e, ..env })?;
+        let (x, same) = match given { Some((x, same)) => (x, Some(same)), None => (self.t.term(&Src { x: *e, ..env })?, None) };
         let gives = self.t.call("gives", &[op])?;
         let gives = self.type_named(gives)?;
         let xs = xs.iter().map(|i| (places[i], self.placed[places[i].0])).collect();
         let f = self.t.global_id(rule.id)?;
-        self.set(op, xs, x, gives, Reason::By(f, reasons.into()), line)
+        self.set(op, xs, x, gives, Reason::By(f, reasons.into()), same, line)
     }
 
     /// `e == f`, with what `e` needs read first: the type, both sides and the
     /// proof. This leaves a proof in the context that the buffers in scope fit,
     /// which the premises of the rule can need.
-    pub(super) fn equation(&mut self, rule: &Rule, found: Found, line: &mut Line) -> Result<[Local; 4]> {
+    pub(super) fn equation(&mut self, rule: &Rc<Rule>, found: Found, line: &mut Line) -> Result<([Local; 4], Same)> {
         let (found, reasons, _) = self.fill(rule, found, line)?;
         let env = self.t.at(line.scope.env)?;
         let small = self.t.call("Small", &[line.scope.ts, env])?;
@@ -428,7 +435,25 @@ impl Reader<'_, '_, '_> {
         }
         let proof = self.t.global_id(rule.id)?;
         out[3] = self.t.apply(proof, &terms)?;
-        Ok(out)
+        Ok((out, Same { rule: rule.clone(), reasons: reasons.into() }))
+    }
+
+    /// The other side of an equation and its proof, at a later point of the code.
+    pub(super) fn same_at(&mut self, same: &Same, s: &Scope, small: Local) -> Result<(Local, Local)> {
+        let terms = same.reasons.iter().map(|why| self.reason(why, s, small)).collect::<Result<Vec<_>>>()?;
+        let Does::Same { f, .. } = same.rule.does else { unreachable!() };
+        let env = self.with(&terms);
+        let y = self.t.term(&Src { x: f, ..env })?;
+        let proof = self.t.global_id(same.rule.id)?;
+        Ok((y, self.t.apply(proof, &terms)?))
+    }
+
+    /// Whether a reason is about nothing but the first `level` entries of the context.
+    pub(super) fn is_within(&self, why: &Reason, level: usize) -> bool {
+        match why {
+            Reason::Is(x) | Reason::Small(_, _, x) => x.level <= level,
+            Reason::By(_, whys) => whys.iter().all(|why| self.is_within(why, level)),
+        }
     }
 
     // Numbers.

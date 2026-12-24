@@ -163,6 +163,11 @@ impl Reader<'_, '_, '_> {
     fn bound(&mut self, lam: &Src, ty: Local, arg: &Src, later: Later, line: &mut Line) -> Result<Local> {
         if let N::Var(i) = self.t.el.a.get(arg.x) { return self.t.stands_for(arg, i as usize) }
         let ty = self.t.term(&self.t.child(lam, ty))?;
+        // `true` and `false` decide matches. They are put into a register where one is used.
+        if self.machine(ty)? == Some(Ty::Bit) && !self.t.is_open(arg) {
+            let x = self.t.term(arg)?;
+            if self.t.el.a.is_closed(x) && let Some(x) = self.decided(x)? { return Ok(x) }
+        }
         // A choice that is only matched on, right away, needs no tag.
         if self.runs(ty)? && !(self.kept(ty)?.is_some() && self.matched_next(later)?) {
             let held = self.value(&Exp { head: arg.clone(), args: vec![] }, ty, line)?;
