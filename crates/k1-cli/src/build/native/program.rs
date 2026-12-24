@@ -2,7 +2,7 @@
 //! about the whole program (`Standalone` in lib/native/whole.hthr).
 use super::*;
 
-const PROGRAM: [&[&str]; 6] = [&["native", "arguments"], &["std", "world", "read"], &["std", "world", "input"], &["native", "lent"], &["native", "sending"], &["native", "whole"]];
+const PROGRAM: [&[&str]; 8] = [&["native", "arguments"], &["std", "world", "read"], &["std", "world", "input"], &["std", "world", "tell"], &["native", "lent"], &["native", "sending"], &["native", "telling"], &["native", "whole"]];
 
 /// The bytes that an input can hold at a time (`zero_page` in lib/native/lent.hthr).
 const PAGE: usize = 4096;
@@ -37,7 +37,9 @@ fn is_reader(param: &str) -> bool { param.split_once(": ").is_some_and(|(_, clas
 fn is_arguments(param: &str) -> bool { param.split_once(": ").is_some_and(|(_, ty)| matches!(ty.split_once('<'), Some(("List", "Text>" | "List<u8>>")))) }
 
 /// How `main` is called, and what comes back. `args` is the place of the arguments among its parameters.
-struct Shape { args: Option<usize>, lent: Vec<Lent>, status: bool }
+/// If it `fails`, it returns a `Result`. This is what `errors` makes a status of it with, and `errors` is lent
+/// for that. So more can be lent than the first `own` things, which `main` takes itself.
+struct Shape { args: Option<usize>, lent: Vec<Lent>, own: usize, status: bool, fails: Option<&'static str> }
 
 impl Shape {
     /// A program has memory for the page of an input.
@@ -47,16 +49,16 @@ impl Shape {
         match (self.page(), self.args.is_some()) { (0, false) => "Native::Room::none".into(), (count, args) => format!("Native::Room::mk(Native::Width::w8, {count}, {args})") }
     }
     /// Whether Linux starts a function of its own, and not `main`.
-    fn is_wrapped(&self) -> bool { self.page() > 0 || self.args.is_some() }
+    fn is_wrapped(&self) -> bool { self.page() > 0 || self.args.is_some() || self.fails.is_some() }
     /// What `started` gets in front of all that `main` is lent.
     fn first(&self, page: &str, args: &str) -> String {
         let page = if self.page() > 0 { format!("{page}, ") } else { String::new() };
         if self.args.is_some() { page + args + ", " } else { page }
     }
 
-    /// What Linux starts. That is `main` itself, if it has no input and takes no arguments. Else an
-    /// input gets its page first, filled with zeros, so that nothing depends on what was there. And
-    /// the arguments are read from the stack.
+    /// What Linux starts. That is `main` itself, if it has no input, takes no arguments and can't
+    /// fail. Else an input gets its page first, filled with zeros, so that nothing depends on what was there. And
+    /// the arguments are read from the stack. And an `Err` becomes a line and a status.
     fn starts(&self, path: &str) -> (String, String) {
         if !self.is_wrapped() { return (String::new(), path.to_owned()) }
         let nested = |all: Vec<String>, open: &str, close: &str, none: &str| all.into_iter().rev().reduce(|rest, one| format!("{open}{one}, {rest}{close}")).unwrap_or_else(|| none.into());
@@ -67,13 +69,13 @@ impl Shape {
             Lent::Input => "        let mut input := std::world::read::Input::new(std::world::linux::File { raw: std::world::input::StandardInput { thing: input.thing, page: page } });\n".into(),
             other => format!("        let mut {0} := {0};\n", other.names().1),
         }).collect();
-        let mut passed: Vec<_> = self.lent.iter().map(|k| format!("&mut {}", k.names().1)).collect();
+        let mut passed: Vec<_> = self.lent[..self.own].iter().map(|k| format!("&mut {}", k.names().1)).collect();
         if let Some(i) = self.args { passed.insert(i, "args".into()) }
         let call = format!("{path}({})", passed.join(", "));
         let mut back = if self.status { vec!["status".to_owned()] } else { vec![] };
         back.extend(self.lent.iter().map(|k| if *k == Lent::Input { "Native::Unread { thing: input.inner.raw.thing }".into() } else { k.names().1.to_owned() }));
         // A call that changes nothing has to be given a name.
-        let call = if self.status { format!("let status := {call}") } else if self.lent.is_empty() { format!("let _ := {call}") } else { call };
+        let call = if let Some(status) = self.fails { format!("let answer := {call};\n        let status := errors.{status}(answer)") } else if self.status { format!("let status := {call}") } else if self.lent.is_empty() { format!("let _ := {call}") } else { call };
         let back = nested(back, "(", ")", "()");
         let list = |first: String| -> String { first.split_terminator(", ").map(str::to_owned).chain(lent.iter().cloned()).collect::<Vec<_>>().join(", ") };
         let names: String = self.lent.iter().map(|k| k.names().1).collect::<Vec<_>>().join(", ");
@@ -171,12 +173,16 @@ impl Questions {
             lent.push(k);
         }
         let result = signature.rsplit_once(')').and_then(|(_, rest)| rest.trim().strip_prefix(['→', '-'])).map(|ty| ty.trim_start_matches('>').trim());
-        let status = match result {
-            None | Some("" | "Unit" | "()") => false,
-            Some("u8") => true,
-            Some(ty) => return Err(refuse(&format!("it returns `{ty}`, and a program can only return its exit status, a `u8`"))),
+        let (status, fails) = match result {
+            None | Some("" | "Unit" | "()") => (false, None),
+            Some("u8") => (true, None),
+            Some("Result<Unit, Error>") => (true, Some("status_of")),
+            Some("Result<u8, Error>") => (true, Some("status")),
+            Some(ty) => return Err(refuse(&format!("it returns `{ty}`. A program can return its exit status, a `u8`, or a `Result<Unit, Error>` or `Result<u8, Error>`"))),
         };
-        let shape = Shape { args, lent, status };
+        let own = lent.len();
+        if fails.is_some() && !lent.contains(&Lent::Errors) { lent.push(Lent::Errors) }
+        let shape = Shape { args, lent, own, status, fails };
         let (before, path) = shape.starts(&path);
         let said = |e: io::Error| e.to_string().replace(&format!("{module}::"), "");
         let mut trial = client.elaborate(&self.question(&format!("{before}    fn code → Native({path}) {{ by read }}\n"))).map_err(|e| refuse(&said(e)))?;

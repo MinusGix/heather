@@ -1090,7 +1090,7 @@ fn main(args: List<Text>, out: &mut Output) → Result<Unit, Error> {
 }
 ```
 
-**A `write` with a `Result` compiles today.** This was tried with a function under another name, a `match` for each `?`, and a status in place of the `Result` of `main`. It printed its arguments, and with `/dev/full` as its output it ended with status 1:
+**A `write` with a `Result` compiles today.** This was tried with a function under another name, and a `match` for each `?`. It printed its arguments, and with `/dev/full` as its output it ended with status 1:
 
 ```heather
 fn Output::write(self: &mut Output, t: Text) → Result<Unit, Error> { ok_unless(File::send_all(&mut self, t)) }
@@ -1103,4 +1103,4 @@ No code in the compiler has to change for that. `File::send_all` for `Output` an
 | **The name.** `Output::write` and `Errors::write` are the single call today. I agree to `write_once` for them. They are used in `lib/std/world/output.hthr`, in `lib/native/lent.hthr` (`write::native` and `write_errors::native`), `lib/native/examples/primes/on_heap.hthr`, and three tests in `crates/k1-cli/tests/objects.rs` | the thread that makes `write` return a `Result`, in the same change |
 | **No second word for it.** `out.print(a)` would do the same as `out.write(a)`. *Recommended:* only `write`, and `print` if it takes anything that can be shown, as `out.print(n)` for a number | Minus |
 | **`?` and `return`** in functions that are compiled | the reader |
-| **`main` with a `Result`.** `heather build` says now: "it returns `Result<Unit, Error>`, and a program can only return its exit status, a `u8`". `Err` has to write its line to `errors` and give status 1 | the compiler, after `write` |
+| **`main` with a `Result`** | done, for `Result<Unit, Error>` and `Result<u8, Error>`. An `Err` is a line on the errors, `why.text`, and the status 1. The name of the program isn't in front of it yet (question 158) |

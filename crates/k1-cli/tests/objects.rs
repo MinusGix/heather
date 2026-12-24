@@ -1263,6 +1263,32 @@ fn main<R: Read>(errors: &mut Errors, input: &mut R, args: List<Text>, out: &mut
     assert_eq!((out.status.code(), &*out.stdout, &*out.stderr), (Some(2), &b"from the input\n"[..], &b"onetwo"[..]));
 }
 
+/// An `Err` that `main` returns is a line on the errors, and the status 1.
+#[test]
+fn a_program_says_what_went_wrong() {
+    let at = Place::new("fails");
+    let imports = "import std::std;\nimport std::word;\nimport std::world::error;\nimport std::world::linux;\nimport std::world::output;\nimport std::world::text;\n\n";
+    at.write("says.hthr", &format!("{imports}fn main(out: &mut Output) → Result<Unit, Error> {{ ok_unless(File::send_all(&mut out, b\"Hello!\\n\")) }}\n"));
+    at.beside(&["build", "says.hthr", "--proof", "proof.hthr"]);
+    at.beside(&["check", "proof.hthr", "--deny-axioms"]);
+    let says = |out: Stdio| Command::new(at.0.join("says")).stdout(out).output().unwrap();
+    let out = says(Stdio::piped());
+    assert_eq!((out.status.code(), &*out.stdout, &*out.stderr), (Some(0), &b"Hello!\n"[..], &b""[..]));
+    let out = says(fs::OpenOptions::new().write(true).open("/dev/full").unwrap().into());
+    assert_eq!((out.status.code(), &*out.stderr), (Some(1), &b"no space left\n"[..]));
+    // The number of an error can be any word, and it is written without zeros in front. Here `main` has a status and `errors` too.
+    at.write("numbers.hthr", &format!("{imports}fn main(args: List<Text>, errors: &mut Errors) → Result<u8, Error> {{
+    let mut n: u64 := 0;
+    for a in args {{ n := n * 10 + (BitVec::ofNat(len(a)): u64); }}
+    if n = 7 {{ Ok(7) }} else {{ Err(Error {{ number: n - 1 }}) }}
+}}\n"));
+    at.beside(&["build", "numbers.hthr"]);
+    for (lengths, status, line) in [(&[7][..], 7, ""), (&[], 1, "error 18446744073709551615\n"), (&[1], 1, "impossible answer\n"), (&[3], 1, "no such file\n"), (&[8], 1, "error 7\n"), (&[1, 0, 0, 2], 1, "error 1001\n")] {
+        let out = Command::new(at.0.join("numbers")).args(lengths.iter().map(|&n| "x".repeat(n))).output().unwrap();
+        assert_eq!((out.status.code(), &*String::from_utf8_lossy(&out.stderr)), (Some(status), line));
+    }
+}
+
 /// A name that no `import` takes.
 #[test]
 fn a_file_can_be_called_like_a_word_of_the_language() {
@@ -1285,7 +1311,7 @@ fn a_main_that_no_program_can_start_is_refused_with_the_reason() {
         ("", "fn main(a: &mut Output, b: &mut Output) { let _ := a.send(b\"a\"); }", &[], "it takes `&mut Output` twice"),
         ("import std::world::text;\n", "fn main(a: List<Text>, b: List<Text>) {}", &[], "it takes a `List<Text>` twice"),
         ("import std::world::read;\n", "fn main<R: Read>(a: &mut R, b: &mut R) { let _ := a.next(); }", &[], "it takes `&mut Input<File<StandardInput>>` twice"),
-        ("", "fn main() → u64 { 42 }", &[], "it returns `u64`, and a program can only return its exit status, a `u8`"),
+        ("", "fn main() → u64 { 42 }", &[], "it returns `u64`. A program can return its exit status, a `u8`, or a `Result<Unit, Error>` or `Result<u8, Error>`"),
         (again, "fn main(out: &mut Output) { again(&mut out, 5) }", &[], "it calls itself, or a function that it calls does. So no number says how much stack is enough"),
         ("", "fn other(n: u64) → u64 { n }", &[], "f.hthr has no `fn main`"),
         // Not that there is no `main`.

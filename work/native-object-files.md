@@ -21,6 +21,8 @@ reviewed: 2026-12-24
 - `fn main<R: Read>(input: &mut R, out: &mut Output)` with `for piece in &mut input { … }` becomes a program too, a small `cat`. Tests give it an empty input, a page, several pages, a slow pipe and a directory.
 - `fn main(args: List<Text>, out: &mut Output)` gets the arguments of the command line, and nothing is copied. Tests give it none, empty ones, one of 100,000 bytes, and 3000 of them.
 
+- A `main` that returns `Result<Unit, Error>` or `Result<u8, Error>` writes its error as one line and ends with status 1. That the line is `why.text` is a theorem (`lib/std/world/tells.hthr`).
+
 ## Remaining
 - A file has one section, the code, with the tables of constants in front of it. There are no relocations.
 - A debugger shows the names of all routines, but no lines of the source. There are no tables for unwinding (`.eh_frame`), so it guesses who called one.
@@ -34,7 +36,7 @@ reviewed: 2026-12-24
 Numbers in ℕ kept in words [wait](../docs/native/numbers-in-words.md) until a real program asks for them. Questions 25, 26 and 29 to 31 at the end of [section 12 of the design](../docs/native/compiler-design.md#questions-about-object-files), and 27 and 28 in [representations](../docs/native/representations-design.md#questions-for-minus), each with a recommendation. The answers to 20 to 24 are there too.
 
 ## Resume
-First: `main` with a `Result<Unit, Error>`, when `write` returns one. [What a compiled program needs](../docs/language/outside-world-design.md#what-a-compiled-program-needs) says who does what. When `claude/ownership-design` is merged, `machine/main.hthr` has conflicts: [how to resolve them](../docs/native/program-memory.md#beside-the-arguments).
+First: the program with `out.write(a)?` over its arguments, when `write` returns a `Result`. [What a compiled program needs](../docs/language/outside-world-design.md#what-a-compiled-program-needs) says who does what. When `claude/ownership-design` is merged, `machine/main.hthr` has conflicts: [how to resolve them](../docs/native/program-memory.md#beside-the-arguments).
 `examples/world/cat.hthr` as a program of its own: [[executables-without-a-linker]] lists what is missing, in order. The first is `Buffered`.
 After that, tables of constants in a section that nobody may run: describe it in `Elf::read` first, then add it to `Linked`.
 
