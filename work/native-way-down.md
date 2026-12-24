@@ -6,7 +6,7 @@ reviewed: 2026-12-24
 Every function that `by read` accepts compiles to x86-64 bytes, with a theorem that calling the bytes gives what the function gives. A C program can link the result.
 
 ## Evidence
-- `sum` over a list of words is 46 bytes of machine code, the same loop as gcc's, and `sum_right` says that calling them returns `sum(xs)`, wherever the code, the stack and the buffer are.
+- `sum` over a list of words is 42 bytes of machine code, the same loop as gcc's, and `sum_right` says that calling them returns `sum(xs)`, wherever the code, the stack and the buffer are.
 - `twice_right` says the same for a routine that calls another, and `fibonacci_room` how much stack a recursive one needs: two words for each level.
 - `needs_no_plan`: the choice of registers is never a reason to refuse a routine. If a plan doesn't pass, there is code that keeps each word in a slot of its own.
 - 67 of the 69 routines in `lib/native/examples` compile, among them all five with calls.
@@ -35,7 +35,7 @@ Every function that `by read` accepts compiles to x86-64 bytes, with a theorem t
 None is open. Questions 8 to 13 at the end of the [design](../docs/native/compiler-design.md) have their answers there.
 
 ## Resume
-Last calls as jumps, `lea` for a copy and a sum, short forms of constants, and shared ends for returns. Then the operation for a system call, as in section 14 of [the outside world](../docs/language/outside-world-design.md), with `Goes` for what a program does that talks to it.
+Last calls as jumps, short jumps (a list of guesses, and long ones if a guess is wrong, as with plans), and `lea` for the sum of two words. Then the operation for a system call, as in section 14 of [the outside world](../docs/language/outside-world-design.md), with `Goes` for what a program does that talks to it.
 
 The other threads are in [parallel work](../docs/infrastructure/parallel-work.md).
 

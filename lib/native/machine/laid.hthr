@@ -204,6 +204,13 @@ namespace Native {
         }
     }
 
+    theorem none_is_some<A>(x: A, h: None::<A> = Some(x)): Empty {
+        impossible_ft(map_eq(λ(o: Option<A>) => match o {
+            None => false,
+            Some(_) => true
+        }, _, _, h))
+    }
+
     theorem way_true<A>(b: Bool, x, y: A, h: b = true): way(b, x, y) = x { map_eq(λ(b: Bool) => way(b, x, y), _, _, h) }
 
     theorem way_false<A>(b: Bool, x, y: A, h: b = false): way(b, x, y) = y { map_eq(λ(b: Bool) => way(b, x, y), _, _, h) }

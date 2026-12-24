@@ -359,9 +359,31 @@ namespace Native {
         }
     }
 
+    // A move of 32 bits clears the upper half, and is shorter. So a constant that has no upper
+    // half needs no more.
+    fn move_size(a: Arg) → Size {
+        match a {
+            at_(_) => Size::b64,
+            imm(c) => way(BitVec::eq_bit(Bits::zext(64, Bits::zext(32, c)), c), Size::b32, Size::b64)
+        }
+    }
+
+    theorem whole_move(a: Arg, old: Bits(64), s: Mach): Act::merged(move_size(a), old, Act::low(move_size(a), arg_value(s, a))) = arg_value(s, a) {
+        match a {
+            at_(_) => Refl(),
+            imm(c) => {
+                let Whole := λ(size: Size) => Act::merged(size, old, Act::low(size, c)) = c;
+                match bool_dec(BitVec::eq_bit(Bits::zext(64, Bits::zext(32, c)), c)) {
+                    Inl(yes) => eq_subst_l(Whole, way_true(_, _, _, yes), BitVec::eq_of_eq_bit(64, _, _, yes)),
+                    Inr(no) => eq_subst_l(Whole, way_false(_, _, _, no), Refl())
+                }
+            }
+        }
+    }
+
     fn ins_code(i: Ins) → List<Instr> {
         match i {
-            copy(d, a) => [Instr::move(Move::mov(Size::b64, TwoOperands::reg(at_reg(Size::b64, d), arg_source(Size::b64, a))))],
+            copy(d, a) => [Instr::move(Move::mov(move_size(a), TwoOperands::reg(at_reg(move_size(a), d), arg_source(move_size(a), a))))],
             save(d, l) => [Instr::move(Move::mov(Size::b64, TwoOperands::mem(slot_address(d), RegImm::reg(at_reg(Size::b64, l)))))],
             alu(o, size, d, a) => [Instr::arithmetic(Arithmetic::alu(o, size, Ndd::inPlace(RmwOperands::reg(at_reg(size, d), arg_source(size, a))), FlagEffect::set))],
             times(size, d, l) => [Instr::arithmetic(Arithmetic::imul(size, Ndd::inPlace(reg(d)), place_operand(Size16Up::size(size), l), FlagEffect::set))],
@@ -388,7 +410,9 @@ namespace Native {
         λ u => Does::bind(_, _, v, _, read_source(h, size, a, in_, _, Does::bind(_, _, v, _, Does::bind(_, _, v, _, read_reg(h, size, d, below_, _, Does::bind(_, _, v, _, write_reg(h, size, d, below_, _, _, λ w g => ((), set_flags(g, _)))))))))
     }
 
-    theorem copy_does({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), d: Nat, a: Arg, below_: d < 15, in_: ArgIn(f, a)): InsDoes(f, v, Instr::move(Move::mov(Size::b64, TwoOperands::reg(at_reg(Size::b64, d), arg_source(Size::b64, a)))), ins_after(Ins::copy(d, a), s)) { λ u => Does::bind(_, _, v, _, read_source(h, Size::b64, a, in_, _, write_reg(h, Size::b64, d, below_, _, _, λ w g => g))) }
+    theorem copy_does({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), d: Nat, a: Arg, below_: d < 15, in_: ArgIn(f, a)): InsDoes(f, v, Instr::move(Move::mov(move_size(a), TwoOperands::reg(at_reg(move_size(a), d), arg_source(move_size(a), a)))), ins_after(Ins::copy(d, a), s)) {
+        λ u => Does::bind(_, _, v, _, read_source(h, move_size(a), a, in_, _, write_reg(h, move_size(a), d, below_, _, _, λ w g => eq_subst_r(λ(x: Bits(64)) => Holds(own, f, Mach::set(s, d, x), w), whole_move(a, s.at(d), s), g))))
+    }
 
     // What an address operand gives, for any use of it.
     theorem slot_does({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), l: Nat, Q: Linear → View → Sort, then: Q(slot_at(f, sub(l, 15)), v)): Does(own, Act::address(slot_address(l)), v, Q) { Does::near_address(Gpr::rsp, _, f.sp, v, _, map_eq(λ(x: Bits(64)) => Some(x), _, _, h.sp), then) }

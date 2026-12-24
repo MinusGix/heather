@@ -988,8 +988,8 @@ the *new* `w3` and `w4`, as they did at the start.
 **4. Lines.** The code is cut into four pieces: the start, the test, the body and the end. Their order is start, test, body, test, end, so the test is there twice. A piece whose way goes on at the next one needs no jump.
 
 ```
-        mov   rax, 0
-        mov   rcx, 0
+        mov   eax, 0            the upper half gets clear too
+        mov   ecx, 0
         cmp   rax, rsi
         jae   done
 again:  movzx edx, byte [rdi + rax]
@@ -1001,7 +1001,7 @@ done:   mov   rax, rcx
         ret
 ```
 
-This is the whole output, 46 bytes. The loop has the five instructions that gcc gives.
+This is the whole output, 42 bytes. The loop has the five instructions that gcc gives.
 
 *Proved here:* wherever the code is loaded in the lower half of the addresses, each jump lands where the code of its label starts. The test stands at two addresses, and both are right.
 
@@ -1048,6 +1048,12 @@ with two results would save the `imul`.
 
 Counting on `rdx` to be free is how the plan went wrong at first: it moved a word to a register whose own word had just been copied to `rax`, which the division was about to use up.
 The test refused it. That is what the test is for.
+
+### A sum in another register
+
+`x + 5` puts its result over `x`, so if `x` is needed again, there would be a copy first. `lea` adds a constant to one register and puts the sum in another. So a constant that is added to or taken from a whole word asks
+for no particular place (`far_sum`), and which instruction it is depends on what the plan does: `add` if the place is the same, and otherwise `lea`. `emit_right` holds for both. *Not done:* a sum of two words in a third
+register, and sums of 32 bits, for which `lea` clears the upper half as `add` does.
 
 ### Counting bits
 
