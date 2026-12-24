@@ -159,11 +159,11 @@ impl Needs {
         if uses("abel") || uses("ring") { Module::sum_names().for_each(|name| add(&name)); }
         if uses("linarith") || signs { Module::order_names().for_each(|name| add(&name)); }
         let tokens = written(source, ast, s::Span { start: 0, end: u32::MAX });
-        for (op, class) in [("!", "Not"), ("&&", "And"), ("||", "Or"), ("<=", "Ord"), ("∧", "And"), ("∨", "Or"), ("↔", "Iff")] {
+        for (op, class) in [("!", "Not"), ("&&", "And"), ("||", "Or"), ("<=", "Ord"), ("∧", "And"), ("∨", "Or"), ("↔", "Iff"), ("×", "Pair")] {
             if tokens.contains(op) { add(class); }
         }
         // `∃ i < n, P` is `∃ i: _, i < n ∧ P`.
-        if ast.exprs.iter().any(|e| matches!(e.kind, s::Expr::Binary(s::Binary::Conj, ..))) { add("And"); }
+        if ast.exprs.iter().any(|e| matches!(e.kind, s::Expr::Within(_))) { add("And"); }
         let known = |op: &&str| !view.designations(op).is_empty();
         let operators = tokens.iter().copied().filter(known).map(str::to_owned).collect();
         let declared = tokens.iter().flat_map(|token| Module::declared_rows(token)).filter(known).collect();

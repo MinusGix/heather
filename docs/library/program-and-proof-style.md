@@ -211,7 +211,6 @@ to do; they close as the code is fixed, and this section shrinks with them.
   extended; claims that compose.
 - [[native-run-lemmas-bundled]]: run lemmas with too many parameters,
   written-out matches, the interaction-tree forms.
-- [[list-literal-left-of-append]]: `[x] ++ ys` has no carrier.
 - [[qualified-recursive-call]]: a function can't call itself by its full name.
 - [[k1-anonymous-constructor-literals]]: `(a, b, c)` doesn't work yet.
 - [[unknown-tactic-reported-as-fuel]]: a file's first tactic can fail because of

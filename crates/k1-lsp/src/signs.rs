@@ -23,6 +23,7 @@ const SIGNS: &[(&str, &[&str])] = &[
     ("∩", &["cap", "inter"]),
     ("∖", &["setminus", "\\"]),
     ("⊆", &["subseteq", "sub"]),
+    ("×", &["times", "x"]),
     ("⟨", &["<", "langle"]),
     ("⟩", &[">", "rangle"]),
     ("ℕ", &["nat", "N"]),

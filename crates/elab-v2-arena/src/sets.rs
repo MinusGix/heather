@@ -42,11 +42,14 @@ impl Elab<'_, '_> {
         }
     }
 
+    /// Whether `[a, b]` can be something other than a list.
+    pub(super) fn others_from_lists(&self) -> bool { self.module.library(LIST, "Operator::FromList").is_some() }
+
     /// Such a literal where something other than a list is expected.
     pub(super) fn made_from_list(&mut self, i: Index, t: E, d: usize) -> Result<Option<E>> {
         if !self.only_listed(i) { return Ok(None) }
         if let Some(w) = self.notated(i) { return self.notation(i, w, Some(t), d).map(|x| Some(x.0)) }
-        if self.module.library(LIST, "Operator::FromList").is_none() { return Ok(None) }
+        if !self.others_from_lists() { return Ok(None) }
         let list = self.module.library(LIST, "List");
         let found = self.a.expose(self.module, t, &|id| Some(id) == list, d)?;
         match self.a.head_of(found) { Global(id, _) if Some(id) != list => {}, _ => return Ok(None) }
@@ -56,13 +59,14 @@ impl Elab<'_, '_> {
             el.instance_in(LIST, "FromList", &[t, item])?.ok_or_else(|| "no instance of `FromList`".into())
         })?;
         let Ok(class) = class else { return Ok(None) };
-        let make = self.revealed(class, "from_list", d)?;
-        let ty = self.neutral_type(make, d)?;
+        let (make, ty) = self.project(class.0, class.1, "from_list")?;
+        let make = self.opened(make, d)?;
         let ty = self.a.whnf(self.module, ty, d)?;
         let Pi(list, _) = self.a.get(ty) else { return Err("the function of `FromList`".into()) };
         let xs = self.check(i, list, d + 1)?;
         let x = self.a.put(App(make, xs))?;
-        self.a.beta(x).map(Some)
+        let x = self.a.beta(x)?;
+        self.a.zonk(x).map(Some)
     }
 
     pub(super) fn of_sets(&mut self, sign: &'static str, a: Index, b: Index, expected: Option<E>, d: usize) -> Result<(E, E)> {

@@ -32,7 +32,7 @@ pub(super) struct Unfilled {
 }
 
 /// Something in scope, with its value and its type. The condition of an `if`
-/// or a loop has no name.
+/// or a loop has no name, nor has the proof of `i < n` after `∀ i < n`.
 #[derive(Clone, Copy)]
 struct Known {
     name: Option<SymId>,
@@ -135,6 +135,13 @@ impl Elab<'_, '_> {
             }
         }
         self.unfilled.clear();
+        Ok(())
+    }
+
+    /// Fill what a statement leaves out, where that is certain before its proof
+    /// begins. So a goal shows `f(i, _)` with its proof, and not an open hole.
+    pub(super) fn fill_statement(&mut self) -> Result<()> {
+        for group in self.groups()? { self.fill(&group, true)?; }
         Ok(())
     }
 
@@ -367,15 +374,15 @@ impl Elab<'_, '_> {
         self.ctx[depth..].iter().any(|c| c.0 == Some(name)) || self.visible(name).is_some_and(|id| self.lets[id].1 >= depth)
     }
 
-    /// What can stand at a hole. If a tactic is the other choice, that includes
-    /// what has no name. For a theorem the nearest comes first. In
+    /// What can stand at a hole, what has no name after the others. If a tactic
+    /// is the other choice, both are in one order. For a theorem the nearest comes first. In
     /// a function the proof is a part of the value, so there the oldest does,
     /// and what is added later changes nothing.
     fn known_names(&mut self, x: &Unfilled) -> Result<Vec<Known>> {
         let n = x.ctx.len();
         let kept = std::mem::replace(self.ctx, x.ctx.clone());
         let lets = std::mem::replace(&mut self.lets, x.lets.clone());
-        let mut found = vec![];
+        let (mut found, mut unnamed) = (vec![], vec![]);
         for depth in (0..=n).rev() {
             for id in (0..x.lets.len()).rev() {
                 let (Some(name), at, value, ty) = x.lets[id] else { continue };
@@ -384,14 +391,16 @@ impl Elab<'_, '_> {
             if depth == 0 { break }
             if self.renamed(depth) { continue }
             let (name, ty) = x.ctx[depth - 1];
+            let hidden = name.is_some_and(|name| self.ast[name].starts_with('$'));
             let name = name.filter(|name| !self.nameless(*name));
-            if name.is_none() && x.tactic.is_none() { continue }
+            if hidden && x.tactic.is_none() { continue }
             let by = (n - depth) as u32;
-            found.push((name, self.a.put(Var(0))?, self.a.shift(ty, 1)?, by));
+            let last = name.is_none() && x.tactic.is_none();
+            (if last { &mut unnamed } else { &mut found }).push((name, self.a.put(Var(0))?, self.a.shift(ty, 1)?, by));
         }
         (*self.ctx, self.lets) = (kept, lets);
-        if !x.proof { found.reverse(); }
-        found.into_iter().map(|(name, value, ty, by)| {
+        if !x.proof { found.reverse(); unnamed.reverse(); }
+        found.into_iter().chain(unnamed).map(|(name, value, ty, by)| {
             // What comes out of `∃ m, P(m)` has the type `(λ m => P(m))(m)`.
             let ty = self.a.shift(ty, by)?;
             Ok(Known { name, value: self.a.shift(value, by)?, ty: self.a.beta(ty)? })
