@@ -53,6 +53,10 @@ namespace Native {
                 word(_) => |v| BitVec::toNat(v),
                 bit => |b| on_side(b, 1, 0),
                 buffer(w) => digits(bits(w)),
+                lanes(_, k) => match k {
+                    word(w) => |v| digits(bits(w))(v.items),
+                    bit => |v| digits(1)(map(v.items, |b| on_side(b, 1, 0)))
+                },
                 _ => |_| 0
             }
         }
@@ -70,6 +74,10 @@ namespace Native {
                 word(_) => |n| BitVec::ofNat(n),
                 bit => |n| Bool::not(same(n, 0)),
                 buffer(w) => |n| undigits(bits(w), n)(n),
+                lanes(m, k) => match k {
+                    word(w) => |n| neighbours(m, undigits(bits(w), n)(n), 0),
+                    bit => |n| Lanes::each(|b| BitVec::eq_bit(b, 1), neighbours(m, undigits(1, n)(n), 0))
+                },
                 thing(_) => |_| std::world::thing::Thing::mk(Nil, Nil),
                 owning(k) => |_| no_value(k)
             }
