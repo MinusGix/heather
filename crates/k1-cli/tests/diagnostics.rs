@@ -419,6 +419,8 @@ fn a_measure_says_why_it_was_refused() {
     }
     let text = run("import std::core;\naxiom P: Sort;\nfn f(i: Nat) → Nat decreases i { if P { f(i - 1) } else { 0 } }");
     assert!(text.contains("this proposition has no `Decide` instance, so it can't be tested: P"), "{text}");
+    let text = run(&format!("import std::core;\nfn f(i: Nat) → Nat decreases i {{ if {}i = 0 {{ f(i - 1) }} else {{ 0 }} }}", "i = 0 ∧ ".repeat(24)));
+    assert!(text.contains("no `Decide` instance was found for this proposition, since the search stops after 24 instances that need one another: i == 0"), "{text}");
     dir.write("bare.hthr", "fn f(i: Nat) → Nat decreases i { if 0 < i { f(i - 1) } else { 0 } }");
     let text = dir.check(&["bare.hthr", "--cache", "cache"]);
     assert!(!text.0 && text.1.contains("Add `import std::core;`"), "{}", text.1);
