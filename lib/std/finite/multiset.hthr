@@ -28,13 +28,7 @@ namespace Multiset<A: Compare> {
     theorem count_of(xs: List<A>, a: A): of(xs).count(a) = xs.count(a) { List::count_sort(xs, a) }
 
     // Two multisets with the same elements are equal, whatever proved that they are sorted.
-    theorem eq_of_elems({ m, n: Multiset<A> }, h: m.elems = n.elems): m = n {
-        have fields: (∀ xs: List<A>, m.elems = xs → ∀ s: ∥Sorted(xs)∥, m = Multiset::mk(xs, s)) := λ xs h => {
-            rw(-h);
-            λ s => Refl()
-        };
-        fields(n.elems, h, n.sorted)
-    }
+    theorem eq_of_elems({ m, n: Multiset<A> }, h: m.elems = n.elems): m = n { eq_subst_r(λ xs => ∀ s: ∥Sorted(xs)∥, m = Multiset::mk(xs, s), h, λ _ => Refl())(n.sorted) }
 
     theorem ext({ m, n: Multiset<A> }, same: ∀ a: A, m.count(a) = n.count(a)): m = n {
         eq_of_elems(Sorted::unique(m.elems, n.elems, Sorted::recover(m.sorted), Sorted::recover(n.sorted), same))

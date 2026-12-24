@@ -27,13 +27,7 @@ namespace FinSet<A: Compare> {
 
     theorem has_of(xs: List<A>, a: A): of(xs).has(a) = xs.has(a) { List::has_distinct(xs, a) }
 
-    theorem eq_of_elems({ s, t: FinSet<A> }, h: s.elems = t.elems): s = t {
-        have fields: (∀ xs: List<A>, s.elems = xs → ∀ i: ∥Increasing(xs)∥, s = FinSet::mk(xs, i)) := λ xs h => {
-            rw(-h);
-            λ i => Refl()
-        };
-        fields(t.elems, h, t.increasing)
-    }
+    theorem eq_of_elems({ s, t: FinSet<A> }, h: s.elems = t.elems): s = t { eq_subst_r(λ xs => ∀ i: ∥Increasing(xs)∥, s = FinSet::mk(xs, i), h, λ _ => Refl())(t.increasing) }
 
     theorem ext({ s, t: FinSet<A> }, same: ∀ a: A, s.has(a) = t.has(a)): s = t {
         eq_of_elems(Increasing::unique(s.elems, t.elems, Increasing::recover(s.increasing), Increasing::recover(t.increasing), same))
@@ -196,6 +190,9 @@ namespace FinSet<A: Compare> {
 
 // Claims about every element, and about some element, can be tested.
 namespace FinSet<A: Compare> {
+    // The smallest element, or `other` if there is none.
+    fn first(s: FinSet<A>, other: A) → A { head_or(s.elems, other) }
+
     fn all(s: FinSet<A>, p: A → Bool) → Bool { s.elems.all(p) }
 
     fn any(s: FinSet<A>, p: A → Bool) → Bool { s.elems.any(p) }
@@ -228,6 +225,10 @@ namespace FinSet<A: Compare> {
             Inr(λ a m p => h(some.mpr(⟨a, m, if yes: (test(a)).bit = true { yes } else { match (test(a)).reflects.right(Condition::is_false(_, yes), p) {} }⟩)))
         }
     }
+
+    theorem has_first({ s: FinSet<A> }, { a: A }, m: s.has(a) = true, other: A): s.has(s.first(other)) = true { List::has_head(s.elems, a, other, m) }
+
+    theorem first_eq({ s: FinSet<A> }, { a: A }, m: s.has(a) = true, x, y: A): s.first(x) = s.first(y) { List::head_eq(s.elems, a, x, y, m) }
 
     fn le_dec(s, t: FinSet<A>) → s <= t ∨ ¬(s <= t) {
         if h: s.all(t.has) = true { Inl((all_iff(s, t.has)).mp(h)) } else { Inr(λ le => h((all_iff(s, t.has)).mpr(le))) }

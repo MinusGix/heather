@@ -39,6 +39,20 @@ namespace List<A: Compare> {
         }
     }
 
+    theorem has_head(xs: List<A>, a, other: A): xs.has(a) = true → xs.has(head_or(xs, other)) = true {
+        match xs {
+            Nil => λ none => impossible_ft(none),
+            Cons(x, t) => λ _ => (has_iff_mem([x, ..t], x)).mpr(Inl(Refl()))
+        }
+    }
+
+    theorem head_eq(xs: List<A>, a, x, y: A): xs.has(a) = true → head_or(xs, x) = head_or(xs, y) {
+        match xs {
+            Nil => λ none => impossible_ft(none),
+            Cons(_, _) => λ _ => Refl()
+        }
+    }
+
     theorem has_append(xs, ys: List<A>, a: A): append(xs, ys).has(a) = (xs.has(a) || ys.has(a)) {
         match xs {
             Nil => Refl(),

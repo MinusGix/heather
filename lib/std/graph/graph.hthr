@@ -26,11 +26,8 @@ namespace Graph<V: Compare> {
     }
 
     theorem ext({ g, h: Graph<V> }, nodes: g.nodes = h.nodes, edges: ∀ a, b: V, g.edge(a, b) = h.edge(a, b)): g = h {
-        have fields: (∀ n: FinSet<V>, ∀ e: FinSet<Pair<V, V>>, g.nodes = n → g.edges = e → ∀ i: ∥e <= n.product(n)∥, g = Graph::mk(n, e, i)) := λ n e hn he => {
-            rw(-hn, -he);
-            λ i => Refl()
-        };
-        fields(h.nodes, h.edges, nodes, FinSet::ext(λ p => edges(p.fst, p.snd)), h.inside)
+        let one := eq_subst_r(λ n => ∀ i: ∥g.edges <= n.product(n)∥, g = Graph::mk(n, g.edges, i), nodes, λ _ => Refl());
+        eq_subst_r(λ e => ∀ i: ∥e <= h.nodes.product(h.nodes)∥, g = Graph::mk(h.nodes, e, i), FinSet::ext(λ p => edges(p.fst, p.snd)), one)(h.inside)
     }
 
     // The graph on `nodes` with an edge from `a` to `b` if `edge(a, b)`.
