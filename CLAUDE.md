@@ -68,7 +68,7 @@ if you suspect wider fallout:
 
 | Change kind | Typical verification |
 |---|---|
-| Docs-only or issue-only | No suite (`scripts/issue check` for tracker edits) |
+| Docs-only or issue-only | No suite (`scripts/issue check` for tracker edits). For a document that `docs/README.md` says to read first, `scripts/test -p heather-k1-cli --test front_door links` finds dead links |
 | README, Getting Started, `examples/first-steps`, CLI help | `scripts/test -p heather-k1-cli --test front_door --test diagnostics` |
 | Inner loop while editing Rust | `scripts/test -p <pkg> --test <name>` |
 | Inner loop while editing `lib/` | `scripts/capped target/release/heather check --root lib --cache target/k1-cache --deny-axioms <file>` |
@@ -78,7 +78,9 @@ if you suspect wider fallout:
 causes it or master has it too, and how you know: run that one test on
 unmodified master, or name the record. "It already failed" is something to
 report, with an issue, and never a reason to stay silent. Say too when a run
-was partial or incomplete.
+was partial or incomplete. Below its result, `scripts/test` shows the last full
+check of `master` and says of each test that failed whether it fails there too,
+and since which commit.
 
 **Tests should be fast.** A slow test that is worth having stays, but its
 slowness says that the language, a tactic or the library isn't good enough
@@ -88,19 +90,24 @@ to hide it, and don't add a mode that skips it.
 Useful mechanics:
 - **One full lane**: plain `scripts/test` runs everything. With arguments it
   passes them to `cargo test` and the run is focused.
-  `scripts/test --isolate PACKAGE TARGET TEST` runs one integration test.
+  `scripts/test --isolate PACKAGE TARGET TEST` runs one integration test, and
+  `scripts/test --checks` only what comes before the tests: the scripts' own
+  tests, the release build, the format and the check of `lib/`.
   A full run starts several test binaries at once, as far as free memory
   allows. `HEATHER_TEST_JOBS=2` leaves more of the machine to other work.
 - **Reading suite output**: check the exit status and the `== suite: N passed, … ==`
-  line. `INCOMPLETE` or a missing summary means the suite did not finish.
+  line. `INCOMPLETE` or a missing summary means the suite did not finish. If a
+  step before the tests failed, `== stopped at: … ==` names it.
   A full run also prints one `[done n/m] <target>: PASS|FAIL|INCOMPLETE` line
   per binary, with its time, CPU time and peak memory.
-  The footer names this checkout's scope and shows master records from disk.
-  `scripts/master-status` refreshes the two small public records on GitHub.
-  For failures independently reproduced on master between sentinel runs,
-  append a row to `docs/infrastructure/master-failures.json` with the full
-  tested SHA, UTC date, count, and evidence. These partial results appear
-  until a newer verified green.
+- **The check of `master`**: `scripts/sentinel` runs the full suite on a commit
+  of `master` in a checkout of its own, and finds the commit that broke a test.
+  `scripts/master-status` fetches its published record and shows it. If the
+  record is too old for a failure you see, run that test on unmodified `master`
+  yourself and append a row to `docs/infrastructure/master-failures.json` with
+  the full SHA, the UTC date, the count and what you ran. It is shown until the
+  next full check. [How Heather is tested](docs/infrastructure/testing-architecture-design.md)
+  has the details.
 - **Seven tests of the C-based owned kernels are ignored**: they need GCC
   14.2.0. On a machine that has it, run them with
   `scripts/test -p heather-k1-owned -- --ignored`. They go away with the C
