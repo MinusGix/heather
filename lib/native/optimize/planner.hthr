@@ -16,101 +16,103 @@ import self::entering;
 import self::plan;
 
 namespace Native {
-    // ## Jumps
-    // How many jumps go to each label, the nearest first. None, where it says nothing.
-    fn added(xs: List<Nat>) → List<Nat> → List<Nat> {
-        match xs {
-            Nil => |ys| ys,
-            Cons(x, xs) with (ih) => |ys| match ys {
-                Nil => Cons(x, xs),
-                Cons(y, ys) => Cons(x + y, ih(ys))
+    namespace Optimize {
+        // ## Jumps
+        // How many jumps go to each label, the nearest first. None, where it says nothing.
+        fn added(xs: List<Nat>) → List<Nat> → List<Nat> {
+            match xs {
+                Nil => |ys| ys,
+                Cons(x, xs) with (ih) => |ys| match ys {
+                    Nil => Cons(x, xs),
+                    Cons(y, ys) => Cons(x + y, ih(ys))
+                }
             }
         }
-    }
 
-    fn times(n: Nat, xs: List<Nat>) → List<Nat> {
-        match xs {
-            Nil => Nil,
-            Cons(x, _) with (ih) => Cons(std::num::nat::mul(n, x), ih)
+        fn times(n: Nat, xs: List<Nat>) → List<Nat> {
+            match xs {
+                Nil => Nil,
+                Cons(x, _) with (ih) => Cons(std::num::nat::mul(n, x), ih)
+            }
         }
-    }
 
-    fn first_count(xs: List<Nat>) → Nat {
-        match xs {
-            Nil => 0,
-            Cons(x, _) => x
+        fn first_count(xs: List<Nat>) → Nat {
+            match xs {
+                Nil => 0,
+                Cons(x, _) => x
+            }
         }
-    }
 
-    fn other_counts(xs: List<Nat>) → List<Nat> {
-        match xs {
-            Nil => Nil,
-            Cons(_, xs) => xs
+        fn other_counts(xs: List<Nat>) → List<Nat> {
+            match xs {
+                Nil => Nil,
+                Cons(_, xs) => xs
+            }
         }
-    }
 
-    fn one_jump(outs: Ways(), us: List<Ty>, l: In<List<Ty>>(outs, us)) → List<Nat> {
-        match l {
-            here(_, _) => [1],
-            there(_, _, _, _) with (ih) => Cons(0, ih)
+        fn one_jump(outs: Ways(), us: List<Ty>, l: In<List<Ty>>(outs, us)) → List<Nat> {
+            match l {
+                here(_, _) => [1],
+                there(_, _, _, _) with (ih) => Cons(0, ih)
+            }
         }
-    }
 
-    fn call_jumps(outs, ws: Ways()) → Routes(outs, ws) → List<Nat> {
-        match ws {
-            Nil => |_| Nil,
-            Cons(w, _) with (ih) => |ls| added(one_jump(outs, w, ls.fst))(ih(ls.snd))
+        fn call_jumps(outs, ws: Ways()) → Routes(outs, ws) → List<Nat> {
+            match ws {
+                Nil => |_| Nil,
+                Cons(w, _) with (ih) => |ls| added(one_jump(outs, w, ls.fst))(ih(ls.snd))
+            }
         }
-    }
 
-    // ## Notes about a part of a program
-    struct Notes {
-        // The places from outside that it uses.
-        live: List<Nat>,
-        jumps: List<Nat>,
-        // How many operations it is.
-        size: Nat,
-        plan: Plan
-    }
-
-    fn noted_set(k: Nat, xs: List<Nat>, rest: Notes) → Notes { Notes::mk(Places::merge(Places::all_of(xs))(Places::below(k, rest.live)), rest.jumps, rest.size + 1, Plan::step(rest.plan)) }
-
-    fn noted_branch(c: Nat, yes, no: Notes) → Notes { Notes::mk(Places::merge([c])(Places::merge(yes.live)(no.live)), added(yes.jumps)(no.jumps), yes.size + no.size + 1, Plan::sides(Places::shared(yes.live)(no.live), yes.plan, no.plan)) }
-
-    // A label goes away if there is one jump, or if the code behind it is this small for
-    // each other jump.
-    fn small_enough → Nat { 8 }
-
-    fn goes_inline(jumps, size: Nat) → Bool { leb(std::num::nat::mul(size, sub(jumps, 1)), small_enough()) }
-
-    fn noted_block(k: Nat, first, then: Notes) → Notes {
-        let n = first_count(first.jumps);
-        let live = Places::below(k, then.live);
-        let all = Places::merge(first.live)(live);
-        let jumps = other_counts(first.jumps);
-        match goes_inline(n, then.size) {
-            true => Notes::mk(all, added(jumps)(times(n, then.jumps)), first.size + std::num::nat::mul(n, then.size), Plan::inline(first.plan, then.plan)),
-            false => Notes::mk(all, added(jumps)(then.jumps), first.size + then.size, Plan::label(Places::shared(first.live)(live), first.plan, then.plan))
+        // ## Notes about a part of a program
+        struct Notes {
+            // The places from outside that it uses.
+            live: List<Nat>,
+            jumps: List<Nat>,
+            // How many operations it is.
+            size: Nat,
+            plan: Plan
         }
-    }
 
-    // A loop of which no round leads to another is one round.
-    fn noted_loop(k: Nat, us: List<Ty>, starts: List<Nat>, body: Notes) → Notes {
-        let outer = Places::below(k, body.live);
-        Notes::mk(Places::merge(Places::all_of(starts))(outer), other_counts(body.jumps), body.size, Plan::loop(us, outer, no_more(us), one_of(same(first_count(body.jumps), 0), 1, 0), 0, body.plan))
-    }
+        fn noted_set(k: Nat, xs: List<Nat>, rest: Notes) → Notes { Notes::mk(Places::merge(Places::all_of(xs))(Places::below(k, rest.live)), rest.jumps, rest.size + 1, Plan::step(rest.plan)) }
 
-    fn noted(outs: Ways(), us: Scope(), c: Code(outs, us)) → Notes {
-        match c {
-            jump(outs, us, vs, l, xs) => Notes::mk(Places::all_of(numbers(us, vs)(xs)), one_jump(outs, vs, l), 0, Plan::simple),
-            set(_, us, o, xs, _) with (rest) => noted_set(us.size, numbers(us, takes(o))(xs), rest),
-            branch(_, _, c, _, _) with (yes, no) => noted_branch(c.n, yes, no),
-            block(_, us, _, _, _) with (first, then) => noted_block(us.size, first, then),
-            repeat(_, us, vs, start, _) with (body) => noted_loop(us.size, vs, numbers(us, vs)(start), body),
-            call(outs, us, f, xs, ls) => Notes::mk(Places::all_of(numbers(us, f.params)(xs)), call_jumps(outs, f.ways)(ls), 1, Plan::simple)
+        fn noted_branch(c: Nat, yes, no: Notes) → Notes { Notes::mk(Places::merge([c])(Places::merge(yes.live)(no.live)), added(yes.jumps)(no.jumps), yes.size + no.size + 1, Plan::sides(Places::shared(yes.live)(no.live), yes.plan, no.plan)) }
+
+        // A label goes away if there is one jump, or if the code behind it is this small for
+        // each other jump.
+        fn small_enough → Nat { 8 }
+
+        fn goes_inline(jumps, size: Nat) → Bool { leb(std::num::nat::mul(size, sub(jumps, 1)), small_enough()) }
+
+        fn noted_block(k: Nat, first, then: Notes) → Notes {
+            let n = first_count(first.jumps);
+            let live = Places::below(k, then.live);
+            let all = Places::merge(first.live)(live);
+            let jumps = other_counts(first.jumps);
+            match goes_inline(n, then.size) {
+                true => Notes::mk(all, added(jumps)(times(n, then.jumps)), first.size + std::num::nat::mul(n, then.size), Plan::inline(first.plan, then.plan)),
+                false => Notes::mk(all, added(jumps)(then.jumps), first.size + then.size, Plan::label(Places::shared(first.live)(live), first.plan, then.plan))
+            }
         }
-    }
 
-    // The plan for a program.
-    fn planned(outs: Ways(), us: Scope(), c: Code(outs, us)) → Plan { (noted(outs, us, c)).plan }
+        // A loop of which no round leads to another is one round.
+        fn noted_loop(k: Nat, us: List<Ty>, starts: List<Nat>, body: Notes) → Notes {
+            let outer = Places::below(k, body.live);
+            Notes::mk(Places::merge(Places::all_of(starts))(outer), other_counts(body.jumps), body.size, Plan::loop(us, outer, no_more(us), one_of(same(first_count(body.jumps), 0), 1, 0), 0, body.plan))
+        }
+
+        fn noted(outs: Ways(), us: Scope(), c: Code(outs, us)) → Notes {
+            match c {
+                jump(outs, us, vs, l, xs) => Notes::mk(Places::all_of(numbers(us, vs)(xs)), one_jump(outs, vs, l), 0, Plan::simple),
+                set(_, us, o, xs, _) with (rest) => noted_set(us.size, numbers(us, takes(o))(xs), rest),
+                branch(_, _, c, _, _) with (yes, no) => noted_branch(c.n, yes, no),
+                block(_, us, _, _, _) with (first, then) => noted_block(us.size, first, then),
+                repeat(_, us, vs, start, _) with (body) => noted_loop(us.size, vs, numbers(us, vs)(start), body),
+                call(outs, us, f, xs, ls) => Notes::mk(Places::all_of(numbers(us, f.params)(xs)), call_jumps(outs, f.ways)(ls), 1, Plan::simple)
+            }
+        }
+
+        // The plan for a program.
+        fn planned(outs: Ways(), us: Scope(), c: Code(outs, us)) → Plan { (noted(outs, us, c)).plan }
+    }
 }

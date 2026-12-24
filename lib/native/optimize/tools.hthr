@@ -11,35 +11,33 @@ import self::grow;
 import self::facts;
 import self::derive;
 import self::price;
-import self::rules;
-import self::standard;
 
 namespace Native {
-    // The rules by number, and the numbers by the operation that they are for.
-    fn all_of<A>(xs: List<A>) → Table<A> → Table<A> {
-        match xs {
-            Nil => |t| t,
-            Cons(x, _) with (ih) => |t| ih(Table::push(t, x))
+    namespace Optimize {
+        // The rules by number, and the numbers by the operation that they are for.
+        fn all_of<A>(xs: List<A>) → Table<A> → Table<A> {
+            match xs {
+                Nil => |t| t,
+                Cons(x, _) with (ih) => |t| ih(Table::push(t, x))
+            }
         }
-    }
 
-    fn by_top(xs: Rules()) → Nat → Shelf → Shelf {
-        match xs {
-            Nil => |_, s| s,
-            Cons(x, _) with (ih) => |n, s| ih(n + 1, Shelf::add(s, n)(op_number(x.top)))
+        fn by_top(xs: Rules()) → Nat → Shelf → Shelf {
+            match xs {
+                Nil => |_, s| s,
+                Cons(x, _) with (ih) => |n, s| ih(n + 1, Shelf::add(s, n)(op_number(x.top)))
+            }
         }
-    }
 
-    fn as_rules(p: Property, xs: Rules()) → List<Rule(p)> {
-        match xs {
-            Nil => Nil,
-            Cons(x, _) with (ih) => Cons(Equation::rule(x, p), ih)
+        fn as_rules(p: Property, xs: Rules()) → List<Rule(p)> {
+            match xs {
+                Nil => Nil,
+                Cons(x, _) with (ih) => Cons(Equation::rule(x, p), ih)
+            }
         }
-    }
 
-    // The standard rules, and these.
-    fn usual_tools(more: Rules()) → Tools(facts()) {
-        let rules = append(standard_rules(), more);
-        Tools::mk(deriving(), usual_price, all_of(as_rules(facts(), rules))(Table::empty()), by_top(rules)(0, Shelf::bare))
+        fn usual_tools(rules: Rules()) → Tools(facts()) {
+            Tools::mk(deriving(), usual_price, all_of(as_rules(facts(), rules))(Table::empty()), by_top(rules)(0, Shelf::bare))
+        }
     }
 }

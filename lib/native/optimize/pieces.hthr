@@ -12,131 +12,133 @@ import native::code;
 import self::terms;
 
 namespace Native {
-    // If it is known, it is this.
-    fn Agrees<A>(known: Option<A>, v: A) → Sort {
-        match known {
-            None => Unit,
-            Some(w) => v == w
+    namespace Optimize {
+        // If it is known, it is this.
+        fn Agrees<A>(known: Option<A>, v: A) → Sort {
+            match known {
+                None => Unit,
+                Some(w) => v == w
+            }
         }
-    }
 
-    // Something that can be known about a single value.
-    record Property {
-        About: Ty → Sort,
-        Is: (t: Ty) → About(t) → Val(t) → Sort,
-        unknown: (t: Ty) → About(t),
-        unknown_right: (t: Ty) → (v: Val(t)) → Is(t, unknown(t), v),
-        // Two things known about the same value.
-        both: (t: Ty) → About(t) → About(t) → About(t),
-        both_right: (t: Ty) → (a, b: About(t)) → (v: Val(t)) → Is(t, a, v) → Is(t, b, v) → Is(t, both(t, a, b), v),
-        // The value, where only one is left.
-        only: (t: Ty) → About(t) → Option<Val(t)>,
-        only_right: (t: Ty) → (a: About(t)) → (v: Val(t)) → Is(t, a, v) → Agrees(only(t, a), v),
-        // All that can be known about a value that is written out.
-        exactly: (t: Ty) → Val(t) → About(t),
-        exactly_right: (t: Ty) → (v: Val(t)) → Is(t, exactly(t, v), v),
-        // Whether the first says more than the second. Nothing depends on it.
-        more: (t: Ty) → About(t) → About(t) → Bool
-    }
-
-    // What is known about several values.
-    fn Each(p: Property, us: List<Ty>) → Sort {
-        match us {
-            Nil => Unit,
-            Cons(u, _) with (ih) => Pair<p.About(u), ih>
+        // Something that can be known about a single value.
+        record Property {
+            About: Ty → Sort,
+            Is: (t: Ty) → About(t) → Val(t) → Sort,
+            unknown: (t: Ty) → About(t),
+            unknown_right: (t: Ty) → (v: Val(t)) → Is(t, unknown(t), v),
+            // Two things known about the same value.
+            both: (t: Ty) → About(t) → About(t) → About(t),
+            both_right: (t: Ty) → (a, b: About(t)) → (v: Val(t)) → Is(t, a, v) → Is(t, b, v) → Is(t, both(t, a, b), v),
+            // The value, where only one is left.
+            only: (t: Ty) → About(t) → Option<Val(t)>,
+            only_right: (t: Ty) → (a: About(t)) → (v: Val(t)) → Is(t, a, v) → Agrees(only(t, a), v),
+            // All that can be known about a value that is written out.
+            exactly: (t: Ty) → Val(t) → About(t),
+            exactly_right: (t: Ty) → (v: Val(t)) → Is(t, exactly(t, v), v),
+            // Whether the first says more than the second. Nothing depends on it.
+            more: (t: Ty) → About(t) → About(t) → Bool
         }
-    }
 
-    fn EachIs(p: Property, us: List<Ty>) → Each(p, us) → Vals(us) → Sort {
-        match us {
-            Nil => |_, _| Unit,
-            Cons(u, _) with (ih) => |k, v| Pair<p.Is(u, k.fst, v.fst), ih(k.snd, v.snd)>
+        // What is known about several values.
+        fn Each(p: Property, us: List<Ty>) → Sort {
+            match us {
+                Nil => Unit,
+                Cons(u, _) with (ih) => Pair<p.About(u), ih>
+            }
         }
-    }
 
-    // What an operation's result is like, given what its arguments are like, and
-    // what its arguments are like, given what its result is like. Also whether the
-    // arguments are such that the operation is allowed.
-    record Derivation(p: Property) {
-        result: (o: Op) → Each(p, takes(o)) → p.About(gives(o)),
-        result_right: (o: Op) → (k: Each(p, takes(o))) → (v: Vals(takes(o))) → EachIs(p, takes(o), k, v) → Fine(o)(v) → p.Is(gives(o), result(o, k), compute(o)(v)),
-        tells: (o: Op) → Each(p, takes(o)) → p.About(gives(o)) → Each(p, takes(o)),
-        tells_right: (o: Op) → (k: Each(p, takes(o))) → (r: p.About(gives(o))) → (v: Vals(takes(o))) → EachIs(p, takes(o), k, v) → p.Is(gives(o), r, compute(o)(v)) → EachIs(p, takes(o), tells(o, k, r), v),
-        allows: (o: Op) → Each(p, takes(o)) → Bool,
-        allows_right: (o: Op) → (k: Each(p, takes(o))) → (v: Vals(takes(o))) → EachIs(p, takes(o), k, v) → allows(o, k) == true → Fine(o)(v)
-    }
-
-    // ## Rules
-    // This many tests.
-    fn tests(n: Nat) → List<Ty> {
-        match n {
-            Zero => Nil,
-            Succ(_) with (ih) => Cons(Ty::bit, ih)
+        fn EachIs(p: Property, us: List<Ty>) → Each(p, us) → Vals(us) → Sort {
+            match us {
+                Nil => |_, _| Unit,
+                Cons(u, _) with (ih) => |k, v| Pair<p.Is(u, k.fst, v.fst), ih(k.snd, v.snd)>
+            }
         }
-    }
 
-    fn AllTrue(n: Nat) → Vals(tests(n)) → Sort {
-        match n {
-            Zero => |_| Unit,
-            Succ(_) with (ih) => |v| Pair<v.fst == true, ih(v.snd)>
+        // What an operation's result is like, given what its arguments are like, and
+        // what its arguments are like, given what its result is like. Also whether the
+        // arguments are such that the operation is allowed.
+        record Derivation(p: Property) {
+            result: (o: Op) → Each(p, takes(o)) → p.About(gives(o)),
+            result_right: (o: Op) → (k: Each(p, takes(o))) → (v: Vals(takes(o))) → EachIs(p, takes(o), k, v) → Fine(o)(v) → p.Is(gives(o), result(o, k), compute(o)(v)),
+            tells: (o: Op) → Each(p, takes(o)) → p.About(gives(o)) → Each(p, takes(o)),
+            tells_right: (o: Op) → (k: Each(p, takes(o))) → (r: p.About(gives(o))) → (v: Vals(takes(o))) → EachIs(p, takes(o), k, v) → p.Is(gives(o), r, compute(o)(v)) → EachIs(p, takes(o), tells(o, k, r), v),
+            allows: (o: Op) → Each(p, takes(o)) → Bool,
+            allows_right: (o: Op) → (k: Each(p, takes(o))) → (v: Vals(takes(o))) → EachIs(p, takes(o), k, v) → allows(o, k) == true → Fine(o)(v)
         }
-    }
 
-    // The new expression is allowed wherever the old one was, and gives the same.
-    fn Replaces({ vars, ts: List<Ty> }, old, new: Terms(vars, ts), v: Vals(vars)) → Sort { Allowed(old, v) → Pair<Allowed(new, v), worth(new, v) == worth(old, v)> }
+        // ## Rules
+        // This many tests.
+        fn tests(n: Nat) → List<Ty> {
+            match n {
+                Zero => Nil,
+                Succ(_) with (ih) => Cons(Ty::bit, ih)
+            }
+        }
 
-    record Instead(p: Property, vars: List<Ty>, t: Ty, old: Terms(vars, [t]), n: Nat, when: Terms(vars, tests(n)), k: Each(p, vars)) {
-        new: Terms(vars, [t]),
-        right: (v: Vals(vars)) → EachIs(p, vars, k, v) → AllTrue(n)(worth(when, v)) → Replaces(old, new, v)
-    }
+        fn AllTrue(n: Nat) → Vals(tests(n)) → Sort {
+            match n {
+                Zero => |_| Unit,
+                Succ(_) with (ih) => |v| Pair<v.fst == true, ih(v.snd)>
+            }
+        }
 
-    // The same value, computed in another way. The old expression is the operation `top` on
-    // `args`. It is found wherever the operations match, whatever its variables stand for.
-    // The tests `when` are asked of what is known at that point, and all must be true.
-    // `new` can also depend on what is known about each variable, or say that it isn't enough.
-    record Rule(p: Property) {
-        vars: List<Ty>,
-        top: Op,
-        args: Terms(vars, takes(top)),
-        n: Nat,
-        when: Terms(vars, tests(n)),
-        new: (k: Each(p, vars)) → Option<Instead(p, vars, gives(top), Terms::op(top, Nil, args, Terms::none), n, when, k)>
-    }
+        // The new expression is allowed wherever the old one was, and gives the same.
+        fn Replaces({ vars, ts: List<Ty> }, old, new: Terms(vars, ts), v: Vals(vars)) → Sort { Allowed(old, v) → Pair<Allowed(new, v), worth(new, v) == worth(old, v)> }
 
-    // These are the ones that have a single possible value.
-    fn all_constant(p: Property, us: List<Ty>) → List<Bool> → Each(p, us) → Bool {
-        match us {
-            Nil => |_, _| true,
-            Cons(u, _) with (ih) => |bs, k| match bs {
-                Nil => true,
-                Cons(b, bs) => match Bool::and(b, Bool::not(Option::is_some(p.only(u, k.fst)))) {
-                    true => false,
-                    false => ih(bs, k.snd)
+        record Instead(p: Property, vars: List<Ty>, t: Ty, old: Terms(vars, [t]), n: Nat, when: Terms(vars, tests(n)), k: Each(p, vars)) {
+            new: Terms(vars, [t]),
+            right: (v: Vals(vars)) → EachIs(p, vars, k, v) → AllTrue(n)(worth(when, v)) → Replaces(old, new, v)
+        }
+
+        // The same value, computed in another way. The old expression is the operation `top` on
+        // `args`. It is found wherever the operations match, whatever its variables stand for.
+        // The tests `when` are asked of what is known at that point, and all must be true.
+        // `new` can also depend on what is known about each variable, or say that it isn't enough.
+        record Rule(p: Property) {
+            vars: List<Ty>,
+            top: Op,
+            args: Terms(vars, takes(top)),
+            n: Nat,
+            when: Terms(vars, tests(n)),
+            new: (k: Each(p, vars)) → Option<Instead(p, vars, gives(top), Terms::op(top, Nil, args, Terms::none), n, when, k)>
+        }
+
+        // These are the ones that have a single possible value.
+        fn all_constant(p: Property, us: List<Ty>) → List<Bool> → Each(p, us) → Bool {
+            match us {
+                Nil => |_, _| true,
+                Cons(u, _) with (ih) => |bs, k| match bs {
+                    Nil => true,
+                    Cons(b, bs) => match Bool::and(b, Bool::not(Option::is_some(p.only(u, k.fst)))) {
+                        true => false,
+                        false => ih(bs, k.snd)
+                    }
                 }
             }
         }
-    }
 
-    // A rule that says it all with its two sides and its tests. `known` marks the variables
-    // that have to be constants.
-    record Equation {
-        known: List<Bool>,
-        vars: List<Ty>,
-        top: Op,
-        args: Terms(vars, takes(top)),
-        n: Nat,
-        when: Terms(vars, tests(n)),
-        new: Terms(vars, [gives(top)]),
-        right: (v: Vals(vars)) → AllTrue(n)(worth(when, v)) → Replaces(Terms::op(top, Nil, args, Terms::none), new, v)
-    }
+        // A rule that says it all with its two sides and its tests. `known` marks the variables
+        // that have to be constants.
+        record Equation {
+            known: List<Bool>,
+            vars: List<Ty>,
+            top: Op,
+            args: Terms(vars, takes(top)),
+            n: Nat,
+            when: Terms(vars, tests(n)),
+            new: Terms(vars, [gives(top)]),
+            right: (v: Vals(vars)) → AllTrue(n)(worth(when, v)) → Replaces(Terms::op(top, Nil, args, Terms::none), new, v)
+        }
 
-    // What a `rule theorem` declares: one rule for each choice of its widths.
-    fn Rules → Sort { List<Equation> }
+        // What a `rule theorem` declares: one rule for each choice of its widths.
+        fn Rules → Sort { List<Equation> }
 
-    fn Equation::rule(e: Equation, p: Property) → Rule(p) {
-        Rule::mk(e.vars, e.top, e.args, e.n, e.when, |k| match all_constant(p, e.vars)(e.known, k) {
-            true => Some(Instead::mk(e.new, |v, _, h| e.right(v, h))),
-            false => None
-        })
+        fn Equation::rule(e: Equation, p: Property) → Rule(p) {
+            Rule::mk(e.vars, e.top, e.args, e.n, e.when, |k| match all_constant(p, e.vars)(e.known, k) {
+                true => Some(Instead::mk(e.new, |v, _, h| e.right(v, h))),
+                false => None
+            })
+        }
     }
 }

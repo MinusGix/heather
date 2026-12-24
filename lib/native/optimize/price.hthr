@@ -9,30 +9,32 @@ import native::value;
 import native::op;
 
 namespace Native {
-    // About the time until the result is there, on a processor of the last years.
-    fn usual_price(o: Op) → Nat {
-        match o {
-            // Most are part of the instruction that uses them.
-            word(_, v) => match leb(BitVec::toNat(v), 2147483647) {
-                true => 0,
-                false => 1
-            },
-            flag(_) => 0,
-            arith(k, _) => match k {
-                times => 3,
+    namespace Optimize {
+        // About the time until the result is there, on a processor of the last years.
+        fn usual_price(o: Op) → Nat {
+            match o {
+                // Most are part of the instruction that uses them.
+                word(_, v) => match leb(BitVec::toNat(v), 2147483647) {
+                    true => 0,
+                    false => 1
+                },
+                flag(_) => 0,
+                arith(k, _) => match k {
+                    times => 3,
+                    _ => 1
+                },
+                divide(_, _) => 25,
+                select(_) => 2,
+                unary(k, _) => match k {
+                    count_ones => 3,
+                    leading_zeros => 3,
+                    trailing_zeros => 3,
+                    _ => 1
+                },
+                load(_) => 4,
+                size(_) => 0,
                 _ => 1
-            },
-            divide(_, _) => 25,
-            select(_) => 2,
-            unary(k, _) => match k {
-                count_ones => 3,
-                leading_zeros => 3,
-                trailing_zeros => 3,
-                _ => 1
-            },
-            load(_) => 4,
-            size(_) => 0,
-            _ => 1
+            }
         }
     }
 }

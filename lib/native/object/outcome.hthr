@@ -21,7 +21,7 @@ import native::machine::called_back;
 import native::machine::target;
 import native::machine::parts;
 import native::machine::program;
-import native::machine::compiled;
+import native::compile;
 import self::write;
 import self::exported;
 
@@ -108,8 +108,8 @@ namespace Native {
     // For a function that can be compiled: a one, the number of changed buffers, which ones,
     // whether the stack that it needs is always the same, the words of stack for the
     // functions that it calls, its own words, and the code. Otherwise a zero and the reason.
-    fn outcome(parts: List<Part>, f: Routine) → Nat {
-        let c := compile_native(Target::usual, parts);
+    fn outcome(rules: Optimize::Rules(), parts: List<Part>, f: Routine) → Nat {
+        let c := compile_native(Target::usual, rules, parts);
         let wrote := (c.layout.sums(f)).wrote;
         let stack := match stack_below(c, parts, f) {
             None => Cons(BitVec::ofNat(0), Elf::number_bytes(8)(0)),

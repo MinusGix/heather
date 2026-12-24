@@ -10,7 +10,7 @@ const PLACES: terms::Listed = &[
     ("native::native", &["Program::empty"]),
     ("native::read", &["small_start"]),
     ("native::optimize::pieces", &["Equation", "Equation::mk", "tests", "AllTrue"]),
-    ("native::optimize::rules", &["Refusal", "Equation::stated", "Stated::mk", "Known", "not_true", "same_false", "all_rules"]),
+    ("native::optimize::rules", &["Refusal", "Equation::stated", "Stated::mk", "not_true", "same_false", "all_rules"]),
 ];
 
 impl crate::Module {
@@ -21,7 +21,7 @@ impl crate::Module {
 /// What a parameter of the theorem is to the rule.
 enum Part {
     Variable,
-    /// A proof of it: it is about the widths alone, or `Known(c)`.
+    /// A proof of it: it is about the widths alone, or `Constant(c)`.
     Given(Local),
     /// Its bit, that this is true, and a proof of the condition from that. The
     /// last one has the proof about the bit as one more entry of the context.
@@ -113,7 +113,7 @@ impl Elab<'_, '_> {
         let widths = names.len().saturating_sub(left);
         let (mut params, mut stated): (Vec<(Local, Part)>, _) = (vec![], ty);
         let mut known = vec![];
-        let marked = self.module.known("native::optimize::rules::Native::Known");
+        let marked = self.module.known("native::optimize::rules::Native::Constant");
         while let N::Pi(a, b) = self.a.get(ty) {
             let name = names.get(widths + params.len()).and_then(|n| self.ast.symbols.iter().position(|s| s == n));
             let of = self.a.whnf(self.module, a, d)?;
@@ -123,7 +123,7 @@ impl Elab<'_, '_> {
                 N::Global(id, _) if self.module.known("List") == Some(id) =>
                     return Err(err("a variable of a rule is a word or a bit. Operations on buffers stay in the order in which they are written")),
                 _ if let (N::Global(id, _), args) = self.a.head_args(a) && Some(id) == marked => {
-                    let N::Var(i) = self.a.get(args[1]) else { return Err(err("`Known` takes a variable of the rule")) };
+                    let N::Var(i) = self.a.get(args[1]) else { return Err(err("`Constant` takes a variable of the rule")) };
                     let at = params.len() - 1 - i as usize;
                     known[params[..at].iter().filter(|p| matches!(p.1, Part::Variable)).count()] = true;
                     Part::Given(self.a.put(N::Triv(0))?)

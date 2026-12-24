@@ -75,7 +75,7 @@ const RULES: &[(&str, &str)] = &[
     ("rule theorem t(x: BitVec(64)): x + 0 == (if x < 5 { x } else { x }) { by bv_decide }", "a side of this rule has an `if`, a `match` or a loop"),
     ("rule theorem t(xs: List<u8>): len(xs) == len(xs) { Refl() }", "a variable of a rule is a word or a bit"),
     ("rule theorem t(x: BitVec(64), k: Nat): x << k == x << k { Refl() }", "A width comes before all of those"),
-    ("rule theorem t(x, y: BitVec(64), h: Native::Known(x + y)): x + y == y + x { by bv_decide }", "`Known` takes a variable of the rule"),
+    ("rule theorem t(x, y: BitVec(64), h: Native::Constant(x + y)): x + y == y + x { by bv_decide }", "`Constant` takes a variable of the rule"),
     ("rule theorem t({ n: Nat }, x: BitVec(n), h: n < 8): x + x == x + x { Refl() }", "no widths fulfill the conditions of this rule"),
 ];
 

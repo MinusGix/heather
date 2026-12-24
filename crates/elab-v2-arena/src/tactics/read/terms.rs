@@ -28,7 +28,7 @@ const BASICS: &[&str] = &["Bool", "List", "BitVec", "BitVec::toNat", "false_elim
 /// The full name of one of them. The compiler's own library has its names in
 /// `Native`, where they aren't in the way of a file that imports it.
 fn full(module: &str, name: &str) -> String {
-    let scope = if module.starts_with("native::") { "Native::" } else { "" };
+    let scope = if module.starts_with("native::optimize::") { "Native::Optimize::" } else if module.starts_with("native::") { "Native::" } else { "" };
     format!("{module}::{scope}{name}")
 }
 

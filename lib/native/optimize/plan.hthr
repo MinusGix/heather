@@ -14,106 +14,108 @@ import self::pieces;
 import self::incoming;
 
 namespace Native {
-    inductive Plan {
-        simple,
-        // An operation.
-        step(rest: Plan),
-        // Before the test, the values `needs` are computed: those that both sides use.
-        sides(needs: List<Nat>, yes, no: Plan),
-        // The second part stands where the first jumps to it.
-        inline(first, then: Plan),
-        // The second part is a label. Before that, `needs` are computed.
-        label(needs: List<Nat>, first, then: Plan),
-        // The new loop carries `plus` too. `peel` rounds stand before it, and one round of it
-        // is `turns` more than one of the old.
-        loop(us: List<Ty>, needs: List<Nat>, plus: More(us), peel, turns: Nat, body: Plan)
-    }
+    namespace Optimize {
+        inductive Plan {
+            simple,
+            // An operation.
+            step(rest: Plan),
+            // Before the test, the values `needs` are computed: those that both sides use.
+            sides(needs: List<Nat>, yes, no: Plan),
+            // The second part stands where the first jumps to it.
+            inline(first, then: Plan),
+            // The second part is a label. Before that, `needs` are computed.
+            label(needs: List<Nat>, first, then: Plan),
+            // The new loop carries `plus` too. `peel` rounds stand before it, and one round of it
+            // is `turns` more than one of the old.
+            loop(us: List<Ty>, needs: List<Nat>, plus: More(us), peel, turns: Nat, body: Plan)
+        }
 
-    // ## Reading a plan
-    // A proof that computes, since data is carried along it.
-    fn same_cons(t, u: Ty, ts, us: List<Ty>, p: t == u, q: ts == us) → Cons(t, ts) == Cons(u, us) { J(|u: Ty, _: t == u| Cons(t, ts) == Cons(u, us), J(|us: List<Ty>, _: ts == us| Cons(t, ts) == Cons(t, us), Refl(), q), p) }
+        // ## Reading a plan
+        // A proof that computes, since data is carried along it.
+        fn same_cons(t, u: Ty, ts, us: List<Ty>, p: t == u, q: ts == us) → Cons(t, ts) == Cons(u, us) { J(|u: Ty, _: t == u| Cons(t, ts) == Cons(u, us), J(|us: List<Ty>, _: ts == us| Cons(t, ts) == Cons(t, us), Refl(), q), p) }
 
-    fn same_tys(us: List<Ty>) → (vs: List<Ty>) → Option<us == vs> {
-        match us {
-            Nil => |vs| match vs {
-                Nil => Some(Refl()),
-                Cons(_, _) => None
-            },
-            Cons(u, us) with (ih) => |vs| match vs {
-                Nil => None,
-                Cons(v, vs) => match same_ty(u, v) {
-                    None => None,
-                    Some(p) => match ih(vs) {
+        fn same_tys(us: List<Ty>) → (vs: List<Ty>) → Option<us == vs> {
+            match us {
+                Nil => |vs| match vs {
+                    Nil => Some(Refl()),
+                    Cons(_, _) => None
+                },
+                Cons(u, us) with (ih) => |vs| match vs {
+                    Nil => None,
+                    Cons(v, vs) => match same_ty(u, v) {
                         None => None,
-                        Some(q) => Some(same_cons(u, v, us, vs, p, q))
+                        Some(p) => match ih(vs) {
+                            None => None,
+                            Some(q) => Some(same_cons(u, v, us, vs, p, q))
+                        }
                     }
                 }
             }
         }
-    }
 
-    fn more_as(us, vs: List<Ty>, m: More(vs), q: Option<vs == us>) → More(us) {
-        match q {
-            None => no_more(us),
-            Some(q) => carry(More, vs, us, q, m)
-        }
-    }
-
-    namespace Plan {
-        fn is_inline(p: Plan) → Bool {
-            match p {
-                inline(_, _) => true,
-                _ => false
+        fn more_as(us, vs: List<Ty>, m: More(vs), q: Option<vs == us>) → More(us) {
+            match q {
+                None => no_more(us),
+                Some(q) => carry(More, vs, us, q, m)
             }
         }
 
-        fn first(p: Plan) → Plan {
-            match p {
-                step(a) => a,
-                sides(_, a, _) => a,
-                inline(a, _) => a,
-                label(_, a, _) => a,
-                loop(_, _, _, _, _, a) => a,
-                simple => Plan::simple
+        namespace Plan {
+            fn is_inline(p: Plan) → Bool {
+                match p {
+                    inline(_, _) => true,
+                    _ => false
+                }
             }
-        }
 
-        fn second(p: Plan) → Plan {
-            match p {
-                sides(_, _, b) => b,
-                inline(_, b) => b,
-                label(_, _, b) => b,
-                _ => Plan::simple
+            fn first(p: Plan) → Plan {
+                match p {
+                    step(a) => a,
+                    sides(_, a, _) => a,
+                    inline(a, _) => a,
+                    label(_, a, _) => a,
+                    loop(_, _, _, _, _, a) => a,
+                    simple => Plan::simple
+                }
             }
-        }
 
-        fn needs(p: Plan) → List<Nat> {
-            match p {
-                sides(ns, _, _) => ns,
-                label(ns, _, _) => ns,
-                loop(_, ns, _, _, _, _) => ns,
-                _ => Nil
+            fn second(p: Plan) → Plan {
+                match p {
+                    sides(_, _, b) => b,
+                    inline(_, b) => b,
+                    label(_, _, b) => b,
+                    _ => Plan::simple
+                }
             }
-        }
 
-        fn carried(p: Plan, us: List<Ty>) → More(us) {
-            match p {
-                loop(vs, _, m, _, _, _) => more_as(us, vs, m, same_tys(vs)(us)),
-                _ => no_more(us)
+            fn needs(p: Plan) → List<Nat> {
+                match p {
+                    sides(ns, _, _) => ns,
+                    label(ns, _, _) => ns,
+                    loop(_, ns, _, _, _, _) => ns,
+                    _ => Nil
+                }
             }
-        }
 
-        fn peel(p: Plan) → Nat {
-            match p {
-                loop(_, _, _, n, _, _) => n,
-                _ => 0
+            fn carried(p: Plan, us: List<Ty>) → More(us) {
+                match p {
+                    loop(vs, _, m, _, _, _) => more_as(us, vs, m, same_tys(vs)(us)),
+                    _ => no_more(us)
+                }
             }
-        }
 
-        fn turns(p: Plan) → Nat {
-            match p {
-                loop(_, _, _, _, n, _) => n,
-                _ => 0
+            fn peel(p: Plan) → Nat {
+                match p {
+                    loop(_, _, _, n, _, _) => n,
+                    _ => 0
+                }
+            }
+
+            fn turns(p: Plan) → Nat {
+                match p {
+                    loop(_, _, _, _, n, _) => n,
+                    _ => 0
+                }
             }
         }
     }

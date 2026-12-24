@@ -1,6 +1,6 @@
 //! `rule theorem T(…): l == r { … }` is the theorem `T`, and after it
 //!
-//!     fn T::rules → native::optimize::pieces::Native::Rules() { by rule(@T) }
+//!     fn T::rules → native::optimize::pieces::Native::Optimize::Rules() { by rule(@T) }
 //!     register rule T::rules;
 //!
 //! so the compiler can use `T` wherever it is in scope. docs/native/compiler-design.md,
@@ -8,7 +8,7 @@
 use crate::*;
 
 /// The type of what a rule declares.
-pub const RULES: &str = "native::optimize::pieces::Native::Rules";
+pub const RULES: &str = "native::optimize::pieces::Native::Optimize::Rules";
 
 impl Ast<'_> {
     pub fn has_rules(&self) -> bool { self.syntax.iter().any(|s| self.is_rule(s)) }

@@ -89,8 +89,9 @@ pub(super) fn build(workspace: &Workspace, roots: &files::Roots, exports: &[Expo
     };
     let mut imports = LIBRARY.map(|m| m.join("::")).to_vec();
     for (_, name) in &own_names { if !imports.contains(name) { imports.push(name.clone()) } }
-    // A file with `register native` can have code that these functions call.
-    for f in &files { if f.text.contains("register native") && f.name.split("::").all(valid) && !imports.contains(&f.name) { imports.push(f.name.clone()) } }
+    // A file with `register native` can have code that these functions call, and
+    // the optimizer uses each `rule theorem`.
+    for f in &files { if ["register native", "rule theorem"].iter().any(|s| f.text.contains(s)) && f.name.split("::").all(valid) && !imports.contains(&f.name) { imports.push(f.name.clone()) } }
     let modules = exports.iter().map(|e| module(&e.entry)).collect::<Result<Vec<_>, _>>()?;
     let head = format!("import native::native::{{ Native }};\n{}", imports.iter().map(|m| format!("import {m};\n")).collect::<String>());
     imports.insert(0, "native::native".into());
@@ -103,15 +104,15 @@ pub(super) fn build(workspace: &Workspace, roots: &files::Roots, exports: &[Expo
         for ((export, module), &name) in exports.iter().zip(&modules).zip(names) {
             let refuse = |why: &str| io::Error::other((export.refuse)(&format!("cannot compile {}: {why}", export.name)));
             let path = format!("{module}::{}", export.name);
-            let source = |calls: &[Callee]| format!("{head}namespace Trial {{\n    fn code → Native({path}) {{ by read }}\n    fn outcome → Nat {{ Native::outcome({}, code.routine) }}\n}}\n", parts("code", calls));
+            let source = |calls: &[Callee]| format!("{head}namespace Trial {{\n    fn rules → Native::Optimize::Rules() {{ by rules }}\n    fn code → Native({path}) {{ by read }}\n    fn outcome → Nat {{ Native::outcome(rules, {}, code.routine) }}\n}}\n", parts("code", calls));
             let mut trial = client.elaborate(&source(&[])).map_err(|e| refuse(&e.to_string()))?;
             // issues/native-reader-long-functions.md
-            if trial.body(0).is_some_and(|body| wire::encode(&[Decl::Def { univ_params: 0, ty: Node::Nat.expr(), body: body.clone(), reducible: true }]).is_err()) {
+            if trial.body(1).is_some_and(|body| wire::encode(&[Decl::Def { univ_params: 0, ty: Node::Nat.expr(), body: body.clone(), reducible: true }]).is_err()) {
                 return Err(refuse("it is too long: what the reader makes of it is nested more deeply than a proof may be.\nSplit the function into shorter ones"))
             }
             let (calls, direct) = callees(&mut trial).ok_or_else(|| refuse("the reader's answer isn't code"))?;
             if !calls.is_empty() { trial = client.elaborate(&source(&calls)).map_err(|e| refuse(&e.to_string()))? }
-            let bytes = text(&mut trial, 1).map_err(|e| refuse(&e))?;
+            let bytes = text(&mut trial, 2).map_err(|e| refuse(&e))?;
             let answer = match &bytes[..] {
                 [0, why @ ..] => return Err(refuse(&String::from_utf8_lossy(why))),
                 [1, rest @ ..] => answer(rest, calls, direct),
@@ -119,7 +120,7 @@ pub(super) fn build(workspace: &Workspace, roots: &files::Roots, exports: &[Expo
             }.ok_or_else(|| refuse("the compiler gave no answer"))?;
             let file = files.iter().find(|f| f.name == *module).unwrap();
             let (signature, params) = source_of(&file.text, export.name).ok_or_else(|| refuse("its source has no signature"))?;
-            let shape = trial.body(0).and_then(|body| shape(&trial, body)).ok_or_else(|| refuse("it has no C type"))?;
+            let shape = trial.body(1).and_then(|body| shape(&trial, body)).ok_or_else(|| refuse("it has no C type"))?;
             if shape.passed.len() != params.len() { return Err(refuse("it has no C type")) }
             let params = params.into_iter().zip(shape.passed).map(|((name, text), passed)| Param { name, text, passed }).collect();
             let compiled = Compiled { name, path, signature, params, ways: shape.ways, answer };
@@ -193,7 +194,7 @@ fn needs(trial: &Elaborated<'_>, code: &Expr) -> Option<Vec<(u32, String)>> {
 /// All native code that the first declaration calls, and how many of these it calls
 /// itself. Those come first.
 fn callees(trial: &mut Elaborated<'_>) -> Option<(Vec<Callee>, usize)> {
-    let mut out: Vec<Callee> = needs(trial, trial.body(0)?)?.into_iter().map(|(id, name)| Callee { id, name, calls: vec![] }).collect();
+    let mut out: Vec<Callee> = needs(trial, trial.body(1)?)?.into_iter().map(|(id, name)| Callee { id, name, calls: vec![] }).collect();
     let (mut i, direct) = (0, out.len());
     while i < out.len() {
         let code = trial.imported_value(out[i].id, &mut Fuel::new(STEPS)).ok()?;
@@ -333,10 +334,10 @@ fn list(functions: &[Compiled<'_>]) -> String {
 }
 
 fn proof(head: &str, functions: &[Compiled<'_>], object: &[u8]) -> String {
-    let mut out = format!("// `heather build` wrote this together with an object file. It says what that file is, and\n// `heather check` proves it again.\n{head}\nnamespace Proof {{\n");
+    let mut out = format!("// `heather build` wrote this together with an object file. It says what that file is, and\n// `heather check` proves it again.\n{head}\nnamespace Proof {{\n    // What the optimizer may use: every `rule theorem` in scope.\n    fn rules → Native::Optimize::Rules() {{ by rules }}\n\n");
     for f in functions {
         let stack = f.answer.below.map_or("None".into(), |n| format!("Some({n})"));
-        out += &format!("    // `{0}` in the compiler's language, and its machine code.\n    fn {1}_native → Native({0}) {{ by read }}\n\n    // It, and the functions that it calls.\n    fn {1}_parts → List<Native::Part> {{ {2} }}\n\n    // The words of stack that those need, and the bytes.\n    theorem {1}_code: Native::code_for({1}_parts, {1}_native.routine) = Some(Native::CodeFor::mk({stack}, {3})) {{ chain(Refl(), Refl()) }}\n\n", f.path, f.name, parts(&format!("{}_native", f.name), &f.answer.calls), literal(&f.answer.code));
+        out += &format!("    // `{0}` in the compiler's language, and its machine code.\n    fn {1}_native → Native({0}) {{ by read }}\n\n    // It, and the functions that it calls.\n    fn {1}_parts → List<Native::Part> {{ {2} }}\n\n    // The words of stack that those need, and the bytes.\n    theorem {1}_code: Native::code_for(rules, {1}_parts, {1}_native.routine) = Some(Native::CodeFor::mk({stack}, {3})) {{ chain(Refl(), Refl()) }}\n\n", f.path, f.name, parts(&format!("{}_native", f.name), &f.answer.calls), literal(&f.answer.code));
     }
     out += &format!("    fn functions → List<Elf::Function> {{ {} }}\n\n    // The object file.\n    fn file → List<u8> {{ {} }}\n\n    theorem written: Elf::object(functions) = Some(file) {{ Elf::is_file_sound(Elf::object(functions), file, chain(Refl(), Refl())) }}\n", list(functions), literal(object));
     for (i, f) in functions.iter().enumerate() {
@@ -352,7 +353,7 @@ fn proof(head: &str, functions: &[Compiled<'_>], object: &[u8]) -> String {
             done[k] = true;
         }
         let has = links(&mut (0..f.answer.direct));
-        out += &format!("\n    // Whoever links and loads the file and calls `{0}` gets what `{1}` returns.\n    theorem {0}_exported: Elf::Exported(file, b\"{0}\", {0}_parts, {0}_native, {2}) {{ Elf::exported(written, {place}, {0}_parts, {0}_native, {0}_code, Native::link({0}_native, {program}, Refl(), {3}(){4})) }}\n", f.name, f.path, f.answer.below.map_or("None".into(), |n| format!("Some({n})")), has.concat(), ")".repeat(has.len()));
+        out += &format!("\n    // Whoever links and loads the file and calls `{0}` gets what `{1}` returns.\n    theorem {0}_exported: Elf::Exported(file, b\"{0}\", rules, {0}_parts, {0}_native, {2}) {{ Elf::exported(written, {place}, rules, {0}_parts, {0}_native, {0}_code, Native::link({0}_native, {program}, Refl(), {3}(){4})) }}\n", f.name, f.path, f.answer.below.map_or("None".into(), |n| format!("Some({n})")), has.concat(), ")".repeat(has.len()));
     }
     out + "}\n"
 }
