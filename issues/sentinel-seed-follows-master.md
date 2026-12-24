@@ -30,6 +30,8 @@ The last green commit it recorded is from 2026-12-19. Until it works, a break on
 - A run that is cut off (the limit for background jobs was two hours) says so in the status, rather than leaving the
   last one standing.
 
+Other scripts with the same trouble: [[k1-legacy-scripts]].
+
 ## Done when
 
 `origin/claude/sentinel-status` shows a finished run of the newest master, and a test that is broken on purpose on a
