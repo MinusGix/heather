@@ -130,10 +130,10 @@ namespace Cat {
         }
     }
 
-    fn lent(got: Pair<Result<In, Error>, Shelf>) → Pair<Result<File<In>, Error>, Folder<Shelf>> { (File::of(got.fst), Folder { raw: got.snd }) }
+    fn lent(got: Pair<Result<OpenFile, Error>, Shelf>) → Pair<Result<File<OpenFile>, Error>, Folder<Shelf>> { (File::of(got.fst), Folder { raw: got.snd }) }
 
     // `one`, behind the call that opens the file.
-    fn behind(name: Text, out, errors: Pen, got: Pair<Result<File<In>, Error>, Folder<Shelf>>) → Pair<Bool, Pair<Folder<Shelf>, Pair<Pen, Pen>>> {
+    fn behind(name: Text, out, errors: Pen, got: Pair<Result<File<OpenFile>, Error>, Folder<Shelf>>) → Pair<Bool, Pair<Folder<Shelf>, Pair<Pen, Pen>>> {
         match got {
             (Ok(file), disk) => {
                 let last := drained(Input::new(file));
@@ -169,12 +169,12 @@ namespace Cat {
         }
     }
 
-    theorem one_opens(disk: Folder<Shelf>, name: Text, out, errors: Pen): one<File<In>, Folder<Shelf>, Pen, Pen>(disk, name, out, errors) = behind(name, out, errors, Folder::open(disk, name)) {
-        have all: (got: Pair<Result<File<In>, Error>, Folder<Shelf>>) → complains(name, errors, shows(got, out)) = behind(name, out, errors, got) := λ got => match got {
+    theorem one_opens(disk: Folder<Shelf>, name: Text, out, errors: Pen): one<File<OpenFile>, Folder<Shelf>, Pen, Pen>(disk, name, out, errors) = behind(name, out, errors, Folder::open(disk, name)) {
+        have all: (got: Pair<Result<File<OpenFile>, Error>, Folder<Shelf>>) → complains(name, errors, shows(got, out)) = behind(name, out, errors, got) := λ got => match got {
             (Ok(file), disk) => complains_is(name, errors, show(disk, file, out)),
             (Err(why), disk) => Refl()
         };
-        chain(one_step<File<In>, Folder<Shelf>, Pen, Pen>(disk, name, out, errors), all(Folder::open(disk, name)))
+        chain(one_step<File<OpenFile>, Folder<Shelf>, Pen, Pen>(disk, name, out, errors), all(Folder::open(disk, name)))
     }
 
     theorem behind_is(o: Opens, before: List<Linux::Request>, files: Nat → List<Linux::Reply>, count: Nat, asked: Nat → List<Linux::Request>, name: Text, out, errors: Pen): behind(name, out, errors, lent(Shelf::opened(o, before, files, count, asked))) = after(o, before, files, count, asked, name, out, errors) {
@@ -320,10 +320,10 @@ namespace Cat {
                     have plan := chain(looking_on(a, o, Left::showing(s1, number, r, Left::telling(s2, name, r.trouble, more)), i), chain(showing_on(Asked { disk: before ++ asks, out: a.out, errors: a.errors, file: a.file }, s1, number, r, Left::telling(s2, name, r.trouble, more), none, i), telling_on(Asked { disk: before ++ asks, out: a.out ++ s1.out.asks_all(r.pieces), errors: a.errors, file: λ j => a.file(j) ++ part(j, count, r.asks ++ close) }, s2, name, r.trouble, more, i)));
                     let made := λ(pieces: List<Text>, trouble: Option<Error>, file: List<Linux::Request>, number: Bits(64), place: Nat, bad: Bool) => ends(Succ(count), rest, before ++ asks, λ j => asked(j) ++ part(j, place, file ++ [Linux::Request::close(number)]), Told::state(Told::write_all(out, pieces)), Told::calls(Told::write_all(out, pieces)), Told::state(Told::write_all(errors, complaint(name, trouble))), Told::calls(Told::write_all(errors, complaint(name, trouble))), bad);
                     let last := read.snd;
-                    have asks': last.inner.raw.thing.asked = r.asks := came.asked;
+                    have asks': last.inner.raw.input.thing.asked = r.asks := came.asked;
                     let bad := ! (if ! (! troubled(last.trouble, false)) { false } else { fine });
                     let raw := last.inner.raw;
-                    have does: made(read.fst, last.trouble, raw.thing.asked, raw.number, raw.place, bad) = made(r.pieces, r.trouble, r.asks, number, count, troubled(r.trouble, ! fine)) := same_six(made, came.pieces, came.trouble, asks', came.number, came.place, chain(bad_is(last.trouble, fine), map_eq(λ(t: Option<Error>) => troubled(t, ! fine), _, _, came.trouble)));
+                    have does: made(read.fst, last.trouble, raw.input.thing.asked, raw.input.number, raw.place, bad) = made(r.pieces, r.trouble, r.asks, number, count, troubled(r.trouble, ! fine)) := same_six(made, came.pieces, came.trouble, asks', came.number, came.place, chain(bad_is(last.trouble, fine), map_eq(λ(t: Option<Error>) => troubled(t, ! fine), _, _, came.trouble)));
                     have writes := same_four(λ(to: Sink, wrote: List<Linux::Request>, says: Sink, told: List<Linux::Request>) => ends(Succ(count), rest, before ++ asks, λ j => asked(j) ++ part(j, count, r.asks ++ close), to, wrote, says, told, troubled(r.trouble, ! fine)), shown.sink, shown.asked, said.sink, said.asked);
                     chain(does, chain(writes, flip(plan)))
                 }
@@ -332,7 +332,7 @@ namespace Cat {
     }
 
     // A round of the loop in `cat`.
-    theorem round(names: List<Text>, name: Text, disk: Folder<Shelf>, out, errors: Pen, fine: Bool, i: About): Goes_on(names, i, (in_all(Cons(name, names), disk.raw, out, errors, fine))(i), fine, one<File<In>, Folder<Shelf>, Pen, Pen>(disk, name, out, errors)) {
+    theorem round(names: List<Text>, name: Text, disk: Folder<Shelf>, out, errors: Pen, fine: Bool, i: About): Goes_on(names, i, (in_all(Cons(name, names), disk.raw, out, errors, fine))(i), fine, one<File<OpenFile>, Folder<Shelf>, Pen, Pen>(disk, name, out, errors)) {
         match disk {
             Folder::mk(raw) => match raw {
                 Shelf::mk(thing, files, count, asked) => match thing {
@@ -361,9 +361,9 @@ namespace Cat {
     // All that it asks is the same from the first name to the last.
     theorem cat_asks(names: List<Text>, disk: Folder<Shelf>, out, errors: Pen, i: About): {
         let all := (in_all(names, disk.raw, out, errors, true))(i);
-        let fine := cat<File<In>, Folder<Shelf>, Pen, Pen>(&mut disk, names, &mut out, &mut errors);
+        let fine := cat<File<OpenFile>, Folder<Shelf>, Pen, Pen>(&mut disk, names, &mut out, &mut errors);
         (in_all(Nil, disk.raw, out, errors, fine))(i) = all
-    } { cat_same<File<In>, Folder<Shelf>, Pen, Pen, List<Linux::Request>>(λ names disk out errors fine => (in_all(names, disk.raw, out, errors, fine))(i), λ name rest disk out errors fine => round(rest, name, disk, out, errors, fine, i), names, disk, out, errors) }
+    } { cat_same<File<OpenFile>, Folder<Shelf>, Pen, Pen, List<Linux::Request>>(λ names disk out errors fine => (in_all(names, disk.raw, out, errors, fine))(i), λ name rest disk out errors fine => round(rest, name, disk, out, errors, fine, i), names, disk, out, errors) }
 
     // # The whole program
     fn status_of(fine: Bool, trouble: Option<Error>) → u8 {
@@ -436,7 +436,7 @@ namespace Cat {
         let mut errors := Told::new(Out::errors(answers(About::errors)));
         let mut disk := Folder { raw: Shelf::new(answers(About::disk), λ j => answers(About::file(3 + j))) };
         have all := cat_asks(args, disk, out, errors, i);
-        let fine := cat<File<In>, Folder<Shelf>, Pen, Pen>(&mut disk, args, &mut out, &mut errors);
+        let fine := cat<File<OpenFile>, Folder<Shelf>, Pen, Pen>(&mut disk, args, &mut out, &mut errors);
         have ran: (requests(args, answers))(i) = (at_the_end(fine, disk.raw, out, errors))(i) := {
             rw(requests, start_does);
             Refl()

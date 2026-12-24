@@ -109,10 +109,227 @@ fn instances_come_from_the_imports_only() {
         "import b; import c;",
     ], &[
         ("import a; import c; import d; theorem t(): u() = 7 { Refl() }", ""),
+        // This file's own one would have been taken. So only that one has a mistake.
+        ("import a; import c; import d; import b; inst fn mine() → C<Nat> { C { c: λ x => nothing } } fn t → Nat { use(3) }", "note: `t` was not checked, since it uses `mine`"),
         ("import a; import c; theorem t(): use(3) = 7 { Refl() }", ""),
-        ("import a; import d; theorem t(): use(3) = 9 { Refl() }", ""),
+        ("import a; import d; theorem t(): use(3) = 9 { Refl() }", "two instances of `C<Nat>` fit here, `nine` from `b` and `seven` from `a`"),
         ("import d; theorem t(): 0 = 1 { Refl() }", ":3:32: error: `Refl()` proves an equality only when"),
     ]);
+}
+
+/// A line that has one meaning beside `b` and another beside `c`. With both, it
+/// has none, whichever is imported first. A file's own instance goes before both.
+#[test]
+fn an_import_never_changes_what_a_line_means() {
+    let a = "class C<A> { c: A → Nat }
+        fn use<A: C>(a: A) → Nat { A.c(a) }
+        fn size<A: C>(n: Nat) → Nat { n }
+        struct V { x: Nat }
+        class Adds<A> { adds as +: A → A → A }
+        class Minus<A> { minus as -: A → A }
+        class Times<A> { times as *: A → A → A }
+        class Origin<A> { origin as 0: A }
+        class Turn<A> { turn as ⁻¹(x: A, h: 0 < 1 := by omega): A }
+        class Has<A> { get: A → Nat }
+        struct P(n: Nat) { is: n = 3 }
+        fn asked(n: Nat) → P(n) ∨ ¬P(n) { if h: n = 3 { Inl(P { is: h }) } else { Inr(λ p => h(p.is)) } }
+        fn other(n: Nat) → P(n) ∨ ¬P(n) { if h: 3 = n { Inl(P { is: by rw(h) }) } else { Inr(λ p => h(by rw(p.is))) } }";
+    let operators = "import std::num::operators; import std::core::range; import a;";
+    let b = format!("{operators}
+        inst fn b_c → C<Nat> {{ C {{ c: λ x => 7 }} }}
+        inst fn b_adds → Adds<V> {{ Adds {{ adds: λ x y => x }} }}
+        inst fn b_minus → Minus<V> {{ Minus {{ minus: λ x => x }} }}
+        inst fn b_times → Times<V> {{ Times {{ times: λ x y => x }} }}
+        inst fn b_origin → Origin<V> {{ Origin {{ origin: V {{ x: 3 }} }} }}
+        inst fn b_turn → Turn<V> {{ Turn {{ turn: λ x h => x }} }}
+        inst fn b_has → Has<V> {{ Has {{ get: λ v => v.x }} }}
+        inst fn b_index → Operator::Index<V, Nat, Nat> {{ Operator::Index {{ within: λ v i => i < 1, get: λ v i h => v.x }} }}
+        inst fn b_store → Operator::Store<V, Nat, Nat> {{ Operator::Store {{ room: λ v i => i < 1, put: λ v i x h => V {{ x: x }} }} }}
+        inst fn b_dec({{ n: Nat }}) → Decide<P(n)> {{ Decide {{ dec: asked(n), bit: or_bit(asked(n)), reflects: or_bit_reflects(asked(n)) }} }}
+        inst fn b_divides → Divisibility<V> {{ Divisibility {{ divides: λ x y => x = y }} }}
+        fn up as ^(a: V, n: Nat) → V {{ a }}");
+    let c = format!("{operators}
+        inst fn c_c → C<Nat> {{ C {{ c: λ x => 9 }} }}
+        inst fn c_bool → C<Bool> {{ C {{ c: λ x => 9 }} }}
+        inst fn c_add → Operator::Add<V> {{ Operator::Add {{ add: λ x y => y }} }}
+        inst fn c_sub → Operator::Sub<V> {{ Operator::Sub {{ sub: λ x y => y }} }}
+        inst fn c_neg → Operator::Neg<V> {{ Operator::Neg {{ neg: λ x => V {{ x: 0 }} }} }}
+        inst fn c_div → Operator::Div<V> {{ Operator::Div {{ div: λ x y => y }} }}
+        inst fn c_literal → Operator::Literal<V> {{ Operator::Literal {{ limit: None, literal: λ n => V {{ x: n }} }} }}
+        class Other<A> {{ other as ⁻¹(x: A, h: 0 < 1 := by omega): A }}
+        inst fn c_other → Other<V> {{ Other {{ other: λ x h => V {{ x: 0 }} }} }}
+        class Gets<A> {{ get: A → Nat }}
+        inst fn c_gets → Gets<V> {{ Gets {{ get: λ v => 0 }} }}
+        inst fn c_index → Operator::Index<V, Nat, Bool> {{ Operator::Index {{ within: λ v i => i < 1, get: λ v i h => true }} }}
+        inst fn c_store → Operator::Store<V, Nat, Nat> {{ Operator::Store {{ room: λ v i => i < 1, put: λ v i x h => v }} }}
+        inst fn c_dec({{ n: Nat }}) → Decide<P(n)> {{ Decide {{ dec: other(n), bit: or_bit(other(n)), reflects: or_bit_reflects(other(n)) }} }}
+        inst fn c_count → Operator::Count<List<Nat>> {{ Operator::Count {{ number: λ w => 0, first: [], next: λ w => w, starts: Refl(), steps: λ i n h => match lt_irrefl(0, h) {{}} }} }}
+        inst fn c_divides → Divisibility<V> {{ Divisibility {{ divides: λ x y => y = x }} }}
+        fn upper as ^(a: V, n: Nat) → V {{ V {{ x: n }} }}");
+    let equal = "and they aren't equal by computing";
+    let choose = "To choose one, declare an instance in this file";
+    let lines = [
+        ("fn t → Nat { use(3) }", format!(":3:44: error: two instances of `C<Nat>` fit here, `c_c` from `c` and `b_c` from `b`, {equal}. {choose}\n")),
+        ("fn t → Nat { size(3) }", ":3:44: error: two instances fit here, `c_bool` from `c` and `b_c` from `b`, because nothing says yet which type is meant in".into()),
+        ("fn t(n: Nat) → Nat { if P(n) { 1 } else { 2 } }", format!("two instances of `Decide<P(n)>` fit here, `c_dec` from `c` and `b_dec` from `b`, {equal}. {choose}\n")),
+        ("fn t(a: V) → V { a + a }", format!("`+` has two meanings on `V`, `b_adds` from `b` and `c_add` from `c`, {equal}\n")),
+        ("fn t(a: V) → V { a - a }", format!("`-` has two meanings on `V`, `c_sub` from `c` and `b_adds` from `b`, {equal}\n")),
+        ("fn t(a: V) → V { -a }", format!("`-` has two meanings on `V`, `b_minus` from `b` and `c_neg` from `c`, {equal}\n")),
+        ("fn t → V { 0 }", format!("`0` has two meanings on `V`, `b_origin` from `b` and `c_literal` from `c`, {equal}\n")),
+        ("fn t(a: V) → V { a⁻¹ }", format!("`⁻¹` has two meanings on `V`, `c_other` from `c` and `b_turn` from `b`, {equal}\n")),
+        ("fn t(a: V) → Nat { V.get(a) }", "`get` could be from `Has` or from `Gets` here".into()),
+        ("fn t(a: V) → Nat { let x := a[0]; 4 }", "two instances fit here, `c_index` from `c` and `b_index` from `b`, because nothing says yet which type is meant in".into()),
+        ("fn t(a: V) → V { let mut b = a; b[0] := 5; b }", format!("two instances of `Operator::Store<V, Nat, Nat>` fit here, `c_store` from `c` and `b_store` from `b`, {equal}. {choose}\n")),
+        ("fn t(a, b: V) → Sort { a ∣ b }", format!("two instances of `Divisibility<V>` fit here, `c_divides` from `c` and `b_divides` from `b`, {equal}. {choose}\n")),
+        ("fn t(a: V) → V { a ^ 3 }", format!("`^` has two meanings on `V`, `up` from `b` and `upper` from `c`, {equal}\n")),
+    ];
+    let mut last = vec![];
+    for (line, why) in &lines {
+        for imports in ["import b;", "import c;"] { last.push((format!("import a; {imports} {line}"), "")); }
+        for imports in ["import b; import c;", "import c; import b;"] { last.push((format!("import a; {imports} {line}"), why)); }
+    }
+    let both = "import a; import b; import c;";
+    let list = "fn t(xs: List<Nat>) → Nat { let mut n = 0; for x in xs { n = n + 1; } n }";
+    last.extend([
+        // A list is gone over without any import.
+        (format!("import std::core::range; import b; {list}"), ""),
+        (format!("import std::core::range; import c; {list}"), "`for` could count up to this `List<Nat>`, by `c_count` from `c`, or go over what is in it"),
+        // Only one of them has it.
+        (format!("{both} fn t → V {{ 5 }}"), ""),
+        (format!("{both} inst fn mine → C<Nat> {{ C {{ c: λ x => 1 }} }} theorem t: use(3) = 1 {{ Refl() }} theorem u: size(3) = 3 {{ Refl() }}"), ""),
+        (format!("{both} inst fn mine → Operator::Add<V> {{ Operator::Add {{ add: λ x y => V {{ x: 5 }} }} }} theorem t(a: V): a + a = V {{ x: 5 }} {{ Refl() }}"), ""),
+    ]);
+    // With another division, `/` doesn't ask for an inverse.
+    let quotient = "`/` has two meanings on `V`, `c_div` from `c` and `b_times` from `b`";
+    last.push(("import a; import b; inst fn mine → Operator::Div<V> { Operator::Div { div: λ x y => y } } theorem t(a, b: V): a / b = b { Refl() }".into(), ""));
+    let last: Vec<_> = last.iter().map(|(source, why)| (&**source, *why)).collect();
+    wrong_projects("both", &[a, &b, &c], &last);
+    let only_div = "import std::num::operators; import a; inst fn c_div → Operator::Div<V> { Operator::Div { div: λ x y => y } }";
+    wrong_projects("division", &[a, &b, only_div], &[
+        ("import a; import b; theorem t(x, y: V): x / y = x { Refl() }", ""),
+        ("import a; import c; theorem t(x, y: V): x / y = y { Refl() }", ""),
+        ("import a; import b; import c; fn t(x, y: V) → V { x / y }", quotient),
+        ("import a; import c; import b; fn t(x, y: V) → V { x / y }", quotient),
+    ]);
+}
+
+/// Two instances that compute to the same are no trouble. Neither are two that
+/// nobody can have one of, and then the more special one is taken.
+#[test]
+fn two_instances_can_be_the_same_or_come_together() {
+    let a = "class C<A> { c: A → Nat }
+        fn use<A: C>(a: A) → Nat { A.c(a) }
+        inst fn every<A>() → C<List<A>> { C { c: λ x => 1 } }
+        inst fn numbers → C<List<Nat>> { C { c: λ x => 2 } }
+        struct V { x: Nat }";
+    let b = "import a; inst fn b_c → C<V> { C { c: λ v => v.x + 2 } } fn b_uses(v: V) → Nat { use(v) }";
+    let c = "import a; inst fn c_c → C<V> { C { c: λ v => v.x + (1 + 1) } } fn c_uses(v: V) → Nat { use(v) }
+        fn P(n: Nat) → Sort { n = 3 }
+        fn asked(n: Nat) → P(n) ∨ ¬P(n) { if h: n = 3 { Inl(h) } else { Inr(h) } }
+        inst fn own({ n: Nat }) → Decide<P(n)> { Decide { dec: asked(n), bit: or_bit(asked(n)), reflects: or_bit_reflects(asked(n)) } }";
+    // More special than the one beside `C`, and not known to all who have a list.
+    let d = "import a; inst fn bools → C<List<Bool>> { C { c: λ x => 3 } }";
+    wrong_projects("same", &[a, b, c, d], &[
+        ("import a; import b; import c; theorem t(v: V): b_uses(v) = use(v) { Refl() }", ""),
+        ("import a; import c; import b; theorem t(v: V): c_uses(v) = use(v) { Refl() }", ""),
+        ("import a; theorem t: use([5]) = 2 { Refl() } theorem u: use([true]) = 1 { Refl() }", ""),
+        ("import a; import d; theorem t: use([5]) = 2 { Refl() }", ""),
+        ("import a; import d; theorem t: use([true]) = 3 { Refl() }", "two instances of `C<List<Bool>>` fit here, `bools` from `d` and `every` from `a`"),
+        // `Nat::eq_decide` fits too, but whoever has `P` has its own test.
+        ("import c; fn t(n: Nat) → Nat { if P(n) { 1 } else { 2 } }", ""),
+    ]);
+}
+
+/// `*` can be a function for two types. `n * b` with a number is about the type
+/// of `b` by a class, and about what is in `b` by such a function.
+#[test]
+fn a_product_of_two_types_has_one_meaning() {
+    let a = "struct V { x: Nat } struct W { y: Nat } struct Box<A> { it: A }
+        class Times<A> { times as *: A → A → A }
+        class Unit<A> { unit: A }
+        fn W::own as *(w: W, v: V) → V { v }";
+    let operators = "import std::num::operators; import a;";
+    let b = format!("{operators}
+        fn V::left as *(x, y: V) → V {{ x }}
+        fn W::take as *(v: V, w: W) → V {{ v }}
+        fn Box::few as *<A>(x: A, b: Box<A>) → Box<A> {{ b }}
+        fn Box::unit as *<A: Unit>(b: Box<A>, w: W) → A {{ A.unit }}");
+    let c = format!("{operators}
+        fn V::right as *(x, y: V) → V {{ y }}
+        fn W::drop as *(v: V, w: W) → V {{ V {{ x: w.y }} }}
+        fn W::also as *(w: W, v: V) → V {{ V {{ x: v.x }} }}
+        fn Box::many as *<A>(x: A, b: Box<A>) → Box<A> {{ Box {{ it: x }} }}");
+    // By a class, for two values of one type.
+    let k = format!("{operators}
+        inst fn by_class → Times<V> {{ Times {{ times: λ x y => V {{ x: 9 }} }} }}
+        inst fn numbers → Operator::Literal<Box<Nat>> {{ Operator::Literal {{ limit: None, literal: λ n => Box {{ it: n }} }} }}
+        inst fn boxes → Times<Box<Nat>> {{ Times {{ times: λ x y => Box {{ it: 9 }} }} }}");
+    // More special than the one in `b`, and the same as another.
+    let special = format!("{operators}
+        fn Box::special as *(x: V, b: Box<V>) → Box<V> {{ Box {{ it: x }} }}
+        fn V::first as *(x, y: V) → V {{ x }}");
+    let equal = "and they aren't equal by computing";
+    let mut last = vec![];
+    for (line, one, two, why) in [
+        ("fn t(x, y: V) → V { x * y }", "b", "c", format!("`*` has two meanings here, `V::left` from `b` and `V::right` from `c`, {equal}\n")),
+        ("fn t(x: V, w: W) → V { x * w }", "b", "c", format!("`*` has two meanings here, `W::take` from `b` and `W::drop` from `c`, {equal}\n")),
+        ("fn t(b: Box<Nat>) → Box<Nat> { 3 * b }", "b", "c", format!("`*` has two meanings here, `Box::few` from `b` and `Box::many` from `c`, {equal}\n")),
+        ("fn t(x, y: V) → V { x * y }", "b", "d", format!("`*` has two meanings on `V`, `V::left` from `b` and `by_class` from `d`, {equal}\n")),
+        ("fn t(b: Box<Nat>) → Box<Nat> { 3 * b }", "b", "d", format!("`*` has two meanings on `Box<Nat>`, `Box::few` from `b` and `boxes` from `d`, {equal}\n")),
+        ("fn t(x: V, b: Box<V>) → Box<V> { x * b }", "b", "e", format!("`*` has two meanings here, `Box::special` from `e` and `Box::few` from `b`, {equal}\n")),
+    ] {
+        for one in [one, two] { last.push((format!("import a; import {one}; {line}"), String::new())); }
+        for (one, two) in [(one, two), (two, one)] { last.push((format!("import a; import {one}; import {two}; {line}"), why.clone())); }
+    }
+    for source in [
+        // Equal ones are no trouble, also if one of them is from where the type is.
+        "import b; import e; theorem t(x, y: V): x * y = V::left(x, y) { Refl() }",
+        "import c; theorem t(w: W, v: V): w * v = W::own(w, v) { Refl() }",
+        // This file goes before all others.
+        "import b; import c; import d; fn mine as *(x, y: V) → V { V { x: 1 } } theorem t(x, y: V): x * y = V { x: 1 } { Refl() }",
+        "import b; import c; fn mine as *(x: V, w: W) → V { V { x: 1 } } theorem t(x: V, w: W): x * w = V { x: 1 } { Refl() }",
+        // A function that doesn't fit takes nothing away from the class.
+        "import d; fn mine as *(x: V, b: Box<V>) → V { x } theorem t(x, y: V): x * y = V { x: 9 } { Refl() }",
+        "import d; import b; inst fn one → Unit<Nat> { Unit { unit: 1 } } theorem t(b: Box<Nat>, w: W): b * w = 1 { Refl() }",
+    ] { last.push((format!("import a; {source}"), String::new())); }
+    let last: Vec<_> = last.iter().map(|(source, why)| (&**source, &**why)).collect();
+    wrong_projects("times", &[a, &b, &c, &k, &special], &last);
+}
+
+/// An order for a type that could be compared before changes nothing about it.
+/// So its test for `=` is the one that the type had.
+#[test]
+fn the_orders_change_no_comparison() {
+    let types = ["Nat", "Bool", "u8", "u64", "BitVec(k)", "List<u8>", "List<Bool>", "List<List<u8>>", "Char", "String"];
+    let tests: String = types.iter().enumerate().map(|(i, ty)| format!("fn t{i}(k: Nat, a, b: {ty}) → Nat {{ if a = b {{ 1 }} else {{ if a != b {{ 2 }} else {{ 3 }} }} }}\n")).collect();
+    let less: String = types[..5].iter().enumerate().filter(|(i, _)| *i != 1)
+        .map(|(i, ty)| format!("fn l{i}(k: Nat, a, b: {ty}) → Nat {{ if a < b {{ 1 }} else {{ if a <= b {{ 2 }} else {{ 3 }} }} }}\n")).collect();
+    let orders = "import std::finite::orders;\nimport std::data::map::route;\n";
+    for (ok, text) in check("orders-same", &["", orders].map(|orders| format!("import std::core::condition;\nimport std::data::list::equal;\nimport std::num;\nimport std::text::string;\nimport std::word;\n{orders}{tests}{less}"))) {
+        assert!(ok, "{text}");
+    }
+}
+
+/// An operation on words is the one that they had, beside the orders of `std::finite`.
+#[test]
+fn the_orders_change_nothing_on_words() {
+    for (ok, text) in check("orders", &["", "import std::finite::orders;\n"].map(|orders| format!("import std::word;\nimport std::num;\nimport std::num::facts;\n{orders}
+        fn smaller(a, b: u32) → u32 {{ if a < b {{ a }} else {{ b }} }}
+        theorem smaller_is(a, b: u32): (smaller(a, b)).toNat() = min(a.toNat(), b.toNat()) {{ if h: a < b {{ by omega }} else {{ by omega }} }}
+        fn down(n: u64) → u64 decreases n.toNat() {{ if n < 2 {{ n }} else {{ down(n - 1) }} }}"))) { assert!(ok, "{text}"); }
+}
+
+/// In `xs[0] + ys[0]`, the proof that `0` is in range runs before anything says
+/// which type is added. It chose the instance for that `+`.
+#[test]
+fn a_proof_inside_doesnt_choose_an_instance() {
+    let a = "import std::num::operators; class Put<A> { put: A → A → A }
+        struct Box { x: Bool }
+        inst fn at → Operator::Index<Box, Nat, Bool> { Operator::Index { within: λ v i => i < 1, get: λ v i h => v.x } }
+        fn joined<A: Put>(x, y: A) → A { A.put(x, y) }";
+    let b = "import a; inst fn n → Put<Nat> { Put { put: λ x y => x } }";
+    let c = "import a; inst fn b → Put<Bool> { Put { put: λ x y => y } }";
+    wrong_projects("inside", &[a, b, c], &[("import a; import b; import c; theorem t(v, w: Box): joined(v[0], w[0]) = w.x { Refl() }", "")]);
 }
 
 /// A rule of a tactic is private with its theorem, or by itself.
@@ -153,7 +370,7 @@ fn a_default_means_what_it_meant_in_its_module() {
         (&format!("{all} theorem t(): late() = 5 {{ Refl() }}"), ""),
         // This was accepted.
         (&format!("{all} theorem t(): late() = 3 {{ Refl() }}"), "`Refl()` proves an equality only when"),
-        (&format!("{all} theorem t(): use(3) = 9 {{ Refl() }}"), ""),
+        (&format!("{all} inst fn mine() → C<Nat> {{ C {{ c: λ x => 1 }} }} theorem t(): use(3) = 1 {{ Refl() }} theorem u(): first() = 7 {{ Refl() }}"), ""),
     ]);
 }
 

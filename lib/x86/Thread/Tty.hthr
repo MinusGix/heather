@@ -25,7 +25,7 @@ struct Tty {
 namespace Tty {
     fn output(tty: Tty) → Out { Out { number: tty.number, thing: tty.thing } }
 
-    fn input(tty: Tty) → In { In { number: tty.number, place: 0, thing: tty.thing } }
+    fn input(tty: Tty) → In { In { number: tty.number, thing: tty.thing } }
 
     fn send(self: &mut Tty, t: List<Byte>) → Answer<Nat> {
         let mut out := output(self);

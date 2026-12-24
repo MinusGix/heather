@@ -1,23 +1,9 @@
-// Why Linux could not do something. It says so with a number.
+// What to tell a person when Linux could not do something.
 import self::text;
+export import self::answer;
 import std::text::decimal;
 
-struct Error {
-    number: Nat,
-}
-
 namespace Error {
-    fn missing → Error { Error { number: 2 } }
-
-    fn denied → Error { Error { number: 13 } }
-
-    fn exists → Error { Error { number: 17 } }
-
-    fn full → Error { Error { number: 28 } }
-
-    // Not from Linux: it said something that can't be, such as 5000 bytes of 4096.
-    fn impossible → Error { Error { number: 0 } }
-
     // What to tell a person.
     fn text(self: Error) → Text {
         match self.number {

@@ -1,10 +1,31 @@
-// What one call of Linux says. It stands alone since the compiler needs it, and nothing else of
-// what is built on these calls.
-import self::error;
+// What one call of Linux says: it did something, a signal interrupted it, or it failed.
+//
+// This is all that the machine's side has to know of the outside (`x86/Thread/Proceeds`), and
+// the compiler has that in it. So these two types are apart from texts and files.
+import std::core;
 import std::data::list::list;
 import std::num;
 import std::word;
 
+// Why Linux could not do something. It says so with a number.
+struct Error {
+    number: Nat,
+}
+
+namespace Error {
+    fn missing → Error { Error { number: 2 } }
+
+    fn denied → Error { Error { number: 13 } }
+
+    fn exists → Error { Error { number: 17 } }
+
+    fn full → Error { Error { number: 28 } }
+
+    // Not from Linux: it said something that can't be, such as 5000 bytes of 4096.
+    fn impossible → Error { Error { number: 0 } }
+}
+
+// # One call
 // It did something, or a signal came before it could, or it says why it can't.
 inductive Answer<A> {
     did(a: A),
@@ -21,11 +42,3 @@ fn Answer::of(rax: u64) → Answer<Nat> {
 }
 
 theorem reads_registers: map([12, 0, -4, -28], λ(rax: u64) => Answer::of(rax)) = [Answer::did(12), Answer::did(0), Answer::interrupted, Answer::failed(Error::full)] { Refl() }
-
-// `left` is how often a signal will still come in this run. Only proofs look at it.
-fn Answer::Less<F, A>(left: F → Nat, from: F, got: Pair<Answer<A>, F>) → Sort {
-    match got {
-        (Answer::interrupted, after) => left(after) < left(from),
-        _ => Unit,
-    }
-}

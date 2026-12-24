@@ -3,9 +3,8 @@
 import std::core::loop::{ chain, flip };
 import std::data::list::list;
 import std::num;
-import std::world::answer::{ Answer };
 import std::world::error::{ Error };
-import std::world::linux::{ Receive, Received::Less, Send };
+import std::world::linux::{ Answer, Answer::Less, Receive, Received::Less, Send };
 import x86::Base::Bits;
 import x86::Config::Config;
 import x86::Config::Feature;
@@ -71,13 +70,11 @@ instance Send<Out> {
 // Something that a program reads: its input, or a file that it opened.
 struct In {
     number: Bits(64),
-    // How many files were opened before it. For the input that doesn't matter.
-    place: Nat,
     thing: Thing,
 }
 
 namespace In {
-    fn input(answers: List<Linux::Reply>) → In { In { number: bv(0, 64), place: 0, thing: Thing { answers: answers, asked: Nil } } }
+    fn input(answers: List<Linux::Reply>) → In { In { number: bv(0, 64), thing: Thing { answers: answers, asked: Nil } } }
 
     // It reads into a buffer of this size.
     fn room → Nat { 4096 }
@@ -100,11 +97,11 @@ namespace In {
     // The answers end. If there is none left, that is the end of the input.
     theorem fewer(input: In): Received::Less(left, input, receive(input)) {
         match input {
-            In::mk(number, place, thing) => match thing {
+            In::mk(number, thing) => match thing {
                 Thing::mk(answers, asked) => match answers {
                     Nil => (),
                     Cons(a, rest) => {
-                        let from := In { number: number, place: place, thing: Thing { answers: Cons(a, rest), asked: asked } };
+                        let from := In { number: number, thing: Thing { answers: Cons(a, rest), asked: asked } };
                         let after := (receive(from)).snd;
                         have any: (answer: Answer<List<Byte>>) → Received::Less(left, from, (answer, after)) := λ answer => match answer {
                             Answer::interrupted => le_refl(Succ(List::length(rest))),
@@ -130,7 +127,7 @@ instance Receive<In> {
 
 // The three files that a program has from the start, as they are now.
 namespace World {
-    fn input(o: World) → In { In { number: bv(0, 64), place: 0, thing: o.thing(About::input) } }
+    fn input(o: World) → In { In { number: bv(0, 64), thing: o.thing(About::input) } }
 
     fn output(o: World) → Out { Out { number: bv(1, 64), thing: o.thing(About::output) } }
 

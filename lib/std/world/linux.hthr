@@ -1,6 +1,6 @@
 // What Linux's calls answer, and how reading and writing come out of it.
 //
-//   Answer                  what one call says: it did it, a signal interrupted it, or it failed
+//   Answer                  what one call says (`answer`): it did it, a signal interrupted it, or it failed
 //   Send, Receive, Open,    the calls that a program is made of. A target says what they are
 //   Rename, Tell            in instructions
 //   File, Folder, Ticking   what a program gets: a call that a signal interrupted is made
@@ -15,8 +15,8 @@
 // All else holds for any answers. A number that can't be true is noticed, a clock that goes
 // back is held (`Forward`), and what a file will give is never assumed.
 import self::text;
+export import self::answer;
 import self::error;
-import self::answer;
 import self::write;
 import self::read;
 import self::files;
@@ -32,6 +32,14 @@ import std::word;
 import std::tactic::ground;
 
 // # One call
+// `left` is how often a signal will still come in this run. Only proofs look at it.
+fn Answer::Less<F, A>(left: F → Nat, from: F, got: Pair<Answer<A>, F>) → Sort {
+    match got {
+        (Answer::interrupted, after) => left(after) < left(from),
+        _ => Unit,
+    }
+}
+
 // What one call gives, with the reason why it can be made again.
 inductive Went<F, A>(left: F → Nat, from: F) {
     did(a: A, after: F),

@@ -30,6 +30,7 @@ import native::machine::place;
 import native::machine::slots;
 import native::machine::words;
 import native::machine::x86;
+import native::object::direction;
 
 namespace Elf {
     // ## The code
@@ -57,7 +58,7 @@ namespace Elf {
     fn keep_words(ps: List<Nat>) → Nat → List<Native::Ins> {
         match ps {
             Nil => λ _ => Nil,
-            Cons(p, _) with (rest) => λ k => Cons(Native::Ins::store(Size::b64, Native::Ref::mk(9, None, BitVec::ofNat(k)), p), rest(8 + k))
+            Cons(p, _) with (rest) => λ k => Cons(Native::Ins::store(Size::b64, Native::Ref::mk(9, None, BitVec::ofNat(k)), Native::Arg::at_(p)), rest(8 + k))
         }
     }
 
@@ -71,9 +72,12 @@ namespace Elf {
 
     fn after_call(home: Linear, size: Nat) → List<AsmLine> { append(ins_lines(answer_code(home, size)), append(ask_linux, append(ins_lines(end_request), ask_linux))) }
 
+    // Up to the call. The flag for the direction is clear in all of our code.
+    fn first_lines(ws: List<Bits(64)>) → List<AsmLine> { append(Native::clear_lines, ins_lines(give_words(ws))) }
+
     // The function starts `start` bytes after this code.
     fn start_lines(ws: List<Bits(64)>, home: Linear, size, start: Nat) → List<AsmLine> {
-        let first := ins_lines(give_words(ws));
+        let first := first_lines(ws);
         let last := after_call(home, size);
         let n := Native::code_size(first);
         append(first, append([Native::call_line(Native::from_to(n, 5, n + (5 + Native::code_size(last)) + start))], last))
@@ -93,7 +97,7 @@ namespace Elf {
     theorem encoded_call(by_: Bits(64), ls: List<AsmLine>, h: Native::From_encoder(ls)): Native::From_encoder(append([Native::call_line(by_)], ls)) { (Inl(Refl()), h) }
 
     // The start code is what the encoder gives, except for the call, whose bytes are written by hand.
-    theorem encoded_start(ws: List<Bits(64)>, home: Linear, size, start: Nat): Native::From_encoder(start_lines(ws, home, size, start)) { Native::encoded_both(ins_lines(give_words(ws)), _, encoded_ins(_), encoded_call(_, _, encoded_after(home, size))) }
+    theorem encoded_start(ws: List<Bits(64)>, home: Linear, size, start: Nat): Native::From_encoder(start_lines(ws, home, size, start)) { Native::encoded_both(first_lines(ws), _, Native::encoded_both(Native::clear_lines, _, Native::encoded_lines(_), encoded_ins(_)), encoded_call(_, _, encoded_after(home, size))) }
 
     // ## Instructions one after another
     theorem ins_run({ own: Rights }, f: Native::Frame(own), is_: List<Native::Ins>): (la: Linear) → (s: Native::Mach) → (v: View) → Native::Runs_(own, f, is_, s) → Native::Holds(own, f, s, v) → v.rip = la → Native::Lines(own, la, ins_lines(is_)) → Native::Gets(own, Native::frame_shown(f), v, Native::after_bytes(la, Native::code_size(ins_lines(is_))), Native::after_all(is_)(s)) {

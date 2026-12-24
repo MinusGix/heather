@@ -7,32 +7,32 @@ import super::list::total;
 import super::list::written;
 
 // # Values side by side
-struct Lanes(n: Nat, A: Sort) {
+struct Lanes<A, n: Nat> {
     items: List<A>,
     full: len(items) = n
 }
 
 namespace Lanes {
-    fn each<A, B>({ n: Nat }, f: A → B, x: Lanes(n, A)) → Lanes(n, B) { Lanes::mk(map(x.items, f), chain(len_map(x.items, f), x.full)) }
+    fn each<A, B>({ n: Nat }, f: A → B, x: Lanes<A, n>) → Lanes<B, n> { Lanes::mk(map(x.items, f), chain(len_map(x.items, f), x.full)) }
 
-    fn both<A, B, C>({ n: Nat }, f: A → B → C, x: Lanes(n, A), y: Lanes(n, B)) → Lanes(n, C) { Lanes::mk(pairwise(f, x.items, y.items), chain(len_pairwise(f, x.items, y.items, chain(x.full, flip(y.full))), x.full)) }
+    fn both<A, B, C>({ n: Nat }, f: A → B → C, x: Lanes<A, n>, y: Lanes<B, n>) → Lanes<C, n> { Lanes::mk(pairwise(f, x.items, y.items), chain(len_pairwise(f, x.items, y.items, chain(x.full, flip(y.full))), x.full)) }
 
-    fn all<A>(n: Nat, x: A) → Lanes(n, A) { Lanes::mk(replicate(n, x), len_replicate(n, x)) }
+    fn all<A>(n: Nat, x: A) → Lanes<A, n> { Lanes::mk(replicate(n, x), len_replicate(n, x)) }
 
-    fn four<A>(a, b, c, d: A) → Lanes(4, A) { Lanes::mk([a, b, c, d], Refl()) }
+    fn four<A>(a, b, c, d: A) → Lanes<A, 4> { Lanes::mk([a, b, c, d], Refl()) }
 
-    fn lane<A>({ n: Nat }, x: Lanes(n, A), j: Nat, less: j < n := by omega) → A {
+    fn lane<A>({ n: Nat }, x: Lanes<A, n>, j: Nat, less: j < n := by omega) → A {
         at(x.items, j, {
             rw(x.full);
             less
         })
     }
 
-    fn load<A>(xs: List<A>, i, n: Nat, there: i + n <= len(xs)) → Lanes(n, A) { Lanes::mk(take(drop(xs, i), n), len_take(drop(xs, i), n, by omega)) }
+    fn load<A>(xs: List<A>, i, n: Nat, there: i + n <= len(xs)) → Lanes<A, n> { Lanes::mk(take(drop(xs, i), n), len_take(drop(xs, i), n, by omega)) }
 
-    fn together<A>({ n: Nat }, op: A → A → A, unit: A, x: Lanes(n, A)) → A { foldr(x.items, op, unit) }
+    fn together<A>({ n: Nat }, op: A → A → A, unit: A, x: Lanes<A, n>) → A { foldr(x.items, op, unit) }
 
-    fn any({ n: Nat }, x: Lanes(n, Bool)) → Bool { list_any_bit(x.items, λ b => b) }
+    fn any({ n: Nat }, x: Lanes<Bool, n>) → Bool { list_any_bit(x.items, λ b => b) }
 }
 
 theorem Lanes::nth_load<A>(xs: List<A>, i, n: Nat, there: i + n <= len(xs), j: Nat, less: j < n): nth((Lanes::load(xs, i, n, there)).items, j) = nth(xs, i + j) {
@@ -44,10 +44,10 @@ theorem Lanes::nth_load<A>(xs: List<A>, i, n: Nat, there: i + n <= len(xs), j: N
 }
 
 // Every `g` neighbours are added up, as PSADBW does with eight bytes.
-fn Lanes::neighbours<A>(n, g: Nat, op: A → A → A, unit: A, x: Lanes(n * g, A)) → Lanes(n, A) { Lanes::mk(group_totals(op, unit, g, n, x.items), len_group_totals(op, unit, g, n, x.items)) }
+fn Lanes::neighbours<A>(n, g: Nat, op: A → A → A, unit: A, x: Lanes<A, n * g>) → Lanes<A, n> { Lanes::mk(group_totals(op, unit, g, n, x.items), len_group_totals(op, unit, g, n, x.items)) }
 
 // Lane by lane, for the lanes that are read out again.
-theorem Lanes::lane_both<A, B, C>({ n: Nat }, f: A → B → C, x: Lanes(n, A), y: Lanes(n, B), j: Nat, less: j < n): (Lanes::both(f, x, y)).lane(j, less) = f(x.lane(j, less), y.lane(j, less)) {
+theorem Lanes::lane_both<A, B, C>({ n: Nat }, f: A → B → C, x: Lanes<A, n>, y: Lanes<B, n>, j: Nat, less: j < n): (Lanes::both(f, x, y)).lane(j, less) = f(x.lane(j, less), y.lane(j, less)) {
     at_of_nth(_, j, _, _, nth_pairwise(f, _, _, j, at_nth(x.items, j, _), at_nth(y.items, j, _)))
 }
 
@@ -77,16 +77,16 @@ theorem nth_list_of<A>(n: Nat, value: (j: Nat) → j < n → A, j: Nat, h: j < n
     }
 }
 
-fn Lanes::of<A>(n: Nat, value: (j: Nat) → j < n → A) → Lanes(n, A) { Lanes::mk(list_of(n, value), len_list_of(n, value)) }
+fn Lanes::of<A>(n: Nat, value: (j: Nat) → j < n → A) → Lanes<A, n> { Lanes::mk(list_of(n, value), len_list_of(n, value)) }
 
 // What the values are made with goes through to the lanes. So a compiler can turn the rule for one
 // value into operations on all of them.
 namespace Lanes({ n: Nat }) {
-    theorem same_items<A>(x: Lanes(n, A), { ys: List<A> }, e: x.items = ys): ∀ full: len(ys) = n, x = Lanes::mk(ys, full) {
+    theorem same_items<A>(x: Lanes<A, n>, { ys: List<A> }, e: x.items = ys): ∀ full: len(ys) = n, x = Lanes::mk(ys, full) {
         J(λ ys _ => ∀ full: len(ys) = n, x = Lanes::mk(ys, full), λ full => cong_fn(λ p => Lanes::mk(x.items, p), Nat::eq_unique(x.full, full)), e)
     }
 
-    theorem of_is<A>(value: (j: Nat) → j < n → A, x: Lanes(n, A), all: ∀ j: Nat, ∀ h: j < n, nth(x.items, j) = Some(value(j, h))): of(n, value) = x {
+    theorem of_is<A>(value: (j: Nat) → j < n → A, x: Lanes<A, n>, all: ∀ j: Nat, ∀ h: j < n, nth(x.items, j) = Some(value(j, h))): of(n, value) = x {
         let ys := list_of(n, value);
         flip(same_items(x, flip(ext_nth(ys, x.items, chain(len_list_of(n, value), flip(x.full)), λ j h => {
             have inside: j < n := {
@@ -97,7 +97,7 @@ namespace Lanes({ n: Nat }) {
         })), len_list_of(n, value)))
     }
 
-    theorem of_lanes<A>(x: Lanes(n, A)): of(n, λ j h => x.lane(j, h)) = x { of_is(_, _, λ j h => at_nth(x.items, j, _)) }
+    theorem of_lanes<A>(x: Lanes<A, n>): of(n, λ j h => x.lane(j, h)) = x { of_is(_, _, λ j h => at_nth(x.items, j, _)) }
 
     theorem of_all<A>(x: A): of(n, λ _ _ => x) = all(n, x) { of_is(_, _, λ j h => nth_replicate(x, n, j, h)) }
 
@@ -114,7 +114,7 @@ namespace Lanes({ n: Nat }) {
 theorem Lanes::in_block({ i, j, n, m: Nat }, there: i + n <= m, less: j < n): i + j < m { by omega }
 
 // `block(i)` holds the values for the places from `i` on.
-fn Gives<A>(n, m: Nat, value: (i: Nat) → i < m → A, block: (i: Nat) → i + n <= m → Lanes(n, A)) → Sort {
+fn Gives<A>(n, m: Nat, value: (i: Nat) → i < m → A, block: (i: Nat) → i + n <= m → Lanes<A, n>) → Sort {
     ∀ i, j: Nat, ∀ there: i + n <= m, ∀ h: i + j < m, j < n → nth((block(i, there)).items, j) = Some(value(i + j, h))
 }
 
@@ -135,11 +135,11 @@ namespace Gives<A>(n, m: Nat) {
 }
 
 namespace Gives({ n, m: Nat }) {
-    theorem each<A, B>(f: A → B, { x: (i: Nat) → i < m → A }, { xs: (i: Nat) → i + n <= m → Lanes(n, A) }, p: Gives(n, m, x, xs)): Gives(n, m, λ i h => f(x(i, h)), λ i there => Lanes::each(f, xs(i, there))) {
+    theorem each<A, B>(f: A → B, { x: (i: Nat) → i < m → A }, { xs: (i: Nat) → i + n <= m → Lanes<A, n> }, p: Gives(n, m, x, xs)): Gives(n, m, λ i h => f(x(i, h)), λ i there => Lanes::each(f, xs(i, there))) {
         λ i j there h less => nth_map_some(_, f, j, _, p(i, j, there, h, less))
     }
 
-    theorem both<A, B, C>(f: A → B → C, { x: (i: Nat) → i < m → A }, { xs: (i: Nat) → i + n <= m → Lanes(n, A) }, { y: (i: Nat) → i < m → B }, { ys: (i: Nat) → i + n <= m → Lanes(n, B) }, p: Gives(n, m, x, xs), q: Gives(n, m, y, ys)): Gives(n, m, λ i h => f(x(i, h), y(i, h)), λ i there => Lanes::both(f, xs(i, there), ys(i, there))) {
+    theorem both<A, B, C>(f: A → B → C, { x: (i: Nat) → i < m → A }, { xs: (i: Nat) → i + n <= m → Lanes<A, n> }, { y: (i: Nat) → i < m → B }, { ys: (i: Nat) → i + n <= m → Lanes<B, n> }, p: Gives(n, m, x, xs), q: Gives(n, m, y, ys)): Gives(n, m, λ i h => f(x(i, h), y(i, h)), λ i there => Lanes::both(f, xs(i, there), ys(i, there))) {
         λ i j there h less => nth_pairwise(f, _, _, j, p(i, j, there, h, less), q(i, j, there, h, less))
     }
 }

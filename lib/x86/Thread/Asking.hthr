@@ -8,7 +8,7 @@ import std::world;
 import std::world::answer::{ Answer };
 import std::world::error::{ Error };
 import std::world::read::{ copy };
-import std::world::linux::{ File, Open, receive_some, Send, settled, Takes };
+import std::world::linux::{ File, Open, Receive, receive_some, Received::Less, Send, settled, Takes };
 import x86::Base::Bits;
 import x86::Std::BitVec;
 import x86::Std::List;
@@ -223,19 +223,52 @@ namespace Told {
 }
 
 // # Reading
+// A file that the disk opened, with how many it had opened before. So the disk knows which one comes back.
+struct OpenFile {
+    place: Nat,
+    input: In,
+}
+
+namespace OpenFile {
+    fn receive(self: &mut OpenFile) → Answer<List<Byte>> { In::receive(&mut self.input) }
+
+    fn left(self: OpenFile) → Nat { In::left(self.input) }
+
+    theorem fewer(self: OpenFile): Received::Less(left, self, receive(self)) {
+        have fewer := In::fewer(self.input);
+        rw(receive);
+        match In::receive(self.input) generalizing (fewer) {
+            (answer, _) => match answer generalizing (fewer) {
+                Answer::did(t) => match t generalizing (fewer) {
+                    Nil => (),
+                    Cons(_, _) => fewer
+                },
+                Answer::interrupted => fewer,
+                Answer::failed(_) => ()
+            }
+        }
+    }
+}
+
+instance Receive<OpenFile> {
+    receive := OpenFile::receive,
+    left := OpenFile::left,
+    less := OpenFile::fewer
+}
+
 namespace Reading {
-    fn file(number: Bits(64), place: Nat, answers: List<Linux::Reply>, asked: List<Linux::Request>) → File<In> { File { raw: In { number: number, place: place, thing: Thing { answers: answers, asked: asked } } } }
+    fn file(number: Bits(64), place: Nat, answers: List<Linux::Reply>, asked: List<Linux::Request>) → File<OpenFile> { File { raw: OpenFile { place: place, input: In { number: number, thing: Thing { answers: answers, asked: asked } } } } }
 
     // What `Input` gives for a file with these answers, and how the file is left.
-    record All(r: Reads, number: Bits(64), place: Nat, asked: List<Linux::Request>, got: Pair<List<List<Byte>>, Input<File<In>>>) {
+    record All(r: Reads, number: Bits(64), place: Nat, asked: List<Linux::Request>, got: Pair<List<List<Byte>>, Input<File<OpenFile>>>) {
         pieces: got.fst = r.pieces,
         trouble: got.snd.trouble = r.trouble,
-        asked: got.snd.inner.raw.thing.asked = asked ++ r.asks,
-        number: got.snd.inner.raw.number = number,
+        asked: got.snd.inner.raw.input.thing.asked = asked ++ r.asks,
+        number: got.snd.inner.raw.input.number = number,
         place: got.snd.inner.raw.place = place,
     }
 
-    fn came(got: Pair<Got, In>) → Pair<Option<List<Byte>>, Input<File<In>>> {
+    fn came(got: Pair<Got, OpenFile>) → Pair<Option<List<Byte>>, Input<File<OpenFile>>> {
         match got {
             (Got::some(t), after) => (Some(t), Input::new(File { raw: after })),
             (Got::end, after) => (None, Input { inner: File { raw: after }, stopped: true, trouble: None }),
@@ -243,7 +276,7 @@ namespace Reading {
         }
     }
 
-    theorem fetched(got: Pair<Got, In>): (match (got.fst, File { raw: got.snd }) {
+    theorem fetched(got: Pair<Got, OpenFile>): (match (got.fst, File { raw: got.snd }) {
         (Got::some(t), after) => (Some(t), Input::new(after)),
         (Got::end, after) => (None, Input { inner: after, stopped: true, trouble: None }),
         (Got::failed(why), after) => (None, Input { inner: after, stopped: true, trouble: Some(why) })
@@ -255,10 +288,10 @@ namespace Reading {
         }
     }
 
-    theorem next_came(from: In): Input::next(Input::new(File { raw: from })) = came(receive_some(from)) { chain(Input::next_is(Input::new(File { raw: from }), Refl(), Refl()), fetched(receive_some(from))) }
+    theorem next_came(from: OpenFile): Input::next(Input::new(File { raw: from })) = came(receive_some(from)) { chain(Input::next_is(Input::new(File { raw: from }), Refl(), Refl()), fetched(receive_some(from))) }
 
     // What comes behind one call.
-    fn step(answer: Answer<List<Byte>>, after: In) → Pair<Option<List<Byte>>, Input<File<In>>> {
+    fn step(answer: Answer<List<Byte>>, after: OpenFile) → Pair<Option<List<Byte>>, Input<File<OpenFile>>> {
         match answer {
             Answer::did(t) => match t {
                 Nil => (None, Input { inner: File { raw: after }, stopped: true, trouble: None }),
@@ -269,11 +302,11 @@ namespace Reading {
         }
     }
 
-    theorem next_is(from: In): Input::next(Input::new(File { raw: from })) = step((In::receive(from)).fst, (In::receive(from)).snd) {
-        have again: receive_some(from) = Got::of(settled(In::receive(from), λ after => insist(In::left, In::receive, λ file => Received::signals(In::left, file, In::receive(file), In::fewer(file)), after))) := map_eq(λ(got: Pair<Result<List<Byte>, Error>, In>) => Got::of(got), _, _, insist_is(In::left, In::receive, λ file => Received::signals(In::left, file, In::receive(file), In::fewer(file)), from));
+    theorem next_is(from: OpenFile): Input::next(Input::new(File { raw: from })) = step((OpenFile::receive(from)).fst, (OpenFile::receive(from)).snd) {
+        have again: receive_some(from) = Got::of(settled(OpenFile::receive(from), λ after => insist(OpenFile::left, OpenFile::receive, λ file => Received::signals(OpenFile::left, file, OpenFile::receive(file), OpenFile::fewer(file)), after))) := map_eq(λ(got: Pair<Result<List<Byte>, Error>, OpenFile>) => Got::of(got), _, _, insist_is(OpenFile::left, OpenFile::receive, λ file => Received::signals(OpenFile::left, file, OpenFile::receive(file), OpenFile::fewer(file)), from));
         have next: Input::next(Input::new(File { raw: from })) = came(receive_some(from)) := next_came(from);
         rw(next, again);
-        match In::receive(from) {
+        match OpenFile::receive(from) {
             (answer, after) => match answer {
                 Answer::did(t) => match t {
                     Nil => Refl(),
@@ -286,17 +319,17 @@ namespace Reading {
     }
 
     // All that comes, and how the file is left.
-    fn all(from: Input<File<In>>) → Pair<List<List<Byte>>, Input<File<In>>> { (coming(from), drained(from)) }
+    fn all(from: Input<File<OpenFile>>) → Pair<List<List<Byte>>, Input<File<OpenFile>>> { (coming(from), drained(from)) }
 
     // The same from what `next` gives.
-    fn on(got: Pair<Option<List<Byte>>, Input<File<In>>>) → Pair<List<List<Byte>>, Input<File<In>>> {
+    fn on(got: Pair<Option<List<Byte>>, Input<File<OpenFile>>>) → Pair<List<List<Byte>>, Input<File<OpenFile>>> {
         match got {
             (None, after) => (Nil, after),
             (Some(t), after) => (Cons(t, coming(after)), drained(after))
         }
     }
 
-    theorem on_is(got: Pair<Option<List<Byte>>, Input<File<In>>>): (match got {
+    theorem on_is(got: Pair<Option<List<Byte>>, Input<File<OpenFile>>>): (match got {
         (None, _) => Nil,
         (Some(t), after) => Cons(t, coming(after))
     }, match got {
@@ -309,12 +342,12 @@ namespace Reading {
         }
     }
 
-    theorem all_next(from: Input<File<In>>): all(from) = on(Input::next(from)) {
+    theorem all_next(from: Input<File<OpenFile>>): all(from) = on(Input::next(from)) {
         rw(all, coming_next(from), drained_next(from));
         on_is(Input::next(from))
     }
 
-    theorem all_step(from: In): all(Input::new(File { raw: from })) = on(step((In::receive(from)).fst, (In::receive(from)).snd)) { chain(all_next(Input::new(File { raw: from })), map_eq(on, _, _, next_is(from))) }
+    theorem all_step(from: OpenFile): all(Input::new(File { raw: from })) = on(step((OpenFile::receive(from)).fst, (OpenFile::receive(from)).snd)) { chain(all_next(Input::new(File { raw: from })), map_eq(on, _, _, next_is(from))) }
 
     theorem reads(number: Bits(64), place: Nat, answers: List<Linux::Reply>, asked: List<Linux::Request>): All(Reads::of(number, answers), number, place, asked, all(Input::new(file(number, place, answers, asked)))) {
         match answers generalizing (asked) {
@@ -324,7 +357,7 @@ namespace Reading {
             },
             Cons(a, rest) with (later) => {
                 let read := Reads::read(number);
-                let after := In { number: number, place: place, thing: Thing { answers: rest, asked: asked ++ [read] } };
+                let after := OpenFile { place: place, input: In { number: number, thing: Thing { answers: rest, asked: asked ++ [read] } } };
                 have more := later(asked ++ [read]);
                 have asked': (asked ++ [read]) ++ (Reads::of(number, rest)).asks = asked ++ Cons(read, (Reads::of(number, rest)).asks) := append_assoc(asked, [read], _);
                 have one: (answer: Answer<List<Byte>>) → All(Reads::once(number, answer, Reads::of(number, rest)), number, place, asked, on(step(answer, after))) := λ answer => match answer {
@@ -360,26 +393,26 @@ struct Shelf {
 namespace Shelf {
     fn new(answers: List<Linux::Reply>, files: Nat → List<Linux::Reply>) → Shelf { Shelf { thing: Thing { answers: answers, asked: Nil }, files: files, count: 0, asked: λ _ => Nil } }
 
-    fn given(self: &mut Shelf, number: Bits(64), answer: Answer<Nat>) → Answer<In> {
+    fn given(self: &mut Shelf, number: Bits(64), answer: Answer<Nat>) → Answer<OpenFile> {
         match answer {
             Answer::did(_) => {
                 let place := self.count;
                 self.count := Succ(place);
-                Answer::did(In { number: number, place: place, thing: Thing { answers: self.files(place), asked: Nil } })
+                Answer::did(OpenFile { place: place, input: In { number: number, thing: Thing { answers: self.files(place), asked: Nil } } })
             },
             Answer::interrupted => Answer::interrupted,
             Answer::failed(why) => Answer::failed(why)
         }
     }
 
-    fn open(self: &mut Shelf, name: List<Byte>) → Answer<In> {
+    fn open(self: &mut Shelf, name: List<Byte>) → Answer<OpenFile> {
         let a := self.thing.ask(Opens::open(name));
         self.given(a.word, Answer::of(a.word))
     }
 
-    fn close(self: &mut Shelf, file: In) {
+    fn close(self: &mut Shelf, file: OpenFile) {
         let before := self.asked;
-        self.asked := λ j => before(j) ++ (if beq(j, file.place) { file.thing.asked ++ [Linux::Request::close(file.number)] } else { Nil });
+        self.asked := λ j => before(j) ++ (if beq(j, file.place) { file.input.thing.asked ++ [Linux::Request::close(file.input.number)] } else { Nil });
     }
 
     theorem fewer(d: Shelf, name: List<Byte>): Answer::Less(λ d => List::length(d.thing.answers), d, open(d, name)) {
@@ -403,7 +436,7 @@ namespace Shelf {
     }
 }
 
-instance Open<Shelf, In> {
+instance Open<Shelf, OpenFile> {
     open := Shelf::open,
     close := Shelf::close,
     signals := λ d => List::length(d.thing.answers),
@@ -414,9 +447,9 @@ namespace Shelf {
     fn left(o: Opens, before: List<Linux::Request>, files: Nat → List<Linux::Reply>, count: Nat, asked: Nat → List<Linux::Request>) → Shelf { Shelf { thing: Thing { answers: o.left, asked: before ++ o.asks }, files: files, count: count, asked: asked } }
 
     // What comes of opening a file, if that is how the disk answers.
-    fn opened(o: Opens, before: List<Linux::Request>, files: Nat → List<Linux::Reply>, count: Nat, asked: Nat → List<Linux::Request>) → Pair<Result<In, Error>, Shelf> {
+    fn opened(o: Opens, before: List<Linux::Request>, files: Nat → List<Linux::Reply>, count: Nat, asked: Nat → List<Linux::Request>) → Pair<Result<OpenFile, Error>, Shelf> {
         match o.got {
-            Ok(number) => (Ok(In { number: number, place: count, thing: Thing { answers: files(count), asked: Nil } }), left(o, before, files, Succ(count), asked)),
+            Ok(number) => (Ok(OpenFile { place: count, input: In { number: number, thing: Thing { answers: files(count), asked: Nil } } }), left(o, before, files, Succ(count), asked)),
             Err(why) => (Err(why), left(o, before, files, count, asked))
         }
     }
@@ -426,14 +459,14 @@ namespace Shelf {
             Opens::mk(asks, got, left) => {
                 have same: (before ++ [r]) ++ asks = before ++ Cons(r, asks) := append_assoc(before, [r], asks);
                 match got {
-                    Ok(number) => map_eq(λ(asks: List<Linux::Request>) => (Ok(In { number: number, place: count, thing: Thing { answers: files(count), asked: Nil } }), Shelf { thing: Thing { answers: left, asked: asks }, files: files, count: Succ(count), asked: asked }), _, _, same),
-                    Err(why) => map_eq(λ(asks: List<Linux::Request>) => (Err<In, Error>(why), Shelf { thing: Thing { answers: left, asked: asks }, files: files, count: count, asked: asked }), _, _, same)
+                    Ok(number) => map_eq(λ(asks: List<Linux::Request>) => (Ok(OpenFile { place: count, input: In { number: number, thing: Thing { answers: files(count), asked: Nil } } }), Shelf { thing: Thing { answers: left, asked: asks }, files: files, count: Succ(count), asked: asked }), _, _, same),
+                    Err(why) => map_eq(λ(asks: List<Linux::Request>) => (Err<OpenFile, Error>(why), Shelf { thing: Thing { answers: left, asked: asks }, files: files, count: count, asked: asked }), _, _, same)
                 }
             }
         }
     }
 
-    fn tries(d: Shelf, name: List<Byte>) → Pair<Result<In, Error>, Shelf> { insist(λ d => List::length(d.thing.answers), λ d => open(d, name), λ d => fewer(d, name), d) }
+    fn tries(d: Shelf, name: List<Byte>) → Pair<Result<OpenFile, Error>, Shelf> { insist(λ d => List::length(d.thing.answers), λ d => open(d, name), λ d => fewer(d, name), d) }
 
     theorem opens(name: List<Byte>, answers: List<Linux::Reply>, before: List<Linux::Request>, files: Nat → List<Linux::Reply>, count: Nat, asked: Nat → List<Linux::Request>): tries(Shelf { thing: Thing { answers: answers, asked: before }, files: files, count: count, asked: asked }, name) = opened(Opens::of(name, answers), before, files, count, asked) {
         have once: (d: Shelf) → tries(d, name) = settled(open(d, name), λ d => tries(d, name)) := λ d => insist_is(λ d => List::length(d.thing.answers), λ d => open(d, name), λ d => fewer(d, name), d);
