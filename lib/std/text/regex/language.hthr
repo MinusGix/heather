@@ -1,18 +1,17 @@
 // The words that a regular expression stands for, said without the algorithm, and the
 // proof that the algorithm finds these and no others.
 import self::core;
-import std::data::list::flatten;
-import std::tactic::ground;
+import std::data::list::language;
 
 namespace Regex {
-    fn Denotes(r: Regex) → List<ℕ> → Sort {
+    fn Denotes(r: Regex) → Language(ℕ) {
         match r {
-            NoMatch => λ w => Empty,
-            Eps => λ w => w = [],
-            Range(lo, hi) => λ w => ∃ c: ℕ, w = [c] ∧ lo <= c ∧ c <= hi,
-            Seq(a, b) => λ w => ∃ u, v: List<ℕ>, w = u ++ v ∧ a.Denotes(u) ∧ b.Denotes(v),
-            Alt(a, b) => λ w => a.Denotes(w) ∨ b.Denotes(w),
-            Star(s) => λ w => ∃ parts: List<List<ℕ>>, w = parts.flatten ∧ ∀ p ∈ parts, s.Denotes(p),
+            NoMatch => Language::none,
+            Eps => Language::nil,
+            Range(lo, hi) => Language::letter(λ c => lo <= c ∧ c <= hi),
+            Seq(a, b) => a.Denotes.then(b.Denotes),
+            Alt(a, b) => a.Denotes.or(b.Denotes),
+            Star(s) => s.Denotes.many,
         }
     }
 
@@ -21,75 +20,40 @@ namespace Regex {
             NoMatch => by ground,
             Eps => ⟨λ _ => Refl(), λ _ => Refl()⟩,
             Range(_, _) => ⟨λ h => by ground(h), λ h => by ground(h.proof)⟩,
-            Seq(a, b) => ⟨λ h => ⟨[], [], Refl(), a.nullable_iff.mp(by ground(h)), b.nullable_iff.mp(by ground(h))⟩, λ h => {
-                let ⟨_, _, joined, left, right⟩ := h;
-                by ground(List::append_is_empty.mp(joined), left, right, a.nullable_iff.mpr, b.nullable_iff.mpr)
-            }⟩,
+            Seq(a, b) => Bool::and_true_iff(_, _).trans(iff_and_congr(a.nullable_iff, b.nullable_iff)).trans(Language::then_has_nil.symm),
             Alt(a, b) => Bool::or_true_iff(_, _).trans(iff_or_congr(a.nullable_iff, b.nullable_iff)),
-            Star(_) => ⟨λ _ => ⟨[], Refl(), λ _ h => match h {}⟩, λ _ => Refl()⟩,
+            Star(_) => ⟨λ _ => Language::many_has_nil, λ _ => Refl()⟩,
         }
     }
 
-    // The first character comes from `a`, or `a` matches the empty word and it comes from `b`.
-    theorem deriv_seq({ a, b: Regex }, { c: ℕ }, { w: List<ℕ> }): Seq(a, b).deriv(c).Denotes(w) ↔ Seq(a.deriv(c), b).Denotes(w) ∨ a.nullable ∧ b.deriv(c).Denotes(w) {
+    theorem deriv_range({ lo, hi, c: ℕ }): Range(lo, hi).deriv(c).Denotes ≈ Language::nil.when(lo <= c ∧ c <= hi) { λ _ => ⟨λ h => by ground(h, deriv, Denotes), λ h => by ground(h, deriv, Denotes)⟩ }
+
+    theorem deriv_seq({ a, b: Regex }, { c: ℕ }): Seq(a, b).deriv(c).Denotes ≈ a.deriv(c).Denotes.then(b.Denotes).or(b.deriv(c).Denotes.when(a.Denotes([]))) {
         rw(deriv);
-        if empty: a.nullable { iff_or_congr(Iff::refl, ⟨λ h => ⟨empty, h⟩, λ h => h.right⟩) } else {
-            ⟨Inl, λ h => match h {
+        if empty: a.nullable { λ _ => iff_or_congr(Iff::refl, ⟨λ h => ⟨a.nullable_iff.mp(empty), h⟩, λ h => h.right⟩) } else {
+            λ _ => ⟨Inl, λ h => match h {
                 Inl(h) => h,
-                Inr(⟨h, _⟩) => impossible(h.symm.trans(empty)),
+                Inr(⟨h, _⟩) => impossible((a.nullable_iff.mpr(h)).symm.trans(empty)),
             }⟩
         }
     }
 
-    theorem deriv_iff(r: Regex, c: ℕ): ∀ w: List<ℕ>, r.deriv(c).Denotes(w) ↔ r.Denotes([c, ..w]) {
+    // The derivative stands for how the words that begin with `c` go on.
+    theorem deriv_same(r: Regex, c: ℕ): r.deriv(c).Denotes ≈ r.Denotes.after(c) {
         match r {
             NoMatch => λ _ => Iff::refl,
             Eps => λ _ => by ground,
-            Range(_, _) => λ _ => ⟨λ h => ⟨c, by ground(h, deriv, Denotes), by ground(h, deriv, Denotes)⟩, λ h => {
-                let ⟨_, one, low, high⟩ := h;
-                by ground(one, low, high, deriv, Denotes)
-            }⟩,
-            Seq(a, b) => λ w => ⟨λ h => match deriv_seq.mp(h) {
-                Inl(⟨u, v, joined, left, right⟩) => ⟨[c, ..u], v, by rw(joined), a.deriv_iff(c, u).mp(left), right⟩,
-                Inr(⟨empty, right⟩) => ⟨[], [c, ..w], Refl(), a.nullable_iff.mp(empty), b.deriv_iff(c, w).mp(right)⟩,
-            }, λ h => {
-                let ⟨_, v, joined, left, right⟩ := h;
-                deriv_seq.mpr(match List::append_starts.mp(joined) {
-                    Inl(⟨none, rest⟩) => Inr(⟨a.nullable_iff.mpr({
-                        rw(-none);
-                        left
-                    }), b.deriv_iff(c, w).mpr({
-                        rw(rest);
-                        right
-                    })⟩),
-                    Inr(⟨u, front, rest⟩) => Inl(⟨u, v, rest, a.deriv_iff(c, u).mpr({
-                        rw(-front);
-                        left
-                    }), right⟩),
-                })
-            }⟩,
-            Alt(a, b) => λ w => iff_or_congr(a.deriv_iff(c, w), b.deriv_iff(c, w)),
-            Star(s) => λ _ => ⟨λ h => {
-                let ⟨u, _, joined, left, parts, whole, each⟩ := h;
-                ⟨[[c, ..u], ..parts], by rw(joined, whole), λ p m => match m {
-                    Inl(first) => {
-                        rw(first);
-                        s.deriv_iff(c, u).mp(left)
-                    },
-                    Inr(later) => each(p, later),
-                }⟩
-            }, λ h => {
-                let ⟨_, whole, each⟩ := h;
-                let ⟨first, rest, there, joined, others⟩ := List::flatten_starts(whole);
-                ⟨first, rest.flatten, joined, s.deriv_iff(c, first).mpr(each(_, there)), rest, Refl(), λ p m => each(p, others(p, m))⟩
-            }⟩,
+            Range(_, _) => by rw(deriv_range, Denotes, Language::after_letter),
+            Seq(_, _) with (f, g) => by rw(deriv_seq, Denotes, Language::after_then, f, g),
+            Alt(_, _) with (f, g) => Language::or_congr(f, g),
+            Star(_) with (f) => by rw(deriv, Denotes, Language::after_many, f),
         }
     }
 
     theorem matches_iff(r: Regex, w: List<ℕ>): r.matches(w) ↔ r.Denotes(w) {
         match w {
             [] => r.nullable_iff,
-            [c, ..rest] => r.deriv(c).matches_iff(rest).trans(r.deriv_iff(c, rest)),
+            [c, ..rest] => r.deriv(c).matches_iff(rest).trans(r.deriv_same(c, rest)),
         }
     }
 

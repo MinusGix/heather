@@ -1,5 +1,6 @@
 // A list of lists as one list.
 import std::data::list::list;
+import std::data::list::mem;
 import std::tactic::ground;
 
 namespace List {
@@ -121,17 +122,11 @@ namespace List {
     // If each element comes from something, the list comes from a list.
     theorem all_come_from<A, B>({ f: A → B }, { P: A → Sort }, ys: List<B>): (∀ y ∈ ys, ∃ x: A, y = f(x) ∧ P(x)) → ∃ xs: List<A>, ys = map(xs, f) ∧ ∀ x ∈ xs, P(x) {
         match ys {
-            [] => λ _ => ⟨[], Refl(), λ _ m => match m {}⟩,
-            [y, .._] with (ih) => λ each => {
-                let ⟨x, from, is⟩ := each(y, Inl(Refl()));
-                let ⟨xs, all, are⟩ := ih(λ y m => each(y, Inr(m)));
-                ⟨[x, ..xs], by rw(from, all), λ z m => match m {
-                    Inl(first) => {
-                        rw(first);
-                        is
-                    },
-                    Inr(m) => are(z, m),
-                }⟩
+            [] => λ _ => ⟨[], Refl(), List::each_nil⟩,
+            [_, .._] with (ih) => λ each => {
+                let ⟨⟨x, from, is⟩, more⟩ := List::each_cons.mp(each);
+                let ⟨xs, all, are⟩ := ih(more);
+                ⟨[x, ..xs], by rw(from, all), List::each_cons.mpr(⟨is, are⟩)⟩
             },
         }
     }
@@ -146,4 +141,6 @@ namespace List {
             },
         }
     }
+
+    theorem map_flatten<A, B>(f: A → B, xss: List<List<A>>): map(xss.flatten, f) = map(xss, λ xs => map(xs, f)).flatten { through_flatten(f = λ xs => map(xs, f), Refl(), λ xs ys => map_append(xs, ys, f), xss) }
 }

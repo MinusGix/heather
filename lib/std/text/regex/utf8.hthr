@@ -1,20 +1,18 @@
 // An expression over characters as one over bytes, for input in UTF-8.
 import self::dfa;
 import std::text::utf8;
-import std::data::list::flatten;
-import std::data::list::mem;
 
 namespace Regex {
     fn byte_codes(bs: List<u8>) → List<ℕ> { map(bs, λ b => b.toNat()) }
 
-    fn char_codes(cs: List<Char>) → List<ℕ> { map(cs, λ c => c.code) }
-
     // The bytes of these characters.
     fn spelled(cs: List<Char>) → List<ℕ> { byte_codes(Utf8::encode_chars(cs)) }
 
-    theorem spelled_append(xs, ys: List<Char>): spelled(xs ++ ys) = spelled(xs) ++ spelled(ys) {
-        rw(spelled, Utf8::encode_chars_append(xs, ys));
-        map_append(_, _, _)
+    theorem spelled_joins: Joins(spelled) {
+        ⟨Refl(), λ xs ys => {
+            rw(spelled, Utf8::encode_chars_append(xs, ys));
+            map_append(_, _, _)
+        }⟩
     }
 
     theorem spelled_small(c: Char, h: c.code < 128): spelled([c]) = [c.code] {
@@ -24,13 +22,6 @@ namespace Regex {
         rw(spelled, written);
         cong(λ n => [n], _, _, byte)
     }
-
-    theorem spelled_flatten(css: List<List<Char>>): spelled(css.flatten) = map(css, spelled).flatten { List::through_flatten(f = spelled, Refl(), spelled_append, css) }
-
-    theorem char_codes_flatten(css: List<List<Char>>): char_codes(css.flatten) = map(css, char_codes).flatten { List::through_flatten(f = char_codes, Refl(), λ xs ys => map_append(xs, ys, _), css) }
-
-    // Bytes that spell characters which `r` matches.
-    fn Spells(r: Regex, w: List<ℕ>) → Sort { ∃ cs: List<Char>, w = spelled(cs) ∧ r.Denotes(char_codes(cs)) }
 
     // # A range of characters
     //
@@ -45,9 +36,7 @@ namespace Regex {
     theorem literal_iff(w: List<ℕ>): ∀ v: List<ℕ>, literal(w).Denotes(v) ↔ v = w {
         match w {
             [] => λ _ => Iff::refl,
-            [c, ..rest] with (ih) => λ _ => ⟨λ h => {
-                let ⟨_, v, joined, first, later⟩ := h;
-                let ⟨d, one, low, high⟩ := first;
+            [c, ..rest] with (ih) => λ _ => ⟨λ ⟨_, v, joined, ⟨d, one, low, high⟩, later⟩ => {
                 have same: d = c := by omega;
                 by rw(joined, one, ih(v).mp(later), same)
             }, λ h => ⟨[c], rest, h, ⟨c, Refl(), le_refl(c), le_refl(c)⟩, ih(rest).mpr(Refl())⟩⟩,
@@ -56,23 +45,24 @@ namespace Regex {
 
     fn spelling(n: ℕ) → Regex { if h: scalar(n) { literal(spelled([Char { code: n, valid: h }])) } else { NoMatch } }
 
-    theorem spelling_iff(n: ℕ, w: List<ℕ>): spelling(n).Denotes(w) ↔ ∃ c: Char, w = spelled([c]) ∧ c.code = n {
+    // The characters that `P` holds for, as bytes.
+    fn Spelled(P: Char → Sort) → Language(ℕ) { λ w => ∃ c: Char, w = spelled([c]) ∧ P(c) }
+
+    theorem spelled_same({ P, Q: Char → Sort }, h: ∀ c: Char, P(c) ↔ Q(c)): Spelled(P) ≈ Spelled(Q) { λ _ => ⟨λ ⟨c, is, p⟩ => ⟨c, is, h(c).mp(p)⟩, λ ⟨c, is, q⟩ => ⟨c, is, h(c).mpr(q)⟩⟩ }
+
+    theorem spelling_same(n: ℕ): spelling(n).Denotes ≈ Spelled(λ c => c.code = n) {
         rw(spelling);
         if h: scalar(n) {
             let char := Char { code: n, valid: h };
-            ⟨λ d => ⟨char, literal_iff(_, w).mp(d), Refl()⟩, λ d => {
-                let ⟨c, is, code⟩ := d;
+            λ w => ⟨λ d => ⟨char, literal_iff(_, w).mp(d), Refl()⟩, λ ⟨c, is, code⟩ => {
                 have same: c = char := code_injective(c, char, code);
                 literal_iff(_, w).mpr(by rw(is, same))
             }⟩
         } else {
-            ⟨λ d => match d {}, λ d => {
-                let ⟨c, _, code⟩ := d;
-                match h({
-                    rw(-code);
-                    c.valid
-                }) {}
-            }⟩
+            λ _ => ⟨λ d => match d {}, λ ⟨c, _, code⟩ => match h({
+                rw(-code);
+                c.valid
+            }) {}⟩
         }
     }
 
@@ -84,43 +74,27 @@ namespace Regex {
         }
     }
 
-    theorem each_from_iff(lo, n: ℕ, w: List<ℕ>): each_from(lo, n).Denotes(w) ↔ ∃ c: Char, w = spelled([c]) ∧ lo <= c.code ∧ c.code < lo + n {
+    theorem each_from_same(lo, n: ℕ): each_from(lo, n).Denotes ≈ Spelled(λ c => lo <= c.code ∧ c.code < lo + n) {
         match n {
-            0 => ⟨λ d => match d {}, λ d => {
-                let ⟨_, _, low, high⟩ := d;
-                by omega
-            }⟩,
-            Succ(k) with (ih) => alt_same(spelling(lo + k), each_from(lo, k), w).trans(iff_or_congr(spelling_iff(lo + k, w), ih)).trans(⟨λ d => match d {
+            0 => λ _ => ⟨λ d => match d {}, λ ⟨_, _, low, high⟩ => by omega⟩,
+            Succ(k) with (ih) => λ w => alt_same(spelling(lo + k), each_from(lo, k), w).trans(iff_or_congr(spelling_same(lo + k, w), ih(w))).trans(⟨λ h => match h {
                 Inl(⟨c, is, code⟩) => ⟨c, is, by omega, by omega⟩,
                 Inr(⟨c, is, low, high⟩) => ⟨c, is, low, by omega⟩,
-            }, λ d => {
-                let ⟨c, is, low, high⟩ := d;
-                if last: c.code = lo + k { Inl(⟨c, is, last⟩) } else { Inr(⟨c, is, low, by omega⟩) }
-            }⟩),
+            }, λ ⟨c, is, low, high⟩ => if last: c.code = lo + k { Inl(⟨c, is, last⟩) } else { Inr(⟨c, is, low, by omega⟩) }⟩),
         }
     }
 
     fn utf8_range(lo, hi: ℕ) → Regex { if hi < 128 { Range(lo, hi) } else { each_from(lo, hi + 1 - lo) } }
 
-    theorem utf8_range_iff(lo, hi: ℕ, w: List<ℕ>): utf8_range(lo, hi).Denotes(w) ↔ ∃ c: Char, w = spelled([c]) ∧ lo <= c.code ∧ c.code <= hi {
+    theorem utf8_range_same(lo, hi: ℕ): utf8_range(lo, hi).Denotes ≈ Spelled(λ c => lo <= c.code ∧ c.code <= hi) {
         rw(utf8_range);
         if small: hi < 128 {
-            ⟨λ d => {
-                let ⟨n, one, low, high⟩ := d;
+            λ _ => ⟨λ ⟨n, one, low, high⟩ => {
                 let c := Char { code: n, valid: scalar_complete(n, by omega, λ gap => by omega) };
                 ⟨c, one.trans(spelled_small(c, by omega).symm), low, high⟩
-            }, λ d => {
-                let ⟨c, is, low, high⟩ := d;
-                ⟨c.code, by rw(is, spelled_small(c, by omega)), low, high⟩
-            }⟩
+            }, λ ⟨c, is, low, high⟩ => ⟨c.code, by rw(is, spelled_small(c, by omega)), low, high⟩⟩
         } else {
-            each_from_iff(lo, hi + 1 - lo, w).trans(⟨λ d => {
-                let ⟨c, is, low, high⟩ := d;
-                ⟨c, is, low, by omega⟩
-            }, λ d => {
-                let ⟨c, is, low, high⟩ := d;
-                ⟨c, is, low, by omega⟩
-            }⟩)
+            λ w => each_from_same(lo, hi + 1 - lo, w).trans(spelled_same(λ c => ⟨λ _ => by omega, λ _ => by omega⟩, w))
         }
     }
 
@@ -135,86 +109,40 @@ namespace Regex {
         }
     }
 
-    theorem utf8_spells(r: Regex): ∀ w: List<ℕ>, r.utf8.Denotes(w) ↔ r.Spells(w) {
+    theorem spelled_letter({ p: ℕ → Sort }): Language::letter(p).through(λ(c: Char) => c.code).image(spelled) ≈ Spelled(λ c => p(c.code)) {
+        λ _ => ⟨λ ⟨cs, is, _, one, h⟩ => match cs {
+            [] => by ground(one),
+            [c] => ⟨c, is, by ground(one, h)⟩,
+            [_, _, .._] => by ground(one),
+        }, λ ⟨c, is, h⟩ => ⟨[c], is, c.code, Refl(), h⟩⟩
+    }
+
+    // What `r.utf8` matches are the characters that `r` matches, as bytes.
+    theorem utf8_same(r: Regex): r.utf8.Denotes ≈ r.Denotes.through(λ(c: Char) => c.code).image(spelled) {
         match r {
-            NoMatch => λ _ => ⟨λ d => match d {}, λ d => match d.proof.right {}⟩,
-            Eps => λ _ => ⟨λ d => ⟨[], d, Refl()⟩, λ d => {
-                let ⟨cs, is, none⟩ := d;
-                match cs {
-                    [] => is,
-                    [_, .._] => by ground(none),
-                }
+            NoMatch => λ _ => ⟨λ h => match h {}, λ ⟨_, _, h⟩ => match h {}⟩,
+            Eps => λ _ => ⟨λ h => ⟨[], h, Refl()⟩, λ ⟨cs, is, none⟩ => match cs {
+                [] => is,
+                [_, .._] => by ground(none),
             }⟩,
-            Range(lo, hi) => λ w => utf8_range_iff(lo, hi, w).trans(⟨λ d => {
-                let ⟨c, is, low, high⟩ := d;
-                ⟨[c], is, c.code, Refl(), low, high⟩
-            }, λ d => {
-                let ⟨cs, is, _, one, low, high⟩ := d;
-                match cs {
-                    [] => by ground(one),
-                    [c] => ⟨c, is, by ground(one, low), by ground(one, high)⟩,
-                    [_, _, .._] => by ground(one),
-                }
-            }⟩),
-            Seq(a, b) => λ _ => ⟨λ d => {
-                let ⟨u, v, joined, left, right⟩ := d;
-                let ⟨xs, front, left⟩ := a.utf8_spells(u).mp(left);
-                let ⟨ys, back, right⟩ := b.utf8_spells(v).mp(right);
-                ⟨xs ++ ys, by rw(joined, front, back, spelled_append(xs, ys)), char_codes(xs), char_codes(ys), map_append(_, _, _), left, right⟩
-            }, λ d => {
-                let ⟨cs, is, u, v, joined, left, right⟩ := d;
-                let ⟨xs, ys, cut, front, back⟩ := List::map_is_append(u, cs, joined);
-                rw(-front) in left;
-                rw(-back) in right;
-                ⟨spelled(xs), spelled(ys), by rw(is, cut, spelled_append(xs, ys)), a.utf8_spells(spelled(xs)).mpr(⟨xs, Refl(), left⟩), b.utf8_spells(spelled(ys)).mpr(⟨ys, Refl(), right⟩)⟩
-            }⟩,
-            Alt(a, b) => λ w => (iff_or_congr(a.utf8_spells(w), b.utf8_spells(w))).trans(⟨λ d => match d {
-                Inl(⟨cs, is, d⟩) => ⟨cs, is, Inl(d)⟩,
-                Inr(⟨cs, is, d⟩) => ⟨cs, is, Inr(d)⟩,
-            }, λ d => match d {
-                ⟨cs, is, Inl(d)⟩ => Inl(⟨cs, is, d⟩),
-                ⟨cs, is, Inr(d)⟩ => Inr(⟨cs, is, d⟩),
-            }⟩),
-            Star(s) => λ w => ⟨λ d => {
-                let ⟨parts, whole, each⟩ := d;
-                let ⟨css, all, are⟩ := List::all_come_from(parts, λ p m => s.utf8_spells(p).mp(each(p, m)));
-                ⟨css.flatten, by rw(whole, all, spelled_flatten(css)), map(css, char_codes), char_codes_flatten(css), λ _ m => {
-                    let ⟨cs, there, same⟩ := Mem::map.mp(m);
-                    rw(-same);
-                    are(cs, there)
-                }⟩
-            }, λ d => {
-                let ⟨cs, is, parts, whole, each⟩ := d;
-                let ⟨css, cut, same⟩ := List::map_is_flatten(parts, cs, whole);
-                ⟨map(css, spelled), by rw(is, cut, spelled_flatten(css)), λ _ m => {
-                    let ⟨cs, there, is⟩ := Mem::map.mp(m);
-                    have part: char_codes(cs) ∈ parts := {
-                        rw(-same);
-                        Mem::map.mpr(⟨cs, there, Refl()⟩)
-                    };
-                    rw(-is);
-                    s.utf8_spells(spelled(cs)).mpr(⟨cs, Refl(), each(_, part)⟩)
-                }⟩
-            }⟩,
+            Range(lo, hi) => λ w => utf8_range_same(lo, hi, w).trans(spelled_letter(w).symm),
+            Seq(_, _) with (f, g) => by rw(utf8, Denotes, f, g, Language::through_then, Language::image_then(spelled_joins)),
+            Alt(_, _) with (f, g) => by rw(utf8, Denotes, f, g, Language::image_or),
+            Star(_) with (f) => by rw(utf8, Denotes, f, Language::through_many, Language::image_many(spelled_joins)),
         }
     }
 
     // `r.utf8` matches exactly the bytes that decode to a string that `r` matches. So bytes
     // that aren't UTF-8 are never matched.
     theorem utf8_iff(r: Regex, bs: List<u8>): r.utf8.Denotes(byte_codes(bs)) ↔ ∃ s: String, Utf8::decode(bs) = Some(s) ∧ r.Denotes(codes(s)) {
-        r.utf8_spells(byte_codes(bs)).trans(⟨λ d => {
-            let ⟨cs, is, d⟩ := d;
+        r.utf8_same(byte_codes(bs)).trans(⟨λ ⟨cs, is, d⟩ => {
             let s := String { chars: cs };
             ⟨s, Utf8::decode_iff(bs, s).mpr((List::map_injective(λ x y => BitVec::toNat_inj(x, y), bs, _, is)).symm), d⟩
-        }, λ d => {
-            let ⟨s, decoded, d⟩ := d;
-            ⟨s.chars, by rw(-Utf8::encode_decode(decoded)), d⟩
-        }⟩)
+        }, λ ⟨s, decoded, d⟩ => ⟨s.chars, by rw(-Utf8::encode_decode(decoded)), d⟩⟩)
     }
 
     theorem utf8_string(r: Regex, s: String): r.utf8.Denotes(byte_codes(Utf8::encode(s))) ↔ r.Denotes(codes(s)) {
-        r.utf8_iff(Utf8::encode(s)).trans(⟨λ d => {
-            let ⟨t, decoded, d⟩ := d;
+        r.utf8_iff(Utf8::encode(s)).trans(⟨λ ⟨t, decoded, d⟩ => {
             have same: t = s := Utf8::encode_injective(t, s, Utf8::encode_decode(decoded));
             rw(-same);
             d

@@ -176,7 +176,7 @@ namespace RegexTable {
                     rw(Accepts, there);
                     Iff::refl
                 };
-                accepts_iff(goes, w).trans(row.expr.deriv_simp_same(c, w)).trans(row.expr.deriv_iff(c, w)).trans(here.symm)
+                accepts_iff(goes, w).trans(row.expr.deriv_simp_same(c, w)).trans(row.expr.deriv_same(c, w)).trans(here.symm)
             },
         }
     }

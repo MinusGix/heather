@@ -64,7 +64,7 @@ generate decidable_eq(Regex);
 // The same words.
 inst fn Regex::setoid → Setoid<Regex> {
     Setoid {
-        same: λ a b => ∀ w: List<ℕ>, a.Denotes(w) ↔ b.Denotes(w),
+        same: λ a b => a.Denotes ≈ b.Denotes,
         refl: λ _ _ => Iff::refl,
         symm: λ _ _ h w => h(w).symm,
         trans: λ _ _ _ h g w => h(w).trans(g(w)),
@@ -72,27 +72,11 @@ inst fn Regex::setoid → Setoid<Regex> {
 }
 
 namespace Regex {
-    theorem seq_congr({ a, x, b, y: Regex }, f: a ≈ x, g: b ≈ y): Seq(a, b) ≈ Seq(x, y) {
-        λ w => ⟨λ h => {
-            let ⟨u, v, joined, left, right⟩ := h;
-            ⟨u, v, joined, f(u).mp(left), g(v).mp(right)⟩
-        }, λ h => {
-            let ⟨u, v, joined, left, right⟩ := h;
-            ⟨u, v, joined, f(u).mpr(left), g(v).mpr(right)⟩
-        }⟩
-    }
+    theorem seq_congr({ a, x, b, y: Regex }, f: a ≈ x, g: b ≈ y): Seq(a, b) ≈ Seq(x, y) { Language::then_congr(f, g) }
 
-    theorem alt_congr({ a, x, b, y: Regex }, f: a ≈ x, g: b ≈ y): Alt(a, b) ≈ Alt(x, y) { λ w => iff_or_congr(f(w), g(w)) }
+    theorem alt_congr({ a, x, b, y: Regex }, f: a ≈ x, g: b ≈ y): Alt(a, b) ≈ Alt(x, y) { Language::or_congr(f, g) }
 
-    theorem star_congr({ a, x: Regex }, f: a ≈ x): Star(a) ≈ Star(x) {
-        λ w => ⟨λ h => {
-            let ⟨parts, whole, each⟩ := h;
-            ⟨parts, whole, λ p m => f(p).mp(each(p, m))⟩
-        }, λ h => {
-            let ⟨parts, whole, each⟩ := h;
-            ⟨parts, whole, λ p m => f(p).mpr(each(p, m))⟩
-        }⟩
-    }
+    theorem star_congr({ a, x: Regex }, f: a ≈ x): Star(a) ≈ Star(x) { Language::many_congr(f) }
 }
 
 register rw Regex::seq_congr;
@@ -135,10 +119,10 @@ namespace Regex {
         rw(alt);
         if none: a = NoMatch {
             rw(none);
-            λ _ => by ground
+            Language::none_or.symm
         } else if none: b = NoMatch {
             rw(none);
-            λ _ => ⟨Inl, λ h => by ground(h)⟩
+            Language::or_none.symm
         } else if there: b ∈ a.branches {
             λ _ => ⟨Inl, λ h => match h {
                 Inl(h) => h,
@@ -151,24 +135,16 @@ namespace Regex {
         rw(seq);
         if none: a = NoMatch {
             rw(none);
-            λ _ => ⟨λ h => match h {}, λ h => by ground(h.proof.proof)⟩
+            Language::none_then.symm
         } else if none: b = NoMatch {
             rw(none);
-            λ _ => ⟨λ h => match h {}, λ h => by ground(h.proof.proof)⟩
+            Language::then_none.symm
         } else if empty: a = Eps {
             rw(empty);
-            λ w => ⟨λ h => ⟨[], w, Refl(), Refl(), h⟩, λ h => {
-                let ⟨_, _, joined, none, right⟩ := h;
-                rw(joined, none);
-                right
-            }⟩
+            Language::nil_then.symm
         } else if empty: b = Eps {
             rw(empty);
-            λ w => ⟨λ h => ⟨w, [], append_nil(w).symm, h, Refl()⟩, λ h => {
-                let ⟨u, _, joined, left, none⟩ := h;
-                rw(joined, none, append_nil(u));
-                left
-            }⟩
+            Language::then_nil.symm
         } else { λ _ => Iff::refl }
     }
 
@@ -222,7 +198,7 @@ namespace Regex {
     fn automaton_simp(r: Regex) → Dfa<Regex> { Dfa { start: r.simplify, step: deriv_simp, accept: nullable } }
 
     theorem automaton_simp_accepts(r: Regex, w: List<ℕ>): r.automaton_simp.run(w) ↔ r.Denotes(w) {
-        have states := r.automaton_simp.residual(Denotes, nullable_iff, λ s c w => s.deriv_simp_same(c, w).trans(s.deriv_iff(c, w)), w, r.simplify);
+        have states := r.automaton_simp.residual(Denotes, nullable_iff, λ s c w => s.deriv_simp_same(c, w).trans(s.deriv_same(c, w)), w, r.simplify);
         states.trans(r.simplify_same(w))
     }
 }

@@ -720,9 +720,6 @@ std::tactic::ground::tests::numbers_multiply
 # std::text: UTF-8, literals and the edit distance: sums of words are counted in unary (issues/small-kernel-opens-structures-first.md)
 std::text::edit_distance::List::distance_after
 std::text::edit_row::EditRow::distance
-std::text::edit_row::EditRow::distance::loop
-std::text::edit_row::EditRow::distance::loop2_eq
-std::text::edit_row::EditRow::distance::loop3
 std::text::edit_row::EditRow::distance::loop2_eq
 std::text::edit_row::EditRow::distance::loop3_eq
 std::text::edit_row::EditRow::distance::loop_eq
@@ -740,9 +737,10 @@ std::text::edit_row_is::EditRow::outer_round
 std::text::edit_row_is::kitten
 std::text::literal_escapes
 std::text::literal_escapes_len
+std::text::regex::core::Regex::parse_digits
 std::text::regex::utf8::Regex::spelled_small
-std::text::regex::utf8::Regex::spelling_iff
-std::text::regex::utf8::Regex::utf8_range_iff
+std::text::regex::utf8::Regex::spelling_same
+std::text::regex::utf8::Regex::utf8_range_same
 std::text::show::shown_in_hex
 std::text::utf8::Utf8::char
 std::text::utf8::Utf8::char_is
