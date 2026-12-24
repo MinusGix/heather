@@ -7,7 +7,7 @@ others keeps this up to date, merges tested branches into `master` and pushes it
 
 | Area | Files | Threads | Rule |
 | --- | --- | --- | --- |
-| **Language** | `crates/syntax-v2`, `crates/elab-v2-arena`, `crates/k1-modules` | notation, speed, editor | Everything meets here. One branch is merged at a time |
+| **Language** | `crates/syntax-v2`, `crates/elab-v2-arena`, `crates/k1-modules` | notation, speed | Everything meets here. One branch is merged at a time |
 | **Reader** | `lib/native/read.hthr`, `forms.hthr`, `crates/elab-v2-arena/src/tactics/read*` | reader | Only this thread changes them |
 | **Optimizer** | `lib/native/optimize/` | optimizer | the same |
 | **Machine code** | `lib/native/machine/` | machine code | the same |
@@ -18,7 +18,7 @@ others keeps this up to date, merges tested branches into `master` and pushes it
 | **Measuring compiled code** | `bench/` | race against C and Rust | It changes nothing in `lib/native`, and tells the thread whose part is slow |
 | **Kernels** | `crates/k1`, `crates/k1-arena`, `lean/` | kernel review, now proving that data types keep the logic consistent | Nobody else changes them |
 | **Tactics for numbers and words** | `crates/k1-omega`, `ground` | speed | Others file an issue |
-| **New mathematics** | `lib/std/number/`; `lib/std/cost/`; `lib/std/finite/` and `lib/std/graph/` | number theory; costs; finite things and graphs | One folder or two for each thread, all of it new. What is missing in existing files goes on a list, and small additions there are fine |
+| **New mathematics** | `lib/std/cost/`; `lib/std/finite/` and `lib/std/graph/`. `lib/std/number/` is on `master` | costs; finite things and graphs | One folder or two for each thread, all of it new. What is missing in existing files goes on a list, and small additions there are fine |
 | **Real functions** | `lib/std/num/creal.hthr`, `lib/std/analysis/real` and new files beside it | number theory, on `claude/real-functions` | Nobody else changes them |
 | **Maps and trees** | `lib/std/data/tree`, `map`, `heap`, `graph`, `uf` | issue cleanup, on `claude/maps` | the same. Each type carries the proof that it is well formed |
 | **Memory in the library** | `lib/std/memory/` | memory model | the same |
@@ -44,7 +44,7 @@ Object files, the kernel review, the scripts, the third step of the notation, an
 `claude/next` holds what is being tested together before it goes to `master`. Nothing at the moment.
 
 1. The cache key from the sources, then reader, optimizer, and object files without C.
-2. The editor, then repairs to language features that the change of kernels lost.
+2. The editor (in), then repairs to language features that the change of kernels lost.
 3. The spelling pass over `lib/`. No other branch may have open changes there.
 4. Library work, many threads at once, one folder each.
 

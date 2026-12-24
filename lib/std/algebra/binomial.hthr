@@ -2,37 +2,10 @@
 // differences. Both rest on Pascal's rule for a sum with the coefficients
 // `nat_choose(n, i)`.
 export import self::ring;
+export import self::ring::naturals;
 export import self::ring::sums;
 import std::num::nat;
 import std::algebra::big_operator;
-
-inst fn Nat::semiring → Semiring<Nat> {
-    Semiring {
-        zero: 0,
-        one: 1,
-        add,
-        mul,
-        same: λ m n => m = n,
-        refl: λ n => Refl(),
-        symm: λ m n h => sym(m, n, h),
-        trans: λ m n k h g => trans(m, n, k, h, g),
-        of_nat: λ n => n,
-        of_nat_zero: Refl(),
-        of_nat_succ: λ n => by omega,
-        add_congr: λ m m2 n n2 h g => by rw(h, g),
-        add_assoc,
-        add_comm,
-        zero_add: add_left_zero,
-        mul_congr: λ m m2 n n2 h g => by rw(h, g),
-        mul_assoc,
-        one_mul: mul_left_one,
-        mul_one: λ n => trans(mul(n, 1), mul(1, n), n, mul_comm(n, 1), mul_left_one(n)),
-        add_mul: add_mul_distr,
-        mul_add: mul_add_distr,
-        zero_mul: mul_left_zero,
-        mul_zero,
-    }
-}
 
 namespace Semiring<K: Semiring> {
     theorem of_nat_pow(m, n: Nat): K.of_nat(m ^ n) ≈ K.of_nat(m) ^ n {

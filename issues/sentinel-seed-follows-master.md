@@ -38,3 +38,10 @@ Other scripts with the same trouble: [[k1-legacy-scripts]].
 branch is traced to its commit.
 
 The text before the move to K1: `git show legacy-final-2026-12:issues/sentinel-seed-follows-master.md`.
+
+## Log
+
+- 2026-12-24: `scripts/sentinel` is written anew and is on master. It has no relocation audit and no store of checked modules, counts a
+  missing crate or test as "not there", and gives each failing test its own answer. A run that is cut off says `running`
+  or names the step. `scripts/test-sentinel.py` breaks a test on purpose in a small repository and finds the commit.
+  On 98e997a14 it finished in 11 minutes: 1163 passed, 0 failed. Close this when such a record is published.
