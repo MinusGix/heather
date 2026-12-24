@@ -1,0 +1,72 @@
+// `n` values side by side, and what it means that they are the values for `n` places.
+import std::core::loop::{ chain, flip };
+import std::number::division;
+import std::word;
+import super::list::total;
+import super::list::written;
+
+// # Values side by side
+struct Lanes(n: Nat, A: Sort) {
+    items: List<A>,
+    full: len(items) = n
+}
+
+namespace Lanes {
+    fn each<A, B>({ n: Nat }, f: A → B, x: Lanes(n, A)) → Lanes(n, B) { Lanes::mk(map(x.items, f), chain(len_map(x.items, f), x.full)) }
+
+    fn both<A, B, C>({ n: Nat }, f: A → B → C, x: Lanes(n, A), y: Lanes(n, B)) → Lanes(n, C) { Lanes::mk(pairwise(f, x.items, y.items), chain(len_pairwise(f, x.items, y.items, chain(x.full, flip(y.full))), x.full)) }
+
+    fn all<A>(n: Nat, x: A) → Lanes(n, A) { Lanes::mk(replicate(n, x), len_replicate(n, x)) }
+
+    fn load<A>(xs: List<A>, i, n: Nat, there: i + n <= len(xs)) → Lanes(n, A) { Lanes::mk(take(drop(xs, i), n), len_take(drop(xs, i), n, by omega)) }
+
+    fn together<A>({ n: Nat }, op: A → A → A, unit: A, x: Lanes(n, A)) → A { foldr(x.items, op, unit) }
+
+    fn any({ n: Nat }, x: Lanes(n, Bool)) → Bool { list_any_bit(x.items, λ b => b) }
+}
+
+// # From one place to `n`
+// `block(i)` holds the values for the places from `i` on.
+fn Gives<A>(n, m: Nat, value: (i: Nat) → i < m → A, block: (i: Nat) → i + n <= m → Lanes(n, A)) → Sort {
+    ∀ i, j: Nat, ∀ there: i + n <= m, ∀ h: i + j < m, j < n → nth((block(i, there)).items, j) = Some(value(i + j, h))
+}
+
+namespace Gives<A>(n, m: Nat) {
+    theorem all(x: A): Gives(n, m, λ _ _ => x, λ _ _ => Lanes::all(n, x)) { λ i j there h less => nth_replicate(x, n, j, less) }
+
+    // Whatever proves that the places are there.
+    theorem load(xs: List<A>, { one: ∀ i: Nat, i < m → i < len(xs) }, { many: ∀ i: Nat, i + n <= m → i + n <= len(xs) }): Gives(n, m, λ i h => at(xs, i, one(i, h)), λ i there => Lanes::load(xs, i, n, many(i, there))) {
+        λ i j there h less => {
+            have fits: i + n <= len(xs) := many(i, there);
+            have in_it: j < len(take(drop(xs, i), n)) := {
+                rw(len_take(drop(xs, i), n, by omega));
+                less
+            };
+            chain(nth_take(drop(xs, i), n, j, in_it), chain(nth_from(xs, i, j), at_nth(xs, i + j, _)))
+        }
+    }
+}
+
+namespace Gives({ n, m: Nat }) {
+    theorem each<A, B>(f: A → B, { x: (i: Nat) → i < m → A }, { xs: (i: Nat) → i + n <= m → Lanes(n, A) }, p: Gives(n, m, x, xs)): Gives(n, m, λ i h => f(x(i, h)), λ i there => Lanes::each(f, xs(i, there))) {
+        λ i j there h less => nth_map_some(_, f, j, _, p(i, j, there, h, less))
+    }
+
+    theorem both<A, B, C>(f: A → B → C, { x: (i: Nat) → i < m → A }, { xs: (i: Nat) → i + n <= m → Lanes(n, A) }, { y: (i: Nat) → i < m → B }, { ys: (i: Nat) → i + n <= m → Lanes(n, B) }, p: Gives(n, m, x, xs), q: Gives(n, m, y, ys)): Gives(n, m, λ i h => f(x(i, h), y(i, h)), λ i there => Lanes::both(f, xs(i, there), ys(i, there))) {
+        λ i j there h less => nth_pairwise(f, _, _, j, p(i, j, there, h, less), q(i, j, there, h, less))
+    }
+}
+
+// # The rounds
+// `m / n` rounds of `n` places, and `m % n` places are left.
+theorem round_there(n, m, k: Nat, h: k < m / n): n * k + n <= m {
+    have more: n * Succ(k) <= n * (m / n) := Nat::mul_le(le_refl(n), h);
+    have all: n * (m / n) <= m := Nat::mul_div_le(m, n);
+    have next: n * Succ(k) = n * k + n := by ring;
+    by omega
+}
+
+theorem rest_there(n, m, r: Nat, h: r < m % n): n * (m / n) + r < m {
+    have parts: n * (m / n) + m % n = m := Nat::div_add_mod(m, n);
+    by omega
+}

@@ -113,6 +113,16 @@ namespace Condition {
 
     theorem unless_right(b: Bool, then: b == false → Bool, h: unless(b, then) == false): then(unless_left(b, then, h)) == false { unless_right_at(b, then, b, Refl(), h) }
 
+    // Where `a` holds and `a && b` fails, `b` fails.
+    theorem also_fails_at(b: Bool, then: b == true → Bool, x: Bool): (e: b == x) → ¬(also_at(b, then, x, e) == true) → b == true → ∃ h: b == true, then(h) == false {
+        match x {
+            false => λ e _ h => false_elim(impossible_ft(trans(false, b, true, sym(b, false, e), h))),
+            true => λ e no _ => ⟨e, is_false(then(e), no)⟩
+        }
+    }
+
+    theorem also_fails(b: Bool, then: b == true → Bool, no: ¬(also(b, then) == true), h: b == true): ∃ h: b == true, then(h) == false { also_fails_at(b, then, b, Refl(), no, h) }
+
     // A measure is positive where the condition differs from what it is at zero.
     theorem positive_if(f: Nat → Bool, n: Nat, zero: f(0) == false): f(n) == true → 0 < n {
         match n {
