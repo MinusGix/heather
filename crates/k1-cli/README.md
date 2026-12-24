@@ -85,6 +85,44 @@ Use a trusted local cache. Stop all readers and builders before running
 
 ## Building a C-callable object
 
+`heather build` compiles functions on machine words, `Bool` and lists of words, such as `u64` and `List<u8>`. The
+compiler is written in Heather and proved correct, and the kernel checks the file before it is written.
+
+```sh
+heather build lib/native/examples/buffers.hthr --root lib --export sum --export memchr --obj found.o --header found.h
+cc -fno-builtin caller.c found.o -o caller
+```
+
+```c
+#include <stdio.h>
+#include "found.h"
+int main(void) {
+    const uint8_t xs[] = {10, 20, 12};
+    struct memchr_result at = memchr(xs, 3, 3, 20);
+    printf("%d, and 20 is at %d\n", sum(xs, 3), (int)at.value);
+    return at.way != 1;
+}
+```
+
+In a project, `heather build` without a file compiles the functions in `exports` of `heather.toml`, and writes the object and the
+header to `target`. The first build in a new cache checks `lib/native`, which takes about a minute.
+
+- The output names the processors that the code is for: every 64-bit x86 processor, on Linux.
+- A list is passed as a pointer and a number of items. `NULL` is fine for an empty one. A `Bool` argument is a `uint64_t` that is 0 or 1.
+- A result with several constructors is a struct: `way` is the constructor's number. The comments in the header say what each one is.
+- C can't pass proofs, so the caller has to meet the preconditions that the header lists. The proof says nothing about other calls.
+- `--proof <file>` keeps the proof. It is a Heather module, and `heather check --root lib --deny-axioms <file>` checks it again.
+- [What the proof rests on](../../docs/trust-base.md#object-files) is short, and worth reading.
+- An export with the name of a C library function, such as `memchr`, replaces it in the whole program. Compile the callers with
+  `-fno-builtin`, or choose another name.
+- If one function can't be compiled, nothing is written, and the message names it and says why. Not yet: calls and recursion, tables of
+  constants, counting bits, more than six words of arguments, results that C can't receive in two registers, and very long functions.
+
+### Functions on `Nat`
+
+These still go through a C compiler, and nothing is proved about the result. The output says so. This way
+[will be removed](../../issues/no-c-in-the-build.md). `--emit-c`, `--opt` and `--target` ask for it.
+
 Save the following module as `sum.hthr`.
 
 ```text
@@ -99,9 +137,6 @@ fn sum_u64(xs: List<Nat>) -> Nat {
 heather-k1 build sum.hthr --export sum_u64 --obj sum.o --header sum.h --emit-c sum.c
 cc caller.c sum.o -o caller
 ```
-
-In a project, `heather build` without a file compiles the functions in `exports`
-of `heather.toml`, and writes the object and the header to `target`.
 
 The header and C source outputs are optional. The object uses the host
 `cc` or `gcc` calling convention. Use `--root <dir>` to set the import root.

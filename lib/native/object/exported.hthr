@@ -1,0 +1,92 @@
+// The functions of an object file, called by a C program that is linked with it.
+// docs/native/compiler-design.md, section 12, explains it.
+import std::core;
+import std::core::loop;
+import std::num::nat;
+import std::data::bitvec::core;
+import x86::Base::Bits;
+import x86::Base::Prelude;
+import x86::Std::BitVec;
+import x86::Std::List;
+import x86::Thread::Fetch;
+import x86::Thread::Ranges;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Tree;
+import x86::Thread::View;
+import native::value;
+import native::scope;
+import native::program;
+import native::native;
+import native::machine::laid;
+import native::machine::frame;
+import native::machine::place;
+import native::machine::routine;
+import native::machine::called;
+import native::machine::finished;
+import native::machine::compiled;
+import self::format;
+import self::write;
+import self::linked;
+
+namespace Native {
+    // The compiler's bytes for `f`, if its tests passed.
+    fn bytes_for({ A: Sort }, { f: A }, n: NativeCode(A, f)) → Option<List<u8>> {
+        let c := compile_native(n);
+        if c.ok { Some(c.bytes) } else { None }
+    }
+
+    // What holds of all calls, for a stronger claim about each.
+    theorem implements_each.[u, w]({ A: Sort }, { ps: List<Ty> }, { ways: Ways() }, how: Passing(A, ps, ways)): (f: A) → (K: Vals(ps) → Left(ways) → Sort(u)) → (L: Vals(ps) → Left(ways) → Sort(w)) → ((v: Vals(ps)) → (r: Left(ways)) → K(v, r) → L(v, r)) → Implements(how)(f, K) → Implements(how)(f, L) {
+        match how {
+            takes(T, us, put, B, ps, ways, _) with (rest) => λ f K L each h x small => rest(x)(f(x), λ v r => K(joined(us, ps)(put(x), v), r), λ v r => L(joined(us, ps)(put(x), v), r), λ v r => each(joined(us, ps)(put(x), v), r), h(x, small)),
+            knows(T, B, ps, ways, _) with (rest) => λ f K L each h x => rest(x)(f(x), K, L, each, h(x)),
+            gives(R, ways, out) => λ f K L each h => each((), out(f), h)
+        }
+    }
+}
+
+namespace Elf {
+    // A thread is at the address `base`, as after a C program called a function there: this is
+    // `Native::Start` without what it says of the code.
+    struct Called(own: Rights, f: Native::Frame(own), may: Nat → Bool, A: Native::Areas(own, f, may), base, to: Linear, regs: Nat → Bits(64), v: View) {
+        at_: v.rip = base,
+        sp: Native::top(f) = v.gpr.rsp,
+        regs: (l: Nat) → l < 15 → nth(Native::all_regs(v.gpr), l) = Some(regs(l)),
+        kept: v.kept = f.kept,
+        caller: Native::Caller(own, f, to),
+        back: Bytewise::word(v.mem, 64, 8, Native::top(f)) = to,
+        apart: (i: Nat) → (a: Linear) → Range::Has(Native::return_range(f), a) → Range::Has(A.at_(i), a) → Empty
+    }
+
+    theorem low_end(la: Linear, code: List<u8>, h: BitVec::toNat(la) + len(code) < pow(2, 47)): Native::Low(Native::after_bytes(la, List::length(code))) {
+        have n: BitVec::toNat(Native::after_bytes(la, List::length(code))) = BitVec::toNat(la) + len(code) := chain(map_eq(λ(n: Nat) => BitVec::toNat(BitVec::add(la, BitVec::ofNat(n))), _, _, length_same(code)), place_number(la, len(code), h));
+        eq_subst_l(λ(k: Nat) => Lt(k, pow(2, 47)), n, h)
+    }
+
+    // A call of the code at `base`, with these arguments, comes back with `r`. The arguments and
+    // the results are where a C compiler puts them (`Native::system_v`).
+    fn AnswersAt({ A: Sort }, { f: A }, n: Native::NativeCode(A, f), own: Rights, base: Linear, vs: Native::Vals(n.routine.params), r: Native::Left(n.routine.ways)) → Sort(1) {
+        let v := Native::system_v(n.routine.ways);
+        let c := Native::compile_native(n);
+        let may := Native::changing(c.wrote);
+        (s: Native::Frame(own)) → (A: Native::Areas(own, s, may)) → s.slots = c.slots → (to: Linear) → (regs: Nat → Bits(64)) → (x: View) → Called(own, s, may, A, base, to, regs, x) → Native::Given(A, v, n.routine.params, vs, Native::entered(s, regs, x.mem)) → Eventually(own, λ w => Exists<Nat>(λ l => Exists<Native::Mach>(λ t => Native::Came(own, s, may, A, v, n.routine.ways, c.back, c.wrote, r, Native::entered(s, regs, x.mem), to, w, l, t))), x)
+    }
+
+    // **Whoever links and loads `file` and calls `name` gets what `f` returns**, for all
+    // arguments, and wherever the file and the stack are.
+    fn Exported(file, name: List<u8>, { A: Sort }, { f: A }, n: Native::NativeCode(A, f)) → Sort(1) { (own: Rights) → (address: List<u8> → Linear) → Linked(file, own, address) → Native::Implements(n.how)(f, λ vs r => AnswersAt(n, own, address(name), vs, r)) }
+
+    // The hypotheses are all ones that the kernel computes, except `runs`, which is the theorem
+    // about the function's code in the compiler's language.
+    theorem exported({ fs: List<Function> }, { file: List<u8> }, written: object(fs) = Some(file), { name, bytes: List<u8> }, in_: Mem(Function::mk(name, bytes), fs), { A: Sort }, { f: A }, n: Native::NativeCode(A, f), code: Native::bytes_for(n) = Some(bytes), p: Native::Program(), h: Native::LinkedCode(A, f, n, p)): Exported(file, name, n) {
+        let c := Native::compile_native(n);
+        have both: Pair<c.ok = true, c.bytes = bytes> := when_written(c.ok, c.bytes, bytes, code);
+        λ own address l => {
+            let there := function_there(written, l, Function::mk(name, bytes), in_);
+            Native::implements_each(n.how)(f, λ v r => Native::Returns(p)(n.routine, v, r), λ vs r => AnswersAt(n, own, address(name), vs, r), λ vs r goes s A slots to regs x call given => {
+                have start_: Native::Start(own, s, Native::changing(c.wrote), A, address(name), to, c.bytes, regs, x) := Native::Start::mk(call.at_, eq_subst_l(λ(b: List<u8>) => Rights::Holds(own, address(name), b), both.snd, there.there), eq_subst_l(λ(b: List<u8>) => Native::Low(Native::after_bytes(address(name), List::length(b))), both.snd, low_end(address(name), bytes, there.low)), call.sp, call.regs, call.kept, call.caller, call.back, call.apart);
+                Native::native_answers(n, both.fst, p, h.found, vs, r, goes)(own, s, A, slots, address(name), to, regs, x, start_, given)
+            }, Native::runs(n, p, h))
+        }
+    }
+}
