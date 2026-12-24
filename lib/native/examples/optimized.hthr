@@ -6,12 +6,15 @@ import native::native;
 import native::compile;
 import native::optimize::rounds;
 import native::optimize::tools;
+import self::arms;
 import self::buffers;
 import self::crc32;
 import self::division;
 import self::loops;
+import self::many;
 import self::proved;
 import self::sort;
+import self::stores;
 
 namespace Native {
     namespace Examples {
@@ -37,6 +40,22 @@ namespace Native {
             }
         }
 
+        fn less(a, b: Nat) → Nat { if leb(a, b) { a } else { b } }
+
+        // The operations of one kind that every run of code without loops makes.
+        fn fewest(which: Op → Bool, outs: Ways(), ts: Scope(), c: Code(outs, ts)) → Nat {
+            match c {
+                set(_, _, o, _, _) with (rest) => (if which(o) { 1 } else { 0 }) + rest,
+                branch(_, _, _, _, _) with (yes, no) => less(yes, no),
+                block(_, _, _, _, _) with (first, rest) => first + rest,
+                _ => 0
+            }
+        }
+
+        fn fewest_before({ A: Sort }, { f: A }, which: Op → Bool, n: NativeCode(A, f)) → Nat { fewest(which, _, _, n.code) }
+
+        fn fewest_after({ A: Sort }, { f: A }, which: Op → Bool, n: NativeCode(A, f)) → Nat { fewest(which, _, _, Optimize::improved_code(Optimize::usual_tools(usual_rules), n.routine)(n.code)) }
+
         fn before({ A: Sort }, { f: A }, which: Op → Bool, n: NativeCode(A, f)) → Pair<Nat, Nat> { operations(which, _, _, n.code)(false) }
 
         fn after({ A: Sort }, { f: A }, which: Op → Bool, n: NativeCode(A, f)) → Pair<Nat, Nat> { operations(which, _, _, Optimize::improved_code(Optimize::usual_tools(usual_rules), n.routine)(n.code))(false) }
@@ -48,6 +67,20 @@ namespace Native {
                 flag(_) => false,
                 data(_, _) => false,
                 _ => true
+            }
+        }
+
+        fn stores(o: Op) → Bool {
+            match o {
+                store(_) => true,
+                _ => false
+            }
+        }
+
+        fn compares(o: Op) → Bool {
+            match o {
+                compare(_, _) => true,
+                _ => false
             }
         }
 
@@ -82,7 +115,40 @@ namespace Native {
 
         theorem memcpy_less: (before(work, memcpy_native), after(work, memcpy_native)) == ((0, 4), (0, 4)) { Refl() }
 
-        theorem lower_bound_less: (before(work, lower_bound_native), after(work, lower_bound_native)) == ((0, 9), (0, 8)) { Refl() }
+        theorem lower_bound_less: (before(work, lower_bound_native), after(work, lower_bound_native)) == ((0, 9), (0, 7)) { Refl() }
+
+        // `hi <= n` holds at the start of every round, so the test is gone.
+        theorem lower_bound_tests: (before(compares, lower_bound_native), after(compares, lower_bound_native)) == ((0, 3), (0, 2)) { Refl() }
+
+        theorem both_ends_tests: (before(compares, both_ends_native), after(compares, both_ends_native)) == ((0, 2), (0, 1)) { Refl() }
+
+        // Here it holds only in the first one.
+        theorem wanders_tests: (before(compares, wanders_native), after(compares, wanders_native)) == ((0, 2), (0, 2)) { Refl() }
+
+        // Nothing goes away here. It is about the time that this takes: `Refl()` has 10 million
+        // steps, and it would need 30 if each test looked at those before it.
+        theorem band_tests: (before(compares, band_native), after(compares, band_native)) == ((24, 0), (24, 0)) { Refl() }
+
+        // Three of the four zeros are overwritten before anyone reads them.
+        theorem filled_stores: (before(stores, filled_native), after(stores, filled_native)) == ((7, 0), (4, 0)) { Refl() }
+
+        // What is read before the second store is at another index.
+        theorem between_stores: (before(stores, between_native), after(stores, between_native)) == ((2, 0), (1, 0)) { Refl() }
+
+        // One in each arm.
+        theorem chosen_stores: (before(stores, chosen_native), after(stores, chosen_native)) == ((3, 0), (2, 0)) { Refl() }
+
+        // The load can be at the same index, so the first store has to stay.
+        theorem seen_stores: (before(stores, seen_native), after(stores, seen_native)) == ((2, 0), (2, 0)) { Refl() }
+
+        // Only one arm uses the word, so the other doesn't load it.
+        theorem one_load_waits: (fewest_before(loads, one_load_native), fewest_after(loads, one_load_native)) == (1, 0) { Refl() }
+
+        // The second byte is loaded if the first isn't a letter by itself.
+        theorem first_width_waits: (fewest_before(loads, first_width_native), fewest_after(loads, first_width_native)) == (2, 1) { Refl() }
+
+        // A store stands between the load and the arm, so the load stays.
+        theorem load_before_stays: (fewest_before(loads, load_before_native), fewest_after(loads, load_before_native)) == (1, 1) { Refl() }
 
         theorem crc32_less: (before(work, crc_native), after(work, crc_native)) == ((2, 9), (1, 10)) { Refl() }
 

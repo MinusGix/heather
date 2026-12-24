@@ -121,7 +121,7 @@ header to `target`. The first build or run checks `lib/native`, which takes abou
 - C can't pass proofs. So the code tests the preconditions that it can before anything else, and that a buffer that changes has no byte in common with another one. If a test fails, the program stops there with an illegal instruction (`SIGILL`).
   What can't be tested, such as whether a buffer is as long as the caller says, is assumed. The output and the header list both, and if a precondition has no code, the output says which function is the reason.
 - `--proof <file>` keeps the proof. It is a Heather module, and `heather check --root lib --deny-axioms <file>` checks it again.
-- `--missing-facts` also says which facts would have made the code better, for example that `(x + y) & 255` is `x + y`, if `(x + y) <= 255` is known. It names the rules that fit but for a
+- `--missing-facts` also says which facts would have made the code better, for example that `(x + y) & 255` is `x + y`, if `(x + y) <= 255` is known, with the place in your file and the theorem behind it. It names the rules that fit but for a
   condition that the compiler doesn't know, and work that stays in a loop since it may not be allowed before it. After an `if` that tests a condition, it is known.
   A name such as `v5` stands for a value of a loop.
 - [What the proof rests on](../../docs/trust-base.md#object-files) is short, and worth reading.

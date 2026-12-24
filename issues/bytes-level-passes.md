@@ -25,11 +25,11 @@ Wanted: two loads, a shift, and two additions.
 ## What is there
 
 Theorems in `lib/native/examples/optimized.hthr` count what is left of each example, so each of these fails if the optimizer gets worse:
-arithmetic with constants, the same value once, unused values, a load of what was stored, tests that are known, a loop with a few known rounds, work before a loop, divisions by constants, two branches for `a && b`.
+arithmetic with constants, the same value once, unused values, a load of what was stored, tests that are known, a loop with a few known rounds, work before a loop, divisions by constants, two branches for `a && b`, stores that are overwritten, a load that only one arm needs.
 
 ## What isn't
 
-- **A store that is overwritten** stays. It is written before the walk sees the second one, so it needs a look from the end of the program, as for unused values.
+- **A store that is overwritten in another part of the program**, past a label or in a loop, stays. In a row, and through tests, it goes (`lib/native/examples/stores.hthr`).
 - **A few rounds of a loop in one**, where their number isn't known. The theorem has it, and no plan asks for it.
 - **The same exit twice**: `mov eax, 0` once for each guard, and a constant kept in a register after a loop. That is more for the machine stage.
 

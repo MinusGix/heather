@@ -514,6 +514,12 @@ pub fn label(path: &Path) -> String {
         .into_owned()
 }
 
+/// The line and the column of a byte in a source, both counted from 1.
+pub fn position(source: &str, at: usize) -> (usize, usize) {
+    let before = &source[..source.floor_char_boundary(at)];
+    (before.matches('\n').count() + 1, before.rsplit('\n').next().unwrap().chars().count() + 1)
+}
+
 /// Further lines of the message, such as a goal and its context, follow the
 /// excerpt so that the location and its source stay together.
 pub fn diagnostic(path: &str, source: &str, span: Span, message: &str) -> String {
@@ -522,9 +528,8 @@ pub fn diagnostic(path: &str, source: &str, span: Span, message: &str) -> String
         .map_or((message, String::new()), |(m, rest)| (m, format!("\n{rest}")));
     let start = source.floor_char_boundary(span.start as usize);
     let before = &source[..start];
-    let line = before.bytes().filter(|&b| b == b'\n').count() + 1;
+    let (line, col) = position(source, start);
     let prefix = before.rsplit('\n').next().unwrap();
-    let col = prefix.chars().count() + 1;
     let text = source[start - prefix.len()..].lines().next().unwrap_or("");
     let pad: String = prefix
         .chars()

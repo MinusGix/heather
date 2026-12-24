@@ -242,14 +242,45 @@ int main(void) {
 }
 "#;
 
+const FACTS: &str = "fn low(x, y: u64) → u64 { (x + y) & 255 }
+fn sum_of(x, y: u64) → u64 { x + y }
+fn mixed(n, k, x: u64) → u64 {
+    let both = x + k;
+    let mut s: u64 = 0;
+    for i in n {
+        s := (i * k) & 65535 ⊕ s;
+    }
+    s ⊕ (both & 255)
+}
+fn either(n, k: u64) → u64 {
+    let mut s: u64 = 0;
+    for i in n {
+        s := s ⊕ ((i * k) & 65535);
+    }
+    for j in n {
+        s := s + ((j * k) & 65535);
+    }
+    s
+}
+";
+
 /// What it says for each function is in `lib/native/examples/missing.hthr`.
 #[test]
 fn the_facts_that_would_have_helped_are_named() {
     let at = Place::new("facts");
-    at.write("facts.hthr", &format!("{IMPORTS}fn low(x, y: u64) → u64 {{ (x + y) & 255 }}\nfn sum_of(x, y: u64) → u64 {{ x + y }}\n"));
-    let build = ["build", "facts.hthr", "--export", "low", "--export", "sum_of", "--obj", "facts.o"];
+    at.write("facts.hthr", &format!("{IMPORTS}{FACTS}"));
+    let line = |part: &str| format!("facts.hthr:{}:", format!("{IMPORTS}{FACTS}").lines().position(|l| l.contains(part)).unwrap() + 1);
+    let build = ["build", "facts.hthr", "--export", "low", "--export", "sum_of", "--export", "mixed", "--export", "either", "--obj", "facts.o"];
     let said = at.ok(&[&build[..], &["--missing-facts"]].concat());
-    assert!(said.contains("low:\n  `(x + y) & 255` is `x + y`, if this is known: `(x + y) <= 255`\nsum_of: no fact is missing"), "{said}");
+    // With the place of the expression and the name of the rule, which is a theorem.
+    let low = |value: &str, limit: u64| format!("`({value}) & {limit}` is `{value}` by the rule `Native::Optimize::Standard::and_low`, if this is known: `({value}) <= {limit}`");
+    assert!(said.contains(&format!("low:\n  {}27: {}\nsum_of: no fact is missing", line("fn low"), low("x + y", 255))), "{said}");
+    // In the order of the source. A name stands for its value, and `v4` for `i`.
+    let mixed = said.split("mixed:\n").nth(1).unwrap().lines().take(2).collect::<Vec<_>>();
+    assert!(mixed[0].contains(&format!("{}14: ", line("(i * k)"))) && mixed[0].ends_with("* k) <= 65535`"), "{said}");
+    assert_eq!(mixed[1], format!("  {}10: {}", line("(both & 255)"), low("x + k", 255)));
+    // Two loops have such an expression, so it names neither.
+    assert!(said.split("either:\n").nth(1).unwrap().starts_with("  `("), "{said}");
     assert!(!at.ok(&build).contains("is known"));
 }
 

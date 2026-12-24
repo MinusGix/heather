@@ -1,7 +1,8 @@
 //! `by rule(@T)` makes rules for the optimizer out of a theorem `T` that ends in
 //! `l == r`. Both sides are read into code as `read` does it, and so are the
-//! conditions, as bits. `Equation::stated` in `lib/native/optimize/rules.hthr`
-//! turns the code into a rule with a proof, or says why there is none.
+//! conditions, as bits. `stated` in `lib/native/optimize/rules.hthr` turns the
+//! code into expressions with a proof, or says why there are none. A
+//! `rule theorem` asks twice: for the expressions, and for the proof.
 //! `by rules` is a list of every rule in scope.
 //! docs/native/compiler-design.md, section 9, says more.
 use super::*;
@@ -9,8 +10,8 @@ use super::*;
 const PLACES: terms::Listed = &[
     ("native::native", &["Program::empty"]),
     ("native::read", &["small_start"]),
-    ("native::optimize::pieces", &["Equation", "Equation::mk", "tests", "AllTrue"]),
-    ("native::optimize::rules", &["Refusal", "Equation::stated", "Stated::mk", "not_true", "same_false", "all_rules"]),
+    ("native::optimize::pieces", &["Equation", "Sides", "Checked", "AllRight", "checked_right", "tests", "AllTrue"]),
+    ("native::optimize::rules", &["Refusal", "stated", "Stated::mk", "not_true", "same_false", "named", "all_rules"]),
 ];
 
 impl crate::Module {
@@ -37,7 +38,7 @@ struct Claim { theorem: Local, params: Vec<(Local, Part)>, known: Vec<bool>, ty:
 const BEFORE: usize = 2;
 
 impl Elab<'_, '_> {
-    pub(crate) fn optimizer_rules(&mut self, args: &[Node<Arg>], d: usize) -> Result<Local> {
+    pub(crate) fn optimizer_rules(&mut self, args: &[Node<Arg>], goal: Local, d: usize) -> Result<Local> {
         let [arg] = args else { return Err(err("`rule` takes the name of a theorem")) };
         self.resolve()?;
         self.a.fuel = crate::CERTIFICATE_GAS;
@@ -56,11 +57,19 @@ impl Elab<'_, '_> {
         if rules.is_empty() { return Err(err("no widths fulfill the conditions of this rule")) }
         let mut t = Terms::new(self, d)?;
         t.also(PLACES);
-        let equation = t.global("Equation")?;
-        t.list_of(equation, &rules)
+        let right = t.id("AllRight");
+        if let (N::Global(id, _), _) = t.el.a.head_args(goal) && id == right {
+            let checked = t.global("Checked")?;
+            let rules = t.list_of(checked, &rules)?;
+            return t.call("checked_right", &[rules])
+        }
+        let sides = rules.iter().map(|&x| t.el.a.head_args(x).1[0]).collect::<Vec<_>>();
+        let of = t.global("Sides")?;
+        t.list_of(of, &sides)
     }
 
-    /// The rules of every `rule theorem` in scope, in the order of declaration.
+    /// The rules of every `rule theorem` in scope, in the order of declaration,
+    /// each with the name of what declares it.
     pub(crate) fn every_rule(&mut self, args: &[Node<Arg>], d: usize) -> Result<Local> {
         ensure(args.is_empty(), "`rules` takes no arguments")?;
         self.resolve()?;
@@ -70,7 +79,13 @@ impl Elab<'_, '_> {
         let mut t = Terms::new(self, d)?;
         t.also(PLACES);
         let equation = t.global("Equation")?;
-        let lists = ids.into_iter().map(|id| t.global_id(id)).collect::<Result<Vec<_>>>()?;
+        let lists = ids.into_iter().map(|id| {
+            let name = t.el.module.global_name(id);
+            let codes: Vec<_> = name.strip_suffix("::rules").unwrap_or(&name).bytes().map(u32::from).collect();
+            let (byte, codes) = t.el.bytes(&codes)?;
+            let (name, rules) = (t.list_of(byte, &codes)?, t.global_id(id)?);
+            t.call("named", &[name, rules])
+        }).collect::<Result<Vec<_>>>()?;
         let ty = t.list_type(equation)?;
         let lists = t.list_of(ty, &lists)?;
         t.call("all_rules", &[lists])
@@ -312,7 +327,7 @@ impl Reader<'_, '_, '_> {
         fields.push(stated);
         let (bool, known) = (self.t.global_id(self.boolean)?, claim.known.iter().map(|&k| self.bit(k)).collect::<Result<Vec<_>>>()?);
         fields.insert(0, self.t.list_of(bool, &known)?);
-        let found = self.t.call("Equation::stated", &fields)?;
+        let found = self.t.call("stated", &fields)?;
         self.equation_or(found, names)
     }
 

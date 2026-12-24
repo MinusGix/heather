@@ -60,7 +60,10 @@ namespace Native {
             odd
         }
 
-        // What `by rules` gives: the rules of every `rule theorem` in scope.
+        // The rules that this declaration makes.
+        fn named(name: List<u8>, xs: Rules()) → Rules() { map(xs, |x| x with { name = name }) }
+
+        // What `by rules` gives: the rules of every `rule theorem` in scope, with their names.
         fn all_rules(xs: List<Rules()>) → Rules() {
             match xs {
                 Nil => Nil,
@@ -388,7 +391,7 @@ namespace Native {
 
         // The rule from its sides. The left one has to be an operation on something, and mention
         // all variables.
-        fn equation_of(known: List<Bool>, vars, ts: List<Ty>, old: Terms(vars, ts)) → (n: Nat) → (when: Terms(vars, tests(n))) → (new: Terms(vars, ts)) → ((v: Vals(vars)) → AllTrue(n)(worth(when, v)) → Replaces(old, new, v)) → Or<Refusal, Equation> {
+        fn equation_of(known: List<Bool>, vars, ts: List<Ty>, old: Terms(vars, ts)) → (n: Nat) → (when: Terms(vars, tests(n))) → (new: Terms(vars, ts)) → ((v: Vals(vars)) → AllTrue(n)(worth(when, v)) → Replaces(old, new, v)) → Or<Refusal, Checked> {
             match old {
                 none => |_, _, _, _| Inl(Refusal::odd),
                 var (_, _, _, _) => |_, _, _, _| Inl(Refusal::no_operation),
@@ -397,7 +400,7 @@ namespace Native {
                         true => Inl(Refusal::no_operation),
                         false => match first_missing(Places::merge(mentions(new))(mentions(when)), mentions(xs)) {
                             Some(k) => Inl(Refusal::loose(k)),
-                            None => Inr(Equation::plain(known, vars, o, xs, n, when, new, right))
+                            None => Inr(Checked::mk(Sides::mk(known, vars, o, xs, n, when, new), right))
                         }
                     },
                     _ => |_, _, _, _| Inl(Refusal::odd)
@@ -405,8 +408,8 @@ namespace Native {
             }
         }
 
-        fn Equation::stated(known: List<Bool>, vars: List<Ty>, t: Ty, n: Nat, left, right: Code([[t]], Table::of_list(vars)), when: Code([tests(n)], Table::of_list(vars)), s: Stated(vars, t, n, left, right, when)) → Or<Refusal, Equation> {
-            let go: (a: Or<Refusal, Reached(vars, [[t]])>) → read_terms(vars, [t], left) == a → (b: Or<Refusal, Reached(vars, [[t]])>) → read_terms(vars, [t], right) == b → (c: Or<Refusal, Reached(vars, [tests(n)])>) → read_terms(vars, tests(n), when) == c → Or<Refusal, Equation> = |a| match a {
+        fn stated(known: List<Bool>, vars: List<Ty>, t: Ty, n: Nat, left, right: Code([[t]], Table::of_list(vars)), when: Code([tests(n)], Table::of_list(vars)), s: Stated(vars, t, n, left, right, when)) → Or<Refusal, Checked> {
+            let go: (a: Or<Refusal, Reached(vars, [[t]])>) → read_terms(vars, [t], left) == a → (b: Or<Refusal, Reached(vars, [[t]])>) → read_terms(vars, [t], right) == b → (c: Or<Refusal, Reached(vars, [tests(n)])>) → read_terms(vars, tests(n), when) == c → Or<Refusal, Checked> = |a| match a {
                 Inl(why) => |_, _, _, _, _| Inl(why),
                 Inr(a) => |p, b| match b {
                     Inl(why) => |_, _, _| Inl(why),
