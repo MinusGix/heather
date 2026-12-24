@@ -1,6 +1,6 @@
 ---
 title: Compile recursion, with a bound on the stack that one can see
-status: open
+status: closed
 labels: [native, runtime, recursion, design, lost-in-cutover]
 area: heather-in-heather
 milestone: [nc-way-down]
@@ -42,3 +42,7 @@ stack, and an input that is too deep for the given room gives the answer "no roo
 The old design is `docs/native/runtime-fn-recursion-design.md`.
 
 The text before the move to K1: `git show legacy-final-2026-12:issues/runtime-fn-recursion.md`.
+
+## Log
+
+- 2026-12-24: Closed: merged into [[bytes-level-out-of-room]]. Both ask for recursion with a stack bound that one can see
