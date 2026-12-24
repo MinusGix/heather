@@ -12,6 +12,8 @@ import native::table;
 import self::rules;
 import self::rules_right;
 import self::built_in_right;
+import self::own_right;
+import self::opened_right;
 import self::table;
 import self::table_right;
 import self::calls_right;
@@ -244,25 +246,30 @@ namespace Places {
             })
         }
 
+        theorem within_more(j, k, h: Nat, low: j < k, in_: k <= h): j < h { by omega }
+
         // What it says of its end is known there.
         // A name that has a row at the end of `finish` has one in `t`.
-        theorem still_there({ k: Nat }, { p, t: Known }, E: Fine(k, p), F: Fine(k, t), x: Name, h: there(row_named(k, p, x)) == true, know: le_know((what(k, p)).know(x, x), (what(k, t)).know(x, x)) == true): there(row_named(k, t, x)) == true {
-            match x generalizing (h, know) {
+        theorem still_there({ k, h: Nat }, { p, t: Known }, in_: k <= h, E: Fine(k, p), F: Fine(h, t), x: Name, here_: there(row_named(k, p, x)) == true, know: le_know((what(k, p)).know(x, x), (what(h, t)).know(x, x)) == true): there(row_named(h, t, x)) == true {
+            match x generalizing (here_, know) {
                 root(j) => {
                     let low: j < k = match below_or_ge(j, k) {
                         Inl(low) => low,
-                        Inr(over) => impossible_ft(chain(flip(mapped(there, from_none(number(k, Name::root(j)), Row::gone(0), row_at(p.rows), side_false(_, _, _, not_true(_, |yes| not_over(_, _, less_now(_, _, yes), over)))))), h))
+                        Inr(over) => impossible_ft(chain(flip(mapped(there, from_none(number(k, Name::root(j)), Row::gone(0), row_at(p.rows), side_false(_, _, _, not_true(_, |yes| not_over(_, _, less_now(_, _, yes), over)))))), here_))
                     };
-                    chain(mapped(there, from_some(number(k, Name::root(j)), Row::gone(0), row_at(t.rows), j, side_true(_, _, _, leb_true(_, _, low)))), here_there(_, F.good.owners(j, low)))
+                    {
+                        let low = within_more(j, k, h, low, in_);
+                        chain(mapped(there, from_some(number(h, Name::root(j)), Row::gone(0), row_at(t.rows), j, side_true(_, _, _, leb_true(_, _, low)))), here_there(_, F.good.owners(j, low)))
+                    }
                 },
                 reg(r) => {
                     let i = up(k, now(p)(r));
-                    let a = there_here(row_at(p.rows, i))(h);
-                    let says: (what(k, p)).know(Name::reg(r), Name::reg(r)) == Know::beside = chain(side_true(_, _, _, and_true(_, _, h, h)), mapped(|s: Says| s.to, E.alone(i, owners_first(k, _), a)));
-                    match told_bool(there(row_at(t.rows, up(k, now(t)(r))))) {
+                    let a = there_here(row_at(p.rows, i))(here_);
+                    let says: (what(k, p)).know(Name::reg(r), Name::reg(r)) == Know::beside = chain(side_true(_, _, _, and_true(_, _, here_, here_)), mapped(|s: Says| s.to, E.alone(i, owners_first(k, _), a)));
+                    match told_bool(there(row_at(t.rows, up(h, now(t)(r))))) {
                         Inl(yes) => yes,
                         Inr(no) => {
-                            let none_: (what(k, t)).know(Name::reg(r), Name::reg(r)) == Know::nothing = side_false(_, _, _, mapped(|b: Bool| Bool::and(b, b), no));
+                            let none_: (what(h, t)).know(Name::reg(r), Name::reg(r)) == Know::nothing = side_false(_, _, _, mapped(|b: Bool| Bool::and(b, b), no));
                             impossible_ft(along(|a: Know| le_know(a, Know::nothing) == true, says, along(|b: Know| le_know((what(k, p)).know(Name::reg(r), Name::reg(r)), b) == true, none_, know)))
                         }
                     }
@@ -270,14 +277,59 @@ namespace Places {
             }
         }
 
-        theorem finish_told(g: Signature, E: Fine(g.count, g.finish), t: Known, F: Fine(g.count, t), h: keeps_word(g, t) == true): Weaker(what(g.count, g.finish), what(g.count, t)) {
+        theorem kept_from_all(k, h: Nat, p, t: Known, x: Name, here_: there(row_named(k, p, x)) == true, kept: kept_from(k, h, p, t, x) == true): all_from(from_of(row_named(k, p, x)), from_of(row_named(h, t, x))) == true {
+            let go: (r: Row) → there(r) == true → (match r {
+                gone(_) => true,
+                here(_, _, _, from) => all_from(from, from_of(row_named(h, t, x)))
+            }) == true → all_from(from_of(r), from_of(row_named(h, t, x))) == true = |r| match r {
+                gone(_) => |h, _| impossible_ft(h),
+                here(_, _, _, _) => |_, h| h
+            };
+            go(_, here_, kept)
+        }
+
+        theorem le_plus_(k, own: Nat): k <= k + own { by omega }
+
+        theorem finish_told(g: Signature, own: Nat, E: Fine(g.count, g.finish), t: Known, F: Fine(g.count + own, t), word_: keeps_word(g, own, t) == true): Weaker(what(g.count, g.finish), what(g.count + own, t)) {
             let k = g.count;
+            let h = k + own;
             let p = g.finish;
-            let T = told_all_(k, p, what(k, t), kept_from(k, p, t), (and_parts_(_, _, h)).fst);
+            let T = told_all_(k, p, what(h, t), kept_from(k, h, p, t), (and_parts_(_, _, word_)).fst);
             tells_weaker(k, p, _, _, E.nameless, T, |x, z, a, u| {
                 let both = and_parts_(_, _, chain(flip(from_row(k, p, x, z)), u));
-                chain(from_row(k, t, x, z), and_true(_, _, still_there(E, F, x, both.fst, T.know(x, x, a, a)), all_from_right(_, z, both.snd, _)(T.from_(x, a, z, u))))
+                chain(from_row(h, t, x, z), and_true(_, _, still_there(le_plus_(k, own), E, F, x, both.fst, T.know(x, x, a, a)), all_from_right(_, z, both.snd, _)(kept_from_all(k, h, p, t, x, both.fst, T.from_(x, a, z, u)))))
             })
+        }
+
+        // ## Does something lead to a variable of its own?
+        theorem none_below(n: Nat, why: Nat → Option<Why>): first_below(n, why) == None → (i: Nat) → i < n → why(i) == None {
+            match n {
+                Zero => |_, i, low| false_elim(below_zero(i, low)),
+                Succ(n) with (ih) => |h, i, low| {
+                    let two = none_first(_, _, h);
+                    match same_or_less(i, n, low) {
+                        Inl(low) => ih(two.fst, i, low),
+                        Inr(e) => along(|i: Nat| why(i) == None, flip(e), two.snd)
+                    }
+                }
+            }
+        }
+
+        theorem away(n, own, j: Nat, over: n <= j, low: j < n + own): j - n < own { by omega }
+
+        theorem away_back(n, j: Nat, over: n <= j): n + (j - n) == j { by omega }
+
+        theorem nothing_left(g: Signature, own: Nat, E: Fine(g.count, g.finish), t: Known, F: Fine(g.count + own, t), word_: keeps_word(g, own, t) == true, none_: left_behind(g, own, t) == None): Leaves_none(g.count, own, what(g.count, g.finish), what(g.count + own, t)) {
+            let n = g.count;
+            let each_: (j: Nat) → n <= j → j < n + own → stays_out(g, own, t, j) == None = |j, over, low| along(|j: Nat| stays_out(g, own, t, j) == None, away_back(n, j, over), none_below(own, _, none_, j - n, away(n, own, j, over, low)));
+            Leaves_none::mk(finish_told(g, own, E, t, F, word_), |r, j, u, over, low| {
+                let here_: gives(g, r) == true = here_there(_, used_here(reg_row(n, g.finish, r))(u));
+                let small: r < len(g.finish.now) = match below_or_ge(r, len(g.finish.now)) {
+                    Inl(low) => low,
+                    Inr(over) => false_elim(E.nameless(along(|i: Nat| Here(row_at(g.finish.rows, i)), chain(mapped(up(n), at_over(g.finish.now)(r, over)), chain(up_is(n, 0), zero_plus(n))), there_here(_)(here_))))
+                };
+                or_right(_, _, mapped(Bool::not, here_), none_or(_, _, none_below(_, _, (none_first(_, _, each_(j, over, low))).fst, r, small)))
+            }, |i, j, small, over, low| none_or(_, _, none_below(_, _, (none_first(_, _, each_(j, over, low))).snd, i, small)))
         }
 
         // # What it means to be right
@@ -515,8 +567,9 @@ namespace Places {
 
         // # Calls
         // What a signature promises: from a start where `start` is true, each run of the meaning is
-        // one of the machine, and `finish` is true behind it.
-        fn Keeps_to(g: Signature, D: State → State → Sort, A: Machine → Machine → Sort) → Sort { (s: State) → (m: Machine) → (at_: Path() → Adr) → World(g.count, s, what(g.count, g.start), s, m, at_) → (u: State) → D(s)(u) → Went(g.count, s, firm_of(g), what(g.count, g.finish), s, m, at_, u, A(m)) }
+        // one of the machine, and `finish` is true behind it. The places at the start belong to what is
+        // lent (`Owned`).
+        fn Keeps_to(g: Signature, D: State → State → Sort, A: Machine → Machine → Sort) → Sort { (s: State) → (m: Machine) → (at_: Path() → Adr) → World(g.count, s, what(g.count, g.start), s, m, at_) → Owned(g.count, s) → (u: State) → D(s)(u) → Went(g.count, s, firm_of(g), what(g.count, g.finish), s, m, at_, u, A(m)) }
 
         theorem all_use(f: Facts, rs: List<Nat>): ((j, a: Nat) → arg(rs, j) == Some(a) → f.use_(Name::reg(a)) == true) → All_use(f, rs) {
             match rs {
@@ -553,13 +606,33 @@ namespace Places {
             }
         }
 
+        // A routine sees only places in what it is lent.
+        theorem enter_owned(c: Call, s: State): Owned(count(c), Places::enter(c, s)) {
+            let ps = spots(s, c);
+            let n = count(c);
+            |x, p, h| match x generalizing (h) {
+                reg(r) => {
+                    let go: (o: Option<Nat>) → from_arg(o, Cell::none, |a| into(n, ps, s.regs(a))) == Cell::ref(p) → In(n, p) = |o| match o {
+                        None => |h| false_elim(along(IsSome, flip(h), ())),
+                        Some(a) => |h| (into_ref(s.regs(a), p, h)).in_
+                    };
+                    go(arg(c.passed, r), h)
+                },
+                root(_) => {
+                    let ⟨z, _, h⟩ = h;
+                    let see = Places::seen(s.tree, z, there_(inside(n, ps, s.tree), z, _, h, ()));
+                    (into_ref(_, p, chain(flip(see.is_), h))).in_
+                }
+            }
+        }
+
         theorem checked_call({ k: Nat }, { s0: State }, { p: Known }, { s: State }, { m: Machine }, { at_: Path() → Adr }, F: Fine(k, p), firm: Nat → Bool, w: World(k, s0, what(k, p), s, m, at_), c: Call, g: Signature, no: Nameless(g.count, g.start.rows), E: Fine(g.count, g.finish), ok: no_call(k, firm, p, g, c) == None, sent: Sent(g.empty, c, s), D: State → State → Sort, A: Machine → Machine → Sort, good: Keeps_to(g, D, A), u: State, run: D(Places::enter(c, s))(u)): Went(k, s0, firm, what(k, do_call(k, p, g, c)), s, m, at_, Places::leave(c, s, u), |x| Exists<Machine>(|v| Pair<A(enter_machine(c, m))(v), x == leave_machine(c, m, v)>)) {
             let T = call_tests(k, firm, p, g, c, ok);
             let f = what(k, p);
             let fit = Places::sent_right(w, c, all_use(f, c.lent, T.lent), g.empty, sent, T.along_);
             let lend = Lendable::mk(T.lent, all_apart(f, c.lent, T.apart_));
             let inside_ = world_weaker(start_told(g, lifted(k, f, c), no, |_, _| Refl(), T.tells_), along(|n: Nat| World(n, Places::enter(c, s), lifted(k, f, c), Places::enter(c, s), enter_machine(c, m), |q| at_(outer(spots(s, c))(q))), T.many, enter_right(w, c, lend, fit)));
-            let went = along(|n: Nat| Went(n, Places::enter(c, s), firm_of(g), what(n, g.finish), Places::enter(c, s), enter_machine(c, m), |q| at_(outer(spots(s, c))(q)), u, A(enter_machine(c, m))), flip(T.many), good(_, _, _, inside_, u, run));
+            let went = along(|n: Nat| Went(n, Places::enter(c, s), firm_of(g), what(n, g.finish), Places::enter(c, s), enter_machine(c, m), |q| at_(outer(spots(s, c))(q)), u, A(enter_machine(c, m))), flip(T.many), good(_, _, _, inside_, along(|n: Nat| Owned(n, Places::enter(c, s)), T.many, enter_owned(c, s)), u, run));
             let done = Done::mk(w, lend, fit, went.world, went.kept);
             Went::mk(leave_machine(c, m, went.machine), Layout(done), ⟨went.machine, (went.acts, Refl())⟩, world_weaker((do_call_right(F, g, E, firm, c, ok)).less, back_right(done)), kept_back(done, firm, T.firm_))
         }
@@ -653,14 +726,14 @@ namespace Places {
         }
 
         theorem fresh_keeps(last: Nat): Keeps_to(fresh_sig(), Builds(last), Builds_there(last)) {
-            |s, m, at_, w, u, run| {
+            |s, m, at_, w, _, u, run| {
                 let went = fresh_right(last, s, m, at_, w, u, run);
                 Went::mk(went.machine, went.to, went.acts, world_weaker(begins_less(1), went.world), went.kept)
             }
         }
 
         theorem swap_keeps(): Keeps_to(swap_sig(), Swaps(), Swaps_there()) {
-            |s, m, at_, w, u, run| {
+            |s, m, at_, w, _, u, run| {
                 let f = what(2, begins(2, Nil, Nil));
                 let use_: (i: Nat) → i < 2 → f.use_(Name::root(i)) == true = |i, low| match one_or_other(i, low) {
                     Inl(e) => along(|i: Nat| f.use_(Name::root(i)) == true, flip(e), Refl()),
@@ -690,7 +763,7 @@ namespace Places {
                         let F = in_order_right(2, begins(2, Nil, Nil), Refl());
                         (F.nameless, F)
                     },
-                    code(_) => {
+                    code(_, _) => {
                         let two = and_parts_(_, _, (and_parts_(_, _, pass)).fst);
                         ((in_order_right(g.count, g.start, two.fst)).nameless, in_order_right(g.count, g.finish, two.snd))
                     }
@@ -698,33 +771,52 @@ namespace Places {
             }
         }
 
-        theorem body_right(P: Nat → Program, d: Nat, O: In_order(sigs(P)), p: Program, pass: passes_check(P, p) == true, code: (s0: State) → (k: Nat) → (firm, open: Nat → Bool) → (c: Code) → (t: Known) → Fine(k, t) → Both(k, s0, firm, Meaning(routines(P), d), Machinery(routines(P), d), c, t, flow(sigs(P), k, firm, open, c)(t))): Keeps_to(sig_of(p), Routine_does(routines(P), Meaning(routines(P), d))(p.body), Routine_acts(routines(P), Machinery(routines(P), d))(p.body)) {
+        theorem promise_kept(g: Signature, own: Nat, t: Known, xs: List<Option<Known>>, h: is_ok(keeps_promise(g, own, Found::ok(Some(t), xs))) == true): Pair<left_behind(g, own, t) == None, keeps_word(g, own, t) == true> {
+            let go: (w: Option<Why>) → (b: Bool) → is_ok(unless(w, on_side(b, Found::ok(Some(t), xs), Found::refused(Why::promise)))) == true → Pair<w == None, b == true> = |w, b| match w {
+                Some(_) => |h| impossible_ft(h),
+                None => match b {
+                    true => |_| (Refl(), Refl()),
+                    false => |h| impossible_ft(h)
+                }
+            };
+            go(_, _, h)
+        }
+
+        theorem body_right(P: Nat → Program, d: Nat, O: In_order(sigs(P)), p: Program, pass: passes_check(P, p) == true, code: (s0: State) → (k: Nat) → (firm, open: Nat → Bool) → (c: Code) → (t: Known) → Fine(k, t) → Both(k, s0, firm, Meaning(routines(P), d), Machinery(routines(P), d), c, t, flow(sigs(P), k, firm, open, c)(t))): Keeps_to(sig_of(p), Routine_does(Meaning(routines(P), d), routine_of(p)), Routine_acts(Machinery(routines(P), d), routine_of(p))) {
             match p generalizing (pass) {
                 mk(g, b) => match b generalizing (pass) {
                     fresh(last) => fresh_keeps(last),
                     swap => swap_keeps(),
-                    code(c) => {
+                    code(own, c) => {
                         let D = Meaning(routines(P), d);
                         let A = Machinery(routines(P), d);
+                        let n = g.count;
                         let both = and_parts_(_, _, pass);
                         let two = and_parts_(_, _, both.fst);
-                        let S = in_order_right(g.count, g.start, two.fst);
-                        let E = in_order_right(g.count, g.finish, two.snd);
-                        let go: (q: Found) → Exits(g.count, g.start, q) → ((s0: State) → Both(g.count, s0, firm_of(g), D, A, c, g.start, q)) → is_ok(keeps_promise(g, q)) == true → Keeps_to(g, Routine_does(routines(P), D)(Body::code(c)), Routine_acts(routines(P), A)(Body::code(c))) = |q| match q {
+                        let S = in_order_right(n, g.start, two.fst);
+                        let E = in_order_right(n, g.finish, two.snd);
+                        let t0 = opened(n, own, g.start);
+                        let r = Routine::mk(n, g.empty, Body::code(own, c));
+                        let go: (q: Found) → Exits(n + own, t0, q) → ((s0: State) → Both(n + own, s0, firm_of(g), D, A, c, t0, q)) → is_ok(keeps_promise(g, own, q)) == true → Keeps_to(g, Routine_does(D, r), Routine_acts(A, r)) = |q| match q {
                             refused(_) => |_, _, h| impossible_ft(h),
-                            ok(o, _) => match o {
-                                None => |_, right, _, s, m, at_, w, u, run| false_elim((right(s)(s, m, at_, w, None, u, run)).world),
-                                Some(t) => |X, right, h, s, m, at_, w, u, run| {
-                                    let r = right(s)(s, m, at_, w, None, u, run);
-                                    let kept = match told_bool(keeps_word(g, t)) {
-                                        Inl(yes) => yes,
-                                        Inr(no) => impossible_ft(chain(flip(mapped(is_ok, side_false(_, _, _, no))), h))
-                                    };
-                                    Went::mk(r.machine, r.to, r.acts, world_weaker(finish_told(g, E, t, X.fst.fine, kept), r.world), r.kept)
+                            ok(o, xs) => match o {
+                                None => |_, right, _, s, m, at_, w, held, u, run| {
+                                    let ⟨v, run, _⟩ = run;
+                                    let ⟨b, room⟩ = m.mem.room;
+                                    false_elim((right(with_own(n, own, s))(_, _, _, open_right(own, b, w, opened_says(own, S), held, room(b, le_self(b))), None, v, run)).world)
+                                },
+                                Some(t) => |X, right, h, s, m, at_, w, held, u, run| {
+                                    let ⟨v, run, is_⟩ = run;
+                                    let ⟨b, room⟩ = m.mem.room;
+                                    let new = room(b, le_self(b));
+                                    let after = right(with_own(n, own, s))(_, _, _, open_right(own, b, w, opened_says(own, S), held, new), None, v, run);
+                                    let kept = promise_kept(g, own, t, xs, h);
+                                    let ends = nothing_left(g, own, E, t, X.fst.fine, kept.snd, kept.fst);
+                                    along(|u: State| Went(n, s, firm_of(g), what(n, g.finish), s, m, at_, u, Routine_acts(A, r)(m)), flip(is_), Went::mk(without_frame(b, m, after.machine), after.to, ⟨b, (new, ⟨after.machine, (after.acts, Refl())⟩)⟩, close_right(w.lies, held, new, after.world, after.kept, ends), close_kept(w.lies, new, after.kept)))
                                 }
                             }
                         };
-                        go(_, flow_fine(sigs(P), O.ends, g.count, firm_of(g), open_in(g), c, g.start, S), |s0| code(s0, g.count, firm_of(g), open_in(g), c, g.start, S), both.snd)
+                        go(_, flow_fine(sigs(P), O.ends, n + own, firm_of(g), open_in(g), c, t0, opened_fine(n, own, g.start, S)), |s0| code(s0, n + own, firm_of(g), open_in(g), c, t0, opened_fine(n, own, g.start, S)), both.snd)
                     }
                 }
             }
@@ -745,7 +837,7 @@ namespace Places {
         // # The theorem
         // If every routine passes the check, each run of the meaning is a run of the machine. After it,
         // memory holds what the meaning says, and the rest of memory is as it was.
-        theorem references_right(P: Nat → Program, pass: (i: Nat) → passes_check(P, P(i)) == true, d, i: Nat): Keeps_to(sigs(P)(i), Routine_does(routines(P), Meaning(routines(P), d))((P(i)).body), Routine_acts(routines(P), Machinery(routines(P), d))((P(i)).body)) {
+        theorem references_right(P: Nat → Program, pass: (i: Nat) → passes_check(P, P(i)) == true, d, i: Nat): Keeps_to(sigs(P)(i), Routine_does(Meaning(routines(P), d), routines(P)(i)), Routine_acts(Machinery(routines(P), d), routines(P)(i))) {
             let O = In_order::mk(|i| (pass_order(P, P(i), pass(i))).fst, |i| (pass_order(P, P(i), pass(i))).snd);
             body_right(P, d, O, P(i), pass(i), all_right(P, pass, O, d))
         }

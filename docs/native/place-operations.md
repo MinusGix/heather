@@ -6,7 +6,7 @@ ownership share. Nothing in `lib/native` has changed yet. The table below is a c
 ## In short
 
 - **Two types more:** `place`, and `owners`.
-- **Twelve operations more.** Four of them do nothing on the machine.
+- **Twelve operations more,** and a thirteenth that the reader asked for, `nowhere`. Four of them do nothing on the machine.
 - **`Code` stays as it is:** no new form, and no new case in `one_way`, `goes_within` or the proofs about moving code. What there is for buffers stays too.
 - **The check comes before the optimizer.** After it, places are addresses, and there are only loads and stores.
 
@@ -31,6 +31,10 @@ ownership share. Nothing in `lib/native` has changed yet. The table below is a c
 | `out_of(n)` | place, `n` places → place | the routine's place, in our names | | nothing |
 
 `c` is a word of some width, or a reference. "Allowed" is `Fine`, a statement about values. **Whether the machine still has the right address is not in it.** That is what the check decides.
+
+**`nowhere`** isn't in the checked file yet. It takes nothing and gives a place where nothing is, and on the machine it is 0. A loop needs it for `let mut last: Option<&mut Node> = None;`, since it has to carry some place next to the bit that says `None`.
+The check lets it be used, like a number. So `Fine` has to refuse a load or store there, and for that it must be a value that no owner has. The function `nowhere` in `places.hthr` is not that. It is the place of owner 0, and stands for results that aren't allowed. As an operation it would be a hole: the write would be fine for the values,
+and go to address 0 on the machine. The simple way is that a `place` means `Option<Place>`, with `None` for `nowhere`. Then those results are `None` too, and nothing has to stand in for them.
 
 ## A call
 
