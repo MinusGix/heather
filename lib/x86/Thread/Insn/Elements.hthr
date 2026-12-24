@@ -112,10 +112,10 @@ namespace Sees {
 
     theorem shown<β>({ cx: Running }, { see: Seen }, { r: Regs }, { done: β → Sort }, d: Choice, f: Bool → Sem(β), each: (b: Bool) → Sees(cx, see, r, done, f(b))): Sees(cx, see, r, done, Sem::bind(Sem::shows(d), f)) { |b| each(b) }
 
-    theorem shownIf<β>({ cx: Running }, { see: Seen }, { r: Regs }, { done: β → Sort }, d: Choice, matters: Bool, f: Bool → Sem(β), each: (b: Bool) → Sees(cx, see, r, done, f(b))): Sees(cx, see, r, done, Sem::bind(Sem::showsIf(d, matters), f)) {
-        match matters {
-            true => |b| each(b),
-            false => each(false)
+    theorem shownIf<β>({ cx: Running }, { see: Seen }, { r: Regs }, { done: β → Sort }, d: Choice, matters: Bool, f: Bool → Sem(β), each: (b: Bool) → (b == true → matters == true) → Sees(cx, see, r, done, f(b))): Sees(cx, see, r, done, Sem::bind(Sem::showsIf(d, matters), f)) {
+        match matters generalizing (each) {
+            true => |b| each(b, |_| Refl()),
+            false => each(false, |e| e)
         }
     }
 
@@ -178,11 +178,11 @@ namespace Strings {
 
     // Element `k` can be copied: the thread may read its source and write its target, and no address
     // that the instruction writes is one of the source.
-    record Copies(cx: Running, see: Seen, q: Regs, sz: Size, word: Nat → Bits(Size::bits(sz)), k: Nat) {
+    record Copies(cx: Running, see: Seen, q: Regs, op: StringOp, sz: Size, word: Nat → Bits(Size::bits(sz)), k: Nat) {
         source: Job::Reads(_, job(q, sz, word), cx.own, see, k),
         from: Allows(cx.own, AccessKind::read, at(q, sz, Gpr::rsi, k), Size::bytes(sz)),
         to: Allows(cx.own, AccessKind::write, at(q, sz, Gpr::rdi, k), Size::bytes(sz)),
-        alone: (la: Linear) → reaches(cx.env.start, q, sz, k, la - at(q, sz, Gpr::rdi, k)) == true → Pair<cx.own.writes(la) == true, (j: Nat) → Lt(j, Size::bytes(sz)) → la == at(q, sz, Gpr::rsi, k) + bv(j, 64) → Empty>
+        alone: StringInstr::repeats(wide(op, sz)) == true → (la: Linear) → reaches(cx.env.start, q, sz, k, la - at(q, sz, Gpr::rdi, k)) == true → Pair<cx.own.writes(la) == true, (j: Nat) → Lt(j, Size::bytes(sz)) → la == at(q, sz, Gpr::rsi, k) + bv(j, 64) → Empty>
     }
 
     theorem allows_one({ own: Rights }, { kind: AccessKind }, { la: Linear }, { n: Nat }, some: Lt(0, n), h: Allows(own, kind, la, n)): Allows(own, kind, la, 1) { Allows(fits = one_of(_, n, _, some, h.fits), each = |j, l| h.each(j, first_of(j, n, some, l))) }
@@ -241,7 +241,7 @@ theorem index_in(i, n: Nat, some: 0 < n, h: i <= n - 1): i < n { at_most_below(i
 namespace Sees {
     // The model's test for a copy that also writes one of its source bytes through another address. It
     // finds none, because each page of the thread's has one address.
-    theorem aliased({ cx: Running }, { see: Seen }, apart: Frames::Apart(cx.own, cx.frames), op: StringOp, sz: Size, seg: Seg, zero: Act::flat(seg) == true, q: Regs, up: q.flags.df == false, word: Nat → Bits(Size::bits(sz)), k: Nat, h: Strings::Copies(cx, see, q, sz, word, k)): Sees(cx, see, Regs::asUser(q), |b| b == false, StringInstr::aliased(Strings::wide(op, sz), seg, k, List::map(Frames::place(cx.frames), Linear::span(Strings::at(q, sz, Gpr::rsi, k), Size::bytes(sz))))) {
+    theorem aliased({ cx: Running }, { see: Seen }, apart: Frames::Apart(cx.own, cx.frames), op: StringOp, sz: Size, seg: Seg, zero: Act::flat(seg) == true, q: Regs, up: q.flags.df == false, word: Nat → Bits(Size::bits(sz)), k: Nat, h: Strings::Copies(cx, see, q, op, sz, word, k)): Sees(cx, see, Regs::asUser(q), |b| b == false, StringInstr::aliased(Strings::wide(op, sz), seg, k, List::map(Frames::place(cx.frames), Linear::span(Strings::at(q, sz, Gpr::rsi, k), Size::bytes(sz))))) {
         let src = Strings::at(q, sz, Gpr::rsi, k);
         let dst = Strings::at(q, sz, Gpr::rdi, k);
         let n = Size::bytes(sz);
@@ -249,20 +249,20 @@ namespace Sees {
         let loc = List::map(place, Linear::span(src, n));
         let user = Regs::asUser(q);
         have none: Sees(cx, see, user, |b| b == false, Sem::pure(false)) = (Refl(), Refl());
-        have tested: (la: Linear, c, w: Bool) → Strings::reaches(cx.env.start, q, sz, k, la - dst) == w → Sees(cx, see, user, |b| b == false, if c && w { StringInstr::writesInto(loc, la) } else { Sem::pure(false) }) = |la, c, w| match c {
+        have tested: StringInstr::repeats(Strings::wide(op, sz)) == true → (la: Linear, c, w: Bool) → Strings::reaches(cx.env.start, q, sz, k, la - dst) == w → Sees(cx, see, user, |b| b == false, if c && w { StringInstr::writesInto(loc, la) } else { Sem::pure(false) }) = |twice, la, c, w| match c {
             true => match w {
                 true => |e| {
-                    let a = h.alone(la, e);
+                    let a = h.alone(twice, la, e);
                     writes_into(cx := cx, see := see, q, loc, la, a.fst, Frames::elsewhere(cx.own, cx.frames, apart, src, n, la, Inl(Inr(a.fst)), |j, l| Inl(h.from.each(j, l)), a.snd))
                 },
                 false => |_| none
             },
             false => |_| none
         };
-        known(_, StringInstr::pointer(Strings::wide(op, sz), Gpr::rsi, k), src, Strings::pointer_is(op, sz, cx.env, q, up, Gpr::rsi, k), known(_, Access::linearAddress(seg, Bits::zext(64, src), 1, AccessKind::read), src, Strings::linear_is(op, sz, seg, zero, AccessKind::read, q, Gpr::rsi, k, h.from), known(_, StringInstr::pointer(Strings::wide(op, sz), Gpr::rdi, k), dst, Strings::pointer_is(op, sz, cx.env, q, up, Gpr::rdi, k), known(_, Access::linearAddress(Seg::es, Bits::zext(64, dst), 1, AccessKind::write), dst, Strings::linear_is(op, sz, Seg::es, Refl(), AccessKind::write, q, Gpr::rdi, k, h.to), known(_, StringInstr::pointer(Strings::wide(op, sz), Gpr::rsi, k), src, Strings::pointer_is(op, sz, cx.env, q, up, Gpr::rsi, k), known(_, StringInstr::pointer(Strings::wide(op, sz), Gpr::rdi, k), dst, Strings::pointer_is(op, sz, cx.env, q, up, Gpr::rdi, k), known(_, Sem::regs, user, Refl(), shownIf(_, _, _, |b| match b {
+        known(_, StringInstr::pointer(Strings::wide(op, sz), Gpr::rsi, k), src, Strings::pointer_is(op, sz, cx.env, q, up, Gpr::rsi, k), known(_, Access::linearAddress(seg, Bits::zext(64, src), 1, AccessKind::read), src, Strings::linear_is(op, sz, seg, zero, AccessKind::read, q, Gpr::rsi, k, h.from), known(_, StringInstr::pointer(Strings::wide(op, sz), Gpr::rdi, k), dst, Strings::pointer_is(op, sz, cx.env, q, up, Gpr::rdi, k), known(_, Access::linearAddress(Seg::es, Bits::zext(64, dst), 1, AccessKind::write), dst, Strings::linear_is(op, sz, Seg::es, Refl(), AccessKind::write, q, Gpr::rdi, k, h.to), known(_, StringInstr::pointer(Strings::wide(op, sz), Gpr::rsi, k), src, Strings::pointer_is(op, sz, cx.env, q, up, Gpr::rsi, k), known(_, StringInstr::pointer(Strings::wide(op, sz), Gpr::rdi, k), dst, Strings::pointer_is(op, sz, cx.env, q, up, Gpr::rdi, k), known(_, Sem::regs, user, Refl(), shownIf(_, _, _, |b, on| match b generalizing (on) {
             true => any(_, _, |j, _| {
                 let la = dst - Bits::sext(64, Bits::slice(dst - src, 0, 12)) + Bits::ofNat(64, j);
-                known(_, Sem::regs, user, Refl(), known(_, StringInstr::isTarget(Strings::wide(op, sz), k, la - dst), Strings::reaches(cx.env.start, q, sz, k, la - dst), Strings::is_target(op, sz, cx.env, q, up, k, la - dst), tested(la, Segmentation::canonical(user, la), Strings::reaches(cx.env.start, q, sz, k, la - dst), Refl())))
+                known(_, Sem::regs, user, Refl(), known(_, StringInstr::isTarget(Strings::wide(op, sz), k, la - dst), Strings::reaches(cx.env.start, q, sz, k, la - dst), Strings::is_target(op, sz, cx.env, q, up, k, la - dst), tested(and_left(and_left(and_left(on(Refl())))), la, Segmentation::canonical(user, la), Strings::reaches(cx.env.start, q, sz, k, la - dst), Refl())))
             }),
             false => none
         }))))))))
@@ -314,7 +314,7 @@ namespace Sees {
     theorem par({ cx: Running }, { see: Seen }, { r: Regs }, { left, right: Loc → Sort }, order: Choice, x, y: Sem(Loc), h: Sees(cx, see, r, left, x), g: Sees(cx, see, r, right, y)): Sees(cx, see, r, |p: Pair<Loc, Loc>| Pair<left(p.fst), right(p.snd)>, Sem::parUnder(order, x, y)) { Prog::looks_parUnder(order, x, y, cx.env, r, Prog::looks_mono(|_, k| k.fst, x(cx.env, r), h), Prog::looks_mono(|_, k| k.fst, y(cx.env, r), g)) }
 
     // One element of a copy: the model finds its places, and will load and store it.
-    theorem copied({ cx: Running }, { see: Seen }, apart: Frames::Apart(cx.own, cx.frames), t: Times, sz: Size, seg: Seg, zero: Act::flat(seg) == true, q: Regs, up: q.flags.df == false, word: Nat → Bits(Size::bits(sz)), k: Nat, h: Strings::Copies(cx, see, q, sz, word, k)): Sees(cx, see, Regs::asUser(q), |m| Job::Move(_, Strings::job(q, sz, word), cx.own, Frames::place(cx.frames), see, k, m), StringInstr::copy(Strings::wide(StringOp::movs(seg, t), sz), seg, k)) {
+    theorem copied({ cx: Running }, { see: Seen }, apart: Frames::Apart(cx.own, cx.frames), t: Times, sz: Size, seg: Seg, zero: Act::flat(seg) == true, q: Regs, up: q.flags.df == false, word: Nat → Bits(Size::bits(sz)), k: Nat, h: Strings::Copies(cx, see, q, StringOp::movs(seg, t), sz, word, k)): Sees(cx, see, Regs::asUser(q), |m| Job::Move(_, Strings::job(q, sz, word), cx.own, Frames::place(cx.frames), see, k, m), StringInstr::copy(Strings::wide(StringOp::movs(seg, t), sz), seg, k)) {
         let op = StringOp::movs(seg, t);
         let s = Strings::wide(op, sz);
         let user = Regs::asUser(q);
