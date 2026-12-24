@@ -74,6 +74,7 @@ target/release/heather check --deny-axioms examples/first-steps/sums.hthr
   Like other theorems that take nothing more, `h.symm` has no `()`.
 - Where `b = a` is expected, `h: a = b` is enough, if both sides are known at that point. Only a whole equation
   is turned, and not one inside of what is expected. `rw(h)` keeps its direction, and `rw(-h)` goes backwards.
+  In `same_sound(_, _, h)` the expected equation says first what each `_` is, so there write `same_sound(_, _, h).symm`.
 - After `have h: P := …;` the name `h` stands for some proof of `P`, and nothing sees
   which one. The proof is checked once, however often `h` is used. That matters most where
   a value contains it, as in `K.inv(c + 1, Inr(pos))`. `let` keeps the value, and each use

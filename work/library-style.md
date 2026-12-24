@@ -6,7 +6,7 @@ reviewed: 2026-12-24
 Minus has read files from each folder of `lib/std` and finds in them what the style guide asks for.
 
 ## Evidence
-- [regex](../lib/std/text/regex/language.hthr) is written anew: 1,060 lines and not 1,830. For Minus to read, with [grep.hthr](../examples/compiler-sketch/grep.hthr).
+- [regex](../lib/std/text/regex/language.hthr) is written anew: 912 lines and not 1,830. For Minus to read, with [languages](../lib/std/data/list/language.hthr) and [grep.hthr](../examples/compiler-sketch/grep.hthr).
 
 ## Resume
 `List::map` and the other list functions move in one commit, by a script that branches can run too. Then folder by folder, beginning with the rest of `std/text`.
@@ -44,18 +44,22 @@ and branches run the same script, by the recipe in `scripts/native-names`.
 
 ## 3. `lib/std/text/regex`: done, for Minus to read
 
-1,060 lines, and it was 1,830. What helped, and may help in the next folder:
+912 lines. It was 1,830, and 1,067 after the first round. What helped, and may help in the next folder:
 
+- **Much taking apart was a sign.** In the first round, 43 times a `λ h =>` began by taking `h` apart. Nearly all of these were about two *sets of words* in general, and not about expressions: what follows after `c` in a word of `P` and then `Q`, or what a translation makes of it.
+  That is [language.hthr](../lib/std/data/list/language.hthr) now, with `P.then(Q)`, `P.many`, `P.after(c)` and `≈` for the same words. `Denotes` is said with it, and each case of an induction over expressions is one `by rw(…)`.
+- 18 of the 43 are left in the regex files and `grep.hthr`. They have in common that they say what one thing *means* that isn't a set of words yet: which bytes a character has, or that a pattern is somewhere in a line. `language.hthr` has 27 patterns in a `λ`, about two for each operation, and nobody has to write them again.
+- **Two facts about lists** came up again and again: what holds for all of `[x, ..xs]`, and for all of `map(xs, f)`. They are `List::each_cons` and `List::each_map`, each one `↔`.
 - **Definitions first.** With `Denotes` by `∃` and `∀` the five structs were gone, and with them `congr`, `move` and `mono` lemmas for each.
-- **What is left is about lists.** The case of `Star` was 40 lines about regular expressions. It rests on one fact about `flatten` now, and that is in `List`.
 - **An instance of `Setoid` with `register rw`** turns an induction over an expression into `by rw(…)` for each case.
 - **Ask what the proof needs.** `table` found the largest cut below a character, with ten lemmas on `max`. It only needs that there is a cut with the same answers: one induction.
 - **An `Option` in place of "0 means none, k + 1 means k"** made 14 arithmetic lemmas go.
 - **The type that has the proof inside.** `utf8` carried "all of these codes are valid" through 200 lines. A list of `Char` has that already.
-- `have` with a type before a `rw`, and `by ground(h, ih.mp)` for a step that only sorts cases.
+- **No `fuel`.** Two functions that call each other, each on a shorter list, read a pattern in one pass.
+- `by ground` proves a `↔` by itself, unless an `∃` in it has to be filled.
 
-What was missing in the language: [[lambda-takes-a-pattern]] (43 places), [[methods-of-a-type-that-has-a-name]], [[facts-show-a-recursion-opened]] and [[small-gaps-met-in-the-regex-files]].
-A mistake in `ground` with functions that give a function is mended.
+What was missing in the language: a `λ` with a pattern (there now), [[methods-of-a-type-that-has-a-name]], [[facts-show-a-recursion-opened]], characters as patterns ([[string-char-spec-types]]) and [[small-gaps-met-in-the-regex-files]].
+Mended on the way: `ground` with functions that give a function, `omega` where much else is in scope, `rw` with a theorem about `f` that the solver wrote as `λ x => f(x)`, and the message for a `match` that misses a case.
 
 ## 4. `↔` as a rule
 

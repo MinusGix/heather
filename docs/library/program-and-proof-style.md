@@ -243,7 +243,7 @@ theorem Regex::matches_iff(r: Regex, w: List<ℕ>): r.matches(w) ↔ r.Denotes(w
 | Instead of | Write | Today |
 | --- | --- | --- |
 | `Regex::deriv(r, c)`, `map(line, f)`, `filter(lines(text), p)` | `r.deriv(c)`, `line.map(f)`, `text.lines.filter(p)` | works for a type's own functions, also inside of a recursion. `map`, `filter` and the folds have to move into `List`, and `lines` into `Text` |
-| `Iff<A, B>`, `iff_refl()`, `iff_trans(h, k)` | `A ↔ B`, `Iff::refl`, `h.trans(k)` | works, but for `Iff::refl`, which has to be declared |
+| `Iff<A, B>`, `iff_refl()`, `iff_trans(h, k)` | `A ↔ B`, `Iff::refl`, `h.trans(k)` | works |
 | `f(x) == true`, `Bool::or(a, b)`, `Bool::select(c, a, b)` | `f(x)`, `a \|\| b`, `if c { a } else { b }` | works |
 | `Cons(x, xs)`, `Nil` | `[x, ..xs]`, `[]` | works in terms and as patterns, and goals show it like this |
 | `with (x, y)` for the results of the recursion | the call itself, `a.nullable` | works. Where a parameter changes on the way, it stands behind the arrow: `fn Denotes(r: Regex) → List<ℕ> → Type` |
@@ -261,3 +261,4 @@ used by `rw`, or as `h.left` for a step that is frequent. A proof that has to wr
 
 **Much taking apart is a sign.** A `λ` may take a pattern, `λ ⟨u, v, joined, left, right⟩ => …`. But Minus, 2026-12-24: "sometimes that much tearing apart is a sign of weirdness / lack of compositionality / inelegance". So where a proof takes five
 parts out of one fact and puts them together again as another, ask first whether a theorem is missing that goes from the one to the other in a step. It is often an `↔` for `rw`. In the regex files, that a word `u ++ v` begins with `c` is such a fact (`List::append_starts`).
+Then look once more: what does the fact speak of? There it was any two sets of words, and with a few operations on these ([language.hthr](../../lib/std/data/list/language.hthr)) the case `Seq` of the derivative went from 20 lines to `by rw(deriv_seq, Denotes, Language::after_then, f, g)`.
