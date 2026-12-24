@@ -28,7 +28,7 @@ ends there and says `== stopped at: … ==`. Otherwise it ends with
 
 Clippy stops nothing. What it says stands above that last line, with
 `== lints: passed ==` or `== lints: FAILED ==`, and a lint makes the run fail even if every
-test passes. `scripts/test --lints` runs clippy alone, in a few seconds after an edit.
+test passes. `scripts/test --lints` runs clippy and `scripts/issue check` alone, in a few seconds after an edit.
 GitHub runs the same with the newest stable Rust, whose clippy often knows more. If yours is
 older, a line says so and gives the command that uses GitHub's.
 
