@@ -83,7 +83,7 @@ namespace Prog {
                 load(loc) => (h.fst, (h.snd.fst, rec(_, r, m, h.snd.snd))),
                 store(kind, bytes) => (h.fst, (h.snd.fst, rec(_, r, _, h.snd.snd))),
                 persist(f) => (h.fst, rec(_, f(r), m, h.snd)),
-                fence(f) => (h.fst, rec(_, r, m, h.snd)),
+                fence(f) => rec(_, r, m, h),
                 _ => h
             }
         }

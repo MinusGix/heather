@@ -25,12 +25,11 @@ import x86::Thread::Pieces;
 import x86::Thread::Quiet;
 import x86::Thread::Tree;
 
-// What a program fills in: whose memory it is and where, how it stores, what it may load, and the
-// memory that it wants.
+// What a program fills in: whose memory it is and where, what it may load, and the memory that it
+// wants.
 record Fill {
     own: Rights,
     place: Placement,
-    kind: StoreKind,
     see: Seen,
     want: Bytewise
 }
@@ -87,7 +86,7 @@ namespace Prog {
                 choice(_) => (b: Bool) → rec(b, wrote),
                 translate(la, acc) => Pair<Pair<acc == Access(kind = acc.kind, privilege = Privilege::user, width = Size32Up::b64), Rights::Permits(f.own, acc.kind, la)>, Pair<rec(Translation::ok(f.place(la)), wrote), (c: PageFaultCause) → rec(Translation::pageFault(c), wrote)>>,
                 load(loc) => Sigma(|las: List<Linear>| Pair<Pair<loc == List::map(f.place, las), Each(|la| Pair<Rights::Readable(f.own, la), f.see.sure(la)>, las)>, rec(Bits::ofBytes(8 * List::length(loc), List::map(f.see.mem, las)), wrote)>),
-                store(kind, bytes) => Sigma(|s: Stored| Pair<Pair<Pair<kind == f.kind, bytes == Stored::at(f.place, s)>, Pair<Each(|x| f.own.writes(x.fst) == true, s), Stored::Agrees(f.want, s)>>, rec((), append(Stored::addresses(s), wrote))>),
+                store(kind, bytes) => Sigma(|s: Stored| Pair<Pair<bytes == Stored::at(f.place, s), Pair<Each(|x| f.own.writes(x.fst) == true, s), Stored::Agrees(f.want, s)>>, rec((), append(Stored::addresses(s), wrote))>),
                 _ => Empty
             }
         }
@@ -321,7 +320,7 @@ namespace Filling {
 namespace Prog {
     // Such a program runs, and leaves the saved registers alone. At the end the memory is the wanted one
     // where it is written, and at a fault it is torn.
-    theorem fills_runs<α>({ own: Rights }, { place: Placement }, { see: Seen }, { want: Bytewise }, { fault: Exception → Sort }, { done: α → List<Linear> → Sort }, { done': α → Regs → Bytewise → Sort }, { fault': Exception → Regs → Bytewise → Sort }, steady: (a: Linear) → see.sure(a) → see.mem(a) == want(a), r: Regs, onDone: (a: α, wrote: List<Linear>, m: Bytewise) → done(a, wrote) → Filling(see.mem, want, wrote, m) → done'(a, r, m), onFault: (e: Exception, m: Bytewise) → fault(e) → Torn(see.mem, want, m) → fault'(e, r, m), t: Prog<α>, wrote: List<Linear>, m: Bytewise, now: Filling(see.mem, want, wrote, m), h: Fills(Fill(own = own, place = place, kind = StoreKind::plain, see = see, want = want), fault, done, t, wrote)): Runs(own, place, done', fault', t, r, m) {
+    theorem fills_runs<α>({ own: Rights }, { place: Placement }, { see: Seen }, { want: Bytewise }, { fault: Exception → Sort }, { done: α → List<Linear> → Sort }, { done': α → Regs → Bytewise → Sort }, { fault': Exception → Regs → Bytewise → Sort }, steady: (a: Linear) → see.sure(a) → see.mem(a) == want(a), r: Regs, onDone: (a: α, wrote: List<Linear>, m: Bytewise) → done(a, wrote) → Filling(see.mem, want, wrote, m) → done'(a, r, m), onFault: (e: Exception, m: Bytewise) → fault(e) → Torn(see.mem, want, m) → fault'(e, r, m), t: Prog<α>, wrote: List<Linear>, m: Bytewise, now: Filling(see.mem, want, wrote, m), h: Fills(Fill(own = own, place = place, see = see, want = want), fault, done, t, wrote)): Runs(own, place, done', fault', t, r, m) {
         match t generalizing (wrote, m, now, h) {
             ret(a) => onDone(a, wrote, m, h, now),
             exit(x) => match x generalizing (h) {
@@ -348,5 +347,5 @@ namespace Prog {
     }
 
     // The same for a whole program, from the memory `m`.
-    theorem fills_all<α>({ own: Rights }, { place: Placement }, { see: Seen }, { want: Bytewise }, { fault: Exception → Sort }, { done: α → Sort }, { done': α → Regs → Bytewise → Sort }, { fault': Exception → Regs → Bytewise → Sort }, steady: (a: Linear) → see.sure(a) → see.mem(a) == want(a), r: Regs, onDone: (a: α, m: Bytewise) → done(a) → ((la: Linear) → m(la) == want(la)) → done'(a, r, m), onFault: (e: Exception, m: Bytewise) → fault(e) → Torn(see.mem, want, m) → fault'(e, r, m), t: Prog<α>, h: Fills(Fill(own = own, place = place, kind = StoreKind::plain, see = see, want = want), fault, |a, wrote| Pair<done(a), Full(see.mem, want, wrote)>, t, Nil)): Runs(own, place, done', fault', t, r, see.mem) { fills_runs(steady, r, |a, wrote, m, d, now| onDone(a, m, d.fst, Filling::ends(now, d.snd)), onFault, t, Nil, see.mem, Filling::start(see.mem, want), h) }
+    theorem fills_all<α>({ own: Rights }, { place: Placement }, { see: Seen }, { want: Bytewise }, { fault: Exception → Sort }, { done: α → Sort }, { done': α → Regs → Bytewise → Sort }, { fault': Exception → Regs → Bytewise → Sort }, steady: (a: Linear) → see.sure(a) → see.mem(a) == want(a), r: Regs, onDone: (a: α, m: Bytewise) → done(a) → ((la: Linear) → m(la) == want(la)) → done'(a, r, m), onFault: (e: Exception, m: Bytewise) → fault(e) → Torn(see.mem, want, m) → fault'(e, r, m), t: Prog<α>, h: Fills(Fill(own = own, place = place, see = see, want = want), fault, |a, wrote| Pair<done(a), Full(see.mem, want, wrote)>, t, Nil)): Runs(own, place, done', fault', t, r, see.mem) { fills_runs(steady, r, |a, wrote, m, d, now| onDone(a, m, d.fst, Filling::ends(now, d.snd)), onFault, t, Nil, see.mem, Filling::start(see.mem, want), h) }
 }

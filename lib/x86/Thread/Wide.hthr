@@ -379,7 +379,7 @@ namespace Prog {
     // The wanted memory has the bytes of `v` at `la`.
     fn Wants({ w: Nat }, want: Bytewise, la: Linear, n: Nat, v: Bits(w)) → Sort { (j: Nat) → Lt(j, n) → want(la + bv(j, 64)) == Bits::lane(v, 8, j) }
 
-    theorem fills_storePiece({ own: Rights }, { place: Placement }, { see: Seen }, { want: Bytewise }, { fault: Exception → Sort }, { w: Nat }, kind: StoreKind, la: Linear, n: Nat, v: Bits(w), wants: Wants(want, la, n, v), may: (j: Nat) → Lt(j, n) → own.writes(la + bv(j, 64)) == true, p: Piece, s: Slice(place, la, n, p), wrote: List<Linear>): Fills(Fill(own = own, place = place, kind = kind, see = see, want = want), fault, |_, wrote| Placed(la, p, wrote), Physical::storePiece(kind, v, p), wrote) {
+    theorem fills_storePiece({ own: Rights }, { place: Placement }, { see: Seen }, { want: Bytewise }, { fault: Exception → Sort }, { w: Nat }, kind: StoreKind, la: Linear, n: Nat, v: Bits(w), wants: Wants(want, la, n, v), may: (j: Nat) → Lt(j, n) → own.writes(la + bv(j, 64)) == true, p: Piece, s: Slice(place, la, n, p), wrote: List<Linear>): Fills(Fill(own = own, place = place, see = see, want = want), fault, |_, wrote| Placed(la, p, wrote), Physical::storePiece(kind, v, p), wrote) {
         let k = p.offset;
         let len = List::length(p.loc);
         let put = Stored::from(v, la + bv(k, 64), k, len);
@@ -387,15 +387,15 @@ namespace Prog {
         have bytes: Loc::place(p.loc, v >>(8 * k)) == Stored::at(place, put) = chain(map_eq(|l: Loc| Loc::place(l, v >>(8 * k)), _, _, s.loc), Stored::placed(place, v >>(8 * k), Linear::span(la + bv(k, 64), len), 0));
         have mine: Each(|x: Pair<Linear, Byte>| own.writes(x.fst) == true, put) = each_map(byte, |x: Pair<Linear, Byte>| own.writes(x.fst) == true, _, each_zip(_, la + bv(k, 64), len, 0, |j, h| eq_subst_r(|a: Linear| own.writes(a) == true, flip(Linear::plus_plus(la, k, j)), may(k + j, piece_below(k, j, len, n, h, s.fits)))));
         have agrees: Stored::Agrees(want, put) = each_map(byte, |x: Pair<Linear, Byte>| x.snd == want(x.fst), _, each_zip(_, la + bv(k, 64), len, 0, |j, h| chain(Stored::lane_up(v, k, j), chain(flip(wants(k + j, piece_below(k, j, len, n, h, s.fits))), map_eq(want, _, _, flip(Linear::plus_plus(la, k, j)))))));
-        (put, (((Refl(), bytes), (mine, agrees)), |d, h| {
+        (put, ((bytes, (mine, agrees)), |d, h| {
             let i = Stored::from_has(v, la + bv(k, 64), k, len, d, h);
             Member::left(Stored::addresses(put), wrote, eq_subst_r(|a: Linear| Member<_>(a, Stored::addresses(put)), Linear::plus_plus(la, k, d), member_map(|x: Pair<Linear, Byte>| x.fst, ((la + bv(k, 64)) + bv(d, 64), i.fst), put, i.snd)))
         }))
     }
 
-    theorem fills_storePieces({ own: Rights }, { f: Frames }, { see: Seen }, { want: Bytewise }, { w: Nat }, kind: StoreKind, la: Linear, n: Nat, v: Bits(w), wants: Wants(want, la, n, v), may: (j: Nat) → Lt(j, n) → own.writes(la + bv(j, 64)) == true, ts: List<Prog<Piece>>, h: Search(own, f, la, n, ts), wrote: List<Linear>): Fills(Fill(own = own, place = Frames::place(f), kind = kind, see = see, want = want), PageFault(own), |_, wrote| Written(la, n, wrote), forM(|t: Prog<Piece>| bind(t, |p| Physical::storePiece(kind, v, p)), ts), wrote) {
+    theorem fills_storePieces({ own: Rights }, { f: Frames }, { see: Seen }, { want: Bytewise }, { w: Nat }, kind: StoreKind, la: Linear, n: Nat, v: Bits(w), wants: Wants(want, la, n, v), may: (j: Nat) → Lt(j, n) → own.writes(la + bv(j, 64)) == true, ts: List<Prog<Piece>>, h: Search(own, f, la, n, ts), wrote: List<Linear>): Fills(Fill(own = own, place = Frames::place(f), see = see, want = want), PageFault(own), |_, wrote| Written(la, n, wrote), forM(|t: Prog<Piece>| bind(t, |p| Physical::storePiece(kind, v, p)), ts), wrote) {
         let place = Frames::place(f);
-        let fill = Fill(own = own, place = place, kind = kind, see = see, want = want);
+        let fill = Fill(own = own, place = place, see = see, want = want);
         let one = |t: Prog<Piece>| bind(t, |p| Physical::storePiece(kind, v, p));
         let xs = h.xs;
         let first = |x: Pair<Prog<Piece>, Piece>| x.fst;
@@ -413,9 +413,9 @@ namespace Prog {
 
     // A store of `v` at a linear address writes the bytes of `v`, or meets a page fault before the
     // last of them.
-    theorem fills_storeLinear({ own: Rights }, { f: Frames }, { see: Seen }, { want: Bytewise }, cpu: CpuModel, atomicity: Atomicity, kind: StoreKind, la: Linear, { w: Nat }, v: Bits(w), some: Lt(0, w / 8), wide: Le(w / 8, 4096), allows: Allows(own, AccessKind::write, la, w / 8), wants: Wants(want, la, w / 8, v), wrote: List<Linear>): Fills(Fill(own = own, place = Frames::place(f), kind = kind, see = see, want = want), PageFault(own), |_, wrote| Written(la, w / 8, wrote), Physical::storeLinear(cpu, atomicity, kind, Access::ofUser(AccessKind::write), la, v), wrote) {
+    theorem fills_storeLinear({ own: Rights }, { f: Frames }, { see: Seen }, { want: Bytewise }, cpu: CpuModel, atomicity: Atomicity, kind: StoreKind, la: Linear, { w: Nat }, v: Bits(w), some: Lt(0, w / 8), wide: Le(w / 8, 4096), allows: Allows(own, AccessKind::write, la, w / 8), wants: Wants(want, la, w / 8, v), wrote: List<Linear>): Fills(Fill(own = own, place = Frames::place(f), see = see, want = want), PageFault(own), |_, wrote| Written(la, w / 8, wrote), Physical::storeLinear(cpu, atomicity, kind, Access::ofUser(AccessKind::write), la, v), wrote) {
         let place = Frames::place(f);
-        let fill = Fill(own = own, place = place, kind = kind, see = see, want = want);
+        let fill = Fill(own = own, place = place, see = see, want = want);
         let late = if Atomicity::isMove(atomicity) { Choice::tornMoveTranslatesLate } else { Choice::partialStoreOnFault };
         let find = Physical::linearPieces(cpu, atomicity, true, late, Access::ofUser(AccessKind::write), la, w / 8);
         fills_look(f := fill, _, find, wrote, looks_within(own := own, place := place, Seen::none, see, Seen::none_within(see), find, looks_linearPieces(own := own, f := f, cpu, atomicity, true, late, AccessKind::write, la, w / 8, some, wide, allows)), |ts, h| fills_look(f := fill, |ts: List<Prog<Piece>>| forM(|t: Prog<Piece>| bind(t, |p| Physical::storePiece(kind, v, p)), ts), Physical::mayRepeat(w, ts), wrote, eq_subst_r(|us: List<Prog<Piece>>| Looks(own, place, see, PageFault(own), |ts| Search(own, f, la, w / 8, ts), Physical::mayRepeat(w, us)), flip(h.is), looks_mono(|us, k| Search::moved(h.xs, h.names, h.cover, us, k), _, looks_repeat_map(own := own, place := place, see := see, fault := PageFault(own), w, |x: Pair<Prog<Piece>, Piece>| x.fst, h.xs))), |us, k| fills_storePieces(own := own, f := f, see := see, want := want, kind, la, w / 8, v, wants, allows.each, us, k, wrote)))

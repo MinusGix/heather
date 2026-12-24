@@ -93,7 +93,7 @@ namespace Prog {
                 load(loc) => (h.fst, ((h.snd.fst.fst, Within::each(Rights::Readable(own), Rights::Readable(all), Within::readable(sub), h.fst, h.snd.fst.snd)), rec(_, r, m, kept, h.snd.snd))),
                 store(kind, bytes) => (h.fst, ((h.snd.fst.fst, Within::each(|x: Pair<Linear, Byte>| own.writes(x.fst) == true, |x: Pair<Linear, Byte>| all.writes(x.fst) == true, |x, w| sub.writes(x.fst, w), h.fst, h.snd.fst.snd)), rec(_, r, _, Within::stored(own, start, h.fst, m, h.snd.fst.snd, kept), h.snd.snd))),
                 persist(f) => (h.fst, rec(_, f(r), m, kept, h.snd)),
-                fence(f) => (h.fst, rec(_, r, m, kept, h.snd)),
+                fence(f) => rec(_, r, m, kept, h),
                 _ => h
             }
         }
