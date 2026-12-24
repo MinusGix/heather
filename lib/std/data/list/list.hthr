@@ -376,6 +376,20 @@ theorem nodup_map<A, B>(xs: List<A>, f: A → B, inj: (a: A) → (b: A) → f(a)
     }
 }
 
+theorem nodup_map_of<A, B>(xs: List<A>, f: A → B, inj: ∀ a, b: A, Mem(a, xs) → Mem(b, xs) → f(a) = f(b) → a = b, h: NoDup(xs)): NoDup(map(xs, f)) {
+    match xs generalizing (inj, h) {
+        Nil => Triv,
+        Cons(x, rest) => {
+            ⟨λ m => ?new, nodup_map_of(rest, f, λ a b l r => inj(a, b, mem_cons(a, x, rest, l), mem_cons(b, x, rest, r)), h.snd)⟩;
+            ?new := {
+                have ⟨y, hy⟩ := mem_map_inv(rest, f, f(x), m);
+                have same: y = x := inj(y, x, mem_cons(y, x, rest, hy.fst), mem_head(x, rest), hy.snd);
+                h.fst(mem_move(y, x, rest, same, hy.fst))
+            };
+        },
+    }
+}
+
 fn Dup<A>(xs: List<A>) → Sort {
     match xs {
         Nil => Empty,
@@ -1210,6 +1224,13 @@ theorem count_from_rises(k, a: ℕ): Pairwise(count_from(a, k), λ x y => x < y)
     }
 }
 
+theorem len_pos_of_mem<A>(x: A, xs: List<A>, m: Mem(x, xs)): 0 < len(xs) {
+    match xs generalizing (m) {
+        Nil => false_elim(m),
+        Cons(y, rest) => by omega,
+    }
+}
+
 theorem len_count_from(a, n: Nat): len(count_from(a, n)) == n {
     match n generalizing (a) {
         Zero => Refl(),
@@ -1331,6 +1352,17 @@ theorem append_filtered<A>(x: A, xs, ys, zs: List<A>, b: Bool, h: xs == append(y
     match b {
         true => cong_fn(Cons<A>(x), h),
         false => h
+    }
+}
+
+theorem filter_all<A>(xs: List<A>, p: A → Bool, h: ∀ a: A, Mem(a, xs) → p(a) = true): filter(xs, p) = xs {
+    match xs generalizing (h) {
+        Nil => Refl(),
+        Cons(x, rest) => {
+            have tail: filter(rest, p) = rest := filter_all(rest, p, λ a m => h(a, mem_cons(a, x, rest, m)));
+            have step: choose(p(x), Cons(x, filter(rest, p)), filter(rest, p)) = Cons(x, rest) := by rw(h(x, mem_head(x, rest)), tail);
+            step
+        },
     }
 }
 
