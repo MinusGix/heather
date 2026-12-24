@@ -160,7 +160,18 @@ namespace Hello {
     // On the full machine, in every run where the thread is undisturbed and Linux does as assumed: whatever
     // the calls so far, each was the one that `out.send(b"Hello!\n")` makes next, with the answers before
     // it. And the thread gets to the next one.
-    theorem on_machine({ n: Nat }, { cfg: Config(n) }, { own: Rights }, { run: Lts::Run<_, _>(Step::machine(Isa::x86Isa, cfg)) }, { calm: Undisturbed(_, Isa::x86Isa, cfg, Rights::using(own, features), run) }, linux: Heeds(n, cfg, Rights::using(own, features), run, calm, Linux::kernel(Rights::using(own, features))), { t: Nat }, { v: View }, at: Stands(n, cfg, Rights::using(own, features), run, calm, t, v), p: Program(Rights::using(own, features), v.rip, code), given: Given(own, v.rip, v.mem), { calls: History }, { u: Nat }, made: Made(n, cfg, Rights::using(own, features), run, calm, t, calls, u)): Pair<AsSaid(Program::Says(main), calls), AsksNext(n, cfg, Rights::using(own, features), run, calm, Program::Says(main), calls, u)> {
+    theorem on_machine(
+        { n: Nat }, { cfg: Config(n) }, { own: Rights },
+        { run: Lts::Run<_, _>(Step::machine(Isa::x86Isa, cfg)) },
+        { calm: Undisturbed(_, Isa::x86Isa, cfg, Rights::using(own, features), run) },
+        linux: Heeds(n, cfg, Rights::using(own, features), run, calm, Linux::kernel(Rights::using(own, features))),
+        { t: Nat }, { v: View }, at: Stands(n, cfg, Rights::using(own, features), run, calm, t, v),
+        p: Program(Rights::using(own, features), v.rip, code), given: Given(own, v.rip, v.mem),
+        { calls: History }, { u: Nat },
+        made: Made(n, cfg, Rights::using(own, features), run, calm, t, calls, u),
+    ):
+        Pair<AsSaid(Program::Says(main), calls), AsksNext(n, cfg, Rights::using(own, features), run, calm, Program::Says(main), calls, u)>
+    {
         let mine := Rights::using(own, features);
         calls_of_a_run(cfg, mine, run, calm, Linux::kernel(mine), linux, Refl(), Program::Says(main), λ _ _ => Empty, λ _ _ no => false_elim(no), t, v, at, Talks::allow(as_source, works(p, v, Refl(), given)), calls, u, made)
     }

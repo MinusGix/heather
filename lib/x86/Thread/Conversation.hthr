@@ -73,7 +73,14 @@ inductive Made(n: Nat, cfg: Config(n), own: Rights, run: Lts::Run<_, _>(Step::ma
 // Assumed of the kernel: if a thread is back from a call that `kernel` knows, it shows a view that is an
 // answer to it. Whether it is ever back is left open.
 record Heeds(n: Nat, cfg: Config(n), own: Rights, run: Lts::Run<_, _>(Step::machine(Isa::x86Isa, cfg)), calm: Undisturbed(_, Isa::x86Isa, cfg, own, run), kernel: Kernel) {
-    answers: (x: Nat, j: Home(n), r: Regs, v: View) → calm.runs(x) = Some(j) → run.label(x) = Label::processor(j.processor, ProcessorEvent::commit(EntryPoint::instruction, r)) → SysCall::Entered(v, r) → Sight::Of(own, v, Sight::asked(run, x, j, r)) → kernel.knows(v) → (y: Nat, k: Home(n)) → GivenBack(n, cfg, own, run, calm, x, y, k) → Sigma(λ(w: View) => Pair<kernel.answers(v, w), Stands(n, cfg, own, run, calm, y, w)>),
+    answers: (x: Nat, j: Home(n), r: Regs, v: View)
+        → calm.runs(x) = Some(j)
+        → run.label(x) = Label::processor(j.processor, ProcessorEvent::commit(EntryPoint::instruction, r))
+        → SysCall::Entered(v, r)
+        → Sight::Of(own, v, Sight::asked(run, x, j, r))
+        → kernel.knows(v)
+        → (y: Nat, k: Home(n)) → GivenBack(n, cfg, own, run, calm, x, y, k)
+        → Sigma(λ(w: View) => Pair<kernel.answers(v, w), Stands(n, cfg, own, run, calm, y, w)>),
 }
 
 // After the calls `h`, at time `u`, the thread makes another one, which `Says` allows. On the way there no
@@ -246,7 +253,20 @@ namespace Undisturbed {
 // So the first `n` calls of a run are the first `n` that the program makes with the answers it got, for
 // every `n`. A program with an end has `State` empty: its last call is one that is never answered. A server
 // gives a `State` that holds again after each round.
-theorem calls_of_a_run({ n: Nat }, cfg: Config(n), own: Rights, run: Lts::Run<_, _>(Step::machine(Isa::x86Isa, cfg)), calm: Undisturbed(_, Isa::x86Isa, cfg, own, run), kernel: Kernel, heeds: Heeds(n, cfg, own, run, calm, kernel), uses: List::contains(own.features, Feature::syscall) = true, Says: History → Sight → Sort, State: History → Views, round: (h: History, v: View) → State(h, v) → Talks(own, kernel, Says, λ h' w => Pair<State(h', w), List::length(h) < List::length(h')>, h, v), t: Nat, v: View, at: Stands(n, cfg, own, run, calm, t, v), talks: Talks(own, kernel, Says, State, Nil, v), calls: History, u: Nat, made: Made(n, cfg, own, run, calm, t, calls, u)): Pair<AsSaid(Says, calls), AsksNext(n, cfg, own, run, calm, Says, calls, u)> {
+theorem calls_of_a_run(
+    { n: Nat }, cfg: Config(n), own: Rights,
+    run: Lts::Run<_, _>(Step::machine(Isa::x86Isa, cfg)),
+    calm: Undisturbed(_, Isa::x86Isa, cfg, own, run), kernel: Kernel,
+    heeds: Heeds(n, cfg, own, run, calm, kernel),
+    uses: List::contains(own.features, Feature::syscall) = true, Says: History → Sight → Sort,
+    State: History → Views,
+    round: (h: History, v: View) → State(h, v) → Talks(own, kernel, Says, λ h' w => Pair<State(h', w), List::length(h) < List::length(h')>, h, v),
+    t: Nat, v: View, at: Stands(n, cfg, own, run, calm, t, v),
+    talks: Talks(own, kernel, Says, State, Nil, v), calls: History, u: Nat,
+    made: Made(n, cfg, own, run, calm, t, calls, u),
+):
+    Pair<AsSaid(Says, calls), AsksNext(n, cfg, own, run, calm, Says, calls, u)>
+{
     have sound: Rights::Sound(own) := at.shows.backed.placed.sound;
     let now := Undisturbed::still(calm, sound, uses, heeds, round, Undisturbed::Now(said = (), view = v, at = at, talks = talks), made);
     (now.said, (Undisturbed::next_call(calm, sound, uses, round, calls, u, now)).next)
