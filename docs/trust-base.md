@@ -105,8 +105,10 @@ are standard, but we haven't proved that ours are safe.
 
 No proof says either Rust kernel follows the rules. The evidence is that they are
 small, have never disagreed on a library proof that both could finish, and pass tests
-that feed them bad proofs. One test breaks library proofs at random and compares the
-two kernels' answers.
+that feed them bad proofs. Some tests break library proofs at random, or make up terms
+and types, and compare the two kernels' answers. The
+[review of December 2026](kernel/k1-review-2026-12.md) says what that found, which
+rules have a test and what nobody has checked.
 
 You also trust the Rust compiler, the operating system and the hardware.
 
