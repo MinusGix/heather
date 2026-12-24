@@ -120,11 +120,11 @@ fn heather_in_heather_in_the_small_kernel() { check("k1", &["k1"], &[], ALL_STEP
 
 /// Proofs about words rely on the arithmetic of the fast kernel, and the small
 /// one counts in unary. A few steps are enough to tell which they are. Some of
-/// these would finish with more. In `std/number` that is 63 of 561: 40 compute
+/// these would finish with more. In `std/number` that is 63 of 695: 40 compute
 /// with numbers, and 23 are `ring` on `Mod(n)` and equations of functions. In
 /// `std/finite` and `std/graph` it is 79: 21 compute examples, and the others
-/// are about pairs, sets and tables. In `std/memory` it is 71, nearly all about
-/// hash tables, which are structures that hold finite maps. With 20 times the
+/// are about pairs, sets and tables. In `std/memory` it is 71 about its hash
+/// tables, which are structures that hold finite maps. With 20 times the
 /// steps, 36 of the 79 finish and 26 of the 71. The trees, tries,
 /// heaps and union-find in `std/data` have 46 for the same reasons, and
 /// Fenwick trees and windows 12 more. The UTF-8 check has 28 and the edit
@@ -134,8 +134,36 @@ fn heather_in_heather_in_the_small_kernel() { check("k1", &["k1"], &[], ALL_STEP
 /// in `std/core/source`: texts, a `match` on error numbers, and equations of loops
 /// (issues/small-kernel-repeats-shared-terms.md). `std/data/lanes`, and SHA-2 by
 /// four, have 37 for the last reason: loops over buffers and what is proved of them.
+/// The heap in `std/memory`
+/// has 134: it computes with words, and more steps help few of them. One more
+/// case in the small kernel would leave 92 of those
+/// (issues/small-kernel-opens-numbers-under-succ.md).
 #[test]
 fn the_rest_of_std_in_the_small_kernel() {
     let done: Vec<_> = MATHEMATICS.into_iter().chain(["std/category", "std/cost"]).collect();
-    check("std", &["std"], &done, 5_000_000, 561)
+    check("std", &["std"], &done, 5_000_000, 695)
+}
+
+/// What `omega` proves about a shift. The small kernel would never finish if it
+/// had to open the word to see that `mul(pow(2, 9), x)` is `512 * x`.
+#[test]
+fn shifts_in_the_small_kernel() {
+    let file = std::env::temp_dir().join(format!("heather-shifts-{}.k1", std::process::id()));
+    let run = |args: &[&str]| {
+        let out = Command::new(binary()).current_dir(ROOT).args(args).arg(&file).output().unwrap();
+        let text = String::from_utf8([out.stdout, out.stderr].concat()).unwrap();
+        assert!(out.status.success(), "{text}");
+        text
+    };
+    run(&["wire", "crates/k1-cli/tests/shifts.hthr", "--root", "lib", "-o"]);
+    let text = run(&["replay", "--partial", "--json", "--fuel", "200000"]);
+    fs::remove_file(&file).unwrap();
+    let ids = |key: &str| {
+        let list = text.split(&format!("\"{key}\":")).nth(1).unwrap().trim_start_matches('[');
+        list.split([']', '}']).next().unwrap().split(',').filter_map(|id| id.trim().parse::<usize>().ok()).collect::<Vec<_>>()
+    };
+    let theorems = include_str!("shifts.hthr").lines().filter(|line| line.starts_with("theorem")).count();
+    let first = ids("entries")[0] - theorems;
+    let unfinished: Vec<_> = ids("unfinished").into_iter().chain(ids("dependent")).filter(|&id| id >= first).collect();
+    assert!(unfinished.is_empty(), "{unfinished:?} of the theorems from {first} on");
 }
