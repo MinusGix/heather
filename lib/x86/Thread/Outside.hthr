@@ -141,17 +141,19 @@ theorem About::end_or_not(P: About → Sort, ends: P(About::process), rest: (i: 
         process => ends,
         disk => rest(About::disk, Refl()),
         clock => rest(About::clock, Refl()),
+        memory => rest(About::memory, Refl()),
         file(n) => rest(About::file(n), Refl())
     }
 }
 
 namespace World {
-    // One list for each thing.
+    // One list for each thing. A program that asks for memory has a plan of another kind.
     fn each<A>(process, disk, clock: List<A>, file: Nat → List<A>) → About → List<A> {
         λ i => match i {
             process => process,
             disk => disk,
             clock => clock,
+            memory => Nil,
             file(n) => file(n)
         }
     }
@@ -258,6 +260,7 @@ namespace World {
             process => Refl(),
             disk => Refl(),
             clock => Refl(),
+            memory => Refl(),
             file(n) => match n {
                 0 => Refl(),
                 1 => Refl(),
@@ -271,6 +274,7 @@ namespace World {
             process => Refl(),
             disk => Refl(),
             clock => Refl(),
+            memory => Refl(),
             file(n) => match n {
                 0 => Refl(),
                 1 => Refl(),

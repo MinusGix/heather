@@ -44,7 +44,12 @@ fn list(names: &[String]) -> String {
 }
 
 impl Failures {
-    pub(super) fn one(label: &str, error: String) -> Self { Self { files: vec![(label.to_owned(), Failed { errors: vec![error], notes: vec![] })], waiting: BTreeSet::new() } }
+    /// The error that ended a module. If a second check found `none`, the first
+    /// one can't be right, and nobody should look for the reason in the file.
+    pub(super) fn one(label: &str, error: String, none: bool) -> Self {
+        let notes = if none { vec![format!("{label}: note: a second check, on one thread, finds no error in this file. So this is a mistake in Heather and not in the file. Please report it")] } else { vec![] };
+        Self { files: vec![(label.to_owned(), Failed { errors: vec![error], notes })], waiting: BTreeSet::new() }
+    }
 
     pub(super) fn add(&mut self, label: &str, source: &str, found: &editor::Mistakes) {
         let errors = found.errors.iter().map(|d| files::diagnostic(label, source, d.span, &d.message)).collect();

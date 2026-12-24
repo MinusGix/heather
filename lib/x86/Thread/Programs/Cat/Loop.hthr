@@ -97,6 +97,7 @@ namespace Cat {
             process => Refl(),
             disk => Refl(),
             clock => Refl(),
+            memory => Refl(),
             file(n) => Refl()
         }
     }
@@ -191,6 +192,7 @@ namespace Cat {
             process => Refl(),
             disk => Refl(),
             clock => Refl(),
+            memory => Refl(),
             file(n) => match n {
                 0 => Refl(),
                 1 => Refl(),

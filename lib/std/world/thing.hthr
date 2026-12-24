@@ -19,6 +19,9 @@ namespace Linux {
         // What this clock says. The answer is in the buffer: 8 bytes of seconds and 8 of nanoseconds.
         time(clock: BitVec(64)),
         exit(status: BitVec(64)),
+        // So many bytes more of memory, from this address on, where the program has none yet. The answer is the
+        // address, and the buffer is the new memory.
+        memory(start: BitVec(64), size: Nat),
         // Any other call: what it says in registers and in memory.
         other(number: BitVec(64), words: List<BitVec(64)>, texts: List<List<BitVec(8)>>),
     }

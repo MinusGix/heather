@@ -50,7 +50,7 @@ namespace Native {
     // Where a short code ends, if it begins low and doesn't end high.
     theorem ends_low(la: Linear, n: Nat, low: Low(la), small: Succ(n) <= pow(2, 31), end: Low(after_bytes(la, n))): BitVec::toNat(la) + n < pow(2, 47) {
         have few: n < pow(2, 64) := far_below(n, _, _, small, le_of_leb(pow(2, 31), pow(2, 64), Refl()));
-        have sum: BitVec::toNat(after_bytes(la, n)) = BitVec::toNat(la) + n := chain(BitVec::toNat_add_mod(la, BitVec::ofNat(n)), chain(map_eq(λ(m: Nat) => mod(BitVec::toNat(la) + m, bv_limit(64)), _, _, BitVec::toNat_ofNat(64, n, few)), mod_of_lt(_, _, sum_below(_, n, _, _, _, low, small, le_of_leb(pow(2, 47) + pow(2, 31), pow(2, 64), Refl())))));
+        have sum: BitVec::toNat(after_bytes(la, n)) = BitVec::toNat(la) + n := BitVec::toNat_add_mod(la, BitVec::ofNat(n)).trans(map_eq(λ(m: Nat) => mod(BitVec::toNat(la) + m, bv_limit(64)), _, _, BitVec::toNat_ofNat(64, n, few)).trans(mod_of_lt(_, _, sum_below(_, n, _, _, _, low, small, le_of_leb(pow(2, 47) + pow(2, 31), pow(2, 64), Refl())))));
         eq_subst_r(λ(k: Nat) => k < pow(2, 47), sum, end)
     }
 

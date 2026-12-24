@@ -135,7 +135,7 @@ namespace Trie<V: Type> {
             leaf => by ground(Trie::get_leaf<V>(p), Trie::get_leaf<W>(p)),
             node(o, l, r) with (left, right) => match p {
                 Nil => Trie::here_branch(o.bind(f), _, _),
-                Cons(b, q) => trans(_, _, _, cong(λ x => Trie::get(x, q), _, _, Trie::down_branch(_, _, _, b)), match b {
+                Cons(b, q) => cong(λ x => Trie::get(x, q), _, _, Trie::down_branch(_, _, _, b)).trans(match b {
                     false => left(q),
                     true => right(q)
                 }),

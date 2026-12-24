@@ -326,7 +326,7 @@ impl Module {
         match self.search(name).0 {
             Found::One(id) => Some(id),
             Found::Many => None,
-            Found::Absent => self.names.qualified(name),
+            Found::Absent => self.names.qualified(name).or_else(|| self.type_with_sign(name)),
         }
     }
 

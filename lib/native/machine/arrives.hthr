@@ -22,6 +22,7 @@ import x86::Std::List;
 import x86::Thread::Ends::{ Views };
 import x86::Thread::Linux;
 import std::world::answer::{ Answer };
+import x86::Thread::More;
 import x86::Thread::Proceeds;
 import x86::Thread::Rules;
 import x86::Thread::Steps::{ Eventually };
@@ -49,7 +50,8 @@ namespace Native {
             input => About::input,
             errors => About::errors,
             disk => About::disk,
-            clock => About::clock
+            clock => About::clock,
+            memory => About::memory
         }
     }
 
@@ -176,30 +178,36 @@ namespace Native {
         there(o: World, v: View, holds: Q(o)(v)): Walk(own, asks, Q, o, v),
         // `K` isn't empty. `gets` alone would also hold if the processor started the same
         // instruction again for ever.
-        on_its_own(o: World, v: View, K: Views, some: Exists<View>(K), gets: Eventually(own, K, v), next: (w: View) → K(w) → Walk(own, asks, Q, o, w)): Walk(own, asks, Q, o, v),
+        // It may use what it had at the start, and the memory that Linux has given it since.
+        by_itself(o: World, v: View, K: Views, some: Exists<View>(K), gets: Eventually(o.may(own), K, v), next: (w: View) → K(w) → Walk(own, asks, Q, o, w)): Walk(own, asks, Q, o, v),
         // It is at a SYSCALL that comes back, and asks something of the thing `i`. That the
         // request is about this one may need that the files have their numbers, and then they
         // have them afterwards too.
-        calls(o: World, v: View, i: About, may: asks = true, call: Linux::Asks(own, v), back: call.known.call.returns = true, about: Standing(o) → o.numbers.about(Linux::request(v)) = i, stays: Standing(o) → o.numbers.Free(Linux::request(v), (Thing::ask(o.thing(i), Linux::request(v))).fst) → Standing(World::ask(o, i, Linux::request(v))), next: (u: Spoilt) → Walk(own, asks, Q, World::ask(o, i, Linux::request(v)), Linux::behind(v, call.known.call, (Thing::ask(o.thing(i), Linux::request(v))).fst, u))): Walk(own, asks, Q, o, v)
+        asks_for(o: World, v: View, i: About, may: asks = true, call: Linux::Asks(o.may(own), v), back: call.known.call.returns = true, about: Standing(o) → o.numbers.about(Linux::request(v)) = i, stays: Standing(o) → o.numbers.Free(Linux::request(v), (Thing::ask(o.thing(i), Linux::request(v))).fst) → Standing(World::ask(o, i, Linux::request(v))), next: (u: Spoilt) → Walk(own, asks, Q, World::ask(o, i, Linux::request(v)), Linux::behind(v, call.known.call, (Thing::ask(o.thing(i), Linux::request(v))).fst, u))): Walk(own, asks, Q, o, v)
     }
 
     namespace Walk {
+        // Code that uses only what the thread had at the start.
+        theorem on_its_own({ own: Rights }, { asks: Bool }, { Q: World → Views }, o: World, v: View, K: Views, some: Exists<View>(K), gets: Eventually(own, K, v), next: (w: View) → K(w) → Walk(own, asks, Q, o, w)): Walk(own, asks, Q, o, v) { Walk::by_itself(o, v, K, some, Eventually::with_more(Rights::having_within(own, o.given), gets), next) }
+
+        theorem calls({ own: Rights }, { asks: Bool }, { Q: World → Views }, o: World, v: View, i: About, may: asks = true, call: Linux::Asks(own, v), back: call.known.call.returns = true, about: Standing(o) → o.numbers.about(Linux::request(v)) = i, stays: Standing(o) → o.numbers.Free(Linux::request(v), (Thing::ask(o.thing(i), Linux::request(v))).fst) → Standing(World::ask(o, i, Linux::request(v))), next: (u: Spoilt) → Walk(own, asks, Q, World::ask(o, i, Linux::request(v)), Linux::behind(v, call.known.call, (Thing::ask(o.thing(i), Linux::request(v))).fst, u))): Walk(own, asks, Q, o, v) { Walk::asks_for(o, v, i, may, Linux::Asks::with_more(Rights::having_within(own, o.given), call), back, about, stays, next) }
+
         theorem then({ own: Rights }, { asks: Bool }, { K, Q: World → Views }, { o: World }, { v: View }, first: Walk(own, asks, K, o, v), next: (o: World) → (w: View) → K(o)(w) → Walk(own, asks, Q, o, w)): Walk(own, asks, Q, o, v) {
             match first {
                 there(o, v, h) => next(o, v, h),
-                on_its_own(o, v, K', some, gets, _) with (later) => Walk::on_its_own(o, v, K', some, gets, later),
-                calls(o, v, i, may, call, back, about, stays, _) with (later) => Walk::calls(o, v, i, may, call, back, about, stays, later)
+                by_itself(o, v, K', some, gets, _) with (later) => Walk::by_itself(o, v, K', some, gets, later),
+                asks_for(o, v, i, may, call, back, about, stays, _) with (later) => Walk::asks_for(o, v, i, may, call, back, about, stays, later)
             }
         }
 
         // The same world, said in another way.
         theorem along({ own: Rights }, { asks: Bool }, { Q: World → Views }, { o, p: World }, { v: View }, e: o = p, h: Walk(own, asks, Q, o, v)): Walk(own, asks, Q, p, v) { J(λ(p: World)(_: o = p) => Walk(own, asks, Q, p, v), h, e) }
 
-        theorem silent({ own: Rights }, { asks: Bool }, { Q: World → Views }, { o: World }, { v: View }, never: asks = false, h: Walk(own, asks, Q, o, v)): Eventually(own, Q(o), v) {
+        theorem silent({ own: Rights }, { asks: Bool }, { Q: World → Views }, { o: World }, { v: View }, never: asks = false, h: Walk(own, asks, Q, o, v)): Eventually(o.may(own), Q(o), v) {
             match h {
                 there(o, v, h) => Eventually::now(v, h),
-                on_its_own(o, v, K, _, gets, _) with (later) => Eventually::then(gets, later),
-                calls(_, _, _, may, _, _, _, _, _) => false_elim(impossible_ft(Eq::trans(never, may)))
+                by_itself(o, v, K, _, gets, _) with (later) => Eventually::then(gets, later),
+                asks_for(_, _, _, may, _, _, _, _, _) => false_elim(impossible_ft(Eq::trans(never, may)))
             }
         }
     }

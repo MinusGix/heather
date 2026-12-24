@@ -1,6 +1,6 @@
 ---
 title: A second try at a proof changes how its statement is written
-status: open
+status: closed
 labels: [elaborator,bug]
 area: language
 created: 2026-12-24
@@ -35,3 +35,10 @@ Until then, `scripts/equations` doesn't use the bare `h` in files with a `regist
 ## Done when
 
 The second spelling in `forms.hthr` gives the same declaration as the first, but for the proof, by `scripts/same-terms`.
+
+## What was done
+
+The statement is now read once (`Module::stating`): what the second and the third try change holds only for the proof, unless the statement itself is what failed. The two spellings in `forms.hthr` give the same statement, by
+`scripts/same-terms`: "0 say something else, 1 have another proof". Before, 1 said something else.
+
+It mattered for more than `read`. Several threads check a module, and those that don't prove a theorem read its statement the first way. So they could disagree with the one that proved it.

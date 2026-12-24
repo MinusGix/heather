@@ -1,6 +1,6 @@
 ---
 title: A goal that is a field of a known instance is not opened
-status: open
+status: closed
 labels: [elaborator,proofs,ergonomics]
 area: language
 milestone: [lang-proof-modularity]
@@ -47,3 +47,9 @@ After `λ i a h so_far =>` the goal is readable. In a loop over a word, the roun
 In `goal_by` of `crates/elab-v2-arena/src/goals.rs`, and where a goal is shown: while the head of a goal is a field of an instance that is known, put what the instance says in its place, and then compute the applications of a lambda (`beta`). Nothing else should be unfolded, since names such as `Found(xs, c, n)` are what one wants to read.
 
 If a class could have parameters that the instance determines, the class could say this itself. The previous toolchain had them as `out` ([class-out-parameters](class-out-parameters.md)). In K1 only `Operator::Source` works that way (`finds_rest` in `instance.rs`).
+
+## Done
+
+2026-12-24. `stated` in `crates/elab-v2-arena/src/calls.rs` puts what the instance says in the place of such a field, everywhere in a goal, and computes the applications of a lambda there. A goal after `apply`, a goal or hypothesis in a message, and what a tactic or a `λ` gets all go through it. A field with a sign, such as `x ≈ y` or `x <= y`, stays as it is written, and so does a field of an instance that isn't known.
+
+A name of a variable in the instance is lost: `∀ x: ℕ, x < f(x)` shows as `(n: Nat) -> n < …`. The kernel's terms have no names.

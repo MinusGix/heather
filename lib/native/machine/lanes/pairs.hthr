@@ -17,7 +17,7 @@ namespace Native {
         theorem mixed_lane(half: Half, l: Lane, a, b: Bits(128), i: Nat, less: i < 128 / Lane::bits(l)):
             Bits::lane(two_value(VecTwo::two_mixed(half, l), a, b), Lane::bits(l), i) = Bits::lane(if beq(i % 2, 0) { a } else { b }, Lane::bits(l), ((Half::index(half) * (128 / Lane::bits(l))) + i) / 2)
         {
-            chain(cong_fn(λ(z: Bits(128)) => Bits::lane(z, Lane::bits(l), i), Lanes::one_block(Shuffle::unpackBlock(half, Lane::bits(l)), a, b)), Shuffle::unpacked(half, Lane::bits(l), a, b, i, less))
+            cong_fn(λ(z: Bits(128)) => Bits::lane(z, Lane::bits(l), i), Lanes::one_block(Shuffle::unpackBlock(half, Lane::bits(l)), a, b)).trans(Shuffle::unpacked(half, Lane::bits(l), a, b, i, less))
         }
 
         // Which half of the lanes a register of the result has.
@@ -45,16 +45,12 @@ namespace Native {
 
         theorem even_lane(half: Half, l: Lane, p: Nat, parts: 128 / Lane::bits(l) = 2 * p, a, b: Bits(128), j: Nat, less: j < p): Bits::lane(two_value(VecTwo::two_mixed(half, l), a, b), Lane::bits(l), 2 * j + 0) = Bits::lane(a, Lane::bits(l), start_of(half, p) + j) {
             have even: beq((2 * j + 0) % 2, 0) = true := cong_fn(λ(r: Nat) => beq(r, 0), even_rest(j));
-            chain(mixed_lane(half, l, a, b, 2 * j + 0, eq_subst_l(λ(n: Nat) => 2 * j + 0 < n, parts, by omega)),
-                chain(cong_fn(λ(c: Bool) => Bits::lane(if c { a } else { b }, Lane::bits(l), ((Half::index(half) * (128 / Lane::bits(l))) + (2 * j + 0)) / 2), even),
-                    cong_fn(Bits::lane(a, Lane::bits(l)), chain(cong_fn(λ(n: Nat) => ((Half::index(half) * n) + (2 * j + 0)) / 2, parts), even_half(_, _, j, starts_at(half, p))))))
+            mixed_lane(half, l, a, b, 2 * j + 0, eq_subst_l(λ(n: Nat) => 2 * j + 0 < n, parts, by omega)).trans(cong_fn(λ(c: Bool) => Bits::lane(if c { a } else { b }, Lane::bits(l), ((Half::index(half) * (128 / Lane::bits(l))) + (2 * j + 0)) / 2), even).trans(cong_fn(Bits::lane(a, Lane::bits(l)), cong_fn(λ(n: Nat) => ((Half::index(half) * n) + (2 * j + 0)) / 2, parts).trans(even_half(_, _, j, starts_at(half, p))))))
         }
 
         theorem odd_lane(half: Half, l: Lane, p: Nat, parts: 128 / Lane::bits(l) = 2 * p, a, b: Bits(128), j: Nat, less: j < p): Bits::lane(two_value(VecTwo::two_mixed(half, l), a, b), Lane::bits(l), 2 * j + 1) = Bits::lane(b, Lane::bits(l), start_of(half, p) + j) {
             have odd: beq((2 * j + 1) % 2, 0) = false := cong_fn(λ(r: Nat) => beq(r, 0), odd_rest(j));
-            chain(mixed_lane(half, l, a, b, 2 * j + 1, eq_subst_l(λ(n: Nat) => 2 * j + 1 < n, parts, by omega)),
-                chain(cong_fn(λ(c: Bool) => Bits::lane(if c { a } else { b }, Lane::bits(l), ((Half::index(half) * (128 / Lane::bits(l))) + (2 * j + 1)) / 2), odd),
-                    cong_fn(Bits::lane(b, Lane::bits(l)), chain(cong_fn(λ(n: Nat) => ((Half::index(half) * n) + (2 * j + 1)) / 2, parts), odd_half(_, _, j, starts_at(half, p))))))
+            mixed_lane(half, l, a, b, 2 * j + 1, eq_subst_l(λ(n: Nat) => 2 * j + 1 < n, parts, by omega)).trans(cong_fn(λ(c: Bool) => Bits::lane(if c { a } else { b }, Lane::bits(l), ((Half::index(half) * (128 / Lane::bits(l))) + (2 * j + 1)) / 2), odd).trans(cong_fn(Bits::lane(b, Lane::bits(l)), cong_fn(λ(n: Nat) => ((Half::index(half) * n) + (2 * j + 1)) / 2, parts).trans(odd_half(_, _, j, starts_at(half, p))))))
         }
 
         // **A lane of the result is a pair,** one word from each register.
@@ -64,15 +60,15 @@ namespace Native {
             match w generalizing (h, less) {
                 w8 => {
                     let r := two_value(VecTwo::two_mixed(half, Lane::b8), a, b);
-                    chain(two_halves_8(Bits::lane(r, 16, j)), cong_args(pair_of(16), chain(Lanes::inner(r, 16, 8, 2, j, 0, Refl(), by omega), even_lane(half, Lane::b8, 8, Refl(), a, b, j, less)), chain(Lanes::inner(r, 16, 8, 2, j, 1, Refl(), by omega), odd_lane(half, Lane::b8, 8, Refl(), a, b, j, less))))
+                    two_halves_8(Bits::lane(r, 16, j)).trans(cong_args(pair_of(16), Lanes::inner(r, 16, 8, 2, j, 0, Refl(), by omega).trans(even_lane(half, Lane::b8, 8, Refl(), a, b, j, less)), Lanes::inner(r, 16, 8, 2, j, 1, Refl(), by omega).trans(odd_lane(half, Lane::b8, 8, Refl(), a, b, j, less))))
                 },
                 w16 => {
                     let r := two_value(VecTwo::two_mixed(half, Lane::b16), a, b);
-                    chain(two_halves_16(Bits::lane(r, 32, j)), cong_args(pair_of(32), chain(Lanes::inner(r, 32, 16, 2, j, 0, Refl(), by omega), even_lane(half, Lane::b16, 4, Refl(), a, b, j, less)), chain(Lanes::inner(r, 32, 16, 2, j, 1, Refl(), by omega), odd_lane(half, Lane::b16, 4, Refl(), a, b, j, less))))
+                    two_halves_16(Bits::lane(r, 32, j)).trans(cong_args(pair_of(32), Lanes::inner(r, 32, 16, 2, j, 0, Refl(), by omega).trans(even_lane(half, Lane::b16, 4, Refl(), a, b, j, less)), Lanes::inner(r, 32, 16, 2, j, 1, Refl(), by omega).trans(odd_lane(half, Lane::b16, 4, Refl(), a, b, j, less))))
                 },
                 w32 => {
                     let r := two_value(VecTwo::two_mixed(half, Lane::b32), a, b);
-                    chain(two_halves_32(Bits::lane(r, 64, j)), cong_args(pair_of(64), chain(Lanes::inner(r, 64, 32, 2, j, 0, Refl(), by omega), even_lane(half, Lane::b32, 2, Refl(), a, b, j, less)), chain(Lanes::inner(r, 64, 32, 2, j, 1, Refl(), by omega), odd_lane(half, Lane::b32, 2, Refl(), a, b, j, less))))
+                    two_halves_32(Bits::lane(r, 64, j)).trans(cong_args(pair_of(64), Lanes::inner(r, 64, 32, 2, j, 0, Refl(), by omega).trans(even_lane(half, Lane::b32, 2, Refl(), a, b, j, less)), Lanes::inner(r, 64, 32, 2, j, 1, Refl(), by omega).trans(odd_lane(half, Lane::b32, 2, Refl(), a, b, j, less))))
                 },
                 w64 => impossible_ft(h)
             }
@@ -101,13 +97,13 @@ namespace Native {
             have start: start_of(half_at(q), p) = mul(mod(q, 2), p) := match e: mod(q, 2) generalizing (less) {
                 Zero => Refl(),
                 Succ(m) => match m generalizing (less) {
-                    Zero => flip(mul_left_one(p)),
+                    Zero => mul_left_one(p),
                     Succ(m) => false_elim(by omega)
                 }
             };
             let k := div(q, 2);
             have twice: mul(k, p + p) = mul(k, p) + mul(k, p) := mul_add_distr(k, p, p);
-            have whole: mul(q, p) = mul(k, p) + mul(k, p) + mul(mod(q, 2), p) := chain(cong_fn(λ(q: Nat) => mul(q, p), (by omega: q = k + k + mod(q, 2))), chain(add_mul_distr(k + k, mod(q, 2), p), cong_fn(λ(m: Nat) => m + mul(mod(q, 2), p), add_mul_distr(k, k, p))));
+            have whole: mul(q, p) = mul(k, p) + mul(k, p) + mul(mod(q, 2), p) := cong_fn(λ(q: Nat) => mul(q, p), (by omega: q = k + k + mod(q, 2))).trans(add_mul_distr(k + k, mod(q, 2), p).trans(cong_fn(λ(m: Nat) => m + mul(mod(q, 2), p), add_mul_distr(k, k, p))));
             by omega
         }
 
@@ -130,9 +126,8 @@ namespace Native {
                 let p := lanes_in(wider(w));
                 let i := start_of(half_at(q), p) + j;
                 have inside: i < lanes_in(w) := eq_subst_r(λ(m: Nat) => i < m, two_of_each(w, h), start_in(q, p, j, below));
-                have here: mul(k, lanes_in(w)) + i = mul(q, p) + j := chain(cong_fn(λ(m: Nat) => mul(k, m) + i, two_of_each(w, h)), same_lane(p, q, j));
-                chain(cong_fn(nth((Lanes::both(pair_of(bits(wider(w))), x, y)).items), flip(here)), chain(nth_pairwise(pair_of(bits(wider(w))), x.items, y.items, mul(k, lanes_in(w)) + i, e(k, half_less(q, count, less))(i, inside), g(k, half_less(q, count, less))(i, inside)),
-                    cong_fn(λ v => Some(v), flip(pair_lane(half_at(q), w, h, _, _, j, below)))))
+                have here: mul(k, lanes_in(w)) + i = mul(q, p) + j := cong_fn(λ(m: Nat) => mul(k, m) + i, two_of_each(w, h)).trans(same_lane(p, q, j));
+                Eq::trans(cong_fn(nth((Lanes::both(pair_of(bits(wider(w))), x, y)).items), here), nth_pairwise(pair_of(bits(wider(w))), x.items, y.items, mul(k, lanes_in(w)) + i, e(k, half_less(q, count, less))(i, inside), g(k, half_less(q, count, less))(i, inside)).trans(cong_fn(λ v => Some(v), pair_lane(half_at(q), w, h, _, _, j, below).symm)))
             })
         }
 

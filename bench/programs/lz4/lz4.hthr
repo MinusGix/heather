@@ -1,0 +1,104 @@
+// Decode a block of LZ4: a number of bytes as they are, then a copy of some that are already out, and so on.
+import std::word;
+import std::data::list::buffer;
+import native::native;
+import native::forms;
+
+struct Length {
+    value: u64,
+    after: u64
+}
+
+// A length starts with 4 bits. If they are 15, bytes follow that are added, up to one that isn't 255.
+fn length(xs: List<u8>, n, i, start: u64, fits: n.toNat() <= len(xs)) → Length {
+    let mut value = start;
+    let mut i = i;
+    if start == 15 {
+        while i < n && xs[i] == 255 {
+            value := value + 255;
+            i := i + 1;
+        }
+        if i < n {
+            value := value + xs[i].resize(64);
+            i := i + 1;
+        }
+    }
+    Length { value: value, after: i }
+}
+
+// Copy `count` bytes of `xs`, from place `j` on, to place `o`.
+fn put_plain(m: Nat, out: &mut Buffer(u8, m), xs: List<u8>, o, j, count: u64, fits: o.toNat() + count.toNat() <= m, there: j.toNat() + count.toNat() <= len(xs), small: m < 2 ^ 64) → Unit {
+    for k in count {
+        out[o + k] := xs[j + k];
+    }
+}
+
+// Copy `count` bytes that are already out, from `back` places before `o`. The two may overlap: then a pattern is repeated.
+fn put_again(m: Nat, out: &mut Buffer(u8, m), o, back, count: u64, fits: o.toNat() + count.toNat() <= m, there: back <= o, some: 0 < back, small: m < 2 ^ 64) → Unit {
+    for k in count {
+        out[o + k] := out[o + k - back];
+    }
+}
+
+// Where the next part starts, how many bytes are out, and whether all was well so far.
+struct Next {
+    i: u64,
+    o: u64,
+    good: Bool
+}
+
+// workaround: [[loop-ends-through-three-ifs]]. This would be the body of the loop in `lz4`.
+// One part: bytes as they are, and a copy, but for the last part, which has none.
+fn part(m: Nat, out: &mut Buffer(u8, m), xs: List<u8>, n, i, o, end: u64, fits: n.toNat() <= len(xs), some: i < n, room: end.toNat() == m) → Next {
+    let broken = Next { i: n, o: o, good: false };
+    let token = xs[i];
+    let plain = length(xs, n, i + 1, (token >> 4).resize(64), fits);
+    let j = plain.after;
+    if j <= n && plain.value <= n - j && o <= end && plain.value <= end - o {
+        put_plain(m, &mut out, xs, o, j, plain.value, by omega, by omega, by omega);
+        let o = o + plain.value;
+        let i = j + plain.value;
+        if i == n {
+            Next { i: n, o: o, good: true }
+        } else if 2 < n - i {
+            let back = xs[i].resize(64) | xs[i + 1].resize(64) << 8;
+            let same = length(xs, n, i + 2, (token & 15).resize(64), fits);
+            if 0 < back && back <= o && same.value < end - o && 4 <= end - o - same.value {
+                put_again(m, &mut out, o, back, same.value + 4, by omega, by omega, by omega, by omega);
+                Next { i: same.after, o: o + same.value + 4, good: true }
+            } else {
+                broken
+            }
+        } else {
+            broken
+        }
+    } else {
+        broken
+    }
+}
+
+fn part::native → Native(part) { by read }
+
+register native part::native;
+
+// The answer is how many bytes came out, or `None` if the block is broken or the room too small.
+fn lz4(m: u64, out: &mut Buffer(u8, m.toNat()), xs: List<u8>, n: u64, fits: n.toNat() <= len(xs)) → Option<u64> {
+    let mut i: u64 = 0;
+    let mut o: u64 = 0;
+    let mut good = true;
+    while i < n {
+        let next = part(m.toNat(), &mut out, xs, n, i, o, m, fits, by omega, Refl());
+        o := next.o;
+        good := good && next.good && i < next.i;
+        // Each part moves on. This test says so.
+        i := if i < next.i { next.i } else { n };
+    }
+    if good { Some(o) } else { None }
+}
+
+// C can't receive an answer besides a buffer, so this one gives back only the bytes.
+fn lz4_into(to, xs: List<u8>, m, n: u64, room: m.toNat() <= len(to), fits: n.toNat() <= len(xs)) → List<u8> {
+    let mut out: Buffer(u8, m.toNat()) = Buffer::mk(to, room);
+    let _ = lz4(m, &mut out, xs, n, fits);
+    out.items
+}

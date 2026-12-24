@@ -55,7 +55,7 @@ namespace Started {
     theorem begins(v: View): Linux::Begins(Hello::program, command, stack, view(v)) {
         let top := stack.top;
         Linux::Begins(
-            entry = Refl(), parts = from_file, apart = Image::apart(_, stack, Refl()), ends = le_of_leb(_, _, Refl()), enough = le_of_leb(_, _, Refl()), top = Refl(), even = Refl(),
+            entry = Refl(), parts = from_file, apart = Image::apart(_, stack, Refl()), ends = le_of_leb(_, _, Refl()), high = le_of_leb(_, _, Refl()), enough = le_of_leb(_, _, Refl()), top = Refl(), even = Refl(),
             count = word_at(0, 3, Refl(), Refl()),
             words = ((bv(top + 64, 64), (word_at(8, top + 64, Refl(), Refl()), text_at(64, _, Refl(), Refl(), Refl()))), ((bv(top + 72, 64), (word_at(16, top + 72, Refl(), Refl()), text_at(72, _, Refl(), Refl(), Refl()))), ((bv(top + 74, 64), (word_at(24, top + 74, Refl(), Refl()), text_at(74, _, Refl(), Refl(), Refl()))), word_at(32, 0, Refl(), Refl())))),
             settings = ((bv(top + 77, 64), (word_at(40, top + 77, Refl(), Refl()), text_at(77, _, Refl(), Refl(), Refl()))), word_at(48, 0, Refl(), Refl()))

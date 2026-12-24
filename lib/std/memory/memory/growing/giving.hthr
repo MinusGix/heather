@@ -1,0 +1,149 @@
+// Giving a block back to its piece.
+import std::word;
+import std::num;
+import std::num::eq_unique;
+import std::core::condition;
+import std::data::list::list;
+import std::data::list::window;
+import std::memory::lists;
+import std::memory::middle;
+import std::memory::memory;
+import std::memory::space;
+import std::memory::heap;
+import std::memory::heap::table;
+import std::memory::heap::blocks;
+import std::memory::heap::contents;
+import std::memory::heap::whole;
+import std::memory::heap::in_place;
+import std::memory::memory::inside;
+import std::memory::memory::growing;
+import self::pieces;
+import self::held;
+import self::taking;
+
+// The block at `b` is gone, and all others are as before.
+struct Without(ps: List<Piece>, b: Nat, after: Growing) {
+    qs: List<Piece>,
+    held: Held(after.space.words, after.long.toNat(), qs),
+    blocks: ∀ c: Nat, look(qs)(c) = (look(ps).with (b, None))(c)
+}
+
+theorem Growing::give_piece_right(h: Growing, ps: List<Piece>, held: Held(h.space.words, h.long.toNat(), ps), i: Nat, p: Piece, at: nth(ps, i) = Some(p), start: u64, is: start.toNat() = p.start, fits: p.start + p.size <= h.long.toNat(), c, n: u64, ws: List<u64>, had: p.heap.block(c.toNat()) = Some(ws), size_is: len(ws) = n.toNat(), t: PieceThere(start, p.count, h.long)): Without(ps, p.start + c.toNat(), Growing::give_piece(h, start, p.count, c, n, t)) {
+    let size := 512 * p.count;
+    let f := λ(ws: List<u64>)(long: len(ws) = size.toNat()) => piece_give(ws, p.count, c, n, t.region, long);
+    let keeps: (∀ ws: List<u64>, ∀ long: len(ws) = size.toNat(), len((f(ws, long)).snd) = size.toNat()) := λ ws long => piece_give_long(ws, p.count, c, n, t.region, long);
+    have big: size.toNat() = p.size := as_words(few_pages(fits, h.small));
+    let mine := held.stored(i, len(ps) - (i + 1), p, at, {
+        have low := nth_some_below(ps, i, p, at);
+        by omega
+    });
+    let part := Space::part(h.space, start, size);
+    have part_long: len(part) = size.toNat() := Space::part_len(h.space, start, size, h.has(t.there));
+    have words: part = p.words := Space::part_is(h.space, start, size).trans({
+        rw(is, big);
+        mine.here
+    });
+    let gone := p.heap.give(c.toNat(), len(ws));
+    have says: gone.room = Room::give(p.heap.room, c, n) := State::give_says(p.heap, c, n, ws, had, size_is);
+    let after := Growing::give_piece(h, start, p.count, c, n, t);
+    have on := h.on_words(start, size, t.there, f, keeps);
+    have same: (f(part, Space::part_len(h.space, start, size, h.has(t.there)))).snd = gone.room.pages.words := Eq::trans(cong(λ(r: Room<Alone(p.count), p.count>) => (Room::give(r, c, n)).pages.words, _, _, piece_is(p.heap.room, part, t.region, _, words)), cong(λ(r: Room<Alone(p.count), p.count>) => r.pages.words, _, _, says));
+    have now: after.space.words = put_window(h.space.words, p.start, gone.room.pages.words) := on.trans(cong(λ(ws: List<u64>) => put_window(h.space.words, start.toNat(), ws), _, _, same).trans(cong(λ(k: Nat) => put_window(h.space.words, k, gone.room.pages.words), _, _, is)));
+    have gone_long: len(gone.room.pages.words) = p.size := cong(λ(ws: List<u64>) => len(ws), _, _, same.symm).trans(keeps(part, _).trans(big));
+    have known := h.known;
+    have ⟨here, others⟩ := piece_written(words := h.space.words, ws := gone.room.pages.words, at := p.start, gone_long, by omega);
+    let q := Piece::mk(p.start, p.count, gone);
+    Without {
+        qs: replace(ps, i, q),
+        held: {
+            rw(now);
+            held.changed(i, p, q, at, Refl(), Refl(), _, here, others)
+        },
+        blocks: λ d => look_changed(ps, held.order, i, p, q, at, Refl(), Refl(), c.toNat(), State::block_low(p.heap, _, ws, had), None, State::give_right(p.heap, c.toNat(), ws, had), d)
+    }
+}
+
+theorem Growing::give_to_right(h: Growing, ps: List<Piece>, held: Held(h.space.words, h.long.toNat(), ps), i: Nat, p: Piece, at: nth(ps, i) = Some(p), start: u64, is: start.toNat() = p.start, fits: p.start + p.size <= h.long.toNat(), yes: is_piece(start, p.count, h.long) = true, b, n: u64, from: p.start <= b.toNat(), ws: List<u64>, had: p.heap.block(b.toNat() - p.start) = Some(ws), size_is: len(ws) = n.toNat()): Without(ps, b.toNat(), Growing::give_to(h, start, p.count, b, n)) {
+    have c: (b - start).toNat() = b.toNat() - p.start := by omega;
+    have there: p.start + (b - start).toNat() = b.toNat() := by omega;
+    rw(Growing::give_to);
+    Bool::if_both(is_piece(start, p.count, h.long), λ y => Growing::give_piece(h, start, p.count, b - start, n, piece_there(y)), λ _ => h, λ after => Without(ps, b.toNat(), after), λ y => eq_subst_r(λ(m: Nat) => Without(ps, m, Growing::give_piece(h, start, p.count, b - start, n, piece_there(y))), there, h.give_piece_right(ps, held, i, p, at, start, is, fits, b - start, n, ws, eq_subst_l(λ(m: Nat) => p.heap.block(m) = Some(ws), c, had), size_is, piece_there(y))), λ no => false_elim(clash(Eq::trans(no, yes))))
+}
+
+// # Finding the piece
+fn Given_back(h: Growing, ps: List<Piece>, b: Nat, at, k: Nat, after: Growing, found: Bool) → Type {
+    match found {
+        false => Pair<after = h, k <= at>,
+        true => Without(ps, b, after)
+    }
+}
+
+// One round of `give`.
+fn give_round(k, b, n, i: u64, g: Growing, found: Bool) → (self: Growing, found: Bool) {
+    let next := Growing::give_if(g, found, k - 1 - i, b, n);
+    if ! found { (next.fst, next.snd) } else { (g, found) }
+}
+
+theorem give_round_right(h: Growing, ps: List<Piece>, held: Held(h.space.words, h.long.toNat(), ps), k: u64, size: k.toNat() = len(ps), b, n: u64, ws: List<u64>, had: look(ps)(b.toNat()) = Some(ws), size_is: len(ws) = n.toNat(), f: Its_piece(ps, b.toNat()), i: u64, low: i < k, g: Growing, found: Bool, so_far: Given_back(h, ps, b.toNat(), f.i, i.toNat(), g, found)): Given_back(h, ps, b.toNat(), f.i, Succ(i.toNat()), (give_round(k, b, n, i, g, found)).fst, (give_round(k, b, n, i, g, found)).snd) {
+    match found generalizing (so_far) {
+        true => so_far,
+        false => {
+            have ⟨same, up⟩ := so_far;
+            rw(same);
+            have inside: i.toNat() < len(ps) := eq_subst_r(λ(m: Nat) => i.toNat() < m, size, low);
+            let p := list_at(ps, i.toNat(), inside);
+            have at: nth(ps, i.toNat()) = Some(p) := at_nth(ps, i.toNat(), inside);
+            let j := k - 1 - i;
+            let r := held.reads(h, ps, i.toNat(), p, at, j, from_newest(low, size));
+            rw(give_round, Growing::give_if);
+            if here: h.start_of(j) <= b {
+                have from: p.start <= b.toNat() := {
+                    have word := r.word;
+                    rw(r.start) in here;
+                    by omega
+                };
+                have is: f.i = i.toNat() := match lt_or_ge(i.toNat(), f.i) {
+                    Inl(newer) => {
+                        have far := f.newer(i.toNat(), p, newer, at);
+                        false_elim(by omega)
+                    },
+                    Inr(old) => by omega
+                };
+                have same_piece: f.p = p := Option::some_inj(_, _, Eq::trans(f.at, cong(λ(i: Nat) => nth(ps, i), _, _, is).trans(at)));
+                have mine: p.heap.block(b.toNat() - p.start) = Some(ws) := eq_subst_r(λ(p: Piece) => p.heap.block(b.toNat() - p.start) = Some(ws), same_piece, Eq::trans(f.is, had));
+                rw(Growing::give_in, r.start, r.count);
+                h.give_to_right(ps, held, i.toNat(), p, at, _, r.word, r.fits, r.yes, b, n, from, ws, mine, size_is)
+            } else {
+                have not: ¬(i.toNat() = f.i) := λ is => {
+                    have same_piece: f.p = p := Option::some_inj(_, _, Eq::trans(f.at, cong(λ(i: Nat) => nth(ps, i), _, _, is.symm).trans(at)));
+                    have from: p.start <= b.toNat() := eq_subst_r(λ(p: Piece) => p.start <= b.toNat(), same_piece, f.from);
+                    have word := r.word;
+                    rw(r.start) in here;
+                    here(by omega)
+                };
+                (Refl(), by omega)
+            }
+        }
+    }
+}
+
+theorem given_end({ h: Growing }, { ps: List<Piece> }, { b, at, k: Nat }, size: k = len(ps), low: at < len(ps), after: Growing, found: Bool, all: Given_back(h, ps, b, at, k, after, found)): Without(ps, b, after) {
+    match found generalizing (all) {
+        true => all,
+        false => {
+            have ⟨_, up⟩ := all;
+            false_elim(by omega)
+        }
+    }
+}
+
+theorem Growing::give_right(h: Growing, ps: List<Piece>, held: Held(h.space.words, h.long.toNat(), ps), b, n: u64, ws: List<u64>, had: look(ps)(b.toNat()) = Some(ws), size_is: len(ws) = n.toNat()): Without(ps, b.toNat(), Growing::give(h, b, n)) {
+    let k := h.pieces();
+    have size: k.toNat() = len(ps) := Has_pieces::pieces(h, ps, Inr(held));
+    let f := find_piece(ps, b.toNat(), ws, had);
+    let end := Loop::run(Growing::give::loop(h, b, n), (0, (h, false)));
+    have rounds: Given_back(h, ps, b.toNat(), f.i, k.toNat(), end.fst, end.snd) := Loop::words_rule(body := λ i s _ => give_round(k, b, n, i, s.fst, s.snd), Growing::give::loop(h, b, n), Refl(), λ m s => Given_back(h, ps, b.toNat(), f.i, m, s.fst, s.snd), λ i s low so_far => give_round_right(h, ps, held, k, size, b, n, ws, had, size_is, f, i, low, s.fst, s.snd, so_far), (h, false), (Refl(), by omega));
+    have low := nth_some_below(ps, f.i, f.p, f.at);
+    rw(Growing::give);
+    given_end(size, low, _, _, rounds)
+}
