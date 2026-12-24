@@ -1,0 +1,116 @@
+// **`Step_right`: the new program does what the old one does, or it runs out.**
+import std::core;
+import std::core::bool::{ impossible_tf };
+import std::num::nat;
+import std::word;
+import std::data::list::list;
+import native::table;
+import native::value;
+import native::scope;
+import native::op;
+import native::code;
+import native::program;
+import native::outside;
+import native::owning::op;
+import native::owning::written;
+import native::owning::memory;
+import native::owning::memory_says;
+import self::one_block;
+import self::raw_runs;
+import self::ends;
+import self::in_step;
+import self::five_in_step;
+import self::giving_back;
+import self::labels;
+import self::handing_on;
+import self::leaving;
+import self::coming;
+import self::arriving;
+import self::asks_right;
+import self::control_says;
+import self::five_ends;
+import self::control_right;
+import self::loops_right;
+import self::ops_right;
+import self::blocks_right;
+import self::take_right;
+import self::after_call;
+import self::ways_back;
+import self::call_args;
+import native::owning::outline;
+import self::one_way_back;
+import self::calls_in_code;
+import self::any_call;
+import self::starting;
+
+namespace Native {
+    namespace Owning {
+        namespace InHeap {
+            // # The start of a routine
+            theorem sent_in_blocks(good: Bool, us: List<Ty>): (takes: List<Bool>) → (blocks: List<Option<Nat>>) → (c: Nat) → Places::has(sent_blocks(good, us)(takes, blocks), c) == true → Places::has(there_are(blocks), c) == true {
+                match us {
+                    Nil => |_, _, _, no| impossible_tf(no.symm),
+                    Cons(u, us) with (ih) => |takes, blocks, c, in_| {
+                        let takes2 = Places::Short::tail(takes);
+                        match e: is_block(u) {
+                            false => ih(takes2, blocks, c, (mapped(|xs: List<Nat>| Places::has(xs, c), sent_plain(good, u, us, takes, blocks, e))).symm.trans(in_)),
+                            true => match blocks generalizing (in_) {
+                                Nil => impossible_tf(in_.symm.trans(mapped(|b: Bool| Places::has(on_side(b, Nil, sent_blocks(good, us)(takes2, Nil)), c), e))),
+                                Cons(b, blocks) => {
+                                    have in2: Places::has(also_at(good, Places::at_or(takes, false)(0), b, sent_blocks(good, us)(takes2, blocks)), c) == true = (mapped(|xs: List<Nat>| Places::has(xs, c), sent_block(good, u, us, takes, b, blocks, e))).symm.trans(in_);
+                                    match b generalizing (in2) {
+                                        None => ih(takes2, blocks, c, in2),
+                                        Some(at_) => match in_also(same_bit(good, Places::at_or(takes, false)(0)), at_, sent_blocks(good, us)(takes2, blocks), c, in2) {
+                                            Inl(here) => (mapped(Places::has(Cons(at_, there_are(blocks))), here.snd)).trans(has_cons_here(at_, there_are(blocks))),
+                                            Inr(later) => also_in(true, at_, there_are(blocks), c, ih(takes2, blocks, c, later))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            fn nothing → Table<Value> { Table::empty() }
+
+            theorem start_size(a, b, c: Nat): 0 + a + b + c == a + b + c { by omega }
+
+            theorem start_in_step<X>(C: Heap_code, H: Heap_is::<X>(C), was: Contents(), m: X, holds: H.Holds(m, was), takes: List<Bool>, zs, new: List<Value>, blocks: List<Option<Nat>>, k: Kept(was, zs, new, blocks), apart: Sent_apart(sent_blocks(true, types(zs))(takes, blocks), sent_blocks(false, types(zs))(takes, blocks))): In_step_with(C, H, was, sent_blocks(true, types(zs))(takes, blocks), at_start(C, types(zs), takes), Table::push_all(zs)(nothing), Table::push_all(append(H.steady, append(H.moving(m), new)))(nothing), m, new_names(zs)(masked(zs)(takes, blocks), 0), was) {
+                let given = sent_blocks(true, types(zs))(takes, blocks);
+                let bl = masked(zs)(takes, blocks);
+                let who = new_names(zs)(bl, 0);
+                let mv = H.moving(m);
+                let first = len(C.steady);
+                let heap = len(C.moving);
+                let now0 = Now::mk(first + heap, Outline::from_on(first, heap), Nil, Nil, |_| Where::here(0), Nil, Nil, 0);
+                let t1 = Table::push_all(H.steady)(nothing);
+                let t2 = Table::push_all(mv)(t1);
+                let t3 = Table::push_all(new)(t2);
+                let t = Table::push_all(append(H.steady, append(mv, new)))(nothing);
+                have t_is: t3 == t = ((push_append(H.steady, append(mv, new))(nothing)).trans(push_append(mv, new)(t1))).symm;
+                have long1: len(H.steady) == first = (types_long(H.steady)).symm.trans(mapped(|us: List<Ty>| len(us), H.steady_types));
+                have size1: t1.size == first = (size_all(H.steady)(nothing)).trans(long1);
+                have size2: t2.size == first + heap = (size_all(mv)(t1)).trans((mapped(|n: Nat| n + len(mv), size1)).trans(mapped(|n: Nat| first + n, moving_long(H, m))));
+                have eq: there_are(bl) == given = masked_sent(k)(takes);
+                have in_given: (c: Nat) → Places::has(there_are(bl), c) == Places::has(given, c) = |c| mapped(|xs: List<Nat>| Places::has(xs, c), eq);
+                let g23 = grows_all(new)(t2);
+                let steady_ = vals_grow(g23, _)(_, vals_grow(grows_all(mv)(t1), _)(_, (mapped(|n: Nat| vals_at(t1, Outline::from_on(0, n)), long1)).symm.trans(newest_all(H.steady)(nothing))));
+                let heap_ = vals_grow(g23, _)(_, (mapped(|n: Nat| vals_at(t2, Outline::from_on(n, heap)), size1)).symm.trans((mapped(|n: Nat| vals_at(t2, Outline::from_on(t1.size, n)), moving_long(H, m))).symm.trans(newest_all(mv)(t1))));
+                have tidy: Tidy(was, given, who, was) = Tidy::mk(|c, no, _| (match e: who(c) {
+                    None => Refl(),
+                    Some(v) => impossible_tf((names_in(zs)(bl, 0, c, v, e)).symm.trans((in_given(c)).trans(no)))
+                }, Refl()), |c, named| match e: who(c) {
+                    None => false_elim(named(e)),
+                    Some(v) => kept_lies(k, c)(sent_in_blocks(true, types(zs))(takes, blocks, c, (in_given(c)).symm.trans(names_in(zs)(bl, 0, c, v, e))))
+                }, |c, there| match e: Places::has(given, c) {
+                    true => Inl(masked_named(k)(takes, 0, c, (in_given(c)).trans(e))),
+                    false => Inr((Refl(), there))
+                });
+                have start: Coming(C, H, was, given, now0, nothing, t3, m, who, was, zs, new, bl) = Coming::mk(holds, tidy, (size_all(new)(t2)).trans(mapped(|n: Nat| n + len(new), size2)), steady_, heap_, from_on_long(_, _), (mapped(|n: Nat| vals_at(t3, Outline::from_on(n, len(new))), size2)).symm.trans(newest_all(new)(t2)),
+                    |v, x, no| nothing_there::<Value>(v, x, no, _), |c, v, has_| Inr(has_), |c, v, is| is, carry(|xs: List<Nat>| NoDup(xs), given, there_are(bl), eq.symm, apart.fst), |k, n, no| Option::none_ne_some(n, no, _), |v, no| impossible_tf(no.symm), |v, no| impossible_tf(no.symm));
+                carry(|t: Table<Value>| In_step_with(C, H, was, given, at_start(C, types(zs), takes), Table::push_all(zs)(nothing), t, m, who, was), _, _, t_is, come_in_right(k)(takes, now0, nothing, start, |c, in_| not_so(_, |both| impossible_tf(in_.symm.trans(apart.snd(c, both))))))
+            }
+        }
+    }
+}
