@@ -5,7 +5,7 @@ labels: [k1,native,cli,testing]
 area: heather-in-heather
 milestone: [nc-programs]
 created: 2026-12-24
-updated: 2026-12-24
+updated: 2026-12-25
 ---
 
 `heather build` checks the compiler in `lib/native` before its first use, and keeps the result in the cache. If several builds start with an empty
@@ -24,3 +24,4 @@ A second build waits for the first one that checks the compiler, and then takes 
 ## Log
 
 - 2026-12-24: `documented_commands_work` in `front_door.rs` has the same: `heather run examples/first-steps/hello.hthr` printed "Hello!" and then the line "Checking the compiler, …", and the test compares word for word. It fails each time the cache is empty for this checker, and passes when one runs it again. So `scripts/test -p heather-k1-cli --test front_door` fails once after each change to the checker. `stable` in that file could leave the line out.
+- 2026-12-25: In a full run on e9a88cc06 `blocks.rs` took 1,427 s, and right after it 32 s by itself. My guess, not looked into: it met modules that were not in the cache yet, and checked them with the debug binary.
