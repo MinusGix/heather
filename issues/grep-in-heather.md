@@ -53,7 +53,8 @@ What had to be written otherwise than one wanted, goes on a list as in [what-wou
 - **The source as it stands** can't be built yet: [[hgrep-as-it-is-written]].
 - **An output with a page.** Each line that fits is a call of Linux, 6,400 for those 3 MB, and they take most of the time. `Paged` is there with its proof (`Paged::same`), but a program has one page today (`Native::Room`), and the lines are in it.
 - **A fast search:** `find_word` in place of `next_with`.
-- **That the lines are those of the file.** `hgrep_promises` speaks of the text that the disk gives. That this is what Linux sent, all of it and in order, is a theorem about `LineFile` that is still to come.
+
+`hgrep_promises` speaks of the text that the disk gives, and [`LineDisk::reads`](../lib/std/world/line_disk_right.hthr) says that this is what Linux sent, all of it and in order, or a beginning of it with a trouble.
 
 ## Done when
 
