@@ -5,7 +5,8 @@ import std::core::result;
 import std::text::show;
 
 namespace Error {
-    fn told(number: Nat) → Text {
+    // What Linux says about files.
+    fn known(number: Nat) → Text {
         match number {
             0 => b"impossible answer",
             2 => b"no such file",
@@ -16,6 +17,8 @@ namespace Error {
             _ => f"error {number}",
         }
     }
+
+    fn told(number: Nat) → Text { if number = 90 { b"line too long" } else { known(number) } }
 
     // What to tell a person.
     fn text(self: Error) → Text { told(self.number.toNat()) }
@@ -28,8 +31,8 @@ theorem says_missing: Error::missing.text = b"no such file" { Refl() }
 theorem says_another: (Error { number: 104 }).text = b"error 104" { Refl() }
 
 // Linux has more errors than these. They are told with their numbers.
-theorem says_number(number: Nat, a: ¬(number = 0), b: ¬(number = 2), c: ¬(number = 13), d: ¬(number = 17), e: ¬(number = 21), f: ¬(number = 28)): Error::told(number) = f"error {number}" {
-    match number generalizing (a, b, c, d, e, f) {
+theorem says_number(number: Nat, a: ¬(number = 0), b: ¬(number = 2), c: ¬(number = 13), d: ¬(number = 17), e: ¬(number = 21), f: ¬(number = 28), g: ¬(number = 90)): Error::told(number) = f"error {number}" {
+    have known: Error::known(number) = f"error {number}" := match number generalizing (a, b, c, d, e, f) {
         0 => false_elim(a(Refl())),
         2 => false_elim(b(Refl())),
         13 => false_elim(c(Refl())),
@@ -37,5 +40,7 @@ theorem says_number(number: Nat, a: ¬(number = 0), b: ¬(number = 2), c: ¬(num
         21 => false_elim(e(Refl())),
         28 => false_elim(f(Refl())),
         _ => Refl(),
-    }
+    };
+    rw(Error::told);
+    if long: number = 90 { false_elim(g(long)) } else { known }
 }

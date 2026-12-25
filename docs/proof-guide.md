@@ -298,6 +298,8 @@ target/release/heather check --deny-axioms examples/first-steps/sums.hthr
   `Circle(3)`, `Point { x: 1, y: 2 }` ([examples](../crates/k1-cli/tests/format.hthr)).
 - `generate decidable_eq(Color);` after a type of your own makes `a == b`, `if a = b` and `by decide` work for its
   values ([examples](../crates/k1-cli/tests/equality.hthr)). A field can have any type that is compared like this. If the type has parameters, a function that compares its values asks for `<A: DecEq>`.
+- `out: &mut impl Write` takes anything that can be written to. It means the same as `<W: Write>(out: &mut W)`, and each `impl` is a type of its own. Write the name where you need it: for two parameters of one type, for the result, or for `W.write(w, t)`.
+  It stands in the types of the parameters of a `fn` or `theorem`, also inside of another type, as in `List<impl Show>` ([examples](../crates/k1-cli/tests/opaque.hthr)).
 - A function that tests `x < y` on a type that can be any says so: `fn larger<A: Order + Decidable(<)>(x, y: A) → A { if x < y { y } else { x } }`.
   `Decidable(R)` says that `R(x, y)` can be tested for all `x` and `y`. It works for every relation: `Decidable(<=)`, `Decidable(=)`, `Decidable(≈)`, `Decidable(∣)`, or one of your own, and is there for a type
   as soon as it has an `inst fn T::test({ x, y: T }) → Decide<R(x, y)>`. `Compare` is short for an order with all its tests. Without the bound the message says what to add, and the editor adds it.
@@ -416,6 +418,12 @@ theorem both_bumps(app: App): let was = app.log; let _ = both(&mut app); app.log
   their declarations, and the parts have their names: `now.total`, and in a type `(i: u64, total: ℕ)`. Of two variables with
   the same name the later one has it. One variable is the state by itself. A `for` puts the round's number, or the rest of
   the list, in front: `(i, state)`. An `if` or a `match` that assigns several variables gives the same tuple.
+- **What the program needs, a loop finds.** In `while lo < hi { let m := (lo + hi) / 2; … xs[m] … }` each round keeps `hi <= len(xs)`,
+  and nobody has to write that. If `omega` can't show something in a function with a loop, Heather compares the variables with their start values
+  and with what the tests in the loop compare, and keeps the claims that the program needs. A `?goal` in the loop shows them. `omega` knows them
+  after the loop, and in `?round` and `?end` of a proof. A message says `It would follow if each round of the loop kept …` if a round breaks one.
+  What your theorem needs, say in its own claim: the program could stop needing it. Only `<=` and `<` between a variable and something that stays the same
+  is found. For the length of a list that you write to, use `Buffer(A, n)`.
 - `f::loop_eq(i, total)` says what one round does, for any values of the variables:
   `Loop::run(f::loop, (i, total))` is a choice between the next round and the result.
   Use it as you use `f_eq`, usually in an induction.

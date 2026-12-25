@@ -1,4 +1,4 @@
-// Which loops count up. The code shows it, so that nobody has to say how many rounds they make.
+// Which loops count. The code shows it, so that nobody has to say how many rounds they make.
 //
 // This is the loop of `memcpy`, with a number for the place of each value. `n` is in place 2,
 // and the variables `i` and `to` are in 4 and 5:
@@ -10,18 +10,20 @@
 // `exits` goes through it once, forwards. It keeps a note for each value (notes.hthr) and the
 // facts that hold at this point (facts.hthr):
 //
-//     6 := 4 < 2       if 6 is `true`, then 4 holds less than 2
-//     if 6             4 holds less than 2, and 2 is an argument, at most `n`
+//     6 := 4 < 2       if 6 is `true`, then 4 holds at least 1 less than 2
+//     if 6             so it does here, and 2 is an argument, at most `n`
 //     7 := 1           7 is 1
-//     8 := 4 + 7       8 is one more than 4 holds, and that is less than `n`
-//     go on with 8     place 4 gets one more than it had, and it had less than `n`
+//     8 := 4 + 7       8 is one step of 1 from 4, and at most `n`
+//     go on with 8     so the first variable goes up in steps of 1, and stays at most `n`
 //
-// So the first variable counts up to `n`: there are at most `n` rounds, and `n - i` are left.
+// So there are at most `n` rounds, and `n - i` are left. A loop in steps of 64 has `n / 64`. One that counts down
+// from `i` has `i` rounds, so there one has to know how large `i` is at the start.
+//
 // `says` writes that down for each loop, in the form of loops.hthr, and `counts` is `true` if it
 // finds it for all of them. The theorem is `counted`: then what `says` says is so.
 //
-// It finds loops that go up in steps of 1, to anything of which the code shows that it is at most
-// a number known at the start (steps.hthr). For a loop that goes down or in other steps one says
+// It finds loops that go up or down in steps that are known, up to anything of which the code shows that it is at most
+// a number known at the start (steps.hthr). For another loop, such as a search that halves what is left, one says
 // it by hand.
 import self::facts;
 import self::labels;
@@ -33,6 +35,7 @@ import std::core;
 import std::core::loop;
 import std::num;
 import std::num::facts;
+import std::number::division;
 import native::table;
 import native::value;
 import native::scope;
@@ -79,21 +82,58 @@ namespace Native {
         }
     }
 
-    // A variable in place `n` gets one more than it had, and that was below this.
-    fn counts_to(next: Option<Pair<ℕ, Top>>, n: ℕ) → Option<Top> {
-        match next {
-            None => None,
-            Some(x) => if_some(same(x.fst, n), Some(x.snd)),
+    // How many steps of `d` are in `m`. A bound shouldn't say `n / 1`.
+    fn in_steps(m, d: ℕ) → ℕ {
+        match d {
+            0 => m,
+            e + 1 => match e {
+                0 => m,
+                _ + 1 => m / d,
+            },
         }
     }
 
-    // The first variable counts up to `end`, or else one of the others does.
-    fn first_way(args: ℕ → ℕ, t: Ty, us: List<Ty>, end: Option<Top>, others: Option<Way(us)>) → Option<Way(Cons(t, us))> {
-        match end {
-            Some(end) => {
-                let most = end.worth(args);
-                Some((most, λ x => always(us, most - as_number(t)(x))))
+    // The most that each variable can hold at the start.
+    fn Tops(us: List<Ty>) → Sort {
+        match us {
+            Nil => Unit,
+            Cons(_, _) with (rest) => Pair<Option<Top>, rest>,
+        }
+    }
+
+    fn tops_of(notes: Table<Note>, facts: Facts(), { ts: Scope() }, us: List<Ty>) → Places(ts, us) → Tops(us) {
+        match us {
+            Nil => λ _ => (),
+            Cons(_, _) with (rest) => λ xs => (at_most_known(notes, facts, xs.fst.n), rest(xs.snd)),
+        }
+    }
+
+    // The new value of the variable in place `n` is a step from its old one.
+    fn step_of(next: Option<Step>, n: ℕ) → Option<Step> {
+        match next {
+            None => None,
+            Some(x) => if_some(same(x.from, n), Some(x)),
+        }
+    }
+
+    // At most how many rounds there are, and how many are left when the variable holds `x`.
+    fn way_along(args: ℕ → ℕ, step: Option<Step>, start: Option<Top>) → Option<Pair<ℕ, ℕ → ℕ>> {
+        match step {
+            None => None,
+            Some(x) => match x.end {
+                Some(end) => Some((in_steps(end.worth(args), x.far), λ now => in_steps(end.worth(args) - now, x.far))),
+                None => match start {
+                    None => None,
+                    Some(top) => Some((in_steps(top.worth(args), x.far), λ now => in_steps(now, x.far))),
+                },
             },
+        }
+    }
+
+    // The first variable counts, or else one of the others does.
+    fn first_way(t: Ty, us: List<Ty>, along: Option<Pair<ℕ, ℕ → ℕ>>, others: Option<Way(us)>) → Option<Way(Cons(t, us))> {
+        match along {
+            Some(way) => Some((way.fst, λ x => always(us, way.snd(as_number(t)(x))))),
             None => match others {
                 None => None,
                 Some(way) => Some((way.fst, λ _ => way.snd)),
@@ -102,17 +142,17 @@ namespace Native {
     }
 
     // `next` has the notes for the variables of the next round. `n` is the place of the first.
-    fn counter(args: ℕ → ℕ, us: List<Ty>) → Notes(us) → ℕ → Option<Way(us)> {
+    fn counter(args: ℕ → ℕ, us: List<Ty>) → Tops(us) → Notes(us) → ℕ → Option<Way(us)> {
         match us {
-            Nil => λ _ _ => None,
-            Cons(t, us) with (rest) => λ next n => first_way(args, t, us, counts_to(next.fst.next, n), rest(next.snd, n + 1)),
+            Nil => λ _ _ _ => None,
+            Cons(t, us) with (rest) => λ tops next n => first_way(t, us, way_along(args, step_of(next.fst.links.next, n), tops.fst), rest(tops.snd, next.snd, n + 1)),
         }
     }
 
-    fn way_of(args: ℕ → ℕ, us: List<Ty>, size: ℕ, next: Option<Arrival(us)>) → Option<Way(us)> {
+    fn way_of(args: ℕ → ℕ, us: List<Ty>, size: ℕ, tops: Tops(us), next: Option<Arrival(us)>) → Option<Way(us)> {
         match next {
             None => Some((0, always(us, 0))),
-            Some(a) => counter(args, us)(a.notes, size),
+            Some(a) => counter(args, us)(tops, a.notes, size),
         }
     }
 
@@ -129,16 +169,16 @@ namespace Native {
                 let at = entry(ts.size, (exits(_, _, a)(notes, facts)).fst);
                 first(Said(outs, Table::push_all(us)(ts), b)(K), then(K, k, push_notes(us)(notes, at.notes), facts.together(at.facts)), notes, facts)
             },
-            repeat(_, ts, us, _, b) with (body) => λ K k notes facts => {
+            repeat(_, ts, us, start, b) with (body) => λ K k notes facts => {
                 let inside = push_notes(us)(notes, blank(us));
-                let way = Option::unwrap_or(way_of(args, us, ts.size, (exits(_, _, b)(inside, facts)).fst), (0, always(us, 0)));
+                let way = Option::unwrap_or(way_of(args, us, ts.size, tops_of(notes, facts, us)(start), (exits(_, _, b)(inside, facts)).fst), (0, always(us, 0)));
                 rounds(way.fst, way.snd, body(K, k, inside, facts))
             },
             call(_, _, _, _, _) => λ K k notes facts => (0, k),
         }
     }
 
-    // Does every loop count up to something that is known at the start?
+    // Does every loop count, between bounds that are known at the start?
     fn counts(args: ℕ → ℕ, outs: Ways(), ts: Scope(), c: Code(outs, ts)) → Table<Note> → Facts() → Bool {
         match c {
             jump(_, _, _, _, _) => λ notes facts => true,
@@ -151,9 +191,9 @@ namespace Native {
                 let at = entry(ts.size, (exits(_, _, a)(notes, facts)).fst);
                 first(notes, facts) && then(push_notes(us)(notes, at.notes), facts.together(at.facts))
             },
-            repeat(_, ts, us, _, b) with (body) => λ notes facts => {
+            repeat(_, ts, us, start, b) with (body) => λ notes facts => {
                 let inside = push_notes(us)(notes, blank(us));
-                Option::is_some(way_of(args, us, ts.size, (exits(_, _, b)(inside, facts)).fst)) && body(inside, facts)
+                Option::is_some(way_of(args, us, ts.size, tops_of(notes, facts, us)(start), (exits(_, _, b)(inside, facts)).fst)) && body(inside, facts)
             },
             call(_, _, _, _, _) => λ notes facts => false,
         }
@@ -196,42 +236,114 @@ namespace Native {
         }
     }
 
-    // It never says more than the bound, and it says less in the next round.
-    struct Progress(args: ℕ → ℕ, us: List<Ty>, n: ℕ, next: Option<Arrival(us)>, way: Way(us)) {
-        few: ∀ v: Vals(us), at(us)(way.snd)(v) <= way.fst,
+    // At the start, each variable holds at most this.
+    fn Started(args: ℕ → ℕ, us: List<Ty>) → Tops(us) → Vals(us) → Sort {
+        match us {
+            Nil => λ _ _ => Unit,
+            Cons(t, _) with (rest) => λ tops v => (∀ u: Top, tops.fst = Some(u) → as_number(t)(v.fst) <= u.worth(args)) ∧ rest(tops.snd, v.snd),
+        }
+    }
+
+    theorem tops_right({ ts: Scope() }, { args: ℕ → ℕ }, { notes: Table<Note> }, { facts: Facts() }, e: Env(ts), h: Noted(ts, args, notes, facts, e), us: List<Ty>): ∀ xs: Places(ts, us), Started(args, us)(tops_of(notes, facts, us)(xs), read(us, e)(xs)) {
+        match us {
+            Nil => λ _ => (),
+            Cons(_, _) with (ih) => λ xs => ⟨at_most_known_right(e, h, xs.fst), ih(xs.snd)⟩,
+        }
+    }
+
+    // At the start it says no more than the bound, and it says less in the next round.
+    struct Progress(args: ℕ → ℕ, us: List<Ty>, n: ℕ, tops: Tops(us), next: Option<Arrival(us)>, way: Way(us)) {
+        few: ∀ v: Vals(us), Started(args, us)(tops, v) → at(us)(way.snd)(v) <= way.fst,
         fewer: ∀ ts: Scope(), ∀ e: Env(ts), ∀ s, t: Vals(us), Stand(held(e), us)(n, s) → Arrives(leaving(args, e), next, t) → at(us)(way.snd)(t) < at(us)(way.snd)(s)
     }
 
-    theorem counts_to_is(next: Option<Pair<ℕ, Top>>, n: ℕ, end: Top): counts_to(next, n) = Some(end) → next = Some((n, end)) {
+    theorem step_of_is(next: Option<Step>, n: ℕ, x: Step): step_of(next, n) = Some(x) → next = Some(x) ∧ x.from = n {
         match next {
-            None => λ no => Option::none_ne_some(end, no, _),
-            Some(x) => λ h => {
-                let ⟨is, one⟩ := if_some_is(_, _, end, h);
-                mapped(λ x => Some(x), both_same(same_sound(_, _, is), Option::some_inj(_, _, one)))
+            None => λ no => Option::none_ne_some(x, no, _),
+            Some(y) => λ h => {
+                let ⟨is, one⟩ := if_some_is(_, _, x, h);
+                rw(Option::some_inj(_, _, one)) in is;
+                ⟨one, same_sound(_, _, is)⟩
             },
         }
     }
 
-    // One more than before, where that was less than `most`.
-    theorem less_left({ old, new, most: ℕ }, one_more: new = old + 1, less: old < most): most - new < most - old { by omega }
+    theorem in_steps_mono(m, n, d: ℕ, le: m <= n): in_steps(m, d) <= in_steps(n, d) {
+        match d {
+            0 => le,
+            e + 1 => match e {
+                0 => le,
+                f + 1 => Nat::div_mono(_, le),
+            },
+        }
+    }
+
+    // `d` less is a step less.
+    theorem step_less(m, n, d: ℕ, some: 0 < d, less: m + d <= n): in_steps(m, d) < in_steps(n, d) {
+        match d generalizing (some, less) {
+            0 => false_elim(below_zero(0, some)),
+            e + 1 => match e generalizing (some, less) {
+                0 => by omega,
+                f + 1 => {
+                    have back: m <= n - Succ(Succ(f)) := by omega;
+                    lt_of_le_lt(_, _, _, Nat::div_mono(_, back), Nat::div_sub_lt(by omega, by omega))
+                },
+            },
+        }
+    }
+
+    // What is said of one variable, which holds `old` in one round and `new` in the next.
+    struct Along(args: ℕ → ℕ, step: Step, start: Option<Top>, way: Pair<ℕ, ℕ → ℕ>) {
+        few: ∀ x: ℕ, (∀ u: Top, start = Some(u) → x <= u.worth(args)) → way.snd(x) <= way.fst,
+        fewer: ∀ old, new: ℕ, 0 < step.far → Stepped(args, step.far, old, new, step.end) → way.snd(new) < way.snd(old)
+    }
+
+    theorem way_along_right(args: ℕ → ℕ, step: Option<Step>, start: Option<Top>, way: Pair<ℕ, ℕ → ℕ>): way_along(args, step, start) = Some(way) → ∃ x: Step, step = Some(x) ∧ Along(args, x, start, way) {
+        match step {
+            None => λ no => Option::none_ne_some(way, no, _),
+            Some(x) => match x {
+                Step::mk(from, far, end) => match end {
+                    Some(end) => λ is => {
+                        rw(-(Option::some_inj(_, _, is)));
+                        ⟨Step::mk(from, far, Some(end)), ⟨Refl(), Along {
+                            few: λ x _ => in_steps_mono(_, _, far, sub_le(end.worth(args), x)), fewer: λ old new some step => {
+                                let ⟨one, most⟩ := step;
+                                step_less(_, _, far, some, (by omega: end.worth(args) - new + far <= end.worth(args) - old))
+                            }
+                        }⟩⟩
+                    },
+                    None => match start {
+                        None => λ no => Option::none_ne_some(way, no, _),
+                        Some(top) => λ is => {
+                            rw(-(Option::some_inj(_, _, is)));
+                            ⟨Step::mk(from, far, None), ⟨Refl(), Along { few: λ x most => in_steps_mono(_, _, far, most(top, Refl())), fewer: λ old new some step => step_less(_, _, far, some, (by omega: new + far <= old)) }⟩⟩
+                        },
+                    },
+                },
+            },
+        }
+    }
 
     theorem first_way_right(
-        args: ℕ → ℕ, t: Ty, us: List<Ty>, facts: Facts(), notes: Notes(Cons(t, us)), n: ℕ, end: Option<Top>, others: Option<Way(us)>, f: ∀ u: Top, end = Some(u) → notes.fst.next = Some((n, u)),
-        g: ∀ way: Way(us), others = Some(way) → Progress(args, us, n + 1, Some(Arrival { facts: facts, notes: notes.snd }), way)
-    ): ∀ way: Way(Cons(t, us)), first_way(args, t, us, end, others) = Some(way) → Progress(args, Cons(t, us), n, Some(Arrival { facts: facts, notes: notes }), way)
+        args: ℕ → ℕ, t: Ty, us: List<Ty>, facts: Facts(), tops: Tops(Cons(t, us)), notes: Notes(Cons(t, us)), n: ℕ, along: Option<Pair<ℕ, ℕ → ℕ>>, others: Option<Way(us)>,
+        f: ∀ way: Pair<ℕ, ℕ → ℕ>, along = Some(way) → ∃ x: Step, step_of(notes.fst.links.next, n) = Some(x) ∧ Along(args, x, tops.fst, way),
+        g: ∀ way: Way(us), others = Some(way) → Progress(args, us, n + 1, tops.snd, Some(Arrival { facts: facts, notes: notes.snd }), way)
+    ): ∀ way: Way(Cons(t, us)), first_way(t, us, along, others) = Some(way) → Progress(args, Cons(t, us), n, tops, Some(Arrival { facts: facts, notes: notes }), way)
     {
-        match end generalizing (f) {
-            Some(u) => λ way is => {
+        match along generalizing (f) {
+            Some(one) => λ way is => {
                 rw(-(Option::some_inj(_, _, is)));
+                let ⟨x, ⟨step, ok⟩⟩ := f(one, Refl());
+                let ⟨next, from⟩ := step_of_is(_, _, x, step);
                 Progress {
-                    few: λ v => {
+                    few: λ v start => {
                         rw(at_always(us, _, v.snd));
-                        sub_le(u.worth(args), _)
+                        ok.few(_, start.left)
                     },
                     fewer: λ ts e s v stand on => {
                         rw(at_always(us, _, v.snd), at_always(us, _, s.snd));
-                        let ⟨one, less⟩ := (on.right.left.next((n, u), f(u, Refl()))).is(_, stand.left);
-                        less_left(one, less)
+                        let steps := on.right.left.links.next(x, next);
+                        ok.fewer(_, _, steps.some, steps.is(_, mapped(held(e), from).trans(stand.left)))
                     }
                 }
             },
@@ -240,32 +352,35 @@ namespace Native {
                 Some(rest) => λ way is => {
                     rw(-(Option::some_inj(_, _, is)));
                     let ok := g(rest, Refl());
-                    Progress { few: λ v => ok.few(v.snd), fewer: λ ts e s v stand on => ok.fewer(ts, e, s.snd, v.snd, stand.right, ⟨on.left, on.right.right⟩) }
+                    Progress { few: λ v start => ok.few(v.snd, start.right), fewer: λ ts e s v stand on => ok.fewer(ts, e, s.snd, v.snd, stand.right, ⟨on.left, on.right.right⟩) }
                 },
             },
         }
     }
 
-    theorem counter_right(args: ℕ → ℕ, us: List<Ty>): ∀ facts: Facts(), ∀ notes: Notes(us), ∀ n: ℕ, ∀ way: Way(us), counter(args, us)(notes, n) = Some(way) → Progress(args, us, n, Some(Arrival { facts: facts, notes: notes }), way) {
+    theorem counter_right(args: ℕ → ℕ, us: List<Ty>): ∀ facts: Facts(), ∀ tops: Tops(us), ∀ notes: Notes(us), ∀ n: ℕ, ∀ way: Way(us), counter(args, us)(tops, notes, n) = Some(way) → Progress(args, us, n, tops, Some(Arrival { facts: facts, notes: notes }), way) {
         match us {
-            Nil => λ facts notes n way no => Option::none_ne_some(way, no, _),
-            Cons(t, us) with (ih) => λ facts notes n way is => first_way_right(args, t, us, facts, notes, n, counts_to(notes.fst.next, n), counter(args, us)(notes.snd, n + 1), λ u => counts_to_is(_, n, u), λ way => ih(facts, notes.snd, n + 1, way), way, is),
+            Nil => λ facts tops notes n way no => Option::none_ne_some(way, no, _),
+            Cons(t, us) with (ih) => λ facts tops notes n way is => first_way_right(
+                args, t, us, facts, tops, notes, n, way_along(args, step_of(notes.fst.links.next, n), tops.fst), counter(args, us)(tops.snd, notes.snd, n + 1), λ way => way_along_right(args, step_of(notes.fst.links.next, n), tops.fst, way),
+                λ way => ih(facts, tops.snd, notes.snd, n + 1, way), way, is
+            ),
         }
     }
 
-    theorem way_right(args: ℕ → ℕ, us: List<Ty>, size: ℕ, next: Option<Arrival(us)>, way: Way(us), is: way_of(args, us, size, next) = Some(way)): Progress(args, us, size, next, way) {
+    theorem way_right(args: ℕ → ℕ, us: List<Ty>, size: ℕ, tops: Tops(us), next: Option<Arrival(us)>, way: Way(us), is: way_of(args, us, size, tops, next) = Some(way)): Progress(args, us, size, tops, next, way) {
         match next generalizing (is) {
             None => {
                 rw(-(Option::some_inj(_, _, is)));
                 Progress {
-                    few: λ v => {
+                    few: λ v _ => {
                         rw(at_always(us, 0, v));
                         le_refl(0)
                     },
                     fewer: λ ts e s t _ no => match no {}
                 }
             },
-            Some(a) => counter_right(args, us)(a.facts, a.notes, size, way, is),
+            Some(a) => counter_right(args, us)(a.facts, tops, a.notes, size, way, is),
         }
     }
 
@@ -357,8 +472,8 @@ namespace Native {
             },
             repeat(outs, ts, us, start, b) with (body) => λ K k notes facts e Q h ok to => {
                 let both := Bool::and_true_split(_, _, ok);
-                let way := way_right(args, us, ts.size, _, _, is_the_one(_, _, both.left));
-                ⟨way.few(_), every_from(us)(_, λ s => body(K, k, _, _, push_vals(us)(ts, e, s), _, noted_push_all(us, args)(ts, _, _, e, _, s, h, blank_fits(_, us)(s)), both.right, λ x => match x {
+                let way := way_right(args, us, ts.size, _, _, _, is_the_one(_, _, both.left));
+                ⟨way.few(_, tops_right(e, h, us)(start)), every_from(us)(_, λ s => body(K, k, _, _, push_vals(us)(ts, e, s), _, noted_push_all(us, args)(ts, _, _, e, _, s, h, blank_fits(_, us)(s)), both.right, λ x => match x {
                     Inl(t) => λ on => way.fewer(_, push_vals(us)(ts, e, s), s, t, stand_pushed(us)(ts, e, s), on),
                     Inr(y) => λ on => to(y, reached_into(out(args, e, _, more_pushed_all(us)(ts, e, s)), outs)(_, y, on)),
                 }))⟩

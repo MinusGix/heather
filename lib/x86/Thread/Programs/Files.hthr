@@ -23,7 +23,6 @@ import x86::Thread::Asm;
 import x86::Thread::Image;
 import x86::Thread::Linux;
 import x86::Thread::Operands::{ none_some };
-import x86::Thread::Programs::Cat;
 import x86::Thread::Programs::Hello;
 import x86::Thread::Programs::Pass;
 import x86::Thread::Programs::WriteAll;
@@ -262,8 +261,6 @@ record Elf::Is(file: List<u8>, image: Image) {
     same: Image::of(program) = image,
 }
 
-fn Cat::file → List<u8> { Elf::program_bytes(Elf::one_part(Code::bytes(Cat::code) ++ Cat::texts)) }
-
 fn Hello::file → List<u8> { Elf::program_bytes(Elf::one_part(Code::bytes(Hello::code) ++ Hello::text)) }
 
 fn Pass::file → List<u8> { Elf::program_bytes(Elf::one_part(Code::bytes(Pass::code) ++ Nil)) }
@@ -271,8 +268,6 @@ fn Pass::file → List<u8> { Elf::program_bytes(Elf::one_part(Code::bytes(Pass::
 fn WriteAll::file → List<u8> { Elf::program_bytes(Elf::one_part(Code::bytes(WriteAll::code) ++ WriteAll::text)) }
 
 fn Yes::file → List<u8> { Elf::program_bytes(Elf::one_part(Code::bytes(Yes::code) ++ Yes::text)) }
-
-theorem Cat::is_file: Elf::Is(Cat::file, Cat::program.image) { Elf::Is(program = Elf::one_part(Code::bytes(Cat::code) ++ Cat::texts), says = Elf::program_reads(_, _, Refl()), same = Refl()) }
 
 theorem Hello::is_file: Elf::Is(Hello::file, Hello::program.image) { Elf::Is(program = Elf::one_part(Code::bytes(Hello::code) ++ Hello::text), says = Elf::program_reads(_, _, Refl()), same = Refl()) }
 
