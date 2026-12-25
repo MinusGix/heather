@@ -1,7 +1,7 @@
 # dot_in_lanes: a multiplication in the vector registers
 
-2026-12-25 02:33 UTC, commit ffca562f7  
-Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
+2026-12-25 07:20 UTC, commit fe564a19a  
+Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
 `dot` with the library's loop over two lists, eight words in a round, and a line of proof. Each half of a register becomes two words of 64 bits, and PMULUDQ multiplies two of them at once. It is twice as fast as the plain loop and as fast as rustc's, which makes nearly the same code. With AVX2 gcc's takes two thirds of the time. **This was written for older machine code, with 3.79 instructions.**
@@ -10,10 +10,10 @@ Cycles for one word: the middle of four places for the code, and from the best t
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 4,096 | 0.73 (0.73–0.73) | 1.02 (0.98–1.03) | 0.53 (0.52–0.53) | 0.73 (0.72–0.74) |
-| 65,536 | 0.70 (0.68–0.71) | 1.04 (1.03–1.04) | 0.50 (0.49–0.50) | 0.71 (0.70–0.71) |
-| 2,097,152 | 1.04 (1.03–1.04) | 1.42 (1.35–1.46) | 1.04 (1.03–1.06) | 1.04 (1.00–1.04) |
-| instructions | 3.54 | 7.03 | 1.72 | 3.82 |
+| 4,096 | 0.73 (0.72–0.73) | 1.01 (0.99–1.03) | 0.52 (0.51–0.52) | 0.73 (0.72–0.73) |
+| 65,536 | 0.71 (0.71–0.71) | 1.03 (1.02–1.04) | 0.50 (0.49–0.50) | 0.71 (0.71–0.71) |
+| 2,097,152 | 1.01 (0.99–1.09) | 1.51 (1.49–1.61) | 0.96 (0.95–1.01) | 1.03 (0.99–1.17) |
+| instructions | 3.54 | 7.03 | 1.97 | 3.82 |
 | bytes of code | 361 | 55 | 373 | 159 |
 
 ## Heather
@@ -24,19 +24,21 @@ import std::word;
 import std::data::lanes;
 
 // What it stands for.
-fn one_by_one(xs, ys: List<u32>, n: u64, p: n.toNat() <= len(xs), q: n.toNat() <= len(ys)) → u64 {
-    let mut total = 0;
+fn one_by_one(xs, ys: List<u32>, n: u64, p: n.toNat() <= xs.len(), q: n.toNat() <= ys.len()) → u64 {
+    let mut total := 0;
     for i in n.toNat() {
         total := total + xs[i].resize(64) * ys[i].resize(64);
     }
     total
 }
 
-fn dot_in_lanes(xs, ys: List<u32>, n: u64, p: n.toNat() <= len(xs), q: n.toNat() <= len(ys)) → u64 {
+fn dot_in_lanes(xs, ys: List<u32>, n: u64, p: n.toNat() <= xs.len(), q: n.toNat() <= ys.len()) → u64 {
     Lanes::both_by(8, n.toNat(), by omega, λ a b => a + b, 0, λ x y => x.resize(64) * y.resize(64), xs, ys, 0, p, q, by omega)
 }
 
-theorem dot_is_the_loop(xs, ys: List<u32>, n: u64, p: n.toNat() <= len(xs), q: n.toNat() <= len(ys)): dot_in_lanes(xs, ys, n, p, q) = one_by_one(xs, ys, n, p, q) {
+theorem dot_is_the_loop(
+    xs, ys: List<u32>, n: u64, p: n.toNat() <= xs.len(), q: n.toNat() <= ys.len(),
+): dot_in_lanes(xs, ys, n, p, q) = one_by_one(xs, ys, n, p, q) {
     flip(Loop::both_in_lanes(8, n.toNat(), by omega, xs, ys, 0, p, q, by omega))
 }
 ```

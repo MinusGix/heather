@@ -8,6 +8,8 @@ pub struct Span { pub start: u32, pub end: u32 }
 pub struct Node<K> { pub span: Span, pub kind: K }
 #[path = "../../crates/syntax-v2/src/lex.rs"]
 mod rust;
+#[path = "../../crates/syntax-v2/src/unicode_17.rs"]
+mod unicode_17;
 
 #[repr(C)]
 struct Lexed { items: *mut u64, length: u64 }

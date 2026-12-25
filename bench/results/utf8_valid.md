@@ -1,7 +1,7 @@
 # utf8_valid: many tests in a row
 
-2026-12-25 02:33 UTC, commit ffca562f7  
-Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
+2026-12-25 07:20 UTC, commit fe564a19a  
+Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
 One loop that asks first whether a byte is a letter by itself, as gcc does. What is left for a letter is a second jump: it goes to the test at the end of the round, and that goes back. With a copy of this test in its place, made by hand, it is 2.0 cycles in the first cache. **This was written for older machine code, with 8.64 instructions.**
@@ -10,9 +10,9 @@ Cycles for one byte: the middle of four places for the code, and from the best t
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 16,384 | 1.71 (1.66–2.59) | 1.50 (1.28–2.04) | 1.34 (1.31–1.37) | 1.40 (1.18–1.90) |
-| 524,288 | 5.26 (4.96–5.46) | 4.85 (4.79–5.13) | 5.27 (5.09–5.33) | 4.93 (4.30–5.14) |
-| 16,777,216 | 5.69 (5.30–6.34) | 5.44 (5.13–5.62) | 5.64 (5.59–5.72) | 5.19 (4.69–5.65) |
+| 16,384 | 1.69 (1.64–2.66) | 1.46 (1.26–2.04) | 1.34 (1.30–1.36) | 1.38 (1.17–1.89) |
+| 524,288 | 5.28 (4.91–5.47) | 4.97 (4.74–5.27) | 5.32 (5.25–5.42) | 4.76 (4.35–5.27) |
+| 16,777,216 | 5.54 (5.32–6.33) | 5.38 (5.10–5.58) | 5.62 (5.49–5.67) | 5.19 (4.66–5.60) |
 | instructions | 7.64 | 6.74 | 6.74 | 7.25 |
 | bytes of code | 949 | 303 | 303 | 244 |
 
@@ -26,18 +26,18 @@ import std::text::utf8_check;
 fn follows(b: u8) → Bool { b & 0xc0 == 0x80 }
 
 // The byte at a place, or 0, which follows no other byte.
-fn byte_at(xs: List<u8>, n, i: u64, fits: n.toNat() <= len(xs)) → u8 { if i < n { xs[i] } else { 0 } }
+fn byte_at(xs: List<u8>, n, i: u64, fits: n.toNat() <= xs.len()) → u8 { if i < n { xs[i] } else { 0 } }
 
 // How long the character is that starts with `b`, or 0 if there is none.
 fn width(b, c, d, e: u8) → u64 {
     if b < 0x80 { 1 } else if b < 0xc2 { 0 } else if b < 0xe0 { if follows(c) { 2 } else { 0 } } else if b < 0xf0 { if follows(c) && follows(d) && (b != 0xe0 || 0xa0 <= c) && (b != 0xed || c < 0xa0) { 3 } else { 0 } } else if b < 0xf5 { if follows(c) && follows(d) && follows(e) && (b != 0xf0 || 0x90 <= c) && (b != 0xf4 || c < 0x90) { 4 } else { 0 } } else { 0 }
 }
 
-fn utf8_valid(xs: List<u8>, n: u64, fits: n.toNat() <= len(xs)) → Bool {
-    let mut i = 0;
-    let mut good = true;
+fn utf8_valid(xs: List<u8>, n: u64, fits: n.toNat() <= xs.len()) → Bool {
+    let mut i := 0;
+    let mut good := true;
     while i < n {
-        let w = width(xs[i], byte_at(xs, n, i + 1, fits), byte_at(xs, n, i + 2, fits), byte_at(xs, n, i + 3, fits));
+        let w := width(xs[i], byte_at(xs, n, i + 1, fits), byte_at(xs, n, i + 2, fits), byte_at(xs, n, i + 3, fits));
         if 0 < w && w <= n - i {
             i := i + w;
         } else {
@@ -49,7 +49,11 @@ fn utf8_valid(xs: List<u8>, n: u64, fits: n.toNat() <= len(xs)) → Bool {
 }
 
 // It is the library's `Utf8::valid`, which says yes for every text and for nothing else.
-theorem utf8_valid_iff(xs: List<u8>, n: u64, fits: n.toNat() <= len(xs)): utf8_valid(xs, n, fits) = true ↔ Utf8::IsText(take(xs, n.toNat())) { Utf8::valid_iff(xs, n, fits) }
+theorem utf8_valid_iff(xs: List<u8>, n: u64, fits: n.toNat() <= xs.len()):
+    utf8_valid(xs, n, fits) ↔ Utf8::IsText(xs.take(n.toNat()))
+{
+    Utf8::valid_iff(xs, n, fits)
+}
 ```
 
 ## C

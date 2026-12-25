@@ -377,17 +377,99 @@ namespace RawVec<A> {
     }
 }
 
-// **`v[i]` is the same item,** also if the `Vec` and the place were computed in another way.
-theorem RawVec::same_item<A>(
-    v: RawVec<A>, w: Vec<A>, i, j: ℕ,
+// # The same, whatever the two were computed from
+
+// `by through` puts the proof about a whole program together from these: `w` is the `Vec` in the program that somebody wrote, and
+// `v` the vector in the compiled one.
+theorem RawVec::push_seen<A>(
+    v: RawVec<A>, w: Vec<A>, x, y: A,
     there: v.view() = w,
+    item: x = y,
+): RawVec::push(v, x).view() = Vec::push(w, y) {
+    rw(-there, -item);
+    v.view_push(x)
+}
+
+theorem RawVec::len_seen<A>(v: RawVec<A>, w: Vec<A>, there: v.view() = w): v.len() = w.len() {
+    rw(-there);
+    v.view_len
+}
+
+theorem RawVec::get_seen<A>(v: RawVec<A>, w: Vec<A>, i, j: ℕ, there: v.view() = w, place: i = j): v.get(i) = w.get(j) {
+    rw(-there, -place);
+    v.view_get(i)
+}
+
+theorem RawVec::with_room_seen<A>(n, m: ℕ): RawVec::with_room<A>(n).view() = Vec::with_room(m) { Refl() }
+
+theorem RawVec::set_seen<A>(
+    v: RawVec<A>, xs: List<A>, i, j: ℕ, x, y: A,
+    there: v.view().items = xs,
+    place: i = j,
+    item: x = y,
+    low: i < v.used, low_too: j < xs.len(),
+): RawVec::set(v, i, x, low).view() = Vec { items: put_at(xs, j, y, low_too) } {
+    have long: v.used = v.view().len() := v.view_len;
+    have below: i < v.view().len() := by omega;
+    have put: put_at(v.view().items, i, x, below) = put_at(xs, j, y, low_too) := {
+        rw(put_at, there, place, item);
+        Refl()
+    };
+    cong(Vec::mk, _, _, v.view_set(i, x, low, below).trans(put))
+}
+
+theorem RawVec::truncate_seen<A>(
+    v: RawVec<A>, w: Vec<A>, n, m: ℕ,
+    there: v.view() = w,
+    same: n = m,
+): RawVec::truncate(v, n).view() = Vec::truncate(w, m) {
+    rw(-there, -same);
+    v.view_truncate(n)
+}
+
+theorem RawVec::clear_seen<A>(v: RawVec<A>, w: Vec<A>, there: v.view() = w): RawVec::clear(v).view() = Vec::clear(w) {
+    rw(-there);
+    v.view_clear
+}
+
+theorem RawVec::extend_seen<A>(
+    v: RawVec<A>, w: Vec<A>, xs, ys: List<A>,
+    there: v.view() = w,
+    same: xs = ys,
+): RawVec::extend(v, xs).view() = Vec::extend(w, ys) {
+    rw(-there, -same);
+    v.view_extend(xs)
+}
+
+theorem RawVec::reserve_seen<A>(
+    v: RawVec<A>, w: Vec<A>, n, m: ℕ,
+    there: v.view() = w,
+): RawVec::reserve(v, n).view() = Vec::reserve(w, m) {
+    rw(-there);
+    v.view_reserve(n)
+}
+
+// `pop` gives an item and the vector without it.
+theorem RawVec::pop_seen<A>(v: RawVec<A>, w: Vec<A>, there: v.view() = w):
+    (RawVec::pop(v).fst, RawVec::pop(v).snd.view()) = Vec::pop(w)
+{
+    rw(-there);
+    have ⟨item, rest⟩ := v.view_pop;
+    rw(item, rest);
+    Refl()
+}
+
+// **`v[i]` is the same item,** also if the items and the place were computed in another way.
+theorem RawVec::same_item<A>(
+    v: RawVec<A>, xs: List<A>, i, j: ℕ,
+    there: v.view().items = xs,
     place: i = j,
     low: i < v.len(),
-    low_too: j < w.len(),
-): v.at(i, low) = w[j] {
-    have one: v.view().get(i) = Some(v.at(i, low)) := v.view_at(i, low);
-    have two: w.get(j) = Some(w[j]) := w.get_at(j, low_too);
-    have both: v.view().get(i) = w.get(j) := {
+    low_too: j < xs.len(),
+): v.at(i, low) = xs[j] {
+    have one: v.view().items.get(i) = Some(v.at(i, low)) := v.view_at(i, low);
+    have two: xs.get(j) = Some(xs[j]) := read_index(xs, j, low_too).found;
+    have both: v.view().items.get(i) = xs.get(j) := {
         rw(there, place);
         Refl()
     };

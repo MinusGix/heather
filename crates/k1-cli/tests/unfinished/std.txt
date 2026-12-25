@@ -920,6 +920,8 @@ std::world::input::StandardInput::end
 std::world::input::StandardInput::fewer
 std::world::line_disk::$instance
 std::world::line_disk::Filling::asks_once
+std::world::line_disk::Filling::at_once_fits
+std::world::line_disk::Filling::has_room
 std::world::line_disk::Filling::less
 std::world::line_disk::Filling::receive
 std::world::line_disk::Filling::receive_shows
@@ -963,6 +965,7 @@ std::world::number::number_of_digits
 std::world::output::$instance
 std::world::output::Thing::fewer
 std::world::paged::Open::append_fine
+std::world::paged::Open::fine_told
 std::world::paged::Open::flush_fine
 std::world::paged::Open::flush_troubled
 std::world::paged::Open::put_free
@@ -989,8 +992,11 @@ std::world::paged::Paged::shut_fine
 std::world::paged::Paged::shut_like
 std::world::paged::Paged::shut_troubled
 std::world::paged::Paged::small_state
+std::world::paged::Paged::still_fails
 std::world::paged::Paged::write_append
 std::world::paged::Paged::write_eq
+std::world::parts::Error::says_something
+std::world::parts::Paged::joins
 std::world::pretend::$instance
 std::world::pretend::calls_so_far
 std::world::pretend::disk_full

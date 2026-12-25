@@ -40,29 +40,25 @@ A small change in another area is fine if you say so in the commit. For a large 
 
 ## Order
 
-`master` moves to a commit of `claude/next` when the full suite on it is green, here or on GitHub. Whoever merges checks all of `lib/` on the merged state first, since two branches often fail only together. `master` is at da162cd00 since 25 December, 01:00 UTC, with 1,355 tests passed. It has, among others:
+`master` moves to a commit of `claude/next` when the full suite on it is green, here or on GitHub. Whoever merges checks all of `lib/` on the merged state first, since two branches often fail only together. `scripts/master-status` says which commit that is.
 
-- **Programs:** `cat` as a program with files by name, arguments and its errors. `hgrep` in the source. A program that asks Linux for memory as it needs it (`memory: &mut Growing`), and `RoomVec`, the vector that the reader will read.
-- **For everyone:** `Decidable(<)` in signatures, `A.det()` and `A.solve(b)`, `apply` with values, a pattern in a `λ`, `[x, ..rest]`. A new theorem in a basic file is checked in about 2 seconds.
-- **Compiler:** calls of tiny routines become their code, and `heather build` chooses which functions become routines.
+**All files were written again in the night to 25 December,** in three commits: the functions about lists and numbers as methods (1017da9a4), one spelling (de33faf50) and one layout (be0355f68). The message of each says how an older branch follows. From now on `heather fmt` decides about line breaks, and `heather check` warns about `()`.
 
-Next in line, each when its session says that it is ready:
+What that night brought besides:
 
-1. A program says its name when it fails (object files), and routines that are cut out before a proof is too much (optimizer). Both meet the memory's join in `program.rs`.
-2. Instance search that finds what a parser reads (style thread), then the seven files of `lib/std/parse` in that shape.
-3. `claude/reader`. After it nothing else that changes `tactics/read`, until `Slots<u64, n>` is read as a block. Then a program can write `Vec`.
-4. One word of the memory from Linux in place (machine code), `heather build` that provides the memory by itself (memory), and packed blocks (ownership).
-5. `hgrep` as a program: the status of an error (question 168), `starts_with` and `contains` in the library, and the fast search, then patterns, with the comparison for question 164 (instructions session).
-6. `List::map` and the others as methods, in one move, after 3 (editor session). Then the spelling pass over `lib/` by `scripts/respell` (notation).
-7. `rw` along `↔`, and then the trial for `Index(xs)` (issue session).
-8. Heather finds what a loop keeps (graph session, question 429).
-9. `impl Write` and `test` (questions 432 and 433, notation session), and the layout of `heather fmt` as decided in 434 (style thread). Then the pass over all files, below.
+- **Programs from their plain source:** [hgrep](../../examples/world/hgrep.hthr) with vector registers, [last_first](../../lib/native/examples/last_first.hthr) with a vector that grows and no word about memory, and [hlex](../../examples/world/hlex.hthr), Heather's lexer. Their output waits in a page.
+- **Proofs that write themselves more often:** a loop's claims are found, `ground` finds what an `∃` speaks of, `rw` goes along `↔` and below binders, and a parser says by itself what it reads.
+- **`heather build`** compiles only what has changed, and can choose for a processor that was measured with `heather processor`.
 
-**The first larger program is a [grep](../../issues/grep-in-heather.md)** that can stand beside ripgrep. The files session makes the first step after `cat`, and the session for x86 instructions makes the patterns run.
+Next in line:
 
-What the others do now: the speed session looks at why `heather build` opens the whole library. The race measures. The kernels session finishes the Lean checker over `x86` and `native`. The numbers session makes `rw` say no without computing first.
-
-**One pass over all files comes when the open branches are in.** It takes everything together that touches nearly every file, so that it happens once: the old spellings and `()` (`scripts/respell`), `xs.map(f)` and its like, `impl Write`, `test`, and last the new layout of `heather fmt`. Everybody pushes and pauses for it. Branches that are still open afterwards run the same scripts over their own files and merge then.
+1. Builds with a page for the output are slow: `start` is one large proof ([issue](../../issues/start-with-a-page-is-one-large-proof.md), files session).
+2. A missing or needless `()` as an error, and then `test` (question 433), each after its full suite (notation session).
+3. `Vec` in a program, with `RawVec` in its place (memory session, question 116).
+4. The grep: a line longer than the page, whole folders, two letters of a pattern (files and instructions sessions).
+5. The lexer's files as somebody reads them for the first time, then a plan for the parser (the session for the lexer).
+6. A proved shortcut for the Lean checker (kernels session), and `Index(xs)` as a trial (issue session).
+7. Questions 105, 106 and 123 for Minus.
 
 ## What starts next
 
