@@ -61,7 +61,7 @@ const REFUSED: &[(&str, &str, &str, &str)] = &[
     ("fn f(x: u8, h: x == 0 ∨ x == 1) → u8 {\n    match h {\n        Inl(_) => 5,\n        Inr(_) => 6\n    }\n}", "h", "h {", "a disjunction is a proof"),
     ("fn f(x: Option<Nat>, y: u8) → u8 {\n    match x {\n        None => y,\n        Some(n) => if n == 0 { 0 } else { y }\n    }\n}", "v4", "if n == 0", "no word holds this number"),
     // A form that needs an instance, and none is there.
-    ("import native::totals;\n\nfn mixed(x, h: u64) → u64 { (h ⊕ x) * 1099511628211 }\n\nfn f(xs: List<u64>) → u64 { xs.foldr(mixed, 7) }", "xs", "xs, mixed", "`Native::foldr_loops` could read `xs.foldr(mixed, 7)`, but there is no instance of `CommMonoid<u64>(mixed)`"),
+    ("import native::totals;\n\nfn mixed(x, h: u64) → u64 { (h ⊕ x) * 1099511628211 }\n\nfn f(xs: List<u64>) → u64 { xs.foldr(mixed, 7) }", "xs", "xs", "`Native::foldr_loops` could read `xs.foldr(mixed, 7)`, but there is no instance of `CommMonoid<u64>(mixed)`"),
     ("fn f(g: BitVec(8) → BitVec(8), x: BitVec(8)) → BitVec(8) { g(x) }", "g(x)", "g(x)", "the function that is called here isn't known"),
     // Buffers and words are read whole.
     ("fn f(xs: List<BitVec(8)>) → BitVec(8) {\n    match xs {\n        Nil => BitVec::zero(),\n        Cons(x, _) with (rest) => BitVec::add(x, rest)\n    }\n}", "xs", "xs {", "Use a loop over its places"),
@@ -73,7 +73,7 @@ const REFUSED: &[(&str, &str, &str, &str)] = &[
     ("import std::data::lanes;\nfn f(x: u32) → u32 { Lanes::together(λ x y => x + y, 0, Lanes::all(3, x)) }", "Lanes::all(3, x)", "Lanes::all(3, x)", "a vector register holds 16 bytes"),
     ("import std::data::lanes;\nfn f(x: u32, n: Nat) → u32 { Lanes::together(λ x y => x + y, 0, Lanes::all(n, x)) }", "Lanes::all(n, x)", "Lanes::all(n, x)", "their number has to be known when the code is made"),
     ("import std::data::lanes;\nfn f(x: u32, i: u64, h: i.toNat() < 4) → u32 { (Lanes::all(4, x)).lane(i.toNat(), h) }", "Lanes::all(4, x)", "(Lanes::all(4, x)).lane", "which one it is has to be known when the code is made"),
-    ("import std::data::lanes;\nfn f(b: Bool) → Bool { Lanes::any(Lanes::all::<Bool>(3, b)) }", "Lanes::mk(replicate(3, b), len_replicate(3, b))", "Lanes::all::<Bool>(3, b)", "this many answers don't fill one or more of them"),
+    ("import std::data::lanes;\nfn f(b: Bool) → Bool { Lanes::any(Lanes::all::<Bool>(3, b)) }", "Lanes::mk(List::replicate(3, b), len_replicate(3, b))", "Lanes::all::<Bool>(3, b)", "this many answers don't fill one or more of them"),
 ];
 
 /// The same where the function has others in it, or loops.
