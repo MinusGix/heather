@@ -1,0 +1,173 @@
+// The parts of a loop with lanes, found as instances. Whoever writes the loop says nothing about it.
+//
+// `total := total + k * xs[i]` is a total of `k * xs[i]`, that is a `*` on each lane, `k` is the same in
+// all of them, and `xs[i]` is a load. Each of these is one instance here, and the search puts them
+// together. An instance is no more than one of the theorems in `rounds`, `fold` and `write`, so a new
+// kind of part is a theorem there and an instance here.
+//
+// `native::vectors` is what the compiler does with it.
+import std::algebra::algebra;
+import std::core::loop;
+import super::list::buffer;
+import self::core;
+import self::count;
+import self::fold;
+import self::rounds;
+import self::write;
+
+namespace Lanes {
+    // A plain body, and how it is done `n` places at a time.
+    class Round<S>(n, m: Nat, one: (i: Nat) → S → i < m → S, s: S) {
+        body: Widened(n, m, one, s)
+    }
+
+    // A value at each place, and how `n` of them are made at once.
+    class Block<A>(n, m: Nat, value: (i: Nat) → i < m → A) {
+        block: (i: Nat) → i + n <= m → Lanes<A, n>,
+        gives: Gives(n, m, value, block)
+    }
+
+    inst fn block_all<A>({ n, m: Nat }, { x: A }) → Block(n, m, λ _ _ => x) { Block::mk(_, Gives::all(n, m, x)) }
+
+    // # Which place
+    // Round `i` is about place `i`, however the loop writes that. With `for i in x` for a word `x`, it is
+    // `xs[i.toNat()]`, where `i` is the word for the number of the round.
+    class Place(m: Nat, place: (i: Nat) → i < m → Nat) {
+        is: ∀ i: Nat, ∀ h: i < m, place(i, h) = i
+    }
+
+    inst fn place_number({ m: Nat }) → Place(m, λ i _ => i) { Place::mk(λ _ _ => Refl()) }
+
+    theorem word_number({ w: Nat }, x: BitVec(w), i: Nat, h: i < BitVec::toNat(x)): BitVec::toNat(BitVec::ofNat<w>(i)) = i { BitVec::toNat_ofNat(w, i, lt_trans(_, _, _, h, BitVec::toNat_lt_pow(x))) }
+
+    inst fn place_word({ w: Nat }, { x: BitVec(w) }) → Place(BitVec::toNat(x), λ i _ => BitVec::toNat(BitVec::ofNat<w>(i))) { Place::mk(λ i h => word_number(x, i, h)) }
+
+    // What is at a place is the same, whatever proves that it is there.
+    theorem at_place<B>({ m, i, k: Nat }, f: (i: Nat) → i < m → B, e: k = i, h: i < m, g: k < m): f(i, h) = f(k, g) {
+        have all: (∀ g: k < m, f(i, h) = f(k, g)) := eq_subst_l(λ k => ∀ g: k < m, f(i, h) = f(k, g), e, λ g => cong_fn(f(i), le_unique(_, _, h, g)));
+        all(g)
+    }
+
+    // If `m` places are there, `n` in a row are.
+    theorem many_of(n, m, k: Nat, one: ∀ i: Nat, i < m → i < k, i: Nat, there: i + n <= m): i + n <= k {
+        match m {
+            Zero => by omega,
+            Succ(m) => {
+                have last: m < k := one(m, by omega);
+                by omega
+            }
+        }
+    }
+
+    inst fn block_load<A>({ n, m: Nat }, { xs: List<A> }, { place: (i: Nat) → i < m → Nat }, { one: ∀ i: Nat, ∀ h: i < m, ∥place(i, h) < len(xs)∥ }, inst p: Place(m, place)) → Block(n, m, λ i h => at(xs, place(i, h), one(i, h))) {
+        have here: (∀ i: Nat, i < m → i < len(xs)) := λ i h => {
+            have is: place(i, h) = i := p.is(i, h);
+            have there: ∥place(i, h) < len(xs)∥ := one(i, h);
+            by omega
+        };
+        have there: (∀ i: Nat, i + n <= m → i + n <= len(xs)) := λ i there => many_of(n, m, len(xs), here, i, there);
+        Block::mk(λ i inside => Lanes::load(xs, i, n, there(i, inside)), λ i j inside h less => Gives::load(n, m, xs, one = λ i h => Squash::mk(here(i, h)), many = there)(i, j, inside, h, less).trans(cong_fn(λ x => Some(x), at_of_nth_eq(xs, xs, _, _, _, one(i + j, h), cong(nth(xs), _, _, p.is(i + j, h).symm)))))
+    }
+
+    inst fn block_each<A, B>({ n, m: Nat }, { f: A → B }, { x: (i: Nat) → i < m → A }, inst v: Block(n, m, x)) → Block(n, m, λ i h => f(x(i, h))) { Block::mk(_, Gives::each(f, v.gives)) }
+
+    inst fn block_both<A, B, C>({ n, m: Nat }, { f: A → B → C }, { x: (i: Nat) → i < m → A }, { y: (i: Nat) → i < m → B }, inst v: Block(n, m, x), inst w: Block(n, m, y)) → Block(n, m, λ i h => f(x(i, h), y(i, h))) { Block::mk(_, Gives::both(f, v.gives, w.gives)) }
+
+    inst fn round_both<S, S'>({ n, m: Nat }, { one: (i: Nat) → S → i < m → S }, { one': (i: Nat) → S' → i < m → S' }, { s: S }, { s': S' }, inst p: Round(n, m, one, s), inst q: Round(n, m, one', s')) → @Round(S × S', n, m, λ i s h => (one(i, s.fst, h), one'(i, s.snd, h)), (s, s')) { Round::mk(Widened::both(p.body, q.body)) }
+
+    // `out[i] := value`, where `value` may look at `out[i]`.
+    theorem one_by_one_same<S>(n: Nat, one, other: (j: Nat) → j < n → S → S, all: ∀ j: Nat, ∀ less: j < n, ∀ s: S, one(j, less, s) = other(j, less, s), s: S): one_by_one(n, one, s) = one_by_one(n, other, s) {
+        match n generalizing (one, other, all) {
+            Zero => Refl(),
+            Succ(n) with (before) => all(n, below_next(n), _).trans(cong_fn(other(n, below_next(n)), before(λ j less => one(j, earlier(less)), λ j less => other(j, earlier(less)), λ j less => all(j, earlier(less)))))
+        }
+    }
+
+    fn Widened::alike<S>({ n, m: Nat }, { one, other: (i: Nat) → S → i < m → S }, { s: S }, body: Widened(n, m, one, s), all: ∀ i: Nat, ∀ s: S, ∀ h: i < m, one(i, s, h) = other(i, s, h)) → Widened(n, m, other, s) {
+        Widened::mk(body.State, body.round, body.finish, λ i there t => body.right(i, there, t).trans(one_by_one_same(n, _, _, λ j less s => all(i + j, s, _), _)), body.start, body.begins)
+    }
+
+    // A value for place `i` that may look at what `out` has there, and at no other place of `out`.
+    class There<A, B>(n, m: Nat, value: (i: Nat) → Buffer(A, m) → i < m → B) {
+        now: (i: Nat) → i < m → A → B,
+        same: ∀ i: Nat, ∀ out: Buffer(A, m), ∀ h: i < m, now(i, h, Buffer::get(m, out, i, h)) = value(i, out, h),
+        block: (i: Nat) → i + n <= m → Lanes<A, n> → Lanes<B, n>,
+        gives: ∀ out: Buffer(A, m), Gives(n, m, λ i h => now(i, h, Buffer::get(m, out, i, h)), λ i there => block(i, there, Lanes::present(n, out, i, there)))
+    }
+
+    // What is there now.
+    inst fn there_now<A>({ n, m: Nat }, { place: (i: Nat) → i < m → Nat }, { low: ∀ i: Nat, ∀ h: i < m, place(i, h) < m }, inst p: Place(m, place)) → @There(A, A, n, m, λ i out h => Buffer::get(m, out, place(i, h), low(i, h))) {
+        There::mk(λ _ _ x => x, λ i out h => at_place(λ k g => Buffer::get(m, out, k, g), p.is(i, h), h, low(i, h)), λ _ _ now => now, λ out => Gives::load(n, m, out.items, many = λ i there => le_trans(_, _, _, there, out.room)))
+    }
+
+    // Something that doesn't look.
+    inst fn there_other<A, B>({ n, m: Nat }, { value: (i: Nat) → i < m → B }, inst v: Block(n, m, value)) → @There(A, B, n, m, λ i _ h => value(i, h)) {
+        There::mk(λ i h _ => value(i, h), λ _ _ _ => Refl(), λ i there _ => v.block(i, there), λ _ => v.gives)
+    }
+
+    inst fn there_each<A, B, C>({ n, m: Nat }, { f: B → C }, { x: (i: Nat) → Buffer(A, m) → i < m → B }, inst v: There(n, m, x)) → @There(A, C, n, m, λ i out h => f(x(i, out, h))) {
+        There::mk(λ i h now => f(v.now(i, h, now)), λ i out h => cong_fn(f, v.same(i, out, h)), λ i there now => Lanes::each(f, v.block(i, there, now)), λ out => Gives::each(f, v.gives(out)))
+    }
+
+    inst fn there_both<A, B, C, D>({ n, m: Nat }, { f: B → C → D }, { x: (i: Nat) → Buffer(A, m) → i < m → B }, { y: (i: Nat) → Buffer(A, m) → i < m → C }, inst v: There(n, m, x), inst w: There(n, m, y)) → @There(A, D, n, m, λ i out h => f(x(i, out, h), y(i, out, h))) {
+        There::mk(λ i h now => f(v.now(i, h, now), w.now(i, h, now)), λ i out h => cong_args(f, v.same(i, out, h), w.same(i, out, h)), λ i there now => Lanes::both(f, v.block(i, there, now), w.block(i, there, now)), λ out => Gives::both(f, v.gives(out), w.gives(out)))
+    }
+
+    inst fn round_change<A>({ n, m: Nat }, { value: (i: Nat) → Buffer(A, m) → i < m → A }, { place: (i: Nat) → i < m → Nat }, { low: ∀ i: Nat, ∀ h: i < m, place(i, h) < m }, inst p: Place(m, place), inst v: There(n, m, value), { out: Buffer(A, m) }) → Round(n, m, λ i out h => Buffer::set(m, out, place(i, h), value(i, out, h), low(i, h)), out) {
+        Round::mk(Widened::alike(Widened::change(v.now, block = v.block, v.gives, out), λ i out h => cong_fn(λ x => Buffer::set(m, out, i, x, h), v.same(i, out, h)).trans(at_place(λ k g => Buffer::set(m, out, k, value(i, out, h), g), p.is(i, h), h, low(i, h)))))
+    }
+
+    // # Totals
+    // One round adds something to a total, in whatever order that is written: `t + x + y` adds `x + y`.
+    class Adds<A>(n, m: Nat, op: A → A → A, one: (i: Nat) → A → i < m → A) {
+        value: (i: Nat) → i < m → A,
+        block: (i: Nat) → i + n <= m → Lanes<A, n>,
+        gives: Gives(n, m, value, block),
+        same: ∀ i: Nat, ∀ t: A, ∀ h: i < m, op(t, value(i, h)) = one(i, t, h)
+    }
+
+    inst fn adds_last<A>({ n, m: Nat }, { op: A → A → A }, { value: (i: Nat) → i < m → A }, inst v: Block(n, m, value)) → Adds(n, m, op, λ i t h => op(t, value(i, h))) { Adds::mk(value, v.block, v.gives, λ _ _ _ => Refl()) }
+
+    inst fn adds_first<A>({ n, m: Nat }, { op: A → A → A }, inst laws: CommMonoid<A>(op), { value: (i: Nat) → i < m → A }, inst v: Block(n, m, value)) → Adds(n, m, op, λ i t h => op(value(i, h), t)) { Adds::mk(value, v.block, v.gives, λ _ _ _ => laws.laws.comm(_, _)) }
+
+    inst fn adds_then<A>({ n, m: Nat }, { op: A → A → A }, inst laws: CommMonoid<A>(op), { one: (i: Nat) → A → i < m → A }, { value: (i: Nat) → i < m → A }, inst a: Adds(n, m, op, one), inst v: Block(n, m, value)) → Adds(n, m, op, λ i t h => op(one(i, t, h), value(i, h))) {
+        Adds::mk(λ i h => op(a.value(i, h), value(i, h)), λ i there => Lanes::both(op, a.block(i, there), v.block(i, there)), Gives::both(op, a.gives, v.gives), λ i t h => laws.laws.monoid.assoc(_, _, _).symm.trans(cong_fn(λ x => op(x, value(i, h)), a.same(i, t, h))))
+    }
+
+    inst fn adds_before<A>({ n, m: Nat }, { op: A → A → A }, inst laws: CommMonoid<A>(op), { one: (i: Nat) → A → i < m → A }, { value: (i: Nat) → i < m → A }, inst a: Adds(n, m, op, one), inst v: Block(n, m, value)) → Adds(n, m, op, λ i t h => op(value(i, h), one(i, t, h))) {
+        Adds::mk(λ i h => op(a.value(i, h), value(i, h)), λ i there => Lanes::both(op, a.block(i, there), v.block(i, there)), Gives::both(op, a.gives, v.gives), λ i t h => Eq::trans(laws.laws.monoid.assoc(_, _, _), laws.laws.comm(_, _).trans(cong_fn(op(value(i, h)), a.same(i, t, h)))))
+    }
+
+    inst fn round_add<A>({ n, m: Nat }, { op: A → A → A }, { x, y: (i: Nat) → A → i < m → A }, inst laws: CommMonoid<A>(op), inst a: Adds(n, m, op, λ i t h => op(x(i, t, h), y(i, t, h))), { s: A }) → Round(n, m, λ i t h => op(x(i, t, h), y(i, t, h)), s) { Round::mk(Widened::alike(Widened::add(a.gives, s), a.same)) }
+
+    // How many places a round of this loop does. `Count` has the number for each kind of word. Where a loop
+    // has several parts, the widest ones say it.
+    inst fn count_buffer<A>({ m: Nat }, inst c: Count<A>) → Count<Buffer(A, m)> { Count::mk(c.count, c.some) }
+
+    inst fn count_both<S, S'>(inst c: Count<S>, inst d: Count<S'>) → Count<S × S'> { Count::mk(min(c.count, d.count), le_min(c.count, d.count, 1, c.some, d.some)) }
+}
+
+// # Loops that count with a word
+// Loops whose bodies agree do the same.
+theorem Loop::count_by_same<I, S>(c: Operator::Count<I>, n: I, one, other: (i: I) → S → c.number(i) < c.number(n) → S, same: ∀ i: I, ∀ s: S, ∀ h: c.number(i) < c.number(n), one(i, s, h) = other(i, s, h), i: I, s: S):
+    Loop::run(Loop::count_by(c, n, one), (i, s)) = Loop::run(Loop::count_by(c, n, other), (i, s))
+{
+    let first := Loop::count_by(c, n, one);
+    Loop::repeat_is<Pair<I, S>, S>(λ s => sub(c.number(n), c.number(s.fst)), λ s => c.number(s.fst) < c.number(n), λ s => Range::under(c, n, s.fst), λ s h => (c.next(s.fst), other(s.fst, s.snd, h)),
+        λ s h => count_closer(c.number(n), c.number(s.fst), c.number(c.next(s.fst)), c.steps(s.fst, n, h), h), λ s => s.snd, λ now => Loop::run(first, now),
+        λ now => Loop::count_by_unfold(c, n, one, first, Refl(), now.fst, now.snd).trans(Condition::choose_same(Range::under(c, n, now.fst), λ h => Loop::run(first, (c.next(now.fst), one(now.fst, now.snd, h))), λ h => Loop::run(first, (c.next(now.fst), other(now.fst, now.snd, h))), now.snd, now.snd,
+            λ h => cong_fn(λ s => Loop::run(first, (c.next(now.fst), s)), same(now.fst, now.snd, h)), λ _ => Refl())),
+        (i, s))
+}
+
+// `for i in x` with a word `x` is a loop over the numbers below it.
+theorem Loop::word_is_count<S>({ w: Nat }, x: BitVec(w), body: (i: BitVec(w)) → S → BitVec::toNat(i) < BitVec::toNat(x) → S, s: S):
+    Loop::run(Loop::count_by(BitVec::op_count(n := w), x, body), (BitVec::ofNat(0), s)) = Loop::run(Loop::count(BitVec::toNat(x), λ i s h => body(BitVec::ofNat(i), s, eq_subst_l(λ k => k < BitVec::toNat(x), Lanes::word_number(x, i, h), h))), (0, s))
+{
+    let numbered := λ(i: Nat)(s: S)(h: i < BitVec::toNat(x)) => body(BitVec::ofNat(i), s, eq_subst_l(λ k => k < BitVec::toNat(x), Lanes::word_number(x, i, h), h));
+    Loop::count_by_same(BitVec::op_count(n := w), x, body, λ i s h => numbered(BitVec::toNat(i), s, h),
+        λ i s h => {
+            have all: (∀ k: BitVec(w), k = i → ∀ g: BitVec::toNat(k) < BitVec::toNat(x), body(i, s, h) = body(k, s, g)) := λ k e => eq_subst_l(λ k => ∀ g: BitVec::toNat(k) < BitVec::toNat(x), body(i, s, h) = body(k, s, g), e, λ g => cong_fn(body(i, s), le_unique(_, _, h, g)));
+            all(BitVec::ofNat(BitVec::toNat(i)), BitVec::ofNat_toNat(i), _)
+        }, BitVec::ofNat(0), s).trans(Loop::count_is_by(BitVec::op_count(n := w), x, numbered, s).symm)
+}

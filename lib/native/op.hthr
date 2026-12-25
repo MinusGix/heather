@@ -14,6 +14,8 @@ import std::data::lanes::core::{ Lanes, Lanes::all, Lanes::both, Lanes::load, La
 import std::data::list::list;
 import std::data::list::words;
 import std::data::list::written::{ len_stored, nth_from, stored };
+import std::memory::space::{ Space, Space::first };
+import self::outside;
 import self::value;
 import self::owning::op;
 
@@ -137,6 +139,9 @@ namespace Native {
         // buffer is where the buffer is.
         prefix(w: Width),
         suffix(w: Width),
+        // One word of the memory that Linux has given to the program so far, by its number.
+        peek,
+        poke,
         // A bit that is `true`, because the source proves it. There is no code for this. It is how
         // the optimizer hears of it.
         known,
@@ -219,6 +224,8 @@ namespace Native {
             owning(o) => Owning::takes(o),
             prefix(w) => [Ty::buffer(w), Ty::word(Width::w64)],
             suffix(w) => [Ty::buffer(w), Ty::word(Width::w64)],
+            peek => [Ty::thing(Lent::memory), Ty::word(Width::w64)],
+            poke => [Ty::thing(Lent::memory), Ty::word(Width::w64), Ty::word(Width::w64)],
             known => [Ty::bit],
             random => [Ty::bit],
             lanes(n, o) => lanes_take(n, o)
@@ -249,6 +256,8 @@ namespace Native {
             owning(o) => Owning::gives(o),
             prefix(w) => Ty::buffer(w),
             suffix(w) => Ty::buffer(w),
+            peek => Ty::word(Width::w64),
+            poke => Ty::thing(Lent::memory),
             known => Ty::bit,
             random => Ty::bit,
             lanes(n, o) => lanes_give(n, o)
@@ -424,6 +433,8 @@ namespace Native {
             owning(o) => Owning::compute(o),
             prefix(_) => |v| take(v.fst, BitVec::toNat(v.snd.fst)),
             suffix(_) => |v| drop(v.fst, BitVec::toNat(v.snd.fst)),
+            peek => |v| word_at((v.fst: Space).words, BitVec::toNat(v.snd.fst)),
+            poke => |v| Space { words: replace((v.fst: Space).words, BitVec::toNat(v.snd.fst), v.snd.snd.fst), linux: (v.fst: Space).linux },
             known => |_| true,
             random => |v| v.fst,
             lanes(n, o) => lanes_compute(n, o)
@@ -466,6 +477,8 @@ namespace Native {
             size(_) => |v| len(v.fst) < pow(2, 64),
             prefix(_) => |v| BitVec::toNat(v.snd.fst) <= len(v.fst),
             suffix(_) => |v| BitVec::toNat(v.snd.fst) <= len(v.fst),
+            peek => |v| BitVec::toNat(v.snd.fst) < len((v.fst: Space).words),
+            poke => |v| BitVec::toNat(v.snd.fst) < len((v.fst: Space).words),
             data(_, xs) => |_| len(xs) < pow(2, 64),
             known => |v| v.fst == true,
             lanes(n, o) => Lanes_fine(n, o),
