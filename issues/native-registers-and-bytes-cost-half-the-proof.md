@@ -35,3 +35,22 @@ In the optimizer two such places were a third of its steps, and the machine code
 ## Done when
 
 It is known who asks, and `json_scan` takes less than 25 million steps after the optimizer.
+
+## Log
+
+- 2026-12-25: **Who asks,** for `json_scan` with 65.0 million steps (`HELPERS`: I had the count note the last definition that isn't one of `same`, `leb`, `sub`, `way`, `beq`, `Option::or` and their like). The numbers are for the optimizer and the machine code together:
+
+  | | Million steps | What it is |
+  | --- | --: | --- |
+  | `Tree::find` | 5.0 | a place in a `Table`, the most in the optimizer's graph |
+  | `within` | 3.0 | sets of places, as said above |
+  | `by_distance` | 2.9 | the same tables, when something is put in |
+  | `Nat::pred`, `BitVec::bit_at` | 5.0 | the bytes of an instruction |
+  | `Items::find` | 1.6 | tables |
+  | `owns`, `either`, `move_for`, `sooner`, `free` | 4.9 | the plan |
+
+  **Stage by stage,** each with all before it: optimizer 29.5, plan and registers 40.8, bytes 58.7, and 65.0 with the test that each line is well encoded.
+
+  - The last test is gone: 6.3 million steps when the code is made, and as many in the proof. `build_good` had proved it for all lines that the compiler writes, and `made` only compares the bytes now. A file tests once that nothing in it is further away than 2 GiB (`file_near`).
+  - **The bytes are the next thing, with 18 million.** The encoder makes the bytes of every form that an instruction has, keeps those that all processors read alike, and takes the shortest. The compiler needs about 40 kinds of instructions. For each it could write the bytes itself, as it does for jumps (`hand_lines`), with a theorem that the encoder gives them too.
+  - For a build this is less than it seems: `json_scan` takes 7.9 s, of which the kernel computes for 3.3. Loading and parsing the library is the rest.

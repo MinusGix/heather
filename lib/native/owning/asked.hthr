@@ -7,15 +7,13 @@ import std::data::store::support::{ List::map };
 namespace Native {
     namespace Owning {
         namespace InHeap {
-            // 0: the routine stays as it is. 1: it gets the memory. 2: the step refuses it. 3: also, and the memory from Linux has no
-            // blocks for its items.
-            fn step_state(G: Plans, x: Part) → ℕ {
+            // 0: the routine stays as it is. 1: it gets the memory. 2: the step refuses it.
+            fn step_state(u: Uses, G: Plans, x: Part) → ℕ {
                 let plan := G(x.f.name);
-                if can_step(G, x, plan) {
+                if can_step(u, G, x, plan) {
                     if plan.is_some() { 1 } else { 0 }
                 } else {
-                    let small := uses_of([x]);
-                    if small.use8.or(small.use16.or(small.use32)) { 3 } else { 2 }
+                    2
                 }
             }
 
@@ -27,9 +25,15 @@ namespace Native {
                 }
             }
 
-            // That for each routine of the program. And for each of the memory's own, where it is in `heap`.
-            fn steps_outcome(G: Plans, olds, heap: List<Part>) → ℕ {
-                answer(olds.map(λ x => as_byte(step_state(G, x))) ++ growing_parts.map(λ x => as_byte(place_of(heap, x.f.name))))
+            // Which items the blocks of the program have beside `u64`: a byte for each of the three widths.
+            fn uses_outcome(olds: List<Part>) → ℕ {
+                let u := uses_of(olds);
+                answer([u.use8, u.use16, u.use32].map(λ(b: Bool) => as_byte(if b { 1 } else { 0 })))
+            }
+
+            // What becomes of each routine of the program. And for each of the memory's own, where it is in `heap`.
+            fn steps_outcome(u: Uses, G: Plans, olds, heap: List<Part>) → ℕ {
+                answer(olds.map(λ x => as_byte(step_state(u, G, x))) ++ (growing_parts ++ growing_items_of(u)).map(λ x => as_byte(place_of(heap, x.f.name))))
             }
         }
     }

@@ -208,9 +208,9 @@ fn copied(from, to: List<u16>, n: u64, room: n.toNat() <= to.len(), fits: n.toNa
     out.items
 }
 fn odds → List<u16> { [1, 3, 5, 7, 65535] }
-fn odd(i: u64, small: i.toNat() < 5) → u16 { odds()[i] }
-fn the_odds(n: u64) → List<u16> { odds() }
-fn odd_or(xs: List<u16>, some: 5 <= xs.len(), b: Bool, i: u64, small: i.toNat() < 5) → u16 { if b { odds()[i] } else { xs[i] } }
+fn odd(i: u64, small: i.toNat() < 5) → u16 { odds[i] }
+fn the_odds(n: u64) → List<u16> { odds }
+fn odd_or(xs: List<u16>, some: 5 <= xs.len(), b: Bool, i: u64, small: i.toNat() < 5) → u16 { if b { odds[i] } else { xs[i] } }
 fn both_halves(x, y: u64) → Pair<u64, u64> { (x * y, Native::high_half(x, y)) }
 // Each constant takes another way: a word as its factor, one of 65 bits, and a shift first.
 fn tenth(x: u64) → u64 { x / 10 }
@@ -1037,7 +1037,7 @@ import std::data::list::copied;
 fn over(to, from: List<u8>) → List<u8> { copy_over(to, from) }
 fn small → List<u8> { [5, 6, 255] }
 fn twice(to, from: List<u8>, a, b: u8) → List<u8> {
-    let first := copy_over(to, small());
+    let first := copy_over(to, small);
     let c := a * b;
     let mut out := copy_over(first, from);
     if h: 0 < out.len() { out[0] := out[0] + c + a; }
@@ -1103,12 +1103,12 @@ fn down(xs: List<u64>, n: u64) → List<u64> decreases n.toNat() {
     }
 }
 fn small → List<u8> { [5, 6, 255] }
-fn or_small(xs: List<u8>, b: Bool) → List<u8> { if b { small() } else { xs } }
-fn at(i: u64) → u8 { if h: i.toNat() < 3 { small()[i] } else { 0 } }
+fn or_small(xs: List<u8>, b: Bool) → List<u8> { if b { small } else { xs } }
+fn at(i: u64) → u8 { if h: i.toNat() < 3 { small[i] } else { 0 } }
 fn at::native → Native(at) { by read }
 register native at::native;
 fn odds → List<u16> { [1, 3, 5, 7, 65535] }
-fn odd(i: u64, h: at(i) == 6) → u16 { if h: i.toNat() < 5 { odds()[i] } else { 0 } }
+fn odd(i: u64, h: at(i) == 6) → u16 { if h: i.toNat() < 5 { odds[i] } else { 0 } }
 "#;
 const CHOSEN_CALLER: &str = r#"
 #define _GNU_SOURCE
@@ -1205,10 +1205,10 @@ const BEGINNINGS: &str = r#"
 import std::word;
 fn sixteen → List<u8> { b"0123456789abcdef" }
 fn twenty → List<u8> { b"0123456789abcdefghij" }
-fn first(i: u64, h: i.toNat() < 16) → u8 { let xs := sixteen(); xs[i] }
+fn first(i: u64, h: i.toNat() < 16) → u8 { let xs := sixteen; xs[i] }
 fn both(i, j: u64, h: i.toNat() < 20, g: j.toNat() < 16) → u8 {
-    let long := twenty();
-    let short := sixteen();
+    let long := twenty;
+    let short := sixteen;
     let a: u8 := long[i];
     let b: u8 := short[j];
     if a == b { 0 } else { a - b }
@@ -1247,7 +1247,7 @@ fn only_what_changed_is_compiled_again() {
     // Answers are kept from one run of the tests to the next, so each run has a number of its own that nobody has asked about.
     let own = 1_000_000 + std::time::UNIX_EPOCH.elapsed().unwrap().subsec_nanos();
     let (short, long) = (format!("agains {own}"), format!("a text that is longer than the other one {own}"));
-    let program = |text: &str, factor: u32| format!("import std::word;\nfn text → List<u8> {{ b\"{text}\" }}\nfn letter(i: u64, h: i.toNat() < 5) → u8 {{ let xs := text(); xs[i] }}\nfn times(x: u64) → u64 {{ x * {factor} + 990017 }}\nfn plus(x: u64) → u64 {{ x / 990013 }}\n");
+    let program = |text: &str, factor: u32| format!("import std::word;\nfn text → List<u8> {{ b\"{text}\" }}\nfn letter(i: u64, h: i.toNat() < 5) → u8 {{ let xs := text; xs[i] }}\nfn times(x: u64) → u64 {{ x * {factor} + 990017 }}\nfn plus(x: u64) → u64 {{ x / 990013 }}\n");
     let build = ["build", "f.hthr", "--export", "letter", "--export", "times", "--export", "plus", "--obj", "f.o"];
     let routines = |all: Vec<String>| all.iter().filter(|name| name.contains("outcome_")).count();
     at.write("f.hthr", &program(&short, own));
@@ -1269,8 +1269,8 @@ fn only_what_changed_is_compiled_again() {
 /// Functions that have no object file, and what the message says. The first
 /// ones reach the compiler, and the others stop at the reader.
 const REFUSED: &[(&str, &str)] = &[
-    ("fn small → List<u16> { [5, 6, 65535] }\nfn f(x: u16, i: u64, h: i.toNat() < 3) → u16 {\n    let mut ys = small();\n    ys[1] := x;\n    ys[i]\n}", "it writes to a table of constants"),
-    ("fn small → List<u16> { [5, 6, 65535] }\nfn at(x: u16, i: u64, h: i.toNat() < 3) → u16 {\n    let mut ys = small();\n    ys[1] := x;\n    ys[i]\n}\nfn at::native → Native(at) { by read }\nregister native at::native;\nfn f(x: u64, h: x.toNat() < 3) → u16 { at(7, x, h) + 1 }", "it calls a function without machine code: it writes to a table of constants"),
+    ("fn small → List<u16> { [5, 6, 65535] }\nfn f(x: u16, i: u64, h: i.toNat() < 3) → u16 {\n    let mut ys = small;\n    ys[1] := x;\n    ys[i]\n}", "it writes to a table of constants"),
+    ("fn small → List<u16> { [5, 6, 65535] }\nfn at(x: u16, i: u64, h: i.toNat() < 3) → u16 {\n    let mut ys = small;\n    ys[1] := x;\n    ys[i]\n}\nfn at::native → Native(at) { by read }\nregister native at::native;\nfn f(x: u64, h: x.toNat() < 3) → u16 { at(7, x, h) + 1 }", "it calls a function without machine code: it writes to a table of constants"),
     ("fn f(xs, ys: List<u8>, n: u64) → u8 {\n    let mut zs := if n == 0 { ys } else { xs };\n    if h: 0 < zs.len() { zs[0] := 7; }\n    let a := if h: 0 < xs.len() { xs[0] } else { 0 };\n    if h: 0 < zs.len() { a + zs[0] } else { a }\n}", "it needs a buffer as it was before it changed"),
     ("fn f(x: u64) → Option<Pair<u64, u64>> { Some(Pair::mk(x, x)) }", "and C can receive two words in all"),
     ("fn f(x: BitVec(24)) → BitVec(24) { x }", "no register or buffer holds it"),
@@ -1491,6 +1491,53 @@ fn a_program_gets_its_memory_from_linux() {
     assert_eq!((out.status.code(), &*out.stdout, &*out.stderr), (Some(1), &b""[..], &b"keeps: is a directory\n"[..]));
 }
 
+/// Fills bytes that lie packed in memory from Linux, and goes over them with routines for a list of bytes.
+const RUNS: &str = r#"import std::std;
+import std::word;
+import std::world::error;
+import std::world::text;
+import std::world::output;
+import std::world::tell;
+import std::memory::memory;
+import std::memory::memory::growing;
+import native::growing;
+import native::examples::primes::on_linux;
+import native::examples::packed_run;
+
+fn say(memory: Growing, out: &mut Output, b, n: u64) { out.number(BitVec::resize(one_by_one(memory, b, n), 64)); }
+
+fn main(memory: &mut Growing, out: &mut Output, errors: &mut Errors) → u8 {
+    let mut enough := true;
+    for n in (70: u64) {
+        match memory.take((n >> 3) + 2) {
+            None => { enough := false; },
+            Some(b) => {
+                fill_block(&mut memory, b, n + 8);
+                out.number(BitVec::resize(checked_block(memory, b, n), 64));
+                say(memory, &mut out, b, n);
+                keyed_block(&mut memory, b, n, 77);
+                say(memory, &mut out, b, n);
+                say(memory, &mut out, b, n + 8);
+            },
+        }
+    }
+    if enough { 0 } else { errors.out_of_memory() }
+}
+"#;
+
+/// A routine for a list of bytes runs on a part of that memory: with vector registers, and also one that writes there.
+#[test]
+fn a_routine_for_bytes_works_on_packed_memory() {
+    let at = Place::new("runs");
+    at.write("runs.hthr", RUNS);
+    at.beside(&["build", "runs.hthr"]);
+    let out = Command::new(at.0.join("runs")).output().unwrap();
+    // The bytes are `i * i + i / 8`.
+    let check = |n: u64, key: u8, end: u64| (0..end).fold(0, |c, i| c ^ (i * i + i / 8) as u8 ^ if i < n { key } else { 0 });
+    let right: String = (0..70).flat_map(|n| [check(n, 0, n), check(n, 0, n), check(n, 77, n), check(n, 77, n + 8)]).map(|c| format!("{c}\n")).collect();
+    assert_eq!((out.status.code(), std::str::from_utf8(&out.stdout).unwrap()), (Some(0), &*right));
+}
+
 /// A program with a vector says nothing about memory, and gets it from Linux all the same.
 #[test]
 fn a_program_with_a_vector_gets_memory_by_itself() {
@@ -1605,17 +1652,55 @@ fn main(args: List<List<u8>>, out: &mut Output) → Result<Unit, Error> {
     assert_eq!((out.status.code(), &*out.stdout, &*out.stderr), (Some(0), &b"56"[..], &b""[..]));
 }
 
+/// The blocks of each width have routines of their own in the memory, and a program gets those that it uses.
 #[test]
-fn a_vector_of_bytes_is_refused_with_the_reason() {
-    let at = Place::new("byte-vector");
-    at.write("bytes.hthr", &format!("{WITH_VECTOR}{}", r#"fn main(args: List<List<u8>>, out: &mut Output) → Result<Unit, Error> {
+fn vectors_of_bytes_and_other_small_words_get_memory() {
+    let at = Place::new("small-items");
+    at.write("small.hthr", &format!("{WITH_VECTOR}{}", r#"fn bytes(args: List<List<u8>>) → RoomVec<u8> {
     let mut all := RoomVec::new<u8>();
-    for a in args { all.push(1); }
-    write_number(&mut out, all.len)
+    for a in args {
+        for b in a { all.push(b); }
+    }
+    all
+}
+
+// The last one first.
+fn sums(all: RoomVec<u8>) → RoomVec<u16> {
+    let mut sums := RoomVec::new<u16>();
+    let mut sum: u16 := 0;
+    for i in all.len {
+        sum := sum * 7 + all[all.len - 1 - i].resize(16);
+        sums.push(sum);
+    }
+    sums
+}
+
+fn twice(all: RoomVec<u16>) → RoomVec<u32> {
+    let mut wide := RoomVec::new<u32>();
+    for i in all.len { wide.push(all[i].resize(32) * 65537); }
+    wide
+}
+
+fn main(args: List<List<u8>>, out: &mut Output) → Result<Unit, Error> {
+    let wide := twice(sums(bytes(args)));
+    for i in wide.len {
+        write_number(&mut out, wide[i].resize(64))?;
+        out.write(b" ")?;
+    }
+    Ok(())
 }
 "#));
-    let (good, said) = at.heather(&["build", "bytes.hthr"]);
-    assert!(!good && said.contains("it has a vector with items that are smaller than a `u64` (in `pushed`). So far a program gets memory for vectors of `u64` only"), "{said}");
+    at.beside(&["build", "small.hthr", "--proof", "proof.hthr"]);
+    assert!(at.read("proof.hthr").contains("Uses { use8: true, use16: true, use32: true }"));
+    let expected = |args: &[&str]| {
+        let sums = args.concat().bytes().rev().scan(0u16, |sum, b| { *sum = sum.wrapping_mul(7).wrapping_add(b.into()); Some(*sum) }).collect::<Vec<_>>();
+        sums.iter().map(|&s| format!("{} ", u32::from(s) * 65537)).collect::<String>()
+    };
+    let many = "0123456789".repeat(5000);
+    for args in [&["abc", "", "de f"][..], &[], &[&many, &many]] {
+        let out = Command::new(at.0.join("small")).args(args).output().unwrap();
+        assert_eq!((out.status.code(), &*out.stdout, &*out.stderr), (Some(0), expected(args).as_bytes(), &b""[..]));
+    }
 }
 
 /// Importing vectors asks for nothing.
@@ -1953,9 +2038,9 @@ fn a_program_finds_the_lines_with_a_word() {
     assert_eq!(found("rose", &lines.concat()), (0, roses, String::new()));
     assert_eq!(found("rose1", "a rose\n"), (1, String::new(), String::new()));
     assert_eq!(found("rose", ""), (1, String::new(), String::new()));
-    // The last line needs no newline, and each line has the empty word.
-    assert_eq!(found("rose", "is\na rose"), (0, "a rose".into(), String::new()));
-    assert_eq!(found("", "\n\nis"), (0, "\n\nis".into(), String::new()));
+    // The last line needs no newline and gets one, and each line has the empty word.
+    assert_eq!(found("rose", "is\na rose"), (0, "a rose\n".into(), String::new()));
+    assert_eq!(found("", "\n\nis"), (0, "\n\nis\n".into(), String::new()));
     // A line may have 16 MiB with its newline, and no more. It is read in many parts.
     let line = |size: usize| format!("rose\n{}rose\n", "-".repeat(size - 5));
     for size in [4096, 4097, (1 << 16) + 1, 1 << 24] {
@@ -1963,8 +2048,14 @@ fn a_program_finds_the_lines_with_a_word() {
         assert!(status == 0 && lines == line(size) && said.is_empty(), "{size}: {status} {said}");
     }
     assert_eq!(found("rose", &line((1 << 24) + 1)), (2, "rose\n".into(), "hgrep: text: line too long\n".into()));
+    // Of several files each line says where it is from. One that isn't there doesn't stop it.
+    at.write("one", "a rose\nis\n");
+    at.write("two", "no rose");
+    let several = |names: &[&str]| hgrep(&[&["rose"], names].concat(), Stdio::piped());
+    assert_eq!(several(&["one", "two", "one"]), (0, "one:a rose\ntwo:no rose\none:a rose\n".into(), String::new()));
+    assert_eq!(several(&["one", "lilies", "two"]), (2, "one:a rose\ntwo:no rose\n".into(), "hgrep: lilies: no such file\n".into()));
     assert_eq!(hgrep(&["rose", "lilies"], Stdio::piped()), (2, String::new(), "hgrep: lilies: no such file\n".into()));
-    assert_eq!(hgrep(&["rose"], Stdio::piped()), (2, String::new(), "usage: hgrep WORD FILE\n".into()));
+    assert_eq!(hgrep(&["rose"], Stdio::piped()), (2, String::new(), "usage: hgrep WORD FILE...\n".into()));
     at.write("text", "a rose\n");
     let full = fs::OpenOptions::new().write(true).open("/dev/full").unwrap();
     assert_eq!(hgrep(&["rose", "text"], full.into()), (2, String::new(), "hgrep: no space left\n".into()));

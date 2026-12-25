@@ -366,10 +366,7 @@ fn starts_with_ci(word: &str, prefix: &str) -> bool {
     word.to_ascii_lowercase().starts_with(&prefix.to_ascii_lowercase())
 }
 
-/// `ᵀ` is an operator, as in `Aᵀ`.
-pub(crate) fn is_ident_char(c: char) -> bool {
-    c != 'ᵀ' && c.is_alphanumeric() || c == '_' || c == '\''
-}
+pub(crate) use heather_syntax_v2::in_name as is_ident_char;
 
 fn trailing_ident(before: &str) -> &str {
     let start = before

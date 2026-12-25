@@ -96,6 +96,9 @@ fn piece(chars: &mut std::str::Chars<'_>, value: Kind, end: Kind) -> Kind {
     }
 }
 
+/// Whether a name can go on with this. `Aᵀ` is the transpose of `A`, and not a name.
+pub fn in_name(c: char) -> bool { is_letter(c) && c != 'ᵀ' || is_numeral(c) || matches!(c, '_' | '\'') }
+
 /// How far a name goes on.
 fn name(rest: &str) -> usize {
     let mut i = 0;
@@ -106,7 +109,7 @@ fn name(rest: &str) -> usize {
             break;
         } else {
             let ch = rest[i..].chars().next().unwrap();
-            if ch == 'ᵀ' || !is_letter(ch) && !is_numeral(ch) { break; }
+            if !in_name(ch) { break; }
             i += ch.len_utf8();
         }
     }

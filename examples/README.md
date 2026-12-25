@@ -59,8 +59,8 @@ all cases of a type. [The design](../docs/metaprogramming/tactics-in-heather-des
 [`loops-sketch`](loops-sketch/loops.hthr) has theorems that carry a fact through a loop, and four programs that are proved with them: `cat`, a sum with
 vector registers, binary search and the walk of union-find. The folder [`counting`](loops-sketch/counting/written.hthr) has four ways to say how often a program compares or divides, for merge sort and `gcd` ([the design](../docs/library/counting-design.md)). [The design](../docs/tactics/proofs-that-follow-the-program-design.md) says how such proofs could read.
 
-[`index-sketch`](index-sketch/index.hthr) has `Index(xs)`, a number that is known to be inside `xs`: [find and change](index-sketch/find.hthr), [a binary search and an insertion](index-sketch/insert.hthr), [a graph](index-sketch/graph.hthr), and
-[one type for lists, arrays, matrices and maps](index-sketch/every_container.hthr). [The design](../docs/library/index-design.md) says what happens to a place when the list changes.
+[`index-sketch`](index-sketch/find.hthr) uses `Index(xs)`, a number that is known to be inside `xs`: [find and change](index-sketch/find.hthr) and [a graph](index-sketch/graph.hthr). [One type for lists, arrays, matrices and maps](index-sketch/every_container.hthr) is a sketch.
+[The design](../docs/library/index-design.md) says what happens to a place when the list changes.
 
 ## Needing the previous toolchain
 

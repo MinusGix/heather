@@ -11,7 +11,7 @@
 //! vector, and one for each form of a loop. docs/native/push-to-memory.md, "Vec in the source".
 use super::*;
 use crate::solve::Node as N;
-use std::collections::HashMap;
+use heather_k1::hash::{HashMap, HashSet};
 
 const RAW: &str = "std::memory::vec::raw";
 const VEC: &str = "std::memory::vec";
@@ -57,7 +57,7 @@ impl Elab<'_, '_> {
         let goal = self.a.whnf(self.module, goal, d)?;
         let N::Id(_, raw, plain) = self.a.get(goal) else { return Err(err("`through` proves that two programs give the same")) };
         self.a.fuel = crate::CERTIFICATE_GAS;
-        let proof = Through { el: &mut *self, d, known: HashMap::new(), tidy: HashMap::new(), rows: HashMap::new(), depth: 0 }.same(raw, plain)?;
+        let proof = Through { el: &mut *self, d, known: HashMap::default(), partners: HashMap::default(), tidy: HashMap::default(), rows: HashMap::default(), depth: 0 }.same(raw, plain)?;
         let proof = self.a.zonk(proof)?;
         Ok(proof)
     }
@@ -68,6 +68,8 @@ struct Through<'e, 'a, 'b> {
     d: usize,
     /// Equations that were proved, by the size of the context.
     known: HashMap<(usize, Local, Local), Local>,
+    /// The types of the program that have a second one with room, by that one.
+    partners: HashMap<u32, u32>,
     tidy: HashMap<Local, Local>,
     rows: HashMap<Vec<L>, u32>,
     depth: usize,
@@ -179,6 +181,7 @@ impl Through<'_, '_, '_> {
             })?;
             return self.put(N::Lam(ty, body)).map(Some)
         }
+        if let N::Global(id, _) = head && let Some(&plain) = self.partners.get(&id) { return self.seen_struct(ty, &args, plain).map(Some) }
         // Somewhere else inside of it.
         if self.has_vector(ty)? { let shown = self.show(ty); return Err(err(format!("`through`: a vector inside of `{shown}` isn't supported yet"))) }
         Ok(None)
@@ -204,7 +207,7 @@ impl Through<'_, '_, '_> {
 
     fn has_vector(&mut self, x: Local) -> Result<bool> {
         let id = self.id(RAW, "RawVec")?;
-        let (mut todo, mut seen) = (vec![x], std::collections::HashSet::new());
+        let (mut todo, mut seen) = (vec![x], HashSet::default());
         while let Some(x) = todo.pop() {
             if !seen.insert(x) { continue }
             let node = self.el.a.get(x);
@@ -300,9 +303,67 @@ impl Through<'_, '_, '_> {
         Ok(proof)
     }
 
+    // ## Types of the program
+
+    /// Note which types stand for which: they have the same name in the two programs.
+    fn pair_types(&mut self, raw: Local, plain: Local) -> Result<()> {
+        if raw == plain { return Ok(()) }
+        let ((one, a), (other, b)) = (self.el.a.head_args(raw), self.el.a.head_args(plain));
+        if let (N::Global(i, _), N::Global(j, _)) = (one, other) { self.pair(i, j); }
+        for (x, y) in a.into_iter().zip(b) { self.pair_types(x, y)?; }
+        Ok(())
+    }
+
+    /// Whether two types are the same one, or have the same name in the two programs.
+    fn pair(&mut self, raw: u32, plain: u32) -> bool {
+        if raw == plain || self.partners.get(&raw) == Some(&plain) { return true }
+        let module = self.el.module;
+        let last = |id: u32| module.declared_name(id).and_then(|name| name.rsplit("::").next());
+        let (Some(f), Some(g)) = (module.families.get(&raw), module.families.get(&plain)) else { return false };
+        let same = f.ctors.len() == g.ctors.len() && f.ctors.iter().zip(&g.ctors).all(|(c, d)| c.name == d.name && c.fields == d.fields) && last(raw).is_some() && last(raw) == last(plain);
+        if same { self.partners.insert(raw, plain); }
+        same
+    }
+
+    /// The same declaration, or the one that belongs to the other type of the same name.
+    fn alike(&mut self, i: u32, j: u32) -> bool {
+        let module = self.el.module;
+        let whose = |id: u32| module.built_by(id).or_else(|| module.observations.get(&id).map(|o| o.0)).or_else(|| module.recursors.get(&id).copied());
+        i == j || matches!((whose(i), whose(j)), (Some(f), Some(g)) if i - f == j - g && self.pair(f, g))
+    }
+
+    /// A struct of the program: the other one, from the fields as they are seen. A field can be a proof about others.
+    fn seen_struct(&mut self, ty: Local, args: &[Local], plain: u32) -> Result<Local> {
+        let N::Global(raw, _) = self.el.a.head_of(ty) else { unreachable!() };
+        let fields = self.el.module.families[&raw].projections.len();
+        if self.el.module.families[&raw].constructor_count() != 1 || !self.el.module.families[&raw].eta { let shown = self.show(ty); return Err(err(format!("`through`: a type with cases, `{shown}`, isn't supported yet"))) }
+        for &x in args { if self.has_vector(x)? { let shown = self.show(ty); return Err(err(format!("`through`: `{shown}` isn't supported yet, since a vector is in its parameters"))) } }
+        let body = self.under(ty, |t| {
+            let whole = t.var(0)?;
+            let args = args.iter().map(|&x| t.shift(x, 1)).collect::<Result<Vec<_>>>()?;
+            let mut made = t.made_of(plain + 1, &args)?;
+            for i in 0..fields {
+                let field = t.made_of(raw + 2 + i as u32, &[&args[..], &[whole]].concat())?;
+                let (own, next) = (t.type_of(field)?, t.type_of(made)?);
+                let wanted = t.el.a.function(t.el.module, next, t.d)?.0;
+                let (own, wanted) = (t.tidy(own)?, t.tidy(wanted)?);
+                t.pair_types(own, wanted)?;
+                let field = if own == wanted { field } else if let Some(f) = t.seen_by(own)? { t.call(f, &[field])? } else {
+                    let f = t.moved(own, wanted, false)?;
+                    t.call(f, &[field])?
+                };
+                made = t.put(N::App(made, field))?;
+            }
+            Ok(made)
+        })?;
+        self.put(N::Lam(ty, body))
+    }
+
     fn find(&mut self, raw: Local, plain: Local) -> Result<Local> {
         // What a theorem says about a vector it says about its `view`.
         if let (f, args) = self.el.a.head_args(raw) && self.is(f, RAW, "RawVec::view") { return self.same(args[1], plain) }
+        let types = [self.type_of(raw)?, self.type_of(plain)?];
+        self.pair_types(types[0], types[1])?;
         let seen = self.see(raw)?;
         let seen = self.tidy(seen)?;
         if seen == plain { return self.refl(plain) }
@@ -311,8 +372,8 @@ impl Through<'_, '_, '_> {
         if self.is(one, LOOP, "Loop::run") && self.is(other, LOOP, "Loop::run") && a.len() == 4 && b.len() == 4 { return self.of_loops(&a, &b, raw, plain) }
         if self.is(one, LOOP, "Condition::choose") && self.is(other, LOOP, "Condition::choose") && a.len() == 5 && b.len() == 5 { return self.of_test(&a, &b) }
         match (one, other) {
-            (N::Rec(i, _), N::Rec(j, _)) if i == j && a.len() == b.len() => return self.of_cases(raw, plain, seen),
-            (N::Global(i, _), N::Global(j, _)) if i == j && a.len() == b.len() => {
+            (N::Rec(i, _), N::Rec(j, _)) if self.alike(i, j) && a.len() == b.len() => return self.of_cases(raw, plain, seen),
+            (N::Global(i, _), N::Global(j, _)) if self.alike(i, j) && a.len() == b.len() => {
                 if self.el.module.built_by(i).is_some() { return self.of_parts(i, &a, &b, plain) }
                 if let Some(&(of, _)) = self.el.module.observations.get(&i) && a.len() == self.el.module.families[&of].params.len() + 1 {
                     // A field of something.
@@ -388,6 +449,9 @@ impl Through<'_, '_, '_> {
         let params = self.el.module.families[&family].params.len();
         let (to, mut pairs) = (self.type_of(plain)?, vec![]);
         for (&x, &y) in a[params..].iter().zip(&b[params..]) {
+            // The type of one field can say something about another.
+            let ty = self.type_of(x)?;
+            if x != y && self.is_claim(ty)? { return Err(self.stuck("a struct with a proof about its vector isn't supported yet", x, y)) }
             let from = self.see(x)?;
             let from = self.tidy(from)?;
             let same = self.same(x, y)?;
@@ -440,7 +504,7 @@ impl Through<'_, '_, '_> {
     fn apart(&mut self, raw: Local, plain: Local, leaves: &mut Vec<(Local, Local)>, top: bool) -> Result<Option<Tree>> {
         if raw == plain { return Ok(Some(Tree::Same(raw))) }
         let ((one, a), (other, b)) = (self.el.a.head_args(raw), self.el.a.head_args(plain));
-        let alike = match (one, other) { (N::Global(i, _), N::Global(j, _)) | (N::Rec(i, _), N::Rec(j, _)) => i == j, (x, y) => x == y } && a.len() == b.len() && !a.is_empty();
+        let alike = match (one, other) { (N::Global(i, _), N::Global(j, _)) | (N::Rec(i, _), N::Rec(j, _)) => self.alike(i, j), (x, y) => x == y } && a.len() == b.len() && !a.is_empty();
         let mut inside = alike;
         if alike {
             for (&x, &y) in a.iter().zip(&b) {
@@ -476,16 +540,13 @@ impl Through<'_, '_, '_> {
 
     /// Whether a type is a claim, such as `0 < j ∧ j < v.len()`, and not one of values.
     fn is_claim(&mut self, ty: Local) -> Result<bool> {
-        let (head, args) = self.el.a.head_args(ty);
-        match head {
-            N::Id(..) | N::Squash(_) => return Ok(true),
-            // An order is a function that gives a claim.
-            N::Global(id, _) if !self.el.module.families.contains_key(&id) => return Ok(true),
-            _ if ["And", "Or"].iter().any(|name| self.is(head, LOGIC, name)) => {}
-            _ => return Ok(false),
+        if ["And", "Or"].iter().any(|name| self.is(self.el.a.head_of(ty), LOGIC, name)) {
+            for x in self.el.a.head_args(ty).1 { if !self.is_claim(x)? { return Ok(false) } }
+            return Ok(true)
         }
-        for x in args { if !self.is_claim(x)? { return Ok(false) } }
-        Ok(true)
+        // An order is a recursion that gives a claim, and doesn't compute any further on a variable.
+        let ty = self.el.a.whnf(self.el.module, ty, self.d)?;
+        Ok(match self.el.a.head_of(ty) { N::Global(id, _) => !self.el.module.families.contains_key(&id), N::Nat | N::Sort(_) | N::Unit(_) => false, N::Pi(_, to) => self.is_claim(to)?, _ => true })
     }
 
     /// The term with these at its places, in a scope with one more variable.
@@ -518,7 +579,8 @@ impl Through<'_, '_, '_> {
         let Some(at) = at.filter(|&at| at + 1 == a.len()) else { return Err(self.stuck("a `match` that gives a function", raw, plain)) };
         if self.el.module.families[&family].recursive() { return Err(self.stuck("a function that calls itself", raw, plain)) }
         let (on, plain_on) = (a[at], b[at]);
-        let (on_ty, to) = (self.type_of(on)?, self.type_of(plain)?);
+        let (on_ty, to, plain_ty) = (self.type_of(on)?, self.type_of(plain)?, self.type_of(plain_on)?);
+        self.pair_types(on_ty, plain_ty)?;
         let level = self.el.carrier_level(to, self.d)?;
         let (raw_f, plain_f) = { let N::App(f, _) = self.el.a.get(raw) else { unreachable!() }; let N::App(g, _) = self.el.a.get(plain) else { unreachable!() }; (f, g) };
         // For anything that can be matched on.
@@ -633,7 +695,9 @@ impl Through<'_, '_, '_> {
         if s.len() != 4 || t.len() != 4 { return Err(self.stuck("a loop that starts with something computed", start, plain_start)) }
         // `(what is gone over, the other variables)`.
         let ([over, state], [plain_over, plain_state]) = ([s[2], s[3]], [t[2], t[3]]);
-        let state_ty = self.type_of(state)?;
+        let (state_ty, plain_ty) = (self.type_of(state)?, self.type_of(plain_state)?);
+        self.pair_types(state_ty, plain_ty)?;
+        for (&x, &y) in first.iter().zip(&second) { if let (Ok(a), Ok(_)) = (self.type_of(x), self.type_of(y)) && matches!(self.el.a.get(a), N::Sort(_)) { self.pair_types(x, y)? } }
         let (m, m_to) = self.function(state_ty)?;
         let (state_same, over_same) = (self.same(state, plain_state)?, self.same(over, plain_over)?);
         let ends = [state, plain_state, state_same];

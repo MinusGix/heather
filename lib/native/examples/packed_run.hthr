@@ -1,0 +1,160 @@
+// A loop over bytes that lie packed in the memory that Linux gave, in the vector registers. `checked` is written for a list of bytes,
+// and knows nothing of that memory. `checked_run` is one call of it, on 16 bytes a round.
+import std::word;
+import std::num;
+import std::data::list::list;
+import std::memory::space;
+import std::memory::memory::growing;
+import native::native::{ Native };
+import native::native;
+import native::forms;
+import native::table;
+import native::value;
+import native::scope;
+import native::op;
+import native::code;
+import native::entrance;
+import native::program;
+import native::growing;
+import native::item_parts::{ Native::put_items_long };
+import native::owning::item_places;
+import native::owning::items;
+import native::vectors;
+
+fn checked(xs: List<u8>) → u8 {
+    let mut check = 0;
+    for x in xs {
+        check := check ⊕ x;
+    }
+    check
+}
+
+fn checked::native → Native(checked) { by read }
+
+// Bytes `start` to `start + n` of the memory, counted from its first one.
+fn checked_run(s: Space, start, n: u64, there: Native::Space::has_run(s, Native::w8, start, n)) → u8 {
+    checked(Native::Space::run(s, Native::w8, start, n))
+}
+
+fn checked_run_types(s: Space, start, n: u64, there: Native::Space::has_run(s, Native::w8, start, n)) → u8 { 0 }
+
+fn checked_run_types::native → Native(checked_run_types) { by read }
+
+namespace Native {
+    fn checked_run_routine → Routine {
+        Routine::mk(2101, checked_run_types::native.routine.params, checked_run_types::native.routine.ways)
+    }
+
+    fn checked_run_code → Code(checked_run_routine.ways, Table::of_list(checked_run_routine.params)) {
+        Code::call(_, _, through_items(w8, checked::native, []).outside(), (Place::mk(0, Squash::mk(Refl())), (Place::mk(1, Squash::mk(Refl())), (Place::mk(2, Squash::mk(Refl())), ()))), (In::here([], _), ()))
+    }
+
+    fn checked_run::native → Native(checked_run) {
+        NativeCode::mk(checked_run_routine, checked_run_types::native.how, checked_run_code, Entered_items(checked::native, [], w8), λ p found needs => λ s _ at_ _ n _ there => {
+            let xs := s.run(w8, at_, n);
+            one_call(p, checked_run_routine, checked_run_code, found, through_items(w8, checked::native, []), needs.fst, Refl(), (s, (at_, (n, ()))), _, (s, (at_, (n, ()))), Inl((checked(xs), ())), (xs, ()), Inl((checked(xs), ())), λ D h => ⟨_, ThroughAs::mk(there, h, (), Refl())⟩, λ D h => ⟨_, (h, Refl())⟩, checked::native.right(p, needs.snd.found, needs.snd.needs)(xs, (run_small(s, w8, at_, n, there), ())))
+        })
+    }
+}
+
+register native Native::checked_run::native;
+
+// # Writing there
+
+// A list that stays as long as it was.
+struct Kept(n: ℕ) {
+    items: List<u8>,
+    long: items.len() = n,
+}
+
+fn keyed_kept(xs: List<u8>, key: u8) → Kept(xs.len()) {
+    let mut to := Kept::mk(xs, Refl());
+    for i in xs.len() {
+        have long := to.long;
+        have there: i < to.items.len() := by omega;
+        to := Kept::mk(put_at(to.items, i, to.items[i] ⊕ key, there), length_replace(_, _, _).trans(to.long));
+    }
+    to
+}
+
+fn keyed(xs: List<u8>, key: u8) → List<u8> { keyed_kept(xs, key).items }
+
+fn keyed::native → Native(keyed) { by read }
+
+// The bytes are other ones afterwards, and the rest of the memory is as before.
+fn keyed_run(s: &mut Space, start, n: u64, key: u8, there: Native::Space::has_run(s, Native::w8, start, n)) {
+    s := Native::Space::with_run(s, Native::w8, start)(keyed(Native::Space::run(s, Native::w8, start, n), key));
+}
+
+fn keyed_run_types(s: &mut Space, start, n: u64, key: u8, there: Native::Space::has_run(s, Native::w8, start, n)) {}
+
+fn keyed_run_types::native → Native(keyed_run_types) { by read }
+
+namespace Native {
+    fn keyed_run_routine → Routine {
+        Routine::mk(2102, keyed_run_types::native.routine.params, keyed_run_types::native.routine.ways)
+    }
+
+    fn keyed_run_code → Code(keyed_run_routine.ways, Table::of_list(keyed_run_routine.params)) {
+        Code::call(_, _, through_items(w8, keyed::native, [Ty::word(w8)]).outside(), (Place::mk(0, Squash::mk(Refl())), (Place::mk(1, Squash::mk(Refl())), (Place::mk(2, Squash::mk(Refl())), (Place::mk(3, Squash::mk(Refl())), ())))), (In::here([], _), ()))
+    }
+
+    fn keyed_run::native → Native(keyed_run) {
+        NativeCode::mk(keyed_run_routine, keyed_run_types::native.how, keyed_run_code, Entered_items(keyed::native, [Ty::word(w8)], w8), λ p found needs => λ s _ at_ _ n _ key _ there => {
+            let xs := s.run(w8, at_, n);
+            let ys := keyed(xs, key);
+            have keeps: ys.len() = n.toNat() := keyed_kept(xs, key).long.trans(run_long(s, w8, at_, n, there));
+            one_call(p, keyed_run_routine, keyed_run_code, found, through_items(w8, keyed::native, [Ty::word(w8)]), needs.fst, Refl(), (s, (at_, (n, (key, ())))), _, (s, (at_, (n, (key, ())))), Inl((s.with_run(w8, at_)(ys), ())), (xs, (key, ())), Inl((ys, ())), λ D h => ⟨_, ThroughAs::mk(there, h, (keeps, ()), Refl())⟩, λ D h => ⟨_, (h, Refl())⟩, keyed::native.right(p, needs.snd.found, needs.snd.needs)(xs, (run_small(s, w8, at_, n, there), ()), key, ((), ())))
+        })
+    }
+}
+
+register native Native::keyed_run::native;
+
+// # On a block
+
+// The first `n` bytes of the block at word `b`.
+fn checked_block(h: Growing, b, n: u64) → u8 {
+    if there: h.holds(Native::w8, b << 3, n) { checked_run(h.space, b << 3, n, h.holds_is(Native::w8, b << 3, n)(there)) } else { 0 }
+}
+
+fn checked_block::native → Native(checked_block) { by read }
+
+register native checked_block::native;
+
+fn keyed_block(h: &mut Growing, b, n: u64, key: u8) {
+    if there: h.holds(Native::w8, b << 3, n) {
+        have fits := h.holds_is(Native::w8, b << 3, n)(there);
+        h := growing_with(h, keyed_run(h.space, b << 3, n, key, fits), Native::put_items_long(Native::w8, _, h.space.words, _));
+    }
+}
+
+fn keyed_block::native → Native(keyed_block) { by read }
+
+register native keyed_block::native;
+
+// # A program
+
+// Bytes that differ, one store for each.
+fn fill_block(h: &mut Growing, b, n: u64) {
+    for i in n {
+        item_write(Native::w8, &mut h, b, i, BitVec::resize(i * i + (i >> 3), 8));
+    }
+}
+
+fn fill_block::native → Native(fill_block) { by read }
+
+register native fill_block::native;
+
+// What `checked_block` says, with a load for each.
+fn one_by_one(h: Growing, b, n: u64) → u8 {
+    let mut check = 0;
+    for i in n {
+        check := check ⊕ item_read(Native::w8, h, b, i);
+    }
+    check
+}
+
+fn one_by_one::native → Native(one_by_one) { by read }
+
+register native one_by_one::native;

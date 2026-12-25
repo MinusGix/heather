@@ -14,6 +14,25 @@ fn arrays_have_methods() {
     assert!(ok, "{text}");
 }
 
+#[test]
+fn positions_belong_to_one_list() {
+    let (ok, text) = check("index", &[include_str!("index.hthr").to_owned()]).remove(0);
+    assert!(ok, "{text}");
+    const IMPORTS: &str = "import std::data::list::index;\nimport std::tactic::ground;\n";
+    wrong_refusals("positions", IMPORTS, &[
+        // The number is still inside, and another item stands there.
+        ("fn f(xs: List<ℕ>, i: Index(xs)) → ℕ { let now := xs.insert_at(Gap::of(xs, 0), 3); now[i] }",
+            "error: this position is one in `xs`, and here it is used for `xs.insert_at(Gap::of(xs, 0), 3)`. `i.follow()` is what became"),
+        ("fn f(xs, ys: List<ℕ>, i: Index(xs), same: xs.len() = ys.len()) → ℕ { ys[i] }", "this position is one in `xs`, and here it is used for `ys`"),
+        ("fn f(xs: List<ℕ>, i: Index(xs)) → List<ℕ> { let mut ys := xs ++ [1]; ys[i] := 2; ys }", "this position is one in `xs`, and here it is used for `xs ++ [1]`"),
+        // The item itself can be gone.
+        ("fn f(xs: List<ℕ>, i, k: Index(xs)) → Index(xs.remove_at(k)) { i.follow() }", "k.at := i.at"),
+        ("fn f(xs: List<ℕ>, i: Index(xs)) → Index(xs.rev()) { i.follow() }", "there is no instance of `Index::Follows<Nat>(xs, xs.rev())`"),
+        // A gap can be behind the last item.
+        ("fn f(xs: List<ℕ>, g: Gap(xs)) → ℕ { xs[g] }", "`List<Nat>` has no elements by a `Gap<Nat>(xs, Nat)`"),
+    ]);
+}
+
 /// Each source, and what its message has to say.
 const REFUSED: &[(&str, &str)] = &[
     // Numbers that don't fit are never cut off.

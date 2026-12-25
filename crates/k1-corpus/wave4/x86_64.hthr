@@ -29,7 +29,7 @@ namespace Gprs { fn all(value: BitVec(64)) → Gprs {
     Gprs::mk(value, value, value, value, value, value, value, value, value, value, value, value, value, value, value, value)
 } }
 
-fn zero_gprs() → Gprs { Gprs::all(BitVec::zero()) }
+fn zero_gprs() → Gprs { Gprs::all(BitVec::zero) }
 
 fn read_gpr(register: Gpr, registers: Gprs) → BitVec(64) {
     match register {

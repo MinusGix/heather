@@ -1,7 +1,7 @@
 # copy_bytes: is a loop recognised as a copy?
 
-2026-12-25 02:33 UTC, commit ffca562f7  
-Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
+2026-12-25 07:20 UTC, commit fe564a19a  
+Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
 Five instructions copy one byte, and gcc sees that the loop is `memcpy`. One `rep movsb` would do the same.
@@ -10,9 +10,9 @@ Cycles for one byte: the middle of four places for the code, and from the best t
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 16,384 | 0.68 (0.68–0.71) | 0.02 (0.02–0.02) | 0.02 (0.02–0.02) | 0.02 (0.02–0.02) |
-| 524,288 | 0.70 (0.70–0.71) | 0.07 (0.07–0.07) | 0.07 (0.07–0.07) | 0.07 (0.07–0.07) |
-| 16,777,216 | 1.60 (1.19–1.84) | 0.26 (0.25–0.27) | 0.26 (0.25–0.26) | 0.26 (0.25–0.26) |
+| 16,384 | 0.66 (0.63–0.68) | 0.02 (0.02–0.02) | 0.02 (0.02–0.02) | 0.02 (0.02–0.02) |
+| 524,288 | 0.70 (0.64–0.73) | 0.07 (0.07–0.07) | 0.07 (0.06–0.07) | 0.07 (0.07–0.07) |
+| 16,777,216 | 0.91 (0.85–1.87) | 0.24 (0.23–0.25) | 0.25 (0.23–0.26) | 0.24 (0.24–0.25) |
 | instructions | 5.13 | 0.10 | 0.10 | 0.09 |
 | bytes of code | 177 | 17 | 17 | 12 |
 
@@ -23,8 +23,8 @@ Cycles for one byte: the middle of four places for the code, and from the best t
 import std::word;
 import std::data::list::buffer;
 
-fn copy_bytes(to, from: List<u8>, n: u64, room: n.toNat() <= len(to), fits: n.toNat() <= len(from)) → List<u8> {
-    let mut out = Buffer::mk(to, room);
+fn copy_bytes(to, from: List<u8>, n: u64, room: n.toNat() <= to.len(), fits: n.toNat() <= from.len()) → List<u8> {
+    let mut out := Buffer::mk(to, room);
     for i in n {
         out[i] := from[i];
     }
@@ -32,20 +32,24 @@ fn copy_bytes(to, from: List<u8>, n: u64, room: n.toNat() <= len(to), fits: n.to
 }
 
 // The first `n` bytes come from `from`, and the rest stay as they were.
-theorem copy_bytes_copies(to, from: List<u8>, n: u64, room: n.toNat() <= len(to), fits: n.toNat() <= len(from), k: Nat): let out = copy_bytes(to, from, n, room, fits); (k < n.toNat() → nth(out, k) == nth(from, k)) ∧ (n.toNat() <= k → nth(out, k) == nth(to, k)) {
+theorem copy_bytes_copies(to, from: List<u8>, n: u64, room: n.toNat() <= to.len(), fits: n.toNat() <= from.len(), k: ℕ): let out := copy_bytes(to, from, n, room, fits); (k < n.toNat() → out.get(k) = from.get(k)) ∧ (n.toNat() <= k → out.get(k) = to.get(k)) {
     apply Loop::repeat_rule(copy_bytes::loop(to, from, n, room, fits), Refl(),
-        λ s => s.fst <= n ∧ (k < s.fst.toNat() → nth(s.snd.items, k) == nth(from, k)) ∧ (s.fst.toNat() <= k → nth(s.snd.items, k) == nth(to, k)),
-        λ out => (k < n.toNat() → nth(out.items, k) == nth(from, k)) ∧ (n.toNat() <= k → nth(out.items, k) == nth(to, k)),
+        λ s => s.fst <= n ∧ (k < s.fst.toNat() → s.snd.items.get(k) = from.get(k)) ∧ (s.fst.toNat() <= k → s.snd.items.get(k) = to.get(k)),
+        λ out => (k < n.toNat() → out.items.get(k) = from.get(k)) ∧ (n.toNat() <= k → out.items.get(k) = to.get(k)),
         s = (0, Buffer::mk(to, room)), start = ⟨by omega, λ h => false_elim(below_zero(k, h)), λ h => Refl()⟩);
     ?keeps := λ s more before => {
         have less: s.fst < n := more;
-        have next: (s.fst + 1).toNat() == s.fst.toNat() + 1 := by omega;
-        ⟨by omega,
+        have next: (s.fst + 1).toNat() = s.fst.toNat() + 1 := by omega;
+        ⟨
+            by omega,
             λ h => if here: k == s.fst.toNat() {
                 rw(here);
                 chain(nth_put_at_same(_, _, _, _), flip(at_nth(from, _, _)))
-            } else { chain(nth_put_at_other(_, _, _, _, k, here), before.right.left(by omega)) },
-            λ h => chain(nth_put_at_other(_, _, _, _, k, λ e => by omega), before.right.right(by omega))⟩
+            } else {
+                chain(nth_put_at_other(_, _, _, _, k, here), before.right.left(by omega))
+            },
+            λ h => chain(nth_put_at_other(_, _, _, _, k, λ e => by omega), before.right.right(by omega)),
+        ⟩
     };
     ?done := λ s stop before => {
         have past: ¬(s.fst < n) := stop;
