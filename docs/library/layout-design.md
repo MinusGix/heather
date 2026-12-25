@@ -112,4 +112,4 @@ A long call with calls in it stays long:
 chinese_unique(coprime_moduli_product(y.snd, rest, first), same(y, mem_head(y, rest)), chinese_list_unique(rest, others, λ x later => same(x, mem_cons(x, y, rest, later))))
 ```
 
-A formatter can cut this anywhere, and it won't read better. Minus: "Many of the long calls are due to questionable design, lack of automation, and so on. So yeah find what makes it very long etc."
+A formatter can cut this anywhere, and it won't read better. [What makes a line long](long-lines.md) has the twenty most frequent reasons, with what would help.

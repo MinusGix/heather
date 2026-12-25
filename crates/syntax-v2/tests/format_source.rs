@@ -503,7 +503,7 @@ fn values_in_a_text() {
     ] {
         let ast = parse_file(source);
         assert!(ast.errors.is_empty(), "{source}: {:?}", ast.errors);
-        let printed = format_width(source, Some(100), false).unwrap();
+        let printed = format_source(source).unwrap();
         assert_eq!(printed, expected);
         assert_eq!(format_source(&printed).unwrap(), printed);
     }

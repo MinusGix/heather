@@ -992,15 +992,10 @@ fn logical_sugar(source: &str, ast: &Ast<'_>) -> Option<String> {
 }
 
 /// Format a complete file, retaining comments and optional delimiters.
-pub fn format_source(source: &str) -> Result<String, Error> { format(source, &Rules::ALL, None) }
+pub fn format_source(source: &str) -> Result<String, Error> { format_by(source, &Rules::ALL) }
 
 /// The same by some of the rules.
-pub fn format_by(source: &str, rules: &Rules) -> Result<String, Error> { format(source, rules, None) }
-
-/// An experiment: also break lines that are wider than `width`.
-pub fn format_width(source: &str, width: Option<usize>, pack: bool) -> Result<String, Error> { format(source, &Rules::NOW, width.map(|w| (w, pack))) }
-
-fn format(source: &str, rules: &Rules, width: Option<(usize, bool)>) -> Result<String, Error> {
+pub fn format_by(source: &str, rules: &Rules) -> Result<String, Error> {
     let ast = parse_file(source);
     if let Some(error) = ast.errors.first() {
         return Err(error.clone());
@@ -1063,13 +1058,6 @@ fn format(source: &str, rules: &Rules, width: Option<(usize, bool)>) -> Result<S
             if !next::break_tails(&ast, &mut layout, &next::Lengths { flat: &flat, at: &at, limit }) { break }
         }
         at = indentation(tokens, &layout, rules);
-    }
-    if let Some((width, pack)) = width {
-        for (i, style) in layout.iter_mut().enumerate() {
-            if !gap(i).trim().is_empty() { style.lines = style.lines.max(1); }
-        }
-        let flat = flat(&layout);
-        crate::wrap::Wrap::new(&ast, tokens, &mut layout, &mut at, flat, width, pack).run();
     }
     // A value in `f"…{x}…"` stays on its line.
     let mut values = 0;
