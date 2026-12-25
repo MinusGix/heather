@@ -487,7 +487,7 @@ proved, not even for a tiny program. Both come before more library.
 
 | | What it speaks of | In |
 | --- | --- | --- |
-| **What a program sees** | A text that grows, and pieces that come: `Write`, `Read`, `Lines`, `Files`, `Drafts`, `Terminal`, `Clock`, `Logged` | `write` `read` `lines` `number` `files` `drafts` `terminal` `clock` `logged` |
+| **What a program sees** | A text that grows, and pieces that come: `Write`, `Read`, `Lines`, `Blocks`, `Files`, `Drafts`, `Terminal`, `Clock`, `Logged` | `write` `read` `lines` `number` `files` `drafts` `terminal` `clock` `logged` |
 | **What buffers and failures do** | Small writes are collected. After trouble nothing more is written, and it isn't forgotten: `Buffered`, `Input`, `Console` | `write` `paged` `read` `console` |
 | **What Linux's calls answer** | It did it, a signal came first, or it failed. It may take or give less than was asked for: `Send`, `Receive`, `Open`, `Rename`, `Tell` | `linux` |
 
@@ -496,28 +496,39 @@ proved, not even for a tiny program. Both come before more library.
 **From top to bottom, with [`hgrep`](../../examples/world/hgrep.hthr).** The program is written and proved for anything to read and write:
 
 ```heather
-fn print_matches<Fits: Text → Sort, R: Read, W: Write>(search: Search(Fits), lines: &mut R, out: &mut W, some: &mut Bool) → Result<Unit, CopyError> {
-    for line in &mut lines {
-        let line := line.map_err(CopyError::reading)?;
-        if search.finds(line) {
-            out.write(line).map_err(CopyError::writing)?;
-            some := true;
-        }
+fn print_lines<W: Write>({ fits: Text → Bool }, found: Finds(fits), out: &mut W, some: &mut Bool) → Result<Unit, Error> {
+    let mut found := found;
+    for line in &mut found {
+        out.write(line)?;
+        some := true;
+    }
+    Ok(())
+}
+
+fn print_matches<R: Read, W: Write>({ fits: Text → Bool }, search: LineSearch(fits), blocks: &mut R, out: &mut W, some: &mut Bool) → Result<Unit, CopyError> {
+    for block in &mut blocks {
+        let block := block.map_err(CopyError::reading)?;
+        print_lines(search.lines(block), &mut out, &mut some).map_err(CopyError::writing)?;
     }
     Ok(())
 }
 ```
 
-**The search is a value, and it brings its proof along:** that it finds the lines which it should (`Fits`). A faster one can take its place, or one for a pattern. The program and its theorems stay as they are.
+- **[`Blocks`](../../lib/std/world/blocks.hthr) gives whole lines,** many at a time. The pieces of a file end anywhere, and a block ends where a line ends. `blocks_come` says that the lines in the blocks are those of the whole file.
+- **The search is a value,** and it brings its proof along. `fits` says of one line whether it is wanted, as plainly as possible. How the lines are found is up to the search, which gets a whole block and says where the next one is ([`search.hthr`](../../lib/std/text/search.hthr)):
 
-```heather
-struct Search(Fits: Text → Sort) {
-    finds: Text → Bool,
-    right: ∀ line: Text, finds(line) = true ↔ Fits(line),
-}
+  ```heather
+  struct LineSearch(fits: Text → Bool) {
+      // The next line that fits, and what comes after it.
+      next: Text → Option<(line: Text, rest: Text)>,
+      right: ∀ text: Text, text.fitting(fits) = match next(text) {
+          None => [],
+          Some((line, rest)) => [line, ..rest.fitting(fits)],
+      },
+  }
+  ```
 
-fn Search::word(word: Text) → Search(Has(word)) { Search { finds: has(word), right: has_iff(word) } }
-```
+  `LineSearch::plain(fits)` tries one line after the other. [`SearchTable::search`](../../lib/std/text/regex/line_search.hthr) goes through the block with a table of bytes and only stops at a line that fits. The program and its theorems are the same for both.
 
 `grep_tells` says what each answer means for any input and output. The layers below turn that into a claim about a run of `hgrep WORD FILE > found` on Linux:
 
@@ -1067,10 +1078,10 @@ fn main(args: List<Text>, out: &mut Output) → Result<Unit, Error> {
 }
 ```
 
-This is `echo` with one argument on each line, a program of 2717 bytes. With `/dev/full` as its output it writes `no space left` once, and its status is 1. `cat a b c`, with a disk and a line for each file that can't be read, has 4460. Both are tests in `crates/k1-cli/tests/objects.rs`.
+This is `echo` with one argument on each line, a program of 2883 bytes. With `/dev/full` as its output it writes `echo: no space left` once, and its status is 1. `cat a b c`, with a disk and a line for each file that can't be read, has 4621, and nothing in its source is about machine code. Both are tests in `crates/k1-cli/tests/objects.rs`.
 
 - **There is one way to write,** `out.write(t)`. `Output::call` is the single call of Linux, for whoever wants to see its answer.
-- **An `Err` of `main`** is a line on the errors, `why.text`, and the status 1. The name of the program isn't in front of it yet (question 158).
+- **An `Err` of `main`** is a line on the errors, `cat: no space left`, and the status 1. The name is the one that the program was called by, so it is `./cat` if that was typed (question 158).
 - **What has no text yet** is written in pieces: `write_number(&mut out, n)` and `write_error(&mut errors, why)` ([`tell`](../../lib/std/world/tell.hthr)). [`writes_number`](../../lib/std/world/tells.hthr) and `writes_error` prove that this gives the output `n.shown` and `why.text`. They hold for any `W: Write`, and `Given::tells` says what is there afterwards.
 - **If the memory runs out,** `errors.out_of_memory()` is the ending, with the status 71 (`AllOrOutOfMemory`).
 - **One loop can't be left with `return` yet:** one that has an output beside it and [doesn't use it](../../issues/reader-leaves-a-loop-beside-an-output.md).
