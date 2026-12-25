@@ -7,7 +7,9 @@
 // `Works` says what the walk expects of the code behind a label: if one arrives there with something
 // that is so, and there is no trouble from there on, then what is claimed (`Q`) holds of the way out and of the time.
 import self::rules;
+import self::solver;
 import self::sums;
+import self::unknown;
 import self::values;
 import self::walk;
 import std::core;
@@ -41,20 +43,29 @@ namespace Native {
     // What is known when one arrives somewhere is so.
     struct Arrived(env: Open, us: List<Ty>, ks: Each_known(us), v: Vals(us), seen: Seen, t: ℕ) {
         values: All_mean(env, us)(ks, v),
-        facts: All_hold(env, seen.facts),
+        facts: All_true(env, seen.facts),
+        later: All_later(env, seen.later),
         spent: Worth(env, seen.spent, t),
     }
 
-    fn Works(env: Open, n: ℕ, outs: Ways) → Ahead(outs) → (Left(outs) → ℕ → Sort) → Sort {
+    fn Works(
+        ok: Seen → (Source → Option<Balance>) → Bool,
+        env: Open,
+        n: ℕ,
+        outs: Ways,
+    ) → Ahead(outs) → (Left(outs) → ℕ → Sort) → Sort {
         match outs {
             [] => λ _ _ => Unit,
             [us, .._] with (rest) => λ k Q =>
-                (∀ ks: Each_known(us), ∀ v: Vals(us), ∀ seen: Seen, ∀ b: Open, ∀ t: ℕ, Agree(n, env, b) → n <= seen.next → (∀ c: Open, Agree(seen.next, b, c) → Arrived(c, us, ks, v, seen, t)) → k.fst(ks, seen) = [] → Q(Inl(v), t)) ∧ rest(k.snd, λ x => Q(Inr(x))),
+                (∀ ks: Each_known(us), ∀ v: Vals(us), ∀ seen: Seen, ∀ b: Open, ∀ t: ℕ, Agree(n, env, b) → n <= seen.next → (∀ c: Open, Agree(seen.next, b, c) → Arrived(c, us, ks, v, seen, t)) → fine(ok, k.fst(ks, seen)) → Q(Inl(v), t)) ∧ rest(k.snd, λ x => Q(Inr(x))),
         }
     }
 
-    theorem reach_works(env: Open, n: ℕ, outs: Ways, us: List<Ty>, l: In<List<Ty>>(outs, us)):
-        ∀ k: Ahead(outs), ∀ Q: Left(outs) → ℕ → Sort, Works(env, n, outs)(k, Q) → ∀ ks: Each_known(us), ∀ v: Vals(us), ∀ seen: Seen, ∀ t: ℕ, n <= seen.next → (∀ c: Open, Agree(seen.next, env, c) → Arrived(c, us, ks, v, seen, t)) → reach(outs, us, l)(k)(ks)(seen) = [] → Q(leave(outs, us, l)(v), t)
+    theorem reach_works(
+        { ok: Seen → (Source → Option<Balance>) → Bool }, env: Open, n: ℕ, outs: Ways, us: List<Ty>,
+        l: In<List<Ty>>(outs, us),
+    ):
+        ∀ k: Ahead(outs), ∀ Q: Left(outs) → ℕ → Sort, Works(ok, env, n, outs)(k, Q) → ∀ ks: Each_known(us), ∀ v: Vals(us), ∀ seen: Seen, ∀ t: ℕ, n <= seen.next → (∀ c: Open, Agree(seen.next, env, c) → Arrived(c, us, ks, v, seen, t)) → fine(ok, reach(outs, us, l)(k)(ks)(seen)) → Q(leave(outs, us, l)(v), t)
     {
         match l {
             here(_, _) =>
@@ -64,9 +75,12 @@ namespace Native {
     }
 
     // It works from any later place, too.
-    theorem works_later({ m, n: ℕ }, { a, b: Open }, h: Agree(n, a, b), le: n <= m, outs: Ways):
-        ∀ k: Ahead(outs), ∀ Q: Left(outs) → ℕ → Sort, Works(a, n, outs)(k, Q) → Works(b, m, outs)(k, Q)
-    {
+    theorem works_later(
+        { ok: Seen → (Source → Option<Balance>) → Bool }, { m, n: ℕ }, { a, b: Open },
+        h: Agree(n, a, b),
+        le: n <= m,
+        outs: Ways,
+    ): ∀ k: Ahead(outs), ∀ Q: Left(outs) → ℕ → Sort, Works(ok, a, n, outs)(k, Q) → Works(ok, b, m, outs)(k, Q) {
         match outs {
             [] => λ _ _ _ => (),
             [us, .._] with (ih) =>
@@ -74,8 +88,8 @@ namespace Native {
         }
     }
 
-    theorem works_for(env: Open, n: ℕ, outs: Ways):
-        ∀ k: Ahead(outs), ∀ Q, R: Left(outs) → ℕ → Sort, (∀ x: Left(outs), ∀ t: ℕ, Q(x, t) → R(x, t)) → Works(env, n, outs)(k, Q) → Works(env, n, outs)(k, R)
+    theorem works_for({ ok: Seen → (Source → Option<Balance>) → Bool }, env: Open, n: ℕ, outs: Ways):
+        ∀ k: Ahead(outs), ∀ Q, R: Left(outs) → ℕ → Sort, (∀ x: Left(outs), ∀ t: ℕ, Q(x, t) → R(x, t)) → Works(ok, env, n, outs)(k, Q) → Works(ok, env, n, outs)(k, R)
     {
         match outs {
             [] => λ _ _ _ _ _ => (),
@@ -85,10 +99,6 @@ namespace Native {
     }
 
     // ## The numbers of a new round
-
-    theorem from_zero(a: ℕ): 0 <= a { by omega }
-
-    theorem below_limit(a, b: ℕ, h: a < b): a + 1 <= b { by omega }
 
     fn put(env: Open, n, x: ℕ) → Open { λ i => if same(i, n) { x } else { env(i) } }
 
@@ -123,21 +133,6 @@ namespace Native {
         }
     }
 
-    theorem opened_one_means(
-        t: Ty, x: Val(t), b: Open, n: ℕ,
-        is: Worth(b, open_number(n), as_number(t)(x)),
-    ): opened_one(t, n).means(b, as_number(t)(x)) ∧ All_hold(b, bounds_one(t, n)) {
-        match t {
-            word(w) =>
-                ⟨is, ⟨at_most_holds(worth_just(b, 0), is, from_zero(_)), ⟨at_most_holds(worth_plus(is, worth_just(b, 1)), worth_just(b, 2 ^ bits(w)), below_limit(_, _, BitVec::toNat_lt_pow(x))), ()⟩⟩⟩,
-            buffer(_) => ⟨is, ⟨at_most_holds(worth_just(b, 0), is, from_zero(_)), ()⟩⟩,
-            bit => ⟨(), ()⟩,
-            thing(_) => ⟨(), ()⟩,
-            owning(_) => ⟨(), ()⟩,
-            lanes(_, _) => ⟨(), ()⟩,
-        }
-    }
-
     // The numbers from `n` on are those of the round.
     theorem opened_mean(us: List<Ty>):
         ∀ env: Open, ∀ n: ℕ, ∀ v: Vals(us), ∀ b: Open, Agree(n + us.len(), put_all(us)(env, n, v), b) → All_mean(b, us)(opened(us)(n), v) ∧ All_hold(b, bounds(us)(n))
@@ -161,24 +156,41 @@ namespace Native {
 
     // ## No trouble, and the rules are kept
 
-    theorem no_entry<A>(b: Bool, x: A, xs: List<A>): (if b { xs } else { [x, ..xs] }) = [] → b = true ∧ xs = [] {
+    theorem fine_parts(
+        ok: Seen → (Source → Option<Balance>) → Bool, xs, ys: List<Trouble>,
+    ): fine(ok, xs ++ ys) → fine(ok, xs) ∧ fine(ok, ys) {
+        match xs {
+            [] => λ h => ⟨Refl(), h⟩,
+            [x, .._] with (ih) => λ h => {
+                let ⟨one, more⟩ := Bool::and_true_split(_, _, h);
+                let ⟨here, there⟩ := ih(more);
+                ⟨Bool::and_true_of(_, _, one, here), there⟩
+            },
+        }
+    }
+
+    theorem no_entry(
+        { ok: Seen → (Source → Option<Balance>) → Bool }, b: Bool, loop, n: ℕ, begin: Option<Source → Option<Balance>>,
+        seen: Seen, at: Source → Option<Balance>, xs: List<Trouble>,
+    ): fine(ok, if b { xs } else { [broken(loop, n, begin, seen, at), ..xs] }) → b = true ∧ fine(ok, xs) {
         match b {
             true => λ h => ⟨Refl(), h⟩,
-            false => λ no => match cons_ne_nil(x, xs, no) {},
+            false => λ no => impossible_ft(no),
         }
     }
 
     theorem check_right(
-        { env: Open }, { at: Source → Option<Balance> }, { value: Source → ℕ },
+        { ok: Seen → (Source → Option<Balance>) → Bool }, { env: Open }, { at: Source → Option<Balance> },
+        { value: Source → ℕ },
         says: Says(env, at, value),
         loop: ℕ, begin: Option<Source → Option<Balance>>, seen: Seen,
-        all: All_hold(env, seen.facts),
+        all: All_true(env, seen.facts),
         rules: List<Rule>,
-    ): ∀ n: ℕ, check(loop, begin, seen, at, rules)(n) = [] → All_kept(value, rules) {
+    ): ∀ n: ℕ, fine(ok, check(loop, begin, seen, at, rules)(n)) → All_kept(value, rules) {
         match rules {
             [] => λ _ _ => (),
             [r, ..rest] with (ih) => λ n none => {
-                let ⟨yes, later⟩ := no_entry(r.checked(seen.facts, at), _, _, none);
+                let ⟨yes, later⟩ := no_entry(r.checked(seen.facts, at), _, _, _, _, _, _, none);
                 ⟨rule_follows(says, r, seen.facts, all, yes), ih(Succ(n), later)⟩
             },
         }
@@ -189,7 +201,8 @@ namespace Native {
     // What is known at a place in the code is so.
     struct Stands(b: Open, ts: Scope, e: Env(ts), t: ℕ, known: Table<Known>, seen: Seen) {
         values: Knows(ts, b, known, e),
-        facts: All_hold(b, seen.facts),
+        facts: All_true(b, seen.facts),
+        later: All_later(b, seen.later),
         spent: Worth(b, seen.spent, t),
     }
 
@@ -198,13 +211,7 @@ namespace Native {
         h: Worth(env, p, t),
         k: ℕ,
     ): Worth(env, spend(p, k), t + k) {
-        match k {
-            0 => {
-                rw((by omega: t + 0 = t));
-                h
-            },
-            _ + 1 => worth_plus(h, worth_just(env, _)),
-        }
+        by omega
     }
 
     theorem short_holds({ env: Open }, k: Known, a: ℕ, h: k.means(env, a), less: a < 2 ^ 64): All_hold(env, short(k)) {
@@ -216,32 +223,88 @@ namespace Native {
         }
     }
 
-    theorem facts_after_hold(
-        { env: Open }, { ts: Scope }, { e: Env(ts) }, { known: Table<Known> }, { facts: List<Balance> },
+    theorem said_by_holds(
+        { env: Open }, { ts: Scope }, { e: Env(ts) }, { known: Table<Known> },
         h: Knows(ts, env, known, e),
-        all: All_hold(env, facts),
         o: Op,
-    ): ∀ xs: Places(ts, takes(o)), Fine(o)(read(takes(o), e)(xs)) → All_hold(env, facts_after(known, facts, o)(xs)) {
+    ): ∀ xs: Places(ts, takes(o)), Fine(o)(read(takes(o), e)(xs)) → All_hold(env, said_by(known, o)(xs)) {
         match o {
             known => λ xs fine => {
                 have on: look(e, xs.fst) = true := fine;
                 have means := knows_look(h, xs.fst);
                 rw(on) in means;
-                together_hold(env, _, _, when_yes(_, means), all)
+                when_yes(_, means)
             },
-            size(_) => λ xs fine => together_hold(env, _, _, short_holds(_, _, knows_look(h, xs.fst), fine), all),
-            _ => λ _ _ => all,
+            size(_) => λ xs fine => short_holds(_, _, knows_look(h, xs.fst), fine),
+            _ => λ _ _ => (),
+        }
+    }
+
+    theorem all_later_together(
+        env: Open, xs, ys: List<Later>,
+        h: All_later(env, xs),
+        g: All_later(env, ys),
+    ): All_later(env, xs ++ ys) {
+        match xs {
+            [] => g,
+            [_, .._] with (ih) => ⟨h.left, ih(h.right)⟩,
+        }
+    }
+
+    // What is seen is so.
+    struct Is_so(env: Open, seen: Seen, t: ℕ) {
+        facts: All_true(env, seen.facts),
+        later: All_later(env, seen.later),
+        spent: Worth(env, seen.spent, t),
+    }
+
+    theorem behind_right(
+        { env: Open }, new: List<Balance>, facts: Book, later: List<Later>, next: ℕ, spent: Balance, t: ℕ,
+        h: All_hold(env, new),
+        all: All_true(env, facts),
+        waits: All_later(env, later),
+        is: Worth(env, spent, t),
+    ): Is_so(env, behind(new, facts, later, next, spent), t) {
+        match new {
+            [] => Is_so { facts: all, later: waits, spent: is },
+            [f, ..rest] => {
+                let ⟨true_now, still⟩ := come_true_holds(env, _, _, told_the_book_true(env, [f, ..rest], facts, h, all), later, waits);
+                Is_so { facts: true_now, later: still, spent: is }
+            },
+        }
+    }
+
+    theorem behind_next(
+        new: List<Balance>, facts: Book, later: List<Later>, next: ℕ, spent: Balance,
+    ): behind(new, facts, later, next, spent).next = next {
+        match new {
+            [] => Refl(),
+            [_, .._] => Refl(),
         }
     }
 
     // One way of a branch.
+    theorem cant_be_right(
+        env: Open, book: Book, new: List<Balance>,
+        h: cant_be(book, new),
+        all: All_true(env, book),
+        hold: All_hold(env, new),
+    ): Empty {
+        match Bool::or_true_split(_, _, h) {
+            Inl(plain) => hopeless_right(env, new, plain, hold),
+            Inr(no) => denied_right(env, book, all, new, no, hold),
+        }
+    }
+
     theorem unless_none(
-        { env: Open }, facts: List<Balance>, xs: List<Trouble>,
-        h: unless(hopeless(facts), xs) = [],
-        all: All_hold(env, facts),
-    ): xs = [] {
-        match never: hopeless(facts) {
-            true => match hopeless_right(env, facts, never, all) {},
+        { ok: Seen → (Source → Option<Balance>) → Bool }, { env: Open }, book: Book, new: List<Balance>,
+        xs: List<Trouble>,
+        h: fine(ok, unless(cant_be(book, new), xs)),
+        all: All_true(env, book),
+        hold: All_hold(env, new),
+    ): fine(ok, xs) {
+        match never: cant_be(book, new) {
+            true => match cant_be_right(env, book, new, never, all, hold) {},
             false => h,
         }
     }
@@ -274,6 +337,7 @@ namespace Native {
     }
 
     fn Walked(
+        ok: Seen → (Source → Option<Balance>) → Bool,
         p: Prices,
         rules: ℕ → List<Rule>,
         D: Does,
@@ -283,12 +347,13 @@ namespace Native {
         c: Code(outs, ts),
     ) → Sort(1) {
         ∀ n: ℕ, ∀ known: Table<Known>, ∀ seen: Seen, ∀ k: Ahead(outs), ∀ Q: Left(outs) → ℕ → Sort, ∀ env: Open, ∀ e: Env(ts), ∀ t: ℕ,
-            (∀ b: Open, Agree(seen.next, env, b) → Stands(b, ts, e, t, known, seen)) → Works(env, seen.next, outs)(k, Q) → walk(p, rules, all_loops, outs, ts, c)(n, known, seen, k) = [] → ∀ r: Left(outs), ∀ h: Goes(D, outs, ts, c)(e, r), Q(r, t + time(p, D, clock, outs, ts, c)(e, r, h))
+            (∀ b: Open, Agree(seen.next, env, b) → Stands(b, ts, e, t, known, seen)) → Works(ok, env, seen.next, outs)(k, Q) → fine(ok, walk(p, rules, None, outs, ts, c)(n, known, seen, k)) → ∀ r: Left(outs), ∀ h: Goes(D, outs, ts, c)(e, r), Q(r, t + time(p, D, clock, outs, ts, c)(e, r, h))
     }
 
     theorem walk_right(
-        p: Prices, rules: ℕ → List<Rule>, D: Does, clock: Clock(D), outs: Ways, ts: Scope, c: Code(outs, ts),
-    ): Walked(p, rules, D, clock, outs, ts, c) {
+        ok: Seen → (Source → Option<Balance>) → Bool, p: Prices, rules: ℕ → List<Rule>, D: Does, clock: Clock(D),
+        outs: Ways, ts: Scope, c: Code(outs, ts),
+    ): Walked(ok, p, rules, D, clock, outs, ts, c) {
         match c {
             jump(outs, ts, us, l, xs) => λ n known seen k Q env e t stands works none r h => {
                 rw(time, (by omega: t + 0 = t));
@@ -308,30 +373,43 @@ namespace Native {
                     le_refl(_),
                     λ c agree => {
                         let here := stands(c, agree);
-                        Arrived { values: known_places_mean(here.values, us, xs), facts: here.facts, spent: here.spent }
+                        Arrived { values: known_places_mean(here.values, us, xs), facts: here.facts, later: here.later, spent: here.spent }
                     },
                     none,
                 );
                 along(λ r => Q(r, t), h, there)
             },
             set(outs, ts, o, xs, rest) with (ih) => λ n known seen k Q env e t stands works none r h => {
-                let v := read(takes(o), e)(xs);
-                let next :=
-                    Seen { facts: facts_after(known, seen.facts, o)(xs), next: seen.next, spent: spend(seen.spent, p.op(o)) };
+                let v := compute(o)(read(takes(o), e)(xs));
+                let step := step_of(known, seen.facts, o, seen.next)(xs);
+                let next := after_step(said_by(known, o)(xs), step, seen, spend(seen.spent, p.op(o)));
+                let now := put(env, seen.next, as_number(gives(o))(v));
+                have to_now: Agree(seen.next, env, now) := put_below(env, seen.next, _);
+                have after: next.next = Succ(seen.next) := behind_next(_, _, _, _, _);
                 have rest_is := ih(
                     n,
-                    known.push(known_of(known, seen.facts, o)(xs)),
+                    known.push(step.known),
                     next,
                     k,
                     Q,
-                    env,
-                    push(e, compute(o)(v)),
+                    now,
+                    push(e, v),
                     t + p.op(o),
                     λ b agree => {
-                        let here := stands(b, agree);
-                        Stands { values: knows_push(here.values, _, _, known_of_right(here.facts, here.values, o, xs, h.fst)), facts: facts_after_hold(here.values, here.facts, o, xs, h.fst), spent: spend_worth(here.spent, p.op(o)) }
+                        rw(after) in agree;
+                        have old := agree_through(to_now, (by omega: seen.next <= Succ(seen.next)), agree);
+                        let here := stands(b, old);
+                        have value: b(seen.next) = as_number(gives(o))(v) :=
+                            agree(seen.next, (by omega: seen.next < Succ(seen.next))).trans(put_there(env, seen.next, _));
+                        let new := step_right(here.facts, here.values, o, seen.next, xs, h.fst, value);
+                        let so :=
+                            behind_right(said_by(known, o)(xs), filed(step.facts, seen.facts), step.later ++ seen.later, Succ(seen.next), spend(seen.spent, p.op(o)), t + p.op(o), said_by_holds(here.values, o, xs, h.fst), filed_true(b, _, _, new.facts, here.facts), all_later_together(b, _, _, new.later, here.later), spend_worth(here.spent, p.op(o)));
+                        Stands { values: knows_push(here.values, _, _, new.known), facts: so.facts, later: so.later, spent: so.spent }
                     },
-                    works,
+                    {
+                        rw(after);
+                        works_later(to_now, (by omega: seen.next <= Succ(seen.next)), outs)(k, Q, works)
+                    },
                     none,
                     r,
                     h.snd,
@@ -340,7 +418,7 @@ namespace Native {
                 rest_is
             },
             branch(outs, ts, c, a, b) with (yes, no) => λ n known seen k Q env e t stands works none r h => {
-                let ⟨on, off⟩ := append_nil_parts(_, _, none);
+                let ⟨on, off⟩ := fine_parts(ok, _, _, none);
                 let here := stands(env, agree_self(_, env));
                 have test := knows_look(here.values, c);
                 taken_right(
@@ -349,10 +427,11 @@ namespace Native {
                     _,
                     λ x => Q(r, t + (p.test + x)),
                     λ is h => {
-                        let next :=
-                            Seen { facts: known_at(known, c.n).yes() ++ seen.facts, next: seen.next, spent: spend(seen.spent, p.test) };
+                        let new := known_at(known, c.n).yes();
+                        let next := behind(new, seen.facts, seen.later, seen.next, spend(seen.spent, p.test));
+                        have same: next.next = seen.next := behind_next(_, _, _, _, _);
                         rw(is) in test;
-                        have none := unless_none(_, _, on, when_yes(_, test));
+                        have none := unless_none(_, _, _, on, here.facts, when_yes(_, test));
                         have rest := yes(
                             n,
                             known,
@@ -363,12 +442,18 @@ namespace Native {
                             e,
                             t + p.test,
                             λ b agree => {
+                                rw(same) in agree;
                                 let here := stands(b, agree);
                                 have test := knows_look(here.values, c);
                                 rw(is) in test;
-                                Stands { values: here.values, facts: together_hold(b, _, _, when_yes(_, test), here.facts), spent: spend_worth(here.spent, p.test) }
+                                let so :=
+                                    behind_right(new, seen.facts, seen.later, seen.next, _, t + p.test, when_yes(_, test), here.facts, here.later, spend_worth(here.spent, p.test));
+                                Stands { values: here.values, facts: so.facts, later: so.later, spent: so.spent }
                             },
-                            works,
+                            {
+                                rw(same);
+                                works
+                            },
                             none,
                             r,
                             h,
@@ -377,10 +462,11 @@ namespace Native {
                         rest
                     },
                     λ is h => {
-                        let next :=
-                            Seen { facts: known_at(known, c.n).no() ++ seen.facts, next: seen.next, spent: spend(seen.spent, p.test) };
+                        let new := known_at(known, c.n).no();
+                        let next := behind(new, seen.facts, seen.later, seen.next, spend(seen.spent, p.test));
+                        have same: next.next = seen.next := behind_next(_, _, _, _, _);
                         rw(is) in test;
-                        have none := unless_none(_, _, off, when_no(_, test));
+                        have none := unless_none(_, _, _, off, here.facts, when_no(_, test));
                         have rest := no(
                             n + loops_in(outs, ts, a),
                             known,
@@ -391,12 +477,18 @@ namespace Native {
                             e,
                             t + p.test,
                             λ b agree => {
+                                rw(same) in agree;
                                 let here := stands(b, agree);
                                 have test := knows_look(here.values, c);
                                 rw(is) in test;
-                                Stands { values: here.values, facts: together_hold(b, _, _, when_no(_, test), here.facts), spent: spend_worth(here.spent, p.test) }
+                                let so :=
+                                    behind_right(new, seen.facts, seen.later, seen.next, _, t + p.test, when_no(_, test), here.facts, here.later, spend_worth(here.spent, p.test));
+                                Stands { values: here.values, facts: so.facts, later: so.later, spent: so.spent }
                             },
-                            works,
+                            {
+                                rw(same);
+                                works
+                            },
                             none,
                             r,
                             h,
@@ -411,7 +503,7 @@ namespace Native {
                 // What is claimed of the end, once the second part has run too.
                 let Both :=
                     λ(x: Vals(us) ∨ Left(outs)) (t: ℕ) => ∀ h2: After(x, λ v => Goes(D, outs, _, b)(push_vals(us)(ts, e, v), r), r), Q(r, t + after_time(x, λ v => time(p, D, clock, outs, _, b)(push_vals(us)(ts, e, v), r))(h2));
-                have after: Works(env, seen.next, [us, ..outs])((λ ks later => walk(p, rules, all_loops, outs, _, b)(n + loops_in([us, ..outs], ts, a), push_known(us)(known, ks), later, k), k), Both) := ⟨
+                have after: Works(ok, env, seen.next, [us, ..outs])((λ ks later => walk(p, rules, None, outs, _, b)(n + loops_in([us, ..outs], ts, a), push_known(us)(known, ks), later, k), k), Both) := ⟨
                     λ ks v later m t2 agree more arrived none => λ h2 => then(
                         n + loops_in([us, ..outs], ts, a),
                         push_known(us)(known, ks),
@@ -424,7 +516,7 @@ namespace Native {
                         λ c agree2 => {
                             let here := stands(c, agree_through(agree, more, agree2));
                             let there := arrived(c, agree2);
-                            Stands { values: knows_push_all(c, us)(ts, known, e, ks, v, here.values, there.values), facts: there.facts, spent: there.spent }
+                            Stands { values: knows_push_all(c, us)(ts, known, e, ks, v, here.values, there.values), facts: there.facts, later: there.later, spent: there.spent }
                         },
                         works_later(agree, more, outs)(k, Q, works),
                         none,
@@ -449,7 +541,7 @@ namespace Native {
                 one
             },
             repeat(outs, ts, us, start, b) with (body) => λ n known seen k Q env e t stands works none r h => {
-                let ⟨at_start, inside⟩ := append_nil_parts(_, _, none);
+                let ⟨inside, at_start⟩ := fine_parts(ok, _, _, none);
                 let begin := known_places(known, us)(start);
                 let v0 := read(us, e)(start);
                 let mine := rules(n);
@@ -490,10 +582,10 @@ namespace Native {
                         };
                         Stands {
                             values: knows_push_all(c, us)(ts, known, e, opened(us)(next), s, here.values, values),
-                            facts: together_hold(c, _, _, facts_of_hold(says(c, old, opened(us)(next), s, open_number(last), t, values, spent), mine, kept), together_hold(c, _, _, types, here.facts)), spent: spent
+                            facts: filed_true(c, _, _, facts_of_hold(says(c, old, opened(us)(next), s, open_number(last), t, values, spent), mine, kept), filed_true(c, _, _, types, here.facts)), later: here.later, spent: spent
                         }
                     };
-                    have works_inside: Works(now, Succ(last), [us, ..outs])((λ ks later => wanted(all_loops(n), check(n, Some(seen_at(us, us, known, seen.spent, begin, opened(us)(next), open_number(last))), later, seen_at(us, us, known, seen.spent, begin, ks, later.spent), mine)(0)), k), Then) := ⟨
+                    have works_inside: Works(ok, now, Succ(last), [us, ..outs])((λ ks later => wanted(looks_at(None, n), check(n, Some(seen_at(us, us, known, seen.spent, begin, opened(us)(next), open_number(last))), later, seen_at(us, us, known, seen.spent, begin, ks, later.spent), mine)(0)), k), Then) := ⟨
                         λ ks v later c t2 agree _ arrived none => {
                             let there := arrived(c, agree_self(_, c));
                             have old := agree_through(to_now, (by omega: next <= Succ(last)), agree);
@@ -501,11 +593,11 @@ namespace Native {
                         },
                         works_later(to_now, (by omega: next <= Succ(last)), outs)(k, Q, works),
                     ⟩;
-                    body(Succ(n), push_known(us)(known, opened(us)(next)), head(us, known, seen, begin, mine), (λ ks later => wanted(all_loops(n), check(n, Some(seen_at(us, us, known, seen.spent, begin, opened(us)(next), open_number(last))), later, seen_at(us, us, known, seen.spent, begin, ks, later.spent), mine)(0)), k), Then, now, push_vals(us)(ts, e, s), t, standing, works_inside, inside, x, h)
+                    body(Succ(n), push_known(us)(known, opened(us)(next)), head(us, known, seen, begin, mine), (λ ks later => wanted(looks_at(None, n), check(n, Some(seen_at(us, us, known, seen.spent, begin, opened(us)(next), open_number(last))), later, seen_at(us, us, known, seen.spent, begin, ks, later.spent), mine)(0)), k), Then, now, push_vals(us)(ts, e, s), t, standing, works_inside, inside, x, h)
                 };
                 rounds_right(λ s x => time(p, D, clock, [us, ..outs], _, b)(push_vals(us)(ts, e, s), x), Kept, Q, λ s w h t kept => round(s, t, kept, Inl(w), h), λ s y h t kept => round(s, t, kept, Inr(y), h), h)(t, first_kept)
             },
-            call(_, _, _, _, _) => λ _ _ _ _ _ _ _ _ _ _ none => match cons_ne_nil(_, _, none) {},
+            call(_, _, _, _, _) => λ _ _ _ _ _ _ _ _ _ _ no => impossible_ft(no),
         }
     }
 }
