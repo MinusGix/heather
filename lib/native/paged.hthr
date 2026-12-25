@@ -6,6 +6,7 @@ import std::world::disk;
 import std::world::error;
 import std::world::output;
 import std::world::paged;
+import std::world::parts;
 import std::world::read;
 import std::world::tell;
 import std::world::text;
@@ -66,6 +67,37 @@ fn Output::flush::native → Native(Output::flush) { by read }
 register native Output::flush::native;
 
 register native Output::flushes;
+
+// A number and an error in a text, `f"{n}"`, go into the page as they are said, digit by digit.
+register native Paged::says_number;
+
+register native Paged::says_error;
+
+fn Output::digits_in_page(out: &mut Paged<Output>, n: u64) → Result<Unit, Error> { write_number(&mut out, n) }
+
+fn Output::told_in_page(out: &mut Paged<Output>, why: Error) → Result<Unit, Error> { write_error(&mut out, why) }
+
+theorem Output::digits_in_page_is(out: Paged<Output>, n: u64): write_number(out, n) = Output::digits_in_page(out, n) {
+    Refl()
+}
+
+theorem Output::told_in_page_is(out: Paged<Output>, why: Error):
+    write_error(out, why) = Output::told_in_page(out, why)
+{
+    Refl()
+}
+
+fn Output::digits_in_page::native → Native(Output::digits_in_page) { by read }
+
+register native Output::digits_in_page::native;
+
+register native Output::digits_in_page_is;
+
+fn Output::told_in_page::native → Native(Output::told_in_page) { by read }
+
+register native Output::told_in_page::native;
+
+register native Output::told_in_page_is;
 
 // The end: what waits goes out, and an error becomes a line and a status.
 fn Errors::closes::native → Native(Errors::closes<Output>) { by read }

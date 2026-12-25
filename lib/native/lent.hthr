@@ -117,6 +117,17 @@ namespace Native {
 
     theorem page_small(page: List<u8>, long: page.len() = 4096): page.len() < pow(2, 64) { by omega }
 
+    // What `heather build` gives to an input and to the files: 64 KiB, so that a large file takes few calls.
+    fn zero_input → List<u8> { List::replicate(65536, 0) }
+
+    theorem input_small(page: List<u8>, long: page.len() = 65536): page.len() < pow(2, 64) { by omega }
+
+    // The one for whole lines: a line can have 16 MiB. What a program doesn't touch of it takes no memory, and it reads
+    // 64 KiB at a time (`Filling::at_once`).
+    fn zero_lines → List<u8> { List::replicate(16777216, 0) }
+
+    theorem lines_small(page: List<u8>, long: page.len() = 16777216): page.len() < pow(2, 64) { by omega }
+
     register native write::native;
 
     register native write_errors::native;

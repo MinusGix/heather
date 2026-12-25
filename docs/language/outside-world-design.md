@@ -1076,15 +1076,25 @@ It is a name like any other, and in the proofs it is the field `failed` of `Prog
 
 ### `hgrep` as a program
 
-`heather build examples/world/hgrep.hthr` makes a file of 10,558 bytes from the source as it stands, and proves it. It prints what `grep` prints, and there are two differences on purpose: a last line without a newline stays without one, and a line longer than a page is an error, `line too long`, with the status 2.
+`heather build examples/world/hgrep.hthr` makes a file of about 14 KB from the source as it stands, and proves it. It prints what `grep` prints, and there are two differences on purpose: a last line without a newline stays without one, and a line longer than a page is an error, `line too long`, with the status 2.
 
 - **One page is enough** ([`line_disk.hthr`](../../lib/std/world/line_disk.hthr)). The beginning of a line waits at the front of the page, and Linux puts the next bytes behind it: `LinuxDisk::read_into(number, at, most, page)`. So no line is cut, and nothing is joined. *Instead of* a second page for the lines, or memory that grows, which a program that only looks at lines shouldn't need. [`LineDisk::reads`](../../lib/std/world/line_disk_right.hthr) says that nothing is lost: for any answers of Linux, what one reads out of a file is what Linux sent, all of it and in order, or a beginning of it and then a trouble. That is where such code goes wrong, when bytes move inside a buffer.
 - **`heather build` lends this disk if `main` asks for `R: WholeLines`.** The program doesn't name it. In the examples the same `main` runs on a list of files.
 - **A search is a value in the source, and gone in the program.** The type of what goes through a text carries the search, `Finds(search)`, so that no loop has to keep a function in a register.
 - **What calls itself in the library is a loop in the program.** `contains`, `starts_with`, `cut` and `first_line` stand in `std` as one likes to read them. [`native/text.hthr`](../../lib/native/text.hthr) has a loop for each, with the theorem that it is the same, and the reader takes that. `LineSearch::word` finds the word with vector registers first, and then the line around it. That is read as it stands.
 - **`match args { [word, name] => … }` is a row of tests** of how many arguments there are. `Form::match_from` says so for whatever is done with a list, and any list that has a length and places will do ([forms.hthr](../../lib/native/forms.hthr)).
-- **`errors.write(f"hgrep: {name}: {why}\n")` needs no place for the text.** `heather build` lends such a `main` an output for errors that gets a text byte by byte, [`InBytes`](../../lib/std/world/in_bytes.hthr). There, to write two joined texts is to write one and then the other, call for call. It's slow, and for a line about an error that's fine until a program has a page for it.
-- **Still slow:** each line that fits is a call of Linux. An output with a page of its own needs a program with two pages.
+- **`errors.write(f"hgrep: {name}: {why}\n")` needs no place for the text.** `heather build` lends such a `main` an output for errors that gets a text byte by byte, [`InBytes`](../../lib/std/world/in_bytes.hthr). There, to write two joined texts is to write one and then the other, call for call. It's slow, and for a line about an error that's fine.
+- **What it prints waits in a page:** 127 calls of Linux for 3 MB, and 6,396 without.
+
+### The page in front of the output
+
+`fn main(out: &mut impl Write)` gets one, and nothing in the program says so. `heather build` empties it at the end.
+
+- **What is proved for `Buffered` holds for it.** [`Paged::same`](../../lib/std/world/paged.hthr): the same answers and the same calls for what is behind it. `flush_same` says it for the end, and `begins` for the start, since a page of zeros is an empty one.
+- **It is two layers.** `Open` has the page, how much of it is used, and what went wrong. The proofs that say something about bytes are about that. `Paged` has only the page, and the two numbers lie behind its first 4,096 bytes. To write is to open it, write and shut it, and `goes_on` says that this makes no difference. *Why:* a program carries what it has in registers through every call and every loop. With five words in place of two, the proof about `hgrep` was too long.
+- **`out.write(f"{name}: {n} lines\n")` needs no memory.** For this output, as for the errors, it makes no difference how a text is cut (`Joins` in [parts.hthr](../../lib/std/world/parts.hthr)). So each part goes into the page as it is said, and a number digit by digit.
+- **If the page can't be sent at the end,** that is what the program tells, `cat: no space left`, and it has the status for an error, whatever `main` has returned. A `main` without a result can end like that, too. A line about another error can come before it: with a full disk, `cat violets lilies` says first that there are no lilies.
+- **`out: &mut Output` has no page.** That is Linux itself, for a program that shows something and waits for an answer.
 
 ### What a compiled program has
 

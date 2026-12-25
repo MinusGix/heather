@@ -53,9 +53,37 @@ Seven small functions, `slow(500)` with one loop in another, that return a word,
 Neither is enough. With the second one a proof in `lib/x86/Proofs/Encode/Terms/Forms/Arithmetic.hthr` isn't elaborated any more, and I didn't
 look for the reason. It is a change of a kernel, so Minus has to agree to it first. Neither is pushed.
 
+## What works since 25 December
+
+The proof that `heather build` writes around `main` runs nothing any more. It goes from one whole call of `main` to the next (`Standalone::Gives` in [whole.hthr](../lib/native/whole.hthr)), and two calls are compared by what they are given. So this is compiled, and was not before:
+
+```heather
+fn main(out: &mut impl Write) → Result<Unit, Error> {
+    let mut i: u64 := 0;
+    while i < 3000 {
+        out.write(b"Hello!\n")?;
+        i := i + 1;
+    }
+    Ok(())
+}
+```
+
+Still refused: the example at the top, and the loop above with `let _ := out.write(…)` in place of the `?`. There it is the reader's proof that `main` and what it has put together are the same.
+
+## What is left is in the kernel (question 169)
+
+The reader ends with *a call and its own body are equal*, `f(x) = match … { … }`. `unlike` unfolds definitions only as long as both sides are calls, and the body of `f` is a `match` or a field here. So both sides are worked out to the end, and with a constant that means every round of the loop. No other proof term avoids this: whatever the reader writes, at some point `f(x)` has to become its body.
+
+Two parts, and each needs the other:
+
+1. *In the kernel:* before `unlike` gives up, it unfolds a side that is a call, and looks whether it is the other side as it is written (`alike`). That is one more quick yes, and a "no" changes nothing: both sides go on as they were. This is less than the second trial above, which also handed back other terms.
+2. *In the reader:* it says the equation for any number, `λ c => Refl()`, and puts 3000 in for `c` afterwards. With a variable the loop stops at its first test. If a proof in the program needs to know the number, it stays as it is today.
+
+I haven't tried either, since a kernel is Minus's to decide.
+
 ## Until then
 
-Read the number from an input, or give the function a parameter for it that comes from outside.
+Read the number from an input or from the arguments, or give the function a parameter for it that comes from outside.
 
 [[native-reader-number-inside-a-heap]] may be the same.
 
