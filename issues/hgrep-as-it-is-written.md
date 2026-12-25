@@ -26,12 +26,11 @@ match args {
 - **A text with values in it:** for an `errors: &mut E` with `E: Write`, `heather build` lends an output that gets a text byte by byte, [`InBytes`](../lib/std/world/in_bytes.hthr), if the source writes `f"…"`. There, writing `s ++ t` is writing `s` and then `t`, call for call, so no text needs a place. That is about one call of Linux for each byte of an error, and will be `Paged` once a program has a second page. An `out` isn't lent like that, and is refused with an `f"…"` until then.
 - An equation can be about a text that has no place now: the reader tries to compute it, and if that fails it leaves it as it is written.
 
-**Left over:** `f"{Error::missing}"`, with an error that is known when the program is made, is refused.
+**An error that is known when the program is made,** as in `f"{Error::missing}"`, is written too. It was refused at first.
 
-**Two more from the same program,** where there is a way around in the library now:
+**Two more from the same program,** where there is a way around in the library now. Each has its own issue:
 
-3. **A loop's state with a value in it that never changes, and that no register holds,** such as a function. `Finds { search, text }` was refused for its `search`, though each round has the same one. Now the search is a parameter of the type.
-4. **A function whose only call of itself comes last is a loop.** `first_line` in [search.hthr](../lib/std/text/search.hthr) is one, and [native/text.hthr](../lib/native/text.hthr) has it as a loop with a proof of 15 lines. `Loop::repeat_unique` proves this in general.
-
+3. A loop's state with a value in it that never changes, and that no register holds, such as a function: [[native-loop-state-keeps-a-function]]. `Finds { search, text }` was refused for its `search`, though each round has the same one. Now the search is a parameter of the type.
+4. A function whose only call of itself comes last is a loop: [[native-reader-tail-calls-are-loops]].
 
 Related: [[grep-in-heather]].
