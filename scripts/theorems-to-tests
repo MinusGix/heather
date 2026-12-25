@@ -107,16 +107,22 @@ def main():
             chosen[f] = left
             write(f, left)
     print(f"all of them check: {sum(map(len, chosen.values()))} tests")
-    names = {}
+    listed(args.root, chosen)
+
+
+def listed(root, chosen):
+    """In the lists of the small kernel, `$test` stands for all tests of a module."""
+    gone = collections.defaultdict(set)
     for f, found in chosen.items():
-        module = "::".join(f.resolve().relative_to((ROOT / args.root).resolve()).with_suffix("").parts)
-        for m in found: names[f"{module}::{m['name']}"] = f"{module}::$test"
+        module = "::".join(f.resolve().relative_to((ROOT / root).resolve()).with_suffix("").parts)
+        gone[module] |= {m["name"].split("::")[-1] for m in found}
     for path in (ROOT / LISTS).glob("*.txt"):
-        lines, out = path.read_text(encoding="utf-8").splitlines(), []
-        for line in lines:
-            end = [new for name, new in names.items() if line == name or line.startswith(f"{module_of(name)}::") and line.endswith("::" + name.split("::")[-1]) and line not in out]
-            line = end[0] if end and any(line == n or line.endswith("::" + n.split("::")[-1]) for n in names) else line
-            if line not in out or line.startswith("#") or not line: out.append(line)
+        out = []
+        for line in path.read_text(encoding="utf-8").splitlines():
+            # The names there have the namespaces, and the claim's file doesn't say where one begins.
+            of = [m for m in gone if line.startswith(m + "::") and line.split("::")[-1] in gone[m]]
+            if of: line = max(of, key=len) + "::$test"
+            if line not in out or not line or line.startswith("#"): out.append(line)
         path.write_text("\n".join(out) + "\n", encoding="utf-8")
 
 
