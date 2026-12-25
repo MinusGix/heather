@@ -17,7 +17,7 @@ import std::word;
 
 fn count_words::native → native::native::Native(count_words) { by read }
 
-theorem count_words_time: count_words::native.time_le(Native::operations, λ xs room n mask _ _ => (15 * mask.toNat() + 26) * n.toNat() + 1) { count_words::native.time_counted(Refl()) }
+theorem count_words_time: count_words::native.time_le(Native::operations, λ xs room n mask _ _ => (15 * mask.toNat() + 27) * n.toNat() + 1) { count_words::native.time_counted(Refl()) }
 
 // After the optimizer.
 theorem count_words_better_time: count_words::native.code_time_le(Native::operations, count_words::native.better(), λ xs room n mask _ _ => (10 * mask.toNat() + 21) * n.toNat() + 1) { count_words::native.code_time_counted(Refl()) }

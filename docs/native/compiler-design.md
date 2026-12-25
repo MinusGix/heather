@@ -511,7 +511,7 @@ Said right away, `room` alone made the compiler take 13% more steps for a functi
 
 - `∀ y, y < x → y < 256`, or a bound `x.toNat() < m` for a number `m` that no word holds. No operation can ask it. That is no reason to refuse the function, since it is right without it.
 - `P ∨ Q`. Nothing follows from it for `P` or for `Q`. Every test in the library carries a proof of `P ∨ ¬P`, and that would be written into every loop.
-- What a test on the way has given already. After `if lo < hi && hi <= n`, neither `lo < hi` nor `hi <= n` is said again.
+- What a test on the way has given already. After `if lo < hi && hi <= n`, neither `lo < hi` nor `hi <= n` is said again. That holds for `x != 0` too, which is decided as `¬(x = 0) || false`.
 - What is so anyway: `x == x`, and a test that comes out as a constant, such as `len(xs) < 2^64`. That isn't only for tidiness. The theorem for a test with a sum has such a proof for each word,
   and with those in the test of a loop, the optimizer didn't make a jump for each part of it. `checksum` in the race took a third more instructions.
 
