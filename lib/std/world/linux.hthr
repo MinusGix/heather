@@ -671,7 +671,7 @@ struct Moment {
     nanoseconds: Nat,
 }
 
-class Tell<C> {
+class Tell<C: Type> {
     tell: &mut C → Answer<Moment>,
 }
 

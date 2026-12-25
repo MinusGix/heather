@@ -1,7 +1,8 @@
 //! Formatting (`textDocument/formatting`, identical to `heather fmt`) and
-//! quick fixes (`textDocument/codeAction`, removing one or all unused imports).
+//! quick fixes (`textDocument/codeAction`: removing one or all unused imports,
+//! and adding a bound that a message asks for).
 use crate::protocol::position;
-use heather_syntax_v2::{Span, format_source};
+use heather_syntax_v2::{Expr, Item, Span, Surface, format_source, parse_file};
 use serde_json::{Value, json};
 
 /// Format a Heather file using `heather_syntax_v2::format_source` — the exact
@@ -80,6 +81,36 @@ pub fn code_actions(
 }
 
 /// Range covering the whole line of `span` including its trailing newline.
+/// Where a message says "Add `Decidable(<)` to `A`", the action that does it. `at` is the place of the error.
+pub fn add_bound(uri: &str, source: &str, message: &str, at: u32) -> Option<Value> {
+    let (_, rest) = message.split_once("Add `")?;
+    let (bound, rest) = rest.split_once("` to `")?;
+    let (of, _) = rest.split_once('`')?;
+    let ast = parse_file(source);
+    // The innermost declaration or namespace around the error that has a parameter of this name.
+    let declared = ast.decls.iter().filter_map(|d| match &d.kind.item {
+        Item::Fn(h, ..) | Item::Theorem(h, ..) | Item::Axiom(h, ..) | Item::Inductive(h, ..) | Item::Struct(h, ..) | Item::Coinductive(h, ..) => Some((d.span, &h.params)),
+        _ => None,
+    });
+    let around = ast.syntax.iter().filter_map(|note| match note { Surface::Section(id, params) => Some((ast[*id].span, params)), _ => None });
+    let (_, param) = declared.chain(around).filter(|(span, _)| span.start <= at && at <= span.end)
+        .filter_map(|(span, params)| Some((span.end - span.start, params.iter().find(|p| ast[p.kind.name.kind] == of)?))).min_by_key(|x| x.0)?;
+    let name = param.kind.name.span.end as usize;
+    let written = source[name..].trim_start().starts_with(':');
+    let (at, text) = match &ast[param.kind.ty].kind {
+        _ if !written => (name, format!(": {bound}")),
+        Expr::Sort(_) => return None,
+        _ => (ast[param.kind.ty].span.end as usize, format!(" + {bound}")),
+    };
+    let at = position(source, at);
+    Some(json!({
+        "title": format!("Add `{bound}` to `{of}`"),
+        "kind": "quickfix",
+        "isPreferred": true,
+        "edit": { "changes": { uri: [{ "range": { "start": at, "end": at }, "newText": text }] } }
+    }))
+}
+
 fn line_delete_range(source: &str, span: Span) -> Value {
     let s = (span.start as usize).min(source.len());
     let e = (span.end as usize).min(source.len());
@@ -104,6 +135,25 @@ mod tests {
         let edits = format_document(ugly);
         assert_eq!(edits.len(), 1);
         assert_eq!(edits[0]["newText"].as_str().unwrap(), format_source(ugly).unwrap());
+    }
+
+    #[test]
+    fn a_missing_bound_is_added() {
+        let message = "this tests `x < y`, and nothing says that one can. Add `Decidable(<)` to `A`, or write `A: Compare`";
+        let fixed = |source: &str| {
+            let action = add_bound("u", source, message, source.find("x < y")? as u32)?;
+            let edit = &action["edit"]["changes"]["u"][0];
+            let at = edit["range"]["start"]["character"].as_u64()? as usize;
+            assert_eq!(edit["range"]["start"], edit["range"]["end"]);
+            Some(format!("{}{}{}", &source[..at], edit["newText"].as_str()?, &source[at..]))
+        };
+        assert_eq!(fixed("fn f<A: Order>(x, y: A) -> A { if x < y { y } else { x } }").unwrap(),
+            "fn f<A: Order + Decidable(<)>(x, y: A) -> A { if x < y { y } else { x } }");
+        assert_eq!(fixed("fn f<A>(x, y: A) -> A { if x < y { y } else { x } }").unwrap(),
+            "fn f<A: Decidable(<)>(x, y: A) -> A { if x < y { y } else { x } }");
+        assert_eq!(fixed("namespace N<A: Order> { fn f(x, y: A) -> A { if x < y { y } else { x } } }").unwrap(),
+            "namespace N<A: Order + Decidable(<)> { fn f(x, y: A) -> A { if x < y { y } else { x } } }");
+        assert_eq!(fixed("fn f<B>(x, y: B) -> B { if x < y { y } else { x } }"), None);
     }
 
     #[test]
