@@ -1039,14 +1039,19 @@ pub fn format_by(source: &str, rules: &Rules) -> Result<String, Error> {
         }).collect::<Vec<_>>()
     };
     if *rules != Rules::NOW {
-        if rules.joins { next::join_heads(&ast, source, &mut layout); }
+        if rules.joins {
+            next::join_heads(&ast, source, &mut layout);
+            next::join_tails(&ast, source, &mut layout);
+        }
         // How long the line of a head is depends on what is open in it.
         spread(source, tokens, &mut layout, rules);
         while next::open_more(&ast, source, rules, &mut layout) { spread(source, tokens, &mut layout, rules); }
-        if rules.chains { next::break_chains(&ast, &mut layout); }
+        if rules.chains { next::break_chains(&ast, source, &mut layout); }
         if rules.bodies || rules.heads.is_some() || rules.claims.is_some() || rules.width.is_some() {
             let flat = flat(&layout);
             next::break_heads(&ast, source, rules, &mut layout, &flat, &at);
+            // A parameter with a chain in its type can begin a line now.
+            if rules.chains { next::break_chains(&ast, source, &mut layout); }
         }
         // What one rule opens can make a line too long for another.
         loop {
@@ -1055,7 +1060,11 @@ pub fn format_by(source: &str, rules: &Rules) -> Result<String, Error> {
             let Some(limit) = rules.tails else { break };
             at = indentation(tokens, &layout, rules);
             let flat = flat(&layout);
-            if !next::break_tails(&ast, &mut layout, &next::Lengths { flat: &flat, at: &at, limit }) { break }
+            let lengths = next::Lengths { flat: &flat, at: &at, limit };
+            if next::break_tails(&ast, &mut layout, &lengths) { continue }
+            if !next::break_statements(&ast, source, &mut layout, &lengths) { break }
+            // What comes after the last part can fit on its line now.
+            if rules.joins { next::join_tails(&ast, source, &mut layout); }
         }
         at = indentation(tokens, &layout, rules);
     }

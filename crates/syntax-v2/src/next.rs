@@ -241,29 +241,34 @@ pub(crate) fn open_more(ast: &Ast<'_>, source: &str, rules: &Rules, layout: &mut
     changed
 }
 
+/// Each chain of `→`, `↔`, `∨`, `||`, `∧`, `&&` or `×`: its first token and the signs between its parts. An outer one
+/// comes before those inside of it.
+fn chains(ast: &Ast<'_>, source: &str) -> Vec<(usize, usize, Vec<usize>)> {
+    let places = Places { tokens: &ast.tokens };
+    // `B → C` in `A → B → C` is no chain of its own.
+    let mut taken = HashSet::default();
+    ast.exprs.iter().rev().filter_map(|expr| {
+        let (first, end) = places.of(expr.span);
+        let written = match &expr.kind {
+            Expr::Binary(op, ..) => matches!(op, Binary::Conj | Binary::Disj | Binary::Arrow | Binary::Iff | Binary::And | Binary::Or),
+            // `P × Q` and `(x: A) → P` are read as calls.
+            Expr::Call(f, _) => end > first && (&source[ast[*f].span] == "×" || ast.tokens[first].kind == LParen && matches!(&ast[*f].kind, Expr::Path(p) if ast[p[0].kind] == "Pi")),
+            _ => false,
+        };
+        if !written || end <= first { return None }
+        let signs = signs(ast, source, first, end).filter(|s| !s.is_empty() && !taken.contains(&s[0]))?;
+        taken.extend(signs.iter().copied());
+        Some((first, end, signs))
+    }).collect()
+}
+
 /// If a chain is broken at one of its signs, it is at each, and the sign begins the line, one step
 /// further in than the line of the first part.
-pub(crate) fn break_chains(ast: &Ast<'_>, layout: &mut [Layout]) {
-    let places = Places { tokens: &ast.tokens };
-    let mut inside = HashSet::default();
+pub(crate) fn break_chains(ast: &Ast<'_>, source: &str, layout: &mut [Layout]) {
     // In `a ∧ b → c` two chains begin at `a`, and the parts of the inner one stand further in.
     let mut used: HashMap<usize, usize> = HashMap::default();
-    for expr in &ast.exprs {
-        if let Expr::Binary(op @ (Binary::Conj | Binary::Disj | Binary::Arrow | Binary::And | Binary::Or), _, r) = expr.kind
-            && matches!(ast[r].kind, Expr::Binary(next, ..) if next == op) { inside.insert(r); }
-    }
-    // From the outside in, so that the line of an inner chain is known.
-    for (n, expr) in ast.exprs.iter().enumerate().rev() {
-        let Expr::Binary(op @ (Binary::Conj | Binary::Disj | Binary::Arrow | Binary::Iff | Binary::And | Binary::Or), l, r) = expr.kind else { continue };
-        if inside.contains(&ExprId(n as u32)) { continue }
-        let mut signs = vec![places.at(ast[l].span.end)];
-        let mut rest = r;
-        while let Expr::Binary(next, l, r) = ast[rest].kind && next == op {
-            signs.push(places.at(ast[l].span.end));
-            rest = r;
-        }
+    for (first, _, signs) in chains(ast, source) {
         if !signs.iter().any(|&i| layout[i].lines > 0 || layout[i+1].lines > 0) { continue }
-        let first = places.at(expr.span.start);
         let steps = used.get(&first).copied().unwrap_or_else(|| steps_at(&ast.tokens, layout, first)) + 1;
         used.insert(first, steps);
         for i in signs {
@@ -379,7 +384,7 @@ fn break_claim(ast: &Ast<'_>, (first, end): (usize, usize), start: usize, brace:
 fn signs(ast: &Ast<'_>, source: &str, first: usize, brace: usize) -> Option<Vec<usize>> {
     let tokens = &ast.tokens;
     let mut depth = 0;
-    let mut under = false;
+    let (mut under, mut compared) = (false, false);
     let mut signs = vec![];
     for i in first..brace {
         if fmt::closes(tokens[i].kind) { depth -= 1; }
@@ -387,15 +392,26 @@ fn signs(ast: &Ast<'_>, source: &str, first: usize, brace: usize) -> Option<Vec<
             if tokens[i].kind == Semi { return None }
             // What stands under a `∀` or an `∃` belongs to it.
             under |= matches!(&source[tokens[i].span], "∀" | "∃" | "λ");
-            if !under && matches!(tokens[i].kind, Arrow | Iff | Disj | Conj) { signs.push(i); }
+            if !under && sign(ast, source, i).is_some() { signs.push(i); }
+            compared |= !under && compares(tokens[i].kind);
         }
         if fmt::opens(tokens[i].kind) { depth += 1; }
     }
-    if let Some(loosest) = [Arrow, Iff, Disj, Conj].into_iter().find(|&k| signs.iter().any(|&i| tokens[i].kind == k)) {
-        signs.retain(|&i| tokens[i].kind == loosest);
-    }
+    let loosest = signs.iter().filter_map(|&i| sign(ast, source, i)).min();
+    // In `t = A × B` the `=` is looser than what stands on its right.
+    if loosest == Some(PRODUCT) && compared { return Some(vec![]) }
+    signs.retain(|&i| sign(ast, source, i) == loosest);
     Some(signs)
 }
+
+fn compares(kind: Kind) -> bool { matches!(kind, Assign | Eq | Ne | Lt | Le | Gt | Ge | Approx | Divides) }
+
+/// How tight a sign between statements or tests binds, the loosest first.
+fn sign(ast: &Ast<'_>, source: &str, i: usize) -> Option<usize> {
+    SIGNS.iter().position(|&k| k == ast.tokens[i].kind).or((&source[ast.tokens[i].span] == "×").then_some(PRODUCT))
+}
+const SIGNS: [Kind; 6] = [Arrow, Iff, Disj, Or, Conj, And];
+const PRODUCT: usize = SIGNS.len();
 
 fn brackets(ast: &Ast<'_>, places: &Places<'_>, header: &Header, start: usize, brace: usize) -> Option<(usize, usize)> {
     let tokens = &ast.tokens;
@@ -469,17 +485,69 @@ enum Role {
     Alone,
 }
 
-/// Go on below the `:=` of a step or the `=>` of an arm if its line is too long.
-pub(crate) fn break_tails(ast: &Ast<'_>, layout: &mut [Layout], lengths: &Lengths<'_>) -> bool {
-    let mut changed = false;
+/// The steps and the arms that begin a line: where the line of their `:=` or `=>` begins, the first token of the
+/// value, and the one after it.
+fn tails(ast: &Ast<'_>, layout: &[Layout]) -> Vec<(usize, usize, usize)> {
     let places = Places { tokens: &ast.tokens };
-    let tokens = &ast.tokens;
     let steps = ast.stmts.iter().filter_map(|s| match s.kind { Stmt::Bind { value, .. } => Some((s.span, value)), _ => None });
     let arms = ast.exprs.iter().filter_map(|e| match &e.kind { Expr::Match(_, _, _, arms) => Some(arms), _ => None }).flatten()
         .map(|a| (a.span, a.kind.body));
-    for (span, value) in steps.chain(arms) {
+    steps.chain(arms).filter_map(|(span, value)| {
         let (start, (first, end)) = (places.at(span.start), places.of(ast[value].span));
-        if first <= start || end <= first || !matches!(tokens[first-1].kind, Define | FatArrow) || layout[start].lines == 0 { continue }
+        if first <= start || end <= first || !matches!(ast.tokens[first-1].kind, Define | FatArrow) || layout[start].lines == 0 { return None }
+        let line = (start..first).rev().find(|&i| layout[i].lines > 0).unwrap();
+        Some((line, first, end))
+    }).collect()
+}
+
+/// Take back the break after a `:=` or a `=>`. If the line is too long then, `break_tails` puts it there again.
+pub(crate) fn join_tails(ast: &Ast<'_>, source: &str, layout: &mut [Layout]) {
+    for (_, first, end) in tails(ast, layout) {
+        // Something with several lines stays where its author put it.
+        if layout[first].lines == 0 || line_end(layout, first, end - 1) != end - 1 { continue }
+        if source[ast.tokens[first-1].span.end as usize..ast.tokens[first].span.start as usize].contains("//") { continue }
+        (layout[first].lines, layout[first].steps) = (0, 0);
+    }
+}
+
+/// A long statement has a line for each of its parts, as a claim below its head has: in the type of a field, of a
+/// parameter or of a step, and in a definition. The first part stays on its line.
+pub(crate) fn break_statements(ast: &Ast<'_>, source: &str, layout: &mut [Layout], lengths: &Lengths<'_>) -> bool {
+    let places = Places { tokens: &ast.tokens };
+    let tokens = &ast.tokens;
+    // The claim of a theorem has its own rule.
+    let claims: HashSet<usize> = ast.decls.iter().filter_map(|d| match d.kind.item { Item::Theorem(_, claim, _) => Some(places.of(ast[claim].span)), _ => None })
+        .flat_map(|(a, b)| a..b).collect();
+    let mut changed = vec![];
+    // As in `break_chains`.
+    let mut used: HashMap<usize, usize> = HashMap::default();
+    // What is inside of something that changes comes the next time.
+    for (first, end, signs) in chains(ast, source) {
+        if layout[signs[0]].lines > 0 { used.insert(first, layout[signs[0]].steps); }
+        if claims.contains(&first) || line_end(layout, first, end - 1) != end - 1 || changed.iter().any(|&(a, b)| a <= first && first < b) { continue }
+        let line = (0..=first).rev().find(|&i| i == 0 || layout[i].lines > 0).unwrap();
+        let last = line_end(layout, first, tokens.len() - 1);
+        if !lengths.long(line, last) { continue }
+        // Nothing is open around it on this line, and no `∀` and no `t =` stands before it.
+        let mut depth = 0;
+        let free = (line..first).all(|i| {
+            if fmt::opens(tokens[i].kind) { depth += 1; }
+            if fmt::closes(tokens[i].kind) { depth -= 1; }
+            depth >= 0 && !(depth == 0 && (compares(tokens[i].kind) || matches!(&source[tokens[i].span], "∀" | "∃" | "if" | "while" | "match")))
+        });
+        let alone = match tokens[end].kind { Comma | Semi => last == end, Define => true, _ => last == end - 1 };
+        if !free || depth != 0 || !alone { continue }
+        let steps = used.get(&first).copied().unwrap_or_else(|| steps_at(tokens, layout, first)) + 1;
+        for i in signs { begin(layout, i, steps); }
+        changed.push((line, last + 1));
+    }
+    !changed.is_empty()
+}
+
+/// Go on below the `:=` of a step or the `=>` of an arm if its line is too long.
+pub(crate) fn break_tails(ast: &Ast<'_>, layout: &mut [Layout], lengths: &Lengths<'_>) -> bool {
+    let mut changed = false;
+    for (start, first, end) in tails(ast, layout) {
         // Only for what is one line, and has no block that could be opened.
         if line_end(layout, start, end - 1) != end - 1 || !lengths.long(start, end) { continue }
         begin(layout, first, layout[start].steps + 1);

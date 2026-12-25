@@ -59,7 +59,15 @@ theorem linux_since(k: Lent, a: Value, c: LinuxCall):
 {
 ```
 
-The same goes for every chain of `∧`, `∨`, `→`, `↔`, `&&` or `||` that an author broke at one place: it breaks at each, with the sign in front.
+**So has any other statement that is too long for its line,** in the type of a field, a parameter or a step, and in a definition. Its first part stays on the line ([thin.hthr](../../lib/native/optimize/thin.hthr)):
+
+```heather
+thin: (cs: Table<Line>)
+    → (w: Choices(outs))
+    → LooseIs(D, outs, us, InLine(outs, us, cs, old), w, s.thin(cs)(w)),
+```
+
+Not between the brackets of a call. The signs are `→`, `↔`, `∨`, `||`, `∧`, `&&` and `×`. If an author breaks a chain of them at one place, it breaks at each, with the sign in front.
 
 ## Bodies
 
@@ -71,7 +79,7 @@ theorem moduli_product_cons(x: ℕ × ℕ, rest: List<ℕ × ℕ>): moduli_produ
 }
 ```
 
-**A step that is too long goes on below its `:=`,** and an arm below its `=>` ([terminal.hthr](../../lib/std/world/terminal.hthr)):
+**A step that is too long goes on below its `:=`,** and an arm below its `=>`. If it fits, it is one line, also if its author broke it there ([terminal.hthr](../../lib/std/world/terminal.hthr)):
 
 ```heather
 have says: T.said(ask(terminal, question).snd) = T.said(terminal) ++ [Said::shown(question)] ++ Said::answer(ask(terminal, question).fst) :=

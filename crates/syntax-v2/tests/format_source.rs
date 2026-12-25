@@ -126,7 +126,7 @@ namespace N { // scope
 
 #[test]
 fn the_authors_breaks_stay() {
-    // But not in a head. That is one line if it fits.
+    // But not in a head, and not behind a `:=` or a `=>`. That is one line if it fits.
     let kept = "theorem long(x, y: Nat, h: x == y): y == x {
     let a := x;
 
@@ -143,8 +143,7 @@ fn short(x: Nat) → Nat {
     match x {
         Zero => 0,
 
-        Succ(n) =>
-            n,
+        Succ(n) => n,
     }
 }
 
@@ -424,6 +423,20 @@ fn the_layout() {
     assert_eq!(long(&format!("{p} → {q} ∧ {r}")), format!("    {p}\n        → {q} ∧ {r}\n{{\n    proof\n}}\n"));
     assert_eq!(long(&format!("{p} ↔ {q} ∧ {r}")), format!("    {p}\n        ↔ {q} ∧ {r}\n{{\n    proof\n}}\n"));
     assert_eq!(long(&format!("{p} ∧ {q} ∧ {r}")), format!("    {p}\n        ∧ {q}\n        ∧ {r}\n{{\n    proof\n}}\n"));
+    // So has any other long statement: in a field, in a parameter, in a step and in a definition.
+    let parts = |first: &str, deep: usize, last: &str| {
+        let s = " ".repeat(4 * deep);
+        format!("{s}{first}{p}\n{s}    → (b: ℕ)\n{s}    → {q} × {r}{last}\n")
+    };
+    let chain = format!("{p} → (b: ℕ) → {q} × {r}");
+    assert_eq!(all(&format!("struct S {{ one: {chain} }}")), format!("struct S {{\n{}}}\n", parts("one: ", 1, ",")));
+    assert_eq!(all(&format!("fn f(one: {chain}) → T {{ x }}")), format!("fn f(\n{}) → T {{\n    x\n}}\n", parts("one: ", 1, ",")));
+    assert_eq!(all(&format!("fn f(a: ℕ) → Sort {{ {chain} }}")), format!("fn f(a: ℕ) → Sort {{\n{}}}\n", parts("", 1, "")));
+    assert_eq!(all(&format!("fn f(a: ℕ) → T {{ have so: {chain} := g(a); x }}")), format!("fn f(a: ℕ) → T {{\n{}    x\n}}\n", parts("have so: ", 1, " := g(a);")));
+    // Not in the brackets of a call, and `=` binds looser than `×`.
+    let call = format!("g({chain}, a, a, a, a, a, a, a, a, a, a, a, a, a, a, a, a)");
+    assert_eq!(all(&format!("fn f(a: ℕ) → Sort {{ {call} }}")), format!("fn f(a: ℕ) → Sort {{\n    {call}\n}}\n"));
+    assert_eq!(all(&format!("fn f(a: ℕ) → Sort {{ {p} = {q} × {r} × {p} }}")), format!("fn f(a: ℕ) → Sort {{\n    {p} = {q} × {r} × {p}\n}}\n"));
     // What stands under a `∀` stays with it.
     let under = format!("∀ b: ℕ, {p} → {q} → {r}");
     assert_eq!(long(&under), format!("    {under}\n{{\n    proof\n}}\n"));

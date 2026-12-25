@@ -220,7 +220,7 @@ A claim can begin with `let xs := …;` too.
 one: (vs: Vals(us)) → (t: Places::State) → (x: Vals(us) ∨ Left(outs)) → head(vs, t) → Reached(Places::Runs(L, b), t0, t) → round(vs, x) → Round(L, b, ls, ends, g, s, outs, us, head, t)(x),
 ```
 
-The formatter breaks a claim like this at its arrows, but only below the head of a theorem.
+`heather fmt` gives it a line for each arrow now.
 
 ### 20. A statement in a definition: 98
 
@@ -234,4 +234,4 @@ The same as 19.
 
 ## For the formatter
 
-19 and 20, and the types of the steps in 15, could follow the rule for claims: a line for each part from 120 characters on. That is about 390 of the 5,874 lines. For the others a break wouldn't help a reader.
+19 and 20, and the types of the steps in 15, follow the rule for claims since 25 December: a line for each part. For the others a break wouldn't help a reader.
