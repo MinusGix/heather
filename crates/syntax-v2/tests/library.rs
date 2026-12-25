@@ -251,3 +251,20 @@ fn expressions_of_a_declaration_are_together() {
     }
     assert!(rules > 0, "no file with a `rule theorem`");
 }
+
+/// What a letter is doesn't depend on the version of Rust that Heather is built with.
+#[test]
+fn letters_are_those_of_unicode_17() {
+    use heather_syntax_v2::{Kind, lex, unicode_17::{is_letter, is_numeral, is_white}};
+    // U+0558 has no meaning in Unicode 17. In the next version it is a letter, and Rust 1.101 has that one, but not 1.97.
+    let kinds = |text: &str| lex(text).iter().map(|t| (t.kind, t.span.start, t.span.end)).collect::<Vec<_>>();
+    assert_eq!(kinds("a\u{558}")[..2], [(Kind::Ident, 0, 1), (Kind::Invalid, 1, 3)]);
+    // The one before it is a letter in both.
+    assert_eq!(kinds("a\u{556}")[0], (Kind::Ident, 0, 3));
+    // Built with a Rust that has Unicode 17 too, all characters have to be the same.
+    if char::UNICODE_VERSION.0 == 17 {
+        for c in (0..=0x10ffff).filter_map(char::from_u32) {
+            assert_eq!((is_letter(c), is_letter(c) || is_numeral(c), is_white(c)), (c.is_alphabetic(), c.is_alphanumeric(), c.is_whitespace()), "{c:?}");
+        }
+    }
+}
