@@ -1,11 +1,11 @@
 ---
 title: After the large blocks, one of half the size would help short texts
-status: open
+status: closed
 labels: [native, perf, optimizer]
 area: heather-in-heather
 milestone: [nc-optimizer]
 created: 2026-12-24
-updated: 2026-12-24
+updated: 2026-12-25
 ---
 
 A loop over lanes takes 32 bytes in a round, and then up to 31 one by one. With one block of 16 in between, a sum of bytes takes this many cycles for a call, in the first cache:
@@ -33,8 +33,10 @@ So it is as good as 16 for short texts and as good as 32 for long ones, and nowh
 - `Lanes::Count` gets a second number, 16 for `u8` and 0 for none. It can't always be half: of a list of `u32` that is added up in a `u64`, two lanes are half a register, and that has no code.
 - The block comes once, with `if` and not with `while`, since there can't be two.
 
-It waits for the branch of the reader, which finds plain loops and changes the same files.
-
 ## Done when
 
-`Lanes::each_by` over bytes does this, and the table above in `docs/native/vectors-in-the-source.md` is measured again.
+A plain loop over bytes does this with `import native::vectors`, and `docs/native/vectors-in-the-source.md` has the numbers.
+
+## Log
+
+- 2026-12-25: Built for the loops that native::vectors finds, for u8 and u16. With u32 it was slower for mixed lengths. A list without a large block doesn't go into lanes at all now, which saves one or two cycles for every type. Lanes::each_by stays as it is, since whoever writes a number there means it.
