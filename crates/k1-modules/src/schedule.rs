@@ -13,7 +13,29 @@ use std::{collections::{BTreeMap, BTreeSet}, io::Result, ops::Index, panic,
 /// How many threads to use at once.
 fn width() -> usize { thread::available_parallelism().map_or(2, usize::from).clamp(2, 16) }
 
+/// The threads that all calls of [map] have started and that still run.
+static HELPERS: AtomicUsize = AtomicUsize::new(0);
+
+/// Some of them, given back at the end.
+struct Helpers(usize);
+
+impl Helpers {
+    /// As many as are free, up to `wanted`.
+    fn take(wanted: usize) -> Self {
+        let free = |used: usize| width().saturating_sub(used).min(wanted);
+        let used = HELPERS.try_update(Ordering::Relaxed, Ordering::Relaxed, |used| Some(used + free(used)));
+        Self(used.map_or(0, free))
+    }
+}
+
+impl Drop for Helpers {
+    fn drop(&mut self) { HELPERS.fetch_sub(self.0, Ordering::Relaxed); }
+}
+
 /// Apply `f` to every item, on several threads, and keep the order.
+///
+/// Calls can nest: each of 16 workers reads ahead for its module. They share the helpers,
+/// since each reserves a large stack, and whoever calls does part of the work.
 pub fn map<'a, T: Sync, R: Send>(items: &'a [T], f: impl Fn(&'a T) -> R + Sync) -> Vec<R> {
     let next = AtomicUsize::new(0);
     let work = || {
@@ -23,10 +45,13 @@ pub fn map<'a, T: Sync, R: Send>(items: &'a [T], f: impl Fn(&'a T) -> R + Sync) 
         }
         found
     };
+    let helpers = Helpers::take(width().min(items.len()).saturating_sub(1));
     let mut results: Vec<_> = thread::scope(|scope| {
-        let workers: Vec<_> = (0..width().min(items.len())).map(|_| heather_k1::nesting::spawn(scope, work)).collect();
-        workers.into_iter().flat_map(|w| w.join().unwrap_or_else(|e| panic::resume_unwind(e))).collect()
+        let workers: Vec<_> = (0..helpers.0).map(|_| heather_k1::nesting::spawn(scope, work)).collect();
+        let mine = work();
+        workers.into_iter().flat_map(|w| w.join().unwrap_or_else(|e| panic::resume_unwind(e))).chain(mine).collect()
     });
+    drop(helpers);
     results.sort_by_key(|(i, _)| *i);
     results.into_iter().map(|(_, r)| r).collect()
 }
@@ -258,5 +283,25 @@ impl Build {
         while let Some(name) = at { chain.push(name); at = best[name].1 }
         chain.reverse();
         (total, chain)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn maps_in_maps_share_their_threads() {
+        let (now, most) = (AtomicUsize::new(0), AtomicUsize::new(0));
+        let numbers: Vec<usize> = (0..64).collect();
+        let sums = map(&numbers, |i| map(&numbers, |j| {
+            most.fetch_max(now.fetch_add(1, Ordering::Relaxed) + 1, Ordering::Relaxed);
+            thread::sleep(Duration::from_micros(200));
+            now.fetch_sub(1, Ordering::Relaxed);
+            i * j
+        }).into_iter().sum::<usize>());
+        assert_eq!(sums, numbers.iter().map(|i| i * 2016).collect::<Vec<_>>());
+        // The one that calls, and its helpers.
+        assert!(most.load(Ordering::Relaxed) <= width() + 1, "{most:?} at once");
     }
 }

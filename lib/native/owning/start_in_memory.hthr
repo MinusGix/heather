@@ -100,9 +100,14 @@ namespace Native {
             }
 
             // # What the program does
+            // Why it ran out: with what it was lent, the old program comes to a point where it asks for `n` places, and a room of
+            // `count` pages didn't have so many then. Or no word can count them.
+            fn Too_little(p: Program(), main: Nat, args: Bool, ks: List<Lent>, count: u64, v: Vals(args_types(args, ks))) → Sort { Exists<Nat>(|depth| Exists<Nat>(|n| Exists<Outside()>(|w| Pair<Asks_to(p, depth)(main_is(main, args, ks), v, n, w), Or<pow(2, 64) <= n, Exists<Fixed(count)>(|new| Exists<Fixed(count)>(|then| native::owning::heap_in_code::no_more(new, then, n)))>>))) }
+
             // It ran out. `ts` are the things as they were at that point, and each is a beginning of what `x` says. Then the
             // line `out of memory` is written to the errors, `e`, and the status is 71.
-            struct Ends_early(ks: List<Lent>, at_: Nat, x: Left([back_types(true, ks)]), r: Vals(back_types(true, ks))) {
+            struct Ends_early(ks: List<Lent>, at_: Nat, x: Left([back_types(true, ks)]), r: Vals(back_types(true, ks)), Why: Sort) {
+                why: Why,
                 ts: List<Value>,
                 begins: (i: Nat) → (a, b: Value) → nth(ts, i) == Some(a) → nth((returned([back_types(true, ks)])(x)).snd, Succ(i)) == Some(b) → Earlier(a, b),
                 e: Lent::Val(Lent::errors),
@@ -201,7 +206,7 @@ namespace Native {
 
             // **The program does what `main` says, or it ends early.**
             theorem start_right(p, q: Program(), G: Plans(), step_: Step_of(fixed_code, p, q, G), count: u64, main, name: Nat, args: Bool, ks: List<Lent>, at_: Nat, s: Starts(q, count, main, name, args, ks, at_), plan: G(main) == Some(Nil), mem: List<u64>, room: 512 * BitVec::toNat(count) <= len(mem), region: Region(count), small: BitVec::toNat(count) <= pow(2, 53), low: len(mem) < pow(2, 64), v: Vals(args_types(args, ks)), x: Left([back_types(true, ks)]), ran: Returns(p)(main_is(main, args, ks), v, x)):
-                Exists<Vals(back_types(true, ks))>(|r| Pair<Returns(q)(start_is(name, args, ks), (mem, v), Inl(r)), Or<x == Inl(r), Ends_early(ks, at_, x, r)>>)
+                Exists<Vals(back_types(true, ks))>(|r| Pair<Returns(q)(start_is(name, args, ks), (mem, v), Inl(r)), Or<x == Inl(r), Ends_early(ks, at_, x, r, Too_little(p, main, args, ks, count, v))>>)
             {
                 let D = Returns(q);
                 let f = main_is(main, args, ks);
@@ -241,7 +246,11 @@ namespace Native {
                             have kind: b.ty == Ty::thing(k.witness) = nth_type(_, back_types(true, ks), (mapped(types, ret)).trans(types_listed(back_types(true, ks))(w.witness)), Succ(i), b, _, two, nth_map_some(ks, Ty::thing, i, k.witness, k.proof));
                             early.begins(k.witness, a, b, then.is_.trans(then.there.symm.trans(one)), Succ(i), two, kind)
                         };
-                        ⟨r.witness, (r.proof.fst, Inr(Ends_early::mk(o.things, begins, e.witness, there, r.proof.snd)))⟩
+                        have why: Too_little(p, main, args, ks, count, v) = ⟨early.depth, ⟨o.n, ⟨o.w, (o.asks_, match o.why {
+                            Inl(many) => Inl(many),
+                            Inr(no) => Inr(⟨m0, ⟨o.after, no⟩⟩)
+                        })⟩⟩⟩;
+                        ⟨r.witness, (r.proof.fst, Inr(Ends_early::mk(why, o.things, begins, e.witness, there, r.proof.snd)))⟩
                     }
                 }
             }

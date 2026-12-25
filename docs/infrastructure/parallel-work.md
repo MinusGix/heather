@@ -1,6 +1,6 @@
 # Working side by side
 
-Which thread works where, and in what order branches are merged, as of 2026-12-24. The session that coordinates the
+Which thread works where, and in what order branches are merged, as of 2026-12-25. The session that coordinates the
 others keeps this up to date, merges tested branches into `master` and pushes it. Everyone else pushes only their own branch.
 
 ## Areas
@@ -27,7 +27,7 @@ others keeps this up to date, merges tested branches into `master` and pushes it
 | **Records** | `issues/`, `work/`, `docs/roadmap.md` | issue cleanup | Others touch only the issues of their own work |
 | **Scripts** | `scripts/`, `.github/` | scripts | |
 
-A small change in another area is fine if you say so in the commit. For a large one, ask its thread. Nobody has to ask Minus for either ("we should avoid *overly* constraining our subthreads", 2026-12-24). The kernel and the rules of the language are the exception.
+A small change in another area is fine if you say so in the commit. For a large one, ask its thread. Nobody has to ask Minus for either ("we should avoid *overly* constraining our subthreads", 2026-12-24). The kernel and the rules of the language are the exception. [Take the initiative](../agent-policy.md#take-the-initiative) says more.
 
 ## Where threads meet
 
@@ -40,26 +40,27 @@ A small change in another area is fine if you say so in the commit. For a large 
 
 ## Order
 
-`master` moves to a commit of `claude/next` when the full suite on it is green. Whoever merges checks all of `lib/` on the merged state first, since two branches often fail only together. `master` is at 799c60b21 since 24 December, 22:22 UTC, with 1,339 tests passed. It has, among others:
+`master` moves to a commit of `claude/next` when the full suite on it is green, here or on GitHub. Whoever merges checks all of `lib/` on the merged state first, since two branches often fail only together. `master` is at da162cd00 since 25 December, 01:00 UTC, with 1,355 tests passed. It has, among others:
 
-- **For everyone:** `[]` and `[x, ..rest]` as patterns, `h.symm` and `h.trans(g)`, tuples with names, `apply` and `if _` in proofs, `op as ⋄`, ℤ, ℚ and ℝ as signs, `h.left` for a proof in bars, the names `Iff::refl`, `Mem::append`, `text.lines`. The regex files are the model for how a file reads.
-- **Compiler:** `Step_right` and `Prints_a_beginning` for programs with owned blocks, and a first function with one as machine code. The fast kernel remembers types and calls (100, 104). Tests of one word as a tree, last calls as rounds.
+- **Programs:** `cat` as a program with files by name, arguments and its errors. `hgrep` in the source. A program that asks Linux for memory as it needs it (`memory: &mut Growing`), and `RoomVec`, the vector that the reader will read.
+- **For everyone:** `Decidable(<)` in signatures, `A.det()` and `A.solve(b)`, `apply` with values, a pattern in a `λ`, `[x, ..rest]`. A new theorem in a basic file is checked in about 2 seconds.
+- **Compiler:** calls of tiny routines become their code, and `heather build` chooses which functions become routines.
 
 Next in line, each when its session says that it is ready:
 
-1. One way to start a program, with arguments, files by name, `write` with a `Result`, and its ending when memory runs out: object files joins `claude/outside-world` with its own work. Arguments and the ending are on `claude/style-d71c8c`.
-2. The memory that asks Linux, compiled (memory session), joined with 1.
-3. `hgrep` in the source, and computed texts such as `f"cat: {name}: {why}\n"` (files session).
-4. `claude/reader`. After it nothing else that changes `tactics/read`, until `Slots<u64, n>` is read as a block.
-5. Patterns that run, on bytes, with a search by vector registers in front (instructions session). Lanes of any width are on `claude/style-d71c8c`.
-6. One `Matrix` and one `Vector` on `Array`, written as `[[3, 2], [1, 4]]` (numbers session).
-7. `apply` with values (430) and a pattern in a `λ` (431), then `List::map` and the library folder by folder (editor session, [notes](../../work/library-style.md)).
-8. `Decidable(<)`, then the rest of the spelling pass over `lib/` by a script that can run twice (notation).
-9. `rw` along `↔`, and then the trial for `Index(xs)` (issue session).
+1. A program says its name when it fails (object files), and routines that are cut out before a proof is too much (optimizer). Both meet the memory's join in `program.rs`.
+2. Instance search that finds what a parser reads (style thread), then the seven files of `lib/std/parse` in that shape.
+3. `claude/reader`. After it nothing else that changes `tactics/read`, until `Slots<u64, n>` is read as a block. Then a program can write `Vec`.
+4. One word of the memory from Linux in place (machine code), `heather build` that provides the memory by itself (memory), and packed blocks (ownership).
+5. `hgrep` as a program: the status of an error (question 168), `starts_with` and `contains` in the library, and the fast search, then patterns, with the comparison for question 164 (instructions session).
+6. `List::map` and the others as methods, in one move, after 3 (editor session). Then the spelling pass over `lib/` by `scripts/respell` (notation).
+7. `rw` along `↔`, and then the trial for `Index(xs)` (issue session).
+8. Heather finds what a loop keeps (graph session, question 429).
+9. Rules for how `heather fmt` lays out a file, for Minus to choose from (style thread). Then `impl Write` and `test`, if Minus wants them (questions 432 and 433).
 
 **The first larger program is a [grep](../../issues/grep-in-heather.md)** that can stand beside ripgrep. The files session makes the first step after `cat`, and the session for x86 instructions makes the patterns run.
 
-What the others do now: ownership turns any compiled function with blocks into one with a heap, by one theorem. Machine code and the optimizer go on with what the seven larger programs of the race need. The graph session lets Heather find what a loop keeps, and the speed session makes a new name in a basic module cheap. The kernels session finishes the Lean checker over `x86` and `native`.
+What the others do now: the speed session looks at why `heather build` opens the whole library. The race measures. The kernels session finishes the Lean checker over `x86` and `native`. The numbers session makes `rw` say no without computing first.
 
 ## What starts next
 

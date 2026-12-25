@@ -36,6 +36,10 @@ fn first_word(ws: List<u64>, long: len(ws) = (1: u64).toNat()) → u64 { at(ws, 
 
 fn set_first(ws: List<u64>, x: u64, long: len(ws) = (1: u64).toNat()) → Pair<Unit, List<u64>> { ((), put_at(ws, 0, x, by omega)) }
 
+theorem set_first_long(ws: List<u64>, x: u64, long: len(ws) = (1: u64).toNat()): len((set_first(ws, x, long)).snd) = (1: u64).toNat() { length_replace(_, _, _).trans(long) }
+
+theorem last_word({ i, long: u64 }, low: i < long): i.toNat() + (1: u64).toNat() <= long.toNat() { by omega }
+
 theorem whole_piece({ count: u64 }, region: Region(count), { ws: List<u64> }, long: len(ws) = (512 * count).toNat()): 512 * count.toNat() <= len(ws) {
     have fits := region.fits;
     by omega
@@ -221,7 +225,7 @@ namespace Growing {
 
     fn put(self: &mut Growing, i, x: u64) {
         if low: i < self.long {
-            self.on(i, 1, by omega, λ ws long => set_first(ws, x, long), λ ws long => length_replace(_, _, _).trans(long));
+            self.on(i, 1, last_word(low), λ ws long => set_first(ws, x, long), λ ws long => set_first_long(ws, x, long));
         }
     }
 
