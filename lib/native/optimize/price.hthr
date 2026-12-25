@@ -33,7 +33,8 @@ namespace Native {
                     _ => 1
                 },
                 load(_) => 4,
-                peek => 4,
+                load_item(_) => 4,
+                peek(_) => 4,
                 size(_) => 0,
                 prefix(_) => 0,
                 _ => 1

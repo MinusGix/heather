@@ -639,8 +639,8 @@ namespace Native {
                 match o {
                     owning(o) => on_block(C, o, n, ns, ls, mine, now, more),
                     // The memory that Linux gives belongs to the heap, and only its routines look into it.
-                    peek => Out::no(Refused::not_yet),
-                    poke => Out::no(Refused::not_yet),
+                    peek(_) => Out::no(Refused::not_yet),
+                    poke(_) => Out::no(Refused::not_yet),
                     _ => ordinary(o, n, ns, now, more)
                 }
             }

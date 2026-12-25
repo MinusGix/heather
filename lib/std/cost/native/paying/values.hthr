@@ -376,6 +376,7 @@ namespace Native {
             invert => λ xs => test((known_at(known, xs.fst.n)).no(), (known_at(known, xs.fst.n)).yes()),
             resize(_, w) => λ xs => with_sum(known_at(known, xs.fst.n), λ p => known_resized(facts, bits(w), p)),
             store(_) => λ xs => known_at(known, xs.fst.n),
+            store_item(_) => λ xs => known_at(known, xs.fst.n),
             size(_) => λ xs => known_at(known, xs.fst.n),
             random => λ xs => known_at(known, xs.fst.n),
             _ => λ _ => nothing,
@@ -410,6 +411,7 @@ namespace Native {
             invert => λ xs _ => known_not(_, _, knows_look(h, xs.fst)),
             resize(_, w) => λ xs _ => with_sum_right(_, _, _, _, knows_look(h, xs.fst), λ p f => known_resized_right(facts, all, bits(w), _, p, f)),
             store(_) => λ xs _ => means_same(_, knows_look(h, xs.fst), length_replace(_, _, _)),
+            store_item(_) => λ xs _ => means_same(_, knows_look(h, xs.fst), length_replace(_, _, _)),
             size(_) => λ xs fine => means_same(_, knows_look(h, xs.fst), BitVec::toNat_ofNat(64, _, fine)),
             random => λ xs _ => knows_look(h, xs.fst),
             unary(_, _) => λ _ _ => (),
@@ -426,8 +428,9 @@ namespace Native {
             known => λ _ _ => (),
             lanes(_, _) => λ _ _ => (),
             owning(_) => λ _ _ => (),
-            peek => λ _ _ => (),
-            poke => λ _ _ => (),
+            load_item(_) => λ _ _ => (),
+            peek(_) => λ _ _ => (),
+            poke(_) => λ _ _ => (),
         }
     }
 }
