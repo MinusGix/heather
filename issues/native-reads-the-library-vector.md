@@ -1,6 +1,6 @@
 ---
 title: The reader takes RoomVec, the vector of the library
-status: closed
+status: open
 labels: [native,tactics]
 area: heather-in-heather
 milestone: [nc-optimizer]
@@ -57,3 +57,4 @@ places than a word can count". That is in the statement of every `Native(f)`, so
 ## Log
 
 - 2026-12-25: Done, all three. `RoomVec` has the fields `room: u64` and `places: Slots<A, room.toNat()>` now, so the rules of `native/slots.hthr` read all of it: `push`, `set`, `v[i]` and `square_in_room` ([squares_in_room.hthr](../lib/native/examples/squares_in_room.hthr)). 1 and 2 went away with that, since the room is a word in the source. 3 needs no clause in what `Native(f)` says: `more_room` stops at the largest word, and `push` leaves a vector as it is whose length has no next word. So the source never takes more places than a word can count, and that is proved where `take` asks for it (`Slots::new<A, more.toNat()>()`).
+- 2026-12-25: Open again, for the vector that takes the place of a `Vec`. `RoomVec` with a `u64` goes around 1 to 3, but its `push` does nothing on a vector with 2⁶⁴ − 1 items, so it isn't the same as `Vec::push` without a proof about the length ([the reason, and the split of the work](../docs/native/push-to-memory.md#vec-in-the-source)). For the reader that means: a field `len: ℕ` with `len <= room` beside it is a word, `room: ℕ` is the size of the block in the next field, and a `take` of `room + (room + 4)` places may be too large. The function to try it with is `RawVec::push` in [raw_vec.hthr](../examples/compiler-sketch/raw_vec.hthr) until there is one in the library.

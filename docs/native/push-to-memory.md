@@ -231,7 +231,7 @@ heather build lib/native/owning/examples/squares_in_memory.hthr --root lib --exp
 | From whom | What | Why |
 | --- | --- | --- |
 | **the reader** | **1.** *Done* ([how](compiler-design.md#7-reading-a-function)). `Slots<u64, n>` is a value of type `Ty::owning(block)`: a list of places. Taking new ones is `take_block`, writing one is `write_block`, and reading one is `read_block` ([`native/slots.hthr`](../../lib/native/slots.hthr)). | `by read` makes what was written by hand in `squares.hthr`, and code from any program with a [`RoomVec`](../../lib/native/examples/squares_in_room.hthr) |
-| | **2.** The function with a `Vec` becomes the one with a block by [the rule](#one-program-all-the-way), before it is read | nobody writes blocks |
+| | **2.** The function with a `Vec` becomes the one with a block by [the rule](#one-program-all-the-way), before it is read. [What that takes](#vec-in-the-source) | nobody writes blocks |
 | | **3.** *Done*, for memory from Linux: `heather build` puts it into each routine that has a block, one after the other ([`program_on_linux.hthr`](../../lib/native/owning/program_on_linux.hthr)), and [says so](program-memory.md#a-program-that-says-nothing-about-memory) | no function needs a text of its own |
 | **the start of a program** | **4.** *Done.* `Filled` says that the room is zeros (`m.zeros`), and `Standalone::Does` is only asked about that. So `main` is what the code does with a room of zeros | [`pass.hthr`](../../lib/native/examples/pass.hthr) shows how a proof uses it, with its page: `along(…, m.zeros, …)` |
 | | **5.** *Done.* `errors.out_of_memory()` writes the line and gives the status 71. `AllOrOutOfMemory(main, ran, why)` is the promise: the program does what `main` says, or it has written a beginning of it, then `out of memory`, the status is 71, and `why` holds, such as that Linux refused. (Without a reason, a program that always gives up would keep the promise too.) | [`ends.hthr`](../../lib/std/memory/examples/primes/ends.hthr) proves it for the primes with a heap that asks Linux. Your last function calls it on the way "ran out" |
@@ -274,13 +274,41 @@ theorem passes: InHeap::Passes(there, plans, olds) { InHeap::Passes::mk(Refl(), 
 
 ### What a length is
 
-**A `u64`,** since that is what lies in memory, and the functions on a vector take and give words as in all that is compiled. (Settled on 24 December 2026.)
+**In `RoomVec` it is a `u64` today,** since that is what lies in memory. (Settled on 24 December 2026.) For a program that writes `Vec` this isn't enough, and the reason is one item:
 
-*What that costs:* on a vector with 2⁶⁴ − 1 items the length after a `push` would be 0. So the theorem about `push` has one condition, that the length has a next word. No program ever comes there: a block gets its size as a word, and whoever asks for more has run out. In a loop over a `u64` the condition follows from the loop.
+```heather
+fn keep(all: &mut Vec<u64>, x: u64) { all.push(x); }
+```
 
-The room is a word too, and it isn't stored: it is the size of the block. `grow` asks for twice as many and four more, or for as many as a word can count.
+| How long `all` was | `Vec::push` | `RoomVec::push` with a `u64` |
+| --- | --- | --- |
+| 3 | one item more | one item more |
+| 2⁶⁴ − 1 | one item more | nothing happens, since no word holds the new length |
 
-The step needs nothing for either choice. What would speak for a `ℕ` that is kept in a word is a program that has to carry this condition about, although it has no loop over a word to give it. That would be the case that question 32 in [the questions](../questions.md) waits for, and then it is written down there with the program.
+So "both compute the same" needs a proof that there are fewer than 2⁶⁴ − 1 items. In a loop over a `u64` it follows from the loop. `last_first` reads its input in pieces, and nothing in it says how long the input is. No computer ever comes there: a vector with so many items doesn't fit in any memory, so the program has run out long before. But that has to be *said* somewhere, and the vector can't say it.
+
+**So the vector that takes the place of a `Vec` counts in ℕ.** `push` always adds an item then, without a condition. In registers the numbers are words, for the reason that is always the same: the length is at most the size of the block, and a block that is there has fewer than 2⁶⁴ places. This is the case that question 32 waited for ([numbers in words](numbers-in-words.md)). Its rule 1 stays for everybody else: nobody who writes `Vec` sees these fields.
+
+What is left is a larger block that no word can count. There `take` has run out, as with a full heap.
+
+### `Vec` in the source
+
+*Agreed: a program and its proofs say `Vec`, and the compiler proves that the one with room computes the same ([116](memory-design.md), and [123](../questions.md) with the reason).* The first goal is [`last_first`](../../lib/native/examples/last_first.hthr) with `Vec` in the place of `RoomVec`, and nothing else changed.
+
+| | What | Where | |
+| --- | --- | --- | --- |
+| 1 | The vector that counts in ℕ, and `push_same`, `get_same`, `len_same` without a condition | `lib/std/memory/vec/` | memory |
+| 2 | From `main` with `Vec` to `main'` with room, and the proof of `main'(…) = main(…)`: through `if`, `match`, `let`, loops, `?` and calls | a tactic, and the build | memory |
+| 3 | A field `len: ℕ` with `len <= room` beside it is a word, and `room` is the size of the block in the next field | the reader | reader |
+| 4 | `take` of more places than a word can count: "the code computes `f`, *or it asks for such a block*" | the reader's theorem. On the other side it's there: the step takes such a program (`Gets_on` in [memory_says.hthr](../../lib/native/owning/memory_says.hthr)) | reader and memory |
+
+1 and 2 can be proved and tested without 3 and 4: `main' = main` is a theorem about two functions of the source. 3 and 4 are what [the reader's list](../../issues/native-reads-the-library-vector.md) had before the vector with a `u64` went around them.
+
+*Decided against:*
+
+- *A `Vec` that carries a proof that it is short enough.* Then `push` needs that proof, in every program.
+- *A condition in the theorem about the whole program,* "if no vector gets 2⁶⁴ − 1 items". It would be true. But somebody has to say what "a vector in this program" is, for every program, and whoever reads the theorem has to think about it.
+- *A vector that remembers that it was too long.* What it answers for item 5 would have to come from somewhere.
 
 ### Blocks of `u8`, `u16` and `u32`
 
