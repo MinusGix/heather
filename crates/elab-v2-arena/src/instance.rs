@@ -754,8 +754,10 @@ impl<'a> Search<'a> {
     fn candidates<'m>(&self, module: &'m Module, a: &Arena, ty: E, key: Key) -> Vec<&'m Entry> {
         let mut found = module.candidates(key);
         if self.ways.is_none() { return found }
-        let (mut homes, mut todo) = (HashSet::default(), vec![ty]);
+        let (mut homes, mut seen, mut todo) = (HashSet::default(), HashSet::default(), vec![ty]);
         while let Some(x) = todo.pop() {
+            // A claim about a value has its whole computation in it, and each step can be there twice.
+            if !seen.insert(x) { continue }
             if let Global(id, _) = a.get(x) { homes.insert(module.origin(id)); }
             todo.extend(a.get(x).children());
         }

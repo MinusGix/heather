@@ -227,6 +227,12 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
     }
 
     fn refuse<T>(&mut self, x: Local, why: &str) -> Result<T> {
+        // What a hypothesis says can be about numbers that no register holds. Then it isn't said, and
+        // nobody asks why. To write that out takes long, since it can be about a whole computation.
+        if self.asking != facts::Asking::No {
+            *self.t.el.module.blamed.borrow_mut() = Some(Blamed { message: why.into(), within: vec![], made: vec![] });
+            return Err(err(why))
+        }
         let mut out = format!("`read` can't make code for `{}`: {why}", self.t.show(x));
         // Every function on the way, with what is at fault in it, and around that.
         let (mut within, mut made, mut memo, mut scope): (Vec<(u32, Vec<Form>)>, _, _, _) = (vec![], vec![], HashMap::default(), 0);
