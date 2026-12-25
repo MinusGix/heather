@@ -314,6 +314,24 @@ namespace Automaton {
     // For whole pieces: the column of each byte. Those outside of ASCII have the last one.
     fn run_column → List<u8> { b"\x00\x01\x01\x01\x01\x01\x01\x01\x01\x02\x03\x02\x02\x03\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x02\x04\x05\x01\x01\x01\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x12\x12\x12\x12\x12\x13\x13\x14\x15\x16\x17\x18\x01\x01\x19\x1a\x19\x1b\x1c\x19\x1d\x1d\x1d\x1d\x1d\x1d\x1d\x1d\x1e\x1f\x1d\x1d\x20\x1d\x1d\x1d\x1d\x21\x1d\x1d\x22\x23\x24\x01\x25\x01\x26\x27\x28\x29\x2a\x2b\x1d\x2c\x2d\x1d\x1d\x2e\x2f\x30\x31\x32\x1d\x33\x34\x35\x36\x37\x38\x39\x3a\x1d\x3b\x3c\x3d\x01\x01\x3f\x3f\x3f\x3f\x3f\x3f\x3f\x3f\x3f\x3f\x3f\x3f\x3f\x3f\x3f\x3f\x3f\x3f\x3f\x3f\x3f\x3f\x3f\x3f\x3f\x3f\x3f\x3f\x3f\x3f\x3f\x3f\x3f\x3f\x3f\x3f\x3f\x3f\x3f\x3f\x3f\x3f\x3f\x3f\x3f\x3f\x3f\x3f\x3f\x3f\x3f\x3f\x3f\x3f\x3f\x3f\x3f\x3f\x3f\x3f\x3f\x3f\x3f\x3f\x3f\x3f\x3f\x3f\x3f\x3f\x3f\x3f\x3f\x3f\x3f\x3f\x3f\x3f\x3f\x3f\x3f\x3f\x3f\x3f\x3f\x3f\x3f\x3f\x3f\x3f\x3f\x3f\x3f\x3f\x3f\x3f\x3f\x3f\x3f\x3f\x3f\x3f\x3f\x3f\x3f\x3f\x3f\x3f\x3f\x3f\x3f\x3f\x3f\x3f\x3f\x3f\x3f\x3f\x3f\x3f\x3f\x3f\x3f\x3f\x3f\x3f\x3f\x3f" }
 
+    // The different things that `column`, `first` and `run_column` have for a byte.
+    fn run_kinds → List<(column: u8, first: u8, run_column: u8)> {
+        [
+            (0, 0, 0), (0, 0, 63), (1, 7, 2), (2, 8, 3), (3, 10, 5), (4, 12, 6), (5, 13, 7), (6, 17, 11), (7, 19, 13),
+            (8, 20, 14), (9, 21, 15), (10, 5, 16), (11, 6, 17), (12, 6, 18), (13, 6, 19), (14, 22, 20), (15, 25, 23),
+            (16, 26, 24), (17, 1, 25), (18, 1, 26), (19, 1, 27), (20, 1, 28), (21, 1, 29), (21, 29, 32), (21, 44, 56),
+            (22, 1, 30), (23, 1, 31), (24, 1, 33), (25, 0, 35), (26, 32, 37), (27, 2, 38), (28, 33, 39), (29, 34, 40),
+            (30, 1, 41), (31, 3, 42), (32, 35, 43), (33, 1, 44), (34, 36, 45), (35, 37, 46), (36, 38, 47),
+            (37, 4, 48), (38, 1, 49), (39, 39, 50), (40, 40, 51), (41, 41, 52), (42, 42, 53), (43, 1, 54),
+            (44, 43, 55), (45, 1, 57), (46, 1, 58), (47, 45, 59), (48, 46, 60), (49, 47, 61), (50, 0, 63),
+            (50, 1, 63), (51, 0, 1), (51, 9, 4), (51, 11, 1), (51, 14, 8), (51, 15, 9), (51, 16, 10), (51, 18, 12),
+            (51, 23, 21), (51, 24, 22), (51, 27, 1), (51, 28, 1), (51, 30, 34), (51, 31, 36), (51, 48, 63),
+            (51, 49, 63), (51, 50, 63), (51, 51, 63), (51, 52, 63), (51, 53, 63), (51, 54, 63), (51, 55, 63),
+            (51, 56, 63), (51, 57, 63), (51, 58, 63), (51, 59, 63), (51, 60, 63), (51, 61, 63), (51, 62, 63),
+            (51, 63, 63), (51, 64, 63), (51, 65, 63), (51, 66, 63),
+        ]
+    }
+
     // The states that a longer text leads to and one character too. `run` knows them as 238 and so on.
     fn again → List<u8> { b"\x01\x06\x07\x0a\x32\x3b\x3c\x3d" }
 

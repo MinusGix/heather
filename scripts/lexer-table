@@ -224,12 +224,13 @@ RARE = "%?@"  # They share a column with those that begin nothing, so that 64 ar
 first = [number[next_state(START, c)] for c in letters]
 kinds = collections.OrderedDict()
 for c in range(128): kinds.setdefault((column[letters[c]], 0 if chr(c) in RARE else first[c]), []).append(c)
+first += [0] * (256 - len(first))
 run_column = [next(i for i, g in enumerate(kinds.values()) if c in g) for c in range(128)] + [63] * 128
 rows = [[number[next_state(s, g[0])] for g in groups] for s in states]
 begins, before = max(first), len(states) - len(behind)
 again = sorted({t for row in rows[1:before] for t in row if 0 < t <= begins})
 FORMAT_START = [kind for part in PARTS for kind, _ in value(part)].index("FormatStart")
-assert len(kinds) <= 63 and before + len(again) <= 256 and set(first) == set(range(begins + 1))
+assert len(kinds) <= 63 and before + len(again) <= 256 and set(first) == {*range(begins + 1)}
 
 
 def run_step(s, next, new):
@@ -237,6 +238,8 @@ def run_step(s, next, new):
     return 0 if ends(states[s]) in (NOTHING, FORMAT_START) else new
 
 
+# What the three tables have for a byte: far fewer than 256 different things.
+run_kinds = sorted({(column[letters[b]] if b < 128 else (column[letters[b]] if b < len(letters) else 0), first[b], run_column[b]) for b in range(256)})
 run_states = [*range(before), *again]
 run_rows = [[run_step(s, rows[s][c], new) for c, new in kinds] for s in run_states]
 
@@ -250,6 +253,14 @@ def quoted(text):
 def filled(items):
     lines, line = [], " " * 11
     for item in map(quoted, items):
+        if len(line) + len(item) + 2 > 118: lines, line = lines + [line], " " * 11
+        line += f" {item},"
+    return "\n".join(lines + [line])
+
+
+def pairs(tuples):
+    lines, line = [], " " * 11
+    for item in map(str, tuples):
         if len(line) + len(item) + 2 > 118: lines, line = lines + [line], " " * 11
         line += f" {item},"
     return "\n".join(lines + [line])
@@ -299,6 +310,13 @@ namespace Automaton {{
 
     // For whole pieces: the column of each byte. Those outside of ASCII have the last one.
     fn run_column → List<u8> {{ {listed(run_column, 256)} }}
+
+    // The different things that `column`, `first` and `run_column` have for a byte.
+    fn run_kinds → List<(column: u8, first: u8, run_column: u8)> {{
+        [
+{pairs(run_kinds)}
+        ]
+    }}
 
     // The states that a longer text leads to and one character too. `run` knows them as {before} and so on.
     fn again → List<u8> {{ {listed(again, len(again))} }}
