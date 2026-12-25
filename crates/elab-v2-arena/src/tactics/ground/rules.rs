@@ -84,11 +84,17 @@ impl Ground<'_, '_, '_> {
     fn sides_from(&mut self, f: Fact, back: bool, loose: Vec<u16>) -> Result<Option<Rule>> {
         let (mut vars, mut conditions, mut memo) = (vec![], vec![], HashMap::default());
         let (mut prop, mut proof) = (self.unfilled(f.prop, &mut vars, &mut memo)?, self.unfilled(f.proof, &mut vars, &mut memo)?);
-        while let N::Pi(a, b) = self.el.a.get(prop) {
-            let x = self.variable(a)?;
-            if self.is_condition(a, b)? { conditions.push((x, self.value(a)?)) } else { vars.push(x) }
-            prop = self.el.a.sub(b, x)?;
-            proof = self.el.a.put(N::App(proof, x))?;
+        loop {
+            if let N::Pi(a, b) = self.el.a.get(prop) {
+                let x = self.variable(a)?;
+                if self.is_condition(a, b)? { conditions.push((x, self.value(a)?)) } else { vars.push(x) }
+                prop = self.el.a.sub(b, x)?;
+                proof = self.el.a.put(N::App(proof, x))?;
+                continue
+            }
+            let shape = self.exposed(prop)?;
+            if shape == prop { break }
+            prop = shape;
         }
         let prop = self.value(prop)?;
         let Some((left, right, ..)) = self.directions(prop, proof)? else { return Ok(None) };

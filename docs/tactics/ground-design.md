@@ -25,7 +25,7 @@ ground: can't prove `m + 2 <= n`
 | --- | --- |
 | `f(x)`, `h` | A fact. Hypotheses and `let`s in scope are used without being listed. |
 | `h` with variables, `(x: A) → p(x) == q(x)` | A rule. It rewrites wherever its left side fits. Only listed ones are used. |
-| `h` with variables, `∀ x: A, P(x) ↔ Q(x)` | A rule for claims. Where a fact or the goal says `P`, it says `Q`. |
+| `h` with variables, `∀ x: A, P(x) ↔ Q(x)` | A rule for claims. Where a fact or the goal says `P`, it says `Q`. The hypothesis of an induction is often one. |
 | `-h` | Use the equation or the `↔` from right to left. |
 | `f` | A function to unfold. Others stay closed, unless they only tell a few cases apart. |
 | `then = p` | Rewrite the goal first, then take `p` as its proof. |

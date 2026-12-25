@@ -33,4 +33,4 @@ The line above checks, or `ground` says that it can't prove the goal. And a refu
 
 ## Log
 
-- 2026-12-24: Closed. The line checks and is in `many_one`. A value that goes along an equation, `J(λ x (_: a = x) => …, value, eq)`, says where `eq` starts. `ground` replaced `a` there and left `eq` as it was. Now such a value keeps what its equation is about, as a use of a theorem does (`is_fixed`). `other_words_for_a_test` and `witnesses_of_any_type` in its tests were refused for this reason. That a refused proof names its tactic is [[refused-proof-names-its-tactic]].
+- 2026-12-25: Closed. The line checks and is in `many_one`. A value that goes along an equation, `J(λ x (_: a = x) => …, value, eq)`, says where `eq` starts. `ground` replaced `a` there and left `eq` as it was. Now such a value keeps what its equation is about, as a use of a theorem does (`is_fixed`). `other_words_for_a_test` and `witnesses_of_any_type` in its tests were refused for this reason. That a refused proof names its tactic is [[refused-proof-names-its-tactic]].
