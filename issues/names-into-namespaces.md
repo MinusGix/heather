@@ -60,25 +60,14 @@ These are copies, and go when somebody is there: `list_len`, `list_map`, `list_f
 uses in all), `engine_append`, `tactic_append`, `cert_append` and `hg_rev` (110, in the tactics), `list_any_bit` and `list_all_bit` (55, `List::any` and `List::all`), and one of `product` and
 `list_product`, which both give all pairs.
 
-**How.** Three steps, and the terms stay the same, so `scripts/same-terms` shows whether it went well:
+**How.** `scripts/list-names` does it, for a whole checkout and for a branch after a merge. Its first lines say how. It names each function with its module, `rename` changes the
+names, `scripts/dot-calls` makes `xs.len()` of `List::len(xs)`, and `heather fmt` follows. What came out on a copy is in [the style work](../work/library-style.md).
+Calls that stay are those with `[]`, `[1, 2]`, `Nil` or `_` in front, and a function that waits for its last argument, `cong_fn(List::drop(xs), h)`.
 
-```
-RULES="len=List::len nth=List::get map=List::map filter=List::filter take=List::take drop=List::drop rev=List::rev append=List::append"
-cargo run --release -p heather-syntax-v2 --example rename -- --root lib $RULES
-scripts/dot-calls $RULES -- lib
-scripts/capped target/release/heather fmt --write lib
-```
+**`lib/x86` has a `List::map` of its own,** with the arguments the other way round, `List::map(f, xs)`, and also `take`, `drop`, `foldl`, `foldr`, `filter`, `zip` and `range`. 408 of its
+597 files are written by `scripts/rattle-import`. A file that sees both chooses with `import x86::Init::Basic::{ List::map };`, which the script adds. `rattle-import` has to write these lines too.
 
-`rename` writes `List::len(xs)`, and `scripts/dot-calls` makes `xs.len()` of it. On a copy of `lib/std`, with a replacement in the text in place of `rename`, it changed 6,159 calls and left 154.
-Most of those were a local `map`, and the rest was right to stay: `[]`, `Nil`, `_`, and a function that waits for its last argument, `cong_fn(List::drop(xs), h)`. No brackets or words
-got lost, and a second run changed nothing. It has **not been checked** with `heather check`.
-
-Two things to know before:
-
-- **`lib/x86` has a `List::map` of its own,** with the arguments the other way round, `List::map(f, xs)`, and also `take`, `drop`, `foldl`, `foldr`, `filter`, `zip` and `range`. 408 of its
-  597 files are written by `scripts/rattle-import`. 25 files see both libraries, and 11 of them call one of these functions of `std`, 49 times. There the name is ambiguous, and
-  the call needs the long path.
-- The names in the Rust code: goals print `len(xs)`, and have to print `xs.len()` from then on.
+Goals already print `xs.len()` for a function on `List`.
 
 `camelCase` names (about 450 in `lib/std`) are still to be decided. With step 1, `take(xs, 0) = []` should
 hold by computing or be known to `simp`, since every proof about blocks meets it.

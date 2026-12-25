@@ -116,7 +116,8 @@ target/release/heather check --deny-axioms examples/first-steps/sums.hthr
   [what it reads and what it costs](tactics/bv-decide-design.md).
 - `by ground(facts, functions, …)` evaluates, rewrites with the facts, splits on what
   computations wait for, and leaves numbers to `omega`. List the functions that it may
-  unfold and the lemmas that it needs. If it fails, it shows the case that is left. Put
+  unfold and the lemmas that it needs. A function with `decreases` is replaced by what its equation `f_eq`
+  says, in each call that is written, and the calls inside of that stay. If it fails, it shows the case that is left. Put
   `import std::tactic::ground;` in the file. See
   [how it works and what it can't do](tactics/ground-design.md).
 - `by read` proves `Native(f)`: it finds code for an ordinary function `f`, with the proof that the code computes
@@ -137,7 +138,8 @@ target/release/heather check --deny-axioms examples/first-steps/sums.hthr
   changes only when the value it goes down on has a known form, as in `f(Succ(n))`, and the calls
   inside stay calls of `f`. A function with `decreases` changes by its equation `f_eq`.
 - `by rw(h, k)` proves an equation with equations, and `x ≈ y` if both sides are the same after the
-  steps, as `(A * B) * C ≈ A * (B * C)` by `rw(Matrix::mul_assoc)`. What a type is called doesn't
+  steps, as `(A * B) * C ≈ A * (B * C)` by `rw(Matrix::mul_assoc)`. Proofs in bars go along, so
+  `entry(i, p) = entry(j, q)` is `by rw(h)` with `h: i = j`. What a type is called doesn't
   matter: a fact about `Byte` also rewrites `Bits(8)`.
 - `apply f(…); rest` ends the call early, and `rest` proves the one thing it still needs. If it needs
   more, prove them by name: `apply f; ?up := …; ?down := …;`. The names are those of the parameters.
