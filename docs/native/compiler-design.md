@@ -1250,6 +1250,7 @@ A function that another one calls is written into it. That is the fastest, and t
 
 1. **One that calls itself.** It can't be written into anything.
 2. **One that is too much.** If all in one takes more than 100 million steps, the function that is called in the fewest loops becomes a routine, and of several the largest. Then it is tried again.
+   What Linux starts is a function around `main`, which gets the pages and the memory and says the status at the end. If that is too much, `main` itself is the first to become a routine, unless it takes `args`: a list of texts can only be read in place.
 3. **One that makes the proof much smaller.** If a routine takes more than 90 million steps, the build tries the same with one function cut out, or two if the first didn't help. It stays out if the largest proof then takes at most two thirds.
    What is called in a loop is only tried if it has a loop itself. The kernel stops a trial where it has taken those two thirds.
 
