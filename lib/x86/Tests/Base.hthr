@@ -9,2001 +9,2001 @@ import x86::Std::Int;
 import x86::Std::Nat;
 
 theorem base0: {
-    let a = bv(0, 2);
-    let b = bv(2, 2);
-    let k: Nat = 1;
-    let l: Nat = 60;
-    let i = OfNat(7);
-    let j = OfNat(7);
+    let a := bv(0, 2);
+    let b := bv(2, 2);
+    let k: ℕ := 1;
+    let l: ℕ := 60;
+    let i := OfNat(7);
+    let j := OfNat(7);
     BitVec::toNat(n = 2, a + b)
-} == 2 { Refl() }
+} = 2 { Refl() }
 
 theorem base1: {
-    let a = bv(321977687006131169401432, 80);
-    let b = bv(1208925819614629174706175, 80);
-    let k: Nat = 0;
-    let l: Nat = 3;
-    let i = OfNat(7);
-    let j = NegSucc(6);
+    let a := bv(321977687006131169401432, 80);
+    let b := bv(1208925819614629174706175, 80);
+    let k: ℕ := 0;
+    let l: ℕ := 3;
+    let i := OfNat(7);
+    let j := NegSucc(6);
     BitVec::toNat(n = 80, a - b)
-} == 321977687006131169401433 { Refl() }
+} = 321977687006131169401433 { Refl() }
 
 theorem base2: {
-    let a = bv(29, 7);
-    let b = bv(64, 7);
-    let k: Nat = 0;
-    let l: Nat = 10;
-    let i = OfNat(0);
-    let j = NegSucc(6);
+    let a := bv(29, 7);
+    let b := bv(64, 7);
+    let k: ℕ := 0;
+    let l: ℕ := 10;
+    let i := OfNat(0);
+    let j := NegSucc(6);
     i + j
-} == NegSucc(6) { Refl() }
+} = NegSucc(6) { Refl() }
 
 theorem base3: {
-    let a = bv(17356790113306174687, 64);
-    let b = bv(4477762081137895356, 64);
-    let k: Nat = 63;
-    let l: Nat = 1;
-    let i = OfNat(75);
-    let j = NegSucc(6);
+    let a := bv(17356790113306174687, 64);
+    let b := bv(4477762081137895356, 64);
+    let k: ℕ := 63;
+    let l: ℕ := 1;
+    let i := OfNat(75);
+    let j := NegSucc(6);
     k / l
-} == 63 { Refl() }
+} = 63 { Refl() }
 
 theorem base4: {
-    let a = bv(32092, 16);
-    let b = bv(0, 16);
-    let k: Nat = 39;
-    let l: Nat = 19;
-    let i = OfNat(1);
-    let j = NegSucc(1107135271987591999288);
+    let a := bv(32092, 16);
+    let b := bv(0, 16);
+    let k: ℕ := 39;
+    let l: ℕ := 19;
+    let i := OfNat(1);
+    let j := NegSucc(1107135271987591999288);
     BitVec::toNat(n = 16, a * b)
-} == 0 { Refl() }
+} = 0 { Refl() }
 
 theorem base5: {
-    let a = bv(69, 7);
-    let b = bv(29, 7);
-    let k: Nat = 10;
-    let l: Nat = 6;
-    let i = OfNat(7);
-    let j = OfNat(7);
+    let a := bv(69, 7);
+    let b := bv(29, 7);
+    let k: ℕ := 10;
+    let l: ℕ := 6;
+    let i := OfNat(7);
+    let j := OfNat(7);
     BitVec::toNat(n = 7, a / b)
-} == 2 { Refl() }
+} = 2 { Refl() }
 
 theorem base6: {
-    let a = bv(0, 0);
-    let b = bv(0, 0);
-    let k: Nat = 3;
-    let l: Nat = 3;
-    let i = OfNat(7);
-    let j = OfNat(54);
+    let a := bv(0, 0);
+    let b := bv(0, 0);
+    let k: ℕ := 3;
+    let l: ℕ := 3;
+    let i := OfNat(7);
+    let j := OfNat(54);
     i - j
-} == NegSucc(46) { Refl() }
+} = NegSucc(46) { Refl() }
 
 theorem base7: {
-    let a = bv(1, 2);
-    let b = bv(3, 2);
-    let k: Nat = 0;
-    let l: Nat = 0;
-    let i = OfNat(0);
-    let j = NegSucc(659127221268581769980);
+    let a := bv(1, 2);
+    let b := bv(3, 2);
+    let k: ℕ := 0;
+    let l: ℕ := 0;
+    let i := OfNat(0);
+    let j := NegSucc(659127221268581769980);
     k % l
-} == 0 { Refl() }
+} = 0 { Refl() }
 
 theorem base8: {
-    let a = bv(1208925819614629174706175, 80);
-    let b = bv(783622722633990053471242, 80);
-    let k: Nat = 79;
-    let l: Nat = 80;
-    let i = NegSucc(0);
-    let j = NegSucc(0);
+    let a := bv(1208925819614629174706175, 80);
+    let b := bv(783622722633990053471242, 80);
+    let k: ℕ := 79;
+    let l: ℕ := 80;
+    let i := NegSucc(0);
+    let j := NegSucc(0);
     BitVec::toNat(n = 80, a % b)
-} == 425303096980639121234933 { Refl() }
+} = 425303096980639121234933 { Refl() }
 
 theorem base9: {
-    let a = bv(9223372036854775808, 64);
-    let b = bv(0, 64);
-    let k: Nat = 1;
-    let l: Nat = 4;
-    let i = OfNat(1);
-    let j = OfNat(236);
+    let a := bv(9223372036854775808, 64);
+    let b := bv(0, 64);
+    let k: ℕ := 1;
+    let l: ℕ := 4;
+    let i := OfNat(1);
+    let j := OfNat(236);
     BitVec::toNat(n = 64, a & b)
-} == 0 { Refl() }
+} = 0 { Refl() }
 
 theorem base10: {
-    let a = bv(71064722007517573794958, 80);
-    let b = bv(1208925819614629174706175, 80);
-    let k: Nat = 0;
-    let l: Nat = 80;
-    let i = OfNat(1);
-    let j = NegSucc(378880397524355651491);
+    let a := bv(71064722007517573794958, 80);
+    let b := bv(1208925819614629174706175, 80);
+    let k: ℕ := 0;
+    let l: ℕ := 80;
+    let i := OfNat(1);
+    let j := NegSucc(378880397524355651491);
     i * j
-} == NegSucc(378880397524355651491) { Refl() }
+} = NegSucc(378880397524355651491) { Refl() }
 
 theorem base11: {
-    let a = bv(1, 80);
-    let b = bv(604462909807314587353088, 80);
-    let k: Nat = 13;
-    let l: Nat = 80;
-    let i = NegSucc(6);
-    let j = OfNat(1);
+    let a := bv(1, 80);
+    let b := bv(604462909807314587353088, 80);
+    let k: ℕ := 13;
+    let l: ℕ := 80;
+    let i := NegSucc(6);
+    let j := OfNat(1);
     k - l
-} == 0 { Refl() }
+} = 0 { Refl() }
 
 theorem base12: {
-    let a = bv(109, 7);
-    let b = bv(127, 7);
-    let k: Nat = 1;
-    let l: Nat = 34;
-    let i = OfNat(0);
-    let j = OfNat(1);
+    let a := bv(109, 7);
+    let b := bv(127, 7);
+    let k: ℕ := 1;
+    let l: ℕ := 34;
+    let i := OfNat(0);
+    let j := OfNat(1);
     BitVec::toNat(n = 7, a | b)
-} == 127 { Refl() }
+} = 127 { Refl() }
 
 theorem base13: {
-    let a = bv(4943910750529066347, 64);
-    let b = bv(18446744073709551615, 64);
-    let k: Nat = 0;
-    let l: Nat = 1;
-    let i = OfNat(0);
-    let j = NegSucc(483523907511809640340);
+    let a := bv(4943910750529066347, 64);
+    let b := bv(18446744073709551615, 64);
+    let k: ℕ := 0;
+    let l: ℕ := 1;
+    let i := OfNat(0);
+    let j := NegSucc(483523907511809640340);
     BitVec::toNat(n = 64, a ⊕ b)
-} == 13502833323180485268 { Refl() }
+} = 13502833323180485268 { Refl() }
 
 theorem base14: {
-    let a = bv(1, 2);
-    let b = bv(2, 2);
-    let k: Nat = 5;
-    let l: Nat = 1;
-    let i = NegSucc(0);
-    let j = OfNat(0);
+    let a := bv(1, 2);
+    let b := bv(2, 2);
+    let k: ℕ := 5;
+    let l: ℕ := 1;
+    let i := NegSucc(0);
+    let j := OfNat(0);
     i % j
-} == NegSucc(0) { Refl() }
+} = NegSucc(0) { Refl() }
 
 theorem base15: {
-    let a = bv(0, 80);
-    let b = bv(1, 80);
-    let k: Nat = 79;
-    let l: Nat = 21;
-    let i = NegSucc(0);
-    let j = OfNat(0);
+    let a := bv(0, 80);
+    let b := bv(1, 80);
+    let k: ℕ := 79;
+    let l: ℕ := 21;
+    let i := NegSucc(0);
+    let j := OfNat(0);
     pow(k, l % 9)
-} == 493039 { Refl() }
+} = 493039 { Refl() }
 
 theorem base16: {
-    let a = bv(0, 0);
-    let b = bv(0, 0);
-    let k: Nat = 3;
-    let l: Nat = 0;
-    let i = OfNat(0);
-    let j = OfNat(1);
-    BitVec::toNat(n = 0, BitVec::complement(a))
-} == 0 { Refl() }
+    let a := bv(0, 0);
+    let b := bv(0, 0);
+    let k: ℕ := 3;
+    let l: ℕ := 0;
+    let i := OfNat(0);
+    let j := OfNat(1);
+    BitVec::toNat(n = 0, a.complement())
+} = 0 { Refl() }
 
 theorem base17: {
-    let a = bv(604462909807314587353088, 80);
-    let b = bv(1208925819614629174706175, 80);
-    let k: Nat = 1;
-    let l: Nat = 0;
-    let i = OfNat(1);
-    let j = NegSucc(0);
-    BitVec::toNat(n = 80, BitVec::neg(a))
-} == 604462909807314587353088 { Refl() }
+    let a := bv(604462909807314587353088, 80);
+    let b := bv(1208925819614629174706175, 80);
+    let k: ℕ := 1;
+    let l: ℕ := 0;
+    let i := OfNat(1);
+    let j := NegSucc(0);
+    BitVec::toNat(n = 80, a.neg())
+} = 604462909807314587353088 { Refl() }
 
 theorem base18: {
-    let a = bv(1, 2);
-    let b = bv(3, 2);
-    let k: Nat = 2;
-    let l: Nat = 5;
-    let i = OfNat(1);
-    let j = OfNat(7);
+    let a := bv(1, 2);
+    let b := bv(3, 2);
+    let k: ℕ := 2;
+    let l: ℕ := 5;
+    let i := OfNat(1);
+    let j := OfNat(7);
     blt(i, j)
-} == true { Refl() }
+} = true { Refl() }
 
 theorem base19: {
-    let a = bv(0, 1);
-    let b = bv(0, 1);
-    let k: Nat = 0;
-    let l: Nat = 1;
-    let i = OfNat(0);
-    let j = OfNat(1);
+    let a := bv(0, 1);
+    let b := bv(0, 1);
+    let k: ℕ := 0;
+    let l: ℕ := 1;
+    let i := OfNat(0);
+    let j := OfNat(1);
     beq(k, l)
-} == false { Refl() }
+} = false { Refl() }
 
 theorem base20: {
-    let a = bv(3, 2);
-    let b = bv(0, 2);
-    let k: Nat = 5;
-    let l: Nat = 1;
-    let i = NegSucc(0);
-    let j = OfNat(143);
+    let a := bv(3, 2);
+    let b := bv(0, 2);
+    let k: ℕ := 5;
+    let l: ℕ := 1;
+    let i := NegSucc(0);
+    let j := OfNat(143);
     BitVec::toNat(n = 2, a << k)
-} == 0 { Refl() }
+} = 0 { Refl() }
 
 theorem base21: {
-    let a = bv(0, 7);
-    let b = bv(64, 7);
-    let k: Nat = 10;
-    let l: Nat = 10;
-    let i = OfNat(0);
-    let j = NegSucc(0);
+    let a := bv(0, 7);
+    let b := bv(64, 7);
+    let k: ℕ := 10;
+    let l: ℕ := 10;
+    let i := OfNat(0);
+    let j := NegSucc(0);
     BitVec::toNat(n = 7, a >> k)
-} == 0 { Refl() }
+} = 0 { Refl() }
 
 theorem base22: {
-    let a = bv(9223372036854775808, 64);
-    let b = bv(1149631100177832328, 64);
-    let k: Nat = 67;
-    let l: Nat = 67;
-    let i = NegSucc(6);
-    let j = OfNat(1);
+    let a := bv(9223372036854775808, 64);
+    let b := bv(1149631100177832328, 64);
+    let k: ℕ := 67;
+    let l: ℕ := 67;
+    let i := NegSucc(6);
+    let j := OfNat(1);
     ble(i, j)
-} == true { Refl() }
+} = true { Refl() }
 
 theorem base23: {
-    let a = bv(3275738008701765177, 64);
-    let b = bv(8085520610075191763, 64);
-    let k: Nat = 81;
-    let l: Nat = 1;
-    let i = OfNat(1);
-    let j = OfNat(0);
+    let a := bv(3275738008701765177, 64);
+    let b := bv(8085520610075191763, 64);
+    let k: ℕ := 81;
+    let l: ℕ := 1;
+    let i := OfNat(1);
+    let j := OfNat(0);
     blt(k, l)
-} == false { Refl() }
+} = false { Refl() }
 
 theorem base24: {
-    let a = bv(16185617492204429127, 64);
-    let b = bv(18446744073709551615, 64);
-    let k: Nat = 38;
-    let l: Nat = 67;
-    let i = NegSucc(6);
-    let j = OfNat(1);
-    BitVec::toNat(n = 64, BitVec::sshiftRight(a, k))
-} == 18446744073701325685 { Refl() }
+    let a := bv(16185617492204429127, 64);
+    let b := bv(18446744073709551615, 64);
+    let k: ℕ := 38;
+    let l: ℕ := 67;
+    let i := NegSucc(6);
+    let j := OfNat(1);
+    BitVec::toNat(n = 64, a.sshiftRight(k))
+} = 18446744073701325685 { Refl() }
 
 theorem base25: {
-    let a = bv(109, 8);
-    let b = bv(0, 8);
-    let k: Nat = 63;
-    let l: Nat = 50;
-    let i = NegSucc(0);
-    let j = NegSucc(516973306786802186104);
+    let a := bv(109, 8);
+    let b := bv(0, 8);
+    let k: ℕ := 63;
+    let l: ℕ := 50;
+    let i := NegSucc(0);
+    let j := NegSucc(516973306786802186104);
     BitVec::toNat(n = 63, BitVec::signExtend(k, a))
-} == 109 { Refl() }
+} = 109 { Refl() }
 
 theorem base26: {
-    let a = bv(604462909807314587353088, 80);
-    let b = bv(604462909807314587353088, 80);
-    let k: Nat = 1;
-    let l: Nat = 79;
-    let i = OfNat(1);
-    let j = NegSucc(177);
+    let a := bv(604462909807314587353088, 80);
+    let b := bv(604462909807314587353088, 80);
+    let k: ℕ := 1;
+    let l: ℕ := 79;
+    let i := OfNat(1);
+    let j := NegSucc(177);
     i + j
-} == NegSucc(176) { Refl() }
+} = NegSucc(176) { Refl() }
 
 theorem base27: {
-    let a = bv(128, 8);
-    let b = bv(0, 8);
-    let k: Nat = 11;
-    let l: Nat = 11;
-    let i = NegSucc(0);
-    let j = NegSucc(0);
+    let a := bv(128, 8);
+    let b := bv(0, 8);
+    let k: ℕ := 11;
+    let l: ℕ := 11;
+    let i := NegSucc(0);
+    let j := NegSucc(0);
     ble(k, l)
-} == true { Refl() }
+} = true { Refl() }
 
 theorem base28: {
-    let a = bv(1, 80);
-    let b = bv(1, 80);
-    let k: Nat = 79;
-    let l: Nat = 80;
-    let i = OfNat(0);
-    let j = NegSucc(6);
+    let a := bv(1, 80);
+    let b := bv(1, 80);
+    let k: ℕ := 79;
+    let l: ℕ := 80;
+    let i := OfNat(0);
+    let j := NegSucc(6);
     BitVec::toNat(n = 79, BitVec::setWidth(k, a))
-} == 1 { Refl() }
+} = 1 { Refl() }
 
 theorem base29: {
-    let a = bv(8191, 13);
-    let b = bv(4120, 13);
-    let k: Nat = 16;
-    let l: Nat = 0;
-    let i = NegSucc(0);
-    let j = OfNat(413196049960498315907);
-    BitVec::toNat(n = 26, BitVec::append(a, b))
-} == 67104792 { Refl() }
+    let a := bv(8191, 13);
+    let b := bv(4120, 13);
+    let k: ℕ := 16;
+    let l: ℕ := 0;
+    let i := NegSucc(0);
+    let j := OfNat(413196049960498315907);
+    BitVec::toNat(n = 26, a.append(b))
+} = 67104792 { Refl() }
 
 theorem base30: {
-    let a = bv(1, 80);
-    let b = bv(723142537947268112330666, 80);
-    let k: Nat = 94;
-    let l: Nat = 1;
-    let i = OfNat(7);
-    let j = NegSucc(6);
+    let a := bv(1, 80);
+    let b := bv(723142537947268112330666, 80);
+    let k: ℕ := 94;
+    let l: ℕ := 1;
+    let i := OfNat(7);
+    let j := NegSucc(6);
     i - j
-} == OfNat(14) { Refl() }
+} = OfNat(14) { Refl() }
 
 theorem base31: {
-    let a = bv(65535, 16);
-    let b = bv(56442, 16);
-    let k: Nat = 93;
-    let l: Nat = 0;
-    let i = OfNat(204);
-    let j = NegSucc(2);
+    let a := bv(65535, 16);
+    let b := bv(56442, 16);
+    let k: ℕ := 93;
+    let l: ℕ := 0;
+    let i := OfNat(204);
+    let j := NegSucc(2);
     k / l
-} == 0 { Refl() }
+} = 0 { Refl() }
 
 theorem base32: {
-    let a = bv(2, 2);
-    let b = bv(1, 2);
-    let k: Nat = 0;
-    let l: Nat = 5;
-    let i = OfNat(72175835287951609731);
-    let j = OfNat(998929375731415596489);
-    BitVec::getLsbD(a, k)
-} == false { Refl() }
+    let a := bv(2, 2);
+    let b := bv(1, 2);
+    let k: ℕ := 0;
+    let l: ℕ := 5;
+    let i := OfNat(72175835287951609731);
+    let j := OfNat(998929375731415596489);
+    a.getLsbD(k)
+} = false { Refl() }
 
 theorem base33: {
-    let a = bv(128, 8);
-    let b = bv(255, 8);
-    let k: Nat = 0;
-    let l: Nat = 11;
-    let i = OfNat(132);
-    let j = OfNat(153);
+    let a := bv(128, 8);
+    let b := bv(255, 8);
+    let k: ℕ := 0;
+    let l: ℕ := 11;
+    let i := OfNat(132);
+    let j := OfNat(153);
     beq(a, b)
-} == false { Refl() }
+} = false { Refl() }
 
 theorem base34: {
-    let a = bv(1, 1);
-    let b = bv(1, 1);
-    let k: Nat = 4;
-    let l: Nat = 1;
-    let i = OfNat(41);
-    let j = NegSucc(6);
+    let a := bv(1, 1);
+    let b := bv(1, 1);
+    let k: ℕ := 4;
+    let l: ℕ := 1;
+    let i := OfNat(41);
+    let j := NegSucc(6);
     i * j
-} == NegSucc(286) { Refl() }
+} = NegSucc(286) { Refl() }
 
 theorem base35: {
-    let a = bv(5476400271710377026, 64);
-    let b = bv(13160589665724440565, 64);
-    let k: Nat = 64;
-    let l: Nat = 78;
-    let i = OfNat(1);
-    let j = NegSucc(23857352804675505444);
+    let a := bv(5476400271710377026, 64);
+    let b := bv(13160589665724440565, 64);
+    let k: ℕ := 64;
+    let l: ℕ := 78;
+    let i := OfNat(1);
+    let j := NegSucc(23857352804675505444);
     k % l
-} == 64 { Refl() }
+} = 64 { Refl() }
 
 theorem base36: {
-    let a = bv(0, 0);
-    let b = bv(0, 0);
-    let k: Nat = 0;
-    let l: Nat = 1;
-    let i = NegSucc(6);
-    let j = OfNat(7);
+    let a := bv(0, 0);
+    let b := bv(0, 0);
+    let k: ℕ := 0;
+    let l: ℕ := 1;
+    let i := NegSucc(6);
+    let j := OfNat(7);
     bne(a, b)
-} == false { Refl() }
+} = false { Refl() }
 
 theorem base37: {
-    let a = bv(2547458309054094841, 64);
-    let b = bv(9223372036854775808, 64);
-    let k: Nat = 0;
-    let l: Nat = 1;
-    let i = OfNat(7);
-    let j = OfNat(1);
-    BitVec::toInt(a)
-} == OfNat(2547458309054094841) { Refl() }
+    let a := bv(2547458309054094841, 64);
+    let b := bv(9223372036854775808, 64);
+    let k: ℕ := 0;
+    let l: ℕ := 1;
+    let i := OfNat(7);
+    let j := OfNat(1);
+    a.toInt()
+} = OfNat(2547458309054094841) { Refl() }
 
 theorem base38: {
-    let a = bv(0, 0);
-    let b = bv(0, 0);
-    let k: Nat = 1;
-    let l: Nat = 0;
-    let i = OfNat(206);
-    let j = OfNat(7);
+    let a := bv(0, 0);
+    let b := bv(0, 0);
+    let k: ℕ := 1;
+    let l: ℕ := 0;
+    let i := OfNat(206);
+    let j := OfNat(7);
     i % j
-} == OfNat(3) { Refl() }
+} = OfNat(3) { Refl() }
 
 theorem base39: {
-    let a = bv(64, 7);
-    let b = bv(1, 7);
-    let k: Nat = 7;
-    let l: Nat = 10;
-    let i = OfNat(293);
-    let j = OfNat(0);
+    let a := bv(64, 7);
+    let b := bv(1, 7);
+    let k: ℕ := 7;
+    let l: ℕ := 10;
+    let i := OfNat(293);
+    let j := OfNat(0);
     k - l
-} == 0 { Refl() }
+} = 0 { Refl() }
 
 theorem base40: {
-    let a = bv(0, 0);
-    let b = bv(0, 0);
-    let k: Nat = 0;
-    let l: Nat = 3;
-    let i = OfNat(1);
-    let j = OfNat(0);
+    let a := bv(0, 0);
+    let b := bv(0, 0);
+    let k: ℕ := 0;
+    let l: ℕ := 3;
+    let i := OfNat(1);
+    let j := OfNat(0);
     BitVec::toNat(n = 0, a + b)
-} == 0 { Refl() }
+} = 0 { Refl() }
 
 theorem base41: {
-    let a = bv(57429, 16);
-    let b = bv(35558, 16);
-    let k: Nat = 16;
-    let l: Nat = 0;
-    let i = OfNat(0);
-    let j = NegSucc(0);
+    let a := bv(57429, 16);
+    let b := bv(35558, 16);
+    let k: ℕ := 16;
+    let l: ℕ := 0;
+    let i := OfNat(0);
+    let j := NegSucc(0);
     BitVec::toNat(n = 16, a - b)
-} == 21871 { Refl() }
+} = 21871 { Refl() }
 
 theorem base42: {
-    let a = bv(1, 1);
-    let b = bv(0, 1);
-    let k: Nat = 16;
-    let l: Nat = 35;
-    let i = NegSucc(0);
-    let j = OfNat(0);
+    let a := bv(1, 1);
+    let b := bv(0, 1);
+    let k: ℕ := 16;
+    let l: ℕ := 35;
+    let i := NegSucc(0);
+    let j := OfNat(0);
     blt(i, j)
-} == true { Refl() }
+} = true { Refl() }
 
 theorem base43: {
-    let a = bv(713866637538187882727913, 80);
-    let b = bv(1208925819614629174706175, 80);
-    let k: Nat = 79;
-    let l: Nat = 1;
-    let i = OfNat(249);
-    let j = OfNat(1);
+    let a := bv(713866637538187882727913, 80);
+    let b := bv(1208925819614629174706175, 80);
+    let k: ℕ := 79;
+    let l: ℕ := 1;
+    let i := OfNat(249);
+    let j := OfNat(1);
     pow(k, l % 9)
-} == 79 { Refl() }
+} = 79 { Refl() }
 
 theorem base44: {
-    let a = bv(0, 16);
-    let b = bv(41754, 16);
-    let k: Nat = 19;
-    let l: Nat = 0;
-    let i = OfNat(699046996163827985277);
-    let j = OfNat(1667154014516414442);
+    let a := bv(0, 16);
+    let b := bv(41754, 16);
+    let k: ℕ := 19;
+    let l: ℕ := 0;
+    let i := OfNat(699046996163827985277);
+    let j := OfNat(1667154014516414442);
     BitVec::toNat(n = 16, a * b)
-} == 0 { Refl() }
+} = 0 { Refl() }
 
 theorem base45: {
-    let a = bv(0, 13);
-    let b = bv(0, 13);
-    let k: Nat = 13;
-    let l: Nat = 40;
-    let i = OfNat(623399824814460044757);
-    let j = OfNat(0);
+    let a := bv(0, 13);
+    let b := bv(0, 13);
+    let k: ℕ := 13;
+    let l: ℕ := 40;
+    let i := OfNat(623399824814460044757);
+    let j := OfNat(0);
     BitVec::toNat(n = 13, a / b)
-} == 0 { Refl() }
+} = 0 { Refl() }
 
 theorem base46: {
-    let a = bv(55141, 16);
-    let b = bv(65535, 16);
-    let k: Nat = 19;
-    let l: Nat = 19;
-    let i = OfNat(192);
-    let j = NegSucc(6);
+    let a := bv(55141, 16);
+    let b := bv(65535, 16);
+    let k: ℕ := 19;
+    let l: ℕ := 19;
+    let i := OfNat(192);
+    let j := NegSucc(6);
     ble(i, j)
-} == false { Refl() }
+} = false { Refl() }
 
 theorem base47: {
-    let a = bv(8191, 13);
-    let b = bv(0, 13);
-    let k: Nat = 13;
-    let l: Nat = 16;
-    let i = NegSucc(0);
-    let j = NegSucc(6);
+    let a := bv(8191, 13);
+    let b := bv(0, 13);
+    let k: ℕ := 13;
+    let l: ℕ := 16;
+    let i := NegSucc(0);
+    let j := NegSucc(6);
     beq(k, l)
-} == false { Refl() }
+} = false { Refl() }
 
 theorem base48: {
-    let a = bv(0, 1);
-    let b = bv(1, 1);
-    let k: Nat = 0;
-    let l: Nat = 1;
-    let i = OfNat(191);
-    let j = OfNat(0);
+    let a := bv(0, 1);
+    let b := bv(1, 1);
+    let k: ℕ := 0;
+    let l: ℕ := 1;
+    let i := OfNat(191);
+    let j := OfNat(0);
     BitVec::toNat(n = 1, a % b)
-} == 0 { Refl() }
+} = 0 { Refl() }
 
 theorem base49: {
-    let a = bv(18446744073709551615, 64);
-    let b = bv(10584444367067566397, 64);
-    let k: Nat = 64;
-    let l: Nat = 64;
-    let i = OfNat(1);
-    let j = OfNat(1);
+    let a := bv(18446744073709551615, 64);
+    let b := bv(10584444367067566397, 64);
+    let k: ℕ := 64;
+    let l: ℕ := 64;
+    let i := OfNat(1);
+    let j := OfNat(1);
     BitVec::toNat(n = 64, a & b)
-} == 10584444367067566397 { Refl() }
+} = 10584444367067566397 { Refl() }
 
 theorem base50: {
-    let a = bv(61551, 16);
-    let b = bv(0, 16);
-    let k: Nat = 69;
-    let l: Nat = 34;
-    let i = NegSucc(190);
-    let j = NegSucc(799831782316075602945);
+    let a := bv(61551, 16);
+    let b := bv(0, 16);
+    let k: ℕ := 69;
+    let l: ℕ := 34;
+    let i := NegSucc(190);
+    let j := NegSucc(799831782316075602945);
     i + j
-} == NegSucc(799831782316075603136) { Refl() }
+} = NegSucc(799831782316075603136) { Refl() }
 
 theorem base51: {
-    let a = bv(1, 1);
-    let b = bv(1, 1);
-    let k: Nat = 0;
-    let l: Nat = 4;
-    let i = OfNat(76);
-    let j = NegSucc(6);
+    let a := bv(1, 1);
+    let b := bv(1, 1);
+    let k: ℕ := 0;
+    let l: ℕ := 4;
+    let i := OfNat(76);
+    let j := NegSucc(6);
     blt(k, l)
-} == true { Refl() }
+} = true { Refl() }
 
 theorem base52: {
-    let a = bv(9223372036854775808, 64);
-    let b = bv(1, 64);
-    let k: Nat = 61;
-    let l: Nat = 64;
-    let i = NegSucc(6);
-    let j = OfNat(0);
+    let a := bv(9223372036854775808, 64);
+    let b := bv(1, 64);
+    let k: ℕ := 61;
+    let l: ℕ := 64;
+    let i := NegSucc(6);
+    let j := OfNat(0);
     BitVec::toNat(n = 64, a | b)
-} == 9223372036854775809 { Refl() }
+} = 9223372036854775809 { Refl() }
 
 theorem base53: {
-    let a = bv(4096, 13);
-    let b = bv(8191, 13);
-    let k: Nat = 89;
-    let l: Nat = 0;
-    let i = NegSucc(6);
-    let j = OfNat(7);
+    let a := bv(4096, 13);
+    let b := bv(8191, 13);
+    let k: ℕ := 89;
+    let l: ℕ := 0;
+    let i := NegSucc(6);
+    let j := OfNat(7);
     BitVec::toNat(n = 13, a ⊕ b)
-} == 4095 { Refl() }
+} = 4095 { Refl() }
 
 theorem base54: {
-    let a = bv(128, 8);
-    let b = bv(150, 8);
-    let k: Nat = 1;
-    let l: Nat = 32;
-    let i = NegSucc(0);
-    let j = NegSucc(739250249948999352903);
+    let a := bv(128, 8);
+    let b := bv(150, 8);
+    let k: ℕ := 1;
+    let l: ℕ := 32;
+    let i := NegSucc(0);
+    let j := NegSucc(739250249948999352903);
     i - j
-} == OfNat(739250249948999352903) { Refl() }
+} = OfNat(739250249948999352903) { Refl() }
 
 theorem base55: {
-    let a = bv(0, 0);
-    let b = bv(0, 0);
-    let k: Nat = 0;
-    let l: Nat = 47;
-    let i = OfNat(7);
-    let j = OfNat(7);
+    let a := bv(0, 0);
+    let b := bv(0, 0);
+    let k: ℕ := 0;
+    let l: ℕ := 47;
+    let i := OfNat(7);
+    let j := OfNat(7);
     ble(k, l)
-} == true { Refl() }
+} = true { Refl() }
 
 theorem base56: {
-    let a = bv(1, 2);
-    let b = bv(3, 2);
-    let k: Nat = 5;
-    let l: Nat = 1;
-    let i = NegSucc(35);
-    let j = NegSucc(0);
-    BitVec::toNat(n = 2, BitVec::complement(a))
-} == 2 { Refl() }
+    let a := bv(1, 2);
+    let b := bv(3, 2);
+    let k: ℕ := 5;
+    let l: ℕ := 1;
+    let i := NegSucc(35);
+    let j := NegSucc(0);
+    BitVec::toNat(n = 2, a.complement())
+} = 2 { Refl() }
 
 theorem base57: {
-    let a = bv(9223372036854775808, 64);
-    let b = bv(1, 64);
-    let k: Nat = 1;
-    let l: Nat = 29;
-    let i = OfNat(7);
-    let j = OfNat(0);
-    BitVec::toNat(n = 64, BitVec::neg(a))
-} == 9223372036854775808 { Refl() }
+    let a := bv(9223372036854775808, 64);
+    let b := bv(1, 64);
+    let k: ℕ := 1;
+    let l: ℕ := 29;
+    let i := OfNat(7);
+    let j := OfNat(0);
+    BitVec::toNat(n = 64, a.neg())
+} = 9223372036854775808 { Refl() }
 
 theorem base58: {
-    let a = bv(0, 16);
-    let b = bv(36018, 16);
-    let k: Nat = 16;
-    let l: Nat = 6;
-    let i = OfNat(1);
-    let j = OfNat(0);
+    let a := bv(0, 16);
+    let b := bv(36018, 16);
+    let k: ℕ := 16;
+    let l: ℕ := 6;
+    let i := OfNat(1);
+    let j := OfNat(0);
     i * j
-} == OfNat(0) { Refl() }
+} = OfNat(0) { Refl() }
 
 theorem base59: {
-    let a = bv(9223372036854775808, 64);
-    let b = bv(0, 64);
-    let k: Nat = 63;
-    let l: Nat = 78;
-    let i = OfNat(7);
-    let j = OfNat(249);
+    let a := bv(9223372036854775808, 64);
+    let b := bv(0, 64);
+    let k: ℕ := 63;
+    let l: ℕ := 78;
+    let i := OfNat(7);
+    let j := OfNat(249);
     k / l
-} == 0 { Refl() }
+} = 0 { Refl() }
 
 theorem base60: {
-    let a = bv(3959131282922602664, 64);
-    let b = bv(0, 64);
-    let k: Nat = 96;
-    let l: Nat = 64;
-    let i = OfNat(1);
-    let j = OfNat(1);
+    let a := bv(3959131282922602664, 64);
+    let b := bv(0, 64);
+    let k: ℕ := 96;
+    let l: ℕ := 64;
+    let i := OfNat(1);
+    let j := OfNat(1);
     BitVec::toNat(n = 64, a << k)
-} == 0 { Refl() }
+} = 0 { Refl() }
 
 theorem base61: {
-    let a = bv(49, 8);
-    let b = bv(0, 8);
-    let k: Nat = 11;
-    let l: Nat = 1;
-    let i = OfNat(123);
-    let j = OfNat(7);
+    let a := bv(49, 8);
+    let b := bv(0, 8);
+    let k: ℕ := 11;
+    let l: ℕ := 1;
+    let i := OfNat(123);
+    let j := OfNat(7);
     BitVec::toNat(n = 8, a >> k)
-} == 0 { Refl() }
+} = 0 { Refl() }
 
 theorem base62: {
-    let a = bv(1, 13);
-    let b = bv(2772, 13);
-    let k: Nat = 1;
-    let l: Nat = 16;
-    let i = NegSucc(6);
-    let j = OfNat(33);
+    let a := bv(1, 13);
+    let b := bv(2772, 13);
+    let k: ℕ := 1;
+    let l: ℕ := 16;
+    let i := NegSucc(6);
+    let j := OfNat(33);
     i % j
-} == OfNat(26) { Refl() }
+} = OfNat(26) { Refl() }
 
 theorem base63: {
-    let a = bv(64, 7);
-    let b = bv(0, 7);
-    let k: Nat = 1;
-    let l: Nat = 7;
-    let i = NegSucc(6);
-    let j = NegSucc(6);
+    let a := bv(64, 7);
+    let b := bv(0, 7);
+    let k: ℕ := 1;
+    let l: ℕ := 7;
+    let i := NegSucc(6);
+    let j := NegSucc(6);
     k % l
-} == 1 { Refl() }
+} = 1 { Refl() }
 
 theorem base64: {
-    let a = bv(72, 7);
-    let b = bv(64, 7);
-    let k: Nat = 0;
-    let l: Nat = 0;
-    let i = OfNat(0);
-    let j = NegSucc(0);
-    BitVec::toNat(n = 7, BitVec::sshiftRight(a, k))
-} == 72 { Refl() }
+    let a := bv(72, 7);
+    let b := bv(64, 7);
+    let k: ℕ := 0;
+    let l: ℕ := 0;
+    let i := OfNat(0);
+    let j := NegSucc(0);
+    BitVec::toNat(n = 7, a.sshiftRight(k))
+} = 72 { Refl() }
 
 theorem base65: {
-    let a = bv(1208925819614629174706175, 80);
-    let b = bv(173210683750272910182461, 80);
-    let k: Nat = 0;
-    let l: Nat = 0;
-    let i = NegSucc(0);
-    let j = OfNat(0);
+    let a := bv(1208925819614629174706175, 80);
+    let b := bv(173210683750272910182461, 80);
+    let k: ℕ := 0;
+    let l: ℕ := 0;
+    let i := NegSucc(0);
+    let j := OfNat(0);
     BitVec::toNat(n = 0, BitVec::signExtend(k, a))
-} == 0 { Refl() }
+} = 0 { Refl() }
 
 theorem base66: {
-    let a = bv(3, 2);
-    let b = bv(2, 2);
-    let k: Nat = 1;
-    let l: Nat = 12;
-    let i = OfNat(481685293799533451462);
-    let j = NegSucc(171);
+    let a := bv(3, 2);
+    let b := bv(2, 2);
+    let k: ℕ := 1;
+    let l: ℕ := 12;
+    let i := OfNat(481685293799533451462);
+    let j := NegSucc(171);
     blt(i, j)
-} == false { Refl() }
+} = false { Refl() }
 
 theorem base67: {
-    let a = bv(637994024583399464899513, 80);
-    let b = bv(1208925819614629174706175, 80);
-    let k: Nat = 1;
-    let l: Nat = 83;
-    let i = OfNat(1);
-    let j = NegSucc(0);
+    let a := bv(637994024583399464899513, 80);
+    let b := bv(1208925819614629174706175, 80);
+    let k: ℕ := 1;
+    let l: ℕ := 83;
+    let i := OfNat(1);
+    let j := NegSucc(0);
     k - l
-} == 0 { Refl() }
+} = 0 { Refl() }
 
 theorem base68: {
-    let a = bv(9223372036854775808, 64);
-    let b = bv(1913914662244102048, 64);
-    let k: Nat = 0;
-    let l: Nat = 67;
-    let i = NegSucc(6);
-    let j = OfNat(1);
+    let a := bv(9223372036854775808, 64);
+    let b := bv(1913914662244102048, 64);
+    let k: ℕ := 0;
+    let l: ℕ := 67;
+    let i := NegSucc(6);
+    let j := OfNat(1);
     BitVec::toNat(n = 0, BitVec::setWidth(k, a))
-} == 0 { Refl() }
+} = 0 { Refl() }
 
 theorem base69: {
-    let a = bv(1, 1);
-    let b = bv(1, 1);
-    let k: Nat = 1;
-    let l: Nat = 1;
-    let i = OfNat(7);
-    let j = NegSucc(0);
-    BitVec::toNat(n = 2, BitVec::append(a, b))
-} == 3 { Refl() }
+    let a := bv(1, 1);
+    let b := bv(1, 1);
+    let k: ℕ := 1;
+    let l: ℕ := 1;
+    let i := OfNat(7);
+    let j := NegSucc(0);
+    BitVec::toNat(n = 2, a.append(b))
+} = 3 { Refl() }
 
 theorem base70: {
-    let a = bv(175, 8);
-    let b = bv(0, 8);
-    let k: Nat = 0;
-    let l: Nat = 1;
-    let i = OfNat(0);
-    let j = NegSucc(0);
+    let a := bv(175, 8);
+    let b := bv(0, 8);
+    let k: ℕ := 0;
+    let l: ℕ := 1;
+    let i := OfNat(0);
+    let j := NegSucc(0);
     ble(i, j)
-} == false { Refl() }
+} = false { Refl() }
 
 theorem base71: {
-    let a = bv(3345, 13);
-    let b = bv(0, 13);
-    let k: Nat = 0;
-    let l: Nat = 82;
-    let i = NegSucc(6);
-    let j = NegSucc(6);
+    let a := bv(3345, 13);
+    let b := bv(0, 13);
+    let k: ℕ := 0;
+    let l: ℕ := 82;
+    let i := NegSucc(6);
+    let j := NegSucc(6);
     pow(k, l % 9)
-} == 0 { Refl() }
+} = 0 { Refl() }
 
 theorem base72: {
-    let a = bv(0, 13);
-    let b = bv(332, 13);
-    let k: Nat = 12;
-    let l: Nat = 13;
-    let i = OfNat(7);
-    let j = OfNat(891738408276162658918);
-    BitVec::getLsbD(a, k)
-} == false { Refl() }
+    let a := bv(0, 13);
+    let b := bv(332, 13);
+    let k: ℕ := 12;
+    let l: ℕ := 13;
+    let i := OfNat(7);
+    let j := OfNat(891738408276162658918);
+    a.getLsbD(k)
+} = false { Refl() }
 
 theorem base73: {
-    let a = bv(81, 7);
-    let b = bv(127, 7);
-    let k: Nat = 0;
-    let l: Nat = 1;
-    let i = NegSucc(0);
-    let j = OfNat(7);
+    let a := bv(81, 7);
+    let b := bv(127, 7);
+    let k: ℕ := 0;
+    let l: ℕ := 1;
+    let i := NegSucc(0);
+    let j := OfNat(7);
     beq(a, b)
-} == false { Refl() }
+} = false { Refl() }
 
 theorem base74: {
-    let a = bv(1, 7);
-    let b = bv(1, 7);
-    let k: Nat = 1;
-    let l: Nat = 7;
-    let i = NegSucc(48);
-    let j = OfNat(7);
+    let a := bv(1, 7);
+    let b := bv(1, 7);
+    let k: ℕ := 1;
+    let l: ℕ := 7;
+    let i := NegSucc(48);
+    let j := OfNat(7);
     i + j
-} == NegSucc(41) { Refl() }
+} = NegSucc(41) { Refl() }
 
 theorem base75: {
-    let a = bv(35522, 16);
-    let b = bv(65535, 16);
-    let k: Nat = 1;
-    let l: Nat = 15;
-    let i = OfNat(124);
-    let j = OfNat(981052554304292670279);
+    let a := bv(35522, 16);
+    let b := bv(65535, 16);
+    let k: ℕ := 1;
+    let l: ℕ := 15;
+    let i := OfNat(124);
+    let j := OfNat(981052554304292670279);
     beq(k, l)
-} == false { Refl() }
+} = false { Refl() }
 
 theorem base76: {
-    let a = bv(65535, 16);
-    let b = bv(1, 16);
-    let k: Nat = 0;
-    let l: Nat = 0;
-    let i = OfNat(1);
-    let j = OfNat(0);
+    let a := bv(65535, 16);
+    let b := bv(1, 16);
+    let k: ℕ := 0;
+    let l: ℕ := 0;
+    let i := OfNat(1);
+    let j := OfNat(0);
     bne(a, b)
-} == true { Refl() }
+} = true { Refl() }
 
 theorem base77: {
-    let a = bv(1, 64);
-    let b = bv(1, 64);
-    let k: Nat = 1;
-    let l: Nat = 67;
-    let i = OfNat(7);
-    let j = NegSucc(6);
-    BitVec::toInt(a)
-} == OfNat(1) { Refl() }
+    let a := bv(1, 64);
+    let b := bv(1, 64);
+    let k: ℕ := 1;
+    let l: ℕ := 67;
+    let i := OfNat(7);
+    let j := NegSucc(6);
+    a.toInt()
+} = OfNat(1) { Refl() }
 
 theorem base78: {
-    let a = bv(1, 1);
-    let b = bv(0, 1);
-    let k: Nat = 0;
-    let l: Nat = 1;
-    let i = OfNat(1);
-    let j = NegSucc(6);
+    let a := bv(1, 1);
+    let b := bv(0, 1);
+    let k: ℕ := 0;
+    let l: ℕ := 1;
+    let i := OfNat(1);
+    let j := NegSucc(6);
     i - j
-} == OfNat(8) { Refl() }
+} = OfNat(8) { Refl() }
 
 theorem base79: {
-    let a = bv(10985, 16);
-    let b = bv(32768, 16);
-    let k: Nat = 15;
-    let l: Nat = 16;
-    let i = OfNat(139584193992839626071);
-    let j = NegSucc(0);
+    let a := bv(10985, 16);
+    let b := bv(32768, 16);
+    let k: ℕ := 15;
+    let l: ℕ := 16;
+    let i := OfNat(139584193992839626071);
+    let j := NegSucc(0);
     blt(k, l)
-} == true { Refl() }
+} = true { Refl() }
 
 theorem base80: {
-    let a = bv(3, 2);
-    let b = bv(3, 2);
-    let k: Nat = 1;
-    let l: Nat = 1;
-    let i = OfNat(1);
-    let j = NegSucc(6);
+    let a := bv(3, 2);
+    let b := bv(3, 2);
+    let k: ℕ := 1;
+    let l: ℕ := 1;
+    let i := OfNat(1);
+    let j := NegSucc(6);
     BitVec::toNat(n = 2, a + b)
-} == 2 { Refl() }
+} = 2 { Refl() }
 
 theorem base81: {
-    let a = bv(1523142154445285127, 64);
-    let b = bv(14502644764290075743, 64);
-    let k: Nat = 0;
-    let l: Nat = 63;
-    let i = NegSucc(6);
-    let j = NegSucc(38231541962143652626);
+    let a := bv(1523142154445285127, 64);
+    let b := bv(14502644764290075743, 64);
+    let k: ℕ := 0;
+    let l: ℕ := 63;
+    let i := NegSucc(6);
+    let j := NegSucc(38231541962143652626);
     BitVec::toNat(n = 64, a - b)
-} == 5467241463864761000 { Refl() }
+} = 5467241463864761000 { Refl() }
 
 theorem base82: {
-    let a = bv(1, 16);
-    let b = bv(32768, 16);
-    let k: Nat = 45;
-    let l: Nat = 1;
-    let i = OfNat(7);
-    let j = OfNat(248);
+    let a := bv(1, 16);
+    let b := bv(32768, 16);
+    let k: ℕ := 45;
+    let l: ℕ := 1;
+    let i := OfNat(7);
+    let j := OfNat(248);
     i * j
-} == OfNat(1736) { Refl() }
+} = OfNat(1736) { Refl() }
 
 theorem base83: {
-    let a = bv(5355012190214249591, 64);
-    let b = bv(9223372036854775808, 64);
-    let k: Nat = 67;
-    let l: Nat = 0;
-    let i = OfNat(23);
-    let j = NegSucc(194);
+    let a := bv(5355012190214249591, 64);
+    let b := bv(9223372036854775808, 64);
+    let k: ℕ := 67;
+    let l: ℕ := 0;
+    let i := OfNat(23);
+    let j := NegSucc(194);
     ble(k, l)
-} == false { Refl() }
+} = false { Refl() }
 
 theorem base84: {
-    let a = bv(0, 80);
-    let b = bv(604462909807314587353088, 80);
-    let k: Nat = 83;
-    let l: Nat = 17;
-    let i = OfNat(292);
-    let j = NegSucc(176);
+    let a := bv(0, 80);
+    let b := bv(604462909807314587353088, 80);
+    let k: ℕ := 83;
+    let l: ℕ := 17;
+    let i := OfNat(292);
+    let j := NegSucc(176);
     BitVec::toNat(n = 80, a * b)
-} == 0 { Refl() }
+} = 0 { Refl() }
 
 theorem base85: {
-    let a = bv(0, 64);
-    let b = bv(3094895338217038373, 64);
-    let k: Nat = 1;
-    let l: Nat = 64;
-    let i = OfNat(0);
-    let j = OfNat(7);
+    let a := bv(0, 64);
+    let b := bv(3094895338217038373, 64);
+    let k: ℕ := 1;
+    let l: ℕ := 64;
+    let i := OfNat(0);
+    let j := OfNat(7);
     BitVec::toNat(n = 64, a / b)
-} == 0 { Refl() }
+} = 0 { Refl() }
 
 theorem base86: {
-    let a = bv(0, 0);
-    let b = bv(0, 0);
-    let k: Nat = 50;
-    let l: Nat = 0;
-    let i = OfNat(1);
-    let j = NegSucc(285887639817545139623);
+    let a := bv(0, 0);
+    let b := bv(0, 0);
+    let k: ℕ := 50;
+    let l: ℕ := 0;
+    let i := OfNat(1);
+    let j := NegSucc(285887639817545139623);
     i % j
-} == OfNat(1) { Refl() }
+} = OfNat(1) { Refl() }
 
 theorem base87: {
-    let a = bv(1, 64);
-    let b = bv(0, 64);
-    let k: Nat = 0;
-    let l: Nat = 0;
-    let i = OfNat(7);
-    let j = NegSucc(876201007508687118156);
+    let a := bv(1, 64);
+    let b := bv(0, 64);
+    let k: ℕ := 0;
+    let l: ℕ := 0;
+    let i := OfNat(7);
+    let j := NegSucc(876201007508687118156);
     k / l
-} == 0 { Refl() }
+} = 0 { Refl() }
 
 theorem base88: {
-    let a = bv(1200552694628230062400703, 80);
-    let b = bv(604462909807314587353088, 80);
-    let k: Nat = 83;
-    let l: Nat = 0;
-    let i = NegSucc(6);
-    let j = OfNat(0);
+    let a := bv(1200552694628230062400703, 80);
+    let b := bv(604462909807314587353088, 80);
+    let k: ℕ := 83;
+    let l: ℕ := 0;
+    let i := NegSucc(6);
+    let j := OfNat(0);
     BitVec::toNat(n = 80, a % b)
-} == 596089784820915475047615 { Refl() }
+} = 596089784820915475047615 { Refl() }
 
 theorem base89: {
-    let a = bv(937736377264763427702937, 80);
-    let b = bv(695903856084881381981981, 80);
-    let k: Nat = 0;
-    let l: Nat = 80;
-    let i = OfNat(7);
-    let j = NegSucc(0);
+    let a := bv(937736377264763427702937, 80);
+    let b := bv(695903856084881381981981, 80);
+    let k: ℕ := 0;
+    let l: ℕ := 80;
+    let i := OfNat(7);
+    let j := NegSucc(0);
     BitVec::toNat(n = 80, a & b)
-} == 614202936064494463371289 { Refl() }
+} = 614202936064494463371289 { Refl() }
 
 theorem base90: {
-    let a = bv(1, 64);
-    let b = bv(1, 64);
-    let k: Nat = 1;
-    let l: Nat = 0;
-    let i = NegSucc(0);
-    let j = NegSucc(33);
+    let a := bv(1, 64);
+    let b := bv(1, 64);
+    let k: ℕ := 1;
+    let l: ℕ := 0;
+    let i := NegSucc(0);
+    let j := NegSucc(33);
     blt(i, j)
-} == false { Refl() }
+} = false { Refl() }
 
 theorem base91: {
-    let a = bv(1, 1);
-    let b = bv(1, 1);
-    let k: Nat = 0;
-    let l: Nat = 1;
-    let i = OfNat(0);
-    let j = OfNat(1);
+    let a := bv(1, 1);
+    let b := bv(1, 1);
+    let k: ℕ := 0;
+    let l: ℕ := 1;
+    let i := OfNat(0);
+    let j := OfNat(1);
     k % l
-} == 0 { Refl() }
+} = 0 { Refl() }
 
 theorem base92: {
-    let a = bv(185, 8);
-    let b = bv(1, 8);
-    let k: Nat = 8;
-    let l: Nat = 7;
-    let i = OfNat(249255142845425124471);
-    let j = NegSucc(6);
+    let a := bv(185, 8);
+    let b := bv(1, 8);
+    let k: ℕ := 8;
+    let l: ℕ := 7;
+    let i := OfNat(249255142845425124471);
+    let j := NegSucc(6);
     BitVec::toNat(n = 8, a | b)
-} == 185 { Refl() }
+} = 185 { Refl() }
 
 theorem base93: {
-    let a = bv(8191, 13);
-    let b = bv(1, 13);
-    let k: Nat = 12;
-    let l: Nat = 46;
-    let i = OfNat(7);
-    let j = NegSucc(132);
+    let a := bv(8191, 13);
+    let b := bv(1, 13);
+    let k: ℕ := 12;
+    let l: ℕ := 46;
+    let i := OfNat(7);
+    let j := NegSucc(132);
     BitVec::toNat(n = 13, a ⊕ b)
-} == 8190 { Refl() }
+} = 8190 { Refl() }
 
 theorem base94: {
-    let a = bv(1, 80);
-    let b = bv(1, 80);
-    let k: Nat = 83;
-    let l: Nat = 15;
-    let i = OfNat(0);
-    let j = NegSucc(6);
+    let a := bv(1, 80);
+    let b := bv(1, 80);
+    let k: ℕ := 83;
+    let l: ℕ := 15;
+    let i := OfNat(0);
+    let j := NegSucc(6);
     ble(i, j)
-} == false { Refl() }
+} = false { Refl() }
 
 theorem base95: {
-    let a = bv(0, 0);
-    let b = bv(0, 0);
-    let k: Nat = 0;
-    let l: Nat = 1;
-    let i = OfNat(1);
-    let j = NegSucc(6);
+    let a := bv(0, 0);
+    let b := bv(0, 0);
+    let k: ℕ := 0;
+    let l: ℕ := 1;
+    let i := OfNat(1);
+    let j := NegSucc(6);
     k - l
-} == 0 { Refl() }
+} = 0 { Refl() }
 
 theorem base96: {
-    let a = bv(3211, 13);
-    let b = bv(601, 13);
-    let k: Nat = 1;
-    let l: Nat = 16;
-    let i = NegSucc(0);
-    let j = OfNat(864154734215580301331);
-    BitVec::toNat(n = 13, BitVec::complement(a))
-} == 4980 { Refl() }
+    let a := bv(3211, 13);
+    let b := bv(601, 13);
+    let k: ℕ := 1;
+    let l: ℕ := 16;
+    let i := NegSucc(0);
+    let j := OfNat(864154734215580301331);
+    BitVec::toNat(n = 13, a.complement())
+} = 4980 { Refl() }
 
 theorem base97: {
-    let a = bv(236089181708861669442891, 80);
-    let b = bv(597615556322970134906739, 80);
-    let k: Nat = 72;
-    let l: Nat = 83;
-    let i = NegSucc(6);
-    let j = OfNat(0);
-    BitVec::toNat(n = 80, BitVec::neg(a))
-} == 972836637905767505263285 { Refl() }
+    let a := bv(236089181708861669442891, 80);
+    let b := bv(597615556322970134906739, 80);
+    let k: ℕ := 72;
+    let l: ℕ := 83;
+    let i := NegSucc(6);
+    let j := OfNat(0);
+    BitVec::toNat(n = 80, a.neg())
+} = 972836637905767505263285 { Refl() }
 
 theorem base98: {
-    let a = bv(1208925819614629174706175, 80);
-    let b = bv(1208925819614629174706175, 80);
-    let k: Nat = 89;
-    let l: Nat = 79;
-    let i = NegSucc(0);
-    let j = OfNat(7);
+    let a := bv(1208925819614629174706175, 80);
+    let b := bv(1208925819614629174706175, 80);
+    let k: ℕ := 89;
+    let l: ℕ := 79;
+    let i := NegSucc(0);
+    let j := OfNat(7);
     i + j
-} == OfNat(6) { Refl() }
+} = OfNat(6) { Refl() }
 
 theorem base99: {
-    let a = bv(0, 0);
-    let b = bv(0, 0);
-    let k: Nat = 3;
-    let l: Nat = 1;
-    let i = OfNat(1);
-    let j = OfNat(7);
+    let a := bv(0, 0);
+    let b := bv(0, 0);
+    let k: ℕ := 3;
+    let l: ℕ := 1;
+    let i := OfNat(1);
+    let j := OfNat(7);
     pow(k, l % 9)
-} == 3 { Refl() }
+} = 3 { Refl() }
 
 theorem base100: {
-    let a = bv(32768, 16);
-    let b = bv(0, 16);
-    let k: Nat = 15;
-    let l: Nat = 19;
-    let i = NegSucc(6);
-    let j = NegSucc(144);
+    let a := bv(32768, 16);
+    let b := bv(0, 16);
+    let k: ℕ := 15;
+    let l: ℕ := 19;
+    let i := NegSucc(6);
+    let j := NegSucc(144);
     BitVec::toNat(n = 16, a << k)
-} == 0 { Refl() }
+} = 0 { Refl() }
 
 theorem base101: {
-    let a = bv(5838, 13);
-    let b = bv(4096, 13);
-    let k: Nat = 1;
-    let l: Nat = 1;
-    let i = NegSucc(6);
-    let j = OfNat(7);
+    let a := bv(5838, 13);
+    let b := bv(4096, 13);
+    let k: ℕ := 1;
+    let l: ℕ := 1;
+    let i := NegSucc(6);
+    let j := OfNat(7);
     BitVec::toNat(n = 13, a >> k)
-} == 2919 { Refl() }
+} = 2919 { Refl() }
 
 theorem base102: {
-    let a = bv(0, 0);
-    let b = bv(0, 0);
-    let k: Nat = 0;
-    let l: Nat = 3;
-    let i = OfNat(7);
-    let j = OfNat(0);
+    let a := bv(0, 0);
+    let b := bv(0, 0);
+    let k: ℕ := 0;
+    let l: ℕ := 3;
+    let i := OfNat(7);
+    let j := OfNat(0);
     i - j
-} == OfNat(7) { Refl() }
+} = OfNat(7) { Refl() }
 
 theorem base103: {
-    let a = bv(0, 80);
-    let b = bv(0, 80);
-    let k: Nat = 54;
-    let l: Nat = 0;
-    let i = NegSucc(6);
-    let j = NegSucc(6);
+    let a := bv(0, 80);
+    let b := bv(0, 80);
+    let k: ℕ := 54;
+    let l: ℕ := 0;
+    let i := NegSucc(6);
+    let j := NegSucc(6);
     beq(k, l)
-} == false { Refl() }
+} = false { Refl() }
 
 theorem base104: {
-    let a = bv(0, 0);
-    let b = bv(0, 0);
-    let k: Nat = 1;
-    let l: Nat = 0;
-    let i = OfNat(1);
-    let j = OfNat(0);
-    BitVec::toNat(n = 0, BitVec::sshiftRight(a, k))
-} == 0 { Refl() }
+    let a := bv(0, 0);
+    let b := bv(0, 0);
+    let k: ℕ := 1;
+    let l: ℕ := 0;
+    let i := OfNat(1);
+    let j := OfNat(0);
+    BitVec::toNat(n = 0, a.sshiftRight(k))
+} = 0 { Refl() }
 
 theorem base105: {
-    let a = bv(0, 13);
-    let b = bv(1, 13);
-    let k: Nat = 64;
-    let l: Nat = 1;
-    let i = OfNat(243064069458815522427);
-    let j = NegSucc(199);
+    let a := bv(0, 13);
+    let b := bv(1, 13);
+    let k: ℕ := 64;
+    let l: ℕ := 1;
+    let i := OfNat(243064069458815522427);
+    let j := NegSucc(199);
     BitVec::toNat(n = 64, BitVec::signExtend(k, a))
-} == 0 { Refl() }
+} = 0 { Refl() }
 
 theorem base106: {
-    let a = bv(2, 2);
-    let b = bv(0, 2);
-    let k: Nat = 2;
-    let l: Nat = 0;
-    let i = OfNat(0);
-    let j = NegSucc(772624625144705975583);
+    let a := bv(2, 2);
+    let b := bv(0, 2);
+    let k: ℕ := 2;
+    let l: ℕ := 0;
+    let i := OfNat(0);
+    let j := NegSucc(772624625144705975583);
     i * j
-} == OfNat(0) { Refl() }
+} = OfNat(0) { Refl() }
 
 theorem base107: {
-    let a = bv(36, 7);
-    let b = bv(64, 7);
-    let k: Nat = 31;
-    let l: Nat = 4;
-    let i = NegSucc(0);
-    let j = OfNat(7);
+    let a := bv(36, 7);
+    let b := bv(64, 7);
+    let k: ℕ := 31;
+    let l: ℕ := 4;
+    let i := NegSucc(0);
+    let j := OfNat(7);
     blt(k, l)
-} == false { Refl() }
+} = false { Refl() }
 
 theorem base108: {
-    let a = bv(64, 7);
-    let b = bv(1, 7);
-    let k: Nat = 77;
-    let l: Nat = 1;
-    let i = NegSucc(0);
-    let j = OfNat(7);
+    let a := bv(64, 7);
+    let b := bv(1, 7);
+    let k: ℕ := 77;
+    let l: ℕ := 1;
+    let i := NegSucc(0);
+    let j := OfNat(7);
     BitVec::toNat(n = 77, BitVec::setWidth(k, a))
-} == 64 { Refl() }
+} = 64 { Refl() }
 
 theorem base109: {
-    let a = bv(4096, 13);
-    let b = bv(7848, 13);
-    let k: Nat = 13;
-    let l: Nat = 13;
-    let i = NegSucc(579839916043860586185);
-    let j = OfNat(1);
-    BitVec::toNat(n = 26, BitVec::append(a, b))
-} == 33562280 { Refl() }
+    let a := bv(4096, 13);
+    let b := bv(7848, 13);
+    let k: ℕ := 13;
+    let l: ℕ := 13;
+    let i := NegSucc(579839916043860586185);
+    let j := OfNat(1);
+    BitVec::toNat(n = 26, a.append(b))
+} = 33562280 { Refl() }
 
 theorem base110: {
-    let a = bv(1, 64);
-    let b = bv(1, 64);
-    let k: Nat = 45;
-    let l: Nat = 1;
-    let i = OfNat(0);
-    let j = OfNat(7);
+    let a := bv(1, 64);
+    let b := bv(1, 64);
+    let k: ℕ := 45;
+    let l: ℕ := 1;
+    let i := OfNat(0);
+    let j := OfNat(7);
     i % j
-} == OfNat(0) { Refl() }
+} = OfNat(0) { Refl() }
 
 theorem base111: {
-    let a = bv(0, 1);
-    let b = bv(0, 1);
-    let k: Nat = 0;
-    let l: Nat = 0;
-    let i = NegSucc(252);
-    let j = NegSucc(6);
+    let a := bv(0, 1);
+    let b := bv(0, 1);
+    let k: ℕ := 0;
+    let l: ℕ := 0;
+    let i := NegSucc(252);
+    let j := NegSucc(6);
     ble(k, l)
-} == true { Refl() }
+} = true { Refl() }
 
 theorem base112: {
-    let a = bv(7028, 13);
-    let b = bv(6637, 13);
-    let k: Nat = 13;
-    let l: Nat = 0;
-    let i = NegSucc(0);
-    let j = NegSucc(6);
-    BitVec::getLsbD(a, k)
-} == false { Refl() }
+    let a := bv(7028, 13);
+    let b := bv(6637, 13);
+    let k: ℕ := 13;
+    let l: ℕ := 0;
+    let i := NegSucc(0);
+    let j := NegSucc(6);
+    a.getLsbD(k)
+} = false { Refl() }
 
 theorem base113: {
-    let a = bv(0, 16);
-    let b = bv(65535, 16);
-    let k: Nat = 19;
-    let l: Nat = 1;
-    let i = NegSucc(0);
-    let j = OfNat(1);
+    let a := bv(0, 16);
+    let b := bv(65535, 16);
+    let k: ℕ := 19;
+    let l: ℕ := 1;
+    let i := NegSucc(0);
+    let j := OfNat(1);
     beq(a, b)
-} == false { Refl() }
+} = false { Refl() }
 
 theorem base114: {
-    let a = bv(9, 7);
-    let b = bv(65, 7);
-    let k: Nat = 10;
-    let l: Nat = 6;
-    let i = NegSucc(6);
-    let j = OfNat(1);
+    let a := bv(9, 7);
+    let b := bv(65, 7);
+    let k: ℕ := 10;
+    let l: ℕ := 6;
+    let i := NegSucc(6);
+    let j := OfNat(1);
     blt(i, j)
-} == true { Refl() }
+} = true { Refl() }
 
 theorem base115: {
-    let a = bv(1, 2);
-    let b = bv(2, 2);
-    let k: Nat = 1;
-    let l: Nat = 2;
-    let i = OfNat(0);
-    let j = NegSucc(6);
+    let a := bv(1, 2);
+    let b := bv(2, 2);
+    let k: ℕ := 1;
+    let l: ℕ := 2;
+    let i := OfNat(0);
+    let j := NegSucc(6);
     k / l
-} == 0 { Refl() }
+} = 0 { Refl() }
 
 theorem base116: {
-    let a = bv(4711, 13);
-    let b = bv(6845, 13);
-    let k: Nat = 0;
-    let l: Nat = 13;
-    let i = OfNat(7);
-    let j = OfNat(0);
+    let a := bv(4711, 13);
+    let b := bv(6845, 13);
+    let k: ℕ := 0;
+    let l: ℕ := 13;
+    let i := OfNat(7);
+    let j := OfNat(0);
     bne(a, b)
-} == true { Refl() }
+} = true { Refl() }
 
 theorem base117: {
-    let a = bv(12253818614873801727, 64);
-    let b = bv(18446744073709551615, 64);
-    let k: Nat = 0;
-    let l: Nat = 64;
-    let i = OfNat(0);
-    let j = NegSucc(0);
-    BitVec::toInt(a)
-} == NegSucc(6192925458835749888) { Refl() }
+    let a := bv(12253818614873801727, 64);
+    let b := bv(18446744073709551615, 64);
+    let k: ℕ := 0;
+    let l: ℕ := 64;
+    let i := OfNat(0);
+    let j := NegSucc(0);
+    a.toInt()
+} = NegSucc(6192925458835749888) { Refl() }
 
 theorem base118: {
-    let a = bv(127, 7);
-    let b = bv(64, 7);
-    let k: Nat = 0;
-    let l: Nat = 1;
-    let i = OfNat(7);
-    let j = NegSucc(6);
+    let a := bv(127, 7);
+    let b := bv(64, 7);
+    let k: ℕ := 0;
+    let l: ℕ := 1;
+    let i := OfNat(7);
+    let j := NegSucc(6);
     ble(i, j)
-} == false { Refl() }
+} = false { Refl() }
 
 theorem base119: {
-    let a = bv(255, 8);
-    let b = bv(0, 8);
-    let k: Nat = 8;
-    let l: Nat = 66;
-    let i = OfNat(7);
-    let j = OfNat(160);
+    let a := bv(255, 8);
+    let b := bv(0, 8);
+    let k: ℕ := 8;
+    let l: ℕ := 66;
+    let i := OfNat(7);
+    let j := OfNat(160);
     k % l
-} == 8 { Refl() }
+} = 8 { Refl() }
 
 theorem base120: {
-    let a = bv(93, 7);
-    let b = bv(10, 7);
-    let k: Nat = 0;
-    let l: Nat = 10;
-    let i = OfNat(0);
-    let j = OfNat(1);
+    let a := bv(93, 7);
+    let b := bv(10, 7);
+    let k: ℕ := 0;
+    let l: ℕ := 10;
+    let i := OfNat(0);
+    let j := OfNat(1);
     BitVec::toNat(n = 7, a + b)
-} == 103 { Refl() }
+} = 103 { Refl() }
 
 theorem base121: {
-    let a = bv(1208925819614629174706175, 80);
-    let b = bv(1208925819614629174706175, 80);
-    let k: Nat = 79;
-    let l: Nat = 80;
-    let i = OfNat(906374410500213568885);
-    let j = OfNat(7);
+    let a := bv(1208925819614629174706175, 80);
+    let b := bv(1208925819614629174706175, 80);
+    let k: ℕ := 79;
+    let l: ℕ := 80;
+    let i := OfNat(906374410500213568885);
+    let j := OfNat(7);
     BitVec::toNat(n = 80, a - b)
-} == 0 { Refl() }
+} = 0 { Refl() }
 
 theorem base122: {
-    let a = bv(0, 0);
-    let b = bv(0, 0);
-    let k: Nat = 0;
-    let l: Nat = 56;
-    let i = OfNat(0);
-    let j = OfNat(1);
+    let a := bv(0, 0);
+    let b := bv(0, 0);
+    let k: ℕ := 0;
+    let l: ℕ := 56;
+    let i := OfNat(0);
+    let j := OfNat(1);
     i + j
-} == OfNat(1) { Refl() }
+} = OfNat(1) { Refl() }
 
 theorem base123: {
-    let a = bv(604462909807314587353088, 80);
-    let b = bv(667486403689326112047083, 80);
-    let k: Nat = 80;
-    let l: Nat = 1;
-    let i = OfNat(7);
-    let j = OfNat(948892447913033063986);
+    let a := bv(604462909807314587353088, 80);
+    let b := bv(667486403689326112047083, 80);
+    let k: ℕ := 80;
+    let l: ℕ := 1;
+    let i := OfNat(7);
+    let j := OfNat(948892447913033063986);
     k - l
-} == 79 { Refl() }
+} = 79 { Refl() }
 
 theorem base124: {
-    let a = bv(0, 64);
-    let b = bv(13318741968068399959, 64);
-    let k: Nat = 1;
-    let l: Nat = 63;
-    let i = NegSucc(6);
-    let j = NegSucc(0);
+    let a := bv(0, 64);
+    let b := bv(13318741968068399959, 64);
+    let k: ℕ := 1;
+    let l: ℕ := 63;
+    let i := NegSucc(6);
+    let j := NegSucc(0);
     BitVec::toNat(n = 64, a * b)
-} == 0 { Refl() }
+} = 0 { Refl() }
 
 theorem base125: {
-    let a = bv(1, 13);
-    let b = bv(8191, 13);
-    let k: Nat = 0;
-    let l: Nat = 0;
-    let i = NegSucc(233);
-    let j = NegSucc(6);
+    let a := bv(1, 13);
+    let b := bv(8191, 13);
+    let k: ℕ := 0;
+    let l: ℕ := 0;
+    let i := NegSucc(233);
+    let j := NegSucc(6);
     BitVec::toNat(n = 13, a / b)
-} == 0 { Refl() }
+} = 0 { Refl() }
 
 theorem base126: {
-    let a = bv(0, 1);
-    let b = bv(1, 1);
-    let k: Nat = 0;
-    let l: Nat = 1;
-    let i = OfNat(1);
-    let j = NegSucc(78);
+    let a := bv(0, 1);
+    let b := bv(1, 1);
+    let k: ℕ := 0;
+    let l: ℕ := 1;
+    let i := OfNat(1);
+    let j := NegSucc(78);
     i - j
-} == OfNat(80) { Refl() }
+} = OfNat(80) { Refl() }
 
 theorem base127: {
-    let a = bv(1, 1);
-    let b = bv(1, 1);
-    let k: Nat = 1;
-    let l: Nat = 0;
-    let i = OfNat(302286143108428637740);
-    let j = OfNat(1);
+    let a := bv(1, 1);
+    let b := bv(1, 1);
+    let k: ℕ := 1;
+    let l: ℕ := 0;
+    let i := OfNat(302286143108428637740);
+    let j := OfNat(1);
     pow(k, l % 9)
-} == 1 { Refl() }
+} = 1 { Refl() }
 
 theorem base128: {
-    let a = bv(0, 64);
-    let b = bv(9223372036854775808, 64);
-    let k: Nat = 67;
-    let l: Nat = 64;
-    let i = OfNat(7);
-    let j = NegSucc(6);
+    let a := bv(0, 64);
+    let b := bv(9223372036854775808, 64);
+    let k: ℕ := 67;
+    let l: ℕ := 64;
+    let i := OfNat(7);
+    let j := NegSucc(6);
     BitVec::toNat(n = 64, a % b)
-} == 0 { Refl() }
+} = 0 { Refl() }
 
 theorem base129: {
-    let a = bv(1, 7);
-    let b = bv(127, 7);
-    let k: Nat = 0;
-    let l: Nat = 6;
-    let i = NegSucc(6);
-    let j = OfNat(1);
+    let a := bv(1, 7);
+    let b := bv(127, 7);
+    let k: ℕ := 0;
+    let l: ℕ := 6;
+    let i := NegSucc(6);
+    let j := OfNat(1);
     BitVec::toNat(n = 7, a & b)
-} == 1 { Refl() }
+} = 1 { Refl() }
 
 theorem base130: {
-    let a = bv(8154, 13);
-    let b = bv(1, 13);
-    let k: Nat = 12;
-    let l: Nat = 13;
-    let i = OfNat(1);
-    let j = NegSucc(1154139683938627312940);
+    let a := bv(8154, 13);
+    let b := bv(1, 13);
+    let k: ℕ := 12;
+    let l: ℕ := 13;
+    let i := OfNat(1);
+    let j := NegSucc(1154139683938627312940);
     i * j
-} == NegSucc(1154139683938627312940) { Refl() }
+} = NegSucc(1154139683938627312940) { Refl() }
 
 theorem base131: {
-    let a = bv(4096, 13);
-    let b = bv(0, 13);
-    let k: Nat = 68;
-    let l: Nat = 13;
-    let i = NegSucc(6);
-    let j = OfNat(1);
+    let a := bv(4096, 13);
+    let b := bv(0, 13);
+    let k: ℕ := 68;
+    let l: ℕ := 13;
+    let i := NegSucc(6);
+    let j := OfNat(1);
     beq(k, l)
-} == false { Refl() }
+} = false { Refl() }
 
 theorem base132: {
-    let a = bv(1, 2);
-    let b = bv(1, 2);
-    let k: Nat = 1;
-    let l: Nat = 5;
-    let i = OfNat(0);
-    let j = OfNat(1);
+    let a := bv(1, 2);
+    let b := bv(1, 2);
+    let k: ℕ := 1;
+    let l: ℕ := 5;
+    let i := OfNat(0);
+    let j := OfNat(1);
     BitVec::toNat(n = 2, a | b)
-} == 1 { Refl() }
+} = 1 { Refl() }
 
 theorem base133: {
-    let a = bv(17019191171953820758, 64);
-    let b = bv(2463937908201650889, 64);
-    let k: Nat = 1;
-    let l: Nat = 46;
-    let i = OfNat(7);
-    let j = OfNat(1);
+    let a := bv(17019191171953820758, 64);
+    let b := bv(2463937908201650889, 64);
+    let k: ℕ := 1;
+    let l: ℕ := 46;
+    let i := OfNat(7);
+    let j := OfNat(1);
     BitVec::toNat(n = 64, a ⊕ b)
-} == 14844421043031899807 { Refl() }
+} = 14844421043031899807 { Refl() }
 
 theorem base134: {
-    let a = bv(0, 7);
-    let b = bv(127, 7);
-    let k: Nat = 7;
-    let l: Nat = 1;
-    let i = NegSucc(0);
-    let j = NegSucc(192);
+    let a := bv(0, 7);
+    let b := bv(127, 7);
+    let k: ℕ := 7;
+    let l: ℕ := 1;
+    let i := NegSucc(0);
+    let j := NegSucc(192);
     i % j
-} == OfNat(192) { Refl() }
+} = OfNat(192) { Refl() }
 
 theorem base135: {
-    let a = bv(255, 8);
-    let b = bv(128, 8);
-    let k: Nat = 7;
-    let l: Nat = 11;
-    let i = OfNat(1);
-    let j = NegSucc(367935235046887493647);
+    let a := bv(255, 8);
+    let b := bv(128, 8);
+    let k: ℕ := 7;
+    let l: ℕ := 11;
+    let i := OfNat(1);
+    let j := NegSucc(367935235046887493647);
     blt(k, l)
-} == true { Refl() }
+} = true { Refl() }
 
 theorem base136: {
-    let a = bv(18446744073709551615, 64);
-    let b = bv(4347769348456906401, 64);
-    let k: Nat = 98;
-    let l: Nat = 63;
-    let i = NegSucc(6);
-    let j = NegSucc(620744881205579581778);
-    BitVec::toNat(n = 64, BitVec::complement(a))
-} == 0 { Refl() }
+    let a := bv(18446744073709551615, 64);
+    let b := bv(4347769348456906401, 64);
+    let k: ℕ := 98;
+    let l: ℕ := 63;
+    let i := NegSucc(6);
+    let j := NegSucc(620744881205579581778);
+    BitVec::toNat(n = 64, a.complement())
+} = 0 { Refl() }
 
 theorem base137: {
-    let a = bv(0, 7);
-    let b = bv(1, 7);
-    let k: Nat = 7;
-    let l: Nat = 1;
-    let i = NegSucc(858085688703342472779);
-    let j = OfNat(1);
-    BitVec::toNat(n = 7, BitVec::neg(a))
-} == 0 { Refl() }
+    let a := bv(0, 7);
+    let b := bv(1, 7);
+    let k: ℕ := 7;
+    let l: ℕ := 1;
+    let i := NegSucc(858085688703342472779);
+    let j := OfNat(1);
+    BitVec::toNat(n = 7, a.neg())
+} = 0 { Refl() }
 
 theorem base138: {
-    let a = bv(9223372036854775808, 64);
-    let b = bv(9223372036854775808, 64);
-    let k: Nat = 67;
-    let l: Nat = 63;
-    let i = OfNat(1);
-    let j = OfNat(0);
+    let a := bv(9223372036854775808, 64);
+    let b := bv(9223372036854775808, 64);
+    let k: ℕ := 67;
+    let l: ℕ := 63;
+    let i := OfNat(1);
+    let j := OfNat(0);
     blt(i, j)
-} == false { Refl() }
+} = false { Refl() }
 
 theorem base139: {
-    let a = bv(88, 7);
-    let b = bv(0, 7);
-    let k: Nat = 6;
-    let l: Nat = 0;
-    let i = NegSucc(6);
-    let j = OfNat(139);
+    let a := bv(88, 7);
+    let b := bv(0, 7);
+    let k: ℕ := 6;
+    let l: ℕ := 0;
+    let i := NegSucc(6);
+    let j := OfNat(139);
     ble(k, l)
-} == false { Refl() }
+} = false { Refl() }
 
 theorem base140: {
-    let a = bv(0, 0);
-    let b = bv(0, 0);
-    let k: Nat = 0;
-    let l: Nat = 0;
-    let i = OfNat(348076219728514516752);
-    let j = NegSucc(0);
+    let a := bv(0, 0);
+    let b := bv(0, 0);
+    let k: ℕ := 0;
+    let l: ℕ := 0;
+    let i := OfNat(348076219728514516752);
+    let j := NegSucc(0);
     BitVec::toNat(n = 0, a << k)
-} == 0 { Refl() }
+} = 0 { Refl() }
 
 theorem base141: {
-    let a = bv(9223372036854775808, 64);
-    let b = bv(18446744073709551615, 64);
-    let k: Nat = 65;
-    let l: Nat = 50;
-    let i = OfNat(1077261018053403775660);
-    let j = OfNat(1);
+    let a := bv(9223372036854775808, 64);
+    let b := bv(18446744073709551615, 64);
+    let k: ℕ := 65;
+    let l: ℕ := 50;
+    let i := OfNat(1077261018053403775660);
+    let j := OfNat(1);
     BitVec::toNat(n = 64, a >> k)
-} == 0 { Refl() }
+} = 0 { Refl() }
 
 theorem base142: {
-    let a = bv(18446744073709551615, 64);
-    let b = bv(15595730412777318648, 64);
-    let k: Nat = 1;
-    let l: Nat = 67;
-    let i = NegSucc(158);
-    let j = NegSucc(6);
+    let a := bv(18446744073709551615, 64);
+    let b := bv(15595730412777318648, 64);
+    let k: ℕ := 1;
+    let l: ℕ := 67;
+    let i := NegSucc(158);
+    let j := NegSucc(6);
     ble(i, j)
-} == true { Refl() }
+} = true { Refl() }
 
 theorem base143: {
-    let a = bv(1, 1);
-    let b = bv(1, 1);
-    let k: Nat = 4;
-    let l: Nat = 0;
-    let i = OfNat(279);
-    let j = OfNat(0);
+    let a := bv(1, 1);
+    let b := bv(1, 1);
+    let k: ℕ := 4;
+    let l: ℕ := 0;
+    let i := OfNat(279);
+    let j := OfNat(0);
     k / l
-} == 0 { Refl() }
+} = 0 { Refl() }
 
 theorem base144: {
-    let a = bv(0, 80);
-    let b = bv(0, 80);
-    let k: Nat = 83;
-    let l: Nat = 80;
-    let i = OfNat(1);
-    let j = NegSucc(77);
-    BitVec::toNat(n = 80, BitVec::sshiftRight(a, k))
-} == 0 { Refl() }
+    let a := bv(0, 80);
+    let b := bv(0, 80);
+    let k: ℕ := 83;
+    let l: ℕ := 80;
+    let i := OfNat(1);
+    let j := NegSucc(77);
+    BitVec::toNat(n = 80, a.sshiftRight(k))
+} = 0 { Refl() }
 
 theorem base145: {
-    let a = bv(1, 80);
-    let b = bv(0, 80);
-    let k: Nat = 83;
-    let l: Nat = 79;
-    let i = NegSucc(181049958057063111571);
-    let j = OfNat(844075437861967249683);
+    let a := bv(1, 80);
+    let b := bv(0, 80);
+    let k: ℕ := 83;
+    let l: ℕ := 79;
+    let i := NegSucc(181049958057063111571);
+    let j := OfNat(844075437861967249683);
     BitVec::toNat(n = 83, BitVec::signExtend(k, a))
-} == 1 { Refl() }
+} = 1 { Refl() }
 
 theorem base146: {
-    let a = bv(65535, 16);
-    let b = bv(1, 16);
-    let k: Nat = 1;
-    let l: Nat = 0;
-    let i = NegSucc(0);
-    let j = NegSucc(77);
+    let a := bv(65535, 16);
+    let b := bv(1, 16);
+    let k: ℕ := 1;
+    let l: ℕ := 0;
+    let i := NegSucc(0);
+    let j := NegSucc(77);
     i + j
-} == NegSucc(78) { Refl() }
+} = NegSucc(78) { Refl() }
 
 theorem base147: {
-    let a = bv(12630821486064832858, 64);
-    let b = bv(0, 64);
-    let k: Nat = 64;
-    let l: Nat = 33;
-    let i = NegSucc(1);
-    let j = NegSucc(6);
+    let a := bv(12630821486064832858, 64);
+    let b := bv(0, 64);
+    let k: ℕ := 64;
+    let l: ℕ := 33;
+    let i := NegSucc(1);
+    let j := NegSucc(6);
     k % l
-} == 31 { Refl() }
+} = 31 { Refl() }
 
 theorem base148: {
-    let a = bv(0, 0);
-    let b = bv(0, 0);
-    let k: Nat = 63;
-    let l: Nat = 0;
-    let i = OfNat(0);
-    let j = NegSucc(0);
+    let a := bv(0, 0);
+    let b := bv(0, 0);
+    let k: ℕ := 63;
+    let l: ℕ := 0;
+    let i := OfNat(0);
+    let j := NegSucc(0);
     BitVec::toNat(n = 63, BitVec::setWidth(k, a))
-} == 0 { Refl() }
+} = 0 { Refl() }
 
 theorem base149: {
-    let a = bv(604462909807314587353088, 80);
-    let b = bv(1, 80);
-    let k: Nat = 1;
-    let l: Nat = 80;
-    let i = NegSucc(0);
-    let j = NegSucc(721075500838510291516);
-    BitVec::toNat(n = 160, BitVec::append(a, b))
-} == 730750818665451459101842416358141509827966271489 { Refl() }
+    let a := bv(604462909807314587353088, 80);
+    let b := bv(1, 80);
+    let k: ℕ := 1;
+    let l: ℕ := 80;
+    let i := NegSucc(0);
+    let j := NegSucc(721075500838510291516);
+    BitVec::toNat(n = 160, a.append(b))
+} = 730750818665451459101842416358141509827966271489 { Refl() }
 
 theorem base150: {
-    let a = bv(0, 13);
-    let b = bv(0, 13);
-    let k: Nat = 52;
-    let l: Nat = 0;
-    let i = NegSucc(558589934741417580437);
-    let j = OfNat(1132470785705308771781);
+    let a := bv(0, 13);
+    let b := bv(0, 13);
+    let k: ℕ := 52;
+    let l: ℕ := 0;
+    let i := NegSucc(558589934741417580437);
+    let j := OfNat(1132470785705308771781);
     i - j
-} == NegSucc(1691060720446726352218) { Refl() }
+} = NegSucc(1691060720446726352218) { Refl() }
 
 theorem base151: {
-    let a = bv(64, 7);
-    let b = bv(64, 7);
-    let k: Nat = 0;
-    let l: Nat = 31;
-    let i = NegSucc(0);
-    let j = OfNat(0);
+    let a := bv(64, 7);
+    let b := bv(64, 7);
+    let k: ℕ := 0;
+    let l: ℕ := 31;
+    let i := NegSucc(0);
+    let j := OfNat(0);
     k - l
-} == 0 { Refl() }
+} = 0 { Refl() }
 
 theorem base152: {
-    let a = bv(1, 1);
-    let b = bv(1, 1);
-    let k: Nat = 4;
-    let l: Nat = 4;
-    let i = NegSucc(6);
-    let j = NegSucc(0);
-    BitVec::getLsbD(a, k)
-} == false { Refl() }
+    let a := bv(1, 1);
+    let b := bv(1, 1);
+    let k: ℕ := 4;
+    let l: ℕ := 4;
+    let i := NegSucc(6);
+    let j := NegSucc(0);
+    a.getLsbD(k)
+} = false { Refl() }
 
 theorem base153: {
-    let a = bv(255, 8);
-    let b = bv(182, 8);
-    let k: Nat = 0;
-    let l: Nat = 8;
-    let i = NegSucc(37404554744947144449);
-    let j = OfNat(1);
+    let a := bv(255, 8);
+    let b := bv(182, 8);
+    let k: ℕ := 0;
+    let l: ℕ := 8;
+    let i := NegSucc(37404554744947144449);
+    let j := OfNat(1);
     beq(a, b)
-} == false { Refl() }
+} = false { Refl() }
 
 theorem base154: {
-    let a = bv(0, 2);
-    let b = bv(3, 2);
-    let k: Nat = 2;
-    let l: Nat = 49;
-    let i = OfNat(1);
-    let j = NegSucc(0);
+    let a := bv(0, 2);
+    let b := bv(3, 2);
+    let k: ℕ := 2;
+    let l: ℕ := 49;
+    let i := OfNat(1);
+    let j := NegSucc(0);
     i * j
-} == NegSucc(0) { Refl() }
+} = NegSucc(0) { Refl() }
 
 theorem base155: {
-    let a = bv(1, 1);
-    let b = bv(1, 1);
-    let k: Nat = 4;
-    let l: Nat = 0;
-    let i = OfNat(1);
-    let j = NegSucc(0);
+    let a := bv(1, 1);
+    let b := bv(1, 1);
+    let k: ℕ := 4;
+    let l: ℕ := 0;
+    let i := OfNat(1);
+    let j := NegSucc(0);
     pow(k, l % 9)
-} == 1 { Refl() }
+} = 1 { Refl() }
 
 theorem base156: {
-    let a = bv(0, 13);
-    let b = bv(0, 13);
-    let k: Nat = 12;
-    let l: Nat = 1;
-    let i = NegSucc(221);
-    let j = NegSucc(186);
+    let a := bv(0, 13);
+    let b := bv(0, 13);
+    let k: ℕ := 12;
+    let l: ℕ := 1;
+    let i := NegSucc(221);
+    let j := NegSucc(186);
     bne(a, b)
-} == false { Refl() }
+} = false { Refl() }
 
 theorem base157: {
-    let a = bv(2, 2);
-    let b = bv(0, 2);
-    let k: Nat = 56;
-    let l: Nat = 5;
-    let i = NegSucc(360168671271787828765);
-    let j = OfNat(1);
-    BitVec::toInt(a)
-} == NegSucc(1) { Refl() }
+    let a := bv(2, 2);
+    let b := bv(0, 2);
+    let k: ℕ := 56;
+    let l: ℕ := 5;
+    let i := NegSucc(360168671271787828765);
+    let j := OfNat(1);
+    a.toInt()
+} = NegSucc(1) { Refl() }
 
 theorem base158: {
-    let a = bv(1, 2);
-    let b = bv(1, 2);
-    let k: Nat = 5;
-    let l: Nat = 2;
-    let i = NegSucc(6);
-    let j = NegSucc(0);
+    let a := bv(1, 2);
+    let b := bv(1, 2);
+    let k: ℕ := 5;
+    let l: ℕ := 2;
+    let i := NegSucc(6);
+    let j := NegSucc(0);
     i % j
-} == OfNat(0) { Refl() }
+} = OfNat(0) { Refl() }
 
 theorem base159: {
-    let a = bv(1, 1);
-    let b = bv(1, 1);
-    let k: Nat = 1;
-    let l: Nat = 0;
-    let i = OfNat(1);
-    let j = OfNat(7);
+    let a := bv(1, 1);
+    let b := bv(1, 1);
+    let k: ℕ := 1;
+    let l: ℕ := 0;
+    let i := OfNat(1);
+    let j := OfNat(7);
     beq(k, l)
-} == false { Refl() }
+} = false { Refl() }
 
 theorem base160: {
-    let a = bv(78505373049352442538470, 80);
-    let b = bv(671390115836601578794411, 80);
-    let k: Nat = 83;
-    let l: Nat = 1;
-    let i = NegSucc(0);
-    let j = OfNat(0);
+    let a := bv(78505373049352442538470, 80);
+    let b := bv(671390115836601578794411, 80);
+    let k: ℕ := 83;
+    let l: ℕ := 1;
+    let i := NegSucc(0);
+    let j := OfNat(0);
     BitVec::toNat(n = 80, a + b)
-} == 749895488885954021332881 { Refl() }
+} = 749895488885954021332881 { Refl() }
 
 theorem base161: {
-    let a = bv(0, 7);
-    let b = bv(64, 7);
-    let k: Nat = 0;
-    let l: Nat = 0;
-    let i = OfNat(7);
-    let j = NegSucc(6);
+    let a := bv(0, 7);
+    let b := bv(64, 7);
+    let k: ℕ := 0;
+    let l: ℕ := 0;
+    let i := OfNat(7);
+    let j := NegSucc(6);
     BitVec::toNat(n = 7, a - b)
-} == 64 { Refl() }
+} = 64 { Refl() }
 
 theorem base162: {
-    let a = bv(1988589812187387418, 64);
-    let b = bv(1, 64);
-    let k: Nat = 67;
-    let l: Nat = 63;
-    let i = OfNat(855330713321895941796);
-    let j = OfNat(633753739188925216474);
+    let a := bv(1988589812187387418, 64);
+    let b := bv(1, 64);
+    let k: ℕ := 67;
+    let l: ℕ := 63;
+    let i := OfNat(855330713321895941796);
+    let j := OfNat(633753739188925216474);
     blt(i, j)
-} == false { Refl() }
+} = false { Refl() }
 
 theorem base163: {
-    let a = bv(1, 80);
-    let b = bv(0, 80);
-    let k: Nat = 79;
-    let l: Nat = 79;
-    let i = OfNat(0);
-    let j = NegSucc(60);
+    let a := bv(1, 80);
+    let b := bv(0, 80);
+    let k: ℕ := 79;
+    let l: ℕ := 79;
+    let i := OfNat(0);
+    let j := NegSucc(60);
     blt(k, l)
-} == false { Refl() }
+} = false { Refl() }
 
 theorem base164: {
-    let a = bv(0, 0);
-    let b = bv(0, 0);
-    let k: Nat = 3;
-    let l: Nat = 1;
-    let i = OfNat(285);
-    let j = OfNat(0);
+    let a := bv(0, 0);
+    let b := bv(0, 0);
+    let k: ℕ := 3;
+    let l: ℕ := 1;
+    let i := OfNat(285);
+    let j := OfNat(0);
     BitVec::toNat(n = 0, a * b)
-} == 0 { Refl() }
+} = 0 { Refl() }
 
 theorem base165: {
-    let a = bv(0, 64);
-    let b = bv(1558036175447689461, 64);
-    let k: Nat = 1;
-    let l: Nat = 64;
-    let i = OfNat(7);
-    let j = NegSucc(6);
+    let a := bv(0, 64);
+    let b := bv(1558036175447689461, 64);
+    let k: ℕ := 1;
+    let l: ℕ := 64;
+    let i := OfNat(7);
+    let j := NegSucc(6);
     BitVec::toNat(n = 64, a / b)
-} == 0 { Refl() }
+} = 0 { Refl() }
 
 theorem base166: {
-    let a = bv(0, 64);
-    let b = bv(18446744073709551615, 64);
-    let k: Nat = 1;
-    let l: Nat = 63;
-    let i = OfNat(45);
-    let j = OfNat(1);
+    let a := bv(0, 64);
+    let b := bv(18446744073709551615, 64);
+    let k: ℕ := 1;
+    let l: ℕ := 63;
+    let i := OfNat(45);
+    let j := OfNat(1);
     ble(i, j)
-} == false { Refl() }
+} = false { Refl() }
 
 theorem base167: {
-    let a = bv(0, 7);
-    let b = bv(0, 7);
-    let k: Nat = 10;
-    let l: Nat = 10;
-    let i = OfNat(1);
-    let j = NegSucc(287070374118817193939);
+    let a := bv(0, 7);
+    let b := bv(0, 7);
+    let k: ℕ := 10;
+    let l: ℕ := 10;
+    let i := OfNat(1);
+    let j := NegSucc(287070374118817193939);
     ble(k, l)
-} == true { Refl() }
+} = true { Refl() }
 
 theorem base168: {
-    let a = bv(0, 0);
-    let b = bv(0, 0);
-    let k: Nat = 0;
-    let l: Nat = 3;
-    let i = NegSucc(6);
-    let j = OfNat(1);
+    let a := bv(0, 0);
+    let b := bv(0, 0);
+    let k: ℕ := 0;
+    let l: ℕ := 3;
+    let i := NegSucc(6);
+    let j := OfNat(1);
     BitVec::toNat(n = 0, a % b)
-} == 0 { Refl() }
+} = 0 { Refl() }
 
 theorem base169: {
-    let a = bv(10510, 16);
-    let b = bv(33345, 16);
-    let k: Nat = 19;
-    let l: Nat = 1;
-    let i = NegSucc(6);
-    let j = NegSucc(6);
+    let a := bv(10510, 16);
+    let b := bv(33345, 16);
+    let k: ℕ := 19;
+    let l: ℕ := 1;
+    let i := NegSucc(6);
+    let j := NegSucc(6);
     BitVec::toNat(n = 16, a & b)
-} == 0 { Refl() }
+} = 0 { Refl() }
 
 theorem base170: {
-    let a = bv(16350024387130151109, 64);
-    let b = bv(15720602308094110999, 64);
-    let k: Nat = 64;
-    let l: Nat = 63;
-    let i = OfNat(7);
-    let j = OfNat(0);
+    let a := bv(16350024387130151109, 64);
+    let b := bv(15720602308094110999, 64);
+    let k: ℕ := 64;
+    let l: ℕ := 63;
+    let i := OfNat(7);
+    let j := OfNat(0);
     i + j
-} == OfNat(7) { Refl() }
+} = OfNat(7) { Refl() }
 
 theorem base171: {
-    let a = bv(64, 7);
-    let b = bv(0, 7);
-    let k: Nat = 6;
-    let l: Nat = 70;
-    let i = NegSucc(0);
-    let j = NegSucc(0);
+    let a := bv(64, 7);
+    let b := bv(0, 7);
+    let k: ℕ := 6;
+    let l: ℕ := 70;
+    let i := NegSucc(0);
+    let j := NegSucc(0);
     k / l
-} == 0 { Refl() }
+} = 0 { Refl() }
 
 theorem base172: {
-    let a = bv(604462909807314587353088, 80);
-    let b = bv(277126960229076837598062, 80);
-    let k: Nat = 83;
-    let l: Nat = 79;
-    let i = NegSucc(476172537209282650605);
-    let j = OfNat(7);
+    let a := bv(604462909807314587353088, 80);
+    let b := bv(277126960229076837598062, 80);
+    let k: ℕ := 83;
+    let l: ℕ := 79;
+    let i := NegSucc(476172537209282650605);
+    let j := OfNat(7);
     BitVec::toNat(n = 80, a | b)
-} == 881589870036391424951150 { Refl() }
+} = 881589870036391424951150 { Refl() }
 
 theorem base173: {
-    let a = bv(1, 1);
-    let b = bv(1, 1);
-    let k: Nat = 18;
-    let l: Nat = 0;
-    let i = NegSucc(6);
-    let j = NegSucc(0);
+    let a := bv(1, 1);
+    let b := bv(1, 1);
+    let k: ℕ := 18;
+    let l: ℕ := 0;
+    let i := NegSucc(6);
+    let j := NegSucc(0);
     BitVec::toNat(n = 1, a ⊕ b)
-} == 0 { Refl() }
+} = 0 { Refl() }
 
 theorem base174: {
-    let a = bv(1, 2);
-    let b = bv(2, 2);
-    let k: Nat = 2;
-    let l: Nat = 0;
-    let i = OfNat(1);
-    let j = OfNat(7);
+    let a := bv(1, 2);
+    let b := bv(2, 2);
+    let k: ℕ := 2;
+    let l: ℕ := 0;
+    let i := OfNat(1);
+    let j := OfNat(7);
     i - j
-} == NegSucc(5) { Refl() }
+} = NegSucc(5) { Refl() }
 
 theorem base175: {
-    let a = bv(18446744073709551615, 64);
-    let b = bv(0, 64);
-    let k: Nat = 67;
-    let l: Nat = 1;
-    let i = OfNat(0);
-    let j = NegSucc(275);
+    let a := bv(18446744073709551615, 64);
+    let b := bv(0, 64);
+    let k: ℕ := 67;
+    let l: ℕ := 1;
+    let i := OfNat(0);
+    let j := NegSucc(275);
     k % l
-} == 0 { Refl() }
+} = 0 { Refl() }
 
 theorem base176: {
-    let a = bv(18446744073709551615, 64);
-    let b = bv(16977468815214799215, 64);
-    let k: Nat = 67;
-    let l: Nat = 0;
-    let i = OfNat(104);
-    let j = NegSucc(0);
-    BitVec::toNat(n = 64, BitVec::complement(a))
-} == 0 { Refl() }
+    let a := bv(18446744073709551615, 64);
+    let b := bv(16977468815214799215, 64);
+    let k: ℕ := 67;
+    let l: ℕ := 0;
+    let i := OfNat(104);
+    let j := NegSucc(0);
+    BitVec::toNat(n = 64, a.complement())
+} = 0 { Refl() }
 
 theorem base177: {
-    let a = bv(0, 13);
-    let b = bv(4096, 13);
-    let k: Nat = 16;
-    let l: Nat = 16;
-    let i = OfNat(23);
-    let j = NegSucc(1143375184126861850695);
-    BitVec::toNat(n = 13, BitVec::neg(a))
-} == 0 { Refl() }
+    let a := bv(0, 13);
+    let b := bv(4096, 13);
+    let k: ℕ := 16;
+    let l: ℕ := 16;
+    let i := OfNat(23);
+    let j := NegSucc(1143375184126861850695);
+    BitVec::toNat(n = 13, a.neg())
+} = 0 { Refl() }
 
 theorem base178: {
-    let a = bv(18446744073709551615, 64);
-    let b = bv(1, 64);
-    let k: Nat = 67;
-    let l: Nat = 67;
-    let i = NegSucc(393923815657723739603);
-    let j = NegSucc(6);
+    let a := bv(18446744073709551615, 64);
+    let b := bv(1, 64);
+    let k: ℕ := 67;
+    let l: ℕ := 67;
+    let i := NegSucc(393923815657723739603);
+    let j := NegSucc(6);
     i * j
-} == OfNat(2757466709604066177228) { Refl() }
+} = OfNat(2757466709604066177228) { Refl() }
 
 theorem base179: {
-    let a = bv(604462909807314587353088, 80);
-    let b = bv(1208925819614629174706175, 80);
-    let k: Nat = 79;
-    let l: Nat = 83;
-    let i = OfNat(7);
-    let j = OfNat(7);
+    let a := bv(604462909807314587353088, 80);
+    let b := bv(1208925819614629174706175, 80);
+    let k: ℕ := 79;
+    let l: ℕ := 83;
+    let i := OfNat(7);
+    let j := OfNat(7);
     k - l
-} == 0 { Refl() }
+} = 0 { Refl() }
 
 theorem base180: {
-    let a = bv(0, 8);
-    let b = bv(30, 8);
-    let k: Nat = 7;
-    let l: Nat = 7;
-    let i = OfNat(1);
-    let j = NegSucc(6);
+    let a := bv(0, 8);
+    let b := bv(30, 8);
+    let k: ℕ := 7;
+    let l: ℕ := 7;
+    let i := OfNat(1);
+    let j := NegSucc(6);
     BitVec::toNat(n = 8, a << k)
-} == 0 { Refl() }
+} = 0 { Refl() }
 
 theorem base181: {
-    let a = bv(1, 1);
-    let b = bv(1, 1);
-    let k: Nat = 0;
-    let l: Nat = 4;
-    let i = NegSucc(0);
-    let j = NegSucc(1107612571935885525993);
+    let a := bv(1, 1);
+    let b := bv(1, 1);
+    let k: ℕ := 0;
+    let l: ℕ := 4;
+    let i := NegSucc(0);
+    let j := NegSucc(1107612571935885525993);
     BitVec::toNat(n = 1, a >> k)
-} == 1 { Refl() }
+} = 1 { Refl() }
 
 theorem base182: {
-    let a = bv(1053216865027506565912927, 80);
-    let b = bv(339913396284800885444033, 80);
-    let k: Nat = 80;
-    let l: Nat = 79;
-    let i = NegSucc(6);
-    let j = OfNat(7);
+    let a := bv(1053216865027506565912927, 80);
+    let b := bv(339913396284800885444033, 80);
+    let k: ℕ := 80;
+    let l: ℕ := 79;
+    let i := NegSucc(6);
+    let j := OfNat(7);
     i % j
-} == OfNat(0) { Refl() }
+} = OfNat(0) { Refl() }
 
 theorem base183: {
-    let a = bv(3, 2);
-    let b = bv(1, 2);
-    let k: Nat = 5;
-    let l: Nat = 5;
-    let i = OfNat(1);
-    let j = OfNat(7);
+    let a := bv(3, 2);
+    let b := bv(1, 2);
+    let k: ℕ := 5;
+    let l: ℕ := 5;
+    let i := OfNat(1);
+    let j := OfNat(7);
     pow(k, l % 9)
-} == 3125 { Refl() }
+} = 3125 { Refl() }
 
 theorem base184: {
-    let a = bv(3501, 13);
-    let b = bv(8191, 13);
-    let k: Nat = 16;
-    let l: Nat = 37;
-    let i = NegSucc(0);
-    let j = OfNat(0);
-    BitVec::toNat(n = 13, BitVec::sshiftRight(a, k))
-} == 0 { Refl() }
+    let a := bv(3501, 13);
+    let b := bv(8191, 13);
+    let k: ℕ := 16;
+    let l: ℕ := 37;
+    let i := NegSucc(0);
+    let j := OfNat(0);
+    BitVec::toNat(n = 13, a.sshiftRight(k))
+} = 0 { Refl() }
 
 theorem base185: {
-    let a = bv(64, 7);
-    let b = bv(14, 7);
-    let k: Nat = 10;
-    let l: Nat = 1;
-    let i = OfNat(539983115702415689067);
-    let j = NegSucc(6);
+    let a := bv(64, 7);
+    let b := bv(14, 7);
+    let k: ℕ := 10;
+    let l: ℕ := 1;
+    let i := OfNat(539983115702415689067);
+    let j := NegSucc(6);
     BitVec::toNat(n = 10, BitVec::signExtend(k, a))
-} == 960 { Refl() }
+} = 960 { Refl() }
 
 theorem base186: {
-    let a = bv(3, 2);
-    let b = bv(3, 2);
-    let k: Nat = 0;
-    let l: Nat = 0;
-    let i = NegSucc(121);
-    let j = OfNat(0);
+    let a := bv(3, 2);
+    let b := bv(3, 2);
+    let k: ℕ := 0;
+    let l: ℕ := 0;
+    let i := NegSucc(121);
+    let j := OfNat(0);
     blt(i, j)
-} == true { Refl() }
+} = true { Refl() }
 
 theorem base187: {
-    let a = bv(65535, 16);
-    let b = bv(32768, 16);
-    let k: Nat = 19;
-    let l: Nat = 16;
-    let i = OfNat(122017741745317821499);
-    let j = OfNat(458971104522374862784);
+    let a := bv(65535, 16);
+    let b := bv(32768, 16);
+    let k: ℕ := 19;
+    let l: ℕ := 16;
+    let i := OfNat(122017741745317821499);
+    let j := OfNat(458971104522374862784);
     beq(k, l)
-} == false { Refl() }
+} = false { Refl() }
 
 theorem base188: {
-    let a = bv(0, 8);
-    let b = bv(0, 8);
-    let k: Nat = 11;
-    let l: Nat = 1;
-    let i = OfNat(7);
-    let j = OfNat(7);
+    let a := bv(0, 8);
+    let b := bv(0, 8);
+    let k: ℕ := 11;
+    let l: ℕ := 1;
+    let i := OfNat(7);
+    let j := OfNat(7);
     BitVec::toNat(n = 11, BitVec::setWidth(k, a))
-} == 0 { Refl() }
+} = 0 { Refl() }
 
 theorem base189: {
-    let a = bv(1, 2);
-    let b = bv(2, 2);
-    let k: Nat = 1;
-    let l: Nat = 0;
-    let i = OfNat(1);
-    let j = NegSucc(0);
-    BitVec::toNat(n = 4, BitVec::append(a, b))
-} == 6 { Refl() }
+    let a := bv(1, 2);
+    let b := bv(2, 2);
+    let k: ℕ := 1;
+    let l: ℕ := 0;
+    let i := OfNat(1);
+    let j := NegSucc(0);
+    BitVec::toNat(n = 4, a.append(b))
+} = 6 { Refl() }
 
 theorem base190: {
-    let a = bv(3, 2);
-    let b = bv(2, 2);
-    let k: Nat = 1;
-    let l: Nat = 5;
-    let i = NegSucc(0);
-    let j = NegSucc(0);
+    let a := bv(3, 2);
+    let b := bv(2, 2);
+    let k: ℕ := 1;
+    let l: ℕ := 5;
+    let i := NegSucc(0);
+    let j := NegSucc(0);
     ble(i, j)
-} == true { Refl() }
+} = true { Refl() }
 
 theorem base191: {
-    let a = bv(3, 2);
-    let b = bv(3, 2);
-    let k: Nat = 49;
-    let l: Nat = 56;
-    let i = OfNat(0);
-    let j = OfNat(7);
+    let a := bv(3, 2);
+    let b := bv(3, 2);
+    let k: ℕ := 49;
+    let l: ℕ := 56;
+    let i := OfNat(0);
+    let j := OfNat(7);
     blt(k, l)
-} == true { Refl() }
+} = true { Refl() }
 
 theorem base192: {
-    let a = bv(1, 1);
-    let b = bv(1, 1);
-    let k: Nat = 1;
-    let l: Nat = 4;
-    let i = OfNat(0);
-    let j = NegSucc(187604996957870082624);
-    BitVec::getLsbD(a, k)
-} == false { Refl() }
+    let a := bv(1, 1);
+    let b := bv(1, 1);
+    let k: ℕ := 1;
+    let l: ℕ := 4;
+    let i := OfNat(0);
+    let j := NegSucc(187604996957870082624);
+    a.getLsbD(k)
+} = false { Refl() }
 
 theorem base193: {
-    let a = bv(1, 16);
-    let b = bv(32768, 16);
-    let k: Nat = 19;
-    let l: Nat = 87;
-    let i = OfNat(0);
-    let j = OfNat(407468845401259108092);
+    let a := bv(1, 16);
+    let b := bv(32768, 16);
+    let k: ℕ := 19;
+    let l: ℕ := 87;
+    let i := OfNat(0);
+    let j := OfNat(407468845401259108092);
     beq(a, b)
-} == false { Refl() }
+} = false { Refl() }
 
 theorem base194: {
-    let a = bv(1, 16);
-    let b = bv(1, 16);
-    let k: Nat = 15;
-    let l: Nat = 9;
-    let i = NegSucc(0);
-    let j = OfNat(37494357281680887259);
+    let a := bv(1, 16);
+    let b := bv(1, 16);
+    let k: ℕ := 15;
+    let l: ℕ := 9;
+    let i := NegSucc(0);
+    let j := OfNat(37494357281680887259);
     i + j
-} == OfNat(37494357281680887258) { Refl() }
+} = OfNat(37494357281680887258) { Refl() }
 
 theorem base195: {
-    let a = bv(1, 1);
-    let b = bv(0, 1);
-    let k: Nat = 1;
-    let l: Nat = 1;
-    let i = OfNat(1);
-    let j = NegSucc(0);
+    let a := bv(1, 1);
+    let b := bv(0, 1);
+    let k: ℕ := 1;
+    let l: ℕ := 1;
+    let i := OfNat(1);
+    let j := NegSucc(0);
     ble(k, l)
-} == true { Refl() }
+} = true { Refl() }
 
 theorem base196: {
-    let a = bv(1, 2);
-    let b = bv(0, 2);
-    let k: Nat = 5;
-    let l: Nat = 1;
-    let i = OfNat(1);
-    let j = OfNat(784498053840983368637);
+    let a := bv(1, 2);
+    let b := bv(0, 2);
+    let k: ℕ := 5;
+    let l: ℕ := 1;
+    let i := OfNat(1);
+    let j := OfNat(784498053840983368637);
     bne(a, b)
-} == true { Refl() }
+} = true { Refl() }
 
 theorem base197: {
-    let a = bv(64529953229436652522268, 80);
-    let b = bv(1, 80);
-    let k: Nat = 0;
-    let l: Nat = 79;
-    let i = OfNat(1);
-    let j = OfNat(219);
-    BitVec::toInt(a)
-} == OfNat(64529953229436652522268) { Refl() }
+    let a := bv(64529953229436652522268, 80);
+    let b := bv(1, 80);
+    let k: ℕ := 0;
+    let l: ℕ := 79;
+    let i := OfNat(1);
+    let j := OfNat(219);
+    a.toInt()
+} = OfNat(64529953229436652522268) { Refl() }
 
 theorem base198: {
-    let a = bv(3, 2);
-    let b = bv(2, 2);
-    let k: Nat = 5;
-    let l: Nat = 1;
-    let i = OfNat(0);
-    let j = NegSucc(76);
+    let a := bv(3, 2);
+    let b := bv(2, 2);
+    let k: ℕ := 5;
+    let l: ℕ := 1;
+    let i := OfNat(0);
+    let j := NegSucc(76);
     i - j
-} == OfNat(77) { Refl() }
+} = OfNat(77) { Refl() }
 
 theorem base199: {
-    let a = bv(0, 0);
-    let b = bv(0, 0);
-    let k: Nat = 0;
-    let l: Nat = 1;
-    let i = NegSucc(32);
-    let j = OfNat(247860522435058758266);
+    let a := bv(0, 0);
+    let b := bv(0, 0);
+    let k: ℕ := 0;
+    let l: ℕ := 1;
+    let i := NegSucc(32);
+    let j := OfNat(247860522435058758266);
     k / l
-} == 0 { Refl() }
+} = 0 { Refl() }

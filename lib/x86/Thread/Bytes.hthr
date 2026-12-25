@@ -16,72 +16,72 @@ import x86::Std::List::{ List::foldl };
 
 namespace Nat {
     // Bit `i` of a number.
-    fn digitAt(x, i: Nat) → Bool {
+    fn digitAt(x, i: ℕ) → Bool {
         match i generalizing (x) {
-            Zero => BitVec::odd_bit(x),
-            Succ(j) => digitAt(BitVec::high_bits(x), j)
+            0 => BitVec::odd_bit(x),
+            j + 1 => digitAt(BitVec::high_bits(x), j)
         }
     }
 
-    theorem digitAt_zero(i: Nat): digitAt(0, i) == false {
+    theorem digitAt_zero(i: ℕ): digitAt(0, i) = false {
         match i {
-            Zero => Refl(),
-            Succ(j) => digitAt_zero(j)
+            0 => Refl(),
+            j + 1 => digitAt_zero(j)
         }
     }
 
-    theorem bit_ofNat(n, x, i: Nat, h: Lt(i, n)): Bits::bit(Bits::ofNat(n, x), i) == digitAt(x, i) {
-        match n generalizing (x, i, h) {
-            Zero => false_elim(no_index(i, h)),
-            Succ(m) => match i generalizing (h) {
-                Zero => Refl(),
-                Succ(j) => bit_ofNat(m, BitVec::high_bits(x), j, below_pred(j, m, h))
+    theorem bit_ofNat(n, x, i: ℕ, h: Lt(i, n)): Bits::ofNat(n, x).bit(i) = x.digitAt(i) {
+        match n {
+            0 => false_elim(no_index(i, h)),
+            m + 1 => match i {
+                0 => Refl(),
+                j + 1 => bit_ofNat(m, BitVec::high_bits(x), j, below_pred(j, m, h))
             }
         }
     }
 
     // A word below a number, one bit apart.
-    theorem below_cons({ k: Nat }, b: Bool, t: BitVec(k), v: Nat): BitVec::toNat(BCons(k, b, t)) + pow(2, Succ(k)) * v == (BitVec::toNat(t) + pow(2, k) * v) + (BitVec::toNat(t) + pow(2, k) * v) + of_bit(b) { map_eq(|p| BitVec::toNat(BCons(k, b, t)) + p * v, pow(2, Succ(k)), pow(2, k) + pow(2, k), pow_two_succ_add(k)).trans(halves(BitVec::toNat(t), pow(2, k), v, of_bit(b))) }
+    theorem below_cons({ k: ℕ }, b: Bool, t: BitVec(k), v: ℕ): BCons(k, b, t).toNat() + pow(2, Succ(k)) * v = (t.toNat() + pow(2, k) * v) + (t.toNat() + pow(2, k) * v) + of_bit(b) { map_eq(λ p => BCons(k, b, t).toNat() + p * v, pow(2, Succ(k)), pow(2, k) + pow(2, k), pow_two_succ_add(k)).trans(halves(t.toNat(), pow(2, k), v, of_bit(b))) }
 
     // The digits of a word that lies below a number.
-    theorem digit_low({ w: Nat }, x: BitVec(w), v, i: Nat, h: Lt(i, w)): digitAt(BitVec::toNat(x) + pow(2, w) * v, i) == Bits::bit(x, i) {
+    theorem digit_low({ w: ℕ }, x: BitVec(w), v, i: ℕ, h: Lt(i, w)): (x.toNat() + pow(2, w) * v).digitAt(i) = Bits::bit(x, i) {
         match x generalizing (i, h) {
             BNil => false_elim(no_index(i, h)),
-            BCons(k, b, t) with (ih) => match i generalizing (h) {
-                Zero => map_eq(BitVec::odd_bit, _, _, below_cons(b, t, v)).trans(BitVec::odd_bit_cons(_, b)),
-                Succ(j) => map_eq(|x| digitAt(BitVec::high_bits(x), j), _, _, below_cons(b, t, v)).trans(map_eq(|x| digitAt(x, j), _, _, BitVec::high_bits_cons(_, b)).trans(ih(j, below_pred(j, k, h))))
+            BCons(k, b, t) with (ih) => match i {
+                0 => map_eq(BitVec::odd_bit, _, _, below_cons(b, t, v)).trans(BitVec::odd_bit_cons(_, b)),
+                j + 1 => map_eq(λ x => BitVec::high_bits(x).digitAt(j), _, _, below_cons(b, t, v)).trans(map_eq(λ x => x.digitAt(j), _, _, BitVec::high_bits_cons(_, b)).trans(ih(j, below_pred(j, k, h))))
             }
         }
     }
 
-    theorem digit_high({ w: Nat }, x: BitVec(w), v, i: Nat): digitAt(BitVec::toNat(x) + pow(2, w) * v, w + i) == digitAt(v, i) {
+    theorem digit_high({ w: ℕ }, x: BitVec(w), v, i: ℕ): (x.toNat() + pow(2, w) * v).digitAt(w + i) = v.digitAt(i) {
         match x {
-            BNil => map_eq(|x| digitAt(x, i), 0 + 1 * v, v, one_times(v)),
+            BNil => map_eq(λ x => x.digitAt(i), 0 + 1 * v, v, one_times(v)),
             BCons(k, b, t) with (ih) => {
-                have half: BitVec::high_bits(BitVec::toNat(BCons(k, b, t)) + pow(2, Succ(k)) * v) == BitVec::toNat(t) + pow(2, k) * v = map_eq(BitVec::high_bits, _, _, below_cons(b, t, v)).trans(BitVec::high_bits_cons(_, b));
-                map_eq(|x| digitAt(x, k + i), _, _, half).trans(ih)
+                have half: BitVec::high_bits(BCons(k, b, t).toNat() + pow(2, Succ(k)) * v) = t.toNat() + pow(2, k) * v := map_eq(BitVec::high_bits, _, _, below_cons(b, t, v)).trans(BitVec::high_bits_cons(_, b));
+                map_eq(λ x => x.digitAt(k + i), _, _, half).trans(ih)
             }
         }
     }
 }
 
-theorem or_cases({ a, b: Bool }, h: (a || b) == true): Or::<a == true, b == true> {
-    match a generalizing (h) {
+theorem or_cases({ a, b: Bool }, h: (a || b) = true): a = true ∨ b = true {
+    match a {
         true => Inl(Refl()),
         false => Inr(h)
     }
 }
 
-theorem absent(b: Bool, h: b == true → false == true): b == false {
-    match b generalizing (h) {
+theorem absent(b: Bool, h: b = true → false = true): b = false {
+    match b {
         true => h(Refl()),
         false => Refl()
     }
 }
 
-theorem or_left({ a: Bool }, b: Bool, h: a == true): (a || b) == true { by rw(h) }
+theorem or_left({ a: Bool }, b: Bool, h: a = true): (a || b) = true { by rw(h) }
 
-theorem or_right({ b: Bool }, a: Bool, h: b == true): (a || b) == true {
+theorem or_right({ b: Bool }, a: Bool, h: b = true): (a || b) = true {
     match a {
         true => Refl(),
         false => h
@@ -89,75 +89,75 @@ theorem or_right({ b: Bool }, a: Bool, h: b == true): (a || b) == true {
 }
 
 namespace Bits {
-    theorem zero_byte(b: Nat): bit(bv(0, 8), b) == false { BitVec::bit_at_ofNat_zero(8, b) }
+    theorem zero_byte(b: ℕ): bit(bv(0, 8), b) = false { BitVec::bit_at_ofNat_zero(8, b) }
 
     // The number that a list of bytes stands for, lowest first.
-    fn number(bs: List<Byte>) → Nat { List::foldr(|x, v| toNat(x) + (pow(2, 8) * v), 0, bs) }
+    fn number(bs: List<Byte>) → ℕ { List::foldr(λ x v => x.toNat() + (pow(2, 8) * v), 0, bs) }
 
-    theorem number_digit(bs: List<Byte>, j, b: Nat, h: Lt(b, 8)): Nat::digitAt(number(bs), 8 * j + b) == bit(List::getD(bs, j, bv(0, 8)), b) {
-        match bs generalizing (j) {
-            Nil => Nat::digitAt_zero(8 * j + b).trans(zero_byte(b).symm),
-            Cons(x, rest) => match j {
-                Zero => Nat::digit_low(x, number(rest), b, h),
-                Succ(k) => {
-                    have index: 8 * Succ(k) + b == 8 + (8 * k + b) = next_byte(k, b);
-                    map_eq(|i| Nat::digitAt(number(Cons(x, rest)), i), _, _, index).trans(Nat::digit_high(x, number(rest), 8 * k + b).trans(number_digit(rest, k, b, h)))
+    theorem number_digit(bs: List<Byte>, j, b: ℕ, h: Lt(b, 8)): number(bs).digitAt(8 * j + b) = bit(bs.getD(j, bv(0, 8)), b) {
+        match bs {
+            [] => Nat::digitAt_zero(8 * j + b).trans(zero_byte(b).symm),
+            [x, ..rest] => match j {
+                0 => Nat::digit_low(x, number(rest), b, h),
+                k + 1 => {
+                    have index: 8 * Succ(k) + b = 8 + (8 * k + b) := next_byte(k, b);
+                    map_eq(λ i => number([x, ..rest]).digitAt(i), _, _, index).trans(Nat::digit_high(x, number(rest), 8 * k + b).trans(number_digit(rest, k, b, h)))
                 }
             }
         }
     }
 
-    theorem ofBytes_bit(n: Nat, bs: List<Byte>, j, b: Nat, h: Lt(b, 8), fits: Lt(8 * j + b, n)): bit(ofBytes(n, bs), 8 * j + b) == bit(List::getD(bs, j, bv(0, 8)), b) { Nat::bit_ofNat(n, number(bs), 8 * j + b, fits).trans(number_digit(bs, j, b, h)) }
+    theorem ofBytes_bit(n: ℕ, bs: List<Byte>, j, b: ℕ, h: Lt(b, 8), fits: Lt(8 * j + b, n)): ofBytes(n, bs).bit(8 * j + b) = bit(bs.getD(j, bv(0, 8)), b) { Nat::bit_ofNat(n, number(bs), 8 * j + b, fits).trans(number_digit(bs, j, b, h)) }
 
-    theorem shr_bit({ n: Nat }, x: Bits(n), c, i: Nat): bit(x >> c, i) == bit(x, c + i) {
+    theorem shr_bit({ n: ℕ }, x: Bits(n), c, i: ℕ): (x >> c).bit(i) = x.bit(c + i) {
         match le_total(c, n) {
-            Inl(h) => BitVec::bit_at_shift_right(n, x, min(c, n), i).trans(map_eq(|k: Nat| BitVec::bit_at(x, k + i), min(c, n), c, min_eq_l(c, n, h))),
-            Inr(h) => BitVec::bit_at_shift_right(n, x, min(c, n), i).trans(map_eq(|k: Nat| BitVec::bit_at(x, k + i), min(c, n), n, min_eq_r(c, n, h)).trans(BitVec::bit_at_ge(n, x, n + i, le_add_l(n, i)).trans(BitVec::bit_at_ge(n, x, c + i, beyond(n, c, i, h)).symm)))
+            Inl(h) => BitVec::bit_at_shift_right(n, x, min(c, n), i).trans(map_eq(λ(k: ℕ) => x.bit_at(k + i), min(c, n), c, min_eq_l(c, n, h))),
+            Inr(h) => BitVec::bit_at_shift_right(n, x, min(c, n), i).trans(map_eq(λ(k: ℕ) => x.bit_at(k + i), min(c, n), n, min_eq_r(c, n, h)).trans(BitVec::bit_at_ge(n, x, n + i, le_add_l(n, i)).trans(BitVec::bit_at_ge(n, x, c + i, beyond(n, c, i, h)).symm)))
         }
     }
 
-    theorem zext_bit({ n: Nat }, m: Nat, x: Bits(n), i: Nat, h: Lt(i, m)): bit(zext(m, x), i) == bit(x, i) { BitVec::bit_at_resize(x, m, i, h) }
+    theorem zext_bit({ n: ℕ }, m: ℕ, x: Bits(n), i: ℕ, h: Lt(i, m)): zext(m, x).bit(i) = x.bit(i) { BitVec::bit_at_resize(x, m, i, h) }
 
-    theorem lane_bit({ n: Nat }, x: Bits(n), k, b: Nat, h: Lt(b, 8)): bit(lane(x, 8, k), b) == bit(x, 8 * k + b) { zext_bit(8, x >>(8 * k), b, h).trans(shr_bit(x, 8 * k, b)) }
+    theorem lane_bit({ n: ℕ }, x: Bits(n), k, b: ℕ, h: Lt(b, 8)): x.lane(8, k).bit(b) = x.bit(8 * k + b) { zext_bit(8, x >>(8 * k), b, h).trans(shr_bit(x, 8 * k, b)) }
 
-    theorem shl_low({ n: Nat }, x: Bits(n), c, i: Nat, h: Lt(i, n), g: Lt(i, c)): bit(x << c, i) == false { BitVec::bit_at_shift_left_lt(n, x, min(c, n), i, h, le_min(c, n, Succ(i), g, h)) }
+    theorem shl_low({ n: ℕ }, x: Bits(n), c, i: ℕ, h: Lt(i, n), g: Lt(i, c)): (x << c).bit(i) = false { BitVec::bit_at_shift_left_lt(n, x, min(c, n), i, h, le_min(c, n, Succ(i), g, h)) }
 
-    theorem shl_high({ n: Nat }, x: Bits(n), c, i: Nat, h: Lt(c + i, n)): bit(x << c, c + i) == bit(x, i) { map_eq(|k: Nat| BitVec::bit_at(BitVec::shift_left(x, k), c + i), min(c, n), c, min_eq_l(c, n, le_of_lt(c, n, left_below(c, i, n, h)))).trans(BitVec::bit_at_shift_left_add(n, x, c, i, h)) }
+    theorem shl_high({ n: ℕ }, x: Bits(n), c, i: ℕ, h: Lt(c + i, n)): (x << c).bit(c + i) = x.bit(i) { map_eq(λ(k: ℕ) => x.shift_left(k).bit_at(c + i), min(c, n), c, min_eq_l(c, n, le_of_lt(c, n, left_below(c, i, n, h)))).trans(BitVec::bit_at_shift_left_add(n, x, c, i, h)) }
 
     // The bytes `bs` placed at byte `k` of a word, as a load of one piece does.
-    fn placed(n: Nat, bs: List<Byte>, k, len: Nat) → Bits(n) { zext(n, ofBytes(8 * len, bs)) << (8 * k) }
+    fn placed(n: ℕ, bs: List<Byte>, k, len: ℕ) → Bits(n) { zext(n, ofBytes(8 * len, bs)) << (8 * k) }
 
-    theorem placed_below(n: Nat, bs: List<Byte>, k, len, j, b: Nat, h: Lt(b, 8), fits: Lt(8 * j + b, n), g: Lt(j, k)): bit(placed(n, bs, k, len), 8 * j + b) == false { shl_low(zext(n, ofBytes(8 * len, bs)), 8 * k, 8 * j + b, fits, byte_before(j, k, b, g, h)) }
+    theorem placed_below(n: ℕ, bs: List<Byte>, k, len, j, b: ℕ, h: Lt(b, 8), fits: Lt(8 * j + b, n), g: Lt(j, k)): placed(n, bs, k, len).bit(8 * j + b) = false { shl_low(zext(n, ofBytes(8 * len, bs)), 8 * k, 8 * j + b, fits, byte_before(j, k, b, g, h)) }
 
-    theorem placed_from(n: Nat, bs: List<Byte>, k, len, d, b: Nat, fits: Lt(8 * (k + d) + b, n)): bit(placed(n, bs, k, len), 8 * (k + d) + b) == bit(ofBytes(8 * len, bs), 8 * d + b) {
-        have index: 8 * (k + d) + b == 8 * k + (8 * d + b) = byte_shift(k, d, b);
-        have fits': Lt(8 * k + (8 * d + b), n) = eq_subst_r(|i| Lt(i, n), index, fits);
-        map_eq(bit(placed(n, bs, k, len)), _, _, index).trans(shl_high(zext(n, ofBytes(8 * len, bs)), 8 * k, 8 * d + b, fits').trans(zext_bit(n, ofBytes(8 * len, bs), 8 * d + b, right_below(8 * k, 8 * d + b, n, fits'))))
+    theorem placed_from(n: ℕ, bs: List<Byte>, k, len, d, b: ℕ, fits: Lt(8 * (k + d) + b, n)): placed(n, bs, k, len).bit(8 * (k + d) + b) = ofBytes(8 * len, bs).bit(8 * d + b) {
+        have index: 8 * (k + d) + b = 8 * k + (8 * d + b) := byte_shift(k, d, b);
+        have fits': Lt(8 * k + (8 * d + b), n) := eq_subst_r(λ i => Lt(i, n), index, fits);
+        map_eq(placed(n, bs, k, len).bit(), _, _, index).trans(shl_high(zext(n, ofBytes(8 * len, bs)), 8 * k, 8 * d + b, fits').trans(zext_bit(n, ofBytes(8 * len, bs), 8 * d + b, right_below(8 * k, 8 * d + b, n, fits'))))
     }
 
-    theorem placed_in(n: Nat, bs: List<Byte>, k, len, d, b: Nat, h: Lt(b, 8), fits: Lt(8 * (k + d) + b, n), g: Lt(d, len)): bit(placed(n, bs, k, len), 8 * (k + d) + b) == bit(List::getD(bs, d, bv(0, 8)), b) { placed_from(n, bs, k, len, d, b, fits).trans(ofBytes_bit(8 * len, bs, d, b, h, byte_before(d, len, b, g, h))) }
+    theorem placed_in(n: ℕ, bs: List<Byte>, k, len, d, b: ℕ, h: Lt(b, 8), fits: Lt(8 * (k + d) + b, n), g: Lt(d, len)): placed(n, bs, k, len).bit(8 * (k + d) + b) = bit(bs.getD(d, bv(0, 8)), b) { placed_from(n, bs, k, len, d, b, fits).trans(ofBytes_bit(8 * len, bs, d, b, h, byte_before(d, len, b, g, h))) }
 
-    theorem placed_above(n: Nat, bs: List<Byte>, k, len, d, b: Nat, fits: Lt(8 * (k + d) + b, n), g: Le(len, d)): bit(placed(n, bs, k, len), 8 * (k + d) + b) == false { placed_from(n, bs, k, len, d, b, fits).trans(BitVec::bit_at_ge(8 * len, ofBytes(8 * len, bs), 8 * d + b, byte_beyond(len, d, b, g))) }
+    theorem placed_above(n: ℕ, bs: List<Byte>, k, len, d, b: ℕ, fits: Lt(8 * (k + d) + b, n), g: Le(len, d)): placed(n, bs, k, len).bit(8 * (k + d) + b) = false { placed_from(n, bs, k, len, d, b, fits).trans(BitVec::bit_at_ge(8 * len, ofBytes(8 * len, bs), 8 * d + b, byte_beyond(len, d, b, g))) }
 
     // A bit of the union of several words, each of which has only bits of the whole.
-    theorem union_bit({ n: Nat }, i: Nat, whole: Bool, ws: List<Bits(n)>, w: Bits(n), within: bit(w, i) == true → whole == true, each: (x: Bits(n)) → Member<_>(x, ws) → bit(x, i) == true → whole == true, some: whole == true → Or::<bit(w, i) == true, Sigma(|x: Bits(n)| Pair<Member<_>(x, ws), bit(x, i) == true>)>): bit(List::foldl(|a, b| a | b, w, ws), i) == whole {
-        match ws generalizing (w, within, each, some) {
-            Nil => match whole generalizing (within, some) {
+    theorem union_bit({ n: ℕ }, i: ℕ, whole: Bool, ws: List<Bits(n)>, w: Bits(n), within: w.bit(i) → whole = true, each: (x: Bits(n)) → Member<_>(x, ws) → x.bit(i) → whole = true, some: whole = true → w.bit(i) ∨ Sigma(λ(x: Bits(n)) => Member<_>(x, ws) × x.bit(i))): List::foldl(λ a b => a | b, w, ws).bit(i) = whole {
+        match ws {
+            [] => match whole {
                 true => match some(Refl()) {
                     Inl(h) => h,
                     Inr(h) => Member::none(h.snd.fst)
                 },
-                false => absent(bit(w, i), within)
+                false => absent(w.bit(i), within)
             },
-            Cons(x, rest) => {
-                have joint: bit(w | x, i) == (bit(w, i) || bit(x, i)) = BitVec::bit_at_bor(n, w, x, i);
-                union_bit(i, whole, rest, w | x, |h| match or_cases(joint.symm.trans(h)) {
+            [x, ..rest] => {
+                have joint: (w | x).bit(i) = (w.bit(i) || x.bit(i)) := BitVec::bit_at_bor(n, w, x, i);
+                union_bit(i, whole, rest, w | x, λ h => match or_cases(joint.symm.trans(h)) {
                     Inl(h) => within(h),
                     Inr(h) => each(x, Member::head(rest), h)
-                }, |y, my, h| each(y, Member::tail(x, rest, my), h), |h| match some(h) {
-                    Inl(h) => Inl(joint.trans(or_left(bit(x, i), h))),
+                }, λ y my h => each(y, Member::tail(x, rest, my), h), λ h => match some(h) {
+                    Inl(h) => Inl(joint.trans(or_left(x.bit(i), h))),
                     Inr(h) => match Member::cases(h.snd.fst) {
-                        Inl(e) => Inl(joint.trans(or_right(bit(w, i), eq_subst_r(|y| bit(y, i) == true, e, h.snd.snd)))),
+                        Inl(e) => Inl(joint.trans(or_right(w.bit(i), eq_subst_r(λ y => y.bit(i), e, h.snd.snd)))),
                         Inr(my) => Inr((h.fst, (my, h.snd.snd)))
                     }
                 })

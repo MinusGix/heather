@@ -20,26 +20,26 @@ inductive Ctx {
 // Recursors fire only at the application ending in the major premise.
 inductive Rule {
     Rigid,
-    Eta(fields: Nat),
+    Eta(fields: ℕ),
     Delta(body: Expr),
-    Recursor(prefix: Nat, indices: Nat),
-    Projection(builder: Nat, target: Nat, rhs: Expr),
-    Constructor(rec: Nat, fields: Nat, rhs: Expr),
+    Recursor(prefix: ℕ, indices: ℕ),
+    Projection(builder: ℕ, target: ℕ, rhs: Expr),
+    Constructor(rec: ℕ, fields: ℕ, rhs: Expr),
 }
 
 inductive Table {
     Vacant,
-    Entry(index: Nat, value: Expr, universes: Nat, rule: Rule, older: Table)
+    Entry(index: ℕ, value: Expr, universes: ℕ, rule: Rule, older: Table)
 }
 
-fn resolve(tab: Table, i: Nat, ls: Levels, u: Nat) → Result<Expr, CheckErr> {
+fn resolve(tab: Table, i: ℕ, ls: Levels, u: ℕ) → Result<Expr, CheckErr> {
     match tab {
         Vacant => Err(Unknown),
         Entry(j, t, n, _, _) with (previous) => match byte_eq(i, j) {
             false => previous,
             true => match both(byte_eq(arity(ls), n), levels_ok(ls, u)) {
                 false => Err(BadLevel),
-                true => match scoped(instantiate(t, ls), u, |a: Nat| true) {
+                true => match scoped(instantiate(t, ls), u, λ(a: ℕ) => true) {
                     false => Err(BadLevel),
                     true => Ok(instantiate(t, ls)),
                 },
@@ -48,7 +48,7 @@ fn resolve(tab: Table, i: Nat, ls: Levels, u: Nat) → Result<Expr, CheckErr> {
     }
 }
 
-fn rule_of(tab: Table, i: Nat) → Rule {
+fn rule_of(tab: Table, i: ℕ) → Rule {
     match tab {
         Vacant => Rigid,
         Entry(j, _, _, r, _) with (previous) => match byte_eq(i, j) {
@@ -58,19 +58,19 @@ fn rule_of(tab: Table, i: Nat) → Rule {
     }
 }
 
-fn size(c: Ctx) → Nat {
+fn size(c: Ctx) → ℕ {
     match c {
         Closed => 0,
         CBind(_, _) with (n) => Succ(n)
     }
 }
 
-fn slot(c: Ctx, i: Nat) → Expr {
+fn slot(c: Ctx, i: ℕ) → Expr {
     match c generalizing (i) {
         Closed => Unresolved(0, Done),
         CBind(t, _) with (go) => match i {
-            Zero => t,
-            Succ(j) => go(j)
+            0 => t,
+            j + 1 => go(j)
         },
     }
 }
@@ -89,13 +89,13 @@ fn spine(e: Expr) → Spine {
     }
 }
 
-fn fire(g: Table, rec: Nat, ls: Levels, args: Ctx, indices: Nat, major: Spine) → Result<Expr, CheckErr> {
+fn fire(g: Table, rec: ℕ, ls: Levels, args: Ctx, indices: ℕ, major: Spine) → Result<Expr, CheckErr> {
     match major {
         SpineOf(h, fields) => match h {
             Const(i, _) => match rule_of(g, i) {
                 Constructor(r, k, rhs) => match same(r, rec) {
                     false => Err(Unknown),
-                    true => Ok(walk(rhs, |l: LevelExpr| specialize(l, ls), |d: Nat, j: Nat| match le(d, j) {
+                    true => Ok(walk(rhs, λ(l: LevelExpr) => specialize(l, ls), λ(d: ℕ, j: ℕ) => match le(d, j) {
                         false => Var(j),
                         true => shift(match le(Succ(subtract(j, d)), k) {
                             true => slot(fields, subtract(j, d)),
@@ -112,12 +112,12 @@ fn fire(g: Table, rec: Nat, ls: Levels, args: Ctx, indices: Nat, major: Spine) �
 
 // The projection RHS is open over all Corec arguments, including
 // indices and seed. Only a matching builder exposes an observation.
-fn observe(builder: Nat, rhs: Expr, major: Spine) → Result<Expr, CheckErr> {
+fn observe(builder: ℕ, rhs: Expr, major: Spine) → Result<Expr, CheckErr> {
     match major {
         SpineOf(h, args) => match h {
             Const(i, ls) => match same(i, builder) {
                 false => Err(Unknown),
-                true => Ok(walk(rhs, |l: LevelExpr| specialize(l, ls), |d: Nat, j: Nat| match le(d, j) {
+                true => Ok(walk(rhs, λ(l: LevelExpr) => specialize(l, ls), λ(d: ℕ, j: ℕ) => match le(d, j) {
                     false => Var(j),
                     true => shift(slot(args, subtract(j, d)), d, 0),
                 }, 0)),
@@ -158,10 +158,10 @@ fn reduce_app(env: Table, f, x: Expr, go: Expr → Expr) → Expr {
 
 // Fuel bounds head descent and contraction depth. Exhaustion leaves a
 // residual term, so conversion may miss equalities but never assumes one.
-fn whnf(env: Table, fuel: Nat, e: Expr) → Expr {
+fn whnf(env: Table, fuel: ℕ, e: Expr) → Expr {
     match fuel generalizing (e) {
-        Zero => e,
-        Succ(k) with (go) => match e {
+        0 => e,
+        k + 1 with (go) => match e {
             App(f, x) => reduce_app(env, go(f), x, go),
             Const(i, ls) => match rule_of(env, i) {
                 Delta(body) => go(instantiate(body, ls)),
@@ -210,10 +210,10 @@ fn apply_terms(f: Expr, xs: Ctx) → Expr {
 
 // Compare open Id endpoints at a record carrier by rebuilding both
 // from their projections. Use the normalizer's remaining fuel per field.
-fn rebuild_term(n, base: Nat, ls: Levels, args: Ctx, x: Expr, reduce: Expr → Expr) → Expr {
+fn rebuild_term(n, base: ℕ, ls: Levels, args: Ctx, x: Expr, reduce: Expr → Expr) → Expr {
     match n {
-        Zero => apply_terms(Const(Succ(base), ls), args),
-        Succ(j) with (prev) => App(prev, reduce(App(apply_terms(Const(plus(Succ(Succ(base)), j), ls), args), x))),
+        0 => apply_terms(Const(Succ(base), ls), args),
+        j + 1 with (prev) => App(prev, reduce(App(apply_terms(Const(plus(Succ(Succ(base)), j), ls), args), x))),
     }
 }
 
@@ -229,10 +229,10 @@ fn eta_id(env: Table, t, x, y: Expr, reduce: Expr → Expr) → Expr {
 
 // Reduce at each head before descending, including both Id endpoints.
 // The depth bound makes this a conservative test even on open terms.
-fn normalize(env: Table, fuel: Nat, e: Expr) → Expr {
+fn normalize(env: Table, fuel: ℕ, e: Expr) → Expr {
     match fuel generalizing (e) {
-        Zero => e,
-        Succ(k) with (go) => match whnf(env, Succ(k), e) {
+        0 => e,
+        k + 1 with (go) => match whnf(env, Succ(k), e) {
             Pi(a, b) => Pi(go(a), go(b)),
             Lam(a, b) => Lam(go(a), go(b)),
             Sigma(a, b) => Sigma(go(a), go(b)),
@@ -274,35 +274,35 @@ inductive Value {
     Closure(body: Expr, locals: Value),
     Packed(x: Value),
     Reflexive,
-    Global(i: Nat, ls: Levels, args: Value, count: Nat),
+    Global(i: ℕ, ls: Levels, args: Value, count: ℕ),
     Number(w: Digits),
     Natural,
 }
 
-fn fetch(v: Value, i: Nat) → Value {
+fn fetch(v: Value, i: ℕ) → Value {
     match v generalizing (i) {
         PushV(x, _) with (_, rest) => match i {
-            Zero => x,
-            Succ(j) => rest(j)
+            0 => x,
+            j + 1 => rest(j)
         },
         _ => Stuck,
     }
 }
 
-fn drop_args(n: Nat, v: Value) → Value {
+fn drop_args(n: ℕ, v: Value) → Value {
     match n generalizing (v) {
-        Zero => v,
-        Succ(_) with (go) => match v {
+        0 => v,
+        _ + 1 with (go) => match v {
             PushV(_, t) => go(t),
             _ => Stuck
         },
     }
 }
 
-fn bind_fields(n: Nat, v, tail: Value) → Value {
+fn bind_fields(n: ℕ, v, tail: Value) → Value {
     match n generalizing (v) {
-        Zero => tail,
-        Succ(_) with (go) => match v {
+        0 => tail,
+        _ + 1 with (go) => match v {
             PushV(x, t) => PushV(x, go(t)),
             _ => Stuck
         },
@@ -342,10 +342,10 @@ fn apply_value(g: Table, f, x: Value, go: Expr → Value → Value) → Value {
     }
 }
 
-fn evaluate(g: Table, fuel: Nat, e: Expr, locals: Value) → Value {
+fn evaluate(g: Table, fuel: ℕ, e: Expr, locals: Value) → Value {
     match fuel generalizing (e, locals) {
-        Zero => Stuck,
-        Succ(_) with (go) => match e {
+        0 => Stuck,
+        _ + 1 with (go) => match e {
             Var(i) => fetch(locals, i),
             Lam(_, b) => Closure(b, locals),
             App(f, x) => apply_value(g, go(f, locals), go(x, locals), go),
@@ -466,10 +466,10 @@ fn same_endpoint(g: Table, x, y: Expr) → Bool {
     }
 }
 
-fn normalized_eq(g: Table, fuel: Nat, x, y: Expr) → Bool {
+fn normalized_eq(g: Table, fuel: ℕ, x, y: Expr) → Bool {
     match fuel generalizing (x, y) {
-        Zero => expr_eq(x, y),
-        Succ(_) with (next) => match x {
+        0 => expr_eq(x, y),
+        _ + 1 with (next) => match x {
             Pi(t, b) => match y {
                 Pi(u, d) => both(expr_eq(t, u), next(b, d)),
                 _ => false,
@@ -484,7 +484,7 @@ fn normalized_eq(g: Table, fuel: Nat, x, y: Expr) → Bool {
 }
 
 // De Bruijn indices account for alpha. Endpoint comparison uses the Id carrier.
-fn conv(env: Table, fuel: Nat, x, y: Expr) → Bool {
+fn conv(env: Table, fuel: ℕ, x, y: Expr) → Bool {
     match expr_eq(x, y) {
         true => true,
         false => match closed_id(env, x, y) {
@@ -494,12 +494,12 @@ fn conv(env: Table, fuel: Nat, x, y: Expr) → Bool {
     }
 }
 
-fn ctx_lookup(c: Ctx, i: Nat) → Result<Expr, CheckErr> {
+fn ctx_lookup(c: Ctx, i: ℕ) → Result<Expr, CheckErr> {
     match c generalizing (i) {
         Closed => Err(Unbound),
         CBind(t, rest) with (go) => match i {
-            Zero => Ok(shift(t, 1, 0)),
-            Succ(j) => match go(j) {
+            0 => Ok(shift(t, 1, 0)),
+            j + 1 => match go(j) {
                 Ok(a) => Ok(shift(a, 1, 0)),
                 Err(r) => Err(r),
             },
@@ -622,7 +622,7 @@ fn infer_empty(env: Table, proof: Result<Expr, CheckErr>) → Result<Expr, Check
     }
 }
 
-fn infer(env: Table, u: Nat, e: Expr, c: Ctx) → Result<Expr, CheckErr> {
+fn infer(env: Table, u: ℕ, e: Expr, c: Ctx) → Result<Expr, CheckErr> {
     match e generalizing (c) {
         Unresolved(_, _) => Err(Unknown),
         Var(i) => ctx_lookup(c, i),
@@ -672,16 +672,16 @@ fn infer(env: Table, u: Nat, e: Expr, c: Ctx) → Result<Expr, CheckErr> {
 }
 
 // As in Checker::check the context and target are assumed well formed.
-fn check(u: Nat, e, t: Expr, c: Ctx) → Result<Expr, CheckErr> { expect(Vacant, infer(Vacant, u, e, c), t, Ok(t)) }
+fn check(u: ℕ, e, t: Expr, c: Ctx) → Result<Expr, CheckErr> { expect(Vacant, infer(Vacant, u, e, c), t, Ok(t)) }
 
 // Admit a closed definition only after checking its annotation and body
 // against the preceding signature. Only reducible definitions unfold.
-fn admit(env: Table, i, u: Nat, t, body: Expr, flag: Nat) → Result<Table, CheckErr> {
+fn admit(env: Table, i, u: ℕ, t, body: Expr, flag: ℕ) → Result<Table, CheckErr> {
     match sorted(env, infer(env, u, t, Closed), expect(env, infer(env, u, body, Closed), t, Ok(t))) {
         Err(e) => Err(e),
         Ok(a) => Ok(Entry(i, a, u, match flag {
-            Zero => Rigid,
-            Succ(_) => Delta(body)
+            0 => Rigid,
+            _ + 1 => Delta(body)
         }, env)),
     }
 }
@@ -703,17 +703,17 @@ fn append_ctx(outer, inner: Ctx) → Ctx {
     }
 }
 
-fn variables(f: Expr, n, depth: Nat) → Expr {
+fn variables(f: Expr, n, depth: ℕ) → Expr {
     match n generalizing (depth) {
-        Zero => f,
-        Succ(_) with (go) => App(go(Succ(depth)), Var(depth)),
+        0 => f,
+        _ + 1 with (go) => App(go(Succ(depth)), Var(depth)),
     }
 }
 
-fn params_ls(u, start: Nat) → Levels {
+fn params_ls(u, start: ℕ) → Levels {
     match u generalizing (start) {
-        Zero => NoneL,
-        Succ(_) with (go) => MoreL(Atom(start, Done), go(Succ(start))),
+        0 => NoneL,
+        _ + 1 with (go) => MoreL(Atom(start, Done), go(Succ(start))),
     }
 }
 
@@ -729,7 +729,7 @@ fn close_child(c: Ctx, body: Expr, call: Bool) → Expr {
 
 // Insert extra binders outside the first r fields and later binders
 // immediately inside them, preserving local telescope variables.
-fn rebase(xs: Ctx, extra, r, later: Nat, tele: Bool) → Ctx {
+fn rebase(xs: Ctx, extra, r, later: ℕ, tele: Bool) → Ctx {
     match xs {
         Closed => Closed,
         CBind(t, rest) with (prev) => match tele {
@@ -739,7 +739,7 @@ fn rebase(xs: Ctx, extra, r, later: Nat, tele: Bool) → Ctx {
     }
 }
 
-fn small_type(g: Table, u: Nat, c: Ctx, t: Expr, bound: LevelExpr, limited: Bool) → Bool {
+fn small_type(g: Table, u: ℕ, c: Ctx, t: Expr, bound: LevelExpr, limited: Bool) → Bool {
     match term_head(g, infer(g, u, t, c)) {
         Err(_) => false,
         Ok(a) => match a {
@@ -752,7 +752,7 @@ fn small_type(g: Table, u: Nat, c: Ctx, t: Expr, bound: LevelExpr, limited: Bool
     }
 }
 
-fn domains(g: Table, u: Nat, outer, ts: Ctx, l: LevelExpr, limited: Bool) → Bool {
+fn domains(g: Table, u: ℕ, outer, ts: Ctx, l: LevelExpr, limited: Bool) → Bool {
     match ts {
         Closed => true,
         CBind(t, prev) with (ok) => both(ok, small_type(g, u, append_ctx(outer, prev), t, l, limited)),
@@ -762,7 +762,7 @@ fn domains(g: Table, u: Nat, outer, ts: Ctx, l: LevelExpr, limited: Bool) → Bo
 inductive Fields {
     NoFields,
     Plain(t: Expr, prev: Fields),
-    Recursive(member: Nat, tele: Ctx, indices: Ctx, prev: Fields),
+    Recursive(member: ℕ, tele: Ctx, indices: Ctx, prev: Fields),
 }
 
 inductive Ctors {
@@ -775,7 +775,7 @@ inductive Members {
     Member(indices: Ctx, sort: LevelExpr, ctors: Ctors, rest: Members)
 }
 
-fn field_count(fs: Fields) → Nat {
+fn field_count(fs: Fields) → ℕ {
     match fs {
         NoFields => 0,
         Plain(_, _) with (n) => Succ(n),
@@ -783,50 +783,50 @@ fn field_count(fs: Fields) → Nat {
     }
 }
 
-fn ctor_count(cs: Ctors) → Nat {
+fn ctor_count(cs: Ctors) → ℕ {
     match cs {
         NoCtors => 0,
         Ctor(_, _, _) with (n) => Succ(n)
     }
 }
 
-fn total(ms: Members) → Nat {
+fn total(ms: Members) → ℕ {
     match ms {
         NoMembers => 0,
         Member(_, _, cs, _) with (n) => plus(n, ctor_count(cs))
     }
 }
 
-fn index_count(ms: Members, i: Nat) → Nat {
+fn index_count(ms: Members, i: ℕ) → ℕ {
     match ms generalizing (i) {
         NoMembers => 161,
         Member(ix, _, _, _) with (go) => match i {
-            Zero => size(ix),
-            Succ(j) => go(j)
+            0 => size(ix),
+            j + 1 => go(j)
         },
     }
 }
 
 // Raw terms cannot mention this block or any recursive child. Track
 // forbidden variables through both field and local binders.
-fn allowed(fs: Fields, j: Nat) → Bool {
+fn allowed(fs: Fields, j: ℕ) → Bool {
     match fs generalizing (j) {
         NoFields => true,
         Plain(_, _) with (go) => match j {
-            Zero => true,
-            Succ(i) => go(i)
+            0 => true,
+            i + 1 => go(i)
         },
         Recursive(_, _, _, _) with (go) => match j {
-            Zero => false,
-            Succ(i) => go(i)
+            0 => false,
+            i + 1 => go(i)
         },
     }
 }
 
-fn raw(ts: Ctx, fs: Fields, base, u, depth: Nat, tele: Bool) → Bool {
+fn raw(ts: Ctx, fs: Fields, base, u, depth: ℕ, tele: Bool) → Bool {
     match ts {
         Closed => true,
-        CBind(t, prev) with (ok) => both(ok, scoped(walk(t, |l: LevelExpr| l, |d: Nat, i: Nat| match le(d, i) {
+        CBind(t, prev) with (ok) => both(ok, scoped(walk(t, λ(l: LevelExpr) => l, λ(d: ℕ, i: ℕ) => match le(d, i) {
             false => Var(i),
             true => match allowed(fs, subtract(i, d)) {
                 true => Var(i),
@@ -835,11 +835,11 @@ fn raw(ts: Ctx, fs: Fields, base, u, depth: Nat, tele: Bool) → Bool {
         }, match tele {
             true => size(prev),
             false => depth
-        }), u, |i: Nat| at_most(Succ(i), base))),
+        }), u, λ(i: ℕ) => at_most(Succ(i), base))),
     }
 }
 
-fn raw_fields(fs: Fields, ms: Members, base, u: Nat) → Bool {
+fn raw_fields(fs: Fields, ms: Members, base, u: ℕ) → Bool {
     match fs {
         NoFields => true,
         Plain(t, prev) with (ok) => both(ok, raw(CBind(t, Closed), prev, base, u, 0, false)),
@@ -847,7 +847,7 @@ fn raw_fields(fs: Fields, ms: Members, base, u: Nat) → Bool {
     }
 }
 
-fn field_types(fs: Fields, base, p, u: Nat) → Ctx {
+fn field_types(fs: Fields, base, p, u: ℕ) → Ctx {
     match fs {
         NoFields => Closed,
         Plain(t, _) with (prev) => CBind(t, prev),
@@ -857,24 +857,24 @@ fn field_types(fs: Fields, base, p, u: Nat) → Ctx {
 
 // One induction hypothesis per recursive field, after all fields.
 // The same traversal builds the recursive calls in the computation rule.
-fn rec_indices(ix: Ctx, extra, r, later, depth: Nat) → Ctx {
+fn rec_indices(ix: Ctx, extra, r, later, depth: ℕ) → Ctx {
     match ix {
         Closed => Closed,
         CBind(t, _) with (rest) => CBind(shift(shift(t, extra, plus(r, depth)), later, depth), rest),
     }
 }
 
-fn hypothesis(f: Expr, tele, ix: Ctx, extra, r, later: Nat, call: Bool) → Expr { close_child(rebase(tele, extra, r, later, true), App(apply_terms(f, rec_indices(ix, extra, r, later, size(tele))), variables(Var(plus(Nat::pred(later), size(tele))), size(tele), 0)), call) }
+fn hypothesis(f: Expr, tele, ix: Ctx, extra, r, later: ℕ, call: Bool) → Expr { close_child(rebase(tele, extra, r, later, true), App(apply_terms(f, rec_indices(ix, extra, r, later, size(tele))), variables(Var(plus(later.pred(), size(tele))), size(tele), 0)), call) }
 
-fn hypotheses(fs: Fields, fields: Ctx, m: Nat) → Ctx {
+fn hypotheses(fs: Fields, fields: Ctx, m: ℕ) → Ctx {
     match fs {
         NoFields => fields,
         Plain(_, _) with (args) => args,
-        Recursive(i, tele, ix, prev) with (args) => CBind(hypothesis(Var(plus(plus(size(args), size(tele)), subtract(Nat::pred(m), i))), tele, ix, m, field_count(prev), subtract(size(args), field_count(prev)), false), args),
+        Recursive(i, tele, ix, prev) with (args) => CBind(hypothesis(Var(plus(plus(size(args), size(tele)), subtract(m.pred(), i))), tele, ix, m, field_count(prev), subtract(size(args), field_count(prev)), false), args),
     }
 }
 
-fn computation(fs: Fields, start: Expr, first, u, prefix, p, k: Nat) → Expr {
+fn computation(fs: Fields, start: Expr, first, u, prefix, p, k: ℕ) → Expr {
     match fs {
         NoFields => start,
         Plain(_, _) with (rhs) => rhs,
@@ -882,7 +882,7 @@ fn computation(fs: Fields, start: Expr, first, u, prefix, p, k: Nat) → Expr {
     }
 }
 
-fn minor(args, results: Ctx, ctor: Expr, p, m, i, k: Nat) → Expr { close_pi(args, App(apply_terms(Var(plus(size(args), subtract(Nat::pred(m), i))), rebase(results, m, k, subtract(size(args), k), false)), variables(variables(ctor, p, plus(m, size(args))), k, subtract(size(args), k)))) }
+fn minor(args, results: Ctx, ctor: Expr, p, m, i, k: ℕ) → Expr { close_pi(args, App(apply_terms(Var(plus(size(args), subtract(m.pred(), i))), rebase(results, m, k, subtract(size(args), k), false)), variables(variables(ctor, p, plus(m, size(args))), k, subtract(size(args), k)))) }
 
 // Global layout: m families, count constructors, m recursors.
 // Each recursor has p parameters, m motives, count minors, then the
@@ -895,40 +895,40 @@ inductive Build {
 
 // Wire depths cover only the input DAG. Closing telescopes and applying
 // heads creates fresh paths, including paths through the original domains.
-fn within_depth(e: Expr, remaining: Nat) → Bool {
+fn within_depth(e: Expr, remaining: ℕ) → Bool {
     match e generalizing (remaining) {
-        Pi(_, _) with (a, b) => both(a(Nat::pred(remaining)), b(Nat::pred(remaining))),
-        Lam(_, _) with (a, b) => both(a(Nat::pred(remaining)), b(Nat::pred(remaining))),
-        App(_, _) with (a, b) => both(a(Nat::pred(remaining)), b(Nat::pred(remaining))),
-        Sigma(_, _) with (a, b) => both(a(Nat::pred(remaining)), b(Nat::pred(remaining))),
-        EPair(_, _, _) with (a, b, c) => both(a(Nat::pred(remaining)), both(b(Nat::pred(remaining)), c(Nat::pred(remaining)))),
-        EId(_, _, _) with (a, b, c) => both(a(Nat::pred(remaining)), both(b(Nat::pred(remaining)), c(Nat::pred(remaining)))),
-        ERefl(_, _) with (a, b) => both(a(Nat::pred(remaining)), b(Nat::pred(remaining))),
-        Fst(_) with (a) => a(Nat::pred(remaining)),
-        Snd(_) with (a) => a(Nat::pred(remaining)),
-        EJ(_, _, _) with (f, g, h) => both(f(Nat::pred(remaining)), both(g(Nat::pred(remaining)), h(Nat::pred(remaining)))),
-        ESquash(_) with (f) => f(Nat::pred(remaining)),
-        EMkSquash(_, _) with (f, g) => both(f(Nat::pred(remaining)), g(Nat::pred(remaining))),
-        EElimEmpty(_, _) with (f, g) => both(f(Nat::pred(remaining)), g(Nat::pred(remaining))),
-        EElimSquash(_, _, _) with (f, g, h) => both(f(Nat::pred(remaining)), both(g(Nat::pred(remaining)), h(Nat::pred(remaining)))),
-        EUnsquashEmpty(_) with (f) => f(Nat::pred(remaining)),
-        ESucc(_) with (a) => a(Nat::pred(remaining)),
-        ElimNat(_, _, _, _) with (a, b, c, d) => both(both(a(Nat::pred(remaining)), b(Nat::pred(remaining))), both(c(Nat::pred(remaining)), d(Nat::pred(remaining)))),
+        Pi(_, _) with (a, b) => both(a(remaining.pred()), b(remaining.pred())),
+        Lam(_, _) with (a, b) => both(a(remaining.pred()), b(remaining.pred())),
+        App(_, _) with (a, b) => both(a(remaining.pred()), b(remaining.pred())),
+        Sigma(_, _) with (a, b) => both(a(remaining.pred()), b(remaining.pred())),
+        EPair(_, _, _) with (a, b, c) => both(a(remaining.pred()), both(b(remaining.pred()), c(remaining.pred()))),
+        EId(_, _, _) with (a, b, c) => both(a(remaining.pred()), both(b(remaining.pred()), c(remaining.pred()))),
+        ERefl(_, _) with (a, b) => both(a(remaining.pred()), b(remaining.pred())),
+        Fst(_) with (a) => a(remaining.pred()),
+        Snd(_) with (a) => a(remaining.pred()),
+        EJ(_, _, _) with (f, g, h) => both(f(remaining.pred()), both(g(remaining.pred()), h(remaining.pred()))),
+        ESquash(_) with (f) => f(remaining.pred()),
+        EMkSquash(_, _) with (f, g) => both(f(remaining.pred()), g(remaining.pred())),
+        EElimEmpty(_, _) with (f, g) => both(f(remaining.pred()), g(remaining.pred())),
+        EElimSquash(_, _, _) with (f, g, h) => both(f(remaining.pred()), both(g(remaining.pred()), h(remaining.pred()))),
+        EUnsquashEmpty(_) with (f) => f(remaining.pred()),
+        ESucc(_) with (a) => a(remaining.pred()),
+        ElimNat(_, _, _, _) with (a, b, c, d) => both(both(a(remaining.pred()), b(remaining.pred())), both(c(remaining.pred()), d(remaining.pred()))),
         _ => match remaining {
-            Zero => false,
-            Succ(_) => true
+            0 => false,
+            _ + 1 => true
         },
     }
 }
 
-fn signature(i: Nat, ty: Expr, remaining, u: Nat, rule: Rule, g: Table, prefix: Ctx) → Build {
+fn signature(i: ℕ, ty: Expr, remaining, u: ℕ, rule: Rule, g: Table, prefix: Ctx) → Build {
     match within_depth(ty, remaining) {
         false => Failed,
         true => Built(Entry(i, ty, u, rule, g), prefix),
     }
 }
 
-fn families(ms: Members, old: Table, state: Build, params: Ctx, base, u, i: Nat) → Build {
+fn families(ms: Members, old: Table, state: Build, params: Ctx, base, u, i: ℕ) → Build {
     match ms generalizing (state, i) {
         NoMembers => state,
         Member(ix, l, _, _) with (go) => match both(level_valid(next_level(l), u), domains(old, u, params, ix, l, true)) {
@@ -941,8 +941,8 @@ fn families(ms: Members, old: Table, state: Build, params: Ctx, base, u, i: Nat)
                     // motive holds r index Pis, the target Pi, p+r Apps
                     // and the Const frame while traversing the family type.
                     match u {
-                        Zero => 160,
-                        Succ(_) => subtract(160, plus(plus(size(ix), 2), plus(size(params), size(ix)))),
+                        0 => 160,
+                        _ + 1 => subtract(160, plus(plus(size(ix), 2), plus(size(params), size(ix)))),
                     }, u, Rigid, out, CBind(shift(close_pi(ix, Pi(variables(Const(plus(base, i), params_ls(u, 0)), plus(size(params), size(ix)), 0), ESort(Atom(u, Done)))), i, 0), prefix)
                 ), Succ(i)),
             },
@@ -952,7 +952,7 @@ fn families(ms: Members, old: Table, state: Build, params: Ctx, base, u, i: Nat)
 
 // The family application must be saturated and its indices well typed.
 // All user-written subterms have already passed the raw occurrence test.
-fn add_ctor(g: Table, prefix, params, fields, results: Ctx, fs: Fields, l: LevelExpr, base, u, m, count, i, j, k, p, first: Nat) → Build {
+fn add_ctor(g: Table, prefix, params, fields, results: Ctx, fs: Fields, l: LevelExpr, base, u, m, count, i, j, k, p, first: ℕ) → Build {
     match both(domains(g, u, params, fields, l, true), small_type(g, u, append_ctx(params, fields), apply_terms(variables(Const(plus(base, i), params_ls(u, 0)), p, k), results), l, true)) {
         false => Failed,
         true => signature(
@@ -961,14 +961,14 @@ fn add_ctor(g: Table, prefix, params, fields, results: Ctx, fs: Fields, l: Level
             // field and IH, the final motive App, p+k ctor Apps and the Const.
             // Rebasing the fields for the minor preserves their count.
             match u {
-                Zero => 160,
-                Succ(_) => subtract(160, plus(plus(size(hypotheses(fs, fields, m)), 2), plus(p, k))),
-            }, u, Constructor(plus(first, i), k, computation(fs, variables(Var(plus(k, subtract(Nat::pred(count), j))), k, 0), first, u, plus(plus(p, m), count), p, k)), g, CBind(shift(minor(hypotheses(fs, rebase(fields, m, 0, 0, true), m), results, Const(plus(plus(base, m), j), params_ls(u, 0)), p, m, i, k), j, 0), prefix)
+                0 => 160,
+                _ + 1 => subtract(160, plus(plus(size(hypotheses(fs, fields, m)), 2), plus(p, k))),
+            }, u, Constructor(plus(first, i), k, computation(fs, variables(Var(plus(k, subtract(count.pred(), j))), k, 0), first, u, plus(plus(p, m), count), p, k)), g, CBind(shift(minor(hypotheses(fs, rebase(fields, m, 0, 0, true), m), results, Const(plus(plus(base, m), j), params_ls(u, 0)), p, m, i, k), j, 0), prefix)
         ),
     }
 }
 
-fn ctor_signatures(cs: Ctors, ms: Members, state: Build, params: Ctx, l: LevelExpr, base, u, m, count, i, j: Nat) → Build {
+fn ctor_signatures(cs: Ctors, ms: Members, state: Build, params: Ctx, l: LevelExpr, base, u, m, count, i, j: ℕ) → Build {
     match cs generalizing (state, j) {
         NoCtors => state,
         Ctor(fs, results, _) with (go) => match state {
@@ -981,14 +981,14 @@ fn ctor_signatures(cs: Ctors, ms: Members, state: Build, params: Ctx, l: LevelEx
     }
 }
 
-fn all_ctors(todo, ms: Members, state: Build, params: Ctx, base, u, m, count, i, j: Nat) → Build {
+fn all_ctors(todo, ms: Members, state: Build, params: Ctx, base, u, m, count, i, j: ℕ) → Build {
     match todo generalizing (state, i, j) {
         NoMembers => state,
         Member(_, l, cs, _) with (go) => go(ctor_signatures(cs, ms, state, params, l, base, u, m, count, i, j), Succ(i), plus(j, ctor_count(cs))),
     }
 }
 
-fn recursors(ms: Members, state: Build, base, u, p, extra, i: Nat) → Build {
+fn recursors(ms: Members, state: Build, base, u, p, extra, i: ℕ) → Build {
     match ms generalizing (state, i) {
         NoMembers => state,
         Member(ix, _, _, _) with (go) => match state {
@@ -1004,7 +1004,7 @@ fn recursors(ms: Members, state: Build, base, u, p, extra, i: Nat) → Build {
     }
 }
 
-fn signatures(ms: Members, g: Table, params: Ctx, base, u, m, count: Nat) → Build {
+fn signatures(ms: Members, g: Table, params: Ctx, base, u, m, count: ℕ) → Build {
     match both(domains(g, u, Closed, params, Lit(0), false), both(le(1, m), at_most(plus(plus(size(params), m), count), 160))) {
         false => Failed,
         true => all_ctors(ms, ms, families(ms, g, Built(g, params), params, base, u, 0), params, base, u, m, count, 0, 0),
@@ -1014,7 +1014,7 @@ fn signatures(ms: Members, g: Table, params: Ctx, base, u, m, count: Nat) → Bu
 // Coinductive fields share the parameter/index context. No previous
 // observation binds a variable. The step type adds S before the indices
 // and a seed after them, then shifts past the preceding steps.
-fn observation(state: Build, ctx, inputs: Ctx, target, ty, cod, rhs: Expr, l: LevelExpr, u, base, count, j: Nat) → Build {
+fn observation(state: Build, ctx, inputs: Ctx, target, ty, cod, rhs: Expr, l: LevelExpr, u, base, count, j: ℕ) → Build {
     match state {
         Failed => Failed,
         Built(g, prefix) => match small_type(g, u, ctx, ty, l, true) {
@@ -1024,13 +1024,13 @@ fn observation(state: Build, ctx, inputs: Ctx, target, ty, cod, rhs: Expr, l: Le
     }
 }
 
-fn run_step(count, j, r: Nat) → Expr { variables(Var(plus(r, subtract(count, j))), Succ(r), 0) }
+fn run_step(count, j, r: ℕ) → Expr { variables(Var(plus(r, subtract(count, j))), Succ(r), 0) }
 
 // Rebuild only the observed child. The prefix of Corec is shared,
 // while the recursive indices and next seed live under tele.
-fn child_rhs(tele, ix: Ctx, base, u, p, r, count, j: Nat) → Expr { close_child(rebase(tele, Succ(count), r, 1, true), App(apply_terms(variables(Const(Succ(plus(base, count)), params_ls(Succ(u), 0)), Succ(plus(p, count)), Succ(plus(r, size(tele)))), rec_indices(ix, Succ(count), r, 1, size(tele))), variables(shift(run_step(count, j, r), size(tele), 0), size(tele), 0)), true) }
+fn child_rhs(tele, ix: Ctx, base, u, p, r, count, j: ℕ) → Expr { close_child(rebase(tele, Succ(count), r, 1, true), App(apply_terms(variables(Const(Succ(plus(base, count)), params_ls(Succ(u), 0)), Succ(plus(p, count)), Succ(plus(r, size(tele)))), rec_indices(ix, Succ(count), r, 1, size(tele))), variables(shift(run_step(count, j, r), size(tele), 0), size(tele), 0)), true) }
 
-fn observations(fs: Fields, initial: Build, ctx, inputs: Ctx, target: Expr, l: LevelExpr, u, base, p, r, count: Nat) → Build {
+fn observations(fs: Fields, initial: Build, ctx, inputs: Ctx, target: Expr, l: LevelExpr, u, base, p, r, count: ℕ) → Build {
     match fs {
         NoFields => initial,
         Plain(t, prev) with (state) => match raw(CBind(t, Closed), NoFields, base, u, 0, false) {
@@ -1044,7 +1044,7 @@ fn observations(fs: Fields, initial: Build, ctx, inputs: Ctx, target: Expr, l: L
     }
 }
 
-fn co_signatures(g: Table, params, ix: Ctx, fs: Fields, l: LevelExpr, base, u: Nat, target: Expr, inputs: Ctx) → Build {
+fn co_signatures(g: Table, params, ix: Ctx, fs: Fields, l: LevelExpr, base, u: ℕ, target: Expr, inputs: Ctx) → Build {
     match both(level_valid(next_level(l), u), both(domains(g, u, Closed, params, l, false), domains(g, u, params, ix, l, true))) {
         false => Failed,
         true => match observations(fs, signature(
@@ -1052,8 +1052,8 @@ fn co_signatures(g: Table, params, ix: Ctx, fs: Fields, l: LevelExpr, base, u: N
             // Polymorphic Corec traverses the family type at the
             // target, under all Pis, target applications and Const.
             match u {
-                Zero => 160,
-                Succ(_) => subtract(160, plus(plus(3, field_count(fs)), plus(plus(size(params), size(ix)), plus(size(params), size(ix))))),
+                0 => 160,
+                _ + 1 => subtract(160, plus(plus(3, field_count(fs)), plus(plus(size(params), size(ix)), plus(size(params), size(ix))))),
             }, u, Rigid, g, CBind(close_pi(ix, ESort(Atom(u, Done))), params)
         ), append_ctx(params, ix), inputs, target, l, u, base, size(params), size(ix), field_count(fs)) {
             Failed => Failed,
@@ -1066,17 +1066,17 @@ fn co_signatures(g: Table, params, ix: Ctx, fs: Fields, l: LevelExpr, base, u: N
 // The caller supplies the next free constant index and universe arity.
 // Count members here, so a caller cannot spoof the block layout.
 inductive Decl {
-    DefDecl(ty: Expr, value: Expr, flag: Nat),
-    BlockDecl(params: Ctx, ms: Members, eta: Nat),
+    DefDecl(ty: Expr, value: Expr, flag: ℕ),
+    BlockDecl(params: Ctx, ms: Members, eta: ℕ),
     CoDecl(params: Ctx, ix: Ctx, fs: Fields, l: LevelExpr),
 }
 
 inductive Admission {
     Denied,
-    Admitted(next: Nat, out: Table)
+    Admitted(next: ℕ, out: Table)
 }
 
-fn member_count(ms: Members) → Nat {
+fn member_count(ms: Members) → ℕ {
     match ms {
         NoMembers => 0,
         Member(_, _, _, _) with (n) => Succ(n)
@@ -1085,24 +1085,24 @@ fn member_count(ms: Members) → Nat {
 
 // A struct projection is an observation with the constructor as builder.
 // Keep prior projections in the target context, innermost first.
-fn struct_fields(fs: Fields, initial: Build, params: Ctx, base, u, count: Nat) → Build {
+fn struct_fields(fs: Fields, initial: Build, params: Ctx, base, u, count: ℕ) → Build {
     match fs {
         NoFields => initial,
         Recursive(_, _, _, _) => Failed,
         Plain(t, prev) with (prior) => match prior {
             Failed => Failed,
-            Built(g, values) => signature(plus(Succ(Succ(base)), size(values)), close_pi(params, Pi(variables(Const(base, params_ls(u, 0)), size(params), 0), walk(t, |l: LevelExpr| l, |d: Nat, j: Nat| match le(d, j) {
+            Built(g, values) => signature(plus(Succ(Succ(base)), size(values)), close_pi(params, Pi(variables(Const(base, params_ls(u, 0)), size(params), 0), walk(t, λ(l: LevelExpr) => l, λ(d: ℕ, j: ℕ) => match le(d, j) {
                 false => Var(j),
                 true => match le(size(values), subtract(j, d)) {
                     true => Var(Succ(subtract(j, size(values)))),
                     false => shift(slot(values, subtract(j, d)), d, 0),
                 },
-            }, 0))), 160, u, Projection(Succ(base), size(params), Var(subtract(Nat::pred(count), size(values)))), g, CBind(variables(Const(plus(Succ(Succ(base)), size(values)), params_ls(u, 0)), Succ(size(params)), 0), values)),
+            }, 0))), 160, u, Projection(Succ(base), size(params), Var(subtract(count.pred(), size(values)))), g, CBind(variables(Const(plus(Succ(Succ(base)), size(values)), params_ls(u, 0)), Succ(size(params)), 0), values)),
         },
     }
 }
 
-fn struct_block(ms: Members, state: Build, params: Ctx, base, u: Nat) → Admission {
+fn struct_block(ms: Members, state: Build, params: Ctx, base, u: ℕ) → Admission {
     match ms {
         Member(Closed, l, Ctor(fs, Closed, NoCtors), NoMembers) => match state {
             Failed => Denied,
@@ -1116,18 +1116,18 @@ fn struct_block(ms: Members, state: Build, params: Ctx, base, u: Nat) → Admiss
     }
 }
 
-fn check_block(g: Table, base, u: Nat, params: Ctx, ms: Members, eta, m: Nat) → Admission {
+fn check_block(g: Table, base, u: ℕ, params: Ctx, ms: Members, eta, m: ℕ) → Admission {
     match eta {
-        Zero => match recursors(ms, signatures(ms, g, params, base, u, m, total(ms)), base, u, size(params), plus(m, total(ms)), 0) {
+        0 => match recursors(ms, signatures(ms, g, params, base, u, m, total(ms)), base, u, size(params), plus(m, total(ms)), 0) {
             Failed => Denied,
             Built(out, _) => Admitted(plus(plus(base, plus(m, total(ms))), m), out),
         },
-        Succ(Zero) => struct_block(ms, signatures(ms, g, params, base, u, m, total(ms)), params, base, u),
+        1 => struct_block(ms, signatures(ms, g, params, base, u, m, total(ms)), params, base, u),
         _ => Denied,
     }
 }
 
-fn check_decl(g: Table, base, u: Nat, d: Decl) → Admission {
+fn check_decl(g: Table, base, u: ℕ, d: Decl) → Admission {
     match d {
         DefDecl(t, body, flag) => match le(flag, 1) {
             false => Denied,

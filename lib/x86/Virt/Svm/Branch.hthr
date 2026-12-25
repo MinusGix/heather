@@ -29,7 +29,7 @@ import x86::Virt::Common;
 import x86::Std::List::{ List::drop };
 
 namespace Regs {
-    fn forgetBranches(r: Regs) → Regs { r with { virt = r.virt with { branches = Nil } } }
+    fn forgetBranches(r: Regs) → Regs { r with { virt = r.virt with { branches = [] } } }
 
     fn followsBranches(r: Regs) → Bool { r.efer.svme && r.debug.debugCtl.lbr }
 
@@ -48,36 +48,36 @@ namespace Regs {
 
 namespace Virt {
     // The bits above an address may hold flags.
-    fn branchRecord(x: Bits(64)) → Sem(Bits(64)) { Masks::disturb(BitVec::complement(Masks::bitsBelow(CpuModel::linearBits((<- Sem::cpu)))), x) }
+    fn branchRecord(x: Bits(64)) → Sem(Bits(64)) { Masks::disturb(Masks::bitsBelow((<- Sem::cpu).linearBits()).complement(), x) }
 
-    fn readBranch(k: Nat) → Sem(Bits(64)) { Virt::orAny(List::head_opt(List::drop(k, (<- Sem::regs).virt.branches))) }
+    fn readBranch(k: ℕ) → Sem(Bits(64)) { Virt::orAny(List::drop(k, (<- Sem::regs).virt.branches).head_opt()) }
 
-    fn branchNumber(index: Bits(32)) → Option<Nat> { List::find_opt(|x| beq(PlatformMsr::lastBranchAndInt.first + x, Bits::toNat(index)), List::range(4)) }
+    fn branchNumber(index: Bits(32)) → Option<ℕ> { List::find_opt(λ x => beq(PlatformMsr::lastBranchAndInt.first + x, index.toNat()), List::range(4)) }
 
     // Recording exists, and no counter's interrupt can stop it.
-    fn recordsSurely → Sem(Bool) { Sem::pure(CpuModel::reports((<- Sem::cpu), Feature::lbrVirt) && (! Bits::bit(DebugCtl::toBits((<- Sem::regs).debug.debugCtl), 11))) }
+    fn recordsSurely → Sem(Bool) { Sem::pure((<- Sem::cpu).reports(Feature::lbrVirt) && (! (<- Sem::regs).debug.debugCtl.toBits().bit(11))) }
 
     fn recordBranch → Sem(Unit) {
         let pair <- Sem::mapM(branchRecord, [(<- Sem::startRegs).rip, (<- Sem::regs).rip]);
         let sure <- recordsSurely;
-        Virt::setVirt(|v| v with { branches = if sure { pair ++ List::drop(2, v.branches) } else { Nil } })
+        Virt::setVirt(λ v => v with { branches = if sure { pair ++ List::drop(2, v.branches) } else { [] } })
     }
 
     // A far transfer drops the records first.
     fn recordingFar(i: Instr, m: Sem(Unit)) → Sem(Unit) {
-        let next = (<- Sem::regs).rip;
+        let next := (<- Sem::regs).rip;
         <- Sem::persist(Regs::forgetBranches);
         <- m;
         let r <- Sem::regs;
-        let plain = bne(r.rip, next) && (! Instr::switchedTask((<- Sem::startRegs), r, i));
+        let plain := bne(r.rip, next) && (! Instr::switchedTask((<- Sem::startRegs), r, i));
         Sem::when(r.debug.debugCtl.lbr && (! Regs::runsPlainly(r)) && plain, recordBranch)
     }
 
     fn recording(i: Instr, m: Sem(Unit)) → Sem(Unit) {
-        match Instr::control(i) {
+        match i.control() {
             near(f) => {
                 <- m;
-                Sem::when((<- Branch::taken(f)) || (<- Sem::showsIf(Choice::untakenBranchTraps, Branch::conditional(f))), recordBranch)
+                Sem::when((<- f.taken()) || (<- Sem::showsIf(Choice::untakenBranchTraps, f.conditional())), recordBranch)
             },
             farTransfer => recordingFar(i, m),
             int => recordingFar(i, m),

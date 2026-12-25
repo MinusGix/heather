@@ -19,18 +19,18 @@ namespace Native {
         }
     }
 
-    theorem one_apart(b, d, e: Range, s, t: Bool, none_d: (a: Linear) → Range::Has(d, a) → Empty, none_e: (a: Linear) → Range::Has(e, a) → Empty, once: s = true → t = true → Empty): Range::Apart(way(s, b, d), way(t, b, e)) {
-        match s generalizing (once) {
+    theorem one_apart(b, d, e: Range, s, t: Bool, none_d: (a: Linear) → d.Has(a) → Empty, none_e: (a: Linear) → e.Has(a) → Empty, once: s = true → t = true → Empty): way(s, b, d).Apart(way(t, b, e)) {
+        match s {
             false => λ a in_ _ => none_d(a, in_),
-            true => match t generalizing (once) {
+            true => match t {
                 false => λ a _ in_ => none_e(a, in_),
                 true => false_elim(once(Refl(), Refl()))
             }
         }
     }
 
-    theorem both_first(i, j: Nat, other: same(i, j) = false, is_i: same(i, first_own) = true, is_j: same(j, first_own) = true): Empty {
+    theorem both_first(i, j: ℕ, other: same(i, j) = false, is_i: same(i, first_own), is_j: same(j, first_own)): Empty {
         have e: i = j := Eq::trans(same_sound(_, _, is_i), same_sound(_, _, is_j));
-        impossible_tf(Eq::trans(map_eq(λ(i: Nat) => same(i, j), _, _, e).trans(same_self(j)), other))
+        impossible_tf(Eq::trans(map_eq(λ(i: ℕ) => same(i, j), _, _, e).trans(same_self(j)), other))
     }
 }

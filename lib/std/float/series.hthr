@@ -5,112 +5,112 @@ import std::num::rat::field;
 // The bound starts at a specified index, independent of the precision.
 struct Series {
     first: Rat,
-    ratio: Nat → Rat,
-    start: Nat,
-    small: Pi(|k: Nat| start <= k → rLe(ratio(k).abs(), inv_succ(1))),
+    ratio: ℕ → Rat,
+    start: ℕ,
+    small: (k: ℕ) → start <= k → rLe(ratio(k).abs(), inv_succ(1)),
 }
 
-fn series_term(s: Series, k: Nat) → Rat {
+fn series_term(s: Series, k: ℕ) → Rat {
     match k {
-        Zero => s.first,
-        Succ(i) with (ih) => rmul(ih, s.ratio(i))
+        0 => s.first,
+        i + 1 with (ih) => rmul(ih, s.ratio(i))
     }
 }
 
-fn series_sum(s: Series, k: Nat) → Rat { rat_sum(k, series_term(s)) }
+fn series_sum(s: Series, k: ℕ) → Rat { rat_sum(k, series_term(s)) }
 
-fn series_err(s: Series, k: Nat) → Rat {
-    let x = series_term(s, k).abs();
+fn series_err(s: Series, k: ℕ) → Rat {
+    let x := series_term(s, k).abs();
     radd(x, x)
 }
 
-theorem series_err_nonneg(s: Series, k: Nat): NonNeg(series_err(s, k)) {
-    let t = series_term(s, k);
+theorem series_err_nonneg(s: Series, k: ℕ): NonNeg(series_err(s, k)) {
+    let t := series_term(s, k);
     add_nonneg(t.abs(), t.abs(), rabs_nonneg(t), rabs_nonneg(t))
 }
 
-theorem twice_product(x, y: Rat): rSame(radd(rmul(x, y), rmul(x, y)), rmul(x, radd(y, y))) = same_sym(rmul(x, radd(y, y)), radd(rmul(x, y), rmul(x, y)), rmul_add_distr(x, y, y));
+theorem twice_product(x, y: Rat): rSame(radd(rmul(x, y), rmul(x, y)), rmul(x, radd(y, y))) { same_sym(rmul(x, radd(y, y)), radd(rmul(x, y), rmul(x, y)), rmul_add_distr(x, y, y)) }
 
 theorem twice_half(x: Rat): rSame(radd(rmul(x, inv_succ(1)), rmul(x, inv_succ(1))), x) {
-    let h = inv_succ(1);
+    let h := inv_succ(1);
     same_trans(radd(rmul(x, h), rmul(x, h)), rmul(x, radd(h, h)), x, twice_product(x, h), same_trans(rmul(x, radd(h, h)), rmul(x, rone()), x, rmul_respects(x, x, radd(h, h), rone(), same_refl(x), inv_succ_half(0)), rmul_one(x)))
 }
 
-theorem series_err_step(s: Series, k: Nat, hk: s.start <= k): rLe(series_err(s, Succ(k)), series_term(s, k).abs()) {
-    let t = series_term(s, k);
-    let r = s.ratio(k);
-    let a = t.abs();
-    let b = rmul(t, r).abs();
-    let u = rmul(a, inv_succ(1));
-    let p = le_of_same_of_le(b, rmul(a, r.abs()), u, rabs_mul(t, r), rmul_le_mono_l(r.abs(), inv_succ(1), a, s.small(k, hk), rabs_nonneg(t)));
+theorem series_err_step(s: Series, k: ℕ, hk: s.start <= k): rLe(series_err(s, Succ(k)), series_term(s, k).abs()) {
+    let t := series_term(s, k);
+    let r := s.ratio(k);
+    let a := t.abs();
+    let b := rmul(t, r).abs();
+    let u := rmul(a, inv_succ(1));
+    let p := le_of_same_of_le(b, rmul(a, r.abs()), u, rabs_mul(t, r), rmul_le_mono_l(r.abs(), inv_succ(1), a, s.small(k, hk), rabs_nonneg(t)));
     le_of_le_of_same(radd(b, b), radd(u, u), a, radd_le_mono(b, u, b, u, p, p), twice_half(a))
 }
 
-theorem series_err_half(s: Series, k: Nat, hk: s.start <= k): rLe(radd(series_err(s, Succ(k)), series_err(s, Succ(k))), series_err(s, k)) {
-    let e = series_err(s, Succ(k));
-    let a = series_term(s, k).abs();
-    let h = series_err_step(s, k, hk);
+theorem series_err_half(s: Series, k: ℕ, hk: s.start <= k): rLe(radd(series_err(s, Succ(k)), series_err(s, Succ(k))), series_err(s, k)) {
+    let e := series_err(s, Succ(k));
+    let a := series_term(s, k).abs();
+    let h := series_err_step(s, k, hk);
     radd_le_mono(e, a, e, a, h, h)
 }
 
 // The budget for the distance between partial sums telescopes.
-theorem series_tail(s: Series, n: Nat, h: s.start <= n, j: Nat): rLe(radd(rsub(series_sum(s, j + n), series_sum(s, n)).abs(), series_err(s, j + n)), series_err(s, n)) {
-    let a = series_sum(s, n);
+theorem series_tail(s: Series, n: ℕ, h: s.start <= n, j: ℕ): rLe(radd(rsub(series_sum(s, j + n), series_sum(s, n)).abs(), series_err(s, j + n)), series_err(s, n)) {
+    let a := series_sum(s, n);
     match j {
-        Zero => by linarith(abs_sub_self(a)),
-        Succ(i) with (ih) => {
-            let u = series_sum(s, i + n);
-            let t = series_term(s, i + n);
+        0 => by linarith(abs_sub_self(a)),
+        i + 1 with (ih) => {
+            let u := series_sum(s, i + n);
+            let t := series_term(s, i + n);
             by linarith(ih, dist_triangle(radd(u, t), u, a), abs_respects(rsub(radd(u, t), u), t, add_sub_cancel_l(u, t)), series_err_step(s, i + n, by omega))
         },
     }
 }
 
-theorem series_decay(s: Series, j: Nat): rLe(series_err(s, j + s.start), rmul(series_err(s, s.start), inv_pow2(j))) {
-    let b = series_err(s, s.start);
+theorem series_decay(s: Series, j: ℕ): rLe(series_err(s, j + s.start), rmul(series_err(s, s.start), inv_pow2(j))) {
+    let b := series_err(s, s.start);
     match j {
-        Zero => le_of_same(b, rmul(b, rone()), same_sym(rmul(b, rone()), b, rmul_one(b))),
-        Succ(i) with (ih) => {
-            let e = series_err(s, Succ(i) + s.start);
-            let p = inv_pow2(Succ(i));
-            let q = rmul(b, p);
-            let v = series_err(s, i + s.start);
-            let h = series_err_half(s, i + s.start, le_add_r(i, s.start));
-            let eq = same_trans(radd(q, q), rmul(b, radd(p, p)), rmul(b, inv_pow2(i)), twice_product(b, p), rmul_respects(b, b, radd(p, p), inv_pow2(i), same_refl(b), J(|v: Nat, r: i + 1 == v| rSame(radd(inv_pow2(v), inv_pow2(v)), inv_pow2(i)), inv_pow2_half(i), rat_step(i))));
+        0 => le_of_same(b, rmul(b, rone()), same_sym(rmul(b, rone()), b, rmul_one(b))),
+        i + 1 with (ih) => {
+            let e := series_err(s, Succ(i) + s.start);
+            let p := inv_pow2(Succ(i));
+            let q := rmul(b, p);
+            let v := series_err(s, i + s.start);
+            let h := series_err_half(s, i + s.start, le_add_r(i, s.start));
+            let eq := same_trans(radd(q, q), rmul(b, radd(p, p)), rmul(b, inv_pow2(i)), twice_product(b, p), rmul_respects(b, b, radd(p, p), inv_pow2(i), same_refl(b), J(λ(v: ℕ, r: i + 1 = v) => rSame(radd(inv_pow2(v), inv_pow2(v)), inv_pow2(i)), inv_pow2_half(i), rat_step(i))));
             le_of_double_le(e, q, le_of_same_r(radd(e, e), rmul(b, inv_pow2(i)), radd(q, q), eq, rle_trans(radd(e, e), v, rmul(b, inv_pow2(i)), h, ih)))
         },
     }
 }
 
-fn series_scale(s: Series) → Nat { abs_ceil(series_err(s, s.start)).width() }
+fn series_scale(s: Series) → ℕ { abs_ceil(series_err(s, s.start)).width() }
 
-fn series_index(s: Series, n: Nat) → Nat { (n + series_scale(s)) + s.start }
+fn series_index(s: Series, n: ℕ) → ℕ { (n + series_scale(s)) + s.start }
 
-theorem series_fine(s: Series, n: Nat): rLe(series_err(s, series_index(s, n)), inv_pow2(n)) {
-    let b = series_err(s, s.start);
-    let k = n + series_scale(s);
+theorem series_fine(s: Series, n: ℕ): rLe(series_err(s, series_index(s, n)), inv_pow2(n)) {
+    let b := series_err(s, s.start);
+    let k := n + series_scale(s);
     rle_trans(series_err(s, series_index(s, n)), rmul(b, inv_pow2(k)), inv_pow2(n), series_decay(s, k), cscaled(b, series_err_nonneg(s, s.start), n, k, le_refl(k)))
 }
 
-theorem series_sum_close(s: Series, n, m: Nat, h: s.start <= n, g: n <= m): rLe(rsub(series_sum(s, m), series_sum(s, n)).abs(), series_err(s, n)) {
-    let k = sub(m, n) + n;
-    let v = rsub(series_sum(s, k), series_sum(s, n)).abs();
-    let e = series_err(s, k);
-    J(|j: Nat, r: k == j| rLe(rsub(series_sum(s, j), series_sum(s, n)).abs(), series_err(s, n)), rle_trans(v, radd(v, e), series_err(s, n), le_add_nonneg(v, e, series_err_nonneg(s, k)), series_tail(s, n, h, sub(m, n))), sub_add_cancel(n, m, g))
+theorem series_sum_close(s: Series, n, m: ℕ, h: s.start <= n, g: n <= m): rLe(rsub(series_sum(s, m), series_sum(s, n)).abs(), series_err(s, n)) {
+    let k := sub(m, n) + n;
+    let v := rsub(series_sum(s, k), series_sum(s, n)).abs();
+    let e := series_err(s, k);
+    J(λ(j: ℕ, r: k = j) => rLe(rsub(series_sum(s, j), series_sum(s, n)).abs(), series_err(s, n)), rle_trans(v, radd(v, e), series_err(s, n), le_add_nonneg(v, e, series_err_nonneg(s, k)), series_tail(s, n, h, sub(m, n))), sub_add_cancel(n, m, g))
 }
 
-fn series_sample(s: Series, n: Nat) → Rat { series_sum(s, series_index(s, n)) }
+fn series_sample(s: Series, n: ℕ) → Rat { series_sum(s, series_index(s, n)) }
 
-theorem series_ordered(s: Series, n, m: Nat, h: series_index(s, n) <= series_index(s, m)): rLe(rsub(series_sample(s, m), series_sample(s, n)).abs(), inv_pow2(n)) {
-    let i = series_index(s, n);
+theorem series_ordered(s: Series, n, m: ℕ, h: series_index(s, n) <= series_index(s, m)): rLe(rsub(series_sample(s, m), series_sample(s, n)).abs(), inv_pow2(n)) {
+    let i := series_index(s, n);
     rle_trans(rsub(series_sample(s, m), series_sample(s, n)).abs(), series_err(s, i), inv_pow2(n), series_sum_close(s, i, series_index(s, m), le_add_r(n + series_scale(s), s.start), h), series_fine(s, n))
 }
 
-theorem series_regular(s: Series, m, n: Nat): rLe(rsub(series_sample(s, m), series_sample(s, n)).abs(), errsum(m, n)) {
-    let a = series_sample(s, m);
-    let b = series_sample(s, n);
-    let u = inv_pow2(m);
-    let v = inv_pow2(n);
+theorem series_regular(s: Series, m, n: ℕ): rLe(rsub(series_sample(s, m), series_sample(s, n)).abs(), errsum(m, n)) {
+    let a := series_sample(s, m);
+    let b := series_sample(s, n);
+    let u := inv_pow2(m);
+    let v := inv_pow2(n);
     match le_total(series_index(s, m), series_index(s, n)) {
         Inl(h) => rle_trans(rsub(a, b).abs(), u, radd(u, v), dist_reverse(b, a, u, series_ordered(s, m, n, h)), le_add_nonneg(u, v, inv_pow2_nonneg(n))),
         Inr(h) => rle_trans(rsub(a, b).abs(), v, radd(u, v), series_ordered(s, n, m, h), le_of_le_of_same(v, radd(v, u), radd(u, v), le_add_nonneg(v, u, inv_pow2_nonneg(m)), radd_comm(v, u))),
@@ -121,36 +121,36 @@ theorem series_regular(s: Series, m, n: Nat): rLe(rsub(series_sample(s, m), seri
 // intermediate rounding (and no extra bit for its error) is necessary.
 fn series_real(s: Series) → CReal { CReal::mk(series_sample(s), series_regular(s)) }
 
-theorem series_real_at(s: Series, n: Nat): series_real(s).at(n) == series_sum(s, series_index(s, n)) = Refl();
+theorem series_real_at(s: Series, n: ℕ): series_real(s).at(n) = series_sum(s, series_index(s, n)) { Refl() }
 
 struct SeriesBox {
     term: DyadicInterval,
     sum: DyadicInterval
 }
 
-fn series_box_step_by(lit: Rat → Nat → DyadicInterval, s: Series, b: SeriesBox, i, p: Nat) → SeriesBox { SeriesBox::mk(interval_mul(b.term, lit(s.ratio(i), p), p), interval_add(b.sum, b.term, p)) }
+fn series_box_step_by(lit: Rat → ℕ → DyadicInterval, s: Series, b: SeriesBox, i, p: ℕ) → SeriesBox { SeriesBox::mk(interval_mul(b.term, lit(s.ratio(i), p), p), interval_add(b.sum, b.term, p)) }
 
-fn series_box_step(s: Series, b: SeriesBox, k, p: Nat) → SeriesBox { series_box_step_by(interval_of_rat_by(interval_mul), s, b, k, p) }
+fn series_box_step(s: Series, b: SeriesBox, k, p: ℕ) → SeriesBox { series_box_step_by(interval_of_rat_by(interval_mul), s, b, k, p) }
 
-fn series_box_from(lit: Rat → Nat → DyadicInterval, s: Series, k, p: Nat, b: SeriesBox) → SeriesBox {
+fn series_box_from(lit: Rat → ℕ → DyadicInterval, s: Series, k, p: ℕ, b: SeriesBox) → SeriesBox {
     match k {
-        Zero => b,
-        Succ(i) with (ih) => series_box_step_by(lit, s, ih, i, p),
+        0 => b,
+        i + 1 with (ih) => series_box_step_by(lit, s, ih, i, p),
     }
 }
 
-fn series_box_by(lit: Rat → Nat → DyadicInterval, s: Series, k, p: Nat) → SeriesBox { series_box_from(lit, s, k, p, SeriesBox::mk(lit(s.first, p), lit(rzero(), p))) }
+fn series_box_by(lit: Rat → ℕ → DyadicInterval, s: Series, k, p: ℕ) → SeriesBox { series_box_from(lit, s, k, p, SeriesBox::mk(lit(s.first, p), lit(rzero(), p))) }
 
-fn series_box(s: Series, k, p: Nat) → SeriesBox { series_box_by(interval_of_rat_by(interval_mul), s, k, p) }
+fn series_box(s: Series, k, p: ℕ) → SeriesBox { series_box_by(interval_of_rat_by(interval_mul), s, k, p) }
 
 // The magnitude of the first omitted term pays for the geometric tail
 // when doubled. Round the two widened endpoints outwards.
-fn interval_widen(T, S: DyadicInterval, p: Nat) → DyadicInterval {
+fn interval_widen(T, S: DyadicInterval, p: ℕ) → DyadicInterval {
     match T {
         Bnd(lo, hi) => match S {
             Bnd(a, c) => {
-                let m = dmax(dneg(lo), hi);
-                let d = dadd(m, m);
+                let m := dmax(dneg(lo), hi);
+                let d := dadd(m, m);
                 Bnd(ddown(dsub(a, d), p), dup(dadd(c, d), p))
             },
             Whole => Whole,
@@ -159,132 +159,132 @@ fn interval_widen(T, S: DyadicInterval, p: Nat) → DyadicInterval {
     }
 }
 
-fn series_enclose_by(lit: Rat → Nat → DyadicInterval, s: Series, k, p: Nat) → DyadicInterval {
-    let b = series_box_by(lit, s, s.start + k, p);
+fn series_enclose_by(lit: Rat → ℕ → DyadicInterval, s: Series, k, p: ℕ) → DyadicInterval {
+    let b := series_box_by(lit, s, s.start + k, p);
     interval_widen(b.term, b.sum, p)
 }
 
-fn series_enclose(s: Series, k, p: Nat) → DyadicInterval { series_enclose_by(interval_of_rat_by(interval_mul), s, k, p) }
+fn series_enclose(s: Series, k, p: ℕ) → DyadicInterval { series_enclose_by(interval_of_rat_by(interval_mul), s, k, p) }
 
-fn interval_small(T: DyadicInterval, p: Nat) → Bool {
+fn interval_small(T: DyadicInterval, p: ℕ) → Bool {
     match T {
         Bnd(lo, hi) => dleb(dshift(dmax(dneg(lo), hi), OfNat(p)), done()),
         Whole => true
     }
 }
 
-fn series_settle_by(lit: Rat → Nat → DyadicInterval, s: Series, b: SeriesBox, k, p, fuel: Nat) → DyadicInterval {
+fn series_settle_by(lit: Rat → ℕ → DyadicInterval, s: Series, b: SeriesBox, k, p, fuel: ℕ) → DyadicInterval {
     match fuel generalizing (b, k) {
-        Zero => interval_widen(b.term, b.sum, p),
-        Succ(j) with (ih) => match interval_small(b.term, p) {
+        0 => interval_widen(b.term, b.sum, p),
+        j + 1 with (ih) => match interval_small(b.term, p) {
             true => interval_widen(b.term, b.sum, p),
             false => ih(series_box_step_by(lit, s, b, k, p), Succ(k)),
         },
     }
 }
 
-fn series_settle(s: Series, b: SeriesBox, k, p, fuel: Nat) → DyadicInterval { series_settle_by(interval_of_rat_by(interval_mul), s, b, k, p, fuel) }
+fn series_settle(s: Series, b: SeriesBox, k, p, fuel: ℕ) → DyadicInterval { series_settle_by(interval_of_rat_by(interval_mul), s, b, k, p, fuel) }
 
-fn series_auto_by(lit: Rat → Nat → DyadicInterval, s: Series, p: Nat) → DyadicInterval { series_settle_by(lit, s, series_box_by(lit, s, s.start, p), s.start, p, mul(p, 4)) }
+fn series_auto_by(lit: Rat → ℕ → DyadicInterval, s: Series, p: ℕ) → DyadicInterval { series_settle_by(lit, s, series_box_by(lit, s, s.start, p), s.start, p, mul(p, 4)) }
 
-fn series_enclose_auto(s: Series, p: Nat) → DyadicInterval { series_auto_by(interval_of_rat_by(interval_mul), s, p) }
+fn series_enclose_auto(s: Series, p: ℕ) → DyadicInterval { series_auto_by(interval_of_rat_by(interval_mul), s, p) }
 
 // No persistent gap can occur if each sufficiently late sample is ordered.
-theorem series_eventual_le(x, y: CReal, start: Nat, h: Pi(|i: Nat| start <= i → rLe(x.at(i), y.at(i))), w: cLt(y, x)): Empty {
-    let j = start + w.start;
+theorem series_eventual_le(x, y: CReal, start: ℕ, h: (i: ℕ) → start <= i → rLe(x.at(i), y.at(i)), w: cLt(y, x)): Empty {
+    let j := start + w.start;
     not_lt_of_le(x.at(j), y.at(j), h(j, le_add_l(start, w.start)), clt_sample(y, x, w, j, le_add_r(start, w.start)))
 }
 
-theorem series_index_start(s: Series, j: Nat): s.start <= series_index(s, j) = le_add_r(j + series_scale(s), s.start);
+theorem series_index_start(s: Series, j: ℕ): s.start <= series_index(s, j) { le_add_r(j + series_scale(s), s.start) }
 
-theorem series_index_le(s: Series, i, j: Nat, h: i <= j): i <= series_index(s, j) = le_trans(i, j, series_index(s, j), h, le_trans(j, j + series_scale(s), series_index(s, j), le_add_l(j, series_scale(s)), le_add_l(j + series_scale(s), s.start)));
+theorem series_index_le(s: Series, i, j: ℕ, h: i <= j): i <= series_index(s, j) { le_trans(i, j, series_index(s, j), h, le_trans(j, j + series_scale(s), series_index(s, j), le_add_l(j, series_scale(s)), le_add_l(j + series_scale(s), s.start))) }
 
-theorem series_above(s: Series, i: Nat, h: s.start <= i): cLe(series_real(s), ofRat(radd(series_sum(s, i), series_err(s, i)))) {
-    let a = series_sum(s, i);
-    let e = series_err(s, i);
-    series_eventual_le(series_real(s), ofRat(radd(a, e)), i, |j: Nat, g: i <= j| le_add_of_dist(series_sample(s, j), a, e, series_sum_close(s, i, series_index(s, j), h, series_index_le(s, i, j, g))))
+theorem series_above(s: Series, i: ℕ, h: s.start <= i): cLe(series_real(s), ofRat(radd(series_sum(s, i), series_err(s, i)))) {
+    let a := series_sum(s, i);
+    let e := series_err(s, i);
+    series_eventual_le(series_real(s), ofRat(radd(a, e)), i, λ(j: ℕ, g: i <= j) => le_add_of_dist(series_sample(s, j), a, e, series_sum_close(s, i, series_index(s, j), h, series_index_le(s, i, j, g))))
 }
 
-theorem series_below(s: Series, i: Nat, h: s.start <= i): cLe(ofRat(rsub(series_sum(s, i), series_err(s, i))), series_real(s)) {
-    let a = series_sum(s, i);
-    let e = series_err(s, i);
-    series_eventual_le(ofRat(rsub(a, e)), series_real(s), i, |j: Nat, g: i <= j| sub_bound_lower(series_sample(s, j), a, e, le_add_of_dist(a, series_sample(s, j), e, dist_reverse(series_sample(s, j), a, e, series_sum_close(s, i, series_index(s, j), h, series_index_le(s, i, j, g))))))
+theorem series_below(s: Series, i: ℕ, h: s.start <= i): cLe(ofRat(rsub(series_sum(s, i), series_err(s, i))), series_real(s)) {
+    let a := series_sum(s, i);
+    let e := series_err(s, i);
+    series_eventual_le(ofRat(rsub(a, e)), series_real(s), i, λ(j: ℕ, g: i <= j) => sub_bound_lower(series_sample(s, j), a, e, le_add_of_dist(a, series_sample(s, j), e, dist_reverse(series_sample(s, j), a, e, series_sum_close(s, i, series_index(s, j), h, series_index_le(s, i, j, g))))))
 }
 
-theorem series_same_of_exact(s: Series, i: Nat, h: s.start <= i, z: rSame(series_term(s, i), rzero())): RealSame(series_real(s), ofRat(series_sum(s, i))) {
-    let a = series_sum(s, i);
-    let e = series_err(s, i);
-    let v = series_term(s, i).abs();
-    let r = abs_respects(series_term(s, i), rzero(), z);
-    let p = same_trans(e, radd(rzero(), rzero()), rzero(), radd_respects(v, rzero(), v, rzero(), r, r), radd_zero(rzero()));
-    let u = same_trans(radd(a, e), radd(a, rzero()), a, radd_respects(a, a, e, rzero(), same_refl(a), p), radd_zero(a));
-    let l = same_trans(rsub(a, e), rsub(a, rzero()), a, rsub_respects(a, a, e, rzero(), same_refl(a), p), radd_zero(a));
+theorem series_same_of_exact(s: Series, i: ℕ, h: s.start <= i, z: rSame(series_term(s, i), rzero())): RealSame(series_real(s), ofRat(series_sum(s, i))) {
+    let a := series_sum(s, i);
+    let e := series_err(s, i);
+    let v := series_term(s, i).abs();
+    let r := abs_respects(series_term(s, i), rzero(), z);
+    let p := same_trans(e, radd(rzero(), rzero()), rzero(), radd_respects(v, rzero(), v, rzero(), r, r), radd_zero(rzero()));
+    let u := same_trans(radd(a, e), radd(a, rzero()), a, radd_respects(a, a, e, rzero(), same_refl(a), p), radd_zero(a));
+    let l := same_trans(rsub(a, e), rsub(a, rzero()), a, rsub_respects(a, a, e, rzero(), same_refl(a), p), radd_zero(a));
     RealSame::mk(cle_trans(series_real(s), ofRat(radd(a, e)), ofRat(a), series_above(s, i, h), ofRat_respects(radd(a, e), a, u).left), cle_trans(ofRat(a), ofRat(rsub(a, e)), series_real(s), ofRat_respects(rsub(a, e), a, l).right, series_below(s, i, h)))
 }
 
 // Simultaneously enclose the first omitted term and the partial sum.
-fn series_box_ok(s: Series, k: Nat, b: SeriesBox) → Sort { And::<interval_has(b.term, series_term(s, k)), interval_has(b.sum, series_sum(s, k))> }
+fn series_box_ok(s: Series, k: ℕ, b: SeriesBox) → Sort { interval_has(b.term, series_term(s, k)) ∧ interval_has(b.sum, series_sum(s, k)) }
 
-theorem series_box_step_has(lit: Rat → Nat → DyadicInterval, law: RatEnclosure(lit), s: Series, b: SeriesBox, k, p: Nat, h: series_box_ok(s, k, b)): series_box_ok(s, Succ(k), series_box_step_by(lit, s, b, k, p)) = ⟨interval_mul_has(b.term, lit(s.ratio(k), p), p, series_term(s, k), s.ratio(k), h.left, law(s.ratio(k), p)), interval_add_has(b.sum, b.term, p, series_sum(s, k), series_term(s, k), h.right, h.left)⟩;
+theorem series_box_step_has(lit: Rat → ℕ → DyadicInterval, law: RatEnclosure(lit), s: Series, b: SeriesBox, k, p: ℕ, h: series_box_ok(s, k, b)): series_box_ok(s, Succ(k), series_box_step_by(lit, s, b, k, p)) { ⟨interval_mul_has(b.term, lit(s.ratio(k), p), p, series_term(s, k), s.ratio(k), h.left, law(s.ratio(k), p)), interval_add_has(b.sum, b.term, p, series_sum(s, k), series_term(s, k), h.right, h.left)⟩ }
 
-theorem series_box_init_has(s: Series, p: Nat, lit: Rat → Nat → DyadicInterval, law: RatEnclosure(lit)): series_box_ok(s, 0, SeriesBox::mk(lit(s.first, p), lit(rzero(), p))) = ⟨law(s.first, p), law(rzero(), p)⟩;
+theorem series_box_init_has(s: Series, p: ℕ, lit: Rat → ℕ → DyadicInterval, law: RatEnclosure(lit)): series_box_ok(s, 0, SeriesBox::mk(lit(s.first, p), lit(rzero(), p))) { ⟨law(s.first, p), law(rzero(), p)⟩ }
 
-theorem series_box_from_has(lit: Rat → Nat → DyadicInterval, law: RatEnclosure(lit), s: Series, k, p: Nat, b: SeriesBox, h: series_box_ok(s, 0, b)): series_box_ok(s, k, series_box_from(lit, s, k, p, b)) {
+theorem series_box_from_has(lit: Rat → ℕ → DyadicInterval, law: RatEnclosure(lit), s: Series, k, p: ℕ, b: SeriesBox, h: series_box_ok(s, 0, b)): series_box_ok(s, k, series_box_from(lit, s, k, p, b)) {
     match k {
-        Zero => h,
-        Succ(i) with (ih) => series_box_step_has(lit, law, s, series_box_from(lit, s, i, p, b), i, p, ih),
+        0 => h,
+        i + 1 with (ih) => series_box_step_has(lit, law, s, series_box_from(lit, s, i, p, b), i, p, ih),
     }
 }
 
-theorem series_box_has(lit: Rat → Nat → DyadicInterval, law: RatEnclosure(lit), s: Series, k, p: Nat): series_box_ok(s, k, series_box_by(lit, s, k, p)) = series_box_from_has(lit, law, s, k, p, SeriesBox::mk(lit(s.first, p), lit(rzero(), p)), series_box_init_has(s, p, lit, law));
+theorem series_box_has(lit: Rat → ℕ → DyadicInterval, law: RatEnclosure(lit), s: Series, k, p: ℕ): series_box_ok(s, k, series_box_by(lit, s, k, p)) { series_box_from_has(lit, law, s, k, p, SeriesBox::mk(lit(s.first, p), lit(rzero(), p)), series_box_init_has(s, p, lit, law)) }
 
-theorem series_err_mono(s: Series, i, j: Nat, h: s.start <= i, g: i <= j): rLe(series_err(s, j), series_err(s, i)) {
-    let k = sub(j, i) + i;
-    let a = rsub(series_sum(s, k), series_sum(s, i)).abs();
-    let b = series_err(s, k);
-    J(|v: Nat, e: k == v| rLe(series_err(s, v), series_err(s, i)), rle_trans(b, radd(a, b), series_err(s, i), le_of_le_of_same(b, radd(b, a), radd(a, b), le_add_nonneg(b, a, rabs_nonneg(rsub(series_sum(s, k), series_sum(s, i)))), radd_comm(b, a)), series_tail(s, i, h, sub(j, i))), sub_add_cancel(i, j, g))
+theorem series_err_mono(s: Series, i, j: ℕ, h: s.start <= i, g: i <= j): rLe(series_err(s, j), series_err(s, i)) {
+    let k := sub(j, i) + i;
+    let a := rsub(series_sum(s, k), series_sum(s, i)).abs();
+    let b := series_err(s, k);
+    J(λ(v: ℕ, e: k = v) => rLe(series_err(s, v), series_err(s, i)), rle_trans(b, radd(a, b), series_err(s, i), le_of_le_of_same(b, radd(b, a), radd(a, b), le_add_nonneg(b, a, rabs_nonneg(rsub(series_sum(s, k), series_sum(s, i)))), radd_comm(b, a)), series_tail(s, i, h, sub(j, i))), sub_add_cancel(i, j, g))
 }
 
-theorem series_err_small(s: Series, n, j: Nat, h: series_index(s, n) <= j): rLe(series_err(s, j), inv_pow2(n)) = rle_trans(series_err(s, j), series_err(s, series_index(s, n)), inv_pow2(n), series_err_mono(s, series_index(s, n), j, series_index_start(s, n), h), series_fine(s, n));
+theorem series_err_small(s: Series, n, j: ℕ, h: series_index(s, n) <= j): rLe(series_err(s, j), inv_pow2(n)) { rle_trans(series_err(s, j), series_err(s, series_index(s, n)), inv_pow2(n), series_err_mono(s, series_index(s, n), j, series_index_start(s, n), h), series_fine(s, n)) }
 
 // Widen by twice the larger absolute endpoint of the next term.
 theorem series_radius_bound(m: Dyadic, x: Rat, p: rLe(rneg(x), drat(m)), g: rLe(x, drat(m))): rLe(radd(x.abs(), x.abs()), drat(dadd(m, m))) {
-    let v = drat(m);
-    let q = abs_le(x, v, le_of_le_of_same(rneg(v), rneg(rneg(x)), x, neg_le(rneg(x), v, p), rneg_neg(x)), g);
+    let v := drat(m);
+    let q := abs_le(x, v, le_of_le_of_same(rneg(v), rneg(rneg(x)), x, neg_le(rneg(x), v, p), rneg_neg(x)), g);
     le_of_same_r(radd(x.abs(), x.abs()), radd(v, v), drat(dadd(m, m)), drat_add(m, m), radd_le_mono(x.abs(), v, x.abs(), v, q, q))
 }
 
-theorem series_widen_bounds(s: Series, k, p: Nat, h: s.start <= k, a, c, d: Dyadic, e: rLe(series_err(s, k), drat(d)), b: interval_has(Bnd(a, c), series_sum(s, k))): interval_has_real(Bnd(ddown(dsub(a, d), p), dup(dadd(c, d), p)), series_real(s)) {
-    let u = series_sum(s, k);
-    let v = series_err(s, k);
-    let l = rsub(u, v);
-    let r = radd(u, v);
-    let x = drat(dsub(a, d));
-    let y = drat(dadd(c, d));
-    let lo = le_of_same_of_le(x, rsub(drat(a), drat(d)), l, drat_sub(a, d), radd_le_mono(drat(a), u, rneg(drat(d)), rneg(v), b.left, neg_le(v, drat(d), e)));
-    let hi = le_of_same_r(r, radd(drat(c), drat(d)), y, drat_add(c, d), radd_le_mono(u, drat(c), v, drat(d), b.right, e));
+theorem series_widen_bounds(s: Series, k, p: ℕ, h: s.start <= k, a, c, d: Dyadic, e: rLe(series_err(s, k), drat(d)), b: interval_has(Bnd(a, c), series_sum(s, k))): interval_has_real(Bnd(ddown(dsub(a, d), p), dup(dadd(c, d), p)), series_real(s)) {
+    let u := series_sum(s, k);
+    let v := series_err(s, k);
+    let l := rsub(u, v);
+    let r := radd(u, v);
+    let x := drat(dsub(a, d));
+    let y := drat(dadd(c, d));
+    let lo := le_of_same_of_le(x, rsub(drat(a), drat(d)), l, drat_sub(a, d), radd_le_mono(drat(a), u, rneg(drat(d)), rneg(v), b.left, neg_le(v, drat(d), e)));
+    let hi := le_of_same_r(r, radd(drat(c), drat(d)), y, drat_add(c, d), radd_le_mono(u, drat(c), v, drat(d), b.right, e));
     interval_real_outward(dsub(a, d), dadd(c, d), p, series_real(s), cle_trans(ofRat(x), ofRat(l), series_real(s), ofRat_le(x, l, lo), series_below(s, k, h)), cle_trans(series_real(s), ofRat(r), ofRat(y), series_above(s, k, h), ofRat_le(r, y, hi)))
 }
 
-theorem series_widen_max(s: Series, k, p: Nat, h: s.start <= k, a, c, m: Dyadic, u: rLe(rneg(series_term(s, k)), drat(m)), v: rLe(series_term(s, k), drat(m)), b: interval_has(Bnd(a, c), series_sum(s, k))): interval_has_real(Bnd(ddown(dsub(a, dadd(m, m)), p), dup(dadd(c, dadd(m, m)), p)), series_real(s)) = series_widen_bounds(s, k, p, h, a, c, dadd(m, m), series_radius_bound(m, series_term(s, k), u, v), b);
+theorem series_widen_max(s: Series, k, p: ℕ, h: s.start <= k, a, c, m: Dyadic, u: rLe(rneg(series_term(s, k)), drat(m)), v: rLe(series_term(s, k), drat(m)), b: interval_has(Bnd(a, c), series_sum(s, k))): interval_has_real(Bnd(ddown(dsub(a, dadd(m, m)), p), dup(dadd(c, dadd(m, m)), p)), series_real(s)) { series_widen_bounds(s, k, p, h, a, c, dadd(m, m), series_radius_bound(m, series_term(s, k), u, v), b) }
 
-theorem interval_widen_has(s: Series, k, p: Nat, h: s.start <= k, T, S: DyadicInterval): interval_has(T, series_term(s, k)) → interval_has(S, series_sum(s, k)) → interval_has_real(interval_widen(T, S, p), series_real(s)) {
+theorem interval_widen_has(s: Series, k, p: ℕ, h: s.start <= k, T, S: DyadicInterval): interval_has(T, series_term(s, k)) → interval_has(S, series_sum(s, k)) → interval_has_real(interval_widen(T, S, p), series_real(s)) {
     match T {
-        Whole => |t: Unit, b: interval_has(S, series_sum(s, k))| Triv,
+        Whole => λ(t: Unit, b: interval_has(S, series_sum(s, k))) => Triv,
         Bnd(lo, hi) => match S {
-            Whole => |t: interval_has(Bnd(lo, hi), series_term(s, k)), b: Unit| Triv,
-            Bnd(a, c) => |t: interval_has(Bnd(lo, hi), series_term(s, k)), b: interval_has(Bnd(a, c), series_sum(s, k))| {
-                let m = dmax(dneg(lo), hi);
-                let x = series_term(s, k);
+            Whole => λ(t: interval_has(Bnd(lo, hi), series_term(s, k)), b: Unit) => Triv,
+            Bnd(a, c) => λ(t: interval_has(Bnd(lo, hi), series_term(s, k)), b: interval_has(Bnd(a, c), series_sum(s, k))) => {
+                let m := dmax(dneg(lo), hi);
+                let x := series_term(s, k);
                 series_widen_max(s, k, p, h, a, c, m, dle_max_of(dneg(lo), hi, rneg(x), Inl(le_of_same_r(rneg(x), rneg(drat(lo)), drat(dneg(lo)), drat_neg(lo), neg_le(drat(lo), x, t.left)))), dle_max_of(dneg(lo), hi, x, Inr(t.right)), b)
             },
         },
     }
 }
 
-theorem series_widen_has(s: Series, b: SeriesBox, k, p: Nat, h: s.start <= k, g: series_box_ok(s, k, b)): interval_has_real(interval_widen(b.term, b.sum, p), series_real(s)) = interval_widen_has(s, k, p, h, b.term, b.sum, g.left, g.right);
+theorem series_widen_has(s: Series, b: SeriesBox, k, p: ℕ, h: s.start <= k, g: series_box_ok(s, k, b)): interval_has_real(interval_widen(b.term, b.sum, p), series_real(s)) { interval_widen_has(s, k, p, h, b.term, b.sum, g.left, g.right) }
 
-theorem series_enclose_by_has(lit: Rat → Nat → DyadicInterval, law: RatEnclosure(lit), s: Series, k, p: Nat): interval_has_real(series_enclose_by(lit, s, k, p), series_real(s)) = series_widen_has(s, series_box_by(lit, s, s.start + k, p), s.start + k, p, le_add_l(s.start, k), series_box_has(lit, law, s, s.start + k, p));
+theorem series_enclose_by_has(lit: Rat → ℕ → DyadicInterval, law: RatEnclosure(lit), s: Series, k, p: ℕ): interval_has_real(series_enclose_by(lit, s, k, p), series_real(s)) { series_widen_has(s, series_box_by(lit, s, s.start + k, p), s.start + k, p, le_add_l(s.start, k), series_box_has(lit, law, s, s.start + k, p)) }
 
 theorem series_settle_pick(I, J: DyadicInterval, x: CReal, b: Bool, h: interval_has_real(I, x), g: interval_has_real(J, x)): interval_has_real(match b {
     true => I,
@@ -296,20 +296,20 @@ theorem series_settle_pick(I, J: DyadicInterval, x: CReal, b: Bool, h: interval_
     }
 }
 
-theorem series_settle_has(lit: Rat → Nat → DyadicInterval, law: RatEnclosure(lit), s: Series, b: SeriesBox, k, p, fuel: Nat): s.start <= k → series_box_ok(s, k, b) → interval_has_real(series_settle_by(lit, s, b, k, p, fuel), series_real(s)) {
+theorem series_settle_has(lit: Rat → ℕ → DyadicInterval, law: RatEnclosure(lit), s: Series, b: SeriesBox, k, p, fuel: ℕ): s.start <= k → series_box_ok(s, k, b) → interval_has_real(series_settle_by(lit, s, b, k, p, fuel), series_real(s)) {
     match fuel generalizing (b, k) {
-        Zero => |h: s.start <= k, g: series_box_ok(s, k, b)| series_widen_has(s, b, k, p, h, g),
-        Succ(i) with (ih) => |h: s.start <= k, g: series_box_ok(s, k, b)| {
-            let c = series_box_step_by(lit, s, b, k, p);
+        0 => λ(h: s.start <= k, g: series_box_ok(s, k, b)) => series_widen_has(s, b, k, p, h, g),
+        i + 1 with (ih) => λ(h: s.start <= k, g: series_box_ok(s, k, b)) => {
+            let c := series_box_step_by(lit, s, b, k, p);
             series_settle_pick(interval_widen(b.term, b.sum, p), series_settle_by(lit, s, c, Succ(k), p, i), series_real(s), interval_small(b.term, p), series_widen_has(s, b, k, p, h, g), ih(c, Succ(k), le_succ_r(s.start, k, h), series_box_step_has(lit, law, s, b, k, p, g)))
         },
     }
 }
 
-theorem series_auto_by_has(lit: Rat → Nat → DyadicInterval, law: RatEnclosure(lit), s: Series, p: Nat): interval_has_real(series_auto_by(lit, s, p), series_real(s)) = series_settle_has(lit, law, s, series_box_by(lit, s, s.start, p), s.start, p, mul(p, 4), le_refl(s.start), series_box_has(lit, law, s, s.start, p));
+theorem series_auto_by_has(lit: Rat → ℕ → DyadicInterval, law: RatEnclosure(lit), s: Series, p: ℕ): interval_has_real(series_auto_by(lit, s, p), series_real(s)) { series_settle_has(lit, law, s, series_box_by(lit, s, s.start, p), s.start, p, mul(p, 4), le_refl(s.start), series_box_has(lit, law, s, s.start, p)) }
 
-theorem series_enclose_auto_has(op: DyadicInterval → DyadicInterval → Nat → DyadicInterval, law: MulEnclosure(op), s: Series, p: Nat): interval_has_real(series_auto_by(interval_of_rat_by(op), s, p), series_real(s)) = series_auto_by_has(interval_of_rat_by(op), interval_literal_law(op, law), s, p);
+theorem series_enclose_auto_has(op: DyadicInterval → DyadicInterval → ℕ → DyadicInterval, law: MulEnclosure(op), s: Series, p: ℕ): interval_has_real(series_auto_by(interval_of_rat_by(op), s, p), series_real(s)) { series_auto_by_has(interval_of_rat_by(op), interval_literal_law(op, law), s, p) }
 
-theorem series_enclose_has(op: DyadicInterval → DyadicInterval → Nat → DyadicInterval, law: MulEnclosure(op), s: Series, k, p: Nat): interval_has_real(series_enclose_by(interval_of_rat_by(op), s, k, p), series_real(s)) = series_enclose_by_has(interval_of_rat_by(op), interval_literal_law(op, law), s, k, p);
+theorem series_enclose_has(op: DyadicInterval → DyadicInterval → ℕ → DyadicInterval, law: MulEnclosure(op), s: Series, k, p: ℕ): interval_has_real(series_enclose_by(interval_of_rat_by(op), s, k, p), series_real(s)) { series_enclose_by_has(interval_of_rat_by(op), interval_literal_law(op, law), s, k, p) }
 
-fn series_enclosed(op: DyadicInterval → DyadicInterval → Nat → DyadicInterval, law: MulEnclosure(op), s: Series) → Enclosed { Enclosed::mk(series_real(s), |n, p: Nat| series_auto_by(interval_of_rat_by(op), s, p), |n, p: Nat| series_enclose_auto_has(op, law, s, p)) }
+fn series_enclosed(op: DyadicInterval → DyadicInterval → ℕ → DyadicInterval, law: MulEnclosure(op), s: Series) → Enclosed { Enclosed::mk(series_real(s), λ(n, p: ℕ) => series_auto_by(interval_of_rat_by(op), s, p), λ(n, p: ℕ) => series_enclose_auto_has(op, law, s, p)) }

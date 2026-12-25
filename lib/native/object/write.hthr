@@ -13,17 +13,17 @@ import self::format;
 
 namespace Elf {
     // ## Rows
-    fn number_bytes(width: Nat) → Nat → List<u8> {
+    fn number_bytes(width: ℕ) → ℕ → List<u8> {
         match width {
-            Zero => λ _ => Nil,
-            Succ(_) with (upper) => λ n => Cons(BitVec::ofNat(mod(n, 256)), upper(div(n, 256)))
+            0 => λ _ => [],
+            _ + 1 with (upper) => λ n => [BitVec::ofNat(mod(n, 256)), ..upper(div(n, 256))]
         }
     }
 
-    fn number_fits(width: Nat) → Nat → Bool {
+    fn number_fits(width: ℕ) → ℕ → Bool {
         match width {
-            Zero => λ n => same(n, 0),
-            Succ(_) with (upper) => λ n => upper(div(n, 256))
+            0 => λ n => same(n, 0),
+            _ + 1 with (upper) => λ n => upper(div(n, 256))
         }
     }
 
@@ -31,59 +31,59 @@ namespace Elf {
 
     theorem passed<B>(ok: Bool, next: Unit → Option<B>, h: ok = true): bind(check(ok), next) = next(()) { map_eq(λ(b: Bool) => bind(check(b), next), _, _, h) }
 
-    theorem low_byte(n: Nat): mul(div(n, 256), 256) + BitVec::toNat(BitVec::ofNat(mod(n, 256), n := 8)) = n { by rw(BitVec::toNat_ofNat(8, mod(n, 256), mod_lt(n, 256, le_of_leb(1, 256, Refl()))), div_mul_add_mod(n, 256)) }
+    theorem low_byte(n: ℕ): mul(div(n, 256), 256) + BitVec::ofNat(mod(n, 256), n := 8).toNat() = n { by rw(BitVec::toNat_ofNat(8, mod(n, 256), mod_lt(n, 256, le_of_leb(1, 256, Refl()))), div_mul_add_mod(n, 256)) }
 
-    theorem number_read(width: Nat): (n: Nat) → (rest: List<u8>) → number_fits(width)(n) = true → read_number(width)(number_bytes(width)(n) ++ rest) = Some((n, rest)) {
+    theorem number_read(width: ℕ): (n: ℕ) → (rest: List<u8>) → number_fits(width)(n) = true → read_number(width)(number_bytes(width)(n) ++ rest) = Some((n, rest)) {
         match width {
-            Zero => λ n rest h => map_eq(λ(n: Nat) => Some((n, rest)), _, _, same_sound(n, 0, h)),
-            Succ(_) with (ih) => λ n rest h => found(_, _, _, ih(div(n, 256), rest, h)).trans(map_eq(λ(n: Nat) => Some((n, rest)), _, _, low_byte(n)))
+            0 => λ n rest h => map_eq(λ(n: ℕ) => Some((n, rest)), _, _, same_sound(n, 0, h)),
+            _ + 1 with (ih) => λ n rest h => found(_, _, _, ih(div(n, 256), rest, h)).trans(map_eq(λ(n: ℕ) => Some((n, rest)), _, _, low_byte(n)))
         }
     }
 
-    fn row_bytes(widths: List<Nat>) → Row(widths) → List<u8> {
+    fn row_bytes(widths: List<ℕ>) → Row(widths) → List<u8> {
         match widths {
-            Nil => λ _ => Nil,
-            Cons(w, _) with (more) => λ row => number_bytes(w)(row.fst) ++ more(row.snd)
+            [] => λ _ => [],
+            [w, .._] with (more) => λ row => number_bytes(w)(row.fst) ++ more(row.snd)
         }
     }
 
-    fn row_fits(widths: List<Nat>) → Row(widths) → Bool {
+    fn row_fits(widths: List<ℕ>) → Row(widths) → Bool {
         match widths {
-            Nil => λ _ => true,
-            Cons(w, _) with (more) => λ row => number_fits(w)(row.fst) && more(row.snd)
+            [] => λ _ => true,
+            [w, .._] with (more) => λ row => number_fits(w)(row.fst) && more(row.snd)
         }
     }
 
-    theorem both(a, b: Bool, h: (a && b) = true): Pair<a = true, b = true> { by ground(h) }
+    theorem both(a, b: Bool, h: (a && b) = true): (a = true) × (b = true) { by ground(h) }
 
-    theorem row_read(widths: List<Nat>): (row: Row(widths)) → (rest: List<u8>) → row_fits(widths)(row) = true → read_row(widths)(row_bytes(widths)(row) ++ rest) = Some((row, rest)) {
+    theorem row_read(widths: List<ℕ>): (row: Row(widths)) → (rest: List<u8>) → row_fits(widths)(row) = true → read_row(widths)(row_bytes(widths)(row) ++ rest) = Some((row, rest)) {
         match widths {
-            Nil => λ row rest h => Refl(),
-            Cons(w, ws) with (ih) => λ row rest h => {
+            [] => λ row rest h => Refl(),
+            [w, ..ws] with (ih) => λ row rest h => {
                 let b := both(_, _, h);
-                map_eq(λ(file: List<u8>) => read_row(Cons(w, ws))(file), _, _, append_assoc(number_bytes(w)(row.fst), _, rest)).trans(found(_, _, _, number_read(w)(row.fst, _, b.fst)).trans(found(_, _, _, ih(row.snd, rest, b.snd))))
+                map_eq(λ(file: List<u8>) => read_row([w, ..ws])(file), _, _, append_assoc(number_bytes(w)(row.fst), _, rest)).trans(found(_, _, _, number_read(w)(row.fst, _, b.fst)).trans(found(_, _, _, ih(row.snd, rest, b.snd))))
             }
         }
     }
 
-    fn rows_bytes(widths: List<Nat>, rows: List<Row(widths)>) → List<u8> {
+    fn rows_bytes(widths: List<ℕ>, rows: List<Row(widths)>) → List<u8> {
         match rows {
-            Nil => Nil,
-            Cons(row, _) with (more) => row_bytes(widths)(row) ++ more
+            [] => [],
+            [row, .._] with (more) => row_bytes(widths)(row) ++ more
         }
     }
 
-    fn rows_fit(widths: List<Nat>, rows: List<Row(widths)>) → Bool {
+    fn rows_fit(widths: List<ℕ>, rows: List<Row(widths)>) → Bool {
         match rows {
-            Nil => true,
-            Cons(row, _) with (more) => row_fits(widths)(row) && more
+            [] => true,
+            [row, .._] with (more) => row_fits(widths)(row) && more
         }
     }
 
-    theorem rows_read(widths: List<Nat>, rows: List<Row(widths)>, rest: List<u8>): rows_fit(widths, rows) = true → read_rows(widths, rows.len())(rows_bytes(widths, rows) ++ rest) = Some(rows) {
+    theorem rows_read(widths: List<ℕ>, rows: List<Row(widths)>, rest: List<u8>): rows_fit(widths, rows) → read_rows(widths, rows.len())(rows_bytes(widths, rows) ++ rest) = Some(rows) {
         match rows {
-            Nil => λ _ => Refl(),
-            Cons(row, rows) with (ih) => λ h => {
+            [] => λ _ => Refl(),
+            [row, ..rows] with (ih) => λ h => {
                 let b := both(_, _, h);
                 map_eq(λ(file: List<u8>) => read_rows(widths, Succ(rows.len()))(file), _, _, append_assoc(row_bytes(widths)(row), _, rest)).trans(found(_, _, _, row_read(widths)(row, _, b.fst)).trans(found(_, _, _, ih(b.snd))))
             }
@@ -91,38 +91,38 @@ namespace Elf {
     }
 
     // ## Lengths
-    fn total(widths: List<Nat>) → Nat {
+    fn total(widths: List<ℕ>) → ℕ {
         match widths {
-            Nil => 0,
-            Cons(w, _) with (rest) => w + rest
+            [] => 0,
+            [w, .._] with (rest) => w + rest
         }
     }
 
-    theorem sums(a, b, c, d: Nat, h: a = c, g: b = d): a + b = c + d { by omega }
+    theorem sums(a, b, c, d: ℕ, h: a = c, g: b = d): a + b = c + d { by omega }
 
-    theorem number_size(width: Nat): (n: Nat) → number_bytes(width)(n).len() = width {
+    theorem number_size(width: ℕ): (n: ℕ) → number_bytes(width)(n).len() = width {
         match width {
-            Zero => λ _ => Refl(),
-            Succ(_) with (ih) => λ n => map_eq(λ(k: Nat) => Succ(k), _, _, ih(div(n, 256)))
+            0 => λ _ => Refl(),
+            _ + 1 with (ih) => λ n => map_eq(λ(k: ℕ) => Succ(k), _, _, ih(div(n, 256)))
         }
     }
 
-    theorem row_size(widths: List<Nat>): (row: Row(widths)) → row_bytes(widths)(row).len() = total(widths) {
+    theorem row_size(widths: List<ℕ>): (row: Row(widths)) → row_bytes(widths)(row).len() = total(widths) {
         match widths {
-            Nil => λ _ => Refl(),
-            Cons(w, ws) with (ih) => λ row => len_append(number_bytes(w)(row.fst), row_bytes(ws)(row.snd)).trans(sums(_, _, _, _, number_size(w)(row.fst), ih(row.snd)))
+            [] => λ _ => Refl(),
+            [w, ..ws] with (ih) => λ row => len_append(number_bytes(w)(row.fst), row_bytes(ws)(row.snd)).trans(sums(_, _, _, _, number_size(w)(row.fst), ih(row.snd)))
         }
     }
 
-    theorem rows_size(widths: List<Nat>, rows: List<Row(widths)>): rows_bytes(widths, rows).len() = mul(rows.len(), total(widths)) {
+    theorem rows_size(widths: List<ℕ>, rows: List<Row(widths)>): rows_bytes(widths, rows).len() = mul(rows.len(), total(widths)) {
         match rows {
-            Nil => Refl(),
-            Cons(row, rows) with (ih) => len_append(row_bytes(widths)(row), rows_bytes(widths, rows)).trans(sums(_, _, _, _, row_size(widths)(row), ih))
+            [] => Refl(),
+            [row, ..rows] with (ih) => len_append(row_bytes(widths)(row), rows_bytes(widths, rows)).trans(sums(_, _, _, _, row_size(widths)(row), ih))
         }
     }
 
     // ## Sections
-    fn kind_number(k: Kind) → Nat {
+    fn kind_number(k: Kind) → ℕ {
         match k {
             bytes => 1,
             symbols => 2,
@@ -130,7 +130,7 @@ namespace Elf {
         }
     }
 
-    fn use_number(u: Use) → Nat {
+    fn use_number(u: Use) → ℕ {
         match u {
             none => 0,
             code => 6
@@ -152,45 +152,45 @@ namespace Elf {
         }
     }
 
-    fn none_row(widths: List<Nat>) → Row(widths) {
+    fn none_row(widths: List<ℕ>) → Row(widths) {
         match widths {
-            Nil => (),
-            Cons(_, _) with (rest) => (0, rest)
+            [] => (),
+            [_, .._] with (rest) => (0, rest)
         }
     }
 
-    fn part_row(p: Part, at_: Nat) → Row(section_widths) { (p.name, (kind_number(p.kind), (use_number(p.use_), (0, (at_, (p.content.len(), (p.link, (p.info, (p.align, (p.row, ())))))))))) }
+    fn part_row(p: Part, at_: ℕ) → Row(section_widths) { (p.name, (kind_number(p.kind), (use_number(p.use_), (0, (at_, (p.content.len(), (p.link, (p.info, (p.align, (p.row, ())))))))))) }
 
     // The contents lie one after another, from `at_` on.
-    fn part_rows(parts: List<Part>) → Nat → List<Row(section_widths)> {
+    fn part_rows(parts: List<Part>) → ℕ → List<Row(section_widths)> {
         match parts {
-            Nil => λ _ => Nil,
-            Cons(p, _) with (more) => λ at_ => Cons(part_row(p, at_), more(at_ + p.content.len()))
+            [] => λ _ => [],
+            [p, .._] with (more) => λ at_ => [part_row(p, at_), ..more(at_ + p.content.len())]
         }
     }
 
     fn contents(parts: List<Part>) → List<u8> {
         match parts {
-            Nil => Nil,
-            Cons(p, _) with (more) => p.content ++ more
+            [] => [],
+            [p, .._] with (more) => p.content ++ more
         }
     }
 
-    theorem fits_between(a, b, c, all: Nat, h: all = a + (b + c)): a + b <= all { by omega }
+    theorem fits_between(a, b, c, all: ℕ, h: all = a + (b + c)): a + b <= all { by omega }
 
     theorem slice_there(front, xs, rest: List<u8>): slice(front ++ xs ++ rest, front.len(), xs.len()) = Some(xs) {
-        have room: leb(front.len() + xs.len(), (front ++ xs ++ rest).len()) = true := leb_true(_, _, fits_between(_, _, _, _, len_append(front, xs ++ rest).trans(map_eq(λ(k: Nat) => front.len() + k, _, _, len_append(xs, rest)))));
+        have room: leb(front.len() + xs.len(), (front ++ xs ++ rest).len()) := leb_true(_, _, fits_between(_, _, _, _, len_append(front, xs ++ rest).trans(map_eq(λ(k: ℕ) => front.len() + k, _, _, len_append(xs, rest)))));
         passed(_, _, room).trans(map_eq(λ(ys: List<u8>) => Some(ys), _, _, map_eq(λ(ys: List<u8>) => ys.take(xs.len()), _, _, window_drop_prefix(front, xs ++ rest)).trans(take_append_len(xs, rest))))
     }
 
     theorem part_read(p: Part, front, rest: List<u8>): read_part(front ++ p.content ++ rest, part_row(p, front.len())) = Some(p) { found(_, _, _, kind_read(p.kind)).trans(found(_, _, _, use_read(p.use_)).trans(found(_, _, _, slice_there(front, p.content, rest)))) }
 
-    theorem parts_read(parts: List<Part>): (front: List<u8>) → (end, at_: Nat) → end <= at_ → front.len() = at_ → read_parts(front ++ contents(parts), part_rows(parts)(at_))(end) = Some(parts) {
+    theorem parts_read(parts: List<Part>): (front: List<u8>) → (end, at_: ℕ) → end <= at_ → front.len() = at_ → read_parts(front ++ contents(parts), part_rows(parts)(at_))(end) = Some(parts) {
         match parts {
-            Nil => λ _ _ _ _ _ => Refl(),
-            Cons(p, ps) with (ih) => λ front end at_ after there => {
+            [] => λ _ _ _ _ _ => Refl(),
+            [p, ..ps] with (ih) => λ front end at_ after there => {
                 let file := front ++ p.content ++ contents(ps);
-                have first: read_part(file, part_row(p, at_)) = Some(p) := eq_subst_r(λ(k: Nat) => read_part(file, part_row(p, k)) = Some(p), there, part_read(p, front, contents(ps)));
+                have first: read_part(file, part_row(p, at_)) = Some(p) := eq_subst_r(λ(k: ℕ) => read_part(file, part_row(p, k)) = Some(p), there, part_read(p, front, contents(ps)));
                 have next: (front ++ p.content).len() = at_ + p.content.len() := by rw(len_append(front, p.content), there);
                 have others: read_parts(file, part_rows(ps)(at_ + p.content.len()))(at_ + p.content.len()) = Some(ps) := eq_subst_r(λ(f: List<u8>) => read_parts(f, part_rows(ps)(at_ + p.content.len()))(at_ + p.content.len()) = Some(ps), append_assoc(front, p.content, contents(ps)), ih(front ++ p.content, _, _, le_refl(_), next));
                 passed(_, _, leb_true(end, at_, after)).trans(found(_, _, _, first).trans(found(_, _, _, others)))
@@ -199,53 +199,53 @@ namespace Elf {
     }
 
     // ## The file
-    fn header_row(count, names: Nat) → Row(header_widths) { (0x464c457f, (2, (1, (1, (0, (1, (62, (1, (0, (0, (64, (0, (64, (0, (0, (64, (count, (names, ())))))))))))))))))) }
+    fn header_row(count, names: ℕ) → Row(header_widths) { (0x464c457f, (2, (1, (1, (0, (1, (62, (1, (0, (0, (64, (0, (64, (0, (0, (64, (count, (names, ())))))))))))))))))) }
 
     // The header, the table of sections, and their contents.
-    fn front_rows(parts: List<Part>) → List<Row(section_widths)> { Cons(none_row(section_widths), part_rows(parts)(64 + mul(Succ(parts.len()), 64))) }
+    fn front_rows(parts: List<Part>) → List<Row(section_widths)> { [none_row(section_widths), ..part_rows(parts)(64 + mul(Succ(parts.len()), 64))] }
 
-    fn file_of(names: Nat, parts: List<Part>) → List<u8> { row_bytes(header_widths)(header_row(Succ(parts.len()), names)) ++ rows_bytes(section_widths, front_rows(parts)) ++ contents(parts) }
+    fn file_of(names: ℕ, parts: List<Part>) → List<u8> { row_bytes(header_widths)(header_row(Succ(parts.len()), names)) ++ rows_bytes(section_widths, front_rows(parts)) ++ contents(parts) }
 
-    fn file_fits(names: Nat, parts: List<Part>) → Bool { row_fits(header_widths)(header_row(Succ(parts.len()), names)) && rows_fit(section_widths, front_rows(parts)) }
+    fn file_fits(names: ℕ, parts: List<Part>) → Bool { row_fits(header_widths)(header_row(Succ(parts.len()), names)) && rows_fit(section_widths, front_rows(parts)) }
 
-    theorem part_rows_count(parts: List<Part>): (at_: Nat) → part_rows(parts)(at_).len() = parts.len() {
+    theorem part_rows_count(parts: List<Part>): (at_: ℕ) → part_rows(parts)(at_).len() = parts.len() {
         match parts {
-            Nil => λ _ => Refl(),
-            Cons(p, _) with (ih) => λ at_ => map_eq(λ(k: Nat) => Succ(k), _, _, ih(at_ + p.content.len()))
+            [] => λ _ => Refl(),
+            [p, .._] with (ih) => λ at_ => map_eq(λ(k: ℕ) => Succ(k), _, _, ih(at_ + p.content.len()))
         }
     }
 
-    theorem after_header(n: Nat): 64 <= 64 + n { by omega }
+    theorem after_header(n: ℕ): 64 <= 64 + n { by omega }
 
     // The steps of `read`, one after another.
-    theorem read_steps(file: List<u8>, first: Pair<Row(header_widths), List<u8>>, header: Header, all, rows: List<Row(section_widths)>, parts: List<Part>, h: read_row(header_widths)(file) = Some(first), h': header_of(first.fst) = Some(header), g: read_rows(section_widths, header.count)(file.drop(header.sections)) = Some(all), g': after_none(section_widths, all) = Some(rows), k: read_parts(file, rows)(64) = Some(parts)): read(file) = read_object(header.names, parts) { found(_, _, _, h).trans(found(_, _, _, h').trans(found(_, _, _, g).trans(found(_, _, _, g').trans(found(_, _, _, k))))) }
+    theorem read_steps(file: List<u8>, first: Row(header_widths) × List<u8>, header: Header, all, rows: List<Row(section_widths)>, parts: List<Part>, h: read_row(header_widths)(file) = Some(first), h': header_of(first.fst) = Some(header), g: read_rows(section_widths, header.count)(file.drop(header.sections)) = Some(all), g': after_none(section_widths, all) = Some(rows), k: read_parts(file, rows)(64) = Some(parts)): read(file) = read_object(header.names, parts) { found(_, _, _, h).trans(found(_, _, _, h').trans(found(_, _, _, g).trans(found(_, _, _, g').trans(found(_, _, _, k))))) }
 
-    theorem drop_front(front, rest: List<u8>, n: Nat, h: front.len() = n): (front ++ rest).drop(n) = rest { eq_subst_r(λ(k: Nat) => (front ++ rest).drop(k) = rest, h, window_drop_prefix(front, rest)) }
+    theorem drop_front(front, rest: List<u8>, n: ℕ, h: front.len() = n): (front ++ rest).drop(n) = rest { eq_subst_r(λ(k: ℕ) => (front ++ rest).drop(k) = rest, h, window_drop_prefix(front, rest)) }
 
     // The table of sections is right after the header.
-    theorem table_read(header, rest: List<u8>, rows: List<Row(section_widths)>, count: Nat, n: Nat, at_header: header.len() = n, counted: rows.len() = count, fits: rows_fit(section_widths, rows) = true): read_rows(section_widths, count)((header ++ rows_bytes(section_widths, rows) ++ rest).drop(n)) = Some(rows) { map_eq(read_rows(section_widths, count), _, _, drop_front(header, _, n, at_header)).trans(eq_subst_r(λ(k: Nat) => read_rows(section_widths, k)(rows_bytes(section_widths, rows) ++ rest) = Some(rows), counted, rows_read(section_widths, rows, rest)(fits))) }
+    theorem table_read(header, rest: List<u8>, rows: List<Row(section_widths)>, count: ℕ, n: ℕ, at_header: header.len() = n, counted: rows.len() = count, fits: rows_fit(section_widths, rows)): read_rows(section_widths, count)((header ++ rows_bytes(section_widths, rows) ++ rest).drop(n)) = Some(rows) { map_eq(read_rows(section_widths, count), _, _, drop_front(header, _, n, at_header)).trans(eq_subst_r(λ(k: ℕ) => read_rows(section_widths, k)(rows_bytes(section_widths, rows) ++ rest) = Some(rows), counted, rows_read(section_widths, rows, rest)(fits))) }
 
-    theorem table_end(header, table: List<u8>, n, m: Nat, h: header.len() = n, g: table.len() = m): (header ++ table).len() = n + m { len_append(header, table).trans(sums(_, _, _, _, h, g)) }
+    theorem table_end(header, table: List<u8>, n, m: ℕ, h: header.len() = n, g: table.len() = m): (header ++ table).len() = n + m { len_append(header, table).trans(sums(_, _, _, _, h, g)) }
 
-    theorem contents_read(parts: List<Part>, header, table: List<u8>, at_: Nat, after: 64 <= at_, there: (header ++ table).len() = at_): read_parts(header ++ table ++ contents(parts), part_rows(parts)(at_))(64) = Some(parts) { eq_subst_r(λ(f: List<u8>) => read_parts(f, part_rows(parts)(at_))(64) = Some(parts), append_assoc(header, table, contents(parts)), parts_read(parts)(header ++ table, 64, at_, after, there)) }
+    theorem contents_read(parts: List<Part>, header, table: List<u8>, at_: ℕ, after: 64 <= at_, there: (header ++ table).len() = at_): read_parts(header ++ table ++ contents(parts), part_rows(parts)(at_))(64) = Some(parts) { eq_subst_r(λ(f: List<u8>) => read_parts(f, part_rows(parts)(at_))(64) = Some(parts), append_assoc(header, table, contents(parts)), parts_read(parts)(header ++ table, 64, at_, after, there)) }
 
-    theorem front_count(parts: List<Part>): front_rows(parts).len() = Succ(parts.len()) { map_eq(λ(k: Nat) => Succ(k), _, _, part_rows_count(parts)(_)) }
+    theorem front_count(parts: List<Part>): front_rows(parts).len() = Succ(parts.len()) { map_eq(λ(k: ℕ) => Succ(k), _, _, part_rows_count(parts)(_)) }
 
-    theorem front_size(parts: List<Part>): rows_bytes(section_widths, front_rows(parts)).len() = mul(Succ(parts.len()), 64) { rows_size(section_widths, front_rows(parts)).trans(map_eq(λ(k: Nat) => mul(k, 64), _, _, front_count(parts))) }
+    theorem front_size(parts: List<Part>): rows_bytes(section_widths, front_rows(parts)).len() = mul(Succ(parts.len()), 64) { rows_size(section_widths, front_rows(parts)).trans(map_eq(λ(k: ℕ) => mul(k, 64), _, _, front_count(parts))) }
 
-    theorem header_size(count, names: Nat): row_bytes(header_widths)(header_row(count, names)).len() = 64 { row_size(header_widths)(header_row(count, names)) }
+    theorem header_size(count, names: ℕ): row_bytes(header_widths)(header_row(count, names)).len() = 64 { row_size(header_widths)(header_row(count, names)) }
 
-    theorem header_read(count, names: Nat): header_of(header_row(count, names)) = Some(Header::mk(64, count, names)) { Refl() }
+    theorem header_read(count, names: ℕ): header_of(header_row(count, names)) = Some(Header::mk(64, count, names)) { Refl() }
 
-    theorem file_header(names: Nat, parts: List<Part>, h: row_fits(header_widths)(header_row(Succ(parts.len()), names)) = true): read_row(header_widths)(file_of(names, parts)) = Some((header_row(Succ(parts.len()), names), rows_bytes(section_widths, front_rows(parts)) ++ contents(parts))) { row_read(header_widths)(header_row(Succ(parts.len()), names), _, h) }
+    theorem file_header(names: ℕ, parts: List<Part>, h: row_fits(header_widths)(header_row(Succ(parts.len()), names)) = true): read_row(header_widths)(file_of(names, parts)) = Some((header_row(Succ(parts.len()), names), rows_bytes(section_widths, front_rows(parts)) ++ contents(parts))) { row_read(header_widths)(header_row(Succ(parts.len()), names), _, h) }
 
-    theorem file_table(names: Nat, parts: List<Part>, h: rows_fit(section_widths, front_rows(parts)) = true): read_rows(section_widths, Succ(parts.len()))(file_of(names, parts).drop(64)) = Some(front_rows(parts)) { table_read(row_bytes(header_widths)(header_row(Succ(parts.len()), names)), contents(parts), front_rows(parts), Succ(parts.len()), 64, header_size(_, _), front_count(parts), h) }
+    theorem file_table(names: ℕ, parts: List<Part>, h: rows_fit(section_widths, front_rows(parts))): read_rows(section_widths, Succ(parts.len()))(file_of(names, parts).drop(64)) = Some(front_rows(parts)) { table_read(row_bytes(header_widths)(header_row(Succ(parts.len()), names)), contents(parts), front_rows(parts), Succ(parts.len()), 64, header_size(_, _), front_count(parts), h) }
 
     theorem file_none(parts: List<Part>): after_none(section_widths, front_rows(parts)) = Some(part_rows(parts)(64 + mul(Succ(parts.len()), 64))) { Refl() }
 
-    theorem file_parts(names: Nat, parts: List<Part>): read_parts(file_of(names, parts), part_rows(parts)(64 + mul(Succ(parts.len()), 64)))(64) = Some(parts) { contents_read(parts, row_bytes(header_widths)(header_row(Succ(parts.len()), names)), rows_bytes(section_widths, front_rows(parts)), _, after_header(_), table_end(_, _, _, _, header_size(_, _), front_size(parts))) }
+    theorem file_parts(names: ℕ, parts: List<Part>): read_parts(file_of(names, parts), part_rows(parts)(64 + mul(Succ(parts.len()), 64)))(64) = Some(parts) { contents_read(parts, row_bytes(header_widths)(header_row(Succ(parts.len()), names)), rows_bytes(section_widths, front_rows(parts)), _, after_header(_), table_end(_, _, _, _, header_size(_, _), front_size(parts))) }
 
-    theorem file_read(names: Nat, parts: List<Part>, h: file_fits(names, parts) = true): read(file_of(names, parts)) = read_object(names, parts) {
+    theorem file_read(names: ℕ, parts: List<Part>, h: file_fits(names, parts)): read(file_of(names, parts)) = read_object(names, parts) {
         let b := both(_, _, h);
         read_steps(file_of(names, parts), _, Header::mk(64, Succ(parts.len()), names), front_rows(parts), _, parts, file_header(names, parts, b.fst), header_read(_, _), file_table(names, parts, b.snd), file_none(parts), file_parts(names, parts))
     }
@@ -253,21 +253,21 @@ namespace Elf {
     // ## Names
     fn plain_name(name: List<u8>) → Bool {
         match name {
-            Nil => true,
-            Cons(b, _) with (rest) => ! same(BitVec::toNat(b), 0) && rest
+            [] => true,
+            [b, .._] with (rest) => ! same(b.toNat(), 0) && rest
         }
     }
 
     theorem not_false(b: Bool, h: ! b = true): b = false { by ground(h) }
 
-    theorem name_goes_on(b: u8, rest, name: List<u8>, h: same(BitVec::toNat(b), 0) = false, g: read_name(rest) = Some(name)): read_name(Cons(b, rest)) = Some(Cons(b, name)) { by ground(h, g, read_name, bind) }
+    theorem name_goes_on(b: u8, rest, name: List<u8>, h: same(b.toNat(), 0) = false, g: read_name(rest) = Some(name)): read_name([b, ..rest]) = Some([b, ..name]) { by ground(h, g, read_name, bind) }
 
-    theorem name_read(name, rest: List<u8>): plain_name(name) = true → read_name(name ++ Cons(0, rest)) = Some(name) {
+    theorem name_read(name, rest: List<u8>): plain_name(name) → read_name(name ++ [0, ..rest]) = Some(name) {
         match name {
-            Nil => λ _ => Refl(),
-            Cons(b, name) with (ih) => λ h => {
+            [] => λ _ => Refl(),
+            [b, ..name] with (ih) => λ h => {
                 let t := both(_, _, h);
-                name_goes_on(b, name ++ Cons(0, rest), name, not_false(_, t.fst), ih(t.snd))
+                name_goes_on(b, name ++ [0, ..rest], name, not_false(_, t.fst), ih(t.snd))
             }
         }
     }
@@ -277,18 +277,18 @@ namespace Elf {
     struct Named {
         name: List<u8>,
         what: What,
-        start: Nat,
-        size: Nat
+        start: ℕ,
+        size: ℕ
     }
 
     fn all_names(fs: List<Named>) → List<u8> {
         match fs {
-            Nil => Nil,
-            Cons(f, _) with (more) => f.name ++ Cons(0, more)
+            [] => [],
+            [f, .._] with (more) => f.name ++ [0, ..more]
         }
     }
 
-    fn what_number(shared: Bool, w: What) → Nat {
+    fn what_number(shared: Bool, w: What) → ℕ {
         match shared {
             false => match w {
                 data => 1,
@@ -315,10 +315,10 @@ namespace Elf {
     }
 
     // The first name is at `name`.
-    fn symbol_rows(shared: Bool, fs: List<Named>) → Nat → List<Row(symbol_widths)> {
+    fn symbol_rows(shared: Bool, fs: List<Named>) → ℕ → List<Row(symbol_widths)> {
         match fs {
-            Nil => λ _ => Nil,
-            Cons(f, _) with (more) => λ name => Cons((name, (what_number(shared, f.what), (0, (2, (f.start, (f.size, ())))))), more(name + Succ(f.name.len())))
+            [] => λ _ => [],
+            [f, .._] with (more) => λ name => [(name, (what_number(shared, f.what), (0, (2, (f.start, (f.size, ())))))), ..more(name + Succ(f.name.len()))]
         }
     }
 
@@ -335,7 +335,7 @@ namespace Elf {
     // files can't use.
     fn named_rows(inside, fs: List<Named>) → List<Row(symbol_widths)> { symbol_rows(false, inside)(39) ++ symbol_rows(true, fs)(39 + all_names(inside).len()) }
 
-    fn table_rows(inside, fs: List<Named>) → List<Row(symbol_widths)> { Cons(none_row(symbol_widths), named_rows(inside, fs)) }
+    fn table_rows(inside, fs: List<Named>) → List<Row(symbol_widths)> { [none_row(symbol_widths), ..named_rows(inside, fs)] }
 
     fn file_names(inside, fs: List<Named>) → List<u8> { section_names ++ all_names(inside) ++ all_names(fs) }
 
@@ -350,7 +350,7 @@ namespace Elf {
             symbol_part(inside, fs),
             code_part(code),
             Part::mk(15, Kind::names, Use::none, 0, 0, 1, 0, file_names(inside, fs)),
-            Part::mk(23, Kind::bytes, Use::none, 0, 0, 1, 0, Nil)
+            Part::mk(23, Kind::bytes, Use::none, 0, 0, 1, 0, [])
         ]
     }
 
@@ -359,15 +359,15 @@ namespace Elf {
             Section::mk(b".symtab", Use::none, rows_bytes(symbol_widths, table_rows(inside, fs))),
             Section::mk(b".text", Use::code, code),
             Section::mk(b".strtab", Use::none, file_names(inside, fs)),
-            Section::mk(b".note.GNU-stack", Use::none, Nil)
+            Section::mk(b".note.GNU-stack", Use::none, [])
         ], symbols_of(inside), symbols_of(fs))
     }
 
     // A name has no zero in it, and what it stands for is inside of the code, which has this size.
-    fn all_right(fs: List<Named>, room: Nat) → Bool {
+    fn all_right(fs: List<Named>, room: ℕ) → Bool {
         match fs {
-            Nil => true,
-            Cons(f, _) with (more) => plain_name(f.name) && leb(f.start + f.size, room) && more
+            [] => true,
+            [f, .._] with (more) => plain_name(f.name) && leb(f.start + f.size, room) && more
         }
     }
 
@@ -378,25 +378,25 @@ namespace Elf {
     fn object(code: List<u8>, inside, fs: List<Named>) → Option<List<u8>> { if can_write(code, inside, fs) { Some(file_of(3, parts_of(code, inside, fs))) } else { None } }
 
     // ## What the format says about it
-    theorem symbol_read(shared: Bool, f: Named, names, more: List<u8>, parts: List<Part>, part: Part, name: Nat, at_name: names.drop(name) = f.name ++ Cons(0, more), plain: plain_name(f.name) = true, section: numbered(parts, 2) = Some(part), room: leb(f.start + f.size, part.content.len()) = true): read_symbol(shared, names, parts, (name, (what_number(shared, f.what), (0, (2, (f.start, (f.size, ()))))))) = Some(symbol_of(f)) { found(_, _, _, map_eq(read_name, _, _, at_name).trans(name_read(f.name, more)(plain))).trans(found(_, _, _, what_read(shared, f.what)).trans(found(_, _, _, section).trans(passed(_, _, room)))) }
+    theorem symbol_read(shared: Bool, f: Named, names, more: List<u8>, parts: List<Part>, part: Part, name: ℕ, at_name: names.drop(name) = f.name ++ [0, ..more], plain: plain_name(f.name), section: numbered(parts, 2) = Some(part), room: leb(f.start + f.size, part.content.len())): read_symbol(shared, names, parts, (name, (what_number(shared, f.what), (0, (2, (f.start, (f.size, ()))))))) = Some(symbol_of(f)) { found(_, _, _, map_eq(read_name, _, _, at_name).trans(name_read(f.name, more)(plain))).trans(found(_, _, _, what_read(shared, f.what)).trans(found(_, _, _, section).trans(passed(_, _, room)))) }
 
     // From a function to the next: its name and the zero after it are now before it.
-    theorem name_after(front, name, more, names: List<u8>, h: names = front ++ name ++ Cons(0, more)): names = (front ++ name ++ [0]) ++ more { Eq::trans(h, append_assoc(front, name ++ [0], more).trans(map_eq(List::append(front), _, _, append_assoc(name, [0], more)))) }
+    theorem name_after(front, name, more, names: List<u8>, h: names = front ++ name ++ [0, ..more]): names = (front ++ name ++ [0]) ++ more { Eq::trans(h, append_assoc(front, name ++ [0], more).trans(map_eq(front.append(), _, _, append_assoc(name, [0], more)))) }
 
-    theorem one_more(n, a, b: Nat, h: a = n + 1, g: b = n): a = Succ(b) { by omega }
+    theorem one_more(n, a, b: ℕ, h: a = n + 1, g: b = n): a = Succ(b) { by omega }
 
-    theorem name_length(front, name: List<u8>, at_: Nat, h: front.len() = at_): (front ++ name ++ [0]).len() = at_ + Succ(name.len()) { len_append(front, _).trans(sums(_, _, _, _, h, one_more(_, _, _, len_append(name, [0]), Refl()))) }
+    theorem name_length(front, name: List<u8>, at_: ℕ, h: front.len() = at_): (front ++ name ++ [0]).len() = at_ + Succ(name.len()) { len_append(front, _).trans(sums(_, _, _, _, h, one_more(_, _, _, len_append(name, [0]), Refl()))) }
 
     // `rest` are the names of others.
-    theorem symbols_read(shared: Bool, fs: List<Named>, names, rest: List<u8>, parts: List<Part>, part: Part, section: numbered(parts, 2) = Some(part)): (front: List<u8>) → (name: Nat) → names = front ++ all_names(fs) ++ rest → front.len() = name → all_right(fs, part.content.len()) = true → read_symbols(shared, names, parts, symbol_rows(shared, fs)(name)) = Some(symbols_of(fs)) {
+    theorem symbols_read(shared: Bool, fs: List<Named>, names, rest: List<u8>, parts: List<Part>, part: Part, section: numbered(parts, 2) = Some(part)): (front: List<u8>) → (name: ℕ) → names = front ++ all_names(fs) ++ rest → front.len() = name → all_right(fs, part.content.len()) → read_symbols(shared, names, parts, symbol_rows(shared, fs)(name)) = Some(symbols_of(fs)) {
         match fs {
-            Nil => λ _ _ _ _ _ => Refl(),
-            Cons(f, fs) with (ih) => λ front name names_are at_name right => {
+            [] => λ _ _ _ _ _ => Refl(),
+            [f, ..fs] with (ih) => λ front name names_are at_name right => {
                 let more := all_names(fs) ++ rest;
                 let t := both(_, _, right);
                 let u := both(_, _, t.fst);
-                have there: names = front ++ f.name ++ Cons(0, more) := names_are.trans(map_eq(List::append(front), _, _, append_assoc(f.name, Cons(0, all_names(fs)), rest)));
-                have at_: names.drop(name) = f.name ++ Cons(0, more) := map_eq(λ(xs: List<u8>) => xs.drop(name), _, _, there).trans(drop_front(front, _, name, at_name));
+                have there: names = front ++ f.name ++ [0, ..more] := names_are.trans(map_eq(front.append(), _, _, append_assoc(f.name, [0, ..all_names(fs)], rest)));
+                have at_: names.drop(name) = f.name ++ [0, ..more] := map_eq(λ(xs: List<u8>) => xs.drop(name), _, _, there).trans(drop_front(front, _, name, at_name));
                 have one: read_symbol(shared, names, parts, (name, (what_number(shared, f.what), (0, (2, (f.start, (f.size, ()))))))) = Some(symbol_of(f)) := symbol_read(shared, f, names, more, parts, part, name, at_, u.fst, section, u.snd);
                 have others: read_symbols(shared, names, parts, symbol_rows(shared, fs)(name + Succ(f.name.len()))) = Some(symbols_of(fs)) := ih(front ++ f.name ++ [0], _, name_after(front, f.name, more, names, there), name_length(front, f.name, name, at_name), t.snd);
                 found(_, _, _, one).trans(found(_, _, _, others))
@@ -407,56 +407,56 @@ namespace Elf {
     // ## The table of symbols
     theorem symbol_table_size(rows: List<Row(symbol_widths)>): rows_bytes(symbol_widths, rows).len() = mul(rows.len(), 24) { rows_size(symbol_widths, rows) }
 
-    theorem whole_rows(n, size: Nat, h: size = mul(n, 24)): Pair<div(size, 24) = n, mod(size, 24) = 0> {
+    theorem whole_rows(n, size: ℕ, h: size = mul(n, 24)): (div(size, 24) = n) × (mod(size, 24) = 0) {
         let u := div_mod_unique(size, 24, n, 0, plus_zero_right(mul(n, 24)).trans(h.symm), le_of_leb(1, 24, Refl()));
         (u.left, u.right)
     }
 
-    theorem rows_read_all(widths: List<Nat>, rows: List<Row(widths)>, count: Nat, h: rows_fit(widths, rows) = true, g: count = rows.len()): read_rows(widths, count)(rows_bytes(widths, rows)) = Some(rows) { map_eq(λ(k: Nat) => read_rows(widths, k)(rows_bytes(widths, rows)), _, _, g).trans(Eq::trans(map_eq(λ(xs: List<u8>) => read_rows(widths, rows.len())(xs), _, _, append_nil(rows_bytes(widths, rows))), rows_read(widths, rows, Nil)(h))) }
+    theorem rows_read_all(widths: List<ℕ>, rows: List<Row(widths)>, count: ℕ, h: rows_fit(widths, rows), g: count = rows.len()): read_rows(widths, count)(rows_bytes(widths, rows)) = Some(rows) { map_eq(λ(k: ℕ) => read_rows(widths, k)(rows_bytes(widths, rows)), _, _, g).trans(Eq::trans(map_eq(λ(xs: List<u8>) => read_rows(widths, rows.len())(xs), _, _, append_nil(rows_bytes(widths, rows))), rows_read(widths, rows, [])(h))) }
 
-    theorem before_both(a, b, c: Nat, h: c = a + b): a <= c { by omega }
+    theorem before_both(a, b, c: ℕ, h: c = a + b): a <= c { by omega }
 
-    theorem table_steps(parts: List<Part>, table: Part, names: List<u8>, all, own, others: List<Row(symbol_widths)>, inside, symbols: List<Symbol>, row: table.row = 24, info: table.info = Succ(own.len()), whole: mod(table.content.len(), 24) = 0, h: names_in(parts, table.link) = Some(names), g: read_rows(symbol_widths, div(table.content.len(), 24))(table.content) = Some(all), g': after_none(symbol_widths, all) = Some(own ++ others), k: read_symbols(false, names, parts, own) = Some(inside), k': read_symbols(true, names, parts, others) = Some(symbols), differ: all_differ(symbols.map(λ s => s.name)) = true): read_table(parts, table) = Some((inside, symbols)) {
+    theorem table_steps(parts: List<Part>, table: Part, names: List<u8>, all, own, others: List<Row(symbol_widths)>, inside, symbols: List<Symbol>, row: table.row = 24, info: table.info = Succ(own.len()), whole: mod(table.content.len(), 24) = 0, h: names_in(parts, table.link) = Some(names), g: read_rows(symbol_widths, div(table.content.len(), 24))(table.content) = Some(all), g': after_none(symbol_widths, all) = Some(own ++ others), k: read_symbols(false, names, parts, own) = Some(inside), k': read_symbols(true, names, parts, others) = Some(symbols), differ: all_differ(symbols.map(λ s => s.name))): read_table(parts, table) = Some((inside, symbols)) {
         have good: (same(table.row, 24) && same(mod(table.content.len(), 24), 0)) = true := by rw(row, whole);
         have first: without_none(table.info) = Some(own.len()) := map_eq(without_none, _, _, info);
-        have room: leb(own.len(), (own ++ others).len()) = true := leb_true(_, _, before_both(_, _, _, len_append(own, others)));
+        have room: leb(own.len(), (own ++ others).len()) := leb_true(_, _, before_both(_, _, _, len_append(own, others)));
         have own_read: read_symbols(false, names, parts, (own ++ others).take(own.len())) = Some(inside) := map_eq(read_symbols(false, names, parts), _, _, take_append_len(own, others)).trans(k);
         have others_read: read_symbols(true, names, parts, (own ++ others).drop(own.len())) = Some(symbols) := map_eq(read_symbols(true, names, parts), _, _, window_drop_prefix(own, others)).trans(k');
         passed(_, _, good).trans(found(_, _, _, h).trans(found(_, _, _, g).trans(found(_, _, _, g').trans(found(_, _, _, first).trans(passed(_, _, room).trans(found(_, _, _, own_read).trans(found(_, _, _, others_read).trans(passed(_, _, differ)))))))))
     }
 
-    theorem symbol_rows_count(shared: Bool, fs: List<Named>): (name: Nat) → symbol_rows(shared, fs)(name).len() = fs.len() {
+    theorem symbol_rows_count(shared: Bool, fs: List<Named>): (name: ℕ) → symbol_rows(shared, fs)(name).len() = fs.len() {
         match fs {
-            Nil => λ _ => Refl(),
-            Cons(f, _) with (ih) => λ name => map_eq(λ(k: Nat) => Succ(k), _, _, ih(name + Succ(f.name.len())))
+            [] => λ _ => Refl(),
+            [f, .._] with (ih) => λ name => map_eq(λ(k: ℕ) => Succ(k), _, _, ih(name + Succ(f.name.len())))
         }
     }
 
-    theorem inside_read(code: List<u8>, inside, fs: List<Named>, right: all_right(inside, code.len()) = true): read_symbols(false, file_names(inside, fs), parts_of(code, inside, fs), symbol_rows(false, inside)(39)) = Some(symbols_of(inside)) { symbols_read(false, inside, file_names(inside, fs), all_names(fs), parts_of(code, inside, fs), code_part(code), Refl())(section_names, 39, Refl(), Refl(), right) }
+    theorem inside_read(code: List<u8>, inside, fs: List<Named>, right: all_right(inside, code.len())): read_symbols(false, file_names(inside, fs), parts_of(code, inside, fs), symbol_rows(false, inside)(39)) = Some(symbols_of(inside)) { symbols_read(false, inside, file_names(inside, fs), all_names(fs), parts_of(code, inside, fs), code_part(code), Refl())(section_names, 39, Refl(), Refl(), right) }
 
-    theorem shared_read(code: List<u8>, inside, fs: List<Named>, right: all_right(fs, code.len()) = true): read_symbols(true, file_names(inside, fs), parts_of(code, inside, fs), symbol_rows(true, fs)(39 + all_names(inside).len())) = Some(symbols_of(fs)) {
-        have names: file_names(inside, fs) = (section_names ++ all_names(inside)) ++ all_names(fs) ++ Nil := Eq::trans(append_assoc(section_names, all_names(inside), all_names(fs)), map_eq(List::append(section_names ++ all_names(inside)), _, _, append_nil(all_names(fs))));
-        symbols_read(true, fs, file_names(inside, fs), Nil, parts_of(code, inside, fs), code_part(code), Refl())(section_names ++ all_names(inside), _, names, len_append(section_names, all_names(inside)), right)
+    theorem shared_read(code: List<u8>, inside, fs: List<Named>, right: all_right(fs, code.len())): read_symbols(true, file_names(inside, fs), parts_of(code, inside, fs), symbol_rows(true, fs)(39 + all_names(inside).len())) = Some(symbols_of(fs)) {
+        have names: file_names(inside, fs) = (section_names ++ all_names(inside)) ++ all_names(fs) ++ [] := Eq::trans(append_assoc(section_names, all_names(inside), all_names(fs)), map_eq((section_names ++ all_names(inside)).append(), _, _, append_nil(all_names(fs))));
+        symbols_read(true, fs, file_names(inside, fs), [], parts_of(code, inside, fs), code_part(code), Refl())(section_names ++ all_names(inside), _, names, len_append(section_names, all_names(inside)), right)
     }
 
-    theorem object_table(code: List<u8>, inside, fs: List<Named>, right: all_right(inside, code.len()) = true, right': all_right(fs, code.len()) = true, fits: rows_fit(symbol_widths, table_rows(inside, fs)) = true, differ: all_differ(symbols_of(fs).map(λ s => s.name)) = true): read_table(parts_of(code, inside, fs), symbol_part(inside, fs)) = Some((symbols_of(inside), symbols_of(fs))) {
+    theorem object_table(code: List<u8>, inside, fs: List<Named>, right: all_right(inside, code.len()), right': all_right(fs, code.len()), fits: rows_fit(symbol_widths, table_rows(inside, fs)), differ: all_differ(symbols_of(fs).map(λ s => s.name))): read_table(parts_of(code, inside, fs), symbol_part(inside, fs)) = Some((symbols_of(inside), symbols_of(fs))) {
         let rows := table_rows(inside, fs);
         let w := whole_rows(rows.len(), rows_bytes(symbol_widths, rows).len(), symbol_table_size(rows));
-        table_steps(parts_of(code, inside, fs), symbol_part(inside, fs), file_names(inside, fs), rows, symbol_rows(false, inside)(39), symbol_rows(true, fs)(39 + all_names(inside).len()), symbols_of(inside), symbols_of(fs), Refl(), map_eq(λ(k: Nat) => Succ(k), _, _, symbol_rows_count(false, inside)(39)), w.snd, Refl(), rows_read_all(symbol_widths, rows, _, fits, w.fst), Refl(), inside_read(code, inside, fs, right), shared_read(code, inside, fs, right'), differ)
+        table_steps(parts_of(code, inside, fs), symbol_part(inside, fs), file_names(inside, fs), rows, symbol_rows(false, inside)(39), symbol_rows(true, fs)(39 + all_names(inside).len()), symbols_of(inside), symbols_of(fs), Refl(), map_eq(λ(k: ℕ) => Succ(k), _, _, symbol_rows_count(false, inside)(39)), w.snd, Refl(), rows_read_all(symbol_widths, rows, _, fits, w.fst), Refl(), inside_read(code, inside, fs, right), shared_read(code, inside, fs, right'), differ)
     }
 
-    theorem object_steps(names: Nat, parts: List<Part>, text: List<u8>, table: Part, sections: List<Section>, inside, symbols: List<Symbol>, h: names_in(parts, names) = Some(text), g: read_sections(text, parts) = Some(sections), k: only(symbol_tables(parts)) = Some(table), l: read_table(parts, table) = Some((inside, symbols))): read_object(names, parts) = Some(Object::mk(sections, inside, symbols)) { found(_, _, _, h).trans(found(_, _, _, g).trans(found(_, _, _, k).trans(found(_, _, _, l)))) }
+    theorem object_steps(names: ℕ, parts: List<Part>, text: List<u8>, table: Part, sections: List<Section>, inside, symbols: List<Symbol>, h: names_in(parts, names) = Some(text), g: read_sections(text, parts) = Some(sections), k: only(symbol_tables(parts)) = Some(table), l: read_table(parts, table) = Some((inside, symbols))): read_object(names, parts) = Some(Object::mk(sections, inside, symbols)) { found(_, _, _, h).trans(found(_, _, _, g).trans(found(_, _, _, k).trans(found(_, _, _, l)))) }
 
     // What `can_write` tests, one by one.
     struct CanWrite(code: List<u8>, inside, fs: List<Named>) {
-        own: all_right(inside, code.len()) = true,
-        shared: all_right(fs, code.len()) = true,
-        differ: all_differ(symbols_of(fs).map(λ s => s.name)) = true,
-        rows: rows_fit(symbol_widths, table_rows(inside, fs)) = true,
-        file: file_fits(3, parts_of(code, inside, fs)) = true
+        own: all_right(inside, code.len()),
+        shared: all_right(fs, code.len()),
+        differ: all_differ(symbols_of(fs).map(λ s => s.name)),
+        rows: rows_fit(symbol_widths, table_rows(inside, fs)),
+        file: file_fits(3, parts_of(code, inside, fs))
     }
 
-    theorem can_write_parts(code: List<u8>, inside, fs: List<Named>, h: can_write(code, inside, fs) = true): CanWrite(code, inside, fs) {
+    theorem can_write_parts(code: List<u8>, inside, fs: List<Named>, h: can_write(code, inside, fs)): CanWrite(code, inside, fs) {
         let a := both(_, _, h);
         let b := both(_, _, a.fst);
         let c := both(_, _, b.fst);
@@ -464,12 +464,12 @@ namespace Elf {
         CanWrite::mk(d.fst, d.snd, c.snd, b.snd, a.snd)
     }
 
-    theorem read_whole(code: List<u8>, inside, fs: List<Named>, h: can_write(code, inside, fs) = true): read(file_of(3, parts_of(code, inside, fs))) = Some(object_of(code, inside, fs)) {
+    theorem read_whole(code: List<u8>, inside, fs: List<Named>, h: can_write(code, inside, fs)): read(file_of(3, parts_of(code, inside, fs))) = Some(object_of(code, inside, fs)) {
         let ok := can_write_parts(code, inside, fs, h);
         file_read(3, parts_of(code, inside, fs), ok.file).trans(object_steps(3, parts_of(code, inside, fs), file_names(inside, fs), symbol_part(inside, fs), (object_of(code, inside, fs)).sections, symbols_of(inside), symbols_of(fs), Refl(), Refl(), Refl(), object_table(code, inside, fs, ok.own, ok.shared, ok.rows, ok.differ)))
     }
 
-    theorem when_written(ok: Bool, file, file': List<u8>, h: (if ok { Some(file) } else { None }) = Some(file')): Pair<ok = true, file = file'> { by ground(h) }
+    theorem when_written(ok: Bool, file, file': List<u8>, h: (if ok { Some(file) } else { None }) = Some(file')): (ok = true) × (file = file') { by ground(h) }
 
     // The format says that the file has these names, and nothing else that runs.
     theorem object_reads(code: List<u8>, inside, fs: List<Named>, file: List<u8>, h: object(code, inside, fs) = Some(file)): read(file) = Some(object_of(code, inside, fs)) {

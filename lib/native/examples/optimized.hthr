@@ -40,7 +40,7 @@ namespace Native {
         fn added(a, b: Pair<Nat, Nat>) → Pair<Nat, Nat> { (a.fst + b.fst, a.snd + b.snd) }
 
         // The operations of one kind, outside loops and inside. In both arms of a test.
-        fn operations(which: Op → Bool, outs: Ways(), ts: Scope(), c: Code(outs, ts)) → Bool → Pair<Nat, Nat> {
+        fn operations(which: Op → Bool, outs: Ways, ts: Scope, c: Code(outs, ts)) → Bool → Pair<Nat, Nat> {
             match c {
                 jump(_, _, _, _, _) => |_| (0, 0),
                 set(_, _, o, _, _) with (rest) => |inside| added(one(which(o), inside), rest(inside)),
@@ -54,7 +54,7 @@ namespace Native {
         fn less(a, b: Nat) → Nat { if leb(a, b) { a } else { b } }
 
         // The operations of one kind that every run of code without loops makes.
-        fn fewest(which: Op → Bool, outs: Ways(), ts: Scope(), c: Code(outs, ts)) → Nat {
+        fn fewest(which: Op → Bool, outs: Ways, ts: Scope, c: Code(outs, ts)) → Nat {
             match c {
                 set(_, _, o, _, _) with (rest) => (if which(o) { 1 } else { 0 }) + rest,
                 branch(_, _, _, _, _) with (yes, no) => less(yes, no),
@@ -72,7 +72,7 @@ namespace Native {
         fn after({ A: Sort }, { f: A }, which: Op → Bool, n: NativeCode(A, f)) → Pair<Nat, Nat> { operations(which, _, _, Optimize::improved_code(Optimize::by_rules(usual_rules), n.routine)(n.code))(false) }
 
         // The tests of a program that are jumps. Each loop has at least one.
-        fn jumps(outs: Ways(), ts: Scope(), c: Code(outs, ts)) → Nat {
+        fn jumps(outs: Ways, ts: Scope, c: Code(outs, ts)) → Nat {
             match c {
                 set(_, _, _, _, _) with (rest) => rest,
                 branch(_, _, _, _, _) with (yes, no) => yes + no + 1,
@@ -384,7 +384,7 @@ namespace Native {
         fn larger(a, b: Nat) → Nat { if leb(a, b) { b } else { a } }
 
         // The jumps on tests that one way through the code can meet.
-        fn most_tests(outs: Ways(), ts: Scope(), c: Code(outs, ts)) → Nat {
+        fn most_tests(outs: Ways, ts: Scope, c: Code(outs, ts)) → Nat {
             match c {
                 set(_, _, _, _, _) with (rest) => rest,
                 branch(_, _, _, _, _) with (yes, no) => larger(yes, no) + 1,
@@ -413,7 +413,7 @@ namespace Native {
         }
 
         // The `==` that one way through the code can meet.
-        fn most_equal(outs: Ways(), ts: Scope(), c: Code(outs, ts)) → Nat {
+        fn most_equal(outs: Ways, ts: Scope, c: Code(outs, ts)) → Nat {
             match c {
                 set(_, _, o, _, _) with (rest) => if is_equal(o) { rest + 1 } else { rest },
                 branch(_, _, _, _, _) with (yes, no) => larger(yes, no),

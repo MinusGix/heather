@@ -31,12 +31,12 @@ namespace Logged {
     fn new<L, W>(log: L, out: W) → Logged<L, W> { Logged { log: log, out: out, order: [] } }
 
     fn note<L: Write, W>(self: &mut Logged<L, W>, t: Text) → Result<Unit, Error> {
-        self.order := Cons(Did::logged(t), self.order);
+        self.order := [Did::logged(t), ..self.order];
         self.log.write(t)
     }
 
     fn write<L, W: Write>(self: &mut Logged<L, W>, t: Text) → Result<Unit, Error> {
-        self.order := Cons(Did::sent(t), self.order);
+        self.order := [Did::sent(t), ..self.order];
         self.out.write(t)
     }
 }
@@ -45,8 +45,8 @@ instance<L, W: Write> Write<Logged<L, W>> { write := Logged::write }
 
 fn sent(order: List<Did>) → Text {
     match order {
-        Nil => b"",
-        Cons(did, before) => match did {
+        [] => b"",
+        [did, ..before] => match did {
             Did::sent(t) => sent(before) ++ t,
             Did::logged(_) => sent(before),
         },
@@ -55,8 +55,8 @@ fn sent(order: List<Did>) → Text {
 
 fn logged(order: List<Did>) → Text {
     match order {
-        Nil => b"",
-        Cons(did, before) => match did {
+        [] => b"",
+        [did, ..before] => match did {
             Did::sent(_) => logged(before),
             Did::logged(t) => logged(before) ++ t,
         },
@@ -67,7 +67,7 @@ fn logged(order: List<Did>) → Text {
 // worked.
 fn Logged::True<L: Writes, W: Writes>(log, out: Text, both: Logged<L, W>) → Sort { L.text(both.log) = log ++ logged(both.order) ∧ W.text(both.out) = out ++ sent(both.order) }
 
-theorem Logged::new_true<L: Writes, W: Writes>(log: L, out: W): Logged::True(log.text, out.text, Logged::new(log, out)) { ⟨append_nil(_), append_nil(_)⟩ }
+theorem Logged::new_true<L: Writes, W: Writes>(log: L, out: W): Logged::True(log.text(), out.text(), Logged::new(log, out)) { ⟨append_nil(_), append_nil(_)⟩ }
 
 theorem Logged::note_true<L: Writes, W: Writes>(log, out: Text, both: Logged<L, W>, t: Text, h: Logged::True(log, out, both)): {
     let answer := both.note(t);
@@ -76,7 +76,7 @@ theorem Logged::note_true<L: Writes, W: Writes>(log, out: Text, both: Logged<L, 
     let ⟨left, right⟩ := h;
     have told := L.adds(both.log, t);
     rw(Logged::note);
-    match L.write(both.log, t) generalizing (told) {
+    match L.write(both.log, t) {
         (Ok(_), _) => λ _ => ⟨{
             rw(told, left);
             append_assoc(_, _, _)
@@ -92,7 +92,7 @@ theorem Logged::write_true<L: Writes, W: Writes>(log, out: Text, both: Logged<L,
     let ⟨left, right⟩ := h;
     have told := W.adds(both.out, t);
     rw(Logged::write);
-    match W.write(both.out, t) generalizing (told) {
+    match W.write(both.out, t) {
         (Ok(_), _) => λ _ => ⟨left, {
             rw(told, right);
             append_assoc(_, _, _)

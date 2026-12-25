@@ -32,7 +32,7 @@ struct Vec<A> {
     size: ℕ
 }
 
-fn Vec::new<A> → Vec<A> { Vec { buffer: Nil, size: 0 } }
+fn Vec::new<A> → Vec<A> { Vec { buffer: [], size: 0 } }
 
 fn Vec::saved<A>(v: Vec<A>) → ℕ { 2 * v.size - v.buffer.len() }
 
@@ -68,9 +68,9 @@ fn push_all::copies<A>(v: Vec<A>, xs: List<A>) → ℕ { Loop::work(push_all::lo
 
 theorem nine_pushes: {
     let numbers := [2, 7, 1, 8, 2, 8, 1, 8, 2];
-    let mut v := Vec::new();
+    let mut v := Vec::new;
     push_all(&mut v, numbers);
-    push_all::copies(Vec::new(), numbers) = 15 ∧ v.buffer.len() = 16 ∧ v.buffer.take(v.size) = numbers
+    push_all::copies(Vec::new, numbers) = 15 ∧ v.buffer.len() = 16 ∧ v.buffer.take(v.size) = numbers
 } {
     ⟨Refl(), Refl(), Refl()⟩
 }
@@ -84,7 +84,7 @@ theorem larger_places<A>(old: List<A>, free: A): 2 * old.len() <= larger(old, fr
 }
 
 // A push pays for two copies: what it copies and what is saved grow by 2 at most.
-theorem push_pays<A>(x: A, v: Vec<A>): push::copies(v) + (push(v, x)).saved <= v.saved + 2 {
+theorem push_pays<A>(x: A, v: Vec<A>): push::copies(v) + (push(v, x)).saved() <= v.saved() + 2 {
     rw(push, push::copies);
     if full: v.size = v.buffer.len() {
         let new := larger(v.buffer, x);
@@ -97,13 +97,13 @@ theorem push_pays<A>(x: A, v: Vec<A>): push::copies(v) + (push(v, x)).saved <= v
     }
 }
 
-theorem push_all_pays<A>(v: Vec<A>, xs: List<A>): push_all::copies(v, xs) + (push_all(v, xs)).saved <= v.saved + xs.len() * 2 {
+theorem push_all_pays<A>(v: Vec<A>, xs: List<A>): push_all::copies(v, xs) + (push_all(v, xs)).saved() <= v.saved() + xs.len() * 2 {
     Loop::each_amortized(push_all::loop, Refl(), push::copies, Vec::saved, 2, push_pays, xs, v)
 }
 
 // Nothing is saved at the start, and at the end it doesn't matter.
-theorem push_all_copies<A>(xs: List<A>): push_all::copies(Vec::new(), xs) <= 2 * xs.len() {
-    have all := push_all_pays(Vec::new(), xs);
-    have none: (Vec::new::<A>()).saved = 0 := Refl();
+theorem push_all_copies<A>(xs: List<A>): push_all::copies(Vec::new, xs) <= 2 * xs.len() {
+    have all := push_all_pays(Vec::new, xs);
+    have none: (Vec::new::<A>).saved() = 0 := Refl();
     by omega
 }

@@ -12,7 +12,7 @@ fn three_pages(old: u64) → State<Alone(3), 3> { State::new(List::replicate(153
 
 fn replies(old: u64, requests: List<Request>) → List<Reply> {
     match Store::new(heap(3), three_pages(old)) {
-        refused(_) => Nil,
+        refused(_) => [],
         begun(s, _) => (Store::serve(s, requests)).fst
     }
 }
@@ -25,7 +25,7 @@ fn two_pages(old: u64) → State<Alone(2), 2> { State::new(List::replicate(1024,
 
 fn few_replies(old: u64, requests: List<Request>) → List<Reply> {
     match Store::new(heap(2), two_pages(old)) {
-        refused(_) => Nil,
+        refused(_) => [],
         begun(s, _) => (Store::serve(s, requests)).fst
     }
 }

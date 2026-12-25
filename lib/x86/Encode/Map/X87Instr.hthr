@@ -40,18 +40,18 @@ import x86::Syntax::X87Instr;
 import x86::Encode::SystemField::{ SystemField::stackPos, SystemField::x87Layout, SystemField::x87Opcode };
 
 namespace X87Instr {
-    fn inMemory(bits: Bits(11), code, n: Nat, a: Address) → List<Form> { Form::op(code, [When::memory, When::digit(n)], [SystemField::x87Opcode(bits), Field::mem(a)]) }
+    fn inMemory(bits: Bits(11), code, n: ℕ, a: Address) → List<Form> { Form::op(code, [When::memory, When::digit(n)], [SystemField::x87Opcode(bits), Field::mem(a)]) }
 
-    fn onStack(bits: Bits(11), code, n: Nat, i: StackPos) → List<Form> { Form::op(code, [When::register, When::digit(n)], [SystemField::x87Opcode(bits), SystemField::stackPos(i)]) }
+    fn onStack(bits: Bits(11), code, n: ℕ, i: StackPos) → List<Form> { Form::op(code, [When::register, When::digit(n)], [SystemField::x87Opcode(bits), SystemField::stackPos(i)]) }
 
-    fn withCmov(bits: Bits(11), code, n: Nat, i: StackPos) → List<Form> { Form::op(code, [When::register, When::digit(n), When::has(Feature::cmov), When::has(Feature::fpu)], [SystemField::x87Opcode(bits), SystemField::stackPos(i)]) }
+    fn withCmov(bits: Bits(11), code, n: ℕ, i: StackPos) → List<Form> { Form::op(code, [When::register, When::digit(n), When::has(Feature::cmov), When::has(Feature::fpu)], [SystemField::x87Opcode(bits), SystemField::stackPos(i)]) }
 
-    fn fisttp(bits: Bits(11), code: Nat, a: Address) → List<Form> { Form::op(code, [When::memory, When::digit(1), When::has(Feature::sse3)], [SystemField::x87Opcode(bits), Field::mem(a)]) }
+    fn fisttp(bits: Bits(11), code: ℕ, a: Address) → List<Form> { Form::op(code, [When::memory, When::digit(1), When::has(Feature::sse3)], [SystemField::x87Opcode(bits), Field::mem(a)]) }
 
-    fn x87Fixed(bits: Bits(11), code, modrm: Nat) → List<Form> { Form::op(code, [When::modrm(modrm)], [SystemField::x87Opcode(bits)]) }
+    fn x87Fixed(bits: Bits(11), code, modrm: ℕ) → List<Form> { Form::op(code, [When::modrm(modrm)], [SystemField::x87Opcode(bits)]) }
 
     // The opcode of arithmetic on a memory format. Loads and stores use the next opcode.
-    fn formatCode(x: ShortFormat) → Nat {
+    fn formatCode(x: ShortFormat) → ℕ {
         match x {
             single => 0xD8,
             int32 => 0xDA,
@@ -66,7 +66,7 @@ namespace X87Instr {
     // FISUBR
     // FIDIV
     // FIDIVR
-    fn st0Place(x: X87Op) → Nat {
+    fn st0Place(x: X87Op) → ℕ {
         match x {
             fadd => 0,
             fmul => 1,
@@ -83,7 +83,7 @@ namespace X87Instr {
     // FSUBRP
     // FDIVP
     // FDIVRP
-    fn stiPlace(x: X87Op) → Nat {
+    fn stiPlace(x: X87Op) → ℕ {
         match x {
             fadd => 0,
             fmul => 1,
@@ -201,17 +201,17 @@ namespace X87Instr {
             fldcw(src) => Form::op(0xD9, [When::memory, When::digit(5)], [Field::mem(src)]),
             fnstcw(dst) => Form::op(0xD9, [When::memory, When::digit(7)], [Field::mem(dst)]),
             fnstsw(Some(dst)) => Form::op(0xDD, [When::memory, When::digit(7)], [Field::mem(dst)]),
-            fnstsw(None) => Form::op(0xDF, [When::modrm(0xE0)], Nil),
+            fnstsw(None) => Form::op(0xDF, [When::modrm(0xE0)], []),
             fldenv(l, src) => Form::op(0xD9, [When::memory, When::digit(4)], [SystemField::x87Layout(l), Field::mem(src)]),
             fnstenv(l, dst) => Form::op(0xD9, [When::memory, When::digit(6)], [SystemField::x87Layout(l), Field::mem(dst)]),
             frstor(l, src) => Form::op(0xDD, [When::memory, When::digit(4)], [SystemField::x87Layout(l), Field::mem(src)]),
             fnsave(l, dst) => Form::op(0xDD, [When::memory, When::digit(6)], [SystemField::x87Layout(l), Field::mem(dst)]),
-            fninit => Form::op(0xDB, [When::modrm(0xE3)], Nil),
-            fnclex => Form::op(0xDB, [When::modrm(0xE2)], Nil),
-            fwait => Form::op(0x9B, Nil, Nil),
-            feni => Form::op(0xDB, [When::modrm(0xE0)], Nil),
-            fdisi => Form::op(0xDB, [When::modrm(0xE1)], Nil),
-            fsetpm => Form::op(0xDB, [When::modrm(0xE4)], Nil)
+            fninit => Form::op(0xDB, [When::modrm(0xE3)], []),
+            fnclex => Form::op(0xDB, [When::modrm(0xE2)], []),
+            fwait => Form::op(0x9B, [], []),
+            feni => Form::op(0xDB, [When::modrm(0xE0)], []),
+            fdisi => Form::op(0xDB, [When::modrm(0xE1)], []),
+            fsetpm => Form::op(0xDB, [When::modrm(0xE4)], [])
         }
     }
 }

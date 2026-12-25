@@ -31,7 +31,7 @@ inductive Mode {
 }
 
 namespace Mode {
-    fn position(x: Mode) → Nat {
+    fn position(x: Mode) → ℕ {
         match x {
             real16 => 0,
             real32 => 1,
@@ -47,7 +47,7 @@ namespace Mode {
 }
 
 instance DecidableEq<Mode> {
-    beq := |a, b| beq(Mode::position(a), Mode::position(b))
+    beq := λ a b => beq(a.position(), b.position())
 }
 
 namespace Mode {
@@ -68,7 +68,7 @@ namespace Mode {
     }
 
     // How many of the first 16 vector registers the mode can name.
-    fn lowVectors(m: Mode) → Nat { if is64Bit(m) { 16 } else { 8 } }
+    fn lowVectors(m: Mode) → ℕ { if m.is64Bit() { 16 } else { 8 } }
 
     fn hasVex(x: Mode) → Bool {
         match x {
@@ -114,13 +114,13 @@ namespace CodeSize {
 }
 
 namespace Regs {
-    fn mode(r: Regs) → Mode { if ! r.cr0.pe { CodeSize::realMode(Segment::codeSize(r.cs)) } else if r.systemFlags.vm && (! r.efer.lma) { CodeSize::v86Mode(Segment::codeSize(r.cs)) } else { CodeSize::mode(r.efer.lma, Segment::codeSize(r.cs)) } }
+    fn mode(r: Regs) → Mode { if ! r.cr0.pe { r.cs.codeSize().realMode() } else if r.systemFlags.vm && (! r.efer.lma) { r.cs.codeSize().v86Mode() } else { CodeSize::mode(r.efer.lma, r.cs.codeSize()) } }
 
     // The bits that select the mode agree, as they do when a processor starts an instruction. An
     // SVM guest may page in real mode (APM 2 15.19).
-    fn consistent(r: Regs) → Bool { beq(r.efer.lma, r.efer.lme && r.cr0.pg) && (if r.efer.lma { r.cr4.pae } else { ! r.cr4.pcide }) && (r.cr0.pe || (((! r.cr0.pg) || Virt::inSvmGuest(r.virt)) && beq(r.cpl, Segment::ring0))) && ((! r.systemFlags.vm) || ((! r.efer.lma) && beq(r.cpl, Segment::ring3))) }
+    fn consistent(r: Regs) → Bool { beq(r.efer.lma, r.efer.lme && r.cr0.pg) && (if r.efer.lma { r.cr4.pae } else { ! r.cr4.pcide }) && (r.cr0.pe || (((! r.cr0.pg) || r.virt.inSvmGuest()) && beq(r.cpl, Segment::ring0))) && ((! r.systemFlags.vm) || ((! r.efer.lma) && beq(r.cpl, Segment::ring3))) }
 
-    fn in64BitMode(r: Regs) → Bool { Mode::is64Bit(mode(r)) }
+    fn in64BitMode(r: Regs) → Bool { mode(r).is64Bit() }
 
     fn inRealMode(r: Regs) → Bool { ! r.cr0.pe }
 
@@ -131,7 +131,7 @@ namespace Regs {
 
     fn inUserMode(r: Regs) → Bool { beq(r.cpl, Segment::ring3) }
 
-    fn ioPrivileged(r: Regs) → Bool { Bits::ule(r.cpl, r.systemFlags.iopl) }
+    fn ioPrivileged(r: Regs) → Bool { r.cpl.ule(r.systemFlags.iopl) }
 
     // Whether the program is kept from the real interrupt flag.
     fn ioplSensitive(r: Regs) → Bool { inV86Mode(r) && (! ioPrivileged(r)) }
@@ -141,15 +141,15 @@ namespace Regs {
 
     // The flags as PUSHF shows them.
     fn pushfImage(r: Regs) → Bits(64) {
-        let f = r.systemFlags with { vm = false, rf = false };
-        Flags::toBits(r.flags) | SystemFlags::toBits(if ioplSensitive(r) { f with { ie = f.vif, iopl = Segment::ring3 } } else { f })
+        let f := r.systemFlags with { vm = false, rf = false };
+        r.flags.toBits() | SystemFlags::toBits(if ioplSensitive(r) { f with { ie = f.vif, iopl = Segment::ring3 } } else { f })
     }
 }
 
 namespace Segment {
     // A code segment of a size that can run: not `reserved` in long mode, and 64-bit for the kernel
     // with FRED. SDM 3A 8.5.2.
-    fn runnable(d: Segment, r: Regs) → Bool { Segment::isCode(d) && (! (r.efer.lma && beq(Segment::codeSize(d), CodeSize::reserved))) && ((! r.cr4.fred) || Regs::inUserMode(r) || beq(Segment::codeSize(d), CodeSize::code64)) }
+    fn runnable(d: Segment, r: Regs) → Bool { d.isCode() && (! (r.efer.lma && beq(d.codeSize(), CodeSize::reserved))) && ((! r.cr4.fred) || Regs::inUserMode(r) || beq(d.codeSize(), CodeSize::code64)) }
 }
 
 namespace Regs {
@@ -159,11 +159,11 @@ namespace Regs {
     // The width of the addresses of system tables.
     fn systemWidth(r: Regs) → Size32Up { if r.efer.lma { Size32Up::b64 } else { Size32Up::b32 } }
 
-    fn paging(r: Regs) → Paging { Paging(cr0 = r.cr0, cr3 = r.cr3, cr4 = r.cr4, efer = r.efer, pat = r.pat, pkru = r.pkru, pkrs = r.pkrs, inGuest = Virt::inGuest(r.virt), guest = r.virt.space) }
+    fn paging(r: Regs) → Paging { Paging(cr0 = r.cr0, cr3 = r.cr3, cr4 = r.cr4, efer = r.efer, pat = r.pat, pkru = r.pkru, pkrs = r.pkrs, inGuest = r.virt.inGuest(), guest = r.virt.space) }
 
     // The lowest bit of the tag in a data address. A tag ends at bit 62, so 63 means there is none.
     // SDM 3A 4.4.
-    fn tagStart(r: Regs, la: Bits(64)) → Nat { if Bits::msb(la) { if r.cr4.lamSup { Cr4::linearBits(r.cr4) } else { 63 } } else if r.cr3.lamU57 { 57 } else if r.cr3.lamU48 { 48 } else { 63 } }
+    fn tagStart(r: Regs, la: Bits(64)) → ℕ { if la.msb() { if r.cr4.lamSup { r.cr4.linearBits() } else { 63 } } else if r.cr3.lamU57 { 57 } else if r.cr3.lamU48 { 48 } else { 63 } }
 
     fn ignoresTags(r: Regs) → Bool { r.cr4.lamSup || r.cr3.lamU57 || r.cr3.lamU48 || r.efer.uaie }
 
@@ -174,14 +174,14 @@ namespace Regs {
     fn shadowActive(r: Regs) → Bool { shadowEnabled(r) && (! in8086Mode(r)) }
 
     // Outside 64-bit mode the shadow stack must lie below 4 GB.
-    fn sspTooHigh(r: Regs) → Bool { shadowActive(r) && bne(Size32Up::wrap(addressWidth(r), r.ssp), r.ssp) }
+    fn sspTooHigh(r: Regs) → Bool { shadowActive(r) && bne(addressWidth(r).wrap(r.ssp), r.ssp) }
 
     fn tracking(r: Regs) → Bool { r.cr4.cet && cetControl(r).endbrEn && (! in8086Mode(r)) }
 
     fn awaitsEndbranch(r: Regs) → Bool { tracking(r) && beq(cetControl(r).tracker, Tracker::waiting) }
 
     fn withTracker(r: Regs, t: Tracker) → Regs {
-        let e = cetControl(r) with { tracker = t };
+        let e := cetControl(r) with { tracker = t };
         r with { cet = if inUserMode(r) { r.cet with { user = e } } else { r.cet with { kernel = e } } }
     }
 
@@ -195,7 +195,7 @@ namespace Regs {
     fn trapPending(r: Regs) → Bool { bne(r.breakpointDue, PendingBreakpoint::no) || r.busLockDue }
 
     // A debug trap is surely due, so interrupts wait.
-    fn trapDue(r: Regs) → Bool { bne(PendingBreakpoint::hits(r.breakpointDue) & Dr7::enabled(r.debug.dr7), bv(0, 4)) || beq(r.breakpointDue, PendingBreakpoint::unnamed) || r.busLockDue }
+    fn trapDue(r: Regs) → Bool { bne(r.breakpointDue.hits() & r.debug.dr7.enabled(), bv(0, 4)) || beq(r.breakpointDue, PendingBreakpoint::unnamed) || r.busLockDue }
 
     // Breakpoints are enabled, but GIF turns them off. APM 2 15.17.
     fn mutesBreakpoints(r: Regs) → Bool { (! r.virt.gif) && bne(r.debug.dr7.enables, bv(0, 8)) }
@@ -203,7 +203,7 @@ namespace Regs {
     // Not a guest, nor kernel code that has turned on virtual machines, and breakpoints act as
     // usual.
     fn runsPlainly(r: Regs) → Bool {
-        let off = Virt::isBare(r.virt) && r.virt.gif && (! r.cr4.vmxe) && (! r.efer.svme);
-        (off || ((! Virt::inGuest(r.virt)) && bne(r.cpl, Segment::ring0))) && (! mutesBreakpoints(r))
+        let off := r.virt.isBare() && r.virt.gif && (! r.cr4.vmxe) && (! r.efer.svme);
+        (off || ((! r.virt.inGuest()) && bne(r.cpl, Segment::ring0))) && (! mutesBreakpoints(r))
     }
 }

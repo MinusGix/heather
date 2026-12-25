@@ -59,7 +59,7 @@ theorem Matrix::det_two<K: CommRing>(a, b, c, d: K): Matrix::det([[a, b], [c, d]
 theorem Matrix::det_three: ([[6, 1, 1], [4, -2, 5], [2, 8, 7]]: Matrix<Int, 3, 3>).det() = -306 { Refl() }
 
 theorem Matrix::det_congr<K: CommRing>({ n: ℕ }, { A, B: Matrix<K, n, n> }, h: A ≈ B): A.det() ≈ B.det() {
-    match n generalizing (A, B, h) {
+    match n {
         0 => K.refl(1),
         k + 1 with (ih) => K.sum_congr(Succ(k), λ i row => K.mul_congr(K.mul_congr(K.refl, h(i, 0, row, by omega)), ih(_, _, Matrix::minor_congr(h)))),
     }
@@ -607,7 +607,7 @@ theorem RowSum::corner<K: CommRing>({ m, n: ℕ }, { A, B, C: Matrix<K, m, n> },
 fn Alternating::padded<K: CommRing>({ m, n: ℕ }, { D: Matrix<K, m, Succ(n)> → K }, h: Alternating<K, m, Succ(n)>(D)) → Alternating<K, m, n>(λ B => D(B.padded())) {
     Alternating {
         congr: λ A B same => h.congr(Matrix::padded_congr(same)),
-        linear: λ A B C p c inside sum => h.linear(inside, sum.padded()),
+        linear: λ A B C p c inside sum => h.linear(inside, sum.padded),
         equal: λ A p inside same => h.equal(A.padded(), p, inside, λ j column => match j {
             0 => by rw(Matrix::padded_first, Matrix::padded_first),
             l + 1 => {
@@ -621,7 +621,7 @@ fn Alternating::padded<K: CommRing>({ m, n: ℕ }, { D: Matrix<K, m, Succ(n)> �
 fn Alternating::corner<K: CommRing>({ m, n: ℕ }, { D: Matrix<K, Succ(m), Succ(n)> → K }, h: Alternating<K, Succ(m), Succ(n)>(D)) → Alternating<K, m, n>(λ B => D(B.corner())) {
     Alternating {
         congr: λ A B same => h.congr(Matrix::corner_congr(same)),
-        linear: λ A B C p c inside sum => h.linear(by omega, sum.corner()),
+        linear: λ A B C p c inside sum => h.linear(by omega, sum.corner),
         equal: λ A p inside same => h.equal(A.corner(), Succ(p), by omega, λ j column => match j {
             0 => by rw(Matrix::corner_below, Matrix::corner_below),
             l + 1 => {
@@ -688,7 +688,7 @@ theorem Matrix::identity_corner<K: Semiring, k: ℕ>: (Matrix::identity<K, k>).c
 
 // There is only one such function, up to its value at the identity.
 theorem Alternating::is_det<K: CommRing>({ n: ℕ }, { D: Matrix<K, n, n> → K }, h: Alternating<K, n, n>(D), A: Matrix<K, n, n>): D(A) ≈ A.det() * D(Matrix::identity) {
-    match n generalizing (D, h, A) {
+    match n {
         0 => {
             have empty: A ≈ Matrix::identity := λ i j row _ => false_elim(by omega);
             K.trans(h.congr(empty), K.symm(K.one_mul))
@@ -927,7 +927,7 @@ theorem Matrix::det_eliminate<K: CommRing>({ k: ℕ }, A: Matrix<K, Succ(k), Suc
 fn Matrix::find_det<K: CommRing + DecidableField>({ n: ℕ }, A: Matrix<K, n, n>) → ∃ d: K, d ≈ A.det() {
     match n generalizing (A) {
         0 => ⟨1, K.refl(1)⟩,
-        k + 1 with (smaller) => match A.first().find_inverse {
+        k + 1 with (smaller) => match A.first().find_inverse() {
             Inl(⟨p, inside, d, inverse⟩) => {
                 let B := (A.take_row(p, inside, (A.first().times(d)).except(p))).minor(p);
                 have ⟨rest, is_rest⟩ := smaller(B.short());

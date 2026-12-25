@@ -39,7 +39,7 @@ namespace Bound<K: OrderedRing> {
         ⟨by linarith(hx.neg.mul_high(hy)), hx.mul_high(hy)⟩
     }
 
-    theorem pow({ x, a: K }, h: |x| <= a, n: Nat): |x ^ n| <= a ^ n {
+    theorem pow({ x, a: K }, h: |x| <= a, n: ℕ): |x ^ n| <= a ^ n {
         match n {
             0 => by linarith,
             _ + 1 with (ih) => ih.mul(h),
@@ -79,7 +79,7 @@ namespace Bounded<K: OrderedRing>({ d: K → Sort }) {
         ⟨by positivity, λ x dx => hf.right(x, dx).mul(hg.right(x, dx))⟩
     }
 
-    theorem pow({ f: K → K }, { m: K }, hf: Bounded(d, f, m), n: Nat): Bounded(d, f ^ n, m ^ n) {
+    theorem pow({ f: K → K }, { m: K }, hf: Bounded(d, f, m), n: ℕ): Bounded(d, f ^ n, m ^ n) {
         ⟨by positivity, λ x dx => hf.right(x, dx).pow(n)⟩
     }
 }

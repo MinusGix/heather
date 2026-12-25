@@ -2,14 +2,14 @@ import std::tactic::core::support;
 
 // Names are interned. The host supplies the corresponding resolution table.
 struct SimpSet {
-    name: Nat,
-    default_for: List<Nat>,
-    laws: List<Nat>
+    name: ℕ,
+    default_for: List<ℕ>,
+    laws: List<ℕ>
 }
 
-fn simp_set(name: Nat, laws: List<Nat>) → SimpSet { SimpSet::mk(name, Nil, laws) }
+fn simp_set(name: ℕ, laws: List<ℕ>) → SimpSet { SimpSet::mk(name, [], laws) }
 
-fn simp_default(name, ty: Nat, laws: List<Nat>) → SimpSet { SimpSet::mk(name, [ty], laws) }
+fn simp_default(name, ty: ℕ, laws: List<ℕ>) → SimpSet { SimpSet::mk(name, [ty], laws) }
 
 // 4 = Nat::arith, 0 = name_of(Nat)
 fn simp_nat_arith() → SimpSet {
@@ -76,4 +76,4 @@ fn simp_bitvec_nat() → SimpSet {
     ])
 }
 
-theorem default_key(n, t: Nat, ls: List<Nat>): simp_default(n, t, ls).default_for == [t] = Refl();
+theorem default_key(n, t: ℕ, ls: List<ℕ>): simp_default(n, t, ls).default_for = [t] { Refl() }

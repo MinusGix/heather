@@ -30,7 +30,7 @@ inductive ActivityState {
 }
 
 namespace ActivityState {
-    fn position(x: ActivityState) → Nat {
+    fn position(x: ActivityState) → ℕ {
         match x {
             active => 0,
             halted => 1,
@@ -41,7 +41,7 @@ namespace ActivityState {
 }
 
 instance DecidableEq<ActivityState> {
-    beq := |a, b| beq(ActivityState::position(a), ActivityState::position(b))
+    beq := λ a b => beq(a.position(), b.position())
 }
 
 namespace ActivityState {
@@ -71,43 +71,43 @@ namespace ActivityState {
 fn EventWord → Sort { Bits(64) }
 
 namespace EventWord {
-    fn vector(w: EventWord) → Bits(8) { Bits::slice(w, 0, 8) }
+    fn vector(w: EventWord) → Bits(8) { w.slice(0, 8) }
 
-    fn hasErrorCode(w: EventWord) → Bool { Bits::bit(w, 11) }
+    fn hasErrorCode(w: EventWord) → Bool { w.bit(11) }
 
-    fn nestedException(w: EventWord) → Bool { Bits::bit(w, 13) }
+    fn nestedException(w: EventWord) → Bool { w.bit(13) }
 
-    fn valid(w: EventWord) → Bool { Bits::bit(w, 31) }
+    fn valid(w: EventWord) → Bool { w.bit(31) }
 
-    fn errorCode(w: EventWord) → Option<Bits(32)> { if hasErrorCode(w) { Some(Bits::slice(w, 32, 32)) } else { None } }
+    fn errorCode(w: EventWord) → Option<Bits(32)> { if w.hasErrorCode() { Some(w.slice(32, 32)) } else { None } }
 
-    fn kind(w: EventWord) → EventKind { List::getD(EventKind::all, Bits::field(w, 8, 3), EventKind::other) }
+    fn kind(w: EventWord) → EventKind { EventKind::all.getD(w.field(8, 3), EventKind::other) }
 
-    fn isOneOf(w: EventWord, kinds: List<EventKind>) → Bool { valid(w) && List::contains(kinds, kind(w)) }
+    fn isOneOf(w: EventWord, kinds: List<EventKind>) → Bool { w.valid() && kinds.contains(w.kind()) }
 
     // The vector is that of INT3 or INTO.
-    fn namesTrap(w: EventWord) → Bool { List::contains([VectorOf::breakpoint, VectorOf::overflow], vector(w)) }
+    fn namesTrap(w: EventWord) → Bool { [VectorOf::breakpoint, VectorOf::overflow].contains(w.vector()) }
 
-    fn marked(w: EventWord, unblockedNmi, inner: Bool) → EventWord { Bits::setBit(Bits::setBit(w, 12, unblockedNmi), 13, inner) }
+    fn marked(w: EventWord, unblockedNmi, inner: Bool) → EventWord { w.setBit(12, unblockedNmi).setBit(13, inner) }
 }
 
 namespace Virt {
     fn resume<α>(a: ActivityState) → Sem(α) {
         <- Sem::commit;
-        Sem::lift(Prog::exit(ActivityState::ending(a)))
+        Sem::lift(Prog::exit(a.ending()))
     }
 
-    fn setVirt(f: Virt → Virt) → Sem(Unit) { Sem::modifyRegs(|r| r with { virt = f(r.virt) }) }
+    fn setVirt(f: Virt → Virt) → Sem(Unit) { Sem::modifyRegs(λ r => r with { virt = f(r.virt) }) }
 
-    fn setMode(x: VirtMode) → Sem(Unit) { setVirt(|v| v with { mode = x }) }
+    fn setMode(x: VirtMode) → Sem(Unit) { setVirt(λ v => v with { mode = x }) }
 
     // Nothing is cached any more from guests that ran before the run began.
-    fn forgetPast → Sem(Unit) { setVirt(|v| v with { pastUnknown = false }) }
+    fn forgetPast → Sem(Unit) { setVirt(λ v => v with { pastUnknown = false }) }
 
     // The change outlasts a fault.
-    fn persistVirt(f: Virt → Virt) → Sem(Unit) { Sem::persist(|r| r with { virt = f(r.virt) }) }
+    fn persistVirt(f: Virt → Virt) → Sem(Unit) { Sem::persist(λ r => r with { virt = f(r.virt) }) }
 
-    fn persistMode(x: VirtMode) → Sem(Unit) { persistVirt(|v| v with { mode = x }) }
+    fn persistMode(x: VirtMode) → Sem(Unit) { persistVirt(λ v => v with { mode = x }) }
 
     fn orAny(x: Option<Bits(64)>) → Sem(Bits(64)) {
         match x {
@@ -118,8 +118,8 @@ namespace Virt {
 
     fn eventWord(kind: EventKind, e: Interrupt) → Sem(EventWord) {
         let code <- if Regs::inRealMode((<- Sem::regs)) { Sem::pure(None) } else { Delivery::errorCode(e) };
-        let low = Bits::ofFlags(32, [(11, Option::isSome(code)), (31, true)]) | Bits::zext(32, BitVec::append(Bits::ofNat(3, EventKind::number(kind)), Interrupt::vector(e)));
-        let word: Bits(64) = BitVec::append(Bits::zext(32, (<- orAny(code))), low);
+        let low := Bits::ofFlags(32, [(11, code.isSome()), (31, true)]) | Bits::zext(32, Bits::ofNat(3, kind.number()).append(e.vector()));
+        let word: Bits(64) := Bits::zext(32, (<- orAny(code))).append(low);
         Sem::pure(word)
     }
 
@@ -133,7 +133,7 @@ namespace Virt {
     // What the guest was doing when it exits.
     record ExitContext {
         // The event being delivered, and where it would return.
-        event: Option<Pair<Interrupt, Bits(64)>>,
+        event: Option<Interrupt × Bits(64)>,
         began: ActivityState,
         activity: ActivityState,
         lockedBus: Bool,
@@ -142,7 +142,7 @@ namespace Virt {
         readsFirst: Option<Bool>,
         // The end of the instruction that faults.
         next: Option<Bits(64)>,
-        apicWrite: Option<Nat>
+        apicWrite: Option<ℕ>
     }
 
     fn ExitContext_start(a: ActivityState) → ExitContext { ExitContext(event = None, began = a, activity = a, lockedBus = false, userInterrupt = false, readsFirst = None, next = None, apicWrite = None) }

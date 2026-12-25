@@ -13,24 +13,24 @@ import std::num::nat;
 namespace BvDecide {
     // A set of literals is a word with one bit for each. With `n` variables,
     // literal `i` says variable `i` is true and literal `n + i` says it's false.
-    fn literal_value(n: Nat, value: Nat → Bool, i: Nat) → Bool { select(leb(Succ(i), n), value(i), Bool::not(value(sub(i, n)))) }
+    fn literal_value(n: ℕ, value: ℕ → Bool, i: ℕ) → Bool { select(leb(Succ(i), n), value(i), ! value(sub(i, n))) }
 
     // Every literal in the set is false.
-    fn Refuted({ m: Nat }, v: Nat → Bool, set: BitVec(m)) → Sort { (i: Nat) → BitVec::bit_at(set, i) == true → v(i) == false }
+    fn Refuted({ m: ℕ }, v: ℕ → Bool, set: BitVec(m)) → Sort { (i: ℕ) → set.bit_at(i) → v(i) = false }
 
-    fn and_not(a, b: Bool) → Bool { Bool::and(a, Bool::not(b)) }
+    fn and_not(a, b: Bool) → Bool { a && ! b }
 
     // Whether every literal of `a` is in `b`.
-    fn covered({ m: Nat }, a, b: BitVec(m)) → Bool { same(BitVec::toNat(BitVec::zip_with(and_not, a, b)), 0) }
+    fn covered({ m: ℕ }, a, b: BitVec(m)) → Bool { same(BitVec::zip_with(and_not, a, b).toNat(), 0) }
 
-    theorem not_true_is_false(b: Bool): (b == true → Empty) → b == false {
+    theorem not_true_is_false(b: Bool): (b = true → Empty) → b = false {
         match b {
             false => λ h => Refl(),
             true => λ h => false_elim(h(Refl()))
         }
     }
 
-    theorem and_not_false(a, b: Bool): and_not(a, b) == false → a == true → b == true {
+    theorem and_not_false(a, b: Bool): and_not(a, b) = false → a = true → b = true {
         match a {
             false => λ e t => false_elim(clash(t)),
             true => match b {
@@ -40,73 +40,73 @@ namespace BvDecide {
         }
     }
 
-    theorem no_bits_of_zero(m: Nat, w: BitVec(m), h: BitVec::toNat(w) == 0, i: Nat): BitVec::bit_at(w, i) == false { map_eq(|v: BitVec(m)| BitVec::bit_at(v, i), w, BitVec::zero(n := m), BitVec::toNat_inj(w, BitVec::zero(n := m), h.trans(BitVec::toNat_zero(m).symm))).trans(BitVec::bit_at_zero(m, i)) }
+    theorem no_bits_of_zero(m: ℕ, w: BitVec(m), h: w.toNat() = 0, i: ℕ): w.bit_at(i) = false { map_eq(λ(v: BitVec(m)) => v.bit_at(i), w, BitVec::zero(n := m), BitVec::toNat_inj(w, BitVec::zero(n := m), h.trans(BitVec::toNat_zero(m).symm))).trans(BitVec::bit_at_zero(m, i)) }
 
-    theorem covered_bit(m: Nat, a, b: BitVec(m), h: covered(a, b) == true, i: Nat, t: BitVec::bit_at(a, i) == true): BitVec::bit_at(b, i) == true {
-        let none := no_bits_of_zero(m, BitVec::zip_with(and_not, a, b), same_reflects(BitVec::toNat(BitVec::zip_with(and_not, a, b)), 0).yes(h), i);
-        and_not_false(BitVec::bit_at(a, i), BitVec::bit_at(b, i), Eq::trans(BitVec::bit_at_zip_total(m, and_not, Refl(), a, b, i), none), t)
+    theorem covered_bit(m: ℕ, a, b: BitVec(m), h: covered(a, b), i: ℕ, t: a.bit_at(i)): b.bit_at(i) {
+        let none := no_bits_of_zero(m, BitVec::zip_with(and_not, a, b), same_reflects(BitVec::zip_with(and_not, a, b).toNat(), 0).yes(h), i);
+        and_not_false(a.bit_at(i), b.bit_at(i), Eq::trans(BitVec::bit_at_zip_total(m, and_not, Refl(), a, b, i), none), t)
     }
 
-    theorem refuted_part(m: Nat, v: Nat → Bool, a, b: BitVec(m), h: covered(a, b) == true, r: Refuted(v, b)): Refuted(v, a) { λ i t => r(i, covered_bit(m, a, b, h, i, t)) }
+    theorem refuted_part(m: ℕ, v: ℕ → Bool, a, b: BitVec(m), h: covered(a, b), r: Refuted(v, b)): Refuted(v, a) { λ i t => r(i, covered_bit(m, a, b, h, i, t)) }
 
-    theorem either_bit(a, b: Bool): Bool::or(a, b) == true → Or::<a == true, b == true> {
+    theorem either_bit(a, b: Bool): (a || b) = true → a = true ∨ b = true {
         match a {
             false => λ h => Inr(h),
             true => λ h => Inl(Refl())
         }
     }
 
-    theorem refuted_both(m: Nat, v: Nat → Bool, a, b: BitVec(m), r: Refuted(v, a), s: Refuted(v, b)): Refuted(v, BitVec::bor(a, b)) {
-        λ i t => match either_bit(BitVec::bit_at(a, i), BitVec::bit_at(b, i), Eq::trans(BitVec::bit_at_bor(m, a, b, i), t)) {
+    theorem refuted_both(m: ℕ, v: ℕ → Bool, a, b: BitVec(m), r: Refuted(v, a), s: Refuted(v, b)): Refuted(v, a.bor(b)) {
+        λ i t => match either_bit(a.bit_at(i), b.bit_at(i), Eq::trans(BitVec::bit_at_bor(m, a, b, i), t)) {
             Inl(h) => r(i, h),
             Inr(h) => s(i, h)
         }
     }
 
     // Doubling a number shifts its digits up by one.
-    theorem doubled_digits(p: Nat): And::<BitVec::odd_bit(p + p) == false, BitVec::high_bits(p + p) == p> {
+    theorem doubled_digits(p: ℕ): BitVec::odd_bit(p + p) = false ∧ BitVec::high_bits(p + p) = p {
         let e := plus_zero_right(p + p);
         ⟨map_eq(BitVec::odd_bit, p + p, p + p + 0, nflip(e)).trans(BitVec::odd_bit_cons(p, false)), nchain(nunder(BitVec::high_bits, nflip(e)), BitVec::high_bits_cons(p, false))⟩
     }
 
-    fn PowerWord(m, v: Nat) → BitVec(m) { BitVec::ofNat(pow(2, v)) }
+    fn PowerWord(m, v: ℕ) → BitVec(m) { BitVec::ofNat(pow(2, v)) }
 
-    theorem power_word_next(m, v: Nat): PowerWord(Succ(m), Succ(v)) == BCons(m, false, PowerWord(m, v)) {
+    theorem power_word_next(m, v: ℕ): PowerWord(Succ(m), Succ(v)) = BCons(m, false, PowerWord(m, v)) {
         let d := doubled_digits(pow(2, v));
         let e := pow_two_succ_add(v);
-        map_eq(|x: Nat| BitVec::ofNat(x, n := Succ(m)), pow(2, Succ(v)), pow(2, v) + pow(2, v), e).trans(cong_args(BCons(m), d.left, map_eq(|x: Nat| BitVec::ofNat(x, n := m), BitVec::high_bits(pow(2, v) + pow(2, v)), pow(2, v), d.right)))
+        map_eq(λ(x: ℕ) => BitVec::ofNat(x, n := Succ(m)), pow(2, Succ(v)), pow(2, v) + pow(2, v), e).trans(cong_args(BCons(m), d.left, map_eq(λ(x: ℕ) => BitVec::ofNat(x, n := m), BitVec::high_bits(pow(2, v) + pow(2, v)), pow(2, v), d.right)))
     }
 
-    theorem power_word_has(v: Nat): (m: Nat) → v < m → BitVec::bit_at(PowerWord(m, v), v) == true {
+    theorem power_word_has(v: ℕ): (m: ℕ) → v < m → PowerWord(m, v).bit_at(v) {
         match v {
-            Zero => λ m => match m {
-                Zero => λ h => false_elim(nat_succ_not_le_zero(0, h)),
-                Succ(k) => λ h => Refl()
+            0 => λ m => match m {
+                0 => λ h => false_elim(nat_succ_not_le_zero(0, h)),
+                k + 1 => λ h => Refl()
             },
-            Succ(u) with (ih) => λ m => match m {
-                Zero => λ h => false_elim(nat_succ_not_le_zero(Succ(u), h)),
-                Succ(k) => λ h => map_eq(|w: BitVec(Succ(k))| BitVec::bit_at(w, Succ(u)), PowerWord(Succ(k), Succ(u)), BCons(k, false, PowerWord(k, u)), power_word_next(k, u)).trans(ih(k, nat_lower_le(Succ(u), k, h)))
+            u + 1 with (ih) => λ m => match m {
+                0 => λ h => false_elim(nat_succ_not_le_zero(Succ(u), h)),
+                k + 1 => λ h => map_eq(λ(w: BitVec(Succ(k))) => w.bit_at(Succ(u)), PowerWord(Succ(k), Succ(u)), BCons(k, false, PowerWord(k, u)), power_word_next(k, u)).trans(ih(k, nat_lower_le(Succ(u), k, h)))
             }
         }
     }
 
-    theorem power_word_only_step(k, u, i: Nat, ih: (j: Nat) → BitVec::bit_at(PowerWord(k, u), j) == true → j == u): BitVec::bit_at(BCons(k, false, PowerWord(k, u)), i) == true → i == Succ(u) {
+    theorem power_word_only_step(k, u, i: ℕ, ih: (j: ℕ) → PowerWord(k, u).bit_at(j) → j = u): BCons(k, false, PowerWord(k, u)).bit_at(i) → i = Succ(u) {
         match i {
-            Zero => λ h => false_elim(clash(h)),
-            Succ(j) => λ h => nunder(|x: Nat| Succ(x), ih(j, h))
+            0 => λ h => false_elim(clash(h)),
+            j + 1 => λ h => nunder(λ(x: ℕ) => Succ(x), ih(j, h))
         }
     }
 
-    theorem power_word_only(m: Nat): (v, i: Nat) → BitVec::bit_at(PowerWord(m, v), i) == true → i == v {
+    theorem power_word_only(m: ℕ): (v, i: ℕ) → PowerWord(m, v).bit_at(i) → i = v {
         match m {
-            Zero => λ v i h => false_elim(clash(h)),
-            Succ(k) with (ih) => λ v => match v {
-                Zero => λ i => match i {
-                    Zero => λ h => Refl(),
-                    Succ(j) => λ h => false_elim(clash(Eq::trans(BitVec::bit_at_ofNat_zero(k, j), h)))
+            0 => λ v i h => false_elim(clash(h)),
+            k + 1 with (ih) => λ v => match v {
+                0 => λ i => match i {
+                    0 => λ h => Refl(),
+                    j + 1 => λ h => false_elim(clash(Eq::trans(BitVec::bit_at_ofNat_zero(k, j), h)))
                 },
-                Succ(u) => λ i h => {
-                    let g := map_eq(|w: BitVec(Succ(k))| BitVec::bit_at(w, i), BCons(k, false, PowerWord(k, u)), PowerWord(Succ(k), Succ(u)), power_word_next(k, u)).trans(h);
+                u + 1 => λ i h => {
+                    let g := map_eq(λ(w: BitVec(Succ(k))) => w.bit_at(i), BCons(k, false, PowerWord(k, u)), PowerWord(Succ(k), Succ(u)), power_word_next(k, u)).trans(h);
                     power_word_only_step(k, u, i, ih(u), g)
                 }
             }
@@ -117,69 +117,69 @@ namespace BvDecide {
     // carry chain, and bit `i` of family `j` is variable `j * stride + i`.
     // `world` says what is known about the bits.
     struct Problem {
-        vars: Nat,
-        stride: Nat,
-        world: (Nat → Nat → Bool) → Sort
+        vars: ℕ,
+        stride: ℕ,
+        world: (ℕ → ℕ → Bool) → Sort
     }
 
-    fn flat(P: Problem, value: Nat → Nat → Bool, v: Nat) → Bool { value(div(v, P.stride), mod(v, P.stride)) }
+    fn flat(P: Problem, value: ℕ → ℕ → Bool, v: ℕ) → Bool { value(div(v, P.stride), mod(v, P.stride)) }
 
-    fn literal(P: Problem, value: Nat → Nat → Bool) → Nat → Bool { literal_value(P.vars, flat(P, value)) }
+    fn literal(P: Problem, value: ℕ → ℕ → Bool) → ℕ → Bool { literal_value(P.vars, flat(P, value)) }
 
     fn Literals(P: Problem) → Sort { BitVec(P.vars + P.vars) }
 
-    fn AllFalse(P: Problem, value: Nat → Nat → Bool, set: Literals(P)) → Sort { Refuted(literal(P, value), set) }
+    fn AllFalse(P: Problem, value: ℕ → ℕ → Bool, set: Literals(P)) → Sort { Refuted(literal(P, value), set) }
 
     // A set of literals that can't all be false.
     struct Clause(P: Problem) {
         set: Literals(P),
-        holds: (value: Nat → Nat → Bool) → P.world(value) → AllFalse(P, value, set) → Empty
+        holds: (value: ℕ → ℕ → Bool) → P.world(value) → AllFalse(P, value, set) → Empty
     }
 
     // The two literals of a variable.
     struct Variable(P: Problem) {
-        index: Nat,
+        index: ℕ,
         yes: Literals(P),
         no: Literals(P),
-        when_yes: (value: Nat → Nat → Bool) → flat(P, value, index) == false → AllFalse(P, value, yes),
-        when_no: (value: Nat → Nat → Bool) → flat(P, value, index) == true → AllFalse(P, value, no),
-        yes_false: (value: Nat → Nat → Bool) → AllFalse(P, value, yes) → flat(P, value, index) == false,
-        no_false: (value: Nat → Nat → Bool) → AllFalse(P, value, no) → flat(P, value, index) == true
+        when_yes: (value: ℕ → ℕ → Bool) → flat(P, value, index) = false → AllFalse(P, value, yes),
+        when_no: (value: ℕ → ℕ → Bool) → flat(P, value, index) → AllFalse(P, value, no),
+        yes_false: (value: ℕ → ℕ → Bool) → AllFalse(P, value, yes) → flat(P, value, index) = false,
+        no_false: (value: ℕ → ℕ → Bool) → AllFalse(P, value, no) → flat(P, value, index)
     }
 
-    theorem literal_yes(n: Nat, value: Nat → Bool, v: Nat, h: v < n): literal_value(n, value, v) == value(v) { map_eq(|b: Bool| select(b, value(v), Bool::not(value(sub(v, n)))), leb(Succ(v), n), true, leb_true(Succ(v), n, h)) }
+    theorem literal_yes(n: ℕ, value: ℕ → Bool, v: ℕ, h: v < n): literal_value(n, value, v) = value(v) { map_eq(λ(b: Bool) => select(b, value(v), ! value(sub(v, n))), leb(Succ(v), n), true, leb_true(Succ(v), n, h)) }
 
-    theorem not_below_sum(n, v: Nat): n <= n + v { by omega }
+    theorem not_below_sum(n, v: ℕ): n <= n + v { by omega }
 
-    theorem sum_minus(n, v: Nat): sub(n + v, n) == v { nchain(nunder(|x: Nat| sub(x, n), add_comm(n, v)), add_sub_cancel(v, n)) }
+    theorem sum_minus(n, v: ℕ): sub(n + v, n) = v { nchain(nunder(λ(x: ℕ) => sub(x, n), add_comm(n, v)), add_sub_cancel(v, n)) }
 
-    theorem literal_no(n: Nat, value: Nat → Bool, v: Nat): literal_value(n, value, n + v) == Bool::not(value(v)) { map_eq(|b: Bool| select(b, value(n + v), Bool::not(value(sub(n + v, n)))), leb(Succ(n + v), n), false, leb_false(Succ(n + v), n, nat_lift_le(n, n + v, not_below_sum(n, v)))).trans(map_eq(|x: Nat| Bool::not(value(x)), sub(n + v, n), v, sum_minus(n, v))) }
+    theorem literal_no(n: ℕ, value: ℕ → Bool, v: ℕ): literal_value(n, value, n + v) = ! value(v) { map_eq(λ(b: Bool) => select(b, value(n + v), ! value(sub(n + v, n))), leb(Succ(n + v), n), false, leb_false(Succ(n + v), n, nat_lift_le(n, n + v, not_below_sum(n, v)))).trans(map_eq(λ(x: ℕ) => ! value(x), sub(n + v, n), v, sum_minus(n, v))) }
 
-    theorem not_true(b: Bool): Bool::not(b) == false → b == true {
+    theorem not_true(b: Bool): ! b = false → b = true {
         match b {
             false => λ h => false_elim(clash(h)),
             true => λ h => Refl()
         }
     }
 
-    theorem in_first_half(n, v: Nat, h: v < n): v < n + n { by omega }
+    theorem in_first_half(n, v: ℕ, h: v < n): v < n + n { by omega }
 
-    theorem in_second_half(n, v: Nat, h: v < n): n + v < n + n { by omega }
+    theorem in_second_half(n, v: ℕ, h: v < n): n + v < n + n { by omega }
 
     // A word with one bit is given as a power of two, worked out by squaring.
-    fn single(m, v: Nat) → BitVec(m) { BitVec::ofNat(pow_sq(2, v)) }
+    fn single(m, v: ℕ) → BitVec(m) { BitVec::ofNat(pow_sq(2, v)) }
 
-    theorem single_power(m, v: Nat): single(m, v) == PowerWord(m, v) { map_eq(|x: Nat| BitVec::ofNat(x, n := m), pow_sq(2, v), pow(2, v), pow_sq_eq(2, v)) }
+    theorem single_power(m, v: ℕ): single(m, v) = PowerWord(m, v) { map_eq(λ(x: ℕ) => BitVec::ofNat(x, n := m), pow_sq(2, v), pow(2, v), pow_sq_eq(2, v)) }
 
-    theorem single_has(m, v: Nat, h: v < m): BitVec::bit_at(single(m, v), v) == true { map_eq(|w: BitVec(m)| BitVec::bit_at(w, v), single(m, v), PowerWord(m, v), single_power(m, v)).trans(power_word_has(v, m, h)) }
+    theorem single_has(m, v: ℕ, h: v < m): single(m, v).bit_at(v) { map_eq(λ(w: BitVec(m)) => w.bit_at(v), single(m, v), PowerWord(m, v), single_power(m, v)).trans(power_word_has(v, m, h)) }
 
-    theorem single_only(m, v, i: Nat, h: BitVec::bit_at(single(m, v), i) == true): i == v { power_word_only(m, v, i, map_eq(|w: BitVec(m)| BitVec::bit_at(w, i), single(m, v), PowerWord(m, v), single_power(m, v)).symm.trans(h)) }
+    theorem single_only(m, v, i: ℕ, h: single(m, v).bit_at(i)): i = v { power_word_only(m, v, i, map_eq(λ(w: BitVec(m)) => w.bit_at(i), single(m, v), PowerWord(m, v), single_power(m, v)).symm.trans(h)) }
 
-    theorem single_false(m, v: Nat, f: Nat → Bool, h: f(v) == false): Refuted(f, single(m, v)) { λ i t => map_eq(f, i, v, single_only(m, v, i, t)).trans(h) }
+    theorem single_false(m, v: ℕ, f: ℕ → Bool, h: f(v) = false): Refuted(f, single(m, v)) { λ i t => map_eq(f, i, v, single_only(m, v, i, t)).trans(h) }
 
     // `inside` is the closed check that the variable is one of the problem's.
-    fn variable(P: Problem, v: Nat, inside: leb(Succ(v), P.vars) == true) → Variable(P) {
-        let n = P.vars;
+    fn variable(P: Problem, v: ℕ, inside: leb(Succ(v), P.vars)) → Variable(P) {
+        let n := P.vars;
         let h := le_of_leb(Succ(v), n, inside);
         Variable::mk(index = v, yes = single(n + n, v), no = single(n + n, n + v), when_yes = λ value e => single_false(n + n, v, literal(P, value), literal_yes(n, flat(P, value), v, h).trans(e)), when_no = λ value e => single_false(n + n, n + v, literal(P, value), literal_no(n, flat(P, value), v).trans(map_eq(Bool::not, flat(P, value, v), true, e))), yes_false = λ value r => Eq::trans(literal_yes(n, flat(P, value), v, h), r(v, single_has(n + n, v, in_first_half(n, v, h)))), no_false = λ value r => not_true(flat(P, value, v), Eq::trans(literal_no(n, flat(P, value), v), r(n + v, single_has(n + n, n + v, in_second_half(n, v, h))))))
     }
@@ -188,19 +188,19 @@ namespace BvDecide {
     struct Branch(P: Problem) {
         goal: Literals(P),
         refuted: Literals(P),
-        follows: (value: Nat → Nat → Bool) → P.world(value) → AllFalse(P, value, goal) → AllFalse(P, value, refuted)
+        follows: (value: ℕ → ℕ → Bool) → P.world(value) → AllFalse(P, value, goal) → AllFalse(P, value, refuted)
     }
 
-    fn assume(P: Problem, goal: Nat) → Branch(P) { Branch::mk(goal = BitVec::ofNat(goal), refuted = BitVec::ofNat(goal), follows = λ value w r => r) }
+    fn assume(P: Problem, goal: ℕ) → Branch(P) { Branch::mk(goal = BitVec::ofNat(goal), refuted = BitVec::ofNat(goal), follows = λ value w r => r) }
 
     // A literal with its opposite, as sets.
     struct Literal(P: Problem) {
         this: Literals(P),
         other: Literals(P),
-        opposite: (value: Nat → Nat → Bool) → (AllFalse(P, value, this) → Empty) → AllFalse(P, value, other)
+        opposite: (value: ℕ → ℕ → Bool) → (AllFalse(P, value, this) → Empty) → AllFalse(P, value, other)
     }
 
-    theorem not_false_is_true(b: Bool): (b == false → Empty) → b == true {
+    theorem not_false_is_true(b: Bool): (b = false → Empty) → b = true {
         match b {
             false => λ h => false_elim(h(Refl())),
             true => λ h => Refl()
@@ -211,18 +211,18 @@ namespace BvDecide {
 
     fn no(P: Problem, v: Variable(P)) → Literal(P) { Literal::mk(this = v.no, other = v.yes, opposite = λ value f => v.when_yes(value, not_true_is_false(flat(P, value, v.index), λ e => f(v.when_no(value, e))))) }
 
-    fn propagate_if(P: Problem, s: Branch(P), c: Clause(P), l: Literal(P), b: Bool, fits: covered(c.set, BitVec::bor(s.refuted, l.this)) == b) → Branch(P) {
+    fn propagate_if(P: Problem, s: Branch(P), c: Clause(P), l: Literal(P), b: Bool, fits: covered(c.set, s.refuted.bor(l.this)) = b) → Branch(P) {
         match b generalizing (fits) {
             false => s,
-            true => Branch::mk(goal = s.goal, refuted = BitVec::bor(s.refuted, l.other), follows = λ value w r => refuted_both(P.vars + P.vars, literal(P, value), s.refuted, l.other, s.follows(value, w, r), l.opposite(value, λ f => c.holds(value, w, refuted_part(P.vars + P.vars, literal(P, value), c.set, BitVec::bor(s.refuted, l.this), fits, refuted_both(P.vars + P.vars, literal(P, value), s.refuted, l.this, s.follows(value, w, r), f))))))
+            true => Branch::mk(goal = s.goal, refuted = s.refuted.bor(l.other), follows = λ value w r => refuted_both(P.vars + P.vars, literal(P, value), s.refuted, l.other, s.follows(value, w, r), l.opposite(value, λ f => c.holds(value, w, refuted_part(P.vars + P.vars, literal(P, value), c.set, s.refuted.bor(l.this), fits, refuted_both(P.vars + P.vars, literal(P, value), s.refuted, l.this, s.follows(value, w, r), f))))))
         }
     }
 
     // Every literal of `c` is refuted except `l`, so `l` is true. If that isn't
     // so, nothing is learned.
-    fn propagate(P: Problem, s: Branch(P), c: Clause(P), l: Literal(P)) → Branch(P) { propagate_if(P, s, c, l, covered(c.set, BitVec::bor(s.refuted, l.this)), Refl()) }
+    fn propagate(P: Problem, s: Branch(P), c: Clause(P), l: Literal(P)) → Branch(P) { propagate_if(P, s, c, l, covered(c.set, s.refuted.bor(l.this)), Refl()) }
 
-    fn learn_if(P: Problem, s: Branch(P), c: Clause(P), b: Bool, fits: covered(c.set, s.refuted) == b) → Clause(P) {
+    fn learn_if(P: Problem, s: Branch(P), c: Clause(P), b: Bool, fits: covered(c.set, s.refuted) = b) → Clause(P) {
         match b generalizing (fits) {
             false => c,
             true => Clause::mk(set = s.goal, holds = λ value w r => c.holds(value, w, refuted_part(P.vars + P.vars, literal(P, value), c.set, s.refuted, fits, s.follows(value, w, r))))
@@ -294,7 +294,7 @@ namespace BvDecide {
 
     // A proof is data. Its steps form a tree, so that it is never deep.
     inductive Steps(P: Problem) {
-        Step(goal: Nat, hints: Hints(P), last: Source(P)),
+        Step(goal: ℕ, hints: Hints(P), last: Source(P)),
         Then(first, second: Steps(P))
     }
 
@@ -318,5 +318,5 @@ namespace BvDecide {
     fn outcome(P: Problem, other: Clause(P), steps: Steps(P)) → Clause(P) { newest(P, run(P, other, steps, One(other))) }
 
     // The empty clause is false, so no assignment is possible.
-    theorem no_world(P: Problem, c: Clause(P), h: BitVec::toNat(c.set) == 0, value: Nat → Nat → Bool, w: P.world(value)): Empty { c.holds(value, w, λ i t => false_elim(clash(Eq::trans(no_bits_of_zero(P.vars + P.vars, c.set, h, i), t)))) }
+    theorem no_world(P: Problem, c: Clause(P), h: c.set.toNat() = 0, value: ℕ → ℕ → Bool, w: P.world(value)): Empty { c.holds(value, w, λ i t => false_elim(clash(Eq::trans(no_bits_of_zero(P.vars + P.vars, c.set, h, i), t)))) }
 }

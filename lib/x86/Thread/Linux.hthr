@@ -29,23 +29,23 @@ namespace Linux {
     // Which bytes of the thread a call may fill: `size` bytes from an address, or as many as a word says.
     inductive Fills {
         nothing,
-        some(start: Gpr, size: Nat),
+        some(start: Gpr, size: ℕ),
         counted(start, size: Gpr),
         // So many bytes from an address on that the thread doesn't have yet. They are there afterwards, if the
         // answer is this address, and else nothing has changed.
         fresh(start, size: Gpr),
     }
 
-    fn Fills::word(g: Gprs, r: Gpr) → Bits(64) { Option::getD(Gprs::get(g, r), bv(0, 64)) }
+    fn Fills::word(g: Gprs, r: Gpr) → Bits(64) { g.get(r).getD(bv(0, 64)) }
 
-    fn Fills::within(start: Bits(64), size: Nat, la: Linear) → Bool { blt(Bits::toNat(la - start), size) }
+    fn Fills::within(start: Bits(64), size: ℕ, la: Linear) → Bool { blt((la - start).toNat(), size) }
 
     // Whether the byte at `la` is one of them, and the thread's already.
     fn Fills::covers(f: Fills, g: Gprs, la: Linear) → Bool {
         match f {
             nothing => false,
             some(start, size) => within(word(g, start), size, la),
-            counted(start, size) => within(word(g, start), Bits::toNat(word(g, size)), la),
+            counted(start, size) => within(word(g, start), word(g, size).toNat(), la),
             fresh(_, _) => false
         }
     }
@@ -53,8 +53,8 @@ namespace Linux {
     // Whether the byte at `la` may be another one after this answer.
     fn Fills::changes(f: Fills, g: Gprs, answer: Bits(64), la: Linear) → Bool {
         match f {
-            fresh(start, size) => beq(answer, word(g, start)) && within(word(g, start), Bits::toNat(word(g, size)), la),
-            _ => covers(f, g, la)
+            fresh(start, size) => beq(answer, word(g, start)) && within(word(g, start), word(g, size).toNat(), la),
+            _ => f.covers(g, la)
         }
     }
 
@@ -82,7 +82,7 @@ namespace Linux {
 
     // One of its calls.
     record Service {
-        number: Nat,
+        number: ℕ,
         looks: List<Look>,
         fills: Fills,
         returns: Bool,
@@ -92,19 +92,19 @@ namespace Linux {
     fn services → List<Service> {
         [
             // read(file, start, size)
-            Service(number = 0, looks = Nil, fills = Fills::counted(Gpr::rsi, Gpr::rdx), returns = true),
+            Service(number = 0, looks = [], fills = Fills::counted(Gpr::rsi, Gpr::rdx), returns = true),
             // write(file, start, size)
             Service(number = 1, looks = [Look::counted(Gpr::rsi, Gpr::rdx)], fills = Fills::nothing, returns = true),
             // close(file)
-            Service(number = 3, looks = Nil, fills = Fills::nothing, returns = true),
+            Service(number = 3, looks = [], fills = Fills::nothing, returns = true),
             // mmap(start, size, how, what, file, from)
-            Service(number = 9, looks = Nil, fills = Fills::fresh(Gpr::rdi, Gpr::rsi), returns = true),
+            Service(number = 9, looks = [], fills = Fills::fresh(Gpr::rdi, Gpr::rsi), returns = true),
             // fsync(file)
-            Service(number = 74, looks = Nil, fills = Fills::nothing, returns = true),
+            Service(number = 74, looks = [], fills = Fills::nothing, returns = true),
             // clock_gettime(clock, start)
-            Service(number = 228, looks = Nil, fills = Fills::some(Gpr::rsi, 16), returns = true),
+            Service(number = 228, looks = [], fills = Fills::some(Gpr::rsi, 16), returns = true),
             // exit_group(status)
-            Service(number = 231, looks = Nil, fills = Fills::nothing, returns = false),
+            Service(number = 231, looks = [], fills = Fills::nothing, returns = false),
             // openat(folder, name, flags, mode)
             Service(number = 257, looks = [Look::name(Gpr::rsi)], fills = Fills::nothing, returns = true),
             // unlinkat(folder, name, flags)
@@ -116,8 +116,8 @@ namespace Linux {
 
     fn find(number: Bits(64), services: List<Service>) → Option<Service> {
         match services {
-            Nil => None,
-            Cons(s, _) with (later) => if beq(number, bv(s.number, 64)) { Some(s) } else { later }
+            [] => None,
+            [s, .._] with (later) => if beq(number, bv(s.number, 64)) { Some(s) } else { later }
         }
     }
 
@@ -125,43 +125,43 @@ namespace Linux {
 
     // A thread that asked at `v` for `s` may be back at `w`.
     record Returned(s: Service, v, w: View) {
-        returns: s.returns = true,
+        returns: s.returns,
         rip: w.rip = v.rip + bv(2, 64),
-        gpr: (g: Gpr) → SysCall::spoils(g) = false → beq(g, Gpr::rax) = false → Gprs::get(w.gpr, g) = Gprs::get(v.gpr, g),
+        gpr: (g: Gpr) → SysCall::spoils(g) = false → beq(g, Gpr::rax) = false → w.gpr.get(g) = v.gpr.get(g),
         vec: w.vec = v.vec,
         kept: w.kept = v.kept,
-        mem: (la: Linear) → Fills::changes(s.fills, v.gpr, w.gpr.rax, la) = false → w.mem(la) = v.mem(la),
+        mem: (la: Linear) → s.fills.changes(v.gpr, w.gpr.rax, la) = false → w.mem(la) = v.mem(la),
     }
 
     // It is one of the calls above, and what Linux may fill is the thread's to write.
     record Known(own: Rights, v: View) {
         call: Service,
         listed: service(v.gpr.rax) = Some(call),
-        room: (la: Linear) → Fills::covers(call.fills, v.gpr, la) = true → own.writes(la) = true,
-        meant: Fills::Meant(call.fills, v.gpr),
+        room: (la: Linear) → call.fills.covers(v.gpr, la) → own.writes(la),
+        meant: call.fills.Meant(v.gpr),
     }
 
-    fn bytes(mem: Bytewise, start: Linear, size: Nat) → List<Byte> {
+    fn bytes(mem: Bytewise, start: Linear, size: ℕ) → List<Byte> {
         match size generalizing (start) {
-            Zero => Nil,
-            Succ(_) with (rest) => Cons(mem(start), rest(start + bv(1, 64)))
+            0 => [],
+            _ + 1 with (rest) => [mem(start), ..rest(start + bv(1, 64))]
         }
     }
 
     // The bytes from `start` up to a zero, or `most` of them.
-    fn name(mem: Bytewise, start: Linear, most: Nat) → List<Byte> {
+    fn name(mem: Bytewise, start: Linear, most: ℕ) → List<Byte> {
         match most generalizing (start) {
-            Zero => Nil,
-            Succ(_) with (rest) => if beq(mem(start), bv(0, 8)) { Nil } else { Cons(mem(start), rest(start + bv(1, 64))) }
+            0 => [],
+            _ + 1 with (rest) => if beq(mem(start), bv(0, 8)) { [] } else { [mem(start), ..rest(start + bv(1, 64))] }
         }
     }
 
     // Linux looks at so many bytes of a name, and refuses it if the end isn't among them.
-    fn longest → Nat { 4096 }
+    fn longest → ℕ { 4096 }
 
     fn Look::text(look: Look, word: Gpr → Bits(64), mem: Bytewise) → List<Byte> {
         match look {
-            counted(start, size) => bytes(mem, word(start), Bits::toNat(word(size))),
+            counted(start, size) => bytes(mem, word(start), word(size).toNat()),
             name(start) => Linux::name(mem, word(start), longest)
         }
     }
@@ -169,7 +169,7 @@ namespace Linux {
     fn looks(number: Bits(64)) → List<Look> {
         match service(number) {
             Some(s) => s.looks,
-            None => Nil
+            None => []
         }
     }
 
@@ -181,8 +181,8 @@ namespace Linux {
 
     fn first_text(texts: List<List<Byte>>) → List<Byte> {
         match texts {
-            Nil => Nil,
-            Cons(t, _) => t
+            [] => [],
+            [t, .._] => t
         }
     }
 
@@ -191,7 +191,7 @@ namespace Linux {
         if beq(number, bv(1, 64)) {
             Request::write(rdi, first_text(texts))
         } else if beq(number, bv(0, 64)) {
-            Request::read(rdi, Bits::toNat(rdx))
+            Request::read(rdi, rdx.toNat())
         } else if beq(number, bv(257, 64)) && beq(rdi, here) && beq(rdx, to_read) {
             Request::open(first_text(texts))
         } else if beq(number, bv(3, 64)) {
@@ -201,16 +201,16 @@ namespace Linux {
         } else if beq(number, bv(231, 64)) {
             Request::exit(rdi)
         } else if beq(number, bv(9, 64)) && beq(rdx, to_have) && beq(r10, only_new) && beq(r8, no_file) && beq(r9, bv(0, 64)) {
-            Request::memory(rdi, Bits::toNat(rsi))
+            Request::memory(rdi, rsi.toNat())
         } else {
             Request::other(number, [rdi, rsi, rdx, r10, r8, r9], texts)
         }
     }
 
-    fn asked(number: Bits(64), word: Gpr → Bits(64), mem: Bytewise) → Request { said(number, word(Gpr::rdi), word(Gpr::rsi), word(Gpr::rdx), word(Gpr::r10), word(Gpr::r8), word(Gpr::r9), List::map(λ look => Look::text(look, word, mem), looks(number))) }
+    fn asked(number: Bits(64), word: Gpr → Bits(64), mem: Bytewise) → Request { said(number, word(Gpr::rdi), word(Gpr::rsi), word(Gpr::rdx), word(Gpr::r10), word(Gpr::r8), word(Gpr::r9), List::map(λ look => look.text(word, mem), looks(number))) }
 
     // The request for more memory, if the registers say this.
-    theorem asks_memory(g: Gprs, mem: Bytewise, number: g.rax = bv(9, 64), meant: Fills::Meant(Fills::fresh(Gpr::rdi, Gpr::rsi), g)): asked(Fills::word(g, Gpr::rax), Fills::word(g), mem) = Request::memory(g.rdi, Bits::toNat(g.rsi)) {
+    theorem asks_memory(g: Gprs, mem: Bytewise, number: g.rax = bv(9, 64), meant: Fills::fresh(Gpr::rdi, Gpr::rsi).Meant(g)): asked(Fills::word(g, Gpr::rax), Fills::word(g), mem) = Request::memory(g.rdi, g.rsi.toNat()) {
         have number: Fills::word(g, Gpr::rax) = bv(9, 64) := number;
         have rdx: Fills::word(g, Gpr::rdx) = to_have := meant.left;
         have r10: Fills::word(g, Gpr::r10) = only_new := meant.right.left;
@@ -220,23 +220,23 @@ namespace Linux {
         Refl()
     }
 
-    fn Sight::request(s: Sight) → Request { asked(Table::get(s.gpr, Gpr::rax), Table::get(s.gpr), s.mem) }
+    fn Sight::request(s: Sight) → Request { asked(s.gpr.get(Gpr::rax), s.gpr.get(), s.mem) }
 
     // From `start` on the thread can read the bytes `t`.
     fn Text(own: Rights, mem: Bytewise, start: Linear, t: List<Byte>) → Sort {
         match t generalizing (start) {
-            Nil => Unit,
-            Cons(b, _) with (Rest) => Pair<Pair<Rights::Readable(own, start), mem(start) = b>, Rest(start + bv(1, 64))>
+            [] => Unit,
+            [b, .._] with (Rest) => (own.Readable(start) × (mem(start) = b)) × Rest(start + bv(1, 64))
         }
     }
 
-    theorem text_bytes({ own: Rights }, { mem, seen: Bytewise }, same: (la: Linear) → Rights::Readable(own, la) → seen(la) = mem(la), start: Linear, t: List<Byte>, h: Text(own, mem, start, t)): bytes(seen, start, List::length(t)) = t {
+    theorem text_bytes({ own: Rights }, { mem, seen: Bytewise }, same: (la: Linear) → own.Readable(la) → seen(la) = mem(la), start: Linear, t: List<Byte>, h: Text(own, mem, start, t)): bytes(seen, start, t.length()) = t {
         match t generalizing (start, h) {
-            Nil => Refl(),
-            Cons(b, t) with (rest) => {
+            [] => Refl(),
+            [b, ..t] with (rest) => {
                 have first: seen(start) = b := same(start, h.fst.fst).trans(h.fst.snd);
-                have more: bytes(seen, start + bv(1, 64), List::length(t)) = t := rest(start + bv(1, 64), h.snd);
-                map_eq(λ(x: Byte) => Cons(x, bytes(seen, start + bv(1, 64), List::length(t))), _, _, first).trans(map_eq(Cons(b), _, _, more))
+                have more: bytes(seen, start + bv(1, 64), t.length()) = t := rest(start + bv(1, 64), h.snd);
+                map_eq(λ(x: Byte) => [x, ..bytes(seen, start + bv(1, 64), t.length())], _, _, first).trans(map_eq(Cons(b), _, _, more))
             }
         }
     }

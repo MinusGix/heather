@@ -25,15 +25,15 @@ fn store_replace<A>(k: SlotKey, v: A, e: SlotEntry<A>) → SlotEntry<A> {
 
 fn store_put<A>(s: SlotMap<A>, k: SlotKey, v: A) → SlotMap<A> { SlotMap::mk(s.entries.update(k.idx, store_replace(k, v))) }
 
-theorem store_reads<A>(s: SlotMap<A>, k: SlotKey, v: A, h: s.entries.get(k.idx) == Some(Occupied(k.generation, v))): store_get(s, k) == Some(v) { cong_fn(store_read_slot<A>(k), h).trans(cong_fn(|b: Bool| choose(b, Some(v), None<A>), same_self(k.generation))) }
+theorem store_reads<A>(s: SlotMap<A>, k: SlotKey, v: A, h: s.entries.get(k.idx) = Some(Occupied(k.generation, v))): store_get(s, k) = Some(v) { cong_fn(store_read_slot<A>(k), h).trans(cong_fn(λ(b: Bool) => choose(b, Some(v), None<A>), same_self(k.generation))) }
 
-theorem store_alloc_reads<A>(s: SlotMap<A>, v: A): store_get(slot_alloc(s, v).fst, slot_alloc(s, v).snd) == Some(v) { store_reads(slot_alloc(s, v).fst, slot_alloc(s, v).snd, v, slot_alloc_nth_fresh(s, v)) }
+theorem store_alloc_reads<A>(s: SlotMap<A>, v: A): store_get(slot_alloc(s, v).fst, slot_alloc(s, v).snd) = Some(v) { store_reads(slot_alloc(s, v).fst, slot_alloc(s, v).snd, v, slot_alloc_nth_fresh(s, v)) }
 
-theorem store_put_valid<A>(s: SlotMap<A>, k: SlotKey, v: A, h: slot_Has(s, k)): store_put(s, k, v).entries.get(k.idx) == Some(Occupied(k.generation, v)) { nth_update_here(s.entries, k.idx, store_replace(k, v), Occupied(k.generation, h.witness), h.proof).trans(cong_fn(|b: Bool| Some(Occupied(k.generation, choose(b, v, h.witness))), same_self(k.generation))) }
+theorem store_put_valid<A>(s: SlotMap<A>, k: SlotKey, v: A, h: slot_Has(s, k)): store_put(s, k, v).entries.get(k.idx) = Some(Occupied(k.generation, v)) { nth_update_here(s.entries, k.idx, store_replace(k, v), Occupied(k.generation, h.witness), h.proof).trans(cong_fn(λ(b: Bool) => Some(Occupied(k.generation, choose(b, v, h.witness))), same_self(k.generation))) }
 
-theorem store_put_reads<A>(s: SlotMap<A>, k: SlotKey, v: A, h: slot_Has(s, k)): store_get(store_put(s, k, v), k) == Some(v) { store_reads(store_put(s, k, v), k, v, store_put_valid(s, k, v, h)) }
+theorem store_put_reads<A>(s: SlotMap<A>, k: SlotKey, v: A, h: slot_Has(s, k)): store_get(store_put(s, k, v), k) = Some(v) { store_reads(store_put(s, k, v), k, v, store_put_valid(s, k, v, h)) }
 
-theorem store_put_other<A>(s: SlotMap<A>, k, j: SlotKey, v: A, ne: (j.idx == k.idx) → Empty): store_get(store_put(s, k, v), j) == store_get(s, j) { cong_fn(store_read_slot<A>(j), nth_update_other(s.entries, k.idx, store_replace(k, v), j.idx, ne)) }
+theorem store_put_other<A>(s: SlotMap<A>, k, j: SlotKey, v: A, ne: (j.idx = k.idx) → Empty): store_get(store_put(s, k, v), j) = store_get(s, j) { cong_fn(store_read_slot<A>(j), nth_update_other(s.entries, k.idx, store_replace(k, v), j.idx, ne)) }
 
 theorem store_stale_after_reuse<A>(s: SlotMap<A>, k: SlotKey, v: A, h: slot_Has(s, k), hit: slot_Has(slot_alloc(slot_remove(s, k), v).fst, k)): Empty { slot_stale_not_has(slot_alloc(slot_remove(s, k), v).fst, k, slot_stale_preserved_alloc(slot_remove(s, k), v, k, slot_remove_makes_stale(s, k, h)), hit) }
 
@@ -44,7 +44,7 @@ theorem store_none<A>(s: SlotMap<A>, j: SlotKey, h: ¬slot_Has(s, j)): store_get
     match at: s.entries.get(j.idx) {
         None => cong(store_read_slot<A>(j), _, _, at),
         Some(e) => Eq::trans(cong(store_read_slot<A>(j), _, _, at), {
-            match e generalizing (at) {
+            match e {
                 Vacant(g) => Refl(),
                 Occupied(g, x) => {
                     if live: g = j.generation {
@@ -91,7 +91,7 @@ fn Option::keep<A>(o: Option<A>, keep: A → Bool) → Option<A> {
 }
 
 // A key reads what it read, if that is kept, and otherwise nothing.
-theorem store_retain_get<A>(s: SlotMap<A>, keep: A → Bool, k: SlotKey): store_get(store_retain(s, keep), k) = Option::keep(store_get(s, k), keep) {
+theorem store_retain_get<A>(s: SlotMap<A>, keep: A → Bool, k: SlotKey): store_get(store_retain(s, keep), k) = store_get(s, k).keep(keep) {
     Eq::trans(cong(store_read_slot<A>(k), _, _, nth_map(s.entries, store_kept(keep), k.idx)), {
         match s.entries.get(k.idx) {
             None => Refl(),
@@ -103,7 +103,7 @@ theorem store_retain_get<A>(s: SlotMap<A>, keep: A → Bool, k: SlotKey): store_
     })
 }
 
-theorem store_retain_some<A>(s: SlotMap<A>, keep: A → Bool, k: SlotKey, x: A): store_get(store_retain(s, keep), k) = Some(x) ↔ store_get(s, k) = Some(x) ∧ keep(x) = true {
+theorem store_retain_some<A>(s: SlotMap<A>, keep: A → Bool, k: SlotKey, x: A): store_get(store_retain(s, keep), k) = Some(x) ↔ store_get(s, k) = Some(x) ∧ keep(x) {
     rw(store_retain_get(s, keep, k));
     match store_get(s, k) {
         None => by ground(),

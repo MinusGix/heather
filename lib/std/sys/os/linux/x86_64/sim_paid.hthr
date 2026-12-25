@@ -3,15 +3,15 @@ import std::codata::itree::deep;
 
 fn SimPaid<M>(io: LinuxIo<M>, t: ITree<BitVec(64)>(Events::linux())) → MachineState<M> → Sort {
     match t {
-        Ret(status) => λ state => Exists<MachineState<M>>(λ at => And<LinuxSteps(io, state, at), And<LinuxSyscallAt(io, at), LinuxExits(at, status)>>),
-        Tau(u) with (ih) => λ state => Exists<MachineState<M>>(λ next => And<LinuxPlus(io, state, next), ih(next)>),
-        Vis(c, k) with (ih) => λ state => Exists<MachineState<M>>(λ at => And<LinuxSteps(io, state, at), And<LinuxSyscallAt(io, at), And<LinuxRequests<M>(io, at, c), ((a: LinuxCmd::Resp(c)) → LinuxCmd::Answers(c, a) → LinuxResumes(io, at, c, a, ih(a)))>>>),
+        Ret(status) => λ state => ∃ at: MachineState<M>, LinuxSteps(io, state, at) ∧ LinuxSyscallAt(io, at) ∧ LinuxExits(at, status),
+        Tau(u) with (ih) => λ state => ∃ next: MachineState<M>, LinuxPlus(io, state, next) ∧ ih(next),
+        Vis(c, k) with (ih) => λ state => ∃ at: MachineState<M>, LinuxSteps(io, state, at) ∧ LinuxSyscallAt(io, at) ∧ LinuxRequests<M>(io, at, c) ∧ ((a: c.Resp()) → c.Answers(a) → LinuxResumes(io, at, c, a, ih(a))),
         Cut => λ state => Unit,
     }
 }
 
 // A program meets its spec at every fuel, paying for its silent steps.
-fn SimPaidProgram<M>(io: LinuxIo<M>, p: Program<BitVec(64)>(Events::linux())) → MachineState<M> → Sort { λ state => (n: Nat) → SimPaid(io, p.at(n), state) }
+fn SimPaidProgram<M>(io: LinuxIo<M>, p: Program<BitVec(64)>(Events::linux())) → MachineState<M> → Sort { λ state => (n: ℕ) → SimPaid(io, p.at(n), state) }
 
 // ---------------------------------------------------------------------------
 // The rules
@@ -34,18 +34,18 @@ theorem paid_tau_step<M>(io: LinuxIo<M>, t: ITree<BitVec(64)>(Events::linux()), 
 
 theorem paid_ret<M>(io: LinuxIo<M>, status: BitVec(64), state, at: MachineState<M>, steps: LinuxSteps(io, state, at), syscall: LinuxSyscallAt(io, at), exits: LinuxExits(at, status)): SimPaid<M>(io, Ret(status), state) { ⟨at, steps, syscall, exits⟩ }
 
-theorem paid_vis<M>(io: LinuxIo<M>, c: LinuxCmd<Nat>, k: LinuxCmd::Resp(c) → ITree<BitVec(64)>(Events::linux()), state, at: MachineState<M>, steps: LinuxSteps(io, state, at), syscall: LinuxSyscallAt(io, at), requests: LinuxRequests<M>(io, at, c), answers: (a: LinuxCmd::Resp(c)) → LinuxCmd::Answers(c, a) → LinuxResumes(io, at, c, a, SimPaid(io, k(a)))): SimPaid<M>(io, Vis(c, k), state) { ⟨at, steps, syscall, requests, answers⟩ }
+theorem paid_vis<M>(io: LinuxIo<M>, c: LinuxCmd<ℕ>, k: c.Resp() → ITree<BitVec(64)>(Events::linux()), state, at: MachineState<M>, steps: LinuxSteps(io, state, at), syscall: LinuxSyscallAt(io, at), requests: LinuxRequests<M>(io, at, c), answers: (a: c.Resp()) → c.Answers(a) → LinuxResumes(io, at, c, a, SimPaid(io, k(a)))): SimPaid<M>(io, Vis(c, k), state) { ⟨at, steps, syscall, requests, answers⟩ }
 
 // The same tree, constructor for constructor.
 theorem paid_of_same<M>(io: LinuxIo<M>, t: ITree<BitVec(64)>(Events::linux())): (u: ITree<BitVec(64)>(Events::linux())) → ITree::Same(Events::linux(), t, u) → (state: MachineState<M>) → SimPaid(io, u, state) → SimPaid(io, t, state) {
     match t {
         Ret(status) => λ u(same: u = Ret(status)) state sim => tree_subst(same, λ y _ => SimPaid(io, y, state), sim),
         Tau(s) => λ u(same: SameTau<BitVec(64)>(Events::linux(), u, λ v => ITree::Same(Events::linux(), s, v))) state sim => {
-            let moved: SimPaid(io, Tau(same.t), state) = tree_subst(same.at, λ y _ => SimPaid(io, y, state), sim);
+            let moved: SimPaid(io, Tau(same.t), state) := tree_subst(same.at, λ y _ => SimPaid(io, y, state), sim);
             ⟨moved.witness, moved.proof.left, paid_of_same(io, s, same.t, same.sub, moved.witness, moved.proof.right)⟩
         },
         Vis(c, k) with (ih) => λ u(same: SameVis<BitVec(64)>(Events::linux(), c, u, λ a v => ITree::Same(Events::linux(), k(a), v))) state sim => {
-            let moved: SimPaid(io, Vis(c, same.k), state) = tree_subst(same.at, λ y _ => SimPaid(io, y, state), sim);
+            let moved: SimPaid(io, Vis(c, same.k), state) := tree_subst(same.at, λ y _ => SimPaid(io, y, state), sim);
             paid_vis(io, c, k, state, moved.witness, moved.proof.left, moved.proof.right.left, moved.proof.right.right.left, λ a answers => linux_resumes_mono(io, moved.witness, c, a, SimPaid(io, same.k(a)), SimPaid(io, k(a)), λ resumed claim => ih(a, same.k(a), same.sub(a), resumed, claim), moved.proof.right.right.right(a, answers)))
         },
         Cut => λ u same state sim => Triv,

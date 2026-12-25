@@ -93,7 +93,7 @@ namespace Mxcsr {
 }
 
 namespace Regs {
-    fn kept(r: Regs) → Kept { Kept(fsBase = r.fs.base, gsBase = r.gs.base, mask = r.mask, x87 = r.x87, mxcsr = Mxcsr::settings(r.mxcsr), tiles = r.tiles) }
+    fn kept(r: Regs) → Kept { Kept(fsBase = r.fs.base, gsBase = r.gs.base, mask = r.mask, x87 = r.x87, mxcsr = r.mxcsr.settings(), tiles = r.tiles) }
 
     // The registers with the switches of ordinary 64-bit user code:
     // - 64-bit mode at the lowest privilege, with paging on;
@@ -106,16 +106,16 @@ namespace Regs {
 
 // The registers are those of ordinary user code, outside a virtual machine as the model sees it.
 record InUser(r: Regs) {
-    switches: r == Regs::asUser(r),
-    host: Virt::inGuest(r.virt) == false
+    switches: r = Regs::asUser(r),
+    host: r.virt.inGuest() = false
 }
 
 // The saved registers `r` are the view's.
 record View::Registers(v: View, r: Regs) {
     user: InUser(r),
-    gpr: (g: Gpr, x: Bits(64)) → Gprs::get(v.gpr, g) == Some(x) → Table::get(r.gpr, g) == x,
-    flags: r.flags == v.flags,
-    rip: r.rip == v.rip,
+    gpr: (g: Gpr, x: Bits(64)) → v.gpr.get(g) = Some(x) → r.gpr.get(g) = x,
+    flags: r.flags = v.flags,
+    rip: r.rip = v.rip,
     vec: Vecs::Are(r.vec, v.vec),
-    kept: Regs::kept(r) == v.kept
+    kept: Regs::kept(r) = v.kept
 }

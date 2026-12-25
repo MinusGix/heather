@@ -39,9 +39,9 @@ namespace StateInstr {
             vldmxcsr(src) => Form::vectorIf([When::memory, When::digit(2)], MandatoryPrefix::np, 0x0FAE, [Line::vexAvx128], [Field::mem(src)]),
             stmxcsr(dst) => Form::vectorIf([When::memory, When::digit(3)], MandatoryPrefix::np, 0x0FAE, [Line::sse([Feature::sse])], [Field::mem(dst)]),
             vstmxcsr(dst) => Form::vectorIf([When::memory, When::digit(3)], MandatoryPrefix::np, 0x0FAE, [Line::vexAvx128], [Field::mem(dst)]),
-            vzeroupper => Form::vector(MandatoryPrefix::np, 0x0F77, [Line::vexAvx128], Nil),
-            vzeroall => Form::vector(MandatoryPrefix::np, 0x0F77, [Line::vex256([Feature::avx], WBit::wig)], Nil),
-            emms => Form::vector(MandatoryPrefix::np, 0x0F77, [Line::mmx([Feature::mmx])], Nil),
+            vzeroupper => Form::vector(MandatoryPrefix::np, 0x0F77, [Line::vexAvx128], []),
+            vzeroall => Form::vector(MandatoryPrefix::np, 0x0F77, [Line::vex256([Feature::avx], WBit::wig)], []),
+            emms => Form::vector(MandatoryPrefix::np, 0x0F77, [Line::mmx([Feature::mmx])], []),
             fxsave(sz, dst) => Form::op(0x0FAE, [When::mandatory(MandatoryPrefix::np), When::memory, When::digit(0), When::has(Feature::fxsave)], [Field::opSize32or64(sz), Field::mem(dst)]),
             fxrstor(sz, src) => Form::op(0x0FAE, [When::mandatory(MandatoryPrefix::np), When::memory, When::digit(1), When::has(Feature::fxsave)], [Field::opSize32or64(sz), Field::mem(src)]),
             xsave(xsave, sz, dst) => Form::op(0x0FAE, [When::mandatory(MandatoryPrefix::np), When::noRex2, When::memory, When::digit(4), When::has(Feature::xsave)], [Field::opSize32or64(sz), Field::mem(dst)]),
@@ -50,8 +50,8 @@ namespace StateInstr {
             xsave(xsaves, sz, dst) => Form::op(0x0FC7, [When::mandatory(MandatoryPrefix::np), When::noRex2, When::memory, When::digit(5), When::has(Feature::xsaves)], [Field::opSize32or64(sz), Field::mem(dst)]),
             xrstor(xrstor, sz, src) => Form::op(0x0FAE, [When::mandatory(MandatoryPrefix::np), When::noRex2, When::memory, When::digit(5), When::has(Feature::xsave)], [Field::opSize32or64(sz), Field::mem(src)]),
             xrstor(xrstors, sz, src) => Form::op(0x0FC7, [When::mandatory(MandatoryPrefix::np), When::noRex2, When::memory, When::digit(3), When::has(Feature::xsaves)], [Field::opSize32or64(sz), Field::mem(src)]),
-            xgetbv => Form::op(0x0F01, [When::mandatory(MandatoryPrefix::np), When::modrm(0xD0), When::has(Feature::xsave)], Nil),
-            xsetbv => Form::op(0x0F01, [When::mandatory(MandatoryPrefix::np), When::modrm(0xD1), When::has(Feature::xsave)], Nil)
+            xgetbv => Form::op(0x0F01, [When::mandatory(MandatoryPrefix::np), When::modrm(0xD0), When::has(Feature::xsave)], []),
+            xsetbv => Form::op(0x0F01, [When::mandatory(MandatoryPrefix::np), When::modrm(0xD1), When::has(Feature::xsave)], [])
         }
     }
 }

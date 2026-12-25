@@ -2,26 +2,26 @@
 import std::num;
 import std::memory::lists;
 
-fn one(b: Bool) → Nat { if b { 1 } else { 0 } }
+fn one(b: Bool) → ℕ { if b { 1 } else { 0 } }
 
-fn sum(n: Nat, f: Nat → Nat) → Nat {
+fn sum(n: ℕ, f: ℕ → ℕ) → ℕ {
     match n {
-        Zero => 0,
-        Succ(m) with (rest) => f(m) + rest
+        0 => 0,
+        m + 1 with (rest) => f(m) + rest
     }
 }
 
-fn zero_or_more(n: Nat) → n = 0 ∨ 0 < n {
+fn zero_or_more(n: ℕ) → n = 0 ∨ 0 < n {
     match n {
-        Zero => Inl(Refl()),
-        Succ(_) => Inr(by omega)
+        0 => Inl(Refl()),
+        _ + 1 => Inr(by omega)
     }
 }
 
-theorem sum_same(n: Nat, f, g: Nat → Nat, same: ∀ i: Nat, i < n → f(i) = g(i)): sum(n, f) = sum(n, g) {
-    match n generalizing (same) {
-        Zero => Refl(),
-        Succ(m) with (ih) => {
+theorem sum_same(n: ℕ, f, g: ℕ → ℕ, same: ∀ i < n, f(i) = g(i)): sum(n, f) = sum(n, g) {
+    match n {
+        0 => Refl(),
+        m + 1 with (ih) => {
             have last: f(m) = g(m) := same(m, by omega);
             have rest: sum(m, f) = sum(m, g) := ih(λ i low => same(i, by omega));
             have all: f(m) + sum(m, f) = g(m) + sum(m, g) := by omega;
@@ -30,10 +30,10 @@ theorem sum_same(n: Nat, f, g: Nat → Nat, same: ∀ i: Nat, i < n → f(i) = g
     }
 }
 
-theorem sum_change(n: Nat, f, g: Nat → Nat, i: Nat, low: i < n, same: ∀ j: Nat, j < n → ¬(j = i) → f(j) = g(j)): sum(n, f) + g(i) = sum(n, g) + f(i) {
-    match n generalizing (low, same) {
-        Zero => false_elim(nat_succ_not_le_zero(_, low)),
-        Succ(m) with (ih) => match eq_dec(i, m) {
+theorem sum_change(n: ℕ, f, g: ℕ → ℕ, i: ℕ, low: i < n, same: ∀ j < n, ¬(j = i) → f(j) = g(j)): sum(n, f) + g(i) = sum(n, g) + f(i) {
+    match n {
+        0 => false_elim(nat_succ_not_le_zero(_, low)),
+        m + 1 with (ih) => match eq_dec(i, m) {
             Inl(is) => {
                 have rest: sum(m, f) = sum(m, g) := sum_same(m, f, g, λ j under => same(j, by omega, by omega));
                 have here: f(i) = f(m) := cong(f, _, _, is);
@@ -51,10 +51,10 @@ theorem sum_change(n: Nat, f, g: Nat → Nat, i: Nat, low: i < n, same: ∀ j: N
     }
 }
 
-theorem sum_none(n: Nat, f: Nat → Nat, none: ∀ i: Nat, i < n → f(i) = 0): sum(n, f) = 0 {
-    match n generalizing (none) {
-        Zero => Refl(),
-        Succ(m) with (ih) => {
+theorem sum_none(n: ℕ, f: ℕ → ℕ, none: ∀ i < n, f(i) = 0): sum(n, f) = 0 {
+    match n {
+        0 => Refl(),
+        m + 1 with (ih) => {
             have last: f(m) = 0 := none(m, by omega);
             have rest: sum(m, f) = 0 := ih(λ i low => none(i, by omega));
             have all: f(m) + sum(m, f) = 0 := by omega;
@@ -63,10 +63,10 @@ theorem sum_none(n: Nat, f: Nat → Nat, none: ∀ i: Nat, i < n → f(i) = 0): 
     }
 }
 
-theorem sum_part(n: Nat, f: Nat → Nat, i: Nat, low: i < n): f(i) <= sum(n, f) {
-    match n generalizing (low) {
-        Zero => false_elim(nat_succ_not_le_zero(_, low)),
-        Succ(m) with (ih) => match eq_dec(i, m) {
+theorem sum_part(n: ℕ, f: ℕ → ℕ, i: ℕ, low: i < n): f(i) <= sum(n, f) {
+    match n {
+        0 => false_elim(nat_succ_not_le_zero(_, low)),
+        m + 1 with (ih) => match eq_dec(i, m) {
             Inl(is) => {
                 have here: f(i) = f(m) := cong(f, _, _, is);
                 have all: f(i) <= f(m) + sum(m, f) := by omega;
@@ -81,10 +81,10 @@ theorem sum_part(n: Nat, f: Nat → Nat, i: Nat, low: i < n): f(i) <= sum(n, f) 
     }
 }
 
-theorem sum_least(n: Nat, f, g: Nat → Nat, less: ∀ i: Nat, i < n → f(i) <= g(i)): sum(n, f) <= sum(n, g) {
-    match n generalizing (less) {
-        Zero => by omega,
-        Succ(m) with (ih) => {
+theorem sum_least(n: ℕ, f, g: ℕ → ℕ, less: ∀ i < n, f(i) <= g(i)): sum(n, f) <= sum(n, g) {
+    match n {
+        0 => by omega,
+        m + 1 with (ih) => {
             have last: f(m) <= g(m) := less(m, by omega);
             have rest: sum(m, f) <= sum(m, g) := ih(λ i low => less(i, by omega));
             have all: f(m) + sum(m, f) <= g(m) + sum(m, g) := by omega;
@@ -93,13 +93,13 @@ theorem sum_least(n: Nat, f, g: Nat → Nat, less: ∀ i: Nat, i < n → f(i) <=
     }
 }
 
-theorem nothing_more(n: Nat): n + 0 = n { by omega }
+theorem nothing_more(n: ℕ): n + 0 = n { by omega }
 
 // What comes after `n` doesn't count.
-theorem sum_rest(n: Nat, f: Nat → Nat): ∀ m: Nat, (∀ j: Nat, n <= j → j < n + m → f(j) = 0) → sum(n + m, f) = sum(n, f) {
+theorem sum_rest(n: ℕ, f: ℕ → ℕ): ∀ m: ℕ, (∀ j: ℕ, n <= j → j < n + m → f(j) = 0) → sum(n + m, f) = sum(n, f) {
     λ m => match m {
-        Zero => λ _ => cong(λ(k: Nat) => sum(k, f), _, _, nothing_more(n)),
-        Succ(m) with (ih) => λ none => {
+        0 => λ _ => cong(λ(k: ℕ) => sum(k, f), _, _, nothing_more(n)),
+        m + 1 with (ih) => λ none => {
             have next: n + Succ(m) = Succ(n + m) := by omega;
             have last: f(n + m) = 0 := none(n + m, by omega, by omega);
             have rest: sum(n + m, f) = sum(n, f) := ih(λ j from to => none(j, from, by omega));

@@ -22,23 +22,23 @@ namespace FarInstr {
     fn run(x: FarInstr) → Sem(Unit) {
         match x {
             jmpFar(_, target) => FarPointer::follow(FarTransfer::farJump, target),
-            callFar(size, target) => FarPointer::follow(FarTransfer::farCall(Size16Up::size(size)), target),
-            retFar(size, popBytes) => FarTransfer::farReturn(Size16Up::size(size), popBytes),
+            callFar(size, target) => FarPointer::follow(FarTransfer::farCall(size.size()), target),
+            retFar(size, popBytes) => FarTransfer::farReturn(size.size(), popBytes),
             int(vector) => KernelEntry::execInt(Interrupt::software(SoftwareKind::interrupt, vector)),
             int3 => KernelEntry::softwareInterrupt(Interrupt::int3),
             int1 => KernelEntry::softwareInterrupt(Interrupt::int1),
             into => { Sem::when((<- Sem::regs).flags.of, KernelEntry::softwareInterrupt(Interrupt::into)) },
             bound(size, index, bounds) => {
-                let x <- ReadWrite::readGpr(Size16To32::size(size), index);
-                let lower = {
-                    let low <- ReadWrite::readMem(Size16To32::size(size), bounds);
-                    <- Sem::whenQuirk(Quirk::lowerBoundFirst, Sem::raiseIf(Bits::slt(x, low), Exception::boundRange));
+                let x <- ReadWrite::readGpr(size.size(), index);
+                let lower := {
+                    let low <- ReadWrite::readMem(size.size(), bounds);
+                    <- Sem::whenQuirk(Quirk::lowerBoundFirst, Sem::raiseIf(x.slt(low), Exception::boundRange));
                     Sem::pure(low)
                 };
-                let upper = { Sem::raiseIf(Bits::slt((<- ReadWrite::readMem(Size16To32::size(size), Address::plus(bounds, Size::bytes(Size16To32::size(size))))), x), Exception::boundRange) };
-                Sem::raiseIf(Bits::slt(x, (<- Order::inTurn(Choice::partOrderFree, lower, upper)).fst), Exception::boundRange)
+                let upper := { Sem::raiseIf((<- ReadWrite::readMem(size.size(), bounds.plus(size.size().bytes()))).slt(x), Exception::boundRange) };
+                Sem::raiseIf(x.slt((<- Order::inTurn(Choice::partOrderFree, lower, upper)).fst), Exception::boundRange)
             },
-            iret(size) => KernelEntry::execIret(Size16Up::size(size)),
+            iret(size) => KernelEntry::execIret(size.size()),
             syscall => KernelEntry::execSyscall,
             sysenter => KernelEntry::execSysenter
         }

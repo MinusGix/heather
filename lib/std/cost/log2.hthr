@@ -22,9 +22,9 @@ import std::num;
 import std::num::facts;
 
 namespace Nat {
-    fn log2(n: ℕ) → ℕ { pred(n.width()) }
+    fn log2(n: ℕ) → ℕ { n.width().pred() }
 
-    fn log2_up(n: ℕ) → ℕ { pred(n).width() }
+    fn log2_up(n: ℕ) → ℕ { n.pred().width() }
 
     // Powers of 2
     // -----------
@@ -98,10 +98,10 @@ namespace Nat {
     // A number that is at most half as large has fewer digits.
     theorem width_lt({ m, n: ℕ }, some: 0 < n, half: 2 * m <= n): m.width() < n.width() {
         let digits := width_pos.mpr(some);
-        have whole: n.width() = Succ(pred(n.width())) := by omega;
+        have whole: n.width() = Succ(n.width().pred()) := by omega;
         let below := lt_pow_width(n);
-        rw(whole, two_pow_succ(pred(n.width()))) in below;
-        let fewer := width_le.mpr((by omega: m < 2 ^ pred(n.width())));
+        rw(whole, two_pow_succ(n.width().pred())) in below;
+        let fewer := width_le.mpr((by omega: m < 2 ^ n.width().pred()));
         by omega
     }
 
@@ -148,7 +148,7 @@ namespace Nat {
     theorem log2_lt({ n: ℕ }, pos: 0 < n): n.log2() < n { lt_of_lt_of_le(_, _, _, lt_two_pow(_), two_pow_log2_le(pos)) }
 
     theorem two_pow_log2_up_le(n: ℕ): 2 ^ n.log2_up() <= 2 * n + 1 {
-        have close: 2 ^ n.log2_up() <= 2 * pred(n) + 1 := two_pow_width_le(pred(n));
+        have close: 2 ^ n.log2_up() <= 2 * n.pred() + 1 := two_pow_width_le(n.pred());
         by omega
     }
 
@@ -196,7 +196,7 @@ namespace Nat {
         let double := two_pow_succ(k);
         let most := (log2_up_le(n := n, k := Succ(k))).mpr(by omega);
         have some: 0 < n.log2_up() := width_pos.mpr(by omega);
-        let j := pred(n.log2_up());
+        let j := n.log2_up().pred();
         let whole := (log2_up_le(n := n, k := Succ(j))).mp(by omega);
         let half := two_pow_succ(j);
         let least := (log2_up_le(n := (n + 1) / 2, k := j)).mpr(by omega);

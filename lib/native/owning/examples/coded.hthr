@@ -22,7 +22,7 @@ namespace Native {
             // An `&mut` parameter is a place, and with it come all owners. Those go back to the caller.
             fn given() → List<Ty> { [ref_ty(false), all()] }
 
-            fn ways() → Ways() { [[index(), all()]] }
+            fn ways() → Ways { [[index(), all()]] }
 
             fn read_word() → Native::Op { Native::Op::owning(Op::get(false, Cell::word(Width::w64))) }
 
@@ -30,7 +30,7 @@ namespace Native {
 
             fn plus() → Native::Op { Native::Op::arith(Arith::plus, Width::w64) }
 
-            fn numbered({ ts: Scope() }, { t: Ty }, n: Nat, h: Table::get(ts, n) == Some(t)) → Native::Place(ts, t) { Native::Place::mk(n, Squash::mk(h)) }
+            fn numbered({ ts: Scope }, { t: Ty }, n: ℕ, h: ts.get(n) = Some(t)) → Native::Place(ts, t) { Native::Place::mk(n, Squash::mk(h)) }
 
             // 0: x, 1: o. Then 2: *x, 3: 1, 4: *x + 1, 5: o after the write, 6: *x again.
             fn increase() → Code(ways(), Table::of_list(given())) {
@@ -41,10 +41,10 @@ namespace Native {
 
             fn after() → Thing { Thing::node(Thing::beside(Thing::word(64, BitVec::ofNat(42)), Thing::end)) }
 
-            theorem first_place(o: Thing, P: Thing → Sort, t: Thing, is_: thing_at(o, Some([0])) == Some(t), h: P(t)): Is(o, Some([0]), P) { (|e| Places::one_some(0, Option::some_inj(_, _, e)), ⟨t, (is_, h)⟩) }
+            theorem first_place(o: Thing, P: Thing → Sort, t: Thing, is_: thing_at(o, Some([0])) = Some(t), h: P(t)): Is(o, Some([0]), P) { (λ e => Places::one_some(0, Option::some_inj(_, _, e)), ⟨t, (is_, h)⟩) }
 
             // Every step is allowed, and 41 becomes 42.
-            theorem runs(D: Does()): Native::Goes(D, ways(), Table::of_list(given()), increase())(start(given(), (Some([0]), (before(), ()))), Inl((BitVec::ofNat(42), (after(), ())))) { (first_place(before(), Holds(Cell::word(Width::w64)), _, Refl(), ⟨_, Refl()⟩), ((), ((), (first_place(before(), Takes(Cell::word(Width::w64)), _, Refl(), Inl(⟨_, Refl()⟩)), (first_place(after(), Holds(Cell::word(Width::w64)), _, Refl(), ⟨_, Refl()⟩), Refl()))))) }
+            theorem runs(D: Does): Native::Goes(D, ways(), Table::of_list(given()), increase())(start(given(), (Some([0]), (before(), ()))), Inl((BitVec::ofNat(42), (after(), ())))) { (first_place(before(), Holds(Cell::word(Width::w64)), _, Refl(), ⟨_, Refl()⟩), ((), ((), (first_place(before(), Takes(Cell::word(Width::w64)), _, Refl(), Inl(⟨_, Refl()⟩)), (first_place(after(), Holds(Cell::word(Width::w64)), _, Refl(), ⟨_, Refl()⟩), Refl()))))) }
         }
     }
 }

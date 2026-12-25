@@ -60,7 +60,7 @@ struct Sep<A>(same as ≈: A → A → Sort, op as ⋄: A → A → A, P, Q: A �
 fn Sep::Emp<A>(same as ≈: A → A → Sort, op: A → A → A, m: MonoidRel<A>(same, op), r: A) → Sort { r ≈ m.unit }
 
 // Ownership allows a residual frame.
-fn Sep::Own<A>(same as ≈: A → A → Sort, op as ⋄: A → A → A, x, r: A) → Sort { Exists<A>(λ f => x ⋄ f ≈ r) }
+fn Sep::Own<A>(same as ≈: A → A → Sort, op as ⋄: A → A → A, x, r: A) → Sort { ∃ f: A, x ⋄ f ≈ r }
 
 fn Sep::Respects<A>(same as ≈: A → A → Sort, P: A → Sort) → Sort { ∀ x, y: A, x ≈ y → P(x) → P(y) }
 
@@ -91,7 +91,7 @@ theorem Sep::emp_elim<A>(same as ≈: A → A → Sort, op as ⋄: A → A → A
     resp(b, r, same_r, h.holds_r)
 }
 
-theorem Sep::valid_parts<A>(same: A → A → Sort, op as ⋄: A → A → A, valid: A → Sort, d: Pcm<A>(same, op, valid), P, Q: A → Sort, r: A, ok: valid(r), h: Sep<A>(same, op, P, Q, r)): And<valid(h.left), valid(h.right)> {
+theorem Sep::valid_parts<A>(same: A → A → Sort, op as ⋄: A → A → A, valid: A → Sort, d: Pcm<A>(same, op, valid), P, Q: A → Sort, r: A, ok: valid(r), h: Sep<A>(same, op, P, Q, r)): valid(h.left) ∧ valid(h.right) {
     let whole := d.valid_respects(r, h.left ⋄ h.right, d.cm.monoid.sym(h.left ⋄ h.right, r, h.parts), ok);
     ⟨d.valid_l(h.left, h.right, whole), Pcm::valid_r(same, op, valid, d, h.left, h.right, whole)⟩
 }
@@ -112,13 +112,13 @@ theorem Sep::own_join_parts<A>(same as ≈: A → A → Sort, op as ⋄: A → A
 theorem Sep::own_join<A>(same: A → A → Sort, op as ⋄: A → A → A, valid: A → Sort, d: Pcm<A>(same, op, valid), x, y, r: A, h: Sep<A>(same, op, λ s => Sep::Own(same, op, x, s), λ s => Sep::Own(same, op, y, s), r)): Sep::Own(same, op, x ⋄ y, r) { Sep::own_join_parts(same, op, valid, d, x, y, h.left, h.right, r, h.parts, h.holds_l, h.holds_r) }
 
 // Independent resources compose componentwise.
-fn Pcm::PairSame<A, B>(sa: A → A → Sort, sb: B → B → Sort, p, q: Pair<A, B>) → Sort { And<sa(p.fst, q.fst), sb(p.snd, q.snd)> }
+fn Pcm::PairSame<A, B>(sa: A → A → Sort, sb: B → B → Sort, p, q: A × B) → Sort { sa(p.fst, q.fst) ∧ sb(p.snd, q.snd) }
 
-fn Pcm::pair_op<A, B>(oa: A → A → A, ob: B → B → B, p, q: Pair<A, B>) → Pair<A, B> { (oa(p.fst, q.fst), ob(p.snd, q.snd)) }
+fn Pcm::pair_op<A, B>(oa: A → A → A, ob: B → B → B, p, q: A × B) → A × B { (oa(p.fst, q.fst), ob(p.snd, q.snd)) }
 
-fn Pcm::PairValid<A, B>(va: A → Sort, vb: B → Sort, p: Pair<A, B>) → Sort { And<va(p.fst), vb(p.snd)> }
+fn Pcm::PairValid<A, B>(va: A → Sort, vb: B → Sort, p: A × B) → Sort { va(p.fst) ∧ vb(p.snd) }
 
-fn Pcm::product<A, B>(sa: A → A → Sort, oa: A → A → A, va: A → Sort, sb: B → B → Sort, ob: B → B → B, vb: B → Sort, a: Pcm<A>(sa, oa, va), b: Pcm<B>(sb, ob, vb)) → Pcm<Pair<A, B>>(Pcm::PairSame(sa, sb), Pcm::pair_op(oa, ob), Pcm::PairValid(va, vb)) {
+fn Pcm::product<A, B>(sa: A → A → Sort, oa: A → A → A, va: A → Sort, sb: B → B → Sort, ob: B → B → B, vb: B → Sort, a: Pcm<A>(sa, oa, va), b: Pcm<B>(sb, ob, vb)) → Pcm<A × B>(Pcm::PairSame(sa, sb), Pcm::pair_op(oa, ob), Pcm::PairValid(va, vb)) {
     let l := a.cm.monoid;
     let r := b.cm.monoid;
     Pcm::mk(CommMonoidRel::mk(MonoidRel::mk(λ p => ⟨l.refl(p.fst), r.refl(p.snd)⟩, λ p q h => ⟨l.sym(p.fst, q.fst, h.left), r.sym(p.snd, q.snd, h.right)⟩, λ p q z h k => ⟨l.trans(p.fst, q.fst, z.fst, h.left, k.left), r.trans(p.snd, q.snd, z.snd, h.right, k.right)⟩, λ p p2 q q2 h k => ⟨l.cong(p.fst, p2.fst, q.fst, q2.fst, h.left, k.left), r.cong(p.snd, p2.snd, q.snd, q2.snd, h.right, k.right)⟩, λ p q z => ⟨l.assoc(p.fst, q.fst, z.fst), r.assoc(p.snd, q.snd, z.snd)⟩, (l.unit, r.unit), λ p => ⟨l.unit_l(p.fst), r.unit_l(p.snd)⟩, λ p => ⟨l.unit_r(p.fst), r.unit_r(p.snd)⟩), λ p q => ⟨a.cm.comm(p.fst, q.fst), b.cm.comm(p.snd, q.snd)⟩), ⟨a.valid_unit, b.valid_unit⟩, λ p q h => ⟨a.valid_l(p.fst, q.fst, h.left), b.valid_l(p.snd, q.snd, h.right)⟩, λ p q e h => ⟨a.valid_respects(p.fst, q.fst, e.left, h.left), b.valid_respects(p.snd, q.snd, e.right, h.right)⟩)

@@ -8,5 +8,5 @@ import x86::Thread::View;
 
 namespace Act {
     // What an instruction of `n` bytes does: it moves the instruction pointer past itself and runs.
-    fn next(u: Undefined, i: Instr, n: Nat) → Act(Unit) { |v| run(u, i)(v with { rip = v.rip + bv(n, 64) }) }
+    fn next(u: Undefined, i: Instr, n: ℕ) → Act(Unit) { λ v => run(u, i)(v with { rip = v.rip + bv(n, 64) }) }
 }

@@ -12,11 +12,11 @@ import x86::State::Apic;
 import x86::Std::Fin;
 import x86::Std::Nat;
 
-inductive Label(n: Nat) {
+inductive Label(n: ℕ) {
     processor(i: Fin(n), e: ProcessorEvent),
     // An internal step of the memory system, such as a store leaving a buffer.
     memory(a: Agent<Fin(n)>),
-    device(d: Nat, e: DeviceAccess),
+    device(d: ℕ, e: DeviceAccess),
     deviceInterrupt(m: ApicMessage),
     // The clock of a processor advances.
     tick(i: Fin(n)),
@@ -31,10 +31,10 @@ inductive Label(n: Nat) {
 namespace Label {
     // The event memory serves in a step, walks and prefetches included. A store leaving a buffer is not
     // one, nor is a shootdown.
-    fn access({ n: Nat }, x: Label(n)) → Option<Pair<Agent<Fin(n)>, MemEvent>> {
+    fn access({ n: ℕ }, x: Label(n)) → Option<Agent<Fin(n)> × MemEvent> {
         match x {
-            processor(i, e) => Option::map(|x| (Agent::processor(i), x), ProcessorEvent::access(e)),
-            device(d, e) => Some((Agent::device(d), DeviceAccess::event(e))),
+            processor(i, e) => Option::map(λ x => (Agent::processor(i), x), e.access()),
+            device(d, e) => Some((Agent::device(d), e.event())),
             memory(_) => None,
             deviceInterrupt(_) => None,
             tick(_) => None,
@@ -44,7 +44,7 @@ namespace Label {
         }
     }
 
-    fn closed({ n: Nat }, interrupts: ApicMessage → Bool, y: Label(n)) → Bool {
+    fn closed({ n: ℕ }, interrupts: ApicMessage → Bool, y: Label(n)) → Bool {
         match y {
             device(_, _) => false,
             deviceInterrupt(m) => interrupts(m),
@@ -62,5 +62,5 @@ namespace Lts {
     // The system whose devices start no access and send only the messages in `interrupts`, whatever
     // processors do with ports. Stores that devices buffered earlier may still land. A processor's
     // counters, sensors, error reports and power feedback count as devices.
-    fn closed<σ>({ n: Nat }, S: Lts(Label(n), σ), interrupts: ApicMessage → Bool) → Lts(Label(n), σ) { |s, l, t| Pair<S(s, l, t), Label::closed(interrupts, l) == true> }
+    fn closed<σ>({ n: ℕ }, S: Lts(Label(n), σ), interrupts: ApicMessage → Bool) → Lts(Label(n), σ) { λ s l t => S(s, l, t) × Label::closed(interrupts, l) }
 }

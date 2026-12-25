@@ -38,38 +38,38 @@ namespace Native {
     // The words of a sequence are numbered from its input on, which is word 0, so the first
     // operation gives word 1. In a routine the input is `x`, and the others are the words from
     // `n` on.
-    fn placed_arg(x: Arg, n: Nat, a: Arg) → Arg {
+    fn placed_arg(x: Arg, n: ℕ, a: Arg) → Arg {
         match a {
             at_(i) => match i {
-                Zero => x,
-                Succ(i) => Arg::at_(n + i)
+                0 => x,
+                i + 1 => Arg::at_(n + i)
             },
             imm(c) => Arg::imm(c)
         }
     }
 
-    fn placed_op(x: Arg, n: Nat, o: WordOp) → WordOp { op_with(o, λ j => placed_arg(x, n, nth_arg(op_args(o))(j))) }
+    fn placed_op(x: Arg, n: ℕ, o: WordOp) → WordOp { op_with(o, λ j => placed_arg(x, n, nth_arg(op_args(o))(j))) }
 
-    fn sequence(x: Arg, n: Nat, os: List<WordOp>) → Nat → List<WordIns> {
+    fn sequence(x: Arg, n: ℕ, os: List<WordOp>) → ℕ → List<WordIns> {
         match os {
-            Nil => λ _ => Nil,
-            Cons(o, _) with (rest) => λ m => Cons(WordIns::def(m, placed_op(x, n, o)), rest(Succ(m)))
+            [] => λ _ => [],
+            [o, .._] with (rest) => λ m => [WordIns::def(m, placed_op(x, n, o)), ..rest(Succ(m))]
         }
     }
 
     // The number after those of `os`, from `k` on.
-    fn past(os: List<WordOp>) → Nat → Nat {
+    fn past(os: List<WordOp>) → ℕ → ℕ {
         match os {
-            Nil => λ k => k,
-            Cons(_, _) with (rest) => λ k => rest(Succ(k))
+            [] => λ k => k,
+            [_, .._] with (rest) => λ k => rest(Succ(k))
         }
     }
 
     // What the words of a sequence are, when word `k` was the last one.
-    fn outcomes(m: Memory, os: List<WordOp>) → Nat → (Nat → Bits(64)) → Nat → Bits(64) {
+    fn outcomes(m: Memory, os: List<WordOp>) → ℕ → (ℕ → Bits(64)) → ℕ → Bits(64) {
         match os {
-            Nil => λ _ xs => xs,
-            Cons(o, _) with (rest) => λ k xs => rest(Succ(k))(put(xs, Succ(k), op_value(o, Mach::mk(xs, m))))
+            [] => λ _ xs => xs,
+            [o, .._] with (rest) => λ k xs => rest(Succ(k))(put(xs, Succ(k), op_value(o, Mach::mk(xs, m))))
         }
     }
 
@@ -81,17 +81,17 @@ namespace Native {
         }
     }
 
-    fn all_below(xs: List<Arg>, n: Nat) → Bool {
+    fn all_below(xs: List<Arg>, n: ℕ) → Bool {
         match xs {
-            Nil => true,
-            Cons(x, _) with (rest) => and_then(arg_below(x, n), rest)
+            [] => true,
+            [x, .._] with (rest) => and_then(arg_below(x, n), rest)
         }
     }
 
-    fn in_order(os: List<WordOp>) → Nat → Bool {
+    fn in_order(os: List<WordOp>) → ℕ → Bool {
         match os {
-            Nil => λ _ => true,
-            Cons(o, _) with (rest) => λ k => and_then(and_then(no_memory(o), all_below(op_args(o), Succ(k))), rest(Succ(k)))
+            [] => λ _ => true,
+            [o, .._] with (rest) => λ k => and_then(and_then(no_memory(o), all_below(op_args(o), Succ(k))), rest(Succ(k)))
         }
     }
 
@@ -99,11 +99,11 @@ namespace Native {
     fn outcome_of(m: Memory, os: List<WordOp>, x: Bits(64)) → Bits(64) { outcomes(m, os)(0)(λ _ => x)(past(os)(0)) }
 
     // ## Counting bits
-    fn long_op(o: AluOp, i: Nat, c: BitVec(64)) → WordOp { WordOp::alu(o, Size::b64, Arg::at_(i), Arg::imm(c)) }
+    fn long_op(o: AluOp, i: ℕ, c: BitVec(64)) → WordOp { WordOp::alu(o, Size::b64, Arg::at_(i), Arg::imm(c)) }
 
-    fn long_ops(o: AluOp, i, j: Nat) → WordOp { WordOp::alu(o, Size::b64, Arg::at_(i), Arg::at_(j)) }
+    fn long_ops(o: AluOp, i, j: ℕ) → WordOp { WordOp::alu(o, Size::b64, Arg::at_(i), Arg::at_(j)) }
 
-    fn long_right(i, k: Nat) → WordOp { WordOp::shift(ShiftOp::shr, Size::b64, Arg::at_(i), BitVec::ofNat(k)) }
+    fn long_right(i, k: ℕ) → WordOp { WordOp::shift(ShiftOp::shr, Size::b64, Arg::at_(i), BitVec::ofNat(k)) }
 
     // Each pair of bits becomes the number of its ones, then each half byte, and then each
     // byte. The product has the sum of the bytes in its highest byte.

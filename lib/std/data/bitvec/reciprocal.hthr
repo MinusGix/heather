@@ -4,67 +4,67 @@ import std::num::nat;
 
 // Division by invariant integers using multiplication (Granlund and Montgomery).
 // A positive factor can be cancelled from both quotient bounds.
-theorem reciprocal_contradiction(a, b: Nat, h: a <= b, g: b < a): Empty = by omega;
+theorem reciprocal_contradiction(a, b: ℕ, h: a <= b, g: b < a): Empty { by omega }
 
-theorem le_of_mul_le_mul_r(a, b, c: Nat, positive: 0 < c, h: mul(a, c) <= mul(b, c)): a <= b {
+theorem le_of_mul_le_mul_r(a, b, c: ℕ, positive: 0 < c, h: mul(a, c) <= mul(b, c)): a <= b {
     match nat_le_dec(a, b) {
         Inl(p) => p,
         Inr(q) => false_elim(reciprocal_contradiction(mul(a, c), mul(b, c), h, strict_product(b, a, c, lt_of_not_le(b, a, q), positive))),
     }
 }
 
-theorem reciprocal_parts(x, d, m, k, e: Nat, whole: e + k == mul(m, d)): mul(mul(x, m), d) == mul(e, x) + mul(x, k) = nchain(mul_assoc(x, m, d), nchain(nunder(mul(x), nflip(whole)), nchain(mul_add_distr(x, e, k), nunder(|v: Nat| v + mul(x, k), mul_comm(x, e)))));
+theorem reciprocal_parts(x, d, m, k, e: ℕ, whole: e + k = mul(m, d)): mul(mul(x, m), d) = mul(e, x) + mul(x, k) { nchain(mul_assoc(x, m, d), nchain(nunder(mul(x), nflip(whole)), nchain(mul_add_distr(x, e, k), nunder(λ(v: ℕ) => v + mul(x, k), mul_comm(x, e))))) }
 
-theorem reciprocal_lo(a, b, c, e: Nat, h: a <= b, p: c == e + b): a <= c = by omega;
+theorem reciprocal_lo(a, b, c, e: ℕ, h: a <= b, p: c = e + b): a <= c { by omega }
 
-theorem reciprocal_hi(a, b, c, e, k: Nat, h: k + b <= a, p: c == e + b, q: e < k): c < a = by omega;
+theorem reciprocal_hi(a, b, c, e, k: ℕ, h: k + b <= a, p: c = e + b, q: e < k): c < a { by omega }
 
-theorem reciprocal_positive(e, k: Nat, h: e < k): 0 < k = by omega;
+theorem reciprocal_positive(e, k: ℕ, h: e < k): 0 < k { by omega }
 
-theorem reciprocal_lower(x, d, k, t, q, e: Nat, pos: 0 < d, h: mul(q, d) <= x, p: mul(t, d) == e + mul(x, k)): mul(k, q) <= t = le_of_mul_le_mul_r(mul(k, q), t, d, pos, J(|z: Nat, a: mul(mul(q, d), k) == z| z <= mul(t, d), reciprocal_lo(mul(mul(q, d), k), mul(x, k), mul(t, d), e, mul_le_mono_r(k, mul(q, d), x, h), p), nchain(mul_swap(q, d, k), nunder(|v: Nat| mul(v, d), mul_comm(q, k)))));
+theorem reciprocal_lower(x, d, k, t, q, e: ℕ, pos: 0 < d, h: mul(q, d) <= x, p: mul(t, d) = e + mul(x, k)): mul(k, q) <= t { le_of_mul_le_mul_r(mul(k, q), t, d, pos, J(λ(z: ℕ, a: mul(mul(q, d), k) = z) => z <= mul(t, d), reciprocal_lo(mul(mul(q, d), k), mul(x, k), mul(t, d), e, mul_le_mono_r(k, mul(q, d), x, h), p), nchain(mul_swap(q, d, k), nunder(λ(v: ℕ) => mul(v, d), mul_comm(q, k))))) }
 
-theorem reciprocal_upper(x, d, k, t, q, e: Nat, h: x < mul(q, d), p: mul(t, d) == e + mul(x, k), close: e < k): t < mul(k, q) = lt_of_mul_lt_mul_r(t, mul(k, q), d, J(|z: Nat, a: mul(mul(q, d), k) == z| mul(t, d) < z, reciprocal_hi(mul(mul(q, d), k), mul(x, k), mul(t, d), e, k, mul_le_mono_r(k, Succ(x), mul(q, d), h), p, close), nchain(mul_swap(q, d, k), nunder(|v: Nat| mul(v, d), mul_comm(q, k)))));
+theorem reciprocal_upper(x, d, k, t, q, e: ℕ, h: x < mul(q, d), p: mul(t, d) = e + mul(x, k), close: e < k): t < mul(k, q) { lt_of_mul_lt_mul_r(t, mul(k, q), d, J(λ(z: ℕ, a: mul(mul(q, d), k) = z) => mul(t, d) < z, reciprocal_hi(mul(mul(q, d), k), mul(x, k), mul(t, d), e, k, mul_le_mono_r(k, Succ(x), mul(q, d), h), p, close), nchain(mul_swap(q, d, k), nunder(λ(v: ℕ) => mul(v, d), mul_comm(q, k))))) }
 
 // The error term e*x is strictly less than k. Thus x*m belongs to the
 // interval [k*q, k*(q+1)) for q = x/d.
-theorem reciprocal_interval(x, d, k, t, e: Nat, pos: 0 < d, p: mul(t, d) == e + mul(x, k), close: e < k): div(t, k) == div(x, d) = le_antisym(div(t, k), div(x, d), nat_lower_le(div(t, k), div(x, d), div_lt_of_lt_mul(t, k, Succ(div(x, d)), reciprocal_upper(x, d, k, t, Succ(div(x, d)), e, block_lt(x, d, pos), p, close))), le_div_of_mul_le(t, k, div(x, d), reciprocal_positive(e, k, close), reciprocal_lower(x, d, k, t, div(x, d), e, pos, block_le(x, d), p)));
+theorem reciprocal_interval(x, d, k, t, e: ℕ, pos: 0 < d, p: mul(t, d) = e + mul(x, k), close: e < k): div(t, k) = div(x, d) { le_antisym(div(t, k), div(x, d), nat_lower_le(div(t, k), div(x, d), div_lt_of_lt_mul(t, k, Succ(div(x, d)), reciprocal_upper(x, d, k, t, Succ(div(x, d)), e, block_lt(x, d, pos), p, close))), le_div_of_mul_le(t, k, div(x, d), reciprocal_positive(e, k, close), reciprocal_lower(x, d, k, t, div(x, d), e, pos, block_le(x, d), p))) }
 
-theorem div_by_reciprocal(x, d, m, k: Nat, positive: 0 < d, low: k <= mul(m, d), close: mul(sub(mul(m, d), k), x) < k): div(mul(x, m), k) == div(x, d) = reciprocal_interval(x, d, k, mul(x, m), mul(sub(mul(m, d), k), x), positive, reciprocal_parts(x, d, m, k, sub(mul(m, d), k), sub_add_cancel(k, mul(m, d), low)), close);
+theorem div_by_reciprocal(x, d, m, k: ℕ, positive: 0 < d, low: k <= mul(m, d), close: mul(sub(mul(m, d), k), x) < k): div(mul(x, m), k) = div(x, d) { reciprocal_interval(x, d, k, mul(x, m), mul(sub(mul(m, d), k), x), positive, reciprocal_parts(x, d, m, k, sub(mul(m, d), k), sub_add_cancel(k, mul(m, d), low)), close) }
 
 // The reconstruction equation is valid even for a zero divisor. Read it
 // through the modular ring, then cancel the product from both sides.
-theorem word_quotient_parts({ n: Nat }, a, d, q, r: BitVec(n), h: mul(BitVec::toNat(q), BitVec::toNat(d)) + BitVec::toNat(r) == BitVec::toNat(a)): BitVec::add(r, BitVec::mul(d, q)) == a {
-    let x = BitVec::toNat(q);
-    let y = BitVec::toNat(d);
-    let z = BitVec::toNat(r);
-    word_rep_equal(word_rep_add(word_rep(r), word_rep_mul(word_rep(d), word_rep(q))), word_rep(a), nchain(add_comm(z, mul(y, x)), nchain(nunder(|v: Nat| v + z, mul_comm(y, x)), h)))
+theorem word_quotient_parts({ n: ℕ }, a, d, q, r: BitVec(n), h: mul(q.toNat(), d.toNat()) + r.toNat() = a.toNat()): r.add(d.mul(q)) = a {
+    let x := q.toNat();
+    let y := d.toNat();
+    let z := r.toNat();
+    word_rep_equal(word_rep_add(word_rep(r), word_rep_mul(word_rep(d), word_rep(q))), word_rep(a), nchain(add_comm(z, mul(y, x)), nchain(nunder(λ(v: ℕ) => v + z, mul_comm(y, x)), h)))
 }
 
 namespace BitVec {
-    theorem urem_eq_sub_mul_udiv({ n: Nat }, a, d: BitVec(n)): urem(a, d) == sub(a, mul(d, udiv(a, d))) {
-        let q = udiv(a, d);
-        let r = urem(a, d);
-        let t = mul(d, q);
-        add_sub_cancel(r, t).symm.trans(map_eq(|x: BitVec(n)| sub(x, t), add(r, t), a, word_quotient_parts(a, d, q, r, udivrem_spec(a, d).left)))
+    theorem urem_eq_sub_mul_udiv({ n: ℕ }, a, d: BitVec(n)): a.urem(d) = a.sub(d.mul(a.udiv(d))) {
+        let q := a.udiv(d);
+        let r := a.urem(d);
+        let t := d.mul(q);
+        add_sub_cancel(r, t).symm.trans(map_eq(λ(x: BitVec(n)) => x.sub(t), r.add(t), a, word_quotient_parts(a, d, q, r, udivrem_spec(a, d).left)))
     }
 }
 
 // Use the full product before shifting. Truncating it to n bits first would
 // discard the high digits that encode the quotient.
-fn reciprocal_shift(x, m, k: Nat) → Nat { shr(mul(x, m), k) }
+fn reciprocal_shift(x, m, k: ℕ) → ℕ { shr(mul(x, m), k) }
 
-fn reciprocal_close(x, d, m, k: Nat) → Sort { mul(sub(mul(m, d), pow(2, k)), x) < pow(2, k) }
+fn reciprocal_close(x, d, m, k: ℕ) → Sort { mul(sub(mul(m, d), pow(2, k)), x) < pow(2, k) }
 
 namespace BitVec {
-    theorem udiv_by_reciprocal({ n: Nat }, a, d: BitVec(n), m, k: Nat, pos: 0 < toNat(d), low: bv_limit(k) <= word_product(m, toNat(d)), close: reciprocal_close(toNat(a), toNat(d), m, k)): udiv(a, d) == ofNat(reciprocal_shift(toNat(a), m, k)) {
-        let q = udiv(a, d);
-        let t = reciprocal_shift(toNat(a), m, k);
-        let e = nchain(shr_eq_div(word_product(toNat(a), m), k), div_by_reciprocal(toNat(a), toNat(d), m, bv_limit(k), pos, low, close));
-        Eq::trans(ofNat_toNat(q), map_eq(|v: Nat| ofNat(v, n := n), toNat(q), t, nchain(toNat_udiv(a, d, pos), nflip(e))))
+    theorem udiv_by_reciprocal({ n: ℕ }, a, d: BitVec(n), m, k: ℕ, pos: 0 < d.toNat(), low: bv_limit(k) <= word_product(m, d.toNat()), close: reciprocal_close(a.toNat(), d.toNat(), m, k)): a.udiv(d) = ofNat(reciprocal_shift(a.toNat(), m, k)) {
+        let q := a.udiv(d);
+        let t := reciprocal_shift(a.toNat(), m, k);
+        let e := nchain(shr_eq_div(word_product(a.toNat(), m), k), div_by_reciprocal(a.toNat(), d.toNat(), m, bv_limit(k), pos, low, close));
+        Eq::trans(ofNat_toNat(q), map_eq(λ(v: ℕ) => ofNat(v, n := n), q.toNat(), t, nchain(toNat_udiv(a, d, pos), nflip(e))))
     }
 
-    theorem urem_by_reciprocal({ n: Nat }, a, d: BitVec(n), m, k: Nat, pos: 0 < toNat(d), low: bv_limit(k) <= word_product(m, toNat(d)), close: reciprocal_close(toNat(a), toNat(d), m, k)): urem(a, d) == sub(a, mul(d, ofNat(reciprocal_shift(toNat(a), m, k)))) {
-        let q = ofNat(reciprocal_shift(toNat(a), m, k), n := n);
-        urem_eq_sub_mul_udiv(a, d).trans(map_eq(|v: BitVec(n)| sub(a, mul(d, v)), udiv(a, d), q, udiv_by_reciprocal(a, d, m, k, pos, low, close)))
+    theorem urem_by_reciprocal({ n: ℕ }, a, d: BitVec(n), m, k: ℕ, pos: 0 < d.toNat(), low: bv_limit(k) <= word_product(m, d.toNat()), close: reciprocal_close(a.toNat(), d.toNat(), m, k)): a.urem(d) = a.sub(d.mul(ofNat(reciprocal_shift(a.toNat(), m, k)))) {
+        let q := ofNat(reciprocal_shift(a.toNat(), m, k), n := n);
+        urem_eq_sub_mul_udiv(a, d).trans(map_eq(λ(v: BitVec(n)) => a.sub(d.mul(v)), a.udiv(d), q, udiv_by_reciprocal(a, d, m, k, pos, low, close)))
     }
 }

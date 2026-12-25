@@ -84,9 +84,9 @@ namespace Native {
     }
 
     // How long each call takes.
-    fn Clock(D: Does()) → Sort { ∀ f: Routine, ∀ v: Vals(f.params), ∀ x: Left(f.ways), D(f, v, x) → ℕ }
+    fn Clock(D: Does) → Sort { ∀ f: Routine, ∀ v: Vals(f.params), ∀ x: Left(f.ways), D(f, v, x) → ℕ }
 
-    fn after_time<V, R>(x: Or<V, R>, { then: V → Sort }, { r: R }, cost: ∀ v: V, then(v) → ℕ) → After(x, then, r) → ℕ {
+    fn after_time<V, R>(x: V ∨ R, { then: V → Sort }, { r: R }, cost: ∀ v: V, then(v) → ℕ) → After(x, then, r) → ℕ {
         match x {
             Inl(v) => λ h => cost(v, h),
             Inr(_) => λ _ => 0,
@@ -100,14 +100,14 @@ namespace Native {
         }
     }
 
-    fn rounds_time<S, R>({ round: S → Or<S, R> → Sort }, cost: ∀ s: S, ∀ x: Or<S, R>, round(s, x) → ℕ, { s: S }, { r: R }, h: Rounds<S, R>(round, s, r)) → ℕ {
+    fn rounds_time<S, R>({ round: S → S ∨ R → Sort }, cost: ∀ s: S, ∀ x: S ∨ R, round(s, x) → ℕ, { s: S }, { r: R }, h: Rounds<S, R>(round, s, r)) → ℕ {
         match h {
             last(s, r, h) => cost(s, Inr(r), h),
             next(s, t, r, h, _) with (rest) => cost(s, Inl(t), h) + rest,
         }
     }
 
-    fn time(p: Prices, D: Does(), clock: Clock(D), outs: Ways(), ts: Scope(), c: Code(outs, ts)) → ∀ e: Env(ts), ∀ r: Left(outs), Goes(D, outs, ts, c)(e, r) → ℕ {
+    fn time(p: Prices, D: Does, clock: Clock(D), outs: Ways, ts: Scope, c: Code(outs, ts)) → ∀ e: Env(ts), ∀ r: Left(outs), Goes(D, outs, ts, c)(e, r) → ℕ {
         match c {
             jump(_, _, _, _, _) => λ e r h => 0,
             set(_, _, o, _, _) with (rest) => λ e r h => p.op(o) + rest(_, r, h.snd),

@@ -14,6 +14,6 @@ fn Nucleus::frame<A: Sort(1)>(le: A → A → Sort, meet: A → A → A, sup: (I
 
 fn Nucleus::inclusion<A: Sort(1)>(le: A → A → Sort, meet: A → A → A, sup: (I: Sort) → (I → A) → A, fa: LocaleFrame<A>(le, meet, sup), c: A → A, n: Nucleus<A>(le, meet, c)) → LocaleMap<A, A>(NucleusLe(le, c), meet, fa.top, sup, le, meet, fa.top, sup) { LocaleMap::mk(λ x => x, FrameHom::mk(λ x y h => fa.le_trans(x, y, c(y), h, n.infl(y)), λ x y => n.infl(meet(x, y)), n.infl(fa.top), λ I f => n.infl(sup(I, λ i => f(i))))) }
 
-theorem Nucleus::closure_same<A: Sort(1)>(le: A → A → Sort, meet: A → A → A, fa: Preorder1<A>(le), c: A → A, n: Nucleus<A>(le, meet, c), x: A): And<NucleusLe(le, c, x, c(x)), NucleusLe(le, c, c(x), x)> { ⟨fa.le_trans(x, c(x), c(c(x)), n.infl(x), n.infl(c(x))), fa.le_refl(c(x))⟩ }
+theorem Nucleus::closure_same<A: Sort(1)>(le: A → A → Sort, meet: A → A → A, fa: Preorder1<A>(le), c: A → A, n: Nucleus<A>(le, meet, c), x: A): NucleusLe(le, c, x, c(x)) ∧ NucleusLe(le, c, c(x), x) { ⟨fa.le_trans(x, c(x), c(c(x)), n.infl(x), n.infl(c(x))), fa.le_refl(c(x))⟩ }
 
 fn Omega::dn_nucleus() → Nucleus<Omega>(Omega::Le, Omega::meet, Omega::dn) { Nucleus::mk(λ p q h np nq => np(λ x => nq(h(x))), λ p x n => n(x), λ p nnnn n => nnnn(λ k => k(n)), λ p q h n => h.left(λ x => h.right(λ y => n(⟨x, y⟩)))) }

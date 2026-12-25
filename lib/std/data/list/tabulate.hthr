@@ -7,19 +7,19 @@ namespace List<A> {
     fn tabulate(n: ℕ, f: ℕ → A) → List<A> {
         match n generalizing (f) {
             0 => [],
-            k + 1 => Cons(f(0), tabulate(k, λ i => f(Succ(i)))),
+            k + 1 => [f(0), ..tabulate(k, λ i => f(Succ(i)))],
         }
     }
 
     theorem len_tabulate(n: ℕ, f: ℕ → A): tabulate(n, f).len() = n {
-        match n generalizing (f) {
+        match n {
             0 => Refl(),
             k + 1 => cong_fn(λ n => Succ(n), len_tabulate(k, λ i => f(Succ(i)))),
         }
     }
 
     theorem nth_tabulate(n: ℕ, f: ℕ → A, i: ℕ, inside: i < n): tabulate(n, f).get(i) = Some(f(i)) {
-        match n generalizing (f, i) {
+        match n {
             0 => false_elim(by omega),
             k + 1 => match i {
                 0 => Refl(),

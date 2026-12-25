@@ -7,7 +7,7 @@ import std::data::list::core;
 // The loop is the one over the list of all that comes, so proofs use the rules for lists.
 // `each_in_turn` says that it can be done by asking for one after the other.
 
-fn Source::Less<R, A>(left: R → Nat, from: R, got: Pair<Option<A>, R>) → Sort {
+fn Source::Less<R, A>(left: R → ℕ, from: R, got: Option<A> × R) → Sort {
     match got {
         (None, _) => Unit,
         (Some(_), after) => left(after) < left(from),
@@ -17,17 +17,17 @@ fn Source::Less<R, A>(left: R → Nat, from: R, got: Pair<Option<A>, R>) → Sor
 class Operator::Source<R, A> {
     next: &mut R → Option<A>,
     // Only proofs look at it. It says that the end comes.
-    left: R → Nat,
+    left: R → ℕ,
     less: ∀ from: R, Source::Less(left, from, next(from)),
 }
 
 // What `next` gives, with the reason why a function may call itself with the rest.
-inductive Next<R, A>(left: R → Nat, from: R) {
+inductive Next<R, A>(left: R → ℕ, from: R) {
     none(after: R),
     some(a: A, after: R, less: left(after) < left(from)),
 }
 
-fn Next::known<R, A>(left: R → Nat, from: R, got: Pair<Option<A>, R>) → Source::Less(left, from, got) → Next<R, A>(left, from) {
+fn Next::known<R, A>(left: R → ℕ, from: R, got: Option<A> × R) → Source::Less(left, from, got) → Next<R, A>(left, from) {
     match got {
         (None, after) => λ _ => Next::none(after),
         (Some(a), after) => λ less => Next::some(a, after, less),
@@ -39,8 +39,8 @@ fn pull<R, A>(inst source: Operator::Source<R, A>, from: R) → Next<R, A>(sourc
 // All that comes, in order.
 fn coming<R, A>(inst source: Operator::Source<R, A>, from: R) → List<A> decreases source.left(from) {
     match pull(from) {
-        none(_) => Nil,
-        some(a, after, _) => Cons(a, coming(after)),
+        none(_) => [],
+        some(a, after, _) => [a, ..coming(after)],
     }
 }
 
@@ -53,7 +53,7 @@ fn ended<R, A>(inst source: Operator::Source<R, A>, from: R) → R decreases sou
 }
 
 // One after the other.
-fn in_turn<R, A, S>(inst source: Operator::Source<R, A>, body: A → S → S, from: R, s: S) → Pair<R, S> decreases source.left(from) {
+fn in_turn<R, A, S>(inst source: Operator::Source<R, A>, body: A → S → S, from: R, s: S) → R × S decreases source.left(from) {
     match pull(from) {
         none(after) => (after, s),
         some(a, after, _) => in_turn(body, after, body(a, s)),
@@ -62,14 +62,14 @@ fn in_turn<R, A, S>(inst source: Operator::Source<R, A>, body: A → S → S, fr
 
 // # Proofs
 // To prove something about any `from`, one may use it for what `next` leaves.
-fn Then<R, A>(P: R → Sort, got: Pair<Option<A>, R>) → Sort {
+fn Then<R, A>(P: R → Sort, got: Option<A> × R) → Sort {
     match got {
         (None, _) => Unit,
         (Some(_), after) => P(after),
     }
 }
 
-theorem then_all<R, A>(left: R → Nat, from: R, got: Pair<Option<A>, R>, P: R → Sort, all: (r: R) → left(r) < left(from) → P(r)): Source::Less(left, from, got) → Then(P, got) {
+theorem then_all<R, A>(left: R → ℕ, from: R, got: Option<A> × R, P: R → Sort, all: (r: R) → left(r) < left(from) → P(r)): Source::Less(left, from, got) → Then(P, got) {
     match got {
         (None, _) => λ _ => (),
         (Some(_), after) => λ less => all(after, less),
@@ -80,7 +80,7 @@ theorem Source::induct<R, A>(inst source: Operator::Source<R, A>, P: R → Sort,
     measure_induction(source.left, P, λ from all => step(from, then_all(source.left, from, source.next(from), P, all, source.less(from))), Succ(source.left(from)), from, below_next(source.left(from)))
 }
 
-theorem known_is<R, A, X>(left: R → Nat, from: R, got: Pair<Option<A>, R>, none: R → X, some: A → R → X): (less: Source::Less(left, from, got)) → (match Next::known(left, from, got, less) {
+theorem known_is<R, A, X>(left: R → ℕ, from: R, got: Option<A> × R, none: R → X, some: A → R → X): (less: Source::Less(left, from, got)) → (match Next::known(left, from, got, less) {
     none(after) => none(after),
     some(a, after, _) => some(a, after),
 }) = match got {
@@ -103,8 +103,8 @@ theorem pull_is<R, A, X>(inst source: Operator::Source<R, A>, from: R, none: R �
 } { known_is(source.left, from, source.next(from), none, some, source.less(from)) }
 
 theorem coming_next<R, A>(inst source: Operator::Source<R, A>, from: R): coming(from) = match source.next(from) {
-    (None, _) => Nil,
-    (Some(a), after) => Cons(a, coming(after)),
+    (None, _) => [],
+    (Some(a), after) => [a, ..coming(after)],
 } {
     rw(coming_eq(from));
     pull_is(from, _, _)
@@ -129,15 +129,15 @@ theorem in_turn_next<R, A, S>(inst source: Operator::Source<R, A>, body: A → S
 // The rounds of a loop over a list, one after the other.
 fn rounds<A, S>(body: A → S → S, xs: List<A>, s: S) → S {
     match xs {
-        Nil => s,
-        Cons(a, rest) => rounds(body, rest, body(a, s)),
+        [] => s,
+        [a, ..rest] => rounds(body, rest, body(a, s)),
     }
 }
 
-theorem rounds_run<A, S>(body: A → S → S, xs: List<A>, s: S): Loop::run(Loop::each(body), (xs, s)) = rounds(body, xs, s) {
+theorem rounds_run<A, S>(body: A → S → S, xs: List<A>, s: S): Loop::each(body).run((xs, s)) = rounds(body, xs, s) {
     match xs {
-        Nil => Loop::each_done(body, s),
-        Cons(a, rest) => Loop::each_unfold(body, _, Refl(), a, rest, s).trans(rounds_run(body, rest, body(a, s))),
+        [] => Loop::each_done(body, s),
+        [a, ..rest] => Loop::each_unfold(body, _, Refl(), a, rest, s).trans(rounds_run(body, rest, body(a, s))),
     }
 }
 
@@ -153,7 +153,7 @@ theorem in_turn_rounds<R, A, S>(inst source: Operator::Source<R, A>, body: A →
     }, from)
 }
 
-theorem each_in_turn<R, A, S>(inst source: Operator::Source<R, A>, body: A → S → S, from: R, s: S): in_turn(body, from, s) = (ended(from), Loop::run(Loop::each(body), (coming(from), s))) {
+theorem each_in_turn<R, A, S>(inst source: Operator::Source<R, A>, body: A → S → S, from: R, s: S): in_turn(body, from, s) = (ended(from), Loop::each(body).run((coming(from), s))) {
     rw(rounds_run(body, coming(from), s));
     in_turn_rounds(body, from, s)
 }
@@ -164,7 +164,7 @@ theorem each_in_turn<R, A, S>(inst source: Operator::Source<R, A>, body: A → S
 // other variables. `result` is about the end, when nothing comes any more.
 //
 // The round that the answer `got` leads to. `less` is about `now`, which is the same.
-fn Source::turn<R, A, S, T>({ left: R → Nat }, body: A → R → S → Leaving<S, T>, result: R → S → T, p: Pair<R, S>, { now: Option<A> }, after: R, less: Source::Less(left, p.fst, (now, after)), got: Option<A>, is: now = got) → Pass<Pair<R, S>, T>(λ p => left(p.fst), p) {
+fn Source::turn<R, A, S, T>({ left: R → ℕ }, body: A → R → S → Leaving<S, T>, result: R → S → T, p: R × S, { now: Option<A> }, after: R, less: Source::Less(left, p.fst, (now, after)), got: Option<A>, is: now = got) → Pass<R × S, T>(λ p => left(p.fst), p) {
     match got generalizing (is) {
         None => Done(result(after, p.snd)),
         Some(a) => match body(a, after, p.snd) {
@@ -174,18 +174,18 @@ fn Source::turn<R, A, S, T>({ left: R → Nat }, body: A → R → S → Leaving
     }
 }
 
-fn Source::until<R, A, S, T>(source: Operator::Source<R, A>, body: A → R → S → Leaving<S, T>, result: R → S → T) → Loop<Pair<R, S>, T> {
+fn Source::until<R, A, S, T>(source: Operator::Source<R, A>, body: A → R → S → Leaving<S, T>, result: R → S → T) → Loop<R × S, T> {
     Loop {
         measure: λ p => source.left(p.fst),
         step: λ p => Source::turn(body, result, p, (source.next(p.fst)).snd, source.less(p.fst), (source.next(p.fst)).fst, Refl())
     }
 }
 
-theorem Source::turn_is<R, A, S, T>({ left: R → Nat }, body: A → R → S → Leaving<S, T>, result: R → S → T, p: Pair<R, S>, run: Pair<R, S> → T, { now: Option<A> }, after: R, less: Source::Less(left, p.fst, (now, after)), got: Option<A>, is: now = got): Pass::fold(λ p => left(p.fst), p, Source::turn(body, result, p, after, less, got, is), λ p _ => run(p)) = match got {
+theorem Source::turn_is<R, A, S, T>({ left: R → ℕ }, body: A → R → S → Leaving<S, T>, result: R → S → T, p: R × S, run: R × S → T, { now: Option<A> }, after: R, less: Source::Less(left, p.fst, (now, after)), got: Option<A>, is: now = got): Pass::fold(λ p => left(p.fst), p, Source::turn(body, result, p, after, less, got, is), λ p _ => run(p)) = match got {
     None => result(after, p.snd),
-    Some(a) => Leaving::then(body(a, after, p.snd), λ s => run((after, s))),
+    Some(a) => body(a, after, p.snd).then(λ s => run((after, s))),
 } {
-    match got generalizing (is) {
+    match got {
         None => Refl(),
         Some(a) => match body(a, after, p.snd) {
             Stay(_) => Refl(),
@@ -195,10 +195,10 @@ theorem Source::turn_is<R, A, S, T>({ left: R → Nat }, body: A → R → S →
 }
 
 // The equation of such a loop, `f::loop_eq`.
-theorem Source::until_unfold<R, A, S, T>(source: Operator::Source<R, A>, body: A → R → S → Leaving<S, T>, result: R → S → T, l: Loop<Pair<R, S>, T>, known: l = Source::until(source, body, result), from: R, s: S): Loop::run(l, (from, s)) = match source.next(from) {
+theorem Source::until_unfold<R, A, S, T>(source: Operator::Source<R, A>, body: A → R → S → Leaving<S, T>, result: R → S → T, l: Loop<R × S, T>, known: l = Source::until(source, body, result), from: R, s: S): l.run((from, s)) = match source.next(from) {
     (None, after) => result(after, s),
-    (Some(a), after) => Leaving::then(body(a, after, s), λ s => Loop::run(l, (after, s))),
+    (Some(a), after) => body(a, after, s).then(λ s => l.run((after, s))),
 } {
     rw(known, Loop::run_unfold(Source::until(source, body, result), (from, s)));
-    Source::turn_is(body, result, (from, s), Loop::run(Source::until(source, body, result)), (source.next(from)).snd, source.less(from), (source.next(from)).fst, Refl())
+    Source::turn_is(body, result, (from, s), Source::until(source, body, result).run(), (source.next(from)).snd, source.less(from), (source.next(from)).fst, Refl())
 }

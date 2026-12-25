@@ -57,7 +57,7 @@ fn run<R: Fetch, W: Write, E: Write, X: Type>(program: Program<Input<R>, Buffere
     let mut from := Input::new(input);
     let mut writes := Buffered::new(out);
     let said := program.main(&mut from, &mut writes, &mut errors, &mut others);
-    let (closed, inner) := writes.close;
+    let (closed, inner) := writes.close();
     out := inner;
     ends(name, program.failed, said, closed, &mut errors)
 }
@@ -89,14 +89,14 @@ theorem status_says<R: Fetch, W: Write, E: Write, X: Type>(program: Program<Inpu
 } {
     rw(Program::gives) in gives;
     rw(run);
-    match program.main(Input::new(input), Buffered::new(out), errors, others) generalizing (gives) {
+    match program.main(Input::new(input), Buffered::new(out), errors, others) {
         (said, (from, (writes, (errors, others)))) => {
-            have passed: (Buffered::close(writes)).fst = Ok(()) → said = Ok(status) → Given(out, t, (Buffered::close(writes)).snd, Ok(())) := λ closed said => {
+            have passed: (writes.close()).fst = Ok(()) → said = Ok(status) → Given(out, t, (writes.close()).snd, Ok(())) := λ closed said => {
                 have given := (Buffered::given(gives(said))).right;
                 rw(closed) in given;
                 given
             };
-            match Buffered::close(writes) generalizing (passed) {
+            match writes.close() {
                 (closed, _) => λ ended => {
                     let ⟨said, closed⟩ := (ends_well(name, program.failed, said, closed, errors, fine)).mp(ended);
                     ⟨said, passed(closed, said)⟩
@@ -110,11 +110,11 @@ theorem status_says<R: Fetch, W: Write, E: Write, X: Type>(program: Program<Inpu
 theorem status_is<R: Fetch, W: Write, E: Write, X: Type>(program: Program<Input<R>, Buffered<W>, E, X>, name: Text, input: R, out: W, errors: E, others: X, { status: u8 }, { t: Text }, fine: status != program.failed, gives: program.gives(status, input, out, errors, others, t), said: (program.main(Input::new(input), Buffered::new(out), errors, others)).fst = Ok(status), room: Takes(out, t)): (run(program, name, input, out, errors, others)).fst = status {
     rw(Program::gives) in gives;
     rw(run);
-    match program.main(Input::new(input), Buffered::new(out), errors, others) generalizing (gives, said) {
+    match program.main(Input::new(input), Buffered::new(out), errors, others) {
         (_, (from, (writes, (errors, others)))) => {
             have given := (Buffered::given(gives(said))).right;
-            have closed: (Buffered::close(writes)).fst = Ok(()) := Given::works(given, room);
-            match Buffered::close(writes) generalizing (closed) {
+            have closed: (writes.close()).fst = Ok(()) := Given::works(given, room);
+            match writes.close() {
                 (answer, _) => (ends_well(name, program.failed, _, answer, errors, fine)).mpr(⟨said, closed⟩),
             }
         },
@@ -130,7 +130,7 @@ struct Conversation<T: Type, E: Type, X: Type> {
 fn talk<F: TwoWay, E: Write, X: Type>(program: Conversation<Console<F>, E, X>, name: Text, file: &mut F, errors: &mut E, others: &mut X) → u8 {
     let mut terminal := Console::new(file);
     let said := program.main(&mut terminal, &mut errors, &mut others);
-    let (closed, after) := terminal.close;
+    let (closed, after) := terminal.close();
     file := after;
     ends(name, 1, said, closed, &mut errors)
 }
@@ -148,7 +148,7 @@ theorem talk_says<F: TwoWay, E: Write, X: Type>(program: Conversation<Console<F>
     match program.main(Console::new(file), errors, others) {
         (said, (terminal, (errors, _))) => {
             have told := Console::close_tells(terminal);
-            match Console::close(terminal) generalizing (told) {
+            match terminal.close() {
                 (closed, after) => λ zero => {
                     let ⟨said, closed⟩ := (ends_well(name, 1, said, closed, errors, status = 0, by bv_decide)).mp(zero);
                     rw(closed) in told;

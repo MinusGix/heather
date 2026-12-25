@@ -29,9 +29,9 @@ record Dialect {
 }
 
 namespace Dialect {
-    fn is64Bit(d: Dialect) → Bool { Mode::is64Bit(d.mode) }
+    fn is64Bit(d: Dialect) → Bool { d.mode.is64Bit() }
 
-    fn apx(d: Dialect) → Bool { d.apxEnabled && is64Bit(d) && CpuModel::has(d.cpu, Feature::apx) }
+    fn apx(d: Dialect) → Bool { d.apxEnabled && d.is64Bit() && d.cpu.has(Feature::apx) }
 }
 
 // A prefix that selects among the instructions of an opcode.
@@ -43,7 +43,7 @@ inductive MandatoryPrefix {
 }
 
 namespace MandatoryPrefix {
-    fn position(x: MandatoryPrefix) → Nat {
+    fn position(x: MandatoryPrefix) → ℕ {
         match x {
             np => 0,
             p66 => 1,
@@ -54,11 +54,11 @@ namespace MandatoryPrefix {
 }
 
 instance DecidableEq<MandatoryPrefix> {
-    beq := |a, b| beq(MandatoryPrefix::position(a), MandatoryPrefix::position(b))
+    beq := λ a b => beq(a.position(), b.position())
 }
 
 namespace MandatoryPrefix {
-    fn ofBits(x: Bits(2)) → MandatoryPrefix { List::getD([MandatoryPrefix::np, MandatoryPrefix::p66, MandatoryPrefix::pF3], Bits::toNat(x), MandatoryPrefix::pF2) }
+    fn ofBits(x: Bits(2)) → MandatoryPrefix { [MandatoryPrefix::np, MandatoryPrefix::p66, MandatoryPrefix::pF3].getD(x.toNat(), MandatoryPrefix::pF2) }
 }
 
 record Head {
@@ -74,12 +74,12 @@ record Head {
     rex2: Bool,
     w: Bool,
     // Parts of register numbers, each already in its place.
-    r: Nat,
-    x: Nat,
-    b: Nat,
-    x4: Nat,
-    vvvv: Nat,
-    v4: Nat,
+    r: ℕ,
+    x: ℕ,
+    b: ℕ,
+    x4: ℕ,
+    vvvv: ℕ,
+    v4: ℕ,
     // The prefix that VEX or EVEX stands in for.
     pp: MandatoryPrefix,
     ll: Bits(2),
@@ -89,7 +89,7 @@ record Head {
     evexB: Bool,
     nd: Bool,
     // Maps 1 to 3 are the escapes 0F, 0F 38 and 0F 3A.
-    map: Nat,
+    map: ℕ,
     opcode: Byte,
     // The ModRM byte, once read.
     modrm: Option<Byte>
@@ -98,14 +98,14 @@ record Head {
 namespace Head {
     fn empty → Head { Head(lock = false, prefix66 = false, prefix67 = false, prefix3E = false, rep = Rep::none, seg = None, encoding = Encoding::legacy, rex = false, rex2 = false, w = false, r = 0, x = 0, b = 0, x4 = 0, vvvv = 0, v4 = 0, pp = MandatoryPrefix::np, ll = bv(0, 2), aaa = bv(0, 3), z = false, evexB = false, nd = false, map = 0, opcode = bv(0, 8), modrm = None) }
 
-    fn modOf(m: Byte) → Nat { Bits::field(m, 6, 2) }
+    fn modOf(m: Byte) → ℕ { m.field(6, 2) }
 
-    fn regOf(m: Byte) → Nat { Bits::field(m, 3, 3) }
+    fn regOf(m: Byte) → ℕ { m.field(3, 3) }
 
-    fn rmOf(m: Byte) → Nat { Bits::field(m, 0, 3) }
+    fn rmOf(m: Byte) → ℕ { m.field(0, 3) }
 
     // The opcode with its escape bytes, or its map number: `0x0F38F9`, `0x05AE`.
-    fn opcodeKey(h: Head) → Nat { (256 * List::getD([0, 0x0F, 0x0F38, 0x0F3A], h.map, h.map)) + Bits::toNat(h.opcode) }
+    fn opcodeKey(h: Head) → ℕ { (256 * [0, 0x0F, 0x0F38, 0x0F3A].getD(h.map, h.map)) + h.opcode.toNat() }
 
     fn mandatory(h: Head) → MandatoryPrefix {
         match h.rep {
@@ -115,46 +115,46 @@ namespace Head {
         }
     }
 
-    fn withRex(h: Head, c: Byte) → Head { h with { rex = Bits::bit(c, 6), w = Bits::bit(c, 3), r = 8 * Bits::field(c, 2, 1), x = 8 * Bits::field(c, 1, 1), b = 8 * Bits::field(c, 0, 1) } }
+    fn withRex(h: Head, c: Byte) → Head { h with { rex = c.bit(6), w = c.bit(3), r = 8 * c.field(2, 1), x = 8 * c.field(1, 1), b = 8 * c.field(0, 1) } }
 
     // A REX prefix counts only directly before the opcode, so any other prefix clears it.
     fn withPrefix(d: Dialect, h: Head, c: Byte) → Option<Head> {
-        let plain = withRex(h, bv(0, 8));
+        let plain := h.withRex(bv(0, 8));
         {
-            let legacySeg: Seg → Head = |s| if Dialect::is64Bit(d) && (! d.allSegments) { plain } else { plain with { seg = Some(s) } };
-            if Dialect::is64Bit(d) && beq(Bits::field(c, 4, 4), 4) { Some(withRex(h, c)) } else { List::lookup(c, [(bv(0xF0, 8), plain with { lock = true }), (bv(0xF2, 8), plain with { rep = Rep::repne }), (bv(0xF3, 8), plain with { rep = Rep::rep }), (bv(0x66, 8), plain with { prefix66 = true }), (bv(0x67, 8), plain with { prefix67 = true }), (bv(0x64, 8), plain with { seg = Some(Seg::fs) }), (bv(0x65, 8), plain with { seg = Some(Seg::gs) }), (bv(0x26, 8), legacySeg(Seg::es)), (bv(0x2E, 8), legacySeg(Seg::cs)), (bv(0x36, 8), legacySeg(Seg::ss)), (bv(0x3E, 8), legacySeg(Seg::ds) with { prefix3E = true })]) }
+            let legacySeg: Seg → Head := λ s => if d.is64Bit() && (! d.allSegments) { plain } else { plain with { seg = Some(s) } };
+            if d.is64Bit() && beq(c.field(4, 4), 4) { Some(h.withRex(c)) } else { List::lookup(c, [(bv(0xF0, 8), plain with { lock = true }), (bv(0xF2, 8), plain with { rep = Rep::repne }), (bv(0xF3, 8), plain with { rep = Rep::rep }), (bv(0x66, 8), plain with { prefix66 = true }), (bv(0x67, 8), plain with { prefix67 = true }), (bv(0x64, 8), plain with { seg = Some(Seg::fs) }), (bv(0x65, 8), plain with { seg = Some(Seg::gs) }), (bv(0x26, 8), legacySeg(Seg::es)), (bv(0x2E, 8), legacySeg(Seg::cs)), (bv(0x36, 8), legacySeg(Seg::ss)), (bv(0x3E, 8), legacySeg(Seg::ds) with { prefix3E = true })]) }
         }
     }
 
     // After REX2 the byte 0F and six rows of 16 opcodes are reserved, except for JMPABS.
     fn allowsRex2(h: Head) → Bool {
-        let reservedRows: List<Nat> = [0x4, 0x7, 0xA, 0xE, 0x0F3, 0x0F8];
-        beq(opcodeKey(h), 0xA1) || (bne(h.opcode, bv(0x0F, 8)) && (! List::contains(reservedRows, opcodeKey(h) / 16)))
+        let reservedRows: List<ℕ> := [0x4, 0x7, 0xA, 0xE, 0x0F3, 0x0F8];
+        beq(h.opcodeKey(), 0xA1) || (bne(h.opcode, bv(0x0F, 8)) && (! reservedRows.contains(h.opcodeKey() / 16)))
     }
 
     fn rex2From(h: Head) → Parser<Head> {
         <- Parser::require(! h.rex);
         let p <- Parser::byte;
-        let low = withRex(h, p);
-        let full = low with { rex = true, rex2 = true, map = Bits::field(p, 7, 1), r = low.r + (16 * Bits::field(p, 6, 1)), x4 = 16 * Bits::field(p, 5, 1), b = low.b + (16 * Bits::field(p, 4, 1)), opcode = (<- Parser::byte) };
-        <- Parser::require(allowsRex2(full));
+        let low := h.withRex(p);
+        let full := low with { rex = true, rex2 = true, map = p.field(7, 1), r = low.r + (16 * p.field(6, 1)), x4 = 16 * p.field(5, 1), b = low.b + (16 * p.field(4, 1)), opcode = (<- Parser::byte) };
+        <- Parser::require(full.allowsRex2());
         Parser::pure(full)
     }
 
-    fn inverted(c: Byte, lo, len: Nat) → Nat { Bits::field(BitVec::complement(c), lo, len) }
+    fn inverted(c: Byte, lo, len: ℕ) → ℕ { Bits::field(c.complement(), lo, len) }
 
-    fn vex2(h: Head, p: Byte) → Parser<Head> { Parser::pure(h with { encoding = Encoding::vex, map = 1, r = 8 * inverted(p, 7, 1), vvvv = inverted(p, 3, 4), ll = Bits::zext(2, Bits::slice(p, 2, 1)), pp = MandatoryPrefix::ofBits(Bits::slice(p, 0, 2)), opcode = (<- Parser::byte) }) }
+    fn vex2(h: Head, p: Byte) → Parser<Head> { Parser::pure(h with { encoding = Encoding::vex, map = 1, r = 8 * inverted(p, 7, 1), vvvv = inverted(p, 3, 4), ll = Bits::zext(2, p.slice(2, 1)), pp = MandatoryPrefix::ofBits(p.slice(0, 2)), opcode = (<- Parser::byte) }) }
 
     // The fields three-byte VEX and EVEX share.
-    fn withPayload(d: Dialect, h: Head, p, q: Byte) → Head { h with { r = 8 * inverted(p, 7, 1), x = 8 * inverted(p, 6, 1), b = if Dialect::is64Bit(d) { 8 * inverted(p, 5, 1) } else { 0 }, w = Bits::bit(q, 7), vvvv = inverted(q, 3, 4), pp = MandatoryPrefix::ofBits(Bits::slice(q, 0, 2)) } }
+    fn withPayload(d: Dialect, h: Head, p, q: Byte) → Head { h with { r = 8 * inverted(p, 7, 1), x = 8 * inverted(p, 6, 1), b = if d.is64Bit() { 8 * inverted(p, 5, 1) } else { 0 }, w = q.bit(7), vvvv = inverted(q, 3, 4), pp = MandatoryPrefix::ofBits(q.slice(0, 2)) } }
 
     // The maps that VEX, or EVEX without APX, may name.
-    fn vectorMaps → List<Nat> { [1, 2, 3, 5, 6, 7] }
+    fn vectorMaps → List<ℕ> { [1, 2, 3, 5, 6, 7] }
 
     fn vex3(d: Dialect, h: Head, p: Byte) → Parser<Head> {
-        <- Parser::require(List::contains(vectorMaps, Bits::field(p, 0, 5)));
+        <- Parser::require(vectorMaps.contains(p.field(0, 5)));
         let q <- Parser::byte;
-        Parser::pure(withPayload(d, h, p, q) with { encoding = Encoding::vex, map = Bits::field(p, 0, 5), ll = Bits::zext(2, Bits::slice(q, 2, 1)), opcode = (<- Parser::byte) })
+        Parser::pure(withPayload(d, h, p, q) with { encoding = Encoding::vex, map = p.field(0, 5), ll = Bits::zext(2, q.slice(2, 1)), opcode = (<- Parser::byte) })
     }
 }
 
@@ -171,34 +171,34 @@ namespace MandatoryPrefix {
 
 namespace Head {
     // Map 4 holds legacy instructions, for which EVEX stands in for REX and the other prefixes.
-    fn asLegacy(h: Head) → Head { h with { rex = true, prefix66 = beq(h.pp, MandatoryPrefix::p66), rep = MandatoryPrefix::rep(h.pp), nd = h.evexB, evexB = false } }
+    fn asLegacy(h: Head) → Head { h with { rex = true, prefix66 = beq(h.pp, MandatoryPrefix::p66), rep = h.pp.rep(), nd = h.evexB, evexB = false } }
 
     fn evex(d: Dialect, h: Head, p: Byte) → Parser<Head> {
-        <- Parser::require(Dialect::apx(d) || (CpuModel::has(d.cpu, Feature::avx512f) && List::contains(vectorMaps, Bits::field(p, 0, 4))));
+        <- Parser::require(d.apx() || (d.cpu.has(Feature::avx512f) && vectorMaps.contains(p.field(0, 4))));
         let q <- Parser::byte;
         let z <- Parser::byte;
-        let base = withPayload(d, h, p, q);
-        <- Parser::require(Dialect::apx(d) || Bits::bit(q, 2));
-        let full = base with { encoding = Encoding::evex, map = Bits::field(p, 0, 3), r = if Dialect::is64Bit(d) { base.r + (16 * inverted(p, 4, 1)) } else { 0 }, x4 = 16 * inverted(q, 2, 1), b = base.b + (16 * Bits::field(p, 3, 1)), v4 = 16 * inverted(z, 3, 1), z = Bits::bit(z, 7), ll = Bits::slice(z, 5, 2), evexB = Bits::bit(z, 4), aaa = Bits::slice(z, 0, 3), opcode = (<- Parser::byte) };
-        Parser::pure(if beq(full.map, 4) { asLegacy(full) } else { full })
+        let base := withPayload(d, h, p, q);
+        <- Parser::require(d.apx() || q.bit(2));
+        let full := base with { encoding = Encoding::evex, map = p.field(0, 3), r = if d.is64Bit() { base.r + (16 * inverted(p, 4, 1)) } else { 0 }, x4 = 16 * inverted(q, 2, 1), b = base.b + (16 * p.field(3, 1)), v4 = 16 * inverted(z, 3, 1), z = z.bit(7), ll = z.slice(5, 2), evexB = z.bit(4), aaa = z.slice(0, 3), opcode = (<- Parser::byte) };
+        Parser::pure(if beq(full.map, 4) { full.asLegacy() } else { full })
     }
 
     // Processors that hide FMA4 run some instructions of VEX map 3 despite an invalid prefix.
-    fn rejectPrefix(cpu: CpuModel, c, p: Byte) → Parser<Unit> { if CpuModel::hidesFma4(cpu) && beq(c, bv(0xC4, 8)) && beq(Bits::field(p, 0, 5), 3) { Parser::unmodelled } else { Parser::invalid } }
+    fn rejectPrefix(cpu: CpuModel, c, p: Byte) → Parser<Unit> { if cpu.hidesFma4() && beq(c, bv(0xC4, 8)) && beq(p.field(0, 5), 3) { Parser::unmodelled } else { Parser::invalid } }
 
     fn vexOrEvex(d: Dialect, h: Head, c, p: Byte) → Parser<Head> {
         <- if h.rex || h.prefix66 || h.lock || bne(h.rep, Rep::none) { rejectPrefix(d.cpu, c, p) } else { Parser::pure(()) };
-        if beq(c, bv(0xC5, 8)) { vex2(h, p) } else if beq(c, bv(0xC4, 8)) { vex3(d, h, p) } else { evex(d, h, p) }
+        if beq(c, bv(0xC5, 8)) { h.vex2(p) } else if beq(c, bv(0xC4, 8)) { vex3(d, h, p) } else { evex(d, h, p) }
     }
 
     // C4, C5 and 62 start VEX or EVEX. Outside 64-bit mode they are LES, LDS and BOUND, unless the
     // next byte starts with 11. In a mode without VEX, only CLWB may then run.
     fn vector(d: Dialect, h: Head, c: Byte) → Parser<Head> {
         let p <- Parser::byte;
-        if Dialect::is64Bit(d) || (Mode::hasVex(d.mode) && beq(modOf(p), 3)) { vexOrEvex(d, h, c, p) } else if beq(modOf(p), 3) {
+        if d.is64Bit() || (d.mode.hasVex() && beq(modOf(p), 3)) { vexOrEvex(d, h, c, p) } else if beq(modOf(p), 3) {
             Parser::mayReject(Choice::clwbUnderVex, {
                 let v <- vexOrEvex(d, h, c, p);
-                <- Parser::require(beq(opcodeKey(v), 0x0FAE) && beq(v.pp, MandatoryPrefix::p66));
+                <- Parser::require(beq(v.opcodeKey(), 0x0FAE) && beq(v.pp, MandatoryPrefix::p66));
                 Parser::pure(v)
             })
         } else { Parser::pure(h with { opcode = c, modrm = Some(p) }) }
@@ -209,15 +209,15 @@ namespace Head {
         if beq(c, bv(0x38, 8)) { Parser::pure(h with { map = 2, opcode = (<- Parser::byte) }) } else if beq(c, bv(0x3A, 8)) { Parser::pure(h with { map = 3, opcode = (<- Parser::byte) }) } else { Parser::pure(h with { map = 1, opcode = c }) }
     }
 
-    fn opcodeFrom(d: Dialect, h: Head, c: Byte) → Parser<Head> { if beq(c, bv(0xC4, 8)) || beq(c, bv(0xC5, 8)) || beq(c, bv(0x62, 8)) { vector(d, h, c) } else if beq(c, bv(0xD5, 8)) && Dialect::apx(d) { rex2From(h) } else if beq(c, bv(0x0F, 8)) { escape(h) } else { Parser::pure(h with { opcode = c }) } }
+    fn opcodeFrom(d: Dialect, h: Head, c: Byte) → Parser<Head> { if beq(c, bv(0xC4, 8)) || beq(c, bv(0xC5, 8)) || beq(c, bv(0x62, 8)) { vector(d, h, c) } else if beq(c, bv(0xD5, 8)) && d.apx() { h.rex2From() } else if beq(c, bv(0x0F, 8)) { h.escape() } else { Parser::pure(h with { opcode = c }) } }
 
     // The most bytes an instruction may have.
-    fn maxLength → Nat { 15 }
+    fn maxLength → ℕ { 15 }
 
-    fn parse(d: Dialect, left: Nat, h: Head) → Parser<Head> {
+    fn parse(d: Dialect, left: ℕ, h: Head) → Parser<Head> {
         match left {
-            Zero => Parser::tooLong,
-            Succ(left) => {
+            0 => Parser::tooLong,
+            left + 1 => {
                 let c <- Parser::byte;
                 match withPrefix(d, h, c) {
                     Some(h') => parse(d, left, h'),

@@ -16,7 +16,7 @@ fn undone<A>({ x, y, z: A }, p: x = y, q: x = z) → y = z { J(λ y _ => y = z, 
 
 theorem undone_self<A>({ x, y: A }, p: x = y): undone(p, p) = Refl(y) { J(λ y p => undone(p, p) = Refl(y), Refl(), p) }
 
-theorem Nat::eq_unique({ a, b: Nat }, p, q: a = b): p = q {
+theorem Nat::eq_unique({ a, b: ℕ }, p, q: a = b): p = q {
     let first := Nat::eq_again(Refl(a));
     have one: ∀ p: a = b, undone(first, Nat::eq_again(p)) = p := λ p => J(λ b p => undone(first, Nat::eq_again(p)) = p, undone_self(first), p);
     calc {

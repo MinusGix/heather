@@ -38,7 +38,7 @@ import x86::Decode::SystemField::{ SystemField::stackPos, SystemField::x87Layout
 
 namespace X87Escape {
     // The x87 unit records the opcode of this instruction; it does not for control instructions.
-    fn x87Op(code: Nat, conditions: List<When>, read: DecodeM(X87Numeric)) → Line { Line::op(code, conditions, { DecodeM::pure(Instr::x87(X87Instr::numeric((<- SystemField::x87Opcode), (<- read)))) }) }
+    fn x87Op(code: ℕ, conditions: List<When>, read: DecodeM(X87Numeric)) → Line { Line::op(code, conditions, { DecodeM::pure(Instr::x87(X87Instr::numeric((<- SystemField::x87Opcode), (<- read)))) }) }
 
     fn rowD8 → List<Line> {
         [x87Op(0xD8, [When::memory, When::digit(0)], { // FADD
