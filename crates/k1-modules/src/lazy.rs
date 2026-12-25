@@ -874,21 +874,21 @@ impl Elaborated<'_> {
 
     /// The number that declaration `i` computes to, and in how many steps. None if it is no
     /// number. If the kernel worked out the same before, it doesn't do so again.
-    pub fn number(&mut self, i: usize, most: u64) -> k::Result<Option<(Vec<u64>, u64)>> { self.numbers(i..i + 1, most).pop().unwrap() }
+    pub fn number(&mut self, i: usize, most: u64) -> k::Result<Option<(Vec<u64>, u64)>> { self.numbers(&[(i, most)]).pop().unwrap() }
 
-    /// The same for several, side by side.
-    pub fn numbers(&mut self, these: std::ops::Range<usize>, most: u64) -> Vec<k::Result<Option<(Vec<u64>, u64)>>> {
+    /// The same for several, each within its own number of steps, side by side.
+    pub fn numbers(&mut self, these: &[(usize, u64)]) -> Vec<k::Result<Option<(Vec<u64>, u64)>>> {
         let dir = self.client.answers;
         let content = |i: usize| Some((dir?, *self.contents().get(i)?));
-        let known: Vec<_> = these.clone().map(|i| content(i).and_then(|(dir, content)| Answer::read(dir, &content)).filter(|a| a.settles(most))).collect();
-        let new: Vec<_> = these.clone().zip(&known).filter(|(_, known)| known.is_none()).map(|(i, _)| i).collect();
+        let known: Vec<_> = these.iter().map(|&(i, most)| content(i).and_then(|(dir, content)| Answer::read(dir, &content)).filter(|a| a.settles(most))).collect();
+        let new: Vec<_> = these.iter().zip(&known).filter(|(_, known)| known.is_none()).map(|(&these, _)| these).collect();
         let first = self.client.index.slots.len();
-        let copies: Vec<_> = new.iter().map(|&i| ((first + i) as u32, &self.rows[i].0, content(i), Mutex::new(Some(self.module.copy())))).collect();
-        let mut found = schedule::map(&copies, |(id, name, content, module)| {
+        let copies: Vec<_> = new.iter().map(|&(i, most)| ((first + i) as u32, most, &self.rows[i].0, content(i), Mutex::new(Some(self.module.copy())))).collect();
+        let mut found = schedule::map(&copies, |(id, most, name, content, module)| {
             // How often this is needed says whether the answers are kept well.
             let _job = trace::job("work out", || (*name).clone());
             let mut module = module.lock().unwrap_or_else(PoisonError::into_inner).take().expect("each once");
-            let answer = Answer::compute(&mut module, *id, most)?;
+            let answer = Answer::compute(&mut module, *id, *most)?;
             if let (Some(answer), Some((dir, content))) = (&answer, content) { answer.keep(dir, content) }
             Ok(answer)
         }).into_iter();

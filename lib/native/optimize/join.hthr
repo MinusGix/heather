@@ -58,8 +58,10 @@ namespace Native {
             match o {
                 load(_) => true,
                 store(_) => true,
-                peek => true,
-                poke => true,
+                load_item(_) => true,
+                store_item(_) => true,
+                peek(_) => true,
+                poke(_) => true,
                 size(_) => true,
                 prefix(_) => true,
                 suffix(_) => true,

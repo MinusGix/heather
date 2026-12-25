@@ -85,7 +85,8 @@ namespace Native {
                             None => false,
                             Some(f) => match f.op {
                                 load(_) => true,
-                                peek => true,
+                                load_item(_) => true,
+                                peek(_) => true,
                                 lanes(_, _) => true,
                                 compare(k, w) => one_of(Bool::and(is_order(k), same(bits(w), 64)), holds_for_one(f.args, ih), true),
                                 _ => holds_for_one(f.args, ih)
@@ -177,8 +178,10 @@ namespace Native {
                 match o {
                     load(_) => Some(b" is loaded"),
                     store(_) => Some(b" is stored"),
-                    peek => Some(b" is loaded"),
-                    poke => Some(b" is stored"),
+                    load_item(_) => Some(b" is loaded"),
+                    store_item(_) => Some(b" is stored"),
+                    peek(_) => Some(b" is loaded"),
+                    poke(_) => Some(b" is stored"),
                     divide(_, _) => Some(b" is a division"),
                     _ => None
                 }
@@ -188,7 +191,8 @@ namespace Native {
             fn as_place(o: Op) → Op {
                 match o {
                     store(w) => Op::load(w),
-                    poke => Op::peek,
+                    store_item(w) => Op::load_item(w),
+                    poke(w) => Op::peek(w),
                     _ => o
                 }
             }

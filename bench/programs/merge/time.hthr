@@ -1,0 +1,21 @@
+// How long it takes to merge two sorted lists: at most 11 operations for each word of either, and 15 more.
+//
+// In each round of the first loop, either `i` moves on or `j`, and nobody knows which. So neither can count the rounds. But
+// each round is paid by the one that moves, and none moves further than its list is long. After that, one
+// loop copies what is left of `xs`, from where `i` stopped, and one what is left of `ys`.
+import self::merge::{ merge };
+import native::forms;
+import native::native;
+import std::cost::native::function;
+import std::cost::native::optimized;
+import std::cost::native::paying::function;
+import std::cost::native::time;
+import std::num;
+import std::word;
+
+fn merge::native → native::native::Native(merge) { by read }
+
+theorem merge_time: merge::native.time_le(Native::operations, λ to xs ys _ _ => 11 * len(xs) + 11 * len(ys) + 15) { merge::native.time_paid(Refl()) }
+
+// After the optimizer, from which the machine code is made.
+theorem merge_better_time: merge::native.code_time_le(Native::operations, merge::native.better(), λ to xs ys _ _ => 8 * len(xs) + 8 * len(ys) + 11) { merge::native.code_time_paid(Refl()) }

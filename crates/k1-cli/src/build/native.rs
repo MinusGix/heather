@@ -4,6 +4,7 @@
 //! it. The C header is the one output that no proof is about.
 pub(crate) mod program;
 mod routines;
+mod with_memory;
 
 use super::{*, report::Report};
 use heather_k1::{Decl, Fuel};
@@ -91,6 +92,8 @@ pub(crate) struct Compiled<'a> {
     name: &'a str,
     /// What a question has to define before it, if it isn't in the source as it is compiled.
     before: String,
+    /// And after it, if a build needs more about it.
+    after: String,
     /// Its whole name, such as `main::sum`.
     path: String,
     /// The first line of its source.
@@ -150,6 +153,9 @@ fn rules(without: Option<&str>) -> String {
 
 /// `first_own` in `lib/native/outside.hthr`: the number of a routine's first buffer.
 const FIRST_OWN: u8 = 7;
+
+/// Stands for the number of a `main` that is asked about, which is no constant of a module.
+const MAIN: u32 = u32::MAX;
 
 /// Registered native code, by the number and the name of its constant, with what it calls.
 struct Called {
@@ -383,6 +389,9 @@ impl Questions {
         why
     }
 
+    /// How many steps the kernel may take to compile it.
+    fn most_of(&self, code: &Code, routine: &Routine) -> u64 { if routine.guard { STEPS } else { self.most(&self.whose(code, routine)) } }
+
     /// The function that this is the routine of.
     fn whose(&self, code: &Code, routine: &Routine) -> String {
         code.called.iter().find(|c| c.part() == routine.part).map_or_else(|| self.exports[routine.of].clone(), |c| c.of.clone())
@@ -452,7 +461,7 @@ impl Questions {
             let why = ask(client, "read a precondition", &self.question(&format!("    fn code → Native({path}) {{ by read }}\n    fn guard → Guard(code) {{ by read({i}{names}) }}\n"))).err();
             if let Some(e) = why { let e = said(e); *reason = e.rsplit_once("error: ").map_or(e.as_str(), |(_, why)| why).lines().next().unwrap_or_default().to_owned(); }
         }
-        Ok(Compiled { name: short(export.name), before: String::new(), path, signature, params, ways: shape.ways, number, remarks, calls, guard, separate: None, answer: Answer::default() })
+        Ok(Compiled { name: short(export.name), before: String::new(), after: String::new(), path, signature, params, ways: shape.ways, number, remarks, calls, guard, separate: None, answer: Answer::default() })
     }
 
     /// The source of a question.
@@ -547,15 +556,17 @@ impl Questions {
         }
         let mut trial = ask(client, "compile a routine", &self.question(&declarations))?;
         let first = trial.len() - these.len();
-        let answers = trial.numbers(first..first + these.len(), STEPS);
+        let most: Vec<_> = routines.iter().enumerate().map(|(i, r)| (first + i, self.most_of(code, r))).collect();
+        let answers = trial.numbers(&most);
         for (&k, answer) in these.iter().zip(answers) {
             let routine = &code.routines[k];
             let refuse = |why: &str| refusal(&exports[routine.of], &format!("{}{why}", routine.trouble));
+            let path = self.whose(code, routine);
             let (answer, steps) = bytes_of(answer).map_err(|e| {
-                if e == too_long(THIS) { self.too_large(code, routine) }
+                if e == too_long(THIS) { *self.stuck.borrow_mut() = Some(if self.most_of(code, routine) < STEPS { Stuck::NoHelp } else { Stuck::TooLarge(path.clone()) }) }
                 refuse(&e)
             })?;
-            if !routine.guard && let Some(stuck) = self.better(&self.whose(code, routine), steps) {
+            if !routine.guard && let Some(stuck) = self.better(&path, steps) {
                 *self.stuck.borrow_mut() = Some(stuck);
                 return Err(refuse("another choice of its routines could be better"))
             }
@@ -628,9 +639,9 @@ fn refusal(export: &Export<'_>, why: &str) -> io::Error { io::Error::other((expo
 
 /// A function in the compiler's language, and the tests of its preconditions.
 fn natives(f: &Compiled<'_>, code: &Code) -> String {
-    let Compiled { name, before, path, .. } = f;
+    let Compiled { name, before, after, path, .. } = f;
     let tests = if f.guard.is_some() { format!("    fn {name}::tests → Guard({name}::native) {{ by read }}\n\n") } else { String::new() };
-    native_of(name, before, path, code.native(f)) + &tests
+    native_of(name, before, path, code.native(f)) + after + &tests
 }
 
 fn native_of(name: &str, before: &str, path: &str, by: &str) -> String { format!("{before}    // `{path}` in the compiler's language.\n    fn {name}::native → Native({path}) {{ {by} }}\n\n") }
@@ -755,7 +766,7 @@ impl Code {
 
     /// The registered code of an exported function, if a function here calls it. The file
     /// has it once.
-    fn registered(&self, f: &Compiled<'_>) -> Option<usize> { self.called.iter().position(|c| f.number.is_some() && c.number == f.number) }
+    fn registered(&self, f: &Compiled<'_>) -> Option<usize> { self.called.iter().position(|c| c.id != MAIN && f.number.is_some() && c.number == f.number) }
     fn native(&self, f: &Compiled<'_>) -> &str { self.registered(f).map_or("by read", |c| &self.called[c].name) }
 
     /// Add native code that a function calls, each after that which it calls itself.
@@ -944,8 +955,8 @@ fn bits(trial: &Elaborated<'_>, term: &Expr, field: usize) -> Option<Vec<bool>> 
     }
 }
 
-// The step that puts a heap in is written (lib/native/owning/program_in_memory.hthr), and nothing uses it here so far.
-const NO_HEAP: &str = "it takes blocks of memory, as `Slots::new` does, and what `heather build` makes has no heap for them yet";
+// For a program, the step that puts the memory in is in native/with_memory.rs.
+const NO_HEAP: &str = "it takes blocks of memory, as `Slots::new` does. A program with a `main` gets memory from Linux for them, and an object file has none";
 
 /// Whether the code in a term made by `by read` takes blocks, changes them or reads them: the operation is `Op::owning`.
 fn takes_blocks(trial: &Elaborated<'_>, code: &Expr) -> bool {

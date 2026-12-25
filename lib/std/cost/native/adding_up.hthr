@@ -68,7 +68,7 @@ namespace Native {
     fn line_of(w: Width, from: ℕ → ℕ, i: u64) → ℕ { (from(0) + bytes(w) * i.toNat()) / 64 }
 
     // The memory from Linux starts at the same address in every program.
-    fn line_of_memory(i: u64) → ℕ { (Space::first.toNat() + 8 * i.toNat()) / 64 }
+    fn line_of_memory(w: Width, i: u64) → ℕ { (Space::first.toNat() + bytes(w) * i.toNat()) / 64 }
 
     // The memory that an operation uses. Through a `&mut` nobody knows which line it is: a run has
     // the way from owner to owner there, and not an address. So each access is far away.
@@ -133,8 +133,10 @@ namespace Native {
         match o {
             load(w) => λ v => one_line(line_of(w, from, v.snd.fst)),
             store(w) => λ v => one_line(line_of(w, from, v.snd.fst)),
-            peek => λ v => one_line(line_of_memory(v.snd.fst)),
-            poke => λ v => one_line(line_of_memory(v.snd.fst)),
+            load_item(w) => λ v => one_line(line_of(w, from, v.snd.fst)),
+            store_item(w) => λ v => one_line(line_of(w, from, v.snd.fst)),
+            peek(w) => λ v => one_line(line_of_memory(w, v.snd.fst)),
+            poke(w) => λ v => one_line(line_of_memory(w, v.snd.fst)),
             owning(p) => λ _ => anywhere(accesses(p)),
             lanes(n, p) => λ _ => anywhere(lane_accesses(n, p)),
             word(_, _) => λ _ => no_memory,
@@ -180,8 +182,10 @@ namespace Native {
             op: λ o => match o {
                 load(_) => 200,
                 store(_) => 200,
-                peek => 200,
-                poke => 200,
+                load_item(_) => 200,
+                store_item(_) => 200,
+                peek(_) => 200,
+                poke(_) => 200,
                 owning(p) => 200 * accesses(p),
                 lanes(n, p) => 200 * lane_accesses(n, p),
                 _ => 0,
@@ -208,8 +212,10 @@ namespace Native {
             op: λ last o from => match o {
                 load(_) => λ v => touch_below(_, _),
                 store(_) => λ v => touch_below(_, _),
-                peek => λ v => touch_below(_, _),
-                poke => λ v => touch_below(_, _),
+                load_item(_) => λ v => touch_below(_, _),
+                store_item(_) => λ v => touch_below(_, _),
+                peek(_) => λ v => touch_below(_, _),
+                poke(_) => λ v => touch_below(_, _),
                 owning(p) => λ _ => le_refl(200 * accesses(p)),
                 lanes(n, p) => λ _ => le_refl(200 * lane_accesses(n, p)),
                 _ => λ _ => le_refl(0),

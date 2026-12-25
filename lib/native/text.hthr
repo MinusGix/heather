@@ -4,6 +4,7 @@
 import std::core::loop;
 import std::data::list::buffer;
 import std::data::list::list;
+import std::data::list::window;
 import std::num;
 import std::tactic::ground;
 import std::text::find;
@@ -189,6 +190,11 @@ namespace InLoops {
             },
         }
     }
+
+    // A part of a text from one place to another. `window` counts its length down.
+    theorem window_is(xs: Text, start, stop: ℕ): window(xs, start, stop) = take(drop(xs, start), stop - start) { by rw(window, std::data::list::window::index_sub_is(stop, start)) }
+
+    register native window_is;
 
     register native starts_with_is;
 

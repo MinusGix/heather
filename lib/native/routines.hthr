@@ -3,9 +3,12 @@
 // Each of these is read from its definition. With `register native`, a function that uses it calls it, and
 // doesn't have its loops again.
 import std::word;
+import std::world::copy;
 import std::world::disk;
+import std::world::linux;
 import std::world::output;
 import std::world::paged;
+import std::world::read;
 import std::world::tell;
 import std::world::text;
 import std::world::write;
@@ -57,3 +60,14 @@ register native number_of::native;
 
 // Texts that are joined need no place: they go into the page one after the other.
 register native Paged::write_append;
+
+// A file to the output, as `cat` does it.
+fn OpenedFile::copy_out(from: &mut Input<File<OpenedFile>>, to: &mut Output) → Result<Unit, CopyError> { copy(&mut from, &mut to) }
+
+theorem OpenedFile::copies_out(from: Input<File<OpenedFile>>, to: Output): copy(from, to) = OpenedFile::copy_out(from, to) { Refl() }
+
+fn OpenedFile::copy_out::native → Native(OpenedFile::copy_out) { by read }
+
+register native OpenedFile::copy_out::native;
+
+register native OpenedFile::copies_out;

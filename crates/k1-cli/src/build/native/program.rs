@@ -8,13 +8,18 @@ const PROGRAM: [&[&str]; 13] = [&["native", "arguments"], &["std", "world", "rea
 const MEMORY: &[&str] = &["native", "growing"];
 /// What it needs too, if its files come in whole lines: the disk, and how a search goes through a text.
 const LINES: [&[&str]; 2] = [&["std", "world", "line_disk"], &["native", "lines"]];
+/// What it needs too, if it can write texts with values in them.
+const IN_BYTES: &[&str] = &["native", "in_bytes"];
+
+/// Whether a file has a text with values in it, such as `f"cat: {name}"`.
+fn has_values_in_text(source: &str) -> bool { source.contains("f\"") }
 
 /// The bytes that an input or a file can hold at a time (`zero_page` in lib/native/lent.hthr).
 const PAGE: usize = 4096;
 
 /// What a program can lend its `main`.
 #[derive(Clone, Copy, PartialEq)]
-enum Lent { Input, Output, Errors, Disk, Lines, Memory }
+pub(super) enum Lent { Input, Output, Errors, Disk, Lines, Memory }
 
 impl Lent {
     /// What a parameter is lent, as in `out: &mut Output`. An input can also be any `R: Read`, a disk any `D: Files<R>`,
@@ -40,7 +45,7 @@ impl Lent {
     fn raw(self) -> String {
         match self { Self::Input => "Native::Unread".into(), Self::Disk | Self::Lines => "std::world::disk::LinuxDisk".into(), Self::Memory => "std::memory::space::Space".into(), _ => format!("std::world::output::{}", self.names().0) }
     }
-    fn written(self) -> String { format!("Native::Lent::{}", self.names().1) }
+    pub(super) fn written(self) -> String { format!("Native::Lent::{}", self.names().1) }
     fn given(self) -> String {
         let thing = format!("o.thing(x86::Thread::Proceeds::About::{})", self.names().1);
         if self == Self::Memory { format!("{}::mk(Nil, {thing})", self.raw()) } else { format!("{}::mk({thing})", self.raw()) }
@@ -62,19 +67,21 @@ fn is_arguments(param: &str) -> bool { param.split_once(": ").is_some_and(|(_, t
 /// If it `fails`, it returns a `Result`. This is what `errors` makes a status of it with, and `errors` and the name
 /// of the program are there for that. So more can be lent than the first `own` things, which `main` takes itself.
 /// The status for an `Err` is 1, or what `main::failed()` says, if there is one.
-struct Shape { args: Option<usize>, lent: Vec<Lent>, own: usize, status: bool, fails: Option<&'static str>, failed: bool }
+/// With `in_bytes`, a text goes to the errors byte by byte, so that `f"cat: {name}"` needs no place.
+/// If it is `quiet`, it says no status, and a program that needs one says 0.
+pub(super) struct Shape { pub args: Option<usize>, pub lent: Vec<Lent>, own: usize, status: bool, quiet: bool, fails: Option<&'static str>, failed: bool, in_bytes: bool }
 
 impl Shape {
     /// A program has memory for the page of its input, or of its files.
     fn page(&self) -> usize { if self.lent.iter().any(|k| k.has_page()) { PAGE } else { 0 } }
     /// The same as Heather writes it.
-    fn room(&self) -> String {
+    pub(super) fn room(&self) -> String {
         match (self.page(), self.asks_words()) { (0, false) => "Native::Room::none".into(), (count, words) => format!("Native::Room::mk(Native::Width::w8, {count}, {words})") }
     }
     /// Whether it needs something that it was started with: its arguments, or its name for an `Err`.
     fn asks_words(&self) -> bool { self.args.is_some() || self.fails.is_some() }
     /// Whether Linux starts a function of its own, and not `main`.
-    fn is_wrapped(&self) -> bool { self.page() > 0 || self.asks_words() || self.lent.contains(&Lent::Memory) }
+    fn is_wrapped(&self) -> bool { self.quiet || self.own < self.lent.len() || self.page() > 0 || self.asks_words() || self.in_bytes || self.lent.contains(&Lent::Memory) }
     /// What `started` gets in front of all that `main` is lent.
     fn first(&self, page: &str, name: &str, args: &str) -> String {
         [(self.page() > 0, page), (self.fails.is_some(), name), (self.args.is_some(), args)].into_iter().filter(|x| x.0).map(|x| format!("{}, ", x.1)).collect()
@@ -96,6 +103,7 @@ impl Shape {
             Lent::Disk => "        let mut disk := std::world::disk::StandardDisk::new(disk, page);\n".into(),
             Lent::Lines => "        let mut disk := std::world::line_disk::LineDisk::new(disk, page);\n".into(),
             Lent::Memory => "        let mut memory := native::growing::begun(memory, none);\n".into(),
+            Lent::Errors if self.in_bytes => "        let mut errors := std::world::in_bytes::InBytes { inner: errors };\n".into(),
             other => format!("        let mut {0} := {0};\n", other.names().1),
         }).collect();
         let mut passed: Vec<_> = self.lent[..self.own].iter().map(|k| format!("&mut {}", k.names().1)).collect();
@@ -107,10 +115,11 @@ impl Shape {
             Lent::Disk => "disk.raw".into(),
             Lent::Lines => "disk.inner.raw".into(),
             Lent::Memory => "memory.space".into(),
+            Lent::Errors if self.in_bytes => "errors.inner".into(),
             _ => k.names().1.to_owned(),
         }));
         // A call that changes nothing has to be given a name.
-        let call = if let Some(status) = self.fails { format!("let answer := {call};\n        let status := errors.{status}(name, {}, answer)", if self.failed { format!("{path}::failed()") } else { "1".into() }) } else if self.status { format!("let status := {call}") } else if self.lent.is_empty() { format!("let _ := {call}") } else { call };
+        let call = if let Some(status) = self.fails { format!("let answer := {call};\n        let status := errors{}.{status}(name, {}, answer)", if self.in_bytes { ".inner" } else { "" }, if self.failed { format!("{path}::failed()") } else { "1".into() }) } else if self.quiet && self.own == 0 { format!("let _ := {call};\n        let status: u8 := 0") } else if self.quiet { format!("{call};\n        let status: u8 := 0") } else if self.status { format!("let status := {call}") } else if self.lent.is_empty() { format!("let _ := {call}") } else { call };
         let back = nested(back, "(", ")", "()");
         let list = |first: String| -> String { first.split_terminator(", ").map(str::to_owned).chain(lent.iter().cloned()).collect::<Vec<_>>().join(", ") };
         let names: String = self.lent.iter().map(|k| if *k == Lent::Memory { "memory, none" } else { k.names().1 }).collect::<Vec<_>>().join(", ");
@@ -120,6 +129,20 @@ impl Shape {
         (format!("{started}    // The name and the arguments are on the stack, which begins at `from`.
     fn start({}) → {result} {{ started({}{names}) }}\n\n",
             list(format!("{}from: u64, stack: List<u8>, ", if self.page() > 0 { "page: List<u8>, " } else { "" })), self.first("page", "Arguments::name(from, stack)", "arguments(from, stack)")).replace(", )", ")"), "start".into())
+    }
+}
+
+impl Shape {
+    /// How the status and the things come back, from what `after` is: the status first, and then each thing.
+    fn back(&self) -> String {
+        // The status comes first, and lending gives each thing back.
+        let count = self.lent.len() + usize::from(self.status);
+        let back: String = (0..count).map(|i| {
+            let at = match (i, i + 1 == count) { (_, true) => format!("after{}", ".snd".repeat(i)), _ => format!("after{}.fst", ".snd".repeat(i)) };
+            let lent = i.checked_sub(usize::from(self.status)).map(|i| self.lent[i]);
+            format!("({at}{}, ", if matches!(lent, None | Some(Lent::Memory)) { "" } else { ".thing" })
+        }).collect();
+        format!("{back}(){}", ")".repeat(count))
     }
 }
 
@@ -144,21 +167,23 @@ pub(crate) fn make(workspace: &Workspace, roots: &files::Roots, main: &Export<'_
     let exports = std::slice::from_ref(main);
     // A `main` that isn't lent the memory doesn't wait for the proofs about it.
     let source = std::fs::read_to_string(&main.entry).unwrap_or_default();
-    let modules: Vec<_> = PROGRAM.into_iter().chain(source.contains("Growing").then_some(MEMORY)).chain(["WholeLines", "LineDisk"].iter().any(|name| source.contains(name)).then_some(LINES).into_iter().flatten()).collect();
+    let blocks = with_memory::has_blocks(roots, main);
+    let modules: Vec<_> = PROGRAM.into_iter().chain(source.contains("Growing").then_some(MEMORY)).chain(["WholeLines", "LineDisk"].iter().any(|name| source.contains(name)).then_some(LINES).into_iter().flatten()).chain(has_values_in_text(&source).then_some(IN_BYTES)).chain(with_memory::MEMORY.into_iter().filter(|_| blocks)).collect();
     let [file, proof] = once(workspace, exports, &format!("program {keep_proof}"), |choice| Questions::new(roots, exports, keep_proof, &modules, None, choice),
-        |questions| anew(workspace, main, questions).map(|made| [made.file, made.proof.into()]))?;
+        |questions| anew(workspace, main, questions, blocks).map(|made| [made.file, made.proof.into()]))?;
     Ok(Program { file, proof: String::from_utf8(proof).map_err(|_| "what the cache has of this program isn't text")? })
 }
 
-fn anew(workspace: &Workspace, main: &Export<'_>, questions: &dyn Fn(&Choice) -> Result<Questions, String>) -> Result<Program, String> {
+fn anew(workspace: &Workspace, main: &Export<'_>, questions: &dyn Fn(&Choice) -> Result<Questions, String>, blocks: bool) -> Result<Program, String> {
     let exports = std::slice::from_ref(main);
     routines::choosing(&workspace.own, questions, |questions| questions.ask(workspace, |client| {
         let refuse = |why: &str| refusal(main, why);
         let mut code = Code::default();
-        let (function, shape) = questions.main(client, main, &questions.modules[0], &mut code)?;
+        let (mut function, shape) = questions.main(client, main, &questions.modules[0], &mut code, blocks)?;
         // A `main` that calls itself has native code of its own already.
         let known = natives(&function, &code);
         if *questions.natives.borrow() != known { questions.begin(client, known)?; }
+        if blocks && let Some(program) = with_memory::make(questions, client, main, &mut function, &shape, &mut code)? { return Ok(program) }
         let functions = [function];
         questions.compile_all(client, exports, &functions, &mut code).map_err(|e| {
             let e = e.to_string();
@@ -194,8 +219,8 @@ fn anew(workspace: &Workspace, main: &Export<'_>, questions: &dyn Fn(&Choice) ->
 }
 
 impl Questions {
-    /// Read `main`, and see what it is lent and what it returns.
-    fn main<'a>(&self, client: &Client<'_>, export: &Export<'a>, module: &str, code: &mut Code) -> io::Result<(Compiled<'a>, Shape)> {
+    /// Read `main`, and see what it is lent and what it returns. If there may be `blocks`, the program needs a status and the errors.
+    fn main<'a>(&self, client: &Client<'_>, export: &Export<'a>, module: &str, code: &mut Code, blocks: bool) -> io::Result<(Compiled<'a>, Shape)> {
         let refuse = |why: &str| refusal(export, why);
         let path = format!("{module}::{}", export.name);
         let (signature, params) = self.source(export, module)?;
@@ -223,9 +248,13 @@ impl Questions {
             Some(ty) => return Err(refuse(&format!("it returns `{ty}`. A program can return its exit status, a `u8`, or a `Result<Unit, Error>` or `Result<u8, Error>`"))),
         };
         let own = lent.len();
-        if fails.is_some() && !lent.contains(&Lent::Errors) { lent.push(Lent::Errors) }
+        // A program that needs memory can run out of it, and says so.
+        if (fails.is_some() || blocks) && !lent.contains(&Lent::Errors) { lent.push(Lent::Errors) }
         let failed = self.settings(export, module, fails.is_some())?;
-        let shape = Shape { args, lent, own, status, fails, failed };
+        // An output for errors of any kind.
+        let any = params.iter().any(|p| p.0 == "errors" && !p.1.ends_with("&mut Errors") && Lent::of(&p.1, &params) == Some(Lent::Errors));
+        let in_bytes = any && self.files.iter().any(|f| f.name == *module && has_values_in_text(&f.text));
+        let shape = Shape { args, lent, own, status: status || blocks, quiet: blocks && !status, fails, failed, in_bytes };
         let (before, path) = shape.starts(&path);
         let said = |e: io::Error| e.to_string().replace(&format!("{module}::"), "");
         let mut trial = self.begin(client, native_of("main", &before, &path, "by read")).map_err(|e| refuse(&self.unread(client, module, &before, &path, said(e))))?;
@@ -233,7 +262,7 @@ impl Questions {
         self.learn(&trial, last);
         let calls = code.callees(&mut trial, last, NEEDS).ok_or_else(|| refuse("the reader's answer isn't code"))?;
         let number = trial.body(last).and_then(number);
-        let main = Compiled { name: "main", before, path, signature, params: vec![], ways: vec![], number, remarks: vec![], calls, guard: None, separate: None, answer: Answer::default() };
+        let main = Compiled { name: "main", before, after: String::new(), path, signature, params: vec![], ways: vec![], number, remarks: vec![], calls, guard: None, separate: None, answer: Answer::default() };
         Ok((main, shape))
     }
 }
@@ -262,17 +291,10 @@ impl Questions {
     }
 }
 
-/// The module that says what the file is.
-fn proof(head: &str, definitions: &str, main: &Compiled<'_>, shape: &Shape, code: &Code, file: &[u8]) -> String {
+/// What `main` in Heather says of a program, `whole`, and why its routine does that: a function of this `name` and a theorem.
+pub(super) fn said_of(main: &Compiled<'_>, shape: &Shape, whole: &str, name: &str, does: &str) -> String {
     let given: Vec<_> = shape.lent.iter().map(|k| k.passed("")).collect();
-    // The status comes first, and lending gives each thing back.
-    let count = given.len() + usize::from(shape.status);
-    let back: String = (0..count).map(|i| {
-        let at = match (i, i + 1 == count) { (_, true) => format!("after{}", ".snd".repeat(i)), _ => format!("after{}.fst", ".snd".repeat(i)) };
-        let lent = i.checked_sub(usize::from(shape.status)).map(|i| shape.lent[i]);
-        format!("({at}{}, ", if matches!(lent, None | Some(Lent::Memory)) { "" } else { ".thing" })
-    }).collect();
-    let back = format!("{back}(){}", ")".repeat(count));
+    let back = shape.back();
     let wrapped = shape.is_wrapped();
     let call = |page: &str, words: &str| {
         if wrapped { return format!("started({}{})", shape.first_of(page, words), given.join(", ")).replace(", )", ")") }
@@ -285,7 +307,7 @@ fn proof(head: &str, definitions: &str, main: &Compiled<'_>, shape: &Shape, code
     passed.extend(shape.lent.iter().map(|k| k.passed(", ((), ())")));
     let runs = if passed.is_empty() { runs } else { format!("{runs}({})", passed.join(", ")) };
     // What the routine gives, if `main` gets this page and was started with these words.
-    let gives = |page: &str, words: &str| format!("Native::Returns(program)(whole.routine, Native::main_given(whole.room, whole.lent, m, o), Inl({{
+    let gives = |page: &str, words: &str| format!("Native::Returns(program)({whole}.routine, Native::main_given({whole}.room, {whole}.lent, m, o), Inl({{
             let after := {};
             {back}
         }}))", call(page, words));
@@ -297,23 +319,28 @@ fn proof(head: &str, definitions: &str, main: &Compiled<'_>, shape: &Shape, code
     if shape.asks_words() { returns = format!("Native::along(λ(words: List<List<u8>>) => {}, m.has, {returns})", gives(zeros, "words")) }
     let words = if shape.asks_words() { "words" } else { "_" };
     let (returns, call) = (format!("λ o {words} {} => {returns}", if wrapped { "m" } else { "_" }), call(zeros, "words"));
-    let (each, made) = made(code, true);
-    format!("// `heather build` wrote this together with a program. It says what that file is, and
-// `heather check` proves it again.
-{head}
-namespace Proof {{
-{definitions}    fn program → Native::Program() {{ Native::program_of(whole.parts) }}
-{}
+    format!("
     // The status that `main` returns, and how the things of the program are then. `words` are its name and its arguments.
-    fn main → whole.Main {{
+    fn {name} → {whole}.Main {{
         λ {words} o => {{
             let after := {call};
             {back}
         }}
     }}
 
-    theorem does: whole.Does(main) {{ Native::Standalone::Does::mk(⟨_, Refl()⟩, {returns}) }}
+    theorem {does}: {whole}.Does({name}) {{ Native::Standalone::Does::mk(⟨_, Refl()⟩, {returns}) }}
+")
+}
 
+/// The module that says what the file is.
+fn proof(head: &str, definitions: &str, main: &Compiled<'_>, shape: &Shape, code: &Code, file: &[u8]) -> String {
+    let (each, made) = made(code, true);
+    format!("// `heather build` wrote this together with a program. It says what that file is, and
+// `heather check` proves it again.
+{head}
+namespace Proof {{
+{definitions}    fn program → Native::Program() {{ Native::program_of(whole.parts) }}
+{}{}
     // The compiler makes this code.
 {each}    // `whole.code` is `all.compiled`. Said by itself, nothing begins to work out what the tests give.
     theorem tested(ok: whole.code.ok = true): all.compiled.ok = true {{ ok }}
@@ -328,5 +355,5 @@ namespace Proof {{
     // Whoever starts the file gets what `main` says.
     theorem made: whole.Made(main, file) {{ whole.made(right, main, does, file, passes) }}
 }}
-", links(code), literal(file))
+", links(code), said_of(main, shape, "whole", "main", "does"), literal(file))
 }
