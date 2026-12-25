@@ -93,7 +93,7 @@ namespace Pages({ count: u64 }) {
     }
 
     // Two heaps with the same blocks in use have the same table, word for word.
-    theorem same_table({ s, t: Pages(count) }, { first: Nat }, { live: Blocks() }, a: Right(count, s, first, live), b: Right(count, t, first, live), i: Nat, low: i < table_end(count.toNat())): nth(t.words, i) = nth(s.words, i) {
+    theorem same_table({ s, t: Pages(count) }, { first: Nat }, { live: Blocks() }, a: Right(count, s, first, live), b: Right(count, t, first, live), i: Nat, low: i < table_end(count.toNat())): t.words.get(i) = s.words.get(i) {
         have inside: i < 512 * count.toNat() := lt_of_lt_of_le(_, _, _, low, le_trans(_, _, _, end_before(count.toNat()), size_in(count.toNat(), s.region.some)));
         have words: at(t.words, i, t.in_words(inside)) = at(s.words, i, s.in_words(inside)) := BitVec::ext_bit_at(64, _, _, λ k small => Eq::trans(bit_at_word(t.words, i, t.in_words(inside), k), same_bits(a, b, i, k, low, small).trans(bit_at_word(s.words, i, s.in_words(inside), k))));
         at_nth(t.words, i, t.in_words(inside)).trans(cong(λ(w: u64) => Some(w), _, _, words).trans(at_nth(s.words, i, s.in_words(inside)).symm))
@@ -125,8 +125,8 @@ theorem first_set_same(count: u64, word, other: (i: u64) → i < count → u64, 
     same_loop(Loop::mk(words_left(count), λ i => find_from(count, word, i)), Loop::mk(words_left(count), λ i => find_from(count, other, i)), λ i run => cong(λ(p: Pass<u64, Option<u64>>(words_left(count), i)) => Pass::fold(words_left(count), i, p, λ t _ => run(t)), _, _, look_same(count, word, other, same, i)), 0)
 }
 
-theorem same_get({ count: u64 }, { s, t: Pages(count) }, table: ∀ i: Nat, i < table_end(count.toNat()) → nth(t.words, i) = nth(s.words, i), i: u64, h, k: i.toNat() < 512 * count.toNat(), at: Nat, is: i.toNat() = at, low: at < table_end(count.toNat())): t.get(i, h) = s.get(i, k) {
-    have here: nth(t.words, i.toNat()) = nth(s.words, i.toNat()) := table(i.toNat(), eq_subst_l(λ(j: Nat) => j < table_end(count.toNat()), is, low));
+theorem same_get({ count: u64 }, { s, t: Pages(count) }, table: ∀ i: Nat, i < table_end(count.toNat()) → t.words.get(i) = s.words.get(i), i: u64, h, k: i.toNat() < 512 * count.toNat(), at: Nat, is: i.toNat() = at, low: at < table_end(count.toNat())): t.get(i, h) = s.get(i, k) {
+    have here: t.words.get(i.toNat()) = s.words.get(i.toNat()) := table(i.toNat(), eq_subst_l(λ(j: Nat) => j < table_end(count.toNat()), is, low));
     Option::some_inj(_, _, Eq::trans(at_nth(t.words, i.toNat(), t.in_words(h)), here.trans(at_nth(s.words, i.toNat(), s.in_words(k)))))
 }
 
@@ -163,7 +163,7 @@ fn first_of(count, n: u64, place: Option<u64>) → Option<u64> { if n <= 512 { i
 theorem page_word_is(count, p, i: u64, fits: (512 * count).toNat() = 512 * count.toNat(), page: p < count, low: i.toNat() < 8): (8 * p + i).toNat() = 8 * p.toNat() + i.toNat() { by omega }
 
 namespace Pages({ count: u64 }) {
-    fn SameTable(s, t: Pages(count)) → Type { ∀ i: Nat, i < table_end(count.toNat()) → nth(t.words, i) = nth(s.words, i) }
+    fn SameTable(s, t: Pages(count)) → Type { ∀ i: Nat, i < table_end(count.toNat()) → t.words.get(i) = s.words.get(i) }
 
     theorem same_used_word({ s, t: Pages(count) }, table: SameTable(s, t), p, i: u64, h: p < count, low: i.toNat() < 8): t.used_word(p, i, h, low) = s.used_word(p, i, h, low) { same_get(table, _, _, _, _, page_word_is(count, p, i, s.region.fits, h, low), used_word_low(count.toNat(), p.toNat(), i.toNat(), h, low)) }
 

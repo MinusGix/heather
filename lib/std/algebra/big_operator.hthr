@@ -119,18 +119,18 @@ theorem range_swap<A>(rel as ≈: A → A → Sort, op as ⋄: A → A → A, c:
 }
 
 // The list enumeration appends the new index at the right on each step.
-theorem range_fold<A>(rel as ≈: A → A → Sort, op as ⋄: A → A → A, m: MonoidRel<A>(rel, op), n: Nat, f: Nat → A): rangeFold(op, m.unit, n, f) ≈ MonoidRel::fold(rel, op, m, map(range(n), f)) {
+theorem range_fold<A>(rel as ≈: A → A → Sort, op as ⋄: A → A → A, m: MonoidRel<A>(rel, op), n: Nat, f: Nat → A): rangeFold(op, m.unit, n, f) ≈ MonoidRel::fold(rel, op, m, n.range().map(f)) {
     let fold := MonoidRel::fold(rel, op, m);
     match n {
         0 => m.refl(m.unit),
         k + 1 with (ih) => {
-            let xs := map(range(k), f);
+            let xs := k.range().map(f);
             let ys := [f(k)];
             let lhs := rangeFold(op, m.unit, Succ(k), f);
             let rhs := fold(xs) ⋄ fold(ys);
-            let both := map(range(Succ(k)), f);
-            let split := map_append(range(k), [k], f);
-            m.trans(lhs, rhs, fold(both), m.cong(rangeFold(op, m.unit, k, f), fold(xs), f(k), fold(ys), ih, m.sym(fold(ys), f(k), MonoidRel::fold_single(rel, op, m, f(k)))), m.sym(fold(both), rhs, m.trans(fold(both), fold(append(xs, ys)), rhs, MonoidRel::of_eq(rel, op, m, cong(fold, both, append(xs, ys), split)), MonoidRel::fold_append(rel, op, m, xs, ys))))
+            let both := Succ(k).range().map(f);
+            let split := map_append(k.range(), [k], f);
+            m.trans(lhs, rhs, fold(both), m.cong(rangeFold(op, m.unit, k, f), fold(xs), f(k), fold(ys), ih, m.sym(fold(ys), f(k), MonoidRel::fold_single(rel, op, m, f(k)))), m.sym(fold(both), rhs, m.trans(fold(both), fold(xs ++ ys), rhs, MonoidRel::of_eq(rel, op, m, cong(fold, both, xs ++ ys, split)), MonoidRel::fold_append(rel, op, m, xs, ys))))
         },
     }
 }

@@ -49,13 +49,13 @@ namespace Native {
     fn edges(first: Nat, params: List<Ty>) → Edges { Edges::mk(first, after_params(params)(first)) }
 
     // The return address counts as a kept place, besides those of the convention.
-    fn edges_for(v: Convention, params: List<Ty>) → Edges { edges(Succ(len(v.kept)), params) }
+    fn edges_for(v: Convention, params: List<Ty>) → Edges { edges(Succ(v.kept.len()), params) }
 
     // Where the words are at the start, and where they have to be for each way to return.
     // This is seen from inside.
-    fn known_first(v: Convention, x: Edges) → Know() { from_word(append(v.kept, v.args))(x.out)(0) }
+    fn known_first(v: Convention, x: Edges) → Know() { from_word(v.kept ++ v.args)(x.out)(0) }
 
-    fn known_last(v: Convention, x: Edges, ways: Ways()) → Nat → Know() { λ l => append(from_word(v.kept)(x.first)(0), from_word(v.results)(after_params(nth_way(ways)(l))(0))(x.out)) }
+    fn known_last(v: Convention, x: Edges, ways: Ways()) → Nat → Know() { λ l => from_word(v.kept)(x.first)(0) ++ from_word(v.results)(after_params(nth_way(ways)(l))(0))(x.out) }
 
     // The buffers with these numbers may change.
     fn changing(areas: List<Nat>) → Nat → Bool { λ i => within(i, areas) }
@@ -93,7 +93,7 @@ namespace Native {
     fn select_all(sums: Routine → Summary, may: Nat → Bool, told: Nat → Option<Homes()>, all: List<BitVec(8)>, x: Edges, params: List<Ty>, ways: Ways(), code: Native::Code(ways, Table::of_list(params))) → Picked {
         let few := few_of(params);
         let p := select_code(sums, few, may, all, code)(no_access, x.out + most_words(ways), few, Nil, param_descs(x, params), Nil, ways_back(x.out, few, told));
-        Picked::mk(p.ok, and_then(p.fits, as_told(len(ways))(told, mark_at(p.wrote))), p.code, p.wrote)
+        Picked::mk(p.ok, and_then(p.fits, as_told(ways.len())(told, mark_at(p.wrote))), p.code, p.wrote)
     }
 
     // The flow for a routine, with its plan tested.
@@ -107,7 +107,7 @@ namespace Native {
 
     // There are places for all arguments and results, and `rax` is free for saying which
     // way the routine returned.
-    fn has_places(v: Convention, params: List<Ty>, ways: Ways()) → Bool { and_then(leb(after_params(params)(0), len(v.args)), and_then(leb(most_words(ways), len(v.results)), and_then(clear_of(0, v.kept), way(many_ways(ways), clear_of(0, v.results), true)))) }
+    fn has_places(v: Convention, params: List<Ty>, ways: Ways()) → Bool { and_then(leb(after_params(params)(0), v.args.len()), and_then(leb(most_words(ways), v.results.len()), and_then(clear_of(0, v.kept), way(many_ways(ways), clear_of(0, v.results), true)))) }
 
     // How many words there are, with those of the results.
     fn words_of(x: Edges, ways: Ways(), c: WordFlow()) → Nat { larger_of(x.out + most_words(ways), flow_top(c)) }
@@ -128,11 +128,11 @@ namespace Native {
 
     // The code that needs no plan. It takes the kept words and the arguments to their
     // slots, which come after `up` others, and brings back what the caller wants.
-    fn unplanned(up: Nat, conv: Routine → Convention, v: Convention, x: Edges, ways: Ways(), c: WordFlow()) → PlaceFlow() { run_all(take(up, append(v.kept, v.args))(x.out, 0), in_slots(up, conv, words_of(x, ways, c), c)(λ l => native::machine::slots::Native::bring(up, known_last(v, x, ways)(l)))) }
+    fn unplanned(up: Nat, conv: Routine → Convention, v: Convention, x: Edges, ways: Ways(), c: WordFlow()) → PlaceFlow() { run_all(take(up, v.kept ++ v.args)(x.out, 0), in_slots(up, conv, words_of(x, ways, c), c)(λ l => native::machine::slots::Native::bring(up, known_last(v, x, ways)(l)))) }
 
     // It asks nothing of the program. The places in the conventions have to be different
     // ones, with `m` slots in all.
-    fn unplanned_ok(up, n, m: Nat, conv: Routine → Convention, v: Convention, c: WordFlow()) → Bool { and_then(can_take(up, n, m, append(v.kept, v.args)), and_then(places_apart(up, n, m, append(v.kept, v.results)), all_callable(up, n, m, conv, c))) }
+    fn unplanned_ok(up, n, m: Nat, conv: Routine → Convention, v: Convention, c: WordFlow()) → Bool { and_then(can_take(up, n, m, v.kept ++ v.args), and_then(places_apart(up, n, m, v.kept ++ v.results), all_callable(up, n, m, conv, c))) }
 
     // A plan, and how many slots of its own the routine has with it.
     struct Planned {
@@ -160,7 +160,7 @@ namespace Native {
     fn stack_by(o: AluOp, n: Nat) → List<Instr> { way(same(n, 0), Nil, [Instr::arithmetic(Arithmetic::alu(o, Size::b64, Ndd::inPlace(RmwOperands::reg(Reg::low(Size::b64, Gpr::rsp), RegMemImm::imm(BitVec::ofNat(8 * n)))), FlagEffect::set))]) }
 
     // The end of the routine for each way to return.
-    fn return_code(n: Nat, many: Bool, k: Nat) → List<Instr> { append(way(many, [Instr::move(Move::mov(Size::b32, TwoOperands::reg(Reg::low(Size::b32, Gpr::rax), RegMemImm::imm(BitVec::ofNat(k)))))], Nil), append(stack_by(AluOp::add, n), [Asm::ret])) }
+    fn return_code(n: Nat, many: Bool, k: Nat) → List<Instr> { way(many, [Instr::move(Move::mov(Size::b32, TwoOperands::reg(Reg::low(Size::b32, Gpr::rax), RegMemImm::imm(BitVec::ofNat(k)))))], Nil) ++ stack_by(AluOp::add, n) ++ [Asm::ret] }
 
     // The returns from way `k` on, for this many ways.
     fn returns(n: Nat, many: Bool, count: Nat) → Nat → List<List<AsmLine>> {
@@ -183,7 +183,7 @@ namespace Native {
     fn all_lines(rs: List<List<AsmLine>>) → List<AsmLine> {
         match rs {
             Nil => Nil,
-            Cons(r, _) with (rest) => append(r, rest)
+            Cons(r, _) with (rest) => r ++ rest
         }
     }
 
@@ -197,18 +197,18 @@ namespace Native {
         let rs := returns(n, many, count)(0);
         let rows := ordered(flow);
         let s := starts_of(step_sizing, rows)(size);
-        append(start, append(stand(step_coding(at_), rows, s, starts(rs)(s.end), size), all_lines(rs)))
+        start ++ stand(step_coding(at_), rows, s, starts(rs)(s.end), size) ++ all_lines(rs)
     }
 
-    fn routine_lines(at_: Site, f: Finished, ways: Ways()) → List<AsmLine> { whole_lines(at_, f.slots, f.flow, many_ways(ways), len(ways)) }
+    fn routine_lines(at_: Site, f: Finished, ways: Ways()) → List<AsmLine> { whole_lines(at_, f.slots, f.flow, many_ways(ways), ways.len()) }
 
     // How long it is, wherever it lies.
-    fn routine_size(f: Finished, ways: Ways()) → Nat { (starts_of(step_sizing, ordered(f.flow))(code_size(lines_of(stack_by(AluOp::sub, f.slots))))).end + code_size(all_lines(returns(f.slots, many_ways(ways), len(ways))(0))) }
+    fn routine_size(f: Finished, ways: Ways()) → Nat { (starts_of(step_sizing, ordered(f.flow))(code_size(lines_of(stack_by(AluOp::sub, f.slots))))).end + code_size(all_lines(returns(f.slots, many_ways(ways), ways.len())(0))) }
 
     theorem flow_sized(at_: Site, flow: PlaceFlow(), k: Nat, out: Nat → Nat): k + code_size(stand(step_coding(at_), ordered(flow), starts_of(step_sizing, ordered(flow))(k), out, k)) = (starts_of(step_sizing, ordered(flow))(k)).end { rows_sized(step_coding(at_), λ i k => step_sized(at_, i, k), λ t => Refl(), ordered(flow))(k, _) }
 
     theorem routine_sized(at_: Site, f: Finished, ways: Ways()): code_size(routine_lines(at_, f, ways)) = routine_size(f, ways) {
         let size := code_size(lines_of(stack_by(AluOp::sub, f.slots)));
-        size_append(_, _).trans(map_eq(λ(n: Nat) => size + n, _, _, size_append(_, _)).trans(add_assoc_r(size, _, _).trans(map_eq(λ(n: Nat) => n + code_size(all_lines(returns(f.slots, many_ways(ways), len(ways))(0))), _, _, flow_sized(at_, f.flow, size, _)))))
+        size_append(_, _).trans(map_eq(λ(n: Nat) => size + n, _, _, size_append(_, _)).trans(add_assoc_r(size, _, _).trans(map_eq(λ(n: Nat) => n + code_size(all_lines(returns(f.slots, many_ways(ways), ways.len())(0))), _, _, flow_sized(at_, f.flow, size, _)))))
     }
 }

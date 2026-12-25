@@ -31,6 +31,7 @@ import x86::Thread::Machine::Words;
 import x86::Thread::Shows;
 import x86::Thread::Tree;
 import x86::Thread::View;
+import x86::Std::List::{ List::filter };
 
 // A walk reads an entry of the tables, or marks one.
 inductive WalkEvent(t: Tables, e: MemEvent) {

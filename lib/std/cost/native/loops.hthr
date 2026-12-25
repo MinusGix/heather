@@ -3,15 +3,15 @@
 // In `lower_bound` (time.hthr) only one thing can't be read off the code: how many rounds the
 // loop makes. So whoever wants a bound says it, as a function of the variables of the loop:
 //
-//     rounds(width(n), λ lo hi => width(hi - lo))
+//     rounds(n.width(), λ lo hi => (hi - lo).width())
 //
 // That is at most as many as `n` has binary digits, and from `lo` and `hi` on as many as
 // `hi - lo` has. `Ensures` goes through the code and works out what has to be shown for that:
 //
-//     at the start                     width(n - 0) <= width(n)
+//     at the start                     (n - 0).width() <= n.width()
 //     if lo < hi && hi <= n,
-//         and xs[m] < c                width(hi - (m + 1)) < width(hi - lo)
-//         and not                      width(m - lo) < width(hi - lo)
+//         and xs[m] < c                (hi - (m + 1)).width() < (hi - lo).width()
+//         and not                      (m - lo).width() < (hi - lo).width()
 //
 // A loop in a loop is said after the one around it, and what is said of it holds in each round.
 import self::time;

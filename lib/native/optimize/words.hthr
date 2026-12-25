@@ -5,7 +5,7 @@ import std::core::option::{ Option::map };
 import std::num::nat;
 import std::word;
 import std::data::bitvec::core;
-import std::data::list::list::{ map };
+import std::data::list::list::{ List::map };
 import native::table;
 import native::value;
 import native::scope;
@@ -43,19 +43,19 @@ namespace Native {
             fn joined(xs: List<Text()>) → Text() {
                 match xs {
                     Nil => Nil,
-                    Cons(x, _) with (ih) => append(x, ih)
+                    Cons(x, _) with (ih) => x ++ ih
                 }
             }
 
             fn for_all<A, B>(xs: List<A>, f: A → List<B>) → List<B> {
                 match xs {
                     Nil => Nil,
-                    Cons(x, _) with (ih) => append(f(x), ih)
+                    Cons(x, _) with (ih) => f(x) ++ ih
                 }
             }
 
             fn nth_text(xs: List<Text()>, n: Nat) → Text() {
-                match nth(xs, n) {
+                match xs.get(n) {
                     None => b"_",
                     Some(x) => x
                 }
@@ -124,7 +124,7 @@ namespace Native {
                     Nil => Nil,
                     Cons(x, rest) with (ih) => match rest {
                         Nil => x,
-                        Cons(_, _) => append(x, append(b", ", ih))
+                        Cons(_, _) => x ++ b", " ++ ih
                     }
                 }
             }
@@ -172,16 +172,16 @@ namespace Native {
                     fold_lanes(_, _) => called(b"Lanes::together", xs),
                     compare_lanes(k, _) => between(compare_sign(k), xs),
                     logic_lanes(k) => between(logic_sign(k), xs),
-                    invert_lanes => append(b"!", nth_text(xs, 0)),
+                    invert_lanes => b"!" ++ nth_text(xs, 0),
                     any_lane => called(b"Lanes::any", xs),
                     lane_bits(_) => called(b"Lanes::bits", xs),
                     mask_lanes(_) => called(b"Lanes::masks", xs),
                     store_lanes(_) => called(b"Lanes::store", xs),
                     pair_lanes(_) => called(b"pairs", xs),
                     long_products => between(b" * ", xs),
-                    shorter_lanes(_, w) => append(nth_text(xs, 0), append(b".resize(", append(number_shown(bits(w)), b")"))),
-                    shift_lanes(k, c, _) => append(nth_text(xs, 0), append(shift_sign(k), number_shown(c))),
-                    lane_at(i, _) => append(nth_text(xs, 0), append(b".lane(", append(number_shown(i), b")"))),
+                    shorter_lanes(_, w) => nth_text(xs, 0) ++ b".resize(" ++ number_shown(bits(w)) ++ b")",
+                    shift_lanes(k, c, _) => nth_text(xs, 0) ++ shift_sign(k) ++ number_shown(c),
+                    lane_at(i, _) => nth_text(xs, 0) ++ b".lane(" ++ number_shown(i) ++ b")",
                     gather_lanes(_) => called(b"lanes", xs)
                 }
             }
@@ -204,7 +204,7 @@ namespace Native {
                     }, xs),
                     logic(k) => between(logic_sign(k), xs),
                     high_product => called(b"high_product", xs),
-                    invert => append(b"!", nth_text(xs, 0)),
+                    invert => b"!" ++ nth_text(xs, 0),
                     select(_) => joined([b"if ", nth_text(xs, 0), b" { ", nth_text(xs, 1), b" } else { ", nth_text(xs, 2), b" }"]),
                     resize(_, w) => joined([nth_text(xs, 0), b".as_u", number_shown(bits(w)), b"()"]),
                     signed_resize(_, w) => joined([nth_text(xs, 0), b".as_i", number_shown(bits(w)), b"()"]),
@@ -259,7 +259,7 @@ namespace Native {
 
             fn held_shown(m: Nat) → Text() {
                 match m / 10000 {
-                    Zero => append(b"v", number_shown(m)),
+                    Zero => b"v" ++ number_shown(m),
                     Succ(p) => joined([b"v", number_shown(m % 10000), b"_", number_shown(p + 1)])
                 }
             }
@@ -298,9 +298,9 @@ namespace Native {
                     Succ(_) with (inner) => |style, n| match Table::get(G.classes, Graph::root(facts(), G, before_stores(G, 100)(n))) {
                         None => b"_",
                         Some(c) => or_text(constant_shown(c.ty, (facts()).only(c.ty, c.known)), match c.first {
-                            Some(f) => style(f.op, map(f.args, inner(part_shown))),
+                            Some(f) => style(f.op, f.args.map(inner(part_shown))),
                             None => match c.held {
-                                Some(m) => or_text(nth(names, m), held_shown(m)),
+                                Some(m) => or_text(names.get(m), held_shown(m)),
                                 None => b"_"
                             }
                         })
@@ -352,7 +352,7 @@ namespace Native {
             }
 
             // An operation on classes, as one would write it.
-            fn node_shown(names: List<Text()>, G: Graph(facts()), f: Node) → Text() { op_shown(f.op, map(f.args, class_shown(names, G, 4)(part_shown))) }
+            fn node_shown(names: List<Text()>, G: Graph(facts()), f: Node) → Text() { op_shown(f.op, f.args.map(class_shown(names, G, 4)(part_shown))) }
         }
     }
 }

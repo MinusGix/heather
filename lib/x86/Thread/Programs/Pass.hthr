@@ -66,7 +66,7 @@ namespace Pass {
     // Whether all of it was taken.
     fn whole(answer: Answer<Bits(64)>, t: List<Byte>) → Bool {
         match answer {
-            Answer::did(n) => beq(n.toNat(), len(t)),
+            Answer::did(n) => beq(n.toNat(), List::len(t)),
             _ => false
         }
     }
@@ -266,9 +266,9 @@ namespace Pass {
         each(_)
     }
 
-    theorem text_length(a: Linux::Reply, n: Nat): len(a.text(n)) = n { SendAll::len_is(a.text(n)).trans(Linux::firsts_length(a.bytes, n)) }
+    theorem text_length(a: Linux::Reply, n: Nat): List::len(a.text(n)) = n { SendAll::len_is(a.text(n)).trans(Linux::firsts_length(a.bytes, n)) }
 
-    theorem follow_some(t: List<Byte>, input: In, out: Out, some: 0 < len(t)): follow(Answer::did(t), input, out) = goes_on(t, input, Out::send(out, t)) {
+    theorem follow_some(t: List<Byte>, input: In, out: Out, some: 0 < List::len(t)): follow(Answer::did(t), input, out) = goes_on(t, input, Out::send(out, t)) {
         match t generalizing (some) {
             Nil => false_elim(by omega),
             Cons(_, _) => Refl()

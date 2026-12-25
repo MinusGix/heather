@@ -6,7 +6,7 @@ import native::forms;
 // The first place in a sorted list that isn't below `c`. Each test in the loop halves what is left,
 // so for a random `c` it goes either way. With the mark there is no jump for it.
 // `hi <= n` always holds, and is there for the optimizer too, which says so in its report.
-fn search(xs: List<u32>, n: u64, c: u32, fits: n.toNat() <= len(xs)) → u64 {
+fn search(xs: List<u32>, n: u64, c: u32, fits: n.toNat() <= xs.len()) → u64 {
     let mut lo = 0;
     let mut hi = n;
     while lo < hi && hi <= n {
@@ -23,7 +23,7 @@ fn search(xs: List<u32>, n: u64, c: u32, fits: n.toNat() <= len(xs)) → u64 {
 fn search::native → Native(search) { by read }
 
 // The same without it. The chosen word says from where the next round loads, so it is a jump.
-fn search_plain(xs: List<u32>, n: u64, c: u32, fits: n.toNat() <= len(xs)) → u64 {
+fn search_plain(xs: List<u32>, n: u64, c: u32, fits: n.toNat() <= xs.len()) → u64 {
     let mut lo = 0;
     let mut hi = n;
     while lo < hi && hi <= n {
@@ -41,7 +41,7 @@ fn search_plain::native → Native(search_plain) { by read }
 
 // The mark changes nothing for proofs. In the arm `omega` knows `i < n`, and the function is the
 // same as without the mark.
-fn next_or_first(xs: List<u64>, n, i: u64, fits: n.toNat() <= len(xs), some: 0 < n) → u64 {
+fn next_or_first(xs: List<u64>, n, i: u64, fits: n.toNat() <= xs.len(), some: 0 < n) → u64 {
     if Native::unguessable(i < n) { xs[i] } else { xs[0] }
 }
 
@@ -57,7 +57,7 @@ fn below_ten::native → Native(below_ten) { by read }
 // allowed there.
 fn loaded(xs: List<u64>, i: u64, use: Bool) → u64 {
     if Native::unguessable(use == true) {
-        if i.toNat() < len(xs) { xs[i] } else { 1 }
+        if i.toNat() < xs.len() { xs[i] } else { 1 }
     } else {
         0
     }
@@ -66,7 +66,7 @@ fn loaded(xs: List<u64>, i: u64, use: Bool) → u64 {
 fn loaded::native → Native(loaded) { by read }
 
 // The second part costs enough for a jump of its own, but the first one can't be guessed.
-fn either(xs: List<u32>, n: u64, lo, hi: u32, fits: n.toNat() <= len(xs)) → u32 {
+fn either(xs: List<u32>, n: u64, lo, hi: u32, fits: n.toNat() <= xs.len()) → u32 {
     let mut t: u32 = 0;
     for i in n {
         if Native::unguessable(xs[i] < lo) || hi < ((xs[i] ⊕ (xs[i] >> 7)) + 5) {

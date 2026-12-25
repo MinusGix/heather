@@ -47,14 +47,14 @@ fn incremental(g: CCGraph) → Option<IncrementalCC<ProofEdge>> {
 
 fn inc_violated(f: UnionFind, d: HGNeq) → Bool { uf_connected(f, d.lhs, d.rhs) }
 
-fn inc_clash(neqs: List<HGNeq>, f: BacktrackUnionFind<ProofEdge>) → Option<UfConflict<ProofEdge, HGNeq>> { Option::map(find(neqs, inc_violated(f.current.forest)), |d: HGNeq| UfConflict::mk(UfEdge::mk(d.lhs, d.rhs, d), uf_path(buf_proof(f.current, d.lhs), d.lhs, d.rhs, Nil))) }
+fn inc_clash(neqs: List<HGNeq>, f: BacktrackUnionFind<ProofEdge>) → Option<UfConflict<ProofEdge, HGNeq>> { Option::map(neqs.find(inc_violated(f.current.forest)), |d: HGNeq| UfConflict::mk(UfEdge::mk(d.lhs, d.rhs, d), uf_path(buf_proof(f.current, d.lhs), d.lhs, d.rhs, Nil))) }
 
 // The caller supplies the handle of the temporary assumption. Keep the
 // existing proof indices stable when extending the snapshot for replay.
 fn inc_assume(g: CCGraph, u: IncrementalCC<ProofEdge>, e: HGEq) → Option<Pair<CCGraph, IncrementalCC<ProofEdge>>> {
-    match inc_given(cc_checkpoint(u), e, len(g.eqs)) {
+    match inc_given(cc_checkpoint(u), e, g.eqs.len()) {
         None => None,
-        Some(v) => Some((g with { eqs = append(g.eqs, [e]) }, cc_close(v, inc_cong))),
+        Some(v) => Some((g with { eqs = g.eqs ++ [e] }, cc_close(v, inc_cong))),
     }
 }
 
@@ -78,6 +78,6 @@ fn inc_goal_with(r: HGRefs, g: CCGraph, f: BacktrackUnionFind<ProofEdge>, goal: 
 fn incremental_cc(h: ReplayHost, r: HGRefs, s: List<EngineSNode>, g: CCGraph, goal: HGExpr, a, b: Nat) → Option<HGExpr> {
     match incremental(g) {
         None => None,
-        Some(u) => inc_goal_with(r, g, u.forest, goal, a, b, |x: Nat, y: Nat| forest_replay(h, r, s, g, u.forest, x, y, Succ(len(g.nodes)))),
+        Some(u) => inc_goal_with(r, g, u.forest, goal, a, b, |x: Nat, y: Nat| forest_replay(h, r, s, g, u.forest, x, y, Succ(g.nodes.len()))),
     }
 }

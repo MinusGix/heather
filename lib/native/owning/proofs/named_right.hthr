@@ -274,7 +274,7 @@ namespace Places {
 
         theorem from_none<A>(o: Option<Nat>, d: A, f: Nat → A, h: o == None): from_arg(o, d, f) == d { mapped(|o: Option<Nat>| from_arg(o, d, f), h) }
 
-        theorem len_each<A, B>(f: A → B, xs: List<A>): len(each(f, xs)) == len(xs) {
+        theorem len_each<A, B>(f: A → B, xs: List<A>): each(f, xs).len() == xs.len() {
             match xs {
                 Nil => Refl(),
                 Cons(_, _) with (ih) => mapped(|n: Nat| Succ(n), ih)
@@ -319,7 +319,7 @@ namespace Places {
 
         theorem same_count(n: Nat → Nat, c: Call, b: List<Pair<Nat, Nat>>): count(with_names(n, c, b)) == count(c) { len_each(n, c.lent) }
 
-        theorem same_sources(n: Nat → Nat, c: Call, b: List<Pair<Nat, Nat>>): sources(with_names(n, c, b)) == sources(c) { mapped(|m: Nat| len(each(n, c.passed)) + m + m, len_each(n, c.lent)).trans(mapped(|m: Nat| m + count(c) + count(c), len_each(n, c.passed))) }
+        theorem same_sources(n: Nat → Nat, c: Call, b: List<Pair<Nat, Nat>>): sources(with_names(n, c, b)) == sources(c) { mapped(|m: Nat| each(n, c.passed).len() + m + m, len_each(n, c.lent)).trans(mapped(|m: Nat| m + count(c) + count(c), len_each(n, c.passed))) }
 
         theorem same_sent<A>(n: Nat → Nat, c: Call, b: List<Pair<Nat, Nat>>, d: A, z: Source, f, g: Nat → A, h: (a: Nat) → f(n(a)) == g(a)): from_arg(sent_as(with_names(n, c, b), z), d, f) == from_arg(sent_as(c, z), d, g) {
             Eq::trans(match z {

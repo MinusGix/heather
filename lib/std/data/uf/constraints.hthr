@@ -19,12 +19,12 @@ import std::tactic::ground;
 // The list of a class of lists. A number outside has none.
 fn ClassValues::items<R, A>(s: ClassValues<R, List<A>>, i: ℕ) → List<A> { Option::unwrap_or(s.get(i), Nil) }
 
-theorem ClassValues::items_empty<R, A>(n, i: ℕ): (ClassValues::of<R, List<A>>(replicate(n, Nil))).items(i) = Nil {
-    Eq::trans(cong(λ o => Option::unwrap_or(o, Nil), _, _, ClassValues::get_of<R, List<A>>(replicate(n, Nil), i)), {
+theorem ClassValues::items_empty<R, A>(n, i: ℕ): (ClassValues::of<R, List<A>>(List::replicate(n, Nil))).items(i) = Nil {
+    Eq::trans(cong(λ o => Option::unwrap_or(o, Nil), _, _, ClassValues::get_of<R, List<A>>(List::replicate(n, Nil), i)), {
         if inside: i < n {
             by rw(nth_replicate(Nil<A>, n, i, inside))
         } else {
-            by rw(nth_past_end(replicate(n, Nil<A>), i, {
+            by rw(nth_past_end(List::replicate(n, Nil<A>), i, {
                 rw(len_replicate(n, Nil<A>));
                 by omega
             }))
@@ -138,7 +138,7 @@ namespace Watched<R, D> {
         }
     }
 
-    theorem empty(n: ℕ): Watched(ClassValues::of<R, List<UfEdge<D>>>(replicate(n, Nil)), Nil) {
+    theorem empty(n: ℕ): Watched(ClassValues::of<R, List<UfEdge<D>>>(List::replicate(n, Nil)), Nil) {
         Watched {
             inside: λ _ none => match none {},
             apart: λ _ none => match none {},
@@ -231,7 +231,7 @@ struct Constraints<R, D> {
 
 namespace Constraints<R, D> {
     // `n` numbers, without equalities and pairs.
-    fn new(n: ℕ) → Constraints<R, D> { Constraints { rows: ClassValues::of(replicate(n, Nil)), pairs: Nil, right: Squash::mk(Watched::empty(n)) } }
+    fn new(n: ℕ) → Constraints<R, D> { Constraints { rows: ClassValues::of(List::replicate(n, Nil)), pairs: Nil, right: Squash::mk(Watched::empty(n)) } }
 
     fn size(s: Constraints<R, D>) → ℕ { s.rows.size() }
 
@@ -255,7 +255,7 @@ namespace Constraints<R, D> {
     }
 
     // The first pair of a list that the equalities join.
-    fn clash(s: Equalities<R>, pairs: List<UfEdge<D>>) → Option<UfEdge<D>> { find(pairs, λ d => s.equal(d.a, d.b)) }
+    fn clash(s: Equalities<R>, pairs: List<UfEdge<D>>) → Option<UfEdge<D>> { pairs.find(λ d => s.equal(d.a, d.b)) }
 
     fn joined(s: Constraints<R, D>, a, b: ℕ, reason: R, in_a: a < s.size(), in_b: b < s.size(), clear: clash(s.classes().add(a, b, reason), s.rows.items(a)) = None) → Constraints<R, D> {
         Constraints { rows: s.rows.join_items(a, b, reason), pairs: s.pairs, right: squash_map(s.right, λ w => Watched::joined(w, reason, in_a, in_b, list_find_none(_, _, clear))) }

@@ -191,7 +191,7 @@ fn remove_row_id(id: Nat, rows: List<Row>) → List<Row> {
 
 fn is_le_row(unitOnly: Bool, r: Row) → Bool {
     match r.atom {
-        CLe(p) => either(neg(unitOnly), same(len(p.terms), 1)),
+        CLe(p) => either(neg(unitOnly), same(p.terms.len(), 1)),
         CEq(_) => false,
         CNe(_) => false,
         CDvd(_, _) => false,
@@ -199,9 +199,9 @@ fn is_le_row(unitOnly: Bool, r: Row) → Bool {
     }
 }
 
-fn extract_unit_le_rows(rows: List<Row>, acc: List<Row>) → List<Row> { engine_append(engine_reverse(acc), filter(rows, is_le_row(true))) }
+fn extract_unit_le_rows(rows: List<Row>, acc: List<Row>) → List<Row> { engine_append(engine_reverse(acc), rows.filter(is_le_row(true))) }
 
-fn extract_le_rows(rows: List<Row>, acc: List<Row>) → List<Row> { engine_append(engine_reverse(acc), filter(rows, is_le_row(false))) }
+fn extract_le_rows(rows: List<Row>, acc: List<Row>) → List<Row> { engine_append(engine_reverse(acc), rows.filter(is_le_row(false))) }
 
 fn find_eq_matching(p: CPoly, rows: List<Row>) → Option<Pair<Nat, Bool>> {
     match rows {
@@ -410,7 +410,7 @@ fn decode_fuel(fuel: Nat, ws: List<Nat>, acc_rev: List<CStep>, max_id: Nat) → 
     }
 }
 
-fn cs_decode_steps_go(ws: List<Nat>, acc_rev: List<CStep>, max_id: Nat) → Option<Pair<List<CStep>, Nat>> { decode_fuel(len(ws), ws, acc_rev, max_id) }
+fn cs_decode_steps_go(ws: List<Nat>, acc_rev: List<CStep>, max_id: Nat) → Option<Pair<List<CStep>, Nat>> { decode_fuel(ws.len(), ws, acc_rev, max_id) }
 
 fn cs_rows_to_db(rows: List<Row>) → NatMap<CAtom> {
     match rows {
@@ -642,7 +642,7 @@ fn cs_push_rows(n_vars: Nat, rows: List<Row>, acc_rev: List<Nat>) → Option<Lis
 
 fn cs_serialize_rows(n_vars: Nat, rows: List<Row>, next_id: Nat) → Option<List<Nat>> {
     let lin := filter_no_or(rows);
-    let hdr_rev: List<Nat> := [0, len(lin), next_id, 0, 0, 0, 0, 0];
+    let hdr_rev: List<Nat> := [0, lin.len(), next_id, 0, 0, 0, 0, 0];
     cs_push_rows(n_vars, lin, hdr_rev)
 }
 
@@ -1698,7 +1698,7 @@ fn dvd_elim_against(r1: Row, d: Nat, p1: CPoly, v: Nat, c1: Int, scan: List<Row>
                                 };
                                 let p_new = comb(OfNat(1), p2, k, p1);
                                 let p_red = poly_mod_pos(d, p_new);
-                                match both(both(neg(is_zero(p_red)), leb(len(p_red.terms), 5)), neg(has_dvd_poly_mod(all, d, p_red))) {
+                                match both(both(neg(is_zero(p_red)), leb(p_red.terms.len(), 5)), neg(has_dvd_poly_mod(all, d, p_red))) {
                                     true => Some((Row::mk(nid, CDvd(d, p_new)), SCombDvd(nid, d, OfNat(1), r2.id, k, r1.id))),
                                     false => ih(r1, d, p1, v, c1, all, nid),
                                 }
@@ -2316,7 +2316,7 @@ fn try_eq_exact_mod_one(r: Row, p: CPoly, unit_les: List<Row>, le_rows: List<Row
                 true => DvdCutOut::mk(rows, steps_rev, nid, false),
                 false => {
                     let p_rem = comb(OfNat(1), p, NegSucc(0), linear_scale(q_poly, OfNat(g)));
-                    match both(both(neg(is_zero(p_rem)), leb(len(p_rem.terms), 2)), neg(has_eq_poly(rows, p_rem))) {
+                    match both(both(neg(is_zero(p_rem)), leb(p_rem.terms.len(), 2)), neg(has_eq_poly(rows, p_rem))) {
                         false => DvdCutOut::mk(rows, steps_rev, nid, false),
                         true => {
                             let id_d0 = nid;
@@ -2561,12 +2561,12 @@ fn solveDivisibility(ih: Retry, split_budget: Nat, norm: NormOut) → SearchRes 
 
 fn cutsat_solve(fuel: Nat, split_budget: Nat, rows: List<Row>, nid: Nat) → SearchRes {
     match fuel generalizing (split_budget, rows, nid) {
-        Zero => match leb(len(rows), 256) {
+        Zero => match leb(rows.len(), 256) {
             false => Unknown([99, 117, 116, 115, 97, 116, 58, 32, 114, 111, 119, 32, 108, 105, 109, 105, 116, 32, 101, 120, 99, 101, 101, 100, 101, 100]),
             true => Unknown([99, 117, 116, 115, 97, 116, 58, 32, 115, 101, 97, 114, 99, 104, 32, 102, 117, 101, 108, 32, 101, 120, 104, 97, 117, 115, 116, 101, 100]),
         },
         Succ(fl) with (ih) => {
-            match leb(len(rows), 256) {
+            match leb(rows.len(), 256) {
                 false => Unknown([99, 117, 116, 115, 97, 116, 58, 32, 114, 111, 119, 32, 108, 105, 109, 105, 116, 32, 101, 120, 99, 101, 101, 100, 101, 100]),
                 true => {
                     let norm = normalize_rows(rows, [], [], nid);

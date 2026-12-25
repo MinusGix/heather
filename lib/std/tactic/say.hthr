@@ -6,7 +6,7 @@ import std::text::string;
 //
 //     fn half(n: Nat, h: OrSay(n % 2 = 0, (n, " has to be even")) := by compute) → Nat { n / 2 }
 //
-// So `half(7)` says that 7 has to be even, and `half(2 * k)` says it of `2 * k`. Nothing
+// So `7.half()` says that 7 has to be even, and `(2 * k).half()` says it of `2 * k`. Nothing
 // is known of `k` there, so a message should say what is needed, and not what is wrong.
 //
 // `why` can be a string, a pair, a list, or a `Part`. Anything else is shown as the

@@ -202,7 +202,7 @@ namespace Native {
             }
         }
 
-        theorem all_append<A>(P: A → Sort, xs, ys: List<A>): AllOf(P, xs) → AllOf(P, ys) → AllOf(P, append(xs, ys)) {
+        theorem all_append<A>(P: A → Sort, xs, ys: List<A>): AllOf(P, xs) → AllOf(P, ys) → AllOf(P, xs ++ ys) {
             match xs {
                 Nil => |_, b| b,
                 Cons(_, _) with (ih) => |a, b| (a.fst, ih(a.snd, b))
@@ -210,7 +210,7 @@ namespace Native {
         }
 
         // The arguments in this order, and in the other if that is the same.
-        fn both_orders<R>(o: Op, ns: List<Nat>, then: List<Nat> → List<R>) → List<R> { one_of(commutes(o), append(then(ns), then(turned(ns))), then(ns)) }
+        fn both_orders<R>(o: Op, ns: List<Nat>, then: List<Nat> → List<R>) → List<R> { one_of(commutes(o), then(ns) ++ then(turned(ns)), then(ns)) }
 
         fn as_op<R>(o: Op, f: Node, q: Option<o == f.op>, then: List<Nat> → List<R>) → List<R> {
             match q {
@@ -223,7 +223,7 @@ namespace Native {
         fn ways<R>(o: Op, then: List<Nat> → List<R>, fs: List<Node>) → List<R> {
             match fs {
                 Nil => Nil,
-                Cons(f, _) with (ih) => append(as_op(o, f, same_op(o, f.op), then), ih)
+                Cons(f, _) with (ih) => as_op(o, f, same_op(o, f.op), then) ++ ih
             }
         }
 
@@ -273,7 +273,7 @@ namespace Native {
         fn RightFor<R>(g: Table<Value>, P: R → Sort, o: Op, w: Value, then: List<Nat> → List<R>) → Sort { (ns: List<Nat>) → NodeIs(g, Node::mk(o, ns), w) → AllOf(P, then(ns)) }
 
         theorem both_orders_are<R>(g: Table<Value>, P: R → Sort, o: Op, w: Value, then: List<Nat> → List<R>, k: RightFor(g, P, o, w, then), ns: List<Nat>, i: NodeIs(g, Node::mk(o, ns), w)): AllOf(P, both_orders(o, ns, then)) {
-            let go: (b: Bool) → commutes(o) == b → AllOf(P, one_of(b, append(then(ns), then(turned(ns))), then(ns))) = |b| match b {
+            let go: (b: Bool) → commutes(o) == b → AllOf(P, one_of(b, then(ns) ++ then(turned(ns)), then(ns))) = |b| match b {
                 true => |q| all_append(P, then(ns), then(turned(ns)))(k(ns, i), k(turned(ns), node_turned(g, o, ns, w)(q, i))),
                 false => |_| k(ns, i)
             };

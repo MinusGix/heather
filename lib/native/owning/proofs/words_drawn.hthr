@@ -61,7 +61,7 @@ namespace Native {
             }
         }
 
-        theorem lanes_there(k: LaneTy, xs: List<In_lane(k)>): map(map(xs, from_lane(k)), to_lane(k)) == xs {
+        theorem lanes_there(k: LaneTy, xs: List<In_lane(k)>): xs.map(from_lane(k)).map(to_lane(k)) == xs {
             match xs {
                 Nil => Refl(),
                 Cons(x, xs) with (ih) => cong_cons(_, x, _, xs, lane_back(k, x), ih)
@@ -71,7 +71,7 @@ namespace Native {
         theorem count_found(m, n: Nat, e: m == n): Exists<m == n>(|p| same_count(m)(n) == Some(p)) { J(|n: Nat, _: m == n| Exists<m == n>(|p| same_count(m)(n) == Some(p)), ⟨Refl(), same_count_self(m)⟩, e) }
 
         theorem lanes_back<A>(n: Nat, other: A, x: Lanes<A, n>, ys: List<A>, e: ys == x.items): as_lanes(n, other, ys) == x {
-            let ⟨p, found⟩ = count_found(len(ys), n, Places::mapped(|xs: List<A>| len(xs), e).trans(x.full));
+            let ⟨p, found⟩ = count_found(ys.len(), n, Places::mapped(|xs: List<A>| xs.len(), e).trans(x.full));
             Places::mapped(lanes_if(n, other, ys), found).trans(Lanes::same_items(x, e, p).symm)
         }
 
@@ -82,7 +82,7 @@ namespace Native {
                     _ => Refl()
                 },
                 buffer(w) => digits_back(bits(w), v)(_, le_refl(_)),
-                lanes(n, k) => lanes_back(n, _, v, _, Places::mapped(|xs: List<BitVec(lane_bits(k))>| map(xs, to_lane(k)), digits_back(lane_bits(k), map(v.items, from_lane(k)))(_, le_refl(_))).trans(lanes_there(k, v.items))),
+                lanes(n, k) => lanes_back(n, _, v, _, Places::mapped(|xs: List<BitVec(lane_bits(k))>| xs.map(to_lane(k)), digits_back(lane_bits(k), v.items.map(from_lane(k)))(_, le_refl(_))).trans(lanes_there(k, v.items))),
                 thing(_) => false_elim(h),
                 owning(_) => false_elim(h)
             }
@@ -107,7 +107,7 @@ namespace Native {
         theorem same_numbers(o: Native::Op, h: All_numeric(Native::takes(o)), vs: Vals(Native::takes(o))): on_numbers(o)(codes(Native::takes(o))(vs)) == number(Native::gives(o))(Native::compute(o)(vs)) { Places::mapped(|vs: Vals(Native::takes(o))| number(Native::gives(o))(Native::compute(o)(vs)), values_back(Native::takes(o))(h, vs)) }
 
         // Lanes are made from as many words.
-        theorem words_numeric(w: Width, n: Nat): All_numeric(replicate(n, Ty::word(w))) {
+        theorem words_numeric(w: Width, n: Nat): All_numeric(List::replicate(n, Ty::word(w))) {
             match n {
                 Zero => (),
                 Succ(_) with (ih) => ((), ih)

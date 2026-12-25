@@ -7,7 +7,7 @@ fn is_space(b: u8) → Bool { b == 32 || b == 10 || b == 13 || b == 9 }
 fn is_end(b: u8) → Bool { is_space(b) || b == 44 || b == 58 || b == 93 || b == 125 }
 
 // The place of the quote that ends a string.
-fn string_end(xs: List<u8>, n, i: u64, fits: n.toNat() <= len(xs)) → u64 {
+fn string_end(xs: List<u8>, n, i: u64, fits: n.toNat() <= xs.len()) → u64 {
     let mut i = i;
     while i < n && xs[i] != 34 {
         // After a backslash, the next byte doesn't end it.
@@ -16,7 +16,7 @@ fn string_end(xs: List<u8>, n, i: u64, fits: n.toNat() <= len(xs)) → u64 {
     i
 }
 
-fn word_end(xs: List<u8>, n, i: u64, fits: n.toNat() <= len(xs)) → u64 {
+fn word_end(xs: List<u8>, n, i: u64, fits: n.toNat() <= xs.len()) → u64 {
     let mut i = i;
     while i < n && ! is_end(xs[i]) {
         i := i + 1;
@@ -24,7 +24,7 @@ fn word_end(xs: List<u8>, n, i: u64, fits: n.toNat() <= len(xs)) → u64 {
     i
 }
 
-fn json_scan(xs: List<u8>, n: u64, fits: n.toNat() <= len(xs)) → Option<u64> {
+fn json_scan(xs: List<u8>, n: u64, fits: n.toNat() <= xs.len()) → Option<u64> {
     let mut i: u64 = 0;
     let mut values: u64 = 0;
     // A bit for each open bracket, 1 for `{`, the last one lowest.

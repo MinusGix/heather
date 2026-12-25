@@ -151,7 +151,7 @@ namespace Native {
             // where it begins and its size as the numbers `start` and `size`.
             fn block_new<X>({ C: Heap_code }, { H: Heap_is::<X>(C) }, { was: Contents() }, { given: List<Nat> }, { now: Now }, { vals, t: Table<Value> }, { m: X }, s: In_step(C, H, was, given, now, vals, t, m), mid: Now, v0: Nat, others: (v: Nat) → (v == v0 → Empty) → Same_for(now, mid, v), things_: mid.things == now.things, lent_: mid.lent == now.lent, less: (v: Nat) → Places::has(mid.ours, v) == true → Places::has(now.ours, v) == true, lost: (y: Value) → Table::get(vals, v0) == Some(y) → Lost(mid, v0, y),
                 at_, k: u64, wide: Width, slots: List<Option<BitVec(bits(wide))>>, m2: X, to: Changed(C, H, was, given, v0, s.who, s.bs, m2), lies: Lies(wide, to.now, at_, k, slots), named: Has_name(wide, to.names, vals.size, at_, slots), from: Names_from(s.who, to.names, v0, Has_it(wide, vals.size, at_, slots)),
-                u: Table<Value>, g: Grows(t, u), size2: Nat, size_: u.size == size2, heap2: List<Nat>, heap_: vals_at(u, heap2) == Some(H.moving(m2)), heap_long: len(heap2) == len(C.moving), start, size: Nat, begins: Table::get(u, start) == Some(word_value(at_)), places: Table::get(u, size) == Some(word_value(k))) →
+                u: Table<Value>, g: Grows(t, u), size2: Nat, size_: u.size == size2, heap2: List<Nat>, heap_: vals_at(u, heap2) == Some(H.moving(m2)), heap_long: heap2.len() == C.moving.len(), start, size: Nat, begins: Table::get(u, start) == Some(word_value(at_)), places: Table::get(u, size) == Some(word_value(k))) →
                 In_step(C, H, was, given, now_with(mid, size2, heap2, Cons(vals.size, mid.ours), put_at(mid.places, vals.size, Where::block(start, size, wide))), Table::push(vals, Value::mk(block_ty(wide), slots)), u, m2)
             {
                 let x = Value::mk(block_ty(wide), slots);
@@ -196,7 +196,7 @@ namespace Native {
             }
 
             // A block of ours goes back to the heap. No value of the old code comes with it, and nobody may read `v` any more.
-            fn block_gone<X>({ C: Heap_code }, { H: Heap_is::<X>(C) }, { was: Contents() }, { given: List<Nat> }, { now: Now }, { vals, t: Table<Value> }, { m: X }, s: In_step(C, H, was, given, now, vals, t, m), v0: Nat, lost: (y: Value) → Table::get(vals, v0) == Some(y) → Lost(now_with(now, now.size, now.heap, without(now.ours, [v0]), now.places), v0, y), m2: X, to: Changed(C, H, was, given, v0, s.who, s.bs, m2), from: Names_from(s.who, to.names, v0, |_, _| Empty), u: Table<Value>, g: Grows(t, u), size2: Nat, size_: u.size == size2, heap2: List<Nat>, heap_: vals_at(u, heap2) == Some(H.moving(m2)), heap_long: len(heap2) == len(C.moving)) → In_step(C, H, was, given, now_with(now, size2, heap2, without(now.ours, [v0]), now.places), vals, u, m2) {
+            fn block_gone<X>({ C: Heap_code }, { H: Heap_is::<X>(C) }, { was: Contents() }, { given: List<Nat> }, { now: Now }, { vals, t: Table<Value> }, { m: X }, s: In_step(C, H, was, given, now, vals, t, m), v0: Nat, lost: (y: Value) → Table::get(vals, v0) == Some(y) → Lost(now_with(now, now.size, now.heap, without(now.ours, [v0]), now.places), v0, y), m2: X, to: Changed(C, H, was, given, v0, s.who, s.bs, m2), from: Names_from(s.who, to.names, v0, |_, _| Empty), u: Table<Value>, g: Grows(t, u), size2: Nat, size_: u.size == size2, heap2: List<Nat>, heap_: vals_at(u, heap2) == Some(H.moving(m2)), heap_long: heap2.len() == C.moving.len()) → In_step(C, H, was, given, now_with(now, size2, heap2, without(now.ours, [v0]), now.places), vals, u, m2) {
                 let next = now_with(now, size2, heap2, without(now.ours, [v0]), now.places);
                 go_on(s, next, vals, u, m2, v0, to, g, |_, _, is| is, size_, heap_, heap_long, |v, _, other| Same_for::mk(Refl(), |free| free, without_else(now.ours, v0, v, other), Refl()),
                     |v, y, is| match is_or_not(v, v0) {
@@ -255,7 +255,7 @@ namespace Native {
                     mk(t, x) => match t generalizing (x) {
                         owning(k) => match k generalizing (x) {
                             block(i) => match i generalizing (x) {
-                                word(_) => len(x),
+                                word(_) => x.len(),
                                 _ => 0
                             },
                             _ => 0
@@ -274,7 +274,7 @@ namespace Native {
                     Inl(ours) => Ours::mk(b.at_, b.n, b.begins, b.places, carry(|slots: List<Option<BitVec(bits(wide))>>| Lies(wide, s.bs, b.at_, b.n, slots), _, _, eq.symm, b.lies), carry(|slots: List<Option<BitVec(bits(wide))>>| Has_name(wide, s.who, v, b.at_, slots), _, _, eq.symm, ours.snd), |c, has_| {
                         let o = s.owned(c, v, has_);
                         let where_ = block_inj(_, _, _, _, _, _, placed.symm.trans(o.placed));
-                        have many: len(slots) == len(o.slots) = mapped(places_in, Option::some_inj(_, _, is.symm.trans(o.value)));
+                        have many: slots.len() == o.slots.len() = mapped(places_in, Option::some_inj(_, _, is.symm.trans(o.value)));
                         have at2: word_value(b.at_) == word_value(o.at_) = Option::some_inj(_, _, b.begins.symm.trans((mapped(Table::get(t), where_.fst)).trans(o.begins)));
                         (carry(|n: Nat| 0 < n, _, _, many.symm, o.some), o.is_.trans(mapped(|x: u64| BitVec::toNat(x), (Value::inj(w64_, _, _, at2)).symm)))
                     }),

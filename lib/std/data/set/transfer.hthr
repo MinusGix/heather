@@ -28,10 +28,10 @@ theorem enumerate_respects<A>(xs, ys: SetTree<A>, h: TreeSame(xs, ys)): SameMemb
 
 theorem enumerate_reflects<A>(xs, ys: SetTree<A>, h: SameMembers(enumerate_tree(xs), enumerate_tree(ys))): TreeSame(xs, ys) { h }
 
-theorem enumerate_image_forward<A, B>(xs: SetTree<A>, f: A → B, b: B, h: Mem(b, enumerate_tree(tree_image(f, xs)))): Mem(b, map(enumerate_tree(xs), f)) { enumerate_image(xs, f, b).mp(h) }
+theorem enumerate_image_forward<A, B>(xs: SetTree<A>, f: A → B, b: B, h: Mem(b, enumerate_tree(tree_image(f, xs)))): Mem(b, enumerate_tree(xs).map(f)) { enumerate_image(xs, f, b).mp(h) }
 
-theorem enumerate_image_backward<A, B>(xs: SetTree<A>, f: A → B, b: B, h: Mem(b, map(enumerate_tree(xs), f))): Mem(b, enumerate_tree(tree_image(f, xs))) { enumerate_image(xs, f, b).mpr(h) }
+theorem enumerate_image_backward<A, B>(xs: SetTree<A>, f: A → B, b: B, h: Mem(b, enumerate_tree(xs).map(f))): Mem(b, enumerate_tree(tree_image(f, xs))) { enumerate_image(xs, f, b).mpr(h) }
 
-theorem tree_of_list_image<A, B>(xs: List<A>, f: A → B): TreeSame(tree_of_list(map(xs, f)), tree_image(f, tree_of_list(xs))) { |b: B| iff_trans(tree_of_list_members(map(xs, f), b), iff_trans(iff_sym(image_same_members(enumerate_tree(tree_of_list(xs)), xs, list_round_trip(xs), f, b)), iff_sym(enumerate_image(tree_of_list(xs), f, b)))) }
+theorem tree_of_list_image<A, B>(xs: List<A>, f: A → B): TreeSame(tree_of_list(xs.map(f)), tree_image(f, tree_of_list(xs))) { |b: B| iff_trans(tree_of_list_members(xs.map(f), b), iff_trans(iff_sym(image_same_members(enumerate_tree(tree_of_list(xs)), xs, list_round_trip(xs), f, b)), iff_sym(enumerate_image(tree_of_list(xs), f, b)))) }
 
-theorem tree_of_list_union<A>(xs, ys: List<A>): TreeSame(tree_of_list(append(xs, ys)), tree_union(tree_of_list(xs), tree_of_list(ys))) { |a: A| iff_trans(tree_of_list_members(append(xs, ys), a), iff_sym(append_same_members(enumerate_tree(tree_of_list(xs)), xs, list_round_trip(xs), enumerate_tree(tree_of_list(ys)), ys, list_round_trip(ys), a))) }
+theorem tree_of_list_union<A>(xs, ys: List<A>): TreeSame(tree_of_list(xs ++ ys), tree_union(tree_of_list(xs), tree_of_list(ys))) { |a: A| iff_trans(tree_of_list_members(xs ++ ys, a), iff_sym(append_same_members(enumerate_tree(tree_of_list(xs)), xs, list_round_trip(xs), enumerate_tree(tree_of_list(ys)), ys, list_round_trip(ys), a))) }

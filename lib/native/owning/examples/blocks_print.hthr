@@ -69,7 +69,7 @@ namespace Native {
                 match rs {
                     Nil => Nil,
                     Cons(r, _) with (ih) => match r {
-                        Linux::Request::write(_, t) => append(t, ih),
+                        Linux::Request::write(_, t) => t ++ ih,
                         _ => ih
                     }
                 }
@@ -100,7 +100,7 @@ namespace Native {
             }
 
             // Linux takes all that it is given.
-            fn output_ → std::world::thing::Thing { std::world::thing::Thing { answers: replicate(40, Linux::Reply { word: 1, bytes: Nil }), asked: Nil } }
+            fn output_ → std::world::thing::Thing { std::world::thing::Thing { answers: List::replicate(40, Linux::Reply { word: 1, bytes: Nil }), asked: Nil } }
 
             fn old_print(limit: u64) → Option<Pair<Nat, List<u8>>> { Option::map(runs(true, before2, 100, 8)(primes_is, (output_, (limit, ()))), printed(_)) }
 

@@ -32,7 +32,7 @@ fn pass(n: Nat, to: &mut Buffer(u32, n), from: Buffer(u32, n), places: &mut Buff
 
 
 
-fn radix_sort(xs, other, counts: List<u32>, n: u32, fits: n.toNat() <= len(xs), room: n.toNat() <= len(other), bytes: 256 <= len(counts)) → List<u32> {
+fn radix_sort(xs, other, counts: List<u32>, n: u32, fits: n.toNat() <= xs.len(), room: n.toNat() <= other.len(), bytes: 256 <= counts.len()) → List<u32> {
     let mut a: Buffer(u32, n.toNat()) = Buffer::mk(xs, fits);
     let mut b: Buffer(u32, n.toNat()) = Buffer::mk(other, room);
     let mut places = Buffer::mk(counts, bytes);

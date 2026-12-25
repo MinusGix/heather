@@ -14,6 +14,8 @@ import x86::Std::BitVec;
 import x86::Std::Int;
 import x86::Std::List;
 import x86::Std::Nat;
+import x86::Init::Basic::{ List::map };
+import x86::Std::List::{ List::filter };
 
 // Widths of the exponent and fraction fields.
 record FloatFormat {
@@ -189,7 +191,7 @@ namespace Ieee {
                 let lost = bne(a % (b * pow(2, shift)), 0);
                 {
                     let tiny = bne(a, 0) && blt(roundDiv(c.mode, negative, 2 * a, b), 2 * smallestNormal(t));
-                    if ble(infinityCode(t), code) { FloatResult(value = pack(t, negative, overflowCode(t, negative, c.mode)), raised = Cons(FloatException::overflow, raisedIf(lost || Table::get(c.masked, FloatException::overflow), FloatException::inexact))) } else if tiny && (! Table::get(c.masked, FloatException::underflow)) { FloatResult(value = pack(t, negative, code), raised = Cons(FloatException::underflow, raisedIf(! fitsSignificand(t, a, b), FloatException::inexact))) } else if tiny && c.flushToZero { FloatResult(value = pack(t, negative, 0), raised = [FloatException::underflow, FloatException::inexact]) } else { FloatResult(value = pack(t, negative, code), raised = append(raisedIf(tiny && lost, FloatException::underflow), raisedIf(lost, FloatException::inexact))) }
+                    if ble(infinityCode(t), code) { FloatResult(value = pack(t, negative, overflowCode(t, negative, c.mode)), raised = Cons(FloatException::overflow, raisedIf(lost || Table::get(c.masked, FloatException::overflow), FloatException::inexact))) } else if tiny && (! Table::get(c.masked, FloatException::underflow)) { FloatResult(value = pack(t, negative, code), raised = Cons(FloatException::underflow, raisedIf(! fitsSignificand(t, a, b), FloatException::inexact))) } else if tiny && c.flushToZero { FloatResult(value = pack(t, negative, 0), raised = [FloatException::underflow, FloatException::inexact]) } else { FloatResult(value = pack(t, negative, code), raised = raisedIf(tiny && lost, FloatException::underflow) ++ raisedIf(lost, FloatException::inexact)) }
                 }
             }
         }
@@ -305,7 +307,7 @@ namespace Ieee {
         match u {
             ratio(s, a, b) => {
                 let r = round(t, c, s, a, b);
-                FloatResult(value = r.value, raised = append(operands, r.raised))
+                FloatResult(value = r.value, raised = operands ++ r.raised)
             },
             infinite(s) => FloatResult(value = pack(t, s, infinityCode(t)), raised = operands),
             dividedByZero(s) => FloatResult(value = pack(t, s, infinityCode(t)), raised = [FloatException::zeroDivide]),
@@ -340,7 +342,7 @@ namespace Ieee {
         }
     }
 
-    fn ofInt(t: FloatFormat, c: Mxcsr, v: Int) → FloatResult(FloatFormat::width(t)) { round(t, c, blt(v, OfNat(0)), natAbs(v) * one(t), 1) }
+    fn ofInt(t: FloatFormat, c: Mxcsr, v: Int) → FloatResult(FloatFormat::width(t)) { round(t, c, blt(v, OfNat(0)), Int::natAbs(v) * one(t), 1) }
 
     // Round to a whole number from `-below` to `above`; anything else gives `indefinite`.
     fn toInteger({ n: Nat }, t: FloatFormat, mode: RoundMode, below, above: Nat, indefinite: Bits(n), w: FloatValue) → FloatResult(n) {
@@ -360,7 +362,7 @@ namespace Ieee {
 
 namespace FloatResult {
     // The result `second`, but with the operand exceptions of `first`.
-    fn after({ w: Nat }, second, first: FloatResult(w)) → FloatResult(w) { FloatResult(value = second.value, raised = append(List::filter(FloatException::isEarly, first.raised), List::filter(|x| ! FloatException::isEarly(x), second.raised))) }
+    fn after({ w: Nat }, second, first: FloatResult(w)) → FloatResult(w) { FloatResult(value = second.value, raised = List::filter(FloatException::isEarly, first.raised) ++ List::filter(|x| ! FloatException::isEarly(x), second.raised)) }
 
     fn resize({ n: Nat }, m: Nat, r: FloatResult(n)) → FloatResult(m) { FloatResult(value = Bits::zext(m, r.value), raised = r.raised) }
 

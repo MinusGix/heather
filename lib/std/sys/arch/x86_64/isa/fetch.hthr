@@ -80,25 +80,25 @@ theorem fetch_more_success(start: BitVec(64), allowed: Bool, read: Option<BitVec
 
 theorem fetch_more_bytes<M>(access: X86FetchAccess<M>, memory: M, start: BitVec(64), byte: BitVec(8), count: Nat, rest: List<BitVec(8)>, permission: access.executable(memory, start) == true, present: access.read_byte(memory, start) == Some(byte), no_wrap: BitVec::carry_add_bit(start, BitVec::ofNat(1)) == false, tail: fetch_instruction_bytes(access, memory, Succ(count), advance_rip(start, 1)) == FetchedBytes(rest)): fetch_instruction_bytes(access, memory, Succ(Succ(count)), start) == FetchedBytes(Cons(byte, rest)) { fetch_more_success(start, access.executable(memory, start), access.read_byte(memory, start), BitVec::carry_add_bit(start, BitVec::ofNat(1)), fetch_instruction_bytes(access, memory, Succ(count), advance_rip(start, 1)), byte, rest, permission, present, no_wrap, tail) }
 
-theorem readable_cons_fetch<M>(access: X86FetchAccess<M>, memory: M, byte: BitVec(8), rest: List<BitVec(8)>): ((start: BitVec(64)) → X86ReadableBytes(access, memory, rest, start) → fetch_instruction_bytes(access, memory, len(rest), start) == FetchedBytes(rest)) → (start: BitVec(64)) → X86ReadableBytes(access, memory, Cons(byte, rest), start) → fetch_instruction_bytes(access, memory, Succ(len(rest)), start) == FetchedBytes(Cons(byte, rest)) {
+theorem readable_cons_fetch<M>(access: X86FetchAccess<M>, memory: M, byte: BitVec(8), rest: List<BitVec(8)>): ((start: BitVec(64)) → X86ReadableBytes(access, memory, rest, start) → fetch_instruction_bytes(access, memory, rest.len(), start) == FetchedBytes(rest)) → (start: BitVec(64)) → X86ReadableBytes(access, memory, Cons(byte, rest), start) → fetch_instruction_bytes(access, memory, Succ(rest.len()), start) == FetchedBytes(Cons(byte, rest)) {
     match rest {
         Nil => λ ih start h => fetch_one_byte(access, memory, start, byte, h.left, h.right.left),
         Cons(next, remaining) => λ ih start h => match h.right.right {
-            ⟨clear, reads⟩ => fetch_more_bytes(access, memory, start, byte, len(remaining), Cons(next, remaining), h.left, h.right.left, clear, ih(advance_rip(start, 1), reads)),
+            ⟨clear, reads⟩ => fetch_more_bytes(access, memory, start, byte, remaining.len(), Cons(next, remaining), h.left, h.right.left, clear, ih(advance_rip(start, 1), reads)),
         },
     }
 }
 
-theorem readable_bytes_fetch<M>(access: X86FetchAccess<M>, memory: M, bytes: List<BitVec(8)>): (start: BitVec(64)) → X86ReadableBytes(access, memory, bytes, start) → fetch_instruction_bytes(access, memory, len(bytes), start) == FetchedBytes(bytes) {
+theorem readable_bytes_fetch<M>(access: X86FetchAccess<M>, memory: M, bytes: List<BitVec(8)>): (start: BitVec(64)) → X86ReadableBytes(access, memory, bytes, start) → fetch_instruction_bytes(access, memory, bytes.len(), start) == FetchedBytes(bytes) {
     match bytes {
         Nil => λ start h => Refl(),
         Cons(byte, rest) with (ih) => readable_cons_fetch(access, memory, byte, rest, ih),
     }
 }
 
-theorem fetched_result<M>(access: X86FetchAccess<M>, memory: M, span: X86InstructionBytes, certificate: X86FetchedFrom<M>(access, memory, span)): fetch_instruction_bytes(access, memory, len(span.bytes), span.start) == FetchedBytes(span.bytes) { readable_bytes_fetch(access, memory, span.bytes, span.start, certificate.reads) }
+theorem fetched_result<M>(access: X86FetchAccess<M>, memory: M, span: X86InstructionBytes, certificate: X86FetchedFrom<M>(access, memory, span)): fetch_instruction_bytes(access, memory, span.bytes.len(), span.start) == FetchedBytes(span.bytes) { readable_bytes_fetch(access, memory, span.bytes, span.start, certificate.reads) }
 
-theorem fetched_bytes_same_length<M>(access: X86FetchAccess<M>, memory: M, start: BitVec(64), left, right: List<BitVec(8)>, left_read: X86FetchedFrom<M>(access, memory, X86InstructionBytes::mk(start, left)), right_read: X86FetchedFrom<M>(access, memory, X86InstructionBytes::mk(start, right)), length: len(left) == len(right)): left == right {
+theorem fetched_bytes_same_length<M>(access: X86FetchAccess<M>, memory: M, start: BitVec(64), left, right: List<BitVec(8)>, left_read: X86FetchedFrom<M>(access, memory, X86InstructionBytes::mk(start, left)), right_read: X86FetchedFrom<M>(access, memory, X86InstructionBytes::mk(start, right)), length: left.len() == right.len()): left == right {
     let first := fetched_result(access, memory, X86InstructionBytes::mk(start, left), left_read);
     let second := fetched_result(access, memory, X86InstructionBytes::mk(start, right), right_read);
     let same := first.symm.trans(cong_fn(|n: Nat| fetch_instruction_bytes(access, memory, n, start), length).trans(second));

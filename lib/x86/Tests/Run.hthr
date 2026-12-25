@@ -5,6 +5,7 @@ import x86::Decode::Encodable;
 import x86::Encode::Portable;
 import x86::Init::Basic;
 import x86::Insn::General::Arithmetic;
+import x86::Init::Basic::{ List::map };
 
 fn chip → CpuModel { Portable::baseline(Mode::long64, Nil).cpu with { features = |_| true } }
 

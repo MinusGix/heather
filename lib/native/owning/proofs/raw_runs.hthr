@@ -49,7 +49,7 @@ namespace Native {
                     branch(c, _, _) with (yes, no) => |t, k, ys| Exists<Bool>(|b| Pair<Table::get(t, c) == Some(Value::mk(Ty::bit, b)), Taken(b, yes(t, k, ys), no(t, k, ys))>),
                     block(_, _, _) with (first, then) => |t, k, ys| Exists<Nat>(|j| Exists<List<Value>>(|zs| Pair<first(t, j, zs), Then(j, then(Table::push_all(zs)(t), k, ys), k, ys, zs)>)),
                     repeat(_, start_, _) with (body) => |t, k, ys| Exists<List<Value>>(|s| Pair<vals_at(t, start_) == Some(s), Rounds::<List<Value>, Pair<Nat, List<Value>>>(One_round(body, t), s, (k, ys))>),
-                    call(f, xs, to) => |t, k, ys| Exists<Nat>(|j| Exists<List<Value>>(|vs| Pair<Pair<vals_at(t, xs) == Some(vs), nth(to, j) == Some(k)>, Does_so(D, f, vs, j, ys)>))
+                    call(f, xs, to) => |t, k, ys| Exists<Nat>(|j| Exists<List<Value>>(|vs| Pair<Pair<vals_at(t, xs) == Some(vs), to.get(j) == Some(k)>, Does_so(D, f, vs, j, ys)>))
                 }
             }
 
@@ -139,7 +139,7 @@ namespace Native {
                 }
             }
 
-            theorem routes_there(outs, os: Ways()): (to: List<Nat>) → (ls: Routes(outs, os)) → typed_routes(outs, os)(to) == Some(ls) → (x: Left(os)) → (j, k: Nat) → (ys: List<Value>) → returned(os)(x) == (j, ys) → nth(to, j) == Some(k) → returned(outs)(route(outs, os)(ls, x)) == (k, ys) {
+            theorem routes_there(outs, os: Ways()): (to: List<Nat>) → (ls: Routes(outs, os)) → typed_routes(outs, os)(to) == Some(ls) → (x: Left(os)) → (j, k: Nat) → (ys: List<Value>) → returned(os)(x) == (j, ys) → to.get(j) == Some(k) → returned(outs)(route(outs, os)(ls, x)) == (k, ys) {
                 match os {
                     Nil => |to, ls, _, x, j, k, ys, _, _| false_elim(x),
                     Cons(o, os) with (ih) => |to| match to {
@@ -150,7 +150,7 @@ namespace Native {
                             let more = Option::map_split(_, _, _, p.proof.right);
                             let first = label_carried(outs, f.witness.us, o, p.witness, f.witness.at, l, label_there(outs)(l, f.witness, f.proof.left));
                             let ls2: Routes(outs, Cons(o, os)) = (carry(|us: List<Ty>| In<List<Ty>>(outs, us), f.witness.us, o, p.witness, f.witness.at), more.witness);
-                            carry(|ls: Routes(outs, Cons(o, os))| returned(Cons(o, os))(x) == (j, ys) → nth(Cons(l, to), j) == Some(k) → returned(outs)(route(outs, Cons(o, os))(ls, x)) == (k, ys), _, _, more.proof.right, match j {
+                            carry(|ls: Routes(outs, Cons(o, os))| returned(Cons(o, os))(x) == (j, ys) → Cons(l, to).get(j) == Some(k) → returned(outs)(route(outs, Cons(o, os))(ls, x)) == (k, ys), _, _, more.proof.right, match j {
                                 Zero => |way, at_| {
                                     let v = way_first(x, ys, way);
                                     let same_ = both_same(Option::some_inj(_, _, at_), v.proof.snd);

@@ -28,6 +28,7 @@ import x86::Thread::Machine::Lists;
 import x86::Thread::Pieces;
 import x86::Thread::Quiet;
 import x86::Thread::Tree;
+import x86::Init::Basic::{ List::map };
 
 // An access by the thread's own code.
 fn Access::ofUser(kind: AccessKind) → Access { Access(kind = kind, privilege = Privilege::user, width = Size32Up::b64) }
@@ -53,10 +54,10 @@ namespace Linear {
         BitVec::toNat_add_mod(la, bv(k, 64)).trans(map_eq(|x: Nat| mod(Bits::toNat(la) + x, pow(2, 64)), _, _, small).trans(mod_of_lt(Bits::toNat(la) + k, pow(2, 64), h)))
     }
 
-    theorem span_append<A>(f: Linear → A, la: Linear, j, k: Nat): append(List::map(f, span(la, j)), List::map(f, span(la + bv(j, 64), k))) == List::map(f, span(la, j + k)) {
+    theorem span_append<A>(f: Linear → A, la: Linear, j, k: Nat): List::map(f, span(la, j)) ++ List::map(f, span(la + bv(j, 64), k)) == List::map(f, span(la, j + k)) {
         match j generalizing (la) {
             Zero => map_eq(|a: Linear| List::map(f, span(a, k)), _, _, plus_zero(la)),
-            Succ(i) => map_eq(|xs: List<A>| Cons(f(la), xs), _, _, Eq::trans(map_eq(|a: Linear| append(List::map(f, span(la + bv(1, 64), i)), List::map(f, span(a, k))), _, _, step(la, i)), span_append(f, la + bv(1, 64), i, k)))
+            Succ(i) => map_eq(|xs: List<A>| Cons(f(la), xs), _, _, Eq::trans(map_eq(|a: Linear| List::map(f, span(la + bv(1, 64), i)) ++ List::map(f, span(a, k)), _, _, step(la, i)), span_append(f, la + bv(1, 64), i, k)))
         }
     }
 
@@ -126,19 +127,19 @@ namespace Prog {
         at(Size32Up::wrap(Size32Up::b64, la), Linear::wrap(la))
     }
 
-    theorem joined(f: Frames, la: Linear, j, k, n: Nat, at: j + k == n, a, b: Loc, ea: a == List::map(Frames::place(f), Linear::span(la, j)), eb: b == List::map(Frames::place(f), Linear::span(la + bv(j, 64), k))): append(a, b) == List::map(Frames::place(f), Linear::span(la, n)) { map_eq(|x: Loc| append(x, b), _, _, ea).trans(map_eq(|x: Loc| append(List::map(Frames::place(f), Linear::span(la, j)), x), _, _, eb).trans(Linear::span_append(Frames::place(f), la, j, k).trans(map_eq(|i: Nat| List::map(Frames::place(f), Linear::span(la, i)), _, _, at)))) }
+    theorem joined(f: Frames, la: Linear, j, k, n: Nat, at: j + k == n, a, b: Loc, ea: a == List::map(Frames::place(f), Linear::span(la, j)), eb: b == List::map(Frames::place(f), Linear::span(la + bv(j, 64), k))): a ++ b == List::map(Frames::place(f), Linear::span(la, n)) { map_eq(|x: Loc| x ++ b, _, _, ea).trans(map_eq(|x: Loc| List::map(Frames::place(f), Linear::span(la, j)) ++ x, _, _, eb).trans(Linear::span_append(Frames::place(f), la, j, k).trans(map_eq(|i: Nat| List::map(Frames::place(f), Linear::span(la, i)), _, _, at)))) }
 
     // The program finds where the `n` bytes at `la` are, or meets a page fault.
     fn Locates(own: Rights, f: Frames, see: Seen, la: Linear, n: Nat, t: Prog<Loc>) → Sort { Looks(own, Frames::place(f), see, PageFault(own), |l| l == List::map(Frames::place(f), Linear::span(la, n)), t) }
 
-    theorem finds_both({ own: Rights }, { f: Frames }, { see: Seen }, la: Linear, j, k, n: Nat, at: j + k == n, t, u: Prog<Loc>, h: Locates(own, f, see, la, j, t), g: Locates(own, f, see, la + bv(j, 64), k, u)): Locates(own, f, see, la, n, bind(t, |a| bind(u, |b| pure(append(a, b))))) { looks_then(own := own, place := Frames::place(f), see := see, |a: Loc| bind(u, |b| pure(append(a, b))), t, h, |a, ea| looks_then(own := own, place := Frames::place(f), see := see, |b: Loc| pure(append(a, b)), u, g, |b, eb| joined(f, la, j, k, n, at, a, b, ea, eb))) }
+    theorem finds_both({ own: Rights }, { f: Frames }, { see: Seen }, la: Linear, j, k, n: Nat, at: j + k == n, t, u: Prog<Loc>, h: Locates(own, f, see, la, j, t), g: Locates(own, f, see, la + bv(j, 64), k, u)): Locates(own, f, see, la, n, bind(t, |a| bind(u, |b| pure(a ++ b)))) { looks_then(own := own, place := Frames::place(f), see := see, |a: Loc| bind(u, |b| pure(a ++ b)), t, h, |a, ea| looks_then(own := own, place := Frames::place(f), see := see, |b: Loc| pure(a ++ b), u, g, |b, eb| joined(f, la, j, k, n, at, a, b, ea, eb))) }
 
     theorem looks_inPage({ own: Rights }, { f: Frames }, { see: Seen }, kind: AccessKind, la: Linear, n: Nat, some: Lt(0, n), page: OnePage(la, n), may: Allows(own, kind, la, n)): Locates(own, f, see, la, n, Physical::locateInPage(la, n, Access::ofUser(kind))) {
         have may': Rights::Permits(own, kind, la) = Allows::here(some, may);
         looks_then(own := own, place := Frames::place(f), see := see, fault := PageFault(own), mid := |a: PAddr| a == Frames::place(f, la), done := |l: Loc| l == List::map(Frames::place(f), Linear::span(la, n)), |a: PAddr| pure(List::range'(a, n)), Physical::translate(la, Access::ofUser(kind)), looks_translate(own := own, place := Frames::place(f), see := see, kind, la, may'), |a, e| map_eq(|a: PAddr| List::range'(a, n), a, Frames::place(f, la), e).trans(Frames::place_run(f, la, n, may.fits, page)))
     }
 
-    theorem looks_lines_at({ own: Rights }, { f: Frames }, { see: Seen }, kind: AccessKind, la: Linear, n, first: Nat, pos: Lt(0, first), some: Lt(0, n), page: OnePage(la, n), may: Allows(own, kind, la, n)): Locates(own, f, see, la, n, if ble(n, first) { Physical::locateInPage(la, n, Access::ofUser(kind)) } else { bind(shows(Choice::linesTranslatedApart), |apart| if apart { bind(Physical::locateInPage(la, first, Access::ofUser(kind)), |head| bind(Physical::locateInPage(la + bv(first, 64), sub(n, first), Access::ofUser(kind)), |tail| pure(append(head, tail)))) } else { Physical::locateInPage(la, n, Access::ofUser(kind)) }) }) {
+    theorem looks_lines_at({ own: Rights }, { f: Frames }, { see: Seen }, kind: AccessKind, la: Linear, n, first: Nat, pos: Lt(0, first), some: Lt(0, n), page: OnePage(la, n), may: Allows(own, kind, la, n)): Locates(own, f, see, la, n, if ble(n, first) { Physical::locateInPage(la, n, Access::ofUser(kind)) } else { bind(shows(Choice::linesTranslatedApart), |apart| if apart { bind(Physical::locateInPage(la, first, Access::ofUser(kind)), |head| bind(Physical::locateInPage(la + bv(first, 64), sub(n, first), Access::ofUser(kind)), |tail| pure(head ++ tail))) } else { Physical::locateInPage(la, n, Access::ofUser(kind)) }) }) {
         have whole: Locates(own, f, see, la, n, Physical::locateInPage(la, n, Access::ofUser(kind))) = looks_inPage(own := own, f := f, see := see, kind, la, n, some, page, may);
         match lt_or_ge(first, n) {
             Inl(short) => {
@@ -147,15 +148,15 @@ namespace Prog {
                 have at: first + sub(n, first) == n = split_at(first, n, le_of_lt(first, n, short));
                 have turn: mod(Bits::toNat(la + bv(first, 64)), 4096) == mod(Bits::toNat(la), 4096) + first = map_eq(|x: Nat| mod(x, 4096), _, _, Linear::toNat_plus(la, first, first_below(_, first, n, _, short, may.fits))).trans(same_page(Bits::toNat(la), 4096, first, inside).right);
                 have page': OnePage(la + bv(first, 64), sub(n, first)) = eq_subst_r(|x: Nat| Le(x + sub(n, first), 4096), turn, second_fits(_, first, _, n, _, at, page));
-                have apart: Locates(own, f, see, la, n, bind(Physical::locateInPage(la, first, Access::ofUser(kind)), |head| bind(Physical::locateInPage(la + bv(first, 64), sub(n, first), Access::ofUser(kind)), |tail| pure(append(head, tail))))) = finds_both(own := own, f := f, see := see, la, first, sub(n, first), n, at, Physical::locateInPage(la, first, Access::ofUser(kind)), Physical::locateInPage(la + bv(first, 64), sub(n, first), Access::ofUser(kind)), looks_inPage(own := own, f := f, see := see, kind, la, first, pos, first_fits(_, first, n, _, short, page), Allows::first(first, short, may)), looks_inPage(own := own, f := f, see := see, kind, la + bv(first, 64), sub(n, first), room_left(n, first, _, at, short), page', Allows::second(first, short, may)));
-                eq_subst_r(|b: Bool| Locates(own, f, see, la, n, if b { Physical::locateInPage(la, n, Access::ofUser(kind)) } else { bind(shows(Choice::linesTranslatedApart), |apart| if apart { bind(Physical::locateInPage(la, first, Access::ofUser(kind)), |head| bind(Physical::locateInPage(la + bv(first, 64), sub(n, first), Access::ofUser(kind)), |tail| pure(append(head, tail)))) } else { Physical::locateInPage(la, n, Access::ofUser(kind)) }) }), no.symm, |b| match b {
+                have apart: Locates(own, f, see, la, n, bind(Physical::locateInPage(la, first, Access::ofUser(kind)), |head| bind(Physical::locateInPage(la + bv(first, 64), sub(n, first), Access::ofUser(kind)), |tail| pure(head ++ tail)))) = finds_both(own := own, f := f, see := see, la, first, sub(n, first), n, at, Physical::locateInPage(la, first, Access::ofUser(kind)), Physical::locateInPage(la + bv(first, 64), sub(n, first), Access::ofUser(kind)), looks_inPage(own := own, f := f, see := see, kind, la, first, pos, first_fits(_, first, n, _, short, page), Allows::first(first, short, may)), looks_inPage(own := own, f := f, see := see, kind, la + bv(first, 64), sub(n, first), room_left(n, first, _, at, short), page', Allows::second(first, short, may)));
+                eq_subst_r(|b: Bool| Locates(own, f, see, la, n, if b { Physical::locateInPage(la, n, Access::ofUser(kind)) } else { bind(shows(Choice::linesTranslatedApart), |apart| if apart { bind(Physical::locateInPage(la, first, Access::ofUser(kind)), |head| bind(Physical::locateInPage(la + bv(first, 64), sub(n, first), Access::ofUser(kind)), |tail| pure(head ++ tail))) } else { Physical::locateInPage(la, n, Access::ofUser(kind)) }) }), no.symm, |b| match b {
                     true => apart,
                     false => whole
                 })
             },
             Inr(whole') => {
                 have yes: ble(n, first) == true = leb_true(n, first, whole');
-                eq_subst_r(|b: Bool| Locates(own, f, see, la, n, if b { Physical::locateInPage(la, n, Access::ofUser(kind)) } else { bind(shows(Choice::linesTranslatedApart), |apart| if apart { bind(Physical::locateInPage(la, first, Access::ofUser(kind)), |head| bind(Physical::locateInPage(la + bv(first, 64), sub(n, first), Access::ofUser(kind)), |tail| pure(append(head, tail)))) } else { Physical::locateInPage(la, n, Access::ofUser(kind)) }) }), yes.symm, whole)
+                eq_subst_r(|b: Bool| Locates(own, f, see, la, n, if b { Physical::locateInPage(la, n, Access::ofUser(kind)) } else { bind(shows(Choice::linesTranslatedApart), |apart| if apart { bind(Physical::locateInPage(la, first, Access::ofUser(kind)), |head| bind(Physical::locateInPage(la + bv(first, 64), sub(n, first), Access::ofUser(kind)), |tail| pure(head ++ tail))) } else { Physical::locateInPage(la, n, Access::ofUser(kind)) }) }), yes.symm, whole)
             }
         }
     }
@@ -171,7 +172,7 @@ namespace Prog {
 
     theorem finds_pages({ own: Rights }, { f: Frames }, { see: Seen }, la: Linear, j, k, n: Nat, at: j + k == n, t: Prog<List<Loc>>, h: Looks(own, Frames::place(f), see, PageFault(own), |ls| ls == [List::map(Frames::place(f), Linear::span(la, j)), List::map(Frames::place(f), Linear::span(la + bv(j, 64), k))], t)): Locates(own, f, see, la, n, bind(Physical::retried(t), |ls| pure(List::flatten(ls)))) {
         have again: Looks(own, Frames::place(f), see, PageFault(own), |ls| ls == [List::map(Frames::place(f), Linear::span(la, j)), List::map(Frames::place(f), Linear::span(la + bv(j, 64), k))], Physical::retried(t)) = looks_retried(own := own, place := Frames::place(f), see := see, t, h);
-        looks_then(own := own, place := Frames::place(f), see := see, |ls: List<Loc>| pure(List::flatten(ls)), Physical::retried(t), again, |ls, e| map_eq(|ls: List<Loc>| List::flatten(ls), _, _, e).trans(map_eq(|x: Loc| append(List::map(Frames::place(f), Linear::span(la, j)), x), _, _, append_nil(_)).trans(joined(f, la, j, k, n, at, _, _, Refl(), Refl()))))
+        looks_then(own := own, place := Frames::place(f), see := see, |ls: List<Loc>| pure(List::flatten(ls)), Physical::retried(t), again, |ls, e| map_eq(|ls: List<Loc>| List::flatten(ls), _, _, e).trans(map_eq(|x: Loc| List::map(Frames::place(f), Linear::span(la, j)) ++ x, _, _, append_nil(_)).trans(joined(f, la, j, k, n, at, _, _, Refl(), Refl()))))
     }
 
     // Two pages at most: the operand is no longer than a page.

@@ -63,9 +63,9 @@ namespace Blind {
     theorem bind({ α, β: Sort }, x: Act(α), y: α → Act(β), h: Blind<_>(x), g: (a: α) → Blind<_>(y(a))): Blind<_>(Act::bind(x, y)) {
         let after = |o: Outcome<α>| {
             let b = y(o.value, o.view);
-            Outcome(value = b.value, view = b.view, needs = append(o.needs, b.needs))
+            Outcome(value = b.value, view = b.view, needs = o.needs ++ b.needs)
         };
-        |v, f| map_eq(after, _, _, h(v, f)).trans(map_eq(|b: Outcome<β>| Outcome(value = b.value, view = b.view, needs = append((x(v)).needs, b.needs)), _, _, g((x(v)).value, (x(v)).view, f)))
+        |v, f| map_eq(after, _, _, h(v, f)).trans(map_eq(|b: Outcome<β>| Outcome(value = b.value, view = b.view, needs = (x(v)).needs ++ b.needs), _, _, g((x(v)).value, (x(v)).view, f)))
     }
 
     theorem gpr(g: Gpr): Blind<_>(Act::gpr(g)) {
@@ -393,9 +393,9 @@ namespace Again {
             let f = (y((x(v)).value, u, (x(v)).view)).view.flags;
             let after = |o: Outcome<α>| {
                 let b = y(o.value, u', o.view);
-                Outcome(value = b.value, view = b.view, needs = append(o.needs, b.needs))
+                Outcome(value = b.value, view = b.view, needs = o.needs ++ b.needs)
             };
-            map_eq(after, _, _, h(v, f)).trans(map_eq(|b: Outcome<Unit>| Outcome(value = b.value, view = b.view, needs = append((x(v)).needs, b.needs)), _, _, g((x(v)).value, u, u', (x(v)).view)))
+            map_eq(after, _, _, h(v, f)).trans(map_eq(|b: Outcome<Unit>| Outcome(value = b.value, view = b.view, needs = (x(v)).needs ++ b.needs), _, _, g((x(v)).value, u, u', (x(v)).view)))
         }
     }
 
@@ -433,7 +433,7 @@ namespace Again {
         let change = |c, o: Bool| {
             let cf: List<Flag> = if c { [Flag::cf] } else { Nil };
             let of: List<Flag> = if o { [Flag::of] } else { Nil };
-            |own: Flags, f: Flags| Act::undefined(own, Cons(Flag::af, append(cf, of)), Scalar::resultFlags(x, Shift::movedFlags(a, x, carry, f)))
+            |own: Flags, f: Flags| Act::undefined(own, Cons(Flag::af, cf ++ of), Scalar::resultFlags(x, Shift::movedFlags(a, x, carry, f)))
         };
         have every: (c, o, c', o': Bool, own, own', f: Flags) → change(c', o')(own', change(c, o)(own, f)) == change(c', o')(own', f) = |c, o, c', o', own, own', f| match c {
             true => match o {

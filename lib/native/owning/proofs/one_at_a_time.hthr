@@ -166,7 +166,7 @@ namespace Places {
         }
 
         // ## A call
-        theorem each_append<A, B>(f: A → B, xs, ys: List<A>): each(f, append(xs, ys)) == append(each(f, xs), each(f, ys)) {
+        theorem each_append<A, B>(f: A → B, xs, ys: List<A>): each(f, xs ++ ys) == each(f, xs) ++ each(f, ys) {
             match xs {
                 Nil => Refl(),
                 Cons(x, _) with (ih) => mapped(|zs: List<B>| Cons(f(x), zs), ih)
@@ -198,7 +198,7 @@ namespace Places {
         }
 
         // What is sent, with the numbers of its rows.
-        theorem sent_named(k: Nat, n: Nat → Nat, c: Call, R: List<Pair<Nat, Nat>>, how: Nat → Way): each(up(k), sent_regs(with_names(n, c, R), how)) == each(|r| up(k, n(r)), sent_regs(c, how)) { mapped(each(up(k)), mapped(append(each(n, c.passed)), lent_open_each(n, c.lent)(|j| takes_turn(how(j)))).trans(each_append(n, c.passed, lent_open(c.lent)(|j| takes_turn(how(j)))).symm)).trans(each_twice(n, up(k), sent_regs(c, how))) }
+        theorem sent_named(k: Nat, n: Nat → Nat, c: Call, R: List<Pair<Nat, Nat>>, how: Nat → Way): each(up(k), sent_regs(with_names(n, c, R), how)) == each(|r| up(k, n(r)), sent_regs(c, how)) { mapped(each(up(k)), mapped(List::append(each(n, c.passed)), lent_open_each(n, c.lent)(|j| takes_turn(how(j)))).trans(each_append(n, c.passed, lent_open(c.lent)(|j| takes_turn(how(j)))).symm)).trans(each_twice(n, up(k), sent_regs(c, how))) }
 
         theorem along_named(k: Nat, n: Nat → Nat, c: Call, R: List<Pair<Nat, Nat>>, how: Nat → Way): each(up(k), along_regs(with_names(n, c, R), how)) == each(|r| up(k, n(r)), along_regs(c, how)) { mapped(each(up(k)), lent_open_each(n, c.lent)(|j| writes_along(how(j)))).trans(each_twice(n, up(k), along_regs(c, how))) }
 

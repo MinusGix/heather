@@ -32,8 +32,8 @@ fn encoding_emit<Op>(t: EEncoding<Op>, kind, a, b: Nat) → EEncoding<Op> {
 
 fn encode_args<Op>(kids: List<Nat>, t: EEncoding<Op>, f: Nat) → Option<EEncoding<Op>> {
     match kids generalizing (t, f) {
-        Nil => Some(t with { ids = append(t.ids, [f]) }),
-        Cons(i, rest) with (ih) => match nth(t.ids, i) {
+        Nil => Some(t with { ids = t.ids ++ [f] }),
+        Cons(i, rest) with (ih) => match t.ids.get(i) {
             None => None,
             Some(a) => ih(encoding_emit(t, 1, f, a), t.count),
         },
@@ -44,7 +44,7 @@ fn encode_nodes<Op>(ns: List<ENode<Op>>, eq: Op → Op → Bool, t: EEncoding<Op
     match ns generalizing (t) {
         Nil => Some(t),
         Cons(n, rest) with (ih) => {
-            let arity := len(n.kids);
+            let arity := n.kids.len();
             let next := match encoded_head(t.heads, eq, n.op, arity) {
                 Some(i) => encode_args(n.kids, t, i),
                 None => {
@@ -76,9 +76,9 @@ fn rewrite_facts<R>(edges: List<EEdge<R>>) → List<UfEdge<R>> {
 fn encode_facts<R>(facts: List<UfEdge<R>>, ids: List<Nat>) → Option<List<HGEq>> {
     match facts {
         Nil => Some(Nil),
-        Cons(h, rest) with (ih) => match nth(ids, h.a) {
+        Cons(h, rest) with (ih) => match ids.get(h.a) {
             None => None,
-            Some(a) => match nth(ids, h.b) {
+            Some(a) => match ids.get(h.b) {
                 None => None,
                 Some(b) => match ih {
                     None => None,
@@ -100,9 +100,9 @@ fn egraph_problem<Op, R, D>(g: EGraph<Op, R>, h: UfEdge<D>, enc: EEncoding<Op>) 
     let facts := rewrite_facts(g.edges);
     match encode_facts(facts, enc.ids) {
         None => None,
-        Some(es) => match nth(enc.ids, h.a) {
+        Some(es) => match enc.ids.get(h.a) {
             None => None,
-            Some(a) => match nth(enc.ids, h.b) {
+            Some(a) => match enc.ids.get(h.b) {
                 None => None,
                 Some(b) => {
                     let apart := HGNeq::mk(a, b, None);
@@ -151,7 +151,7 @@ fn ecore_clash<R, D>(p: EProblem<R, D>, fs: List<UfEdge<R>>) → Bool {
 fn ecore_shrink<R, D>(p: EProblem<R, D>, kept, todo: List<UfEdge<R>>) → List<UfEdge<R>> {
     match todo generalizing (kept) {
         Nil => kept,
-        Cons(e, t) with (ih) => ih(choose(ecore_clash(p, append(kept, t)), kept, append(kept, [e]))),
+        Cons(e, t) with (ih) => ih(choose(ecore_clash(p, kept ++ t), kept, kept ++ [e])),
     }
 }
 
@@ -159,7 +159,7 @@ fn ecore_shrink<R, D>(p: EProblem<R, D>, kept, todo: List<UfEdge<R>>) → List<U
 fn ecore_essential<R, D>(p: EProblem<R, D>, kept, todo: List<UfEdge<R>>) → Bool {
     match todo generalizing (kept) {
         Nil => true,
-        Cons(e, t) with (ih) => both(neg(ecore_clash(p, append(kept, t))), ih(append(kept, [e]))),
+        Cons(e, t) with (ih) => both(neg(ecore_clash(p, kept ++ t)), ih(kept ++ [e])),
     }
 }
 

@@ -18,6 +18,7 @@ import x86::Std::List;
 import x86::Std::Nat;
 import x86::Syntax::Instr;
 import x86::Syntax::Operand;
+import x86::Init::Basic::{ List::map };
 
 inductive WBit {
     wig,
@@ -165,7 +166,7 @@ record Line {
 }
 
 namespace Line {
-    fn given(conditions: List<When>, l: Line) → Line { l with { variants = List::map(|v: Variant| v with { conditions = append(conditions, v.conditions) }, l.variants) } }
+    fn given(conditions: List<When>, l: Line) → Line { l with { variants = List::map(|v: Variant| v with { conditions = conditions ++ v.conditions }, l.variants) } }
 
     // A line that only some processors accept, or that the manuals leave open.
     fn lenient(d: Choice, l: Line) → Line {
@@ -205,7 +206,7 @@ namespace Line {
 
     fn vector(p: MandatoryPrefix, code: Nat) → List<Encodings> → DecodeM(Instr) → Line { vectors(p, code, 1) }
 
-    fn variant(e: Encoding, lengths: List<Length>, needs: List<Feature>, bit: WBit, t: TupleType) → Encodings { |p| [Variant(encoding = e, conditions = append([When::mandatory(p), When::w(bit), When::lengthIn(lengths)], List::map(When::has, needs)), tuple = t)] }
+    fn variant(e: Encoding, lengths: List<Length>, needs: List<Feature>, bit: WBit, t: TupleType) → Encodings { |p| [Variant(encoding = e, conditions = [When::mandatory(p), When::w(bit), When::lengthIn(lengths)] ++ List::map(When::has, needs), tuple = t)] }
 
     fn sse(needs: List<Feature>) → Encodings { variant(Encoding::legacy, [Length::v128], needs, WBit::wig, TupleType::unscaled) }
 
@@ -213,7 +214,7 @@ namespace Line {
     fn mmx(needs: List<Feature>) → Encodings { |_| sse(needs, MandatoryPrefix::np) }
 
     // The MMX forms that came with SSE need it or AMD's extensions to MMX. APM 5 PAVGB.
-    fn mmxOfSse → Encodings { |p| append(mmx([Feature::sse], p), mmx([Feature::mmxExt], p)) }
+    fn mmxOfSse → Encodings { |p| mmx([Feature::sse], p) ++ mmx([Feature::mmxExt], p) }
 
     fn vex128(needs: List<Feature>, bit: WBit) → Encodings { variant(Encoding::vex, [Length::v128], needs, bit, TupleType::unscaled) }
 
@@ -222,12 +223,12 @@ namespace Line {
     fn vex(needs: List<Feature>, bit: WBit) → Encodings { variant(Encoding::vex, [Length::v128, Length::v256], needs, bit, TupleType::unscaled) }
 
     // AVX at 128 bits, AVX2 at 256.
-    fn vexInt(bit: WBit) → Encodings { |p| append(vex128([Feature::avx], bit, p), vex256([Feature::avx2], bit, p)) }
+    fn vexInt(bit: WBit) → Encodings { |p| vex128([Feature::avx], bit, p) ++ vex256([Feature::avx2], bit, p) }
 
-    fn needing(c: When, e: Encodings) → Encodings { |p| List::map(|v: Variant| v with { conditions = append(v.conditions, [c]) }, e(p)) }
+    fn needing(c: When, e: Encodings) → Encodings { |p| List::map(|v: Variant| v with { conditions = v.conditions ++ [c] }, e(p)) }
 
     // A VEX instruction that APX also encodes with EVEX.
-    fn vexOrApx(needs: List<Feature>, bit: WBit) → Encodings { |p| append(vex128(needs, bit, p), needing(When::apx, variant(Encoding::evex, [Length::v128], needs, bit, TupleType::unscaled), p)) }
+    fn vexOrApx(needs: List<Feature>, bit: WBit) → Encodings { |p| vex128(needs, bit, p) ++ needing(When::apx, variant(Encoding::evex, [Length::v128], needs, bit, TupleType::unscaled), p) }
 
     // Needs AVX-512F as well.
     fn evexAt(lengths: List<Length>, needs: List<Feature>) → WBit → TupleType → Encodings { variant(Encoding::evex, lengths, Cons(Feature::avx512f, needs)) }
@@ -272,13 +273,13 @@ namespace Line {
         })
     }
 
-    fn sinceMmx → Encodings { |p| append(append(mmx([Feature::mmx], p), sse([Feature::sse2], p)), vexInt(WBit::wig, p)) }
+    fn sinceMmx → Encodings { |p| (mmx([Feature::mmx], p) ++ sse([Feature::sse2], p)) ++ vexInt(WBit::wig, p) }
 
-    fn sinceSse1 → Encodings { |p| append(append(mmxOfSse(p), sse([Feature::sse2], p)), vexInt(WBit::wig, p)) }
+    fn sinceSse1 → Encodings { |p| (mmxOfSse(p) ++ sse([Feature::sse2], p)) ++ vexInt(WBit::wig, p) }
 
-    fn sinceSse2 → Encodings { |p| append(append(mmx([Feature::mmx, Feature::sse2], p), sse([Feature::sse2], p)), vexInt(WBit::wig, p)) }
+    fn sinceSse2 → Encodings { |p| (mmx([Feature::mmx, Feature::sse2], p) ++ sse([Feature::sse2], p)) ++ vexInt(WBit::wig, p) }
 
-    fn sinceSsse3 → Encodings { |p| append(append(mmx([Feature::mmx, Feature::ssse3], p), sse([Feature::ssse3], p)), vexInt(WBit::wig, p)) }
+    fn sinceSsse3 → Encodings { |p| (mmx([Feature::mmx, Feature::ssse3], p) ++ sse([Feature::ssse3], p)) ++ vexInt(WBit::wig, p) }
 
-    fn sinceSse41 → Encodings { |p| append(sse([Feature::sse41], p), vexInt(WBit::wig, p)) }
+    fn sinceSse41 → Encodings { |p| sse([Feature::sse41], p) ++ vexInt(WBit::wig, p) }
 }

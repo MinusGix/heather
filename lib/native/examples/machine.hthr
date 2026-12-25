@@ -22,7 +22,7 @@ import native::machine::parts;
 import native::machine::program;
 import native::compile;
 
-fn both_firsts(xs: List<u8>, some: 0 < len(xs)) → u8 {
+fn both_firsts(xs: List<u8>, some: 0 < xs.len()) → u8 {
     let mut ys = xs;
     ys[0] := 1;
     xs[0] + ys[0]
@@ -31,7 +31,7 @@ fn both_firsts(xs: List<u8>, some: 0 < len(xs)) → u8 {
 fn both_firsts::native → native::native::Native(both_firsts) { by read }
 
 // The caller sees the store here, and the old buffer is used after it.
-fn first_replaced(xs: List<u8>, some: 0 < len(xs)) → Pair<u8, List<u8>> {
+fn first_replaced(xs: List<u8>, some: 0 < xs.len()) → Pair<u8, List<u8>> {
     let mut ys = xs;
     ys[0] := 1;
     (xs[0], ys)
@@ -40,15 +40,15 @@ fn first_replaced(xs: List<u8>, some: 0 < len(xs)) → Pair<u8, List<u8>> {
 fn first_replaced::native → native::native::Native(first_replaced) { by read }
 
 // The length of `xs` is asked for after the store, and the store doesn't change it.
-fn first_and_length(xs: List<u64>, some: 0 < len(xs)) → u64 {
+fn first_and_length(xs: List<u64>, some: 0 < xs.len()) → u64 {
     let mut ys = xs;
     ys[0] := 1;
-    if h: 1 < len(xs) { ys[1] } else { ys[0] }
+    if h: 1 < xs.len() { ys[1] } else { ys[0] }
 }
 
 fn first_and_length::native → native::native::Native(first_and_length) { by read }
 
-fn first_or_clear(xs: &mut List<u8>, clear: Bool, some: 0 < len(xs)) → u8 {
+fn first_or_clear(xs: &mut List<u8>, clear: Bool, some: 0 < xs.len()) → u8 {
     if clear {
         xs[0] := 0;
         1
@@ -59,11 +59,11 @@ fn first_or_clear::native → native::native::Native(first_or_clear) { by read }
 
 // These items start 24 billion and 2 billion bytes on. The processor's addresses have room for less, so
 // the place goes to a register first.
-fn far_item(xs: List<u64>, h: 3000000000 < len(xs)) → u64 { xs[3000000000] }
+fn far_item(xs: List<u64>, h: 3000000000 < xs.len()) → u64 { xs[3000000000] }
 
 fn far_item::native → native::native::Native(far_item) { by read }
 
-fn far_store(xs: &mut List<u32>, h: 536870912 < len(xs)) {
+fn far_store(xs: &mut List<u32>, h: 536870912 < xs.len()) {
     xs[536870912] := 7;
 }
 
@@ -190,14 +190,14 @@ namespace Native {
 
 // The bytes for `sum`, called with a pointer in `rdi` and a length in `rsi`, come back
 // with the sum in `rax`. No stack is needed.
-theorem sum_right(xs: List<u8>, small: len(xs) < pow(2, 64)): Native::Answers(Native::compile_native(Native::Target::usual, Native::usual_rules, Native::sum_only), 0, sum::native.routine, (xs, ()), Inl((sum(xs), ()))) { Native::native_answers(Native::Target::usual, Native::usual_rules, Native::sum_only, sum::native.routine, ⟨_, Refl()⟩, 0, Native::sum_compiles, Native::sum_alone, Native::sum_room, (xs, ()), Inl((sum(xs), ())), Native::sum_returns(xs, (small, ()))) }
+theorem sum_right(xs: List<u8>, small: xs.len() < pow(2, 64)): Native::Answers(Native::compile_native(Native::Target::usual, Native::usual_rules, Native::sum_only), 0, sum::native.routine, (xs, ()), Inl((sum(xs), ()))) { Native::native_answers(Native::Target::usual, Native::usual_rules, Native::sum_only, sum::native.routine, ⟨_, Refl()⟩, 0, Native::sum_compiles, Native::sum_alone, Native::sum_room, (xs, ()), Inl((sum(xs), ())), Native::sum_returns(xs, (small, ()))) }
 
 // `twice` calls `mix`. That is tiny, so its code stands in `twice`, and no stack is needed.
 theorem twice_right(a, b: u64): Native::Answers(Native::compile_native(Native::Target::usual, Native::usual_rules, Native::twice_parts), 0, twice::native().routine, (a, (b, ())), Inl((twice(a, b), ()))) { Native::native_answers(Native::Target::usual, Native::usual_rules, Native::twice_parts, twice::native().routine, ⟨_, Refl()⟩, 0, Native::twice_compiles, Native::twice_ends, Native::twice_room, (a, (b, ())), Inl((twice(a, b), ())), Native::twice_returns(a, ((), ()), b, ((), ()))) }
 
 // ## Arguments on the stack
 // Eleven words: a buffer takes two. The last five are on the stack.
-fn picked(xs, ys, zs: List<u8>, a, b, c, d: u64, i: u64, hx: i.toNat() < len(xs), hy: i.toNat() < len(ys), hz: i.toNat() < len(zs)) → u64 { if a < b { xs[i].resize(64) + ys[i].resize(64) * c } else { zs[i].resize(64) * d } }
+fn picked(xs, ys, zs: List<u8>, a, b, c, d: u64, i: u64, hx: i.toNat() < xs.len(), hy: i.toNat() < ys.len(), hz: i.toNat() < zs.len()) → u64 { if a < b { xs[i].resize(64) + ys[i].resize(64) * c } else { zs[i].resize(64) * d } }
 
 fn picked::native → native::native::Native(picked) { by read }
 

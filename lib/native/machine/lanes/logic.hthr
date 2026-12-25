@@ -132,7 +132,7 @@ namespace Native {
             let t := run_all(code)(s);
             let v := byte_signs(joined(a, more, d, s));
             let u := run_all([last])(t);
-            have made: Made(own, f, d, append(code, [last]), e + 1, s) := made_then(join_code_made(f, joined_to(), Refl(), a, more)(1, register(a, 0), d, s), made_signs(f, e, e + 1, by omega, join_place(more)(register(a, 0))(d), t));
+            have made: Made(own, f, d, code ++ [last], e + 1, s) := made_then(join_code_made(f, joined_to(), Refl(), a, more)(1, register(a, 0), d, s), made_signs(f, e, e + 1, by omega, join_place(more)(register(a, 0))(d), t));
             have there: u.at(e) = v := put_same(t.at, e, v);
             let asks := λ(v: Bits(64)) => λ(c: Cond) => Cond::holds(Scalar::compareFlags(Act::low(Size::b32, v), Act::low(Size::b32, BitVec::ofNat(0)))(no_flags()), c);
             have none: asks(v)(Cond::equal) = Bool::not(Lanes::any(x)) := compare_right(Native::Compare::equal, Width::w32, v, BitVec::ofNat(0)).trans(small_test(joined(a, more, d, s)).trans(none_code_shows(w, a, more, p, d, s, h, whole, full, room, low)));

@@ -28,6 +28,8 @@ import x86::Thread::Machine::Lists;
 import x86::Thread::Pieces;
 import x86::Thread::Quiet;
 import x86::Thread::Tree;
+import x86::Init::Basic::{ List::map };
+import x86::Std::List::{ List::foldl };
 
 theorem each_span(P: Linear → Sort, la: Linear, n: Nat, h: (j: Nat) → Lt(j, n) → P(la + bv(j, 64))): Each(P, Linear::span(la, n)) {
     match n generalizing (la, h) {
@@ -161,7 +163,7 @@ namespace Prog {
 
     theorem quiet_load({ own: Rights }, { place: Placement }, { m: Bytewise }, { fault: Exception → Sort }, cpu: CpuModel, w, n: Nat, la: Linear, wide: w == 8 * n, may: (j: Nat) → Lt(j, n) → Rights::Readable(own, la + bv(j, 64))): Quiet(own, place, m, fault, |x| x == Bytewise::word(m, w, n, la), Physical::load(cpu, Atomicity::ordinary, w, List::map(place, Linear::span(la, n)))) { looks_load(own := own, place := place, see := Seen::all(m), fault := fault, cpu, w, n, la, wide, |j, l| (may(j, l), ())) }
 
-    theorem same_members_twice<α>(xs: List<α>): SameMembers(append(xs, xs), xs) {
+    theorem same_members_twice<α>(xs: List<α>): SameMembers(xs ++ xs, xs) {
         |x| ⟨λ h => match Member::split(xs, xs, h) {
             Inl(h) => h,
             Inr(h) => h
@@ -169,7 +171,7 @@ namespace Prog {
     }
 
     theorem looks_mayRepeat<α>({ own: Rights }, { place: Placement }, { see: Seen }, { fault: Exception → Sort }, w: Nat, ps: List<α>): Looks(own, place, see, fault, |qs| SameMembers(qs, ps), Physical::mayRepeat(w, ps)) {
-        have pick: (twice: Bool) → SameMembers(if twice { append(ps, ps) } else { ps }, ps) = |twice| match twice {
+        have pick: (twice: Bool) → SameMembers(if twice { ps ++ ps } else { ps }, ps) = |twice| match twice {
             true => same_members_twice(ps),
             false => |x| ⟨λ h => h, λ h => h⟩
         };

@@ -40,6 +40,7 @@ import self::flow;
 import self::laid;
 import self::direction;
 import self::frame;
+import x86::Init::Basic::{ List::map };
 
 namespace Native {
     fn Does<α>(own: Rights, x: Act(α), v: View, Q: α → View → Sort) → Sort { Pair<Meets(own, (x(v)).needs), Q((x(v)).value, (x(v)).view)> }

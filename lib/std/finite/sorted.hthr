@@ -31,7 +31,7 @@ namespace List<A: Compare> {
         }
     }
 
-    theorem count_filter(xs: List<A>, p: A → Bool, a: A): filter(xs, p).count(a) = (if p(a) { xs.count(a) } else { 0 }) {
+    theorem count_filter(xs: List<A>, p: A → Bool, a: A): xs.filter(p).count(a) = (if p(a) { xs.count(a) } else { 0 }) {
         match xs {
             Nil => by ground(),
             Cons(x, t) with (ih) => by ground(ih, A.eq_bit(a, x))

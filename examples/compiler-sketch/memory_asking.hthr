@@ -14,14 +14,14 @@ theorem same_answer<A, B>(try_push: List<A> → A → B, v: List<A>, x: A): try_
 theorem same_contents(raw: Nat → List<Nat>): raw(4) = raw(4) { Refl() }
 
 fn once(xs: List<Nat>) → Pair<Nat, Nat> {
-    let ys := append(xs, xs);
-    (len(ys), len(ys))
+    let ys := xs ++ xs;
+    (ys.len(), ys.len())
 }
 
 fn twice(xs: List<Nat>) → Pair<Nat, Nat> {
-    let ys := append(xs, xs);
-    let zs := append(xs, xs);
-    (len(ys), len(zs))
+    let ys := xs ++ xs;
+    let zs := xs ++ xs;
+    (ys.len(), zs.len())
 }
 
 // `twice` holds two lists at one time. No question about the function can find that out.
@@ -114,7 +114,7 @@ class Reads<H> {
 
 fn ask_twice<H: Reads>(h: H, xs: List<Nat>) → Pair<Pair<Nat, Nat>, List<Nat>> {
     let before := h.free();
-    let ys := append(xs, xs);
+    let ys := xs ++ xs;
     let after := h.free();
     ((before, after), ys)
 }
@@ -130,7 +130,7 @@ class Asked<H> {
 
 fn ask_twice_lent<H: Asked>(h: &mut H, xs: List<Nat>) → Pair<Pair<Nat, Nat>, List<Nat>> {
     let before := h.free();
-    let ys := append(xs, xs);
+    let ys := xs ++ xs;
     let after := h.free();
     ((before, after), ys)
 }
@@ -151,7 +151,7 @@ struct KeepsWord<H>(inst asked: Asked<H>) {
 
 fn ask_then_take<H: Asked>(h: &mut H, xs: List<Nat>, n: Nat) → Pair<Pair<Nat, Bool>, List<Nat>> {
     let room := h.free();
-    let ys := append(xs, xs);
+    let ys := xs ++ xs;
     let got := h.take(n);
     ((room, got), ys)
 }
@@ -182,7 +182,7 @@ fn Store::put(self: &mut Store, k: Nat, v: Nat) {
 fn Store::larger(self: Store) → Store { Store { rows: self.rows, slots: self.slots + self.slots + 4 } }
 
 fn Store::make_room<H: Memory>(self: &mut Store, h: &mut H) → Bool {
-    if len(self.rows) < self.slots {
+    if self.rows.len() < self.slots {
         true
     } else {
         let old := self;
@@ -329,9 +329,9 @@ fn rounds<N: Net, H: Memory>(n: Nat, s: Server<N, H>) → Server<N, H> {
 }
 
 // After every round, for every net and every heap: each request has got a reply that fits.
-theorem server_good<N: Net, H: Memory>(n: Nat, start: Server<N, H>, new: start.log = Nil): Good(start, rounds(n, start)) ∧ (len(rounds(n, start).log) = n) {
+theorem server_good<N: Net, H: Memory>(n: Nat, start: Server<N, H>, new: start.log = Nil): Good(start, rounds(n, start)) ∧ (rounds(n, start).log.len() = n) {
     match n {
-        Zero => ⟨begins_good(start, new), map_eq(λ(l: List<Pair<Request, Reply>>) => len(l), _, _, new)⟩,
+        Zero => ⟨begins_good(start, new), map_eq(λ(l: List<Pair<Request, Reply>>) => l.len(), _, _, new)⟩,
         Succ(n) with (ih) => ⟨round_good(_, _, ih.left), map_eq(λ(n: Nat) => Succ(n), _, _, ih.right)⟩
     }
 }
@@ -445,7 +445,7 @@ fn place<A>(is_it: A → Bool, xs: List<A>) → Nat {
     }
 }
 
-fn put_new<A>(is_it: A → Bool, x: A, xs: List<A>) → List<A> { if place(is_it, xs) < len(xs) { xs } else { append(xs, [x]) } }
+fn put_new<A>(is_it: A → Bool, x: A, xs: List<A>) → List<A> { if place(is_it, xs) < xs.len() { xs } else { xs ++ [x] } }
 
 fn more_at(xs: List<Nat>, n: Nat) → Nat → List<Nat> {
     match xs {
@@ -476,7 +476,7 @@ fn Shop::add_order(self: &mut Shop, r: Row) {
 }
 
 fn Shop::add_line(self: &mut Shop, r: Row) {
-    self.lines := append(self.lines, [((self.order(r), self.product(r)), r.count)]);
+    self.lines := self.lines ++ [((self.order(r), self.product(r)), r.count)];
     self.sold := more_at(self.sold, r.count)(self.product(r));
 }
 
@@ -579,21 +579,21 @@ struct VecIn<A> {
 fn VecIn::empty<A> → VecIn<A> { VecIn { items: Nil, room: 0 } }
 
 fn VecIn::push<A, H: Heap>(self: &mut VecIn<A>, h: &mut H, x: A) → H.Answer {
-    if len(self.items) < self.room {
-        self.items := append(self.items, [x]);
+    if self.items.len() < self.room {
+        self.items := self.items ++ [x];
         H.fine
     } else {
         let answer := h.take(self.room + self.room + 4);
         if H.took(answer) {
             h.give(self.room);
             self.room := self.room + self.room + 4;
-            self.items := append(self.items, [x]);
+            self.items := self.items ++ [x];
         }
         answer
     }
 }
 
-theorem push_does<A, H: Heap>(b: VecIn<A>, h: H, x: A): let before := b; let answer := b.push(&mut h, x); if H.took(answer) { b.items = append(before.items, [x]) } else { b = before } { by ground(VecIn::push, H.fine_took) }
+theorem push_does<A, H: Heap>(b: VecIn<A>, h: H, x: A): let before := b; let answer := b.push(&mut h, x); if H.took(answer) { b.items = before.items ++ [x] } else { b = before } { by ground(VecIn::push, H.fine_took) }
 
 struct Main {}
 
@@ -611,7 +611,7 @@ fn split(h: &mut Main, a: &mut Arena, all, large: &mut VecIn<Nat>, x: Nat) → B
     if 100 < x { large.push(&mut a, x) } else { true }
 }
 
-theorem all_get_in(h: Main, a: Arena, all, large: VecIn<Nat>, x: Nat): let before := all.items; let _ := split(&mut h, &mut a, &mut all, &mut large, x); all.items = append(before, [x]) { by ground(split, push_does(all, h, x), main_heap) }
+theorem all_get_in(h: Main, a: Arena, all, large: VecIn<Nat>, x: Nat): let before := all.items; let _ := split(&mut h, &mut a, &mut all, &mut large, x); all.items = before ++ [x] { by ground(split, push_does(all, h, x), main_heap) }
 
 // The mistake that nothing here catches: one vector grows in two arenas, and gives a block of `a` back to `b`.
 fn mixed(a, b: &mut Arena, v: &mut VecIn<Nat>) → Bool { if v.push(&mut a, 1) { v.push(&mut b, 2) } else { false } }
@@ -624,7 +624,7 @@ struct Generous<H>(inst heap: Heap<H>) {
 }
 
 fn both<H: Heap>(h: &mut H, xs: &mut List<Nat>, x: Nat) → H.Answer {
-    xs := append(xs, [x]);
+    xs := xs ++ [x];
     h.take(100)
 }
 

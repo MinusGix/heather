@@ -114,17 +114,17 @@ namespace Native {
                 }
             }
 
-            theorem pushed_size(xs: List<Is>): (t: Table<Is>) → (push_is(t, xs)).size == t.size + len(xs) {
+            theorem pushed_size(xs: List<Is>): (t: Table<Is>) → (push_is(t, xs)).size == t.size + xs.len() {
                 match xs {
                     Nil => |t| at_first(t.size),
-                    Cons(x, xs) with (ih) => |t| ih(Table::push(t, x)).trans(one_behind(t.size, len(xs)).symm)
+                    Cons(x, xs) with (ih) => |t| ih(Table::push(t, x)).trans(one_behind(t.size, xs.len()).symm)
                 }
             }
 
-            theorem scope_size(us: List<Ty>): (ts: Scope()) → (Table::push_all(us)(ts)).size == ts.size + len(us) {
+            theorem scope_size(us: List<Ty>): (ts: Scope()) → (Table::push_all(us)(ts)).size == ts.size + us.len() {
                 match us {
                     Nil => |ts| at_first(ts.size),
-                    Cons(u, us) with (ih) => |ts| ih(Table::push(ts, u)).trans(one_behind(ts.size, len(us)).symm)
+                    Cons(u, us) with (ih) => |ts| ih(Table::push(ts, u)).trans(one_behind(ts.size, us.len()).symm)
                 }
             }
         }

@@ -11,6 +11,7 @@ import x86::Std::BitVec;
 import x86::Std::Int;
 import x86::Std::List;
 import x86::Std::Nat;
+import x86::Std::List::{ List::foldl };
 
 namespace Lanes {
     fn setLanes({ n, w: Nat }, x: Bits(n), lanes: List<Pair<Nat, Bits(w)>>) → Bits(n) { List::foldl(|y, l| Bits::splice(y, w * l.fst, l.snd), x, lanes) }

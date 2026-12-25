@@ -23,9 +23,9 @@ class DataDecEq<A> {
 
 fn enumerate<A>(d: Fintype<A>) → List<A> { d.elems }
 
-fn card<A>(d: Fintype<A>) → Nat { len(d.elems) }
+fn card<A>(d: Fintype<A>) → Nat { d.elems.len() }
 
-fn finite_find<A>(d: Fintype<A>, p: A → Bool) → Option<A> { find(d.elems, p) }
+fn finite_find<A>(d: Fintype<A>, p: A → Bool) → Option<A> { d.elems.find(p) }
 
 theorem keep_mem<A>(a: A, xs: List<A>, m: Mem(a, xs)): Mem(a, xs) { m }
 
@@ -55,14 +55,14 @@ theorem skipped<A>(x: A, t: List<A>, p: A → Bool, bad: p(x) == false, o: Optio
     }
 }
 
-theorem search_step<A>(x: A, t: List<A>, p: A → Bool, ih: Search(t, p, find(t, p)), b: Bool): (p(x) == b) → Search(Cons(x, t), p, choose(b, Some(x), find(t, p))) {
+theorem search_step<A>(x: A, t: List<A>, p: A → Bool, ih: Search(t, p, t.find(p)), b: Bool): (p(x) == b) → Search(Cons(x, t), p, choose(b, Some(x), t.find(p))) {
     match b {
         true => |h: p(x) == true| h,
-        false => |h: p(x) == false| skipped(x, t, p, h, find(t, p), ih),
+        false => |h: p(x) == false| skipped(x, t, p, h, t.find(p), ih),
     }
 }
 
-theorem searched<A>(xs: List<A>, p: A → Bool): Search(xs, p, find(xs, p)) {
+theorem searched<A>(xs: List<A>, p: A → Bool): Search(xs, p, xs.find(p)) {
     match xs {
         Nil => |a: A, h: Empty| false_elim(h),
         Cons(x, t) with (ih) => search_step(x, t, p, ih, p(x), Refl()),
@@ -188,7 +188,7 @@ fn finite_unit() → Fintype<Unit> { Fintype::mk([Triv], unit_complete, (|m: Emp
 
 fn finite_empty() → Fintype<Empty> { Fintype::mk(Nil, |m: Empty| m, Triv) }
 
-fn somes<A>(xs: List<A>) → List<Option<A>> { map(xs, |x: A| Some(x)) }
+fn somes<A>(xs: List<A>) → List<Option<A>> { xs.map(|x: A| Some(x)) }
 
 theorem not_none<A>(xs: List<A>): Mem(None<A>, somes(xs)) → Empty {
     match xs {

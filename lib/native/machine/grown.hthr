@@ -39,6 +39,7 @@ import self::frame;
 import self::landed;
 import self::shows;
 import self::offsets;
+import std::data::list::list::{ List::drop };
 
 namespace Native {
     // ## Bytes as words
@@ -84,7 +85,7 @@ namespace Native {
     // Word `j` of it.
     theorem laid_word(m: Bytewise, p: Linear, n: Nat, bytes: List<BitVec(8)>, few: 8 * n < pow(2, 64), j: Nat, low: j < n): Bytewise::word(Linux::overlay(m, p, 8 * n, bytes), 64, 8, BitVec::add(p, BitVec::ofNat(8 * j))) = word_at(words_of(bytes, n), j) {
         let after := Linux::overlay(m, p, 8 * n, bytes);
-        have eight: Bytewise::word(after, 64, 8, BitVec::add(p, BitVec::ofNat(8 * j))) = little(drop(bytes, 8 * j), 8) := word_little(after, _, drop(bytes, 8 * j), λ q small => map_eq(after, _, _, Linear::plus_plus(p, 8 * j, q)).trans(laid_byte(m, p, 8 * n, bytes, 8 * j + q, in_word(low, small), few).trans(byte_after(bytes, 8 * j, q).symm)));
+        have eight: Bytewise::word(after, 64, 8, BitVec::add(p, BitVec::ofNat(8 * j))) = little(bytes.drop(8 * j), 8) := word_little(after, _, bytes.drop(8 * j), λ q small => map_eq(after, _, _, Linear::plus_plus(p, 8 * j, q)).trans(laid_byte(m, p, 8 * n, bytes, 8 * j + q, in_word(low, small), few).trans(byte_after(bytes, 8 * j, q).symm)));
         eight.trans(map_eq(λ(o: Option<BitVec(64)>) => or_zero(o), _, _, nth_words_of(n, bytes, j, low)).symm)
     }
 
@@ -114,17 +115,17 @@ namespace Native {
         }
     }
 
-    theorem nth_append_right<A>(xs, ys: List<A>, j: Nat): nth(append(xs, ys), len(xs) + j) = nth(ys, j) {
+    theorem nth_append_right<A>(xs, ys: List<A>, j: Nat): (xs ++ ys).get(xs.len() + j) = ys.get(j) {
         match xs {
-            Nil => map_eq(nth(ys), _, _, (by omega: 0 + j = j)),
-            Cons(x, xs) with (ih) => map_eq(nth(Cons(x, append(xs, ys))), _, _, (by omega: Succ(len(xs)) + j = Succ(len(xs) + j))).trans(ih)
+            Nil => map_eq(List::get(ys), _, _, (by omega: 0 + j = j)),
+            Cons(x, xs) with (ih) => map_eq(List::get(Cons(x, xs ++ ys)), _, _, (by omega: Succ(xs.len()) + j = Succ(xs.len() + j))).trans(ih)
         }
     }
 
     // The memory after the answer. Nothing else is asked of the new state than what Linux says.
     theorem grown_lies(at_: Nat → Range, s: Space, start, size: BitVec(64), next: comes_next(s, start, size) = true, m: Memory, h: SpaceLies(at_, s, m), a: Linux::Reply, linux: Thing, m': Memory, thing_: m'.world.thing(About::memory) = linux, bytes_: m'.bytes = if beq(a.word, start) { Linux::overlay(m.bytes, start, size.toNat(), a.bytes) } else { m.bytes }, still: (x: Linear) → Came_later(m.world, x) → Came_later(m'.world, x), new: beq(a.word, start) = true → (x: Linear) → Range::Has(Range::mk(start, size.toNat()), x) → Came_later(m'.world, x)): SpaceLies(at_, after_answer(s, start, size, a, linux), m') {
         let n := div(size.toNat(), 8);
-        let old := len(s.words);
+        let old := s.words.len();
         let first := both_true(_, _, next);
         let more := both_true(_, _, first.snd);
         have begins: start.toNat() = Space::first.toNat() + 8 * old := same_sound(_, _, first.fst);
@@ -135,21 +136,21 @@ namespace Native {
         match said: beq(a.word, start) {
             false => {
                 have words_: (after_answer(s, start, size, a, linux)).words = s.words := map_eq(λ(b: Bool) => match b {
-                    true => append(s.words, words_of(a.bytes, n)),
+                    true => s.words ++ words_of(a.bytes, n),
                     false => s.words
                 }, _, _, said);
                 have mem: m'.bytes = m.bytes := bytes_.trans(map_eq(λ(b: Bool) => if b { Linux::overlay(m.bytes, start, size.toNat(), a.bytes) } else { m.bytes }, _, _, said));
-                SpaceLies::mk(h.grows, thing_, eq_subst_l(λ(ws: List<u64>) => len(ws) <= Space::most, words_, h.most), eq_subst_l(λ(ws: List<u64>) => Lies(Width::w64, m'.bytes, Range::mk(later_start, 8 * len(ws)), later_start, ws), words_, eq_subst_l(λ(m: Bytewise) => Lies(Width::w64, m, Range::mk(later_start, 8 * old), later_start, s.words), mem, h.there)), eq_subst_l(λ(ws: List<u64>) => (x: Linear) → Range::Has(Range::mk(later_start, 8 * len(ws)), x) → Came_later(m'.world, x), words_, λ x in_ => still(x, h.came(x, in_))))
+                SpaceLies::mk(h.grows, thing_, eq_subst_l(λ(ws: List<u64>) => ws.len() <= Space::most, words_, h.most), eq_subst_l(λ(ws: List<u64>) => Lies(Width::w64, m'.bytes, Range::mk(later_start, 8 * ws.len()), later_start, ws), words_, eq_subst_l(λ(m: Bytewise) => Lies(Width::w64, m, Range::mk(later_start, 8 * old), later_start, s.words), mem, h.there)), eq_subst_l(λ(ws: List<u64>) => (x: Linear) → Range::Has(Range::mk(later_start, 8 * ws.len()), x) → Came_later(m'.world, x), words_, λ x in_ => still(x, h.came(x, in_))))
             },
             true => {
-                let ws := append(s.words, words_of(a.bytes, n));
+                let ws := s.words ++ words_of(a.bytes, n);
                 have words_: (after_answer(s, start, size, a, linux)).words = ws := map_eq(λ(b: Bool) => match b {
-                    true => append(s.words, words_of(a.bytes, n)),
+                    true => s.words ++ words_of(a.bytes, n),
                     false => s.words
                 }, _, _, said);
-                have long: len(ws) = old + n := len_append(s.words, _).trans(map_eq(λ(k: Nat) => old + k, _, _, words_of_len(a.bytes, n)));
+                have long: ws.len() = old + n := len_append(s.words, _).trans(map_eq(λ(k: Nat) => old + k, _, _, words_of_len(a.bytes, n)));
                 have mem: m'.bytes = Linux::overlay(m.bytes, start, 8 * n, a.bytes) := bytes_.trans(map_eq(λ(b: Bool) => if b { Linux::overlay(m.bytes, start, size.toNat(), a.bytes) } else { m.bytes }, _, _, said).trans(map_eq(λ(k: Nat) => Linux::overlay(m.bytes, start, k, a.bytes), _, _, whole)));
-                have lies: Lies(Width::w64, Linux::overlay(m.bytes, start, 8 * n, a.bytes), Range::mk(later_start, 8 * len(ws)), later_start, ws) := Lies::mk(eq_subst_l(λ(k: Nat) => 8 * k < pow(2, 64), long, few.snd.snd), λ i low => Range::part(later_start, 8 * len(ws), 8 * i, 8, Offsets::word_below(i, len(ws), low)), λ i low => match lt_or_ge(i, old) {
+                have lies: Lies(Width::w64, Linux::overlay(m.bytes, start, 8 * n, a.bytes), Range::mk(later_start, 8 * ws.len()), later_start, ws) := Lies::mk(eq_subst_l(λ(k: Nat) => 8 * k < pow(2, 64), long, few.snd.snd), λ i low => Range::part(later_start, 8 * ws.len(), 8 * i, 8, Offsets::word_below(i, ws.len(), low)), λ i low => match lt_or_ge(i, old) {
                     Inl(lower) => {
                         have same_: Bytewise::word(Linux::overlay(m.bytes, start, 8 * n, a.bytes), 64, 8, BitVec::add(later_start, BitVec::ofNat(8 * i))) = Bytewise::word(m.bytes, 64, 8, BitVec::add(later_start, BitVec::ofNat(8 * i))) := Bytewise::same_word(_, _, 64, 8, _, λ x in_ => laid_outside(m.bytes, start, 8 * n, a.bytes, x, λ bad => behind_it(start, x, old, n, here, few.fst, h.there.inside(i, lower, x, in_), bad)));
                         Eq::trans(same_, Eq::trans(h.there.words(i, lower), map_eq(λ(o: Option<BitVec(64)>) => or_zero(o), _, _, nth_append_lt(s.words, _, i, lower))))
@@ -163,11 +164,11 @@ namespace Native {
                         Eq::trans(map_eq(λ(p: Linear) => Bytewise::word(Linux::overlay(m.bytes, start, 8 * n, a.bytes), 64, 8, p), _, _, place), Eq::trans(laid_word(m.bytes, start, n, a.bytes, few.snd.fst, j, low'), value))
                     }
                 });
-                have came: (x: Linear) → Range::Has(Range::mk(later_start, 8 * len(ws)), x) → Came_later(m'.world, x) := λ x in_ => match lt_or_ge(Bits::toNat(BitVec::sub(x, later_start)), 8 * old) {
+                have came: (x: Linear) → Range::Has(Range::mk(later_start, 8 * ws.len()), x) → Came_later(m'.world, x) := λ x in_ => match lt_or_ge(Bits::toNat(BitVec::sub(x, later_start)), 8 * old) {
                     Inl(lower) => still(x, h.came(x, lower)),
                     Inr(upper) => new(said, x, eq_subst_l(λ(k: Nat) => Range::Has(Range::mk(start, k), x), whole, in_new(start, x, old, n, here, few.fst, upper, eq_subst_r(λ(k: Nat) => Bits::toNat(BitVec::sub(x, later_start)) < 8 * k, long, in_))))
                 };
-                SpaceLies::mk(h.grows, thing_, eq_subst_l(λ(ws: List<u64>) => len(ws) <= Space::most, words_, eq_subst_l(λ(k: Nat) => k <= Space::most, long, room)), eq_subst_l(λ(ws: List<u64>) => Lies(Width::w64, m'.bytes, Range::mk(later_start, 8 * len(ws)), later_start, ws), words_, eq_subst_l(λ(m: Bytewise) => Lies(Width::w64, m, Range::mk(later_start, 8 * len(ws)), later_start, ws), mem, lies)), eq_subst_l(λ(ws: List<u64>) => (x: Linear) → Range::Has(Range::mk(later_start, 8 * len(ws)), x) → Came_later(m'.world, x), words_, came))
+                SpaceLies::mk(h.grows, thing_, eq_subst_l(λ(ws: List<u64>) => ws.len() <= Space::most, words_, eq_subst_l(λ(k: Nat) => k <= Space::most, long, room)), eq_subst_l(λ(ws: List<u64>) => Lies(Width::w64, m'.bytes, Range::mk(later_start, 8 * ws.len()), later_start, ws), words_, eq_subst_l(λ(m: Bytewise) => Lies(Width::w64, m, Range::mk(later_start, 8 * ws.len()), later_start, ws), mem, lies)), eq_subst_l(λ(ws: List<u64>) => (x: Linear) → Range::Has(Range::mk(later_start, 8 * ws.len()), x) → Came_later(m'.world, x), words_, came))
             }
         }
     }

@@ -24,7 +24,7 @@ import native::forms;
 import native::lent;
 import native::heap;
 
-fn new_room(mem: List<u64>, long: len(mem) = 8192) → Fixed(16) { fixed_new(16, mem, room16(long), region16, small16) }
+fn new_room(mem: List<u64>, long: mem.len() = 8192) → Fixed(16) { fixed_new(16, mem, room16(long), region16, small16) }
 
 fn new_room::native → Native(new_room) { by read }
 
@@ -49,7 +49,7 @@ fn print_in_room::native → Native(print_in_room) { by read }
 register native print_in_room::native;
 
 // # `main` with its memory at hand
-fn main_until(mem: List<u64>, long: len(mem) = 8192, out: &mut Output, errors: &mut Errors, limit: u64) → u8 {
+fn main_until(mem: List<u64>, long: mem.len() = 8192, out: &mut Output, errors: &mut Errors, limit: u64) → u8 {
     let mut h := new_room(mem, long);
     if print_in_room(16, &mut h, &mut out, limit) { 0 } else {
         let _ := errors.call(b"out of memory\n");
@@ -57,7 +57,7 @@ fn main_until(mem: List<u64>, long: len(mem) = 8192, out: &mut Output, errors: &
     }
 }
 
-fn main_on(mem: List<u64>, long: len(mem) = 8192, out: &mut Output, errors: &mut Errors) → u8 { main_until(mem, long, &mut out, &mut errors, 500) }
+fn main_on(mem: List<u64>, long: mem.len() = 8192, out: &mut Output, errors: &mut Errors) → u8 { main_until(mem, long, &mut out, &mut errors, 500) }
 
 fn main_on::native → Native(main_on) { by read }
 
@@ -66,7 +66,7 @@ fn ended(r: Pair<Bool, Pair<Fixed(16), Output>>, errors: Errors) → Pair<u8, Pa
     if r.fst { (0, (r.snd.snd, errors)) } else { (71, (r.snd.snd, (Errors::call(errors, b"out of memory\n")).snd)) }
 }
 
-theorem main_until_is(mem: List<u64>, long: len(mem) = 8192, out: Output, errors: Errors, limit: u64): main_until(mem, long, out, errors, limit) = ended(print_primes_on(room(mem, long), out, limit), errors) { Refl() }
+theorem main_until_is(mem: List<u64>, long: mem.len() = 8192, out: Output, errors: Errors, limit: u64): main_until(mem, long, out, errors, limit) = ended(print_primes_on(room(mem, long), out, limit), errors) { Refl() }
 
 theorem ended_right(r: Pair<Bool, Pair<Fixed(16), Output>>, errors: Errors, all: Output, fine: r.fst = true, is: r.snd.snd = all): ended(r, errors) = (0, (all, errors)) {
     match r generalizing (fine, is) {
@@ -77,7 +77,7 @@ theorem ended_right(r: Pair<Bool, Pair<Fixed(16), Output>>, errors: Errors, all:
     }
 }
 
-theorem main_until_right(mem: List<u64>, long: len(mem) = 8192, out: Output, errors: Errors, limit: u64, end: limit <= 500): main_until(mem, long, out, errors, limit) = (0, (print_primes(out, limit), errors)) {
+theorem main_until_right(mem: List<u64>, long: mem.len() = 8192, out: Output, errors: Errors, limit: u64, end: limit <= 500): main_until(mem, long, out, errors, limit) = (0, (print_primes(out, limit), errors)) {
     have ⟨fine, is⟩ := always_enough(mem, long, limit, end, out);
     rw(main_until_is);
     ended_right(_, errors, _, fine, is)
@@ -85,7 +85,7 @@ theorem main_until_right(mem: List<u64>, long: len(mem) = 8192, out: Output, err
 
 // **Whatever is in the room, `main_on` does what `main` says.** The numbers go to the output, nothing goes to
 // the errors, and the status is 0.
-theorem main_on_right(mem: List<u64>, long: len(mem) = 8192, out: Output, errors: Errors): main_on(mem, long, out, errors) = (0, (main(out), errors)) {
+theorem main_on_right(mem: List<u64>, long: mem.len() = 8192, out: Output, errors: Errors): main_on(mem, long, out, errors) = (0, (main(out), errors)) {
     rw(main_on, main);
     main_until_right(mem, long, out, errors, 500, by omega)
 }

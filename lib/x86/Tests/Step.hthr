@@ -25,6 +25,8 @@ import x86::State::Virt;
 import x86::State::X87;
 import x86::Std::List;
 import x86::Std::Nat;
+import x86::Init::Basic::{ List::map };
+import x86::Std::List::{ List::foldl };
 
 fn chip → CpuModel { Portable::baseline(Mode::long64, Nil).cpu with { features = |_| true } }
 

@@ -52,7 +52,7 @@ fn plan(n, k: u64, v: u8) → Move(n) { if h: k < n { if v == 0 { Move::ahead(k,
 
 fn plan::native → Native(plan) { by read }
 
-fn carry_out(n: u64, m: Move(n), xs: List<u8>, room: n.toNat() <= len(xs)) → List<u8> {
+fn carry_out(n: u64, m: Move(n), xs: List<u8>, room: n.toNat() <= xs.len()) → List<u8> {
     let mut to = xs;
     match m {
         stop => {},
@@ -67,12 +67,12 @@ fn carry_out(n: u64, m: Move(n), xs: List<u8>, room: n.toNat() <= len(xs)) → L
 }
 
 // The choice is made and used without being stored.
-fn planned(n, k: u64, v: u8, xs: List<u8>, room: n.toNat() <= len(xs)) → List<u8> { carry_out(n, plan(n, k, v), xs, room) }
+fn planned(n, k: u64, v: u8, xs: List<u8>, room: n.toNat() <= xs.len()) → List<u8> { carry_out(n, plan(n, k, v), xs, room) }
 
 fn planned::native → Native(planned) { by read }
 
 // ## Facts, and arms that nothing reaches
-fn tested_twice(xs: List<u8>, i, n: u64, room: n.toNat() <= len(xs)) → u8 {
+fn tested_twice(xs: List<u8>, i, n: u64, room: n.toNat() <= xs.len()) → u8 {
     if i < n {
         if i < n { xs[i] } else {
             let no: Empty = by omega;
@@ -117,11 +117,11 @@ struct Pairs {
 
 fn left(n, i: u64) → Nat { n.toNat() - i.toNat() }
 
-fn partner_from(xs: List<u8>, n, i: u64, room: n.toNat() <= len(xs), low: i < n, j: u64) → Pass<u64, Option<u64>>(left(n), j) { if j < n { if xs[i] == xs[j] && i != j { Done(Some(j)) } else { Again(Lower::mk(j + 1, Squash::mk(by omega))) } } else { Done(None) } }
+fn partner_from(xs: List<u8>, n, i: u64, room: n.toNat() <= xs.len(), low: i < n, j: u64) → Pass<u64, Option<u64>>(left(n), j) { if j < n { if xs[i] == xs[j] && i != j { Done(Some(j)) } else { Again(Lower::mk(j + 1, Squash::mk(by omega))) } } else { Done(None) } }
 
-fn partner(xs: List<u8>, n, i: u64, room: n.toNat() <= len(xs), low: i < n) → Option<u64> { Loop::run(Loop::mk(left(n), |j| partner_from(xs, n, i, room, low, j)), 0) }
+fn partner(xs: List<u8>, n, i: u64, room: n.toNat() <= xs.len(), low: i < n) → Option<u64> { Loop::run(Loop::mk(left(n), |j| partner_from(xs, n, i, room, low, j)), 0) }
 
-fn repeated_from(xs: List<u8>, n: u64, room: n.toNat() <= len(xs), i: u64) → Pass<u64, Option<Pairs>>(left(n), i) {
+fn repeated_from(xs: List<u8>, n: u64, room: n.toNat() <= xs.len(), i: u64) → Pass<u64, Option<Pairs>>(left(n), i) {
     if h: i < n {
         match partner(xs, n, i, room, h) {
             Some(j) => Done(Some(Pairs::mk(i, j))),
@@ -130,7 +130,7 @@ fn repeated_from(xs: List<u8>, n: u64, room: n.toNat() <= len(xs), i: u64) → P
     } else { Done(None) }
 }
 
-fn repeated(xs: List<u8>, n: u64, room: n.toNat() <= len(xs)) → Option<Pairs> { Loop::run(Loop::mk(left(n), |i| repeated_from(xs, n, room, i)), 0) }
+fn repeated(xs: List<u8>, n: u64, room: n.toNat() <= xs.len()) → Option<Pairs> { Loop::run(Loop::mk(left(n), |i| repeated_from(xs, n, room, i)), 0) }
 
 fn repeated::native → Native(repeated) { by read }
 

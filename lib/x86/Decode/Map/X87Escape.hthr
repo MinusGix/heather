@@ -324,5 +324,5 @@ namespace X87Escape {
         })]
     }
 
-    fn x87EscapeLines → List<Line> { append(rowD8, append(rowD9, append(rowDA, append(rowDB, append(rowDC, append(rowDD, append(rowDE, rowDF))))))) }
+    fn x87EscapeLines → List<Line> { rowD8 ++ rowD9 ++ rowDA ++ rowDB ++ rowDC ++ rowDD ++ rowDE ++ rowDF }
 }

@@ -463,5 +463,5 @@ namespace Map0F3A {
         })]
     }
 
-    fn map0F3ALines → List<Line> { append(row0F3A0x, append(row0F3A1x, append(row0F3A2x, append(row0F3A3x, append(row0F3A4x, append(row0F3A5x, append(row0F3A6x, append(row0F3A7x, append(row0F3ACx, append(row0F3ADx, row0F3AFx)))))))))) }
+    fn map0F3ALines → List<Line> { row0F3A0x ++ row0F3A1x ++ row0F3A2x ++ row0F3A3x ++ row0F3A4x ++ row0F3A5x ++ row0F3A6x ++ row0F3A7x ++ row0F3ACx ++ row0F3ADx ++ row0F3AFx }
 }

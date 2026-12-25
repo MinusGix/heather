@@ -13,6 +13,6 @@ fn one_by_one(xs: List<u32>) → u32 {
 
 // Sixteen totals side by side, and then what is left one by one. The library has this loop, for every operation that
 // may take its words in any order.
-fn checksum(xs: List<u32>, fits: Fits<u64>(len(xs))) → u32 { Lanes::each_by(16, by omega, λ a b => a + b, 0, λ x => x, xs, 0, fits) }
+fn checksum(xs: List<u32>, fits: Fits<u64>(xs.len())) → u32 { Lanes::each_by(16, by omega, λ a b => a + b, 0, λ x => x, xs, 0, fits) }
 
-theorem checksum_is_the_loop(xs: List<u32>, fits: Fits<u64>(len(xs))): checksum(xs, fits) = one_by_one(xs) { flip(Loop::each_in_lanes(16, by omega, xs, 0, fits)) }
+theorem checksum_is_the_loop(xs: List<u32>, fits: Fits<u64>(xs.len())): checksum(xs, fits) = one_by_one(xs) { flip(Loop::each_in_lanes(16, by omega, xs, 0, fits)) }

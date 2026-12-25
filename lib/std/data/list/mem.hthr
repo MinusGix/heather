@@ -18,14 +18,14 @@ namespace Mem {
     theorem right<A>({ xs, ys: List<A> }, { x: A }, h: x ∈ ys): x ∈ xs ++ ys { append.mpr(Inr(h)) }
 
     // The function has its full name here, since `filter` is the theorem.
-    theorem filter<A>({ xs: List<A> }, { x: A }, { p: A → Bool }): x ∈ std::data::store::support::filter(xs, p) ↔ x ∈ xs ∧ p(x) {
+    theorem filter<A>({ xs: List<A> }, { x: A }, { p: A → Bool }): x ∈ xs.filter(p) ↔ x ∈ xs ∧ p(x) {
         match xs {
             [] => ⟨λ h => match h {}, λ h => h.left⟩,
-            [_, .._] with (ih) => by ground(ih, std::data::store::support::filter),
+            [_, .._] with (ih) => by ground(ih, List::filter),
         }
     }
 
-    theorem map<A, B>({ xs: List<A> }, { f: A → B }, { y: B }): y ∈ std::data::store::support::map(xs, f) ↔ ∃ x ∈ xs, f(x) = y {
+    theorem map<A, B>({ xs: List<A> }, { f: A → B }, { y: B }): y ∈ xs.map(f) ↔ ∃ x ∈ xs, f(x) = y {
         match xs {
             [] => ⟨λ h => match h {}, λ h => match h.proof.left {}⟩,
             [x, .._] with (ih) => ⟨λ h => match h {
@@ -40,7 +40,7 @@ namespace Mem {
         }
     }
 
-    theorem reverse<A>({ xs: List<A> }, { x: A }): x ∈ rev(xs) ↔ x ∈ xs {
+    theorem reverse<A>({ xs: List<A> }, { x: A }): x ∈ xs.rev() ↔ x ∈ xs {
         match xs {
             [] => Iff::refl,
             [_, .._] with (ih) => ⟨λ h => match append.mp(h) {
@@ -76,7 +76,7 @@ namespace List {
         }⟩
     }
 
-    theorem each_map<A, B>({ P: B → Sort }, { f: A → B }, { xs: List<A> }): (∀ y ∈ map(xs, f), P(y)) ↔ ∀ x ∈ xs, P(f(x)) {
+    theorem each_map<A, B>({ P: B → Sort }, { f: A → B }, { xs: List<A> }): (∀ y ∈ xs.map(f), P(y)) ↔ ∀ x ∈ xs, P(f(x)) {
         match xs {
             [] => ⟨λ _ => each_nil, λ _ => each_nil⟩,
             [_, .._] with (ih) => each_cons.trans(iff_and_congr(Iff::refl, ih)).trans(each_cons.symm),
@@ -109,8 +109,8 @@ namespace List {
 
     theorem starts_append<A>({ xs, ys: List<A> }, { p: A → Bool }): (xs ++ ys).starts(p) ↔ xs.starts(p) ∨ (xs = [] ∧ ys.starts(p)) {
         match xs {
-            [] => by ground(starts, append),
-            [_, .._] => by ground(starts, append),
+            [] => by ground(starts, List::append),
+            [_, .._] => by ground(starts, List::append),
         }
     }
 

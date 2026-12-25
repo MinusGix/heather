@@ -33,6 +33,8 @@ import x86::Std::List;
 import x86::Std::Nat;
 import x86::Std::Option;
 import x86::Virt::Vmx::Swap;
+import x86::Init::Basic::{ List::map };
+import x86::Std::List::{ List::drop, List::filter, List::take, List::zip };
 
 // Where the first part holds, so must all the rest.
 fn EntryRules → Sort { List<Pair<Bool, List<Bool>>> }
@@ -61,7 +63,7 @@ namespace EntryCheck {
 
     fn anyFailure(checks: List<EntryCheck>) → Sem(Option<Nat>) {
         let k <- Sem::anyUpTo(List::length(checks) - 1);
-        firstFailure(append(List::drop(k, checks), List::take(k, checks)))
+        firstFailure(List::drop(k, checks) ++ List::take(k, checks))
     }
 }
 

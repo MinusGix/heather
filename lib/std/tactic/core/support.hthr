@@ -24,7 +24,7 @@ fn unwrap<A>(o: Option<A>, fallback: A) → A {
     }
 }
 
-fn tactic_len<A>(xs: List<A>) → Nat { len(xs) }
+fn tactic_len<A>(xs: List<A>) → Nat { xs.len() }
 
 fn tactic_append<A>(xs, ys: List<A>) → List<A> {
     match xs {
@@ -33,7 +33,7 @@ fn tactic_append<A>(xs, ys: List<A>) → List<A> {
     }
 }
 
-fn tactic_nth<A>(xs: List<A>, i: Nat) → Option<A> { nth(xs, i) }
+fn tactic_nth<A>(xs: List<A>, i: Nat) → Option<A> { xs.get(i) }
 
 fn tactic_drop<A>(xs: List<A>, i: Nat) → List<A> {
     match xs generalizing (i) {
@@ -52,11 +52,11 @@ fn tactic_last<A>(xs: List<A>) → Option<A> {
     }
 }
 
-fn tactic_map<A, B>(xs: List<A>, f: A → B) → List<B> { map(xs, f) }
+fn tactic_map<A, B>(xs: List<A>, f: A → B) → List<B> { xs.map(f) }
 
-fn tactic_filter<A>(xs: List<A>, p: A → Bool) → List<A> { filter(xs, p) }
+fn tactic_filter<A>(xs: List<A>, p: A → Bool) → List<A> { xs.filter(p) }
 
-fn tactic_find<A>(xs: List<A>, p: A → Bool) → Option<A> { find(xs, p) }
+fn tactic_find<A>(xs: List<A>, p: A → Bool) → Option<A> { xs.find(p) }
 
 fn tactic_member(xs: List<Nat>, k: Nat) → Bool { member(xs, k) }
 
@@ -209,21 +209,21 @@ fn engine_leb(n, m: Nat) → Bool { leb(n, m) }
 
 fn engine_unwrap<A>(o: Option<A>, fallback: A) → A { unwrap(o, fallback) }
 
-fn engine_len<A>(xs: List<A>) → Nat { len(xs) }
+fn engine_len<A>(xs: List<A>) → Nat { xs.len() }
 
 fn engine_append<A>(xs, ys: List<A>) → List<A> { tactic_append(xs, ys) }
 
-fn engine_nth<A>(xs: List<A>, i: Nat) → Option<A> { nth(xs, i) }
+fn engine_nth<A>(xs: List<A>, i: Nat) → Option<A> { xs.get(i) }
 
 fn engine_drop<A>(xs: List<A>, i: Nat) → List<A> { tactic_drop(xs, i) }
 
 fn engine_last<A>(xs: List<A>) → Option<A> { tactic_last(xs) }
 
-fn engine_map<A, B>(xs: List<A>, f: A → B) → List<B> { map(xs, f) }
+fn engine_map<A, B>(xs: List<A>, f: A → B) → List<B> { xs.map(f) }
 
-fn engine_filter<A>(xs: List<A>, p: A → Bool) → List<A> { filter(xs, p) }
+fn engine_filter<A>(xs: List<A>, p: A → Bool) → List<A> { xs.filter(p) }
 
-fn engine_find<A>(xs: List<A>, p: A → Bool) → Option<A> { find(xs, p) }
+fn engine_find<A>(xs: List<A>, p: A → Bool) → Option<A> { xs.find(p) }
 
 fn engine_member(xs: List<Nat>, k: Nat) → Bool { member(xs, k) }
 

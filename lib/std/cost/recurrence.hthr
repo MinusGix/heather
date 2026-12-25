@@ -123,7 +123,7 @@ namespace Nat {
         all(Succ(n), n, le_refl(_))
     }
 
-    theorem width_half({ n: ℕ }, pos: 0 < n): width(n) = Succ(width(n / 2)) {
+    theorem width_half({ n: ℕ }, pos: 0 < n): n.width() = Succ((n / 2).width()) {
         match n generalizing (pos) {
             0 => match (by omega: Empty) {},
             1 => Refl(),
@@ -358,11 +358,11 @@ namespace Recurrence<K: OrderedRing>({ T: ℕ → K }, { a: K }, { b: ℕ }, { c
 
 namespace OrderedRing<K: OrderedRing> {
     theorem one_half_const({ T: ℕ → K }, { c: K }, hc: 0 <= c, step: ∀ n: ℕ, 0 < n → T(n) <= T(n / 2) + c, n: ℕ): T(n) <= T(0) + (K.of_nat(n.log2()) + 1) * c {
-        have exact: T(n) <= T(0) + K.of_nat(width(n)) * c := Nat::by_halves(P := λ n => T(n) <= T(0) + K.of_nat(width(n)) * c, by linarith, λ n pos ih => {
+        have exact: T(n) <= T(0) + K.of_nat(n.width()) * c := Nat::by_halves(P := λ n => T(n) <= T(0) + K.of_nat(n.width()) * c, by linarith, λ n pos ih => {
             rw(Nat::width_half(pos));
             by linarith(ih, step(n, pos))
         }, n);
-        by linarith(exact, K.mul_le(K.of_nat_le((by omega: width(n) <= Succ(n.log2()))), hc))
+        by linarith(exact, K.mul_le(K.of_nat_le((by omega: n.width() <= Succ(n.log2()))), hc))
     }
 
     theorem one_half_linear({ T: ℕ → K }, { c: K }, hc: 0 <= c, step: ∀ n: ℕ, 0 < n → T(n) <= T(n / 2) + c * K.of_nat(n), n: ℕ): T(n) <= T(0) + 2 * (c * K.of_nat(n)) {

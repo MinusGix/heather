@@ -28,6 +28,8 @@ import x86::Std::BitVec;
 import x86::Std::List;
 import x86::Std::Nat;
 import x86::Std::Option;
+import x86::Init::Basic::{ List::map };
+import x86::Std::List::{ List::filter };
 
 record GuestTlb {
     linear: List<Pair<WalkOwner, Walk>>,
@@ -45,11 +47,11 @@ namespace GuestTlb {
     }
 
     // The walks of the running guest.
-    fn walks(g: GuestTlb, r: Paging) → Tlb { append(pdpteWalks(r), List::map(|x| x.snd, List::filter(|x| beq(x.fst, Paging::owner(r)), g.linear))) }
+    fn walks(g: GuestTlb, r: Paging) → Tlb { pdpteWalks(r) ++ List::map(|x| x.snd, List::filter(|x| beq(x.fst, Paging::owner(r)), g.linear)) }
 
     fn setWalks(g: GuestTlb, r: Paging, t: Tlb) → GuestTlb {
         let kept = List::filter(|w| ! (Paging::holdsPdptes(r) && Walk::pinned(w, r)), t);
-        g with { linear = append(List::map(|w| (Paging::owner(r), w), kept), List::filter(|x| bne(x.fst, Paging::owner(r)), g.linear)) }
+        g with { linear = List::map(|w| (Paging::owner(r), w), kept) ++ List::filter(|x| bne(x.fst, Paging::owner(r)), g.linear) }
     }
 
     fn add(g: GuestTlb, w: NestedWalk) → GuestTlb { g with { nested = Cons(w, g.nested) } }
@@ -126,7 +128,7 @@ namespace GuestTlb {
             physical(a, kind) => [NestedAccess(target = GuestAccess(address = a, access = Access(kind = kind, privilege = Privilege::implicit_, width = Size32Up::b64), purpose = GuestAccessKind::direct, type = Walk::writeBackType), final = true)],
             linear(la, acc) => {
                 let needs = List::filterMap(|x| Walk::nestedAccess(x, cpu, r, la, acc), Tlb::lookup(walks(g, r), r, la));
-                if r.cr0.pg { append(needs, tableWrites(r, needs)) } else { [NestedAccess(target = GuestAccess(address = Bits::toNat(la), access = acc, purpose = GuestAccessKind::page(true, true, true), type = Walk::writeBackType), final = true)] }
+                if r.cr0.pg { needs ++ tableWrites(r, needs) } else { [NestedAccess(target = GuestAccess(address = Bits::toNat(la), access = acc, purpose = GuestAccessKind::page(true, true, true), type = Walk::writeBackType), final = true)] }
             }
         }
     }
@@ -166,7 +168,7 @@ namespace GuestTlb {
     }
 
     // As `Tlb.entries`, in both tables.
-    fn entries(g: GuestTlb, cpu: CpuModel, r: Paging, la: Bits(64), acc: Access) → List<Pair<PAddr, PageLevel>> { append(List::flatMap(|x| List::map(|y| (y.snd, x.snd), hostAddresses(g, r, x.fst)), Tlb::entries(walks(g, r), r, la)), List::flatMap(|x| nestedEntries(g, r, x.target.address), nestedAccesses(g, cpu, r, Lookup::linear(la, acc)))) }
+    fn entries(g: GuestTlb, cpu: CpuModel, r: Paging, la: Bits(64), acc: Access) → List<Pair<PAddr, PageLevel>> { List::flatMap(|x| List::map(|y| (y.snd, x.snd), hostAddresses(g, r, x.fst)), Tlb::entries(walks(g, r), r, la)) ++ List::flatMap(|x| nestedEntries(g, r, x.target.address), nestedAccesses(g, cpu, r, Lookup::linear(la, acc))) }
 
     fn targets(g: GuestTlb, r: Paging, la: Bits(64)) → List<Pair<WalkPair, PAddr>> {
         let paged: List<Pair<Option<Walk>, PAddr>> = List::map(|x| (Some(x.fst), x.snd), Tlb::targets(walks(g, r), r, la));
