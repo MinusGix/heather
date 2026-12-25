@@ -1557,6 +1557,73 @@ fn main(out: &mut Output) → Result<Unit, Error> { out.write(b\"Hello!\\n\") }\
     }
 }
 
+/// `main` of examples/world/hgrep.hthr, with two things written out that the reader can't take yet: a `match` on the list
+/// of the arguments, and a text with values in it (issues/hgrep-as-it-is-written.md).
+const HGREP: &str = r#"import std::world;
+import std::world::tell;
+import std::text::search;
+
+fn main<R: WholeLines, D: Files<R>, O: Write, E: Write>(args: List<Text>, out: &mut O, errors: &mut E, disk: &mut D) → Result<u8, Error> {
+    if two: len(args) = 2 {
+        let name := args[1];
+        let mut noted := Noted::new(out);
+        let copied := copy_lines_of(LineSearch::word(args[0]), &mut disk, name, &mut noted);
+        out := noted.inner;
+        match copied {
+            Ok(_) => if noted.some { Ok(0) } else { Ok(1) },
+            Err(CopyError::reading(why)) => {
+                errors.write(b"hgrep: ")?;
+                errors.write(name)?;
+                errors.write(b": ")?;
+                write_error(&mut errors, why)?;
+                errors.write(b"\n")?;
+                Ok(2)
+            },
+            Err(CopyError::writing(why)) => Err(why),
+        }
+    } else {
+        errors.write(b"usage: hgrep WORD FILE\n")?;
+        Ok(2)
+    }
+}
+
+fn main::failed() → u8 { 2 }
+"#;
+
+#[test]
+fn a_program_finds_the_lines_with_a_word() {
+    let at = Place::new("hgrep");
+    at.write("hgrep.hthr", HGREP);
+    at.beside(&["build", "hgrep.hthr", "--proof", "proof.hthr"]);
+    at.beside(&["check", "proof.hthr", "--deny-axioms"]);
+    let hgrep = |args: &[&str], to: Stdio| {
+        let out = Command::new(at.0.join("hgrep")).arg0("hgrep").args(args).current_dir(&at.0).stdout(to).stderr(Stdio::piped()).output().unwrap();
+        (out.status.code().unwrap(), String::from_utf8(out.stdout).unwrap(), String::from_utf8(out.stderr).unwrap())
+    };
+    let found = |word: &str, text: &str| {
+        at.write("text", text);
+        hgrep(&[word, "text"], Stdio::piped())
+    };
+    // The lines of many pages. Their lengths go through all from 0 to 200, so that a page ends at each place of a line.
+    let lines: Vec<String> = (0..5000).map(|i| format!("{}{}{}\n", "-".repeat(i * 7 % 201), if i % 3 == 0 { "rose" } else { "ros" }, i)).collect();
+    let roses: String = lines.iter().filter(|l| l.contains("rose")).cloned().collect();
+    assert_eq!(found("rose", &lines.concat()), (0, roses, String::new()));
+    assert_eq!(found("rose1", "a rose\n"), (1, String::new(), String::new()));
+    assert_eq!(found("rose", ""), (1, String::new(), String::new()));
+    // The last line needs no newline, and each line has the empty word.
+    assert_eq!(found("rose", "is\na rose"), (0, "a rose".into(), String::new()));
+    assert_eq!(found("", "\n\nis"), (0, "\n\nis".into(), String::new()));
+    // A line may be as long as a page, and no longer.
+    let (full, more) = (format!("{}rose\n", "-".repeat(4091)), format!("rose\n{}rose\n", "-".repeat(4092)));
+    assert_eq!(found("rose", &full), (0, full.clone(), String::new()));
+    assert_eq!(found("rose", &more), (2, "rose\n".into(), "hgrep: text: line too long\n".into()));
+    assert_eq!(hgrep(&["rose", "lilies"], Stdio::piped()), (2, String::new(), "hgrep: lilies: no such file\n".into()));
+    assert_eq!(hgrep(&["rose"], Stdio::piped()), (2, String::new(), "usage: hgrep WORD FILE\n".into()));
+    at.write("text", "a rose\n");
+    let full = fs::OpenOptions::new().write(true).open("/dev/full").unwrap();
+    assert_eq!(hgrep(&["rose", "text"], full.into()), (2, String::new(), "hgrep: no space left\n".into()));
+}
+
 /// `cat a b c`, with nothing in it about machine code. It is too much for one proof, so `heather build` makes a routine of one part.
 const CAT: &str = r#"import std::std;
 import std::world::disk;

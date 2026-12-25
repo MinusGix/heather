@@ -25,9 +25,6 @@ import std::data::list::window;
 import std::num;
 import std::word;
 
-// 90 is EMSGSIZE for Linux, which no call about a file answers.
-fn Error::long_line → Error { Error { number: 90 } }
-
 // # More bytes behind those that are there
 struct Filling {
     raw: LinuxDisk,

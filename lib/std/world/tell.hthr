@@ -29,7 +29,7 @@ fn write_number<W: Write>(out: &mut W, n: u64) → Result<Unit, Error> {
 
 // The words for an error, or none if it is told with its number (`Error::told`).
 fn Error::words(self: Error) → Text {
-    if self.number = 0 { b"impossible answer" } else if self.number = 2 { b"no such file" } else if self.number = 13 { b"permission denied" } else if self.number = 17 { b"exists already" } else if self.number = 21 { b"is a directory" } else if self.number = 28 { b"no space left" } else { b"" }
+    if self.number = 0 { b"impossible answer" } else if self.number = 2 { b"no such file" } else if self.number = 13 { b"permission denied" } else if self.number = 17 { b"exists already" } else if self.number = 21 { b"is a directory" } else if self.number = 28 { b"no space left" } else if self.number = 90 { b"line too long" } else { b"" }
 }
 
 // What `why.text` says.
