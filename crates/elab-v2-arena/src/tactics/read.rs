@@ -32,6 +32,15 @@ use view::{Callee, Cases, Run, View};
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Key { Var(usize), Fun(Fun) }
 
+impl Key {
+    /// How much of the context it needs.
+    fn level(self) -> usize { match self { Self::Var(i) => i + 1, Self::Fun(v) => v.level } }
+}
+
+/// What a value is found by. Two keys can differ, and still say that they are about the same value.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+struct Bare(Key);
+
 /// A value that is in scope: as a term, and where each of its parts is.
 #[derive(Clone, Debug)]
 struct Held { term: Key, at: Vec<(usize, Ty)> }
@@ -82,6 +91,20 @@ enum Step {
 const MOST: usize = 4000;
 const TOO_LONG: &str = "with this, the code has more than 4,000 steps in a row. If something recurs on a constant here, have it recur on a word, and it becomes a loop";
 
+/// What to take back when a scope ends.
+enum Undo { Known(Bare, Option<Held>), Gone(usize) }
+
+/// Something reads a block that the code before it has used up. Then the reader goes back to where that
+/// was, and reads `by` first: an expression and its type. `from` is where the block is in `used`.
+struct Wanted { block: Bare, by: Option<(Key, Fun)>, from: usize }
+/// What has to be read first in an expression, for this block.
+#[derive(Clone)]
+struct Early { key: Key, ty: Fun, block: Bare }
+const EARLIER: &str = "`read`: this has to be read earlier";
+
+const GONE: &str = "this block was changed or handed on before, and here the one from before is used. It isn't there any more, and nothing says how to make it again";
+const LENT: &str = "this block comes from outside of the loop, and each round would change it. Have the loop change it itself, as a `let mut` from before the loop";
+
 /// Code that is being read from the start on.
 struct Line { scope: Scope, steps: Vec<Step>, outs: Rc<Vec<Vec<Ty>>> }
 
@@ -91,8 +114,27 @@ const NEAR: usize = 1 << 14;
 struct Reader<'e, 'a, 'b> {
     t: Terms<'e, 'a, 'b>,
     /// The values in scope. `log` is what to take back when a scope ends.
-    known: HashMap<Key, Held>,
-    log: Vec<(Key, Option<Held>)>,
+    known: HashMap<Bare, Held>,
+    log: Vec<Undo>,
+    /// Where blocks were that the code has changed or handed on. See [Self::block_at].
+    gone: HashSet<usize>,
+    /// The same for all code that was read, also where the scope has ended.
+    used: Vec<usize>,
+    /// Whether blocks can be read at all. If not, nothing has to be in order. See [Self::in_order].
+    blocks: bool,
+    /// What reads a block that is gone, while the reader goes back to before that.
+    wanted: Option<Wanted>,
+    /// What to read first in an expression, and the blocks for which that didn't help.
+    early: HashMap<Bare, Vec<Early>>,
+    too_late: HashSet<Bare>,
+    /// Whether a block is made again. Then what is gone isn't known.
+    again: bool,
+    /// How many places there were before the body of the loop that is being read.
+    outside: usize,
+    /// Which inputs each function that is called uses up, by its native code.
+    uses: HashMap<u32, Rc<Vec<usize>>>,
+    /// The same for the function that is being read, as far as it is known.
+    own_uses: Rc<Vec<usize>>,
     /// What each place holds, up to the last one that was filled.
     placed: Vec<Key>,
     /// Rules by the function whose applications they read.
@@ -129,8 +171,8 @@ struct Reader<'e, 'a, 'b> {
     /// How many values are being read, each for the one before it.
     deep: usize,
     boolean: u32,
-    option: u32,
     list: u32,
+    option: u32,
     word: u32,
     lanes: u32,
     to_nat: u32,
@@ -176,15 +218,16 @@ impl Elab<'_, '_> {
     }
 
     /// Read something, with what its calls need in the context. That has to be
-    /// known before anything is read.
+    /// known before anything is read. And so has what it does to its own blocks, if it calls itself.
     fn reading<T>(&mut self, d: usize, run: impl Fn(&mut Reader) -> Result<T>) -> Result<T> {
-        let mut called = vec![];
+        let (mut called, mut uses): (_, Rc<Vec<usize>>) = (vec![], Rc::default());
         loop {
             let mut reader = Reader::new(self, d)?;
             reader.called.clone_from(&called);
+            reader.own_uses.clone_from(&uses);
             let out = run(&mut reader)?;
-            if reader.called == called { reader.remark(); return Ok(out) }
-            called = reader.called;
+            if reader.called == called && reader.own_uses == uses { reader.remark(); return Ok(out) }
+            (called, uses) = (reader.called, reader.own_uses);
         }
     }
 }
@@ -192,15 +235,16 @@ impl Elab<'_, '_> {
 impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
     fn new(el: &'e mut Elab<'a, 'b>, d: usize) -> Result<Self> {
         let mut t = Terms::new(el, d)?;
-        let (boolean, option, list, word, to_nat) = (t.known("Bool")?, t.known("Option")?, t.known("List")?, t.known("BitVec")?, t.known("BitVec::toNat")?);
+        let (boolean, list, option, word, to_nat) = (t.known("Bool")?, t.known("List")?, t.known("Option")?, t.known("BitVec")?, t.known("BitVec::toNat")?);
         let (no_case, lanes) = (t.known("false_elim")?, t.id("Lanes"));
         let lent = [("std::world::output", "Output", Lent::Output), ("std::world::output", "Errors", Lent::Errors), ("std::world::input", "StandardInput", Lent::Input), ("native::lent", "Native::Unread", Lent::Input),
             ("std::world::disk", "LinuxDisk", Lent::Disk)]
             .map(|(home, name, k)| (t.el.module.library(home, name), k));
         let (thing, space) = (t.el.module.library("std::world::thing", "Thing"), t.el.module.library("std::memory::space", "Space"));
-        let mut reader = Self { t, known: HashMap::default(), log: vec![], placed: vec![], rules: HashMap::default(), natives: HashMap::default(),
-            called: vec![], facts: vec![], missing: vec![], passed: vec![], barred: HashSet::default(), chosen: None, for_speed: false, in_vain: vec![], asking: Asking::No, recursion: None, choices_kept: HashMap::default(), lane_functions: None, root: None, spot: None, deep: 0, boolean, option, list, word, lanes, to_nat, lent, space, thing, no_case };
+        let mut reader = Self { t, known: HashMap::default(), log: vec![], gone: HashSet::default(), used: vec![], blocks: false, wanted: None, early: HashMap::default(), too_late: HashSet::default(), again: false, outside: 0, uses: HashMap::default(), own_uses: Rc::default(), placed: vec![], rules: HashMap::default(), natives: HashMap::default(),
+            called: vec![], facts: vec![], missing: vec![], passed: vec![], barred: HashSet::default(), chosen: None, for_speed: false, in_vain: vec![], asking: Asking::No, recursion: None, choices_kept: HashMap::default(), lane_functions: None, root: None, spot: None, deep: 0, boolean, list, option, word, lanes, to_nat, lent, space, thing, no_case };
         reader.load()?;
+        reader.blocks = reader.t.el.module.known("native::slots::Native::Form::new_block").is_some();
         Ok(reader)
     }
 
@@ -286,7 +330,15 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
         Ok(if id == self.boolean { Some(Ty::Bit) }
         else if id == self.word { self.width(args[0])?.map(Ty::Word) }
         else if id == self.list {
-            match self.machine(args[0])? { Some(Ty::Word(w)) => Some(Ty::Buffer(w)), Some(_) => None, None => self.places(args[0])?.map(Ty::Block) }
+            match self.machine(args[0])? {
+                Some(Ty::Word(w)) => Some(Ty::Buffer(w)),
+                // Places, each with a word or with nothing in it yet.
+                None => match self.places(ty)? {
+                    Some(item) => match self.machine(item)? { Some(Ty::Word(w)) => Some(Ty::Block(w)), _ => None },
+                    None => None,
+                },
+                _ => None,
+            }
         } else if id == self.lanes {
             // They fill one vector register or more.
             match (self.machine(args[0])?, self.literal(args[1])?) {
@@ -297,13 +349,16 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
         } else if self.space == Some(id) { Some(Ty::Thing(Lent::Memory)) } else { None })
     }
 
-    /// The width of the words, if this is what one place of a block has: a word, or nobody has written it.
-    fn places(&mut self, item: Local) -> Result<Option<Width>> {
-        let item = self.t.whnf(item)?;
-        let (head, args) = self.t.el.a.head_args(item);
-        let (N::Global(id, _), [of]) = (head, &args[..]) else { return Ok(None) };
-        if id != self.option { return Ok(None) }
-        Ok(match self.machine(*of)? { Some(Ty::Word(w)) => Some(w), _ => None })
+    /// What the places of a block can hold, for a list of `Option`.
+    fn places(&mut self, ty: Local) -> Result<Option<Local>> {
+        let mut ty = ty;
+        for outer in [self.list, self.option] {
+            let whole = self.t.whnf(ty)?;
+            let (head, args) = self.t.el.a.head_args(whole);
+            if !matches!(head, N::Global(id, _) if id == outer) { return Ok(None) }
+            ty = args[0];
+        }
+        Ok(Some(ty))
     }
 
     fn width(&mut self, n: Local) -> Result<Option<Width>> {
@@ -431,6 +486,26 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
             }
             return Ok(None)
         }
+        // A type that a match gives, as `Bool::IsTrue(b)` does, says nothing if none of its arms does.
+        if let (N::Rec(id, _), args) = self.t.el.a.head_args(ty) && let Some(&family) = self.t.el.module.recursors.get(&id) {
+            let params = self.t.el.module.modes.get(&family).map_or(0, Vec::len);
+            let shape = &self.t.el.module.families[&family];
+            let inputs: Vec<_> = (0..shape.constructor_count()).map(|k| shape.inputs_of(k)).collect();
+            if args.len() != params + 1 + inputs.len() + shape.indices + 1 { return Ok(Some(ty)) }
+            let level = self.t.level();
+            for (k, count) in inputs.into_iter().enumerate() {
+                let mut arm = args[params + 1 + k];
+                for _ in 0..count {
+                    let N::Lam(a, body) = self.t.el.a.get(arm) else { self.t.ctx.truncate(level); return Ok(Some(ty)) };
+                    self.t.ctx.push(a);
+                    arm = body;
+                }
+                let says = self.speaks(arm, held)?;
+                self.t.ctx.truncate(level);
+                if says.is_some() { return Ok(Some(ty)) }
+            }
+            return Ok(None)
+        }
         // No field's type matters by its value.
         let x = self.t.put(N::Triv(0))?;
         let Some(fields) = self.fields(ty, x)? else { return Ok(Some(ty)) };
@@ -466,39 +541,8 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
     fn key(&mut self, x: Local) -> Result<Key> {
         if let N::Var(i) = self.t.el.a.get(x) { return Ok(Key::Var(self.t.level() - 1 - i as usize)) }
         // The parameters of a field's type can have names of their own.
-        let x = if self.is_path(x) { let x = self.t.written(x, &mut HashMap::default())?; self.path(x)? } else { x };
+        let x = if self.is_path(x) { self.t.written(x, &mut HashMap::default())? } else { x };
         Ok(Key::Fun(self.t.name(x)?))
-    }
-
-    /// A field of a field … of a variable, with one spelling for the types that it mentions: a field of a
-    /// `Block<u64>` is one of a `Block<BitVec(64)>`.
-    fn path(&mut self, x: Local) -> Result<Local> {
-        match self.t.el.a.get(x) {
-            N::Fst(y) => { let y = self.path(y)?; self.t.put(N::Fst(y)) }
-            N::Snd(y) => { let y = self.path(y)?; self.t.put(N::Snd(y)) }
-            N::App(_, y) => {
-                let (head, mut args) = self.t.el.a.head_args(x);
-                args.pop();
-                for of in &mut args { *of = self.without_names(*of)?; }
-                args.push(self.path(y)?);
-                let head = self.t.put(head)?;
-                self.t.apply(head, &args)
-            }
-            _ => Ok(x),
-        }
-    }
-
-    /// A type without the names that stand for one, such as `u64`.
-    fn without_names(&mut self, x: Local) -> Result<Local> {
-        let (N::Global(id, ls), mut args) = self.t.el.a.head_args(x) else { return Ok(x) };
-        if args.is_empty() {
-            let y = self.t.el.a.unfold(self.t.el.module, x)?;
-            let y = self.t.copy(y)?;
-            return if y == x { Ok(x) } else { self.without_names(y) }
-        }
-        for a in &mut args { *a = self.without_names(*a)?; }
-        let head = self.t.put(N::Global(id, ls))?;
-        self.t.apply(head, &args)
     }
 
     fn held(&mut self, key: Key) -> Result<Local> {
@@ -561,13 +605,27 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
 
     fn look(&mut self, x: Local) -> Result<Option<Held>> {
         let key = self.key(x)?;
-        Ok(self.known.get(&key).cloned())
+        Ok(self.at_hand(&key))
+    }
+
+    fn bare(&mut self, key: Key) -> Bare {
+        // Without room for another term, nothing after this has it either.
+        Bare(match key { Key::Var(_) => key, Key::Fun(v) => Key::Fun(Fun { f: self.t.bare(v.f).unwrap_or(v.f), ..v }) })
+    }
+
+    /// Where the value with this name is. A block in it can be gone, and [Self::block_at] says what follows.
+    fn at_hand(&mut self, key: &Key) -> Option<Held> {
+        let bare = self.bare(*key);
+        self.known.get(&bare).filter(|held| !self.again || !held.at.iter().any(|at| self.gone.contains(&at.0))).cloned()
     }
 
     fn forget(&mut self, mark: usize) {
         while self.log.len() > mark {
-            let (key, old) = self.log.pop().unwrap();
-            match old { Some(held) => self.known.insert(key, held), None => self.known.remove(&key) };
+            match self.log.pop().unwrap() {
+                Undo::Known(key, Some(held)) => { self.known.insert(key, held); }
+                Undo::Known(key, None) => { self.known.remove(&key); }
+                Undo::Gone(at) => { self.gone.remove(&at); }
+            }
         }
     }
 
@@ -582,16 +640,119 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
         // was written, to recognise it there without reading it again.
         let x = self.t.whole(e)?;
         let key = self.key(x)?;
-        if let Some(held) = self.known.get(&key) { return Ok(held.clone()) }
-        let view = self.view(e.clone(), line)?;
-        let held = self.value_of(view, ty, line)?;
+        if let Some(held) = self.at_hand(&key) { return Ok(held) }
+        let held = self.in_order(key, ty, line, |me, line| {
+            let view = me.view(e.clone(), line)?;
+            me.value_of(view, ty, line)
+        })?;
         self.note(key, held.clone());
         Ok(held)
     }
 
     fn note(&mut self, key: Key, held: Held) {
-        let old = self.known.insert(key, held);
-        self.log.push((key, old));
+        let bare = self.bare(key);
+        let old = self.known.insert(bare, held);
+        self.log.push(Undo::Known(bare, old));
+    }
+
+    // Blocks.
+
+    /// Why there is no form for this block. Those that there are have a module of their own.
+    pub(super) fn no_block(&self, why: &'static str) -> &'static str {
+        if self.t.el.module.known("native::slots::Native::Form::new_block").is_some() { why } else { "this is a block of memory. The operations on one come with `import native::slots;`" }
+    }
+
+    /// The block at this place, for an operation that reads it or, with `for_good`, for something that
+    /// changes it or hands it on.
+    ///
+    /// Equal numbers can share a register, but a block that was changed isn't there any more. Who only reads it
+    /// comes before the change: see [Self::in_order]. And two `let`s with `Slots::new()` have the same value, so in a
+    /// term they are the same. If both are changed, the expression is read again, as if for the first time. So there are
+    /// as many blocks as the program made, and one that comes from outside, which no expression makes, is refused.
+    fn block_at(&mut self, at: (usize, Ty), for_good: bool, line: &mut Line) -> Result<(usize, Ty)> {
+        if !at.1.is_block() { return Ok(at) }
+        let mut place = at;
+        // Each round of a loop would change what is outside of it.
+        let lent = for_good && at.0 < self.outside && !self.gone.contains(&at.0);
+        if lent || self.gone.contains(&at.0) {
+            let key = self.placed[at.0];
+            let block = self.bare(key);
+            if !for_good && !self.again && self.asking == Asking::No && !self.too_late.contains(&block) {
+                let from = self.used.iter().rposition(|&used| used == at.0).ok_or("`read`: a block is gone that nothing used up")?;
+                self.wanted = Some(Wanted { block, by: None, from });
+                return Err(err(EARLIER))
+            }
+            let x = self.held(key)?;
+            if self.is_path(x) { return if lent { self.refuse(x, LENT) } else { self.refuse(x, GONE) } }
+            if self.asking != Asking::No { return Err(err("this takes more than operations")) }
+            let ty = self.t.val(at.1)?;
+            if lent { self.gone.insert(at.0); }
+            let again = std::mem::replace(&mut self.again, true);
+            let made = self.value(&self.t.exp(x), ty, line);
+            self.again = again;
+            place = made?.at[0];
+            if lent {
+                self.gone.remove(&at.0);
+                self.note(key, Held { term: key, at: vec![at] });
+            }
+        }
+        if for_good { self.used.push(place.0); self.is_gone(place.0); }
+        Ok(place)
+    }
+
+    /// Read an expression. If something in it reads a block that something else in it has used up before,
+    /// take all of it back, read the first one first, and then the whole.
+    ///
+    /// The source has an order, `let x := s.get(0, h); s[0] := 5;`, but a term doesn't: a `let` leaves
+    /// its value written out where it is used, and that can be behind the change. So the order is found here. What goes first
+    /// is the smallest expression with a value that reads the block and that has a meaning in this place.
+    fn in_order<T>(&mut self, key: Key, ty: Local, line: &mut Line, mut read: impl FnMut(&mut Self, &mut Line) -> Result<T>) -> Result<T> {
+        if !self.blocks || self.asking != Asking::No { return read(self, line) }
+        let (level, bare) = (self.t.level(), self.bare(key));
+        loop {
+            let before = self.before(line);
+            let used = self.used.len();
+            let early = self.early.get(&bare).cloned().unwrap_or_default();
+            let out = early.into_iter().try_for_each(|first| self.read_early(first, line)).and_then(|()| read(self, line));
+            let e = match out { Err(e) if e.message == EARLIER => e, out => return out };
+            let wanted = self.wanted.as_mut().unwrap();
+            let (inside, known) = (wanted.from >= used, wanted.by.filter(|by| by.0.level() <= level && by.1.level <= level));
+            if !inside {
+                // The change came before this. If nothing smaller has a meaning out here, this whole expression has.
+                if known.is_none() { let ty = self.t.name(ty)?; self.wanted.as_mut().unwrap().by = Some((key, ty)); }
+                return Err(e)
+            }
+            let block = wanted.block;
+            self.take_back(before, line);
+            let first = known.filter(|by| self.bare(by.0) != bare);
+            let early = self.early.entry(bare).or_default();
+            match first {
+                Some((key, ty)) if !early.iter().any(|x| x.key == key) => early.push(Early { key, ty, block }),
+                _ => { self.too_late.insert(block); }
+            }
+        }
+    }
+
+    fn read_early(&mut self, first: Early, line: &mut Line) -> Result<()> {
+        let before = self.before(line);
+        let (x, ty) = (self.held(first.key)?, self.t.at(first.ty)?);
+        match self.value(&self.t.exp(x), ty, line) {
+            // It can't be read here, such as a call of the function itself before the test that ends it.
+            Err(e) if self.t.el.module.cant_read(&e) => { self.take_back(before, line); self.too_late.insert(first.block); Ok(()) }
+            read => read.map(|_| ()),
+        }
+    }
+
+    /// The same places for something that they are handed to for good.
+    fn hand_on(&mut self, at: &[(usize, Ty)], line: &mut Line) -> Result<Vec<(usize, Ty)>> {
+        at.iter().map(|&at| self.block_at(at, true, line)).collect()
+    }
+
+    fn is_gone(&mut self, at: usize) { if self.gone.insert(at) { self.log.push(Undo::Gone(at)); } }
+
+    /// Code was read that used up these blocks on one of its ways, or on all. Behind it none of them is there.
+    fn gone_since(&mut self, from: usize, scope: &Scope) {
+        for i in from..self.used.len() { if self.used[i] < scope.size { self.is_gone(self.used[i]); } }
     }
 
     /// A value of a machine type that depends on nothing which is only known when the
@@ -599,8 +760,9 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
     fn constant(&mut self, e: &Exp, ty: Local, line: &mut Line) -> Result<Option<Held>> {
         if e.args.iter().chain([&e.head]).any(|s| self.t.is_open(s)) { return Ok(None) }
         let Some(t) = self.machine(ty)? else { return Ok(None) };
-        // Lanes come from a word or a buffer, which can be the constant. And a block isn't there before somebody takes it.
-        if t.has_lanes() || matches!(t, Ty::Block(_)) { return Ok(None) }
+        // Lanes come from a word or a buffer, which can be the constant.
+        // And a block comes from an operation.
+        if t.has_lanes() || t.is_block() { return Ok(None) }
         let x = self.t.whole(e)?;
         if !self.t.el.a.is_closed(x) { return Ok(None) }
         let x = if t == Ty::Bit { self.decided(x)?.unwrap_or(x) } else { x };
@@ -637,7 +799,7 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
                 ("Op::data", "Form::data", vec![self.t.width(w)?, x, small])
             }
             Ty::Thing(_) => return self.refuse(x, "what a program is lent can only come from outside"),
-            Ty::Block(_) => return self.refuse(x, "a block of places has to be taken with `Block::new`"),
+            Ty::Block(_) => { let why = self.no_block("this writes a block out, place by place. Take one with `replicate(n, None)`, as `Slots::new` does, and write to it"); return self.refuse(x, why) }
             Ty::Lanes(..) | Ty::Answers(_) => unreachable!("lanes that are written out have an operation of their own"),
         };
         let op = self.t.call(op, &args[..args.len().min(2)])?;
@@ -709,7 +871,7 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
                             return self.value_of(View::Run(key, Run::Same(rule, found)), ty, line)
                         }
                         Ty::Answers(_) => return self.refuse(x, "a vector register holds 16 bytes, and this many answers don't fill one or more of them"),
-                        _ if self.t.el.a.is_closed(x) => return self.constant_of(x, t, line),
+                        _ if self.t.el.a.is_closed(x) || t.is_block() => return self.constant_of(x, t, line),
                         _ => {}
                     }
                     return self.refuse(x, "this builds a buffer or word one piece at a time")
@@ -735,6 +897,9 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
                 if !self.runs(ty)? {
                     return Ok(Held { term: self.key(x)?, at: vec![] })
                 }
+                let key = self.key(x)?;
+                let bare = self.bare(key);
+                if self.known.contains_key(&bare) { return self.refuse(x, GONE) }
                 let called = matches!(self.t.el.a.head_args(x), (N::Var(_), args) if !args.is_empty());
                 self.refuse(x, if called { "the function that is called here isn't known" } else { "this is not there at run time" })
             }
@@ -751,6 +916,7 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
                 let mut outs = vec![us.clone()];
                 outs.extend(line.outs.iter().cloned());
                 let dest = self.dest(outs, To::Label(0), ty, put)?;
+                let used = self.used.len();
                 let first = if let View::Run(_, Run::Same(rule, found)) = other {
                     let (equation, same) = self.equation(&rule, found, line)?;
                     self.same_in_vain(&rule, key.unwrap(), equation[2])?;
@@ -767,6 +933,7 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
                         }
                         if self.asking != Asking::No { return Err(err("this takes more than operations")) }
                         self.forget(mark);
+                        self.used.truncate(used);
                         steps = inside(line);
                         view = self.view(e, &mut steps)?;
                     }
@@ -774,6 +941,7 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
                     let rest = self.finish(steps, end, &dest, mark)?;
                     self.by_equation(equation, rest, &line.scope, &dest)?
                 } else { self.tail_of(other, ty, line.scope.clone(), &dest)? };
+                self.gone_since(used, &line.scope);
                 let x = self.t.at(first.value)?;
                 let before = line.scope.clone();
                 let mut at = vec![];
@@ -970,11 +1138,14 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
         let mark = self.log.len();
         let mut line = Line { scope, steps: vec![], outs: dest.outs.clone() };
         self.say_facts(&mut line)?;
-        let view = match (self.machine(ty)?.is_some()).then(|| self.constant(&e, ty, &mut line)).transpose()?.flatten() {
-            Some(held) => View::Held(held),
-            None => self.view(e, &mut line)?,
-        };
-        let end = self.end(view, ty, &mut line, dest)?;
+        let key = if self.blocks { let x = self.t.whole(&e)?; self.key(x)? } else { Key::Var(0) };
+        let end = self.in_order(key, ty, &mut line, |me, line| {
+            let view = match (me.machine(ty)?.is_some()).then(|| me.constant(&e, ty, line)).transpose()?.flatten() {
+                Some(held) => View::Held(held),
+                None => me.view(e.clone(), line)?,
+            };
+            me.end(view, ty, line, dest)
+        })?;
         self.finish(line, end, dest, mark)
     }
 
@@ -1136,13 +1307,14 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
     }
 
     /// Hand over values that are in scope.
-    fn jump(&mut self, k: usize, at: &[(usize, Ty)], x: Local, line: &Line, dest: &Dest) -> Result<Read> {
+    fn jump(&mut self, k: usize, at: &[(usize, Ty)], x: Local, line: &mut Line, dest: &Dest) -> Result<Read> {
+        let at = self.hand_on(at, line)?;
         let (r, left) = (self.out(dest, x)?, self.t.left(dest.ways)?);
         let is = self.t.refl(left, r)?;
-        self.jump_as(k, at, x, is, line, dest)
+        self.jump_as(k, &at, x, is, line, dest)
     }
 
-    /// The same, where `is` proves that this is how `x` leaves.
+    /// The same, where `is` proves that this is how `x` leaves. The blocks are ones that can be handed on.
     fn jump_as(&mut self, k: usize, at: &[(usize, Ty)], x: Local, is: Local, line: &Line, dest: &Dest) -> Result<Read> {
         let us: Vec<_> = at.iter().map(|p| p.1).collect();
         let (ts, env, us_) = (line.scope.ts, self.t.at(line.scope.env)?, self.t.tys(&us)?);
@@ -1330,7 +1502,8 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
     /// `Loop::run(l, start)`. The body is read once, for any state.
     fn repeat(&mut self, s: Local, r: Local, l: Src, start: Src, line: &mut Line, dest: &Dest) -> Result<Read> {
         let (us, put) = self.put_all(s)?;
-        let first = self.value(&Exp { head: start, args: vec![] }, s, line)?;
+        let mut first = self.value(&Exp { head: start, args: vec![] }, s, line)?;
+        first.at = self.hand_on(&first.at, line)?;
         let View::Make { head, params, fields } = self.view(Exp { head: l, args: vec![] }, line)? else {
             let x = self.held(first.term)?;
             return self.refuse(x, "the body of the loop that starts here isn't written out")
@@ -1361,7 +1534,9 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
         outs.extend(dest.outs.iter().cloned());
         let turning = self.dest_of(outs, to, turn)?;
         let step = Exp { head: fields[1].clone(), args: vec![self.t.src(state)] };
+        let outside = std::mem::replace(&mut self.outside, line.scope.size);
         let body = self.tail(step, pass, scope, &turning)?;
+        self.outside = outside;
         let (h, v) = (self.t.at(body.proof)?, self.t.at(body.value)?);
         let (h, v) = (self.t.leave(h)?, self.t.lam(s, v)?);
         self.forget(mark);
@@ -1401,7 +1576,9 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
             me.leaving(&outs, k, xs)
         })?;
         let to = self.dest_of(outs.clone(), To::Each((0..n).collect::<Vec<_>>().into()), out)?;
+        let used = self.used.len();
         let first = self.tail_of(cases.on, on_ty, line.scope.clone(), &to)?;
+        self.gone_since(used, &line.scope);
         let on = self.t.at(first.value)?;
         let facts = self.facts(cases.motive, on_ty, on, &cases.extra)?;
         // Read the arms, each with the fields of its constructor in scope.

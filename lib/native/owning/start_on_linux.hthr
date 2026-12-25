@@ -157,10 +157,10 @@ namespace Native {
                 ((cons_inj(_, _, _, _, (cons_inj(_, _, _, _, both_)).snd)).snd).symm
             }
 
-            theorem no_more_refused(linux: std::world::thing::Thing, after: Growing, n: ℕ, no: native::owning::heap_in_code::no_more(Growing::new(linux), after, n)): ∃ n: u64, Linux_refused(linux, n) { short_is_refused(linux, no.proof.proof.right) }
+            theorem no_more_refused(linux: std::world::thing::Thing, after: Growing, n: Wanted, no: native::owning::heap_in_code::no_more(Growing::new(linux), after, n)): ∃ n: u64, Linux_refused(linux, n) { short_is_refused(linux, no.proof.proof.right) }
 
             // A word can count what it asked for, so there is one reason.
-            theorem only_refused(linux: std::world::thing::Thing, parts: List<Part>, h: Has_growing(parts), n: ℕ, after: Growing, few: n < pow(2, 64), why: Or<pow(2, 64) <= n, (growing_heap(linux, parts, h)).No(after, n)>): ∃ n: u64, Linux_refused(linux, n) {
+            theorem only_refused(linux: std::world::thing::Thing, parts: List<Part>, h: Has_growing(parts), n: Wanted, after: Growing, few: n.count < pow(2, 64), why: Or<Beyond(n), (growing_heap(linux, parts, h)).No(after, n)>): ∃ n: u64, Linux_refused(linux, n) {
                 match why {
                     Inl(_) => false_elim(not_both(n, few, _)),
                     Inr(no) => no_more_refused(linux, after, n, no),

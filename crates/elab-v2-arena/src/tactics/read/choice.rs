@@ -167,7 +167,7 @@ impl Reader<'_, '_, '_> {
             of.push(mine);
         }
         // A constructor without the thing would have to have one all the same. So each has it, as when
-        // a loop goes on with an output or is left with one.
+        // a loop goes on with an output or is left with one. And a block would have to be taken for it.
         if (0..slots.len()).any(|j| matches!(slots[j], Ty::Thing(_) | Ty::Block(_)) && !of.iter().all(|mine| mine.contains(&j))) { return Ok(None) }
         Ok(Some(Kept { ty, ctors, slots, tagged, of }))
     }
@@ -256,7 +256,8 @@ impl Reader<'_, '_, '_> {
             let key = self.key(tag)?;
             self.note(key, Held { term: key, at: vec![held.at[0]] });
         }
-        self.ask(0, ty, x, line, &Asked { at: &held.at, dest, labels })
+        let at = self.hand_on(&held.at, line)?;
+        self.ask(0, ty, x, line, &Asked { at: &at, dest, labels })
     }
 
     /// Whether `x` is constructor number `i` of the order, as a bit.

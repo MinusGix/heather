@@ -149,6 +149,35 @@ fn a_hypothesis_about_a_long_computation_is_read() {
     assert!(ok, "{text}");
 }
 
+/// Blocks of memory, as `lib/native/examples/own_blocks.hthr` has them: a function `f`, with where the
+/// message points and why.
+const BLOCKS: &[(&str, &str, &str)] = &[
+    // The caller's block. Two changed ones need two blocks, and nothing says how to make its other one.
+    ("fn f(s: Slots<u64, 4>, x: u64) → Slots<u64, 4> × Slots<u64, 4> {\n    let mut a := s;\n    a[1] := x;\n    let mut b := s;\n    b[2] := x;\n    (a, b)\n}", "b)", "this block was changed or handed on before, and here the one from before is used"),
+    // A call that changes the block has it for good. Reading the old one would be fine, and changing it isn't.
+    ("fn put(s: Slots<u64, 4>, x: u64) → Slots<u64, 4> { let mut s := s; s[0] := x; s }\n\nfn put::native → Native(put) { by read }\n\nregister native put::native;\n\n\
+        fn f(s: Slots<u64, 4>, x: u64) → Slots<u64, 4> × Slots<u64, 4> {\n    let t := put(s, x);\n    let mut b := s;\n    b[1] := x;\n    (t, b)\n}", "b)", "this block was changed or handed on before, and here the one from before is used"),
+    // Each round would change it.
+    ("fn f(n: u64, s: Slots<u64, 4>) → u64 {\n    let mut sum := 0;\n    for i in n {\n        let mut t := s;\n        t[0] := i;\n        sum := sum + t.get(0, Slots::written_set(s, 0, i, by omega));\n    }\n    sum\n}", "t.get(0", "this block comes from outside of the loop, and each round would change it"),
+    // Its length is in its type, and no operation tells it.
+    ("fn f(n: u64, s: Slots<u64, n.toNat()>) → u64 { BitVec::ofNat(len(s.slots)) }", "s.slots", "this goes through a block, place by place"),
+    ("fn f(n: Nat) → Slots<u64, n> { Slots::new<u64, n>() }", "n>()", "no word holds this number"),
+    ("fn f(n: u64) → Slots<Bool, n.toNat()> { Slots::new<Bool, n.toNat()>() }", "Slots<Bool", "so far each place of a block holds a word"),
+];
+
+#[test]
+fn a_block_is_used_up_by_a_change() {
+    let imports = |own: &str| format!("import std::memory::slots;\n{own}\n");
+    let read = |f: &str| format!("{f}\n\nfn f::native → Native(f) {{ by read }}");
+    let mut sources: Vec<_> = BLOCKS.iter().map(|(f, ..)| imports("import native::slots;\n") + &read(f)).collect();
+    // The operations are registered, and here they aren't imported.
+    sources.push(imports("") + &read("fn f(x: u64) → u64 {\n    let mut s := Slots::new<u64, 3>();\n    s[0] := x;\n    s.get(0, by ground())\n}").replace("by ground()", "Slots::written_set(_, 0, x, by omega)"));
+    let cases = BLOCKS.iter().copied().chain([("without the import", "Slots::new<u64, 3>()", "come with `import native::slots;`")]);
+    for (((f, place, why), source), (ok, text)) in cases.zip(&sources).zip(check("blocks", &sources)) {
+        assert!(!ok && text.contains(why) && points_at(source, &text, place), "{f}\n{text}");
+    }
+}
+
 /// Whether the first message is about the part of the source that starts so.
 fn points_at(source: &str, text: &str, place: &str) -> bool {
     let mut at = text.split(':').skip(1).map_while(|n| n.parse::<usize>().ok());

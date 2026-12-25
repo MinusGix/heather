@@ -80,6 +80,19 @@ fn four_at_once(xs: List<u32>, fits: Fits<u64>(len(xs))) → u32 {
 
 fn four_at_once::native → Native(four_at_once) { by read }
 
+// The loop's test says that `x` isn't 0, and so does the proof that each round gets from it.
+fn halvings(x, most: u64) → u64 {
+    let mut x := x;
+    let mut n := 0;
+    while n < most && x != 0 {
+        x := x >> 1;
+        n := n + 1;
+    }
+    n
+}
+
+fn halvings::native → Native(halvings) { by read }
+
 namespace Native {
     // How many facts are said in the code.
     fn facts_in({ outs: Ways() }, { ts: Scope() }, c: Code(outs, ts)) → Nat {
@@ -104,3 +117,5 @@ theorem low_byte_says: Native::facts_said(low_byte::native()) = 1 { Refl() }
 theorem kept_says: Native::facts_said(kept::native()) = 3 { Refl() }
 
 theorem four_at_once_says: Native::facts_said(four_at_once::native()) = 0 { Refl() }
+
+theorem halvings_says: Native::facts_said(halvings::native()) = 0 { Refl() }

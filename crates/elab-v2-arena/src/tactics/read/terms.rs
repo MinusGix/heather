@@ -9,11 +9,11 @@ use super::*;
 const PLACES: Listed = &[
     ("native::table", &["Table::mk", "Tree::one", "Tree::node", "Items::none", "Items::more", "Table::empty", "Table::of_list", "Table::push_all"]),
     ("native::value", &["Width::w8", "Width::w16", "Width::w32", "Width::w64", "Ty", "Ty::word", "Ty::bit", "Ty::buffer", "Ty::thing", "Ty::lanes", "Ty::owning", "LaneTy::word", "LaneTy::bit", "Val", "Value", "Value::mk", "Vals", "bits"]),
-    ("native::owning::things", &["Owning::Kind::block"]),
-    ("native::owning::op", &["Owning::block_ty"]),
+    ("native::owning::things", &["Owning::Kind::block", "Owning::Item::word"]),
+    ("native::owning::op", &["Owning::block_ty", "Owning::Op::write_block"]),
     ("native::outside", &["Lent::output", "Lent::errors", "Lent::input", "Lent::disk", "Lent::memory"]),
     ("native::scope", &["Place", "Places", "Place::mk", "Env", "no_values", "push_vals"]),
-    ("native::op", &["Op::word", "Op::flag", "Op::data", "Op::compare", "Op::logic", "Op::invert", "Op::known", "Op::lanes", "LaneOp::gather_lanes", "Logic::or", "Logic::and", "gives"]),
+    ("native::op", &["Op::word", "Op::flag", "Op::data", "Op::compare", "Op::logic", "Op::invert", "Op::known", "Op::owning", "Op::lanes", "LaneOp::gather_lanes", "Logic::or", "Logic::and", "gives"]),
     ("native::code", &["In::here", "In::there", "Left", "route", "Routine::mk", "Code::jump", "Code::set", "Code::branch", "Code::block",
         "Code::repeat", "Code::call", "Routine::params", "Routine::ways", "After"]),
     ("native::program", &["turn", "Program", "Returns", "smaller_below"]),
@@ -89,8 +89,7 @@ pub(super) struct Exp { pub head: Src, pub args: Vec<Src> }
 pub(super) struct Fun { pub f: Local, pub level: usize }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-/// A `Block` is memory of one's own: a list of places, of which each has a word or nobody has written it yet.
-pub(super) enum Ty { Word(Width), Bit, Buffer(Width), Block(Width), Thing(Lent), Lanes(u64, Width), Answers(u64) }
+pub(super) enum Ty { Word(Width), Bit, Buffer(Width), Thing(Lent), Lanes(u64, Width), Answers(u64), Block(Width) }
 /// Something of the outside world that a program is lent. It takes no register, and its type
 /// says which one it is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -99,6 +98,9 @@ pub(super) enum Lent { Output, Errors, Input, Disk, Memory }
 impl Ty {
     /// Lanes of words, or of the bits that comparing these gives.
     pub fn has_lanes(self) -> bool { matches!(self, Self::Lanes(..) | Self::Answers(_)) }
+
+    /// A block of one's own. There is only one of it, and who changes it or gets it has it from then on.
+    pub fn is_block(self) -> bool { matches!(self, Self::Block(_)) }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -142,6 +144,8 @@ pub(super) struct Terms<'e, 'a, 'b> {
     /// `let` before it in it, so to go over all of it at every use would take
     /// time with the square of the length of the code.
     innermost: HashMap<(Local, u32), Option<u32>>,
+    /// What `bare` found.
+    bares: HashMap<Local, Local>,
     lowered: HashMap<(Local, u32, u32), Local>,
     terms: HashMap<(Local, *const Link, usize, usize, usize), Local>,
     /// The environments that `terms` has addresses of.
@@ -155,7 +159,7 @@ pub(super) struct Terms<'e, 'a, 'b> {
 impl<'e, 'a, 'b> Terms<'e, 'a, 'b> {
     pub fn new(el: &'e mut Elab<'a, 'b>, d: usize) -> Result<Self> {
         let mut t = Self { el, d, ctx: vec![], parameters: (0, 0), names: vec![], nodes: HashMap::default(), copies: HashMap::default(), shifts: HashMap::default(), weights: HashMap::default(),
-            innermost: HashMap::default(), lowered: HashMap::default(), terms: HashMap::default(), kept: vec![], dropped: HashMap::default(), globals: HashMap::default(), lists: HashMap::default(), rows: HashMap::default() };
+            innermost: HashMap::default(), bares: HashMap::default(), lowered: HashMap::default(), terms: HashMap::default(), kept: vec![], dropped: HashMap::default(), globals: HashMap::default(), lists: HashMap::default(), rows: HashMap::default() };
         // A file may do without the module of `Guard`, and then has no such goal.
         t.also(&GUARD[..1]);
         let missing = [PLACES, &GUARD[1..]].map(|places| t.also(places));
@@ -388,6 +392,31 @@ impl<'e, 'a, 'b> Terms<'e, 'a, 'b> {
         Ok(Fun { f, level })
     }
 
+    /// `x` without the parameters of the type that a field is of. In `s.slots` that is the `n` of
+    /// `s: Slots<u64, n>`. `s` says which it is, and `room.toNat()` in one place can be `8` in another.
+    /// So this is no term of the source any more, but something to compare.
+    pub fn bare(&mut self, x: Local) -> Result<Local> {
+        if let Some(&y) = self.bares.get(&x) { return Ok(y) }
+        let y = match self.el.a.get(x) {
+            N::App(..) => {
+                let (head, mut args) = self.el.a.head_args(x);
+                let mut from = 0;
+                if let N::Global(id, _) = head && let Some((of, _)) = self.el.module.observations.get(&id) {
+                    from = self.el.module.modes.get(of).map_or(0, Vec::len).min(args.len());
+                    let none = self.put(N::Triv(0))?;
+                    args[..from].fill(none);
+                }
+                for arg in &mut args[from..] { *arg = self.bare(*arg)?; }
+                let head = self.put(head)?;
+                let head = self.bare(head)?;
+                self.apply(head, &args)?
+            }
+            node => { let node = node.map(|y, _| self.bare(y))?; self.put(node)? }
+        };
+        self.bares.insert(x, y);
+        Ok(y)
+    }
+
     /// The innermost variable of the context that `x` mentions.
     fn least(&mut self, x: Local, under: u32) -> Option<u32> {
         if self.el.a.is_closed(x) { return None }
@@ -539,13 +568,13 @@ impl<'e, 'a, 'b> Terms<'e, 'a, 'b> {
             Ty::Bit => self.global("Ty::bit"),
             Ty::Word(w) => { let w = self.width(w)?; self.call("Ty::word", &[w]) }
             Ty::Buffer(w) => { let w = self.width(w)?; self.call("Ty::buffer", &[w]) }
-            Ty::Block(w) => { let w = self.width(w)?; self.call("Owning::block_ty", &[w]) }
             Ty::Thing(k) => { let k = self.global(match k { Lent::Output => "Lent::output", Lent::Errors => "Lent::errors", Lent::Input => "Lent::input", Lent::Disk => "Lent::disk", Lent::Memory => "Lent::memory" })?; self.call("Ty::thing", &[k]) }
             Ty::Lanes(n, w) => {
                 let (n, w) = (self.number(n as usize)?, self.width(w)?);
                 let lane = self.call("LaneTy::word", &[w])?;
                 self.call("Ty::lanes", &[n, lane])
             }
+            Ty::Block(w) => { let w = self.width(w)?; self.call("Owning::block_ty", &[w]) }
             Ty::Answers(n) => { let (n, lane) = (self.number(n as usize)?, self.global("LaneTy::bit")?); self.call("Ty::lanes", &[n, lane]) }
         }
     }

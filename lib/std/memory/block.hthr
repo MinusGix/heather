@@ -21,24 +21,13 @@ struct Block<A> {
     few: len(places) < pow(2, 64),
 }
 
-// `m + n` new places. A heap takes such a sum, and a word has to be able to count it.
-fn new_places<A>(m, n: ℕ, few: m + n < pow(2, 64)) → List<Option<A>> { replicate(m + n, None) }
-
-theorem Block::new_few<A>(m, n: ℕ, few: m + n < pow(2, 64)): len(new_places<A>(m, n, few)) < pow(2, 64) {
-    rw(new_places, len_replicate(m + n, (None: Option<A>)));
-    few
+theorem Block::new_few<A>(n: u64): len(replicate(n.toNat(), (None: Option<A>))) < pow(2, 64) {
+    rw(len_replicate(n.toNat(), (None: Option<A>)));
+    by omega
 }
 
-theorem Block::countable(n: u64): n.toNat() + (0: u64).toNat() < pow(2, 64) { by omega }
-
-// The item in place `i`.
-fn place_get<A>(places: List<Option<A>>, i: ℕ, h: (places.slot(i)).is_some() = true) → A { Option::get(places.slot(i), Bool::is_true_of_eq(_, h)) }
-
-// And writing it.
-fn place_put<A>(places: List<Option<A>>, i: ℕ, x: A, low: i < len(places)) → List<Option<A>> { replace(places, i, Some(x)) }
-
 namespace Block<A> {
-    fn new(n: u64) → Block<A> { Block { places: new_places(n.toNat(), (0: u64).toNat(), Block::countable(n)), few: Block::new_few(_, _, Block::countable(n)) } }
+    fn new(n: u64) → Block<A> { Block { places: replicate(n.toNat(), None), few: Block::new_few(n) } }
 
     fn count(self: Block<A>) → u64 { BitVec::ofNat(len(self.places)) }
 
@@ -46,13 +35,13 @@ namespace Block<A> {
 
     fn Written(self: Block<A>, i: ℕ) → Sort { self.look(i).is_some() = true }
 
-    fn get(self: Block<A>, i: u64, h: self.Written(i.toNat())) → A { place_get(self.places, i.toNat(), h) }
+    fn get(self: Block<A>, i: u64, h: self.Written(i.toNat())) → A { Option::get(self.places.slot(i.toNat()), Bool::is_true_of_eq(_, h)) }
 }
 
 theorem Block::count_is<A>(b: Block<A>): b.count().toNat() = len(b.places) { BitVec::toNat_ofNat(64, len(b.places), b.few) }
 
-theorem Block::set_few<A>(b: Block<A>, i: ℕ, x: A, low: i < len(b.places)): len(place_put(b.places, i, x, low)) < pow(2, 64) {
-    rw(place_put, length_replace(b.places, i, Some(x)));
+theorem Block::set_few<A>(b: Block<A>, i: ℕ, x: A, low: i < len(b.places)): len(put_at(b.places, i, Some(x), low)) < pow(2, 64) {
+    rw(put_at, length_replace(b.places, i, Some(x)));
     b.few
 }
 
@@ -62,12 +51,12 @@ theorem Block::there<A>(b: Block<A>, i: u64, low: i < b.count()): i.toNat() < le
 }
 
 fn Block::set<A>(b: &mut Block<A>, i: u64, x: A, low: i < b.count()) {
-    b := Block { places: place_put(b.places, i.toNat(), x, Block::there(b, i, low)), few: Block::set_few(b, i.toNat(), x, Block::there(b, i, low)) };
+    b := Block { places: put_at(b.places, i.toNat(), Some(x), Block::there(b, i, low)), few: Block::set_few(b, i.toNat(), x, Block::there(b, i, low)) };
 }
 
 // # What each operation does
 theorem Block::new_count<A>(n: u64): (Block::new<A>(n)).count() = n {
-    have long: len((Block::new<A>(n)).places) = n.toNat() + (0: u64).toNat() := len_replicate(_, (None: Option<A>));
+    have long: len((Block::new<A>(n)).places) = n.toNat() := len_replicate(_, (None: Option<A>));
     have count := Block::count_is(Block::new<A>(n));
     BitVec::toNat_inj(_, _, by omega)
 }
