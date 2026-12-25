@@ -7,7 +7,7 @@
 use super::{program::{Lent, Program, Shape}, *};
 
 /// What such a program is made with, and what the proof is about.
-pub(super) const MEMORY: [&[&str]; 3] = [&["native", "room_vec"], &["native", "owning", "program_on_linux"], &["native", "owning", "asked"]];
+pub(super) const MEMORY: [&[&str]; 5] = [&["native", "room_vec"], &["native", "raw_vec"], &["native", "owning", "program_on_linux"], &["native", "owning", "arrives_on_linux"], &["native", "owning", "asked"]];
 
 /// The file of the library that a function needs for a block.
 const BLOCK: &str = "std::memory::slots";
@@ -100,7 +100,7 @@ fn steps(questions: &Questions, client: &Client<'_>, main: &Export<'_>, function
     let needed = natives_of(questions, client, code, &NEEDED).map_err(|e| refuse(&e))?;
     // `main` is one of the old routines, too.
     let number = function.number;
-    code.called.push(Called { id: MAIN, name: format!("{}::native", function.name), of: function.path.clone(), number, calls: function.calls.clone(), leaves: false, enters: false });
+    code.called.push(Called { id: MAIN, name: format!("{}::native", function.name), of: function.path.clone(), number, calls: function.calls.clone(), leaves: false, enters: false, asks: function.asks });
     let (mut olds, mut heap) = (vec![], vec![]);
     code.reach(needed[4], &mut olds);
     code.reach(code.called.len() - 1, &mut olds);
@@ -191,19 +191,21 @@ fn proof(questions: &Questions, whole: &str, main: &Compiled<'_>, shape: &Shape,
     let there = |of: &[usize]| tuple(of.iter().map(|_| "Refl()".into()).collect());
     let stepped = tuple((0..steps.olds.len()).map(|k| format!("stepped_{k}")).collect());
     let each_step: String = steps.olds.iter().enumerate().map(|(k, &c)| format!("    theorem stepped_{k}: {HERE}::Stepped(uses, plans, Native::routines(all), {}, {}) {{ ⟨Refl(), Refl()⟩ }}\n\n", code.called[c].part(), at(c))).collect();
-    let links: String = steps.olds.iter().map(|&k| {
-        let Called { name, calls, leaves, enters, .. } = &code.called[k];
-        let needs = if *leaves { "Refl()".into() } else if *enters { format!("(Refl(), called_{})", calls[0]) } else { linked(calls) };
-        format!("    theorem called_{k}: Native::LinkedCode(_, _, {name}, program) {{ Native::link({name}, program, Refl(), {needs}) }}\n\n")
-    }).collect();
+    let links: String = steps.olds.iter().map(|&k| code.called[k].linked(k) + "\n").collect();
     let last_words = code.called.iter().position(|c| c.of.ends_with(NEEDED[4])).expect("asked for");
     let (each, made) = made(code, true);
     // With only an output, the promise is one in the words of the source.
-    let (says, kept) = if shape.lent[..] == [Lent::Output, Lent::Errors] {
-        (format!("AllOrOutOfMemory({HERE}::told(source(words, o)), {HERE}::told_on(r), ∃ n: u64, Linux_refused({HERE}::memory_of(o), n))"),
-            format!("whole.keeps_less({HERE}::keeps_on_linux(all.compiled(), tests, source, source_does), λ words o r kept => {HERE}::all_or_refused(source(words, o), {HERE}::memory_of(o), r, kept))"))
-    } else {
-        (format!("{HERE}::Ends_on(there.ks, there.at_, {HERE}::memory_of(o), Inl(source(words, o)), r)"), format!("{HERE}::keeps_on_linux(all.compiled(), tests, source, source_does)"))
+    let told = shape.lent[..] == [Lent::Output, Lent::Errors];
+    let refused = format!("∃ n: u64, Linux_refused({HERE}::memory_of(o), n)");
+    let (why, reason, keeps) = if main.asks {
+        (format!("({refused}) ∨ {HERE}::Too_large(old, words, o)"), "there was no more memory: Linux gave none, or the source asks for more\n    // places at once than a word can count", "arrives_on_linux")
+    } else { (refused, "Linux gave no more memory", "keeps_on_linux") };
+    let keeps = format!("{HERE}::{keeps}(all.compiled(), tests, source, source_does)");
+    let (says, kept) = match (told, main.asks) {
+        (true, true) => (format!("AllOrOutOfMemory({HERE}::told(source(words, o)), {HERE}::told_on(r), {why})"), format!("whole.keeps_less({keeps}, λ words o r kept => {HERE}::all_or_early(source(words, o), r, kept))")),
+        (true, false) => (format!("AllOrOutOfMemory({HERE}::told(source(words, o)), {HERE}::told_on(r), {why})"), format!("whole.keeps_less({keeps}, λ words o r kept => {HERE}::all_or_refused(source(words, o), {HERE}::memory_of(o), r, kept))")),
+        (false, true) => (format!("{HERE}::Ends_with(there.ks, there.at_, Inl(source(words, o)), r, {why})"), keeps),
+        (false, false) => (format!("{HERE}::Ends_on(there.ks, there.at_, {HERE}::memory_of(o), Inl(source(words, o)), r)"), keeps),
     };
     format!("// `heather build` wrote this together with a program. It says what that file is, and
 // `heather check` proves it again.
@@ -222,7 +224,7 @@ namespace Proof {{
         {HERE}::On_linux::mk({}, {}, {}, {}, {}, {stepped}, Refl(), {}, Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), called_{last_words}, Refl())
     }}
 
-    // **It does what the source says, or Linux gave no more memory.** Then it stopped early: what it had written is a beginning of that,
+    // **It does what the source says, or {reason}.** Then it stopped early: what it had written is a beginning of that,
     // and after it come `out of memory` and the status 71. `r` is the status, the memory and the things of the program at its end.
     fn promise → whole.Promise() {{ λ words o r => {says} }}
 

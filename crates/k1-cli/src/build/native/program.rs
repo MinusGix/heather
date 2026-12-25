@@ -297,12 +297,19 @@ impl Questions {
         let (before, path) = shape.starts(&path, &signature);
         let term = if before.is_empty() { asked(&path, &signature) } else { path.clone() };
         let said = |e: io::Error| e.to_string().replace(&format!("{module}::"), "");
-        let mut trial = self.begin(client, native_of("main", &before, &term, "by read")).map_err(|e| refuse(&self.unread(client, module, &before, &term, said(e))))?;
+        // A vector that grows may ask for more than a word can count. If nothing here does, more can be said.
+        let mut asks = self.written.is_some();
+        let (trial, calls) = loop {
+            let mut trial = self.begin(client, native_of("main", &before, &term, "by read", asks)).map_err(|e| refuse(&self.unread(client, module, &before, &term, said(e))))?;
+            let last = trial.len() - 1;
+            self.learn(&trial, last);
+            let calls = code.callees(&mut trial, last, NEEDS).ok_or_else(|| refuse("the reader's answer isn't code"))?;
+            if !asks || calls.iter().any(|&c| code.called[c].asks) || trial.body(last).is_some_and(|body| takes(&trial, body, "Native::Owning::take_block")) { break (trial, calls) }
+            asks = false;
+        };
         let last = trial.len() - 1;
-        self.learn(&trial, last);
-        let calls = code.callees(&mut trial, last, NEEDS).ok_or_else(|| refuse("the reader's answer isn't code"))?;
         let number = trial.body(last).and_then(number);
-        let main = Compiled { name: "main", before, after: String::new(), path, signature, params: vec![], ways: vec![], number, remarks: vec![], calls, guard: None, separate: None, answer: Answer::default() };
+        let main = Compiled { name: "main", before, after: String::new(), path, signature, params: vec![], ways: vec![], number, remarks: vec![], calls, asks, guard: None, separate: None, answer: Answer::default() };
         Ok((main, shape))
     }
 }
@@ -344,7 +351,11 @@ pub(super) fn said_of(main: &Compiled<'_>, shape: &Shape, written: Option<&str>,
     };
     let wrapped = shape.is_wrapped();
     let started = |page: &str, out_page: &str, words: &str| if wrapped { call("started", shape.first_of(page, out_page, words)) } else { call(&main.path, String::new()) };
-    let runs = format!("Native::runs(main::native, program, Native::link(main::native, program, Refl(), {}))", linked(&main.calls));
+    let runs = if main.asks { format!("Native::arrives(main::native, program, Native::LinkedAsking::mk(Refl(), {}))", linked(&main.calls)) } else { format!("Native::runs(main::native, program, Native::link(main::native, program, Refl(), {}))", linked(&main.calls)) };
+    // A `main` that may ask for too much has the same steps about less (lib/native/owning/arrives_on_linux.hthr).
+    const MAY: &str = "Native::Owning::InHeap";
+    let gives_at = if main.asks { format!("{MAY}::may_give_at({whole}, ") } else { format!("{whole}.gives_at(") };
+    let gives = if main.asks { format!("{MAY}::May_give({whole}, ") } else { format!("{whole}.Gives(") };
     // What the routine gets: the pages, and where its words are.
     let two = shape.behind() > 0;
     let (mut first, mut passed) = (String::new(), vec![]);
@@ -368,7 +379,7 @@ pub(super) fn said_of(main: &Compiled<'_>, shape: &Shape, written: Option<&str>,
     let here = format!("Arguments::words({from}, m.stack)");
     let mut steps = vec![(call(&main.path, first), runs)];
     let mut step = |now: String, why: String| steps.push((now, why));
-    let at = |x: &str, now: String, is: &str| format!("{whole}.gives_at(λ({x}) => {now}, {is}, _)");
+    let at = |x: &str, now: String, is: &str| format!("{gives_at}λ({x}) => {now}, {is}, _)");
     let behind = if two { "Native::out_page(m.second)" } else { "m.xs" };
     if shape.asks_words() { step(started("m.xs", behind, &here), "_".into()) }
     if shape.page() > 0 { step(started(page, if two { behind } else { blank }, &here), at("page: List<u8>", started("page", if two { behind } else { "page" }, &here), "m.zeros")) }
@@ -384,14 +395,15 @@ pub(super) fn said_of(main: &Compiled<'_>, shape: &Shape, written: Option<&str>,
         let (before, path) = shape.starts(&format!("{module}::{}", short(&main.path)), &main.signature);
         other = if wrapped { format!("\n    // With the vector that is written there.\n    namespace Written {{\n{before}    }}\n") } else { String::new() };
         let same = if wrapped { format!("Written::{says}") } else { says.replacen(&main.path, &path, 1) };
-        steps.push((same.clone(), format!("{whole}.gives_at(λ(r: {}) => r, (by through: {says} = {same}), _)", shape.result())));
+        steps.push((same.clone(), format!("{gives_at}λ(r: {}) => r, (by through: {says} = {same}), _)", shape.result())));
         says = same;
     }
     let last = steps.len() - 1;
     let steps: String = steps.iter().enumerate().map(|(i, (now, why))| {
         let why = match (why.as_str(), i) { ("_", _) => format!("given_{}", i - 1), (_, 0) => why.clone(), _ => why.replace(", _)", &format!(", given_{})", i - 1)) };
-        format!("            have given_{i}: {whole}.Gives(o, m, {now}, {name}_back) := {why};\n")
+        format!("            have given_{i}: {gives}o, m, {now}, {name}_back) := {why};\n")
     }).collect();
+    let (says_so, made) = if main.asks { (format!("{MAY}::Old_arrives({whole}, {name})"), format!("{MAY}::Old_arrives::mk(")) } else { (format!("{whole}.Does({name})"), "Native::Standalone::Does::mk(⟨_, Refl()⟩, ".to_owned()) };
     format!("{other}
     // How the things of the program are after `main`, from what it gives back. The status comes first.
     fn {name}_back(after: {}) → Native::Vals(Native::back_types({whole}.status, {whole}.lent)) {{ {} }}
@@ -399,8 +411,8 @@ pub(super) fn said_of(main: &Compiled<'_>, shape: &Shape, written: Option<&str>,
     // The status that `main` returns, and how the things of the program are then. `words` are its name and its arguments.
     fn {name} → {whole}.Main() {{ λ words o => {name}_back({}) }}
 
-    theorem {does}: {whole}.Does({name}) {{
-        Native::Standalone::Does::mk(⟨_, Refl()⟩, λ o words m => {{
+    theorem {does}: {says_so} {{
+        {made}λ o words m => {{
 {steps}            given_{last}
         }})
     }}
