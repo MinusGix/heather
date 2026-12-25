@@ -20,14 +20,18 @@ struct Has<S>(h: Heap<S>, s: S, b: ℕ, slots: List<Option<u64>>) {
 }
 
 // Whatever was in the block `c` still is.
-fn Stays<S>(h: Heap<S>, s, after: S, c: ℕ) → Sort { ∀ slots: List<Option<u64>>, Has(h, s, c, slots) → Has(h, after, c, slots) }
+fn Stays<S>(h: Heap<S>, s, after: S, c: ℕ) → Sort {
+    ∀ slots: List<Option<u64>>, Has(h, s, c, slots) → Has(h, after, c, slots)
+}
 
-theorem stays<S>(h: Heap<S>, s, after: S, c: ℕ, same: h.block(after, c) = h.block(s, c)): Stays(h, s, after, c) { λ slots has => Has::mk(has.words, trans(_, _, _, same, has.here), has.holds) }
+theorem stays<S>(h: Heap<S>, s, after: S, c: ℕ, same: h.block(after, c) = h.block(s, c)): Stays(h, s, after, c) {
+    λ slots has => Has::mk(has.words, trans(_, _, _, same, has.here), has.holds)
+}
 
 theorem another<A>({ c, b: ℕ }, no: ¬(c = b), { x, y: A }): (if same(c, b) { x } else { y }) = y {
     match is: same(c, b) {
         true => false_elim(no(same_sound(c, b, is))),
-        false => Refl()
+        false => Refl(),
     }
 }
 
@@ -36,7 +40,12 @@ theorem itself<A>(b: ℕ, { x, y: A }): (if same(b, b) { x } else { y }) = x { b
 theorem no_block({ ws: List<u64> }, e: None = Some(ws)): Empty { by ground(e) }
 
 // # Take
-theorem taken<S>(h: Heap<S>, s, after: S, b: ℕ, found: List<u64>, free: h.block(s, b) = None, now: ∀ c: ℕ, h.block(after, c) = (if same(c, b) { Some(found) } else { h.block(s, c) })): Has(h, after, b, nothing(found.len())) ∧ ∀ c: ℕ, Stays(h, s, after, c) {
+
+theorem taken<S>(
+    h: Heap<S>, s, after: S, b: ℕ, found: List<u64>,
+    free: h.block(s, b) = None,
+    now: ∀ c: ℕ, h.block(after, c) = (if same(c, b) { Some(found) } else { h.block(s, c) }),
+): Has(h, after, b, nothing(found.len())) ∧ ∀ c: ℕ, Stays(h, s, after, c) {
     ⟨Has::mk(found, trans(_, _, _, now(b), itself(b)), new_holds(found)), λ c slots has => {
         have other: ¬(c = b) := λ e => {
             rw(e) in has;
@@ -47,24 +56,41 @@ theorem taken<S>(h: Heap<S>, s, after: S, b: ℕ, found: List<u64>, free: h.bloc
 }
 
 // # Write
-theorem wrote<S>(h: Heap<S>, s: S, b: ℕ, { slots: List<Option<u64>> }, has: Has(h, s, b, slots), i: ℕ, x: u64): Has(h, h.store(s, b, store_at(has.words, x)(i)), b, write_slot(slots, x)(i)) ∧ ∀ c: ℕ, ¬(c = b) → Stays(h, s, h.store(s, b, store_at(has.words, x)(i)), c) {
+
+theorem wrote<S>(h: Heap<S>, s: S, b: ℕ, { slots: List<Option<u64>> }, has: Has(h, s, b, slots), i: ℕ, x: u64):
+    Has(h, h.store(s, b, store_at(has.words, x)(i)), b, write_slot(slots, x)(i))
+        ∧ ∀ c: ℕ, ¬(c = b) → Stays(h, s, h.store(s, b, store_at(has.words, x)(i)), c)
+{
     have now := h.stored(s, b, has.words, store_at(has.words, x)(i), has.here, store_long(has.words, x)(i));
     ⟨Has::mk(_, trans(_, _, _, now(b), itself(b)), store_holds(slots, x)(has.words, i, has.holds)), λ c other => stays(h, s, _, c, trans(_, _, _, now(c), another(other)))⟩
 }
 
 // # Read
-theorem reads<S>(h: Heap<S>, s: S, b: ℕ, { slots: List<Option<u64>> }, has: Has(h, s, b, slots), i: ℕ, x: u64, there: slot_at(slots)(i) = Some(x)): load(has.words)(i) = x { load_right(slots, x)(has.words, i, has.holds, there) }
+
+theorem reads<S>(
+    h: Heap<S>, s: S, b: ℕ, { slots: List<Option<u64>> }, has: Has(h, s, b, slots), i: ℕ, x: u64,
+    there: slot_at(slots)(i) = Some(x),
+): load(has.words)(i) = x {
+    load_right(slots, x)(has.words, i, has.holds, there)
+}
 
 // # Give back
-theorem gave<S>(h: Heap<S>, s: S, b: ℕ, { slots: List<Option<u64>> }, has: Has(h, s, b, slots)): ∀ c: ℕ, ¬(c = b) → Stays(h, s, h.give(s, b, has.words.len()), c) {
+
+theorem gave<S>(
+    h: Heap<S>, s: S, b: ℕ, { slots: List<Option<u64>> }, has: Has(h, s, b, slots),
+): ∀ c: ℕ, ¬(c = b) → Stays(h, s, h.give(s, b, has.words.len()), c) {
     λ c other => stays(h, s, _, c, trans(_, _, _, h.gave(s, b, has.words, has.here, c), another(other)))
 }
 
 // # Two that are filled in turn
+
 // The first block has 1 in its first place, the second has 2, and after that the first still has its 1.
-theorem in_turn<S>(h: Heap<S>, s: S, a, b: ℕ, { p, q: List<Option<u64>> }, apart: ¬(a = b), one: Has(h, s, a, p), two: Has(h, s, b, q)):
-    ∃ after: S, Has(h, after, a, write_slot(p, 1)(0)) ∧ Has(h, after, b, write_slot(q, 2)(0))
-{
+theorem in_turn<S>(
+    h: Heap<S>, s: S, a, b: ℕ, { p, q: List<Option<u64>> },
+    apart: ¬(a = b),
+    one: Has(h, s, a, p),
+    two: Has(h, s, b, q),
+): ∃ after: S, Has(h, after, a, write_slot(p, 1)(0)) ∧ Has(h, after, b, write_slot(q, 2)(0)) {
     let ⟨first, others⟩ := wrote(h, s, a, one, 0, 1);
     let two := others(b, λ e => apart(sym(_, _, e)))(q, two);
     let ⟨second, others⟩ := wrote(h, _, b, two, 0, 2);

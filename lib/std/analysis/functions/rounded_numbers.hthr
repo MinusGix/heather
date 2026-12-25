@@ -22,8 +22,7 @@ theorem Bound::product_near<K: OrderedField>(
     new: |v * w * u - z| <= 1,
     grown: (o * (n + r) + m * r) * u <= b,
     total: e ≈ b + 1,
-): |x * y - z * u| <= e * u
-{
+): |x * y - z * u| <= e * u {
     have unit: |u| <= u := by linarith;
     have size: |y| <= (n + r) * u := by linarith(hy, hw.mul(unit));
     have left: |(x - v * u) * y| <= b * u - m * r * u * u := by linarith(hx.mul(size), K.mul_le(grown, hu));
@@ -45,9 +44,13 @@ namespace ofRat {
 
 // The algebra of the theorems below, for any numbers.
 namespace Bound<K: OrderedField>({ x, y, a, b, c, d, e, f, g, m, n, o, r, u, v, w: K }) {
-    theorem whole_product(near: |a - c| <= 1, ha: a ≈ b * u, hb: b ≈ v * w): |v * w * u - c| <= 1 { by linarith(near, (by ring(ha, hb): a ≈ v * w * u)) }
+    theorem whole_product(near: |a - c| <= 1, ha: a ≈ b * u, hb: b ≈ v * w): |v * w * u - c| <= 1 {
+        by linarith(near, (by ring(ha, hb): a ≈ v * w * u))
+    }
 
-    theorem scaled_near(near: |x - v * u| <= o * u, hw: w ≈ v * u, ha: a ≈ b * u, hb: b ≈ o, small: a <= e): |x - w| <= e {
+    theorem scaled_near(
+        near: |x - v * u| <= o * u, hw: w ≈ v * u, ha: a ≈ b * u, hb: b ≈ o, small: a <= e,
+    ): |x - w| <= e {
         by linarith(near, hw, small, (by ring(ha, hb): a ≈ o * u))
     }
 
@@ -55,21 +58,32 @@ namespace Bound<K: OrderedField>({ x, y, a, b, c, d, e, f, g, m, n, o, r, u, v, 
 
     theorem twice_rounded(near: |x - a| <= u, new: |a - b| <= u, hb: b ≈ v * u): |x - v * u| <= 2 * u { by linarith }
 
-    theorem sum_near(hx: |x - v * u| <= o * u, hy: |y - w * u| <= r * u, hc: c ≈ v + w, he: e ≈ o + r): |x + y - c * u| <= e * u {
+    theorem sum_near(
+        hx: |x - v * u| <= o * u, hy: |y - w * u| <= r * u, hc: c ≈ v + w, he: e ≈ o + r,
+    ): |x + y - c * u| <= e * u {
         by linarith(hx, hy, (by ring(hc): c * u ≈ v * u + w * u), (by ring(he): e * u ≈ o * u + r * u))
     }
 
-    theorem neg_near(hx: |x - v * u| <= o * u, hc: c ≈ -v): |-x - c * u| <= o * u { by linarith(hx, (by ring(hc): c * u ≈ -(v * u))) }
+    theorem neg_near(hx: |x - v * u| <= o * u, hc: c ≈ -v): |-x - c * u| <= o * u {
+        by linarith(hx, (by ring(hc): c * u ≈ -(v * u)))
+    }
 
-    theorem one_near(ha: a ≈ 1, hb: a ≈ v * u, ho: o ≈ 0): |1 - v * u| <= o * u { by linarith(ha, hb, (by ring(ho): o * u ≈ 0)) }
+    theorem one_near(ha: a ≈ 1, hb: a ≈ v * u, ho: o ≈ 0): |1 - v * u| <= o * u {
+        by linarith(ha, hb, (by ring(ho): o * u ≈ 0))
+    }
 
-    theorem lost(small: a <= e, ha: a ≈ b * u, hb: b ≈ c + d, hc: c ≈ v * f, hf: f ≈ w + g, hd: d ≈ x * g, hv: v ≈ o, hw: w ≈ n, hg: g ≈ r, hx: x ≈ m): (o * (n + r) + m * r) * u <= e {
+    theorem lost(
+        small: a <= e, ha: a ≈ b * u, hb: b ≈ c + d, hc: c ≈ v * f, hf: f ≈ w + g, hd: d ≈ x * g, hv: v ≈ o, hw: w ≈ n,
+        hg: g ≈ r, hx: x ≈ m,
+    ): (o * (n + r) + m * r) * u <= e {
         by linarith(small, (by ring(ha, hb, hc, hf, hd, hv, hw, hg, hx): a ≈ (o * (n + r) + m * r) * u))
     }
 }
 
 // How far a product is off, if its factors are off by `o` and `r`, and at most `m` and `n`.
-fn lost(o, r, m, n: ℕ, u: Rat) → Rat { (Rat::of_nat(o) * (Rat::of_nat(n) + Rat::of_nat(r)) + Rat::of_nat(m) * Rat::of_nat(r)) * u }
+fn lost(o, r, m, n: ℕ, u: Rat) → Rat {
+    (Rat::of_nat(o) * (Rat::of_nat(n) + Rat::of_nat(r)) + Rat::of_nat(m) * Rat::of_nat(r)) * u
+}
 
 theorem lost::le_ceil(o, r, m, n: ℕ, u: Rat):
     (CReal::field.of_nat(o) * (CReal::field.of_nat(n) + CReal::field.of_nat(r)) + CReal::field.of_nat(m) * CReal::field.of_nat(r)) * ofRat(u) <= CReal::field.of_nat(abs_ceil(lost(o, r, m, n, u)))
@@ -94,12 +108,18 @@ theorem ofRat::product_near(v, w, u: Rat): |ofRat(v) * ofRat(w) * ofRat(u) - ofR
     Bound::whole_product(floor_near(v * w * u), mul(v * w, u), mul(v, w))
 }
 
-theorem ofRat::near_scaled({ x: CReal }, { v, u, e: Rat }, { o: ℕ }, near: |x - ofRat(v) * ofRat(u)| <= CReal::field.of_nat(o) * ofRat(u), small: ofRat(Rat::of_nat(o) * u) <= ofRat(e)): |x - ofRat(v * u)| <= ofRat(e) {
+theorem ofRat::near_scaled(
+    { x: CReal }, { v, u, e: Rat }, { o: ℕ },
+    near: |x - ofRat(v) * ofRat(u)| <= CReal::field.of_nat(o) * ofRat(u),
+    small: ofRat(Rat::of_nat(o) * u) <= ofRat(e),
+): |x - ofRat(v * u)| <= ofRat(e) {
     Bound::scaled_near(near, mul(v, u), mul(Rat::of_nat(o), u), of_nat(o), small)
 }
 
 namespace Rounded({ x, y: CReal }, { p: ℕ }) {
-    fn of_same(a: Rounded(x, p), h: x ≈ y) → Rounded(y, p) { Rounded { count: a.count, off: a.off, near: Bound::moved(a.near, h) } }
+    fn of_same(a: Rounded(x, p), h: x ≈ y) → Rounded(y, p) {
+        Rounded { count: a.count, off: a.off, near: Bound::moved(a.near, h) }
+    }
 
     fn of_digits(d: Digits(x, p)) → Rounded(x, p) {
         let count := ofInt(iquot(d.value.round_step(p)));
@@ -127,7 +147,9 @@ namespace Rounded({ x, y: CReal }, { p: ℕ }) {
         Rounded { count: a.count + b.count, off: a.off + b.off, near: Bound::sum_near(a.near, b.near, ofRat::add(_, _), Semiring::of_nat_add(_, _)) }
     }
 
-    fn neg(a: Rounded(x, p)) → Rounded(-x, p) { Rounded { count: -a.count, off: a.off, near: Bound::neg_near(a.near, ofRat::neg(_)) } }
+    fn neg(a: Rounded(x, p)) → Rounded(-x, p) {
+        Rounded { count: -a.count, off: a.off, near: Bound::neg_near(a.near, ofRat::neg(_)) }
+    }
 
     fn mul(a: Rounded(x, p), b: Rounded(y, p)) → Rounded(x * y, p) {
         let u := inv_pow2(p);

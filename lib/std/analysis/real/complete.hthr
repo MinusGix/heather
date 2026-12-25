@@ -3,15 +3,25 @@ import std::analysis::sequence;
 
 // Dyadic radii give a countable family of entourages. In this concrete
 // construction all errors are estimates on regular rational approximations.
-fn CReal::CauchySeq(xs: ℕ → CReal) → Sort { ∀ k: ℕ, ∃ i: ℕ, (∀ m, n: ℕ, i <= m → i <= n → Near(xs(m), xs(n), inv_pow2(k))) }
+fn CReal::CauchySeq(xs: ℕ → CReal) → Sort {
+    ∀ k: ℕ, ∃ i: ℕ, (∀ m, n: ℕ, i <= m → i <= n → Near(xs(m), xs(n), inv_pow2(k)))
+}
 
 fn CReal::Converges(xs: ℕ → CReal, x: CReal) → Sort { ∀ k: ℕ, ∃ i: ℕ, (∀ n: ℕ, i <= n → Near(xs(n), x, inv_pow2(k))) }
 
 fn CReal::cauchy_index(xs: ℕ → CReal, hc: CReal::CauchySeq(xs), k: ℕ) → ℕ { hc(k).witness }
 
-theorem CReal::cauchy_index_spec(xs: ℕ → CReal, hc: CReal::CauchySeq(xs), k, m, n: ℕ, hm: CReal::cauchy_index(xs, hc, k) <= m, hn: CReal::cauchy_index(xs, hc, k) <= n): Near(xs(m), xs(n), inv_pow2(k)) { hc(k).proof(m, n, hm, hn) }
+theorem CReal::cauchy_index_spec(
+    xs: ℕ → CReal, hc: CReal::CauchySeq(xs), k, m, n: ℕ,
+    hm: CReal::cauchy_index(xs, hc, k) <= m,
+    hn: CReal::cauchy_index(xs, hc, k) <= n,
+): Near(xs(m), xs(n), inv_pow2(k)) {
+    hc(k).proof(m, n, hm, hn)
+}
 
-fn CReal::cauchy_regular_seq(xs: ℕ → CReal, hc: CReal::CauchySeq(xs), k: ℕ) → CReal { xs(CReal::cauchy_index(xs, hc, k)) }
+fn CReal::cauchy_regular_seq(xs: ℕ → CReal, hc: CReal::CauchySeq(xs), k: ℕ) → CReal {
+    xs(CReal::cauchy_index(xs, hc, k))
+}
 
 // The modulus need not be monotone. The sum of the indices belongs
 // to both tails and serves as an intermediate point.
@@ -35,7 +45,11 @@ theorem CReal::cauchy_complete(xs: ℕ → CReal, hc: CReal::CauchySeq(xs)): Exi
     }⟩
 }
 
-theorem CReal::converges_unique(xs: ℕ → CReal, x, y: CReal, hx: CReal::Converges(xs, x), hy: CReal::Converges(xs, y)): RealSame(x, y) {
+theorem CReal::converges_unique(
+    xs: ℕ → CReal, x, y: CReal,
+    hx: CReal::Converges(xs, x),
+    hy: CReal::Converges(xs, y),
+): RealSame(x, y) {
     real_equal(x, y, near_closed(x, y, rzero(), λ(k: ℕ) => {
         let j := finer(k);
         let a := hx(j);
@@ -47,34 +61,60 @@ theorem CReal::converges_unique(xs: ℕ → CReal, x, y: CReal, hx: CReal::Conve
 }
 
 // Division by a real apart from zero, using the product cancellation law.
-theorem cmul_inv(x: CReal, h: cApart(x, czero()), p: CProductData(x, cinv(x, h))): RealSame(p.value, cone()) { cmul_inv_gap(x, caway_of_apart(x, h), p) }
+theorem cmul_inv(x: CReal, h: cApart(x, czero()), p: CProductData(x, cinv(x, h))): RealSame(p.value, cone()) {
+    cmul_inv_gap(x, caway_of_apart(x, h), p)
+}
 
-theorem cdiv_self(x: CReal, h: cApart(x, czero())): RealSame(cdiv(x, x, h), cone()) { cmul_inv(x, h, cmul_data(x, cinv(x, h))) }
+theorem cdiv_self(x: CReal, h: cApart(x, czero())): RealSame(cdiv(x, x, h), cone()) {
+    cmul_inv(x, h, cmul_data(x, cinv(x, h)))
+}
 
-theorem cone_div(x: CReal, h: cApart(x, czero()), p: CProductData(cone(), cinv(x, h))): RealSame(p.value, cinv(x, h)) { cone_mul(cinv(x, h), p) }
+theorem cone_div(x: CReal, h: cApart(x, czero()), p: CProductData(cone(), cinv(x, h))): RealSame(p.value, cinv(x, h)) {
+    cone_mul(cinv(x, h), p)
+}
 
-theorem cmul_div_cancel(x, y: CReal, h: cApart(y, czero()), p: CProductData(x, y), r: CProductData(p.value, cinv(y, h))): RealSame(r.value, x) {
+theorem cmul_div_cancel(
+    x, y: CReal, h: cApart(y, czero()), p: CProductData(x, y), r: CProductData(p.value, cinv(y, h)),
+): RealSame(r.value, x) {
     let z := cinv(y, h);
     let q := cmul_data(y, z);
     cproduct_cancel_pair(x, y, z, p, q, r, cmul_inv(y, h, q))
 }
 
-theorem cdiv_mul_cancel(x, y: CReal, h: cApart(y, czero()), p: CProductData(x, cinv(y, h)), r: CProductData(p.value, y)): RealSame(r.value, x) {
+theorem cdiv_mul_cancel(
+    x, y: CReal, h: cApart(y, czero()), p: CProductData(x, cinv(y, h)), r: CProductData(p.value, y),
+): RealSame(r.value, x) {
     let z := cinv(y, h);
     let q := cmul_data(z, y);
     let t := cmul_data(y, z);
     cproduct_cancel_pair(x, z, y, p, q, r, csame_trans(q.value, t.value, cone(), cmul_comm(z, y, q, t), cmul_inv(y, h, t)))
 }
 
-theorem cproduct_unique_of_cancel(z, x, u, a: CReal, r: CProductData(u, a), q: CProductData(x, a), cancel: RealSame(r.value, z), e: RealSame(u, x)): RealSame(z, q.value) { csame_trans(z, r.value, q.value, csame_sym(r.value, z, cancel), cproduct_respects(u, x, a, a, r, q, e, csame_refl(a))) }
+theorem cproduct_unique_of_cancel(
+    z, x, u, a: CReal, r: CProductData(u, a), q: CProductData(x, a),
+    cancel: RealSame(r.value, z),
+    e: RealSame(u, x),
+): RealSame(z, q.value) {
+    csame_trans(z, r.value, q.value, csame_sym(r.value, z, cancel), cproduct_respects(u, x, a, a, r, q, e, csame_refl(a)))
+}
 
-theorem cdiv_unique(x, y, z: CReal, h: cApart(y, czero()), p: CProductData(z, y), q: CProductData(x, cinv(y, h)), e: RealSame(p.value, x)): RealSame(z, q.value) {
+theorem cdiv_unique(
+    x, y, z: CReal, h: cApart(y, czero()), p: CProductData(z, y), q: CProductData(x, cinv(y, h)),
+    e: RealSame(p.value, x),
+): RealSame(z, q.value) {
     let a := cinv(y, h);
     let r := cmul_data(p.value, a);
     cproduct_unique_of_cancel(z, x, p.value, a, r, q, cmul_div_cancel(z, y, h, p, r), e)
 }
 
-theorem cdiv_respects(x, a, y, b: CReal, h: cApart(y, czero()), g: cApart(b, czero()), u: CProductData(x, cinv(y, h)), v: CProductData(a, cinv(b, g)), p: CProductData(u.value, y), q: CProductData(u.value, b), e: RealSame(x, a), f: RealSame(y, b)): RealSame(u.value, v.value) {
+theorem cdiv_respects(
+    x, a, y, b: CReal, h: cApart(y, czero()), g: cApart(b, czero()), u: CProductData(x, cinv(y, h)),
+    v: CProductData(a, cinv(b, g)),
+    p: CProductData(u.value, y),
+    q: CProductData(u.value, b),
+    e: RealSame(x, a),
+    f: RealSame(y, b),
+): RealSame(u.value, v.value) {
     let z := u.value;
     cdiv_unique(a, b, z, g, q, v, csame_trans(q.value, p.value, a, cproduct_respects(z, z, b, y, q, p, csame_refl(z), csame_sym(y, b, f)), csame_trans(p.value, x, a, cdiv_mul_cancel(x, y, h, u, p), e)))
 }

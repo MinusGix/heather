@@ -16,7 +16,12 @@ rule theorem clear_bits(x, y: BitVec(64)): x - (x & y) = x & (x ⊕ y) { by bv_d
 rule theorem small_byte(x: BitVec(64), h: x < 256): x & 255 = x { by bv_decide }
 
 // `Constant(c)` is for constants. The compiler computes `b + c`.
-rule theorem two_steps(x, b, c: BitVec(32), kb: Native::Constant(b), kc: Native::Constant(c)): (x + b) + c = x + (b + c) { by bv_decide }
+rule theorem two_steps(
+    x, b, c: BitVec(32),
+    kb: Native::Constant(b), kc: Native::Constant(c),
+): (x + b) + c = x + (b + c) {
+    by bv_decide
+}
 
 // A rule for words of every width. The compiler takes it for 8, 16, 32 and 64 bits.
 rule theorem without_carry({ n: ℕ }, x, y: BitVec(n)): (x + y) - y = x { BitVec::add_sub_cancel(x, y) }

@@ -13,11 +13,15 @@ import std::num::nat;
 fn laid_at(bytes: List<u8>, i: ℕ) → u8 {
     match bytes.get(i) {
         None => 0,
-        Some(b) => b
+        Some(b) => b,
     }
 }
 
-theorem little_bit(k: ℕ, bytes: List<u8>, q, b: ℕ, low: q < k, small: b < 8, fits: k <= 8): little(bytes, k).bit_at(8 * q + b) = laid_at(bytes, q).bit_at(b) {
+theorem little_bit(
+    k: ℕ, bytes: List<u8>, q, b: ℕ,
+    low: q < k,
+    small: b < 8, fits: k <= 8,
+): little(bytes, k).bit_at(8 * q + b) = laid_at(bytes, q).bit_at(b) {
     match k generalizing (bytes, q, low) {
         0 => by omega,
         k + 1 with (later) => match bytes {
@@ -34,32 +38,37 @@ theorem little_bit(k: ℕ, bytes: List<u8>, q, b: ℕ, low: q < k, small: b < 8,
                         rw(both, moved, BitVec::bit_at_resize(first, 64, 8 + (8 * q + b), by omega), BitVec::bit_at_ge(8, first, 8 + (8 * q + b), by omega), BitVec::bit_at_shift_left_add(64, little(rest, k), 8, 8 * q + b, by omega));
                         have few: k <= 8 := by omega;
                         later(rest, q, by omega)
-                    }
+                    },
                 }
-            }
-        }
+            },
+        },
     }
 }
 
 theorem byte_after(bytes: List<u8>, m, i: ℕ): laid_at(bytes.drop(m), i) = laid_at(bytes, m + i) {
     match m generalizing (bytes) {
-        0 => map_eq(λ(bs: List<u8>) => laid_at(bs, i), _, _, drop_zero(bytes)).trans(map_eq(laid_at(bytes), _, _, (by omega: i = 0 + i))),
+        0 =>
+            map_eq(λ(bs: List<u8>) => laid_at(bs, i), _, _, drop_zero(bytes)).trans(map_eq(laid_at(bytes), _, _, (by omega: i = 0 + i))),
         m + 1 with (later) => match bytes {
             [] => Refl(),
-            [first, ..rest] => later(rest).trans(map_eq(laid_at([first, ..rest]), _, _, (by omega: Succ(m + i) = Succ(m) + i)))
-        }
+            [first, ..rest] =>
+                later(rest).trans(map_eq(laid_at([first, ..rest]), _, _, (by omega: Succ(m + i) = Succ(m) + i))),
+        },
     }
 }
 
-theorem nth_words_of(n: ℕ, bytes: List<u8>, j: ℕ, low: j < n): words_of(bytes, n).get(j) = Some(little(bytes.drop(8 * j), 8)) {
+theorem nth_words_of(n: ℕ, bytes: List<u8>, j: ℕ, low: j < n):
+    words_of(bytes, n).get(j) = Some(little(bytes.drop(8 * j), 8))
+{
     match n generalizing (bytes, j, low) {
         0 => false_elim((by omega: Empty)),
         n + 1 with (later) => match j {
             0 => map_eq(λ(bs: List<u8>) => Some(little(bs, 8)), _, _, drop_zero(bytes)),
             j + 1 => {
-                have moved: bytes.drop(8).drop(8 * j) = bytes.drop(8 * Succ(j)) := drop_drop(bytes, 8, 8 * j).trans(map_eq(bytes.drop(), _, _, (by omega: 8 + 8 * j = 8 * Succ(j))));
+                have moved: bytes.drop(8).drop(8 * j) = bytes.drop(8 * Succ(j)) :=
+                    drop_drop(bytes, 8, 8 * j).trans(map_eq(bytes.drop(), _, _, (by omega: 8 + 8 * j = 8 * Succ(j))));
                 later(bytes.drop(8), j, by omega).trans(map_eq(λ(bs: List<u8>) => Some(little(bs, 8)), _, _, moved))
-            }
-        }
+            },
+        },
     }
 }

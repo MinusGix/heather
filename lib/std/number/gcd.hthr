@@ -12,10 +12,14 @@ fn gcd(a, b: ℕ) → ℕ decreases b {
 theorem gcd_computes: gcd(1071, 462) = 21 { Refl() }
 
 // Also in a type: `h` is an equation once `gcd` has its value.
-theorem gcd_computes_in_a_type(h: match gcd(9, 6) {
-    0 => Unit,
-    n + 1 => n = 5,
-}): 2 = 5 { h }
+theorem gcd_computes_in_a_type(
+    h: match gcd(9, 6) {
+        0 => Unit,
+        n + 1 => n = 5,
+    },
+): 2 = 5 {
+    h
+}
 
 theorem gcd_zero(a: ℕ): gcd(a, 0) = a { Refl() }
 
@@ -26,7 +30,12 @@ theorem gcd_step(a, b: ℕ, h: 0 < b): gcd(a, b) = gcd(b, a % b) {
 
 // What holds for `(a, 0)`, and for `(a, b)` once it holds for `(b, a % b)`, holds
 // for all pairs. Proofs about `gcd` go the way that the algorithm goes.
-theorem euclid(P: ℕ → ℕ → Sort, base: ∀ a: ℕ, P(a, 0), step: ∀ a, b: ℕ, 0 < b → P(b, a % b) → P(a, b), a, b: ℕ): P(a, b) {
+theorem euclid(
+    P: ℕ → ℕ → Sort,
+    base: ∀ a: ℕ, P(a, 0),
+    step: ∀ a, b: ℕ, 0 < b → P(b, a % b) → P(a, b),
+    a, b: ℕ,
+): P(a, b) {
     let claim: ℕ → Sort := λ n => ∀ a: ℕ, P(a, n);
     let all := Nat::strong_induction(claim, λ n smaller a => match n {
         0 => base(a),
@@ -88,7 +97,7 @@ theorem gcd_one(a: ℕ): gcd(a, 1) = 1 { gcd_unique(Divides::one(a), Divides::on
 
 theorem gcd_of_divides({ a, b: ℕ }, h: b ∣ a): gcd(a, b) = b { gcd_unique(h, Divides::refl(b), λ d _ g => g) }
 
-theorem gcd_pos(a, b: ℕ, h: 0 < b): 0 < gcd(a, b) { Divides::pos((gcd_divides(a, b)).right, h) }
+theorem gcd_pos(a, b: ℕ, h: 0 < b): 0 < gcd(a, b) { Divides::pos(gcd_divides(a, b).right, h) }
 
 theorem gcd_mul(c, a, b: ℕ): gcd(c * a, c * b) = c * gcd(a, b) {
     match nat_le_dec(c, 0) {
@@ -121,7 +130,7 @@ fn lcm(a, b: ℕ) → ℕ { (a * b) / gcd(a, b) }
 theorem lcm_computes: lcm(12, 18) = 36 { Refl() }
 
 theorem gcd_mul_lcm(a, b: ℕ): gcd(a, b) * lcm(a, b) = a * b {
-    have divides: gcd(a, b) ∣ a * b := Divides::mul_right((gcd_divides(a, b)).left, b);
+    have divides: gcd(a, b) ∣ a * b := Divides::mul_right(gcd_divides(a, b).left, b);
     Divides::mul_div(divides)
 }
 
@@ -135,7 +144,7 @@ theorem divides_lcm(a, b: ℕ): a ∣ lcm(a, b) {
     match nat_le_dec(gcd(a, b), 0) {
         Inl(none) => ?none,
         Inr(some) => {
-            have both: gcd(a, b) * a ∣ b * a := Divides::mul((gcd_divides(a, b)).right, Divides::refl(a));
+            have both: gcd(a, b) * a ∣ b * a := Divides::mul(gcd_divides(a, b).right, Divides::refl(a));
             rw(mul_comm(b, a), -gcd_mul_lcm(a, b)) in both;
             Divides::cancel(by omega, both)
         },
@@ -162,7 +171,7 @@ theorem lcm_divides({ a, b, m: ℕ }, h: a ∣ m, g: b ∣ m): lcm(a, b) ∣ m {
     };
     ?none := {
         have zero: gcd(a, b) = 0 := by omega;
-        have first: gcd(a, b) ∣ a := (gcd_divides(a, b)).left;
+        have first: gcd(a, b) ∣ a := gcd_divides(a, b).left;
         rw(zero) in first;
         rw(Divides::of_zero(first)) in h;
         rw(Divides::of_zero(h));
@@ -176,7 +185,9 @@ theorem lcm_divides({ a, b, m: ℕ }, h: a ∣ m, g: b ∣ m): lcm(a, b) ∣ m {
 
 // The two numbers of Bézout's identity, found on the way.
 fn bezout(a, b: ℕ) → Int × Int decreases b {
-    if b = 0 { (1, 0) } else {
+    if b = 0 {
+        (1, 0)
+    } else {
         let ⟨x, y⟩ := bezout(b, a % b);
         (y, x - OfNat(a / b) * y)
     }
@@ -184,7 +195,9 @@ fn bezout(a, b: ℕ) → Int × Int decreases b {
 
 theorem bezout_computes: bezout(1071, 462) = (-3, 7) { Refl() }
 
-theorem bezout_step(a, b: ℕ, h: 0 < b): bezout(a, b) = (bezout(b, a % b).snd, bezout(b, a % b).fst - OfNat(a / b) * bezout(b, a % b).snd) {
+theorem bezout_step(a, b: ℕ, h: 0 < b):
+    bezout(a, b) = (bezout(b, a % b).snd, bezout(b, a % b).fst - OfNat(a / b) * bezout(b, a % b).snd)
+{
     have some: ¬(b = 0) := by omega;
     bezout_eq(a, b).trans(Condition::skipped(some))
 }

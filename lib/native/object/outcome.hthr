@@ -43,9 +43,12 @@ import std::data::store::support::{ List::map };
 
 namespace Native {
     // ## Why there is no code
+
     // `made` says that there are instructions, so the encoder has no bytes for one of them. The compiler
     // should never write such an instruction. Area 0 is the program's constants.
-    fn unfit(made: Bool, conv: Routine → Convention, sums: Routine → Summary, x: Part) → List<u8> { if made { b"the compiler has no bytes for one of its instructions, which is a mistake in the compiler" } else if within(0, all_seen(seen_of(conv, sums, x))) { b"it writes to a table of constants" } else { b"it needs a buffer as it was before it changed, or calls a function that changes a buffer with two that may be the same" } }
+    fn unfit(made: Bool, conv: Routine → Convention, sums: Routine → Summary, x: Part) → List<u8> {
+        if made { b"the compiler has no bytes for one of its instructions, which is a mistake in the compiler" } else if within(0, all_seen(seen_of(conv, sums, x))) { b"it writes to a table of constants" } else { b"it needs a buffer as it was before it changed, or calls a function that changes a buffer with two that may be the same" }
+    }
 
     fn as_byte(n: ℕ) → u8 { BitVec::ofNat(n) }
 
@@ -55,7 +58,7 @@ namespace Native {
     fn homes_bytes(a: Homes) → List<u8> {
         match a {
             [] => [],
-            [x, .._] with (rest) => listed_bytes(x.near) ++ listed_bytes(x.twins) ++ rest
+            [x, .._] with (rest) => listed_bytes(x.near) ++ listed_bytes(x.twins) ++ rest,
         }
     }
 
@@ -66,17 +69,18 @@ namespace Native {
             [] => [],
             [x, .._] with (rest) => match x {
                 None => [as_byte(0), ..rest],
-                Some(a) => [as_byte(1), as_byte(a.len()), ..homes_bytes(a) ++ rest]
-            }
+                Some(a) => [as_byte(1), as_byte(a.len()), ..homes_bytes(a) ++ rest],
+            },
         }
     }
 
     // ## What comes before the routines
+
     // For each routine that the compiler doesn't make its number, and how long it is.
     fn given_sizes(cs: List<Given>) → List<u8> {
         match cs {
             [] => [],
-            [c, .._] with (rest) => [as_byte(c.name()), ..Elf::number_bytes(4)(c.bytes().len()) ++ rest]
+            [c, .._] with (rest) => [as_byte(c.name()), ..Elf::number_bytes(4)(c.bytes().len()) ++ rest],
         }
     }
 
@@ -93,36 +97,37 @@ namespace Native {
             jump(_, _, _, _, _) => [],
             set(_, _, o, _, _) with (rest) => match constant_of(o) {
                 None => rest,
-                Some(c) => [c.bytes, ..rest]
+                Some(c) => [c.bytes, ..rest],
             },
             branch(_, _, _, _, _) with (one, two) => one ++ two,
             block(_, _, _, _, _) with (one, two) => one ++ two,
             repeat(_, _, _, _, _) with (round) => round,
-            call(_, _, _, _, _) => []
+            call(_, _, _, _, _) => [],
         }
     }
 
     fn tables_of(parts: List<Part>) → List<List<u8>> {
         match parts {
             [] => [],
-            [x, .._] with (rest) => tables_in(x.code) ++ rest
+            [x, .._] with (rest) => tables_in(x.code) ++ rest,
         }
     }
 
     fn sized(xs: List<List<u8>>) → List<u8> {
         match xs {
             [] => [],
-            [x, .._] with (rest) => Elf::number_bytes(4)(x.len()) ++ x ++ rest
+            [x, .._] with (rest) => Elf::number_bytes(4)(x.len()) ++ x ++ rest,
         }
     }
 
     // ## One routine
+
     // The routines before it have their facts already. If it calls itself, its own come from
     // what it does itself, so it is looked at until nothing new comes out.
     fn with_own(sums: Routine → Summary, x: Part, own: Summary, f: Routine) → Summary {
         match the_code(x, f) {
             None => sums(f),
-            Some(_) => own
+            Some(_) => own,
         }
     }
 
@@ -132,7 +137,7 @@ namespace Native {
             _ + 1 with (rest) => λ own => {
                 let next := summary_of(conv, with_own(sums, x, own), x);
                 way(same_summaries([x])([own], [next]), own, rest(next))
-            }
+            },
         }
     }
 
@@ -144,7 +149,7 @@ namespace Native {
     fn pair_bytes(ps: List<Span × Span>) → List<ℕ> {
         match ps {
             [] => [],
-            [p, .._] with (rest) => [p.fst.at_, bytes_of(p.fst.width), p.snd.at_, bytes_of(p.snd.width), ..rest]
+            [p, .._] with (rest) => [p.fst.at_, bytes_of(p.fst.width), p.snd.at_, bytes_of(p.snd.width), ..rest],
         }
     }
 
@@ -152,11 +157,12 @@ namespace Native {
     fn mixed(f: Routine, ps: List<Span × Span>) → List<ℕ> {
         match ps {
             [] => [],
-            [_, .._] => [guard_words(f), ..pair_bytes(ps)]
+            [_, .._] => [guard_words(f), ..pair_bytes(ps)],
         }
     }
 
     // ## Where a routine is
+
     // Every routine is compiled by itself, at the place `alone`. So what comes out doesn't change with the
     // rest of the program, and `heather build` puts them together. The places in the code that
     // say how far something outside is are the last 4 bytes of a call, or of an instruction that
@@ -165,8 +171,9 @@ namespace Native {
 
     fn refers(bytes: List<Byte>) → Bool {
         match bytes {
-            [a, b, c, .._] => if same(BitVec::toNat(a), 232) { true } else { and_then(same(BitVec::toNat(b), 141), and_then(leb(BitVec::toNat(c), 63), same(mod(BitVec::toNat(c), 8), 5))) },
-            _ => false
+            [a, b, c, .._] =>
+                if same(BitVec::toNat(a), 232) { true } else { and_then(same(BitVec::toNat(b), 141), and_then(leb(BitVec::toNat(c), 63), same(mod(BitVec::toNat(c), 8), 5))) },
+            _ => false,
         }
     }
 
@@ -176,14 +183,14 @@ namespace Native {
             [l, .._] with (rest) => λ k => {
                 let next := k + l.bytes.len();
                 way(refers(l.bytes), [std::num::nat::sub(next, 4), ..rest(next)], rest(next))
-            }
+            },
         }
     }
 
     fn all_bytes(ns: List<ℕ>) → List<u8> {
         match ns {
             [] => [],
-            [n, .._] with (rest) => Elf::number_bytes(4)(n) ++ rest
+            [n, .._] with (rest) => Elf::number_bytes(4)(n) ++ rest,
         }
     }
 
@@ -193,18 +200,27 @@ namespace Native {
     // with the words that their test takes, its words of stack, where in a line of 64 bytes it starts
     // best, the routines that the compiler doesn't make and that it calls, the tables that it uses, where its
     // code refers to something outside, and its code. Or a zero and the reason why there is none.
-    fn outcome(rules: Optimize::Rules, all: Option<List<u8>>, doors: List<Entrance>, before: List<Placed>, guard: Bool, x: Part) → ℕ {
+    fn outcome(
+        rules: Optimize::Rules,
+        all: Option<List<u8>>,
+        doors: List<Entrance>,
+        before: List<Placed>,
+        guard: Bool,
+        x: Part,
+    ) → ℕ {
         let given := given_calls([x]);
         // The optimizer can write a small routine into this one, with its tables.
         let parts := before.map(λ y => y.part) ++ [x];
         let better := Optimize::improved_part(Optimize::in_program(rules, parts), x);
         let tables := match all {
             None => all_constants(parts)([]),
-            Some(all) => all
+            Some(all) => all,
         };
         let listed_tables := tables_of(parts);
-        let trial := λ(facts: Facts) => file_layout(Contents::mk(tables, given, before ++ [Placed::mk([], x, guard, 0, alone, facts, [])], doors));
-        let own := own_summary((trial(Facts::mk([], [], 0))).conv, (file_layout(Contents::mk(tables, given, before, doors))).sums, better);
+        let trial :=
+            λ(facts: Facts) => file_layout(Contents::mk(tables, given, before ++ [Placed::mk([], x, guard, 0, alone, facts, [])], doors));
+        let own :=
+            own_summary(trial(Facts::mk([], [], 0)).conv, file_layout(Contents::mk(tables, given, before, doors)).sums, better);
         let facts := Facts::mk(own.wrote, listed(x.f.ways.len())(own.back), 0);
         let o := trial(facts);
         let m := build(o.conv, o.sums, o.constants, choose_plan(o.conv), better);
@@ -214,17 +230,18 @@ namespace Native {
     }
 
     // ## The whole file
+
     fn stack_bytes(stack: Option<ℕ>) → List<u8> {
         match stack {
             None => [as_byte(0), ..Elf::number_bytes(8)(0)],
-            Some(words) => [as_byte(1), ..Elf::number_bytes(8)(words)]
+            Some(words) => [as_byte(1), ..Elf::number_bytes(8)(words)],
         }
     }
 
     fn each_export(all: Contents, es: List<Export>) → List<u8> {
         match es {
             [] => [],
-            [e, .._] with (rest) => stack_bytes(export_stack(all, facts_of(find(all, e.f)), e)) ++ rest
+            [e, .._] with (rest) => stack_bytes(export_stack(all, facts_of(find(all, e.f)), e)) ++ rest,
         }
     }
 
@@ -233,5 +250,7 @@ namespace Native {
     fn exports_outcome(all: Contents, es: List<Export>) → ℕ { answer(each_export(all, es)) }
 
     // Nothing if `object` refuses the functions.
-    fn file_outcome(all: Contents, es: List<Export>) → ℕ { answer(if_there(Elf::object(file_code(all, es), names_inside(all, es), functions(all, es)), [])) }
+    fn file_outcome(all: Contents, es: List<Export>) → ℕ {
+        answer(if_there(Elf::object(file_code(all, es), names_inside(all, es), functions(all, es)), []))
+    }
 }

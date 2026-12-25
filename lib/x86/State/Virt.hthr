@@ -26,7 +26,7 @@ inductive VirtMode {
     vmxGuest(g: VmxGuest),
     // A failed exit stops the processor until a reset. SDM 3C 30.7.
     vmxAborted,
-    svmGuest(g: SvmGuest)
+    svmGuest(g: SvmGuest),
 }
 
 // Memory within one page that software must leave alone for now: an active VMCS, the VMXON
@@ -37,13 +37,15 @@ record Lease {
     // The processor may write anything there.
     occupied: Bool,
     // Some of the bytes, as the processor last saw them.
-    seen: Bytes
+    seen: Bytes,
 }
 
 namespace Lease {
     fn admits(x: Lease, a: PAddr) → Bool { x.occupied && ble(x.start, a) && blt(a, x.start + x.size) }
 
-    fn afterWrite(x: Lease, y: ByteUpdate) → Lease { if x.admits(y.addr) { x with { seen = [(y.addr, y.new)] } } else { x } }
+    fn afterWrite(x: Lease, y: ByteUpdate) → Lease {
+        if x.admits(y.addr) { x with { seen = [(y.addr, y.new)] } } else { x }
+    }
 
     fn brokenBy(x: Lease, bytes: Bytes) → Bool { beq(x.seen.loc(), bytes.loc()) && bne(x.seen, bytes) }
 }
@@ -51,7 +53,7 @@ namespace Lease {
 // What a host adds to the FRED frame of an event that it injects. SDM 3C 29.6.1.
 record InjectedData {
     data: Bits(64),
-    nestedException: Bool
+    nestedException: Bool,
 }
 
 record Virt {
@@ -73,30 +75,32 @@ record Virt {
     // AMD's records of the last branch and the one before an interrupt, as far as known.
     branches: List<Bits(64)>,
     // The address space, in a guest.
-    space: GuestSpace
+    space: GuestSpace,
 }
 
 namespace Virt {
-    fn initial → Virt { Virt(mode = VirtMode::bare, gif = true, leases = [], vmcbCache = [], entered = [], pastUnknown = false, saveAreaUnknown = false, injected = None, branches = [], space = GuestSpace::blank) }
+    fn initial → Virt {
+        Virt(mode = VirtMode::bare, gif = true, leases = [], vmcbCache = [], entered = [], pastUnknown = false, saveAreaUnknown = false, injected = None, branches = [], space = GuestSpace::blank)
+    }
 
     fn isBare(v: Virt) → Bool {
         match v.mode {
             bare => true,
-            _ => false
+            _ => false,
         }
     }
 
     fn inSvmGuest(v: Virt) → Bool {
         match v.mode {
             svmGuest(_) => true,
-            _ => false
+            _ => false,
         }
     }
 
     fn inVmxGuest(v: Virt) → Bool {
         match v.mode {
             vmxGuest(_) => true,
-            _ => false
+            _ => false,
         }
     }
 
@@ -104,14 +108,16 @@ namespace Virt {
         match v.mode {
             vmxGuest(_) => true,
             svmGuest(_) => true,
-            _ => false
+            _ => false,
         }
     }
 
-    fn afterInit(v: Virt) → Virt { initial with { vmcbCache = if v.inGuest() { [] } else { v.vmcbCache }, entered = v.entered, pastUnknown = v.pastUnknown, saveAreaUnknown = v.saveAreaUnknown } }
+    fn afterInit(v: Virt) → Virt {
+        initial with { vmcbCache = if v.inGuest() { [] } else { v.vmcbCache }, entered = v.entered, pastUnknown = v.pastUnknown, saveAreaUnknown = v.saveAreaUnknown }
+    }
 }
 
 inductive VmExit {
     vmx(x: VmxExit),
-    svm(x: SvmExit)
+    svm(x: SvmExit),
 }

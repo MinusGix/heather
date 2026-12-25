@@ -55,31 +55,46 @@ fn OnRegister(w: Seen) → Sort { w.m.field(6, 2) = 3 }
 fn Rounds(w: Seen) → Sort { w.h.evexB × OnRegister(w) }
 
 namespace GetsParts {
-    theorem the<α>({ a: α }, P: α → Sort, k: P(a), x: α, a': Some(a) = Some(x)): P(x) { by ground(Feed::some_inj(a'), k) }
+    theorem the<α>({ a: α }, P: α → Sort, k: P(a), x: α, a': Some(a) = Some(x)): P(x) {
+        by ground(Feed::some_inj(a'), k)
+    }
 
-    theorem joined(m: Byte, lo, r: ℕ, t: ((r % 8) = 0) × Lt(r, 32)): Within(m.field(lo, 3) + r, r) { by ground(Address::field_lt(m, lo), Prefixes::bit3, Prefixes::bit4) }
+    theorem joined(m: Byte, lo, r: ℕ, t: ((r % 8) = 0) × Lt(r, 32)): Within(m.field(lo, 3) + r, r) {
+        by ground(Address::field_lt(m, lo), Prefixes::bit3, Prefixes::bit4)
+    }
 
-    theorem low_bits(m: Byte, r: ℕ, t: ((r % 8) = 0) × Lt(r, 32)): (((m.field(0, 3) + r) % 8) = m.field(0, 3)) × (((m.field(0, 3) + r) % 16 % 8) = m.field(0, 3)) { by ground(Address::field_lt(m, 0)) }
+    theorem low_bits(m: Byte, r: ℕ, t: ((r % 8) = 0) × Lt(r, 32)):
+        (((m.field(0, 3) + r) % 8) = m.field(0, 3)) × (((m.field(0, 3) + r) % 16 % 8) = m.field(0, 3))
+    {
+        by ground(Address::field_lt(m, 0))
+    }
 
     // By hand.
     theorem evex_of(w: Seen, e: Sum::<¬(w.h.aaa = bv(0, 3)), Sum::<w.h.z, w.h.evexB >>): w.h.encoding = Encoding::evex {
         Basics::by_cases(beq(w.h.encoding, Encoding::evex),
             λ c => Basics::eq_of_beq(_, _, c),
             λ c => {
-                let none := Yields::evexOnly(w, λ q => Ground::differ(Path::then(Path::back(c), Path::along(λ(x: Encoding) => beq(x, Encoding::evex), q))));
+                let none :=
+                    Yields::evexOnly(w, λ q => Ground::differ(Path::then(Path::back(c), Path::along(λ(x: Encoding) => beq(x, Encoding::evex), q))));
                 match e {
                     inl(a) => false_elim(a(none.fst)),
                     inr(r) => match r {
                         inl(z) => false_elim(Ground::differ(Path::then(Path::back(none.snd.fst), z))),
-                        inr(b) => false_elim(Ground::differ(Path::then(Path::back(none.snd.snd.fst), b)))
-                    }
+                        inr(b) => false_elim(Ground::differ(Path::then(Path::back(none.snd.snd.fst), b))),
+                    },
                 }
             })
     }
 }
 
 namespace RmOk {
-    theorem reg({ w: Seen }, { r: RegField }, { l: Bool }, { s: Size16Up }, f: RegField::fits(w.d, w.h, r), b: Within(RmField::reg(r).baseNumber(), w.h.b), x: Within(RmField::reg(r).indexNumber(), w.h.x + w.h.x4), k: l = false → OnRegister(w) × ((r.number() % 8) = w.m.field(0, 3))): RmOk(w, l, s, RmField::reg(r), 0) {
+    theorem reg(
+        { w: Seen }, { r: RegField }, { l: Bool }, { s: Size16Up },
+        f: RegField::fits(w.d, w.h, r),
+        b: Within(RmField::reg(r).baseNumber(), w.h.b),
+        x: Within(RmField::reg(r).indexNumber(), w.h.x + w.h.x4),
+        k: l = false → OnRegister(w) × ((r.number() % 8) = w.m.field(0, 3)),
+    ): RmOk(w, l, s, RmField::reg(r), 0) {
         RmOk(
             fits = f,
             base = b,
@@ -87,11 +102,17 @@ namespace RmOk {
             vector = λ _ => Feed::none_ne,
             short = (_, (Refl(), by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, GetsParts::byteSlots, GetsParts::opcodeSlots, GetsParts::roundSlots, Slots::fieldSlots, Slots::keep, Slots::fields, Slots::lows, Slots::align, Slots::implies, Slots::wellFormed, RmField::bare, Need::legacy, Need::never, Slots::isStatic, Slots::stable, Need::steady, Slots::marked, Slots::seq, Slots::apart, Slots::follows, Slots::widens, Yields::lasting, Select::test, Operands::blank, Operands::merge, Operands::join, RmField::isMemory, RmField::isRegister, RmField::vectorIndex, Field::needing, Yields::rmBytes, RmField::register, Option::or, Bits::toNat, List::contains, Length::code, List::any, List::all, Option::any, List::filter, Option::all, Option::isNone, Option::isSome, List::range, List::range'))),
             kind = λ e _ => by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, k(e).fst, GetsParts::byteSlots, GetsParts::opcodeSlots, GetsParts::roundSlots, Slots::fieldSlots, Slots::keep, Slots::fields, Slots::lows, Slots::align, Slots::implies, Slots::wellFormed, RmField::bare, Need::legacy, Need::never, Slots::isStatic, Slots::stable, Need::steady, Slots::marked, Slots::seq, Slots::apart, Slots::follows, Slots::widens, Yields::lasting, Select::test, Operands::blank, Operands::merge, Operands::join, RmField::isMemory, RmField::isRegister, RmField::vectorIndex, Field::needing, Yields::rmBytes, RmField::register, Option::or, Bits::toNat, List::contains, Length::code, List::any, List::all, Option::any, List::filter, Option::all, Option::isNone, Option::isSome, List::range, List::range'),
-            exact = λ e _ => (_, (Refl(), (by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, GetsParts::byteSlots, GetsParts::opcodeSlots, GetsParts::roundSlots, Slots::fieldSlots, Slots::keep, Slots::fields, Slots::lows, Slots::align, Slots::implies, Slots::wellFormed, RmField::bare, Need::legacy, Need::never, Slots::isStatic, Slots::stable, Need::steady, Slots::marked, Slots::seq, Slots::apart, Slots::follows, Slots::widens, Yields::lasting, Select::test, Operands::blank, Operands::merge, Operands::join, RmField::isMemory, RmField::isRegister, RmField::vectorIndex, Field::needing, Yields::rmBytes, RmField::register, Option::or, Bits::toNat, List::contains, Length::code, List::any, List::all, Option::any, List::filter, Option::all, Option::isNone, Option::isSome, List::range, List::range'), (by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, k(e).fst, GetsParts::byteSlots, GetsParts::opcodeSlots, GetsParts::roundSlots, Slots::fieldSlots, Slots::keep, Slots::fields, Slots::lows, Slots::align, Slots::implies, Slots::wellFormed, RmField::bare, Need::legacy, Need::never, Slots::isStatic, Slots::stable, Need::steady, Slots::marked, Slots::seq, Slots::apart, Slots::follows, Slots::widens, Yields::lasting, Select::test, Operands::blank, Operands::merge, Operands::join, RmField::isMemory, RmField::isRegister, RmField::vectorIndex, Field::needing, Yields::rmBytes, RmField::register, Option::or, Bits::toNat, List::contains, Length::code, List::any, List::all, Option::any, List::filter, Option::all, Option::isNone, Option::isSome, List::range, List::range'), k(e).snd))))
+            exact = λ e _ => (_, (Refl(), (by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, GetsParts::byteSlots, GetsParts::opcodeSlots, GetsParts::roundSlots, Slots::fieldSlots, Slots::keep, Slots::fields, Slots::lows, Slots::align, Slots::implies, Slots::wellFormed, RmField::bare, Need::legacy, Need::never, Slots::isStatic, Slots::stable, Need::steady, Slots::marked, Slots::seq, Slots::apart, Slots::follows, Slots::widens, Yields::lasting, Select::test, Operands::blank, Operands::merge, Operands::join, RmField::isMemory, RmField::isRegister, RmField::vectorIndex, Field::needing, Yields::rmBytes, RmField::register, Option::or, Bits::toNat, List::contains, Length::code, List::any, List::all, Option::any, List::filter, Option::all, Option::isNone, Option::isSome, List::range, List::range'), (by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, k(e).fst, GetsParts::byteSlots, GetsParts::opcodeSlots, GetsParts::roundSlots, Slots::fieldSlots, Slots::keep, Slots::fields, Slots::lows, Slots::align, Slots::implies, Slots::wellFormed, RmField::bare, Need::legacy, Need::never, Slots::isStatic, Slots::stable, Need::steady, Slots::marked, Slots::seq, Slots::apart, Slots::follows, Slots::widens, Yields::lasting, Select::test, Operands::blank, Operands::merge, Operands::join, RmField::isMemory, RmField::isRegister, RmField::vectorIndex, Field::needing, Yields::rmBytes, RmField::register, Option::or, Bits::toNat, List::contains, Length::code, List::any, List::all, Option::any, List::filter, Option::all, Option::isNone, Option::isSome, List::range, List::range'), k(e).snd)))),
         )
     }
 
-    theorem small({ w: Seen }, { n: ℕ }, { l: Bool }, { s: Size16Up }, lt: Lt(n, 8), k: l = false → OnRegister(w) × (n = w.m.field(0, 3))): RmOk(w, l, s, RmField::reg(RegField::plain(n)), 0) { reg(Refl(), Address::within_low(n, lt, _), Address::within_low(0, by ground(RegField::number, RegField::fits, RmField::baseNumber, RmField::indexNumber), _), λ e => (k(e).fst, by ground(k(e).snd, RegField::number, RegField::fits, RmField::baseNumber, RmField::indexNumber))) }
+    theorem small(
+        { w: Seen }, { n: ℕ }, { l: Bool }, { s: Size16Up },
+        lt: Lt(n, 8),
+        k: l = false → OnRegister(w) × (n = w.m.field(0, 3)),
+    ): RmOk(w, l, s, RmField::reg(RegField::plain(n)), 0) {
+        reg(Refl(), Address::within_low(n, lt, _), Address::within_low(0, by ground(RegField::number, RegField::fits, RmField::baseNumber, RmField::indexNumber), _), λ e => (k(e).fst, by ground(k(e).snd, RegField::number, RegField::fits, RmField::baseNumber, RmField::indexNumber)))
+    }
 }
 
 namespace GetsParts {
@@ -100,33 +121,61 @@ namespace GetsParts {
         (RmField::reg(r).baseNumber() = r.number()) × (RmField::reg(r).indexNumber() = 0)
     } {
         match (sz, g) {
-            (b8, low(sz', r)) => Basics::by_cases(beq(r.number() / 4, 1), λ e => by ground(e, then = (Refl(), Refl())), λ e => by ground(e, then = (Refl(), Refl()))),
+            (b8, low(sz', r)) =>
+                Basics::by_cases(beq(r.number() / 4, 1), λ e => by ground(e, then = (Refl(), Refl())), λ e => by ground(e, then = (Refl(), Refl()))),
             (_, high(r)) => (Refl(), Refl()),
-            (_, low(sz', r)) => (Refl(), Refl())
+            (_, low(sz', r)) => (Refl(), Refl()),
         }
     }
 }
 
 namespace RmOk {
-    theorem register({ sz: Size }, { w: Seen }, { l: Bool }, { s: Size16Up }, g: Reg(sz), f: RegField::fits(w.d, w.h, Field::register(sz = sz, g)), e: Field::register(sz = sz, g).number() = (w.m.field(0, 3) + w.h.b), k: l = false → OnRegister(w)): RmOk(w, l, s, RmField::reg(Field::register(sz = sz, g)), 0) { reg(f, by ground(GetsParts::general(sz, g).fst, e, GetsParts::joined(w.m, 0, w.h.b, w.parsed.tidy.b)), by ground(GetsParts::general(sz, g).snd, then = Address::within_low(0, by ground(), _)), λ c => (k(c), by ground(e, GetsParts::low_bits(w.m, w.h.b, w.parsed.tidy.b).fst))) }
+    theorem register(
+        { sz: Size }, { w: Seen }, { l: Bool }, { s: Size16Up }, g: Reg(sz),
+        f: RegField::fits(w.d, w.h, Field::register(sz = sz, g)),
+        e: Field::register(sz = sz, g).number() = (w.m.field(0, 3) + w.h.b),
+        k: l = false → OnRegister(w),
+    ): RmOk(w, l, s, RmField::reg(Field::register(sz = sz, g)), 0) {
+        reg(f, by ground(GetsParts::general(sz, g).fst, e, GetsParts::joined(w.m, 0, w.h.b, w.parsed.tidy.b)), by ground(GetsParts::general(sz, g).snd, then = Address::within_low(0, by ground(), _)), λ c => (k(c), by ground(e, GetsParts::low_bits(w.m, w.h.b, w.parsed.tidy.b).fst)))
+    }
 }
 
 namespace GetsParts {
-    theorem vector(d: Dialect, h: Head, low: ℕ, a: Lt(low, 8), b: ((h.b % 8) = 0) × Lt(h.b, 32), x: Sum::<h.x = 0, h.x = 8>, y: Sum::<h.x4 = 0, h.x4 = 16>): {
-        let n := Bits::ofNat(5, ((low + h.b) % 16) + (if beq(h.encoding, Encoding::evex) { 2 * h.x } else { 0 })).toNat();
+    theorem vector(
+        d: Dialect, h: Head, low: ℕ,
+        a: Lt(low, 8),
+        b: ((h.b % 8) = 0) × Lt(h.b, 32), x: Sum::<h.x = 0, h.x = 8>,
+        y: Sum::<h.x4 = 0, h.x4 = 16>,
+    ): {
+        let n :=
+            Bits::ofNat(5, ((low + h.b) % 16) + (if beq(h.encoding, Encoding::evex) { 2 * h.x } else { 0 })).toNat();
         RegField::fits(d, h, RegField::vec(n)) × Within(n % 16, h.b) × Within((n / 16) * 8, h.x + h.x4) × ((n % 8) = low)
-    } { by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, Bits::zext, Bits::slice, Bits::field, Bits::bit, Head::inverted, Prefixes::byte, Prefixes::bit3, Prefixes::bit4, RegField::number, RegField::fits, RegField::needsRex, RmField::register, RmField::base, RmField::baseNumber, RmField::indexNumber, Bits::ofNat, Bits::toNat) }
+    } {
+        by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, Bits::zext, Bits::slice, Bits::field, Bits::bit, Head::inverted, Prefixes::byte, Prefixes::bit3, Prefixes::bit4, RegField::number, RegField::fits, RegField::needsRex, RmField::register, RmField::base, RmField::baseNumber, RmField::indexNumber, Bits::ofNat, Bits::toNat)
+    }
 }
 
 namespace RmOk {
-    theorem vec({ w: Seen }, { l: Bool }, { s: Size16Up }, k: OnRegister(w)): RmOk(w, l, s, RmField::reg(RegField::vec(Bits::ofNat(5, ((w.m.field(0, 3) + w.h.b) % 16) + (if beq(w.h.encoding, Encoding::evex) { 2 * w.h.x } else { 0 })).toNat())), 0) {
-        let v := GetsParts::vector(w.d, w.h, _, Address::field_lt(w.m, 0), w.parsed.tidy.b, w.parsed.tidy.x, w.parsed.tidy.x4);
+    theorem vec({ w: Seen }, { l: Bool }, { s: Size16Up }, k: OnRegister(w)):
+        RmOk(w, l, s, RmField::reg(RegField::vec(Bits::ofNat(5, ((w.m.field(0, 3) + w.h.b) % 16) + (if beq(w.h.encoding, Encoding::evex) { 2 * w.h.x } else { 0 })).toNat())), 0)
+    {
+        let v :=
+            GetsParts::vector(w.d, w.h, _, Address::field_lt(w.m, 0), w.parsed.tidy.b, w.parsed.tidy.x, w.parsed.tidy.x4);
         reg(v.fst, v.snd.fst, v.snd.snd.fst, λ _ => (k, v.snd.snd.snd))
     }
 
-    theorem anyRsp({ w: Seen }, { l: Bool }, { s: Size16Up }, k: OnRegister(w), e: 4 = (w.m.field(0, 3) + w.h.b), v: w.h.encoding = Encoding::evex, x: ¬(w.h.x = 0)): RmOk(w, l, s, RmField::reg(RegField::vec(20)), 0) { reg(by ground(v, Prefixes::bit3, Prefixes::bit4, RegField::fits, RegField::number, RmField::baseNumber, RmField::indexNumber), Address::within_low(4, by ground(Prefixes::bit3, Prefixes::bit4, RegField::fits, RegField::number, RmField::baseNumber, RmField::indexNumber), _), by ground(w.parsed.tidy.x, w.parsed.tidy.x4, Prefixes::bit3, Prefixes::bit4, RegField::fits, RegField::number, RmField::baseNumber, RmField::indexNumber), λ _ => (k, by ground(w.parsed.tidy.b, Prefixes::bit3, Prefixes::bit4, RegField::fits, RegField::number, RmField::baseNumber, RmField::indexNumber))) }
+    theorem anyRsp(
+        { w: Seen }, { l: Bool }, { s: Size16Up },
+        k: OnRegister(w), e: 4 = (w.m.field(0, 3) + w.h.b), v: w.h.encoding = Encoding::evex, x: ¬(w.h.x = 0),
+    ): RmOk(w, l, s, RmField::reg(RegField::vec(20)), 0) {
+        reg(by ground(v, Prefixes::bit3, Prefixes::bit4, RegField::fits, RegField::number, RmField::baseNumber, RmField::indexNumber), Address::within_low(4, by ground(Prefixes::bit3, Prefixes::bit4, RegField::fits, RegField::number, RmField::baseNumber, RmField::indexNumber), _), by ground(w.parsed.tidy.x, w.parsed.tidy.x4, Prefixes::bit3, Prefixes::bit4, RegField::fits, RegField::number, RmField::baseNumber, RmField::indexNumber), λ _ => (k, by ground(w.parsed.tidy.b, Prefixes::bit3, Prefixes::bit4, RegField::fits, RegField::number, RmField::baseNumber, RmField::indexNumber)))
+    }
 
-    theorem opcode({ w: Seen }, { r: RegField }, { l: Bool }, { s: Size16Up }, f: RegField::fits(w.d, w.h, r), b: Within(r.number(), w.h.b)): RmOk(w, l, s, RmField::inOpcode(r), 0) {
+    theorem opcode(
+        { w: Seen }, { r: RegField }, { l: Bool }, { s: Size16Up },
+        f: RegField::fits(w.d, w.h, r),
+        b: Within(r.number(), w.h.b),
+    ): RmOk(w, l, s, RmField::inOpcode(r), 0) {
         RmOk(
             fits = f,
             base = b,
@@ -134,18 +183,22 @@ namespace RmOk {
             vector = λ _ => Feed::none_ne,
             short = (_, (Refl(), by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, GetsParts::byteSlots, GetsParts::opcodeSlots, GetsParts::roundSlots, Slots::fieldSlots, Slots::keep, Slots::fields, Slots::lows, Slots::align, Slots::implies, Slots::wellFormed, RmField::bare, Need::legacy, Need::never, Slots::isStatic, Slots::stable, Need::steady, Slots::marked, Slots::seq, Slots::apart, Slots::follows, Slots::widens, Yields::lasting, Select::test, Operands::blank, Operands::merge, Operands::join, RmField::isMemory, RmField::isRegister, RmField::vectorIndex, Field::needing, Yields::rmBytes, RmField::register, RmField::baseNumber, RmField::indexNumber, Option::or, Bits::toNat, List::contains, Length::code, List::any, List::all, Option::any, List::filter, Option::all, Option::isNone, Option::isSome, List::range, List::range'))),
             kind = λ _ e => by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, GetsParts::byteSlots, GetsParts::opcodeSlots, GetsParts::roundSlots, Slots::fieldSlots, Slots::keep, Slots::fields, Slots::lows, Slots::align, Slots::implies, Slots::wellFormed, RmField::bare, Need::legacy, Need::never, Slots::isStatic, Slots::stable, Need::steady, Slots::marked, Slots::seq, Slots::apart, Slots::follows, Slots::widens, Yields::lasting, Select::test, Operands::blank, Operands::merge, Operands::join, RmField::isMemory, RmField::isRegister, RmField::vectorIndex, Field::needing, Yields::rmBytes, RmField::register, RmField::baseNumber, RmField::indexNumber, Option::or, Bits::toNat, List::contains, Length::code, List::any, List::all, Option::any, List::filter, Option::all, Option::isNone, Option::isSome, List::range, List::range'),
-            exact = λ _ e => by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, GetsParts::byteSlots, GetsParts::opcodeSlots, GetsParts::roundSlots, Slots::fieldSlots, Slots::keep, Slots::fields, Slots::lows, Slots::align, Slots::implies, Slots::wellFormed, RmField::bare, Need::legacy, Need::never, Slots::isStatic, Slots::stable, Need::steady, Slots::marked, Slots::seq, Slots::apart, Slots::follows, Slots::widens, Yields::lasting, Select::test, Operands::blank, Operands::merge, Operands::join, RmField::isMemory, RmField::isRegister, RmField::vectorIndex, Field::needing, Yields::rmBytes, RmField::register, RmField::baseNumber, RmField::indexNumber, Option::or, Bits::toNat, List::contains, Length::code, List::any, List::all, Option::any, List::filter, Option::all, Option::isNone, Option::isSome, List::range, List::range')
+            exact = λ _ e => by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, GetsParts::byteSlots, GetsParts::opcodeSlots, GetsParts::roundSlots, Slots::fieldSlots, Slots::keep, Slots::fields, Slots::lows, Slots::align, Slots::implies, Slots::wellFormed, RmField::bare, Need::legacy, Need::never, Slots::isStatic, Slots::stable, Need::steady, Slots::marked, Slots::seq, Slots::apart, Slots::follows, Slots::widens, Yields::lasting, Select::test, Operands::blank, Operands::merge, Operands::join, RmField::isMemory, RmField::isRegister, RmField::vectorIndex, Field::needing, Yields::rmBytes, RmField::register, RmField::baseNumber, RmField::indexNumber, Option::or, Bits::toNat, List::contains, Length::code, List::any, List::all, Option::any, List::filter, Option::all, Option::isNone, Option::isSome, List::range, List::range'),
         )
     }
 
-    theorem anyMemory_short(w: Seen, s: Size16Up): Address::addressBytes(w.d.is64Bit(), s, Writing(dispUnit = DecodeM::dispScale(w.h, w.v.tuple), least = 0, sib = false), bv(0, 64), AddrOrigin::regs(Some(Gpr::rbx), None)) = Some(RmBytes(modBits = 0, rm = if beq(s, Size16Up::b16) { 7 } else { 3 }, rest = [])) {
+    theorem anyMemory_short(w: Seen, s: Size16Up):
+        Address::addressBytes(w.d.is64Bit(), s, Writing(dispUnit = DecodeM::dispScale(w.h, w.v.tuple), least = 0, sib = false), bv(0, 64), AddrOrigin::regs(Some(Gpr::rbx), None)) = Some(RmBytes(modBits = 0, rm = if beq(s, Size16Up::b16) { 7 } else { 3 }, rest = []))
+    {
         match s {
             b16 => Refl(),
-            _ => Refl()
+            _ => Refl(),
         }
     }
 
-    theorem anyMemory({ w: Seen }, { s: Size16Up }): RmOk(w, true, s, RmField::mem(AddrOrigin::regs(Some(Gpr::rbx), None), bv(0, 0x40), false), 0) {
+    theorem anyMemory({ w: Seen }, { s: Size16Up }):
+        RmOk(w, true, s, RmField::mem(AddrOrigin::regs(Some(Gpr::rbx), None), bv(0, 0x40), false), 0)
+    {
         RmOk(
             fits = Refl(),
             base = Address::within_low(3, by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, GetsParts::byteSlots, GetsParts::opcodeSlots, GetsParts::roundSlots, Slots::fieldSlots, Slots::keep, Slots::fields, Slots::lows, Slots::align, Slots::implies, Slots::wellFormed, RmField::bare, Need::legacy, Need::never, Slots::isStatic, Slots::stable, Need::steady, Slots::marked, Slots::seq, Slots::apart, Slots::follows, Slots::widens, Yields::lasting, Select::test, Operands::blank, Operands::merge, Operands::join, RmField::isMemory, RmField::isRegister, RmField::vectorIndex, Field::needing, Yields::rmBytes, RmField::register, Bits::zext, Bits::slice, Bits::field, Bits::bit, Head::inverted, Prefixes::byte, Prefixes::bit3, Prefixes::bit4, RegField::number, RegField::fits, RegField::needsRex, RmField::base, RmField::baseNumber, RmField::indexNumber, Gpr::number, Address::baseOf, Address::indexOf, Address::addressBytes, Address::address16, Address::address32, Address::rm16, Address::displaced, Prefixes::flag, Bits::toNat, Bits::ofNat, Option::any, Option::bind, Option::or, List::contains, Length::code, List::any, List::all, List::filter, Option::all, Option::isNone, Option::isSome, List::range, List::range', DecodeM::dispScale), _),
@@ -153,7 +206,7 @@ namespace RmOk {
             vector = λ _ => Feed::none_ne,
             short = (_, (anyMemory_short(w, s), by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, GetsParts::byteSlots, GetsParts::opcodeSlots, GetsParts::roundSlots, Slots::fieldSlots, Slots::keep, Slots::fields, Slots::lows, Slots::align, Slots::implies, Slots::wellFormed, RmField::bare, Need::legacy, Need::never, Slots::isStatic, Slots::stable, Need::steady, Slots::marked, Slots::seq, Slots::apart, Slots::follows, Slots::widens, Yields::lasting, Select::test, Operands::blank, Operands::merge, Operands::join, RmField::isMemory, RmField::isRegister, RmField::vectorIndex, Field::needing, Yields::rmBytes, RmField::register, Bits::zext, Bits::slice, Bits::field, Bits::bit, Head::inverted, Prefixes::byte, Prefixes::bit3, Prefixes::bit4, RegField::number, RegField::fits, RegField::needsRex, RmField::base, RmField::baseNumber, RmField::indexNumber, Gpr::number, Address::baseOf, Address::indexOf, Address::addressBytes, Address::address16, Address::address32, Address::rm16, Address::displaced, Prefixes::flag, Bits::toNat, Bits::ofNat, Option::any, Option::bind, Option::or, List::contains, Length::code, List::any, List::all, List::filter, Option::all, Option::isNone, Option::isSome, List::range, List::range', DecodeM::dispScale))),
             kind = λ e => by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, GetsParts::byteSlots, GetsParts::opcodeSlots, GetsParts::roundSlots, Slots::fieldSlots, Slots::keep, Slots::fields, Slots::lows, Slots::align, Slots::implies, Slots::wellFormed, RmField::bare, Need::legacy, Need::never, Slots::isStatic, Slots::stable, Need::steady, Slots::marked, Slots::seq, Slots::apart, Slots::follows, Slots::widens, Yields::lasting, Select::test, Operands::blank, Operands::merge, Operands::join, RmField::isMemory, RmField::isRegister, RmField::vectorIndex, Field::needing, Yields::rmBytes, RmField::register, Bits::zext, Bits::slice, Bits::field, Bits::bit, Head::inverted, Prefixes::byte, Prefixes::bit3, Prefixes::bit4, RegField::number, RegField::fits, RegField::needsRex, RmField::base, RmField::baseNumber, RmField::indexNumber, Gpr::number, Address::baseOf, Address::indexOf, Address::addressBytes, Address::address16, Address::address32, Address::rm16, Address::displaced, Prefixes::flag, Bits::toNat, Bits::ofNat, Option::any, Option::bind, Option::or, List::contains, Length::code, List::any, List::all, List::filter, Option::all, Option::isNone, Option::isSome, List::range, List::range', DecodeM::dispScale),
-            exact = λ e => by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, GetsParts::byteSlots, GetsParts::opcodeSlots, GetsParts::roundSlots, Slots::fieldSlots, Slots::keep, Slots::fields, Slots::lows, Slots::align, Slots::implies, Slots::wellFormed, RmField::bare, Need::legacy, Need::never, Slots::isStatic, Slots::stable, Need::steady, Slots::marked, Slots::seq, Slots::apart, Slots::follows, Slots::widens, Yields::lasting, Select::test, Operands::blank, Operands::merge, Operands::join, RmField::isMemory, RmField::isRegister, RmField::vectorIndex, Field::needing, Yields::rmBytes, RmField::register, Bits::zext, Bits::slice, Bits::field, Bits::bit, Head::inverted, Prefixes::byte, Prefixes::bit3, Prefixes::bit4, RegField::number, RegField::fits, RegField::needsRex, RmField::base, RmField::baseNumber, RmField::indexNumber, Gpr::number, Address::baseOf, Address::indexOf, Address::addressBytes, Address::address16, Address::address32, Address::rm16, Address::displaced, Prefixes::flag, Bits::toNat, Bits::ofNat, Option::any, Option::bind, Option::or, List::contains, Length::code, List::any, List::all, List::filter, Option::all, Option::isNone, Option::isSome, List::range, List::range', DecodeM::dispScale)
+            exact = λ e => by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, GetsParts::byteSlots, GetsParts::opcodeSlots, GetsParts::roundSlots, Slots::fieldSlots, Slots::keep, Slots::fields, Slots::lows, Slots::align, Slots::implies, Slots::wellFormed, RmField::bare, Need::legacy, Need::never, Slots::isStatic, Slots::stable, Need::steady, Slots::marked, Slots::seq, Slots::apart, Slots::follows, Slots::widens, Yields::lasting, Select::test, Operands::blank, Operands::merge, Operands::join, RmField::isMemory, RmField::isRegister, RmField::vectorIndex, Field::needing, Yields::rmBytes, RmField::register, Bits::zext, Bits::slice, Bits::field, Bits::bit, Head::inverted, Prefixes::byte, Prefixes::bit3, Prefixes::bit4, RegField::number, RegField::fits, RegField::needsRex, RmField::base, RmField::baseNumber, RmField::indexNumber, Gpr::number, Address::baseOf, Address::indexOf, Address::addressBytes, Address::address16, Address::address32, Address::rm16, Address::displaced, Prefixes::flag, Bits::toNat, Bits::ofNat, Option::any, Option::bind, Option::or, List::contains, Length::code, List::any, List::all, List::filter, Option::all, Option::isNone, Option::isSome, List::range, List::range', DecodeM::dispScale),
         )
     }
 }
@@ -163,7 +216,9 @@ namespace RegOk {
 }
 
 namespace GetsParts {
-    theorem lower(w: Seen, a: ¬(w.h.encoding = Encoding::evex), b: w.h.rex2 = false): Lt(w.h.r, 16) { by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, w.parsed.valid, w.parsed.tidy.legacy, Prefixes::headValid, Prefixes::escapeValid, Bits::toNat) }
+    theorem lower(w: Seen, a: ¬(w.h.encoding = Encoding::evex), b: w.h.rex2 = false): Lt(w.h.r, 16) {
+        by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, w.parsed.valid, w.parsed.tidy.legacy, Prefixes::headValid, Prefixes::escapeValid, Bits::toNat)
+    }
 }
 
 namespace RegOk {
@@ -184,13 +239,17 @@ namespace RegOk {
 
     theorem vec_zero(n: ℕ): 0 <= n { by omega }
 
-    theorem vec_ok(w: Seen, n: ℕ, x: Within(n, w.h.r), b: Bool, e: w.h.rex2 = b): RegOk(w, RegField::vec((n % (if b { 16 } else { 32 })) % 32)) {
+    theorem vec_ok(w: Seen, n: ℕ, x: Within(n, w.h.r), b: Bool, e: w.h.rex2 = b):
+        RegOk(w, RegField::vec((n % (if b { 16 } else { 32 })) % 32))
+    {
         match b {
             true => {
                 let v: ℕ := n % 16 % 32;
                 let k: v < 16 := vec_lt(n);
-                let three: Le(Prefixes::bit3(v), Prefixes::bit3(w.h.r)) := Path::carry(λ(z: ℕ) => Le(z, Prefixes::bit3(w.h.r)), Path::back(vec_bit3(n)), x.snd.fst);
-                let four: Le(Prefixes::bit4(v), Prefixes::bit4(w.h.r)) := Path::carry(λ(z: ℕ) => Le(z, Prefixes::bit4(w.h.r)), Path::back(vec_bit4(v, k)), vec_zero(_));
+                let three: Le(Prefixes::bit3(v), Prefixes::bit3(w.h.r)) :=
+                    Path::carry(λ(z: ℕ) => Le(z, Prefixes::bit3(w.h.r)), Path::back(vec_bit3(n)), x.snd.fst);
+                let four: Le(Prefixes::bit4(v), Prefixes::bit4(w.h.r)) :=
+                    Path::carry(λ(z: ℕ) => Le(z, Prefixes::bit4(w.h.r)), Path::back(vec_bit4(v, k)), vec_zero(_));
                 (vec_fits(v, _, k), (vec_wide(v, k), (three, four)))
             },
             false => {
@@ -199,37 +258,49 @@ namespace RegOk {
                     λ c => vec_fits(n, _, vec_top(n, w.h.r, x.fst, x.snd.snd, GetsParts::lower(w, λ q => Ground::differ(Path::then(Path::back(c), Path::along(λ(x: Encoding) => beq(x, Encoding::evex), q))), e))));
                 let own: RegOk(w, RegField::vec(n)) := (fits, x);
                 Path::carry(λ(z: ℕ) => RegOk(w, RegField::vec(z)), Path::back(vec_same(n, x.fst)), own)
-            }
+            },
         }
     }
 
-    theorem vec(w: Seen, n: ℕ, x: Within(n, w.h.r)): RegOk(w, RegField::vec(Bits::ofNat(5, n % (if w.h.rex2 { 16 } else { 32 })).toNat())) {
+    theorem vec(w: Seen, n: ℕ, x: Within(n, w.h.r)):
+        RegOk(w, RegField::vec(Bits::ofNat(5, n % (if w.h.rex2 { 16 } else { 32 })).toNat()))
+    {
         Path::carry(λ(z: ℕ) => RegOk(w, RegField::vec(z)), Path::back(Native::toNat_ofNat(5, n % (if w.h.rex2 { 16 } else { 32 }))), vec_ok(w, n, x, w.h.rex2, Refl()))
     }
 }
 
 namespace VvvvOk {
     // By hand.
-    theorem read_long(n, v: ℕ, l: n < 16, x: Sum::<(v = 0), (v = 16)>): (n + v < 32) × (((n + v) / 16) % 2 <= (v / 16) % 2) × (n = 0 → (n + v) % 16 = 0) {
+    theorem read_long(n, v: ℕ, l: n < 16, x: Sum::<(v = 0), (v = 16)>):
+        (n + v < 32) × (((n + v) / 16) % 2 <= (v / 16) % 2) × (n = 0 → (n + v) % 16 = 0)
+    {
         match x {
             inl(e) => (by ground(e, l), (by ground(e, l), λ z => by ground(e, z))),
-            inr(e) => (by ground(e, l), (by ground(e, l), λ z => by ground(e, z)))
+            inr(e) => (by ground(e, l), (by ground(e, l), λ z => by ground(e, z))),
         }
     }
 
-    theorem read_short(n, v: ℕ, x: Sum::<(v = 0), (v = 16)>): ((n + v) % 8 < 16) × ((((n + v) % 8) / 16) % 2 <= (v / 16) % 2) × (n = 0 → (n + v) % 8 % 16 = 0) × ((n + v) % 8 % 16 < 8) {
-        (by ground(), (by ground(), (λ z => match x {
-            inl(e) => by ground(e, z),
-            inr(e) => by ground(e, z)
-        }, by ground())))
+    theorem read_short(n, v: ℕ, x: Sum::<(v = 0), (v = 16)>):
+        ((n + v) % 8 < 16) × ((((n + v) % 8) / 16) % 2 <= (v / 16) % 2) × (n = 0 → (n + v) % 8 % 16 = 0) × ((n + v) % 8 % 16 < 8)
+    {
+        (by ground(), (by ground(), (
+            λ z => match x {
+                inl(e) => by ground(e, z),
+                inr(e) => by ground(e, z),
+            },
+            by ground(),
+        )))
     }
 
-    theorem read_fits(d: Dialect, h: Head, v: ℕ, k: beq(h.encoding, Encoding::evex) = false → v < 16): RegField::fits(d, h, RegField::vec(v)) {
+    theorem read_fits(
+        d: Dialect, h: Head, v: ℕ,
+        k: beq(h.encoding, Encoding::evex) = false → v < 16,
+    ): RegField::fits(d, h, RegField::vec(v)) {
         Basics::by_cases(beq(h.encoding, Encoding::evex),
             λ c => Path::carry(λ(b: Bool) => (blt(v, 16) || b) = true, Path::back(c), Basics::or_true(_)),
             λ c => {
                 let l: v < 16 := k(c);
-                let b: blt(v, 16) := (Native::ltb_iff(v, 16)).snd(l);
+                let b: blt(v, 16) := Native::ltb_iff(v, 16).snd(l);
                 Path::carry(λ(x: Bool) => (x || beq(h.encoding, Encoding::evex)) = true, Path::back(b), Refl())
             })
     }
@@ -238,38 +309,51 @@ namespace VvvvOk {
 
     theorem read_no4(n, v: ℕ, l: n < 16, e: v = 0): n + v < 16 { by ground(l, e) }
 
-    theorem read_at(w: Seen, b: Bool, e: w.d.is64Bit() = b): Lt(if b { w.h.vvvv + w.h.v4 } else { (w.h.vvvv + w.h.v4) % 8 }, 32) × VvvvOk(w, RegField::vec(if b { w.h.vvvv + w.h.v4 } else { (w.h.vvvv + w.h.v4) % 8 })) {
+    theorem read_at(w: Seen, b: Bool, e: w.d.is64Bit() = b):
+        Lt(if b { w.h.vvvv + w.h.v4 } else { (w.h.vvvv + w.h.v4) % 8 }, 32) × VvvvOk(w, RegField::vec(if b { w.h.vvvv + w.h.v4 } else { (w.h.vvvv + w.h.v4) % 8 }))
+    {
         match b {
             true => {
                 let k := read_long(w.h.vvvv, w.h.v4, w.parsed.tidy.vvvv, w.parsed.tidy.v4);
-                let fits: RegField::fits(w.d, w.h, RegField::vec(w.h.vvvv + w.h.v4)) := read_fits(w.d, w.h, _, λ c => read_no4(_, _, w.parsed.tidy.vvvv, w.parsed.v4(λ q => Ground::differ(Path::then(Path::back(c), Path::along(λ(x: Encoding) => beq(x, Encoding::evex), q))))));
+                let fits: RegField::fits(w.d, w.h, RegField::vec(w.h.vvvv + w.h.v4)) :=
+                    read_fits(w.d, w.h, _, λ c => read_no4(_, _, w.parsed.tidy.vvvv, w.parsed.v4(λ q => Ground::differ(Path::then(Path::back(c), Path::along(λ(x: Encoding) => beq(x, Encoding::evex), q))))));
                 (k.fst, (fits, (k.snd.fst, (λ q => k.snd.snd(w.parsed.vvvv(q)), (λ q => false_elim(Ground::differ(Path::then(Path::back(q), e))), Refl())))))
             },
             false => {
                 let k := read_short(w.h.vvvv, w.h.v4, w.parsed.tidy.v4);
                 (read_wide(_, k.fst), (read_fits(w.d, w.h, _, λ _ => k.fst), (k.snd.fst, (λ q => k.snd.snd.fst(w.parsed.vvvv(q)), (λ _ => k.snd.snd.snd, Refl())))))
-            }
+            },
         }
     }
 
-    theorem read(w: Seen): Lt(if w.d.is64Bit() { w.h.vvvv + w.h.v4 } else { (w.h.vvvv + w.h.v4) % 8 }, 32) × VvvvOk(w, RegField::vec(if w.d.is64Bit() { w.h.vvvv + w.h.v4 } else { (w.h.vvvv + w.h.v4) % 8 })) { read_at(w, w.d.is64Bit(), Refl()) }
+    theorem read(w: Seen):
+        Lt(if w.d.is64Bit() { w.h.vvvv + w.h.v4 } else { (w.h.vvvv + w.h.v4) % 8 }, 32) × VvvvOk(w, RegField::vec(if w.d.is64Bit() { w.h.vvvv + w.h.v4 } else { (w.h.vvvv + w.h.v4) % 8 }))
+    {
+        read_at(w, w.d.is64Bit(), Refl())
+    }
 
-    theorem small(w: Seen, n: ℕ, x: VvvvOk(w, RegField::vec(n))): VvvvOk(w, RegField::plain(Bits::ofNat(3, n).toNat())) { by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, Bits::zext, Bits::slice, Bits::field, Bits::bit, Head::inverted, Prefixes::byte, Prefixes::bit3, Prefixes::bit4, RegField::number, RegField::fits, RegField::needsRex, RmField::register, RmField::base, RmField::baseNumber, RmField::indexNumber, Bits::ofNat, Bits::toNat) }
+    theorem small(w: Seen, n: ℕ, x: VvvvOk(w, RegField::vec(n))):
+        VvvvOk(w, RegField::plain(Bits::ofNat(3, n).toNat()))
+    {
+        by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, Bits::zext, Bits::slice, Bits::field, Bits::bit, Head::inverted, Prefixes::byte, Prefixes::bit3, Prefixes::bit4, RegField::number, RegField::fits, RegField::needsRex, RmField::register, RmField::base, RmField::baseNumber, RmField::indexNumber, Bits::ofNat, Bits::toNat)
+    }
 
     // By hand.
     theorem index_number(n, v: ℕ, lt: n < 16, x: Sum::<(v = 0), (v = 16)>): (((n + v) % 32) / 16) * 16 = v {
         match x {
             inl(q) => by ground(q, lt),
-            inr(q) => by ground(q, lt)
+            inr(q) => by ground(q, lt),
         }
     }
 
-    theorem index_small(v: ℕ, e: v = 0, d: Dialect, h: Head): RegField::fits(d, h, RegField::vec(v)) { Path::carry(λ(v: ℕ) => RegField::fits(d, h, RegField::vec(v)), Path::back(e), Refl()) }
+    theorem index_small(v: ℕ, e: v = 0, d: Dialect, h: Head): RegField::fits(d, h, RegField::vec(v)) {
+        Path::carry(λ(v: ℕ) => RegField::fits(d, h, RegField::vec(v)), Path::back(e), Refl())
+    }
 
     theorem index_mod(v: ℕ, x: Sum::<(v = 0), (v = 16)>): v % 16 = 0 {
         match x {
             inl(q) => Path::along(λ(z: ℕ) => z % 16, q),
-            inr(q) => Path::along(λ(z: ℕ) => z % 16, q)
+            inr(q) => Path::along(λ(z: ℕ) => z % 16, q),
         }
     }
 
@@ -282,8 +366,11 @@ namespace VvvvOk {
         (fits, (std::num::nat::le_refl(_), (λ _ => mod, (λ _ => Path::carry(λ(z: ℕ) => Lt(z, 8), Path::back(mod), by omega), Refl()))))
     }
 
-    theorem index(w: Seen, n: ℕ, lt: Lt(n, 16)): VvvvOk(w, RegField::vec((Bits::ofNat(5, n + w.h.v4).toNat() / 16) * 16)) {
-        let same: (Bits::ofNat(5, n + w.h.v4).toNat() / 16) * 16 = w.h.v4 := Path::then(Path::along(λ(x: ℕ) => (x / 16) * 16, Native::toNat_ofNat(5, n + w.h.v4)), index_number(n, w.h.v4, lt, w.parsed.tidy.v4));
+    theorem index(w: Seen, n: ℕ, lt: Lt(n, 16)):
+        VvvvOk(w, RegField::vec((Bits::ofNat(5, n + w.h.v4).toNat() / 16) * 16))
+    {
+        let same: (Bits::ofNat(5, n + w.h.v4).toNat() / 16) * 16 = w.h.v4 :=
+            Path::then(Path::along(λ(x: ℕ) => (x / 16) * 16, Native::toNat_ofNat(5, n + w.h.v4)), index_number(n, w.h.v4, lt, w.parsed.tidy.v4));
         Path::carry(λ(x: ℕ) => VvvvOk(w, RegField::vec(x)), Path::back(same), index_own(w))
     }
 }
@@ -292,23 +379,50 @@ namespace GetsParts {
     theorem empty(w: Seen, T: Slots, n: ℕ): T.align() = 1 → Ok(w, T, Operands::blank, n) { Ok::blank }
 }
 
-fn Room(w: Seen, l: Bool, s: Size16Up, o: Option<RmField>, used, n: ℕ) → Sort { Sigma(λ(k: ℕ) => Le(k + used, n) × (x: RmField) → o = Some(x) → RmOk(w, l, s, x, k)) }
+fn Room(w: Seen, l: Bool, s: Size16Up, o: Option<RmField>, used, n: ℕ) → Sort {
+    Sigma(λ(k: ℕ) => Le(k + used, n) × (x: RmField) → o = Some(x) → RmOk(w, l, s, x, k))
+}
 
 namespace GetsParts {
-    theorem room({ w: Seen }, { l: Bool }, { s: Size16Up }, { x: RmField }, { n: ℕ }, k: RmOk(w, l, s, x, n)): Room(w, l, s, Some(x), 0, n) { (n, (by ground(), the(λ x => RmOk(w, l, s, x, n), k))) }
+    theorem room(
+        { w: Seen }, { l: Bool }, { s: Size16Up }, { x: RmField }, { n: ℕ },
+        k: RmOk(w, l, s, x, n),
+    ): Room(w, l, s, Some(x), 0, n) {
+        (n, (by ground(), the(λ x => RmOk(w, l, s, x, n), k)))
+    }
 
-    theorem noRm(w: Seen, s: Size16Up, used, n: ℕ, k: Le(used, n)): Room(w, false, s, None, used, n) { (0, (by ground(), λ _ => Feed::none_ne)) }
+    theorem noRm(w: Seen, s: Size16Up, used, n: ℕ, k: Le(used, n)): Room(w, false, s, None, used, n) {
+        (0, (by ground(), λ _ => Feed::none_ne))
+    }
 }
 
 namespace Gives {
-    theorem up({ w: Seen }, { T, U: Slots }, { o: Operands }, { n: ℕ }, g: Gives(w, T, o, n), k: Slots::widens(None, T, U)): Gives(w, U, o, n) { Gives::widen(e = None, k, λ _ => Feed::none_ne, g, Feed::none_ne) }
+    theorem up(
+        { w: Seen }, { T, U: Slots }, { o: Operands }, { n: ℕ },
+        g: Gives(w, T, o, n),
+        k: Slots::widens(None, T, U),
+    ): Gives(w, U, o, n) {
+        Gives::widen(e = None, k, λ _ => Feed::none_ne, g, Feed::none_ne)
+    }
 
-    theorem needing({ w: Seen }, { T: Slots }, { o: Operands }, { n: ℕ }, c: Need, g: Gives(w, T, o, n), x: Granted(w, [], c), e: Slots::marked([], Field::needing(c))): Gives(w, T, Field::needing(c).merge(o), n) { Path::carry(Gives(w, T, Field::needing(c).merge(o)), by ground(GetsParts::byteSlots, GetsParts::opcodeSlots, GetsParts::roundSlots, Slots::fieldSlots, Slots::keep, Slots::fields, Slots::lows, Slots::align, Slots::implies, Slots::wellFormed, RmField::bare, Need::legacy, Need::never, Slots::isStatic, Slots::stable, Need::steady, Slots::marked, Slots::seq, Slots::apart, Slots::follows, Slots::widens, List::all, List::contains, Option::any, List::any, List::filter, Option::all, Option::isNone, Option::isSome, List::range, List::range'), Gives::merge(Gives::need(c, x, e), g, Refl())) }
+    theorem needing(
+        { w: Seen }, { T: Slots }, { o: Operands }, { n: ℕ }, c: Need,
+        g: Gives(w, T, o, n),
+        x: Granted(w, [], c),
+        e: Slots::marked([], Field::needing(c)),
+    ): Gives(w, T, Field::needing(c).merge(o), n) {
+        Path::carry(Gives(w, T, Field::needing(c).merge(o)), by ground(GetsParts::byteSlots, GetsParts::opcodeSlots, GetsParts::roundSlots, Slots::fieldSlots, Slots::keep, Slots::fields, Slots::lows, Slots::align, Slots::implies, Slots::wellFormed, RmField::bare, Need::legacy, Need::never, Slots::isStatic, Slots::stable, Need::steady, Slots::marked, Slots::seq, Slots::apart, Slots::follows, Slots::widens, List::all, List::contains, Option::any, List::any, List::filter, Option::all, Option::isNone, Option::isSome, List::range, List::range'), Gives::merge(Gives::need(c, x, e), g, Refl()))
+    }
 
-    theorem require({ w: Seen }, { b: Bool }, e: b = true): Gives(w, [], Field::require(b), 0) { by ground(e, then = Gives::blank) }
+    theorem require({ w: Seen }, { b: Bool }, e: b = true): Gives(w, [], Field::require(b), 0) {
+        by ground(e, then = Gives::blank)
+    }
 
     // By hand.
-    theorem size({ w: Seen }, s: Size16To32, k: bne(beq(s, Size16To32::b16), beq(w.d.mode.codeSize(), Size16Up::b16)) → w.h.prefix66): Gives(w, Slots::sizeSlots, Field::opSize16or32(s), 0) {
+    theorem size(
+        { w: Seen }, s: Size16To32,
+        k: bne(beq(s, Size16To32::b16), beq(w.d.mode.codeSize(), Size16Up::b16)) → w.h.prefix66,
+    ): Gives(w, Slots::sizeSlots, Field::opSize16or32(s), 0) {
         let base := GetsParts::empty(w, Slots::sizeSlots, 0, Refl());
         let sized: (t: Size16To32) → Some(s) = Some(t) → bne(beq(t, Size16To32::b16), beq(w.d.mode.codeSize(), Size16Up::b16)) → w.h.prefix66 :=
             GetsParts::the(a = s, λ(t: Size16To32) => bne(beq(t, Size16To32::b16), beq(w.d.mode.codeSize(), Size16Up::b16)) → w.h.prefix66, k);
@@ -322,7 +436,11 @@ namespace Gives {
             needs = Yields::all_one(Granted(w, [Slots::Slot::w]), a = Need::holds(When::only64), (Refl(), a))))
     }
 
-    theorem lowBit({ w: Seen }): Gives(w, [Slots::Slot::low, Slots::Slot::low2], Operands::blank with { low = Prefixes::flag(w.h.opcode.bit(0)) }, 0) { Gives(only = Basics::by_cases(w.h.opcode.bit(0), λ e => by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, e, GetsParts::byteSlots, GetsParts::opcodeSlots, GetsParts::roundSlots, Slots::fieldSlots, Slots::keep, Slots::fields, Slots::lows, Slots::align, Slots::implies, Slots::wellFormed, RmField::bare, Need::legacy, Need::never, Slots::isStatic, Slots::stable, Need::steady, Slots::marked, Slots::seq, Slots::apart, Slots::follows, Slots::widens, Yields::lasting, Select::test, Operands::blank, Operands::merge, Operands::join, RmField::isMemory, RmField::isRegister, RmField::vectorIndex, Field::needing, Prefixes::flag, Option::or, Bits::toNat, List::contains, Length::code, List::any, List::all, Option::any, List::filter, Option::all, Option::isNone, Option::isSome, List::range, List::range'), λ e => by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, e, GetsParts::byteSlots, GetsParts::opcodeSlots, GetsParts::roundSlots, Slots::fieldSlots, Slots::keep, Slots::fields, Slots::lows, Slots::align, Slots::implies, Slots::wellFormed, RmField::bare, Need::legacy, Need::never, Slots::isStatic, Slots::stable, Need::steady, Slots::marked, Slots::seq, Slots::apart, Slots::follows, Slots::widens, Yields::lasting, Select::test, Operands::blank, Operands::merge, Operands::join, RmField::isMemory, RmField::isRegister, RmField::vectorIndex, Field::needing, Prefixes::flag, Option::or, Bits::toNat, List::contains, Length::code, List::any, List::all, Option::any, List::filter, Option::all, Option::isNone, Option::isSome, List::range, List::range')), ok = Ok::start(by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, GetsParts::byteSlots, GetsParts::opcodeSlots, GetsParts::roundSlots, Slots::fieldSlots, Slots::keep, Slots::fields, Slots::lows, Slots::align, Slots::implies, Slots::wellFormed, RmField::bare, Need::legacy, Need::never, Slots::isStatic, Slots::stable, Need::steady, Slots::marked, Slots::seq, Slots::apart, Slots::follows, Slots::widens, Yields::lasting, Select::test, Operands::blank, Operands::merge, Operands::join, RmField::isMemory, RmField::isRegister, RmField::vectorIndex, Field::needing, Prefixes::flag, Option::or, Bits::toNat, List::contains, Length::code, List::any, List::all, Option::any, List::filter, Option::all, Option::isNone, Option::isSome, List::range, List::range', Bits::zext, Bits::slice, Bits::field, Bits::bit, Head::inverted, Prefixes::byte, Bits::ofNat))) }
+    theorem lowBit({ w: Seen }):
+        Gives(w, [Slots::Slot::low, Slots::Slot::low2], Operands::blank with { low = Prefixes::flag(w.h.opcode.bit(0)) }, 0)
+    {
+        Gives(only = Basics::by_cases(w.h.opcode.bit(0), λ e => by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, e, GetsParts::byteSlots, GetsParts::opcodeSlots, GetsParts::roundSlots, Slots::fieldSlots, Slots::keep, Slots::fields, Slots::lows, Slots::align, Slots::implies, Slots::wellFormed, RmField::bare, Need::legacy, Need::never, Slots::isStatic, Slots::stable, Need::steady, Slots::marked, Slots::seq, Slots::apart, Slots::follows, Slots::widens, Yields::lasting, Select::test, Operands::blank, Operands::merge, Operands::join, RmField::isMemory, RmField::isRegister, RmField::vectorIndex, Field::needing, Prefixes::flag, Option::or, Bits::toNat, List::contains, Length::code, List::any, List::all, Option::any, List::filter, Option::all, Option::isNone, Option::isSome, List::range, List::range'), λ e => by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, e, GetsParts::byteSlots, GetsParts::opcodeSlots, GetsParts::roundSlots, Slots::fieldSlots, Slots::keep, Slots::fields, Slots::lows, Slots::align, Slots::implies, Slots::wellFormed, RmField::bare, Need::legacy, Need::never, Slots::isStatic, Slots::stable, Need::steady, Slots::marked, Slots::seq, Slots::apart, Slots::follows, Slots::widens, Yields::lasting, Select::test, Operands::blank, Operands::merge, Operands::join, RmField::isMemory, RmField::isRegister, RmField::vectorIndex, Field::needing, Prefixes::flag, Option::or, Bits::toNat, List::contains, Length::code, List::any, List::all, Option::any, List::filter, Option::all, Option::isNone, Option::isSome, List::range, List::range')), ok = Ok::start(by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, GetsParts::byteSlots, GetsParts::opcodeSlots, GetsParts::roundSlots, Slots::fieldSlots, Slots::keep, Slots::fields, Slots::lows, Slots::align, Slots::implies, Slots::wellFormed, RmField::bare, Need::legacy, Need::never, Slots::isStatic, Slots::stable, Need::steady, Slots::marked, Slots::seq, Slots::apart, Slots::follows, Slots::widens, Yields::lasting, Select::test, Operands::blank, Operands::merge, Operands::join, RmField::isMemory, RmField::isRegister, RmField::vectorIndex, Field::needing, Prefixes::flag, Option::or, Bits::toNat, List::contains, Length::code, List::any, List::all, Option::any, List::filter, Option::all, Option::isNone, Option::isSome, List::range, List::range', Bits::zext, Bits::slice, Bits::field, Bits::bit, Head::inverted, Prefixes::byte, Bits::ofNat)))
+    }
 }
 
 namespace GetsParts {
@@ -368,30 +486,33 @@ namespace GetsParts {
                                                                                                             0 => Refl(),
                                                                                                             n13 + 1 =>
                                                                                                                 match n13 {
-                                                                                                                    0 => Refl(),
+                                                                                                                    0 =>
+                                                                                                                        Refl(),
                                                                                                                     n14 + 1 =>
                                                                                                                         match n14 {
-                                                                                                                            0 => Refl(),
+                                                                                                                            0 =>
+                                                                                                                                Refl(),
                                                                                                                             n15 + 1 =>
                                                                                                                                 match n15 {
-                                                                                                                                    0 => Refl(),
+                                                                                                                                    0 =>
+                                                                                                                                        Refl(),
                                                                                                                                     n16 + 1 =>
-                                                                                                                                        by ground(k)
-                                                                                                                                }
-                                                                                                                        }
-                                                                                                                }
-                                                                                                        }
-                                                                                                }
-                                                                                        }
-                                                                                }
-                                                                        }
-                                                                }
-                                                        }
-                                                }
-                                        }
-                                }
-                        }
-                }
+                                                                                                                                        by ground(k),
+                                                                                                                                },
+                                                                                                                        },
+                                                                                                                },
+                                                                                                        },
+                                                                                                },
+                                                                                        },
+                                                                                },
+                                                                        },
+                                                                },
+                                                        },
+                                                },
+                                        },
+                                },
+                        },
+                },
         }
     }
 
@@ -407,35 +528,56 @@ namespace GetsParts {
 namespace Gives {
     theorem cond_only(c: Cond): Only([Slots::Slot::low, Slots::Slot::low16], Field::cond(c)) {
         match c {
-            overflow => by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, GetsParts::byteSlots, GetsParts::opcodeSlots, GetsParts::roundSlots, Slots::fieldSlots, Slots::keep, Slots::fields, Slots::lows, Slots::align, Slots::implies, Slots::wellFormed, RmField::bare, Need::legacy, Need::never, Slots::isStatic, Slots::stable, Need::steady, Slots::marked, Slots::seq, Slots::apart, Slots::follows, Slots::widens, Yields::lasting, Select::test, Operands::blank, Operands::merge, Operands::join, RmField::isMemory, RmField::isRegister, RmField::vectorIndex, Field::needing, Field::cond, Option::or, Bits::toNat, List::contains, Length::code, List::any, List::all, Option::any, List::filter, Option::all, Option::isNone, Option::isSome, List::range, List::range', Field::condCode),
-            _ => by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, GetsParts::byteSlots, GetsParts::opcodeSlots, GetsParts::roundSlots, Slots::fieldSlots, Slots::keep, Slots::fields, Slots::lows, Slots::align, Slots::implies, Slots::wellFormed, RmField::bare, Need::legacy, Need::never, Slots::isStatic, Slots::stable, Need::steady, Slots::marked, Slots::seq, Slots::apart, Slots::follows, Slots::widens, Yields::lasting, Select::test, Operands::blank, Operands::merge, Operands::join, RmField::isMemory, RmField::isRegister, RmField::vectorIndex, Field::needing, Field::cond, Option::or, Bits::toNat, List::contains, Length::code, List::any, List::all, Option::any, List::filter, Option::all, Option::isNone, Option::isSome, List::range, List::range', Field::condCode)
+            overflow =>
+                by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, GetsParts::byteSlots, GetsParts::opcodeSlots, GetsParts::roundSlots, Slots::fieldSlots, Slots::keep, Slots::fields, Slots::lows, Slots::align, Slots::implies, Slots::wellFormed, RmField::bare, Need::legacy, Need::never, Slots::isStatic, Slots::stable, Need::steady, Slots::marked, Slots::seq, Slots::apart, Slots::follows, Slots::widens, Yields::lasting, Select::test, Operands::blank, Operands::merge, Operands::join, RmField::isMemory, RmField::isRegister, RmField::vectorIndex, Field::needing, Field::cond, Option::or, Bits::toNat, List::contains, Length::code, List::any, List::all, Option::any, List::filter, Option::all, Option::isNone, Option::isSome, List::range, List::range', Field::condCode),
+            _ =>
+                by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, GetsParts::byteSlots, GetsParts::opcodeSlots, GetsParts::roundSlots, Slots::fieldSlots, Slots::keep, Slots::fields, Slots::lows, Slots::align, Slots::implies, Slots::wellFormed, RmField::bare, Need::legacy, Need::never, Slots::isStatic, Slots::stable, Need::steady, Slots::marked, Slots::seq, Slots::apart, Slots::follows, Slots::widens, Yields::lasting, Select::test, Operands::blank, Operands::merge, Operands::join, RmField::isMemory, RmField::isRegister, RmField::vectorIndex, Field::needing, Field::cond, Option::or, Bits::toNat, List::contains, Length::code, List::any, List::all, Option::any, List::filter, Option::all, Option::isNone, Option::isSome, List::range, List::range', Field::condCode),
         }
     }
 
-    theorem cond({ w: Seen }): Gives(w, [Slots::Slot::low, Slots::Slot::low16], Field::cond(Field::condOf(w.h.opcode.field(0, 4))), 0) { Gives(only = cond_only(_), ok = Ok::start(GetsParts::cond_code(w.h.opcode))) }
+    theorem cond({ w: Seen }):
+        Gives(w, [Slots::Slot::low, Slots::Slot::low16], Field::cond(Field::condOf(w.h.opcode.field(0, 4))), 0)
+    {
+        Gives(only = cond_only(_), ok = Ok::start(GetsParts::cond_code(w.h.opcode)))
+    }
 
     // By hand.
-    theorem addressSize_plain_at(d: Dialect, p: Bool, s: Size16Up, e: Address::addressSizeOf(d, p) = s, n: ¬(s = d.mode.codeSize())): p = true {
+    theorem addressSize_plain_at(
+        d: Dialect, p: Bool, s: Size16Up,
+        e: Address::addressSizeOf(d, p) = s,
+        n: ¬(s = d.mode.codeSize()),
+    ): p = true {
         match p {
             true => Refl(),
-            false => false_elim(n(Path::back(e)))
+            false => false_elim(n(Path::back(e))),
         }
     }
 
-    theorem addressSize_plain(w: Seen, s: Size16Up, e: Address::addressSizeOf(w.d, w.h.prefix67) = s): Gives(w, [Slots::Slot::addr], Operands::blank with { addressSize = Some(s) }, 0) {
+    theorem addressSize_plain(w: Seen, s: Size16Up, e: Address::addressSizeOf(w.d, w.h.prefix67) = s):
+        Gives(w, [Slots::Slot::addr], Operands::blank with { addressSize = Some(s) }, 0)
+    {
         let base := GetsParts::empty(w, [Slots::Slot::addr], 0, Refl());
         Gives(only = Only(formed = Refl(), within = Refl(), marked = Refl()), ok = Ok(size = base.size, addr = GetsParts::the(a = s, λ(t: Size16Up) => ¬(t = w.d.mode.codeSize()) → w.h.prefix67, addressSize_plain_at(w.d, w.h.prefix67, s, e)), seg = base.seg, rep = base.rep, low = base.low, reg = base.reg, vvvv = base.vvvv, rm = GetsParts::noRm(w, s, 0, 0, std::num::nat::le_refl(0)), length = base.length, rounding = base.rounding, mask = base.mask, wide = base.wide, lock = base.lock, noTrack = base.noTrack, broadcast = base.broadcast, nd = base.nd, recorded = base.recorded, needs = base.needs))
     }
 
-    theorem addressSize_go(w: Seen, s: Size16Up, e: Address::addressSizeOf(w.d, w.h.prefix67) = s): Gives(w, [Slots::Slot::addr], Field::addressSize(s), 0) {
+    theorem addressSize_go(
+        w: Seen, s: Size16Up,
+        e: Address::addressSizeOf(w.d, w.h.prefix67) = s,
+    ): Gives(w, [Slots::Slot::addr], Field::addressSize(s), 0) {
         match s {
-            b16 => needing(Need::holds(When::not64), addressSize_plain(w, _, e), (Refl(), by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, Address::short_of_b16(_, _, e), GetsParts::byteSlots, GetsParts::opcodeSlots, GetsParts::roundSlots, Slots::fieldSlots, Slots::keep, Slots::fields, Slots::lows, Slots::align, Slots::implies, Slots::wellFormed, RmField::bare, Need::legacy, Need::never, Slots::isStatic, Slots::stable, Need::steady, Slots::marked, Slots::seq, Slots::apart, Slots::follows, Slots::widens, Yields::lasting, Select::test, Operands::blank, Operands::merge, Operands::join, RmField::isMemory, RmField::isRegister, RmField::vectorIndex, Field::needing, Field::addressSize, Option::or, Bits::toNat, List::contains, Length::code, List::any, List::all, Option::any, List::filter, Option::all, Option::isNone, Option::isSome, List::range, List::range')), Refl()),
+            b16 =>
+                needing(Need::holds(When::not64), addressSize_plain(w, _, e), (Refl(), by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, Address::short_of_b16(_, _, e), GetsParts::byteSlots, GetsParts::opcodeSlots, GetsParts::roundSlots, Slots::fieldSlots, Slots::keep, Slots::fields, Slots::lows, Slots::align, Slots::implies, Slots::wellFormed, RmField::bare, Need::legacy, Need::never, Slots::isStatic, Slots::stable, Need::steady, Slots::marked, Slots::seq, Slots::apart, Slots::follows, Slots::widens, Yields::lasting, Select::test, Operands::blank, Operands::merge, Operands::join, RmField::isMemory, RmField::isRegister, RmField::vectorIndex, Field::needing, Field::addressSize, Option::or, Bits::toNat, List::contains, Length::code, List::any, List::all, Option::any, List::filter, Option::all, Option::isNone, Option::isSome, List::range, List::range')), Refl()),
             b32 => addressSize_plain(w, _, e),
-            b64 => needing(Need::holds(When::only64), addressSize_plain(w, _, e), (Refl(), Address::long_of_b64(_, _, e)), Refl())
+            b64 =>
+                needing(Need::holds(When::only64), addressSize_plain(w, _, e), (Refl(), Address::long_of_b64(_, _, e)), Refl()),
         }
     }
 
-    theorem addressSize({ w: Seen }): Gives(w, [Slots::Slot::addr], Field::addressSize(Address::addressSizeOf(w.d, w.h.prefix67)), 0) { addressSize_go(w, _, Refl()) }
+    theorem addressSize({ w: Seen }):
+        Gives(w, [Slots::Slot::addr], Field::addressSize(Address::addressSizeOf(w.d, w.h.prefix67)), 0)
+    {
+        addressSize_go(w, _, Refl())
+    }
 
     // By hand.
     theorem dataSeg({ w: Seen }): Gives(w, [Slots::Slot::seg], Field::dataSeg(w.h.seg.getD(Seg::ds)), 0) {
@@ -444,31 +586,44 @@ namespace Gives {
     }
 
     // By hand.
-    theorem rep({ w: Seen }, x: Rep, k: ¬(x = Rep::none) → ¬(w.h.rep = Rep::none)): Gives(w, [Slots::Slot::rep], GeneralField::rep(x), 0) {
+    theorem rep(
+        { w: Seen }, x: Rep,
+        k: ¬(x = Rep::none) → ¬(w.h.rep = Rep::none),
+    ): Gives(w, [Slots::Slot::rep], GeneralField::rep(x), 0) {
         let base := GetsParts::empty(w, [Slots::Slot::rep], 0, Refl());
         Gives(only = Only(formed = Refl(), within = Refl(), marked = Refl()), ok = Ok(size = base.size, addr = base.addr, seg = base.seg, rep = GetsParts::the(a = x, λ(r: Rep) => ¬(r = Rep::none) → ¬(w.h.rep = Rep::none), k), low = base.low, reg = base.reg, vvvv = base.vvvv, rm = base.rm, length = base.length, rounding = base.rounding, mask = base.mask, wide = base.wide, lock = base.lock, noTrack = base.noTrack, broadcast = base.broadcast, nd = base.nd, recorded = base.recorded, needs = base.needs))
     }
 
     // By hand.
-    theorem noTrack({ w: Seen }, k: w.h.prefix3E × (w.h.seg.getD(Seg::ds) = Seg::ds)): Gives(w, [Slots::Slot::noTrack], GeneralField::tracking(Tracking::noTrack), 0) {
+    theorem noTrack({ w: Seen }, k: w.h.prefix3E × (w.h.seg.getD(Seg::ds) = Seg::ds)):
+        Gives(w, [Slots::Slot::noTrack], GeneralField::tracking(Tracking::noTrack), 0)
+    {
         let base := GetsParts::empty(w, [Slots::Slot::noTrack], 0, Refl());
         Gives(only = Only(formed = Refl(), within = Refl(), marked = Refl()), ok = Ok(size = base.size, addr = base.addr, seg = base.seg, rep = base.rep, low = base.low, reg = base.reg, vvvv = base.vvvv, rm = base.rm, length = base.length, rounding = base.rounding, mask = base.mask, wide = base.wide, lock = base.lock, noTrack = λ _ => k, broadcast = base.broadcast, nd = base.nd, recorded = base.recorded, needs = base.needs))
     }
 
     // By hand.
-    theorem lock({ w: Seen }, x: Lock, k: beq(x, Lock::locked) → w.h.lock): Gives(w, [Slots::Slot::lock], Field::lock(x), 0) {
+    theorem lock(
+        { w: Seen }, x: Lock,
+        k: beq(x, Lock::locked) → w.h.lock,
+    ): Gives(w, [Slots::Slot::lock], Field::lock(x), 0) {
         let base := GetsParts::empty(w, [Slots::Slot::lock], 0, Refl());
         Gives(only = Only(formed = Refl(), within = Refl(), marked = Refl()), ok = Ok(size = base.size, addr = base.addr, seg = base.seg, rep = base.rep, low = base.low, reg = base.reg, vvvv = base.vvvv, rm = base.rm, length = base.length, rounding = base.rounding, mask = base.mask, wide = base.wide, lock = k, noTrack = base.noTrack, broadcast = base.broadcast, nd = base.nd, recorded = base.recorded, needs = base.needs))
     }
 
     // By hand.
-    theorem length({ w: Seen }, x: Length, k: x.code() = Select::lengthOf(w.h, w.m)): Gives(w, [Slots::Slot::length], Field::length(x), 0) {
+    theorem length(
+        { w: Seen }, x: Length,
+        k: x.code() = Select::lengthOf(w.h, w.m),
+    ): Gives(w, [Slots::Slot::length], Field::length(x), 0) {
         let base := GetsParts::empty(w, [Slots::Slot::length], 0, Refl());
         Gives(only = Only(formed = Refl(), within = Refl(), marked = Refl()), ok = Ok(size = base.size, addr = base.addr, seg = base.seg, rep = base.rep, low = base.low, reg = base.reg, vvvv = base.vvvv, rm = base.rm, length = GetsParts::the(a = x, λ(l: Length) => l.code() == Select::lengthOf(w.h, w.m), k), rounding = base.rounding, mask = base.mask, wide = base.wide, lock = base.lock, noTrack = base.noTrack, broadcast = base.broadcast, nd = base.nd, recorded = base.recorded, needs = base.needs))
     }
 
     // By hand.
-    theorem recorded({ w: Seen }): Gives(w, [Slots::Slot::recorded, Slots::Slot::modrm], SystemField::x87Opcode(Bits::zext(3, w.h.opcode).append(w.m)), 0) {
+    theorem recorded({ w: Seen }):
+        Gives(w, [Slots::Slot::recorded, Slots::Slot::modrm], SystemField::x87Opcode(Bits::zext(3, w.h.opcode).append(w.m)), 0)
+    {
         let x := Bits::zext(3, w.h.opcode).append(w.m);
         let base := GetsParts::empty(w, [Slots::Slot::recorded, Slots::Slot::modrm], 0, Refl());
         Gives(only = Only(formed = Refl(), within = Refl(), marked = Refl()), ok = Ok(size = base.size, addr = base.addr, seg = base.seg, rep = base.rep, low = base.low, reg = base.reg, vvvv = base.vvvv, rm = base.rm, length = base.length, rounding = base.rounding, mask = base.mask, wide = base.wide, lock = base.lock, noTrack = base.noTrack, broadcast = base.broadcast, nd = base.nd, recorded = GetsParts::the(a = x, λ(y: Bits(11)) => y == x, Refl()), needs = base.needs))
@@ -487,28 +642,37 @@ namespace Gives {
     }
 
     // By hand.
-    theorem maskBits({ w: Seen }, { x: Option<Bits(3)> }, k: ¬(x.getD(bv(0, 3)) = bv(0, 3)) → ¬(w.h.aaa = bv(0, 3))): Gives(w, [Slots::Slot::mask], Operands::blank with { mask = x }, 0) {
+    theorem maskBits(
+        { w: Seen }, { x: Option<Bits(3)> },
+        k: ¬(x.getD(bv(0, 3)) = bv(0, 3)) → ¬(w.h.aaa = bv(0, 3)),
+    ): Gives(w, [Slots::Slot::mask], Operands::blank with { mask = x }, 0) {
         let m: Sum::<¬(x.getD(bv(0, 3)) = bv(0, 3)), (false = true)> → w.h.encoding = Encoding::evex := λ c => match c {
             inl(e) => GetsParts::evex_of(w, Sum::inl(k(e))),
-            inr(e) => false_elim(Ground::differ(e))
+            inr(e) => false_elim(Ground::differ(e)),
         };
         let base := GetsParts::empty(w, [Slots::Slot::mask], 0, Refl());
         Gives(only = Only(formed = Refl(), within = Refl(), marked = Refl()), ok = Ok(size = base.size, addr = base.addr, seg = base.seg, rep = base.rep, low = base.low, reg = base.reg, vvvv = base.vvvv, rm = base.rm, length = base.length, rounding = base.rounding, mask = m, wide = base.wide, lock = base.lock, noTrack = base.noTrack, broadcast = base.broadcast, nd = base.nd, recorded = base.recorded, needs = base.needs))
     }
 
     // By hand.
-    theorem zeroing({ w: Seen }, x: Writemask, k: w.h.z): Gives(w, Slots::maskSlots, Field::masking(Masking::zero(x)), 0) {
+    theorem zeroing({ w: Seen }, x: Writemask, k: w.h.z):
+        Gives(w, Slots::maskSlots, Field::masking(Masking::zero(x)), 0)
+    {
         let base := GetsParts::empty(w, Slots::maskSlots, 0, Refl());
         Gives(only = Only(formed = Refl(), within = Refl(), marked = Refl()), ok = Ok(size = base.size, addr = base.addr, seg = base.seg, rep = base.rep, low = base.low, reg = base.reg, vvvv = base.vvvv, rm = base.rm, length = base.length, rounding = base.rounding, mask = λ _ => GetsParts::evex_of(w, Sum::inr(Sum::inl(k))), wide = base.wide, lock = base.lock, noTrack = base.noTrack, broadcast = base.broadcast, nd = base.nd, recorded = base.recorded, needs = base.needs))
     }
 
     // By hand.
-    theorem rounding({ w: Seen }, { x: Rounding }, k: Rounds(w)): Gives(w, GetsParts::roundSlots, Operands::blank with { rounding = Some(x) }, 0) {
+    theorem rounding({ w: Seen }, { x: Rounding }, k: Rounds(w)):
+        Gives(w, GetsParts::roundSlots, Operands::blank with { rounding = Some(x) }, 0)
+    {
         let base := GetsParts::empty(w, GetsParts::roundSlots, 0, Refl());
         Gives(only = Only(formed = Refl(), within = Refl(), marked = Refl()), ok = Ok(size = base.size, addr = base.addr, seg = base.seg, rep = base.rep, low = base.low, reg = base.reg, vvvv = base.vvvv, rm = base.rm, length = base.length, rounding = λ _ => k, mask = base.mask, wide = base.wide, lock = base.lock, noTrack = base.noTrack, broadcast = base.broadcast, nd = base.nd, recorded = base.recorded, needs = base.needs))
     }
 
-    theorem longest({ w: Seen }, k: Rounds(w)): Gives(w, [Slots::Slot::length], Field::length(Length::v512), 0) { length(_, by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, k.fst, k.snd, Select::lengthOf, Bits::toNat)) }
+    theorem longest({ w: Seen }, k: Rounds(w)): Gives(w, [Slots::Slot::length], Field::length(Length::v512), 0) {
+        length(_, by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, k.fst, k.snd, Select::lengthOf, Bits::toNat))
+    }
 
     // By hand.
     theorem ndBit({ w: Seen }, k: w.h.nd): Gives(w, [Slots::Slot::nd], Operands::blank with { nd = true }, 0) {
@@ -517,34 +681,54 @@ namespace Gives {
     }
 
     // By hand.
-    theorem notMmx({ w: Seen }, k: Form::isMmx(w.h) = false): Gives(w, [Slots::Slot::split], Field::needing(Need::notMmx), 0) {
+    theorem notMmx({ w: Seen }, k: Form::isMmx(w.h) = false):
+        Gives(w, [Slots::Slot::split], Field::needing(Need::notMmx), 0)
+    {
         let base := GetsParts::empty(w, [Slots::Slot::split], 0, Refl());
         Gives(only = Only(formed = Refl(), within = Refl(), marked = Refl()), ok = Ok(size = base.size, addr = base.addr, seg = base.seg, rep = base.rep, low = base.low, reg = base.reg, vvvv = base.vvvv, rm = base.rm, length = base.length, rounding = base.rounding, mask = base.mask, wide = base.wide, lock = base.lock, noTrack = base.noTrack, broadcast = base.broadcast, nd = base.nd, recorded = base.recorded, needs = Yields::all_one(Granted(w, [Slots::Slot::split]), a = Need::notMmx, (k, Refl()))))
     }
 
     // By hand.
-    theorem bytes({ w: Seen }, { n: ℕ }, { xs: List<Byte> }, k: Le(xs.length(), n)): Gives(w, Slots::immSlots, Operands::blank with { imm = xs }, n) {
+    theorem bytes(
+        { w: Seen }, { n: ℕ }, { xs: List<Byte> },
+        k: Le(xs.length(), n),
+    ): Gives(w, Slots::immSlots, Operands::blank with { imm = xs }, n) {
         let base := GetsParts::empty(w, Slots::immSlots, n, Refl());
         Gives(only = Only(formed = Refl(), within = Refl(), marked = Refl()), ok = Ok(size = base.size, addr = base.addr, seg = base.seg, rep = base.rep, low = base.low, reg = base.reg, vvvv = base.vvvv, rm = GetsParts::noRm(w, w.d.mode.codeSize(), _, n, k), length = base.length, rounding = base.rounding, mask = base.mask, wide = base.wide, lock = base.lock, noTrack = base.noTrack, broadcast = base.broadcast, nd = base.nd, recorded = base.recorded, needs = base.needs))
     }
 
-    theorem unsigned({ w: Seen }, { n: ℕ }, v: Bits(n)): Gives(w, Slots::immSlots, Field::unsigned(v), n / 8) { bytes(by ground(Address::length_toBytes(n, v), Field::unsigned, Slots::immSlots)) }
+    theorem unsigned({ w: Seen }, { n: ℕ }, v: Bits(n)): Gives(w, Slots::immSlots, Field::unsigned(v), n / 8) {
+        bytes(by ground(Address::length_toBytes(n, v), Field::unsigned, Slots::immSlots))
+    }
 
-    theorem narrowed({ w: Seen }, { n: ℕ }, bits: ℕ, { v: Bits(n) }, e: Bits::zext(n, Bits::zext(bits, v)) = v): Gives(w, Slots::immSlots, Field::narrowed(bits, v), bits / 8) { Path::carry(Gives(w, Slots::immSlots, Field::narrowed(bits, v)), by ground(GetsParts::byteSlots, GetsParts::opcodeSlots, GetsParts::roundSlots, Slots::fieldSlots, Slots::keep, Slots::fields, Slots::lows, Slots::align, Slots::implies, Slots::wellFormed, RmField::bare, Need::legacy, Need::never, Slots::isStatic, Slots::stable, Need::steady, Slots::marked, Slots::seq, Slots::apart, Slots::follows, Slots::widens, Field::narrowed, Operands::join, List::all, List::contains, Option::any, List::any, List::filter, Option::all, Option::isNone, Option::isSome, List::range, List::range', Slots::immSlots), Gives::merge(unsigned(Bits::zext(bits, v)), Gives::merge(require(Path::then(Path::along(λ x => beq(x, v), e), Basics::beq_self(v))), Gives::blank, Refl()), Refl())) }
+    theorem narrowed(
+        { w: Seen }, { n: ℕ }, bits: ℕ, { v: Bits(n) },
+        e: Bits::zext(n, Bits::zext(bits, v)) = v,
+    ): Gives(w, Slots::immSlots, Field::narrowed(bits, v), bits / 8) {
+        Path::carry(Gives(w, Slots::immSlots, Field::narrowed(bits, v)), by ground(GetsParts::byteSlots, GetsParts::opcodeSlots, GetsParts::roundSlots, Slots::fieldSlots, Slots::keep, Slots::fields, Slots::lows, Slots::align, Slots::implies, Slots::wellFormed, RmField::bare, Need::legacy, Need::never, Slots::isStatic, Slots::stable, Need::steady, Slots::marked, Slots::seq, Slots::apart, Slots::follows, Slots::widens, Field::narrowed, Operands::join, List::all, List::contains, Option::any, List::any, List::filter, Option::all, Option::isNone, Option::isSome, List::range, List::range', Slots::immSlots), Gives::merge(unsigned(Bits::zext(bits, v)), Gives::merge(require(Path::then(Path::along(λ x => beq(x, v), e), Basics::beq_self(v))), Gives::blank, Refl()), Refl()))
+    }
 
     // By hand.
-    theorem inRm({ w: Seen }, { r: RegField }, k: RmOk(w, false, w.d.mode.codeSize(), RmField::reg(r), 0)): Gives(w, Slots::inRmSlots, Field::inRm(r), 0) {
+    theorem inRm(
+        { w: Seen }, { r: RegField },
+        k: RmOk(w, false, w.d.mode.codeSize(), RmField::reg(r), 0),
+    ): Gives(w, Slots::inRmSlots, Field::inRm(r), 0) {
         let base := GetsParts::empty(w, Slots::inRmSlots, 0, Refl());
         Gives(only = Only(formed = Refl(), within = Refl(), marked = Refl()), ok = Ok(size = base.size, addr = base.addr, seg = base.seg, rep = base.rep, low = base.low, reg = base.reg, vvvv = base.vvvv, rm = GetsParts::room(k), length = base.length, rounding = base.rounding, mask = base.mask, wide = base.wide, lock = base.lock, noTrack = base.noTrack, broadcast = base.broadcast, nd = base.nd, recorded = base.recorded, needs = base.needs))
     }
 
     // By hand.
-    theorem looseRm({ w: Seen }, { r: RegField }, k: RmOk(w, true, w.d.mode.codeSize(), RmField::reg(r), 0)): Gives(w, [Slots::Slot::loose, ..Slots::inRmSlots], Field::inRm(r), 0) {
+    theorem looseRm(
+        { w: Seen }, { r: RegField },
+        k: RmOk(w, true, w.d.mode.codeSize(), RmField::reg(r), 0),
+    ): Gives(w, [Slots::Slot::loose, ..Slots::inRmSlots], Field::inRm(r), 0) {
         let base := GetsParts::empty(w, [Slots::Slot::loose, ..Slots::inRmSlots], 0, Refl());
         Gives(only = Only(formed = Refl(), within = Refl(), marked = Refl()), ok = Ok(size = base.size, addr = base.addr, seg = base.seg, rep = base.rep, low = base.low, reg = base.reg, vvvv = base.vvvv, rm = GetsParts::room(k), length = base.length, rounding = base.rounding, mask = base.mask, wide = base.wide, lock = base.lock, noTrack = base.noTrack, broadcast = base.broadcast, nd = base.nd, recorded = base.recorded, needs = base.needs))
     }
 
-    theorem anyRegister({ w: Seen }): Gives(w, [Slots::Slot::loose, ..Slots::inRmSlots], Field::anyRegister, 0) { looseRm(RmOk::small(by ground(Field::anyRegister, Field::inRm, Slots::inRmSlots), λ e => by ground(Field::anyRegister, Field::inRm, Slots::inRmSlots))) }
+    theorem anyRegister({ w: Seen }): Gives(w, [Slots::Slot::loose, ..Slots::inRmSlots], Field::anyRegister, 0) {
+        looseRm(RmOk::small(by ground(Field::anyRegister, Field::inRm, Slots::inRmSlots), λ e => by ground(Field::anyRegister, Field::inRm, Slots::inRmSlots)))
+    }
 
     // By hand.
     theorem anyMemory({ w: Seen }): Gives(w, [Slots::Slot::loose, ..Slots::memSlots], Field::anyMemory, 0) {
@@ -553,43 +737,80 @@ namespace Gives {
         Gives(only = Only(formed = Refl(), within = Refl(), marked = Refl()), ok = Ok(size = base.size, addr = base.addr, seg = base.seg, rep = base.rep, low = base.low, reg = base.reg, vvvv = base.vvvv, rm = GetsParts::room(RmOk::anyMemory(w = w, s = w.d.mode.codeSize())), length = base.length, rounding = base.rounding, mask = base.mask, wide = base.wide, lock = base.lock, noTrack = base.noTrack, broadcast = λ e => false_elim(Ground::differ(e)), nd = base.nd, recorded = base.recorded, needs = base.needs))
     }
 
-    theorem inOpcode_listed(n: ℕ): GetsParts::opcodeSlots.marked(Field::inOpcode(RegField::plain(n))) { by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, GetsParts::byteSlots, GetsParts::opcodeSlots, GetsParts::roundSlots, Slots::fieldSlots, Slots::keep, Slots::fields, Slots::lows, Slots::align, Slots::implies, Slots::wellFormed, RmField::bare, Need::legacy, Need::never, Slots::isStatic, Slots::stable, Need::steady, Slots::marked, Slots::seq, Slots::apart, Slots::follows, Slots::widens, Yields::lasting, Select::test, Operands::blank, Operands::merge, Operands::join, RmField::isMemory, RmField::isRegister, RmField::vectorIndex, Field::needing, Field::inOpcode, RegField::number, RmField::base, Option::or, Bits::toNat, List::contains, Length::code, List::any, List::all, Option::any, List::filter, Option::all, Option::isNone, Option::isSome, List::range, List::range') }
+    theorem inOpcode_listed(n: ℕ): GetsParts::opcodeSlots.marked(Field::inOpcode(RegField::plain(n))) {
+        by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, GetsParts::byteSlots, GetsParts::opcodeSlots, GetsParts::roundSlots, Slots::fieldSlots, Slots::keep, Slots::fields, Slots::lows, Slots::align, Slots::implies, Slots::wellFormed, RmField::bare, Need::legacy, Need::never, Slots::isStatic, Slots::stable, Need::steady, Slots::marked, Slots::seq, Slots::apart, Slots::follows, Slots::widens, Yields::lasting, Select::test, Operands::blank, Operands::merge, Operands::join, RmField::isMemory, RmField::isRegister, RmField::vectorIndex, Field::needing, Field::inOpcode, RegField::number, RmField::base, Option::or, Bits::toNat, List::contains, Length::code, List::any, List::all, Option::any, List::filter, Option::all, Option::isNone, Option::isSome, List::range, List::range')
+    }
 
     // By hand.
     theorem inOpcode_twice(c: ℕ): (c / 1) % 8 % 8 = (c / 1) % 8 { by ground() }
 
-    theorem inOpcode_small(c: Byte): c.field(0, 3) % 8 = c.field(0, 3) { Path::carry(λ(z: ℕ) => z % 8 = z, Path::back(Feed::field_eq(c, 0, 3)), inOpcode_twice(c.toNat())) }
+    theorem inOpcode_small(c: Byte): c.field(0, 3) % 8 = c.field(0, 3) {
+        Path::carry(λ(z: ℕ) => z % 8 = z, Path::back(Feed::field_eq(c, 0, 3)), inOpcode_twice(c.toNat()))
+    }
 
     theorem inOpcode_one(c: ℕ): (c / 1) % 8 % 8 = c % 8 { by ground() }
 
-    theorem inOpcode({ w: Seen }, r: RegField, f: RegField::fits(w.d, w.h, r), e: r.number() = (w.h.opcode.field(0, 3) + w.h.b)): Gives(w, GetsParts::opcodeSlots, Field::inOpcode(r), 0) {
+    theorem inOpcode(
+        { w: Seen }, r: RegField,
+        f: RegField::fits(w.d, w.h, r),
+        e: r.number() = (w.h.opcode.field(0, 3) + w.h.b),
+    ): Gives(w, GetsParts::opcodeSlots, Field::inOpcode(r), 0) {
         let n := r.number();
-        let three: w.h.opcode.field(0, 3) % 8 = w.h.opcode.toNat() % 8 := Path::then(Path::along(λ(z: ℕ) => z % 8, Feed::field_eq(w.h.opcode, 0, 3)), inOpcode_one(w.h.opcode.toNat()));
-        let field: w.h.opcode.field(0, 3) = w.h.opcode.toNat() % 8 := Path::then(Path::back(inOpcode_small(w.h.opcode)), three);
-        let low: (n % 8) = (w.h.opcode.toNat() % 8) := Path::then(Path::along(λ(z: ℕ) => z % 8, e), Path::then(GetsParts::low_bits(w.h.opcode, w.h.b, w.parsed.tidy.b).fst, field));
+        let three: w.h.opcode.field(0, 3) % 8 = w.h.opcode.toNat() % 8 :=
+            Path::then(Path::along(λ(z: ℕ) => z % 8, Feed::field_eq(w.h.opcode, 0, 3)), inOpcode_one(w.h.opcode.toNat()));
+        let field: w.h.opcode.field(0, 3) = w.h.opcode.toNat() % 8 :=
+            Path::then(Path::back(inOpcode_small(w.h.opcode)), three);
+        let low: (n % 8) = (w.h.opcode.toNat() % 8) :=
+            Path::then(Path::along(λ(z: ℕ) => z % 8, e), Path::then(GetsParts::low_bits(w.h.opcode, w.h.b, w.parsed.tidy.b).fst, field));
         let start: Ok(w, GetsParts::opcodeSlots, Operands::blank with { low = n % 8 }, 0) := Ok::start(low);
-        let k: RmOk(w, false, w.d.mode.codeSize(), RmField::inOpcode(r), 0) := RmOk::opcode(f, Path::carry(λ(z: ℕ) => Within(z, w.h.b), Path::back(e), GetsParts::joined(w.h.opcode, 0, w.h.b, w.parsed.tidy.b)));
+        let k: RmOk(w, false, w.d.mode.codeSize(), RmField::inOpcode(r), 0) :=
+            RmOk::opcode(f, Path::carry(λ(z: ℕ) => Within(z, w.h.b), Path::back(e), GetsParts::joined(w.h.opcode, 0, w.h.b, w.parsed.tidy.b)));
         Gives(only = Only(formed = Refl(), within = Refl(), marked = inOpcode_listed(n)),
             ok = Ok(size = start.size, addr = start.addr, seg = start.seg, rep = start.rep, low = start.low, reg = start.reg, vvvv = start.vvvv, rm = GetsParts::room(k), length = start.length, rounding = start.rounding, mask = start.mask, wide = start.wide, lock = start.lock, noTrack = start.noTrack, broadcast = λ u => false_elim(Ground::differ(u)), nd = start.nd, recorded = start.recorded, needs = start.needs))
     }
 
     // An operand in memory.
-    fn addressed(s: Size16Up, seg: Seg, x: RmField, b: Bool) → Operands { Field::addressSize(s) with { seg = Some(seg), rm = Some(x), broadcast = b } }
+    fn addressed(s: Size16Up, seg: Seg, x: RmField, b: Bool) → Operands {
+        Field::addressSize(s) with { seg = Some(seg), rm = Some(x), broadcast = b }
+    }
 
     fn address_seg(w: Seen, x: RmField) → Seg { w.h.seg.getD(DecodeM::usualSeg(x.base())) }
 
     // By hand.
-    theorem address_sized(w: Seen, t: Size16Up, q: Address::addressSizeOf(w.d, w.h.prefix67) = t): Ok(w, [Slots::Slot::addr], Field::addressSize(t), 0) { Path::carry(λ(u: Size16Up) => Ok(w, [Slots::Slot::addr], Field::addressSize(u), 0), q, Gives::addressSize(w = w).ok) }
+    theorem address_sized(
+        w: Seen, t: Size16Up,
+        q: Address::addressSizeOf(w.d, w.h.prefix67) = t,
+    ): Ok(w, [Slots::Slot::addr], Field::addressSize(t), 0) {
+        Path::carry(λ(u: Size16Up) => Ok(w, [Slots::Slot::addr], Field::addressSize(u), 0), q, Gives::addressSize(w = w).ok)
+    }
 
     // By hand.
-    theorem address_at(w: Seen, T: Slots, n: ℕ, x: RmField, b: Bool, c: T.contains(Slots::Slot::broadcast) → b = (x.isMemory() && (w.h.evexB && DecodeM::broadcastBytes(w.v.tuple).isSome())), a: T.align() = 1, t: Size16Up, q: Address::addressSizeOf(w.d, w.h.prefix67) = t, r: RmOk(w, T.contains(Slots::Slot::loose), t, x, n)): Ok(w, T, addressed(t, address_seg(w, x), x, b), n) {
+    theorem address_at(
+        w: Seen, T: Slots, n: ℕ, x: RmField, b: Bool,
+        c: T.contains(Slots::Slot::broadcast) → b = (x.isMemory() && (w.h.evexB && DecodeM::broadcastBytes(w.v.tuple).isSome())),
+        a: T.align() = 1,
+        t: Size16Up,
+        q: Address::addressSizeOf(w.d, w.h.prefix67) = t,
+        r: RmOk(w, T.contains(Slots::Slot::loose), t, x, n),
+    ): Ok(w, T, addressed(t, address_seg(w, x), x, b), n) {
         let base := GetsParts::empty(w, T, n, a);
         match t {
-            b16 => Ok(size = base.size, addr = (address_sized(w, _, q)).addr, seg = GetsParts::the(a = address_seg(w, x), λ(y: Seg) => y == address_seg(w, x), Refl()), rep = base.rep, low = base.low, reg = base.reg, vvvv = base.vvvv, rm = GetsParts::room(r), length = base.length, rounding = base.rounding, mask = base.mask, wide = base.wide, lock = base.lock, noTrack = base.noTrack, broadcast = c, nd = base.nd, recorded = base.recorded, needs = Yields::all_one(Granted(w, T), a = Need::holds(When::not64), (address_sized(w, _, q)).needs(_, Member::head(_)))),
-            b32 => Ok(size = base.size, addr = (address_sized(w, _, q)).addr, seg = GetsParts::the(a = address_seg(w, x), λ(y: Seg) => y == address_seg(w, x), Refl()), rep = base.rep, low = base.low, reg = base.reg, vvvv = base.vvvv, rm = GetsParts::room(r), length = base.length, rounding = base.rounding, mask = base.mask, wide = base.wide, lock = base.lock, noTrack = base.noTrack, broadcast = c, nd = base.nd, recorded = base.recorded, needs = base.needs),
-            b64 => Ok(size = base.size, addr = (address_sized(w, _, q)).addr, seg = GetsParts::the(a = address_seg(w, x), λ(y: Seg) => y == address_seg(w, x), Refl()), rep = base.rep, low = base.low, reg = base.reg, vvvv = base.vvvv, rm = GetsParts::room(r), length = base.length, rounding = base.rounding, mask = base.mask, wide = base.wide, lock = base.lock, noTrack = base.noTrack, broadcast = c, nd = base.nd, recorded = base.recorded, needs = Yields::all_one(Granted(w, T), a = Need::holds(When::only64), (address_sized(w, _, q)).needs(_, Member::head(_))))
+            b16 =>
+                Ok(size = base.size, addr = address_sized(w, _, q).addr, seg = GetsParts::the(a = address_seg(w, x), λ(y: Seg) => y == address_seg(w, x), Refl()), rep = base.rep, low = base.low, reg = base.reg, vvvv = base.vvvv, rm = GetsParts::room(r), length = base.length, rounding = base.rounding, mask = base.mask, wide = base.wide, lock = base.lock, noTrack = base.noTrack, broadcast = c, nd = base.nd, recorded = base.recorded, needs = Yields::all_one(Granted(w, T), a = Need::holds(When::not64), address_sized(w, _, q).needs(_, Member::head(_)))),
+            b32 =>
+                Ok(size = base.size, addr = address_sized(w, _, q).addr, seg = GetsParts::the(a = address_seg(w, x), λ(y: Seg) => y == address_seg(w, x), Refl()), rep = base.rep, low = base.low, reg = base.reg, vvvv = base.vvvv, rm = GetsParts::room(r), length = base.length, rounding = base.rounding, mask = base.mask, wide = base.wide, lock = base.lock, noTrack = base.noTrack, broadcast = c, nd = base.nd, recorded = base.recorded, needs = base.needs),
+            b64 =>
+                Ok(size = base.size, addr = address_sized(w, _, q).addr, seg = GetsParts::the(a = address_seg(w, x), λ(y: Seg) => y == address_seg(w, x), Refl()), rep = base.rep, low = base.low, reg = base.reg, vvvv = base.vvvv, rm = GetsParts::room(r), length = base.length, rounding = base.rounding, mask = base.mask, wide = base.wide, lock = base.lock, noTrack = base.noTrack, broadcast = c, nd = base.nd, recorded = base.recorded, needs = Yields::all_one(Granted(w, T), a = Need::holds(When::only64), address_sized(w, _, q).needs(_, Member::head(_)))),
         }
     }
 
-    theorem address({ w: Seen }, { T: Slots }, { n: ℕ }, { s: Size16Up }, { x: RmField }, { b: Bool }, e: s = Address::addressSizeOf(w.d, w.h.prefix67), k: RmOk(w, false, s, x, n), c: T.contains(Slots::Slot::broadcast) → b = (x.isMemory() && (w.h.evexB && DecodeM::broadcastBytes(w.v.tuple).isSome())), a: T.align() = 1): Ok(w, T, addressed(s, w.h.seg.getD(DecodeM::usualSeg(x.base())), x, b), n) { address_at(w, T, n, x, b, c, a, s, Path::back(e), RmOk::mono(k, λ _ => Refl())) }
+    theorem address(
+        { w: Seen }, { T: Slots }, { n: ℕ }, { s: Size16Up }, { x: RmField }, { b: Bool },
+        e: s = Address::addressSizeOf(w.d, w.h.prefix67),
+        k: RmOk(w, false, s, x, n),
+        c: T.contains(Slots::Slot::broadcast) → b = (x.isMemory() && (w.h.evexB && DecodeM::broadcastBytes(w.v.tuple).isSome())),
+        a: T.align() = 1,
+    ): Ok(w, T, addressed(s, w.h.seg.getD(DecodeM::usualSeg(x.base())), x, b), n) {
+        address_at(w, T, n, x, b, c, a, s, Path::back(e), RmOk::mono(k, λ _ => Refl()))
+    }
 }

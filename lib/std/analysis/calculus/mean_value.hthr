@@ -6,13 +6,28 @@
 export import std::analysis::halves;
 
 namespace Deriv<K: OrderedField + Archimedean>({ d: K → Sort }, { f, p: K → K }) {
-    theorem mean_value({ m: K }, cv: Convex(d), hf: Deriv(d, f, p), bp: Bounded(d, p, m), { a, b: K }, da: d(a), db: d(b), ab: a <= b): |f(b) - f(a)| <= m * (b - a) {
+    theorem mean_value(
+        { m: K },
+        cv: Convex(d), hf: Deriv(d, f, p), bp: Bounded(d, p, m),
+        { a, b: K },
+        da: d(a), db: d(b),
+        ab: a <= b,
+    ): |f(b) - f(a)| <= m * (b - a) {
         have near: ∀ e: K, 0 < e → |f(b) - f(a)| <= (m + e) * (b - a) := λ e he => {
             let ⟨t, ht, error⟩ := hf(e, he);
-            by_halves(λ x y => |f(y) - f(x)| <= (m + e) * (y - x), ht, cv, λ x y dx dy xy short => {
-                have hw: |y - x| <= y - x := by linarith;
-                by linarith(error(x, y, y - x, ⟨dx, dy, hw⟩, short), bp.right(x, dx).mul(hw))
-            }, λ x y _ _ _ left right => by linarith(left, right), da, db, ab)
+            by_halves(
+                λ x y => |f(y) - f(x)| <= (m + e) * (y - x),
+                ht,
+                cv,
+                λ x y dx dy xy short => {
+                    have hw: |y - x| <= y - x := by linarith;
+                    by linarith(error(x, y, y - x, ⟨dx, dy, hw⟩, short), bp.right(x, dx).mul(hw))
+                },
+                λ x y _ _ _ left right => by linarith(left, right),
+                da,
+                db,
+                ab,
+            )
         };
         Bound::of_close(λ e he => {
             let ⟨v, pv, hv⟩ := K.small_factor(b - a, e);
@@ -30,7 +45,13 @@ namespace Deriv<K: OrderedField + Archimedean>({ d: K → Sort }, { f, p: K → 
         )⟩
     }
 
-    theorem mono(cv: Convex(d), hf: Deriv(d, f, p), hp: ∀ x: K, d(x) → 0 <= p(x), { a, b: K }, da: d(a), db: d(b), ab: a <= b): f(a) <= f(b) {
+    theorem mono(
+        cv: Convex(d), hf: Deriv(d, f, p),
+        hp: ∀ x: K, d(x) → 0 <= p(x),
+        { a, b: K },
+        da: d(a), db: d(b),
+        ab: a <= b,
+    ): f(a) <= f(b) {
         K.le_of_close(λ e he => {
             let ⟨v, pv, hv⟩ := K.small_factor(b - a, e);
             let ⟨t, ht, error⟩ := hf(v, pv);
@@ -41,7 +62,13 @@ namespace Deriv<K: OrderedField + Archimedean>({ d: K → Sort }, { f, p: K → 
         })
     }
 
-    theorem zero_const(cv: Convex(d), hf: Deriv(d, f, p), hp: ∀ x: K, d(x) → p(x) ≈ 0, { a, b: K }, da: d(a), db: d(b), ab: a <= b): f(a) ≈ f(b) {
+    theorem zero_const(
+        cv: Convex(d), hf: Deriv(d, f, p),
+        hp: ∀ x: K, d(x) → p(x) ≈ 0,
+        { a, b: K },
+        da: d(a), db: d(b),
+        ab: a <= b,
+    ): f(a) ≈ f(b) {
         have bp: Bounded(d, p, 0) := ⟨K.le_refl(0), λ x dx => by linarith(hp(x, dx))⟩;
         by linarith(hf.mean_value(cv, bp, da, db, ab))
     }
@@ -49,8 +76,7 @@ namespace Deriv<K: OrderedField + Archimedean>({ d: K → Sort }, { f, p: K → 
 
 // The function with the larger derivative ends up larger.
 theorem Deriv::compare<K: OrderedField + Archimedean>(
-    { d: K → Sort },
-    { f, g, p, q: K → K },
+    { d: K → Sort }, { f, g, p, q: K → K },
     cv: Convex(d),
     hf: Deriv(d, f, p),
     hg: Deriv(d, g, q),
@@ -60,8 +86,7 @@ theorem Deriv::compare<K: OrderedField + Archimedean>(
     db: d(b),
     ab: a <= b,
     start: f(a) <= g(a),
-): f(b) <= g(b)
-{
+): f(b) <= g(b) {
     have more: g(a) - f(a) <= g(b) - f(b) := hg.sub(hf).mono(cv, λ x dx => K.sub_nonneg(hpq(x, dx)), da, db, ab);
     by linarith
 }

@@ -5,7 +5,9 @@ import std::num::nat;
 import std::num::facts;
 
 namespace List {
-    theorem replaced_known<A>(xs: List<A>, i: ℕ, v: A, h: ∥i < xs.len()∥): put_at(xs, i, v, h).len() = xs.len() { len_put_at(xs, i, v, h) }
+    theorem replaced_known<A>(xs: List<A>, i: ℕ, v: A, h: ∥i < xs.len()∥): put_at(xs, i, v, h).len() = xs.len() {
+        len_put_at(xs, i, v, h)
+    }
 
     theorem take_known<A>(xs: List<A>, n: ℕ): xs.take(n).len() = min(n, xs.len()) {
         match xs generalizing (n) {
@@ -17,7 +19,7 @@ namespace List {
                 0 => Refl(),
                 i + 1 => calc {
                     Succ(rest.take(i).len()) == Succ(min(i, rest.len())) := by rw(ih(i)),
-                    == min(Succ(i), Succ(rest.len())) := by omega,
+                    _ == min(Succ(i), Succ(rest.len())) := by omega,
                 },
             },
         }
@@ -30,7 +32,7 @@ namespace List {
                 0 => Refl(),
                 i + 1 => calc {
                     rest.drop(i).len() == rest.len() - i := ih(i),
-                    == Succ(rest.len()) - Succ(i) := by omega,
+                    _ == Succ(rest.len()) - Succ(i) := by omega,
                 },
             },
         }

@@ -37,7 +37,7 @@ record Gprs {
     r12: Bits(64),
     r13: Bits(64),
     r14: Bits(64),
-    r15: Bits(64)
+    r15: Bits(64),
 }
 
 namespace Gprs {
@@ -60,7 +60,7 @@ namespace Gprs {
             r13 => Some(g.r13),
             r14 => Some(g.r14),
             r15 => Some(g.r15),
-            _ => None
+            _ => None,
         }
     }
 }
@@ -74,7 +74,7 @@ record Kept {
     // How floating-point instructions round and what they do with exceptions and tiny numbers. The
     // view doesn't say which exceptions were raised.
     mxcsr: Mxcsr,
-    tiles: Tiles
+    tiles: Tiles,
 }
 
 record View {
@@ -84,7 +84,7 @@ record View {
     rip: Linear,
     mem: Bytewise,
     vec: Vecs,
-    kept: Kept
+    kept: Kept,
 }
 
 namespace Mxcsr {
@@ -93,7 +93,9 @@ namespace Mxcsr {
 }
 
 namespace Regs {
-    fn kept(r: Regs) → Kept { Kept(fsBase = r.fs.base, gsBase = r.gs.base, mask = r.mask, x87 = r.x87, mxcsr = r.mxcsr.settings(), tiles = r.tiles) }
+    fn kept(r: Regs) → Kept {
+        Kept(fsBase = r.fs.base, gsBase = r.gs.base, mask = r.mask, x87 = r.x87, mxcsr = r.mxcsr.settings(), tiles = r.tiles)
+    }
 
     // The registers with the switches of ordinary 64-bit user code:
     // - 64-bit mode at the lowest privilege, with paging on;
@@ -101,13 +103,15 @@ namespace Regs {
     // - no alignment checks (AC), and no tags in the upper bits of addresses (LAM, UAI);
     // - no shadow stack and no indirect-branch tracking for user code;
     // - no virtual interrupts and no user interrupts.
-    fn asUser(r: Regs) → Regs { r with { systemFlags = r.systemFlags with { tf = false, vm = false, ac = false, vif = false, vip = false }, cs = r.cs with { kind = SegmentKind::codeSegment(CodeSize::code64, true, false) }, cpl = Segment::ring3, cr0 = r.cr0 with { pe = true, pg = true }, cr3 = r.cr3 with { lamU57 = false, lamU48 = false }, cr4 = r.cr4 with { pae = true, lamSup = false, uintr = false }, efer = r.efer with { lma = true, lme = true, uaie = false }, debug = r.debug with { dr7 = r.debug.dr7 with { enables = bv(0, 8) } }, cet = r.cet with { user = r.cet.user with { shStkEn = false, endbrEn = false } }, interruptShadow = InterruptShadow::none, breakpointDue = PendingBreakpoint::no, busLockDue = false } }
+    fn asUser(r: Regs) → Regs {
+        r with { systemFlags = r.systemFlags with { tf = false, vm = false, ac = false, vif = false, vip = false }, cs = r.cs with { kind = SegmentKind::codeSegment(CodeSize::code64, true, false) }, cpl = Segment::ring3, cr0 = r.cr0 with { pe = true, pg = true }, cr3 = r.cr3 with { lamU57 = false, lamU48 = false }, cr4 = r.cr4 with { pae = true, lamSup = false, uintr = false }, efer = r.efer with { lma = true, lme = true, uaie = false }, debug = r.debug with { dr7 = r.debug.dr7 with { enables = bv(0, 8) } }, cet = r.cet with { user = r.cet.user with { shStkEn = false, endbrEn = false } }, interruptShadow = InterruptShadow::none, breakpointDue = PendingBreakpoint::no, busLockDue = false }
+    }
 }
 
 // The registers are those of ordinary user code, outside a virtual machine as the model sees it.
 record InUser(r: Regs) {
     switches: r = Regs::asUser(r),
-    host: r.virt.inGuest() = false
+    host: r.virt.inGuest() = false,
 }
 
 // The saved registers `r` are the view's.
@@ -117,5 +121,5 @@ record View::Registers(v: View, r: Regs) {
     flags: r.flags = v.flags,
     rip: r.rip = v.rip,
     vec: Vecs::Are(r.vec, v.vec),
-    kept: Regs::kept(r) = v.kept
+    kept: Regs::kept(r) = v.kept,
 }

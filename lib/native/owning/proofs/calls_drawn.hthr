@@ -5,68 +5,89 @@ namespace Native {
     namespace Owning {
         namespace Outline {
             // # What is lent
+
             struct Known_lent(g: Values, s: Places::State, K: Lended, us: List<Ty>, vs: Vals(us)) {
                 ps: List<Place>,
                 was: Thing,
                 places: Places_at(g, K.refs)(ps),
                 fine: Lendable(loans_of(ps)(K.ways), was),
                 from_: (K.refs = Nil<ℕ>) × (K.from = Nil<ℕ>) × (left_owners(us)(vs) = None<Thing>) ∨ Same_tree(s.tree, was) × (left_owners(us)(vs) = Some(lent(loans_of(ps)(K.ways), was))) × ∃ o: ℕ, (K.from = [o]) × Owners_at(g, o, was),
-                newest: (n: ℕ) → Places::has(K.was, n) → ∃ o: Thing, Owners_at(g, n, o) × Same_tree(s.tree, o)
+                newest: (n: ℕ) → Places::has(K.was, n) → ∃ o: Thing, Owners_at(g, n, o) × Same_tree(s.tree, o),
             }
 
-            theorem all_newest({ a: At }, { size: ℕ }, { g: Values }, { s: Places::State }, sh: Shown(a, size, g, s), n: ℕ, h: Places::has(newest_in(a.now), n)): ∃ o: Thing, Owners_at(g, n, o) × Same_tree(s.tree, o) { new_there(sh, n, newest_new(a.now, n, h)) }
+            theorem all_newest(
+                { a: At }, { size: ℕ }, { g: Values }, { s: Places::State },
+                sh: Shown(a, size, g, s),
+                n: ℕ,
+                h: Places::has(newest_in(a.now), n),
+            ): ∃ o: Thing, Owners_at(g, n, o) × Same_tree(s.tree, o) {
+                new_there(sh, n, newest_new(a.now, n, h))
+            }
 
-            theorem known_lent({ a: At }, { size: ℕ }, { g: Values }, { s: Places::State }, sh: Shown(a, size, g, s), us: List<Ty>, vs: Vals(us), K: Lended, m: Option<ℕ>, l: Option<Thing>, b: Given_back(g, m, l), l_: left_owners(us)(vs) = l): lended(a, m) = Some(K) → Known_lent(g, s, K, us, vs) {
+            theorem known_lent(
+                { a: At }, { size: ℕ }, { g: Values }, { s: Places::State },
+                sh: Shown(a, size, g, s),
+                us: List<Ty>, vs: Vals(us), K: Lended, m: Option<ℕ>, l: Option<Thing>,
+                b: Given_back(g, m, l),
+                l_: left_owners(us)(vs) = l,
+            ): lended(a, m) = Some(K) → Known_lent(g, s, K, us, vs) {
                 match b generalizing (l_) {
-                    none => λ d => Places::along(λ(K: Lended) => Known_lent(g, s, K, us, vs), Option::some_inj(_, _, d), Known_lent::mk([], Thing::end, Refl(), (), Inl((Refl(), (Refl(), l_))), λ n h => all_newest(sh, n, h))),
+                    none =>
+                        λ d => Places::along(λ(K: Lended) => Known_lent(g, s, K, us, vs), Option::some_inj(_, _, d), Known_lent::mk([], Thing::end, Refl(), (), Inl((Refl(), (Refl(), l_))), λ n h => all_newest(sh, n, h))),
                     one(n, o, there_) => {
                         let on: (i: Is) → is_at(a, n) = i → (match i {
-                            seen(refs, ways, o) => Places::on_side(is_new(a.now, o), Some(Lended::mk(refs, ways, [o], newest_in(a.now))), None),
-                            _ => None
+                            seen(refs, ways, o) =>
+                                Places::on_side(is_new(a.now, o), Some(Lended::mk(refs, ways, [o], newest_in(a.now))), None),
+                            _ => None,
                         }) = Some(K) → Known_lent(g, s, K, us, vs) := λ i => match i {
                             seen(refs, ways, o0) => λ i d => {
                                 match new: is_new(a.now, o0) {
                                     false => Option::none_ne_some(K, d, _),
                                     true => {
-                                        let it: Right(Is::seen(refs, ways, o0), Value::mk(all(), o), g, s.regs(n)) := Places::along(λ(i: Is) => Right(i, Value::mk(all(), o), g, s.regs(n)), i, sh.values(n, _, there_));
+                                        let it: Right(Is::seen(refs, ways, o0), Value::mk(all(), o), g, s.regs(n)) :=
+                                            Places::along(λ(i: Is) => Right(i, Value::mk(all(), o), g, s.regs(n)), i, sh.values(n, _, there_));
                                         let ⟨ps, ⟨was, h⟩⟩ := it;
                                         let ⟨w, tree⟩ := new_there(sh, o0, new);
                                         have w_: w = was := owners_inj(one_value(g, o0, tree.fst, h.snd.fst));
-                                        have lent_: left_owners(us)(vs) = Some(lent(loans_of(ps)(ways), was)) := l_.trans(Places::mapped(Some::<Thing>, owners_inj(h.snd.snd.fst)));
+                                        have lent_: left_owners(us)(vs) = Some(lent(loans_of(ps)(ways), was)) :=
+                                            l_.trans(Places::mapped(Some::<Thing>, owners_inj(h.snd.snd.fst)));
                                         Places::along(λ(K: Lended) => Known_lent(g, s, K, us, vs), Option::some_inj(_, _, d), Known_lent::mk(ps, was, h.fst, h.snd.snd.snd, Inr((Places::along(Same_tree(s.tree), w_, tree.snd), (lent_, ⟨o0, (Refl(), h.snd.fst)⟩))), λ n h => all_newest(sh, n, h)))
-                                    }
+                                    },
                                 }
                             },
-                            _ => λ _ d => Option::none_ne_some(K, d, _)
+                            _ => λ _ d => Option::none_ne_some(K, d, _),
                         };
                         on(_, Refl())
-                    }
+                    },
                 }
             }
 
             // ## Everything lent is a cell that is there
+
             fn is_some_cell(c: Places::Cell) → Bool {
                 match c {
                     none => false,
-                    _ => true
+                    _ => true,
                 }
             }
 
-            theorem some_cell(c: Places::Cell, h: is_some_cell(c), e: c = Places::Cell::none): Empty { impossible_ft(Places::mapped(is_some_cell, e).symm.trans(h)) }
+            theorem some_cell(c: Places::Cell, h: is_some_cell(c), e: c = Places::Cell::none): Empty {
+                impossible_ft(Places::mapped(is_some_cell, e).symm.trans(h))
+            }
 
             theorem cell_there(t: Thing, h: One_cell(t)): cell_of(t) = Places::Cell::none → Empty {
                 match t {
                     ref(_, p) => match p {
                         None => λ e => some_cell(_, Refl(), e),
-                        Some(_) => λ e => some_cell(_, Refl(), e)
+                        Some(_) => λ e => some_cell(_, Refl(), e),
                     },
                     node(cells) => match cells {
                         beside(_, _) => λ e => some_cell(_, Refl(), e),
-                        _ => false_elim(h)
+                        _ => false_elim(h),
                     },
                     end => false_elim(h),
                     beside(_, _) => false_elim(h),
-                    _ => λ e => some_cell(_, Refl(), e)
+                    _ => λ e => some_cell(_, Refl(), e),
                 }
             }
 
@@ -74,54 +95,90 @@ namespace Native {
                 match t {
                     node(cells) => match cells {
                         beside(_, _) => (),
-                        _ => false_elim(h)
+                        _ => false_elim(h),
                     },
                     end => false_elim(h),
                     beside(_, _) => false_elim(h),
-                    _ => ()
+                    _ => (),
                 }
             }
 
-            theorem theirs_there(t: Places::Tree, o: Thing, tree: Same_tree(t, o), ps: List<Place>, Q: Thing → Sort): (ways: List<How>) → Each(loans_of(ps)(ways), λ p => Native::Owning::Is(o, p, λ t => One_cell(t) × Q(t))) → Theirs(t, ps) {
+            theorem theirs_there(t: Places::Tree, o: Thing, tree: Same_tree(t, o), ps: List<Place>, Q: Thing → Sort):
+                (ways: List<How>)
+                    → Each(loans_of(ps)(ways), λ p => Native::Owning::Is(o, p, λ t => One_cell(t) × Q(t)))
+                    → Theirs(t, ps)
+            {
                 match ps {
                     [] => λ _ _ => (),
-                    [p, .._] with (ih) => λ ways h => (λ c e no => {
-                        have it := h.fst;
-                        rw(e) in it;
-                        cell_there(it.snd.witness, it.snd.proof.snd.fst, Eq::trans(tree(c).trans(tree_at(o, _, c, it.fst, it.snd.proof.fst)), no))
-                    }, ih(Places::Short::tail(ways), h.snd))
+                    [p, .._] with (ih) => λ ways h => (
+                        λ c e no => {
+                            have it := h.fst;
+                            rw(e) in it;
+                            cell_there(it.snd.witness, it.snd.proof.snd.fst, Eq::trans(tree(c).trans(tree_at(o, _, c, it.fst, it.snd.proof.fst)), no))
+                        },
+                        ih(Places::Short::tail(ways), h.snd),
+                    ),
                 }
             }
 
-            theorem lent_there(ps: List<Loan>, o: Thing, fine: Lendable(ps, o), S: ℕ → Places::Cell, h: Spots(S, ps)(0), t: Places::Tree, tree: (c: Places::Path) → t(c) = tree_of(o)(c), j: ℕ, low: j < ps.len()): Places::There(Places::inside(ps.len(), S, t), [j]) {
+            theorem lent_there(
+                ps: List<Loan>, o: Thing,
+                fine: Lendable(ps, o),
+                S: ℕ → Places::Cell,
+                h: Spots(S, ps)(0),
+                t: Places::Tree,
+                tree: (c: Places::Path) → t(c) = tree_of(o)(c),
+                j: ℕ,
+                low: j < ps.len(),
+            ): Places::There(Places::inside(ps.len(), S, t), [j]) {
                 λ no => {
                     let T := thing_lent(S, ps, h, o, fine, j, low);
-                    have there_: tree_of(lent(ps, o))([j]) = cell_of(renamed(inward(ps), T.thing)) := Places::mapped(cell_if, lent_find(ps, o, j, T.one.loan, T.one.there).trans(Places::mapped(λ(x: Thing) => Some(renamed(inward(ps), x)), T.seen)));
+                    have there_: tree_of(lent(ps, o))([j]) = cell_of(renamed(inward(ps), T.thing)) :=
+                        Places::mapped(cell_if, lent_find(ps, o, j, T.one.loan, T.one.there).trans(Places::mapped(λ(x: Thing) => Some(renamed(inward(ps), x)), T.seen)));
                     cell_there(_, renamed_cell(inward(ps), T.thing, T.cell), there_.symm.trans(Eq::trans(goes_in(S, ps, h, o, fine, t, tree, [j]), no)))
                 }
             }
 
             // # The call
-            fn results_at(free, count: ℕ) → List<ℕ × ℕ> { [(free, 0), ..from_on(0, count).map(λ i => (Succ(Succ(free)) + i, Succ(i)))] }
+
+            fn results_at(free, count: ℕ) → List<ℕ × ℕ> {
+                [(free, 0), ..from_on(0, count).map(λ i => (Succ(Succ(free)) + i, Succ(i)))]
+            }
 
             theorem not_up(free, r, i: ℕ, low: r < free, e: r = Succ(Succ(free)) + i): Empty { by omega }
 
-            theorem not_picked(free, r: ℕ, low: r < free, from, count: ℕ): Places::pick(from_on(from, count).map(λ i => (Succ(Succ(free)) + i, Succ(i))), r) = None<ℕ> {
+            theorem not_picked(free, r: ℕ, low: r < free, from, count: ℕ):
+                Places::pick(from_on(from, count).map(λ i => (Succ(Succ(free)) + i, Succ(i))), r) = None<ℕ>
+            {
                 match count generalizing (from) {
                     0 => Refl(),
-                    count + 1 with (ih) => Places::side_false(same(r, Succ(Succ(free)) + from), _, _, Places::by_reg(r, Succ(Succ(free)) + from, λ(b: Bool) => b = false, λ e => false_elim(not_up(free, r, from, low, e)), λ _ => Refl())).trans(ih(Succ(from)))
+                    count + 1 with (ih) =>
+                        Places::side_false(same(r, Succ(Succ(free)) + from), _, _, Places::by_reg(r, Succ(Succ(free)) + from, λ(b: Bool) => b = false, λ e => false_elim(not_up(free, r, from, low, e)), λ _ => Refl())).trans(ih(Succ(from))),
                 }
             }
 
-            theorem not_picked_low(free, r, count: ℕ, low: r < free): Places::pick(results_at(free, count), r) = None<ℕ> { Places::side_false(same(r, free), _, _, Places::by_reg(r, free, λ(b: Bool) => b = false, λ e => false_elim(not_here(r, free, low, e)), λ _ => Refl())).trans(not_picked(free, r, low, 0, count)) }
+            theorem not_picked_low(free, r, count: ℕ, low: r < free):
+                Places::pick(results_at(free, count), r) = None<ℕ>
+            {
+                Places::side_false(same(r, free), _, _, Places::by_reg(r, free, λ(b: Bool) => b = false, λ e => false_elim(not_here(r, free, low, e)), λ _ => Refl())).trans(not_picked(free, r, low, 0, count))
+            }
 
             theorem same_itself(n: ℕ): same(n, n) { same_self(n) }
 
-            theorem picked_first(free, count: ℕ): Places::pick(results_at(free, count), free) = Some(0) { Places::side_true(same(free, free), _, _, same_itself(free)) }
+            theorem picked_first(free, count: ℕ): Places::pick(results_at(free, count), free) = Some(0) {
+                Places::side_true(same(free, free), _, _, same_itself(free))
+            }
 
-            theorem later_one(free, from, i: ℕ, e: Succ(Succ(free)) + (Succ(from) + i) = Succ(Succ(free)) + from): Empty { by omega }
+            theorem later_one(
+                free, from, i: ℕ,
+                e: Succ(Succ(free)) + (Succ(from) + i) = Succ(Succ(free)) + from,
+            ): Empty {
+                by omega
+            }
 
-            theorem picked_from(free, i, count, from: ℕ, low: i < count): Places::pick(from_on(from, count).map(λ i => (Succ(Succ(free)) + i, Succ(i))), Succ(Succ(free)) + (from + i)) = Some(Succ(from + i)) {
+            theorem picked_from(free, i, count, from: ℕ, low: i < count):
+                Places::pick(from_on(from, count).map(λ i => (Succ(Succ(free)) + i, Succ(i))), Succ(Succ(free)) + (from + i)) = Some(Succ(from + i))
+            {
                 match count generalizing (from, i, low) {
                     0 => false_elim(no_low(i, low)),
                     count + 1 with (ih) => match i {
@@ -132,17 +189,23 @@ namespace Native {
                         i + 1 => {
                             rw(next_sum(from, i));
                             Places::side_false(_, _, _, Places::by_reg(Succ(Succ(free)) + (Succ(from) + i), Succ(Succ(free)) + from, λ(b: Bool) => b = false, λ e => false_elim(later_one(free, from, i, e)), λ _ => Refl())).trans(ih(i, Succ(from), less_one(i, count, low)))
-                        }
-                    }
+                        },
+                    },
                 }
             }
 
             theorem not_tag_reg(free, i: ℕ, e: Succ(Succ(free)) + i = free): Empty { by omega }
 
-            theorem picked_result(free, i, count: ℕ, low: i < count): Places::pick(results_at(free, count), Succ(Succ(free)) + i) = Some(Succ(i)) { Places::side_false(same(Succ(Succ(free)) + i, free), _, _, Places::by_reg(Succ(Succ(free)) + i, free, λ(b: Bool) => b = false, λ e => false_elim(not_tag_reg(free, i, e)), λ _ => Refl())).trans(picked_from(free, i, count, 0, low)) }
+            theorem picked_result(free, i, count: ℕ, low: i < count):
+                Places::pick(results_at(free, count), Succ(Succ(free)) + i) = Some(Succ(i))
+            {
+                Places::side_false(same(Succ(Succ(free)) + i, free), _, _, Places::by_reg(Succ(Succ(free)) + i, free, λ(b: Bool) => b = false, λ e => false_elim(not_tag_reg(free, i, e)), λ _ => Refl())).trans(picked_from(free, i, count, 0, low))
+            }
 
             // A register of the routine, for the caller.
-            fn handed(S: ℕ → Places::Cell, n: ℕ, c: Places::Cell) → Places::Cell { Places::outward(S, Places::still_ours(n, c)) }
+            fn handed(S: ℕ → Places::Cell, n: ℕ, c: Places::Cell) → Places::Cell {
+                Places::outward(S, Places::still_ours(n, c))
+            }
 
             struct Came_back(Z: Setting, f: Native::Routine, cs: List<Places::Code>, K: Lended, ps: List<Place>, size, free: ℕ, us: List<Ty>, vs: Vals(us), s: Places::State, r: Left(f.ways)) {
                 t: Places::State,
@@ -153,68 +216,100 @@ namespace Native {
                 which: t.regs(free) = handed(S, loans_of(ps)(K.ways).len(), v.regs(0)),
                 results: ∀ i < total(f.ways), t.regs(Succ(Succ(free)) + i) = handed(S, loans_of(ps)(K.ways).len(), v.regs(Succ(i))),
                 left: Left_by(Succ(total(f.ways)), first_owners(us)(from_on(0, us.len())), start_values(us, vs), v, f.ways)(0, 1, r),
-                tree: (q: Places::Path) → t.tree(q) = Places::grafted(loans_of(ps)(K.ways).len(), S, s.tree, (Places::without_own(loans_of(ps)(K.ways).len(), v)).tree)(q),
+                tree: (q: Places::Path) → t.tree(q) = Places::grafted(loans_of(ps)(K.ways).len(), S, s.tree, Places::without_own(loans_of(ps)(K.ways).len(), v).tree)(q),
                 spots: Spots(S, loans_of(ps)(K.ways))(0),
-                apart: Writes_apart(loans_of(ps)(K.ways))
+                apart: Writes_apart(loans_of(ps)(K.ways)),
             }
 
             theorem last_first(size, k, m, x: ℕ, h: x < size ∨ (size + k <= x) × (x < size + k + m)): x < size + k + m {
                 match h {
                     Inl(_) => by omega,
-                    Inr(two) => two.snd
+                    Inr(two) => two.snd,
                 }
             }
 
             // What the check knows, for the loans.
-            theorem hows_tail(hows: List<Places::Way>, j: ℕ): Places::at_or(Places::Short::tail(hows), Places::Way::write)(j) = Places::at_or(hows, Places::Way::write)(Succ(j)) {
+            theorem hows_tail(hows: List<Places::Way>, j: ℕ):
+                Places::at_or(Places::Short::tail(hows), Places::Way::write)(j) = Places::at_or(hows, Places::Way::write)(Succ(j))
+            {
                 match hows {
-                    _ => Refl()
+                    _ => Refl(),
                 }
             }
 
-            theorem loan_at(ps: List<Place>): (ways: List<How>) → (hows: List<Places::Way>) → (refs: List<ℕ>) → refs.len() = ps.len() → Same_ways(refs)(ways, hows) → (j: ℕ) → (l: Loan) → loans_of(ps)(ways).get(j) = Some(l) → l.reads = read_only(Places::at_or(hows, Places::Way::write)(j)) {
+            theorem loan_at(ps: List<Place>):
+                (ways: List<How>)
+                    → (hows: List<Places::Way>)
+                    → (refs: List<ℕ>)
+                    → refs.len() = ps.len()
+                    → Same_ways(refs)(ways, hows)
+                    → (j: ℕ)
+                    → (l: Loan)
+                    → loans_of(ps)(ways).get(j) = Some(l)
+                    → l.reads = read_only(Places::at_or(hows, Places::Way::write)(j))
+            {
                 match ps {
                     [] => λ _ _ _ _ _ _ l e => Option::none_ne_some(l, e, _),
                     [p, ..ps] with (ih) => λ ways hows refs many h j l => match refs {
                         [] => false_elim(zero_succ(_, many)),
                         [_, ..refs] => match j {
-                            0 => λ e => Places::mapped(λ(l: Loan) => l.reads, Option::some_inj(_, _, e).symm).trans(h.fst),
-                            j + 1 => λ e => ih(Places::Short::tail(ways), Places::Short::tail(hows), refs, pred_same(_, _, many), h.snd, j, l, e).trans(Places::mapped(read_only, hows_tail(hows, j)))
-                        }
-                    }
+                            0 =>
+                                λ e => Places::mapped(λ(l: Loan) => l.reads, Option::some_inj(_, _, e).symm).trans(h.fst),
+                            j + 1 =>
+                                λ e => ih(Places::Short::tail(ways), Places::Short::tail(hows), refs, pred_same(_, _, many), h.snd, j, l, e).trans(Places::mapped(read_only, hows_tail(hows, j))),
+                        },
+                    },
                 }
             }
 
-            theorem writes_apart(ps: List<Place>, ways: List<How>, hows: List<Places::Way>, refs: List<ℕ>, many: refs.len() = ps.len(), same_: Same_ways(refs)(ways, hows), c: Places::Call, s: Places::State, spots: Spots(Places::spots(s, c), loans_of(ps)(ways))(0), A: Lent_apart(hows, c, s)): Writes_apart(loans_of(ps)(ways)) {
+            theorem writes_apart(
+                ps: List<Place>, ways: List<How>, hows: List<Places::Way>, refs: List<ℕ>,
+                many: refs.len() = ps.len(),
+                same_: Same_ways(refs)(ways, hows),
+                c: Places::Call, s: Places::State,
+                spots: Spots(Places::spots(s, c), loans_of(ps)(ways))(0),
+                A: Lent_apart(hows, c, s),
+            ): Writes_apart(loans_of(ps)(ways)) {
                 λ i j a b p q no at_i at_j p_ q_ w => {
                     let S := Places::spots(s, c);
                     let spot: (k: ℕ) → (l: Loan) → (z: Places::Path) → loans_of(ps)(ways).get(k) = Some(l) → l.at = Some(z) → S(k) = Places::Cell::ref(z) := λ k l z e at_ => match below_or_ge(k, loans_of(ps)(ways).len()) {
                         Inl(low) => {
                             let one := lent_one(S, loans_of(ps)(ways))(0, spots, k, low);
-                            have z_: one.at = z := Option::some_inj(_, _, Eq::trans(one.is_, Places::mapped(λ(l: Loan) => l.at, Option::some_inj(_, _, one.there.symm.trans(e))).trans(at_)));
+                            have z_: one.at = z :=
+                                Option::some_inj(_, _, Eq::trans(one.is_, Places::mapped(λ(l: Loan) => l.at, Option::some_inj(_, _, one.there.symm.trans(e))).trans(at_)));
                             Places::mapped(S, no_zero(k)).trans(one.spot.trans(Places::mapped(Places::Cell::ref, z_)))
                         },
-                        Inr(high) => Option::none_ne_some(l, Eq::trans(none_past(loans_of(ps)(ways))(k, high), e), _)
+                        Inr(high) => Option::none_ne_some(l, Eq::trans(none_past(loans_of(ps)(ways))(k, high), e), _),
                     };
                     A.apart(i, j, p, q, no, spot(i, a, p, at_i, p_), spot(j, b, q, at_j, q_), Eq::trans(loan_at(ps)(ways, hows, refs, many, same_, i, a, at_i), w))
                 }
             }
 
             // ## Putting it together
-            theorem all_there_(g: Values, s: Places::State, K: Lended, us: List<Ty>, vs: Vals(us), k: Known_lent(g, s, K, us, vs)): Theirs(s.tree, k.ps) {
+
+            theorem all_there_(
+                g: Values, s: Places::State, K: Lended, us: List<Ty>, vs: Vals(us), k: Known_lent(g, s, K, us, vs),
+            ): Theirs(s.tree, k.ps) {
                 match k.from_ {
                     Inl(h) => {
                         have at_ := k.places;
                         rw(h.fst) in at_;
                         Places::along(Theirs(s.tree), Eq::symm(at_), ())
                     },
-                    Inr(h) => theirs_there(s.tree, k.was, h.fst, k.ps, _)(K.ways, k.fine)
+                    Inr(h) => theirs_there(s.tree, k.was, h.fst, k.ps, _)(K.ways, k.fine),
                 }
             }
 
-            fn call_of(f: Native::Routine, regs: List<ℕ>, size, free: ℕ) → Places::Call { Places::Call::mk(Succ(Succ(f.name)), regs, [], from_on(size, f.params.len()), results_at(free, total(f.ways))) }
+            fn call_of(f: Native::Routine, regs: List<ℕ>, size, free: ℕ) → Places::Call {
+                Places::Call::mk(Succ(Succ(f.name)), regs, [], from_on(size, f.params.len()), results_at(free, total(f.ways)))
+            }
 
-            theorem into_kept(u: Ty, k: Numeric(u), v: Val(u), n: ℕ, S: ℕ → Places::Cell, c: Places::Cell, h: Kept(u)(v)(c)): Kept(u)(v)(Places::into(n, S, c)) {
+            theorem into_kept(
+                u: Ty,
+                k: Numeric(u),
+                v: Val(u), n: ℕ, S: ℕ → Places::Cell, c: Places::Cell,
+                h: Kept(u)(v)(c),
+            ): Kept(u)(v)(Places::into(n, S, c)) {
                 have e := number_kept(u, k, v, c, h);
                 rw(e);
                 kept_number(u, k, v)
@@ -230,57 +325,108 @@ namespace Native {
                     [] => Option::none_ne_some(a, e, _),
                     [_, .._] with (ih) => match j {
                         0 => first_low(_),
-                        j + 1 => next_low(_, _, ih(j, e))
-                    }
+                        j + 1 => next_low(_, _, ih(j, e)),
+                    },
                 }
             }
 
-            theorem lent_as(c: Places::Call, j: ℕ, v: Places::Cell, no: Places::is_slice(c, j) = false, h: Places::A_ref(v)): Places::Lent_as(c, j, v) {
+            theorem lent_as(
+                c: Places::Call, j: ℕ, v: Places::Cell,
+                no: Places::is_slice(c, j) = false,
+                h: Places::A_ref(v),
+            ): Places::Lent_as(c, j, v) {
                 let on: (b: Bool) → b = false → match b {
                     true => Places::A_part(v),
-                    false => Places::A_ref(v)
+                    false => Places::A_ref(v),
                 } := λ b => match b {
                     true => λ e => impossible_tf(e),
-                    false => λ _ => h
+                    false => λ _ => h,
                 };
                 on(_, no)
             }
 
-            theorem lends_right(c: Places::Call, s: Places::State, ps: List<Loan>, slices: c.slices = Nil<ℕ>, many: c.lent.len() = ps.len(), spots: Spots(Places::spots(s, c), ps)(0)): Places::Lends(c, s) {
+            theorem lends_right(
+                c: Places::Call, s: Places::State, ps: List<Loan>,
+                slices: c.slices = Nil<ℕ>,
+                many: c.lent.len() = ps.len(),
+                spots: Spots(Places::spots(s, c), ps)(0),
+            ): Places::Lends(c, s) {
                 Places::Lends::mk(λ j a e => {
-                    have no: Places::is_slice(c, j) = false := Places::mapped(λ(xs: List<ℕ>) => Places::has(xs, j), slices);
-                    let one := lent_one(Places::spots(s, c), ps)(0, spots, j, eq_subst_l(λ(n: ℕ) => j < n, many, arg_low(c.lent, j, a, e)));
-                    let it: Places::A_ref(s.regs(a)) := ⟨one.at, Places::mapped(Places::lent_value(s.regs), e).symm.trans(Places::mapped(Places::spots(s, c), no_zero(j)).trans(one.spot))⟩;
+                    have no: Places::is_slice(c, j) = false :=
+                        Places::mapped(λ(xs: List<ℕ>) => Places::has(xs, j), slices);
+                    let one :=
+                        lent_one(Places::spots(s, c), ps)(0, spots, j, eq_subst_l(λ(n: ℕ) => j < n, many, arg_low(c.lent, j, a, e)));
+                    let it: Places::A_ref(s.regs(a)) :=
+                        ⟨one.at, Places::mapped(Places::lent_value(s.regs), e).symm.trans(Places::mapped(Places::spots(s, c), no_zero(j)).trans(one.spot))⟩;
                     lent_as(c, j, s.regs(a), no, it)
                 })
             }
 
-            theorem begins_right({ a: At }, { size: ℕ }, { g: Values }, { s0: Places::State }, sh: Shown(a, size, g, s0), K: Lended, us: List<Ty>, xs: List<ℕ>, vs: Vals(us), args_: Args(g, us)(xs, vs), k: Known_lent(g, s0, K, us, vs), ok: args(a, K.refs, us)(0, xs) = None<Not>, some: All_some(k.ps), c: Places::Call, s: Places::State, tree: s.tree = s0.tree, passed_: c.passed = from_on(size, us.len()), many: Places::count(c) = loans_of(k.ps)(K.ways).len(), words: Words_from(s.regs, size, us, vs), spots: Spots(Places::spots(s, c), loans_of(k.ps)(K.ways))(0)): Begins(us, vs, Places::enter(c, s)) {
+            theorem begins_right(
+                { a: At }, { size: ℕ }, { g: Values }, { s0: Places::State },
+                sh: Shown(a, size, g, s0),
+                K: Lended, us: List<Ty>, xs: List<ℕ>, vs: Vals(us),
+                args_: Args(g, us)(xs, vs),
+                k: Known_lent(g, s0, K, us, vs),
+                ok: args(a, K.refs, us)(0, xs) = None<Not>,
+                some: All_some(k.ps),
+                c: Places::Call, s: Places::State,
+                tree: s.tree = s0.tree,
+                passed_: c.passed = from_on(size, us.len()),
+                many: Places::count(c) = loans_of(k.ps)(K.ways).len(),
+                words: Words_from(s.regs, size, us, vs),
+                spots: Spots(Places::spots(s, c), loans_of(k.ps)(K.ways))(0),
+            ): Begins(us, vs, Places::enter(c, s)) {
                 let S := Places::spots(s, c);
                 let ps := loans_of(k.ps)(K.ways);
-                have inside_: (Places::enter(c, s)).tree = Places::inside(ps.len(), S, s0.tree) := Places::mapped(λ(n: ℕ) => Places::inside(n, S, s.tree), many).trans(Places::mapped(Places::inside(ps.len(), S), tree));
-                have refs_: K.refs.len() = ps.len() := Eq::trans(as_many_places(g, K.refs)(k.ps, k.places), as_many_loans(k.ps)(K.ways));
-                let there_: ∀ j < K.refs.len(), Places::There((Places::enter(c, s)).tree, [j]) := λ j low => match k.from_ {
+                have inside_: Places::enter(c, s).tree = Places::inside(ps.len(), S, s0.tree) :=
+                    Places::mapped(λ(n: ℕ) => Places::inside(n, S, s.tree), many).trans(Places::mapped(Places::inside(ps.len(), S), tree));
+                have refs_: K.refs.len() = ps.len() :=
+                    Eq::trans(as_many_places(g, K.refs)(k.ps, k.places), as_many_loans(k.ps)(K.ways));
+                let there_: ∀ j < K.refs.len(), Places::There(Places::enter(c, s).tree, [j]) := λ j low => match k.from_ {
                     Inl(h) => false_elim(nothing_low(j, K.refs, h.fst, low)),
-                    Inr(h) => Places::along(λ(t: Places::Tree) => Places::There(t, [j]), inside_, lent_there(ps, k.was, k.fine, S, spots, s0.tree, h.fst, j, eq_subst_l(λ(n: ℕ) => j < n, refs_, low)))
+                    Inr(h) =>
+                        Places::along(λ(t: Places::Tree) => Places::There(t, [j]), inside_, lent_there(ps, k.was, k.fine, S, spots, s0.tree, h.fst, j, eq_subst_l(λ(n: ℕ) => j < n, refs_, low))),
                 };
-                Begins::mk(λ i v e n => {
-                    have at_: Places::arg(c.passed, i) = Some(size + i) := Places::mapped(λ(xs: List<ℕ>) => Places::arg(xs, i), passed_).trans(arg_from(size, i, us.len(), value_low(us)(vs, i, v, e)));
-                    Places::along(Kept(v.ty)(v.val), Places::mapped(λ(o: Option<ℕ>) => Places::from_arg(o, Places::Cell::none, λ a => Places::into(Places::count(c), S, s.regs(a))), at_).symm, into_kept(v.ty, n, v.val, Places::count(c), S, _, words(i, v, e, n)))
-                }, (args_right(sh, K.refs, k.ps, k.places, some, _, there_, us)(0, xs, vs, args_, ok)).fst, λ o e => match k.from_ {
-                    Inl(h) => Option::none_ne_some(o, Eq::trans(h.snd.snd, e), _),
-                    Inr(h) => {
-                        have o_: lent(ps, k.was) = o := Option::some_inj(_, _, Eq::trans(h.snd.fst, e));
-                        rw(-o_);
-                        rw(inside_);
-                        λ q => goes_in(S, ps, spots, k.was, k.fine, s0.tree, h.fst, q)
-                    }
-                })
+                Begins::mk(
+                    λ i v e n => {
+                        have at_: Places::arg(c.passed, i) = Some(size + i) :=
+                            Places::mapped(λ(xs: List<ℕ>) => Places::arg(xs, i), passed_).trans(arg_from(size, i, us.len(), value_low(us)(vs, i, v, e)));
+                        Places::along(Kept(v.ty)(v.val), Places::mapped(λ(o: Option<ℕ>) => Places::from_arg(o, Places::Cell::none, λ a => Places::into(Places::count(c), S, s.regs(a))), at_).symm, into_kept(v.ty, n, v.val, Places::count(c), S, _, words(i, v, e, n)))
+                    },
+                    args_right(sh, K.refs, k.ps, k.places, some, _, there_, us)(0, xs, vs, args_, ok).fst,
+                    λ o e => match k.from_ {
+                        Inl(h) => Option::none_ne_some(o, Eq::trans(h.snd.snd, e), _),
+                        Inr(h) => {
+                            have o_: lent(ps, k.was) = o := Option::some_inj(_, _, Eq::trans(h.snd.fst, e));
+                            rw(-o_);
+                            rw(inside_);
+                            λ q => goes_in(S, ps, spots, k.was, k.fine, s0.tree, h.fst, q)
+                        },
+                    },
+                )
             }
 
             theorem low_enough(size, k, n, i: ℕ, h: i < k): size + i < size + k { by omega }
 
-            theorem call_runs(Z: Setting, { a: At }, { size: ℕ }, { g: Values }, { s: Places::State }, sh: Shown(a, size, g, s), f: Native::Routine, known: Z.known(f), K: Lended, xs: List<ℕ>, vs: Vals(f.params), args_: Args(g, f.params)(xs, vs), k: Known_lent(g, s, K, f.params, vs), places: no_places(a, K.refs) = None<Not>, ok: args(a, K.refs, f.params)(0, xs) = None<Not>, l: Lent, lent_: all_lent(a, K.ways, K.refs)(Z.hows(f.name), size + f.params.len()) = Lending::ok(l), rest: List<Places::Code>, allowed: All_allowed(Z.language, Z.at_calls, passed(f.params)(size, xs) ++ l.code ++ [Places::Code::call(call_of(f, l.regs, size, size + f.params.len() + K.refs.len())), ..rest])(s), r: Left(f.ways), did: Z.does_(f, vs, r)): Came_back(Z, f, passed(f.params)(size, xs) ++ l.code ++ [Places::Code::call(call_of(f, l.regs, size, size + f.params.len() + K.refs.len()))], K, k.ps, size, size + f.params.len() + K.refs.len(), f.params, vs, s, r) {
+            theorem call_runs(
+                Z: Setting, { a: At }, { size: ℕ }, { g: Values }, { s: Places::State },
+                sh: Shown(a, size, g, s),
+                f: Native::Routine,
+                known: Z.known(f),
+                K: Lended, xs: List<ℕ>, vs: Vals(f.params),
+                args_: Args(g, f.params)(xs, vs),
+                k: Known_lent(g, s, K, f.params, vs),
+                places: no_places(a, K.refs) = None<Not>,
+                ok: args(a, K.refs, f.params)(0, xs) = None<Not>, l: Lent,
+                lent_: all_lent(a, K.ways, K.refs)(Z.hows(f.name), size + f.params.len()) = Lending::ok(l),
+                rest: List<Places::Code>,
+                allowed: All_allowed(Z.language, Z.at_calls, passed(f.params)(size, xs) ++ l.code ++ [Places::Code::call(call_of(f, l.regs, size, size + f.params.len() + K.refs.len())), ..rest])(s),
+                r: Left(f.ways),
+                did: Z.does_(f, vs, r),
+            ):
+                Came_back(Z, f, passed(f.params)(size, xs) ++ l.code ++ [Places::Code::call(call_of(f, l.regs, size, size + f.params.len() + K.refs.len()))], K, k.ps, size, size + f.params.len() + K.refs.len(), f.params, vs, s, r)
+            {
                 let us := f.params;
                 let S0 := Z.speaks;
                 let L := Z.language;
@@ -289,26 +435,47 @@ namespace Native {
                 let c := call_of(f, l.regs, size, free);
                 let some := lendable_some(k.ps, _, λ p h => is_some_(k.was, _, p, h))(K.ways, k.fine);
                 let no_tree: Places::Tree := λ _ => Places::Cell::num(0);
-                let words := (args_right(sh, K.refs, k.ps, k.places, some, no_tree, λ _ _ e => some_cell(_, Refl(), e), us)(0, xs, vs, args_, ok)).snd;
+                let words :=
+                    args_right(sh, K.refs, k.ps, k.places, some, no_tree, λ _ _ e => some_cell(_, Refl(), e), us)(0, xs, vs, args_, ok).snd;
                 let P := passed_right(S0, sh, us)(size, xs, vs, s, le_refl(size), λ _ _ => Refl(), args_, words);
                 let s1 := Places::State::mk(P.regs, s.tree);
-                let R := lent_right(S0, sh, K.refs)(K.ways, Z.hows(f.name), size + us.len(), k.ps, l, s1, first_le(size, us.len()), P.low, k.places, places, all_there_(g, s, K, us, vs, k), lent_);
+                let R :=
+                    lent_right(S0, sh, K.refs)(K.ways, Z.hows(f.name), size + us.len(), k.ps, l, s1, first_le(size, us.len()), P.low, k.places, places, all_there_(g, s, K, us, vs, k), lent_);
                 let s2 := Places::State::mk(R.regs, s.tree);
                 let S := Places::spots(s2, c);
-                let spots := spots_right(R.regs, S, l.regs)(k.ps, K.ways, 0, λ i => Places::mapped(S, no_zero(i)), R.places, some);
-                have many: Places::count(c) = ps.len() := as_many_regs(R.regs, l.regs)(k.ps, R.places).trans(as_many_loans(k.ps)(K.ways).symm);
-                let at_call := (allowed_on(L, Z.at_calls, l.code, _)(s1, s2, allowed_on(L, Z.at_calls, passed(us)(size, xs), _)(s, s1, allowed, P.runs), R.runs)).fst;
-                let words2: Words_from(R.regs, size, us, vs) := λ i v e n => Places::along(Kept(v.ty)(v.val), R.low(size + i, low_enough(size, us.len(), 0, i, value_low(us)(vs, i, v, e))), P.words(i, v, e, n));
-                let B := begins_right(sh, K, us, xs, vs, args_, k, ok, some, c, s2, Refl(), Refl(), many, words2, spots);
+                let spots :=
+                    spots_right(R.regs, S, l.regs)(k.ps, K.ways, 0, λ i => Places::mapped(S, no_zero(i)), R.places, some);
+                have many: Places::count(c) = ps.len() :=
+                    as_many_regs(R.regs, l.regs)(k.ps, R.places).trans(as_many_loans(k.ps)(K.ways).symm);
+                let at_call :=
+                    allowed_on(L, Z.at_calls, l.code, _)(s1, s2, allowed_on(L, Z.at_calls, passed(us)(size, xs), _)(s, s1, allowed, P.runs), R.runs).fst;
+                let words2: Words_from(R.regs, size, us, vs) :=
+                    λ i v e n => Places::along(Kept(v.ty)(v.val), R.low(size + i, low_enough(size, us.len(), 0, i, value_low(us)(vs, i, v, e))), P.words(i, v, e, n));
+                let B :=
+                    begins_right(sh, K, us, xs, vs, args_, k, ok, some, c, s2, Refl(), Refl(), many, words2, spots);
                 let ⟨v, came⟩ := Z.answers(f, known, vs, r, did, c, s2, Refl(), Refl(), lends_right(c, s2, ps, Refl(), many, spots), at_call, B);
                 let t := Places::leave(c, s2, Places::without_own(Places::count(c), v));
-                let reg: (m, i: ℕ) → Places::pick(results_at(free, total(f.ways)), m) = Some(i) → t.regs(m) = handed(S, ps.len(), v.regs(i)) := λ m i e => Places::mapped(λ(o: Option<ℕ>) => Places::from_arg(o, R.regs(m), λ l => Places::outward(S, (Places::without_own(Places::count(c), v)).regs(l))), e).trans(Places::mapped(λ(n: ℕ) => Places::outward(S, Places::still_ours(n, v.regs(i))), many));
-                let runs := through_both(L, passed(us)(size, xs), l.code ++ [Places::Code::call(c)])(s, s1, t, P.runs, through_both(L, l.code, [Places::Code::call(c)])(s1, s2, t, R.runs, ⟨t, ((Refl(), came.fst), Refl())⟩));
-                Came_back::mk(t, v, S, runs, λ n low => {
-                    have wide: n < size + us.len() := lt_of_lt_of_le(n, size, _, low, first_le(size, us.len()));
-                    have wider_: n < free := lt_of_lt_of_le(n, size + us.len(), _, wide, first_le(_, _));
-                    Places::mapped(λ(o: Option<ℕ>) => Places::from_arg(o, R.regs(n), λ l => Places::outward(S, (Places::without_own(Places::count(c), v)).regs(l))), not_picked_low(free, n, total(f.ways), wider_)).trans(R.low(n, wide).trans(P.low(n, low)))
-                }, reg(free, 0, picked_first(free, total(f.ways))), λ i low => reg(Succ(Succ(free)) + i, Succ(i), picked_result(free, i, total(f.ways), low)), came.snd, λ q => Places::mapped(λ(n: ℕ) => Places::grafted(n, S, s.tree, (Places::without_own(n, v)).tree)(q), many), spots, writes_apart(k.ps, K.ways, Z.hows(f.name), K.refs, as_many_places(g, K.refs)(k.ps, k.places), R.same_, c, s2, spots, Z.apart(f, known, c, s2, Refl(), at_call)))
+                let reg: (m, i: ℕ) → Places::pick(results_at(free, total(f.ways)), m) = Some(i) → t.regs(m) = handed(S, ps.len(), v.regs(i)) :=
+                    λ m i e => Places::mapped(λ(o: Option<ℕ>) => Places::from_arg(o, R.regs(m), λ l => Places::outward(S, Places::without_own(Places::count(c), v).regs(l))), e).trans(Places::mapped(λ(n: ℕ) => Places::outward(S, Places::still_ours(n, v.regs(i))), many));
+                let runs :=
+                    through_both(L, passed(us)(size, xs), l.code ++ [Places::Code::call(c)])(s, s1, t, P.runs, through_both(L, l.code, [Places::Code::call(c)])(s1, s2, t, R.runs, ⟨t, ((Refl(), came.fst), Refl())⟩));
+                Came_back::mk(
+                    t,
+                    v,
+                    S,
+                    runs,
+                    λ n low => {
+                        have wide: n < size + us.len() := lt_of_lt_of_le(n, size, _, low, first_le(size, us.len()));
+                        have wider_: n < free := lt_of_lt_of_le(n, size + us.len(), _, wide, first_le(_, _));
+                        Places::mapped(λ(o: Option<ℕ>) => Places::from_arg(o, R.regs(n), λ l => Places::outward(S, Places::without_own(Places::count(c), v).regs(l))), not_picked_low(free, n, total(f.ways), wider_)).trans(R.low(n, wide).trans(P.low(n, low)))
+                    },
+                    reg(free, 0, picked_first(free, total(f.ways))),
+                    λ i low => reg(Succ(Succ(free)) + i, Succ(i), picked_result(free, i, total(f.ways), low)),
+                    came.snd,
+                    λ q => Places::mapped(λ(n: ℕ) => Places::grafted(n, S, s.tree, Places::without_own(n, v).tree)(q), many),
+                    spots,
+                    writes_apart(k.ps, K.ways, Z.hows(f.name), K.refs, as_many_places(g, K.refs)(k.ps, k.places), R.same_, c, s2, spots, Z.apart(f, known, c, s2, Refl(), at_call)),
+                )
             }
         }
     }

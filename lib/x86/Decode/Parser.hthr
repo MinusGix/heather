@@ -19,7 +19,7 @@ inductive Parser<α> {
     mayReject(d: Choice, rest: Parser<α>),
     // Under a manual's reading the processor raises #UD here, fetching no more.
     reserved(d: Choice, rest: Parser<α>),
-    next(k: Byte → Parser<α>)
+    next(k: Byte → Parser<α>),
 }
 
 namespace Parser {
@@ -31,7 +31,7 @@ namespace Parser {
             unmodelled => Parser::unmodelled,
             mayReject(d, rest) => Parser::mayReject(d, bind(rest, f)),
             reserved(d, rest) => Parser::reserved(d, bind(rest, f)),
-            next(k) => Parser::next(λ b => bind(k(b), f))
+            next(k) => Parser::next(λ b => bind(k(b), f)),
         }
     }
 
@@ -45,7 +45,7 @@ namespace Parser {
             n + 1 => {
                 let b <- byte;
                 pure([b, ..(<- bytes(n))])
-            }
+            },
         }
     }
 
@@ -62,7 +62,7 @@ namespace Parser {
             (next(k), left + 1) => Parser::next(λ b => upTo(k(b), left)),
             (mayReject(d, rest), _) => Parser::mayReject(d, upTo(rest, left)),
             (reserved(d, rest), _) => Parser::reserved(d, upTo(rest, left)),
-            (_, _) => p
+            (_, _) => p,
         }
     }
 
@@ -70,7 +70,7 @@ namespace Parser {
         match p {
             mayReject(_, rest) => accepting(rest),
             reserved(_, rest) => accepting(rest),
-            _ => p
+            _ => p,
         }
     }
 
@@ -86,9 +86,9 @@ namespace Parser {
             (next(k), _) => match lenient.accepting() {
                 next(j) => Parser::next(λ b => orLenient(d, k(b), j(b))),
                 invalid => Parser::next(k),
-                _ => Parser::unmodelled
+                _ => Parser::unmodelled,
             },
-            (_, _) => strict
+            (_, _) => strict,
         }
     }
 
@@ -97,7 +97,7 @@ namespace Parser {
         match (x, y) {
             (ret(a), []) => Some(a),
             (next(k), [b, ..rest]) => run(k(b), rest),
-            (_, _) => None
+            (_, _) => None,
         }
     }
 }

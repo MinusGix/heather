@@ -14,18 +14,18 @@ theorem Int::parts_of_step(a, b: Int, s: IntDivMod, h: DivModEquation(a, b, s)):
         IntDivMod::mk(q, r) => {
             have parts: q * b + r = a := h;
             by ring(parts)
-        }
+        },
     }
 }
 
 theorem Int::bounds_of_step(b: Int, s: IntDivMod, h: DivModBounds(b, s)): 0 <= irem(s) ∧ irem(s) < b.abs() {
     match s {
-        IntDivMod::mk(q, r) => h
+        IntDivMod::mk(q, r) => h,
     }
 }
 
 namespace Int {
-    theorem of_nat_lt(m, n: ℕ, h: m < n): OfNat(m) < OfNat(n) { (ofNat_lt_iff(m, n)).mp(h) }
+    theorem of_nat_lt(m, n: ℕ, h: m < n): OfNat(m) < OfNat(n) { ofNat_lt_iff(m, n).mp(h) }
 
     theorem of_nat_mul(m, n: ℕ): OfNat(m * n) = OfNat(m) * OfNat(n) { Refl() }
 
@@ -34,7 +34,9 @@ namespace Int {
         by ring(parts)
     }
 
-    theorem div_add_mod(a, b: Int): b * (a / b) + a % b = a { parts_of_step(a, b, idivmod(a, b), divmod_reconstruct(a, b)) }
+    theorem div_add_mod(a, b: Int): b * (a / b) + a % b = a {
+        parts_of_step(a, b, idivmod(a, b), divmod_reconstruct(a, b))
+    }
 
     theorem mod_bounds(a: Int, { b: Int }, pos: 0 < b): 0 <= a % b ∧ a % b < b {
         have some: b = 0 → Empty := λ none => {
@@ -52,7 +54,9 @@ namespace Int {
         h
     }
 
-    theorem mul_le({ a, b, c: Int }, h: a <= b, pos: 0 <= c): c * a <= c * b { by linarith(OrderedRing::mul_le::<Int>(h, pos)) }
+    theorem mul_le({ a, b, c: Int }, h: a <= b, pos: 0 <= c): c * a <= c * b {
+        by linarith(OrderedRing::mul_le::<Int>(h, pos))
+    }
 
     // The only multiple of `n` between `-n` and `n` is zero.
     theorem small_multiple({ n, k: Int }, pos: 0 < n, low: -n < n * k, high: n * k < n): k = 0 {
@@ -100,18 +104,20 @@ namespace Int {
                 have pos: 0 < n := of_nat_lt(0, Succ(m), by omega);
                 have bounds: 0 <= b % n ∧ b % n < n := mod_bounds(b, pos);
                 have parts: a = n * (b / n + k) + b % n := by ring(h, div_add_mod(b, n));
-                (div_mod_unique(parts, bounds.left, bounds.right)).right
+                div_mod_unique(parts, bounds.left, bounds.right).right
             },
         }
     }
 
-    theorem mod_nonneg(a: Int, { n: ℕ }, pos: 0 < n): 0 <= a % OfNat(n) { (mod_bounds(a, of_nat_lt(0, n, pos))).left }
+    theorem mod_nonneg(a: Int, { n: ℕ }, pos: 0 < n): 0 <= a % OfNat(n) { mod_bounds(a, of_nat_lt(0, n, pos)).left }
 
     theorem factor_of_mod_eq({ a, b: Int }, { n: ℕ }, h: a % OfNat(n) = b % OfNat(n)): ∃ k: Int, a = b + OfNat(n) * k {
         ⟨a / OfNat(n) - b / OfNat(n), by ring(h, div_add_mod(a, OfNat(n)), div_add_mod(b, OfNat(n)))⟩
     }
 
-    theorem mod_mod(a: Int, n: ℕ): a % OfNat(n) % OfNat(n) = a % OfNat(n) { mod_eq(-(a / OfNat(n)), by ring(div_add_mod(a, OfNat(n)))) }
+    theorem mod_mod(a: Int, n: ℕ): a % OfNat(n) % OfNat(n) = a % OfNat(n) {
+        mod_eq(-(a / OfNat(n)), by ring(div_add_mod(a, OfNat(n))))
+    }
 
     theorem mod_of_nat(a, n: ℕ): OfNat(a) % OfNat(n) = OfNat(a % n) {
         match n {

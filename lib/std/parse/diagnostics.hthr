@@ -32,7 +32,9 @@ namespace Parser<T>({ text: List<T> }) {
 
     theorem Failure::or_or(a, b, c: Failure(text)): a.or(b).or(c) = a.or(b.or(c)) { by ground(or, append_assoc) }
 
-    theorem Failure::past_retry(stopped: Option<Failure(text)>, e: Failure(text)): (Failure::past(stopped, e)).retry = e.retry {
+    theorem Failure::past_retry(
+        stopped: Option<Failure(text)>, e: Failure(text),
+    ): Failure::past(stopped, e).retry = e.retry {
         match stopped {
             None => Refl(),
             Some(_) => by ground(or),
@@ -40,7 +42,9 @@ namespace Parser<T>({ text: List<T> }) {
     }
 
     // Whether a choice may go on has no part in what is shown.
-    theorem Failure::past_with(stopped: Option<Failure(text)>, e: Failure(text), r, now: Retry): (Failure::past(stopped, e with { retry = r })) with { retry = now } = (Failure::past(stopped, e)) with { retry = now } {
+    theorem Failure::past_with(stopped: Option<Failure(text)>, e: Failure(text), r, now: Retry):
+        (Failure::past(stopped, e with { retry = r })) with { retry = now } = (Failure::past(stopped, e)) with { retry = now }
+    {
         match stopped {
             None => Refl(),
             Some(_) => by ground(or),
@@ -54,7 +58,9 @@ namespace Parser<T>({ text: List<T> }) {
         }
     }
 
-    theorem Failure::also_also(a, b, c: Option<Failure(text)>): Failure::also(Failure::also(a, b), c) = Failure::also(a, Failure::also(b, c)) {
+    theorem Failure::also_also(a, b, c: Option<Failure(text)>):
+        Failure::also(Failure::also(a, b), c) = Failure::also(a, Failure::also(b, c))
+    {
         match (a, b, c) {
             (None, _, _) => Refl(),
             (Some(_), None, _) => Refl(),
@@ -63,11 +69,13 @@ namespace Parser<T>({ text: List<T> }) {
         }
     }
 
-    theorem Failure::past_past(a, b: Option<Failure(text)>, e: Failure(text)): Failure::past(a, Failure::past(b, e)) = Failure::past(Failure::also(a, b), e) {
+    theorem Failure::past_past(a, b: Option<Failure(text)>, e: Failure(text)):
+        Failure::past(a, Failure::past(b, e)) = Failure::past(Failure::also(a, b), e)
+    {
         match (a, b) {
             (None, _) => Refl(),
             (Some(_), None) => Refl(),
-            (Some(x), Some(y)) => (Failure::or_or(x, y, e)).symm,
+            (Some(x), Some(y)) => Failure::or_or(x, y, e).symm,
         }
     }
 }

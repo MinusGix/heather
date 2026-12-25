@@ -25,14 +25,14 @@ namespace Native {
             fn all_known_true(p: Property, G: Graph(p), ns: List<ℕ>) → Bool {
                 match ns {
                     [] => true,
-                    [n, .._] with (ih) => is_true(known_bit(p, G, n)) && ih
+                    [n, .._] with (ih) => is_true(known_bit(p, G, n)) && ih,
                 }
             }
 
             fn has_type(p: Property, u: Ty, c: Option<Class(p)>) → Bool {
                 match c {
                     None => false,
-                    Some(c) => is_found(same_ty(c.ty, u))
+                    Some(c) => is_found(same_ty(c.ty, u)),
                 }
             }
         }
@@ -46,30 +46,52 @@ namespace Native {
             λ ts G => match Graph::known_bit(p, G, n) {
                 Some(b) => match b {
                     true => yes(ts, G),
-                    false => no(ts, G)
+                    false => no(ts, G),
                 },
-                None => need(p, os)(ts, G, n, λ ts G m => branch_at(os, ts, m, yes(ts, Graph::tell(p, t, w.again, deep)(n, Ty::bit, p.exactly(Ty::bit, true))(G)), no(ts, Graph::tell(p, t, w.again, deep)(n, Ty::bit, p.exactly(Ty::bit, false))(G))))
+                None =>
+                    need(p, os)(ts, G, n, λ ts G m => branch_at(os, ts, m, yes(ts, Graph::tell(p, t, w.again, deep)(n, Ty::bit, p.exactly(Ty::bit, true))(G)), no(ts, Graph::tell(p, t, w.again, deep)(n, Ty::bit, p.exactly(Ty::bit, false))(G)))),
             }
         }
 
         // The side that the value says ends as it should, with what is known by then.
-        fn SideEnds(p: Property, D: Does, os: Ways, g: Table<Value>, Q: Left(os) → Sort, k: Bool, yes, no: Side(p, os)) → Sort { (ts: Scope) → (e: Env(ts)) → (G: Graph(p)) → (h: Table<Value>) → Grows(g, h) → Holds(p, h, e.vals, G) → Taken(k, Ends(D, os, ts, yes(ts, G))(e, Q), Ends(D, os, ts, no(ts, G))(e, Q)) }
+        fn SideEnds(
+            p: Property,
+            D: Does,
+            os: Ways,
+            g: Table<Value>,
+            Q: Left(os) → Sort,
+            k: Bool,
+            yes, no: Side(p, os),
+        ) → Sort {
+            (ts: Scope) → (e: Env(ts)) → (G: Graph(p)) → (h: Table<Value>) → Grows(g, h) → Holds(p, h, e.vals, G) → Taken(k, Ends(D, os, ts, yes(ts, G))(e, Q), Ends(D, os, ts, no(ts, G))(e, Q))
+        }
 
-        theorem on_class_ends(p: Property, D: Does, t: Tools(p), w: Worker(p), works: (vals: Table<Value>) → Works(p, vals, w), os: Ways, n: ℕ, yes, no: Side(p, os), g: Table<Value>, Q: Left(os) → Sort, v: Bool, y: g.get(n) = Some(Value::mk(Ty::bit, v)), side: (k: Bool) → v = k → SideEnds(p, D, os, g, Q, k, yes, no), ts: Scope, e: Env(ts), G: Graph(p), h: Holds(p, g, e.vals, G)): Ends(D, os, ts, on_class(p, t, w, os, n, yes, no)(ts, G))(e, Q) {
-            let known := p.only_right(Ty::bit, _, v, known_of_is(p, g, e.vals, G, h, Ty::bit, _, _, root_is(p, g, e.vals, G, h, n, _, y), _)(Refl()));
+        theorem on_class_ends(
+            p: Property, D: Does, t: Tools(p), w: Worker(p),
+            works: (vals: Table<Value>) → Works(p, vals, w),
+            os: Ways, n: ℕ, yes, no: Side(p, os), g: Table<Value>, Q: Left(os) → Sort, v: Bool,
+            y: g.get(n) = Some(Value::mk(Ty::bit, v)),
+            side: (k: Bool) → v = k → SideEnds(p, D, os, g, Q, k, yes, no),
+            ts: Scope, e: Env(ts), G: Graph(p),
+            h: Holds(p, g, e.vals, G),
+        ): Ends(D, os, ts, on_class(p, t, w, os, n, yes, no)(ts, G))(e, Q) {
+            let known :=
+                p.only_right(Ty::bit, _, v, known_of_is(p, g, e.vals, G, h, Ty::bit, _, _, root_is(p, g, e.vals, G, h, n, _, y), _)(Refl()));
             let go: (o: Option<Bool>) → Agrees(o, v) → Ends(D, os, ts, match o {
                 Some(b) => match b {
                     true => yes(ts, G),
-                    false => no(ts, G)
+                    false => no(ts, G),
                 },
-                None => need(p, os)(ts, G, n, λ ts G m => branch_at(os, ts, m, yes(ts, Graph::tell(p, t, w.again, deep)(n, Ty::bit, p.exactly(Ty::bit, true))(G)), no(ts, Graph::tell(p, t, w.again, deep)(n, Ty::bit, p.exactly(Ty::bit, false))(G))))
+                None =>
+                    need(p, os)(ts, G, n, λ ts G m => branch_at(os, ts, m, yes(ts, Graph::tell(p, t, w.again, deep)(n, Ty::bit, p.exactly(Ty::bit, true))(G)), no(ts, Graph::tell(p, t, w.again, deep)(n, Ty::bit, p.exactly(Ty::bit, false))(G)))),
             })(e, Q) := λ o => match o {
                 Some(b) => match b {
                     true => λ q => side(true, q, ts, e, G, g, grows_self(g), h),
-                    false => λ q => side(false, q, ts, e, G, g, grows_self(g), h)
+                    false => λ q => side(false, q, ts, e, G, g, grows_self(g), h),
                 },
                 None => λ _ => need_finds(p, D, os, g, Q)(ts, e, G, n, _, _, (), h, y, λ ts2 e2 G2 m _ h2 z => {
-                    let told: (k: Bool) → v = k → Later(p, g, e2.vals, Graph::tell(p, t, w.again, deep)(n, Ty::bit, p.exactly(Ty::bit, k))(G2)) := λ k q => tell_tells(p, t, e2.vals, w.again, works(e2.vals).again, deep)(n, Ty::bit, p.exactly(Ty::bit, k), k, p.exactly_right(Ty::bit, k), g, G2, h2, y.trans(mapped(λ(b: Bool) => Some(Value::mk(Ty::bit, b)), q)));
+                    let told: (k: Bool) → v = k → Later(p, g, e2.vals, Graph::tell(p, t, w.again, deep)(n, Ty::bit, p.exactly(Ty::bit, k))(G2)) :=
+                        λ k q => tell_tells(p, t, e2.vals, w.again, works(e2.vals).again, deep)(n, Ty::bit, p.exactly(Ty::bit, k), k, p.exactly_right(Ty::bit, k), g, G2, h2, y.trans(mapped(λ(b: Bool) => Some(Value::mk(Ty::bit, b)), q)));
                     let on: (k: Bool) → v = k → Ends(D, os, ts2, branch_at(os, ts2, m, yes(ts2, Graph::tell(p, t, w.again, deep)(n, Ty::bit, p.exactly(Ty::bit, true))(G2)), no(ts2, Graph::tell(p, t, w.again, deep)(n, Ty::bit, p.exactly(Ty::bit, false))(G2))))(e2, Q) := λ k => match k {
                         true => λ q => {
                             let l := told(true, q);
@@ -78,21 +100,22 @@ namespace Native {
                         false => λ q => {
                             let l := told(false, q);
                             branch_ends(D, os, ts2, m, _, _, e2, Q, false, z.trans(mapped(λ(b: Bool) => Some(Value::mk(Ty::bit, b)), q)), side(false, q, ts2, e2, _, l.now, l.more, l.holds))
-                        }
+                        },
                     };
                     on(v, Refl())
-                })
+                }),
             };
             go(_, known)
         }
 
         // ## Tests of tests
+
         // What a test is made of.
         inductive Parts {
             one,
             opposite(a: ℕ),
             both(a, b: ℕ),
-            either(a, b: ℕ)
+            either(a, b: ℕ),
         }
 
         fn two_parts(k: Logic, ns: List<ℕ>) → Parts {
@@ -100,16 +123,16 @@ namespace Native {
                 [a, b] => match k {
                     and => Parts::both(a, b),
                     or => Parts::either(a, b),
-                    xor => Parts::one
+                    xor => Parts::one,
                 },
-                _ => Parts::one
+                _ => Parts::one,
             }
         }
 
         fn one_part(ns: List<ℕ>) → Parts {
             match ns {
                 [a] => Parts::opposite(a),
-                _ => Parts::one
+                _ => Parts::one,
             }
         }
 
@@ -117,7 +140,7 @@ namespace Native {
             match f.op {
                 logic(k) => two_parts(k, f.args),
                 invert => one_part(f.args),
-                _ => Parts::one
+                _ => Parts::one,
             }
         }
 
@@ -128,8 +151,8 @@ namespace Native {
                     one => ih,
                     opposite(a) => Parts::opposite(a),
                     both(a, b) => Parts::both(a, b),
-                    either(a, b) => Parts::either(a, b)
-                }
+                    either(a, b) => Parts::either(a, b),
+                },
             }
         }
 
@@ -141,7 +164,7 @@ namespace Native {
             y: Bool,
             first: Bit(g, a, x),
             second: Bit(g, b, y),
-            is: v = join(x, y)
+            is: v = join(x, y),
         }
 
         fn PartsAre(g: Table<Value>, q: Parts, v: Bool) → Sort {
@@ -149,11 +172,13 @@ namespace Native {
                 one => Unit,
                 opposite(a) => ∃ x: Bool, Bit(g, a, x) × (v = ! x),
                 both(a, b) => Joined(g, Bool::and, a, b, v),
-                either(a, b) => Joined(g, Bool::or, a, b, v)
+                either(a, b) => Joined(g, Bool::or, a, b, v),
             }
         }
 
-        theorem two_parts_are(g: Table<Value>, k: Logic, x, y, v: Bool, e: v = logic_of(k, x, y)): (ns: List<ℕ>) → HeldAll(g, [Ty::bit, Ty::bit])(ns, (x, (y, ()))) → PartsAre(g, two_parts(k, ns), v) {
+        theorem two_parts_are(g: Table<Value>, k: Logic, x, y, v: Bool, e: v = logic_of(k, x, y)):
+            (ns: List<ℕ>) → HeldAll(g, [Ty::bit, Ty::bit])(ns, (x, (y, ()))) → PartsAre(g, two_parts(k, ns), v)
+        {
             λ ns => match ns {
                 [] => λ _ => (),
                 [a, ..ns] => match ns {
@@ -162,21 +187,23 @@ namespace Native {
                         [] => match k {
                             and => λ i => Joined::mk(x, y, i.fst, i.snd.fst, e),
                             or => λ i => Joined::mk(x, y, i.fst, i.snd.fst, e),
-                            xor => λ _ => ()
+                            xor => λ _ => (),
                         },
-                        [_, .._] => λ _ => ()
-                    }
-                }
+                        [_, .._] => λ _ => (),
+                    },
+                },
             }
         }
 
-        theorem one_part_is(g: Table<Value>, x, v: Bool, e: v = ! x): (ns: List<ℕ>) → HeldAll(g, [Ty::bit])(ns, (x, ())) → PartsAre(g, one_part(ns), v) {
+        theorem one_part_is(g: Table<Value>, x, v: Bool, e: v = ! x):
+            (ns: List<ℕ>) → HeldAll(g, [Ty::bit])(ns, (x, ())) → PartsAre(g, one_part(ns), v)
+        {
             λ ns => match ns {
                 [] => λ _ => (),
                 [a, ..ns] => match ns {
                     [] => λ i => ⟨x, (i.fst, e)⟩,
-                    [_, .._] => λ _ => ()
-                }
+                    [_, .._] => λ _ => (),
+                },
             }
         }
 
@@ -188,57 +215,72 @@ namespace Native {
                 owning(_) => λ _ => false,
                 buffer(_) => λ _ => false,
                 thing(_) => λ _ => false,
-                lanes(_, _) => λ _ => false
+                lanes(_, _) => λ _ => false,
             }
         }
 
         fn bit_in(w: Value) → Bool {
             match w {
-                mk(t, v) => bit_as(t)(v)
+                mk(t, v) => bit_as(t)(v),
             }
         }
 
-        theorem parts_of_is(g: Table<Value>, v: Bool): (f: Node) → NodeIs(g, f, Value::mk(Ty::bit, v)) → PartsAre(g, parts_of(f), v) {
+        theorem parts_of_is(g: Table<Value>, v: Bool):
+            (f: Node) → NodeIs(g, f, Value::mk(Ty::bit, v)) → PartsAre(g, parts_of(f), v)
+        {
             λ f => match f {
                 mk(o, ns) => match o {
                     logic(k) => λ i => two_parts_are(g, k, i.vs.fst, i.vs.snd.fst, v, mapped(bit_in, i.is), ns, i.args),
                     invert => λ i => one_part_is(g, i.vs.fst, v, mapped(bit_in, i.is), ns, i.args),
-                    _ => λ _ => ()
-                }
+                    _ => λ _ => (),
+                },
             }
         }
 
-        theorem first_parts_are(g: Table<Value>, v: Bool, fs: List<Node>): NodesAre(g, fs, Value::mk(Ty::bit, v)) → PartsAre(g, first_parts(fs), v) {
+        theorem first_parts_are(g: Table<Value>, v: Bool, fs: List<Node>):
+            NodesAre(g, fs, Value::mk(Ty::bit, v)) → PartsAre(g, first_parts(fs), v)
+        {
             match fs {
                 [] => λ _ => (),
                 [f, ..fs] with (ih) => λ i => {
-                    let go: (q: Parts) → PartsAre(g, q, v) → PartsAre(g, match q {
-                        one => first_parts(fs),
-                        opposite(a) => Parts::opposite(a),
-                        both(a, b) => Parts::both(a, b),
-                        either(a, b) => Parts::either(a, b)
-                    }, v) := λ q => match q {
+                    let go: (q: Parts) → PartsAre(g, q, v) → PartsAre(
+                        g,
+                        match q {
+                            one => first_parts(fs),
+                            opposite(a) => Parts::opposite(a),
+                            both(a, b) => Parts::both(a, b),
+                            either(a, b) => Parts::either(a, b),
+                        },
+                        v,
+                    ) := λ q => match q {
                         one => λ _ => ih(i.snd),
                         opposite(_) => λ j => j,
                         both(_, _) => λ j => j,
-                        either(_, _) => λ j => j
+                        either(_, _) => λ j => j,
                     };
                     go(_, parts_of_is(g, v)(f, i.fst))
-                }
+                },
             }
         }
 
         // ## A branch for each part
+
         fn parts_in(p: Property, G: Graph(p), n: ℕ) → Parts {
             match Graph::known_bit(p, G, n) {
                 Some(_) => Parts::one,
-                None => first_parts(Graph::forms(p, G.classes.get(Graph::root(p, G, n))))
+                None => first_parts(Graph::forms(p, G.classes.get(Graph::root(p, G, n)))),
             }
         }
 
         // The same as `on_class`, but `a && b` is a branch on `a` and then one on `b`. For that,
         // `no` is written twice, so `twice` says of `yes` and of `no` whether it may be.
-        fn on_test(p: Property, t: Tools(p), w: Worker(p), os: Ways, depth: ℕ) → (twice: Bool × Bool) → ℕ → Side(p, os) → Side(p, os) → Side(p, os) {
+        fn on_test(
+            p: Property,
+            t: Tools(p),
+            w: Worker(p),
+            os: Ways,
+            depth: ℕ,
+        ) → (twice: Bool × Bool) → ℕ → Side(p, os) → Side(p, os) → Side(p, os) {
             match depth {
                 0 => λ _ n yes no => on_class(p, t, w, os, n, yes, no),
                 _ + 1 with (inner) => λ twice n yes no ts G => match parts_in(p, G, n) {
@@ -246,13 +288,13 @@ namespace Native {
                     opposite(a) => inner((twice.snd, twice.fst), a, no, yes)(ts, G),
                     both(a, b) => match twice.snd {
                         true => inner((false, true), a, inner(twice, b, yes, no), no)(ts, G),
-                        false => on_class(p, t, w, os, n, yes, no)(ts, G)
+                        false => on_class(p, t, w, os, n, yes, no)(ts, G),
                     },
                     either(a, b) => match twice.fst {
                         true => inner((true, false), a, yes, inner(twice, b, yes, no))(ts, G),
-                        false => on_class(p, t, w, os, n, yes, no)(ts, G)
-                    }
-                }
+                        false => on_class(p, t, w, os, n, yes, no)(ts, G),
+                    },
+                },
             }
         }
 
@@ -260,26 +302,54 @@ namespace Native {
         fn parts_deep → ℕ { 8 }
 
         // Whatever is known by then, and with any test that has this value.
-        fn TestEnds(p: Property, D: Does, os: Ways, Q: Left(os) → Sort, test: ℕ → Side(p, os) → Side(p, os) → Side(p, os)) → Sort { (n: ℕ) → (yes, no: Side(p, os)) → (g: Table<Value>) → (v: Bool) → Bit(g, n, v) → ((k: Bool) → v = k → SideEnds(p, D, os, g, Q, k, yes, no)) → (ts: Scope) → (e: Env(ts)) → (G: Graph(p)) → Holds(p, g, e.vals, G) → Ends(D, os, ts, test(n, yes, no)(ts, G))(e, Q) }
+        fn TestEnds(
+            p: Property,
+            D: Does,
+            os: Ways,
+            Q: Left(os) → Sort,
+            test: ℕ → Side(p, os) → Side(p, os) → Side(p, os),
+        ) → Sort {
+            (n: ℕ) → (yes, no: Side(p, os)) → (g: Table<Value>) → (v: Bool) → Bit(g, n, v) → ((k: Bool) → v = k → SideEnds(p, D, os, g, Q, k, yes, no)) → (ts: Scope) → (e: Env(ts)) → (G: Graph(p)) → Holds(p, g, e.vals, G) → Ends(D, os, ts, test(n, yes, no)(ts, G))(e, Q)
+        }
 
-        theorem sides_later(p: Property, D: Does, os: Ways, g, h: Table<Value>, Q: Left(os) → Sort, k: Bool, yes, no: Side(p, os), more: Grows(g, h), a: SideEnds(p, D, os, g, Q, k, yes, no)): SideEnds(p, D, os, h, Q, k, yes, no) { λ ts e G i more2 holds => a(ts, e, G, i, grows_after(g, h, i, more, more2), holds) }
+        theorem sides_later(
+            p: Property, D: Does, os: Ways, g, h: Table<Value>, Q: Left(os) → Sort, k: Bool, yes, no: Side(p, os),
+            more: Grows(g, h),
+            a: SideEnds(p, D, os, g, Q, k, yes, no),
+        ): SideEnds(p, D, os, h, Q, k, yes, no) {
+            λ ts e G i more2 holds => a(ts, e, G, i, grows_after(g, h, i, more, more2), holds)
+        }
 
-        theorem parts_in_are(p: Property, g, vals: Table<Value>, G: Graph(p), h: Holds(p, g, vals, G), n: ℕ, v: Bool, y: Bit(g, n, v)): PartsAre(g, parts_in(p, G, n), v) {
+        theorem parts_in_are(
+            p: Property, g, vals: Table<Value>, G: Graph(p),
+            h: Holds(p, g, vals, G),
+            n: ℕ, v: Bool,
+            y: Bit(g, n, v),
+        ): PartsAre(g, parts_in(p, G, n), v) {
             let r := Graph::root(p, G, n);
             let here := root_is(p, g, vals, G, h, n, _, y);
-            let go: (o: Option<Bool>) → PartsAre(g, match o {
-                Some(_) => Parts::one,
-                None => first_parts(Graph::forms(p, G.classes.get(r)))
-            }, v) := λ o => match o {
+            let go: (o: Option<Bool>) → PartsAre(
+                g,
+                match o {
+                    Some(_) => Parts::one,
+                    None => first_parts(Graph::forms(p, G.classes.get(r))),
+                },
+                v,
+            ) := λ o => match o {
                 Some(_) => (),
-                None => first_parts_are(g, v, _)(forms_are(p, g, vals, G, h, r, _, here, _)(Refl()))
+                None => first_parts_are(g, v, _)(forms_are(p, g, vals, G, h, r, _, here, _)(Refl())),
             };
             go(_)
         }
 
-        theorem on_test_ends(p: Property, D: Does, t: Tools(p), w: Worker(p), works: (vals: Table<Value>) → Works(p, vals, w), os: Ways, Q: Left(os) → Sort, depth: ℕ): (twice: Bool × Bool) → TestEnds(p, D, os, Q, on_test(p, t, w, os, depth)(twice)) {
+        theorem on_test_ends(
+            p: Property, D: Does, t: Tools(p), w: Worker(p),
+            works: (vals: Table<Value>) → Works(p, vals, w),
+            os: Ways, Q: Left(os) → Sort, depth: ℕ,
+        ): (twice: Bool × Bool) → TestEnds(p, D, os, Q, on_test(p, t, w, os, depth)(twice)) {
             match depth {
-                0 => λ _ n yes no g v y side ts e G h => on_class_ends(p, D, t, w, works, os, n, yes, no, g, Q, v, y, side, ts, e, G, h),
+                0 =>
+                    λ _ n yes no g v y side ts e G h => on_class_ends(p, D, t, w, works, os, n, yes, no, g, Q, v, y, side, ts, e, G, h),
                 m + 1 with (ih) => λ twice n yes no g v y side ts e G h => {
                     let whole := on_class_ends(p, D, t, w, works, os, n, yes, no, g, Q, v, y, side, ts, e, G, h);
                     let inner := on_test(p, t, w, os, m);
@@ -288,85 +358,137 @@ namespace Native {
                         opposite(a) => inner((twice.snd, twice.fst), a, no, yes)(ts, G),
                         both(a, b) => match twice.snd {
                             true => inner((false, true), a, inner(twice, b, yes, no), no)(ts, G),
-                            false => on_class(p, t, w, os, n, yes, no)(ts, G)
+                            false => on_class(p, t, w, os, n, yes, no)(ts, G),
                         },
                         either(a, b) => match twice.fst {
                             true => inner((true, false), a, yes, inner(twice, b, yes, no))(ts, G),
-                            false => on_class(p, t, w, os, n, yes, no)(ts, G)
-                        }
+                            false => on_class(p, t, w, os, n, yes, no)(ts, G),
+                        },
                     }))(e, Q) := λ q => match q {
                         one => λ _ => whole,
-                        opposite(a) => λ i => ih(_)(a, no, yes, g, i.witness, i.proof.fst, λ k => match k {
-                            true => λ r => side(false, i.proof.snd.trans(mapped(Bool::not, r))),
-                            false => λ r => side(true, i.proof.snd.trans(mapped(Bool::not, r)))
-                        }, ts, e, G, h),
+                        opposite(a) => λ i => ih(_)(
+                            a,
+                            no,
+                            yes,
+                            g,
+                            i.witness,
+                            i.proof.fst,
+                            λ k => match k {
+                                true => λ r => side(false, i.proof.snd.trans(mapped(Bool::not, r))),
+                                false => λ r => side(true, i.proof.snd.trans(mapped(Bool::not, r))),
+                            },
+                            ts,
+                            e,
+                            G,
+                            h,
+                        ),
                         both(a, b) => λ i => {
                             let on: (c: Bool) → Ends(D, os, ts, (match c {
                                 true => inner((false, true), a, inner(twice, b, yes, no), no)(ts, G),
-                                false => on_class(p, t, w, os, n, yes, no)(ts, G)
+                                false => on_class(p, t, w, os, n, yes, no)(ts, G),
                             }))(e, Q) := λ c => match c {
                                 false => whole,
-                                true => ih(_)(a, _, _, g, i.x, i.first, λ k => match k {
-                                    true => λ r ts2 e2 G2 g2 more h2 => ih(_)(b, yes, no, g2, i.y, more(b, _, i.second), λ j z => sides_later(p, D, os, g, g2, Q, j, yes, no, more, side(j, i.is.trans(mapped(λ(x: Bool) => x && i.y, r).trans(z)))), ts2, e2, G2, h2),
-                                    false => λ r => side(false, i.is.trans(mapped(λ(x: Bool) => x && i.y, r)))
-                                }, ts, e, G, h)
+                                true => ih(_)(
+                                    a,
+                                    _,
+                                    _,
+                                    g,
+                                    i.x,
+                                    i.first,
+                                    λ k => match k {
+                                        true =>
+                                            λ r ts2 e2 G2 g2 more h2 => ih(_)(b, yes, no, g2, i.y, more(b, _, i.second), λ j z => sides_later(p, D, os, g, g2, Q, j, yes, no, more, side(j, i.is.trans(mapped(λ(x: Bool) => x && i.y, r).trans(z)))), ts2, e2, G2, h2),
+                                        false => λ r => side(false, i.is.trans(mapped(λ(x: Bool) => x && i.y, r))),
+                                    },
+                                    ts,
+                                    e,
+                                    G,
+                                    h,
+                                ),
                             };
                             on(_)
                         },
                         either(a, b) => λ i => {
                             let on: (c: Bool) → Ends(D, os, ts, (match c {
                                 true => inner((true, false), a, yes, inner(twice, b, yes, no))(ts, G),
-                                false => on_class(p, t, w, os, n, yes, no)(ts, G)
+                                false => on_class(p, t, w, os, n, yes, no)(ts, G),
                             }))(e, Q) := λ c => match c {
                                 false => whole,
-                                true => ih(_)(a, _, _, g, i.x, i.first, λ k => match k {
-                                    true => λ r => side(true, i.is.trans(mapped(λ(x: Bool) => x || i.y, r))),
-                                    false => λ r ts2 e2 G2 g2 more h2 => ih(_)(b, yes, no, g2, i.y, more(b, _, i.second), λ j z => sides_later(p, D, os, g, g2, Q, j, yes, no, more, side(j, i.is.trans(mapped(λ(x: Bool) => x || i.y, r).trans(z)))), ts2, e2, G2, h2)
-                                }, ts, e, G, h)
+                                true => ih(_)(
+                                    a,
+                                    _,
+                                    _,
+                                    g,
+                                    i.x,
+                                    i.first,
+                                    λ k => match k {
+                                        true => λ r => side(true, i.is.trans(mapped(λ(x: Bool) => x || i.y, r))),
+                                        false =>
+                                            λ r ts2 e2 G2 g2 more h2 => ih(_)(b, yes, no, g2, i.y, more(b, _, i.second), λ j z => sides_later(p, D, os, g, g2, Q, j, yes, no, more, side(j, i.is.trans(mapped(λ(x: Bool) => x || i.y, r).trans(z)))), ts2, e2, G2, h2),
+                                    },
+                                    ts,
+                                    e,
+                                    G,
+                                    h,
+                                ),
                             };
                             on(_)
-                        }
+                        },
                     };
                     go(_, parts_in_are(p, g, e.vals, G, h, n, v, y))
-                }
+                },
             }
         }
 
         // ## Splitting on a test
+
         // `then` twice, for a class that is true and for one that is false, if it is a test.
         fn split_class(p: Property, t: Tools(p), w: Worker(p), os: Ways, n: ℕ, then: Side(p, os)) → Side(p, os) {
             λ ts G => match Graph::has_type(p, Ty::bit, G.classes.get(n)) {
                 true => on_class(p, t, w, os, n, then, then)(ts, G),
-                false => then(ts, G)
+                false => then(ts, G),
             }
         }
 
-        theorem as_bit(g: Table<Value>, n: ℕ, u: Ty, v: Val(u), here: g.get(n) = Some(Value::mk(u, v)), q: u = Ty::bit): ∃ k: Bool, g.get(n) = Some(Value::mk(Ty::bit, k)) { J(λ(t: Ty, _: u = t) => ∃ k: Val(t), g.get(n) = Some(Value::mk(t, k)), ⟨v, here⟩, q) }
+        theorem as_bit(
+            g: Table<Value>, n: ℕ, u: Ty, v: Val(u),
+            here: g.get(n) = Some(Value::mk(u, v)),
+            q: u = Ty::bit,
+        ): ∃ k: Bool, g.get(n) = Some(Value::mk(Ty::bit, k)) {
+            J(λ(t: Ty, _: u = t) => ∃ k: Val(t), g.get(n) = Some(Value::mk(t, k)), ⟨v, here⟩, q)
+        }
 
-        theorem split_class_ends(p: Property, D: Does, t: Tools(p), w: Worker(p), works: (vals: Table<Value>) → Works(p, vals, w), os: Ways, n: ℕ, then: Side(p, os), g: Table<Value>, Q: Left(os) → Sort, all: (ts: Scope) → (e: Env(ts)) → (G: Graph(p)) → (h: Table<Value>) → Grows(g, h) → Holds(p, h, e.vals, G) → Ends(D, os, ts, then(ts, G))(e, Q), ts: Scope, e: Env(ts), G: Graph(p), h: Holds(p, g, e.vals, G)): Ends(D, os, ts, split_class(p, t, w, os, n, then)(ts, G))(e, Q) {
+        theorem split_class_ends(
+            p: Property, D: Does, t: Tools(p), w: Worker(p),
+            works: (vals: Table<Value>) → Works(p, vals, w),
+            os: Ways, n: ℕ, then: Side(p, os), g: Table<Value>, Q: Left(os) → Sort,
+            all: (ts: Scope) → (e: Env(ts)) → (G: Graph(p)) → (h: Table<Value>) → Grows(g, h) → Holds(p, h, e.vals, G) → Ends(D, os, ts, then(ts, G))(e, Q),
+            ts: Scope, e: Env(ts), G: Graph(p),
+            h: Holds(p, g, e.vals, G),
+        ): Ends(D, os, ts, split_class(p, t, w, os, n, then)(ts, G))(e, Q) {
             let same_side: (k: Bool) → SideEnds(p, D, os, g, Q, k, then, then) := λ k => match k {
                 true => all,
-                false => all
+                false => all,
             };
             let go: (c: Option<Class(p)>) → G.classes.get(n) = c → Ends(D, os, ts, match Graph::has_type(p, Ty::bit, c) {
                 true => on_class(p, t, w, os, n, then, then)(ts, G),
-                false => then(ts, G)
+                false => then(ts, G),
             })(e, Q) := λ c => match c {
                 None => λ _ => all(ts, e, G, g, grows_self(g), h),
                 Some(c) => λ q => {
                     let on: (o: Option<c.ty = Ty::bit>) → Ends(D, os, ts, match is_found(o) {
                         true => on_class(p, t, w, os, n, then, then)(ts, G),
-                        false => then(ts, G)
+                        false => then(ts, G),
                     })(e, Q) := λ o => match o {
                         None => all(ts, e, G, g, grows_self(g), h),
                         Some(r) => {
                             let i := h.each(n, c, q);
                             let k := as_bit(g, n, c.ty, i.v, i.here, r);
                             on_class_ends(p, D, t, w, works, os, n, then, then, g, Q, k.witness, k.proof, λ k _ => same_side(k), ts, e, G, h)
-                        }
+                        },
                     };
                     on(_)
-                }
+                },
             };
             go(_, Refl())
         }

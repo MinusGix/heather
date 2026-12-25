@@ -49,7 +49,7 @@ namespace Tss {
     fn leavesFrame(x: Option<Regs>) → Sem(Bool) {
         match x {
             None => Sem::pure(false),
-            Some(old) => { Sem::pure((<- ShadowFrame::hadShadow(old)) && (! (<- ShadowFrame::leavesUser(old)))) }
+            Some(old) => { Sem::pure((<- ShadowFrame::hadShadow(old)) && (! (<- ShadowFrame::leavesUser(old)))) },
         }
     }
 
@@ -68,7 +68,8 @@ namespace Tss {
         let r <- Sem::regs;
         <- Sem::raiseIf(! Option::all(λ x => x.returnsTo(r, bv(0, 48)), frame), Exception::controlProtection(ControlFault::farReturn));
         Sem::when(Regs::shadowActive(r), {
-            let ssp := Option::map(λ x => x.ssp, frame).getD((<- ControlFlow::mayNarrow(r.cet.plSsp.get(Segment::ring3))));
+            let ssp :=
+                Option::map(λ x => x.ssp, frame).getD((<- ControlFlow::mayNarrow(r.cet.plSsp.get(Segment::ring3))));
             <- ControlFlow::setSsp(ssp);
             Sem::raiseIf(bne(ssp.toNat() % 4, 0) || Regs::sspTooHigh((<- Sem::regs)), Exception::controlProtection(ControlFault::farReturn))
         })

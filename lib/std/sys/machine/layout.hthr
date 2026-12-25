@@ -5,7 +5,7 @@ import std::data::list::list;
 // natural numbers, so layout construction never wraps.
 struct Layout {
     size: ℕ,
-    align_log: ℕ
+    align_log: ℕ,
 }
 
 namespace Layout {
@@ -33,33 +33,64 @@ namespace Layout {
 
     theorem offset_of_ge(l, next: Layout): l.size <= l.offset_of(next) { le_round_up(l.size, next.align()) }
 
-    theorem offset_of_lt(l, next: Layout): l.offset_of(next) < l.size + next.align() { round_up_lt(l.size, next.align(), align_pos(next)) }
+    theorem offset_of_lt(l, next: Layout): l.offset_of(next) < l.size + next.align() {
+        round_up_lt(l.size, next.align(), align_pos(next))
+    }
 
-    theorem offset_of_aligned(l, next: Layout): next.Aligned(l.offset_of(next)) { round_up_dvd(l.size, next.align(), align_pos(next)) }
+    theorem offset_of_aligned(l, next: Layout): next.Aligned(l.offset_of(next)) {
+        round_up_dvd(l.size, next.align(), align_pos(next))
+    }
 
-    theorem offset_of_least(l, next: Layout, at: ℕ, aligned: next.Aligned(at), past: l.size <= at): l.offset_of(next) <= at { round_up_least(l.size, next.align(), at, align_pos(next), aligned, past) }
+    theorem offset_of_least(
+        l, next: Layout, at: ℕ,
+        aligned: next.Aligned(at),
+        past: l.size <= at,
+    ): l.offset_of(next) <= at {
+        round_up_least(l.size, next.align(), at, align_pos(next), aligned, past)
+    }
 
-    theorem aligned_of_dvd(l, m: Layout, at: ℕ, finer: l.align() ∣ m.align(), aligned: m.Aligned(at)): l.Aligned(at) { dvd_trans(l.align(), m.align(), at, align_pos(l), finer, aligned) }
+    theorem aligned_of_dvd(l, m: Layout, at: ℕ, finer: l.align() ∣ m.align(), aligned: m.Aligned(at)): l.Aligned(at) {
+        dvd_trans(l.align(), m.align(), at, align_pos(l), finer, aligned)
+    }
 
     theorem aligned_zero(l: Layout): l.Aligned(0) { dvd_zero(l.align()) }
 
-    theorem aligned_add(l: Layout, at, more: ℕ, here: l.Aligned(at), there: l.Aligned(more)): l.Aligned(at + more) { dvd_add(l.align(), at, more, align_pos(l), here, there) }
+    theorem aligned_add(l: Layout, at, more: ℕ, here: l.Aligned(at), there: l.Aligned(more)): l.Aligned(at + more) {
+        dvd_add(l.align(), at, more, align_pos(l), here, there)
+    }
 
     theorem extend_end(l, next: Layout): l.extend(next).size = l.offset_of(next) + next.size { Refl() }
 
-    theorem extend_first_inside(l, next: Layout): l.size <= l.extend(next).size { le_trans(l.size, l.offset_of(next), l.extend(next).size, offset_of_ge(l, next), le_add_l(l.offset_of(next), next.size)) }
+    theorem extend_first_inside(l, next: Layout): l.size <= l.extend(next).size {
+        le_trans(l.size, l.offset_of(next), l.extend(next).size, offset_of_ge(l, next), le_add_l(l.offset_of(next), next.size))
+    }
 
-    theorem extend_log_l(l, next: Layout): l.align_log <= l.extend(next).align_log { le_max_l(l.align_log, next.align_log) }
+    theorem extend_log_l(l, next: Layout): l.align_log <= l.extend(next).align_log {
+        le_max_l(l.align_log, next.align_log)
+    }
 
-    theorem extend_log_r(l, next: Layout): next.align_log <= l.extend(next).align_log { le_max_r(l.align_log, next.align_log) }
+    theorem extend_log_r(l, next: Layout): next.align_log <= l.extend(next).align_log {
+        le_max_r(l.align_log, next.align_log)
+    }
 
-    theorem extend_align_l(l, next: Layout): l.align() ∣ l.extend(next).align() { pow_dvd_pow_of_le(2, l.align_log, l.extend(next).align_log, self_succ(1), extend_log_l(l, next)) }
+    theorem extend_align_l(l, next: Layout): l.align() ∣ l.extend(next).align() {
+        pow_dvd_pow_of_le(2, l.align_log, l.extend(next).align_log, self_succ(1), extend_log_l(l, next))
+    }
 
-    theorem extend_align_r(l, next: Layout): next.align() ∣ l.extend(next).align() { pow_dvd_pow_of_le(2, next.align_log, l.extend(next).align_log, self_succ(1), extend_log_r(l, next)) }
+    theorem extend_align_r(l, next: Layout): next.align() ∣ l.extend(next).align() {
+        pow_dvd_pow_of_le(2, next.align_log, l.extend(next).align_log, self_succ(1), extend_log_r(l, next))
+    }
 
-    theorem extend_aligned_l(l, next: Layout, at: ℕ, aligned: l.extend(next).Aligned(at)): l.Aligned(at) { aligned_of_dvd(l, l.extend(next), at, extend_align_l(l, next), aligned) }
+    theorem extend_aligned_l(l, next: Layout, at: ℕ, aligned: l.extend(next).Aligned(at)): l.Aligned(at) {
+        aligned_of_dvd(l, l.extend(next), at, extend_align_l(l, next), aligned)
+    }
 
-    theorem extend_aligned_r(l, next: Layout, at: ℕ, aligned: l.extend(next).Aligned(at)): next.Aligned(at + l.offset_of(next)) { aligned_add(next, at, l.offset_of(next), aligned_of_dvd(next, l.extend(next), at, extend_align_r(l, next), aligned), offset_of_aligned(l, next)) }
+    theorem extend_aligned_r(
+        l, next: Layout, at: ℕ,
+        aligned: l.extend(next).Aligned(at),
+    ): next.Aligned(at + l.offset_of(next)) {
+        aligned_add(next, at, l.offset_of(next), aligned_of_dvd(next, l.extend(next), at, extend_align_r(l, next), aligned), offset_of_aligned(l, next))
+    }
 
     theorem stride_ge(l: Layout): l.size <= l.stride() { le_round_up(l.size, l.align()) }
 
@@ -67,11 +98,17 @@ namespace Layout {
 
     theorem stride_aligned(l: Layout): l.Aligned(l.stride()) { round_up_dvd(l.size, l.align(), align_pos(l)) }
 
-    theorem stride_of_aligned(l: Layout, whole: l.Aligned(l.size)): l.stride() = l.size { round_up_of_dvd(l.size, l.align(), align_pos(l), whole) }
+    theorem stride_of_aligned(l: Layout, whole: l.Aligned(l.size)): l.stride() = l.size {
+        round_up_of_dvd(l.size, l.align(), align_pos(l), whole)
+    }
 
-    theorem pad_to_align_stride(l: Layout): l.pad_to_align().stride() = l.stride() { round_up_round_up(l.size, l.align(), align_pos(l)) }
+    theorem pad_to_align_stride(l: Layout): l.pad_to_align().stride() = l.stride() {
+        round_up_round_up(l.size, l.align(), align_pos(l))
+    }
 
-    theorem word_stride(k: ℕ): word(k).stride() = pow(2, k) { stride_of_aligned(word(k), dvd_refl(pow(2, k), pow_two_pos(k))) }
+    theorem word_stride(k: ℕ): word(k).stride() = pow(2, k) {
+        stride_of_aligned(word(k), dvd_refl(pow(2, k), pow_two_pos(k)))
+    }
 
     theorem bytes_stride(n: ℕ): bytes(n).stride() = n { stride_of_aligned(bytes(n), mod_one(n)) }
 
@@ -80,18 +117,29 @@ namespace Layout {
         le_trans(mul(i, s) + l.size, mul(i, s) + s, mul(j, s), add_le_mono_l(mul(i, s), l.size, s, stride_ge(l)), J(λ(n: ℕ, e: s + mul(i, s) = n) => n <= mul(j, s), mul_le_mono_r(s, Succ(i), j, before), add_comm(s, mul(i, s))))
     }
 
-    theorem array_element_inside(l: Layout, n, i: ℕ, inside: i < n): mul(i, l.stride()) + l.size <= l.array(n).size { array_elements_apart(l, i, n, inside) }
+    theorem array_element_inside(l: Layout, n, i: ℕ, inside: i < n): mul(i, l.stride()) + l.size <= l.array(n).size {
+        array_elements_apart(l, i, n, inside)
+    }
 
-    theorem multiple_aligned(l: Layout, i: ℕ): l.Aligned(mul(i, l.stride())) { J(λ(n: ℕ, e: mul(l.stride(), i) = n) => l.Aligned(n), dvd_mul_right(l.align(), l.stride(), i, align_pos(l), stride_aligned(l)), mul_comm(l.stride(), i)) }
+    theorem multiple_aligned(l: Layout, i: ℕ): l.Aligned(mul(i, l.stride())) {
+        J(λ(n: ℕ, e: mul(l.stride(), i) = n) => l.Aligned(n), dvd_mul_right(l.align(), l.stride(), i, align_pos(l), stride_aligned(l)), mul_comm(l.stride(), i))
+    }
 
-    theorem array_element_aligned(l: Layout, n, i, at: ℕ, aligned: l.array(n).Aligned(at)): l.Aligned(at + mul(i, l.stride())) { aligned_add(l, at, mul(i, l.stride()), aligned, multiple_aligned(l, i)) }
+    theorem array_element_aligned(
+        l: Layout, n, i, at: ℕ,
+        aligned: l.array(n).Aligned(at),
+    ): l.Aligned(at + mul(i, l.stride())) {
+        aligned_add(l, at, mul(i, l.stride()), aligned, multiple_aligned(l, i))
+    }
 
-    theorem array_stride(l: Layout, n: ℕ): l.array(n).stride() = l.array(n).size { stride_of_aligned(l.array(n), multiple_aligned(l, n)) }
+    theorem array_stride(l: Layout, n: ℕ): l.array(n).stride() = l.array(n).size {
+        stride_of_aligned(l.array(n), multiple_aligned(l, n))
+    }
 }
 
 struct Field {
     offset: ℕ,
-    layout: Layout
+    layout: Layout,
 }
 
 namespace Field {
@@ -102,20 +150,29 @@ namespace Field {
     theorem apart_symm(f, g: Field, apart: f.Apart(g)): g.Apart(f) {
         match apart {
             Inl(before) => Inr(before),
-            Inr(after) => Inl(after)
+            Inr(after) => Inl(after),
         }
     }
 
     fn ApartFrom(f: Field, others: List<Field>) → Sort {
         match others {
             [] => Unit,
-            [g, ..rest] with (ih) => f.Apart(g) ∧ ih
+            [g, ..rest] with (ih) => f.Apart(g) ∧ ih,
         }
     }
 
-    fn Within(f: Field, whole: Layout) → Sort { f.end() <= whole.size ∧ f.layout.Aligned(f.offset) ∧ f.layout.align_log <= whole.align_log }
+    fn Within(f: Field, whole: Layout) → Sort {
+        f.end() <= whole.size ∧ f.layout.Aligned(f.offset) ∧ f.layout.align_log <= whole.align_log
+    }
 
-    theorem within_aligned(f: Field, whole: Layout, within: f.Within(whole), at: ℕ, aligned: whole.Aligned(at)): f.layout.Aligned(at + f.offset) { Layout::aligned_add(f.layout, at, f.offset, Layout::aligned_of_dvd(f.layout, whole, at, pow_dvd_pow_of_le(2, f.layout.align_log, whole.align_log, self_succ(1), within.right.right), aligned), within.right.left) }
+    theorem within_aligned(
+        f: Field, whole: Layout,
+        within: f.Within(whole),
+        at: ℕ,
+        aligned: whole.Aligned(at),
+    ): f.layout.Aligned(at + f.offset) {
+        Layout::aligned_add(f.layout, at, f.offset, Layout::aligned_of_dvd(f.layout, whole, at, pow_dvd_pow_of_le(2, f.layout.align_log, whole.align_log, self_succ(1), within.right.right), aligned), within.right.left)
+    }
 }
 
 namespace Layout {
@@ -144,25 +201,34 @@ namespace Layout {
     theorem then_all_size_ge(start: Layout, items: List<Layout>): start.size <= start.then_all(items).size {
         match items generalizing (start) {
             [] => le_refl(start.size),
-            [item, ..rest] with (ih) => le_trans(start.size, start.extend(item).size, start.extend(item).then_all(rest).size, extend_first_inside(start, item), ih(start.extend(item))),
+            [item, ..rest] with (ih) =>
+                le_trans(start.size, start.extend(item).size, start.extend(item).then_all(rest).size, extend_first_inside(start, item), ih(start.extend(item))),
         }
     }
 
     theorem then_all_log_ge(start: Layout, items: List<Layout>): start.align_log <= start.then_all(items).align_log {
         match items generalizing (start) {
             [] => le_refl(start.align_log),
-            [item, ..rest] with (ih) => le_trans(start.align_log, start.extend(item).align_log, start.extend(item).then_all(rest).align_log, extend_log_l(start, item), ih(start.extend(item))),
+            [item, ..rest] with (ih) =>
+                le_trans(start.align_log, start.extend(item).align_log, start.extend(item).then_all(rest).align_log, extend_log_l(start, item), ih(start.extend(item))),
         }
     }
 
-    theorem fields_after_apart(start: Layout, items: List<Layout>, f: Field): f.end() <= start.size → f.ApartFrom(start.fields_after(items)) {
+    theorem fields_after_apart(start: Layout, items: List<Layout>, f: Field):
+        f.end() <= start.size → f.ApartFrom(start.fields_after(items))
+    {
         match items generalizing (start) {
             [] => λ(h: f.end() <= start.size) => Triv,
-            [item, ..rest] with (ih) => λ(h: f.end() <= start.size) => ⟨Inl(le_trans(f.end(), start.size, start.offset_of(item), h, offset_of_ge(start, item))), ih(start.extend(item), le_trans(f.end(), start.size, start.extend(item).size, h, extend_first_inside(start, item)))⟩,
+            [item, ..rest] with (ih) =>
+                λ(h: f.end() <= start.size) => ⟨Inl(le_trans(f.end(), start.size, start.offset_of(item), h, offset_of_ge(start, item))), ih(start.extend(item), le_trans(f.end(), start.size, start.extend(item).size, h, extend_first_inside(start, item)))⟩,
         }
     }
 
-    theorem fields_after_fit(start: Layout, items: List<Layout>, whole: Layout): start.then_all(items).size <= whole.size → start.then_all(items).align_log <= whole.align_log → whole.Fits(start.fields_after(items)) {
+    theorem fields_after_fit(start: Layout, items: List<Layout>, whole: Layout):
+        start.then_all(items).size <= whole.size
+            → start.then_all(items).align_log <= whole.align_log
+            → whole.Fits(start.fields_after(items))
+    {
         match items generalizing (start) {
             [] => λ(h: start.size <= whole.size, g: start.align_log <= whole.align_log) => Triv,
             [item, ..rest] with (ih) => λ(h: start.extend(item).then_all(rest).size <= whole.size, g: start.extend(item).then_all(rest).align_log <= whole.align_log) => {
@@ -178,15 +244,20 @@ namespace Layout {
 
     fn fields_in_order(items: List<Layout>) → List<Field> { bytes(0).fields_after(items) }
 
-    theorem in_order_fits(items: List<Layout>): in_order(items).Fits(fields_in_order(items)) { fields_after_fit(bytes(0), items, in_order(items), stride_ge(bytes(0).then_all(items)), le_refl(in_order(items).align_log)) }
+    theorem in_order_fits(items: List<Layout>): in_order(items).Fits(fields_in_order(items)) {
+        fields_after_fit(bytes(0), items, in_order(items), stride_ge(bytes(0).then_all(items)), le_refl(in_order(items).align_log))
+    }
 }
 
 namespace Field {
-    theorem apart_from_nth(f: Field, others: List<Field>): f.ApartFrom(others) → (i: ℕ) → (g: Field) → others.get(i) = Some(g) → f.Apart(g) {
+    theorem apart_from_nth(f: Field, others: List<Field>):
+        f.ApartFrom(others) → (i: ℕ) → (g: Field) → others.get(i) = Some(g) → f.Apart(g)
+    {
         match others {
             [] => λ(h: Unit, i: ℕ, g: Field, e: None<Field> = Some(g)) => Option::none_ne_some(g, e, f.Apart(g)),
             [a, ..rest] with (ih) => λ(h: f.ApartFrom([a, ..rest]), i: ℕ) => match i {
-                0 => λ(g: Field, e: Some(a) = Some(g)) => J(λ(x: Field, p: a = x) => f.Apart(x), h.left, Option::some_inj(a, g, e)),
+                0 =>
+                    λ(g: Field, e: Some(a) = Some(g)) => J(λ(x: Field, p: a = x) => f.Apart(x), h.left, Option::some_inj(a, g, e)),
                 k + 1 => ih(h.right, k),
             },
         }
@@ -197,11 +268,13 @@ namespace Field {
     fn apart_from_bit(f: Field, others: List<Field>) → Bool {
         match others {
             [] => true,
-            [g, ..rest] with (ih) => f.apart_bit(g) && ih
+            [g, ..rest] with (ih) => f.apart_bit(g) && ih,
         }
     }
 
-    fn within_bit(f: Field, whole: Layout) → Bool { leb(f.end(), whole.size) && (leb(mod(f.offset, f.layout.align()), 0) && leb(f.layout.align_log, whole.align_log)) }
+    fn within_bit(f: Field, whole: Layout) → Bool {
+        leb(f.end(), whole.size) && (leb(mod(f.offset, f.layout.align()), 0) && leb(f.layout.align_log, whole.align_log))
+    }
 
     theorem apart_of_bit(f, g: Field, bit: f.apart_bit(g)): f.Apart(g) {
         match Bool::or_true_split(leb(f.end(), g.offset), leb(g.end(), f.offset), bit) {
@@ -249,32 +322,58 @@ namespace Layout {
         }
     }
 
-    theorem fits_within(whole: Layout, fields: List<Field>): whole.Fits(fields) → (i: ℕ) → (f: Field) → fields.get(i) = Some(f) → f.Within(whole) {
+    theorem fits_within(whole: Layout, fields: List<Field>):
+        whole.Fits(fields) → (i: ℕ) → (f: Field) → fields.get(i) = Some(f) → f.Within(whole)
+    {
         match fields {
             [] => λ(h: Unit, i: ℕ, f: Field, e: None<Field> = Some(f)) => Option::none_ne_some(f, e, f.Within(whole)),
             [a, ..rest] with (ih) => λ(h: whole.Fits([a, ..rest]), i: ℕ) => match i {
-                0 => λ(f: Field, e: Some(a) = Some(f)) => J(λ(x: Field, p: a = x) => x.Within(whole), h.left, Option::some_inj(a, f, e)),
+                0 =>
+                    λ(f: Field, e: Some(a) = Some(f)) => J(λ(x: Field, p: a = x) => x.Within(whole), h.left, Option::some_inj(a, f, e)),
                 k + 1 => ih(h.right.right, k),
             },
         }
     }
 
-    theorem fits_apart_ordered(whole: Layout, fields: List<Field>): whole.Fits(fields) → (i, d: ℕ) → (f, g: Field) → fields.get(i) = Some(f) → fields.get(Succ(i) + d) = Some(g) → f.Apart(g) {
+    theorem fits_apart_ordered(whole: Layout, fields: List<Field>):
+        whole.Fits(fields)
+            → (i, d: ℕ)
+            → (f, g: Field)
+            → fields.get(i) = Some(f)
+            → fields.get(Succ(i) + d) = Some(g)
+            → f.Apart(g)
+    {
         match fields {
-            [] => λ(h: Unit, i, d: ℕ, f, g: Field, e: None<Field> = Some(f), p: None<Field> = Some(g)) => Option::none_ne_some(f, e, f.Apart(g)),
+            [] =>
+                λ(h: Unit, i, d: ℕ, f, g: Field, e: None<Field> = Some(f), p: None<Field> = Some(g)) => Option::none_ne_some(f, e, f.Apart(g)),
             [a, ..rest] with (ih) => λ(h: whole.Fits([a, ..rest]), i: ℕ) => match i {
-                0 => λ(d: ℕ, f, g: Field, e: Some(a) = Some(f), p: rest.get(d) = Some(g)) => J(λ(x: Field, q: a = x) => x.Apart(g), Field::apart_from_nth(a, rest, h.right.left, d, g, p), Option::some_inj(a, f, e)),
+                0 =>
+                    λ(d: ℕ, f, g: Field, e: Some(a) = Some(f), p: rest.get(d) = Some(g)) => J(λ(x: Field, q: a = x) => x.Apart(g), Field::apart_from_nth(a, rest, h.right.left, d, g, p), Option::some_inj(a, f, e)),
                 k + 1 => ih(h.right.right, k),
             },
         }
     }
 
-    theorem fits_apart_lt(whole: Layout, fields: List<Field>, fits: whole.Fits(fields), i, k: ℕ, f, g: Field, a: fields.get(i) = Some(f), b: fields.get(k) = Some(g), h: i < k): f.Apart(g) {
+    theorem fits_apart_lt(
+        whole: Layout, fields: List<Field>,
+        fits: whole.Fits(fields),
+        i, k: ℕ, f, g: Field,
+        a: fields.get(i) = Some(f),
+        b: fields.get(k) = Some(g),
+        h: i < k,
+    ): f.Apart(g) {
         let d := sub(k, Succ(i));
         fits_apart_ordered(whole, fields, fits, i, d, f, g, a, J(λ(n: ℕ, e: k = n) => fields.get(n) = Some(g), b, le_add(Succ(i), k, h).symm))
     }
 
-    theorem fits_apart(whole: Layout, fields: List<Field>, fits: whole.Fits(fields), i, k: ℕ, f, g: Field, a: fields.get(i) = Some(f), b: fields.get(k) = Some(g), distinct: ¬(i = k)): f.Apart(g) {
+    theorem fits_apart(
+        whole: Layout, fields: List<Field>,
+        fits: whole.Fits(fields),
+        i, k: ℕ, f, g: Field,
+        a: fields.get(i) = Some(f),
+        b: fields.get(k) = Some(g),
+        distinct: ¬(i = k),
+    ): f.Apart(g) {
         match lt_trichotomy(i, k) {
             Inl(below) => fits_apart_lt(whole, fields, fits, i, k, f, g, a, b, below),
             Inr(rest) => match rest {

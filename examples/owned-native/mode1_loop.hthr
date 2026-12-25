@@ -25,27 +25,32 @@ import owned;
 
 // The specification: the bytes' sum, wrapping at 64 bits.
 fn byte_sum(xs: List<u8>) → u64 {
-    match xs { Nil => 0, Cons(x, rest) => x.as_u64() + byte_sum(rest) }
+    match xs {
+        Nil => 0,
+        Cons(x, rest) => x.as_u64() + byte_sum(rest),
+    }
 }
 
 // Heather's side: an `owned fn` with the C function's meaning.
 owned fn sum_bytes(s: List<u8>) → u64 {
     let mut acc: u64 = 0;
     for b in s {
-        acc += b.as_u64();
+        acc + = b.as_u64();
     }
     acc
 }
 
 theorem sum_bytes_val(): sum_bytes([1, 2, 250]) = 253 { refl }
+
 theorem sum_bytes_wraps(): sum_bytes([255]) = 255 { refl }
 
 // The `for` loop is a left fold, which the specification's right fold
 // meets from any accumulator.
-theorem sum_from(xs: List<u8>): (acc: u64) → xs.foldl(λ (a: u64) (b: u8) => a + b.as_u64(), acc) = acc + byte_sum(xs) {
+theorem sum_from(xs: List<u8>): (acc: u64) → xs.foldl(λ(a: u64) (b: u8) => a + b.as_u64(), acc) = acc + byte_sum(xs) {
     match xs {
         Nil => λ acc => sym(BitVec::add_zero(64, acc)),
-        Cons(x, rest) => λ acc => trans(sum_from(rest, acc + x.as_u64()), BitVec::add_assoc(64, acc, x.as_u64(), byte_sum(rest))),
+        Cons(x, rest) =>
+            λ acc => trans(sum_from(rest, acc + x.as_u64()), BitVec::add_assoc(64, acc, x.as_u64(), byte_sum(rest))),
     }
 }
 

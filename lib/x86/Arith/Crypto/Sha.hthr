@@ -21,7 +21,7 @@ namespace Sha1Stage {
             first => Words::selectBits(x, y, z),
             third => Words::majority(x, y, z),
             second => x ⊕ y ⊕ z,
-            fourth => x ⊕ y ⊕ z
+            fourth => x ⊕ y ⊕ z,
         }
     }
 
@@ -30,7 +30,7 @@ namespace Sha1Stage {
             first => bv(0x5A827999, 32),
             second => bv(0x6ED9EBA1, 32),
             third => bv(0x8F1BBCDC, 32),
-            fourth => bv(0xCA62C1D6, 32)
+            fourth => bv(0xCA62C1D6, 32),
         }
     }
 }
@@ -40,15 +40,18 @@ record Sha1State {
     b: Bits(32),
     c: Bits(32),
     d: Bits(32),
-    e: Bits(32)
+    e: Bits(32),
 }
 
 namespace Sha1 {
-    fn round(stage: Sha1Stage, s: Sha1State, word: Bits(32)) → Sha1State { Sha1State(a = Words::rotateLeft(5, s.a) + Sha1Stage::mix(s.b, s.c, s.d, stage) + s.e + stage.constant() + word, b = s.a, c = Words::rotateLeft(30, s.b), d = s.c, e = s.d) }
+    fn round(stage: Sha1Stage, s: Sha1State, word: Bits(32)) → Sha1State {
+        Sha1State(a = Words::rotateLeft(5, s.a) + Sha1Stage::mix(s.b, s.c, s.d, stage) + s.e + stage.constant() + word, b = s.a, c = Words::rotateLeft(30, s.b), d = s.c, e = s.d)
+    }
 
     // The variable `e` is already added to the first word.
     fn fourRounds(stage: Sha1Stage, abcd, words: Bits(128)) → Bits(128) {
-        let start: Sha1State := Sha1State(a = abcd.lane(32, 3), b = abcd.lane(32, 2), c = abcd.lane(32, 1), d = abcd.lane(32, 0), e = bv(0, 32));
+        let start: Sha1State :=
+            Sha1State(a = abcd.lane(32, 3), b = abcd.lane(32, 2), c = abcd.lane(32, 1), d = abcd.lane(32, 0), e = bv(0, 32));
         {
             let s := List::foldl(round(stage), start, List::map(words.lane(32), [3, 2, 1, 0]));
             Bits::ofList(128, [s.d, s.c, s.b, s.a])
@@ -56,7 +59,9 @@ namespace Sha1 {
     }
 
     // Add to the first word the `e` that four rounds from `abcd` leave.
-    fn addNextE(abcd, words: Bits(128)) → Bits(128) { Lanes::setLanes(words, [(3, words.lane(32, 3) + Words::rotateLeft(30, abcd.lane(32, 3)))]) }
+    fn addNextE(abcd, words: Bits(128)) → Bits(128) {
+        Lanes::setLanes(words, [(3, words.lane(32, 3) + Words::rotateLeft(30, abcd.lane(32, 3)))])
+    }
 
     // `msg1` combines the words 16 and 14 places back; `msg2` brings in the word 3 places back.
     fn schedule(old, src: Bits(128), z: ScheduleStep) → Bits(128) {
@@ -65,7 +70,7 @@ namespace Sha1 {
             msg2 => {
                 let next: Bits(128) → Bits(32) → Bits(32) := λ window x => Words::rotateLeft(1, x ⊕ window.lane(32, 1));
                 Lanes::reverseLanes(32, Words::recurrence(next, Lanes::reverseLanes(32, src), Lanes::reverseLanes(32, old)))
-            }
+            },
         }
     }
 }
@@ -75,13 +80,17 @@ record Sha2(w: ℕ) {
     bigSigma0: Bits(w) → Bits(w),
     bigSigma1: Bits(w) → Bits(w),
     smallSigma0: Bits(w) → Bits(w),
-    smallSigma1: Bits(w) → Bits(w)
+    smallSigma1: Bits(w) → Bits(w),
 }
 
 namespace Sha {
-    fn sha256 → Sha2(32) { Sha2(bigSigma0 = Words::xorRightRotations([2, 13, 22]), bigSigma1 = Words::xorRightRotations([6, 11, 25]), smallSigma0 = λ x => Words::xorRightRotations([7, 18], x) ⊕ (x >> 3), smallSigma1 = λ x => Words::xorRightRotations([17, 19], x) ⊕ (x >> 10)) }
+    fn sha256 → Sha2(32) {
+        Sha2(bigSigma0 = Words::xorRightRotations([2, 13, 22]), bigSigma1 = Words::xorRightRotations([6, 11, 25]), smallSigma0 = λ x => Words::xorRightRotations([7, 18], x) ⊕ (x >> 3), smallSigma1 = λ x => Words::xorRightRotations([17, 19], x) ⊕ (x >> 10))
+    }
 
-    fn sha512 → Sha2(64) { Sha2(bigSigma0 = Words::xorRightRotations([28, 34, 39]), bigSigma1 = Words::xorRightRotations([14, 18, 41]), smallSigma0 = λ x => Words::xorRightRotations([1, 8], x) ⊕ (x >> 7), smallSigma1 = λ x => Words::xorRightRotations([19, 61], x) ⊕ (x >> 6)) }
+    fn sha512 → Sha2(64) {
+        Sha2(bigSigma0 = Words::xorRightRotations([28, 34, 39]), bigSigma1 = Words::xorRightRotations([14, 18, 41]), smallSigma0 = λ x => Words::xorRightRotations([1, 8], x) ⊕ (x >> 7), smallSigma1 = λ x => Words::xorRightRotations([19, 61], x) ⊕ (x >> 6))
+    }
 }
 
 namespace Sha2 {
@@ -103,7 +112,7 @@ namespace Sha2 {
     fn schedule({ w: ℕ }, sha: Sha2(w), old, src: Bits(4 * w), u: ScheduleStep) → Bits(4 * w) {
         match u {
             msg1 => Lanes::zipLanes(w, λ x y => x + sha.smallSigma0(y), old, Bits::slice(src.append(old), w, 4 * w)),
-            msg2 => Words::recurrence(λ window x => x + sha.smallSigma1(window.lane(w, 2)), src, old)
+            msg2 => Words::recurrence(λ window x => x + sha.smallSigma1(window.lane(w, 2)), src, old),
         }
     }
 }
@@ -115,7 +124,7 @@ namespace ShaOp {
             sha1nexte => Sha1::addNextE(old, src),
             sha1rnds4(stage) => Sha1::fourRounds(stage, old, src),
             sha256msg(step) => Sha::sha256.schedule(old, src, step),
-            sha256rnds2 => Sha::sha256.twoRounds(old, src, words)
+            sha256rnds2 => Sha::sha256.twoRounds(old, src, words),
         }
     }
 }

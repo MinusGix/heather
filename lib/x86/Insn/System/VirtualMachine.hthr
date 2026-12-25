@@ -29,7 +29,7 @@ namespace VmxOp {
             vmfunc => false,
             seamops => false,
             seamret => false,
-            _ => true
+            _ => true,
         }
     }
 
@@ -59,7 +59,7 @@ namespace VmxOp {
             },
             vmcall => VirtualMachine::hypercall,
             vmfunc => VirtualMachine::hypercall,
-            _ => Fault::udWithoutVm
+            _ => Fault::udWithoutVm,
         }
     }
 
@@ -79,11 +79,13 @@ namespace VmxOp {
             _ => {
                 <- op.requireDefined();
                 Fault::requireCpl0
-            }
+            },
         }
     }
 
-    fn require(op: VmxOp) → Sem(Unit) { if (<- Sem::regs).virt.isBare() { op.requireOutside() } else { op.requireInRoot() } }
+    fn require(op: VmxOp) → Sem(Unit) {
+        if (<- Sem::regs).virt.isBare() { op.requireOutside() } else { op.requireInRoot() }
+    }
 
     fn run(op: VmxOp) → Sem(Unit) {
         <- op.require();
@@ -97,7 +99,7 @@ namespace SvmOp {
         match y {
             stgi => c.has(Feature::svmLock) || c.has(Feature::skinit),
             skinit => c.has(Feature::svmLock) || c.has(Feature::skinit),
-            _ => false
+            _ => false,
         }
     }
 
@@ -111,7 +113,7 @@ namespace SvmOp {
                 });
                 <- Fault::udIn8086Mode;
                 Fault::requireCpl0
-            }
+            },
         }
     }
 
@@ -120,7 +122,7 @@ namespace SvmOp {
         <- op.require();
         match op {
             stgi => { Fault::stuckUnless((<- Sem::regs).virt.gif) },
-            _ => Sem::stuck(Unmodelled::system)
+            _ => Sem::stuck(Unmodelled::system),
         }
     }
 }

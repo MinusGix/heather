@@ -25,7 +25,7 @@ record Ends(K: Views, start, r: Regs, m: Bytewise) {
     switches: Regs::switches(r) = Regs::switches(start),
     regs: View::Registers(view, r),
     mem: (la: Linear) → m(la) = view.mem(la),
-    post: K(view)
+    post: K(view),
 }
 
 // How a cycle may complete: at a view in `K`, or as if nothing had happened, at a view in `I`, from which
@@ -34,7 +34,7 @@ record Ends(K: Views, start, r: Regs, m: Bytewise) {
 // with RF doesn't stop like that.
 inductive Stops(I, K: Views, start, r: Regs, m: Bytewise) {
     ends(h: Ends(K, start, r, m)),
-    stalls(fresh: start.systemFlags.rf = false, resumes: r.systemFlags.rf, again: Ends(I, start, r, m))
+    stalls(fresh: start.systemFlags.rf = false, resumes: r.systemFlags.rf, again: Ends(I, start, r, m)),
 }
 
 // The machine refused an access that the thread may make. Nothing is stored yet, and the saved
@@ -45,5 +45,5 @@ record Refused(own: Rights, I: Views, start: Regs, e: Exception, r: Regs, m: Byt
     cause: PageFaultCause,
     what: e = Exception::pageFault(la, Access(kind = kind, privilege = Privilege::user, width = Size32Up::b64), cause),
     may: own.Permits(kind, la),
-    again: Ends(I, start, r, m)
+    again: Ends(I, start, r, m),
 }

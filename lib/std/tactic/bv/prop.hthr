@@ -11,7 +11,7 @@ namespace BvDecide {
     // the word, carry chain or other row of bits that family `j` names.
     inductive Families {
         NoFamily,
-        AndFamily(bits: ℕ → Bool, rest: Families)
+        AndFamily(bits: ℕ → Bool, rest: Families),
     }
 
     fn read(fs: Families, j, i: ℕ) → Bool {
@@ -19,15 +19,15 @@ namespace BvDecide {
             NoFamily => false,
             AndFamily(bits, _) with (rest) => match j {
                 0 => bits(i),
-                k + 1 => rest(k)
-            }
+                k + 1 => rest(k),
+            },
         }
     }
 
     // Single bits share one family.
     inductive Bits {
         NoBit,
-        AndBit(b: Bool, rest: Bits)
+        AndBit(b: Bool, rest: Bits),
     }
 
     fn pooled(bs: Bits, i: ℕ) → Bool {
@@ -35,60 +35,114 @@ namespace BvDecide {
             NoBit => false,
             AndBit(b, _) with (rest) => match i {
                 0 => b,
-                k + 1 => rest(k)
-            }
+                k + 1 => rest(k),
+            },
         }
     }
 
-    theorem read_at(value: ℕ → ℕ → Bool, j: ℕ, f: ℕ → Bool, h: value(j) = f, i: ℕ): f(i) = value(j, i) { map_eq(λ(g: ℕ → Bool) => g(i), value(j), f, h) }
+    theorem read_at(value: ℕ → ℕ → Bool, j: ℕ, f: ℕ → Bool, h: value(j) = f, i: ℕ): f(i) = value(j, i) {
+        map_eq(λ(g: ℕ → Bool) => g(i), value(j), f, h)
+    }
 
-    theorem word_is(value: ℕ → ℕ → Bool, n: ℕ, x: BitVec(n), j: ℕ, h: value(j) = bit(n, x)): WordIs(value, n, x, Family(j)) { λ i p => read_at(value, j, bit(n, x), h, i) }
+    theorem word_is(
+        value: ℕ → ℕ → Bool, n: ℕ, x: BitVec(n), j: ℕ,
+        h: value(j) = bit(n, x),
+    ): WordIs(value, n, x, Family(j)) {
+        λ i p => read_at(value, j, bit(n, x), h, i)
+    }
 
-    theorem carries_are(value: ℕ → ℕ → Bool, f, g: ℕ → Bool, j: ℕ, h: value(j) = carry_at(f, g, false)): CarriesAre(value, f, g, Family(j)) { λ i => read_at(value, j, carry_at(f, g, false), h, i) }
+    theorem carries_are(
+        value: ℕ → ℕ → Bool, f, g: ℕ → Bool, j: ℕ,
+        h: value(j) = carry_at(f, g, false),
+    ): CarriesAre(value, f, g, Family(j)) {
+        λ i => read_at(value, j, carry_at(f, g, false), h, i)
+    }
 
-    theorem agreement_is(value: ℕ → ℕ → Bool, f, g: ℕ → Bool, j: ℕ, h: value(j) = agree_at(f, g)): AgreementIs(value, f, g, Family(j)) { λ i => read_at(value, j, agree_at(f, g), h, i) }
+    theorem agreement_is(
+        value: ℕ → ℕ → Bool, f, g: ℕ → Bool, j: ℕ,
+        h: value(j) = agree_at(f, g),
+    ): AgreementIs(value, f, g, Family(j)) {
+        λ i => read_at(value, j, agree_at(f, g), h, i)
+    }
 
-    theorem pooled_is(value: ℕ → ℕ → Bool, b: Bool, j, k: ℕ, h: value(j, k) = b): BitIs(value, b, Spread(k, Family(j))) { h.symm }
+    theorem pooled_is(
+        value: ℕ → ℕ → Bool, b: Bool, j, k: ℕ,
+        h: value(j, k) = b,
+    ): BitIs(value, b, Spread(k, Family(j))) {
+        h.symm
+    }
 
     // Building the proof that every line holds.
     theorem no_lines(value: ℕ → ℕ → Bool): All(value, Done) { Triv }
 
-    theorem one_more(value: ℕ → ℕ → Bool, s: Statement, rest: Circuit, h: States(value, s), g: All(value, rest)): All(value, Also(s, rest)) { ⟨h, g⟩ }
+    theorem one_more(
+        value: ℕ → ℕ → Bool, s: Statement, rest: Circuit,
+        h: States(value, s),
+        g: All(value, rest),
+    ): All(value, Also(s, rest)) {
+        ⟨h, g⟩
+    }
 
-    fn says_true(w: Wire) → Statement { Statement::mk(gate = is_true, count = 1, a = w, b = nothing(), c = nothing(), d = nothing()) }
+    fn says_true(w: Wire) → Statement {
+        Statement::mk(gate = is_true, count = 1, a = w, b = nothing(), c = nothing(), d = nothing())
+    }
 
     theorem truth(P: Sort, b: Bool, r: NatReflects<P>(b), h: b = false → Empty): P {
         match b {
             false => false_elim(h(Refl())),
-            true => r.yes(Refl())
+            true => r.yes(Refl()),
         }
     }
 
     // Suppose the goal is false. Then its bit is false, and that can't be.
-    theorem conclude(P: Sort, b: Bool, r: NatReflects<P>(b), w: Wire, rest: Circuit, vars, stride: ℕ, c: Clause(problem(vars, stride, Also(says_true(Inverted(w)), rest))), done: c.set.toNat() = 0, value: ℕ → ℕ → Bool, h: BitIs(value, b, w), g: All(value, rest)): P { truth(P, b, r, λ e => no_world(problem(vars, stride, Also(says_true(Inverted(w)), rest)), c, done, value, ⟨false_line(value, w, Eq::trans(h, e)), g⟩)) }
+    theorem conclude(
+        P: Sort, b: Bool,
+        r: NatReflects<P>(b),
+        w: Wire, rest: Circuit, vars, stride: ℕ, c: Clause(problem(vars, stride, Also(says_true(Inverted(w)), rest))),
+        done: c.set.toNat() = 0,
+        value: ℕ → ℕ → Bool,
+        h: BitIs(value, b, w),
+        g: All(value, rest),
+    ): P {
+        truth(P, b, r, λ e => no_world(problem(vars, stride, Also(says_true(Inverted(w)), rest)), c, done, value, ⟨false_line(value, w, Eq::trans(h, e)), g⟩))
+    }
 
     theorem holds_bit(P: Sort, b: Bool, r: NatReflects<P>(b), p: P): b = true {
         match b {
             false => false_elim(r.no(Refl(), p)),
-            true => Refl()
+            true => Refl(),
         }
     }
 
-    theorem fact_line(value: ℕ → ℕ → Bool, P: Sort, b: Bool, r: NatReflects<P>(b), w: Wire, h: BitIs(value, b, w), p: P): States(value, says_true(w)) { true_line(value, w, Eq::trans(h, holds_bit(P, b, r, p))) }
+    theorem fact_line(
+        value: ℕ → ℕ → Bool, P: Sort, b: Bool,
+        r: NatReflects<P>(b),
+        w: Wire,
+        h: BitIs(value, b, w),
+        p: P,
+    ): States(value, says_true(w)) {
+        true_line(value, w, Eq::trans(h, holds_bit(P, b, r, p)))
+    }
 
     // Propositions about words.
-    theorem equal_words(n: ℕ, x, y: BitVec(n)): NatReflects::<(x = y)>(x.eq_bit(y)) { NatReflects::mk(λ h => BitVec::eq_of_eq_bit(n, x, y, h), λ h => BitVec::ne_of_eq_bit(n, x, y, h)) }
+    theorem equal_words(n: ℕ, x, y: BitVec(n)): NatReflects::<(x = y)>(x.eq_bit(y)) {
+        NatReflects::mk(λ h => BitVec::eq_of_eq_bit(n, x, y, h), λ h => BitVec::ne_of_eq_bit(n, x, y, h))
+    }
 
-    theorem true_bit(b: Bool): NatReflects<(b = true)>(b) { NatReflects::mk(λ h => h, λ h e => clash(Eq::symm(Eq::trans(e, h)))) }
+    theorem true_bit(b: Bool): NatReflects<(b = true)>(b) {
+        NatReflects::mk(λ h => h, λ h e => clash(Eq::symm(Eq::trans(e, h))))
+    }
 
     theorem false_bit(b: Bool): NatReflects<(b = false)>(! b) {
         match b {
             false => NatReflects::mk(λ h => Refl(), λ h e => clash(h)),
-            true => NatReflects::mk(λ h => h, λ h e => clash(e))
+            true => NatReflects::mk(λ h => h, λ h e => clash(e)),
         }
     }
 
-    theorem equal_bools(a, b: Bool): NatReflects<(a = b)>(equal_bits(a, b)) { NatReflects::mk(λ h => equal_bits_eq(a, b, h), λ h e => clash(Eq::trans(h, equal_bits_of(a, b, e)))) }
+    theorem equal_bools(a, b: Bool): NatReflects<(a = b)>(equal_bits(a, b)) {
+        NatReflects::mk(λ h => equal_bits_eq(a, b, h), λ h e => clash(Eq::trans(h, equal_bits_of(a, b, e))))
+    }
 
     theorem equal_numbers(a, b: ℕ): NatReflects<(a = b)>(same(a, b)) { same_reflects(a, b) }
 
@@ -96,9 +150,13 @@ namespace BvDecide {
 
     theorem number_less(a, b: ℕ): NatReflects<a < b>(leb(Succ(a), b)) { leb_reflects(Succ(a), b) }
 
-    theorem signed_less_words(n: ℕ, x, y: BitVec(n)): NatReflects<x.signed_lt(y)>(x.signed_lt_bit(y)) { BitVec::reflects_signed_lt(x, y) }
+    theorem signed_less_words(n: ℕ, x, y: BitVec(n)): NatReflects<x.signed_lt(y)>(x.signed_lt_bit(y)) {
+        BitVec::reflects_signed_lt(x, y)
+    }
 
-    theorem signed_at_most_words(n: ℕ, x, y: BitVec(n)): NatReflects<x.signed_le(y)>(! y.signed_lt_bit(x)) { BitVec::reflects_signed_le(x, y) }
+    theorem signed_at_most_words(n: ℕ, x, y: BitVec(n)): NatReflects<x.signed_le(y)>(! y.signed_lt_bit(x)) {
+        BitVec::reflects_signed_le(x, y)
+    }
 
     // Connectives.
     theorem always: NatReflects<Unit>(true) { NatReflects::mk(λ h => Triv, λ h e => clash(h)) }
@@ -108,7 +166,7 @@ namespace BvDecide {
     theorem both_hold(P, Q: Sort, a, b: Bool, p: NatReflects<P>(a), q: NatReflects<Q>(b)): NatReflects<P ∧ Q>(a && b) {
         match a {
             false => NatReflects::mk(λ h => false_elim(clash(h)), λ h e => p.no(Refl(), e.left)),
-            true => NatReflects::mk(λ h => ⟨p.yes(Refl()), q.yes(h)⟩, λ h e => q.no(h, e.right))
+            true => NatReflects::mk(λ h => ⟨p.yes(Refl()), q.yes(h)⟩, λ h e => q.no(h, e.right)),
         }
     }
 
@@ -116,29 +174,34 @@ namespace BvDecide {
         match a {
             false => NatReflects::mk(λ h => Inr(q.yes(h)), λ h e => match e {
                 Inl(x) => p.no(Refl(), x),
-                Inr(y) => q.no(h, y)
+                Inr(y) => q.no(h, y),
             }),
-            true => NatReflects::mk(λ h => Inl(p.yes(Refl())), λ h e => clash(h))
+            true => NatReflects::mk(λ h => Inl(p.yes(Refl())), λ h e => clash(h)),
         }
     }
 
     theorem follows(P, Q: Sort, a, b: Bool, p: NatReflects<P>(a), q: NatReflects<Q>(b)): NatReflects<P → Q>(! a || b) {
         match a {
             false => NatReflects::mk(λ h x => false_elim(p.no(Refl(), x)), λ h e => clash(h)),
-            true => NatReflects::mk(λ h x => q.yes(h), λ h e => q.no(h, e(p.yes(Refl()))))
+            true => NatReflects::mk(λ h x => q.yes(h), λ h e => q.no(h, e(p.yes(Refl())))),
         }
     }
 
-    theorem agree_hold(P, Q: Sort, a, b: Bool, p: NatReflects<P>(a), q: NatReflects<Q>(b)): NatReflects<P ↔ Q>(equal_bits(a, b)) {
+    theorem agree_hold(
+        P, Q: Sort, a, b: Bool,
+        p: NatReflects<P>(a),
+        q: NatReflects<Q>(b),
+    ): NatReflects<P ↔ Q>(equal_bits(a, b)) {
         match a {
             false => match b {
-                false => NatReflects::mk(λ h => ⟨λ x => false_elim(p.no(Refl(), x)), λ y => false_elim(q.no(Refl(), y))⟩, λ h e => clash(h)),
-                true => NatReflects::mk(λ h => false_elim(clash(h)), λ h e => p.no(Refl(), e.mpr(q.yes(Refl()))))
+                false =>
+                    NatReflects::mk(λ h => ⟨λ x => false_elim(p.no(Refl(), x)), λ y => false_elim(q.no(Refl(), y))⟩, λ h e => clash(h)),
+                true => NatReflects::mk(λ h => false_elim(clash(h)), λ h e => p.no(Refl(), e.mpr(q.yes(Refl())))),
             },
             true => match b {
                 false => NatReflects::mk(λ h => false_elim(clash(h)), λ h e => q.no(Refl(), e.mp(p.yes(Refl())))),
-                true => NatReflects::mk(λ h => ⟨λ x => q.yes(Refl()), λ y => p.yes(Refl())⟩, λ h e => clash(h))
-            }
+                true => NatReflects::mk(λ h => ⟨λ x => q.yes(Refl()), λ y => p.yes(Refl())⟩, λ h e => clash(h)),
+            },
         }
     }
 }

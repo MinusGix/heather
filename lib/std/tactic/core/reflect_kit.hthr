@@ -7,7 +7,12 @@ struct Decider<S, T>(denote: (ℕ → T) → S → Sort) {
     sound: (env: ℕ → T) → (s: S) → decide(env, s) → denote(env, s),
 }
 
-theorem close<S, T>(denote: (ℕ → T) → S → Sort, d: Decider<S, T>(denote), env: ℕ → T, s: S, ok: d.decide(env, s)): denote(env, s) { d.sound(env, s, ok) }
+theorem close<S, T>(
+    denote: (ℕ → T) → S → Sort, d: Decider<S, T>(denote), env: ℕ → T, s: S,
+    ok: d.decide(env, s),
+): denote(env, s) {
+    d.sound(env, s, ok)
+}
 
 fn env_at<T>(xs: List<T>, d: T, i: ℕ) → T { unwrap(xs.get(i), d) }
 
@@ -34,18 +39,18 @@ inductive SHead {
 struct SNode {
     head: SHead,
     args: List<ℕ>,
-    handle: ℕ
+    handle: ℕ,
 }
 
 struct LocalInfo {
     id: ℕ,
-    ty: ℕ
+    ty: ℕ,
 }
 
 struct SnapInfo {
     nodes: List<SNode>,
     locals: List<LocalInfo>,
-    target: ℕ
+    target: ℕ,
 }
 
 inductive Expr {
@@ -64,21 +69,21 @@ fn node(s: SnapInfo, i: ℕ) → Option<SNode> { s.nodes.get(i) }
 fn head_of(s: SnapInfo, i: ℕ) → SHead {
     match node(s, i) {
         Some(n) => n.head,
-        None => SCut
+        None => SCut,
     }
 }
 
 fn args_of(s: SnapInfo, i: ℕ) → List<ℕ> {
     match node(s, i) {
         Some(n) => n.args,
-        None => []
+        None => [],
     }
 }
 
 fn handle_of(s: SnapInfo, i: ℕ) → ℕ {
     match node(s, i) {
         Some(n) => n.handle,
-        None => 0
+        None => 0,
     }
 }
 
@@ -87,7 +92,7 @@ fn local_types(s: SnapInfo) → List<ℕ> { s.locals.map(λ(l: LocalInfo) => l.t
 fn id_matches(i: ℕ, g: Option<ℕ>) → Bool {
     match g {
         None => false,
-        Some(k) => same(i, k)
+        Some(k) => same(i, k),
     }
 }
 
@@ -132,7 +137,7 @@ fn one_arg(xs: List<ℕ>) → Option<ℕ> {
         [] => None,
         [a, ..t] => match t {
             [] => Some(a),
-            [_, .._] => None
+            [_, .._] => None,
         },
     }
 }
@@ -156,12 +161,12 @@ fn ref_at(rs: List<Option<ℕ>>, i: ℕ) → Option<ℕ> { unwrap(rs.get(i), Non
 struct AtomTable {
     nodes: List<ℕ>,
     handles: List<ℕ>,
-    count: ℕ
+    count: ℕ,
 }
 
 struct Interned {
     table: AtomTable,
-    id: ℕ
+    id: ℕ,
 }
 
 fn empty_atoms() → AtomTable { AtomTable::mk([], [], 0) }
@@ -173,7 +178,7 @@ fn atom_index_of(xs: List<ℕ>, x: ℕ) → Option<ℕ> {
             true => Some(0),
             false => match ih {
                 Some(i) => Some(Succ(i)),
-                None => None
+                None => None,
             },
         },
     }
@@ -182,20 +187,25 @@ fn atom_index_of(xs: List<ℕ>, x: ℕ) → Option<ℕ> {
 fn intern_at(t: AtomTable, s: SnapInfo, i: ℕ, index: Option<ℕ>) → Interned {
     match index {
         Some(k) => Interned::mk(t, k),
-        None => Interned::mk(AtomTable::mk(tactic_append(t.nodes, [i]), tactic_append(t.handles, [handle_of(s, i)]), Succ(t.count)), t.count),
+        None =>
+            Interned::mk(AtomTable::mk(tactic_append(t.nodes, [i]), tactic_append(t.handles, [handle_of(s, i)]), Succ(t.count)), t.count),
     }
 }
 
 fn intern(t: AtomTable, s: SnapInfo, i: ℕ) → Interned { intern_at(t, s, i, atom_index_of(t.nodes, i)) }
 
 theorem index_head(i: ℕ, t: List<ℕ>): atom_index_of([i, ..t], i) = Some(0) {
-    J(λ(b: Bool, e: true = b) => (match b {
-        true => Some(0),
-        false => match atom_index_of(t, i) {
-            Some(k) => Some(Succ(k)),
-            None => None<ℕ>,
-        },
-    }) = Some(0), Refl(), same_self(i).symm)
+    J(
+        λ(b: Bool, e: true = b) => (match b {
+            true => Some(0),
+            false => match atom_index_of(t, i) {
+                Some(k) => Some(Succ(k)),
+                None => None<ℕ>,
+            },
+        }) = Some(0),
+        Refl(),
+        same_self(i).symm,
+    )
 }
 
 theorem first_atom(s: SnapInfo, i: ℕ): intern(empty_atoms(), s, i).id = 0 { Refl() }
@@ -216,7 +226,7 @@ struct KitRefs {
     cons: ℕ,
     nil: ℕ,
     rfl: ℕ,
-    triv: ℕ
+    triv: ℕ,
 }
 
 // These four lookups are mandatory. The last one resolves a local handle.
@@ -245,4 +255,6 @@ fn apply_all(f: Expr, args: List<Expr>) → Expr {
     }
 }
 
-fn reflect_close(k: KitRefs, sound: ℕ, args: List<Expr>) → Expr { App(apply_all(Global(sound), args), App(App(Global(k.rfl), Blank), Blank)) }
+fn reflect_close(k: KitRefs, sound: ℕ, args: List<Expr>) → Expr {
+    App(apply_all(Global(sound), args), App(App(Global(k.rfl), Blank), Blank))
+}

@@ -15,14 +15,14 @@ import std::memory::vec::room::programs;
 fn room_after(grown: ℕ) → ℕ {
     match grown {
         0 => 0,
-        _ + 1 with (before) => before + (before + 4)
+        _ + 1 with (before) => before + (before + 4),
     }
 }
 
 fn asked_after(grown: ℕ) → ℕ {
     match grown {
         0 => 0,
-        k + 1 with (before) => before + room_after(Succ(k))
+        k + 1 with (before) => before + room_after(Succ(k)),
     }
 }
 
@@ -34,11 +34,12 @@ theorem all_asked(grown: ℕ): asked_after(grown) <= 2 * room_after(grown) {
             have next: room_after(Succ(k)) = room_after(k) + (room_after(k) + 4) := Refl();
             have all: asked_after(Succ(k)) = asked_after(k) + room_after(Succ(k)) := Refl();
             by omega
-        }
+        },
     }
 }
 
 // # What can't be said
+
 // `once` makes one list and asks it twice. `twice` makes two and holds both.
 fn once(n: u64) → u64 {
     let v := squares_in_room(n, 0);

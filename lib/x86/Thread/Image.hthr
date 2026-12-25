@@ -65,8 +65,8 @@ fn Parts::at(parts: List<Part>, a: ℕ) → Option<Use × Byte> {
         [] => None,
         [p, .._] with (later) => match p.at(a) {
             Some(b) => Some((p.use, b)),
-            None => later
-        }
+            None => later,
+        },
     }
 }
 
@@ -78,19 +78,21 @@ fn Image::rights(image: Image, stack: Stack, features: List<Feature>) → Rights
     Rights(
         reads = λ la => stack.covers(la) || (match image.at(la) {
             Some(_) => true,
-            None => false
+            None => false,
         }),
         writes = λ la => stack.covers(la) || (match image.at(la) {
             Some((Use::write, _)) => true,
-            _ => false
+            _ => false,
         }),
-        code = λ la => if stack.covers(la) { None } else {
+        code = λ la => if stack.covers(la) {
+            None
+        } else {
             match image.at(la) {
                 Some((Use::run, b)) => Some(b),
-                _ => None
+                _ => None,
             }
         },
-        features = features
+        features = features,
     )
 }
 
@@ -98,7 +100,7 @@ fn Image::rights(image: Image, stack: Stack, features: List<Feature>) → Rights
 fn Parts::ordered(parts: List<Part>, from: ℕ) → Bool {
     match parts generalizing (from) {
         [] => ble(from, 0x8000_0000_0000),
-        [p, .._] with (Later) => ble(from, p.start) && Later(p.start + p.bytes.length())
+        [p, .._] with (Later) => ble(from, p.start) && Later(p.start + p.bytes.length()),
     }
 }
 
@@ -122,8 +124,8 @@ theorem get_opt_inside<A>(xs: List<A>, i: ℕ, x: A, h: xs.get_opt(i) = Some(x))
         [] => false_elim(none_some(h)),
         [_, ..xs] with (ih) => match i {
             0 => zero_below(_),
-            i + 1 => up_below(_, _, ih(i, h))
-        }
+            i + 1 => up_below(_, _, ih(i, h)),
+        },
     }
 }
 
@@ -135,7 +137,7 @@ theorem Parts::ends_low(parts: List<Part>, from: ℕ, h: Parts::ordered(parts, f
             have ends := ih(p.start + p.bytes.length(), more);
             have starts := le_of_leb(_, _, starts);
             through(starts, ends)
-        }
+        },
     }
 }
 
@@ -156,10 +158,16 @@ theorem Part::byte_at(p: Part, i: ℕ): p.at(p.start + i) = p.bytes.get_opt(i) {
     rw(Part::at);
     if from: ble(p.start, p.start + i) {
         map_eq(λ(i: ℕ) => p.bytes.get_opt(i), _, _, back(p.start, i))
-    } else { impossible_tf(Eq::trans(leb_true(_, _, from_start(p.start, i)), from)) }
+    } else {
+        impossible_tf(Eq::trans(leb_true(_, _, from_start(p.start, i)), from))
+    }
 }
 
-theorem Parts::between(parts: List<Part>, from, a: ℕ, x: Use × Byte, ordered: Parts::ordered(parts, from), h: Parts::at(parts, a) = Some(x)): from <= a ∧ a < 0x8000_0000_0000 {
+theorem Parts::between(
+    parts: List<Part>, from, a: ℕ, x: Use × Byte,
+    ordered: Parts::ordered(parts, from),
+    h: Parts::at(parts, a) = Some(x),
+): from <= a ∧ a < 0x8000_0000_0000 {
     match parts generalizing (from, ordered, h) {
         [] => false_elim(none_some(h)),
         [p, ..parts] with (ih) => {
@@ -174,24 +182,35 @@ theorem Parts::between(parts: List<Part>, from, a: ℕ, x: Use × Byte, ordered:
                 None => {
                     let ⟨after, before⟩ := ih(p.start + p.bytes.length(), more, h);
                     ⟨through(starts, after), before⟩
-                }
+                },
             }
-        }
+        },
     }
 }
 
-theorem first_has(p: Part, parts: List<Part>, i: ℕ, b: Byte, h: p.bytes.get_opt(i) = Some(b)): Parts::at([p, ..parts], p.start + i) = Some((p.use, b)) {
+theorem first_has(
+    p: Part, parts: List<Part>, i: ℕ, b: Byte,
+    h: p.bytes.get_opt(i) = Some(b),
+): Parts::at([p, ..parts], p.start + i) = Some((p.use, b)) {
     rw(Parts::at, Part::byte_at(p, i), h);
     Refl()
 }
 
-theorem Parts::has(parts: List<Part>, from: ℕ, ordered: Parts::ordered(parts, from), p: Part, one: Mem(p, parts), i: ℕ, b: Byte, h: p.bytes.get_opt(i) = Some(b)): Parts::at(parts, p.start + i) = Some((p.use, b)) {
+theorem Parts::has(
+    parts: List<Part>, from: ℕ,
+    ordered: Parts::ordered(parts, from),
+    p: Part,
+    one: Mem(p, parts),
+    i: ℕ, b: Byte,
+    h: p.bytes.get_opt(i) = Some(b),
+): Parts::at(parts, p.start + i) = Some((p.use, b)) {
     match parts generalizing (from, ordered, one) {
         [] => false_elim(one),
         [q, ..parts] with (ih) => {
             let ⟨_, more⟩ := Bool::and_true_split(_, _, ordered);
             match one {
-                Inl(same) => eq_subst_r(λ(q: Part) => Parts::at([q, ..parts], p.start + i) = Some((p.use, b)), same, first_has(p, parts, i, b, h)),
+                Inl(same) =>
+                    eq_subst_r(λ(q: Part) => Parts::at([q, ..parts], p.start + i) = Some((p.use, b)), same, first_has(p, parts, i, b, h)),
                 Inr(later) => {
                     have there := ih(q.start + q.bytes.length(), more, later);
                     rw(Parts::at);
@@ -201,31 +220,49 @@ theorem Parts::has(parts: List<Part>, from: ℕ, ordered: Parts::ordered(parts, 
                             let ⟨after, _⟩ := Parts::between(parts, _, _, _, more, there);
                             false_elim(crossed(after, before))
                         },
-                        None => there
+                        None => there,
                     }
-                }
+                },
             }
-        }
+        },
     }
 }
 
-theorem small_address({ a: ℕ }, h: a < 0x8000_0000_0000): Bits::toNat(bv(a, 64)) = a { BitVec::toNat_ofNat(64, a, lt_of_lt_of_le(_, _, _, h, le_of_leb(0x8000_0000_0000, pow(2, 64), Refl()))) }
+theorem small_address({ a: ℕ }, h: a < 0x8000_0000_0000): Bits::toNat(bv(a, 64)) = a {
+    BitVec::toNat_ofNat(64, a, lt_of_lt_of_le(_, _, _, h, le_of_leb(0x8000_0000_0000, pow(2, 64), Refl())))
+}
 
 theorem before_top({ first, i, n, end: ℕ }, h: i < n, k: first + n <= end): first + i < end { by omega }
 
 // A byte of these is where one thinks it is.
-theorem Range::place({ end: ℕ }, ends: end <= pow(2, 47), first, n: ℕ, to: first + n <= end, la: Linear, inside: Range(start = bv(first, 64), size = n).Has(la)): first <= la.toNat() ∧ la.toNat() < end {
+theorem Range::place(
+    { end: ℕ },
+    ends: end <= pow(2, 47),
+    first, n: ℕ,
+    to: first + n <= end,
+    la: Linear,
+    inside: Range(start = bv(first, 64), size = n).Has(la),
+): first <= la.toNat() ∧ la.toNat() < end {
     let i := Bits::toNat(la - bv(first, 64));
     have inside: i < n := inside;
     have before: first + i < end := before_top(inside, to);
-    have here: la.toNat() = first + i := Eq::trans(map_eq(λ(a: Linear) => a.toNat(), _, _, Eq::trans(Linear::reach(bv(first, 64), la), BitVec::ofNat_add(64, first, i).symm)), small_address(lt_of_lt_of_le(_, _, _, before, ends)));
+    have here: la.toNat() = first + i :=
+        Eq::trans(map_eq(λ(a: Linear) => a.toNat(), _, _, Eq::trans(Linear::reach(bv(first, 64), la), BitVec::ofNat_add(64, first, i).symm)), small_address(lt_of_lt_of_le(_, _, _, before, ends)));
     ⟨eq_subst_l(λ(a: ℕ) => first <= a, here, from_start(first, i)), eq_subst_l(λ(a: ℕ) => a < end, here, before)⟩
 }
 
-theorem Image::byte_at(image: Image, ordered: image.ordered(), p: Part, one: Mem(p, image.parts), i: ℕ, b: Byte, h: p.bytes.get_opt(i) = Some(b)): image.at(bv(p.start, 64) + bv(i, 64)) = Some((p.use, b)) {
+theorem Image::byte_at(
+    image: Image,
+    ordered: image.ordered(),
+    p: Part,
+    one: Mem(p, image.parts),
+    i: ℕ, b: Byte,
+    h: p.bytes.get_opt(i) = Some(b),
+): image.at(bv(p.start, 64) + bv(i, 64)) = Some((p.use, b)) {
     have here := Parts::has(image.parts, 0, ordered, p, one, i, b, h);
     let ⟨_, before⟩ := Parts::between(image.parts, 0, _, _, ordered, here);
-    have sum: Bits::toNat(bv(p.start, 64) + bv(i, 64)) = p.start + i := Eq::trans(map_eq(λ(x: Bits(64)) => x.toNat(), _, _, BitVec::ofNat_add(64, p.start, i)), small_address(before));
+    have sum: Bits::toNat(bv(p.start, 64) + bv(i, 64)) = p.start + i :=
+        Eq::trans(map_eq(λ(x: Bits(64)) => x.toNat(), _, _, BitVec::ofNat_add(64, p.start, i)), small_address(before));
     map_eq(Parts::at(image.parts), _, _, sum).trans(here)
 }
 
@@ -235,31 +272,40 @@ fn Image::Apart(image: Image, stack: Stack) → Sort { (la: Linear) → stack.co
 // It isn't, if all parts end before it starts.
 fn Image::ends_by(image: Image, end: ℕ) → Bool { image.parts.all(λ p => ble(p.start + p.bytes.length(), end)) }
 
-theorem Parts::before(parts: List<Part>, end, a: ℕ, x: Use × Byte, all: parts.all(λ p => ble(p.start + p.bytes.length(), end)), h: Parts::at(parts, a) = Some(x)): a < end {
+theorem Parts::before(
+    parts: List<Part>, end, a: ℕ, x: Use × Byte,
+    all: parts.all(λ p => ble(p.start + p.bytes.length(), end)),
+    h: Parts::at(parts, a) = Some(x),
+): a < end {
     match parts {
         [] => false_elim(none_some(h)),
         [p, ..parts] with (ih) => {
             let ⟨ends, more⟩ := Bool::and_true_split(_, _, all);
             rw(Parts::at) in h;
             match here: p.at(a) {
-                Some(b) => lt_of_lt_of_le(_, _, _, (Part::inside(p, a, b, here)).right, le_of_leb(_, _, ends)),
-                None => ih(more, h)
+                Some(b) => lt_of_lt_of_le(_, _, _, Part::inside(p, a, b, here).right, le_of_leb(_, _, ends)),
+                None => ih(more, h),
             }
-        }
+        },
     }
 }
 
 // There is no code behind the last part.
-theorem Image::code_before(image: Image, stack: Stack, features: List<Feature>, end: ℕ, all: image.parts.all(λ p => ble(p.start + p.bytes.length(), end)), la: Linear, behind: end <= la.toNat()): (image.rights(stack, features)).code(la) = None {
+theorem Image::code_before(
+    image: Image, stack: Stack, features: List<Feature>, end: ℕ,
+    all: image.parts.all(λ p => ble(p.start + p.bytes.length(), end)),
+    la: Linear,
+    behind: end <= la.toNat(),
+): image.rights(stack, features).code(la) = None {
     match there: image.at(la) {
         None => {
             rw(Image::rights, there);
             match stack.covers(la) {
                 true => Refl(),
-                false => Refl()
+                false => Refl(),
             }
         },
-        Some(x) => false_elim(crossed(behind, Parts::before(image.parts, end, _, x, all, there)))
+        Some(x) => false_elim(crossed(behind, Parts::before(image.parts, end, _, x, all, there))),
     }
 }
 
@@ -268,74 +314,109 @@ theorem Image::apart(image: Image, stack: Stack, ends: image.ends_by(stack.low))
         let ⟨after, _⟩ := Bool::and_true_split(_, _, on);
         match here: image.at(la) {
             None => Refl(),
-            Some(x) => false_elim(crossed(le_of_leb(_, _, after), Parts::before(image.parts, stack.low, _, x, ends, here)))
+            Some(x) =>
+                false_elim(crossed(le_of_leb(_, _, after), Parts::before(image.parts, stack.low, _, x, ends, here))),
         }
     }
 }
 
-theorem Image::low(image: Image, ordered: image.ordered(), la: Linear, x: Use × Byte, h: image.at(la) = Some(x)): la.toNat() < pow(2, 47) { (Parts::between(image.parts, 0, _, _, ordered, h)).right }
+theorem Image::low(
+    image: Image,
+    ordered: image.ordered(),
+    la: Linear, x: Use × Byte,
+    h: image.at(la) = Some(x),
+): la.toNat() < pow(2, 47) {
+    Parts::between(image.parts, 0, _, _, ordered, h).right
+}
 
-theorem Stack::covers_low(stack: Stack, ends: stack.end() <= pow(2, 47), la: Linear, h: stack.covers(la)): la.toNat() < pow(2, 47) {
+theorem Stack::covers_low(
+    stack: Stack,
+    ends: stack.end() <= pow(2, 47),
+    la: Linear,
+    h: stack.covers(la),
+): la.toNat() < pow(2, 47) {
     let ⟨_, before⟩ := Bool::and_true_split(_, _, h);
     lt_of_lt_of_le(_, _, _, le_of_leb(_, _, before), ends)
 }
 
 // The rights of a program are as `Rights::Sound` wants them, because of what they are.
-theorem Image::sound(image: Image, stack: Stack, features: List<Feature>, ordered: image.ordered(), ends: stack.end() <= pow(2, 47)): Rights::Sound(image.rights(stack, features)) {
+theorem Image::sound(
+    image: Image, stack: Stack, features: List<Feature>,
+    ordered: image.ordered(), ends: stack.end() <= pow(2, 47),
+): Rights::Sound(image.rights(stack, features)) {
     let own := image.rights(stack, features);
     have by_stack: (la: Linear) → stack.covers(la) → la.toNat() < pow(2, 47) := Stack::covers_low(stack, ends);
-    have by_part: (la: Linear) → (x: Use × Byte) → image.at(la) = Some(x) → la.toNat() < pow(2, 47) := Image::low(image, ordered);
-    Rights::Sound(low = λ la owned => {
-        rw(Rights::Owned, Rights::Readable, Image::rights) in owned;
-        match on: stack.covers(la) {
-            true => by_stack(la, on),
-            false => match here: image.at(la) {
-                Some(x) => by_part(la, x, here),
-                None => match owned {
-                    Inl(Inl(no)) => impossible_ft(no),
-                    Inl(Inr(no)) => impossible_ft(no),
-                    Inr((_, no)) => false_elim(none_some(no))
-                }
+    have by_part: (la: Linear) → (x: Use × Byte) → image.at(la) = Some(x) → la.toNat() < pow(2, 47) :=
+        Image::low(image, ordered);
+    Rights::Sound(
+        low = λ la owned => {
+            rw(Rights::Owned, Rights::Readable, Image::rights) in owned;
+            match on: stack.covers(la) {
+                true => by_stack(la, on),
+                false => match here: image.at(la) {
+                    Some(x) => by_part(la, x, here),
+                    None => match owned {
+                        Inl(Inl(no)) => impossible_ft(no),
+                        Inl(Inr(no)) => impossible_ft(no),
+                        Inr((_, no)) => false_elim(none_some(no)),
+                    },
+                },
             }
-        }
-    }, fixedCode = λ la writes => {
-        rw(Image::rights) in writes;
-        rw(Image::rights);
-        match on: stack.covers(la) {
-            true => Refl(),
-            false => match image.at(la) {
-                None => Refl(),
-                Some((read, _)) => Refl(),
-                Some((write, _)) => Refl(),
-                Some((run, _)) => impossible_ft(writes)
+        },
+        fixedCode = λ la writes => {
+            rw(Image::rights) in writes;
+            rw(Image::rights);
+            match on: stack.covers(la) {
+                true => Refl(),
+                false => match image.at(la) {
+                    None => Refl(),
+                    Some((read, _)) => Refl(),
+                    Some((write, _)) => Refl(),
+                    Some((run, _)) => impossible_ft(writes),
+                },
             }
-        }
-    })
+        },
+    )
 }
 
 // # What is there
-theorem Rights::holds(own: Rights, la: Linear, bytes: List<Byte>, h: (i: ℕ) → (b: Byte) → bytes.get_opt(i) = Some(b) → own.code(la + bv(i, 64)) = Some(b)): own.Holds(la, bytes) {
+
+theorem Rights::holds(
+    own: Rights, la: Linear, bytes: List<Byte>,
+    h: (i: ℕ) → (b: Byte) → bytes.get_opt(i) = Some(b) → own.code(la + bv(i, 64)) = Some(b),
+): own.Holds(la, bytes) {
     match bytes generalizing (la, h) {
         [] => (),
         [b, ..bytes] with (ih) => {
-            have first: own.code(la) = Some(b) := Eq::trans(map_eq(own.code, _, _, Linear::plus_zero(la)), h(0, b, Refl()));
+            have first: own.code(la) = Some(b) :=
+                Eq::trans(map_eq(own.code, _, _, Linear::plus_zero(la)), h(0, b, Refl()));
             (first, ih(la + bv(1, 64), λ i c is => map_eq(own.code, _, _, Linear::step(la, i)).trans(h(Succ(i), c, is))))
-        }
+        },
     }
 }
 
-theorem Linux::Text::made(own: Rights, mem: Bytewise, la: Linear, bytes: List<Byte>, h: (i: ℕ) → (b: Byte) → bytes.get_opt(i) = Some(b) → own.Readable(la + bv(i, 64)) ∧ mem(la + bv(i, 64)) = b): Linux::Text(own, mem, la, bytes) {
+theorem Linux::Text::made(
+    own: Rights, mem: Bytewise, la: Linear, bytes: List<Byte>,
+    h: (i: ℕ) → (b: Byte) → bytes.get_opt(i) = Some(b) → own.Readable(la + bv(i, 64)) ∧ mem(la + bv(i, 64)) = b,
+): Linux::Text(own, mem, la, bytes) {
     match bytes generalizing (la, h) {
         [] => (),
         [b, ..bytes] with (ih) => {
             let ⟨may, is⟩ := eq_subst_r(λ(a: Linear) => own.Readable(a) ∧ mem(a) = b, Linear::plus_zero(la), h(0, b, Refl()));
             ((may, is), ih(la + bv(1, 64), λ i c is => eq_subst_r(λ(a: Linear) => own.Readable(a) ∧ mem(a) = c, Linear::step(la, i), h(Succ(i), c, is))))
-        }
+        },
     }
 }
 
 // The program may run each part that is there to be run.
-theorem Image::runs(image: Image, stack: Stack, features: List<Feature>, ordered: image.ordered(), apart: image.Apart(stack), p: Part, one: Mem(p, image.parts), run: p.use = Use::run): image.rights(stack, features).Holds(bv(p.start, 64), p.bytes) {
+theorem Image::runs(
+    image: Image, stack: Stack, features: List<Feature>,
+    ordered: image.ordered(),
+    apart: image.Apart(stack),
+    p: Part,
+    one: Mem(p, image.parts),
+    run: p.use = Use::run,
+): image.rights(stack, features).Holds(bv(p.start, 64), p.bytes) {
     Rights::holds(_, _, _, λ i b is => {
         let la := bv(p.start, 64) + bv(i, 64);
         have here := image.byte_at(ordered, p, one, i, b, is);
@@ -346,24 +427,33 @@ theorem Image::runs(image: Image, stack: Stack, features: List<Feature>, ordered
             false => {
                 rw(here);
                 Refl()
-            }
+            },
         }
     })
 }
 
 // It may read all parts.
-theorem Image::reads(image: Image, stack: Stack, features: List<Feature>, la: Linear, x: Use × Byte, h: image.at(la) = Some(x)): image.rights(stack, features).Readable(la) {
+theorem Image::reads(
+    image: Image, stack: Stack, features: List<Feature>, la: Linear, x: Use × Byte,
+    h: image.at(la) = Some(x),
+): image.rights(stack, features).Readable(la) {
     rw(Rights::Readable, Image::rights, h);
     Inl(or_true(_))
 }
 
 // And it may write to its stack, and to the parts that are there to be written.
-theorem Image::stack_writes(image: Image, stack: Stack, features: List<Feature>, la: Linear, h: stack.covers(la)): (image.rights(stack, features)).writes(la) {
+theorem Image::stack_writes(
+    image: Image, stack: Stack, features: List<Feature>, la: Linear,
+    h: stack.covers(la),
+): image.rights(stack, features).writes(la) {
     rw(Image::rights, h);
     Refl()
 }
 
-theorem Image::writes(image: Image, stack: Stack, features: List<Feature>, la: Linear, b: Byte, h: image.at(la) = Some((Use::write, b))): (image.rights(stack, features)).writes(la) {
+theorem Image::writes(
+    image: Image, stack: Stack, features: List<Feature>, la: Linear, b: Byte,
+    h: image.at(la) = Some((Use::write, b)),
+): image.rights(stack, features).writes(la) {
     rw(Image::rights, h);
     or_true(_)
 }
@@ -372,26 +462,33 @@ theorem Image::writes(image: Image, stack: Stack, features: List<Feature>, la: L
 fn Code::bytes(lines: Code) → List<Byte> {
     match lines {
         [] => [],
-        [l, .._] with (rest) => l.bytes ++ rest
+        [l, .._] with (rest) => l.bytes ++ rest,
     }
 }
 
-theorem Rights::holds_both(own: Rights, la: Linear, xs, ys: List<Byte>, h: own.Holds(la, xs ++ ys)): own.Holds(la, xs) × own.Holds(la + bv(xs.length(), 64), ys) {
+theorem Rights::holds_both(
+    own: Rights, la: Linear, xs, ys: List<Byte>,
+    h: own.Holds(la, xs ++ ys),
+): own.Holds(la, xs) × own.Holds(la + bv(xs.length(), 64), ys) {
     match xs generalizing (la, h) {
         [] => ((), eq_subst_l(λ(a: Linear) => own.Holds(a, ys), Linear::plus_zero(la), h)),
         [_, ..xs] with (ih) => {
             let both := ih(la + bv(1, 64), h.snd);
             ((h.fst, both.fst), eq_subst_r(λ(a: Linear) => own.Holds(a, ys), Linear::step(la, xs.length()), both.snd))
-        }
+        },
     }
 }
 
-theorem Code::placed_in(own: Rights, la: Linear, lines: Code, more: List<Byte>, h: own.Holds(la, lines.bytes() ++ more)): Code::Placed(own, la, lines) {
+theorem Code::placed_in(
+    own: Rights, la: Linear, lines: Code, more: List<Byte>,
+    h: own.Holds(la, lines.bytes() ++ more),
+): Code::Placed(own, la, lines) {
     match lines generalizing (la, h) {
         [] => (),
         [l, ..lines] with (ih) => {
-            let both := Rights::holds_both(own, la, l.bytes, Code::bytes(lines) ++ more, eq_subst_r(λ(bytes: List<Byte>) => own.Holds(la, bytes), append_assoc(l.bytes, Code::bytes(lines), more), h));
+            let both :=
+                Rights::holds_both(own, la, l.bytes, Code::bytes(lines) ++ more, eq_subst_r(λ(bytes: List<Byte>) => own.Holds(la, bytes), append_assoc(l.bytes, Code::bytes(lines), more), h));
             (both.fst, ih(la + bv(l.size(), 64), both.snd))
-        }
+        },
     }
 }

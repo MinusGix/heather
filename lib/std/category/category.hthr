@@ -14,7 +14,7 @@ struct Category.[u]: Sort(max(1, u + 1)) {
     resp: (x, y, z: obj) → (f, f2: hom(x, y)) → (g, g2: hom(y, z)) → eqv(x, y, f, f2) → eqv(y, z, g, g2) → eqv(x, z, comp(x, y, z, f, g), comp(x, y, z, f2, g2)),
     lid: (x, y: obj) → (f: hom(x, y)) → eqv(x, y, comp(x, x, y, ident(x), f), f),
     rid: (x, y: obj) → (f: hom(x, y)) → eqv(x, y, comp(x, y, y, f, ident(y)), f),
-    assoc: (w, x, y, z: obj) → (f: hom(w, x)) → (g: hom(x, y)) → (h: hom(y, z)) → eqv(w, z, comp(w, y, z, comp(w, x, y, f, g), h), comp(w, x, z, f, comp(x, y, z, g, h)))
+    assoc: (w, x, y, z: obj) → (f: hom(w, x)) → (g: hom(x, y)) → (h: hom(y, z)) → eqv(w, z, comp(w, y, z, comp(w, x, y, f, g), h), comp(w, x, z, f, comp(x, y, z, g, h))),
 }
 
 struct HSetoid: Sort(1) {
@@ -22,24 +22,34 @@ struct HSetoid: Sort(1) {
     rel: carrier → carrier → Sort,
     sr: (x: carrier) → rel(x, x),
     ss: (x, y: carrier) → rel(x, y) → rel(y, x),
-    st: (x, y, z: carrier) → rel(x, y) → rel(y, z) → rel(x, z)
+    st: (x, y, z: carrier) → rel(x, y) → rel(y, z) → rel(x, z),
 }
 
 struct SMap(A, B: HSetoid) {
     run: A.carrier → B.carrier,
-    respect: (x, y: A.carrier) → A.rel(x, y) → B.rel(run(x), run(y))
+    respect: (x, y: A.carrier) → A.rel(x, y) → B.rel(run(x), run(y)),
 }
 
-fn hom_setoid.[u](C: Category.[u], x, y: C.obj) → HSetoid { HSetoid::mk(C.hom(x, y), C.eqv(x, y), C.hrefl(x, y), C.hsym(x, y), C.htrans(x, y)) }
+fn hom_setoid.[u](C: Category.[u], x, y: C.obj) → HSetoid {
+    HSetoid::mk(C.hom(x, y), C.eqv(x, y), C.hrefl(x, y), C.hsym(x, y), C.htrans(x, y))
+}
 
 // Pointwise equality keeps the proof of extensionality out of comparisons.
-fn SetoidCat() → Category.[1] { Category::mk(HSetoid, SMap, λ A B f g => (x: A.carrier) → B.rel(f.run(x), g.run(x)), λ A => SMap::mk(λ x => x, λ x y p => p), λ A B C f g => SMap::mk(λ x => g.run(f.run(x)), λ x y p => g.respect(f.run(x), f.run(y), f.respect(x, y, p))), λ A B f x => B.sr(f.run(x)), λ A B f g p x => B.ss(f.run(x), g.run(x), p(x)), λ A B f g h p q x => B.st(f.run(x), g.run(x), h.run(x), p(x), q(x)), λ A B C f a g b p q x => C.st(g.run(f.run(x)), g.run(a.run(x)), b.run(a.run(x)), g.respect(f.run(x), a.run(x), p(x)), q(a.run(x))), λ A B f x => B.sr(f.run(x)), λ A B f x => B.sr(f.run(x)), λ A B C D f g h x => D.sr(h.run(g.run(f.run(x))))) }
+fn SetoidCat() → Category.[1] {
+    Category::mk(HSetoid, SMap, λ A B f g => (x: A.carrier) → B.rel(f.run(x), g.run(x)), λ A => SMap::mk(λ x => x, λ x y p => p), λ A B C f g => SMap::mk(λ x => g.run(f.run(x)), λ x y p => g.respect(f.run(x), f.run(y), f.respect(x, y, p))), λ A B f x => B.sr(f.run(x)), λ A B f g p x => B.ss(f.run(x), g.run(x), p(x)), λ A B f g h p q x => B.st(f.run(x), g.run(x), h.run(x), p(x), q(x)), λ A B C f a g b p q x => C.st(g.run(f.run(x)), g.run(a.run(x)), b.run(a.run(x)), g.respect(f.run(x), a.run(x), p(x)), q(a.run(x))), λ A B f x => B.sr(f.run(x)), λ A B f x => B.sr(f.run(x)), λ A B C D f g h x => D.sr(h.run(g.run(f.run(x)))))
+}
 
-fn op.[u](C: Category.[u]) → Category.[u] { Category::mk(C.obj, λ x y => C.hom(y, x), λ x y => C.eqv(y, x), C.ident, λ x y z f g => C.comp(z, y, x, g, f), λ x y => C.hrefl(y, x), λ x y => C.hsym(y, x), λ x y => C.htrans(y, x), λ x y z f a g b p q => C.resp(z, y, x, g, b, f, a, q, p), λ x y => C.rid(y, x), λ x y => C.lid(y, x), λ w x y z f g h => C.hsym(z, w, C.comp(z, x, w, C.comp(z, y, x, h, g), f), C.comp(z, y, w, h, C.comp(y, x, w, g, f)), C.assoc(z, y, x, w, h, g, f))) }
+fn op.[u](C: Category.[u]) → Category.[u] {
+    Category::mk(C.obj, λ x y => C.hom(y, x), λ x y => C.eqv(y, x), C.ident, λ x y z f g => C.comp(z, y, x, g, f), λ x y => C.hrefl(y, x), λ x y => C.hsym(y, x), λ x y => C.htrans(y, x), λ x y z f a g b p q => C.resp(z, y, x, g, b, f, a, q, p), λ x y => C.rid(y, x), λ x y => C.lid(y, x), λ w x y z f g h => C.hsym(z, w, C.comp(z, x, w, C.comp(z, y, x, h, g), f), C.comp(z, y, w, h, C.comp(y, x, w, g, f)), C.assoc(z, y, x, w, h, g, f)))
+}
 
-fn ProdCat(C, D: Category.[0]) → Category.[0] { Category::mk(C.obj × D.obj, λ x y => C.hom(x.fst, y.fst) × D.hom(x.snd, y.snd), λ x y f g => C.eqv(x.fst, y.fst, f.fst, g.fst) ∧ D.eqv(x.snd, y.snd, f.snd, g.snd), λ x => (C.ident(x.fst), D.ident(x.snd)), λ x y z f g => (C.comp(x.fst, y.fst, z.fst, f.fst, g.fst), D.comp(x.snd, y.snd, z.snd, f.snd, g.snd)), λ x y f => ⟨C.hrefl(x.fst, y.fst, f.fst), D.hrefl(x.snd, y.snd, f.snd)⟩, λ x y f g p => ⟨C.hsym(x.fst, y.fst, f.fst, g.fst, p.left), D.hsym(x.snd, y.snd, f.snd, g.snd, p.right)⟩, λ x y f g h p q => ⟨C.htrans(x.fst, y.fst, f.fst, g.fst, h.fst, p.left, q.left), D.htrans(x.snd, y.snd, f.snd, g.snd, h.snd, p.right, q.right)⟩, λ x y z f a g b p q => ⟨C.resp(x.fst, y.fst, z.fst, f.fst, a.fst, g.fst, b.fst, p.left, q.left), D.resp(x.snd, y.snd, z.snd, f.snd, a.snd, g.snd, b.snd, p.right, q.right)⟩, λ x y f => ⟨C.lid(x.fst, y.fst, f.fst), D.lid(x.snd, y.snd, f.snd)⟩, λ x y f => ⟨C.rid(x.fst, y.fst, f.fst), D.rid(x.snd, y.snd, f.snd)⟩, λ w x y z f g h => ⟨C.assoc(w.fst, x.fst, y.fst, z.fst, f.fst, g.fst, h.fst), D.assoc(w.snd, x.snd, y.snd, z.snd, f.snd, g.snd, h.snd)⟩) }
+fn ProdCat(C, D: Category.[0]) → Category.[0] {
+    Category::mk(C.obj × D.obj, λ x y => C.hom(x.fst, y.fst) × D.hom(x.snd, y.snd), λ x y f g => C.eqv(x.fst, y.fst, f.fst, g.fst) ∧ D.eqv(x.snd, y.snd, f.snd, g.snd), λ x => (C.ident(x.fst), D.ident(x.snd)), λ x y z f g => (C.comp(x.fst, y.fst, z.fst, f.fst, g.fst), D.comp(x.snd, y.snd, z.snd, f.snd, g.snd)), λ x y f => ⟨C.hrefl(x.fst, y.fst, f.fst), D.hrefl(x.snd, y.snd, f.snd)⟩, λ x y f g p => ⟨C.hsym(x.fst, y.fst, f.fst, g.fst, p.left), D.hsym(x.snd, y.snd, f.snd, g.snd, p.right)⟩, λ x y f g h p q => ⟨C.htrans(x.fst, y.fst, f.fst, g.fst, h.fst, p.left, q.left), D.htrans(x.snd, y.snd, f.snd, g.snd, h.snd, p.right, q.right)⟩, λ x y z f a g b p q => ⟨C.resp(x.fst, y.fst, z.fst, f.fst, a.fst, g.fst, b.fst, p.left, q.left), D.resp(x.snd, y.snd, z.snd, f.snd, a.snd, g.snd, b.snd, p.right, q.right)⟩, λ x y f => ⟨C.lid(x.fst, y.fst, f.fst), D.lid(x.snd, y.snd, f.snd)⟩, λ x y f => ⟨C.rid(x.fst, y.fst, f.fst), D.rid(x.snd, y.snd, f.snd)⟩, λ w x y z f g h => ⟨C.assoc(w.fst, x.fst, y.fst, z.fst, f.fst, g.fst, h.fst), D.assoc(w.snd, x.snd, y.snd, z.snd, f.snd, g.snd, h.snd)⟩)
+}
 
-fn discrete(A: Sort) → Category.[0] { Category::mk(A, λ x y => x == y, λ x y f g => Unit, λ x => Refl(), λ x y z f g => J(λ(t: A, p: y = t) => x = t, f, g), λ x y f => Triv, λ x y f g p => Triv, λ x y f g h p q => Triv, λ x y z f a g b p q => Triv, λ x y f => Triv, λ x y f => Triv, λ w x y z f g h => Triv) }
+fn discrete(A: Sort) → Category.[0] {
+    Category::mk(A, λ x y => x == y, λ x y f g => Unit, λ x => Refl(), λ x y z f g => J(λ(t: A, p: y = t) => x = t, f, g), λ x y f => Triv, λ x y f g p => Triv, λ x y f g h p q => Triv, λ x y z f a g b p q => Triv, λ x y f => Triv, λ x y f => Triv, λ w x y z f g h => Triv)
+}
 
 // Forget law witnesses when comparing presentations. Double reversal
 // computes on every operation, even though it reverses associativity twice.
@@ -48,7 +58,7 @@ struct CatData.[u]: Sort(u + 1) {
     arrows: objects → objects → Sort,
     related: (x, y: objects) → arrows(x, y) → arrows(x, y) → Sort,
     identities: (x: objects) → arrows(x, x),
-    compose: (x, y, z: objects) → arrows(x, y) → arrows(y, z) → arrows(x, z)
+    compose: (x, y, z: objects) → arrows(x, y) → arrows(y, z) → arrows(x, z),
 }
 
 fn cat_data.[u](C: Category.[u]) → CatData.[u] { CatData::mk(C.obj, C.hom, C.eqv, C.ident, C.comp) }
@@ -56,6 +66,23 @@ fn cat_data.[u](C: Category.[u]) → CatData.[u] { CatData::mk(C.obj, C.hom, C.e
 theorem op_op.[u](C: Category.[u]): cat_data(op(op(C))) = cat_data(C) { Refl() }
 
 // A thin hom setoid remembers the evidence used for composition.
-fn preorder_cat(A: Sort, r: A → A → Sort, reflexive: (x: A) → r(x, x), compose: (x, y, z: A) → r(x, y) → r(y, z) → r(x, z)) → Category.[0] { Category::mk(A, r, λ x y f g => Unit, reflexive, compose, λ x y f => Triv, λ x y f g p => Triv, λ x y f g h p q => Triv, λ x y z f a g b p q => Triv, λ x y f => Triv, λ x y f => Triv, λ w x y z f g h => Triv) }
+fn preorder_cat(
+    A: Sort,
+    r: A → A → Sort,
+    reflexive: (x: A) → r(x, x),
+    compose: (x, y, z: A) → r(x, y) → r(y, z) → r(x, z),
+) → Category.[0] {
+    Category::mk(A, r, λ x y f g => Unit, reflexive, compose, λ x y f => Triv, λ x y f g p => Triv, λ x y f g h p q => Triv, λ x y z f a g b p q => Triv, λ x y f => Triv, λ x y f => Triv, λ w x y z f g h => Triv)
+}
 
-fn monoid_cat(A: HSetoid, e: A.carrier, mul: A.carrier → A.carrier → A.carrier, congr: (x, y, z, t: A.carrier) → A.rel(x, y) → A.rel(z, t) → A.rel(mul(x, z), mul(y, t)), left: (x: A.carrier) → A.rel(mul(e, x), x), right: (x: A.carrier) → A.rel(mul(x, e), x), assoc: (x, y, z: A.carrier) → A.rel(mul(mul(x, y), z), mul(x, mul(y, z)))) → Category.[0] { Category::mk(Unit, λ x y => A.carrier, λ x y => A.rel, λ x => e, λ x y z => mul, λ x y => A.sr, λ x y => A.ss, λ x y => A.st, λ x y z => congr, λ x y => left, λ x y => right, λ w x y z => assoc) }
+fn monoid_cat(
+    A: HSetoid,
+    e: A.carrier,
+    mul: A.carrier → A.carrier → A.carrier,
+    congr: (x, y, z, t: A.carrier) → A.rel(x, y) → A.rel(z, t) → A.rel(mul(x, z), mul(y, t)),
+    left: (x: A.carrier) → A.rel(mul(e, x), x),
+    right: (x: A.carrier) → A.rel(mul(x, e), x),
+    assoc: (x, y, z: A.carrier) → A.rel(mul(mul(x, y), z), mul(x, mul(y, z))),
+) → Category.[0] {
+    Category::mk(Unit, λ x y => A.carrier, λ x y => A.rel, λ x => e, λ x y z => mul, λ x y => A.sr, λ x y => A.ss, λ x y => A.st, λ x y z => congr, λ x y => left, λ x y => right, λ w x y z => assoc)
+}

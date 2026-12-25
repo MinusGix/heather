@@ -17,15 +17,21 @@ import x86::Init::Basic::{ List::map };
 
 namespace Lease {
     // The lease, with all its bytes seen as `memory` holds them.
-    fn seeing(x: Lease, memory: Contents) → Lease { x with { seen = List::map(λ a => (a, memory.get(a)), List::range'(x.start, x.size)) } }
+    fn seeing(x: Lease, memory: Contents) → Lease {
+        x with { seen = List::map(λ a => (a, memory.get(a)), List::range'(x.start, x.size)) }
+    }
 }
 
 namespace VmxRoot {
     // The leases of VMXON and VMPTRLD, on regions of `size` bytes.
-    fn leases(x: VmxRoot, size: ℕ) → List<Lease> { [Lease(start = x.region, size = 4, occupied = false, seen = []), Lease(start = x.region + 4, size = size - 4, occupied = true, seen = []), ..List::flatMap(λ v => [Lease(start = v.fst + 3, size = 1, occupied = false, seen = []), Lease(start = v.fst + 8, size = size - 8, occupied = true, seen = [])], x.active)] }
+    fn leases(x: VmxRoot, size: ℕ) → List<Lease> {
+        [Lease(start = x.region, size = 4, occupied = false, seen = []), Lease(start = x.region + 4, size = size - 4, occupied = true, seen = []), ..List::flatMap(λ v => [Lease(start = v.fst + 3, size = 1, occupied = false, seen = []), Lease(start = v.fst + 8, size = size - 8, occupied = true, seen = [])], x.active)]
+    }
 }
 
 namespace Virt {
     // A processor that is in root operation when the run starts, with no record of earlier exits.
-    fn ofRoot(x: VmxRoot, c: CpuModel, memory: Contents) → Virt { Virt::initial with { mode = VirtMode::vmxRoot(x with { left = [] }), leases = List::map(λ y => y.seeing(memory), x.leases(c.vmx.regionBytes())) } }
+    fn ofRoot(x: VmxRoot, c: CpuModel, memory: Contents) → Virt {
+        Virt::initial with { mode = VirtMode::vmxRoot(x with { left = [] }), leases = List::map(λ y => y.seeing(memory), x.leases(c.vmx.regionBytes())) }
+    }
 }

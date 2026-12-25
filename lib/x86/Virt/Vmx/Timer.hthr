@@ -44,7 +44,7 @@ namespace VmxGuest {
     fn setTimer(f: ℕ → ℕ) → Sem(Unit) {
         Registers::writeApic(λ a => match a.preemptionTimer {
             due(time) => a with { preemptionTimer = PreemptionTimer::due(f(time)) },
-            _ => a
+            _ => a,
         })
     }
 
@@ -64,7 +64,11 @@ namespace VmxGuest {
     fn startTimer(g: VmxGuest) → Sem(PreemptionTimer) {
         let given := g.vmcs.get(Vmcs::preemptionTimer);
         let lost <- Sem::showsIf(Choice::timerOfOneStalls, beq(given, bv(1, 64)));
-        if (! g.vmcs.has(VmxControl::preemption)) || lost { Sem::pure(PreemptionTimer::stopped) } else if beq(given, bv(0, 64)) { Sem::pure(PreemptionTimer::expired) } else {
+        if (! g.vmcs.has(VmxControl::preemption)) || lost {
+            Sem::pure(PreemptionTimer::stopped)
+        } else if beq(given, bv(0, 64)) {
+            Sem::pure(PreemptionTimer::expired)
+        } else {
             let period <- timerPeriod;
             let time <- Sem::askPlatform(PlatformReq::clock);
             Sem::pure(PreemptionTimer::due((time + ((<- g.timerCount()) * period)) - (<- Sem::anyUpTo(period - 1))))
@@ -91,7 +95,7 @@ namespace VmxGuest {
                 let lost := (<- Sem::anyBits(64)).toNat() * (<- timerPeriod);
                 setTimer(λ x => x + lost)
             },
-            _ => Sem::pure(())
+            _ => Sem::pure(()),
         }
     }
 
@@ -111,13 +115,16 @@ namespace VmxGuest {
         let period <- timerPeriod;
         <- Sem::forM(endDeepWait, List::ofOption(g.deepWait));
         match (<- Sem::ask(Req::readApic)).preemptionTimer {
-            due(time) => { Sem::pure([(Vmcs::preemptionTimer, Bits::ofNat(64, (((time - (<- Sem::askPlatform(PlatformReq::clock))) + period) - 1) / period))]) },
+            due(time) =>
+                { Sem::pure([(Vmcs::preemptionTimer, Bits::ofNat(64, (((time - (<- Sem::askPlatform(PlatformReq::clock))) + period) - 1) / period))]) },
             stopped => { Sem::pure([(Vmcs::preemptionTimer, (<- Masks::anyWithin(bv(1, 64))))]) },
-            expired => Sem::pure([(Vmcs::preemptionTimer, bv(0, 64))])
+            expired => Sem::pure([(Vmcs::preemptionTimer, bv(0, 64))]),
         }
     }
 
-    fn expired(g: VmxGuest) → Sem(Bool) { if g.vmcs.has(VmxControl::preemption) { Sem::pure(beq((<- Sem::ask(Req::readApic)).preemptionTimer, PreemptionTimer::expired)) } else { Sem::pure(false) } }
+    fn expired(g: VmxGuest) → Sem(Bool) {
+        if g.vmcs.has(VmxControl::preemption) { Sem::pure(beq((<- Sem::ask(Req::readApic)).preemptionTimer, PreemptionTimer::expired)) } else { Sem::pure(false) }
+    }
 
     // The time allowed is in cycles of the crystal clock (SDM 3C 27.6.24), and is zero if CPUID does
     // not give their length. It starts again after a wait. The chain of exceptions is counted afresh,
@@ -127,14 +134,17 @@ namespace VmxGuest {
             let ratio := (<- Sem::cpu).crystalLeaf();
             let allowed := (g.vmcs.get(Vmcs::timeoutControl).toNat() * ratio.ebx.toNat()) / max(1, ratio.eax.toNat());
             let now <- Sem::askPlatform(PlatformReq::clock);
-            let t := Option::filter(λ _ => stopped.isNone(), g.timeout).getD(Timeout(earliest = now + allowed, latest = 0, chained = 0, retries = 0));
+            let t :=
+                Option::filter(λ _ => stopped.isNone(), g.timeout).getD(Timeout(earliest = now + allowed, latest = 0, chained = 0, retries = 0));
             let latest := max(now, t.earliest) + (<- Sem::anyBits(64)).toNat();
             (g with { timeout = Some(t with { latest = latest, chained = 0 }) }).persistGuest()
         })
     }
 
     // The time runs on if the instruction has to run again.
-    fn endTimeout(g: VmxGuest, again: Bool) → Sem(Unit) { (g with { timeout = Option::map(Timeout::retried, Option::filter(λ _ => again, g.timeout)) }).setGuest() }
+    fn endTimeout(g: VmxGuest, again: Bool) → Sem(Unit) {
+        (g with { timeout = Option::map(Timeout::retried, Option::filter(λ _ => again, g.timeout)) }).setGuest()
+    }
 
     fn timesOut(x: Option<Timeout>) → Sem(Bool) {
         match x {
@@ -142,10 +152,12 @@ namespace VmxGuest {
                 let now <- Sem::askPlatform(PlatformReq::clock);
                 if blt(1, t.chained) && ble(t.latest, now) { Sem::pure(true) } else if blt(1, t.retries) && ble(t.earliest, now) { Sem::anyBool } else { Sem::showsIf(Choice::instructionTimesOut, ble(t.earliest, now)) }
             },
-            None => Sem::pure(false)
+            None => Sem::pure(false),
         }
     }
 
     // An instruction that times out unwinds as if the host had refused an access.
-    fn translate(g: VmxGuest, la: Bits(64), acc: Access) → Sem(Translation) { if (<- timesOut(g.timeout)) { Sem::pure(GuestTlb::allowedBut(GuestAccess(address = 0, access = acc, purpose = GuestAccessKind::direct, type = Walk::writeBackType), NestedFaultCause::timedOut)) } else { Sem::ask(Req::translate(la, acc)) } }
+    fn translate(g: VmxGuest, la: Bits(64), acc: Access) → Sem(Translation) {
+        if (<- timesOut(g.timeout)) { Sem::pure(GuestTlb::allowedBut(GuestAccess(address = 0, access = acc, purpose = GuestAccessKind::direct, type = Walk::writeBackType), NestedFaultCause::timedOut)) } else { Sem::ask(Req::translate(la, acc)) }
+    }
 }

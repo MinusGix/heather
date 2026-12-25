@@ -8,7 +8,7 @@ import x86::Std::Nat;
 
 // A total map: register files, memory, per-processor state.
 record Table<κ, α> {
-    lookup: κ → α
+    lookup: κ → α,
 }
 
 namespace Table {
@@ -18,18 +18,26 @@ namespace Table {
 
     fn get<κ, α>(t: Table<κ, α>, k: κ) → α { t.lookup(k) }
 
-    fn set<κ, α>(inst eq: DecidableEq<κ>, t: Table<κ, α>, k: κ, a: α) → Table<κ, α> { Table(lookup = λ j => if beq(j, k) { a } else { t.get(j) }) }
+    fn set<κ, α>(inst eq: DecidableEq<κ>, t: Table<κ, α>, k: κ, a: α) → Table<κ, α> {
+        Table(lookup = λ j => if beq(j, k) { a } else { t.get(j) })
+    }
 
     fn map<κ, α, β>(t: Table<κ, α>, f: α → β) → Table<κ, β> { Table(lookup = λ k => f(t.get(k))) }
 
     // New values for `count` keys from `first` on.
-    fn cover<α>(t: Table<ℕ, α>, first, count: ℕ, f: ℕ → α) → Table<ℕ, α> { Table(lookup = λ k => if ble(first, k) && blt(k, first + count) { f(k) } else { t.get(k) }) }
+    fn cover<α>(t: Table<ℕ, α>, first, count: ℕ, f: ℕ → α) → Table<ℕ, α> {
+        Table(lookup = λ k => if ble(first, k) && blt(k, first + count) { f(k) } else { t.get(k) })
+    }
 
     theorem get_ofFn<κ, α>(f: κ → α, k: κ): ofFn(f).get(k) = f(k) { Refl() }
 
     theorem get_const<κ, α>(a: α, k: κ): get(const_(a), k) = a { Refl() }
 
-    theorem get_set<κ, α>(inst eq: DecidableEq<κ>, t: Table<κ, α>, k: κ, j: κ, a: α): t.set(k, a).get(j) = (if beq(j, k) { a } else { t.get(j) }) { Refl() }
+    theorem get_set<κ, α>(inst eq: DecidableEq<κ>, t: Table<κ, α>, k: κ, j: κ, a: α):
+        t.set(k, a).get(j) = (if beq(j, k) { a } else { t.get(j) })
+    {
+        Refl()
+    }
 
     theorem get_map<κ, α, β>(t: Table<κ, α>, f: α → β, k: κ): t.map(f).get(k) = f(t.get(k)) { Refl() }
 }

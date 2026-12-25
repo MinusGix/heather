@@ -21,7 +21,7 @@ import x86::Std::Option;
 // What a cached lookup is filed under, with the controls it was made under.
 inductive NestedOwner {
     ept(root: PAddr, controls: EptControls),
-    npt(asid: Bits(32), controls: NptControls, host: HostPaging)
+    npt(asid: Bits(32), controls: NptControls, host: HostPaging),
 }
 
 namespace NestedOwner {
@@ -29,18 +29,20 @@ namespace NestedOwner {
         match (a, b) {
             (ept(x0, x1), ept(y0, y1)) => beq(x0, y0) && beq(x1, y1),
             (npt(x0, x1, x2), npt(y0, y1, y2)) => beq(x0, y0) && beq(x1, y1) && beq(x2, y2),
-            (_, _) => false
+            (_, _) => false,
         }
     }
 }
 
 instance DecidableEq<NestedOwner> {
-    beq := NestedOwner::same
+    beq := NestedOwner::same,
 }
 
 namespace HostPaging {
     // The registers as the host's paging sees them.
-    fn view(h: HostPaging, r: Paging) → Paging { r with { cr0 = r.cr0 with { pg = true, cd = h.cd }, pat = h.pat, cr4 = r.cr4 with { la57 = h.la57, pae = h.pae, pse = h.pse, pge = false, pcide = false }, efer = r.efer with { lma = h.lma, nxe = h.nxe }, inGuest = false } }
+    fn view(h: HostPaging, r: Paging) → Paging {
+        r with { cr0 = r.cr0 with { pg = true, cd = h.cd }, pat = h.pat, cr4 = r.cr4 with { la57 = h.la57, pae = h.pae, pse = h.pse, pge = false, pcide = false }, efer = r.efer with { lma = h.lma, nxe = h.nxe }, inGuest = false }
+    }
 }
 
 namespace Paging {
@@ -53,7 +55,9 @@ namespace Paging {
 
 namespace PhysFrame {
     // The frame can hold a part of the second table. SDM 3C 32.4.6.2.
-    fn holdsNested(f: PhysFrame, isRam: PAddr → Bool, r: Paging) → Bool { f.writeBack && isRam(f.base) && (! r.onApicAccessPage(f.base)) }
+    fn holdsNested(f: PhysFrame, isRam: PAddr → Bool, r: Paging) → Bool {
+        f.writeBack && isRam(f.base) && (! r.onApicAccessPage(f.base))
+    }
 }
 
 namespace GuestAccessKind {
@@ -61,14 +65,14 @@ namespace GuestAccessKind {
         match x {
             page(_, _, _) => true,
             largePage => true,
-            _ => false
+            _ => false,
         }
     }
 
     fn isTable(x: GuestAccessKind) → Bool {
         match x {
             table => true,
-            _ => false
+            _ => false,
         }
     }
 }
@@ -82,14 +86,16 @@ namespace ApicPage {
     fn redirects(x: GuestAccess, y: ApicPage) → Bool {
         match y {
             guest(frame, _) => beq(frame, x.address / Address::pageBytes) && (! x.purpose.isTable()),
-            host(_) => false
+            host(_) => false,
         }
     }
 }
 
 namespace PageEntry {
     // The entry is present and sets an address bit that memory encryption reserves. APM 2 7.10.1.
-    fn setsReservedAddress(e: PageEntry, cpu: CpuModel) → Bool { e.present() && bne(PageEntry::frame(e.setBit(cpu.encryptionBit(), false), cpu.plainBits()), 0) }
+    fn setsReservedAddress(e: PageEntry, cpu: CpuModel) → Bool {
+        e.present() && bne(PageEntry::frame(e.setBit(cpu.encryptionBit(), false), cpu.plainBits()), 0)
+    }
 }
 
 namespace EptEntry {
@@ -120,30 +126,51 @@ namespace EptEntry {
 }
 
 namespace EptControls {
-    fn executes(c: EptControls, e: PageEntry) → Bool { EptEntry::executable(e) || (c.modeBased && EptEntry::userExecutable(e)) }
+    fn executes(c: EptControls, e: PageEntry) → Bool {
+        EptEntry::executable(e) || (c.modeBased && EptEntry::userExecutable(e))
+    }
 
     fn present(c: EptControls, e: PageEntry) → Bool { EptEntry::readable(e) || e.writable() || c.executes(e) }
 
-    fn allowsLarge(c: EptControls, level: PageLevel) → Bool { (beq(level, PageLevel::pd) && c.pages2m) || (beq(level, PageLevel::pdpt) && c.pages1g) }
+    fn allowsLarge(c: EptControls, level: PageLevel) → Bool {
+        (beq(level, PageLevel::pd) && c.pages2m) || (beq(level, PageLevel::pdpt) && c.pages1g)
+    }
 
     // The entry maps a page in which the walker may set flags without the right to write.
-    fn takesFlags(c: EptControls, level: PageLevel, e: PageEntry) → Bool { c.pagingWrite && (beq(level, PageLevel::pt) || e.large()) && EptEntry::pagingWritable(e) }
+    fn takesFlags(c: EptControls, level: PageLevel, e: PageEntry) → Bool {
+        c.pagingWrite && (beq(level, PageLevel::pt) || e.large()) && EptEntry::pagingWritable(e)
+    }
 
     // SDM 3C 31.3.3.1.
-    fn misconfigured(c: EptControls, cpu: CpuModel, level: PageLevel, e: PageEntry) → Bool { ((! EptEntry::readable(e)) && (e.writable() || (! c.executeOnly) || c.takesFlags(level, e))) || bne(e.frame(cpu.physBits()), 0) || (if beq(level, PageLevel::pt) { EptEntry::hasReservedType(e) } else if e.large() { (! c.allowsLarge(level)) || EptEntry::hasReservedType(e) || bne(e.frame(12), e.frame(level.shift())) } else { bne(EptEntry::memoryType(e), 0) || EptEntry::ignoresPat(e) }) }
+    fn misconfigured(c: EptControls, cpu: CpuModel, level: PageLevel, e: PageEntry) → Bool {
+        ((! EptEntry::readable(e)) && (e.writable() || (! c.executeOnly) || c.takesFlags(level, e))) || bne(e.frame(cpu.physBits()), 0) || (if beq(level, PageLevel::pt) { EptEntry::hasReservedType(e) } else if e.large() { (! c.allowsLarge(level)) || EptEntry::hasReservedType(e) || bne(e.frame(12), e.frame(level.shift())) } else { bne(EptEntry::memoryType(e), 0) || EptEntry::ignoresPat(e) })
+    }
 
-    fn page(c: EptControls, level: PageLevel, e: PageEntry) → Page { Page(toPhysFrame = PhysFrame(base = e.frame(level.shift()), type = EptEntry::memoryType(e), writeBack = beq(EptEntry::memoryType(e), Walk::writeBackType.toNat())), global = false, writable = e.writable(), dirty = EptEntry::dirty(e) || (! c.accessedDirty), key = bv(0, 4)) }
+    fn page(c: EptControls, level: PageLevel, e: PageEntry) → Page {
+        Page(toPhysFrame = PhysFrame(base = e.frame(level.shift()), type = EptEntry::memoryType(e), writeBack = beq(EptEntry::memoryType(e), Walk::writeBackType.toNat())), global = false, writable = e.writable(), dirty = EptEntry::dirty(e) || (! c.accessedDirty), key = bv(0, 4))
+    }
 
-    fn follow_match(c: EptControls, level: PageLevel, e: PageEntry, x: Option<PageLevel>, y: Bool) → PageLevel × WalkResult {
+    fn follow_match(
+        c: EptControls,
+        level: PageLevel,
+        e: PageEntry,
+        x: Option<PageLevel>,
+        y: Bool,
+    ) → PageLevel × WalkResult {
         match (x, y) {
-            (Some(lower), false) => (lower, WalkResult::table(PhysFrame(base = e.frame(12), type = 0, writeBack = c.writeBack))),
-            (_, _) => (level, WalkResult::page(c.page(level, e)))
+            (Some(lower), false) =>
+                (lower, WalkResult::table(PhysFrame(base = e.frame(12), type = 0, writeBack = c.writeBack))),
+            (_, _) => (level, WalkResult::page(c.page(level, e))),
         }
     }
 
-    fn follow(c: EptControls, cpu: CpuModel, level: PageLevel, e: PageEntry) → PageLevel × WalkResult { if ! c.present(e) { (level, WalkResult::failed(false)) } else if c.misconfigured(cpu, level, e) { (level, WalkResult::failed(true)) } else { c.follow_match(level, e, level.below(), e.large()) } }
+    fn follow(c: EptControls, cpu: CpuModel, level: PageLevel, e: PageEntry) → PageLevel × WalkResult {
+        if ! c.present(e) { (level, WalkResult::failed(false)) } else if c.misconfigured(cpu, level, e) { (level, WalkResult::failed(true)) } else { c.follow_match(level, e, level.below(), e.large()) }
+    }
 
-    fn meet(c: EptControls, e: PageEntry, g: Permissions) → Permissions { Permissions(writable = g.writable && e.writable(), executable = g.executable && EptEntry::executable(e), user = g.user && EptEntry::userExecutable(e), accessed = g.accessed && (EptEntry::accessed(e) || (! c.accessedDirty)), writableAbove = g.writable) }
+    fn meet(c: EptControls, e: PageEntry, g: Permissions) → Permissions {
+        Permissions(writable = g.writable && e.writable(), executable = g.executable && EptEntry::executable(e), user = g.user && EptEntry::userExecutable(e), accessed = g.accessed && (EptEntry::accessed(e) || (! c.accessedDirty)), writableAbove = g.writable)
+    }
 }
 
 namespace NestedOwner {
@@ -152,42 +179,42 @@ namespace NestedOwner {
         match (x, y) {
             (ept(a, _), ept(b, _)) => beq(a, b),
             (npt(a, _, _), npt(b, _, _)) => beq(a, b),
-            (_, _) => false
+            (_, _) => false,
         }
     }
 
     fn isEpt(x: NestedOwner) → Bool {
         match x {
             ept(_, _) => true,
-            npt(_, _, _) => false
+            npt(_, _, _) => false,
         }
     }
 
     fn withoutAccessedDirty(o: NestedOwner) → NestedOwner {
         match o {
             ept(root, c) => NestedOwner::ept(root, c with { accessedDirty = false }),
-            _ => o
+            _ => o,
         }
     }
 
     fn readable(e: PageEntry, y: NestedOwner) → Bool {
         match y {
             ept(_, _) => EptEntry::readable(e),
-            npt(_, _, _) => e.present()
+            npt(_, _, _) => e.present(),
         }
     }
 
     fn setAccessed(e: PageEntry, y: NestedOwner) → PageEntry {
         match y {
             ept(_, _) => EptEntry::setAccessed(e),
-            npt(_, _, _) => e.setAccessed()
+            npt(_, _, _) => e.setAccessed(),
         }
     }
 
     fn setDirty(e: PageEntry, y: NestedOwner) → PageEntry {
         match y {
             ept(_, _) => EptEntry::setDirty(e),
-            npt(_, _, _) => e.setDirty()
+            npt(_, _, _) => e.setDirty(),
         }
     }
 }

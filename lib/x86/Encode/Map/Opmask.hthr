@@ -45,7 +45,7 @@ namespace Opmask {
             b8 => Form::vector(MandatoryPrefix::p66, code, [e([Feature::avx512dq], WBit::w0)], x),
             b16 => Form::vector(MandatoryPrefix::np, code, [e([word], WBit::w0)], x),
             b32 => Form::vector(MandatoryPrefix::p66, code, [e([Feature::avx512bw], WBit::w1)], x),
-            b64 => Form::vector(MandatoryPrefix::np, code, [e([Feature::avx512bw], WBit::w1)], x)
+            b64 => Form::vector(MandatoryPrefix::np, code, [e([Feature::avx512bw], WBit::w1)], x),
         }
     }
 
@@ -54,18 +54,21 @@ namespace Opmask {
             b8 => Form::vector(MandatoryPrefix::p66, code, [Line::vexOrApx([Feature::avx512dq], WBit::w0)], x),
             b16 => Form::vector(MandatoryPrefix::np, code, [Line::vexOrApx([Feature::avx512f], WBit::w0)], x),
             b32 => Form::vector(MandatoryPrefix::pF2, code, [Line::vexOrApx([Feature::avx512bw], WBit::size32)], x),
-            b64 => Form::vector(MandatoryPrefix::pF2, code, [Line::vexOrApx([Feature::avx512bw], WBit::size64)], x)
+            b64 => Form::vector(MandatoryPrefix::pF2, code, [Line::vexOrApx([Feature::avx512bw], WBit::size64)], x),
         }
     }
 
     // KMOVB, KMOVW, KMOVD and KMOVQ.
     fn kmov(x: MaskMove) → Size → List<Form> {
         match x {
-            copy(dst, src) => maskSizes(0x0F90, Line::vexOrApx, Feature::avx512f, [Field::maskReg(dst), Field::maskRm(src)]),
-            fromMem(dst, src) => maskSizes(0x0F90, Line::vexOrApx, Feature::avx512f, [Field::maskReg(dst), Field::mem(src)]),
-            toMem(dst, src) => maskSizes(0x0F91, Line::vexOrApx, Feature::avx512f, [Field::mem(dst), Field::maskReg(src)]),
+            copy(dst, src) =>
+                maskSizes(0x0F90, Line::vexOrApx, Feature::avx512f, [Field::maskReg(dst), Field::maskRm(src)]),
+            fromMem(dst, src) =>
+                maskSizes(0x0F90, Line::vexOrApx, Feature::avx512f, [Field::maskReg(dst), Field::mem(src)]),
+            toMem(dst, src) =>
+                maskSizes(0x0F91, Line::vexOrApx, Feature::avx512f, [Field::mem(dst), Field::maskReg(src)]),
             fromGpr(dst, src) => maskGprSizes(0x0F92, [Field::maskReg(dst), Field::rmGpr(src)]),
-            toGpr(dst, src) => maskGprSizes(0x0F93, [Field::regGpr(dst), Field::maskRm(src)])
+            toGpr(dst, src) => maskGprSizes(0x0F93, [Field::regGpr(dst), Field::maskRm(src)]),
         }
     }
 
@@ -82,7 +85,7 @@ namespace Opmask {
             kandn => maskSizes(0x0F42, Line::vex256, Feature::avx512f),
             kor => maskSizes(0x0F45, Line::vex256, Feature::avx512f),
             kxnor => maskSizes(0x0F46, Line::vex256, Feature::avx512f),
-            kxor => maskSizes(0x0F47, Line::vex256, Feature::avx512f)
+            kxor => maskSizes(0x0F47, Line::vex256, Feature::avx512f),
         }
     }
 
@@ -96,14 +99,22 @@ namespace Opmask {
     // KSHIFTRQ
     fn kshift(x: List<Operands>, y: Direction, z: Size) → List<Form> {
         match (y, z) {
-            (left, b8) => Form::vector(MandatoryPrefix::p66, 0x0F3A32, [Line::vex128([Feature::avx512dq], WBit::w0)], x),
-            (left, b16) => Form::vector(MandatoryPrefix::p66, 0x0F3A32, [Line::vex128([Feature::avx512f], WBit::w1)], x),
-            (left, b32) => Form::vector(MandatoryPrefix::p66, 0x0F3A33, [Line::vex128([Feature::avx512bw], WBit::w0)], x),
-            (left, b64) => Form::vector(MandatoryPrefix::p66, 0x0F3A33, [Line::vex128([Feature::avx512bw], WBit::w1)], x),
-            (right, b8) => Form::vector(MandatoryPrefix::p66, 0x0F3A30, [Line::vex128([Feature::avx512dq], WBit::w0)], x),
-            (right, b16) => Form::vector(MandatoryPrefix::p66, 0x0F3A30, [Line::vex128([Feature::avx512f], WBit::w1)], x),
-            (right, b32) => Form::vector(MandatoryPrefix::p66, 0x0F3A31, [Line::vex128([Feature::avx512bw], WBit::w0)], x),
-            (right, b64) => Form::vector(MandatoryPrefix::p66, 0x0F3A31, [Line::vex128([Feature::avx512bw], WBit::w1)], x)
+            (left, b8) =>
+                Form::vector(MandatoryPrefix::p66, 0x0F3A32, [Line::vex128([Feature::avx512dq], WBit::w0)], x),
+            (left, b16) =>
+                Form::vector(MandatoryPrefix::p66, 0x0F3A32, [Line::vex128([Feature::avx512f], WBit::w1)], x),
+            (left, b32) =>
+                Form::vector(MandatoryPrefix::p66, 0x0F3A33, [Line::vex128([Feature::avx512bw], WBit::w0)], x),
+            (left, b64) =>
+                Form::vector(MandatoryPrefix::p66, 0x0F3A33, [Line::vex128([Feature::avx512bw], WBit::w1)], x),
+            (right, b8) =>
+                Form::vector(MandatoryPrefix::p66, 0x0F3A30, [Line::vex128([Feature::avx512dq], WBit::w0)], x),
+            (right, b16) =>
+                Form::vector(MandatoryPrefix::p66, 0x0F3A30, [Line::vex128([Feature::avx512f], WBit::w1)], x),
+            (right, b32) =>
+                Form::vector(MandatoryPrefix::p66, 0x0F3A31, [Line::vex128([Feature::avx512bw], WBit::w0)], x),
+            (right, b64) =>
+                Form::vector(MandatoryPrefix::p66, 0x0F3A31, [Line::vex128([Feature::avx512bw], WBit::w1)], x),
         }
     }
 
@@ -114,7 +125,7 @@ namespace Opmask {
         match y {
             b8 => Form::vector(MandatoryPrefix::p66, 0x0F4B, [Line::vex256([Feature::avx512f], WBit::w0)], x),
             b16 => Form::vector(MandatoryPrefix::np, 0x0F4B, [Line::vex256([Feature::avx512bw], WBit::w0)], x),
-            b32 => Form::vector(MandatoryPrefix::np, 0x0F4B, [Line::vex256([Feature::avx512bw], WBit::w1)], x)
+            b32 => Form::vector(MandatoryPrefix::np, 0x0F4B, [Line::vex256([Feature::avx512bw], WBit::w1)], x),
         }
     }
 
@@ -124,10 +135,14 @@ namespace Opmask {
     // VPMOVQ2M
     fn signsToMask(x: List<Operands>, y: Size) → List<Form> {
         match y {
-            b8 => Form::vector(MandatoryPrefix::pF3, 0x0F3829, [Line::evex([Feature::avx512bw], WBit::w0, TupleType::fullMem)], x),
-            b16 => Form::vector(MandatoryPrefix::pF3, 0x0F3829, [Line::evex([Feature::avx512bw], WBit::w1, TupleType::fullMem)], x),
-            b32 => Form::vector(MandatoryPrefix::pF3, 0x0F3839, [Line::evex([Feature::avx512dq], WBit::w0, TupleType::full(4))], x),
-            b64 => Form::vector(MandatoryPrefix::pF3, 0x0F3839, [Line::evex([Feature::avx512dq], WBit::w1, TupleType::full(8))], x)
+            b8 =>
+                Form::vector(MandatoryPrefix::pF3, 0x0F3829, [Line::evex([Feature::avx512bw], WBit::w0, TupleType::fullMem)], x),
+            b16 =>
+                Form::vector(MandatoryPrefix::pF3, 0x0F3829, [Line::evex([Feature::avx512bw], WBit::w1, TupleType::fullMem)], x),
+            b32 =>
+                Form::vector(MandatoryPrefix::pF3, 0x0F3839, [Line::evex([Feature::avx512dq], WBit::w0, TupleType::full(4))], x),
+            b64 =>
+                Form::vector(MandatoryPrefix::pF3, 0x0F3839, [Line::evex([Feature::avx512dq], WBit::w1, TupleType::full(8))], x),
         }
     }
 
@@ -137,10 +152,14 @@ namespace Opmask {
     // VPMOVM2Q
     fn maskToLanes(x: List<Operands>, y: Size) → List<Form> {
         match y {
-            b8 => Form::vector(MandatoryPrefix::pF3, 0x0F3828, [Line::evex([Feature::avx512bw], WBit::w0, TupleType::fullMem)], x),
-            b16 => Form::vector(MandatoryPrefix::pF3, 0x0F3828, [Line::evex([Feature::avx512bw], WBit::w1, TupleType::fullMem)], x),
-            b32 => Form::vector(MandatoryPrefix::pF3, 0x0F3838, [Line::evex([Feature::avx512dq], WBit::w0, TupleType::full(4))], x),
-            b64 => Form::vector(MandatoryPrefix::pF3, 0x0F3838, [Line::evex([Feature::avx512dq], WBit::w1, TupleType::full(8))], x)
+            b8 =>
+                Form::vector(MandatoryPrefix::pF3, 0x0F3828, [Line::evex([Feature::avx512bw], WBit::w0, TupleType::fullMem)], x),
+            b16 =>
+                Form::vector(MandatoryPrefix::pF3, 0x0F3828, [Line::evex([Feature::avx512bw], WBit::w1, TupleType::fullMem)], x),
+            b32 =>
+                Form::vector(MandatoryPrefix::pF3, 0x0F3838, [Line::evex([Feature::avx512dq], WBit::w0, TupleType::full(4))], x),
+            b64 =>
+                Form::vector(MandatoryPrefix::pF3, 0x0F3838, [Line::evex([Feature::avx512dq], WBit::w1, TupleType::full(8))], x),
         }
     }
 
@@ -150,16 +169,26 @@ namespace Opmask {
     fn opmaskForms(x: Opmask) → List<Form> {
         match x {
             kmov(sz, x) => kmov(x, sz),
-            binary(o, sz, dst, left, right) => maskOp(o, [Field::maskReg(dst), Field::vvvvMask(left), Field::maskRm(right)], sz),
-            knot(sz, dst, src) => maskSizes(0x0F44, Line::vex128, Feature::avx512f, [Field::maskReg(dst), Field::maskRm(src)], sz),
-            kshift(o, sz, dst, src, count) => kshift([Field::maskReg(dst), Field::maskRm(src), Field::imm8(count)], o, sz),
-            kunpck(half, dst, high, low) => kunpck([Field::maskReg(dst), Field::vvvvMask(high), Field::maskRm(low)], half),
-            ktest(sz, left, right) => maskSizes(0x0F99, Line::vex128, Feature::avx512dq, [Field::maskReg(left), Field::maskRm(right)], sz),
-            kortest(sz, left, right) => maskSizes(0x0F98, Line::vex128, Feature::avx512f, [Field::maskReg(left), Field::maskRm(right)], sz),
-            signsToMask(lane, l, dst, src) => signsToMask([Field::length(l), Field::maskReg(dst), Field::vecRm(src)], lane),
-            maskToLanes(lane, l, dst, src) => maskToLanes([Field::length(l), Field::vecReg(dst), Field::maskRm(src)], lane),
-            vpbroadcastmb2q(l, dst, src) => Form::vector(MandatoryPrefix::pF3, 0x0F382A, [Line::evex([Feature::avx512cd], WBit::w1, TupleType::fullMem)], [Field::length(l), Field::vecReg(dst), Field::maskRm(src)]),
-            vpbroadcastmw2d(l, dst, src) => Form::vector(MandatoryPrefix::pF3, 0x0F383A, [Line::evex([Feature::avx512cd], WBit::w0, TupleType::fullMem)], [Field::length(l), Field::vecReg(dst), Field::maskRm(src)])
+            binary(o, sz, dst, left, right) =>
+                maskOp(o, [Field::maskReg(dst), Field::vvvvMask(left), Field::maskRm(right)], sz),
+            knot(sz, dst, src) =>
+                maskSizes(0x0F44, Line::vex128, Feature::avx512f, [Field::maskReg(dst), Field::maskRm(src)], sz),
+            kshift(o, sz, dst, src, count) =>
+                kshift([Field::maskReg(dst), Field::maskRm(src), Field::imm8(count)], o, sz),
+            kunpck(half, dst, high, low) =>
+                kunpck([Field::maskReg(dst), Field::vvvvMask(high), Field::maskRm(low)], half),
+            ktest(sz, left, right) =>
+                maskSizes(0x0F99, Line::vex128, Feature::avx512dq, [Field::maskReg(left), Field::maskRm(right)], sz),
+            kortest(sz, left, right) =>
+                maskSizes(0x0F98, Line::vex128, Feature::avx512f, [Field::maskReg(left), Field::maskRm(right)], sz),
+            signsToMask(lane, l, dst, src) =>
+                signsToMask([Field::length(l), Field::maskReg(dst), Field::vecRm(src)], lane),
+            maskToLanes(lane, l, dst, src) =>
+                maskToLanes([Field::length(l), Field::vecReg(dst), Field::maskRm(src)], lane),
+            vpbroadcastmb2q(l, dst, src) =>
+                Form::vector(MandatoryPrefix::pF3, 0x0F382A, [Line::evex([Feature::avx512cd], WBit::w1, TupleType::fullMem)], [Field::length(l), Field::vecReg(dst), Field::maskRm(src)]),
+            vpbroadcastmw2d(l, dst, src) =>
+                Form::vector(MandatoryPrefix::pF3, 0x0F383A, [Line::evex([Feature::avx512cd], WBit::w0, TupleType::fullMem)], [Field::length(l), Field::vecReg(dst), Field::maskRm(src)]),
         }
     }
 }

@@ -53,13 +53,16 @@ namespace Rooted<V: Compare> {
     fn links(g: Rooted<V>) → List<V × V> { g.rest.product(g.order()).filter(λ e => g.graph.edge(e.snd, e.fst)) }
 
     // Those where `p` comes before `b`.
-    fn early(g: Rooted<V>) → List<V × V> { g.links().filter(λ e => if g.place(e.snd) < g.place(e.fst) { true } else { false }) }
+    fn early(g: Rooted<V>) → List<V × V> {
+        g.links().filter(λ e => if g.place(e.snd) < g.place(e.fst) { true } else { false })
+    }
 
     // Where the ways up from `p` and `q` meet: the later one goes up, for less than `n` steps.
     fn meet(g: Rooted<V>, t: FinMap<V, V>, n: ℕ, p, q: V) → V {
         match n generalizing (p, q) {
             0 => p,
-            _ + 1 with (more) => if p = q { p } else { if g.place(p) < g.place(q) { more(p, g.up(t, q)) } else { more(g.up(t, p), q) } }
+            _ + 1 with (more) =>
+                if p = q { p } else { if g.place(p) < g.place(q) { more(p, g.up(t, q)) } else { more(g.up(t, p), q) } },
         }
     }
 
@@ -78,7 +81,7 @@ namespace Rooted<V: Compare> {
     fn settle(g: Rooted<V>, n: ℕ, t: FinMap<V, V>) → FinMap<V, V> {
         match n generalizing (t) {
             0 => t,
-            _ + 1 with (more) => if g.height(g.round(t)) < g.height(t) { more(g.round(t)) } else { t }
+            _ + 1 with (more) => if g.height(g.round(t)) < g.height(t) { more(g.round(t)) } else { t },
         }
     }
 
@@ -97,19 +100,21 @@ inductive Above<V>(up: V → V, a: V): V → Sort {
 theorem Above::next<V>({ up: V → V }, { a, b: V }, h: Above(up, a, b)): a = b ∨ Above(up, a, up(b)) {
     match h {
         itself => Inl(Refl()),
-        higher(_, more) => Inr(more)
+        higher(_, more) => Inr(more),
     }
 }
 
 theorem Above::trans<V>({ up: V → V }, { a, b, c: V }, h: Above(up, a, b), k: Above(up, b, c)): Above(up, a, c) {
     match k {
         itself => h,
-        higher(_, _) with (ih) => higher(_, ih)
+        higher(_, _) with (ih) => higher(_, ih),
     }
 }
 
 // `b` can be reached, and `a` dominates it.
-fn Rooted::Dominates<V: Compare>(g: Rooted<V>, a, b: V) → Sort { Reaches(g.graph, g.start, b) ∧ std::graph::dominates::Dominates(g.graph, g.start, a, b) }
+fn Rooted::Dominates<V: Compare>(g: Rooted<V>, a, b: V) → Sort {
+    Reaches(g.graph, g.start, b) ∧ std::graph::dominates::Dominates(g.graph, g.start, a, b)
+}
 
 // `p` can be the parent of `b`: it comes earlier, and no dominator gets lost.
 struct Parent<V: Compare>(g: Rooted<V>, b, p: V) {
@@ -134,14 +139,20 @@ struct Meeting<V: Compare>(g: Rooted<V>, t: FinMap<V, V>, p, q, m: V) {
 namespace Rooted<V: Compare> {
     theorem place_start(g: Rooted<V>): g.place(g.start) = 0 { by ground(V.eq_bit(g.start, g.start)) }
 
-    theorem after_start(g: Rooted<V>, { b: V }, later: ¬(b = g.start)): 0 < g.place(b) { by ground(V.eq_bit(b, g.start)) }
+    theorem after_start(g: Rooted<V>, { b: V }, later: ¬(b = g.start)): 0 < g.place(b) {
+        by ground(V.eq_bit(b, g.start))
+    }
 
-    theorem has_links(g: Rooted<V>, b, p: V): g.links().has((b, p)) = (g.rest.has(b) && g.order().has(p) && g.graph.edge(p, b)) {
+    theorem has_links(g: Rooted<V>, b, p: V):
+        g.links().has((b, p)) = (g.rest.has(b) && g.order().has(p) && g.graph.edge(p, b))
+    {
         rw(List::has_filter(g.rest.product(g.order()), λ e => g.graph.edge(e.snd, e.fst), (b, p)), List::has_product(g.rest, g.order(), b, p));
         Refl()
     }
 
-    theorem has_early(g: Rooted<V>, b, p: V): g.early().has((b, p)) = (g.links().has((b, p)) && (if g.place(p) < g.place(b) { true } else { false })) {
+    theorem has_early(g: Rooted<V>, b, p: V):
+        g.early().has((b, p)) = (g.links().has((b, p)) && (if g.place(p) < g.place(b) { true } else { false }))
+    {
         List::has_filter(g.links(), λ e => if g.place(e.snd) < g.place(e.fst) { true } else { false }, (b, p))
     }
 }
@@ -154,10 +165,17 @@ namespace SearchOrder<V: Compare>({ g: Rooted<V> }, order: SearchOrder(g.graph, 
     }
 
     // What dominates `b` was there before the last edge.
-    theorem before_link({ b, p: V }, link: g.links().has((b, p)), a: V, d: g.Dominates(a, b)): a = b ∨ g.Dominates(a, p) {
+    theorem before_link(
+        { b, p: V },
+        link: g.links().has((b, p)),
+        a: V,
+        d: g.Dominates(a, b),
+    ): a = b ∨ g.Dominates(a, p) {
         rw(g.has_links(b, p)) in link;
         have edge: g.graph.edge(p, b) := by ground(link);
-        if same: a = b { Inl(same) } else {
+        if same: a = b {
+            Inl(same)
+        } else {
             Inr(⟨reached(order, p).mp(by ground(link)), Dominates::before(d.right, (⟨edge, Refl()⟩: Path(g.graph, p, [b], b)), λ m => match m {
                 Inl(e) => same(e),
                 Inr(none) => none,
@@ -174,7 +192,9 @@ namespace ParentTable<V: Compare>({ g: Rooted<V> }, { t: FinMap<V, V> }, h: Pare
             higher(c, _) with (ih) => if first: c = g.start {
                 have top: g.up(t, g.start) = g.start := by ground(h.keys(g.start), h.order.start_once);
                 by ground(ih, first, top)
-            } else { by ground(ih, h.parent(c, first).earlier) }
+            } else {
+                by ground(ih, h.parent(c, first).earlier)
+            },
         }
     }
 
@@ -208,12 +228,14 @@ namespace ParentTable<V: Compare>({ g: Rooted<V> }, { t: FinMap<V, V> }, h: Pare
                     },
                     Inr(d) => higher(_, ih(g.up(t, b), by omega, d)),
                 }
-            }
+            },
         }
     }
 
     // What dominates two nodes also dominates the parent of the later one.
-    theorem common({ p, q: V }, no: ¬(p = q), le: g.place(p) <= g.place(q)): g.place(g.up(t, q)) < g.place(q) ∧ (∀ a: V, g.Dominates(a, p) → g.Dominates(a, q) → g.Dominates(a, g.up(t, q))) {
+    theorem common({ p, q: V }, no: ¬(p = q), le: g.place(p) <= g.place(q)):
+        g.place(g.up(t, q)) < g.place(q) ∧ (∀ a: V, g.Dominates(a, p) → g.Dominates(a, q) → g.Dominates(a, g.up(t, q)))
+    {
         have later: ¬(q = g.start) := λ e => {
             have pos: 0 < g.place(p) := g.after_start(λ s => no(by rw(s, e)));
             by ground(pos, le, e, g.place_start)
@@ -222,7 +244,8 @@ namespace ParentTable<V: Compare>({ g: Rooted<V> }, { t: FinMap<V, V> }, h: Pare
         ⟨earlier, λ a dp dq => match keeps(a, dq) {
             Inl(e) => {
                 rw(e) in dp;
-                have before: q = p ∨ g.place(q) < g.place(p) := above_place(h, above_of_dominates(h, _, p, le_refl(_), dp));
+                have before: q = p ∨ g.place(q) < g.place(p) :=
+                    above_place(h, above_of_dominates(h, _, p, le_refl(_), dp));
                 false_elim(by ground(before, le, no))
             },
             Inr(d) => d,
@@ -245,12 +268,13 @@ namespace ParentTable<V: Compare>({ g: Rooted<V> }, { t: FinMap<V, V> }, h: Pare
                     let ⟨left, right, keeps⟩ := ih(g.up(t, p), q, by omega);
                     ⟨higher(_, left), right, λ a dp dq => keeps(a, both(a, dq, dp), dq)⟩
                 }
-            }
+            },
         }
     }
 
     theorem lift({ b, p: V }, link: g.links().has((b, p))):
-        ParentTable(g, g.lift(t, (b, p))) ∧ ((g.lift(t, (b, p)) = t ∧ Above(g.up(t), g.up(t, b), p)) ∨ g.height(g.lift(t, (b, p))) < g.height(t))
+        ParentTable(g, g.lift(t, (b, p)))
+            ∧ ((g.lift(t, (b, p)) = t ∧ Above(g.up(t), g.up(t, b), p)) ∨ g.height(g.lift(t, (b, p))) < g.height(t))
     {
         have mb: g.rest.has(b) := by ground(g.has_links(b, p), link);
         have later: ¬(b = g.start) := by ground(h.order.start_once, mb);
@@ -268,36 +292,44 @@ namespace ParentTable<V: Compare>({ g: Rooted<V> }, { t: FinMap<V, V> }, h: Pare
                 Inl(e) => false_elim(same(e)),
                 Inr(less) => less,
             };
-            have up: (∀ a: V, g.up(t.insert(b, new), a) = (if a = b { new } else { g.up(t, a) })) := λ a => by ground(FinMap::get_insert(t, b, new, a));
+            have up: (∀ a: V, g.up(t.insert(b, new), a) = (if a = b { new } else { g.up(t, a) })) :=
+                λ a => by ground(FinMap::get_insert(t, b, new, a));
             rw(moved);
-            ⟨ParentTable {
-                order: h.order,
-                keys: λ a => by ground(FinMap::get_insert(t, b, new, a), h.keys(a), mb, V.eq_bit(a, b)),
-                parent: λ a other => if here: a = b {
-                    rw(up(a).trans(Condition::taken(here)), here);
-                    Parent {
-                        earlier: by omega, keeps: λ x d => match (keeps(x, d), h.order.before_link(link, x, d)) {
-                            (Inl(e), _) => Inl(e),
-                            (_, Inl(e)) => Inl(e),
-                            (Inr(old), Inr(before)) => Inr(both(x, before, old)),
+            ⟨
+                ParentTable {
+                    order: h.order,
+                    keys: λ a => by ground(FinMap::get_insert(t, b, new, a), h.keys(a), mb, V.eq_bit(a, b)),
+                    parent: λ a other => if here: a = b {
+                        rw(up(a).trans(Condition::taken(here)), here);
+                        Parent {
+                            earlier: by omega, keeps: λ x d => match (keeps(x, d), h.order.before_link(link, x, d)) {
+                                (Inl(e), _) => Inl(e),
+                                (_, Inl(e)) => Inl(e),
+                                (Inr(old), Inr(before)) => Inr(both(x, before, old)),
+                            }
                         }
-                    }
-                } else {
-                    rw(up(a).trans(Condition::skipped(here)));
-                    h.parent(a, other)
+                    } else {
+                        rw(up(a).trans(Condition::skipped(here)));
+                        h.parent(a, other)
+                    },
                 },
-            }, Inr(List::sum_lt(g.rest, _, _, b, by ground(up(b), V.eq_bit(b, b), lower), λ a _ => by ground(up(a), V.eq_bit(a, b), lower), List::has_iff_mem(_, _).mp(mb)))⟩
+                Inr(List::sum_lt(g.rest, _, _, b, by ground(up(b), V.eq_bit(b, b), lower), λ a _ => by ground(up(a), V.eq_bit(a, b), lower), List::has_iff_mem(_, _).mp(mb))),
+            ⟩
         }
     }
 }
 
 // In the end, the parent of `b` is above each `p` with an edge to `b`.
-fn Settled<V: Compare>(g: Rooted<V>, t: FinMap<V, V>, links: List<V × V>) → Sort { ∀ e: V × V, e ∈ links → Above(g.up(t), g.up(t, e.fst), e.snd) }
+fn Settled<V: Compare>(g: Rooted<V>, t: FinMap<V, V>, links: List<V × V>) → Sort {
+    ∀ e: V × V, e ∈ links → Above(g.up(t), g.up(t, e.fst), e.snd)
+}
 
 namespace ParentTable<V: Compare>({ g: Rooted<V> }) {
     // Steps for some of the links. They change nothing, or the table gets lower.
-    theorem steps(links: List<V × V>, { t: FinMap<V, V> }): ParentTable(g, t) → (∀ e: V × V, e ∈ links → g.links().has(e)) →
-        ParentTable(g, links.foldl(g.lift, t)) ∧ ((links.foldl(g.lift, t) = t ∧ Settled(g, t, links)) ∨ g.height(links.foldl(g.lift, t)) < g.height(t))
+    theorem steps(links: List<V × V>, { t: FinMap<V, V> }):
+        ParentTable(g, t)
+            → (∀ e: V × V, e ∈ links → g.links().has(e))
+            → ParentTable(g, links.foldl(g.lift, t)) ∧ ((links.foldl(g.lift, t) = t ∧ Settled(g, t, links)) ∨ g.height(links.foldl(g.lift, t)) < g.height(t))
     {
         match links generalizing (t) {
             [] => λ h _ => ⟨h, Inl(⟨Refl(), λ _ none => match none {}⟩)⟩,
@@ -306,7 +338,8 @@ namespace ParentTable<V: Compare>({ g: Rooted<V> }) {
                 let ⟨last, rest⟩ := ih(g.lift(t, (b, p)), next, λ e m => known(e, Inr(m)));
                 ⟨last, match change {
                     Inl(⟨same, here⟩) => {
-                        have skip: [(b, p), ..more].foldl(g.lift, t) = more.foldl(g.lift, t) := cong(λ u => more.foldl(g.lift, u), _, _, same);
+                        have skip: [(b, p), ..more].foldl(g.lift, t) = more.foldl(g.lift, t) :=
+                            cong(λ u => more.foldl(g.lift, u), _, _, same);
                         rw(same) in rest;
                         match rest {
                             Inl(⟨still, all⟩) => Inl(⟨skip.trans(still), λ e m => match m {
@@ -333,11 +366,13 @@ namespace ParentTable<V: Compare>({ g: Rooted<V> }) {
                         Inr(all)
                     },
                 }⟩
-            }
+            },
         }
     }
 
-    theorem settles(n: ℕ, { t: FinMap<V, V> }): ParentTable(g, t) → g.height(t) < n → ParentTable(g, g.settle(n, t)) ∧ Settled(g, g.settle(n, t), g.links()) {
+    theorem settles(n: ℕ, { t: FinMap<V, V> }):
+        ParentTable(g, t) → g.height(t) < n → ParentTable(g, g.settle(n, t)) ∧ Settled(g, g.settle(n, t), g.links())
+    {
         match n generalizing (t) {
             0 => λ _ none => false_elim(by omega),
             m + 1 with (ih) => λ h enough => {
@@ -350,7 +385,7 @@ namespace ParentTable<V: Compare>({ g: Rooted<V> }) {
                         Inr(less) => false_elim(lower(less)),
                     }⟩
                 }
-            }
+            },
         }
     }
 
@@ -360,7 +395,8 @@ namespace ParentTable<V: Compare>({ g: Rooted<V> }) {
         have start: ¬g.rest.has(g.start) := order.start_once;
         have found: (∀ b: V, g.rest.has(b) → t.get(b).is_some()) := λ b m => {
             let ⟨p, edge, there⟩ := Led::earlier(g.graph, [g.start], g.rest, b, order.led, m, by ground(start, m, V.eq_bit(b, g.start)));
-            have link: g.early().has((b, p)) := by ground(g.has_early(b, p), g.has_links(b, p), m, edge, there, V.eq_bit(p, g.start), V.eq_bit(b, g.start), start);
+            have link: g.early().has((b, p)) :=
+                by ground(g.has_early(b, p), g.has_links(b, p), m, edge, there, V.eq_bit(p, g.start), V.eq_bit(b, g.start), start);
             rw(FinMap::get_of(g.early(), b), -List::has_keys(g.early(), b));
             List::has_iff_mem(_, _).mpr(mem_map((b, p), g.early(), λ e => e.fst, List::has_iff_mem(_, _).mp(link)))
         };
@@ -388,12 +424,18 @@ namespace ParentTable<V: Compare>({ g: Rooted<V> }) {
         }
     }
 
-    theorem of_tree(order: SearchOrder(g.graph, g.start, g.rest)): ParentTable(g, g.tree()) ∧ Settled(g, g.tree(), g.links()) { settles(_, first(order), le_refl(_)) }
+    theorem of_tree(order: SearchOrder(g.graph, g.start, g.rest)):
+        ParentTable(g, g.tree()) ∧ Settled(g, g.tree(), g.links())
+    {
+        settles(_, first(order), le_refl(_))
+    }
 
     // On a path from `x` to `b`, what is above `b` is on the path or already above `x`.
-    theorem on_path({ t: FinMap<V, V> }, h: ParentTable(g, t), settled: Settled(g, t, g.links()), { a, b: V }, up: Above(g.up(t), a, b), via: List<V>, x: V):
-        Path(g.graph, x, via, b) → Reaches(g.graph, g.start, x) → Above(g.up(t), a, x) ∨ a ∈ via
-    {
+    theorem on_path(
+        { t: FinMap<V, V> },
+        h: ParentTable(g, t), settled: Settled(g, t, g.links()),
+        { a, b: V }, up: Above(g.up(t), a, b), via: List<V>, x: V,
+    ): Path(g.graph, x, via, b) → Reaches(g.graph, g.start, x) → Above(g.up(t), a, x) ∨ a ∈ via {
         match via generalizing (x) {
             [] => λ p _ => Inl({
                 have same: x = b := p;
@@ -423,22 +465,30 @@ namespace ParentTable<V: Compare>({ g: Rooted<V> }) {
                         }
                     },
                 }
-            }
+            },
         }
     }
 }
 
 // The two claims, for any order that is allowed.
 namespace SearchOrder<V: Compare>({ g: Rooted<V> }, order: SearchOrder(g.graph, g.start, g.rest)) {
-    theorem above_iff(a, b: V, there: Reaches(g.graph, g.start, b)): Above(g.up(g.tree()), a, b) ↔ Dominates(g.graph, g.start, a, b) {
+    theorem above_iff(a, b: V, there: Reaches(g.graph, g.start, b)):
+        Above(g.up(g.tree()), a, b) ↔ Dominates(g.graph, g.start, a, b)
+    {
         let ⟨h, settled⟩ := ParentTable::of_tree(order);
-        ⟨λ up via p => match ParentTable::on_path(h, settled, up, via, g.start, p, Reaches::refl(_, _)) {
-            Inl(up) => Inl(h.above_start(up)),
-            Inr(m) => Inr(m),
-        }, λ d => h.above_of_dominates(_, b, le_refl(_), ⟨there, d⟩)⟩
+        ⟨
+            λ up via p => match ParentTable::on_path(h, settled, up, via, g.start, p, Reaches::refl(_, _)) {
+                Inl(up) => Inl(h.above_start(up)),
+                Inr(m) => Inr(m),
+            },
+            λ d => h.above_of_dominates(_, b, le_refl(_), ⟨there, d⟩),
+        ⟩
     }
 
-    theorem parent({ b: V }, there: Reaches(g.graph, g.start, b), later: ¬(b = g.start)): ImmediatelyDominates(g.graph, g.start, g.up(g.tree(), b), b) {
+    theorem parent(
+        { b: V },
+        there: Reaches(g.graph, g.start, b), later: ¬(b = g.start),
+    ): ImmediatelyDominates(g.graph, g.start, g.up(g.tree(), b), b) {
         let ⟨earlier, keeps⟩ := ParentTable::of_tree(order).left.parent(b, later);
         ImmediatelyDominates {
             dominates: above_iff(order, _, b, there).mp(higher(_, itself)),
@@ -453,29 +503,37 @@ namespace SearchOrder<V: Compare>({ g: Rooted<V> }, order: SearchOrder(g.graph, 
         }
     }
 
-    theorem get_iff(a, b: V): g.tree().get(b) = Some(a) ↔ Reaches(g.graph, g.start, b) ∧ ImmediatelyDominates(g.graph, g.start, a, b) {
+    theorem get_iff(a, b: V):
+        g.tree().get(b) = Some(a) ↔ Reaches(g.graph, g.start, b) ∧ ImmediatelyDominates(g.graph, g.start, a, b)
+    {
         have keys: g.tree().get(b).is_some() = g.rest.has(b) := ParentTable::of_tree(order).left.keys(b);
-        ⟨λ found => {
-            have m: g.rest.has(b) := by ground(keys, found);
-            have up: g.up(g.tree(), b) = a := by ground(found);
-            have there: Reaches(g.graph, g.start, b) := reached(order, b).mp(by ground(m));
-            rw(-up);
-            ⟨there, parent(order, there, by ground(start_once(order), m))⟩
-        }, λ now => {
-            let ⟨there, now⟩ := now;
-            have later: ¬(b = g.start) := λ e => match now.dominates([], e.symm) {
-                Inl(first) => now.other(by rw(first, e)),
-                Inr(none) => none,
-            };
-            have same: a = g.up(g.tree(), b) := ImmediatelyDominates::unique(there, now, parent(order, there, later));
-            by ground(same, keys, reached(order, b).mpr(there), V.eq_bit(b, g.start), later)
-        }⟩
+        ⟨
+            λ found => {
+                have m: g.rest.has(b) := by ground(keys, found);
+                have up: g.up(g.tree(), b) = a := by ground(found);
+                have there: Reaches(g.graph, g.start, b) := reached(order, b).mp(by ground(m));
+                rw(-up);
+                ⟨there, parent(order, there, by ground(start_once(order), m))⟩
+            },
+            λ now => {
+                let ⟨there, now⟩ := now;
+                have later: ¬(b = g.start) := λ e => match now.dominates([], e.symm) {
+                    Inl(first) => now.other(by rw(first, e)),
+                    Inr(none) => none,
+                };
+                have same: a = g.up(g.tree(), b) :=
+                    ImmediatelyDominates::unique(there, now, parent(order, there, later));
+                by ground(same, keys, reached(order, b).mpr(there), V.eq_bit(b, g.start), later)
+            },
+        ⟩
     }
 }
 
 namespace Graph<V: Compare> {
     // The immediate dominator of each node that can be reached from `s`, except `s` itself.
-    fn dominator_tree(g: Graph<V>, s: V) → FinMap<V, V> { Rooted { graph: g, start: s, rest: g.search([s], g.next(s).elems) }.tree() }
+    fn dominator_tree(g: Graph<V>, s: V) → FinMap<V, V> {
+        Rooted { graph: g, start: s, rest: g.search([s], g.next(s).elems) }.tree()
+    }
 
     theorem search_order(g: Graph<V>, s: V): SearchOrder(g, s, g.search([s], g.next(s).elems)) {
         SearchOrder {
@@ -486,11 +544,15 @@ namespace Graph<V: Compare> {
     }
 
     // The way up from `b` goes through its dominators, and through nothing else.
-    theorem above_dominator_tree(g: Graph<V>, s, a, b: V, there: Reaches(g, s, b)): Above(g.dominator_tree(s).up(s), a, b) ↔ Dominates(g, s, a, b) {
+    theorem above_dominator_tree(g: Graph<V>, s, a, b: V, there: Reaches(g, s, b)):
+        Above(g.dominator_tree(s).up(s), a, b) ↔ Dominates(g, s, a, b)
+    {
         SearchOrder::above_iff(g.search_order(s), a, b, there)
     }
 
-    theorem get_dominator_tree(g: Graph<V>, s, a, b: V): g.dominator_tree(s).get(b) = Some(a) ↔ Reaches(g, s, b) ∧ ImmediatelyDominates(g, s, a, b) {
+    theorem get_dominator_tree(g: Graph<V>, s, a, b: V):
+        g.dominator_tree(s).get(b) = Some(a) ↔ Reaches(g, s, b) ∧ ImmediatelyDominates(g, s, a, b)
+    {
         SearchOrder::get_iff(g.search_order(s), a, b)
     }
 }

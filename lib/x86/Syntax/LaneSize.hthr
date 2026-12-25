@@ -17,7 +17,7 @@ namespace Lane {
             b32 => Size::b32,
             single => Size::b32,
             b64 => Size::b64,
-            double => Size::b64
+            double => Size::b64,
         }
     }
 
@@ -30,7 +30,7 @@ namespace Lane32Up {
             b32 => Size::b32,
             single => Size::b32,
             b64 => Size::b64,
-            double => Size::b64
+            double => Size::b64,
         }
     }
 }
@@ -41,7 +41,7 @@ namespace Precision {
             half => Size::b16,
             bfloat16 => Size::b16,
             single => Size::b32,
-            double => Size::b64
+            double => Size::b64,
         }
     }
 }
@@ -51,7 +51,7 @@ namespace IeeePrecision {
         match x {
             half => Precision::half,
             single => Precision::single,
-            double => Precision::double
+            double => Precision::double,
         }
     }
 }
@@ -60,7 +60,7 @@ namespace SsePrecision {
     fn ieee(x: SsePrecision) → IeeePrecision {
         match x {
             single => IeeePrecision::single,
-            double => IeeePrecision::double
+            double => IeeePrecision::double,
         }
     }
 
@@ -74,7 +74,7 @@ namespace Conversion {
             toInt(_, src, _, _) => src.precision().lane(),
             toSaturated(src, _, _) => src.precision().lane(),
             toByte(_, src, _) => src.lane(),
-            fromInt(_, src, _) => src.size()
+            fromInt(_, src, _) => src.size(),
         }
     }
 
@@ -84,7 +84,7 @@ namespace Conversion {
             fromInt(_, _, dst) => dst.precision().lane(),
             toInt(_, _, _, dst) => dst.size(),
             toSaturated(_, _, dst) => dst.size(),
-            toByte(_, src, _) => src.lane()
+            toByte(_, src, _) => src.lane(),
         }
     }
 }
@@ -97,7 +97,7 @@ namespace Widths {
             bq => Size::b8,
             wd => Size::b16,
             wq => Size::b16,
-            dq => Size::b32
+            dq => Size::b32,
         }
     }
 
@@ -108,7 +108,7 @@ namespace Widths {
             wd => Size::b32,
             bq => Size::b64,
             wq => Size::b64,
-            dq => Size::b64
+            dq => Size::b64,
         }
     }
 
@@ -120,14 +120,14 @@ namespace PackSize {
     fn narrow(x: PackSize) → Size {
         match x {
             wb => Size::b8,
-            dw => Size::b16
+            dw => Size::b16,
         }
     }
 
     fn wide(x: PackSize) → Size {
         match x {
             wb => Size::b16,
-            dw => Size::b32
+            dw => Size::b32,
         }
     }
 }
@@ -141,7 +141,7 @@ namespace ShuffleOp {
             vpermilps => Size::b32,
             vpermilpd => Size::b64,
             vpermq => Size::b64,
-            vpermpd => Size::b64
+            vpermpd => Size::b64,
         }
     }
 }
@@ -154,7 +154,7 @@ namespace PairwiseOp {
             phaddw => Size::b16,
             phaddsw => Size::b16,
             phsubw => Size::b16,
-            phsubsw => Size::b16
+            phsubsw => Size::b16,
         }
     }
 }
@@ -163,7 +163,7 @@ namespace PmaddOp {
     fn lane(x: PmaddOp) → Size {
         match x {
             pmaddwd => Size::b32,
-            pmaddubsw => Size::b16
+            pmaddubsw => Size::b16,
         }
     }
 }

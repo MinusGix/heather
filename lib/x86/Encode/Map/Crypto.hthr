@@ -42,9 +42,13 @@ import x86::Encode::SimdField::{ SimdField::sha1Stage };
 
 namespace Crypto {
     // `narrow` is the feature for 128 bits, and `wide` for 256-bit VEX and for EVEX.
-    fn blockwise(narrow, wide: Feature) → List<Encodings> { [Line::sse([narrow]), Line::vex128([narrow, Feature::avx], WBit::wig), Line::vex256([wide], WBit::wig), Line::evex([wide], WBit::wig, TupleType::fullMem)] }
+    fn blockwise(narrow, wide: Feature) → List<Encodings> {
+        [Line::sse([narrow]), Line::vex128([narrow, Feature::avx], WBit::wig), Line::vex256([wide], WBit::wig), Line::evex([wide], WBit::wig, TupleType::fullMem)]
+    }
 
-    fn galois(w: WBit, t: TupleType) → List<Encodings> { [Line::sse([Feature::gfni]), Line::vex([Feature::gfni, Feature::avx], w), Line::evex([Feature::gfni], w, t)] }
+    fn galois(w: WBit, t: TupleType) → List<Encodings> {
+        [Line::sse([Feature::gfni]), Line::vex([Feature::gfni, Feature::avx], w), Line::evex([Feature::gfni], w, t)]
+    }
 
     // SHA1MSG1
     // SHA1MSG2
@@ -62,31 +66,56 @@ namespace Crypto {
     // GF2P8AFFINEINVQB
     fn cryptoForms(x: Crypto) → List<Form> {
         match x {
-            aes(aesenc, x) => Form::vector(MandatoryPrefix::p66, 0x0F38DC, blockwise(Feature::aes, Feature::vaes), [Field::unmasked(x)]),
-            aes(aesenclast, x) => Form::vector(MandatoryPrefix::p66, 0x0F38DD, blockwise(Feature::aes, Feature::vaes), [Field::unmasked(x)]),
-            aes(aesdec, x) => Form::vector(MandatoryPrefix::p66, 0x0F38DE, blockwise(Feature::aes, Feature::vaes), [Field::unmasked(x)]),
-            aes(aesdeclast, x) => Form::vector(MandatoryPrefix::p66, 0x0F38DF, blockwise(Feature::aes, Feature::vaes), [Field::unmasked(x)]),
-            aesimc(e, dst, src) => Form::vector(MandatoryPrefix::p66, 0x0F38DB, [Line::sse([Feature::aes]), Line::vex128([Feature::aes, Feature::avx], WBit::wig)], [Field::encoding(e), Field::vecReg(dst), Field::vecMem(src)]),
-            aeskeygenassist(e, dst, src, roundConstant) => Form::vector(MandatoryPrefix::p66, 0x0F3ADF, [Line::sse([Feature::aes]), Line::vex128([Feature::aes, Feature::avx], WBit::wig)], [Field::encoding(e), Field::vecReg(dst), Field::vecMem(src), Field::imm8(roundConstant)]),
-            sha(sha1msg(msg1), dst, src) => Form::vector(MandatoryPrefix::np, 0x0F38C9, [Line::sse([Feature::sha])], [Field::vecMem(src), Field::vecReg(dst)]),
-            sha(sha1msg(msg2), dst, src) => Form::vector(MandatoryPrefix::np, 0x0F38CA, [Line::sse([Feature::sha])], [Field::vecMem(src), Field::vecReg(dst)]),
-            sha(sha1nexte, dst, src) => Form::vector(MandatoryPrefix::np, 0x0F38C8, [Line::sse([Feature::sha])], [Field::vecMem(src), Field::vecReg(dst)]),
-            sha(sha256msg(msg1), dst, src) => Form::vector(MandatoryPrefix::np, 0x0F38CC, [Line::sse([Feature::sha])], [Field::vecMem(src), Field::vecReg(dst)]),
-            sha(sha256msg(msg2), dst, src) => Form::vector(MandatoryPrefix::np, 0x0F38CD, [Line::sse([Feature::sha])], [Field::vecMem(src), Field::vecReg(dst)]),
-            sha(sha256rnds2, dst, src) => Form::vector(MandatoryPrefix::np, 0x0F38CB, [Line::sse([Feature::sha])], [Field::vecMem(src), Field::vecReg(dst)]),
-            sha(sha1rnds4(stage), dst, src) => Form::vector(MandatoryPrefix::np, 0x0F3ACC, [Line::sse([Feature::sha])], [Field::vecMem(src), SimdField::sha1Stage(stage), Field::vecReg(dst)]),
-            sha512msg(msg1, dst, src) => Form::vector(MandatoryPrefix::pF2, 0x0F38CC, [Line::vex256([Feature::sha512, Feature::avx], WBit::w0)], [Field::vecReg(dst), Field::vecRm(src)]),
-            sha512msg(msg2, dst, src) => Form::vector(MandatoryPrefix::pF2, 0x0F38CD, [Line::vex256([Feature::sha512, Feature::avx], WBit::w0)], [Field::vecReg(dst), Field::vecRm(src)]),
-            sha512rnds2(dst, left, right) => Form::vector(MandatoryPrefix::pF2, 0x0F38CB, [Line::vex256([Feature::sha512, Feature::avx], WBit::w0)], [Field::vecReg(dst), Field::vvvvVec(left), Field::vecRm(right)]),
-            sm3(msg(msg1), dst, left, right) => Form::vector(MandatoryPrefix::np, 0x0F38DA, [Line::vex128([Feature::sm3, Feature::avx], WBit::w0)], [Field::vecMem(right), Field::vecReg(dst), Field::vvvvVec(left)]),
-            sm3(msg(msg2), dst, left, right) => Form::vector(MandatoryPrefix::p66, 0x0F38DA, [Line::vex128([Feature::sm3, Feature::avx], WBit::w0)], [Field::vecMem(right), Field::vecReg(dst), Field::vvvvVec(left)]),
-            sm3(rnds2(pair), dst, left, right) => Form::vector(MandatoryPrefix::p66, 0x0F3ADE, [Line::vex128([Feature::sm3, Feature::avx], WBit::w0)], [Field::vecMem(right), Field::imm8(Prefixes::byte(2 * pair.toNat())), Field::vecReg(dst), Field::vvvvVec(left)]),
-            sm4(key4, x) => Form::vector(MandatoryPrefix::pF3, 0x0F38DA, [Line::vex([Feature::sm4, Feature::avx], WBit::w0), Line::evex([Feature::sm4, Feature::avx10], WBit::w0, TupleType::fullMem)], [Field::unmasked(x)]),
-            sm4(rnds4, x) => Form::vector(MandatoryPrefix::pF2, 0x0F38DA, [Line::vex([Feature::sm4, Feature::avx], WBit::w0), Line::evex([Feature::sm4, Feature::avx10], WBit::w0, TupleType::fullMem)], [Field::unmasked(x)]),
-            pclmulqdq(x, left, right) => Form::vector(MandatoryPrefix::p66, 0x0F3A44, blockwise(Feature::pclmulqdq, Feature::vpclmulqdq), [Field::unmasked(x), Field::imm8(Prefixes::byte(left.index() + (16 * right.index())))]),
-            gf2p8mulb(x) => Form::vector(MandatoryPrefix::p66, 0x0F38CF, galois(WBit::w0, TupleType::fullMem), [Field::packed(Field::vecMem, x)]),
-            gf2p8affine(plain, x, constant) => Form::vector(MandatoryPrefix::p66, 0x0F3ACE, galois(WBit::w1, TupleType::full(8)), [Field::packed(Field::vecSource, x), Field::imm8(constant)]),
-            gf2p8affine(fieldInverse, x, constant) => Form::vector(MandatoryPrefix::p66, 0x0F3ACF, galois(WBit::w1, TupleType::full(8)), [Field::packed(Field::vecSource, x), Field::imm8(constant)])
+            aes(aesenc, x) =>
+                Form::vector(MandatoryPrefix::p66, 0x0F38DC, blockwise(Feature::aes, Feature::vaes), [Field::unmasked(x)]),
+            aes(aesenclast, x) =>
+                Form::vector(MandatoryPrefix::p66, 0x0F38DD, blockwise(Feature::aes, Feature::vaes), [Field::unmasked(x)]),
+            aes(aesdec, x) =>
+                Form::vector(MandatoryPrefix::p66, 0x0F38DE, blockwise(Feature::aes, Feature::vaes), [Field::unmasked(x)]),
+            aes(aesdeclast, x) =>
+                Form::vector(MandatoryPrefix::p66, 0x0F38DF, blockwise(Feature::aes, Feature::vaes), [Field::unmasked(x)]),
+            aesimc(e, dst, src) =>
+                Form::vector(MandatoryPrefix::p66, 0x0F38DB, [Line::sse([Feature::aes]), Line::vex128([Feature::aes, Feature::avx], WBit::wig)], [Field::encoding(e), Field::vecReg(dst), Field::vecMem(src)]),
+            aeskeygenassist(e, dst, src, roundConstant) =>
+                Form::vector(MandatoryPrefix::p66, 0x0F3ADF, [Line::sse([Feature::aes]), Line::vex128([Feature::aes, Feature::avx], WBit::wig)], [Field::encoding(e), Field::vecReg(dst), Field::vecMem(src), Field::imm8(roundConstant)]),
+            sha(sha1msg(msg1), dst, src) =>
+                Form::vector(MandatoryPrefix::np, 0x0F38C9, [Line::sse([Feature::sha])], [Field::vecMem(src), Field::vecReg(dst)]),
+            sha(sha1msg(msg2), dst, src) =>
+                Form::vector(MandatoryPrefix::np, 0x0F38CA, [Line::sse([Feature::sha])], [Field::vecMem(src), Field::vecReg(dst)]),
+            sha(sha1nexte, dst, src) =>
+                Form::vector(MandatoryPrefix::np, 0x0F38C8, [Line::sse([Feature::sha])], [Field::vecMem(src), Field::vecReg(dst)]),
+            sha(sha256msg(msg1), dst, src) =>
+                Form::vector(MandatoryPrefix::np, 0x0F38CC, [Line::sse([Feature::sha])], [Field::vecMem(src), Field::vecReg(dst)]),
+            sha(sha256msg(msg2), dst, src) =>
+                Form::vector(MandatoryPrefix::np, 0x0F38CD, [Line::sse([Feature::sha])], [Field::vecMem(src), Field::vecReg(dst)]),
+            sha(sha256rnds2, dst, src) =>
+                Form::vector(MandatoryPrefix::np, 0x0F38CB, [Line::sse([Feature::sha])], [Field::vecMem(src), Field::vecReg(dst)]),
+            sha(sha1rnds4(stage), dst, src) =>
+                Form::vector(MandatoryPrefix::np, 0x0F3ACC, [Line::sse([Feature::sha])], [Field::vecMem(src), SimdField::sha1Stage(stage), Field::vecReg(dst)]),
+            sha512msg(msg1, dst, src) =>
+                Form::vector(MandatoryPrefix::pF2, 0x0F38CC, [Line::vex256([Feature::sha512, Feature::avx], WBit::w0)], [Field::vecReg(dst), Field::vecRm(src)]),
+            sha512msg(msg2, dst, src) =>
+                Form::vector(MandatoryPrefix::pF2, 0x0F38CD, [Line::vex256([Feature::sha512, Feature::avx], WBit::w0)], [Field::vecReg(dst), Field::vecRm(src)]),
+            sha512rnds2(dst, left, right) =>
+                Form::vector(MandatoryPrefix::pF2, 0x0F38CB, [Line::vex256([Feature::sha512, Feature::avx], WBit::w0)], [Field::vecReg(dst), Field::vvvvVec(left), Field::vecRm(right)]),
+            sm3(msg(msg1), dst, left, right) =>
+                Form::vector(MandatoryPrefix::np, 0x0F38DA, [Line::vex128([Feature::sm3, Feature::avx], WBit::w0)], [Field::vecMem(right), Field::vecReg(dst), Field::vvvvVec(left)]),
+            sm3(msg(msg2), dst, left, right) =>
+                Form::vector(MandatoryPrefix::p66, 0x0F38DA, [Line::vex128([Feature::sm3, Feature::avx], WBit::w0)], [Field::vecMem(right), Field::vecReg(dst), Field::vvvvVec(left)]),
+            sm3(rnds2(pair), dst, left, right) =>
+                Form::vector(MandatoryPrefix::p66, 0x0F3ADE, [Line::vex128([Feature::sm3, Feature::avx], WBit::w0)], [Field::vecMem(right), Field::imm8(Prefixes::byte(2 * pair.toNat())), Field::vecReg(dst), Field::vvvvVec(left)]),
+            sm4(key4, x) =>
+                Form::vector(MandatoryPrefix::pF3, 0x0F38DA, [Line::vex([Feature::sm4, Feature::avx], WBit::w0), Line::evex([Feature::sm4, Feature::avx10], WBit::w0, TupleType::fullMem)], [Field::unmasked(x)]),
+            sm4(rnds4, x) =>
+                Form::vector(MandatoryPrefix::pF2, 0x0F38DA, [Line::vex([Feature::sm4, Feature::avx], WBit::w0), Line::evex([Feature::sm4, Feature::avx10], WBit::w0, TupleType::fullMem)], [Field::unmasked(x)]),
+            pclmulqdq(x, left, right) =>
+                Form::vector(MandatoryPrefix::p66, 0x0F3A44, blockwise(Feature::pclmulqdq, Feature::vpclmulqdq), [Field::unmasked(x), Field::imm8(Prefixes::byte(left.index() + (16 * right.index())))]),
+            gf2p8mulb(x) =>
+                Form::vector(MandatoryPrefix::p66, 0x0F38CF, galois(WBit::w0, TupleType::fullMem), [Field::packed(Field::vecMem, x)]),
+            gf2p8affine(plain, x, constant) =>
+                Form::vector(MandatoryPrefix::p66, 0x0F3ACE, galois(WBit::w1, TupleType::full(8)), [Field::packed(Field::vecSource, x), Field::imm8(constant)]),
+            gf2p8affine(fieldInverse, x, constant) =>
+                Form::vector(MandatoryPrefix::p66, 0x0F3ACF, galois(WBit::w1, TupleType::full(8)), [Field::packed(Field::vecSource, x), Field::imm8(constant)]),
         }
     }
 }

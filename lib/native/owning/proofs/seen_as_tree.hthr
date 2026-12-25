@@ -5,24 +5,25 @@ import self::things_right;
 namespace Native {
     namespace Owning {
         // # Cells
+
         fn as_cell(p: Place) → Places::Cell {
             match p {
                 None => Places::Cell::num(0),
-                Some(c) => Places::Cell::ref(c)
+                Some(c) => Places::Cell::ref(c),
             }
         }
 
         fn count(cells: Thing) → ℕ {
             match cells {
                 beside(_, _) with (_, rest) => Succ(rest),
-                _ => 0
+                _ => 0,
             }
         }
 
         fn block_of(count: ℕ) → Places::Cell {
             match count {
                 0 => Places::Cell::none,
-                last + 1 => Places::Cell::node(last)
+                last + 1 => Places::Cell::node(last),
             }
         }
 
@@ -36,14 +37,14 @@ namespace Native {
                 empty => Places::Cell::num(0),
                 node(cells) => block_of(count(cells)),
                 end => Places::Cell::none,
-                beside(_, _) => Places::Cell::none
+                beside(_, _) => Places::Cell::none,
             }
         }
 
         fn cell_if(t: Option<Thing>) → Places::Cell {
             match t {
                 None => Places::Cell::none,
-                Some(t) => cell_of(t)
+                Some(t) => cell_of(t),
             }
         }
 
@@ -51,32 +52,37 @@ namespace Native {
         fn tree_of(o: Thing) → Places::Tree {
             λ c => match c {
                 [] => Places::Cell::none,
-                [_, .._] => cell_if(find(c)(o))
+                [_, .._] => cell_if(find(c)(o)),
             }
         }
 
-        theorem tree_at(o, t: Thing, c: Places::Path, some: Some(c) = Some([]) → Empty, h: find(c)(o) = Some(t)): tree_of(o)(c) = cell_of(t) {
+        theorem tree_at(
+            o, t: Thing, c: Places::Path,
+            some: Some(c) = Some([]) → Empty,
+            h: find(c)(o) = Some(t),
+        ): tree_of(o)(c) = cell_of(t) {
             match c {
                 [] => false_elim(some(Refl())),
-                [_, .._] => Places::mapped(cell_if, h)
+                [_, .._] => Places::mapped(cell_if, h),
             }
         }
 
         // # One cell of a block
+
         theorem count_same(t: Thing): (i: ℕ) → (y: Thing) → count(with_cell(t)(i, y)) = count(t) {
             match t {
                 beside(_, _) with (_, ih) => λ i y => match i {
                     0 => Refl(),
-                    i + 1 => Places::mapped(λ(n: ℕ) => Succ(n), ih(i, y))
+                    i + 1 => Places::mapped(λ(n: ℕ) => Succ(n), ih(i, y)),
                 },
-                _ => λ _ _ => Refl()
+                _ => λ _ _ => Refl(),
             }
         }
 
         theorem change_same(t: Thing, i: ℕ, y: Thing): cell_of(change(t, i, y)) = cell_of(t) {
             match t {
                 node(cells) => Places::mapped(block_of, count_same(cells)(i, y)),
-                _ => Refl()
+                _ => Refl(),
             }
         }
 
@@ -88,31 +94,43 @@ namespace Native {
             match t {
                 beside(_, _) with (_, ih) => λ i => match i {
                     0 => λ _ => first_low(_),
-                    i + 1 => λ h => next_low(_, _, ih(i, h))
+                    i + 1 => λ h => next_low(_, _, ih(i, h)),
                 },
-                _ => λ _ h => false_elim(h)
+                _ => λ _ h => false_elim(h),
             }
         }
 
         // # Leaves
+
         // Nothing lies below a word, a reference or bytes of which nothing is known.
         fn Leaf(t: Thing) → Sort { (i: ℕ) → go(t, i) = None<Thing> }
 
-        theorem below_leaf(t: Thing, h: Leaf(t), rest: Places::Path): (rest = [] → Empty) → find(rest)(t) = None<Thing> {
+        theorem below_leaf(t: Thing, h: Leaf(t), rest: Places::Path):
+            (rest = [] → Empty) → find(rest)(t) = None<Thing>
+        {
             match rest {
                 [] => λ some => false_elim(some(Refl())),
                 [i, ..rest] with (ih) => λ _ => match rest {
                     [] => h(i),
-                    [_, .._] => Places::mapped(λ(o: Option<Thing>) => o.bind(λ t => go(t, i)), ih(λ e => Places::along(Goes_on, e, ())))
-                }
+                    [_, .._] =>
+                        Places::mapped(λ(o: Option<Thing>) => o.bind(λ t => go(t, i)), ih(λ e => Places::along(Goes_on, e, ()))),
+                },
             }
         }
 
         // # A write
+
         // Above the place, each node has as many cells as before.
-        theorem above_same(c: Places::Path): (v, o, x: Thing) → find(c)(o) = Some(x) → (rest, d: Places::Path) → rest ++ d = c → (rest = [] → Empty) → cell_if(find(d)(put(c)(v, o))) = cell_if(find(d)(o)) {
+        theorem above_same(c: Places::Path):
+            (v, o, x: Thing)
+                → find(c)(o) = Some(x)
+                → (rest, d: Places::Path)
+                → rest ++ d = c
+                → (rest = [] → Empty)
+                → cell_if(find(d)(put(c)(v, o))) = cell_if(find(d)(o))
+        {
             match c {
-                [] => λ _ _ _ _ rest d e some => false_elim(some((append_nil_parts(rest, d, e)).fst)),
+                [] => λ _ _ _ _ rest d e some => false_elim(some(append_nil_parts(rest, d, e).fst)),
                 [i, ..c] with (ih) => λ v o x h rest d e some => {
                     let on: (m: Option<Thing>) → find(c)(o) = m → m.bind(λ t => go(t, i)) = Some(x) → cell_if(find(d)(changed(o, i, v, m, put(c)))) = cell_if(find(d)(o)) := λ m => match m {
                         None => λ _ h => Option::none_ne_some(x, h, _),
@@ -126,21 +144,28 @@ namespace Native {
                                     rw(at_);
                                     change_same(t, i, v)
                                 },
-                                [k, ..rest] => ih(change(t, i, v), o, t, at_, [k, ..rest], d, Places::same_tail(e), λ n => Places::along(Goes_on, n, ()))
-                            }
-                        }
+                                [k, ..rest] =>
+                                    ih(change(t, i, v), o, t, at_, [k, ..rest], d, Places::same_tail(e), λ n => Places::along(Goes_on, n, ())),
+                            },
+                        },
                     };
                     on(_, Refl(), h)
-                }
+                },
             }
         }
 
         // The tree after a write to a leaf.
-        theorem tree_put(o, x, v: Thing, c: Places::Path, some: Some(c) = Some([]) → Empty, at_: find(c)(o) = Some(x), was: Leaf(x), now: Leaf(v), d: Places::Path): tree_of(put(c)(v, o))(d) = Places::put(tree_of(o), c, cell_of(v))(d) {
+        theorem tree_put(
+            o, x, v: Thing, c: Places::Path,
+            some: Some(c) = Some([]) → Empty,
+            at_: find(c)(o) = Some(x),
+            was: Leaf(x), now: Leaf(v),
+            d: Places::Path,
+        ): tree_of(put(c)(v, o))(d) = Places::put(tree_of(o), c, cell_of(v))(d) {
             match d {
                 [] => match c {
                     [] => false_elim(some(Refl())),
-                    [_, .._] => Refl()
+                    [_, .._] => Refl(),
                 },
                 [i, ..up] => {
                     let d := [i, ..up];
@@ -151,7 +176,8 @@ namespace Native {
                         },
                         different(no) => match Places::strip_right(c, d) {
                             within(rest, is_) => {
-                                let some := λ(n: rest = []) => no(Places::mapped(λ(r: Places::Path) => r ++ c, n).symm.trans(is_));
+                                let some :=
+                                    λ(n: rest = []) => no(Places::mapped(λ(r: Places::Path) => r ++ c, n).symm.trans(is_));
                                 rw(-is_);
                                 rw(find_further(rest, c, _, _, read_same(c)(v, o, x, at_)));
                                 rw(find_further(rest, c, _, _, at_));
@@ -160,13 +186,15 @@ namespace Native {
                                 Refl()
                             },
                             outside(out) => match Places::strip_right(d, c) {
-                                within(rest, is_) => above_same(c)(v, o, x, at_, rest, d, is_, λ n => no(Places::mapped(λ(r: Places::Path) => r ++ d, n).symm.trans(is_))),
-                                outside(out2) => Places::mapped(cell_if, read_apart(c, d)(v, o, Places::Apart::mk(out2, out)))
-                            }
-                        }
+                                within(rest, is_) =>
+                                    above_same(c)(v, o, x, at_, rest, d, is_, λ n => no(Places::mapped(λ(r: Places::Path) => r ++ d, n).symm.trans(is_))),
+                                outside(out2) =>
+                                    Places::mapped(cell_if, read_apart(c, d)(v, o, Places::Apart::mk(out2, out))),
+                            },
+                        },
                     };
                     on(_, Places::compare(d, c))
-                }
+                },
             }
         }
     }

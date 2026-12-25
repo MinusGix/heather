@@ -39,7 +39,7 @@ record EarlyRead {
     claimed: Bool,
     // They were fetched, not loaded.
     code: Bool,
-    bytes: Bytes
+    bytes: Bytes,
 }
 
 // One watched page entry, and what was read while watching it.
@@ -52,38 +52,50 @@ record ReadAhead {
     // The bytes in which walks have since set flags, newest first.
     marked: List<ByteUpdate>,
     // Oldest first.
-    reads: List<EarlyRead>
+    reads: List<EarlyRead>,
 }
 
 namespace EarlyRead {
     // The access is in the same page and could use the same walks. If it also stores, the bytes start
     // within its first 16 bytes. If it is a fetch, they start in the same aligned 8 bytes.
-    fn serves(x: EarlyRead, r: Paging, la: Bits(64), acc: Access) → Bool { beq(x.la >> 12, la >> 12) && Option::any(λ w => w.permits(r, acc), x.walks) && (acc.isUser() || beq(acc.privilege, Privilege::implicit_) || (! x.user)) && ((! acc.stores()) || (x.la - la).ult(bv(16, 64))) && ((! acc.isFetch()) || beq(x.la >> 3, la >> 3)) }
+    fn serves(x: EarlyRead, r: Paging, la: Bits(64), acc: Access) → Bool {
+        beq(x.la >> 12, la >> 12) && Option::any(λ w => w.permits(r, acc), x.walks) && (acc.isUser() || beq(acc.privilege, Privilege::implicit_) || (! x.user)) && ((! acc.stores()) || (x.la - la).ult(bv(16, 64))) && ((! acc.isFetch()) || beq(x.la >> 3, la >> 3))
+    }
 
-    fn claim(x: EarlyRead, r: Paging, la: Bits(64), acc: Access) → EarlyRead { x with { user = x.user || acc.isUser(), claimed = (x.claimed && (! acc.isFetch())) || x.serves(r, la, acc) } }
+    fn claim(x: EarlyRead, r: Paging, la: Bits(64), acc: Access) → EarlyRead {
+        x with { user = x.user || acc.isUser(), claimed = (x.claimed && (! acc.isFetch())) || x.serves(r, la, acc) }
+    }
 
-    fn claimControl(x: EarlyRead, a: PAddr) → EarlyRead { x with { claimed = x.claimed || (x.walks.isNone() && beq(x.la.toNat(), a)) } }
+    fn claimControl(x: EarlyRead, a: PAddr) → EarlyRead {
+        x with { claimed = x.claimed || (x.walks.isNone() && beq(x.la.toNat(), a)) }
+    }
 
-    fn forward(x: EarlyRead, stored: Bytes) → EarlyRead { x with { bytes = List::map(λ y => (y.fst, Address::byteAfter(y.fst, y.snd, stored)), x.bytes) } }
+    fn forward(x: EarlyRead, stored: Bytes) → EarlyRead {
+        x with { bytes = List::map(λ y => (y.fst, Address::byteAfter(y.fst, y.snd, stored)), x.bytes) }
+    }
 }
 
 namespace Bytes {
     fn from(a: PAddr, values: List<Byte>) → Bytes { List::range'(a, values.length()).zip(values) }
 
     // A byte that still holds what a walk wrote goes back to what the walk found.
-    fn unmark(bytes: Bytes, missed: List<ByteUpdate>) → Bytes { List::map(λ y => (y.fst, List::foldl(λ b z => if beq(b, z.new) { z.old } else { b }, y.snd, List::filter(λ z => beq(z.addr, y.fst), missed))), bytes) }
+    fn unmark(bytes: Bytes, missed: List<ByteUpdate>) → Bytes {
+        List::map(λ y => (y.fst, List::foldl(λ b z => if beq(b, z.new) { z.old } else { b }, y.snd, List::filter(λ z => beq(z.addr, y.fst), missed))), bytes)
+    }
 
     fn read(bytes: Bytes, code: Bool) → MemEvent {
         match code {
             true => MemEvent::fetch(Bytes::loc(bytes.reverse()), Some(List::map(λ y => y.snd, bytes.reverse()))),
-            false => MemEvent::load(bytes)
+            false => MemEvent::load(bytes),
         }
     }
 }
 
 namespace Mmu {
     // Where bytes at `la` may be read.
-    fn sources(m: Mmu, isRam: PAddr → Bool, r: Paging, la: Bits(64)) → List<Option<WalkPair> × PAddr> { List::map(λ x => (Some(x.fst), x.snd), Mmu::targets(isRam, r, m, la)) ++ (if r.inGuest && isRam(la.toNat()) { [(None, la.toNat())] } else { [] }) }
+    fn sources(m: Mmu, isRam: PAddr → Bool, r: Paging, la: Bits(64)) → List<Option<WalkPair> × PAddr> {
+        List::map(λ x => (Some(x.fst), x.snd), Mmu::targets(isRam, r, m, la)) ++ (if r.inGuest && isRam(la.toNat()) { [(None, la.toNat())] } else { [] })
+    }
 }
 
 namespace ReadAhead {
@@ -91,7 +103,7 @@ namespace ReadAhead {
     fn see(entry: PAddr, value: PageEntry, old: Option<ReadAhead>) → ReadAhead {
         match Option::filter(λ x => beq(x.entry, entry), old) {
             Some(x) => x with { last = value },
-            None => ReadAhead(entry = entry, first = value, last = value, marked = [], reads = [])
+            None => ReadAhead(entry = entry, first = value, last = value, marked = [], reads = []),
         }
     }
 
@@ -101,13 +113,16 @@ namespace ReadAhead {
     fn unread(x: ReadAhead) → ReadAhead { x with { reads = [] } }
 
     // Forget the marks in bytes that the processor overwrites.
-    fn wrote(x: ReadAhead, loc: Loc) → ReadAhead { x with { marked = List::filter(λ y => ! loc.contains(y.addr), x.marked) } }
+    fn wrote(x: ReadAhead, loc: Loc) → ReadAhead {
+        x with { marked = List::filter(λ y => ! loc.contains(y.addr), x.marked) }
+    }
 
     // What is left after an ordinary answer to a request. Nothing is left after a request that is not
     // listed, such as an empty load, or a translation that `marks` its page dirty.
     fn after(x: ReadAhead, r: Paging, marks: Bool, x': Req) → Option<ReadAhead> {
         match x' {
-            translate(la, acc) => if marks { None } else { Some(x with { reads = List::map(λ y => y.claim(r, la, acc), x.reads) }) },
+            translate(la, acc) =>
+                if marks { None } else { Some(x with { reads = List::map(λ y => y.claim(r, la, acc), x.reads) }) },
             store(_, bytes) => Some(x.wrote(bytes.loc()) with { reads = List::map(λ y => y.forward(bytes), x.reads) }),
             rmw(lock, loc, _) => Some(x.wrote(loc).unread()),
             load([_, .._]) => Some(x.unread()),
@@ -131,35 +146,43 @@ namespace ReadAhead {
             platform(writeMsr(_, _)) => Some(x),
             changeTlb(_) => Some(x),
             virt(_) => Some(x),
-            _ => None
+            _ => None,
         }
     }
 
     // The oldest bytes, if they may serve `loc`.
-    fn oldest(x: ReadAhead, code: Bool, loc: Loc) → Option<List<Byte>> { Option::map(λ y => List::map(λ z => z.snd, y.bytes), Option::filter(λ y => x.changed() && y.claimed && beq(y.code, code) && beq(y.bytes.loc(), loc), x.reads.get_opt(0))) }
+    fn oldest(x: ReadAhead, code: Bool, loc: Loc) → Option<List<Byte>> {
+        Option::map(λ y => List::map(λ z => z.snd, y.bytes), Option::filter(λ y => x.changed() && y.claimed && beq(y.code, code) && beq(y.bytes.loc(), loc), x.reads.get_opt(0)))
+    }
 
     // The answer, and the access that it replaces. A fetch lists its last byte first.
     fn answer(x: ReadAhead, q: Req) → Option<q.Ans() × MemEvent> {
         match q {
-            fetch(loc) => Option::map(λ bytes => (Some(bytes.reverse()), MemEvent::fetch(loc, Some(bytes.reverse()))), x.oldest(true, loc.reverse())),
-            load(loc) => Option::map(λ bytes => {
-                let v := Bits::ofBytes(8 * loc.length(), bytes);
-                (v, load(loc.place(v)))
-            }, x.oldest(false, loc)),
-            _ => None
+            fetch(loc) =>
+                Option::map(λ bytes => (Some(bytes.reverse()), MemEvent::fetch(loc, Some(bytes.reverse()))), x.oldest(true, loc.reverse())),
+            load(loc) => Option::map(
+                λ bytes => {
+                    let v := Bits::ofBytes(8 * loc.length(), bytes);
+                    (v, load(loc.place(v)))
+                },
+                x.oldest(false, loc),
+            ),
+            _ => None,
         }
     }
 
     fn pop(x: ReadAhead) → ReadAhead { x with { reads = List::drop(1, x.reads) } }
 
     // Add a read, which misses the newest `missed` marks.
-    fn push(x: ReadAhead, y: EarlyRead, missed: ℕ) → ReadAhead { x with { reads = x.reads ++ [y with { bytes = y.bytes.unmark(List::take(missed, x.marked)) }] } }
+    fn push(x: ReadAhead, y: EarlyRead, missed: ℕ) → ReadAhead {
+        x with { reads = x.reads ++ [y with { bytes = y.bytes.unmark(List::take(missed, x.marked)) }] }
+    }
 
     // Note the flags that a walk sets.
     fn note(x: ReadAhead, y: MemEvent) → ReadAhead {
         match y {
             walkUpdate(changes) => x with { marked = List::filter(λ y => bne(y.new, y.old), changes) ++ x.marked },
-            _ => x
+            _ => x,
         }
     }
 
@@ -170,6 +193,6 @@ namespace ReadAhead {
         fill(x: ReadAhead, e: MemEvent, m': Mmu, watching: old = Some(x), fill: Mmu::Fill(p, cpu, r, m, e, m')): Step(p, cpu, isRam, r, waiting, acc, m, old, e, m', x.note(e)),
         // Set a dirty flag in the second table for the waiting access.
         dirty(x: ReadAhead, e: MemEvent, m': Mmu, watching: old = Some(x), marked: Mmu::SetDirty(p, cpu, r, m, Lookup::linear(waiting, acc), true, e, m')): Step(p, cpu, isRam, r, waiting, acc, m, old, e, m', x.note(e)),
-        read(x: ReadAhead, w: Option<WalkPair>, la: Bits(64), a: PAddr, values: List<Byte>, missed: ℕ, code: Bool, watching: old = Some(x), target: Member<_>((w, a), m.sources(isRam, r, la)), inPage: ((! values.isEmpty()) && ble((la.toNat() % Address::pageBytes) + values.length(), Address::pageBytes)) = true): Step(p, cpu, isRam, r, waiting, acc, m, old, Bytes::from(a, values).read(code), m, x.push(EarlyRead(walks = w, la = la, user = false, claimed = false, code = code, bytes = Bytes::from(a, values)), missed))
+        read(x: ReadAhead, w: Option<WalkPair>, la: Bits(64), a: PAddr, values: List<Byte>, missed: ℕ, code: Bool, watching: old = Some(x), target: Member<_>((w, a), m.sources(isRam, r, la)), inPage: ((! values.isEmpty()) && ble((la.toNat() % Address::pageBytes) + values.length(), Address::pageBytes)) = true): Step(p, cpu, isRam, r, waiting, acc, m, old, Bytes::from(a, values).read(code), m, x.push(EarlyRead(walks = w, la = la, user = false, claimed = false, code = code, bytes = Bytes::from(a, values)), missed)),
     }
 }

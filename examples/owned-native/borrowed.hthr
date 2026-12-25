@@ -16,15 +16,25 @@ import bool;
 import spec_world;
 import placement_seam;
 
-owned fn paired_windows(left, right: List<u8>, lo, hi: u64, tag: u8) →
-    (a: u64, b: u64, x: &{left[a..b]} List<u8>, y: &{right[a..b]} List<u8>, mark: u64) {
+owned fn paired_windows(
+    left, right: List<u8>,
+    lo, hi: u64,
+    tag: u8,
+) → (a: u64, b: u64, x: &{ left[a..b] } List<u8>, y: &{ right[a..b] } List<u8>, mark: u64) {
     (lo, hi, left[lo.toNat()..hi.toNat()], right[lo.toNat()..hi.toNat()], tag.as_u64())
 }
 
 record WindowInput {
-    xs: List<u8>, ys: List<u8>, lo: u64, hi: u64, tag: u8,
-    ordered: lo.toNat() <= hi.toNat(), left: hi.toNat() <= xs.len(), right: hi.toNat() <= ys.len()
+    xs: List<u8>,
+    ys: List<u8>,
+    lo: u64,
+    hi: u64,
+    tag: u8,
+    ordered: lo.toNat() <= hi.toNat(),
+    left: hi.toNat() <= xs.len(),
+    right: hi.toNat() <= ys.len(),
 }
+
 def paired_windows::PinInput: Type = WindowInput;
 
 fn paired_windows::pin_args(t: paired_windows::PinInput) → List<Dyn(spec_tys(paired_windows::schema))> {
@@ -41,7 +51,8 @@ fn paired_windows::pin_result(t: paired_windows::PinInput) → List<Dyn(spec_tys
 }
 
 theorem paired_windows::pin(t: paired_windows::PinInput):
-    leaf_world(paired_windows::schema, owned::program_fns([paired_windows::ir]), 0, paired_windows::pin_args(t)) = paired_windows::pin_result(t) {
+    leaf_world(paired_windows::schema, owned::program_fns([paired_windows::ir]), 0, paired_windows::pin_args(t)) = paired_windows::pin_result(t)
+{
     let ds = paired_windows::schema;
     let tys = spec_tys(ds);
     let fs = owned::program_fns([paired_windows::ir]);
@@ -58,7 +69,8 @@ theorem paired_windows::pin(t: paired_windows::PinInput):
 }
 
 theorem paired_windows::pin_pres(t: paired_windows::PinInput):
-    PinPres(paired_windows::schema, owned::program_fns([paired_windows::ir]), paired_windows::pin_args(t)) {
+    PinPres(paired_windows::schema, owned::program_fns([paired_windows::ir]), paired_windows::pin_args(t))
+{
     let ds = paired_windows::schema;
     let tys = spec_tys(ds);
     let fs = owned::program_fns([paired_windows::ir]);

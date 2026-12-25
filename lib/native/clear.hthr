@@ -29,26 +29,35 @@ namespace Native {
     fn words(n: ℕ) → List<Ty> {
         match n {
             0 => [],
-            _ + 1 with (ih) => [Ty::word(Width::w64), ..ih]
+            _ + 1 with (ih) => [Ty::word(Width::w64), ..ih],
         }
     }
 
-    fn cleared(v: Vals(words(6))) → Bool { clear(v.fst, v.snd.fst, v.snd.snd.fst, v.snd.snd.snd.fst, v.snd.snd.snd.snd.fst, v.snd.snd.snd.snd.snd.fst) }
+    fn cleared(v: Vals(words(6))) → Bool {
+        clear(v.fst, v.snd.fst, v.snd.snd.fst, v.snd.snd.snd.fst, v.snd.snd.snd.snd.fst, v.snd.snd.snd.snd.snd.fst)
+    }
 
     // The code calls nothing, so it does the same in all programs.
-    theorem runs_clear(D: Does, v: Vals(words(6)), n: ℕ, h: RunsTo(Program::empty.with_native(clear_code), n)(clear_code.routine, v, answered(cleared(v)))): Goes(D, [[Ty::bit]], Table::of_list(words(6)), clear_code.code)(start(words(6), v), answered(cleared(v))) {
+    theorem runs_clear(
+        D: Does, v: Vals(words(6)), n: ℕ,
+        h: RunsTo(Program::empty.with_native(clear_code), n)(clear_code.routine, v, answered(cleared(v))),
+    ): Goes(D, [[Ty::bit]], Table::of_list(words(6)), clear_code.code)(start(words(6), v), answered(cleared(v))) {
         match n {
             0 => false_elim(h),
-            _ + 1 => h
+            _ + 1 => h,
         }
     }
 
-    theorem clear_goes(D: Does, v: Vals(words(6))): Goes(D, [[Ty::bit]], Table::of_list(words(6)), clear_code.code)(start(words(6), v), answered(cleared(v))) {
-        have r: Returns(Program::empty.with_native(clear_code))(clear_code.routine, v, answered(cleared(v))) := clear_code.right(Program::empty.with_native(clear_code), Refl(), (), v.fst, ((), ()), v.snd.fst, ((), ()), v.snd.snd.fst, ((), ()), v.snd.snd.snd.fst, ((), ()), v.snd.snd.snd.snd.fst, ((), ()), v.snd.snd.snd.snd.snd.fst, ((), ()));
+    theorem clear_goes(D: Does, v: Vals(words(6))):
+        Goes(D, [[Ty::bit]], Table::of_list(words(6)), clear_code.code)(start(words(6), v), answered(cleared(v)))
+    {
+        have r: Returns(Program::empty.with_native(clear_code))(clear_code.routine, v, answered(cleared(v))) :=
+            clear_code.right(Program::empty.with_native(clear_code), Refl(), (), v.fst, ((), ()), v.snd.fst, ((), ()), v.snd.snd.fst, ((), ()), v.snd.snd.snd.fst, ((), ()), v.snd.snd.snd.snd.fst, ((), ()), v.snd.snd.snd.snd.snd.fst, ((), ()));
         runs_clear(D, v, r.witness, r.proof)
     }
 
     // ## One test after another
+
     // Go on if these two are clear of each other, and answer no if they aren't.
     fn then_clear({ ts: Scope }, xs: Places(ts, words(6)), rest: Code([[Ty::bit]], ts)) → Code([[Ty::bit]], ts) {
         Code::block([[Ty::bit]], ts, [], Code::block([[], [Ty::bit]], ts, [Ty::bit], move([[Ty::bit]], Table::of_list(words(6)), clear_code.code)([[Ty::bit], [], [Ty::bit]], ts, (In::here(_, _), ()), onto(words(6), xs)), Code::branch(_, _, newest, Code::jump(_, _, [], In::here(_, _), ()), Code::jump(_, _, [Ty::bit], In::there(_, _, _, In::here(_, _)), (newest, ())))), rest)
@@ -57,38 +66,52 @@ namespace Native {
     fn all_clear_code({ ts: Scope }, tests: List<Places(ts, words(6))>) → Code([[Ty::bit]], ts) {
         match tests {
             [] => Code::set(_, _, Op::flag(true), (), Code::jump(_, _, [Ty::bit], In::here(_, _), (newest, ()))),
-            [xs, .._] with (rest) => then_clear(xs, rest)
+            [xs, .._] with (rest) => then_clear(xs, rest),
         }
     }
 
     fn all_cleared({ ts: Scope }, e: Env(ts), tests: List<Places(ts, words(6))>) → Bool {
         match tests {
             [] => true,
-            [xs, .._] with (rest) => if cleared(read(words(6), e)(xs)) { rest } else { false }
+            [xs, .._] with (rest) => if cleared(read(words(6), e)(xs)) { rest } else { false },
         }
     }
 
     // The code after the test, for either answer.
-    theorem go_on(D: Does, { ts: Scope }, e: Env(ts), c: Bool, rest: Code([[Ty::bit]], ts), b: Bool, first: Code([[], [Ty::bit]], ts), asks: (x: Vals([]) ∨ Left([[Ty::bit]])) → Taken(c, Inl::<Vals([]), Left([[Ty::bit]])>(()) = x, Inr::<Vals([]), Left([[Ty::bit]])>(answered(c)) = x) → Goes(D, [[], [Ty::bit]], ts, first)(e, x), h: Goes(D, [[Ty::bit]], ts, rest)(e, answered(b))): Goes(D, [[Ty::bit]], ts, Code::block([[Ty::bit]], ts, [], first, rest))(e, answered(if c { b } else { false })) {
+    theorem go_on(
+        D: Does, { ts: Scope }, e: Env(ts), c: Bool, rest: Code([[Ty::bit]], ts), b: Bool,
+        first: Code([[], [Ty::bit]], ts),
+        asks: (x: Vals([]) ∨ Left([[Ty::bit]])) → Taken(c, Inl::<Vals([]), Left([[Ty::bit]])>(()) = x, Inr::<Vals([]), Left([[Ty::bit]])>(answered(c)) = x) → Goes(D, [[], [Ty::bit]], ts, first)(e, x),
+        h: Goes(D, [[Ty::bit]], ts, rest)(e, answered(b)),
+    ): Goes(D, [[Ty::bit]], ts, Code::block([[Ty::bit]], ts, [], first, rest))(e, answered(if c { b } else { false })) {
         match c {
             true => ⟨Inl(()), (asks(_, Refl()), h)⟩,
-            false => ⟨Inr(answered(false)), (asks(_, Refl()), Refl())⟩
+            false => ⟨Inr(answered(false)), (asks(_, Refl()), Refl())⟩,
         }
     }
 
-    theorem then_clear_goes(D: Does, { ts: Scope }, e: Env(ts), xs: Places(ts, words(6)), rest: Code([[Ty::bit]], ts), b: Bool, h: Goes(D, [[Ty::bit]], ts, rest)(e, answered(b))): Goes(D, [[Ty::bit]], ts, then_clear(xs, rest))(e, answered(if cleared(read(words(6), e)(xs)) { b } else { false })) {
+    theorem then_clear_goes(
+        D: Does, { ts: Scope }, e: Env(ts), xs: Places(ts, words(6)), rest: Code([[Ty::bit]], ts), b: Bool,
+        h: Goes(D, [[Ty::bit]], ts, rest)(e, answered(b)),
+    ):
+        Goes(D, [[Ty::bit]], ts, then_clear(xs, rest))(e, answered(if cleared(read(words(6), e)(xs)) { b } else { false }))
+    {
         let v := read(words(6), e)(xs);
         let c := cleared(v);
-        have moved: Goes(D, [[Ty::bit], [], [Ty::bit]], ts, move([[Ty::bit]], Table::of_list(words(6)), clear_code.code)([[Ty::bit], [], [Ty::bit]], ts, (In::here(_, _), ()), onto(words(6), xs)))(e, Inl((c, ()))) := move_goes(D, [[Ty::bit]], Table::of_list(words(6)), clear_code.code)([[Ty::bit], [], [Ty::bit]], ts, (In::here(_, _), ()), onto(words(6), xs), e, start(words(6), v), same_onto(words(6), e, xs), answered(c), clear_goes(D, v));
+        have moved: Goes(D, [[Ty::bit], [], [Ty::bit]], ts, move([[Ty::bit]], Table::of_list(words(6)), clear_code.code)([[Ty::bit], [], [Ty::bit]], ts, (In::here(_, _), ()), onto(words(6), xs)))(e, Inl((c, ()))) :=
+            move_goes(D, [[Ty::bit]], Table::of_list(words(6)), clear_code.code)([[Ty::bit], [], [Ty::bit]], ts, (In::here(_, _), ()), onto(words(6), xs), e, start(words(6), v), same_onto(words(6), e, xs), answered(c), clear_goes(D, v));
         have new: look(push(e, c), newest) = c := look_newest(e, c);
-        have no: Inr::<Vals([]), Left([[Ty::bit]])>(answered(look(push(e, c), newest))) = Inr(answered(c)) := cong(λ(b: Bool) => Inr::<Vals([]), Left([[Ty::bit]])>(answered(b)), _, _, new);
+        have no: Inr::<Vals([]), Left([[Ty::bit]])>(answered(look(push(e, c), newest))) = Inr(answered(c)) :=
+            cong(λ(b: Bool) => Inr::<Vals([]), Left([[Ty::bit]])>(answered(b)), _, _, new);
         go_on(D, e, c, rest, b, _, λ x t => ⟨Inl((c, ())), (moved, taken_maps(c, _, _, _, _, _, new, λ(h: Inl::<Vals([]), Left([[Ty::bit]])>(()) = x) => h, λ(h: Inr::<Vals([]), Left([[Ty::bit]])>(answered(c)) = x) => no.trans(h))(t))⟩, h)
     }
 
-    theorem all_clear_goes(D: Does, { ts: Scope }, e: Env(ts), tests: List<Places(ts, words(6))>): Goes(D, [[Ty::bit]], ts, all_clear_code(tests))(e, answered(all_cleared(e, tests))) {
+    theorem all_clear_goes(D: Does, { ts: Scope }, e: Env(ts), tests: List<Places(ts, words(6))>):
+        Goes(D, [[Ty::bit]], ts, all_clear_code(tests))(e, answered(all_cleared(e, tests)))
+    {
         match tests {
             [] => ((), cong(answered, _, _, look_newest(e, true))),
-            [xs, ..tests] with (ih) => then_clear_goes(D, e, xs, all_clear_code(tests), all_cleared(e, tests), ih)
+            [xs, ..tests] with (ih) => then_clear_goes(D, e, xs, all_clear_code(tests), all_cleared(e, tests), ih),
         }
     }
 }

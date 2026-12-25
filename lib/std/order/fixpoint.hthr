@@ -21,7 +21,7 @@ fn settle<L: Preorder + Decidable(<=)>(f: L → L, n: ℕ, x: L) → L {
         _ + 1 with (more) => {
             let y := f(x);
             if y <= x { x } else { more(y) }
-        }
+        },
     }
 }
 
@@ -33,7 +33,14 @@ namespace settle<L: Preorder + Decidable(<=)> {
         }
     }
 
-    theorem below({ f: L → L }, mono: Monotone(f), { p: L }, solution: f(p) <= p, n: ℕ, { x: L }, h: x <= p): settle(f, n, x) <= p {
+    theorem below(
+        { f: L → L },
+        mono: Monotone(f),
+        { p: L },
+        solution: f(p) <= p,
+        n: ℕ, { x: L },
+        h: x <= p,
+    ): settle(f, n, x) <= p {
         keeps(f, λ x => x <= p, λ x h => L.le_trans(mono(x, p, h), solution), n, x, h)
     }
 
@@ -46,13 +53,11 @@ namespace settle<L: Preorder + Decidable(<=)> {
         stays: ∀ x: L, inside(x) → inside(f(x)),
         room: L → ℕ,
         less: ∀ x, y: L, inside(y) → x <= y → ¬(y <= x) → room(y) < room(x),
-        n: ℕ,
-        x: L,
+        n: ℕ, x: L,
         start: inside(x),
         rise: x <= f(x),
         enough: room(x) <= n,
-    ): f(settle(f, n, x)) <= settle(f, n, x) ∧ settle(f, n, x) <= f(settle(f, n, x))
-    {
+    ): f(settle(f, n, x)) <= settle(f, n, x) ∧ settle(f, n, x) <= f(settle(f, n, x)) {
         match n generalizing (x, start, rise, enough) {
             0 => if stop: f(x) <= x {
                 ⟨stop, rise⟩
@@ -78,22 +83,27 @@ namespace settle<L: Preorder + Decidable(<=)> {
         solution: f(p) <= p,
         room: L → ℕ,
         less: ∀ x, y: L, y <= p → x <= y → ¬(y <= x) → room(y) < room(x),
-        n: ℕ,
-        x: L,
+        n: ℕ, x: L,
         start: x <= p,
         rise: x <= f(x),
         enough: room(x) <= n,
-    ): f(settle(f, n, x)) <= settle(f, n, x) ∧ settle(f, n, x) <= f(settle(f, n, x))
-    {
+    ): f(settle(f, n, x)) <= settle(f, n, x) ∧ settle(f, n, x) <= f(settle(f, n, x)) {
         fixed(mono, λ y => y <= p, λ y h => L.le_trans(mono(y, p, h), solution), room, less, n, x, start, rise, enough)
     }
 }
 
 // # A type with finitely many values
-// Going up from `x` leaves behind one of the values that aren't below `x`.
-fn Fintype::room<L: Preorder + Decidable(<=)>(d: Fintype<L>, x: L) → ℕ { d.elems.sum(λ z => if z <= x { 0 } else { 1 }) }
 
-theorem Fintype::room_lt<L: Preorder + Decidable(<=)>(d: Fintype<L>, { x, y: L }, h: x <= y, more: ¬(y <= x)): d.room(y) < d.room(x) {
+// Going up from `x` leaves behind one of the values that aren't below `x`.
+fn Fintype::room<L: Preorder + Decidable(<=)>(d: Fintype<L>, x: L) → ℕ {
+    d.elems.sum(λ z => if z <= x { 0 } else { 1 })
+}
+
+theorem Fintype::room_lt<L: Preorder + Decidable(<=)>(
+    d: Fintype<L>, { x, y: L },
+    h: x <= y,
+    more: ¬(y <= x),
+): d.room(y) < d.room(x) {
     let above: L → L → ℕ := λ x z => if z <= x { 0 } else { 1 };
     have here: above(y, y) < above(x, y) := {
         have low: above(y, y) = 0 := Condition::taken(L.le_refl(y));
@@ -116,7 +126,12 @@ theorem Fintype::room_lt<L: Preorder + Decidable(<=)>(d: Fintype<L>, { x, y: L }
     List::sum_lt(d.elems, above(y), above(x), y, here, each, d.complete(y))
 }
 
-theorem Fintype::settle_fixed<L: Preorder + Decidable(<=)>(d: Fintype<L>, { f: L → L }, mono: Monotone(f), { x: L }, rise: x <= f(x)): {
+theorem Fintype::settle_fixed<L: Preorder + Decidable(<=)>(
+    d: Fintype<L>, { f: L → L },
+    mono: Monotone(f),
+    { x: L },
+    rise: x <= f(x),
+): {
     let y := settle(f, d.room(x), x);
     f(y) <= y ∧ y <= f(y)
 } {
@@ -124,6 +139,7 @@ theorem Fintype::settle_fixed<L: Preorder + Decidable(<=)>(d: Fintype<L>, { f: L
 }
 
 // # Any number of steps
+
 fn Nat::iterate<A>(n: ℕ, f: A → A, x: A) → A {
     match n {
         0 => x,
@@ -132,7 +148,14 @@ fn Nat::iterate<A>(n: ℕ, f: A → A, x: A) → A {
 }
 
 // Stopping early and going on change nothing about this.
-theorem Monotone::iterate_le<A: Preorder>({ f: A → A }, mono: Monotone(f), { x, p: A }, above: x <= p, solution: f(p) <= p, n: ℕ): n.iterate(f, x) <= p {
+theorem Monotone::iterate_le<A: Preorder>(
+    { f: A → A },
+    mono: Monotone(f),
+    { x, p: A },
+    above: x <= p,
+    solution: f(p) <= p,
+    n: ℕ,
+): n.iterate(f, x) <= p {
     match n {
         0 => above,
         m + 1 with (ih) => A.le_trans(mono(m.iterate(f, x), p, ih), solution),

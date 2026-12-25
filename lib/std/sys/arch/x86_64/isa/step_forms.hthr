@@ -100,22 +100,22 @@ fn classify_rr_opcode(byte: BitVec(8)) → Option<RrOpcode> {
                                                                 true => Some(MovRmReg),
                                                                 false => match byte.eq_bit(rr_opcode_byte(MovRegRm)) {
                                                                     true => Some(MovRegRm),
-                                                                    false => None
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
+                                                                    false => None,
+                                                                },
+                                                            },
+                                                        },
+                                                    },
+                                                },
+                                            },
+                                        },
+                                    },
+                                },
+                            },
+                        },
+                    },
+                },
+            },
+        },
     }
 }
 
@@ -134,11 +134,11 @@ fn low_byte_from_modrm(byte: BitVec(8)) → LowByteGpr {
     match byte_bit1(byte) {
         false => match byte_bit0(byte) {
             false => Al,
-            true => Cl
+            true => Cl,
         },
         true => match byte_bit0(byte) {
             false => Dl,
-            true => Bl
+            true => Bl,
         },
     }
 }
@@ -149,21 +149,21 @@ fn low_byte_from_rex_modrm(rex, byte: BitVec(8)) → LowByteGpr {
             false => match byte_bit1(byte) {
                 false => match byte_bit0(byte) {
                     false => R8b,
-                    true => R9b
+                    true => R9b,
                 },
                 true => match byte_bit0(byte) {
                     false => R10b,
-                    true => R11b
+                    true => R11b,
                 },
             },
             true => match byte_bit1(byte) {
                 false => match byte_bit0(byte) {
                     false => R12b,
-                    true => R13b
+                    true => R13b,
                 },
                 true => match byte_bit0(byte) {
                     false => R14b,
-                    true => R15b
+                    true => R15b,
                 },
             },
         },
@@ -171,7 +171,7 @@ fn low_byte_from_rex_modrm(rex, byte: BitVec(8)) → LowByteGpr {
             false => Bpl,
             true => match byte_bit0(byte) {
                 false => Sil,
-                true => Dil
+                true => Dil,
             },
         },
     }
@@ -200,7 +200,7 @@ fn setcc_opcode(opcode: BitVec(8)) → Bool {
             true => true,
             false => match opcode.eq_bit(BitVec::ofNat(0x94)) {
                 true => true,
-                false => false
+                false => false,
             },
         },
     }
@@ -209,7 +209,7 @@ fn setcc_opcode(opcode: BitVec(8)) → Bool {
 fn decode_setcc_opcode(opcode, modrm: BitVec(8)) → Option<Instruction> {
     match setcc_opcode(opcode) {
         false => None,
-        true => decode_setcc_opcode_at(low_byte_from_modrm(modrm), opcode, modrm)
+        true => decode_setcc_opcode_at(low_byte_from_modrm(modrm), opcode, modrm),
     }
 }
 
@@ -238,7 +238,7 @@ fn decode_rex_setcc(rex: BitVec(8), bytes: List<BitVec(8)>) → Option<DecodedIn
                                         },
                                     },
                                 }
-                            }
+                            },
                         },
                     },
                 },
@@ -302,7 +302,8 @@ fn decode_mov_ri(bytes: List<BitVec(8)>) → Option<DecodedInstruction> {
                                                 [_, .._] => None,
                                                 [] => match decode_mov_ri_head(rex, opcode) {
                                                     None => None,
-                                                    Some(found) => Some(decoded_canonical(MovRI(found, immediate_from_bytes(b0, b1, b2, b3, b4, b5, b6, b7)))),
+                                                    Some(found) =>
+                                                        Some(decoded_canonical(MovRI(found, immediate_from_bytes(b0, b1, b2, b3, b4, b5, b6, b7)))),
                                                 },
                                             },
                                         },
@@ -317,7 +318,10 @@ fn decode_mov_ri(bytes: List<BitVec(8)>) → Option<DecodedInstruction> {
     }
 }
 
-fn decode_logic_head(rex, opcode, modrm, expected: BitVec(8), make: LogicOp → Gpr → Instruction) → Option<DecodedInstruction> {
+fn decode_logic_head(
+    rex, opcode, modrm, expected: BitVec(8),
+    make: LogicOp → Gpr → Instruction,
+) → Option<DecodedInstruction> {
     let d := gpr_from_fields(byte_bit0(modrm), byte_bit1(modrm), byte_bit2(modrm), byte_bit0(rex));
     let digit := gpr_from_fields(byte_bit3(modrm), byte_bit4(modrm), byte_bit5(modrm), byte_bit2(rex));
     match opcode.eq_bit(expected) {
@@ -403,7 +407,8 @@ fn decode_shift_imm(rex, opcode, modrm, immediate: BitVec(8)) → Option<Decoded
         true => match ShiftOp::of_extension(gpr_from_fields(byte_bit3(modrm), byte_bit4(modrm), byte_bit5(modrm), byte_bit2(rex))) {
             None => None,
             Some(op) => {
-                let destination := gpr_from_fields(byte_bit0(modrm), byte_bit1(modrm), byte_bit2(modrm), byte_bit0(rex));
+                let destination :=
+                    gpr_from_fields(byte_bit0(modrm), byte_bit1(modrm), byte_bit2(modrm), byte_bit0(rex));
                 match rex.eq_bit(rex_w_rr(destination, op.extension())) {
                     false => None,
                     true => match modrm.eq_bit(modrm_rr(destination, op.extension())) {
@@ -486,7 +491,8 @@ fn decode_add_ri(bytes: List<BitVec(8)>) → Option<DecodedInstruction> {
                                         Some(decoded) => Some(decoded),
                                         None => match decode_cmp_ri_head(rex, opcode, modrm, BitVec::ofNat(0x81), λ l => CmpRI32(l, imm32_from_bytes(b0, b1, b2, b3))) {
                                             Some(decoded) => Some(decoded),
-                                            None => decode_logic_head(rex, opcode, modrm, BitVec::ofNat(0x81), λ op d => LogicRI32(op, d, imm32_from_bytes(b0, b1, b2, b3))),
+                                            None =>
+                                                decode_logic_head(rex, opcode, modrm, BitVec::ofNat(0x81), λ op d => LogicRI32(op, d, imm32_from_bytes(b0, b1, b2, b3))),
                                         },
                                     },
                                     [_, .._] => None,
@@ -540,7 +546,7 @@ fn digit_exact(rex, modrm: BitVec(8), rm, digit: Gpr, found: Option<DecodedInstr
         false => None,
         true => match modrm.eq_bit(modrm_rr(rm, digit)) {
             false => None,
-            true => found
+            true => found,
         },
     }
 }
@@ -586,7 +592,8 @@ fn decode_shift_one(bytes: List<BitVec(8)>) → Option<DecodedInstruction> {
                         true => match ShiftOp::of_extension(gpr_from_fields(byte_bit3(modrm), byte_bit4(modrm), byte_bit5(modrm), byte_bit2(rex))) {
                             None => None,
                             Some(op) => {
-                                let destination := gpr_from_fields(byte_bit0(modrm), byte_bit1(modrm), byte_bit2(modrm), byte_bit0(rex));
+                                let destination :=
+                                    gpr_from_fields(byte_bit0(modrm), byte_bit1(modrm), byte_bit2(modrm), byte_bit0(rex));
                                 match rex.eq_bit(rex_w_rr(destination, op.extension())) {
                                     false => None,
                                     true => match modrm.eq_bit(modrm_rr(destination, op.extension())) {
@@ -603,7 +610,9 @@ fn decode_shift_one(bytes: List<BitVec(8)>) → Option<DecodedInstruction> {
     }
 }
 
-fn mov_r32_opcode(byte: BitVec(8)) → Bool { byte_bit3(byte) && (byte_bit4(byte) && (byte_bit5(byte) && (! byte_bit6(byte) && byte_bit7(byte)))) }
+fn mov_r32_opcode(byte: BitVec(8)) → Bool {
+    byte_bit3(byte) && (byte_bit4(byte) && (byte_bit5(byte) && (! byte_bit6(byte) && byte_bit7(byte))))
+}
 
 fn take_imm32(bytes: List<BitVec(8)>) → Option<BitVec(32)> {
     match bytes {
@@ -614,7 +623,7 @@ fn take_imm32(bytes: List<BitVec(8)>) → Option<BitVec(32)> {
                 [] => None,
                 [b2, ..t3] => match t3 {
                     [] => None,
-                    [b3, .._] => Some(imm32_from_bytes(b0, b1, b2, b3))
+                    [b3, .._] => Some(imm32_from_bytes(b0, b1, b2, b3)),
                 },
             },
         },
@@ -638,7 +647,7 @@ fn op32_of(byte: BitVec(8)) → Option<Op32> {
                                 true => Some(Cmp32),
                                 false => match byte.eq_bit(BitVec::ofNat(0x85)) {
                                     true => Some(Test32),
-                                    false => None
+                                    false => None,
                                 },
                             },
                         },
@@ -658,7 +667,7 @@ fn extend_kind_of(byte: BitVec(8)) → Option<ExtendKind> {
                 true => Some(SignByte),
                 false => match byte.eq_bit(BitVec::ofNat(0xbf)) {
                     true => Some(SignWord),
-                    false => None
+                    false => None,
                 },
             },
         },
@@ -668,11 +677,13 @@ fn extend_kind_of(byte: BitVec(8)) → Option<ExtendKind> {
 fn cmov_if(byte: BitVec(8), cc: ConditionCode, rest: Option<ConditionCode>) → Option<ConditionCode> {
     match byte.eq_bit(cmov_opcode(cc)) {
         true => Some(cc),
-        false => rest
+        false => rest,
     }
 }
 
-fn cmov_condition(b: BitVec(8)) → Option<ConditionCode> { cmov_if(b, O, cmov_if(b, NO, cmov_if(b, B, cmov_if(b, AE, cmov_if(b, E, cmov_if(b, NE, cmov_if(b, BE, cmov_if(b, A, cmov_if(b, S, cmov_if(b, NS, cmov_if(b, P, cmov_if(b, NP, cmov_if(b, L, cmov_if(b, GE, cmov_if(b, LE, cmov_if(b, G, None)))))))))))))))) }
+fn cmov_condition(b: BitVec(8)) → Option<ConditionCode> {
+    cmov_if(b, O, cmov_if(b, NO, cmov_if(b, B, cmov_if(b, AE, cmov_if(b, E, cmov_if(b, NE, cmov_if(b, BE, cmov_if(b, A, cmov_if(b, S, cmov_if(b, NS, cmov_if(b, P, cmov_if(b, NP, cmov_if(b, L, cmov_if(b, GE, cmov_if(b, LE, cmov_if(b, G, None))))))))))))))))
+}
 
 fn propose_lea(rex: BitVec(8), tail: List<BitVec(8)>) → Option<Instruction> {
     match tail {
@@ -694,7 +705,7 @@ fn propose_lea(rex: BitVec(8), tail: List<BitVec(8)>) → Option<Instruction> {
                             false => match byte_bit6(modrm) {
                                 true => match t2 {
                                     [] => None,
-                                    [d, .._] => Some(Lea(destination, SibDisp8(base, index, scale, d)))
+                                    [d, .._] => Some(Lea(destination, SibDisp8(base, index, scale, d))),
                                 },
                                 false => match base.sib_base() {
                                     None => None,
@@ -709,11 +720,11 @@ fn propose_lea(rex: BitVec(8), tail: List<BitVec(8)>) → Option<Instruction> {
                     Some(b) => match byte_bit7(modrm) {
                         true => match take_imm32(t) {
                             None => None,
-                            Some(d) => Some(Lea(destination, BaseDisp32(b, d)))
+                            Some(d) => Some(Lea(destination, BaseDisp32(b, d))),
                         },
                         false => match t {
                             [] => None,
-                            [d, .._] => Some(Lea(destination, BaseDisp8(b, d)))
+                            [d, .._] => Some(Lea(destination, BaseDisp8(b, d))),
                         },
                     },
                 },
@@ -742,18 +753,18 @@ fn imm_op_of(modrm: BitVec(8)) → Option<ImmOp> {
         false => match byte_bit4(modrm) {
             false => match byte_bit3(modrm) {
                 false => Some(ImmAdd),
-                true => Some(ImmOr)
+                true => Some(ImmOr),
             },
             true => None,
         },
         true => match byte_bit4(modrm) {
             false => match byte_bit3(modrm) {
                 false => Some(ImmAnd),
-                true => Some(ImmSub)
+                true => Some(ImmSub),
             },
             true => match byte_bit3(modrm) {
                 false => Some(ImmXor),
-                true => Some(ImmCmp)
+                true => Some(ImmCmp),
             },
         },
     }
@@ -764,18 +775,18 @@ fn rot32_of(modrm: BitVec(8)) → Option<Rot32Op> {
         false => match byte_bit4(modrm) {
             false => match byte_bit3(modrm) {
                 false => Some(Rol32),
-                true => None
+                true => None,
             },
-            true => None
+            true => None,
         },
         true => match byte_bit4(modrm) {
             false => match byte_bit3(modrm) {
                 false => Some(Shl32),
-                true => Some(Shr32)
+                true => Some(Shr32),
             },
             true => match byte_bit3(modrm) {
                 false => None,
-                true => Some(Sar32)
+                true => Some(Sar32),
             },
         },
     }
@@ -788,8 +799,8 @@ fn unary32_of(modrm: BitVec(8)) → Option<Unary32Op> {
             false => None,
             true => match byte_bit3(modrm) {
                 false => Some(Not32),
-                true => Some(Neg32)
-            }
+                true => Some(Neg32),
+            },
         },
     }
 }
@@ -799,7 +810,7 @@ fn digit_cmp(modrm: BitVec(8)) → Bool { byte_bit5(modrm) && (byte_bit4(modrm) 
 fn reg32_of(plain: Bool, rex, modrm: BitVec(8)) → Reg32 {
     match plain {
         true => R32Low(modrm_rm_low(modrm)),
-        false => R32Rex(modrm_rm(rex, modrm))
+        false => R32Rex(modrm_rm(rex, modrm)),
     }
 }
 
@@ -816,7 +827,7 @@ fn propose_d2c_shift(plain: Bool, rex, opcode, modrm: BitVec(8), t: List<BitVec(
         Some(op) => match opcode.eq_bit(BitVec::ofNat(0xc1)) {
             true => match t {
                 [] => None,
-                [ib, .._] => Some(Shift32(op, reg32_of(plain, rex, modrm), ByImm(ib)))
+                [ib, .._] => Some(Shift32(op, reg32_of(plain, rex, modrm), ByImm(ib))),
             },
             false => match opcode.eq_bit(BitVec::ofNat(0xd1)) {
                 true => Some(Shift32(op, reg32_of(plain, rex, modrm), ByOne)),
@@ -830,7 +841,7 @@ fn propose_d2c_other(plain: Bool, rex, opcode, modrm: BitVec(8), t: List<BitVec(
     match opcode.eq_bit(BitVec::ofNat(0xf7)) {
         true => match unary32_of(modrm) {
             None => None,
-            Some(op) => Some(Unary32(op, reg32_of(plain, rex, modrm)))
+            Some(op) => Some(Unary32(op, reg32_of(plain, rex, modrm))),
         },
         false => match opcode.eq_bit(BitVec::ofNat(0x38)) {
             true => Some(Byte8RR(Cmp8, regs32_of(plain, rex, modrm))),
@@ -841,13 +852,13 @@ fn propose_d2c_other(plain: Bool, rex, opcode, modrm: BitVec(8), t: List<BitVec(
                         false => None,
                         true => match t {
                             [] => None,
-                            [ib, .._] => Some(CmpR8I(reg32_of(plain, rex, modrm), ib))
+                            [ib, .._] => Some(CmpR8I(reg32_of(plain, rex, modrm), ib)),
                         },
                     },
                     false => match opcode.eq_bit(BitVec::ofNat(0x69)) {
                         true => match take_imm32(t) {
                             None => None,
-                            Some(v) => Some(Imul32RI(regs32_of(plain, rex, modrm), v))
+                            Some(v) => Some(Imul32RI(regs32_of(plain, rex, modrm), v)),
                         },
                         false => None,
                     },
@@ -863,7 +874,7 @@ fn propose_d2c_direct(plain: Bool, rex, opcode, modrm: BitVec(8), t: List<BitVec
             None => None,
             Some(op) => match t {
                 [] => None,
-                [ib, .._] => Some(Alu32RI8(op, reg32_of(plain, rex, modrm), ib))
+                [ib, .._] => Some(Alu32RI8(op, reg32_of(plain, rex, modrm), ib)),
             },
         },
         false => match opcode.eq_bit(BitVec::ofNat(0x81)) {
@@ -871,7 +882,7 @@ fn propose_d2c_direct(plain: Bool, rex, opcode, modrm: BitVec(8), t: List<BitVec
                 None => None,
                 Some(op) => match take_imm32(t) {
                     None => None,
-                    Some(v) => Some(Alu32RI32(op, reg32_of(plain, rex, modrm), v))
+                    Some(v) => Some(Alu32RI32(op, reg32_of(plain, rex, modrm), v)),
                 },
             },
             false => match opcode.eq_bit(BitVec::ofNat(0xc1)) {
@@ -909,7 +920,7 @@ fn d2c_opcode(opcode: BitVec(8)) → Bool {
                                         true => true,
                                         false => match opcode.eq_bit(BitVec::ofNat(0x69)) {
                                             true => true,
-                                            false => false
+                                            false => false,
                                         },
                                     },
                                 },
@@ -929,7 +940,7 @@ fn propose_d2c(plain: Bool, rex, opcode: BitVec(8), tail: List<BitVec(8)>) → O
             [] => None,
             [modrm, ..t] => match modrm_direct(modrm) {
                 false => None,
-                true => propose_d2c_direct(plain, rex, opcode, modrm, t)
+                true => propose_d2c_direct(plain, rex, opcode, modrm, t),
             },
         },
     }
@@ -948,7 +959,7 @@ fn accumulator_op(byte: BitVec(8)) → Option<ImmOp> {
                         true => Some(ImmXor),
                         false => match byte.eq_bit(BitVec::ofNat(0x3d)) {
                             true => Some(ImmCmp),
-                            false => None
+                            false => None,
                         },
                     },
                 },
@@ -961,12 +972,12 @@ fn propose_d2c_plain(first: BitVec(8), rest: List<BitVec(8)>) → Option<Instruc
     match accumulator_op(first) {
         Some(op) => match take_imm32(rest) {
             None => None,
-            Some(v) => Some(Alu32RI32(op, R32Low(Eax), v))
+            Some(v) => Some(Alu32RI32(op, R32Low(Eax), v)),
         },
         None => match first.eq_bit(BitVec::ofNat(0x3c)) {
             true => match rest {
                 [] => None,
-                [ib, .._] => Some(CmpR8I(R32Low(Eax), ib))
+                [ib, .._] => Some(CmpR8I(R32Low(Eax), ib)),
             },
             false => propose_d2c(true, BitVec::ofNat(0x40), first, rest),
         },
@@ -976,7 +987,7 @@ fn propose_d2c_plain(first: BitVec(8), rest: List<BitVec(8)>) → Option<Instruc
 fn propose_d2c_rex(rex, opcode: BitVec(8), tail: List<BitVec(8)>) → Option<Instruction> {
     match byte_bit3(rex) {
         true => None,
-        false => propose_d2c(false, rex, opcode, tail)
+        false => propose_d2c(false, rex, opcode, tail),
     }
 }
 
@@ -988,12 +999,12 @@ fn propose_rex_other(rex, opcode: BitVec(8), tail: List<BitVec(8)>) → Option<I
             false => match opcode.eq_bit(BitVec::ofNat(0x63)) {
                 true => match tail {
                     [] => None,
-                    [modrm, .._] => Some(Movsxd(modrm_reg(rex, modrm), modrm_rm(rex, modrm)))
+                    [modrm, .._] => Some(Movsxd(modrm_reg(rex, modrm), modrm_rm(rex, modrm))),
                 },
                 false => match opcode.eq_bit(BitVec::ofNat(0xa9)) {
                     true => match take_imm32(tail) {
                         None => None,
-                        Some(v) => Some(TestRI32(Rax, v))
+                        Some(v) => Some(TestRI32(Rax, v)),
                     },
                     false => match opcode.eq_bit(BitVec::ofNat(0xf7)) {
                         true => match tail {
@@ -1011,7 +1022,7 @@ fn propose_rex_other(rex, opcode: BitVec(8), tail: List<BitVec(8)>) → Option<I
                                 [] => None,
                                 [modrm, ..t] => match t {
                                     [] => None,
-                                    [ib, .._] => Some(TestRI8(low_byte_from_rex_modrm(rex, modrm), ib))
+                                    [ib, .._] => Some(TestRI8(low_byte_from_rex_modrm(rex, modrm), ib)),
                                 },
                             },
                             false => None,
@@ -1067,7 +1078,7 @@ fn propose_nop_0f(second: BitVec(8), t: List<BitVec(8)>) → Option<Instruction>
                             true => Some(Nop(Nop7)),
                             false => match modrm.eq_bit(BitVec::ofNat(0x84)) {
                                 true => Some(Nop(Nop8)),
-                                false => None
+                                false => None,
                             },
                         },
                     },
@@ -1093,7 +1104,7 @@ fn propose_nop_plain(first: BitVec(8), rest: List<BitVec(8)>) → Option<Instruc
                                 [] => None,
                                 [modrm, .._] => match modrm.eq_bit(BitVec::ofNat(0x44)) {
                                     true => Some(Nop(Nop6)),
-                                    false => Some(Nop(Nop9))
+                                    false => Some(Nop(Nop9)),
                                 },
                             },
                         },
@@ -1114,39 +1125,40 @@ fn propose_plain_other(first: BitVec(8), rest: List<BitVec(8)>) → Option<Instr
         false => match first.eq_bit(BitVec::ofNat(0xa9)) {
             true => match take_imm32(rest) {
                 None => None,
-                Some(v) => Some(Test32RI(Rax, v))
+                Some(v) => Some(Test32RI(Rax, v)),
             },
             false => match first.eq_bit(BitVec::ofNat(0xf7)) {
                 true => match rest {
                     [] => None,
                     [modrm, ..t] => match take_imm32(t) {
                         None => None,
-                        Some(v) => Some(Test32RI(modrm_rm_low(modrm).gpr(), v))
+                        Some(v) => Some(Test32RI(modrm_rm_low(modrm).gpr(), v)),
                     },
                 },
                 false => match first.eq_bit(BitVec::ofNat(0xa8)) {
                     true => match rest {
                         [] => None,
-                        [ib, .._] => Some(TestRI8(Al, ib))
+                        [ib, .._] => Some(TestRI8(Al, ib)),
                     },
                     false => match first.eq_bit(BitVec::ofNat(0xf6)) {
                         true => match rest {
                             [] => None,
                             [modrm, ..t] => match t {
                                 [] => None,
-                                [ib, .._] => Some(TestRI8(low_byte_from_modrm(modrm), ib))
+                                [ib, .._] => Some(TestRI8(low_byte_from_modrm(modrm), ib)),
                             },
                         },
                         false => match op32_of(first) {
                             Some(op) => match rest {
                                 [] => None,
-                                [modrm, .._] => Some(Alu32Low(op, modrm_rm_low(modrm), modrm_reg_low(modrm)))
+                                [modrm, .._] => Some(Alu32Low(op, modrm_rm_low(modrm), modrm_reg_low(modrm))),
                             },
                             None => match mov_r32_opcode(first) {
                                 false => None,
                                 true => match take_imm32(rest) {
                                     None => None,
-                                    Some(v) => Some(MovRI32Low(gpr32_low_from_fields(byte_bit0(first), byte_bit1(first), byte_bit2(first)), v)),
+                                    Some(v) =>
+                                        Some(MovRI32Low(gpr32_low_from_fields(byte_bit0(first), byte_bit1(first), byte_bit2(first)), v)),
                                 },
                             },
                         },
@@ -1164,7 +1176,7 @@ fn count_op_of(byte: BitVec(8)) → Option<CountOp> {
             true => Some(CountLeading),
             false => match byte.eq_bit(BitVec::ofNat(0xb8)) {
                 true => Some(CountOnes),
-                false => None
+                false => None,
             },
         },
     }
@@ -1223,7 +1235,7 @@ fn foreign_propose(bytes: List<BitVec(8)>) → Option<Instruction> {
         [first, ..rest] => match is_rex(first) {
             true => match rest {
                 [] => None,
-                [opcode, ..tail] => propose_rex(first, opcode, tail)
+                [opcode, ..tail] => propose_rex(first, opcode, tail),
             },
             false => propose_plain(first, rest),
         },
@@ -1244,7 +1256,7 @@ fn byte_list_same(left, right: List<BitVec(8)>) → Bool {
     match left generalizing (right) {
         [] => match right {
             [] => true,
-            [_, .._] => false
+            [_, .._] => false,
         },
         [p, .._] with (ih) => match right {
             [] => false,
@@ -1258,7 +1270,7 @@ fn foreign_form(bytes: List<BitVec(8)>) → Option<Instruction> {
         None => None,
         Some(instruction) => match byte_list_starts(canonical_bytes(instruction), bytes) {
             true => Some(instruction),
-            false => None
+            false => None,
         },
     }
 }
@@ -1279,7 +1291,7 @@ fn d2c_proposal(bytes: List<BitVec(8)>) → Option<Instruction> {
         [first, ..rest] => match is_rex(first) {
             true => match rest {
                 [] => None,
-                [opcode, ..tail] => propose_d2c_rex(first, opcode, tail)
+                [opcode, ..tail] => propose_d2c_rex(first, opcode, tail),
             },
             false => propose_d2c_plain(first, rest),
         },
@@ -1296,7 +1308,14 @@ fn finish_rr_decode(valid: Bool, classified: Option<RrOpcode>, rm, reg: Gpr) →
     }
 }
 
-fn check_rr_fields(rex: BitVec(8), classification: Option<RrOpcode>, modrm: BitVec(8), rm, reg: Gpr) → Option<DecodedInstruction> { finish_rr_decode(rex.eq_bit(rex_w_rr(rm, reg)) && modrm.eq_bit(modrm_rr(rm, reg)), classification, rm, reg) }
+fn check_rr_fields(
+    rex: BitVec(8),
+    classification: Option<RrOpcode>,
+    modrm: BitVec(8),
+    rm, reg: Gpr,
+) → Option<DecodedInstruction> {
+    finish_rr_decode(rex.eq_bit(rex_w_rr(rm, reg)) && modrm.eq_bit(modrm_rr(rm, reg)), classification, rm, reg)
+}
 
 fn decode_opcode_direct(rex, opcode, modrm: BitVec(8)) → Option<DecodedInstruction> {
     let rm := modrm_rm(rex, modrm);
@@ -1324,7 +1343,7 @@ fn or_shift_one(bytes: List<BitVec(8)>, result: Option<DecodedInstruction>) → 
     match result {
         None => match decode_shift_one(bytes) {
             Some(decoded) => Some(decoded),
-            None => decode_foreign(bytes)
+            None => decode_foreign(bytes),
         },
         Some(found) => Some(found),
     }
@@ -1350,7 +1369,9 @@ fn decode_instruction(bytes: List<BitVec(8)>) → Option<DecodedInstruction> {
     }
 }
 
-theorem gpr_fields_roundtrip(register: Gpr): gpr_from_fields(gpr_bit0(register), gpr_bit1(register), gpr_bit2(register), gpr_extended(register)) = register {
+theorem gpr_fields_roundtrip(register: Gpr):
+    gpr_from_fields(gpr_bit0(register), gpr_bit1(register), gpr_bit2(register), gpr_extended(register)) = register
+{
     match register {
         Rax => Refl(),
         Rcx => Refl(),
@@ -1371,7 +1392,9 @@ theorem gpr_fields_roundtrip(register: Gpr): gpr_from_fields(gpr_bit0(register),
     }
 }
 
-theorem gpr32_low_fields_roundtrip(register: Gpr32Low): gpr32_low_from_fields(gpr_bit0(register.gpr()), gpr_bit1(register.gpr()), gpr_bit2(register.gpr())) = register {
+theorem gpr32_low_fields_roundtrip(register: Gpr32Low):
+    gpr32_low_from_fields(gpr_bit0(register.gpr()), gpr_bit1(register.gpr()), gpr_bit2(register.gpr())) = register
+{
     match register {
         Eax => Refl(),
         Ecx => Refl(),
@@ -1380,7 +1403,7 @@ theorem gpr32_low_fields_roundtrip(register: Gpr32Low): gpr32_low_from_fields(gp
         Esp => Refl(),
         Ebp => Refl(),
         Esi => Refl(),
-        Edi => Refl()
+        Edi => Refl(),
     }
 }
 
@@ -1389,28 +1412,44 @@ theorem scale_fields_roundtrip(scale: Scale): scale_from_fields(scale.bit6(), sc
         Times1 => Refl(),
         Times2 => Refl(),
         Times4 => Refl(),
-        Times8 => Refl()
+        Times8 => Refl(),
     }
 }
 
-theorem modrm_rm_roundtrip(rm, reg: Gpr): modrm_rm(rex_w_rr(rm, reg), modrm_rr(rm, reg)) = rm { gpr_fields_roundtrip(rm) }
+theorem modrm_rm_roundtrip(rm, reg: Gpr): modrm_rm(rex_w_rr(rm, reg), modrm_rr(rm, reg)) = rm {
+    gpr_fields_roundtrip(rm)
+}
 
-theorem modrm_reg_roundtrip(rm, reg: Gpr): modrm_reg(rex_w_rr(rm, reg), modrm_rr(rm, reg)) = reg { gpr_fields_roundtrip(reg) }
+theorem modrm_reg_roundtrip(rm, reg: Gpr): modrm_reg(rex_w_rr(rm, reg), modrm_rr(rm, reg)) = reg {
+    gpr_fields_roundtrip(reg)
+}
 
 theorem decode_empty(): decode_instruction([]) = None { Refl() }
 
-theorem decode_add_example(): decode_instruction(canonical_bytes(AddRR(Rax, Rcx))) = Some(decoded_canonical(AddRR(Rax, Rcx))) { Refl() }
+theorem decode_add_example():
+    decode_instruction(canonical_bytes(AddRR(Rax, Rcx))) = Some(decoded_canonical(AddRR(Rax, Rcx)))
+{
+    Refl()
+}
 
-theorem setcc_prefix_size(opcode: ℕ, destination: LowByteGpr, prefix: Option<BitVec(8)>): setcc_with_rex(opcode, destination, prefix).len() = setcc_prefix_length(prefix) {
+theorem setcc_prefix_size(opcode: ℕ, destination: LowByteGpr, prefix: Option<BitVec(8)>):
+    setcc_with_rex(opcode, destination, prefix).len() = setcc_prefix_length(prefix)
+{
     match prefix {
         None => Refl(),
-        Some(_) => Refl()
+        Some(_) => Refl(),
     }
 }
 
-theorem setcc_bytes_length(opcode: ℕ, destination: LowByteGpr): setcc_bytes(opcode, destination).len() = setcc_length(destination) { setcc_prefix_size(opcode, destination, low_byte_rex(destination)) }
+theorem setcc_bytes_length(opcode: ℕ, destination: LowByteGpr):
+    setcc_bytes(opcode, destination).len() = setcc_length(destination)
+{
+    setcc_prefix_size(opcode, destination, low_byte_rex(destination))
+}
 
-theorem canonical_bytes_length(instruction: Instruction): canonical_bytes(instruction).len() = canonical_length(instruction) {
+theorem canonical_bytes_length(instruction: Instruction):
+    canonical_bytes(instruction).len() = canonical_length(instruction)
+{
     match instruction {
         MovRR(_, _) => Refl(),
         MovRI(_, _) => Refl(),
@@ -1457,60 +1496,60 @@ theorem canonical_bytes_length(instruction: Instruction): canonical_bytes(instru
         Alu32Low(_, _, _) => Refl(),
         MovRI32Low(_, _) => Refl(),
         TestRI32(left, _) => match left {
-            _ => Refl()
+            _ => Refl(),
         },
         Test32RI(left, _) => match left {
-            _ => Refl()
+            _ => Refl(),
         },
         TestRI8(left, _) => match left {
-            _ => Refl()
+            _ => Refl(),
         },
         ExtendRex(_, _, _, _) => Refl(),
         ExtendLow(_, _, _) => Refl(),
         Movsxd(_, _) => Refl(),
         Alu32Rex(_, _, _) => Refl(),
         Nop(form) => match form {
-            _ => Refl()
+            _ => Refl(),
         },
         Alu32RI8(_, destination, _) => match destination {
             R32Low(_) => Refl(),
-            R32Rex(_) => Refl()
+            R32Rex(_) => Refl(),
         },
         Alu32RI32(_, destination, _) => match destination {
             R32Low(r) => match r {
-                _ => Refl()
+                _ => Refl(),
             },
-            R32Rex(_) => Refl()
+            R32Rex(_) => Refl(),
         },
         Shift32(_, destination, count) => match destination {
             R32Low(_) => match count {
                 ByImm(_) => Refl(),
                 ByOne => Refl(),
-                ByCl => Refl()
+                ByCl => Refl(),
             },
             R32Rex(_) => match count {
                 ByImm(_) => Refl(),
                 ByOne => Refl(),
-                ByCl => Refl()
+                ByCl => Refl(),
             },
         },
         Unary32(_, destination) => match destination {
             R32Low(_) => Refl(),
-            R32Rex(_) => Refl()
+            R32Rex(_) => Refl(),
         },
         Byte8RR(_, operands) => match operands {
             R32LowPair(_, _) => Refl(),
-            R32RexPair(_, _) => Refl()
+            R32RexPair(_, _) => Refl(),
         },
         CmpR8I(left, _) => match left {
             R32Low(r) => match r {
-                _ => Refl()
+                _ => Refl(),
             },
-            R32Rex(_) => Refl()
+            R32Rex(_) => Refl(),
         },
         Imul32RI(operands, _) => match operands {
             R32LowPair(_, _) => Refl(),
-            R32RexPair(_, _) => Refl()
+            R32RexPair(_, _) => Refl(),
         },
     }
 }
@@ -1523,7 +1562,8 @@ struct ByteDecode(bytes: List<BitVec(8)>) {
 }
 
 fn byte_list_eq_dec(left, right: List<BitVec(8)>) → left = right ∨ ((left = right) → Empty) {
-    let d: DataDecEq<BitVec(8)> := DataDecEq::mk(λ(x, y: BitVec(8)) => x.eq_bit(y), BitVec::eq_of_eq_bit(8), BitVec::ne_of_eq_bit(8));
+    let d: DataDecEq<BitVec(8)> :=
+        DataDecEq::mk(λ(x, y: BitVec(8)) => x.eq_bit(y), BitVec::eq_of_eq_bit(8), BitVec::ne_of_eq_bit(8));
     list_eq_dec(d, left, right)
 }
 
@@ -1557,7 +1597,12 @@ fn certify_alternate(bytes: List<BitVec(8)>, instruction: Instruction) → Optio
     }
 }
 
-theorem canonical_decoding(bytes: List<BitVec(8)>, instruction: Instruction, exact: bytes = canonical_bytes(instruction)): DecodesInstruction(bytes, instruction) { Inl::<(bytes = canonical_bytes(instruction)), AlternateEncoding(bytes, instruction)>(exact) }
+theorem canonical_decoding(
+    bytes: List<BitVec(8)>, instruction: Instruction,
+    exact: bytes = canonical_bytes(instruction),
+): DecodesInstruction(bytes, instruction) {
+    Inl::<(bytes = canonical_bytes(instruction)), AlternateEncoding(bytes, instruction)>(exact)
+}
 
 fn certify_instruction(bytes: List<BitVec(8)>, instruction: Instruction) → Option<ByteDecode(bytes)> {
     match byte_list_eq_dec(bytes, canonical_bytes(instruction)) {
@@ -1573,7 +1618,11 @@ fn decode_bytes(bytes: List<BitVec(8)>) → Option<ByteDecode(bytes)> {
     }
 }
 
-theorem decoded_byte_result_at(start: BitVec(64), bytes: List<BitVec(8)>, result: ByteDecode(bytes)): DecodedAt(X86InstructionBytes::mk(start, bytes), decoded_canonical(result.instruction)) { ⟨result.decoding, decoded_canonical_length(result.instruction)⟩ }
+theorem decoded_byte_result_at(start: BitVec(64), bytes: List<BitVec(8)>, result: ByteDecode(bytes)):
+    DecodedAt(X86InstructionBytes::mk(start, bytes), decoded_canonical(result.instruction))
+{
+    ⟨result.decoding, decoded_canonical_length(result.instruction)⟩
+}
 
 // Exhaustive reference implementation for register-direct REX.W encodings.
 fn all_gprs() → List<Gpr> { [Rax, Rcx, Rdx, Rbx, Rsp, Rbp, Rsi, Rdi, R8, R9, R10, R11, R12, R13, R14, R15] }
@@ -1626,7 +1675,7 @@ fn step_shift(reg: Gpr) → Option<ShiftOp> {
         Rsp => Some(OpShl),
         Rbp => Some(OpShr),
         Rdi => Some(OpSar),
-        _ => None
+        _ => None,
     }
 }
 
@@ -1656,16 +1705,20 @@ fn rex_like(byte: BitVec(8)) → Bool {
             false => false,
             true => match byte_bit5(byte) {
                 true => false,
-                false => complement(byte_bit4(byte))
+                false => complement(byte_bit4(byte)),
             },
         },
     }
 }
 
 // The register a ModRM names in r/m, extended by REX.B, and in reg, by REX.R.
-fn rm_of(rex, modrm: BitVec(8)) → Gpr { gpr_from_fields(byte_bit0(modrm), byte_bit1(modrm), byte_bit2(modrm), byte_bit0(rex)) }
+fn rm_of(rex, modrm: BitVec(8)) → Gpr {
+    gpr_from_fields(byte_bit0(modrm), byte_bit1(modrm), byte_bit2(modrm), byte_bit0(rex))
+}
 
-fn reg_of(rex, modrm: BitVec(8)) → Gpr { gpr_from_fields(byte_bit3(modrm), byte_bit4(modrm), byte_bit5(modrm), byte_bit2(rex)) }
+fn reg_of(rex, modrm: BitVec(8)) → Gpr {
+    gpr_from_fields(byte_bit3(modrm), byte_bit4(modrm), byte_bit5(modrm), byte_bit2(rex))
+}
 
 fn emitted_form(instruction: Instruction) → Option<StepForm> { Some(FormEmitted(EmitOrdinary(instruction))) }
 
@@ -1719,8 +1772,8 @@ fn decode_digit_form(opcode: BitVec(8), rm, reg: Gpr) → Option<StepForm> {
                     true => emitted_form(DivR(rm)),
                     false => match reg.beq(Rdx) {
                         true => emitted_form(Not64(rm)),
-                        false => None
-                    }
+                        false => None,
+                    },
                 },
             },
             false => decode_rr_form(opcode, rm, reg),
@@ -1742,7 +1795,7 @@ fn decode_register_form(opcode: BitVec(8), rm, reg: Gpr, rest: List<BitVec(8)>) 
                     true => emitted_form(AdcRI8(rm, b0)),
                     false => match logic_digit(reg) {
                         Some(op) => emitted_form(LogicRI8(op, rm, b0)),
-                        None => emitted_form(AddRI8(rm, b0))
+                        None => emitted_form(AddRI8(rm, b0)),
                     },
                 },
             },
@@ -1776,7 +1829,7 @@ fn decode_register_form(opcode: BitVec(8), rm, reg: Gpr, rest: List<BitVec(8)>) 
                                 true => emitted_form(CmpRI32(rm, imm32_from_bytes(b0, b1, b2, b3))),
                                 false => match logic_digit(reg) {
                                     Some(op) => emitted_form(LogicRI32(op, rm, imm32_from_bytes(b0, b1, b2, b3))),
-                                    None => emitted_form(AddRI32(rm, imm32_from_bytes(b0, b1, b2, b3)))
+                                    None => emitted_form(AddRI32(rm, imm32_from_bytes(b0, b1, b2, b3))),
                                 },
                             },
                         },
@@ -1794,7 +1847,7 @@ fn decode_register_form32(opcode: BitVec(8), rm, reg: Gpr, rest: List<BitVec(8)>
     match opcode.eq_bit(BitVec::ofNat(0x89)) {
         true => match rm.beq(reg) {
             true => emitted_form(MovSelf32(rm)),
-            false => None
+            false => None,
         },
         // C1 /1 only: the other digits (ROL, SHL, SHR, SAR under a REX
         // without W) are the leaf-code forms' `Shift32`.
@@ -1820,7 +1873,7 @@ fn stack_slot(modrm: BitVec(8)) → Bool {
             true => false,
             false => match byte_bit1(modrm) {
                 true => false,
-                false => byte_bit2(modrm)
+                false => byte_bit2(modrm),
             },
         },
     }
@@ -1858,9 +1911,11 @@ fn decode_far_slot_form(rex, opcode, modrm: BitVec(8), rest: List<BitVec(8)>) �
                     [b2, ..t3] => match t3 {
                         [] => None,
                         [b3, .._] => match opcode.eq_bit(BitVec::ofNat(0x89)) {
-                            true => Some(FormStack(SpillFar(StackStoreFar::mk(reg_of(rex, modrm), rel32_of_bytes(b0, b1, b2, b3))))),
+                            true =>
+                                Some(FormStack(SpillFar(StackStoreFar::mk(reg_of(rex, modrm), rel32_of_bytes(b0, b1, b2, b3))))),
                             false => match opcode.eq_bit(BitVec::ofNat(0x8b)) {
-                                true => Some(FormStack(ReloadFar(StackLoadFar::mk(reg_of(rex, modrm), rel32_of_bytes(b0, b1, b2, b3))))),
+                                true =>
+                                    Some(FormStack(ReloadFar(StackLoadFar::mk(reg_of(rex, modrm), rel32_of_bytes(b0, b1, b2, b3))))),
                                 false => None,
                             },
                         },
@@ -1874,7 +1929,7 @@ fn decode_far_slot_form(rex, opcode, modrm: BitVec(8), rest: List<BitVec(8)>) �
 fn memory_step_of(found: Option<MemoryForm>) → Option<StepForm> {
     match found {
         None => None,
-        Some(form) => Some(FormEmitted(EmitMemory(form)))
+        Some(form) => Some(FormEmitted(EmitMemory(form))),
     }
 }
 
@@ -1912,10 +1967,10 @@ fn decode_rel32(bytes: List<BitVec(8)>) → Option<BitVec(32)> {
                 [] => None,
                 [c, ..v] => match v {
                     [] => None,
-                    [d, .._] => Some(rel32_of_bytes(a, b, c, d))
-                }
-            }
-        }
+                    [d, .._] => Some(rel32_of_bytes(a, b, c, d)),
+                },
+            },
+        },
     }
 }
 
@@ -1925,7 +1980,7 @@ fn decode_plain_form(first: BitVec(8), rest: List<BitVec(8)>) → Option<StepFor
         false => match first.eq_bit(BitVec::ofNat(232)) {
             true => match decode_rel32(rest) {
                 None => None,
-                Some(d) => Some(FormStack(CallNear(d)))
+                Some(d) => Some(FormStack(CallNear(d))),
             },
             false => match first.eq_bit(BitVec::ofNat(15)) {
                 false => None,
@@ -1947,7 +2002,7 @@ fn decode_emitted_step_form(bytes: List<BitVec(8)>) → Option<StepForm> {
         [first, ..rest] => match rex_like(first) {
             true => decode_rex_form(first, rest),
             false => decode_plain_form(first, rest),
-        }
+        },
     }
 }
 
@@ -1958,24 +2013,73 @@ fn decode_step_form(bytes: List<BitVec(8)>) → Option<StepForm> {
     }
 }
 
-theorem step_form_unique(bytes: List<BitVec(8)>, a, b: StepForm, left: decode_step_form(bytes) = Some(a), right: decode_step_form(bytes) = Some(b)): a = b { Option::some_inj(a, b, Eq::trans(left, right)) }
+theorem step_form_unique(
+    bytes: List<BitVec(8)>, a, b: StepForm,
+    left: decode_step_form(bytes) = Some(a),
+    right: decode_step_form(bytes) = Some(b),
+): a = b {
+    Option::some_inj(a, b, Eq::trans(left, right))
+}
 
-theorem rm_of_fields(a, b: Gpr, x, y: Bool): rm_of(rex_from_extensions(gpr_extended(a), gpr_extended(b)), byte_from_fields(gpr_bit0(a), gpr_bit1(a), gpr_bit2(a), gpr_bit0(b), gpr_bit1(b), gpr_bit2(b), x, y)) = a { step_gpr_fields(a) }
+theorem rm_of_fields(a, b: Gpr, x, y: Bool):
+    rm_of(rex_from_extensions(gpr_extended(a), gpr_extended(b)), byte_from_fields(gpr_bit0(a), gpr_bit1(a), gpr_bit2(a), gpr_bit0(b), gpr_bit1(b), gpr_bit2(b), x, y)) = a
+{
+    step_gpr_fields(a)
+}
 
-theorem reg_of_fields(a, b: Gpr, x, y: Bool): reg_of(rex_from_extensions(gpr_extended(a), gpr_extended(b)), byte_from_fields(gpr_bit0(a), gpr_bit1(a), gpr_bit2(a), gpr_bit0(b), gpr_bit1(b), gpr_bit2(b), x, y)) = b { step_gpr_fields(b) }
+theorem reg_of_fields(a, b: Gpr, x, y: Bool):
+    reg_of(rex_from_extensions(gpr_extended(a), gpr_extended(b)), byte_from_fields(gpr_bit0(a), gpr_bit1(a), gpr_bit2(a), gpr_bit0(b), gpr_bit1(b), gpr_bit2(b), x, y)) = b
+{
+    step_gpr_fields(b)
+}
 
-theorem rr_check_complete(u, v: Bool, classified: Option<RrOpcode>, form: RrOpcode, rm, reg: Gpr, x: u = true, y: v = true, c: classified = Some(form)): finish_rr_decode(u && v, classified, rm, reg) = Some(decoded_canonical(rr_opcode_instruction(form, rm, reg))) { cong_fn(λ(valid: Bool) => finish_rr_decode(valid, classified, rm, reg), Bool::and_cong(x, y)).trans(cong_fn(λ(op: Option<RrOpcode>) => finish_rr_decode(true, op, rm, reg), c)) }
+theorem rr_check_complete(
+    u, v: Bool, classified: Option<RrOpcode>, form: RrOpcode, rm, reg: Gpr,
+    x: u = true, y: v = true,
+    c: classified = Some(form),
+): finish_rr_decode(u && v, classified, rm, reg) = Some(decoded_canonical(rr_opcode_instruction(form, rm, reg))) {
+    cong_fn(λ(valid: Bool) => finish_rr_decode(valid, classified, rm, reg), Bool::and_cong(x, y)).trans(cong_fn(λ(op: Option<RrOpcode>) => finish_rr_decode(true, op, rm, reg), c))
+}
 
-theorem rr_fields_decode(rex: BitVec(8), opcode: Option<RrOpcode>, modrm: BitVec(8), form: RrOpcode, rm, reg, x0, y0: Gpr, a: x0 = rm, b: y0 = reg, done: check_rr_fields(rex, opcode, modrm, rm, reg) = Some(decoded_canonical(rr_opcode_instruction(form, rm, reg)))): check_rr_fields(rex, opcode, modrm, x0, y0) = Some(decoded_canonical(rr_opcode_instruction(form, rm, reg))) { cong_fn(λ(x: Gpr) => check_rr_fields(rex, opcode, modrm, x, y0), a).trans(cong_fn(λ(y: Gpr) => check_rr_fields(rex, opcode, modrm, rm, y), b).trans(done)) }
+theorem rr_fields_decode(
+    rex: BitVec(8), opcode: Option<RrOpcode>, modrm: BitVec(8), form: RrOpcode, rm, reg, x0, y0: Gpr,
+    a: x0 = rm,
+    b: y0 = reg,
+    done: check_rr_fields(rex, opcode, modrm, rm, reg) = Some(decoded_canonical(rr_opcode_instruction(form, rm, reg))),
+): check_rr_fields(rex, opcode, modrm, x0, y0) = Some(decoded_canonical(rr_opcode_instruction(form, rm, reg))) {
+    cong_fn(λ(x: Gpr) => check_rr_fields(rex, opcode, modrm, x, y0), a).trans(cong_fn(λ(y: Gpr) => check_rr_fields(rex, opcode, modrm, rm, y), b).trans(done))
+}
 
-theorem decode_rr_complete(opcode: BitVec(8), form: RrOpcode, rm, reg: Gpr, classified: classify_rr_opcode(opcode) = Some(form)): decode_rr_bytes([rex_w_rr(rm, reg), opcode, modrm_rr(rm, reg)]) = Some(decoded_canonical(rr_opcode_instruction(form, rm, reg))) { rr_fields_decode(rex_w_rr(rm, reg), classify_rr_opcode(opcode), modrm_rr(rm, reg), form, rm, reg, modrm_rm(rex_w_rr(rm, reg), modrm_rr(rm, reg)), modrm_reg(rex_w_rr(rm, reg), modrm_rr(rm, reg)), modrm_rm_roundtrip(rm, reg), modrm_reg_roundtrip(rm, reg), rr_check_complete(rex_w_rr(rm, reg).eq_bit(rex_w_rr(rm, reg)), modrm_rr(rm, reg).eq_bit(modrm_rr(rm, reg)), classify_rr_opcode(opcode), form, rm, reg, same_self(rex_w_rr(rm, reg).toNat()), same_self(modrm_rr(rm, reg).toNat()), classified)) }
+theorem decode_rr_complete(
+    opcode: BitVec(8), form: RrOpcode, rm, reg: Gpr,
+    classified: classify_rr_opcode(opcode) = Some(form),
+):
+    decode_rr_bytes([rex_w_rr(rm, reg), opcode, modrm_rr(rm, reg)]) = Some(decoded_canonical(rr_opcode_instruction(form, rm, reg)))
+{
+    rr_fields_decode(rex_w_rr(rm, reg), classify_rr_opcode(opcode), modrm_rr(rm, reg), form, rm, reg, modrm_rm(rex_w_rr(rm, reg), modrm_rr(rm, reg)), modrm_reg(rex_w_rr(rm, reg), modrm_rr(rm, reg)), modrm_rm_roundtrip(rm, reg), modrm_reg_roundtrip(rm, reg), rr_check_complete(rex_w_rr(rm, reg).eq_bit(rex_w_rr(rm, reg)), modrm_rr(rm, reg).eq_bit(modrm_rr(rm, reg)), classify_rr_opcode(opcode), form, rm, reg, same_self(rex_w_rr(rm, reg).toNat()), same_self(modrm_rr(rm, reg).toNat()), classified))
+}
 
-theorem decode_add_rr_complete(rm, reg: Gpr): decode_rr_bytes(canonical_bytes(AddRR(rm, reg))) = Some(decoded_canonical(AddRR(rm, reg))) { decode_rr_complete(rr_opcode_byte(AddRmReg), AddRmReg, rm, reg, Refl()) }
+theorem decode_add_rr_complete(rm, reg: Gpr):
+    decode_rr_bytes(canonical_bytes(AddRR(rm, reg))) = Some(decoded_canonical(AddRR(rm, reg)))
+{
+    decode_rr_complete(rr_opcode_byte(AddRmReg), AddRmReg, rm, reg, Refl())
+}
 
-theorem decode_add_reverse_complete(rm, reg: Gpr): decode_rr_bytes(rr_bytes(3, rm, reg)) = Some(decoded_canonical(AddRR(reg, rm))) { decode_rr_complete(rr_opcode_byte(AddRegRm), AddRegRm, rm, reg, Refl()) }
+theorem decode_add_reverse_complete(rm, reg: Gpr):
+    decode_rr_bytes(rr_bytes(3, rm, reg)) = Some(decoded_canonical(AddRR(reg, rm)))
+{
+    decode_rr_complete(rr_opcode_byte(AddRegRm), AddRegRm, rm, reg, Refl())
+}
 
 // Equal-length spans at the same address also determine the same step form.
-theorem fetched_step_form_unique<M>(access: X86FetchAccess<M>, memory: M, start: BitVec(64), left, right: List<BitVec(8)>, a, b: StepForm, first: X86FetchedFrom<M>(access, memory, X86InstructionBytes::mk(start, left)), second: X86FetchedFrom<M>(access, memory, X86InstructionBytes::mk(start, right)), size: left.len() = right.len(), da: decode_step_form(left) = Some(a), db: decode_step_form(right) = Some(b)): a = b {
+theorem fetched_step_form_unique<M>(
+    access: X86FetchAccess<M>, memory: M, start: BitVec(64), left, right: List<BitVec(8)>, a, b: StepForm,
+    first: X86FetchedFrom<M>(access, memory, X86InstructionBytes::mk(start, left)),
+    second: X86FetchedFrom<M>(access, memory, X86InstructionBytes::mk(start, right)),
+    size: left.len() = right.len(),
+    da: decode_step_form(left) = Some(a),
+    db: decode_step_form(right) = Some(b),
+): a = b {
     let eq := fetched_bytes_same_length(access, memory, start, left, right, first, second, size);
     step_form_unique(left, a, b, da, cong_fn(decode_step_form, eq).trans(db))
 }

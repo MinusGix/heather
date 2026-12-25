@@ -57,7 +57,7 @@ namespace Native {
         // nothing if it never returns this way.
         back: List<Option<Homes>>,
         // The words of stack for itself.
-        slots: ℕ
+        slots: ℕ,
     }
 
     fn Facts::summary(x: Facts) → Summary { Summary::mk(x.wrote, nth_home(x.back)) }
@@ -74,7 +74,7 @@ namespace Native {
         // Where it starts, counted from the start of the code.
         start: ℕ,
         facts: Facts,
-        code: List<u8>
+        code: List<u8>,
     }
 
     // The code of a file: tables of constants, the routines that aren't made by the compiler, the second
@@ -84,7 +84,7 @@ namespace Native {
         tables: List<u8>,
         given: List<Given>,
         placed: List<Placed>,
-        entrances: List<Entrance>
+        entrances: List<Entrance>,
     }
 
     fn routines(all: Contents) → List<Part> { all.placed.map(λ x => x.part) }
@@ -92,24 +92,25 @@ namespace Native {
     fn find(all: Contents, f: Routine) → Option<Placed> { all.placed.get(part_number(routines(all))(f)) }
 
     // ## What the list says of each routine
+
     fn is_guard(x: Option<Placed>) → Bool {
         match x {
             None => false,
-            Some(x) => x.guard
+            Some(x) => x.guard,
         }
     }
 
     fn facts_of(x: Option<Placed>) → Facts {
         match x {
             None => Facts::mk([], [], 0),
-            Some(x) => x.facts
+            Some(x) => x.facts,
         }
     }
 
     fn convention_of(guard: Bool, f: Routine) → Convention {
         match guard {
             true => looking(args_count(f), f.ways),
-            false => plain_convention(f)
+            false => plain_convention(f),
         }
     }
 
@@ -117,14 +118,14 @@ namespace Native {
     fn conv_of(x: Option<Placed>, f: Routine) → Convention {
         match x {
             None => usual_convention(f),
-            Some(x) => convention_of(x.guard, f)
+            Some(x) => convention_of(x.guard, f),
         }
     }
 
     fn sum_of(x: Option<Placed>, f: Routine) → Summary {
         match x {
             None => of_stranger(f),
-            Some(x) => x.facts.summary()
+            Some(x) => x.facts.summary(),
         }
     }
 
@@ -137,48 +138,55 @@ namespace Native {
                 let given := given_start(all.given)(in_front(all.tables).len(), f.name);
                 stranger(f, λ _ => given, entrance_start(all.entrances)(doors(all)), given)
             },
-            Some(x) => x.start
+            Some(x) => x.start,
         }
     }
 
     // An entrance needs none of its own.
     fn slots_of(all: Contents, x: Option<Placed>, f: Routine) → ℕ {
         match x {
-            None => stranger(f, λ _ => 0, λ e => (facts_of(find(all, e.inside()))).slots, 0),
-            Some(x) => x.facts.slots
+            None => stranger(f, λ _ => 0, λ e => facts_of(find(all, e.inside())).slots, 0),
+            Some(x) => x.facts.slots,
         }
     }
 
-    fn jumps(all: Contents) → List<AsmLine> { entrances_code(λ f => start_of(all, find(all, f), f), all.entrances)(doors(all)) }
+    fn jumps(all: Contents) → List<AsmLine> {
+        entrances_code(λ f => start_of(all, find(all, f), f), all.entrances)(doors(all))
+    }
 
     // All that comes before the routines of the compiler.
-    fn Contents::front(all: Contents) → List<u8> { in_front(all.tables) ++ given_bytes(all.given) ++ bytes_of_lines(jumps(all)) }
+    fn Contents::front(all: Contents) → List<u8> {
+        in_front(all.tables) ++ given_bytes(all.given) ++ bytes_of_lines(jumps(all))
+    }
 
     // `asks`: whether a routine may ask the outside world. In a program that Linux starts it may.
-    fn layout_in(asks: Bool, all: Contents) → Layout { Layout::mk(λ f => conv_of(find(all, f), f), λ f => sum_of(find(all, f), f), λ f => slots_of(all, find(all, f), f), λ f => start_of(all, find(all, f), f), all.tables, asks) }
+    fn layout_in(asks: Bool, all: Contents) → Layout {
+        Layout::mk(λ f => conv_of(find(all, f), f), λ f => sum_of(find(all, f), f), λ f => slots_of(all, find(all, f), f), λ f => start_of(all, find(all, f), f), all.tables, asks)
+    }
 
     // A function that C calls can't ask it. What it would get doesn't depend on the arguments alone.
     fn file_layout(all: Contents) → Layout { layout_in(false, all) }
 
     // ## The tests
+
     fn in_list(c: Given, cs: List<Given>) → Bool {
         match cs {
             [] => false,
-            [d, .._] with (rest) => if same(c.name(), d.name()) { true } else { rest }
+            [d, .._] with (rest) => if same(c.name(), d.name()) { true } else { rest },
         }
     }
 
     fn all_there(asks: Bool, cs, all: List<Given>) → Bool {
         match all {
             [] => true,
-            [c, .._] with (rest) => and_then(asks || ! c.asking(), and_then(in_list(c, cs), rest))
+            [c, .._] with (rest) => and_then(asks || ! c.asking(), and_then(in_list(c, cs), rest)),
         }
     }
 
     fn door_there(es: List<Entrance>, o: Option<Entrance>) → Bool {
         match o {
             None => true,
-            Some(e) => has_entrance(e, es)
+            Some(e) => has_entrance(e, es),
         }
     }
 
@@ -186,53 +194,70 @@ namespace Native {
     fn doors_there(es: List<Entrance>, fs: List<Routine>) → Bool {
         match fs {
             [] => true,
-            [f, .._] with (rest) => and_then(door_there(es, entrance_of(f)), rest)
+            [f, .._] with (rest) => and_then(door_there(es, entrance_of(f)), rest),
         }
     }
 
-    theorem door_right(es: List<Entrance>, f: Routine, fs: List<Routine>, in_: Member(f, fs), e: Entrance, is_: entrance_of(f) = Some(e)): doors_there(es, fs) → has_entrance(e, es) {
+    theorem door_right(
+        es: List<Entrance>, f: Routine, fs: List<Routine>,
+        in_: Member(f, fs),
+        e: Entrance,
+        is_: entrance_of(f) = Some(e),
+    ): doors_there(es, fs) → has_entrance(e, es) {
         match in_ {
-            Member::head(_) => λ h => map_eq(door_there(es), _, _, is_).symm.trans((both_true(_, _, h)).fst),
-            Member::tail(_, _, _) with (ih) => λ h => ih((both_true(_, _, h)).snd)
+            Member::head(_) => λ h => map_eq(door_there(es), _, _, is_).symm.trans(both_true(_, _, h).fst),
+            Member::tail(_, _, _) with (ih) => λ h => ih(both_true(_, _, h).snd),
         }
     }
 
     // The file has what these calls need, and none of them asks if it may not.
-    fn calls_there(asks: Bool, cs: List<Given>, es: List<Entrance>, fs: List<Routine>) → Bool { and_then(all_there(asks, cs, calls_made_by(fs, Given::all)), doors_there(es, fs)) }
+    fn calls_there(asks: Bool, cs: List<Given>, es: List<Entrance>, fs: List<Routine>) → Bool {
+        and_then(all_there(asks, cs, calls_made_by(fs, Given::all)), doors_there(es, fs))
+    }
 
     theorem in_list_right(c: Given, cs: List<Given>, h: in_list(c, cs)): Member(c, cs) {
         match cs {
             [] => impossible_ft(h),
             [d, ..cs] with (ih) => match bool_dec(same(c.name(), d.name())) {
                 Inl(yes) => eq_subst_r(λ(d: Given) => Member(c, [d, ..cs]), same_given(c, d, yes), Member::head(_)),
-                Inr(no) => Member::tail(_, _, ih(way_false(_, _, _, no).symm.trans(h)))
-            }
+                Inr(no) => Member::tail(_, _, ih(way_false(_, _, _, no).symm.trans(h))),
+            },
         }
     }
 
     struct CallThere(asks: Bool, cs: List<Given>, c: Given) {
         may: c.asking() → asks = true,
-        there: Member(c, cs)
+        there: Member(c, cs),
     }
 
     theorem may_ask(asks, asking: Bool, h: (asks || ! asking) = true, it: asking = true): asks = true {
         match asks {
             true => Refl(),
-            false => impossible_ft(map_eq(Bool::not, _, _, it).symm.trans(h))
+            false => impossible_ft(map_eq(Bool::not, _, _, it).symm.trans(h)),
         }
     }
 
-    theorem there_right(asks: Bool, cs: List<Given>, c: Given, all: List<Given>, in_: Member(c, all)): all_there(asks, cs, all) → CallThere(asks, cs, c) {
+    theorem there_right(
+        asks: Bool, cs: List<Given>, c: Given, all: List<Given>,
+        in_: Member(c, all),
+    ): all_there(asks, cs, all) → CallThere(asks, cs, c) {
         match in_ {
             Member::head(_) => λ h => {
                 let a := both_true(_, _, h);
-                CallThere::mk(may_ask(asks, _, a.fst), in_list_right(c, cs, (both_true(_, _, a.snd)).fst))
+                CallThere::mk(may_ask(asks, _, a.fst), in_list_right(c, cs, both_true(_, _, a.snd).fst))
             },
-            Member::tail(_, _, _) with (ih) => λ h => ih((both_true(_, _, (both_true(_, _, h)).snd)).snd)
+            Member::tail(_, _, _) with (ih) => λ h => ih(both_true(_, _, both_true(_, _, h).snd).snd),
         }
     }
 
-    theorem calls_right(asks: Bool, cs: List<Given>, es: List<Entrance>, fs: List<Routine>, h: calls_there(asks, cs, es, fs), c: Given, in_: Member(c.routine(), fs)): CallThere(asks, cs, c) { there_right(asks, cs, c, _, call_kept(fs, c, named_in(c, fs, in_), Given::all, in_all(c)), (both_true(_, _, h)).fst) }
+    theorem calls_right(
+        asks: Bool, cs: List<Given>, es: List<Entrance>, fs: List<Routine>,
+        h: calls_there(asks, cs, es, fs),
+        c: Given,
+        in_: Member(c.routine(), fs),
+    ): CallThere(asks, cs, c) {
+        there_right(asks, cs, c, _, call_kept(fs, c, named_in(c, fs, in_), Given::all, in_all(c)), both_true(_, _, h).fst)
+    }
 
     // The compiler makes these bytes of the routine, and its own tests pass. `i` is what
     // the optimizer uses: rules, and the tiny routines of the program.
@@ -241,7 +266,7 @@ namespace Native {
         let better := Optimize::improved_part(i, x.part);
         let m := build(o.conv, o.sums, o.constants, choose_plan(o.conv), better);
         let lines := routine_lines(Site::mk(o.start(f), o.start), m.done, f.ways);
-        and_then(m.ok, and_then((pick_code(o.conv, o.sums, o.constants, better)).fits, and_then(same(o.slots(f), m.done.slots), and_then(lines_give(Target::usual, lines)(x.code), and_then(Optimize::calls_no_more(i, x.part), calls_there(o.asks, cs, es, calls_in(better.code)))))))
+        and_then(m.ok, and_then(pick_code(o.conv, o.sums, o.constants, better).fits, and_then(same(o.slots(f), m.done.slots), and_then(lines_give(Target::usual, lines)(x.code), and_then(Optimize::calls_no_more(i, x.part), calls_there(o.asks, cs, es, calls_in(better.code)))))))
     }
 
     // Each byte is the instruction that stops a program.
@@ -250,7 +275,7 @@ namespace Native {
     fn codes(all: List<Placed>) → List<u8> {
         match all {
             [] => [],
-            [x, .._] with (rest) => x.gap() ++ x.code ++ rest
+            [x, .._] with (rest) => x.gap() ++ x.code ++ rest,
         }
     }
 
@@ -263,7 +288,7 @@ namespace Native {
             [x, .._] with (rest) => λ at_ => {
                 let start := at_ + x.gap().len();
                 and_then(same(o.start(x.part.f), start), rest(start + x.code.len()))
-            }
+            },
         }
     }
 
@@ -271,54 +296,86 @@ namespace Native {
     fn AllMade(i: Optimize::Improver, cs: List<Given>, es: List<Entrance>, o: Layout, all: List<Placed>) → Sort {
         match all {
             [] => Unit,
-            [x, .._] with (rest) => made(i, cs, es, o, x) × rest
+            [x, .._] with (rest) => made(i, cs, es, o, x) × rest,
         }
     }
 
     // ## In memory
+
     theorem first_low(a, n, top: ℕ, h: a + n < top): a < top { by omega }
 
-    theorem low_first(own: Rights, la: Linear, xs: List<u8>, h: Elf::Loaded(own, la, xs)): Low(la) { first_low(_, xs.len(), _, h.low) }
+    theorem low_first(own: Rights, la: Linear, xs: List<u8>, h: Elf::Loaded(own, la, xs)): Low(la) {
+        first_low(_, xs.len(), _, h.low)
+    }
 
-    theorem low_end(la: Linear, code: List<u8>, h: BitVec::toNat(la) + code.len() < pow(2, 47)): Low(after_bytes(la, code.len())) { eq_subst_l(λ(k: ℕ) => Lt(k, pow(2, 47)), Elf::place_number(la, code.len(), h), h) }
+    theorem low_end(
+        la: Linear, code: List<u8>,
+        h: BitVec::toNat(la) + code.len() < pow(2, 47),
+    ): Low(after_bytes(la, code.len())) {
+        eq_subst_l(λ(k: ℕ) => Lt(k, pow(2, 47)), Elf::place_number(la, code.len(), h), h)
+    }
 
     struct PlacedAt(i: Optimize::Improver, cs: List<Given>, es: List<Entrance>, own: Rights, base: Linear, o: Layout, x: Placed) {
         made_: made(i, cs, es, o, x),
-        there: Elf::Loaded(own, after_bytes(base, o.start(x.part.f)), x.code)
+        there: Elf::Loaded(own, after_bytes(base, o.start(x.part.f)), x.code),
     }
 
-    theorem placed_from(t: Optimize::Improver, cs: List<Given>, es: List<Entrance>, own: Rights, base: Linear, o: Layout, all: List<Placed>): (at_: ℕ) → AllMade(t, cs, es, o, all) → laid_out(o, all)(at_) = true → Elf::Loaded(own, after_bytes(base, at_), codes(all)) → (i: ℕ) → (x: Placed) → all.get(i) = Some(x) → PlacedAt(t, cs, es, own, base, o, x) {
+    theorem placed_from(
+        t: Optimize::Improver, cs: List<Given>, es: List<Entrance>, own: Rights, base: Linear, o: Layout,
+        all: List<Placed>,
+    ):
+        (at_: ℕ)
+            → AllMade(t, cs, es, o, all)
+            → laid_out(o, all)(at_) = true
+            → Elf::Loaded(own, after_bytes(base, at_), codes(all))
+            → (i: ℕ)
+            → (x: Placed)
+            → all.get(i) = Some(x)
+            → PlacedAt(t, cs, es, own, base, o, x)
+    {
         match all {
             [] => λ _ _ _ _ i x no => false_elim(none_is_some(_, no)),
             [y, ..all] with (ih) => λ at_ all_made laid there i x is_ => {
                 let ok := both_true(_, _, laid);
                 let start := at_ + y.gap().len();
-                have past: Elf::Loaded(own, after_bytes(base, start), y.code ++ codes(all)) := eq_subst_r(λ(a: Linear) => Elf::Loaded(own, a, y.code ++ codes(all)), after_two(base, at_, y.gap().len()), (Elf::loaded_parts(own, _, y.gap(), y.code ++ codes(all), there)).snd);
+                have past: Elf::Loaded(own, after_bytes(base, start), y.code ++ codes(all)) :=
+                    eq_subst_r(λ(a: Linear) => Elf::Loaded(own, a, y.code ++ codes(all)), after_two(base, at_, y.gap().len()), Elf::loaded_parts(own, _, y.gap(), y.code ++ codes(all), there).snd);
                 let two := Elf::loaded_parts(own, _, y.code, codes(all), past);
                 match i {
-                    0 => eq_subst_r(λ(x: Placed) => PlacedAt(t, cs, es, own, base, o, x), some_same(_, _, is_), PlacedAt::mk(all_made.fst, eq_subst_l(λ(n: ℕ) => Elf::Loaded(own, after_bytes(base, n), y.code), same_sound(_, _, ok.fst), two.fst))),
-                    i + 1 => ih(start + y.code.len(), all_made.snd, ok.snd, eq_subst_r(λ(a: Linear) => Elf::Loaded(own, a, codes(all)), after_two(base, start, y.code.len()), two.snd), i, x, is_)
+                    0 =>
+                        eq_subst_r(λ(x: Placed) => PlacedAt(t, cs, es, own, base, o, x), some_same(_, _, is_), PlacedAt::mk(all_made.fst, eq_subst_l(λ(n: ℕ) => Elf::Loaded(own, after_bytes(base, n), y.code), same_sound(_, _, ok.fst), two.fst))),
+                    i + 1 =>
+                        ih(start + y.code.len(), all_made.snd, ok.snd, eq_subst_r(λ(a: Linear) => Elf::Loaded(own, a, codes(all)), after_two(base, start, y.code.len()), two.snd), i, x, is_),
                 }
-            }
+            },
         }
     }
 
     // The routines come after the tables and what isn't made by the compiler.
-    theorem codes_there(own: Rights, base: Linear, all: Contents, there: Elf::Loaded(own, base, code_of(all))): Elf::Loaded(own, after_bytes(base, all.front().len()), codes(all.placed)) { (Elf::loaded_parts(own, base, all.front(), codes(all.placed), there)).snd }
+    theorem codes_there(
+        own: Rights, base: Linear, all: Contents,
+        there: Elf::Loaded(own, base, code_of(all)),
+    ): Elf::Loaded(own, after_bytes(base, all.front().len()), codes(all.placed)) {
+        Elf::loaded_parts(own, base, all.front(), codes(all.placed), there).snd
+    }
 
     // What is in front, after the tables.
-    theorem front_there(own: Rights, base: Linear, all: Contents, there: Elf::Loaded(own, base, code_of(all))): Elf::Loaded(own, after_bytes(base, in_front(all.tables).len()), given_bytes(all.given)) × Elf::Loaded(own, after_bytes(base, doors(all)), bytes_of_lines(jumps(all))) {
+    theorem front_there(own: Rights, base: Linear, all: Contents, there: Elf::Loaded(own, base, code_of(all))):
+        Elf::Loaded(own, after_bytes(base, in_front(all.tables).len()), given_bytes(all.given)) × Elf::Loaded(own, after_bytes(base, doors(all)), bytes_of_lines(jumps(all)))
+    {
         let tables := in_front(all.tables);
         let after_ := given_bytes(all.given) ++ bytes_of_lines(jumps(all));
-        let two := Elf::loaded_parts(own, _, given_bytes(all.given), bytes_of_lines(jumps(all)), (Elf::loaded_parts(own, base, tables, after_, (Elf::loaded_parts(own, base, all.front(), codes(all.placed), there)).fst)).snd);
+        let two :=
+            Elf::loaded_parts(own, _, given_bytes(all.given), bytes_of_lines(jumps(all)), Elf::loaded_parts(own, base, tables, after_, Elf::loaded_parts(own, base, all.front(), codes(all.placed), there).fst).snd);
         (two.fst, eq_subst_r(λ(a: Linear) => Elf::Loaded(own, a, bytes_of_lines(jumps(all))), after_two(base, tables.len(), given_bytes(all.given).len()), two.snd))
     }
 
     // ## The entrances
+
     theorem not_so(b: Bool, h: b.not() = true): b = false {
         match b {
             true => impossible_ft(h),
-            false => Refl()
+            false => Refl(),
         }
     }
 
@@ -326,57 +383,86 @@ namespace Native {
     fn none_guards(all: Contents, es: List<Entrance>) → Bool {
         match es {
             [] => true,
-            [e, .._] with (rest) => and_then(is_guard(find(all, e.inside())).not(), rest)
+            [e, .._] with (rest) => and_then(is_guard(find(all, e.inside())).not(), rest),
         }
     }
 
-    theorem no_guard(all: Contents, es: List<Entrance>, h: none_guards(all, es), e: Entrance, in_: has_entrance(e, es)): is_guard(find(all, e.inside())) = false {
+    theorem no_guard(
+        all: Contents, es: List<Entrance>,
+        h: none_guards(all, es),
+        e: Entrance,
+        in_: has_entrance(e, es),
+    ): is_guard(find(all, e.inside())) = false {
         match es {
             [] => impossible_ft(in_),
             [x, ..es] with (ih) => {
                 let two := both_true(_, _, h);
                 match bool_dec(same_entrance(x, e)) {
-                    Inl(yes) => eq_subst_r(λ(e: Entrance) => is_guard(find(all, e.inside())) = false, same_entrance_is(x, e, yes), not_so(_, two.fst)),
-                    Inr(no) => ih(two.snd, map_eq(λ(b: Bool) => native::machine::know::Native::either(b, has_entrance(e, es)), _, _, no).symm.trans(in_))
+                    Inl(yes) =>
+                        eq_subst_r(λ(e: Entrance) => is_guard(find(all, e.inside())) = false, same_entrance_is(x, e, yes), not_so(_, two.fst)),
+                    Inr(no) =>
+                        ih(two.snd, map_eq(λ(b: Bool) => native::machine::know::Native::either(b, has_entrance(e, es)), _, _, no).symm.trans(in_)),
                 }
-            }
+            },
         }
     }
 
     // What is tested of all of them together.
-    fn doors_fit(o: Layout, all: Contents) → Bool { and_then(well_encoded(Target::usual, jumps(all)), and_then(none_guards(all, all.entrances), all_entrances_ok(o, routines(all), all.entrances))) }
+    fn doors_fit(o: Layout, all: Contents) → Bool {
+        and_then(well_encoded(Target::usual, jumps(all)), and_then(none_guards(all, all.entrances), all_entrances_ok(o, routines(all), all.entrances)))
+    }
 
-    theorem conv_behind(x: Option<Placed>, e: Entrance, h: is_guard(x) = false): conv_of(x, e.inside()) = plain_convention(e.inside()) {
+    theorem conv_behind(
+        x: Option<Placed>, e: Entrance,
+        h: is_guard(x) = false,
+    ): conv_of(x, e.inside()) = plain_convention(e.inside()) {
         match x {
             None => usual_inside(e),
-            Some(x) => map_eq(λ(b: Bool) => convention_of(b, e.inside()), _, _, h)
+            Some(x) => map_eq(λ(b: Bool) => convention_of(b, e.inside()), _, _, h),
         }
     }
 
     // What takes a buffer of words is neither a call of Linux nor an entrance.
-    theorem stranger_inside<A>(e: Entrance, call: Given → A, entrance: Entrance → A, other: A): stranger(e.inside(), call, entrance, other) = other {
+    theorem stranger_inside<A>(
+        e: Entrance, call: Given → A, entrance: Entrance → A, other: A,
+    ): stranger(e.inside(), call, entrance, other) = other {
         let f := e.inside();
-        map_eq(λ(o: Option<Given>) => match o {
-            Some(c) => call(c),
-            None => match entrance_of(f) {
+        map_eq(
+            λ(o: Option<Given>) => match o {
+                Some(c) => call(c),
+                None => match entrance_of(f) {
+                    Some(e) => entrance(e),
+                    None => other,
+                },
+            },
+            _,
+            _,
+            not_given(f, inside_no_call(e.name, e.rest, e.ways, _)),
+        ).trans(map_eq(
+            λ(o: Option<Entrance>) => match o {
                 Some(e) => entrance(e),
-                None => other
-            }
-        }, _, _, not_given(f, inside_no_call(e.name, e.rest, e.ways, _))).trans(map_eq(λ(o: Option<Entrance>) => match o {
-            Some(e) => entrance(e),
-            None => other
-        }, _, _, inside_no_entrance(e.name, e.rest, e.ways)))
+                None => other,
+            },
+            _,
+            _,
+            inside_no_entrance(e.name, e.rest, e.ways),
+        ))
     }
 
-    theorem slots_behind(all: Contents, x: Option<Placed>, e: Entrance): (facts_of(x)).slots = slots_of(all, x, e.inside()) {
+    theorem slots_behind(all: Contents, x: Option<Placed>, e: Entrance):
+        facts_of(x).slots = slots_of(all, x, e.inside())
+    {
         match x {
             None => stranger_inside(e, _, _, _),
-            Some(_) => Refl()
+            Some(_) => Refl(),
         }
     }
 
     // The optimizer leaves a routine where it is.
-    theorem still_part(t: Optimize::Improver, parts: List<Part>, f: Routine, h: is_part(parts, f)): IsPart(parts.map(Optimize::improved_part(t)), f) {
+    theorem still_part(
+        t: Optimize::Improver, parts: List<Part>, f: Routine,
+        h: is_part(parts, f),
+    ): IsPart(parts.map(Optimize::improved_part(t)), f) {
         let there := has_part(parts, f, h);
         ⟨_, Optimize::program_improved(t, f, parts).trans(map_eq(Optimize::then_some(Optimize::improved_code(t, f)), _, _, there.proof))⟩
     }
@@ -385,60 +471,83 @@ namespace Native {
         rules: Optimize::Rules,
         routines: AllMade(Optimize::in_program(rules, routines(all)), all.given, all.entrances, layout_in(asks, all), all.placed),
         laid: laid_out(layout_in(asks, all), all.placed)(all.front().len()) = true,
-        doors: doors_fit(layout_in(asks, all), all)
+        doors: doors_fit(layout_in(asks, all), all),
     }
 
-    theorem placed_at({ asks: Bool }, own: Rights, base: Linear, all: Contents, ok: FileFits(asks, all), there: Elf::Loaded(own, base, code_of(all)), i: ℕ, x: Placed, is_: all.placed.get(i) = Some(x)): PlacedAt(Optimize::in_program(ok.rules, routines(all)), all.given, all.entrances, own, base, layout_in(asks, all), x) { placed_from(Optimize::in_program(ok.rules, routines(all)), all.given, all.entrances, own, base, layout_in(asks, all), all.placed)(_, ok.routines, ok.laid, codes_there(own, base, all, there), i, x, is_) }
+    theorem placed_at(
+        { asks: Bool }, own: Rights, base: Linear, all: Contents, ok: FileFits(asks, all),
+        there: Elf::Loaded(own, base, code_of(all)),
+        i: ℕ, x: Placed,
+        is_: all.placed.get(i) = Some(x),
+    ):
+        PlacedAt(Optimize::in_program(ok.rules, routines(all)), all.given, all.entrances, own, base, layout_in(asks, all), x)
+    {
+        placed_from(Optimize::in_program(ok.rules, routines(all)), all.given, all.entrances, own, base, layout_in(asks, all), all.placed)(_, ok.routines, ok.laid, codes_there(own, base, all, there), i, x, is_)
+    }
 
-    theorem routine_there(i: Optimize::Improver, cs: List<Given>, es: List<Entrance>, own: Rights, base: Linear, o: Layout, x: Placed, h: PlacedAt(i, cs, es, own, base, o, x)): RoutineThere(own, base, o, choose_plan(o.conv), Optimize::improved_part(i, x.part)) {
+    theorem routine_there(
+        i: Optimize::Improver, cs: List<Given>, es: List<Entrance>, own: Rights, base: Linear, o: Layout, x: Placed,
+        h: PlacedAt(i, cs, es, own, base, o, x),
+    ): RoutineThere(own, base, o, choose_plan(o.conv), Optimize::improved_part(i, x.part)) {
         let f := x.part.f;
         let m := build(o.conv, o.sums, o.constants, choose_plan(o.conv), Optimize::improved_part(i, x.part));
         let lines := routine_lines(Site::mk(o.start(f), o.start), m.done, f.ways);
         let a := both_true(_, _, h.made_);
         let fits := both_true(_, _, a.snd);
         let b := both_true(_, _, fits.snd);
-        let c := lines_give_right(Target::usual, lines)(x.code, (both_true(_, _, b.snd)).fst);
+        let c := lines_give_right(Target::usual, lines)(x.code, both_true(_, _, b.snd).fst);
         have bytes: bytes_of_lines(lines) = x.code := c.snd;
-        have size: x.code.len() = built_size(m) := Eq::trans(map_eq(λ(xs: List<u8>) => xs.len(), _, _, bytes), Elf::length_same(bytes_of_lines(lines)).symm.trans(size_bytes(lines).trans(routine_sized(_, m.done, f.ways))));
-        have end: after_bytes(base, o.start(f) + built_size(m)) = after_bytes(after_bytes(base, o.start(f)), x.code.len()) := Eq::trans(after_two(base, _, _), map_eq(after_bytes(after_bytes(base, o.start(f))), _, _, size.symm));
+        have size: x.code.len() = built_size(m) :=
+            Eq::trans(map_eq(λ(xs: List<u8>) => xs.len(), _, _, bytes), Elf::length_same(bytes_of_lines(lines)).symm.trans(size_bytes(lines).trans(routine_sized(_, m.done, f.ways))));
+        have end: after_bytes(base, o.start(f) + built_size(m)) = after_bytes(after_bytes(base, o.start(f)), x.code.len()) :=
+            Eq::trans(after_two(base, _, _), map_eq(after_bytes(after_bytes(base, o.start(f))), _, _, size.symm));
         RoutineThere::mk(a.fst, fits.fst, same_sound(_, _, b.fst), RoutineAt::mk(code_there(own, Target::usual, h.there.offers, _, lines, encoded_routine(_, m.done, f.ways), c.fst, eq_subst_l(λ(xs: List<u8>) => own.Holds(after_bytes(base, o.start(f)), xs), bytes, h.there.there)), low_at(_, _, end, low_end(_, _, h.there.low))))
     }
 
     struct Found(all: Contents, f: Routine, c: Code(f.ways, Table::of_list(f.params))) {
         x: Placed,
         is_: find(all, f) = Some(x),
-        part: x.part = Part::mk(f, c)
+        part: x.part = Part::mk(f, c),
     }
 
-    theorem found_is(all: Contents, f: Routine, c: Code(f.ways, Table::of_list(f.params)), found: program_of(routines(all))(f) = Some(c)): Found(all, f, c) {
+    theorem found_is(
+        all: Contents, f: Routine, c: Code(f.ways, Table::of_list(f.params)),
+        found: program_of(routines(all))(f) = Some(c),
+    ): Found(all, f, c) {
         have by_place: ((x: Option<Placed>) → find(all, f) = x → map_option(λ(x: Placed) => x.part)(x) = Some(Part::mk(f, c)) → Found(all, f, c)) := λ x => match x {
             None => λ _ no => false_elim(none_is_some(_, no)),
-            Some(x) => λ is_ h => Found::mk(x, is_, some_same(_, _, h))
+            Some(x) => λ is_ h => Found::mk(x, is_, some_same(_, _, h)),
         };
         by_place(_, Refl(), nth_map(all.placed, λ x => x.part, _).symm.trans(part_right(routines(all), f, c, found)))
     }
 
-    theorem no_part(parts: List<Part>, f: Routine, none: program_of(parts)(f) = None): parts.get(part_number(parts)(f)) = None {
+    theorem no_part(
+        parts: List<Part>, f: Routine,
+        none: program_of(parts)(f) = None,
+    ): parts.get(part_number(parts)(f)) = None {
         match parts {
             [] => Refl(),
             [x, ..parts] with (ih) => {
                 have by_code: ((o: Option<Native::Code(f.ways, Table::of_list(f.params))>) → or_later(o, program_of(parts)(f)) = None → Cons(x, parts).get(match o {
                     None => Succ(part_number(parts)(f)),
-                    Some(_) => 0
+                    Some(_) => 0,
                 }) = None) := λ o => match o {
                     None => λ h => ih(h),
-                    Some(d) => λ h => false_elim(none_is_some(_, h.symm))
+                    Some(d) => λ h => false_elim(none_is_some(_, h.symm)),
                 };
                 by_code(_, none)
-            }
+            },
         }
     }
 
     // What isn't in the program after the optimizer wasn't there before.
-    theorem before_none(t: Optimize::Improver, parts: List<Part>, f: Routine, none: program_of(parts.map(Optimize::improved_part(t)))(f) = None): program_of(parts)(f) = None {
+    theorem before_none(
+        t: Optimize::Improver, parts: List<Part>, f: Routine,
+        none: program_of(parts.map(Optimize::improved_part(t)))(f) = None,
+    ): program_of(parts)(f) = None {
         have by_code: ((x: Option<Code(f.ways, Table::of_list(f.params))>) → Optimize::then_some(Optimize::improved_code(t, f), x) = None → x = None) := λ x => match x {
             None => λ _ => Refl(),
-            Some(_) => λ no => false_elim(none_is_some(_, no.symm))
+            Some(_) => λ no => false_elim(none_is_some(_, no.symm)),
         };
         by_code(_, Eq::trans(Optimize::program_improved(t, f, parts), none))
     }
@@ -446,64 +555,82 @@ namespace Native {
     theorem not_found(all: Contents, f: Routine, none: program_of(routines(all))(f) = None): find(all, f) = None {
         have by_place: ((x: Option<Placed>) → map_option(λ(x: Placed) => x.part)(x) = None → x = None) := λ x => match x {
             None => λ _ => Refl(),
-            Some(_) => λ no => false_elim(none_is_some(_, no.symm))
+            Some(_) => λ no => false_elim(none_is_some(_, no.symm)),
         };
         by_place(_, nth_map(all.placed, λ x => x.part, _).symm.trans(no_part(routines(all), f, none)))
     }
 
     // **The file's code is a program.** What is known of programs in memory holds of it.
-    theorem file_there({ asks: Bool }, own: Rights, base: Linear, all: Contents, ok: FileFits(asks, all), there: Elf::Loaded(own, base, code_of(all))): InMemory(own, base, layout_in(asks, all), choose_plan((layout_in(asks, all)).conv), Optimize::improved_parts(ok.rules, routines(all))) {
+    theorem file_there(
+        { asks: Bool }, own: Rights, base: Linear, all: Contents, ok: FileFits(asks, all),
+        there: Elf::Loaded(own, base, code_of(all)),
+    ):
+        InMemory(own, base, layout_in(asks, all), choose_plan(layout_in(asks, all).conv), Optimize::improved_parts(ok.rules, routines(all)))
+    {
         let t := Optimize::in_program(ok.rules, routines(all));
-        let here := λ(p: Part) => RoutineThere(own, base, layout_in(asks, all), choose_plan((layout_in(asks, all)).conv), p);
+        let here :=
+            λ(p: Part) => RoutineThere(own, base, layout_in(asks, all), choose_plan(layout_in(asks, all).conv), p);
         // The calls of each routine passed their test.
         have checked: (f: Routine) → (c: Code(f.ways, Table::of_list(f.params))) → program_of(Optimize::improved_parts(ok.rules, routines(all)))(f) = Some(c) → calls_there(asks, all.given, all.entrances, calls_in(c)) := λ f c found => {
             let was := before_better(t, routines(all), f, c, found);
             let x := found_is(all, f, was.code, was.found);
             let cs := all.given;
-            let tests := both_true(_, _, (placed_at(own, base, all, ok, there, _, x.x, x.is_)).made_);
-            let last := both_true(_, _, (both_true(_, _, (both_true(_, _, tests.snd)).snd)).snd);
-            eq_subst_r(λ(c: Code(f.ways, Table::of_list(f.params))) => calls_there(asks, cs, all.entrances, calls_in(c)), was.better, eq_subst_r(λ(p: Part) => calls_there(asks, cs, all.entrances, calls_in((Optimize::improved_part(t, p)).code)), x.part, (both_true(_, _, last.snd)).snd))
+            let tests := both_true(_, _, placed_at(own, base, all, ok, there, _, x.x, x.is_).made_);
+            let last := both_true(_, _, both_true(_, _, both_true(_, _, tests.snd).snd).snd);
+            eq_subst_r(λ(c: Code(f.ways, Table::of_list(f.params))) => calls_there(asks, cs, all.entrances, calls_in(c)), was.better, eq_subst_r(λ(p: Part) => calls_there(asks, cs, all.entrances, calls_in(Optimize::improved_part(t, p).code)), x.part, both_true(_, _, last.snd).snd))
         };
-        InMemory::mk(λ f c found => {
-            let was := before_better(t, routines(all), f, c, found);
-            let x := found_is(all, f, was.code, was.found);
-            eq_subst_r(λ(c: Code(f.ways, Table::of_list(f.params))) => here(Part::mk(f, c)), was.better, eq_subst_r(λ(p: Part) => here(Optimize::improved_part(t, p)), x.part, routine_there(t, all.given, all.entrances, own, base, _, x.x, placed_at(own, base, all, ok, there, _, x.x, x.is_))))
-        }, λ f c found g in_ none => {
-            let was := before_better(t, routines(all), f, c, found);
-            let x := found_is(all, f, was.code, was.found);
-            let q := g.routine();
-            let cs := all.given;
-            have fine_calls := checked(f, c, found);
-            let right := calls_right(asks, cs, all.entrances, _, fine_calls, g, in_);
-            let front := front_there(own, base, all, there);
-            have not_ours: find(all, q) = None := not_found(all, q, before_none(t, routines(all), q, none));
-            GivenThere::mk(front.fst.offers, map_eq(λ(x: Option<Placed>) => conv_of(x, q), _, _, not_ours).trans(usual_given(g)), map_eq(λ(x: Option<Placed>) => sum_of(x, q), _, _, not_ours).trans(stranger_given(g)), map_eq(λ(x: Option<Placed>) => slots_of(all, x, q), _, _, not_ours).trans(stranger_call(g, _, _, _)), right.may, eq_subst_l(λ(n: ℕ) => own.Holds(after_bytes(base, n), g.bytes()), map_eq(λ(x: Option<Placed>) => start_of(all, x, q), _, _, not_ours).trans(stranger_call(g, _, _, _)), given_there(own, base, g, cs, right.there)(_, front.fst.there)))
-        }, λ f c found g in_ none not_call e is_ => {
-            let i := e.inside();
-            let o := layout_in(asks, all);
-            have among: has_entrance(e, all.entrances) := door_right(all.entrances, g, _, in_, e, is_)((both_true(_, _, checked(f, c, found))).snd);
-            let tests := both_true(_, _, ok.doors);
-            let rest := both_true(_, _, tests.snd);
-            let t1 := both_true(_, _, one_ok(o, routines(all), all.entrances, rest.snd, e, among));
-            let t2 := both_true(_, _, t1.snd);
-            let t3 := both_true(_, _, t2.snd);
-            have not_ours: find(all, g) = None := not_found(all, g, before_none(t, routines(all), g, none));
-            have conv: o.conv(g) = o.conv(i) := Eq::trans(map_eq(λ(x: Option<Placed>) => conv_of(x, g), _, _, not_ours), Eq::trans(stranger_entrance(g, not_call, e, is_, _, _, _), conv_behind(_, e, no_guard(all, _, rest.fst, e, among))));
-            have start_: o.start(g) = entrance_start(all.entrances)(doors(all), e) := map_eq(λ(x: Option<Placed>) => start_of(all, x, g), _, _, not_ours).trans(stranger_entrance(g, not_call, e, is_, _, _, _));
-            let there_ := (front_there(own, base, all, there)).snd;
-            have lines: Lines(own, after_bytes(base, doors(all)), jumps(all)) := code_there(own, Target::usual, there_.offers, _, _, encoded_entrances(_, all.entrances)(_), tests.fst, there_.there);
-            EntranceThere::mk(still_part(t, routines(all), i, t2.fst), t1.fst, enters_right(_, t3.fst), told_right(e, _, t3.snd), conv, map_eq(λ(x: Option<Placed>) => sum_of(x, g), _, _, not_ours).trans(stranger_entrance(g, not_call, e, is_, _, _, _)), map_eq(λ(x: Option<Placed>) => slots_of(all, x, g), _, _, not_ours).trans(stranger_entrance(g, not_call, e, is_, _, _, _).trans(slots_behind(all, _, e))), eq_subst_l(λ(n: ℕ) => Lines(own, after_bytes(base, n), entrance_lines(jump_from(n, o.start(i)))), start_, entrance_found(own, base, o.start, all.entrances, e, among)(_, lines)))
-        })
+        InMemory::mk(
+            λ f c found => {
+                let was := before_better(t, routines(all), f, c, found);
+                let x := found_is(all, f, was.code, was.found);
+                eq_subst_r(λ(c: Code(f.ways, Table::of_list(f.params))) => here(Part::mk(f, c)), was.better, eq_subst_r(λ(p: Part) => here(Optimize::improved_part(t, p)), x.part, routine_there(t, all.given, all.entrances, own, base, _, x.x, placed_at(own, base, all, ok, there, _, x.x, x.is_))))
+            },
+            λ f c found g in_ none => {
+                let was := before_better(t, routines(all), f, c, found);
+                let x := found_is(all, f, was.code, was.found);
+                let q := g.routine();
+                let cs := all.given;
+                have fine_calls := checked(f, c, found);
+                let right := calls_right(asks, cs, all.entrances, _, fine_calls, g, in_);
+                let front := front_there(own, base, all, there);
+                have not_ours: find(all, q) = None := not_found(all, q, before_none(t, routines(all), q, none));
+                GivenThere::mk(front.fst.offers, map_eq(λ(x: Option<Placed>) => conv_of(x, q), _, _, not_ours).trans(usual_given(g)), map_eq(λ(x: Option<Placed>) => sum_of(x, q), _, _, not_ours).trans(stranger_given(g)), map_eq(λ(x: Option<Placed>) => slots_of(all, x, q), _, _, not_ours).trans(stranger_call(g, _, _, _)), right.may, eq_subst_l(λ(n: ℕ) => own.Holds(after_bytes(base, n), g.bytes()), map_eq(λ(x: Option<Placed>) => start_of(all, x, q), _, _, not_ours).trans(stranger_call(g, _, _, _)), given_there(own, base, g, cs, right.there)(_, front.fst.there)))
+            },
+            λ f c found g in_ none not_call e is_ => {
+                let i := e.inside();
+                let o := layout_in(asks, all);
+                have among: has_entrance(e, all.entrances) :=
+                    door_right(all.entrances, g, _, in_, e, is_)(both_true(_, _, checked(f, c, found)).snd);
+                let tests := both_true(_, _, ok.doors);
+                let rest := both_true(_, _, tests.snd);
+                let t1 := both_true(_, _, one_ok(o, routines(all), all.entrances, rest.snd, e, among));
+                let t2 := both_true(_, _, t1.snd);
+                let t3 := both_true(_, _, t2.snd);
+                have not_ours: find(all, g) = None := not_found(all, g, before_none(t, routines(all), g, none));
+                have conv: o.conv(g) = o.conv(i) :=
+                    Eq::trans(map_eq(λ(x: Option<Placed>) => conv_of(x, g), _, _, not_ours), Eq::trans(stranger_entrance(g, not_call, e, is_, _, _, _), conv_behind(_, e, no_guard(all, _, rest.fst, e, among))));
+                have start_: o.start(g) = entrance_start(all.entrances)(doors(all), e) :=
+                    map_eq(λ(x: Option<Placed>) => start_of(all, x, g), _, _, not_ours).trans(stranger_entrance(g, not_call, e, is_, _, _, _));
+                let there_ := front_there(own, base, all, there).snd;
+                have lines: Lines(own, after_bytes(base, doors(all)), jumps(all)) :=
+                    code_there(own, Target::usual, there_.offers, _, _, encoded_entrances(_, all.entrances)(_), tests.fst, there_.there);
+                EntranceThere::mk(still_part(t, routines(all), i, t2.fst), t1.fst, enters_right(_, t3.fst), told_right(e, _, t3.snd), conv, map_eq(λ(x: Option<Placed>) => sum_of(x, g), _, _, not_ours).trans(stranger_entrance(g, not_call, e, is_, _, _, _)), map_eq(λ(x: Option<Placed>) => slots_of(all, x, g), _, _, not_ours).trans(stranger_entrance(g, not_call, e, is_, _, _, _).trans(slots_behind(all, _, e))), eq_subst_l(λ(n: ℕ) => Lines(own, after_bytes(base, n), entrance_lines(jump_from(n, o.start(i)))), start_, entrance_found(own, base, o.start, all.entrances, e, among)(_, lines)))
+            },
+        )
     }
 
     // So its routines answer what the routines in the list return.
-    theorem file_answers({ asks: Bool }, own: Rights, base: Linear, all: Contents, ok: FileFits(asks, all), there: Elf::Loaded(own, base, code_of(all))): AnswersTo(own, base, layout_in(asks, all), routines(all)) {
+    theorem file_answers(
+        { asks: Bool }, own: Rights, base: Linear, all: Contents,
+        ok: FileFits(asks, all),
+        there: Elf::Loaded(own, base, code_of(all)),
+    ): AnswersTo(own, base, layout_in(asks, all), routines(all)) {
         let t := Optimize::in_program(ok.rules, routines(all));
         have tested: ((f: Routine) → (c: Code(f.ways, Table::of_list(f.params))) → program_of(routines(all))(f) = Some(c) → Optimize::calls_no_more(t, Part::mk(f, c))) := λ f c found => {
             let x := found_is(all, f, c, found);
-            let tests := both_true(_, _, (placed_at(own, base, all, ok, there, _, x.x, x.is_)).made_);
-            let last := both_true(_, _, (both_true(_, _, (both_true(_, _, tests.snd)).snd)).snd);
-            eq_subst_r(λ(p: Part) => Optimize::calls_no_more(t, p), x.part, (both_true(_, _, last.snd)).fst)
+            let tests := both_true(_, _, placed_at(own, base, all, ok, there, _, x.x, x.is_).made_);
+            let last := both_true(_, _, both_true(_, _, both_true(_, _, tests.snd).snd).snd);
+            eq_subst_r(λ(p: Part) => Optimize::calls_no_more(t, p), x.part, both_true(_, _, last.snd).fst)
         };
         better_answers(ok.rules, own, base, _, _, routines(all), file_there(own, base, all, ok, there), tested)
     }

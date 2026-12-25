@@ -47,17 +47,27 @@ import x86::Std::List::{ List::filter };
 
 namespace Gets {
     // ModRM may be read after a constant that follows the operand.
-    theorem after<α, β>({ w: Seen }, { T, U: Slots }, { R: Instr → Operands → Sort }, { V: Slots }, { x: DecodeM(α) }, { y: DecodeM(β) }, { k: α → β → DecodeM(Instr) }, { f: α → Operands }, { g: β → Operands }, a: Undoes<_>(w, T, x, f), b: Undoes<_>(w, U, y, g), c: (u: α, v: β) → Gets<_>(w, V, k(u, v), λ i o => R(i, f(u).merge(g(v).merge(o)))), ok: T.follows(U), ok': T.seq(U).follows(V)): Gets<_>(w, T.seq(U).seq(V), x.bind(λ u => y.bind(k(u))), R) {
+    theorem after<α, β>(
+        { w: Seen }, { T, U: Slots }, { R: Instr → Operands → Sort }, { V: Slots }, { x: DecodeM(α) },
+        { y: DecodeM(β) }, { k: α → β → DecodeM(Instr) }, { f: α → Operands }, { g: β → Operands },
+        a: Undoes<_>(w, T, x, f),
+        b: Undoes<_>(w, U, y, g),
+        c: (u: α, v: β) → Gets<_>(w, V, k(u, v), λ i o => R(i, f(u).merge(g(v).merge(o)))),
+        ok: T.follows(U),
+        ok': T.seq(U).follows(V),
+    ): Gets<_>(w, T.seq(U).seq(V), x.bind(λ u => y.bind(k(u))), R) {
         Gets(out = λ p l => Yields::bind(_, Yields::mono(a.gets.out(p, Allows::left(U, Allows::left(V, l))), λ u q tuple1 => {
             let pair := tuple1;
             Yields::bind(_, Yields::mono(b.gets.out(q, Allows::right(Allows::left(V, l), pair.snd.snd.snd.snd.snd.snd, pair.snd.snd.snd.fst.formed, ok)), λ v r tuple2 => {
                 let pair' := tuple2;
                 {
-                    let g := Gives::merge(Gives(only = pair.snd.snd.snd.fst, ok = pair.snd.snd.snd.snd.fst), Gives(only = pair'.snd.snd.snd.fst, ok = pair'.snd.snd.snd.snd.fst), ok);
+                    let g :=
+                        Gives::merge(Gives(only = pair.snd.snd.snd.fst, ok = pair.snd.snd.snd.snd.fst), Gives(only = pair'.snd.snd.snd.fst, ok = pair'.snd.snd.snd.snd.fst), ok);
                     Yields::mono(c(u, v).out(r, Allows::right(l, Leaves::trans(pair.snd.snd.snd.snd.snd.snd, pair'.snd.snd.snd.snd.snd.snd), g.only.formed, ok')), λ _ _ tuple3 => {
                         let pair'' := tuple3;
                         {
-                            let h := Gives::merge(g, Gives(only = pair''.snd.snd.snd.fst, ok = pair''.snd.snd.snd.snd.fst), ok');
+                            let h :=
+                                Gives::merge(g, Gives(only = pair''.snd.snd.snd.fst, ok = pair''.snd.snd.snd.snd.fst), ok');
                             (pair.fst.merge(pair'.fst).merge(pair''.fst), (pair.snd.fst + pair'.snd.fst + pair''.snd.fst, (by ground(Slots::merge_assoc, pair.snd.snd.fst, pair'.snd.snd.fst, pair''.snd.snd.fst), (h.only, (h.ok, (by ground(), Leaves::trans(Leaves::trans(pair.snd.snd.snd.snd.snd.snd, pair'.snd.snd.snd.snd.snd.snd), pair''.snd.snd.snd.snd.snd.snd)))))))
                         }
                     })
@@ -66,49 +76,148 @@ namespace Gets {
         })))
     }
 
-    theorem Row_checkHead({ w: Seen }, { T: Slots }, { m: DecodeM(Instr) }, { R: Instr → Operands → Sort }, b: Head → Bool, h: Gets<_>(w, T, m, R)): Gets<_>(w, T, DecodeM::head.bind(λ x => DecodeM::require(b(x)).bind(λ _ => m)), R) { Gets::head(_, λ _ => Gets::require(λ _ => h)) }
+    theorem Row_checkHead(
+        { w: Seen }, { T: Slots }, { m: DecodeM(Instr) }, { R: Instr → Operands → Sort }, b: Head → Bool,
+        h: Gets<_>(w, T, m, R),
+    ): Gets<_>(w, T, DecodeM::head.bind(λ x => DecodeM::require(b(x)).bind(λ _ => m)), R) {
+        Gets::head(_, λ _ => Gets::require(λ _ => h))
+    }
 
-    theorem Row_tilezero({ w: Seen }, { R: Instr → Operands → Sort }, k: (t: TReg) → R(Instr::amx(Amx::tilezero(t)), Operands::join([Field::anyRegister, SimdField::tileReg(t)]))): Gets<_>(w, [Slots::Slot::reg, Slots::Slot::loose, ..Slots::inRmSlots], DecodeM::modrm.bind(λ x => DecodeM::require(beq(x.field(0, 3), 0)).bind(λ _ => x86::Decode::SimdField::SimdField::tileReg.bind(λ x1 => DecodeM::pure(Instr::amx(Amx::tilezero(x1)))))), R) { GetsField::up(Gets::bind(_, Gets::modrm(λ _ => Gets::require(λ _ => GetsField::final(_, Undoes::tileReg, k))), Refl()), Refl()) }
+    theorem Row_tilezero(
+        { w: Seen }, { R: Instr → Operands → Sort },
+        k: (t: TReg) → R(Instr::amx(Amx::tilezero(t)), Operands::join([Field::anyRegister, SimdField::tileReg(t)])),
+    ):
+        Gets<_>(w, [Slots::Slot::reg, Slots::Slot::loose, ..Slots::inRmSlots], DecodeM::modrm.bind(λ x => DecodeM::require(beq(x.field(0, 3), 0)).bind(λ _ => x86::Decode::SimdField::SimdField::tileReg.bind(λ x1 => DecodeM::pure(Instr::amx(Amx::tilezero(x1)))))), R)
+    {
+        GetsField::up(Gets::bind(_, Gets::modrm(λ _ => Gets::require(λ _ => GetsField::final(_, Undoes::tileReg, k))), Refl()), Refl())
+    }
 
-    theorem Row_bfloat16({ w: Seen }, { T: Slots }, { m: DecodeM(Instr) }, { R: Instr → Operands → Sort }, h: Gets<_>(w, T, m, λ i o => R(i, Field::needing(Need::noRounding).merge(o)))): Gets<_>(w, [Slots::Slot::modrm, ..T], DecodeM::hasEmbeddedRounding.bind(λ x => DecodeM::require(! x).bind(λ _ => m)), R) { Gets::noRounding(λ g => GetsField::add(g, h, Refl())) }
+    theorem Row_bfloat16(
+        { w: Seen }, { T: Slots }, { m: DecodeM(Instr) }, { R: Instr → Operands → Sort },
+        h: Gets<_>(w, T, m, λ i o => R(i, Field::needing(Need::noRounding).merge(o))),
+    ):
+        Gets<_>(w, [Slots::Slot::modrm, ..T], DecodeM::hasEmbeddedRounding.bind(λ x => DecodeM::require(! x).bind(λ _ => m)), R)
+    {
+        Gets::noRounding(λ g => GetsField::add(g, h, Refl()))
+    }
 
-    theorem Row_amdMayIgnore({ w: Seen }, { T: Slots }, m: DecodeM(Instr), { R: Instr → Operands → Sort }, d: Choice, f: PrefixField): Gets<_>(w, T, DecodeM::amdMayIgnore(d, f).bind(λ _ => m), R) { Gets(out = λ _ _ => Yields::bind(_, Yields::amdMayIgnore(d, f))) }
+    theorem Row_amdMayIgnore(
+        { w: Seen }, { T: Slots }, m: DecodeM(Instr), { R: Instr → Operands → Sort }, d: Choice, f: PrefixField,
+    ): Gets<_>(w, T, DecodeM::amdMayIgnore(d, f).bind(λ _ => m), R) {
+        Gets(out = λ _ _ => Yields::bind(_, Yields::amdMayIgnore(d, f)))
+    }
 
-    theorem Row_hreset({ w: Seen }, { R: Instr → Operands → Sort }, k: R(Instr::privileged(Privileged::hreset), Operands::join([Field::inReg(RegField::plain(0)), Field::anyRegister, Field::imm8(bv(0, 8))]))): Gets<_>(w, [Slots::Slot::reg, Slots::Slot::imm, Slots::Slot::loose, ..Slots::inRmSlots], DecodeM::modrm.bind(λ x => DecodeM::mayRejectUnless(Choice::hresetOperand, beq(x, bv(0xC0, 8))).bind(λ _ => DecodeM::skipOperand.bind(λ _ => x86::Decode::Field::Field::imm8.bind(λ _ => DecodeM::pure(Instr::privileged(Privileged::hreset)))))), R) { Gets::checkModrm(_, λ x => beq(x, bv(0xC0, 8)), GetsField::up(GetsField::add(Gives::reg(_, RegOk::small(w, 0, by ground(GetsParts::byteSlots, GetsParts::opcodeSlots, GetsParts::roundSlots, Slots::fieldSlots, Slots::keep, Slots::fields, Slots::lows, Slots::align, Slots::implies, Slots::wellFormed, RmField::bare, Need::legacy, Need::never, Slots::isStatic, Slots::stable, Need::steady, Slots::marked, Slots::seq, Slots::apart, Slots::follows, Slots::widens, GetsField::rightSlots, GetsField::nddSlots, GetsField::lastSlots, GetsField::laneSlots, GetsField::vectorSlots, GetsField::formSlots, GetsField::shiftSlots, Operands::join, Slots::rmSlots, Slots::immSlots, Slots::regSlots, List::all, List::contains, Option::any, List::any, List::filter, Option::all, Option::isNone, Option::isSome, List::range, List::range', Slots::inRmSlots))), Gets::bind(_, Gets::skipOperand_register(Gets::map(_, Gets::last(Gets::anyByte(_, λ _ => k)))), Refl()), Refl()), Refl()), Refl()) }
+    theorem Row_hreset(
+        { w: Seen }, { R: Instr → Operands → Sort },
+        k: R(Instr::privileged(Privileged::hreset), Operands::join([Field::inReg(RegField::plain(0)), Field::anyRegister, Field::imm8(bv(0, 8))])),
+    ):
+        Gets<_>(w, [Slots::Slot::reg, Slots::Slot::imm, Slots::Slot::loose, ..Slots::inRmSlots], DecodeM::modrm.bind(λ x => DecodeM::mayRejectUnless(Choice::hresetOperand, beq(x, bv(0xC0, 8))).bind(λ _ => DecodeM::skipOperand.bind(λ _ => x86::Decode::Field::Field::imm8.bind(λ _ => DecodeM::pure(Instr::privileged(Privileged::hreset)))))), R)
+    {
+        Gets::checkModrm(_, λ x => beq(x, bv(0xC0, 8)), GetsField::up(GetsField::add(Gives::reg(_, RegOk::small(w, 0, by ground(GetsParts::byteSlots, GetsParts::opcodeSlots, GetsParts::roundSlots, Slots::fieldSlots, Slots::keep, Slots::fields, Slots::lows, Slots::align, Slots::implies, Slots::wellFormed, RmField::bare, Need::legacy, Need::never, Slots::isStatic, Slots::stable, Need::steady, Slots::marked, Slots::seq, Slots::apart, Slots::follows, Slots::widens, GetsField::rightSlots, GetsField::nddSlots, GetsField::lastSlots, GetsField::laneSlots, GetsField::vectorSlots, GetsField::formSlots, GetsField::shiftSlots, Operands::join, Slots::rmSlots, Slots::immSlots, Slots::regSlots, List::all, List::contains, Option::any, List::any, List::filter, Option::all, Option::isNone, Option::isSome, List::range, List::range', Slots::inRmSlots))), Gets::bind(_, Gets::skipOperand_register(Gets::map(_, Gets::last(Gets::anyByte(_, λ _ => k)))), Refl()), Refl()), Refl()), Refl())
+    }
 
-    theorem Row_xbegin({ w: Seen }, { R: Instr → Operands → Sort }, a: (v: Bits(64)) → R(Instr::tsx(TsxInstr::xbegin(v)), Operands::join([Field::opSize(Size16Up::b16), Field::signedFor(Size::b16, v)])), b: (v1: Bits(64)) → R(Instr::tsx(TsxInstr::xbegin(v1)), Operands::join([Field::opSize(Size16Up::b32), Field::signedFor(Size::b32, v1)]))): Gets<_>(w, Slots::sizeSlots ++ Slots::immSlots, DecodeM::opSize.bind(λ x => x86::Decode::Field::Field::signedFor(x.size()).bind(λ x1 => DecodeM::pure(Instr::tsx(TsxInstr::xbegin(x1))))), R) { Gets::bind(_, Gets::twoSizes(GetsField::final(_, Undoes::signedFor(_), a), GetsField::final(_, Undoes::signedFor(_), b), GetsField::final(_, Undoes::signedFor(Size::b64), b)), Refl()) }
+    theorem Row_xbegin(
+        { w: Seen }, { R: Instr → Operands → Sort },
+        a: (v: Bits(64)) → R(Instr::tsx(TsxInstr::xbegin(v)), Operands::join([Field::opSize(Size16Up::b16), Field::signedFor(Size::b16, v)])),
+        b: (v1: Bits(64)) → R(Instr::tsx(TsxInstr::xbegin(v1)), Operands::join([Field::opSize(Size16Up::b32), Field::signedFor(Size::b32, v1)])),
+    ):
+        Gets<_>(w, Slots::sizeSlots ++ Slots::immSlots, DecodeM::opSize.bind(λ x => x86::Decode::Field::Field::signedFor(x.size()).bind(λ x1 => DecodeM::pure(Instr::tsx(TsxInstr::xbegin(x1))))), R)
+    {
+        Gets::bind(_, Gets::twoSizes(GetsField::final(_, Undoes::signedFor(_), a), GetsField::final(_, Undoes::signedFor(_), b), GetsField::final(_, Undoes::signedFor(Size::b64), b)), Refl())
+    }
 
-    theorem Row_pop2({ w: Seen }, { R: Instr → Operands → Sort }, k: (a, b: Gpr) → R(Instr::stack(StackInstr::pop2(a, b)), Operands::join([GeneralField::registerPair(a, b), Field::require(bne(a, b))]))): Gets<_>(w, [Slots::Slot::nd, Slots::Slot::vvvv, Slots::Slot::loose] ++ Slots::inRmSlots, x86::Decode::GeneralField::GeneralField::registerPair.bind(λ x => DecodeM::require(bne(x.fst, x.snd)).bind(λ _ => DecodeM::pure(Instr::stack(StackInstr::pop2(x.fst, x.snd))))), R) { Gets::bind(_, Gets::registerPair(λ a b => Gets::require(λ e => GetsField::add(Gives::require(e), Gets::pure(_, k(a, b)), Refl()))), Refl()) }
+    theorem Row_pop2(
+        { w: Seen }, { R: Instr → Operands → Sort },
+        k: (a, b: Gpr) → R(Instr::stack(StackInstr::pop2(a, b)), Operands::join([GeneralField::registerPair(a, b), Field::require(bne(a, b))])),
+    ):
+        Gets<_>(w, [Slots::Slot::nd, Slots::Slot::vvvv, Slots::Slot::loose] ++ Slots::inRmSlots, x86::Decode::GeneralField::GeneralField::registerPair.bind(λ x => DecodeM::require(bne(x.fst, x.snd)).bind(λ _ => DecodeM::pure(Instr::stack(StackInstr::pop2(x.fst, x.snd))))), R)
+    {
+        Gets::bind(_, Gets::registerPair(λ a b => Gets::require(λ e => GetsField::add(Gives::require(e), Gets::pure(_, k(a, b)), Refl()))), Refl())
+    }
 
     // By hand.
-    theorem Row_uwrmsr({ w: Seen }, { R: Instr → Operands → Sort }, g: Gpr, k: (v: Bits(Size::b64.bits())) → R(Instr::system(SystemInstr::uwrmsr(RegImm::imm(v), g)), Operands::join([Field::narrowed(32, v)]))): Gets<_>(w, Slots::immSlots, Field::unsigned(32).bind(λ x => DecodeM::pure(Instr::system(SystemInstr::uwrmsr(RegImm::imm(Bits::zext(64, x)), g)))), R) { GetsField::final(λ(x: Bits(32)) => Instr::system(SystemInstr::uwrmsr(RegImm::imm(Bits::zext(64, x)), g)), Undoes::widened(64, Native::leb_iff(32, 64).fst(Refl())), λ x => k(Bits::zext(64, x))) }
+    theorem Row_uwrmsr(
+        { w: Seen }, { R: Instr → Operands → Sort }, g: Gpr,
+        k: (v: Bits(Size::b64.bits())) → R(Instr::system(SystemInstr::uwrmsr(RegImm::imm(v), g)), Operands::join([Field::narrowed(32, v)])),
+    ):
+        Gets<_>(w, Slots::immSlots, Field::unsigned(32).bind(λ x => DecodeM::pure(Instr::system(SystemInstr::uwrmsr(RegImm::imm(Bits::zext(64, x)), g)))), R)
+    {
+        GetsField::final(λ(x: Bits(32)) => Instr::system(SystemInstr::uwrmsr(RegImm::imm(Bits::zext(64, x)), g)), Undoes::widened(64, Native::leb_iff(32, 64).fst(Refl())), λ x => k(Bits::zext(64, x)))
+    }
 
     // By hand.
-    theorem Row_urdmsr({ w: Seen }, { R: Instr → Operands → Sort }, g: Gpr, k: (v: Bits(Size::b64.bits())) → R(Instr::system(SystemInstr::urdmsr(g, RegImm::imm(v))), Operands::join([Field::narrowed(32, v)]))): Gets<_>(w, Slots::immSlots, Field::unsigned(32).bind(λ x => DecodeM::pure(Instr::system(SystemInstr::urdmsr(g, RegImm::imm(Bits::zext(64, x)))))), R) { GetsField::final(λ(x: Bits(32)) => Instr::system(SystemInstr::urdmsr(g, RegImm::imm(Bits::zext(64, x)))), Undoes::widened(64, Native::leb_iff(32, 64).fst(Refl())), λ x => k(Bits::zext(64, x))) }
+    theorem Row_urdmsr(
+        { w: Seen }, { R: Instr → Operands → Sort }, g: Gpr,
+        k: (v: Bits(Size::b64.bits())) → R(Instr::system(SystemInstr::urdmsr(g, RegImm::imm(v))), Operands::join([Field::narrowed(32, v)])),
+    ):
+        Gets<_>(w, Slots::immSlots, Field::unsigned(32).bind(λ x => DecodeM::pure(Instr::system(SystemInstr::urdmsr(g, RegImm::imm(Bits::zext(64, x)))))), R)
+    {
+        GetsField::final(λ(x: Bits(32)) => Instr::system(SystemInstr::urdmsr(g, RegImm::imm(Bits::zext(64, x)))), Undoes::widened(64, Native::leb_iff(32, 64).fst(Refl())), λ x => k(Bits::zext(64, x)))
+    }
 
-    theorem Row_insertps({ w: Seen }, { R: Instr → Operands → Sort }, v: Merged<Unit, VecMem>, k: (a, b: Bits(2), c: Bits(4)) → R(Instr::simdMove(SimdMove::insertps(v, a, b, c)), Operands::join([Field::imm8(a.append(b).append(c))]))): Gets<_>(w, Slots::immSlots, x86::Decode::Field::Field::imm8.bind(λ c1 => DecodeM::pure(Instr::simdMove(SimdMove::insertps(v, c1.slice(6, 2), c1.slice(4, 2), c1.slice(0, 4))))), R) { Gets::map(_, Gets::last(Gets::anyByte(_, λ _ => k(_, _, _)))) }
+    theorem Row_insertps(
+        { w: Seen }, { R: Instr → Operands → Sort }, v: Merged<Unit, VecMem>,
+        k: (a, b: Bits(2), c: Bits(4)) → R(Instr::simdMove(SimdMove::insertps(v, a, b, c)), Operands::join([Field::imm8(a.append(b).append(c))])),
+    ):
+        Gets<_>(w, Slots::immSlots, x86::Decode::Field::Field::imm8.bind(λ c1 => DecodeM::pure(Instr::simdMove(SimdMove::insertps(v, c1.slice(6, 2), c1.slice(4, 2), c1.slice(0, 4))))), R)
+    {
+        Gets::map(_, Gets::last(Gets::anyByte(_, λ _ => k(_, _, _))))
+    }
 
-    theorem Row_dpp({ w: Seen }, { R: Instr → Operands → Sort }, p: SsePrecision, v: Packed<Bottom>, k: (a, b: Bits(4)) → R(Instr::simdFloat(x86::Syntax::Simd::SimdFloat::dpp(p, v, a, b)), Operands::join([Field::imm8(a.append(b))]))): Gets<_>(w, Slots::immSlots, x86::Decode::Field::Field::imm8.bind(λ c => DecodeM::pure(Instr::simdFloat(x86::Syntax::Simd::SimdFloat::dpp(p, v, c.slice(4, 4), c.slice(0, 4))))), R) { Gets::map(_, Gets::last(Gets::anyByte(_, λ _ => k(_, _)))) }
+    theorem Row_dpp(
+        { w: Seen }, { R: Instr → Operands → Sort }, p: SsePrecision, v: Packed<Bottom>,
+        k: (a, b: Bits(4)) → R(Instr::simdFloat(x86::Syntax::Simd::SimdFloat::dpp(p, v, a, b)), Operands::join([Field::imm8(a.append(b))])),
+    ):
+        Gets<_>(w, Slots::immSlots, x86::Decode::Field::Field::imm8.bind(λ c => DecodeM::pure(Instr::simdFloat(x86::Syntax::Simd::SimdFloat::dpp(p, v, c.slice(4, 4), c.slice(0, 4))))), R)
+    {
+        Gets::map(_, Gets::last(Gets::anyByte(_, λ _ => k(_, _))))
+    }
 
-    theorem Row_pclmulqdq({ w: Seen }, { R: Instr → Operands → Sort }, v: Unmasked, k: (a, b: Half) → R(Instr::crypto(Crypto::pclmulqdq(v, a, b)), Operands::join([Field::imm8(Prefixes::byte(a.index() + (16 * b.index())))]))): Gets<_>(w, Slots::immSlots, x86::Decode::Field::Field::imm8.bind(λ c => DecodeM::pure(Instr::crypto(Crypto::pclmulqdq(v, SimdField::halfAt(c, 0), SimdField::halfAt(c, 4))))), R) { Gets::map(_, Gets::last(Gets::anyByte(_, λ _ => k(_, _)))) }
+    theorem Row_pclmulqdq(
+        { w: Seen }, { R: Instr → Operands → Sort }, v: Unmasked,
+        k: (a, b: Half) → R(Instr::crypto(Crypto::pclmulqdq(v, a, b)), Operands::join([Field::imm8(Prefixes::byte(a.index() + (16 * b.index())))])),
+    ):
+        Gets<_>(w, Slots::immSlots, x86::Decode::Field::Field::imm8.bind(λ c => DecodeM::pure(Instr::crypto(Crypto::pclmulqdq(v, SimdField::halfAt(c, 0), SimdField::halfAt(c, 4))))), R)
+    {
+        Gets::map(_, Gets::last(Gets::anyByte(_, λ _ => k(_, _))))
+    }
 
-    theorem Row_sha1rnds4({ w: Seen }, { R: Instr → Operands → Sort }, k: (s: Sha1Stage, x: VReg, y: VecMem) → R(Instr::crypto(Crypto::sha(ShaOp::sha1rnds4(s), x, y)), Operands::join([Field::vecMem(y), SimdField::sha1Stage(s), Field::vecReg(x)]))): Gets<_>(w, [Slots::Slot::imm, ..GetsField::laneSlots(false)], x86::Decode::Field::Field::vecMem.bind(λ src => x86::Decode::SimdField::SimdField::sha1Stage.bind(λ x1 => x86::Decode::Field::Field::vecReg.bind(λ x2 => DecodeM::pure(Instr::crypto(Crypto::sha(ShaOp::sha1rnds4(x1), x2, src)))))), R) { GetsField::up(after(Undoes::vecMem, Undoes::sha1Stage, λ y s => GetsField::final(_, Undoes::vecReg, λ x => k(s, x, y)), Refl(), Refl()), Refl()) }
+    theorem Row_sha1rnds4(
+        { w: Seen }, { R: Instr → Operands → Sort },
+        k: (s: Sha1Stage, x: VReg, y: VecMem) → R(Instr::crypto(Crypto::sha(ShaOp::sha1rnds4(s), x, y)), Operands::join([Field::vecMem(y), SimdField::sha1Stage(s), Field::vecReg(x)])),
+    ):
+        Gets<_>(w, [Slots::Slot::imm, ..GetsField::laneSlots(false)], x86::Decode::Field::Field::vecMem.bind(λ src => x86::Decode::SimdField::SimdField::sha1Stage.bind(λ x1 => x86::Decode::Field::Field::vecReg.bind(λ x2 => DecodeM::pure(Instr::crypto(Crypto::sha(ShaOp::sha1rnds4(x1), x2, src)))))), R)
+    {
+        GetsField::up(after(Undoes::vecMem, Undoes::sha1Stage, λ y s => GetsField::final(_, Undoes::vecReg, λ x => k(s, x, y)), Refl(), Refl()), Refl())
+    }
 
-    theorem Row_sm3rnds2({ w: Seen }, { R: Instr → Operands → Sort }, k: (s: Bits(5), x, y: VReg, z: VecMem) → R(Instr::crypto(Crypto::sm3(Sm3Op::rnds2(s), x, y, z)), Operands::join([
-        Field::vecMem(z),
-        Field::imm8(Prefixes::byte(2 * s.toNat())),
-        Field::vecReg(x),
-        Field::vvvvVec(y)
-    ]))): Gets<_>(w, [Slots::Slot::imm, ..GetsField::laneSlots(false)], x86::Decode::Field::Field::vecMem.bind(λ src => x86::Decode::Field::Field::imm8.bind(λ x1 => x86::Decode::Field::Field::vecReg.bind(λ x2 => x86::Decode::Field::Field::vvvvVec.bind(λ x3 => DecodeM::pure(Instr::crypto(Crypto::sm3(Sm3Op::rnds2(x1.slice(1, 5)), x2, x3, src))))))), R)
-    { GetsField::up(after(Undoes::vecMem, Undoes(gets = Gets::anyByte(λ b => Prefixes::byte(2 * b.slice(1, 5).toNat()), λ _ => Refl())), λ z _ => GetsField::step(Undoes::vecReg, λ x => GetsField::final(_, Undoes::vvvvVec, λ y => k(_, x, y, z)), Refl()), Refl(), Refl()), Refl()) }
+    theorem Row_sm3rnds2(
+        { w: Seen }, { R: Instr → Operands → Sort },
+        k: (s: Bits(5), x, y: VReg, z: VecMem) → R(Instr::crypto(Crypto::sm3(Sm3Op::rnds2(s), x, y, z)), Operands::join([
+            Field::vecMem(z),
+            Field::imm8(Prefixes::byte(2 * s.toNat())),
+            Field::vecReg(x),
+            Field::vvvvVec(y),
+        ])),
+    ):
+        Gets<_>(w, [Slots::Slot::imm, ..GetsField::laneSlots(false)], x86::Decode::Field::Field::vecMem.bind(λ src => x86::Decode::Field::Field::imm8.bind(λ x1 => x86::Decode::Field::Field::vecReg.bind(λ x2 => x86::Decode::Field::Field::vvvvVec.bind(λ x3 => DecodeM::pure(Instr::crypto(Crypto::sm3(Sm3Op::rnds2(x1.slice(1, 5)), x2, x3, src))))))), R)
+    {
+        GetsField::up(after(Undoes::vecMem, Undoes(gets = Gets::anyByte(λ b => Prefixes::byte(2 * b.slice(1, 5).toNat()), λ _ => Refl())), λ z _ => GetsField::step(Undoes::vecReg, λ x => GetsField::final(_, Undoes::vvvvVec, λ y => k(_, x, y, z)), Refl()), Refl(), Refl()), Refl())
+    }
 
     // The length is read and ignored.
-    theorem Row_cmpScalarToMask({ w: Seen }, { R: Instr → Operands → Sort }, p: IeeePrecision, k: (q: FloatPredicate, a: Option<Writemask>, x: KReg, y: VReg, z: FloatScalar) → R(Instr::simdFloat(x86::Syntax::Simd::SimdFloat::cmpScalarToMask(q, p, a, x, y, z)), Operands::join([
-        Field::mergeMask(a),
-        Field::maskReg(x),
-        Field::vvvvVec(y),
-        Field::floatScalar(Field::sae, z),
-        SimdField::floatPredicate(q)
-    ]))): Gets<_>(w, [Slots::Slot::imm, ..GetsField::laneSlots(false)], Field::maskOperands(x86::Decode::Field::Field::floatScalar(x86::Decode::Field::Field::sae)).bind(λ v => x86::Decode::SimdField::SimdField::floatPredicate.bind(λ x1 => DecodeM::pure(Instr::simdFloat(x86::Syntax::Simd::SimdFloat::cmpScalarToMask(x1, p, v.mask, v.dst, v.left, v.right))))), R)
-    { GetsField::up(Gets::bind(_, Gets::anyLength(_, λ _ => GetsField::step(Undoes::mergeMask, λ a => GetsField::step(Undoes::maskReg, λ x => GetsField::step(Undoes::vvvvVec, λ y => GetsField::final(_, Undoes::floatScalar(Undoes::sae), λ z => GetsField::final(_, Undoes::floatPredicate, λ q => by ground(Slots::merge_join([_, _, _, _], _), k(q, a, x, y, z), GetsParts::byteSlots, GetsParts::opcodeSlots, GetsParts::roundSlots, Slots::fieldSlots, Slots::keep, Slots::fields, Slots::lows, Slots::align, Slots::implies, Slots::wellFormed, RmField::bare, Need::legacy, Need::never, Slots::isStatic, Slots::stable, Need::steady, Slots::marked, Slots::seq, Slots::apart, Slots::follows, Slots::widens, GetsField::rightSlots, GetsField::nddSlots, GetsField::lastSlots, GetsField::laneSlots, GetsField::vectorSlots, GetsField::formSlots, GetsField::shiftSlots, Operands::join, Field::maskOperands, Slots::rmSlots, Slots::immSlots, Slots::regSlots, List::all, List::contains, Option::any, List::any, List::filter, Option::all, Option::isNone, Option::isSome, List::range, List::range'))), Refl()), Refl()), Refl()), Refl()), Refl()), Refl()) }
+    theorem Row_cmpScalarToMask(
+        { w: Seen }, { R: Instr → Operands → Sort }, p: IeeePrecision,
+        k: (q: FloatPredicate, a: Option<Writemask>, x: KReg, y: VReg, z: FloatScalar) → R(Instr::simdFloat(x86::Syntax::Simd::SimdFloat::cmpScalarToMask(q, p, a, x, y, z)), Operands::join([
+            Field::mergeMask(a),
+            Field::maskReg(x),
+            Field::vvvvVec(y),
+            Field::floatScalar(Field::sae, z),
+            SimdField::floatPredicate(q),
+        ])),
+    ):
+        Gets<_>(w, [Slots::Slot::imm, ..GetsField::laneSlots(false)], Field::maskOperands(x86::Decode::Field::Field::floatScalar(x86::Decode::Field::Field::sae)).bind(λ v => x86::Decode::SimdField::SimdField::floatPredicate.bind(λ x1 => DecodeM::pure(Instr::simdFloat(x86::Syntax::Simd::SimdFloat::cmpScalarToMask(x1, p, v.mask, v.dst, v.left, v.right))))), R)
+    {
+        GetsField::up(Gets::bind(_, Gets::anyLength(_, λ _ => GetsField::step(Undoes::mergeMask, λ a => GetsField::step(Undoes::maskReg, λ x => GetsField::step(Undoes::vvvvVec, λ y => GetsField::final(_, Undoes::floatScalar(Undoes::sae), λ z => GetsField::final(_, Undoes::floatPredicate, λ q => by ground(Slots::merge_join([_, _, _, _], _), k(q, a, x, y, z), GetsParts::byteSlots, GetsParts::opcodeSlots, GetsParts::roundSlots, Slots::fieldSlots, Slots::keep, Slots::fields, Slots::lows, Slots::align, Slots::implies, Slots::wellFormed, RmField::bare, Need::legacy, Need::never, Slots::isStatic, Slots::stable, Need::steady, Slots::marked, Slots::seq, Slots::apart, Slots::follows, Slots::widens, GetsField::rightSlots, GetsField::nddSlots, GetsField::lastSlots, GetsField::laneSlots, GetsField::vectorSlots, GetsField::formSlots, GetsField::shiftSlots, Operands::join, Field::maskOperands, Slots::rmSlots, Slots::immSlots, Slots::regSlots, List::all, List::contains, Option::any, List::any, List::filter, Option::all, Option::isNone, Option::isSome, List::range, List::range'))), Refl()), Refl()), Refl()), Refl()), Refl()), Refl())
+    }
 }

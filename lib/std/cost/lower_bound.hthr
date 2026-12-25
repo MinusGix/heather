@@ -48,6 +48,7 @@ fn lower_bound<N: Natural, A: Compare>(xs: List<A>, key: A) → N {
 }
 
 // ## The middle
+
 // `lo + hi` could be too large for a word. `m` and `m + 1` aren't, since they are at most `hi`.
 struct Middle(lo, hi, m, next: ℕ) {
     low: lo <= m,
@@ -55,7 +56,7 @@ struct Middle(lo, hi, m, next: ℕ) {
     next_is: next = m + 1,
     // Each half is at most half of what was left.
     above: 2 * (hi - next) <= hi - lo,
-    below: 2 * (m - lo) <= hi - lo
+    below: 2 * (m - lo) <= hi - lo,
 }
 
 theorem halfway(lo, hi: ℕ, some: lo < hi): {
@@ -83,6 +84,7 @@ theorem middle<N: Natural>(lo, hi: N, some: lo < hi): {
 }
 
 // ## It finds the place
+
 // What is known while the places from `from` up to `to` are left. The search is over when the two meet.
 struct Found<A: Compare>(xs: List<A>, key: A, from, to: ℕ) {
     order: from <= to,
@@ -91,22 +93,44 @@ struct Found<A: Compare>(xs: List<A>, key: A, from, to: ℕ) {
     right: ∀ i < xs.len(), to <= i → key <= xs[i],
 }
 
-theorem Sorted::places<A: Compare>({ xs: List<A> }, h: Sorted(xs), { i, j: ℕ }, first: i < xs.len(), last: j < xs.len(), le: i <= j): xs[i] <= xs[j] {
-    if apart: i < j { pairwise_nth(xs, A.le, i, j, _, _, h, apart, at_nth(xs, i, _), at_nth(xs, j, _)) } else {
+theorem Sorted::places<A: Compare>(
+    { xs: List<A> },
+    h: Sorted(xs),
+    { i, j: ℕ },
+    first: i < xs.len(),
+    last: j < xs.len(),
+    le: i <= j,
+): xs[i] <= xs[j] {
+    if apart: i < j {
+        pairwise_nth(xs, A.le, i, j, _, _, h, apart, at_nth(xs, i, _), at_nth(xs, j, _))
+    } else {
         have same: i = j := by omega;
-        have both: Some(xs[i]) = Some(xs[j]) := Eq::trans(at_nth(xs, i, first), cong(λ k => xs.get(k), _, _, same).trans(at_nth(xs, j, last)));
+        have both: Some(xs[i]) = Some(xs[j]) :=
+            Eq::trans(at_nth(xs, i, first), cong(λ k => xs.get(k), _, _, same).trans(at_nth(xs, j, last)));
         A.le_of_same(A.same_of_eq(lookup_some_injective(_, _, both)))
     }
 }
 
 // The element in the middle goes before `key`, and so does all that stands before it.
-theorem Found::above<A: Compare>({ xs: List<A> }, { key: A }, { lo, hi, m, next: ℕ }, { here: m < xs.len() }, known: Found(xs, key, lo, hi), sorted: Sorted(xs), mid: Middle(lo, hi, m, next), less: xs[m] < key): Found(xs, key, next, hi) {
+theorem Found::above<A: Compare>(
+    { xs: List<A> }, { key: A }, { lo, hi, m, next: ℕ }, { here: m < xs.len() },
+    known: Found(xs, key, lo, hi),
+    sorted: Sorted(xs),
+    mid: Middle(lo, hi, m, next),
+    less: xs[m] < key,
+): Found(xs, key, next, hi) {
     let ⟨_, high, next_is, _, _⟩ := mid;
     Found { order: by omega, inside: known.inside, left: λ i early => A.lt_of_le_of_lt(Sorted::places(sorted, _, _, by omega), less), right: known.right }
 }
 
 // It doesn't, and neither does what stands after it.
-theorem Found::below<A: Compare>({ xs: List<A> }, { key: A }, { lo, hi, m, next: ℕ }, { here: m < xs.len() }, known: Found(xs, key, lo, hi), sorted: Sorted(xs), mid: Middle(lo, hi, m, next), no: ¬(xs[m] < key)): Found(xs, key, lo, m) {
+theorem Found::below<A: Compare>(
+    { xs: List<A> }, { key: A }, { lo, hi, m, next: ℕ }, { here: m < xs.len() },
+    known: Found(xs, key, lo, hi),
+    sorted: Sorted(xs),
+    mid: Middle(lo, hi, m, next),
+    no: ¬(xs[m] < key),
+): Found(xs, key, lo, m) {
     Found { order: mid.low, inside: le_of_lt(_, _, here), left: known.left, right: λ i h late => A.le_trans(A.le_of_not_lt(no), Sorted::places(sorted, _, _, late)) }
 }
 
@@ -117,7 +141,7 @@ theorem lower_bound_finds<N: Natural, A: Compare>(xs: List<A>, key: A, sorted: S
     rw(lower_bound);
     apply Loop::keeps(lower_bound::loop(xs, key), λ now => Found(xs, key, now.lo.toNat(), now.hi.toNat()));
     ?start := {
-        rw((by omega: (N.of(0)).toNat() = 0), N.whole(fits));
+        rw((by omega: N.of(0).toNat() = 0), N.whole(fits));
         Found { order: by omega, inside: by omega, left: λ i early => false_elim(by omega), right: λ i here late => false_elim(by omega) }
     };
     ?round := λ now more known => {
@@ -133,8 +157,11 @@ theorem lower_bound_finds<N: Natural, A: Compare>(xs: List<A>, key: A, sorted: S
 }
 
 // ## How many rounds it makes
+
 // What is left has a binary digit less after each round, and the width of `n` is `log₂ n + 1`. A round compares once.
-theorem lower_bound_rounds<N: Natural, A: Compare>(xs: List<A>, key: A): lower_bound::loop<N, A>(xs, key).round_count((0, N.of(xs.len()))) <= xs.len().width() {
+theorem lower_bound_rounds<N: Natural, A: Compare>(xs: List<A>, key: A):
+    lower_bound::loop<N, A>(xs, key).round_count((0, N.of(xs.len()))) <= xs.len().width()
+{
     let left := λ(now: (lo: N, hi: N)) => (now.hi.toNat() - now.lo.toNat()).width();
     have rounds: lower_bound::loop<N, A>(xs, key).round_count((0, N.of(xs.len()))) <= left((0, N.of(xs.len()))) := {
         apply Loop::round_count_le(lower_bound::loop(xs, key), Refl(), left, λ _ => 0 = 0, start = Refl());
@@ -144,7 +171,7 @@ theorem lower_bound_rounds<N: Natural, A: Compare>(xs: List<A>, key: A): lower_b
             if _ { ⟨Refl(), Nat::width_lt(some, mid.above)⟩ } else { ⟨Refl(), Nat::width_lt(some, mid.below)⟩ }
         };
     };
-    have most: (N.of(xs.len())).toNat() - (N.of(0)).toNat() <= xs.len() := by omega;
+    have most: N.of(xs.len()).toNat() - N.of(0).toNat() <= xs.len() := by omega;
     le_trans(_, _, _, rounds, Nat::width_mono(most))
 }
 
@@ -162,9 +189,15 @@ fn rounds_grow<K: OrderedRing>() → BigO(λ n => K.of_nat(n.width()), λ n => K
 }
 
 // In `u64` there is a largest list, so nothing grows for ever: 64 rounds are always enough.
-theorem at_most_64_rounds<A: Compare>(xs: List<A>, key: A, fits: Fits<u64>(xs.len())): lower_bound::loop<u64, A>(xs, key).round_count((0, BitVec::ofNat(xs.len()))) <= 64 {
+theorem at_most_64_rounds<A: Compare>(xs: List<A>, key: A, fits: Fits<u64>(xs.len())):
+    lower_bound::loop<u64, A>(xs, key).round_count((0, BitVec::ofNat(xs.len()))) <= 64
+{
     le_trans(_, _, _, lower_bound_rounds<u64, A>(xs, key), Nat::width_le.mpr(fits))
 }
 
 // The search from the top of the file, in ℕ and in `u8`.
-theorem eleven: (lower_bound([2, 3, 5, 7, 11, 13, 17, 19], 11): ℕ) = 4 ∧ (lower_bound([2, 3, 5, 7, 11, 13, 17, 19], 11): u8) = 4 { ⟨Refl(), Refl()⟩ }
+theorem eleven:
+    (lower_bound([2, 3, 5, 7, 11, 13, 17, 19], 11): ℕ) = 4 ∧ (lower_bound([2, 3, 5, 7, 11, 13, 17, 19], 11): u8) = 4
+{
+    ⟨Refl(), Refl()⟩
+}

@@ -21,9 +21,16 @@ import runtime;
 // a field a word like any other. C lays `{ Light; uint64_t }` in two
 // eightbytes, the enum (an `int`) in the low bits of the first, and System
 // V returns it in RAX and RDX: the tag word, then the word.
-inductive Light { Red, Amber, Green }
+inductive Light {
+    Red,
+    Amber,
+    Green,
+}
 
-record Signal { light: Light, at: u64 }
+record Signal {
+    light: Light,
+    at: u64,
+}
 
 // The signal at a distance: red near, amber further, green beyond, and
 // the next distance.
@@ -35,5 +42,9 @@ runtime fn signal(x: u64) → Signal {
 // Read back from the call and its field matched: how long to wait.
 runtime fn signal_wait(x: u64) → u64 {
     let s = signal(x);
-    match s.light { Red => 30, Amber => 5, Green => 0 }
+    match s.light {
+        Red => 30,
+        Amber => 5,
+        Green => 0,
+    }
 }

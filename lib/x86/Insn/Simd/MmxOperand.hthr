@@ -49,26 +49,33 @@ namespace MmxOperand {
 
     fn readMmx(m: MReg) → Sem(Bits(64)) { Sem::pure(Bits::zext(64, (<- Sem::regs).x87.reg.get(m.number))) }
 
-    fn writeMmx(m: MReg, x: Bits(64)) → Sem(Unit) { Sem::modifyRegs(λ r => r with { x87 = r.x87 with { reg = r.x87.reg.set(m.number, Bits::allOnes(16).append(x)) } }) }
+    fn writeMmx(m: MReg, x: Bits(64)) → Sem(Unit) {
+        Sem::modifyRegs(λ r => r with { x87 = r.x87 with { reg = r.x87.reg.set(m.number, Bits::allOnes(16).append(x)) } })
+    }
 }
 
 namespace MmxMem {
     fn read(x: MmxMem) → Sem(Bits(64)) {
         match x {
             reg(m) => MmxOperand::readMmx(m),
-            mem(a) => MmxOperand::loadForMmx(ReadWrite::readMem(Size::b64, a))
+            mem(a) => MmxOperand::loadForMmx(ReadWrite::readMem(Size::b64, a)),
         }
     }
 }
 
 namespace OrMmx {
-    fn run<α>(operands: α → VecShape::Operands, source: VecShape::Shape → VecShape::Shape, f: VecFn, u: OrMmx<α>) → Sem(Unit) {
+    fn run<α>(
+        operands: α → VecShape::Operands,
+        source: VecShape::Shape → VecShape::Shape,
+        f: VecFn,
+        u: OrMmx<α>,
+    ) → Sem(Unit) {
         match u {
             vec(v) => Operands::run(operands(v), source, f),
             mmx(dst, src) => {
                 let old <- MmxOperand::readMmx(dst);
                 MmxOperand::writeMmx(dst, f(64, old, old, (<- src.read())))
-            }
+            },
         }
     }
 }

@@ -13,7 +13,7 @@ import native::native;
 struct Represented(A: Sort, ways: Native::Ways) {
     put: A → Native::Left(ways),
     get: Native::Left(ways) → A,
-    back: (x: A) → get(put(x)) = x
+    back: (x: A) → get(put(x)) = x,
 }
 
 fn word → Native::Ty { Native::Ty::word(Native::Width::w64) }
@@ -23,40 +23,40 @@ fn tagged → Represented(Option<u64>, [[], [word]]) {
     Represented::mk(
         λ x => match x {
             None => Inl(()),
-            Some(n) => Inr(Inl((n, ())))
+            Some(n) => Inr(Inl((n, ()))),
         },
         λ w => match w {
             Inl(_) => None,
             Inr(w) => match w {
                 Inl(v) => Some(v.fst),
-                Inr(no) => match no {}
-            }
+                Inr(no) => match no {},
+            },
         },
         λ x => match x {
             None => Refl(),
-            Some(_) => Refl()
-        }
+            Some(_) => Refl(),
+        },
     )
 }
 
 // An address that is never 0.
 struct Handle {
     address: u64,
-    real: address ≠ 0
+    real: address ≠ 0,
 }
 
 // `None` is the address 0, so there is no number for the constructor.
 fn or_null(x: Option<Handle>) → u64 {
     match x {
         None => 0,
-        Some(h) => h.address
+        Some(h) => h.address,
     }
 }
 
 fn from_tested(n: u64, test: n = 0 ∨ ¬(n = 0)) → Option<Handle> {
     match test {
         Inl(_) => None,
-        Inr(real) => Some(Handle::mk(n, real))
+        Inr(real) => Some(Handle::mk(n, real)),
     }
 }
 
@@ -67,7 +67,7 @@ fn from_null(n: u64) → Option<Handle> { from_tested(n, is_null(n)) }
 theorem real_back(n: u64, real: n ≠ 0, test: n = 0 ∨ ¬(n = 0)): from_tested(n, test) = Some(Handle::mk(n, real)) {
     match test {
         Inl(null) => false_elim(real(null)),
-        Inr(_) => Refl()
+        Inr(_) => Refl(),
     }
 }
 
@@ -75,22 +75,35 @@ theorem null_back(x: Option<Handle>): from_null(or_null(x)) = x {
     match x {
         None => Refl(),
         Some(h) => match h {
-            Handle::mk(n, real) => real_back(n, real, is_null(n))
-        }
+            Handle::mk(n, real) => real_back(n, real, is_null(n)),
+        },
     }
 }
 
 fn null → Represented(Option<Handle>, [[word]]) {
-    Represented::mk(λ x => Inl((or_null(x), ())), λ w => match w {
-        Inl(v) => from_null(v.fst),
-        Inr(no) => match no {}
-    }, null_back)
+    Represented::mk(
+        λ x => Inl((or_null(x), ())),
+        λ w => match w {
+            Inl(v) => from_null(v.fst),
+            Inr(no) => match no {},
+        },
+        null_back,
+    )
 }
 
 // The empty list is a list, so it can't stand for `None`.
-theorem no_empty_for_none(from: List<u8> → Option<List<u8>>, none: from([]) = None, some: (xs: List<u8>) → from(xs) = Some(xs)): Empty {
-    impossible_ft(map_eq(λ(o: Option<List<u8>>) => match o {
-        None => false,
-        Some(_) => true
-    }, _, _, chain(flip(none), some([]))))
+theorem no_empty_for_none(
+    from: List<u8> → Option<List<u8>>,
+    none: from([]) = None,
+    some: (xs: List<u8>) → from(xs) = Some(xs),
+): Empty {
+    impossible_ft(map_eq(
+        λ(o: Option<List<u8>>) => match o {
+            None => false,
+            Some(_) => true,
+        },
+        _,
+        _,
+        chain(flip(none), some([])),
+    ))
 }

@@ -43,11 +43,16 @@ namespace CacheInstr {
     // PREFETCHRST2
     fn cacheForms(x: CacheInstr) → List<Form> {
         match x {
-            sfence => Form::op(0x0FAE, [When::mandatory(MandatoryPrefix::np), When::register, When::digit(7), When::has(Feature::sse)], []) ++ Form::op(0x0FAE, [When::mandatory(MandatoryPrefix::np), When::register, When::digit(7), When::has(Feature::mmxExt)], []),
-            lfence => Form::op(0x0FAE, [When::mandatory(MandatoryPrefix::np), When::register, When::digit(5), When::has(Feature::sse2)], []),
-            mfence => Form::op(0x0FAE, [When::mandatory(MandatoryPrefix::np), When::register, When::digit(6), When::has(Feature::sse2)], []),
-            serialize => Form::op(0x0F01, [When::mandatory(MandatoryPrefix::np), When::modrm(0xE8), When::has(Feature::serialize)], []),
-            mcommit => Form::op(0x0F01, [When::mandatory(MandatoryPrefix::pF3), When::modrm(0xFA), When::has(Feature::mcommit)], []),
+            sfence =>
+                Form::op(0x0FAE, [When::mandatory(MandatoryPrefix::np), When::register, When::digit(7), When::has(Feature::sse)], []) ++ Form::op(0x0FAE, [When::mandatory(MandatoryPrefix::np), When::register, When::digit(7), When::has(Feature::mmxExt)], []),
+            lfence =>
+                Form::op(0x0FAE, [When::mandatory(MandatoryPrefix::np), When::register, When::digit(5), When::has(Feature::sse2)], []),
+            mfence =>
+                Form::op(0x0FAE, [When::mandatory(MandatoryPrefix::np), When::register, When::digit(6), When::has(Feature::sse2)], []),
+            serialize =>
+                Form::op(0x0F01, [When::mandatory(MandatoryPrefix::np), When::modrm(0xE8), When::has(Feature::serialize)], []),
+            mcommit =>
+                Form::op(0x0F01, [When::mandatory(MandatoryPrefix::pF3), When::modrm(0xFA), When::has(Feature::mcommit)], []),
             pause => Form::op(0x90, [When::mandatory(MandatoryPrefix::pF3)], []),
             prefetch(none, target) => Form::op(0x0F0D, [When::memory], [Field::mem(target)]),
             prefetch(t0, target) => Form::op(0x0F18, [When::memory, When::digit(1)], [Field::mem(target)]),
@@ -57,12 +62,18 @@ namespace CacheInstr {
             prefetch(w, target) => Form::op(0x0F0D, [When::memory, When::digit(1)], [Field::mem(target)]),
             prefetch(it0, target) => Form::op(0x0F18, [When::memory, When::digit(7)], [Field::mem(target)]),
             prefetch(it1, target) => Form::op(0x0F18, [When::memory, When::digit(6)], [Field::mem(target)]),
-            prefetch(rst2, target) => Form::op(0x0F18, [When::memory, When::digit(4), When::has(Feature::movrs)], [Field::mem(target)]),
-            cldemote(target) => Form::op(0x0F1C, [When::mandatory(MandatoryPrefix::np), When::memory, When::digit(0), When::has(Feature::cldemote)], [Field::mem(target)]),
-            clwb(target) => Form::op(0x0FAE, [When::mandatory(MandatoryPrefix::p66), When::memory, When::digit(6), When::has(Feature::clwb)], [Field::mem(target)]),
-            clflush(target) => Form::op(0x0FAE, [When::mandatory(MandatoryPrefix::np), When::memory, When::digit(7), When::has(Feature::clflush)], [Field::mem(target)]),
-            clflushopt(target) => Form::op(0x0FAE, [When::mandatory(MandatoryPrefix::p66), When::memory, When::digit(7), When::has(Feature::clflushopt)], [Field::mem(target)]),
-            clzero(s, asz) => Form::op(0x0F01, [When::noRep, When::modrm(0xFC), When::has(Feature::clzero)], [Field::dataSeg(s), Field::addressSize(asz)])
+            prefetch(rst2, target) =>
+                Form::op(0x0F18, [When::memory, When::digit(4), When::has(Feature::movrs)], [Field::mem(target)]),
+            cldemote(target) =>
+                Form::op(0x0F1C, [When::mandatory(MandatoryPrefix::np), When::memory, When::digit(0), When::has(Feature::cldemote)], [Field::mem(target)]),
+            clwb(target) =>
+                Form::op(0x0FAE, [When::mandatory(MandatoryPrefix::p66), When::memory, When::digit(6), When::has(Feature::clwb)], [Field::mem(target)]),
+            clflush(target) =>
+                Form::op(0x0FAE, [When::mandatory(MandatoryPrefix::np), When::memory, When::digit(7), When::has(Feature::clflush)], [Field::mem(target)]),
+            clflushopt(target) =>
+                Form::op(0x0FAE, [When::mandatory(MandatoryPrefix::p66), When::memory, When::digit(7), When::has(Feature::clflushopt)], [Field::mem(target)]),
+            clzero(s, asz) =>
+                Form::op(0x0F01, [When::noRep, When::modrm(0xFC), When::has(Feature::clzero)], [Field::dataSeg(s), Field::addressSize(asz)]),
         }
     }
 }

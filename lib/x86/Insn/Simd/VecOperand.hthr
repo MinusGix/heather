@@ -39,13 +39,13 @@ namespace VecOperand {
         let enabled: Bool := match encoding {
             legacy => sse,
             vex => avx,
-            evex => avx && r.xcr0.opmask && r.xcr0.zmmHi256 && r.xcr0.hi16Zmm
+            evex => avx && r.xcr0.opmask && r.xcr0.zmmHi256 && r.xcr0.hi16Zmm,
         };
         <- Fault::udIf(! enabled);
         let doubt: Choice := match encoding {
             legacy => Choice::vexNeedsSse,
             vex => Choice::vexNeedsSse,
-            evex => Choice::evexNeedsSse
+            evex => Choice::evexNeedsSse,
         };
         <- Fault::udIf((<- Sem::showsIf(doubt, (! sse) && (<- Sem::quirk(Quirk::avxMayNeedSse)))));
         Fault::nmIf(r.cr0.ts)
@@ -82,7 +82,9 @@ namespace VecOperand {
             <- Sem::when(bne(kept, start.mxcsr.toBits()), Sem::modifyRegs(λ s => s with { mxcsr = Mxcsr::ofBits(kept) }));
             <- Sem::when(start.systemFlags.rf, Progress::setResumeFlag);
             Progress::restart
-        } else { finish }
+        } else {
+            finish
+        }
     }
 }
 
@@ -99,7 +101,9 @@ namespace Shape {
 }
 
 namespace VecOperand {
-    fn requireSseAligned(a: Address) → Sem(Unit) { Sem::when(! (<- Sem::regs).mxcsr.allowsMisaligned, ReadWrite::requireAligned(a, 16)) }
+    fn requireSseAligned(a: Address) → Sem(Unit) {
+        Sem::when(! (<- Sem::regs).mxcsr.allowsMisaligned, ReadWrite::requireAligned(a, 16))
+    }
 
     // `n` bits in lanes of `s.lane`.
     fn readSource(s: VecShape::Shape, n: ℕ, z: VecSource) → Sem(Bits(n)) {
@@ -109,14 +113,14 @@ namespace VecOperand {
             mem(a) => {
                 <- Sem::when(beq(s.encoding, Encoding::legacy) && beq(n, 128), requireSseAligned(a));
                 VecMemory::loadVec(s, Atomicity::ordinary, n, a)
-            }
+            },
         }
     }
 
     fn readUnaligned(n: ℕ, y: VecMem) → Sem(Bits(n)) {
         match y {
             reg(v) => readVec(n, v),
-            mem(a) => VecMemory::loadUnmasked(Atomicity::ordinary, n, a)
+            mem(a) => VecMemory::loadUnmasked(Atomicity::ordinary, n, a),
         }
     }
 
@@ -134,7 +138,7 @@ namespace VecOperand {
         match y {
             reg(v) => readVec(s.lane.bits(), v),
             mem(a) => loadScalar(s, a),
-            broadcast(a) => loadScalar(s, a)
+            broadcast(a) => loadScalar(s, a),
         }
     }
 
@@ -143,7 +147,7 @@ namespace VecOperand {
         match z {
             zero(_) => Sem::pure(bv(0, n)),
             none => readVec(n, dst),
-            merge(_) => readVec(n, dst)
+            merge(_) => readVec(n, dst),
         }
     }
 
@@ -167,13 +171,15 @@ namespace VecDest {
     fn write({ n: ℕ }, s: VecShape::Shape, x: Bits(n), z: VecDest) → Sem(Unit) {
         match z {
             reg(_, dst, _) => VecOperand::writeLanes(s, dst, x),
-            mem(_, dst, _) => VecMemory::storeVec(s, Atomicity::ordinary, dst, x)
+            mem(_, dst, _) => VecMemory::storeVec(s, Atomicity::ordinary, dst, x),
         }
     }
 }
 
 namespace VecOperand {
-    fn writeBits(s: VecShape::Shape, dst: KReg, bit: ℕ → Bool) → Sem(Unit) { VecMemory::writeMask(dst, Bits::ofFlags(64, List::map(λ i => (i, bit(i)), (<- VecMemory::activeLanes(s))))) }
+    fn writeBits(s: VecShape::Shape, dst: KReg, bit: ℕ → Bool) → Sem(Unit) {
+        VecMemory::writeMask(dst, Bits::ofFlags(64, List::map(λ i => (i, bit(i)), (<- VecMemory::activeLanes(s)))))
+    }
 }
 
 // A function of the old destination and the two sources, at any vector width.
@@ -190,7 +196,9 @@ namespace Operands {
 }
 
 namespace VecOperand {
-    fn readPair(s: VecShape::Shape, left: VReg, right: VecSource) → Sem(Bits(Shape::bits(s)) × Bits(Shape::bits(s))) { Sem::pure(((<- readVec(Shape::bits(s), left)), (<- readSource(s, Shape::bits(s), right)))) }
+    fn readPair(s: VecShape::Shape, left: VReg, right: VecSource) → Sem(Bits(Shape::bits(s)) × Bits(Shape::bits(s))) {
+        Sem::pure(((<- readVec(Shape::bits(s), left)), (<- readSource(s, Shape::bits(s), right))))
+    }
 
     // An SSE instruction that uses only the low half of its memory operand may read no more, yet
     // check the range of the whole.
@@ -204,7 +212,13 @@ namespace VecOperand {
     }
 
     // An instruction with one vector length.
-    fn runAt(encoding: Encoding, length: Length, dst, left: VReg, right: VecMem, f: (old, left, right: Bits(length.bits())) → Bits(length.bits())) → Sem(Unit) {
+    fn runAt(
+        encoding: Encoding,
+        length: Length,
+        dst, left: VReg,
+        right: VecMem,
+        f: (old, left, right: Bits(length.bits())) → Bits(length.bits()),
+    ) → Sem(Unit) {
         let y <- readSource(Shape::whole(encoding, length, Size::b64), length.bits(), right.source());
         writeVec(encoding, dst, f((<- readVec(length.bits(), dst)), (<- readVec(length.bits(), left)), y))
     }

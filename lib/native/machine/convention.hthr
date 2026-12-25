@@ -21,6 +21,7 @@ import self::names;
 
 namespace Native {
     // ## The convention
+
     // Which registers a routine is called with, and which it returns in. The ways to
     // return are numbered. With more than one, the number comes back in register 0.
     struct Convention {
@@ -30,25 +31,26 @@ namespace Native {
         kept: List<ℕ>,
         // How many of the caller's first slots the routine uses, for arguments that don't come
         // in registers, and for results that don't go back in them. It may change all of these.
-        over: ℕ
+        over: ℕ,
     }
 
     // `n` places, from `p` on.
     fn places_from(n: ℕ) → ℕ → List<ℕ> {
         match n {
             0 => λ _ => [],
-            _ + 1 with (rest) => λ p => [p, ..rest(Succ(p))]
+            _ + 1 with (rest) => λ p => [p, ..rest(Succ(p))],
         }
     }
 
     // ## How many words
+
     // A register of 128 bits has this many lanes.
     fn lanes_in(w: Width) → ℕ {
         match w {
             w8 => 16,
             w16 => 8,
             w32 => 4,
-            w64 => 2
+            w64 => 2,
         }
     }
 
@@ -67,16 +69,16 @@ namespace Native {
             thing(_) => 0,
             lanes(n, k) => match k {
                 word(w) => 2 * registers_for(n, w),
-                bit => 2 * registers_for(n, answer_width(n))
+                bit => 2 * registers_for(n, answer_width(n)),
             },
-            _ => 1
+            _ => 1,
         }
     }
 
     fn after_params(us: List<Ty>) → ℕ → ℕ {
         match us {
             [] => λ n => n,
-            [u, .._] with (rest) => λ n => rest(n + words_in(u))
+            [u, .._] with (rest) => λ n => rest(n + words_in(u)),
         }
     }
 
@@ -85,22 +87,22 @@ namespace Native {
             [] => λ _ => [],
             [w, .._] with (rest) => λ k => match k {
                 0 => w,
-                k + 1 => rest(k)
-            }
+                k + 1 => rest(k),
+            },
         }
     }
 
     fn most_words(ways: Ways) → ℕ {
         match ways {
             [] => 0,
-            [w, .._] with (rest) => way(leb(Succ(rest), after_params(w)(0)), after_params(w)(0), rest)
+            [w, .._] with (rest) => way(leb(Succ(rest), after_params(w)(0)), after_params(w)(0), rest),
         }
     }
 
     fn many_ways(ways: Ways) → Bool {
         match ways {
             [_, _, .._] => true,
-            _ => false
+            _ => false,
         }
     }
 
@@ -118,9 +120,12 @@ namespace Native {
     // The one that C uses on Linux and macOS, for this many words of arguments: rdi, rsi,
     // rdx, rcx, r8, r9, and then the stack. C has results in rax and rdx. Ours go on in other
     // registers, and then in the same slots of the caller as the arguments.
-    fn system_v(words: ℕ, ways: Ways) → Convention { Convention::mk([4, 3, 2, 1, 5, 6].append(places_from(sub(words, 6))(15)), result_regs(ways) ++ places_from(results_over(ways))(15), [9, 10, 11, 12, 13, 14], larger_of(sub(words, 6), results_over(ways))) }
+    fn system_v(words: ℕ, ways: Ways) → Convention {
+        Convention::mk([4, 3, 2, 1, 5, 6].append(places_from(sub(words, 6))(15)), result_regs(ways) ++ places_from(results_over(ways))(15), [9, 10, 11, 12, 13, 14], larger_of(sub(words, 6), results_over(ways)))
+    }
 
     // ## Calls
+
     // The arguments in words of their own, one after another.
     fn args_count(f: Routine) → ℕ { after_params(f.params)(0) }
 
@@ -136,7 +141,9 @@ namespace Native {
     fn result_places(v: Convention, ways: Ways) → List<ℕ> { way(many_ways(ways), [0, ..v.results], v.results) }
 
     // There are places for all that the routine takes and gives back.
-    fn fits(v: Convention, f: Routine) → Bool { way(leb(args_count(f), v.args.len()), leb(results_count(f), result_places(v, f.ways).len()), false) }
+    fn fits(v: Convention, f: Routine) → Bool {
+        way(leb(args_count(f), v.args.len()), leb(results_count(f), result_places(v, f.ways).len()), false)
+    }
 
     // The same convention seen by the routine itself, with `n` slots of its own: the return
     // address is above these, and then come the words that the caller has in its first slots.
@@ -146,11 +153,13 @@ namespace Native {
     fn all_inside(n: ℕ, ps: List<ℕ>) → List<ℕ> {
         match ps {
             [] => [],
-            [p, .._] with (rest) => [seen_inside(n, p), ..rest]
+            [p, .._] with (rest) => [seen_inside(n, p), ..rest],
         }
     }
 
-    fn from_inside(n: ℕ, v: Convention) → Convention { Convention::mk(all_inside(n, v.args), all_inside(n, v.results), [15 + n, ..all_inside(n, v.kept)], v.over) }
+    fn from_inside(n: ℕ, v: Convention) → Convention {
+        Convention::mk(all_inside(n, v.args), all_inside(n, v.results), [15 + n, ..all_inside(n, v.kept)], v.over)
+    }
 
     // What a caller has to know of a routine besides its types: the buffers that it may
     // change, and for each way to return, which ones it may give back. The buffers among its
@@ -159,7 +168,7 @@ namespace Native {
     // here is one that it never returns by.
     struct Summary {
         wrote: List<ℕ>,
-        back: ℕ → Option<Homes>
+        back: ℕ → Option<Homes>,
     }
 
     // `areas` has the caller's number for each buffer among the arguments. The numbers below
@@ -168,7 +177,7 @@ namespace Native {
         f: Routine,
         areas: List<ℕ>,
         names: Names,
-        next: ℕ
+        next: ℕ,
     }
 
     // The caller's number for each number that the called routine has.
@@ -179,7 +188,7 @@ namespace Native {
     inductive Step<I, C> {
         simple(i: I),
         call(c: C),
-        address(d, k: ℕ)
+        address(d, k: ℕ),
     }
 
     // What is assumed about the rest of the program. `Runs(c, xs, m)(Q)` says that the call may
@@ -188,7 +197,7 @@ namespace Native {
     struct Calls {
         home: Linear,
         Runs: Call → (ℕ → Bits(64)) → Memory → ((ℕ → Bits(64)) → Memory → Sort) → Sort,
-        weaken: (c: Call) → (xs: ℕ → Bits(64)) → (m: Memory) → (P, Q: (ℕ → Bits(64)) → Memory → Sort) → ((ys: ℕ → Bits(64)) → (m': Memory) → P(ys)(m') → Q(ys)(m')) → Runs(c, xs, m)(P) → Runs(c, xs, m)(Q)
+        weaken: (c: Call) → (xs: ℕ → Bits(64)) → (m: Memory) → (P, Q: (ℕ → Bits(64)) → Memory → Sort) → ((ys: ℕ → Bits(64)) → (m': Memory) → P(ys)(m') → Q(ys)(m')) → Runs(c, xs, m)(P) → Runs(c, xs, m)(Q),
     }
 
     // The constant that is `k` bytes after the first one.

@@ -11,23 +11,31 @@ import std::data::list::list;
 import std::data::list::total;
 
 namespace Native {
-    theorem foldr_put<A>(op: A → A → A, laws: CommMonoid<A>(op), xs: List<A>, s, a: A): xs.foldr(op, op(s, a)) = op(a, xs.foldr(op, s)) {
+    theorem foldr_put<A>(
+        op: A → A → A,
+        laws: CommMonoid<A>(op),
+        xs: List<A>, s, a: A,
+    ): xs.foldr(op, op(s, a)) = op(a, xs.foldr(op, s)) {
         match xs {
             [] => laws.laws.comm(s, a),
             [x, ..xs] with (rest) => {
                 let m := laws.laws.monoid;
                 calc {
                     op(x, xs.foldr(op, op(s, a))) = op(x, op(a, xs.foldr(op, s))) := cong_fn(op(x), rest),
-                    = op(op(x, a), xs.foldr(op, s)) := m.assoc(x, a, _).symm,
-                    = op(op(a, x), xs.foldr(op, s)) := by rw(laws.laws.comm(x, a)),
-                    = op(a, op(x, xs.foldr(op, s))) := m.assoc(a, x, _),
+                    _ = op(op(x, a), xs.foldr(op, s)) := m.assoc(x, a, _).symm,
+                    _ = op(op(a, x), xs.foldr(op, s)) := by rw(laws.laws.comm(x, a)),
+                    _ = op(a, op(x, xs.foldr(op, s))) := m.assoc(a, x, _),
                 }
-            }
+            },
         }
     }
 
     // The reader finds `laws` as an instance. Without one, it says so.
-    theorem foldr_loops<A>(op: A → A → A, inst laws: CommMonoid<A>(op), xs: List<A>, s: A): xs.foldr(op, s) = Loop::each(λ a s => op(s, a)).run((xs, s)) {
+    theorem foldr_loops<A>(
+        op: A → A → A,
+        inst laws: CommMonoid<A>(op),
+        xs: List<A>, s: A,
+    ): xs.foldr(op, s) = Loop::each(λ a s => op(s, a)).run((xs, s)) {
         Loop::each_same(Loop::each(λ a s => op(s, a)), Refl(), λ rest s => rest.foldr(op, s), λ a rest s => foldr_put(op, laws, rest, s, a), xs, s).symm
     }
 

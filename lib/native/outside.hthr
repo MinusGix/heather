@@ -21,7 +21,7 @@ namespace Native {
         disk,
         clock,
         // The memory that Linux has given since the start.
-        memory
+        memory,
     }
 
     namespace Lent {
@@ -32,7 +32,7 @@ namespace Native {
                 errors => 2,
                 disk => 3,
                 clock => 4,
-                memory => 5
+                memory => 5,
             }
         }
 
@@ -41,28 +41,28 @@ namespace Native {
             match a {
                 output => match b {
                     output => Some(Refl()),
-                    _ => None
+                    _ => None,
                 },
                 input => match b {
                     input => Some(Refl()),
-                    _ => None
+                    _ => None,
                 },
                 errors => match b {
                     errors => Some(Refl()),
-                    _ => None
+                    _ => None,
                 },
                 disk => match b {
                     disk => Some(Refl()),
-                    _ => None
+                    _ => None,
                 },
                 clock => match b {
                     clock => Some(Refl()),
-                    _ => None
+                    _ => None,
                 },
                 memory => match b {
                     memory => Some(Refl()),
-                    _ => None
-                }
+                    _ => None,
+                },
             }
         }
 
@@ -73,7 +73,7 @@ namespace Native {
                 errors => Refl(),
                 disk => Refl(),
                 clock => Refl(),
-                memory => Refl()
+                memory => Refl(),
             }
         }
     }
@@ -82,7 +82,7 @@ namespace Native {
     fn Lent::Val(k: Lent) → Sort {
         match k {
             memory => Space,
-            _ => Thing
+            _ => Thing,
         }
     }
 
@@ -90,7 +90,7 @@ namespace Native {
     fn Lent::thing(k: Lent) → k.Val() → Thing {
         match k {
             memory => λ v => v.linux,
-            _ => λ v => v
+            _ => λ v => v,
         }
     }
 
@@ -98,11 +98,12 @@ namespace Native {
     fn Lent::at_first(k: Lent) → Thing → k.Val() {
         match k {
             memory => λ t => Space::mk([], t),
-            _ => λ t => t
+            _ => λ t => t,
         }
     }
 
     // ## Numbers
+
     // The compiler gives everything that can change a number, so that it can tell an old value
     // from the last one. 0 is for the constants of the program, and then come the things. They
     // are the same ones for all routines. Each routine numbers its buffers after them.
@@ -117,7 +118,7 @@ namespace Native {
             errors => by omega,
             disk => by omega,
             clock => by omega,
-            memory => by omega
+            memory => by omega,
         }
     }
 }

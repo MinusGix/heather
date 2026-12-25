@@ -46,25 +46,44 @@ fn EmittedExecutes<M>(data: ByteReadAccess<M>, emitted: EmittedInstruction, befo
         EmitIndexedByteLoad(load) => ∃ byte: BitVec(8), IndexedByteLoadStep<M>(data, load, byte, before, after),
         EmitHalfLoad(load) => ∃ half: BitVec(16), HalfLoadStep<M>(data, load, half, before, after),
         EmitDwordLoad(load) => ∃ dword: BitVec(32), DwordLoadStep<M>(data, load, dword, before, after),
-        EmitShort(control) => control.reads_defined(before.flags.defined) ∧ after = execute_short_control(control, before),
-        EmitNear(control) => control.reads_defined(before.flags.defined) ∧ after = execute_near_control(control, before),
+        EmitShort(control) =>
+            control.reads_defined(before.flags.defined) ∧ after = execute_short_control(control, before),
+        EmitNear(control) =>
+            control.reads_defined(before.flags.defined) ∧ after = execute_near_control(control, before),
         EmitMemory(form) => ∃ byte: BitVec(8), MemoryStep<M>(data, form, byte, before, after),
     }
 }
 
-fn FetchedStep<M>(fetch: X86FetchAccess<M>, data: ByteReadAccess<M>, before, after: MachineState<M>) → Sort { ∃ emitted: EmittedInstruction, X86FetchedFrom<M>(fetch, before.memory, X86InstructionBytes::mk(before.rip, emitted_bytes(emitted))) ∧ EmittedExecutes(data, emitted, before, after) }
+fn FetchedStep<M>(fetch: X86FetchAccess<M>, data: ByteReadAccess<M>, before, after: MachineState<M>) → Sort {
+    ∃ emitted: EmittedInstruction, X86FetchedFrom<M>(fetch, before.memory, X86InstructionBytes::mk(before.rip, emitted_bytes(emitted))) ∧ EmittedExecutes(data, emitted, before, after)
+}
 
-fn FetchedRuns<M>(fetch: X86FetchAccess<M>, data: ByteReadAccess<M>, n: ℕ) → MachineState<M> → MachineState<M> → Sort { StarN(λ(before, after: MachineState<M>) => FetchedStep(fetch, data, before, after), n) }
+fn FetchedRuns<M>(fetch: X86FetchAccess<M>, data: ByteReadAccess<M>, n: ℕ) → MachineState<M> → MachineState<M> → Sort {
+    StarN(λ(before, after: MachineState<M>) => FetchedStep(fetch, data, before, after), n)
+}
 
-fn FetchedSteps<M>(fetch: X86FetchAccess<M>, data: ByteReadAccess<M>, before, after: MachineState<M>) → Sort { Star(λ(s, t: MachineState<M>) => FetchedStep(fetch, data, s, t), before, after) }
+fn FetchedSteps<M>(fetch: X86FetchAccess<M>, data: ByteReadAccess<M>, before, after: MachineState<M>) → Sort {
+    Star(λ(s, t: MachineState<M>) => FetchedStep(fetch, data, s, t), before, after)
+}
 
-theorem fetched_steps_refl<M>(fetch: X86FetchAccess<M>, data: ByteReadAccess<M>, state: MachineState<M>): FetchedSteps(fetch, data, state, state) { Star::refl(λ(s, t: MachineState<M>) => FetchedStep(fetch, data, s, t), state) }
+theorem fetched_steps_refl<M>(
+    fetch: X86FetchAccess<M>, data: ByteReadAccess<M>, state: MachineState<M>,
+): FetchedSteps(fetch, data, state, state) {
+    Star::refl(λ(s, t: MachineState<M>) => FetchedStep(fetch, data, s, t), state)
+}
 
-theorem fetched_steps_cons<M>(fetch: X86FetchAccess<M>, data: ByteReadAccess<M>, before, middle, after: MachineState<M>, step: FetchedStep(fetch, data, before, middle), rest: FetchedSteps(fetch, data, middle, after)): FetchedSteps(fetch, data, before, after) { Star::cons(λ(s, t: MachineState<M>) => FetchedStep(fetch, data, s, t), before, middle, after, step, rest) }
+theorem fetched_steps_cons<M>(
+    fetch: X86FetchAccess<M>, data: ByteReadAccess<M>, before, middle, after: MachineState<M>,
+    step: FetchedStep(fetch, data, before, middle),
+    rest: FetchedSteps(fetch, data, middle, after),
+): FetchedSteps(fetch, data, before, after) {
+    Star::cons(λ(s, t: MachineState<M>) => FetchedStep(fetch, data, s, t), before, middle, after, step, rest)
+}
 
 fn CodeResident<M>(fetch: X86FetchAccess<M>, memory: M, bytes: List<BitVec(8)>, start: BitVec(64)) → Sort {
     match bytes generalizing (start) {
         [] => Unit,
-        [b, ..rest] with (ih) => fetch.executable(memory, start) ∧ fetch.read_byte(memory, start) = Some(b) ∧ start.carry_add_bit(BitVec::ofNat(1)) = false ∧ ih(advance_rip(start, 1)),
+        [b, ..rest] with (ih) =>
+            fetch.executable(memory, start) ∧ fetch.read_byte(memory, start) = Some(b) ∧ start.carry_add_bit(BitVec::ofNat(1)) = false ∧ ih(advance_rip(start, 1)),
     }
 }

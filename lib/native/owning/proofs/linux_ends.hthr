@@ -7,6 +7,7 @@ namespace Native {
     namespace Owning {
         namespace InHeap {
             // # Where everything is
+
             // What a program starts with: `front` comes first, such as a page for its input or the arguments of the command line. Then come
             // the things that it is lent, and of these the memory is the first one. `main` gets all of it but the memory. `f` is how many
             // values `front` has, and `k` the number of things.
@@ -20,7 +21,7 @@ namespace Native {
             // In front there is no thing and no block.
             struct Bare(front: List<Ty>) {
                 things: things_of(front) = [],
-                blocks: some_block(front) = false
+                blocks: some_block(front) = false,
             }
 
             theorem things_behind(us, vs: List<Ty>): things_of(us ++ vs) = things_of(us) ++ things_of(vs) {
@@ -29,21 +30,25 @@ namespace Native {
                     [u, .._] with (ih) => match u {
                         thing(k) => mapped(λ(ks: List<Lent>) => [k, ..ks], ih),
                         _ => ih,
-                    }
+                    },
                 }
             }
 
-            theorem blocks_behind(us, vs: List<Ty>, none: some_block(vs) = false): some_block(us) = false → some_block(us ++ vs) = false {
+            theorem blocks_behind(us, vs: List<Ty>, none: some_block(vs) = false):
+                some_block(us) = false → some_block(us ++ vs) = false
+            {
                 match us {
                     [] => λ _ => none,
                     [u, .._] with (ih) => λ no => {
                         let b := both_false(_, _, no);
-                        (mapped(λ(b: Bool) => is_block(u).or(b), ih(b.snd))).trans(mapped(λ(b: Bool) => b.or(false), b.fst))
-                    }
+                        mapped(λ(b: Bool) => is_block(u).or(b), ih(b.snd)).trans(mapped(λ(b: Bool) => b.or(false), b.fst))
+                    },
                 }
             }
 
-            theorem listed_joined(us, ps: List<Ty>, w: Vals(ps)): ∀ v: Vals(us), listed(us ++ ps)(joined(us, ps)(v, w)) = listed(us)(v) ++ listed(ps)(w) {
+            theorem listed_joined(us, ps: List<Ty>, w: Vals(ps)):
+                ∀ v: Vals(us), listed(us ++ ps)(joined(us, ps)(v, w)) = listed(us)(v) ++ listed(ps)(w)
+            {
                 match us {
                     [] => λ _ => Refl(),
                     [u, .._] with (ih) => λ v => mapped(λ(vs: List<Value>) => [Value::mk(u, v.fst), ..vs], ih(v.snd)),
@@ -62,7 +67,9 @@ namespace Native {
             }
 
             // The code. `f` is the new `main`, and it gets the values `p`, n and `ins`.
-            fn on_linux_raw(f: Native::Routine, us, ws: List<Ty>, p: ℕ, ins: List<ℕ>, n: ℕ, did, ran: Raw) → Raw { Raw::set(Native::Op::word(Width::w64, 0), [], Raw::block(us, Raw::block(ws, Raw::call(f, [p, n, ..ins], [0, 1]), did), ran)) }
+            fn on_linux_raw(f: Native::Routine, us, ws: List<Ty>, p: ℕ, ins: List<ℕ>, n: ℕ, did, ran: Raw) → Raw {
+                Raw::set(Native::Op::word(Width::w64, 0), [], Raw::block(us, Raw::block(ws, Raw::call(f, [p, n, ..ins], [0, 1]), did), ran))
+            }
 
             fn no_words_yet → Value { Value::mk(Ty::word(Width::w64), (0: u64)) }
 
@@ -70,17 +77,35 @@ namespace Native {
             struct Given_there(t: Table<Value>, n, p: ℕ, ins: List<ℕ>, mem: Value, vs: List<Value>) {
                 size: t.size = n,
                 memory: t.get(p) = Some(mem),
-                others: vals_at(t, ins) = Some(vs)
+                others: vals_at(t, ins) = Some(vs),
             }
 
-            theorem on_linux_args({ t: Table<Value> }, { n, p: ℕ }, { ins: List<ℕ> }, { mem: Value }, { vs: List<Value> }, h: Given_there(t, n, p, ins, mem, vs)): vals_at(t.push(no_words_yet), [p, n, ..ins]) = Some([mem, no_words_yet, ..vs]) {
+            theorem on_linux_args(
+                { t: Table<Value> }, { n, p: ℕ }, { ins: List<ℕ> }, { mem: Value }, { vs: List<Value> },
+                h: Given_there(t, n, p, ins, mem, vs),
+            ): vals_at(t.push(no_words_yet), [p, n, ..ins]) = Some([mem, no_words_yet, ..vs]) {
                 let g := grows_one(t, no_words_yet);
-                have zero: t.push(no_words_yet).get(n) = Some(no_words_yet) := (mapped(t.push(no_words_yet).get(), h.size.symm)).trans(Table::get_newest(t, no_words_yet));
+                have zero: t.push(no_words_yet).get(n) = Some(no_words_yet) :=
+                    mapped(t.push(no_words_yet).get(), h.size.symm).trans(Table::get_newest(t, no_words_yet));
                 vals_cons(g(p, _, h.memory), vals_cons(zero, vals_grow(g, ins)(vs, h.others)))
             }
 
             // `main` came back with the status and the things `ts`.
-            fn did_on_ends(D: Does, { t: Table<Value> }, { n, p: ℕ }, { ins: List<ℕ> }, { mem: Value }, { vs: List<Value> }, h: Given_there(t, n, p, ins, mem, vs), f: Native::Routine, us, ws: List<Ty>, ran: Raw, after, long, status: Value, ts: List<Value>, does_: Does_so(D, f, [mem, no_words_yet, ..vs], 0, [after, long, status, ..ts])) → Ends(D, on_linux_raw(f, us, ws, p, ins, n, did_on(n, ts.len()), ran), t, λ j zs => (j = 0) × (zs = [status, after, ..ts])) {
+            fn did_on_ends(
+                D: Does,
+                { t: Table<Value> },
+                { n, p: ℕ },
+                { ins: List<ℕ> },
+                { mem: Value },
+                { vs: List<Value> },
+                h: Given_there(t, n, p, ins, mem, vs),
+                f: Native::Routine,
+                us, ws: List<Ty>,
+                ran: Raw,
+                after, long, status: Value,
+                ts: List<Value>,
+                does_: Does_so(D, f, [mem, no_words_yet, ..vs], 0, [after, long, status, ..ts]),
+            ) → Ends(D, on_linux_raw(f, us, ws, p, ins, n, did_on(n, ts.len()), ran), t, λ j zs => (j = 0) × (zs = [status, after, ..ts])) {
                 let t1 := t.push(no_words_yet);
                 let t2 := t1.push(after);
                 let t3 := t2.push(long);
@@ -90,14 +115,35 @@ namespace Native {
                 have s3: t3.size = n + 3 := and_one(2, s2);
                 have s4: t4.size = n + 4 := and_one(3, s3);
                 let u := Table::push_all(ts)(t4);
-                have status_there: u.get(n + 3) = Some(status) := grows_all(ts)(t4)(n + 3, _, (mapped(t4.get(), s3.symm)).trans(Table::get_newest(t3, status)));
-                have after_there: u.get(n + 1) = Some(after) := grows_all(ts)(t4)(n + 1, _, grows_one(t3, status)(n + 1, _, grows_one(t2, long)(n + 1, _, (mapped(t2.get(), s1.symm)).trans(Table::get_newest(t1, after)))));
-                have things: vals_at(u, Outline::from_on(n + 4, ts.len())) = Some(ts) := (mapped(λ(a: ℕ) => vals_at(u, Outline::from_on(a, ts.len())), s4.symm)).trans(newest_all(ts)(t4));
+                have status_there: u.get(n + 3) = Some(status) :=
+                    grows_all(ts)(t4)(n + 3, _, mapped(t4.get(), s3.symm).trans(Table::get_newest(t3, status)));
+                have after_there: u.get(n + 1) = Some(after) :=
+                    grows_all(ts)(t4)(n + 1, _, grows_one(t3, status)(n + 1, _, grows_one(t2, long)(n + 1, _, mapped(t2.get(), s1.symm).trans(Table::get_newest(t1, after)))));
+                have things: vals_at(u, Outline::from_on(n + 4, ts.len())) = Some(ts) :=
+                    mapped(λ(a: ℕ) => vals_at(u, Outline::from_on(a, ts.len())), s4.symm).trans(newest_all(ts)(t4));
                 ends_set(D, Native::Op::word(Width::w64, 0), [], (), Refl(), (), ends_block(D, us, ends_block(D, ws, ends_call(D, f, _, [0, 1], _, on_linux_args(h), 0, 0, _, does_, Refl(), ends_jump(D, 1, _, _, vals_cons(status_there, vals_cons(after_there, things)), (Refl(), Refl()))))))
             }
 
             // It ran out. `e` are the errors then, and `out_of_memory` returned `bad` and `e2`.
-            fn ran_on_ends(D: Does, { t: Table<Value> }, { n, p: ℕ }, { ins: List<ℕ> }, { mem: Value }, { vs: List<Value> }, h: Given_there(t, n, p, ins, mem, vs), f: Native::Routine, us, ws: List<Ty>, did: Raw, after, long: Value, ts: List<Value>, at_: ℕ, e, e2, bad: Value, there: ts.get(at_) = Some(e), does_: Does_so(D, f, [mem, no_words_yet, ..vs], 1, [after, long, ..ts]), writes: Does_so(D, Errors::out_of_memory::native.routine, [e], 0, [bad, e2])) → Ends(D, on_linux_raw(f, us, ws, p, ins, n, did, ran_on(n, ts.len(), at_)), t, λ j zs => (j = 0) × (zs = [bad, after, ..ts.replace(at_, e2)])) {
+            fn ran_on_ends(
+                D: Does,
+                { t: Table<Value> },
+                { n, p: ℕ },
+                { ins: List<ℕ> },
+                { mem: Value },
+                { vs: List<Value> },
+                h: Given_there(t, n, p, ins, mem, vs),
+                f: Native::Routine,
+                us, ws: List<Ty>,
+                did: Raw,
+                after, long: Value,
+                ts: List<Value>,
+                at_: ℕ,
+                e, e2, bad: Value,
+                there: ts.get(at_) = Some(e),
+                does_: Does_so(D, f, [mem, no_words_yet, ..vs], 1, [after, long, ..ts]),
+                writes: Does_so(D, Errors::out_of_memory::native.routine, [e], 0, [bad, e2]),
+            ) → Ends(D, on_linux_raw(f, us, ws, p, ins, n, did, ran_on(n, ts.len(), at_)), t, λ j zs => (j = 0) × (zs = [bad, after, ..ts.replace(at_, e2)])) {
                 let k := ts.len();
                 let m := n + 3 + k;
                 let t1 := t.push(no_words_yet);
@@ -110,18 +156,24 @@ namespace Native {
                 let u4 := u.push(bad);
                 let u5 := u4.push(e2);
                 let xs := Outline::from_on(n + 3, k);
-                have su: u.size = m := (size_all(ts)(t3)).trans(mapped(λ(a: ℕ) => a + k, s3));
+                have su: u.size = m := size_all(ts)(t3).trans(mapped(λ(a: ℕ) => a + k, s3));
                 have s4: u4.size = m + 1 := mapped(λ(k: ℕ) => k + 1, su);
-                have after_there: u.get(n + 1) = Some(after) := grows_all(ts)(t3)(n + 1, _, grows_one(t2, long)(n + 1, _, (mapped(t2.get(), s1.symm)).trans(Table::get_newest(t1, after))));
-                have things: vals_at(u, xs) = Some(ts) := (mapped(λ(a: ℕ) => vals_at(u, Outline::from_on(a, k)), s3.symm)).trans(newest_all(ts)(t3));
+                have after_there: u.get(n + 1) = Some(after) :=
+                    grows_all(ts)(t3)(n + 1, _, grows_one(t2, long)(n + 1, _, mapped(t2.get(), s1.symm).trans(Table::get_newest(t1, after))));
+                have things: vals_at(u, xs) = Some(ts) :=
+                    mapped(λ(a: ℕ) => vals_at(u, Outline::from_on(a, k)), s3.symm).trans(newest_all(ts)(t3));
                 have low: at_ < k := nth_some_below(ts, at_, e, there);
-                have e_there: u.get(n + 3 + at_) = Some(e) := value_at(u, xs)(ts, things, at_, e, n + 3 + at_, there, nth_from(k)(n + 3, at_, low));
-                have e2_there: u5.get(m + 1) = Some(e2) := (mapped(u5.get(), s4.symm)).trans(Table::get_newest(u4, e2));
-                have bad_there: u5.get(m) = Some(bad) := grows_one(u4, e2)(m, bad, (mapped(u4.get(), su.symm)).trans(Table::get_newest(u, bad)));
+                have e_there: u.get(n + 3 + at_) = Some(e) :=
+                    value_at(u, xs)(ts, things, at_, e, n + 3 + at_, there, nth_from(k)(n + 3, at_, low));
+                have e2_there: u5.get(m + 1) = Some(e2) := mapped(u5.get(), s4.symm).trans(Table::get_newest(u4, e2));
+                have bad_there: u5.get(m) = Some(bad) :=
+                    grows_one(u4, e2)(m, bad, mapped(u4.get(), su.symm).trans(Table::get_newest(u, bad)));
                 have later: Grows(u, u5) := λ x y is => grows_one(u4, e2)(x, y, grows_one(u, bad)(x, y, is));
-                have back: vals_at(u5, xs.replace(at_, m + 1)) = Some(ts.replace(at_, e2)) := values_replaced(u5, m + 1, e2, e2_there, xs)(ts, at_, vals_grow(later, xs)(ts, things));
-                let Q := λ(j: ℕ)(zs: List<Value>) => (j = 0) × (zs = [bad, after, ..ts.replace(at_, e2)]);
-                let last: Ends(D, Raw::jump(0, [m, n + 1, ..xs.replace(at_, m + 1)]), u5, Q) := ends_jump(D, 0, _, _, vals_cons(bad_there, vals_cons(later(n + 1, _, after_there), back)), (Refl(), Refl()));
+                have back: vals_at(u5, xs.replace(at_, m + 1)) = Some(ts.replace(at_, e2)) :=
+                    values_replaced(u5, m + 1, e2, e2_there, xs)(ts, at_, vals_grow(later, xs)(ts, things));
+                let Q := λ(j: ℕ) (zs: List<Value>) => (j = 0) × (zs = [bad, after, ..ts.replace(at_, e2)]);
+                let last: Ends(D, Raw::jump(0, [m, n + 1, ..xs.replace(at_, m + 1)]), u5, Q) :=
+                    ends_jump(D, 0, _, _, vals_cons(bad_there, vals_cons(later(n + 1, _, after_there), back)), (Refl(), Refl()));
                 ends_set(D, Native::Op::word(Width::w64, 0), [], (), Refl(), (), ends_block(D, us, ends_block(D, ws, ends_call(D, f, _, [0, 1], _, on_linux_args(h), 1, 1, _, does_, Refl(), ends_block(D, [Ty::word(Width::w8), Ty::thing(Lent::errors)], ends_call(D, Errors::out_of_memory::native.routine, [n + 3 + at_], [0], [e], vals_cons(e_there, Refl()), 0, 0, [bad, e2], writes, Refl(), last))))))
             }
         }

@@ -54,18 +54,23 @@ namespace VmxGuest {
     }
 
     // The register of the virtual APIC behind an MSR. SDM 3C 32.5.
-    fn apicOffset(g: VmxGuest, index: Bits(32)) → Option<ℕ> { if g.vmcs.has(VmxControl::x2apicMode) && ApicMsr::inRange(index) { Some(VirtualApic::ofMsr(index)) } else { None } }
+    fn apicOffset(g: VmxGuest, index: Bits(32)) → Option<ℕ> {
+        if g.vmcs.has(VmxControl::x2apicMode) && ApicMsr::inRange(index) { Some(VirtualApic::ofMsr(index)) } else { None }
+    }
 
     // The bits that a write may set, and its effect.
     fn apicWrites(g: VmxGuest, v: Bits(64)) → List<ℕ × Bits(64) × Sem(VmxGuest)> {
-        let toSelf := if beq(v.field(4, 4), 0) { Sem::pure(g.owing(VmxExit::apicWrite, VirtualApic::selfIpi)) } else { g.virtualizeSelfIpi(v.slice(0, 8)) };
+        let toSelf :=
+            if beq(v.field(4, 4), 0) { Sem::pure(g.owing(VmxExit::apicWrite, VirtualApic::selfIpi)) } else { g.virtualizeSelfIpi(v.slice(0, 8)) };
         {
             let toOther := g.sendToOther(false, v.slice(0, 32), v.field(32, 32));
             [(VirtualApic::tpr, (bv(0xFF, 64), g.virtualizeTpr())), ..if g.delivers() { [(VirtualApic::eoi, (bv(0, 64), g.virtualizeEoi())), (VirtualApic::selfIpi, (bv(0xFF, 64), toSelf))] } else { [] }] ++ (if g.vmcs.has(VmxControl::ipiVirtualization) { [(VirtualApic::icrLow, (ApicMsr::icrBits, toOther))] } else { [] })
         }
     }
 
-    fn readOwnMsr(g: VmxGuest, index: Bits(32)) → Sem(Bits(64)) { if beq(index, TscMsr::tsc.index()) { g.tscMsr() } else if g.vmcs.shadowsMsr(index) { Sem::pure(g.vmcs.get(Vmcs::specCtrlShadow)) } else { Msr::ofIndex(index).read() } }
+    fn readOwnMsr(g: VmxGuest, index: Bits(32)) → Sem(Bits(64)) {
+        if beq(index, TscMsr::tsc.index()) { g.tscMsr() } else if g.vmcs.shadowsMsr(index) { Sem::pure(g.vmcs.get(Vmcs::specCtrlShadow)) } else { Msr::ofIndex(index).read() }
+    }
 
     // Under interrupt delivery, a read of the virtual PPR gives `priority`, usually without the four
     // bytes above it.
@@ -77,7 +82,7 @@ namespace VmxGuest {
                 let level := Bits::zext(64, g.priority);
                 if bne(offset, VirtualApic::ppr) || (! g.delivers()) { Sem::pure(x) } else { Sem::pure(if (<- Sem::shows(Choice::virtualPprInPage)) { (x & Masks::high32) | level } else { level }) }
             },
-            None => g.readOwnMsr(index)
+            None => g.readOwnMsr(index),
         }
     }
 
@@ -87,7 +92,9 @@ namespace VmxGuest {
         if g.vmcs.shadowsMsr(index) {
             <- msr.write(Words::selectBits(g.vmcs.get(Vmcs::specCtrlMask), (<- msr.read()), v));
             g.setField(Vmcs::specCtrlShadow, v)
-        } else { Sem::when(bne(index.toNat(), IntelMsr::biosUpdateTrigger), VmxGuest::keepingTimer(msr.write(v))) }
+        } else {
+            Sem::when(bne(index.toNat(), IntelMsr::biosUpdateTrigger), VmxGuest::keepingTimer(msr.write(v)))
+        }
     }
 
     fn writeMsr(g: VmxGuest, index: Bits(32), v: Bits(64)) → Sem(Unit) {
@@ -99,7 +106,7 @@ namespace VmxGuest {
                     x.snd.snd
                 })
             },
-            None => g.writeOwnMsr(index, v)
+            None => g.writeOwnMsr(index, v),
         }
     }
 
@@ -107,31 +114,41 @@ namespace VmxGuest {
     fn msrExits(g: VmxGuest, first: ℕ, index: Bits(32)) → Sem(Bool) {
         match Option::filter(λ _ => g.vmcs.has(VmxControl::useMsrBitmaps), Virt::msrPlace([0, 0xC0000000], index)) {
             Some(k) => Virt::mapBit(g.vmcs.get(Vmcs::msrBitmaps), first + k),
-            None => Sem::pure(true)
+            None => Sem::pure(true),
         }
     }
 
-    fn readOrExit(g: VmxGuest, code: ℕ, x: ExitReport, index: Bits(32)) → Sem(Bits(64)) { if (<- g.msrExits(0, index)) { VmxGuest::exitWith(code, x) } else { g.readMsr(index) } }
+    fn readOrExit(g: VmxGuest, code: ℕ, x: ExitReport, index: Bits(32)) → Sem(Bits(64)) {
+        if (<- g.msrExits(0, index)) { VmxGuest::exitWith(code, x) } else { g.readMsr(index) }
+    }
 
-    fn exitOnWrite(g: VmxGuest, code: ℕ, x: ExitReport, index: Bits(32)) → Sem(Unit) { Sem::when((<- g.msrExits(0x4000, index)), VmxGuest::exitWith(code, x)) }
+    fn exitOnWrite(g: VmxGuest, code: ℕ, x: ExitReport, index: Bits(32)) → Sem(Unit) {
+        Sem::when((<- g.msrExits(0x4000, index)), VmxGuest::exitWith(code, x))
+    }
 
     fn writeOrExit(g: VmxGuest, code: ℕ, x: ExitReport, index: Bits(32), v: Bits(64)) → Sem(Unit) {
         <- g.exitOnWrite(code, x, index);
         g.writeMsr(index, v)
     }
 
-    fn namedMsr(index: Bits(32), data: Gpr) → ExitReport { ExitReport::value(Bits::zext(64, index)).adding(OperandInfo::register(InfoField::reg1, data)) }
+    fn namedMsr(index: Bits(32), data: Gpr) → ExitReport {
+        ExitReport::value(Bits::zext(64, index)).adding(OperandInfo::register(InfoField::reg1, data))
+    }
 
     // The length of these instructions is not promised.
-    fn listReport(index: Bits(32), details: VmcsFields) → Sem(ExitReport) { Sem::pure(ExitReport(qualification = Bits::zext(64, index), linear = None, info = [], details = [(Vmcs::instructionLength, (<- Masks::anyWithin(Masks::bitsBelow(32)))), ..details])) }
+    fn listReport(index: Bits(32), details: VmcsFields) → Sem(ExitReport) {
+        Sem::pure(ExitReport(qualification = Bits::zext(64, index), linear = None, info = [], details = [(Vmcs::instructionLength, (<- Masks::anyWithin(Masks::bitsBelow(32)))), ..details]))
+    }
 
-    fn readListed(g: VmxGuest, index: Bits(32)) → Sem(Bits(64)) { g.readOrExit(VmxExit::rdmsrlist, (<- listReport(index, [])), index) }
+    fn readListed(g: VmxGuest, index: Bits(32)) → Sem(Bits(64)) {
+        g.readOrExit(VmxExit::rdmsrlist, (<- listReport(index, [])), index)
+    }
 
     // The guest as the earlier items of an MSR list left it.
     fn latest(g: VmxGuest) → Sem(VmxGuest) {
         match (<- Sem::regs).virt.mode {
             vmxGuest(x) => Sem::pure(x),
-            _ => Sem::pure(g)
+            _ => Sem::pure(g),
         }
     }
 
@@ -142,7 +159,9 @@ namespace VmxGuest {
         Fault::stuckUnless((<- g.latest()).trapExit.isNone())
     }
 
-    fn requireBitmaps(g: VmxGuest, code: ℕ) → Sem(Unit) { Sem::when(! g.vmcs.has(VmxControl::useMsrBitmaps), { VmxGuest::exitWith(code, (<- listReport(bv(0, 32), []))) }) }
+    fn requireBitmaps(g: VmxGuest, code: ℕ) → Sem(Unit) {
+        Sem::when(! g.vmcs.has(VmxControl::useMsrBitmaps), { VmxGuest::exitWith(code, (<- listReport(bv(0, 32), []))) })
+    }
 
     fn readUserMsr(g: VmxGuest, dst: Gpr, operand: RegImm(Size::b64)) → Sem(Unit) {
         let index <- SystemInstr::userMsr(operand, false);

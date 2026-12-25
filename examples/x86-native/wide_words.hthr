@@ -10,7 +10,10 @@ runtime fn nine(a, b, c, d, e, f, g, h, i: BitVec(64)) → BitVec(64) {
     mix_nine(a, b, c, d, e, f, g, i, h).add(i)
 }
 
-record Mixed { value: u64, last: u64 }
+record Mixed {
+    value: u64,
+    last: u64,
+}
 
 // All nine inputs cross the private frame. Keep the last stack word
 // live across a call and return it in the second result register.

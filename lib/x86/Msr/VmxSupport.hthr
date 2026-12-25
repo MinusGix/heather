@@ -22,13 +22,17 @@ import x86::Init::Basic::{ List::map };
 // The bits that must be set, and those that may be.
 record AllowedBits {
     required: Bits(64),
-    allowed: Bits(64)
+    allowed: Bits(64),
 }
 
 namespace AllowedBits {
-    fn ofHalves(x: Bits(64)) → AllowedBits { AllowedBits(required = x & (Masks::high32.complement()), allowed = x >> 32) }
+    fn ofHalves(x: Bits(64)) → AllowedBits {
+        AllowedBits(required = x & (Masks::high32.complement()), allowed = x >> 32)
+    }
 
-    fn admits(s: AllowedBits, checked, v: Bits(64)) → Bool { beq(((s.required & (v.complement())) | (v & (s.allowed.complement()))) & checked, bv(0, 64)) }
+    fn admits(s: AllowedBits, checked, v: Bits(64)) → Bool {
+        beq(((s.required & (v.complement())) | (v & (s.allowed.complement()))) & checked, bv(0, 64))
+    }
 }
 
 // A field with default1 controls. `msr` reports them all as required, and `trueMsr` only those
@@ -37,11 +41,13 @@ record Default1Field {
     field: ℕ,
     msr: ℕ,
     trueMsr: ℕ,
-    default1: Bits(64)
+    default1: Bits(64),
 }
 
 namespace Default1Field {
-    fn all → List<Default1Field> { [Default1Field(field = Vmcs::pinControls, msr = 0x481, trueMsr = 0x48D, default1 = bv(0x16, 64)), Default1Field(field = Vmcs::primaryControls, msr = 0x482, trueMsr = 0x48E, default1 = bv(0x401E172, 64)), Default1Field(field = Vmcs::exitControls, msr = 0x483, trueMsr = 0x48F, default1 = bv(0x36DFF, 64)), Default1Field(field = Vmcs::entryControls, msr = 0x484, trueMsr = 0x490, default1 = bv(0x11FF, 64))] }
+    fn all → List<Default1Field> {
+        [Default1Field(field = Vmcs::pinControls, msr = 0x481, trueMsr = 0x48D, default1 = bv(0x16, 64)), Default1Field(field = Vmcs::primaryControls, msr = 0x482, trueMsr = 0x48E, default1 = bv(0x401E172, 64)), Default1Field(field = Vmcs::exitControls, msr = 0x483, trueMsr = 0x48F, default1 = bv(0x36DFF, 64)), Default1Field(field = Vmcs::entryControls, msr = 0x484, trueMsr = 0x490, default1 = bv(0x11FF, 64))]
+    }
 }
 
 namespace VmxMsr {
@@ -68,7 +74,9 @@ namespace VmxMsr {
     fn secondaryExit → ℕ { 0x493 }
 
     // Each exists if the processor allows one of the controls.
-    fn optional → List<ℕ × List<VmxControl>> { [(secondary, [VmxControl::secondary]), (eptVpid, [VmxControl::ept, VmxControl::enableVpid]), (functions, [VmxControl::functions]), (tertiary, [VmxControl::tertiary]), (secondaryExit, [VmxControl::secondaryExit])] }
+    fn optional → List<ℕ × List<VmxControl>> {
+        [(secondary, [VmxControl::secondary]), (eptVpid, [VmxControl::ept, VmxControl::enableVpid]), (functions, [VmxControl::functions]), (tertiary, [VmxControl::tertiary]), (secondaryExit, [VmxControl::secondaryExit])]
+    }
 }
 
 namespace VmxSupport {
@@ -76,9 +84,13 @@ namespace VmxSupport {
 
     fn misc(x: VmxSupport) → Bits(64) { x.capability(VmxMsr::misc) }
 
-    fn cr0(x: VmxSupport) → AllowedBits { AllowedBits(required = x.capability(VmxMsr::cr0Fixed0), allowed = x.capability(VmxMsr::cr0Fixed1)) }
+    fn cr0(x: VmxSupport) → AllowedBits {
+        AllowedBits(required = x.capability(VmxMsr::cr0Fixed0), allowed = x.capability(VmxMsr::cr0Fixed1))
+    }
 
-    fn cr4(x: VmxSupport) → AllowedBits { AllowedBits(required = x.capability(VmxMsr::cr4Fixed0), allowed = x.capability(VmxMsr::cr4Fixed1)) }
+    fn cr4(x: VmxSupport) → AllowedBits {
+        AllowedBits(required = x.capability(VmxMsr::cr4Fixed0), allowed = x.capability(VmxMsr::cr4Fixed1))
+    }
 
     fn eptVpid(x: VmxSupport) → Bits(64) { x.capability(VmxMsr::eptVpid) }
 
@@ -117,25 +129,37 @@ namespace VmxSupport {
     fn emptyInstructions(x: VmxSupport) → Bool { x.misc().bit(30) }
 
     // Each field of controls.
-    fn controls(x: VmxSupport) → List<ℕ × AllowedBits> { List::map(λ f => (f.field, AllowedBits::ofHalves(x.capability(if x.hasTrueMsrs() { f.trueMsr } else { f.msr }))), Default1Field::all) ++ [(Vmcs::secondaryControls, AllowedBits::ofHalves(x.capability(VmxMsr::secondary))), (Vmcs::functionControls, AllowedBits(required = bv(0, 64), allowed = x.capability(VmxMsr::functions))), (Vmcs::tertiaryControls, AllowedBits(required = bv(0, 64), allowed = x.capability(VmxMsr::tertiary))), (Vmcs::secondaryExitControls, AllowedBits(required = bv(0, 64), allowed = x.capability(VmxMsr::secondaryExit)))] }
+    fn controls(x: VmxSupport) → List<ℕ × AllowedBits> {
+        List::map(λ f => (f.field, AllowedBits::ofHalves(x.capability(if x.hasTrueMsrs() { f.trueMsr } else { f.msr }))), Default1Field::all) ++ [(Vmcs::secondaryControls, AllowedBits::ofHalves(x.capability(VmxMsr::secondary))), (Vmcs::functionControls, AllowedBits(required = bv(0, 64), allowed = x.capability(VmxMsr::functions))), (Vmcs::tertiaryControls, AllowedBits(required = bv(0, 64), allowed = x.capability(VmxMsr::tertiary))), (Vmcs::secondaryExitControls, AllowedBits(required = bv(0, 64), allowed = x.capability(VmxMsr::secondaryExit)))]
+    }
 
-    fn allows(x: VmxSupport, c: VmxControl) → Bool { [c, ..List::lookup(c.field, VmxControl::activators).getD([])].all(λ d => Option::any(λ y => y.allowed.bit(d.bit), List::lookup(d.field, x.controls()))) }
+    fn allows(x: VmxSupport, c: VmxControl) → Bool {
+        [c, ..List::lookup(c.field, VmxControl::activators).getD([])].all(λ d => Option::any(λ y => y.allowed.bit(d.bit), List::lookup(d.field, x.controls())))
+    }
 
-    fn hasCapability(x: VmxSupport, index: ℕ) → Bool { if Default1Field::all.any(λ y => beq(y.trueMsr, index)) { x.hasTrueMsrs() } else { Option::all(λ y => y.any(x.allows()), List::lookup(index, VmxMsr::optional)) } }
+    fn hasCapability(x: VmxSupport, index: ℕ) → Bool {
+        if Default1Field::all.any(λ y => beq(y.trueMsr, index)) { x.hasTrueMsrs() } else { Option::all(λ y => y.any(x.allows()), List::lookup(index, VmxMsr::optional)) }
+    }
 
     fn hasField(x: VmxSupport, field: ℕ) → Bool { bne(x.kept(field), bv(0, 64)) }
 
     // The part of an image that lies in the region.
-    fn inRegion(x: VmxSupport, image: VmcsImage) → VmcsImage { Bits::zext(32704, image.slice(0, 8 * (x.regionBytes() - 8))) }
+    fn inRegion(x: VmxSupport, image: VmcsImage) → VmcsImage {
+        Bits::zext(32704, image.slice(0, 8 * (x.regionBytes() - 8)))
+    }
 }
 
 namespace Vmcs {
     // An unrestricted guest may clear PE and PG.
-    fn checkedInCr0(v: Vmcs) → Bits(64) { if v.has(VmxControl::unrestricted) { Masks::bitsAt([0, 31]).complement() } else { Masks::everyBit } }
+    fn checkedInCr0(v: Vmcs) → Bits(64) {
+        if v.has(VmxControl::unrestricted) { Masks::bitsAt([0, 31]).complement() } else { Masks::everyBit }
+    }
 }
 
 namespace CpuModel {
-    fn describesVmx(c: CpuModel, index: Bits(32)) → Bool { (! c.hasQuirk(Quirk::amdRegisters)) && ble(VmxMsr::basic, index.toNat()) && ble(index.toNat(), VmxMsr::secondaryExit) }
+    fn describesVmx(c: CpuModel, index: Bits(32)) → Bool {
+        (! c.hasQuirk(Quirk::amdRegisters)) && ble(VmxMsr::basic, index.toNat()) && ble(index.toNat(), VmxMsr::secondaryExit)
+    }
 }
 
 namespace EptCapability {

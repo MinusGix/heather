@@ -60,8 +60,9 @@ namespace Instr {
             cet(endbr32) => ! Regs::in64BitMode(r),
             far(int3) => true,
             far(int1) => true,
-            confidential(enclu) => beq(r.gpr.get(Gpr::rax).slice(0, 32), Confidential::eresume) && Regs::inUserMode(r) && (! r.cr0.ts),
-            _ => false
+            confidential(enclu) =>
+                beq(r.gpr.get(Gpr::rax).slice(0, 32), Confidential::eresume) && Regs::inUserMode(r) && (! r.cr0.ts),
+            _ => false,
         }
     }
 
@@ -101,7 +102,7 @@ namespace Instr {
             uintr(i) => i.run(),
             vmx(i) => i.run(),
             svm(i) => i.run(),
-            confidential(i) => i.run()
+            confidential(i) => i.run(),
         }
     }
 

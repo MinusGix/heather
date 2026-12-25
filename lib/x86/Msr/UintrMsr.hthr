@@ -23,11 +23,13 @@ inductive UintrMsr {
     stackAdjust,
     misc,
     upid,
-    uitt
+    uitt,
 }
 
 namespace UintrMsr {
-    fn ofIndex(index: Bits(32)) → Option<UintrMsr> { List::lookup(index, [(bv(0x985, 32), UintrMsr::uirr), (bv(0x986, 32), UintrMsr::handler), (bv(0x987, 32), UintrMsr::stackAdjust), (bv(0x988, 32), UintrMsr::misc), (bv(0x989, 32), UintrMsr::upid), (bv(0x98A, 32), UintrMsr::uitt)]) }
+    fn ofIndex(index: Bits(32)) → Option<UintrMsr> {
+        List::lookup(index, [(bv(0x985, 32), UintrMsr::uirr), (bv(0x986, 32), UintrMsr::handler), (bv(0x987, 32), UintrMsr::stackAdjust), (bv(0x988, 32), UintrMsr::misc), (bv(0x989, 32), UintrMsr::upid), (bv(0x98A, 32), UintrMsr::uitt)])
+    }
 
     fn read(u: Uintr, y: UintrMsr) → Bits(64) {
         match y {
@@ -36,7 +38,7 @@ namespace UintrMsr {
             stackAdjust => u.stackAdjust,
             misc => Bits::zext(64, u.uinv.append(u.uittSize)),
             upid => u.upidAddr,
-            uitt => u.uittAddr
+            uitt => u.uittAddr,
         }
     }
 
@@ -47,7 +49,7 @@ namespace UintrMsr {
             stackAdjust => u with { stackAdjust = v },
             misc => u with { uinv = v.slice(32, 8), uittSize = v.slice(0, 32) },
             upid => u with { upidAddr = v },
-            uitt => u with { uittAddr = v }
+            uitt => u with { uittAddr = v },
         }
     }
 
@@ -62,7 +64,7 @@ namespace UintrMsr {
             },
             misc => Fault::gpIf(bne(v >> 40, bv(0, 64))),
             upid => Fault::gpIf((! c.canonical(v)) || bne(v.slice(0, 6), bv(0, 6))),
-            uitt => Fault::gpIf((! c.canonical(v)) || bne(v.slice(1, 3), bv(0, 3)))
+            uitt => Fault::gpIf((! c.canonical(v)) || bne(v.slice(1, 3), bv(0, 3))),
         }
     }
 
@@ -71,5 +73,7 @@ namespace UintrMsr {
         Registers::setUintr(λ u => assign(u, v, reg))
     }
 
-    fn spec(reg: UintrMsr) → MsrSpec { MsrSpec::serializing(λ x => x.has(Feature::uintr), λ r => Sem::pure(read(r.uintr, reg)), reg.write()) }
+    fn spec(reg: UintrMsr) → MsrSpec {
+        MsrSpec::serializing(λ x => x.has(Feature::uintr), λ r => Sem::pure(read(r.uintr, reg)), reg.write())
+    }
 }

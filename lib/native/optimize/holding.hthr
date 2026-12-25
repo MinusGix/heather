@@ -30,14 +30,18 @@ namespace Native {
         // `n` tests: how to find their classes from those of a round's values.
         struct Facts(p: Property, us: List<Ty>) {
             n: ℕ,
-            place: List<ℕ> → Graph(p) → Placed(p)
+            place: List<ℕ> → Graph(p) → Placed(p),
         }
 
         fn tests_as_extra(p: Property, us: List<Ty>, F: Facts(p, us)) → Extra(p, us) { Extra::mk(tests(F.n), F.place) }
 
         fn no_facts(p: Property, us: List<Ty>) → Facts(p, us) { Facts::mk(0, λ _ G => Placed::mk(G, [])) }
 
-        theorem no_facts_right(p: Property, g: Table<Value>, us: List<Ty>): Right(p, g, us, tests_as_extra(p, us, no_facts(p, us)), λ _ => ()) { λ vals h G _ _ _ i _ => PlacedIs::mk(later_self(p, h, vals, G, i), ()) }
+        theorem no_facts_right(p: Property, g: Table<Value>, us: List<Ty>):
+            Right(p, g, us, tests_as_extra(p, us, no_facts(p, us)), λ _ => ())
+        {
+            λ vals h G _ _ _ i _ => PlacedIs::mk(later_self(p, h, vals, G, i), ())
+        }
 
         // One more test.
         fn more_facts(p: Property, us: List<Ty>, one: List<ℕ> → Graph(p) → Placed(p), F: Facts(p, us)) → Facts(p, us) {
@@ -48,18 +52,38 @@ namespace Native {
             })
         }
 
-        theorem more_facts_right(p: Property, g: Table<Value>, us: List<Ty>, one: List<ℕ> → Graph(p) → Placed(p), F: Facts(p, us), worth_one: Vals(us) → Vals([Ty::bit]), worth_all: Vals(us) → Vals(tests(F.n)), a: Right(p, g, us, Extra::mk([Ty::bit], one), worth_one), b: Right(p, g, us, tests_as_extra(p, us, F), worth_all)): Right(p, g, us, tests_as_extra(p, us, more_facts(p, us, one, F)), λ v => ((worth_one(v)).fst, worth_all(v))) {
+        theorem more_facts_right(
+            p: Property, g: Table<Value>, us: List<Ty>, one: List<ℕ> → Graph(p) → Placed(p), F: Facts(p, us),
+            worth_one: Vals(us) → Vals([Ty::bit]), worth_all: Vals(us) → Vals(tests(F.n)),
+            a: Right(p, g, us, Extra::mk([Ty::bit], one), worth_one),
+            b: Right(p, g, us, tests_as_extra(p, us, F), worth_all),
+        ): Right(p, g, us, tests_as_extra(p, us, more_facts(p, us, one, F)), λ v => (worth_one(v).fst, worth_all(v))) {
             λ vals h G ns v l i k => {
                 let r := b(vals, h, G, ns, v, l, i, k);
-                let s := a(vals, r.later.now, _, ns, v, grows_after(g, h, _, l, r.later.more), r.later.holds, all_grows(h, _, r.later.more, us)(ns, v, k));
+                let s :=
+                    a(vals, r.later.now, _, ns, v, grows_after(g, h, _, l, r.later.more), r.later.holds, all_grows(h, _, r.later.more, us)(ns, v, k));
                 PlacedIs::mk(Later::mk(s.later.now, grows_after(h, _, _, r.later.more, s.later.more), s.later.holds), held_join(s.later.now, [Ty::bit], tests(F.n))(_, _, worth_one(v), worth_all(v), s.here, all_grows(r.later.now, _, s.later.more, tests(F.n))(_, _, r.here)))
             }
         }
 
         // ## What the graph knows of them
-        theorem known_bit_right(p: Property, g, vals: Table<Value>, G: Graph(p), h: Holds(p, g, vals, G), n: ℕ, v: Bool, y: g.get(n) = Some(Value::mk(Ty::bit, v))): Agrees(Graph::known_bit(p, G, n), v) { p.only_right(Ty::bit, _, v, known_of_is(p, g, vals, G, h, Ty::bit, _, _, root_is(p, g, vals, G, h, n, _, y), _)(Refl())) }
 
-        theorem all_known_true_right(p: Property, g, vals: Table<Value>, G: Graph(p), h: Holds(p, g, vals, G), n: ℕ): (ns: List<ℕ>) → (v: Vals(tests(n))) → HeldAll(g, tests(n))(ns, v) → Graph::all_known_true(p, G, ns) → AllTrue(n)(v) {
+        theorem known_bit_right(
+            p: Property, g, vals: Table<Value>, G: Graph(p),
+            h: Holds(p, g, vals, G),
+            n: ℕ, v: Bool,
+            y: g.get(n) = Some(Value::mk(Ty::bit, v)),
+        ): Agrees(Graph::known_bit(p, G, n), v) {
+            p.only_right(Ty::bit, _, v, known_of_is(p, g, vals, G, h, Ty::bit, _, _, root_is(p, g, vals, G, h, n, _, y), _)(Refl()))
+        }
+
+        theorem all_known_true_right(p: Property, g, vals: Table<Value>, G: Graph(p), h: Holds(p, g, vals, G), n: ℕ):
+            (ns: List<ℕ>)
+                → (v: Vals(tests(n)))
+                → HeldAll(g, tests(n))(ns, v)
+                → Graph::all_known_true(p, G, ns)
+                → AllTrue(n)(v)
+        {
             match n {
                 0 => λ _ _ _ _ => (),
                 _ + 1 with (ih) => λ ns v => match ns {
@@ -67,35 +91,55 @@ namespace Native {
                     [m, ..ns] => λ a q => {
                         let s := Bool::and_true_split(_, _, q);
                         (is_true_right(_, v.fst)(s.left, known_bit_right(p, g, vals, G, h, m, v.fst, a.fst)), ih(ns, v.snd, a.snd, s.right))
-                    }
-                }
+                    },
+                },
             }
         }
 
         namespace Graph {
             // These are all true.
-            fn tell_true(p: Property, t: Tools(p), again: ℕ → ℕ → Graph(p) → Graph(p), ns: List<ℕ>) → Graph(p) → Graph(p) {
+            fn tell_true(
+                p: Property,
+                t: Tools(p),
+                again: ℕ → ℕ → Graph(p) → Graph(p),
+                ns: List<ℕ>,
+            ) → Graph(p) → Graph(p) {
                 match ns {
                     [] => λ G => G,
-                    [n, .._] with (ih) => λ G => ih(tell(p, t, again, deep)(n, Ty::bit, p.exactly(Ty::bit, true))(G))
+                    [n, .._] with (ih) => λ G => ih(tell(p, t, again, deep)(n, Ty::bit, p.exactly(Ty::bit, true))(G)),
                 }
             }
         }
 
-        theorem tell_true_keeps(p: Property, t: Tools(p), vals: Table<Value>, again: ℕ → ℕ → Graph(p) → Graph(p), k: (m, n: ℕ) → Keeps(p, vals, again(m)(n)), n: ℕ): (ns: List<ℕ>) → (v: Vals(tests(n))) → (g: Table<Value>) → (G: Graph(p)) → Holds(p, g, vals, G) → HeldAll(g, tests(n))(ns, v) → AllTrue(n)(v) → Later(p, g, vals, Graph::tell_true(p, t, again, ns)(G)) {
+        theorem tell_true_keeps(
+            p: Property, t: Tools(p), vals: Table<Value>, again: ℕ → ℕ → Graph(p) → Graph(p),
+            k: (m, n: ℕ) → Keeps(p, vals, again(m)(n)),
+            n: ℕ,
+        ):
+            (ns: List<ℕ>)
+                → (v: Vals(tests(n)))
+                → (g: Table<Value>)
+                → (G: Graph(p))
+                → Holds(p, g, vals, G)
+                → HeldAll(g, tests(n))(ns, v)
+                → AllTrue(n)(v)
+                → Later(p, g, vals, Graph::tell_true(p, t, again, ns)(G))
+        {
             match n {
                 0 => λ ns _ g G h => match ns {
                     [] => λ _ _ => later_self(p, g, vals, G, h),
-                    [_, .._] => λ a _ => false_elim(a)
+                    [_, .._] => λ a _ => false_elim(a),
                 },
                 n + 1 with (ih) => λ ns v g G h => match ns {
                     [] => λ a _ => false_elim(a),
                     [m, ..ns] => λ a q => {
-                        let l := tell_tells(p, t, vals, again, k, deep)(m, Ty::bit, p.exactly(Ty::bit, true), true, p.exactly_right(Ty::bit, true), g, G, h, a.fst.trans(mapped(λ(b: Bool) => Some(Value::mk(Ty::bit, b)), q.fst)));
-                        let r := ih(ns, v.snd, l.now, _, l.holds, all_grows(g, l.now, l.more, tests(n))(ns, v.snd, a.snd), q.snd);
+                        let l :=
+                            tell_tells(p, t, vals, again, k, deep)(m, Ty::bit, p.exactly(Ty::bit, true), true, p.exactly_right(Ty::bit, true), g, G, h, a.fst.trans(mapped(λ(b: Bool) => Some(Value::mk(Ty::bit, b)), q.fst)));
+                        let r :=
+                            ih(ns, v.snd, l.now, _, l.holds, all_grows(g, l.now, l.more, tests(n))(ns, v.snd, a.snd), q.snd);
                         Later::mk(r.now, grows_after(g, _, _, l.more, r.more), r.holds)
-                    }
-                }
+                    },
+                },
             }
         }
 
@@ -105,12 +149,19 @@ namespace Native {
                 let P := F.place(ns, G);
                 match Graph::all_known_true(p, P.graph, P.ns) {
                     true => x(ps, ls, ts, P.graph, ns),
-                    false => y(ps, ls, ts, P.graph, ns)
+                    false => y(ps, ls, ts, P.graph, ns),
                 }
             }
         }
 
-        theorem exit_on_ends(p: Property, D: Does, os: Ways, g: Table<Value>, Q: Left(os) → Sort, us: List<Ty>, F: Facts(p, us), worth: Vals(us) → Vals(tests(F.n)), right: Right(p, g, us, tests_as_extra(p, us, F), worth), x, y: Exit(p, os), v: Vals(us), a: AllTrue(F.n)(worth(v)) → ExitEnds(p, D, os, g, Q, us, x, v), b: ExitEnds(p, D, os, g, Q, us, y, v)): ExitEnds(p, D, os, g, Q, us, exit_on(p, os, us, F, x, y), v) {
+        theorem exit_on_ends(
+            p: Property, D: Does, os: Ways, g: Table<Value>, Q: Left(os) → Sort, us: List<Ty>, F: Facts(p, us),
+            worth: Vals(us) → Vals(tests(F.n)),
+            right: Right(p, g, us, tests_as_extra(p, us, F), worth),
+            x, y: Exit(p, os), v: Vals(us),
+            a: AllTrue(F.n)(worth(v)) → ExitEnds(p, D, os, g, Q, us, x, v),
+            b: ExitEnds(p, D, os, g, Q, us, y, v),
+        ): ExitEnds(p, D, os, g, Q, us, exit_on(p, os, us, F, x, y), v) {
             λ ps ls h ts e G ns more i k => {
                 let P := F.place(ns, G);
                 let r := right(e.vals, h, G, ns, v, more, i, k);
@@ -118,10 +169,11 @@ namespace Native {
                 let k2 := all_grows(h, _, r.later.more, us)(ns, v, k);
                 let go: (b: Bool) → Graph::all_known_true(p, P.graph, P.ns) = b → Ends(D, ps, ts, match b {
                     true => x(ps, ls, ts, P.graph, ns),
-                    false => y(ps, ls, ts, P.graph, ns)
+                    false => y(ps, ls, ts, P.graph, ns),
                 })(e, Through(ps, os, ls, Q)) := λ c => match c {
-                    true => λ q => a(all_known_true_right(p, r.later.now, e.vals, P.graph, r.later.holds, F.n)(P.ns, worth(v), r.here, q))(ps, ls, r.later.now, ts, e, P.graph, ns, up, r.later.holds, k2),
-                    false => λ _ => b(ps, ls, r.later.now, ts, e, P.graph, ns, up, r.later.holds, k2)
+                    true =>
+                        λ q => a(all_known_true_right(p, r.later.now, e.vals, P.graph, r.later.holds, F.n)(P.ns, worth(v), r.here, q))(ps, ls, r.later.now, ts, e, P.graph, ns, up, r.later.holds, k2),
+                    false => λ _ => b(ps, ls, r.later.now, ts, e, P.graph, ns, up, r.later.holds, k2),
                 };
                 go(_, Refl())
             }

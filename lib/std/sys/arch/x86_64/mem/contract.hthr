@@ -9,14 +9,14 @@ struct Arena {
     head: BitVec(64),
     end: BitVec(64),
     word: ℕ,
-    first: ℕ
+    first: ℕ,
 }
 
 struct Spans {
     at: ℕ → BitVec(64),
     size: ℕ → ℕ,
     written: ℕ → Bool,
-    arena: Option<Arena>
+    arena: Option<Arena>,
 }
 
 fn Spans::byte(spans: Spans, b, k: ℕ) → BitVec(64) { advance_rip(spans.at(b), k) }
@@ -25,7 +25,7 @@ fn Spans::none() → Spans { Spans::mk(λ(b: ℕ) => BitVec::zero, λ(b: ℕ) =>
 
 struct Loc {
     block: ℕ,
-    offset: ℕ
+    offset: ℕ,
 }
 
 fn Loc::plus(loc: Loc, t: ℕ) → Loc { Loc::mk(loc.block, loc.offset + t) }
@@ -35,29 +35,31 @@ fn Loc::address(loc: Loc, spans: Spans) → BitVec(64) { spans.byte(loc.block, l
 struct Pointer {
     block: ℕ,
     at: ℕ,
-    target: Loc
+    target: Loc,
 }
 
 struct HeapSlot {
     at: ℕ,
-    target: Loc
+    target: Loc,
 }
 
 struct Piece {
     bytes: List<BitVec(8)>,
     slots: List<HeapSlot>,
-    undefined: List<Bool>
+    undefined: List<Bool>,
 }
 
 struct Heap {
     blocks: List<List<BitVec(8)>>,
     shadow: List<Pointer>,
-    flags: List<List<Bool>>
+    flags: List<List<Bool>>,
 }
 
 fn Pointer::covers(e: Pointer, b, j: ℕ) → Bool { same(e.block, b) && (leb(e.at, j) && leb(j + 1, e.at + 8)) }
 
-fn Pointer::overlaps(e: Pointer, b, k, n: ℕ) → Bool { same(e.block, b) && (leb(e.at + 1, k + n) && leb(k + 1, e.at + 8)) }
+fn Pointer::overlaps(e: Pointer, b, k, n: ℕ) → Bool {
+    same(e.block, b) && (leb(e.at + 1, k + n) && leb(k + 1, e.at + 8))
+}
 
 fn Pointer::within(e: Pointer, b, k, n: ℕ) → Bool { same(e.block, b) && (leb(k, e.at) && leb(e.at + 8, k + n)) }
 
@@ -66,21 +68,21 @@ fn Pointer::cuts(e: Pointer, b, k, n: ℕ) → Bool { e.overlaps(b, k, n) && com
 fn covered(shadow: List<Pointer>, b, j: ℕ) → Bool {
     match shadow {
         [] => false,
-        [e, ..rest] with (ih) => e.covers(b, j) || ih
+        [e, ..rest] with (ih) => e.covers(b, j) || ih,
     }
 }
 
 fn cut(shadow: List<Pointer>, b, k, n: ℕ) → Bool {
     match shadow {
         [] => false,
-        [e, ..rest] with (ih) => e.cuts(b, k, n) || ih
+        [e, ..rest] with (ih) => e.cuts(b, k, n) || ih,
     }
 }
 
 fn cleared(shadow: List<Pointer>, b, k, n: ℕ) → List<Pointer> {
     match shadow {
         [] => [],
-        [e, ..rest] with (ih) => e.overlaps(b, k, n).select(ih, [e, ..ih])
+        [e, ..rest] with (ih) => e.overlaps(b, k, n).select(ih, [e, ..ih]),
     }
 }
 
@@ -91,14 +93,14 @@ fn Piece::reference(target: Loc) → Piece { Piece::mk(word_bytes(BitVec::zero),
 fn undefined_at(flags: List<Bool>, j: ℕ) → Bool {
     match flags.get(j) {
         None => false,
-        Some(flag) => flag
+        Some(flag) => flag,
     }
 }
 
 fn none_set(flags: List<Bool>) → Bool {
     match flags {
         [] => true,
-        [f, ..rest] with (ih) => complement(f) && ih
+        [f, ..rest] with (ih) => complement(f) && ih,
     }
 }
 
@@ -106,9 +108,9 @@ fn Piece::plain_bytes(piece: Piece) → Option<List<BitVec(8)>> {
     match piece.slots {
         [] => match none_set(piece.undefined) {
             true => Some(piece.bytes),
-            false => None
+            false => None,
         },
-        [_, .._] => None
+        [_, .._] => None,
     }
 }
 
@@ -118,7 +120,7 @@ fn Piece::referent(piece: Piece) → Option<Loc> {
         [s, ..rest] => match rest {
             [] => match s.at {
                 0 => Some(s.target),
-                _ + 1 => None
+                _ + 1 => None,
             },
             [_, .._] => None,
         },
@@ -134,14 +136,14 @@ theorem Piece::hide_reference(t: Loc): Piece::reference(t).plain_bytes() = None 
 fn Heap::bytes(heap: Heap, b: ℕ) → List<BitVec(8)> {
     match heap.blocks.get(b) {
         None => [],
-        Some(bytes) => bytes
+        Some(bytes) => bytes,
     }
 }
 
 fn Heap::undefined(heap: Heap, b, j: ℕ) → Bool {
     match heap.flags.get(b) {
         None => false,
-        Some(flags) => undefined_at(flags, j)
+        Some(flags) => undefined_at(flags, j),
     }
 }
 
@@ -149,24 +151,81 @@ fn answer_registers() → List<Gpr> { [Rdx, Rcx, Rsi, Rdi, R8, R9, R10, R11] }
 
 // A store may write one stack word below the frame or a subrange of
 // a writable span. The closure records any finite sequence of such writes.
-fn Stack::Put<M>({ fetch: X86FetchAccess<M> }, { data: ByteReadAccess<M> }, s: Stack<M>(fetch, data), spans: Spans, before, after: M) → Sort { ∃ b: ℕ, ∃ k: ℕ, (spans.written(b) ∧ k < spans.size(b)) ∧ ∃ bytes: List<BitVec(8)>, k + bytes.len() <= spans.size(b) ∧ after = s.writes.store(before, spans.byte(b, k), bytes) }
+fn Stack::Put<M>(
+    { fetch: X86FetchAccess<M> },
+    { data: ByteReadAccess<M> },
+    s: Stack<M>(fetch, data),
+    spans: Spans,
+    before, after: M,
+) → Sort {
+    ∃ b: ℕ, ∃ k: ℕ, (spans.written(b) ∧ k < spans.size(b)) ∧ ∃ bytes: List<BitVec(8)>, k + bytes.len() <= spans.size(b) ∧ after = s.writes.store(before, spans.byte(b, k), bytes)
+}
 
-fn Stack::Stores<M>({ fetch: X86FetchAccess<M> }, { data: ByteReadAccess<M> }, s: Stack<M>(fetch, data), i: ℕ, spans: Spans, before, after: M) → Sort { s.Own(i, before, after) ∨ s.Put(spans, before, after) }
+fn Stack::Stores<M>(
+    { fetch: X86FetchAccess<M> },
+    { data: ByteReadAccess<M> },
+    s: Stack<M>(fetch, data),
+    i: ℕ,
+    spans: Spans,
+    before, after: M,
+) → Sort {
+    s.Own(i, before, after) ∨ s.Put(spans, before, after)
+}
 
-fn Stack::WroteIn<M>({ fetch: X86FetchAccess<M> }, { data: ByteReadAccess<M> }, s: Stack<M>(fetch, data), i: ℕ, spans: Spans, before, after: M) → Sort { Star<M>(Stack::Stores<M>(s, i, spans), before, after) }
+fn Stack::WroteIn<M>(
+    { fetch: X86FetchAccess<M> },
+    { data: ByteReadAccess<M> },
+    s: Stack<M>(fetch, data),
+    i: ℕ,
+    spans: Spans,
+    before, after: M,
+) → Sort {
+    Star<M>(Stack::Stores<M>(s, i, spans), before, after)
+}
 
-theorem Stack::wrote_in_refl<M>({ fetch: X86FetchAccess<M> }, { data: ByteReadAccess<M> }, s: Stack<M>(fetch, data), i: ℕ, spans: Spans, m: M): s.WroteIn(i, spans, m, m) { Star::refl<M>(Stack::Stores<M>(s, i, spans), m) }
+theorem Stack::wrote_in_refl<M>(
+    { fetch: X86FetchAccess<M> }, { data: ByteReadAccess<M> }, s: Stack<M>(fetch, data), i: ℕ, spans: Spans, m: M,
+): s.WroteIn(i, spans, m, m) {
+    Star::refl<M>(Stack::Stores<M>(s, i, spans), m)
+}
 
-theorem Stack::wrote_in_trans<M>({ fetch: X86FetchAccess<M> }, { data: ByteReadAccess<M> }, s: Stack<M>(fetch, data), i: ℕ, spans: Spans, a, b, c: M, first: s.WroteIn(i, spans, a, b), second: s.WroteIn(i, spans, b, c)): s.WroteIn(i, spans, a, c) { Star::trans<M>(Stack::Stores<M>(s, i, spans), a, b, c, first, second) }
+theorem Stack::wrote_in_trans<M>(
+    { fetch: X86FetchAccess<M> }, { data: ByteReadAccess<M> }, s: Stack<M>(fetch, data), i: ℕ, spans: Spans, a, b, c: M,
+    first: s.WroteIn(i, spans, a, b),
+    second: s.WroteIn(i, spans, b, c),
+): s.WroteIn(i, spans, a, c) {
+    Star::trans<M>(Stack::Stores<M>(s, i, spans), a, b, c, first, second)
+}
 
-theorem Stack::wrote_in_frame<M>({ fetch: X86FetchAccess<M> }, { data: ByteReadAccess<M> }, s: Stack<M>(fetch, data), i: ℕ, spans: Spans, P: M → Sort, stable: TransitionInvariant<M>(Stack::Stores<M>(s, i, spans), P), a, b: M, holds: P(a), run: s.WroteIn(i, spans, a, b)): P(b) { Star::invariant<M>(Stack::Stores<M>(s, i, spans), P, stable, a, b, holds, run) }
+theorem Stack::wrote_in_frame<M>(
+    { fetch: X86FetchAccess<M> }, { data: ByteReadAccess<M> }, s: Stack<M>(fetch, data), i: ℕ, spans: Spans,
+    P: M → Sort,
+    stable: TransitionInvariant<M>(Stack::Stores<M>(s, i, spans), P),
+    a, b: M,
+    holds: P(a),
+    run: s.WroteIn(i, spans, a, b),
+): P(b) {
+    Star::invariant<M>(Stack::Stores<M>(s, i, spans), P, stable, a, b, holds, run)
+}
 
-theorem Stack::wrote_in_word<M>({ fetch: X86FetchAccess<M> }, { data: ByteReadAccess<M> }, s: Stack<M>(fetch, data), i: ℕ, spans: Spans, m: M, k: ℕ, fits: k + 8 <= i, w: BitVec(64)): s.WroteIn(i, spans, m, s.writes.store(m, advance_rip(s.low, k), word_bytes(w))) {
-    let eq: s.writes.store(m, advance_rip(s.low, k), word_bytes(w)) = s.writes.store(m, advance_rip(s.low, k), word_bytes(w)) := Refl();
+theorem Stack::wrote_in_word<M>(
+    { fetch: X86FetchAccess<M> }, { data: ByteReadAccess<M> }, s: Stack<M>(fetch, data), i: ℕ, spans: Spans, m: M, k: ℕ,
+    fits: k + 8 <= i,
+    w: BitVec(64),
+): s.WroteIn(i, spans, m, s.writes.store(m, advance_rip(s.low, k), word_bytes(w))) {
+    let eq: s.writes.store(m, advance_rip(s.low, k), word_bytes(w)) = s.writes.store(m, advance_rip(s.low, k), word_bytes(w)) :=
+        Refl();
     Star::one<M>(Stack::Stores<M>(s, i, spans), m, s.writes.store(m, advance_rip(s.low, k), word_bytes(w)), Inl(⟨k, fits, w, eq⟩))
 }
 
-theorem Stack::wrote_in_store<M>({ fetch: X86FetchAccess<M> }, { data: ByteReadAccess<M> }, s: Stack<M>(fetch, data), i: ℕ, spans: Spans, m: M, b, k: ℕ, written: spans.written(b), inside: k < spans.size(b), bytes: List<BitVec(8)>, fits: k + bytes.len() <= spans.size(b)): s.WroteIn(i, spans, m, s.writes.store(m, spans.byte(b, k), bytes)) {
+theorem Stack::wrote_in_store<M>(
+    { fetch: X86FetchAccess<M> }, { data: ByteReadAccess<M> }, s: Stack<M>(fetch, data), i: ℕ, spans: Spans, m: M,
+    b, k: ℕ,
+    written: spans.written(b),
+    inside: k < spans.size(b),
+    bytes: List<BitVec(8)>,
+    fits: k + bytes.len() <= spans.size(b),
+): s.WroteIn(i, spans, m, s.writes.store(m, spans.byte(b, k), bytes)) {
     let eq: s.writes.store(m, spans.byte(b, k), bytes) = s.writes.store(m, spans.byte(b, k), bytes) := Refl();
     Star::one<M>(Stack::Stores<M>(s, i, spans), m, s.writes.store(m, spans.byte(b, k), bytes), Inr(⟨b, k, ⟨written, inside⟩, bytes, fits, eq⟩))
 }
@@ -186,9 +245,23 @@ struct Loan<M>(fetch: X86FetchAccess<M>, data: ByteReadAccess<M>, stack: Stack<M
     keeps_code: (memory: M) → (b, k: ℕ) → spans.written(b) → k < spans.size(b) → (bytes: List<BitVec(8)>) → k + bytes.len() <= spans.size(b) → (code: List<BitVec(8)>) → (at: BitVec(64)) → X86ReadableBytes(fetch, memory, code, at) → X86ReadableBytes(fetch, stack.writes.store(memory, spans.byte(b, k), bytes), code, at),
 }
 
-theorem Loan::empty_writable<M>({ fetch: X86FetchAccess<M> }, { data: ByteReadAccess<M> }, { stack: Stack<M>(fetch, data) }, { top: ℕ }, { spans: Spans }, loan: Loan<M>(fetch, data, stack, top, spans), memory: M, a: BitVec(64)): stack.writes.writable(memory, a, 0) { stack.empty(memory, a).left }
+theorem Loan::empty_writable<M>(
+    { fetch: X86FetchAccess<M> }, { data: ByteReadAccess<M> }, { stack: Stack<M>(fetch, data) }, { top: ℕ },
+    { spans: Spans },
+    loan: Loan<M>(fetch, data, stack, top, spans),
+    memory: M, a: BitVec(64),
+): stack.writes.writable(memory, a, 0) {
+    stack.empty(memory, a).left
+}
 
-theorem Loan::empty_store<M>({ fetch: X86FetchAccess<M> }, { data: ByteReadAccess<M> }, { stack: Stack<M>(fetch, data) }, { top: ℕ }, { spans: Spans }, loan: Loan<M>(fetch, data, stack, top, spans), memory: M, a: BitVec(64)): stack.writes.store(memory, a, []) = memory { stack.empty(memory, a).right }
+theorem Loan::empty_store<M>(
+    { fetch: X86FetchAccess<M> }, { data: ByteReadAccess<M> }, { stack: Stack<M>(fetch, data) }, { top: ℕ },
+    { spans: Spans },
+    loan: Loan<M>(fetch, data, stack, top, spans),
+    memory: M, a: BitVec(64),
+): stack.writes.store(memory, a, []) = memory {
+    stack.empty(memory, a).right
+}
 
 // A piece carries its references as offsets relative to the piece.
 fn slots_within(shadow: List<Pointer>, b, k, n: ℕ) → List<HeapSlot> {
@@ -204,11 +277,13 @@ fn slots_within(shadow: List<Pointer>, b, k, n: ℕ) → List<HeapSlot> {
 fn pointers_of(slots: List<HeapSlot>, b, k: ℕ) → List<Pointer> {
     match slots {
         [] => [],
-        [s, ..rest] with (ih) => [Pointer::mk(b, k + s.at, s.target), ..ih]
+        [s, ..rest] with (ih) => [Pointer::mk(b, k + s.at, s.target), ..ih],
     }
 }
 
-fn Piece::of_undefined(n: ℕ) → Piece { Piece::mk(List::replicate<BitVec(8)>(n, BitVec::zero), [], List::replicate(n, true)) }
+fn Piece::of_undefined(n: ℕ) → Piece {
+    Piece::mk(List::replicate<BitVec(8)>(n, BitVec::zero), [], List::replicate(n, true))
+}
 
 fn Heap::flags_at(heap: Heap, b, k, n: ℕ) → List<Bool> {
     match n generalizing (k) {
@@ -229,7 +304,7 @@ fn undefine_at(flags: List<Bool>, j: ℕ) → List<Bool> {
     match j generalizing (flags) {
         0 => match flags {
             [] => [true],
-            [f, ..rest] => [true, ..rest]
+            [f, ..rest] => [true, ..rest],
         },
         i + 1 with (ih) => match flags {
             [] => [false, ..ih([])],
@@ -261,7 +336,9 @@ fn mark(flags: List<List<Bool>>, b, k, n: ℕ, undefined: List<Bool>) → List<L
     }
 }
 
-fn Heap::piece(heap: Heap, loc: Loc, n: ℕ) → Piece { Piece::mk(heap.bytes(loc.block).window(loc.offset, loc.offset + n), slots_within(heap.shadow, loc.block, loc.offset, n), heap.flags_at(loc.block, loc.offset, n)) }
+fn Heap::piece(heap: Heap, loc: Loc, n: ℕ) → Piece {
+    Piece::mk(heap.bytes(loc.block).window(loc.offset, loc.offset + n), slots_within(heap.shadow, loc.block, loc.offset, n), heap.flags_at(loc.block, loc.offset, n))
+}
 
 fn Heap::placed(heap: Heap, loc: Loc, piece: Piece) → Heap {
     let n := piece.bytes.len();
@@ -270,12 +347,14 @@ fn Heap::placed(heap: Heap, loc: Loc, piece: Piece) → Heap {
 
 // Only complete references may be moved. Taking the source before the
 // destination changes also permits overlapping copies.
-fn Heap::fits(heap: Heap, loc: Loc, n: ℕ) → Bool { leb(loc.offset + n, heap.bytes(loc.block).len()) && complement(cut(heap.shadow, loc.block, loc.offset, n)) }
+fn Heap::fits(heap: Heap, loc: Loc, n: ℕ) → Bool {
+    leb(loc.offset + n, heap.bytes(loc.block).len()) && complement(cut(heap.shadow, loc.block, loc.offset, n))
+}
 
 fn Heap::take(heap: Heap, loc: Loc, n: ℕ) → Option<Piece> {
     match heap.fits(loc, n) {
         false => None,
-        true => Some(heap.piece(loc, n))
+        true => Some(heap.piece(loc, n)),
     }
 }
 
@@ -289,21 +368,21 @@ fn Heap::put(heap: Heap, written: ℕ → Bool, loc: Loc, piece: Piece) → Opti
 fn Heap::read_bytes(heap: Heap, loc: Loc, n: ℕ) → Option<List<BitVec(8)>> {
     match heap.take(loc, n) {
         None => None,
-        Some(piece) => piece.plain_bytes()
+        Some(piece) => piece.plain_bytes(),
     }
 }
 
 fn Heap::load_ref(heap: Heap, loc: Loc) → Option<Loc> {
     match heap.take(loc, 8) {
         None => None,
-        Some(piece) => piece.referent()
+        Some(piece) => piece.referent(),
     }
 }
 
 fn Heap::copy(heap: Heap, written: ℕ → Bool, target, source: Loc, n: ℕ) → Option<Heap> {
     match heap.take(source, n) {
         None => None,
-        Some(piece) => heap.put(written, target, piece)
+        Some(piece) => heap.put(written, target, piece),
     }
 }
 
@@ -315,19 +394,35 @@ fn Heap::store_ref(heap: Heap, loc, target: Loc) → Heap { heap.placed(loc, Pie
 
 // In a block that is present, the bytes of the freshly placed piece
 // can be recovered by the same window operation.
-theorem Heap::placed_here(heap: Heap, loc: Loc, piece: Piece, old: List<BitVec(8)>, found: heap.blocks.get(loc.block) = Some(old)): heap.placed(loc, piece).blocks.get(loc.block) = Some(old.put_window(loc.offset, piece.bytes)) { nth_update_here(heap.blocks, loc.block, λ(xs: List<BitVec(8)>) => xs.put_window(loc.offset, piece.bytes), old, found) }
+theorem Heap::placed_here(
+    heap: Heap, loc: Loc, piece: Piece, old: List<BitVec(8)>,
+    found: heap.blocks.get(loc.block) = Some(old),
+): heap.placed(loc, piece).blocks.get(loc.block) = Some(old.put_window(loc.offset, piece.bytes)) {
+    nth_update_here(heap.blocks, loc.block, λ(xs: List<BitVec(8)>) => xs.put_window(loc.offset, piece.bytes), old, found)
+}
 
-theorem Heap::placed_window(heap: Heap, loc: Loc, piece: Piece, old: List<BitVec(8)>, found: heap.blocks.get(loc.block) = Some(old), fits: loc.offset <= old.len()): heap.placed(loc, piece).piece(loc, piece.bytes.len()).bytes = piece.bytes {
+theorem Heap::placed_window(
+    heap: Heap, loc: Loc, piece: Piece, old: List<BitVec(8)>,
+    found: heap.blocks.get(loc.block) = Some(old),
+    fits: loc.offset <= old.len(),
+): heap.placed(loc, piece).piece(loc, piece.bytes.len()).bytes = piece.bytes {
     let h := Heap::placed_here(heap, loc, piece, old, found);
-    cong<Option<List<BitVec(8)>>, List<BitVec(8)>>(λ(r: Option<List<BitVec(8)>>) => (match r {
-        None => [],
-        Some(bytes) => bytes
-    }).window(loc.offset, loc.offset + piece.bytes.len()), heap.placed(loc, piece).blocks.get(loc.block), Some(old.put_window(loc.offset, piece.bytes)), h).trans(window_put_window(old, loc.offset, piece.bytes, fits))
+    cong<Option<List<BitVec(8)>>, List<BitVec(8)>>(
+        λ(r: Option<List<BitVec(8)>>) => (match r {
+            None => [],
+            Some(bytes) => bytes,
+        }).window(loc.offset, loc.offset + piece.bytes.len()),
+        heap.placed(loc, piece).blocks.get(loc.block),
+        Some(old.put_window(loc.offset, piece.bytes)),
+        h,
+    ).trans(window_put_window(old, loc.offset, piece.bytes, fits))
 }
 
 // The shadow records each pointer's target as a location, independently
 // of the address at which the target block happens to be mapped.
-fn Pointer::Held<M>(e: Pointer, data: ByteReadAccess<M>, spans: Spans, memory: M) → Sort { e.at + 8 <= spans.size(e.block) ∧ read_word(data, memory, spans.byte(e.block, e.at)) = Some(e.target.address(spans)) }
+fn Pointer::Held<M>(e: Pointer, data: ByteReadAccess<M>, spans: Spans, memory: M) → Sort {
+    e.at + 8 <= spans.size(e.block) ∧ read_word(data, memory, spans.byte(e.block, e.at)) = Some(e.target.address(spans))
+}
 
 struct ArenaSpans(spans: Spans, a: Arena) {
     word_at: spans.at(a.word) = a.head,
@@ -338,7 +433,9 @@ struct ArenaSpans(spans: Spans, a: Arena) {
     below_end: (b: ℕ) → a.first <= b → b < a.word → spans.at(b).toNat() <= a.end.toNat(),
 }
 
-fn ArenaBump<M>(data: ByteReadAccess<M>, spans: Spans, a: Arena, n: ℕ, memory: M) → Sort { ∀ t < 8, data.read(memory, spans.byte(a.word, t)) = word_bytes(spans.at(n)).get(t) }
+fn ArenaBump<M>(data: ByteReadAccess<M>, spans: Spans, a: Arena, n: ℕ, memory: M) → Sort {
+    ∀ t < 8, data.read(memory, spans.byte(a.word, t)) = word_bytes(spans.at(n)).get(t)
+}
 
 struct ArenaAt<M>(data: ByteReadAccess<M>, spans: Spans, a: Arena, n: ℕ, memory: M) {
     from: a.first <= n,
@@ -363,13 +460,31 @@ struct Injected<M>(data: ByteReadAccess<M>, spans: Spans, heap: Heap, memory: M)
     arena: ArenaIn<M>(data, spans, spans.arena, heap, memory),
 }
 
-theorem Loan::empty_reads<M>({ fetch: X86FetchAccess<M> }, { data: ByteReadAccess<M> }, { stack: Stack<M>(fetch, data) }, { top: ℕ }, { spans: Spans }, loan: Loan<M>(fetch, data, stack, top, spans), m: M, a, x: BitVec(64)): data.read(stack.writes.store(m, a, []), x) = data.read(m, x) { cong(λ(s: M) => data.read(s, x), stack.writes.store(m, a, []), m, Loan::empty_store(loan, m, a)) }
+theorem Loan::empty_reads<M>(
+    { fetch: X86FetchAccess<M> }, { data: ByteReadAccess<M> }, { stack: Stack<M>(fetch, data) }, { top: ℕ },
+    { spans: Spans },
+    loan: Loan<M>(fetch, data, stack, top, spans),
+    m: M, a, x: BitVec(64),
+): data.read(stack.writes.store(m, a, []), x) = data.read(m, x) {
+    cong(λ(s: M) => data.read(s, x), stack.writes.store(m, a, []), m, Loan::empty_store(loan, m, a))
+}
 
-theorem Loan::empty_keeps<M>({ fetch: X86FetchAccess<M> }, { data: ByteReadAccess<M> }, { stack: Stack<M>(fetch, data) }, { top: ℕ }, { spans: Spans }, loan: Loan<M>(fetch, data, stack, top, spans), m: M, a: BitVec(64), j: ℕ): read_word(data, stack.writes.store(m, a, []), advance_rip(stack.low, j)) = read_word(data, m, advance_rip(stack.low, j)) { cong(λ(s: M) => read_word(data, s, advance_rip(stack.low, j)), stack.writes.store(m, a, []), m, Loan::empty_store(loan, m, a)) }
+theorem Loan::empty_keeps<M>(
+    { fetch: X86FetchAccess<M> }, { data: ByteReadAccess<M> }, { stack: Stack<M>(fetch, data) }, { top: ℕ },
+    { spans: Spans },
+    loan: Loan<M>(fetch, data, stack, top, spans),
+    m: M, a: BitVec(64), j: ℕ,
+):
+    read_word(data, stack.writes.store(m, a, []), advance_rip(stack.low, j)) = read_word(data, m, advance_rip(stack.low, j))
+{
+    cong(λ(s: M) => read_word(data, s, advance_rip(stack.low, j)), stack.writes.store(m, a, []), m, Loan::empty_store(loan, m, a))
+}
 
 // Writable ranges need only be preserved up to their addresses.
 // Renumbering blocks does not affect the stores a call can make.
-fn Spans::Within(inner, outer: Spans) → Sort { (b, k: ℕ) → inner.written(b) → k < inner.size(b) → (n: ℕ) → k + n <= inner.size(b) → ∃ c: ℕ, ∃ j: ℕ, (outer.written(c) ∧ j < outer.size(c)) ∧ j + n <= outer.size(c) ∧ inner.byte(b, k) = outer.byte(c, j) }
+fn Spans::Within(inner, outer: Spans) → Sort {
+    (b, k: ℕ) → inner.written(b) → k < inner.size(b) → (n: ℕ) → k + n <= inner.size(b) → ∃ c: ℕ, ∃ j: ℕ, (outer.written(c) ∧ j < outer.size(c)) ∧ j + n <= outer.size(c) ∧ inner.byte(b, k) = outer.byte(c, j)
+}
 
 theorem Spans::within_self(spans: Spans): spans.Within(spans) {
     λ b k written inside n fits => {
@@ -378,25 +493,63 @@ theorem Spans::within_self(spans: Spans): spans.Within(spans) {
     }
 }
 
-theorem Spans::none_within(outer: Spans): Spans::none().Within(outer) { λ b k written inside n fits => impossible_ft(written) }
+theorem Spans::none_within(outer: Spans): Spans::none().Within(outer) {
+    λ b k written inside n fits => impossible_ft(written)
+}
 
-theorem Spans::within_none(spans: Spans, none: (b: ℕ) → spans.written(b) = false): spans.Within(Spans::none()) { λ b k written inside n fits => impossible_ft(Eq::trans(none(b), written)) }
+theorem Spans::within_none(spans: Spans, none: (b: ℕ) → spans.written(b) = false): spans.Within(Spans::none()) {
+    λ b k written inside n fits => impossible_ft(Eq::trans(none(b), written))
+}
 
 // Agreement is only needed inside the loan. In particular it includes the
 // reserved bump word and zero tail even when they are outside the heap.
-fn Spans::agree<M>(data: ByteReadAccess<M>, spans: Spans, before, after: M) → Sort { (b, j: ℕ) → j < spans.size(b) → data.read(after, spans.byte(b, j)) = data.read(before, spans.byte(b, j)) }
+fn Spans::agree<M>(data: ByteReadAccess<M>, spans: Spans, before, after: M) → Sort {
+    (b, j: ℕ) → j < spans.size(b) → data.read(after, spans.byte(b, j)) = data.read(before, spans.byte(b, j))
+}
 
-theorem ArenaBump::kept<M>(data: ByteReadAccess<M>, spans: Spans, a: Arena, n: ℕ, before, after: M, same: Spans::agree(data, spans, before, after), size: 8 <= spans.size(a.word), held: ArenaBump(data, spans, a, n, before)): ArenaBump(data, spans, a, n, after) { λ t short => same(a.word, t, lt_of_lt_of_le(t, 8, spans.size(a.word), short, size)).trans(held(t, short)) }
+theorem ArenaBump::kept<M>(
+    data: ByteReadAccess<M>, spans: Spans, a: Arena, n: ℕ, before, after: M,
+    same: Spans::agree(data, spans, before, after),
+    size: 8 <= spans.size(a.word),
+    held: ArenaBump(data, spans, a, n, before),
+): ArenaBump(data, spans, a, n, after) {
+    λ t short => same(a.word, t, lt_of_lt_of_le(t, 8, spans.size(a.word), short, size)).trans(held(t, short))
+}
 
-theorem ArenaAt::kept<M>(data: ByteReadAccess<M>, spans: Spans, a: Arena, n: ℕ, before, after: M, same: Spans::agree(data, spans, before, after), size: 8 <= spans.size(a.word), at: ArenaAt<M>(data, spans, a, n, before)): ArenaAt<M>(data, spans, a, n, after) { ArenaAt::mk(at.from, at.below, ArenaBump::kept(data, spans, a, n, before, after, same, size, at.bump), λ b lo hi k inside => same(b, k, inside).trans(at.zero(b, lo, hi, k, inside))) }
+theorem ArenaAt::kept<M>(
+    data: ByteReadAccess<M>, spans: Spans, a: Arena, n: ℕ, before, after: M,
+    same: Spans::agree(data, spans, before, after),
+    size: 8 <= spans.size(a.word),
+    at: ArenaAt<M>(data, spans, a, n, before),
+): ArenaAt<M>(data, spans, a, n, after) {
+    ArenaAt::mk(at.from, at.below, ArenaBump::kept(data, spans, a, n, before, after, same, size, at.bump), λ b lo hi k inside => same(b, k, inside).trans(at.zero(b, lo, hi, k, inside)))
+}
 
-theorem ArenaIn::kept<M>(data: ByteReadAccess<M>, spans: Spans, ar: Option<Arena>, h: Heap, before, after: M, same: Spans::agree(data, spans, before, after)): ArenaIn<M>(data, spans, ar, h, before) → ArenaIn<M>(data, spans, ar, h, after) {
+theorem ArenaIn::kept<M>(
+    data: ByteReadAccess<M>, spans: Spans, ar: Option<Arena>, h: Heap, before, after: M,
+    same: Spans::agree(data, spans, before, after),
+): ArenaIn<M>(data, spans, ar, h, before) → ArenaIn<M>(data, spans, ar, h, after) {
     match ar {
         None => λ held => Triv,
-        Some(a) => λ held => { ⟨⟨held.left.left, ArenaAt::kept(data, spans, a, h.blocks.len(), before, after, same, held.left.left.word_size, held.left.right)⟩, held.right⟩ },
+        Some(a) =>
+            λ held => { ⟨⟨held.left.left, ArenaAt::kept(data, spans, a, h.blocks.len(), before, after, same, held.left.left.word_size, held.left.right)⟩, held.right⟩ },
     }
 }
 
-theorem span_offset_bound(k, t, n, size: ℕ, short: t < n, fits: k + n <= size): k + t < size { lt_of_lt_of_le(k + t, k + n, size, add_above(k, t, n, short), fits) }
+theorem span_offset_bound(k, t, n, size: ℕ, short: t < n, fits: k + n <= size): k + t < size {
+    lt_of_lt_of_le(k + t, k + n, size, add_above(k, t, n, short), fits)
+}
 
-theorem span_word_cong(a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p: Option<BitVec(8)>, u: a = i, v: b = j, w: c = k, x: d = l, y: e = m, z: f = n, r: g = o, s: h = p): word_of_reads(a, b, c, d, e, f, g, h) = word_of_reads(i, j, k, l, m, n, o, p) { eq_subst_r(λ(t: Option<BitVec(8)>) => word_of_reads(a, b, c, d, e, f, g, h) = word_of_reads(i, j, k, l, m, n, o, t), s, eq_subst_r(λ(t: Option<BitVec(8)>) => word_of_reads(a, b, c, d, e, f, g, h) = word_of_reads(i, j, k, l, m, n, t, h), r, eq_subst_r(λ(t: Option<BitVec(8)>) => word_of_reads(a, b, c, d, e, f, g, h) = word_of_reads(i, j, k, l, m, t, g, h), z, eq_subst_r(λ(t: Option<BitVec(8)>) => word_of_reads(a, b, c, d, e, f, g, h) = word_of_reads(i, j, k, l, t, f, g, h), y, eq_subst_r(λ(t: Option<BitVec(8)>) => word_of_reads(a, b, c, d, e, f, g, h) = word_of_reads(i, j, k, t, e, f, g, h), x, eq_subst_r(λ(t: Option<BitVec(8)>) => word_of_reads(a, b, c, d, e, f, g, h) = word_of_reads(i, j, t, d, e, f, g, h), w, eq_subst_r(λ(t: Option<BitVec(8)>) => word_of_reads(a, b, c, d, e, f, g, h) = word_of_reads(i, t, c, d, e, f, g, h), v, eq_subst_r(λ(t: Option<BitVec(8)>) => word_of_reads(a, b, c, d, e, f, g, h) = word_of_reads(t, b, c, d, e, f, g, h), u, Refl())))))))) }
+theorem span_word_cong(
+    a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p: Option<BitVec(8)>,
+    u: a = i,
+    v: b = j,
+    w: c = k,
+    x: d = l,
+    y: e = m,
+    z: f = n,
+    r: g = o,
+    s: h = p,
+): word_of_reads(a, b, c, d, e, f, g, h) = word_of_reads(i, j, k, l, m, n, o, p) {
+    eq_subst_r(λ(t: Option<BitVec(8)>) => word_of_reads(a, b, c, d, e, f, g, h) = word_of_reads(i, j, k, l, m, n, o, t), s, eq_subst_r(λ(t: Option<BitVec(8)>) => word_of_reads(a, b, c, d, e, f, g, h) = word_of_reads(i, j, k, l, m, n, t, h), r, eq_subst_r(λ(t: Option<BitVec(8)>) => word_of_reads(a, b, c, d, e, f, g, h) = word_of_reads(i, j, k, l, m, t, g, h), z, eq_subst_r(λ(t: Option<BitVec(8)>) => word_of_reads(a, b, c, d, e, f, g, h) = word_of_reads(i, j, k, l, t, f, g, h), y, eq_subst_r(λ(t: Option<BitVec(8)>) => word_of_reads(a, b, c, d, e, f, g, h) = word_of_reads(i, j, k, t, e, f, g, h), x, eq_subst_r(λ(t: Option<BitVec(8)>) => word_of_reads(a, b, c, d, e, f, g, h) = word_of_reads(i, j, t, d, e, f, g, h), w, eq_subst_r(λ(t: Option<BitVec(8)>) => word_of_reads(a, b, c, d, e, f, g, h) = word_of_reads(i, t, c, d, e, f, g, h), v, eq_subst_r(λ(t: Option<BitVec(8)>) => word_of_reads(a, b, c, d, e, f, g, h) = word_of_reads(t, b, c, d, e, f, g, h), u, Refl()))))))))
+}

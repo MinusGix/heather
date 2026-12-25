@@ -34,7 +34,7 @@ namespace MaskMove {
             fromGpr(dst, src) => { Opmask::writeLowMask(dst, (<- ReadWrite::readGpr(size, src))) },
             toGpr(dst, src) => { ReadWrite::writeGprZx(dst, (<- Opmask::readLowMask(size.bits(), src))) },
             fromMem(dst, src) => { Opmask::writeLowMask(dst, (<- ReadWrite::readMem(size, src))) },
-            toMem(dst, src) => { ReadWrite::writeMem(size, dst, (<- Opmask::readLowMask(size.bits(), src))) }
+            toMem(dst, src) => { ReadWrite::writeMem(size, dst, (<- Opmask::readLowMask(size.bits(), src))) },
         }
     }
 }
@@ -43,22 +43,29 @@ namespace Opmask {
     fn run(x: Opmask) → Sem(Unit) {
         match x {
             kmov(size, operands) => MaskMove::run(size, operands),
-            binary(op, size, dst, left, right) => { writeLowMask(dst, MaskOp::apply((<- readLowMask(size.bits(), left)), (<- readLowMask(size.bits(), right)), op)) },
+            binary(op, size, dst, left, right) =>
+                { writeLowMask(dst, MaskOp::apply((<- readLowMask(size.bits(), left)), (<- readLowMask(size.bits(), right)), op)) },
             knot(size, dst, src) => { writeLowMask(dst, (<- readLowMask(size.bits(), src)).complement()) },
-            kshift(direction, size, dst, src, count) => { writeLowMask(dst, Direction::shift((<- readLowMask(size.bits(), src)), count.toNat(), direction)) },
-            kunpck(half, dst, high, low) => { writeLowMask(dst, (<- readLowMask(half.size().bits(), high)).append((<- readLowMask(half.size().bits(), low)))) },
-            ktest(size, left, right) => { SimdCompare::setTestFlags((<- readLowMask(size.bits(), left)), (<- readLowMask(size.bits(), right))) },
+            kshift(direction, size, dst, src, count) =>
+                { writeLowMask(dst, Direction::shift((<- readLowMask(size.bits(), src)), count.toNat(), direction)) },
+            kunpck(half, dst, high, low) =>
+                { writeLowMask(dst, (<- readLowMask(half.size().bits(), high)).append((<- readLowMask(half.size().bits(), low)))) },
+            ktest(size, left, right) =>
+                { SimdCompare::setTestFlags((<- readLowMask(size.bits(), left)), (<- readLowMask(size.bits(), right))) },
             kortest(size, left, right) => {
                 let x := (<- readLowMask(size.bits(), left)) | (<- readLowMask(size.bits(), right));
                 SimdCompare::setZeroCarry(beq(x, bv(0, size.bits())), beq(x, Bits::allOnes(size.bits())))
             },
-            signsToMask(lane, length, dst, src) => { VecMemory::writeMask(dst, Packed::signBits(lane.bits(), (<- VecOperand::readVec(length.bits(), src)))) },
+            signsToMask(lane, length, dst, src) =>
+                { VecMemory::writeMask(dst, Packed::signBits(lane.bits(), (<- VecOperand::readVec(length.bits(), src)))) },
             maskToLanes(lane, length, dst, src) => {
                 let k <- VecMemory::readMask(src);
                 VecOperand::writeVec(Encoding::evex, dst, Bits::ofLanes(length.bits(), lane.bits(), λ i => Packed::filled(lane.bits(), k.bit(i))))
             },
-            vpbroadcastmb2q(length, dst, src) => { VecOperand::writeVec(Encoding::evex, dst, Shuffle::replicate(length.bits(), Bits::zext(64, (<- readLowMask(8, src))))) },
-            vpbroadcastmw2d(length, dst, src) => { VecOperand::writeVec(Encoding::evex, dst, Shuffle::replicate(length.bits(), Bits::zext(32, (<- readLowMask(16, src))))) }
+            vpbroadcastmb2q(length, dst, src) =>
+                { VecOperand::writeVec(Encoding::evex, dst, Shuffle::replicate(length.bits(), Bits::zext(64, (<- readLowMask(8, src))))) },
+            vpbroadcastmw2d(length, dst, src) =>
+                { VecOperand::writeVec(Encoding::evex, dst, Shuffle::replicate(length.bits(), Bits::zext(32, (<- readLowMask(16, src))))) },
         }
     }
 }

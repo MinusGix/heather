@@ -17,12 +17,14 @@ namespace Native {
         fn top_bit(w: Width) → BitVec(bits(w)) { BitVec::ofNat(pow(2, bits(w) - 1)) }
 
         // SSE2 compares only with a sign. With the top bit of both sides turned over, that is the order without one.
-        theorem turned_over(w: Width, x, y: BitVec(bits(w))): x.unsigned_lt_bit(y) = x.bxor(top_bit(w)).signed_lt_bit(y.bxor(top_bit(w))) {
+        theorem turned_over(w: Width, x, y: BitVec(bits(w))):
+            x.unsigned_lt_bit(y) = x.bxor(top_bit(w)).signed_lt_bit(y.bxor(top_bit(w)))
+        {
             match w {
                 w8 => by bv_decide,
                 w16 => by bv_decide,
                 w32 => by bv_decide,
-                w64 => by bv_decide
+                w64 => by bv_decide,
             }
         }
 
@@ -31,7 +33,7 @@ namespace Native {
                 w8 => by bv_decide,
                 w16 => by bv_decide,
                 w32 => by bv_decide,
-                w64 => by bv_decide
+                w64 => by bv_decide,
             }
         }
 
@@ -40,7 +42,7 @@ namespace Native {
                 w8 => by bv_decide,
                 w16 => by bv_decide,
                 w32 => by bv_decide,
-                w64 => by bv_decide
+                w64 => by bv_decide,
             }
         }
 
@@ -49,36 +51,43 @@ namespace Native {
                 w8 => by bv_decide,
                 w16 => by bv_decide,
                 w32 => by bv_decide,
-                w64 => by bv_decide
+                w64 => by bv_decide,
             }
         }
 
         // ## A choice
+
         // `mask & (a ⊕ b)` is what has to be turned over in `b`.
-        theorem picked_is(w: Width, c: Bool, a, b: BitVec(bits(w))): c.select(a, b) = mask_of(bits(w), c).band(a.bxor(b)).bxor(b) {
+        theorem picked_is(w: Width, c: Bool, a, b: BitVec(bits(w))):
+            c.select(a, b) = mask_of(bits(w), c).band(a.bxor(b)).bxor(b)
+        {
             match w {
                 _ => match c {
                     true => by bv_decide,
-                    false => by bv_decide
-                }
+                    false => by bv_decide,
+                },
             }
         }
 
-        theorem picked_or_zero(w: Width, c: Bool, a: BitVec(bits(w))): c.select(a, BitVec::ofNat(0)) = mask_of(bits(w), c).band(a) {
+        theorem picked_or_zero(w: Width, c: Bool, a: BitVec(bits(w))):
+            c.select(a, BitVec::ofNat(0)) = mask_of(bits(w), c).band(a)
+        {
             match w {
                 _ => match c {
                     true => by bv_decide,
-                    false => by bv_decide
-                }
+                    false => by bv_decide,
+                },
             }
         }
 
-        theorem zero_or_picked(w: Width, c: Bool, b: BitVec(bits(w))): c.select(BitVec::ofNat(0), b) = mask_of(bits(w), c).band(b).bxor(b) {
+        theorem zero_or_picked(w: Width, c: Bool, b: BitVec(bits(w))):
+            c.select(BitVec::ofNat(0), b) = mask_of(bits(w), c).band(b).bxor(b)
+        {
             match w {
                 _ => match c {
                     true => by bv_decide,
-                    false => by bv_decide
-                }
+                    false => by bv_decide,
+                },
             }
         }
 
@@ -87,27 +96,39 @@ namespace Native {
                 false => Refl(),
                 true => match a {
                     false => Refl(),
-                    true => Refl()
-                }
+                    true => Refl(),
+                },
             }
         }
 
         // ## Products
+
         // Words of up to 32 bits lose nothing if only the lower half of 64 is looked at.
-        theorem half_is_all(v: Width, h: leb(bits(v), 32), x: BitVec(bits(v))): x.resize(64).resize(32).resize(64) = x.resize(64) {
+        theorem half_is_all(
+            v: Width,
+            h: leb(bits(v), 32),
+            x: BitVec(bits(v)),
+        ): x.resize(64).resize(32).resize(64) = x.resize(64) {
             match v {
                 w64 => impossible_ft(h),
-                _ => by bv_decide
+                _ => by bv_decide,
             }
         }
 
-        fn long_times({ u, v: Width }, x: BitVec(bits(u)), y: BitVec(bits(v))) → BitVec(64) { x.resize(64).mul(y.resize(64)) }
+        fn long_times({ u, v: Width }, x: BitVec(bits(u)), y: BitVec(bits(v))) → BitVec(64) {
+            x.resize(64).mul(y.resize(64))
+        }
 
-        theorem long_times_low(u, v: Width, h: leb(bits(u), 32), g: leb(bits(v), 32), x: BitVec(bits(u)), y: BitVec(bits(v))): long_times(x, y) = low_times(x.resize(64), y.resize(64)) {
+        theorem long_times_low(
+            u, v: Width,
+            h: leb(bits(u), 32), g: leb(bits(v), 32),
+            x: BitVec(bits(u)), y: BitVec(bits(v)),
+        ): long_times(x, y) = low_times(x.resize(64), y.resize(64)) {
             cong_args(λ(a, b: BitVec(64)) => a.mul(b), half_is_all(u, h, x), half_is_all(v, g, y))
         }
 
         // ## Shifts
+
         // The word comes last, so that they are functions on a lane.
         fn shifted_left({ n: ℕ }, k: ℕ, x: BitVec(n)) → BitVec(n) { x.shift_left(k) }
 
@@ -116,6 +137,7 @@ namespace Native {
         fn signed_shifted_right({ n: ℕ }, k: ℕ, x: BitVec(n)) → BitVec(n) { x.arithmetic_shift_right(k) }
 
         // ## Longer words
+
         // `x.resize(m)` and `x.sresize(m)`, with the word last, so that they are functions on a lane.
         fn resized({ n: ℕ }, m: ℕ, x: BitVec(n)) → BitVec(m) { x.resize(m) }
 
@@ -124,68 +146,77 @@ namespace Native {
         // With a zero on top.
         theorem resized_is(v: Width, m: ℕ, x: BitVec(bits(v))): resized(m, x) = pair_of(m, x, BitVec::ofNat(0)) {
             match v {
-                _ => Refl()
+                _ => Refl(),
             }
         }
 
         theorem at_most_twice(v: Width): bits(v) <= bits(wider(v)) {
             match v {
-                _ => le_of_leb(_, _, Refl())
+                _ => le_of_leb(_, _, Refl()),
             }
         }
 
         // In two steps.
-        theorem resized_by(n, m, k: ℕ, fits: n <= m, x: BitVec(n)): resized(k, x) = resized(k, resized(m, x)) { BitVec::resize_widened(n, m, fits, x, k) }
+        theorem resized_by(n, m, k: ℕ, fits: n <= m, x: BitVec(n)): resized(k, x) = resized(k, resized(m, x)) {
+            BitVec::resize_widened(n, m, fits, x, k)
+        }
 
         // The sign goes to the bits above it when it is turned over and taken off again.
         fn sign_at(v: Width, m: ℕ) → BitVec(m) { BitVec::ofNat(pow(2, bits(v) - 1)) }
 
         // The highest bit doesn't matter if none is added.
-        theorem signed_the_same(v, w: Width, h: leb(bits(w), bits(v)), x: BitVec(bits(v))): signed_resized(bits(w), x) = resized(bits(w), x) {
+        theorem signed_the_same(
+            v, w: Width,
+            h: leb(bits(w), bits(v)),
+            x: BitVec(bits(v)),
+        ): signed_resized(bits(w), x) = resized(bits(w), x) {
             match v {
                 w8 => match w {
                     w8 => by bv_decide,
-                    _ => impossible_ft(h)
+                    _ => impossible_ft(h),
                 },
                 w16 => match w {
                     w8 => by bv_decide,
                     w16 => by bv_decide,
-                    _ => impossible_ft(h)
+                    _ => impossible_ft(h),
                 },
                 w32 => match w {
                     w64 => impossible_ft(h),
-                    _ => by bv_decide
+                    _ => by bv_decide,
                 },
                 w64 => match w {
-                    _ => by bv_decide
-                }
+                    _ => by bv_decide,
+                },
             }
         }
 
-        theorem signed_is(v, w: Width, h: leb(Succ(bits(v)), bits(w)), x: BitVec(bits(v))): signed_resized(bits(w), x) = resized(bits(w), x).bxor(sign_at(v, bits(w))).sub(sign_at(v, bits(w))) {
+        theorem signed_is(v, w: Width, h: leb(Succ(bits(v)), bits(w)), x: BitVec(bits(v))):
+            signed_resized(bits(w), x) = resized(bits(w), x).bxor(sign_at(v, bits(w))).sub(sign_at(v, bits(w)))
+        {
             match v {
                 w8 => match w {
                     w8 => impossible_ft(h),
                     w16 => by bv_decide,
                     w32 => by bv_decide,
-                    w64 => by bv_decide
+                    w64 => by bv_decide,
                 },
                 w16 => match w {
                     w32 => by bv_decide,
                     w64 => by bv_decide,
-                    _ => impossible_ft(h)
+                    _ => impossible_ft(h),
                 },
                 w32 => match w {
                     w64 => by bv_decide,
-                    _ => impossible_ft(h)
+                    _ => impossible_ft(h),
                 },
                 w64 => match w {
-                    _ => impossible_ft(h)
-                }
+                    _ => impossible_ft(h),
+                },
             }
         }
 
         // ## A test as a word
+
         fn one_or_zero(w: Width, b: Bool) → BitVec(bits(w)) { word_of(b) }
 
         fn is_one(w: Width, a: BitVec(bits(w))) → Bool { a.eq_bit(BitVec::ofNat(1)) }
@@ -193,17 +224,17 @@ namespace Native {
         theorem asked_word(w: Width, b: Bool): is_one(w, one_or_zero(w, b)) = b {
             match w {
                 w8 => match b {
-                    _ => Refl()
+                    _ => Refl(),
                 },
                 w16 => match b {
-                    _ => Refl()
+                    _ => Refl(),
                 },
                 w32 => match b {
-                    _ => Refl()
+                    _ => Refl(),
                 },
                 w64 => match b {
-                    _ => Refl()
-                }
+                    _ => Refl(),
+                },
             }
         }
 
@@ -212,8 +243,8 @@ namespace Native {
                 [] => Refl(),
                 [b, .._] with (ih) => match b {
                     true => Refl(),
-                    false => ih
-                }
+                    false => ih,
+                },
             }
         }
 
@@ -222,15 +253,15 @@ namespace Native {
                 [] => Refl(),
                 [b, .._] with (ih) => match b {
                     true => ih,
-                    false => Refl()
-                }
+                    false => Refl(),
+                },
             }
         }
 
         theorem all_asked(w: Width, xs: List<Bool>): xs = xs.map(one_or_zero(w)).map(is_one(w)) {
             match xs {
                 [] => Refl(),
-                [b, .._] with (ih) => cong_args(λ(a: Bool, ys: List<Bool>) => [a, ..ys], asked_word(w, b), ih)
+                [b, .._] with (ih) => cong_args(λ(a: Bool, ys: List<Bool>) => [a, ..ys], asked_word(w, b), ih),
             }
         }
     }

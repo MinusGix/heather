@@ -26,6 +26,14 @@ fn namespace_example() → Option<ElabEnv> {
     elaborate(empty_env, SNamespace([78], SSeq(a, b)))
 }
 
-theorem namespace_slots(): namespace_example().map(λ(env: ElabEnv) => global_index(env, [78, 58, 58, 98])) = Some(Some(1)) { Refl() }
+theorem namespace_slots():
+    namespace_example().map(λ(env: ElabEnv) => global_index(env, [78, 58, 58, 98])) = Some(Some(1))
+{
+    Refl()
+}
 
-theorem namespace_private_spelling(): namespace_example().map(λ(env: ElabEnv) => global_index(env, [98])) = Some(None<ℕ>) { Refl() }
+theorem namespace_private_spelling():
+    namespace_example().map(λ(env: ElabEnv) => global_index(env, [98])) = Some(None<ℕ>)
+{
+    Refl()
+}

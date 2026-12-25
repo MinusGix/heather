@@ -30,54 +30,73 @@ import x86::Init::Basic::{ Option::map };
 import x86::Init::Basic::{ List::map };
 
 namespace Parsed {
-    fn prefixCount(h: Head) → ℕ { Prefixes::flag(h.prefix3E || h.seg.isSome()) + Prefixes::flag(h.prefix67) + Prefixes::flag(h.lock) + Prefixes::flag(h.prefix66) + Prefixes::flag(bne(h.rep, Rep::none)) }
+    fn prefixCount(h: Head) → ℕ {
+        Prefixes::flag(h.prefix3E || h.seg.isSome()) + Prefixes::flag(h.prefix67) + Prefixes::flag(h.lock) + Prefixes::flag(h.prefix66) + Prefixes::flag(bne(h.rep, Rep::none))
+    }
 
     fn headLength(h: Head) → ℕ {
         match h.encoding {
             legacy => prefixCount(h) + (if h.rex2 { 2 } else { Prefixes::flag(h.rex) + min(h.map, 2) }) + 1,
-            vex => Prefixes::flag(h.prefix3E || h.seg.isSome()) + Prefixes::flag(h.prefix67) + (if beq(h.map, 1) && (! h.w) && beq(h.x, 0) && beq(h.b, 0) { 3 } else { 4 }),
-            evex => Prefixes::flag(h.prefix3E || h.seg.isSome()) + Prefixes::flag(h.prefix67) + 5
+            vex =>
+                Prefixes::flag(h.prefix3E || h.seg.isSome()) + Prefixes::flag(h.prefix67) + (if beq(h.map, 1) && (! h.w) && beq(h.x, 0) && beq(h.b, 0) { 3 } else { 4 }),
+            evex => Prefixes::flag(h.prefix3E || h.seg.isSome()) + Prefixes::flag(h.prefix67) + 5,
         }
     }
 
     theorem length_byteIf(b: Bool, c: Byte): Prefixes::byteIf(b, c).length() = Prefixes::flag(b) {
         match b {
             true => Refl(),
-            false => Refl()
+            false => Refl(),
         }
     }
 
-    theorem length_seg(p: Bool, s: Option<Seg>): List::length(if p { [bv(0x3E, 8)] } else { List::ofOption(Option::map(Prefixes::segPrefix, s)) }) = Prefixes::flag(p || s.isSome()) {
+    theorem length_seg(p: Bool, s: Option<Seg>):
+        List::length(if p { [bv(0x3E, 8)] } else { List::ofOption(Option::map(Prefixes::segPrefix, s)) }) = Prefixes::flag(p || s.isSome())
+    {
         match (p, s) {
             (false, None) => Refl(),
-            (_, _) => Refl()
+            (_, _) => Refl(),
         }
     }
 
-    theorem flag_rep(r: Rep): (Prefixes::flag(beq(r, Rep::rep)) + Prefixes::flag(beq(r, Rep::repne))) = Prefixes::flag(bne(r, Rep::none)) {
+    theorem flag_rep(r: Rep):
+        (Prefixes::flag(beq(r, Rep::rep)) + Prefixes::flag(beq(r, Rep::repne))) = Prefixes::flag(bne(r, Rep::none))
+    {
         match r {
             none => Refl(),
-            _ => Refl()
+            _ => Refl(),
         }
     }
 
-    theorem length_map(m: ℕ): [[], [bv(0x0F, 8)], [bv(0x0F, 8), bv(0x38, 8)]].getD(m, [bv(0x0F, 8), bv(0x3A, 8)]).length() = min(m, 2) {
+    theorem length_map(m: ℕ):
+        [[], [bv(0x0F, 8)], [bv(0x0F, 8), bv(0x38, 8)]].getD(m, [bv(0x0F, 8), bv(0x3A, 8)]).length() = min(m, 2)
+    {
         match m {
             m + 3 => by ground(List::length),
-            _ => by ground(List::length)
+            _ => by ground(List::length),
         }
     }
 
-    theorem length_addressPrefixes(h: Head): Prefixes::addressPrefixes(h).length() = (Prefixes::flag(h.prefix3E || h.seg.isSome()) + Prefixes::flag(h.prefix67)) { by ground(Feed::length_append, length_byteIf, length_seg(h.prefix3E, h.seg), Prefixes::addressPrefixes, List::ofOption, List::length, Option::isSome) }
+    theorem length_addressPrefixes(h: Head):
+        Prefixes::addressPrefixes(h).length() = (Prefixes::flag(h.prefix3E || h.seg.isSome()) + Prefixes::flag(h.prefix67))
+    {
+        by ground(Feed::length_append, length_byteIf, length_seg(h.prefix3E, h.seg), Prefixes::addressPrefixes, List::ofOption, List::length, Option::isSome)
+    }
 
-    theorem length_legacy(h: Head): (Prefixes::legacyPrefixes(h) ++ Prefixes::legacyEscape(h)).length() = (Prefixes::flag(h.lock) + Prefixes::flag(h.prefix66) + Prefixes::flag(bne(h.rep, Rep::none)) + (if h.rex2 { 2 } else { Prefixes::flag(h.rex) + min(h.map, 2) })) {
+    theorem length_legacy(h: Head):
+        (Prefixes::legacyPrefixes(h) ++ Prefixes::legacyEscape(h)).length() = (Prefixes::flag(h.lock) + Prefixes::flag(h.prefix66) + Prefixes::flag(bne(h.rep, Rep::none)) + (if h.rex2 { 2 } else { Prefixes::flag(h.rex) + min(h.map, 2) }))
+    {
         let rep := flag_rep(h.rep);
         Basics::by_cases(h.rex2, λ e => by ground(e, Feed::length_append, length_byteIf, Prefixes::legacyPrefixes, Prefixes::legacyEscape, List::length), λ e => by ground(e, Feed::length_append, length_byteIf, length_map(h.map), Prefixes::legacyPrefixes, Prefixes::legacyEscape, List::length))
     }
 
-    theorem length_headBytes(h: Head): Prefixes::headBytes(h).length() = headLength(h) { by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, Feed::length_append, length_byteIf, length_addressPrefixes(h), length_legacy(h), Prefixes::headBytes, headLength, Prefixes::escape, prefixCount, Prefixes::vexEscape, Prefixes::evexEscape, Bits::toNat, Option::isSome, List::length) }
+    theorem length_headBytes(h: Head): Prefixes::headBytes(h).length() = headLength(h) {
+        by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, Feed::length_append, length_byteIf, length_addressPrefixes(h), length_legacy(h), Prefixes::headBytes, headLength, Prefixes::escape, prefixCount, Prefixes::vexEscape, Prefixes::evexEscape, Bits::toNat, Option::isSome, List::length)
+    }
 
-    fn shaped(h: Head) → Head { Head::empty with { lock = h.lock, prefix66 = h.prefix66, prefix67 = h.prefix67, prefix3E = h.prefix3E, rep = h.rep, seg = h.seg, rex = h.rex, w = h.w, r = h.r, x = h.x, b = h.b } }
+    fn shaped(h: Head) → Head {
+        Head::empty with { lock = h.lock, prefix66 = h.prefix66, prefix67 = h.prefix67, prefix3E = h.prefix3E, rep = h.rep, seg = h.seg, rex = h.rex, w = h.w, r = h.r, x = h.x, b = h.b }
+    }
 }
 
 record Prefixed(d: Dialect, h: Head) {
@@ -87,7 +106,7 @@ record Prefixed(d: Dialect, h: Head) {
     rex: h.rex → d.is64Bit(),
     seg: d.is64Bit() → Sum::<d.allSegments, Sum::<h.seg = None, Sum::<h.seg = Some(Seg::fs), h.seg = Some(Seg::gs)>>>,
     ds: h.seg = Some(Seg::ds) → h.prefix3E,
-    prefix3E: (d.allSegments || (! d.is64Bit())) = true → h.prefix3E → h.seg.isSome()
+    prefix3E: (d.allSegments || (! d.is64Bit())) = true → h.prefix3E → h.seg.isSome(),
 }
 
 record Parsed(d: Dialect, h: Head) {
@@ -96,31 +115,44 @@ record Parsed(d: Dialect, h: Head) {
     vvvv: h.encoding = Encoding::legacy → h.vvvv = 0,
     v4: ¬(h.encoding = Encoding::evex) → h.v4 = 0,
     ds: h.seg = Some(Seg::ds) → h.prefix3E,
-    prefix3E: (d.allSegments || (! d.is64Bit())) = true → h.prefix3E → h.seg.isSome()
+    prefix3E: (d.allSegments || (! d.is64Bit())) = true → h.prefix3E → h.seg.isSome(),
 }
 
 namespace Parsed {
-    theorem ll_lt(c: Byte): Lt(Bits::zext(2, c.slice(2, 1)).toNat(), 2) { by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, Bits::zext, Bits::slice, Bits::field, Bits::bit, Head::inverted, Prefixes::byte, Bits::ofNat, Bits::toNat) }
+    theorem ll_lt(c: Byte): Lt(Bits::zext(2, c.slice(2, 1)).toNat(), 2) {
+        by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, Bits::zext, Bits::slice, Bits::field, Bits::bit, Head::inverted, Prefixes::byte, Bits::ofNat, Bits::toNat)
+    }
 
     theorem flag_true: Prefixes::flag(true) = 1 { Refl() }
 
     theorem flag_false: Prefixes::flag(false) = 0 { Refl() }
 
-    theorem always_lookup(P: Head → Sort, c: Byte, l: List<Byte × Sigma(λ(h: Head) => P(h))>): Basics::Always<_>(P, List::lookup(c, List::map(λ p => (p.fst, p.snd.fst), l))) {
+    theorem always_lookup(P: Head → Sort, c: Byte, l: List<Byte × Sigma(λ(h: Head) => P(h))>):
+        Basics::Always<_>(P, List::lookup(c, List::map(λ p => (p.fst, p.snd.fst), l)))
+    {
         match l {
             [] => Basics::always_none,
             [p, ..l] => {
                 let rest := always_lookup(P, c, l);
                 Basics::by_cases(beq(c, p.fst), λ e => by ground(e, then = Basics::always_some(p.snd.snd)), λ e => by ground(e, then = rest))
-            }
+            },
         }
     }
 
-    fn Next(d: Dialect, h: Head, p: Prefixed(d, h), j: Head) → Sort { Prefixed(d, j) × Le(prefixCount(j) + Prefixes::flag(j.rex), prefixCount(h) + Prefixes::flag(h.rex) + 1) }
+    fn Next(d: Dialect, h: Head, p: Prefixed(d, h), j: Head) → Sort {
+        Prefixed(d, j) × Le(prefixCount(j) + Prefixes::flag(j.rex), prefixCount(h) + Prefixes::flag(h.rex) + 1)
+    }
 
-    fn legacyOnly(d: Dialect, h: Head, p: Prefixed(d, h), l, p66, p67, p3E: Bool, r: Rep, s: Option<Seg>) → Head { Head::empty with { lock = l, prefix66 = p66, prefix67 = p67, prefix3E = p3E, rep = r, seg = s } }
+    fn legacyOnly(d: Dialect, h: Head, p: Prefixed(d, h), l, p66, p67, p3E: Bool, r: Rep, s: Option<Seg>) → Head {
+        Head::empty with { lock = l, prefix66 = p66, prefix67 = p67, prefix3E = p3E, rep = r, seg = s }
+    }
 
-    theorem new(d: Dialect, h: Head, p: Prefixed(d, h), { l, p66, p67, p3E: Bool }, { r: Rep }, { s: Option<Seg> }, sg: d.is64Bit() → Sum::<d.allSegments, Sum::<(s = None), Sum::<(s = Some(Seg::fs)), (s = Some(Seg::gs))>>>, k: (s = Some(Seg::ds) → p3E = true) × ((d.allSegments || (! d.is64Bit())) = true → p3E = true → s.isSome()), le: Le(prefixCount(legacyOnly(d, h, p, l, p66, p67, p3E, r, s)), prefixCount(h) + 1)): Next(d, h, p, legacyOnly(d, h, p, l, p66, p67, p3E, r, s)) {
+    theorem new(
+        d: Dialect, h: Head, p: Prefixed(d, h), { l, p66, p67, p3E: Bool }, { r: Rep }, { s: Option<Seg> },
+        sg: d.is64Bit() → Sum::<d.allSegments, Sum::<(s = None), Sum::<(s = Some(Seg::fs)), (s = Some(Seg::gs))>>>,
+        k: (s = Some(Seg::ds) → p3E = true) × ((d.allSegments || (! d.is64Bit())) = true → p3E = true → s.isSome()),
+        le: Le(prefixCount(legacyOnly(d, h, p, l, p66, p67, p3E, r, s)), prefixCount(h) + 1),
+    ): Next(d, h, p, legacyOnly(d, h, p, l, p66, p67, p3E, r, s)) {
         (Prefixed(
             shape = Refl(),
             bits = (Sum::inl(Refl()), (Sum::inl(Refl()), Sum::inl(Refl()))),
@@ -128,23 +160,31 @@ namespace Parsed {
             rex = λ e => by ground(Head::empty, Prefixes::flag, Option::isSome, legacyOnly),
             seg = sg,
             ds = k.fst,
-            prefix3E = k.snd
+            prefix3E = k.snd,
         ), by ground(Head::empty, Prefixes::flag, Option::isSome, legacyOnly))
     }
 
-    fn segmented(d: Dialect, h: Head, p: Prefixed(d, h), s: Seg) → Head { if d.is64Bit() && (! d.allSegments) { legacyOnly(d, h, p, h.lock, h.prefix66, h.prefix67, h.prefix3E, h.rep, h.seg) } else { legacyOnly(d, h, p, h.lock, h.prefix66, h.prefix67, h.prefix3E, h.rep, Some(s)) } }
+    fn segmented(d: Dialect, h: Head, p: Prefixed(d, h), s: Seg) → Head {
+        if d.is64Bit() && (! d.allSegments) { legacyOnly(d, h, p, h.lock, h.prefix66, h.prefix67, h.prefix3E, h.rep, h.seg) } else { legacyOnly(d, h, p, h.lock, h.prefix66, h.prefix67, h.prefix3E, h.rep, Some(s)) }
+    }
 
     // By hand.
-    theorem segment_pick(b: Bool, x, y: Head, P: Head → Sort, f: b = true → P(x), g: b = false → P(y)): P(if b { x } else { y }) {
+    theorem segment_pick(
+        b: Bool, x, y: Head, P: Head → Sort,
+        f: b = true → P(x),
+        g: b = false → P(y),
+    ): P(if b { x } else { y }) {
         match b {
             true => f(Refl()),
-            false => g(Refl())
+            false => g(Refl()),
         }
     }
 
     theorem segment_same(a, b, c, e, f: ℕ): a + b + c + e + f <= a + b + c + e + f + 1 { by ground() }
 
-    theorem segment_more(a, b, c, e, f, g: ℕ, h: a <= g + 1): a + b + c + e + f <= g + b + c + e + f + 1 { by ground(h) }
+    theorem segment_more(a, b, c, e, f, g: ℕ, h: a <= g + 1): a + b + c + e + f <= g + b + c + e + f + 1 {
+        by ground(h)
+    }
 
     theorem segment_flag(p, q: Bool): Prefixes::flag(p) <= Prefixes::flag(q) + 1 { by ground(Prefixes::flag) }
 
@@ -152,8 +192,11 @@ namespace Parsed {
 
     theorem segment_short(a, b: Bool, h: (a && (! b)) = false, l: a = true): b = true { by ground(h, l) }
 
-    theorem segment(d: Dialect, h: Head, p: Prefixed(d, h), s: Seg): (¬(s = Seg::ds) → Next(d, h, p, segmented(d, h, p, s))) × Next(d, h, p, segmented(d, h, p, s) with { prefix3E = true }) {
-        let room := λ(x: Bool, a: Option<Seg>) => segment_more(Prefixes::flag(x || a.isSome()), Prefixes::flag(h.prefix67), Prefixes::flag(h.lock), Prefixes::flag(h.prefix66), Prefixes::flag(bne(h.rep, Rep::none)), Prefixes::flag(h.prefix3E || h.seg.isSome()), segment_flag(_, _));
+    theorem segment(d: Dialect, h: Head, p: Prefixed(d, h), s: Seg):
+        (¬(s = Seg::ds) → Next(d, h, p, segmented(d, h, p, s))) × Next(d, h, p, segmented(d, h, p, s) with { prefix3E = true })
+    {
+        let room :=
+            λ(x: Bool, a: Option<Seg>) => segment_more(Prefixes::flag(x || a.isSome()), Prefixes::flag(h.prefix67), Prefixes::flag(h.lock), Prefixes::flag(h.prefix66), Prefixes::flag(bne(h.rep, Rep::none)), Prefixes::flag(h.prefix3E || h.seg.isSome()), segment_flag(_, _));
         let plain := legacyOnly(d, h, p, h.lock, h.prefix66, h.prefix67, h.prefix3E, h.rep, h.seg);
         let with_s := legacyOnly(d, h, p, h.lock, h.prefix66, h.prefix67, h.prefix3E, h.rep, Some(s));
         let long: Bool := d.is64Bit() && (! d.allSegments);
@@ -165,7 +208,10 @@ namespace Parsed {
                 λ b => new(d, h, p, λ l => inl(segment_short(_, _, b, l)), (λ _ => Refl(), λ _ _ => Refl()), room(true, Some(s)))))
     }
 
-    theorem withRex(d: Dialect, h: Head, p: Prefixed(d, h), c: Byte, e: (d.is64Bit() && beq(c.field(4, 4), 4)) = true): Next(d, h, p, shaped(h).withRex(c)) {
+    theorem withRex(
+        d: Dialect, h: Head, p: Prefixed(d, h), c: Byte,
+        e: (d.is64Bit() && beq(c.field(4, 4), 4)) = true,
+    ): Next(d, h, p, shaped(h).withRex(c)) {
         (Prefixed(
             shape = Refl(),
             bits = by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, Head::withRex, prefixCount, Bits::zext, Bits::slice, Bits::field, Bits::bit, Head::inverted, Prefixes::byte, Bits::ofNat, Bits::toNat, Option::isSome, shaped),
@@ -173,7 +219,7 @@ namespace Parsed {
             rex = λ _ => Basics::and_left(_, _, e),
             seg = p.seg,
             ds = p.ds,
-            prefix3E = p.prefix3E
+            prefix3E = p.prefix3E,
         ), by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, Head::flag_lt(c.bit(6)), Head::withRex, prefixCount, Bits::zext, Bits::slice, Bits::field, Bits::bit, Head::inverted, Prefixes::byte, Bits::ofNat, Bits::toNat, Option::isSome, shaped))
     }
 
@@ -182,18 +228,29 @@ namespace Parsed {
 
     theorem step_flag(p, q: Bool): Prefixes::flag(p) <= Prefixes::flag(q) + 1 { by ground(Prefixes::flag) }
 
-    theorem step(d: Dialect, h: Head, p: Prefixed(d, h), c: Byte): Basics::Always<_>(Next(d, h, p), Head::withPrefix(d, shaped(h), c)) {
-        let head: Bool → Bool → Bool → Rep → Option<Seg> → Head := λ l p66 p67 r s => legacyOnly(d, h, p, l, p66, p67, h.prefix3E, r, s);
+    theorem step(d: Dialect, h: Head, p: Prefixed(d, h), c: Byte):
+        Basics::Always<_>(Next(d, h, p), Head::withPrefix(d, shaped(h), c))
+    {
+        let head: Bool → Bool → Bool → Rep → Option<Seg> → Head :=
+            λ l p66 p67 r s => legacyOnly(d, h, p, l, p66, p67, h.prefix3E, r, s);
         let a := Prefixes::flag(h.prefix3E || h.seg.isSome());
         let kept := (p.ds, p.prefix3E);
-        let lock: Next(d, h, p, head(true, h.prefix66, h.prefix67, h.rep, h.seg)) := new(d, h, p, p.seg, kept, by ground(prefixCount, legacyOnly, Prefixes::flag, Head::empty));
-        let repne: Next(d, h, p, head(h.lock, h.prefix66, h.prefix67, Rep::repne, h.seg)) := new(d, h, p, p.seg, kept, by ground(prefixCount, legacyOnly, Prefixes::flag, Head::empty));
-        let rep: Next(d, h, p, head(h.lock, h.prefix66, h.prefix67, Rep::rep, h.seg)) := new(d, h, p, p.seg, kept, by ground(prefixCount, legacyOnly, Prefixes::flag, Head::empty));
-        let size: Next(d, h, p, head(h.lock, true, h.prefix67, h.rep, h.seg)) := new(d, h, p, p.seg, kept, by ground(prefixCount, legacyOnly, Prefixes::flag, Head::empty));
-        let addr: Next(d, h, p, head(h.lock, h.prefix66, true, h.rep, h.seg)) := new(d, h, p, p.seg, kept, by ground(prefixCount, legacyOnly, Prefixes::flag, Head::empty));
-        let seg := λ(s: Seg) => step_more(Prefixes::flag(h.prefix3E || Some(s).isSome()), Prefixes::flag(h.prefix67), Prefixes::flag(h.lock), Prefixes::flag(h.prefix66), Prefixes::flag(bne(h.rep, Rep::none)), a, step_flag(_, _));
-        let fs: Next(d, h, p, head(h.lock, h.prefix66, h.prefix67, h.rep, Some(Seg::fs))) := new(d, h, p, λ _ => inr(inr(inl(Refl()))), (λ q => by ground(q), λ _ _ => Refl()), seg(Seg::fs));
-        let gs: Next(d, h, p, head(h.lock, h.prefix66, h.prefix67, h.rep, Some(Seg::gs))) := new(d, h, p, λ _ => inr(inr(inr(Refl()))), (λ q => by ground(q), λ _ _ => Refl()), seg(Seg::gs));
+        let lock: Next(d, h, p, head(true, h.prefix66, h.prefix67, h.rep, h.seg)) :=
+            new(d, h, p, p.seg, kept, by ground(prefixCount, legacyOnly, Prefixes::flag, Head::empty));
+        let repne: Next(d, h, p, head(h.lock, h.prefix66, h.prefix67, Rep::repne, h.seg)) :=
+            new(d, h, p, p.seg, kept, by ground(prefixCount, legacyOnly, Prefixes::flag, Head::empty));
+        let rep: Next(d, h, p, head(h.lock, h.prefix66, h.prefix67, Rep::rep, h.seg)) :=
+            new(d, h, p, p.seg, kept, by ground(prefixCount, legacyOnly, Prefixes::flag, Head::empty));
+        let size: Next(d, h, p, head(h.lock, true, h.prefix67, h.rep, h.seg)) :=
+            new(d, h, p, p.seg, kept, by ground(prefixCount, legacyOnly, Prefixes::flag, Head::empty));
+        let addr: Next(d, h, p, head(h.lock, h.prefix66, true, h.rep, h.seg)) :=
+            new(d, h, p, p.seg, kept, by ground(prefixCount, legacyOnly, Prefixes::flag, Head::empty));
+        let seg :=
+            λ(s: Seg) => step_more(Prefixes::flag(h.prefix3E || Some(s).isSome()), Prefixes::flag(h.prefix67), Prefixes::flag(h.lock), Prefixes::flag(h.prefix66), Prefixes::flag(bne(h.rep, Rep::none)), a, step_flag(_, _));
+        let fs: Next(d, h, p, head(h.lock, h.prefix66, h.prefix67, h.rep, Some(Seg::fs))) :=
+            new(d, h, p, λ _ => inr(inr(inl(Refl()))), (λ q => by ground(q), λ _ _ => Refl()), seg(Seg::fs));
+        let gs: Next(d, h, p, head(h.lock, h.prefix66, h.prefix67, h.rep, Some(Seg::gs))) :=
+            new(d, h, p, λ _ => inr(inr(inr(Refl()))), (λ q => by ground(q), λ _ _ => Refl()), seg(Seg::gs));
         let l: List<Byte × Sigma(λ(j: Head) => Next(d, h, p, j))> := [
             (bv(0xF0, 8), (_, lock)),
             (bv(0xF2, 8), (_, repne)),
@@ -205,7 +262,7 @@ namespace Parsed {
             (bv(0x26, 8), (_, segment(d, h, p, Seg::es).fst(λ e => by ground(e)))),
             (bv(0x2E, 8), (_, segment(d, h, p, Seg::cs).fst(λ e => by ground(e)))),
             (bv(0x36, 8), (_, segment(d, h, p, Seg::ss).fst(λ e => by ground(e)))),
-            (bv(0x3E, 8), (_, segment(d, h, p, Seg::ds).snd))
+            (bv(0x3E, 8), (_, segment(d, h, p, Seg::ds).snd)),
         ];
         Basics::always_if(_, _, _, λ e => Basics::always_some(withRex(d, h, p, c, e)), λ _ => always_lookup(Next(d, h, p), c, l))
     }
@@ -213,45 +270,79 @@ namespace Parsed {
 
 namespace Prefixed {
     // By hand.
-    theorem step(d: Dialect, h, h': Head, c: Byte, p: Prefixed(d, h), e: Head::withPrefix(d, h, c) = Some(h')): Prefixed(d, h') × Le(Parsed::prefixCount(h') + Prefixes::flag(h'.rex), Parsed::prefixCount(h) + Prefixes::flag(h.rex) + 1) { Parsed::step(d, h, p, c).holds(h', Path::carry(λ(j: Head) => Head::withPrefix(d, j, c) = Some(h'), p.shape, e)) }
+    theorem step(d: Dialect, h, h': Head, c: Byte, p: Prefixed(d, h), e: Head::withPrefix(d, h, c) = Some(h')):
+        Prefixed(d, h') × Le(Parsed::prefixCount(h') + Prefixes::flag(h'.rex), Parsed::prefixCount(h) + Prefixes::flag(h.rex) + 1)
+    {
+        Parsed::step(d, h, p, c).holds(h', Path::carry(λ(j: Head) => Head::withPrefix(d, j, c) = Some(h'), p.shape, e))
+    }
 }
 
-fn Ends(d: Dialect, h, h': Head, n: ℕ, bs, rest: List<Byte>) → Sort { Parsed(d, h') × Le(Parsed::headLength(h') + Prefixes::flag(h'.modrm.isSome()) + rest.length(), Parsed::prefixCount(h) + Prefixes::flag(h.rex) + n + bs.length()) }
+fn Ends(d: Dialect, h, h': Head, n: ℕ, bs, rest: List<Byte>) → Sort {
+    Parsed(d, h') × Le(Parsed::headLength(h') + Prefixes::flag(h'.modrm.isSome()) + rest.length(), Parsed::prefixCount(h) + Prefixes::flag(h.rex) + n + bs.length())
+}
 
 namespace Parsed {
     // The parser returns `j`, which takes no more than `n` bytes after the prefixes of `h`.
-    theorem ends({ d: Dialect }, { h': Head }, { rest: List<Byte> }, h: Head, n: ℕ, bs: List<Byte>, j: Head, e: Parser::pure(j).feed(bs) = Some((h', rest)), x: Parsed(d, j) × Le(headLength(j) + Prefixes::flag(j.modrm.isSome()), prefixCount(h) + Prefixes::flag(h.rex) + n)): Ends(d, h, h', n, bs, rest) { by ground(Feed::some_inj(e), x.fst, x.snd, Parser::feed, Parser::pure, Option::isSome, List::length) }
+    theorem ends(
+        { d: Dialect }, { h': Head }, { rest: List<Byte> }, h: Head, n: ℕ, bs: List<Byte>, j: Head,
+        e: Parser::pure(j).feed(bs) = Some((h', rest)),
+        x: Parsed(d, j) × Le(headLength(j) + Prefixes::flag(j.modrm.isSome()), prefixCount(h) + Prefixes::flag(h.rex) + n),
+    ): Ends(d, h, h', n, bs, rest) {
+        by ground(Feed::some_inj(e), x.fst, x.snd, Parser::feed, Parser::pure, Option::isSome, List::length)
+    }
 }
 
 namespace Prefixed {
-    theorem legacy(d: Dialect, h, h': Head, bs, rest: List<Byte>, p: Prefixed(d, h), k: ℕ, c: Byte, m: Option<Byte>, n: ℕ, low: Lt(k, 4), len: Lt(min(k, 2) + Prefixes::flag(m.isSome()), n), e: (h with { map = k, opcode = c, modrm = m }, bs) = (h', rest)): Ends(d, h, h', n, bs, rest) {
+    theorem legacy(
+        d: Dialect, h, h': Head, bs, rest: List<Byte>,
+        p: Prefixed(d, h),
+        k: ℕ, c: Byte, m: Option<Byte>, n: ℕ,
+        low: Lt(k, 4),
+        len: Lt(min(k, 2) + Prefixes::flag(m.isSome()), n),
+        e: (h with { map = k, opcode = c, modrm = m }, bs) = (h', rest),
+    ): Ends(d, h, h', n, bs, rest) {
         Parsed::ends(h, _, _, Parsed::shaped(h) with { map = k, opcode = c, modrm = m }, by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, p.shape, e, Head::empty, Head::withRex, Head::withPayload, Head::asLegacy, Prefixes::headValid, Prefixes::escapeValid, Prefixes::noEvexFields, Parsed::headLength, Parsed::prefixCount, Parser::feed, Bits::zext, Bits::slice, Bits::field, Bits::bit, Head::inverted, Prefixes::byte, Head::allowsRex2, Head::opcodeKey, Bits::toNat, List::contains, List::any, Bits::ofNat, Option::isSome, Parsed::shaped, List::length), (Parsed(
             tidy = by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, p.bits, p.plain, Head::empty, Head::withRex, Head::withPayload, Head::asLegacy, Prefixes::headValid, Prefixes::escapeValid, Prefixes::noEvexFields, Parsed::headLength, Parsed::prefixCount, Parser::feed, Bits::zext, Bits::slice, Bits::field, Bits::bit, Head::inverted, Prefixes::byte, Head::allowsRex2, Head::opcodeKey, Bits::toNat, List::contains, List::any, Bits::ofNat, Option::isSome, Parsed::shaped, List::length),
             valid = by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, p.plain, p.rex, p.seg, Head::empty, Head::withRex, Head::withPayload, Head::asLegacy, Prefixes::headValid, Prefixes::escapeValid, Prefixes::noEvexFields, Parsed::headLength, Parsed::prefixCount, Parser::feed, Bits::zext, Bits::slice, Bits::field, Bits::bit, Head::inverted, Prefixes::byte, Head::allowsRex2, Head::opcodeKey, Bits::toNat, List::contains, List::any, Bits::ofNat, Option::isSome, Parsed::shaped, List::length),
             vvvv = λ _ => Refl(),
             v4 = λ _ => Refl(),
             ds = p.ds,
-            prefix3E = p.prefix3E
+            prefix3E = p.prefix3E,
         ), by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, Head::empty, Head::withRex, Head::withPayload, Head::asLegacy, Prefixes::headValid, Prefixes::escapeValid, Prefixes::noEvexFields, Parsed::headLength, Parsed::prefixCount, Parser::feed, Bits::zext, Bits::slice, Bits::field, Bits::bit, Head::inverted, Prefixes::byte, Head::allowsRex2, Head::opcodeKey, Bits::toNat, List::contains, List::any, Bits::ofNat, Option::isSome, Parsed::shaped, List::length)))
     }
 }
 
 namespace Parsed {
-    theorem feed_required<α>(bs: List<Byte>, ok: Bool, k: Unit → Parser<α>, x: α × List<Byte>, e: Parser::require(ok).bind(k).feed(bs) = Some(x)): (ok = true) × (k(()).feed(bs) = Some(x)) {
+    theorem feed_required<α>(
+        bs: List<Byte>, ok: Bool, k: Unit → Parser<α>, x: α × List<Byte>,
+        e: Parser::require(ok).bind(k).feed(bs) = Some(x),
+    ): (ok = true) × (k(()).feed(bs) = Some(x)) {
         match ok {
             true => (Refl(), e),
-            false => Feed::none_ne(e)
+            false => Feed::none_ne(e),
         }
     }
 
-    theorem more({ d: Dialect }, { h': Head }, { rest: List<Byte> }, h: Head, n: ℕ, k: Byte → Parser<Head>, bs: List<Byte>, e: Parser::byte.bind(k).feed(bs) = Some((h', rest)), f: (b: Byte, r: List<Byte>) → k(b).feed(r) = Some((h', rest)) → Ends(d, h, h', n + 1, r, rest)): Ends(d, h, h', n, bs, rest) {
+    theorem more(
+        { d: Dialect }, { h': Head }, { rest: List<Byte> }, h: Head, n: ℕ, k: Byte → Parser<Head>, bs: List<Byte>,
+        e: Parser::byte.bind(k).feed(bs) = Some((h', rest)),
+        f: (b: Byte, r: List<Byte>) → k(b).feed(r) = Some((h', rest)) → Ends(d, h, h', n + 1, r, rest),
+    ): Ends(d, h, h', n, bs, rest) {
         match bs {
             [] => Feed::none_ne(e),
-            [b, ..r] => (f(b, r, e).fst, by ground(f(b, r, e).snd, Parser::feed, Parser::bind, Parser::byte, Option::isSome, List::length))
+            [b, ..r] =>
+                (f(b, r, e).fst, by ground(f(b, r, e).snd, Parser::feed, Parser::bind, Parser::byte, Option::isSome, List::length)),
         }
     }
 
-    theorem rex2_valid(d: Dialect, j: Head, a: d.apx(), al: j.allowsRex2(), e: j.encoding = Encoding::legacy, n: Prefixes::noEvexFields(j), v: j.vvvv = 0, l: j.ll = bv(0, 2), m: Lt(j.map, 2), s: Sum::<d.allSegments, Sum::<j.seg = None, Sum::<j.seg = Some(Seg::fs), j.seg = Some(Seg::gs)>>>): Prefixes::headValid(d, j) { by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, Head::long_of_apx(d, a), Prefixes::headValid, Prefixes::escapeValid, Bits::toNat) }
+    theorem rex2_valid(
+        d: Dialect, j: Head,
+        a: d.apx(), al: j.allowsRex2(), e: j.encoding = Encoding::legacy, n: Prefixes::noEvexFields(j), v: j.vvvv = 0,
+        l: j.ll = bv(0, 2), m: Lt(j.map, 2),
+        s: Sum::<d.allSegments, Sum::<j.seg = None, Sum::<j.seg = Some(Seg::fs), j.seg = Some(Seg::gs)>>>,
+    ): Prefixes::headValid(d, j) {
+        by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, Head::long_of_apx(d, a), Prefixes::headValid, Prefixes::escapeValid, Bits::toNat)
+    }
 
     fn rex2Head(h: Head, x, c: Byte) → Head {
         let low := shaped(h).withRex(x);
@@ -268,18 +359,22 @@ namespace Prefixed {
     theorem rex2_eight(n: ℕ, h: Lt(n, 2)): Sum::<(8 * n) = 0, (8 * n) = 8> {
         match n {
             0 => inl(Refl()),
-            k + 1 => inr(by ground(h))
+            k + 1 => inr(by ground(h)),
         }
     }
 
     theorem rex2_sixteen(n: ℕ, h: Lt(n, 2)): Sum::<(16 * n) = 0, (16 * n) = 16> {
         match n {
             0 => inl(Refl()),
-            k + 1 => inr(by ground(h))
+            k + 1 => inr(by ground(h)),
         }
     }
 
-    theorem rex2_number(a, b: ℕ, h: Lt(a, 2), k: Lt(b, 2)): ((((8 * a) + (16 * b)) % 8) = 0) × Lt((8 * a) + (16 * b), 32) { (by ground(), by ground()) }
+    theorem rex2_number(a, b: ℕ, h: Lt(a, 2), k: Lt(b, 2)):
+        ((((8 * a) + (16 * b)) % 8) = 0) × Lt((8 * a) + (16 * b), 32)
+    {
+        (by ground(), by ground())
+    }
 
     theorem rex2_tidy(h: Head, x, c: Byte): Tidy(Parsed::rex2Head(h, x, c)) {
         let map: Lt(x.field(7, 1), 2) := rex2_bit(x, 7);
@@ -295,25 +390,47 @@ namespace Prefixed {
             legacy = λ _ => (Refl(), (by ground(map), (λ no => by ground(no), λ no => by ground(no)))),
             vex = λ no => by ground(no),
             map4 = λ no => by ground(no, map),
-            vector = λ no => false_elim(no(Refl()))
+            vector = λ no => false_elim(no(Refl())),
         )
     }
 
-    theorem rex2_ok(d: Dialect, h: Head, x, c: Byte, p: Prefixed(d, h), a: d.apx(), al: Parsed::rex2Head(h, x, c).allowsRex2()): Prefixes::headValid(d, Parsed::rex2Head(h, x, c)) {
+    theorem rex2_ok(
+        d: Dialect, h: Head, x, c: Byte,
+        p: Prefixed(d, h),
+        a: d.apx(),
+        al: Parsed::rex2Head(h, x, c).allowsRex2(),
+    ): Prefixes::headValid(d, Parsed::rex2Head(h, x, c)) {
         let seg := p.seg(Head::long_of_apx(d, a));
-        let low: Lt((Parsed::rex2Head(h, x, c)).map, 2) := rex2_bit(x, 7);
+        let low: Lt(Parsed::rex2Head(h, x, c).map, 2) := rex2_bit(x, 7);
         Parsed::rex2_valid(d, Parsed::rex2Head(h, x, c), a, al, Refl(), Refl(), Refl(), Refl(), low, seg)
     }
 
-    theorem rex2_parsed(d: Dialect, h: Head, x, c: Byte, p: Prefixed(d, h), a: d.apx(), al: Parsed::rex2Head(h, x, c).allowsRex2()): Parsed(d, Parsed::rex2Head(h, x, c)) {
+    theorem rex2_parsed(
+        d: Dialect, h: Head, x, c: Byte,
+        p: Prefixed(d, h),
+        a: d.apx(),
+        al: Parsed::rex2Head(h, x, c).allowsRex2(),
+    ): Parsed(d, Parsed::rex2Head(h, x, c)) {
         Parsed(tidy = rex2_tidy(h, x, c), valid = rex2_ok(d, h, x, c, p, a, al), vvvv = λ _ => Refl(), v4 = λ _ => Refl(), ds = p.ds, prefix3E = p.prefix3E)
     }
 
-    theorem rex2_last(d: Dialect, h, h': Head, rest: List<Byte>, x, c: Byte, p: Prefixed(d, h), a: d.apx(), r: List<Byte>, al: Parsed::rex2Head(h, x, c).allowsRex2(), e: Parser::pure(Parsed::rex2Head(h, x, c)).feed(r) = Some((h', rest))): Ends(d, h, h', 1 + 1 + 1, r, rest) {
+    theorem rex2_last(
+        d: Dialect, h, h': Head, rest: List<Byte>, x, c: Byte,
+        p: Prefixed(d, h),
+        a: d.apx(),
+        r: List<Byte>,
+        al: Parsed::rex2Head(h, x, c).allowsRex2(),
+        e: Parser::pure(Parsed::rex2Head(h, x, c)).feed(r) = Some((h', rest)),
+    ): Ends(d, h, h', 1 + 1 + 1, r, rest) {
         Parsed::ends(h, 1 + 1 + 1, r, Parsed::rex2Head(h, x, c), e, (rex2_parsed(d, h, x, c, p, a, al), rex2_room(Parsed::prefixCount(h), Prefixes::flag(h.rex))))
     }
 
-    theorem rex2(d: Dialect, h, h': Head, bs, rest: List<Byte>, p: Prefixed(d, h), a: d.apx(), e: h.rex2From().feed(bs) = Some((h', rest))): Ends(d, h, h', 1, bs, rest) {
+    theorem rex2(
+        d: Dialect, h, h': Head, bs, rest: List<Byte>,
+        p: Prefixed(d, h),
+        a: d.apx(),
+        e: h.rex2From().feed(bs) = Some((h', rest)),
+    ): Ends(d, h, h', 1, bs, rest) {
         let start := Path::carry(λ j => j.rex2From().feed(bs) = Some((h', rest)), p.shape, e);
         Parsed::more(h, _, _, _, Parsed::feed_required(_, _, _, _, start).snd, λ x r₁ e₁ => Parsed::more(h, _, _, _, e₁, λ c r₂ e₂ => {
             let j := Parsed::rex2Head(h, x, c);
@@ -324,27 +441,50 @@ namespace Prefixed {
 }
 
 namespace Parsed {
-    fn vex3Head(d: Dialect, h: Head, p, q, c: Byte) → Head { Head::withPayload(d, shaped(h), p, q) with { encoding = Encoding::vex, map = p.field(0, 5), ll = Bits::zext(2, q.slice(2, 1)), opcode = c } }
+    fn vex3Head(d: Dialect, h: Head, p, q, c: Byte) → Head {
+        Head::withPayload(d, shaped(h), p, q) with { encoding = Encoding::vex, map = p.field(0, 5), ll = Bits::zext(2, q.slice(2, 1)), opcode = c }
+    }
 
     fn evexHead(d: Dialect, h: Head, p, q, z, c: Byte) → Head {
         let base := Head::withPayload(d, shaped(h), p, q);
         base with { encoding = Encoding::evex, map = p.field(0, 3), r = if d.is64Bit() { base.r + (16 * Head::inverted(p, 4, 1)) } else { 0 }, x4 = 16 * Head::inverted(q, 2, 1), b = base.b + (16 * p.field(3, 1)), v4 = 16 * Head::inverted(z, 3, 1), z = z.bit(7), ll = z.slice(5, 2), evexB = z.bit(4), aaa = z.slice(0, 3), opcode = c }
     }
 
-    theorem payload(p, q: Byte): Lt(Head::inverted(p, 7, 1), 2) × Lt(Head::inverted(p, 6, 1), 2) × Lt(Head::inverted(p, 5, 1), 2) × Lt(Head::inverted(q, 3, 4), 16) × (p.field(6, 2) = 3 → (Head::inverted(p, 7, 1) + Head::inverted(p, 6, 1)) = 0) { by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, Native::toNat_lt(p), Bits::zext, Bits::slice, Bits::field, Bits::bit, Head::inverted, Prefixes::byte, Bits::ofNat, Bits::toNat) }
+    theorem payload(p, q: Byte):
+        Lt(Head::inverted(p, 7, 1), 2) × Lt(Head::inverted(p, 6, 1), 2) × Lt(Head::inverted(p, 5, 1), 2) × Lt(Head::inverted(q, 3, 4), 16) × (p.field(6, 2) = 3 → (Head::inverted(p, 7, 1) + Head::inverted(p, 6, 1)) = 0)
+    {
+        by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, Native::toNat_lt(p), Bits::zext, Bits::slice, Bits::field, Bits::bit, Head::inverted, Prefixes::byte, Bits::ofNat, Bits::toNat)
+    }
 
-    theorem extension(p, q, z: Byte): Lt(p.field(0, 3), 8) × Lt(Head::inverted(p, 4, 1), 2) × Lt(Head::inverted(q, 2, 1), 2) × Lt(p.field(3, 1), 2) × Lt(Head::inverted(z, 3, 1), 2) { by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, Bits::zext, Bits::slice, Bits::field, Bits::bit, Head::inverted, Prefixes::byte, Bits::ofNat, Bits::toNat) }
+    theorem extension(p, q, z: Byte):
+        Lt(p.field(0, 3), 8) × Lt(Head::inverted(p, 4, 1), 2) × Lt(Head::inverted(q, 2, 1), 2) × Lt(p.field(3, 1), 2) × Lt(Head::inverted(z, 3, 1), 2)
+    {
+        by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, Bits::zext, Bits::slice, Bits::field, Bits::bit, Head::inverted, Prefixes::byte, Bits::ofNat, Bits::toNat)
+    }
 
-    theorem evex_allowed(apx, has: Bool, p, q: Byte, maps: (apx || (has && Head::vectorMaps.contains(p.field(0, 4)))) = true, low: (apx || q.bit(2)) = true): Sum::<(apx = true), (has = true) × (¬(p.field(0, 3) = 4)) × (p.field(3, 1) = 0) × (Head::inverted(q, 2, 1) = 0)> {
+    theorem evex_allowed(
+        apx, has: Bool, p, q: Byte,
+        maps: (apx || (has && Head::vectorMaps.contains(p.field(0, 4)))) = true,
+        low: (apx || q.bit(2)) = true,
+    ):
+        Sum::<(apx = true), (has = true) × (¬(p.field(0, 3) = 4)) × (p.field(3, 1) = 0) × (Head::inverted(q, 2, 1) = 0)>
+    {
         match apx {
             true => Sum::inl(Refl()),
-            false => Sum::inr(by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, Native::toNat_lt(q), Bits::zext, Bits::slice, Bits::field, Bits::bit, Head::inverted, Prefixes::byte, Head::vectorMaps, Bits::ofNat, Bits::toNat, List::contains, List::any))
+            false =>
+                Sum::inr(by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, Native::toNat_lt(q), Bits::zext, Bits::slice, Bits::field, Bits::bit, Head::inverted, Prefixes::byte, Head::vectorMaps, Bits::ofNat, Bits::toNat, List::contains, List::any)),
         }
     }
 }
 
 namespace Prefixed {
-    theorem vex2(d: Dialect, h, h': Head, bs, rest: List<Byte>, x: Byte, p: Prefixed(d, h), v: d.mode.hasVex() × Sum::<d.is64Bit(), x.field(6, 2) = 3>, n: (h.rex = false) × (h.prefix66 = false) × (h.lock = false) × (h.rep = Rep::none), e: h.vex2(x).feed(bs) = Some((h', rest))): Ends(d, h, h', 2, bs, rest) {
+    theorem vex2(
+        d: Dialect, h, h': Head, bs, rest: List<Byte>, x: Byte,
+        p: Prefixed(d, h),
+        v: d.mode.hasVex() × Sum::<d.is64Bit(), x.field(6, 2) = 3>,
+        n: (h.rex = false) × (h.prefix66 = false) × (h.lock = false) × (h.rep = Rep::none),
+        e: h.vex2(x).feed(bs) = Some((h', rest)),
+    ): Ends(d, h, h', 2, bs, rest) {
         let e₀ := Path::carry(λ j => j.vex2(x).feed(bs) = Some((h', rest)), p.shape, e);
         Parsed::more(h, _, _, _, e₀, λ c r₁ e₁ => Parsed::ends(h, _, _, _, e₁, (Parsed(
             tidy = by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, p.plain, Head::empty, Head::withRex, Head::withPayload, Head::asLegacy, Prefixes::headValid, Prefixes::escapeValid, Prefixes::noEvexFields, Parsed::headLength, Parsed::prefixCount, Parser::feed, Bits::zext, Bits::slice, Bits::field, Bits::bit, Head::inverted, Prefixes::byte, Head::allowsRex2, Head::opcodeKey, Head::vex2, Parser::bind, Parser::pure, Bits::toNat, List::contains, List::any, Bits::ofNat, Option::isSome, List::length),
@@ -352,26 +492,41 @@ namespace Prefixed {
             vvvv = λ e => by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, Head::empty, Head::withRex, Head::withPayload, Head::asLegacy, Prefixes::headValid, Prefixes::escapeValid, Prefixes::noEvexFields, Parsed::headLength, Parsed::prefixCount, Parser::feed, Bits::zext, Bits::slice, Bits::field, Bits::bit, Head::inverted, Prefixes::byte, Head::allowsRex2, Head::opcodeKey, Head::vex2, Parser::bind, Parser::pure, Bits::toNat, List::contains, List::any, Bits::ofNat, Option::isSome, List::length),
             v4 = λ _ => Refl(),
             ds = p.ds,
-            prefix3E = p.prefix3E
+            prefix3E = p.prefix3E,
         ), by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, p.plain, Parsed::flag_false, Head::empty, Head::withRex, Head::withPayload, Head::asLegacy, Prefixes::headValid, Prefixes::escapeValid, Prefixes::noEvexFields, Parsed::headLength, Parsed::prefixCount, Parser::feed, Bits::zext, Bits::slice, Bits::field, Bits::bit, Head::inverted, Prefixes::byte, Head::allowsRex2, Head::opcodeKey, Head::vex2, Parser::bind, Parser::pure, Bits::toNat, List::contains, List::any, Bits::ofNat, Option::isSome, List::length))))
     }
 }
 
 namespace Parsed {
-    theorem vex3_parsed(d: Dialect, h, h': Head, bs, rest: List<Byte>, x: Byte, p: Prefixed(d, h), v: d.mode.hasVex() × Sum::<d.is64Bit(), x.field(6, 2) = 3>, n: (h.rex = false) × (h.prefix66 = false) × (h.lock = false) × (h.rep = Rep::none), q, c: Byte, maps: Head::vectorMaps.contains(x.field(0, 5))): Parsed(d, vex3Head(d, h, x, q, c)) {
+    theorem vex3_parsed(
+        d: Dialect, h, h': Head,
+        bs, rest: List<Byte>,
+        x: Byte,
+        p: Prefixed(d, h),
+        v: d.mode.hasVex() × Sum::<d.is64Bit(), x.field(6, 2) = 3>,
+        n: (h.rex = false) × (h.prefix66 = false) × (h.lock = false) × (h.rep = Rep::none),
+        q, c: Byte,
+        maps: Head::vectorMaps.contains(x.field(0, 5)),
+    ): Parsed(d, vex3Head(d, h, x, q, c)) {
         Parsed(
             tidy = by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, payload(x, q), Head::empty, Head::withRex, Head::withPayload, Head::asLegacy, Prefixes::headValid, Prefixes::escapeValid, Prefixes::noEvexFields, headLength, prefixCount, Parser::feed, Head::vectorMaps, Option::isSome, Bits::toNat, List::contains, vex3Head, shaped, List::any),
             valid = by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, payload(x, q), ll_lt(q), p.seg, Head::empty, Head::withRex, Head::withPayload, Head::asLegacy, Prefixes::headValid, Prefixes::escapeValid, Prefixes::noEvexFields, headLength, prefixCount, Parser::feed, Head::vectorMaps, Option::isSome, Bits::toNat, List::contains, vex3Head, shaped, List::any),
             vvvv = λ e => by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, Head::empty, Head::withRex, Head::withPayload, Head::asLegacy, Prefixes::headValid, Prefixes::escapeValid, Prefixes::noEvexFields, headLength, prefixCount, Parser::feed, Head::vectorMaps, Option::isSome, Bits::toNat, List::contains, vex3Head, shaped, List::any),
             v4 = λ _ => Refl(),
             ds = p.ds,
-            prefix3E = p.prefix3E
+            prefix3E = p.prefix3E,
         )
     }
 }
 
 namespace Prefixed {
-    theorem vex3(d: Dialect, h, h': Head, bs, rest: List<Byte>, x: Byte, p: Prefixed(d, h), v: d.mode.hasVex() × Sum::<d.is64Bit(), x.field(6, 2) = 3>, n: (h.rex = false) × (h.prefix66 = false) × (h.lock = false) × (h.rep = Rep::none), e: Head::vex3(d, h, x).feed(bs) = Some((h', rest))): Ends(d, h, h', 2, bs, rest) {
+    theorem vex3(
+        d: Dialect, h, h': Head, bs, rest: List<Byte>, x: Byte,
+        p: Prefixed(d, h),
+        v: d.mode.hasVex() × Sum::<d.is64Bit(), x.field(6, 2) = 3>,
+        n: (h.rex = false) × (h.prefix66 = false) × (h.lock = false) × (h.rep = Rep::none),
+        e: Head::vex3(d, h, x).feed(bs) = Some((h', rest)),
+    ): Ends(d, h, h', 2, bs, rest) {
         let e₀ := Path::carry(λ j => Head::vex3(d, j, x).feed(bs) = Some((h', rest)), p.shape, e);
         {
             let pair := Parsed::feed_required(_, _, _, _, e₀);
@@ -381,25 +536,45 @@ namespace Prefixed {
 }
 
 namespace Parsed {
-    theorem map4_parsed(d: Dialect, h, h': Head, bs, rest: List<Byte>, x: Byte, p: Prefixed(d, h), v: d.mode.hasVex() × Sum::<d.is64Bit(), x.field(6, 2) = 3>, n: (h.rex = false) × (h.prefix66 = false) × (h.lock = false) × (h.rep = Rep::none), q, z, c: Byte, ok: Sum::<d.apx(), d.cpu.has(Feature::avx512f) × (¬(x.field(0, 3) = 4)) × (x.field(3, 1) = 0) × (Head::inverted(q, 2, 1) = 0)>, m: beq(x.field(0, 3), 4)): Parsed(d, evexHead(d, h, x, q, z, c).asLegacy()) {
+    theorem map4_parsed(
+        d: Dialect, h, h': Head,
+        bs, rest: List<Byte>,
+        x: Byte,
+        p: Prefixed(d, h),
+        v: d.mode.hasVex() × Sum::<d.is64Bit(), x.field(6, 2) = 3>,
+        n: (h.rex = false) × (h.prefix66 = false) × (h.lock = false) × (h.rep = Rep::none),
+        q, z, c: Byte,
+        ok: Sum::<d.apx(), d.cpu.has(Feature::avx512f) × (¬(x.field(0, 3) = 4)) × (x.field(3, 1) = 0) × (Head::inverted(q, 2, 1) = 0)>,
+        m: beq(x.field(0, 3), 4),
+    ): Parsed(d, evexHead(d, h, x, q, z, c).asLegacy()) {
         Parsed(
             tidy = by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, payload(x, q), extension(x, q, z), Head::empty, Head::withRex, Head::withPayload, Head::asLegacy, Prefixes::headValid, Prefixes::escapeValid, Prefixes::noEvexFields, headLength, prefixCount, Parser::feed, Option::isSome, Bits::toNat, evexHead, shaped),
             valid = by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, Head::long_of_apx(d), p.seg, Head::empty, Head::withRex, Head::withPayload, Head::asLegacy, Prefixes::headValid, Prefixes::escapeValid, Prefixes::noEvexFields, headLength, prefixCount, Parser::feed, Option::isSome, Bits::toNat, evexHead, shaped),
             vvvv = λ e => by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, Head::empty, Head::withRex, Head::withPayload, Head::asLegacy, Prefixes::headValid, Prefixes::escapeValid, Prefixes::noEvexFields, headLength, prefixCount, Parser::feed, Option::isSome, Bits::toNat, evexHead, shaped),
             v4 = λ e => by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, e(Refl()), Head::empty, Head::withRex, Head::withPayload, Head::asLegacy, Prefixes::headValid, Prefixes::escapeValid, Prefixes::noEvexFields, headLength, prefixCount, Parser::feed, Option::isSome, Bits::toNat, evexHead, shaped),
             ds = p.ds,
-            prefix3E = p.prefix3E
+            prefix3E = p.prefix3E,
         )
     }
 
-    theorem evex_parsed(d: Dialect, h, h': Head, bs, rest: List<Byte>, x: Byte, p: Prefixed(d, h), v: d.mode.hasVex() × Sum::<d.is64Bit(), x.field(6, 2) = 3>, n: (h.rex = false) × (h.prefix66 = false) × (h.lock = false) × (h.rep = Rep::none), q, z, c: Byte, ok: Sum::<d.apx(), d.cpu.has(Feature::avx512f) × (¬(x.field(0, 3) = 4)) × (x.field(3, 1) = 0) × (Head::inverted(q, 2, 1) = 0)>, m: beq(x.field(0, 3), 4) = false): Parsed(d, evexHead(d, h, x, q, z, c)) {
+    theorem evex_parsed(
+        d: Dialect, h, h': Head,
+        bs, rest: List<Byte>,
+        x: Byte,
+        p: Prefixed(d, h),
+        v: d.mode.hasVex() × Sum::<d.is64Bit(), x.field(6, 2) = 3>,
+        n: (h.rex = false) × (h.prefix66 = false) × (h.lock = false) × (h.rep = Rep::none),
+        q, z, c: Byte,
+        ok: Sum::<d.apx(), d.cpu.has(Feature::avx512f) × (¬(x.field(0, 3) = 4)) × (x.field(3, 1) = 0) × (Head::inverted(q, 2, 1) = 0)>,
+        m: beq(x.field(0, 3), 4) = false,
+    ): Parsed(d, evexHead(d, h, x, q, z, c)) {
         Parsed(
             tidy = by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, payload(x, q), extension(x, q, z), Head::empty, Head::withRex, Head::withPayload, Head::asLegacy, Prefixes::headValid, Prefixes::escapeValid, Prefixes::noEvexFields, headLength, prefixCount, Parser::feed, Option::isSome, Bits::toNat, evexHead, shaped),
             valid = by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, payload(x, q), Head::long_of_apx(d), p.seg, Head::empty, Head::withRex, Head::withPayload, Head::asLegacy, Prefixes::headValid, Prefixes::escapeValid, Prefixes::noEvexFields, headLength, prefixCount, Parser::feed, Option::isSome, Bits::toNat, evexHead, shaped),
             vvvv = λ e => by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, Head::empty, Head::withRex, Head::withPayload, Head::asLegacy, Prefixes::headValid, Prefixes::escapeValid, Prefixes::noEvexFields, headLength, prefixCount, Parser::feed, Option::isSome, Bits::toNat, evexHead, shaped),
             v4 = λ e => by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, e(Refl()), Head::empty, Head::withRex, Head::withPayload, Head::asLegacy, Prefixes::headValid, Prefixes::escapeValid, Prefixes::noEvexFields, headLength, prefixCount, Parser::feed, Option::isSome, Bits::toNat, evexHead, shaped),
             ds = p.ds,
-            prefix3E = p.prefix3E
+            prefix3E = p.prefix3E,
         )
     }
 }
@@ -408,28 +583,68 @@ namespace Prefixed {
     // By hand.
     theorem evex_room(a, b, c, e, f, g: ℕ): Le(a + b + 5 + 0, a + b + c + e + f + g + (2 + 1 + 1 + 1)) { by ground() }
 
-    theorem evex_four(d: Dialect, h, h': Head, bs, rest: List<Byte>, x: Byte, p: Prefixed(d, h), v: d.mode.hasVex() × Sum::<d.is64Bit(), x.field(6, 2) = 3>, n: (h.rex = false) × (h.prefix66 = false) × (h.lock = false) × (h.rep = Rep::none), q, z, c: Byte, ok: Sum::<d.apx(), d.cpu.has(Feature::avx512f) × (¬(x.field(0, 3) = 4)) × (x.field(3, 1) = 0) × (Head::inverted(q, 2, 1) = 0)>, m: beq(x.field(0, 3), 4), r: List<Byte>, e: Parser::pure(Parsed::evexHead(d, h, x, q, z, c).asLegacy()).feed(r) = Some((h', rest))): Ends(d, h, h', 2 + 1 + 1 + 1, r, rest) {
+    theorem evex_four(
+        d: Dialect, h, h': Head, bs, rest: List<Byte>, x: Byte,
+        p: Prefixed(d, h),
+        v: d.mode.hasVex() × Sum::<d.is64Bit(), x.field(6, 2) = 3>,
+        n: (h.rex = false) × (h.prefix66 = false) × (h.lock = false) × (h.rep = Rep::none),
+        q, z, c: Byte,
+        ok: Sum::<d.apx(), d.cpu.has(Feature::avx512f) × (¬(x.field(0, 3) = 4)) × (x.field(3, 1) = 0) × (Head::inverted(q, 2, 1) = 0)>,
+        m: beq(x.field(0, 3), 4),
+        r: List<Byte>,
+        e: Parser::pure(Parsed::evexHead(d, h, x, q, z, c).asLegacy()).feed(r) = Some((h', rest)),
+    ): Ends(d, h, h', 2 + 1 + 1 + 1, r, rest) {
         Parsed::ends(h, 2 + 1 + 1 + 1, r, Parsed::evexHead(d, h, x, q, z, c).asLegacy(), e, (Parsed::map4_parsed(d, h, h', bs, rest, x, p, v, n, q, z, c, ok, m), evex_room(Prefixes::flag(h.prefix3E || h.seg.isSome()), Prefixes::flag(h.prefix67), Prefixes::flag(h.lock), Prefixes::flag(h.prefix66), Prefixes::flag(bne(h.rep, Rep::none)), Prefixes::flag(h.rex))))
     }
 
-    theorem evex_plain(d: Dialect, h, h': Head, bs, rest: List<Byte>, x: Byte, p: Prefixed(d, h), v: d.mode.hasVex() × Sum::<d.is64Bit(), x.field(6, 2) = 3>, n: (h.rex = false) × (h.prefix66 = false) × (h.lock = false) × (h.rep = Rep::none), q, z, c: Byte, ok: Sum::<d.apx(), d.cpu.has(Feature::avx512f) × (¬(x.field(0, 3) = 4)) × (x.field(3, 1) = 0) × (Head::inverted(q, 2, 1) = 0)>, m: beq(x.field(0, 3), 4) = false, r: List<Byte>, e: Parser::pure(Parsed::evexHead(d, h, x, q, z, c)).feed(r) = Some((h', rest))): Ends(d, h, h', 2 + 1 + 1 + 1, r, rest) {
+    theorem evex_plain(
+        d: Dialect, h, h': Head, bs, rest: List<Byte>, x: Byte,
+        p: Prefixed(d, h),
+        v: d.mode.hasVex() × Sum::<d.is64Bit(), x.field(6, 2) = 3>,
+        n: (h.rex = false) × (h.prefix66 = false) × (h.lock = false) × (h.rep = Rep::none),
+        q, z, c: Byte,
+        ok: Sum::<d.apx(), d.cpu.has(Feature::avx512f) × (¬(x.field(0, 3) = 4)) × (x.field(3, 1) = 0) × (Head::inverted(q, 2, 1) = 0)>,
+        m: beq(x.field(0, 3), 4) = false,
+        r: List<Byte>,
+        e: Parser::pure(Parsed::evexHead(d, h, x, q, z, c)).feed(r) = Some((h', rest)),
+    ): Ends(d, h, h', 2 + 1 + 1 + 1, r, rest) {
         Parsed::ends(h, 2 + 1 + 1 + 1, r, Parsed::evexHead(d, h, x, q, z, c), e, (Parsed::evex_parsed(d, h, h', bs, rest, x, p, v, n, q, z, c, ok, m), evex_room(Prefixes::flag(h.prefix3E || h.seg.isSome()), Prefixes::flag(h.prefix67), Prefixes::flag(h.lock), Prefixes::flag(h.prefix66), Prefixes::flag(bne(h.rep, Rep::none)), Prefixes::flag(h.rex))))
     }
 
-    theorem evex_pick<A>(b: Bool, s, t: Head, r: List<Byte>, y: Head × List<Byte>, e: Parser::pure(if b { s } else { t }).feed(r) = Some(y), f: b = true → Parser::pure(s).feed(r) = Some(y) → A, g: b = false → Parser::pure(t).feed(r) = Some(y) → A): A {
+    theorem evex_pick<A>(
+        b: Bool, s, t: Head, r: List<Byte>, y: Head × List<Byte>,
+        e: Parser::pure(if b { s } else { t }).feed(r) = Some(y),
+        f: b = true → Parser::pure(s).feed(r) = Some(y) → A,
+        g: b = false → Parser::pure(t).feed(r) = Some(y) → A,
+    ): A {
         match b {
             true => f(Refl(), e),
-            false => g(Refl(), e)
+            false => g(Refl(), e),
         }
     }
 
-    theorem evex_end(d: Dialect, h, h': Head, bs, rest: List<Byte>, x: Byte, p: Prefixed(d, h), v: d.mode.hasVex() × Sum::<d.is64Bit(), x.field(6, 2) = 3>, n: (h.rex = false) × (h.prefix66 = false) × (h.lock = false) × (h.rep = Rep::none), q, z, c: Byte, ok: Sum::<d.apx(), d.cpu.has(Feature::avx512f) × (¬(x.field(0, 3) = 4)) × (x.field(3, 1) = 0) × (Head::inverted(q, 2, 1) = 0)>, r: List<Byte>, e: Parser::pure(if beq(x.field(0, 3), 4) { Parsed::evexHead(d, h, x, q, z, c).asLegacy() } else { Parsed::evexHead(d, h, x, q, z, c) }).feed(r) = Some((h', rest))): Ends(d, h, h', 2 + 1 + 1 + 1, r, rest) {
+    theorem evex_end(
+        d: Dialect, h, h': Head, bs, rest: List<Byte>, x: Byte,
+        p: Prefixed(d, h),
+        v: d.mode.hasVex() × Sum::<d.is64Bit(), x.field(6, 2) = 3>,
+        n: (h.rex = false) × (h.prefix66 = false) × (h.lock = false) × (h.rep = Rep::none),
+        q, z, c: Byte,
+        ok: Sum::<d.apx(), d.cpu.has(Feature::avx512f) × (¬(x.field(0, 3) = 4)) × (x.field(3, 1) = 0) × (Head::inverted(q, 2, 1) = 0)>,
+        r: List<Byte>,
+        e: Parser::pure(if beq(x.field(0, 3), 4) { Parsed::evexHead(d, h, x, q, z, c).asLegacy() } else { Parsed::evexHead(d, h, x, q, z, c) }).feed(r) = Some((h', rest)),
+    ): Ends(d, h, h', 2 + 1 + 1 + 1, r, rest) {
         evex_pick(beq(x.field(0, 3), 4), Parsed::evexHead(d, h, x, q, z, c).asLegacy(), Parsed::evexHead(d, h, x, q, z, c), r, (h', rest), e,
             λ m e => evex_four(d, h, h', bs, rest, x, p, v, n, q, z, c, ok, m, r, e),
             λ m e => evex_plain(d, h, h', bs, rest, x, p, v, n, q, z, c, ok, m, r, e))
     }
 
-    theorem evex(d: Dialect, h, h': Head, bs, rest: List<Byte>, x: Byte, p: Prefixed(d, h), v: d.mode.hasVex() × Sum::<d.is64Bit(), x.field(6, 2) = 3>, n: (h.rex = false) × (h.prefix66 = false) × (h.lock = false) × (h.rep = Rep::none), e: Head::evex(d, h, x).feed(bs) = Some((h', rest))): Ends(d, h, h', 2, bs, rest) {
+    theorem evex(
+        d: Dialect, h, h': Head, bs, rest: List<Byte>, x: Byte,
+        p: Prefixed(d, h),
+        v: d.mode.hasVex() × Sum::<d.is64Bit(), x.field(6, 2) = 3>,
+        n: (h.rex = false) × (h.prefix66 = false) × (h.lock = false) × (h.rep = Rep::none),
+        e: Head::evex(d, h, x).feed(bs) = Some((h', rest)),
+    ): Ends(d, h, h', 2, bs, rest) {
         let start := Path::carry(λ j => Head::evex(d, j, x).feed(bs) = Some((h', rest)), p.shape, e);
         let first := Parsed::feed_required(_, _, _, _, start);
         Parsed::more(h, _, _, _, first.snd, λ q r₂ e₂ => Parsed::more(h, _, _, _, e₂, λ z r₃ e₃ => {
@@ -441,65 +656,148 @@ namespace Prefixed {
 }
 
 namespace Parsed {
-    theorem feed_if<α, A>({ x: α × List<Byte> }, b: Bool, s, t: Parser<α>, bs: List<Byte>, e: Parser::feed(if b { s } else { t }, bs) = Some(x), f: b = true → s.feed(bs) = Some(x) → A, g: b = false → t.feed(bs) = Some(x) → A): A {
+    theorem feed_if<α, A>(
+        { x: α × List<Byte> }, b: Bool, s, t: Parser<α>, bs: List<Byte>,
+        e: Parser::feed(if b { s } else { t }, bs) = Some(x),
+        f: b = true → s.feed(bs) = Some(x) → A,
+        g: b = false → t.feed(bs) = Some(x) → A,
+    ): A {
         match b {
             true => f(Refl(), e),
-            false => g(Refl(), e)
+            false => g(Refl(), e),
         }
     }
 
-    theorem not_rejected<α>({ x: α × List<Byte> }, b: Bool, cpu: CpuModel, c, p: Byte, k: Parser<α>, bs: List<Byte>, e: Parser::bind(if b { Head::rejectPrefix(cpu, c, p) } else { Parser::pure(()) }, λ _ => k).feed(bs) = Some(x)): (b = false) × (k.feed(bs) = Some(x)) {
+    theorem not_rejected<α>(
+        { x: α × List<Byte> }, b: Bool, cpu: CpuModel, c, p: Byte, k: Parser<α>, bs: List<Byte>,
+        e: Parser::bind(if b { Head::rejectPrefix(cpu, c, p) } else { Parser::pure(()) }, λ _ => k).feed(bs) = Some(x),
+    ): (b = false) × (k.feed(bs) = Some(x)) {
         match b {
             true => by ground(Parser::feed, Parser::bind, Head::rejectPrefix, Parser::pure),
-            false => (Refl(), e)
+            false => (Refl(), e),
         }
     }
 
-    theorem map_zero(d: Dialect, h, h': Head, rest: List<Byte>, p: Prefixed(d, h)): h.map = 0 { by ground(p.shape, Head::empty) }
-
-    theorem no_modrm(d: Dialect, h, h': Head, rest: List<Byte>, p: Prefixed(d, h)): Prefixes::flag(h.modrm.isSome()) = 0 { by ground(p.shape, Head::empty, Prefixes::flag, Option::isSome) }
-
-    theorem vector_ends_v(d: Dialect, x: Byte, ok: (d.is64Bit() || (d.mode.hasVex() && beq(x.field(6, 2), 3))) = true): d.mode.hasVex() × Sum::<d.is64Bit(), x.field(6, 2) = 3> { by ground(Head::hasVex_of_64(d), Head::vector, Head::vexOrEvex, Parser::feed, Parser::bind, Parser::pure, Head::modOf) }
-
-    theorem vector_ends_n(h: Head, bare: (h.rex || h.prefix66 || h.lock || bne(h.rep, Rep::none)) = false): (h.rex = false) × (h.prefix66 = false) × (h.lock = false) × (h.rep = Rep::none) { by ground(Head::vector, Head::vexOrEvex, Parser::feed, Parser::bind, Parser::pure, Head::modOf) }
-
-    // By hand.
-    theorem vector_ends(d: Dialect, h, h': Head, rest: List<Byte>, p: Prefixed(d, h), bs: List<Byte>, c: Byte, e: Head::vector(d, h, c).feed(bs) = Some((h', rest))): Ends(d, h, h', 1, bs, rest) {
-        more(h, _, _, _, e, λ x r e₁ => feed_if(d.is64Bit() || (d.mode.hasVex() && beq(x.field(6, 2), 3)), _, _, _, e₁, λ ok e₂ => {
-            let pair := not_rejected(h.rex || h.prefix66 || h.lock || bne(h.rep, Rep::none), d.cpu, c, x, _, _, e₂);
-            feed_if(beq(c, bv(0xC5, 8)), _, _, _, pair.snd, λ _ => Prefixed::vex2(d, h, h', r, rest, x, p, vector_ends_v(d, x, ok), vector_ends_n(h, pair.fst)), λ _ e₄ => feed_if(beq(c, bv(0xC4, 8)), _, _, _, e₄, λ _ => Prefixed::vex3(d, h, h', r, rest, x, p, vector_ends_v(d, x, ok), vector_ends_n(h, pair.fst)), λ _ => Prefixed::evex(d, h, h', r, rest, x, p, vector_ends_v(d, x, ok), vector_ends_n(h, pair.fst))))
-        }, λ _ e₂ => feed_if(beq(x.field(6, 2), 3), _, _, _, e₂, λ _ => Feed::none_ne, λ _ e₃ => Prefixed::legacy(d, h, h', r, rest, p, h.map, c, Some(x), 2, by ground(map_zero(d, h, h', rest, p), Head::vector, Head::vexOrEvex, Parser::feed, Parser::bind, Parser::pure, Head::modOf, Option::isSome, List::length), by ground(map_zero(d, h, h', rest, p), flag_true, Head::vector, Head::vexOrEvex, Parser::feed, Parser::bind, Parser::pure, Head::modOf, Option::isSome, List::length), Feed::some_inj(e₃)))))
+    theorem map_zero(d: Dialect, h, h': Head, rest: List<Byte>, p: Prefixed(d, h)): h.map = 0 {
+        by ground(p.shape, Head::empty)
     }
 
-    theorem plain_ends(d: Dialect, h, h': Head, rest: List<Byte>, p: Prefixed(d, h), k: ℕ, c: Byte, n: ℕ, bs: List<Byte>, lt: Lt(k, 4) × Lt(min(k, 2), n), e: Parser::pure(h with { map = k, opcode = c }).feed(bs) = Some((h', rest))): Ends(d, h, h', n, bs, rest) { Prefixed::legacy(d, h, h', bs, rest, p, k, c, h.modrm, n, lt.fst, by ground(lt.snd, no_modrm(d, h, h', rest, p), Parser::feed, Parser::pure, Option::isSome, List::length), Feed::some_inj(e)) }
+    theorem no_modrm(
+        d: Dialect, h, h': Head,
+        rest: List<Byte>,
+        p: Prefixed(d, h),
+    ): Prefixes::flag(h.modrm.isSome()) = 0 {
+        by ground(p.shape, Head::empty, Prefixes::flag, Option::isSome)
+    }
 
-    theorem escape_ends(d: Dialect, h, h': Head, rest: List<Byte>, p: Prefixed(d, h), bs: List<Byte>, e: h.escape().feed(bs) = Some((h', rest))): Ends(d, h, h', 1, bs, rest) { more(h, _, _, _, e, λ x r e₁ => feed_if(beq(x, bv(0x38, 8)), _, _, _, e₁, λ _ e₂ => more(h, _, _, _, e₂, λ c r₂ => plain_ends(d, h, h', rest, p, 2, c, _, r₂, by ground(Head::escape, Parser::bind, Parser::pure, Option::isSome, List::length))), λ _ e₂ => feed_if(beq(x, bv(0x3A, 8)), _, _, _, e₂, λ _ e₃ => more(h, _, _, _, e₃, λ c r₂ => plain_ends(d, h, h', rest, p, 3, c, _, r₂, by ground(Head::escape, Parser::bind, Parser::pure, Option::isSome, List::length))), λ _ => plain_ends(d, h, h', rest, p, 1, x, _, r, by ground(Head::escape, Parser::bind, Parser::pure, Option::isSome, List::length))))) }
+    theorem vector_ends_v(
+        d: Dialect, x: Byte,
+        ok: (d.is64Bit() || (d.mode.hasVex() && beq(x.field(6, 2), 3))) = true,
+    ): d.mode.hasVex() × Sum::<d.is64Bit(), x.field(6, 2) = 3> {
+        by ground(Head::hasVex_of_64(d), Head::vector, Head::vexOrEvex, Parser::feed, Parser::bind, Parser::pure, Head::modOf)
+    }
+
+    theorem vector_ends_n(
+        h: Head,
+        bare: (h.rex || h.prefix66 || h.lock || bne(h.rep, Rep::none)) = false,
+    ): (h.rex = false) × (h.prefix66 = false) × (h.lock = false) × (h.rep = Rep::none) {
+        by ground(Head::vector, Head::vexOrEvex, Parser::feed, Parser::bind, Parser::pure, Head::modOf)
+    }
+
+    // By hand.
+    theorem vector_ends(
+        d: Dialect, h, h': Head, rest: List<Byte>,
+        p: Prefixed(d, h),
+        bs: List<Byte>, c: Byte,
+        e: Head::vector(d, h, c).feed(bs) = Some((h', rest)),
+    ): Ends(d, h, h', 1, bs, rest) {
+        more(h, _, _, _, e, λ x r e₁ => feed_if(
+            d.is64Bit() || (d.mode.hasVex() && beq(x.field(6, 2), 3)),
+            _,
+            _,
+            _,
+            e₁,
+            λ ok e₂ => {
+                let pair := not_rejected(h.rex || h.prefix66 || h.lock || bne(h.rep, Rep::none), d.cpu, c, x, _, _, e₂);
+                feed_if(beq(c, bv(0xC5, 8)), _, _, _, pair.snd, λ _ => Prefixed::vex2(d, h, h', r, rest, x, p, vector_ends_v(d, x, ok), vector_ends_n(h, pair.fst)), λ _ e₄ => feed_if(beq(c, bv(0xC4, 8)), _, _, _, e₄, λ _ => Prefixed::vex3(d, h, h', r, rest, x, p, vector_ends_v(d, x, ok), vector_ends_n(h, pair.fst)), λ _ => Prefixed::evex(d, h, h', r, rest, x, p, vector_ends_v(d, x, ok), vector_ends_n(h, pair.fst))))
+            },
+            λ _ e₂ => feed_if(beq(x.field(6, 2), 3), _, _, _, e₂, λ _ => Feed::none_ne, λ _ e₃ => Prefixed::legacy(d, h, h', r, rest, p, h.map, c, Some(x), 2, by ground(map_zero(d, h, h', rest, p), Head::vector, Head::vexOrEvex, Parser::feed, Parser::bind, Parser::pure, Head::modOf, Option::isSome, List::length), by ground(map_zero(d, h, h', rest, p), flag_true, Head::vector, Head::vexOrEvex, Parser::feed, Parser::bind, Parser::pure, Head::modOf, Option::isSome, List::length), Feed::some_inj(e₃))),
+        ))
+    }
+
+    theorem plain_ends(
+        d: Dialect, h, h': Head, rest: List<Byte>,
+        p: Prefixed(d, h),
+        k: ℕ, c: Byte, n: ℕ, bs: List<Byte>,
+        lt: Lt(k, 4) × Lt(min(k, 2), n),
+        e: Parser::pure(h with { map = k, opcode = c }).feed(bs) = Some((h', rest)),
+    ): Ends(d, h, h', n, bs, rest) {
+        Prefixed::legacy(d, h, h', bs, rest, p, k, c, h.modrm, n, lt.fst, by ground(lt.snd, no_modrm(d, h, h', rest, p), Parser::feed, Parser::pure, Option::isSome, List::length), Feed::some_inj(e))
+    }
+
+    theorem escape_ends(
+        d: Dialect, h, h': Head, rest: List<Byte>,
+        p: Prefixed(d, h),
+        bs: List<Byte>,
+        e: h.escape().feed(bs) = Some((h', rest)),
+    ): Ends(d, h, h', 1, bs, rest) {
+        more(h, _, _, _, e, λ x r e₁ => feed_if(beq(x, bv(0x38, 8)), _, _, _, e₁, λ _ e₂ => more(h, _, _, _, e₂, λ c r₂ => plain_ends(d, h, h', rest, p, 2, c, _, r₂, by ground(Head::escape, Parser::bind, Parser::pure, Option::isSome, List::length))), λ _ e₂ => feed_if(beq(x, bv(0x3A, 8)), _, _, _, e₂, λ _ e₃ => more(h, _, _, _, e₃, λ c r₂ => plain_ends(d, h, h', rest, p, 3, c, _, r₂, by ground(Head::escape, Parser::bind, Parser::pure, Option::isSome, List::length))), λ _ => plain_ends(d, h, h', rest, p, 1, x, _, r, by ground(Head::escape, Parser::bind, Parser::pure, Option::isSome, List::length)))))
+    }
 }
 
 namespace Prefixed {
-    theorem opcode(d: Dialect, h, h': Head, bs, rest: List<Byte>, p: Prefixed(d, h), c: Byte, e: Head::opcodeFrom(d, h, c).feed(bs) = Some((h', rest))): Ends(d, h, h', 1, bs, rest) { Parsed::feed_if(beq(c, bv(0xC4, 8)) || beq(c, bv(0xC5, 8)) || beq(c, bv(0x62, 8)), _, _, _, e, λ _ => Parsed::vector_ends(d, h, h', rest, p, bs, c), λ _ e₁ => Parsed::feed_if(beq(c, bv(0xD5, 8)) && d.apx(), _, _, _, e₁, λ a => rex2(d, h, h', bs, rest, p, Basics::and_right(_, _, a)), λ _ e₂ => Parsed::feed_if(beq(c, bv(0x0F, 8)), _, _, _, e₂, λ _ => Parsed::escape_ends(d, h, h', rest, p, bs), λ _ => Parsed::plain_ends(d, h, h', rest, p, h.map, c, 1, bs, by ground(Parsed::map_zero(d, h, h', rest, p), Head::opcodeFrom, Parser::pure, Option::isSome, List::length))))) }
+    theorem opcode(
+        d: Dialect, h, h': Head, bs, rest: List<Byte>,
+        p: Prefixed(d, h),
+        c: Byte,
+        e: Head::opcodeFrom(d, h, c).feed(bs) = Some((h', rest)),
+    ): Ends(d, h, h', 1, bs, rest) {
+        Parsed::feed_if(beq(c, bv(0xC4, 8)) || beq(c, bv(0xC5, 8)) || beq(c, bv(0x62, 8)), _, _, _, e, λ _ => Parsed::vector_ends(d, h, h', rest, p, bs, c), λ _ e₁ => Parsed::feed_if(beq(c, bv(0xD5, 8)) && d.apx(), _, _, _, e₁, λ a => rex2(d, h, h', bs, rest, p, Basics::and_right(_, _, a)), λ _ e₂ => Parsed::feed_if(beq(c, bv(0x0F, 8)), _, _, _, e₂, λ _ => Parsed::escape_ends(d, h, h', rest, p, bs), λ _ => Parsed::plain_ends(d, h, h', rest, p, h.map, c, 1, bs, by ground(Parsed::map_zero(d, h, h', rest, p), Head::opcodeFrom, Parser::pure, Option::isSome, List::length)))))
+    }
 
     // By hand.
-    theorem parse_pick<A, B>(o: Option<Head>, f: Head → Parser<A>, g: Parser<A>, bs: List<Byte>, y: A × List<Byte>, e: Parser::feed(match o {
-        Some(h) => f(h),
-        None => g
-    }, bs) = Some(y), F: (h: Head) → o = Some(h) → f(h).feed(bs) = Some(y) → B, G: o = None → g.feed(bs) = Some(y) → B): B {
+    theorem parse_pick<A, B>(
+        o: Option<Head>, f: Head → Parser<A>, g: Parser<A>, bs: List<Byte>, y: A × List<Byte>,
+        e: Parser::feed(
+            match o {
+                Some(h) => f(h),
+                None => g,
+            },
+            bs,
+        ) = Some(y),
+        F: (h: Head) → o = Some(h) → f(h).feed(bs) = Some(y) → B,
+        G: o = None → g.feed(bs) = Some(y) → B,
+    ): B {
         match o {
             Some(h) => F(h, Refl(), e),
-            None => G(Refl(), e)
+            None => G(Refl(), e),
         }
     }
 
-    theorem parse_next(x, a, b, c, d, n: ℕ, h: x <= c + d + n, k: c + d <= a + b + 1): x <= a + b + Succ(n) { by ground(h, k) }
+    theorem parse_next(x, a, b, c, d, n: ℕ, h: x <= c + d + n, k: c + d <= a + b + 1): x <= a + b + Succ(n) {
+        by ground(h, k)
+    }
 
     theorem parse_end(x, a, b, n: ℕ, h: x <= a + b + 1 + n): x <= a + b + Succ(n) { by ground(h) }
 
-    theorem parse(d: Dialect, h, h': Head, bs, rest: List<Byte>, n: ℕ, p: Prefixed(d, h), e: Head::parse(d, n, h).feed(bs) = Some((h', rest))): Parsed(d, h') × Le(Parsed::headLength(h') + Prefixes::flag(h'.modrm.isSome()) + rest.length(), Parsed::prefixCount(h) + Prefixes::flag(h.rex) + bs.length()) {
+    theorem parse(
+        d: Dialect, h, h': Head, bs, rest: List<Byte>, n: ℕ,
+        p: Prefixed(d, h),
+        e: Head::parse(d, n, h).feed(bs) = Some((h', rest)),
+    ):
+        Parsed(d, h') × Le(Parsed::headLength(h') + Prefixes::flag(h'.modrm.isSome()) + rest.length(), Parsed::prefixCount(h) + Prefixes::flag(h.rex) + bs.length())
+    {
         match n generalizing (h, bs, p, e) {
             0 => Feed::none_ne(e),
             n + 1 with (ih) => match bs {
                 [] => Feed::none_ne(e),
-                [c, ..bs] => parse_pick(Head::withPrefix(d, h, c), λ j => Head::parse(d, n, j), Head::opcodeFrom(d, h, c), bs, (h', rest), e,
+                [c, ..bs] => parse_pick(
+                    Head::withPrefix(d, h, c),
+                    λ j => Head::parse(d, n, j),
+                    Head::opcodeFrom(d, h, c),
+                    bs,
+                    (h', rest),
+                    e,
                     λ j is e => {
                         let one := step(d, h, j, c, p, is);
                         let done := ih(j, bs, one.fst, e);
@@ -508,14 +806,18 @@ namespace Prefixed {
                     λ is e => {
                         let done := opcode(d, h, h', bs, rest, p, c, e);
                         (done.fst, parse_end(_, _, _, _, done.snd))
-                    })
-            }
+                    },
+                ),
+            },
         }
     }
 }
 
 namespace Parsed {
-    theorem parsed(d: Dialect, h: Head, bs, rest: List<Byte>, n: ℕ, e: Head::parse(d, n, Head::empty).feed(bs) = Some((h, rest))): Parsed(d, h) × Le(headLength(h) + Prefixes::flag(h.modrm.isSome()) + rest.length(), bs.length()) {
+    theorem parsed(
+        d: Dialect, h: Head, bs, rest: List<Byte>, n: ℕ,
+        e: Head::parse(d, n, Head::empty).feed(bs) = Some((h, rest)),
+    ): Parsed(d, h) × Le(headLength(h) + Prefixes::flag(h.modrm.isSome()) + rest.length(), bs.length()) {
         let start: Prefixed(d, Head::empty) := Prefixed(
             shape = Refl(),
             bits = (Sum::inl(Refl()), (Sum::inl(Refl()), Sum::inl(Refl()))),
@@ -523,7 +825,7 @@ namespace Parsed {
             rex = λ e => by ground(Head::empty, prefixCount, Prefixes::flag, Option::isSome, List::length),
             seg = λ _ => Sum::inr(Sum::inl(Refl())),
             ds = λ e => by ground(Head::empty, prefixCount, Prefixes::flag, Option::isSome, List::length),
-            prefix3E = λ _ e => e
+            prefix3E = λ _ e => e,
         );
         {
             let done := Prefixed::parse(d, Head::empty, h, bs, rest, n, start, e);

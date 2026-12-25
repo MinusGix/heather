@@ -39,7 +39,7 @@ record EventFrame {
     cs: Bits(64),
     rflags: Bits(64),
     rsp: Bits(64),
-    ss: Bits(64)
+    ss: Bits(64),
 }
 
 namespace EventFrame {
@@ -60,7 +60,9 @@ namespace EventFrame {
         Sem::pure(x)
     }
 
-    fn validFlags(x: Bits(64)) → Bool { beq(Flags::ofBits(x).toBits() | (SystemFlags::ofBits(x) with { vm = false }).toBits(), x) }
+    fn validFlags(x: Bits(64)) → Bool {
+        beq(Flags::ofBits(x).toBits() | (SystemFlags::ofBits(x) with { vm = false }).toBits(), x)
+    }
 
     // Each word may be checked before the others are read.
     fn read(rip, cs, rflags, ss: Bits(64) → Bool) → Sem(EventFrame) {

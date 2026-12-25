@@ -4,7 +4,7 @@ import std::tactic::core::support;
 struct SimpSet {
     name: ℕ,
     default_for: List<ℕ>,
-    laws: List<ℕ>
+    laws: List<ℕ>,
 }
 
 fn simp_set(name: ℕ, laws: List<ℕ>) → SimpSet { SimpSet::mk(name, [], laws) }
@@ -20,7 +20,7 @@ fn simp_nat_arith() → SimpSet {
         13, // Nat::sub_zero
         14, // Nat::sub_self
         15, // Nat::add_assoc
-        16 // Nat::mul_assoc
+        16, // Nat::mul_assoc
     ])
 }
 
@@ -35,7 +35,7 @@ fn simp_list_shape() → SimpSet {
         22, // List::len_map
         23, // List::map_append
         24, // List::map_map
-        25 // List::mem_append_iff
+        25, // List::mem_append_iff
     ])
 }
 
@@ -51,7 +51,7 @@ fn simp_list_windows() → SimpSet {
         32, // List::len_drop
         33, // List::len_update
         34, // List::take_update_snoc
-        35 // List::joined_snoc
+        35, // List::joined_snoc
     ])
 }
 
@@ -60,7 +60,7 @@ fn simp_vector_entries() → SimpSet {
     simp_default(7, 2, [
         36, // vector_entries_len
         37, // vector_entries_update
-        38 // vector_entries_snoc
+        38, // vector_entries_snoc
     ])
 }
 
@@ -72,7 +72,7 @@ fn simp_bitvec_nat() → SimpSet {
         41, // BitVec::toNat_concat
         42, // BitVec::toNat_shift_right
         43, // BitVec::toNat_band_low_mask
-        44 // BitVec::eq_bit_self
+        44, // BitVec::eq_bit_self
     ])
 }
 

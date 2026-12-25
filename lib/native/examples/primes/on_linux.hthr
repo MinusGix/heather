@@ -49,16 +49,23 @@ fn number::native → Native(Output::number) { by read }
 register native number::native;
 
 // # The list is in the memory that Linux gave
-fn space_divided(s: Space, start, n, m: u64, there: s.Has(start, n)) → Bool { s.see(start, n, there, λ ws _ => divided_in(ws, m)) }
+
+fn space_divided(s: Space, start, n, m: u64, there: s.Has(start, n)) → Bool {
+    s.see(start, n, there, λ ws _ => divided_in(ws, m))
+}
 
 fn space_divided_types(s: Space, start, n, m: u64, there: s.Has(start, n)) → Bool { false }
 
 fn space_divided_types::native → Native(space_divided_types) { by read }
 
 namespace Native {
-    fn space_divided_routine → Routine { Routine::mk(2010, space_divided_types::native.routine.params, space_divided_types::native.routine.ways) }
+    fn space_divided_routine → Routine {
+        Routine::mk(2010, space_divided_types::native.routine.params, space_divided_types::native.routine.ways)
+    }
 
-    fn space_divided_code → Code(space_divided_routine.ways, Table::of_list(space_divided_routine.params)) { Code::call(_, _, through(divided::native, [w]).outside(), (Place::mk(0, Squash::mk(Refl())), (Place::mk(1, Squash::mk(Refl())), (Place::mk(2, Squash::mk(Refl())), (Place::mk(3, Squash::mk(Refl())), ())))), (In::here([], _), ())) }
+    fn space_divided_code → Code(space_divided_routine.ways, Table::of_list(space_divided_routine.params)) {
+        Code::call(_, _, through(divided::native, [w]).outside(), (Place::mk(0, Squash::mk(Refl())), (Place::mk(1, Squash::mk(Refl())), (Place::mk(2, Squash::mk(Refl())), (Place::mk(3, Squash::mk(Refl())), ())))), (In::here([], _), ()))
+    }
 
     fn space_divided::native → Native(space_divided) {
         NativeCode::mk(space_divided_routine, space_divided_types::native.how, space_divided_code, Entered(divided::native, [w]), λ p found needs => λ s _ at_ _ n _ m _ there => {
@@ -79,7 +86,9 @@ fn growing_divides::native → Native(growing_divides) { by read }
 
 register native growing_divides::native;
 
-theorem calls_divides(primes: VecAt, h: Growing, n: u64): one_divides(primes, h, n) = growing_divides(primes, h, n) { Refl() }
+theorem calls_divides(primes: VecAt, h: Growing, n: u64): one_divides(primes, h, n) = growing_divides(primes, h, n) {
+    Refl()
+}
 
 register native calls_divides;
 
@@ -89,14 +98,23 @@ fn print_on_linux::native → Native(print_on_linux) { by read }
 
 register native print_on_linux::native;
 
-theorem calls_print(h: Growing, out: Output, limit: u64): print_primes_on(h, out, limit) = print_on_linux(h, out, limit) { Refl() }
+theorem calls_print(h: Growing, out: Output, limit: u64):
+    print_primes_on(h, out, limit) = print_on_linux(h, out, limit)
+{
+    Refl()
+}
 
 register native calls_print;
 
 // # The program
+
 // What Linux starts. `heather build` lends it the memory, with nothing in it yet.
-fn main(memory: &mut Growing, out: &mut Output, errors: &mut Errors) → u8 { if print_primes_on(&mut memory, &mut out, 500) { 0 } else { errors.out_of_memory() } }
+fn main(memory: &mut Growing, out: &mut Output, errors: &mut Errors) → u8 {
+    if print_primes_on(&mut memory, &mut out, 500) { 0 } else { errors.out_of_memory() }
+}
 
 // **All primes below 500 are printed, and the status is 0. Or the beginning of them, then `out of memory`, and the status is
 // 71, since Linux gave no more.**
-theorem main_says(linux: Thing, out: Output, errors: Errors): let ran := main(Growing::new(linux), out, errors); AllOrOutOfMemory((0, (print_primes(out, 500), errors)), (ran.fst, ran.snd.snd), ∃ n: u64, Linux_refused(linux, n)) { primes_or_out_of_memory(linux, 500, out, errors) }
+theorem main_says(linux: Thing, out: Output, errors: Errors): let ran := main(Growing::new(linux), out, errors); AllOrOutOfMemory((0, (print_primes(out, 500), errors)), (ran.fst, ran.snd.snd), ∃ n: u64, Linux_refused(linux, n)) {
+    primes_or_out_of_memory(linux, 500, out, errors)
+}

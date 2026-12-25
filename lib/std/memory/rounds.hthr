@@ -14,7 +14,14 @@ theorem round_first(n: u64): (0: u64).toNat() <= n.toNat() { by omega }
 theorem round_last(i, n: ℕ, stop: ¬(i < n), low: i <= n): n = i { by omega }
 
 // `for i in n` with a word `n`: what holds after each round, for the number of rounds.
-theorem Loop::words_rule<S>({ n: u64 }, { body: (i: u64) → S → i < n → S }, l: Loop<u64 × S, S>, same: l = Loop::count_by(BitVec::op_count(n := 64), n, body), Holds: ℕ → S → Sort, keeps: ∀ i: u64, ∀ s: S, ∀ low: i < n, Holds(i.toNat(), s) → Holds(Succ(i.toNat()), body(i, s, low)), s: S, start: Holds(0, s)): Holds(n.toNat(), l.run((0, s))) {
+theorem Loop::words_rule<S>(
+    { n: u64 }, { body: (i: u64) → S → i < n → S }, l: Loop<u64 × S, S>,
+    same: l = Loop::count_by(BitVec::op_count(n := 64), n, body),
+    Holds: ℕ → S → Sort,
+    keeps: ∀ i: u64, ∀ s: S, ∀ low: i < n, Holds(i.toNat(), s) → Holds(Succ(i.toNat()), body(i, s, low)),
+    s: S,
+    start: Holds(0, s),
+): Holds(n.toNat(), l.run((0, s))) {
     Loop::repeat_rule(l, same,
         λ p => p.fst.toNat() <= n.toNat() ∧ Holds(p.fst.toNat(), p.snd),
         Holds(n.toNat()),
@@ -24,24 +31,52 @@ theorem Loop::words_rule<S>({ n: u64 }, { body: (i: u64) → S → i < n → S }
 }
 
 // One round, and then the others.
-theorem Loop::words_next<S>({ n: u64 }, { body: (i: u64) → S → i < n → S }, l: Loop<u64 × S, S>, same: l = Loop::count_by(BitVec::op_count(n := 64), n, body), i: u64, s: S, low: i < n): l.run((i, s)) = l.run((i + 1, body(i, s, low))) {
-    have at := Loop::count_by_next(BitVec::op_count(n := 64), n, body, l, same, i, s, (i + 1, body(i, s, low)), λ h => cong(λ h => (i + 1, body(i, s, h)), _, _, le_unique(_, _, h, low)));
+theorem Loop::words_next<S>(
+    { n: u64 }, { body: (i: u64) → S → i < n → S }, l: Loop<u64 × S, S>,
+    same: l = Loop::count_by(BitVec::op_count(n := 64), n, body),
+    i: u64, s: S, low: i < n,
+): l.run((i, s)) = l.run((i + 1, body(i, s, low))) {
+    have at :=
+        Loop::count_by_next(BitVec::op_count(n := 64), n, body, l, same, i, s, (i + 1, body(i, s, low)), λ h => cong(λ h => (i + 1, body(i, s, h)), _, _, le_unique(_, _, h, low)));
     at.trans(cong(λ(b: Bool) => b.select(l.run((i + 1, body(i, s, low))), s), _, _, decide_bit_of(Range::under(BitVec::op_count(n := 64), n, i), low)))
 }
 
-theorem Loop::words_done<S>({ n: u64 }, { body: (i: u64) → S → i < n → S }, l: Loop<u64 × S, S>, same: l = Loop::count_by(BitVec::op_count(n := 64), n, body), i: u64, s: S, stop: ¬(i < n)): l.run((i, s)) = s {
-    have at := Loop::count_by_next(BitVec::op_count(n := 64), n, body, l, same, i, s, (i, s), λ h => false_elim(stop(h)));
+theorem Loop::words_done<S>(
+    { n: u64 }, { body: (i: u64) → S → i < n → S }, l: Loop<u64 × S, S>,
+    same: l = Loop::count_by(BitVec::op_count(n := 64), n, body),
+    i: u64, s: S,
+    stop: ¬(i < n),
+): l.run((i, s)) = s {
+    have at :=
+        Loop::count_by_next(BitVec::op_count(n := 64), n, body, l, same, i, s, (i, s), λ h => false_elim(stop(h)));
     at.trans(cong(λ(b: Bool) => b.select(l.run((i, s)), s), _, _, decide_bit_of_not(Range::under(BitVec::op_count(n := 64), n, i), stop)))
 }
 
 // What each round keeps, all rounds from the `i`-th on keep.
-theorem Loop::words_keep<S>({ n: u64 }, { body: (i: u64) → S → i < n → S }, l: Loop<u64 × S, S>, same: l = Loop::count_by(BitVec::op_count(n := 64), n, body), Holds: S → Sort, keeps: ∀ i: u64, ∀ s: S, ∀ low: i < n, Holds(s) → Holds(body(i, s, low)), i: u64, s: S, start: Holds(s)): Holds(l.run((i, s))) {
+theorem Loop::words_keep<S>(
+    { n: u64 }, { body: (i: u64) → S → i < n → S }, l: Loop<u64 × S, S>,
+    same: l = Loop::count_by(BitVec::op_count(n := 64), n, body),
+    Holds: S → Sort,
+    keeps: ∀ i: u64, ∀ s: S, ∀ low: i < n, Holds(s) → Holds(body(i, s, low)),
+    i: u64, s: S,
+    start: Holds(s),
+): Holds(l.run((i, s))) {
     Loop::repeat_rule(l, same, λ p => Holds(p.snd), Holds, λ p low held => keeps(p.fst, p.snd, low, held), λ _ _ held => held, (i, s), start)
 }
 
 // **Two loops over the same numbers, side by side.** If each round keeps `Both`, it holds at the end. So a program with one
 // kind of value does what the one with another kind does.
-theorem Loop::words_both<S, T>({ n: u64 }, { f: (i: u64) → S → i < n → S }, { g: (i: u64) → T → i < n → T }, l: Loop<u64 × S, S>, is_f: l = Loop::count_by(BitVec::op_count(n := 64), n, f), m: Loop<u64 × T, T>, is_g: m = Loop::count_by(BitVec::op_count(n := 64), n, g), Both: ℕ → S → T → Sort, round: ∀ i: u64, ∀ s: S, ∀ t: T, ∀ low: i < n, Both(i.toNat(), s, t) → Both(Succ(i.toNat()), f(i, s, low), g(i, t, low)), left: ℕ): ∀ i: u64, ∀ s: S, ∀ t: T, i.toNat() + left = n.toNat() → Both(i.toNat(), s, t) → Both(n.toNat(), l.run((i, s)), m.run((i, t))) {
+theorem Loop::words_both<S, T>(
+    { n: u64 }, { f: (i: u64) → S → i < n → S }, { g: (i: u64) → T → i < n → T }, l: Loop<u64 × S, S>,
+    is_f: l = Loop::count_by(BitVec::op_count(n := 64), n, f),
+    m: Loop<u64 × T, T>,
+    is_g: m = Loop::count_by(BitVec::op_count(n := 64), n, g),
+    Both: ℕ → S → T → Sort,
+    round: ∀ i: u64, ∀ s: S, ∀ t: T, ∀ low: i < n, Both(i.toNat(), s, t) → Both(Succ(i.toNat()), f(i, s, low), g(i, t, low)),
+    left: ℕ,
+):
+    ∀ i: u64, ∀ s: S, ∀ t: T, i.toNat() + left = n.toNat() → Both(i.toNat(), s, t) → Both(n.toNat(), l.run((i, s)), m.run((i, t)))
+{
     match left {
         0 => λ i s t last both => {
             have over: ¬(i < n) := λ no => by omega;
@@ -54,6 +89,6 @@ theorem Loop::words_both<S, T>({ n: u64 }, { f: (i: u64) → S → i < n → S }
             have next: (i + 1).toNat() = Succ(i.toNat()) := by omega;
             rw(Loop::words_next(l, is_f, i, s, low), Loop::words_next(m, is_g, i, t, low));
             ih(i + 1, _, _, by omega, eq_subst_l(λ(k: ℕ) => Both(k, f(i, s, low), g(i, t, low)), next.symm, round(i, s, t, low, both)))
-        }
+        },
     }
 }

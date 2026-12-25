@@ -19,35 +19,35 @@ namespace Places {
         fn holders(k: ℕ, xs: List<Near>) → List<ℕ> {
             match xs {
                 [] => [],
-                [e, .._] with (ih) => on_side(leb(k, e.who) || is_apart(e.says.back), ih, put_number(e.who, ih))
+                [e, .._] with (ih) => on_side(leb(k, e.who) || is_apart(e.says.back), ih, put_number(e.who, ih)),
             }
         }
 
         fn all_numbers(xs: List<ℕ>) → List<ℕ> → List<ℕ> {
             match xs {
                 [] => λ ys => ys,
-                [x, .._] with (ih) => λ ys => on_side(has(ys, x), ih(ys), ih([x, ..ys]))
+                [x, .._] with (ih) => λ ys => on_side(has(ys, x), ih(ys), ih([x, ..ys])),
             }
         }
 
         fn holders_all(k: ℕ, t: Rows, js: List<ℕ>) → List<ℕ> {
             match js {
                 [] => [],
-                [j, .._] with (ih) => all_numbers(holders(k, near_of(row_at(t, j))))(ih)
+                [j, .._] with (ih) => all_numbers(holders(k, near_of(row_at(t, j))))(ih),
             }
         }
 
         fn not_yet(js, xs: List<ℕ>) → List<ℕ> {
             match xs {
                 [] => [],
-                [x, .._] with (ih) => on_side(has(js, x), ih, [x, ..ih])
+                [x, .._] with (ih) => on_side(has(js, x), ih, [x, ..ih]),
             }
         }
 
         fn below_all(k: ℕ) → List<ℕ> {
             match k {
                 0 => [],
-                j + 1 with (ih) => [j, ..ih]
+                j + 1 with (ih) => [j, ..ih],
             }
         }
 
@@ -58,8 +58,8 @@ namespace Places {
                 0 => λ _ => below_all(k),
                 _ + 1 with (ih) => λ js => match not_yet(js, holders_all(k, t, js)) {
                     [] => js,
-                    [x, ..xs] => ih([x, ..xs] ++ js)
-                }
+                    [x, ..xs] => ih([x, ..xs] ++ js),
+                },
             }
         }
 
@@ -68,7 +68,8 @@ namespace Places {
         fn blind(t: Rows, n: ℕ, r: Row) → Rows {
             match r {
                 gone(_) => t,
-                here(u, m, a, near, from) => on_side(m && only_reads(a), t.put(n, Row::here(u, false, a, near, from)), t)
+                here(u, m, a, near, from) =>
+                    on_side(m && only_reads(a), t.put(n, Row::here(u, false, a, near, from)), t),
             }
         }
 
@@ -76,14 +77,14 @@ namespace Places {
         fn blind_each(t: Rows, xs: List<Near>) → Rows {
             match xs {
                 [] => t,
-                [e, .._] with (ih) => on_side(is_apart(e.says.back), ih, blind(ih, e.who, row_at(ih, e.who)))
+                [e, .._] with (ih) => on_side(is_apart(e.says.back), ih, blind(ih, e.who, row_at(ih, e.who))),
             }
         }
 
         fn blind_all(t: Rows, js: List<ℕ>) → Rows {
             match js {
                 [] => t,
-                [j, .._] with (ih) => blind_each(ih, near_of(row_at(t, j)))
+                [j, .._] with (ih) => blind_each(ih, near_of(row_at(t, j))),
             }
         }
 
@@ -91,7 +92,7 @@ namespace Places {
         fn end_looks(k: ℕ, t: Rows, zs: List<ℕ>) → Rows {
             match holders_all(k, t, zs) {
                 [] => t,
-                [j, ..js] => blind_all(t, reaching(k, t, Succ(k))([j, ..js]))
+                [j, ..js] => blind_all(t, reaching(k, t, Succ(k))([j, ..js])),
             }
         }
     }

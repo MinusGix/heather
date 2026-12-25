@@ -21,7 +21,7 @@ namespace Regs {
             vmxRoot(_) => Route::deliver.unless(beq(x, Arrival::init)),
             vmxGuest(g) => g.route(r, timer, x),
             vmxAborted => Route::block,
-            svmGuest(g) => g.route(r, x).unless(g.owesEvent || (! r.virt.gif))
+            svmGuest(g) => g.route(r, x).unless(g.owesEvent || (! r.virt.gif)),
         }
     }
 
@@ -29,7 +29,7 @@ namespace Regs {
     fn interruptFlag(r: Regs) → Bool {
         match r.virt.mode {
             svmGuest(g) => g.interruptFlag(r),
-            _ => r.systemFlags.ie
+            _ => r.systemFlags.ie,
         }
     }
 
@@ -37,7 +37,7 @@ namespace Regs {
     fn postedBy(r: Regs, vector: Bits(8)) → Bool {
         match r.virt.mode {
             vmxGuest(g) => g.notifies(vector),
-            _ => false
+            _ => false,
         }
     }
 
@@ -45,7 +45,7 @@ namespace Regs {
     fn waitsDeeply(r: Regs) → Bool {
         match r.virt.mode {
             vmxGuest(g) => g.deepWait.isSome(),
-            _ => false
+            _ => false,
         }
     }
 }

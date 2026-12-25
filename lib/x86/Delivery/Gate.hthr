@@ -43,11 +43,13 @@ record Gate {
     // A trap gate leaves the interrupt flag as it was.
     isTrap: Bool,
     // A dedicated stack from 1 to 7, only in long mode, or 0 for the usual one.
-    stack: Bits(3)
+    stack: Bits(3),
 }
 
 namespace Gate {
-    fn ofEntry(r: Regs, g, upper: Descriptor) → Gate { Gate(selector = g.gateSelector(), target = g.gateTarget(r, upper), isTrap = g.hasType(r, Descriptor::trapGate), stack = if r.efer.lma { g.bits.slice(32, 3) } else { bv(0, 3) }) }
+    fn ofEntry(r: Regs, g, upper: Descriptor) → Gate {
+        Gate(selector = g.gateSelector(), target = g.gateTarget(r, upper), isTrap = g.hasType(r, Descriptor::trapGate), stack = if r.efer.lma { g.bits.slice(32, 3) } else { bv(0, 3) })
+    }
 }
 
 namespace Segment {
@@ -61,12 +63,14 @@ record ReturnFrame {
     cs: Selector,
     rflags: Bits(64),
     rsp: Bits(64),
-    ss: Selector
+    ss: Selector,
 }
 
 namespace ReturnFrame {
     // Lowest address first.
-    fn words(f: ReturnFrame) → List<Bits(64)> { [f.rip, Bits::zext(64, f.cs.toBits()), f.rflags, f.rsp, Bits::zext(64, f.ss.toBits())] }
+    fn words(f: ReturnFrame) → List<Bits(64)> {
+        [f.rip, Bits::zext(64, f.cs.toBits()), f.rflags, f.rsp, Bits::zext(64, f.ss.toBits())]
+    }
 
     // `r` with the saved return address, which differs only after a double fault.
     fn interrupted(f: ReturnFrame, r: Regs) → Regs { r with { rip = f.rip, cs = r.cs with { selector = f.cs } } }
@@ -76,7 +80,7 @@ namespace Gate {
     fn frameFault<α>(code: ErrorCode, e: Exception) → Sem(α) {
         match e {
             stackFault(_) => Sem::raise(Exception::stackFault(code)),
-            _ => Sem::raise(Exception::withExternal(code.external, e))
+            _ => Sem::raise(Exception::withExternal(code.external, e)),
         }
     }
 
@@ -97,10 +101,17 @@ namespace Gate {
 
     // Push the frame of a transfer through a gate. A full stack reports `code`. After the old stack
     // come `copied` parameters.
-    fn pushGateFrame({ n: ℕ }, code: ErrorCode, copied: ℕ, frame: List<Sem(MoveSource(n))>, target: Bits(64)) → Sem(Unit) {
+    fn pushGateFrame(
+        { n: ℕ },
+        code: ErrorCode,
+        copied: ℕ,
+        frame: List<Sem(MoveSource(n))>,
+        target: Bits(64),
+    ) → Sem(Unit) {
         let inOrder <- Sem::shows(Choice::framePushedInOrder);
         let ignoresAc <- Sem::quirk(Quirk::gateCopiesIgnoreAc);
-        let slot: ℕ → Sem(Loc) := λ i => frameSlot(ignoresAc && blt(2, i) && ble(i, 2 + copied), n, i).onFault(frameFault(code));
+        let slot: ℕ → Sem(Loc) :=
+            λ i => frameSlot(ignoresAc && blt(2, i) && ble(i, 2 + copied), n, i).onFault(frameFault(code));
         Stack::pushTo(inOrder, slot, frame, Stack::checkTarget(target)).onFault(λ e => Sem::raise(Exception::withExternal(code.external, e)))
     }
 }
@@ -112,7 +123,9 @@ namespace Delivery {
     }
 
     // SDM 3A 5.7, APM 2 8.4.2.
-    fn pageFaultCode(acc: Access, cause: PageFaultCause) → Sem(Bits(64)) { Sem::pure(Bits::ofFlags(64, [(0, bne(cause, PageFaultCause::notPresent)), (1, acc.stores()), (2, acc.isUser()), (3, beq(cause, PageFaultCause::reservedBit)), (4, (<- reportsFetch(acc))), (5, beq(cause, PageFaultCause::protectionKey)), (6, acc.isShadow()), (15, beq(cause, PageFaultCause::notEnclave))])) }
+    fn pageFaultCode(acc: Access, cause: PageFaultCause) → Sem(Bits(64)) {
+        Sem::pure(Bits::ofFlags(64, [(0, bne(cause, PageFaultCause::notPresent)), (1, acc.stores()), (2, acc.isUser()), (3, beq(cause, PageFaultCause::reservedBit)), (4, (<- reportsFetch(acc))), (5, beq(cause, PageFaultCause::protectionKey)), (6, acc.isShadow()), (15, beq(cause, PageFaultCause::notEnclave))]))
+    }
 
     fn errorCode(x: Interrupt) → Sem(Option<Bits(64)>) {
         match x {
@@ -136,13 +149,15 @@ namespace Delivery {
             exception(virtualization) => Sem::pure(None),
             software(_, _) => Sem::pure(None),
             external(_) => Sem::pure(None),
-            nmi(_) => Sem::pure(None)
+            nmi(_) => Sem::pure(None),
         }
     }
 
     // A fault that may come from receiving a user interrupt, which leaves RF as it is. `notified`
     // says that the access to the descriptor could have raised it, `long` that 64-bit code was running.
-    fn mayKeepResumeFlag(r: Regs, notified, long: Bool) → Bool { r.cr4.uintr && (notified || (long && r.uintr.pending() && r.uintr.uif && Regs::inUserMode(r))) }
+    fn mayKeepResumeFlag(r: Regs, notified, long: Bool) → Bool {
+        r.cr4.uintr && (notified || (long && r.uintr.pending() && r.uintr.uif && Regs::inUserMode(r)))
+    }
 
     // A switch of tasks may have raised the fault in the new task.
     fn mayBeInNewTask(r: Regs) → Bool { (! r.efer.lma) && r.cr0.ts && r.delivering.isSome() }
@@ -154,7 +169,9 @@ namespace Delivery {
         if (<- Sem::showsIf(Choice::faultClearsRf, mayClear)) { Sem::pure(false) } else if mayKeep { Sem::anyOf(true, [r.systemFlags.rf]) } else { Sem::pure(true) }
     }
 
-    fn usualResumeFlag(kept: Bool) → Sem(Bool) { if (<- Sem::shows(Choice::trapResumeFlagFree)) { Sem::anyBool } else { Sem::pure((<- Sem::regs).systemFlags.rf && kept) } }
+    fn usualResumeFlag(kept: Bool) → Sem(Bool) {
+        if (<- Sem::shows(Choice::trapResumeFlagFree)) { Sem::anyBool } else { Sem::pure((<- Sem::regs).systemFlags.rf && kept) }
+    }
 
     // Faults save RF as 1. A double fault, a #GP, a page fault in a system table, or one that a switch
     // of tasks may cause, may save 0. One in a new task, or from receiving a user interrupt, may keep
@@ -171,12 +188,14 @@ namespace Delivery {
                 faultResumeFlag(mayClear, beq(address >> 4, (<- Sem::regs).uintr.upidAddr >> 4))
             },
             exception(generalProtection(code)) => faultResumeFlag(true, code.external),
-            exception(debug(memory)) => { if (<- Sem::regs).systemFlags.rf { Sem::pure(true) } else { Sem::shows(Choice::trapResumeFlagFree) } },
-            exception(debug(taskSwitch)) => { if (<- Sem::regs).systemFlags.rf { Sem::anyBool } else { Sem::shows(Choice::debugTrapsInexact) } },
+            exception(debug(memory)) =>
+                { if (<- Sem::regs).systemFlags.rf { Sem::pure(true) } else { Sem::shows(Choice::trapResumeFlagFree) } },
+            exception(debug(taskSwitch)) =>
+                { if (<- Sem::regs).systemFlags.rf { Sem::anyBool } else { Sem::shows(Choice::debugTrapsInexact) } },
             exception(debug(registerAccess)) => { usualResumeFlag(! (<- Sem::shows(Choice::gdFaultClearsRf))) },
             exception(debug(_)) => usualResumeFlag(true),
             exception(_) => faultResumeFlag(false, false),
-            _ => { Sem::pure((<- Sem::regs).systemFlags.rf) }
+            _ => { Sem::pure((<- Sem::regs).systemFlags.rf) },
         }
     }
 
@@ -184,15 +203,24 @@ namespace Delivery {
     fn savedFrame(e: Interrupt, cs: Selector) → Sem(ReturnFrame) {
         let r <- Sem::regs;
         let flags := r.systemFlags with { rf = (<- savedResumeFlag(e)) };
-        let frame: ReturnFrame := ReturnFrame(rip = r.rip, cs = cs, rflags = r.flags.toBits() | flags.toBits(), rsp = r.gpr.get(Gpr::rsp), ss = r.ss.selector);
+        let frame: ReturnFrame :=
+            ReturnFrame(rip = r.rip, cs = cs, rflags = r.flags.toBits() | flags.toBits(), rsp = r.gpr.get(Gpr::rsp), ss = r.ss.selector);
         match e {
-            exception(doubleFault) => { if (<- Sem::shows(Choice::doubleFaultFrameFree)) { Sem::pure(frame with { rip = (<- Sem::anyBits(64)), cs = Selector::ofBits((<- Sem::anyBits(16))) }) } else { Sem::pure(frame) } },
-            _ => Sem::pure(frame)
+            exception(doubleFault) =>
+                { if (<- Sem::shows(Choice::doubleFaultFrameFree)) { Sem::pure(frame with { rip = (<- Sem::anyBits(64)), cs = Selector::ofBits((<- Sem::anyBits(16))) }) } else { Sem::pure(frame) } },
+            _ => Sem::pure(frame),
         }
     }
 
-    fn writeWords(privilege: Sem(Privilege), refused: Sem(Unit), top: Bits(64), words: List<Bits(64)>, guard: Sem(Unit)) → Sem(Unit) {
-        let slot: ℕ → Sem(Loc) := λ k => { Access::locateLinear((<- Sem::regs), top + Bits::ofNat(64, 8 * k), 8, Access(kind = AccessKind::write, privilege = (<- privilege), width = Size32Up::b64), refused) };
+    fn writeWords(
+        privilege: Sem(Privilege),
+        refused: Sem(Unit),
+        top: Bits(64),
+        words: List<Bits(64)>,
+        guard: Sem(Unit),
+    ) → Sem(Unit) {
+        let slot: ℕ → Sem(Loc) :=
+            λ k => { Access::locateLinear((<- Sem::regs), top + Bits::ofNat(64, 8 * k), 8, Access(kind = AccessKind::write, privilege = (<- privilege), width = Size32Up::b64), refused) };
         Access::storeFrame((<- Sem::shows(Choice::framePushedInOrder)), List::map(λ x => { Sem::pure(DataMove(src = MoveSource::value(x.fst), dst = (<- slot(x.snd)))) }, words.zipIdx().reverse()), guard)
     }
 
@@ -205,7 +233,9 @@ namespace Delivery {
         Sem::pure(g)
     }
 
-    fn mayMarkExternal<α>(e: Interrupt, m: Sem(α)) → Sem(α) { m.onFault(λ fault => { Sem::raise(Exception::withExternal(e.setsExt() && (<- Sem::anyBool), fault)) }) }
+    fn mayMarkExternal<α>(e: Interrupt, m: Sem(α)) → Sem(α) {
+        m.onFault(λ fault => { Sem::raise(Exception::withExternal(e.setsExt() && (<- Sem::anyBool), fault)) })
+    }
 
     // `push` the frame and save it on the shadow stack. In long mode the pushes change no register,
     // and the lookup of a `dedicated` shadow stack may come anywhere among them. A user-mode handler's
@@ -214,11 +244,14 @@ namespace Delivery {
         let r <- Sem::regs;
         <- Fault::stuckIf(r.efer.lma && Regs::shadowActive(r) && Regs::inUserMode(r));
         let lookup := mayMarkExternal(e, dedicated);
-        let shadow: Option<Bits(64)> → Sem(Unit) := λ stack => mayMarkExternal(e, ShadowFrame::enterShadow(old, size, stack));
+        let shadow: Option<Bits(64)> → Sem(Unit) :=
+            λ stack => mayMarkExternal(e, ShadowFrame::enterShadow(old, size, stack));
         if (<- Sem::showsIf(Choice::shadowFrameFirst, Regs::shadowActive(r))) {
             <- shadow((<- lookup));
             push
-        } else if r.efer.lma && Regs::shadowActive(r) { shadow((<- push.scratch().par(lookup)).snd) } else {
+        } else if r.efer.lma && Regs::shadowActive(r) {
+            shadow((<- push.scratch().par(lookup)).snd)
+        } else {
             <- push;
             shadow(None)
         }

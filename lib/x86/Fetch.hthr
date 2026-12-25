@@ -44,6 +44,7 @@ namespace Fetch {
     }
 
     // #UD, after the fault for a missing ENDBR. #NM has the same priority. SDM 3A 7.9, Intel erratum
+
     // GNR83.
     fn rejectOpcode<α> → Sem(α) {
         <- ControlFlow::checkEndbranch;
@@ -63,7 +64,7 @@ namespace Fetch {
             left + 1 => Sem::maybe({
                 <- nextByte([]).void();
                 fetchAhead(left)
-            })
+            }),
         }
     }
 
@@ -74,7 +75,9 @@ namespace Fetch {
         Fault::gp
     }
 
-    fn mayBePrefix(b: Byte) → Bool { beq(b.field(4, 4), 4) || [0x26, 0x2E, 0x36, 0x3E, 0x64, 0x65, 0x66, 0x67, 0xF0, 0xF2, 0xF3].contains(b.toNat()) }
+    fn mayBePrefix(b: Byte) → Bool {
+        beq(b.field(4, 4), 4) || [0x26, 0x2E, 0x36, 0x3E, 0x64, 0x65, 0x66, 0x67, 0xF0, 0xF2, 0xF3].contains(b.toNat())
+    }
 
     // No instruction that starts this way is longer: prefixes, 3 bytes of escape and opcode (5 with
     // VEX, EVEX or XOP), ModRM, SIB and two 4-byte constants. SDM 2A 2.1, APM 3 1.1, APX 3.1.2.
@@ -98,9 +101,9 @@ namespace Fetch {
                     true => {
                         <- nextByte([]).void();
                         rejectWithin(mayOverrun, left)
-                    }
+                    },
                 }
-            }
+            },
         }
     }
 
@@ -118,19 +121,22 @@ namespace Fetch {
             next(k) => {
                 match (<- nextByte([])) {
                     None => rejectOpcode,
-                    Some(x) => rejectAfter(seen ++ [x.fst], k(x.fst))
+                    Some(x) => rejectAfter(seen ++ [x.fst], k(x.fst)),
                 }
             },
             invalid => rejectAny(seen),
             unmodelled => rejectAny(seen),
             mayReject(_, _) => rejectAny(seen),
-            reserved(_, _) => rejectAny(seen)
+            reserved(_, _) => rejectAny(seen),
         }
     }
 
     fn reject<α>(seen: List<Byte>) → Sem(α) {
-        let d: Dialect := Dialect(cpu = (<- Sem::cpu), mode = Regs::mode((<- Sem::regs)), apxEnabled = false, allSegments = false);
-        if (<- Sem::shows(Choice::invalidLengthFree)) { rejectAny(seen) } else {
+        let d: Dialect :=
+            Dialect(cpu = (<- Sem::cpu), mode = Regs::mode((<- Sem::regs)), apxEnabled = false, allSegments = false);
+        if (<- Sem::shows(Choice::invalidLengthFree)) {
+            rejectAny(seen)
+        } else {
             let asBound <- Sem::showsIf(Choice::evexReadAsBound, ! CpuModel::has(d.cpu, Feature::avx512f));
             rejectAfter(seen, List::foldl(Parser::step, Extent::invalidLength(d, asBound), seen))
         }
@@ -146,7 +152,12 @@ namespace Fetch {
 
     // Feed the parser bytes, advancing the instruction pointer past each. `none` if the code
     // changed meanwhile.
-    fn fetch(allowed: List<Byte> → Option<Instr> → Bool, seen: List<Byte>, held: Bytes, u: Parser<Instr>) → Sem(Option<Instr>) {
+    fn fetch(
+        allowed: List<Byte> → Option<Instr> → Bool,
+        seen: List<Byte>,
+        held: Bytes,
+        u: Parser<Instr>,
+    ) → Sem(Option<Instr>) {
         match u {
             ret(i) => within(allowed(seen, Some(i)), Sem::pure(Some(i))),
             unmodelled => Sem::stuck(Unmodelled::instruction),
@@ -163,9 +174,9 @@ namespace Fetch {
             next(k) => {
                 match (<- nextByte(held)) {
                     None => Sem::pure(None),
-                    Some(x) => fetch(allowed, seen ++ [x.fst], x.snd, k(x.fst))
+                    Some(x) => fetch(allowed, seen ++ [x.fst], x.snd, k(x.fst)),
                 }
-            }
+            },
         }
     }
 }

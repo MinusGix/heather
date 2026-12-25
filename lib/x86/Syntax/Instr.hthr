@@ -83,5 +83,5 @@ inductive Instr {
     // Instructions of SVM, AMD's virtual-machine extension.
     svm(i: SvmOp),
     // Enclaves, trusted launch, memory encryption and wrapped keys.
-    confidential(i: Confidential)
+    confidential(i: Confidential),
 }

@@ -12,7 +12,7 @@ import std::core::relation::descent;
 import std::data::list::list;
 
 struct Work<A> {
-    todo: List<A>
+    todo: List<A>,
 }
 
 // `xs` has what `ys` has, but with smaller entries in the place of one.
@@ -22,14 +22,18 @@ struct Replaced<A>(less: A → A → Sort, xs, ys: List<A>) {
     new: List<A>,
     taken: Picks(A, done, ys, rest),
     left: Perm(A, xs, new ++ rest),
-    smaller: ∀ x ∈ new, less(x, done)
+    smaller: ∀ x ∈ new, less(x, done),
 }
 
 // Every way down from this list ends.
 fn Ends<A>(less: A → A → Sort, xs: List<A>) → Sort { Acc(λ xs ys => Replaced(less, xs, ys), xs) }
 
 // The same things in another order have the same below them.
-theorem Ends::perm<A>({ less: A → A → Sort }, { xs, ys: List<A> }, h: Ends(less, xs), p: Perm(A, xs, ys)): Ends(less, ys) {
+theorem Ends::perm<A>(
+    { less: A → A → Sort }, { xs, ys: List<A> },
+    h: Ends(less, xs),
+    p: Perm(A, xs, ys),
+): Ends(less, ys) {
     AccIntro(ys, λ zs l => match perm_picks(l.done, ys, xs, perm_sym(xs, ys, p), l.rest, l.taken) {
         ⟨rest, (taken, same)⟩ => Acc::below(h, zs, Replaced {
             done: l.done,
@@ -38,23 +42,29 @@ theorem Ends::perm<A>({ less: A → A → Sort }, { xs, ys: List<A> }, h: Ends(l
             taken: taken,
             left: perm_trans(zs, l.new ++ l.rest, l.new ++ rest, l.left, perm_append_r(l.new, l.rest, rest, same)),
             smaller: l.smaller
-        })
+        }),
     })
 }
 
 // If one thing below `x` can be added to any list, then so can many of them.
-theorem Ends::many<A>({ less: A → A → Sort }, x: A, one: (y: A) → less(y, x) → (ys: List<A>) → Ends(less, ys) → Ends(less, [y, ..ys]),
-    rest: List<A>, h: Ends(less, rest), new: List<A>): (∀ y ∈ new, less(y, x)) → Ends(less, new ++ rest)
-{
+theorem Ends::many<A>(
+    { less: A → A → Sort }, x: A,
+    one: (y: A) → less(y, x) → (ys: List<A>) → Ends(less, ys) → Ends(less, [y, ..ys]),
+    rest: List<A>,
+    h: Ends(less, rest),
+    new: List<A>,
+): (∀ y ∈ new, less(y, x)) → Ends(less, new ++ rest) {
     match new {
         [] => λ _ => h,
-        [y, ..more] with (ih) => λ all => one(y, all(y, Inl(Refl())), more ++ rest, ih(λ z m => all(z, Inr(m))))
+        [y, ..more] with (ih) => λ all => one(y, all(y, Inl(Refl())), more ++ rest, ih(λ z m => all(z, Inr(m)))),
     }
 }
 
 // So `x` can be added too. What is below `Cons(x, rest)` has either the new
 // entries in the place of `x`, or `x` and something below `rest`.
-theorem Ends::one<A>({ less: A → A → Sort }, x: A, h: Acc(less, x)): (rest: List<A>) → Ends(less, rest) → Ends(less, [x, ..rest]) {
+theorem Ends::one<A>({ less: A → A → Sort }, x: A, h: Acc(less, x)):
+    (rest: List<A>) → Ends(less, rest) → Ends(less, [x, ..rest])
+{
     match h {
         AccIntro(x, _) with (smaller) => λ rest g => match g {
             AccIntro(rest, below) with (ih) => AccIntro([x, ..rest], λ zs l => match pick_view(l.done, [x, ..rest], l.rest, l.taken) {
@@ -64,44 +74,55 @@ theorem Ends::one<A>({ less: A → A → Sort }, x: A, h: Acc(less, x)): (rest: 
                     Ends::perm(ends, perm_sym(zs, l.new ++ rest, eq_subst_r(λ r => Perm(A, zs, l.new ++ r), is_rest, l.left)))
                 },
                 Inr(⟨more, (taken, is_rest)⟩) => {
-                    let less_left := Replaced { done: l.done, rest: more, new: l.new, taken: taken, left: perm_refl(l.new ++ more), smaller: l.smaller };
+                    let less_left :=
+                        Replaced { done: l.done, rest: more, new: l.new, taken: taken, left: perm_refl(l.new ++ more), smaller: l.smaller };
                     let to_front := perm_trans([x, ..l.new ++ more], l.new ++ [x, ..more], zs, perm_middle(x, l.new, more),
                         perm_sym(zs, l.new ++ [x, ..more], eq_subst_r(λ r => Perm(A, zs, l.new ++ r), is_rest, l.left)));
                     Ends::perm(ih(l.new ++ more, less_left), to_front)
-                }
-            })
-        }
+                },
+            }),
+        },
     }
 }
 
 theorem Ends::all<A>({ less: A → A → Sort }, all: WellFounded(less), xs: List<A>): Ends(less, xs) {
     match xs {
         [] => AccIntro([], λ _ l => false_elim(pick_view(l.done, [], l.rest, l.taken))),
-        [x, ..rest] => Ends::one(x, all(x), rest, Ends::all(all, rest))
+        [x, ..rest] => Ends::one(x, all(x), rest, Ends::all(all, rest)),
     }
 }
 
 fn Work::less<A: Descent>(x, y: Work<A>) → Sort { Replaced(A.less, x.todo, y.todo) }
 
-theorem Work::ends<A: Descent>(): WellFounded<Work<A>>(λ x y => x.less(y)) { WellFounded::via(Ends::all(A.ends), λ x => x.todo) }
+theorem Work::ends<A: Descent>(): WellFounded<Work<A>>(λ x y => x.less(y)) {
+    WellFounded::via(Ends::all(A.ends), λ x => x.todo)
+}
 
 instance<A: Descent> Descent<Work<A>> {
     less := λ x y => x.less(y),
-    ends := WellFounded::steps(32, Work::ends)
+    ends := WellFounded::steps(32, Work::ends),
 }
 
 // ---------------------------------------------------------------------------
 // Steps of a program
 
 // Take the first thing, and put what it leaves to do in front.
-theorem Work::next<A: Descent>(new: List<A>, x: A, rest: List<A>, all: ∀ y ∈ new, A.less(y, x)): Work::mk(new ++ rest).less(Work::mk([x, ..rest])) {
+theorem Work::next<A: Descent>(
+    new: List<A>, x: A, rest: List<A>,
+    all: ∀ y ∈ new, A.less(y, x),
+): Work::mk(new ++ rest).less(Work::mk([x, ..rest])) {
     Replaced { done: x, rest: rest, new: new, taken: PickHead(rest), left: perm_refl(new ++ rest), smaller: all }
 }
 
 // Or at the end, as in a queue.
-theorem Work::later<A: Descent>(new: List<A>, x: A, rest: List<A>, all: ∀ y ∈ new, A.less(y, x)): Work::mk(rest ++ new).less(Work::mk([x, ..rest])) {
+theorem Work::later<A: Descent>(
+    new: List<A>, x: A, rest: List<A>,
+    all: ∀ y ∈ new, A.less(y, x),
+): Work::mk(rest ++ new).less(Work::mk([x, ..rest])) {
     Replaced { done: x, rest: rest, new: new, taken: PickHead(rest), left: perm_append_comm(rest, new), smaller: all }
 }
 
 // Or nothing is left of it.
-theorem Work::done<A: Descent>(x: A, rest: List<A>): Work::mk(rest).less(Work::mk([x, ..rest])) { Work::next([], x, rest, λ y m => false_elim(m)) }
+theorem Work::done<A: Descent>(x: A, rest: List<A>): Work::mk(rest).less(Work::mk([x, ..rest])) {
+    Work::next([], x, rest, λ y m => false_elim(m))
+}

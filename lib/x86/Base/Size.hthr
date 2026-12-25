@@ -10,7 +10,7 @@ inductive Size {
     b8,
     b16,
     b32,
-    b64
+    b64,
 }
 
 namespace Size {
@@ -19,19 +19,19 @@ namespace Size {
             b8 => 0,
             b16 => 1,
             b32 => 2,
-            b64 => 3
+            b64 => 3,
         }
     }
 }
 
 instance DecidableEq<Size> {
-    beq := λ a b => beq(a.position(), b.position())
+    beq := λ a b => beq(a.position(), b.position()),
 }
 
 inductive Size16Up {
     b16,
     b32,
-    b64
+    b64,
 }
 
 namespace Size16Up {
@@ -39,60 +39,60 @@ namespace Size16Up {
         match x {
             b16 => 0,
             b32 => 1,
-            b64 => 2
+            b64 => 2,
         }
     }
 }
 
 instance DecidableEq<Size16Up> {
-    beq := λ a b => beq(a.position(), b.position())
+    beq := λ a b => beq(a.position(), b.position()),
 }
 
 inductive Size32Up {
     b32,
-    b64
+    b64,
 }
 
 namespace Size32Up {
     fn position(x: Size32Up) → ℕ {
         match x {
             b32 => 0,
-            b64 => 1
+            b64 => 1,
         }
     }
 }
 
 instance DecidableEq<Size32Up> {
-    beq := λ a b => beq(a.position(), b.position())
+    beq := λ a b => beq(a.position(), b.position()),
 }
 
 inductive Size32Down {
     b8,
     b16,
-    b32
+    b32,
 }
 
 inductive Size16Down {
     b8,
-    b16
+    b16,
 }
 
 inductive Size16To32 {
     b16,
-    b32
+    b32,
 }
 
 namespace Size16To32 {
     fn position(x: Size16To32) → ℕ {
         match x {
             b16 => 0,
-            b32 => 1
+            b32 => 1,
         }
     }
 }
 
 instance DecidableEq<Size16To32> {
-    beq := λ a b => beq(a.position(), b.position())
+    beq := λ a b => beq(a.position(), b.position()),
 }
 
 namespace Size {
@@ -101,7 +101,7 @@ namespace Size {
             b8 => 8,
             b16 => 16,
             b32 => 32,
-            b64 => 64
+            b64 => 64,
         }
     }
 }
@@ -111,7 +111,7 @@ namespace Size16Up {
         match x {
             b16 => Size::b16,
             b32 => Size::b32,
-            b64 => Size::b64
+            b64 => Size::b64,
         }
     }
 }
@@ -120,7 +120,7 @@ namespace Size32Up {
     fn size(x: Size32Up) → Size {
         match x {
             b32 => Size::b32,
-            b64 => Size::b64
+            b64 => Size::b64,
         }
     }
 }
@@ -138,7 +138,7 @@ namespace Size32Down {
         match x {
             b8 => Size::b8,
             b16 => Size::b16,
-            b32 => Size::b32
+            b32 => Size::b32,
         }
     }
 }
@@ -147,7 +147,7 @@ namespace Size16Down {
     fn size(x: Size16Down) → Size {
         match x {
             b8 => Size::b8,
-            b16 => Size::b16
+            b16 => Size::b16,
         }
     }
 }
@@ -156,7 +156,7 @@ namespace Size16To32 {
     fn size(x: Size16To32) → Size {
         match x {
             b16 => Size::b16,
-            b32 => Size::b32
+            b32 => Size::b32,
         }
     }
 }
@@ -175,7 +175,7 @@ namespace Size32Up {
     fn embed(x: Size32Up) → Size16Up {
         match x {
             b32 => Size16Up::b32,
-            b64 => Size16Up::b64
+            b64 => Size16Up::b64,
         }
     }
 }

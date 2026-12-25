@@ -38,7 +38,9 @@ namespace Ring<K: CommRing> {
 
     // `a + (a + d) + (a + 2 * d) + …`: the average of the first and the last term,
     // `n` times.
-    theorem sum_arithmetic(n: ℕ, a, d: K): 2 * ∑ i < n, a + K.of_nat(i) * d ≈ K.of_nat(n) * (a + (a + (K.of_nat(n) - 1) * d)) {
+    theorem sum_arithmetic(n: ℕ, a, d: K):
+        2 * ∑ i < n, a + K.of_nat(i) * d ≈ K.of_nat(n) * (a + (a + (K.of_nat(n) - 1) * d))
+    {
         match n {
             0 => by ring,
             m + 1 with (ih) => by ring(ih),
@@ -60,25 +62,39 @@ namespace OrderedRing<K: OrderedRing> {
     // Nothing has to be known about the terms but how each compares with the next.
     // So these also hold for a vector whose buffers aren't exact powers of 2.
 
-    theorem sum_growing(n: ℕ, { f: ℕ → K }, q: K, start: 0 <= f(0), grows: ∀ i < n, q * f(i) <= f(Succ(i))): (q - 1) * ∑ i < n, f(i) <= f(n) {
+    theorem sum_growing(
+        n: ℕ, { f: ℕ → K }, q: K,
+        start: 0 <= f(0),
+        grows: ∀ i < n, q * f(i) <= f(Succ(i)),
+    ): (q - 1) * ∑ i < n, f(i) <= f(n) {
         match n {
             0 => by linarith,
             m + 1 with (ih) => by linarith(ih(λ i h => grows(i, by omega)), grows(m, by omega)),
         }
     }
 
-    theorem sum_doubling(n: ℕ, { f: ℕ → K }, start: 0 <= f(0), doubles: ∀ i < n, 2 * f(i) <= f(Succ(i))): ∑ i < n, f(i) <= f(n) {
+    theorem sum_doubling(
+        n: ℕ, { f: ℕ → K },
+        start: 0 <= f(0),
+        doubles: ∀ i < n, 2 * f(i) <= f(Succ(i)),
+    ): ∑ i < n, f(i) <= f(n) {
         by linarith(sum_growing(n, (2: K), start, doubles))
     }
 
-    theorem sum_shrinking(n: ℕ, { f: ℕ → K }, q: K, shrinks: ∀ i < n, f(Succ(i)) <= q * f(i)): (1 - q) * ∑ i < n, f(i) <= f(0) - f(n) {
+    theorem sum_shrinking(
+        n: ℕ, { f: ℕ → K }, q: K,
+        shrinks: ∀ i < n, f(Succ(i)) <= q * f(i),
+    ): (1 - q) * ∑ i < n, f(i) <= f(0) - f(n) {
         match n {
             0 => by linarith,
             m + 1 with (ih) => by linarith(ih(λ i h => shrinks(i, by omega)), shrinks(m, by omega)),
         }
     }
 
-    theorem sum_halving(n: ℕ, { f: ℕ → K }, halves: ∀ i < n, 2 * f(Succ(i)) <= f(i)): ∑ i < n, f(i) <= 2 * (f(0) - f(n)) {
+    theorem sum_halving(
+        n: ℕ, { f: ℕ → K },
+        halves: ∀ i < n, 2 * f(Succ(i)) <= f(i),
+    ): ∑ i < n, f(i) <= 2 * (f(0) - f(n)) {
         match n {
             0 => by linarith,
             m + 1 with (ih) => by linarith(ih(λ i h => halves(i, by omega)), halves(m, by omega)),
@@ -103,7 +119,9 @@ namespace Ring<K: CommRing> {
         K.of_nat_pow(2, k)
     }
 
-    theorem sum_log2_up(n: ℕ): ∑ i < n, K.of_nat(Succ(i).log2_up()) ≈ K.of_nat(n) * K.of_nat(n.log2_up()) - 2 ^ n.log2_up() + 1 {
+    theorem sum_log2_up(n: ℕ):
+        ∑ i < n, K.of_nat(Succ(i).log2_up()) ≈ K.of_nat(n) * K.of_nat(n.log2_up()) - 2 ^ n.log2_up() + 1
+    {
         match n {
             0 => by ring,
             m + 1 with (ih) => match Nat::log2_up_succ(m) {
@@ -119,7 +137,9 @@ namespace Ring<K: CommRing> {
         }
     }
 
-    theorem sum_log2(n: ℕ): ∑ i < n, K.of_nat(Succ(i).log2()) ≈ (K.of_nat(n) + 1) * K.of_nat(n.log2()) - 2 ^ Succ(n.log2()) + 2 {
+    theorem sum_log2(n: ℕ):
+        ∑ i < n, K.of_nat(Succ(i).log2()) ≈ (K.of_nat(n) + 1) * K.of_nat(n.log2()) - 2 ^ Succ(n.log2()) + 2
+    {
         match n {
             0 => by ring,
             m + 1 with (ih) => match Nat::log2_succ(m) {
@@ -142,7 +162,9 @@ namespace OrderedRing<K: OrderedRing> {
     }
 
     // No more than `2 * n` below that.
-    theorem le_sum_log2_up(n: ℕ): K.of_nat(n) * K.of_nat(n.log2_up()) - 2 * K.of_nat(n) <= ∑ i < n, K.of_nat(Succ(i).log2_up()) {
+    theorem le_sum_log2_up(n: ℕ):
+        K.of_nat(n) * K.of_nat(n.log2_up()) - 2 * K.of_nat(n) <= ∑ i < n, K.of_nat(Succ(i).log2_up())
+    {
         let k := n.log2_up();
         let close := Nat::two_pow_log2_up_le(n);
         have near: 2 ^ k <= n + n + 1 := by omega;
@@ -166,7 +188,9 @@ namespace OrderedField<K: OrderedField> {
 
     theorem one_over_pos(i: ℕ): 0 < K.one_over(i) { (by positivity: 0 < 1 / K.of_nat(Succ(i))) }
 
-    theorem mul_one_over(i: ℕ): K.of_nat(Succ(i)) * K.one_over(i) ≈ 1 { (by ring: K.of_nat(Succ(i)) * (1 / K.of_nat(Succ(i))) ≈ 1) }
+    theorem mul_one_over(i: ℕ): K.of_nat(Succ(i)) * K.one_over(i) ≈ 1 {
+        (by ring: K.of_nat(Succ(i)) * (1 / K.of_nat(Succ(i))) ≈ 1)
+    }
 
     fn harmonic(n: ℕ) → K { ∑ i < n, K.one_over(i) }
 
@@ -178,12 +202,15 @@ namespace OrderedField<K: OrderedField> {
     theorem harmonic_add_le(m, n: ℕ): K.of_nat(Succ(n)) * (K.harmonic(m + n) - K.harmonic(n)) <= K.of_nat(m) {
         match m {
             0 => by linarith,
-            k + 1 with (ih) => by linarith(ih, mul_one_over(k + n), K.mul_nonneg(K.of_nat_nonneg(k), K.le_of_lt(one_over_pos(k + n))), K.of_nat_add(k, n)),
+            k + 1 with (ih) =>
+                by linarith(ih, mul_one_over(k + n), K.mul_nonneg(K.of_nat_nonneg(k), K.le_of_lt(one_over_pos(k + n))), K.of_nat_add(k, n)),
         }
     }
 
     // and at least `1 / d` each if `m + n <= d`.
-    theorem le_harmonic_add(m, n, d: ℕ, h: m + n <= d): K.of_nat(m) <= K.of_nat(d) * (K.harmonic(m + n) - K.harmonic(n)) {
+    theorem le_harmonic_add(m, n, d: ℕ, h: m + n <= d):
+        K.of_nat(m) <= K.of_nat(d) * (K.harmonic(m + n) - K.harmonic(n))
+    {
         match m {
             0 => by linarith,
             k + 1 with (ih) => {
@@ -248,9 +275,13 @@ namespace OrderedField<K: OrderedField> {
 
     // So `harmonic(n)` is between `log₂ n / 2 + 1` and `log₂ n + 1`, with the
     // logarithm rounded down.
-    theorem harmonic_le_log2(n: ℕ): K.harmonic(n) <= K.of_nat(n.log2()) + 1 { by linarith(harmonic_le(Nat::lt_two_pow_log2(n))) }
+    theorem harmonic_le_log2(n: ℕ): K.harmonic(n) <= K.of_nat(n.log2()) + 1 {
+        by linarith(harmonic_le(Nat::lt_two_pow_log2(n)))
+    }
 
-    theorem log2_le_harmonic({ n: ℕ }, pos: 0 < n): K.of_nat(n.log2()) + 2 <= 2 * K.harmonic(n) { le_harmonic(Nat::two_pow_log2_le(pos)) }
+    theorem log2_le_harmonic({ n: ℕ }, pos: 0 < n): K.of_nat(n.log2()) + 2 <= 2 * K.harmonic(n) {
+        le_harmonic(Nat::two_pow_log2_le(pos))
+    }
 }
 
 // The sieve does whole steps, and `m / 3` of them leave a rest. With the rests
@@ -269,7 +300,11 @@ namespace Nat {
         }
     }
 
-    theorem sum_div_double(m: ℕ, { n, p: ℕ }, low: p <= n, high: n <= 2 * p + 1): ∑ i < n, m / Succ(i) <= (∑ i < p, m / Succ(i)) + m {
+    theorem sum_div_double(
+        m: ℕ, { n, p: ℕ },
+        low: p <= n,
+        high: n <= 2 * p + 1,
+    ): ∑ i < n, m / Succ(i) <= (∑ i < p, m / Succ(i)) + m {
         have parts: (n - p) + p = n := by omega;
         let more := sum_div_add(m, n - p, p);
         rw(parts) in more;
@@ -306,7 +341,9 @@ namespace Nat {
     }
 
     // Every second number up to `m`, every third, and so on up to every `n`-th.
-    theorem sum_div_le(n, m: ℕ): ∑ i < n, m / Succ(i) <= m * Succ(n.log2()) { sum_div_le_width(m, Nat::lt_two_pow_log2(n)) }
+    theorem sum_div_le(n, m: ℕ): ∑ i < n, m / Succ(i) <= m * Succ(n.log2()) {
+        sum_div_le_width(m, Nat::lt_two_pow_log2(n))
+    }
 }
 
 // These compute.

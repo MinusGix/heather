@@ -16,7 +16,7 @@ record SvmExit {
     info2: Option<Bits(64)>,
     nextRip: Option<Bits(64)>,
     // The bytes at the guest's instruction pointer.
-    bytes: List<Byte>
+    bytes: List<Byte>,
 }
 
 namespace SvmExit {

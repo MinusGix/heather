@@ -71,9 +71,11 @@ namespace Files {
         }
     }
 
-    fn read_all<R: Read, D: Files<R>>(disk: D, names: List<Text>) → Result<List<Text>, Error> { texts(found(disk, names)) }
+    fn read_all<R: Read, D: Files<R>>(disk: D, names: List<Text>) → Result<List<Text>, Error> {
+        texts(found(disk, names))
+    }
 
-    theorem find_name<R: Read, D: Files<R>>(disk: D, name: Text): (find(disk, name)).fst.name = name {
+    theorem find_name<R: Read, D: Files<R>>(disk: D, name: Text): find(disk, name).fst.name = name {
         rw(find);
         match D.open(disk, name) {
             (Ok(_), _) => Refl(),
@@ -82,12 +84,12 @@ namespace Files {
     }
 
     // A file that is whole has given all that was in it, and any other one a beginning of that.
-    theorem finds<R: Fetches, D: Files<Input<R>>>(disk: D, name: Text): match (D.open(disk, name)).fst {
-        Ok(from) => from.stopped = false → match (find(disk, name)).fst.trouble {
-            None => (find(disk, name)).fst.text = R.rest(from.inner),
-            Some(_) => Begins((find(disk, name)).fst.text, R.rest(from.inner)),
+    theorem finds<R: Fetches, D: Files<Input<R>>>(disk: D, name: Text): match D.open(disk, name).fst {
+        Ok(from) => from.stopped = false → match find(disk, name).fst.trouble {
+            None => find(disk, name).fst.text = R.rest(from.inner),
+            Some(_) => Begins(find(disk, name).fst.text, R.rest(from.inner)),
         },
-        Err(_) => (find(disk, name)).fst.text = b"",
+        Err(_) => find(disk, name).fst.text = b"",
     } {
         rw(find);
         match D.open(disk, name) {
@@ -104,6 +106,7 @@ namespace Files {
 }
 
 // # A small disk, for examples
+
 // Files that only hold text. Nothing goes wrong but a name that isn't there.
 struct Disk {
     files: List<Text × Text>,
@@ -137,12 +140,12 @@ theorem taken_comes(t: Text): Got::Comes(λ t => t, t, taken(t)) {
 instance Fetch<Text> {
     fetch := taken,
     left := λ t => t.len(),
-    less := taken_less
+    less := taken_less,
 }
 
 instance Fetches<Text> {
     rest := λ t => t,
-    comes := taken_comes
+    comes := taken_comes,
 }
 
 namespace Disk {
@@ -165,5 +168,5 @@ namespace Disk {
 
 instance Files<Disk, Input<Text>> {
     open := Disk::open,
-    close := λ disk _ => disk
+    close := λ disk _ => disk,
 }

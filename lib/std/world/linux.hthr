@@ -32,6 +32,7 @@ import std::word;
 import std::tactic::ground;
 
 // # One call
+
 // `left` is how often a signal will still come in this run. Only proofs look at it.
 fn Answer::Less<F, A>(left: F → ℕ, from: F, got: Answer<A> × F) → Sort {
     match got {
@@ -47,7 +48,11 @@ inductive Went<F, A>(left: F → ℕ, from: F) {
     failed(why: Error, after: F),
 }
 
-fn Went::known<F, A>(left: F → ℕ, from: F, got: Answer<A> × F) → Answer::Less(left, from, got) → Went<F, A>(left, from) {
+fn Went::known<F, A>(
+    left: F → ℕ,
+    from: F,
+    got: Answer<A> × F,
+) → Answer::Less(left, from, got) → Went<F, A>(left, from) {
     match got {
         (Answer::did(a), after) => λ _ => Went::did(a, after),
         (Answer::interrupted, after) => λ less => Went::interrupted(after, less),
@@ -56,7 +61,12 @@ fn Went::known<F, A>(left: F → ℕ, from: F, got: Answer<A> × F) → Answer::
 }
 
 // Calls again after a signal.
-fn insist<F, A>(left: F → ℕ, call: F → Answer<A> × F, less: ∀ from: F, Answer::Less(left, from, call(from)), from: F) → Result<A, Error> × F decreases left(from) {
+fn insist<F, A>(
+    left: F → ℕ,
+    call: F → Answer<A> × F,
+    less: ∀ from: F, Answer::Less(left, from, call(from)),
+    from: F,
+) → Result<A, Error> × F decreases left(from) {
     match Went::known(left, from, call(from), less(from)) {
         did(a, after) => (Ok(a), after),
         interrupted(after, _) => insist(left, call, less, after),
@@ -73,7 +83,9 @@ fn settled<F, A>(got: Answer<A> × F, again: F → Result<A, Error> × F) → Re
     }
 }
 
-theorem Went::settles<F, A>(left: F → ℕ, from: F, again: F → Result<A, Error> × F, got: Answer<A> × F, less: Answer::Less(left, from, got)): settled(got, again) = match Went::known(left, from, got, less) {
+theorem Went::settles<F, A>(
+    left: F → ℕ, from: F, again: F → Result<A, Error> × F, got: Answer<A> × F, less: Answer::Less(left, from, got),
+): settled(got, again) = match Went::known(left, from, got, less) {
     did(a, after) => (Ok(a), after),
     interrupted(after, _) => again(after),
     failed(why, after) => (Err(why), after),
@@ -86,7 +98,9 @@ theorem Went::settles<F, A>(left: F → ℕ, from: F, again: F → Result<A, Err
 }
 
 // `insist` without the reason why it ends.
-theorem insist_is<F, A>(left: F → ℕ, call: F → Answer<A> × F, less: ∀ from: F, Answer::Less(left, from, call(from)), from: F): insist(left, call, less, from) = settled(call(from), insist(left, call, less)) {
+theorem insist_is<F, A>(
+    left: F → ℕ, call: F → Answer<A> × F, less: ∀ from: F, Answer::Less(left, from, call(from)), from: F,
+): insist(left, call, less, from) = settled(call(from), insist(left, call, less)) {
     rw(insist);
     Went::settles(left, from, insist(left, call, less), call(from), less(from))
 }
@@ -101,7 +115,12 @@ fn Insist<F, A>(P: F → Result<A, Error> × F → Sort, from: F, got: Answer<A>
     }
 }
 
-theorem insist_step<F, A>(left: F → ℕ, call: F → Answer<A> × F, less: ∀ from: F, Answer::Less(left, from, call(from)), P: F → Result<A, Error> × F → Sort, from: F, all: ∀ later: F, left(later) < left(from) → P(later, insist(left, call, less, later)), got: Answer<A> × F): ∀ less_now: Answer::Less(left, from, got), Insist(P, from, got) → P(from, match Went::known(left, from, got, less_now) {
+theorem insist_step<F, A>(
+    left: F → ℕ, call: F → Answer<A> × F, less: ∀ from: F, Answer::Less(left, from, call(from)),
+    P: F → Result<A, Error> × F → Sort, from: F,
+    all: ∀ later: F, left(later) < left(from) → P(later, insist(left, call, less, later)),
+    got: Answer<A> × F,
+): ∀ less_now: Answer::Less(left, from, got), Insist(P, from, got) → P(from, match Went::known(left, from, got, less_now) {
     did(a, after) => (Ok(a), after),
     interrupted(after, _) => insist(left, call, less, after),
     failed(why, after) => (Err(why), after),
@@ -113,14 +132,28 @@ theorem insist_step<F, A>(left: F → ℕ, call: F → Answer<A> × F, less: ∀
     }
 }
 
-theorem insist_rule<F, A>(left: F → ℕ, call: F → Answer<A> × F, less: ∀ from: F, Answer::Less(left, from, call(from)), P: F → Result<A, Error> × F → Sort, one: ∀ from: F, Insist(P, from, call(from)), from: F): P(from, insist(left, call, less, from)) {
-    measure_induction(left, λ from => P(from, insist(left, call, less, from)), λ from all => {
-        rw(insist);
-        insist_step(left, call, less, P, from, all, call(from), less(from), one(from))
-    }, Succ(left(from)), from, below_next(left(from)))
+theorem insist_rule<F, A>(
+    left: F → ℕ, call: F → Answer<A> × F, less: ∀ from: F, Answer::Less(left, from, call(from)),
+    P: F → Result<A, Error> × F → Sort,
+    one: ∀ from: F, Insist(P, from, call(from)),
+    from: F,
+): P(from, insist(left, call, less, from)) {
+    measure_induction(
+        left,
+        λ from => P(from, insist(left, call, less, from)),
+        λ from all => {
+            rw(insist);
+            insist_step(left, call, less, P, from, all, call(from), less(from), one(from))
+        },
+        Succ(left(from)),
+        from,
+        below_next(left(from)),
+    )
 }
 
-theorem drop_shorter(t: Text, n: u64, some: 0 < n ∧ n.toNat() <= t.len()): t.drop(n.toNat()).len() < t.len() { by ground(len_drop(t, n.toNat()), index_sub_is(t.len(), n.toNat()), some) }
+theorem drop_shorter(t: Text, n: u64, some: 0 < n ∧ n.toNat() <= t.len()): t.drop(n.toNat()).len() < t.len() {
+    by ground(len_drop(t, n.toNat()), index_sub_is(t.len(), n.toNat()), some)
+}
 
 // An open file. `F` is what stands for it in the calls: a descriptor.
 struct File<F> {
@@ -128,6 +161,7 @@ struct File<F> {
 }
 
 // # Writing
+
 class Send<F: Type> {
     // The answer is how many bytes it took.
     send: &mut F → Text → Answer<u64>,
@@ -166,7 +200,9 @@ namespace File {
         if some: 0 < n && n.toNat() <= t.len() {
             have shorter: t.drop(n.toNat()).len() < t.len() := drop_shorter(t, n, some);
             send_all(&mut file, t.drop(n.toNat()))
-        } else { Err(Error::impossible) }
+        } else {
+            Err(Error::impossible)
+        }
     }
 }
 
@@ -177,14 +213,22 @@ fn Asked<F>(sent: F → Text, t: Text, file: F, got: Result<u64, Error> × F) �
     }
 }
 
-theorem asked_later<F>({ sent: F → Text }, { t: Text }, { before, file: F }, same: sent(file) = sent(before), got: Result<u64, Error> × F, asked: Asked(sent, t, file, got)): Asked(sent, t, before, got) {
+theorem asked_later<F>(
+    { sent: F → Text }, { t: Text }, { before, file: F },
+    same: sent(file) = sent(before),
+    got: Result<u64, Error> × F,
+    asked: Asked(sent, t, file, got),
+): Asked(sent, t, before, got) {
     match got {
         (Ok(_), _) => by ground(asked, same),
         (Err(_), _) => by ground(asked, same),
     }
 }
 
-theorem asks_once<F>({ sent: F → Text }, { file: F }, { t: Text }, got: Answer<u64> × F, took: Took(sent, file, t, got)): Insist(Asked(sent, t), file, got) {
+theorem asks_once<F>(
+    { sent: F → Text }, { file: F }, { t: Text }, got: Answer<u64> × F,
+    took: Took(sent, file, t, got),
+): Insist(Asked(sent, t), file, got) {
     match got {
         (Answer::did(_), _) => took,
         (Answer::interrupted, _) => λ last asked => asked_later(took, last, asked),
@@ -197,57 +241,68 @@ theorem File::sends_some<F: TakesPart>(file: F, t: Text): Asked(F.sent, t, file,
     insist_rule(F.signals, λ file => F.send(file, t), λ file => F.less(file, t), Asked(F.sent, t), λ file => asks_once(F.send(file, t), F.took(file, t)), file)
 }
 
-theorem File::sends_all<F: TakesPart>(t: Text, file: F): Told(F.sent((File::send_all(file, t)).snd), F.sent(file) ++ t, (File::send_all(file, t)).fst) {
-    measure_induction(λ(t: Text) => t.len(), λ t => ∀ file: F, Told(F.sent((File::send_all(file, t)).snd), F.sent(file) ++ t, (File::send_all(file, t)).fst), λ t shorter file => {
-        have asked := File::sends_some(file, t);
-        rw(File::send_all);
-        if empty: t = b"" {
-            rw(empty);
-            append_nil(F.sent(file)).symm
-        } else {
-            match File::send_some(file, t) {
-                (answer, after) => match answer {
-                    Err(_) => ⟨t, {
-                        rw(asked);
-                        Refl()
-                    }⟩,
-                    Ok(n) => {
-                        have whole: F.sent(after) ++ t.drop(n.toNat()) = F.sent(file) ++ t := calc {
-                            F.sent(after) ++ t.drop(n.toNat()) = (F.sent(file) ++ t.take(n.toNat())) ++ t.drop(n.toNat()) := {
-                                rw(asked);
-                                Refl()
-                            },
-                            = F.sent(file) ++ t.take(n.toNat()) ++ t.drop(n.toNat()) := append_assoc(_, _, _),
-                            = F.sent(file) ++ t := by rw(take_append_drop(t, n.toNat())),
-                        };
-                        if some: 0 < n && n.toNat() <= t.len() {
-                            let rest := shorter(t.drop(n.toNat()), drop_shorter(t, n, some), after);
-                            rw(whole) in rest;
-                            rest
-                        } else {
-                            ⟨t.drop(n.toNat()), whole.symm⟩
-                        }
+theorem File::sends_all<F: TakesPart>(t: Text, file: F):
+    Told(F.sent(File::send_all(file, t).snd), F.sent(file) ++ t, File::send_all(file, t).fst)
+{
+    measure_induction(
+        λ(t: Text) => t.len(),
+        λ t => ∀ file: F, Told(F.sent(File::send_all(file, t).snd), F.sent(file) ++ t, File::send_all(file, t).fst),
+        λ t shorter file => {
+            have asked := File::sends_some(file, t);
+            rw(File::send_all);
+            if empty: t = b"" {
+                rw(empty);
+                append_nil(F.sent(file)).symm
+            } else {
+                match File::send_some(file, t) {
+                    (answer, after) => match answer {
+                        Err(_) => ⟨t, {
+                            rw(asked);
+                            Refl()
+                        }⟩,
+                        Ok(n) => {
+                            have whole: F.sent(after) ++ t.drop(n.toNat()) = F.sent(file) ++ t := calc {
+                                F.sent(after) ++ t.drop(n.toNat()) = (F.sent(file) ++ t.take(n.toNat())) ++ t.drop(n.toNat()) := {
+                                    rw(asked);
+                                    Refl()
+                                },
+                                _ = F.sent(file) ++ t.take(n.toNat()) ++ t.drop(n.toNat()) := append_assoc(_, _, _),
+                                _ = F.sent(file) ++ t := by rw(take_append_drop(t, n.toNat())),
+                            };
+                            if some: 0 < n && n.toNat() <= t.len() {
+                                let rest := shorter(t.drop(n.toNat()), drop_shorter(t, n, some), after);
+                                rw(whole) in rest;
+                                rest
+                            } else {
+                                ⟨t.drop(n.toNat()), whole.symm⟩
+                            }
+                        },
                     },
-                },
+                }
             }
-        }
-    }, Succ(t.len()), t, below_next(t.len()), file)
+        },
+        Succ(t.len()),
+        t,
+        below_next(t.len()),
+        file,
+    )
 }
 
 instance<F: Send> Write<File<F>> {
     write := λ file t => {
         let (answer, raw) := File::send_all(file.raw, t);
         (answer, File { raw: raw })
-    }
+    },
 }
 
 instance<F: TakesPart> Writes<File<F>> {
     text := λ file => F.sent(file.raw),
     adds := λ file t => File::sends_all(t, file.raw),
-    nothing := λ _ => Refl()
+    nothing := λ _ => Refl(),
 }
 
 // # Reading
+
 // The input ends, and so do the signals.
 fn Received::Less<F>(left: F → ℕ, from: F, got: Answer<Text> × F) → Sort {
     match got {
@@ -279,7 +334,10 @@ class Gives<F: Receive> {
     gave: ∀ file: F, Gave(rest, file, F.receive(file)),
 }
 
-theorem Received::signals<F>(left: F → ℕ, from: F, got: Answer<Text> × F, less: Received::Less(left, from, got)): Answer::Less(left, from, got) {
+theorem Received::signals<F>(
+    left: F → ℕ, from: F, got: Answer<Text> × F,
+    less: Received::Less(left, from, got),
+): Answer::Less(left, from, got) {
     match got {
         (Answer::did(_), _) => (),
         (Answer::interrupted, _) => less,
@@ -295,7 +353,7 @@ fn Got::of<F>(answer: Result<Text, Error> × F) → Got × F {
     }
 }
 
-theorem got_after<F>(answer: Result<Text, Error> × F): (Got::of(answer)).snd = answer.snd {
+theorem got_after<F>(answer: Result<Text, Error> × F): Got::of(answer).snd = answer.snd {
     match answer {
         (Ok([]), _) => Refl(),
         (Ok([_, .._]), _) => Refl(),
@@ -303,48 +361,64 @@ theorem got_after<F>(answer: Result<Text, Error> × F): (Got::of(answer)).snd = 
     }
 }
 
-fn receive_some<F: Receive>(file: F) → Got × F { Got::of(insist(F.left, F.receive, λ file => Received::signals(F.left, file, F.receive(file), F.less(file)), file)) }
+fn receive_some<F: Receive>(file: F) → Got × F {
+    Got::of(insist(F.left, F.receive, λ file => Received::signals(F.left, file, F.receive(file), F.less(file)), file))
+}
 
 theorem receives_less<F: Receive>(file: F): Got::Less(F.left, file, receive_some(file)) {
-    insist_rule(F.left, F.receive, _, λ file got => Got::Less(F.left, file, Got::of(got)), λ file => {
-        have less := F.less(file);
-        match F.receive(file) {
-            (Answer::did([]), _) => (),
-            (Answer::did([_, .._]), _) => less,
-            (Answer::interrupted, after) => λ last later => {
-                have less: F.left(after) < F.left(file) := less;
-                match Got::of(last) {
-                    (Got::some(_), end) => {
-                        have later: F.left(end) < F.left(after) := later;
-                        have both: F.left(end) < F.left(file) := by omega;
-                        both
-                    },
-                    (Got::end, _) => (),
-                    (Got::failed(_), _) => (),
-                }
-            },
-            (Answer::failed(_), _) => (),
-        }
-    }, file)
+    insist_rule(
+        F.left,
+        F.receive,
+        _,
+        λ file got => Got::Less(F.left, file, Got::of(got)),
+        λ file => {
+            have less := F.less(file);
+            match F.receive(file) {
+                (Answer::did([]), _) => (),
+                (Answer::did([_, .._]), _) => less,
+                (Answer::interrupted, after) => λ last later => {
+                    have less: F.left(after) < F.left(file) := less;
+                    match Got::of(last) {
+                        (Got::some(_), end) => {
+                            have later: F.left(end) < F.left(after) := later;
+                            have both: F.left(end) < F.left(file) := by omega;
+                            both
+                        },
+                        (Got::end, _) => (),
+                        (Got::failed(_), _) => (),
+                    }
+                },
+                (Answer::failed(_), _) => (),
+            }
+        },
+        file,
+    )
 }
 
 theorem receives_next<F: Gives>(file: F): Got::Comes(F.rest, file, receive_some(file)) {
-    insist_rule(F.left, F.receive, _, λ file got => Got::Comes(F.rest, file, Got::of(got)), λ file => {
-        have gave := F.gave(file);
-        match F.receive(file) {
-            (Answer::did([]), _) => gave,
-            (Answer::did([_, .._]), _) => gave,
-            (Answer::interrupted, after) => λ last later => {
-                have same: F.rest(file) = F.rest(after) := gave;
-                match Got::of(last) {
-                    (Got::some(_), _) => same.trans(later),
-                    (Got::end, _) => same.trans(later),
-                    (Got::failed(_), _) => (),
-                }
-            },
-            (Answer::failed(_), _) => (),
-        }
-    }, file)
+    insist_rule(
+        F.left,
+        F.receive,
+        _,
+        λ file got => Got::Comes(F.rest, file, Got::of(got)),
+        λ file => {
+            have gave := F.gave(file);
+            match F.receive(file) {
+                (Answer::did([]), _) => gave,
+                (Answer::did([_, .._]), _) => gave,
+                (Answer::interrupted, after) => λ last later => {
+                    have same: F.rest(file) = F.rest(after) := gave;
+                    match Got::of(last) {
+                        (Got::some(_), _) => same.trans(later),
+                        (Got::end, _) => same.trans(later),
+                        (Got::failed(_), _) => (),
+                    }
+                },
+                (Answer::failed(_), _) => (),
+            }
+        },
+        file,
+    )
 }
 
 instance<F: Receive> Fetch<File<F>> {
@@ -360,7 +434,7 @@ instance<F: Receive> Fetch<File<F>> {
             (Got::end, _) => (),
             (Got::failed(_), _) => (),
         }
-    }
+    },
 }
 
 instance<F: Gives> Fetches<File<F>> {
@@ -372,10 +446,11 @@ instance<F: Gives> Fetches<File<F>> {
             (Got::end, _) => next,
             (Got::failed(_), _) => (),
         }
-    }
+    },
 }
 
 // # Both
+
 fn Received::Smaller<F>(size: F → ℕ, file: F, got: Answer<Text> × F) → Sort {
     match got {
         (Answer::did([]), after) => size(after) <= size(file),
@@ -387,13 +462,18 @@ fn Received::Smaller<F>(size: F → ℕ, file: F, got: Answer<Text> × F) → So
 // A terminal is one file for both. What one reads from it isn't what one wrote, and `size` is
 // more than the number of bytes that still come in this run.
 class Talk<F: TakesPart + Receive> {
-    apart: ∀ file: F, F.sent((F.receive(file)).snd) = F.sent(file),
+    apart: ∀ file: F, F.sent(F.receive(file).snd) = F.sent(file),
     size: F → ℕ,
     smaller: ∀ file: F, Received::Smaller(size, file, F.receive(file)),
-    quiet: ∀ file: F, ∀ t: Text, size((F.send(file, t)).snd) <= size(file),
+    quiet: ∀ file: F, ∀ t: Text, size(F.send(file, t).snd) <= size(file),
 }
 
-theorem TwoWay::smaller_later<F>({ size: F → ℕ }, { before, file: F }, same: size(file) <= size(before), got: Got × F, h: TwoWay::Smaller(size, file, got)): TwoWay::Smaller(size, before, got) {
+theorem TwoWay::smaller_later<F>(
+    { size: F → ℕ }, { before, file: F },
+    same: size(file) <= size(before),
+    got: Got × F,
+    h: TwoWay::Smaller(size, file, got),
+): TwoWay::Smaller(size, before, got) {
     match got {
         (Got::some(t), after) => {
             have h: t.len() + size(after) < size(file) := h;
@@ -406,52 +486,84 @@ theorem TwoWay::smaller_later<F>({ size: F → ℕ }, { before, file: F }, same:
 }
 
 namespace File {
-    theorem reads_apart<F: Talk>(file: F): F.sent((receive_some(file)).snd) = F.sent(file) {
-        have all := insist_rule(F.left, F.receive, _, λ file got => F.sent(got.snd) = F.sent(file), λ file => {
-            have apart := F.apart(file);
-            match F.receive(file) {
-                (Answer::did(_), _) => apart,
-                (Answer::interrupted, _) => λ last later => later.trans(apart),
-                (Answer::failed(_), _) => apart,
-            }
-        }, file);
+    theorem reads_apart<F: Talk>(file: F): F.sent(receive_some(file).snd) = F.sent(file) {
+        have all := insist_rule(
+            F.left,
+            F.receive,
+            _,
+            λ file got => F.sent(got.snd) = F.sent(file),
+            λ file => {
+                have apart := F.apart(file);
+                match F.receive(file) {
+                    (Answer::did(_), _) => apart,
+                    (Answer::interrupted, _) => λ last later => later.trans(apart),
+                    (Answer::failed(_), _) => apart,
+                }
+            },
+            file,
+        );
         map_eq(F.sent, _, _, got_after(_)).trans(all)
     }
 
     theorem reads_smaller<F: Talk>(file: F): TwoWay::Smaller(F.size, file, receive_some(file)) {
-        insist_rule(F.left, F.receive, _, λ file got => TwoWay::Smaller(F.size, file, Got::of(got)), λ file => {
-            have smaller := F.smaller(file);
-            match F.receive(file) {
-                (Answer::did([]), _) => smaller,
-                (Answer::did([_, .._]), _) => smaller,
-                (Answer::interrupted, _) => λ last later => TwoWay::smaller_later(smaller, Got::of(last), later),
-                (Answer::failed(_), _) => smaller,
-            }
-        }, file)
-    }
-
-    theorem send_some_quiet<F: Talk>(file: F, t: Text): F.size((send_some(file, t)).snd) <= F.size(file) {
-        insist_rule(F.signals, λ file => F.send(file, t), _, λ file got => F.size(got.snd) <= F.size(file), λ file => {
-            have quiet := F.quiet(file, t);
-            match F.send(file, t) {
-                (Answer::did(_), _) => quiet,
-                (Answer::interrupted, _) => λ last later => le_trans(_, _, _, later, quiet),
-                (Answer::failed(_), _) => quiet,
-            }
-        }, file)
-    }
-
-    theorem send_all_quiet<F: Talk>(t: Text, file: F): F.size((send_all(file, t)).snd) <= F.size(file) {
-        measure_induction(λ(t: Text) => t.len(), λ t => ∀ file: F, F.size((send_all(file, t)).snd) <= F.size(file), λ t shorter file => {
-            have quiet := send_some_quiet(file, t);
-            rw(send_all);
-            if empty: t = b"" { le_refl(_) } else {
-                match send_some(file, t) {
-                    (Err(_), _) => quiet,
-                    (Ok(n), after) => if some: 0 < n && n.toNat() <= t.len() { le_trans(_, _, _, shorter(t.drop(n.toNat()), drop_shorter(t, n, some), after), quiet) } else { quiet },
+        insist_rule(
+            F.left,
+            F.receive,
+            _,
+            λ file got => TwoWay::Smaller(F.size, file, Got::of(got)),
+            λ file => {
+                have smaller := F.smaller(file);
+                match F.receive(file) {
+                    (Answer::did([]), _) => smaller,
+                    (Answer::did([_, .._]), _) => smaller,
+                    (Answer::interrupted, _) => λ last later => TwoWay::smaller_later(smaller, Got::of(last), later),
+                    (Answer::failed(_), _) => smaller,
                 }
-            }
-        }, Succ(t.len()), t, below_next(t.len()), file)
+            },
+            file,
+        )
+    }
+
+    theorem send_some_quiet<F: Talk>(file: F, t: Text): F.size(send_some(file, t).snd) <= F.size(file) {
+        insist_rule(
+            F.signals,
+            λ file => F.send(file, t),
+            _,
+            λ file got => F.size(got.snd) <= F.size(file),
+            λ file => {
+                have quiet := F.quiet(file, t);
+                match F.send(file, t) {
+                    (Answer::did(_), _) => quiet,
+                    (Answer::interrupted, _) => λ last later => le_trans(_, _, _, later, quiet),
+                    (Answer::failed(_), _) => quiet,
+                }
+            },
+            file,
+        )
+    }
+
+    theorem send_all_quiet<F: Talk>(t: Text, file: F): F.size(send_all(file, t).snd) <= F.size(file) {
+        measure_induction(
+            λ(t: Text) => t.len(),
+            λ t => ∀ file: F, F.size(send_all(file, t).snd) <= F.size(file),
+            λ t shorter file => {
+                have quiet := send_some_quiet(file, t);
+                rw(send_all);
+                if empty: t = b"" {
+                    le_refl(_)
+                } else {
+                    match send_some(file, t) {
+                        (Err(_), _) => quiet,
+                        (Ok(n), after) =>
+                            if some: 0 < n && n.toNat() <= t.len() { le_trans(_, _, _, shorter(t.drop(n.toNat()), drop_shorter(t, n, some), after), quiet) } else { quiet },
+                    }
+                }
+            },
+            Succ(t.len()),
+            t,
+            below_next(t.len()),
+            file,
+        )
     }
 }
 
@@ -466,10 +578,11 @@ instance<F: Talk> TwoWay<File<F>> {
             (Got::failed(_), _) => smaller,
         }
     },
-    quiet := λ file t => File::send_all_quiet(t, file.raw)
+    quiet := λ file t => File::send_all_quiet(t, file.raw),
 }
 
 // # Opening
+
 // Nothing is assumed about what a name gives. Whoever wants to know opens it and looks.
 class Open<D: Type, F: Type> {
     open: &mut D → Text → Answer<F>,
@@ -495,7 +608,9 @@ fn Folder::got<D, F>(self: &mut Folder<D>, answer: Result<F, Error> × D) → Re
     File::of(answer.fst)
 }
 
-fn Folder::open_raw<F, D: Open<F>>(self: &mut Folder<D>, name: Text) → Result<File<F>, Error> { self.got(insist(D.signals, λ disk => D.open(disk, name), λ disk => D.less(disk, name), self.raw)) }
+fn Folder::open_raw<F, D: Open<F>>(self: &mut Folder<D>, name: Text) → Result<File<F>, Error> {
+    self.got(insist(D.signals, λ disk => D.open(disk, name), λ disk => D.less(disk, name), self.raw))
+}
 
 fn Folder::open<F, D: Open<F>>(self: &mut Folder<D>, name: Text) → Result<Input<File<F>>, Error> {
     let file := self.open_raw(name)?;
@@ -512,10 +627,11 @@ fn Folder::close<F, D: Open<F>>(self: &mut Folder<D>, file: Input<File<F>>) {
 
 instance<F, D: Open<F>> Files<Folder<D>, Input<File<F>>> {
     open := Folder::open,
-    close := Folder::close
+    close := Folder::close,
 }
 
 // # Replacing a file
+
 class Rename<D: Type, F: Type> {
     // A new file in the same folder, under a name that nobody has.
     create: &mut D → Text → Answer<F>,
@@ -549,18 +665,20 @@ fn Created<D, F: TakesPart>(held: D → Text → List<Text>, disk: D, got: Answe
 class Renames<D: Rename<F>, F: TakesPart> {
     held: D → Text → List<Text>,
     created: ∀ disk: D, ∀ name: Text, Created(held, disk, D.create(disk, name)),
-    synced: ∀ disk: D, ∀ file: F, ∀ other: Text, held((D.sync(disk, file)).snd, other) = held(disk, other),
+    synced: ∀ disk: D, ∀ file: F, ∀ other: Text, held(D.sync(disk, file).snd, other) = held(disk, other),
     removed: ∀ disk: D, ∀ file: F, ∀ other: Text, held(D.remove(disk, file), other) = held(disk, other),
     renamed: ∀ disk: D, ∀ file: F, ∀ name: Text, {
         let mut after := disk;
         let answer := D.rename(&mut after, file, name);
         Placed(held(disk, name), held(after, name), F.sent(file), answer.once())
     },
-    beside: ∀ disk: D, ∀ file: F, ∀ name, other: Text, ¬(other = name) → held((D.rename(disk, file, name)).snd, other) = held(disk, other),
+    beside: ∀ disk: D, ∀ file: F, ∀ name, other: Text, ¬(other = name) → held(D.rename(disk, file, name).snd, other) = held(disk, other),
 }
 
 namespace Folder {
-    fn draft<F, D: Rename<F>>(self: &mut Folder<D>, name: Text) → Result<File<F>, Error> { self.got(insist(D.signals, λ disk => D.create(disk, name), λ disk => D.less(disk, name), self.raw)) }
+    fn draft<F, D: Rename<F>>(self: &mut Folder<D>, name: Text) → Result<File<F>, Error> {
+        self.got(insist(D.signals, λ disk => D.create(disk, name), λ disk => D.less(disk, name), self.raw))
+    }
 
     fn discard<F, D: Rename<F>>(self: &mut Folder<D>, draft: File<F>) {
         self.raw.remove(draft.raw);
@@ -582,7 +700,7 @@ namespace Folder {
 instance<F, D: Rename<F>> Drafts<Folder<D>, File<F>> {
     draft := Folder::draft,
     place := Folder::place,
-    discard := Folder::discard
+    discard := Folder::discard,
 }
 
 fn Made<D, F: TakesPart>(held: D → Text → List<Text>, disk: D, got: Result<F, Error> × D) → Sort {
@@ -592,24 +710,35 @@ fn Made<D, F: TakesPart>(held: D → Text → List<Text>, disk: D, got: Result<F
     }
 }
 
-theorem Folder::makes<F: TakesPart, D: Renames<F>>(disk: D, name: Text): Made(D.held, disk, insist(D.signals, λ disk => D.create(disk, name), λ disk => D.less(disk, name), disk)) {
-    insist_rule(D.signals, λ disk => D.create(disk, name), _, Made(D.held), λ disk => {
-        have created := D.created(disk, name);
-        match D.create(disk, name) {
-            (answer, after) => match answer {
-                Answer::did(_) => created,
-                Answer::interrupted => λ last later => {
-                    let ⟨same, _⟩ := created;
-                    let ⟨kept, empty⟩ := later;
-                    ⟨λ other => kept(other).trans(same(other)), empty⟩
+theorem Folder::makes<F: TakesPart, D: Renames<F>>(disk: D, name: Text):
+    Made(D.held, disk, insist(D.signals, λ disk => D.create(disk, name), λ disk => D.less(disk, name), disk))
+{
+    insist_rule(
+        D.signals,
+        λ disk => D.create(disk, name),
+        _,
+        Made(D.held),
+        λ disk => {
+            have created := D.created(disk, name);
+            match D.create(disk, name) {
+                (answer, after) => match answer {
+                    Answer::did(_) => created,
+                    Answer::interrupted => λ last later => {
+                        let ⟨same, _⟩ := created;
+                        let ⟨kept, empty⟩ := later;
+                        ⟨λ other => kept(other).trans(same(other)), empty⟩
+                    },
+                    Answer::failed(_) => created,
                 },
-                Answer::failed(_) => created,
-            },
-        }
-    }, disk)
+            }
+        },
+        disk,
+    )
 }
 
-theorem Folder::starts_empty<F: TakesPart, D: Renames<F>>(disk: Folder<D>, name: Text): Fresh((Folder::draft(disk, name)).fst) {
+theorem Folder::starts_empty<F: TakesPart, D: Renames<F>>(disk: Folder<D>, name: Text):
+    Fresh(Folder::draft(disk, name).fst)
+{
     let ⟨_, empty⟩ := Folder::makes(disk.raw, name);
     rw(Folder::draft, Folder::got, File::of);
     match insist(D.signals, λ disk => D.create(disk, name), λ disk => D.less(disk, name), disk.raw) {
@@ -642,7 +771,10 @@ theorem Folder::places<F: TakesPart, D: Renames<F>>(disk: Folder<D>, draft: File
     }
 }
 
-theorem Folder::leaves_others<F: TakesPart, D: Renames<F>>(disk: Folder<D>, draft: File<F>, name, other: Text, apart: ¬(other = name)): D.held((Folder::place(disk, draft, name)).snd.raw, other) = D.held(disk.raw, other) {
+theorem Folder::leaves_others<F: TakesPart, D: Renames<F>>(
+    disk: Folder<D>, draft: File<F>, name, other: Text,
+    apart: ¬(other = name),
+): D.held(Folder::place(disk, draft, name).snd.raw, other) = D.held(disk.raw, other) {
     have synced := D.synced(disk.raw, draft.raw, other);
     rw(Folder::place);
     match D.sync(disk.raw, draft.raw) {
@@ -662,10 +794,11 @@ instance<F: TakesPart, D: Renames<F>> Safe<Folder<D>, File<F>> {
     },
     discarded := λ disk draft other => D.removed(disk.raw, draft.raw, other),
     placed := Folder::places,
-    beside := Folder::leaves_others
+    beside := Folder::leaves_others,
 }
 
 // # The time
+
 struct Moment {
     seconds: ℕ,
     nanoseconds: ℕ,
@@ -684,9 +817,12 @@ struct Ticking<C> {
 instance<C: Tell> Clock<Ticking<C>> {
     now := λ clock => {
         let (answer, after) := C.tell(clock.raw);
-        (match answer {
-            Answer::did(moment) => moment.seconds * 1000000000 + moment.nanoseconds,
-            _ => 0,
-        }, Ticking { raw: after })
-    }
+        (
+            match answer {
+                Answer::did(moment) => moment.seconds * 1000000000 + moment.nanoseconds,
+                _ => 0,
+            },
+            Ticking { raw: after },
+        )
+    },
 }

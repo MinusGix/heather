@@ -6,12 +6,16 @@ import std::tactic::ground;
 
 namespace Text {
     // What `cut` gives first is a line: a newline at its end, and nowhere else.
-    theorem cut_line({ t: Text }): ∀ line, rest: Text, t.cut() = Some((line, rest)) → ∃ l: Text, line = l ++ [newline()] ∧ ¬(newline() ∈ l) {
+    theorem cut_line({ t: Text }):
+        ∀ line, rest: Text, t.cut() = Some((line, rest)) → ∃ l: Text, line = l ++ [newline()] ∧ ¬(newline() ∈ l)
+    {
         match t {
             [] => λ _ _ h => by ground(h, cut),
             [c, ..more] with (ih) => λ _ _ h => {
                 rw(cut) in h;
-                if here: c = newline() { ⟨[], by ground(h, here), λ no => match no {}⟩ } else {
+                if here: c = newline() {
+                    ⟨[], by ground(h, here), λ no => match no {}⟩
+                } else {
                     match later: cut(more) {
                         None => by ground(h, here),
                         Some((first, after)) => {
@@ -27,7 +31,9 @@ namespace Text {
         }
     }
 
-    theorem cut_plain(l, rest: Text, none: ¬(newline() ∈ l)): cut(l ++ [newline(), ..rest]) = Some((l ++ [newline()], rest)) {
+    theorem cut_plain(l, rest: Text, none: ¬(newline() ∈ l)):
+        cut(l ++ [newline(), ..rest]) = Some((l ++ [newline()], rest))
+    {
         match l {
             [] => Refl(),
             [c, ..more] with (ih) => {
@@ -47,7 +53,9 @@ namespace Text {
             [] => λ _ h => match h {},
             [c, ..more] with (ih) => λ h => {
                 rw(cut) in h;
-                if here: c = newline() { by ground(h, here) } else {
+                if here: c = newline() {
+                    by ground(h, here)
+                } else {
                     match later: cut(more) {
                         None => λ inside => match inside {
                             Inl(same) => here(same.symm),
@@ -72,11 +80,17 @@ struct LineAt(text: Text, p: ℕ) {
     inside: p < before.len() + line.len(),
     one: ∀ j: ℕ, j + 1 < line.len() → ¬(line.get(j) = Some(Text::newline())),
     fresh: before = [] ∨ ∃ b: Text, before = b ++ [Text::newline()],
-    ends: (rest = [] ∧ ¬(Text::newline() ∈ line)) ∨ ∃ l: Text, line = l ++ [Text::newline()] ∧ ¬(Text::newline() ∈ l)
+    ends: (rest = [] ∧ ¬(Text::newline() ∈ line)) ∨ ∃ l: Text, line = l ++ [Text::newline()] ∧ ¬(Text::newline() ∈ l),
 }
 
 // What is said of a line that ends with a newline.
-theorem only_at_the_end({ line, l: Text }, ends: line = l ++ [Text::newline()], none: ¬(Text::newline() ∈ l), j: ℕ, less: j + 1 < line.len()): ¬(line.get(j) = Some(Text::newline())) {
+theorem only_at_the_end(
+    { line, l: Text },
+    ends: line = l ++ [Text::newline()],
+    none: ¬(Text::newline() ∈ l),
+    j: ℕ,
+    less: j + 1 < line.len(),
+): ¬(line.get(j) = Some(Text::newline())) {
     λ h => {
         rw(ends, len_append(l, [Text::newline()])) in less;
         have inside: j < l.len() := by omega;
@@ -85,7 +99,12 @@ theorem only_at_the_end({ line, l: Text }, ends: line = l ++ [Text::newline()], 
     }
 }
 
-theorem Text::lines_first({ line, l: Text }, ends: line = l ++ [Text::newline()], none: ¬(Text::newline() ∈ l), rest: Text): Text::lines(line ++ rest) = [line, ..rest.lines()] {
+theorem Text::lines_first(
+    { line, l: Text },
+    ends: line = l ++ [Text::newline()],
+    none: ¬(Text::newline() ∈ l),
+    rest: Text,
+): Text::lines(line ++ rest) = [line, ..rest.lines()] {
     rw(ends, append_assoc(l, [Text::newline()], rest), Text::lines_cut(l ++ [Text::newline(), ..rest]), Text::cut_plain(l, rest, none));
     Refl()
 }
@@ -96,12 +115,13 @@ theorem Text::line_at(text: Text, p: ℕ, there: p < text.len()): LineAt(text, p
     match cut: text.cut() {
         None => {
             have none: ¬(Text::newline() ∈ text) := Text::cut_none(cut);
-            have one: ∀ j: ℕ, j + 1 < text.len() → ¬(text.get(j) = Some(Text::newline())) := λ j _ h => none(nth_mem(text, j, Text::newline(), h));
+            have one: ∀ j: ℕ, j + 1 < text.len() → ¬(text.get(j) = Some(Text::newline())) :=
+                λ j _ h => none(nth_mem(text, j, Text::newline(), h));
             have alone: text.last_line() = [text] := match text {
                 [] => by ground(there),
                 [_, .._] => Refl(),
             };
-            LineAt { before: [], line: text, rest: [], whole: (append_nil(text)).symm, lines: lines.trans(alone), after: by omega, inside: there, one: one, fresh: Inl(Refl()), ends: Inl(⟨Refl(), none⟩) }
+            LineAt { before: [], line: text, rest: [], whole: append_nil(text).symm, lines: lines.trans(alone), after: by omega, inside: there, one: one, fresh: Inl(Refl()), ends: Inl(⟨Refl(), none⟩) }
         },
         Some((line, rest)) => {
             have parts := text.cut_some;
@@ -109,11 +129,13 @@ theorem Text::line_at(text: Text, p: ℕ, there: p < text.len()): LineAt(text, p
             have ⟨whole, _⟩ := parts;
             have ⟨l, ends, none⟩ := Text::cut_line(line, rest, cut);
             have shorter: rest.len() < text.len() := Text::cut_shorter(cut);
-            have one: ∀ j: ℕ, j + 1 < line.len() → ¬(line.get(j) = Some(Text::newline())) := only_at_the_end(ends, none);
+            have one: ∀ j: ℕ, j + 1 < line.len() → ¬(line.get(j) = Some(Text::newline())) :=
+                only_at_the_end(ends, none);
             if here: p < line.len() {
                 LineAt { before: [], line: line, rest: rest, whole: whole, lines: lines, after: first, inside: here, one: one, fresh: Inl(Refl()), ends: Inr(⟨l, ends, none⟩) }
             } else {
-                have size: text.len() = line.len() + rest.len() := cong_fn(λ t => t.len(), whole).trans(len_append(line, rest));
+                have size: text.len() = line.len() + rest.len() :=
+                    cong_fn(λ t => t.len(), whole).trans(len_append(line, rest));
                 have there := Text::line_at(rest, p - line.len(), by omega);
                 have after := there.after;
                 have inside := there.inside;
@@ -122,14 +144,15 @@ theorem Text::line_at(text: Text, p: ℕ, there: p < text.len()): LineAt(text, p
                     before: line ++ there.before,
                     line: there.line,
                     rest: there.rest,
-                    whole: whole.trans(cong_fn(λ t => line ++ t, there.whole).trans((append_assoc(line, there.before, there.line ++ there.rest)).symm)),
-                    lines: lines.trans(cong_fn(λ ls => [line, ..ls], there.lines).trans(cong_fn(λ ls => ls ++ [there.line, ..there.rest.lines()], (Text::lines_first(ends, none, there.before)).symm))),
+                    whole: whole.trans(cong_fn(λ t => line ++ t, there.whole).trans(append_assoc(line, there.before, there.line ++ there.rest).symm)),
+                    lines: lines.trans(cong_fn(λ ls => [line, ..ls], there.lines).trans(cong_fn(λ ls => ls ++ [there.line, ..there.rest.lines()], Text::lines_first(ends, none, there.before).symm))),
                     after: by omega,
                     inside: by omega,
                     one: there.one,
                     fresh: Inr(match there.fresh {
-                        Inl(first) => ⟨l, cong_fn(λ t => line ++ t, first).trans((append_nil(line)).trans(ends))⟩,
-                        Inr(⟨b, last⟩) => ⟨line ++ b, cong_fn(λ t => line ++ t, last).trans((append_assoc(line, b, [Text::newline()])).symm)⟩,
+                        Inl(first) => ⟨l, cong_fn(λ t => line ++ t, first).trans(append_nil(line).trans(ends))⟩,
+                        Inr(⟨b, last⟩) =>
+                            ⟨line ++ b, cong_fn(λ t => line ++ t, last).trans(append_assoc(line, b, [Text::newline()]).symm)⟩,
                     }),
                     ends: there.ends
                 }
@@ -139,6 +162,7 @@ theorem Text::line_at(text: Text, p: ℕ, there: p < text.len()): LineAt(text, p
 }
 
 // # In a buffer
+
 // `stop` is where a line ends that starts at `from` or after a newline.
 fn line_start(xs: List<u8>, from, stop: u64, fits: stop.toNat() <= xs.len()) → u64 {
     let mut i := stop - 1;
@@ -148,9 +172,14 @@ fn line_start(xs: List<u8>, from, stop: u64, fits: stop.toNat() <= xs.len()) →
     i
 }
 
-theorem line_start_is(before, line: Text, xs: Text, from, stop: u64, fits: stop.toNat() <= xs.len(), some: 0 < line.len(), place: stop.toNat() = from.toNat() + before.len() + line.len(), same: ∀ k < before.len() + line.len(), xs.get(from.toNat() + k) = (before ++ line).get(k), one: ∀ j: ℕ, j + 1 < line.len() → ¬(line.get(j) = Some(10)), fresh: before = [] ∨ ∃ b: Text, before = b ++ [10]):
-    (line_start(xs, from, stop, fits)).toNat() = from.toNat() + before.len()
-{
+theorem line_start_is(
+    before, line: Text, xs: Text, from, stop: u64, fits: stop.toNat() <= xs.len(),
+    some: 0 < line.len(),
+    place: stop.toNat() = from.toNat() + before.len() + line.len(),
+    same: ∀ k < before.len() + line.len(), xs.get(from.toNat() + k) = (before ++ line).get(k),
+    one: ∀ j: ℕ, j + 1 < line.len() → ¬(line.get(j) = Some(10)),
+    fresh: before = [] ∨ ∃ b: Text, before = b ++ [10],
+): line_start(xs, from, stop, fits).toNat() = from.toNat() + before.len() {
     rw(line_start);
     apply Loop::repeat_rule(line_start::loop(xs, from, stop, fits), Refl(), λ(i: u64) => from.toNat() + before.len() <= i.toNat() ∧ i.toNat() < stop.toNat(), λ(i: u64) => i.toNat() = from.toNat() + before.len());
     ?start := ⟨by omega, by omega⟩;
@@ -184,31 +213,42 @@ theorem line_start_is(before, line: Text, xs: Text, from, stop: u64, fits: stop.
             have at_: (i - 1).toNat() = from.toNat() + (before.len() + j) := by omega;
             have there := same(before.len() + j, by omega);
             rw(at_.symm, nth_append_r(before, line, j), at_nth(xs, (i - 1).toNat(), by omega)) in there;
-            have ⟨_, ten⟩ := Condition::also_fails(_, _, stops, (Bool::and_true_iff(_, _)).mpr(⟨leb_true(_, _, by omega), leb_true(_, _, by omega)⟩));
+            have ⟨_, ten⟩ :=
+                Condition::also_fails(_, _, stops, Bool::and_true_iff(_, _).mpr(⟨leb_true(_, _, by omega), leb_true(_, _, by omega)⟩));
             have ten := BitVec::eq_of_eq_bit(_, _, _, data_flip_no(_, ten));
             false_elim(one(j, by omega, there.symm.trans(cong_fn(λ c => Some(c), ten))))
-        } else { by omega }
+        } else {
+            by omega
+        }
     };
 }
 
-theorem window_middle<A>(before, line, rest: List<A>): (before ++ (line ++ rest)).window(before.len(), before.len() + line.len()) = line {
+theorem window_middle<A>(before, line, rest: List<A>):
+    (before ++ (line ++ rest)).window(before.len(), before.len() + line.len()) = line
+{
     rw(List::window, window_drop_prefix(before, line ++ rest), window_width(before.len(), line.len()));
     take_append_len(line, rest)
 }
 
 // Three parts of a window are windows too.
-theorem parts_there<A>(xs: List<A>, from, n: ℕ, before, line, rest: List<A>, whole: xs.window(from, n) = before ++ (line ++ rest), all: from + before.len() + line.len() + rest.len() = n):
-    xs.window(from + before.len(), from + before.len() + line.len()) = line ∧ xs.window(from + before.len() + line.len(), n) = rest
+theorem parts_there<A>(
+    xs: List<A>, from, n: ℕ, before, line, rest: List<A>,
+    whole: xs.window(from, n) = before ++ (line ++ rest),
+    all: from + before.len() + line.len() + rest.len() = n,
+):
+    xs.window(from + before.len(), from + before.len() + line.len()) = line
+        ∧ xs.window(from + before.len() + line.len(), n) = rest
 {
-    have found: xs.window(from + before.len(), from + (before.len() + line.len())) = line := (window_window(xs, from, n, before.len(), before.len() + line.len(), by omega)).symm.trans(cong_fn(λ text => text.window(before.len(), before.len() + line.len()), whole).trans(window_middle(before, line, rest)));
+    have found: xs.window(from + before.len(), from + (before.len() + line.len())) = line :=
+        window_window(xs, from, n, before.len(), before.len() + line.len(), by omega).symm.trans(cong_fn(λ text => text.window(before.len(), before.len() + line.len()), whole).trans(window_middle(before, line, rest)));
     have joined: before ++ (line ++ rest) = (before ++ line) ++ (rest ++ []) := {
         rw(append_nil(rest));
-        (append_assoc(before, line, rest)).symm
+        append_assoc(before, line, rest).symm
     };
     have after: xs.window(from + (before.len() + line.len()), from + (before.len() + line.len() + rest.len())) = rest := {
         have middle := window_middle(before ++ line, rest, []);
         rw(joined.symm, len_append(before, line), whole.symm) in middle;
-        (window_window(xs, from, n, before.len() + line.len(), before.len() + line.len() + rest.len(), by omega)).symm.trans(middle)
+        window_window(xs, from, n, before.len() + line.len(), before.len() + line.len() + rest.len(), by omega).symm.trans(middle)
     };
     have stop: from + (before.len() + line.len()) = from + before.len() + line.len() := by omega;
     have end: from + (before.len() + line.len() + rest.len()) = n := by omega;
@@ -226,9 +266,15 @@ fn line_stop(xs: List<u8>, n, i: u64, fits: n.toNat() <= xs.len()) → u64 {
     if j < n { j + 1 } else { n }
 }
 
-theorem line_stop_is(before, line, rest: Text, xs: Text, from, n, i: u64, fits: n.toNat() <= xs.len(), on: from.toNat() + before.len() <= i.toNat(), less: i.toNat() < from.toNat() + before.len() + line.len(), all: from.toNat() + before.len() + line.len() + rest.len() = n.toNat(), same: ∀ k < line.len(), xs.get(from.toNat() + before.len() + k) = line.get(k), one: ∀ j: ℕ, j + 1 < line.len() → ¬(line.get(j) = Some(10)), ends: rest = [] ∨ ∃ l: Text, line = l ++ [10]):
-    (line_stop(xs, n, i, fits)).toNat() = from.toNat() + before.len() + line.len()
-{
+theorem line_stop_is(
+    before, line, rest: Text, xs: Text, from, n, i: u64, fits: n.toNat() <= xs.len(),
+    on: from.toNat() + before.len() <= i.toNat(),
+    less: i.toNat() < from.toNat() + before.len() + line.len(),
+    all: from.toNat() + before.len() + line.len() + rest.len() = n.toNat(),
+    same: ∀ k < line.len(), xs.get(from.toNat() + before.len() + k) = line.get(k),
+    one: ∀ j: ℕ, j + 1 < line.len() → ¬(line.get(j) = Some(10)),
+    ends: rest = [] ∨ ∃ l: Text, line = l ++ [10],
+): line_stop(xs, n, i, fits).toNat() = from.toNat() + before.len() + line.len() {
     let stop := from.toNat() + before.len() + line.len();
     rw(line_stop);
     apply Loop::repeat_rule(line_stop::loop(xs, n, i, fits), Refl(), λ(j: u64) => from.toNat() + before.len() <= j.toNat() ∧ (j.toNat() < stop ∨ j.toNat() = n.toNat() ∧ stop = n.toNat()), λ(j: u64) => (if j < n { j + 1 } else { n }).toNat() = stop);
@@ -243,14 +289,17 @@ theorem line_stop_is(before, line, rest: Text, xs: Text, from, n, i: u64, fits: 
             Inr(⟨last, _⟩) => false_elim(by omega),
         };
         rw(next);
-        if on: j.toNat() + 1 < stop { ⟨by omega, Inl(on)⟩ } else {
+        if on: j.toNat() + 1 < stop {
+            ⟨by omega, Inl(on)⟩
+        } else {
             match ends {
                 Inl(none) => {
                     have empty: rest.len() = 0 := cong_fn(λ t => t.len(), none);
                     ⟨by omega, Inr(⟨by omega, by omega⟩)⟩
                 },
                 Inr(⟨l, newline⟩) => {
-                    have longer: line.len() = l.len() + 1 := cong_fn(λ x => x.len(), newline).trans(len_append(l, [10]));
+                    have longer: line.len() = l.len() + 1 :=
+                        cong_fn(λ x => x.len(), newline).trans(len_append(l, [10]));
                     have here := same(l.len(), by omega);
                     have place: from.toNat() + before.len() + l.len() = j.toNat() := by omega;
                     rw(place, at_nth(xs, j.toNat(), by omega), newline, list_nth_snoc_here(l, 10)) in here;
@@ -299,16 +348,26 @@ struct LineAround(xs: Text, from, n, i, start, stop: ℕ) {
     at: LineAt(xs.window(from, n), p),
     line: xs.window(start, stop) = at.line,
     first: xs.window(from, start) = at.before,
-    begin: from + at.before.len() = start
+    begin: from + at.before.len() = start,
 }
 
 theorem Nat::apart({ a, b: ℕ }, h: a <= b): ∃ d: ℕ, a + d = b { ⟨b - a, by omega⟩ }
 
 // What `line_start` asks for. It is said once, so that every use has the same proof in it.
-theorem next_fits({ xs: Text }, { n, i: u64 }, fits: n.toNat() <= xs.len(), less: i.toNat() < n.toNat()): (i + 1).toNat() <= xs.len() { by omega }
+theorem next_fits(
+    { xs: Text }, { n, i: u64 },
+    fits: n.toNat() <= xs.len(),
+    less: i.toNat() < n.toNat(),
+): (i + 1).toNat() <= xs.len() {
+    by omega
+}
 
-theorem line_around(xs: Text, from, n, i: u64, fits: n.toNat() <= xs.len(), on: from.toNat() <= i.toNat(), less: i.toNat() < n.toNat()):
-    LineAround(xs, from.toNat(), n.toNat(), i.toNat(), (line_start(xs, from, i + 1, next_fits(fits, less))).toNat(), (line_stop(xs, n, i, fits)).toNat())
+theorem line_around(
+    xs: Text, from, n, i: u64, fits: n.toNat() <= xs.len(),
+    on: from.toNat() <= i.toNat(),
+    less: i.toNat() < n.toNat(),
+):
+    LineAround(xs, from.toNat(), n.toNat(), i.toNat(), line_start(xs, from, i + 1, next_fits(fits, less)).toNat(), line_stop(xs, n, i, fits).toNat())
 {
     let text: Text := xs.window(from.toNat(), n.toNat());
     have size: from.toNat() + text.len() = n.toNat() := {
@@ -322,12 +381,13 @@ theorem line_around(xs: Text, from, n, i: u64, fits: n.toNat() <= xs.len(), on: 
         Inl(⟨last, _⟩) => Inl(last),
         Inr(⟨l, newline, _⟩) => Inr(⟨l, newline⟩),
     };
-    have parts: text.len() = before.len() + (line.len() + rest.len()) := cong_fn(λ t => t.len(), whole).trans(len_append(before, line ++ rest).trans(cong_fn(λ k => before.len() + k, len_append(line, rest))));
+    have parts: text.len() = before.len() + (line.len() + rest.len()) :=
+        cong_fn(λ t => t.len(), whole).trans(len_append(before, line ++ rest).trans(cong_fn(λ k => before.len() + k, len_append(line, rest))));
     have there: ∀ k < before.len() + line.len(), xs.get(from.toNat() + k) = (before ++ line).get(k) := λ k less => {
-        have all: before ++ (line ++ rest) = (before ++ line) ++ rest := (append_assoc(before, line, rest)).symm;
+        have all: before ++ (line ++ rest) = (before ++ line) ++ rest := append_assoc(before, line, rest).symm;
         have joined := len_append(before, line);
         have within: from.toNat() + k < n.toNat() := by omega;
-        (nth_window(xs, within)).symm.trans(cong_fn(λ t => t.get(k), whole.trans(all)).trans(nth_append_lt(before ++ line, rest, k, by omega)))
+        nth_window(xs, within).symm.trans(cong_fn(λ t => t.get(k), whole.trans(all)).trans(nth_append_lt(before ++ line, rest, k, by omega)))
     };
     have last: from.toNat() + before.len() + line.len() = n.toNat() ∨ xs.get(from.toNat() + before.len() + line.len() - 1) = Some(Text::newline()) := match ends {
         Inl(none) => {
@@ -336,9 +396,11 @@ theorem line_around(xs: Text, from, n, i: u64, fits: n.toNat() <= xs.len(), on: 
         },
         Inr(⟨l, newline⟩) => {
             have longer: line.len() = l.len() + 1 := cong_fn(λ x => x.len(), newline).trans(len_append(l, [10]));
-            have place: from.toNat() + (before.len() + l.len()) = from.toNat() + before.len() + line.len() - 1 := by omega;
+            have place: from.toNat() + (before.len() + l.len()) = from.toNat() + before.len() + line.len() - 1 :=
+                by omega;
             have here := there(before.len() + l.len(), by omega);
-            have letter: (before ++ line).get(before.len() + l.len()) = Some(Text::newline()) := (nth_append_r(before, line, l.len())).trans(cong_fn(λ t => t.get(l.len()), newline).trans(list_nth_snoc_here(l, 10)));
+            have letter: (before ++ line).get(before.len() + l.len()) = Some(Text::newline()) :=
+                nth_append_r(before, line, l.len()).trans(cong_fn(λ t => t.get(l.len()), newline).trans(list_nth_snoc_here(l, 10)));
             rw(place) in here;
             Inr(here.trans(letter))
         },
@@ -349,17 +411,45 @@ theorem line_around(xs: Text, from, n, i: u64, fits: n.toNat() <= xs.len(), on: 
     let up_to := line.take(q);
     have width: up_to.len() = q := len_take(line, q, by omega);
     have next: (i + 1).toNat() = i.toNat() + 1 := by omega;
-    have start: (line_start(xs, from, i + 1, next_fits(fits, less))).toNat() = from.toNat() + before.len() := line_start_is(before, up_to, xs, from, i + 1, _, by omega, by omega, λ k less => {
-        have all: before ++ line = (before ++ up_to) ++ line.drop(q) := (cong_fn(λ t => before ++ t, (take_append_drop(line, q)).symm)).trans((append_assoc(before, up_to, line.drop(q))).symm);
-        have joined := len_append(before, up_to);
-        (there(k, by omega)).trans(cong_fn(λ t => t.get(k), all).trans(nth_append_lt(before ++ up_to, line.drop(q), k, by omega)))
-    }, λ j less h => one(j, by omega, (nth_of_take(line, q, j, by omega)).symm.trans(h)), fresh);
-    have stop := line_stop_is(before, line, rest, xs, from, n, i, fits, by omega, by omega, by omega, λ k less => {
-        have place: from.toNat() + (before.len() + k) = from.toNat() + before.len() + k := by omega;
-        have here := there(before.len() + k, by omega);
-        rw(place, nth_append_r(before, line, k)) in here;
-        here
-    }, one, ends);
+    have start: line_start(xs, from, i + 1, next_fits(fits, less)).toNat() = from.toNat() + before.len() := line_start_is(
+        before,
+        up_to,
+        xs,
+        from,
+        i + 1,
+        _,
+        by omega,
+        by omega,
+        λ k less => {
+            have all: before ++ line = (before ++ up_to) ++ line.drop(q) :=
+                cong_fn(λ t => before ++ t, take_append_drop(line, q).symm).trans(append_assoc(before, up_to, line.drop(q)).symm);
+            have joined := len_append(before, up_to);
+            there(k, by omega).trans(cong_fn(λ t => t.get(k), all).trans(nth_append_lt(before ++ up_to, line.drop(q), k, by omega)))
+        },
+        λ j less h => one(j, by omega, nth_of_take(line, q, j, by omega).symm.trans(h)),
+        fresh,
+    );
+    have stop := line_stop_is(
+        before,
+        line,
+        rest,
+        xs,
+        from,
+        n,
+        i,
+        fits,
+        by omega,
+        by omega,
+        by omega,
+        λ k less => {
+            have place: from.toNat() + (before.len() + k) = from.toNat() + before.len() + k := by omega;
+            have here := there(before.len() + k, by omega);
+            rw(place, nth_append_r(before, line, k)) in here;
+            here
+        },
+        one,
+        ends,
+    );
     have ⟨the_line, the_rest⟩ := parts_there(xs, from.toNat(), n.toNat(), before, line, rest, whole, by omega);
     have the_first: xs.window(from.toNat(), from.toNat() + before.len()) = before := {
         have part := window_window(xs, from.toNat(), n.toNat(), 0, before.len(), by omega);

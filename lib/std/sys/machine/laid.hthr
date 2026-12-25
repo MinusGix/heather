@@ -6,18 +6,18 @@ import self::part;
 
 inductive Endian {
     LittleEndian,
-    BigEndian
+    BigEndian,
 }
 
 inductive FieldOrder {
     AnyOrder,
-    AsWritten
+    AsWritten,
 }
 
 // A nested record may supply its own instance. A caller can also pass a
 // Stored value directly to laid_first or laid_extend for a custom format.
 class LaidCodec<A> {
-    codec: Endian → Stored<A>
+    codec: Endian → Stored<A>,
 }
 
 inst fn laid_byte() → LaidCodec<BitVec(8)> { LaidCodec::mk(λ e => Stored::byte()) }
@@ -25,25 +25,27 @@ inst fn laid_byte() → LaidCodec<BitVec(8)> { LaidCodec::mk(λ e => Stored::byt
 inst fn laid_u16() → LaidCodec<BitVec(16)> {
     LaidCodec::mk(λ e => match e {
         LittleEndian => Stored::u16_le(),
-        BigEndian => Stored::u16_be()
+        BigEndian => Stored::u16_be(),
     })
 }
 
 inst fn laid_u32() → LaidCodec<BitVec(32)> {
     LaidCodec::mk(λ e => match e {
         LittleEndian => Stored::u32_le(),
-        BigEndian => Stored::u32_be()
+        BigEndian => Stored::u32_be(),
     })
 }
 
 inst fn laid_u64() → LaidCodec<BitVec(64)> {
     LaidCodec::mk(λ e => match e {
         LittleEndian => Stored::u64_le(),
-        BigEndian => Stored::u64_be()
+        BigEndian => Stored::u64_be(),
     })
 }
 
-inst fn laid_array<A>({ n: ℕ }, inst item: LaidCodec<A>) → LaidCodec<[A; n]> { LaidCodec::mk(λ e => item.codec(e).array(n)) }
+inst fn laid_array<A>({ n: ℕ }, inst item: LaidCodec<A>) → LaidCodec<[A; n]> {
+    LaidCodec::mk(λ e => item.codec(e).array(n))
+}
 
 fn laid_derive<A>(endian: Endian, inst c: LaidCodec<A>) → Stored<A> { c.codec(endian) }
 
@@ -51,7 +53,7 @@ fn laid_derive<A>(endian: Endian, inst c: LaidCodec<A>) → Stored<A> { c.codec(
 // through the first projection of the pair, the newest through the second.
 inductive LaidIndex<I> {
     Earlier(i: I),
-    Latest
+    Latest,
 }
 
 struct LaidFields<A, I> {
@@ -65,25 +67,46 @@ fn laid_first<A>(s: Stored<A>) → LaidFields<A, Unit> { LaidFields::mk(s, λ(i:
 fn laid_type<A, B, I>(fs: LaidFields<A, I>, t: Stored<B>, i: LaidIndex<I>) → Sort {
     match i {
         Earlier(j) => fs.ty(j),
-        Latest => B
+        Latest => B,
     }
 }
 
-fn laid_path<A, B, I>(fs: LaidFields<A, I>, t: Stored<B>, i: LaidIndex<I>) → Part<A × B, laid_type(fs, t, i)>(fs.codec.then(t)) {
+fn laid_path<A, B, I>(
+    fs: LaidFields<A, I>,
+    t: Stored<B>,
+    i: LaidIndex<I>,
+) → Part<A × B, laid_type(fs, t, i)>(fs.codec.then(t)) {
     match i {
         Earlier(j) => Part::fst(fs.codec, t).then(fs.part(j)),
         Latest => Part::snd(fs.codec, t),
     }
 }
 
-fn laid_extend<A, B, I>(fs: LaidFields<A, I>, t: Stored<B>) → LaidFields<A × B, LaidIndex<I>> { LaidFields::mk(fs.codec.then(t), laid_type(fs, t), laid_path(fs, t)) }
+fn laid_extend<A, B, I>(fs: LaidFields<A, I>, t: Stored<B>) → LaidFields<A × B, LaidIndex<I>> {
+    LaidFields::mk(fs.codec.then(t), laid_type(fs, t), laid_path(fs, t))
+}
 
 // The two inverse laws connect a constructor and projections to the
 // left-associated pairs of fields. Padding is applied once at the end.
-fn laid_out<F, R, I>(fs: LaidFields<F, I>, to: F → R, from: R → F, back: (r: R) → to(from(r)) = r, forth: (f: F) → from(to(f)) = f) → LaidFields<R, I> { LaidFields::mk(fs.codec.record(to, from, back), fs.ty, λ i => fs.part(i).field(to, from, back, forth)) }
+fn laid_out<F, R, I>(
+    fs: LaidFields<F, I>,
+    to: F → R,
+    from: R → F,
+    back: (r: R) → to(from(r)) = r,
+    forth: (f: F) → from(to(f)) = f,
+) → LaidFields<R, I> {
+    LaidFields::mk(fs.codec.record(to, from, back), fs.ty, λ i => fs.part(i).field(to, from, back, forth))
+}
 
 // AnyOrder currently chooses declaration order, as in the archived layout.
-fn laid<F, R, I>(order: FieldOrder, fs: LaidFields<F, I>, to: F → R, from: R → F, back: (r: R) → to(from(r)) = r, forth: (f: F) → from(to(f)) = f) → LaidFields<R, I> {
+fn laid<F, R, I>(
+    order: FieldOrder,
+    fs: LaidFields<F, I>,
+    to: F → R,
+    from: R → F,
+    back: (r: R) → to(from(r)) = r,
+    forth: (f: F) → from(to(f)) = f,
+) → LaidFields<R, I> {
     match order {
         AnyOrder => laid_out(fs, to, from, back, forth),
         AsWritten => laid_out(fs, to, from, back, forth),

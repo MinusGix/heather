@@ -21,7 +21,10 @@ import runtime;
 // word in RAX and its payload's one slot in RDX, which is how System V
 // returns a C structure of two integer words (`{ tag, value }`). A
 // constructor without the field leaves the slot zero.
-inductive Diff { Borrow, Exact(d: u64) }
+inductive Diff {
+    Borrow,
+    Exact(d: u64),
+}
 
 runtime fn sub_checked(a, b: u64) → Diff { if a < b { Borrow } else { Exact(a - b) } }
 
@@ -29,4 +32,9 @@ runtime fn sub_checked(a, b: u64) → Diff { if a < b { Borrow } else { Exact(a 
 // slot (`RecInfo::enum_words`), which is how System V passes that same
 // C structure by value, in two registers. Every slot of an enum passed
 // in is a 64-bit word, so the words are any the caller has.
-runtime fn diff_or(d: Diff, fallback: u64) → u64 { match d { Borrow => fallback, Exact(x) => x } }
+runtime fn diff_or(d: Diff, fallback: u64) → u64 {
+    match d {
+        Borrow => fallback,
+        Exact(x) => x,
+    }
+}

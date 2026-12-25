@@ -12,7 +12,10 @@ fn count_bits(xs: List<u64>) → u64 {
 }
 
 // The answer is how many bits are set in all the words, if that fits in a word.
-theorem count_bits_adds(xs: List<u64>, fits: Fits<u64>(xs.sum(BitVec::count_ones))): count_bits(xs).toNat() = xs.sum(BitVec::count_ones) {
+theorem count_bits_adds(
+    xs: List<u64>,
+    fits: Fits<u64>(xs.sum(BitVec::count_ones)),
+): count_bits(xs).toNat() = xs.sum(BitVec::count_ones) {
     apply Loop::each_rule(count_bits::loop, Refl(), λ rest total => rest.sum(BitVec::count_ones) + total.toNat() = xs.sum(BitVec::count_ones), start = by omega);
     ?keeps := λ x rest total before => {
         have here: x.popcount().toNat() = x.count_ones() := BitVec::popcount_toNat(x);

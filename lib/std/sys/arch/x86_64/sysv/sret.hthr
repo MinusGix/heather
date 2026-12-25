@@ -21,7 +21,9 @@ fn sret_next() → List<BitVec(8)> { canonical_bytes(AddRI8(Rdi, stack_byte(8)))
 
 fn sret_out(r: Gpr) → List<BitVec(8)> { word_store_bytes(WordStore::mk(Rdi, r)) }
 
-fn sret_scatter_bytes() → List<BitVec(8)> { sret_restore().bytes() ++ sret_out(Rax) ++ sret_first() ++ sret_out(Rdx) ++ sret_next() ++ sret_out(Rcx) }
+fn sret_scatter_bytes() → List<BitVec(8)> {
+    sret_restore().bytes() ++ sret_out(Rax) ++ sret_first() ++ sret_out(Rdx) ++ sret_next() ++ sret_out(Rcx)
+}
 
 fn sret_back() → List<BitVec(8)> { sret_scatter_bytes() ++ sysv_back() }
 
@@ -33,10 +35,16 @@ theorem sret_displacement(): sret_back().len() = 30 { Refl() }
 
 theorem sret_call_site(): sret_lead().len() = 15 { Refl() }
 
-theorem sret_hidden<M>(s: MachineState<M>, saved: BitVec(64)): sret_restore().after(saved, s).gprs.rdi = saved { Refl() }
+theorem sret_hidden<M>(s: MachineState<M>, saved: BitVec(64)): sret_restore().after(saved, s).gprs.rdi = saved {
+    Refl()
+}
 
 fn sret_moves() → List<Instruction> { [MovRR(Rdi, Rsi), MovRR(Rsi, Rdx)] }
 
 theorem sret_moves_bytes(): canonical_block_bytes(sret_moves()) = sret_shift() { Refl() }
 
-theorem sret_shift_effect<M>(s: MachineState<M>): execute_block_normal(sret_moves(), s) = s with { gprs = write_gpr(Rsi, s.gprs.rdx, write_gpr(Rdi, s.gprs.rsi, s.gprs)), rip = advance_rip(s.rip, 6) } { Refl() }
+theorem sret_shift_effect<M>(s: MachineState<M>):
+    execute_block_normal(sret_moves(), s) = s with { gprs = write_gpr(Rsi, s.gprs.rdx, write_gpr(Rdi, s.gprs.rsi, s.gprs)), rip = advance_rip(s.rip, 6) }
+{
+    Refl()
+}

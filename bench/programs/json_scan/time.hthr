@@ -15,11 +15,18 @@ import std::word;
 
 fn json_scan::native → native::native::Native(json_scan) { by read }
 
-theorem json_scan_time: json_scan::native.time_le(Native::operations, λ xs n _ => 68 * n.toNat() + 3) { json_scan::native.time_paid(Refl()) }
+theorem json_scan_time: json_scan::native.time_le(Native::operations, λ xs n _ => 68 * n.toNat() + 3) {
+    json_scan::native.time_paid(Refl())
+}
 
 // ## The search in it, by itself
+
 // It ends where the string does, and not where the text does. The code spends 9 for each byte from `i` on. The bound counts
 // the bytes before `i` too, since a formula has no minus so far.
 fn string_end::native → native::native::Native(string_end) { by read }
 
-theorem string_end_time: string_end::native.time_le(Native::operations, λ xs n i fits => 9 * (string_end(xs, n, i, fits)).toNat() + 4) { string_end::native.time_by_answer((), Refl()) }
+theorem string_end_time:
+    string_end::native.time_le(Native::operations, λ xs n i fits => 9 * string_end(xs, n, i, fits).toNat() + 4)
+{
+    string_end::native.time_by_answer((), Refl())
+}

@@ -28,11 +28,21 @@ inductive ReadAheadOracle {
     fill(e: PageEntry, a: FillOracle),
     guestFill(e: PageEntry, a: GuestFillOracle),
     dirty(e: PageEntry, a: GuestDirtyOracle),
-    read(target: ℕ, la: Bits(64), values: List<Byte>, missed: ℕ, code: Bool)
+    read(target: ℕ, la: Bits(64), values: List<Byte>, missed: ℕ, code: Bool),
 }
 
 namespace ReadAhead {
-    fn step(p: Profile, cpu: CpuModel, isRam: PAddr → Bool, r: Paging, waiting: Bits(64), acc: Access, m: Mmu, old: Option<ReadAhead>, x: ReadAheadOracle) → Option<MemEvent × Mmu × ReadAhead> {
+    fn step(
+        p: Profile,
+        cpu: CpuModel,
+        isRam: PAddr → Bool,
+        r: Paging,
+        waiting: Bits(64),
+        acc: Access,
+        m: Mmu,
+        old: Option<ReadAhead>,
+        x: ReadAheadOracle,
+    ) → Option<MemEvent × Mmu × ReadAhead> {
         match x {
             watch(k, e) => {
                 let x <- Mmu::entries(cpu, r, m, waiting, acc).get_opt(k);
@@ -56,9 +66,10 @@ namespace ReadAhead {
             read(k, la, values, missed, code) => {
                 let x <- old;
                 let a <- m.sources(isRam, r, la).get_opt(k);
-                let inPage := (! values.isEmpty()) && ble((la.toNat() % Address::pageBytes) + values.length(), Address::pageBytes);
+                let inPage :=
+                    (! values.isEmpty()) && ble((la.toNat() % Address::pageBytes) + values.length(), Address::pageBytes);
                 Paging::guardThen(inPage, (Bytes::from(a.snd, values).read(code), (m, x.push(EarlyRead(walks = a.fst, la = la, user = false, claimed = false, code = code, bytes = Bytes::from(a.snd, values)), missed))))
-            }
+            },
         }
     }
 }

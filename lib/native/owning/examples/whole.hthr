@@ -38,35 +38,50 @@ namespace Native {
     namespace Owning {
         namespace Whole {
             // # The program
+
             fn code_in({ A: Sort }, o: Option<A>, h: o.IsSome()) → A {
                 match o generalizing (h) {
                     None => false_elim(h),
-                    Some(a) => a
+                    Some(a) => a,
                 }
             }
 
-            fn exchange_is → Native::Routine { Native::Routine::mk(0, [ref_ty(false), ref_ty(false), all()], [[all()]]) }
+            fn exchange_is → Native::Routine {
+                Native::Routine::mk(0, [ref_ty(false), ref_ty(false), all()], [[all()]])
+            }
 
             fn back_is → Native::Routine { Native::Routine::mk(1, [ref_ty(false), ref_ty(false), all()], [[all()]]) }
 
             fn writes() → List<Places::Way> { [Places::Way::write, Places::Way::write] }
 
-            fn exchange() → Outlined::Written { Outlined::Written::mk(exchange_is, writes(), [], [], steps([Outlined::swap(0, 1, 2)], Raw::jump(0, [3]))) }
+            fn exchange() → Outlined::Written {
+                Outlined::Written::mk(exchange_is, writes(), [], [], steps([Outlined::swap(0, 1, 2)], Raw::jump(0, [3])))
+            }
 
-            fn and_back() → Outlined::Written { Outlined::Written::mk(back_is, writes(), [], [], steps(Outlined::lend2(2, 0, 1), Raw::block([all()], Raw::call(exchange_is, [4, 5, 3], [0]), steps([Outlined::after2(2, 6, 0, 1), Outlined::swap(0, 1, 7)], Raw::jump(0, [8]))))) }
+            fn and_back() → Outlined::Written {
+                Outlined::Written::mk(back_is, writes(), [], [], steps(Outlined::lend2(2, 0, 1), Raw::block([all()], Raw::call(exchange_is, [4, 5, 3], [0]), steps([Outlined::after2(2, 6, 0, 1), Outlined::swap(0, 1, 7)], Raw::jump(0, [8])))))
+            }
 
             theorem passes(): Outlined::says([exchange(), and_back()]) = Outlined::Verdict::fine { Refl() }
 
-            fn exchange_code() → Code(exchange_is.ways, Table::of_list(exchange_is.params)) { code_in(typed((exchange()).code)(_, _), ()) }
+            fn exchange_code() → Code(exchange_is.ways, Table::of_list(exchange_is.params)) {
+                code_in(typed(exchange().code)(_, _), ())
+            }
 
-            fn back_code() → Code(back_is.ways, Table::of_list(back_is.params)) { code_in(typed((and_back()).code)(_, _), ()) }
+            fn back_code() → Code(back_is.ways, Table::of_list(back_is.params)) {
+                code_in(typed(and_back().code)(_, _), ())
+            }
 
-            fn program() → Program { Program::with (Program::with (Program::empty, exchange_is, exchange_code()), back_is, back_code()) }
+            fn program() → Program {
+                Program::with (Program::with (Program::empty, exchange_is, exchange_code()), back_is, back_code())
+            }
 
             fn hows() → ℕ → List<Places::Way> { Outlined::hows_of([exchange(), and_back()]) }
 
             // The outline, with the two routines that are built in and a signature for each routine.
-            fn library() → List<Places::Short::Program> { (Outlined::add_all(hows(), [exchange(), and_back()])(Outlined::Library::mk(Places::Short::library0(), Outlined::Verdict::fine))).routines }
+            fn library() → List<Places::Short::Program> {
+                Outlined::add_all(hows(), [exchange(), and_back()])(Outlined::Library::mk(Places::Short::library0(), Outlined::Verdict::fine)).routines
+            }
 
             fn outlines() → ℕ → Places::Short::Program { Places::Short::table_of(library()) }
 
@@ -79,10 +94,10 @@ namespace Native {
                             0 => Refl(),
                             i + 1 => match i {
                                 0 => Refl(),
-                                _ + 1 => Refl()
-                            }
-                        }
-                    }
+                                _ + 1 => Refl(),
+                            },
+                        },
+                    },
                 }
             }
 
@@ -91,18 +106,37 @@ namespace Native {
                     0 => Refl(),
                     name + 1 => match name {
                         0 => Refl(),
-                        _ + 1 => Refl()
-                    }
+                        _ + 1 => Refl(),
+                    },
                 }
             }
 
             // # Each routine of the program
-            theorem carried(R: (f: Native::Routine) → Code(f.ways, Table::of_list(f.params)) → Sort, m, n: ℕ, vs, us: List<Ty>, qs, os: Ways, c: Code(qs, Table::of_list(vs)), e: m = n, a: vs = us, b: qs = os, here: R(Native::Routine::mk(m, vs, qs), c)): R(Native::Routine::mk(n, us, os), carry(λ(w: Ways) => Code(w, Table::of_list(us)), qs, os, b, carry(λ(a: List<Ty>) => Code(qs, Table::of_list(a)), vs, us, a, c))) {
+
+            theorem carried(
+                R: (f: Native::Routine) → Code(f.ways, Table::of_list(f.params)) → Sort, m, n: ℕ, vs, us: List<Ty>,
+                qs, os: Ways, c: Code(qs, Table::of_list(vs)),
+                e: m = n,
+                a: vs = us, b: qs = os,
+                here: R(Native::Routine::mk(m, vs, qs), c),
+            ):
+                R(Native::Routine::mk(n, us, os), carry(λ(w: Ways) => Code(w, Table::of_list(us)), qs, os, b, carry(λ(a: List<Ty>) => Code(qs, Table::of_list(a)), vs, us, a, c)))
+            {
                 J(λ(n: ℕ, _: m = n) => R(Native::Routine::mk(n, us, os), carry(λ(w: Ways) => Code(w, Table::of_list(us)), qs, os, b, carry(λ(a: List<Ty>) => Code(qs, Table::of_list(a)), vs, us, a, c))), J(λ(os: Ways, b: qs = os) => R(Native::Routine::mk(m, us, os), carry(λ(w: Ways) => Code(w, Table::of_list(us)), qs, os, b, carry(λ(a: List<Ty>) => Code(qs, Table::of_list(a)), vs, us, a, c))), J(λ(us: List<Ty>, a: vs = us) => R(Native::Routine::mk(m, us, qs), carry(λ(a: List<Ty>) => Code(qs, Table::of_list(a)), vs, us, a, c)), here, a), b), e)
             }
 
             // What is true of `c` as the code of `r`, and of all that `p` has, is true of all in `with (p, r, c)`.
-            theorem with_each(R: (f: Native::Routine) → Code(f.ways, Table::of_list(f.params)) → Sort, p: Program, r: Native::Routine, c: Code(r.ways, Table::of_list(r.params)), here: R(r, c), before: (f: Native::Routine) → (d: Code(f.ways, Table::of_list(f.params))) → p(f) = Some(d) → R(f, d)): (f: Native::Routine) → (d: Code(f.ways, Table::of_list(f.params))) → Program::with (p, r, c)(f) = Some(d) → R(f, d) {
+            theorem with_each(
+                R: (f: Native::Routine) → Code(f.ways, Table::of_list(f.params)) → Sort, p: Program, r: Native::Routine,
+                c: Code(r.ways, Table::of_list(r.params)),
+                here: R(r, c),
+                before: (f: Native::Routine) → (d: Code(f.ways, Table::of_list(f.params))) → p(f) = Some(d) → R(f, d),
+            ):
+                (f: Native::Routine)
+                    → (d: Code(f.ways, Table::of_list(f.params)))
+                    → Program::with (p, r, c)(f) = Some(d)
+                    → R(f, d)
+            {
                 λ f d => match f {
                     mk(n, us, os) => match r {
                         mk(m, vs, qs) => {
@@ -111,47 +145,54 @@ namespace Native {
                                 false => p(f),
                                 true => match moved(vs, us, qs, os, same_all(same_ty, vs)(us), same_all(same_all(same_ty), qs)(os), c) {
                                     None => p(f),
-                                    Some(c) => Some(c)
-                                }
+                                    Some(c) => Some(c),
+                                },
                             }) = Some(d) → R(f, d) := λ b => match b {
                                 false => λ _ => before(f, d),
                                 true => λ e => {
                                     let e := same_sound(m, n, e);
                                     let in_: (a: Option<(vs = us)>) → (b: Option<(qs = os)>) → (match moved(vs, us, qs, os, a, b, c) {
                                         None => p(f),
-                                        Some(c) => Some(c)
+                                        Some(c) => Some(c),
                                     }) = Some(d) → R(f, d) := λ a b => match a {
                                         None => before(f, d),
                                         Some(a) => match b {
                                             None => before(f, d),
                                             Some(b) => λ is_ => {
-                                                have there_: R(f, carry(λ(w: Ways) => Code(w, Table::of_list(us)), qs, os, b, carry(λ(a: List<Ty>) => Code(qs, Table::of_list(a)), vs, us, a, c))) := carried(R, m, n, vs, us, qs, os, c, e, a, b, here);
+                                                have there_: R(f, carry(λ(w: Ways) => Code(w, Table::of_list(us)), qs, os, b, carry(λ(a: List<Ty>) => Code(qs, Table::of_list(a)), vs, us, a, c))) :=
+                                                    carried(R, m, n, vs, us, qs, os, c, e, a, b, here);
                                                 Places::along(R(f), Option::some_inj(_, _, is_), there_)
-                                            }
-                                        }
+                                            },
+                                        },
                                     };
                                     in_(_, _)
-                                }
+                                },
                             };
                             go(_, Refl())
-                        }
-                    }
+                        },
+                    },
                 }
             }
 
             // The routine's outline is in the library, and it calls only routines of the program.
-            fn Has_outline(f: Native::Routine, c: Code(f.ways, Table::of_list(f.params))) → Sort { Outline::Covered_code(Outline::Has(program()), f.ways, Table::of_list(f.params), c) × ∃ b: Places::Code, ∃ ends: List<Option<Outline::Met>>, (Outline::routine(hows(), f, c) = Outline::Drawn::ok(b, ends)) × (Places::Short::routines(outlines())(Succ(Succ(f.name))) = Places::Routine::mk(hows()(f.name).len(), false, Places::Body::code(0, b))) }
+            fn Has_outline(f: Native::Routine, c: Code(f.ways, Table::of_list(f.params))) → Sort {
+                Outline::Covered_code(Outline::Has(program()), f.ways, Table::of_list(f.params), c) × ∃ b: Places::Code, ∃ ends: List<Option<Outline::Met>>, (Outline::routine(hows(), f, c) = Outline::Drawn::ok(b, ends)) × (Places::Short::routines(outlines())(Succ(Succ(f.name))) = Places::Routine::mk(hows()(f.name).len(), false, Places::Body::code(0, b)))
+            }
 
             theorem outlined(): Outline::Outlined_program(program(), Places::Short::routines(outlines()), hows()) {
                 let exchange_has: Has_outline(exchange_is, exchange_code()) := (((), ()), ⟨_, ⟨_, (Refl(), Refl())⟩⟩);
-                let back_has: Has_outline(back_is, back_code()) := (((), ((), ((), ((), ((), ((), ())))))), ⟨_, ⟨_, (Refl(), Refl())⟩⟩);
+                let back_has: Has_outline(back_is, back_code()) :=
+                    (((), ((), ((), ((), ((), ((), ())))))), ⟨_, ⟨_, (Refl(), Refl())⟩⟩);
                 Outline::Outlined_program::mk(Refl(), with_each(Has_outline, Program::with (Program::empty, exchange_is, exchange_code()), back_is, back_code(), back_has, with_each(Has_outline, Program::empty, exchange_is, exchange_code(), exchange_has, λ _ d no => Option::none_ne_some(d, no, _))))
             }
 
             // # A start
+
             // `x` is empty, and `y` is the list with a 7. So there are four places: the two owners, and the element
             // and the rest of the only node.
-            fn seven() → Thing { Thing::node(Thing::beside(Thing::word(64, BitVec::ofNat(7)), Thing::beside(Thing::empty, Thing::end))) }
+            fn seven() → Thing {
+                Thing::node(Thing::beside(Thing::word(64, BitVec::ofNat(7)), Thing::beside(Thing::empty, Thing::end)))
+            }
 
             fn lists() → Thing { Thing::node(Thing::beside(Thing::empty, Thing::beside(seven(), Thing::end))) }
 
@@ -163,21 +204,23 @@ namespace Native {
                 first(e: c = [0]),
                 second(e: c = [1]),
                 element(e: c = [0, 1]),
-                rest(e: c = [1, 1])
+                rest(e: c = [1, 1]),
             }
 
             theorem which(c: Places::Path): Which(c) {
                 match c {
                     [] => Which::whole(Refl()),
                     [i, ..c] with (ih) => {
-                        let further: (d: Places::Path) → c = d → find([i, ..d])(lists()) = None → Which([i, ..c]) := λ d e none_ => Which::gone(Places::mapped(λ(c: Places::Path) => find([i, ..c])(lists()), e).trans(none_));
+                        let further: (d: Places::Path) → c = d → find([i, ..d])(lists()) = None → Which([i, ..c]) :=
+                            λ d e none_ => Which::gone(Places::mapped(λ(c: Places::Path) => find([i, ..c])(lists()), e).trans(none_));
                         match ih {
                             whole(e) => match i {
                                 0 => Which::first(Places::mapped(λ(c: Places::Path) => [0, ..c], e)),
                                 i + 1 => match i {
                                     0 => Which::second(Places::mapped(λ(c: Places::Path) => [1, ..c], e)),
-                                    i + 1 => Which::gone(Places::mapped(λ(c: Places::Path) => find([Succ(Succ(i)), ..c])(lists()), e))
-                                }
+                                    i + 1 =>
+                                        Which::gone(Places::mapped(λ(c: Places::Path) => find([Succ(Succ(i)), ..c])(lists()), e)),
+                                },
                             },
                             gone(e) => Which::gone(Places::mapped(λ(m: Option<Thing>) => m.bind(λ t => go(t, i)), e)),
                             first(e) => further([0], e, Refl()),
@@ -185,45 +228,51 @@ namespace Native {
                                 0 => Which::element(Places::mapped(λ(c: Places::Path) => [0, ..c], e)),
                                 i + 1 => match i {
                                     0 => Which::rest(Places::mapped(λ(c: Places::Path) => [1, ..c], e)),
-                                    i + 1 => Which::gone(Places::mapped(λ(c: Places::Path) => find([Succ(Succ(i)), ..c])(lists()), e))
-                                }
+                                    i + 1 =>
+                                        Which::gone(Places::mapped(λ(c: Places::Path) => find([Succ(Succ(i)), ..c])(lists()), e)),
+                                },
                             },
                             element(e) => further([0, 1], e, Refl()),
-                            rest(e) => further([1, 1], e, Refl())
+                            rest(e) => further([1, 1], e, Refl()),
                         }
-                    }
+                    },
                 }
             }
 
             fn is_none(v: Places::Cell) → Bool {
                 match v {
                     none => true,
-                    _ => false
+                    _ => false,
                 }
             }
 
-            theorem at_each(P: Places::Path → Sort, x: P([0]), y: P([1]), element: P([0, 1]), rest: P([1, 1])): (c: Places::Path) → Places::There(t(), c) → P(c) {
+            theorem at_each(
+                P: Places::Path → Sort,
+                x: P([0]), y: P([1]), element: P([0, 1]), rest: P([1, 1]),
+            ): (c: Places::Path) → Places::There(t(), c) → P(c) {
                 λ c there_ => match which(c) {
                     whole(e) => false_elim(there_(Places::mapped(t(), e))),
                     gone(e) => false_elim(there_(match c {
                         [] => Refl(),
-                        [_, .._] => Places::mapped(cell_if, e)
+                        [_, .._] => Places::mapped(cell_if, e),
                     })),
                     first(e) => Places::along(P, e, x),
                     second(e) => Places::along(P, e, y),
                     element(e) => Places::along(P, e, element),
-                    rest(e) => Places::along(P, e, rest)
+                    rest(e) => Places::along(P, e, rest),
                 }
             }
 
-            theorem there_as(v, w: Places::Cell, e: v = w, some: is_none(w) = false): v = Places::Cell::none → Empty { λ no => impossible_ft(Eq::trans(some, Places::mapped(is_none, e).symm.trans(Places::mapped(is_none, no)))) }
+            theorem there_as(v, w: Places::Cell, e: v = w, some: is_none(w) = false): v = Places::Cell::none → Empty {
+                λ no => impossible_ft(Eq::trans(some, Places::mapped(is_none, e).symm.trans(Places::mapped(is_none, no))))
+            }
 
             // No cell holds a reference.
             fn plain(v: Places::Cell) → Bool {
                 match v {
                     ref(_) => false,
                     part(_, _, _) => false,
-                    _ => true
+                    _ => true,
                 }
             }
 
@@ -232,11 +281,12 @@ namespace Native {
                     true => {
                         let on: (v: Places::Cell) → is_none(v) → plain(v) := λ v => match v {
                             none => λ _ => Refl(),
-                            _ => λ no => impossible_ft(no)
+                            _ => λ no => impossible_ft(no),
                         };
                         on(_, e)
                     },
-                    false => at_each(λ(c: Places::Path) => plain(t()(c)), Refl(), Refl(), Refl(), Refl())(c, λ no => impossible_ft(e.trans(Places::mapped(is_none, no))))
+                    false =>
+                        at_each(λ(c: Places::Path) => plain(t()(c)), Refl(), Refl(), Refl(), Refl())(c, λ no => impossible_ft(e.trans(Places::mapped(is_none, no)))),
                 }
             }
 
@@ -244,19 +294,23 @@ namespace Native {
                 match v {
                     ref(_) => λ no _ => impossible_ft(no),
                     part(_, _, _) => λ no _ => impossible_ft(no),
-                    _ => λ _ no => no
+                    _ => λ _ no => no,
                 }
             }
 
-            theorem plain_leads(at_: Places::Path → Places::Adr, v: Places::Cell, w: Places::Word): plain(v) → Places::Leads(t(), at_, v, w) {
+            theorem plain_leads(
+                at_: Places::Path → Places::Adr, v: Places::Cell, w: Places::Word,
+            ): plain(v) → Places::Leads(t(), at_, v, w) {
                 match v {
                     ref(_) => λ no => impossible_ft(no),
                     part(_, _, _) => λ no => impossible_ft(no),
-                    _ => λ _ => ()
+                    _ => λ _ => (),
                 }
             }
 
-            theorem plain_sits(v: Places::Cell, h: plain(v)): Places::Sits(v) { λ _ _ _ e _ _ => impossible_ft(Places::mapped(plain, e).symm.trans(h)) }
+            theorem plain_sits(v: Places::Cell, h: plain(v)): Places::Sits(v) {
+                λ _ _ _ e _ _ => impossible_ft(Places::mapped(plain, e).symm.trans(h))
+            }
 
             // The owners are blocks 0 and 1, and the node is block 2.
             fn lies_at(c: Places::Path) → Places::Adr {
@@ -264,53 +318,61 @@ namespace Native {
                     [] => Places::Adr::mk(0, 0),
                     [i, ..c] => match c {
                         [] => Places::Adr::mk(i, 0),
-                        [_, .._] => Places::Adr::mk(2, i)
-                    }
+                        [_, .._] => Places::Adr::mk(2, i),
+                    },
                 }
             }
 
             fn memory() → Places::Memory {
-                Places::Memory::mk(λ b => ! leb(3, b), λ a => match a.block {
-                    0 => Places::Word::num(0),
-                    b + 1 => match b {
-                        0 => Places::Word::adr(Places::Adr::mk(2, 0)),
-                        _ + 1 => match a.index {
-                            0 => Places::Word::num(7),
-                            _ + 1 => Places::Word::num(0)
-                        }
-                    }
-                }, ⟨3, λ b le => Places::mapped(Bool::not, leb_true(3, b, le))⟩)
+                Places::Memory::mk(
+                    λ b => ! leb(3, b),
+                    λ a => match a.block {
+                        0 => Places::Word::num(0),
+                        b + 1 => match b {
+                            0 => Places::Word::adr(Places::Adr::mk(2, 0)),
+                            _ + 1 => match a.index {
+                                0 => Places::Word::num(7),
+                                _ + 1 => Places::Word::num(0),
+                            },
+                        },
+                    },
+                    ⟨3, λ b le => Places::mapped(Bool::not, leb_true(3, b, le))⟩,
+                )
             }
 
-            fn machine() → Places::Machine { Places::Machine::mk(λ _ => Places::Word::num(0), λ j => Places::Adr::mk(j, 0), memory()) }
+            fn machine() → Places::Machine {
+                Places::Machine::mk(λ _ => Places::Word::num(0), λ j => Places::Adr::mk(j, 0), memory())
+            }
 
             fn begin() → Places::State { Places::State::mk(λ _ => Places::Cell::num(0), t()) }
 
             fn number_in(v: Places::Cell) → Places::Word {
                 match v {
                     num(n) => Places::Word::num(n),
-                    _ => Places::Word::num(0)
+                    _ => Places::Word::num(0),
                 }
             }
 
             fn is_node(v: Places::Cell) → Bool {
                 match v {
                     node(_) => true,
-                    _ => false
+                    _ => false,
                 }
             }
 
             fn last_in(v: Places::Cell) → ℕ {
                 match v {
                     node(n) => n,
-                    _ => 0
+                    _ => 0,
                 }
             }
 
             // Each of the four addresses has another number.
             fn number_of(a: Places::Adr) → ℕ { a.block + a.block + a.index }
 
-            theorem differ(a, b: Places::Adr, no: same(number_of(a), number_of(b)) = false, e: a = b): Empty { impossible_tf(same_self(number_of(b)).symm.trans(Eq::trans(Places::mapped(λ(x: Places::Adr) => same(number_of(x), number_of(b)), e), no))) }
+            theorem differ(a, b: Places::Adr, no: same(number_of(a), number_of(b)) = false, e: a = b): Empty {
+                impossible_tf(same_self(number_of(b)).symm.trans(Eq::trans(Places::mapped(λ(x: Places::Adr) => same(number_of(x), number_of(b)), e), no)))
+            }
 
             // A place below another one: `up` of `Lies`, for each place.
             fn Up_from(p: Places::Path) → Sort {
@@ -318,8 +380,9 @@ namespace Native {
                     [] => Unit,
                     [i, ..p] => match p {
                         [] => Unit,
-                        [j, ..c] => (∃ n: ℕ, (t()([j, ..c]) = Places::Cell::node(n)) × (i <= n)) ∨ ((c = []) × (t()([j]) = Places::Cell::none)) × (j < 2)
-                    }
+                        [j, ..c] =>
+                            (∃ n: ℕ, (t()([j, ..c]) = Places::Cell::node(n)) × (i <= n)) ∨ ((c = []) × (t()([j]) = Places::Cell::none)) × (j < 2),
+                    },
                 }
             }
 
@@ -328,43 +391,66 @@ namespace Native {
                     [] => Unit,
                     [j, ..p] => match p {
                         [] => j < 2,
-                        [_, .._] => Unit
-                    }
+                        [_, .._] => Unit,
+                    },
                 }
             }
 
             theorem past_one(i: ℕ, le: Succ(Succ(i)) <= 1): Empty { by omega }
 
-            theorem nodes(P: Places::Path → ℕ → Sort, y: P([1], 1)): (c: Places::Path) → (n: ℕ) → t()(c) = Places::Cell::node(n) → P(c, n) {
+            theorem nodes(P: Places::Path → ℕ → Sort, y: P([1], 1)):
+                (c: Places::Path) → (n: ℕ) → t()(c) = Places::Cell::node(n) → P(c, n)
+            {
                 λ c n e => {
-                    let no: (d: Places::Path) → is_node(t()(d)) = false → t()(d) = Places::Cell::node(n) → P(d, n) := λ d leaf e => impossible_tf(Places::mapped(is_node, e).symm.trans(leaf));
+                    let no: (d: Places::Path) → is_node(t()(d)) = false → t()(d) = Places::Cell::node(n) → P(d, n) :=
+                        λ d leaf e => impossible_tf(Places::mapped(is_node, e).symm.trans(leaf));
                     at_each(λ(d: Places::Path) => t()(d) = Places::Cell::node(n) → P(d, n), no([0], Refl()), λ e => Places::along(P([1]), Places::mapped(last_in, e), y), no([0, 1], Refl()), no([1, 1], Refl()))(c, there_as(_, _, e, Refl()), e)
                 }
             }
 
-            theorem numbers(c: Places::Path, n: ℕ, e: t()(c) = Places::Cell::num(n)): memory().at(lies_at(c)) = Places::Word::num(n) {
-                let word: (d: Places::Path) → memory().at(lies_at(d)) = number_in(t()(d)) → t()(d) = Places::Cell::num(n) → memory().at(lies_at(d)) = Places::Word::num(n) := λ d is_ e => is_.trans(Places::mapped(number_in, e));
+            theorem numbers(
+                c: Places::Path, n: ℕ,
+                e: t()(c) = Places::Cell::num(n),
+            ): memory().at(lies_at(c)) = Places::Word::num(n) {
+                let word: (d: Places::Path) → memory().at(lies_at(d)) = number_in(t()(d)) → t()(d) = Places::Cell::num(n) → memory().at(lies_at(d)) = Places::Word::num(n) :=
+                    λ d is_ e => is_.trans(Places::mapped(number_in, e));
                 at_each(λ(d: Places::Path) => t()(d) = Places::Cell::num(n) → memory().at(lies_at(d)) = Places::Word::num(n), word([0], Refl()), λ e => impossible_tf(Places::mapped(is_node, e)), word([0, 1], Refl()), word([1, 1], Refl()))(c, there_as(_, _, e, Refl()), e)
             }
 
-            fn Same_place(fixed: ℕ → Bool, c, d: Places::Path) → Sort { lies_at(c) = lies_at(d) → c = d ∨ Places::Both_fixed(fixed, c, d) }
+            fn Same_place(fixed: ℕ → Bool, c, d: Places::Path) → Sort {
+                lies_at(c) = lies_at(d) → c = d ∨ Places::Both_fixed(fixed, c, d)
+            }
 
-            theorem four_apart(fixed: ℕ → Bool): (c: Places::Path) → Places::There(t(), c) → (d: Places::Path) → Places::There(t(), d) → Same_place(fixed, c, d) {
+            theorem four_apart(fixed: ℕ → Bool):
+                (c: Places::Path)
+                    → Places::There(t(), c)
+                    → (d: Places::Path)
+                    → Places::There(t(), d)
+                    → Same_place(fixed, c, d)
+            {
                 let Same := Same_place(fixed);
-                let off: (c, d: Places::Path) → same(number_of(lies_at(c)), number_of(lies_at(d))) = false → Same(c, d) := λ c d no e => false_elim(differ(_, _, no, e));
+                let off: (c, d: Places::Path) → same(number_of(lies_at(c)), number_of(lies_at(d))) = false → Same(c, d) :=
+                    λ c d no e => false_elim(differ(_, _, no, e));
                 at_each(λ(c: Places::Path) => (d: Places::Path) → Places::There(t(), d) → Same(c, d), at_each(Same([0]), λ _ => Inl(Refl()), off([0], [1], Refl()), off([0], [0, 1], Refl()), off([0], [1, 1], Refl())), at_each(Same([1]), off([1], [0], Refl()), λ _ => Inl(Refl()), off([1], [0, 1], Refl()), off([1], [1, 1], Refl())), at_each(Same([0, 1]), off([0, 1], [0], Refl()), off([0, 1], [1], Refl()), λ _ => Inl(Refl()), off([0, 1], [1, 1], Refl())), at_each(Same([1, 1]), off([1, 1], [0], Refl()), off([1, 1], [1], Refl()), off([1, 1], [0, 1], Refl()), λ _ => Inl(Refl())))
             }
 
             // In the block of the node there is only what belongs to it.
-            theorem own_block(fixed: ℕ → Bool): (d: Places::Path) → Places::There(t(), d) → lies_at(d).block = 2 → (∃ i: ℕ, d = [i, ..[1]]) ∨ Places::Both_fixed(fixed, [1], d) { at_each(λ(d: Places::Path) => lies_at(d).block = 2 → (∃ i: ℕ, d = [i, ..[1]]) ∨ Places::Both_fixed(fixed, [1], d), λ e => impossible_ft(Places::mapped(λ(n: ℕ) => same(n, 2), e)), λ e => impossible_ft(Places::mapped(λ(n: ℕ) => same(n, 2), e)), λ _ => Inl(⟨0, Refl()⟩), λ _ => Inl(⟨1, Refl()⟩)) }
+            theorem own_block(fixed: ℕ → Bool):
+                (d: Places::Path)
+                    → Places::There(t(), d)
+                    → lies_at(d).block = 2
+                    → (∃ i: ℕ, d = [i, ..[1]]) ∨ Places::Both_fixed(fixed, [1], d)
+            {
+                at_each(λ(d: Places::Path) => lies_at(d).block = 2 → (∃ i: ℕ, d = [i, ..[1]]) ∨ Places::Both_fixed(fixed, [1], d), λ e => impossible_ft(Places::mapped(λ(n: ℕ) => same(n, 2), e)), λ e => impossible_ft(Places::mapped(λ(n: ℕ) => same(n, 2), e)), λ _ => Inl(⟨0, Refl()⟩), λ _ => Inl(⟨1, Refl()⟩))
+            }
 
             theorem two_cells(i: ℕ, le: i <= 1): Places::There(t(), [i, ..[1]]) {
                 match i {
                     0 => there_as(_, _, Refl(), Refl()),
                     i + 1 => match i {
                         0 => there_as(_, _, Refl(), Refl()),
-                        i + 1 => false_elim(past_one(i, le))
-                    }
+                        i + 1 => false_elim(past_one(i, le)),
+                    },
                 }
             }
 
@@ -378,10 +464,12 @@ namespace Native {
             }
 
             // Whatever a table says is true here, since nothing holds a reference.
-            theorem true_there(fixed: ℕ → Bool, f: Places::Facts): Places::World(2, Places::Start::mk(begin(), fixed), f, begin(), machine(), lies_at) {
+            theorem true_there(fixed: ℕ → Bool, f: Places::Facts):
+                Places::World(2, Places::Start::mk(begin(), fixed), f, begin(), machine(), lies_at)
+            {
                 let nothing: (x: Places::Name) → (p: Places::Path) → Places::Holds(begin(), x, p) → Empty := λ x p => match x {
                     reg(_) => λ no => no,
-                    root(_) => λ h => plain_points(_, p, all_plain(h.witness), h.proof.snd)
+                    root(_) => λ h => plain_points(_, p, all_plain(h.witness), h.proof.snd),
                 };
                 Places::World::mk(they_lie(fixed), λ _ _ _ _ => Refl(), λ _ _ => Refl(), λ _ there_ => there_, λ _ => plain_sits(_, Refl()), λ _ _ e => Places::mapped(number_in, e), λ _ _ => (), λ _ c _ _ => plain_leads(lies_at, _, _, all_plain(c)), λ x _ p _ h _ => false_elim(nothing(x, p, h)), λ _ _ c _ p _ _ _ _ _ h _ => false_elim(plain_points(_, p, all_plain(c), h)), λ x p h => false_elim(nothing(x, p, h)), λ _ _ no => impossible_ft(Places::mapped(is_none, no)))
             }
@@ -389,7 +477,7 @@ namespace Native {
             theorem owns_all(n: ℕ): Places::Owned(n, begin()) {
                 λ x p => match x {
                     reg(_) => λ no => false_elim(no),
-                    root(_) => λ h => false_elim(plain_points(_, p, all_plain(h.witness), h.proof.snd))
+                    root(_) => λ h => false_elim(plain_points(_, p, all_plain(h.witness), h.proof.snd)),
                 }
             }
 
@@ -397,12 +485,8 @@ namespace Native {
             fn lent() → Vals(back_is.params) { (Some([0]), (Some([1]), (lists(), ()))) }
 
             theorem begins(): Outline::Begins(back_is.params, lent(), begin()) {
-                Outline::Begins::mk(λ i v h k => match i {
-                    0 => {
-                        rw(-Option::some_inj(_, _, h)) in k;
-                        false_elim(k)
-                    },
-                    i + 1 => match i {
+                Outline::Begins::mk(
+                    λ i v h k => match i {
                         0 => {
                             rw(-Option::some_inj(_, _, h)) in k;
                             false_elim(k)
@@ -412,28 +496,51 @@ namespace Native {
                                 rw(-Option::some_inj(_, _, h)) in k;
                                 false_elim(k)
                             },
-                            _ + 1 => Option::none_ne_some(v, h, _)
-                        }
-                    }
-                }, ((Refl(), there_as(_, _, Refl(), Refl())), ((Refl(), there_as(_, _, Refl(), Refl())), ())), λ o e c => {
-                    rw(-Option::some_inj(_, _, e));
-                    Refl()
-                })
+                            i + 1 => match i {
+                                0 => {
+                                    rw(-Option::some_inj(_, _, h)) in k;
+                                    false_elim(k)
+                                },
+                                _ + 1 => Option::none_ne_some(v, h, _),
+                            },
+                        },
+                    },
+                    ((Refl(), there_as(_, _, Refl(), Refl())), ((Refl(), there_as(_, _, Refl(), Refl())), ())),
+                    λ o e c => {
+                        rw(-Option::some_inj(_, _, e));
+                        Refl()
+                    },
+                )
             }
 
             // # The run
+
             // The first exchange happens in the routine that is called, and the second one here. So the lists are as
             // they were.
             fn crossed() → Thing { Thing::node(Thing::beside(seven(), Thing::beside(Thing::empty, Thing::end))) }
 
-            theorem in_(o, x: Thing, j: ℕ, P: Thing → Sort, there_: thing_at(o, Some([j])) = Some(x), h: P(x)): Is(o, Some([j]), P) { (λ e => Places::one_some(j, Option::some_inj(_, _, e)), ⟨x, (there_, h)⟩) }
+            theorem in_(
+                o, x: Thing, j: ℕ, P: Thing → Sort,
+                there_: thing_at(o, Some([j])) = Some(x),
+                h: P(x),
+            ): Is(o, Some([j]), P) {
+                (λ e => Places::one_some(j, Option::some_inj(_, _, e)), ⟨x, (there_, h)⟩)
+            }
 
-            theorem exchanges(): RunsTo(program(), 1)(exchange_is, lent(), Inl((crossed(), ()))) { ((in_(lists(), _, 0, Pointer, Refl(), ()), in_(lists(), _, 1, Pointer, Refl(), ())), Refl()) }
+            theorem exchanges(): RunsTo(program(), 1)(exchange_is, lent(), Inl((crossed(), ()))) {
+                ((in_(lists(), _, 0, Pointer, Refl(), ()), in_(lists(), _, 1, Pointer, Refl(), ())), Refl())
+            }
 
-            theorem runs(): RunsTo(program(), 2)(back_is, lent(), Inl((lists(), ()))) { ((in_(lists(), _, 0, _, Refl(), ((), ())), (in_(lists(), _, 1, _, Refl(), ((), ((), ((), ())))), ())), ((), ((), ⟨Inl((crossed(), ())), (⟨Inl((crossed(), ())), (exchanges, Refl())⟩, (((((), in_(lists(), _, 0, _, Refl(), Refl())), (((), ((), ())), λ no => impossible_ft(no))), ((((), in_(lists(), _, 1, _, Refl(), Refl())), ((), λ no => impossible_ft(no))), ())), ((in_(crossed(), _, 0, Pointer, Refl(), ()), in_(crossed(), _, 1, Pointer, Refl(), ())), Refl())))⟩))) }
+            theorem runs(): RunsTo(program(), 2)(back_is, lent(), Inl((lists(), ()))) {
+                ((in_(lists(), _, 0, _, Refl(), ((), ())), (in_(lists(), _, 1, _, Refl(), ((), ((), ((), ())))), ())), ((), ((), ⟨Inl((crossed(), ())), (⟨Inl((crossed(), ())), (exchanges, Refl())⟩, (((((), in_(lists(), _, 0, _, Refl(), Refl())), (((), ((), ())), λ no => impossible_ft(no))), ((((), in_(lists(), _, 1, _, Refl(), Refl())), ((), λ no => impossible_ft(no))), ())), ((in_(crossed(), _, 0, Pointer, Refl(), ()), in_(crossed(), _, 1, Pointer, Refl(), ())), Refl())))⟩)))
+            }
 
             // And so it does on the machine.
-            theorem runs_there(): Outline::Runs_there(outlines(), 2, back_is, lent(), Inl((lists(), ())), begin(), machine(), lies_at) { Outline::passes_so_runs(program(), outlines(), hows(), outlined, signed, all_pass, 1, back_is, (), lent(), Inl((lists(), ())), runs, begin(), begins, machine(), lies_at, true_there(_, _), owns_all(_)) }
+            theorem runs_there():
+                Outline::Runs_there(outlines(), 2, back_is, lent(), Inl((lists(), ())), begin(), machine(), lies_at)
+            {
+                Outline::passes_so_runs(program(), outlines(), hows(), outlined, signed, all_pass, 1, back_is, (), lent(), Inl((lists(), ())), runs, begin(), begins, machine(), lies_at, true_there(_, _), owns_all(_))
+            }
         }
     }
 }

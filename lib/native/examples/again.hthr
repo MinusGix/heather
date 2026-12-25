@@ -15,7 +15,9 @@ fn places(free: u32, sum: u64) → u64 decreases free.toNat() {
     if some: free != 0 {
         let less := free & (free - 1);
         places(less, places(less, sum + 1))
-    } else { sum }
+    } else {
+        sum
+    }
 }
 
 fn places::native → Native(places) { by read }

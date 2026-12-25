@@ -6,7 +6,7 @@ import std::num::nat;
 fn choose<A>(b: Bool, yes, no: A) → A {
     match b {
         true => yes,
-        false => no
+        false => no,
     }
 }
 
@@ -21,14 +21,14 @@ fn data_same(n, m: Nat) → Bool { same(n, m) }
 fn List::len<A>(xs: List<A>) → Nat {
     match xs {
         Nil => 0,
-        Cons(_, t) with (ih) => Succ(ih)
+        Cons(_, t) with (ih) => Succ(ih),
     }
 }
 
 fn List::map<A, B>(xs: List<A>, f: A → B) → List<B> {
     match xs {
         Nil => Nil,
-        Cons(x, t) with (ih) => Cons(f(x), ih)
+        Cons(x, t) with (ih) => Cons(f(x), ih),
     }
 }
 
@@ -49,7 +49,7 @@ fn List::find<A>(xs: List<A>, p: A → Bool) → Option<A> {
 fn member(xs: List<Nat>, k: Nat) → Bool {
     match xs {
         Nil => false,
-        Cons(x, t) with (ih) => either(same(x, k), ih)
+        Cons(x, t) with (ih) => either(same(x, k), ih),
     }
 }
 
@@ -62,7 +62,9 @@ theorem data_trans<A>(x, y, z: A, h: x == y, g: y == z): x == z {
     h
 }
 
-theorem binary<A, B, C>(op: A → B → C, x, y: A, a, b: B, h: x == y, k: a == b): op(x, a) == op(y, b) { cong(|v: A| op(v, a), x, y, h).trans(cong(op(y), a, b, k)) }
+theorem binary<A, B, C>(op: A → B → C, x, y: A, a, b: B, h: x == y, k: a == b): op(x, a) == op(y, b) {
+    cong(|v: A| op(v, a), x, y, h).trans(cong(op(y), a, b, k))
+}
 
 fn split_onto<A>(cut: Bool, x: A, pieces: List<List<A>>) → List<List<A>> {
     choose(cut, Cons(Nil, pieces), match pieces {
@@ -80,7 +82,7 @@ fn List::get<A>(xs: List<A>, i: Nat) → Option<A> {
         Nil => None,
         Cons(x, t) with (ih) => match i {
             Zero => Some(x),
-            Succ(j) => ih(j)
+            Succ(j) => ih(j),
         },
     }
 }
@@ -88,13 +90,15 @@ fn List::get<A>(xs: List<A>, i: Nat) → Option<A> {
 theorem data_same_self(n: Nat): same(n, n) == true {
     match n {
         Zero => Refl(),
-        Succ(k) with (ih) => ih
+        Succ(k) with (ih) => ih,
     }
 }
 
 fn DataTruth(b: Bool) → Sort { Truth(b) }
 
-theorem impossible<A>(h: false == true): A { ElimEmpty(|e: Empty| A, J(|b: Bool, p: false == b| Truth(b) → Empty, |e: Empty| e, h)(Triv)) }
+theorem impossible<A>(h: false == true): A {
+    ElimEmpty(|e: Empty| A, J(|b: Bool, p: false == b| Truth(b) → Empty, |e: Empty| e, h)(Triv))
+}
 
 theorem force_false(b: Bool): (b == true → Empty) → b == false {
     match b {

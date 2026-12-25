@@ -16,13 +16,17 @@ import x86::Std::Nat;
 import x86::Init::Basic::{ List::map };
 
 namespace CpuModel {
-    fn namesVendor(c: CpuModel) → Bool { beq(c.vendorLeaf().ebx, c.vendor.signature()) && beq(c.vendorLeaf().ecx.append(c.vendorLeaf().edx), c.vendor.signatureEnd()) }
+    fn namesVendor(c: CpuModel) → Bool {
+        beq(c.vendorLeaf().ebx, c.vendor.signature()) && beq(c.vendorLeaf().ecx.append(c.vendorLeaf().edx), c.vendor.signatureEnd())
+    }
 }
 
 namespace Feature {
     // Among Intel's cores, only those since Haswell and the small ones since Gracemont have all of
     // these.
-    fn recent → List<Feature> { [Feature::lzcnt, Feature::sse3, Feature::ssse3, Feature::sse41, Feature::sse42, Feature::popcnt, Feature::cmpxchg16b, Feature::lahf, Feature::movbe] }
+    fn recent → List<Feature> {
+        [Feature::lzcnt, Feature::sse3, Feature::ssse3, Feature::sse41, Feature::sse42, Feature::popcnt, Feature::cmpxchg16b, Feature::lahf, Feature::movbe]
+    }
 }
 
 namespace Vendor {
@@ -30,7 +34,7 @@ namespace Vendor {
     fn recent(x: Vendor) → List<Feature> {
         match x {
             intel => Feature::recent,
-            amd => [Feature::clflushopt, Feature::x87PointersZeroed, ..Feature::recent]
+            amd => [Feature::clflushopt, Feature::x87PointersZeroed, ..Feature::recent],
         }
     }
 
@@ -38,48 +42,68 @@ namespace Vendor {
     fn mark(x: Vendor) → Feature {
         match x {
             intel => Feature::lzcnt,
-            amd => Feature::clflushopt
+            amd => Feature::clflushopt,
         }
     }
 }
 
 namespace Feature {
-    fn retired → List<Feature> { [Feature::xop, Feature::lwp, Feature::tbm, Feature::amd3dNow, Feature::avx512pf, Feature::avx512er, Feature::avx512x4vnniw, Feature::avx512x4fmaps] }
+    fn retired → List<Feature> {
+        [Feature::xop, Feature::lwp, Feature::tbm, Feature::amd3dNow, Feature::avx512pf, Feature::avx512er, Feature::avx512x4vnniw, Feature::avx512x4fmaps]
+    }
 }
 
 namespace Vendor {
     // Features that only the other vendor has.
     fn foreign(x: Vendor) → List<Feature> {
         match x {
-            intel => [Feature::sse4a, Feature::misalignedSse, Feature::fma4, Feature::monitorx, Feature::clzero, Feature::rdpru, Feature::mcommit, Feature::avx512Bmm, Feature::svm, Feature::svmLock, Feature::skinit, Feature::invlpgb, Feature::snp, Feature::upperAddressIgnore],
-            amd => [Feature::hle, Feature::rtm, Feature::rtmAlwaysAborts, Feature::tsxLdtrk, Feature::sgx, Feature::ptwrite, Feature::waitpkg, Feature::keyLocker, Feature::enqcmd, Feature::uintr, Feature::amxTile, Feature::raoInt, Feature::userMsr, Feature::vmx, Feature::cetIbt]
+            intel =>
+                [Feature::sse4a, Feature::misalignedSse, Feature::fma4, Feature::monitorx, Feature::clzero, Feature::rdpru, Feature::mcommit, Feature::avx512Bmm, Feature::svm, Feature::svmLock, Feature::skinit, Feature::invlpgb, Feature::snp, Feature::upperAddressIgnore],
+            amd =>
+                [Feature::hle, Feature::rtm, Feature::rtmAlwaysAborts, Feature::tsxLdtrk, Feature::sgx, Feature::ptwrite, Feature::waitpkg, Feature::keyLocker, Feature::enqcmd, Feature::uintr, Feature::amxTile, Feature::raoInt, Feature::userMsr, Feature::vmx, Feature::cetIbt],
         }
     }
 }
 
 namespace Feature {
     // Reported by every processor. The model uses several without testing for them.
-    fn basic → List<Feature> { [Feature::fpu, Feature::debugExtensions, Feature::pse, Feature::tsc, Feature::msr, Feature::pae, Feature::cmpxchg8b, Feature::apic, Feature::globalPages, Feature::cmov, Feature::pat, Feature::clflush, Feature::mmx, Feature::fxsave, Feature::sse, Feature::sse2, Feature::syscall, Feature::longMode] }
+    fn basic → List<Feature> {
+        [Feature::fpu, Feature::debugExtensions, Feature::pse, Feature::tsc, Feature::msr, Feature::pae, Feature::cmpxchg8b, Feature::apic, Feature::globalPages, Feature::cmov, Feature::pat, Feature::clflush, Feature::mmx, Feature::fxsave, Feature::sse, Feature::sse2, Feature::syscall, Feature::longMode]
+    }
 
-    fn avx512Base → List<Feature> { [Feature::avx512f, Feature::avx512cd, Feature::avx512dq, Feature::avx512bw, Feature::avx512vl] }
+    fn avx512Base → List<Feature> {
+        [Feature::avx512f, Feature::avx512cd, Feature::avx512dq, Feature::avx512bw, Feature::avx512vl]
+    }
 
-    fn avx512Later → List<Feature> { [Feature::avx512ifma, Feature::avx512vbmi, Feature::avx512vbmi2, Feature::avx512vnni, Feature::avx512bitalg, Feature::avx512vpopcntdq, Feature::avx512bf16, Feature::avx512fp16] }
+    fn avx512Later → List<Feature> {
+        [Feature::avx512ifma, Feature::avx512vbmi, Feature::avx512vbmi2, Feature::avx512vnni, Feature::avx512bitalg, Feature::avx512vpopcntdq, Feature::avx512bf16, Feature::avx512fp16]
+    }
 
-    fn amxProducts → List<Feature> { [Feature::amxBf16, Feature::amxInt8, Feature::amxFp16, Feature::amxComplex, Feature::amxFp8, Feature::amxAvx512, Feature::amxMovrs] }
+    fn amxProducts → List<Feature> {
+        [Feature::amxBf16, Feature::amxInt8, Feature::amxFp16, Feature::amxComplex, Feature::amxFp8, Feature::amxAvx512, Feature::amxMovrs]
+    }
 
     // Any feature on the left comes with all those on the right. SDM 1 16.2, APX 3.1.4.3.
-    fn implied → List<List<Feature> × List<Feature>> { [([Feature::xsaveopt, Feature::xsavec, Feature::xsaves, Feature::avx], [Feature::xsave]), ([Feature::apx], [Feature::xsave, Feature::apxNciNddNf]), ([Feature::avx2, Feature::fma, Feature::f16c, Feature::sm3], [Feature::avx]), (amxProducts, [Feature::amxTile]), ([Feature::vaes], [Feature::avx2, Feature::aes]), ([Feature::vpclmulqdq], [Feature::avx, Feature::pclmulqdq]), ([Feature::avxVnni, Feature::avxIfma, Feature::avxVnniInt8, Feature::avxVnniInt16, Feature::avxNeConvert, Feature::sha512, Feature::sm4], [Feature::avx2]), ((avx512Base ++ avx512Later) ++ [Feature::avx512vp2intersect], [Feature::avx2, Feature::fma, Feature::f16c] ++ avx512Base), ([Feature::avx10], avx512Later ++ [Feature::vaes, Feature::vpclmulqdq, Feature::gfni])] }
+    fn implied → List<List<Feature> × List<Feature>> {
+        [([Feature::xsaveopt, Feature::xsavec, Feature::xsaves, Feature::avx], [Feature::xsave]), ([Feature::apx], [Feature::xsave, Feature::apxNciNddNf]), ([Feature::avx2, Feature::fma, Feature::f16c, Feature::sm3], [Feature::avx]), (amxProducts, [Feature::amxTile]), ([Feature::vaes], [Feature::avx2, Feature::aes]), ([Feature::vpclmulqdq], [Feature::avx, Feature::pclmulqdq]), ([Feature::avxVnni, Feature::avxIfma, Feature::avxVnniInt8, Feature::avxVnniInt16, Feature::avxNeConvert, Feature::sha512, Feature::sm4], [Feature::avx2]), ((avx512Base ++ avx512Later) ++ [Feature::avx512vp2intersect], [Feature::avx2, Feature::fma, Feature::f16c] ++ avx512Base), ([Feature::avx10], avx512Later ++ [Feature::vaes, Feature::vpclmulqdq, Feature::gfni])]
+    }
 
     // The `low` bits of a register, and all from `next` up.
-    fn span(leaf, subleaf: ℕ, reg: CpuidReg, low: List<ℕ>, next: ℕ) → List<Feature> { List::map(λ bit => Feature(leaf = leaf, subleaf = subleaf, reg = reg, bit = bit), low ++ List::range'(next, 32 - next)) }
+    fn span(leaf, subleaf: ℕ, reg: CpuidReg, low: List<ℕ>, next: ℕ) → List<Feature> {
+        List::map(λ bit => Feature(leaf = leaf, subleaf = subleaf, reg = reg, bit = bit), low ++ List::range'(next, 32 - next))
+    }
 
     // The reserved bits of the registers that announce instructions, less some that AMD sets.
-    fn unknown → List<Feature> { [span(1, 0, CpuidReg::ecx, [16], 32), span(1, 0, CpuidReg::edx, [10, 20, 30], 32), span(7, 0, CpuidReg::ebx, [22], 32), span(7, 0, CpuidReg::ecx, [15, 26], 32), span(7, 0, CpuidReg::edx, [0, 6, 7, 12, 17, 21], 32), span(7, 1, CpuidReg::eax, [9, 13, 14, 15, 16, 24, 25, 28, 29], 32), span(7, 1, CpuidReg::ebx, [2], 4), span(7, 1, CpuidReg::ecx, [2, 3, 4], 6), span(7, 1, CpuidReg::edx, [0, 1, 2, 3, 6, 7, 9, 11, 12, 13, 16, 20], 25), span(7, 2, CpuidReg::eax, [], 0), span(7, 2, CpuidReg::ebx, [], 0), span(7, 2, CpuidReg::ecx, [], 0), span(0x19, 0, CpuidReg::ebx, [1, 3], 5), span(0xD, 1, CpuidReg::eax, [], 5), span(0x1E, 1, CpuidReg::eax, [5, 6], 9), span(0x24, 1, CpuidReg::eax, [], 0), span(0x24, 1, CpuidReg::ecx, [0, 1], 3), span(0x24, 1, CpuidReg::edx, [], 0), span(0x29, 0, CpuidReg::ebx, [], 1), span(0x80000001, 0, CpuidReg::ecx, [14, 18, 19, 20, 25], 32), span(0x80000008, 0, CpuidReg::ebx, [22], 32), span(0x80000001, 0, CpuidReg::edx, [10, 18, 19, 21, 28], 32), span(0x80000021, 0, CpuidReg::eax, [25, 26], 32), span(0x80000021, 0, CpuidReg::edx, [], 0), span(0x80000025, 0, CpuidReg::edx, [], 0)].flatten() }
+    fn unknown → List<Feature> {
+        [span(1, 0, CpuidReg::ecx, [16], 32), span(1, 0, CpuidReg::edx, [10, 20, 30], 32), span(7, 0, CpuidReg::ebx, [22], 32), span(7, 0, CpuidReg::ecx, [15, 26], 32), span(7, 0, CpuidReg::edx, [0, 6, 7, 12, 17, 21], 32), span(7, 1, CpuidReg::eax, [9, 13, 14, 15, 16, 24, 25, 28, 29], 32), span(7, 1, CpuidReg::ebx, [2], 4), span(7, 1, CpuidReg::ecx, [2, 3, 4], 6), span(7, 1, CpuidReg::edx, [0, 1, 2, 3, 6, 7, 9, 11, 12, 13, 16, 20], 25), span(7, 2, CpuidReg::eax, [], 0), span(7, 2, CpuidReg::ebx, [], 0), span(7, 2, CpuidReg::ecx, [], 0), span(0x19, 0, CpuidReg::ebx, [1, 3], 5), span(0xD, 1, CpuidReg::eax, [], 5), span(0x1E, 1, CpuidReg::eax, [5, 6], 9), span(0x24, 1, CpuidReg::eax, [], 0), span(0x24, 1, CpuidReg::ecx, [0, 1], 3), span(0x24, 1, CpuidReg::edx, [], 0), span(0x29, 0, CpuidReg::ebx, [], 1), span(0x80000001, 0, CpuidReg::ecx, [14, 18, 19, 20, 25], 32), span(0x80000008, 0, CpuidReg::ebx, [22], 32), span(0x80000001, 0, CpuidReg::edx, [10, 18, 19, 21, 28], 32), span(0x80000021, 0, CpuidReg::eax, [25, 26], 32), span(0x80000021, 0, CpuidReg::edx, [], 0), span(0x80000025, 0, CpuidReg::edx, [], 0)].flatten()
+    }
 }
 
 namespace CpuModel {
     // No later leaf, or subleaf of leaf 7 or 24H, is reported: it could announce instructions.
-    fn leavesKnown(c: CpuModel) → Bool { ble(c.lastLeaf(0), 0x29) && ble(c.cpuid(7, 0).eax.toNat(), 2) && ble(c.cpuid(0x24, 0).eax.toNat(), 1) && ble(c.lastLeaf(0x80000000), 0x80000028) }
+    fn leavesKnown(c: CpuModel) → Bool {
+        ble(c.lastLeaf(0), 0x29) && ble(c.cpuid(7, 0).eax.toNat(), 2) && ble(c.cpuid(0x24, 0).eax.toNat(), 1) && ble(c.lastLeaf(0x80000000), 0x80000028)
+    }
 
     // The lists of caches and of topology levels have ended by entry FFH, the highest level number.
     // It has type zero, and in leaves 0BH and 1FH also EAX and EBX of zero.
@@ -89,5 +113,7 @@ namespace CpuModel {
     }
 
     // The model covers the processor: it meets all of the above.
-    fn covered(c: CpuModel) → Bool { c.namesVendor() && c.vendor.recent().all(c.has()) && (c.reports(c.vendor.mark()) || c.reports(Feature::hypervisor)) && (! ((Feature::unknown ++ Feature::retired) ++ c.vendor.foreign()).any(c.has())) && Feature::basic.all(c.reports()) && c.listsEnd() && c.leavesKnown() && Feature::implied.all(λ x => (! x.fst.any(c.has())) || x.snd.all(c.has())) }
+    fn covered(c: CpuModel) → Bool {
+        c.namesVendor() && c.vendor.recent().all(c.has()) && (c.reports(c.vendor.mark()) || c.reports(Feature::hypervisor)) && (! ((Feature::unknown ++ Feature::retired) ++ c.vendor.foreign()).any(c.has())) && Feature::basic.all(c.reports()) && c.listsEnd() && c.leavesKnown() && Feature::implied.all(λ x => (! x.fst.any(c.has())) || x.snd.all(c.has()))
+    }
 }

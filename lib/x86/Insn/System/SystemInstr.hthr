@@ -43,14 +43,18 @@ import x86::Syntax::System;
 
 namespace CpuModel {
     // Six core counters, four northbridge, six cache, then the other northbridge ones. APM 3 RDPMC.
-    fn hasAmdCounter(c: CpuModel, i: ℕ) → Bool { if blt(i, 6) { blt(i, 4) || c.has(Feature::perfctrCore) } else if blt(i, 16) { c.has(if blt(i, 10) { Feature::northbridgeCounters } else { Feature::cacheCounters }) } else { blt(i, 12 + min(16, c.cpuid(0x80000022, 0).ebx.field(10, 6))) } }
+    fn hasAmdCounter(c: CpuModel, i: ℕ) → Bool {
+        if blt(i, 6) { blt(i, 4) || c.has(Feature::perfctrCore) } else if blt(i, 16) { c.has(if blt(i, 10) { Feature::northbridgeCounters } else { Feature::cacheCounters }) } else { blt(i, 12 + min(16, c.cpuid(0x80000022, 0).ebx.field(10, 6))) }
+    }
 }
 
 namespace SystemInstr {
     fn readTsc → Sem(Unit) { ReadWrite::writeEdxEax((<- TscMsr::tsc.read())) }
 
     // For user code the MSR that lists Intel's metrics is not consulted.
-    fn listsMetrics(index: Bits(32)) → Sem(Bool) { if bne(index, bv(0x20000000, 32)) || Regs::inUserMode((<- Sem::regs)) { Sem::pure(false) } else { PlatformMsr::hasMetrics } }
+    fn listsMetrics(index: Bits(32)) → Sem(Bool) {
+        if bne(index, bv(0x20000000, 32)) || Regs::inUserMode((<- Sem::regs)) { Sem::pure(false) } else { PlatformMsr::hasMetrics }
+    }
 
     // CPUID does not list Intel's metrics, kind 2000H, or say which of AMD's counters are hidden or
     // withheld by a hypervisor.
@@ -75,8 +79,9 @@ namespace RandomOp {
     fn result(n: ℕ, y: RandomOp, z: Option<Bits(64)>) → Sem(Bits(n)) {
         match (y, z) {
             (_, Some(v)) => Sem::pure(Bits::zext(n, v)),
-            (rdrand, None) => { if (<- Sem::quirk(Quirk::failedRdrandUndefined)) { Sem::pure((<- Sem::undefinedResult(ChipResult::failedRandom, n))([])) } else { Sem::pure(bv(0, n)) } },
-            (rdseed, None) => Sem::pure(bv(0, n))
+            (rdrand, None) =>
+                { if (<- Sem::quirk(Quirk::failedRdrandUndefined)) { Sem::pure((<- Sem::undefinedResult(ChipResult::failedRandom, n))([])) } else { Sem::pure(bv(0, n)) } },
+            (rdseed, None) => Sem::pure(bv(0, n)),
         }
     }
 }
@@ -96,7 +101,9 @@ namespace SystemInstr {
         if (<- Sem::showsIf(Choice::smswFreesUpperHalf, ! Regs::in64BitMode(r))) { Sem::pure(r.cr0.toBits().splice(16, (<- Sem::anyBits(16)))) } else { Sem::pure(r.cr0.toBits()) }
     }
 
-    fn writeTableRegister(a: Address, t: TableRegister) → Sem(Unit) { ReadWrite::storeInTwo(false, a, t.limit, Bits::zext(Regs::addressWidth((<- Sem::regs)).size().bits(), t.base)) }
+    fn writeTableRegister(a: Address, t: TableRegister) → Sem(Unit) {
+        ReadWrite::storeInTwo(false, a, t.limit, Bits::zext(Regs::addressWidth((<- Sem::regs)).size().bits(), t.base))
+    }
 
     fn userMsrIndex(index: RegImm(Size::b64)) → Sem(Bits(64)) {
         <- Fault::udIf(! Regs::userMsrsEnabled((<- Sem::regs)));
@@ -126,7 +133,8 @@ namespace SystemInstr {
 
     // VMware may show user code its clocks as counters from 10000H.
     fn requirePmc → Sem(Unit) {
-        let clock := (<- Sem::cpu).has(Feature::hypervisor) && beq((<- ReadWrite::readGpr(Size::b32, Gpr::rcx)) >> 2, bv(0x4000, 32));
+        let clock :=
+            (<- Sem::cpu).has(Feature::hypervisor) && beq((<- ReadWrite::readGpr(Size::b32, Gpr::rcx)) >> 2, bv(0x4000, 32));
         Sem::when(! (<- Sem::regs).cr4.pce, if clock { Fault::requireCpl0.maybe() } else { Fault::requireCpl0 })
     }
 
@@ -159,7 +167,8 @@ namespace SystemInstr {
                 let r <- Sem::regs;
                 <- Fault::udIf(r.cr4.tsd && bne(r.cpl, Segment::ring0));
                 let c <- Sem::cpu;
-                let beyond := c.reports(Feature::rdpru) && (c.addressLeaf().edx >> 16).ult((<- ReadWrite::readGpr(Size::b32, Gpr::rcx)));
+                let beyond :=
+                    c.reports(Feature::rdpru) && (c.addressLeaf().edx >> 16).ult((<- ReadWrite::readGpr(Size::b32, Gpr::rcx)));
                 <- ReadWrite::writeEdxEax((<- if beyond { Sem::pure(bv(0, 64)) } else { Sem::anyBits(64) }));
                 Sem::whenShown(Choice::rdpruSetsFlags, { Registers::setOnlyFlag(Flag::cf, (<- Sem::anyBool)) })
             },
@@ -211,7 +220,7 @@ namespace SystemInstr {
             rsm => {
                 <- Sem::whenShown(Choice::rsmChecksLevel, Fault::requireCpl0);
                 Fault::ud
-            }
+            },
         }
     }
 }

@@ -36,24 +36,38 @@ import x86::Syntax::System;
 import x86::Encode::Field::{ Field::vecReg, Field::vecRm };
 
 namespace Confidential {
-    fn keyLockerOp(code: ℕ, conditions: List<When>) → List<Operands> → List<Form> { Form::op(code, [When::mandatory(MandatoryPrefix::pF3), When::has(Feature::keyLocker), ..conditions]) }
+    fn keyLockerOp(code: ℕ, conditions: List<When>) → List<Operands> → List<Form> {
+        Form::op(code, [When::mandatory(MandatoryPrefix::pF3), When::has(Feature::keyLocker), ..conditions])
+    }
 
     // Under a hypervisor Intel may reject it.
     fn confidentialForms(x: Confidential) → List<Form> {
         match x {
-            encls => Form::op(0x0F01, [When::mandatory(MandatoryPrefix::np), When::modrm(0xCF), When::has(Feature::sgx)], []),
-            enclu => Form::op(0x0F01, [When::mandatory(MandatoryPrefix::np), When::modrm(0xD7), When::has(Feature::sgx)], []),
+            encls =>
+                Form::op(0x0F01, [When::mandatory(MandatoryPrefix::np), When::modrm(0xCF), When::has(Feature::sgx)], []),
+            enclu =>
+                Form::op(0x0F01, [When::mandatory(MandatoryPrefix::np), When::modrm(0xD7), When::has(Feature::sgx)], []),
             getsec => Form::op(0x0F37, [When::mandatory(MandatoryPrefix::np), When::has(Feature::smx)], []),
-            pconfig => Form::op(0x0F01, [When::mandatory(MandatoryPrefix::np), When::modrm(0xC5), When::has(Feature::pconfig)], []),
-            pbndkb => Form::op(0x0F01, [When::only64, When::mandatory(MandatoryPrefix::np), When::modrm(0xC7), When::has(Feature::pbndkb)], []),
-            tdcall => Form::op(0x0F01, [When::mandatory(MandatoryPrefix::p66), When::modrm(0xCC), When::has(Feature::vmx)], [Field::needing(Need::fails(When::has(Feature::hypervisor)))]) ++ Form::op(0x0F01, [When::mandatory(MandatoryPrefix::p66), When::modrm(0xCC), When::has(Feature::vmx)], [Field::needing(Need::holds(When::amd))]),
-            snp(rmpadjust) => Form::op(0x0F01, [When::only64, When::mandatory(MandatoryPrefix::pF3), When::modrm(0xFE), When::has(Feature::snp)], []),
-            snp(rmpquery) => Form::op(0x0F01, [When::only64, When::mandatory(MandatoryPrefix::pF3), When::modrm(0xFD), When::has(Feature::rmpquery)], []),
-            snp(rmpread) => Form::op(0x0F01, [When::only64, When::mandatory(MandatoryPrefix::pF2), When::modrm(0xFD), When::has(Feature::rmpread)], []),
-            snp(rmpupdate) => Form::op(0x0F01, [When::mandatory(MandatoryPrefix::pF2), When::modrm(0xFE), When::has(Feature::snp)], []),
-            snp(psmash) => Form::op(0x0F01, [When::only64, When::mandatory(MandatoryPrefix::pF3), When::modrm(0xFF), When::has(Feature::snp)], []),
-            pvalidate(s, asz) => Form::op(0x0F01, [When::mandatory(MandatoryPrefix::pF2), When::modrm(0xFF), When::has(Feature::snp)], [Field::dataSeg(s), Field::addressSize(asz)]),
-            keyLocker(loadiwkey(first, second)) => keyLockerOp(0x0F38DC, [When::register], [Field::vecReg(first), Field::vecRm(second)]),
+            pconfig =>
+                Form::op(0x0F01, [When::mandatory(MandatoryPrefix::np), When::modrm(0xC5), When::has(Feature::pconfig)], []),
+            pbndkb =>
+                Form::op(0x0F01, [When::only64, When::mandatory(MandatoryPrefix::np), When::modrm(0xC7), When::has(Feature::pbndkb)], []),
+            tdcall =>
+                Form::op(0x0F01, [When::mandatory(MandatoryPrefix::p66), When::modrm(0xCC), When::has(Feature::vmx)], [Field::needing(Need::fails(When::has(Feature::hypervisor)))]) ++ Form::op(0x0F01, [When::mandatory(MandatoryPrefix::p66), When::modrm(0xCC), When::has(Feature::vmx)], [Field::needing(Need::holds(When::amd))]),
+            snp(rmpadjust) =>
+                Form::op(0x0F01, [When::only64, When::mandatory(MandatoryPrefix::pF3), When::modrm(0xFE), When::has(Feature::snp)], []),
+            snp(rmpquery) =>
+                Form::op(0x0F01, [When::only64, When::mandatory(MandatoryPrefix::pF3), When::modrm(0xFD), When::has(Feature::rmpquery)], []),
+            snp(rmpread) =>
+                Form::op(0x0F01, [When::only64, When::mandatory(MandatoryPrefix::pF2), When::modrm(0xFD), When::has(Feature::rmpread)], []),
+            snp(rmpupdate) =>
+                Form::op(0x0F01, [When::mandatory(MandatoryPrefix::pF2), When::modrm(0xFE), When::has(Feature::snp)], []),
+            snp(psmash) =>
+                Form::op(0x0F01, [When::only64, When::mandatory(MandatoryPrefix::pF3), When::modrm(0xFF), When::has(Feature::snp)], []),
+            pvalidate(s, asz) =>
+                Form::op(0x0F01, [When::mandatory(MandatoryPrefix::pF2), When::modrm(0xFF), When::has(Feature::snp)], [Field::dataSeg(s), Field::addressSize(asz)]),
+            keyLocker(loadiwkey(first, second)) =>
+                keyLockerOp(0x0F38DC, [When::register], [Field::vecReg(first), Field::vecRm(second)]),
             keyLocker(encodekey128) => keyLockerOp(0x0F38FA, [When::register], [Field::anyRegister]),
             keyLocker(encodekey256) => keyLockerOp(0x0F38FB, [When::register], [Field::anyRegister]),
             keyLocker(aesenc128kl) => keyLockerOp(0x0F38DC, [When::memory], [Field::anyMemory]),
@@ -63,7 +77,7 @@ namespace Confidential {
             keyLocker(aesencwide128kl) => keyLockerOp(0x0F38D8, [When::memory, When::digit(0)], [Field::anyMemory]),
             keyLocker(aesdecwide128kl) => keyLockerOp(0x0F38D8, [When::memory, When::digit(1)], [Field::anyMemory]),
             keyLocker(aesencwide256kl) => keyLockerOp(0x0F38D8, [When::memory, When::digit(2)], [Field::anyMemory]),
-            keyLocker(aesdecwide256kl) => keyLockerOp(0x0F38D8, [When::memory, When::digit(3)], [Field::anyMemory])
+            keyLocker(aesdecwide256kl) => keyLockerOp(0x0F38D8, [When::memory, When::digit(3)], [Field::anyMemory]),
         }
     }
 }

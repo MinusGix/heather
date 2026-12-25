@@ -11,7 +11,11 @@ fn Gap::middle<A>({ xs: List<A> }, lo, hi: Gap(xs), less: lo.at < hi.at := by om
     Index { at: (lo.at + hi.at) / 2, inside: by omega }
 }
 
-theorem Gap::middle_at<A>({ xs: List<A> }, lo, hi: Gap(xs), less: lo.at < hi.at): (lo.middle(hi, less)).at = (lo.at + hi.at) / 2 { Refl() }
+theorem Gap::middle_at<A>(
+    { xs: List<A> }, lo, hi: Gap(xs), less: lo.at < hi.at,
+): lo.middle(hi, less).at = (lo.at + hi.at) / 2 {
+    Refl()
+}
 
 register omega Gap::middle_at;
 
@@ -36,6 +40,7 @@ fn insert_sorted<A: Compare>(xs: List<A>, key: A) → List<A> { xs.insert(gap_fo
 theorem goes_in: insert_sorted([1, 4, 9], 5) = [1, 4, 5, 9] { Refl() }
 
 // # It is right
+
 // No proof that a place is inside, in the statement or behind it.
 fn Sorted<A: Compare>(xs: List<A>) → Sort { ∀ i, j: Index(xs), i.at <= j.at → xs[i] <= xs[j] }
 
@@ -46,7 +51,9 @@ struct Splits<A: Compare>(xs: List<A>, key: A, lo, hi: Gap(xs)) {
     right: ∀ i: Index(xs), hi.at <= i.at → key <= xs[i],
 }
 
-theorem gap_for_splits<A: Compare>(xs: List<A>, key: A, sorted: Sorted(xs)): Splits(xs, key, gap_for(xs, key), gap_for(xs, key)) {
+theorem gap_for_splits<A: Compare>(xs: List<A>, key: A, sorted: Sorted(xs)):
+    Splits(xs, key, gap_for(xs, key), gap_for(xs, key))
+{
     rw(gap_for);
     apply Loop::keeps(gap_for::loop(xs, key), λ now => Splits(xs, key, now.lo, now.hi));
     ?start := Splits { order: by omega, left: λ i early => false_elim(by omega), right: λ i late => false_elim(by omega) };
@@ -65,12 +72,17 @@ theorem gap_for_splits<A: Compare>(xs: List<A>, key: A, sorted: Sorted(xs)): Spl
 }
 
 // Where a place goes: it stays, or it is one further.
-theorem goes_to<A>({ xs: List<A> }, g: Gap(xs), x: A, i: Index(xs)): (i.at < g.at ∧ (i.follow(): Index(xs.insert(g, x))).at = i.at) ∨ (g.at <= i.at ∧ (i.follow(): Index(xs.insert(g, x))).at = i.at + 1) {
+theorem goes_to<A>({ xs: List<A> }, g: Gap(xs), x: A, i: Index(xs)):
+    (i.at < g.at ∧ (i.follow(): Index(xs.insert(g, x))).at = i.at)
+        ∨ (g.at <= i.at ∧ (i.follow(): Index(xs.insert(g, x))).at = i.at + 1)
+{
     if less: i.at < g.at { Inl(⟨less, Condition::taken(less)⟩) } else { Inr(⟨by omega, Condition::skipped(less)⟩) }
 }
 
 // Each place of the longer list has the new item, or is one of before.
-theorem comes_from<A>({ xs: List<A> }, g: Gap(xs), x: A, j: Index(xs.insert(g, x))): (j.at = g.at ∧ xs.insert(g, x)[j] = x) ∨ (∃ i: Index(xs), j = i.follow() ∧ xs.insert(g, x)[j] = xs[i]) {
+theorem comes_from<A>({ xs: List<A> }, g: Gap(xs), x: A, j: Index(xs.insert(g, x))):
+    (j.at = g.at ∧ xs.insert(g, x)[j] = x) ∨ (∃ i: Index(xs), j = i.follow() ∧ xs.insert(g, x)[j] = xs[i])
+{
     if here: j.at = g.at {
         have found := xs.nth_insert_here(g, x);
         rw(-here) in found;
@@ -80,13 +92,13 @@ theorem comes_from<A>({ xs: List<A> }, g: Gap(xs), x: A, j: Index(xs.insert(g, x
             let i := xs.place(j.at);
             ⟨i, Index::ext(match goes_to(g, x, i) {
                 Inl(⟨early, to⟩) => by omega,
-                Inr(⟨_, to⟩) => by omega
+                Inr(⟨_, to⟩) => by omega,
             })⟩
         } else {
             let i := xs.place(j.at - 1);
             ⟨i, Index::ext(match goes_to(g, x, i) {
                 Inl(⟨early, to⟩) => by omega,
-                Inr(⟨_, to⟩) => by omega
+                Inr(⟨_, to⟩) => by omega,
             })⟩
         };
         let ⟨i, same⟩ := old;
@@ -110,7 +122,7 @@ theorem insert_sorted_keeps<A: Compare>(xs: List<A>, key: A, sorted: Sorted(xs))
                 rw(there) in before;
                 right(b, match goes_to(g, key, b) {
                     Inl(⟨early, to⟩) => by omega,
-                    Inr(⟨late, _⟩) => late
+                    Inr(⟨late, _⟩) => late,
                 })
             },
         },
@@ -120,7 +132,7 @@ theorem insert_sorted_keeps<A: Compare>(xs: List<A>, key: A, sorted: Sorted(xs))
                 rw(here) in before;
                 A.le_of_lt(left(a, match goes_to(g, key, a) {
                     Inl(⟨early, _⟩) => early,
-                    Inr(⟨_, to⟩) => by omega
+                    Inr(⟨_, to⟩) => by omega,
                 }))
             },
             Inr(⟨b, there, also⟩) => {
@@ -129,14 +141,14 @@ theorem insert_sorted_keeps<A: Compare>(xs: List<A>, key: A, sorted: Sorted(xs))
                 sorted(a, b, match goes_to(g, key, a) {
                     Inl(⟨_, first⟩) => match goes_to(g, key, b) {
                         Inl(⟨_, second⟩) => by omega,
-                        Inr(⟨_, second⟩) => by omega
+                        Inr(⟨_, second⟩) => by omega,
                     },
                     Inr(⟨_, first⟩) => match goes_to(g, key, b) {
                         Inl(⟨_, second⟩) => by omega,
-                        Inr(⟨_, second⟩) => by omega
-                    }
+                        Inr(⟨_, second⟩) => by omega,
+                    },
                 })
             },
-        }
+        },
     }
 }

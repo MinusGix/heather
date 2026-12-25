@@ -93,5 +93,5 @@ inductive ChipResult {
     // FBLD of a bad digit, the step of FPREM, and which NaN a dot product gives.
     badDecimal,
     remainderStep,
-    dotNan
+    dotNan,
 }

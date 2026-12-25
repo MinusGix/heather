@@ -15,17 +15,23 @@ import x86::Init::Basic::{ List::foldr, List::map };
 import x86::Std::List::{ List::foldl };
 
 namespace Polynomial {
-    fn mul({ n: ℕ }, a, b: Bits(n)) → Bits(2 * n) { Words::xorAll(List::map(λ i => Bits::zext(2 * n, a) << i, b.onePositions())) }
+    fn mul({ n: ℕ }, a, b: Bits(n)) → Bits(2 * n) {
+        Words::xorAll(List::map(λ i => Bits::zext(2 * n, a) << i, b.onePositions()))
+    }
 
     fn timesX({ d: ℕ }, low, a: Bits(d)) → Bits(d) { (a << 1) ⊕ (if a.msb() { low } else { bv(0, d) }) }
 
     // The remainder, by Horner's rule.
-    fn reduce({ n, d: ℕ }, low: Bits(d), a: Bits(n)) → Bits(d) { List::foldr(λ i r => timesX(low, r) ⊕ Bits::ofBool(d, a.bit(i)), bv(0, d), List::range(n)) }
+    fn reduce({ n, d: ℕ }, low: Bits(d), a: Bits(n)) → Bits(d) {
+        List::foldr(λ i r => timesX(low, r) ⊕ Bits::ofBool(d, a.bit(i)), bv(0, d), List::range(n))
+    }
 
     fn mulReduce({ d: ℕ }, low, a, b: Bits(d)) → Bits(d) { reduce(low, mul(a, b)) }
 
     fn square({ d: ℕ }, low, a: Bits(d)) → Bits(d) { mulReduce(low, a, a) }
 
     // `a ^ (2 ^ d - 2)`: the inverse if the modulus is irreducible, and zero for zero.
-    fn inverse({ d: ℕ }, low, a: Bits(d)) → Bits(d) { List::foldl(λ r _ => square(low, mulReduce(low, r, a)), bv(1, d), List::range(d - 1)) }
+    fn inverse({ d: ℕ }, low, a: Bits(d)) → Bits(d) {
+        List::foldl(λ r _ => square(low, mulReduce(low, r, a)), bv(1, d), List::range(d - 1))
+    }
 }

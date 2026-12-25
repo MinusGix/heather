@@ -19,7 +19,7 @@ struct Watched<M> {
     // The blocks that it gave and got back, the last one first.
     log: List<Ask>,
     // How often it said no.
-    refused: ℕ
+    refused: ℕ,
 }
 
 namespace Watched<M: Memory> {
@@ -28,13 +28,17 @@ namespace Watched<M: Memory> {
     fn note(h: Watched<M>, n: u64, r: Option<u64>, after: M) → Watched<M> {
         match r {
             None => Watched { memory: after, log: h.log, refused: h.refused + 1 },
-            Some(_) => Watched { memory: after, log: [Ask::took(n.toNat()), ..h.log], refused: h.refused }
+            Some(_) => Watched { memory: after, log: [Ask::took(n.toNat()), ..h.log], refused: h.refused },
         }
     }
 
-    fn take(h: Watched<M>, n: u64) → Option<u64> × Watched<M> { ((M.take(h.memory, n)).fst, h.note(n, (M.take(h.memory, n)).fst, (M.take(h.memory, n)).snd)) }
+    fn take(h: Watched<M>, n: u64) → Option<u64> × Watched<M> {
+        (M.take(h.memory, n).fst, h.note(n, M.take(h.memory, n).fst, M.take(h.memory, n).snd))
+    }
 
-    fn give(h: Watched<M>, b, n: u64) → Watched<M> { Watched { memory: M.give(h.memory, b, n), log: [Ask::gave(n.toNat()), ..h.log], refused: h.refused } }
+    fn give(h: Watched<M>, b, n: u64) → Watched<M> {
+        Watched { memory: M.give(h.memory, b, n), log: [Ask::gave(n.toNat()), ..h.log], refused: h.refused }
+    }
 }
 
 instance<M: Memory> Memory<Watched<M>> {
@@ -42,18 +46,19 @@ instance<M: Memory> Memory<Watched<M>> {
     give := Watched::give,
     word := λ h b i => M.word(h.memory, b, i),
     set_word := λ h b i x => Watched { memory: M.set_word(h.memory, b, i, x), log: h.log, refused: h.refused },
-    see := λ R h b n f => M.see(R, h.memory, b, n, f)
+    see := λ R h b n f => M.see(R, h.memory, b, n, f),
 }
 
 // # What a log says
+
 // How often a block was asked for and given.
 fn blocks_taken(log: List<Ask>) → ℕ {
     match log {
         [] => 0,
         [a, .._] with (before) => match a {
             Ask::took(_) => before + 1,
-            Ask::gave(_) => before
-        }
+            Ask::gave(_) => before,
+        },
     }
 }
 
@@ -63,22 +68,31 @@ fn words_taken(log: List<Ask>) → ℕ {
         [] => 0,
         [a, .._] with (before) => match a {
             Ask::took(n) => before + n,
-            Ask::gave(_) => before
-        }
+            Ask::gave(_) => before,
+        },
     }
 }
 
 // # It keeps its promises
+
 // What it wrote down is what the program asked for since the beginning.
 struct Watched::Now<M: Remembers>(s: Watched<M>, log: List<Ask>, h: Watched<M>, bs: Contents) {
     inside: M.Now(s.memory, log, h.memory, bs),
-    noted: h.log = log ++ s.log
+    noted: h.log = log ++ s.log,
 }
 
-theorem Watched::taken<M: Remembers>(s: Watched<M>, log: List<Ask>, h: Watched<M>, bs: Contents, now: Watched::Now(s, log, h, bs), n: u64, r: Option<u64>, after: M, t: Takes(M.Now(s.memory), M.Short(s.memory), log, bs, n.toNat(), r, after)): Takes(λ(log: List<Ask>)(h: Watched<M>)(bs: Contents) => Watched::Now(s, log, h, bs), λ(log: List<Ask>) => M.Short(s.memory, log), log, bs, n.toNat(), r, h.note(n, r, after)) {
+theorem Watched::taken<M: Remembers>(
+    s: Watched<M>, log: List<Ask>, h: Watched<M>, bs: Contents,
+    now: Watched::Now(s, log, h, bs),
+    n: u64, r: Option<u64>, after: M,
+    t: Takes(M.Now(s.memory), M.Short(s.memory), log, bs, n.toNat(), r, after),
+):
+    Takes(λ(log: List<Ask>) (h: Watched<M>) (bs: Contents) => Watched::Now(s, log, h, bs), λ(log: List<Ask>) => M.Short(s.memory, log), log, bs, n.toNat(), r, h.note(n, r, after))
+{
     match r {
         None => NoBlock::mk(Watched::Now::mk(t.now, now.noted), t.why),
-        Some(b) => NewBlock::mk(t.found, t.long, t.free, Watched::Now::mk(t.now, cong(λ(l: List<Ask>) => [Ask::took(n.toNat()), ..l], _, _, now.noted)))
+        Some(b) =>
+            NewBlock::mk(t.found, t.long, t.free, Watched::Now::mk(t.now, cong(λ(l: List<Ask>) => [Ask::took(n.toNat()), ..l], _, _, now.noted))),
     }
 }
 
@@ -92,7 +106,12 @@ instance<M: Remembers> Remembers<Watched<M>> {
     written := λ s log h bs now b i x ws had low => Watched::Now::mk(M.written(s.memory, log, h.memory, bs, now.inside, b, i, x, ws, had, low), now.noted),
     seen := λ s log h bs now b n ws had less R f => M.seen(s.memory, log, h.memory, bs, now.inside, b, n, ws, had, less, R, f),
     nothing := λ h b R f => M.nothing(h.memory, b, R, f),
-    bound := λ s log h bs now b ws had => M.bound(s.memory, log, h.memory, bs, now.inside, b, ws, had)
+    bound := λ s log h bs now b ws had => M.bound(s.memory, log, h.memory, bs, now.inside, b, ws, had),
 }
 
-theorem Watched::begins<M: Remembers>({ memory: M }, { bs: Contents }, now: M.Now(memory, [], memory, bs)): Watched::Now(Watched::of(memory), [], Watched::of(memory), bs) { Watched::Now::mk(now, Refl()) }
+theorem Watched::begins<M: Remembers>(
+    { memory: M }, { bs: Contents },
+    now: M.Now(memory, [], memory, bs),
+): Watched::Now(Watched::of(memory), [], Watched::of(memory), bs) {
+    Watched::Now::mk(now, Refl())
+}

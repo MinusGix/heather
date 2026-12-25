@@ -25,7 +25,7 @@ namespace List {
     fn range'(start, y: ℕ) → List<ℕ> {
         match y {
             0 => [],
-            len + 1 => [start, ..range'(Succ(start), len)]
+            len + 1 => [start, ..range'(Succ(start), len)],
         }
     }
 
@@ -34,42 +34,42 @@ namespace List {
     fn finRange(n: ℕ) → List<Fin(n)> {
         match n {
             0 => [],
-            n + 1 => [Fin::first(n), ..List::map(Fin::succ, finRange(n))]
+            n + 1 => [Fin::first(n), ..List::map(Fin::succ, finRange(n))],
         }
     }
 }
 
 inductive Member<A>(a: A): List<A> → Sort {
     head(xs: List<A>): Member(a, [a, ..xs]),
-    tail(x: A, xs: List<A>, x': Member(a, xs)): Member(a, [x, ..xs])
+    tail(x: A, xs: List<A>, x': Member(a, xs)): Member(a, [x, ..xs]),
 }
 
 namespace List {
     fn length<A>(x: List<A>) → ℕ {
         match x {
             [] => 0,
-            [_, ..xs] => Succ(length(xs))
+            [_, ..xs] => Succ(length(xs)),
         }
     }
 
     fn isEmpty<A>(x: List<A>) → Bool {
         match x {
             [] => true,
-            [_, .._] => false
+            [_, .._] => false,
         }
     }
 
     fn headD<A>(x: List<A>, d: A) → A {
         match x {
             [] => d,
-            [x, .._] => x
+            [x, .._] => x,
         }
     }
 
     fn head_opt<A>(x: List<A>) → Option<A> {
         match x {
             [] => None,
-            [x, .._] => Some(x)
+            [x, .._] => Some(x),
         }
     }
 
@@ -78,7 +78,7 @@ namespace List {
         match (x, i) {
             ([], _) => None,
             ([x, ..xs], 0) => Some(x),
-            ([x, ..xs], i + 1) => get_opt(xs, i)
+            ([x, ..xs], i + 1) => get_opt(xs, i),
         }
     }
 
@@ -88,7 +88,7 @@ namespace List {
         match (x, xs) {
             (0, _) => [],
             (n + 1, []) => [],
-            (n + 1, [x, ..xs]) => [x, ..take(n, xs)]
+            (n + 1, [x, ..xs]) => [x, ..take(n, xs)],
         }
     }
 
@@ -96,7 +96,7 @@ namespace List {
         match (x, xs) {
             (0, _) => xs,
             (n + 1, []) => [],
-            (n + 1, [x, ..xs]) => drop(n, xs)
+            (n + 1, [x, ..xs]) => drop(n, xs),
         }
     }
 
@@ -104,21 +104,21 @@ namespace List {
         match (x, i) {
             ([], _) => [],
             ([x, ..xs], 0) => xs,
-            ([x, ..xs], i + 1) => [x, ..eraseIdx(xs, i)]
+            ([x, ..xs], i + 1) => [x, ..eraseIdx(xs, i)],
         }
     }
 
     fn all<A>(x: List<A>, p: A → Bool) → Bool {
         match x {
             [] => true,
-            [x, ..xs] => p(x) && all(xs, p)
+            [x, ..xs] => p(x) && all(xs, p),
         }
     }
 
     fn any<A>(x: List<A>, p: A → Bool) → Bool {
         match x {
             [] => false,
-            [x, ..xs] => p(x) || any(xs, p)
+            [x, ..xs] => p(x) || any(xs, p),
         }
     }
 
@@ -129,8 +129,8 @@ namespace List {
             [] => 0,
             [x, ..xs] => match beq(x, a) {
                 true => 0,
-                false => Succ(idxOf(a, xs))
-            }
+                false => Succ(idxOf(a, xs)),
+            },
         }
     }
 
@@ -139,8 +139,8 @@ namespace List {
             [] => [],
             [x, ..xs] => match p(x) {
                 true => [x, ..filter(p, xs)],
-                false => filter(p, xs)
-            }
+                false => filter(p, xs),
+            },
         }
     }
 
@@ -149,8 +149,8 @@ namespace List {
             [] => None,
             [x, ..xs] => match p(x) {
                 true => Some(x),
-                false => find_opt(p, xs)
-            }
+                false => find_opt(p, xs),
+            },
         }
     }
 
@@ -159,8 +159,8 @@ namespace List {
             [] => [],
             [x, ..xs] => match p(x) {
                 true => [x, ..takeWhile(p, xs)],
-                false => []
-            }
+                false => [],
+            },
         }
     }
 
@@ -170,22 +170,22 @@ namespace List {
             [] => [],
             [x, ..xs] => match beq(x, a) {
                 true => xs,
-                false => [x, ..erase(xs, a)]
-            }
+                false => [x, ..erase(xs, a)],
+            },
         }
     }
 
     fn flatten<A>(x: List<List<A>>) → List<A> {
         match x {
             [] => [],
-            [xs, ..xss] => xs ++ flatten(xss)
+            [xs, ..xss] => xs ++ flatten(xss),
         }
     }
 
     fn zipIdxFrom<A>(x: List<A>, i: ℕ) → List<A × ℕ> {
         match x {
             [] => [],
-            [x, ..xs] => [(x, i), ..zipIdxFrom(xs, Succ(i))]
+            [x, ..xs] => [(x, i), ..zipIdxFrom(xs, Succ(i))],
         }
     }
 
@@ -195,14 +195,14 @@ namespace List {
     fn ofOption<A>(x: Option<A>) → List<A> {
         match x {
             None => [],
-            Some(a) => [a]
+            Some(a) => [a],
         }
     }
 
     fn foldl<A, B>(f: B → A → B, b: B, z: List<A>) → B {
         match z {
             [] => b,
-            [x, ..xs] => foldl(f, f(b, x), xs)
+            [x, ..xs] => foldl(f, f(b, x), xs),
         }
     }
 
@@ -211,8 +211,8 @@ namespace List {
             [] => [],
             [x, ..xs] => match f(x) {
                 None => filterMap(f, xs),
-                Some(y) => [y, ..filterMap(f, xs)]
-            }
+                Some(y) => [y, ..filterMap(f, xs)],
+            },
         }
     }
 
@@ -221,8 +221,8 @@ namespace List {
             [] => None,
             [x, ..xs] => match f(x) {
                 Some(y) => Some(y),
-                None => findSome_opt(f, xs)
-            }
+                None => findSome_opt(f, xs),
+            },
         }
     }
 
@@ -231,7 +231,7 @@ namespace List {
     fn zip<A, B>(x: List<A>, y: List<B>) → List<A × B> {
         match (x, y) {
             ([x, ..xs], [y, ..ys]) => [(x, y), ..zip(xs, ys)],
-            (_, _) => []
+            (_, _) => [],
         }
     }
 
@@ -240,8 +240,8 @@ namespace List {
             [] => None,
             [x, ..xs] => match beq(a, x.fst) {
                 true => Some(x.snd),
-                false => lookup(a, xs)
-            }
+                false => lookup(a, xs),
+            },
         }
     }
 
@@ -249,7 +249,7 @@ namespace List {
         match (x, i) {
             ([], _) => [],
             ([x, ..xs], 0) => [a, ..xs],
-            ([x, ..xs], i + 1) => [x, ..set(xs, i, a)]
+            ([x, ..xs], i + 1) => [x, ..set(xs, i, a)],
         }
     }
 }

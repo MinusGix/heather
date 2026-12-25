@@ -4,23 +4,30 @@ import self::error;
 fn val_sum(F: Format, xs: List<Finite(F)>) → Rat {
     match xs {
         [] => rzero(),
-        [y, ..t] with (ih) => radd(fval(F, y), ih)
+        [y, ..t] with (ih) => radd(fval(F, y), ih),
     }
 }
 
 fn abs_sum(F: Format, xs: List<Finite(F)>) → Rat {
     match xs {
         [] => rzero(),
-        [y, ..t] with (ih) => radd(fval(F, y).abs(), ih)
+        [y, ..t] with (ih) => radd(fval(F, y).abs(), ih),
     }
 }
 
 // The trace records both successful finite additions and the range check
 // at every step. The initial accumulator need not be zero.
-fn RecSumWith(F: Format, step_fn: Finite(F) → Finite(F) → Mode → Float(F), xs: List<Finite(F)>, m: Mode, a, s: Finite(F)) → Sort {
+fn RecSumWith(
+    F: Format,
+    step_fn: Finite(F) → Finite(F) → Mode → Float(F),
+    xs: List<Finite(F)>,
+    m: Mode,
+    a, s: Finite(F),
+) → Sort {
     match xs generalizing (a) {
         [] => a = s,
-        [y, ..t] with (ih) => ∃ r: Finite(F), rLe(radd(fval(F, a), fval(F, y)).abs(), fval(F, max_finite(F))) ∧ step_fn(a, y, m) = FFin(r) ∧ ih(r),
+        [y, ..t] with (ih) =>
+            ∃ r: Finite(F), rLe(radd(fval(F, a), fval(F, y)).abs(), fval(F, max_finite(F))) ∧ step_fn(a, y, m) = FFin(r) ∧ ih(r),
     }
 }
 
@@ -36,10 +43,18 @@ theorem abs_sum_nonneg(F: Format, xs: List<Finite(F)>): NonNeg(abs_sum(F, xs)) {
 theorem val_sum_bound(F: Format, xs: List<Finite(F)>): rLe(val_sum(F, xs).abs(), abs_sum(F, xs)) {
     match xs {
         [] => rle_refl(rzero()),
-        [y, ..t] with (ih) => rle_trans(val_sum(F, [y, ..t]).abs(), radd(fval(F, y).abs(), val_sum(F, t).abs()), abs_sum(F, [y, ..t]), abs_triangle(fval(F, y), val_sum(F, t)), radd_le_mono_l(val_sum(F, t).abs(), abs_sum(F, t), fval(F, y).abs(), ih)),
+        [y, ..t] with (ih) =>
+            rle_trans(val_sum(F, [y, ..t]).abs(), radd(fval(F, y).abs(), val_sum(F, t).abs()), abs_sum(F, [y, ..t]), abs_triangle(fval(F, y), val_sum(F, t)), radd_le_mono_l(val_sum(F, t).abs(), abs_sum(F, t), fval(F, y).abs(), ih)),
     }
 }
 
 theorem rec_sum_nil(F: Format, m: Mode, a: Finite(F)): RecSum(F, [], m, a, a) { Refl() }
 
-theorem rec_sum_cons(F: Format, step_fn: Finite(F) → Finite(F) → Mode → Float(F), m: Mode, a, y, r, s: Finite(F), t: List<Finite(F)>, ok: rLe(radd(fval(F, a), fval(F, y)).abs(), fval(F, max_finite(F))), step: step_fn(a, y, m) = FFin(r), rest: RecSumWith(F, step_fn, t, m, r, s)): RecSumWith(F, step_fn, [y, ..t], m, a, s) { ⟨r, ok, step, rest⟩ }
+theorem rec_sum_cons(
+    F: Format, step_fn: Finite(F) → Finite(F) → Mode → Float(F), m: Mode, a, y, r, s: Finite(F), t: List<Finite(F)>,
+    ok: rLe(radd(fval(F, a), fval(F, y)).abs(), fval(F, max_finite(F))),
+    step: step_fn(a, y, m) = FFin(r),
+    rest: RecSumWith(F, step_fn, t, m, r, s),
+): RecSumWith(F, step_fn, [y, ..t], m, a, s) {
+    ⟨r, ok, step, rest⟩
+}

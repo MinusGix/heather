@@ -9,36 +9,99 @@ namespace Yoneda {
     // Small source categories keep the family of components in Sort(0).
     // Evaluation forgets the naturality witness. Its inverse transports the
     // chosen element along an arbitrary arrow out of the representing object.
-    fn eval(C: Category.[0], a: C.obj, F: Functor(C, SetoidCat()), t: NatTrans(C, SetoidCat(), hom_from(C, a), F)) → F.fobj(a).carrier { t.app(a).run(C.ident(a)) }
+    fn eval(
+        C: Category.[0],
+        a: C.obj,
+        F: Functor(C, SetoidCat()),
+        t: NatTrans(C, SetoidCat(), hom_from(C, a), F),
+    ) → F.fobj(a).carrier {
+        t.app(a).run(C.ident(a))
+    }
 
-    fn extend(C: Category.[0], a: C.obj, F: Functor(C, SetoidCat()), u: F.fobj(a).carrier) → NatTrans(C, SetoidCat(), hom_from(C, a), F) { NatTrans::mk(λ x => @SMap::mk(hom_setoid(C, a, x), F.fobj(x), λ f => F.fmap(a, x, f).run(u), λ f g p => F.fresp(a, x, f, g, p, u)), λ x y g f => F.fcomp(a, x, y, f, g, u)) }
+    fn extend(
+        C: Category.[0],
+        a: C.obj,
+        F: Functor(C, SetoidCat()),
+        u: F.fobj(a).carrier,
+    ) → NatTrans(C, SetoidCat(), hom_from(C, a), F) {
+        NatTrans::mk(λ x => @SMap::mk(hom_setoid(C, a, x), F.fobj(x), λ f => F.fmap(a, x, f).run(u), λ f g p => F.fresp(a, x, f, g, p, u)), λ x y g f => F.fcomp(a, x, y, f, g, u))
+    }
 
-    theorem beta(C: Category.[0], a: C.obj, F: Functor(C, SetoidCat()), u: F.fobj(a).carrier): F.fobj(a).rel(eval(C, a, F, extend(C, a, F, u)), u) { F.fid(a, u) }
+    theorem beta(
+        C: Category.[0], a: C.obj, F: Functor(C, SetoidCat()), u: F.fobj(a).carrier,
+    ): F.fobj(a).rel(eval(C, a, F, extend(C, a, F, u)), u) {
+        F.fid(a, u)
+    }
 
-    theorem eta(C: Category.[0], a: C.obj, F: Functor(C, SetoidCat()), t: NatTrans(C, SetoidCat(), hom_from(C, a), F)): TransEq(C, SetoidCat(), hom_from(C, a), F, extend(C, a, F, eval(C, a, F, t)), t) { λ x f => F.fobj(x).st(F.fmap(a, x, f).run(eval(C, a, F, t)), t.app(x).run(C.comp(a, a, x, C.ident(a), f)), t.app(x).run(f), F.fobj(x).ss(t.app(x).run(C.comp(a, a, x, C.ident(a), f)), F.fmap(a, x, f).run(eval(C, a, F, t)), t.natural(a, x, f, C.ident(a))), t.app(x).respect(C.comp(a, a, x, C.ident(a), f), f, C.lid(a, x, f))) }
+    theorem eta(
+        C: Category.[0], a: C.obj, F: Functor(C, SetoidCat()), t: NatTrans(C, SetoidCat(), hom_from(C, a), F),
+    ): TransEq(C, SetoidCat(), hom_from(C, a), F, extend(C, a, F, eval(C, a, F, t)), t) {
+        λ x f => F.fobj(x).st(F.fmap(a, x, f).run(eval(C, a, F, t)), t.app(x).run(C.comp(a, a, x, C.ident(a), f)), t.app(x).run(f), F.fobj(x).ss(t.app(x).run(C.comp(a, a, x, C.ident(a), f)), F.fmap(a, x, f).run(eval(C, a, F, t)), t.natural(a, x, f, C.ident(a))), t.app(x).respect(C.comp(a, a, x, C.ident(a), f), f, C.lid(a, x, f)))
+    }
 
-    fn iso(C: Category.[0], a: C.obj, F: Functor(C, SetoidCat())) → Iso(SetoidCat(), hom_setoid(Fun(C, SetoidCat()), hom_from(C, a), F), F.fobj(a)) { Iso::mk(@SMap::mk(hom_setoid(Fun(C, SetoidCat()), hom_from(C, a), F), F.fobj(a), eval(C, a, F), λ t s p => p(a, C.ident(a))), @SMap::mk(F.fobj(a), hom_setoid(Fun(C, SetoidCat()), hom_from(C, a), F), extend(C, a, F), λ u v p x f => F.fmap(a, x, f).respect(u, v, p)), eta(C, a, F), beta(C, a, F)) }
+    fn iso(
+        C: Category.[0],
+        a: C.obj,
+        F: Functor(C, SetoidCat()),
+    ) → Iso(SetoidCat(), hom_setoid(Fun(C, SetoidCat()), hom_from(C, a), F), F.fobj(a)) {
+        Iso::mk(@SMap::mk(hom_setoid(Fun(C, SetoidCat()), hom_from(C, a), F), F.fobj(a), eval(C, a, F), λ t s p => p(a, C.ident(a))), @SMap::mk(F.fobj(a), hom_setoid(Fun(C, SetoidCat()), hom_from(C, a), F), extend(C, a, F), λ u v p x f => F.fmap(a, x, f).respect(u, v, p)), eta(C, a, F), beta(C, a, F))
+    }
 
     // An arrow a -> b induces Hom(b,-) -> Hom(a,-).
-    fn pre(C: Category.[0], a, b: C.obj, k: C.hom(a, b)) → NatTrans(C, SetoidCat(), hom_from(C, b), hom_from(C, a)) { NatTrans::mk(λ x => @SMap::mk(hom_setoid(C, b, x), hom_setoid(C, a, x), C.comp(a, b, x, k), λ f g p => C.resp(a, b, x, k, k, f, g, C.hrefl(a, b, k), p)), λ x y g f => C.hsym(a, y, C.comp(a, x, y, C.comp(a, b, x, k, f), g), C.comp(a, b, y, k, C.comp(b, x, y, f, g)), C.assoc(a, b, x, y, k, f, g))) }
+    fn pre(C: Category.[0], a, b: C.obj, k: C.hom(a, b)) → NatTrans(C, SetoidCat(), hom_from(C, b), hom_from(C, a)) {
+        NatTrans::mk(λ x => @SMap::mk(hom_setoid(C, b, x), hom_setoid(C, a, x), C.comp(a, b, x, k), λ f g p => C.resp(a, b, x, k, k, f, g, C.hrefl(a, b, k), p)), λ x y g f => C.hsym(a, y, C.comp(a, x, y, C.comp(a, b, x, k, f), g), C.comp(a, b, y, k, C.comp(b, x, y, f, g)), C.assoc(a, b, x, y, k, f, g)))
+    }
 
-    theorem natural_obj(C: Category.[0], a, b: C.obj, k: C.hom(a, b), F: Functor(C, SetoidCat()), t: NatTrans(C, SetoidCat(), hom_from(C, a), F)): F.fobj(b).rel(eval(C, b, F, vcomp(C, SetoidCat(), hom_from(C, b), hom_from(C, a), F, pre(C, a, b, k), t)), F.fmap(a, b, k).run(eval(C, a, F, t))) { F.fobj(b).st(t.app(b).run(C.comp(a, b, b, k, C.ident(b))), t.app(b).run(k), F.fmap(a, b, k).run(eval(C, a, F, t)), t.app(b).respect(C.comp(a, b, b, k, C.ident(b)), k, C.rid(a, b, k)), F.fobj(b).ss(F.fmap(a, b, k).run(eval(C, a, F, t)), t.app(b).run(k), eta(C, a, F, t, b, k))) }
+    theorem natural_obj(
+        C: Category.[0], a, b: C.obj, k: C.hom(a, b), F: Functor(C, SetoidCat()),
+        t: NatTrans(C, SetoidCat(), hom_from(C, a), F),
+    ):
+        F.fobj(b).rel(eval(C, b, F, vcomp(C, SetoidCat(), hom_from(C, b), hom_from(C, a), F, pre(C, a, b, k), t)), F.fmap(a, b, k).run(eval(C, a, F, t)))
+    {
+        F.fobj(b).st(t.app(b).run(C.comp(a, b, b, k, C.ident(b))), t.app(b).run(k), F.fmap(a, b, k).run(eval(C, a, F, t)), t.app(b).respect(C.comp(a, b, b, k, C.ident(b)), k, C.rid(a, b, k)), F.fobj(b).ss(F.fmap(a, b, k).run(eval(C, a, F, t)), t.app(b).run(k), eta(C, a, F, t, b, k)))
+    }
 
-    theorem natural_functor(C: Category.[0], a: C.obj, F, G: Functor(C, SetoidCat()), t: NatTrans(C, SetoidCat(), hom_from(C, a), F), s: NatTrans(C, SetoidCat(), F, G)): G.fobj(a).rel(eval(C, a, G, vcomp(C, SetoidCat(), hom_from(C, a), F, G, t, s)), s.app(a).run(eval(C, a, F, t))) { G.fobj(a).sr(s.app(a).run(eval(C, a, F, t))) }
+    theorem natural_functor(
+        C: Category.[0], a: C.obj, F, G: Functor(C, SetoidCat()), t: NatTrans(C, SetoidCat(), hom_from(C, a), F),
+        s: NatTrans(C, SetoidCat(), F, G),
+    ): G.fobj(a).rel(eval(C, a, G, vcomp(C, SetoidCat(), hom_from(C, a), F, G, t, s)), s.app(a).run(eval(C, a, F, t))) {
+        G.fobj(a).sr(s.app(a).run(eval(C, a, F, t)))
+    }
 
     // The inverse of evaluation is natural too. These squares use just the
     // composition law of F and the naturality square of s, respectively.
-    theorem extend_natural_obj(C: Category.[0], a, b: C.obj, k: C.hom(a, b), F: Functor(C, SetoidCat()), u: F.fobj(a).carrier): TransEq(C, SetoidCat(), hom_from(C, b), F, vcomp(C, SetoidCat(), hom_from(C, b), hom_from(C, a), F, pre(C, a, b, k), extend(C, a, F, u)), extend(C, b, F, F.fmap(a, b, k).run(u))) { λ x f => F.fcomp(a, b, x, k, f, u) }
+    theorem extend_natural_obj(
+        C: Category.[0], a, b: C.obj, k: C.hom(a, b), F: Functor(C, SetoidCat()), u: F.fobj(a).carrier,
+    ):
+        TransEq(C, SetoidCat(), hom_from(C, b), F, vcomp(C, SetoidCat(), hom_from(C, b), hom_from(C, a), F, pre(C, a, b, k), extend(C, a, F, u)), extend(C, b, F, F.fmap(a, b, k).run(u)))
+    {
+        λ x f => F.fcomp(a, b, x, k, f, u)
+    }
 
-    theorem extend_natural_functor(C: Category.[0], a: C.obj, F, G: Functor(C, SetoidCat()), u: F.fobj(a).carrier, s: NatTrans(C, SetoidCat(), F, G)): TransEq(C, SetoidCat(), hom_from(C, a), G, vcomp(C, SetoidCat(), hom_from(C, a), F, G, extend(C, a, F, u), s), extend(C, a, G, s.app(a).run(u))) { λ x f => s.natural(a, x, f, u) }
+    theorem extend_natural_functor(
+        C: Category.[0], a: C.obj, F, G: Functor(C, SetoidCat()), u: F.fobj(a).carrier,
+        s: NatTrans(C, SetoidCat(), F, G),
+    ):
+        TransEq(C, SetoidCat(), hom_from(C, a), G, vcomp(C, SetoidCat(), hom_from(C, a), F, G, extend(C, a, F, u), s), extend(C, a, G, s.app(a).run(u)))
+    {
+        λ x f => s.natural(a, x, f, u)
+    }
 
     // The same precomposition in C^op gives the covariant embedding of C.
-    fn embedding(C: Category.[0]) → Functor(C, Fun(op(C), SetoidCat())) { Functor::mk(λ a => hom_from(op(C), a), λ a b f => pre(op(C), b, a, f), λ a b f g p x h => C.resp(x, a, b, h, h, f, g, C.hrefl(x, a, h), p), λ a x h => C.rid(x, a, h), λ a b c f g x h => C.hsym(x, c, C.comp(x, b, c, C.comp(x, a, b, h, f), g), C.comp(x, a, c, h, C.comp(a, b, c, f, g)), C.assoc(x, a, b, c, h, f, g))) }
+    fn embedding(C: Category.[0]) → Functor(C, Fun(op(C), SetoidCat())) {
+        Functor::mk(λ a => hom_from(op(C), a), λ a b f => pre(op(C), b, a, f), λ a b f g p x h => C.resp(x, a, b, h, h, f, g, C.hrefl(x, a, h), p), λ a x h => C.rid(x, a, h), λ a b c f g x h => C.hsym(x, c, C.comp(x, b, c, C.comp(x, a, b, h, f), g), C.comp(x, a, c, h, C.comp(a, b, c, f, g)), C.assoc(x, a, b, c, h, f, g)))
+    }
 
     // A homwise inverse suffices, with both laws stated in the hom setoids.
     // Keeping the codomain abstract here avoids expanding the functor category
     // under the dependent witness for fullness.
-    theorem fully_faithful_of_inverse.[v](C: Category.[0], D: Category.[v], F: Functor(C, D), undo: (a, b: C.obj) → D.hom(F.fobj(a), F.fobj(b)) → C.hom(a, b), section: (a, b: C.obj) → (t: D.hom(F.fobj(a), F.fobj(b))) → D.eqv(F.fobj(a), F.fobj(b), F.fmap(a, b, undo(a, b, t)), t), retract: (a, b: C.obj) → (f: C.hom(a, b)) → C.eqv(a, b, undo(a, b, F.fmap(a, b, f)), f), respect: (a, b: C.obj) → (s, t: D.hom(F.fobj(a), F.fobj(b))) → D.eqv(F.fobj(a), F.fobj(b), s, t) → C.eqv(a, b, undo(a, b, s), undo(a, b, t))): fully_faithful(C, D, F) {
+    theorem fully_faithful_of_inverse.[v](
+        C: Category.[0], D: Category.[v], F: Functor(C, D),
+        undo: (a, b: C.obj) → D.hom(F.fobj(a), F.fobj(b)) → C.hom(a, b),
+        section: (a, b: C.obj) → (t: D.hom(F.fobj(a), F.fobj(b))) → D.eqv(F.fobj(a), F.fobj(b), F.fmap(a, b, undo(a, b, t)), t),
+        retract: (a, b: C.obj) → (f: C.hom(a, b)) → C.eqv(a, b, undo(a, b, F.fmap(a, b, f)), f),
+        respect: (a, b: C.obj) → (s, t: D.hom(F.fobj(a), F.fobj(b))) → D.eqv(F.fobj(a), F.fobj(b), s, t) → C.eqv(a, b, undo(a, b, s), undo(a, b, t)),
+    ): fully_faithful(C, D, F) {
         And::mk<full(C, D, F), faithful(C, D, F)>(λ a b t => ⟨undo(a, b, t), section(a, b, t)⟩, λ a b f g p => {
             let u := F.fmap(a, b, f);
             let v1 := F.fmap(a, b, g);
@@ -46,11 +109,27 @@ namespace Yoneda {
         })
     }
 
-    theorem fully_faithful(C: Category.[0]): std::category::functor::fully_faithful(C, Fun(op(C), SetoidCat()), embedding(C)) { fully_faithful_of_inverse(C, Fun(op(C), SetoidCat()), embedding(C), λ a b => eval(op(C), a, hom_from(op(C), b)), λ a b => eta(op(C), a, hom_from(op(C), b)), λ a b => C.lid(a, b), λ a b s t p => p(a, C.ident(a))) }
+    theorem fully_faithful(C: Category.[0]):
+        std::category::functor::fully_faithful(C, Fun(op(C), SetoidCat()), embedding(C))
+    {
+        fully_faithful_of_inverse(C, Fun(op(C), SetoidCat()), embedding(C), λ a b => eval(op(C), a, hom_from(op(C), b)), λ a b => eta(op(C), a, hom_from(op(C), b)), λ a b => C.lid(a, b), λ a b s t p => p(a, C.ident(a)))
+    }
 
     // Evaluating the two natural transformations gives arrows in reverse
     // directions. The inverse equations follow from eta at these arrows.
-    theorem retraction(C: Category.[0], a, b: C.obj, t: NatTrans(C, SetoidCat(), hom_from(C, a), hom_from(C, b)), s: NatTrans(C, SetoidCat(), hom_from(C, b), hom_from(C, a)), p: C.eqv(a, a, s.app(a).run(t.app(a).run(C.ident(a))), C.ident(a))): C.eqv(a, a, C.comp(a, b, a, eval(C, b, hom_from(C, a), s), eval(C, a, hom_from(C, b), t)), C.ident(a)) { C.htrans(a, a, C.comp(a, b, a, eval(C, b, hom_from(C, a), s), eval(C, a, hom_from(C, b), t)), s.app(a).run(t.app(a).run(C.ident(a))), C.ident(a), eta(C, b, hom_from(C, a), s, a, eval(C, a, hom_from(C, b), t)), p) }
+    theorem retraction(
+        C: Category.[0], a, b: C.obj, t: NatTrans(C, SetoidCat(), hom_from(C, a), hom_from(C, b)),
+        s: NatTrans(C, SetoidCat(), hom_from(C, b), hom_from(C, a)),
+        p: C.eqv(a, a, s.app(a).run(t.app(a).run(C.ident(a))), C.ident(a)),
+    ): C.eqv(a, a, C.comp(a, b, a, eval(C, b, hom_from(C, a), s), eval(C, a, hom_from(C, b), t)), C.ident(a)) {
+        C.htrans(a, a, C.comp(a, b, a, eval(C, b, hom_from(C, a), s), eval(C, a, hom_from(C, b), t)), s.app(a).run(t.app(a).run(C.ident(a))), C.ident(a), eta(C, b, hom_from(C, a), s, a, eval(C, a, hom_from(C, b), t)), p)
+    }
 
-    fn reflect_iso(C: Category.[0], a, b: C.obj, e: NatIso(C, SetoidCat(), hom_from(C, a), hom_from(C, b))) → Iso(C, a, b) { Iso::mk(eval(C, b, hom_from(C, a), e.backward), eval(C, a, hom_from(C, b), e.forward), retraction(C, a, b, e.forward, e.backward, e.left_inv(a, C.ident(a))), retraction(C, b, a, e.backward, e.forward, e.right_inv(b, C.ident(b)))) }
+    fn reflect_iso(
+        C: Category.[0],
+        a, b: C.obj,
+        e: NatIso(C, SetoidCat(), hom_from(C, a), hom_from(C, b)),
+    ) → Iso(C, a, b) {
+        Iso::mk(eval(C, b, hom_from(C, a), e.backward), eval(C, a, hom_from(C, b), e.forward), retraction(C, a, b, e.forward, e.backward, e.left_inv(a, C.ident(a))), retraction(C, b, a, e.backward, e.forward, e.right_inv(b, C.ident(b))))
+    }
 }

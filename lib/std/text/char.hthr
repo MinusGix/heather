@@ -16,9 +16,15 @@ struct Char {
 
 namespace Char {
     // About any numbers. With those of Unicode, the small kernel would count to a million.
-    theorem test_iff({ code, top, low, high: ℕ }): ((code < top && ! (low <= code && code < high)): Bool) = true ↔ code < top ∧ ¬(low <= code ∧ code < high) { by ground }
+    theorem test_iff({ code, top, low, high: ℕ }):
+        ((code < top && ! (low <= code && code < high)): Bool) = true ↔ code < top ∧ ¬(low <= code ∧ code < high)
+    {
+        by ground
+    }
 
-    theorem is_scalar_iff({ code: ℕ }): is_scalar(code) ↔ code < 0x110000 ∧ ¬(0xd800 <= code ∧ code < 0xe000) { test_iff }
+    theorem is_scalar_iff({ code: ℕ }): is_scalar(code) ↔ code < 0x110000 ∧ ¬(0xd800 <= code ∧ code < 0xe000) {
+        test_iff
+    }
 
     // Two characters with one code are the same.
     theorem of_code({ a, b: Char }, same: a.code = b.code): a = b {
@@ -42,7 +48,9 @@ namespace Char {
     // The number that a digit stands for.
     fn digit(c: Char) → Option<ℕ> { if c.is_digit() { Some(c.code - 48) } else { None } }
 
-    theorem digit_iff({ c: Char }, { n: ℕ }): c.digit() = Some(n) ↔ n < 10 ∧ c.code = 48 + n { by ground(digit, is_digit) }
+    theorem digit_iff({ c: Char }, { n: ℕ }): c.digit() = Some(n) ↔ n < 10 ∧ c.code = 48 + n {
+        by ground(digit, is_digit)
+    }
 }
 
 inst fn char_dec_eq → DecEq<Char> { DecEq::along(λ c => c.code, λ _ _ => Char::of_code) }

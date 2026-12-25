@@ -18,9 +18,7 @@ theorem sum_to_four: sum_to(4) = 10 { Refl() }
 
 // `sum_to::loop_eq(i, total)` says what one round does: it chooses by the test.
 // `Condition::taken(h)` picks the side where the test holds.
-theorem one_round(i, total: ℕ, h: 0 < i):
-    sum_to::loop.run((i, total)) = sum_to::loop.run((i - 1, total + i))
-{
+theorem one_round(i, total: ℕ, h: 0 < i): sum_to::loop.run((i, total)) = sum_to::loop.run((i - 1, total + i)) {
     chain(sum_to::loop_eq(i, total), Condition::taken(h))
 }
 
@@ -28,13 +26,11 @@ theorem one_round(i, total: ℕ, h: 0 < i):
 fn up_to(n: ℕ) → ℕ {
     match n {
         0 => 0,
-        k + 1 with (below) => below + Succ(k)
+        k + 1 with (below) => below + Succ(k),
     }
 }
 
-theorem sum_from(i: ℕ):
-    (total: ℕ) → (sum_to::loop.run((i, total))).snd = total + up_to(i)
-{
+theorem sum_from(i: ℕ): (total: ℕ) → sum_to::loop.run((i, total)).snd = total + up_to(i) {
     match i {
         0 => λ total => by omega,
         j + 1 with (ih) => λ total => {
@@ -43,7 +39,7 @@ theorem sum_from(i: ℕ):
             have rest: sum_to::loop.run((Succ(j), total)).total = total + Succ(j) + up_to(j) :=
                 by rw(round, ih(total + Succ(j)));
             chain(rest, by omega)
-        }
+        },
     }
 }
 
