@@ -293,11 +293,13 @@ impl Reader<'_, '_, '_> {
         Some(format!("`{}` could read `{}`, but {}", self.t.el.module.display_name(missing.rule)?, missing.of, missing.why))
     }
 
-    /// Everything has been read. Say which loops could have had better code, and why they don't.
+    /// Everything has been read. Say which loops could have had better code, and why they don't. If several equations were tried
+    /// for one, the first says it.
     pub(super) fn remark(&self) {
         let mut remarks = self.t.el.module.remarks.borrow_mut();
+        let mut told = HashSet::default();
         for missing in self.passed.iter().chain(&self.missing).filter(|m| m.is_loop) {
-            if let Some(text) = self.says(missing) && !remarks.contains(&text) { remarks.push(text); }
+            if told.insert(&missing.of) && let Some(text) = self.says(missing) && !remarks.contains(&text) { remarks.push(text); }
         }
     }
 
@@ -344,7 +346,14 @@ impl Reader<'_, '_, '_> {
         self.for_speed |= rule.head == self.t.id("Loop::run");
         let out = read(self, view, line);
         (self.chosen, self.for_speed) = (chosen, for_speed);
-        let e = match out { Ok(out) => return Ok(Ok(out)), Err(e) => e };
+        let e = match out {
+            Ok(out) => {
+                // What the equations before this one couldn't do doesn't matter any more.
+                if rule.head == self.t.id("Loop::run") { let of = self.t.show(x); self.passed.retain(|m| !m.is_loop || m.of != of); }
+                return Ok(Ok(out))
+            }
+            Err(e) => e,
+        };
         if !self.t.el.module.cant_read(&e) { return Err(e) }
         self.take_back(before, line);
         let why = format!("what it gives can't be read. {}", e.message);

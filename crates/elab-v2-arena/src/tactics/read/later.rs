@@ -33,7 +33,8 @@ pub(super) struct Told { ty: Fun, x: Fun, made: Fun, proof: Fun }
 #[derive(Clone)]
 struct Goal {
     says: Fun,
-    /// For the pass of a loop: what is claimed of the next state, and of the result.
+    /// For the pass of a loop: what is claimed of the next state, and of the result. Then `says` is a function of the state
+    /// that the round began with, too. A match on a part of it changes what the type of the pass says of it.
     pass: Option<Rc<(Goal, Goal)>>,
 }
 
@@ -152,10 +153,33 @@ impl Reader<'_, '_, '_> {
     }
 
     fn goal_of(&mut self, goal: &Goal, x: Local) -> Result<Local> {
-        let goal = self.t.at(goal.says)?;
-        let says = self.t.apply(goal, &[x])?;
+        let says = self.t.at(goal.says)?;
+        let says = if goal.pass.is_some() { let state = self.began_with(x)?; self.t.apply(says, &[state, x])? } else { self.t.apply(says, &[x])? };
         let says = self.t.el.a.beta(says)?;
         self.t.copy(says)
+    }
+
+    /// `λ x: ty. goal(x)`, for a theorem that has the claim as an argument.
+    fn claims_for(&mut self, goal: &Goal, ty: Fun) -> Result<Local> {
+        if goal.pass.is_none() { return self.t.at(goal.says) }
+        let ty = self.t.at(ty)?;
+        self.t.ctx.push(ty);
+        let x = self.t.var(0)?;
+        let says = self.goal_of(goal, x)?;
+        self.t.leave(says)
+    }
+
+    /// The state that a pass of a loop began with, by its type `Pass<S, R>(m, state)`.
+    fn began_with(&mut self, x: Local) -> Result<Local> {
+        let x = self.t.el.a.beta(x)?;
+        let x = self.t.copy(x)?;
+        let (head, args) = self.t.el.a.head_args(x);
+        let of = if matches!(head, N::Global(id, _) if self.t.el.module.built_by(id).is_some()) { args } else {
+            let ty = if let (N::Var(i), true) = (head, args.is_empty()) { let at = self.t.ctx.len() - 1 - i as usize; self.t.shift(self.t.ctx[at], i as usize + 1)? } else { self.type_of_stuck(x)? };
+            let ty = self.t.whnf(ty)?;
+            self.t.el.a.head_args(ty).1
+        };
+        of.get(3).copied().ok_or_else(|| err("`read`: a pass of a loop without its state"))
     }
 
     /// The things that all claims here start from.
@@ -578,18 +602,23 @@ impl Reader<'_, '_, '_> {
         let m = self.t.apply(measure, &[s2, r2, l2])?;
         let pass = self.t.apply(step, &[s2, r2, l2, state])?;
         let pass_ty = self.t.call("Pass", &[s2, r2, m, state])?;
-        let (m1, state1, pass_ty1) = (self.t.name(m)?, self.t.name(state)?, self.t.name(pass_ty)?);
-        let says = self.goal(pass_ty1, |me, p| {
-            let (s, r, m, state) = (me.t.at(s1)?, me.t.at(r1)?, me.t.at(m1)?, me.t.at(state1)?);
-            let (next, gives) = (me.t.at(keeps.says)?, me.t.at(goal.says)?);
-            me.t.call("Pass::Keeps", &[s, r, m, state, p, next, gives])
-        })?;
-        let says = Goal { pass: Some(Rc::new((keeps.clone(), goal.clone()))), ..says };
+        let m = self.t.name(m)?;
+        // λ state pass. …
+        self.t.ctx.push(s2);
+        let (s3, r3, m3, state) = (self.t.at(s1)?, self.t.at(r1)?, self.t.at(m)?, self.t.var(0)?);
+        let any = self.t.call("Pass", &[s3, r3, m3, state])?;
+        self.t.ctx.push(any);
+        let (s4, r4, m4, state, p) = (self.t.at(s1)?, self.t.at(r1)?, self.t.at(m)?, self.t.var(1)?, self.t.var(0)?);
+        let (next, gives) = (self.t.at(keeps.says)?, self.claims_for(goal, r1)?);
+        let says = self.t.call("Pass::Keeps", &[s4, r4, m4, state, p, next, gives])?;
+        let says = self.t.leave(says)?;
+        let says = self.t.leave(says)?;
+        let says = Goal { says: self.t.name(says)?, pass: Some(Rc::new((keeps.clone(), goal.clone()))) };
         let round = self.grown_in(&says, pass, pass_ty, deep + 1)?;
         self.grown.truncate(mark);
         let round = self.t.leave(round)?;
         let round = self.t.leave(round)?;
-        let (next, gives) = (self.t.at(keeps.says)?, self.t.at(goal.says)?);
+        let (next, gives) = (self.t.at(keeps.says)?, self.claims_for(goal, r1)?);
         self.t.call("Loop::rule", &[s, r, l, next, gives, round, start, begins])
     }
 
@@ -605,9 +634,10 @@ impl Reader<'_, '_, '_> {
             let y = self.t.term(&Src { x: f, ..env })?;
             let proof = self.t.global_id(rule.id)?;
             let proof = self.t.apply(proof, &terms)?;
+            let named = ty;
             let ty = self.t.at(ty)?;
             // `x == y`, so what holds of `y` holds of `x`.
-            let (of, claims) = (self.grown_in(goal, y, ty, deep + 1)?, self.t.at(goal.says)?);
+            let (of, claims) = (self.grown_in(goal, y, ty, deep + 1)?, self.claims_for(goal, named)?);
             return self.t.call("grown_same", &[ty, claims, x, y, proof, of])
         }
         self.refuse(x, "this function calls itself, and nothing says that it only adds to what was printed. A theorem that it is equal to a loop does, if it is `register native`")
