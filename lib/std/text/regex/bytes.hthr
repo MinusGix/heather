@@ -116,66 +116,41 @@ theorem place_of<S: DecEq>(xs: List<S>, x: S, m: x ∈ xs): xs.get(place_by(xs, 
     there
 }
 
-// `alike` says which letters nobody has to tell apart, and each byte is like one of `letters`.
-struct Kinds(alike: ℕ → ℕ → Bool, letters: List<ℕ>) {
-    refl: ∀ c: ℕ, alike(c, c),
-    trans: ∀ c, d, e: ℕ, alike(c, d) → alike(d, e) → alike(c, e),
-    every: ∀ b < 256, ∃ c ∈ letters, alike(c, b),
-}
-
-// One letter of each kind.
-fn one_of_each(alike: ℕ → ℕ → Bool, letters: List<ℕ>) → List<ℕ> {
-    match letters {
+// One item for each value of `key`.
+fn one_of_each<A, K: DecEq>(key: A → K, xs: List<A>) → List<A> {
+    match xs {
         [] => [],
-        [c, .._] with (ones) => if ones.any(λ p => alike(p, c)) { ones } else { [c, ..ones] },
+        [x, .._] with (ones) => if ones.any(λ y => key(y) == key(x)) { ones } else { [x, ..ones] },
     }
 }
 
-theorem one_of_each_has(
-    alike: ℕ → ℕ → Bool,
-    refl: ∀ c: ℕ, alike(c, c),
-    letters: List<ℕ>,
-): ∀ c ∈ letters, ∃ p ∈ one_of_each(alike, letters), alike(p, c) {
-    match letters {
+theorem one_of_each_has<A, K: DecEq>(key: A → K, xs: List<A>): ∀ x ∈ xs, ∃ y ∈ one_of_each(key, xs), key(y) = key(x) {
+    match xs {
         [] => λ _ m => match m {},
-        [first, ..rest] with (ih) => λ c m => {
+        [first, ..rest] with (ih) => λ x m => {
             rw(one_of_each);
             // `if` doesn't choose what stands under the `∃`, so `rw` does.
-            if there: one_of_each(alike, rest).any(λ p => alike(p, first)) {
+            if there: one_of_each(key, rest).any(λ y => key(y) == key(first)) {
                 rw(there);
                 match m {
                     Inl(same) => {
-                        let ⟨p, m, like⟩ := List::any_iff.mp(there);
-                        ⟨p, m, by rw(same, like)⟩
+                        let ⟨y, m, like⟩ := List::any_iff.mp(there);
+                        ⟨y, m, Condition::yes(DecEq::decides, like).trans(cong_fn(key, same.symm))⟩
                     },
-                    Inr(m) => ih(c, m),
+                    Inr(m) => ih(x, m),
                 }
             } else {
                 rw(there);
                 match m {
-                    Inl(same) => {
-                        rw(same);
-                        ⟨first, Inl(Refl()), refl(first)⟩
-                    },
+                    Inl(same) => ⟨first, Inl(Refl()), cong_fn(key, same.symm)⟩,
                     Inr(m) => {
-                        let ⟨p, m, like⟩ := ih(c, m);
-                        ⟨p, Inr(m), like⟩
+                        let ⟨y, m, like⟩ := ih(x, m);
+                        ⟨y, Inr(m), like⟩
                     },
                 }
             }
         },
     }
-}
-
-theorem Kinds::each_byte(
-    { alike: ℕ → ℕ → Bool }, { letters: List<ℕ> },
-    k: Kinds(alike, letters),
-    b: ℕ,
-    small: b < 256,
-): ∃ p ∈ one_of_each(alike, letters), alike(p, b) {
-    let ⟨c, m, near⟩ := k.every(b, small);
-    let ⟨p, m, like⟩ := one_of_each_has(alike, k.refl, letters, c, m);
-    ⟨p, m, k.trans(p, c, b, like, near)⟩
 }
 
 // The states that `good` accepts tell no letters of a kind apart, and there are no others.
@@ -409,17 +384,36 @@ theorem List::nth_rows<A>(
     }
 }
 
+// The letter whose key is that of `b` stands where that key does.
+theorem place_of_key(key: ℕ → ℕ, letters: List<ℕ>, b: ℕ, there: ∃ c ∈ letters, key(c) = key(b)):
+    ∃ c: ℕ, letters.get(place_by(letters.map(key), λ k => k == key(b))) = Some(c) ∧ key(c) = key(b)
+{
+    let ⟨c, m, same⟩ := there;
+    have found := place_of(letters.map(key), key(b), Mem::map.mpr(⟨c, m, same⟩));
+    let i := place_by(letters.map(key), λ k => k == key(b));
+    have is := nth_map(letters, key, i).symm.trans(found);
+    match letters.get(i) {
+        None => by ground(is, map_option),
+        Some(c) => ⟨c, Refl(), Option::some_inj(_, _, is)⟩,
+    }
+}
+
 namespace ByteTable {
-    fn classes(alike: ℕ → ℕ → Bool, letters: List<ℕ>) → List<u8> {
-        List::tabulate(256, λ b => BitVec::ofNat(place_by(letters, λ c => alike(c, b))))
+    // Where the letter with the key of `b` is, for each byte `b`.
+    fn classes(key: ℕ → ℕ, letters: List<ℕ>) → List<u8> {
+        let keys := letters.map(key);
+        List::tabulate(256, λ b => {
+            let own := key(b);
+            BitVec::ofNat(place_by(keys, λ k => k == own))
+        })
     }
 
-    theorem len_classes(alike: ℕ → ℕ → Bool, letters: List<ℕ>): classes(alike, letters).len() = 256 {
+    theorem len_classes(key: ℕ → ℕ, letters: List<ℕ>): classes(key, letters).len() = 256 {
         List::len_tabulate(256, _)
     }
 
-    theorem nth_classes(alike: ℕ → ℕ → Bool, letters: List<ℕ>, b: ℕ, small: b < 256):
-        classes(alike, letters).get(b) = Some(BitVec::ofNat(place_by(letters, λ c => alike(c, b))))
+    theorem nth_classes(key: ℕ → ℕ, letters: List<ℕ>, b: ℕ, small: b < 256):
+        classes(key, letters).get(b) = Some(BitVec::ofNat(place_by(letters.map(key), λ k => k == key(b))))
     {
         List::nth_tabulate(256, _, b, small)
     }
@@ -431,34 +425,36 @@ namespace ByteTable {
         })
     }
 
-    fn of<S: DecEq>(d: Dfa<S>, alike: ℕ → ℕ → Bool, letters: List<ℕ>, all: List<S>) → ByteTable {
+    fn of<S: DecEq>(d: Dfa<S>, key: ℕ → ℕ, letters: List<ℕ>, all: List<S>) → ByteTable {
         ByteTable {
-            class: classes(alike, letters),
+            class: classes(key, letters),
             next: all.map(row(d, letters, all)).flatten(),
             width: letters.len(),
         }
     }
 
     theorem of_right<S: DecEq>(
-        d: Dfa<S>, { good: S → Sort }, { alike: ℕ → ℕ → Bool }, { letters: List<ℕ> }, { all: List<S> },
+        d: Dfa<S>, { good: S → Sort }, { alike: ℕ → ℕ → Bool }, { key: ℕ → ℕ }, { letters: List<ℕ> }, { all: List<S> },
         tells: Dfa::Tells(d, alike, good),
-        each: ∀ b < 256, ∃ c ∈ letters, alike(c, b),
+        like: ∀ c, e: ℕ, key(c) = key(e) → alike(c, e),
+        each: ∀ b < 256, ∃ c ∈ letters, key(c) = key(b),
         fine: ∀ s ∈ all, good(s),
         closed: ∀ s ∈ all, ∀ c ∈ letters, d.step(s, c) ∈ all,
         few: letters.len() <= 256,
         fits: all.len() * letters.len() <= 2 ^ 16,
-    ): Right(of(d, alike, letters, all), d, all) {
+    ): Right(of(d, key, letters, all), d, all) {
         Right {
-            full: len_classes(alike, letters),
+            full: len_classes(key, letters),
             leads: λ i s b there => {
-                let ⟨c, place, like⟩ := place_by_holds(letters, λ c => alike(c, b.toNat()), each(b.toNat(), b.toNat_lt_pow));
+                let ⟨c, place, same⟩ := place_of_key(key, letters, b.toNat(), each(b.toNat(), b.toNat_lt_pow));
+                have like := like(c, b.toNat(), same);
                 have m := nth_mem(all, i, s, there);
                 have spot := place_of(all, d.step(s, c), closed(s, m, c, nth_mem(letters, _, c, place)));
                 have near := nth_some_below(letters, _, c, place);
                 have low := nth_some_below(all, _, _, spot);
                 have fine: d.step(s, c) = d.step(s, b.toNat()) := tells.same(s, c, b.toNat(), fine(s, m), like);
-                have class: of(d, alike, letters, all).class_of(b.toNat()) = place_by(letters, λ c => alike(c, b.toNat())) := {
-                    rw(class_of, of, nth_classes(alike, letters, b.toNat(), b.toNat_lt_pow));
+                have class: of(d, key, letters, all).class_of(b.toNat()) = place_by(letters.map(key), λ k => k == key(b.toNat())) := {
+                    rw(class_of, of, nth_classes(key, letters, b.toNat(), b.toNat_lt_pow));
                     BitVec::toNat_ofNat(8, _, lt_of_lt_of_le(_, _, _, near, few))
                 };
                 have even: ∀ r ∈ all.map(row(d, letters, all)), r.len() = letters.len() := λ r m => {
@@ -489,12 +485,12 @@ namespace ByteTable {
 
 // Rows for `first`, and then one for each other state that can be reached. `None` if there are too
 // many for numbers of 16 bits.
-fn Dfa::table<S: DecEq>(d: Dfa<S>, first: List<S>, alike: ℕ → ℕ → Bool, letters: List<ℕ>) → Option<ByteTable> {
-    let letters := one_of_each(alike, letters);
+fn Dfa::table<S: DecEq>(d: Dfa<S>, first: List<S>, key: ℕ → ℕ, letters: List<ℕ>) → Option<ByteTable> {
+    let letters := one_of_each(key, letters);
     match d.reached(letters, 65536)(first, 0) {
         None => None,
         Some(all) =>
-            if letters.len() <= 256 ∧ all.len() * letters.len() <= 2 ^ 16 { Some(ByteTable::of(d, alike, letters, all)) } else { None },
+            if letters.len() <= 256 ∧ all.len() * letters.len() <= 2 ^ 16 { Some(ByteTable::of(d, key, letters, all)) } else { None },
     }
 }
 
@@ -508,31 +504,37 @@ struct ByteTable::Made<S>(t: ByteTable, d: Dfa<S>, first: List<S>) {
 }
 
 theorem Dfa::table_is<S: DecEq>(
-    d: Dfa<S>, { good: S → Sort }, first: List<S>, { alike: ℕ → ℕ → Bool }, { letters: List<ℕ> },
+    d: Dfa<S>, { good: S → Sort }, first: List<S>, { alike: ℕ → ℕ → Bool }, { key: ℕ → ℕ }, { letters: List<ℕ> },
     tells: Dfa::Tells(d, alike, good),
-    kinds: Kinds(alike, letters),
+    like: ∀ c, e: ℕ, key(c) = key(e) → alike(c, e),
+    each: ∀ b < 256, ∃ c ∈ letters, key(c) = key(b),
     fine: ∀ s ∈ first, good(s),
     { t: ByteTable },
-    is: d.table(first, alike, letters) = Some(t),
+    is: d.table(first, key, letters) = Some(t),
 ): ByteTable::Made(t, d, first) {
     rw(Dfa::table) in is;
-    match found: d.reached(one_of_each(alike, letters), 65536)(first, 0) {
+    have each_byte: ∀ b < 256, ∃ c ∈ one_of_each(key, letters), key(c) = key(b) := λ b small => {
+        let ⟨c, m, same⟩ := each(b, small);
+        let ⟨p, m, like⟩ := one_of_each_has(key, letters, c, m);
+        ⟨p, m, like.trans(same)⟩
+    };
+    match found: d.reached(one_of_each(key, letters), 65536)(first, 0) {
         None => by ground(is),
         Some(all) => {
             have states :=
-                d.reached_is(good, tells.next, one_of_each(alike, letters), 65536, first, 0, fine, λ _ _ none => false_elim(by omega), all, found);
-            if fits: one_of_each(alike, letters).len() <= 256 ∧ all.len() * one_of_each(alike, letters).len() <= 2 ^ 16 {
+                d.reached_is(good, tells.next, one_of_each(key, letters), 65536, first, 0, fine, λ _ _ none => false_elim(by omega), all, found);
+            if fits: one_of_each(key, letters).len() <= 256 ∧ all.len() * one_of_each(key, letters).len() <= 2 ^ 16 {
                 have right :=
-                    ByteTable::of_right(d, tells, kinds.each_byte, states.grown.all_good(fine), states.closed, fits.left, fits.right);
-                have same: ByteTable::of(d, alike, one_of_each(alike, letters), all) = t := by ground(is, fits);
+                    ByteTable::of_right(d, tells, like, each_byte, states.grown.all_good(fine), states.closed, fits.left, fits.right);
+                have same: ByteTable::of(d, key, one_of_each(key, letters), all) = t := by ground(is, fits);
                 rw(-same);
                 let ⟨more, whole, fresh⟩ := states.grown;
-                have right: ByteTable::Right(ByteTable::of(d, alike, one_of_each(alike, letters), all), d, first ++ more) := {
+                have right: ByteTable::Right(ByteTable::of(d, key, one_of_each(key, letters), all), d, first ++ more) := {
                     rw(-whole);
                     right
                 };
-                let ⟨c, m, _⟩ := kinds.each_byte(0, by omega);
-                have some: 0 < one_of_each(alike, letters).len() := match one_of_each(alike, letters) {
+                let ⟨c, m, _⟩ := each_byte(0, by omega);
+                have some: 0 < one_of_each(key, letters).len() := match one_of_each(key, letters) {
                     [] => match m {},
                     [_, .._] => by omega,
                 };

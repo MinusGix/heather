@@ -76,11 +76,20 @@ namespace Pattern {
     // The search also has to see a newline.
     fn or_newline(p: Pattern) → Pattern { Alt(Plain(Regex::Range(10, 10)), p) }
 
-    fn first_letters(p: Pattern) → List<ℕ> { [0, ..p.or_newline().cuts()].filter(λ c => c < 256) }
+    // Its ranges and that of the newline, each once.
+    fn all_ranges(p: Pattern) → List<Regex::Span()> { one_of_each(λ r => r, p.or_newline().ranges()) }
+
+    // The table has a column for each key.
+    fn key(p: Pattern, c: ℕ) → ℕ { Regex::key(p.all_ranges(), c) }
+
+    // Between two places where a range starts or ends, all letters have one key.
+    fn first_letters(p: Pattern) → List<ℕ> {
+        [0, ..one_of_each(λ c => c, Regex::ends(p.all_ranges()))].filter(λ c => c < 256)
+    }
 
     // The table for a search. `None` if it doesn't fit into numbers of 16 bits.
     fn found_table(p: Pattern) → Option<ByteTable> {
-        p.in_line().search().table([None, Some(p.in_line().start)], p.or_newline().alike, p.first_letters())
+        p.in_line().search().table([None, Some(p.in_line().start)], p.key, p.first_letters())
     }
 
     fn has_table(p: Pattern) → Bool {
@@ -92,16 +101,24 @@ namespace Pattern {
 
     fn table(p: Pattern) → ByteTable { p.found_table().unwrap_or(ByteTable { class: [], next: [], width: 0 }) }
 
-    theorem line_kinds(p: Pattern): Kinds(p.or_newline().alike, p.first_letters()) {
-        let p := p.or_newline();
-        Kinds {
-            refl: p.alike_refl,
-            trans: λ _ _ _ => p.alike_trans,
-            every: λ b small => {
-                let ⟨c, m, below, same⟩ := Regex::class_has(p.cuts(), b);
-                ⟨c, Mem::filter.mpr(⟨m, by ground(below, small)⟩), p.cuts_alike(same)⟩
-            },
-        }
+    theorem key_alike(p: Pattern, c, e: ℕ, same: p.key(c) = p.key(e)): p.or_newline().alike(c, e) {
+        have each := Regex::key_tells(p.all_ranges(), same);
+        p.or_newline().ranges_alike(λ r m => {
+            let ⟨x, m, is⟩ := one_of_each_has(λ r => r, p.or_newline().ranges(), r, m);
+            rw(-is);
+            each(x, m)
+        })
+    }
+
+    theorem each_key(p: Pattern, b: ℕ, small: b < 256): ∃ c ∈ p.first_letters(), p.key(c) = p.key(b) {
+        let ends := one_of_each(λ c => c, Regex::ends(p.all_ranges()));
+        let ⟨c, m, below, same⟩ := Regex::class_has(ends, b);
+        have same: Regex::SameClass(Regex::ends(p.all_ranges()), c, b) := λ cut m => {
+            let ⟨x, m, is⟩ := one_of_each_has(λ c => c, Regex::ends(p.all_ranges()), cut, m);
+            rw(-is);
+            same(x, m)
+        };
+        ⟨c, Mem::filter.mpr(⟨m, by ground(below, small)⟩), Regex::key_is(Regex::ends_tell(same))⟩
     }
 
     // What is under way tells no letters apart that `p` doesn't.
@@ -229,7 +246,8 @@ namespace Pattern {
                 p.in_line().search().table_is(
                     [None, Some(p.in_line().start)],
                     line,
-                    p.line_kinds,
+                    p.key_alike,
+                    p.each_key,
                     λ s m => match m {
                         Inl(same) => {
                             rw(same);

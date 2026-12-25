@@ -12,13 +12,13 @@ fn code → Pattern { Pattern::of("[A-Z][0-9][A-Z]").utf8() }
 
 // A place in the next line with a match, or `n`.
 fn near_number(xs: List<u8>, n, from: u64, fits: n.toNat() <= xs.len()) → u64 {
-    find_near(number.marks(), number.back_table(), number.on_table(), xs, n, from, fits)
+    find_near(number.near(), xs, n, from, fits)
 }
 
 fn near_alone(xs: List<u8>, n, from: u64, fits: n.toNat() <= xs.len()) → u64 {
-    find_near(alone.marks(), alone.back_table(), alone.on_table(), xs, n, from, fits)
+    find_near(alone.near(), xs, n, from, fits)
 }
 
 fn near_code(xs: List<u8>, n, from: u64, fits: n.toNat() <= xs.len()) → u64 {
-    find_near(code.marks(), code.back_table(), code.on_table(), xs, n, from, fits)
+    find_near(code.near(), xs, n, from, fits)
 }
