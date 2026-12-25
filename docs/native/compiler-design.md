@@ -492,7 +492,7 @@ for i in m {
 | `if c { total := total + x; }` | `total := total + (if c { x } else { 0 })` | `mask & x`, and one addition. What stands for 0 is the unit of the `+` |
 | `if most < x { most := x; }` | `most := max(most, x)`, a total with `max` | a comparison, and a choice between the two sides. At the end the lanes are put together one after the other, once |
 
-Each row is one theorem and one instance (`round_change_if`, `round_add_if`, `round_most`). `upper`, the loop above, is 10 times as fast as without lanes from 200 bytes on, since there is nothing left for the processor to guess.
+Each row is one theorem and one instance (`round_change_if`, `round_add_if`, `round_most`). `upper`, the loop above, is 8 times as fast as without lanes for 200 bytes and 10 times for 4,000, since there is nothing left for the processor to guess.
 
 **A total that is wider than what it adds.** The type of the total says how many places a round does, and that is four for a `u64`. For `total + x.resize(64)` with words of 32 bits, that is one register of words. Four bytes fill no register, so there the reader takes its step back, and the next equation tries 16 places (`Lanes::More`). They need eight registers for the totals, and adding up bytes is still twice as fast as one by one.
 
