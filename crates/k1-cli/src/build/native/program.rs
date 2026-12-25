@@ -56,7 +56,8 @@ fn is_arguments(param: &str) -> bool { param.split_once(": ").is_some_and(|(_, t
 /// How `main` is called, and what comes back. `args` is the place of the arguments among its parameters.
 /// If it `fails`, it returns a `Result`. This is what `errors` makes a status of it with, and `errors` and the name
 /// of the program are there for that. So more can be lent than the first `own` things, which `main` takes itself.
-struct Shape { args: Option<usize>, lent: Vec<Lent>, own: usize, status: bool, fails: Option<&'static str> }
+/// The status for an `Err` is 1, or what `main::failed()` says, if there is one.
+struct Shape { args: Option<usize>, lent: Vec<Lent>, own: usize, status: bool, fails: Option<&'static str>, failed: bool }
 
 impl Shape {
     /// A program has memory for the page of its input, or of its files.
@@ -102,7 +103,7 @@ impl Shape {
             _ => k.names().1.to_owned(),
         }));
         // A call that changes nothing has to be given a name.
-        let call = if let Some(status) = self.fails { format!("let answer := {call};\n        let status := errors.{status}(name, answer)") } else if self.status { format!("let status := {call}") } else if self.lent.is_empty() { format!("let _ := {call}") } else { call };
+        let call = if let Some(status) = self.fails { format!("let answer := {call};\n        let status := errors.{status}(name, {}, answer)", if self.failed { format!("{path}::failed()") } else { "1".into() }) } else if self.status { format!("let status := {call}") } else if self.lent.is_empty() { format!("let _ := {call}") } else { call };
         let back = nested(back, "(", ")", "()");
         let list = |first: String| -> String { first.split_terminator(", ").map(str::to_owned).chain(lent.iter().cloned()).collect::<Vec<_>>().join(", ") };
         let names: String = self.lent.iter().map(|k| if *k == Lent::Memory { "memory, none" } else { k.names().1 }).collect::<Vec<_>>().join(", ");
@@ -207,7 +208,8 @@ impl Questions {
         };
         let own = lent.len();
         if fails.is_some() && !lent.contains(&Lent::Errors) { lent.push(Lent::Errors) }
-        let shape = Shape { args, lent, own, status, fails };
+        let failed = self.settings(export, module, fails.is_some())?;
+        let shape = Shape { args, lent, own, status, fails, failed };
         let (before, path) = shape.starts(&path);
         let said = |e: io::Error| e.to_string().replace(&format!("{module}::"), "");
         let mut trial = ask(client, "read the function", &self.question(&format!("{before}    fn code → Native({path}) {{ by read }}\n"))).map_err(|e| refuse(&self.unread(module, said(e))))?;
@@ -216,6 +218,30 @@ impl Questions {
         let number = trial.body(last).and_then(number);
         let main = Compiled { name: "main", before, path, signature, params: vec![], ways: vec![], number, calls, guard: None, separate: None, answer: Answer::default() };
         Ok((main, shape))
+    }
+}
+
+impl Questions {
+    /// Whether the file has a `main::failed`. A function that looks like it and isn't is an error, since the program
+    /// would take no notice of it.
+    fn settings(&self, export: &Export<'_>, module: &str, fails: bool) -> io::Result<bool> {
+        let refuse = |why: &str| refusal(export, &format!("{why}\nThe exit status for an `Err` is 1, or what `fn {}::failed() → u8` gives", export.name));
+        let file = self.files.iter().find(|f| f.name == *module).unwrap();
+        let ast = parse_file(&file.text);
+        let mut there = false;
+        for (name, id) in functions(&ast) {
+            let Some(short) = name.strip_prefix(export.name).and_then(|rest| rest.strip_prefix("::")) else { continue };
+            let (signature, params) = source_of(&file.text, &ast, id);
+            let a_status = params.is_empty() && signature.rsplit_once(')').is_some_and(|(_, ty)| ty.trim().trim_start_matches(['→', '-', '>']).trim() == "u8");
+            match (short, a_status) {
+                ("failed", true) if fails => there = true,
+                ("failed", true) => return Err(refuse(&format!("it can't fail, so nothing asks for `{name}`. Return a `Result<u8, Error>`"))),
+                ("failed", false) => return Err(refuse(&format!("`{name}` takes nothing and gives a `u8`"))),
+                (_, true) => return Err(refuse(&format!("nothing asks for `{name}`"))),
+                _ => {}
+            }
+        }
+        Ok(there)
     }
 }
 

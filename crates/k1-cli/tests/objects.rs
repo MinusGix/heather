@@ -1536,6 +1536,27 @@ fn a_program_says_what_went_wrong() {
     }
 }
 
+#[test]
+fn a_program_chooses_its_status_for_an_error() {
+    let at = Place::new("failed");
+    let says = "import std::std;\nimport std::word;\nimport std::world::error;\nimport std::world::output;\nimport std::world::text;\n
+fn main(out: &mut Output) → Result<Unit, Error> { out.write(b\"Hello!\\n\") }\n\n";
+    // What a program has under `main::` for itself is its own matter.
+    at.write("says.hthr", &format!("{says}namespace main {{\n    fn failed() → u8 {{ 2 }}\n\n    fn twice(n: u8) → u8 {{ n + n }}\n\n    fn greeting() → Text {{ b\"Hello!\" }}\n}}\n"));
+    at.beside(&["build", "says.hthr"]);
+    let full = fs::OpenOptions::new().write(true).open("/dev/full").unwrap();
+    let out = Command::new(at.0.join("says")).arg0("says").stdout(full).output().unwrap();
+    assert_eq!((out.status.code(), &*String::from_utf8_lossy(&out.stderr)), (Some(2), "says: no space left\n"));
+    for (more, why) in [
+        ("fn main::fialed() → u8 { 2 }", "nothing asks for `main::fialed`\nThe exit status for an `Err` is 1, or what `fn main::failed() → u8` gives"),
+        ("fn main::failed() → u64 { 2 }", "`main::failed` takes nothing and gives a `u8`"),
+    ] {
+        at.write("other.hthr", &format!("{says}{more}\n"));
+        let (good, said) = at.heather(&["build", "other.hthr"]);
+        assert!(!good && said.contains(why), "{said}");
+    }
+}
+
 /// `cat a b c`, with nothing in it about machine code. It is too much for one proof, so `heather build` makes a routine of one part.
 const CAT: &str = r#"import std::std;
 import std::world::disk;

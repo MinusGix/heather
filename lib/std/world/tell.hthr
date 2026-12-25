@@ -51,24 +51,25 @@ fn Errors::line(self: &mut Errors, name: Text, why: Error) {
     let _ := self.write(b"\n");
 }
 
-// The exit status of a `main` that may fail. `name` is what the program was called by.
-fn Errors::status(self: &mut Errors, name: Text, answer: Result<u8, Error>) → u8 {
+// The exit status of a `main` that may fail. `name` is what the program was called by, and `failed` the status for an `Err`:
+// 1, or what `main::failed()` says.
+fn Errors::status(self: &mut Errors, name: Text, failed: u8, answer: Result<u8, Error>) → u8 {
     match answer {
         Ok(status) => status,
         Err(why) => {
             self.line(name, why);
-            1
+            failed
         },
     }
 }
 
 // The same for one that has no status of its own.
-fn Errors::status_of(self: &mut Errors, name: Text, answer: Result<Unit, Error>) → u8 {
+fn Errors::status_of(self: &mut Errors, name: Text, failed: u8, answer: Result<Unit, Error>) → u8 {
     match answer {
         Ok(_) => 0,
         Err(why) => {
             self.line(name, why);
-            1
+            failed
         },
     }
 }
