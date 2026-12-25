@@ -156,7 +156,7 @@ impl Shape {
     fn started({}) → {result} {{\n{owned}        {call};\n        {back}\n    }}\n\n", list(self.first("page: List<u8>", "out_page: List<u8>", "name: List<u8>", "args: List<List<u8>>")));
         if !self.asks_words() { return (started, "started".into()) }
         if self.behind() > 0 {
-            let words = "Arguments::word(behind, 0), stack";
+            let words = "Native::stack_from(behind), stack";
             return (format!("{started}    // The name and the arguments are on the stack. The address of that is in front of the output's page.
     fn start({}) → {result} {{ started({}{names}) }}\n\n",
                 list("page: List<u8>, behind: List<u8>, stack: List<u8>, ".into()), self.first("page", "Native::out_page(behind)", &format!("Arguments::name({words})"), &format!("arguments({words})"))), "start".into())
@@ -295,6 +295,7 @@ impl Questions {
         let any = params.iter().any(|p| p.0 == "errors" && !p.1.ends_with("&mut Errors") && Lent::of(&p.1, &params) == Some(Lent::Errors));
         let in_bytes = any && self.files.iter().any(|f| f.name == *module && has_values_in_text(&f.text));
         let shape = Shape { args, lent, own, status: status || blocks || paged, quiet: blocks && !status && !paged, fails, failed, in_bytes, paged, gives: result == Some("u8") };
+        self.main_fits.set(shape.is_wrapped() && shape.args.is_none());
         let (before, path) = shape.starts(&path, &signature);
         let term = if before.is_empty() { asked(&path, &signature) } else { path.clone() };
         let said = |e: io::Error| e.to_string().replace(&format!("{module}::"), "");

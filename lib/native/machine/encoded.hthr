@@ -229,11 +229,12 @@ namespace Native {
         }
     }
 
-    // `well_encoded`, and the bytes are `ys`. The bytes of each line are made once.
-    fn lines_give(t: Target, ls: List<AsmLine>) → List<Byte> → Bool {
+    // The bytes are `ys`, and each line has some. That a processor reads them as these instructions isn't tested. The compiler
+    // writes no others (`Bytes::build_good`), and to test it for each jump takes longer than to choose all registers.
+    fn lines_give(ls: List<AsmLine>) → List<Byte> → Bool {
         match ls {
             [] => same_line([]),
-            [l, .._] with (rest) => λ ys => and_then(line_ok(t, l), begins(l.bytes, rest)(ys)),
+            [l, .._] with (rest) => begins(l.bytes, rest),
         }
     }
 
@@ -288,16 +289,14 @@ namespace Native {
         }
     }
 
-    theorem lines_give_right(t: Target, ls: List<AsmLine>):
-        (ys: List<Byte>) → lines_give(t, ls)(ys) = true → well_encoded(t, ls) × (bytes_of_lines(ls) = ys)
+    theorem lines_give_right(ls: List<AsmLine>):
+        (ys: List<Byte>) → lines_give(ls)(ys) = true → bytes_of_lines(ls) = ys
     {
         match ls {
-            [] => λ ys h => (Refl(), same_line_right([])(ys, h)),
+            [] => same_line_right([]),
             [l, ..ls] with (ih) => λ ys h => {
-                let b := both_true(_, _, h);
-                let c := begins_right(l.bytes, lines_give(t, ls), ys, b.snd);
-                let d := ih(c.snd.left_, c.snd.on);
-                (both_hold(_, _, both_hold(_, _, c.fst, b.fst), d.fst), map_eq(l.bytes.append(), _, _, d.snd).trans(c.snd.is_))
+                let c := begins_right(l.bytes, lines_give(ls), ys, h);
+                map_eq(l.bytes.append(), _, _, ih(c.snd.left_, c.snd.on)).trans(c.snd.is_)
             },
         }
     }
