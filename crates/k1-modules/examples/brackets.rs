@@ -10,7 +10,10 @@
 //!
 //! With `--receivers` in front, the edits write `x.f(y)` for `T::f(x, y)`, where both are the same function.
 //! What it finds is kept with the checked modules, so that takes a cache of its own.
-use heather_elab_v2_arena::{RECEIVERS, Warning, Wrong};
+//!
+//! With `--calls` in front, each call is a line: the file, where what is called begins and ends, the module and the name
+//! of the function, and which of its arguments stands before a dot, from 1 on, or 0. DIR has to be empty.
+use heather_elab_v2_arena::{CALLED, RECEIVERS, Warning, Wrong};
 use heather_k1_modules::{build_files, files};
 use std::{path::{Path, PathBuf}, process::ExitCode};
 
@@ -39,15 +42,22 @@ fn moved(w: &Warning, text: &str) -> Option<[(usize, usize, String); 2]> {
 fn run() -> Result<(), Box<dyn std::error::Error>> {
     let mut args: Vec<_> = std::env::args().skip(1).collect();
     let receivers = args.first().is_some_and(|x| x == "--receivers");
-    if receivers { args.remove(0); }
+    let calls = args.first().is_some_and(|x| x == "--calls");
+    if receivers || calls { args.remove(0); }
+    if calls { CALLED.get_or_init(Default::default); }
     RECEIVERS.store(receivers, std::sync::atomic::Ordering::Relaxed);
     let [flag, cache, root, named @ ..] = &args[..] else { return Err("expected --cache DIR ROOT FILE...".into()) };
     if flag != "--cache" { return Err("expected --cache".into()) }
     let named = named.iter().map(|f| Path::new(f).canonicalize()).collect::<Result<Vec<PathBuf>, _>>()?;
     let sources = files::discover_all(&named.iter().map(PathBuf::as_path).collect::<Vec<_>>(), files::Roots::new(Path::new(root), &Ok("lib".into()))?)?;
     let build = build_files(Path::new(cache), &sources)?;
+    let names: std::collections::HashMap<u32, String> = CALLED.get().map(|c| c.lock().unwrap().iter().map(|(name, &n)| (n, name.clone())).collect()).unwrap_or_default();
     for file in sources.iter().filter(|s| named.contains(&s.path)) {
         for w in build.warnings.get(&file.name).into_iter().flatten() {
+            if calls {
+                if w.wrong == Wrong::Call { println!("{}\t{}\t{}\t{}\t{}", file.path.display(), w.head.start, w.head.end, names[&w.name.start], w.name.end); }
+                continue
+            }
             if receivers {
                 for (start, end, new) in moved(w, &file.text).into_iter().flatten() {
                     println!("{}\t{start}\t{end}\t{}\treceivers", file.path.display(), new.replace('\n', "\\n"));

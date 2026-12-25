@@ -26,13 +26,20 @@ pub enum Wrong {
     Missing, OnTheorem, OnValue, OnField,
     /// `T::f(x, y)` can be `x.f(y)`, or `(x).f(y)`, or it can't. Only looked for while [RECEIVERS] is set.
     Receiver, ReceiverInBrackets, NoReceiver,
+    /// A call. In `name` is which function it is by [CALLED], and which argument stands before the dot, from 1.
+    /// Only while [CALLED] is there.
+    Call,
 }
+
+/// For `scripts/respell`: the module and the name of each function that something calls, with its number. The numbers
+/// are those of one run, so nothing that was checked before says them. It is deleted with the pass.
+pub static CALLED: std::sync::OnceLock<std::sync::Mutex<HashMap<String, u32>>> = std::sync::OnceLock::new();
 
 /// For `scripts/respell`: look for calls that can have their first argument before a dot. It is deleted with the pass.
 pub static RECEIVERS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 impl Wrong {
-    pub const ALL: [Self; 7] = [Self::Missing, Self::OnTheorem, Self::OnValue, Self::OnField, Self::Receiver, Self::ReceiverInBrackets, Self::NoReceiver];
+    pub const ALL: [Self; 8] = [Self::Missing, Self::OnTheorem, Self::OnValue, Self::OnField, Self::Receiver, Self::ReceiverInBrackets, Self::NoReceiver, Self::Call];
 }
 
 /// A `()` that is missing or too much.
@@ -63,6 +70,7 @@ impl Warning {
             Wrong::OnField => format!("`{name}` is a field: write `{head}`"),
             Wrong::Receiver | Wrong::ReceiverInBrackets => format!("`{head}` can follow a dot"),
             Wrong::NoReceiver => format!("`{head}` can't follow a dot here"),
+            Wrong::Call => format!("`{head}` is called"),
         }
     }
 }
@@ -86,6 +94,17 @@ impl Elab<'_, '_> {
             && !matches!(m.definitions.get(id as usize), Some(Some(_)));
         if called.is_none() && !theorem { return }
         self.warn_brackets(head, name, called, after_dot, call)
+    }
+
+    /// Note which function a call means, and which of its arguments stands before the dot.
+    #[cold]
+    pub(super) fn note_call(&mut self, head: Index, id: u32, dot: Option<usize>) {
+        let (Some(called), Some(module), Some(name)) = (CALLED.get(), self.module.origin(id), self.module.declared_name(id)) else { return };
+        let mut called = called.lock().unwrap();
+        let next = called.len() as u32;
+        let n = *called.entry(format!("{module}\t{name}")).or_insert(next);
+        let head = self.ast[head].span;
+        self.module.warnings.borrow_mut().push(Warning { wrong: Wrong::Call, head, name: Span { start: n, end: dot.map_or(0, |slot| slot as u32 + 1) }, brackets: head });
     }
 
     /// Whether `T::f(x, …)` is what `x.f(…)` would be.

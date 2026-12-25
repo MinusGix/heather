@@ -563,6 +563,7 @@ impl Elab<'_, '_> {
         } { self.look_at_brackets(whole, name, id, receiver.is_some(), call) }
         if call && !args.is_empty() && types.is_empty() && !decorated && receiver.is_none() && let X::Path(p) = &self.ast[h].kind
             && brackets::RECEIVERS.load(std::sync::atomic::Ordering::Relaxed) { self.look_for_receiver(h, p, id, args, d) }
+        if call && brackets::CALLED.get().is_some() { self.note_call(whole, id, receiver.map(|_| slot)) }
         self.proving = self.proves(id);
         let modes = self.module.modes.get(&id).map_or(&[][..], Vec::as_slice);
         let defaults =

@@ -45,6 +45,18 @@ Ten files stay as they are but for the `()`, because the parser written in Heath
 A folder that imports from `lib/` is its own root: `scripts/respell --root examples/world examples/world`.
 `lib/c0` has a root of its own, and an `And` of its own: `scripts/respell --root lib/c0 --without logic lib/c0`.
 
+`scripts/respell --shorten PATH...` is another pass, with rules of its own and none of these:
+
+    implicit      f(_, _, h), f(x, y, h)        f(h), where scripts/implicit-parameters.txt lists the two parameters
+    types         λ(x: A, h: P(x)) => e         λ x (h: P(x)) => e
+    tuple         (a, (b, c))                   (a, b, c)
+
+For `implicit` it changes `f(a, b: A, h: a = b)` to `f({ a, b: A }, h: a = b)`, and all calls everywhere to `f(a := x, b := _, h)`,
+which says the same. This has to check. Then it goes file by file, and takes out `b := _` (`holes`) and `a := x` (`values`) where
+the term stays the same without. So give it all paths at once that call these functions. On a branch, name the files that the
+branch changed, and with `--pass COMMIT` the pass over the rest, which is taken from there.
+A type stays where it is a claim, at the top of a definition, in `let f := λ(x: A) => …`, and on a λ of more than about three lines.
+
 A second run changes nothing. It works before `scripts/equations` or after it, on `lib/` or on the
 folders that a branch has changed, and is deleted after the pass (docs/library/spelling-pass.md).
 """
@@ -55,6 +67,8 @@ ERROR = re.compile(r"(?m)^(\S+\.hthr):(\d+):(\d+): error: (.*)")
 # The likeliest to change something come first.
 RULES = ["generalizing", "truth", "list", "pair", "range", "equal", "logic", "exists", "forall", "pattern", "define", "proof", "lambda", "cons", "bool", "iff", "nat"]
 
+# The same for `--shorten`.
+SHORTER = ["values", "holes", "types", "tuple"]
 
 # Heather's parser in lib/k1 reads these too, and it knows the older spelling (crates/k1-corpus/tests/k1_in_k1.rs).
 SECOND_READER = [f"{name}.hthr" for name in ("std/core/logic", "std/core/bool", "std/core/option", "std/core/pair", "std/core/result",
@@ -190,6 +204,32 @@ def calls(args, root, files, old, refused, heather, receivers=False):
     for i in changed: old[i] = files[i].read_text(encoding="utf-8")
 
 
+def implicit(args, root, files, refused, heather, before):
+    """Make the listed parameters implicit, and name what each call gives them. Keeps the library as it was in `before`."""
+    shutil.copytree(root, before, dirs_exist_ok=True)
+    todo = [f for f in files if f not in refused]
+    # With `--pass`, the other files are read for their functions and calls, but their new text is there already.
+    others = [f for f in sorted(root.rglob("*.hthr")) if f not in set(files)] if args.done else []
+    with tempfile.TemporaryDirectory() as scratch:
+        scratch = pathlib.Path(scratch)
+        # What the checker says of a call isn't kept from an earlier run, so the cache is a new one.
+        run = capped("target/release/examples/brackets", "--calls", "--cache", scratch / "cache", root, *todo)
+        if run.returncode: sys.exit(run.stderr[-3000:])
+        (scratch / "calls").write_text(run.stdout)
+        run = subprocess.run(["target/release/examples/implicit", "write", scratch / "calls", root, args.table, scratch, *todo, *others], capture_output=True, text=True)
+        if run.returncode: sys.exit(run.stderr[-3000:])
+        named = [line.split("\t") for line in run.stdout.splitlines()]
+        for _, module, name, why in (x for x in named if x[0] == "left out"): print(f"implicit, left out: {name} in {module}: {why}")
+        print(f"implicit: {sum(x[0] == 'named' for x in named)} functions, {sum(int(x[3]) for x in named if x[0] == 'named')} arguments", flush=True)
+        if args.done:
+            there = [str(f.relative_to(pathlib.Path.cwd())) for f in others]
+            for at in range(0, len(there), 500): subprocess.run(["git", "checkout", args.done, "--", *there[at:at + 500]], check=True)
+        for n, f in enumerate(todo): f.write_text((scratch / f"{n}.hthr").read_text(encoding="utf-8"), encoding="utf-8")
+    failed, text = heather(args.paths)
+    wrong = [m[0][:300] for m in ERROR.finditer(text) if pathlib.Path(m[1]).resolve() not in refused] if failed else []
+    if wrong: sys.exit("wrong with implicit parameters. Write these calls by hand, or take the function out of the table, and run it again from the start:\n  " + "\n  ".join(wrong))
+
+
 def main():
     args = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     args.add_argument("paths", nargs="+", type=pathlib.Path)
@@ -200,7 +240,11 @@ def main():
     args.add_argument("--only-calls", action="store_true", help="stop after the rules `calls`, `values` and `receivers`")
     args.add_argument("--seconds", type=int, default=15, help="how long a file may take")
     args.add_argument("--jobs", type=int, default=max(4, (os.cpu_count() or 4) * 3 // 4), help="how many runs of the checker at once. About 1 GB each")
+    args.add_argument("--shorten", action="store_true", help="the other pass: implicit parameters, types of a λ, and tuples")
+    args.add_argument("--table", default=HERE / "implicit-parameters.txt", type=pathlib.Path, help="the parameters to make implicit")
+    args.add_argument("--pass", dest="done", metavar="COMMIT", help="with `--shorten`: take the files that aren't named from this commit")
     args = args.parse_args()
+    if args.shorten: RULES[:] = SHORTER
     root = args.root.resolve()
     files = sorted({f.resolve() for p in args.paths for f in (p.rglob("*.hthr") if p.is_dir() else [p])})
     old = [f.read_text(encoding="utf-8") for f in files]
@@ -219,11 +263,15 @@ def main():
     if failed and (not refused or any(f.is_relative_to(root) for f in refused)): sys.exit("the library has to check before:\n" + text[-3000:])
     for i, f in enumerate(files):
         if f in refused: given_up[i] = "has errors already"
-        elif any(f == root / name for name in SECOND_READER): given_up[i] = "the parser in lib/k1 reads it, and doesn't know the new forms"
+        elif not args.shorten and any(f == root / name for name in SECOND_READER): given_up[i] = "the parser in lib/k1 reads it, and doesn't know the new forms"
 
-    if not {"calls", "values"} <= set(args.without.split(",")): calls(args, root, files, old, refused, heather)
+    before = tempfile.TemporaryDirectory()
+    if args.shorten:
+        implicit(args, root, files, refused, heather, before.name)
+        first, old = old, [f.read_text(encoding="utf-8") for f in files]
+    elif not {"calls", "values"} <= set(args.without.split(",")): calls(args, root, files, old, refused, heather)
     def receivers():
-        if "receivers" in without: return
+        if "receivers" in without or args.shorten: return
         now = [f.read_text(encoding="utf-8") for f in files]
         calls(args, root, files, now, refused | {root / name for name in SECOND_READER}, heather, receivers=True)
     if args.only_calls: return receivers()
@@ -243,7 +291,7 @@ def main():
             out.mkdir(exist_ok=True)
             (scratch / "skip").write_text("".join(f"{n} {decl} {x}\n" for n, i in enumerate(todo) for decl, xs in skip[i].items() for x in sorted(xs)))
             (scratch / "list").write_text("\n".join(str(files[i]) for i in todo))
-            run = subprocess.run(["target/release/examples/respell", *(["--without", args.without] if args.without else []), "--lib", root, "--lib", "lib",
+            run = subprocess.run(["target/release/examples/respell", *(["--shorten", args.table] if args.shorten else []), *(["--without", args.without] if args.without else []), "--lib", root, "--lib", "lib",
                                   "--skip", scratch / "skip", "--out", out, *(files[i] for i in todo)], capture_output=True, text=True)
             if run.returncode: sys.exit(run.stderr)
             for line in run.stderr.splitlines():
@@ -259,7 +307,8 @@ def main():
 
         def differences(i, copy, at):
             """What is another term in this copy of a file, as `name: definition`."""
-            run = subprocess.run([HERE / "capped", "target/release/examples/same_terms", "--cache", args.cache, root, files[i], at, copy],
+            was = (before.name, pathlib.Path(before.name) / files[i].relative_to(root)) if args.shorten and files[i].is_relative_to(root) else (root, files[i])
+            run = subprocess.run([HERE / "capped", "target/release/examples/same_terms", "--cache", args.cache, *was, at, copy],
                                  capture_output=True, text=True, env={**os.environ, "MEMORY_GIB": "40", "CPU_SECONDS": "3000"})
             if run.returncode: sys.exit(f"{files[i]}: {run.stderr[-2000:]}")
             return [tuple(x.split("\t")) for x in run.stdout.splitlines()]
@@ -316,7 +365,7 @@ def main():
             return max(found)[1] if found else None
 
         rewrite(i for i in range(len(files)) if i not in given_up)
-        todo = {i for i in range(len(files)) if i not in given_up and new[i] != old[i]}
+        todo = {i for i in range(len(files)) if i not in given_up and new[i] != (first if args.shorten else old)[i]}
         total = collections.Counter()
         for i in todo:
             for c in counts[i].values(): total.update(c)

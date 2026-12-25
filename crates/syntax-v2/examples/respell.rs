@@ -11,6 +11,9 @@
 //!
 //! With `--out DIR` the results go to `DIR/0.hthr`, `DIR/1.hthr`, …, in the order of the files. Then each
 //! declaration with a rewrite in it gets a line `file declaration line name rule=count,…`, tab-separated.
+//! `--shorten TABLE` does four others, and none of those. `types` takes the type off a λ's parameter where nobody
+//! needs it, and `tuple` writes `(a, b, c)` for `(a, (b, c))`. TABLE lists parameters that are implicit now, as
+//! examples/implicit.rs reads them. For those, `holes` takes `a := _` out of a call, and `values` takes `a := x` out.
 //! `--skip FILE` has lines `file declaration rule` or `file declaration rule#n`, for the n-th place
 //! of the rule in the declaration.
 use heather_syntax_v2::{format_source, parse_file, Arg, Ast, Binary, DeclId, Expr, ExprId, Header, Item, Kind, Mode, Name, Node, Param, PatId, Pattern, Stmt, StmtId, Surface, Binary as Bin, Unary as Op};
@@ -35,6 +38,8 @@ struct Around { least: u8, follow: Option<u8>, base: bool }
 
 const FREE: Around = Around { least: 0, follow: None, base: false };
 const ATOM: u8 = 100;
+/// A λ with more words than this says the types of its parameters, as a definition does.
+const LONG: usize = 60;
 
 /// What the text of the library says of its functions. Each has only the last part of its name here.
 #[derive(Default)]
@@ -43,6 +48,8 @@ pub struct Library {
     claims: HashSet<String>,
     /// The parameters that are a proposition or give one, as `P` in `along(P: A → Sort, …)`. One bit for each.
     takes: HashMap<String, u64>,
+    /// The functions with implicit parameters that a call need not name, for `--shorten`.
+    pub implicit: HashMap<String, HashSet<String>>,
 }
 
 #[derive(Default, Clone)]
@@ -77,6 +84,10 @@ struct Respell<'a> {
     extends: HashMap<DeclId, Vec<ExprId>>,
     fills: HashMap<ExprId, Vec<(Option<ExprId>, ExprId)>>,
     named: HashMap<ExprId, &'a [Node<Param>]>,
+    /// The λs that are a definition themselves, or the value of a `let` that says no type.
+    defines: HashSet<ExprId>,
+    /// The first argument of a `J`.
+    motives: HashSet<ExprId>,
     more: HashMap<DeclId, Vec<ExprId>>,
 }
 
@@ -84,7 +95,7 @@ impl<'a> Respell<'a> {
     fn new(ast: &'a Ast<'a>, source: &'a str, skip: &'a HashSet<String>, without: &'a [String], library: &'a Library) -> Self {
         let mut r = Respell { ast, source, skip, without, library, edits: HashMap::new(), seen: HashSet::new(), decl: 0, counts: BTreeMap::new(), names: HashMap::new(), within: vec![],
             theorem: false, lists: HashSet::new(), ranges: HashSet::new(), each: HashSet::new(), rests: HashSet::new(), rest_patterns: HashSet::new(), compound: HashSet::new(),
-            loops: HashMap::new(), extends: HashMap::new(), fills: HashMap::new(), named: HashMap::new(), more: HashMap::new() };
+            loops: HashMap::new(), extends: HashMap::new(), fills: HashMap::new(), named: HashMap::new(), defines: HashSet::new(), motives: HashSet::new(), more: HashMap::new() };
         for note in &ast.syntax {
             match note {
                 Surface::BracedPattern(id) => { r.lists.insert(*id); }
@@ -423,6 +434,98 @@ impl<'a> Respell<'a> {
         }
     }
 
+    /// `f(h)` for `f(a := _, b := x, h)`, if `a` and `b` are implicit.
+    fn unnamed(&mut self, f: ExprId, args: &'a [Node<Arg>]) {
+        let ast = self.ast;
+        let (open, known) = (self.last(f) + 1, self.library);
+        let head = match &ast[f].kind { Expr::Generic(g, ..) => *g, _ => f };
+        let name = match &ast[head].kind { Expr::Path(p) => p.last().unwrap(), Expr::Project(_, n) => n, _ => return };
+        let Some(implicit) = known.implicit.get(ast[name.kind]) else { return };
+        if args.is_empty() || self.kind(open) != Kind::LParen { return }
+        let (holes, values): (Vec<_>, Vec<_>) = args.iter().filter(|a| a.kind.name.is_some_and(|n| implicit.contains(ast[n.kind])))
+            .partition(|a| matches!(ast[a.kind.value].kind, Expr::Hole(_)));
+        let mut gone = vec![];
+        if !holes.is_empty() && self.may("holes") { gone.extend(holes); }
+        if !values.is_empty() && self.may("values") { gone.extend(values); }
+        let mut clear = |tokens: std::ops::RangeInclusive<usize>| for i in tokens { self.edits.insert(i, Edit { text: Some(String::new()), ..Edit::default() }); };
+        let place = |start: u32| ast.tokens.partition_point(|t| t.span.start < start);
+        for a in &gone {
+            let last = place(ast[a.kind.value].span.end) - 1;
+            clear(place(a.kind.name.unwrap().span.start)..=last + usize::from(ast.tokens[last + 1].kind == Kind::Comma));
+        }
+        let end = |a: &Node<Arg>| place(ast[a.kind.value].span.end);
+        match args.iter().rfind(|a| !gone.iter().any(|g| g.span == a.span)) {
+            // The comma before a last one that is gone.
+            Some(a) => if !gone.is_empty() && ast.tokens[end(a)].kind == Kind::Comma && a.span != args.last().unwrap().span { clear(end(a)..=end(a)) },
+            // `f(a := _)` is `f`.
+            None => {
+                let close = end(args.last().unwrap());
+                clear(open..=open);
+                clear(close..=close + usize::from(ast.tokens[close].kind == Kind::Comma));
+            }
+        }
+    }
+
+    /// `(a, b, c)` for `(a, (b, c))`, with the inner brackets at these tokens.
+    fn flat(&mut self, open: usize, close: usize) {
+        if self.kind(open) != Kind::LParen || self.kind(close) != Kind::RParen || !self.may("tuple") { return }
+        self.put(open, "");
+        self.put(close, "");
+        if self.kind(close - 1) == Kind::Comma { self.put(close - 1, ""); }
+    }
+
+    /// `λ x (h: P(x)) => e` for `λ(x: A, h: P(x)) => e`. A type stays where it tells the reader something: a claim,
+    /// and what a long λ is about.
+    /// What `J` is for has a claim for its second parameter, which is always the same one.
+    fn untyped(&mut self, open: usize, arrow: usize, ps: &'a [Node<Param>], body: ExprId, motive: bool) {
+        let ast = self.ast;
+        if self.weight(body) > LONG { return }
+        // `x, y: A` have one type.
+        let mut groups: Vec<&'a [Node<Param>]> = vec![];
+        let mut from = 0;
+        for i in 1..=ps.len() { if i == ps.len() || ps[i].kind.ty != ps[from].kind.ty { groups.push(&ps[from..i]); from = i; } }
+        let mut found = vec![];
+        for group in groups {
+            let ty = group[0].kind.ty;
+            let written = !matches!(ast[ty].kind, Expr::InferredSort) && ast[ty].span.start > group[0].kind.name.span.start;
+            let plain = group.iter().all(|p| p.kind.mode == Mode::Explicit && !p.kind.generic && !p.kind.braced && self.kind(self.token(p.kind.name.span.start)) != Kind::LParen);
+            let gone = written && plain && (motive || !self.claims(ty)) && self.may("types");
+            let (mut start, mut end) = (self.token(group[0].span.start), if written { self.last(ty) } else { self.token(group.last().unwrap().kind.name.span.start) });
+            // `{ n: ℕ }` keeps its own brackets.
+            if self.kind(start - 1) == Kind::LBrace { start -= 1; }
+            if self.kind(end + 1) == Kind::RBrace { end += 1; }
+            found.push((group, start..=end, written && self.kind(start) != Kind::LBrace, gone));
+        }
+        if !found.iter().any(|g| g.3) { return }
+        let inside: HashSet<usize> = found.iter().flat_map(|g| g.1.clone()).collect();
+        for i in open + 1..arrow { if !inside.contains(&i) { self.put(i, " "); } }
+        for (group, all, written, gone) in found {
+            let (start, end) = (*all.start(), *all.end());
+            if gone {
+                let names: HashSet<usize> = group.iter().map(|p| self.token(p.kind.name.span.start)).collect();
+                // What was changed in a type goes with it.
+                for i in all { if !names.contains(&i) { self.edits.insert(i, Edit { text: Some(" ".into()), ..Edit::default() }); } }
+            } else if written {
+                self.edits.entry(start).or_default().before.insert(0, '(');
+                self.edits.entry(end).or_default().after.push(')');
+            }
+        }
+        self.edits.entry(open).or_default().after.push(' ');
+    }
+
+    /// How many words and signs an expression has, without those that a pass takes away: brackets, commas, and the
+    /// parameters of a λ.
+    fn weight(&self, id: ExprId) -> usize {
+        let mut count = 0;
+        let (mut i, last) = (self.first(id), self.last(id));
+        while i <= last {
+            if self.text(i) == "λ" { while i < last && self.kind(i) != Kind::FatArrow { i += 1; } }
+            else if !matches!(self.kind(i), Kind::LParen | Kind::RParen | Kind::LBrace | Kind::RBrace | Kind::Comma | Kind::Semi) { count += 1; }
+            i += 1;
+        }
+        count
+    }
+
     /// Everything from `Pi(λ x => P)` to `∃ x: A, P`. False if it isn't one of them.
     fn bound(&mut self, id: ExprId, around: Around, reads: Reads) -> bool {
         let Some((all, domain, ps, body)) = self.binder(id) else { return false };
@@ -610,12 +713,16 @@ impl<'a> Respell<'a> {
             Group(x) => self.expr(*x, FREE, reads),
             Tuple(xs) => match self.named.get(&id) {
                 Some(params) => self.params(params),
-                None => for &x in xs { self.expr(x, FREE, Reads::Value); },
+                None => {
+                    if let Some(&x) = xs.last() && matches!(&ast[x].kind, Tuple(ys) if ys.len() > 1) && !self.named.contains_key(&x) { self.flat(self.first(x), self.last(x)); }
+                    for &x in xs { self.expr(x, FREE, Reads::Value); }
+                }
             },
             Lambda(ps, body) => {
                 let (open, bar) = (self.first(id), self.first(*body) - 1);
                 let after = self.place(id, ATOM, 0, around);
                 self.params(ps);
+                if self.text(open) == "λ" && !self.defines.contains(&id) { self.untyped(open, bar, ps, *body, self.motives.contains(&id)); }
                 if self.kind(open) == Kind::Pipe && self.kind(bar) == Kind::Pipe && self.may("lambda") { self.lambda(open, bar, ps); }
                 else if self.text(open) == "fun" && self.may("lambda") { self.put(open, "λ"); }
                 self.expr(*body, Around { least: 0, ..after }, reads);
@@ -657,12 +764,14 @@ impl<'a> Respell<'a> {
             Call(f, args) => {
                 self.expr(*f, Around { base: true, ..FREE }, Reads::Value);
                 let takes = self.takes(*f);
+                if self.word(*f) == "J" && let Some(a) = args.first() { self.motives.insert(a.kind.value); }
                 for (i, a) in args.iter().enumerate() {
                     // `x[i]`, `x⁻¹` and `x with { a = 1 }` have their function behind `x`.
                     let base = i == 0 && ast[a.kind.value].span.end <= ast[*f].span.start;
                     self.expr(a.kind.value, Around { base, ..FREE }, if i < 64 && takes >> i & 1 == 1 { Reads::Type } else { Reads::Value });
                     self.argument(a.kind.value);
                 }
+                self.unnamed(*f, args);
             }
             Universes(x, levels) => {
                 self.expr(*x, Around { base: true, ..FREE }, Reads::Value);
@@ -754,7 +863,7 @@ impl<'a> Respell<'a> {
                     if let Some(t) = ty { self.expr(*t, FREE, Reads::Type); }
                     return
                 }
-                if let Some(t) = ty { self.expr(*t, FREE, Reads::Claim); }
+                match ty { Some(t) => self.expr(*t, FREE, Reads::Claim), None => { let x = self.group(*value); self.defines.insert(x); } }
                 self.define(self.first(*value) - 1);
                 self.expr(*value, FREE, Reads::Value);
             }
@@ -829,7 +938,12 @@ impl<'a> Respell<'a> {
                 _ => args.iter().flatten().for_each(|&p| self.pattern(p)),
             },
             Pattern::Path(_, args) => args.iter().flatten().for_each(|&p| self.pattern(p)),
-            Pattern::Tuple(xs) => for &x in xs { self.pattern(x); },
+            Pattern::Tuple(xs) => {
+                if let Some(&x) = xs.last() && matches!(&ast[x].kind, Pattern::Tuple(ys) if ys.len() > 1 && !ys.iter().any(|&y| matches!(ast[y].kind, Pattern::Field(..)))) && self.kind(first) == Kind::LParen {
+                    self.flat(self.token(ast[x].span.start), self.token(ast[x].span.end) - 1);
+                }
+                for &x in xs { self.pattern(x); }
+            }
             Pattern::Field(_, x) => self.pattern(*x),
             Pattern::Wild | Pattern::Nat(_) | Pattern::Rest => {}
         }
@@ -864,6 +978,16 @@ impl<'a> Respell<'a> {
                 self.header(h);
                 let sort = matches!(ast[self.group(*ty)].kind, Expr::Sort(_));
                 self.expr(*ty, FREE, Reads::Type);
+                // `fn f → A → B { λ(x: A) => … }`
+                let mut x = *body;
+                loop {
+                    x = match &ast[x].kind {
+                        Expr::Group(y) => *y,
+                        Expr::Block(stmts, Some(y)) if stmts.is_empty() => *y,
+                        Expr::Lambda(_, y) => { self.defines.insert(x); *y }
+                        _ => break,
+                    };
+                }
                 self.expr(*body, FREE, if sort { Reads::Type } else { Reads::Value });
             }
             Item::Theorem(h, ty, body) => {
@@ -924,7 +1048,9 @@ impl<'a> Respell<'a> {
         for (i, t) in self.ast.tokens.iter().enumerate() {
             let gap = &self.source[end..t.span.start as usize];
             let edit = self.edits.get(&i);
-            out.push_str(gap);
+            // The spaces between two tokens that are gone go with them.
+            let gone = |i: usize| self.edits.get(&i).is_some_and(|e| e.text.as_deref() == Some("") && e.before.is_empty() && e.after.is_empty());
+            if !(i > 0 && gone(i - 1) && gone(i) && gap.trim().is_empty()) { out.push_str(gap); }
             if let Some(e) = edit { out.push_str(&e.before); }
             out.push_str(edit.and_then(|e| e.text.as_deref()).unwrap_or(&self.source[t.span]));
             if let Some(e) = edit { out.push_str(&e.after); }
@@ -997,6 +1123,20 @@ fn sources_in(dir: &std::path::Path, out: &mut Vec<String>) {
     }
 }
 
+/// The rules of the first pass, and those of `--shorten`.
+pub const SPELLING: [&str; 17] = ["generalizing", "truth", "list", "pair", "range", "equal", "logic", "exists", "forall", "pattern", "define", "proof", "lambda", "cons", "bool", "iff", "nat"];
+pub const SHORTER: [&str; 4] = ["values", "holes", "types", "tuple"];
+
+/// The parameters in a table for `--shorten`, by the last part of the function's name.
+pub fn listed(table: &str) -> HashMap<String, HashSet<String>> {
+    let mut found: HashMap<String, HashSet<String>> = HashMap::new();
+    for line in table.lines().filter(|l| !l.is_empty() && !l.starts_with('#')) {
+        let [_, name, param] = line.split('\t').take(3).collect::<Vec<_>>()[..] else { panic!("{line}") };
+        found.entry(name.rsplit("::").next().unwrap().into()).or_default().insert(param.into());
+    }
+    found
+}
+
 /// The new text of a file, formatted.
 pub fn rewritten(source: &str, without: &[String], known: &Library) -> String {
     let (ast, none) = (parse_file(source), HashSet::new());
@@ -1009,11 +1149,15 @@ pub fn rewritten(source: &str, without: &[String], known: &Library) -> String {
 
 fn main() {
     let (mut files, mut out, mut skip, mut library) = (vec![], None, HashMap::<usize, HashSet<String>>::new(), vec![]);
-    let mut without = vec![];
+    let (mut without, mut implicit) = (SHORTER.map(str::to_owned).to_vec(), HashMap::new());
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         match a.as_str() {
             "--out" => out = args.next(),
+            "--shorten" => {
+                without = SPELLING.map(str::to_owned).into();
+                implicit = listed(&std::fs::read_to_string(args.next().unwrap()).unwrap());
+            }
             "--without" => without.extend(args.next().unwrap().split(',').map(str::to_owned)),
             "--lib" => sources_in(args.next().unwrap().as_ref(), &mut library),
             "--skip" => for line in std::fs::read_to_string(args.next().unwrap()).unwrap().lines() {
@@ -1023,7 +1167,8 @@ fn main() {
             _ => files.push(a),
         }
     }
-    let known = self::library(&library);
+    let mut known = self::library(&library);
+    known.implicit = implicit;
     let none = HashSet::new();
     for (n, file) in files.iter().enumerate() {
         let source = std::fs::read_to_string(file).unwrap();
