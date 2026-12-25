@@ -215,20 +215,23 @@ namespace Native {
             }
 
             // Before it can run out, the step looks whether all things of ours are the newest ones.
-            theorem asked_ok(asks: Bool, ts: Scope, now: Now, o: Out, d: Raw):
-                if_asks(asks, ts, now, o) = Out::ok(d)
-                    → (o = Out::ok(d)) × (asks = true → all_newest(ts, now, now.ours))
+            theorem asked_ok(asks: Bool, ts: Scope, now: Now, o: Out, d: Raw, { mine: List<Lent> }):
+                if_asks(asks, ts, mine, now, o) = Out::ok(d)
+                    → (o = Out::ok(d)) × (asks = true → all_newest(ts, now, now.ours) × newest_ours(now, mine))
             {
                 match asks {
                     false => λ is => (is, λ no => impossible_tf(no.symm)),
                     true => {
-                        have by_side: (b: Bool) → on_side(b, o, Out::no(Refused::two_of_a_kind)) = Out::ok(d) → (o = Out::ok(d)) × (b = true) := λ b => match b {
+                        have never: with_found(things_now(now, [], mine), λ _ => Out::no(Refused::not_yet)) = Out::ok(d) → Empty :=
+                            λ no => out_no(with_found_ok(_, _, d, no).went, _);
+                        have by_side: (b: Bool) → (x, y: Out) → (y = Out::ok(d) → Empty) → on_side(b, x, y) = Out::ok(d) → (x = Out::ok(d)) × (b = true) := λ b x y no => match b {
                             true => λ is => (is, Refl()),
-                            false => λ no => out_no(no, _),
+                            false => λ is => false_elim(no(is)),
                         };
                         λ is => {
-                            let x := by_side(all_newest(ts, now, now.ours), is);
-                            (x.fst, λ _ => x.snd)
+                            let x := by_side(all_newest(ts, now, now.ours), _, _, λ no => out_no(no, _), is);
+                            let y := by_side(newest_ours(now, mine), _, _, never, x.fst);
+                            (y.fst, λ _ => (x.snd, y.snd))
                         }
                     },
                 }

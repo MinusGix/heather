@@ -1,0 +1,38 @@
+// A call with more words than there are registers.
+import std::word;
+import native::native;
+import native::native::{ Native };
+import native::forms;
+import native::compile;
+import native::machine::target;
+import native::machine::parts;
+import native::machine::program;
+
+fn steps_to(n, a, b, c, d, e, f, g, h, i, j, k, l, m, o, p, last: u64) → u64 {
+    let mut total: u64 := a;
+    for _ in n {
+        total := total + last;
+    }
+    total
+}
+
+fn steps_to::native → Native(steps_to) { by read }
+
+register native steps_to::native;
+
+// Sixteen constants, and there are fifteen registers for words.
+fn steps_of(n: u64) → u64 { steps_to(n, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35) }
+
+fn steps_of::native → Native(steps_of) { by read }
+
+namespace Native {
+    fn steps_parts → List<Part> { [part(steps_to::native), part(steps_of::native)] }
+
+    // The plan passes, and each constant goes straight to where the call wants it. So `steps_of` has slots
+    // for the eleven arguments on the stack, and no others.
+    theorem steps_room:
+        (compile_native(Target::usual, usual_rules, steps_parts).ok, compile_native(Target::usual, usual_rules, steps_parts).layout.slots(steps_of::native.routine)) = (true, 11)
+    {
+        Refl()
+    }
+}
