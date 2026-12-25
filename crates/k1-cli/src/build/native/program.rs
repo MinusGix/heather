@@ -76,7 +76,7 @@ impl Shape {
     fn page(&self) -> usize { if self.lent.iter().any(|k| k.has_page()) { PAGE } else { 0 } }
     /// The same as Heather writes it.
     pub(super) fn room(&self) -> String {
-        match (self.page(), self.asks_words()) { (0, false) => "Native::Room::none".into(), (count, words) => format!("Native::Room::mk(Native::Width::w8, {count}, {words})") }
+        match (self.page(), self.asks_words()) { (0, false) => "Native::Room::none".into(), (count, words) => format!("Native::Room::mk(Native::Width::w8, {count}, {words}, 0)") }
     }
     /// Whether it needs something that it was started with: its arguments, or its name for an `Err`.
     fn asks_words(&self) -> bool { self.args.is_some() || self.fails.is_some() }
