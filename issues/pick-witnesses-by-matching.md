@@ -4,7 +4,7 @@ status: closed
 labels: [tactics,ground]
 area: tactics
 created: 2026-12-24
-updated: 2026-12-24
+updated: 2026-12-25
 ---
 
 Both sides say the same, and `by ground` proves neither direction:
@@ -27,6 +27,15 @@ Two ways, of which the first may be enough:
 ## Done when
 
 The theorem above checks with one tactic, and the proofs in that file are one line each.
+
+**Two more, 2026-12-25,** from [`text/find.hthr`](../lib/std/text/find.hthr). Minus read their proofs: "overcomplicated, ideally that should be good enough to automate away". `starts_with` and `contains` are recursions over the lists, and `by induction` with `ground` should be enough:
+
+```heather
+theorem starts_with_iff({ t, word: Text }): t.starts_with(word) ↔ Begins(word, t)          // ∃ rest, t = word ++ rest
+theorem contains_iff({ t, word: Text }): t.contains(word) ↔ t.Has(word)                    // ∃ before, after, t = before ++ word ++ after
+```
+
+Everything but the witnesses is `ground`'s already: each case ends in `by ground(…)` or in the facts that it was given. The witnesses are always there to be matched: `t = ?rest` in the first step, `[c, ..rest] = [c, ..?before] ++ word ++ ?after` with the `before` and `after` of the case below. 40 lines would become two.
 
 ## Log
 

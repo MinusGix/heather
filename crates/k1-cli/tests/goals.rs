@@ -111,6 +111,9 @@ const REFUSED: &[(&str, &[&str])] = &[
     ("theorem t(a, b: Nat, h: a = b, p: b < 3): a < 4 { let q := { rw(h); p }; by omega }", &["`rw` works on a goal, and nothing here says what to prove"]),
     ("theorem t(a: Nat): 0 <= a / 2 { induct a / 2 { 0 => by omega, Succ(n) => by omega } }",
         &["expected `match f(x) { … }`, since there is no induction along a function yet and only a variable can follow `induct`, found `induct`"]),
+    // Neither place fits, whatever `x` and `i` are.
+    ("import std::data::vec::array;\nfn double(xs: [ℕ; 2]) → [ℕ; 2] { [xs[0] + xs[0], xs[1]] }\nfn next(xs: [ℕ; 2]) → [ℕ; 2] { [xs[0] + 1, xs[1]] }\ntheorem next_first({ xs: [ℕ; 2] }): (next(xs))[0] = xs[0] + 1 { Refl() }\ntheorem t(xs: [ℕ; 2]): (double(xs))[0] + xs[0] = 0 { rw(next_first); ?goal }",
+        &["rw found no `next(_)[0]` in the goal\n"]),
     ("theorem t<K: Ring>(n: Nat, f, g: Nat → K, c: K, h: ∀ i: Nat, f(i) ≈ g(i), p: c ≈ ∑ i < n, g(i)): c ≈ ∑ i < n, f(i) { rw(h); p }",
         &["rw found no `f(_)` in the goal\n", "One is there about the variable of a binder, as in `∑ i < n, f(i)`, and `rw` can't change that. Use the theorem about what binds it, as in `apply K.sum_congr;`"]),
     // The name of a function, where none of its calls can take a step.

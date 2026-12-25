@@ -18,6 +18,24 @@ const LENGTH: usize = 400;
 pub(super) const FUEL: usize = 1 << 22;
 
 const BOUND: &str = "$bound of ";
+/// How the type of a parameter `x: impl Order` starts, which has no other name.
+const OPAQUE: &str = "impl ";
+
+/// Whether a goal can leave this out of its context, since `x: impl Order` says it.
+pub(super) fn said_by_impl(name: &str) -> bool { name.strip_prefix(BOUND).unwrap_or(name).starts_with(OPAQUE) }
+
+/// `A: Order` or `impl Order`, where one of them can be written for a type.
+pub(super) fn with_bound(ty: &str, bound: &str) -> String {
+    if ty.starts_with(OPAQUE) { format!("{OPAQUE}{bound}") } else { format!("{ty}: {bound}") }
+}
+
+pub(super) fn mismatched([expected, found]: [String; 2]) -> String {
+    let mut text = format!("type mismatch\nexpected: {expected}\n   found: {found}");
+    if expected == found && let Some(bound) = expected.strip_prefix(OPAQUE) {
+        text += &format!("\neach `impl` is a type of its own. If both are the same type, give it a name, as in `<A: {bound}>`");
+    }
+    text
+}
 
 // Binding powers, as in the parser.
 const ARROW: u8 = 1;
@@ -212,6 +230,7 @@ impl Elab<'_, '_> {
                     let free = |x: &&str| !ctx.iter().any(|c| c.0.is_some_and(|n| *self.ast[n] == **x));
                     ["x", "y", "z", "u", "v", "w"].into_iter().filter(free).nth(at).map_or_else(|| format!("@{}", depth - 1 - i), str::to_owned)
                 }
+                None if self.results.contains(&i) => kept::RESULT.into(),
                 None => format!("@{}", depth - 1 - i),
             },
             Some((_, "_")) => "_".into(),
@@ -276,6 +295,8 @@ pub(super) struct Printer<'a> {
     message: bool,
     /// Show `leb(Succ(n), 5)` as `n < 5`, everywhere.
     tests: bool,
+    /// The places in `scope` of what an `if h: …` has named.
+    tested: Vec<usize>,
     /// For a text that says the same when it is read again.
     statement: bool,
     /// The next term stands where nothing says that it is a proposition, so
@@ -288,7 +309,7 @@ pub(super) struct Printer<'a> {
 
 impl<'a> Printer<'a> {
     pub(super) fn new(m: &'a Module, a: &'a mut Arena, ast: Option<&'a s::Ast<'a>>, scope: Vec<String>) -> Self {
-        Self { m, a, ast, scope, types: HashMap::default(), signs: HashMap::default(), signatures: HashMap::default(), names: HashMap::default(), decide: None, shows: None, meanings: None, left: 0, deep: 0, max: 0, full: false, message: false, tests: false, statement: false, in_full: false, halves: vec![] }
+        Self { m, a, ast, scope, types: HashMap::default(), signs: HashMap::default(), signatures: HashMap::default(), names: HashMap::default(), decide: None, shows: None, meanings: None, left: 0, deep: 0, max: 0, full: false, message: false, tests: false, tested: vec![], statement: false, in_full: false, halves: vec![] }
     }
 
     /// The text of a term. If it is longer than `length`, leave out what is
@@ -368,6 +389,7 @@ impl<'a> Printer<'a> {
     // The text and its binding power.
     fn node(&mut self, t: E, known: bool) -> (u8, String) {
         let in_full = std::mem::take(&mut self.in_full);
+        let t = if self.full { t } else { self.a.state_shown(self.m, t, self.message) };
         if !in_full && !self.full && let Some(x) = self.test(t) { return self.node(x, false) }
         let node = self.a.get(t);
         let text = match node {
@@ -951,6 +973,16 @@ impl<'a> Printer<'a> {
         {
             return format!("({}, {})", self.value(args[x], 0, first), self.value(args[y], 0, second))
         }
+        // In `if h: x < y { … }` the source writes `h` for the claim, and the term has this for it.
+        if let [.., e] = args[..] && let Var(i) = self.a.get(e) && self.scope.len().checked_sub(1 + i as usize).is_some_and(|at| self.tested.contains(&at))
+            && ["Condition::yes", "Condition::no"].iter().any(|name| self.is(id, "std::core::condition", name))
+        {
+            return self.term(e, ATOM, true)
+        }
+        // The state of a loop is its variables, and Heather finds the proof of what it keeps.
+        if let [_, _, now, _] = args[..] && self.m.built_by(id).is_some_and(|of| Some(of) == self.m.library("std::core::loop", "Loop::KeptState")) {
+            return self.value(now, ATOM, true)
+        }
         let name = self.global(id) + &self.at_levels(id, ls, args.len(), known);
         match shown {
             Shown::Some(shown) => self.applied(name, &shown.into_iter().map(|(i, known)| (args[i], known)).collect::<Vec<_>>()),
@@ -1416,7 +1448,7 @@ impl<'a> Printer<'a> {
             let i = (0..names.len()).find(|&i| named::steps(i, names.len()).eq(path.iter().copied()))?;
             if names[i] == "_" { return None }
             let x = self.term(x, ATOM, false);
-            return Some(format!("{x}.{}", names[i]))
+            return Some(if x == kept::RESULT { names[i].clone() } else { format!("{x}.{}", names[i]) })
         }
         None
     }
@@ -1722,7 +1754,7 @@ impl<'a> Printer<'a> {
         // An unnamed bound is reached through its type.
         if let Var(i) = self.a.get(x) && let Some(name) = self.scope.len().checked_sub(i as usize + 1).map(|at| &self.scope[at])
             && let Some(of) = name.strip_prefix(BOUND) {
-            let text = of.to_owned();
+            let text = if of.starts_with(OPAQUE) { format!("({of})") } else { of.to_owned() };
             return self.write(text);
         }
         self.term(x, ATOM, false)
@@ -1956,8 +1988,7 @@ impl<'a> Printer<'a> {
     fn redex(&mut self, t: E, args: &[E], known: bool) -> (u8, String) {
         let mut head = t;
         while let App(f, _) = self.a.get(head) { head = f; }
-        // `(x: T)` is a `let` for its own value.
-        if let (Lam(ty, body), &[value]) = (self.a.get(head), args) && self.a.get(body) == Var(0) {
+        if let Some((value, ty)) = self.a.typed(t) {
             return (ATOM, format!("({}: {})", self.term(value, 0, true), self.term(ty, 0, false)))
         }
         // A statement whose value nothing uses.
@@ -2103,10 +2134,14 @@ impl<'a> Printer<'a> {
             let used = arms.iter().any(|&x| self.mentions(x, 0));
             let h = self.bind(used.then(|| "h".into()), E::NAT, used);
             name = used.then_some(h);
+            self.tested.push(self.scope.len() - 1);
         }
         let yes = self.term(arms[0], 0, known);
         let no = self.term(arms[1], 0, true);
-        if facts { self.scope.pop(); }
+        if facts {
+            self.tested.pop();
+            self.scope.pop();
+        }
         let capture = name.map_or(String::new(), |h| format!("{h}: "));
         let no = if no.starts_with("if ") { no } else { format!("{{ {no} }}") };
         let text = format!("if {capture}{condition} {{ {yes} }} else {no}");

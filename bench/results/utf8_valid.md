@@ -1,7 +1,7 @@
 # utf8_valid: many tests in a row
 
-2026-12-24 23:34 UTC, commit 227e91c1b  
-Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
+2026-12-25 02:33 UTC, commit ffca562f7  
+Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
 One loop that asks first whether a byte is a letter by itself, as gcc does. What is left for a letter is a second jump: it goes to the test at the end of the round, and that goes back. With a copy of this test in its place, made by hand, it is 2.0 cycles in the first cache. **This was written for older machine code, with 8.64 instructions.**
@@ -10,11 +10,11 @@ Cycles for one byte: the middle of four places for the code, and from the best t
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 16,384 | 1.68 (1.65–2.66) | 1.48 (1.29–1.97) | 1.33 (1.30–1.35) | 1.41 (1.18–1.91) |
-| 524,288 | 5.11 (4.83–5.51) | 5.08 (4.79–5.25) | 5.29 (5.18–5.40) | 4.93 (4.24–5.28) |
-| 16,777,216 | 5.62 (5.28–6.36) | 5.37 (5.14–5.59) | 5.64 (5.59–5.74) | 5.24 (4.66–5.65) |
+| 16,384 | 1.71 (1.66–2.59) | 1.50 (1.28–2.04) | 1.34 (1.31–1.37) | 1.40 (1.18–1.90) |
+| 524,288 | 5.26 (4.96–5.46) | 4.85 (4.79–5.13) | 5.27 (5.09–5.33) | 4.93 (4.30–5.14) |
+| 16,777,216 | 5.69 (5.30–6.34) | 5.44 (5.13–5.62) | 5.64 (5.59–5.72) | 5.19 (4.69–5.65) |
 | instructions | 7.64 | 6.74 | 6.74 | 7.25 |
-| bytes of code | 977 | 303 | 303 | 244 |
+| bytes of code | 949 | 303 | 303 | 244 |
 
 ## Heather
 
@@ -247,16 +247,12 @@ L12:
           jmp L27
 L13:
           mov ecx,0x0
-          cmp r8b,0xa0
-          setb cl
           mov rax,rdx
           cmp rax,rdx
           jb L2
           jmp L27
 L14:
           mov ecx,0x0
-          cmp r8b,0x9f
-          seta cl
           mov rax,rdx
           cmp rax,rdx
           jb L2
@@ -328,16 +324,12 @@ L20:
           jmp L27
 L21:
           mov ecx,0x0
-          cmp r8b,0x90
-          setb cl
           mov rax,rdx
           cmp rax,rdx
           jb L2
           jmp L27
 L22:
           mov ecx,0x0
-          cmp r8b,0x8f
-          seta cl
           mov rax,rdx
           cmp rax,rdx
           jb L2
@@ -379,7 +371,7 @@ a call starts here:
        ·  jne L1
           ud2
           cs nop WORD PTR [rax+rax*1+0x0]
-          nop DWORD PTR [rax+rax*1+0x0]
+          nop
 ```
 
 `instructions` in bench/programs.toml is 7.64 for this machine code.

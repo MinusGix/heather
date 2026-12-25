@@ -1,6 +1,7 @@
 # Number theory
 
-`import std::number;` gives all of it, and each file can be imported alone.
+`import std::number;` gives all of it, and each file can be imported alone. [One page](../../../examples/mathematics/numbers.hthr) computes things that somebody would really want: the day of the week, a mistyped digit,
+a shared secret, a point on Bitcoin's curve.
 
 | File | What is there |
 | --- | --- |
@@ -18,10 +19,13 @@
 | [field](field.hthr) | `Mod(p)` is a field for a prime `p` |
 | [fractions](fractions.hthr) | fractions in lowest terms: `x.reduced` |
 | [order](order.hthr) | the order of an element |
+| [certificate](certificate.hthr) | a short reason why a large number is prime, which the kernel checks |
+| [known_primes](known_primes.hthr) | the primes of Curve25519, P-256, secp256k1, Poly1305 and others |
 | [rsa](rsa.hthr) | RSA gives the message back |
 | [montgomery](montgomery.hthr), [barrett](barrett.hthr) | a product mod `n` without a division |
 | [reciprocal](reciprocal.hthr) | dividing by a constant with a multiplication |
 | [words](words.hthr) | the last three on machine words, and when a word is enough |
+| [word_ring](word_ring.hthr) | a word of `w` bits is a number mod `2 ^ w`, with the same `+` and `*` |
 | [limbs](limbs.hthr) | multiplication mod `2^255 - 19` and `2^130 - 5` ([design](../../../docs/native/field-arithmetic-design.md)) |
 
 [integers](integers.hthr) carries facts between `ℕ` and `Int`, and [subtract](subtract.hthr) is a step that Montgomery's
@@ -63,6 +67,14 @@ a billion. `sieve(n)` is good for `n` up to ten thousand.
 theorem prime_example: Prime(65537) { Prime::by_test(Refl()) }
 theorem euclids_lemma({ p, a, b: ℕ }, h: Prime(p), g: p ∣ a * b): p ∣ a ∨ p ∣ b { h.divides_mul(g) }
 theorem always_another(n: ℕ): ∃ p: ℕ, n < p ∧ Prime(p) { infinitely_many_primes(n) }
+```
+
+**Large primes.** From a billion on, a prime needs a certificate: a number, and some primes of `n - 1`. `scripts/prime-certificate '2 ** 89 - 1'` finds it, and Heather checks it without trusting the script. For
+`2 ^ 255 - 19`, that takes 2.4 million steps of the kernel. `Prime::curve25519` and others are there by name.
+
+```heather
+theorem large_example: Prime(2 ^ 61 - 1) { Prime::by_certificate([(2 ^ 61 - 1, 3, [1321, 331, 151, 61])], Refl()) }
+theorem inverse_by_power(x: Mod(2 ^ 255 - 19), h: ¬(x = 0)): x * x ^ (2 ^ 255 - 19 - 2) = 1 { Prime::curve25519.mul_pow(h) }
 ```
 
 **Factors.**
@@ -127,6 +139,12 @@ theorem montgomery({ n, r, inverse: ℕ }, h: r ∣ n * inverse + 1, t: ℕ): (r
 ```
 
 `redc_word` and `barrett_word` are the same on words. The conditions say when a word is enough: `MontgomeryWords` for `n` and its inverse.
+
+**Words are numbers mod `2 ^ w`.** What is computed once mod 256 holds for bytes: `x.residue` takes `+` and `*` along, and no two words have the same one. Mod 256, 171 is the inverse of 3.
+
+```heather
+theorem undo_three(x: u8): x * 3 * 171 = x { third() }
+```
 
 **Dividing by a constant.** `reciprocal(d, w)` finds the factor and the shift that are right for every number of `w` bits.
 

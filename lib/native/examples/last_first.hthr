@@ -1,0 +1,47 @@
+// **Reads numbers, one on each line, and prints them again with the last one first.** It keeps all of them in a vector, and says
+// nothing about memory. `heather build` gives it memory from Linux, as much as it needs.
+//
+//     heather build lib/native/examples/last_first.hthr --out last_first
+//     seq 1 2000000 | ./last_first
+//
+// In `backwards` the same program has its memory in its own hands.
+import std::word;
+import std::num;
+import std::memory::vec::room;
+import std::world::error;
+import std::world::input;
+import std::world::linux;
+import std::world::output;
+import std::world::read;
+import std::world::tell;
+
+fn with_digit(n: u64, b: u8) → u64 { n * 10 + BitVec::resize(b - 48, 64) }
+
+// A line ends the number `now`. Any other byte is its next digit.
+fn keep(all: &mut RoomVec<u64>, now: &mut u64, piece: List<u8>) {
+    for b in piece {
+        if b = 10 {
+            all.push(now);
+            now := 0;
+        } else {
+            now := with_digit(now, b);
+        }
+    }
+}
+
+fn say(all: RoomVec<u64>, out: &mut Output) → Result<Unit, Error> {
+    for i in all.len {
+        write_number(&mut out, all[all.len - 1 - i])?;
+        out.write(b"\n")?;
+    }
+    Ok(())
+}
+
+fn main(input: &mut Input<File<StandardInput>>, out: &mut Output) → Result<Unit, Error> {
+    let mut all := RoomVec::new<u64>();
+    let mut now: u64 := 0;
+    for piece in &mut input {
+        keep(&mut all, &mut now, piece?);
+    }
+    say(all, &mut out)
+}

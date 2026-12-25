@@ -168,6 +168,8 @@ impl Reader<'_, '_, '_> {
             let x = self.t.term(arg)?;
             if self.t.el.a.is_closed(x) && let Some(x) = self.decided(x)? { return Ok(x) }
         }
+        // An arm can be handed the result for the rest of a list, and not use it.
+        if later.value.is_none() && !self.asks(later.body, 0)? && self.runs(ty)? { return self.t.term(arg) }
         // A choice that is only matched on, right away, needs no tag.
         if self.runs(ty)? && !(self.kept(ty)?.is_some() && self.matched_next(later)?) {
             let held = self.value(&Exp { head: arg.clone(), args: vec![] }, ty, line)?;
@@ -355,7 +357,7 @@ impl Reader<'_, '_, '_> {
                     if !e.args.is_empty() { return self.refuse(p, "this equation changes the type of a function, and there is no form for that") }
                     let motive = self.t.term(&self.t.child(&head, motive))?;
                     let key = self.spelled(&e)?;
-                    if let Some(held) = self.known.get(&key) { return Ok(View::Held(held.clone())) }
+                    if let Some(held) = self.at_hand(&key) { return Ok(View::Held(held)) }
                     return Ok(View::Run(key, Run::Cast { motive, base, proof }))
                 }
                 _ => { e.args.reverse(); return Ok(View::Opaque(self.t.whole(&e)?)) }
@@ -381,7 +383,7 @@ impl Reader<'_, '_, '_> {
         let arms = match h {
             N::Lam(..) => vec![(self.t.put(h)?, 0)],
             N::ElimNat(_, zero, next, n) if !self.t.el.a.depends_on(n, i, self.t.d)? => vec![(zero, 0), (next, 2)],
-            N::Global(id, _) if let Some(&family) = self.t.el.module.recursors.get(&id) => {
+            N::Rec(id, _) if let Some(&family) = self.t.el.module.recursors.get(&id) => {
                 let params = self.t.el.module.modes.get(&family).map_or(0, Vec::len);
                 let shape = &self.t.el.module.families[&family];
                 let (first, ctors) = (params + 1, shape.constructor_count());
@@ -409,14 +411,17 @@ impl Reader<'_, '_, '_> {
     fn again(&mut self, e: &mut Exp) -> Result<Option<View>> {
         let own = self.recursion.as_ref().unwrap();
         let (f, count) = (own.f, own.count + 1);
-        if e.args.len() != count { return Ok(None) }
+        // With other types it's another function.
+        let given = self.t.el.a.head_args(f).1;
+        if e.args.len() != given.len() + count || !self.same_types(&given, e)? { return Ok(None) }
+        Self::take(e, given.len());
         let mut args = Self::take(e, count);
         let less = args.pop().unwrap();
         // The proof that the arguments are smaller is not part of what is called.
         let mut x = f;
         for a in &args { let a = self.t.term(a)?; x = self.t.apply(x, &[a])?; }
         let key = self.key(x)?;
-        if let Some(held) = self.known.get(&key) { return Ok(Some(View::Held(held.clone()))) }
+        if let Some(held) = self.at_hand(&key) { return Ok(Some(View::Held(held))) }
         Ok(Some(View::Run(key, Run::Call { f, by: Callee::Itself(less), args })))
     }
 
@@ -433,6 +438,15 @@ impl Reader<'_, '_, '_> {
         let mut out = e.args.split_off(at);
         out.reverse();
         out
+    }
+
+    /// Whether the first arguments of `e` are these types and instances. They are closed.
+    fn same_types(&mut self, given: &[Local], e: &Exp) -> Result<bool> {
+        for (i, &x) in given.iter().enumerate() {
+            let y = self.t.term(&e.args[e.args.len() - 1 - i])?;
+            if x != y && (!self.t.el.a.is_closed(y) || self.t.el.a.attempt(self.t.el.module, x, y, false).is_err()) { return Ok(false) }
+        }
+        Ok(true)
     }
 
     fn applied(&mut self, id: u32, ls: u32, e: &mut Exp, line: &mut Line) -> Result<Option<View>> {
@@ -452,7 +466,7 @@ impl Reader<'_, '_, '_> {
         if let Some(rules) = self.rules.get(&id).cloned() {
             let args: Vec<_> = e.args.iter().rev().cloned().collect();
             let key = self.spelled(e)?;
-            if let Some(held) = self.known.get(&key) { return Ok(Some(View::Held(held.clone()))) }
+            if let Some(held) = self.at_hand(&key) { return Ok(Some(View::Held(held))) }
             // For a sum there can be another rule, after those for numbers in words.
             let sums = rules.iter().any(|r| r.sums());
             let mut in_words = None;
@@ -498,7 +512,7 @@ impl Reader<'_, '_, '_> {
             let lanes = self.t.call("Lanes", &args[..2])?;
             if let Some(Ty::Answers(n)) = self.machine(lanes)? && let Some((rule, found)) = self.same_answers(args[1], args[2], n)? {
                 let key = self.spelled(e)?;
-                if let Some(held) = self.known.get(&key) { return Ok(Some(View::Held(held.clone()))) }
+                if let Some(held) = self.at_hand(&key) { return Ok(Some(View::Held(held))) }
                 return Ok(Some(View::Run(key, Run::Same(rule, found))))
             }
         }
@@ -510,7 +524,7 @@ impl Reader<'_, '_, '_> {
             let lanes = self.t.call("Lanes", &args[..2])?;
             if self.machine(lanes)?.is_none() || have != at + takes { continue }
             let key = self.spelled(e)?;
-            if let Some(held) = self.known.get(&key) { return Ok(Some(View::Held(held.clone()))) }
+            if let Some(held) = self.at_hand(&key) { return Ok(Some(View::Held(held))) }
             let all = e.args.iter().rev().map(|a| self.t.term(a)).collect::<Result<Vec<_>>>()?;
             let apart = if name == "Lanes::together" { None } else { self.apart(takes - 1, &all)? };
             let (rule, found) = match apart {
@@ -524,16 +538,19 @@ impl Reader<'_, '_, '_> {
         // A loop that no theorem puts in another form.
         if id == self.t.id("Loop::run") && have == 4 {
             let key = self.spelled(e)?;
-            if let Some(held) = self.known.get(&key) { return Ok(Some(View::Held(held.clone()))) }
+            if let Some(held) = self.at_hand(&key) { return Ok(Some(View::Held(held))) }
             let mut args = Self::take(e, 4);
             let (start, l) = (args.pop().unwrap(), args.pop().unwrap());
             return Ok(Some(View::Run(key, Run::Loop { s: self.t.term(&args[0])?, r: self.t.term(&args[1])?, l, start })))
         }
-        if let Some(&native) = self.natives.get(&id) {
+        for (given, native) in self.natives.get(&id).cloned().unwrap_or_default() {
+            if have < given.len() || !self.same_types(&given, e)? { continue }
             let key = self.spelled(e)?;
-            if let Some(held) = self.known.get(&key) { return Ok(Some(View::Held(held.clone()))) }
-            let args = Self::take(e, have);
-            return Ok(Some(View::Run(key, Run::Call { f: self.t.put(N::Global(id, ls))?, by: Callee::Native(native), args })))
+            if let Some(held) = self.at_hand(&key) { return Ok(Some(View::Held(held))) }
+            Self::take(e, given.len());
+            let args = Self::take(e, have - given.len());
+            let f = self.t.put(N::Global(id, ls))?;
+            return Ok(Some(View::Run(key, Run::Call { f: self.t.apply(f, &given)?, by: Callee::Native(native), args })))
         }
         if let Some(&(of_struct, _)) = self.t.el.module.observations.get(&id) && self.t.el.module.families[&of_struct].eta {
             // A field of a struct.
@@ -588,10 +605,10 @@ impl Reader<'_, '_, '_> {
             e.args.reverse();
             return Ok(Some(View::Never(h, self.t.whole(e)?)))
         }
-        if self.unfolding(id)?.is_some() {
+        if self.has_step(id) {
             // A rule about a pair may have given it already.
             let key = self.spelled(e)?;
-            if let Some(held) = self.known.get(&key) { return Ok(Some(View::Held(held.clone()))) }
+            if let Some(held) = self.at_hand(&key) { return Ok(Some(View::Held(held))) }
             let mut x = self.t.global_id(id)?;
             // Functions that call each other are one function, and nobody wrote that one.
             if self.t.el.module.display_name(id).is_some_and(|name| name.ends_with("#all")) {
@@ -637,6 +654,44 @@ impl Reader<'_, '_, '_> {
         Ok(Some(View::Make { head: self.t.put(h)?, params, fields }))
     }
 
+    /// A match on something that an equation about `f(e)` is for. This match is the `f`, and the equation says when `e`
+    /// is which constructor, as `if k < n { f([x, ..rest]) } else { f([]) }`.
+    #[allow(clippy::too_many_arguments)]
+    fn match_in_cases(&mut self, key: Key, family: u32, rec: Local, motive: Local, arms: &[Src], on: &Src, e: &mut Exp) -> Result<Option<View>> {
+        if family != self.list || self.matches.is_empty() { return Ok(None) }
+        let mut x = self.t.term(on)?;
+        // The function in a named value stands below the variables that it is over.
+        while let Some(v) = self.t.as_fun(x) {
+            let mut body = v.f;
+            for _ in 0..v.level { let N::Lam(_, b) = self.t.el.a.get(body) else { return Ok(None) }; body = b; }
+            x = self.t.term(&Src { x: body, env: None, level: v.level, of: None })?;
+        }
+        let (N::Global(id, _), args) = self.t.el.a.head_args(x) else { return Ok(None) };
+        let Some(rule) = self.matches.get(&id).cloned() else { return Ok(None) };
+        let args: Vec<_> = args.into_iter().map(|a| self.t.src(a)).collect();
+        let Some(mut found) = self.applies(&rule, &args)? else { return Ok(None) };
+        // The type of the result, which must not say what is matched on.
+        let N::Lam(list, mut ty) = self.t.el.a.get(motive) else { return Ok(None) };
+        let extra = Self::take(e, e.args.len()).iter().map(|a| self.t.term(a)).collect::<Result<Vec<_>>>()?;
+        let mut f = rec;
+        for a in arms { let a = self.t.term(a)?; f = self.t.apply(f, &[a])?; }
+        let last = self.t.var(0)?;
+        f = self.t.shift(f, 1)?;
+        f = self.t.apply(f, &[last])?;
+        for &a in &extra {
+            let a = self.t.shift(a, 1)?;
+            f = self.t.apply(f, &[a])?;
+            let N::Pi(_, b) = self.t.el.a.get(ty) else { return self.refuse(x, "this match gives a function, and it isn't written out which one") };
+            ty = self.t.sub(b, a)?;
+        }
+        if self.t.el.a.depends_on(ty, 0, self.t.d)? { return self.refuse(x, "the type of what this match gives depends on what is matched on") }
+        let ty = self.t.sub(ty, x)?;
+        let f = self.t.lam(list, f)?;
+        let [r, any] = rule.any.unwrap();
+        (found[r], found[any]) = (Some(self.t.src(ty)), Some(self.t.src(f)));
+        Ok(Some(View::Run(key, Run::Same(rule, found))))
+    }
+
     fn matched(&mut self, id: u32, ls: u32, e: &mut Exp, line: &mut Line) -> Result<Option<View>> {
         let family = self.t.el.module.recursors[&id];
         let shape = &self.t.el.module.families[&family];
@@ -649,7 +704,7 @@ impl Reader<'_, '_, '_> {
             return Ok(Some(View::Opaque(self.t.whole(e)?)))
         }
         let key = self.spelled(e)?;
-        if let Some(held) = self.known.get(&key) { return Ok(Some(View::Held(held.clone()))) }
+        if let Some(held) = self.at_hand(&key) { return Ok(Some(View::Held(held))) }
         let front = Self::take(e, params + 1);
         let arms = Self::take(e, ctors);
         Self::take(e, indices);
@@ -657,6 +712,7 @@ impl Reader<'_, '_, '_> {
         let front = front.iter().map(|a| self.t.term(a)).collect::<Result<Vec<_>>>()?;
         let rec = self.t.term(&head)?;
         let rec = self.t.apply(rec, &front)?;
+        if let Some(view) = self.match_in_cases(key, family, rec, front[params], &arms, &on, e)? { return Ok(Some(view)) }
         let mut view = self.reading(&on, |me| me.view(Exp { head: on.clone(), args: vec![] }, line))?;
         // From here on, a message is about what is matched on.
         self.read_at(&on);
@@ -722,7 +778,12 @@ impl Reader<'_, '_, '_> {
                 }
                 if family == self.list || family == self.word || plain.is_none() {
                     let x = self.view_term(&view)?;
-                    return self.refuse(x, "this takes a buffer or word apart one piece at a time. Use a loop over its places")
+                    let ty = self.t.put(N::Global(family, ls))?;
+                    let ty = self.t.apply(ty, &front[..params])?;
+                    let block = self.machine(ty)?.is_some_and(Ty::is_block);
+                    let why = if block { self.no_block("this goes through a block, place by place. What can be done with one is to take it, write to a place and read a place") }
+                        else { "this takes a buffer or word apart one piece at a time. Use a loop over its places" };
+                    return self.refuse(x, why)
                 }
                 let extra = Self::take(e, e.args.len());
                 Ok(Some(View::Run(key, Run::Cases(Box::new(Cases { family, head: rec, motive: front[params], arms, on: view, extra })))))

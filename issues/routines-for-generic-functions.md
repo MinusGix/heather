@@ -1,10 +1,10 @@
 ---
 title: heather build can't make a generic function a routine
-status: open
+status: closed
 labels: [native,optimizer]
 area: heather-in-heather
 created: 2026-12-24
-updated: 2026-12-24
+updated: 2026-12-25
 ---
 
 `heather build` makes a function a routine of its own if the proof about its caller would be too long. It can't do that for a generic function, and then the program is refused, although the reader takes all of it.
@@ -46,3 +46,7 @@ Then `twice` is called, and not written into its caller. `Errors::digits` and `E
 ## Done when
 
 `cat` of `examples/world/cat.hthr`, with `write_error` in place of the joined text, compiles without a word about routines.
+
+## Closed on 2026-12-25
+
+It does, to 4924 bytes. No wrapper and no equation is needed: the reader takes a generic function with its types, `Native(twice<Output>)`, also if it calls itself, and `heather build` finds the types in the elaborated program. How is in [compiler-design.md](../docs/native/compiler-design.md#which-functions-are-routines). The tests are `a_generic_function_is_a_routine_for_each_of_its_types` and the program `cat` in `crates/k1-cli/tests/objects.rs`.

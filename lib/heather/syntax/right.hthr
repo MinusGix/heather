@@ -1,0 +1,197 @@
+// Why the lexer is right.
+//
+// `IsCut` says how a text has to be cut, without how that is done. `pieces_iff` says that there is exactly one such
+// way, and that `pieces` finds it.
+import std::tactic::ground;
+import self::lexer;
+
+// # How a text has to be cut
+// The kind that a text has by itself, by the table. A character that nothing else is made of is `Other`.
+fn Values::kind_of(values: Values(), text: List<Char>) → Option<Kind> {
+    let table := Kind::table(values.may_end());
+    match text {
+        [] => None,
+        [c] => Some((Rules::kind_of(table, [c.stands_for()])).unwrap_or(Other)),
+        _ => Rules::kind_of(table, map(text, Char::stands_for)),
+    }
+}
+
+// The piece has the kind of its text, and nothing longer that `text` begins with has a kind.
+struct Piece::IsFirst(piece: Piece, values: Values(), text: List<Char>) {
+    its_kind: values.kind_of(piece.text) = Some(piece.kind),
+    longest: ∀ other, rest: List<Char>, text = other ++ rest → values.kind_of(other) != None → len(other) <= len(piece.text),
+}
+
+fn IsCut(pieces: List<Piece>, values: Values(), text: List<Char>) → Sort {
+    match pieces {
+        [] => text = [],
+        [piece, ..later] => ∃ rest: List<Char>, text = piece.text ++ rest ∧ piece.IsFirst(values, text) ∧ IsCut(later, piece.kind.then_in(values), rest),
+    }
+}
+
+// # The first piece
+// In terms of the rules after `c`, which is how it is found.
+theorem Values::kind_of_is(values: Values(), c: Char, more: List<Char>): values.kind_of([c, ..more]) = match Rules::kind_of(Rules::after(Kind::table(values.may_end()), c.stands_for()), map(more, Char::stands_for)) {
+    Some(kind) => Some(kind),
+    None => if len(more) = 0 { Some(Other) } else { None },
+} {
+    have either: ∀ o: Option<Kind>, Some(o.unwrap_or(Other)) = match o {
+        Some(kind) => Some(kind),
+        None => Some(Other)
+    } := λ o => match o {
+        _ => Refl()
+    };
+    have itself: ∀ o: Option<Kind>, o = match o {
+        Some(kind) => Some(kind),
+        None => None
+    } := λ o => match o {
+        _ => Refl()
+    };
+    rw(Rules::after_is);
+    match more {
+        [] => either(_),
+        [_, .._] => itself(_),
+    }
+}
+
+// What the longest of these rules says of anything else that the text begins with.
+theorem Values::longest_is(values: Values(), c: Char, rest: List<Char>, { o: Option<(kind: Kind, len: ℕ)> },
+    found: Rules::IsLongest(Rules::after(Kind::table(values.may_end()), c.stands_for()), map(rest, Char::stands_for), o),
+    other, more: List<Char>, is: [c, ..rest] = other ++ more, has: values.kind_of(other) != None): len(other) <= 1 + (match o {
+    None => 0,
+    Some((_, n)) => n
+})
+{
+    match other {
+        [] => by omega,
+        [d, ..other] => {
+            have ⟨same, joined⟩ := cons_inj(_, _, _, _, is);
+            have split: map(rest, Char::stands_for) = map(other, Char::stands_for) ++ map(more, Char::stands_for) := {
+                rw(joined, map_append);
+                Refl()
+            };
+            have later := found.beginning(_, _, split);
+            rw(-same, values.kind_of_is(c, other)) in has;
+            have length := len_map(other, Char::stands_for);
+            match o {
+                None => {
+                    rw(later) in has;
+                    if none: len(other) = 0 { by omega } else { false_elim(has(Condition::skipped(none))) }
+                },
+                Some((_, n)) => if longer: n < len(map(other, Char::stands_for)) {
+                    rw(later(longer)) in has;
+                    if none: len(other) = 0 { by omega } else { false_elim(has(Condition::skipped(none))) }
+                } else { by omega },
+            }
+        },
+    }
+}
+
+theorem first_piece::is_first(values: Values(), c: Char, rest: List<Char>): {
+    let (kind, more) := first_piece(values, c, rest);
+    Piece::IsFirst(Piece { kind: kind, text: [c, ..take(rest, more)] }, values, [c, ..rest])
+} {
+    let begun := Rules::after(Kind::table(values.may_end()), c.stands_for());
+    have found := Rules::longest_is(map(rest, Char::stands_for), begun);
+    have longest := values.longest_is(c, rest, found);
+    rw(first_piece);
+    match Rules::longest(map(rest, Char::stands_for))(begun) generalizing (found, longest) {
+        None => {
+            have none := found(0);
+            rw(take_zero) in none;
+            rw(take_zero);
+            Piece::IsFirst { its_kind: by ground(none, values.kind_of_is(c, [])), longest: longest }
+        },
+        Some((kind, n)) => {
+            have is := found.right.left;
+            rw(-map_take(rest, Char::stands_for, n)) in is;
+            have length: len([c, ..take(rest, n)]) = 1 + n := by ground(len_take(rest, n), found.left, len_map(rest, Char::stands_for), len);
+            Piece::IsFirst { its_kind: by ground(is, values.kind_of_is(c, take(rest, n))), longest: λ other more is has => by ground(longest(other, more, is, has), length) }
+        }
+    }
+}
+
+// # All pieces
+theorem append_cancel<A>(xs: List<A>, { ys, zs: List<A> }): xs ++ ys = xs ++ zs → ys = zs {
+    match xs {
+        [] => λ same => same,
+        [_, ..rest] => λ same => append_cancel(rest, (cons_inj(_, _, _, _, same)).snd),
+    }
+}
+
+theorem Values::has_text(values: Values(), piece: Piece, text: List<Char>, first: piece.IsFirst(values, text)): values.kind_of(piece.text) != None { λ none => by ground(none, first.its_kind) }
+
+// A text begins with one longest piece only.
+theorem Piece::IsFirst::unique({ p, q: Piece }, { values: Values() }, { text, r, s: List<Char> }, f: p.IsFirst(values, text), g: q.IsFirst(values, text), is_p: text = p.text ++ r, is_q: text = q.text ++ s): p = q ∧ r = s {
+    have length: len(p.text) = len(q.text) := {
+        have low := f.longest(q.text, s, is_q, values.has_text(q, text, g));
+        have high := g.longest(p.text, r, is_p, values.has_text(p, text, f));
+        by omega
+    };
+    have same: p.text = q.text := {
+        have left := take_append_len(p.text, r);
+        rw(-is_p, length, is_q, take_append_len) in left;
+        left.symm
+    };
+    match (p, q) {
+        (Piece::mk(kind, u), Piece::mk(other, v)) => {
+            rw(same) in is_p;
+            have kinds: Some(kind) = Some(other) := {
+                have here := f.its_kind;
+                rw(same) in here;
+                here.symm.trans(g.its_kind)
+            };
+            ⟨by ground(kinds, same), append_cancel(v, is_p.symm.trans(is_q))⟩
+        },
+    }
+}
+
+theorem pieces_cut(text: List<Char>, values: Values()): IsCut(pieces(text, values), values, text) decreases len(text) {
+    match text {
+        [] => {
+            rw(pieces);
+            Refl()
+        },
+        [c, ..rest] => {
+            have first := first_piece::is_first(values, c, rest);
+            rw(pieces);
+            match first_piece(values, c, rest) generalizing (first) {
+                (kind, more) => ⟨drop(rest, more), cong(λ xs => [c, ..xs], _, _, (take_append_drop(rest, more)).symm), first, pieces_cut(drop(rest, more), kind.then_in(values))⟩,
+            }
+        },
+    }
+}
+
+theorem only_cut(ps: List<Piece>): ∀ values: Values(), ∀ text: List<Char>, IsCut(ps, values, text) → ps = pieces(text, values) {
+    match ps {
+        [] => λ values text empty => {
+            have empty: text = [] := empty;
+            rw(empty, pieces);
+            Refl()
+        },
+        [p, ..later] => λ values text ⟨r, is_p, f, after⟩ => match text {
+            [] => false_elim(values.has_text(p, [], f, by ground(is_p))),
+            [c, ..rest] => {
+                have first := first_piece::is_first(values, c, rest);
+                rw(pieces);
+                match first_piece(values, c, rest) generalizing (first) {
+                    (kind, more) => {
+                        have whole: [c, ..rest] = [c, ..take(rest, more)] ++ drop(rest, more) := cong(λ xs => [c, ..xs], _, _, (take_append_drop(rest, more)).symm);
+                        let ⟨same, left⟩ := f.unique(first, is_p, whole);
+                        rw(same, left) in after;
+                        rw(same, only_cut(later, kind.then_in(values), drop(rest, more), after));
+                        Refl()
+                    },
+                }
+            },
+        },
+    }
+}
+
+// **There is exactly one right way to cut a text, and `pieces` finds it.**
+theorem pieces_iff({ ps: List<Piece> }, { text: String }): ps = pieces(text.chars, []) ↔ IsCut(ps, [], text.chars) {
+    ⟨λ same => {
+        rw(same);
+        pieces_cut(text.chars, [])
+    }, only_cut(ps, [], text.chars)⟩
+}

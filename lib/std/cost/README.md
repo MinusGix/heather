@@ -60,21 +60,39 @@ No theorem can say that the second counts what the first does ([why](../../../do
 
 How many operations the compiled code does, for any function that `by read` can read. The [design](../../../docs/library/cost-design.md#the-same-search-as-one-writes-it) says how it works, and [when to use this and when to count rounds](../../../docs/library/cost-design.md#a-guard-and-the-complexity-of-a-method).
 
-**A loop that counts up needs no proof.** One writes the bound, and Heather computes it and compares:
+**A loop that counts needs no proof.** One writes the bound, and Heather computes it and compares:
 
 ```heather
-theorem sort_time: sort::native.time_le(operations, λ xs n _ => (17 * n.toNat() + 10) * n.toNat() + 1) { sort::native.time_counted(Refl()) }
+theorem sort_time: sort::native.time_le(operations, λ xs n _ => 17 * n.toNat() * n.toNat() + 10 * n.toNat() + 1) { sort::native.time_counted(Refl()) }
 ```
 
-It finds loops that go up in steps of 1, to anything known at the start, such as `n`, `len(xs)`, `n / 2`, `n * m` and `100`, or to the counter of the loop around it.
+It finds loops that go up to anything known at the start, such as `n`, `len(xs)`, `n / 2`, `n * m` and `100`, or to the counter of the loop around it. They may go in steps, as with 64 bytes in a round. And it finds loops that go down.
 
-**I don't know the number.** Ask for one with arguments of your own. This fails, and prints `left: 22`:
+**I don't know the number.** Write any, such as `λ xs n _ => 0`. The message has the right one:
+
+```
+error: the bound that the code gives is 17 * #1 * #1 + 10 * #1 + 1, where #0 is the first argument
+```
+
+It has this form: products first, with the most factors in front, and the number last. For a large function there may be no message, only that the bound is refused ([an issue](../../../issues/compute-a-goal-on-request.md)).
+
+**A loop doesn't count,** says the message? Then try `time_paid`. In `json_scan`, the loop over the text goes on where a loop inside of it stopped. So nobody can say how many rounds it has, but together they go past each byte once:
 
 ```heather
-theorem which: Option::unwrap_or(up_to_half::native.counted(operations, up_to_half::native.code)(10), 0) = 1 { Refl() }
+theorem json_scan_time: json_scan::native.time_le(operations, λ xs n _ => 68 * n.toNat() + 3) { json_scan::native.time_paid(Refl()) }
 ```
 
-`left: 0` means that some loop isn't of this kind. Then one says how many rounds are left at the start of each, as in `lower_bound_time`:
+It is for loops that share a way, for two counters of which one moves, as in a merge, and for steps of a length that only the run knows. The bound is a sum, without products. [How it works](../../../docs/library/cost-design.md#loops-that-share-a-way).
+
+**The answer in the bound:** a search stops where it finds something, and `time_by_answer` can say so:
+
+```heather
+theorem find_byte_time: find_byte::native.time_le(operations, λ xs n c fits => 5 * (find_byte(xs, n, c, fits)).toNat() + 4) { find_byte::native.time_by_answer((), Refl()) }
+```
+
+The `()` stands for the functions that `find_byte` calls. It calls none, and has to.
+
+**By hand:** if none of them finds it, one says how many rounds are left at the start of each loop, as in `lower_bound_time`:
 
 ```heather
 theorem lower_bound_time: lower_bound::native.time_le(operations, λ xs c n _ => 9 * (n.toNat().log2() + 1) + 3)
@@ -94,7 +112,7 @@ theorem lower_bound_time: lower_bound::native.time_le(operations, λ xs c n _ =>
 | [native/adding_up](native/adding_up.hthr) | a machine with a cache: a bound that is inferred, and a better one by hand |
 | [native/visits](native/visits.hthr) | how often a program looks at one place of a list. [`find_byte`](../../../bench/programs/find_byte/time.hthr) looks at each byte at most once |
 
-Programs of the [race](../../../bench/README.md) have their time beside them, in `time.hthr`: [a regular expression](../../../bench/programs/automaton/time.hthr) and [a hash table](../../../bench/programs/count_words/time.hthr).
+Programs of the [race](../../../bench/README.md) have their time beside them, in `time.hthr`: [a regular expression](../../../bench/programs/automaton/time.hthr), [a hash table](../../../bench/programs/count_words/time.hthr), [a radix sort](../../../bench/programs/radix_sort/time.hthr), [an interpreter](../../../bench/programs/interpreter/time.hthr), [insertion sort](../../../bench/programs/insertion_sort/time.hthr), [a sum in vector registers](../../../bench/programs/sum_in_lanes/time.hthr), [JSON](../../../bench/programs/json_scan/time.hthr), [a merge](../../../bench/programs/merge/time.hthr), [UTF-8](../../../bench/programs/utf8_valid/time.hthr), [a bubble pass](../../../bench/programs/bubble_pass/time.hthr) and [a search for a byte](../../../bench/programs/find_byte/time.hthr).
 
 And what it is made of:
 
@@ -106,7 +124,13 @@ And what it is made of:
 | [native/worth](native/worth.hthr) | a dearer bill is worth more, whatever the rounds are |
 | [native/bound](native/bound.hthr) | no run takes longer than that |
 | [native/function](native/function.hthr) | the same for a function and its arguments, and what a proof is made of |
-| [native/counting](native/counting.hthr) | finds the loops that count up, with [facts](native/facts.hthr), [notes](native/notes.hthr), [steps](native/steps.hthr) and [labels](native/labels.hthr) |
+| [native/counting](native/counting.hthr) | finds the loops that count, with [facts](native/facts.hthr), [notes](native/notes.hthr), [steps](native/steps.hthr) and [labels](native/labels.hthr) |
+| [native/priced](native/priced.hthr) | writes their bill as a [formula](native/formula.hthr) in the arguments, such as `6 * n + 38 * (n / 8) + 24` |
+| [native/paying/function](native/paying/function.hthr) and [answer](native/paying/answer.hthr) | `time_paid` and `time_by_answer`. They are made of the next four |
+| [native/paying/sums](native/paying/sums.hthr) | sums of numbers that stay open, and what follows from inequalities between them |
+| [native/paying/walk](native/paying/walk.hthr) | goes through the code with the [value](native/paying/values.hthr) of each place as such a sum, and checks the [rules](native/paying/rules.hthr) of each loop |
+| [native/paying/right](native/paying/right.hthr) | if nothing is wrong, each run is as the rules say |
+| [native/paying/find](native/paying/find.hthr) | finds the rules, and with them a [plan](native/paying/plan.hthr) |
 | [native/calls](native/calls.hthr) | the time of a call |
 | [native/model](native/model.hthr) | models with a state |
 | [processor](processor.hthr) | about how many cycles a loop takes on a processor that does several instructions at once. [Choices](processor/choices.hthr) uses it: is a jump faster here, or a choice without one? |

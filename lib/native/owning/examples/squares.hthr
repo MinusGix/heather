@@ -1,183 +1,80 @@
-// **A function that needs memory, from what it says to code that has a heap.** It takes a block of `n` places, writes the squares
-// into it, and reads number `k`. No reader can make this code from the source yet, so it is written by hand here, and its proof
-// too. All behind it is general (`on_memory`).
+// **A function that needs memory, from the source to code that has a heap.** It takes a block of `n` places, writes the squares
+// into it, and reads number `k`. Nothing here is about code: `by read` makes it, with `take_block`, `write_block` and
+// `read_block` in it, and its proof. All behind it is general, too (`on_memory`).
 import self::blocks;
 import self::whole;
-import std::data::bitvec::ring;
+import std::word;
+import std::memory::slots;
+import native::slots;
 
 namespace Native {
     namespace Owning {
         namespace Squares {
             fn square(i: Nat) → u64 {
-                let x: u64 = BitVec::ofNat(i);
+                let x: u64 := BitVec::ofNat(i);
                 x * x
             }
 
-            // `m` places from number `from` on, and the first `j` of them are written.
-            fn filled(m: Nat) → (from, j: Nat) → List<Option<u64>> {
-                match m {
-                    Zero => |_, _| Nil,
-                    Succ(_) with (rest) => |from, j| match j {
-                        Zero => Cons(None, rest(from + 1, 0)),
-                        Succ(j) => Cons(Some(square(from)), rest(from + 1, j))
-                    }
+            fn filled(n: u64) → Slots<u64, n.toNat()> {
+                let mut s := Slots::new<u64, n.toNat()>();
+                for i in n.toNat() {
+                    s[i] := square(i);
                 }
+                s
             }
 
-            theorem none_yet(m: Nat): (from: Nat) → unwritten(m) == filled(m)(from, 0) {
-                match m {
-                    Zero => |_| Refl(),
-                    Succ(_) with (ih) => |from| mapped(|xs: List<Option<u64>>| Cons(None, xs), ih(from + 1))
-                }
+            theorem filled_look(n: u64, k: Nat, low: k < n.toNat()): (filled(n)).look(k) = Some(square(k)) {
+                have all := Loop::keeps(filled::loop(n), λ i s => ∀ k: Nat, k < i → s.look(k) = Some(square(k)), (0, Slots::new<u64, n.toNat()>()), Q = λ s => ∀ k: Nat, k < n.toNat() → s.look(k) = Some(square(k)),
+                    start = λ k none => false_elim(by omega),
+                    round = λ i s more so_far k low => {
+                        rw(Slots::look_set(s, i, square(i), by omega, k));
+                        if last: k = i {
+                            rw(last);
+                            Refl()
+                        } else { so_far(k, by omega) }
+                    },
+                    end = λ s so_far => so_far);
+                all(k, low)
             }
 
-            theorem places(m: Nat): (from, j: Nat) → len(filled(m)(from, j)) == m {
-                match m {
-                    Zero => |_, _| Refl(),
-                    Succ(_) with (ih) => |from, j| match j {
-                        Zero => mapped(|n: Nat| Succ(n), ih(from + 1, 0)),
-                        Succ(j) => mapped(|n: Nat| Succ(n), ih(from + 1, j))
-                    }
-                }
+            // New memory holds something, and nobody knows what. So to read a place takes a proof that it was written.
+            theorem filled_written(n: u64, k: Nat, low: k < n.toNat()): (filled(n)).Written(k) {
+                have sure: Bool::IsTrue((Some(square(k))).is_some()) := Bool::is_true_of_eq(true, Refl());
+                eq_subst_r(λ(place: Option<u64>) => Bool::IsTrue(place.is_some()), filled_look(n, k, low), sure)
             }
 
-            theorem from_here(from: Nat): from + 0 == from { by omega }
-
-            theorem from_none(i: Nat): 0 + i == i { by omega }
-
-            theorem next_from(from, j: Nat): from + 1 + j == from + Succ(j) { by omega }
-
-            theorem none_below(j: Nat, no: j < 0): Empty { by omega }
-
-            theorem one_less(j, m: Nat, low: Succ(j) < Succ(m)): j < m { by omega }
-
-            theorem one_more_square(m: Nat): (from, j: Nat) → j < m → replace(filled(m)(from, j), j, Some(square(from + j))) == filled(m)(from, Succ(j)) {
-                match m {
-                    Zero => |_, j, no| false_elim(none_below(j, no)),
-                    Succ(m) with (ih) => |from, j| match j {
-                        Zero => |_| mapped(|n: Nat| Cons(Some(square(n)), filled(m)(from + 1, 0)), from_here(from)),
-                        Succ(j) => |low| mapped(|xs: List<Option<u64>>| Cons(Some(square(from)), xs), (mapped(|n: Nat| replace(filled(m)(from + 1, j), j, Some(square(n))), next_from(from, j))).symm.trans(ih(from + 1, j, one_less(j, m, low))))
-                    }
-                }
+            fn square_of(n, k: u64) → Option<u64> {
+                let s := filled(n);
+                if low: k < n { Some(s.get(k.toNat(), filled_written(n, k.toNat(), by omega))) } else { None }
             }
 
-            theorem square_there(m: Nat): (from, k: Nat) → k < m → place_at(filled(m)(from, m), k) == Some(square(from + k)) {
-                match m {
-                    Zero => |_, k, no| false_elim(none_below(k, no)),
-                    Succ(m) with (ih) => |from, k| match k {
-                        Zero => |_| mapped(|n: Nat| Some(square(n)), (from_here(from)).symm),
-                        Succ(k) => |low| (ih(from + 1, k, one_less(k, m, low))).trans(mapped(|n: Nat| Some(square(n)), next_from(from, k)))
-                    }
-                }
+            // What it says, without a block.
+            theorem square_of_right(n, k: u64): square_of(n, k) = if k < n { Some(k * k) } else { None } {
+                if low: k < n {
+                    have there := Slots::look_get(filled(n), k.toNat(), filled_written(n, k.toNat(), by omega));
+                    have same: square(k.toNat()) = k * k := mapped(λ(x: u64) => x * x, BitVec::ofNat_toNat(k));
+                    (there.symm.trans(filled_look(n, k.toNat(), by omega))).trans(mapped(λ x => Some(x), same))
+                } else { Refl() }
             }
 
-            // # The code
+            fn square_of::native → Native(square_of) { by read }
+
+            // # The code, for the steps after it
             fn W → Ty { Ty::word(Width::w64) }
 
             fn B → Ty { block_ty(Width::w64) }
 
-            fn square_is → Native::Routine { Native::Routine::mk(120, [W, W], [[W], Nil]) }
+            fn square_is → Native::Routine { square_of::native.routine }
 
-            // 0: n, 1: k, 2: 0, 3: the block. In the loop 4: the block, 5: i. Behind it 4: the block.
-            fn square_raw → Raw {
-                let round = steps([Blocks::times(5, 5), Blocks::write(4, 5, 7), Blocks::let_(1), Blocks::plus(5, 9)], Raw::jump(0, [8, 10]));
-                steps([Blocks::let_(0), Blocks::new_(0, 2)], Raw::block([B], Raw::repeat([B, W], [3, 2], steps([Blocks::below(5, 0)], Raw::branch(6, round, Raw::jump(1, [4])))), steps([Blocks::below(1, 0)], Raw::branch(5, steps([Blocks::read_(4, 1)], Raw::jump(0, [6])), Raw::jump(1, Nil)))))
-            }
+            fn square_code → Code(square_is.ways, Table::of_list(square_is.params)) { square_of::native.code }
 
-            fn square_code → Code(square_is.ways, Table::of_list(square_is.params)) { Whole::code_in(typed(square_raw)(square_is.ways, Table::of_list(square_is.params)), ()) }
-
-            // What the function says.
-            fn square_of(n, k: u64) → Option<u64> { if k < n { Some(k * k) } else { None } }
-
+            // How it returns.
             fn found(r: Option<u64>) → Left(square_is.ways) {
                 match r {
-                    Some(x) => Inl((x, ())),
-                    None => Inr(Inl(()))
+                    None => Inl(()),
+                    Some(x) => Inr(Inl((x, ())))
                 }
             }
-
-            theorem fits(n: u64): BitVec::toNat(n) + BitVec::toNat((0: u64)) < pow(2, 64) { by omega }
-
-            theorem as_many({ n: Nat }, i, left: Nat, is: i + Succ(left) == n): Pair<i < n, Succ(i) + left == n> { (by omega, by omega) }
-
-            fn State → Sort { Vals([B, W]) }
-
-            fn state(n, i: Nat) → State { (filled(n)(0, i), (BitVec::ofNat(i), ())) }
-
-            theorem all_rounds<T>(n: Nat, round: State → Or<State, T> → Sort, out: T, more: (i: Nat) → i < n → round(state(n, i), Inl(state(n, Succ(i)))), last_: round(state(n, n), Inr(out)), left: Nat): (i: Nat) → i + left == n → Rounds::<State, T>(round, state(n, i), out) {
-                match left {
-                    Zero => |i, is| carry(|i: Nat| Rounds::<State, T>(round, state(n, i), out), n, i, ((from_here(i)).symm.trans(is)).symm, Rounds::last(_, _, last_)),
-                    Succ(left) with (ih) => |i, is| {
-                        let a = as_many(i, left, is);
-                        Rounds::next(_, _, _, more(i, a.fst), ih(Succ(i), a.snd))
-                    }
-                }
-            }
-
-            // One round, as the code says it: `s` is the block and i.
-            fn Round(n: u64) → State → Or<State, Left([[B], [W], Nil])> → Sort { |s, x| Pair<Unit, Taken(BitVec::unsigned_lt_bit(s.snd.fst, n), Pair<Unit, Pair<BitVec::toNat(s.snd.fst) < len(s.fst), Pair<Unit, Pair<Unit, Inl((replace(s.fst, BitVec::toNat(s.snd.fst), Some(BitVec::mul(s.snd.fst, s.snd.fst))), (BitVec::add(s.snd.fst, (1: u64)), ()))) == x>>>>, Inr(Inl((s.fst, ()))) == x)> }
-
-            theorem taken_yes({ b: Bool }, { p, q: Sort }, is: b == true, h: p): Taken(b, p, q) { carry(|b: Bool| Taken(b, p, q), true, b, is.symm, h) }
-
-            theorem taken_no({ b: Bool }, { p, q: Sort }, is: b == false, h: q): Taken(b, p, q) { carry(|b: Bool| Taken(b, p, q), false, b, is.symm, h) }
-
-            theorem is_below(x, y: u64, low: BitVec::toNat(x) < BitVec::toNat(y)): BitVec::unsigned_lt_bit(x, y) == true { leb_true(_, _, low) }
-
-            theorem below_next_(n: Nat): n < Succ(n) { by omega }
-
-            theorem not_below(x: u64): BitVec::unsigned_lt_bit(x, x) == false { leb_false(_, _, below_next_(BitVec::toNat(x))) }
-
-            theorem number(n: u64, i: Nat, low: i < BitVec::toNat(n)): BitVec::toNat((BitVec::ofNat(i): u64)) == i { BitVec::toNat_ofNat(64, i, by omega) }
-
-            theorem more(n: u64, i: Nat, low: i < BitVec::toNat(n)): Round(n)(state(BitVec::toNat(n), i), Inl(state(BitVec::toNat(n), Succ(i)))) {
-                let m = BitVec::toNat(n);
-                let w: u64 = BitVec::ofNat(i);
-                have is_i: BitVec::toNat(w) == i = number(n, i, low);
-                have there: BitVec::toNat(w) < len(filled(m)(0, i)) = carry(|j: Nat| j < len(filled(m)(0, i)), _, _, is_i.symm, carry(|k: Nat| i < k, _, _, (places(m)(0, i)).symm, low));
-                have put: replace(filled(m)(0, i), BitVec::toNat(w), Some(square(i))) == filled(m)(0, Succ(i)) = (mapped(|j: Nat| replace(filled(m)(0, i), j, Some(square(i))), is_i)).trans((mapped(|j: Nat| replace(filled(m)(0, i), i, Some(square(j))), (from_none(i)).symm)).trans(one_more_square(m)(0, i, low)));
-                have next: BitVec::add(w, (1: u64)) == BitVec::ofNat(Succ(i)) = (BitVec::ofNat_succ(64, i)).symm;
-                ((), taken_yes(is_below(w, n, carry(|j: Nat| j < m, _, _, is_i.symm, low)), ((), (there, ((), ((), (mapped(|b: List<Option<u64>>| Inl((b, (BitVec::add(w, (1: u64)), ()))), put)).trans(mapped(|w: u64| Inl((filled(m)(0, Succ(i)), (w, ()))), next))))))))
-            }
-
-            theorem last_round(n: u64): Round(n)(state(BitVec::toNat(n), BitVec::toNat(n)), Inr(Inl((filled(BitVec::toNat(n))(0, BitVec::toNat(n)), ())))) { ((), taken_no((mapped(|x: u64| BitVec::unsigned_lt_bit(x, n), BitVec::ofNat_toNat(n))).trans(not_below(n)), Refl())) }
-
-            fn if_so(b: Bool, x: u64) → Option<u64> {
-                match b {
-                    true => Some(x),
-                    false => None
-                }
-            }
-
-            theorem square_is_if(n, k: u64): square_of(n, k) == if_so(BitVec::unsigned_lt_bit(k, n), BitVec::mul(k, k)) { if low: k < n { (mapped(|b: Bool| if_so(b, k * k), is_below(k, n, by omega))).symm } else { (mapped(|b: Bool| if_so(b, k * k), leb_false(Succ(BitVec::toNat(k)), BitVec::toNat(n), by omega))).symm } }
-
-            theorem reads_it(n, k: u64): Pair<Unit, Taken(BitVec::unsigned_lt_bit(k, n), Pair<Option::IsSome(place_at(filled(BitVec::toNat(n))(0, BitVec::toNat(n)), BitVec::toNat(k))), Inl((or_zero(place_at(filled(BitVec::toNat(n))(0, BitVec::toNat(n)), BitVec::toNat(k))), ())) == found(square_of(n, k))>, Inr(Inl(())) == found(square_of(n, k)))> {
-                let m = BitVec::toNat(n);
-                let j = BitVec::toNat(k);
-                ((), match b: BitVec::unsigned_lt_bit(k, n) {
-                    true => {
-                        have there: place_at(filled(m)(0, m), j) == Some(BitVec::mul(k, k)) = (square_there(m)(0, j, le_of_leb(Succ(j), m, b))).trans((mapped(|i: Nat| Some(square(i)), from_none(j))).trans(mapped(|x: u64| Some(BitVec::mul(x, x)), BitVec::ofNat_toNat(k))));
-                        (carry(|o: Option<u64>| Option::IsSome(o), _, _, there.symm, ()), (mapped(|o: Option<u64>| Inl((or_zero(o), ())), there)).trans((mapped(found, (square_is_if(n, k)).trans(mapped(|b: Bool| if_so(b, BitVec::mul(k, k)), b)))).symm))
-                    },
-                    false => {
-                        have none: square_of(n, k) == None = (square_is_if(n, k)).trans(mapped(|b: Bool| if_so(b, BitVec::mul(k, k)), b));
-                        (mapped(found, none)).symm
-                    }
-                })
-            }
-
-            theorem start_block(n: u64): filled(BitVec::toNat(n))(0, 0) == unwritten(BitVec::toNat(n) + BitVec::toNat((0: u64))) { ((none_yet(BitVec::toNat(n))(0)).symm).trans(mapped(|m: Nat| unwritten(m), (from_here(BitVec::toNat(n))).symm)) }
-
-            theorem code_goes(D: Does(), n, k: u64): Native::Goes(D, square_is.ways, Table::of_list(square_is.params), square_code)(start(square_is.params, (n, (k, ()))), found(square_of(n, k))) {
-                let end = (filled(BitVec::toNat(n))(0, BitVec::toNat(n)), ());
-                let out: Left([[B], [W], Nil]) = Inl(end);
-                have rounds: Rounds::<State, Left([[B], [W], Nil])>(Round(n), (unwritten(BitVec::toNat(n) + BitVec::toNat((0: u64))), ((0: u64), ())), out) = carry(|b: List<Option<u64>>| Rounds::<State, Left([[B], [W], Nil])>(Round(n), (b, ((0: u64), ())), out), _, _, start_block(n), all_rounds(BitVec::toNat(n), Round(n), out, more(n), last_round(n), BitVec::toNat(n))(0, from_none(_)));
-                ((), (fits(n), ⟨Inl(end), (rounds, reads_it(n, k))⟩))
-            }
-
-            // **Native code for `square_of`,** in which there is a block.
-            fn passes_two → Passing(u64 → u64 → Option<u64>, square_is.params, square_is.ways) { Passing::takes(u64, [W], |n| (n, ()), _, _, _, |_| Passing::takes(u64, [W], |k| (k, ()), _, _, _, |_| Passing::gives(Option<u64>, _, found))) }
-
-            fn square_of::native → Native(square_of) { NativeCode::mk(square_is, passes_two, square_code, |_| Unit, |p, there, _, n, _, k, _| returns_right(p, square_is, square_code, there, (n, (k, ())), found(square_of(n, k)), code_goes(Returns(p), n, k))) }
         }
     }
 }

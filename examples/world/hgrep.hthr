@@ -11,9 +11,10 @@ import std::tactic::bv_decide;
 import std::tactic::ground;
 import std::text::find;
 import std::text::search;
+import std::text::word_lines;
 
 // # The program
-// The search is a value. A faster one can take the place of this one, or one for a pattern, and all else stays.
+// The search is a value. One for a pattern can take the place of this one, and all else stays.
 fn main<R: WholeLines, D: Files<R>, O: Write, E: Write>(
     args: List<Text>,
     out: &mut O,
@@ -42,14 +43,16 @@ fn main<R: WholeLines, D: Files<R>, O: Write, E: Write>(
     }
 }
 
+// The status for an `Err`. Not 1, which says that no line has the word.
+fn main::failed() → u8 { 2 }
+
 fn started<I: Type, R: WholeLines, D: Files<R>, O: Write, E: Write>(args: List<Text>) → Program<I, O, E, D> {
     Program {
         main: λ input out errors disk => {
             let (said, (out, (errors, disk))) := main(args, out, errors, disk);
             (said, (input, (out, (errors, disk))))
         },
-        // Not 1, which says that no line has the word.
-        failed: 2,
+        failed: main::failed(),
     }
 }
 

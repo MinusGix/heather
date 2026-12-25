@@ -4,7 +4,7 @@ status: open
 labels: [k1,elaboration]
 area: heather-in-heather
 created: 2026-12-24
-updated: 2026-12-24
+updated: 2026-12-25
 ---
 
 In `match is: reads(n) { None => … }`, `is` says `reads(n) = None`. Used as an argument whose type has to give an implicit parameter, it doesn't fit, and with a `have` of the same type it does:
@@ -48,3 +48,7 @@ It came up in `ask_until_says` (`lib/std/world/terminal.hthr`), where the `have`
 **Perhaps:** the type of `is` is still written with the variable that stands for the matched term, so `?1(n)` meets a variable and not `reads(n)`. Or `?1` is solved by a function that ignores its argument, before `Tried(reads, n)` is looked at.
 
 **Done when** `wrong` checks, or its message says what `?1` was compared with. Then the `have` in `ask_until_says` can go.
+
+## Log
+
+- 2026-12-25: A shorter case from lib/std/text/lines.hthr. In `match cut: t.cut() { Some((line, rest)) => { have shorter := Text::cut_shorter(cut); by omega } … }`, where `cut_shorter({ t, line, rest: Text }, h: t.cut() = Some((line, rest)))`, the implicit arguments stay open although the goal shows them, and the next `by omega` says `tactic needs a fully resolved goal and rules`, with any goal. With `have shorter: len(rest) < len(t) := …` it is fine.

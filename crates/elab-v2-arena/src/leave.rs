@@ -56,6 +56,8 @@ pub(super) struct Stays {
     state: Known,
     /// In a `while`, the proof that a measure went down.
     pub less: Option<Less>,
+    /// What the loop keeps.
+    pub kept: Option<Rc<kept::Keeping>>,
 }
 
 #[derive(Clone)]
@@ -684,7 +686,7 @@ impl<'a> Elab<'a, '_> {
         let depth = self.ctx.len();
         let before = self.left_slots();
         for t in &mut self.targets { t.around.push((leave, depth)) }
-        let stays = Stays { make: (stay, depth), state: (state, depth), less: None };
+        let stays = Stays { make: (stay, depth), state: (state, depth), less: None, kept: None };
         let x = self.ending(i, whole, &Ending { slots: inner.clone(), count: inner.len(), answers, inside: true, stays: Some(stays) }, d);
         for t in &mut self.targets { t.around.pop(); }
         self.put_back(before);
@@ -761,7 +763,7 @@ impl<'a> Elab<'a, '_> {
     /// the next round, as a `state`. If the body can leave the function,
     /// `leave` makes that a result. The body then has the type that comes back.
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn leaving_round(&mut self, body: Index, (outer, every, input): (&[usize], &[usize], &[usize]), [state, result, make, all]: [E; 4], leave: Option<E>, less: Option<Less>, d: usize) -> Result<[E; 2]> {
+    pub(super) fn leaving_round(&mut self, body: Index, (outer, every, input): (&[usize], &[usize], &[usize]), [state, result, make, all]: [E; 4], leave: Option<E>, (less, kept): (Option<Less>, Option<Rc<kept::Keeping>>), d: usize) -> Result<[E; 2]> {
         let depth = self.ctx.len();
         let X::Block(ss, tail) = &self.ast[body].kind else { return Err("expected a block".into()) };
         let next = match &less { Some(less) => self.at((less.ty, less.depth))?, None => state };
@@ -776,7 +778,7 @@ impl<'a> Elab<'a, '_> {
         slots.extend(every.iter().filter(|i| !input.contains(i)));
         let last = every.iter().map(|i| slots.iter().position(|j| i == j).unwrap()).collect();
         let end = Ending { slots, count: input.len(), answers: false, inside: true,
-            stays: Some(Stays { make: (stay, depth), state: (state, depth), less }) };
+            stays: Some(Stays { make: (stay, depth), state: (state, depth), less, kept }) };
         // `break` gives the result for the state as it is.
         let ends = self.a.shift(make, 1)?;
         let v = self.a.put(Var(0))?;
@@ -808,6 +810,10 @@ impl<'a> Elab<'a, '_> {
     /// The state that goes on, as the statement expects it.
     pub(super) fn stayed(&mut self, stays: &Stays, slots: &[usize], state: E, d: usize) -> Result<E> {
         let mut x = state;
+        if let Some(k) = &stays.kept {
+            self.resolve()?;
+            x = self.next_kept(k, slots, x, d)?.0;
+        }
         if let Some(less) = &stays.less {
             let lt = self.module.operations().ok_or(omega::MISSING_ARITHMETIC)?[3];
             let lt = self.a.put(Global(lt, 0))?;
@@ -817,6 +823,7 @@ impl<'a> Elab<'a, '_> {
                 let Lam(_, body) = self.a.get(new) else { unreachable!() };
                 new = self.a.sub(body, value)?;
             }
+            if stays.kept.is_some() { new = self.without_proof(new)?; }
             let goal = self.a.apply(lt, &[new, old])?;
             self.resolve()?;
             let proof = self.decrease(goal, d).map_err(|mut e| {

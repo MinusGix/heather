@@ -1,18 +1,18 @@
 # json_scan: branches that depend on each byte, with small loops behind them
 
-2026-12-24 23:34 UTC, commit 227e91c1b  
-Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
+2026-12-25 02:33 UTC, commit ffca562f7  
+Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
-One comparison and then four, without a jump, for each byte of a number or word, to find where it ends. The compiler [asks the first one by itself](../../docs/native/compiler-design.md#one-word-against-many-numbers). Without it the program took 6.5 cycles.
+One comparison and then four, without a jump, for each byte of a number or word, to find where it ends. The compiler [asks the first one by itself](../../docs/native/compiler-design.md#one-word-against-many-numbers). Without it the program took 6.5 cycles. **This was written for older machine code, with 21.35 instructions.**
 
 Cycles for one byte: the middle of four places for the code, and from the best to the worst place in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 16,384 | 4.64 (4.27–5.10) | 2.85 (2.42–3.50) | 2.76 (2.41–3.33) | 3.04 (2.55–3.67) |
-| 524,288 | 8.59 (8.52–9.02) | 7.72 (7.41–7.90) | 7.46 (7.14–7.91) | 7.92 (7.56–8.23) |
-| 16,777,216 | 8.68 (8.31–9.28) | 8.05 (7.76–8.43) | 7.84 (7.53–8.39) | 8.22 (7.88–8.58) |
+| 16,384 | 4.70 (4.01–5.33) | 2.88 (2.43–3.48) | 2.78 (2.41–3.19) | 2.93 (2.53–3.65) |
+| 524,288 | 8.64 (8.60–9.03) | 7.64 (7.41–8.19) | 7.54 (7.25–7.90) | 8.19 (7.51–8.73) |
+| 16,777,216 | 8.99 (8.90–9.30) | 8.01 (7.76–8.61) | 7.90 (7.62–8.55) | 8.26 (7.84–8.58) |
 | instructions | 20.46 | 12.17 | 12.17 | 11.71 |
 | bytes of code | 1150 | 398 | 391 | 355 |
 

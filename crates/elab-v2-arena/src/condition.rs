@@ -3,6 +3,7 @@
 //! Each arm can use what the condition told: the proposition or its negation,
 //! taken apart where it is a compound.
 use super::*;
+use super::print::with_bound;
 
 const HOME: &str = "std::core::condition";
 pub(super) const BOOL: &str = "std::core::bool";
@@ -52,7 +53,7 @@ impl Module {
                 "Nat::le_decide", "Nat::eq_decide"][..]),
             (&["&&"], &["Condition::also", "Condition::also_left", "Condition::also_right", "Condition::is_false"]),
             (&["||"], &["Condition::unless", "Condition::unless_left", "Condition::unless_right", "Condition::is_false"]),
-            (&["while", "for"], &["Loop::run", "Pair::mk", "Pair::Named"]),
+            (&["while", "for"], &["Loop::run", "Pair::mk", "Pair::Named", "Loop::KeptState", "Loop::KeptState::mk", "And", "And::mk"]),
             (&["while"], &["sub"]),
             (&["while"], &["Loop::repeat", "Loop::repeat_unfold", "Loop::repeat_next", "Condition::positive_if", "Condition::positive_unless"]),
             (&["mut"], &["Pair", "Pair::mk", "Pair::Named"]),
@@ -449,8 +450,8 @@ impl Elab<'_, '_> {
             args.first().is_some_and(|&x| self.a.get(x) == self.a.get(ty)) && order.is_some_and(|order| self.module.gives(id, order))
         });
         let other = match &*sign {
-            "<" | "<=" | "=" if ordered => format!(", or write `{name}: Compare`"),
-            "=" => format!(", or write `{name}: DecEq`"),
+            "<" | "<=" | "=" if ordered => format!(", or write `{}`", with_bound(&name, "Compare")),
+            "=" => format!(", or write `{}`", with_bound(&name, "DecEq")),
             _ => String::new(),
         };
         Some(format!("Add `Decidable({sign})` to `{name}`{other}"))
@@ -821,7 +822,7 @@ impl Elab<'_, '_> {
     }
 
     /// Prove a goal that chooses by `c`. Each arm gets the goal with its choice.
-    fn chosen_in(&mut self, c: &Condition, goal: E, name: Option<SymId>, body: &mut dyn FnMut(&mut Self, bool, E) -> Result<E>, d: usize) -> Result<E> {
+    pub(super) fn chosen_in(&mut self, c: &Condition, goal: E, name: Option<SymId>, body: &mut dyn FnMut(&mut Self, bool, E) -> Result<E>, d: usize) -> Result<E> {
         let outer = self.ctx.len();
         let mut arms = [E::NAT; 2];
         for (x, yes) in arms.iter_mut().zip([true, false]) {
@@ -984,7 +985,7 @@ impl Elab<'_, '_> {
     }
 
     /// The outermost condition that a term chooses by.
-    fn choice_in(&mut self, x: E) -> Result<Option<Condition>> {
+    pub(super) fn choice_in(&mut self, x: E) -> Result<Option<Condition>> {
         let mut bits = vec![];
         let (mut todo, mut seen) = (vec![x], heather_k1::hash::HashSet::default());
         while let Some(x) = todo.pop() {

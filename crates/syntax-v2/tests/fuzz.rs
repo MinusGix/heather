@@ -112,6 +112,8 @@ fn grammar() {
         }
         pub coinductive C: Sort { a: T; b: U }
         pub mutual { inductive T { a() b(x: T): T } }
+        fn w<A, B: Show>(x: A, out: impl Write, ys: List<impl Show + Order>, d: impl Files<impl Read>) -> Unit { x }
+        theorem w(f: impl Order → T): f = f { p }
         axiom p: !a ∨ b ∧ -c*d/e%f+g-h == i ≠ j ≤ k ≥ l < m > n ↔ x → y -> z;
         axiom q: (x || y && z, x != y, x <= y, x >= y, |x: T| |y: T| x, a-(b-c));
     "#] { round_trip(src, parse_file(src)); }

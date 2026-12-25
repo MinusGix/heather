@@ -1,0 +1,206 @@
+// How a program looks for things in a text: the functions of `std` that call themselves, as loops.
+//
+// The reader puts the right side in place of the left one. A faster search only has to be equal, too.
+import std::core::loop;
+import std::data::list::buffer;
+import std::data::list::list;
+import std::data::list::window;
+import std::num;
+import std::tactic::ground;
+import std::text::find;
+import std::text::search;
+import std::word;
+import std::world::text;
+import native::native::{ Native };
+import self::forms;
+import self::read;
+
+namespace InLoops {
+    fn starts_with(t, word: Text) → Bool {
+        let mut rest := t;
+        let mut more := word;
+        while 0 < len(more) decreasing len(more) {
+            if both: 0 < len(rest) && 0 < len(more) {
+                if rest[0] != more[0] {
+                    return false;
+                }
+                rest := drop(rest, 1);
+                more := drop(more, 1);
+            } else {
+                return false;
+            }
+        }
+        true
+    }
+
+    fn cut(t: Text) → Option<Pair<Text, Text>> {
+        let mut rest := t;
+        while 0 < len(rest) decreasing len(rest) {
+            if some: 0 < len(rest) {
+                let c := rest[0];
+                rest := drop(rest, 1);
+                if c = 10 {
+                    return Some((take(t, len(t) - len(rest)), rest));
+                }
+            }
+        }
+        None
+    }
+
+    fn contains(t, word: Text) → Bool {
+        let mut rest := t;
+        while 0 < len(rest) decreasing len(rest) {
+            if Text::starts_with(rest, word) {
+                return true;
+            }
+            rest := drop(rest, 1);
+        }
+        Text::starts_with([], word)
+    }
+
+    fn first_line(fits: Text → Bool, text: Text) → Option<(line: Text, rest: Text)> {
+        let mut rest := text;
+        while 0 < len(rest) decreasing len(rest) {
+            match rest.cut() {
+                None => {
+                    return if fits(rest) { Some((rest, b"")) } else { None };
+                },
+                Some((line, after)) => {
+                    if fits(line) {
+                        return Some((line, after));
+                    }
+                    // It always is. With the test there is no proof in the loop.
+                    if shorter: len(after) < len(rest) {
+                        rest := after;
+                    } else {
+                        return None;
+                    }
+                },
+            }
+        }
+        None
+    }
+
+    theorem starts_with_next(c, d: u8, rest, more: Text): starts_with([d, ..rest], [c, ..more]) = if [d, ..rest][0] != [c, ..more][0] { false } else { starts_with(drop([d, ..rest], 1), drop([c, ..more], 1)) } {
+        rw(starts_with, starts_with::loop_eq([d, ..rest], [c, ..more]));
+        if 0 < len([c, ..more]) {
+            if 0 < len([d, ..rest]) && 0 < len([c, ..more]) {
+                if [d, ..rest][0] != [c, ..more][0] { Refl() } else { Refl() }
+            } else { by omega }
+        } else { by omega }
+    }
+
+    theorem starts_with_is(t, word: Text): Text::starts_with(t, word) = starts_with(t, word) {
+        match word generalizing (t) {
+            [] => by ground(starts_with, starts_with::loop_eq),
+            [c, ..more] with (ih) => match t {
+                [] => by ground(starts_with, starts_with::loop_eq),
+                [d, ..rest] => {
+                    have front: drop([d, ..rest], 1) = rest := drop_zero(rest);
+                    have back: drop([c, ..more], 1) = more := drop_zero(more);
+                    rw(starts_with_next(c, d, rest, more), front, back, Text::starts_with, ih(rest));
+                    if same: d = c { by ground(same) } else { by ground(same) }
+                },
+            },
+        }
+    }
+
+    fn cut_from(t, rest: Text) → Option<Pair<Text, Text>> {
+        match Loop::run(cut::loop(t), rest) {
+            Stay(_) => None,
+            Leave(found) => found,
+        }
+    }
+
+    theorem cut_next(t: Text, c: u8, rest: Text): cut_from(t, [c, ..rest]) = if [c, ..rest][0] = 10 { Some((take(t, len(t) - len(drop([c, ..rest], 1))), drop([c, ..rest], 1))) } else { cut_from(t, drop([c, ..rest], 1)) } {
+        rw(cut_from, cut::loop_eq(t, [c, ..rest]));
+        if some: 0 < len([c, ..rest]) {
+            if [c, ..rest][0] = 10 { Refl() } else { Refl() }
+        } else { false_elim(some(by omega)) }
+    }
+
+    // `before` is what it has passed.
+    theorem cut_along(t, before, rest: Text, is: t = before ++ rest): cut_from(t, rest) = match Text::cut(rest) {
+        None => None,
+        Some((line, more)) => Some((before ++ line, more)),
+    } {
+        match rest generalizing (before, is) {
+            [] => by ground(cut_from, cut::loop_eq, Text::cut),
+            [c, ..more] with (ih) => {
+                have one: drop([c, ..more], 1) = more := drop_zero(more);
+                have is: t = (before ++ [c]) ++ more := is.trans(append_assoc(before, [c], more).symm);
+                rw(cut_next(t, c, more), one, Text::cut);
+                have first: [c, ..more][0] = c := Refl();
+                rw(first, Text::newline);
+                if c = 10 {
+                    have length: len(t) - len(more) = len(before ++ [c]) := {
+                        rw(is, len_append(before ++ [c], more));
+                        by omega
+                    };
+                    rw(length, is, take_append_len(before ++ [c], more));
+                    Refl()
+                } else {
+                    rw(ih(before ++ [c], is));
+                    match Text::cut(more) {
+                        None => Refl(),
+                        Some((line, last)) => cong(λ(line: Text) => Some((line, last)), _, _, append_assoc(before, [c], line)),
+                    }
+                }
+            },
+        }
+    }
+
+    theorem cut_is(t: Text): Text::cut(t) = cut(t) {
+        have all: cut(t) = cut_from(t, t) := Refl();
+        rw(all, cut_along(t, [], t, Refl()));
+        match Text::cut(t) {
+            None => Refl(),
+            Some((_, _)) => Refl(),
+        }
+    }
+
+    theorem contains_next(c: u8, rest, word: Text): contains([c, ..rest], word) = if Text::starts_with([c, ..rest], word) { true } else { contains(drop([c, ..rest], 1), word) } {
+        rw(contains, contains::loop_eq(word, [c, ..rest]));
+        if 0 < len([c, ..rest]) {
+            if Text::starts_with([c, ..rest], word) { Refl() } else { Refl() }
+        } else { by omega }
+    }
+
+    theorem contains_is(t, word: Text): Text::contains(t, word) = contains(t, word) {
+        match t {
+            [] => by ground(contains, contains::loop_eq),
+            [c, ..rest] with (ih) => {
+                have one: drop([c, ..rest], 1) = rest := drop_zero(rest);
+                rw(contains_next(c, rest, word), one, Text::contains, ih);
+                if Text::starts_with([c, ..rest], word) { Refl() } else { Refl() }
+            },
+        }
+    }
+
+    theorem first_line_is(fits: Text → Bool, text: Text): std::text::search::first_line(fits, text) = first_line(fits, text) decreases len(text) {
+        rw(std::text::search::first_line, first_line, first_line::loop_eq(fits, text));
+        match text generalizing (first_line_is) {
+            [] => Refl(),
+            [c, ..rest] => match is: Text::cut([c, ..rest]) {
+                None => if fits([c, ..rest]) { Refl() } else { Refl() },
+                Some((line, after)) => if fits(line) { Refl() } else {
+                    have shorter: len(after) < len([c, ..rest]) := Text::cut_shorter(is);
+                    if there: len(after) < len([c, ..rest]) { first_line_is(fits, after) } else { false_elim(there(shorter)) }
+                },
+            },
+        }
+    }
+
+    // A part of a text from one place to another. `window` counts its length down.
+    theorem window_is(xs: Text, start, stop: ℕ): window(xs, start, stop) = take(drop(xs, start), stop - start) { by rw(window, std::data::list::window::index_sub_is(stop, start)) }
+
+    register native window_is;
+
+    register native starts_with_is;
+
+    register native cut_is;
+
+    register native contains_is;
+
+    register native first_line_is;
+}
