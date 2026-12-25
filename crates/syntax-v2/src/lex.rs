@@ -1,4 +1,4 @@
-use crate::{Node, Span};
+use crate::{Node, Span, unicode_17::{is_letter, is_numeral, is_white}};
 
 pub type Token = Node<Kind>;
 
@@ -106,7 +106,7 @@ fn name(rest: &str) -> usize {
             break;
         } else {
             let ch = rest[i..].chars().next().unwrap();
-            if ch == 'ᵀ' || !ch.is_alphanumeric() { break; }
+            if ch == 'ᵀ' || !is_letter(ch) && !is_numeral(ch) { break; }
             i += ch.len_utf8();
         }
     }
@@ -178,7 +178,7 @@ pub fn lex(source: &str) -> Vec<Token> {
             ' ' | '\n' | '\t' | '\r' => continue,
             '(' => LParen, ')' => RParen, '{' => LBrace, '}' => RBrace,
             '[' => LBracket, ']' => RBracket, '.' => Dot, ',' => Comma,
-            c if c.is_whitespace() => continue,
+            c if is_white(c) => continue,
             '/' if chars.as_str().starts_with('/') => {
                 while on_line(&mut chars).is_some() {}
                 continue;
@@ -198,7 +198,7 @@ pub fn lex(source: &str) -> Vec<Token> {
                 kind
             }
             // `Aᵀ` is the transpose of `A`, and not a name.
-            c if c != 'ᵀ' && c.is_alphabetic() || c == '_' => {
+            c if c != 'ᵀ' && is_letter(c) || c == '_' => {
                 chars = chars.as_str()[name(chars.as_str())..].chars();
                 word(&source[start as usize..offset(chars.as_str()) as usize])
             }

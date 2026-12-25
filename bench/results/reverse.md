@@ -1,7 +1,7 @@
 # reverse: two places that move towards each other
 
-2026-12-25 02:33 UTC, commit ffca562f7  
-Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
+2026-12-25 07:20 UTC, commit fe564a19a  
+Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
 As fast as gcc -O2, although the place on the right is computed anew in each round, and gcc steps two pointers. Vectors make it 2.4 to 6.5 times as fast.
@@ -10,11 +10,11 @@ Cycles for one word: the middle of four places for the code, and from the best t
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 4,096 | 1.01 (1.00–1.01) | 1.01 (0.98–1.01) | 0.15 (0.14–0.15) | 1.01 (0.96–1.01) |
-| 131,072 | 1.06 (1.06–1.06) | 1.06 (1.04–1.06) | 0.24 (0.24–0.25) | 1.07 (1.06–1.07) |
-| 4,194,304 | 1.17 (1.12–1.18) | 1.17 (1.11–1.17) | 0.52 (0.52–0.52) | 1.17 (1.09–1.17) |
-| instructions | 4.56 | 4.03 | 0.68 | 5.03 |
-| bytes of code | 94 | 48 | 414 | 76 |
+| 4,096 | 0.99 (0.98–1.01) | 1.01 (1.00–1.01) | 0.15 (0.15–0.15) | 1.01 (0.98–1.01) |
+| 131,072 | 1.06 (1.03–1.07) | 1.05 (1.02–1.06) | 0.24 (0.23–0.24) | 1.06 (1.01–1.07) |
+| 4,194,304 | 1.22 (1.19–1.24) | 1.18 (1.18–1.19) | 0.50 (0.48–0.53) | 1.19 (1.19–1.22) |
+| instructions | 4.56 | 4.03 | 0.74 | 5.03 |
+| bytes of code | 94 | 48 | 418 | 76 |
 
 ## Heather
 
@@ -23,11 +23,11 @@ Cycles for one word: the middle of four places for the code, and from the best t
 import std::word;
 import std::data::list::buffer;
 
-fn reverse(xs: List<u32>, n: u64, fits: n.toNat() <= len(xs)) → List<u32> {
-    let mut a = Buffer::mk(xs, fits);
+fn reverse(xs: List<u32>, n: u64, fits: n.toNat() <= xs.len()) → List<u32> {
+    let mut a := Buffer::mk(xs, fits);
     for i in n / 2 {
-        let x = a[i];
-        let y = a[n - 1 - i];
+        let x := a[i];
+        let y := a[n - 1 - i];
         a[i] := y;
         a[n - 1 - i] := x;
     }

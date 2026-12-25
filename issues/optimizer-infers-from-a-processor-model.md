@@ -56,6 +56,8 @@ It takes 2 to 3 ms in the checker for a loop of 10 steps, and up to 20 ms for on
 
 ## Findings from the race for the optimizer
 
+- **`sieve` lost its rounds with known steps, and a quarter of its speed** (2026-12-25): 1.80 cycles for a byte in place of 1.41, though it runs a little fewer instructions. Before, the optimizer wrote out the loops for 2 and 3, which are more than half of the work, with `add rcx, 2`. Since the source has no needless tests any more, it doesn't, and there is one loop with `add rcx, rax`.
+  Golden Cove does `x + 2` before it takes a place, so that no round waits for the one before (`small_additions_free` in [the profile](../profiles/golden_cove.toml)), and `x + y` takes a cycle. So writing out known rounds is worth something also where it saves no test, and this is the first example where the profile decides: on Zen 3 both should take the same.
 - **`add_add` costs something in `heapsort`**: 1.9 cycles in a round, and up to 0.8 of that can be where the code lies ([gains.md](../bench/results/gains.md), 2026-12-25). Without the rule it even has half an instruction fewer. It is the only rule of 46 changes where a loss is clearer than the noise.
 
 - **A test that never fails isn't free.** `partition` in [quicksort](../bench/programs/quicksort/quicksort.hthr) asks `lo <= i && i <= j` in each round, for `omega`. Without `i <= j` ([by hand](../bench/what-if/never_false/quicksort.s)), a word takes 163 to 166 cycles in place of 179, and 161 without both. gcc needs 145. So half of the distance is there. In `lower_bound`, the optimizer finds that such a test holds, and leaves it out.

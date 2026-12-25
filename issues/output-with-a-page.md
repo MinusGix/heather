@@ -1,6 +1,6 @@
 ---
 title: An output with a page, so that programs can write texts that are computed
-status: open
+status: closed
 labels: [k1,native,library]
 area: heather-in-heather
 milestone: [native-compiler]
@@ -47,16 +47,12 @@ theorem Buffered::write_append<W: Write>(b: Buffered<W>, s, t: Text): write(b, s
 | `last_first` with 200,000 numbers | 1.3 s | 0.02 s, 315 writes |
 
 - **`Paged` is only the page.** How many bytes wait, and what went wrong before, are two numbers behind its first 4,096 bytes ([number_in.hthr](../lib/std/text/number_in.hthr)). With fields for them, each call and each loop carried five words along, and `main` of `cat` and `hgrep` needed 126 and 137 million steps of the 100 million that one proof may take. With two words it is 95 and 97 million.
+- **`out.write(f"{n} lines\n")`** goes into the page part by part, for any number and any error (`Paged::says_number`, [parts.hthr](../lib/std/world/parts.hthr)).
 - **It is proved to be `Buffered`:** `Paged::same`, `Paged::write_append` and `Paged::flush_same`, and a page of zeros is an empty one (`Paged::begins`).
 - **`out: &mut Output` stays without a page.** That is Linux itself, so each `write` is a call, which is what a program wants that shows something and then waits for an answer.
 - **Where it lies:** a program that also reads has a second room for it (`Native::Room::behind`), and else it's the first one.
 
-## What's left
-
-- The errors have no page, so `errors.write(f"cat: {name}: {why}\n")` is a call for each byte ([`InBytes`](../lib/std/world/in_bytes.hthr)). For them a page has to be emptied at the end of each `write`.
-- A text of whole pages is copied, though it could go out from where it is if nothing waits. For `cat` of a large file that is the difference to `cat`.
-- The two numbers are read and written byte by byte. One instruction for eight bytes of a `Text` would do.
-- A loop with a number for its start and its end in the source is worked out by the kernel ([[constant-in-main-is-computed-by-the-kernel]]), and with a page that takes longer.
+What it still costs: [[what-an-output-with-a-page-still-costs]]. And a loop with a number for its start and its end in the source can be too much for the kernel: [[constant-in-main-is-computed-by-the-kernel]].
 
 ## Before that
 

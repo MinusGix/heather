@@ -203,11 +203,11 @@ const NAMES: &[(&str, &[&str])] = &[
         "fn o → Nat { 5 }\nnamespace Inner { fn f(x: Nat) → Nat { x } }\n",
     ]),
     ("mid", &[
-        "import low;\nimport shape;\nfn g(x: Nat) → Nat { f(f(x)) }\nfn long(s: Shape) → Nat { s.len }\nfn made → Nat { len(line(3)) }\nnamespace Shape { fn again(s: Shape) → Nat { len(s) } }\n",
-        "import low;\nimport shape;\nfn g(x: Nat) → Nat { f(f(x)) }\nfn long(s: Shape) → Nat { s.len }\nnamespace Inner { fn deep → Nat { f(0) } }\n",
-        "import low;\nimport shape;\nfn g(x: Nat) → Nat { f(f(x)) }\nfn long(s: Shape) → Nat { s.len }\nfn zero → Nat { Nat.zero_ }\n",
-        "import low;\nimport shape;\nfn f(x: Nat) → Nat { x }\nfn g(x: Nat) → Nat { f(f(x)) }\nfn long(s: Shape) → Nat { s.len }\n",
-        "export import low;\nimport shape;\nfn g(x: Nat) → Nat { f(f(x)) }\nfn long(s: Shape) → Nat { s.len }\n",
+        "import low;\nimport shape;\nfn g(x: Nat) → Nat { f(f(x)) }\nfn long(s: Shape) → Nat { s.len() }\nfn made → Nat { len(line(3)) }\nnamespace Shape { fn again(s: Shape) → Nat { len(s) } }\n",
+        "import low;\nimport shape;\nfn g(x: Nat) → Nat { f(f(x)) }\nfn long(s: Shape) → Nat { s.len() }\nnamespace Inner { fn deep → Nat { f(0) } }\n",
+        "import low;\nimport shape;\nfn g(x: Nat) → Nat { f(f(x)) }\nfn long(s: Shape) → Nat { s.len() }\nfn zero → Nat { Nat.zero_ }\n",
+        "import low;\nimport shape;\nfn f(x: Nat) → Nat { x }\nfn g(x: Nat) → Nat { f(f(x)) }\nfn long(s: Shape) → Nat { s.len() }\n",
+        "export import low;\nimport shape;\nfn g(x: Nat) → Nat { f(f(x)) }\nfn long(s: Shape) → Nat { s.len() }\n",
     ]),
     ("top", &[
         "import mid;\nimport other;\nimport low;\ntheorem t(x: Nat): g(f(x)) == g(Succ(x)) { Refl() }\nfn five → Nat { o }\n",

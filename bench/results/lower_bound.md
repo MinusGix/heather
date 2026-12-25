@@ -1,7 +1,7 @@
 # lower_bound: branches that nobody can predict
 
-2026-12-25 02:33 UTC, commit ffca562f7  
-Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
+2026-12-25 07:20 UTC, commit fe564a19a  
+Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
 The same steps as gcc's, and the test `hi <= n` of the source is gone, since the optimizer finds that it holds in every round. Both jump on the comparison, and nobody can predict that. [By hand, without this jump](../what-if/steers/lower_bound.s), a search in the first cache takes 50 cycles, but in other programs such a choice makes it slower. The compiler can't see which it is. **This was written for older machine code, with 125.91 instructions.**
@@ -10,9 +10,9 @@ Cycles for one search: the middle of four places for the code, and from the best
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 4,096 | 210.44 (201.82–218.17) | 219.56 (214.00–229.36) | 218.40 (213.96–229.40) | 209.29 (206.82–211.94) |
-| 131,072 | 368.03 (325.78–371.46) | 368.75 (362.98–383.06) | 368.95 (362.48–384.12) | 358.64 (355.88–365.07) |
-| 4,194,304 | 1185.17 (1165.57–1197.78) | 1185.63 (1148.37–1196.93) | 1143.90 (1119.67–1161.48) | 1177.87 (1131.67–1215.34) |
+| 4,096 | 204.56 (200.13–208.65) | 217.87 (214.71–230.12) | 217.12 (206.53–229.35) | 207.04 (205.07–210.31) |
+| 131,072 | 358.26 (356.68–366.09) | 366.45 (362.52–384.74) | 364.31 (359.22–382.60) | 357.85 (349.18–360.93) |
+| 4,194,304 | 1320.04 (1295.24–1408.37) | 1396.23 (1282.42–1476.28) | 1412.65 (1297.19–1501.32) | 1351.29 (1337.24–1467.71) |
 | instructions | 111.34 | 100.91 | 100.91 | 120.91 |
 | bytes of code | 148 | 46 | 46 | 72 |
 
@@ -22,12 +22,11 @@ Cycles for one search: the middle of four places for the code, and from the best
 // The first place in a sorted list that isn't below `c`.
 import std::word;
 
-// The test says `hi <= n` in each round, since nothing else keeps it for `omega`.
-fn lower_bound(xs: List<u32>, n: u64, c: u32, fits: n.toNat() <= len(xs)) → u64 {
-    let mut lo = 0;
-    let mut hi = n;
-    while lo < hi && hi <= n {
-        let m = lo + (hi - lo) / 2;
+fn lower_bound(xs: List<u32>, n: u64, c: u32, fits: n.toNat() <= xs.len()) → u64 {
+    let mut lo := 0;
+    let mut hi := n;
+    while lo < hi {
+        let m := lo + (hi - lo) / 2;
         if xs[m] < c {
             lo := m + 1;
         } else {
