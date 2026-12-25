@@ -63,6 +63,19 @@ fn errors_point_into_the_file_with_and_without_imports() {
 }
 
 /// A struct's constructor is `Type::mk`. It used to be `MkType`, which says so.
+/// The type of `is` has a hole that only the statement fills. The two sides are
+/// compared then, and the error is still about `is`.
+#[test]
+fn a_type_that_had_to_wait_is_reported_where_it_is_used() {
+    let dir = Dir::new("waited");
+    let proof = |call: &str| dir.refused(&format!("theorem t(on: Nat → Nat → Nat, first: (s: Nat → Nat) → (s(0) == 0 → Nat) → s == s, fives: (m: Nat) → on(5, m) == 0 → Nat): (|_: Nat| on(7, 0)) == (|_: Nat| on(7, 0)) {{\n    {call}\n}}"));
+    let text = proof("first(_, |is| fives(_, is))");
+    assert!(text.contains("main.hthr:2:28: error: type mismatch\n") && text.contains("\nexpected: on(5, ?") && text.contains("\n   found: on(7, 0) == 0"), "{text}");
+    // As it is without the hole
+    let text = proof("first(|_| on(7, 0), |is| fives(_, is))");
+    assert!(text.contains("main.hthr:2:39: error: type mismatch\n") && text.contains("\nexpected: on(5, ?") && text.contains("\n   found: on(7, 0) == 0"), "{text}");
+}
+
 #[test]
 fn constructors_have_one_name() {
     let dir = Dir::new("constructors");

@@ -258,9 +258,9 @@ namespace Native {
         }, (λ a bad => false_elim(not_nowhere(a, bad)), λ a _ bad => not_nowhere(a, bad))), λ i on => way_both(CanWrite(g), _, _, λ small => {
             let r := A.writes(who(nth_place(areas)(i)), fit.writes(i, on, le_of_leb(_, _, small)));
             (r.fst, λ a x y => r.snd(a, inside(a, x), y))
-        }, (λ a bad => false_elim(not_nowhere(a, bad)), λ a _ bad => not_nowhere(a, bad))), A.constants, A.few, map_eq(λ(r: Range) => r.size, _, _, zero_).trans(A.full), λ a has => A.fixed(a, eq_subst_r(λ(r: Range) => Range::Has(r, a), zero_, has)), λ grows => {
-            let far := A.clear(map_eq(λ(r: Range) => r.start, _, _, common_there(A, who, areas, wrote, fit).symm).trans(grows));
-            (λ i => way_both(λ r => Range::Apart(r, later_range), _, _, λ _ => far.fst(_), λ a bad _ => not_nowhere(a, bad)), λ a x => far.snd(a, inside(a, x)))
+        }, (λ a bad => false_elim(not_nowhere(a, bad)), λ a _ bad => not_nowhere(a, bad))), A.constants, A.few, chain(map_eq(λ(r: Range) => r.size, _, _, zero_), A.full), λ a has => A.fixed(a, eq_subst_r(λ(r: Range) => Range::Has(r, a), zero_, has)), λ grows => {
+            let far := A.clear(chain(map_eq(λ(r: Range) => r.start, _, _, flip(common_there(A, who, areas, wrote, fit))), grows));
+            Clear::mk(λ i => way_both(λ r => Range::Apart(r, later_range), _, _, λ _ => far.areas(_), λ a bad _ => not_nowhere(a, bad)), λ a x => far.frame(a, inside(a, x)), far.code)
         })
     }
 

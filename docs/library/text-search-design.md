@@ -96,6 +96,8 @@ let stop = find_line(t.class, t.next, start, xs, n, from, fits);
 d.wanted(window(xs, from, n)) = if stop = from { [] } else { [window(xs, line_start(xs, from, stop), stop), ..d.wanted(window(xs, stop, n))] }
 ```
 
+**A program takes it as a value:** [`SearchTable::search`](../../lib/std/text/regex/line_search.hthr) is a [`LineSearch`](../../lib/std/text/search.hthr), which has this equation as its field `right`, and [`hgrep`](../../examples/world/hgrep.hthr) works with any of them.
+
 `d.wanted(text)` are the lines whose letters `d` accepts, so this is the equation of section 1 with `d.accept(run(line))` for `p.within(line)`. The proof has a structure for each thing that is true in the middle of
 the loop: `Part` (the text so far is lines that aren't wanted, and a piece of the next one), `Found`, and `Walked` (which row the program is at).
 

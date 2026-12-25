@@ -90,10 +90,10 @@ namespace Native {
     }
 
     // For each routine whether it does. Then the numbers of those that the compiler doesn't make,
-    // and how many bytes they have. Then the tables of all routines, each once.
+    // and how many bytes they have, with the entrances after them. Then the tables of all routines, each once.
     fn front_outcome(parts: List<Part>) → Nat {
         let cs := given_calls(parts);
-        answer(append(map(parts, λ x => as_byte(if uses_front(x.code) { 1 } else { 0 })), append(listed_bytes(map(cs, Given::name)), append(Elf::number_bytes(8)(len(given_bytes(cs))), all_constants(parts)(Nil)))))
+        answer(append(map(parts, λ x => as_byte(if uses_front(x.code) { 1 } else { 0 })), append(listed_bytes(map(cs, Given::name)), append(Elf::number_bytes(8)(len(given_bytes(cs)) + entrances_size(entrances_in(parts))), all_constants(parts)(Nil)))))
     }
 
     // ## One routine
@@ -137,16 +137,16 @@ namespace Native {
     }
 
     // For a routine that comes after `before`, in a file with these tables
-    // and these routines that the compiler doesn't make: a one, the buffers that it changes, those
+    // and these routines that the compiler doesn't make, and these entrances: a one, the buffers that it changes, those
     // that each way to return gives back, the pairs of buffers that callers may not mix up
     // with the words that their test takes, its words of stack, where in a line of 64 bytes it starts
     // best, and its code. Or a zero and the reason why there is none. The code is for the first of these places
     // that comes after `after`.
-    fn outcome(rules: Optimize::Rules(), tables: List<u8>, given: List<Given>, before: List<Placed>, guard: Bool, after: Nat, x: Part) → Nat {
+    fn outcome(rules: Optimize::Rules(), tables: List<u8>, given: List<Given>, doors: List<Entrance>, before: List<Placed>, guard: Bool, after: Nat, x: Part) → Nat {
         let better := Optimize::improved_part(Optimize::in_program(rules, append(map(before, λ y => y.part), [x])), x);
-        let trial_at := λ(start: Nat)(facts: Facts) => file_layout(Contents::mk(tables, given, append(before, [Placed::mk(Nil, x, guard, 0, start, facts, Nil)])));
+        let trial_at := λ(start: Nat)(facts: Facts) => file_layout(Contents::mk(tables, given, append(before, [Placed::mk(Nil, x, guard, 0, start, facts, Nil)]), doors));
         let trial := trial_at(after);
-        let own := own_summary((trial(Facts::mk(Nil, Nil, 0))).conv, (file_layout(Contents::mk(tables, given, before))).sums, better);
+        let own := own_summary((trial(Facts::mk(Nil, Nil, 0))).conv, (file_layout(Contents::mk(tables, given, before, doors))).sums, better);
         let facts := Facts::mk(own.wrote, listed(len(x.f.ways))(own.back), 0);
         let o := trial(facts);
         let m := build(o.conv, o.sums, o.constants, choose_plan(o.conv), better);

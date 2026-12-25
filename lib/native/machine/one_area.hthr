@@ -1,0 +1,36 @@
+// Areas of which one is a buffer, and all others have no bytes.
+import std::core;
+import std::core::bool::{ impossible_tf };
+import std::core::loop;
+import std::num::nat;
+import x86::Thread::Ranges;
+import x86::Thread::Ranges::{ Range };
+import native::table;
+import self::ins;
+import self::frame;
+import self::shows;
+import self::callee;
+
+namespace Native {
+    theorem buffer_or_none(P: Range → Sort, b, e: Range, t: Bool, some: P(b), none: P(e)): P(way(t, b, e)) {
+        match t {
+            true => some,
+            false => none
+        }
+    }
+
+    theorem one_apart(b, d, e: Range, s, t: Bool, none_d: (a: Linear) → Range::Has(d, a) → Empty, none_e: (a: Linear) → Range::Has(e, a) → Empty, once: s = true → t = true → Empty): Range::Apart(way(s, b, d), way(t, b, e)) {
+        match s generalizing (once) {
+            false => λ a in_ _ => none_d(a, in_),
+            true => match t generalizing (once) {
+                false => λ a _ in_ => none_e(a, in_),
+                true => false_elim(once(Refl(), Refl()))
+            }
+        }
+    }
+
+    theorem both_first(i, j: Nat, other: same(i, j) = false, is_i: same(i, first_own) = true, is_j: same(j, first_own) = true): Empty {
+        have e: i = j := Eq::trans(same_sound(_, _, is_i), same_sound(_, _, is_j));
+        impossible_tf(Eq::trans(map_eq(λ(i: Nat) => same(i, j), _, _, e).trans(same_self(j)), other))
+    }
+}

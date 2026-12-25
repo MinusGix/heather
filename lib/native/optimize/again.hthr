@@ -20,6 +20,7 @@ import native::scope::{ Native::Alike };
 import native::op;
 import native::code;
 import native::code::{ Native::Does };
+import native::entrance;
 import native::move;
 import native::program;
 import native::program::{ Native::Within };
@@ -373,7 +374,10 @@ namespace Native {
                     let in_rounds: (f: Routine) → (c: Code(f.ways, Table::of_list(f.params))) → p(f) == Some(c) → (e: Env(Table::of_list(f.params))) → (v: Vals(f.params)) → (x: Left(f.ways)) → Goes(D, f.ways, Table::of_list(f.params), c)(start(f.params, v), x) → Rounds(Round(E, f, c, e), v, x) := λ f c found e v x h => routine_rounds(D, E, ih.same, f, c, e, ih.rounds(f, c, found, e), v, x, h);
                     LoopedTo::mk(λ f v x => {
                         let go: (o: Option<Code(f.ways, Table::of_list(f.params))>) → p(f) == o → RunsOnce(D, f, o, v, x) → RunsOnce(E, f, then_some(looped(f), o), v, x) := λ o => match o {
-                            None => λ _ h => h,
+                            None => λ _ h => match h {
+                                Inl(gives) => Inl(gives),
+                                Inr(opens) => Inr((opens.fst, opens_within(D, E, ih.same, f, v, x)(opens.snd)))
+                            },
                             Some(c) => λ found h => looped_goes(D, E, ih.same, f, c, v, x, in_rounds(f, c, found, start(f.params, v), v, x, h), h)
                         };
                         go(_, Refl())

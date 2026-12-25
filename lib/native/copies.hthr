@@ -25,7 +25,7 @@ namespace Native {
         let bytes = |xs: List<u8>| (xs, ());
         let one = [Ty::buffer(Width::w8)];
         NativeCode::mk(Routine::mk(16, [Ty::buffer(Width::w8), Ty::buffer(Width::w8)], [[Ty::buffer(Width::w8)]]), Passing::takes(List<u8>, one, bytes, _, _, _, |_| Passing::takes(List<u8>, one, bytes, _, _, _, |_| Passing::gives(List<u8>, [one], |r| Inl((r, ()))))), copy_code, |p| Leaves(p, Given::copy),
-            |p, found, h| |to, _, from, _| returns_right(p, copy_routine, copy_code, found, (to, (from, ())), Inl((copied(to, from), ())), ⟨Inl((copied(to, from), ())), (given_returns(Given::copy, p, h, (to, (from, ()))), Refl())⟩))
+            |p, found, h| |to, _, from, _| returns_right(p, copy_routine, copy_code, found, (to, (from, ())), Inl((copied(to, from), ())), ⟨Inl((copied(to, from), ())), (given_returns(Given::copy, p, h, (to, (from, ())), _, Refl()), Refl())⟩))
     }
 
     register native copy_over::native;
