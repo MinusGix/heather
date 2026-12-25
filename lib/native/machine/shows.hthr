@@ -88,6 +88,12 @@ namespace Native {
     // The memory that Linux gives a program later has no area here, since nobody has it at the
     // start. If the program can get some, then the empty area with its number starts where that
     // memory will start. Everything else is somewhere else (`clear`).
+    struct Clear(own: Rights, f: Frame(own), at_: Nat → Range) {
+        areas: (i: Nat) → Range::Apart(at_(i), later_range),
+        frame: Range::Apart(frame_range(f), later_range),
+        code: (a: Linear) → Range::Has(later_range, a) → own.code(a) = None
+    }
+
     struct Areas(own: Rights, f: Frame(own), may: Nat → Bool) {
         at_: Nat → Range,
         apart: (i, j: Nat) → same(i, j) = false → may(i) = true → Range::Apart(at_(i), at_(j)),
@@ -97,7 +103,7 @@ namespace Native {
         few: len(constants) < pow(2, 64),
         full: (at_(0)).size = len(constants),
         fixed: (a: Linear) → Range::Has(at_(0), a) → own.writes(a) = true → Empty,
-        clear: Grows(at_) → Pair<(i: Nat) → Range::Apart(at_(i), later_range), Range::Apart(frame_range(f), later_range)>
+        clear: Grows(at_) → Clear(own, f, at_)
     }
 
     fn home_of({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may)) → Linear { (A.at_(0)).start }
@@ -247,7 +253,7 @@ namespace Native {
 
     theorem in_stock({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), a: Linear, h: Range::Has(Range::mk(home_of(A), len(A.constants)), a)): Range::Has(A.at_(0), a) { eq_subst_l(λ(n: Nat) => Bits::toNat(BitVec::sub(a, home_of(A))) < n, A.full, h) }
 
-    theorem stocked_later({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), who: Nat → Nat, next: Nat, areas: List<Nat>, m, m': Memory, mem: Wrote(own, f, may, A, who, next, areas, m, m'), h: Stocked(A, m.bytes)): Stocked(A, m'.bytes) { λ i small => mem.outside.bytes(_, λ j on bad => A.fixed(_, in_stock(A, _, Range::at(home_of(A), _, i, small)), (A.writes(j, on)).fst(_, bad)), λ grows has => (A.clear(grows)).fst(0, _, in_stock(A, _, Range::at(_, _, i, small)), has)).trans(h(i, small)) }
+    theorem stocked_later({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), who: Nat → Nat, next: Nat, areas: List<Nat>, m, m': Memory, mem: Wrote(own, f, may, A, who, next, areas, m, m'), h: Stocked(A, m.bytes)): Stocked(A, m'.bytes) { λ i small => mem.outside.bytes(_, λ j on bad => A.fixed(_, in_stock(A, _, Range::at(home_of(A), _, i, small)), (A.writes(j, on)).fst(_, bad)), λ grows has => (A.clear(grows)).areas(0, _, in_stock(A, _, Range::at(_, _, i, small)), has)).trans(h(i, small)) }
 
     theorem kept_under({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), who: Nat → Nat, common: who(Lent::area(Lent::memory)) = Lent::area(Lent::memory), { k: Lent }, { m, m': Memory }, h: Kept_thing(A.at_, k, m, m')): Kept_thing(under(A, who), k, m, m') { Kept_thing::mk(h.thing, λ is_ grows => h.bytes(is_, eq_subst_r(λ(i: Nat) => (A.at_(i)).start = later_start, common, grows)), h.came) }
 

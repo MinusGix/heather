@@ -10,6 +10,7 @@ import native::value;
 import native::scope;
 import native::op;
 import native::code;
+import native::entrance;
 import native::read;
 import native::program;
 import native::owning::outline;
@@ -67,7 +68,7 @@ namespace Native {
                 plans: Plans(),
                 calls: Calls_right(C, D, K, does_, asks, plans),
                 // A routine without a plan does the same in the new program, and it never asks for memory.
-                same_: (f: Native::Routine) → plans(f.name) == None → (v: Vals(f.params)) → (x: Left(f.ways)) → does_(f, v, x) → D(f, v, x),
+                same_: (f: Native::Routine) → plans(f.name) == None → is_door(f) == false → (v: Vals(f.params)) → (x: Left(f.ways)) → does_(f, v, x) → D(f, v, x),
                 quiet: (f: Native::Routine) → plans(f.name) == None → (v: Vals(f.params)) → (n: Nat) → (w: Outside()) → asks(f, v, n, w) → Empty,
                 // The things that this routine is lent.
                 mine: List<Lent>

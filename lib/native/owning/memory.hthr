@@ -18,6 +18,7 @@ import native::value;
 import native::scope;
 import native::op;
 import native::code;
+import native::entrance;
 import self::things;
 import self::op;
 import self::outline;
@@ -316,7 +317,7 @@ namespace Native {
             }
 
             // Whether the heap may change in it. A block that is handed on counts, since where it isn't handed on it is
-            // given back.
+            // given back. The second entrance of a routine counts too, since the step takes no code that uses one.
             fn changes(G: Plans(), outs: Ways(), ts: Scope(), c: Code(outs, ts)) → Bool {
                 match c {
                     jump(_, _, us, _, _) => some_block(us),
@@ -324,7 +325,7 @@ namespace Native {
                     branch(_, _, _, _, _) with (yes, no) => Bool::or(yes, no),
                     block(_, _, _, _, _) with (first, then) => Bool::or(first, then),
                     repeat(_, _, us, _, _) with (body) => Bool::or(some_block(us), body),
-                    call(_, _, f, _, _) => Option::is_some(G(f.name))
+                    call(_, _, f, _, _) => Bool::or(Option::is_some(G(f.name)), is_door(f))
                 }
             }
 
@@ -634,6 +635,9 @@ namespace Native {
             // A routine without a plan isn't changed, so no block goes in or comes out.
             fn has_no_blocks(f: Native::Routine) → Bool { Bool::and(Bool::not(some_block(f.params)), Bool::not(any_way(f.ways))) }
 
+            // It has no blocks, and is no second entrance.
+            fn is_as_it_was(f: Native::Routine) → Bool { Bool::and(Bool::not(is_door(f)), has_no_blocks(f)) }
+
             // The call of a routine with a plan. `ns` are the numbers of its arguments, and `gone` is a block that it only reads and
             // that goes to it for good as well, as in `f(b, b)`.
             fn planned(C: Heap_code, ls: List<Label>, mine: List<Lent>, f: Native::Routine, ns, to: List<Nat>, now: Now, gone: Option<Nat>) → Out {
@@ -648,7 +652,7 @@ namespace Native {
 
             fn call_with(C: Heap_code, ls: List<Label>, mine: List<Lent>, f: Native::Routine, xs, to: List<Nat>, now: Now, plan: Option<List<Bool>>) → Out {
                 match plan {
-                    None => on_side(has_no_blocks(f), with_found(find_all(now, xs), |ns| hand_on(sent_in(true, f.params)(Nil, xs))(now, |now| ways_back(C, ls, false, f.ways)(to, len(f.ways) - 1, now, Out::ok(Raw::call(f, ns, Outline::from_on(0, len(f.ways))))))), Out::no(Refused::not_yet)),
+                    None => on_side(is_as_it_was(f), with_found(find_all(now, xs), |ns| hand_on(sent_in(true, f.params)(Nil, xs))(now, |now| ways_back(C, ls, false, f.ways)(to, len(f.ways) - 1, now, Out::ok(Raw::call(f, ns, Outline::from_on(0, len(f.ways))))))), Out::no(Refused::not_yet)),
                     Some(takes) => with_found(find_all(now, xs), |ns| hand_on(sent_in(true, f.params)(takes, xs))(now, |now| planned(C, ls, mine, f, ns, to, now, first_gone(sent_in(false, f.params)(takes, xs), append(now.ours, now.lent)))))
                 }
             }

@@ -1,200 +1,21 @@
-// `Vec` as Rust has it: a block, how many places it has, and how many of them are used. It is ordinary library code on `Slots`,
-// and a program may use it when it cares about room. `Vec { items }` is what one sees of it if one doesn't: `view`.
+// What one can say about memory in the source, if a vector shows its room, and what one can't.
 //
-// docs/native/push-to-memory.md asks where memory belongs. This is what the library can say by itself.
+// The vector is `RoomVec` in lib/std/memory/vec/room.hthr. There are its theorems too: `push_stays`, `push_tight`, and for whole
+// programs `squares_ask_once` and `squares_room`. docs/native/push-to-memory.md has the table with these questions.
 //
-//   push_view, new_view     the operations are those of `Vec`, seen through `view`. So `Vec` needs no theory of its own
-//   push_stays              as long as there is room, nobody is asked
-//   fill_room               a loop of `n` pushes ends with room for at most `2 * n + 4`
-//   all_asked               all blocks that a vector has asked for are together at most twice its room
-//   once_is_twice           what this can't say: how much a program holds on its way. Two that hold different amounts are still
-//                           the same function, if they don't return the room
+//   all_asked        all blocks that a vector has asked for are together at most twice its room
+//   once_is_twice    what this can't say: how much a program holds on its way. Two that hold different amounts are still the same
+//                    function, if they don't return the room
 import std::word;
 import std::std;
-import std::memory::vec;
-import std::memory::slots;
-
-struct RoomVec<A> {
-    room: ℕ,
-    slots: Slots<A, room>,
-    len: ℕ,
-    fits: len <= room,
-    filled: ∀ i: ℕ, i < len → slots.Written(i),
-}
-
-// What stands in the first `n` places.
-fn items_of<A>(look: ℕ → Option<A>, n: ℕ) → List<A> {
-    match n {
-        Zero => Nil,
-        Succ(i) with (before) => match look(i) {
-            None => before,
-            Some(x) => before ++ [x]
-        }
-    }
-}
-
-theorem same_items<A>(f, g: ℕ → Option<A>, n: ℕ, same: ∀ i: ℕ, i < n → f(i) = g(i)): items_of(f, n) = items_of(g, n) {
-    match n generalizing (same) {
-        Zero => Refl(),
-        Succ(i) with (ih) => {
-            rw(items_of, same(i, by omega), ih(λ j low => same(j, by omega)));
-            Refl()
-        }
-    }
-}
-
-theorem items_next<A>(look: ℕ → Option<A>, n: ℕ, x: A, is: look(n) = Some(x)): items_of(look, n + 1) = items_of(look, n) ++ [x] {
-    have next: n + 1 = Succ(n) := by omega;
-    rw(next, items_of, is);
-    Refl()
-}
-
-// # Growing
-// The first `len` items go to a block with `more` places. The old block isn't used after that.
-fn moved<A, n: ℕ>(old: Slots<A, n>, len, more: ℕ, fits: len <= more, filled: ∀ i: ℕ, i < len → old.Written(i)) → Slots<A, more> {
-    let mut new: Slots<A, more> := Slots::new();
-    for i in len {
-        new.set(i, old.get(i, filled(i, by omega)), by omega);
-    }
-    new
-}
-
-theorem moved_look<A, n: ℕ>(old: Slots<A, n>, len, more: ℕ, fits: len <= more, filled: ∀ i: ℕ, i < len → old.Written(i), j: ℕ, low: j < len): moved(old, len, more, fits, filled).look(j) = old.look(j) {
-    have all := Loop::keeps(moved::loop(old, len, more, fits, filled), λ i new => ∀ j: ℕ, j < i → new.look(j) = old.look(j), (0, Slots::new<A, more>()), Q = λ new => ∀ j: ℕ, j < len → new.look(j) = old.look(j),
-        start = λ j none => false_elim(by omega),
-        round = λ i new more_ so_far j low => {
-            rw(Slots::look_set(new, i, old.get(i, filled(i, by omega)), by omega, j));
-            if last: j = i {
-                rw(last);
-                sym(_, _, Slots::look_get(old, i, _))
-            } else { so_far(j, by omega) }
-        },
-        end = λ new so_far => so_far);
-    all(j, low)
-}
-
-theorem moved_written<A, n: ℕ>(old: Slots<A, n>, len, more: ℕ, fits: len <= more, filled: ∀ i: ℕ, i < len → old.Written(i), j: ℕ, low: j < len): moved(old, len, more, fits, filled).Written(j) {
-    have same: moved(old, len, more, fits, filled).look(j) = old.look(j) := moved_look(old, len, more, fits, filled, j, low);
-    eq_subst_r(λ(slot: Option<A>) => Bool::IsTrue(slot.is_some()), same, filled(j, low))
-}
-
-theorem put_written<A, n: ℕ>(old: Slots<A, n>, len: ℕ, x: A, free: len < n, filled: ∀ i: ℕ, i < len → old.Written(i), j: ℕ, low: j < len + 1): Slots::set(old, len, x, free).Written(j) {
-    have look := Slots::look_set(old, len, x, free, j);
-    if last: j = len {
-        have here: Slots::set(old, len, x, free).look(j) = Some(x) := trans(_, _, _, look, Condition::taken(last));
-        have sure: Bool::IsTrue((Some(x)).is_some()) := Bool::is_true_of_eq(true, Refl());
-        eq_subst_r(λ(slot: Option<A>) => Bool::IsTrue(slot.is_some()), here, sure)
-    } else {
-        have here: Slots::set(old, len, x, free).look(j) = old.look(j) := trans(_, _, _, look, Condition::skipped(last));
-        eq_subst_r(λ(slot: Option<A>) => Bool::IsTrue(slot.is_some()), here, filled(j, by omega))
-    }
-}
-
-namespace RoomVec<A> {
-    fn with_room(n: ℕ) → RoomVec<A> { RoomVec { room: n, slots: Slots::new<A, n>(), len: 0, fits: by omega, filled: λ i none => false_elim(by omega) } }
-
-    fn items(self: RoomVec<A>) → List<A> { items_of(self.slots.look, self.len) }
-
-    // Asks for a larger block, and then gives the old one back. This is the only place that asks.
-    fn grow(self: RoomVec<A>, more: ℕ, fits: self.len <= more) → RoomVec<A> { RoomVec { room: more, slots: moved(self.slots, self.len, more, fits, self.filled), len: self.len, fits: fits, filled: λ i low => moved_written(self.slots, self.len, more, fits, self.filled, i, low) } }
-
-    fn next_room(self: RoomVec<A>) → ℕ { 2 * self.room + 4 }
-
-    theorem more_room(self: RoomVec<A>): self.len <= self.next_room() {
-        have fits := self.fits;
-        have enough: self.len <= 2 * self.room + 4 := by omega;
-        enough
-    }
-
-    fn ready(self: RoomVec<A>) → RoomVec<A> { if self.len < self.room { self } else { self.grow(self.next_room(), self.more_room()) } }
-
-    theorem ready_has_room(self: RoomVec<A>): self.ready().len < self.ready().room {
-        if free: self.len < self.room { free } else {
-            have fits := self.fits;
-            have enough: self.len < 2 * self.room + 4 := by omega;
-            enough
-        }
-    }
-
-    fn put(self: RoomVec<A>, x: A, free: self.len < self.room) → RoomVec<A> { RoomVec { room: self.room, slots: Slots::set(self.slots, self.len, x, free), len: self.len + 1, fits: by omega, filled: λ i low => put_written(self.slots, self.len, x, free, self.filled, i, low) } }
-
-    // As in Rust: if it is full, take a larger block. Then write.
-    fn push(self: RoomVec<A>, x: A) → RoomVec<A> { self.ready().put(x, self.ready_has_room()) }
-
-    // What somebody sees who doesn't care about room.
-    fn view(self: RoomVec<A>) → Vec<A> { Vec { items: self.items() } }
-}
-
-// # It is `Vec`
-theorem items_put<A>(v: RoomVec<A>, x: A, free: v.len < v.room): (v.put(x, free)).items() = v.items() ++ [x] {
-    have last: Slots::set(v.slots, v.len, x, free).look(v.len) = Some(x) := trans(_, _, _, Slots::look_set(v.slots, v.len, x, free, v.len), Condition::taken((Refl(): v.len = v.len)));
-    have others: items_of(Slots::set(v.slots, v.len, x, free).look, v.len) = items_of(v.slots.look, v.len) := same_items(_, _, v.len, λ i low => {
-        have not: ¬(i = v.len) := λ same => by omega;
-        trans(_, _, _, Slots::look_set(v.slots, v.len, x, free, i), Condition::skipped(not))
-    });
-    trans(_, _, _, items_next(_, v.len, x, last), cong(λ xs => xs ++ [x], _, _, others))
-}
-
-theorem items_ready<A>(v: RoomVec<A>): v.ready().items() = v.items() {
-    if free: v.len < v.room { Refl() } else { same_items(_, _, v.len, λ i low => moved_look(v.slots, v.len, v.next_room(), v.more_room(), v.filled, i, low)) }
-}
-
-theorem new_view<A>(n: ℕ): RoomVec::with_room<A>(n).view() = Vec::new<A>() { Refl() }
-
-theorem push_view<A>(v: RoomVec<A>, x: A): v.push(x).view() = (Vec::push(v.view(), x)) { cong(Vec::mk, _, _, trans(_, _, _, items_put(v.ready(), x, v.ready_has_room()), cong(λ xs => xs ++ [x], _, _, items_ready(v)))) }
-
-// # What can be said about room
-theorem push_stays<A>(v: RoomVec<A>, x: A, free: v.len < v.room): v.push(x).room = v.room ∧ v.push(x).len = v.len + 1 {
-    have same: v.ready() = v := Condition::taken(free);
-    ⟨cong(λ w => w.room, _, _, same), cong(λ w => w.len + 1, _, _, same)⟩
-}
-
-// The room is never more than about twice what is needed.
-fn Tight<A>(v: RoomVec<A>) → Sort { v.room <= 2 * v.len + 4 }
-
-theorem push_tight<A>(v: RoomVec<A>, x: A, tight: Tight(v)): Tight(v.push(x)) ∧ v.push(x).len = v.len + 1 {
-    if free: v.len < v.room {
-        have ⟨room, len⟩ := push_stays(v, x, free);
-        have tight: v.room <= 2 * v.len + 4 := tight;
-        have small: v.push(x).room <= 2 * v.push(x).len + 4 := by omega;
-        ⟨small, len⟩
-    } else {
-        have same: v.ready() = v.grow(v.next_room(), v.more_room()) := Condition::skipped(free);
-        have room: v.push(x).room = 2 * v.room + 4 := cong(λ w => w.room, _, _, same);
-        have len: v.push(x).len = v.len + 1 := cong(λ w => w.len + 1, _, _, same);
-        have fits := v.fits;
-        have small: v.push(x).room <= 2 * v.push(x).len + 4 := by omega;
-        ⟨small, len⟩
-    }
-}
-
-fn squares(v: RoomVec<ℕ>, n: ℕ) → RoomVec<ℕ> {
-    let mut v := v;
-    for i in n {
-        v := v.push(i * i);
-    }
-    v
-}
-
-theorem fill_room(n: ℕ): squares(RoomVec::with_room(0), n).room <= 2 * n + 4 {
-    have all: squares(RoomVec::with_room(0), n).len = n ∧ Tight(squares(RoomVec::with_room(0), n)) := Loop::keeps(squares::loop(n), λ i v => v.len = i ∧ Tight(v), (0, RoomVec::with_room<ℕ>(0)), Q = λ v => v.len = n ∧ Tight(v),
-        start = ⟨Refl(), by omega⟩,
-        round = λ i v more so_far => {
-            let ⟨len, tight⟩ := so_far;
-            let ⟨next, long⟩ := push_tight(v, i * i, tight);
-            ⟨by omega, next⟩
-        },
-        end = λ v so_far => so_far);
-    let ⟨len, tight⟩ := all;
-    have tight: squares(RoomVec::with_room(0), n).room <= 2 * squares(RoomVec::with_room(0), n).len + 4 := tight;
-    by omega
-}
+import std::memory::vec::room;
+import std::memory::vec::room::programs;
 
 // The rooms that a new vector has, one after another, and all that it has asked for until then.
 fn room_after(grown: ℕ) → ℕ {
     match grown {
         Zero => 0,
-        Succ(_) with (before) => 2 * before + 4
+        Succ(_) with (before) => before + (before + 4)
     }
 }
 
@@ -210,27 +31,27 @@ theorem all_asked(grown: ℕ): asked_after(grown) <= 2 * room_after(grown) {
     match grown {
         Zero => by omega,
         Succ(k) with (ih) => {
-            have next: room_after(Succ(k)) = 2 * room_after(k) + 4 := Refl();
+            have next: room_after(Succ(k)) = room_after(k) + (room_after(k) + 4) := Refl();
             have all: asked_after(Succ(k)) = asked_after(k) + room_after(Succ(k)) := Refl();
             by omega
         }
     }
 }
 
-// # What can't
+// # What can't be said
 // `once` makes one list and asks it twice. `twice` makes two and holds both.
-fn once(n: ℕ) → ℕ {
-    let v := squares(RoomVec::with_room(0), n);
+fn once(n: u64) → u64 {
+    let v := squares_in_room(n, 0);
     v.len + v.len
 }
 
-fn twice(n: ℕ) → ℕ {
-    let v := squares(RoomVec::with_room(0), n);
-    let w := squares(RoomVec::with_room(0), n);
+fn twice(n: u64) → u64 {
+    let v := squares_in_room(n, 0);
+    let w := squares_in_room(n, 0);
     v.len + w.len
 }
 
 theorem once_is_twice: once = twice { Refl() }
 
 // So whatever number somebody gives to a function, these two get the same one.
-theorem same_need(need: (ℕ → ℕ) → ℕ): need(once) = need(twice) { Refl() }
+theorem same_need(need: (u64 → u64) → ℕ): need(once) = need(twice) { Refl() }

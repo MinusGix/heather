@@ -11,6 +11,7 @@ import native::value;
 import native::scope;
 import native::op;
 import native::code;
+import native::entrance;
 import native::program;
 import native::native;
 import self::flow;
@@ -128,12 +129,39 @@ namespace Native {
         }
     }
 
-    // The routines that each routine of a program calls.
+    // The calls of the routine behind an entrance.
+    fn calls_behind(parts: List<Part>, o: Option<Entrance>) → List<Routine> {
+        match o {
+            None => Nil,
+            Some(e) => match program_of(parts)(Entrance::inside(e)) {
+                None => Nil,
+                Some(c) => calls_in(c)
+            }
+        }
+    }
+
+    // The routines that each routine of a program calls. An entrance is a part of the routine behind it.
     fn callees(parts: List<Part>) → Routine → List<Routine> {
         λ f => match program_of(parts)(f) {
-            None => Nil,
+            None => calls_behind(parts, entrance_of(f)),
             Some(c) => calls_in(c)
         }
+    }
+
+    theorem callees_behind(parts: List<Part>, f: Routine, none: program_of(parts)(f) = None, e: Entrance, is_: entrance_of(f) = Some(e), c: Native::Code((Entrance::inside(e)).ways, Table::of_list((Entrance::inside(e)).params)), found: program_of(parts)(Entrance::inside(e)) = Some(c)): callees(parts)(f) = callees(parts)(Entrance::inside(e)) {
+        have mine: callees(parts)(f) = calls_behind(parts, entrance_of(f)) := map_eq(λ(o: Option<Native::Code(f.ways, Table::of_list(f.params))>) => match o {
+            None => calls_behind(parts, entrance_of(f)),
+            Some(c) => calls_in(c)
+        }, _, _, none);
+        have here: calls_behind(parts, Some(e)) = calls_in(c) := map_eq(λ(o: Option<Native::Code((Entrance::inside(e)).ways, Table::of_list((Entrance::inside(e)).params))>) => match o {
+            None => Nil,
+            Some(c) => calls_in(c)
+        }, _, _, found);
+        have there: callees(parts)(Entrance::inside(e)) = calls_in(c) := map_eq(λ(o: Option<Native::Code((Entrance::inside(e)).ways, Table::of_list((Entrance::inside(e)).params))>) => match o {
+            None => calls_behind(parts, entrance_of(Entrance::inside(e))),
+            Some(c) => calls_in(c)
+        }, _, _, found);
+        chain(mine, chain(map_eq(calls_behind(parts), _, _, is_), chain(here, flip(there))))
     }
 
     // The same outcomes, but only of these routines.

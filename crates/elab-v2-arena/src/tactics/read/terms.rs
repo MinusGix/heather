@@ -9,7 +9,7 @@ use super::*;
 const PLACES: Listed = &[
     ("native::table", &["Table::mk", "Tree::one", "Tree::node", "Items::none", "Items::more", "Table::empty", "Table::of_list", "Table::push_all"]),
     ("native::value", &["Width::w8", "Width::w16", "Width::w32", "Width::w64", "Ty", "Ty::word", "Ty::bit", "Ty::buffer", "Ty::thing", "Ty::lanes", "LaneTy::word", "LaneTy::bit", "Val", "Value", "Value::mk", "Vals", "bits"]),
-    ("native::outside", &["Lent::output", "Lent::errors", "Lent::input", "Lent::disk"]),
+    ("native::outside", &["Lent::output", "Lent::errors", "Lent::input", "Lent::disk", "Lent::memory"]),
     ("native::scope", &["Place", "Places", "Place::mk", "Env", "no_values", "push_vals"]),
     ("native::op", &["Op::word", "Op::flag", "Op::data", "Op::lanes", "LaneOp::gather_lanes", "gives"]),
     ("native::code", &["In::here", "In::there", "Left", "route", "Routine::mk", "Code::jump", "Code::set", "Code::branch", "Code::block",
@@ -92,7 +92,7 @@ pub(super) enum Ty { Word(Width), Bit, Buffer(Width), Thing(Lent), Lanes(u64, Wi
 /// Something of the outside world that a program is lent. It takes no register, and its type
 /// says which one it is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(super) enum Lent { Output, Errors, Input, Disk }
+pub(super) enum Lent { Output, Errors, Input, Disk, Memory }
 
 impl Ty {
     /// Lanes of words, or of the bits that comparing these gives.
@@ -533,7 +533,7 @@ impl<'e, 'a, 'b> Terms<'e, 'a, 'b> {
             Ty::Bit => self.global("Ty::bit"),
             Ty::Word(w) => { let w = self.width(w)?; self.call("Ty::word", &[w]) }
             Ty::Buffer(w) => { let w = self.width(w)?; self.call("Ty::buffer", &[w]) }
-            Ty::Thing(k) => { let k = self.global(match k { Lent::Output => "Lent::output", Lent::Errors => "Lent::errors", Lent::Input => "Lent::input", Lent::Disk => "Lent::disk" })?; self.call("Ty::thing", &[k]) }
+            Ty::Thing(k) => { let k = self.global(match k { Lent::Output => "Lent::output", Lent::Errors => "Lent::errors", Lent::Input => "Lent::input", Lent::Disk => "Lent::disk", Lent::Memory => "Lent::memory" })?; self.call("Ty::thing", &[k]) }
             Ty::Lanes(n, w) => {
                 let (n, w) = (self.number(n as usize)?, self.width(w)?);
                 let lane = self.call("LaneTy::word", &[w])?;

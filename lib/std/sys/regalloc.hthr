@@ -114,7 +114,7 @@ namespace Scan {
 
 fn LeStart(a, b: LiveRange) → Sort { a.iv.lo <= b.iv.lo }
 
-fn start_dec → DecidableRel<LiveRange>(LeStart) { DecidableRel::mk(λ a b => le_decb(a.iv.lo, b.iv.lo)) }
+fn start_dec → Decidable<LiveRange>(LeStart) { λ a b => Decide::of(le_decb(a.iv.lo, b.iv.lo)) }
 
 fn by_start(xs: List<LiveRange>) → List<LiveRange> { insertion_sort(LeStart, start_dec(), xs) }
 

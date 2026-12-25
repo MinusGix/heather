@@ -97,7 +97,7 @@ impl Module {
     /// down ends. A function with a measure recurs over such a proof.
     pub(in crate) fn recurses_along_proof(&self, id: u32) -> bool {
         self.tactics.as_ref().and_then(|s| s.decreases).is_some_and(|d| d.rec == id)
-            || id >= 2 && self.library(HOME, "Acc") == Some(id - 2)
+            || id >= 2 && self.is_library(id - 2, HOME, "Acc")
     }
 }
 
