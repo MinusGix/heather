@@ -11,26 +11,16 @@ import self::from_linux;
 import self::on_memory;
 import self::right;
 
-fn main_on<M: Memory>(h: M, limit: u64, out: &mut Output, errors: &mut Errors) → u8 {
-    let mut h := h;
+fn main_on<M: Memory>(h: &mut M, limit: u64, out: &mut Output, errors: &mut Errors) → u8 {
     if print_primes_on(&mut h, &mut out, limit) { 0 } else { errors.out_of_memory() }
 }
 
-// **All primes are printed. Or the beginning of them, then `out of memory`, and the status 71.**
-theorem primes_or_out_of_memory(linux: Thing, limit: u64, out: Output, errors: Errors): AllOrOutOfMemory((0, (print_primes(out, limit), errors)), main_on(Growing::new(linux), limit, out, errors)) {
+// **All primes are printed. Or the beginning of them, then `out of memory`, and the status 71, since Linux gave no more.**
+theorem primes_or_out_of_memory(linux: Thing, limit: u64, out: Output, errors: Errors): let ran := main_on(Growing::new(linux), limit, out, errors); AllOrOutOfMemory((0, (print_primes(out, limit), errors)), (ran.fst, ran.snd.snd), ∃ n: u64, Linux_refused(linux, n)) {
     have h := all_or_refused(linux, limit, out);
     rw(main_on);
     match print_primes_on(Growing::new(linux), out, limit) generalizing (h) {
-        (true, (_, printed)) => match h {
-            Inl(whole) => {
-                rw(whole.right);
-                Inl(Refl())
-            },
-            Inr(no) => impossible_tf(no.left),
-        },
-        (false, (_, printed)) => match h {
-            Inl(no) => impossible_tf(no.left.symm),
-            Inr(some) => Inr(⟨printed, ⟨errors, ⟨some.right.left, ⟨⟨Nil, (append_nil(_)).symm⟩, Refl()⟩⟩⟩⟩),
-        },
+        (true, (_, printed)) => ends_so(true, _, printed, errors, h),
+        (false, (_, printed)) => ends_so(false, _, printed, errors, h),
     }
 }

@@ -61,6 +61,12 @@ const REFUSED: &[(&str, &[&str])] = &[
     ("theorem t<K: Order>(x, y: K, h: x <= y): x <= y ∧ x <= y { ⟨?p, ?p⟩; ?p := h; }", &["expected a name that only one goal above has, found `p`"]),
     ("theorem t<K: Order>(x, y, z: K, h: x <= y, g: y <= z): x <= z { K.le_trans(?p, g); ?p: x <= z := h; }", &["type mismatch\n", "\nexpected: x <= z\n   found: x <= y"]),
     ("theorem t: ∃ n: Nat, n = 3 { ⟨?n, ?p⟩; ?n := 3; ?p := Refl(); }", &["only a proof can come later, and this is a `Nat`. Write the value here"]),
+    // Values are left too, and a type that is wrong is that of the value.
+    ("fn f(n: Nat) → Pair<Nat, Nat> { apply Pair::mk; n }", &["`Pair::mk` takes 2 more values. Give each of them below by its name, as in `?fst := …;`\n", "\n  ?fst: Nat\n  ?snd: Nat\ncontext:\n  n: Nat"]),
+    ("fn f(n: Nat) → Pair<Nat, Nat> { apply Pair::mk; ?fst := n; }", &["`Pair::mk` takes one more value. Give it below, with `?snd := …;`\n", "\n  ?snd: Nat\n"]),
+    ("fn f(n: Nat) → Option<Nat> { apply Some; true }", &["type mismatch\n", "\nexpected: Nat\n   found: Bool\n"]),
+    ("fn f(n: Nat) → Nat { apply Some; 3 }", &["type mismatch\n"]),
+    ("theorem t(a, b, c: Nat, h: ∀ k: Nat, a <= k): a <= c { apply std::num::nat::le_trans; ?n := 3; ?p := h(b); }", &["the goal, or what is in scope, says already that `n` is `a` here. Leave out `?n`\n"]),
     ("theorem t<K: Order>(x, y, z: K, h: x < y, k: y <= z): x < z { apply Order::lt_of_lt_of_le(h); k }",
         &["nothing is left to prove after `Order::lt_of_lt_of_le`. Leave out `apply`"]),
     // A type that only has a `+` has `abel`, and `ring` says so.

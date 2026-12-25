@@ -1,14 +1,16 @@
 //! Goals: what a call leaves out and nothing in scope proves. `apply f(x); p`
 //! is for a call that leaves one, and `apply f(x); ?h := p; ?g := q;` proves
-//! several by the names that `f` has for them. Where `?h` is written in a term
+//! several by the names that `f` has for them. A value is left too if neither
+//! the goal nor a proof says what it is, so `apply Some; n + 1` is `Some(n + 1)`. Where `?h` is written in a term
 //! itself, the parser has put the proof there already.
 use super::*;
 use scope::Unfilled;
 
-/// A proof that a call leaves out.
+/// A proof or a value that a call leaves out.
 struct Goal {
     name: Option<String>,
     left: Unfilled,
+    proof: bool,
 }
 
 impl Elab<'_, '_> {
@@ -24,7 +26,66 @@ impl Elab<'_, '_> {
         result
     }
 
+    /// The types of what stands below an `apply`, as far as the call says them.
+    pub(super) fn types_below(&mut self, apply: Index, names: &[s::StmtId], goal: E, d: usize) -> Result<()> {
+        let X::Call(_, args) = &self.ast[apply].kind else { unreachable!() };
+        let [call, proofs @ ..] = &args[..] else { return Ok(()) };
+        let outer = std::mem::take(&mut self.unfilled);
+        let types = self.peeked(|el| {
+            let (_, goals) = el.open_goals(call.kind.value, &mut proofs.to_vec(), false, goal, d)?;
+            let mut types = vec![];
+            for (&id, proof) in names.iter().zip(proofs) {
+                let wanted = proof.kind.name.map(|n| el.ast[n.kind]);
+                let Some(g) = goals.iter().find(|g| wanted.is_none() || g.name.as_deref() == wanted) else { continue };
+                let ty = el.a.zonk(g.left.ty)?;
+                let ty = el.a.beta(ty)?;
+                if el.a.unsolved(ty)? == 0 { types.push((id, (ty, el.ctx.len()))) }
+            }
+            Ok(types)
+        });
+        self.unfilled = outer;
+        self.below.extend(types?);
+        Ok(())
+    }
+
     fn with_goals(&mut self, call: Index, proofs: &[s::Node<s::Arg>], goal: E, d: usize) -> Result<E> {
+        let mut proofs = proofs.to_vec();
+        let (x, mut goals) = self.open_goals(call, &mut proofs, true, goal, d)?;
+        if goals.is_empty() && proofs.is_empty() { return Ok(x) }
+        if goals.is_empty() {
+            let what = self.head_text(call);
+            return Err(tactics::err(format!("nothing is left to prove after `{what}`. Leave out `apply`, and what follows it")).at(self.ast[call].span))
+        }
+        if let [body] = &proofs[..] && body.kind.name.is_none() {
+            let [goal] = &goals[..] else { return Err(self.goals_left(call, &goals)?) };
+            self.goal_by(goal, body.kind.value, d)?;
+            return Ok(x)
+        }
+        for proof in &proofs {
+            let name = self.ast[proof.kind.name.unwrap().kind];
+            let Some(at) = goals.iter().position(|g| g.name.as_deref() == Some(name)) else {
+                let names: Vec<_> = goals.iter().map(|g| format!("`?{}`", g.name.as_deref().unwrap_or("_"))).collect();
+                if let Some(value) = self.already(x, name)? {
+                    return Err(tactics::err(format!("the goal, or what is in scope, says already that `{name}` is `{value}` here. Leave out `?{name}`")).at(proof.span))
+                }
+                let rest = if names.is_empty() { "nothing else".to_owned() } else { names.join(" and ") };
+                return Err(tactics::err(format!("`{}` leaves no goal `?{name}`. It leaves {rest}", self.head_text(call))).at(proof.span))
+            };
+            let goal = goals.remove(at);
+            self.goal_by(&goal, proof.kind.value, d)?;
+        }
+        let mut open = vec![];
+        for goal in goals {
+            let found = self.a.whnf(self.module, goal.left.hole, 0)?;
+            if self.a.open_head(found) { open.push(goal) }
+        }
+        if open.is_empty() { Ok(x) } else { Err(self.goals_left(call, &open)?) }
+    }
+
+    /// What `apply` leaves of this call: proofs that aren't found, and values that
+    /// nothing says. The values that have a name below come first, since a proof can
+    /// be about them. To `give` one takes it off `proofs`.
+    fn open_goals(&mut self, call: Index, proofs: &mut Vec<s::Node<s::Arg>>, give: bool, goal: E, d: usize) -> Result<(E, Vec<Goal>)> {
         let x = self.while_waiting(false, |el| el.call_for(call, goal, d))?;
         let mut open = vec![];
         for left in std::mem::take(&mut self.unfilled) { open.push((self.argument_at(x, &left), left)); }
@@ -35,7 +96,12 @@ impl Elab<'_, '_> {
         let mut later = vec![];
         for left in std::mem::take(&mut self.unfilled) {
             let name = self.argument_at(x, &left).and_then(|at| self.label(self.a.head_args(x).0, at));
-            if name.is_some_and(|n| named.contains(&&*n)) { later.push(left) } else { self.unfilled.push(left) }
+            let Some(name) = name.filter(|n| named.contains(&&**n)) else { self.unfilled.push(left); continue };
+            let found = self.a.whnf(self.module, left.hole, 0)?;
+            if !give || !self.a.open_head(found) || self.is_statement(&left)? { later.push(left); continue }
+            let i = proofs.iter().position(|p| p.kind.name.is_some_and(|n| self.ast[n.kind] == name)).unwrap();
+            let value = proofs.remove(i).kind.value;
+            self.goal_by(&Goal { name: Some(name), left, proof: false }, value, d)?;
         }
         // The same search as without a body, but what it can't decide is left.
         let rest = self.a.hold_back();
@@ -50,34 +116,70 @@ impl Elab<'_, '_> {
         for left in std::mem::take(&mut self.unfilled) {
             let found = self.a.whnf(self.module, left.hole, 0)?;
             if !self.a.open_head(found) { continue }
-            if !self.is_statement(&left)? { self.unfilled.push(left); continue }
-            let name = self.argument_at(x, &left).and_then(|at| self.label(self.a.head_args(x).0, at));
-            goals.push(Goal { name, left });
+            let (at, proof) = (self.argument_at(x, &left), self.is_statement(&left)?);
+            let name = at.and_then(|at| self.label(self.a.head_args(x).0, at));
+            if !proof && !at.is_some_and(|at| self.is_given(x, at)) { self.unfilled.push(left); continue }
+            goals.push(Goal { name, left, proof });
         }
-        if goals.is_empty() {
-            let what = self.head_text(call);
-            return Err(tactics::err(format!("nothing is left to prove after `{what}`. Leave out `apply`, and what follows it")).at(self.ast[call].span))
+        let named = proofs.iter().any(|p| p.kind.name.is_some());
+        // One proof below can say what the values are.
+        if !named && goals.iter().any(|g| g.proof) { for g in goals.extract_if(.., |g| !g.proof) { self.unfilled.push(g.left) } }
+        Ok((x, goals))
+    }
+
+    /// What was found for the argument that the function calls `name`.
+    #[cold]
+    fn already(&mut self, call: E, name: &str) -> Result<Option<String>> {
+        let (head, args) = self.a.head_args(call);
+        for (at, &x) in args.iter().enumerate() {
+            if self.label(head, at).is_none_or(|n| n != name) { continue }
+            let x = self.a.zonk(x)?;
+            return Ok((!self.a.open_head(x)).then(|| self.format_local(x, self.ctx.len())))
         }
-        if let [body] = proofs && body.kind.name.is_none() {
-            let [goal] = &goals[..] else { return Err(self.goals_left(call, &goals)?) };
-            self.goal_by(goal, body.kind.value, d)?;
-            return Ok(x)
-        }
-        for proof in proofs {
-            let name = self.ast[proof.kind.name.unwrap().kind];
-            let Some(at) = goals.iter().position(|g| g.name.as_deref() == Some(name)) else {
-                let names: Vec<_> = goals.iter().map(|g| format!("`?{}`", g.name.as_deref().unwrap_or("_"))).collect();
-                let rest = if names.is_empty() { "nothing else".to_owned() } else { names.join(" and ") };
-                return Err(tactics::err(format!("`{}` leaves no goal `?{name}`. It leaves {rest}", self.head_text(call))).at(proof.span))
-            };
-            let goal = goals.remove(at);
-            self.goal_by(&goal, proof.kind.value, d)?;
-        }
-        if goals.is_empty() { Ok(x) } else { Err(self.goals_left(call, &goals)?) }
+        Ok(None)
+    }
+
+    /// Whether a call writes this argument, and doesn't find it by itself.
+    fn is_given(&self, call: E, at: usize) -> bool {
+        let Global(id, _) = self.a.head_args(call).0 else { return true };
+        self.module.modes.get(&id).and_then(|ps| ps.get(at)).is_none_or(|p| p.mode == s::Mode::Explicit)
     }
 
     /// The call that `apply` begins with, as a proof of the goal.
     fn call_for(&mut self, call: Index, goal: E, d: usize) -> Result<E> {
+        match self.tried(|el| el.theorem_for(call, goal, d))? {
+            Err(e) if e.message == "type mismatch" => Ok(self.part_of_call(call, goal, d)?.ok_or(e)?),
+            found => found,
+        }
+    }
+
+    /// A call of a function or a constructor, without its last arguments. How
+    /// many are missing is what the goal says: a function can return one.
+    fn part_of_call(&mut self, call: Index, goal: E, d: usize) -> Result<Option<E>> {
+        for most in 1.. {
+            let mut more = false;
+            let found = self.tried(|el| {
+                let base = (el.late.len(), el.guesses.len());
+                let found = el.infer_open(call, d + 1).and_then(|found| {
+                    let before = el.a.head_args(found.0).1.len();
+                    let (x, ty) = el.fill_rest(call, found, most)?;
+                    more = el.a.head_args(x).1.len() == before + most;
+                    ensure(more, "type mismatch")?;
+                    el.fits_goal(call, (x, ty), goal, d, false)
+                });
+                el.close(base, found, d)
+            })?;
+            match found {
+                Ok(x) => return Ok(Some(x)),
+                Err(e) if e.wants_more() || e.is_resource_error() => return Err(e),
+                Err(_) if !more => break,
+                Err(_) => {}
+            }
+        }
+        Ok(None)
+    }
+
+    fn theorem_for(&mut self, call: Index, goal: E, d: usize) -> Result<E> {
         if self.ends_in_its_own(call)? {
             // Where the call says what `Q` is, this is a call like any other.
             return match self.tried(|el| el.call_alone(call, goal, d))? {
@@ -116,7 +218,7 @@ impl Elab<'_, '_> {
     fn call_alone(&mut self, call: Index, goal: E, d: usize) -> Result<E> {
         let base = (self.late.len(), self.guesses.len());
         let found = self.infer_open(call, d + 1).and_then(|found| {
-            let (x, ty) = self.fill_rest(call, found)?;
+            let (x, ty) = self.fill_rest(call, found, usize::MAX)?;
             let ty = self.a.beta(ty)?;
             let (head, args) = self.a.head_args(ty);
             if let Meta(m) = head && let own = self.a.hole_scope(m) && args.len() > own {
@@ -302,9 +404,11 @@ impl Elab<'_, '_> {
     fn goals_left(&mut self, call: Index, open: &[Goal]) -> Result<Box<Error>> {
         let what = self.head_text(call);
         let name = open.iter().find_map(|g| g.name.as_deref()).unwrap_or("name");
-        let mut text = match open.len() {
-            1 => format!("`{what}` leaves a goal. Prove it below, with `?{name} := …;`"),
-            n => format!("`{what}` leaves {n} goals. Prove each of them below by its name, as in `?{name} := …;`"),
+        let mut text = match (open.len(), open.iter().any(|g| g.proof)) {
+            (1, true) => format!("`{what}` leaves a goal. Prove it below, with `?{name} := …;`"),
+            (n, true) => format!("`{what}` leaves {n} goals. Prove each of them below by its name, as in `?{name} := …;`"),
+            (1, false) => format!("`{what}` takes one more value. Give it below, with `?{name} := …;`"),
+            (n, false) => format!("`{what}` takes {n} more values. Give each of them below by its name, as in `?{name} := …;`"),
         };
         let mut all = String::new();
         for g in open {

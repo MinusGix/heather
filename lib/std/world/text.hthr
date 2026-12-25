@@ -28,13 +28,13 @@ namespace Begins {
 }
 
 namespace Text {
-    fn newline → u8 { b'\n' }
+    fn newline() → u8 { b'\n' }
 
     // The part up to the first newline, which belongs to it, and the rest.
     fn cut(t: Text) → Option<Pair<Text, Text>> {
         match t {
             [] => None,
-            [c, ..rest] => if c == newline { Some(([c], rest)) } else {
+            [c, ..rest] => if c == newline() { Some(([c], rest)) } else {
                 match cut(rest) {
                     None => None,
                     Some((line, more)) => Some(([c, ..line], more)),
@@ -55,29 +55,29 @@ namespace Text {
     fn lines(t: Text) → List<Text> {
         match t {
             [] => [],
-            [c, ..rest] => if c == newline { [[c], ..lines(rest)] } else { onto(c, lines(rest)) },
+            [c, ..rest] => if c == newline() { [[c], ..lines(rest)] } else { onto(c, lines(rest)) },
         }
     }
 
     theorem lines_of_a_poem: lines(b"roses\n\nviolets") = [b"roses\n", b"\n", b"violets"] { Refl() }
 
-    theorem onto_flatten(c: u8, ls: List<Text>): onto(c, ls).flatten = [c, ..ls.flatten] {
+    theorem onto_flatten(c: u8, ls: List<Text>): onto(c, ls).flatten() = [c, ..ls.flatten()] {
         match ls {
             [] => Refl(),
             [_, .._] => Refl(),
         }
     }
 
-    theorem lines_flatten(t: Text): t.lines.flatten = t {
+    theorem lines_flatten(t: Text): t.lines().flatten() = t {
         match t {
             [] => Refl(),
             [c, ..rest] => by ground(lines, lines_flatten(rest), onto_flatten(_, _), List::flatten),
         }
     }
 
-    theorem cut_append(a, b: Text): cut(a ++ b) = match a.cut {
+    theorem cut_append(a, b: Text): cut(a ++ b) = match a.cut() {
         Some((line, rest)) => Some((line, rest ++ b)),
-        None => match b.cut {
+        None => match b.cut() {
             None => None,
             Some((line, rest)) => Some((a ++ line, rest)),
         },
@@ -96,9 +96,9 @@ namespace Text {
         }
     }
 
-    theorem lines_cut(t: Text): t.lines = match t.cut {
-        None => t.last_line,
-        Some((line, rest)) => [line, ..rest.lines],
+    theorem lines_cut(t: Text): t.lines() = match t.cut() {
+        None => t.last_line(),
+        Some((line, rest)) => [line, ..rest.lines()],
     } {
         match t {
             [] => Refl(),
@@ -106,7 +106,7 @@ namespace Text {
         }
     }
 
-    theorem line_not_empty({ t, line: Text }): line ∈ t.lines → line != [] {
+    theorem line_not_empty({ t, line: Text }): line ∈ t.lines() → line != [] {
         match t {
             [] => λ h => match h {},
             [_, ..rest] with (ih) => {
@@ -120,13 +120,13 @@ namespace Text {
     }
 
     // So the text gets shorter with each line.
-    theorem shorter({ all, line, rest: Text }, h: all.lines = [line, ..rest.lines]): len(rest) < len(all) {
+    theorem shorter({ all, line, rest: Text }, h: all.lines() = [line, ..rest.lines()]): len(rest) < len(all) {
         have parts: all = line ++ rest := calc {
-            all = all.lines.flatten := all.lines_flatten.symm,
-            = line ++ rest.lines.flatten := by rw(h),
+            all = all.lines().flatten() := all.lines_flatten.symm,
+            = line ++ rest.lines().flatten() := by rw(h),
             = line ++ rest := by rw(rest.lines_flatten),
         };
-        have first: line ∈ all.lines := {
+        have first: line ∈ all.lines() := {
             rw(h);
             Inl(Refl())
         };
@@ -164,19 +164,19 @@ theorem each_append<A, S>(body: A → S → S, xs, ys: List<A>, s: S): Loop::run
     }
 }
 
-theorem each_byte_on<S>(body: u8 → S → S, pieces: List<Text>, s: S): Loop::run(Loop::each(λ piece s => Loop::run(Loop::each(body), (piece, s))), (pieces, s)) = Loop::run(Loop::each(body), (pieces.flatten, s)) {
+theorem each_byte_on<S>(body: u8 → S → S, pieces: List<Text>, s: S): Loop::run(Loop::each(λ piece s => Loop::run(Loop::each(body), (piece, s))), (pieces, s)) = Loop::run(Loop::each(body), (pieces.flatten(), s)) {
     match pieces {
         Nil => Loop::each_done(_, s).trans(Loop::each_done(body, s)),
         Cons(piece, rest) => {
             rw(Loop::each_unfold(λ piece s => Loop::run(Loop::each(body), (piece, s)), _, Refl(), piece, rest, s), each_byte_on(body, rest, Loop::run(Loop::each(body), (piece, s))));
-            each_append(body, piece, rest.flatten, s)
+            each_append(body, piece, rest.flatten(), s)
         },
     }
 }
 
 // A loop over the bytes of each piece is one loop over all the bytes. So it doesn't
 // matter where the pieces are cut.
-theorem each_byte<S>({ body: u8 → S → S }, outer: Loop<Pair<List<Text>, S>, S>, inner: Loop<Pair<Text, S>, S>, bytes: inner = Loop::each(body), each: outer = Loop::each(λ piece s => Loop::run(Loop::each(body), (piece, s))), pieces: List<Text>, s: S): Loop::run(outer, (pieces, s)) = Loop::run(inner, (pieces.flatten, s)) {
+theorem each_byte<S>({ body: u8 → S → S }, outer: Loop<Pair<List<Text>, S>, S>, inner: Loop<Pair<Text, S>, S>, bytes: inner = Loop::each(body), each: outer = Loop::each(λ piece s => Loop::run(Loop::each(body), (piece, s))), pieces: List<Text>, s: S): Loop::run(outer, (pieces, s)) = Loop::run(inner, (pieces.flatten(), s)) {
     rw(each, bytes);
     each_byte_on(body, pieces, s)
 }

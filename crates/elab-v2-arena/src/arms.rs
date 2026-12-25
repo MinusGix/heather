@@ -3,7 +3,7 @@
 //! arrives later doesn't, as `h(first): a < place(s, b)` where the goal says
 //! `a < b + 1`. So if two types don't fit in an arm, both take the steps that
 //! the arm allows, and are compared again.
-use super::*;
+use super::{condition::Change, *};
 
 /// A type after one step: the motive `λ v e => …` that makes `from` of the
 /// value and `Refl()`, and what came of it from the arm's equation `proof`.
@@ -52,10 +52,8 @@ impl Elab<'_, '_> {
         let x = self.with_variable(written, (value, ty), d)?;
         let (x, v, e) = (self.a.shift(x, 1)?, self.a.put(Var(1))?, self.a.put(Var(0))?);
         let own = self.a.shift(value, 2)?;
-        let x = self.replaced(x, own, &mut |el, elim, rest| {
-            let x = el.a.put(App(elim, v))?;
-            if rest { el.a.put(App(x, e)) } else { Ok(x) }
-        }, d)?;
+        let of = self.a.shift(ty, 2)?;
+        let x = self.replaced(x, own, Some(Change { ty: of, new: v, same: e }), &mut |el, elim, same| el.on_new(elim, v, same), d)?;
         if !self.a.depends_on(x, 0, d)? && !self.a.depends_on(x, 1, d)? { return Ok(None) }
         let [ty1, value1] = [self.a.shift(ty, 1)?, self.a.shift(value, 1)?];
         let last = self.a.put(Var(0))?;

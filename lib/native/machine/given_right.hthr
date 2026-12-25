@@ -5,9 +5,10 @@ import std::core;
 import std::core::bool::{ impossible_ft, impossible_tf };
 import std::core::loop;
 import std::num::nat;
-import std::num::nat::{ sub };
+import std::num::nat::{ sub, div };
 import std::data::bitvec::core;
 import std::data::list::list;
+import std::memory::space;
 import std::world::thing;
 import x86::Base::Bits;
 import x86::Base::Prelude;
@@ -44,6 +45,8 @@ import native::given;
 import native::outside;
 import self::given;
 import self::given_guard;
+import self::grown;
+import self::offsets;
 import self::convention;
 import self::frame;
 import self::row;
@@ -73,7 +76,8 @@ namespace Native {
             LinuxCall::receive => g with { rdi = BitVec::ofNat(0), rax = BitVec::ofNat(0) },
             LinuxCall::open => g with { rdi = Linux::here, rdx = Linux::to_read, rax = BitVec::ofNat(257) },
             LinuxCall::fetch => g with { rax = BitVec::ofNat(0) },
-            LinuxCall::close => g with { rax = BitVec::ofNat(3) }
+            LinuxCall::close => g with { rax = BitVec::ofNat(3) },
+            LinuxCall::more => g with { rdx = BitVec::ofNat(3), r10 = BitVec::ofNat(0x10_0022), r8 = BitVec::ofNat(0xFFFF_FFFF), r9 = BitVec::ofNat(0), rax = BitVec::ofNat(9) }
         }
     }
 
@@ -123,7 +127,24 @@ namespace Native {
                 one_set(own, sound, v, la, Size::b32, Gpr::rdi, 0xFFFF_FF9C, folder, at_, two.fst, λ u => ((), Refl()), one_set(own, sound, _, _, Size::b32, Gpr::rdx, 0x80000, how, Refl(), more.fst, λ u => ((), Refl()), one_set(own, sound, _, _, Size::b32, Gpr::rax, 257, how with { rax = Bits::zext(64, BitVec::ofNat(257, n := 32)) }, Refl(), more.snd, λ u => ((), Refl()), Eventually::now(_, AtCall::mk(Refl(), Refl(), Refl(), Refl())))))
             },
             LinuxCall::fetch => one_set(own, sound, v, la, Size::b32, Gpr::rax, 0, v.gpr with { rax = Bits::zext(64, BitVec::ofNat(0, n := 32)) }, at_, there, λ u => ((), Refl()), Eventually::now(_, AtCall::mk(Refl(), Refl(), Refl(), Refl()))),
-            LinuxCall::close => one_set(own, sound, v, la, Size::b32, Gpr::rax, 3, v.gpr with { rax = Bits::zext(64, BitVec::ofNat(3, n := 32)) }, at_, there, λ u => ((), Refl()), Eventually::now(_, AtCall::mk(Refl(), Refl(), Refl(), Refl())))
+            LinuxCall::close => one_set(own, sound, v, la, Size::b32, Gpr::rax, 3, v.gpr with { rax = Bits::zext(64, BitVec::ofNat(3, n := 32)) }, at_, there, λ u => ((), Refl()), Eventually::now(_, AtCall::mk(Refl(), Refl(), Refl(), Refl()))),
+            LinuxCall::more => {
+                let z := λ(n: Nat) => Bits::zext(64, BitVec::ofNat(n, n := 32));
+                let i2 := Asm::movImm(Size::b32, Gpr::r10, 0x10_0022);
+                let i3 := Asm::movImm(Size::b32, Gpr::r8, 0xFFFF_FFFF);
+                let i4 := Asm::movImm(Size::b32, Gpr::r9, 0);
+                let i5 := Asm::movImm(Size::b32, Gpr::rax, 9);
+                let g1 := v.gpr with { rdx = z(3) };
+                let g2 := g1 with { r10 = z(0x10_0022) };
+                let g3 := g2 with { r8 = z(0xFFFF_FFFF) };
+                let g4 := g3 with { r9 = z(0) };
+                let g5 := g4 with { rax = z(9) };
+                let one := two_parts(own, la, [Asm::movImm(Size::b32, Gpr::rdx, 3)], [i2, i3, i4, i5], there);
+                let two := two_parts(own, _, [i2], [i3, i4, i5], one.snd);
+                let three := two_parts(own, _, [i3], [i4, i5], two.snd);
+                let four := two_parts(own, _, [i4], [i5], three.snd);
+                one_set(own, sound, v, la, Size::b32, Gpr::rdx, 3, g1, at_, one.fst, λ u => ((), Refl()), one_set(own, sound, _, _, Size::b32, Gpr::r10, 0x10_0022, g2, Refl(), two.fst, λ u => ((), Refl()), one_set(own, sound, _, _, Size::b32, Gpr::r8, 0xFFFF_FFFF, g3, Refl(), three.fst, λ u => ((), Refl()), one_set(own, sound, _, _, Size::b32, Gpr::r9, 0, g4, Refl(), four.fst, λ u => ((), Refl()), one_set(own, sound, _, _, Size::b32, Gpr::rax, 9, g5, Refl(), four.snd, λ u => ((), Refl()), Eventually::now(_, AtCall::mk(Refl(), Refl(), Refl(), Refl())))))))
+            }
         }
     }
 
@@ -144,6 +165,24 @@ namespace Native {
     }
 
     // ## In memory
+    theorem none_first(n: Nat): n = 0 + n { by omega }
+
+    theorem one_more(a, b: Nat): Succ(a + b) = Succ(a) + b { by omega }
+
+    theorem bytes_together(xs, ys: List<Byte>): List::length(append(xs, ys)) = List::length(xs) + List::length(ys) {
+        match xs {
+            Nil => none_first(_),
+            Cons(_, _) with (ih) => map_eq(λ(n: Nat) => Succ(n), _, _, ih).trans(one_more(_, _))
+        }
+    }
+
+    theorem size_of_bytes(ls: List<AsmLine>): List::length(bytes_of_lines(ls)) = code_size(ls) {
+        match ls {
+            Nil => Refl(),
+            Cons(l, _) with (ih) => bytes_together(l.bytes, _).trans(map_eq(λ(n: Nat) => List::length(l.bytes) + n, _, _, ih))
+        }
+    }
+
     // Three parts one after another.
     struct Parts(own: Rights, la: Linear, c: LinuxCall) {
         numbers: Lines(own, la, number_lines(c)),
@@ -161,16 +200,7 @@ namespace Native {
             },
             _ => Refl()
         };
-        have after_: BitVec::add(la, BitVec::ofNat(List::length(bytes_of_lines(ns)))) = past_lines(la, ns) := match c {
-            LinuxCall::write(k) => match k {
-                Sink::output => Linear::plus_plus(la, 5, 5),
-                Sink::errors => Linear::plus_plus(la, 5, 5)
-            },
-            LinuxCall::receive => Linear::plus_plus(la, 5, 5),
-            LinuxCall::open => map_eq(λ(a: Linear) => BitVec::add(a, BitVec::ofNat(5)), _, _, Linear::plus_plus(la, 5, 5)).trans(Linear::plus_plus(la, 10, 5)),
-            LinuxCall::fetch => Refl(),
-            LinuxCall::close => Refl()
-        };
+        have after_: BitVec::add(la, BitVec::ofNat(List::length(bytes_of_lines(ns)))) = past_lines(la, ns) := Eq::trans(past_size(la, ns), map_eq(after_bytes(la), _, _, size_of_bytes(ns)));
         let a := held_parts(own, bytes_of_lines(ns), append(SysCall::bytes, bytes_of_lines(ret)))(la, h);
         let b := held_parts(own, SysCall::bytes, bytes_of_lines(ret))(_, eq_subst_r(λ(a: Linear) => Rights::Holds(own, a, append(SysCall::bytes, bytes_of_lines(ret))), after_, a.snd));
         Parts::mk(code_there(own, Target::usual, offers, la, ns, encoded_lines(_), read, a.fst), b.fst, code_there(own, Target::usual, offers, _, ret, encoded_lines(_), Refl(), b.snd))
@@ -276,10 +306,11 @@ namespace Native {
     theorem reg_words_right(g: Gprs, l: Nat, small: l < 15): nth(all_regs(g), l) = Some(reg_words(g)(l)) { for_each(15, λ l => nth(all_regs(g), l) = Some(reg_words(g)(l)), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), ()))))))))))))))), l, small) }
 
     // The registers that the code of a call may change: rax, rcx, rdi and r11 are for its numbers
-    // and for what SYSCALL spoils, and `open` has one number more.
+    // and for what SYSCALL spoils. `open` has one number more, and `more` has others.
     fn changing_regs(c: LinuxCall) → List<Nat> {
         match c {
             LinuxCall::open => [0, 1, 2, 4, 8],
+            LinuxCall::more => [0, 1, 2, 5, 6, 7, 8],
             _ => [0, 1, 4, 8]
         }
     }
@@ -303,7 +334,8 @@ namespace Native {
             LinuxCall::receive => (λ no => impossible_ft(no), (λ no => impossible_ft(no), (λ _ => Refl(), (λ _ => Refl(), (λ no => impossible_ft(no), (λ _ => Refl(), (λ _ => Refl(), (λ _ => Refl(), (λ no => impossible_ft(no), (λ _ => Refl(), (λ _ => Refl(), (λ _ => Refl(), (λ _ => Refl(), (λ _ => Refl(), (λ _ => Refl(), ()))))))))))))))),
             LinuxCall::open => (λ no => impossible_ft(no), (λ no => impossible_ft(no), (λ no => impossible_ft(no), (λ _ => Refl(), (λ no => impossible_ft(no), (λ _ => Refl(), (λ _ => Refl(), (λ _ => Refl(), (λ no => impossible_ft(no), (λ _ => Refl(), (λ _ => Refl(), (λ _ => Refl(), (λ _ => Refl(), (λ _ => Refl(), (λ _ => Refl(), ()))))))))))))))),
             LinuxCall::fetch => (λ no => impossible_ft(no), (λ no => impossible_ft(no), (λ _ => Refl(), (λ _ => Refl(), (λ no => impossible_ft(no), (λ _ => Refl(), (λ _ => Refl(), (λ _ => Refl(), (λ no => impossible_ft(no), (λ _ => Refl(), (λ _ => Refl(), (λ _ => Refl(), (λ _ => Refl(), (λ _ => Refl(), (λ _ => Refl(), ()))))))))))))))),
-            LinuxCall::close => (λ no => impossible_ft(no), (λ no => impossible_ft(no), (λ _ => Refl(), (λ _ => Refl(), (λ no => impossible_ft(no), (λ _ => Refl(), (λ _ => Refl(), (λ _ => Refl(), (λ no => impossible_ft(no), (λ _ => Refl(), (λ _ => Refl(), (λ _ => Refl(), (λ _ => Refl(), (λ _ => Refl(), (λ _ => Refl(), ())))))))))))))))
+            LinuxCall::close => (λ no => impossible_ft(no), (λ no => impossible_ft(no), (λ _ => Refl(), (λ _ => Refl(), (λ no => impossible_ft(no), (λ _ => Refl(), (λ _ => Refl(), (λ _ => Refl(), (λ no => impossible_ft(no), (λ _ => Refl(), (λ _ => Refl(), (λ _ => Refl(), (λ _ => Refl(), (λ _ => Refl(), (λ _ => Refl(), ()))))))))))))))),
+            LinuxCall::more => (λ no => impossible_ft(no), (λ no => impossible_ft(no), (λ no => impossible_ft(no), (λ _ => Refl(), (λ _ => Refl(), (λ no => impossible_ft(no), (λ no => impossible_ft(no), (λ no => impossible_ft(no), (λ no => impossible_ft(no), (λ _ => Refl(), (λ _ => Refl(), (λ _ => Refl(), (λ _ => Refl(), (λ _ => Refl(), (λ _ => Refl(), ())))))))))))))))
         };
         for_each(15, P(c), all, l, le_of_leb(_, _, (both_of(c, l, h))))(h)
     }
@@ -322,11 +354,12 @@ namespace Native {
         asks: (w: View) → (there: Linear) → AtCall(x, w, c, there) → Rights::Holds(own, w.rip, SysCall::bytes) → Asking(own, w, LinuxCall::request(c)(vs), call),
         about: Standing(o) → o.numbers.about(LinuxCall::request(c)(vs)) = Lent::about(k),
         stays: Standing(o) → o.numbers.Free(LinuxCall::request(c)(vs), reply_of(c, vs, k, o)) → Standing(world_after(c, vs, k, o)),
-        // Nothing else changes than what its callers were told.
-        mem: (answer: Bits(64)) → (bytes: List<Byte>) → (a: Linear) → ((i: Nat) → changing((LinuxCall::summary(c)).wrote)(i) = true → Range::Has(A.at_(i), a) → Empty) → mem_after(call, c, x, answer, bytes)(a) = x.mem(a),
+        // Nothing else changes than what its callers were told, and the memory that wasn't there before.
+        grows: k = Lent::memory → Grows(A.at_),
+        mem: (answer: Bits(64)) → (bytes: List<Byte>) → (a: Linear) → ((i: Nat) → changing((LinuxCall::summary(c)).wrote)(i) = true → Range::Has(A.at_(i), a) → Empty) → (k = Lent::memory → Range::Has(later_range, a) → Empty) → mem_after(call, c, x, answer, bytes)(a) = x.mem(a),
         others: (j: Lent) → changing((LinuxCall::summary(c)).wrote)(Lent::area(j)) = false → same(Lent::area(k), Lent::area(j)) = false,
         kept: ForEach(len((LinuxCall::convention(c)).kept), λ j => untouched(c, nth_place((LinuxCall::convention(c)).kept)(j)) = true),
-        // It returns by its one way, with what `LinuxCall::does` says.
+        // It returns by its one way, with what `LinuxCall::answered` says.
         once: many_ways(LinuxCall::ways(c)) = false,
         who: Nat → Nat,
         told: AsTold(few_of(LinuxCall::params(c)), (LinuxCall::summary(c)).back, LinuxCall::ways(c), 0, who),
@@ -362,6 +395,8 @@ namespace Native {
         back: Bytewise::word(v.mem, 64, 8, slot_at(f, 0)) = to
     }
 
+    theorem one_memory(k, j: Lent, a: k = Lent::memory, b: j = Lent::memory, no: same(Lent::area(k), Lent::area(j)) = false): Empty { impossible_tf(eq_subst_r(λ(j: Lent) => same(Lent::area(Lent::memory), Lent::area(j)) = false, b, eq_subst_r(λ(k: Lent) => same(Lent::area(k), Lent::area(j)) = false, a, no))) }
+
     // The return address is in the frame, and no buffer of the program is.
     theorem call_behind(own: Rights, f: Frame(own), c: LinuxCall, A: Areas(own, f, changing((LinuxCall::summary(c)).wrote)), vs: Vals(LinuxCall::params(c)), x: View, o: World, call: Linux::Service, k: Lent, now: CallFacts(own, f, c, A, vs, x, o, call, k), own_: 0 < f.slots, to, there: Linear, w: View, at_call: AtCall(x, w, c, there), sp: slot_at(f, 0) = x.gpr.rsp, kept: x.kept = f.kept, back: Bytewise::word(x.mem, 64, 8, slot_at(f, 0)) = to, a: Linux::Reply, u: Spoilt): Behind(own, f, Linux::behind(w, call, a, u), after_call_regs(x.gpr, c, a, u), mem_after(call, c, x, a.word, a.bytes), to, BitVec::add(there, BitVec::ofNat(2))) {
         let v := Linux::behind(w, call, a, u);
@@ -369,7 +404,7 @@ namespace Native {
         let m := mem_after(call, c, x, a.word, a.bytes);
         have regs_: v.gpr = g := map_eq(λ(h: Gprs) => h with { rax = a.word, rcx = u.rcx, r11 = u.r11 }, _, _, at_call.gpr);
         have mem_: v.mem = m := map_eq(λ(h: Gprs) => Linux::Fills::lay(call.fills, h, w.mem, a.word, a.bytes), _, _, at_call.gpr).trans(map_eq(λ(m: Bytewise) => Linux::Fills::lay(call.fills, set_numbers(c, x.gpr), m, a.word, a.bytes), _, _, at_call.mem));
-        have quiet: Bytewise::Agree(m, x.mem, Range::mk(slot_at(f, 0), 8)) := λ b in_ => now.mem(a.word, a.bytes, b, λ i can has => (A.writes(i, can)).snd(b, slot_inside(f, 0, own_, b, in_), has));
+        have quiet: Bytewise::Agree(m, x.mem, Range::mk(slot_at(f, 0), 8)) := λ b in_ => now.mem(a.word, a.bytes, b, λ i can has => (A.writes(i, can)).snd(b, slot_inside(f, 0, own_, b, in_), has), λ is_ has => (A.clear(now.grows(is_))).frame(b, slot_inside(f, 0, own_, b, in_), has));
         have at_: v.rip = BitVec::add(there, BitVec::ofNat(2)) := map_eq(λ(a: Linear) => BitVec::add(a, BitVec::ofNat(2)), _, _, at_call.rip);
         have sp_: v.gpr.rsp = slot_at(f, 0) := map_eq(λ(g: Gprs) => g.rsp, _, _, regs_).trans(numbers_rsp(c, x.gpr).trans(sp.symm));
         Behind::mk(at_, regs_, mem_, sp_, at_call.kept.trans(kept), map_eq(λ(m: Bytewise) => Bytewise::word(m, 64, 8, slot_at(f, 0)), _, _, mem_).trans(Bytewise::same_word(m, x.mem, 64, 8, slot_at(f, 0), quiet).trans(back)))
@@ -386,7 +421,7 @@ namespace Native {
             have small := le_of_leb(_, _, both_of(c, p, h));
             eq_subst_l(λ(p: Nat) => t.at(p) = s.at(p), inside_same(p, small), same_(p, h).trans(reg(p, small).trans(entered_reg(f, regs, Memory::mk(x.mem, o), p, small).symm)))
         };
-        Came::mk(home, now.who, now.told, now.results(t, Refl(), same_, Refl()), λ many => impossible_ft(Eq::trans(now.once, many)), λ j below => kept(_, for_each(_, _, now.kept, j, below)), OnlyMay::mk(λ b no _ => now.mem(a.word, a.bytes, b, no), λ j no => Kept_thing::mk(other_things(k, o, _, j, now.others(j, no)), λ _ grows b in_ => now.mem(a.word, a.bytes, b, λ i _ bad => (A.clear(grows)).fst(i, b, bad, in_)), λ b had => Came_later::still(o, _, _, b, had)), unlent_things(k, o, _)))
+        Came::mk(home, now.who, now.told, now.results(t, Refl(), same_, Refl()), λ many => impossible_ft(Eq::trans(now.once, many)), λ j below => kept(_, for_each(_, _, now.kept, j, below)), OnlyMay::mk(λ b no later => now.mem(a.word, a.bytes, b, no, λ is_ => later(now.grows(is_))), λ j no => Kept_thing::mk(other_things(k, o, _, j, now.others(j, no)), λ is_ grows b in_ => now.mem(a.word, a.bytes, b, λ i _ bad => (A.clear(grows)).areas(i, b, bad, in_), λ mine _ => one_memory(k, j, mine, is_, now.others(j, no))), λ b had => Came_later::still(o, _, _, b, had)), unlent_things(k, o, _)))
     }
 
     theorem own_slots(c: LinuxCall): 0 < all_slots(0, LinuxCall::convention(c)) {
@@ -555,7 +590,7 @@ namespace Native {
         vs: Vals(LinuxCall::params(c)), call: Linux::Service, k: Lent, value: Bits(64),
         facts: LinuxCall::allowed(c)(vs) = true → FactsOf(own, c, vs, call, k),
         refuses: (f: Frame(own)) → (A: Areas(own, f, changing((LinuxCall::summary(c)).wrote))) → (regs: Nat → Bits(64)) → (o: World) → (x: View) → ((l: Nat) → l < 15 → reg_words(x.gpr)(l) = regs(l)) → GivenInside(A, 0, LinuxCall::convention(c), LinuxCall::params(c), vs, entered(f, regs, Memory::mk(x.mem, o))) → NotAsked(own, f, c, A, vs, x, o, g, value),
-    ): Serves(own, alone_layout(Given::asks(c), start, all, true), words, base, after_bytes(base, start), Given::routine(Given::asks(c)), vs, LinuxCall::does(c)(vs))
+    ): Serves(own, alone_layout(Given::asks(c), start, all, true), words, base, after_bytes(base, start), Given::routine(Given::asks(c)), vs, LinuxCall::done(c)(vs))
     {
         λ f may_ slots enough A home to regs o x arr given => {
             let la := after_bytes(base, start);
@@ -570,10 +605,10 @@ namespace Native {
             let place := λ(b: Bool) => way(b, yes, behind);
             Arrives::runs(entered(f, regs, Memory::mk(x.mem, o)), x, ⟨View::at(x, place(small)), (OnlyFlags::mk(Refl(), Refl(), Refl(), Refl(), Refl()), Refl())⟩, goes, λ w h => {
                 have entered_: (to_: Linear) → (w.rip = to_) → Entered(own, f, x, w, to, to_, regs) := λ _ at_ => Entered::mk(h.fst, at_, own_, arr.sp, arr.kept, arr.back, arr.to_low, reg);
-                have both: (b: Bool) → (small = b) → Home_with(own, f, c, A, vs, LinuxCall::does(c)(vs), x, o, to, regs, w) := λ b is_ => match b generalizing (is_) {
+                have both: (b: Bool) → (small = b) → Home_with(own, f, c, A, vs, LinuxCall::done(c)(vs), x, o, to, regs, w) := λ b is_ => match b generalizing (is_) {
                     true => {
                         have not_: LinuxCall::allowed(c)(vs) = false := no.decides.trans(map_eq(Bool::not, _, _, is_));
-                        have is_does: LinuxCall::refused(c)(vs) = LinuxCall::does(c)(vs) := map_eq(λ(b: Bool) => match b {
+                        have is_does: LinuxCall::refused(c)(vs) = LinuxCall::done(c)(vs) := map_eq(λ(b: Bool) => match b {
                             true => LinuxCall::answered(c)(vs),
                             false => LinuxCall::refused(c)(vs)
                         }, _, _, not_);
@@ -581,7 +616,7 @@ namespace Native {
                     },
                     false => {
                         have may: LinuxCall::allowed(c)(vs) = true := no.decides.trans(map_eq(Bool::not, _, _, is_));
-                        have is_does: LinuxCall::answered(c)(vs) = LinuxCall::does(c)(vs) := map_eq(λ(b: Bool) => match b {
+                        have is_does: LinuxCall::answered(c)(vs) = LinuxCall::done(c)(vs) := map_eq(λ(b: Bool) => match b {
                             true => LinuxCall::answered(c)(vs),
                             false => LinuxCall::refused(c)(vs)
                         }, _, _, may);
@@ -609,6 +644,15 @@ namespace Native {
     }
 
     // ## To write
+    // It is no memory.
+    theorem Sink::no_memory(k: Sink, h: Sink::lent(k) = Lent::memory): Empty {
+        have no: same(Lent::area(Sink::lent(k)), Lent::area(Lent::memory)) = false := match k {
+            output => Refl(),
+            errors => Refl()
+        };
+        one_memory(Sink::lent(k), Lent::memory, h, Refl(), no)
+    }
+
     theorem write_facts({ own: Rights }, f: Frame(own), k: Sink, A: Areas(own, f, changing((LinuxCall::summary(LinuxCall::write(k))).wrote)), vs: Vals(LinuxCall::params(LinuxCall::write(k))), regs: Nat → Bits(64), o: World, x: View, reg: (l: Nat) → l < 15 → reg_words(x.gpr)(l) = regs(l), given: GivenInside(A, 0, LinuxCall::convention(LinuxCall::write(k)), LinuxCall::params(LinuxCall::write(k)), vs, entered(f, regs, Memory::mk(x.mem, o)))): CallFacts(own, f, LinuxCall::write(k), A, vs, x, o, Linux::Service::write, Sink::lent(k)) {
         let t := vs.snd.fst;
         let r := LinuxCall::request(LinuxCall::write(k))(vs);
@@ -621,7 +665,7 @@ namespace Native {
             have size: Bits::toNat(w.gpr.rdx) = List::length(t) := map_eq(λ(x: Bits(64)) => Bits::toNat(x), _, _, rdx.trans(buf.size)).trans(BitVec::toNat_ofNat(64, len(t), one_each(_, _, buf.lies.small)).trans(len_is_length(t)));
             let writing := Linux::Writing(here = here, number = map_eq(λ(g: Gprs) => g.rax, _, _, at_call.gpr), file = map_eq(λ(g: Gprs) => g.rdi, _, _, at_call.gpr), size = size, text = text);
             Asking::mk(writing.asks, writing.is, Refl(), Refl())
-        }, about_sink(k, o, t), λ stand _ => Standing::same(Refl(), stand), λ _ _ _ _ => Refl(), λ j no => (neither(_, _, no)).fst, (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), ()))))))))))), Refl(), λ i => i, AsTold::mk(Nil, Refl(), means_first(_, le_of_leb(_, _, Refl()))), λ m word _ mem => (word.trans(map_eq(λ(x: Thing) => ((Thing::ask(x, r)).fst).word, _, _, thing_)), ((Refl(), Sink::lies_back(_, k, _, _, map_eq(λ(m: Memory) => m.world.thing(Lent::about(Sink::lent(k))), _, _, mem).trans(asked_thing(Sink::lent(k), o, r).trans(map_eq(λ(x: Thing) => (Thing::ask(x, r)).snd, _, _, thing_))))), ())))
+        }, about_sink(k, o, t), λ stand _ => Standing::same(Refl(), stand), λ is_ => false_elim(Sink::no_memory(k, is_)), λ _ _ _ _ _ => Refl(), λ j no => (neither(_, _, no)).fst, (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), ()))))))))))), Refl(), λ i => i, AsTold::mk(Nil, Refl(), means_first(_, le_of_leb(_, _, Refl()))), λ m word _ mem => (word.trans(map_eq(λ(x: Thing) => ((Thing::ask(x, r)).fst).word, _, _, thing_)), ((Refl(), Sink::lies_back(_, k, _, _, map_eq(λ(m: Memory) => m.world.thing(Lent::about(Sink::lent(k))), _, _, mem).trans(asked_thing(Sink::lent(k), o, r).trans(map_eq(λ(x: Thing) => (Thing::ask(x, r)).snd, _, _, thing_))))), ())))
     }
 
     // ## To read
@@ -696,7 +740,7 @@ namespace Native {
             have size': Bits::toNat(w.gpr.rdx) = n := map_eq(λ(g: Gprs) => Bits::toNat(g.rdx), _, _, at_call.gpr).trans(size);
             let reading := Linux::Reading(here = here, number = map_eq(λ(g: Gprs) => g.rax, _, _, at_call.gpr), file = map_eq(λ(g: Gprs) => g.rdi, _, _, at_call.gpr), size = size', mine = eq_subst_r(λ(p: Linear) => Rights::Writes(own, Range::mk(p, n)), rsi', mine));
             Asking::mk(reading.asks, reading.is, Refl(), Refl())
-        }, about_input(o, n), λ stand _ => Standing::same(Refl(), stand), λ answer bytes a no => map_eq(λ(m: Bytewise) => m(a), _, _, laid(answer, bytes)).trans(overlay_outside(x.mem, x.gpr.rsi, n, bytes, a, λ in_ => no(first_own, Refl(), bytes_inside(Width::w8, _, _, _, xs, lies, a, eq_subst_l(λ(n: Nat) => Range::Has(Range::mk(x.gpr.rsi, n), a), as_bytes(n), in_))))), λ j no => (neither(_, _, no)).fst, (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), ()))))))))), Refl(), renamed(λ i => i, 8, [first_own]), AsTold::mk([Maybe::mk([first_own], Nil)], Refl(), first_back(8, le_of_leb(_, _, Refl()), le_of_leb(_, _, Refl()), Refl())), λ t word same_ mem => {
+        }, about_input(o, n), λ stand _ => Standing::same(Refl(), stand), λ is_ => false_elim(one_memory(Lent::input, Lent::memory, is_, Refl(), Refl())), λ answer bytes a no _ => map_eq(λ(m: Bytewise) => m(a), _, _, laid(answer, bytes)).trans(overlay_outside(x.mem, x.gpr.rsi, n, bytes, a, λ in_ => no(first_own, Refl(), bytes_inside(Width::w8, _, _, _, xs, lies, a, eq_subst_l(λ(n: Nat) => Range::Has(Range::mk(x.gpr.rsi, n), a), as_bytes(n), in_))))), λ j no => (neither(_, _, no)).fst, (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), ()))))))))), Refl(), renamed(λ i => i, 8, [first_own]), AsTold::mk([Maybe::mk([first_own], Nil)], Refl(), first_back(8, le_of_leb(_, _, Refl()), le_of_leb(_, _, Refl()), Refl())), λ t word same_ mem => {
             let bytes := ((Thing::ask(o.thing(About::input), r)).fst).bytes;
             let bytes' := ((Thing::ask(vs.fst, r)).fst).bytes;
             have thing' := map_eq(λ(m: Memory) => m.world.thing(About::input), _, _, mem).trans(asked_thing(Lent::input, o, r).trans(map_eq(λ(x: Thing) => (Thing::ask(x, r)).snd, _, _, thing_)));
@@ -720,7 +764,7 @@ namespace Native {
             have text: Linux::Text(own, w.mem, w.gpr.rsi, page) := eq_subst_l(λ(m: Bytewise) => Linux::Text(own, m, w.gpr.rsi, page), at_call.mem, eq_subst_l(λ(p: Bits(64)) => Linux::Text(own, x.mem, p, page), rsi, lies_text(f, x.mem, A.at_(first_own), regs(3), page, buf.lies, A.reads(first_own))));
             let opening := Linux::OpeningPage(here = here, number = map_eq(λ(g: Gprs) => g.rax, _, _, at_call.gpr), folder = map_eq(λ(g: Gprs) => g.rdi, _, _, at_call.gpr), how = map_eq(λ(g: Gprs) => g.rdx, _, _, at_call.gpr), there = text, long = eq_subst_l(λ(n: Nat) => 4096 <= n, len_is_length(page), long));
             Asking::mk(opening.asks, opening.is, Refl(), Refl())
-        }, λ _ => Refl(), λ stand free => Standing::opens(_, _, stand, free), λ _ _ _ _ => Refl(), λ j no => (neither(_, _, no)).fst, (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), ())))))))))), Refl(), λ i => i, AsTold::mk(Nil, Refl(), means_first(_, le_of_leb(_, _, Refl()))), λ m word _ mem => (word.trans(map_eq(λ(x: Thing) => ((Thing::ask(x, r)).fst).word, _, _, thing_)), ((Refl(), map_eq(λ(m: Memory) => m.world.thing(Lent::about(Lent::disk)), _, _, mem).trans(asked_thing(Lent::disk, o, r).trans(map_eq(λ(x: Thing) => (Thing::ask(x, r)).snd, _, _, thing_)))), ())))
+        }, λ _ => Refl(), λ stand free => Standing::opens(_, _, stand, free), λ is_ => false_elim(one_memory(Lent::disk, Lent::memory, is_, Refl(), Refl())), λ _ _ _ _ _ => Refl(), λ j no => (neither(_, _, no)).fst, (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), ())))))))))), Refl(), λ i => i, AsTold::mk(Nil, Refl(), means_first(_, le_of_leb(_, _, Refl()))), λ m word _ mem => (word.trans(map_eq(λ(x: Thing) => ((Thing::ask(x, r)).fst).word, _, _, thing_)), ((Refl(), map_eq(λ(m: Memory) => m.world.thing(Lent::about(Lent::disk)), _, _, mem).trans(asked_thing(Lent::disk, o, r).trans(map_eq(λ(x: Thing) => (Thing::ask(x, r)).snd, _, _, thing_)))), ())))
     }
 
     theorem open_refuses({ own: Rights }, f: Frame(own), A: Areas(own, f, changing((LinuxCall::summary(LinuxCall::open)).wrote)), vs: Vals(LinuxCall::params(LinuxCall::open)), regs: Nat → Bits(64), o: World, x: View, reg: (l: Nat) → l < 15 → reg_words(x.gpr)(l) = regs(l), given: GivenInside(A, 0, LinuxCall::convention(LinuxCall::open), LinuxCall::params(LinuxCall::open), vs, entered(f, regs, Memory::mk(x.mem, o)))): NotAsked(own, f, LinuxCall::open, A, vs, x, o, (Gpr::rdx, 4096), BitVec::ofNat(len(vs.snd.fst))) {
@@ -747,7 +791,7 @@ namespace Native {
             have size': Bits::toNat(w.gpr.rdx) = n := map_eq(λ(g: Gprs) => Bits::toNat(g.rdx), _, _, at_call.gpr).trans(size);
             let reading := Linux::Reading(here = here, number = map_eq(λ(g: Gprs) => g.rax, _, _, at_call.gpr), file = map_eq(λ(g: Gprs) => g.rdi, _, _, at_call.gpr).trans(number_), size = size', mine = eq_subst_r(λ(p: Linear) => Rights::Writes(own, Range::mk(p, n)), rsi', mine));
             Asking::mk(reading.asks, reading.is, Refl(), Refl())
-        }, λ stand => stand.about(vs.snd.fst, large), λ stand _ => Standing::same(Refl(), stand), λ answer bytes a no => map_eq(λ(m: Bytewise) => m(a), _, _, laid(answer, bytes)).trans(overlay_outside(x.mem, x.gpr.rsi, n, bytes, a, λ in_ => no(first_own, Refl(), bytes_inside(Width::w8, _, _, _, xs, lies, a, eq_subst_l(λ(n: Nat) => Range::Has(Range::mk(x.gpr.rsi, n), a), as_bytes(n), in_))))), λ j no => (neither(_, _, no)).fst, (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), ()))))))))), Refl(), renamed(λ i => i, 8, [first_own]), AsTold::mk([Maybe::mk([first_own], Nil)], Refl(), first_back(8, le_of_leb(_, _, Refl()), le_of_leb(_, _, Refl()), Refl())), λ t word same_ mem => {
+        }, λ stand => stand.about(vs.snd.fst, large), λ stand _ => Standing::same(Refl(), stand), λ is_ => false_elim(one_memory(Lent::disk, Lent::memory, is_, Refl(), Refl())), λ answer bytes a no _ => map_eq(λ(m: Bytewise) => m(a), _, _, laid(answer, bytes)).trans(overlay_outside(x.mem, x.gpr.rsi, n, bytes, a, λ in_ => no(first_own, Refl(), bytes_inside(Width::w8, _, _, _, xs, lies, a, eq_subst_l(λ(n: Nat) => Range::Has(Range::mk(x.gpr.rsi, n), a), as_bytes(n), in_))))), λ j no => (neither(_, _, no)).fst, (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), ()))))))))), Refl(), renamed(λ i => i, 8, [first_own]), AsTold::mk([Maybe::mk([first_own], Nil)], Refl(), first_back(8, le_of_leb(_, _, Refl()), le_of_leb(_, _, Refl()), Refl())), λ t word same_ mem => {
             let bytes := ((Thing::ask(o.thing(About::disk), r)).fst).bytes;
             let bytes' := ((Thing::ask(vs.fst, r)).fst).bytes;
             have thing' := map_eq(λ(m: Memory) => m.world.thing(About::disk), _, _, mem).trans(asked_thing(Lent::disk, o, r).trans(map_eq(λ(x: Thing) => (Thing::ask(x, r)).snd, _, _, thing_)));
@@ -784,7 +828,7 @@ namespace Native {
         CallFacts::mk(λ w _ at_call here => {
             let closing := Linux::Closing(here = here, number = map_eq(λ(g: Gprs) => g.rax, _, _, at_call.gpr), file = map_eq(λ(g: Gprs) => g.rdi, _, _, at_call.gpr).trans(number));
             Asking::mk(closing.asks, closing.is, Refl(), Refl())
-        }, λ stand => stand.about(vs.snd.fst, large), λ stand _ => Standing::closes(vs.snd.fst, large, _, stand), λ _ _ _ _ => Refl(), λ j no => (neither(_, _, no)).fst, (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), ()))))))))))), Refl(), λ i => i, AsTold::mk(Nil, Refl(), means_first(_, le_of_leb(_, _, Refl()))), λ m word _ mem => (word.trans(map_eq(λ(x: Thing) => ((Thing::ask(x, r)).fst).word, _, _, thing_)), ((Refl(), map_eq(λ(m: Memory) => m.world.thing(Lent::about(Lent::disk)), _, _, mem).trans(asked_thing(Lent::disk, o, r).trans(map_eq(λ(x: Thing) => (Thing::ask(x, r)).snd, _, _, thing_)))), ())))
+        }, λ stand => stand.about(vs.snd.fst, large), λ stand _ => Standing::closes(vs.snd.fst, large, _, stand), λ is_ => false_elim(one_memory(Lent::disk, Lent::memory, is_, Refl(), Refl())), λ _ _ _ _ _ => Refl(), λ j no => (neither(_, _, no)).fst, (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), ()))))))))))), Refl(), λ i => i, AsTold::mk(Nil, Refl(), means_first(_, le_of_leb(_, _, Refl()))), λ m word _ mem => (word.trans(map_eq(λ(x: Thing) => ((Thing::ask(x, r)).fst).word, _, _, thing_)), ((Refl(), map_eq(λ(m: Memory) => m.world.thing(Lent::about(Lent::disk)), _, _, mem).trans(asked_thing(Lent::disk, o, r).trans(map_eq(λ(x: Thing) => (Thing::ask(x, r)).snd, _, _, thing_)))), ())))
     }
 
     theorem close_refuses({ own: Rights }, f: Frame(own), A: Areas(own, f, changing((LinuxCall::summary(LinuxCall::close)).wrote)), vs: Vals(LinuxCall::params(LinuxCall::close)), regs: Nat → Bits(64), o: World, x: View, reg: (l: Nat) → l < 15 → reg_words(x.gpr)(l) = regs(l), given: GivenInside(A, 0, LinuxCall::convention(LinuxCall::close), LinuxCall::params(LinuxCall::close), vs, entered(f, regs, Memory::mk(x.mem, o)))): NotAsked(own, f, LinuxCall::close, A, vs, x, o, (Gpr::rdi, 3), vs.snd.fst) {
@@ -792,13 +836,84 @@ namespace Native {
         NotAsked::mk(map_eq(λ(x: Bits(64)) => Some(x), _, _, number), large_or_not(3, _), Refl(), λ i => i, AsTold::mk(Nil, Refl(), means_first(_, le_of_leb(_, _, Refl()))), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), ()))))))))))), λ m word _ mem => (word, ((Refl(), map_eq(λ(m: Memory) => m.world.thing(Lent::about(Lent::disk)), _, _, mem).trans(given.fst.snd)), ())))
     }
 
-    theorem asked_serves(own: Rights, offers: Target::Offered(Target::usual, own.features), k: LinuxCall, start: Nat, all: List<BitVec(8)>, words: Nat, base: Linear, there: Rights::Holds(own, after_bytes(base, start), LinuxCall::bytes(k)), vs: Vals(LinuxCall::params(k))): Serves(own, alone_layout(Given::asks(k), start, all, true), words, base, after_bytes(base, start), Given::routine(Given::asks(k)), vs, LinuxCall::does(k)(vs)) {
-        match k generalizing (there, vs) {
+    // ## More memory
+    // A word in a register is what the program has.
+    theorem whole_word(x, v: BitVec(64), h: low_part(Width::w64, x) = v): x = v { h }
+
+    theorem new_later({ old, n: Nat }, room: old + n <= Space::most): 8 * old + 8 * n <= 8 * Space::most { by omega }
+
+    // What comes next is in the range where memory can come.
+    theorem next_inside(s: Space, start, size: BitVec(64), next: comes_next(s, start, size) = true, a: Linear, h: Range::Has(Range::mk(start, size.toNat()), a)): Range::Has(later_range, a) {
+        let first := both_true(_, _, next);
+        let more := both_true(_, _, first.snd);
+        let old := len(s.words);
+        let n := div(size.toNat(), 8);
+        have room: old + n <= Space::most := le_of_leb(_, _, more.snd);
+        have here: start = BitVec::add(later_start, BitVec::ofNat(8 * old)) := place_behind(start, old, same_sound(_, _, first.fst), old_bytes(room, Offsets::small_space));
+        Range::part(later_start, 8 * Space::most, 8 * old, 8 * n, new_later(room), a, eq_subst_r(λ(p: Linear) => Range::Has(Range::mk(p, 8 * n), a), here, eq_subst_r(λ(k: Nat) => Range::Has(Range::mk(start, k), a), same_sound(_, _, more.fst), h)))
+    }
+
+    // What the thread gained holds all of it.
+    theorem gained_there(o: World, start: BitVec(64), size: Nat, yes: beq((Thing::ask(o.thing(About::memory), Linux::Request::memory(start, size))).fst.word, start) = true, a: Linear, h: Range::Has(Range::mk(start, size), a)): Came_later(World::ask(o, About::memory, Linux::Request::memory(start, size)), a) {
+        have one_: Linux::gained(Linux::Request::memory(start, size), (Thing::ask(o.thing(About::memory), Linux::Request::memory(start, size))).fst.word) = [Range::mk(start, size)] := map_eq(λ(b: Bool) => if b { [Range::mk(start, size)] } else { Nil }, _, _, yes);
+        eq_subst_l(λ(rs: List<Range>) => List::any(rs ++ o.given, λ r => Linux::Fills::within(r.start, r.size, a)) = true, one_, Rights::or_left(_, _, leb_true(_, _, h)))
+    }
+
+    theorem more_facts({ own: Rights }, f: Frame(own), A: Areas(own, f, changing((LinuxCall::summary(LinuxCall::more)).wrote)), vs: Vals(LinuxCall::params(LinuxCall::more)), next: comes_next(vs.fst, vs.snd.fst, vs.snd.snd.fst) = true, regs: Nat → Bits(64), o: World, x: View, reg: (l: Nat) → l < 15 → reg_words(x.gpr)(l) = regs(l), given: GivenInside(A, 0, LinuxCall::convention(LinuxCall::more), LinuxCall::params(LinuxCall::more), vs, entered(f, regs, Memory::mk(x.mem, o)))): CallFacts(own, f, LinuxCall::more, A, vs, x, o, Linux::Service::more, Lent::memory) {
+        let s := vs.fst;
+        let start := vs.snd.fst;
+        let size := vs.snd.snd.fst;
+        let r := LinuxCall::request(LinuxCall::more)(vs);
+        have lies: SpaceLies(A.at_, s, Memory::mk(x.mem, o)) := given.fst.snd;
+        have rdi: x.gpr.rdi = start := reg(4, le_of_leb(_, _, Refl())).trans(whole_word(_, start, given.snd.fst));
+        have rsi: x.gpr.rsi = size := reg(3, le_of_leb(_, _, Refl())).trans(whole_word(_, size, given.snd.snd.fst));
+        // What Linux lays over the memory.
+        have laid: ((answer: Bits(64)) → (bytes: List<Byte>) → mem_after(Linux::Service::more, LinuxCall::more, x, answer, bytes) = (if beq(answer, start) { Linux::overlay(x.mem, start, size.toNat(), bytes) } else { x.mem })) := λ answer bytes => cong_args(λ(p, n: Bits(64)) => if beq(answer, p) { Linux::overlay(x.mem, p, Bits::toNat(n), bytes) } else { x.mem }, rdi, rsi);
+        CallFacts::mk(λ w _ at_call here => {
+            let set := at_call.gpr;
+            let asking := Linux::Growing(here = here, number = map_eq(λ(g: Gprs) => g.rax, _, _, set), start = map_eq(λ(g: Gprs) => g.rdi, _, _, set).trans(rdi), size = map_eq(λ(x: Bits(64)) => Bits::toNat(x), _, _, map_eq(λ(g: Gprs) => g.rsi, _, _, set).trans(rsi)), meant = ⟨map_eq(λ(g: Gprs) => g.rdx, _, _, set), ⟨map_eq(λ(g: Gprs) => g.r10, _, _, set), ⟨map_eq(λ(g: Gprs) => g.r8, _, _, set), map_eq(λ(g: Gprs) => g.r9, _, _, set)⟩⟩⟩);
+            Asking::mk(asking.asks, asking.is, Refl(), Refl())
+        }, λ _ => Refl(), λ stand _ => Standing::same(Refl(), stand), λ _ => lies.grows, λ answer bytes a _ no => map_eq(λ(m: Bytewise) => m(a), _, _, laid(answer, bytes)).trans(match beq(answer, start) {
+            true => laid_outside(x.mem, start, size.toNat(), bytes, a, λ in_ => no(Refl(), next_inside(s, start, size, next, a, in_))),
+            false => Refl()
+        }), λ j no => (neither(_, _, no)).fst, (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), ()))))))), Refl(), λ i => i, AsTold::mk(Nil, Refl(), means_first(_, le_of_leb(_, _, Refl()))), λ t word same_ mem => {
+            let a := (Thing::ask(o.thing(About::memory), r)).fst;
+            let a' := (Thing::ask(s.linux, r)).fst;
+            have thing_: o.thing(About::memory) = s.linux := lies.thing;
+            have answer: a = a' := map_eq(λ(x: Thing) => (Thing::ask(x, r)).fst, _, _, thing_);
+            have thing': t.mem.world.thing(About::memory) = (Thing::ask(s.linux, r)).snd := map_eq(λ(m: Memory) => m.world.thing(About::memory), _, _, mem).trans(map_eq(λ(x: Thing) => (Thing::ask(x, r)).snd, _, _, thing_));
+            have bytes_: t.mem.bytes = (if beq(a'.word, start) { Linux::overlay(x.mem, start, size.toNat(), a'.bytes) } else { x.mem }) := map_eq(λ(m: Memory) => m.bytes, _, _, mem).trans(laid(a.word, a.bytes).trans(map_eq(λ(a: Linux::Reply) => if beq(a.word, start) { Linux::overlay(x.mem, start, size.toNat(), a.bytes) } else { x.mem }, _, _, answer)));
+            have after_: SpaceLies(A.at_, after_answer(s, start, size, a', (Thing::ask(s.linux, r)).snd), t.mem) := grown_lies(A.at_, s, start, size, next, Memory::mk(x.mem, o), lies, a', _, t.mem, thing', bytes_, λ b had => eq_subst_l(λ(m: Memory) => Came_later(m.world, b), mem, Came_later::still(o, About::memory, r, b, had)), λ yes b in_ => eq_subst_l(λ(m: Memory) => Came_later(m.world, b), mem, gained_there(o, start, size.toNat(), map_eq(λ(a: Linux::Reply) => beq(a.word, start), _, _, answer).trans(yes), b, in_)));
+            (word.trans(map_eq(λ(a: Linux::Reply) => a.word, _, _, answer)), ((Refl(), after_), ()))
+        })
+    }
+
+    theorem done_serves(own: Rights, offers: Target::Offered(Target::usual, own.features), k: LinuxCall, start: Nat, all: List<BitVec(8)>, words: Nat, base: Linear, there: Rights::Holds(own, after_bytes(base, start), LinuxCall::bytes(k)), vs: Vals(LinuxCall::params(k)), right: LinuxCall::duty(k)(vs) = true): Serves(own, alone_layout(Given::asks(k), start, all, true), words, base, after_bytes(base, start), Given::routine(Given::asks(k)), vs, LinuxCall::done(k)(vs)) {
+        match k generalizing (there, vs, right) {
             LinuxCall::write(k) => call_serves(own, offers, LinuxCall::write(k), start, all, words, base, there, vs, Linux::Service::write, Sink::lent(k), λ f A regs o x reg given => write_facts(f, k, A, vs, regs, o, x, reg, given)),
             LinuxCall::receive => call_serves(own, offers, LinuxCall::receive, start, all, words, base, there, vs, Linux::Service::read, Lent::input, λ f A regs o x reg given => receive_facts(f, A, vs, regs, o, x, reg, given)),
             LinuxCall::open => serves_if_allowed(own, offers, LinuxCall::open, (Gpr::rdx, 4096), Refl(), Inr(Refl()), Refl(), Refl(), start, all, words, base, there, vs, Linux::Service::open, Lent::disk, BitVec::ofNat(len(vs.snd.fst)), λ may f A regs o x reg given => open_facts(f, A, vs, regs, o, x, reg, given, le_of_leb(4096, _, may)), λ f A regs o x reg given => open_refuses(f, A, vs, regs, o, x, reg, given)),
             LinuxCall::fetch => serves_if_allowed(own, offers, LinuxCall::fetch, (Gpr::rdi, 3), Refl(), Inl(Refl()), Refl(), Refl(), start, all, words, base, there, vs, Linux::Service::read, Lent::disk, vs.snd.fst, λ may f A regs o x reg given => fetch_facts(f, A, vs, regs, o, x, reg, given, le_of_leb(3, _, may)), λ f A regs o x reg given => fetch_refuses(f, A, vs, regs, o, x, reg, given)),
-            LinuxCall::close => serves_if_allowed(own, offers, LinuxCall::close, (Gpr::rdi, 3), Refl(), Inl(Refl()), Refl(), Refl(), start, all, words, base, there, vs, Linux::Service::close, Lent::disk, vs.snd.fst, λ may f A regs o x reg given => close_facts(f, A, vs, regs, o, x, reg, given, le_of_leb(3, _, may)), λ f A regs o x reg given => close_refuses(f, A, vs, regs, o, x, reg, given))
+            LinuxCall::close => serves_if_allowed(own, offers, LinuxCall::close, (Gpr::rdi, 3), Refl(), Inl(Refl()), Refl(), Refl(), start, all, words, base, there, vs, Linux::Service::close, Lent::disk, vs.snd.fst, λ may f A regs o x reg given => close_facts(f, A, vs, regs, o, x, reg, given, le_of_leb(3, _, may)), λ f A regs o x reg given => close_refuses(f, A, vs, regs, o, x, reg, given)),
+            LinuxCall::more => call_serves(own, offers, LinuxCall::more, start, all, words, base, there, vs, Linux::Service::more, Lent::memory, λ f A regs o x reg given => more_facts(f, A, vs, right, regs, o, x, reg, given))
         }
+    }
+
+    // A program that gets an answer was allowed to ask.
+    theorem did_right(k: LinuxCall, vs: Vals(LinuxCall::params(k)), r: Left(LinuxCall::ways(k)), does: LinuxCall::does(k)(vs) = Some(r)): Pair<LinuxCall::duty(k)(vs) = true, LinuxCall::done(k)(vs) = r> {
+        have by_test: (b: Bool) → LinuxCall::duty(k)(vs) = b → (match b {
+            true => Some(LinuxCall::done(k)(vs)),
+            false => None
+        }) = Some(r) → Pair<LinuxCall::duty(k)(vs) = true, LinuxCall::done(k)(vs) = r> := λ b => match b {
+            true => λ yes is_ => (yes, Option::some_inj(_, _, is_)),
+            false => λ _ no => Option::none_ne_some(r, no)(_)
+        };
+        by_test(_, Refl(), does)
+    }
+
+    // Every call does what `LinuxCall::does` says, if it says something.
+    theorem asked_serves(own: Rights, offers: Target::Offered(Target::usual, own.features), k: LinuxCall, start: Nat, all: List<BitVec(8)>, words: Nat, base: Linear, there: Rights::Holds(own, after_bytes(base, start), LinuxCall::bytes(k)), vs: Vals(LinuxCall::params(k)), r: Left(LinuxCall::ways(k)), does: LinuxCall::does(k)(vs) = Some(r)): Serves(own, alone_layout(Given::asks(k), start, all, true), words, base, after_bytes(base, start), Given::routine(Given::asks(k)), vs, r) {
+        let told := did_right(k, vs, r, does);
+        J(λ(r: Left(LinuxCall::ways(k))) _ => Serves(own, alone_layout(Given::asks(k), start, all, true), words, base, after_bytes(base, start), Given::routine(Given::asks(k)), vs, r), done_serves(own, offers, k, start, all, words, base, there, vs, told.fst), told.snd)
     }
 }

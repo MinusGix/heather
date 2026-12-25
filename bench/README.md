@@ -25,6 +25,8 @@ This takes about 15 minutes, since each program is timed at four places in memor
 | `scripts/race --gains` | what each rule of the optimizer promises, and what it brings, with the rule off and on. Written to [gains.md](results/gains.md), in about ten minutes |
 | `scripts/race --rounds 9 --ms 100 sum` | more patience |
 
+Some programs have a `time.hthr` beside them, with a theorem about how long they take at most, or how often they look at a byte: [find_byte](programs/find_byte/time.hthr), [automaton](programs/automaton/time.hthr), [count_words](programs/count_words/time.hthr). `scripts/test` checks them, and the race doesn't need them.
+
 It uses the compiler in [lib/native](../lib/native) and nothing else. C is here only to compare with.
 
 ## Reading the results
