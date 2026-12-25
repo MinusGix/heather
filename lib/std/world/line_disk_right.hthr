@@ -228,50 +228,23 @@ theorem Filling::one_call(
     rw(Filling::came);
     match Answer::of(a.word) {
         Answer::did(n) => if zero: n = 0 {
-            λ inside => {
-                have inside: used.toNat() <= page.len() := inside;
-                have inside': used.toNat() <= page'.len() := by omega;
-                have none: Linux::sent(raw.thing.answers) = b"" := by ground(sent, zero);
-                have all: page'.take(used.toNat()) = page.take(used.toNat()) ++ Linux::sent(raw.thing.answers) := {
-                    rw(before, none);
-                    append_nil(_).symm
-                };
-                ⟨inside', all⟩
-            }
+            by ground(Filling::Loses, Filling::Inside, Filling::Came, Filling::text, Filling::total, before, sent, zero, append_nil, length)
         } else {
             if fits: n <= most {
-                λ inside => {
+                {
                     have adds := sum(n, fits);
-                    have some: Linux::sent(raw.thing.answers) = Linux::in_buffer(a.bytes, n.toNat()) ++ Linux::sent(later.thing.answers) :=
-                        by ground(sent, zero);
-                    have inside': (used + n).toNat() <= page'.len() := by omega;
-                    have text: page'.take((used + n).toNat()) = page.take(used.toNat()) ++ Linux::in_buffer(a.bytes, n.toNat()) := {
-                        rw(adds);
-                        in_part_begins(page, used.toNat(), most.toNat(), n.toNat(), a.bytes, room, by omega)
-                    };
-                    have total: page'.take((used + n).toNat()) ++ Linux::sent(later.thing.answers) = page.take(used.toNat()) ++ Linux::sent(raw.thing.answers) := {
-                        rw(text, some);
-                        append_assoc(_, _, _)
-                    };
-                    have some: 0 < n.toNat() := by omega;
+                    have text := in_part_begins(page, used.toNat(), most.toNat(), n.toNat(), a.bytes, room, fits);
                     have long: 0 < page'.take((used + n).toNat()).len() := by omega;
-                    ⟨inside', Filling::some_came(long, Refl(), total)⟩
+                    have total: page'.take((used + n).toNat()) ++ Linux::sent(later.thing.answers) = page.take(used.toNat()) ++ Linux::sent(raw.thing.answers) :=
+                        by ground(adds, text, sent, zero, append_assoc);
+                    λ inside => ⟨(by omega: (used + n).toNat() <= page'.len()), Filling::some_came(long, Refl(), total)⟩
                 }
             } else {
                 λ _ => ()
             }
         },
-        Answer::interrupted => λ last more inside => {
-            have inside': used.toNat() <= page'.len() := by omega;
-            have same: Linux::sent(raw.thing.answers) = Linux::sent(later.thing.answers) := sent;
-            have total: page'.take(used.toNat()) ++ Linux::sent(later.thing.answers) = page.take(used.toNat()) ++ Linux::sent(raw.thing.answers) :=
-                by rw(before, same);
-            have total: Filling::mk(later, number, page', used).total() = Filling::mk(raw, number, page, used).total() :=
-                total;
-            have more := more(inside');
-            rw(total) in more;
-            more
-        },
+        Answer::interrupted =>
+            by ground(Filling::Loses, Filling::Inside, Filling::text, Filling::total, before, sent, length),
         Answer::failed(_) => λ _ => (),
     }
 }
@@ -350,27 +323,21 @@ theorem next_end_loses(file: Input<File<Filling>>):
             have next := next_loses(file, on, inside);
             rw(next_end_next(file));
             match Input::next(file) {
-                (None, after) =>
-                    ⟨next.right.left, by omega, λ _ => ⟨next.left, next.right.right⟩, λ no => false_elim(no(Refl()))⟩,
-                (Some(text), after) => match text {
-                    Err(_) => (),
-                    Ok(text) => {
-                        let ⟨on, inside, shows, total⟩ := next;
-                        if some: lines_end(text) != 0 {
-                            have low: lines_end(text).toNat() <= after.inner.raw.used.toNat() := {
-                                have inside := lines_end_finds(text).left;
-                                have short: text.len() <= after.inner.raw.used.toNat() := {
-                                    rw(shows, Filling::text);
-                                    by omega
-                                };
-                                by omega
-                            };
-                            ⟨inside, low, λ no => false_elim(some(no)), λ _ => ⟨on, total⟩⟩
-                        } else {
-                            rw(-total);
-                            later(on, inside)
-                        }
-                    },
+                (None, _) => by ground(NothingLost, next),
+                (Some(Err(_)), _) => (),
+                (Some(Ok(text)), after) => {
+                    have ends := lines_end_finds(text).left;
+                    let ⟨on, inside, shows, total⟩ := next;
+                    have short: text.len() <= after.inner.raw.used.toNat() := {
+                        rw(shows, Filling::text);
+                        by omega
+                    };
+                    if some: lines_end(text) != 0 {
+                        ⟨inside, by omega, λ no => by ground(some, no), λ _ => ⟨on, total⟩⟩
+                    } else {
+                        rw(-total);
+                        later(on, inside)
+                    }
                 },
             }
         },
@@ -411,38 +378,10 @@ theorem LineFile::piece_comes(
     let filling := file.file.inner.raw;
     let ⟨inside, low, all, some⟩ := found;
     if last: end = 0 {
-        let ⟨stopped, text⟩ := all(last);
-        if none: filling.used = 0 {
-            have is: LineFile::piece(file, end) = (None, file) := by ground(LineFile::piece, last, none);
-            rw(is);
-            rw(Filling::text, none) in text;
-            text.symm.trans(take_zero(_))
-        } else {
-            have is: LineFile::piece(file, end) = (Some(Ok(filling.text())), file) :=
-                by ground(LineFile::piece, Filling::text, last, none);
-            have rest: file.rest() = b"" := by ground(LineFile::rest, stopped);
-            have low: file.given.toNat() <= filling.used.toNat() := {
-                rw(fresh);
-                by omega
-            };
-            rw(is, -text);
-            ⟨⟨inside, low⟩, {
-                rw(rest);
-                append_nil(_).symm
-            }⟩
-        }
+        by ground(LineFile::Comes, LineFile::piece, LineFile::Good, LineFile::rest, Filling::text, all(last), fresh, last, inside, append_nil, take_zero)
     } else {
-        let ⟨on, total⟩ := some(last);
-        let after := file with { given = end };
-        have is: LineFile::piece(file, end) = (Some(Ok(filling.page.take(end.toNat()))), after) :=
-            by ground(LineFile::piece, last);
-        have rest: after.rest() = filling.page.window(end.toNat(), filling.used.toNat()) ++ Linux::sent(filling.raw.thing.answers) :=
-            by ground(LineFile::rest, on);
-        rw(is, -total);
-        ⟨⟨inside, low⟩, {
-            rw(rest, Filling::total, Filling::text, -take_window(filling.page, end.toNat(), filling.used.toNat(), low));
-            append_assoc(_, _, _)
-        }⟩
+        have two := take_window(filling.page, end.toNat(), filling.used.toNat(), low);
+        by ground(LineFile::Comes, LineFile::piece, LineFile::Good, LineFile::rest, Filling::total, Filling::text, some(last), last, inside, low, append_assoc, two)
     }
 }
 
@@ -453,25 +392,12 @@ theorem LineFile::more_comes(
     let ⟨inside, low⟩ := good;
     let filling := file.file.inner.raw;
     let kept := LineFile::keep_rest(file);
-    have moved := to_front_is(filling.page, file.given, filling.used, low, inside);
-    have inside: kept.file.inner.raw.Inside() := {
-        have small: (filling.used - file.given).toNat() <= filling.used.toNat() := by omega;
-        have length := moved.left;
-        have fits: (filling.used - file.given).toNat() <= to_front(filling.page, file.given, filling.used).len() :=
-            by omega;
-        fits
-    };
-    have rest: file.rest() = kept.file.inner.raw.total() := {
-        have behind: file.rest() = filling.page.window(file.given.toNat(), filling.used.toNat()) ++ Linux::sent(filling.raw.thing.answers) :=
-            by ground(LineFile::rest, on);
-        behind.trans(cong(λ(t: Text) => t ++ Linux::sent(filling.raw.thing.answers), _, _, moved.right.symm))
-    };
-    have next: LineFile::next(file) = match next_end(kept.file) {
-        (Ok(end), after) => LineFile::piece(kept with { file = after }, end),
-        (Err(why), after) => (Some(Err(why)), kept with { file = after }),
-    } := by ground(LineFile::next, on);
+    have ⟨length, moved⟩ := to_front_is(filling.page, file.given, filling.used, low, inside);
+    have inside: kept.file.inner.raw.Inside() := by ground(LineFile::keep_rest, Filling::Inside, length, inside);
+    have rest: file.rest() = kept.file.inner.raw.total() :=
+        by ground(LineFile::rest, LineFile::keep_rest, Filling::total, Filling::text, on, moved);
     have finds := next_end_loses(kept.file, on, inside);
-    rw(rest, next);
+    rw(rest, LineFile::next, on);
     match next_end(kept.file) {
         (Ok(end), after) => LineFile::piece_comes(kept with { file = after }, Refl(), end, _, finds),
         (Err(_), _) => (),
