@@ -30,6 +30,15 @@ impl DefaultArg {
     pub fn none(name: &str) -> Self { Self { name: name.into(), value: None, tactic: None } }
 }
 
+impl Arena {
+    /// What a default is after these arguments, without the function around it
+    /// that has checked its type.
+    pub(super) fn default_after(&mut self, default: E, before: &[E]) -> Result<E> {
+        let value = self.apply(default, before)?;
+        self.beta(value)
+    }
+}
+
 impl Elab<'_, '_> {
     // Force K1 to check even conversions deferred by Refl().
     pub(super) fn close_default(&mut self, ty: E, value: E) -> Result<E> {
