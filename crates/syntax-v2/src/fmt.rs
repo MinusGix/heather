@@ -1058,6 +1058,7 @@ pub fn format_by(source: &str, rules: &Rules) -> Result<String, Error> {
             spread(source, tokens, &mut layout, rules);
             if next::open_more(&ast, source, rules, &mut layout) { continue }
             let Some(limit) = rules.tails else { break };
+            if next::place_defines(&ast, source, &mut layout) { continue }
             at = indentation(tokens, &layout, rules);
             let flat = flat(&layout);
             let lengths = next::Lengths { flat: &flat, at: &at, limit };

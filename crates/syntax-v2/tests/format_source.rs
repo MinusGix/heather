@@ -432,7 +432,11 @@ fn the_layout() {
     assert_eq!(all(&format!("struct S {{ one: {chain} }}")), format!("struct S {{\n{}}}\n", parts("one: ", 1, ",")));
     assert_eq!(all(&format!("fn f(one: {chain}) → T {{ x }}")), format!("fn f(\n{}) → T {{\n    x\n}}\n", parts("one: ", 1, ",")));
     assert_eq!(all(&format!("fn f(a: ℕ) → Sort {{ {chain} }}")), format!("fn f(a: ℕ) → Sort {{\n{}}}\n", parts("", 1, "")));
-    assert_eq!(all(&format!("fn f(a: ℕ) → T {{ have so: {chain} := g(a); x }}")), format!("fn f(a: ℕ) → T {{\n{}    x\n}}\n", parts("have so: ", 1, " := g(a);")));
+    assert_eq!(all(&format!("fn f(a: ℕ) → T {{ have so: {chain} := g(a); x }}")), format!("fn f(a: ℕ) → T {{\n{}    x\n}}\n", parts("have so: ", 1, "\n    := g(a);")));
+    // The `:=` stays there while the statement has several lines, and goes back up when it is one.
+    assert_eq!(all("fn f(a: ℕ) → T {\n    have so: P(a)\n        → Q(a)\n    := match a {\n        0 => p,\n        _ => q,\n    };\n    x\n}\n"), "fn f(a: ℕ) → T {\n    have so: P(a)\n        → Q(a)\n    := match a {\n        0 => p,\n        _ => q,\n    };\n    x\n}\n");
+    assert_eq!(all("fn f(a: ℕ) → T {\n    have so: P(\n        a,\n    ) := g(a);\n    x\n}\n"), "fn f(a: ℕ) → T {\n    have so: P(\n        a,\n    ) := g(a);\n    x\n}\n");
+    assert_eq!(all("fn f(a: ℕ) → T {\n    have so: P(a)\n    := g(a);\n    x\n}\n"), "fn f(a: ℕ) → T {\n    have so: P(a) := g(a);\n    x\n}\n");
     // Not in the brackets of a call, and `=` binds looser than `×`.
     let call = format!("g({chain}, a, a, a, a, a, a, a, a, a, a, a, a, a, a, a, a)");
     assert_eq!(all(&format!("fn f(a: ℕ) → Sort {{ {call} }}")), format!("fn f(a: ℕ) → Sort {{\n    {call}\n}}\n"));

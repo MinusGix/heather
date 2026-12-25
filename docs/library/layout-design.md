@@ -67,6 +67,17 @@ thin: (cs: Table<Line>)
     → LooseIs(D, outs, us, InLine(outs, us, cs, old), w, s.thin(cs)(w)),
 ```
 
+After a step's statement of several lines, `:=` begins a line, as `{` does after a claim. So the proof is no further in than any other ([steps.hthr](../../lib/std/memory/store/steps.hthr)):
+
+```heather
+have parts: ¬(r.home(i + 1, inside) = 0)
+    ∧ r.home(i + 1, inside) <= i + 1
+:= match r.goes_back_or_not(i, inside) {
+    Inl(yes) => yes.right,
+    Inr(no) => false_elim(clash(Eq::trans(no.left, back))),
+};
+```
+
 Not between the brackets of a call. The signs are `→`, `↔`, `∨`, `||`, `∧`, `&&` and `×`. If an author breaks a chain of them at one place, it breaks at each, with the sign in front.
 
 ## Bodies

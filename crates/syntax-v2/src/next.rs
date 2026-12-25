@@ -544,12 +544,34 @@ pub(crate) fn break_statements(ast: &Ast<'_>, source: &str, layout: &mut [Layout
     !changed.is_empty()
 }
 
+/// After a statement with several lines, the `:=` of a step begins a line, as the `{` of a declaration does after its
+/// claim. So what follows isn't further in than below any other step. True if something changed.
+pub(crate) fn place_defines(ast: &Ast<'_>, source: &str, layout: &mut [Layout]) -> bool {
+    let places = Places { tokens: &ast.tokens };
+    let mut changed = false;
+    for s in &ast.stmts {
+        let Stmt::Bind { ty: Some(ty), value, .. } = &s.kind else { continue };
+        let (start, value) = (places.at(s.span.start), places.at(ast[*value].span.start));
+        let (from, to) = places.of(ast[*ty].span);
+        let define = value.wrapping_sub(1);
+        if from <= start || to != define || ast.tokens[define].kind != Define || layout[start].lines == 0 { continue }
+        let line = (start..define).rev().find(|&i| layout[i].lines > 0).unwrap();
+        // `) := x` stands where the step begins already.
+        let below = line > start && !fmt::closes(ast.tokens[line].kind);
+        if if below { layout[define].lines > 0 && layout[define].steps == layout[start].steps } else { layout[define].lines == 0 } { continue }
+        if !below && source[ast.tokens[define-1].span.end as usize..ast.tokens[define].span.start as usize].contains("//") { continue }
+        if below { begin(layout, define, layout[start].steps); } else { (layout[define].lines, layout[define].steps) = (0, 0); }
+        changed = true;
+    }
+    changed
+}
+
 /// Go on below the `:=` of a step or the `=>` of an arm if its line is too long.
 pub(crate) fn break_tails(ast: &Ast<'_>, layout: &mut [Layout], lengths: &Lengths<'_>) -> bool {
     let mut changed = false;
     for (start, first, end) in tails(ast, layout) {
-        // Only for what is one line, and has no block that could be opened.
-        if line_end(layout, start, end - 1) != end - 1 || !lengths.long(start, end) { continue }
+        // Only for what is one line, and has no block that could be opened. A `:=` that begins its line isn't left alone.
+        if start + 1 == first || line_end(layout, start, end - 1) != end - 1 || !lengths.long(start, end) { continue }
         begin(layout, first, layout[start].steps + 1);
         changed = true;
     }

@@ -309,23 +309,26 @@ theorem is_true_dec_yes(b: Bool): (p: Bool::IsTrue(b)) → Bool::is_true_dec(b) 
     }
 }
 
-theorem Bool::and_true_iff(a, b: Bool): Iff::<Bool::and(a, b) == true, And::<a == true, b == true>> {
+theorem Bool::and_true_parts(a, b: Bool): (Bool::and(a, b) == true) → And::<a == true, b == true> {
     match a {
-        true => Iff::mk(λ e => And::mk(Refl(), e), λ h => h.right),
-        false => Iff::mk(λ e => impossible_ft(e), λ h => impossible_ft(h.left)),
+        true => λ h => And::mk(Refl(), h),
+        false => λ h => impossible_ft(h),
     }
 }
 
-theorem Bool::and_true_split(a, b: Bool, h: Bool::and(a, b) == true): And::<a == true, b == true> {
-    Bool::and_true_iff(a, b).mp(h)
-}
-
-theorem Bool::and_true_parts(a, b: Bool): (Bool::and(a, b) == true) → And::<a == true, b == true> {
-    Bool::and_true_iff(a, b).mp
-}
-
 theorem Bool::and_true_of(a, b: Bool): (a == true) → (b == true) → Bool::and(a, b) == true {
-    λ p q => Bool::and_true_iff(a, b).mpr(And::mk(p, q))
+    match a {
+        true => λ p q => q,
+        false => λ p q => impossible_ft(p),
+    }
+}
+
+theorem Bool::and_true_iff(a, b: Bool): Iff::<Bool::and(a, b) == true, And::<a == true, b == true>> {
+    Iff::mk(Bool::and_true_parts(a, b), λ h => Bool::and_true_of(a, b)(h.left, h.right))
+}
+
+theorem Bool::and_true_split(a, b: Bool, h: Bool::and(a, b) == true): And::<a == true, b == true> {
+    Bool::and_true_parts(a, b)(h)
 }
 
 theorem Bool::and_false_iff(a, b: Bool): Iff::<Bool::and(a, b) == false, Or::<a == false, b == false>> {
