@@ -150,6 +150,17 @@ fn newest_local_and_global_backtracking() {
     .unwrap();
 }
 
+/// The type of pairs is a part of the kernel, and its parts are smaller than it, too.
+#[test]
+fn instances_for_pairs() {
+    run("inductive D(A: Sort) { Mk(x: A) }
+        fn get(implicit A: Sort, inst d: D(A)) -> A { match d { Mk(x) => x } }
+        inst fn number() -> D(Nat) { Mk(9) }
+        inst fn both(implicit A: Sort, implicit B: Sort, inst c: D(A), inst d: D(B)) -> D(Sigma(|_: A| B)) { Mk((get(), get())) }
+        fn three -> Sigma(|_: Nat| Sigma(|_: Nat| Nat)) { get() }
+        theorem finds: three == (9, (9, 9)) = Refl();").unwrap();
+}
+
 /// The parts of `P -> Q` are smaller than it, so an instance can need theirs.
 #[test]
 fn instances_for_function_types() {

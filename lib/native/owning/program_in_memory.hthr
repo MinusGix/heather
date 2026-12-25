@@ -9,6 +9,57 @@ namespace Native {
         namespace InHeap {
             fn heap_parts → List<Part> { [part(heap_mark::native), part(heap_take::native), part(heap_give::native), part(heap_run::native), part(heap_take_run::native), part(heap_give_run::native), part(room_take::native), part(room_give::native), part(fixed_block_take::native), part(fixed_block_give::native), part(fixed_word::native), part(fixed_set_word::native), part(new_heap::native), part(fixed_new::native)] }
 
+            fn parts_8 → List<Part> { [part(fixed_take_8::native), part(fixed_give_8::native), part(fixed_read_8::native), part(fixed_write_8::native)] }
+
+            fn parts_16 → List<Part> { [part(fixed_take_16::native), part(fixed_give_16::native), part(fixed_read_16::native), part(fixed_write_16::native)] }
+
+            fn parts_32 → List<Part> { [part(fixed_take_32::native), part(fixed_give_32::native), part(fixed_read_32::native), part(fixed_write_32::native)] }
+
+            fn item_parts(u: Uses) → List<Part> { append(on_side(u.use8, parts_8, Nil), append(on_side(u.use16, parts_16, Nil), on_side(u.use32, parts_32, Nil))) }
+
+            // The heap for blocks of these widths.
+            fn heap_for(u: Uses) → List<Part> { append(heap_parts, item_parts(u)) }
+
+            // # Which widths its blocks have
+            fn same_width(a, b: Width) → Bool { same(bits(a), bits(b)) }
+
+            fn block_width(o: Native::Op) → Option<Width> {
+                match o {
+                    owning(o) => match o {
+                        take_block(w) => Some(w),
+                        write_block(w) => Some(w),
+                        read_block(w) => Some(w),
+                        size_of_block(w) => Some(w),
+                        _ => None
+                    },
+                    _ => None
+                }
+            }
+
+            fn code_uses(w: Width, outs: Ways(), ts: Scope(), c: Code(outs, ts)) → Bool {
+                match c {
+                    jump(_, _, _, _, _) => false,
+                    set(_, _, o, _, _) with (rest) => Bool::or(match block_width(o) {
+                        None => false,
+                        Some(v) => same_width(v, w)
+                    }, rest),
+                    branch(_, _, _, _, _) with (yes, no) => Bool::or(yes, no),
+                    block(_, _, _, _, _) with (first, then) => Bool::or(first, then),
+                    repeat(_, _, _, _, _) with (body) => body,
+                    call(_, _, _, _, _) => false
+                }
+            }
+
+            fn some_use(w: Width, olds: List<Part>) → Bool {
+                match olds {
+                    Nil => false,
+                    Cons(x, _) with (rest) => Bool::or(code_uses(w, x.f.ways, Table::of_list(x.f.params), x.code), rest)
+                }
+            }
+
+            // Only a proposal, as the plans are.
+            fn uses_of(olds: List<Part>) → Uses { Uses::mk(some_use(Width::w8, olds), some_use(Width::w16, olds), some_use(Width::w32, olds)) }
+
             // # Which routine needs a heap
             // Which of the parameters are blocks that the routine gets for good: it changes them, or hands them on. The others it only
             // reads. `n` is the number of the first one.
@@ -76,7 +127,9 @@ namespace Native {
                 // Whether it takes the arguments of the command line.
                 args: Bool,
                 // How many pages of 4096 bytes there are.
-                pages: u64
+                pages: u64,
+                // The widths of its blocks, beside `u64`.
+                uses: Uses
             }
 
             fn start_code(m: Main_there) → Option<Code((start_is(m.name, m.args, m.ks)).ways, Table::of_list((start_is(m.name, m.args, m.ks)).params))> { typed(start_raw(m.pages, m.main, m.args, m.ks, m.at_))((start_is(m.name, m.args, m.ks)).ways, Table::of_list((start_is(m.name, m.args, m.ks)).params)) }
@@ -84,11 +137,11 @@ namespace Native {
             fn start_part(m: Main_there) → Option<Part> { Option::bind(start_code(m), |c| Some(Part::mk(start_is(m.name, m.args, m.ks), c))) }
 
             // The new program: where it starts, the heap, and each old routine, with a heap where it needs one.
-            fn memory_parts(m: Main_there, G: Plans(), olds: List<Part>) → List<Part> { with_heap_parts(fixed_code, G, with_it(start_part(m), heap_parts), olds) }
+            fn memory_parts(m: Main_there, G: Plans(), olds: List<Part>) → List<Part> { with_heap_parts(fixed_code_of(m.uses), G, with_it(start_part(m), heap_for(m.uses)), olds) }
 
             // **The test.** Each line is worked out, so its proof is `Refl()`.
             struct Passes(m: Main_there, G: Plans(), olds: List<Part>) {
-                parts: fits(fixed_code, G, with_it(start_part(m), heap_parts), olds) == true,
+                parts: fits(fixed_code_of(m.uses), G, with_it(start_part(m), heap_for(m.uses)), olds) == true,
                 start: Option::is_some(start_code(m)) == true,
                 errors: nth(m.ks, m.at_) == Some(Lent::errors),
                 plan: G(m.main) == Some(Nil),
@@ -105,13 +158,47 @@ namespace Native {
             fn Room_short(m: Main_there, olds: List<Part>, v: Vals(args_types(m.args, m.ks))) → Sort { Too_little(program_of(olds), m.main, m.args, m.ks, m.pages, v) }
 
             // Each part of the heap is there.
-            theorem heap_part(m: Main_there, G: Plans(), olds: List<Part>, own: own_names(memory_parts(m, G, olds)) == true, x: Part, i: Nat, there: nth(heap_parts, i) == Some(x)): program_of(memory_parts(m, G, olds))(x.f) == Some(x.code) {
-                let more = with_it(start_part(m), heap_parts);
+            theorem part_there(m: Main_there, G: Plans(), olds: List<Part>, own: own_names(memory_parts(m, G, olds)) == true, x: Part, h: Is_in(heap_for(m.uses), x)): program_of(memory_parts(m, G, olds))(x.f) == Some(x.code) {
+                let more = with_it(start_part(m), heap_for(m.uses));
                 have in_: Is_in(more, x) = match start_part(m) {
-                    None => ⟨i, there⟩,
-                    Some(_) => ⟨Succ(i), there⟩
+                    None => h,
+                    Some(_) => ⟨Succ(h.witness), h.proof⟩
                 };
-                code_found(memory_parts(m, G, olds), x, own, in_first(more, new_parts(fixed_code, G, olds), x, in_))
+                code_found(memory_parts(m, G, olds), x, own, in_first(more, new_parts(fixed_code_of(m.uses), G, olds), x, in_))
+            }
+
+            theorem heap_part(m: Main_there, G: Plans(), olds: List<Part>, own: own_names(memory_parts(m, G, olds)) == true, x: Part, i: Nat, there: nth(heap_parts, i) == Some(x)): program_of(memory_parts(m, G, olds))(x.f) == Some(x.code) { part_there(m, G, olds, own, x, in_first(heap_parts, item_parts(m.uses), x, ⟨i, there⟩)) }
+
+            // And those for each width that is used.
+            fn items_are_there(m: Main_there, G: Plans(), olds: List<Part>, own: own_names(memory_parts(m, G, olds)) == true) → Has_items(m.uses, program_of(memory_parts(m, G, olds))) {
+                let q = program_of(memory_parts(m, G, olds));
+                let u = m.uses;
+                let a = on_side(u.use8, parts_8, Nil);
+                let b = on_side(u.use16, parts_16, Nil);
+                let c = on_side(u.use32, parts_32, Nil);
+                let there = |x: Part, h: Is_in(item_parts(u), x)| part_there(m, G, olds, own, x, in_second(heap_parts, item_parts(u), x, h));
+                have has8: (b: Bool) → u.use8 == b → If_used(b, Has_items_8(q)) = |used| match used {
+                    false => |_| (),
+                    true => |is| {
+                        let one = |x: Part, i: Nat, h: nth(parts_8, i) == Some(x)| there(x, in_first(a, append(b, c), x, carry(|used: Bool| Is_in(on_side(used, parts_8, Nil), x), _, _, is.symm, ⟨i, h⟩)));
+                        Has_items_8::mk(one(part(fixed_take_8::native), 0, Refl()), one(part(fixed_give_8::native), 1, Refl()), one(part(fixed_read_8::native), 2, Refl()), one(part(fixed_write_8::native), 3, Refl()))
+                    }
+                };
+                have has16: (b: Bool) → u.use16 == b → If_used(b, Has_items_16(q)) = |used| match used {
+                    false => |_| (),
+                    true => |is| {
+                        let one = |x: Part, i: Nat, h: nth(parts_16, i) == Some(x)| there(x, in_second(a, append(b, c), x, in_first(b, c, x, carry(|used: Bool| Is_in(on_side(used, parts_16, Nil), x), _, _, is.symm, ⟨i, h⟩))));
+                        Has_items_16::mk(one(part(fixed_take_16::native), 0, Refl()), one(part(fixed_give_16::native), 1, Refl()), one(part(fixed_read_16::native), 2, Refl()), one(part(fixed_write_16::native), 3, Refl()))
+                    }
+                };
+                have has32: (b: Bool) → u.use32 == b → If_used(b, Has_items_32(q)) = |used| match used {
+                    false => |_| (),
+                    true => |is| {
+                        let one = |x: Part, i: Nat, h: nth(parts_32, i) == Some(x)| there(x, in_second(a, append(b, c), x, in_second(b, c, x, carry(|used: Bool| Is_in(on_side(used, parts_32, Nil), x), _, _, is.symm, ⟨i, h⟩))));
+                        Has_items_32::mk(one(part(fixed_take_32::native), 0, Refl()), one(part(fixed_give_32::native), 1, Refl()), one(part(fixed_read_32::native), 2, Refl()), one(part(fixed_write_32::native), 3, Refl()))
+                    }
+                };
+                Has_items::mk(has8(u.use8, Refl()), has16(u.use16, Refl()), has32(u.use32, Refl()))
             }
 
             theorem heap_is_there(m: Main_there, G: Plans(), olds: List<Part>, own: own_names(memory_parts(m, G, olds)) == true): Has_heap(program_of(memory_parts(m, G, olds))) {
@@ -121,29 +208,29 @@ namespace Native {
 
             theorem start_found(m: Main_there, G: Plans(), olds: List<Part>, own: own_names(memory_parts(m, G, olds)) == true, c: Code((start_is(m.name, m.args, m.ks)).ways, Table::of_list((start_is(m.name, m.args, m.ks)).params)), is: start_code(m) == Some(c)): program_of(memory_parts(m, G, olds))(start_is(m.name, m.args, m.ks)) == Some(c) {
                 let x = Part::mk(start_is(m.name, m.args, m.ks), c);
-                let more = with_it(start_part(m), heap_parts);
+                let more = with_it(start_part(m), heap_for(m.uses));
                 have first: start_part(m) == Some(x) = mapped(|o: Option<Code((start_is(m.name, m.args, m.ks)).ways, Table::of_list((start_is(m.name, m.args, m.ks)).params))>| Option::bind(o, |c| Some(Part::mk(start_is(m.name, m.args, m.ks), c))), is);
-                have in_: Is_in(more, x) = carry(|o: Option<Part>| Is_in(with_it(o, heap_parts), x), _, _, first.symm, ⟨0, Refl()⟩);
-                code_found(memory_parts(m, G, olds), x, own, in_first(more, new_parts(fixed_code, G, olds), x, in_))
+                have in_: Is_in(more, x) = carry(|o: Option<Part>| Is_in(with_it(o, heap_for(m.uses)), x), _, _, first.symm, ⟨0, Refl()⟩);
+                code_found(memory_parts(m, G, olds), x, own, in_first(more, new_parts(fixed_code_of(m.uses), G, olds), x, in_))
             }
 
             theorem pages_fit(count: u64, mem: List<u64>, long: len(mem) == 512 * BitVec::toNat(count), some: 1 <= BitVec::toNat(count), few: BitVec::toNat(count) <= pow(2, 32)): Region(count) ∧ BitVec::toNat(count) <= pow(2, 53) ∧ len(mem) < pow(2, 64) ∧ 512 * BitVec::toNat(count) <= len(mem) { ⟨Region::mk(some, by omega), by omega, by omega, by omega⟩ }
 
             theorem runs_in_memory(m: Main_there, G: Plans(), olds: List<Part>, t: Passes(m, G, olds), mem: List<u64>, long: len(mem) == 512 * BitVec::toNat(m.pages), some: 1 <= BitVec::toNat(m.pages), few: BitVec::toNat(m.pages) <= pow(2, 32), v: Vals(args_types(m.args, m.ks)), x: Left([back_types(true, m.ks)]), ran: Returns(program_of(olds))(main_is(m.main, m.args, m.ks), v, x)): Exists<Vals(back_types(true, m.ks))>(|r| Pair<Returns(program_of(memory_parts(m, G, olds)))(start_is(m.name, m.args, m.ks), (mem, v), Inl(r)), Ends_so(m, x, r, Room_short(m, olds, v))>) {
                 let q = program_of(memory_parts(m, G, olds));
-                let step_ = step_of_parts(fixed_code, G, with_it(start_part(m), heap_parts), olds, t.parts, t.names);
-                let own = (and_both(own_names(memory_parts(m, G, olds)), _, (and_both(all_new(fixed_code, G, olds), _, t.parts)).snd)).fst;
+                let step_ = step_of_parts(fixed_code_of(m.uses), G, with_it(start_part(m), heap_for(m.uses)), olds, t.parts, t.names);
+                let own = (and_both(own_names(memory_parts(m, G, olds)), _, (and_both(all_new(fixed_code_of(m.uses), G, olds), _, t.parts)).snd)).fst;
                 let fit = pages_fit(m.pages, mem, long, some, few);
                 let heap = heap_is_there(m, G, olds, own);
                 let new_ = link(fixed_new::native, q, heap_part(m, G, olds, own, part(fixed_new::native), 13, Refl()), (link(new_heap::native, q, heap_part(m, G, olds, own, part(new_heap::native), 12, Refl()), ()), ()));
                 // Its last words are as they were.
                 have last_words: (e: Lent::Val(Lent::errors)) → Returns(q)(Errors::out_of_memory::native.routine, (e, ()), Inl((71, (((Errors::out_of_memory(Errors::mk(e))).snd).thing, ())))) = |e| {
                     let old = runs(Errors::out_of_memory::native, program_of(olds), t.last_words)(Errors::mk(e), ((), ()));
-                    (same_there(fixed_code, program_of(olds), q, G, step_, old.witness)).same_(Errors::out_of_memory::native.routine, t.stays, Refl(), _, _, old.proof)
+                    (same_there(fixed_code_of(m.uses), program_of(olds), q, G, step_, old.witness)).same_(Errors::out_of_memory::native.routine, t.stays, Refl(), _, _, old.proof)
                 };
                 have by_code: (o: Option<Code((start_is(m.name, m.args, m.ks)).ways, Table::of_list((start_is(m.name, m.args, m.ks)).params))>) → start_code(m) == o → Exists<Vals(back_types(true, m.ks))>(|r| Pair<Returns(q)(start_is(m.name, m.args, m.ks), (mem, v), Inl(r)), Ends_so(m, x, r, Room_short(m, olds, v))>) = |o| match o {
                     None => |no| impossible_tf((mapped(|o: Option<Code((start_is(m.name, m.args, m.ks)).ways, Table::of_list((start_is(m.name, m.args, m.ks)).params))>| Option::is_some(o), no)).symm.trans(t.start)),
-                    Some(c) => |is| start_right(program_of(olds), q, G, step_, m.pages, m.main, m.name, m.args, m.ks, m.at_, Starts::mk(t.errors, heap, new_, last_words, c, is, start_found(m, G, olds, own, c, is)), t.plan, mem, fit.right.right.right, fit.left, fit.right.left, fit.right.right.left, v, x, ran)
+                    Some(c) => |is| start_right(m.uses, program_of(olds), q, G, step_, m.pages, m.main, m.name, m.args, m.ks, m.at_, Starts::mk(t.errors, heap, items_are_there(m, G, olds, own), new_, last_words, c, is, start_found(m, G, olds, own, c, is)), t.plan, mem, fit.right.right.right, fit.left, fit.right.left, fit.right.right.left, v, x, ran)
                 };
                 by_code(start_code(m), Refl())
             }
@@ -160,13 +247,13 @@ namespace Native {
                 some: 1 <= BitVec::toNat(m.pages),
                 few: BitVec::toNat(m.pages) <= pow(2, 32),
                 main: List<Text> → World → Vals(back_types(true, m.ks)),
-                ran: (texts: List<Text>) → (o: World) → (from: u64) → (stack: List<u8>) → len(stack) < pow(2, 64) → (m.args == true → arguments(from, stack) == texts) → Returns(program_of(olds))(main_is(m.main, m.args, m.ks), args_given(m.args, m.ks, from, stack, o), Inl(main(texts, o)))
+                ran: (texts: List<Text>) → (o: World) → (from: u64) → (stack: List<u8>) → len(stack) < pow(2, 64) → (m.args == true → Arguments::words(from, stack) == texts) → Returns(program_of(olds))(main_is(m.main, m.args, m.ks), args_given(m.args, m.ks, from, stack, o), Inl(main(texts, o)))
             }
 
             // What the new program returns for this stack.
             fn New_returns(m: Main_there, G: Plans(), olds: List<Part>, k: Nat, x: Vals(back_types(true, m.ks)), o: World, from: u64, stack: List<u8>, r: Vals(back_types(true, m.ks))) → Sort { Pair<Returns(program_of(memory_parts(m, G, olds)))(start_is(m.name, m.args, m.ks), (replicate(Succ(k), 0), args_given(m.args, m.ks, from, stack, o)), Inl(r)), Ends_so(m, Inl(x), r, Room_short(m, olds, args_given(m.args, m.ks, from, stack, o)))> }
 
-            theorem runs_with_zeros({ m: Main_there }, { G: Plans() }, { olds: List<Part> }, { k: Nat }, h: Old_main(m, G, olds, k), texts: List<Text>, o: World, from: u64, stack: List<u8>, low: len(stack) < pow(2, 64), has_: m.args == true → arguments(from, stack) == texts): Exists<Vals(back_types(true, m.ks))>(New_returns(m, G, olds, k, h.main(texts, o), o, from, stack)) { runs_in_memory(m, G, olds, h.passes, replicate(Succ(k), 0), (len_replicate(Succ(k), (0: u64))).trans(h.room), h.some, h.few, args_given(m.args, m.ks, from, stack, o), Inl(h.main(texts, o)), h.ran(texts, o, from, stack, low, has_)) }
+            theorem runs_with_zeros({ m: Main_there }, { G: Plans() }, { olds: List<Part> }, { k: Nat }, h: Old_main(m, G, olds, k), texts: List<Text>, o: World, from: u64, stack: List<u8>, low: len(stack) < pow(2, 64), has_: m.args == true → Arguments::words(from, stack) == texts): Exists<Vals(back_types(true, m.ks))>(New_returns(m, G, olds, k, h.main(texts, o), o, from, stack)) { runs_in_memory(m, G, olds, h.passes, replicate(Succ(k), 0), (len_replicate(Succ(k), (0: u64))).trans(h.room), h.some, h.few, args_given(m.args, m.ks, from, stack, o), Inl(h.main(texts, o)), h.ran(texts, o, from, stack, low, has_)) }
 
             // **Whatever Linux puts into memory, the program returns what `main` does, or it ends early.** With `args`, whether it runs out may
             // depend on more of the stack than the texts, as far as anybody has proved. So this says only that there is such a result.
@@ -178,7 +265,7 @@ namespace Native {
             }
 
             theorem start_there(m: Main_there, G: Plans(), olds: List<Part>, t: Passes(m, G, olds)): IsPart(memory_parts(m, G, olds), start_is(m.name, m.args, m.ks)) {
-                let own = (and_both(own_names(memory_parts(m, G, olds)), _, (and_both(all_new(fixed_code, G, olds), _, t.parts)).snd)).fst;
+                let own = (and_both(own_names(memory_parts(m, G, olds)), _, (and_both(all_new(fixed_code_of(m.uses), G, olds), _, t.parts)).snd)).fst;
                 match e: start_code(m) {
                     None => impossible_tf((mapped(|o: Option<Code((start_is(m.name, m.args, m.ks)).ways, Table::of_list((start_is(m.name, m.args, m.ks)).params))>| Option::is_some(o), e)).symm.trans(t.start)),
                     Some(c) => ⟨c, start_found(m, G, olds, own, c, e)⟩
@@ -254,7 +341,7 @@ namespace Native {
                 Inr(⟨Output::mk(r.snd.fst), ⟨e, ⟨⟨out.witness, out.proof.symm⟩, ⟨err.witness, err.proof.symm⟩, ⟨(mapped(|b: u8| (b, (Output::mk(r.snd.fst), Errors::mk(r.snd.snd.fst))), status)).trans(mapped(|t: std::world::thing::Thing| ((71: u8), (Output::mk(r.snd.fst), Errors::mk(t))), two.same_)), h.why⟩⟩⟩⟩)
             }
 
-            theorem all_or_out_of_memory(main, name: Nat, args: Bool, pages: u64, x, r: Vals(back_types(true, [Lent::output, Lent::errors])), Why: Sort, h: Ends_so(Main_there::mk(main, name, [Lent::output, Lent::errors], 1, args, pages), Inl(x), r, Why)): AllOrOutOfMemory(told(x), told(r), Why) {
+            theorem all_or_out_of_memory(main, name: Nat, args: Bool, pages: u64, uses: Uses, x, r: Vals(back_types(true, [Lent::output, Lent::errors])), Why: Sort, h: Ends_so(Main_there::mk(main, name, [Lent::output, Lent::errors], 1, args, pages, uses), Inl(x), r, Why)): AllOrOutOfMemory(told(x), told(r), Why) {
                 match h {
                     Inl(same_) => Inl((mapped(told, Or::inl_inj<Vals(back_types(true, [Lent::output, Lent::errors])), Empty>(x, r, same_))).symm),
                     Inr(early) => ends_as_told(x, r, Why, early)

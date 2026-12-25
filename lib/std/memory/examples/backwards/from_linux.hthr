@@ -19,14 +19,14 @@ import self::right;
 fn main_on<M: Memory, R: Read>(from: &mut R, h: &mut M, out: &mut Output, errors: &mut Errors) → u8 {
     match backwards_on(&mut from, &mut h, &mut out) {
         Ok(enough) => if enough { 0 } else { errors.out_of_memory() },
-        Err(why) => errors.status_of(Err(why)),
+        Err(why) => errors.status_of(b"backwards", 1, Err(why)),
     }
 }
 
 // What it does with memory that has no end: a broken input is a line on the errors, and the status 1.
 fn main_of<R: Read>(from: R, out: &mut Output, errors: &mut Errors) → u8 {
     let answer := backwards(from, &mut out);
-    errors.status_of(answer)
+    errors.status_of(b"backwards", 1, answer)
 }
 
 // Whatever is printed, what was there before is a beginning of it.

@@ -896,12 +896,10 @@ impl<'a> Elab<'a, '_> {
                 self.gathered(E::NAT, goal, &within(&slots), d)?
             }
         };
-        // The arm `{ t := t + 1; }` is `t + 1`. With the value written twice, `n`
-        // such `if`s in a row would have the first one `2ⁿ` times. The type of the
-        // last value is checked with that of the arm, if they are the same.
+        // The arm `{ t := t + 1; }` is `t + 1`, which is checked with the arm's type.
         let goal = self.a.zonk(goal)?;
-        if self.lets[start..].last().is_some_and(|last| (last.2, last.3) == (x, goal)) { self.lets.pop(); }
-        let x = self.closed_block(start, x)?;
+        if let [(_, _, value, ty)] = self.lets[start..] && (value, ty) == (x, goal) { self.lets.pop(); }
+        let x = self.closed_block(start, x, goal)?;
         self.lets.truncate(start);
         self.guessed.truncate(guesses);
         Ok(x)

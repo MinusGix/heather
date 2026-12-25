@@ -100,6 +100,8 @@ namespace Native {
                 bit_of_word(_) => true,
                 load(_) => true,
                 store(_) => true,
+                peek => true,
+                poke => true,
                 size(_) => true,
                 prefix(_) => true,
                 suffix(_) => true,
@@ -114,14 +116,14 @@ namespace Native {
         }
 
         namespace Graph {
-            fn unite_pair(p: Property, again: Nat → Graph(p) → Graph(p), x: Option<Pair<Nat, Nat>>, G: Graph(p)) → Graph(p) {
+            fn unite_pair(p: Property, again: Nat → Nat → Graph(p) → Graph(p), x: Option<Pair<Nat, Nat>>, G: Graph(p)) → Graph(p) {
                 match x {
                     None => G,
                     Some(x) => unite(p, again, x.fst, x.snd, G)
                 }
             }
 
-            fn when_true(p: Property, again: Nat → Graph(p) → Graph(p), o: Op, ns: List<Nat>, k: Bool, G: Graph(p)) → Graph(p) { one_of(k, unite_pair(p, again, says_equal(o, ns), G), G) }
+            fn when_true(p: Property, again: Nat → Nat → Graph(p) → Graph(p), o: Op, ns: List<Nat>, k: Bool, G: Graph(p)) → Graph(p) { one_of(k, unite_pair(p, again, says_equal(o, ns), G), G) }
 
             fn known_true(p: Property, t: Ty) → p.About(t) → Bool {
                 match t {
@@ -131,7 +133,7 @@ namespace Native {
             }
 
             // What the result of `f` tells about its arguments.
-            fn tell_args(p: Property, t: Tools(p), again: Nat → Graph(p) → Graph(p), tell: Teller(p), n: Nat, f: Node) → Graph(p) → Graph(p) {
+            fn tell_args(p: Property, t: Tools(p), again: Nat → Nat → Graph(p) → Graph(p), tell: Teller(p), n: Nat, f: Node) → Graph(p) → Graph(p) {
                 |G| {
                     let k = known_of(p, gives(f.op), Table::get(G.classes, root(p, G, n)));
                     when_true(p, again, f.op, f.args, known_true(p, gives(f.op))(k), tell_each(p, tell, takes(f.op))(t.derive.tells(f.op, knows(p, G, takes(f.op))(roots(p, G, f.args)), k), f.args, G))
@@ -156,7 +158,7 @@ namespace Native {
 
             // Without another argument that could learn something, a long row of tests of one value would be
             // gone through at each of them.
-            fn tell_first(p: Property, t: Tools(p), again: Nat → Graph(p) → Graph(p), tell: Teller(p), u: Nat, f: Option<Node>, G: Graph(p)) → Graph(p) {
+            fn tell_first(p: Property, t: Tools(p), again: Nat → Nat → Graph(p) → Graph(p), tell: Teller(p), u: Nat, f: Option<Node>, G: Graph(p)) → Graph(p) {
                 match f {
                     None => G,
                     Some(f) => one_of(Bool::and(leb(2, open_args(p, G, f.args)), is_found(known_bit(p, G, u))), tell_args(p, t, again, tell, u, f)(G), G)
@@ -166,7 +168,7 @@ namespace Native {
             // Class `u` was made from a class of which more is known now. If it is a test with a known answer,
             // that may say more about its other argument: with `i <= j`, what bounds `j` bounds `i`. The test
             // has joined the class of its answer, but it knows what it was made for.
-            fn tell_user(p: Property, t: Tools(p), again: Nat → Graph(p) → Graph(p), tell: Teller(p), u: Nat) → Graph(p) → Graph(p) {
+            fn tell_user(p: Property, t: Tools(p), again: Nat → Nat → Graph(p) → Graph(p), tell: Teller(p), u: Nat) → Graph(p) → Graph(p) {
                 |G| match Table::get(G.classes, u) {
                     None => G,
                     Some(c) => tell_first(p, t, again, tell, u, c.first, G)
@@ -177,7 +179,7 @@ namespace Native {
             // of a class to the power of `depth`. It is told to the forms that the class has now.
             // If it turns out to be a constant, it joins the class of that, where every form was
             // told before. All tests that are known to be false are there.
-            fn tell(p: Property, t: Tools(p), again: Nat → Graph(p) → Graph(p), depth: Nat) → Teller(p) {
+            fn tell(p: Property, t: Tools(p), again: Nat → Nat → Graph(p) → Graph(p), depth: Nat) → Teller(p) {
                 match depth {
                     Zero => |n, t, k, G| learn(p, again, n, t, k, G),
                     Succ(_) with (less) => |n, u, k, G| match Table::get(G.classes, root(p, G, n)) {
@@ -188,7 +190,7 @@ namespace Native {
             }
 
             // The old program did `o` on these, so `o` was allowed. What does that say about them?
-            fn allowed(p: Property, t: Tools(p), again: Nat → Graph(p) → Graph(p), o: Op, ns: List<Nat>, G: Graph(p)) → Graph(p) { one_of(has_condition(o), tell_each(p, tell(p, t, again, deep()), takes(o))(t.derive.needs(o, knows(p, G, takes(o))(roots(p, G, ns))), ns, G), G) }
+            fn allowed(p: Property, t: Tools(p), again: Nat → Nat → Graph(p) → Graph(p), o: Op, ns: List<Nat>, G: Graph(p)) → Graph(p) { one_of(has_condition(o), tell_each(p, tell(p, t, again, deep()), takes(o))(t.derive.needs(o, knows(p, G, takes(o))(roots(p, G, ns))), ns, G), G) }
         }
 
         theorem known_true_right(p: Property, t: Ty): (k: p.About(t)) → (v: Val(t)) → p.Is(t, k, v) → Graph::known_true(p, t)(k) == true → Value::mk(t, v) == Value::mk(Ty::bit, true) {
@@ -198,14 +200,14 @@ namespace Native {
             }
         }
 
-        theorem unite_pair_keeps(p: Property, vals: Table<Value>, again: Nat → Graph(p) → Graph(p), a: (n: Nat) → Keeps(p, vals, again(n)), g: Table<Value>, G: Graph(p), h: Holds(p, g, vals, G), x: Option<Pair<Nat, Nat>>): Perhaps(|x: Pair<Nat, Nat>| Exists<Value>(|u| Pair<Table::get(g, x.fst) == Some(u), Table::get(g, x.snd) == Some(u)>), x) → Later(p, g, vals, Graph::unite_pair(p, again, x, G)) {
+        theorem unite_pair_keeps(p: Property, vals: Table<Value>, again: Nat → Nat → Graph(p) → Graph(p), a: (m, n: Nat) → Keeps(p, vals, again(m)(n)), g: Table<Value>, G: Graph(p), h: Holds(p, g, vals, G), x: Option<Pair<Nat, Nat>>): Perhaps(|x: Pair<Nat, Nat>| Exists<Value>(|u| Pair<Table::get(g, x.fst) == Some(u), Table::get(g, x.snd) == Some(u)>), x) → Later(p, g, vals, Graph::unite_pair(p, again, x, G)) {
             match x {
                 None => |_| later_self(p, g, vals, G, h),
                 Some(x) => |i| unite_keeps(p, vals, again, a, g, G, h, x.fst, x.snd, i.witness, i.proof.fst, i.proof.snd)
             }
         }
 
-        theorem tell_args_keeps(p: Property, t: Tools(p), vals: Table<Value>, again: Nat → Graph(p) → Graph(p), a: (n: Nat) → Keeps(p, vals, again(n)), tell: Teller(p), tells: Tells(p, vals, tell)): Follows(p, vals, Graph::tell_args(p, t, again, tell)) {
+        theorem tell_args_keeps(p: Property, t: Tools(p), vals: Table<Value>, again: Nat → Nat → Graph(p) → Graph(p), a: (m, n: Nat) → Keeps(p, vals, again(m)(n)), tell: Teller(p), tells: Tells(p, vals, tell)): Follows(p, vals, Graph::tell_args(p, t, again, tell)) {
             |n, f, w, g, G, h, x, i| {
                 let k = Graph::known_of(p, gives(f.op), Table::get(G.classes, Graph::root(p, G, n)));
                 let y: Table::get(g, Graph::root(p, G, n)) == Some(Value::mk(gives(f.op), compute(f.op)(i.vs))) = root_is(p, g, vals, G, h, n, w, x).trans(mapped(Some::<Value>, i.is));
@@ -216,7 +218,7 @@ namespace Native {
             }
         }
 
-        theorem tell_user_keeps(p: Property, t: Tools(p), vals: Table<Value>, again: Nat → Graph(p) → Graph(p), a: (n: Nat) → Keeps(p, vals, again(n)), tell: Teller(p), tells: Tells(p, vals, tell), u: Nat): Keeps(p, vals, Graph::tell_user(p, t, again, tell, u)) {
+        theorem tell_user_keeps(p: Property, t: Tools(p), vals: Table<Value>, again: Nat → Nat → Graph(p) → Graph(p), a: (m, n: Nat) → Keeps(p, vals, again(m)(n)), tell: Teller(p), tells: Tells(p, vals, tell), u: Nat): Keeps(p, vals, Graph::tell_user(p, t, again, tell, u)) {
             |g, G, h| {
                 let go: (o: Option<Class(p)>) → Table::get(G.classes, u) == o → Later(p, g, vals, match o {
                     None => G,
@@ -236,7 +238,7 @@ namespace Native {
             }
         }
 
-        theorem tell_tells(p: Property, t: Tools(p), vals: Table<Value>, again: Nat → Graph(p) → Graph(p), a: (n: Nat) → Keeps(p, vals, again(n)), depth: Nat): Tells(p, vals, Graph::tell(p, t, again, depth)) {
+        theorem tell_tells(p: Property, t: Tools(p), vals: Table<Value>, again: Nat → Nat → Graph(p) → Graph(p), a: (m, n: Nat) → Keeps(p, vals, again(m)(n)), depth: Nat): Tells(p, vals, Graph::tell(p, t, again, depth)) {
             match depth {
                 Zero => |n, t, k, v, i, g, G, h, x| learn_keeps(p, vals, again, a, g, G, h, n, t, k, v, x, i),
                 Succ(d) with (ih) => |n, u, k, v, i, g, G, h, x| {
@@ -261,7 +263,7 @@ namespace Native {
             }
         }
 
-        theorem allowed_keeps(p: Property, t: Tools(p), vals: Table<Value>, again: Nat → Graph(p) → Graph(p), a: (n: Nat) → Keeps(p, vals, again(n)), o: Op, ns: List<Nat>, v: Vals(takes(o)), fine: Fine(o)(v), g: Table<Value>, G: Graph(p), h: Holds(p, g, vals, G), held: HeldAll(g, takes(o))(ns, v)): Later(p, g, vals, Graph::allowed(p, t, again, o, ns, G)) {
+        theorem allowed_keeps(p: Property, t: Tools(p), vals: Table<Value>, again: Nat → Nat → Graph(p) → Graph(p), a: (m, n: Nat) → Keeps(p, vals, again(m)(n)), o: Op, ns: List<Nat>, v: Vals(takes(o)), fine: Fine(o)(v), g: Table<Value>, G: Graph(p), h: Holds(p, g, vals, G), held: HeldAll(g, takes(o))(ns, v)): Later(p, g, vals, Graph::allowed(p, t, again, o, ns, G)) {
             let l = tell_each_keeps(p, vals, _, tell_tells(p, t, vals, again, a, deep()), takes(o))(_, ns, v, t.derive.needs_right(o, _, v, knows_is(p, g, vals, G, h, takes(o))(_, v, roots_are(p, g, vals, G, h, takes(o))(ns, v, held)), fine), g, G, h, held);
             one_of_is(Later(p, g, vals), has_condition(o), _, G, l, later_self(p, g, vals, G, h))
         }

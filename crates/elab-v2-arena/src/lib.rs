@@ -5,6 +5,7 @@ mod block;
 mod leave;
 mod condition;
 mod loops;
+mod kept;
 mod lend;
 pub use lend::Lends;
 mod bridge;
@@ -15,6 +16,7 @@ mod decreases;
 mod tactics;
 mod plainer;
 mod scope;
+mod given;
 mod goals;
 mod print;
 mod read_back;
@@ -340,6 +342,9 @@ pub struct Module {
     families: HashMap<u32, Family>,
     has_parents: bool,
     recursors: HashMap<u32, u32>,
+    /// The recursor of `Acc`, on which `decreases` rests. It is no family here,
+    /// so only the kernel computes it.
+    along_measures: Option<u32>,
     observations: HashMap<u32, (u32, bool)>,
     instances: Trie,
     delta: RegistryDelta,
@@ -386,9 +391,13 @@ pub struct Module {
     plan: Option<recursion::Plan>,
     /// Look whether a measure works, and declare nothing.
     dry: bool,
+    /// What is guessed about the loops of this declaration. See [Self::retry_kept].
+    kept: std::cell::RefCell<kept::Found>,
     /// A refusal that belongs where the source of a function is, and the
     /// expressions of the function that is looked at for that.
     blamed: std::cell::RefCell<Option<blame::Blamed>>,
+    /// What `read` says about code that could have been better.
+    remarks: std::cell::RefCell<Vec<String>>,
     written: std::cell::RefCell<Option<blame::Written>>,
 }
 impl Default for Module {
@@ -439,6 +448,7 @@ impl Module {
             families: HashMap::default(),
             has_parents: false,
             recursors: HashMap::default(),
+            along_measures: None,
             observations: HashMap::default(),
             instances: Trie::default(),
             derivations: Default::default(),
@@ -468,7 +478,9 @@ impl Module {
             restate: false,
             plan: None,
             dry: false,
+            kept: Default::default(),
             blamed: Default::default(),
+            remarks: Default::default(),
             written: Default::default(),
         }
     }
@@ -723,12 +735,22 @@ impl Module {
     /// Elaborate a declaration, in the usual way and then in others.
     fn elaborated(&mut self, ast: &s::Ast<'_>, root: s::DeclId, accept: &mut impl FnMut(Checked), scratch: &mut Scratch) -> Result<()> {
         let started = if let Err(e) = self.fresh_parts(ast, root) { Err(e) } else if self.begins_with_tactics(ast, root) { Err(hooks::SYNC.into()) } else { self.item(ast, root, accept, scratch) };
-        started
+        let result = started
             .or_else(|e| self.retry_tactics(ast, root, accept, scratch, e))
-            .or_else(|e| self.retry_forward(ast, root, accept, scratch, e))
-            .or_else(|e| self.retry_certain(ast, root, accept, scratch, e))
-            .or_else(|e| self.explain(ast, root, accept, scratch, e))
+            .or_else(|e| if self.cant_read(&e) { Err(e) } else { self.retry_forward(ast, root, accept, scratch, e) })
+            .or_else(|e| if self.cant_read(&e) { Err(e) } else { self.retry_certain(ast, root, accept, scratch, e) })
+            .or_else(|e| if self.cant_read(&e) { Err(e) } else { self.retry_kept(ast, root, accept, scratch, e) })
+            .or_else(|e| self.explain(ast, root, accept, scratch, e));
+        self.forget_kept();
+        result
     }
+
+    /// What `read` says about the loops that it could have made better code for, and why it didn't.
+    pub fn remarks(&self) -> Vec<String> { self.remarks.borrow().clone() }
+
+    /// Whether `read` refused the function that it is about. The other ways only differ in how the
+    /// declaration here is elaborated, so they must not lead to other code.
+    fn cant_read(&self, e: &Error) -> bool { self.blamed.borrow().as_ref().is_some_and(|b| b.message == e.message) }
 
     /// Arguments are checked from left to right, and what is expected of a
     /// call comes last. If that leaves a hole or meets a type that isn't known
@@ -784,7 +806,7 @@ impl Module {
         let again = self.item(ast, root, accept, scratch)
             .or_else(|e| self.retry_tactics(ast, root, accept, scratch, e));
         self.explaining = false;
-        if hole { return again.map_err(|found| if found.is_from_hole() { rejected } else { found }) }
+        if hole { return again.map_err(|found| if found.is_from_hole() || found.message == kept::AGAIN { rejected } else { found }) }
         again.map_err(|found| match found.shown {
             Some(_) => Box::new(Error { message: rejected.message, ..*found }),
             None => rejected,
@@ -929,8 +951,10 @@ impl Module {
                 })
             } else { None };
             let resolved = el.resolve();
+            let holes = !el.passed.is_empty();
             el.describe_passed();
             resolved?;
+            el.settle_kept(holes)?;
             el.all_filled()?;
             el.link_universes()?;
             if let (Some(parent), Some(term)) = (el.recursive_parent, body) {
@@ -1195,6 +1219,20 @@ struct Elab<'a, 'b> {
     values: heather_k1::hash::HashSet<Index>,
     /// Where the context has the variables of a loop as a round starts.
     starts: Vec<(usize, SymId)>,
+    /// Where it has the proofs of what the loops around this place keep, and
+    /// what those before it kept.
+    kept_at: Vec<kept::Known>,
+    after: Vec<kept::After>,
+    /// Where the context has a variable in place of what such a loop gave.
+    results: Vec<usize>,
+    /// A guess is tried, and nobody reads why it fails.
+    guessing_kept: bool,
+    /// There are many more guesses, so `omega` has one try for each.
+    one_try: bool,
+    /// An entry in scope that the tactics don't see then.
+    unread: Option<usize>,
+    /// What `omega` read there last.
+    read_before: std::cell::RefCell<Option<tactics::facts::Read>>,
     notes: Vec<info::RawNote>,
     block_end: u32,
     ctx: &'b mut Vec<(Option<SymId>, E)>,
@@ -1249,6 +1287,13 @@ impl<'a, 'b> Elab<'a, 'b> {
             leaves: false,
             passed: vec![],
             starts: vec![],
+            kept_at: vec![],
+            after: vec![],
+            results: vec![],
+            guessing_kept: false,
+            one_try: false,
+            unread: None,
+            read_before: Default::default(),
             points: vec![],
             values: heather_k1::hash::HashSet::default(),
         }
@@ -1627,7 +1672,7 @@ impl<'a> Elab<'a, '_> {
         // `f` can take entries off these, as well as add some.
         let kept = (self.pending.clone(), self.inferred.clone(), self.late.clone(), self.unfilled.clone(), self.guesses.clone(), self.targets.clone());
         let sizes = [self.ctx.len(), self.lets.len(), self.locals.len(), self.children.len(), self.loops.len(), self.choices.len(),
-            self.ran.len(), self.open.len(), self.ends.len(), self.moved.len(), self.vars.len(), self.guessed.len(), self.starts.len(), self.splits.len(), self.notes.len(), self.equations.len(), self.arms.len(), self.passed.len(), self.facts.len()];
+            self.ran.len(), self.open.len(), self.ends.len(), self.moved.len(), self.vars.len(), self.guessed.len(), self.starts.len(), self.splits.len(), self.notes.len(), self.equations.len(), self.arms.len(), self.passed.len(), self.facts.len(), self.kept_at.len(), self.after.len()];
         let written = self.module.written.borrow().as_ref().map_or(0, |w| w.len());
         let warnings = self.module.warnings.borrow().len();
         let (span, steps) = (trace::span("attempt", None, String::new), self.a.levels.steps());
@@ -1661,6 +1706,8 @@ impl<'a> Elab<'a, '_> {
             self.arms.truncate(sizes[16]);
             self.passed.truncate(sizes[17]);
             self.facts.truncate(sizes[18]);
+            self.kept_at.truncate(sizes[19]);
+            self.after.truncate(sizes[20]);
             self.a.rollback(mark);
         }
         Ok(result)
@@ -1781,6 +1828,10 @@ impl<'a> Elab<'a, '_> {
 
     fn check_inner(&mut self, i: Index, t: E, d: usize, body: bool) -> Result<E> {
         self.a.tick(d)?;
+        if matches!(self.ast[i].kind, X::Tuple(_) | X::Nat(_) | X::Binary(..)) && let Some(state) = self.a.kept_state_type(self.module, t) {
+            let now = self.check(i, state.plain, d + 1)?;
+            return self.state_from(now, state, d)
+        }
         if !self.guessed.is_empty() { self.reconsider(i, t, d)? }
         match &self.ast[i].kind {
             X::Path(path) if let [name] = path.as_slice() && self.equations.contains(&name.kind)
@@ -1899,7 +1950,13 @@ impl<'a> Elab<'a, '_> {
                         self.params(std::slice::from_ref(p), d)?;
                         // `λ => e`, where the parser put both at the `λ`.
                         let unwritten = self.ast[p.kind.ty].span == p.kind.name.span;
-                        let given = self.ctx.last().unwrap().1;
+                        let mut given = self.ctx.last().unwrap().1;
+                        // The type that messages show for the state of a loop.
+                        if let Some(state) = self.a.kept_state_type(self.module, dom) && self.a.kept_state_type(self.module, given).is_none() {
+                            self.equate(given, state.plain)?;
+                            given = dom;
+                            self.ctx.last_mut().unwrap().1 = dom;
+                        }
                         if unwritten && self.tried(|el| el.equate(given, dom))?.is_err() {
                             let ty = self.format_local(dom, self.ctx.len() - 1);
                             return Err(tactics::err(format!("`λ =>` makes a function of `Unit`, and this one takes a `{ty}`. If the argument isn't used, write `λ _ =>`"))
@@ -2012,6 +2069,11 @@ impl<'a> Elab<'a, '_> {
     /// Compare what this is with what is expected.
     fn fits_goal(&mut self, i: Index, (x, u): (E, E), t: E, d: usize, body: bool) -> Result<E> {
         if self.crossed(u, t)? && let Some(x) = self.turned_to((x, u), t, d)? { return Ok(x) }
+        if let Some(state) = self.a.kept_state_type(self.module, t) && self.a.kept_state_type(self.module, u).is_none() && !self.a.open_head(u) {
+            self.equate(u, state.plain).map_err(|e| self.mismatch(e, t, u).at(self.ast[i].span))?;
+            return self.state_from(x, state, d)
+        }
+        if let Some(x) = self.on_states(x, u, t)? { return Ok(x) }
         // A solved declaration body is checked against this exact signature
         // by K1. Avoid normalizing both equality endpoints twice. Nested
         // checks and comparisons that could solve implicits still run here.
@@ -2256,6 +2318,7 @@ impl<'a> Elab<'a, '_> {
         } else {
             self.infer_inner(i, d).map_err(|e| e.at(self.ast[i].span))
         };
+        let res = match res { Ok((x, ty)) if let Some(state) = self.a.kept_state_type(self.module, ty) => self.variables_of(x, state), res => res };
         if self.module.record_info && let Ok((_, ty)) = &res {
             self.note_inferred(self.ast[i].span, *ty);
         }

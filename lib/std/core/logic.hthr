@@ -276,6 +276,8 @@ fn Squash::recover_with<P>(q: Squash(P), dec: Or<P, ¬P>) → P {
 
 theorem Squash::recover_with_inl<P>(q: Squash(P), p: P): Squash::recover_with(q, Inl(p)) = p { Refl() }
 
+theorem iff_squash_congr<P, Q>(h: Iff<P, Q>): Iff<Squash(P), Squash(Q)> { Iff::mk(mp = |p: Squash(P)| squash_map(p, h.mp), mpr = |q: Squash(Q)| squash_map(q, h.mpr)) }
+
 // Introduction laws pin the computational behavior. The remaining laws are
 // judgmental because every term at a fixed squash type is definitionally
 // irrelevant after both sides normalize.

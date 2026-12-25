@@ -135,16 +135,19 @@ impl Elab<'_, '_> {
     }
 
     /// The same, with these names for the context, innermost last.
-    pub(super) fn format_named(&mut self, t: E, names: Vec<String>, length: usize) -> String { self.format_in(t, names, 0, length) }
+    /// A test is shown as in the source, also where it is an argument: `rank(n < 5)`.
+    pub(super) fn format_named(&mut self, t: E, names: Vec<String>, length: usize) -> String { self.format_with(t, names, 0, length, true) }
 
     /// The first `known` of the names are those of the context.
-    fn format_in(&mut self, t: E, names: Vec<String>, known: usize, length: usize) -> String {
+    fn format_in(&mut self, t: E, names: Vec<String>, known: usize, length: usize) -> String { self.format_with(t, names, known, length, false) }
+
+    fn format_with(&mut self, t: E, names: Vec<String>, known: usize, length: usize, tests: bool) -> String {
         let t = self.a.zonk(t).unwrap_or(t);
         let t = self.a.beta_inside(t, &mut HashMap::default(), 0).unwrap_or(t);
         let types = self.ctx.iter().take(known).map(|x| x.1).enumerate().collect();
         let signs = self.signs_shown();
         let mut printer = Printer::new(self.module, self.a, Some(self.ast), names);
-        (printer.message, printer.types, printer.signs) = (true, types, signs);
+        (printer.message, printer.types, printer.signs, printer.tests) = (true, types, signs, tests);
         printer.show(t, length)
     }
 
@@ -209,6 +212,7 @@ impl Elab<'_, '_> {
                     let free = |x: &&str| !ctx.iter().any(|c| c.0.is_some_and(|n| *self.ast[n] == **x));
                     ["x", "y", "z", "u", "v", "w"].into_iter().filter(free).nth(at).map_or_else(|| format!("@{}", depth - 1 - i), str::to_owned)
                 }
+                None if self.results.contains(&i) => kept::RESULT.into(),
                 None => format!("@{}", depth - 1 - i),
             },
             Some((_, "_")) => "_".into(),
@@ -271,6 +275,8 @@ pub(super) struct Printer<'a> {
     full: bool,
     /// For a message: `f * g` for `λ x => f(x) * g(x)`.
     message: bool,
+    /// Show `leb(Succ(n), 5)` as `n < 5`, everywhere.
+    tests: bool,
     /// For a text that says the same when it is read again.
     statement: bool,
     /// The next term stands where nothing says that it is a proposition, so
@@ -283,7 +289,7 @@ pub(super) struct Printer<'a> {
 
 impl<'a> Printer<'a> {
     pub(super) fn new(m: &'a Module, a: &'a mut Arena, ast: Option<&'a s::Ast<'a>>, scope: Vec<String>) -> Self {
-        Self { m, a, ast, scope, types: HashMap::default(), signs: HashMap::default(), signatures: HashMap::default(), names: HashMap::default(), decide: None, shows: None, meanings: None, left: 0, deep: 0, max: 0, full: false, message: false, statement: false, in_full: false, halves: vec![] }
+        Self { m, a, ast, scope, types: HashMap::default(), signs: HashMap::default(), signatures: HashMap::default(), names: HashMap::default(), decide: None, shows: None, meanings: None, left: 0, deep: 0, max: 0, full: false, message: false, tests: false, statement: false, in_full: false, halves: vec![] }
     }
 
     /// The text of a term. If it is longer than `length`, leave out what is
@@ -363,6 +369,7 @@ impl<'a> Printer<'a> {
     // The text and its binding power.
     fn node(&mut self, t: E, known: bool) -> (u8, String) {
         let in_full = std::mem::take(&mut self.in_full);
+        let t = if self.full { t } else { self.a.state_shown(self.m, t, self.message) };
         if !in_full && !self.full && let Some(x) = self.test(t) { return self.node(x, false) }
         let node = self.a.get(t);
         let text = match node {
@@ -762,6 +769,11 @@ impl<'a> Printer<'a> {
                 (ATOM, self.applied(name, &args.iter().map(|&x| (x, false)).collect::<Vec<_>>()))
             }
             Global(id, ls) => {
+                // The answer of an instance is what it says about the claim. This reads back.
+                if known && !self.full && let [_, by] = args[..] && self.is_answer(id) && let Global(by, _) = self.a.head_of(by) && self.m.instances.ids().any(|i| i == by) {
+                    return (0, self.condition(t, 0))
+                }
+                if self.tests && !self.full && args.len() == 2 && let Some(claim) = self.claim(t) && self.compared(claim).is_some() { return (0, self.condition(t, 0)) }
                 if let Some(found) = self.record(t, id, &args).or_else(|| self.list(id, &args, known)).or_else(|| self.array(id, &args)) { return found }
                 if let [p] = args[..] && self.is(id, "std::core::logic", "Not") {
                     let member = self.test(p).unwrap_or(p);
@@ -933,6 +945,10 @@ impl<'a> Printer<'a> {
             && self.m.built_by(id).is_some_and(|of| Some(of) == self.m.library(PAIR, "Pair"))
         {
             return format!("({}, {})", self.value(args[x], 0, first), self.value(args[y], 0, second))
+        }
+        // The state of a loop is its variables, and Heather finds the proof of what it keeps.
+        if let [_, _, now, _] = args[..] && self.m.built_by(id).is_some_and(|of| Some(of) == self.m.library("std::core::loop", "Loop::KeptState")) {
+            return self.value(now, ATOM, true)
         }
         let name = self.global(id) + &self.at_levels(id, ls, args.len(), known);
         // A function that takes nothing is called too: `start()`, `empty<A>()`.
@@ -1243,6 +1259,8 @@ impl<'a> Printer<'a> {
                 let Some(term) = self.with_operands(term, taken.saturating_sub(operands)) else { continue };
                 let (Global(head, _), args) = self.a.head_args(term) else { continue };
                 // The function has these operands last, and no others.
+                // `P ↔ Q` has a sign of its own, and is `≈` for statements.
+                if self.is(head, "std::core::logic", "Iff") { continue }
                 if operands > taken || args.len() < taken || m.projection(head).is_some() || m.arith_op(head).is_some()
                     || !args[args.len() - taken..].iter().zip((0..taken as u32).rev()).all(|(&x, i)| self.a.get(x) == Var(i)) { continue }
                 found.entry(head).or_default().push(Meaning { symbol, params, operands: taken, term });
@@ -1402,7 +1420,7 @@ impl<'a> Printer<'a> {
             let i = (0..names.len()).find(|&i| named::steps(i, names.len()).eq(path.iter().copied()))?;
             if names[i] == "_" { return None }
             let x = self.term(x, ATOM, false);
-            return Some(format!("{x}.{}", names[i]))
+            return Some(if x == kept::RESULT { names[i].clone() } else { format!("{x}.{}", names[i]) })
         }
         None
     }
@@ -1942,12 +1960,12 @@ impl<'a> Printer<'a> {
     fn redex(&mut self, t: E, args: &[E], known: bool) -> (u8, String) {
         let mut head = t;
         while let App(f, _) = self.a.get(head) { head = f; }
+        // `(x: T)` is a `let` for its own value.
+        if let (Lam(ty, body), &[value]) = (self.a.get(head), args) && self.a.get(body) == Var(0) {
+            return (ATOM, format!("({}: {})", self.term(value, 0, true), self.term(ty, 0, false)))
+        }
         // A statement whose value nothing uses.
-        if let (Lam(ty, body), &[value]) = (self.a.get(head), args) && !self.mentions(body, 0) {
-            // `(x: T)` is a `let` for its own value.
-            if let Ok(own) = self.a.shift(value, 1) && self.same(own, body) {
-                return (ATOM, format!("({}: {})", self.term(value, 0, true), self.term(ty, 0, false)))
-            }
+        if let (Lam(_, body), &[value]) = (self.a.get(head), args) && !self.mentions(body, 0) {
             let value = self.term(value, 0, false);
             self.unnamed(None);
             let body = self.term(body, 0, known);
@@ -1955,20 +1973,13 @@ impl<'a> Printer<'a> {
             return (0, format!("{{ let _ = {value}; {body} }}"));
         }
         // Several of them, as `closed_block` writes them.
-        if let (Lam(_, inner), &[mut before, last]) = (self.a.get(head), args) && let Lam(_, body) = self.a.get(inner)
-            && self.a.earlier_let(before).is_some() && !self.mentions(inner, 0) && !self.mentions(body, 0)
-        {
-            let mut values = vec![];
-            while let Some((_, value, rest)) = self.a.earlier_let(before) { values.push(value); before = rest; }
-            if let Triv(_) = self.a.get(before) {
-                values.push(last);
-                let lets: String = values.into_iter().map(|x| format!("let _ = {}; ", self.term(x, 0, false))).collect();
-                self.unnamed(None);
-                self.unnamed(None);
-                let body = self.term(body, 0, known);
-                self.scope.truncate(self.scope.len() - 2);
-                return (0, format!("{{ {lets}{body} }}"));
+        if let (Some((mut lets, value)), 2) = (self.a.block(t), args.len()) {
+            let mut out = String::from("{ ");
+            while let Some((_, x, rest)) = self.a.a_let(lets) {
+                out += &format!("let _ = {}; ", self.term(x, 0, false));
+                lets = rest;
             }
+            return (0, out + &self.term(value, 0, known) + " }")
         }
         // A record taken apart.
         if let (Global(id, _), of) = self.a.head_args(args[0]) && let Some((family, 0)) = self.m.projection(id)
@@ -2138,9 +2149,15 @@ impl<'a> Printer<'a> {
         if own < level { format!("({text})") } else { text }
     }
 
+    /// Whether this is the field `bit` of `Decide`.
+    fn is_answer(&self, id: u32) -> bool {
+        self.m.projection(id).is_some_and(|(class, field)| { let f = &self.m.families[&class]; f.owner == "Decide" && f.projections[field] == "bit" })
+    }
+
     // Find the instance that answers with this bit, and what it decides.
     fn claim(&mut self, bit: E) -> Option<E> {
         let m = self.m;
+        if let (Global(id, _), args) = self.a.head_args(bit) && let [claim, _] = args[..] && self.is_answer(id) { return Some(claim) }
         if !matches!(self.a.head_of(bit), Global(..)) { return None }
         let class = *self.decide.get_or_insert_with(|| m.families.iter().find(|(_, f)| f.class && f.owner == "Decide").map(|(&id, _)| id));
         let ids: Vec<_> = m.instances.candidates(vec![instance::Head::Global(class?), instance::Head::Any]).map(|x| x.0).filter(|&id| m.knows(id)).collect();

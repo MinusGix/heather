@@ -70,7 +70,7 @@ namespace Native {
             theorem gives_no_1600: (block_take(heap_, 1600, 0)).fst = None { Refl() }
 
             // The code gives the same block, and then the heap has it.
-            theorem code_gives_600(q: Program(), h: InHeap::Has_heap(q)): InHeap::Heap_does(Returns(q), fixed_steady(4), fixed_moving(count = 4), InHeap::take_routine(H_), heap_, [InHeap::word_value(600), InHeap::word_value(0)], [InHeap::bit_value(true), InHeap::word_value(512)], (block_take(heap_, 600, 0)).snd) ∧ ∃ ws: List<u64>, len(ws) = InHeap::both_(600, 0) ∧ HasBlocks(heap_, (block_take(heap_, 600, 0)).snd, InHeap::with_block(no_blocks, (512: u64).toNat(), Some(ws))) { code_takes_some(heap_, H_, Returns(q), fixed_steady(4), fixed_moving(count = 4), Refl(), λ _ => Refl(), λ(m: Fixed(4)) => FixedFits(m), fixed_do(4, q, InHeap::has_fixed_block_take(q, h), InHeap::has_fixed_block_give(q, h), InHeap::has_fixed_word(q, h), InHeap::has_fixed_set_word(q, h)), heap_, no_blocks, new_heap_, 600, 0, by omega, 512, gives_600) }
+            theorem code_gives_600(q: Program(), h: InHeap::Has_heap(q)): InHeap::Heap_does(Returns(q), fixed_steady(4), fixed_moving(count = 4), InHeap::take_routine(H_, Width::w64), heap_, [InHeap::word_value(600), InHeap::word_value(0)], [InHeap::bit_value(true), InHeap::word_value(512)], (block_take(heap_, 600, 0)).snd) ∧ ∃ ws: List<u64>, len(ws) = InHeap::both_(600, 0) ∧ HasBlocks(heap_, (block_take(heap_, 600, 0)).snd, InHeap::with_block(no_blocks, (512: u64).toNat(), Some(InHeap::Items::mk(Width::w64, ws)))) { code_takes_words(heap_, H_, Returns(q), fixed_steady(4), fixed_moving(count = 4), Refl(), λ _ => Refl(), λ(m: Fixed(4)) => FixedFits(m), fixed_do(false, false, false, 4, q, InHeap::has_fixed_block_take(q, h), InHeap::has_fixed_block_give(q, h), InHeap::has_fixed_word(q, h), InHeap::has_fixed_set_word(q, h)), heap_, no_blocks, new_heap_, 600, 0, by omega, 512, gives_600) }
 
             // # The step was made
             // A number that asks the world outside is one of eight, and no routine here has one of these.
@@ -214,7 +214,7 @@ namespace Native {
                 }
             }
 
-            theorem asks_first: InHeap::Asks_to(before2, 8)(primes_is, primes_args, 0, at_first) {
+            theorem asks_first: InHeap::Asks_to(before2, 8)(primes_is, primes_args, InHeap::Wanted::mk(Width::w64, 0), at_first) {
                 Inr(((), Inl((Refl(), λ k => match k {
                     output => Refl(),
                     _ => Refl()
@@ -229,7 +229,7 @@ namespace Native {
             }
 
             theorem primes_begin(right: InHeap::Prints_a_beginning(H_, before2, after2, plans2, step_printing)): InHeap::Earlier(t_, printed_thing) {
-                right(8, primes_is, Nil, Refl(), primes_args, 0, at_first, asks_first, primes_end, runs_right(before2, 100, 8)(primes_is, primes_args, primes_end, Refl()), Lent::output, t_, printed_thing, Refl(), 0, Refl(), Refl())
+                right(8, primes_is, Nil, Refl(), primes_args, InHeap::Wanted::mk(Width::w64, 0), at_first, asks_first, primes_end, runs_right(before2, 100, 8)(primes_is, primes_args, primes_end, Refl()), Lent::output, t_, printed_thing, Refl(), 0, Refl(), Refl())
             }
         }
     }

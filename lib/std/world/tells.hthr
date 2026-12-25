@@ -278,8 +278,8 @@ theorem writes_number<W: Write>(out: W, n: u64): {
 }
 
 // # What went wrong
-theorem Error::says_by_number(number: u64, a: ¬(number = 0), b: ¬(number = 2), c: ¬(number = 13), d: ¬(number = 17), e: ¬(number = 21), f: ¬(number = 28)): Error::told(number.toNat()) = b"error " ++ number.shown {
-    says_number(number.toNat(), λ h => a(by omega), λ h => b(by omega), λ h => c(by omega), λ h => d(by omega), λ h => e(by omega), λ h => f(by omega))
+theorem Error::says_by_number(number: u64, a: ¬(number = 0), b: ¬(number = 2), c: ¬(number = 13), d: ¬(number = 17), e: ¬(number = 21), f: ¬(number = 28), g: ¬(number = 90)): Error::told(number.toNat()) = b"error " ++ number.shown {
+    says_number(number.toNat(), λ h => a(by omega), λ h => b(by omega), λ h => c(by omega), λ h => d(by omega), λ h => e(by omega), λ h => f(by omega), λ h => g(by omega))
 }
 
 theorem Error::words_are(number: u64): {
@@ -305,8 +305,11 @@ theorem Error::words_are(number: u64): {
     } else if f: number = 28 {
         rw(f);
         Refl()
+    } else if g: number = 90 {
+        rw(g);
+        Refl()
     } else {
-        Error::says_by_number(number, a, b, c, d, e, f)
+        Error::says_by_number(number, a, b, c, d, e, f, g)
     }
 }
 

@@ -28,8 +28,6 @@ fn add_big_to(to, xs, ys: List<u64>, same_: len(xs) <= len(ys), room: len(xs) < 
         out[i] := t;
         i := i + 1;
     }
-    if i.toNat() <= len(xs) {
-        out[i] := carry;
-    }
+    out[i] := carry;
     out.items
 }

@@ -1,0 +1,22 @@
+# What rg searches with, for ../frame.c. This is only here to compare with, and no part of Heather's workspace.
+[package]
+name = "heather-search-race"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[lib]
+name = "search_with_crates"
+crate-type = ["staticlib"]
+
+[dependencies]
+memchr = "=2.8.3"
+regex = "1"
+
+[profile.release]
+panic = "abort"
+lto = true
+codegen-units = 1
+debug = "line-tables-only"
+
+[workspace]

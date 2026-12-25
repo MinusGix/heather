@@ -221,11 +221,25 @@ namespace Native {
     // A buffer that Linux filled is as long as before.
     theorem small_received(v: Vals(LinuxCall::params(LinuxCall::receive))): small_all(LinuxCall::params(LinuxCall::receive))(v) → if_answered(small_left(LinuxCall::ways(LinuxCall::receive)), LinuxCall::does(LinuxCall::receive)(v)) { |h| ((), ((), (along(|n: Nat| n < pow(2, 64), Linux::in_buffer_length(_, len(v.snd.fst)), h.snd.fst), ()))) }
 
-    // Asked or not, the buffer is as long as before.
-    theorem small_fetched(v: Vals(LinuxCall::params(LinuxCall::fetch))): small_all(LinuxCall::params(LinuxCall::fetch))(v) → small_left(LinuxCall::ways(LinuxCall::fetch))(LinuxCall::done(LinuxCall::fetch)(v)) {
-        |h| match LinuxCall::allowed(LinuxCall::fetch)(v) {
-            true => ((), ((), (along(|n: Nat| n < pow(2, 64), Linux::in_buffer_length(_, len(v.snd.snd.fst)), h.snd.snd.fst), ()))),
-            false => ((), ((), (h.snd.snd.fst, ())))
+    // Asked or not, the buffer is as long as before. The bytes go into a part that it has.
+    theorem small_fetched(v: Vals(LinuxCall::params(LinuxCall::fetch))): small_all(LinuxCall::params(LinuxCall::fetch))(v) → if_answered(small_left(LinuxCall::ways(LinuxCall::fetch)), LinuxCall::does(LinuxCall::fetch)(v)) {
+        |h| {
+            let page = v.snd.snd.snd.snd.fst;
+            let ways = LinuxCall::ways(LinuxCall::fetch);
+            have long = h.snd.snd.snd.snd.fst;
+            have asked: LinuxCall::duty(LinuxCall::fetch)(v) == true → small_left(ways)(LinuxCall::answered(LinuxCall::fetch)(v)) = |fits| ((), ((), (along(|n: Nat| n < pow(2, 64), (Linux::in_part_length(page, _, _, _, le_of_leb(_, _, fits))).symm, long), ())));
+            have done: LinuxCall::duty(LinuxCall::fetch)(v) == true → small_left(ways)(LinuxCall::done(LinuxCall::fetch)(v)) = |fits| match LinuxCall::allowed(LinuxCall::fetch)(v) {
+                true => asked(fits),
+                false => ((), ((), (long, ())))
+            };
+            have both: (b: Bool) → LinuxCall::duty(LinuxCall::fetch)(v) == b → if_answered(small_left(ways), match b {
+                true => Some(LinuxCall::done(LinuxCall::fetch)(v)),
+                false => None
+            }) = |b| match b {
+                true => done,
+                false => |_| ()
+            };
+            both(_, Refl())
         }
     }
 

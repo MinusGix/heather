@@ -4,6 +4,7 @@
 mod hash;
 mod fmt;
 mod wrap;
+mod next;
 mod lex;
 mod parser;
 pub mod rules;
@@ -11,7 +12,8 @@ mod section;
 mod readers;
 mod recursion;
 mod together;
-pub use fmt::{format_ast, format_source, format_width};
+pub use fmt::{format_ast, format_by, format_source, format_width};
+pub use next::Rules;
 pub use lex::{Token, Kind, lex};
 pub use parser::{parse_decl, parse_file, parse_imports};
 

@@ -7,12 +7,12 @@ import std::loop;
 import std::finite::compare;
 import std::tactic::ground;
 
-// The first place in a sorted list that doesn't go before `key`. The test says `hi <= len(xs)` only because `omega` has no
-// other way to know it: a loop can't say yet what it keeps.
+// The first place in a sorted list that doesn't go before `key`. Each round keeps
+// `hi <= len(xs)`, so `xs[m]` is in the list. Heather finds that by itself.
 fn lower_bound<A: Compare>(xs: List<A>, key: A) → ℕ {
     let mut lo := 0;
     let mut hi := len(xs);
-    while lo < hi && hi <= len(xs) {
+    while lo < hi {
         let m := (lo + hi) / 2;
         if xs[m] < key {
             lo := m + 1;

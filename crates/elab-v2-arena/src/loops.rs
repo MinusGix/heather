@@ -154,10 +154,17 @@ impl Module {
 }
 
 /// The state of a loop.
-struct State {
+pub(super) struct State {
     /// The variables, by name and type, outside of the loop.
-    slots: Vec<(SymId, E)>,
-    ty: E,
+    pub slots: Vec<(SymId, E)>,
+    pub ty: E,
+    /// What every round keeps. Its proof is bound after the variables.
+    pub kept: Option<std::rc::Rc<kept::Keeping>>,
+}
+
+impl State {
+    /// How many binders stand for it.
+    fn width(&self) -> usize { self.slots.len() + usize::from(self.kept.is_some()) }
 }
 
 /// A term with its type.
@@ -201,7 +208,7 @@ impl Elab<'_, '_> {
     fn pi(&mut self, a: E, b: E) -> Result<E> { self.a.put(Pi(a, b)) }
 
     /// Bind a local for each variable, that stands for it in the body.
-    fn enter(&mut self, state: &State, outer: usize) -> Result<Vec<usize>> {
+    pub(super) fn enter(&mut self, state: &State, outer: usize) -> Result<Vec<usize>> {
         let mut input = vec![];
         for &(name, ty) in &state.slots {
             let ty = self.a.shift(ty, (self.ctx.len() - outer) as u32)?;
@@ -211,17 +218,34 @@ impl Elab<'_, '_> {
             let ty = self.a.shift(ty, 1)?;
             input.push(self.define(name, value, ty));
         }
+        if let Some(k) = &state.kept {
+            let vars = (0..input.len()).rev().map(|i| self.a.put(Var(i as u32))).collect::<Result<Vec<_>>>()?;
+            self.enter_kept(k, &vars)?;
+        }
         Ok(input)
+    }
+
+    /// The state that [Self::enter] bound, and its type.
+    fn bound_state(&mut self, state: &State, input: &[usize], outer: usize) -> Result<Typed> {
+        let whole = self.pack_named(input)?;
+        let Some(k) = &state.kept else { return Ok(whole) };
+        let proof = self.a.put(Var(0))?;
+        Ok((self.kept_state(k, whole.0, proof)?, self.a.shift(state.ty, (self.ctx.len() - outer) as u32)?))
     }
 
     /// Replace those locals, which are innermost, by a single state. `by` is
     /// how many came before them that the state's type doesn't know.
-    fn on_state(&mut self, state: &State, by: usize, x: E) -> Result<E> {
+    pub(super) fn on_state(&mut self, state: &State, by: usize, x: E) -> Result<E> {
         let n = state.slots.len();
         let mut x = x;
-        for _ in 0..n { x = self.a.put(Lam(E::NAT, x))? }
+        for _ in 0..state.width() { x = self.a.put(Lam(E::NAT, x))? }
         x = self.a.shift(x, 1)?;
         let mut rest = (self.a.put(Var(0))?, self.a.shift(state.ty, by as u32 + 1)?);
+        let mut proof = None;
+        if let Some(k) = &state.kept {
+            let (now, kept) = self.parts_of_kept(k, rest.0, by as u32 + 1)?;
+            (rest, proof) = (now, Some(kept));
+        }
         for i in 0..n {
             let value = if i + 1 == n { rest.0 } else {
                 let [first, more] = self.first_and_rest(rest.0, rest.1)?;
@@ -230,6 +254,10 @@ impl Elab<'_, '_> {
             };
             let Lam(_, body) = self.a.get(x) else { unreachable!() };
             x = self.a.sub(body, value)?;
+        }
+        if let Some(proof) = proof {
+            let Lam(_, body) = self.a.get(x) else { unreachable!() };
+            x = self.a.sub(body, proof)?;
         }
         Ok(x)
     }
@@ -242,16 +270,24 @@ impl Elab<'_, '_> {
         Ok((self.a.put(Lam(dom, x))?, self.pi(dom, ty)?))
     }
 
+    /// A measure is a function of the variables, and not of the proof about them.
+    pub(super) fn without_proof(&mut self, measure: E) -> Result<E> {
+        let measure = self.a.zonk(measure)?;
+        let Lam(_, body) = self.a.get(measure) else { unreachable!() };
+        ensure(!self.a.depends_on(body, 0, 0)?, "a measure uses what the loop keeps")?;
+        self.a.sub(body, E::NAT)
+    }
+
     /// One round of the body: the next state as elaborated, with its unused
     /// parts, and by itself. Then the proof that a measure went down.
-    fn round(&mut self, body: Index, input: &[usize], progress: Option<&mut Progress>, d: usize) -> Result<[E; 4]> {
+    fn round(&mut self, body: Index, state: &State, input: &[usize], progress: Option<&mut Progress>, d: usize) -> Result<[E; 4]> {
         self.a.tick(d)?;
         let X::Block(ss, tail) = &self.ast[body].kind else { return Err("expected a block".into()) };
         let (start, guesses) = (self.lets.len(), self.guessed.len());
         let mut slots = input.to_vec();
         self.statements(ss, &mut slots, None, d)?;
         if let Some(i) = tail { self.effect(*i, &mut slots, true, d)?; }
-        let next = self.pack_named(&slots[..input.len()])?.0;
+        let (mut next, mut ty) = self.pack_named(&slots[..input.len()])?;
         self.resolve()?;
         let (mut goal, mut less) = (E::NAT, E::NAT);
         if let Some(p) = progress {
@@ -264,6 +300,7 @@ impl Elab<'_, '_> {
                     let Lam(_, body) = self.a.get(new) else { unreachable!() };
                     new = self.a.sub(body, value)?;
                 }
+                if state.kept.is_some() { new = self.without_proof(new)?; }
                 goal = self.a.apply(lt, &[new, old])?;
                 let sizes = (self.ctx.len(), self.lets.len(), self.facts.len());
                 match self.decrease(goal, d) {
@@ -282,8 +319,9 @@ impl Elab<'_, '_> {
                 return Err(e.at(p.span))
             }
         }
-        let whole = self.closed_block(start, next)?;
-        let less = self.closed_block(start, less)?;
+        if let Some(k) = &state.kept { (next, ty) = self.next_kept(k, &slots[..input.len()], next, d)?; }
+        let whole = self.closed_block(start, next, ty)?;
+        let less = self.closed_block(start, less, goal)?;
         self.lets.truncate(start);
         self.guessed.truncate(guesses);
         Ok([whole, next, less, goal])
@@ -468,9 +506,15 @@ impl Elab<'_, '_> {
         let mut own = all.to_vec();
         if let Some(p) = &from && p.is_whole() { own.retain(|&i| i != p.root(all)) }
         let slots = &own[..];
-        let (initial, ty) = self.pack_named(slots)?;
-        let mut state = State { slots: vec![], ty };
+        let (mut initial, ty) = self.pack_named(slots)?;
+        let mut state = State { slots: vec![], ty, kept: None };
         for &i in slots { state.slots.push((self.lets[i].0.unwrap(), self.read_slot(i)?.1)) }
+        if from.is_none() && let Some((k, start)) = self.keeping(stmt, head, body, slots, ty, d)? {
+            initial = self.kept_state(&k, initial, start)?;
+            state.ty = k.ty;
+            state.kept = Some(k.into());
+        }
+        let around = self.kept_at.len();
 
         // What each round is given: the number or the item, then the variables.
         match head {
@@ -491,7 +535,7 @@ impl Elab<'_, '_> {
         let lead = self.ctx.len() - outer;
         let mut input = self.enter(&state, outer)?;
         let bound = (self.ctx.len() - outer) as u32;
-        let (here, result) = self.pack_named(&input)?;
+        let (here, result) = self.bound_state(&state, &input, outer)?;
         // What is left in `from` now, and all variables with it.
         let mut every = input.clone();
         if let Some(p) = &from {
@@ -505,7 +549,7 @@ impl Elab<'_, '_> {
                 input.clone_from(&every);
             }
         }
-        let (end, whole_state) = if from.is_some() { self.pack_named(&every)? } else { (here, result) };
+        let (end, whole_state) = if early.is_some() { self.pack_named(&every)? } else { (here, result) };
         let mut measures = vec![];
         let test = match head {
             Head::While(cond, measure) => {
@@ -566,8 +610,8 @@ impl Elab<'_, '_> {
                 for &m in &measures {
                     let old = self.a.shift(m, 1 + facts.len() as u32)?;
                     let mut new = m;
-                    for _ in slots { new = self.a.put(Lam(E::NAT, new))? }
-                    let new = self.a.shift(new, (1 + slots.len() + facts.len()) as u32)?;
+                    for _ in 0..state.width() { new = self.a.put(Lam(E::NAT, new))? }
+                    let new = self.a.shift(new, (1 + state.width() + facts.len()) as u32)?;
                     found.push((new, old));
                 }
                 if early.is_none() { progress = Some(Progress { measures: found, span: self.ast[at.unwrap_or(cond)].span, written: at.is_some(), chosen: 0 }) }
@@ -591,8 +635,8 @@ impl Elab<'_, '_> {
                 // The sum of all distances goes down if one does.
                 m = *measures.last().unwrap();
                 let mut new = m;
-                for _ in slots { new = self.a.put(Lam(E::NAT, new))? }
-                let new = self.a.shift(new, slots.len() as u32)?;
+                for _ in 0..state.width() { new = self.a.put(Lam(E::NAT, new))? }
+                let new = self.a.shift(new, state.width() as u32)?;
                 let (f, ty) = self.over_state(&state, 0, (m, E::NAT))?;
                 let f = (self.a.shift(f, bound)?, self.a.shift(ty, bound)?);
                 let level = self.carrier_level(result, d)?;
@@ -608,15 +652,16 @@ impl Elab<'_, '_> {
                 let of = [result, given, make, whole_state];
                 let of = [el.a.shift(of[0], by)?, el.a.shift(of[1], by)?, el.a.shift(of[2], by)?, el.a.shift(of[3], by)?];
                 let over = if let Some([.., over]) = leave { Some(el.a.shift(over, bound + by)?) } else { None };
-                el.leaving_round(body, (all, &every, &input), of, over, lower, d + 1)
+                el.leaving_round(body, (all, &every, &input), of, over, (lower, state.kept.clone()), d + 1)
             })?;
             [next, less, goal] = [whole, E::NAT, E::NAT];
         } else {
-            [whole, next, less, goal] = self.assuming_all(&facts, None, |el| el.round(body, &input, progress.as_mut(), d + 1))?;
+            [whole, next, less, goal] = self.assuming_all(&facts, None, |el| el.round(body, &state, &input, progress.as_mut(), d + 1))?;
             m = progress.map_or(E::NAT, |p| measures[p.chosen]);
             out = self.a.shift(result, u32::from(test.is_some()))?;
         }
         self.facts.truncate(known);
+        self.leave_kept(around);
         let round_ty = out;
 
         // The parts of the loop, as functions of the state.
@@ -699,7 +744,7 @@ impl Elab<'_, '_> {
         }
 
         // In the equation, what a round is given are parameters.
-        self.loops[at].inputs = (0..lead).map(|i| ctx[i].0).chain(state.slots.iter().map(|s| Some(s.0))).collect();
+        self.loops[at].inputs = (0..lead).map(|i| ctx[i].0).chain(state.slots.iter().map(|s| Some(s.0))).chain(state.kept.is_some().then_some(None)).collect();
         self.ctx.extend(ctx);
         let run = self.running(call, bound)?.0;
         // The equation speaks of the loop by its name.
@@ -812,7 +857,9 @@ impl Elab<'_, '_> {
             Head::Each(_, _, list) => self.paired(list, (initial, state.ty))?,
         };
         let run = self.running(call, 0)?.0;
-        self.a.put(App(run, start.0))
+        let end = self.a.put(App(run, start.0))?;
+        // If it can leave the function, it gives the variables without a proof.
+        match &state.kept { Some(k) if early.is_none() => self.after_loop(k, &state.slots, end), _ => Ok(end) }
     }
 
     /// The equation of a loop over `&mut from` that can be left early, and what
