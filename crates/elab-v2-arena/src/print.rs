@@ -981,18 +981,21 @@ impl<'a> Printer<'a> {
             of if of == self.a.get(E::NAT) && owner == "Nat" => {}
             _ => return None,
         }
-        // What stands in front has to say what type it has, and `None` or `3` doesn't.
+        // What stands in front has to say what type it has, and `None` or `3` doesn't. A list
+        // is written so that it does.
+        let mut listed = false;
         let tells = match self.a.head_args(x) {
             (Var(_), _) => true,
             (Global(of, _), given) => match self.m.built_by(of) {
-                Some(family) if matches!(&*self.m.families[&family].owner, "List" | "String") => false,
+                Some(family) if matches!(&*self.m.families[&family].owner, "List" | "String") => { listed = true; true }
                 Some(_) => given.is_empty() || !matches!(self.shown(of, &given, false), Shown::Some(parts) | Shown::Angles(_, parts) if parts.is_empty()),
                 None => true,
             },
             _ => owner == "Nat",
         };
         if !tells || self.is_number(x) || self.global(id) != *name { return None }
-        let head = format!("{}.{method}", self.term(x, ATOM, false));
+        let x = if listed { self.value(x, ATOM, false) } else { self.term(x, ATOM, false) };
+        let head = format!("{x}.{method}");
         let rest: Vec<_> = rest.iter().map(|&(i, known)| (args[i], known)).collect();
         // A proof has no `()`.
         let empty = rest.is_empty() && matches!(self.m.definitions.get(id as usize), Some(Some(_)));

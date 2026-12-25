@@ -469,7 +469,7 @@ fn scoped_protocol() {
             ("Spine(2)", "sp: SpineInfo"),
             ("Defeq(Hd(unwrap(w,1)),Hd(unwrap(u,1)))", "eq: Bool"),
         ],
-        "match w { None => Blank, Some(i) => choose(both(eq,same(len(sp.args),2)),Hd(1),Blank) }",
+        "match w { None => Blank, Some(i) => choose(both(eq,same(List::len(sp.args),2)),Hd(1),Blank) }",
     );
     extend(&mut m, &mut batch, &format!("theorem reductions{goal}"));
     script(

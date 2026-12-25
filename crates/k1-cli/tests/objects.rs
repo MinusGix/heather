@@ -530,7 +530,7 @@ fn preconditions_are_tested_before_anything_else() {
         "c: 3 <= ys.len(); to has no byte in common with xs or ys\n",
         "\n  entry: what is passed for R is of type Rows<2, 3, u32>; inside: i.toNat() < R.items.len()\n",
         // One proof of two isn't enough, and the output names the other.
-        "; what is passed for k is of type Known (not tested: the field `all`: this proposition has no `Decide` instance"] {
+        "; what is passed for k is of type Known (not tested: the field `all`: `read` can't make code for `k.2`"] {
         assert!(said.contains(part), "{part}\n{said}");
     }
     at.write("caller.c", TESTED_CALLER);
