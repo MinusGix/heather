@@ -156,7 +156,7 @@ namespace Confidential {
         let src <- blockAt(Gpr::rbx, 256);
         let dst <- blockAt(Gpr::rcx, 256);
         <- Fault::gpIf(beq((<- Registers::gpr(Gpr::rbx)), (<- Registers::gpr(Gpr::rcx))));
-        <- Sem::maybe(touchBlock(dst, AccessKind::write));
+        <- touchBlock(dst, AccessKind::write).maybe();
         <- touchBlock(src, AccessKind::read);
         let block <- Access::loadAt(Atomicity::bytewise, Seg::ds, (<- Registers::gpr(Gpr::rbx)), 2048);
         let sealed := blockField(0, 128) | blockField(24, 96) | blockField(64, 512);

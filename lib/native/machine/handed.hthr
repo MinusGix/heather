@@ -71,7 +71,7 @@ namespace Native {
     theorem span_exact(at_: ℕ → Range, w: Width, a, k, v: ℕ, xs: List<BitVec(bits(w))>, { words: ℕ → Bits(64) }, { c: ℕ }, { s: Mach }, h: Handed(words, c, s), n: ℕ, e: a = c + n, g: BufShows(at_, w, Buf::mk(Arg::at_(a), Arg::at_(a + 1), k, v), xs, s)): span_range(words, Span::mk(n, w)) = Range::mk(s.at(a), xs.len() * bytes_of(w)) { cong_args(Range::mk, handed_at(h, e).symm, size_right(words, Span::mk(n, w), xs.len(), handed_at(h, one_further(a, c, n, 1, e)).symm.trans(g.size), g.lies.small)) }
 
     // The caller has said of an area that has them all what it says of these bytes.
-    theorem spans_inside({ own: Rights }, { f: Frame(own) }, { may: ℕ → Bool }, A: Areas(own, f, may), { words: ℕ → Bits(64) }, { c: ℕ }, { s: Mach }, h: Handed(words, c, s), us: List<Ty>): (vs: Vals(us)) → (a, n, k: ℕ) → a = c + n → ParamsAt(A.at_, us)(vs)(a)(own_areas(us)(k))(s) → (i, m: ℕ) → m = k + i → Range::Inside(span_ranges(words, spans(us)(n))(i), A.at_(m)) {
+    theorem spans_inside({ own: Rights }, { f: Frame(own) }, { may: ℕ → Bool }, A: Areas(own, f, may), { words: ℕ → Bits(64) }, { c: ℕ }, { s: Mach }, h: Handed(words, c, s), us: List<Ty>): (vs: Vals(us)) → (a, n, k: ℕ) → a = c + n → ParamsAt(A.at_, us)(vs)(a)(own_areas(us)(k))(s) → (i, m: ℕ) → m = k + i → span_ranges(words, spans(us)(n))(i).Inside(A.at_(m)) {
         match us {
             [] => λ _ _ _ _ _ _ _ _ _ x in_ => false_elim(below_zero(_, in_)),
             [u, ..us] with (ih) => match u {
@@ -84,7 +84,7 @@ namespace Native {
                     λ vs a n k e g => ih(vs.snd, a + w, n + w, k, one_further(a, c, n, w, e), g.snd)
                 },
                 buffer(w) => λ vs a n k e g i m is_ => match i {
-                    0 => eq_subst_l(λ(m: ℕ) => Range::Inside(span_range(words, Span::mk(n, w)), A.at_(m)), is_.trans(no_step(k)), eq_subst_l(λ(r: Range) => Range::Inside(r, A.at_(k)), span_exact(A.at_, w, a, k, _, vs.fst, h, n, e, g.fst), bytes_inside(w, s.mem.bytes, A.at_(k), s.at(a), vs.fst, g.fst.lies))),
+                    0 => eq_subst_l(λ(m: ℕ) => span_range(words, Span::mk(n, w)).Inside(A.at_(m)), is_.trans(no_step(k)), eq_subst_l(λ(r: Range) => r.Inside(A.at_(k)), span_exact(A.at_, w, a, k, _, vs.fst, h, n, e, g.fst), bytes_inside(w, s.mem.bytes, A.at_(k), s.at(a), vs.fst, g.fst.lies))),
                     i + 1 => ih(vs.snd, a + 2, n + 2, Succ(k), one_further(a, c, n, 2, e), g.snd, i, m, by omega)
                 }
             }

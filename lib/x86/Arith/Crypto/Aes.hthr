@@ -44,7 +44,7 @@ namespace Aes {
 
     // The upper word substituted, and above it that word rotated, xor the round constant.
     fn keyWords(roundConstant: Byte, x: Bits(64)) → Bits(64) {
-        let word := subBytes(Bits::lane(x, 32, 1));
+        let word := subBytes(x.lane(32, 1));
         BitVec::append(Words::rotateRight(8, word) ⊕ Bits::zext(32, roundConstant), word)
     }
 }

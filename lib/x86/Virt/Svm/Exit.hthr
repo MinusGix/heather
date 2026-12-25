@@ -172,15 +172,15 @@ namespace SvmGuest {
 
     // Breakpoints are disabled. APM 2 15.6.
     fn loadHost(g: SvmGuest) → Sem(Unit) {
-        <- Virt::leaveLongModeUnless(Efer::known(Vmcb::word(g.host, Save::efer)).lma);
+        <- Virt::leaveLongModeUnless(Efer::known(g.host.word(Save::efer)).lma);
         let c <- Sem::cpu;
-        let r := Vmcb::restore(g.vmcb, g.host, c, (<- Sem::regs));
+        let r := g.vmcb.restore(g.host, c, (<- Sem::regs));
         let status <- Sem::anyBits(64);
         let rest <- if (<- Sem::shows(Choice::svmEffectsFree)) { Sem::anyBits(64) } else { Sem::pure(bv(0, 64)) };
         let control := Dr7::ofBits(rest & (BitVec::complement(Masks::bitsBelow(8) | Masks::bitsAt([11, 13]))));
         <- Sem::modifyRegs(λ _ => r with { debug = DebugReg::assign(c, status, r.debug with { dr7 = control }, DebugReg::dr6) });
-        <- Vmcb::restoreSpeculation(g.host);
-        Sem::when(Vmcb::swapsBranches(g.vmcb), Vmcb::restoreBranches(g.host))
+        <- g.host.restoreSpeculation();
+        Sem::when(g.vmcb.swapsBranches(), g.host.restoreBranches())
     }
 
     // After a shutdown the copy holds any guest state. A refusal that saved no state (`idle`) may
