@@ -225,9 +225,9 @@ namespace Native {
 
     theorem SameBehind::then({ u, v, w: View }, g: SameBehind(u, v), h: SameBehind(v, w)): SameBehind(u, w) { SameBehind::mk(h.sp.trans(g.sp), h.mem.trans(g.mem), h.r8.trans(g.r8), h.r9.trans(g.r9)) }
 
-    theorem setup_runs(own: Rights, sound: Rights::Sound(own), r: Room, small: r.count < pow(2, 32), behind: r.behind < pow(2, 32), v: View, la: Linear, at_: v.rip = la, there: Lines(own, la, lines_of(setup(r)))): Eventually(own, λ w => WithRoom(r, v, w, past_lines(la, lines_of(setup(r)))), v) {
+    theorem setup_runs(own: Rights, sound: Rights::Sound(own), r: Room, small: r.count < pow(2, 32), behind: r.second < pow(2, 32), v: View, la: Linear, at_: v.rip = la, there: Lines(own, la, lines_of(setup(r)))): Eventually(own, λ w => WithRoom(r, v, w, past_lines(la, lines_of(setup(r)))), v) {
         match r generalizing (small, behind, there) {
-            Room::mk(width, count, args, more) => match count generalizing (small, there) {
+            Room::mk(width, count, args, more) => match count generalizing (small, behind, there) {
                 Zero => Eventually::now(v, WithRoom::mk(at_, Refl(), Refl(), (), (), λ _ h => h)),
                 Succ(n) => match more generalizing (behind, there) {
                     Zero => Eventually::weaken(first_runs(own, sound, Succ(n), small, v, la, at_, there), λ w h => WithRoom::mk(h.snd, h.fst.same.sp, h.fst.same.mem, (h.fst.rdi, h.fst.rsi), (), args_kept(width, n, args, Succ(n), v, w, h.fst))),

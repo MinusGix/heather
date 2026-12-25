@@ -99,11 +99,22 @@ namespace Native {
         }
     }
 
+    // The same behind two rows. The address is in the second one.
+    fn stack_types(args: Bool, ks: List<Lent>) → List<Ty> {
+        match args {
+            false => lent_types(ks),
+            true => Cons(Ty::buffer(Width::w8), lent_types(ks))
+        }
+    }
+
     // Its memory comes first, if it has some, and then the arguments.
     fn main_params(r: Room, ks: List<Lent>) → List<Ty> {
         match r.count {
             Zero => args_types(r.args, ks),
-            Succ(_) => Cons(Ty::buffer(r.width), args_types(r.args, ks))
+            Succ(_) => Cons(Ty::buffer(r.width), match r.behind {
+                Zero => args_types(r.args, ks),
+                Succ(_) => Cons(Ty::buffer(Width::w8), stack_types(r.args, ks))
+            })
         }
     }
 
@@ -115,7 +126,11 @@ namespace Native {
         from: BitVec(64),
         stack: List<BitVec(8)>,
         few: len(stack) < pow(2, 64),
-        has: Arguments::words(from, stack) = texts
+        has: Arguments::words(from, stack) = texts,
+        // The second row. It isn't said what is in it, but for the address.
+        second: List<BitVec(8)>,
+        second_long: len(second) = r.second,
+        kept: r.keeps_address = true → Arguments::word(second, 0) = from
     }
 
     // It gives back what it was lent. Before that comes the exit status, if it says one.
@@ -158,10 +173,20 @@ namespace Native {
         }
     }
 
+    fn stack_given(args: Bool, ks: List<Lent>, stack: List<BitVec(8)>, o: World) → Vals(stack_types(args, ks)) {
+        match args {
+            false => lent_from(o, ks),
+            true => (stack, lent_from(o, ks))
+        }
+    }
+
     fn main_given(r: Room, ks: List<Lent>, { texts: List<List<Byte>> }, m: Filled(r, texts), o: World) → Vals(main_params(r, ks)) {
         match r.count {
             Zero => args_given(r.args, ks, m.from, m.stack, o),
-            Succ(_) => (m.xs, args_given(r.args, ks, m.from, m.stack, o))
+            Succ(_) => (m.xs, match r.behind {
+                Zero => args_given(r.args, ks, m.from, m.stack, o),
+                Succ(_) => (m.second, stack_given(r.args, ks, m.stack, o))
+            })
         }
     }
 
@@ -368,12 +393,14 @@ namespace Native {
     }
 
     // Area 0 has the constants. The next ones are its own memory, if it has some, and the stack.
-    fn main_area(all, a, b: Range) → Nat → Range {
+    fn main_area(all, a, b, c: Range) → Nat → Range {
         λ i => match i {
             Zero => all,
-            Succ(i) => way(same(Succ(i), first_own), a, way(same(Succ(i), Succ(first_own)), b, no_bytes(Succ(i))))
+            Succ(i) => way(same(Succ(i), first_own), a, way(same(Succ(i), Succ(first_own)), b, way(same(Succ(i), Succ(Succ(first_own))), c, no_bytes(Succ(i)))))
         }
     }
+
+    fn second_range(r: Room) → Range { Range::mk(second_start, r.second) }
 
     fn one_area(r: Room, stack: Range) → Range {
         match r.count {
@@ -385,16 +412,32 @@ namespace Native {
     fn other_area(r: Room, stack: Range) → Range {
         match r.count {
             Zero => nowhere,
-            Succ(_) => stack
+            Succ(_) => match r.behind {
+                Zero => stack,
+                Succ(_) => second_range(r)
+            }
         }
     }
 
-    theorem one_of(P: Range → Sort, a, b, e: Range, s, t: Bool, first: P(a), second: P(b), none: P(e)): P(way(s, a, way(t, b, e))) {
+    fn third_area(r: Room, stack: Range) → Range {
+        match r.count {
+            Zero => nowhere,
+            Succ(_) => match r.behind {
+                Zero => nowhere,
+                Succ(_) => stack
+            }
+        }
+    }
+
+    theorem one_of(P: Range → Sort, a, b, c, e: Range, s, t, u: Bool, first: P(a), second: P(b), third: P(c), none: P(e)): P(way(s, a, way(t, b, way(u, c, e)))) {
         match s {
             true => first,
             false => match t {
                 true => second,
-                false => none
+                false => match u {
+                    true => third,
+                    false => none
+                }
             }
         }
     }
@@ -405,27 +448,26 @@ namespace Native {
 
     theorem never_in(e, r: Range, none: Empty_range(e)): Range::Apart(e, r) { λ a in_ _ => none(a, in_) }
 
-    // Two areas with different numbers have no byte in common.
-    theorem not_both(a, b, d, e: Range, none_d: Empty_range(d), none_e: Empty_range(e), apart: Range::Apart(a, b), s, t, s', t': Bool, same_a: s = true → s' = true → Empty, same_b: t = true → t' = true → Empty): Range::Apart(way(s, a, way(t, b, d)), way(s', a, way(t', b, e))) {
+    theorem apart_step(a, x, y: Range, s, s': Bool, same_a: s = true → s' = true → Empty, ay: Range::Apart(a, y), xa: Range::Apart(x, a), xy: Range::Apart(x, y)): Range::Apart(way(s, a, x), way(s', a, y)) {
         match s generalizing (same_a) {
             true => match s' generalizing (same_a) {
                 true => false_elim(same_a(Refl(), Refl())),
-                false => match t' generalizing (same_b) {
-                    true => apart,
-                    false => Range::swap(_, _, never_in(e, a, none_e))
-                }
+                false => ay
             },
-            false => match t generalizing (same_b) {
-                false => never_in(d, _, none_d),
-                true => match s' generalizing (same_a) {
-                    true => Range::swap(_, _, apart),
-                    false => match t' generalizing (same_b) {
-                        true => false_elim(same_b(Refl(), Refl())),
-                        false => Range::swap(_, _, never_in(e, b, none_e))
-                    }
-                }
+            false => match s' {
+                true => xa,
+                false => xy
             }
         }
+    }
+
+    // Two areas with different numbers have no byte in common.
+    theorem not_both(a, b, c, d, e: Range, none_d: Empty_range(d), none_e: Empty_range(e), ab: Range::Apart(a, b), ac: Range::Apart(a, c), bc: Range::Apart(b, c), s, t, u, s', t', u': Bool, same_a: s = true → s' = true → Empty, same_b: t = true → t' = true → Empty, same_c: u = true → u' = true → Empty): Range::Apart(way(s, a, way(t, b, way(u, c, d))), way(s', a, way(t', b, way(u', c, e)))) {
+        have to_e: (r: Range) → Range::Apart(r, e) := λ r => Range::swap(_, _, never_in(e, r, none_e));
+        have two: (P: Range → Sort) → (b, c, e: Range) → (t, u: Bool) → P(b) → P(c) → P(e) → P(way(t, b, way(u, c, e))) := λ P b c e t u first second none => one_of(P, b, c, e, e, t, u, false, first, second, none, none);
+        apart_step(a, _, _, s, s', same_a, two(λ r => Range::Apart(a, r), b, c, e, t', u', ab, ac, to_e(a)), two(λ r => Range::Apart(r, a), b, c, d, t, u, Range::swap(_, _, ab), Range::swap(_, _, ac), never_in(d, a, none_d)),
+            apart_step(b, _, _, t, t', same_b, two(λ r => Range::Apart(b, r), c, e, e, u', false, bc, to_e(b), to_e(b)), two(λ r => Range::Apart(r, b), c, d, d, u, false, Range::swap(_, _, bc), never_in(d, b, none_d), never_in(d, b, none_d)),
+                apart_step(c, d, e, u, u', same_c, to_e(c), never_in(d, c, none_d), never_in(d, e, none_d))))
     }
 
     theorem both_are(i, j, n: Nat, other: same(i, j) = false, is_i: same(i, n) = true, is_j: same(j, n) = true): Empty {
@@ -436,11 +478,17 @@ namespace Native {
     // The arguments are where the convention wants them, from word `i` on.
     fn args_places(args: Bool, v: Convention, i, p, q, s: Nat) → Bool { ! args || (same(nth_place(v.args)(i), p) && (same(nth_place(v.args)(Succ(i)), q) && same(nth_place(v.args)(Succ(Succ(i))), s))) }
 
+    // The same for the stack behind two rows.
+    fn stack_places(args: Bool, v: Convention) → Bool { ! args || (same(nth_place(v.args)(4), 5) && same(nth_place(v.args)(5), 6)) }
+
     // Where the convention wants its memory and the arguments.
     fn first_places(r: Room, v: Convention) → Bool {
         match r.count {
             Zero => args_places(r.args, v, 0, 4, 3, 2),
-            Succ(_) => (same(nth_place(v.args)(0), 4) && same(nth_place(v.args)(1), 3)) && args_places(r.args, v, 2, 2, 1, 5)
+            Succ(_) => (same(nth_place(v.args)(0), 4) && same(nth_place(v.args)(1), 3)) && match r.behind {
+                Zero => args_places(r.args, v, 2, 2, 1, 5),
+                Succ(_) => (same(nth_place(v.args)(2), 2) && same(nth_place(v.args)(3), 1)) && stack_places(r.args, v)
+            }
         }
     }
 
@@ -457,9 +505,21 @@ namespace Native {
 
     theorem passed_is(r: Room, v: View, h: Passed(r, v)): (r.count = 0 ∨ v.gpr.rdi = room_start) ∧ (r.count = 0 ∨ v.gpr.rsi = BitVec::ofNat(r.count)) {
         match r generalizing (h) {
-            Room::mk(width, count, _) => match count generalizing (h) {
+            Room::mk(_, count, _, _) => match count generalizing (h) {
                 Zero => ⟨Inl(Refl()), Inl(Refl())⟩,
                 Succ(_) => ⟨Inr(h.fst), Inr(h.snd)⟩
+            }
+        }
+    }
+
+    theorem second_is(r: Room, v: View, h: SecondPassed(r, v)): (r.second = 0 ∨ v.gpr.rdx = second_start) ∧ (r.second = 0 ∨ v.gpr.rcx = BitVec::ofNat(r.second)) {
+        match r generalizing (h) {
+            Room::mk(_, count, _, behind) => match count generalizing (h) {
+                Zero => ⟨Inl(Refl()), Inl(Refl())⟩,
+                Succ(_) => match behind generalizing (h) {
+                    Zero => ⟨Inl(Refl()), Inl(Refl())⟩,
+                    Succ(_) => ⟨Inr(h.fst), Inr(h.snd)⟩
+                }
             }
         }
     }
@@ -488,32 +548,64 @@ namespace Native {
         few: size < pow(2, 64),
         args: ArgsPassed(r, v, size),
         has: Arguments::words(v.gpr.rsp, bytes_at(v.mem, v.gpr.rsp, size)) = texts,
-        separate: Range::Apart(Range::mk(room_start, r.bytes), Range::mk(v.gpr.rsp, size))
+        separate: Range::Apart(Range::mk(room_start, r.bytes), Range::mk(v.gpr.rsp, size)),
+        // The second row, with the address of the stack in it.
+        second: Mine(own, v, words, second_range(r)),
+        second_passed: SecondPassed(r, v),
+        second_small: r.second < pow(2, 64),
+        kept: r.keeps_address = true → Arguments::word(bytes_at(v.mem, second_start, r.second), 0) = v.gpr.rsp,
+        second_first: Range::Apart(Range::mk(room_start, r.bytes), second_range(r)),
+        second_stack: Range::Apart(second_range(r), Range::mk(v.gpr.rsp, size))
     }
 
     theorem one_mine({ own: Rights }, { v: View }, { words: Nat }, r: Room, { stack: Range }, a: Mine(own, v, words, Range::mk(room_start, r.bytes)), b: Mine(own, v, words, stack)): Mine(own, v, words, one_area(r, stack)) {
         match r generalizing (a) {
-            Room::mk(_, count, _) => match count generalizing (a) {
+            Room::mk(_, count, _, _) => match count generalizing (a) {
                 Zero => b,
                 Succ(_) => a
             }
         }
     }
 
-    theorem other_mine({ own: Rights }, { v: View }, { words: Nat }, r: Room, { stack: Range }, b: Mine(own, v, words, stack)): Mine(own, v, words, other_area(r, stack)) {
-        match r {
-            Room::mk(_, count, _) => match count {
+    theorem other_mine({ own: Rights }, { v: View }, { words: Nat }, r: Room, { stack: Range }, b: Mine(own, v, words, stack), c: Mine(own, v, words, second_range(r))): Mine(own, v, words, other_area(r, stack)) {
+        match r generalizing (c) {
+            Room::mk(_, count, _, behind) => match count generalizing (c) {
                 Zero => mine_none(own, v, words, nowhere, not_nowhere),
-                Succ(_) => b
+                Succ(_) => match behind generalizing (c) {
+                    Zero => b,
+                    Succ(_) => c
+                }
             }
         }
     }
 
-    theorem areas_apart(r: Room, stack: Range, separate: Range::Apart(Range::mk(room_start, r.bytes), stack)): Range::Apart(one_area(r, stack), other_area(r, stack)) {
-        match r generalizing (separate) {
-            Room::mk(_, count, _) => match count generalizing (separate) {
-                Zero => Range::swap(_, _, never_nowhere(stack)),
-                Succ(_) => separate
+    theorem third_mine({ own: Rights }, { v: View }, { words: Nat }, r: Room, { stack: Range }, b: Mine(own, v, words, stack)): Mine(own, v, words, third_area(r, stack)) {
+        match r {
+            Room::mk(_, count, _, behind) => match count {
+                Zero => mine_none(own, v, words, nowhere, not_nowhere),
+                Succ(_) => match behind {
+                    Zero => mine_none(own, v, words, nowhere, not_nowhere),
+                    Succ(_) => b
+                }
+            }
+        }
+    }
+
+    struct AreasApart(r: Room, stack: Range) {
+        one_other: Range::Apart(one_area(r, stack), other_area(r, stack)),
+        one_third: Range::Apart(one_area(r, stack), third_area(r, stack)),
+        other_third: Range::Apart(other_area(r, stack), third_area(r, stack))
+    }
+
+    theorem areas_apart(r: Room, stack: Range, separate: Range::Apart(Range::mk(room_start, r.bytes), stack), first: Range::Apart(Range::mk(room_start, r.bytes), second_range(r)), second: Range::Apart(second_range(r), stack)): AreasApart(r, stack) {
+        have none: (s: Range) → Range::Apart(s, nowhere) := λ s => Range::swap(_, _, never_nowhere(s));
+        match r generalizing (separate, first, second) {
+            Room::mk(_, count, _, behind) => match count generalizing (separate, first, second) {
+                Zero => AreasApart::mk(none(_), none(_), none(_)),
+                Succ(_) => match behind generalizing (first, second) {
+                    Zero => AreasApart::mk(separate, none(_), none(_)),
+                    Succ(_) => AreasApart::mk(first, separate, second)
+                }
             }
         }
     }
@@ -525,27 +617,30 @@ namespace Native {
         let one := one_area(r, stack);
         let other := other_area(r, stack);
         let mine1 := one_mine(r, b.memory, b.stack);
-        let mine2 := other_mine(r, b.stack);
+        let third := third_area(r, stack);
+        let mine2 := other_mine(r, b.stack, b.second);
+        let mine3 := third_mine(r, b.stack);
+        let apart := areas_apart(r, stack, b.separate, b.second_first, b.second_stack);
         have fixed: (a: Linear) → Range::Has(all, a) → own.writes(a) = true → Empty := code_fixed(own, h.sound, base, o.constants, h.code);
         have off: (s: Range) → Mine(own, v, below + Succ(o.slots(f)), s) → Range::Apart(s, all) := λ s m a in_ bad => fixed(a, bad, m.writes(a, in_));
         have can_write: (s: Range) → Mine(own, v, below + Succ(o.slots(f)), s) → CanWrite(fr, s) := λ s m => (m.writes, m.apart);
         have can_read: (s: Range) → Mine(own, v, below + Succ(o.slots(f)), s) → CanRead(fr, s) := λ s m => (λ a in_ => Inr(m.writes(a, in_)), m.apart);
         have none: (i: Nat) → Mine(own, v, below + Succ(o.slots(f)), no_bytes(i)) := λ i => mine_none(own, v, below + Succ(o.slots(f)), no_bytes(i), not_no_bytes(i));
-        Areas::mk(main_area(all, one, other), λ i j other_ can => match i generalizing (other_, can) {
+        Areas::mk(main_area(all, one, other, third), λ i j other_ can => match i generalizing (other_, can) {
             Zero => impossible_ft(Eq::trans(no, can)),
             Succ(i) => match j generalizing (other_) {
-                Zero => one_of(λ(s: Range) => Range::Apart(s, all), one, other, _, _, _, off(one, mine1), off(other, mine2), off(no_bytes(Succ(i)), none(Succ(i)))),
-                Succ(j) => not_both(one, other, _, _, not_no_bytes(Succ(i)), not_no_bytes(Succ(j)), areas_apart(r, stack, b.separate), _, _, _, _, both_are(Succ(i), Succ(j), first_own, other_), both_are(Succ(i), Succ(j), Succ(first_own), other_))
+                Zero => one_of(λ(s: Range) => Range::Apart(s, all), one, other, third, _, _, _, _, off(one, mine1), off(other, mine2), off(third, mine3), off(no_bytes(Succ(i)), none(Succ(i)))),
+                Succ(j) => not_both(one, other, third, _, _, not_no_bytes(Succ(i)), not_no_bytes(Succ(j)), apart.one_other, apart.one_third, apart.other_third, _, _, _, _, _, _, both_are(Succ(i), Succ(j), first_own, other_), both_are(Succ(i), Succ(j), Succ(first_own), other_), both_are(Succ(i), Succ(j), Succ(Succ(first_own)), other_))
             }
         }, λ i => match i {
             Zero => (Linux::text_reads(o.constants, base, h.text), λ a bad in_ => fixed(a, in_, h.stack(a, bad))),
-            Succ(i) => one_of(λ(s: Range) => CanRead(fr, s), one, other, _, _, _, can_read(one, mine1), can_read(other, mine2), can_read(no_bytes(Succ(i)), none(Succ(i))))
+            Succ(i) => one_of(λ(s: Range) => CanRead(fr, s), one, other, third, _, _, _, _, can_read(one, mine1), can_read(other, mine2), can_read(third, mine3), can_read(no_bytes(Succ(i)), none(Succ(i))))
         }, λ i can => match i generalizing (can) {
             Zero => impossible_ft(Eq::trans(no, can)),
-            Succ(i) => one_of(λ(s: Range) => CanWrite(fr, s), one, other, _, _, _, can_write(one, mine1), can_write(other, mine2), can_write(no_bytes(Succ(i)), none(Succ(i))))
+            Succ(i) => one_of(λ(s: Range) => CanWrite(fr, s), one, other, third, _, _, _, _, can_write(one, mine1), can_write(other, mine2), can_write(third, mine3), can_write(no_bytes(Succ(i)), none(Succ(i))))
         }, o.constants, h.few, Refl(), fixed, λ _ => Clear::mk(λ i => match i {
             Zero => h.before,
-            Succ(i) => one_of(λ(s: Range) => Range::Apart(s, later_range), one, other, _, _, _, mine1.before, mine2.before, (none(Succ(i))).before)
+            Succ(i) => one_of(λ(s: Range) => Range::Apart(s, later_range), one, other, third, _, _, _, _, mine1.before, mine2.before, mine3.before, (none(Succ(i))).before)
         }, b.calls, h.no_code))
     }
 
@@ -581,10 +676,11 @@ namespace Native {
     }
 
     // What is in memory, when the stack pointer is `sp` and the arguments are within `size` bytes.
-    fn filled_from(r: Room, { texts: List<List<Byte>> }, m: Bytewise, zeros: (a: Linear) → Range::Has(Range::mk(room_start, r.bytes), a) → m(a) = 0, sp: Linear, size: Nat, few: size < pow(2, 64), has: Arguments::words(sp, bytes_at(m, sp, size)) = texts) → Filled(r, texts) {
+    fn filled_from(r: Room, { texts: List<List<Byte>> }, m: Bytewise, zeros: (a: Linear) → Range::Has(Range::mk(room_start, r.bytes), a) → m(a) = 0, sp: Linear, size: Nat, few: size < pow(2, 64), has: Arguments::words(sp, bytes_at(m, sp, size)) = texts, kept: r.keeps_address = true → Arguments::word(bytes_at(m, second_start, r.second), 0) = sp) → Filled(r, texts) {
         Filled {
             xs: items_at(r.width, m, room_start, r.count), long: items_count(r.width, m, room_start, r.count), zeros: items_zero(r.width, m, r.count)(room_start, zeros),
-            from: sp, stack: bytes_at(m, sp, size), few: eq_subst_r(λ(n: Nat) => n < pow(2, 64), bytes_count(m, sp, size), few), has: has
+            from: sp, stack: bytes_at(m, sp, size), few: eq_subst_r(λ(n: Nat) => n < pow(2, 64), bytes_count(m, sp, size), few), has: has,
+            second: bytes_at(m, second_start, r.second), second_long: bytes_count(m, second_start, r.second), kept: kept
         }
     }
 
@@ -594,7 +690,10 @@ namespace Native {
             false => Unit,
             true => match r.count {
                 Zero => Pair<regs(4) = sp, Pair<regs(3) = sp, regs(2) = BitVec::ofNat(size)>>,
-                Succ(_) => Pair<regs(2) = sp, Pair<regs(1) = sp, regs(5) = BitVec::ofNat(size)>>
+                Succ(_) => match r.behind {
+                    Zero => Pair<regs(2) = sp, Pair<regs(1) = sp, regs(5) = BitVec::ofNat(size)>>,
+                    Succ(_) => Pair<regs(5) = sp, regs(6) = BitVec::ofNat(size)>
+                }
             }
         }
     }
@@ -629,10 +728,21 @@ namespace Native {
         (map_eq(s.at, _, _, here).trans(argument_word(f, n, conv, regs, m, i, p, one.fst, low.fst).trans(in_.fst)), (map_eq(s.at, _, _, next).trans(argument_word(f, n, conv, regs, m, Succ(i), q, two.fst, low.snd.fst).trans(in_.snd.fst)), map_eq(s.at, _, _, last).trans(argument_word(f, n, conv, regs, m, Succ(Succ(i)), r, two.snd, low.snd.snd).trans(in_.snd.snd))))
     }
 
+    // The stack is in two words from `base` on, and is area `k`.
+    theorem stack_find(at_: Nat → Range, args: Bool, ks: List<Lent>, grows: Can_grow(ks, at_), s: Mach, base, k: Nat, sp: Linear, size: Nat, few: size < pow(2, 64), there: at_(k) = Range::mk(sp, size), words: args = true → Pair<s.at(base) = sp, s.at(base + 1) = BitVec::ofNat(size)>): ParamsAt(at_, stack_types(args, ks))(stack_given(args, ks, bytes_at(s.mem.bytes, sp, size), s.mem.world))(base)(own_areas(stack_types(args, ks))(k))(s) {
+        match args generalizing (words) {
+            false => lent_params(at_, ks, grows)(_, _, _),
+            true => {
+                let w := words(Refl());
+                (buffer_shows(at_, Width::w8, s, base, k, sp, size, Eq::trans(there, map_eq(λ(n: Nat) => Range::mk(sp, n), _, _, one_byte_each(size))), eq_subst_r(λ(n: Nat) => n < pow(2, 64), one_byte_each(size), few), w.fst, w.snd), lent_params(at_, ks, grows)(_, _, _))
+            }
+        }
+    }
+
     // The routine finds its memory and its arguments where it looks for them.
-    theorem main_finds({ own: Rights }, f: Frame(own), { may: Nat → Bool }, A: Areas(own, f, may), r: Room, ks: List<Lent>, grows: Can_grow(ks, A.at_), { texts: List<List<Byte>> }, n: Nat, conv: Convention, regs: Nat → Bits(64), m: Memory, zeros: (a: Linear) → Range::Has(Range::mk(room_start, r.bytes), a) → m.bytes(a) = 0, sp: Linear, size: Nat, few: size < pow(2, 64), has: Arguments::words(sp, bytes_at(m.bytes, sp, size)) = texts, one: A.at_(first_own) = one_area(r, Range::mk(sp, size)), other: A.at_(Succ(first_own)) = other_area(r, Range::mk(sp, size)), rdi: r.count = 0 ∨ regs(4) = room_start, rsi: r.count = 0 ∨ regs(3) = BitVec::ofNat(r.count), args: ArgsIn(r, regs, sp, size), places: first_places(r, conv) = true, small: r.bytes < pow(2, 64)): GivenInside(A, n, conv, main_params(r, ks), main_given(r, ks, filled_from(r, m.bytes, zeros, sp, size, few, has), m.world), entered(f, regs, m)) {
-        match r generalizing (zeros, one, other, rdi, rsi, args, places, small) {
-            Room::mk(w, count, with_args) => match count generalizing (zeros, one, other, rdi, rsi, args, places, small) {
+    theorem main_finds({ own: Rights }, f: Frame(own), { may: Nat → Bool }, A: Areas(own, f, may), r: Room, ks: List<Lent>, grows: Can_grow(ks, A.at_), { texts: List<List<Byte>> }, n: Nat, conv: Convention, regs: Nat → Bits(64), m: Memory, zeros: (a: Linear) → Range::Has(Range::mk(room_start, r.bytes), a) → m.bytes(a) = 0, sp: Linear, size: Nat, few: size < pow(2, 64), has: Arguments::words(sp, bytes_at(m.bytes, sp, size)) = texts, one: A.at_(first_own) = one_area(r, Range::mk(sp, size)), kept: r.keeps_address = true → Arguments::word(bytes_at(m.bytes, second_start, r.second), 0) = sp, other: A.at_(Succ(first_own)) = other_area(r, Range::mk(sp, size)), third: A.at_(Succ(Succ(first_own))) = third_area(r, Range::mk(sp, size)), rdi: r.count = 0 ∨ regs(4) = room_start, rsi: r.count = 0 ∨ regs(3) = BitVec::ofNat(r.count), rdx: r.second = 0 ∨ regs(2) = second_start, rcx: r.second = 0 ∨ regs(1) = BitVec::ofNat(r.second), args: ArgsIn(r, regs, sp, size), places: first_places(r, conv) = true, small: r.bytes < pow(2, 64), second_small: r.second < pow(2, 64)): GivenInside(A, n, conv, main_params(r, ks), main_given(r, ks, filled_from(r, m.bytes, zeros, sp, size, few, has, kept), m.world), entered(f, regs, m)) {
+        match r generalizing (zeros, one, kept, other, third, rdi, rsi, rdx, rcx, args, places, small, second_small) {
+            Room::mk(w, count, with_args, behind) => match count generalizing (zeros, one, kept, other, third, rdi, rsi, rdx, rcx, args, places, small, second_small) {
                 Zero => args_find(A.at_, with_args, ks, grows, from_caller(f, n, conv, regs, m), Succ(len(conv.kept)), first_own, sp, size, few, one, λ on => match with_args generalizing (args, places, on) {
                     false => impossible_ft(on),
                     true => args_words(f, n, conv, regs, m, _, 0, 4, 3, 2, sp, size, by omega, places, (by omega, (by omega, by omega)), args)
@@ -641,12 +751,28 @@ namespace Native {
                     let all := both_true(_, _, places);
                     let mine := both_true(_, _, all.fst);
                     let s := from_caller(f, n, conv, regs, m);
-                    have ptr: s.at(Succ(len(conv.kept))) = room_start := map_eq(s.at, _, _, (by omega: Succ(len(conv.kept)) = Succ(len(conv.kept)) + 0)).trans(argument_word(f, n, conv, regs, m, 0, 4, mine.fst, by omega).trans(if_some(k, _, rdi)));
-                    have length: s.at(Succ(len(conv.kept)) + 1) = BitVec::ofNat(Succ(k)) := argument_word(f, n, conv, regs, m, 1, 3, mine.snd, by omega).trans(if_some(k, _, rsi));
-                    (buffer_shows(A.at_, w, s, Succ(len(conv.kept)), first_own, room_start, Succ(k), one, small, ptr, length), args_find(A.at_, with_args, ks, grows, s, Succ(len(conv.kept)) + 2, Succ(first_own), sp, size, few, other, λ on => match with_args generalizing (args, places, on) {
-                        false => impossible_ft(on),
-                        true => args_words(f, n, conv, regs, m, _, 2, 2, 1, 5, sp, size, Refl(), (both_true(_, _, places)).snd, (by omega, (by omega, by omega)), args)
-                    }))
+                    let first := Succ(len(conv.kept));
+                    have ptr: s.at(first) = room_start := map_eq(s.at, _, _, (by omega: Succ(len(conv.kept)) = Succ(len(conv.kept)) + 0)).trans(argument_word(f, n, conv, regs, m, 0, 4, mine.fst, by omega).trans(if_some(k, _, rdi)));
+                    have length: s.at(first + 1) = BitVec::ofNat(Succ(k)) := argument_word(f, n, conv, regs, m, 1, 3, mine.snd, by omega).trans(if_some(k, _, rsi));
+                    (buffer_shows(A.at_, w, s, first, first_own, room_start, Succ(k), one, small, ptr, length), match behind generalizing (kept, other, third, rdx, rcx, args, places, second_small) {
+                        Zero => args_find(A.at_, with_args, ks, grows, s, first + 2, Succ(first_own), sp, size, few, other, λ on => match with_args generalizing (args, places, on) {
+                            false => impossible_ft(on),
+                            true => args_words(f, n, conv, regs, m, _, 2, 2, 1, 5, sp, size, Refl(), (both_true(_, _, places)).snd, (by omega, (by omega, by omega)), args)
+                        }),
+                        Succ(j) => {
+                            let rest := both_true(_, _, (both_true(_, _, places)).snd);
+                            let two := both_true(_, _, rest.fst);
+                            have ptr2: s.at(first + 2) = second_start := argument_word(f, n, conv, regs, m, 2, 2, two.fst, by omega).trans(if_some(j, _, rdx));
+                            have length2: s.at((first + 2) + 1) = BitVec::ofNat(Succ(j)) := map_eq(s.at, _, _, (by omega: (Succ(len(conv.kept)) + 2) + 1 = Succ(len(conv.kept)) + 3)).trans(argument_word(f, n, conv, regs, m, 3, 1, two.snd, by omega).trans(if_some(j, _, rcx)));
+                            (buffer_shows(A.at_, Width::w8, s, first + 2, Succ(first_own), second_start, Succ(j), Eq::trans(other, map_eq(λ(n: Nat) => Range::mk(second_start, n), _, _, (one_byte_each(Succ(j))).symm)), eq_subst_l(λ(n: Nat) => n < pow(2, 64), (one_byte_each(Succ(j))).symm, second_small), ptr2, length2), stack_find(A.at_, with_args, ks, grows, s, (first + 2) + 2, Succ(Succ(first_own)), sp, size, few, third, λ on => match with_args generalizing (args, places, on) {
+                                false => impossible_ft(on),
+                                true => {
+                                    let on := both_true(_, _, (both_true(_, _, (both_true(_, _, places)).snd)).snd);
+                                    (map_eq(s.at, _, _, (by omega: (Succ(len(conv.kept)) + 2) + 2 = Succ(len(conv.kept)) + 4)).trans(argument_word(f, n, conv, regs, m, 4, 5, on.fst, by omega).trans(args.fst)), map_eq(s.at, _, _, (by omega: ((Succ(len(conv.kept)) + 2) + 2) + 1 = Succ(len(conv.kept)) + 5)).trans(argument_word(f, n, conv, regs, m, 5, 6, on.snd, by omega).trans(args.snd)))
+                                }
+                            }))
+                        }
+                    })
                 }
             }
         }
@@ -710,13 +836,16 @@ namespace Native {
         }
     }
 
-    theorem args_in(r: Room, v: View, regs: Nat → Bits(64), size: Nat, rdi: regs(4) = v.gpr.rdi, rsi: regs(3) = v.gpr.rsi, rdx: regs(2) = v.gpr.rdx, rcx: regs(1) = v.gpr.rcx, r8: regs(5) = v.gpr.r8, h: ArgsPassed(r, v, size)): ArgsIn(r, regs, v.gpr.rsp, size) {
+    theorem args_in(r: Room, v: View, regs: Nat → Bits(64), size: Nat, rdi: regs(4) = v.gpr.rdi, rsi: regs(3) = v.gpr.rsi, rdx: regs(2) = v.gpr.rdx, rcx: regs(1) = v.gpr.rcx, r8: regs(5) = v.gpr.r8, r9: regs(6) = v.gpr.r9, h: ArgsPassed(r, v, size)): ArgsIn(r, regs, v.gpr.rsp, size) {
         match r generalizing (h) {
-            Room::mk(_, count, args) => match args generalizing (h) {
+            Room::mk(_, count, args, behind) => match args generalizing (h) {
                 false => (),
                 true => match count generalizing (h) {
                     Zero => (rdi.trans(h.fst), (rsi.trans(h.snd.fst), rdx.trans(h.snd.snd))),
-                    Succ(_) => (rdx.trans(h.fst), (rcx.trans(h.snd.fst), r8.trans(h.snd.snd)))
+                    Succ(_) => match behind generalizing (h) {
+                        Zero => (rdx.trans(h.fst), (rcx.trans(h.snd.fst), r8.trans(h.snd.snd))),
+                        Succ(_) => (r8.trans(h.fst), r9.trans(h.snd))
+                    }
                 }
             }
         }
@@ -746,8 +875,9 @@ namespace Native {
         have same: bytes_at(x.mem, v.gpr.rsp, b.size) = bytes_at(v.mem, v.gpr.rsp, b.size) := bytes_same(x.mem, v.mem, b.size)(v.gpr.rsp, as_it_was(_, b.stack));
         have has: Arguments::words(v.gpr.rsp, bytes_at(x.mem, v.gpr.rsp, b.size)) = texts := Eq::trans(map_eq(Arguments::words(v.gpr.rsp), _, _, same), b.has);
         have still: (a: Linear) → Range::Has(Range::mk(room_start, r.bytes), a) → x.mem(a) = 0 := λ a in_ => (as_it_was(_, b.memory, a, in_)).trans(b.zeros(a, in_));
-        let filled := filled_from(r, x.mem, still, v.gpr.rsp, b.size, b.few, has);
-        have given: GivenInside(A, n, o.conv(f), f.params, main_given(r, ks, filled, world), entered(fr, words_, Memory::mk(x.mem, world))) := main_finds(fr, A, r, ks, can_grow(ks, A.at_, Refl()), n, o.conv(f), words_, Memory::mk(x.mem, world), still, v.gpr.rsp, b.size, b.few, has, Refl(), Refl(), word_from(low(4, le_of_leb(_, _, Refl())), (passed_is(r, v, b.passed)).left), word_from(low(3, le_of_leb(_, _, Refl())), (passed_is(r, v, b.passed)).right), args_in(r, v, words_, b.size, low(4, le_of_leb(_, _, Refl())), low(3, le_of_leb(_, _, Refl())), low(2, le_of_leb(_, _, Refl())), low(1, le_of_leb(_, _, Refl())), low(5, le_of_leb(_, _, Refl())), b.args), b.places, b.small);
+        have kept: r.keeps_address = true → Arguments::word(bytes_at(x.mem, second_start, r.second), 0) = v.gpr.rsp := λ on => map_eq(λ(bytes: List<Byte>) => Arguments::word(bytes, 0), _, _, bytes_same(x.mem, v.mem, r.second)(second_start, as_it_was(_, b.second))).trans(b.kept(on));
+        let filled := filled_from(r, x.mem, still, v.gpr.rsp, b.size, b.few, has, kept);
+        have given: GivenInside(A, n, o.conv(f), f.params, main_given(r, ks, filled, world), entered(fr, words_, Memory::mk(x.mem, world))) := main_finds(fr, A, r, ks, can_grow(ks, A.at_, Refl()), n, o.conv(f), words_, Memory::mk(x.mem, world), still, v.gpr.rsp, b.size, b.few, has, Refl(), kept, Refl(), Refl(), word_from(low(4, le_of_leb(_, _, Refl())), (passed_is(r, v, b.passed)).left), word_from(low(3, le_of_leb(_, _, Refl())), (passed_is(r, v, b.passed)).right), word_from(low(2, le_of_leb(_, _, Refl())), (second_is(r, v, b.second_passed)).left), word_from(low(1, le_of_leb(_, _, Refl())), (second_is(r, v, b.second_passed)).right), args_in(r, v, words_, b.size, low(4, le_of_leb(_, _, Refl())), low(3, le_of_leb(_, _, Refl())), low(2, le_of_leb(_, _, Refl())), low(1, le_of_leb(_, _, Refl())), low(5, le_of_leb(_, _, Refl())), low(6, le_of_leb(_, _, Refl())), b.args), b.places, b.small, b.second_small);
         have slots: fr.slots = all_slots(n, o.conv(f)) := Eq::trans((by omega: Succ(n) = Succ(n) + 0), map_eq(λ(k: Nat) => Succ(n) + k, _, _, Eq::symm(h.plain)));
         let after := after(filled);
         let fits := fits(filled);
@@ -783,7 +913,10 @@ namespace Native {
     fn main_start(r: Room) → Nat {
         match r.count {
             Zero => 0x4000B0,
-            Succ(_) => 0x4000E8
+            Succ(_) => match r.behind {
+                Zero => 0x4000E8,
+                Succ(_) => 0x400120
+            }
         }
     }
 
@@ -819,9 +952,15 @@ namespace Native {
     fn room_part(r: Room) → List<x86::Thread::Image::Part> {
         match r.count {
             Zero => Nil,
-            Succ(_) => [x86::Thread::Image::Part { start: room_at, use: Use::write, bytes: replicate(r.bytes, 0) }]
+            Succ(_) => match r.behind {
+                Zero => [x86::Thread::Image::Part { start: room_at, use: Use::write, bytes: replicate(r.bytes, 0) }],
+                Succ(_) => [x86::Thread::Image::Part { start: second_at, use: Use::write, bytes: replicate(r.behind, 0) }, x86::Thread::Image::Part { start: room_at, use: Use::write, bytes: replicate(r.bytes, 0) }]
+            }
         }
     }
+
+    // As much as there is between the two rows.
+    fn second_most → Nat { 0x10_0000 }
 
     fn main_part(c: Compiled, r: Room, f: Routine, status: Bool) → x86::Thread::Image::Part { x86::Thread::Image::Part { start: main_start(r), use: Use::run, bytes: main_bytes(c, r, f, status) } }
 
@@ -836,16 +975,18 @@ namespace Native {
     // What is tested of a whole program, beside the compiler's own tests: the first lines have
     // an encoding, the routine looks for its memory where it is, these numbers are small,
     // nothing is expected on the stack, nothing writes to the constants, and a status is in RAX.
-    fn all_small(call, places: Bool, end, start, words, count, over: Nat, writes: Bool) → Bool { call && places && leb(end, room_at) && leb(start, room_at) && leb(Succ(words), pow(2, 31)) && leb(Succ(count), pow(2, 32)) && same(over, 0) && (! writes) }
+    fn all_small(call, places: Bool, end, start, words, count, over: Nat, writes: Bool) → Bool { call && places && leb(end, second_at) && leb(start, second_at) && leb(Succ(words), pow(2, 31)) && leb(Succ(count), pow(2, 32)) && same(over, 0) && (! writes) }
 
-    fn main_ok(c: Compiled, below: Nat, r: Room, f: Routine, status: Bool) → Bool { (! status || same(nth_place((c.layout.conv(f)).results)(0), 0)) && all_small(well_encoded(Target::usual, first_code(r, status, c.layout.start(f))), first_places(r, c.layout.conv(f)), main_start(r) + List::length(main_bytes(c, r, f, status)), code_start(r) + (front(r, status) + c.layout.start(f)), 8 * main_words(c, below, f), r.count, (c.layout.conv(f)).over, changing((c.layout.sums(f)).wrote)(0)) }
+    fn main_ok(c: Compiled, below: Nat, r: Room, f: Routine, status: Bool) → Bool { (leb(r.second, second_most) && (! r.keeps_address || leb(8, r.second))) && ((! status || same(nth_place((c.layout.conv(f)).results)(0), 0)) && all_small(well_encoded(Target::usual, first_code(r, status, c.layout.start(f))), first_places(r, c.layout.conv(f)), main_start(r) + List::length(main_bytes(c, r, f, status)), code_start(r) + (front(r, status) + c.layout.start(f)), 8 * main_words(c, below, f), r.count, (c.layout.conv(f)).over, changing((c.layout.sums(f)).wrote)(0))) }
 
     struct MainFine(c: Compiled, below: Nat, r: Room, f: Routine, status: Bool) {
+        second: r.second <= second_most,
+        keeps: r.keeps_address = true → 8 <= r.second,
         first: status = true → nth_place((c.layout.conv(f)).results)(0) = 0,
         call: well_encoded(Target::usual, first_code(r, status, c.layout.start(f))) = true,
         places: first_places(r, c.layout.conv(f)) = true,
-        size: main_start(r) + List::length(main_bytes(c, r, f, status)) <= room_at,
-        start: code_start(r) + (front(r, status) + c.layout.start(f)) <= room_at,
+        size: main_start(r) + List::length(main_bytes(c, r, f, status)) <= second_at,
+        start: code_start(r) + (front(r, status) + c.layout.start(f)) <= second_at,
         words: 8 * main_words(c, below, f) < pow(2, 31),
         count: r.count < pow(2, 32),
         plain: (c.layout.conv(f)).over = 0,
@@ -864,8 +1005,8 @@ namespace Native {
     struct Small(call, places: Bool, end, start, words, count, over: Nat, writes: Bool) {
         call: call = true,
         places: places = true,
-        end: end <= room_at,
-        start: start <= room_at,
+        end: end <= second_at,
+        start: start <= second_at,
         words: words < pow(2, 31),
         count: count < pow(2, 32),
         over: over = 0,
@@ -873,17 +1014,21 @@ namespace Native {
     }
 
     theorem are_small(call, places: Bool, end, start, words, count, over: Nat, writes: Bool, h: all_small(call, places, end, start, words, count, over, writes) = true): Small(call, places, end, start, words, count, over, writes) {
-        let t := all_of_them(call, places, leb(end, room_at), leb(start, room_at), leb(Succ(words), pow(2, 31)), leb(Succ(count), pow(2, 32)), same(over, 0), writes, h);
+        let t := all_of_them(call, places, leb(end, second_at), leb(start, second_at), leb(Succ(words), pow(2, 31)), leb(Succ(count), pow(2, 32)), same(over, 0), writes, h);
         let u := t.snd.snd.snd;
         Small::mk(t.fst, t.snd.fst, le_of_leb(_, _, t.snd.snd.fst), le_of_leb(_, _, u.fst), le_of_leb(_, _, u.snd.fst), le_of_leb(_, _, u.snd.snd.fst), same_zero(_, u.snd.snd.snd.fst), u.snd.snd.snd.snd)
     }
 
     theorem if_so(a, b, c: Bool, h: ((! a || b) && c) = true): Pair<a = true → b = true, c = true> { by ground(h) }
 
+    theorem or_so(a, b: Bool, h: (! a || b) = true, on: a = true): b = true { by ground(h, on) }
+
     theorem main_fine(c: Compiled, below: Nat, r: Room, f: Routine, status: Bool, h: main_ok(c, below, r, f, status) = true): MainFine(c, below, r, f, status) {
-        let g := if_so(status, _, _, h);
+        let two := both_true(_, _, h);
+        let row := both_true(_, _, two.fst);
+        let g := if_so(status, _, _, two.snd);
         let t := are_small(well_encoded(Target::usual, first_code(r, status, c.layout.start(f))), first_places(r, c.layout.conv(f)), main_start(r) + List::length(main_bytes(c, r, f, status)), code_start(r) + (front(r, status) + c.layout.start(f)), 8 * main_words(c, below, f), r.count, (c.layout.conv(f)).over, changing((c.layout.sums(f)).wrote)(0), g.snd);
-        MainFine::mk(λ on => same_zero(_, g.fst(on)), t.call, t.places, t.end, t.start, t.words, t.count, t.over, t.writes)
+        MainFine::mk(le_of_leb(_, _, row.fst), λ on => le_of_leb(_, _, or_so(r.keeps_address, _, row.snd, on)), λ on => same_zero(_, g.fst(on)), t.call, t.places, t.end, t.start, t.words, t.count, t.over, t.writes)
     }
 
     theorem text_first({ own: Rights }, { m: Bytewise }, xs, ys: List<Byte>): (la: Linear) → Linux::Text(own, m, la, append(xs, ys)) → Linux::Text(own, m, la, xs) {
@@ -933,23 +1078,33 @@ namespace Native {
     theorem and_both({ a, b: Bool }, h: a = true, g: b = true): (a && b) = true { by ground(h, g) }
 
     // The program comes first, and then its memory.
-    theorem parts_ordered(p: x86::Thread::Image::Part, r: Room, h: p.start + List::length(p.bytes) <= room_at, few: r.count < pow(2, 32)): Parts::ordered(Cons(p, room_part(r)), 0) = true {
+    theorem parts_ordered(p: x86::Thread::Image::Part, r: Room, h: p.start + List::length(p.bytes) <= second_at, few: r.count < pow(2, 32), second: r.second <= second_most): Parts::ordered(Cons(p, room_part(r)), 0) = true {
         have ends := room_ends(r, few);
-        match r generalizing (few, ends) {
-            Room::mk(w, count, args) => match count generalizing (few, ends) {
-                Zero => map_eq(λ(b: Bool) => ble(0, p.start) && b, _, _, leb_true(_, _, le_trans(_, _, _, h, le_of_leb(room_at, 0x8000_0000_0000, Refl())))),
-                Succ(n) => map_eq(λ(b: Bool) => ble(0, p.start) && b, _, _, and_both(leb_true(p.start + List::length(p.bytes), room_at, h), leb_true(_, _, eq_subst_l(λ(k: Nat) => room_at + k <= 0x8000_0000_0000, zeros_long((Room::mk(w, Succ(n), args)).bytes), ends))))
+        match r generalizing (few, ends, second) {
+            Room::mk(w, count, args, behind) => match count generalizing (few, ends, second) {
+                Zero => map_eq(λ(b: Bool) => ble(0, p.start) && b, _, _, leb_true(_, _, le_trans(_, _, _, h, le_of_leb(second_at, 0x8000_0000_0000, Refl())))),
+                Succ(n) => {
+                    match behind generalizing (second, ends) {
+                        Zero => map_eq(λ(b: Bool) => ble(0, p.start) && b, _, _, and_both(leb_true(p.start + List::length(p.bytes), room_at, le_trans(_, _, _, h, le_of_leb(second_at, room_at, Refl()))), leb_true(_, _, eq_subst_l(λ(k: Nat) => room_at + k <= 0x8000_0000_0000, zeros_long((Room::mk(w, Succ(n), args, 0)).bytes), ends)))),
+                        Succ(j) => map_eq(λ(b: Bool) => ble(0, p.start) && b, _, _, and_both(leb_true(p.start + List::length(p.bytes), second_at, h), and_both(leb_true(_, _, eq_subst_l(λ(k: Nat) => second_at + k <= room_at, zeros_long(Succ(j)), le_trans(_, _, _, add_le_mono_l(second_at, _, _, second), le_of_leb(second_at + second_most, room_at, Refl())))), leb_true(_, _, eq_subst_l(λ(k: Nat) => room_at + k <= 0x8000_0000_0000, zeros_long((Room::mk(w, Succ(n), args, Succ(j))).bytes), ends)))))
+                    }
+                }
             }
         }
     }
 
     // Both end before the place where memory from Linux can come.
-    theorem parts_before(p: x86::Thread::Image::Part, r: Room, h: p.start + List::length(p.bytes) <= pow(2, 36), few: r.count < pow(2, 32)): x86::Std::List::List::all(Cons(p, room_part(r)), λ q => ble(q.start + List::length(q.bytes), pow(2, 36))) = true {
+    theorem parts_before(p: x86::Thread::Image::Part, r: Room, h: p.start + List::length(p.bytes) <= pow(2, 36), few: r.count < pow(2, 32), second: r.second <= second_most): x86::Std::List::List::all(Cons(p, room_part(r)), λ q => ble(q.start + List::length(q.bytes), pow(2, 36))) = true {
         have ends: room_at + r.bytes <= pow(2, 36) := le_trans(_, _, _, add_le_mono_l(room_at, _, _, room_size(r, few)), le_of_leb(room_at + pow(2, 35), pow(2, 36), Refl()));
-        match r generalizing (few, ends) {
-            Room::mk(w, count, args) => match count generalizing (few, ends) {
+        match r generalizing (few, ends, second) {
+            Room::mk(w, count, args, behind) => match count generalizing (few, ends, second) {
                 Zero => and_both(leb_true(_, _, h), Refl()),
-                Succ(n) => and_both(leb_true(_, _, h), and_both(leb_true(_, _, eq_subst_l(λ(k: Nat) => room_at + k <= pow(2, 36), zeros_long((Room::mk(w, Succ(n), args)).bytes), ends)), Refl()))
+                Succ(n) => {
+                    match behind generalizing (second, ends) {
+                        Zero => and_both(leb_true(_, _, h), and_both(leb_true(_, _, eq_subst_l(λ(k: Nat) => room_at + k <= pow(2, 36), zeros_long((Room::mk(w, Succ(n), args, 0)).bytes), ends)), Refl())),
+                        Succ(j) => and_both(leb_true(_, _, h), and_both(leb_true(_, _, eq_subst_l(λ(k: Nat) => second_at + k <= pow(2, 36), zeros_long(Succ(j)), le_trans(_, _, _, add_le_mono_l(second_at, _, _, second), le_of_leb(second_at + second_most, pow(2, 36), Refl())))), and_both(leb_true(_, _, eq_subst_l(λ(k: Nat) => room_at + k <= pow(2, 36), zeros_long((Room::mk(w, Succ(n), args, Succ(j))).bytes), ends)), Refl())))
+                    }
+                }
             }
         }
     }
@@ -964,17 +1119,34 @@ namespace Native {
         }
     }
 
+    // A part of zeros that the program may write to.
+    theorem part_there(start, size, entry: Nat, parts: List<x86::Thread::Image::Part>, ordered: Parts::ordered(parts, 0) = true, there: Mem(x86::Thread::Image::Part { start: start, use: Use::write, bytes: replicate(size, 0) }, parts), a: Linear, inside: Range::Has(Range::mk(BitVec::ofNat(start), size), a)): (Image { entry: entry, parts: parts }).at(a) = Some((Use::write, bv(0, 8))) {
+        let i := Bits::toNat(a - BitVec::ofNat(start));
+        have here := (Image { entry: entry, parts: parts }).byte_at(ordered, x86::Thread::Image::Part { start: start, use: Use::write, bytes: replicate(size, 0) }, there, i, bv(0, 8), zero_there(size, i, inside));
+        eq_subst_r(λ(a: Linear) => (Image { entry: entry, parts: parts }).at(a) = Some((Use::write, bv(0, 8))), Linear::reach(BitVec::ofNat(start), a), here)
+    }
+
     // Each byte of its memory is a zero that it may write to.
     theorem room_there(p: x86::Thread::Image::Part, r: Room, entry: Nat, ordered: Parts::ordered(Cons(p, room_part(r)), 0) = true, a: Linear, inside: Range::Has(Range::mk(room_start, r.bytes), a)): (Image { entry: entry, parts: Cons(p, room_part(r)) }).at(a) = Some((Use::write, bv(0, 8))) {
         match r generalizing (ordered, inside) {
-            Room::mk(w, count, args) => match count generalizing (ordered, inside) {
+            Room::mk(w, count, args, behind) => match count generalizing (ordered, inside) {
                 Zero => false_elim(none_there(_, eq_subst_l(λ(n: Nat) => Bits::toNat(a - room_start) < n, mul_left_zero(bytes_of(w)), inside))),
-                Succ(n) => {
-                    let r := Room::mk(w, Succ(n), args);
-                    let part := x86::Thread::Image::Part { start: room_at, use: Use::write, bytes: replicate(r.bytes, 0) };
-                    let i := Bits::toNat(a - room_start);
-                    have here := (Image { entry: entry, parts: Cons(p, room_part(r)) }).byte_at(ordered, part, Inr(Inl(Refl())), i, bv(0, 8), zero_there(r.bytes, i, inside));
-                    eq_subst_r(λ(a: Linear) => (Image { entry: entry, parts: Cons(p, room_part(r)) }).at(a) = Some((Use::write, bv(0, 8))), Linear::reach(room_start, a), here)
+                Succ(n) => match behind generalizing (ordered) {
+                    Zero => part_there(room_at, (Room::mk(w, Succ(n), args, 0)).bytes, entry, _, ordered, Inr(Inl(Refl())), a, inside),
+                    Succ(j) => part_there(room_at, (Room::mk(w, Succ(n), args, Succ(j))).bytes, entry, _, ordered, Inr(Inr(Inl(Refl()))), a, inside)
+                }
+            }
+        }
+    }
+
+    // And so is each byte of the second row.
+    theorem second_there(p: x86::Thread::Image::Part, r: Room, entry: Nat, ordered: Parts::ordered(Cons(p, room_part(r)), 0) = true, a: Linear, inside: Range::Has(second_range(r), a)): (Image { entry: entry, parts: Cons(p, room_part(r)) }).at(a) = Some((Use::write, bv(0, 8))) {
+        match r generalizing (ordered, inside) {
+            Room::mk(w, count, args, behind) => match count generalizing (ordered, inside) {
+                Zero => false_elim(none_there(_, inside)),
+                Succ(n) => match behind generalizing (ordered, inside) {
+                    Zero => false_elim(none_there(_, inside)),
+                    Succ(j) => part_there(second_at, Succ(j), entry, _, ordered, Inr(Inl(Refl())), a, inside)
                 }
             }
         }
@@ -1006,6 +1178,42 @@ namespace Native {
 
     theorem high_enough(x: Nat, h: pow(2, 46) <= x, g: x < pow(2, 36) + 8 * Space::most): Empty { no_more(_, _, _, h, g, le_of_leb(pow(2, 36) + 8 * Space::most, pow(2, 46), Refl())) }
 
+    // ## The address of the stack in the second row
+    // Two rows of numbers, one behind the other.
+    theorem in_order_apart(p, m, q, n: Nat, order: p + m <= q, ends: q + n <= pow(2, 47)): Range::Apart(Range::mk(BitVec::ofNat(p), m), Range::mk(BitVec::ofNat(q), n)) {
+        λ a first second => {
+            have within: p + m <= pow(2, 47) := le_trans(_, _, _, order, le_trans(_, _, _, le_add_l(q, n), ends));
+            let one := Range::place(end := p + m, within, p, m, le_refl(_), a, first);
+            let two := Range::place(end := pow(2, 47), le_of_leb(_, _, Refl()), q, n, ends, a, second);
+            have before: Bits::toNat(a) < p + m := one.right;
+            have behind: q <= Bits::toNat(a) := two.left;
+            by omega
+        }
+    }
+
+    // All else in memory is as it was.
+    theorem kept_out(r: Room, v: View, a: Linear, out: r.keeps_address = true → Range::Has(address_range, a) → Empty): with_address(r, v)(a) = v.mem(a) {
+        rw(with_address);
+        if on: r.keeps_address { Bytewise::write_out(v.mem, 8, second_start, v.gpr.rsp, a, leb_false(_, _, not_has(_, 8, out(on)))) } else { Refl() }
+    }
+
+    theorem kept_text({ own: Rights }, m, m': Bytewise, xs: List<Byte>): (la: Linear) → ((a: Linear) → Range::Has(Range::mk(la, List::length(xs)), a) → m'(a) = m(a)) → Linux::Text(own, m, la, xs) → Linux::Text(own, m', la, xs) {
+        match xs {
+            Nil => λ _ _ _ => (),
+            Cons(_, xs) with (ih) => λ la same h => ((h.fst.fst, (same(la, Range::begins(la, _, zero_below(_)))).trans(h.fst.snd)), ih(la + bv(1, 64), λ a in_ => same(a, Range::part(la, Succ(List::length(xs)), 1, List::length(xs), le_refl(_), a, in_)), h.snd))
+        }
+    }
+
+    // A program finds there what the start code has put there.
+    theorem kept_word(r: Room, v: View, on: r.keeps_address = true, room: 8 <= r.second, small: r.second <= second_most): Arguments::word(bytes_at(with_address(r, v), second_start, r.second), 0) = v.gpr.rsp {
+        have at_first: Arguments::word(bytes_at(with_address(r, v), second_start, r.second), 0) = Bytewise::word(with_address(r, v), 64, 8, second_start) := native::machine::stack::Native::word_there(with_address(r, v), second_start, r.second, 0, room, le_trans(_, _, _, small, le_of_leb(second_most, pow(2, 47), Refl()))).trans(map_eq(λ(a: Linear) => Bytewise::word(with_address(r, v), 64, 8, a), _, _, Linear::plus_zero(second_start)));
+        have there: with_address(r, v) = Bytewise::write(v.mem, 8, second_start, v.gpr.rsp) := {
+            rw(Native::with_address, on);
+            Refl()
+        };
+        at_first.trans(map_eq(λ(m: Bytewise) => Bytewise::word(m, 64, 8, second_start), _, _, there).trans(Bytewise::word_kept(v.mem, second_start, v.gpr.rsp)))
+    }
+
     // How the thread gets to the call of the routine, and what is there. `args` are the arguments of the program,
     // and the stack has `most` bytes from the stack pointer on.
     struct StartCode(own: Rights, o: Layout, base: Linear, f: Routine, status: Bool, below: Nat, r: Room, by_: Bits(64), v: View, most: Nat, words: List<List<Byte>>) {
@@ -1015,6 +1223,8 @@ namespace Native {
         given: LastText::Given(own, v, most, words),
         first: Lines(own, bv(code_start(r), 64), lines_of(setup(r))),
         small: r.count < pow(2, 32),
+        second: r.second < pow(2, 32),
+        can: CanKeep(own, r),
         begins: (u: View) → Searched(r, v, most, words, bv(main_start(r), 64) + bv(arguments_size(r), 64), u) → (w: View) → WithRoom(r, u, w, past_lines(bv(code_start(r), 64), lines_of(setup(r)))) → Pair<Begun(own, o, base, after_bytes(bv(code_start(r), 64), setup_size(r)), f, status, below, by_, w), RoomFor(own, r, below + Succ(o.slots(f)), o.conv(f), w, words)>
     }
 
@@ -1035,9 +1245,9 @@ namespace Native {
         let pad := front_pad(r, status);
         let gap_ := filled(r, status);
         have pad_size: List::length(pad) = gap_ := zeros_count(_);
-        have ordered: program.image.ordered = true := parts_ordered(part, r, fine.size, fine.count);
+        have ordered: program.image.ordered = true := parts_ordered(part, r, fine.size, fine.count, fine.second);
         have both_sizes: main_start(r) + List::length(main_bytes(c, r, f, status)) = code_start(r) + List::length(call_bytes(c, r, f, status)) := Eq::trans(map_eq(λ(n: Nat) => main_start(r) + n, _, _, length_append(Code::bytes(arguments_code(r)), call_bytes(c, r, f, status))), add_assoc(main_start(r), arguments_size(r), List::length(call_bytes(c, r, f, status))));
-        have size31: code_start(r) + List::length(call_bytes(c, r, f, status)) <= pow(2, 31) := le_trans(_, _, _, eq_subst_r(λ(n: Nat) => n <= room_at, both_sizes, fine.size), le_of_leb(room_at, pow(2, 31), Refl()));
+        have size31: code_start(r) + List::length(call_bytes(c, r, f, status)) <= pow(2, 31) := le_trans(_, _, _, eq_subst_r(λ(n: Nat) => n <= second_at, both_sizes, fine.size), le_of_leb(second_at, pow(2, 31), Refl()));
         have behind: start_ + bv(arguments_size(r), 64) = la := BitVec::ofNat_add(64, main_start(r), arguments_size(r));
         let sound := program.image.sound(stack, program.features, ordered, begins.ends);
         let all_held := held_parts(own, Code::bytes(arguments_code(r)), call_bytes(c, r, f, status))(start_, program.image.runs(stack, program.features, ordered, begins.apart, part, Inl(Refl()), Refl()));
@@ -1066,9 +1276,17 @@ namespace Native {
         have writes: Rights::Writes(own, Range::mk(v.gpr.rsp, stack.above)) := above_writes(begins);
         have pointer: Bits::toNat(v.gpr.rsp) = stack.top := Eq::trans(map_eq(λ(a: Linear) => Bits::toNat(a), _, _, begins.top), BitVec::toNat_ofNat(64, stack.top, by omega));
         have given: LastText::Given(own, v, stack.above, command.words) := LastText::Given { all: all_on_stack(begins), reads: λ a in_ => Inr(writes(a, in_)), low: eq_subst_r(λ(n: Nat) => n + stack.above <= pow(2, 47), pointer.symm, begins.ends) };
-        (loaded, StartCode::mk(sound, begins.entry, all_held.fst, given, lines.fst, fine.count, λ u found w ready => {
+        // The second row, and that nothing else is there.
+        let image := program.image;
+        have second_writes: Rights::Writes(own, second_range(r)) := λ a in_ => image.writes(stack, program.features, a, _, second_there(part, r, main_start(r), ordered, a, in_));
+        have second_few: r.second < pow(2, 32) := le_then(_, _, _, fine.second, le_of_leb(Succ(second_most), pow(2, 32), Refl()));
+        have address_in: r.keeps_address = true → Range::Inside(address_range, second_range(r)) := λ on => fewer_bytes(second_start, 8, r.second, fine.keeps(on));
+        have holds_all: Rights::Holds(own, after_bytes(la, front(r, status)), all) := (held_parts(own, all, gap)(_, (held_parts(own, in_front(all), after)(_, eq_subst_r(λ(xs: List<Byte>) => Rights::Holds(own, after_bytes(la, front(r, status)), xs), tables.is_, there))).fst)).fst;
+        have first_second: Range::Apart(Range::mk(room_start, r.bytes), second_range(r)) := Range::swap(_, _, in_order_apart(second_at, r.second, room_at, r.bytes, le_trans(_, _, _, add_le_mono_l(second_at, _, _, fine.second), le_of_leb(second_at + second_most, room_at, Refl())), le_trans(_, _, _, add_le_mono_l(room_at, _, _, room_size(r, fine.count)), le_of_leb(room_at + pow(2, 35), pow(2, 47), Refl()))));
+        (loaded, StartCode::mk(sound, begins.entry, all_held.fst, given, lines.fst, fine.count, second_few, λ on a in_ => second_writes(a, address_in(on)(a, in_)), λ u found w ready => {
             have sp: w.gpr.rsp = v.gpr.rsp := Eq::trans(ready.sp, found.sp);
-            have mem: w.mem = v.mem := Eq::trans(ready.mem, found.mem);
+            have mem: w.mem = with_address(r, v) := Eq::trans(ready.mem, found.mem);
+            have as_it_was: (a: Linear) → (Range::Has(second_range(r), a) → Empty) → w.mem(a) = v.mem(a) := λ a out => (map_eq(λ(m: Bytewise) => m(a), _, _, mem)).trans(kept_out(r, v, a, λ on in_ => out(address_in(on)(a, in_))));
             have stack_: Rights::Writes(own, free_words(w, main_words(c, below, f))) := {
                 eq_subst_l(λ(a: Linear) => Rights::Writes(own, Range::mk(a + Asm::back(words), words)), sp, λ a in_ => begins.room(words, le_refl(_), a, in_))
             };
@@ -1077,18 +1295,22 @@ namespace Native {
             have stack_far: Range::Apart(free_words(w, main_words(c, below, f)), later_range) := eq_subst_l(λ(a: Linear) => Range::Apart(Range::mk(a + Asm::back(words), words), later_range), sp, λ a on_stack in_ => high_enough(_, le_trans(_, _, _, begins.high, (begins.below(words, le_refl(_), a, on_stack)).left), (later_place(a, in_)).snd));
             have constants_before: Range::Apart(Range::mk(after_bytes(la, front(r, status)), len(all)), later_range) := eq_subst_l(λ(a: Linear) => Range::Apart(Range::mk(a, len(all)), later_range), Eq::symm(BitVec::ofNat_add(64, code_start(r), front(r, status))), before_later(code_start(r) + front(r, status), len(all), le_trans(_, _, _, constants_inside(_, _, List::length(all), List::length(gap), List::length(after), _, _, ends_inside(_, _, _, _, _, _, _, size31, whole), Eq::trans(Eq::trans(map_eq(λ(xs: List<Byte>) => List::length(xs), _, _, tables.is_), length_append(append(all, gap), after)), map_eq(λ(n: Nat) => n + List::length(after), _, _, length_append(all, gap)))), le_of_leb(pow(2, 31), pow(2, 36), Refl()))));
             have apart: Range::Apart(free_words(w, main_words(c, below, f)), Range::mk(room_start, r.bytes)) := eq_subst_l(λ(a: Linear) => Range::Apart(Range::mk(a + Asm::back(words), words), Range::mk(room_start, r.bytes)), sp, λ a on_stack in_ => none_some(Eq::trans(begins.apart(a, stack.under(a, begins.below(words, le_refl(_), a, on_stack))).symm, room_there(part, r, main_start(r), ordered, a, in_))));
-            have no_code: (a: Linear) → Range::Has(later_range, a) → own.code(a) = None := λ a in_ => program.image.code_before(stack, program.features, pow(2, 36), parts_before(part, r, le_trans(_, _, _, fine.size, le_of_leb(room_at, pow(2, 36), Refl())), fine.count), a, (later_place(a, in_)).fst);
-            have text': Linux::Text(own, w.mem, after_bytes(la, front(r, status)), all) := eq_subst_l(λ(m: Bytewise) => Linux::Text(own, m, after_bytes(la, front(r, status)), all), mem, text_first(all, gap)(_, text_first(in_front(all), after)(_, eq_subst_r(λ(xs: List<Byte>) => Linux::Text(own, v.mem, after_bytes(la, front(r, status)), xs), tables.is_, text))));
+            have no_code: (a: Linear) → Range::Has(later_range, a) → own.code(a) = None := λ a in_ => program.image.code_before(stack, program.features, pow(2, 36), parts_before(part, r, le_trans(_, _, _, fine.size, le_of_leb(second_at, pow(2, 36), Refl())), fine.count, fine.second), a, (later_place(a, in_)).fst);
+            have text': Linux::Text(own, w.mem, after_bytes(la, front(r, status)), all) := kept_text(v.mem, w.mem, all)(_, λ a in_ => as_it_was(a, λ bad => code_fixed(own, sound, _, all, holds_all, a, in_, second_writes(a, bad))), text_first(all, gap)(_, text_first(in_front(all), after)(_, eq_subst_r(λ(xs: List<Byte>) => Linux::Text(own, v.mem, after_bytes(la, front(r, status)), xs), tables.is_, text))));
             // The arguments.
             let far := found.size;
             let inside := fewer_bytes(v.gpr.rsp, far, stack.above, found.fits);
             have texts: Mine(own, w, main_words(c, below, f), Range::mk(w.gpr.rsp, far)) := Mine::mk(eq_subst_l(λ(p: Linear) => Rights::Writes(own, Range::mk(p, far)), sp, λ a in_ => writes(a, inside(a, in_))), eq_subst_l(λ(p: Linear) => Range::Apart(Range::mk(p + Asm::back(words), words), Range::mk(p, far)), sp, λ a down up => above_apart(begins, words, le_refl(_), a, down, inside(a, up))), eq_subst_l(λ(p: Linear) => Range::Apart(Range::mk(p, far), later_range), sp, λ a up bad => high_enough(_, le_trans(_, _, _, begins.high, le_trans(_, _, _, (by omega: stack.low <= stack.top), (above_place(begins, a, inside(a, up))).fst)), (later_place(a, bad)).snd)));
             have separate: Range::Apart(Range::mk(room_start, r.bytes), Range::mk(w.gpr.rsp, far)) := eq_subst_l(λ(p: Linear) => Range::Apart(Range::mk(room_start, r.bytes), Range::mk(p, far)), sp, λ a in_ up => none_some(Eq::trans(begins.apart(a, above_covered(begins, a, inside(a, up))).symm, room_there(part, r, main_start(r), ordered, a, in_))));
-            have has: Arguments::words(w.gpr.rsp, bytes_at(w.mem, w.gpr.rsp, far)) = command.words := Eq::trans(cong_args(λ(p: Linear)(m: Bytewise) => Arguments::words(p, bytes_at(m, p, far)), sp, mem), words_are(found.all));
-            have begun: Begun(own, c.layout, after_bytes(la, front(r, status)), after_bytes(la, size), f, status, below, by_, w) := Begun::mk(sound, offers, Eq::trans(ready.rip, past_size(la, lines_of(setup(r)))), lines.snd, Eq::trans(jump_there(la, size, 5, front(r, status) + to), after_two(la, front(r, status), to).symm), low_at(_, _, after_two(la, front(r, status), to), low_after(code_start(r), front(r, status) + to, le_trans(_, _, _, fine.start, le_of_leb(room_at, pow(2, 31), Refl())))), low_at(_, _, after_two(la, size, 5), low_after(code_start(r), size + 5, call_inside(_, _, _, _, _, _, _, size31, whole))), x86::Thread::Program::Program(sound = sound, right = end_right(status), placed = Code::placed_in(own, _, end_code(status), append(pad, c.bytes), eq_subst_r(λ(a: Linear) => Rights::Holds(own, a, append(end, append(pad, c.bytes))), after_first, one.snd))), fine.first, fine.plain, stack_, fine.words, (held_parts(own, all, gap)(_, (held_parts(own, in_front(all), after)(_, eq_subst_r(λ(xs: List<Byte>) => Rights::Holds(own, after_bytes(la, front(r, status)), xs), tables.is_, there))).fst)).fst, text', few, constants_before, no_code);
+            have second_far: Range::Apart(second_range(r), Range::mk(v.gpr.rsp, far)) := λ a in_ up => none_some(Eq::trans(begins.apart(a, above_covered(begins, a, inside(a, up))).symm, second_there(part, r, main_start(r), ordered, a, in_)));
+            have has: Arguments::words(w.gpr.rsp, bytes_at(w.mem, w.gpr.rsp, far)) = command.words := (map_eq(λ(p: Linear) => Arguments::words(p, bytes_at(w.mem, p, far)), _, _, sp)).trans(map_eq(λ(bytes: List<Byte>) => Arguments::words(v.gpr.rsp, bytes), _, _, bytes_same(w.mem, v.mem, far)(v.gpr.rsp, λ a up => as_it_was(a, λ bad => second_far(a, bad, up)))).trans(words_are(found.all)));
+            have begun: Begun(own, c.layout, after_bytes(la, front(r, status)), after_bytes(la, size), f, status, below, by_, w) := Begun::mk(sound, offers, Eq::trans(ready.rip, past_size(la, lines_of(setup(r)))), lines.snd, Eq::trans(jump_there(la, size, 5, front(r, status) + to), after_two(la, front(r, status), to).symm), low_at(_, _, after_two(la, front(r, status), to), low_after(code_start(r), front(r, status) + to, le_trans(_, _, _, fine.start, le_of_leb(second_at, pow(2, 31), Refl())))), low_at(_, _, after_two(la, size, 5), low_after(code_start(r), size + 5, call_inside(_, _, _, _, _, _, _, size31, whole))), x86::Thread::Program::Program(sound = sound, right = end_right(status), placed = Code::placed_in(own, _, end_code(status), append(pad, c.bytes), eq_subst_r(λ(a: Linear) => Rights::Holds(own, a, append(end, append(pad, c.bytes))), after_first, one.snd))), fine.first, fine.plain, stack_, fine.words, holds_all, text', few, constants_before, no_code);
             // Linux puts zeros where the file has no bytes.
-            have zeros: (a: Linear) → Range::Has(Range::mk(room_start, r.bytes), a) → w.mem(a) = 0 := λ a in_ => (map_eq(λ(m: Bytewise) => m(a), _, _, mem)).trans(begins.parts(a, _, _, room_there(part, r, main_start(r), ordered, a, in_)));
-            have room: RoomFor(own, r, below + Succ(c.layout.slots(f)), c.layout.conv(f), w, command.words) := RoomFor::mk(Mine::mk(mine, apart, before_later(room_at, r.bytes, le_trans(_, _, _, add_le_mono_l(room_at, _, _, room_size(r, fine.count)), le_of_leb(room_at + pow(2, 35), pow(2, 36), Refl())))), zeros, le_then(_, _, _, room_size(r, fine.count), le_of_leb(Succ(pow(2, 35)), pow(2, 64), Refl())), stack_far, ready.passed, fine.places, far, texts, le_then(far, stack.above, pow(2, 64), found.fits, most), ready.args(far, found.passed), has, separate);
+            have zeros: (a: Linear) → Range::Has(Range::mk(room_start, r.bytes), a) → w.mem(a) = 0 := λ a in_ => (as_it_was(a, λ bad => first_second(a, in_, bad))).trans(begins.parts(a, _, _, room_there(part, r, main_start(r), ordered, a, in_)));
+            have second_apart: Range::Apart(free_words(w, main_words(c, below, f)), second_range(r)) := eq_subst_l(λ(a: Linear) => Range::Apart(Range::mk(a + Asm::back(words), words), second_range(r)), sp, λ a on_stack in_ => none_some(Eq::trans(begins.apart(a, stack.under(a, begins.below(words, le_refl(_), a, on_stack))).symm, second_there(part, r, main_start(r), ordered, a, in_))));
+            have second_mine: Mine(own, w, main_words(c, below, f), second_range(r)) := Mine::mk(second_writes, second_apart, before_later(second_at, r.second, le_trans(_, _, _, add_le_mono_l(second_at, _, _, fine.second), le_of_leb(second_at + second_most, pow(2, 36), Refl()))));
+            have kept: r.keeps_address = true → Arguments::word(bytes_at(w.mem, second_start, r.second), 0) = w.gpr.rsp := λ on => (map_eq(λ(m: Bytewise) => Arguments::word(bytes_at(m, second_start, r.second), 0), _, _, mem)).trans((kept_word(r, v, on, fine.keeps(on), fine.second)).trans(sp.symm));
+            have room: RoomFor(own, r, below + Succ(c.layout.slots(f)), c.layout.conv(f), w, command.words) := RoomFor::mk(Mine::mk(mine, apart, before_later(room_at, r.bytes, le_trans(_, _, _, add_le_mono_l(room_at, _, _, room_size(r, fine.count)), le_of_leb(room_at + pow(2, 35), pow(2, 36), Refl())))), zeros, le_then(_, _, _, room_size(r, fine.count), le_of_leb(Succ(pow(2, 35)), pow(2, 64), Refl())), stack_far, ready.passed, fine.places, far, texts, le_then(far, stack.above, pow(2, 64), found.fits, most), ready.args(far, found.passed), has, separate, second_mine, ready.second, le_then(_, _, _, fine.second, le_of_leb(Succ(second_most), pow(2, 64), Refl())), kept, first_second, eq_subst_l(λ(p: Linear) => Range::Apart(second_range(r), Range::mk(p, far)), sp, second_far));
             (begun, room)
         }))
     }
@@ -1107,7 +1329,7 @@ namespace Native {
             let la := bv(code_start(r), 64);
             have behind: bv(main_start(r), 64) + bv(arguments_size(r), 64) = la := BitVec::ofNat_add(64, main_start(r), arguments_size(r));
             let Q := λ(u: View) => Searched(r, v, stack.above, command.words, bv(main_start(r), 64) + bv(arguments_size(r), 64), u);
-            Proceeds::runs(o, v, Q, search_runs(r, start.sound, LastText::right, hands_right(r), start.searches, v, start.at_, stack.above, List::length(command.args), command.words, Refl(), start.given), λ u found => Proceeds::runs(o, u, λ w => WithRoom(r, u, w, past_lines(la, lines_of(setup(r)))), setup_runs(_, start.sound, r, start.small, u, _, found.rip.trans(behind), start.first), λ w ready => {
+            Proceeds::runs(o, v, Q, search_runs(r, start.sound, LastText::right, hands_right(r), start.searches, start.can, v, start.at_, stack.above, List::length(command.args), command.words, Refl(), start.given), λ u found => Proceeds::runs(o, u, λ w => WithRoom(r, u, w, past_lines(la, lines_of(setup(r)))), setup_runs(_, start.sound, r, start.small, start.second, u, _, found.rip.trans(behind), start.first), λ w ready => {
                 let g := start.begins(u, found, w, ready);
                 main_walks_so(g.fst, g.snd, fine.fixed, o, Standing::start(given), Stopped(given), after(o), λ m => answers(o, m, _, _, start.sound, b.fst), fits(given))
             }))
