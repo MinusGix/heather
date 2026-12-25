@@ -7,6 +7,7 @@ import std::word;
 import std::world::copy_lines;
 import std::world::noted;
 import std::world::output;
+import std::world::paged;
 import std::world::copy;
 import std::world::line_disk;
 import std::world::text;
@@ -15,6 +16,7 @@ import self::lent;
 import self::routines;
 import self::forms;
 import self::native;
+import self::paged;
 import self::native::{ Native };
 import self::text;
 
@@ -34,12 +36,23 @@ fn WordLines::next::native → Native(WordLines::next) { by read }
 
 register native WordLines::next::native;
 
-fn LineFile::copy_with(word: Text, from: &mut LineFile, to: &mut Noted<Output>) → Result<Unit, CopyError> { copy_lines(LineSearch::word(word), &mut from, &mut to) }
+fn LineFile::copy_with(word: Text, from: &mut LineFile, to: &mut Noted<Paged<Output>>) → Result<Unit, CopyError> { copy_lines(LineSearch::word(word), &mut from, &mut to) }
 
-theorem LineFile::copies_with(word: Text, from: LineFile, to: Noted<Output>): copy_lines(LineSearch::word(word), from, to) = LineFile::copy_with(word, from, to) { Refl() }
+theorem LineFile::copies_with(word: Text, from: LineFile, to: Noted<Paged<Output>>): copy_lines(LineSearch::word(word), from, to) = LineFile::copy_with(word, from, to) { Refl() }
 
 fn LineFile::copy_with::native → Native(LineFile::copy_with) { by read }
 
 register native LineFile::copy_with::native;
 
 register native LineFile::copies_with;
+
+// The same with the name of the file. So `main` never has the open file in its hands.
+fn LineDisk::copy_with(word: Text, disk: &mut LineDisk, name: Text, to: &mut Noted<Paged<Output>>) → Result<Unit, CopyError> { copy_lines_of(LineSearch::word(word), &mut disk, name, &mut to) }
+
+theorem LineDisk::copies_with(word: Text, disk: LineDisk, name: Text, to: Noted<Paged<Output>>): copy_lines_of(LineSearch::word(word), disk, name, to) = LineDisk::copy_with(word, disk, name, to) { Refl() }
+
+fn LineDisk::copy_with::native → Native(LineDisk::copy_with) { by read }
+
+register native LineDisk::copy_with::native;
+
+register native LineDisk::copies_with;

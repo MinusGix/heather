@@ -1,0 +1,85 @@
+// The page in front of the output: what programs write waits there, until it is full.
+import std::word;
+import std::num;
+import std::world::copy;
+import std::world::disk;
+import std::world::error;
+import std::world::output;
+import std::world::paged;
+import std::world::read;
+import std::world::tell;
+import std::world::text;
+import std::world::write;
+import std::world::linux;
+import self::files;
+import self::forms;
+import self::lent;
+import self::native;
+import self::native::{ Native };
+import self::routines;
+import self::sending;
+
+namespace Native {
+    // What `Paged` needs: 4,096 bytes, and its two numbers.
+    fn zero_room → List<u8> { List::replicate(4112, 0) }
+
+    theorem room_small(room: List<u8>, long: room.len() = 4112): room.len() < pow(2, 64) { by omega }
+
+    theorem absurd_long({ P: Sort }, room: List<u8>, long: room.len() = 4120, no: leb(8, room.len()) = false): P {
+        rw(long) in no;
+        impossible_tf(no)
+    }
+
+    // The second room of a program: an address, and a page.
+    theorem second_small(room: List<u8>, long: room.len() = 4120): room.len() < pow(2, 64) { by omega }
+
+    // The page. `room.drop(8)` would be a constant without anything in it if the room had less, and code can't write into
+    // that. This is always a part of the room.
+    fn out_page(room: List<u8>) → List<u8> { if h: leb(8, room.len()) { Form::after(room, 8, h) } else { room } }
+
+    theorem out_page_is(room: List<u8>, long: room.len() = 4120, blank: room.drop(8) = zero_room): out_page(room) = zero_room {
+        rw(out_page);
+        if h: leb(8, room.len()) { blank } else { absurd_long(room, long, h) }
+    }
+}
+
+// The reader takes the output as it is, so that this code is there once.
+fn Output::fill(out: &mut Paged<Output>, t: Text) → Result<Unit, Error> { out.write(t) }
+
+fn Output::flush(out: &mut Paged<Output>) → Result<Unit, Error> { out.flush() }
+
+theorem Output::fills(out: Paged<Output>, t: Text): Paged::write(out, t) = Output::fill(out, t) { Refl() }
+
+theorem Output::flushes(out: Paged<Output>): Paged::flush(out) = Output::flush(out) { Refl() }
+
+fn Output::fill::native → Native(Output::fill) { by read }
+
+register native Output::fill::native;
+
+register native Output::fills;
+
+fn Output::flush::native → Native(Output::flush) { by read }
+
+register native Output::flush::native;
+
+register native Output::flushes;
+
+// The end: what waits goes out, and an error becomes a line and a status.
+fn Errors::closes::native → Native(Errors::closes<Output>) { by read }
+
+register native Errors::closes::native;
+
+fn Errors::closes_of::native → Native(Errors::closes_of<Output>) { by read }
+
+register native Errors::closes_of::native;
+
+// A file to the output, as `cat` does it.
+fn OpenedFile::copy_out(from: &mut Input<File<OpenedFile>>, to: &mut Paged<Output>) → Result<Unit, CopyError> { copy(&mut from, &mut to) }
+
+theorem OpenedFile::copies_out(from: Input<File<OpenedFile>>, to: Paged<Output>): copy(from, to) = OpenedFile::copy_out(from, to) { Refl() }
+
+fn OpenedFile::copy_out::native → Native(OpenedFile::copy_out) { by read }
+
+register native OpenedFile::copy_out::native;
+
+register native OpenedFile::copies_out;

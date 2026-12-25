@@ -56,18 +56,12 @@ register native Errors::told::native;
 
 register native Errors::says_told;
 
+// The whole line at the end of a program that failed.
+fn Errors::line::native → Native(Errors::line) { by read }
+
+register native Errors::line::native;
+
 register native number_of::native;
 
 // Texts that are joined need no place: they go into the page one after the other.
 register native Paged::write_append;
-
-// A file to the output, as `cat` does it.
-fn OpenedFile::copy_out(from: &mut Input<File<OpenedFile>>, to: &mut Output) → Result<Unit, CopyError> { copy(&mut from, &mut to) }
-
-theorem OpenedFile::copies_out(from: Input<File<OpenedFile>>, to: Output): copy(from, to) = OpenedFile::copy_out(from, to) { Refl() }
-
-fn OpenedFile::copy_out::native → Native(OpenedFile::copy_out) { by read }
-
-register native OpenedFile::copy_out::native;
-
-register native OpenedFile::copies_out;

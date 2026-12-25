@@ -4,6 +4,7 @@
 // it too. What arrives is the same as with `show` (`tells.hthr`).
 import self::error;
 import self::output;
+import self::paged;
 import self::text;
 import self::thing;
 import self::write;
@@ -72,6 +73,25 @@ fn Errors::status_of(self: &mut Errors, name: Text, failed: u8, answer: Result<U
             failed
         },
     }
+}
+
+// # The end behind a page
+// The output of a program can wait in a page, and the last of it goes out when `main` is done. If that fails, it is what is
+// told, whatever `main` has said.
+fn Errors::closes<W: Write>(self: &mut Errors, out: &mut Paged<W>, name: Text, failed: u8, said: Result<u8, Error>) → u8 {
+    match out.flush() {
+        Ok(_) => self.status(name, failed, said),
+        Err(why) => self.status(name, failed, Err(why)),
+    }
+}
+
+// The same for a `main` without a status of its own.
+fn Errors::closes_of<W: Write>(self: &mut Errors, out: &mut Paged<W>, name: Text, failed: u8, said: Result<Unit, Error>) → u8 {
+    let answer: Result<u8, Error> := match said {
+        Ok(_) => Ok(0),
+        Err(why) => Err(why),
+    };
+    self.closes(&mut out, name, failed, answer)
 }
 
 // # A program with a heap

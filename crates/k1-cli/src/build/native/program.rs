@@ -2,7 +2,7 @@
 //! about the whole program (`Standalone` in lib/native/whole.hthr).
 use super::*;
 
-const PROGRAM: [&[&str]; 13] = [&["native", "arguments"], &["std", "world", "read"], &["std", "world", "input"], &["std", "world", "disk"], &["std", "world", "tell"], &["native", "lent"], &["native", "files"], &["native", "sending"], &["native", "routines"], &["native", "whole"], &["native", "object", "outcome"], &["native", "object", "placed"], &["native", "object", "program"]];
+const PROGRAM: [&[&str]; 15] = [&["native", "arguments"], &["std", "world", "read"], &["std", "world", "input"], &["std", "world", "disk"], &["std", "world", "tell"], &["std", "world", "paged"], &["native", "lent"], &["native", "paged"], &["native", "files"], &["native", "sending"], &["native", "routines"], &["native", "whole"], &["native", "object", "outcome"], &["native", "object", "placed"], &["native", "object", "program"]];
 
 /// What it needs too, if it is lent the memory that asks Linux.
 const MEMORY: &[&str] = &["native", "growing"];
@@ -16,6 +16,8 @@ fn has_values_in_text(source: &str) -> bool { source.contains("f\"") }
 
 /// The bytes that an input or a file can hold at a time (`zero_page` in lib/native/lent.hthr).
 const PAGE: usize = 4096;
+/// The one of its output also has two numbers: how much waits there, and what went wrong (`Paged` in std::world::paged).
+const OUT_ROOM: usize = PAGE + 16;
 
 /// What a program can lend its `main`.
 #[derive(Clone, Copy, PartialEq)]
@@ -69,25 +71,33 @@ fn is_arguments(param: &str) -> bool { param.split_once(": ").is_some_and(|(_, t
 /// The status for an `Err` is 1, or what `main::failed()` says, if there is one.
 /// With `in_bytes`, a text goes to the errors byte by byte, so that `f"cat: {name}"` needs no place.
 /// If it is `quiet`, it says no status, and a program that needs one says 0.
-pub(super) struct Shape { pub args: Option<usize>, pub lent: Vec<Lent>, own: usize, status: bool, quiet: bool, fails: Option<&'static str>, failed: bool, in_bytes: bool }
+/// With `paged`, its output is any `W: Write` and has a page in front, which is sent at the end. That can fail, so such a
+/// program has a status and can tell an error, whatever `main` returns. `gives` says that this is a `u8`.
+pub(super) struct Shape { pub args: Option<usize>, pub lent: Vec<Lent>, own: usize, status: bool, quiet: bool, fails: Option<&'static str>, failed: bool, in_bytes: bool, paged: bool, gives: bool }
 
 impl Shape {
-    /// A program has memory for the page of its input, or of its files.
-    fn page(&self) -> usize { if self.lent.iter().any(|k| k.has_page()) { PAGE } else { 0 } }
+    /// Whether its input or its files have a page.
+    fn reads(&self) -> bool { self.lent.iter().any(|k| k.has_page()) }
+    /// The first room of a program is for that page, or for the one of its output.
+    fn page(&self) -> usize { if self.reads() { PAGE } else if self.paged { OUT_ROOM } else { 0 } }
+    /// And if both have one, the second room is for the output. The address of the stack comes first in it.
+    fn behind(&self) -> usize { if self.reads() && self.paged { OUT_ROOM + 8 } else { 0 } }
     /// The same as Heather writes it.
     pub(super) fn room(&self) -> String {
-        match (self.page(), self.asks_words()) { (0, false) => "Native::Room::none".into(), (count, words) => format!("Native::Room::mk(Native::Width::w8, {count}, {words}, 0)") }
+        match (self.page(), self.asks_words()) { (0, false) => "Native::Room::none".into(), (count, words) => format!("Native::Room::mk(Native::Width::w8, {count}, {words}, {})", self.behind()) }
     }
+    /// Whether it can tell an error, with its name in front.
+    fn tells(&self) -> bool { self.fails.is_some() || self.paged }
     /// Whether it needs something that it was started with: its arguments, or its name for an `Err`.
-    fn asks_words(&self) -> bool { self.args.is_some() || self.fails.is_some() }
+    fn asks_words(&self) -> bool { self.args.is_some() || self.tells() }
     /// Whether Linux starts a function of its own, and not `main`.
     fn is_wrapped(&self) -> bool { self.quiet || self.own < self.lent.len() || self.page() > 0 || self.asks_words() || self.in_bytes || self.lent.contains(&Lent::Memory) }
     /// What `started` gets in front of all that `main` is lent.
-    fn first(&self, page: &str, name: &str, args: &str) -> String {
-        [(self.page() > 0, page), (self.fails.is_some(), name), (self.args.is_some(), args)].into_iter().filter(|x| x.0).map(|x| format!("{}, ", x.1)).collect()
+    fn first(&self, page: &str, out_page: &str, name: &str, args: &str) -> String {
+        [(self.reads(), page), (self.paged, out_page), (self.tells(), name), (self.args.is_some(), args)].into_iter().filter(|x| x.0).map(|x| format!("{}, ", x.1)).collect()
     }
     /// The same if `words` are all that it was started with.
-    fn first_of(&self, page: &str, words: &str) -> String { self.first(page, &format!("Arguments::first({words})"), &format!("Arguments::rest({words})")) }
+    fn first_of(&self, page: &str, out_page: &str, words: &str) -> String { self.first(page, out_page, &format!("Arguments::first({words})"), &format!("Arguments::rest({words})")) }
 
     /// What Linux starts. That is `main` itself, if nothing needs a page, it has no memory, takes no arguments and it
     /// can't fail. Else the input or the disk gets the page first, which is zeros, as all memory of a program at its start.
@@ -103,6 +113,7 @@ impl Shape {
             Lent::Disk => "        let mut disk := std::world::disk::StandardDisk::new(disk, page);\n".into(),
             Lent::Lines => "        let mut disk := std::world::line_disk::LineDisk::new(disk, page);\n".into(),
             Lent::Memory => "        let mut memory := native::growing::begun(memory, none);\n".into(),
+            Lent::Output if self.paged => "        let mut output := std::world::paged::Paged::new(output, out_page);\n".into(),
             Lent::Errors if self.in_bytes => "        let mut errors := std::world::in_bytes::InBytes { inner: errors };\n".into(),
             other => format!("        let mut {0} := {0};\n", other.names().1),
         }).collect();
@@ -116,19 +127,36 @@ impl Shape {
             Lent::Lines => "disk.inner.raw".into(),
             Lent::Memory => "memory.space".into(),
             Lent::Errors if self.in_bytes => "errors.inner".into(),
+            Lent::Output if self.paged => "output.inner".into(),
             _ => k.names().1.to_owned(),
         }));
+        // What an `Err` becomes.
+        let (errors, failed) = (if self.in_bytes { "errors.inner" } else { "errors" }, if self.failed { format!("{path}::failed()") } else { "1".into() });
         // A call that changes nothing has to be given a name.
-        let call = if let Some(status) = self.fails { format!("let answer := {call};\n        let status := errors{}.{status}(name, {}, answer)", if self.in_bytes { ".inner" } else { "" }, if self.failed { format!("{path}::failed()") } else { "1".into() }) } else if self.quiet && self.own == 0 { format!("let _ := {call};\n        let status: u8 := 0") } else if self.quiet { format!("{call};\n        let status: u8 := 0") } else if self.status { format!("let status := {call}") } else if self.lent.is_empty() { format!("let _ := {call}") } else { call };
+        let call = if self.paged {
+            // What waits in the page goes out.
+            let closes = |by: &str, said: &str| format!("let status := {errors}.{by}(&mut output, name, {failed}, {said})");
+            match self.fails {
+                Some(by) => format!("let said := {call};\n        {}", closes(if by == "status" { "closes" } else { "closes_of" }, "said")),
+                None if self.gives => format!("let said := {call};\n        {}", closes("closes", "Ok(said)")),
+                None => format!("{call};\n        {}", closes("closes", "Ok(0)")),
+            }
+        } else if let Some(status) = self.fails { format!("let answer := {call};\n        let status := {errors}.{status}(name, {failed}, answer)") } else if self.quiet && self.own == 0 { format!("let _ := {call};\n        let status: u8 := 0") } else if self.quiet { format!("{call};\n        let status: u8 := 0") } else if self.status { format!("let status := {call}") } else if self.lent.is_empty() { format!("let _ := {call}") } else { call };
         let back = nested(back, "(", ")", "()");
         let list = |first: String| -> String { first.split_terminator(", ").map(str::to_owned).chain(lent.iter().cloned()).collect::<Vec<_>>().join(", ") };
         let names: String = self.lent.iter().map(|k| if *k == Lent::Memory { "memory, none" } else { k.names().1 }).collect::<Vec<_>>().join(", ");
         let started = format!("    // `main` with all that it gets.
-    fn started({}) → {result} {{\n{owned}        {call};\n        {back}\n    }}\n\n", list(self.first("page: List<u8>", "name: List<u8>", "args: List<List<u8>>")));
+    fn started({}) → {result} {{\n{owned}        {call};\n        {back}\n    }}\n\n", list(self.first("page: List<u8>", "out_page: List<u8>", "name: List<u8>", "args: List<List<u8>>")));
         if !self.asks_words() { return (started, "started".into()) }
+        if self.behind() > 0 {
+            let words = "Arguments::word(behind, 0), stack";
+            return (format!("{started}    // The name and the arguments are on the stack. The address of that is in front of the output's page.
+    fn start({}) → {result} {{ started({}{names}) }}\n\n",
+                list("page: List<u8>, behind: List<u8>, stack: List<u8>, ".into()), self.first("page", "Native::out_page(behind)", &format!("Arguments::name({words})"), &format!("arguments({words})"))), "start".into())
+        }
         (format!("{started}    // The name and the arguments are on the stack, which begins at `from`.
     fn start({}) → {result} {{ started({}{names}) }}\n\n",
-            list(format!("{}from: u64, stack: List<u8>, ", if self.page() > 0 { "page: List<u8>, " } else { "" })), self.first("page", "Arguments::name(from, stack)", "arguments(from, stack)")).replace(", )", ")"), "start".into())
+            list(format!("{}from: u64, stack: List<u8>, ", if self.page() > 0 { "page: List<u8>, " } else { "" })), self.first("page", "page", "Arguments::name(from, stack)", "arguments(from, stack)")).replace(", )", ")"), "start".into())
     }
 }
 
@@ -239,13 +267,15 @@ impl Questions {
             Some(ty) => return Err(refuse(&format!("it returns `{ty}`. A program can return its exit status, a `u8`, or a `Result<Unit, Error>` or `Result<u8, Error>`"))),
         };
         let own = lent.len();
+        // A page in front of an output of any kind.
+        let paged = params.iter().any(|p| !p.1.ends_with("&mut Output") && Lent::of(&p.1, &params) == Some(Lent::Output));
         // A program that needs memory can run out of it, and says so.
-        if (fails.is_some() || blocks) && !lent.contains(&Lent::Errors) { lent.push(Lent::Errors) }
-        let failed = self.settings(export, module, fails.is_some())?;
+        if (fails.is_some() || blocks || paged) && !lent.contains(&Lent::Errors) { lent.push(Lent::Errors) }
+        let failed = self.settings(export, module, fails.is_some() || paged)?;
         // An output for errors of any kind.
         let any = params.iter().any(|p| p.0 == "errors" && !p.1.ends_with("&mut Errors") && Lent::of(&p.1, &params) == Some(Lent::Errors));
         let in_bytes = any && self.files.iter().any(|f| f.name == *module && has_values_in_text(&f.text));
-        let shape = Shape { args, lent, own, status: status || blocks, quiet: blocks && !status, fails, failed, in_bytes };
+        let shape = Shape { args, lent, own, status: status || blocks || paged, quiet: blocks && !status && !paged, fails, failed, in_bytes, paged, gives: result == Some("u8") };
         let (before, path) = shape.starts(&path);
         let said = |e: io::Error| e.to_string().replace(&format!("{module}::"), "");
         let mut trial = ask(client, "read the function", &self.question(&format!("{before}    fn code → Native({path}) {{ by read }}\n"))).map_err(|e| refuse(&self.unread(client, module, &before, &path, said(e))))?;
@@ -287,29 +317,37 @@ pub(super) fn said_of(main: &Compiled<'_>, shape: &Shape, whole: &str, name: &st
     let given: Vec<_> = shape.lent.iter().map(|k| k.passed("")).collect();
     let back = shape.back();
     let wrapped = shape.is_wrapped();
-    let call = |page: &str, words: &str| {
-        if wrapped { return format!("started({}{})", shape.first_of(page, words), given.join(", ")).replace(", )", ")") }
+    let call = |page: &str, out_page: &str, words: &str| {
+        if wrapped { return format!("started({}{})", shape.first_of(page, out_page, words), given.join(", ")).replace(", )", ")") }
         if given.is_empty() { main.path.clone() } else { format!("{}({})", main.path, given.join(", ")) }
     };
     let runs = format!("Native::runs(main::native, program, Native::link(main::native, program, Refl(), {}))", linked(&main.calls));
     let mut passed = vec![];
-    if shape.page() > 0 { passed.push("m.xs, (Native::page_small(m.xs, m.long), ())".to_owned()) }
-    if shape.asks_words() { passed.push("m.from, ((), ()), m.stack, (m.few, ())".to_owned()) }
+    if shape.page() > 0 { passed.push(format!("m.xs, (Native::{}(m.xs, m.long), ())", if shape.reads() { "page_small" } else { "room_small" })) }
+    let two = shape.behind() > 0;
+    if two { passed.push("m.second, (Native::second_small(m.second, m.second_long), ()), m.stack, (m.few, ())".to_owned()) } else if shape.asks_words() { passed.push("m.from, ((), ()), m.stack, (m.few, ())".to_owned()) }
     passed.extend(shape.lent.iter().map(|k| k.passed(", ((), ())")));
     let runs = if passed.is_empty() { runs } else { format!("{runs}({})", passed.join(", ")) };
-    // What the routine gives, if `main` gets this page and was started with these words.
-    let gives = |page: &str, words: &str| format!("Native::Returns(program)({whole}.routine, Native::main_given({whole}.room, {whole}.lent, m, o), Inl({{
+    // What the routine gives, if `main` gets these pages and was started with these words.
+    let gives = |page: &str, out_page: &str, words: &str| format!("Native::Returns(program)({whole}.routine, Native::main_given({whole}.room, {whole}.lent, m, o), Inl({{
             let after := {};
             {back}
-        }}))", call(page, words));
-    let zeros = "Native::zero_page";
-    // The page is zeros at first.
+        }}))", call(page, out_page, words));
+    let (zeros, blank) = ("Native::zero_page", "Native::zero_room");
+    // One of these is something else, and the same.
+    let along = |x: &str, gives: String, why: &str, returns: String| format!("Native::along(λ({x}) => {gives}, {why}, {returns})");
     let mut returns = runs;
-    if shape.page() > 0 { returns = format!("Native::along(λ(page: List<u8>) => {}, m.zeros, {returns})", gives("page", "Arguments::words(m.from, m.stack)")) }
+    // The pages are zeros at first.
+    if two {
+        let from = "Arguments::word(m.second, 0)";
+        returns = along("page: List<u8>", gives("page", "Native::out_page(m.second)", &format!("Arguments::words({from}, m.stack)")), "m.zeros", returns);
+        returns = along("page: List<u8>", gives(zeros, "page", &format!("Arguments::words({from}, m.stack)")), "Native::out_page_is(m.second, m.second_long, m.blank)", returns);
+        returns = along("from: u64", gives(zeros, blank, "Arguments::words(from, m.stack)"), "m.kept(Refl())", returns);
+    } else if shape.page() > 0 { returns = along("page: List<u8>", gives("page", "page", "Arguments::words(m.from, m.stack)"), "m.zeros", returns) }
     // And what is on the stack are the words.
-    if shape.asks_words() { returns = format!("Native::along(λ(words: List<List<u8>>) => {}, m.has, {returns})", gives(zeros, "words")) }
+    if shape.asks_words() { returns = along("words: List<List<u8>>", gives(zeros, blank, "words"), "m.has", returns) }
     let words = if shape.asks_words() { "words" } else { "_" };
-    let (returns, call) = (format!("λ o {words} {} => {returns}", if wrapped { "m" } else { "_" }), call(zeros, "words"));
+    let (returns, call) = (format!("λ o {words} {} => {returns}", if wrapped { "m" } else { "_" }), call(zeros, blank, "words"));
     format!("
     // The status that `main` returns, and how the things of the program are then. `words` are its name and its arguments.
     fn {name} → {whole}.Main {{
