@@ -37,6 +37,7 @@ limit. When a line gets very long, look for what makes it long.
 
 Agreed with Minus on 2026-12-22. The formatter does not make these changes yet
 ([[one-spelling-pass]]), so write new code this way.
+[How code is laid out](library/layout-design.md) has more rules to choose from.
 
 - A lambda is `λ x => e`. If its argument is `Unit`, it is `λ => e`.
 - "`d` divides `n`" is `d ∣ n`.
