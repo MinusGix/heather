@@ -1652,17 +1652,55 @@ fn main(args: List<List<u8>>, out: &mut Output) → Result<Unit, Error> {
     assert_eq!((out.status.code(), &*out.stdout, &*out.stderr), (Some(0), &b"56"[..], &b""[..]));
 }
 
+/// The blocks of each width have routines of their own in the memory, and a program gets those that it uses.
 #[test]
-fn a_vector_of_bytes_is_refused_with_the_reason() {
-    let at = Place::new("byte-vector");
-    at.write("bytes.hthr", &format!("{WITH_VECTOR}{}", r#"fn main(args: List<List<u8>>, out: &mut Output) → Result<Unit, Error> {
+fn vectors_of_bytes_and_other_small_words_get_memory() {
+    let at = Place::new("small-items");
+    at.write("small.hthr", &format!("{WITH_VECTOR}{}", r#"fn bytes(args: List<List<u8>>) → RoomVec<u8> {
     let mut all := RoomVec::new<u8>();
-    for a in args { all.push(1); }
-    write_number(&mut out, all.len)
+    for a in args {
+        for b in a { all.push(b); }
+    }
+    all
+}
+
+// The last one first.
+fn sums(all: RoomVec<u8>) → RoomVec<u16> {
+    let mut sums := RoomVec::new<u16>();
+    let mut sum: u16 := 0;
+    for i in all.len {
+        sum := sum * 7 + all[all.len - 1 - i].resize(16);
+        sums.push(sum);
+    }
+    sums
+}
+
+fn twice(all: RoomVec<u16>) → RoomVec<u32> {
+    let mut wide := RoomVec::new<u32>();
+    for i in all.len { wide.push(all[i].resize(32) * 65537); }
+    wide
+}
+
+fn main(args: List<List<u8>>, out: &mut Output) → Result<Unit, Error> {
+    let wide := twice(sums(bytes(args)));
+    for i in wide.len {
+        write_number(&mut out, wide[i].resize(64))?;
+        out.write(b" ")?;
+    }
+    Ok(())
 }
 "#));
-    let (good, said) = at.heather(&["build", "bytes.hthr"]);
-    assert!(!good && said.contains("it has a vector with items that are smaller than a `u64` (in `pushed`). So far a program gets memory for vectors of `u64` only"), "{said}");
+    at.beside(&["build", "small.hthr", "--proof", "proof.hthr"]);
+    assert!(at.read("proof.hthr").contains("Uses { use8: true, use16: true, use32: true }"));
+    let expected = |args: &[&str]| {
+        let sums = args.concat().bytes().rev().scan(0u16, |sum, b| { *sum = sum.wrapping_mul(7).wrapping_add(b.into()); Some(*sum) }).collect::<Vec<_>>();
+        sums.iter().map(|&s| format!("{} ", u32::from(s) * 65537)).collect::<String>()
+    };
+    let many = "0123456789".repeat(5000);
+    for args in [&["abc", "", "de f"][..], &[], &[&many, &many]] {
+        let out = Command::new(at.0.join("small")).args(args).output().unwrap();
+        assert_eq!((out.status.code(), &*out.stdout, &*out.stderr), (Some(0), expected(args).as_bytes(), &b""[..]));
+    }
 }
 
 /// Importing vectors asks for nothing.
