@@ -24,13 +24,13 @@ import self::place;
 namespace Native {
     // A piece, and whether it is in no loop inside the one that we look at.
     struct Item {
-        id: Nat,
+        id: ℕ,
         own: Bool
     }
 
-    fn goes_to<I, C>(ps: List<Piece<I, C>>, id: Nat) → List<Goto> {
+    fn goes_to<I, C>(ps: List<Piece<I, C>>, id: ℕ) → List<Goto> {
         match ps.get(id) {
-            None => Nil,
+            None => [],
             Some(p) => match p.last {
                 on(to) => [to],
                 fork(_, yes, no) => [yes, no]
@@ -38,49 +38,49 @@ namespace Native {
         }
     }
 
-    fn has_number(ns: List<Nat>, n: Nat) → Bool {
+    fn has_number(ns: List<ℕ>, n: ℕ) → Bool {
         match ns {
-            Nil => false,
-            Cons(m, _) with (rest) => way(same(m, n), true, rest)
+            [] => false,
+            [m, .._] with (rest) => way(same(m, n), true, rest)
         }
     }
 
-    fn is_among(ns: List<Nat>, s: Goto) → Bool {
+    fn is_among(ns: List<ℕ>, s: Goto) → Bool {
         match s {
             piece(n) => has_number(ns, n),
             out(_) => false
         }
     }
 
-    fn any_among(ns: List<Nat>, to: List<Goto>) → Bool {
+    fn any_among(ns: List<ℕ>, to: List<Goto>) → Bool {
         match to {
-            Nil => false,
-            Cons(s, _) with (rest) => way(is_among(ns, s), true, rest)
+            [] => false,
+            [s, .._] with (rest) => way(is_among(ns, s), true, rest)
         }
     }
 
     // The pieces from which a way leads to one of `known`. A way mostly goes to pieces with
     // higher numbers, so one look from the end finds nearly all.
-    fn lead_to<I, C>(ps: List<Piece<I, C>>, items: List<Item>) → List<Nat> → List<Nat> {
+    fn lead_to<I, C>(ps: List<Piece<I, C>>, items: List<Item>) → List<ℕ> → List<ℕ> {
         match items {
-            Nil => λ known => known,
-            Cons(x, _) with (rest) => λ known => {
+            [] => λ known => known,
+            [x, .._] with (rest) => λ known => {
                 let now := rest(known);
-                way(any_among(now, goes_to(ps, x.id)), Cons(x.id, now), now)
+                way(any_among(now, goes_to(ps, x.id)), [x.id, ..now], now)
             }
         }
     }
 
     // Those that are among `ns`, or those that aren't.
-    fn only(among: Bool, ns: List<Nat>, items: List<Item>) → List<Item> {
+    fn only(among: Bool, ns: List<ℕ>, items: List<Item>) → List<Item> {
         match items {
-            Nil => Nil,
-            Cons(x, _) with (rest) => way(has_number(ns, x.id), way(among, Cons(x, rest), rest), way(among, rest, Cons(x, rest)))
+            [] => [],
+            [x, .._] with (rest) => way(has_number(ns, x.id), way(among, [x, ..rest], rest), way(among, rest, [x, ..rest]))
         }
     }
 
     // One way of this test stays in the loop, and the other one leaves it.
-    fn parts_ways<I, C>(ps: List<Piece<I, C>>, stay: List<Nat>, id: Nat) → Bool {
+    fn parts_ways<I, C>(ps: List<Piece<I, C>>, stay: List<ℕ>, id: ℕ) → Bool {
         match ps.get(id) {
             None => false,
             Some(p) => match p.last {
@@ -91,18 +91,18 @@ namespace Native {
     }
 
     // The pieces up to the first test that can leave the loop, and those after it.
-    fn split_off<I, C>(ps: List<Piece<I, C>>, stay: List<Nat>, items: List<Item>) → Option<Pair<List<Item>, List<Item>>> {
+    fn split_off<I, C>(ps: List<Piece<I, C>>, stay: List<ℕ>, items: List<Item>) → Option<List<Item> × List<Item>> {
         match items {
-            Nil => None,
-            Cons(x, more) with (rest) => way(way(x.own, parts_ways(ps, stay, x.id), false), Some(([x], more)), match rest {
+            [] => None,
+            [x, ..more] with (rest) => way(way(x.own, parts_ways(ps, stay, x.id), false), Some(([x], more)), match rest {
                 None => None,
-                Some(p) => Some((Cons(x, p.fst), p.snd))
+                Some(p) => Some(([x, ..p.fst], p.snd))
             })
         }
     }
 
     // This piece only goes back to the start.
-    fn goes_back<I, C>(ps: List<Piece<I, C>>, head: Nat, id: Nat) → Bool {
+    fn goes_back<I, C>(ps: List<Piece<I, C>>, head: ℕ, id: ℕ) → Bool {
         match ps.get(id) {
             None => false,
             Some(p) => match p.last {
@@ -113,21 +113,21 @@ namespace Native {
     }
 
     // The last piece only goes back to the start.
-    fn ends_with_jump<I, C>(ps: List<Piece<I, C>>, head: Nat, items: List<Item>) → Bool {
+    fn ends_with_jump<I, C>(ps: List<Piece<I, C>>, head: ℕ, items: List<Item>) → Bool {
         match items {
-            Nil => false,
-            Cons(x, more) with (rest) => match more {
-                Nil => goes_back(ps, head, x.id),
-                Cons(_, _) => rest
+            [] => false,
+            [x, ..more] with (rest) => match more {
+                [] => goes_back(ps, head, x.id),
+                [_, .._] => rest
             }
         }
     }
 
     // How many instructions these pieces have, with their tests.
-    fn weight<I, C>(ps: List<Piece<I, C>>, items: List<Item>) → Nat {
+    fn weight<I, C>(ps: List<Piece<I, C>>, items: List<Item>) → ℕ {
         match items {
-            Nil => 0,
-            Cons(x, _) with (rest) => match ps.get(x.id) {
+            [] => 0,
+            [x, .._] with (rest) => match ps.get(x.id) {
                 None => rest,
                 Some(p) => Succ(p.ins.len() + rest)
             }
@@ -135,24 +135,24 @@ namespace Native {
     }
 
     // Up to this many are there twice, before the loop and at its end.
-    fn copied_weight → Nat { 5 }
+    fn copied_weight → ℕ { 5 }
 
     // Up to this many are there once more at the end of each arm.
-    fn repeated_weight → Nat { 2 }
+    fn repeated_weight → ℕ { 2 }
 
     // The test comes after each piece that goes to it. After the last one it is there already.
-    fn with_tests<I, C>(ps: List<Piece<I, C>>, head: Nat, test: List<Item>, items: List<Item>) → List<Item> {
+    fn with_tests<I, C>(ps: List<Piece<I, C>>, head: ℕ, test: List<Item>, items: List<Item>) → List<Item> {
         match items {
-            Nil => Nil,
-            Cons(x, more) with (rest) => match more {
-                Nil => Cons(x, Nil),
-                Cons(_, _) => Cons(x, way(goes_back(ps, head, x.id), test ++ rest, rest))
+            [] => [],
+            [x, ..more] with (rest) => match more {
+                [] => [x],
+                [_, .._] => [x, ..way(goes_back(ps, head, x.id), test ++ rest, rest)]
             }
         }
     }
 
     // The pieces of a loop that starts with `head`.
-    fn loop_order<I, C>(ps: List<Piece<I, C>>, head: Nat, items: List<Item>) → List<Item> {
+    fn loop_order<I, C>(ps: List<Piece<I, C>>, head: ℕ, items: List<Item>) → List<Item> {
         let once := lead_to(ps, items)([head]);
         let stay := lead_to(ps, items)(once);
         let round := only(true, stay, items);
@@ -161,8 +161,8 @@ namespace Native {
         way(ends_with_jump(ps, head, round), match split_off(ps, stay, round) {
             None => as_is,
             Some(p) => match p.snd {
-                Nil => as_is,
-                Cons(_, _) => {
+                [] => as_is,
+                [_, .._] => {
                     let long := weight(ps, p.fst);
                     let arms := way(leb(long, repeated_weight), with_tests(ps, head, p.fst, p.snd), p.snd);
                     let turned := arms ++ p.fst ++ after;
@@ -174,22 +174,22 @@ namespace Native {
 
     fn inside(items: List<Item>) → List<Item> {
         match items {
-            Nil => Nil,
-            Cons(x, _) with (rest) => Cons(Item::mk(x.id, false), rest)
+            [] => [],
+            [x, .._] with (rest) => [Item::mk(x.id, false), ..rest]
         }
     }
 
-    fn items_there(o: Option<Nat>, n: Nat, items: List<Item>) → List<Item> {
+    fn items_there(o: Option<ℕ>, n: ℕ, items: List<Item>) → List<Item> {
         match o {
-            None => Cons(Item::mk(n, true), items),
-            Some(_) => Nil
+            None => [Item::mk(n, true), ..items],
+            Some(_) => []
         }
     }
 
     // The pieces after the first, which have the numbers from `n` on, as in `cut`.
-    fn arrange<I, C>(ps: List<Piece<I, C>>, f: Native::Flow<I, C>) → Nat → List<Item> {
+    fn arrange<I, C>(ps: List<Piece<I, C>>, f: Native::Flow<I, C>) → ℕ → List<Item> {
         match f {
-            go(_) => λ _ => Nil,
+            go(_) => λ _ => [],
             run(_, _) with (rest) => rest,
             branch(_, a, b) with (yes, no) => λ n => {
                 let j := n + count_there(leaves(a), more_pieces(a));
@@ -199,19 +199,19 @@ namespace Native {
                 let j := n + more_pieces(a);
                 first(n) ++ items_there(leaves(b), j, then(Succ(j)))
             },
-            repeat(_) with (body) => λ n => inside(loop_order(ps, n, Cons(Item::mk(n, true), body(Succ(n)))))
+            repeat(_) with (body) => λ n => inside(loop_order(ps, n, [Item::mk(n, true), ..body(Succ(n))]))
         }
     }
 
-    fn numbers_of(items: List<Item>) → List<Nat> {
+    fn numbers_of(items: List<Item>) → List<ℕ> {
         match items {
-            Nil => Nil,
-            Cons(x, _) with (rest) => Cons(x.id, rest)
+            [] => [],
+            [x, .._] with (rest) => [x.id, ..rest]
         }
     }
 
-    fn good_order<I, C>(f: Native::Flow<I, C>) → List<Nat> {
+    fn good_order<I, C>(f: Native::Flow<I, C>) → List<ℕ> {
         let c := cut(f)(1, λ l => Goto::out(l));
-        numbers_of(arrange(Cons(c.first, c.more), f)(1))
+        numbers_of(arrange([c.first, ..c.more], f)(1))
     }
 }

@@ -16,7 +16,7 @@ import std::num;
 import std::tactic::ground;
 
 // `size` is more than the number of bytes that will still come. Only proofs look at it.
-fn TwoWay::Smaller<F>(size: F → Nat, file: F, got: Pair<Got, F>) → Sort {
+fn TwoWay::Smaller<F>(size: F → ℕ, file: F, got: Got × F) → Sort {
     match got {
         (Got::some(t), after) => t.len() + size(after) < size(file),
         (_, after) => size(after) <= size(file),
@@ -26,7 +26,7 @@ fn TwoWay::Smaller<F>(size: F → Nat, file: F, got: Pair<Got, F>) → Sort {
 class TwoWay<F: Fetch + Writes> {
     // Reading from it doesn't change what was written.
     apart: ∀ file: F, F.text((F.fetch(file)).snd) = F.text(file),
-    size: F → Nat,
+    size: F → ℕ,
     smaller: ∀ file: F, TwoWay::Smaller(size, file, F.fetch(file)),
     quiet: ∀ file: F, ∀ t: Text, size((F.write(file, t)).snd) <= size(file),
 }
@@ -50,7 +50,7 @@ namespace Screen {
         match self.trouble {
             None => {
                 let answer := self.keys.inner.inner.write(t);
-                self.trouble := answer.err;
+                self.trouble := answer.err();
             },
             Some(_) => {},
         }
@@ -108,7 +108,7 @@ namespace Screen {
 }
 
 // # The lines come to an end
-fn Parts(t: Text, got: Option<Pair<Text, Text>>) → Sort {
+fn Parts(t: Text, got: Option<Text × Text>) → Sort {
     match got {
         None => Unit,
         Some((line, rest)) => line.len() + rest.len() = t.len() ∧ 0 < line.len(),
@@ -117,34 +117,34 @@ fn Parts(t: Text, got: Option<Pair<Text, Text>>) → Sort {
 
 theorem cut_parts(t: Text): Parts(t, t.cut()) {
     match t {
-        Nil => (),
-        Cons(c, rest) => by ground(Text::cut, Parts, List::len, cut_parts(rest)),
+        [] => (),
+        [c, ..rest] => by ground(Text::cut, Parts, List::len, cut_parts(rest)),
     }
 }
 
 namespace Screen {
-    fn left<F: TwoWay>(self: Screen<F>) → Nat { self.keys.held.len() + F.size(self.file) }
+    fn left<F: TwoWay>(self: Screen<F>) → ℕ { self.keys.held.len() + F.size(self.file()) }
 
-    theorem send_quiet<F: TwoWay>(terminal: Screen<F>, t: Text): left(send(terminal, t)) <= left(terminal) {
+    theorem send_quiet<F: TwoWay>(terminal: Screen<F>, t: Text): send(terminal, t).left() <= terminal.left() {
         by ground(send, left, file, F.quiet(terminal.keys.inner.inner, t))
     }
 
-    theorem show_quiet<F: TwoWay>(terminal: Screen<F>): left(show(terminal)) <= left(terminal) {
+    theorem show_quiet<F: TwoWay>(terminal: Screen<F>): left(show(terminal)) <= terminal.left() {
         let empty := Screen { keys: terminal.keys, waiting: b"", trouble: terminal.trouble, said: terminal.said };
         send_quiet(empty, terminal.waiting)
     }
 
-    theorem quiet<F: TwoWay>(terminal: Screen<F>, t: Text): left(write(terminal, t)) <= left(terminal) {
+    theorem quiet<F: TwoWay>(terminal: Screen<F>, t: Text): write(terminal, t).left() <= terminal.left() {
         rw(write);
         if terminal.waiting.len() + t.len() <= Buffered::page { le_refl(_) } else {
             let noted := Screen { keys: terminal.keys, waiting: terminal.waiting, trouble: terminal.trouble, said: terminal.said ++ [Said::shown(t)] };
-            have shown: left(show(noted)) <= left(terminal) := show_quiet(noted);
+            have shown: left(show(noted)) <= terminal.left() := show_quiet(noted);
             if t.len() <= Buffered::page { shown } else { le_trans(_, _, _, send_quiet(show(noted), t), shown) }
         }
     }
 
     // A line takes its bytes with it.
-    fn Pulls<F: TwoWay>(from: Input<F>, got: Pair<Option<Result<Text, Error>>, Input<F>>) → Sort {
+    fn Pulls<F: TwoWay>(from: Input<F>, got: Option<Result<Text, Error>> × Input<F>) → Sort {
         match got {
             (Some(piece), after) => match piece {
                 Ok(t) => t.len() + F.size(after.inner) < F.size(from.inner),
@@ -156,7 +156,7 @@ namespace Screen {
 
     theorem pulls<F: TwoWay>(from: Input<F>): Pulls(from, Input::next(from)) { by ground(Input::next, Pulls, TwoWay::Smaller, F.smaller(from.inner)) }
 
-    fn Gathers<F: TwoWay>(from: Input<F>, line, held: Text, got: Pair<Option<Result<Text, Error>>, Lines<Input<F>>>) → Sort {
+    fn Gathers<F: TwoWay>(from: Input<F>, line, held: Text, got: Option<Result<Text, Error>> × Lines<Input<F>>) → Sort {
         match got {
             (Some(piece), after) => match piece {
                 Ok(_) => after.held.len() + F.size(after.inner.inner) < line.len() + held.len() + F.size(from.inner),
@@ -167,9 +167,9 @@ namespace Screen {
     }
 
     theorem gathers_last<F: TwoWay>(from, after: Input<F>, line, held, t: Text, long: t.len() = line.len() + held.len(), pulls: F.size(after.inner) <= F.size(from.inner)): Gathers(from, line, held, (unless_empty(t), Lines { inner: after, held: b"", ended: true })) {
-        match t generalizing (long) {
-            Nil => (),
-            Cons(_, rest) => {
+        match t {
+            [] => (),
+            [_, ..rest] => {
                 have long: Succ(rest.len()) = line.len() + held.len() := long;
                 have less: 0 + F.size(after.inner) < line.len() + held.len() + F.size(from.inner) := by omega;
                 less
@@ -177,9 +177,9 @@ namespace Screen {
         }
     }
 
-    theorem gathers_on<F: TwoWay>(from, after: Input<F>, line, held, line', held': Text, got: Pair<Option<Result<Text, Error>>, Lines<Input<F>>>, more: Gathers(after, line', held', got), long: line'.len() + held'.len() + F.size(after.inner) <= line.len() + held.len() + F.size(from.inner)): Gathers(from, line, held, got) {
-        match got generalizing (more) {
-            (Some(piece), last) => match piece generalizing (more) {
+    theorem gathers_on<F: TwoWay>(from, after: Input<F>, line, held, line', held': Text, got: Option<Result<Text, Error>> × Lines<Input<F>>, more: Gathers(after, line', held', got), long: line'.len() + held'.len() + F.size(after.inner) <= line.len() + held.len() + F.size(from.inner)): Gathers(from, line, held, got) {
+        match got {
+            (Some(piece), last) => match piece {
                 Ok(_) => {
                     have more: last.held.len() + F.size(last.inner.inner) < line'.len() + held'.len() + F.size(after.inner) := more;
                     have less: last.held.len() + F.size(last.inner.inner) < line.len() + held.len() + F.size(from.inner) := by omega;
@@ -197,16 +197,16 @@ namespace Screen {
             have pulls: Pulls(from, Input::next(from)) := pulls(from);
             have later: Then(λ(from: Input<F>) => ∀ line, held: Text, Gathers(from, line, held, Lines::gather(from, line, held)), Input::next(from)) := later;
             rw(Lines::gather_next(from, line, held));
-            match held.cut() generalizing (parts) {
+            match held.cut() {
                 Some((end, rest)) => {
                     let ⟨whole, _⟩ := parts;
                     have long := parts.right;
                     have less: rest.len() + F.size(from.inner) < line.len() + held.len() + F.size(from.inner) := by omega;
                     less
                 },
-                None => match Input::next(from) generalizing (pulls, later) {
+                None => match Input::next(from) {
                     (None, after) => gathers_last(from, after, line, held, line ++ held, len_append(line, held), pulls),
-                    (Some(piece), after) => match piece generalizing (pulls) {
+                    (Some(piece), after) => match piece {
                         Ok(piece) => {
                             have pulls: piece.len() + F.size(after.inner) < F.size(from.inner) := pulls;
                             have both := len_append(line, held);
@@ -219,7 +219,7 @@ namespace Screen {
         }, from)
     }
 
-    fn Shorter<F: TwoWay>(from: Lines<Input<F>>, got: Pair<Option<Result<Text, Error>>, Lines<Input<F>>>) → Sort {
+    fn Shorter<F: TwoWay>(from: Lines<Input<F>>, got: Option<Result<Text, Error>> × Lines<Input<F>>) → Sort {
         match got {
             (Some(piece), after) => match piece {
                 Ok(_) => after.held.len() + F.size(after.inner.inner) < from.held.len() + F.size(from.inner.inner),
@@ -235,8 +235,8 @@ namespace Screen {
             Lines::mk(inner, held, false) => {
                 have one := gathers(inner, b"", held);
                 rw(Lines::next);
-                match Lines::gather(inner, b"", held) generalizing (one) {
-                    (Some(piece), _) => match piece generalizing (one) {
+                match Lines::gather(inner, b"", held) {
+                    (Some(piece), _) => match piece {
                         Ok(_) => one,
                         Err(_) => (),
                     },
@@ -248,18 +248,18 @@ namespace Screen {
 
     theorem less<F: TwoWay>(terminal: Screen<F>): Line::Less(left, terminal, line(terminal)) {
         let shown := show(terminal);
-        have quiet: left(shown) <= left(terminal) := show_quiet(terminal);
+        have quiet: left(shown) <= terminal.left() := show_quiet(terminal);
         have heard := next_gathers(shown.keys);
         rw(line);
         match shown.trouble {
             Some(_) => (),
             None => {
                 rw(hear);
-                match Lines::next(shown.keys) generalizing (heard) {
-                    (Some(piece), after) => match piece generalizing (heard) {
+                match Lines::next(shown.keys) {
+                    (Some(piece), after) => match piece {
                         Ok(_) => {
-                            have shorter: after.held.len() + F.size(after.inner.inner) < left(shown) := heard;
-                            have less: after.held.len() + F.size(after.inner.inner) < left(terminal) := by omega;
+                            have shorter: after.held.len() + F.size(after.inner.inner) < shown.left() := heard;
+                            have less: after.held.len() + F.size(after.inner.inner) < terminal.left() := by omega;
                             less
                         },
                         Err(_) => (),
@@ -293,8 +293,8 @@ namespace Screen {
 // # What is on the screen
 fn on_screen(said: List<Said>) → Text {
     match said {
-        Nil => b"",
-        Cons(one, rest) => match one {
+        [] => b"",
+        [one, ..rest] => match one {
             Said::shown(t) => t ++ on_screen(rest),
             Said::typed(_) => on_screen(rest),
         },
@@ -303,9 +303,9 @@ fn on_screen(said: List<Said>) → Text {
 
 theorem on_screen_append(one, two: List<Said>): on_screen(one ++ two) = on_screen(one) ++ on_screen(two) {
     match one {
-        Nil => Refl(),
-        Cons(Said::shown(t), rest) => by ground(on_screen, on_screen_append(rest, two), append_assoc),
-        Cons(Said::typed(_), rest) => on_screen_append(rest, two),
+        [] => Refl(),
+        [Said::shown(t), ..rest] => by ground(on_screen, on_screen_append(rest, two), append_assoc),
+        [Said::typed(_), ..rest] => on_screen_append(rest, two),
     }
 }
 
@@ -324,15 +324,15 @@ namespace Screen {
     // is in the buffer.
     record True<F: Writes>(terminal: Screen<F>) {
         sent: Text,
-        arrived: Arrived(F.text(terminal.file), sent, terminal.trouble),
+        arrived: Arrived(F.text(terminal.file()), sent, terminal.trouble),
         all: sent ++ terminal.waiting = on_screen(terminal.said),
     }
 
     theorem new_true<F: Writes>(file: F): True(new(file)) { True(sent = F.text(file), arrived = Refl(), all = Refl()) }
 
-    theorem send_arrives<F: Writes>(terminal: Screen<F>, t, sent: Text, h: Arrived(F.text(terminal.file), sent, terminal.trouble)): Arrived(F.text((send(terminal, t)).file), sent ++ t, (send(terminal, t)).trouble) {
-        match terminal generalizing (h) {
-            Screen::mk(keys, waiting, trouble, said) => match trouble generalizing (h) {
+    theorem send_arrives<F: Writes>(terminal: Screen<F>, t, sent: Text, h: Arrived(F.text(terminal.file()), sent, terminal.trouble)): Arrived(F.text((send(terminal, t)).file()), sent ++ t, (send(terminal, t)).trouble) {
+        match terminal {
+            Screen::mk(keys, waiting, trouble, said) => match trouble {
                 None => {
                     have h: F.text(keys.inner.inner) = sent := h;
                     have arrives := Told::arrived(F.adds(keys.inner.inner, t));
@@ -349,7 +349,7 @@ namespace Screen {
     // **When it waits for a line, all that was said is on the screen**, or there was trouble.
     theorem all_shown<F: Writes>(terminal: Screen<F>, h: True(terminal)): {
         let shown := show(terminal);
-        Arrived(F.text(shown.file), on_screen(terminal.said), shown.trouble) ∧ shown.waiting = b""
+        Arrived(F.text(shown.file()), on_screen(terminal.said), shown.trouble) ∧ shown.waiting = b""
     } {
         let empty := Screen { keys: terminal.keys, waiting: b"", trouble: terminal.trouble, said: terminal.said };
         have sent := send_arrives(empty, terminal.waiting, h.sent, h.arrived);
@@ -410,7 +410,7 @@ namespace Screen {
             rw(Lines::gather_next(from, line, held));
             match held.cut() {
                 Some(_) => Refl(),
-                None => match Input::next(from) generalizing (apart, later) {
+                None => match Input::next(from) {
                     (None, _) => apart,
                     (Some(piece), _) => match piece {
                         Ok(piece) => later(line ++ held, piece).trans(apart),
@@ -430,7 +430,7 @@ namespace Screen {
 
     theorem hear_true<F: TwoWay>(shown: Screen<F>, h: True(shown)): True((hear(shown)).snd) {
         True(sent = h.sent, arrived = {
-            have apart: F.text((hear(shown)).snd.file) = F.text(shown.file) := next_apart(shown.keys);
+            have apart: F.text((hear(shown)).snd.file()) = F.text(shown.file()) := next_apart(shown.keys);
             rw(apart);
             h.arrived
         }, all = {
@@ -470,7 +470,7 @@ namespace Console {
                 self := Console { screen: Screen::write(screen, t), kept: Screen::write_true(screen, t, kept) };
             },
         }
-        self.screen.so_far
+        self.screen.so_far()
     }
 
     fn line<F: TwoWay>(self: &mut Console<F>) → Result<Option<Text>, Error> {
@@ -484,20 +484,20 @@ namespace Console {
     }
 
     // Shows what still waits, and says whether all that was said is on the screen.
-    fn close<F: Writes>(self: Console<F>) → Pair<Result<Unit, Error>, F> {
+    fn close<F: Writes>(self: Console<F>) → Result<Unit, Error> × F {
         let shown := Screen::show(self.screen);
-        (shown.so_far, shown.file)
+        (shown.so_far(), shown.file())
     }
 
     theorem close_tells<F: Writes>(console: Console<F>): {
-        let (answer, file) := console.close;
+        let (answer, file) := console.close();
         Told(F.text(file), on_screen(console.screen.said), answer)
     } {
         match console {
             Console::mk(screen, kept) => {
                 have arrived := (Screen::all_shown(screen, kept)).left;
                 rw(close, Screen::so_far);
-                match (Screen::show(screen)).trouble generalizing (arrived) {
+                match (Screen::show(screen)).trouble {
                     None => arrived,
                     Some(_) => arrived,
                 }
@@ -510,7 +510,7 @@ instance<F: Writes> Write<Console<F>> { write := Console::write }
 
 instance<F: TwoWay> Terminal<Console<F>> {
     line := Console::line,
-    left := λ console => console.screen.left,
+    left := λ console => console.screen.left(),
     less := λ console => match console {
         Console::mk(screen, _) => {
             have less := Screen::less(screen);

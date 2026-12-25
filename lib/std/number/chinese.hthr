@@ -20,7 +20,7 @@ theorem chinese_left(m, n, a, b: ℕ): chinese(m, n, a, b) % m = a % m {
 }
 
 theorem chinese_nonneg({ m, n: ℕ }, h: Coprime(m, n), a, b: ℕ): 0 <= (OfNat(b) - OfNat(a % m)) * bezout(m, n).fst % OfNat(n) {
-    match n generalizing (h) {
+    match n {
         0 => {
             have one: m = 1 := Coprime::of_zero(h);
             have value: (OfNat(b) - OfNat(0)) * bezout(1, 0).fst = OfNat(b) := {
@@ -63,31 +63,31 @@ theorem chinese_unique({ m, n: ℕ }, h: Coprime(m, n), { x, y: ℕ }, left: x %
 }
 
 // A pair `(a, m)` asks for a number that leaves `a` mod `m`.
-fn moduli_product(goals: List<Pair<ℕ, ℕ>>) → ℕ {
+fn moduli_product(goals: List<ℕ × ℕ>) → ℕ {
     match goals {
-        Nil => 1,
-        Cons(x, rest) => x.snd * moduli_product(rest),
+        [] => 1,
+        [x, ..rest] => x.snd * moduli_product(rest),
     }
 }
 
-fn chinese_list(goals: List<Pair<ℕ, ℕ>>) → ℕ {
+fn chinese_list(goals: List<ℕ × ℕ>) → ℕ {
     match goals {
-        Nil => 0,
-        Cons(x, rest) => chinese(x.snd, moduli_product(rest), x.fst, chinese_list(rest)),
+        [] => 0,
+        [x, ..rest] => chinese(x.snd, moduli_product(rest), x.fst, chinese_list(rest)),
     }
 }
 
 // Sun Tzu's question: what leaves 2 mod 3, 3 mod 5 and 2 mod 7?
 theorem sun_tzu: chinese_list([(2, 3), (3, 5), (2, 7)]) = 23 { Refl() }
 
-theorem moduli_product_cons(x: Pair<ℕ, ℕ>, rest: List<Pair<ℕ, ℕ>>): moduli_product(Cons(x, rest)) = x.snd * moduli_product(rest) { Refl() }
+theorem moduli_product_cons(x: ℕ × ℕ, rest: List<ℕ × ℕ>): moduli_product([x, ..rest]) = x.snd * moduli_product(rest) { Refl() }
 
-fn CoprimeModuli(x, y: Pair<ℕ, ℕ>) → Sort { Coprime(x.snd, y.snd) }
+fn CoprimeModuli(x, y: ℕ × ℕ) → Sort { Coprime(x.snd, y.snd) }
 
-theorem divides_moduli_product(goals: List<Pair<ℕ, ℕ>>, x: Pair<ℕ, ℕ>, h: Mem(x, goals)): x.snd ∣ moduli_product(goals) {
-    match goals generalizing (h) {
-        Nil => false_elim(h),
-        Cons(y, rest) => {
+theorem divides_moduli_product(goals: List<ℕ × ℕ>, x: ℕ × ℕ, h: Mem(x, goals)): x.snd ∣ moduli_product(goals) {
+    match goals {
+        [] => false_elim(h),
+        [y, ..rest] => {
             rw(moduli_product_cons(y, rest));
             match h {
                 Inl(same) => {
@@ -100,10 +100,10 @@ theorem divides_moduli_product(goals: List<Pair<ℕ, ℕ>>, x: Pair<ℕ, ℕ>, h
     }
 }
 
-theorem coprime_moduli_product(m: ℕ, goals: List<Pair<ℕ, ℕ>>, h: ∀ x: Pair<ℕ, ℕ>, Mem(x, goals) → Coprime(m, x.snd)): Coprime(m, moduli_product(goals)) {
-    match goals generalizing (h) {
-        Nil => Coprime::one(m),
-        Cons(y, rest) => {
+theorem coprime_moduli_product(m: ℕ, goals: List<ℕ × ℕ>, h: ∀ x: ℕ × ℕ, Mem(x, goals) → Coprime(m, x.snd)): Coprime(m, moduli_product(goals)) {
+    match goals {
+        [] => Coprime::one(m),
+        [y, ..rest] => {
             rw(moduli_product_cons(y, rest));
             have first: Coprime(y.snd, m) := Coprime::symm(h(y, mem_head(y, rest)));
             have others: Coprime(moduli_product(rest), m) := Coprime::symm(coprime_moduli_product(m, rest, λ x later => h(x, mem_cons(x, y, rest, later))));
@@ -114,10 +114,10 @@ theorem coprime_moduli_product(m: ℕ, goals: List<Pair<ℕ, ℕ>>, h: ∀ x: Pa
 
 // When no two moduli have a common divisor, the number that is found leaves every
 // remainder that is asked for, and is the only one up to a multiple of the product.
-theorem chinese_remainders(goals: List<Pair<ℕ, ℕ>>, h: Pairwise(goals, CoprimeModuli), x: Pair<ℕ, ℕ>, g: Mem(x, goals)): chinese_list(goals) % x.snd = x.fst % x.snd {
-    match goals generalizing (h, g) {
-        Nil => false_elim(g),
-        Cons(y, rest) => {
+theorem chinese_remainders(goals: List<ℕ × ℕ>, h: Pairwise(goals, CoprimeModuli), x: ℕ × ℕ, g: Mem(x, goals)): chinese_list(goals) % x.snd = x.fst % x.snd {
+    match goals {
+        [] => false_elim(g),
+        [y, ..rest] => {
             let ⟨first, others⟩ := h;
             match g {
                 Inl(same) => {
@@ -127,7 +127,7 @@ theorem chinese_remainders(goals: List<Pair<ℕ, ℕ>>, h: Pairwise(goals, Copri
                 Inr(later) => {
                     have apart: Coprime(y.snd, moduli_product(rest)) := coprime_moduli_product(y.snd, rest, first);
                     calc {
-                        chinese_list(Cons(y, rest)) % x.snd = chinese_list(rest) % x.snd := Divides::mod_eq(divides_moduli_product(rest, x, later), chinese_right(apart, y.fst, chinese_list(rest))),
+                        chinese_list([y, ..rest]) % x.snd = chinese_list(rest) % x.snd := Divides::mod_eq(divides_moduli_product(rest, x, later), chinese_right(apart, y.fst, chinese_list(rest))),
                         _ = x.fst % x.snd := chinese_remainders(rest, others, x, later),
                     }
                 },
@@ -136,13 +136,13 @@ theorem chinese_remainders(goals: List<Pair<ℕ, ℕ>>, h: Pairwise(goals, Copri
     }
 }
 
-theorem chinese_list_unique(goals: List<Pair<ℕ, ℕ>>, h: Pairwise(goals, CoprimeModuli), { a, b: ℕ }, same: ∀ x: Pair<ℕ, ℕ>, Mem(x, goals) → a % x.snd = b % x.snd): a % moduli_product(goals) = b % moduli_product(goals) {
-    match goals generalizing (h, same) {
-        Nil => calc {
+theorem chinese_list_unique(goals: List<ℕ × ℕ>, h: Pairwise(goals, CoprimeModuli), { a, b: ℕ }, same: ∀ x: ℕ × ℕ, Mem(x, goals) → a % x.snd = b % x.snd): a % moduli_product(goals) = b % moduli_product(goals) {
+    match goals {
+        [] => calc {
             a % 1 = 0 := mod_one(a),
             _ = b % 1 := by rw(mod_one(b)),
         },
-        Cons(y, rest) => {
+        [y, ..rest] => {
             let ⟨first, others⟩ := h;
             rw(moduli_product_cons(y, rest));
             chinese_unique(coprime_moduli_product(y.snd, rest, first), same(y, mem_head(y, rest)), chinese_list_unique(rest, others, λ x later => same(x, mem_cons(x, y, rest, later))))

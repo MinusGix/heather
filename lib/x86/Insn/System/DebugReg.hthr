@@ -27,28 +27,28 @@ inductive DebugReg {
 
 namespace DebugReg {
     // Numbers 4 and 5 are old names for 6 and 7.
-    fn isAlias(n: Bits(3)) → Bool { beq(Bits::slice(n, 1, 2), bv(2, 2)) }
+    fn isAlias(n: Bits(3)) → Bool { beq(n.slice(1, 2), bv(2, 2)) }
 
     fn checkGuard → Sem(Unit) { Sem::raiseIf((<- Sem::regs).debug.dr7.gd, Exception::debug(DebugCause::registerAccess)) }
 
     fn named(n: Bits(3)) → Sem(DebugReg) {
         <- checkGuard;
-        Sem::pure(if ! Bits::bit(n, 2) { DebugReg::address(Bits::slice(n, 0, 2)) } else if Bits::bit(n, 0) { DebugReg::dr7 } else { DebugReg::dr6 })
+        Sem::pure(if ! n.bit(2) { DebugReg::address(n.slice(0, 2)) } else if n.bit(0) { DebugReg::dr7 } else { DebugReg::dr6 })
     }
 
     fn read(d: Debug, y: DebugReg) → Bits(64) {
         match y {
-            address(i) => Table::get(d.address, i),
-            dr6 => Dr6::toBits(d.dr6),
-            dr7 => Dr7::toBits(d.dr7)
+            address(i) => d.address.get(i),
+            dr6 => d.dr6.toBits(),
+            dr7 => d.dr7.toBits()
         }
     }
 
     fn assign(c: CpuModel, v: Bits(64), d: Debug, u: DebugReg) → Debug {
         match u {
-            address(i) => d with { address = Table::set(d.address, i, v) },
+            address(i) => d with { address = d.address.set(i, v) },
             dr6 => {
-                let fixed = Bits::ofFlags(64, [(11, ! CpuModel::has(c, Feature::busLockDetect)), (16, ! CpuModel::has(c, Feature::rtm))]);
+                let fixed := Bits::ofFlags(64, [(11, ! c.has(Feature::busLockDetect)), (16, ! c.has(Feature::rtm))]);
                 d with { dr6 = Dr6::ofBits(v | fixed) }
             },
             dr7 => d with { dr7 = Dr7::ofBits(v) }
@@ -57,7 +57,7 @@ namespace DebugReg {
 
     // Bits 32 to 35 of DR7 may turn breakpoints into triggers for tracing. SDM 3C 36.7.2.3.
     fn checkUpperDr7(v: Bits(64)) → Sem(Unit) {
-        <- Fault::stuckUnless(beq(Bits::field(v, 32, 4), 0) || (! Bits::bit((<- Sem::cpu).cpuid(0x14, 1).ecx, 15)));
+        <- Fault::stuckUnless(beq(v.field(32, 4), 0) || (! (<- Sem::cpu).cpuid(0x14, 1).ecx.bit(15)));
         Fault::gpIf(bne(v & Masks::high32, bv(0, 64)))
     }
 
@@ -68,13 +68,13 @@ namespace DebugReg {
             address(_) => Sem::pure(v),
             dr6 => {
                 <- Fault::gpIf(bne(v & Masks::high32, bv(0, 64)));
-                let off = (! Bits::bit(v, 11)) && (! (<- Sem::regs).debug.debugCtl.bld);
-                let v = Bits::setBit(v, 11, Bits::bit(v, 11) || (<- Sem::quirkIf(Quirk::busLockBitStays, off)));
-                if (! Bits::bit(v, 16)) && CpuModel::has((<- Sem::cpu), Feature::rtm) && (! CpuModel::reports((<- Sem::cpu), Feature::rtm)) { Sem::pure(Bits::setBit(v, 16, ! (<- Sem::quirk(Quirk::rtmBitsKept)))) } else { Sem::pure(v) }
+                let off := (! v.bit(11)) && (! (<- Sem::regs).debug.debugCtl.bld);
+                let v := v.setBit(11, v.bit(11) || (<- Sem::quirkIf(Quirk::busLockBitStays, off)));
+                if (! v.bit(16)) && (<- Sem::cpu).has(Feature::rtm) && (! (<- Sem::cpu).reports(Feature::rtm)) { Sem::pure(v.setBit(16, ! (<- Sem::quirk(Quirk::rtmBitsKept)))) } else { Sem::pure(v) }
             },
             dr7 => {
                 <- checkUpperDr7(v);
-                if Bits::bit(v, 11) && (! CpuModel::reports((<- Sem::cpu), Feature::rtm)) { Sem::pure(Bits::setBit(v, 11, (<- Sem::quirk(Quirk::rtmBitsKept)))) } else { Sem::pure(v) }
+                if v.bit(11) && (! (<- Sem::cpu).reports(Feature::rtm)) { Sem::pure(v.setBit(11, (<- Sem::quirk(Quirk::rtmBitsKept)))) } else { Sem::pure(v) }
             }
         }
     }
@@ -82,7 +82,7 @@ namespace DebugReg {
     fn write(reg: DebugReg, v: Bits(64)) → Sem(Unit) {
         let c <- Sem::cpu;
         let kept <- accept(v, reg);
-        <- Sem::modifyRegs(|r| r with { debug = assign(c, kept, r.debug, reg) });
+        <- Sem::modifyRegs(λ r => r with { debug = assign(c, kept, r.debug, reg) });
         Access::serialize
     }
 }

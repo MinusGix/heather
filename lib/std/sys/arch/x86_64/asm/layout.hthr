@@ -4,66 +4,66 @@ import std::num::nat;
 
 fn layout_code(pieces: List<List<BitVec(8)>>, last: List<BitVec(8)>) → List<BitVec(8)> {
     match pieces {
-        Nil => last,
-        Cons(piece, rest) with (ih) => piece ++ ih
+        [] => last,
+        [piece, ..rest] with (ih) => piece ++ ih
     }
 }
 
-fn layout_piece(pieces: List<List<BitVec(8)>>, last: List<BitVec(8)>, i: Nat) → List<BitVec(8)> {
+fn layout_piece(pieces: List<List<BitVec(8)>>, last: List<BitVec(8)>, i: ℕ) → List<BitVec(8)> {
     match pieces generalizing (i) {
-        Nil => match i {
-            Zero => last,
-            Succ(_) => Nil
+        [] => match i {
+            0 => last,
+            _ + 1 => []
         },
-        Cons(piece, rest) with (ih) => match i {
-            Zero => piece,
-            Succ(k) => ih(k)
+        [piece, ..rest] with (ih) => match i {
+            0 => piece,
+            k + 1 => ih(k)
         },
     }
 }
 
-fn layout_at(at: Nat, lens: List<Nat>, i: Nat) → Nat {
+fn layout_at(at: ℕ, lens: List<ℕ>, i: ℕ) → ℕ {
     match i generalizing (at, lens) {
-        Zero => at,
-        Succ(k) with (ih) => match lens {
-            Nil => at,
-            Cons(size, rest) => ih(at + size, rest)
+        0 => at,
+        k + 1 with (ih) => match lens {
+            [] => at,
+            [size, ..rest] => ih(at + size, rest)
         },
     }
 }
 
-fn layout_end(at: Nat, lens: List<Nat>) → Nat {
+fn layout_end(at: ℕ, lens: List<ℕ>) → ℕ {
     match lens generalizing (at) {
-        Nil => at,
-        Cons(size, rest) with (ih) => ih(at + size),
+        [] => at,
+        [size, ..rest] with (ih) => ih(at + size),
     }
 }
 
-theorem layout_end_at(at: Nat, lens: List<Nat>): layout_at(at, lens, lens.len()) == layout_end(at, lens) {
+theorem layout_end_at(at: ℕ, lens: List<ℕ>): layout_at(at, lens, lens.len()) = layout_end(at, lens) {
     match lens generalizing (at) {
-        Nil => Refl(),
-        Cons(size, rest) with (ih) => ih(at + size)
+        [] => Refl(),
+        [size, ..rest] with (ih) => ih(at + size)
     }
 }
 
-fn relative_word(k, end, to: Nat) → BitVec(Succ(k)) { BitVec::sub(BitVec::ofNat(to), BitVec::ofNat(end)) }
+fn relative_word(k, end, to: ℕ) → BitVec(Succ(k)) { BitVec::sub(BitVec::ofNat(to), BitVec::ofNat(end)) }
 
-fn near_rel(end, to: Nat) → BitVec(32) { relative_word(31, end, to) }
+fn near_rel(end, to: ℕ) → BitVec(32) { relative_word(31, end, to) }
 
-fn short_rel(end, to: Nat) → BitVec(8) { relative_word(7, end, to) }
+fn short_rel(end, to: ℕ) → BitVec(8) { relative_word(7, end, to) }
 
-fn asm_same(a, b: Nat) → Bool { same(a, b) }
+fn asm_same(a, b: ℕ) → Bool { same(a, b) }
 
-theorem asm_same_eq(a, b: Nat, h: asm_same(a, b) == true): a == b { same_sound(a, b, h) }
+theorem asm_same_eq(a, b: ℕ, h: asm_same(a, b)): a = b { same_sound(a, b, h) }
 
-fn relative_forward({ n: Nat }, end: Nat, d: BitVec(n), to: Nat) → Bool { Bool::and(Bool::not(BitVec::sign_bit(d)), asm_same(end + BitVec::toNat(d), to)) }
+fn relative_forward({ n: ℕ }, end: ℕ, d: BitVec(n), to: ℕ) → Bool { ! d.sign_bit() && asm_same(end + d.toNat(), to) }
 
-fn relative_back({ n: Nat }, end: Nat, d: BitVec(n), to: Nat) → Bool { Bool::and(BitVec::sign_bit(d), asm_same(end, to + BitVec::toNat(BitVec::complement(d)) + 1)) }
+fn relative_back({ n: ℕ }, end: ℕ, d: BitVec(n), to: ℕ) → Bool { d.sign_bit() && asm_same(end, to + d.complement().toNat() + 1) }
 
-fn near_check_forward(from, size: Nat, d: BitVec(32), to: Nat) → Bool { relative_forward(from + size, d, to) }
+fn near_check_forward(from, size: ℕ, d: BitVec(32), to: ℕ) → Bool { relative_forward(from + size, d, to) }
 
-fn near_check_back(from, size: Nat, d: BitVec(32), to: Nat) → Bool { relative_back(from + size, d, to) }
+fn near_check_back(from, size: ℕ, d: BitVec(32), to: ℕ) → Bool { relative_back(from + size, d, to) }
 
-fn short_check_forward(from: Nat, d: BitVec(8), to: Nat) → Bool { relative_forward(from + 2, d, to) }
+fn short_check_forward(from: ℕ, d: BitVec(8), to: ℕ) → Bool { relative_forward(from + 2, d, to) }
 
-fn short_check_back(from: Nat, d: BitVec(8), to: Nat) → Bool { relative_back(from + 2, d, to) }
+fn short_check_back(from: ℕ, d: BitVec(8), to: ℕ) → Bool { relative_back(from + 2, d, to) }

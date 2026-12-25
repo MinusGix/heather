@@ -32,7 +32,7 @@ namespace Matrix<K: Semiring>({ m, n: ℕ }) {
 }
 
 namespace Matrix<K>({ m, n: ℕ }) {
-    theorem before_last_column({ B: Matrix<K, m, Succ(n)> }, { j: ℕ }, { inside: j < n }): B.before_last.column(j) = B.column(j) {
+    theorem before_last_column({ B: Matrix<K, m, Succ(n)> }, { j: ℕ }, { inside: j < n }): B.before_last().column(j) = B.column(j) {
         Vector::ext(λ i row => {
             rw(Matrix::column_at, Matrix::column_at, Matrix::before_last, Matrix::build_at);
             Refl()
@@ -62,7 +62,7 @@ fn Matrix::solve_all<K: CommRing + DecidableField>({ m, n, p: ℕ }, A: Matrix<K
         0 => Inl(⟨0, λ i j row column => false_elim(by omega)⟩),
         k + 1 with (before) => match A.solve(B.column(k)) {
             none(y, gone, one) => Inr(⟨y, gone, k, by omega, one⟩),
-            solution(x, right) => match before(B.before_last) {
+            solution(x, right) => match before(B.before_last()) {
                 Inr(⟨y, gone, j, inside, one⟩) => Inr(⟨y, gone, j, by omega, by rw(-Matrix::before_last_column, one)⟩),
                 Inl(⟨X, others⟩) => Inl(⟨X.with_column(x), Matrix::of_columns(λ j column => {
                     rw(Matrix::mul_column);

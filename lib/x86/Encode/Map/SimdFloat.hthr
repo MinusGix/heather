@@ -48,7 +48,7 @@ namespace SimdFloat {
     // DIVPS DIVPD DIVSS DIVSD VDIVPH VDIVSH VDIVBF16
     // MINPS MINPD MINSS MINSD VMINPH VMINSH VMINBF16
     // MAXPS MAXPD MAXSS MAXSD VMAXPH VMAXSH VMAXBF16
-    fn floatCode(x: FloatOp) → Nat {
+    fn floatCode(x: FloatOp) → ℕ {
         match x {
             add => 0x58,
             sub => 0x5C,
@@ -67,7 +67,7 @@ namespace SimdFloat {
         }
     }
 
-    fn floatLowest(code: Nat, x: List<Operands>, z: IeeePrecision) → List<Form> {
+    fn floatLowest(code: ℕ, x: List<Operands>, z: IeeePrecision) → List<Form> {
         match z {
             half => Form::vector(MandatoryPrefix::pF3, 0x0500 + code, [Line::evexScalar16], x),
             single => Form::vector(MandatoryPrefix::pF3, 0x0F00 + code, [Line::sse([Feature::sse]), Line::vexAvx, Line::evexScalar32], x),
@@ -75,7 +75,7 @@ namespace SimdFloat {
         }
     }
 
-    fn floatLanes(code: Nat, x: List<Operands>, z: Precision) → List<Form> {
+    fn floatLanes(code: ℕ, x: List<Operands>, z: Precision) → List<Form> {
         match z {
             half => Form::vector(MandatoryPrefix::np, 0x0500 + code, [Line::evex16], x),
             single => Form::vector(MandatoryPrefix::np, 0x0F00 + code, [Line::sse([Feature::sse]), Line::vexAvx, Line::evex32], x),
@@ -85,7 +85,7 @@ namespace SimdFloat {
     }
 
     // VFMADD213PS has row A0 and column 8. The scalar VFMADD213SS is in the next column.
-    fn fmaRow(x: FmaOrder) → Nat {
+    fn fmaRow(x: FmaOrder) → ℕ {
         match x {
             o132 => 0x90,
             o213 => 0xA0,
@@ -97,7 +97,7 @@ namespace SimdFloat {
     // VFMSUB231PD and the other VFMSUB forms
     // VFNMADD231PD and the other VFNMADD forms
     // VFNMSUB231PD and the other VFNMSUB forms
-    fn fmaColumn(x: FmaOp) → Nat {
+    fn fmaColumn(x: FmaOp) → ℕ {
         match x {
             fmadd => 0x8,
             fmsub => 0xA,
@@ -108,14 +108,14 @@ namespace SimdFloat {
 
     // VFMADDSUB231PD and the other VFMADDSUB forms
     // VFMSUBADD231PD and the other VFMSUBADD forms
-    fn alternatingColumn(x: AlternatingOp) → Nat {
+    fn alternatingColumn(x: AlternatingOp) → ℕ {
         match x {
             fmaddsub => 0x6,
             fmsubadd => 0x7
         }
     }
 
-    fn fmaLowest(code: Nat, x: List<Operands>, z: IeeePrecision) → List<Form> {
+    fn fmaLowest(code: ℕ, x: List<Operands>, z: IeeePrecision) → List<Form> {
         match z {
             half => Form::vector(MandatoryPrefix::p66, 0x0600 + code, [Line::evexScalar16], x),
             single => Form::vector(MandatoryPrefix::p66, 0x0F3800 + code, [Line::vex([Feature::avx, Feature::fma], WBit::w0), Line::evexScalar32], x),
@@ -123,7 +123,7 @@ namespace SimdFloat {
         }
     }
 
-    fn fmaLanes(code: Nat, x: List<Operands>, z: Precision) → List<Form> {
+    fn fmaLanes(code: ℕ, x: List<Operands>, z: Precision) → List<Form> {
         match z {
             half => Form::vector(MandatoryPrefix::p66, 0x0600 + code, [Line::evex16], x),
             single => Form::vector(MandatoryPrefix::p66, 0x0F3800 + code, [Line::vex([Feature::avx, Feature::fma], WBit::w0), Line::evex32], x),
@@ -205,7 +205,7 @@ namespace SimdFloat {
             (signaling, half) => Form::vector(MandatoryPrefix::np, 0x052F, [Line::evexScalar16], x),
             (signaling, single) => Form::vector(MandatoryPrefix::np, 0x0F2F, [Line::sse([Feature::sse]), Line::vexAvx, Line::evexScalar32], x),
             (signaling, double) => Form::vector(MandatoryPrefix::p66, 0x0F2F, [Line::sse([Feature::sse2]), Line::vexAvx, Line::evexScalar64], x),
-            (_, _) => Nil
+            (_, _) => []
         }
     }
 
@@ -249,7 +249,7 @@ namespace SimdFloat {
             sqrtPacked(p, x) => floatLanes(0x51, [Field::unary(Field::floatSource(Field::er), x)], p),
             fmaScalar(o, order, p, x) => fmaLowest(fmaRow(order) + fmaColumn(o) + 1, [Field::scalar(Field::floatScalar(Field::er), x)], p),
             fmaPacked(o, order, p, x) => fmaLanes(fmaRow(order) + fmaColumn(o), [Field::packed(Field::floatSource(Field::er), x)], p),
-            fmaAlternating(o, order, p, x) => fmaLanes(fmaRow(order) + alternatingColumn(o), [Field::packed(Field::floatSource(Field::er), x)], IeeePrecision::precision(p)),
+            fmaAlternating(o, order, p, x) => fmaLanes(fmaRow(order) + alternatingColumn(o), [Field::packed(Field::floatSource(Field::er), x)], p.precision()),
             complexScalar(o, x) => complexScalar([Field::scalar(Field::floatScalar(Field::er), x)], o),
             complexPacked(o, x) => complexPacked([Field::packed(Field::floatSource(Field::er), x)], o),
             addsub(single, x) => Form::vector(MandatoryPrefix::pF2, 0x0FD0, [Line::sse([Feature::sse3]), Line::vexAvx], [Field::packed(Field::invalid, x)]),
@@ -258,7 +258,7 @@ namespace SimdFloat {
             horizontal(hadd, double, x) => Form::vector(MandatoryPrefix::p66, 0x0F7C, [Line::sse([Feature::sse3]), Line::vexAvx], [Field::packed(Field::invalid, x)]),
             horizontal(hsub, single, x) => Form::vector(MandatoryPrefix::pF2, 0x0F7D, [Line::sse([Feature::sse3]), Line::vexAvx], [Field::packed(Field::invalid, x)]),
             horizontal(hsub, double, x) => Form::vector(MandatoryPrefix::p66, 0x0F7D, [Line::sse([Feature::sse3]), Line::vexAvx], [Field::packed(Field::invalid, x)]),
-            dpp(p, x, products, results) => dpp([Field::packed(Field::invalid, x), Field::imm8(BitVec::append(products, results))], p),
+            dpp(p, x, products, results) => dpp([Field::packed(Field::invalid, x), Field::imm8(products.append(results))], p),
             dotPairs(half, x) => Form::vector(MandatoryPrefix::np, 0x0F3852, [Line::evexWhen(When::avx10v2, WBit::w0, TupleType::full(4))], [Field::packed(Field::vecSource, x)]),
             dotPairs(bfloat16, x) => Form::vector(MandatoryPrefix::pF3, 0x0F3852, [Line::evex([Feature::avx512bf16], WBit::w0, TupleType::full(4))], [Field::packed(Field::vecSource, x)]),
             cmpScalar(q, single, x) => Form::vector(MandatoryPrefix::pF3, 0x0FC2, [Line::sse([Feature::sse]), Line::vexAvx], [Field::scalar(Field::invalid, x), SimdField::floatPredicate(q)]),

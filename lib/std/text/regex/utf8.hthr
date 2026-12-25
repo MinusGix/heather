@@ -60,14 +60,14 @@ namespace Regex {
     fn each_from(lo, n: ℕ) → Regex {
         match n {
             0 => NoMatch,
-            Succ(k) => spelling(lo + k).alt(each_from(lo, k)),
+            k + 1 => spelling(lo + k).alt(each_from(lo, k)),
         }
     }
 
     theorem each_from_same(lo, n: ℕ): each_from(lo, n).Denotes() ≈ Spelled(λ c => lo <= c.code ∧ c.code < lo + n) {
         match n {
             0 => λ _ => ⟨λ d => match d {}, λ ⟨_, _, low, high⟩ => by omega⟩,
-            Succ(k) with (ih) => λ w => alt_same(spelling(lo + k), each_from(lo, k), w).trans(iff_or_congr(spelling_same(lo + k, w), ih(w))).trans(⟨λ h => match h {
+            k + 1 with (ih) => λ w => alt_same(spelling(lo + k), each_from(lo, k), w).trans(iff_or_congr(spelling_same(lo + k, w), ih(w))).trans(⟨λ h => match h {
                 Inl(⟨c, is, code⟩) => ⟨c, is, by omega, by omega⟩,
                 Inr(⟨c, is, low, high⟩) => ⟨c, is, low, by omega⟩,
             }, λ ⟨c, is, low, high⟩ => if last: c.code = lo + k { Inl(⟨c, is, last⟩) } else { Inr(⟨c, is, low, by omega⟩) }⟩),

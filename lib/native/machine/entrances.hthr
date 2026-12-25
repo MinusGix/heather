@@ -62,7 +62,7 @@ namespace Native {
     fn entrance_lines(by_: Bits(64)) → List<AsmLine> { lines_of(entrance_code) ++ [jmp_line(by_)] }
 
     // The two registers that the entrance changes aren't this one.
-    struct Spared(p: Nat) {
+    struct Spared(p: ℕ) {
         rdi: same(p, 4) = false,
         r11: same(p, 8) = false
     }
@@ -70,67 +70,67 @@ namespace Native {
     // ## The conventions
     // What the entrance needs of the routine behind it. The compiler tests this.
     struct Enters(v: Convention) {
-        regs: of_regs(v) = true,
+        regs: of_regs(v),
         first: nth_place(v.args)(0) = 4,
-        more: (j: Nat) → Spared(nth_place(v.args)(Succ(j))),
-        kept: (i: Nat) → Spared(nth_place(v.kept)(i))
+        more: (j: ℕ) → Spared(nth_place(v.args)(Succ(j))),
+        kept: (i: ℕ) → Spared(nth_place(v.kept)(i))
     }
 
     // ## What callers are told
     // It may change the memory if the buffer comes back, and nothing else. No way has a buffer.
-    fn entrance_summary(e: Entrance) → Summary { Summary::mk(way(Entrance::changes(e), [Lent::area(Lent::memory)], Nil), λ _ => Some(Nil)) }
+    fn entrance_summary(e: Entrance) → Summary { Summary::mk(way(e.changes(), [Lent::memory.area()], []), λ _ => Some([])) }
 
     // What is known of the routine behind it, `told`, fits that.
     struct Told_right(e: Entrance, told: Summary) {
-        only: (i: Nat) → changing(told.wrote)(i) = true → i = first_own,
-        says: (i: Nat) → changing(told.wrote)(i) = true → Entrance::changes(e) = true,
-        same_one: (l: Nat) → (homes: Homes()) → has_words(nth_way(e.ways)(l)) = true → told.back(l) = Some(homes) → (a: Nat) → within(a, (nth_maybe(homes)(0)).near) = true → a = first_own
+        only: (i: ℕ) → changing(told.wrote)(i) = true → i = first_own,
+        says: (i: ℕ) → changing(told.wrote)(i) = true → e.changes(),
+        same_one: (l: ℕ) → (homes: Homes) → has_words(nth_way(e.ways)(l)) → told.back(l) = Some(homes) → (a: ℕ) → within(a, (nth_maybe(homes)(0)).near) → a = first_own
     }
 
     // # The tests
-    fn none_of(ps: List<Nat>) → Bool {
+    fn none_of(ps: List<ℕ>) → Bool {
         match ps {
-            Nil => true,
-            Cons(p, _) with (rest) => and_then(Bool::not(same(p, 4)), and_then(Bool::not(same(p, 8)), rest))
+            [] => true,
+            [p, .._] with (rest) => and_then(same(p, 4).not(), and_then(same(p, 8).not(), rest))
         }
     }
 
-    theorem spared_all(ps: List<Nat>, h: none_of(ps) = true): (i: Nat) → Spared(nth_place(ps)(i)) {
-        match ps generalizing (h) {
-            Nil => λ _ => Spared::mk(Refl(), Refl()),
-            Cons(p, _) with (ih) => {
+    theorem spared_all(ps: List<ℕ>, h: none_of(ps) = true): (i: ℕ) → Spared(nth_place(ps)(i)) {
+        match ps {
+            [] => λ _ => Spared::mk(Refl(), Refl()),
+            [p, .._] with (ih) => {
                 let a := both_true(_, _, h);
                 let b := both_true(_, _, a.snd);
                 λ i => match i {
-                    Zero => Spared::mk(not_is(_, a.fst), not_is(_, b.fst)),
-                    Succ(i) => ih(b.snd)(i)
+                    0 => Spared::mk(not_is(_, a.fst), not_is(_, b.fst)),
+                    i + 1 => ih(b.snd)(i)
                 }
             }
         }
     }
 
-    theorem not_is(b: Bool, h: Bool::not(b) = true): b = false { by ground(h) }
+    theorem not_is(b: Bool, h: b.not() = true): b = false { by ground(h) }
 
-    fn args_fit(ps: List<Nat>) → Bool {
+    fn args_fit(ps: List<ℕ>) → Bool {
         match ps {
-            Nil => false,
-            Cons(p, more) => and_then(same(p, 4), none_of(more))
+            [] => false,
+            [p, ..more] => and_then(same(p, 4), none_of(more))
         }
     }
 
     fn enters_ok(v: Convention) → Bool { and_then(of_regs(v), and_then(args_fit(v.args), none_of(v.kept))) }
 
-    theorem args_right(ps: List<Nat>, h: args_fit(ps) = true): Pair<nth_place(ps)(0) = 4, (j: Nat) → Spared(nth_place(ps)(Succ(j)))> {
-        match ps generalizing (h) {
-            Nil => impossible_ft(h),
-            Cons(_, more) => {
+    theorem args_right(ps: List<ℕ>, h: args_fit(ps)): (nth_place(ps)(0) = 4) × (j: ℕ) → Spared(nth_place(ps)(Succ(j))) {
+        match ps {
+            [] => impossible_ft(h),
+            [_, ..more] => {
                 let two := both_true(_, _, h);
                 (same_sound(_, _, two.fst), spared_all(more, two.snd))
             }
         }
     }
 
-    theorem enters_right(v: Convention, h: enters_ok(v) = true): Enters(v) {
+    theorem enters_right(v: Convention, h: enters_ok(v)): Enters(v) {
         let a := both_true(_, _, h);
         let b := both_true(_, _, a.snd);
         let args := args_right(v.args, b.fst);
@@ -138,17 +138,17 @@ namespace Native {
     }
 
     // Nothing but the first buffer.
-    fn all_first(xs: List<Nat>) → Bool {
+    fn all_first(xs: List<ℕ>) → Bool {
         match xs {
-            Nil => true,
-            Cons(x, _) with (rest) => and_then(same(x, first_own), rest)
+            [] => true,
+            [x, .._] with (rest) => and_then(same(x, first_own), rest)
         }
     }
 
-    theorem first_only(xs: List<Nat>, h: all_first(xs) = true): (a: Nat) → within(a, xs) = true → a = first_own {
-        match xs generalizing (h) {
-            Nil => λ _ no => impossible_ft(no),
-            Cons(x, _) with (ih) => {
+    theorem first_only(xs: List<ℕ>, h: all_first(xs)): (a: ℕ) → within(a, xs) → a = first_own {
+        match xs {
+            [] => λ _ no => impossible_ft(no),
+            [x, .._] with (ih) => {
                 let two := both_true(_, _, h);
                 λ a in_ => match bool_dec(same(x, a)) {
                     Inl(yes) => Eq::trans(same_sound(_, _, yes), same_sound(_, _, two.fst)),
@@ -158,58 +158,58 @@ namespace Native {
         }
     }
 
-    fn one_way_ok(us: List<Ty>, o: Option<Homes()>) → Bool {
+    fn one_way_ok(us: List<Ty>, o: Option<Homes>) → Bool {
         match o {
             None => true,
-            Some(homes) => either(Bool::not(has_words(us)), all_first((nth_maybe(homes)(0)).near))
+            Some(homes) => either(has_words(us).not(), all_first((nth_maybe(homes)(0)).near))
         }
     }
 
-    fn ways_ok(ways: Ways()) → (Nat → Option<Homes()>) → Bool {
+    fn ways_ok(ways: Ways) → (ℕ → Option<Homes>) → Bool {
         match ways {
-            Nil => λ _ => true,
-            Cons(us, _) with (rest) => λ told => and_then(one_way_ok(us, told(0)), rest(λ l => told(Succ(l))))
+            [] => λ _ => true,
+            [us, .._] with (rest) => λ told => and_then(one_way_ok(us, told(0)), rest(λ l => told(Succ(l))))
         }
     }
 
-    theorem one_way_right(us: List<Ty>, o: Option<Homes()>, homes: Homes(), is_: o = Some(homes), h: one_way_ok(us, o) = true, on: has_words(us) = true): all_first((nth_maybe(homes)(0)).near) = true {
-        have here: either(Bool::not(has_words(us)), all_first((nth_maybe(homes)(0)).near)) = true := eq_subst_r(λ(o: Option<Homes()>) => one_way_ok(us, o) = true, is_, h);
-        eq_subst_r(λ(b: Bool) => either(Bool::not(b), all_first((nth_maybe(homes)(0)).near)) = true, on, here)
+    theorem one_way_right(us: List<Ty>, o: Option<Homes>, homes: Homes, is_: o = Some(homes), h: one_way_ok(us, o), on: has_words(us)): all_first((nth_maybe(homes)(0)).near) {
+        have here: either(! has_words(us), all_first((nth_maybe(homes)(0)).near)) := eq_subst_r(λ(o: Option<Homes>) => one_way_ok(us, o), is_, h);
+        eq_subst_r(λ(b: Bool) => either(b.not(), all_first((nth_maybe(homes)(0)).near)), on, here)
     }
 
-    theorem ways_right(ways: Ways()): (told: Nat → Option<Homes()>) → ways_ok(ways)(told) = true → (l: Nat) → (homes: Homes()) → has_words(nth_way(ways)(l)) = true → told(l) = Some(homes) → all_first((nth_maybe(homes)(0)).near) = true {
+    theorem ways_right(ways: Ways): (told: ℕ → Option<Homes>) → ways_ok(ways)(told) = true → (l: ℕ) → (homes: Homes) → has_words(nth_way(ways)(l)) → told(l) = Some(homes) → all_first((nth_maybe(homes)(0)).near) {
         match ways {
-            Nil => λ _ _ _ _ no _ => impossible_ft(no),
-            Cons(us, _) with (ih) => λ told h l homes on is_ => {
+            [] => λ _ _ _ _ no _ => impossible_ft(no),
+            [us, .._] with (ih) => λ told h l homes on is_ => {
                 let two := both_true(_, _, h);
-                match l generalizing (on, is_) {
-                    Zero => one_way_right(us, told(0), homes, is_, two.fst, on),
-                    Succ(l) => ih(λ l => told(Succ(l)), two.snd, l, homes, on, is_)
+                match l {
+                    0 => one_way_right(us, told(0), homes, is_, two.fst, on),
+                    l + 1 => ih(λ l => told(Succ(l)), two.snd, l, homes, on, is_)
                 }
             }
         }
     }
 
-    fn nothing_in(xs: List<Nat>) → Bool {
+    fn nothing_in(xs: List<ℕ>) → Bool {
         match xs {
-            Nil => true,
-            Cons(_, _) => false
+            [] => true,
+            [_, .._] => false
         }
     }
 
-    fn told_ok(e: Entrance, told: Summary) → Bool { and_then(all_first(told.wrote), and_then(either(Entrance::changes(e), nothing_in(told.wrote)), ways_ok(e.ways)(told.back))) }
+    fn told_ok(e: Entrance, told: Summary) → Bool { and_then(all_first(told.wrote), and_then(either(e.changes(), nothing_in(told.wrote)), ways_ok(e.ways)(told.back))) }
 
-    theorem some_there(xs: List<Nat>, i: Nat, in_: within(i, xs) = true, none: nothing_in(xs) = true): Empty {
-        match xs generalizing (in_, none) {
-            Nil => impossible_ft(in_),
-            Cons(_, _) => impossible_ft(none)
+    theorem some_there(xs: List<ℕ>, i: ℕ, in_: within(i, xs), none: nothing_in(xs)): Empty {
+        match xs {
+            [] => impossible_ft(in_),
+            [_, .._] => impossible_ft(none)
         }
     }
 
-    theorem told_right(e: Entrance, told: Summary, h: told_ok(e, told) = true): Told_right(e, told) {
+    theorem told_right(e: Entrance, told: Summary, h: told_ok(e, told)): Told_right(e, told) {
         let a := both_true(_, _, h);
         let b := both_true(_, _, a.snd);
-        Told_right::mk(λ i on => first_only(told.wrote, a.fst)(i, on), λ i on => match bool_dec(Entrance::changes(e)) {
+        Told_right::mk(λ i on => first_only(told.wrote, a.fst)(i, on), λ i on => match bool_dec(e.changes()) {
             Inl(yes) => yes,
             Inr(no) => false_elim(some_there(told.wrote, i, on, map_eq(λ(b: Bool) => either(b, nothing_in(told.wrote)), _, _, no).symm.trans(b.fst)))
         }, λ l homes on is_ a' in_ => first_only((nth_maybe(homes)(0)).near, ways_right(e.ways)(told.back, b.snd, l, homes, on, is_))(a', in_))
@@ -225,23 +225,23 @@ namespace Native {
 
     fn same_entrance(a, b: Entrance) → Bool { and_then(same(a.name, b.name), and_then(both_same(same_all(same_ty, a.rest)(b.rest)), both_same(same_all(same_all(same_ty), a.ways)(b.ways)))) }
 
-    theorem same_from<A>({ a, b: A }, o: Option<a = b>, h: both_same(o) = true): a = b {
-        match o generalizing (h) {
+    theorem same_from<A>({ a, b: A }, o: Option<a = b>, h: both_same(o)): a = b {
+        match o {
             None => impossible_ft(h),
             Some(e) => e
         }
     }
 
-    theorem same_entrance_is(a, b: Entrance, h: same_entrance(a, b) = true): a = b {
+    theorem same_entrance_is(a, b: Entrance, h: same_entrance(a, b)): a = b {
         let x := both_true(_, _, h);
         let y := both_true(_, _, x.snd);
-        cong_args(λ(n: Nat)(us: Pair<List<Ty>, Ways()>) => Entrance::mk(n, us.fst, us.snd), same_sound(_, _, x.fst), cong_args(λ(r: List<Ty>)(w: Ways()) => (r, w), same_from(_, y.fst), same_from(_, y.snd)))
+        cong_args(λ(n: ℕ)(us: List<Ty> × Ways) => Entrance::mk(n, us.fst, us.snd), same_sound(_, _, x.fst), cong_args(λ(r: List<Ty>)(w: Ways) => (r, w), same_from(_, y.fst), same_from(_, y.snd)))
     }
 
     fn has_entrance(e: Entrance, es: List<Entrance>) → Bool {
         match es {
-            Nil => false,
-            Cons(x, _) with (rest) => either(same_entrance(x, e), rest)
+            [] => false,
+            [x, .._] with (rest) => either(same_entrance(x, e), rest)
         }
     }
 
@@ -249,34 +249,34 @@ namespace Native {
     fn more_entrances(o: Option<Entrance>, rest: List<Entrance>) → List<Entrance> {
         match o {
             None => rest,
-            Some(e) => way(has_entrance(e, rest), rest, Cons(e, rest))
+            Some(e) => way(has_entrance(e, rest), rest, [e, ..rest])
         }
     }
 
     fn entrances_of(fs: List<Routine>) → List<Entrance> {
         match fs {
-            Nil => Nil,
-            Cons(f, _) with (rest) => more_entrances(entrance_of(f), rest)
+            [] => [],
+            [f, .._] with (rest) => more_entrances(entrance_of(f), rest)
         }
     }
 
     // How long the code of each one is.
-    fn entrance_size → Nat { 19 }
+    fn entrance_size → ℕ { 19 }
 
-    fn entrance_start(es: List<Entrance>) → Nat → Entrance → Nat {
+    fn entrance_start(es: List<Entrance>) → ℕ → Entrance → ℕ {
         match es {
-            Nil => λ at_ _ => at_,
-            Cons(x, _) with (rest) => λ at_ e => way(same_entrance(x, e), at_, rest(at_ + entrance_size, e))
+            [] => λ at_ _ => at_,
+            [x, .._] with (rest) => λ at_ e => way(same_entrance(x, e), at_, rest(at_ + entrance_size, e))
         }
     }
 
     // The jump is the last 5 bytes.
-    fn jump_from(at_: Nat, to: Nat) → Bits(64) { from_to(at_ + 14, 5, to) }
+    fn jump_from(at_: ℕ, to: ℕ) → Bits(64) { from_to(at_ + 14, 5, to) }
 
-    fn entrances_code(to: Routine → Nat, es: List<Entrance>) → Nat → List<AsmLine> {
+    fn entrances_code(to: Routine → ℕ, es: List<Entrance>) → ℕ → List<AsmLine> {
         match es {
-            Nil => λ _ => Nil,
-            Cons(e, _) with (rest) => λ at_ => entrance_lines(jump_from(at_, to(Entrance::inside(e)))) ++ rest(at_ + entrance_size)
+            [] => λ _ => [],
+            [e, .._] with (rest) => λ at_ => entrance_lines(jump_from(at_, to(e.inside()))) ++ rest(at_ + entrance_size)
         }
     }
 
@@ -285,56 +285,56 @@ namespace Native {
     theorem entrance_parts(la: Linear, by_: Bits(64)): past_lines(la, entrance_lines(by_)) = after_bytes(after_bytes(la, 14), 5) { past_size(la, entrance_lines(by_)).trans(after_two(la, 14, 5).symm) }
 
     // Where it is, it jumps to the routine.
-    theorem entrance_goes(base: Linear, at_, to: Nat): BitVec::add(past_lines(after_bytes(base, at_), entrance_lines(jump_from(at_, to))), jump_from(at_, to)) = after_bytes(base, to) { map_eq(λ(a: Linear) => BitVec::add(a, jump_from(at_, to)), _, _, entrance_parts(_, _).trans(map_eq(λ(a: Linear) => after_bytes(a, 5), _, _, after_two(base, at_, 14)))).trans(jump_there(base, at_ + 14, 5, to)) }
+    theorem entrance_goes(base: Linear, at_, to: ℕ): past_lines(after_bytes(base, at_), entrance_lines(jump_from(at_, to))).add(jump_from(at_, to)) = after_bytes(base, to) { map_eq(λ(a: Linear) => a.add(jump_from(at_, to)), _, _, entrance_parts(_, _).trans(map_eq(λ(a: Linear) => after_bytes(a, 5), _, _, after_two(base, at_, 14)))).trans(jump_there(base, at_ + 14, 5, to)) }
 
     // The code of one of them is where the layout says.
-    theorem entrance_found(own: Rights, base: Linear, to: Routine → Nat, es: List<Entrance>, e: Entrance, in_: has_entrance(e, es) = true): (at_: Nat) → Lines(own, after_bytes(base, at_), entrances_code(to, es)(at_)) → Lines(own, after_bytes(base, entrance_start(es)(at_, e)), entrance_lines(jump_from(entrance_start(es)(at_, e), to(Entrance::inside(e))))) {
-        match es generalizing (in_) {
-            Nil => impossible_ft(in_),
-            Cons(x, es) with (ih) => λ at_ h => {
-                let mine := entrance_lines(jump_from(at_, to(Entrance::inside(x))));
+    theorem entrance_found(own: Rights, base: Linear, to: Routine → ℕ, es: List<Entrance>, e: Entrance, in_: has_entrance(e, es)): (at_: ℕ) → Lines(own, after_bytes(base, at_), entrances_code(to, es)(at_)) → Lines(own, after_bytes(base, entrance_start(es)(at_, e)), entrance_lines(jump_from(entrance_start(es)(at_, e), to(e.inside())))) {
+        match es {
+            [] => impossible_ft(in_),
+            [x, ..es] with (ih) => λ at_ h => {
+                let mine := entrance_lines(jump_from(at_, to(x.inside())));
                 let two := lines_append(own, _, mine, entrances_code(to, es)(at_ + entrance_size), h);
                 match bool_dec(same_entrance(x, e)) {
-                    Inl(yes) => eq_subst_l(λ(b: Bool) => Lines(own, after_bytes(base, way(b, at_, entrance_start(es)(at_ + entrance_size, e))), entrance_lines(jump_from(way(b, at_, entrance_start(es)(at_ + entrance_size, e)), to(Entrance::inside(e))))), yes, eq_subst_r(λ(e: Entrance) => Lines(own, after_bytes(base, at_), entrance_lines(jump_from(at_, to(Entrance::inside(e))))), same_entrance_is(x, e, yes), two.fst)),
-                    Inr(no) => eq_subst_l(λ(b: Bool) => Lines(own, after_bytes(base, way(b, at_, entrance_start(es)(at_ + entrance_size, e))), entrance_lines(jump_from(way(b, at_, entrance_start(es)(at_ + entrance_size, e)), to(Entrance::inside(e))))), no, ih(map_eq(λ(b: Bool) => either(b, has_entrance(e, es)), _, _, no).symm.trans(in_))(at_ + entrance_size, eq_subst_r(λ(a: Linear) => Lines(own, a, entrances_code(to, es)(at_ + entrance_size)), after_two(base, at_, entrance_size), two.snd)))
+                    Inl(yes) => eq_subst_l(λ(b: Bool) => Lines(own, after_bytes(base, way(b, at_, entrance_start(es)(at_ + entrance_size, e))), entrance_lines(jump_from(way(b, at_, entrance_start(es)(at_ + entrance_size, e)), to(e.inside())))), yes, eq_subst_r(λ(e: Entrance) => Lines(own, after_bytes(base, at_), entrance_lines(jump_from(at_, to(e.inside())))), same_entrance_is(x, e, yes), two.fst)),
+                    Inr(no) => eq_subst_l(λ(b: Bool) => Lines(own, after_bytes(base, way(b, at_, entrance_start(es)(at_ + entrance_size, e))), entrance_lines(jump_from(way(b, at_, entrance_start(es)(at_ + entrance_size, e)), to(e.inside())))), no, ih(map_eq(λ(b: Bool) => either(b, has_entrance(e, es)), _, _, no).symm.trans(in_))(at_ + entrance_size, eq_subst_r(λ(a: Linear) => Lines(own, a, entrances_code(to, es)(at_ + entrance_size)), after_two(base, at_, entrance_size), two.snd)))
                 }
             }
         }
     }
 
-    theorem some_same_<A>({ a: A }, { o: Option<a = a> }, h: o = Some(Refl())): both_same(o) = true { map_eq(λ(o: Option<a = a>) => both_same(o), _, _, h) }
+    theorem some_same_<A>({ a: A }, { o: Option<a = a> }, h: o = Some(Refl())): both_same(o) { map_eq(λ(o: Option<a = a>) => both_same(o), _, _, h) }
 
-    theorem same_entrance_self(e: Entrance): same_entrance(e, e) = true { both_hold(_, _, same_self(e.name), both_hold(_, _, some_same_(same_all_self(same_ty, same_ty_self, e.rest)), some_same_(same_all_self(same_all(same_ty), same_all_self(same_ty, same_ty_self), e.ways)))) }
+    theorem same_entrance_self(e: Entrance): same_entrance(e, e) { both_hold(_, _, same_self(e.name), both_hold(_, _, some_same_(same_all_self(same_ty, same_ty_self, e.rest)), some_same_(same_all_self(same_all(same_ty), same_all_self(same_ty, same_ty_self), e.ways)))) }
 
-    theorem either_first_(a, b: Bool, h: a = true): either(a, b) = true { eq_subst_l(λ(a: Bool) => either(a, b) = true, h, Refl()) }
+    theorem either_first_(a, b: Bool, h: a = true): either(a, b) { eq_subst_l(λ(a: Bool) => either(a, b), h, Refl()) }
 
-    theorem either_last_(a, b: Bool, h: b = true): either(a, b) = true {
+    theorem either_last_(a, b: Bool, h: b = true): either(a, b) {
         match a {
             true => Refl(),
             false => h
         }
     }
 
-    theorem still_among(e, x: Entrance, es: List<Entrance>, h: has_entrance(e, es) = true): has_entrance(e, way(has_entrance(x, es), es, Cons(x, es))) = true {
+    theorem still_among(e, x: Entrance, es: List<Entrance>, h: has_entrance(e, es)): has_entrance(e, way(has_entrance(x, es), es, [x, ..es])) {
         match has_entrance(x, es) {
             true => h,
             false => either_last_(_, _, h)
         }
     }
 
-    theorem now_among(e: Entrance, es: List<Entrance>): has_entrance(e, way(has_entrance(e, es), es, Cons(e, es))) = true {
+    theorem now_among(e: Entrance, es: List<Entrance>): has_entrance(e, way(has_entrance(e, es), es, [e, ..es])) {
         match bool_dec(has_entrance(e, es)) {
-            Inl(yes) => eq_subst_l(λ(b: Bool) => has_entrance(e, way(b, es, Cons(e, es))) = true, yes, yes),
-            Inr(no) => eq_subst_l(λ(b: Bool) => has_entrance(e, way(b, es, Cons(e, es))) = true, no, either_first_(_, _, same_entrance_self(e)))
+            Inl(yes) => eq_subst_l(λ(b: Bool) => has_entrance(e, way(b, es, [e, ..es])), yes, yes),
+            Inr(no) => eq_subst_l(λ(b: Bool) => has_entrance(e, way(b, es, [e, ..es])), no, either_first_(_, _, same_entrance_self(e)))
         }
     }
 
     // The entrance of each routine that is called is there.
-    theorem called_among(f: Routine, fs: List<Routine>, h: Member(f, fs), e: Entrance, is_: entrance_of(f) = Some(e)): has_entrance(e, entrances_of(fs)) = true {
+    theorem called_among(f: Routine, fs: List<Routine>, h: Member(f, fs), e: Entrance, is_: entrance_of(f) = Some(e)): has_entrance(e, entrances_of(fs)) {
         match h {
-            Member::head(fs) => eq_subst_l(λ(o: Option<Entrance>) => has_entrance(e, more_entrances(o, entrances_of(fs))) = true, is_, now_among(e, entrances_of(fs))),
+            Member::head(fs) => eq_subst_l(λ(o: Option<Entrance>) => has_entrance(e, more_entrances(o, entrances_of(fs))), is_, now_among(e, entrances_of(fs))),
             Member::tail(g, fs, _) with (ih) => {
-                have more: (o: Option<Entrance>) → has_entrance(e, more_entrances(o, entrances_of(fs))) = true := λ o => match o {
+                have more: (o: Option<Entrance>) → has_entrance(e, more_entrances(o, entrances_of(fs))) := λ o => match o {
                     None => ih,
                     Some(x) => still_among(e, x, _, ih)
                 };
@@ -343,41 +343,41 @@ namespace Native {
         }
     }
 
-    theorem encoded_entrances(to: Routine → Nat, es: List<Entrance>): (at_: Nat) → From_encoder(entrances_code(to, es)(at_)) {
+    theorem encoded_entrances(to: Routine → ℕ, es: List<Entrance>): (at_: ℕ) → From_encoder(entrances_code(to, es)(at_)) {
         match es {
-            Nil => λ _ => (),
-            Cons(_, _) with (ih) => λ at_ => encoded_both(_, _, encoded_both(_, _, encoded_lines(entrance_code), (Inl(Refl()), ())), ih(_))
+            [] => λ _ => (),
+            [_, .._] with (ih) => λ at_ => encoded_both(_, _, encoded_both(_, _, encoded_lines(entrance_code), (Inl(Refl()), ())), ih(_))
         }
     }
 
-    theorem as_many_ways(ways: Ways()): many_ways(ways_out(ways)) = many_ways(ways) {
+    theorem as_many_ways(ways: Ways): many_ways(ways_out(ways)) = many_ways(ways) {
         match ways {
-            Nil => Refl(),
-            Cons(_, rest) => match rest {
-                Nil => Refl(),
-                Cons(_, _) => Refl()
+            [] => Refl(),
+            [_, ..rest] => match rest {
+                [] => Refl(),
+                [_, .._] => Refl()
             }
         }
     }
 
     // # Words
-    theorem more_words(n, k: Nat): n <= n + k { by omega }
+    theorem more_words(n, k: ℕ): n <= n + k { by omega }
 
     // # Words
-    theorem none_or_more(n, k: Nat): n + 0 <= n + k { by omega }
+    theorem none_or_more(n, k: ℕ): n + 0 <= n + k { by omega }
 
-    theorem count_goes_up(us: List<Ty>): (n: Nat) → n <= after_params(us)(n) {
+    theorem count_goes_up(us: List<Ty>): (n: ℕ) → n <= after_params(us)(n) {
         match us {
-            Nil => λ n => le_refl(n),
-            Cons(u, _) with (ih) => λ n => le_trans(_, _, _, more_words(n, words_in(u)), ih(n + words_in(u)))
+            [] => λ n => le_refl(n),
+            [u, .._] with (ih) => λ n => le_trans(_, _, _, more_words(n, words_in(u)), ih(n + words_in(u)))
         }
     }
 
     // The memory takes no words, so an entrance has no more results.
-    theorem fewer_out(us: List<Ty>): (n: Nat) → after_params(way_out(us))(n) <= after_params(us)(n) {
+    theorem fewer_out(us: List<Ty>): (n: ℕ) → after_params(way_out(us))(n) <= after_params(us)(n) {
         match us {
-            Nil => λ n => le_refl(n),
-            Cons(u, us) with (ih) => match u {
+            [] => λ n => le_refl(n),
+            [u, ..us] with (ih) => match u {
                 buffer(_) => λ n => le_trans(_, _, _, none_or_more(n, 2), count_goes_up(us)(n + 2)),
                 word(w) => λ n => ih(n + 1),
                 bit => λ n => ih(n + 1),
@@ -388,47 +388,47 @@ namespace Native {
         }
     }
 
-    theorem below_that(b, a: Nat, h: Succ(b) <= a): b <= a { by omega }
+    theorem below_that(b, a: ℕ, h: Succ(b) <= a): b <= a { by omega }
 
-    theorem not_above(b, a: Nat, h: leb(Succ(b), a) = false): a <= b {
+    theorem not_above(b, a: ℕ, h: leb(Succ(b), a) = false): a <= b {
         match lt_or_ge(b, a) {
             Inl(lower) => impossible_tf(Eq::trans(leb_true(_, _, lower), h)),
             Inr(upper) => upper
         }
     }
 
-    theorem larger_first(a, b: Nat): a <= larger_of(a, b) {
+    theorem larger_first(a, b: ℕ): a <= larger_of(a, b) {
         match on: leb(Succ(b), a) {
             true => eq_subst_l(λ(t: Bool) => a <= way(t, a, b), on, le_refl(a)),
             false => eq_subst_l(λ(t: Bool) => a <= way(t, a, b), on, not_above(b, a, on))
         }
     }
 
-    theorem larger_second(a, b: Nat): b <= larger_of(a, b) {
+    theorem larger_second(a, b: ℕ): b <= larger_of(a, b) {
         match on: leb(Succ(b), a) {
             true => eq_subst_l(λ(t: Bool) => b <= way(t, a, b), on, below_that(b, a, le_of_leb(_, _, on))),
             false => eq_subst_l(λ(t: Bool) => b <= way(t, a, b), on, le_refl(b))
         }
     }
 
-    theorem larger_least(a, b, m: Nat, h: a <= m, g: b <= m): larger_of(a, b) <= m {
+    theorem larger_least(a, b, m: ℕ, h: a <= m, g: b <= m): larger_of(a, b) <= m {
         match leb(Succ(b), a) {
             true => h,
             false => g
         }
     }
 
-    theorem larger_both(a, b, c, d: Nat, h: a <= c, g: b <= d): larger_of(b, a) <= larger_of(d, c) {
+    theorem larger_both(a, b, c, d: ℕ, h: a <= c, g: b <= d): larger_of(b, a) <= larger_of(d, c) {
         match bool_dec(leb(Succ(a), b)) {
             Inl(_) => larger_least(_, _, _, le_trans(_, _, _, g, larger_first(d, c)), le_trans(_, _, _, h, larger_second(d, c))),
             Inr(_) => larger_least(_, _, _, le_trans(_, _, _, g, larger_first(d, c)), le_trans(_, _, _, h, larger_second(d, c)))
         }
     }
 
-    theorem most_out(ways: Ways()): most_words(ways_out(ways)) <= most_words(ways) {
+    theorem most_out(ways: Ways): most_words(ways_out(ways)) <= most_words(ways) {
         match ways {
-            Nil => le_refl(0),
-            Cons(us, _) with (ih) => larger_both(_, _, _, _, ih, fewer_out(us)(0))
+            [] => le_refl(0),
+            [us, .._] with (ih) => larger_both(_, _, _, _, ih, fewer_out(us)(0))
         }
     }
 }

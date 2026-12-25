@@ -31,7 +31,7 @@ namespace Dr6 {
     // Most unused bits read as one.
     fn toBits(d: Dr6) → Bits(64) { bv(0xFFFE07F0, 64) | Bits::zext(64, d.hits) | Bits::ofFlags(64, [(11, d.noBusLock), (13, d.bd), (14, d.bs), (15, d.bt), (16, d.noTransaction)]) }
 
-    fn ofBits(x: Bits(64)) → Dr6 { Dr6(hits = Bits::slice(x, 0, 4), noBusLock = Bits::bit(x, 11), bd = Bits::bit(x, 13), bs = Bits::bit(x, 14), bt = Bits::bit(x, 15), noTransaction = Bits::bit(x, 16)) }
+    fn ofBits(x: Bits(64)) → Dr6 { Dr6(hits = x.slice(0, 4), noBusLock = x.bit(11), bd = x.bit(13), bs = x.bit(14), bt = x.bit(15), noTransaction = x.bit(16)) }
 }
 
 record Dr7 {
@@ -49,14 +49,14 @@ record Dr7 {
 
 namespace Dr7 {
     fn toBits(d: Dr7) → Bits(64) {
-        let middle = Bits::ofFlags(6, [(0, true), (1, d.rtm), (3, d.gd)]);
-        Bits::zext(64, BitVec::append(BitVec::append(BitVec::append(d.conditions, middle), d.exact), d.enables))
+        let middle := Bits::ofFlags(6, [(0, true), (1, d.rtm), (3, d.gd)]);
+        Bits::zext(64, d.conditions.append(middle).append(d.exact).append(d.enables))
     }
 
-    fn ofBits(x: Bits(64)) → Dr7 { Dr7(enables = Bits::slice(x, 0, 8), exact = Bits::slice(x, 8, 2), rtm = Bits::bit(x, 11), gd = Bits::bit(x, 13), conditions = Bits::slice(x, 16, 16)) }
+    fn ofBits(x: Bits(64)) → Dr7 { Dr7(enables = x.slice(0, 8), exact = x.slice(8, 2), rtm = x.bit(11), gd = x.bit(13), conditions = x.slice(16, 16)) }
 
     // The low bit of each pair holds for one task. Clear it in the first `pairs`.
-    fn clearLocal(d: Dr7, pairs: Nat) → Dr7 { ofBits(toBits(d) & (BitVec::complement(Bits::ofFlags(64, List::map(|x| (2 * x, true), List::range(pairs)))))) }
+    fn clearLocal(d: Dr7, pairs: ℕ) → Dr7 { ofBits(d.toBits() & (Bits::ofFlags(64, List::map(λ x => (2 * x, true), List::range(pairs))).complement())) }
 }
 
 inductive BreakpointKind {
@@ -67,7 +67,7 @@ inductive BreakpointKind {
 }
 
 namespace BreakpointKind {
-    fn position(x: BreakpointKind) → Nat {
+    fn position(x: BreakpointKind) → ℕ {
         match x {
             off => 0,
             code => 1,
@@ -78,21 +78,21 @@ namespace BreakpointKind {
 }
 
 instance DecidableEq<BreakpointKind> {
-    beq := |a, b| beq(BreakpointKind::position(a), BreakpointKind::position(b))
+    beq := λ a b => beq(a.position(), b.position())
 }
 
 namespace Dr7 {
-    fn kind(d: Dr7, i: Nat) → BreakpointKind {
-        let condition = Bits::lane(d.conditions, 4, i);
-        if beq(Bits::lane(d.enables, 2, i), bv(0, 2)) { BreakpointKind::off } else if Bits::bit(condition, 0) { BreakpointKind::memory } else if Bits::bit(condition, 1) { BreakpointKind::port } else { BreakpointKind::code }
+    fn kind(d: Dr7, i: ℕ) → BreakpointKind {
+        let condition := d.conditions.lane(4, i);
+        if beq(d.enables.lane(2, i), bv(0, 2)) { BreakpointKind::off } else if condition.bit(0) { BreakpointKind::memory } else if condition.bit(1) { BreakpointKind::port } else { BreakpointKind::code }
     }
 
-    fn enabled(d: Dr7) → Bits(4) { Bits::ofFlags(4, List::map(|i| (i, bne(kind(d, i), BreakpointKind::off)), List::range(4))) }
+    fn enabled(d: Dr7) → Bits(4) { Bits::ofFlags(4, List::map(λ i => (i, bne(d.kind(i), BreakpointKind::off)), List::range(4))) }
 
     // The watched bytes, by the two length bits.
-    fn length(d: Dr7, i: Nat) → Nat { List::getD([1, 2, 8, 4], Bits::field(d.conditions, (4 * i) + 2, 2), 1) }
+    fn length(d: Dr7, i: ℕ) → ℕ { [1, 2, 8, 4].getD(d.conditions.field((4 * i) + 2, 2), 1) }
 
-    fn watchesReads(d: Dr7, i: Nat) → Bool { Bits::bit(d.conditions, (4 * i) + 1) }
+    fn watchesReads(d: Dr7, i: ℕ) → Bool { d.conditions.bit((4 * i) + 1) }
 }
 
 // Whether a trap for memory or port breakpoints is due.
@@ -142,9 +142,9 @@ record DebugCtl {
 }
 
 namespace DebugCtl {
-    fn toBits(c: DebugCtl) → Bits(64) { BitVec::append(c.stored, Bits::ofFlags(3, [(0, c.lbr), (1, c.btf), (2, c.bld)])) }
+    fn toBits(c: DebugCtl) → Bits(64) { c.stored.append(Bits::ofFlags(3, [(0, c.lbr), (1, c.btf), (2, c.bld)])) }
 
-    fn ofBits(x: Bits(64)) → DebugCtl { DebugCtl(lbr = Bits::bit(x, 0), btf = Bits::bit(x, 1), bld = Bits::bit(x, 2), stored = Bits::slice(x, 3, 61)) }
+    fn ofBits(x: Bits(64)) → DebugCtl { DebugCtl(lbr = x.bit(0), btf = x.bit(1), bld = x.bit(2), stored = x.slice(3, 61)) }
 
     fn afterDebugException(c: DebugCtl) → DebugCtl { c with { lbr = false, btf = false } }
 }
@@ -161,5 +161,5 @@ record Debug {
 namespace Debug {
     fn initial → Debug { Debug(address = Table::const_(bv(0, 64)), dr7 = Dr7::ofBits(bv(0, 64)), mask = Table::const_(bv(0, 32)), debugCtl = DebugCtl::ofBits(bv(0, 64)), dr6 = Dr6::ofBits(bv(0, 64)) with { noBusLock = true, noTransaction = true }) }
 
-    fn watching(d: Debug, w: BreakpointKind) → List<Nat> { List::filter(|i| beq(Dr7::kind(d.dr7, i), w), List::range(4)) }
+    fn watching(d: Debug, w: BreakpointKind) → List<ℕ> { List::filter(λ i => beq(d.dr7.kind(i), w), List::range(4)) }
 }

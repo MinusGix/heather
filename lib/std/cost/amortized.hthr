@@ -35,38 +35,38 @@ import std::data::list::list;
 import std::num;
 
 namespace OrderedRing<K: OrderedRing> {
-    theorem amortized(n: ℕ, { cost, price, φ: ℕ → K }, each: ∀ i: ℕ, i < n → cost(i) + φ(Succ(i)) <= price(i) + φ(i)): (∑ i < n, cost(i)) + φ(n) <= (∑ i < n, price(i)) + φ(0) {
-        match n generalizing (each) {
+    theorem amortized(n: ℕ, { cost, price, φ: ℕ → K }, each: ∀ i < n, cost(i) + φ(Succ(i)) <= price(i) + φ(i)): (∑ i < n, cost(i)) + φ(n) <= (∑ i < n, price(i)) + φ(0) {
+        match n {
             0 => by linarith,
             m + 1 with (ih) => by linarith(ih(λ i h => each(i, by omega)), each(m, by omega)),
         }
     }
 
     // For what has a potential that never goes below its start.
-    theorem amortized_le(n: ℕ, { cost, price, φ: ℕ → K }, each: ∀ i: ℕ, i < n → cost(i) + φ(Succ(i)) <= price(i) + φ(i), saved: φ(0) <= φ(n)): ∑ i < n, cost(i) <= ∑ i < n, price(i) {
+    theorem amortized_le(n: ℕ, { cost, price, φ: ℕ → K }, each: ∀ i < n, cost(i) + φ(Succ(i)) <= price(i) + φ(i), saved: φ(0) <= φ(n)): ∑ i < n, cost(i) <= ∑ i < n, price(i) {
         by linarith(amortized(n, each), saved)
     }
 }
 
 // `for x in xs`, where a round in state `s` costs `price(s)`, and pays `most` out of what is `saved`.
 theorem Loop::each_amortized<X, S>(
-    { body: X → S → S }, l: Loop<Pair<List<X>, S>, S>, same: l = Loop::each(body), price, saved: S → ℕ, most: ℕ,
+    { body: X → S → S }, l: Loop<List<X> × S, S>, same: l = Loop::each(body), price, saved: S → ℕ, most: ℕ,
     each: ∀ x: X, ∀ s: S, price(s) + saved(body(x, s)) <= saved(s) + most,
     xs: List<X>, s: S
-): Loop::work(l, λ now => price(now.snd), (xs, s)) + saved(Loop::run(l, (xs, s))) <= saved(s) + xs.len() * most
+): l.work(λ now => price(now.snd), (xs, s)) + saved(l.run((xs, s))) <= saved(s) + xs.len() * most
 {
     let all := saved(s) + xs.len() * most;
-    let watch := λ(now: Pair<List<X>, S>) => λ(spent: ℕ) => spent + price(now.snd);
+    let watch := λ(now: List<X> × S) => λ(spent: ℕ) => spent + price(now.snd);
     rw(same);
     let kept := Loop::watched_rule(
         Loop::each(body), watch, λ now spent => spent + saved(now.snd) + now.fst.len() * most <= all, λ end spent => spent + saved(end) <= all,
         λ now spent so_far => match now {
             (rest, s) => match rest {
-                Nil => {
+                [] => {
                     have before: spent + saved(s) + 0 * most <= all := so_far;
                     (by omega: spent + saved(s) <= all)
                 },
-                Cons(x, more) => {
+                [x, ..more] => {
                     have paid := each(x, s);
                     have before: spent + saved(s) + Succ(more.len()) * most <= all := so_far;
                     have one_more: Succ(more.len()) * most = most + more.len() * most := by ring;

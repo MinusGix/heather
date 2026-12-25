@@ -9,133 +9,133 @@ import x86::Proofs::Equality;
 import x86::Proofs::Laws;
 import x86::Proofs::Native;
 
-fn Digits → Sort { List<Pair<Nat, Nat>> }
+fn Digits → Sort { List<ℕ × ℕ> }
 
 // Numbers put together from fields: each one has a number of values and a value. The lowest comes first.
 namespace Digits {
-    fn pack(ds: Digits) → Nat {
+    fn pack(ds: Digits) → ℕ {
         match ds {
-            Nil => 0,
-            Cons(d, ds) => d.snd + d.fst * pack(ds)
+            [] => 0,
+            [d, ..ds] => d.snd + d.fst * pack(ds)
         }
     }
 
     fn Fit(ds: Digits) → Sort {
         match ds {
-            Nil => Unit,
-            Cons(d, ds) => Pair<d.snd < d.fst, Fit(ds)>
+            [] => Unit,
+            [d, ..ds] => (d.snd < d.fst) × Fit(ds)
         }
     }
 
-    fn values(ds: Digits, i: Nat) → Nat {
+    fn values(ds: Digits, i: ℕ) → ℕ {
         match (ds, i) {
-            (Nil, _) => 1,
-            (Cons(d, _), Zero) => d.fst,
-            (Cons(_, ds), Succ(i)) => values(ds, i)
+            ([], _) => 1,
+            ([d, .._], 0) => d.fst,
+            ([_, ..ds], i + 1) => values(ds, i)
         }
     }
 
-    fn at(ds: Digits, i: Nat) → Nat {
+    fn at(ds: Digits, i: ℕ) → ℕ {
         match (ds, i) {
-            (Nil, _) => 0,
-            (Cons(d, _), Zero) => d.snd,
-            (Cons(_, ds), Succ(i)) => at(ds, i)
+            ([], _) => 0,
+            ([d, .._], 0) => d.snd,
+            ([_, ..ds], i + 1) => at(ds, i)
         }
     }
 
     // What a one in field `i` is worth.
-    fn unit(ds: Digits, i: Nat) → Nat {
+    fn unit(ds: Digits, i: ℕ) → ℕ {
         match (ds, i) {
-            (Nil, _) => 1,
-            (Cons(_, _), Zero) => 1,
-            (Cons(d, ds), Succ(i)) => d.fst * unit(ds, i)
+            ([], _) => 1,
+            ([_, .._], 0) => 1,
+            ([d, ..ds], i + 1) => d.fst * unit(ds, i)
         }
     }
 
-    theorem div_mod(w, v, p: Nat, h: v < w): And<(v + w * p) / w == p, (v + w * p) % w == v> { std::num::nat::div_mod_unique(v + w * p, w, p, v, by ground(std::num::nat::mul_comm(w, p), std::num::nat::add_comm(v, w * p)), h) }
+    theorem div_mod(w, v, p: ℕ, h: v < w): (v + w * p) / w = p ∧ (v + w * p) % w = v { std::num::nat::div_mod_unique(v + w * p, w, p, v, by ground(std::num::nat::mul_comm(w, p), std::num::nat::add_comm(v, w * p)), h) }
 
-    theorem rest(w, v, p: Nat, h: v < w): (v + w * p) / w == p { (div_mod(w, v, p, h)).left }
+    theorem rest(w, v, p: ℕ, h: v < w): (v + w * p) / w = p { (div_mod(w, v, p, h)).left }
 
-    theorem low(w, v, p: Nat, h: v < w): (v + w * p) % w == v { (div_mod(w, v, p, h)).right }
+    theorem low(w, v, p: ℕ, h: v < w): (v + w * p) % w = v { (div_mod(w, v, p, h)).right }
 
-    theorem reads(ds: Digits, i: Nat, ok: Fit(ds)): (pack(ds) / unit(ds, i)) % values(ds, i) == at(ds, i) {
+    theorem reads(ds: Digits, i: ℕ, ok: ds.Fit()): (ds.pack() / ds.unit(i)) % ds.values(i) = ds.at(i) {
         match (ds, i) {
-            (Nil, _) => Refl(),
-            (Cons(d, ds), Zero) => Path::then(Path::along(|z: Nat| z % d.fst, std::num::nat::div_one(d.snd + d.fst * pack(ds))), low(d.fst, d.snd, pack(ds), ok.fst)),
-            (Cons(d, ds), Succ(i)) => Path::then(Path::along(|z: Nat| z % values(ds, i), Path::then(Path::back(Native::div_div_eq_div_mul(pack(Cons(d, ds)), d.fst, unit(ds, i))), Path::along(|z: Nat| z / unit(ds, i), rest(d.fst, d.snd, pack(ds), ok.fst)))), reads(ds, i, ok.snd))
+            ([], _) => Refl(),
+            ([d, ..ds], 0) => Path::then(Path::along(λ(z: ℕ) => z % d.fst, std::num::nat::div_one(d.snd + d.fst * pack(ds))), low(d.fst, d.snd, pack(ds), ok.fst)),
+            ([d, ..ds], i + 1) => Path::then(Path::along(λ(z: ℕ) => z % values(ds, i), Path::then(Path::back(Native::div_div_eq_div_mul(pack([d, ..ds]), d.fst, unit(ds, i))), Path::along(λ(z: ℕ) => z / unit(ds, i), rest(d.fst, d.snd, pack(ds), ok.fst)))), reads(ds, i, ok.snd))
         }
     }
 
     fn flip(ds: Digits) → Digits {
         match ds {
-            Nil => Nil,
-            Cons(d, ds) => Cons((d.fst, d.fst - 1 - d.snd), flip(ds))
+            [] => [],
+            [d, ..ds] => [(d.fst, d.fst - 1 - d.snd), ..flip(ds)]
         }
     }
 
-    fn all(ds: Digits) → Nat {
+    fn all(ds: Digits) → ℕ {
         match ds {
-            Nil => 1,
-            Cons(d, ds) => d.fst * all(ds)
+            [] => 1,
+            [d, ..ds] => d.fst * all(ds)
         }
     }
 
-    theorem flip_sum(w, v, u, p, q: Nat): (v + w * p) + (u + w * q) + 1 == (v + u + 1) + w * (p + q) { by ground(std::num::nat::mul_add_distr(w, p, q)) }
+    theorem flip_sum(w, v, u, p, q: ℕ): (v + w * p) + (u + w * q) + 1 = (v + u + 1) + w * (p + q) { by ground(std::num::nat::mul_add_distr(w, p, q)) }
 
-    theorem flip_out(w, p, q: Nat): w + w * (p + q) == w * (p + q + 1) { by ground(std::num::nat::mul_add_distr(w, p + q, 1), std::num::nat::mul_comm(w, 1), std::num::nat::mul_left_one(w)) }
+    theorem flip_out(w, p, q: ℕ): w + w * (p + q) = w * (p + q + 1) { by ground(std::num::nat::mul_add_distr(w, p + q, 1), std::num::nat::mul_comm(w, 1), std::num::nat::mul_left_one(w)) }
 
-    theorem flip_one(w, v: Nat, h: v < w): v + (w - 1 - v) + 1 == w { by ground(h) }
+    theorem flip_one(w, v: ℕ, h: v < w): v + (w - 1 - v) + 1 = w { by ground(h) }
 
-    theorem flip_fit(w, v: Nat, h: v < w): w - 1 - v < w { by ground(h) }
+    theorem flip_fit(w, v: ℕ, h: v < w): w - 1 - v < w { by ground(h) }
 
-    theorem flips(ds: Digits, ok: Fit(ds)): Pair<pack(ds) + pack(flip(ds)) + 1 == all(ds), Fit(flip(ds))> {
-        match ds generalizing (ok) {
-            Nil => (Refl(), ()),
-            Cons(d, ds) => {
-                let w = d.fst;
-                let v = d.snd;
-                let u = w - 1 - v;
-                let p = pack(ds);
-                let q = pack(flip(ds));
-                let ih = flips(ds, ok.snd);
-                have one: v + u + 1 == w := flip_one(w, v, ok.fst);
-                (Path::then(flip_sum(w, v, u, p, q), Path::then(Path::along(|z: Nat| z + w * (p + q), one), Path::then(flip_out(w, p, q), Path::along(|z: Nat| w * z, ih.fst)))), (flip_fit(w, v, ok.fst), ih.snd))
+    theorem flips(ds: Digits, ok: ds.Fit()): (ds.pack() + ds.flip().pack() + 1 = ds.all()) × ds.flip().Fit() {
+        match ds {
+            [] => (Refl(), ()),
+            [d, ..ds] => {
+                let w := d.fst;
+                let v := d.snd;
+                let u := w - 1 - v;
+                let p := pack(ds);
+                let q := flip(ds).pack();
+                let ih := flips(ds, ok.snd);
+                have one: v + u + 1 = w := flip_one(w, v, ok.fst);
+                (Path::then(flip_sum(w, v, u, p, q), Path::then(Path::along(λ(z: ℕ) => z + w * (p + q), one), Path::then(flip_out(w, p, q), Path::along(λ(z: ℕ) => w * z, ih.fst)))), (flip_fit(w, v, ok.fst), ih.snd))
             }
         }
     }
 }
 
 // The number `n` is a byte put together from the fields `ds`.
-fn Packs(n: Nat, ds: Digits) → Sort { Pair::<n == Digits::pack(ds), Pair::<Digits::Fit(ds), Digits::all(ds) == 256>> }
+fn Packs(n: ℕ, ds: Digits) → Sort { (n = ds.pack()) × ds.Fit() × (ds.all() = 256) }
 
 namespace Packs {
-    theorem below(n, m, all: Nat, h: n + m + 1 == all, e: all == 256): Pair::<n < 256, 255 - n == m> { (by ground(h, e), by ground(h, e)) }
+    theorem below(n, m, all: ℕ, h: n + m + 1 = all, e: all = 256): (n < 256) × (255 - n = m) { (by ground(h, e), by ground(h, e)) }
 
-    theorem sides(n: Nat, ds: Digits, k: Packs(n, ds)): Pair::<n < 256, 255 - n == Digits::pack(Digits::flip(ds))> {
-        below(n, _, _, Path::then(Path::along(|z| z + Digits::pack(Digits::flip(ds)) + 1, k.fst), (Digits::flips(ds, k.snd.fst)).fst), k.snd.snd)
+    theorem sides(n: ℕ, ds: Digits, k: Packs(n, ds)): (n < 256) × (255 - n = ds.flip().pack()) {
+        below(n, _, _, Path::then(Path::along(λ z => z + ds.flip().pack() + 1, k.fst), (Digits::flips(ds, k.snd.fst)).fst), k.snd.snd)
     }
 
     // What is read from bit `lo` on, `len` bits wide, is field `i`, if it lies there.
-    theorem number(n: Nat, ds: Digits, i, lo, len: Nat, is: n == Digits::pack(ds), fit: Digits::Fit(ds), at: Digits::unit(ds, i) == pow(2, lo), wide: Digits::values(ds, i) == pow(2, len)): (n / pow(2, lo)) % pow(2, len) == Digits::at(ds, i) {
+    theorem number(n: ℕ, ds: Digits, i, lo, len: ℕ, is: n = ds.pack(), fit: ds.Fit(), at: ds.unit(i) = pow(2, lo), wide: ds.values(i) = pow(2, len)): (n / pow(2, lo)) % pow(2, len) = ds.at(i) {
         by rw(is, Path::back(at), Path::back(wide), Digits::reads(ds, i, fit))
     }
 
     // `Head::bit_byte` and `Head::slice_byte` ask for it in this form.
-    theorem reduced(n: Nat, ds: Digits, i, lo, len: Nat, k: Packs(n, ds), at: Digits::unit(ds, i) == pow(2, lo), wide: Digits::values(ds, i) == pow(2, len)): ((n % 256) / pow(2, lo)) % pow(2, len) == Digits::at(ds, i) {
+    theorem reduced(n: ℕ, ds: Digits, i, lo, len: ℕ, k: Packs(n, ds), at: ds.unit(i) = pow(2, lo), wide: ds.values(i) = pow(2, len)): ((n % 256) / pow(2, lo)) % pow(2, len) = ds.at(i) {
         by rw(Native::mod_eq_of_lt((sides(n, ds, k)).fst), number(n, ds, i, lo, len, k.fst, k.snd.fst, at, wide))
     }
 
-    theorem field(n: Nat, ds: Digits, i, lo, len: Nat, k: Packs(n, ds), at: Digits::unit(ds, i) == pow(2, lo), wide: Digits::values(ds, i) == pow(2, len)): Bits::field(Prefixes::byte(n), lo, len) == Digits::at(ds, i) {
+    theorem field(n: ℕ, ds: Digits, i, lo, len: ℕ, k: Packs(n, ds), at: ds.unit(i) = pow(2, lo), wide: ds.values(i) = pow(2, len)): Prefixes::byte(n).field(lo, len) = ds.at(i) {
         Path::then(Feed::field_byte(n, lo, len), reduced(n, ds, i, lo, len, k, at, wide))
     }
 
-    theorem complement(n: Nat, h: n < 256): Bits::toNat(BitVec::complement(Prefixes::byte(n))) == 255 - n {
+    theorem complement(n: ℕ, h: n < 256): Bits::toNat(Prefixes::byte(n).complement()) = 255 - n {
         by ground(h, Native::not_number(Prefixes::byte(n)), Native::toNat_ofNat(8, n), Native::mod_eq_of_lt(h), Prefixes::byte, Bits::ofNat, Bits::toNat)
     }
 
     // The same with every bit of the byte inverted.
-    theorem inverted(n: Nat, ds: Digits, i, lo, len: Nat, k: Packs(n, ds), at: Digits::unit(Digits::flip(ds), i) == pow(2, lo), wide: Digits::values(Digits::flip(ds), i) == pow(2, len)): Head::inverted(Prefixes::byte(n), lo, len) == Digits::at(Digits::flip(ds), i) {
-        let s = sides(n, ds, k);
-        Path::then(Feed::field_eq(BitVec::complement(Prefixes::byte(n)), lo, len), Path::then(Path::along(|z| (z / pow(2, lo)) % pow(2, len), complement(n, s.fst)), number(_, Digits::flip(ds), i, lo, len, s.snd, (Digits::flips(ds, k.snd.fst)).snd, at, wide)))
+    theorem inverted(n: ℕ, ds: Digits, i, lo, len: ℕ, k: Packs(n, ds), at: ds.flip().unit(i) = pow(2, lo), wide: ds.flip().values(i) = pow(2, len)): Head::inverted(Prefixes::byte(n), lo, len) = ds.flip().at(i) {
+        let s := sides(n, ds, k);
+        Path::then(Feed::field_eq(Prefixes::byte(n).complement(), lo, len), Path::then(Path::along(λ z => (z / pow(2, lo)) % pow(2, len), complement(n, s.fst)), number(_, ds.flip(), i, lo, len, s.snd, (Digits::flips(ds, k.snd.fst)).snd, at, wide)))
     }
 }

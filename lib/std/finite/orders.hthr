@@ -112,9 +112,9 @@ fn Order::of_lt<B: Setoid>(
 
 inst fn Bool::setoid → Setoid<Bool> { Setoid::eq }
 
-fn Bool::rank(b: Bool) → Nat { if b { 1 } else { 0 } }
+fn Bool::rank(b: Bool) → ℕ { if b { 1 } else { 0 } }
 
-theorem Bool::rank_injective(a, b: Bool): Bool::rank(a) = Bool::rank(b) → a = b {
+theorem Bool::rank_injective(a, b: Bool): a.rank() = b.rank() → a = b {
     match (a, b) {
         _ => λ h => by ground()
     }
@@ -134,22 +134,22 @@ inst fn Int::compare → Compare<Int> {
     })
 }
 
-inst fn BitVec::order({ n: Nat }) → Order<BitVec(n)> { Order::along(BitVec::toNat, BitVec::toNat_inj, λ _ _ h => h) }
+inst fn BitVec::order({ n: ℕ }) → Order<BitVec(n)> { Order::along(BitVec::toNat, BitVec::toNat_inj, λ _ _ h => h) }
 
-inst fn BitVec::compare({ n: Nat }) → Compare<BitVec(n)> { Compare::testing(Compare::along(BitVec::toNat, BitVec::toNat_inj, λ _ _ h => h), λ x y => BitVec::eq_decide) }
+inst fn BitVec::compare({ n: ℕ }) → Compare<BitVec(n)> { Compare::testing(Compare::along(BitVec::toNat, BitVec::toNat_inj, λ _ _ h => h), λ x y => BitVec::eq_decide) }
 
 // Pairs: by the first part, and by the second one where the first parts are equal.
 namespace Pair<A: Compare, B: Compare> {
-    fn Lt(p, q: Pair<A, B>) → Sort { p.fst < q.fst ∨ (p.fst = q.fst ∧ p.snd < q.snd) }
+    fn Lt(p, q: A × B) → Sort { p.fst < q.fst ∨ (p.fst = q.fst ∧ p.snd < q.snd) }
 
-    theorem lt_irrefl(p: Pair<A, B>): ¬Lt(p, p) {
+    theorem lt_irrefl(p: A × B): ¬p.Lt(p) {
         λ h => match h {
             Inl(lt) => A.lt_irrefl(p.fst, lt),
             Inr(both) => B.lt_irrefl(p.snd, both.right),
         }
     }
 
-    theorem lt_trans(p, q, r: Pair<A, B>, h: Lt(p, q), g: Lt(q, r)): Lt(p, r) {
+    theorem lt_trans(p, q, r: A × B, h: p.Lt(q), g: q.Lt(r)): p.Lt(r) {
         match (h, g) {
             (Inl(a), Inl(b)) => Inl(A.lt_trans(a, b)),
             (Inl(a), Inr(⟨e, _⟩)) => Inl({
@@ -164,7 +164,7 @@ namespace Pair<A: Compare, B: Compare> {
         }
     }
 
-    fn compare(p, q: Pair<A, B>) → Lt(p, q) ∨ p = q ∨ Lt(q, p) {
+    fn compare(p, q: A × B) → p.Lt(q) ∨ p = q ∨ q.Lt(p) {
         match (A.compare(p.fst, q.fst), B.compare(p.snd, q.snd)) {
             (Inl(lt), _) => Inl(Inl(lt)),
             (Inr(Inr(gt)), _) => Inr(Inr(Inl(gt))),
@@ -174,39 +174,39 @@ namespace Pair<A: Compare, B: Compare> {
         }
     }
 
-    inst fn setoid → Setoid<Pair<A, B>> { Setoid::eq }
+    inst fn setoid → Setoid<A × B> { Setoid::eq }
 
-    inst fn order → Order<Pair<A, B>> { Order::of_lt(Lt, lt_irrefl, lt_trans, compare, λ _ _ h => h) }
+    inst fn order → Order<A × B> { Order::of_lt(Lt, lt_irrefl, lt_trans, compare, λ _ _ h => h) }
 
-    inst fn comparable → Compare<Pair<A, B>> { Compare::of(compare) }
+    inst fn comparable → Compare<A × B> { Compare::of(compare) }
 }
 
 // Lists: by the first place where they differ. A list is below a longer one that it starts.
 namespace List<A: Compare> {
     fn Lt(xs, ys: List<A>) → Sort {
         match (ys, xs) {
-            (Nil, _) => Empty,
-            (Cons(_, _), Nil) => Unit,
-            (Cons(y, t), Cons(x, s)) => x < y ∨ (x = y ∧ Lt(s, t)),
+            ([], _) => Empty,
+            ([_, .._], []) => Unit,
+            ([y, ..t], [x, ..s]) => x < y ∨ (x = y ∧ Lt(s, t)),
         }
     }
 
-    theorem lt_irrefl(xs: List<A>): ¬Lt(xs, xs) {
+    theorem lt_irrefl(xs: List<A>): ¬xs.Lt(xs) {
         match xs {
-            Nil => λ h => h,
-            Cons(x, t) with (ih) => λ h => match h {
+            [] => λ h => h,
+            [x, ..t] with (ih) => λ h => match h {
                 Inl(lt) => A.lt_irrefl(x, lt),
                 Inr(both) => ih(both.right),
             }
         }
     }
 
-    theorem lt_trans(xs, ys, zs: List<A>): Lt(xs, ys) → Lt(ys, zs) → Lt(xs, zs) {
+    theorem lt_trans(xs, ys, zs: List<A>): xs.Lt(ys) → ys.Lt(zs) → xs.Lt(zs) {
         match (xs, ys, zs) {
-            (_, _, Nil) => λ _ g => match g {},
-            (_, Nil, Cons(_, _)) => λ h _ => match h {},
-            (Nil, Cons(_, _), Cons(_, _)) => λ _ _ => Triv,
-            (Cons(x, s), Cons(y, t), Cons(z, u)) => λ h g => match (h, g) {
+            (_, _, []) => λ _ g => match g {},
+            (_, [], [_, .._]) => λ h _ => match h {},
+            ([], [_, .._], [_, .._]) => λ _ _ => Triv,
+            ([x, ..s], [y, ..t], [z, ..u]) => λ h g => match (h, g) {
                 (Inl(a), Inl(b)) => Inl(A.lt_trans(a, b)),
                 (Inl(a), Inr(⟨e, _⟩)) => Inl({
                     rw(-e);
@@ -221,12 +221,12 @@ namespace List<A: Compare> {
         }
     }
 
-    fn compare(xs, ys: List<A>) → Lt(xs, ys) ∨ xs = ys ∨ Lt(ys, xs) {
+    fn compare(xs, ys: List<A>) → xs.Lt(ys) ∨ xs = ys ∨ ys.Lt(xs) {
         match (xs, ys) {
-            (Nil, Nil) => Inr(Inl(Refl())),
-            (Nil, Cons(_, _)) => Inl(Triv),
-            (Cons(_, _), Nil) => Inr(Inr(Triv)),
-            (Cons(x, s), Cons(y, t)) => match (A.compare(x, y), compare(s, t)) {
+            ([], []) => Inr(Inl(Refl())),
+            ([], [_, .._]) => Inl(Triv),
+            ([_, .._], []) => Inr(Inr(Triv)),
+            ([x, ..s], [y, ..t]) => match (A.compare(x, y), compare(s, t)) {
                 (Inl(lt), _) => Inl(Inl(lt)),
                 (Inr(Inr(gt)), _) => Inr(Inr(Inl(gt))),
                 (Inr(Inl(e)), Inl(lt)) => Inl(Inr(⟨e, lt⟩)),

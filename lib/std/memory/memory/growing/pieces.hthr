@@ -18,75 +18,75 @@ import std::memory::heap::in_place;
 
 struct Piece {
     // Its first word, and how many pages it has.
-    start: Nat,
+    start: ℕ,
     count: u64,
     heap: Own(count)
 }
 
 namespace Piece {
-    fn size(p: Piece) → Nat { 512 * p.count.toNat() }
+    fn size(p: Piece) → ℕ { 512 * p.count.toNat() }
 
-    fn end(p: Piece) → Nat { p.start + p.size }
+    fn end(p: Piece) → ℕ { p.start + p.size() }
 
     fn words(p: Piece) → List<u64> { p.heap.room.pages.words }
 }
 
 // Where the next piece begins. The first one comes behind the list of the pieces, which has a page.
-fn end_of(ps: List<Piece>) → Nat {
+fn end_of(ps: List<Piece>) → ℕ {
     match ps {
-        Nil => 512,
-        Cons(p, _) => p.end
+        [] => 512,
+        [p, .._] => p.end()
     }
 }
 
 fn InOrder(ps: List<Piece>) → Sort {
     match ps {
-        Nil => Unit,
-        Cons(p, rest) with (Before) => Pair<p.start = end_of(rest), Before>
+        [] => Unit,
+        [p, ..rest] with (Before) => (p.start = end_of(rest)) × Before
     }
 }
 
 // What the block at `b` holds, in the piece that it is in.
 fn look(ps: List<Piece>) → Contents {
     λ b => match ps {
-        Nil => None,
-        Cons(p, _) with (before) => if p.start <= b { p.heap.block(b - p.start) } else { before }
+        [] => None,
+        [p, .._] with (before) => if p.start <= b { p.heap.block(b - p.start) } else { before }
     }
 }
 
-theorem below_end({ b, c, n: Nat }, low: b < c, up: c <= n): b < n { by omega }
+theorem below_end({ b, c, n: ℕ }, low: b < c, up: c <= n): b < n { by omega }
 
 theorem in_order_end(ps: List<Piece>, order: InOrder(ps)): 512 <= end_of(ps) {
-    match ps generalizing (order) {
-        Nil => le_refl(512),
-        Cons(p, _) with (ih) => {
+    match ps {
+        [] => le_refl(512),
+        [p, .._] with (ih) => {
             have ⟨at, before⟩ := order;
             have low := ih(before);
-            have is: end_of(Cons(p, _)) = p.start + 512 * p.count.toNat() := Refl();
+            have is: end_of([p, .._]) = p.start + 512 * p.count.toNat() := Refl();
             rw(is);
             by omega
         }
     }
 }
 
-theorem nil_nth<A, B>({ i: Nat }, { x: A }, at: List::get(Nil<A>, i) = Some(x)): B { none_or_some(List::nth_nil(i).trans(at)) }
+theorem nil_nth<A, B>({ i: ℕ }, { x: A }, at: List::get(Nil<A>, i) = Some(x)): B { none_or_some(List::nth_nil(i).trans(at)) }
 
 // Every piece ends before the memory does.
-theorem piece_end(ps: List<Piece>, order: InOrder(ps), i: Nat, p: Piece, at: ps.get(i) = Some(p)): 512 <= p.start ∧ p.end <= end_of(ps) {
+theorem piece_end(ps: List<Piece>, order: InOrder(ps), i: ℕ, p: Piece, at: ps.get(i) = Some(p)): 512 <= p.start ∧ p.end() <= end_of(ps) {
     match ps generalizing (order, i, at) {
-        Nil => nil_nth(at),
-        Cons(q, rest) with (ih) => match i generalizing (at) {
-            Zero => {
+        [] => nil_nth(at),
+        [q, ..rest] with (ih) => match i {
+            0 => {
                 have is: q = p := Option::some_inj(_, _, at);
                 have ⟨first, before⟩ := order;
                 have low := in_order_end(rest, before);
                 rw(-is);
                 ⟨by omega, le_refl(_)⟩
             },
-            Succ(i) => {
+            i + 1 => {
                 have ⟨first, before⟩ := order;
                 have ⟨low, high⟩ := ih(before, i, at);
-                have is: end_of(Cons(q, rest)) = q.start + 512 * q.count.toNat() := Refl();
+                have is: end_of([q, ..rest]) = q.start + 512 * q.count.toNat() := Refl();
                 ⟨low, {
                     rw(is);
                     by omega
@@ -97,7 +97,7 @@ theorem piece_end(ps: List<Piece>, order: InOrder(ps), i: Nat, p: Piece, at: ps.
 }
 
 // A block begins inside of its heap.
-theorem State::block_low({ count: u64 }, s: Own(count), c: Nat, ws: List<u64>, had: s.block(c) = Some(ws)): c < 512 * count.toNat() {
+theorem State::block_low({ count: u64 }, s: Own(count), c: ℕ, ws: List<u64>, had: s.block(c) = Some(ws)): c < 512 * count.toNat() {
     let l := State::lying(s, c, ws, had);
     let t := s.whole.tidy;
     have inside := l.inside;
@@ -114,48 +114,48 @@ theorem State::block_low({ count: u64 }, s: Own(count), c: Nat, ws: List<u64>, h
     }
 }
 
-theorem look_here(p: Piece, rest: List<Piece>, b: Nat, from: p.start <= b): look(Cons(p, rest))(b) = p.heap.block(b - p.start) { Condition::taken(from) }
+theorem look_here(p: Piece, rest: List<Piece>, b: ℕ, from: p.start <= b): look([p, ..rest])(b) = p.heap.block(b - p.start) { Condition::taken(from) }
 
-theorem look_before(p: Piece, rest: List<Piece>, b: Nat, before: ¬(p.start <= b)): look(Cons(p, rest))(b) = look(rest)(b) { Condition::skipped(before) }
+theorem look_before(p: Piece, rest: List<Piece>, b: ℕ, before: ¬(p.start <= b)): look([p, ..rest])(b) = look(rest)(b) { Condition::skipped(before) }
 
-theorem choose_here<A>({ d, c: Nat }, x, y: A, is: d = c): (if same(d, c) { x } else { y }) = x {
+theorem choose_here<A>({ d, c: ℕ }, x, y: A, is: d = c): (if same(d, c) { x } else { y }) = x {
     rw(is);
     cong(λ(t: Bool) => if t { x } else { y }, _, _, same_self(c))
 }
 
-theorem choose_other<A>({ d, c: Nat }, x, y: A, not: ¬(d = c)): (if same(d, c) { x } else { y }) = y { cong(λ(t: Bool) => if t { x } else { y }, _, _, not_true(_, λ e => not(same_sound(d, c, e)))) }
+theorem choose_other<A>({ d, c: ℕ }, x, y: A, not: ¬(d = c)): (if same(d, c) { x } else { y }) = y { cong(λ(t: Bool) => if t { x } else { y }, _, _, not_true(_, λ e => not(same_sound(d, c, e)))) }
 
 // # One of them changes
 // One block of piece `i` is another one now, or a new one, or gone. The other pieces are as before.
-theorem look_changed(ps: List<Piece>, order: InOrder(ps), i: Nat, p, q: Piece, at: ps.get(i) = Some(p), start: q.start = p.start, count: q.count = p.count, c: Nat, low: c < p.size, now: Option<List<u64>>, right: ∀ d: Nat, q.heap.block(d) = (if same(d, c) { now } else { p.heap.block(d) }), b: Nat): look(ps.replace(i, q))(b) = (look(ps).with (p.start + c, now))(b) {
+theorem look_changed(ps: List<Piece>, order: InOrder(ps), i: ℕ, p, q: Piece, at: ps.get(i) = Some(p), start: q.start = p.start, count: q.count = p.count, c: ℕ, low: c < p.size(), now: Option<List<u64>>, right: ∀ d: ℕ, q.heap.block(d) = (if same(d, c) { now } else { p.heap.block(d) }), b: ℕ): look(ps.replace(i, q))(b) = (look(ps).with (p.start + c, now))(b) {
     match ps generalizing (order, i, at) {
-        Nil => nil_nth(at),
-        Cons(r, rest) with (ih) => match i generalizing (at) {
-            Zero => {
+        [] => nil_nth(at),
+        [r, ..rest] with (ih) => match i {
+            0 => {
                 have is: r = p := Option::some_inj(_, _, at);
                 rw(is);
                 match le_dec(p.start, b) {
                     Inl(from) => {
-                        have here: look(Cons(q, rest))(b) = q.heap.block(b - p.start) := look_here(q, rest, b, by omega).trans(cong(λ(n: Nat) => q.heap.block(b - n), _, _, start));
+                        have here: look([q, ..rest])(b) = q.heap.block(b - p.start) := look_here(q, rest, b, by omega).trans(cong(λ(n: ℕ) => q.heap.block(b - n), _, _, start));
                         Eq::trans(here, Eq::trans(right(b - p.start), match eq_dec(b, p.start + c) {
                             Inl(same) => {
                                 rw(choose_here(now, p.heap.block(b - p.start), (by omega: b - p.start = c)));
-                                cong(look(Cons(p, rest)).with (p.start + c, now), _, _, same).trans(Contents::here(_, _, now))
+                                cong(look([p, ..rest]).with (p.start + c, now), _, _, same).trans(Contents::here(_, _, now))
                             },
                             Inr(not) => {
                                 have other: ¬(b - p.start = c) := λ is => not(by omega);
                                 rw(choose_other(now, p.heap.block(b - p.start), other));
-                                Contents::other(look(Cons(p, rest)), _, now, not).trans(look_here(p, rest, b, from))
+                                Contents::other(look([p, ..rest]), _, now, not).trans(look_here(p, rest, b, from))
                             }
                         }))
                     },
                     Inr(before) => {
                         have not: ¬(b = p.start + c) := λ is => before(by omega);
-                        Eq::trans(look_before(q, rest, b, λ from => before(by omega)), Contents::other(look(Cons(p, rest)), _, now, not).trans(look_before(p, rest, b, before)))
+                        Eq::trans(look_before(q, rest, b, λ from => before(by omega)), Contents::other(look([p, ..rest]), _, now, not).trans(look_before(p, rest, b, before)))
                     }
                 }
             },
-            Succ(i) => {
+            i + 1 => {
                 have ⟨first, before⟩ := order;
                 have ⟨_, high⟩ := piece_end(rest, before, i, p, at);
                 have more := ih(before, i, at);
@@ -164,14 +164,14 @@ theorem look_changed(ps: List<Piece>, order: InOrder(ps), i: Nat, p, q: Piece, a
                 match le_dec(r.start, b) {
                     Inl(from) => {
                         have not: ¬(b = p.start + c) := λ is => by omega;
-                        Eq::trans(look_here(r, rest.replace(i, q), b, from), Contents::other(look(Cons(r, rest)), _, now, not).trans(look_here(r, rest, b, from)))
+                        Eq::trans(look_here(r, rest.replace(i, q), b, from), Contents::other(look([r, ..rest]), _, now, not).trans(look_here(r, rest, b, from)))
                     },
                     Inr(under) => Eq::trans(look_before(r, rest.replace(i, q), b, under), Eq::trans(more, match eq_dec(b, p.start + c) {
                         Inl(same) => {
                             rw(same);
                             Eq::trans(Contents::here(_, _, now), Contents::here(_, _, now))
                         },
-                        Inr(not) => Eq::trans(Contents::other(look(rest), _, now, not), Contents::other(look(Cons(r, rest)), _, now, not).trans(look_before(r, rest, b, under)))
+                        Inr(not) => Eq::trans(Contents::other(look(rest), _, now, not), Contents::other(look([r, ..rest]), _, now, not).trans(look_before(r, rest, b, under)))
                     }))
                 }
             }
@@ -179,11 +179,11 @@ theorem look_changed(ps: List<Piece>, order: InOrder(ps), i: Nat, p, q: Piece, a
     }
 }
 
-theorem end_changed(ps: List<Piece>, i: Nat, p, q: Piece, at: ps.get(i) = Some(p), start: q.start = p.start, count: q.count = p.count): end_of(ps.replace(i, q)) = end_of(ps) {
+theorem end_changed(ps: List<Piece>, i: ℕ, p, q: Piece, at: ps.get(i) = Some(p), start: q.start = p.start, count: q.count = p.count): end_of(ps.replace(i, q)) = end_of(ps) {
     match ps generalizing (i, at) {
-        Nil => nil_nth(at),
-        Cons(r, rest) => match i generalizing (at) {
-            Zero => {
+        [] => nil_nth(at),
+        [r, ..rest] => match i {
+            0 => {
                 have is: r = p := Option::some_inj(_, _, at);
                 have here: q.start + 512 * q.count.toNat() = p.start + 512 * p.count.toNat() := {
                     rw(start, count);
@@ -192,22 +192,22 @@ theorem end_changed(ps: List<Piece>, i: Nat, p, q: Piece, at: ps.get(i) = Some(p
                 rw(is);
                 here
             },
-            Succ(_) => Refl()
+            _ + 1 => Refl()
         }
     }
 }
 
-theorem in_order_changed(ps: List<Piece>, order: InOrder(ps), i: Nat, p, q: Piece, at: ps.get(i) = Some(p), start: q.start = p.start, count: q.count = p.count): InOrder(ps.replace(i, q)) {
+theorem in_order_changed(ps: List<Piece>, order: InOrder(ps), i: ℕ, p, q: Piece, at: ps.get(i) = Some(p), start: q.start = p.start, count: q.count = p.count): InOrder(ps.replace(i, q)) {
     match ps generalizing (order, i, at) {
-        Nil => nil_nth(at),
-        Cons(r, rest) with (ih) => match i generalizing (at) {
-            Zero => {
+        [] => nil_nth(at),
+        [r, ..rest] with (ih) => match i {
+            0 => {
                 have is: r = p := Option::some_inj(_, _, at);
                 have ⟨first, before⟩ := order;
                 rw(is) in first;
                 (start.trans(first), before)
             },
-            Succ(i) => {
+            i + 1 => {
                 have ⟨first, before⟩ := order;
                 (first.trans(end_changed(rest, i, p, q, at, start, count).symm), ih(before, i, at))
             }
@@ -216,29 +216,29 @@ theorem in_order_changed(ps: List<Piece>, order: InOrder(ps), i: Nat, p, q: Piec
 }
 
 // Where a block is: in the newest piece that doesn't begin behind it.
-struct Its_piece(ps: List<Piece>, b: Nat) {
-    i: Nat,
+struct Its_piece(ps: List<Piece>, b: ℕ) {
+    i: ℕ,
     p: Piece,
     at: ps.get(i) = Some(p),
     from: p.start <= b,
     is: look(ps)(b) = p.heap.block(b - p.start),
-    newer: ∀ j: Nat, ∀ q: Piece, j < i → ps.get(j) = Some(q) → b < q.start
+    newer: ∀ j: ℕ, ∀ q: Piece, j < i → ps.get(j) = Some(q) → b < q.start
 }
 
-fn find_piece(ps: List<Piece>, b: Nat, ws: List<u64>, had: look(ps)(b) = Some(ws)) → Its_piece(ps, b) {
+fn find_piece(ps: List<Piece>, b: ℕ, ws: List<u64>, had: look(ps)(b) = Some(ws)) → Its_piece(ps, b) {
     match ps generalizing (had) {
-        Nil => none_or_some(had),
-        Cons(p, rest) with (ih) => match le_dec(p.start, b) {
+        [] => none_or_some(had),
+        [p, ..rest] with (ih) => match le_dec(p.start, b) {
             Inl(from) => Its_piece::mk(0, p, Refl(), from, look_here(p, rest, b, from), λ j _ no _ => false_elim(nat_succ_not_le_zero(j, no))),
             Inr(before) => {
                 let f := ih(Eq::trans(look_before(p, rest, b, before), had));
                 Its_piece::mk(Succ(f.i), f.p, f.at, f.from, look_before(p, rest, b, before).trans(f.is), λ j q low at => match j generalizing (low, at) {
-                    Zero => {
+                    0 => {
                         have is: p = q := Option::some_inj(_, _, at);
                         rw(-is);
                         by omega
                     },
-                    Succ(j) => f.newer(j, q, by omega, at)
+                    j + 1 => f.newer(j, q, by omega, at)
                 })
             }
         }
@@ -246,10 +246,10 @@ fn find_piece(ps: List<Piece>, b: Nat, ws: List<u64>, had: look(ps)(b) = Some(ws
 }
 
 // Behind the last piece there is nothing.
-theorem look_past(ps: List<Piece>, order: InOrder(ps), b: Nat, past: end_of(ps) <= b): look(ps)(b) = None {
-    match ps generalizing (order, past) {
-        Nil => Refl(),
-        Cons(p, rest) => {
+theorem look_past(ps: List<Piece>, order: InOrder(ps), b: ℕ, past: end_of(ps) <= b): look(ps)(b) = None {
+    match ps {
+        [] => Refl(),
+        [p, ..rest] => {
             have past: p.start + 512 * p.count.toNat() <= b := past;
             have none: (∀ o: Option<List<u64>>, p.heap.block(b - p.start) = o → o = None) := λ o => match o {
                 None => λ _ => Refl(),
@@ -264,7 +264,7 @@ theorem look_past(ps: List<Piece>, order: InOrder(ps), b: Nat, past: end_of(ps) 
 }
 
 // A new piece without blocks changes nothing.
-theorem look_more(p: Piece, ps: List<Piece>, order: InOrder(ps), start: p.start = end_of(ps), none: ∀ c: Nat, p.heap.block(c) = None, b: Nat): look(Cons(p, ps))(b) = look(ps)(b) {
+theorem look_more(p: Piece, ps: List<Piece>, order: InOrder(ps), start: p.start = end_of(ps), none: ∀ c: ℕ, p.heap.block(c) = None, b: ℕ): look([p, ..ps])(b) = look(ps)(b) {
     match le_dec(p.start, b) {
         Inl(from) => look_here(p, ps, b, from).trans(none(_).trans(look_past(ps, order, b, by omega).symm)),
         Inr(before) => look_before(p, ps, b, before)

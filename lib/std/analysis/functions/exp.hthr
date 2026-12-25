@@ -91,7 +91,7 @@ namespace exp<K: OrderedField + Archimedean + CauchyComplete> {
     theorem mul_nat(n: ℕ, x: K): exp(K.of_nat(n) * x) ≈ exp(x) ^ n {
         match n {
             0 => K.trans(congr(by ring), zero),
-            Succ(m) with (ih) => calc {
+            m + 1 with (ih) => calc {
                 exp(K.of_nat(Succ(m)) * x) ≈ exp(K.of_nat(m) * x + x) := congr(by ring),
                 ≈ exp(K.of_nat(m) * x) * exp(x) := add(_, _),
                 ≈ exp(x) ^ m * exp(x) := K.mul_congr(ih, K.refl(_)),

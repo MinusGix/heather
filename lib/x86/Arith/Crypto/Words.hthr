@@ -15,28 +15,28 @@ import x86::Init::Basic::{ List::map };
 import x86::Std::List::{ List::foldl };
 
 namespace Words {
-    fn rotateLeft({ n: Nat }, k: Nat, x: Bits(n)) → Bits(n) { ShiftOp::apply(x, k, ShiftOp::rol) }
+    fn rotateLeft({ n: ℕ }, k: ℕ, x: Bits(n)) → Bits(n) { ShiftOp::apply(x, k, ShiftOp::rol) }
 
-    fn rotateRight({ n: Nat }, k: Nat, x: Bits(n)) → Bits(n) { ShiftOp::apply(x, k, ShiftOp::ror) }
+    fn rotateRight({ n: ℕ }, k: ℕ, x: Bits(n)) → Bits(n) { ShiftOp::apply(x, k, ShiftOp::ror) }
 
-    fn xorAll({ n: Nat }, xs: List<Bits(n)>) → Bits(n) { List::foldl(|x, y| x ⊕ y, bv(0, n), xs) }
+    fn xorAll({ n: ℕ }, xs: List<Bits(n)>) → Bits(n) { List::foldl(λ x y => x ⊕ y, bv(0, n), xs) }
 
-    fn xorLeftRotations({ n: Nat }, ks: List<Nat>, x: Bits(n)) → Bits(n) { xorAll(List::map(|k| rotateLeft(k, x), ks)) }
+    fn xorLeftRotations({ n: ℕ }, ks: List<ℕ>, x: Bits(n)) → Bits(n) { xorAll(List::map(λ k => rotateLeft(k, x), ks)) }
 
-    fn xorRightRotations({ n: Nat }, ks: List<Nat>, x: Bits(n)) → Bits(n) { xorAll(List::map(|k| rotateRight(k, x), ks)) }
+    fn xorRightRotations({ n: ℕ }, ks: List<ℕ>, x: Bits(n)) → Bits(n) { xorAll(List::map(λ k => rotateRight(k, x), ks)) }
 
     // The bits of `y` where `x` is set and of `z` elsewhere.
-    fn selectBits({ n: Nat }, x, y, z: Bits(n)) → Bits(n) { (x & y) | ((BitVec::complement(x)) & z) }
+    fn selectBits({ n: ℕ }, x, y, z: Bits(n)) → Bits(n) { (x & y) | ((x.complement()) & z) }
 
-    fn majority({ n: Nat }, x, y, z: Bits(n)) → Bits(n) { (x & y) | (x & z) | (y & z) }
+    fn majority({ n: ℕ }, x, y, z: Bits(n)) → Bits(n) { (x & y) | (x & z) | (y & z) }
 
     // The next terms of a recurrence, one per lane of `inputs`. A window holds the latest terms,
     // oldest in the lowest lane.
-    fn recurrence({ n, w: Nat }, next: (window: Bits(n), input: Bits(w)) → Bits(w), window, inputs: Bits(n)) → Bits(n) { List::foldl(|x, i| Bits::slice(BitVec::append(next(x, Bits::lane(inputs, w, i)), x), w, n), window, List::range(n / w)) }
+    fn recurrence({ n, w: ℕ }, next: (window: Bits(n), input: Bits(w)) → Bits(w), window, inputs: Bits(n)) → Bits(n) { List::foldl(λ x i => Bits::slice(next(x, inputs.lane(w, i)).append(x), w, n), window, List::range(n / w)) }
 }
 
 // The working variables of SHA-2 and SM3.
-record HashState(w: Nat) {
+record HashState(w: ℕ) {
     a: Bits(w),
     b: Bits(w),
     c: Bits(w),
@@ -49,7 +49,7 @@ record HashState(w: Nat) {
 
 namespace HashState {
     // Each register holds four variables, the first in the highest lane.
-    fn ofRegisters(w: Nat, abef, cdgh: Bits(4 * w)) → HashState(w) { HashState(a = Bits::lane(abef, w, 3), b = Bits::lane(abef, w, 2), e = Bits::lane(abef, w, 1), f = Bits::lane(abef, w, 0), c = Bits::lane(cdgh, w, 3), d = Bits::lane(cdgh, w, 2), g = Bits::lane(cdgh, w, 1), h = Bits::lane(cdgh, w, 0)) }
+    fn ofRegisters(w: ℕ, abef, cdgh: Bits(4 * w)) → HashState(w) { HashState(a = abef.lane(w, 3), b = abef.lane(w, 2), e = abef.lane(w, 1), f = abef.lane(w, 0), c = cdgh.lane(w, 3), d = cdgh.lane(w, 2), g = cdgh.lane(w, 1), h = cdgh.lane(w, 0)) }
 
-    fn abef({ w: Nat }, s: HashState(w)) → Bits(4 * w) { Bits::ofList(4 * w, [s.f, s.e, s.b, s.a]) }
+    fn abef({ w: ℕ }, s: HashState(w)) → Bits(4 * w) { Bits::ofList(4 * w, [s.f, s.e, s.b, s.a]) }
 }

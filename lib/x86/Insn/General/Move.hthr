@@ -29,8 +29,8 @@ import x86::Syntax::Operand;
 namespace CfcmovOperands {
     fn taken({ size: Size }, x: CfcmovOperands(size)) → Sem(Unit) {
         match x {
-            toReg(dst, src) => { ReadWrite::writeGprZx(dst, (<- RegMem::read(src))) },
-            select(dst, _, src) => { ReadWrite::writeGprZx(dst, (<- RegMem::read(src))) },
+            toReg(dst, src) => { ReadWrite::writeGprZx(dst, (<- src.read())) },
+            select(dst, _, src) => { ReadWrite::writeGprZx(dst, (<- src.read())) },
             toMem(dst, src) => { ReadWrite::writeMem(size, dst, (<- ReadWrite::readGpr(size, src))) }
         }
     }
@@ -48,7 +48,7 @@ namespace Move {
     // The linear address must be aligned. SDM 2 MOVDIR64B names the offset, which may fault too.
     fn requireLine(a: Address) → Sem(Unit) {
         <- ReadWrite::requireAligned(a, 64);
-        Sem::whenShownIf(Choice::movdir64bOffsetAligned, bne(Bits::toNat((<- ReadWrite::effectiveAddress(a))) % 64, 0), ReadWrite::misalignedGp(a, 64))
+        Sem::whenShownIf(Choice::movdir64bOffsetAligned, bne((<- ReadWrite::effectiveAddress(a)).toNat() % 64, 0), ReadWrite::misalignedGp(a, 64))
     }
 }
 
@@ -60,19 +60,19 @@ namespace EnqcmdOp {
         }
     }
 
-    fn reserved(command: Bits(512), y: EnqcmdOp) → Nat {
+    fn reserved(command: Bits(512), y: EnqcmdOp) → ℕ {
         match y {
-            enqcmd => Bits::field(command, 0, 32),
-            enqcmds => Bits::field(command, 20, 11)
+            enqcmd => command.field(0, 32),
+            enqcmds => command.field(20, 11)
         }
     }
 
     fn run(op: EnqcmdOp, dst, src: Address) → Sem(Unit) {
-        <- require(op);
-        let command: Sem(Unit) = { Fault::gpIf(bne(reserved((<- ReadWrite::readWide(Atomicity::bytewise, 512, src)), op), 0)) };
-        let destination: Sem(Unit) = {
+        <- op.require();
+        let command: Sem(Unit) := { Fault::gpIf(bne(reserved((<- ReadWrite::readWide(Atomicity::bytewise, 512, src)), op), 0)) };
+        let destination: Sem(Unit) := {
             <- ReadWrite::requireAligned(dst, 64);
-            Sem::void(ReadWrite::locateMem(dst, 64, AccessKind::write))
+            ReadWrite::locateMem(dst, 64, AccessKind::write).void()
         };
         <- Sem::whenShown(Choice::enqcmdTargetFirst, destination);
         <- command;
@@ -84,45 +84,45 @@ namespace EnqcmdOp {
 namespace Move {
     fn run(x: Move) → Sem(Unit) {
         match x {
-            mov(_, p) => { RegMem::write(TwoOperands::left(p), (<- TwoOperands::readRight(p))) },
-            extend(sign, size, dst, _, src) => { ReadWrite::writeGpr(Size16Up::size(size), dst, Sign::extend(Size16Up::bits(size), (<- RegMem::read(src)), sign)) },
+            mov(_, p) => { p.left().write((<- p.readRight())) },
+            extend(sign, size, dst, _, src) => { ReadWrite::writeGpr(size.size(), dst, Sign::extend(size.bits(), (<- src.read()), sign)) },
             cwd(size) => { // CWD CDQ CQO
-                ReadWrite::writeGpr(Size16Up::size(size), Gpr::rdx, Bits::sshiftRight((<- ReadWrite::readGpr(Size16Up::size(size), Gpr::rax)), Size16Up::bits(size)))
+                ReadWrite::writeGpr(size.size(), Gpr::rdx, (<- ReadWrite::readGpr(size.size(), Gpr::rax)).sshiftRight(size.bits()))
             },
             movrs(size, dst, src) => { ReadWrite::writeReg(dst, (<- ReadWrite::readMem(size, src))) },
-            movbeLoad(size, dst, src) => { ReadWrite::writeGpr(Size16Up::size(size), dst, Lanes::reverseLanes(8, (<- RegMem::read(src)))) },
-            movbeStore(size, dst, src) => { ReadWrite::writeMem(Size16Up::size(size), dst, Lanes::reverseLanes(8, (<- ReadWrite::readGpr(Size16Up::size(size), src)))) },
-            bswap(b16, dst) => { ReadWrite::writeGpr(Size::b16, dst, (<- Sem::undefinedResult(ChipResult::bswap16, 16))([Bits::toNat((<- Registers::gpr(dst)))])) },
-            bswap(size, dst) => { ReadWrite::writeGpr(Size16Up::size(size), dst, Lanes::reverseLanes(8, (<- ReadWrite::readGpr(Size16Up::size(size), dst)))) },
+            movbeLoad(size, dst, src) => { ReadWrite::writeGpr(size.size(), dst, Lanes::reverseLanes(8, (<- src.read()))) },
+            movbeStore(size, dst, src) => { ReadWrite::writeMem(size.size(), dst, Lanes::reverseLanes(8, (<- ReadWrite::readGpr(size.size(), src)))) },
+            bswap(b16, dst) => { ReadWrite::writeGpr(Size::b16, dst, (<- Sem::undefinedResult(ChipResult::bswap16, 16))([(<- Registers::gpr(dst)).toNat()])) },
+            bswap(size, dst) => { ReadWrite::writeGpr(size.size(), dst, Lanes::reverseLanes(8, (<- ReadWrite::readGpr(size.size(), dst)))) },
             xlat(seg, addressSize) => {
-                let index = Bits::zext(64, (<- ReadWrite::readGpr(Size::b8, Gpr::rax)));
+                let index := Bits::zext(64, (<- ReadWrite::readGpr(Size::b8, Gpr::rax)));
                 ReadWrite::writeGpr(Size::b8, Gpr::rax, (<- ReadWrite::readMem(Size::b8, Address(seg = seg, origin = AddrOrigin::regs(Some(Gpr::rbx), None), disp = index, addressSize = addressSize))))
             },
-            lea(size, dst, src) => { ReadWrite::writeGpr(Size16Up::size(size), dst, Bits::zext(Size16Up::bits(size), (<- ReadWrite::effectiveAddress(src)))) },
+            lea(size, dst, src) => { ReadWrite::writeGpr(size.size(), dst, Bits::zext(size.bits(), (<- ReadWrite::effectiveAddress(src)))) },
             cmovcc(cond, size, dst, src) => {
-                let taken = Cond::holds((<- Sem::regs).flags, cond);
+                let taken := Cond::holds((<- Sem::regs).flags, cond);
                 let skip <- if taken { Sem::pure(false) } else { Sem::shows(Choice::cmovSkipsLoad) };
-                let old <- ReadWrite::readGpr(Size16Up::size(size), Ndd::left(dst));
-                let new <- if skip { Sem::pure(old) } else { RegMem::read(src) };
-                Ndd::write(Size16Up::size(size), if taken { new } else { old }, dst)
+                let old <- ReadWrite::readGpr(size.size(), dst.left());
+                let new <- if skip { Sem::pure(old) } else { src.read() };
+                Ndd::write(size.size(), if taken { new } else { old }, dst)
             },
-            cfcmovcc(cond, _, move) => { if Cond::holds((<- Sem::regs).flags, cond) { CfcmovOperands::taken(move) } else { CfcmovOperands::skipped(move) } },
+            cfcmovcc(cond, _, move) => { if Cond::holds((<- Sem::regs).flags, cond) { move.taken() } else { move.skipped() } },
             movnti(size, dst, src) => {
-                let loc <- ReadWrite::locateMem(dst, Size32Up::bytes(size), AccessKind::write);
-                Access::storeAs(Atomicity::nonTemporal, StoreKind::nonTemporal, loc, (<- ReadWrite::readGpr(Size32Up::size(size), src)))
+                let loc <- ReadWrite::locateMem(dst, size.bytes(), AccessKind::write);
+                Access::storeAs(Atomicity::nonTemporal, StoreKind::nonTemporal, loc, (<- ReadWrite::readGpr(size.size(), src)))
             },
             movdiri(size, dst, src) => {
-                let loc <- ReadWrite::locateMem(dst, Size32Up::bytes(size), AccessKind::write);
-                Access::storeAs(Atomicity::direct, StoreKind::nonTemporal, loc, (<- ReadWrite::readGpr(Size32Up::size(size), src)))
+                let loc <- ReadWrite::locateMem(dst, size.bytes(), AccessKind::write);
+                Access::storeAs(Atomicity::direct, StoreKind::nonTemporal, loc, (<- ReadWrite::readGpr(size.size(), src)))
             },
             movdir64b(base, src) => {
-                let dst = Address::inReg(Seg::es, base, src.addressSize);
+                let dst := Address::inReg(Seg::es, base, src.addressSize);
                 <- Sem::whenShown(Choice::movdir64bAlignmentFirst, requireLine(dst));
                 let line <- ReadWrite::readWide(Atomicity::ordinary, 512, src);
                 <- requireLine(dst);
                 Access::storeAs(Atomicity::direct, StoreKind::nonTemporal, (<- ReadWrite::locateMem(dst, 64, AccessKind::write)), line)
             },
-            enqcmd(op, dst, src) => EnqcmdOp::run(op, Address::inReg(Seg::es, dst, src.addressSize), src),
+            enqcmd(op, dst, src) => op.run(Address::inReg(Seg::es, dst, src.addressSize), src),
             nop => Sem::pure(()),
             ud2 => Fault::ud
         }

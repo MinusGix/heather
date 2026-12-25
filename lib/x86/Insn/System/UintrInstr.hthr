@@ -40,15 +40,15 @@ namespace UintrInstr {
     // The flags that belong to the kernel are kept. With `uiretUif`, user interrupts stay masked if
     // bit 1 is clear.
     fn loadUserFlags(v: Bits(64)) → Sem(Unit) {
-        let g = SystemFlags::ofBits(v);
-        let enabled = Bits::bit(v, 1) || (! CpuModel::has((<- Sem::cpu), Feature::uiretUif));
-        <- Registers::setFlags(|_| Flags::ofBits(v));
-        <- Registers::setSystemFlags(|f| f with { tf = g.tf, nt = g.nt, rf = g.rf, ac = g.ac, id = g.id });
-        Registers::setUintr(|u| u with { uif = enabled })
+        let g := SystemFlags::ofBits(v);
+        let enabled := v.bit(1) || (! (<- Sem::cpu).has(Feature::uiretUif));
+        <- Registers::setFlags(λ _ => Flags::ofBits(v));
+        <- Registers::setSystemFlags(λ f => f with { tf = g.tf, nt = g.nt, rf = g.rf, ac = g.ac, id = g.id });
+        Registers::setUintr(λ u => u with { uif = enabled })
     }
 
     fn execUiret → Sem(Unit) {
-        let pair <- Sem::par(Stack::stackWord(Size::b64, 0), Sem::par(Stack::stackWord(Size::b64, 8), Stack::stackWord(Size::b64, 16)));
+        let pair <- Stack::stackWord(Size::b64, 0).par(Stack::stackWord(Size::b64, 8).par(Stack::stackWord(Size::b64, 16)));
         <- Stack::jump(pair.fst);
         <- Sem::when(Regs::shadowActive((<- Sem::regs)), popShadowReturn(pair.fst));
         <- loadUserFlags(pair.snd.fst);
@@ -61,22 +61,22 @@ namespace UintrInstr {
 fn Upid → Sort { Bits(128) }
 
 namespace Upid {
-    fn valid(d: Upid) → Bool { beq(Bits::slice(d, 2, 14), bv(0, 14)) && beq(Bits::slice(d, 24, 8), bv(0, 8)) }
+    fn valid(d: Upid) → Bool { beq(d.slice(2, 14), bv(0, 14)) && beq(d.slice(24, 8), bv(0, 8)) }
 
-    fn wantsNotification(d: Upid) → Bool { beq(Bits::slice(d, 0, 2), bv(0, 2)) }
+    fn wantsNotification(d: Upid) → Bool { beq(d.slice(0, 2), bv(0, 2)) }
 
-    fn notificationVector(d: Upid) → Bits(8) { Bits::slice(d, 16, 8) }
+    fn notificationVector(d: Upid) → Bits(8) { d.slice(16, 8) }
 
     // An invalid descriptor is left as it is.
-    fn post(d: Upid, vector: Nat) → Upid { if valid(d) { d | Bits::ofFlags(128, [(0, wantsNotification(d)), (64 + vector, true)]) } else { d } }
+    fn post(d: Upid, vector: ℕ) → Upid { if d.valid() { d | Bits::ofFlags(128, [(0, d.wantsNotification()), (64 + vector, true)]) } else { d } }
 
     // In xAPIC mode an ID has 8 bits, and FFH is a broadcast. SDM 2 SENDUIPI, 3A 13.6.2.1.
-    fn destination(d: Upid, x2Mode: Bool) → Bits(32) { if x2Mode { Bits::slice(d, 32, 32) } else if beq(Bits::slice(d, 40, 8), bv(0xFF, 8)) { Bits::allOnes(32) } else { Bits::zext(32, Bits::slice(d, 40, 8)) } }
+    fn destination(d: Upid, x2Mode: Bool) → Bits(32) { if x2Mode { d.slice(32, 32) } else if beq(d.slice(40, 8), bv(0xFF, 8)) { Bits::allOnes(32) } else { Bits::zext(32, d.slice(40, 8)) } }
 
     // The notification is a command to the interrupt controller.
     fn notify(d: Upid) → Sem(Unit) {
         let a <- Sem::ask(Req::readApic);
-        ApicMsr::write(ApicMsr::icr, BitVec::append(destination(d, a.x2Mode), Bits::zext(32, notificationVector(d))))
+        ApicMsr::icr.write(d.destination(a.x2Mode).append(Bits::zext(32, d.notificationVector())))
     }
 }
 
@@ -84,7 +84,7 @@ namespace UintrInstr {
     // Below level 3, the AC flag may let these accesses reach user pages. SDM 3A 4.2.
     fn locateForSend(la: Bits(64), kind: AccessKind) → Sem(Loc) {
         let r <- Sem::regs;
-        let explicit = if r.systemFlags.ac && (! Regs::inUserMode(r)) { [Privilege::supervisor(true)] } else { Nil };
+        let explicit := if r.systemFlags.ac && (! Regs::inUserMode(r)) { [Privilege::supervisor(true)] } else { [] };
         Access::locateLinear(r, la, 16, Access(kind = kind, privilege = (<- Sem::anyOf(Privilege::implicit_, explicit)), width = Size32Up::b64), Fault::gp)
     }
 }
@@ -94,23 +94,23 @@ fn Uitte → Sort { Bits(128) }
 
 namespace Uitte {
     // The valid bit is set, reserved bits are clear and the descriptor is aligned.
-    fn valid(e: Uitte) → Bool { beq(Bits::slice(e, 0, 8), bv(1, 8)) && beq(Bits::slice(e, 14, 56), bv(0, 56)) }
+    fn valid(e: Uitte) → Bool { beq(e.slice(0, 8), bv(1, 8)) && beq(e.slice(14, 56), bv(0, 56)) }
 
-    fn vector(e: Uitte) → Nat { Bits::field(e, 8, 6) }
+    fn vector(e: Uitte) → ℕ { e.field(8, 6) }
 
-    fn upidAddress(e: Uitte) → Bits(64) { Bits::lane(e, 64, 1) }
+    fn upidAddress(e: Uitte) → Bits(64) { e.lane(64, 1) }
 }
 
 namespace UintrInstr {
     fn execSenduipi(notify: Upid → Sem(Unit), index: Bits(64)) → Sem(Unit) {
-        let u = (<- Sem::regs).uintr;
-        <- Fault::udIf(! Uintr::maySend(u));
-        <- Fault::gpIf(Bits::ult(Bits::zext(64, u.uittSize), index));
-        let loc <- locateForSend((u.uittAddr & (BitVec::complement(bv(15, 64)))) + (index << 4), AccessKind::read);
+        let u := (<- Sem::regs).uintr;
+        <- Fault::udIf(! u.maySend());
+        <- Fault::gpIf(Bits::zext(64, u.uittSize).ult(index));
+        let loc <- locateForSend((u.uittAddr & (bv(15, 64).complement())) + (index << 4), AccessKind::read);
         let entry <- Access::loadAs(Atomicity::bytewise, 128, loc);
         <- Fault::gpIf(! Uitte::valid(entry));
         let receiver <- locateForSend(Uitte::upidAddress(entry), AccessKind::write);
-        let old <- Access::implicitRmw(receiver, |x| Upid::post(x, Uitte::vector(entry)));
+        let old <- Access::implicitRmw(receiver, λ x => Upid::post(x, Uitte::vector(entry)));
         <- Fault::gpIf(! Upid::valid(old));
         Sem::when(Upid::wantsNotification(old), notify(old))
     }
@@ -119,11 +119,11 @@ namespace UintrInstr {
         let r <- Sem::regs;
         <- Fault::udIf(! r.cr4.uintr);
         match i {
-            clui => Registers::setUintr(|u| u with { uif = false }),
-            stui => Registers::setUintr(|u| u with { uif = true }),
+            clui => Registers::setUintr(λ u => u with { uif = false }),
+            stui => Registers::setUintr(λ u => u with { uif = true }),
             testui => Registers::setOnlyFlag(Flag::cf, r.uintr.uif),
             uiret => execUiret,
-            senduipi(index) => execSenduipi(Upid::notify, Table::get(r.gpr, index))
+            senduipi(index) => execSenduipi(Upid::notify, r.gpr.get(index))
         }
     }
 }

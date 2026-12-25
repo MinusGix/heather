@@ -24,14 +24,14 @@ import x86::Init::Basic::{ List::foldr, List::map };
 
 namespace BigEndian {
     // Something that a computation can find out for each number below `n`.
-    fn every(n: Nat, holds: Nat → Bool) → Bool {
+    fn every(n: ℕ, holds: ℕ → Bool) → Bool {
         match n {
             0 => true,
-            k + 1 with (before) => Bool::and(before, holds(k))
+            k + 1 with (before) => before.and(holds(k))
         }
     }
 
-    theorem every_is(n: Nat, holds: Nat → Bool, all: every(n, holds) == true): ∀ i: Nat, i < n → holds(i) == true {
+    theorem every_is(n: ℕ, holds: ℕ → Bool, all: every(n, holds)): ∀ i < n, holds(i) {
         match n generalizing (all) {
             0 => λ i h => false_elim(by omega),
             k + 1 with (ih) => λ i h => if last: i = k {
@@ -41,95 +41,95 @@ namespace BigEndian {
     }
 
     // # PSHUFB
-    fn shuffled(x, indices: Bits(128)) → Bits(128) { Made::by (Operands::applied(|_, _| Shuffle::shuffleBytes, 128, 128), (x, (x, (indices, ())))) }
+    fn shuffled(x, indices: Bits(128)) → Bits(128) { Made::by (Operands::applied(λ _ _ => Shuffle::shuffleBytes, 128, 128), (x, (x, (indices, ())))) }
 
-    theorem shuffled_is(x, indices: Bits(128)): shuffled(x, indices) == Shuffle::shuffleBytes(x, indices) { Operands::applied_is(|_, _| Shuffle::shuffleBytes, x, x, indices) }
+    theorem shuffled_is(x, indices: Bits(128)): shuffled(x, indices) = Shuffle::shuffleBytes(x, indices) { Operands::applied_is(λ _ _ => Shuffle::shuffleBytes, x, x, indices) }
 
     // workaround: [[k1-projection-against-a-slice]]. The indices are a variable `m` here, so that nothing
     // computes their lanes to compare them.
-    theorem chosen(x, m: Bits(128), i, j: Nat, h: i < 16, clear: Bool::not(Shuffle::laneSign(8, m, i)) == true, index: std::num::nat::mod(Bits::toNat(Bits::lane(m, 8, i)), 16) == j): Bits::lane(Shuffle::shuffleBytes(x, m), 8, i) == Bits::lane(x, 8, j) {
+    theorem chosen(x, m: Bits(128), i, j: ℕ, h: i < 16, clear: Shuffle::laneSign(8, m, i).not() = true, index: std::num::nat::mod(m.lane(8, i).toNat(), 16) = j): Shuffle::shuffleBytes(x, m).lane(8, i) = x.lane(8, j) {
         let picked := Lanes::zipLanes(128, Shuffle::pickLanes(8), x, m);
-        have plain: Shuffle::laneSign(8, m, i) == false := match Shuffle::laneSign(8, m, i) generalizing (clear) {
+        have plain: Shuffle::laneSign(8, m, i) = false := match Shuffle::laneSign(8, m, i) {
             false => Refl(),
             true => clear
         };
-        have first: Bits::lane(Shuffle::shuffleBytes(x, m), 8, i) == Bits::lane(if Shuffle::laneSign(8, m, i) { bv(0, 128) } else { picked }, 8, i) := Lanes::of(128, 8, λ i => Bits::lane(if Shuffle::laneSign(8, m, i) { bv(0, 128) } else { picked }, 8, i), i, h);
-        have second: Bits::lane(picked, 8, i) == Bits::lane(x, 8, std::num::nat::mod(Bits::toNat(Bits::lane(m, 8, i)), 16)) :=
-            cong_fn(λ z => Bits::lane(z, 8, i), Lanes::one_block(Shuffle::pickLanes(8), x, m)).trans(Lanes::map(8, λ k => Bits::lane(x, 8, std::num::nat::mod(Bits::toNat(k), 16)), m, i, h));
-        first.trans(cong_fn(λ(b: Bool) => Bits::lane(if b { bv(0, 128) } else { picked }, 8, i), plain).trans(second.trans(cong_fn(Bits::lane(x, 8), index))))
+        have first: Shuffle::shuffleBytes(x, m).lane(8, i) = Bits::lane(if Shuffle::laneSign(8, m, i) { bv(0, 128) } else { picked }, 8, i) := Lanes::of(128, 8, λ i => Bits::lane(if Shuffle::laneSign(8, m, i) { bv(0, 128) } else { picked }, 8, i), i, h);
+        have second: picked.lane(8, i) = x.lane(8, std::num::nat::mod(m.lane(8, i).toNat(), 16)) :=
+            cong_fn(λ z => z.lane(8, i), Lanes::one_block(Shuffle::pickLanes(8), x, m)).trans(Lanes::map(8, λ k => x.lane(8, std::num::nat::mod(k.toNat(), 16)), m, i, h));
+        first.trans(cong_fn(λ(b: Bool) => Bits::lane(if b { bv(0, 128) } else { picked }, 8, i), plain).trans(second.trans(cong_fn(x.lane(8), index))))
     }
 
     // # The bytes of a number
     // `turned(xs, ys)` is `xs` from behind, and then `ys`.
     fn turned(xs, ys: List<Byte>) → List<Byte> {
         match xs generalizing (ys) {
-            Nil => ys,
-            Cons(x, _) with (ih) => ih(Cons(x, ys))
+            [] => ys,
+            [x, .._] with (ih) => ih([x, ..ys])
         }
     }
 
-    fn value(xs: List<Byte>) → Nat { xs.foldl(λ acc b => mul(acc, 256) + BitVec::toNat(b), 0) }
+    fn value(xs: List<Byte>) → ℕ { xs.foldl(λ acc b => mul(acc, 256) + BitVec::toNat(b), 0) }
 
-    fn place(x: Byte, above: Nat) → Nat { Bits::toNat(x) + (pow(2, 8) * above) }
+    fn place(x: Byte, above: ℕ) → ℕ { x.toNat() + (pow(2, 8) * above) }
 
-    theorem either_way(a, x: Nat): x + mul(256, a) == mul(a, 256) + x { by omega }
+    theorem either_way(a, x: ℕ): x + mul(256, a) = mul(a, 256) + x { by omega }
 
-    theorem step(acc: Nat, x: Byte): place(x, acc) == mul(acc, 256) + BitVec::toNat(x) { either_way(acc, Bits::toNat(x)) }
+    theorem step(acc: ℕ, x: Byte): place(x, acc) = mul(acc, 256) + BitVec::toNat(x) { either_way(acc, x.toNat()) }
 
-    theorem value_turned(xs, ys: List<Byte>, acc: Nat, h: List::foldr(place, 0, ys) == acc): xs.foldl(λ acc b => mul(acc, 256) + BitVec::toNat(b), acc) == List::foldr(place, 0, turned(xs, ys)) {
+    theorem value_turned(xs, ys: List<Byte>, acc: ℕ, h: List::foldr(place, 0, ys) = acc): xs.foldl(λ acc b => mul(acc, 256) + BitVec::toNat(b), acc) = List::foldr(place, 0, turned(xs, ys)) {
         match xs generalizing (ys, acc, h) {
-            Nil => h,
-            Cons(x, _) with (ih) => ih(Cons(x, ys), mul(acc, 256) + BitVec::toNat(x), cong_fn(place(x), h).trans(step(acc, x)))
+            [] => h,
+            [x, .._] with (ih) => ih([x, ..ys], mul(acc, 256) + BitVec::toNat(x), cong_fn(place(x), h).trans(step(acc, x)))
         }
     }
 
-    theorem past(xs, ys: List<Byte>, k: Nat, d: Byte): List::getD(turned(xs, ys), List::len(xs) + k, d) == List::getD(ys, k, d) {
+    theorem past(xs, ys: List<Byte>, k: ℕ, d: Byte): turned(xs, ys).getD(xs.len() + k, d) = ys.getD(k, d) {
         match xs generalizing (ys, k) {
-            Nil => cong_fn(λ n => List::getD(ys, n, d), by omega),
-            Cons(x, r) with (ih) => Eq::trans(cong_fn(λ n => List::getD(turned(r, Cons(x, ys)), n, d), by omega), ih(Cons(x, ys), Succ(k)))
+            [] => cong_fn(λ n => ys.getD(n, d), by omega),
+            [x, ..r] with (ih) => Eq::trans(cong_fn(λ n => turned(r, [x, ..ys]).getD(n, d), by omega), ih([x, ..ys], Succ(k)))
         }
     }
 
-    theorem inside(xs, ys: List<Byte>, k, i: Nat, d: Byte, h: Succ(k + i) = List::len(xs)): List::getD(turned(xs, ys), k, d) == List::getD(xs, i, d) {
+    theorem inside(xs, ys: List<Byte>, k, i: ℕ, d: Byte, h: Succ(k + i) = xs.len()): turned(xs, ys).getD(k, d) = xs.getD(i, d) {
         match xs generalizing (ys, i, h) {
-            Nil => false_elim(by omega),
-            Cons(x, r) with (ih) => match i {
-                0 => Eq::trans(cong_fn(λ n => List::getD(turned(r, Cons(x, ys)), n, d), by omega), past(r, Cons(x, ys), 0, d)),
-                i + 1 => ih(Cons(x, ys), i, by omega)
+            [] => false_elim(by omega),
+            [x, ..r] with (ih) => match i {
+                0 => Eq::trans(cong_fn(λ n => turned(r, [x, ..ys]).getD(n, d), by omega), past(r, [x, ..ys], 0, d)),
+                i + 1 => ih([x, ..ys], i, by omega)
             }
         }
     }
 
     // Byte `i` of the number is the byte of the list that has `i` after it.
-    theorem number_byte(n: Nat, xs: List<Byte>, i, j: Nat, h: i < n / 8, e: Succ(i + j) = List::len(xs)): Bits::lane(bv(value(xs), n), 8, i) == List::getD(xs, j, bv(0, 8)) {
-        have as_list: bv(value(xs), n) == Bits::ofList(n, turned(xs, [])) := cong_fn(λ v => bv(v, n), value_turned(xs, [], 0, Refl()));
+    theorem number_byte(n: ℕ, xs: List<Byte>, i, j: ℕ, h: i < n / 8, e: Succ(i + j) = xs.len()): Bits::lane(bv(value(xs), n), 8, i) = xs.getD(j, bv(0, 8)) {
+        have as_list: bv(value(xs), n) = Bits::ofList(n, turned(xs, [])) := cong_fn(λ v => bv(v, n), value_turned(xs, [], 0, Refl()));
         cong_fn(λ z => Bits::lane(z, 8, i), as_list).trans(Lanes::of_list(n, turned(xs, []), i, h).trans(inside(xs, [], i, j, bv(0, 8), e)))
     }
 
-    theorem loaded_byte(bs: List<Byte>, j: Nat, h: j < 16): Bits::lane(Bits::ofBytes(128, bs), 8, j) == List::getD(bs, j, bv(0, 8)) {
+    theorem loaded_byte(bs: List<Byte>, j: ℕ, h: j < 16): Bits::ofBytes(128, bs).lane(8, j) = bs.getD(j, bv(0, 8)) {
         BitVec::ext_bit_at(8, _, _, λ b below => Lanes::lane_bit(Bits::ofBytes(128, bs), 8, j, b, below).trans(Bits::ofBytes_bit(128, bs, j, b, below, Lanes::fits(128, 8, j, b, h, below))))
     }
 
     // # Bytes in memory
-    fn bytes(m: Bytewise, la: Linear, n: Nat) → List<Byte> { List::map(m, Linear::span(la, n)) }
+    fn bytes(m: Bytewise, la: Linear, n: ℕ) → List<Byte> { List::map(m, la.span(n)) }
 
-    theorem len_bytes(m: Bytewise, la: Linear, n: Nat): List::len(bytes(m, la, n)) == n {
+    theorem len_bytes(m: Bytewise, la: Linear, n: ℕ): bytes(m, la, n).len() = n {
         match n generalizing (la) {
             0 => Refl(),
             k + 1 with (ih) => cong_fn(λ n => Succ(n), ih(la + bv(1, 64)))
         }
     }
 
-    theorem bytes_add(m: Bytewise, la: Linear, a, b: Nat): bytes(m, la, a + b) == bytes(m, la, a) ++ bytes(m, la + bv(a, 64), b) {
+    theorem bytes_add(m: Bytewise, la: Linear, a, b: ℕ): bytes(m, la, a + b) = bytes(m, la, a) ++ bytes(m, la + bv(a, 64), b) {
         match a generalizing (la) {
             0 => Eq::trans(cong_fn(bytes(m, la), by omega), cong_fn(λ p => bytes(m, p, b), Linear::plus_zero(la).symm)),
             k + 1 with (ih) => {
-                have rest: bytes(m, la + bv(1, 64), k + b) == bytes(m, la + bv(1, 64), k) ++ bytes(m, la + bv(Succ(k), 64), b) := ih(la + bv(1, 64)).trans(cong_fn(λ p => bytes(m, la + bv(1, 64), k) ++ bytes(m, p, b), Linear::step(la, k)));
+                have rest: bytes(m, la + bv(1, 64), k + b) = bytes(m, la + bv(1, 64), k) ++ bytes(m, la + bv(Succ(k), 64), b) := ih(la + bv(1, 64)).trans(cong_fn(λ p => bytes(m, la + bv(1, 64), k) ++ bytes(m, p, b), Linear::step(la, k)));
                 have longer: Succ(k) + b = Succ(k + b) := by omega;
-                cong_fn(bytes(m, la), longer).trans(cong_fn(λ bs => Cons(m(la), bs), rest))
+                cong_fn(bytes(m, la), longer).trans(cong_fn(λ bs => [m(la), ..bs], rest))
             }
         }
     }
 
-    theorem byte_there(m: Bytewise, la: Linear, n, j: Nat, h: j < n): List::getD(bytes(m, la, n), j, bv(0, 8)) == m(la + bv(j, 64)) { Linear::span_get(m, bv(0, 8), la, n, j, h) }
+    theorem byte_there(m: Bytewise, la: Linear, n, j: ℕ, h: j < n): bytes(m, la, n).getD(j, bv(0, 8)) = m(la + bv(j, 64)) { Linear::span_get(m, bv(0, 8), la, n, j, h) }
 }

@@ -74,7 +74,7 @@ namespace Pages({ count: u64 }) {
     theorem step_some(s: Pages(count), p: u64, k: p < count): 1 <= (s.step_from(p, k)).toNat() ∧ (s.step_from(p, k)).toNat() <= 65 {
         have few := few_zeros(s.free_word(p, k) >> 1);
         have low: (p & 63).toNat() < 64 := word_low_six(p);
-        have both := Condition::either(λ(n: u64) => 1 <= n.toNat() ∧ n.toNat() <= 65, λ(_: s.free_word(p, k) >> 1 == 0) => rest_and(p & 63, low), λ(_: ¬(s.free_word(p, k) >> 1 == 0)) => one_and((s.free_word(p, k) >> 1).ctz(), few));
+        have both := Condition::either(λ(n: u64) => 1 <= n.toNat() ∧ n.toNat() <= 65, λ(_: s.free_word(p, k) >> 1 = 0) => rest_and(p & 63, low), λ(_: ¬(s.free_word(p, k) >> 1 = 0)) => one_and((s.free_word(p, k) >> 1).ctz(), few));
         both
     }
 
@@ -129,7 +129,7 @@ namespace Pages({ count: u64 }) {
     // # Pages that are elsewhere
     // These are the words now. There are as many as before.
     fn become(self: &mut Pages(count), words: List<u64>, long: words.len() = self.words.len()) {
-        self := Pages::mk(words, eq_subst_l(λ(n: Nat) => 512 * count.toNat() <= n, long, self.room), self.region);
+        self := Pages::mk(words, eq_subst_l(λ(n: ℕ) => 512 * count.toNat() <= n, long, self.room), self.region);
     }
 
     fn away_word(s: Pages(count), r: u64, k: r < rows(count)) → u64 { s.get(away_at(count, r), s.region.away_in(r, k)) }
@@ -193,7 +193,7 @@ namespace Room<M: Mover, count: u64> {
     // matter which: they are all the same but for what they hold.
     fn bring_back(self: &mut Room<M, count>, b, k: u64) {
         for i in k {
-            self.fetch(self.pages.some_away, b, i);
+            self.fetch(self.pages.some_away(), b, i);
         }
     }
 

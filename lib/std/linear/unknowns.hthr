@@ -15,7 +15,7 @@ fn skip_back(p, i: ℕ) → ℕ { if i < p { i } else { i - 1 } }
 
 theorem skip_below({ m, i: ℕ }, p: ℕ, low: i < m): skip(p, i) < Succ(m) { by ground(skip, low) }
 
-theorem skipped({ m, i, p: ℕ }, inside: p < Succ(m), low: i < Succ(m), other: ¬(i = p)): ∃ h: ℕ, h < m ∧ i = skip(p, h) {
+theorem skipped({ m, i, p: ℕ }, inside: p < Succ(m), low: i < Succ(m), other: ¬(i = p)): ∃ h < m, i = skip(p, h) {
     ⟨skip_back(p, i), by ground(skip_back, inside, low, other), by ground(skip, skip_back, other)⟩
 }
 
@@ -54,7 +54,7 @@ theorem Matrix::other_rows<K: Semiring>({ m, n: ℕ }, A: Matrix<K, Succ(m), n>,
 theorem Matrix::more_unknowns<K: CommRing + DecidableField>({ m, n: ℕ }, A: Matrix<K, m, n>, more: m < n): ∃ x: Vector<K, n>, A * x ≈ 0 ∧ ∃ j: ℕ, ∃ inside: j < n, x[j] ≈ 1 {
     match n generalizing (m, A) {
         0 => false_elim(by omega),
-        k + 1 with (fewer) => match A.first().find_inverse {
+        k + 1 with (fewer) => match A.first().find_inverse() {
             // The first column is 0, so the first unknown can be 1.
             Inr(zero) => {
                 let others: Vector<K, k> := 0;
@@ -63,7 +63,7 @@ theorem Matrix::more_unknowns<K: CommRing + DecidableField>({ m, n: ℕ }, A: Ma
                     by ring
                 }, 0, by omega, K.same_of_eq(Vector::on_top_first)⟩
             },
-            Inl(⟨p, inside, d, inverse⟩) => match m generalizing (A) {
+            Inl(⟨p, inside, d, inverse⟩) => match m {
                 0 => false_elim(by omega),
                 l + 1 => {
                     let c := A.first().times(d);

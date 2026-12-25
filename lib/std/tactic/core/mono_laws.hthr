@@ -5,82 +5,82 @@ import self::support;
 // laws before two-sided laws to minimize premises.
 struct MonoLaw {
     strict: Bool,
-    op: Nat,
-    moves: List<Nat>,
-    lemma: Nat,
+    op: ℕ,
+    moves: List<ℕ>,
+    lemma: ℕ,
 }
 
 struct SignLaw {
     strict: Bool,
-    op: Nat,
-    lemma: Nat,
+    op: ℕ,
+    lemma: ℕ,
 }
 
 // Lemmas for replacing a side by an equivalent term when reading casts.
 struct PushLaws {
-    le_l: Nat,
-    le_r: Nat,
-    lt_l: Nat,
-    lt_r: Nat,
+    le_l: ℕ,
+    le_r: ℕ,
+    lt_l: ℕ,
+    lt_r: ℕ,
 }
 
-fn mono_law(strict: Bool, op: Nat, moves: List<Nat>, lemma: Nat) → MonoLaw { MonoLaw::mk(strict, op, moves, lemma) }
+fn mono_law(strict: Bool, op: ℕ, moves: List<ℕ>, lemma: ℕ) → MonoLaw { MonoLaw::mk(strict, op, moves, lemma) }
 
-fn mono_sign(strict: Bool, op: Nat, lemma: Nat) → SignLaw { SignLaw::mk(strict, op, lemma) }
+fn mono_sign(strict: Bool, op: ℕ, lemma: ℕ) → SignLaw { SignLaw::mk(strict, op, lemma) }
 
 // A dictionary argument by position, a field read or a named global.
 // The dictionary itself is the first argument of a field read.
 inductive ClassOp {
-    MonoIndex(i: Nat),
-    MonoField(name: Nat),
-    MonoNamed(name: Nat),
+    MonoIndex(i: ℕ),
+    MonoField(name: ℕ),
+    MonoNamed(name: ℕ),
 }
 
 struct ClassLaw {
     strict: Bool,
     op: ClassOp,
-    moves: List<Nat>,
-    lemma: Nat,
+    moves: List<ℕ>,
+    lemma: ℕ,
 }
 
 struct ClassSign {
     strict: Bool,
     op: ClassOp,
-    lemma: Nat,
+    lemma: ℕ,
 }
 
-fn class_law(strict: Bool, op: ClassOp, moves: List<Nat>, lemma: Nat) → ClassLaw { ClassLaw::mk(strict, op, moves, lemma) }
+fn class_law(strict: Bool, op: ClassOp, moves: List<ℕ>, lemma: ℕ) → ClassLaw { ClassLaw::mk(strict, op, moves, lemma) }
 
-fn class_sign(strict: Bool, op: ClassOp, lemma: Nat) → ClassSign { ClassSign::mk(strict, op, lemma) }
+fn class_sign(strict: Bool, op: ClassOp, lemma: ℕ) → ClassSign { ClassSign::mk(strict, op, lemma) }
 
 // Rules for one order or class can be distributed across entries.
 // MonoUnsub registers the identity x - y = x + (-y).
 inductive MonoEntry {
-    MonoOrder(le: Nat, lt: Nat, reflexive: Nat, weaken: Nat, pushes: Option<PushLaws>),
-    MonoRules(le: Nat, laws: List<MonoLaw>, signs: List<SignLaw>),
-    MonoClass(class_id: Nat, lt: Nat, le: Nat, reflexive: Nat, weaken: Nat, pushes: PushLaws),
-    MonoClassRules(class_id: Nat, laws: List<ClassLaw>, signs: List<ClassSign>),
-    MonoUnsub(sub: Nat, add: Nat, neg: Nat),
+    MonoOrder(le: ℕ, lt: ℕ, reflexive: ℕ, weaken: ℕ, pushes: Option<PushLaws>),
+    MonoRules(le: ℕ, laws: List<MonoLaw>, signs: List<SignLaw>),
+    MonoClass(class_id: ℕ, lt: ℕ, le: ℕ, reflexive: ℕ, weaken: ℕ, pushes: PushLaws),
+    MonoClassRules(class_id: ℕ, laws: List<ClassLaw>, signs: List<ClassSign>),
+    MonoUnsub(sub: ℕ, add: ℕ, neg: ℕ),
 }
 
 // Explicit bindings for the host's Nat operation and theorem tables.
 struct MonoNatNames {
-    le: Nat,
-    lt: Nat,
-    reflexive: Nat,
-    weaken: Nat,
-    plus: Nat,
-    times: Nat,
-    power: Nat,
-    add_l: Nat,
-    add_r: Nat,
-    add_both: Nat,
-    mul_l: Nat,
-    mul_r: Nat,
-    mul_both: Nat,
-    pow_r: Nat,
+    le: ℕ,
+    lt: ℕ,
+    reflexive: ℕ,
+    weaken: ℕ,
+    plus: ℕ,
+    times: ℕ,
+    power: ℕ,
+    add_l: ℕ,
+    add_r: ℕ,
+    add_both: ℕ,
+    mul_l: ℕ,
+    mul_r: ℕ,
+    mul_both: ℕ,
+    pow_r: ℕ,
 }
 
 fn mono_nat_order(n: MonoNatNames) → MonoEntry { MonoOrder(n.le, n.lt, n.reflexive, n.weaken, None) }
 
-fn mono_nat_rules(n: MonoNatNames) → MonoEntry { MonoRules(n.le, [mono_law(false, n.plus, [1], n.add_l), mono_law(false, n.plus, [0], n.add_r), mono_law(false, n.plus, [0, 1], n.add_both), mono_law(false, n.times, [1], n.mul_l), mono_law(false, n.times, [0], n.mul_r), mono_law(false, n.times, [0, 1], n.mul_both), mono_law(false, n.power, [1], n.pow_r)], Nil) }
+fn mono_nat_rules(n: MonoNatNames) → MonoEntry { MonoRules(n.le, [mono_law(false, n.plus, [1], n.add_l), mono_law(false, n.plus, [0], n.add_r), mono_law(false, n.plus, [0, 1], n.add_both), mono_law(false, n.times, [1], n.mul_l), mono_law(false, n.times, [0], n.mul_r), mono_law(false, n.times, [0, 1], n.mul_both), mono_law(false, n.power, [1], n.pow_r)], []) }

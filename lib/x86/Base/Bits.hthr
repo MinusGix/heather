@@ -13,77 +13,77 @@ import x86::Std::List::{ List::filter, List::foldl };
 
 // An `n`-bit word. The model uses the functions below, negation, literals such as `5 # 64`, and
 // `+ - * / % &&& ||| ^^^ ~~~ <<< >>> ++ == !=`.
-fn Bits(n: Nat) → Sort { BitVec(n) }
+fn Bits(n: ℕ) → Sort { BitVec(n) }
 
 fn Byte → Sort { Bits(8) }
 
 namespace Bits {
-    fn toNat({ n: Nat }, x: Bits(n)) → Nat { BitVec::toNat(x) }
+    fn toNat({ n: ℕ }, x: Bits(n)) → ℕ { x.toNat() }
 
-    fn ofNat(n, v: Nat) → Bits(n) { bv(v, n) }
+    fn ofNat(n, v: ℕ) → Bits(n) { bv(v, n) }
 
-    fn ofBool(n: Nat, b: Bool) → Bits(n) { ofNat(n, if b { 1 } else { 0 }) }
+    fn ofBool(n: ℕ, b: Bool) → Bits(n) { ofNat(n, if b { 1 } else { 0 }) }
 
-    fn allOnes(n: Nat) → Bits(n) { BitVec::allOnes(n) }
+    fn allOnes(n: ℕ) → Bits(n) { BitVec::allOnes(n) }
 
-    fn bit({ n: Nat }, x: Bits(n), i: Nat) → Bool { BitVec::getLsbD(x, i) }
+    fn bit({ n: ℕ }, x: Bits(n), i: ℕ) → Bool { x.getLsbD(i) }
 
-    fn msb({ n: Nat }, x: Bits(n)) → Bool { bit(x, n - 1) }
+    fn msb({ n: ℕ }, x: Bits(n)) → Bool { x.bit(n - 1) }
 
     // The two's-complement value.
-    fn toInt({ n: Nat }, x: Bits(n)) → Int { BitVec::toInt(x) }
+    fn toInt({ n: ℕ }, x: Bits(n)) → Int { x.toInt() }
 
-    fn ofInt(n: Nat, v: Int) → Bits(n) { BitVec::of_int(n, v) }
+    fn ofInt(n: ℕ, v: Int) → Bits(n) { BitVec::of_int(n, v) }
 
-    fn ult({ n: Nat }, x, y: Bits(n)) → Bool { blt(toNat(x), toNat(y)) }
+    fn ult({ n: ℕ }, x, y: Bits(n)) → Bool { blt(x.toNat(), y.toNat()) }
 
-    fn ule({ n: Nat }, x, y: Bits(n)) → Bool { ble(toNat(x), toNat(y)) }
+    fn ule({ n: ℕ }, x, y: Bits(n)) → Bool { ble(x.toNat(), y.toNat()) }
 
-    fn slt({ n: Nat }, x, y: Bits(n)) → Bool { blt(toInt(x), toInt(y)) }
+    fn slt({ n: ℕ }, x, y: Bits(n)) → Bool { blt(x.toInt(), y.toInt()) }
 
-    fn sle({ n: Nat }, x, y: Bits(n)) → Bool { ble(toInt(x), toInt(y)) }
+    fn sle({ n: ℕ }, x, y: Bits(n)) → Bool { ble(x.toInt(), y.toInt()) }
 
     // Shift right, filling with the sign bit.
-    fn sshiftRight({ n: Nat }, x: Bits(n), k: Nat) → Bits(n) { BitVec::sshiftRight(x, k) }
+    fn sshiftRight({ n: ℕ }, x: Bits(n), k: ℕ) → Bits(n) { x.sshiftRight(k) }
 
     // Zero-extend or truncate.
-    fn zext({ n: Nat }, m: Nat, x: Bits(n)) → Bits(m) { BitVec::setWidth(m, x) }
+    fn zext({ n: ℕ }, m: ℕ, x: Bits(n)) → Bits(m) { BitVec::setWidth(m, x) }
 
     // Sign-extend or truncate.
-    fn sext({ n: Nat }, m: Nat, x: Bits(n)) → Bits(m) { BitVec::signExtend(m, x) }
+    fn sext({ n: ℕ }, m: ℕ, x: Bits(n)) → Bits(m) { BitVec::signExtend(m, x) }
 
     // The `len` bits of `x` starting at bit `lo`.
-    fn slice({ n: Nat }, x: Bits(n), lo, len: Nat) → Bits(len) { zext(len, x >> lo) }
+    fn slice({ n: ℕ }, x: Bits(n), lo, len: ℕ) → Bits(len) { zext(len, x >> lo) }
 
-    fn field({ n: Nat }, x: Bits(n), lo, len: Nat) → Nat { toNat(slice(x, lo, len)) }
+    fn field({ n: ℕ }, x: Bits(n), lo, len: ℕ) → ℕ { x.slice(lo, len).toNat() }
 
     // `x` with `y` written at bit `lo`.
-    fn splice({ n, m: Nat }, x: Bits(n), lo: Nat, y: Bits(m)) → Bits(n) { x ⊕ (zext(n, slice(x, lo, m) ⊕ y) << lo) }
+    fn splice({ n, m: ℕ }, x: Bits(n), lo: ℕ, y: Bits(m)) → Bits(n) { x ⊕ (zext(n, x.slice(lo, m) ⊕ y) << lo) }
 
-    fn setBit({ n: Nat }, x: Bits(n), i: Nat, b: Bool) → Bits(n) { splice(x, i, ofBool(1, b)) }
+    fn setBit({ n: ℕ }, x: Bits(n), i: ℕ, b: Bool) → Bits(n) { x.splice(i, ofBool(1, b)) }
 
     // The word with the listed bits, and zero elsewhere.
-    fn ofFlags(n: Nat, bits: List<Pair<Nat, Bool>>) → Bits(n) { List::foldl(|x, p| setBit(x, p.fst, p.snd), bv(0, n), bits) }
+    fn ofFlags(n: ℕ, bits: List<ℕ × Bool>) → Bits(n) { List::foldl(λ x p => setBit(x, p.fst, p.snd), bv(0, n), bits) }
 
     // Element `i` of `x`, seen as a vector of `w`-bit elements.
-    fn lane({ n: Nat }, x: Bits(n), w, i: Nat) → Bits(w) { slice(x, w * i, w) }
+    fn lane({ n: ℕ }, x: Bits(n), w, i: ℕ) → Bits(w) { x.slice(w * i, w) }
 
     // The word whose `w`-bit elements are `xs`, lowest first.
-    fn ofList(n: Nat, { w: Nat }, xs: List<Bits(w)>) → Bits(n) { ofNat(n, List::foldr(|x, v| toNat(x) + (pow(2, w) * v), 0, xs)) }
+    fn ofList(n: ℕ, { w: ℕ }, xs: List<Bits(w)>) → Bits(n) { ofNat(n, List::foldr(λ x v => x.toNat() + (pow(2, w) * v), 0, xs)) }
 
-    fn ofLanes(n, w: Nat, f: Nat → Bits(w)) → Bits(n) { ofList(n, List::map(f, List::range(n / w))) }
+    fn ofLanes(n, w: ℕ, f: ℕ → Bits(w)) → Bits(n) { ofList(n, List::map(f, List::range(n / w))) }
 
     // Little-endian bytes.
-    fn toBytes({ n: Nat }, x: Bits(n)) → List<Byte> { List::map(lane(x, 8), List::range(n / 8)) }
+    fn toBytes({ n: ℕ }, x: Bits(n)) → List<Byte> { List::map(x.lane(8), List::range(n / 8)) }
 
-    fn ofBytes(n: Nat, bs: List<Byte>) → Bits(n) { ofList(n, bs) }
+    fn ofBytes(n: ℕ, bs: List<Byte>) → Bits(n) { ofList(n, bs) }
 
-    fn subsetOf(x, y: Bits(64)) → Bool { beq(x & (BitVec::complement(y)), bv(0, 64)) }
+    fn subsetOf(x, y: Bits(64)) → Bool { beq(x & (y.complement()), bv(0, 64)) }
 
-    fn onePositions({ n: Nat }, x: Bits(n)) → List<Nat> { List::filter(bit(x), List::range(n)) }
+    fn onePositions({ n: ℕ }, x: Bits(n)) → List<ℕ> { List::filter(x.bit(), List::range(n)) }
 
     // Move the low bits of `x` to the positions set in `mask`.
-    fn pdep({ n: Nat }, x, mask: Bits(n)) → Bits(n) { ofFlags(n, List::map(|p| (p.fst, bit(x, p.snd)), List::zipIdx(onePositions(mask)))) }
+    fn pdep({ n: ℕ }, x, mask: Bits(n)) → Bits(n) { ofFlags(n, List::map(λ p => (p.fst, x.bit(p.snd)), mask.onePositions().zipIdx())) }
 
-    fn pext({ n: Nat }, x, mask: Bits(n)) → Bits(n) { ofList(n, List::map(lane(x, 1), onePositions(mask))) }
+    fn pext({ n: ℕ }, x, mask: Bits(n)) → Bits(n) { ofList(n, List::map(x.lane(1), mask.onePositions())) }
 }

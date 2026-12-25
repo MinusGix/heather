@@ -35,18 +35,18 @@ namespace Native {
 
     // The entries for the loops in the code. A loop has the bill for a round that goes on, and the
     // entries for the loops that the last round makes. A call has whether it is made.
-    fn Loops(outs: Ways(), ts: Scope(), c: Code(outs, ts)) → Sort {
+    fn Loops(outs: Ways, ts: Scope, c: Code(outs, ts)) → Sort {
         match c {
             jump(_, _, _, _, _) => Unit,
             set(_, _, _, _, _) with (rest) => rest,
-            branch(_, _, _, _, _) with (yes, no) => Pair<yes, no>,
-            block(_, _, _, _, _) with (first, then) => Pair<first, then>,
-            repeat(_, _, _, _, _) with (body) => Pair<Bill<body>, body>,
+            branch(_, _, _, _, _) with (yes, no) => yes × no,
+            block(_, _, _, _, _) with (first, then) => first × then,
+            repeat(_, _, _, _, _) with (body) => Bill<body> × body,
             call(_, _, _, _, _) => Bool,
         }
     }
 
-    fn no_loops(outs: Ways(), ts: Scope(), c: Code(outs, ts)) → Loops(outs, ts, c) {
+    fn no_loops(outs: Ways, ts: Scope, c: Code(outs, ts)) → Loops(outs, ts, c) {
         match c {
             jump(_, _, _, _, _) => (),
             set(_, _, _, _, _) with (rest) => rest,
@@ -58,7 +58,7 @@ namespace Native {
     }
 
     // The dearer one for each entry.
-    fn dearer_loops(outs: Ways(), ts: Scope(), c: Code(outs, ts)) → Loops(outs, ts, c) → Loops(outs, ts, c) → Loops(outs, ts, c) {
+    fn dearer_loops(outs: Ways, ts: Scope, c: Code(outs, ts)) → Loops(outs, ts, c) → Loops(outs, ts, c) → Loops(outs, ts, c) {
         match c {
             jump(_, _, _, _, _) => λ x y => (),
             set(_, _, _, _, _) with (rest) => rest,
@@ -70,7 +70,7 @@ namespace Native {
     }
 
     // Is there no loop and no call that costs anything?
-    fn without_loops(outs: Ways(), ts: Scope(), c: Code(outs, ts)) → Loops(outs, ts, c) → Bool {
+    fn without_loops(outs: Ways, ts: Scope, c: Code(outs, ts)) → Loops(outs, ts, c) → Bool {
         match c {
             jump(_, _, _, _, _) => λ x => true,
             set(_, _, _, _, _) with (rest) => rest,
@@ -119,7 +119,7 @@ namespace Native {
         }
     }
 
-    fn worth(outs: Ways(), ts: Scope(), c: Code(outs, ts)) → ∀ K: Sort(1), Said(outs, ts, c)(K) → Loops(outs, ts, c) → Option<ℕ> {
+    fn worth(outs: Ways, ts: Scope, c: Code(outs, ts)) → ∀ K: Sort(1), Said(outs, ts, c)(K) → Loops(outs, ts, c) → Option<ℕ> {
         match c {
             jump(_, _, _, _, _) => λ K m x => None,
             set(_, _, _, _, _) with (rest) => rest,
@@ -128,7 +128,7 @@ namespace Native {
             repeat(outs, ts, us, _, b) with (body) => λ K m x => match m {
                 rounds(most, _, inner) => sum_of(rounds_worth(most, x.fst.once, body(K, inner, x.fst.loops)), body(K, inner, x.snd)),
                 each(most, _, inner, _) => {
-                    let ts = Table::push_all(us)(ts);
+                    let ts := Table::push_all(us)(ts);
                     Some(rounds_sum(most, x.fst.once, λ i => body(End, inner(i)), without_loops(_, ts, b)(x.snd), dearer_loops(_, ts, b), x.fst.loops, x.snd))
                 },
             },
@@ -151,7 +151,7 @@ namespace Native {
     }
 
     // One after the other.
-    fn both_bills<L, M>(a: Option<Bill<L>>, b: Option<Bill<M>>) → Option<Bill<Pair<L, M>>> {
+    fn both_bills<L, M>(a: Option<Bill<L>>, b: Option<Bill<M>>) → Option<Bill<L × M>> {
         match a {
             None => None,
             Some(x) => match b {
@@ -168,10 +168,10 @@ namespace Native {
         }
     }
 
-    fn around<L>(nothing: L, again, out: Option<Bill<L>>) → Option<Bill<Pair<Bill<L>, L>>> {
+    fn around<L>(nothing: L, again, out: Option<Bill<L>>) → Option<Bill<Bill<L> × L>> {
         match out {
             None => None,
-            Some(y) => Some(Bill { once: y.once, loops: (Option::unwrap_or(again, Bill { once: 0, loops: nothing }), y.loops) }),
+            Some(y) => Some(Bill { once: y.once, loops: (again.unwrap_or(Bill { once: 0, loops: nothing }), y.loops) }),
         }
     }
 
@@ -183,7 +183,7 @@ namespace Native {
     }
 
     // The dearest way through the code to the label with this number. `None` if there is none.
-    fn dearest(p: Prices, outs: Ways(), ts: Scope(), c: Code(outs, ts)) → ℕ → Option<Bill<Loops(outs, ts, c)>> {
+    fn dearest(p: Prices, outs: Ways, ts: Scope, c: Code(outs, ts)) → ℕ → Option<Bill<Loops(outs, ts, c)>> {
         match c {
             jump(_, _, _, l, _) => λ n => match same(label(l), n) {
                 true => Some(Bill { once: 0, loops: () }),
@@ -208,7 +208,7 @@ namespace Native {
         }
     }
 
-    fn dearest_way(p: Prices, outs: Ways(), ts: Scope(), c: Code(outs, ts)) → Said(outs, ts, c)(End) → ℕ {
+    fn dearest_way(p: Prices, outs: Ways, ts: Scope, c: Code(outs, ts)) → Said(outs, ts, c)(End) → ℕ {
         λ m => match dearest_of(dearer_loops(outs, ts, c), dearest(p, outs, ts, c), outs.len()) {
             None => 0,
             Some(x) => total(x.once, worth(outs, ts, c)(End, m, x.loops)),

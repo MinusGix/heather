@@ -26,9 +26,9 @@ import x86::Syntax::Operand;
 
 namespace Exchange {
     // A failed compare writes memory back, but usually leaves a register alone.
-    fn compareExchange({ size: Size }, expected, new: Bits(Size::bits(size)), z: RmwDest(size)) → Sem(Bits(Size::bits(size))) {
+    fn compareExchange({ size: Size }, expected, new: Bits(size.bits()), z: RmwDest(size)) → Sem(Bits(size.bits())) {
         match z {
-            mem(lock, a) => ReadWrite::modifyMem(lock, a, |old| if beq(old, expected) { new } else { old }),
+            mem(lock, a) => ReadWrite::modifyMem(lock, a, λ old => if beq(old, expected) { new } else { old }),
             reg(r) => {
                 let old <- ReadWrite::readReg(r);
                 <- if beq(old, expected) { ReadWrite::writeReg(r, new) } else { Sem::whenShownIf(Choice::failedCmpxchgWrites, beq(size, Size::b32), ReadWrite::writeReg(r, old)) };
@@ -39,15 +39,15 @@ namespace Exchange {
 
     // Without the feature, APM 3 CMPXCHG16B raises #UD and SDM 2 #GP.
     fn requireCmpxchg16b(a: Address) → Sem(Unit) {
-        <- Sem::when(! CpuModel::has((<- Sem::cpu), Feature::cmpxchg16b), { Sem::raise((<- Sem::anyOf(Exception::invalidOpcode, [Exception::generalProtection(ErrorCode::zero)]))) });
+        <- Sem::when(! (<- Sem::cpu).has(Feature::cmpxchg16b), { Sem::raise((<- Sem::anyOf(Exception::invalidOpcode, [Exception::generalProtection(ErrorCode::zero)]))) });
         ReadWrite::requireAligned(a, 16)
     }
 
     // Returns the old value.
-    fn compareAdd(cond: Cond, size: Size, dst: Address, b, addend: Bits(Size::bits(size))) → Sem(Bits(Size::bits(size))) {
-        let flags = (<- Sem::regs).flags;
-        <- Sem::whenShown(Choice::cmpccxaddAligned, ReadWrite::requireAligned(dst, Size::bytes(size)));
-        ReadWrite::modifyMem(Lock::locked, dst, |a| if Cond::holds(Scalar::compareFlags(a, b, flags), cond) { a + addend } else { a })
+    fn compareAdd(cond: Cond, size: Size, dst: Address, b, addend: Bits(size.bits())) → Sem(Bits(size.bits())) {
+        let flags := (<- Sem::regs).flags;
+        <- Sem::whenShown(Choice::cmpccxaddAligned, ReadWrite::requireAligned(dst, size.bytes()));
+        ReadWrite::modifyMem(Lock::locked, dst, λ a => if Cond::holds(Scalar::compareFlags(a, b, flags), cond) { a + addend } else { a })
     }
 
     fn run(x: Exchange) → Sem(Unit) {
@@ -55,7 +55,7 @@ namespace Exchange {
             xchg(_, left, right) => {
                 let b <- ReadWrite::readReg(right);
                 // XCHG with a memory operand is always locked.
-                ReadWrite::writeReg(right, (<- RmwDest::modify(RegMem::rmwDest(Lock::locked, left), |_| b)))
+                ReadWrite::writeReg(right, (<- RegMem::rmwDest(Lock::locked, left).modify(λ _ => b)))
             },
             xadd(_, reg(dst), src) => {
                 let a <- ReadWrite::readReg(dst);
@@ -66,36 +66,36 @@ namespace Exchange {
             },
             xadd(_, mem(lock, dst), src) => {
                 let b <- ReadWrite::readReg(src);
-                <- ReadWrite::memFlagsFirst(dst, |a| Registers::setFlags(Scalar::addFlags(a, b, a + b)), lock);
-                let a <- ReadWrite::modifyMem(lock, dst, |a| a + b);
+                <- ReadWrite::memFlagsFirst(dst, λ a => Registers::setFlags(Scalar::addFlags(a, b, a + b)), lock);
+                let a <- ReadWrite::modifyMem(lock, dst, λ a => a + b);
                 <- ReadWrite::writeReg(src, a);
                 Registers::setFlags(Scalar::addFlags(a, b, a + b))
             },
             cmpxchg(size, dst, src) => {
                 let expected <- ReadWrite::readGpr(size, Gpr::rax);
-                <- RmwDest::flagsFirst(|old| Registers::setFlags(Scalar::compareFlags(expected, old)), dst);
+                <- RmwDest::flagsFirst(λ old => Registers::setFlags(Scalar::compareFlags(expected, old)), dst);
                 let old <- compareExchange(expected, (<- ReadWrite::readReg(src)), dst);
                 <- Sem::when(bne(old, expected), ReadWrite::writeGpr(size, Gpr::rax, old));
                 Registers::setFlags(Scalar::compareFlags(expected, old))
             },
             cmpxchg8b16b(size, lock, dst) => {
-                let expected <- ReadWrite::readGprPair(Size32Up::size(size), Gpr::rdx, Gpr::rax);
-                let new <- ReadWrite::readGprPair(Size32Up::size(size), Gpr::rcx, Gpr::rbx);
+                let expected <- ReadWrite::readGprPair(size.size(), Gpr::rdx, Gpr::rax);
+                let new <- ReadWrite::readGprPair(size.size(), Gpr::rcx, Gpr::rbx);
                 <- Sem::when(beq(size, Size32Up::b64), requireCmpxchg16b(dst));
-                <- ReadWrite::memFlagsFirst(dst, |old| Registers::setFlag(Flag::zf, beq(old, expected)), lock);
-                let old <- ReadWrite::modifyMem(lock, dst, |old| if beq(old, expected) { new } else { old });
-                <- Sem::when(bne(old, expected), ReadWrite::writeGprPair(Size32Up::size(size), Gpr::rdx, Gpr::rax, old));
+                <- ReadWrite::memFlagsFirst(dst, λ old => Registers::setFlag(Flag::zf, beq(old, expected)), lock);
+                let old <- ReadWrite::modifyMem(lock, dst, λ old => if beq(old, expected) { new } else { old });
+                <- Sem::when(bne(old, expected), ReadWrite::writeGprPair(size.size(), Gpr::rdx, Gpr::rax, old));
                 Registers::setFlag(Flag::zf, beq(old, expected))
             },
             cmpccxadd(cond, size, dst, compared, addend) => {
-                let b <- ReadWrite::readGpr(Size32Up::size(size), compared);
-                let a <- compareAdd(cond, Size32Up::size(size), dst, b, (<- ReadWrite::readGpr(Size32Up::size(size), addend)));
-                <- ReadWrite::writeGpr(Size32Up::size(size), compared, a);
+                let b <- ReadWrite::readGpr(size.size(), compared);
+                let a <- compareAdd(cond, size.size(), dst, b, (<- ReadWrite::readGpr(size.size(), addend)));
+                <- ReadWrite::writeGpr(size.size(), compared, a);
                 Registers::setFlags(Scalar::compareFlags(a, b))
             },
             rao(_, size, dst, _) => {
-                <- ReadWrite::requireAligned(dst, Size32Up::bytes(size));
-                <- Sem::void(ReadWrite::locateMem(dst, Size32Up::bytes(size), AccessKind::write));
+                <- ReadWrite::requireAligned(dst, size.bytes());
+                <- ReadWrite::locateMem(dst, size.bytes(), AccessKind::write).void();
                 Sem::stuck(Unmodelled::instruction)
             }
         }

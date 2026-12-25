@@ -12,28 +12,28 @@ import native::examples::sort;
 namespace Native {
     // Loops, calls, branches and stores in the code.
     struct Counts {
-        loops: Nat,
-        calls: Nat,
-        branches: Nat,
-        stores: Nat
+        loops: ℕ,
+        calls: ℕ,
+        branches: ℕ,
+        stores: ℕ
     }
 
     fn Counts::plus(a, b: Counts) → Counts { Counts::mk(a.loops + b.loops, a.calls + b.calls, a.branches + b.branches, a.stores + b.stores) }
 
-    fn stores_in(o: Op) → Nat {
+    fn stores_in(o: Op) → ℕ {
         match o {
             store(_) => 1,
             _ => 0
         }
     }
 
-    fn counts_in({ outs: Ways() }, { ts: Scope() }, c: Code(outs, ts)) → Counts {
+    fn counts_in({ outs: Ways }, { ts: Scope }, c: Code(outs, ts)) → Counts {
         match c {
             jump(_, _, _, _, _) => Counts::mk(0, 0, 0, 0),
-            set(_, _, o, _, _) with (rest) => Counts::plus(Counts::mk(0, 0, 0, stores_in(o)), rest),
-            branch(_, _, _, _, _) with (yes, no) => Counts::plus(Counts::mk(0, 0, 1, 0), Counts::plus(yes, no)),
-            block(_, _, _, _, _) with (first, then) => Counts::plus(first, then),
-            repeat(_, _, _, _, _) with (body) => Counts::plus(Counts::mk(1, 0, 0, 0), body),
+            set(_, _, o, _, _) with (rest) => Counts::mk(0, 0, 0, stores_in(o)).plus(rest),
+            branch(_, _, _, _, _) with (yes, no) => Counts::mk(0, 0, 1, 0).plus(yes.plus(no)),
+            block(_, _, _, _, _) with (first, then) => first.plus(then),
+            repeat(_, _, _, _, _) with (body) => Counts::mk(1, 0, 0, 0).plus(body),
             call(_, _, _, _, _) => Counts::mk(0, 1, 0, 0)
         }
     }
@@ -43,7 +43,7 @@ namespace Native {
 
 // A loop in a loop.
 fn fill_rows(xs: List<u8>, n: u64, room: n.toNat() <= xs.len(), v: u8) → List<u8> {
-    let mut to = Buffer::mk(xs, room);
+    let mut to := Buffer::mk(xs, room);
     for i in n {
         for j in n {
             to[j] := v;
@@ -56,7 +56,7 @@ fn fill_rows::native → Native(fill_rows) { by read }
 
 // A loop whose whole result is the buffer with its proof.
 fn fill(xs: List<u8>, n: u64, room: n.toNat() <= xs.len(), v: u8) → Buffer(u8, n.toNat()) {
-    let mut to = Buffer::mk(xs, room);
+    let mut to := Buffer::mk(xs, room);
     for i in n {
         to[i] := v;
     }
@@ -69,7 +69,7 @@ register native fill::native;
 
 // A call in a loop.
 fn fill_often(xs: List<u8>, n: u64, room: n.toNat() <= xs.len()) → List<u8> {
-    let mut to = Buffer::mk(xs, room);
+    let mut to := Buffer::mk(xs, room);
     for i in n {
         to := fill(to.items, n, to.room, 7);
     }
@@ -80,7 +80,7 @@ fn fill_often::native → Native(fill_often) { by read }
 
 // Stores in one arm of an `if`.
 fn raise(xs: List<u8>, n: u64, room: n.toNat() <= xs.len(), least: u8) → List<u8> {
-    let mut to = Buffer::mk(xs, room);
+    let mut to := Buffer::mk(xs, room);
     for i in n {
         if to[i] < least {
             to[i] := least;
@@ -93,7 +93,7 @@ fn raise::native → Native(raise) { by read }
 
 // A call that changes a buffer and says something as well.
 fn put_first(xs: &mut List<u8>, v: u8, low: 0 < xs.len()) → u8 {
-    let old = xs[0];
+    let old := xs[0];
     xs[0] := v;
     old
 }
@@ -102,23 +102,23 @@ fn put_first::native → Native(put_first) { by read }
 
 register native put_first::native;
 
-fn trade_first(xs, ys: List<u8>, a: 0 < xs.len(), b: 0 < ys.len()) → Pair<List<u8>, List<u8>> {
-    let mut xs = xs;
-    let mut ys = ys;
-    let x = put_first(&mut xs, ys[0], by omega);
-    let y = put_first(&mut ys, x, by omega);
+fn trade_first(xs, ys: List<u8>, a: 0 < xs.len(), b: 0 < ys.len()) → List<u8> × List<u8> {
+    let mut xs := xs;
+    let mut ys := ys;
+    let x := put_first(&mut xs, ys[0], by omega);
+    let y := put_first(&mut ys, x, by omega);
     (xs, ys)
 }
 
 fn trade_first::native → Native(trade_first) { by read }
 
 // An equation changes the type that the buffer has. The buffer stays.
-fn fill_twice(xs: List<u8>, n, m: u64, same: n.toNat() == m.toNat(), room: n.toNat() <= xs.len(), v: u8) → Pair<u8, Buffer(u8, m.toNat())> {
-    let mut to = Buffer::mk(xs, room);
+fn fill_twice(xs: List<u8>, n, m: u64, same: n.toNat() = m.toNat(), room: n.toNat() <= xs.len(), v: u8) → u8 × Buffer(u8, m.toNat()) {
+    let mut to := Buffer::mk(xs, room);
     for i in n {
         to[i] := v;
     }
-    let mut out = J(|k: Nat, _: n.toNat() == k| Buffer(u8, k), to, same);
+    let mut out := J(λ(k: ℕ, _: n.toNat() = k) => Buffer(u8, k), to, same);
     for i in m {
         out[i] := v + 1;
     }
@@ -129,8 +129,8 @@ fn fill_twice::native → Native(fill_twice) { by read }
 
 // A store right after a loop, and what the loop gave beside the buffer.
 fn mark_end(xs: List<u8>, n: u64, room: n.toNat() < xs.len()) → List<u8> {
-    let mut to = Buffer::mk(xs, room);
-    let mut j = 0;
+    let mut to := Buffer::mk(xs, room);
+    let mut j := 0;
     while j < n {
         to[j] := 0;
         j := j + 1;
@@ -152,8 +152,8 @@ inductive Order {
 
 fn in_order(s: Order) → u64 → u64 → Bool {
     match s {
-        last => |x, y| x < y,
-        then(rest) => |x, y| match rest {
+        last => λ x y => x < y,
+        then(rest) => λ x y => match rest {
             last => if x < y { x == 3 } else { y == 7 },
             then(_) => y < x
         }
@@ -166,7 +166,7 @@ fn third::native → Native(third) { by read }
 
 // A `let` is where it is written, and not in both arms that use it.
 fn above_least(x, y, z: u64) → u64 {
-    let least = if x < y { x } else { y };
+    let least := if x < y { x } else { y };
     if z < 3 { least } else { least + z }
 }
 
@@ -176,7 +176,7 @@ fn above_least::native → Native(above_least) { by read }
 fn at_three(x, y: u64) → Bool {
     match 3 {
         0 => if x < y { x == 3 } else { y == 7 },
-        Succ(_) => y < x
+        _ + 1 => y < x
     }
 }
 
@@ -191,22 +191,22 @@ theorem lower_bound_once: Native::counts(lower_bound::native) = Native::Counts::
 // The inner loop gives back the buffer and an index. It stores twice.
 theorem sort_once: Native::counts(sort::native) = Native::Counts::mk(2, 0, 3, 2) { Refl() }
 
-theorem fill_rows_once: Native::counts(fill_rows::native()) = Native::Counts::mk(2, 0, 2, 1) { Refl() }
+theorem fill_rows_once: Native::counts(fill_rows::native) = Native::Counts::mk(2, 0, 2, 1) { Refl() }
 
-theorem fill_once: Native::counts(fill::native()) = Native::Counts::mk(1, 0, 1, 1) { Refl() }
+theorem fill_once: Native::counts(fill::native) = Native::Counts::mk(1, 0, 1, 1) { Refl() }
 
-theorem fill_often_once: Native::counts(fill_often::native()) = Native::Counts::mk(1, 1, 1, 0) { Refl() }
+theorem fill_often_once: Native::counts(fill_often::native) = Native::Counts::mk(1, 1, 1, 0) { Refl() }
 
-theorem raise_once: Native::counts(raise::native()) = Native::Counts::mk(1, 0, 2, 1) { Refl() }
+theorem raise_once: Native::counts(raise::native) = Native::Counts::mk(1, 0, 2, 1) { Refl() }
 
-theorem trade_first_once: Native::counts(trade_first::native()) = Native::Counts::mk(0, 2, 0, 0) { Refl() }
+theorem trade_first_once: Native::counts(trade_first::native) = Native::Counts::mk(0, 2, 0, 0) { Refl() }
 
-theorem fill_twice_once: Native::counts(fill_twice::native()) = Native::Counts::mk(2, 0, 3, 2) { Refl() }
+theorem fill_twice_once: Native::counts(fill_twice::native) = Native::Counts::mk(2, 0, 3, 2) { Refl() }
 
-theorem mark_end_once: Native::counts(mark_end::native()) = Native::Counts::mk(1, 0, 2, 2) { Refl() }
+theorem mark_end_once: Native::counts(mark_end::native) = Native::Counts::mk(1, 0, 2, 2) { Refl() }
 
-theorem third_once: Native::counts(third::native()) = Native::Counts::mk(0, 0, 0, 0) { Refl() }
+theorem third_once: Native::counts(third::native) = Native::Counts::mk(0, 0, 0, 0) { Refl() }
 
-theorem above_least_once: Native::counts(above_least::native()) = Native::Counts::mk(0, 0, 2, 0) { Refl() }
+theorem above_least_once: Native::counts(above_least::native) = Native::Counts::mk(0, 0, 2, 0) { Refl() }
 
-theorem at_three_once: Native::counts(at_three::native()) = Native::Counts::mk(0, 0, 0, 0) { Refl() }
+theorem at_three_once: Native::counts(at_three::native) = Native::Counts::mk(0, 0, 0, 0) { Refl() }

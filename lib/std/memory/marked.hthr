@@ -12,44 +12,44 @@ import std::core::loop;
 import self::buffer;
 import self::slots;
 
-struct Marked<A, n: Nat> {
+struct Marked<A, n: ℕ> {
     marks: Buffer<Bool, n>,
     slots: Slots<A, n>,
     agree: ∥marks.items = slots.slots.map(λ slot => slot.is_some())∥
 }
 
 // All marks are `false`.
-fn Marked::new<A, n: Nat>() → Marked<A, n> { Marked { marks: Buffer::filled(false), slots: Slots::new(), agree: Squash::mk(List::marks_replicate(n)) } }
+fn Marked::new<A, n: ℕ>() → Marked<A, n> { Marked { marks: Buffer::filled(false), slots: Slots::new(), agree: Squash::mk(List::marks_replicate(n)) } }
 
 namespace Marked<A, n: Nat> {
     theorem agrees(s: Marked<A, n>): s.marks.items = s.slots.slots.map(λ slot => slot.is_some()) { Squash::recover_with(s.agree, List::same_or_not(Bool::eq_dec, _, _)) }
 
     // There is a mark for each slot.
-    theorem has_marks(s: Marked<A, n>): s.marks.len() = n { cong(List::len, _, _, s.agrees()).trans(len_map(s.slots.slots, _).trans(s.slots.has_size())) }
+    theorem has_marks(s: Marked<A, n>): s.marks.len() = n { cong(List::len, _, _, s.agrees).trans(len_map(s.slots.slots, _).trans(s.slots.has_size)) }
 }
 
 register omega Marked::has_marks;
 
 namespace Marked<A, n: Nat> {
-    theorem mark_is_right(s: Marked<A, n>, i: Nat, h: i < n): s.marks[i] = s.slots.look(i).is_some() {
+    theorem mark_is_right(s: Marked<A, n>, i: ℕ, h: i < n): s.marks[i] = s.slots.look(i).is_some() {
         have mark: s.marks.get(i) = Some(s.slots.look(i).is_some()) := {
-            rw(s.agrees());
+            rw(s.agrees);
             List::nth_marks(s.slots.slots, i, by omega)
         };
         Option::some_inj(_, _, s.marks.get_at(i, by omega).symm.trans(mark))
     }
 
-    theorem written(s: Marked<A, n>, i: Nat, h: i < n, marked: s.marks[i] = true): s.slots.Written(i) { Bool::is_true_of_eq(_, s.mark_is_right(i, h).symm.trans(marked)) }
+    theorem written(s: Marked<A, n>, i: ℕ, h: i < n, marked: s.marks[i] = true): s.slots.Written(i) { Bool::is_true_of_eq(_, s.mark_is_right(i, h).symm.trans(marked)) }
 
     // What is in slot `i`. The mark is read first, and the slot only if it is `true`.
-    fn get(self: Marked<A, n>, i: Nat) → Option<A> {
+    fn get(self: Marked<A, n>, i: ℕ) → Option<A> {
         if h: i < n {
             if marked: self.marks[i] { Some(self.slots.get(i, self.written(i, h, marked))) } else { None }
         } else { None }
     }
 
     // The marks tell the truth, so this is what is known about the slot.
-    theorem get_is_look(s: Marked<A, n>, i: Nat): s.get(i) = s.slots.look(i) {
+    theorem get_is_look(s: Marked<A, n>, i: ℕ): s.get(i) = s.slots.look(i) {
         Condition::if_rule(
             λ o => o = s.slots.look(i),
             λ(h: i < n) => Bool::if_rule(
@@ -62,12 +62,12 @@ namespace Marked<A, n: Nat> {
     }
 
     // One slot and its mark change together.
-    theorem agree_after(s: Marked<A, n>, i: Nat, slot: Option<A>): s.marks.items.replace(i, slot.is_some()) = s.slots.slots.replace(i, slot).map(λ slot => slot.is_some()) {
-        rw(s.agrees());
+    theorem agree_after(s: Marked<A, n>, i: ℕ, slot: Option<A>): s.marks.items.replace(i, slot.is_some()) = s.slots.slots.replace(i, slot).map(λ slot => slot.is_some()) {
+        rw(s.agrees);
         List::marks_replace(s.slots.slots, slot, i)
     }
 
-    fn set(self: &mut Marked<A, n>, i: Nat, x: A, h: ∥i < n∥ := by omega) {
+    fn set(self: &mut Marked<A, n>, i: ℕ, x: A, h: ∥i < n∥ := by omega) {
         let mut marks := self.marks;
         let mut slots := self.slots;
         marks[i] := true;
@@ -76,7 +76,7 @@ namespace Marked<A, n: Nat> {
     }
 
     // Empties a slot that was written, and gives back what was in it.
-    fn take_out(self: &mut Marked<A, n>, i: Nat, full: self.slots.Written(i)) → A {
+    fn take_out(self: &mut Marked<A, n>, i: ℕ, full: self.slots.Written(i)) → A {
         have below: i < n := self.slots.written_below(i, full);
         let mut marks := self.marks;
         let mut slots := self.slots;
@@ -87,7 +87,7 @@ namespace Marked<A, n: Nat> {
     }
 
     // Empties slot `i`, if something is in it, and gives that back.
-    fn take(self: &mut Marked<A, n>, i: Nat) → Option<A> {
+    fn take(self: &mut Marked<A, n>, i: ℕ) → Option<A> {
         if h: i < n {
             if marked: self.marks[i] { Some(self.take_out(i, self.written(i, h, marked))) } else { None }
         } else { None }
@@ -95,15 +95,15 @@ namespace Marked<A, n: Nat> {
 }
 
 // `s[i] := x`.
-instance<A, n: Nat, I: Operator::Position> Operator::Store<Marked<A, n>, I, A> {
+instance<A, n: ℕ, I: Operator::Position> Operator::Store<Marked<A, n>, I, A> {
     room := λ s i => I.position(i) < n,
     put := λ s i x h => Marked::set(s, I.position(i), x, h)
 }
 
 // # What each operation does
-theorem Marked::get_new<A>(n, i: Nat): Marked::new<A, n>().get(i) = None { Marked::get_is_look(_, i).trans(Slots::look_new(n, i)) }
+theorem Marked::get_new<A>(n, i: ℕ): Marked::new<A, n>().get(i) = None { Marked::get_is_look(_, i).trans(Slots::look_new(n, i)) }
 
-theorem Marked::get_set<A, n: Nat>(s: Marked<A, n>, i: Nat, x: A, h: i < n, j: Nat): {
+theorem Marked::get_set<A, n: ℕ>(s: Marked<A, n>, i: ℕ, x: A, h: i < n, j: ℕ): {
     let was := s;
     s[i] := x;
     s.get(j) = if j = i { Some(x) } else { was.get(j) }
@@ -112,7 +112,7 @@ theorem Marked::get_set<A, n: Nat>(s: Marked<A, n>, i: Nat, x: A, h: i < n, j: N
     s.slots.look_set(i, x, h, j)
 }
 
-theorem Marked::get_take_out<A, n: Nat>(s: Marked<A, n>, i: Nat, full: s.slots.Written(i), j: Nat): {
+theorem Marked::get_take_out<A, n: ℕ>(s: Marked<A, n>, i: ℕ, full: s.slots.Written(i), j: ℕ): {
     let was := s;
     let _ := s.take_out(i, full);
     s.get(j) = if j = i { None } else { was.get(j) }
@@ -122,23 +122,23 @@ theorem Marked::get_take_out<A, n: Nat>(s: Marked<A, n>, i: Nat, full: s.slots.W
 }
 
 // What `take` gives and leaves.
-fn Marked::Took<A, n: Nat>(s: Marked<A, n>, i: Nat, r: Pair<Option<A>, Marked<A, n>>) → Sort { r.fst = s.get(i) ∧ (∀ j: Nat, r.snd.get(j) = if j = i { None } else { s.get(j) }) }
+fn Marked::Took<A, n: ℕ>(s: Marked<A, n>, i: ℕ, r: Option<A> × Marked<A, n>) → Sort { r.fst = s.get(i) ∧ (∀ j: ℕ, r.snd.get(j) = if j = i { None } else { s.get(j) }) }
 
-theorem Marked::took_out<A, n: Nat>(s: Marked<A, n>, i: Nat, full: s.slots.Written(i)): {
+theorem Marked::took_out<A, n: ℕ>(s: Marked<A, n>, i: ℕ, full: s.slots.Written(i)): {
     let was := s;
     let x := s.take_out(i, full);
     was.Took(i, (Some(x), s))
 } { ⟨s.slots.look_get(i, full).symm.trans(s.get_is_look(i).symm), s.get_take_out(i, full)⟩ }
 
-theorem Marked::took_nothing<A, n: Nat>(s: Marked<A, n>, i: Nat, empty: s.slots.look(i) = None): s.Took(i, (None, s)) {
+theorem Marked::took_nothing<A, n: ℕ>(s: Marked<A, n>, i: ℕ, empty: s.slots.look(i) = None): s.Took(i, (None, s)) {
     have none: s.get(i) = None := s.get_is_look(i).trans(empty);
     ⟨none.symm, List::already_empty(s.get, i, none)⟩
 }
 
-theorem Marked::get_take<A, n: Nat>(s: Marked<A, n>, i: Nat): {
+theorem Marked::get_take<A, n: ℕ>(s: Marked<A, n>, i: ℕ): {
     let was := s;
     let x := s.take(i);
-    x = was.get(i) ∧ (∀ j: Nat, s.get(j) = if j = i { None } else { was.get(j) })
+    x = was.get(i) ∧ (∀ j: ℕ, s.get(j) = if j = i { None } else { was.get(j) })
 } {
     Condition::if_rule(
         s.Took(i),
@@ -152,10 +152,10 @@ theorem Marked::get_take<A, n: Nat>(s: Marked<A, n>, i: Nat): {
 }
 
 // Two of them are equal if the same is in each slot. The marks follow from that.
-theorem Marked::ext<A, n: Nat>({ s, t: Marked<A, n> }, same: ∀ i: Nat, s.get(i) = t.get(i)): s = t {
+theorem Marked::ext<A, n: ℕ>({ s, t: Marked<A, n> }, same: ∀ i: ℕ, s.get(i) = t.get(i)): s = t {
     have slots: s.slots = t.slots := Slots::ext(λ i => s.get_is_look(i).symm.trans(same(i).trans(t.get_is_look(i))));
     have marks: s.marks = t.marks := Buffer::ext({
-        rw(s.agrees(), t.agrees(), slots);
+        rw(s.agrees, t.agrees, slots);
         Refl()
     });
     have fields: (∀ m: Buffer<Bool, n>, ∀ x: Slots<A, n>, s.marks = m → s.slots = x → ∀ agree: ∥m.items = x.slots.map(λ slot => slot.is_some())∥, s = Marked::mk(m, x, agree)) := λ m x hm hx => {

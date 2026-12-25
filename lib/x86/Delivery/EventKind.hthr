@@ -25,7 +25,7 @@ inductive EventKind {
 }
 
 namespace EventKind {
-    fn position(x: EventKind) → Nat {
+    fn position(x: EventKind) → ℕ {
         match x {
             external => 0,
             reserved => 1,
@@ -40,14 +40,14 @@ namespace EventKind {
 }
 
 instance DecidableEq<EventKind> {
-    beq := |a, b| beq(EventKind::position(a), EventKind::position(b))
+    beq := λ a b => beq(a.position(), b.position())
 }
 
 namespace EventKind {
     // In the order of their numbers.
     fn all → List<EventKind> { [EventKind::external, EventKind::reserved, EventKind::nmi, EventKind::hardwareException, EventKind::softwareInterrupt, EventKind::privilegedException, EventKind::softwareException, EventKind::other] }
 
-    fn number(x: EventKind) → Nat {
+    fn number(x: EventKind) → ℕ {
         match x {
             external => 0,
             reserved => 1,
@@ -109,7 +109,7 @@ namespace Interrupt {
             nmi(_) => EventKind::nmi,
             exception(debug(int1)) => EventKind::privilegedException,
             exception(_) => EventKind::hardwareException,
-            injected(x) => InjectedKind::eventKind(x.kind),
+            injected(x) => x.kind.eventKind(),
             software(interrupt, _) => EventKind::softwareInterrupt,
             software(trap, _) => EventKind::softwareException,
             software(systemCall, _) => EventKind::other
@@ -117,13 +117,13 @@ namespace Interrupt {
     }
 
     // An instruction asked for `e`. Unlike `isSoftware`, this includes INT1.
-    fn byInstruction(e: Interrupt) → Bool { List::contains([EventKind::softwareInterrupt, EventKind::privilegedException, EventKind::softwareException, EventKind::other], kind(e)) }
+    fn byInstruction(e: Interrupt) → Bool { [EventKind::softwareInterrupt, EventKind::privilegedException, EventKind::softwareException, EventKind::other].contains(e.kind()) }
 
-    fn isDoubleFault(e: Interrupt) → Bool { beq(Interrupt::exceptionClass(e), ExceptionClass::doubleFault) }
+    fn isDoubleFault(e: Interrupt) → Bool { beq(e.exceptionClass(), ExceptionClass::doubleFault) }
 
     // Whether a fault during the delivery of `e` sets the external bit of its error code.
-    fn setsExt(e: Interrupt) → Bool { ! Interrupt::isSoftware(e) }
+    fn setsExt(e: Interrupt) → Bool { ! e.isSoftware() }
 
     // The code of a fault during the delivery.
-    fn faultCode(e: Interrupt, index: ErrorIndex) → ErrorCode { ErrorCode(index = index, external = setsExt(e)) }
+    fn faultCode(e: Interrupt, index: ErrorIndex) → ErrorCode { ErrorCode(index = index, external = e.setsExt()) }
 }

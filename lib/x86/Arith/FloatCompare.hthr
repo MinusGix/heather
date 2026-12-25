@@ -31,16 +31,16 @@ namespace CompareKind {
     }
 
     // The exceptions of comparing `a` with `b`.
-    fn raises(kind: CompareKind, t: FloatFormat, a, b: FloatValue) → List<FloatException> { if Ieee::isNan(a) || Ieee::isNan(b) { Ieee::raisedIf(invalidOn(kind, a) || invalidOn(kind, b), FloatException::invalid) } else { Ieee::raisedIf(Ieee::subnormal(t, a) || Ieee::subnormal(t, b), FloatException::denormal) } }
+    fn raises(kind: CompareKind, t: FloatFormat, a, b: FloatValue) → List<FloatException> { if Ieee::isNan(a) || Ieee::isNan(b) { Ieee::raisedIf(kind.invalidOn(a) || kind.invalidOn(b), FloatException::invalid) } else { Ieee::raisedIf(Ieee::subnormal(t, a) || Ieee::subnormal(t, b), FloatException::denormal) } }
 }
 
 namespace FloatCompare {
     // `x` if it compares to `y` as `wanted`, and otherwise `y`, even if that is a NaN.
-    fn pickFloat(wanted: FloatOrder, t: FloatFormat, c: Mxcsr, x, y: Bits(FloatFormat::width(t))) → FloatResult(FloatFormat::width(t)) {
-        let a = Ieee::unpack(t, c, x);
+    fn pickFloat(wanted: FloatOrder, t: FloatFormat, c: Mxcsr, x, y: Bits(t.width())) → FloatResult(t.width()) {
+        let a := Ieee::unpack(t, c, x);
         {
-            let b = Ieee::unpack(t, c, y);
-            FloatResult(value = Ieee::asRead(t, c, if beq(Ieee::compare(a, b), wanted) { x } else { y }), raised = CompareKind::raises(CompareKind::signaling, t, a, b))
+            let b := Ieee::unpack(t, c, y);
+            FloatResult(value = Ieee::asRead(t, c, if beq(Ieee::compare(a, b), wanted) { x } else { y }), raised = CompareKind::signaling.raises(t, a, b))
         }
     }
 }
@@ -55,21 +55,21 @@ namespace FloatPredicate {
         }
     }
 
-    fn bit(q: FloatPredicate, t: FloatFormat, c: Mxcsr, x, y: Bits(FloatFormat::width(t))) → FloatResult(1) {
-        let a = Ieee::unpack(t, c, x);
+    fn bit(q: FloatPredicate, t: FloatFormat, c: Mxcsr, x, y: Bits(t.width())) → FloatResult(1) {
+        let a := Ieee::unpack(t, c, x);
         {
-            let b = Ieee::unpack(t, c, y);
-            FloatResult(value = Bits::ofBool(1, answer(q, Ieee::compare(a, b))), raised = CompareKind::raises(q.kind, t, a, b))
+            let b := Ieee::unpack(t, c, y);
+            FloatResult(value = Bits::ofBool(1, q.answer(Ieee::compare(a, b))), raised = q.kind.raises(t, a, b))
         }
     }
 }
 
 namespace FloatOrder {
     fn flags(order: FloatOrder, f: Flags) → Flags {
-        let nan = beq(order, FloatOrder::unordered);
+        let nan := beq(order, FloatOrder::unordered);
         f with { cf = nan || beq(order, FloatOrder::less), pf = nan, zf = nan || beq(order, FloatOrder::equal), af = false, sf = false, of = false }
     }
 
     // Unsigned conditions test for greater and signed ones for less; both fail on a NaN.
-    fn extendedFlags(order: FloatOrder, f: Flags) → Flags { flags(order, f) with { zf = beq(order, FloatOrder::equal), of = bne(order, FloatOrder::greater), sf = beq(order, FloatOrder::equal) || beq(order, FloatOrder::unordered) } }
+    fn extendedFlags(order: FloatOrder, f: Flags) → Flags { order.flags(f) with { zf = beq(order, FloatOrder::equal), of = bne(order, FloatOrder::greater), sf = beq(order, FloatOrder::equal) || beq(order, FloatOrder::unordered) } }
 }

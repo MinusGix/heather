@@ -8,7 +8,7 @@ fn at_most(n, limit: u64) → u64 { if n.toNat() <= limit.toNat() { n } else { l
 fn at_most::native → Native(at_most) { by read }
 
 fn add_all(n: u64, step: u8) → u8 {
-    let mut total = 0;
+    let mut total := 0;
     for _ in n.toNat() {
         total := total + step;
     }

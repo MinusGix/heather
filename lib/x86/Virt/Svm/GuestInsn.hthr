@@ -50,7 +50,7 @@ import x86::Virt::VirtualApic;
 namespace Req {
     fn locksBus(x: Req) → Prog<Bool> {
         match x {
-            rmw(lock, loc, _) => if BusLock::crossesLine(List::headD(loc, 0), List::length(loc)) { Prog::ret(true) } else if Physical::aligned(List::headD(loc, 0), List::length(loc)) { Prog::ret(false) } else { Prog::shows(Choice::misalignedBusLock) },
+            rmw(lock, loc, _) => if BusLock::crossesLine(loc.headD(0), loc.length()) { Prog::ret(true) } else if Physical::aligned(loc.headD(0), loc.length()) { Prog::ret(false) } else { Prog::shows(Choice::misalignedBusLock) },
             _ => Prog::ret(false)
         }
     }
@@ -59,11 +59,11 @@ namespace Req {
 namespace Prog {
     // Count bus locks down from `left`, and do `spent` in place of one too many. A fault after a
     // lock is not modelled.
-    fn countLocks<α>(spent: Prog<Pair<α, Nat>>, left: Nat, locked: Bool, u: Prog<α>) → Prog<Pair<α, Nat>> {
+    fn countLocks<α>(spent: Prog<α × ℕ>, left: ℕ, locked: Bool, u: Prog<α>) → Prog<α × ℕ> {
         match u {
             ret(a) => Prog::ret((a, left)),
             exit(x) => Prog::exit(if locked { Exit::stuck(Unmodelled::system) } else { x }),
-            ask(q, k) => Prog::bind(Req::locksBus(q), |locks| if locks && beq(left, 0) { spent } else { Prog::ask(q, |a| countLocks(spent, left - Bool::toNat(locks), locked || locks, k(a))) })
+            ask(q, k) => q.locksBus().bind(λ locks => if locks && beq(left, 0) { spent } else { Prog::ask(q, λ a => countLocks(spent, left - locks.toNat(), locked || locks, k(a))) })
         }
     }
 }
@@ -74,35 +74,35 @@ namespace SvmGuest {
             <- m;
             Sem::regs
         });
-        let spent <- Sem::detach(Virt::vmExit(VmExit::svm(SvmExit(code = SvmExit::busLock, info1 = Some(bv(0, 64)), info2 = Some(bv(0, 64)), nextRip = None, bytes = Nil))));
-        let x <- Sem::lift(Prog::countLocks(spent, Bits::field(g.vmcb, 8 * Vmcb::busLocks, 16), false, prog));
-        <- Sem::modifyRegs(|_| x.fst);
-        SvmGuest::setControls(|y| Bits::splice(y, 8 * Vmcb::busLocks, Bits::ofNat(16, x.snd)))
+        let spent <- Virt::vmExit(VmExit::svm(SvmExit(code = SvmExit::busLock, info1 = Some(bv(0, 64)), info2 = Some(bv(0, 64)), nextRip = None, bytes = []))).detach();
+        let x <- Sem::lift(Prog::countLocks(spent, g.vmcb.field(8 * Vmcb::busLocks, 16), false, prog));
+        <- Sem::modifyRegs(λ _ => x.fst);
+        SvmGuest::setControls(λ y => y.splice(8 * Vmcb::busLocks, Bits::ofNat(16, x.snd)))
     }
 
     // The threshold is in cycles, which are not modelled. It usually has no effect on a count of
     // zero.
     fn countPause(g: SvmGuest) → Sem(Unit) {
-        let slow <- Sem::anyBoolIf(bne(Vmcb::pauseThreshold(g.vmcb), 0));
-        let restarts <- Sem::showsIf(Choice::pauseCountLoose, bne(g.pauses, Vmcb::pauseCount(g.vmcb)));
-        let left = if slow || restarts { Vmcb::pauseCount(g.vmcb) } else { g.pauses };
+        let slow <- Sem::anyBoolIf(bne(g.vmcb.pauseThreshold(), 0));
+        let restarts <- Sem::showsIf(Choice::pauseCountLoose, bne(g.pauses, g.vmcb.pauseCount()));
+        let left := if slow || restarts { g.vmcb.pauseCount() } else { g.pauses };
         let early <- Sem::showsIf(Choice::pauseCountLoose, beq(left, 1));
         let spared <- Sem::showsIf(Choice::svmEffectsFree, beq(left, 0) && slow);
         <- Sem::when((beq(left, 0) && (! spared)) || early, SvmGuest::exitWith(SvmExit::pause, None, None));
-        SvmGuest::setGuest(g with { pauses = if slow { left } else { left - 1 } })
+        (g with { pauses = if slow { left } else { left - 1 } }).setGuest()
     }
 
     // A scaled value may be ahead by at most the ratio's whole part plus 8.
     fn tsc(g: SvmGuest) → Sem(Bits(64) → Bits(64)) {
         let ratio <- Virt::tscRatio;
-        let ahead <- Sem::anyUpTo(if beq(ratio, Virt::unscaled) { 0 } else { Bits::toNat(ratio >> 32) + 8 });
-        Sem::pure(|tsc| Bits::slice(Virt::scaledBy(ratio, tsc), 32, 64) + Bits::ofNat(64, ahead) + Vmcb::word(g.vmcb, Vmcb::tscOffset))
+        let ahead <- Sem::anyUpTo(if beq(ratio, Virt::unscaled) { 0 } else { (ratio >> 32).toNat() + 8 });
+        Sem::pure(λ tsc => Virt::scaledBy(ratio, tsc).slice(32, 64) + Bits::ofNat(64, ahead) + g.vmcb.word(Vmcb::tscOffset))
     }
 
     // Exit in place of a fault of this kind, after `first`.
-    fn exitOnFault(g: SvmGuest, like: Exception, first: Sem(Unit), code: Nat, m: Sem(Unit)) → Sem(Unit) {
-        Sem::onFault(m, |e| {
-            <- Sem::when(beq(Exception::vector(e), Exception::vector(like)), SvmGuest::exitAfter(g, first, code, None));
+    fn exitOnFault(g: SvmGuest, like: Exception, first: Sem(Unit), code: ℕ, m: Sem(Unit)) → Sem(Unit) {
+        m.onFault(λ e => {
+            <- Sem::when(beq(e.vector(), like.vector()), g.exitAfter(first, code, None));
             Sem::raise(e)
         })
     }
@@ -110,20 +110,20 @@ namespace SvmGuest {
     fn saveResumeFlag → Sem(Unit) { Sem::whenShown(Choice::exitSetsRf, Progress::persistResumeFlag) }
 
     fn virtualGif(g: SvmGuest, op: SvmOp, on: Bool) → Sem(Unit) {
-        if ! Vmcb::flag(g.vmcb, Vmcb::vGifEnable) { SvmOp::exec(op) } else {
-            <- SvmOp::require(op);
-            SvmGuest::setControls(|x| Vmcb::setFlag(x, Vmcb::vGif, on))
+        if ! g.vmcb.flag(Vmcb::vGifEnable) { op.exec() } else {
+            <- op.require();
+            SvmGuest::setControls(λ x => x.setFlag(Vmcb::vGif, on))
         }
     }
 
     fn virtualMove(g: SvmGuest, op: SvmOp) → Sem(Unit) {
-        let host = Vmcb::restore(g.vmcb, g.host, (<- Sem::cpu), (<- Sem::regs));
-        if ! Vmcb::virtualVmsave(g.vmcb) { SvmOp::exec(op) } else if Vmcb::nests(g.vmcb) && Regs::in64BitMode(host) {
+        let host := g.vmcb.restore(g.host, (<- Sem::cpu), (<- Sem::regs));
+        if ! g.vmcb.virtualVmsave() { op.exec() } else if g.vmcb.nests() && Regs::in64BitMode(host) {
             <- SvmGuest::blockFaults(op);
             SvmOp::runAt(PageRoot::hostAddress, op)
         } else {
-            <- SvmOp::checks(op);
-            SvmGuest::exitWith(SvmOp::exitCode(op), None, None)
+            <- op.checks();
+            SvmGuest::exitWith(op.exitCode(), None, None)
         }
     }
 
@@ -132,88 +132,88 @@ namespace SvmGuest {
     // unmasked.
     fn execIret(g: SvmGuest, i: Instr) → Sem(Unit) {
         let start <- Sem::regs;
-        let unmask = SvmGuest::change(|x| x with { vmcb = Vmcb::setFlag(x.vmcb, Vmcb::vNmiMask, false) });
-        let toTask = start.systemFlags.nt && (! start.efer.lma) && (! Regs::in8086Mode(start));
-        <- Sem::beforeFault(Instr::dispatch(i), Sem::when(Vmcb::flag(g.vmcb, Vmcb::vNmiEnable) && toTask, Sem::maybe(Sem::persist(unmask))));
-        Sem::when(Vmcb::flag(g.vmcb, Vmcb::vNmiEnable), {
-            <- SvmGuest::setControls(|x| Vmcb::setFlag(x, Vmcb::vNmiMask, false));
+        let unmask := SvmGuest::change(λ x => x with { vmcb = x.vmcb.setFlag(Vmcb::vNmiMask, false) });
+        let toTask := start.systemFlags.nt && (! start.efer.lma) && (! Regs::in8086Mode(start));
+        <- i.dispatch().beforeFault(Sem::when(g.vmcb.flag(Vmcb::vNmiEnable) && toTask, Sem::persist(unmask).maybe()));
+        Sem::when(g.vmcb.flag(Vmcb::vNmiEnable), {
+            <- SvmGuest::setControls(λ x => x.setFlag(Vmcb::vNmiMask, false));
             let now <- Sem::regs;
-            let enters = Instr::switchedTask(start, now, i) || (Regs::inV86Mode(now) && (! Regs::inV86Mode(start)));
+            let enters := Instr::switchedTask(start, now, i) || (Regs::inV86Mode(now) && (! Regs::inV86Mode(start)));
             Sem::when(start.nmiBlocked, {
-                let kept <- Sem::usually(Choice::iretHostNmisFree, Vmcb::flag(g.vmcb, Vmcb::vNmiMask) && (! enters));
-                Sem::modifyRegs(|r| r with { nmiBlocked = kept })
+                let kept <- Sem::usually(Choice::iretHostNmisFree, g.vmcb.flag(Vmcb::vNmiMask) && (! enters));
+                Sem::modifyRegs(λ r => r with { nmiBlocked = kept })
             })
         })
     }
 
-    fn virtualTpr(g: SvmGuest) → Bool { Vmcb::flag(g.vmcb, Vmcb::vIntrMasking) || Vmcb::flag(g.vmcb, Vmcb::avicEnable) }
+    fn virtualTpr(g: SvmGuest) → Bool { g.vmcb.flag(Vmcb::vIntrMasking) || g.vmcb.flag(Vmcb::avicEnable) }
 
     // What `i` does in a guest if it is not intercepted. Clearing EFER.SVME is undefined
     // (APM 2 3.1.7).
     fn exec(g: SvmGuest, i: Instr) → Sem(Unit) {
         match i {
             privileged(movToCr(cr8, src)) => {
-                <- if virtualTpr(g) { Virt::checksOf(i) } else { Instr::dispatch(i) };
+                <- if g.virtualTpr() { Virt::checksOf(i) } else { i.dispatch() };
                 let v <- Registers::gpr(src);
-                if ! Vmcb::flag(g.vmcb, Vmcb::avicEnable) { SvmGuest::setControls(|x| Vmcb::setVTpr(x, Bits::zext(4, v))) } else {
-                    <- Virt::storePhysical(SvmGuest::apic(g) + VirtualApic::tpr, Bits::zext(8, v << 4));
-                    SvmGuest::writeTpr(g, Bits::field(v, 0, 4))
+                if ! g.vmcb.flag(Vmcb::avicEnable) { SvmGuest::setControls(λ x => x.setVTpr(Bits::zext(4, v))) } else {
+                    <- Virt::storePhysical(g.apic() + VirtualApic::tpr, Bits::zext(8, v << 4));
+                    g.writeTpr(v.field(0, 4))
                 }
             },
             privileged(movFromCr(dst, cr8)) => {
-                <- Instr::dispatch(i);
-                Sem::when(virtualTpr(g), Registers::setGpr(dst, Bits::ofNat(64, Vmcb::vTpr(g.vmcb))))
+                <- i.dispatch();
+                Sem::when(g.virtualTpr(), Registers::setGpr(dst, Bits::ofNat(64, g.vmcb.vTpr())))
             },
-            system(rdtsc) => { Virt::withTsc((<- tsc(g)), Instr::dispatch(i)) },
-            system(rdtscp) => { Virt::withTsc((<- tsc(g)), Instr::dispatch(i)) },
-            privileged(rdmsr) => { Virt::withTsc((<- tsc(g)), Privileged::runWith(Privileged::rdmsr, SvmGuest::msrs(g))) },
+            system(rdtsc) => { Virt::withTsc((<- g.tsc()), i.dispatch()) },
+            system(rdtscp) => { Virt::withTsc((<- g.tsc()), i.dispatch()) },
+            privileged(rdmsr) => { Virt::withTsc((<- g.tsc()), Privileged::rdmsr.runWith(g.msrs())) },
             privileged(wrmsr) => {
-                <- Privileged::runWith(Privileged::wrmsr, SvmGuest::msrs(g));
+                <- Privileged::wrmsr.runWith(g.msrs());
                 Fault::stuckUnless((<- Sem::regs).efer.svme)
             },
             privileged(invlpgb(size)) => {
-                <- Privileged::require(Privileged::invlpgb(size));
-                exitOnFault(g, Exception::generalProtection(ErrorCode::zero), Sem::pure(()), SvmExit::invlpgbIllegal, Instr::dispatch(i))
+                <- Privileged::invlpgb(size).require();
+                g.exitOnFault(Exception::generalProtection(ErrorCode::zero), Sem::pure(()), SvmExit::invlpgbIllegal, i.dispatch())
             },
             far(bound(_, _, _)) => {
-                let code = SvmExit::exception(Exception::vector(Exception::boundRange));
-                exitOnFault(g, Exception::boundRange, saveResumeFlag, code, Instr::dispatch(i))
+                let code := SvmExit::exception(Exception::boundRange.vector());
+                g.exitOnFault(Exception::boundRange, saveResumeFlag, code, i.dispatch())
             },
-            cache(pause) => Sem::when(Vmcb::intercepts(g.vmcb, SvmExit::pause), countPause(g)),
-            port(p) => if Vmcb::intercepts(g.vmcb, SvmExit::ioio) { SvmGuest::execPort(g, p) } else { Instr::dispatch(i) },
+            cache(pause) => Sem::when(g.vmcb.intercepts(SvmExit::pause), g.countPause()),
+            port(p) => if g.vmcb.intercepts(SvmExit::ioio) { g.execPort(p) } else { i.dispatch() },
             far(int(vector)) => SvmGuest::guestInt(Interrupt::software(SoftwareKind::interrupt, vector)),
-            far(iret(_)) => execIret(g, i),
-            svm(stgi) => virtualGif(g, SvmOp::stgi, true),
-            svm(clgi) => virtualGif(g, SvmOp::clgi, false),
-            svm(vmload(size)) => virtualMove(g, SvmOp::vmload(size)),
-            svm(vmsave(size)) => virtualMove(g, SvmOp::vmsave(size)),
-            _ => Instr::dispatch(i)
+            far(iret(_)) => g.execIret(i),
+            svm(stgi) => g.virtualGif(SvmOp::stgi, true),
+            svm(clgi) => g.virtualGif(SvmOp::clgi, false),
+            svm(vmload(size)) => g.virtualMove(SvmOp::vmload(size)),
+            svm(vmsave(size)) => g.virtualMove(SvmOp::vmsave(size)),
+            _ => i.dispatch()
         }
     }
 
     // The instructions that kernels use on an APIC page. Others are not modelled there.
     fn reachesAvic(g: SvmGuest, y: Instr) → Bool {
         match y {
-            move(mov(_, _)) => Vmcb::xAvic(g.vmcb),
-            move(movrs(_, _, _)) => Vmcb::xAvic(g.vmcb),
-            exchange(xchg(_, _, _)) => Vmcb::xAvic(g.vmcb),
+            move(mov(_, _)) => g.vmcb.xAvic(),
+            move(movrs(_, _, _)) => g.vmcb.xAvic(),
+            exchange(xchg(_, _, _)) => g.vmcb.xAvic(),
             _ => false
         }
     }
 
     fn run(g: SvmGuest, i: Instr) → Sem(Unit) {
-        <- SvmGuest::intercept(g, i);
-        let m = if reachesAvic(g, i) { SvmGuest::throughAvic(g, exec(g, i)) } else { exec(g, i) };
-        if Vmcb::intercepts(g.vmcb, SvmExit::busLock) { limitingLocks(g, m) } else { m }
+        <- g.intercept(i);
+        let m := if g.reachesAvic(i) { g.throughAvic(g.exec(i)) } else { g.exec(i) };
+        if g.vmcb.intercepts(SvmExit::busLock) { g.limitingLocks(m) } else { m }
     }
 }
 
 namespace Virt {
     fn onSvmHost_match(i, x: Instr, y: Bool) → Sem(Unit) {
         match (x, y) {
-            (privileged(rdmsr), true) => Privileged::runWith(Privileged::rdmsr, Virt::svmMsrs),
-            (privileged(wrmsr), true) => Privileged::runWith(Privileged::wrmsr, Virt::svmMsrs),
-            (_, _) => Instr::dispatch(i)
+            (privileged(rdmsr), true) => Privileged::rdmsr.runWith(Virt::svmMsrs),
+            (privileged(wrmsr), true) => Privileged::wrmsr.runWith(Virt::svmMsrs),
+            (_, _) => i.dispatch()
         }
     }
 

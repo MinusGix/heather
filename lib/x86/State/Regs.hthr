@@ -58,7 +58,7 @@ inductive Gpr {
 }
 
 namespace Gpr {
-    fn position(x: Gpr) → Nat {
+    fn position(x: Gpr) → ℕ {
         match x {
             rax => 0,
             rcx => 1,
@@ -97,15 +97,15 @@ namespace Gpr {
 }
 
 instance DecidableEq<Gpr> {
-    beq := |a, b| beq(Gpr::position(a), Gpr::position(b))
+    beq := λ a b => beq(a.position(), b.position())
 }
 
 namespace Gpr {
-    fn ofBits(x: Bits(5)) → Gpr { List::getD([Gpr::rax, Gpr::rcx, Gpr::rdx, Gpr::rbx, Gpr::rsp, Gpr::rbp, Gpr::rsi, Gpr::rdi, Gpr::r8, Gpr::r9, Gpr::r10, Gpr::r11, Gpr::r12, Gpr::r13, Gpr::r14, Gpr::r15, Gpr::r16, Gpr::r17, Gpr::r18, Gpr::r19, Gpr::r20, Gpr::r21, Gpr::r22, Gpr::r23, Gpr::r24, Gpr::r25, Gpr::r26, Gpr::r27, Gpr::r28, Gpr::r29, Gpr::r30, Gpr::r31], Bits::toNat(x), Gpr::rax) }
+    fn ofBits(x: Bits(5)) → Gpr { [Gpr::rax, Gpr::rcx, Gpr::rdx, Gpr::rbx, Gpr::rsp, Gpr::rbp, Gpr::rsi, Gpr::rdi, Gpr::r8, Gpr::r9, Gpr::r10, Gpr::r11, Gpr::r12, Gpr::r13, Gpr::r14, Gpr::r15, Gpr::r16, Gpr::r17, Gpr::r18, Gpr::r19, Gpr::r20, Gpr::r21, Gpr::r22, Gpr::r23, Gpr::r24, Gpr::r25, Gpr::r26, Gpr::r27, Gpr::r28, Gpr::r29, Gpr::r30, Gpr::r31].getD(x.toNat(), Gpr::rax) }
 
-    fn ofNumber(n: Nat) → Gpr { ofBits(Bits::ofNat(5, n)) }
+    fn ofNumber(n: ℕ) → Gpr { ofBits(Bits::ofNat(5, n)) }
 
-    fn number(x: Gpr) → Nat {
+    fn number(x: Gpr) → ℕ {
         match x {
             rax => 0,
             rcx => 1,
@@ -174,7 +174,7 @@ inductive Seg {
 }
 
 namespace Seg {
-    fn position(x: Seg) → Nat {
+    fn position(x: Seg) → ℕ {
         match x {
             es => 0,
             cs => 1,
@@ -187,13 +187,13 @@ namespace Seg {
 }
 
 instance DecidableEq<Seg> {
-    beq := |a, b| beq(Seg::position(a), Seg::position(b))
+    beq := λ a b => beq(a.position(), b.position())
 }
 
 namespace Seg {
     fn all → List<Seg> { [Seg::es, Seg::cs, Seg::ss, Seg::ds, Seg::fs, Seg::gs] }
 
-    fn number(s: Seg) → Nat { List::idxOf(s, all) }
+    fn number(s: Seg) → ℕ { List::idxOf(s, all) }
 }
 
 // The registers that instructions change at every privilege level. SDM 1 3.2.
@@ -283,7 +283,7 @@ inductive InterruptShadow {
 }
 
 namespace InterruptShadow {
-    fn position(x: InterruptShadow) → Nat {
+    fn position(x: InterruptShadow) → ℕ {
         match x {
             none => 0,
             sti => 1,
@@ -293,7 +293,7 @@ namespace InterruptShadow {
 }
 
 instance DecidableEq<InterruptShadow> {
-    beq := |a, b| beq(InterruptShadow::position(a), InterruptShadow::position(b))
+    beq := λ a b => beq(a.position(), b.position())
 }
 
 // A copy of the registers that XSAVE manages. Of `gpr`, only R16 to R31 count. SDM 1 13.5,
@@ -333,7 +333,7 @@ inductive ExceptionClass {
 }
 
 namespace ExceptionClass {
-    fn position(x: ExceptionClass) → Nat {
+    fn position(x: ExceptionClass) → ℕ {
         match x {
             benign => 0,
             contributory => 1,
@@ -344,7 +344,7 @@ namespace ExceptionClass {
 }
 
 instance DecidableEq<ExceptionClass> {
-    beq := |a, b| beq(ExceptionClass::position(a), ExceptionClass::position(b))
+    beq := λ a b => beq(a.position(), b.position())
 }
 
 // What the processor remembers outside the registers that instructions name.
@@ -364,25 +364,25 @@ record HiddenRegs {
 }
 
 namespace HiddenRegs {
-    fn initial → HiddenRegs { HiddenRegs(interruptShadow = InterruptShadow::none, nmiBlocked = false, breakpointDue = PendingBreakpoint::no, busLockDue = false, delivering = None, xrstorInfo = None, monitored = Nil) }
+    fn initial → HiddenRegs { HiddenRegs(interruptShadow = InterruptShadow::none, nmiBlocked = false, breakpointDue = PendingBreakpoint::no, busLockDue = false, delivering = None, xrstorInfo = None, monitored = []) }
 }
 
 // The state an instruction computes on. A fault restores it.
 record Regs extends UserRegs as user, SystemRegs as system, HiddenRegs as hidden {}
 
 namespace Regs {
-    fn rflags(r: Regs) → Bits(64) { Flags::toBits(r.flags) | SystemFlags::toBits(r.systemFlags) }
+    fn rflags(r: Regs) → Bits(64) { r.flags.toBits() | r.systemFlags.toBits() }
 
     // The time-stamp counter when the clock shows `time`. SDM 3B 20.17.3.
-    fn timeStamp(r: Regs, time: Nat) → Bits(64) { Bits::ofNat(64, time) + r.tscAdjust }
+    fn timeStamp(r: Regs, time: ℕ) → Bits(64) { Bits::ofNat(64, time) + r.tscAdjust }
 
     // What a deadline is compared with: the counter, which may wrap, until the clock outgrows 64
     // bits. From then on every deadline is past, so none is missed forever.
-    fn timerTime(r: Regs, time: Nat) → Nat { if blt(time, pow(2, 64)) { Bits::toNat(timeStamp(r, time)) } else { time } }
+    fn timerTime(r: Regs, time: ℕ) → ℕ { if blt(time, pow(2, 64)) { timeStamp(r, time).toNat() } else { time } }
 
-    fn pasidValid(r: Regs) → Bool { Bits::bit(r.pasid, 31) }
+    fn pasidValid(r: Regs) → Bool { r.pasid.bit(31) }
 
-    fn userMsrsEnabled(r: Regs) → Bool { Bits::bit(r.userMsrCtl, 0) }
+    fn userMsrsEnabled(r: Regs) → Bool { r.userMsrCtl.bit(0) }
 
     fn segment(r: Regs, y: Seg) → Segment {
         match y {

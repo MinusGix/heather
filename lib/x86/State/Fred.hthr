@@ -25,9 +25,9 @@ record FredConfig {
 }
 
 namespace FredConfig {
-    fn toBits(c: FredConfig) → Bits(64) { BitVec::append(BitVec::append(BitVec::append(BitVec::append(BitVec::append(BitVec::append(BitVec::append(c.handlerPage, bv(0, 1)), c.interruptLevel), c.skippedLines), bv(0, 2)), Bits::ofBool(1, c.skipsSlot)), bv(0, 1)), c.level) }
+    fn toBits(c: FredConfig) → Bits(64) { c.handlerPage.append(bv(0, 1)).append(c.interruptLevel).append(c.skippedLines).append(bv(0, 2)).append(Bits::ofBool(1, c.skipsSlot)).append(bv(0, 1)).append(c.level) }
 
-    fn ofBits(x: Bits(64)) → FredConfig { FredConfig(level = Bits::slice(x, 0, 2), skipsSlot = Bits::bit(x, 3), skippedLines = Bits::slice(x, 6, 3), interruptLevel = Bits::slice(x, 9, 2), handlerPage = Bits::slice(x, 12, 52)) }
+    fn ofBits(x: Bits(64)) → FredConfig { FredConfig(level = x.slice(0, 2), skipsSlot = x.bit(3), skippedLines = x.slice(6, 3), interruptLevel = x.slice(9, 2), handlerPage = x.slice(12, 52)) }
 }
 
 record Fred {

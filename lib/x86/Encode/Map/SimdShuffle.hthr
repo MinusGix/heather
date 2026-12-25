@@ -59,7 +59,7 @@ namespace SimdShuffle {
             (high, b16) => Form::vector(MandatoryPrefix::p66, 0x0F69, [Line::sinceMmx, Line::evexBw], x),
             (high, b32) => Form::vector(MandatoryPrefix::p66, 0x0F6A, [Line::sinceMmx, Line::evex32], x),
             (high, b64) => Form::vector(MandatoryPrefix::p66, 0x0F6D, [Line::sse([Feature::sse2]), Line::vexInt(WBit::wig), Line::evex64], x),
-            (_, _) => Nil
+            (_, _) => []
         }
     }
 
@@ -73,7 +73,7 @@ namespace SimdShuffle {
             (low, double) => Form::vector(MandatoryPrefix::p66, 0x0F14, [Line::sse([Feature::sse2]), Line::vexAvx, Line::evex64], x),
             (high, single) => Form::vector(MandatoryPrefix::np, 0x0F15, [Line::sse([Feature::sse]), Line::vexAvx, Line::evex32], x),
             (high, double) => Form::vector(MandatoryPrefix::p66, 0x0F15, [Line::sse([Feature::sse2]), Line::vexAvx, Line::evex64], x),
-            (_, _) => Nil
+            (_, _) => []
         }
     }
 
@@ -85,7 +85,7 @@ namespace SimdShuffle {
             b8 => Form::vector(MandatoryPrefix::p66, 0x0F3810, [Line::sse([Feature::sse41])], x),
             b32 => Form::vector(MandatoryPrefix::p66, 0x0F3814, [Line::sse([Feature::sse41])], x),
             b64 => Form::vector(MandatoryPrefix::p66, 0x0F3815, [Line::sse([Feature::sse41])], x),
-            _ => Nil
+            _ => []
         }
     }
 
@@ -97,7 +97,7 @@ namespace SimdShuffle {
             b8 => Form::vector(MandatoryPrefix::p66, 0x0F3A4C, [Line::vexInt(WBit::w0)], x),
             b32 => Form::vector(MandatoryPrefix::p66, 0x0F3A4A, [Line::vex([Feature::avx], WBit::w0)], x),
             b64 => Form::vector(MandatoryPrefix::p66, 0x0F3A4B, [Line::vex([Feature::avx], WBit::w0)], x),
-            _ => Nil
+            _ => []
         }
     }
 
@@ -128,8 +128,8 @@ namespace SimdShuffle {
             pshufd => Form::vector(MandatoryPrefix::p66, 0x0F70, [Line::sse([Feature::sse2]), Line::vexInt(WBit::wig), Line::evex32], x),
             vpermilps => Form::vector(MandatoryPrefix::p66, 0x0F3A04, [Line::vex([Feature::avx], WBit::w0), Line::evex32], x),
             vpermilpd => Form::vector(MandatoryPrefix::p66, 0x0F3A05, [Line::vex([Feature::avx], WBit::w0), Line::evex64], x),
-            vpermq => Form::vector(MandatoryPrefix::p66, 0x0F3A00, [Line::vex256([Feature::avx2], WBit::w1), Line::evex256Up(Nil, WBit::w1, TupleType::full(8))], x),
-            vpermpd => Form::vector(MandatoryPrefix::p66, 0x0F3A01, [Line::vex256([Feature::avx2], WBit::w1), Line::evex256Up(Nil, WBit::w1, TupleType::full(8))], x)
+            vpermq => Form::vector(MandatoryPrefix::p66, 0x0F3A00, [Line::vex256([Feature::avx2], WBit::w1), Line::evex256Up([], WBit::w1, TupleType::full(8))], x),
+            vpermpd => Form::vector(MandatoryPrefix::p66, 0x0F3A01, [Line::vex256([Feature::avx2], WBit::w1), Line::evex256Up([], WBit::w1, TupleType::full(8))], x)
         }
     }
 
@@ -139,10 +139,10 @@ namespace SimdShuffle {
     // VSHUFF64X2
     fn vshuf(x: List<Operands>, y: Lane32Up) → List<Form> {
         match y {
-            b32 => Form::vector(MandatoryPrefix::p66, 0x0F3A43, [Line::evex256Up(Nil, WBit::w0, TupleType::full(4))], x),
-            b64 => Form::vector(MandatoryPrefix::p66, 0x0F3A43, [Line::evex256Up(Nil, WBit::w1, TupleType::full(8))], x),
-            single => Form::vector(MandatoryPrefix::p66, 0x0F3A23, [Line::evex256Up(Nil, WBit::w0, TupleType::full(4))], x),
-            double => Form::vector(MandatoryPrefix::p66, 0x0F3A23, [Line::evex256Up(Nil, WBit::w1, TupleType::full(8))], x)
+            b32 => Form::vector(MandatoryPrefix::p66, 0x0F3A43, [Line::evex256Up([], WBit::w0, TupleType::full(4))], x),
+            b64 => Form::vector(MandatoryPrefix::p66, 0x0F3A43, [Line::evex256Up([], WBit::w1, TupleType::full(8))], x),
+            single => Form::vector(MandatoryPrefix::p66, 0x0F3A23, [Line::evex256Up([], WBit::w0, TupleType::full(4))], x),
+            double => Form::vector(MandatoryPrefix::p66, 0x0F3A23, [Line::evex256Up([], WBit::w1, TupleType::full(8))], x)
         }
     }
 
@@ -168,10 +168,10 @@ namespace SimdShuffle {
         match (y, z) {
             (vperm, b8) => Form::vector(MandatoryPrefix::p66, 0x0F388D, [Line::evex([Feature::avx512vbmi], WBit::w0, TupleType::fullMem)], x),
             (vperm, b16) => Form::vector(MandatoryPrefix::p66, 0x0F388D, [Line::evex([Feature::avx512bw], WBit::w1, TupleType::fullMem)], x),
-            (vperm, b32) => Form::vector(MandatoryPrefix::p66, 0x0F3836, [Line::evex256Up(Nil, WBit::w0, TupleType::full(4))], x) ++ Form::vector(MandatoryPrefix::p66, 0x0F3836, [Line::vex256([Feature::avx2], WBit::w0)], x),
-            (vperm, b64) => Form::vector(MandatoryPrefix::p66, 0x0F3836, [Line::evex256Up(Nil, WBit::w1, TupleType::full(8))], x),
-            (vperm, single) => Form::vector(MandatoryPrefix::p66, 0x0F3816, [Line::evex256Up(Nil, WBit::w0, TupleType::full(4))], x) ++ Form::vector(MandatoryPrefix::p66, 0x0F3816, [Line::vex256([Feature::avx2], WBit::w0)], x),
-            (vperm, double) => Form::vector(MandatoryPrefix::p66, 0x0F3816, [Line::evex256Up(Nil, WBit::w1, TupleType::full(8))], x),
+            (vperm, b32) => Form::vector(MandatoryPrefix::p66, 0x0F3836, [Line::evex256Up([], WBit::w0, TupleType::full(4))], x) ++ Form::vector(MandatoryPrefix::p66, 0x0F3836, [Line::vex256([Feature::avx2], WBit::w0)], x),
+            (vperm, b64) => Form::vector(MandatoryPrefix::p66, 0x0F3836, [Line::evex256Up([], WBit::w1, TupleType::full(8))], x),
+            (vperm, single) => Form::vector(MandatoryPrefix::p66, 0x0F3816, [Line::evex256Up([], WBit::w0, TupleType::full(4))], x) ++ Form::vector(MandatoryPrefix::p66, 0x0F3816, [Line::vex256([Feature::avx2], WBit::w0)], x),
+            (vperm, double) => Form::vector(MandatoryPrefix::p66, 0x0F3816, [Line::evex256Up([], WBit::w1, TupleType::full(8))], x),
             (vpermi2, b8) => Form::vector(MandatoryPrefix::p66, 0x0F3875, [Line::evex([Feature::avx512vbmi], WBit::w0, TupleType::fullMem)], x),
             (vpermi2, b16) => Form::vector(MandatoryPrefix::p66, 0x0F3875, [Line::evex([Feature::avx512bw], WBit::w1, TupleType::fullMem)], x),
             (vpermi2, b32) => Form::vector(MandatoryPrefix::p66, 0x0F3876, [Line::evex32], x),
@@ -197,7 +197,7 @@ namespace SimdShuffle {
             b32 => Form::vector(MandatoryPrefix::p66, 0x0F3A02, [Line::vex([Feature::avx2], WBit::w0)], x),
             single => Form::vector(MandatoryPrefix::p66, 0x0F3A0C, [Line::sse([Feature::sse41]), Line::vexAvx], x),
             double => Form::vector(MandatoryPrefix::p66, 0x0F3A0D, [Line::sse([Feature::sse41]), Line::vexAvx], x),
-            _ => Nil
+            _ => []
         }
     }
 
@@ -228,10 +228,10 @@ namespace SimdShuffle {
         match y {
             b8 => Form::vector(MandatoryPrefix::p66, 0x0F3878, [Line::vex([Feature::avx2], WBit::w0), Line::evex([Feature::avx512bw], WBit::w0, TupleType::bytes(1))], x),
             b16 => Form::vector(MandatoryPrefix::p66, 0x0F3879, [Line::vex([Feature::avx2], WBit::w0), Line::evex([Feature::avx512bw], WBit::w0, TupleType::bytes(2))], x),
-            b32 => Form::vector(MandatoryPrefix::p66, 0x0F3858, [Line::vex([Feature::avx2], WBit::w0), Line::evex(Nil, WBit::w0, TupleType::bytes(4))], x),
-            b64 => Form::vector(MandatoryPrefix::p66, 0x0F3859, [Line::vex([Feature::avx2], WBit::w0), Line::evex(Nil, WBit::w1, TupleType::bytes(8))], x),
-            single => (Form::vectorIf([When::memory], MandatoryPrefix::p66, 0x0F3818, [Line::vex([Feature::avx], WBit::w0)], x) ++ Form::vectorIf([When::register], MandatoryPrefix::p66, 0x0F3818, [Line::vex([Feature::avx2], WBit::w0)], x)) ++ Form::vector(MandatoryPrefix::p66, 0x0F3818, [Line::evex(Nil, WBit::w0, TupleType::bytes(4))], x),
-            double => (Form::vectorIf([When::memory], MandatoryPrefix::p66, 0x0F3819, [Line::vex256([Feature::avx], WBit::w0)], x) ++ Form::vectorIf([When::register], MandatoryPrefix::p66, 0x0F3819, [Line::vex256([Feature::avx2], WBit::w0)], x)) ++ Form::vector(MandatoryPrefix::p66, 0x0F3819, [Line::evex256Up(Nil, WBit::w1, TupleType::bytes(8))], x)
+            b32 => Form::vector(MandatoryPrefix::p66, 0x0F3858, [Line::vex([Feature::avx2], WBit::w0), Line::evex([], WBit::w0, TupleType::bytes(4))], x),
+            b64 => Form::vector(MandatoryPrefix::p66, 0x0F3859, [Line::vex([Feature::avx2], WBit::w0), Line::evex([], WBit::w1, TupleType::bytes(8))], x),
+            single => (Form::vectorIf([When::memory], MandatoryPrefix::p66, 0x0F3818, [Line::vex([Feature::avx], WBit::w0)], x) ++ Form::vectorIf([When::register], MandatoryPrefix::p66, 0x0F3818, [Line::vex([Feature::avx2], WBit::w0)], x)) ++ Form::vector(MandatoryPrefix::p66, 0x0F3818, [Line::evex([], WBit::w0, TupleType::bytes(4))], x),
+            double => (Form::vectorIf([When::memory], MandatoryPrefix::p66, 0x0F3819, [Line::vex256([Feature::avx], WBit::w0)], x) ++ Form::vectorIf([When::register], MandatoryPrefix::p66, 0x0F3819, [Line::vex256([Feature::avx2], WBit::w0)], x)) ++ Form::vector(MandatoryPrefix::p66, 0x0F3819, [Line::evex256Up([], WBit::w1, TupleType::bytes(8))], x)
         }
     }
 
@@ -243,8 +243,8 @@ namespace SimdShuffle {
         match y {
             b8 => Form::vector(MandatoryPrefix::p66, 0x0F387A, [Line::evex([Feature::avx512bw], WBit::w0, TupleType::unscaled)], x),
             b16 => Form::vector(MandatoryPrefix::p66, 0x0F387B, [Line::evex([Feature::avx512bw], WBit::w0, TupleType::unscaled)], x),
-            b32 => Form::vector(MandatoryPrefix::p66, 0x0F387C, [Line::evex(Nil, WBit::size32, TupleType::unscaled)], x),
-            b64 => Form::vector(MandatoryPrefix::p66, 0x0F387C, [Line::evex(Nil, WBit::size64, TupleType::unscaled)], x)
+            b32 => Form::vector(MandatoryPrefix::p66, 0x0F387C, [Line::evex([], WBit::size32, TupleType::unscaled)], x),
+            b64 => Form::vector(MandatoryPrefix::p66, 0x0F387C, [Line::evex([], WBit::size64, TupleType::unscaled)], x)
         }
     }
 
@@ -258,14 +258,14 @@ namespace SimdShuffle {
     // VBROADCASTF64X4
     fn vbroadcastBlock(x: List<Operands>, y: Lane32Up, z: VexLength) → List<Form> {
         match (y, z) {
-            (b32, v128) => Form::vector(MandatoryPrefix::p66, 0x0F385A, [Line::evex256Up(Nil, WBit::w0, TupleType::bytes(16))], x),
+            (b32, v128) => Form::vector(MandatoryPrefix::p66, 0x0F385A, [Line::evex256Up([], WBit::w0, TupleType::bytes(16))], x),
             (b32, v256) => Form::vector(MandatoryPrefix::p66, 0x0F385B, [Line::evex512([Feature::avx512dq], WBit::w0, TupleType::bytes(32))], x),
             (b64, v128) => Form::vector(MandatoryPrefix::p66, 0x0F385A, [Line::vex256([Feature::avx2], WBit::w0), Line::evex256Up([Feature::avx512dq], WBit::w1, TupleType::bytes(16))], x),
-            (b64, v256) => Form::vector(MandatoryPrefix::p66, 0x0F385B, [Line::evex512(Nil, WBit::w1, TupleType::bytes(32))], x),
-            (single, v128) => Form::vector(MandatoryPrefix::p66, 0x0F381A, [Line::evex256Up(Nil, WBit::w0, TupleType::bytes(16))], x),
+            (b64, v256) => Form::vector(MandatoryPrefix::p66, 0x0F385B, [Line::evex512([], WBit::w1, TupleType::bytes(32))], x),
+            (single, v128) => Form::vector(MandatoryPrefix::p66, 0x0F381A, [Line::evex256Up([], WBit::w0, TupleType::bytes(16))], x),
             (single, v256) => Form::vector(MandatoryPrefix::p66, 0x0F381B, [Line::evex512([Feature::avx512dq], WBit::w0, TupleType::bytes(32))], x),
             (double, v128) => Form::vector(MandatoryPrefix::p66, 0x0F381A, [Line::vex256([Feature::avx], WBit::w0), Line::evex256Up([Feature::avx512dq], WBit::w1, TupleType::bytes(16))], x),
-            (double, v256) => Form::vector(MandatoryPrefix::p66, 0x0F381B, [Line::evex512(Nil, WBit::w1, TupleType::bytes(32))], x)
+            (double, v256) => Form::vector(MandatoryPrefix::p66, 0x0F381B, [Line::evex512([], WBit::w1, TupleType::bytes(32))], x)
         }
     }
 
@@ -279,10 +279,10 @@ namespace SimdShuffle {
         match y {
             b8 => Form::vector(MandatoryPrefix::p66, 0x0F3863, [Line::evex([Feature::avx512vbmi2], WBit::w0, TupleType::bytes(1))], x),
             b16 => Form::vector(MandatoryPrefix::p66, 0x0F3863, [Line::evex([Feature::avx512vbmi2], WBit::w1, TupleType::bytes(2))], x),
-            b32 => Form::vector(MandatoryPrefix::p66, 0x0F388B, [Line::evex(Nil, WBit::w0, TupleType::bytes(4))], x),
-            b64 => Form::vector(MandatoryPrefix::p66, 0x0F388B, [Line::evex(Nil, WBit::w1, TupleType::bytes(8))], x),
-            single => Form::vector(MandatoryPrefix::p66, 0x0F388A, [Line::evex(Nil, WBit::w0, TupleType::bytes(4))], x),
-            double => Form::vector(MandatoryPrefix::p66, 0x0F388A, [Line::evex(Nil, WBit::w1, TupleType::bytes(8))], x)
+            b32 => Form::vector(MandatoryPrefix::p66, 0x0F388B, [Line::evex([], WBit::w0, TupleType::bytes(4))], x),
+            b64 => Form::vector(MandatoryPrefix::p66, 0x0F388B, [Line::evex([], WBit::w1, TupleType::bytes(8))], x),
+            single => Form::vector(MandatoryPrefix::p66, 0x0F388A, [Line::evex([], WBit::w0, TupleType::bytes(4))], x),
+            double => Form::vector(MandatoryPrefix::p66, 0x0F388A, [Line::evex([], WBit::w1, TupleType::bytes(8))], x)
         }
     }
 
@@ -296,10 +296,10 @@ namespace SimdShuffle {
         match y {
             b8 => Form::vector(MandatoryPrefix::p66, 0x0F3862, [Line::evex([Feature::avx512vbmi2], WBit::w0, TupleType::bytes(1))], x),
             b16 => Form::vector(MandatoryPrefix::p66, 0x0F3862, [Line::evex([Feature::avx512vbmi2], WBit::w1, TupleType::bytes(2))], x),
-            b32 => Form::vector(MandatoryPrefix::p66, 0x0F3889, [Line::evex(Nil, WBit::w0, TupleType::bytes(4))], x),
-            b64 => Form::vector(MandatoryPrefix::p66, 0x0F3889, [Line::evex(Nil, WBit::w1, TupleType::bytes(8))], x),
-            single => Form::vector(MandatoryPrefix::p66, 0x0F3888, [Line::evex(Nil, WBit::w0, TupleType::bytes(4))], x),
-            double => Form::vector(MandatoryPrefix::p66, 0x0F3888, [Line::evex(Nil, WBit::w1, TupleType::bytes(8))], x)
+            b32 => Form::vector(MandatoryPrefix::p66, 0x0F3889, [Line::evex([], WBit::w0, TupleType::bytes(4))], x),
+            b64 => Form::vector(MandatoryPrefix::p66, 0x0F3889, [Line::evex([], WBit::w1, TupleType::bytes(8))], x),
+            single => Form::vector(MandatoryPrefix::p66, 0x0F3888, [Line::evex([], WBit::w0, TupleType::bytes(4))], x),
+            double => Form::vector(MandatoryPrefix::p66, 0x0F3888, [Line::evex([], WBit::w1, TupleType::bytes(8))], x)
         }
     }
 

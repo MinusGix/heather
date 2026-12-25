@@ -39,13 +39,13 @@ namespace Native {
         // The result is word 9.
         fn routine → Routine { Routine::mk(1, [Ty::word(Width::w64), Ty::word(Width::w64)], [[Ty::word(Width::w64)]]) }
 
-        fn finished(code: WordFlow()) → Finished {
-            let f := routine();
+        fn finished(code: WordFlow) → Finished {
+            let f := routine;
             let x := edges_for(plain_convention(f), f.params);
-            let u := from_inside(plenty(), plain_convention(f));
+            let u := from_inside(plenty, plain_convention(f));
             let ends := known_last(u, x, f.ways);
             let up := flow_over(plain_convention, code);
-            let plan := plan_flow(up, plain_convention, code)(λ l => Live::mk(wanted(ends(l)), Nil)).given_(ends).plan(known_first(u, x));
+            let plan := plan_flow(up, plain_convention, code)(λ l => Live::mk(wanted(ends(l)), [])).given_(ends).plan(known_first(u, x));
             let own := plan_slots(plan)(up);
             let moves := lowered(own, plan);
             let v := from_inside(own, plain_convention(f));
@@ -53,39 +53,39 @@ namespace Native {
             Finished::mk(done.ok, code, done.code, own)
         }
 
-        fn bytes(f: Finished) → Nat { bytes_of_lines(routine_lines(Site::mk(0, λ _ => 0), f, routine().ways)).len() }
+        fn bytes(f: Finished) → ℕ { bytes_of_lines(routine_lines(Site::mk(0, λ _ => 0), f, routine.ways)).len() }
 
         // The plan passed, and the routine has this many bytes and slots.
-        fn Has(code: WordFlow(), size, slots: Nat) → Sort { ((finished(code)).ok, (bytes(finished(code)), (finished(code)).slots)) = (true, (size, slots)) }
+        fn Has(code: WordFlow, size, slots: ℕ) → Sort { ((finished(code)).ok, (bytes(finished(code)), (finished(code)).slots)) = (true, (size, slots)) }
 
         // ## Short names
-        fn word(k: Nat) → Arg { Arg::at_(k) }
+        fn word(k: ℕ) → Arg { Arg::at_(k) }
 
-        fn number(k: Nat) → Arg { Arg::imm(BitVec::ofNat(k)) }
+        fn number(k: ℕ) → Arg { Arg::imm(BitVec::ofNat(k)) }
 
-        fn vec(d: Nat, o: VecOp) → WordIns { WordIns::vector(VecIns::vec_def(d, o)) }
+        fn vec(d: ℕ, o: VecOp) → WordIns { WordIns::vector(VecIns::vec_def(d, o)) }
 
         // 16 bytes from `word(base) + word(i) * scale + far` on.
-        fn at_index(base, i: Nat, scale: Scale, far: Nat) → At { At::mk(word(base), Some((word(i), scale)), BitVec::ofNat(far)) }
+        fn at_index(base, i: ℕ, scale: Scale, far: ℕ) → At { At::mk(word(base), Some((word(i), scale)), BitVec::ofNat(far)) }
 
-        fn at_far(base, far: Nat) → At { At::mk(word(base), None, BitVec::ofNat(far)) }
+        fn at_far(base, far: ℕ) → At { At::mk(word(base), None, BitVec::ofNat(far)) }
 
         fn add → VecTwo { VecTwo::two_lanes(PackedOp::padd, Size::b32) }
 
         // A value of 128 bits is two words.
-        fn both_words(d, x: Nat, rest: List<Pair<Nat, Arg>>) → List<Pair<Nat, Arg>> { Cons((d, word(x)), Cons((Succ(d), word(Succ(x))), rest)) }
+        fn both_words(d, x: ℕ, rest: List<ℕ × Arg>) → List<ℕ × Arg> { [(d, word(x)), (Succ(d), word(Succ(x))), ..rest] }
 
-        fn leave(l: Nat) → WordFlow() { Native::Flow::go(l) }
+        fn leave(l: ℕ) → WordFlow { Native::Flow::go(l) }
 
         // `while left < right { body }`, and `after` when it is over.
-        fn loop_while(left, right: Arg, body, after: WordFlow()) → WordFlow() { Native::Flow::block(Native::Flow::repeat(Native::Flow::branch(Ask::mk(Cond::below, Size::b64, left, right), body, leave(1))), after) }
+        fn loop_while(left, right: Arg, body, after: WordFlow) → WordFlow { Native::Flow::block(Native::Flow::repeat(Native::Flow::branch(Ask::mk(Cond::below, Size::b64, left, right), body, leave(1))), after) }
 
         // ## The sum of a list
         // Four numbers of 32 bits at a time. At the end the four sums are added. The last numbers, if their
         // count isn't a multiple of four, are left out.
-        fn sum → WordFlow() {
-            let round := run_words([vec(14, VecOp::vec_load(at_index(7, 13, Scale::x4, 0))), vec(16, VecOp::vec_two(add(), 10, 14)), WordIns::def(18, WordOp::address(at_far(13, 4))), WordIns::moves(both_words(10, 16, [(13, word(18))]))], leave(0));
-            let total := run_words([vec(14, VecOp::vec_shuffle(10, 238)), vec(16, VecOp::vec_two(add(), 10, 14)), vec(18, VecOp::vec_shuffle(16, 85)), vec(20, VecOp::vec_two(add(), 16, 18)), WordIns::vector(VecIns::vec_to(9, 20))], leave(0));
+        fn sum → WordFlow {
+            let round := run_words([vec(14, VecOp::vec_load(at_index(7, 13, Scale::x4, 0))), vec(16, VecOp::vec_two(add, 10, 14)), WordIns::def(18, WordOp::address(at_far(13, 4))), WordIns::moves(both_words(10, 16, [(13, word(18))]))], leave(0));
+            let total := run_words([vec(14, VecOp::vec_shuffle(10, 238)), vec(16, VecOp::vec_two(add, 10, 14)), vec(18, VecOp::vec_shuffle(16, 85)), vec(20, VecOp::vec_two(add, 16, 18)), WordIns::vector(VecIns::vec_to(9, 20))], leave(0));
             run_words([vec(10, VecOp::vec_from(number(0))), WordIns::def(12, WordOp::alu(AluOp::and, Size::b64, word(8), Arg::imm(BitVec::neg(BitVec::ofNat(4))))), WordIns::moves([(13, number(0))])], loop_while(word(13), word(12), round, total))
         }
 
@@ -98,56 +98,56 @@ namespace Native {
         // 1c: movdqu xmm1,[rdi+rax*4]  44: movq rax,xmm0
         // 21: paddd  xmm0,xmm1       49: ret
         // 25: lea    rax,[rax+4]
-        theorem sum_is_short: Has(sum(), 74, 0) { Refl() }
+        theorem sum_is_short: Has(sum, 74, 0) { Refl() }
 
         // ## Where a byte is
         // Word 8 is the byte eight times. It is in the list, so the loop ends.
-        fn search → WordFlow() {
+        fn search → WordFlow {
             let found := run_words([WordIns::def(21, WordOp::scan(Half::low, word(20), word(20))), WordIns::def(9, WordOp::alu(AluOp::add, Size::b64, word(14), word(21)))], leave(1));
             let next := run_words([WordIns::def(21, WordOp::address(at_far(14, 16))), WordIns::moves([(14, word(21))])], leave(0));
             let round := run_words([vec(16, VecOp::vec_load(at_index(7, 14, Scale::x1, 0))), vec(18, VecOp::vec_two(VecTwo::two_equal(Size::b8), 16, 12)), WordIns::vector(VecIns::vec_signs(20, 18))], Native::Flow::branch(Ask::mk(Cond::equal, Size::b64, word(20), number(0)), next, found));
             run_words([vec(10, VecOp::vec_from(word(8))), vec(12, VecOp::vec_shuffle(10, 68)), WordIns::moves([(14, number(0))])], Native::Flow::repeat(round))
         }
 
-        theorem search_is_short: Has(search(), 73, 0) { Refl() }
+        theorem search_is_short: Has(search, 73, 0) { Refl() }
 
         // ## Two values that change places
-        fn exchange → WordFlow() {
+        fn exchange → WordFlow {
             let round := run_words([WordIns::def(18, WordOp::address(at_far(14, 1))), WordIns::moves(both_words(10, 12, both_words(12, 10, [(14, word(18))])))], leave(0));
             let end := run_words([WordIns::vector(VecIns::vec_store(at_far(7, 0), 12)), WordIns::vector(VecIns::vec_to(9, 10))], leave(0));
             run_words([vec(10, VecOp::vec_load(at_far(7, 0))), vec(12, VecOp::vec_load(at_far(7, 16))), WordIns::moves([(14, number(0))])], loop_while(word(14), word(8), round, end))
         }
 
         // One goes through a third register.
-        theorem exchange_is_short: Has(exchange(), 58, 0) { Refl() }
+        theorem exchange_is_short: Has(exchange, 58, 0) { Refl() }
 
         // ## A value that a call mustn't change
         // No call keeps a vector register, so it waits in two slots.
-        fn through_a_call → WordFlow() {
-            let c := WordCall::mk(Call::mk(routine(), Nil, Nil, 0), 12, 12);
-            run_words([vec(10, VecOp::vec_load(at_far(7, 0))), WordIns::moves([(12, word(7)), (13, word(8))])], Native::Flow::run(Step::call(c), run_words([vec(14, VecOp::vec_two(add(), 10, 10)), WordIns::vector(VecIns::vec_store(at_far(7, 0), 14)), WordIns::moves([(9, word(12))])], leave(0))))
+        fn through_a_call → WordFlow {
+            let c := WordCall::mk(Call::mk(routine, [], [], 0), 12, 12);
+            run_words([vec(10, VecOp::vec_load(at_far(7, 0))), WordIns::moves([(12, word(7)), (13, word(8))])], Native::Flow::run(Step::call(c), run_words([vec(14, VecOp::vec_two(add, 10, 10)), WordIns::vector(VecIns::vec_store(at_far(7, 0), 14)), WordIns::moves([(9, word(12))])], leave(0))))
         }
 
-        theorem call_takes_slots: Has(through_a_call(), 46, 3) { Refl() }
+        theorem call_takes_slots: Has(through_a_call, 46, 3) { Refl() }
 
         // ## More values than registers
         // `n` values are loaded, and then all are added.
-        fn loads(n: Nat) → Nat → WordFlow() → WordFlow() {
+        fn loads(n: ℕ) → ℕ → WordFlow → WordFlow {
             match n {
-                Zero => λ _ rest => rest,
-                Succ(_) with (more) => λ k rest => run_words([vec(100 + 2 * k, VecOp::vec_load(at_far(7, 16 * k)))], more(Succ(k), rest))
+                0 => λ _ rest => rest,
+                _ + 1 with (more) => λ k rest => run_words([vec(100 + 2 * k, VecOp::vec_load(at_far(7, 16 * k)))], more(Succ(k), rest))
             }
         }
 
         // The sum so far is value `s`.
-        fn sums(n: Nat) → Nat → Nat → WordFlow() {
+        fn sums(n: ℕ) → ℕ → ℕ → WordFlow {
             match n {
-                Zero => λ _ s => run_words([WordIns::vector(VecIns::vec_to(9, s))], leave(0)),
-                Succ(_) with (more) => λ k s => run_words([vec(200 + 2 * k, VecOp::vec_two(add(), s, 100 + 2 * k))], more(Succ(k), 200 + 2 * k))
+                0 => λ _ s => run_words([WordIns::vector(VecIns::vec_to(9, s))], leave(0)),
+                _ + 1 with (more) => λ k s => run_words([vec(200 + 2 * k, VecOp::vec_two(add, s, 100 + 2 * k))], more(Succ(k), 200 + 2 * k))
             }
         }
 
-        fn many(n: Nat) → WordFlow() { loads(Succ(n))(0, sums(n)(1, 100)) }
+        fn many(n: ℕ) → WordFlow { loads(Succ(n))(0, sums(n)(1, 100)) }
 
         theorem sixteen_fit: Has(many(15), 185, 0) { Refl() }
 

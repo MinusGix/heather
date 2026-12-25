@@ -19,25 +19,25 @@ import x86::Std::Nat;
 
 namespace Processor {
     record Fresh(c: Processor) {
-        notRunning: (entry: EntryPoint, rest: Prog<Regs>) → ¬(c.status == Status::running(entry, rest)),
-        consistent: Regs::consistent(c.regs) == true,
+        notRunning: (entry: EntryPoint, rest: Prog<Regs>) → ¬(c.status = Status::running(entry, rest)),
+        consistent: Regs::consistent(c.regs),
         // The last XRSTOR and the line that MONITOR watches may be remembered.
-        hidden: (c.regs.hidden with { xrstorInfo = None, monitored = Nil }) == HiddenRegs::initial,
-        tlb: c.tlb == Nil,
-        readAhead: c.readAhead == None,
-        guestTlb: c.guestTlb == GuestTlb::empty,
-        virt: Pair<c.regs.virt == Virt::initial, c.apic.preemptionTimer == PreemptionTimer::stopped>,
-        timer: c.apic.timerPending == None
+        hidden: (c.regs.hidden with { xrstorInfo = None, monitored = [] }) = HiddenRegs::initial,
+        tlb: c.tlb = [],
+        readAhead: c.readAhead = None,
+        guestTlb: c.guestTlb = GuestTlb::empty,
+        virt: (c.regs.virt = Virt::initial) × (c.apic.preemptionTimer = PreemptionTimer::stopped),
+        timer: c.apic.timerPending = None
     }
 }
 
 namespace Machine {
     // No instruction, store, message or shootdown is under way, nothing is cached and virtual machines
     // are off. Interrupts may be pending, a spurious one may come, and timers may run.
-    record Fresh(n: Nat, s: X86Machine(n)) {
-        processors: (i: Fin(n)) → Processor::Fresh(Table::get(s.processors, i)),
-        mem: s.mem == Memory::initial(s.mem.contents),
-        inFlight: s.platform.inFlight == Nil,
-        shootdowns: s.platform.shootdowns == Nil
+    record Fresh(n: ℕ, s: X86Machine(n)) {
+        processors: (i: Fin(n)) → Processor::Fresh(s.processors.get(i)),
+        mem: s.mem = Memory::initial(s.mem.contents),
+        inFlight: s.platform.inFlight = [],
+        shootdowns: s.platform.shootdowns = []
     }
 }

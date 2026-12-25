@@ -24,76 +24,76 @@ import x86::Thread::WideMemory;
 
 namespace AesRounds {
     // # The S-box
-    theorem mul_is(a, b: Byte): Aes::mul(a, b) == Aes::times(a, b) { Polynomial::mulReduce_is(Aes::modulus, a, b) }
+    theorem mul_is(a, b: Byte): Aes::mul(a, b) = Aes::times(a, b) { Polynomial::mulReduce_is(Aes::modulus, a, b) }
 
     fn seven(f: Byte → Byte) → Byte { f(f(f(f(f(f(f(1))))))) }
 
-    theorem seven_same(f, g: Byte → Byte, same: ∀ r: Byte, f(r) == g(r)): seven(f) == seven(g) {
-        have two: ∀ a, b: Byte, a == b → f(a) == g(b) := λ a b e => cong_fn(f, e).trans(same(b));
+    theorem seven_same(f, g: Byte → Byte, same: ∀ r: Byte, f(r) = g(r)): seven(f) = seven(g) {
+        have two: ∀ a, b: Byte, a = b → f(a) = g(b) := λ a b e => cong_fn(f, e).trans(same(b));
         two(_, _, two(_, _, two(_, _, two(_, _, two(_, _, two(_, _, two(_, _, Refl())))))))
     }
 
     // The model multiplies by `b` and squares, seven times.
-    theorem inverse_is(b: Byte): Aes::inverse(b) == std::crypto::aes::Aes::inverse(b) {
-        have steps: Aes::inverse(b) == seven(λ r => Aes::mul(Aes::mul(r, b), Aes::mul(r, b))) := Refl();
+    theorem inverse_is(b: Byte): Aes::inverse(b) = std::crypto::aes::Aes::inverse(b) {
+        have steps: Aes::inverse(b) = seven(λ r => Aes::mul(Aes::mul(r, b), Aes::mul(r, b))) := Refl();
         let products := seven_same(_, λ r => Aes::times(Aes::times(r, b), Aes::times(r, b)), λ r => mul_is(_, _).trans(cong_fn(λ c => Aes::times(c, c), mul_is(r, b))));
         steps.trans(products.trans(Aes::inverse_by_squares(b).symm))
     }
 
-    theorem affine_is: ∀ b: Byte, Words::xorLeftRotations([0, 1, 2, 3, 4], b) ⊕ bv(0x63, 8) == Aes::affine(b) { Aes::each_byte(Refl()) }
+    theorem affine_is: ∀ b: Byte, Words::xorLeftRotations([0, 1, 2, 3, 4], b) ⊕ bv(0x63, 8) = Aes::affine(b) { Aes::each_byte(Refl()) }
 
-    theorem inv_affine_is: ∀ b: Byte, Words::xorLeftRotations([1, 3, 6], b ⊕ bv(0x63, 8)) == Aes::inv_affine(b) { Aes::each_byte(Refl()) }
+    theorem inv_affine_is: ∀ b: Byte, Words::xorLeftRotations([1, 3, 6], b ⊕ bv(0x63, 8)) = Aes::inv_affine(b) { Aes::each_byte(Refl()) }
 
     // # The state in a register
     // Byte `i` of the register is `in_i` of the standard (3.6).
-    fn state(x: Bits(128)) → Aes::State { Aes::State::read(Bits::lane(x, 8)) }
+    fn state(x: Bits(128)) → Aes::State { Aes::State::read(x.lane(8)) }
 
-    theorem read_same(f, g: Nat → Byte, same: ∀ i: Nat, i < 16 → f(i) == g(i)): Aes::State::read(f) == Aes::State::read(g) {
-        let word := λ(c: Nat, h: c < 4) => Aes::Word::ext(same(0 + mul(4, c), by omega), same(1 + mul(4, c), by omega), same(2 + mul(4, c), by omega), same(3 + mul(4, c), by omega));
+    theorem read_same(f, g: ℕ → Byte, same: ∀ i < 16, f(i) = g(i)): Aes::State::read(f) = Aes::State::read(g) {
+        let word := λ(c: ℕ, h: c < 4) => Aes::Word::ext(same(0 + mul(4, c), by omega), same(1 + mul(4, c), by omega), same(2 + mul(4, c), by omega), same(3 + mul(4, c), by omega));
         Aes::State::ext(word(0, by omega), word(1, by omega), word(2, by omega), word(3, by omega))
     }
 
     // workaround: [[k1-projection-against-a-slice]]. What holds for the bytes of any function is stated for a
     // variable `f`. For the bytes of a register the kernel would compute them.
-    theorem read_add(f, g: Nat → Byte): Aes::State::read(λ i => f(i) ⊕ g(i)) == Aes::add_round_key(Aes::State::read(f), Aes::State::read(g)) { Refl() }
+    theorem read_add(f, g: ℕ → Byte): Aes::State::read(λ i => f(i) ⊕ g(i)) = Aes::add_round_key(Aes::State::read(f), Aes::State::read(g)) { Refl() }
 
-    theorem read_map(f: Nat → Byte, g: Byte → Byte): Aes::State::read(λ i => g(f(i))) == Aes::State::map(Aes::State::read(f), λ v => Aes::Word::map(v, g)) { Refl() }
+    theorem read_map(f: ℕ → Byte, g: Byte → Byte): Aes::State::read(λ i => g(f(i))) = Aes::State::read(f).map(λ v => v.map(g)) { Refl() }
 
-    theorem read_shift(f: Nat → Byte): Aes::State::read(λ i => f((i + (4 * ((i % 4) * 1))) % 16)) == Aes::shift_rows(Aes::State::read(f)) { Refl() }
+    theorem read_shift(f: ℕ → Byte): Aes::State::read(λ i => f((i + (4 * ((i % 4) * 1))) % 16)) = Aes::shift_rows(Aes::State::read(f)) { Refl() }
 
-    theorem read_inv_shift(f: Nat → Byte): Aes::State::read(λ i => f((i + (4 * ((i % 4) * 3))) % 16)) == Aes::inv_shift_rows(Aes::State::read(f)) { Refl() }
+    theorem read_inv_shift(f: ℕ → Byte): Aes::State::read(λ i => f((i + (4 * ((i % 4) * 3))) % 16)) = Aes::inv_shift_rows(Aes::State::read(f)) { Refl() }
 
-    theorem add_key(x, key: Bits(128)): state(x ⊕ key) == Aes::add_round_key(state(x), state(key)) { read_same(_, _, λ i h => Lanes::xor(x, key, 8, i)).trans(read_add(Bits::lane(x, 8), Bits::lane(key, 8))) }
+    theorem add_key(x, key: Bits(128)): state(x ⊕ key) = Aes::add_round_key(state(x), state(key)) { read_same(_, _, λ i h => Lanes::xor(x, key, 8, i)).trans(read_add(x.lane(8), key.lane(8))) }
 
     // A function on each byte is that function on each byte of the state.
-    theorem each_byte_is(f, g: Byte → Byte, same: ∀ b: Byte, f(b) == g(b), x: Bits(128)): state(Lanes::mapLanes(8, f, x)) == Aes::State::map(state(x), λ v => Aes::Word::map(v, g)) {
-        read_same(_, _, λ i h => Lanes::map(8, f, x, i, h).trans(same(Bits::lane(x, 8, i)))).trans(read_map(Bits::lane(x, 8), g))
+    theorem each_byte_is(f, g: Byte → Byte, same: ∀ b: Byte, f(b) = g(b), x: Bits(128)): state(Lanes::mapLanes(8, f, x)) = state(x).map(λ v => v.map(g)) {
+        read_same(_, _, λ i h => Lanes::map(8, f, x, i, h).trans(same(x.lane(8, i)))).trans(read_map(x.lane(8), g))
     }
 
-    theorem sbox_is(b: Byte): Words::xorLeftRotations([0, 1, 2, 3, 4], Aes::inverse(b)) ⊕ bv(0x63, 8) == Aes::sbox(b) { affine_is(Aes::inverse(b)).trans(cong_fn(Aes::affine, inverse_is(b))) }
+    theorem sbox_is(b: Byte): Words::xorLeftRotations([0, 1, 2, 3, 4], Aes::inverse(b)) ⊕ bv(0x63, 8) = Aes::sbox(b) { affine_is(Aes::inverse(b)).trans(cong_fn(Aes::affine, inverse_is(b))) }
 
-    theorem sub_bytes(x: Bits(128)): state(Aes::subBytes(x)) == Aes::sub_bytes(state(x)) {
+    theorem sub_bytes(x: Bits(128)): state(Aes::subBytes(x)) = Aes::sub_bytes(state(x)) {
         each_byte_is(_, Aes::sbox, sbox_is, x)
     }
 
-    theorem inv_sub_bytes(x: Bits(128)): state(Aes::invSubBytes(x)) == Aes::inv_sub_bytes(state(x)) {
+    theorem inv_sub_bytes(x: Bits(128)): state(Aes::invSubBytes(x)) = Aes::inv_sub_bytes(state(x)) {
         each_byte_is(_, Aes::inv_sbox, λ b => cong_fn(Aes::inverse, inv_affine_is(b)).trans(inverse_is(_)), x)
     }
 
-    theorem shift_rows(x: Bits(128)): state(Aes::shiftRows(x)) == Aes::shift_rows(state(x)) {
-        read_same(_, _, λ i h => Lanes::of(128, 8, λ i => Bits::lane(x, 8, (i + (4 * ((i % 4) * 1))) % 16), i, h)).trans(read_shift(Bits::lane(x, 8)))
+    theorem shift_rows(x: Bits(128)): state(Aes::shiftRows(x)) = Aes::shift_rows(state(x)) {
+        read_same(_, _, λ i h => Lanes::of(128, 8, λ i => x.lane(8, (i + (4 * ((i % 4) * 1))) % 16), i, h)).trans(read_shift(x.lane(8)))
     }
 
-    theorem inv_shift_rows(x: Bits(128)): state(Aes::invShiftRows(x)) == Aes::inv_shift_rows(state(x)) {
-        read_same(_, _, λ i h => Lanes::of(128, 8, λ i => Bits::lane(x, 8, (i + (4 * ((i % 4) * 3))) % 16), i, h)).trans(read_inv_shift(Bits::lane(x, 8)))
+    theorem inv_shift_rows(x: Bits(128)): state(Aes::invShiftRows(x)) = Aes::inv_shift_rows(state(x)) {
+        read_same(_, _, λ i h => Lanes::of(128, 8, λ i => x.lane(8, (i + (4 * ((i % 4) * 3))) % 16), i, h)).trans(read_inv_shift(x.lane(8)))
     }
 
     // # Mixing a column
-    fn column(x: Bits(32)) → Aes::Word { Aes::Word::mk(Bits::lane(x, 8, 0), Bits::lane(x, 8, 1), Bits::lane(x, 8, 2), Bits::lane(x, 8, 3)) }
+    fn column(x: Bits(32)) → Aes::Word { Aes::Word::mk(x.lane(8, 0), x.lane(8, 1), x.lane(8, 2), x.lane(8, 3)) }
 
     // Column byte `j` after a turn by `i` bytes.
-    theorem turned(x: Bits(32), i: Nat, h: i < 4): column(Words::rotateRight(8 * i, x)) == Aes::Word::mk(Bits::lane(x, 8, i % 4), Bits::lane(x, 8, (i + 1) % 4), Bits::lane(x, 8, (i + 2) % 4), Bits::lane(x, 8, (i + 3) % 4)) {
-        match i generalizing (h) {
+    theorem turned(x: Bits(32), i: ℕ, h: i < 4): column(Words::rotateRight(8 * i, x)) = Aes::Word::mk(x.lane(8, i % 4), x.lane(8, (i + 1) % 4), x.lane(8, (i + 2) % 4), x.lane(8, (i + 3) % 4)) {
+        match i {
             0 => Aes::Word::ext(by bv_decide, by bv_decide, by bv_decide, by bv_decide),
             1 => Aes::Word::ext(by bv_decide, by bv_decide, by bv_decide, by bv_decide),
             2 => Aes::Word::ext(by bv_decide, by bv_decide, by bv_decide, by bv_decide),
@@ -102,124 +102,124 @@ namespace AesRounds {
         }
     }
 
-    theorem around(a, b, c, d: Byte): a ⊕ b ⊕ c ⊕ d == d ⊕ a ⊕ b ⊕ c { by bv_decide }
+    theorem around(a, b, c, d: Byte): a ⊕ b ⊕ c ⊕ d = d ⊕ a ⊕ b ⊕ c { by bv_decide }
 
-    theorem column_xor(x, y: Bits(32)): column(x ⊕ y) == Aes::Word::add(column(x), column(y)) { Aes::Word::ext(Lanes::xor(x, y, 8, 0), Lanes::xor(x, y, 8, 1), Lanes::xor(x, y, 8, 2), Lanes::xor(x, y, 8, 3)) }
+    theorem column_xor(x, y: Bits(32)): column(x ⊕ y) = column(x).add(column(y)) { Aes::Word::ext(Lanes::xor(x, y, 8, 0), Lanes::xor(x, y, 8, 1), Lanes::xor(x, y, 8, 2), Lanes::xor(x, y, 8, 3)) }
 
-    theorem columns_add({ x, y: Bits(32) }, { u, v: Aes::Word }, e: column(x) == u, f: column(y) == v): column(x ⊕ y) == Aes::Word::add(u, v) { column_xor(x, y).trans(eq_congr(cong_fn(Aes::Word::add, e), f)) }
+    theorem columns_add({ x, y: Bits(32) }, { u, v: Aes::Word }, e: column(x) = u, f: column(y) = v): column(x ⊕ y) = u.add(v) { column_xor(x, y).trans(eq_congr(cong_fn(Aes::Word::add, e), f)) }
 
-    theorem each_column_byte(f, g: Byte → Byte, same: ∀ b: Byte, f(b) == g(b), x: Bits(32)): column(Lanes::mapLanes(8, f, x)) == Aes::Word::map(column(x), g) {
-        let byte := λ(j: Nat, h: Lt(j, 32 / 8)) => Lanes::map(8, f, x, j, h).trans(same(Bits::lane(x, 8, j)));
+    theorem each_column_byte(f, g: Byte → Byte, same: ∀ b: Byte, f(b) = g(b), x: Bits(32)): column(Lanes::mapLanes(8, f, x)) = column(x).map(g) {
+        let byte := λ(j: ℕ, h: Lt(j, 32 / 8)) => Lanes::map(8, f, x, j, h).trans(same(x.lane(8, j)));
         Aes::Word::ext(byte(0, by omega), byte(1, by omega), byte(2, by omega), byte(3, by omega))
     }
 
-    theorem column_times(r: Byte, x: Bits(32)): column(Lanes::mapLanes(8, Aes::mul(r), x)) == Aes::Word::map(column(x), Aes::times(r)) { each_column_byte(_, _, mul_is(r), x) }
+    theorem column_times(r: Byte, x: Bits(32)): column(Lanes::mapLanes(8, Aes::mul(r), x)) = column(x).map(Aes::times(r)) { each_column_byte(_, _, mul_is(r), x) }
 
     // The four turned columns, each times its byte, added up.
     theorem four_turns(r0, r1, r2, r3, b0, b1, b2, b3: Byte):
-        Aes::Word::add(Aes::Word::add(Aes::Word::add(Aes::Word::map(Aes::Word::mk(b0, b1, b2, b3), Aes::times(r0)), Aes::Word::map(Aes::Word::mk(b1, b2, b3, b0), Aes::times(r1))), Aes::Word::map(Aes::Word::mk(b2, b3, b0, b1), Aes::times(r2))), Aes::Word::map(Aes::Word::mk(b3, b0, b1, b2), Aes::times(r3)))
-        == Aes::matrix(Aes::Word::mk(r0, r3, r2, r1), Aes::Word::mk(b0, b1, b2, b3))
+        Aes::Word::mk(b0, b1, b2, b3).map(Aes::times(r0)).add(Aes::Word::mk(b1, b2, b3, b0).map(Aes::times(r1))).add(Aes::Word::mk(b2, b3, b0, b1).map(Aes::times(r2))).add(Aes::Word::mk(b3, b0, b1, b2).map(Aes::times(r3)))
+        = Aes::matrix(Aes::Word::mk(r0, r3, r2, r1), Aes::Word::mk(b0, b1, b2, b3))
     {
         Aes::Word::ext(Refl(), around(_, _, _, _), around(_, _, _, _).trans(around(_, _, _, _)), around(_, _, _, _))
     }
 
-    theorem circulant_is(r0, r1, r2, r3: Byte, x: Bits(32)): column(Aes::circulant([r0, r1, r2, r3], x)) == Aes::matrix(Aes::Word::mk(r0, r3, r2, r1), column(x)) {
-        let part := λ(r: Byte, i: Nat) => Lanes::mapLanes(8, Aes::mul(r), Words::rotateRight(8 * i, x));
-        have parts: Aes::circulant([r0, r1, r2, r3], x) == 0 ⊕ part(r0, 0) ⊕ part(r1, 1) ⊕ part(r2, 2) ⊕ part(r3, 3) := Refl();
-        let each := λ(r: Byte, i: Nat, h: i < 4) => column_times(r, Words::rotateRight(8 * i, x)).trans(cong_fn(λ w => Aes::Word::map(w, Aes::times(r)), turned(x, i, h)));
+    theorem circulant_is(r0, r1, r2, r3: Byte, x: Bits(32)): column(Aes::circulant([r0, r1, r2, r3], x)) = Aes::matrix(Aes::Word::mk(r0, r3, r2, r1), column(x)) {
+        let part := λ(r: Byte, i: ℕ) => Lanes::mapLanes(8, Aes::mul(r), Words::rotateRight(8 * i, x));
+        have parts: Aes::circulant([r0, r1, r2, r3], x) = 0 ⊕ part(r0, 0) ⊕ part(r1, 1) ⊕ part(r2, 2) ⊕ part(r3, 3) := Refl();
+        let each := λ(r: Byte, i: ℕ, h: i < 4) => column_times(r, Words::rotateRight(8 * i, x)).trans(cong_fn(λ w => w.map(Aes::times(r)), turned(x, i, h)));
         let first := cong_fn(column, Poly2::zero_add(part(r0, 0))).trans(each(r0, 0, by omega));
-        cong_fn(column, parts).trans(columns_add(columns_add(columns_add(first, each(r1, 1, by omega)), each(r2, 2, by omega)), each(r3, 3, by omega)).trans(four_turns(r0, r1, r2, r3, Bits::lane(x, 8, 0), Bits::lane(x, 8, 1), Bits::lane(x, 8, 2), Bits::lane(x, 8, 3))))
+        cong_fn(column, parts).trans(columns_add(columns_add(columns_add(first, each(r1, 1, by omega)), each(r2, 2, by omega)), each(r3, 3, by omega)).trans(four_turns(r0, r1, r2, r3, x.lane(8, 0), x.lane(8, 1), x.lane(8, 2), x.lane(8, 3))))
     }
 
-    fn word_at(f: Nat → Byte, c: Nat) → Aes::Word { Aes::Word::mk(f(0 + mul(4, c)), f(1 + mul(4, c)), f(2 + mul(4, c)), f(3 + mul(4, c))) }
+    fn word_at(f: ℕ → Byte, c: ℕ) → Aes::Word { Aes::Word::mk(f(0 + mul(4, c)), f(1 + mul(4, c)), f(2 + mul(4, c)), f(3 + mul(4, c))) }
 
-    theorem column_at(x: Bits(128), c: Nat): column(Bits::lane(x, 32, c)) == word_at(Bits::lane(x, 8), c) {
-        let byte := λ(r: Nat, h: Lt(r, 4)) => Lanes::inner(x, 32, 8, 4, c, r, Refl(), h);
-        let place := λ(i, j: Nat, e: i = j) => cong_fn(Bits::lane(x, 8), e);
+    theorem column_at(x: Bits(128), c: ℕ): column(x.lane(32, c)) = word_at(x.lane(8), c) {
+        let byte := λ(r: ℕ, h: Lt(r, 4)) => Lanes::inner(x, 32, 8, 4, c, r, Refl(), h);
+        let place := λ(i, j: ℕ, e: i = j) => cong_fn(x.lane(8), e);
         Aes::Word::ext(Eq::trans(byte(0, by omega), place(_, _, by omega)), Eq::trans(byte(1, by omega), place(_, _, by omega)), Eq::trans(byte(2, by omega), place(_, _, by omega)), Eq::trans(byte(3, by omega), place(_, _, by omega)))
     }
 
-    theorem words_are(f, h: Nat → Byte, g: Aes::Word → Aes::Word, same: ∀ c: Nat, c < 4 → word_at(f, c) == g(word_at(h, c))): Aes::State::read(f) == Aes::State::map(Aes::State::read(h), g) {
+    theorem words_are(f, h: ℕ → Byte, g: Aes::Word → Aes::Word, same: ∀ c < 4, word_at(f, c) = g(word_at(h, c))): Aes::State::read(f) = Aes::State::read(h).map(g) {
         Aes::State::ext(same(0, by omega), same(1, by omega), same(2, by omega), same(3, by omega))
     }
 
     // A function on each column is that function on each word of the state.
-    theorem each_column_is(f: Bits(32) → Bits(32), g: Aes::Word → Aes::Word, same: ∀ x: Bits(32), column(f(x)) == g(column(x)), x: Bits(128)): state(Lanes::mapLanes(32, f, x)) == Aes::State::map(state(x), g) {
+    theorem each_column_is(f: Bits(32) → Bits(32), g: Aes::Word → Aes::Word, same: ∀ x: Bits(32), column(f(x)) = g(column(x)), x: Bits(128)): state(Lanes::mapLanes(32, f, x)) = state(x).map(g) {
         let y := Lanes::mapLanes(32, f, x);
-        words_are(Bits::lane(y, 8), Bits::lane(x, 8), g, λ c h => Eq::trans(column_at(y, c), cong_fn(column, Lanes::map(32, f, x, c, h)).trans(same(_).trans(cong_fn(g, column_at(x, c))))))
+        words_are(y.lane(8), x.lane(8), g, λ c h => Eq::trans(column_at(y, c), cong_fn(column, Lanes::map(32, f, x, c, h)).trans(same(_).trans(cong_fn(g, column_at(x, c))))))
     }
 
-    theorem mix_columns(x: Bits(128)): state(Aes::mixColumns(x)) == Aes::mix_columns(state(x)) { each_column_is(_, _, circulant_is(2, 3, 1, 1), x) }
+    theorem mix_columns(x: Bits(128)): state(Aes::mixColumns(x)) = Aes::mix_columns(state(x)) { each_column_is(_, _, circulant_is(2, 3, 1, 1), x) }
 
-    theorem inv_mix_columns(x: Bits(128)): state(Aes::invMixColumns(x)) == Aes::inv_mix_columns(state(x)) { each_column_is(_, _, circulant_is(14, 11, 13, 9), x) }
+    theorem inv_mix_columns(x: Bits(128)): state(Aes::invMixColumns(x)) = Aes::inv_mix_columns(state(x)) { each_column_is(_, _, circulant_is(14, 11, 13, 9), x) }
 
     // # The instructions
     // A round function `f` of the standard, a key added after it.
-    theorem keyed({ x, key, y: Bits(128) }, { s: Aes::State }, e: state(y) == s): state(y ⊕ key) == Aes::add_round_key(s, state(key)) { add_key(y, key).trans(cong_fn(λ s => Aes::add_round_key(s, state(key)), e)) }
+    theorem keyed({ x, key, y: Bits(128) }, { s: Aes::State }, e: state(y) = s): state(y ⊕ key) = Aes::add_round_key(s, state(key)) { add_key(y, key).trans(cong_fn(λ s => Aes::add_round_key(s, state(key)), e)) }
 
-    theorem aesenc(x, key: Bits(128)): state(AesRound::apply(x, AesRound::aesenc) ⊕ key) == Aes::round(state(x), state(key)) {
+    theorem aesenc(x, key: Bits(128)): state(AesRound::apply(x, AesRound::aesenc) ⊕ key) = Aes::round(state(x), state(key)) {
         keyed(x := x, mix_columns(_).trans(cong_fn(Aes::mix_columns, shift_rows(_).trans(cong_fn(Aes::shift_rows, sub_bytes(x))))))
     }
 
-    theorem aesenclast(x, key: Bits(128)): state(AesRound::apply(x, AesRound::aesenclast) ⊕ key) == Aes::last_round(state(x), state(key)) {
+    theorem aesenclast(x, key: Bits(128)): state(AesRound::apply(x, AesRound::aesenclast) ⊕ key) = Aes::last_round(state(x), state(key)) {
         keyed(x := x, shift_rows(_).trans(cong_fn(Aes::shift_rows, sub_bytes(x))))
     }
 
     // AESDEC goes with the keys of the equivalent inverse cipher (5.3.5), and AESIMC makes these.
-    theorem aesdec(x, key: Bits(128)): state(AesRound::apply(x, AesRound::aesdec) ⊕ key) == Aes::eq_inv_round(state(x), state(key)) {
+    theorem aesdec(x, key: Bits(128)): state(AesRound::apply(x, AesRound::aesdec) ⊕ key) = Aes::eq_inv_round(state(x), state(key)) {
         keyed(x := x, inv_mix_columns(_).trans(cong_fn(Aes::inv_mix_columns, inv_shift_rows(_).trans(cong_fn(Aes::inv_shift_rows, inv_sub_bytes(x))))))
     }
 
-    theorem aesdeclast(x, key: Bits(128)): state(AesRound::apply(x, AesRound::aesdeclast) ⊕ key) == Aes::eq_inv_last_round(state(x), state(key)) {
+    theorem aesdeclast(x, key: Bits(128)): state(AesRound::apply(x, AesRound::aesdeclast) ⊕ key) = Aes::eq_inv_last_round(state(x), state(key)) {
         keyed(x := x, inv_shift_rows(_).trans(cong_fn(Aes::inv_shift_rows, inv_sub_bytes(x))))
     }
 
     // So with the keys of the cipher itself, AESIMC and AESDEC undo a round.
-    theorem aesimc_aesdec(x, key: Bits(128)): state(AesRound::apply(x, AesRound::aesdec) ⊕ Aes::invMixColumns(key)) == Aes::inv_round(state(x), state(key)) {
+    theorem aesimc_aesdec(x, key: Bits(128)): state(AesRound::apply(x, AesRound::aesdec) ⊕ Aes::invMixColumns(key)) = Aes::inv_round(state(x), state(key)) {
         aesdec(x, _).trans(cong_fn(Aes::eq_inv_round(state(x)), inv_mix_columns(key)).trans(Aes::eq_inv_round_is(state(x), state(key))))
     }
 
     // ## The key schedule
     // AESKEYGENASSIST takes words 1 and 3 through both branches of `Aes::key_expansion`.
     fn assisted(constant: Aes::Word, s: Aes::State) → Aes::State {
-        Aes::State::mk(Aes::sub_word(s.v1), Aes::Word::add(Aes::sub_word(Aes::rot_word(s.v1)), constant), Aes::sub_word(s.v3), Aes::Word::add(Aes::sub_word(Aes::rot_word(s.v3)), constant))
+        Aes::State::mk(Aes::sub_word(s.v1), Aes::sub_word(Aes::rot_word(s.v1)).add(constant), Aes::sub_word(s.v3), Aes::sub_word(Aes::rot_word(s.v3)).add(constant))
     }
 
-    theorem assisted_is(f, h: Nat → Byte, constant: Aes::Word, first: word_at(f, 0) == Aes::sub_word(word_at(h, 1)), second: word_at(f, 1) == Aes::Word::add(Aes::sub_word(Aes::rot_word(word_at(h, 1))), constant), third: word_at(f, 2) == Aes::sub_word(word_at(h, 3)), fourth: word_at(f, 3) == Aes::Word::add(Aes::sub_word(Aes::rot_word(word_at(h, 3))), constant)):
-        Aes::State::read(f) == assisted(constant, Aes::State::read(h))
+    theorem assisted_is(f, h: ℕ → Byte, constant: Aes::Word, first: word_at(f, 0) = Aes::sub_word(word_at(h, 1)), second: word_at(f, 1) = Aes::sub_word(Aes::rot_word(word_at(h, 1))).add(constant), third: word_at(f, 2) = Aes::sub_word(word_at(h, 3)), fourth: word_at(f, 3) = Aes::sub_word(Aes::rot_word(word_at(h, 3))).add(constant)):
+        Aes::State::read(f) = assisted(constant, Aes::State::read(h))
     {
         Aes::State::ext(first, second, third, fourth)
     }
 
-    theorem low_word(high, low: Bits(32)): Bits::lane(BitVec::append(high, low), 32, 0) == low { BitVec::ext_bit_at(32, _, _, λ b h => Lanes::lane_bit(BitVec::append(high, low), 32, 0, b, h).trans(Eq::trans(cong_fn(Bits::bit(BitVec::append(high, low)), by omega), Bits::append_low(high, low, b, h)))) }
+    theorem low_word(high, low: Bits(32)): Bits::lane(high.append(low), 32, 0) = low { BitVec::ext_bit_at(32, _, _, λ b h => Lanes::lane_bit(high.append(low), 32, 0, b, h).trans(Eq::trans(cong_fn(Bits::bit(high.append(low)), by omega), Bits::append_low(high, low, b, h)))) }
 
-    theorem high_word(high, low: Bits(32)): Bits::lane(BitVec::append(high, low), 32, 1) == high { BitVec::ext_bit_at(32, _, _, λ b h => Lanes::lane_bit(BitVec::append(high, low), 32, 1, b, h).trans(Eq::trans(cong_fn(Bits::bit(BitVec::append(high, low)), by omega), Bits::append_high(high, low, b, h, by omega)))) }
+    theorem high_word(high, low: Bits(32)): Bits::lane(high.append(low), 32, 1) = high { BitVec::ext_bit_at(32, _, _, λ b h => Lanes::lane_bit(high.append(low), 32, 1, b, h).trans(Eq::trans(cong_fn(Bits::bit(high.append(low)), by omega), Bits::append_high(high, low, b, h, by omega)))) }
 
-    theorem sub_word_is(x: Bits(32)): column(Aes::subBytes(x)) == Aes::sub_word(column(x)) {
+    theorem sub_word_is(x: Bits(32)): column(Aes::subBytes(x)) = Aes::sub_word(column(x)) {
         each_column_byte(_, Aes::sbox, sbox_is, x)
     }
 
-    theorem constant_is(rcon: Byte): column(Bits::zext(32, rcon)) == Aes::Word::mk(rcon, 0, 0, 0) { Aes::Word::ext(by bv_decide, by bv_decide, by bv_decide, by bv_decide) }
+    theorem constant_is(rcon: Byte): column(Bits::zext(32, rcon)) = Aes::Word::mk(rcon, 0, 0, 0) { Aes::Word::ext(by bv_decide, by bv_decide, by bv_decide, by bv_decide) }
 
-    theorem key_words_low(rcon: Byte, x: Bits(64)): column(Bits::lane(Aes::keyWords(rcon, x), 32, 0)) == Aes::sub_word(column(Bits::lane(x, 32, 1))) {
-        let word := Aes::subBytes(Bits::lane(x, 32, 1));
+    theorem key_words_low(rcon: Byte, x: Bits(64)): column(Aes::keyWords(rcon, x).lane(32, 0)) = Aes::sub_word(column(x.lane(32, 1))) {
+        let word := Aes::subBytes(x.lane(32, 1));
         cong_fn(column, low_word(Words::rotateRight(8, word) ⊕ Bits::zext(32, rcon), word)).trans(sub_word_is(_))
     }
 
-    theorem key_words_high(rcon: Byte, x: Bits(64)): column(Bits::lane(Aes::keyWords(rcon, x), 32, 1)) == Aes::Word::add(Aes::sub_word(Aes::rot_word(column(Bits::lane(x, 32, 1)))), Aes::Word::mk(rcon, 0, 0, 0)) {
-        let word := Aes::subBytes(Bits::lane(x, 32, 1));
-        cong_fn(column, high_word(Words::rotateRight(8, word) ⊕ Bits::zext(32, rcon), word)).trans(columns_add(turned(word, 1, by omega).trans(cong_fn(Aes::rot_word, sub_word_is(Bits::lane(x, 32, 1)))), constant_is(rcon)))
+    theorem key_words_high(rcon: Byte, x: Bits(64)): column(Aes::keyWords(rcon, x).lane(32, 1)) = Aes::sub_word(Aes::rot_word(column(x.lane(32, 1)))).add(Aes::Word::mk(rcon, 0, 0, 0)) {
+        let word := Aes::subBytes(x.lane(32, 1));
+        cong_fn(column, high_word(Words::rotateRight(8, word) ⊕ Bits::zext(32, rcon), word)).trans(columns_add(turned(word, 1, by omega).trans(cong_fn(Aes::rot_word, sub_word_is(x.lane(32, 1)))), constant_is(rcon)))
     }
 
-    theorem aeskeygenassist(rcon: Byte, x: Bits(128)): state(Lanes::mapLanes(64, Aes::keyWords(rcon), x)) == assisted(Aes::Word::mk(rcon, 0, 0, 0), state(x)) {
+    theorem aeskeygenassist(rcon: Byte, x: Bits(128)): state(Lanes::mapLanes(64, Aes::keyWords(rcon), x)) = assisted(Aes::Word::mk(rcon, 0, 0, 0), state(x)) {
         let y := Lanes::mapLanes(64, Aes::keyWords(rcon), x);
         // Word `j` of half `i`.
-        have made: ∀ i, j, c: Nat, i < 2 → j < 2 → 2 * i + j = c → word_at(Bits::lane(y, 8), c) == column(Bits::lane(Aes::keyWords(rcon, Bits::lane(x, 64, i)), 32, j)) :=
-            λ i j c h g e => Eq::trans(column_at(y, c), cong_fn(column, cong_fn(Bits::lane(y, 32), e.symm).trans(Lanes::inner(y, 64, 32, 2, i, j, Refl(), g).symm.trans(cong_fn(λ z => Bits::lane(z, 32, j), Lanes::map(64, Aes::keyWords(rcon), x, i, h))))));
-        have taken: ∀ i, c: Nat, 2 * i + 1 = c → column(Bits::lane(Bits::lane(x, 64, i), 32, 1)) == word_at(Bits::lane(x, 8), c) :=
-            λ i c e => cong_fn(column, Lanes::inner(x, 64, 32, 2, i, 1, Refl(), by omega).trans(cong_fn(Bits::lane(x, 32), e))).trans(column_at(x, c));
-        let low := λ(i, c, d: Nat, h: i < 2, e: 2 * i + 0 = c, e': 2 * i + 1 = d) => made(i, 0, c, h, by omega, e).trans(key_words_low(rcon, Bits::lane(x, 64, i)).trans(cong_fn(Aes::sub_word, taken(i, d, e'))));
-        let high := λ(i, d: Nat, h: i < 2, e: 2 * i + 1 = d) => made(i, 1, d, h, by omega, e).trans(key_words_high(rcon, Bits::lane(x, 64, i)).trans(cong_fn(λ w => Aes::Word::add(Aes::sub_word(Aes::rot_word(w)), Aes::Word::mk(rcon, 0, 0, 0)), taken(i, d, e))));
-        assisted_is(Bits::lane(y, 8), Bits::lane(x, 8), _, low(0, 0, 1, by omega, by omega, by omega), high(0, 1, by omega, by omega), low(1, 2, 3, by omega, by omega, by omega), high(1, 3, by omega, by omega))
+        have made: ∀ i, j, c: ℕ, i < 2 → j < 2 → 2 * i + j = c → word_at(y.lane(8), c) = column(Aes::keyWords(rcon, x.lane(64, i)).lane(32, j)) :=
+            λ i j c h g e => Eq::trans(column_at(y, c), cong_fn(column, cong_fn(y.lane(32), e.symm).trans(Lanes::inner(y, 64, 32, 2, i, j, Refl(), g).symm.trans(cong_fn(λ z => z.lane(32, j), Lanes::map(64, Aes::keyWords(rcon), x, i, h))))));
+        have taken: ∀ i, c: ℕ, 2 * i + 1 = c → column(x.lane(64, i).lane(32, 1)) = word_at(x.lane(8), c) :=
+            λ i c e => cong_fn(column, Lanes::inner(x, 64, 32, 2, i, 1, Refl(), by omega).trans(cong_fn(x.lane(32), e))).trans(column_at(x, c));
+        let low := λ(i, c, d: ℕ, h: i < 2, e: 2 * i + 0 = c, e': 2 * i + 1 = d) => made(i, 0, c, h, by omega, e).trans(key_words_low(rcon, x.lane(64, i)).trans(cong_fn(Aes::sub_word, taken(i, d, e'))));
+        let high := λ(i, d: ℕ, h: i < 2, e: 2 * i + 1 = d) => made(i, 1, d, h, by omega, e).trans(key_words_high(rcon, x.lane(64, i)).trans(cong_fn(λ w => Aes::sub_word(Aes::rot_word(w)).add(Aes::Word::mk(rcon, 0, 0, 0)), taken(i, d, e))));
+        assisted_is(y.lane(8), x.lane(8), _, low(0, 0, 1, by omega, by omega, by omega), high(0, 1, by omega, by omega), low(1, 2, 3, by omega, by omega, by omega), high(1, 3, by omega, by omega))
     }
 }

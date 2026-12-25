@@ -30,7 +30,7 @@ namespace Native {
     namespace Optimize {
         namespace Reciprocal {
             // ## Words
-            theorem high_value({ n: Nat }, x, y: BitVec(n)): (high_half(x, y)).toNat() == div(mul(x.toNat(), y.toNat()), 2 ^ n) {
+            theorem high_value({ n: ℕ }, x, y: BitVec(n)): (high_half(x, y)).toNat() = div(mul(x.toNat(), y.toNat()), 2 ^ n) {
                 have most: mul(x.toNat(), y.toNat()) <= mul(pow(2, n), y.toNat()) := mul_le_mono_r(y.toNat(), x.toNat(), pow(2, n), le_of_lt(_, _, BitVec::toNat_lt_pow(x)));
                 have all: mul(x.toNat(), y.toNat()) < mul(pow(2, n), pow(2, n)) := lt_of_lt_of_le(_, Succ(mul(pow(2, n), y.toNat())), _, succ_mono_le(_, _, most), mul_lt_mono_l(pow(2, n), y.toNat(), pow(2, n), pow_two_pos(n), BitVec::toNat_lt_pow(y)));
                 have fits: div(mul(x.toNat(), y.toNat()), pow(2, n)) < pow(2, n) := div_lt_of_lt_mul(_, pow(2, n), pow(2, n), all);
@@ -38,47 +38,47 @@ namespace Native {
             }
 
             // The upper half, and `j` bits less of it.
-            theorem high_shifted({ n: Nat }, x, m: BitVec(n), j: Nat): (high_half(x, m) >> j).toNat() == div(mul(x.toNat(), m.toNat()), 2 ^ (n + j)) { BitVec::toNat_shift_right(n, _, j).trans(mapped(|v: Nat| div(v, pow(2, j)), high_value(x, m)).trans(div_div(_, pow(2, n), pow(2, j), pow_two_pos(n), pow_two_pos(j)).trans(mapped(div(mul(x.toNat(), m.toNat())), pow_add(2, n, j).symm)))) }
+            theorem high_shifted({ n: ℕ }, x, m: BitVec(n), j: ℕ): (high_half(x, m) >> j).toNat() = div(mul(x.toNat(), m.toNat()), 2 ^ (n + j)) { BitVec::toNat_shift_right(n, _, j).trans(mapped(λ(v: ℕ) => div(v, pow(2, j)), high_value(x, m)).trans(div_div(_, pow(2, n), pow(2, j), pow_two_pos(n), pow_two_pos(j)).trans(mapped(div(mul(x.toNat(), m.toNat())), pow_add(2, n, j).symm)))) }
 
             // `d` is `2^z * c`. After a shift by `z`, a word has only `l` bits left, and then a factor
             // with fewer bits is good enough.
-            theorem divided_high({ n: Nat }, x, d, m: BitVec(n), z, l, c, j: Nat, whole: z + l == n, two: d.toNat() == mul(2 ^ z, c), some: 0 < d.toNat(), g: Good(l, c, m.toNat(), n + j)): BitVec::udiv(x, d) == high_half(x >> z, m) >> j {
-                let X = x.toNat();
-                have low: (x >> z).toNat() == div(X, pow(2, z)) := BitVec::toNat_shift_right(n, x, z);
-                have inside: X < mul(pow(2, z), pow(2, l)) := carry(|v: Nat| X < v, _, _, mapped(pow(2), whole.symm).trans(pow_add(2, z, l)), BitVec::toNat_lt_pow(x));
-                have small: (x >> z).toNat() < pow(2, l) := carry(|v: Nat| v < pow(2, l), _, _, low.symm, div_lt_of_lt_mul(X, pow(2, z), pow(2, l), inside));
-                have right: (high_half(x >> z, m) >> j).toNat() == div(X, d.toNat()) := high_shifted(x >> z, m, j).trans(quotient_by(_, c, _, l, _, g, small).trans(mapped(|v: Nat| div(v, c), low).trans(div_div(X, pow(2, z), c, pow_two_pos(z), g.some).trans(mapped(div(X), two.symm)))));
+            theorem divided_high({ n: ℕ }, x, d, m: BitVec(n), z, l, c, j: ℕ, whole: z + l = n, two: d.toNat() = mul(2 ^ z, c), some: 0 < d.toNat(), g: Good(l, c, m.toNat(), n + j)): x.udiv(d) = high_half(x >> z, m) >> j {
+                let X := x.toNat();
+                have low: (x >> z).toNat() = div(X, pow(2, z)) := BitVec::toNat_shift_right(n, x, z);
+                have inside: X < mul(pow(2, z), pow(2, l)) := carry(λ(v: ℕ) => X < v, _, _, mapped(pow(2), whole.symm).trans(pow_add(2, z, l)), BitVec::toNat_lt_pow(x));
+                have small: (x >> z).toNat() < pow(2, l) := carry(λ(v: ℕ) => v < pow(2, l), _, _, low.symm, div_lt_of_lt_mul(X, pow(2, z), pow(2, l), inside));
+                have right: (high_half(x >> z, m) >> j).toNat() = div(X, d.toNat()) := high_shifted(x >> z, m, j).trans(quotient_by(_, c, _, l, _, g, small).trans(mapped(λ(v: ℕ) => div(v, c), low).trans(div_div(X, pow(2, z), c, pow_two_pos(z), g.some).trans(mapped(div(X), two.symm)))));
                 BitVec::toNat_inj(_, _, BitVec::toNat_udiv(x, d, some).trans(right.symm))
             }
 
             // The factor is `r + 2^n`, which is a bit too long for a word. The sum of `x` and the
             // product with `r` can be too long as well, so half of it is made from half of the difference.
-            theorem divided_halving({ n: Nat }, x, d, r: BitVec(n), one: BitVec(n), j: Nat, is_one: one.toNat() == 1, g: Good(n, d.toNat(), r.toNat() + 2 ^ n, n + 1 + j)): BitVec::udiv(x, d) == (((x - high_half(x, r)) >> one.toNat()) + high_half(x, r)) >> j {
-                let X = x.toNat();
-                let M = r.toNat() + 2 ^ n;
-                let t = high_half(x, r);
-                have is_t: t.toNat() == div(mul(X, r.toNat()), pow(2, n)) := high_value(x, r);
+            theorem divided_halving({ n: ℕ }, x, d, r: BitVec(n), one: BitVec(n), j: ℕ, is_one: one.toNat() = 1, g: Good(n, d.toNat(), r.toNat() + 2 ^ n, n + 1 + j)): x.udiv(d) = (((x - high_half(x, r)) >> one.toNat()) + high_half(x, r)) >> j {
+                let X := x.toNat();
+                let M := r.toNat() + 2 ^ n;
+                let t := high_half(x, r);
+                have is_t: t.toNat() = div(mul(X, r.toNat()), pow(2, n)) := high_value(x, r);
                 have t_most: t.toNat() <= X := {
-                    let most = mul_le_mono_l(X, r.toNat(), pow(2, n), le_of_lt(_, _, BitVec::toNat_lt_pow(r)));
-                    have next: mul(X, pow(2, n)) < mul(pow(2, n), Succ(X)) := carry(|v: Nat| v < mul(pow(2, n), Succ(X)), _, _, mul_comm(pow(2, n), X), mul_lt_mono_l(pow(2, n), X, Succ(X), pow_two_pos(n), le_refl(_)));
+                    let most := mul_le_mono_l(X, r.toNat(), pow(2, n), le_of_lt(_, _, BitVec::toNat_lt_pow(r)));
+                    have next: mul(X, pow(2, n)) < mul(pow(2, n), Succ(X)) := carry(λ(v: ℕ) => v < mul(pow(2, n), Succ(X)), _, _, mul_comm(pow(2, n), X), mul_lt_mono_l(pow(2, n), X, Succ(X), pow_two_pos(n), le_refl(_)));
                     have below: div(mul(X, r.toNat()), pow(2, n)) < Succ(X) := div_lt_of_lt_mul(_, pow(2, n), Succ(X), lt_of_lt_of_le(_, Succ(mul(X, pow(2, n))), _, succ_mono_le(_, _, most), next));
                     by omega
                 };
                 // Twice the half, without the bit that is lost.
-                have left: (x - t).toNat() + t.toNat() == X := by omega;
-                have half: ((x - t) >> one.toNat()).toNat() == div((x - t).toNat(), 2) := BitVec::toNat_shift_right(n, x - t, _).trans(mapped(|k: Nat| div((x - t).toNat(), pow(2, k)), is_one));
-                have both: div((x - t).toNat(), 2) + t.toNat() == div(t.toNat() + X, 2) := Eq::trans(and_more((x - t).toNat(), t.toNat(), 2, { by omega }).symm, mapped(|v: Nat| div(v, 2), { by omega }));
-                have product: t.toNat() + X == div(mul(X, M), pow(2, n)) := mapped(|v: Nat| v + X, is_t).trans(parts(X, M, r.toNat(), n, Refl()));
+                have left: (x - t).toNat() + t.toNat() = X := by omega;
+                have half: ((x - t) >> one.toNat()).toNat() = div((x - t).toNat(), 2) := BitVec::toNat_shift_right(n, x - t, _).trans(mapped(λ(k: ℕ) => div((x - t).toNat(), pow(2, k)), is_one));
+                have both: div((x - t).toNat(), 2) + t.toNat() = div(t.toNat() + X, 2) := Eq::trans(and_more((x - t).toNat(), t.toNat(), 2, { by omega }).symm, mapped(λ(v: ℕ) => div(v, 2), { by omega }));
+                have product: t.toNat() + X = div(mul(X, M), pow(2, n)) := mapped(λ(v: ℕ) => v + X, is_t).trans(parts(X, M, r.toNat(), n, Refl()));
                 have short: div(t.toNat() + X, 2) < pow(2, n) := {
-                    let small = BitVec::toNat_lt_pow(x);
+                    let small := BitVec::toNat_lt_pow(x);
                     lt_of_lt_of_le(_, Succ(X), _, div_lt_of_lt_mul(_, 2, Succ(X), { by omega }), small)
                 };
-                have sum: (((x - t) >> one.toNat()) + t).toNat() == div(mul(X, M), pow(2, n + 1)) := {
-                    let whole = cong_args(|a, b: Nat| a + b, half, Refl()).trans(both);
-                    let fits = mapped(|v: Nat| mod(v, pow(2, n)), whole).trans(mod_of_lt(_, _, short));
-                    BitVec::toNat_add_mod((x - t) >> one.toNat(), t).trans(fits).trans(mapped(|v: Nat| div(v, 2), product).trans(div_div(_, pow(2, n), 2, pow_two_pos(n), { by omega }).trans(mapped(div(mul(X, M)), pow_add(2, n, 1).symm))))
+                have sum: (((x - t) >> one.toNat()) + t).toNat() = div(mul(X, M), pow(2, n + 1)) := {
+                    let whole := cong_args(λ(a, b: ℕ) => a + b, half, Refl()).trans(both);
+                    let fits := mapped(λ(v: ℕ) => mod(v, pow(2, n)), whole).trans(mod_of_lt(_, _, short));
+                    BitVec::toNat_add_mod((x - t) >> one.toNat(), t).trans(fits).trans(mapped(λ(v: ℕ) => div(v, 2), product).trans(div_div(_, pow(2, n), 2, pow_two_pos(n), { by omega }).trans(mapped(div(mul(X, M)), pow_add(2, n, 1).symm))))
                 };
-                have right: ((((x - t) >> one.toNat()) + t) >> j).toNat() == div(X, d.toNat()) := BitVec::toNat_shift_right(n, _, j).trans(mapped(|v: Nat| div(v, pow(2, j)), sum).trans(div_div(_, pow(2, n + 1), pow(2, j), pow_two_pos(n + 1), pow_two_pos(j)).trans(mapped(div(mul(X, M)), pow_add(2, n + 1, j).symm).trans(quotient_by(X, d.toNat(), M, n, n + 1 + j, g, BitVec::toNat_lt_pow(x))))));
+                have right: ((((x - t) >> one.toNat()) + t) >> j).toNat() = div(X, d.toNat()) := BitVec::toNat_shift_right(n, _, j).trans(mapped(λ(v: ℕ) => div(v, pow(2, j)), sum).trans(div_div(_, pow(2, n + 1), pow(2, j), pow_two_pos(n + 1), pow_two_pos(j)).trans(mapped(div(mul(X, M)), pow_add(2, n + 1, j).symm).trans(quotient_by(X, d.toNat(), M, n, n + 1 + j, g, BitVec::toNat_lt_pow(x))))));
                 BitVec::toNat_inj(_, _, BitVec::toNat_udiv(x, d, g.some).trans(right.symm))
             }
 
@@ -86,12 +86,12 @@ namespace Native {
             fn sides64 → List<Ty> { sides(Width::w64) }
 
             // `x`, and then `next`.
-            fn x_and(ts: List<Ty>, next: Terms(sides64, ts)) → Terms(sides64, Cons(Ty::word(Width::w64), ts)) { Terms::var (Ty::word(Width::w64), _, Stored::first(Ty::word(Width::w64), _), next) }
+            fn x_and(ts: List<Ty>, next: Terms(sides64, ts)) → Terms(sides64, [Ty::word(Width::w64), ..ts]) { Terms::var (Ty::word(Width::w64), _, Stored::first(Ty::word(Width::w64), _), next) }
 
             // `high_half(x >> z, m) >> j`.
             fn high(z, m, j: BitVec(64)) → Terms(sides64, [Ty::word(Width::w64)]) {
-                let low = x_and(_, number(Width::w64, z));
-                let both = Terms::op(Op::shift(Shift::right, Width::w64), _, low, number(Width::w64, m));
+                let low := x_and(_, number(Width::w64, z));
+                let both := Terms::op(Op::shift(Shift::right, Width::w64), _, low, number(Width::w64, m));
                 Stored::only(sides64, Op::shift(Shift::right, Width::w64), Terms::op(Op::high_product, _, both, number(Width::w64, j)))
             }
 
@@ -99,55 +99,55 @@ namespace Native {
 
             // `(((x - t) >> 1) + t) >> j`, where `t` is `high_half(x, r)`.
             fn halving(r, j: BitVec(64)) → Terms(sides64, [Ty::word(Width::w64)]) {
-                let less = Terms::op(Op::arith(Arith::minus, Width::w64), _, x_and(_, product_high(r)), number(Width::w64, 1));
-                let sum = Terms::op(Op::shift(Shift::right, Width::w64), _, less, product_high(r));
+                let less := Terms::op(Op::arith(Arith::minus, Width::w64), _, x_and(_, product_high(r)), number(Width::w64, 1));
+                let sum := Terms::op(Op::shift(Shift::right, Width::w64), _, less, product_high(r));
                 Stored::only(sides64, Op::shift(Shift::right, Width::w64), Terms::op(Op::arith(Arith::plus, Width::w64), _, sum, number(Width::w64, j)))
             }
 
             // Only the shifts can be refused.
-            theorem high_allowed(z, m, j: BitVec(64), v: Vals(sides64), first: BitVec::unsigned_lt_bit(z, 64) == true, second: BitVec::unsigned_lt_bit(j, 64) == true): Allowed(high(z, m, j), v) {
-                let n = |c: BitVec(64)| number_allowed(Width::w64, c, v);
+            theorem high_allowed(z, m, j: BitVec(64), v: Vals(sides64), first: z.unsigned_lt_bit(64), second: j.unsigned_lt_bit(64)): Allowed(high(z, m, j), v) {
+                let n := λ(c: BitVec(64)) => number_allowed(Width::w64, c, v);
                 ((((((n(z), first), n(m)), ()), n(j)), second), ())
             }
 
             theorem product_allowed(r: BitVec(64), v: Vals(sides64)): Allowed(product_high(r), v) { ((number_allowed(Width::w64, r, v), ()), ()) }
 
-            theorem halving_allowed(r, j: BitVec(64), v: Vals(sides64), inside: BitVec::unsigned_lt_bit(j, 64) == true): Allowed(halving(r, j), v) {
-                let product = product_allowed(r, v);
+            theorem halving_allowed(r, j: BitVec(64), v: Vals(sides64), inside: j.unsigned_lt_bit(64)): Allowed(halving(r, j), v) {
+                let product := product_allowed(r, v);
                 ((((((((product, ()), number_allowed(Width::w64, 1, v)), Refl()), product), ()), number_allowed(Width::w64, j, v)), inside), ())
             }
 
             // ## Finding the factor
-            fn by_high(c: BitVec(64), z, l, rest: Nat, m, j: BitVec(64)) → Option<Found(Width::w64, c)> {
-                let amount: BitVec(64) = BitVec::ofNat(z);
-                let first <- sure(BitVec::unsigned_lt_bit(amount, BitVec::ofNat(64)));
-                let second <- sure(BitVec::unsigned_lt_bit(j, BitVec::ofNat(64)));
+            fn by_high(c: BitVec(64), z, l, rest: ℕ, m, j: BitVec(64)) → Option<Found(Width::w64, c)> {
+                let amount: BitVec(64) := BitVec::ofNat(z);
+                let first <- sure(amount.unsigned_lt_bit(BitVec::ofNat(64)));
+                let second <- sure(j.unsigned_lt_bit(BitVec::ofNat(64)));
                 let some <- below(0, c.toNat());
                 let whole <- sure(same(amount.toNat() + l, 64));
                 let two <- sure(same(c.toNat(), mul(2 ^ amount.toNat(), rest)));
                 let good <- is_good(l, rest, m.toNat(), 64 + j.toNat());
-                Some(Found::mk(high(amount, m, j), |x, _| (high_allowed(amount, m, j, _, first.is, second.is), found_as(x, c, _, divided_high(x, c, m, amount.toNat(), l, rest, j.toNat(), same_sound(_, _, whole.is), same_sound(_, _, two.is), some.is, good.is)))))
+                Some(Found::mk(high(amount, m, j), λ x _ => (high_allowed(amount, m, j, _, first.is, second.is), found_as(x, c, _, divided_high(x, c, m, amount.toNat(), l, rest, j.toNat(), same_sound(_, _, whole.is), same_sound(_, _, two.is), some.is, good.is)))))
             }
 
             fn by_halving(c, r, j: BitVec(64)) → Option<Found(Width::w64, c)> {
-                let inside <- sure(BitVec::unsigned_lt_bit(j, BitVec::ofNat(64)));
+                let inside <- sure(j.unsigned_lt_bit(BitVec::ofNat(64)));
                 let good <- is_good(64, c.toNat(), r.toNat() + 2 ^ 64, 64 + 1 + j.toNat());
-                Some(Found::mk(halving(r, j), |x, _| (halving_allowed(r, j, _, inside.is), found_as(x, c, _, divided_halving(x, c, r, 1, j.toNat(), Refl(), good.is)))))
+                Some(Found::mk(halving(r, j), λ x _ => (halving_allowed(r, j, _, inside.is), found_as(x, c, _, divided_halving(x, c, r, 1, j.toNat(), Refl(), good.is)))))
             }
 
             // A factor of 64 bits is mostly enough. If not, the zeros at the end of an even `c` are
             // taken off first, which leaves room for one. For the others, such as 7, the factor has 65 bits.
             fn find_high(c: BitVec(64)) → Option<Found(Width::w64, c)> {
-                let n = c.toNat();
-                let s = sub(size(c), 1);
-                let z = (BitVec::ctz(c)).toNat();
-                let l = sub(64, z);
-                let odd = div(n, 2 ^ z);
-                let less = sub(Succ(s), z + z);
+                let n := c.toNat();
+                let s := sub(size(c), 1);
+                let z := (c.ctz()).toNat();
+                let l := sub(64, z);
+                let odd := div(n, 2 ^ z);
+                let less := sub(Succ(s), z + z);
                 or_other(by_high(c, 0, 64, n, BitVec::ofNat(factor(n, 64 + s)), BitVec::ofNat(s)), or_other(by_high(c, z, l, odd, BitVec::ofNat(factor(odd, 64 + less)), BitVec::ofNat(less)), by_halving(c, BitVec::ofNat(sub(factor(n, 65 + s), 2 ^ 64)), BitVec::ofNat(s))))
             }
 
-            fn high_rules → Rules() { [divide(Width::w64, find_high)] }
+            fn high_rules → Rules { [divide(Width::w64, find_high)] }
 
             register rule high_rules;
         }

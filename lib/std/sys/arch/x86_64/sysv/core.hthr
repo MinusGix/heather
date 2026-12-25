@@ -6,8 +6,8 @@ import std::data::list::list;
 
 // Flattened System V words. Argument 6 and beyond live on the stack.
 struct SysvNarrow {
-    index: Nat,
-    bytes: Nat
+    index: ℕ,
+    bytes: ℕ
 }
 
 inductive SysvReg {
@@ -25,14 +25,14 @@ inductive SysvWidth {
     DwordArg
 }
 
-fn SysvNarrow::reg(n: SysvNarrow) → SysvReg { Bool::select(same(n.index, 0), Arg0, Bool::select(same(n.index, 1), Arg1, Bool::select(same(n.index, 2), Arg2, Bool::select(same(n.index, 3), Arg3, Bool::select(same(n.index, 4), Arg4, Arg5))))) }
+fn SysvNarrow::reg(n: SysvNarrow) → SysvReg { same(n.index, 0).select(Arg0, same(n.index, 1).select(Arg1, same(n.index, 2).select(Arg2, same(n.index, 3).select(Arg3, same(n.index, 4).select(Arg4, Arg5))))) }
 
-fn SysvNarrow::width(n: SysvNarrow) → SysvWidth { Bool::select(same(n.bytes, 1), ByteArg, Bool::select(same(n.bytes, 2), WordArg, DwordArg)) }
+fn SysvNarrow::width(n: SysvNarrow) → SysvWidth { same(n.bytes, 1).select(ByteArg, same(n.bytes, 2).select(WordArg, DwordArg)) }
 
-fn sysv_ordered(ns: List<SysvNarrow>, start: Nat) → Bool {
+fn sysv_ordered(ns: List<SysvNarrow>, start: ℕ) → Bool {
     match ns generalizing (start) {
-        Nil => true,
-        Cons(n, rest) with (ih) => Bool::and(leb(start, n.index), Bool::and(leb(n.index, 5), Bool::and(Bool::or(same(n.bytes, 1), Bool::or(same(n.bytes, 2), same(n.bytes, 4))), ih(Succ(n.index))))),
+        [] => true,
+        [n, ..rest] with (ih) => leb(start, n.index) && (leb(n.index, 5) && ((same(n.bytes, 1) || (same(n.bytes, 2) || same(n.bytes, 4))) && ih(Succ(n.index)))),
     }
 }
 
@@ -55,16 +55,16 @@ fn SysvWidth::clear(w: SysvWidth, v: BitVec(64)) → BitVec(64) {
     }
 }
 
-fn sysv_clear_arg(r: SysvReg, w: SysvWidth, g: Gprs) → Gprs { write_gpr(SysvReg::arg(r), SysvWidth::clear(w, read_gpr(SysvReg::arg(r), g)), g) }
+fn sysv_clear_arg(r: SysvReg, w: SysvWidth, g: Gprs) → Gprs { write_gpr(r.arg(), w.clear(read_gpr(r.arg(), g)), g) }
 
 fn sysv_normalize(ns: List<SysvNarrow>, g: Gprs) → Gprs {
     match ns generalizing (g) {
-        Nil => g,
-        Cons(n, rest) with (ih) => ih(sysv_clear_arg(SysvNarrow::reg(n), SysvNarrow::width(n), g)),
+        [] => g,
+        [n, ..rest] with (ih) => ih(sysv_clear_arg(n.reg(), n.width(), g)),
     }
 }
 
-theorem sysv_clear_rsp(r: SysvReg, w: SysvWidth, g: Gprs): sysv_clear_arg(r, w, g).rsp == g.rsp {
+theorem sysv_clear_rsp(r: SysvReg, w: SysvWidth, g: Gprs): sysv_clear_arg(r, w, g).rsp = g.rsp {
     match r {
         Arg0 => Refl(),
         Arg1 => Refl(),
@@ -75,10 +75,10 @@ theorem sysv_clear_rsp(r: SysvReg, w: SysvWidth, g: Gprs): sysv_clear_arg(r, w, 
     }
 }
 
-theorem sysv_normalize_rsp(ns: List<SysvNarrow>, g: Gprs): sysv_normalize(ns, g).rsp == g.rsp {
+theorem sysv_normalize_rsp(ns: List<SysvNarrow>, g: Gprs): sysv_normalize(ns, g).rsp = g.rsp {
     match ns generalizing (g) {
-        Nil => Refl(),
-        Cons(n, rest) with (ih) => ih(sysv_clear_arg(SysvNarrow::reg(n), SysvNarrow::width(n), g)).trans(sysv_clear_rsp(SysvNarrow::reg(n), SysvNarrow::width(n), g)),
+        [] => Refl(),
+        [n, ..rest] with (ih) => ih(sysv_clear_arg(n.reg(), n.width(), g)).trans(sysv_clear_rsp(n.reg(), n.width(), g)),
     }
 }
 
@@ -121,8 +121,8 @@ fn SysvReg::instruction(r: SysvReg, w: SysvWidth) → Instruction {
 
 fn sysv_instructions(ns: List<SysvNarrow>) → List<Instruction> {
     match ns {
-        Nil => Nil,
-        Cons(n, rest) with (ih) => Cons(SysvReg::instruction(SysvNarrow::reg(n), SysvNarrow::width(n)), ih),
+        [] => [],
+        [n, ..rest] with (ih) => [n.reg().instruction(n.width()), ..ih],
     }
 }
 
@@ -130,44 +130,44 @@ fn sysv_prefix(ns: List<SysvNarrow>) → List<BitVec(8)> { canonical_block_bytes
 
 // Separate register-width proofs keep each evaluation within the
 // default kernel reduction budget, including DIL and SIL with REX.
-fn SysvReg::Effect(r: SysvReg, w: SysvWidth, g: Gprs, flags: Flags) → Sort { execute_register(SysvReg::instruction(r, w), g, flags) == RegisterEffect::mk(sysv_clear_arg(r, w, g), flags) }
+fn SysvReg::Effect(r: SysvReg, w: SysvWidth, g: Gprs, flags: Flags) → Sort { execute_register(r.instruction(w), g, flags) = RegisterEffect::mk(sysv_clear_arg(r, w, g), flags) }
 
-theorem sysv_arg0_ByteArg(g: Gprs, flags: Flags): SysvReg::Effect(Arg0, ByteArg, g, flags) { Refl() }
+theorem sysv_arg0_ByteArg(g: Gprs, flags: Flags): Arg0.Effect(ByteArg, g, flags) { Refl() }
 
-theorem sysv_arg0_WordArg(g: Gprs, flags: Flags): SysvReg::Effect(Arg0, WordArg, g, flags) { Refl() }
+theorem sysv_arg0_WordArg(g: Gprs, flags: Flags): Arg0.Effect(WordArg, g, flags) { Refl() }
 
-theorem sysv_arg0_DwordArg(g: Gprs, flags: Flags): SysvReg::Effect(Arg0, DwordArg, g, flags) { Refl() }
+theorem sysv_arg0_DwordArg(g: Gprs, flags: Flags): Arg0.Effect(DwordArg, g, flags) { Refl() }
 
-theorem sysv_arg1_ByteArg(g: Gprs, flags: Flags): SysvReg::Effect(Arg1, ByteArg, g, flags) { Refl() }
+theorem sysv_arg1_ByteArg(g: Gprs, flags: Flags): Arg1.Effect(ByteArg, g, flags) { Refl() }
 
-theorem sysv_arg1_WordArg(g: Gprs, flags: Flags): SysvReg::Effect(Arg1, WordArg, g, flags) { Refl() }
+theorem sysv_arg1_WordArg(g: Gprs, flags: Flags): Arg1.Effect(WordArg, g, flags) { Refl() }
 
-theorem sysv_arg1_DwordArg(g: Gprs, flags: Flags): SysvReg::Effect(Arg1, DwordArg, g, flags) { Refl() }
+theorem sysv_arg1_DwordArg(g: Gprs, flags: Flags): Arg1.Effect(DwordArg, g, flags) { Refl() }
 
-theorem sysv_arg2_ByteArg(g: Gprs, flags: Flags): SysvReg::Effect(Arg2, ByteArg, g, flags) { Refl() }
+theorem sysv_arg2_ByteArg(g: Gprs, flags: Flags): Arg2.Effect(ByteArg, g, flags) { Refl() }
 
-theorem sysv_arg2_WordArg(g: Gprs, flags: Flags): SysvReg::Effect(Arg2, WordArg, g, flags) { Refl() }
+theorem sysv_arg2_WordArg(g: Gprs, flags: Flags): Arg2.Effect(WordArg, g, flags) { Refl() }
 
-theorem sysv_arg2_DwordArg(g: Gprs, flags: Flags): SysvReg::Effect(Arg2, DwordArg, g, flags) { Refl() }
+theorem sysv_arg2_DwordArg(g: Gprs, flags: Flags): Arg2.Effect(DwordArg, g, flags) { Refl() }
 
-theorem sysv_arg3_ByteArg(g: Gprs, flags: Flags): SysvReg::Effect(Arg3, ByteArg, g, flags) { Refl() }
+theorem sysv_arg3_ByteArg(g: Gprs, flags: Flags): Arg3.Effect(ByteArg, g, flags) { Refl() }
 
-theorem sysv_arg3_WordArg(g: Gprs, flags: Flags): SysvReg::Effect(Arg3, WordArg, g, flags) { Refl() }
+theorem sysv_arg3_WordArg(g: Gprs, flags: Flags): Arg3.Effect(WordArg, g, flags) { Refl() }
 
-theorem sysv_arg3_DwordArg(g: Gprs, flags: Flags): SysvReg::Effect(Arg3, DwordArg, g, flags) { Refl() }
+theorem sysv_arg3_DwordArg(g: Gprs, flags: Flags): Arg3.Effect(DwordArg, g, flags) { Refl() }
 
-theorem sysv_arg4_ByteArg(g: Gprs, flags: Flags): SysvReg::Effect(Arg4, ByteArg, g, flags) { Refl() }
+theorem sysv_arg4_ByteArg(g: Gprs, flags: Flags): Arg4.Effect(ByteArg, g, flags) { Refl() }
 
-theorem sysv_arg4_WordArg(g: Gprs, flags: Flags): SysvReg::Effect(Arg4, WordArg, g, flags) { Refl() }
+theorem sysv_arg4_WordArg(g: Gprs, flags: Flags): Arg4.Effect(WordArg, g, flags) { Refl() }
 
-theorem sysv_arg4_DwordArg(g: Gprs, flags: Flags): SysvReg::Effect(Arg4, DwordArg, g, flags) { Refl() }
+theorem sysv_arg4_DwordArg(g: Gprs, flags: Flags): Arg4.Effect(DwordArg, g, flags) { Refl() }
 
-theorem sysv_arg5_ByteArg(g: Gprs, flags: Flags): SysvReg::Effect(Arg5, ByteArg, g, flags) { Refl() }
+theorem sysv_arg5_ByteArg(g: Gprs, flags: Flags): Arg5.Effect(ByteArg, g, flags) { Refl() }
 
-theorem sysv_arg5_WordArg(g: Gprs, flags: Flags): SysvReg::Effect(Arg5, WordArg, g, flags) { Refl() }
+theorem sysv_arg5_WordArg(g: Gprs, flags: Flags): Arg5.Effect(WordArg, g, flags) { Refl() }
 
-theorem sysv_arg5_DwordArg(g: Gprs, flags: Flags): SysvReg::Effect(Arg5, DwordArg, g, flags) { Refl() }
+theorem sysv_arg5_DwordArg(g: Gprs, flags: Flags): Arg5.Effect(DwordArg, g, flags) { Refl() }
 
 fn sysv_after<M>(ns: List<SysvNarrow>, bytes: List<BitVec(8)>, s: MachineState<M>) → MachineState<M> { s with { gprs = sysv_normalize(ns, s.gprs), rip = advance_rip(s.rip, bytes.len()) } }
 
-theorem sysv_effect<M>(ns: List<SysvNarrow>, s: MachineState<M>): And<(sysv_after(ns, sysv_prefix(ns), s).gprs.rsp == s.gprs.rsp), And<(sysv_after(ns, sysv_prefix(ns), s).flags == s.flags), (sysv_after(ns, sysv_prefix(ns), s).memory == s.memory)>> { ⟨sysv_normalize_rsp(ns, s.gprs), Refl(), Refl()⟩ }
+theorem sysv_effect<M>(ns: List<SysvNarrow>, s: MachineState<M>): (sysv_after(ns, sysv_prefix(ns), s).gprs.rsp = s.gprs.rsp) ∧ (sysv_after(ns, sysv_prefix(ns), s).flags = s.flags) ∧ (sysv_after(ns, sysv_prefix(ns), s).memory = s.memory) { ⟨sysv_normalize_rsp(ns, s.gprs), Refl(), Refl()⟩ }

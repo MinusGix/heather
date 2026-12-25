@@ -6,46 +6,46 @@ import std::data::bitvec::signed;
 import std::core::bool;
 import std::num::nat;
 
-fn GapBound(a, b, x, y: Nat) → Sort { (margin, bound: Nat) → margin <= bound → a + margin <= b + bound → x + margin <= y + bound }
+fn GapBound(a, b, x, y: ℕ) → Sort { (margin, bound: ℕ) → margin <= bound → a + margin <= b + bound → x + margin <= y + bound }
 
-fn Shrinks(a, b, x, y: Nat) → Sort { And::<x <= y, y + a <= x + b> }
+fn Shrinks(a, b, x, y: ℕ) → Sort { x <= y ∧ y + a <= x + b }
 
-theorem gap_before(a, b, x, y: Nat, s: Shrinks(a, b, x, y)): GapBound(a, b, x, y) { λ m n le ok => add_le_mono(x, y, m, n, s.left, le) }
+theorem gap_before(a, b, x, y: ℕ, s: Shrinks(a, b, x, y)): GapBound(a, b, x, y) { λ m n le ok => add_le_mono(x, y, m, n, s.left, le) }
 
-theorem shrink_bound(a, b, x, y, m, n: Nat, s: y + a <= x + b, ok: b + m <= a + n): y + m <= x + n { by omega }
+theorem shrink_bound(a, b, x, y, m, n: ℕ, s: y + a <= x + b, ok: b + m <= a + n): y + m <= x + n { by omega }
 
-theorem gap_after(a, b, x, y: Nat, s: Shrinks(a, b, x, y)): GapBound(b, a, y, x) { λ m n le ok => shrink_bound(a, b, x, y, m, n, s.right, ok) }
+theorem gap_after(a, b, x, y: ℕ, s: Shrinks(a, b, x, y)): GapBound(b, a, y, x) { λ m n le ok => shrink_bound(a, b, x, y, m, n, s.right, ok) }
 
-theorem shrink_zero(a, x: Nat): Shrinks(a, a, x, x) { And::mk::<x <= x, x + a <= x + a>(le_refl(x), le_refl(x + a)) }
+theorem shrink_zero(a, x: ℕ): Shrinks(a, a, x, x) { And::mk::<x <= x, x + a <= x + a>(le_refl(x), le_refl(x + a)) }
 
-theorem shrink_advance(a, b, x, y, m, n: Nat, gap: y + a <= x + b, le: n <= m): y + n + a <= x + (b + m) { by omega }
+theorem shrink_advance(a, b, x, y, m, n: ℕ, gap: y + a <= x + b, le: n <= m): y + n + a <= x + (b + m) { by omega }
 
-theorem shrink_step(a, b, x, y, m, n: Nat, s: Shrinks(a, b, x, y), le: n <= m): Shrinks(a, b + m, x, y + n) {
-    let prev = s.right;
+theorem shrink_step(a, b, x, y, m, n: ℕ, s: Shrinks(a, b, x, y), le: n <= m): Shrinks(a, b + m, x, y + n) {
+    let prev := s.right;
     And::mk::<x <= y + n, y + n + a <= x + (b + m)>(le_trans(x, y, y + n, s.left, le_add_l(y, n)), shrink_advance(a, b, x, y, m, n, prev, le))
 }
 
-theorem gap_zero_in(a, b, n: Nat, ok: a <= b + n): a + 0 <= b + n { by omega }
+theorem gap_zero_in(a, b, n: ℕ, ok: a <= b + n): a + 0 <= b + n { by omega }
 
-theorem gap_zero_out(a, b, n: Nat, ok: a + 0 <= b + n): a <= b + n { by omega }
+theorem gap_zero_out(a, b, n: ℕ, ok: a + 0 <= b + n): a <= b + n { by omega }
 
-theorem gap_zero(a, b, x, y, n: Nat, gap: GapBound(a, b, x, y), ok: a <= b + n): x <= y + n { gap_zero_out(x, y, n, gap(0, n, by omega, gap_zero_in(a, b, n, ok))) }
+theorem gap_zero(a, b, x, y, n: ℕ, gap: GapBound(a, b, x, y), ok: a <= b + n): x <= y + n { gap_zero_out(x, y, n, gap(0, n, by omega, gap_zero_in(a, b, n, ok))) }
 
 // Compare forward distances from the old and new instruction ends,
 // backward distances from the starts (reserving the new size).
-theorem short_gap_lands(k, here, after, size, to, dest: Nat, half: bv_limit(k) == 128, forward: GapBound(to, here + size, dest, after + 2), backward: GapBound(here, to, after, dest), ok: And::<to <= here + size + 127, here + 2 <= to + 128>): Bool::or(relative_forward(after + 2, relative_word(k, after + 2, dest), dest), relative_back(after + 2, relative_word(k, after + 2, dest), dest)) == true { short_rel_fits(k, after, dest, half, gap_zero(to, here + size, dest, after + 2, 127, forward, ok.left), backward(2, 128, le_of_leb(2, 128, Refl()), ok.right)) }
+theorem short_gap_lands(k, here, after, size, to, dest: ℕ, half: bv_limit(k) = 128, forward: GapBound(to, here + size, dest, after + 2), backward: GapBound(here, to, after, dest), ok: to <= here + size + 127 ∧ here + 2 <= to + 128): (relative_forward(after + 2, relative_word(k, after + 2, dest), dest) || relative_back(after + 2, relative_word(k, after + 2, dest), dest)) = true { short_rel_fits(k, after, dest, half, gap_zero(to, here + size, dest, after + 2, 127, forward, ok.left), backward(2, 128, le_of_leb(2, 128, Refl()), ok.right)) }
 
-theorem gap_pred(a, b, n, p: Nat, ok: a < b + n, step: Succ(p) == n): a <= b + p { by omega }
+theorem gap_pred(a, b, n, p: ℕ, ok: a < b + n, step: Succ(p) = n): a <= b + p { by omega }
 
-theorem gap_succ(a, b, n, p: Nat, ok: a <= b + p, step: Succ(p) == n): a < b + n { by omega }
+theorem gap_succ(a, b, n, p: ℕ, ok: a <= b + p, step: Succ(p) = n): a < b + n { by omega }
 
 // For branches whose width stays the same, recover the old signed
 // interval from the successful check and re-encode in the new layout.
-theorem relative_gap_lands(k, here, after, size, to, dest: Nat, d: BitVec(Succ(k)), forward: GapBound(to, here + size, dest, after + size), backward: GapBound(here, to, after, dest), ok: Bool::or(relative_forward(here + size, d, to), relative_back(here + size, d, to)) == true, small: size <= bv_limit(k)): Bool::or(relative_forward(after + size, relative_word(k, after + size, dest), dest), relative_back(after + size, relative_word(k, after + size, dest), dest)) == true {
-    let bounds = relative_check_bounds(k, here + size, to, d, ok);
-    let half = bv_limit(k);
-    let p = Nat::pred(half);
-    let step = power_den(k);
-    let hi = gap_zero(to, here + size, dest, after + size, p, forward, gap_pred(to, here + size, half, p, bounds.left, step));
+theorem relative_gap_lands(k, here, after, size, to, dest: ℕ, d: BitVec(Succ(k)), forward: GapBound(to, here + size, dest, after + size), backward: GapBound(here, to, after, dest), ok: (relative_forward(here + size, d, to) || relative_back(here + size, d, to)) = true, small: size <= bv_limit(k)): (relative_forward(after + size, relative_word(k, after + size, dest), dest) || relative_back(after + size, relative_word(k, after + size, dest), dest)) = true {
+    let bounds := relative_check_bounds(k, here + size, to, d, ok);
+    let half := bv_limit(k);
+    let p := half.pred();
+    let step := power_den(k);
+    let hi := gap_zero(to, here + size, dest, after + size, p, forward, gap_pred(to, here + size, half, p, bounds.left, step));
     relative_fits(k, after + size, dest, gap_succ(dest, after + size, half, p, hi, step), backward(size, half, small, bounds.right))
 }
