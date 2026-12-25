@@ -393,7 +393,7 @@ theorem FirstNear::no_line({ p: Around }, { xs: Text }, { n, from, i: ℕ }, fou
 // **The line around the found place is the next one with a match, and with `n` no line has one.**
 theorem next_line_near({ p: Around }, { back, on: SideTable }, t: p.Tables(back, on), xs: Text, m, n, from: u64, size: m.toNat() = p.word.len(), some: 0 < m.toNat(), all: m.toNat() <= p.word.len(), fits: n.toNat() <= xs.len()):
     let i := find_near(p.word, back, on, xs, m, n, from, some, all, fits);
-p.pattern().grep(xs.window(from.toNat(), n.toNat())) = if there: i.toNat() < n.toNat() {
+p.pattern().grep(xs.window(from.toNat(), n.toNat())) = if there: i < n {
     let start := line_start(xs, from, i + 1, next_fits(fits, there));
     let stop := line_stop(xs, n, i, fits);
     [xs.window(start.toNat(), stop.toNat()), ..p.pattern().grep(xs.window(stop.toNat(), n.toNat()))]

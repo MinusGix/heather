@@ -561,7 +561,9 @@ impl Elab<'_, '_> {
         if self.module.kept.borrow().near.is_some() { return Ok(()) }
         for i in 0..k.guesses.len() {
             let of = (k.stmt, k.guesses[i]);
-            if { let found = self.module.kept.borrow(); !found.lost.contains(&of) || !found.used.contains(&of) } { continue }
+            let found = self.module.kept.borrow();
+            if !found.lost.contains(&of) || !found.used.contains(&of) { continue }
+            drop(found);
             let claim = self.claims_before(k)?.1[i];
             // The two sides come last. Before them can be a type.
             if of.1.bound == Bound::Start && self.a.head_args(claim).1.iter().rev().take(2).any(|&x| self.is_literal(x)) { continue }
