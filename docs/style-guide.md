@@ -84,7 +84,7 @@ Agreed with Minus on 2026-12-22. The formatter does not make these changes yet
   theorem without arguments has none either: `h.symm`, `hf.neg`. A proof isn't
   computed, so there is no work that `()` would point at. A function that is
   declared without `()`, `fn origin → Point`, is a value, and so is a type:
-  write `origin` and `Scope`. `heather check` warns where it is otherwise.
+  write `origin` and `Scope`. `heather check` refuses anything else.
 - What a function is mostly about stands before the dot: `xs.map(f)`, `n.range()`,
   `x.dot(y)`. For two of the same kind both are fine, `gcd(a, b)` and `a.gcd(b)`.
   What makes a value of a type is named after the type: `Matrix::of(rows)`.
@@ -219,6 +219,9 @@ designation ∘ := Comp::compose;
 ```
 
 ## Proofs and comments
+
+A theorem that only computes one value and that nobody uses is a `test`: `test gcd(1071, 462) = 21;`. Put it below the function that it is about.
+The editor shows the tests of the same file with the function.
 
 Try `by decide` for closed decidable goals and `by grind` for facts that
 follow from the local context. Use `by omega`, `by ring`, `by abel` or

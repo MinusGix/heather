@@ -10,43 +10,43 @@ import std::tactic::bv::prop;
 import std::tactic::bv::word;
 
 namespace BvDecide {
-    theorem one_word(value: Nat → Nat → Bool, n: Nat, x, y: BitVec(n), w: Wire, h: WordIs(value, n, x, w), g: WordIs(value, n, y, w)): x == y { BitVec::ext_bit_at(n, x, y, λ i p => h(i, p).trans(g(i, p).symm)) }
+    theorem one_word(value: ℕ → ℕ → Bool, n: ℕ, x, y: BitVec(n), w: Wire, h: WordIs(value, n, x, w), g: WordIs(value, n, y, w)): x = y { BitVec::ext_bit_at(n, x, y, λ i p => h(i, p).trans(g(i, p).symm)) }
 
-    theorem one_bit(value: Nat → Nat → Bool, a, b: Bool, w: Wire, h: BitIs(value, a, w), g: BitIs(value, b, w)): a == b { Eq::trans(h, g) }
+    theorem one_bit(value: ℕ → ℕ → Bool, a, b: Bool, w: Wire, h: BitIs(value, a, w), g: BitIs(value, b, w)): a = b { Eq::trans(h, g) }
 
-    theorem same_call<A, B, C>(f: A → B → C, a, x: A, b, y: B, h: a == x, g: b == y): f(a, b) == f(x, y) { map_eq(|u: A| f(u, b), a, x, h).trans(map_eq(|v: B| f(x, v), b, y, g)) }
+    theorem same_call<A, B, C>(f: A → B → C, a, x: A, b, y: B, h: a = x, g: b = y): f(a, b) = f(x, y) { map_eq(λ(u: A) => f(u, b), a, x, h).trans(map_eq(λ(v: B) => f(x, v), b, y, g)) }
 
-    theorem again_word(value: Nat → Nat → Bool, n: Nat, f: BitVec(n) → BitVec(n) → BitVec(n), a, b, x, y: BitVec(n), wa, wb, wz: Wire, ha: WordIs(value, n, a, wa), hb: WordIs(value, n, b, wb), hx: WordIs(value, n, x, wa), hy: WordIs(value, n, y, wb), hz: WordIs(value, n, f(x, y), wz)): WordIs(value, n, f(a, b), wz) { same_word(value, n, f(a, b), f(x, y), wz, same_call(f, a, x, b, y, one_word(value, n, a, x, wa, ha, hx), one_word(value, n, b, y, wb, hb, hy)), hz) }
+    theorem again_word(value: ℕ → ℕ → Bool, n: ℕ, f: BitVec(n) → BitVec(n) → BitVec(n), a, b, x, y: BitVec(n), wa, wb, wz: Wire, ha: WordIs(value, n, a, wa), hb: WordIs(value, n, b, wb), hx: WordIs(value, n, x, wa), hy: WordIs(value, n, y, wb), hz: WordIs(value, n, f(x, y), wz)): WordIs(value, n, f(a, b), wz) { same_word(value, n, f(a, b), f(x, y), wz, same_call(f, a, x, b, y, one_word(value, n, a, x, wa, ha, hx), one_word(value, n, b, y, wb, hb, hy)), hz) }
 
-    theorem swapped_word(value: Nat → Nat → Bool, n: Nat, f: BitVec(n) → BitVec(n) → BitVec(n), turn: (u, v: BitVec(n)) → f(u, v) == f(v, u), a, b, x, y: BitVec(n), wa, wb, wz: Wire, ha: WordIs(value, n, a, wa), hb: WordIs(value, n, b, wb), hx: WordIs(value, n, x, wb), hy: WordIs(value, n, y, wa), hz: WordIs(value, n, f(x, y), wz)): WordIs(value, n, f(a, b), wz) { same_word(value, n, f(a, b), f(b, a), wz, turn(a, b), again_word(value, n, f, b, a, x, y, wb, wa, wz, hb, ha, hx, hy, hz)) }
+    theorem swapped_word(value: ℕ → ℕ → Bool, n: ℕ, f: BitVec(n) → BitVec(n) → BitVec(n), turn: (u, v: BitVec(n)) → f(u, v) = f(v, u), a, b, x, y: BitVec(n), wa, wb, wz: Wire, ha: WordIs(value, n, a, wa), hb: WordIs(value, n, b, wb), hx: WordIs(value, n, x, wb), hy: WordIs(value, n, y, wa), hz: WordIs(value, n, f(x, y), wz)): WordIs(value, n, f(a, b), wz) { same_word(value, n, f(a, b), f(b, a), wz, turn(a, b), again_word(value, n, f, b, a, x, y, wb, wa, wz, hb, ha, hx, hy, hz)) }
 
-    theorem again_choice(value: Nat → Nat → Bool, n: Nat, c, d: Bool, a, b, x, y: BitVec(n), wc, wa, wb, wz: Wire, hc: BitIs(value, c, wc), hd: BitIs(value, d, wc), ha: WordIs(value, n, a, wa), hb: WordIs(value, n, b, wb), hx: WordIs(value, n, x, wa), hy: WordIs(value, n, y, wb), hz: WordIs(value, n, select(d, x, y), wz)): WordIs(value, n, select(c, a, b), wz) { same_word(value, n, select(c, a, b), select(d, x, y), wz, map_eq(|t: Bool| select(t, a, b), c, d, one_bit(value, c, d, wc, hc, hd)).trans(same_call(|u, v: BitVec(n)| select(d, u, v), a, x, b, y, one_word(value, n, a, x, wa, ha, hx), one_word(value, n, b, y, wb, hb, hy))), hz) }
+    theorem again_choice(value: ℕ → ℕ → Bool, n: ℕ, c, d: Bool, a, b, x, y: BitVec(n), wc, wa, wb, wz: Wire, hc: BitIs(value, c, wc), hd: BitIs(value, d, wc), ha: WordIs(value, n, a, wa), hb: WordIs(value, n, b, wb), hx: WordIs(value, n, x, wa), hy: WordIs(value, n, y, wb), hz: WordIs(value, n, select(d, x, y), wz)): WordIs(value, n, select(c, a, b), wz) { same_word(value, n, select(c, a, b), select(d, x, y), wz, map_eq(λ(t: Bool) => select(t, a, b), c, d, one_bit(value, c, d, wc, hc, hd)).trans(same_call(λ(u, v: BitVec(n)) => select(d, u, v), a, x, b, y, one_word(value, n, a, x, wa, ha, hx), one_word(value, n, b, y, wb, hb, hy))), hz) }
 
-    theorem again_bit(value: Nat → Nat → Bool, f: Bool → Bool → Bool, a, b, x, y: Bool, wa, wb, wz: Wire, ha: BitIs(value, a, wa), hb: BitIs(value, b, wb), hx: BitIs(value, x, wa), hy: BitIs(value, y, wb), hz: BitIs(value, f(x, y), wz)): BitIs(value, f(a, b), wz) { same_bit(value, f(a, b), f(x, y), wz, same_call(f, a, x, b, y, one_bit(value, a, x, wa, ha, hx), one_bit(value, b, y, wb, hb, hy)), hz) }
+    theorem again_bit(value: ℕ → ℕ → Bool, f: Bool → Bool → Bool, a, b, x, y: Bool, wa, wb, wz: Wire, ha: BitIs(value, a, wa), hb: BitIs(value, b, wb), hx: BitIs(value, x, wa), hy: BitIs(value, y, wb), hz: BitIs(value, f(x, y), wz)): BitIs(value, f(a, b), wz) { same_bit(value, f(a, b), f(x, y), wz, same_call(f, a, x, b, y, one_bit(value, a, x, wa, ha, hx), one_bit(value, b, y, wb, hb, hy)), hz) }
 
-    theorem swapped_bit(value: Nat → Nat → Bool, f: Bool → Bool → Bool, turn: (u, v: Bool) → f(u, v) == f(v, u), a, b, x, y: Bool, wa, wb, wz: Wire, ha: BitIs(value, a, wa), hb: BitIs(value, b, wb), hx: BitIs(value, x, wb), hy: BitIs(value, y, wa), hz: BitIs(value, f(x, y), wz)): BitIs(value, f(a, b), wz) { same_bit(value, f(a, b), f(b, a), wz, turn(a, b), again_bit(value, f, b, a, x, y, wb, wa, wz, hb, ha, hx, hy, hz)) }
+    theorem swapped_bit(value: ℕ → ℕ → Bool, f: Bool → Bool → Bool, turn: (u, v: Bool) → f(u, v) = f(v, u), a, b, x, y: Bool, wa, wb, wz: Wire, ha: BitIs(value, a, wa), hb: BitIs(value, b, wb), hx: BitIs(value, x, wb), hy: BitIs(value, y, wa), hz: BitIs(value, f(x, y), wz)): BitIs(value, f(a, b), wz) { same_bit(value, f(a, b), f(b, a), wz, turn(a, b), again_bit(value, f, b, a, x, y, wb, wa, wz, hb, ha, hx, hy, hz)) }
 
     // The same for the rows of bits inside an addition or comparison.
-    theorem again_row(value: Nat → Nat → Bool, n: Nat, row: BitVec(n) → BitVec(n) → Nat → Bool, a, b, x, y: BitVec(n), wa, wb, w: Wire, ha: WordIs(value, n, a, wa), hb: WordIs(value, n, b, wb), hx: WordIs(value, n, x, wa), hy: WordIs(value, n, y, wb), h: (i: Nat) → row(x, y, i) == carried(value, w, i)): (i: Nat) → row(a, b, i) == carried(value, w, i) { λ i => same_call(|u, v: BitVec(n)| row(u, v, i), a, x, b, y, one_word(value, n, a, x, wa, ha, hx), one_word(value, n, b, y, wb, hb, hy)).trans(h(i)) }
+    theorem again_row(value: ℕ → ℕ → Bool, n: ℕ, row: BitVec(n) → BitVec(n) → ℕ → Bool, a, b, x, y: BitVec(n), wa, wb, w: Wire, ha: WordIs(value, n, a, wa), hb: WordIs(value, n, b, wb), hx: WordIs(value, n, x, wa), hy: WordIs(value, n, y, wb), h: (i: ℕ) → row(x, y, i) = carried(value, w, i)): (i: ℕ) → row(a, b, i) = carried(value, w, i) { λ i => same_call(λ(u, v: BitVec(n)) => row(u, v, i), a, x, b, y, one_word(value, n, a, x, wa, ha, hx), one_word(value, n, b, y, wb, hb, hy)).trans(h(i)) }
 
-    fn carry_row(n: Nat, x, y: BitVec(n)) → Nat → Bool { carry_at(bit(n, x), bit(n, y), false) }
+    fn carry_row(n: ℕ, x, y: BitVec(n)) → ℕ → Bool { carry_at(bit(n, x), bit(n, y), false) }
 
-    fn borrow_row(n: Nat, x, y: BitVec(n)) → Nat → Bool { carry_at(not_bit(n, x), bit(n, y), false) }
+    fn borrow_row(n: ℕ, x, y: BitVec(n)) → ℕ → Bool { carry_at(not_bit(n, x), bit(n, y), false) }
 
-    fn agree_row(n: Nat, x, y: BitVec(n)) → Nat → Bool { agree_at(bit(n, x), bit(n, y)) }
+    fn agree_row(n: ℕ, x, y: BitVec(n)) → ℕ → Bool { agree_at(bit(n, x), bit(n, y)) }
 
-    theorem wires_agree(value: Nat → Nat → Bool, n: Nat, x, y: BitVec(n), w: Wire, h: WordIs(value, n, x, w), g: WordIs(value, n, y, w)): BitIs(value, BitVec::eq_bit(x, y), Num(1, 1)) { holds_bit(x == y, BitVec::eq_bit(x, y), equal_words(n, x, y), one_word(value, n, x, y, w, h, g)) }
+    theorem wires_agree(value: ℕ → ℕ → Bool, n: ℕ, x, y: BitVec(n), w: Wire, h: WordIs(value, n, x, w), g: WordIs(value, n, y, w)): BitIs(value, x.eq_bit(y), Num(1, 1)) { holds_bit((x = y), x.eq_bit(y), equal_words(n, x, y), one_word(value, n, x, y, w, h, g)) }
 
     // Operations that don't care about the order of their arguments.
-    theorem turn_add(n: Nat, x, y: BitVec(n)): BitVec::add(x, y) == BitVec::add(y, x) { BitVec::add_comm(x, y) }
+    theorem turn_add(n: ℕ, x, y: BitVec(n)): x.add(y) = y.add(x) { BitVec::add_comm(x, y) }
 
-    theorem turn_zip(n: Nat, f: Bool → Bool → Bool, turn: (a, b: Bool) → f(a, b) == f(b, a), x, y: BitVec(n)): BitVec::zip_with(f, x, y) == BitVec::zip_with(f, y, x) { BitVec::ext_bit_at(n, BitVec::zip_with(f, x, y), BitVec::zip_with(f, y, x), λ i p => BitVec::bit_at_zip(n, f, x, y, i, p).trans(turn(BitVec::bit_at(x, i), BitVec::bit_at(y, i)).trans(BitVec::bit_at_zip(n, f, y, x, i, p).symm))) }
+    theorem turn_zip(n: ℕ, f: Bool → Bool → Bool, turn: (a, b: Bool) → f(a, b) = f(b, a), x, y: BitVec(n)): BitVec::zip_with(f, x, y) = BitVec::zip_with(f, y, x) { BitVec::ext_bit_at(n, BitVec::zip_with(f, x, y), BitVec::zip_with(f, y, x), λ i p => BitVec::bit_at_zip(n, f, x, y, i, p).trans(turn(x.bit_at(i), y.bit_at(i)).trans(BitVec::bit_at_zip(n, f, y, x, i, p).symm))) }
 
-    theorem turn_and(a, b: Bool): Bool::and(a, b) == Bool::and(b, a) { Bool::and_comm(a, b) }
+    theorem turn_and(a, b: Bool): (a && b) = (b && a) { Bool::and_comm(a, b) }
 
-    theorem turn_or(a, b: Bool): Bool::or(a, b) == Bool::or(b, a) { Bool::or_comm(a, b) }
+    theorem turn_or(a, b: Bool): (a || b) = (b || a) { Bool::or_comm(a, b) }
 
-    theorem turn_xor(a, b: Bool): Bool::xor(a, b) == Bool::xor(b, a) {
+    theorem turn_xor(a, b: Bool): a.xor(b) = b.xor(a) {
         match a {
             false => match b {
                 false => Refl(),

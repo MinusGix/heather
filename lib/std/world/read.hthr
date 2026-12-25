@@ -94,7 +94,7 @@ theorem Read::sees_all<R: Read, S, T>(
     };
     Source::induct(Sees, λ from later s => {
         rw(round(from, s), Read::all_next(from));
-        match R.next(from) generalizing (later) {
+        match R.next(from) {
             (None, after) => map_eq(λ s => ends(after, s), _, _, nothing(s).symm),
             (Some(piece), after) => match piece {
                 Err(_) => Refl(),
@@ -111,9 +111,9 @@ theorem Read::sees_all<R: Read, S, T>(
 // The same, from the list of all pieces that come: the texts before the first error, and that error.
 fn texts_of(pieces: List<Result<Text, Error>>) → List<Text> {
     match pieces {
-        Nil => [],
-        Cons(piece, rest) => match piece {
-            Ok(t) => Cons(t, texts_of(rest)),
+        [] => [],
+        [piece, ..rest] => match piece {
+            Ok(t) => [t, ..texts_of(rest)],
             Err(_) => [],
         },
     }
@@ -121,18 +121,18 @@ fn texts_of(pieces: List<Result<Text, Error>>) → List<Text> {
 
 fn first_error(pieces: List<Result<Text, Error>>) → Option<Error> {
     match pieces {
-        Nil => None,
-        Cons(piece, rest) => match piece {
+        [] => None,
+        [piece, ..rest] => match piece {
             Ok(_) => first_error(rest),
             Err(why) => Some(why),
         },
     }
 }
 
-theorem Read::all_is<R: Read>(from: R): (Read::all(from)).fst = Reading { text: (texts_of(coming(from))).flatten, trouble: first_error(coming(from)) } {
-    Read::induct(λ from => (Read::all(from)).fst = Reading { text: (texts_of(coming(from))).flatten, trouble: first_error(coming(from)) }, λ from later => {
+theorem Read::all_is<R: Read>(from: R): (Read::all(from)).fst = Reading { text: (texts_of(coming(from))).flatten(), trouble: first_error(coming(from)) } {
+    Read::induct(λ from => (Read::all(from)).fst = Reading { text: (texts_of(coming(from))).flatten(), trouble: first_error(coming(from)) }, λ from later => {
         rw(Read::all_next(from), coming_next(from));
-        match R.next(from) generalizing (later) {
+        match R.next(from) {
             (None, _) => Refl(),
             (Some(piece), after) => match piece {
                 Err(_) => Refl(),
@@ -149,8 +149,8 @@ theorem Read::all_is<R: Read>(from: R): (Read::all(from)).fst = Reading { text: 
 // The pieces, one after the other. For a file that breaks off, one of them is an error.
 fn first<A>(pieces: &mut List<A>) → Option<A> {
     match pieces {
-        Nil => None,
-        Cons(piece, rest) => {
+        [] => None,
+        [piece, ..rest] => {
             pieces := rest;
             Some(piece)
         },
@@ -159,8 +159,8 @@ fn first<A>(pieces: &mut List<A>) → Option<A> {
 
 theorem first_less<A>(pieces: List<A>): Source::Less(λ ps => ps.len(), pieces, first(pieces)) {
     match pieces {
-        Nil => (),
-        Cons(_, rest) => below_next(rest.len()),
+        [] => (),
+        [_, ..rest] => below_next(rest.len()),
     }
 }
 
@@ -178,7 +178,7 @@ inductive Got {
     failed(why: Error),
 }
 
-fn Got::Less<R>(left: R → Nat, from: R, got: Pair<Got, R>) → Sort {
+fn Got::Less<R>(left: R → ℕ, from: R, got: Got × R) → Sort {
     match got {
         (Got::some(_), after) => left(after) < left(from),
         (Got::end, _) => Unit,
@@ -188,12 +188,12 @@ fn Got::Less<R>(left: R → Nat, from: R, got: Pair<Got, R>) → Sort {
 
 class Fetch<R: Type> {
     fetch: &mut R → Got,
-    left: R → Nat,
+    left: R → ℕ,
     less: ∀ from: R, Got::Less(left, from, fetch(from)),
 }
 
 // What a file has left to read, and what a fetch says about it.
-fn Got::Comes<R>(rest: R → Text, from: R, got: Pair<Got, R>) → Sort {
+fn Got::Comes<R>(rest: R → Text, from: R, got: Got × R) → Sort {
     match got {
         (Got::some(t), after) => rest(from) = t ++ rest(after),
         (Got::end, _) => rest(from) = b"",
@@ -232,7 +232,7 @@ namespace Input {
     }
 
     // One more as long as it hasn't stopped, since an error is something that comes too.
-    fn left<R: Fetch>(self: Input<R>) → Nat { if self.stopped { 0 } else { 1 + self.inner.left } }
+    fn left<R: Fetch>(self: Input<R>) → ℕ { if self.stopped { 0 } else { 1 + self.inner.left() } }
 
     theorem less<R: Fetch>(from: Input<R>): Source::Less(left, from, next(from)) {
         by ground(next, left, Source::Less, Got::Less, R.less(from.inner))
@@ -249,8 +249,8 @@ instance<R: Fetch> Read<Input<R>> {
 fn Reading::Of(self: Reading, t: Text) → Sort { Arrived(self.text, t, self.trouble) }
 
 theorem Reading::of_after(read: Reading, { t: Text }, h: read.Of(t), first: Text): (read.after(first)).Of(first ++ t) {
-    match read generalizing (h) {
-        { text, trouble } => match trouble generalizing (h) {
+    match read {
+        { text, trouble } => match trouble {
             None => map_eq(λ t => first ++ t, _, _, h),
             Some(_) => Begins::after(h, first),
         },

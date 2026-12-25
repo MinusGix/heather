@@ -5,8 +5,8 @@ import std::data::list::list;
 // One step of the polynomial. An entry of the table takes eight.
 fn crc_step(c: u32) → u32 { if c & 1 == 0 { c >> 1 } else { (c >> 1) ⊕ 0xedb88320 } }
 
-fn crc_entry(k: Nat) → u32 {
-    let mut c = BitVec::ofNat(k);
+fn crc_entry(k: ℕ) → u32 {
+    let mut c := BitVec::ofNat(k);
     for _ in 8 {
         c := crc_step(c);
     }
@@ -16,16 +16,16 @@ fn crc_entry(k: Nat) → u32 {
 fn crc_table → List<u32> { (256.range()).map(crc_entry) }
 
 fn crc32(xs: List<u8>) → u32 {
-    let mut crc: u32 = BitVec::all_ones();
+    let mut crc: u32 := BitVec::all_ones;
     for x in xs {
-        crc := (crc >> 8) ⊕ crc_table()[crc.resize(8) ⊕ x];
+        crc := (crc >> 8) ⊕ crc_table[crc.resize(8) ⊕ x];
     }
     crc.complement()
 }
 
 // The same with a table that the caller has.
 fn crc32_lent(table: List<u32>, xs: List<u8>, full: 256 <= table.len()) → u32 {
-    let mut crc: u32 = BitVec::all_ones();
+    let mut crc: u32 := BitVec::all_ones;
     for x in xs {
         crc := (crc >> 8) ⊕ table[crc.resize(8) ⊕ x];
     }
@@ -33,4 +33,4 @@ fn crc32_lent(table: List<u32>, xs: List<u8>, full: 256 <= table.len()) → u32 
 }
 
 // With the table that `crc_table` computes, the two are the same function.
-theorem crc32_lent_same(xs: List<u8>, full: 256 <= crc_table().len()): crc32_lent(crc_table(), xs, full) == crc32(xs) { Refl() }
+theorem crc32_lent_same(xs: List<u8>, full: 256 <= crc_table.len()): crc32_lent(crc_table, xs, full) = crc32(xs) { Refl() }

@@ -4,19 +4,19 @@ struct SetBitEntry<Name> {
     op: Name,
     law: Name,
     negated: Bool,
-    implicits: Nat,
+    implicits: ℕ,
 }
 
 struct SetRelEntry<Name> {
     op: Name,
     elim: Name,
     intro: Name,
-    implicits: Nat,
+    implicits: ℕ,
 }
 
 struct SetEqEntry<Name> {
     op: Name,
     law: Name,
     negated: Bool,
-    implicits: Nat,
+    implicits: ℕ,
 }

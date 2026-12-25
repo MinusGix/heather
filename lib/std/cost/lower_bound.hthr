@@ -134,9 +134,9 @@ theorem lower_bound_finds<N: Natural, A: Compare>(xs: List<A>, key: A, sorted: S
 
 // ## How many rounds it makes
 // What is left has a binary digit less after each round, and the width of `n` is `log₂ n + 1`. A round compares once.
-theorem lower_bound_rounds<N: Natural, A: Compare>(xs: List<A>, key: A): Loop::round_count(lower_bound::loop<N, A>(xs, key), (0, N.of(xs.len()))) <= xs.len().width() {
+theorem lower_bound_rounds<N: Natural, A: Compare>(xs: List<A>, key: A): lower_bound::loop<N, A>(xs, key).round_count((0, N.of(xs.len()))) <= xs.len().width() {
     let left := λ(now: (lo: N, hi: N)) => (now.hi.toNat() - now.lo.toNat()).width();
-    have rounds: Loop::round_count(lower_bound::loop<N, A>(xs, key), (0, N.of(xs.len()))) <= left((0, N.of(xs.len()))) := {
+    have rounds: lower_bound::loop<N, A>(xs, key).round_count((0, N.of(xs.len()))) <= left((0, N.of(xs.len()))) := {
         apply Loop::round_count_le(lower_bound::loop(xs, key), Refl(), left, λ _ => 0 = 0, start = Refl());
         ?round := λ now more _ => {
             let mid := middle(now.lo, now.hi, more);
@@ -162,7 +162,7 @@ fn rounds_grow<K: OrderedRing>() → BigO(λ n => K.of_nat(n.width()), λ n => K
 }
 
 // In `u64` there is a largest list, so nothing grows for ever: 64 rounds are always enough.
-theorem at_most_64_rounds<A: Compare>(xs: List<A>, key: A, fits: Fits<u64>(xs.len())): Loop::round_count(lower_bound::loop<u64, A>(xs, key), (0, BitVec::ofNat(xs.len()))) <= 64 {
+theorem at_most_64_rounds<A: Compare>(xs: List<A>, key: A, fits: Fits<u64>(xs.len())): lower_bound::loop<u64, A>(xs, key).round_count((0, BitVec::ofNat(xs.len()))) <= 64 {
     le_trans(_, _, _, lower_bound_rounds<u64, A>(xs, key), Nat::width_le.mpr(fits))
 }
 

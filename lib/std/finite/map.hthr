@@ -13,17 +13,17 @@ import std::core::loop;
 import std::tactic::ground;
 
 struct FinMap<K: Compare, V> {
-    entries: List<Pair<K, V>>,
+    entries: List<K × V>,
     ordered: ∥Increasing(entries.keys())∥,
 }
 
 namespace FinMap<K: Compare, V> {
     // The first entry for a key counts.
-    fn of(xs: List<Pair<K, V>>) → FinMap<K, V> { FinMap { entries: xs.by_key(), ordered: Squash::mk(List::keys_by_key(xs)) } }
+    fn of(xs: List<K × V>) → FinMap<K, V> { FinMap { entries: xs.by_key(), ordered: Squash::mk(List::keys_by_key(xs)) } }
 
     fn get(m: FinMap<K, V>, k: K) → Option<V> { m.entries.lookup(k) }
 
-    theorem get_of(xs: List<Pair<K, V>>, k: K): of(xs).get(k) = xs.lookup(k) { List::lookup_by_key(xs, k) }
+    theorem get_of(xs: List<K × V>, k: K): of(xs).get(k) = xs.lookup(k) { List::lookup_by_key(xs, k) }
 
     theorem eq_of_entries({ m, n: FinMap<K, V> }, h: m.entries = n.entries): m = n {
         eq_subst_r(λ es => ∀ o: ∥Increasing(es.keys())∥, m = FinMap::mk(es, o), h, λ _ => Refl())(n.ordered)
@@ -45,7 +45,7 @@ namespace FinMap<K: Compare, V> {
 
 // The operations.
 namespace FinMap<K: Compare, V> {
-    fn empty → FinMap<K, V> { of(Nil) }
+    fn empty → FinMap<K, V> { of([]) }
 
     theorem get_empty(k: K): empty.get(k) = None<V> { Refl() }
 
@@ -93,7 +93,7 @@ namespace FinMap<K: Compare, V> {
         List::lookup_tabulate(s.elems, f, a)
     }
 
-    fn size(m: FinMap<K, V>) → Nat { m.entries.len() }
+    fn size(m: FinMap<K, V>) → ℕ { m.entries.len() }
 }
 
 // The laws, each one checked at every key.

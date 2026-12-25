@@ -12,10 +12,10 @@ import std::memory::lists;
 import std::memory::layout;
 
 // What the three words of a slot mean.
-fn entry(h, k, v: u64) → Option<Pair<Pair<Nat, u64>, u64>> { if h == 0 { None } else { Some(((h.toNat() - 1, k), v)) } }
+fn entry(h, k, v: u64) → Option<(ℕ × u64) × u64> { if h == 0 { None } else { Some(((h.toNat() - 1, k), v)) } }
 
 // The same for words that are there or not.
-fn entry_of(h, k, v: Option<u64>) → Option<Pair<Pair<Nat, u64>, u64>> {
+fn entry_of(h, k, v: Option<u64>) → Option<(ℕ × u64) × u64> {
     match (h, k, v) {
         (Some(h), Some(k), Some(v)) => entry(h, k, v),
         _ => None
@@ -23,30 +23,30 @@ fn entry_of(h, k, v: Option<u64>) → Option<Pair<Pair<Nat, u64>, u64>> {
 }
 
 // The three words at `i`.
-fn three(xs: List<u64>, i: Nat) → Option<Pair<Pair<Nat, u64>, u64>> { entry_of(xs.get(i), xs.get(i + 1), xs.get(i + 2)) }
+fn three(xs: List<u64>, i: ℕ) → Option<(ℕ × u64) × u64> { entry_of(xs.get(i), xs.get(i + 1), xs.get(i + 2)) }
 
 // The first `n` of these, as a list.
-fn List::first_of<A>(f: Nat → A, n: Nat) → List<A> {
+fn List::first_of<A>(f: ℕ → A, n: ℕ) → List<A> {
     match n {
-        Zero => Nil,
-        Succ(m) with (before) => before ++ [f(m)]
+        0 => [],
+        m + 1 with (before) => before ++ [f(m)]
     }
 }
 
-theorem List::len_first_of<A>(f: Nat → A, n: Nat): List::first_of(f, n).len() = n {
+theorem List::len_first_of<A>(f: ℕ → A, n: ℕ): List::first_of(f, n).len() = n {
     match n {
-        Zero => Refl(),
-        Succ(m) with (ih) => {
+        0 => Refl(),
+        m + 1 with (ih) => {
             have longer: (List::first_of(f, m) ++ [f(m)]).len() = List::first_of(f, m).len() + 1 := len_append(_, _);
             by omega
         }
     }
 }
 
-theorem List::nth_first_of<A>(f: Nat → A, n: Nat): ∀ i: Nat, i < n → List::first_of(f, n).get(i) = Some(f(i)) {
+theorem List::nth_first_of<A>(f: ℕ → A, n: ℕ): ∀ i < n, List::first_of(f, n).get(i) = Some(f(i)) {
     match n {
-        Zero => λ i no => false_elim(nat_succ_not_le_zero(_, no)),
-        Succ(m) with (ih) => λ i low => {
+        0 => λ i no => false_elim(nat_succ_not_le_zero(_, no)),
+        m + 1 with (ih) => λ i low => {
             have long: List::first_of(f, m).len() = m := List::len_first_of(f, m);
             rw(List::nth_append_last(List::first_of(f, m), f(m), i), long);
             if is: i = m {
@@ -66,7 +66,7 @@ struct Rows(n: u64) {
 theorem in_row(i, n: u64, fits: (3 * n).toNat() = 3 * n.toNat(), low: i < n): (3 * i).toNat() = 3 * i.toNat() ∧ (3 * i + 1).toNat() = 3 * i.toNat() + 1 ∧ (3 * i + 2).toNat() = 3 * i.toNat() + 2 { ⟨by omega, by omega, by omega⟩ }
 
 namespace Rows({ n: u64 }) {
-    fn slots(r: Rows(n)) → List<Option<Pair<Pair<Nat, u64>, u64>>> { List::first_of(λ i => three(r.words, 3 * i), n.toNat()) }
+    fn slots(r: Rows(n)) → List<Option<(ℕ × u64) × u64>> { List::first_of(λ i => three(r.words, 3 * i), n.toNat()) }
 
     // Word `j` of slot `i`.
     theorem row_in(r: Rows(n), i: u64, low: i < n): (3 * i).toNat() < r.words.len() ∧ (3 * i + 1).toNat() < r.words.len() ∧ (3 * i + 2).toNat() < r.words.len() {
@@ -102,9 +102,9 @@ namespace Rows({ n: u64 }) {
 }
 
 // # What a slot means after a change
-theorem slot_past<A>(xs: List<Option<A>>, i: Nat, past: xs.len() <= i): xs.slot(i) = None { by rw(nth_past_end(xs, i, past)) }
+theorem slot_past<A>(xs: List<Option<A>>, i: ℕ, past: xs.len() <= i): xs.slot(i) = None { by rw(nth_past_end(xs, i, past)) }
 
-theorem three_at({ xs: List<u64> }, i: Nat, { h, k, v: u64 }, first: xs.get(i) = Some(h), second: xs.get(i + 1) = Some(k), third: xs.get(i + 2) = Some(v)): three(xs, i) = entry(h, k, v) { by rw(first, second, third) }
+theorem three_at({ xs: List<u64> }, i: ℕ, { h, k, v: u64 }, first: xs.get(i) = Some(h), second: xs.get(i + 1) = Some(k), third: xs.get(i + 2) = Some(v)): three(xs, i) = entry(h, k, v) { by rw(first, second, third) }
 
 theorem nothing_there(k, v: Option<u64>): entry_of(Some(0), k, v) = None {
     match (k, v) {
@@ -114,19 +114,19 @@ theorem nothing_there(k, v: Option<u64>): entry_of(Some(0), k, v) = None {
     }
 }
 
-theorem empty_here({ xs: List<u64> }, i: Nat, first: xs.get(i) = Some(0)): three(xs, i) = None { cong(λ h => entry_of(h, xs.get(i + 1), xs.get(i + 2)), _, _, first).trans(nothing_there(_, _)) }
+theorem empty_here({ xs: List<u64> }, i: ℕ, first: xs.get(i) = Some(0)): three(xs, i) = None { cong(λ h => entry_of(h, xs.get(i + 1), xs.get(i + 2)), _, _, first).trans(nothing_there(_, _)) }
 
-theorem three_same(xs, ys: List<u64>, i: Nat, first: ys.get(i + 0) = xs.get(i + 0), second: ys.get(i + 1) = xs.get(i + 1), third: ys.get(i + 2) = xs.get(i + 2)): three(ys, i) = three(xs, i) {
-    have first: ys.get(i) = xs.get(i) := eq_subst_r(λ(j: Nat) => ys.get(j) = xs.get(j), (by omega: i + 0 = i), first);
+theorem three_same(xs, ys: List<u64>, i: ℕ, first: ys.get(i + 0) = xs.get(i + 0), second: ys.get(i + 1) = xs.get(i + 1), third: ys.get(i + 2) = xs.get(i + 2)): three(ys, i) = three(xs, i) {
+    have first: ys.get(i) = xs.get(i) := eq_subst_r(λ(j: ℕ) => ys.get(j) = xs.get(j), (by omega: i + 0 = i), first);
     by rw(first, second, third)
 }
 
-theorem other_row({ i, j, a, b: Nat }, other: ¬(j = i), first: a <= 2, second: b <= 2): ¬(3 * j + a = 3 * i + b) { λ is => other(by omega) }
+theorem other_row({ i, j, a, b: ℕ }, other: ¬(j = i), first: a <= 2, second: b <= 2): ¬(3 * j + a = 3 * i + b) { λ is => other(by omega) }
 
 namespace Rows({ n: u64 }) {
     theorem has_slots(r: Rows(n)): r.slots().len() = n.toNat() { List::len_first_of(_, _) }
 
-    theorem slot_is(r: Rows(n), j: Nat, low: j < n.toNat()): r.slots().slot(j) = three(r.words, 3 * j) {
+    theorem slot_is(r: Rows(n), j: ℕ, low: j < n.toNat()): r.slots().slot(j) = three(r.words, 3 * j) {
         rw(List::nth_first_of(λ i => three(r.words, 3 * i), n.toNat(), j, low));
         Refl()
     }
@@ -134,23 +134,23 @@ namespace Rows({ n: u64 }) {
     // The three words are what is in the slot, whatever the proofs that it is there.
     theorem slot_at(r: Rows(n), i: u64, a, b, c: i < n): r.slots().slot(i.toNat()) = entry(r.home(i, a), r.key(i, b), r.value(i, c)) {
         have ⟨first, second, third⟩ := in_row(i, n, r.fits, a);
-        r.slot_is(i.toNat(), a).trans(three_at(3 * i.toNat(), eq_subst_r(λ(j: Nat) => r.words.get(j) = Some(r.home(i, a)), first, at_nth(_, _, _)), eq_subst_r(λ(j: Nat) => r.words.get(j) = Some(r.key(i, b)), second, at_nth(_, _, _)), eq_subst_r(λ(j: Nat) => r.words.get(j) = Some(r.value(i, c)), third, at_nth(_, _, _))))
+        r.slot_is(i.toNat(), a).trans(three_at(3 * i.toNat(), eq_subst_r(λ(j: ℕ) => r.words.get(j) = Some(r.home(i, a)), first, at_nth(_, _, _)), eq_subst_r(λ(j: ℕ) => r.words.get(j) = Some(r.key(i, b)), second, at_nth(_, _, _)), eq_subst_r(λ(j: ℕ) => r.words.get(j) = Some(r.value(i, c)), third, at_nth(_, _, _))))
     }
 
     // If only the words of slot `i` changed, only that slot did.
-    theorem slots_after(r, after: Rows(n), i: Nat, low: i < n.toNat(), new: Option<Pair<Pair<Nat, u64>, u64>>, here: three(after.words, 3 * i) = new, others: ∀ j, a: Nat, ¬(j = i) → a <= 2 → after.words.get(3 * j + a) = r.words.get(3 * j + a)): after.slots() = r.slots().replace(i, new) {
+    theorem slots_after(r, after: Rows(n), i: ℕ, low: i < n.toNat(), new: Option<(ℕ × u64) × u64>, here: three(after.words, 3 * i) = new, others: ∀ j, a: ℕ, ¬(j = i) → a <= 2 → after.words.get(3 * j + a) = r.words.get(3 * j + a)): after.slots() = r.slots().replace(i, new) {
         have size: i < r.slots().len() := {
-            rw(r.has_slots());
+            rw(r.has_slots);
             low
         };
-        List::slots_ext(_, _, Eq::trans(after.has_slots(), List::size_replace(_, _, _, r.has_slots())), λ j => match lt_or_ge(j, n.toNat()) {
+        List::slots_ext(_, _, Eq::trans(after.has_slots, List::size_replace(_, _, _, r.has_slots)), λ j => match lt_or_ge(j, n.toNat()) {
             Inr(past) => {
                 have here: after.slots().len() <= j := {
-                    rw(after.has_slots());
+                    rw(after.has_slots);
                     past
                 };
                 have there: r.slots().replace(i, new).len() <= j := {
-                    rw(List::size_replace(r.slots(), i, new, r.has_slots()));
+                    rw(List::size_replace(r.slots(), i, new, r.has_slots));
                     past
                 };
                 Eq::trans(slot_past(after.slots(), j, here), slot_past(_, j, there))
@@ -167,25 +167,25 @@ namespace Rows({ n: u64 }) {
 }
 
 // Three words written, one after the other.
-fn written(xs: List<u64>, x, y, z: Nat, h, k, v: u64) → List<u64> { xs.replace(x, h).replace(y, k).replace(z, v) }
+fn written(xs: List<u64>, x, y, z: ℕ, h, k, v: u64) → List<u64> { xs.replace(x, h).replace(y, k).replace(z, v) }
 
-theorem three_written(xs: List<u64>, i, x, y, z: Nat, h, k, v: u64, a: x = 3 * i, b: y = 3 * i + 1, c: z = 3 * i + 2, low: z < xs.len()): three(written(xs, x, y, z, h, k, v), 3 * i) = entry(h, k, v) {
+theorem three_written(xs: List<u64>, i, x, y, z: ℕ, h, k, v: u64, a: x = 3 * i, b: y = 3 * i + 1, c: z = 3 * i + 2, low: z < xs.len()): three(written(xs, x, y, z, h, k, v), 3 * i) = entry(h, k, v) {
     have long: xs.replace(x, h).len() = xs.len() := length_replace(xs, x, h);
     have long2: xs.replace(x, h).replace(y, k).len() = xs.replace(x, h).len() := length_replace(xs.replace(x, h), y, k);
     three_at(
         3 * i,
-        unchanged(_, z, 3 * i, v, λ is => by omega).trans(unchanged(_, y, 3 * i, k, λ is => by omega).trans(eq_subst_l(λ(j: Nat) => xs.replace(x, h).get(j) = Some(h), a, nth_put_at_same(xs, x, h, by omega)))),
-        unchanged(_, z, 3 * i + 1, v, λ is => by omega).trans(eq_subst_l(λ(j: Nat) => xs.replace(x, h).replace(y, k).get(j) = Some(k), b, nth_put_at_same(_, y, k, by omega))),
-        eq_subst_l(λ(j: Nat) => written(xs, x, y, z, h, k, v).get(j) = Some(v), c, nth_put_at_same(_, z, v, by omega))
+        unchanged(_, z, 3 * i, v, λ is => by omega).trans(unchanged(_, y, 3 * i, k, λ is => by omega).trans(eq_subst_l(λ(j: ℕ) => xs.replace(x, h).get(j) = Some(h), a, nth_put_at_same(xs, x, h, by omega)))),
+        unchanged(_, z, 3 * i + 1, v, λ is => by omega).trans(eq_subst_l(λ(j: ℕ) => xs.replace(x, h).replace(y, k).get(j) = Some(k), b, nth_put_at_same(_, y, k, by omega))),
+        eq_subst_l(λ(j: ℕ) => written(xs, x, y, z, h, k, v).get(j) = Some(v), c, nth_put_at_same(_, z, v, by omega))
     )
 }
 
-theorem three_cleared(xs: List<u64>, i, x: Nat, a: x = 3 * i, low: x < xs.len()): three(xs.replace(x, 0), 3 * i) = None {
-    have first: xs.replace(x, 0).get(3 * i) = Some(0) := eq_subst_l(λ(j: Nat) => xs.replace(x, 0).get(j) = Some(0), a, nth_put_at_same(xs, x, 0, low));
+theorem three_cleared(xs: List<u64>, i, x: ℕ, a: x = 3 * i, low: x < xs.len()): three(xs.replace(x, 0), 3 * i) = None {
+    have first: xs.replace(x, 0).get(3 * i) = Some(0) := eq_subst_l(λ(j: ℕ) => xs.replace(x, 0).get(j) = Some(0), a, nth_put_at_same(xs, x, 0, low));
     empty_here(3 * i, first)
 }
 
-theorem others_written(xs: List<u64>, i, x, y, z: Nat, h, k, v: u64, a: x = 3 * i, b: y = 3 * i + 1, c: z = 3 * i + 2, j, d: Nat, other: ¬(j = i), small: d <= 2): written(xs, x, y, z, h, k, v).get(3 * j + d) = xs.get(3 * j + d) { unchanged(_, z, 3 * j + d, v, λ is => other(by omega)).trans(unchanged(_, y, 3 * j + d, k, λ is => other(by omega)).trans(unchanged(_, x, 3 * j + d, h, λ is => other(by omega)))) }
+theorem others_written(xs: List<u64>, i, x, y, z: ℕ, h, k, v: u64, a: x = 3 * i, b: y = 3 * i + 1, c: z = 3 * i + 2, j, d: ℕ, other: ¬(j = i), small: d <= 2): written(xs, x, y, z, h, k, v).get(3 * j + d) = xs.get(3 * j + d) { unchanged(_, z, 3 * j + d, v, λ is => other(by omega)).trans(unchanged(_, y, 3 * j + d, k, λ is => other(by omega)).trans(unchanged(_, x, 3 * j + d, h, λ is => other(by omega)))) }
 
 namespace Rows({ n: u64 }) {
     // Writing the three words of a slot puts the entry there.
@@ -206,9 +206,9 @@ namespace Rows({ n: u64 }) {
         have ⟨a, b, c⟩ := in_row(i, n, r.fits, low);
         have ⟨in_a, in_b, in_c⟩ := r.row_in(i, low);
         let new := r.words.replace((3 * i + 2).toNat(), v);
-        have home: new.get(3 * i.toNat()) = Some(r.home(i, low)) := eq_subst_r(λ(j: Nat) => new.get(j) = Some(r.home(i, low)), a, unchanged(r.words, (3 * i + 2).toNat(), (3 * i).toNat(), v, λ is => by omega).trans(at_nth(_, _, _)));
-        have key: new.get(3 * i.toNat() + 1) = Some(r.key(i, low)) := eq_subst_r(λ(j: Nat) => new.get(j) = Some(r.key(i, low)), b, unchanged(r.words, (3 * i + 2).toNat(), (3 * i + 1).toNat(), v, λ is => by omega).trans(at_nth(_, _, _)));
-        have value: new.get(3 * i.toNat() + 2) = Some(v) := eq_subst_r(λ(j: Nat) => new.get(j) = Some(v), c, nth_put_at_same(r.words, _, v, in_c));
+        have home: new.get(3 * i.toNat()) = Some(r.home(i, low)) := eq_subst_r(λ(j: ℕ) => new.get(j) = Some(r.home(i, low)), a, unchanged(r.words, (3 * i + 2).toNat(), (3 * i).toNat(), v, λ is => by omega).trans(at_nth(_, _, _)));
+        have key: new.get(3 * i.toNat() + 1) = Some(r.key(i, low)) := eq_subst_r(λ(j: ℕ) => new.get(j) = Some(r.key(i, low)), b, unchanged(r.words, (3 * i + 2).toNat(), (3 * i + 1).toNat(), v, λ is => by omega).trans(at_nth(_, _, _)));
+        have value: new.get(3 * i.toNat() + 2) = Some(v) := eq_subst_r(λ(j: ℕ) => new.get(j) = Some(v), c, nth_put_at_same(r.words, _, v, in_c));
         r.slots_after(Rows::put_value(r, i, v, low), i.toNat(), low, _, three_at(3 * i.toNat(), home, key, value), λ j d other small => unchanged(r.words, (3 * i + 2).toNat(), 3 * j + d, v, λ is => other(by omega)))
     }
 }

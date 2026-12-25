@@ -21,7 +21,6 @@ pub use heather_elab_v2_arena::Stop;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Severity {
     Error,
-    Warning,
     Hint,
 }
 
@@ -719,7 +718,7 @@ impl<'w> Walk<'w> {
         let checked = state.roots.iter().filter(|r| !r.failed).count();
         // The parameters of a `namespace` are read again for each declaration in it.
         let mut told = BTreeSet::new();
-        diagnostics.retain(|d| d.severity != Severity::Warning || told.insert((d.span.start, d.span.end)));
+        diagnostics.retain(|d| told.insert((d.span.start, d.span.end, d.message.clone())));
         Ok(Outcome { state, diagnostics, checked, stopped: self.stop.asked() })
     }
 
@@ -770,7 +769,7 @@ impl<'w> Walk<'w> {
         };
         let failed = !found.is_empty();
         let said = self.m.take_warnings().into_iter().filter(|_| !failed)
-            .map(|w| Diagnostic { span: w.span(), severity: Severity::Warning, message: w.message(self.text) });
+            .map(|w| Diagnostic { span: w.span(), severity: Severity::Error, message: w.message(self.text) });
         if self.stop.asked() { return Ok(None) }
         let slot_delta = self.m.len().saturating_sub(count);
         let (stmt_known, stmt_hash) = if info.is_theorem && slot_delta == 1 { statement(self.m, &batch) } else { (None, None) };

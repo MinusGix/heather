@@ -21,7 +21,7 @@ inductive AccessKind {
 }
 
 namespace AccessKind {
-    fn position(x: AccessKind) → Nat {
+    fn position(x: AccessKind) → ℕ {
         match x {
             read => 0,
             write => 1,
@@ -33,7 +33,7 @@ namespace AccessKind {
 }
 
 instance DecidableEq<AccessKind> {
-    beq := |a, b| beq(AccessKind::position(a), AccessKind::position(b))
+    beq := λ a b => beq(a.position(), b.position())
 }
 
 inductive Privilege {
@@ -94,7 +94,7 @@ inductive Lookup {
 }
 
 namespace Lookup {
-    fn linear_opt(x: Lookup) → Option<Pair<Bits(64), Access>> {
+    fn linear_opt(x: Lookup) → Option<Bits(64) × Access> {
         match x {
             linear(la, acc) => Some((la, acc)),
             physical(_, _) => None
@@ -161,7 +161,7 @@ inductive NestedFaultCause {
 }
 
 namespace NestedFaultCause {
-    fn position(x: NestedFaultCause) → Nat {
+    fn position(x: NestedFaultCause) → ℕ {
         match x {
             notPresent => 0,
             misconfigured => 1,
@@ -175,7 +175,7 @@ namespace NestedFaultCause {
 }
 
 instance DecidableEq<NestedFaultCause> {
-    beq := |a, b| beq(NestedFaultCause::position(a), NestedFaultCause::position(b))
+    beq := λ a b => beq(a.position(), b.position())
 }
 
 // A refusal by the second page table. SDM 3C 30.2.1, APM 2 15.25.6.
@@ -275,7 +275,7 @@ inductive NestedReach {
 }
 
 namespace NestedReach {
-    fn position(x: NestedReach) → Nat {
+    fn position(x: NestedReach) → ℕ {
         match x {
             nothing => 0,
             guestTables => 1,
@@ -285,7 +285,7 @@ namespace NestedReach {
 }
 
 instance DecidableEq<NestedReach> {
-    beq := |a, b| beq(NestedReach::position(a), NestedReach::position(b))
+    beq := λ a b => beq(a.position(), b.position())
 }
 
 // What to drop in address spaces chosen by ASID. `none` matches everything.

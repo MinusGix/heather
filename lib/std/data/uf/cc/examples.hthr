@@ -11,13 +11,13 @@ fn applied<R>(s: IncrementalCC<R>, f, a: ℕ) → IncrementalCC<R> {
 // The elements are `f`, `a`, `f(a)`, `f(f(a))` and so on, up to five times `f`.
 fn powers → IncrementalCC<ℕ> { applied(applied(applied(applied(applied(cc_new<ℕ>(2), 0, 1), 0, 2), 0, 3), 0, 4), 0, 5) }
 
-fn told → IncrementalCC<ℕ> { cc_union(cc_union(powers(), 4, 1, 3), 6, 1, 5) }
+fn told → IncrementalCC<ℕ> { cc_union(cc_union(powers, 4, 1, 3), 6, 1, 5) }
 
 fn equal(s: IncrementalCC<ℕ>, i, j: ℕ) → Bool { uf_connected(s.uf(), i, j) }
 
-theorem before_closing: equal(told(), 4, 1) = true ∧ equal(told(), 2, 1) = false { ⟨Refl(), Refl()⟩ }
+theorem before_closing: equal(told, 4, 1) ∧ equal(told, 2, 1) = false { ⟨Refl(), Refl()⟩ }
 
-theorem after_closing: equal(cc_close(told(), λ _ => 0), 2, 1) = true { Refl() }
+theorem after_closing: equal(cc_close(told, λ _ => 0), 2, 1) { Refl() }
 
 // With the first equality alone it doesn't follow.
-theorem not_from_one: equal(cc_close(cc_union(powers(), 4, 1, 3), λ _ => 0), 2, 1) = false { Refl() }
+theorem not_from_one: equal(cc_close(cc_union(powers, 4, 1, 3), λ _ => 0), 2, 1) = false { Refl() }

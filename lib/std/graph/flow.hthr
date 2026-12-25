@@ -16,16 +16,16 @@ import std::tactic::ground;
 // The join of `f(a)` for all `a` in a list.
 fn List::joined<A, L: JoinSemilattice + OrderBottom>(xs: List<A>, f: A → L) → L {
     match xs {
-        Nil => L.bottom,
-        Cons(a, _) with (rest) => L.join(f(a), rest),
+        [] => L.bottom,
+        [a, .._] with (rest) => L.join(f(a), rest),
     }
 }
 
 namespace List<A, L: JoinSemilattice + OrderBottom> {
     theorem le_joined(xs: List<A>, f: A → L, a: A): a ∈ xs → f(a) <= xs.joined(f) {
         match xs {
-            Nil => λ none => match none {},
-            Cons(b, t) with (ih) => λ m => match m {
+            [] => λ none => match none {},
+            [b, ..t] with (ih) => λ m => match m {
                 Inl(e) => {
                     rw(e);
                     L.le_join_left(_, _)
@@ -37,16 +37,16 @@ namespace List<A, L: JoinSemilattice + OrderBottom> {
 
     theorem joined_le(xs: List<A>, f: A → L, y: L): (∀ a ∈ xs, f(a) <= y) → xs.joined(f) <= y {
         match xs {
-            Nil => λ _ => L.bottom_le(y),
-            Cons(b, t) with (ih) => λ h => L.join_le(h(b, Inl(Refl())), ih(λ a m => h(a, Inr(m))))
+            [] => λ _ => L.bottom_le(y),
+            [b, ..t] with (ih) => λ h => L.join_le(h(b, Inl(Refl())), ih(λ a m => h(a, Inr(m))))
         }
     }
 }
 
 theorem List::has_joined<A, B: Compare>(xs: List<A>, f: A → FinSet<B>, b: B): b ∈ xs.joined(f) → (∃ a ∈ xs, b ∈ f(a)) {
     match xs {
-        Nil => λ none => impossible_ft(none),
-        Cons(a, t) with (ih) => λ m => if here: b ∈ f(a) { ⟨a, Inl(Refl()), here⟩ } else {
+        [] => λ none => impossible_ft(none),
+        [a, ..t] with (ih) => λ m => if here: b ∈ f(a) { ⟨a, Inl(Refl()), here⟩ } else {
             have rest: b ∈ t.joined(f) := by ground(FinSet::has_union(f(a), t.joined(f), b), m, here);
             let ⟨c, there, m⟩ := ih(rest);
             ⟨c, Inr(there), m⟩
@@ -103,7 +103,7 @@ namespace Table<V: Compare, L: OrderBottom + Decidable(<=)> {
     }
 
     inst fn le_test({ x, y: Table<V, L> }) → Decide<x <= y> {
-        Decide::of(match compare(x, y) {
+        Decide::of(match x.compare(y) {
             Inl(le) => Inl(le),
             Inr(some) => Inr(λ le => {
                 let ⟨a, no⟩ := some;
@@ -136,7 +136,7 @@ theorem Table::room_lt<V: Compare, L: PartialOrder + OrderBottom + Decidable(<=)
     more: ¬(y <= x)
 ): ∑ a ∈ s, room(y.at(a)) < ∑ a ∈ s, room(x.at(a))
 {
-    match Table::compare(y, x) {
+    match y.compare(x) {
         Inl(back) => match more(back) {},
         Inr(⟨a, no⟩) => {
             have here: a ∈ s := if here: a ∈ s { here } else {
@@ -275,15 +275,15 @@ namespace Flow<V: Compare, L: JoinSemilattice + OrderBottom + Decidable(<=) + Di
     // that, for all paths, although there can be infinitely many.
     fn along(flow: Flow<V, L>, a: V, via: List<V>) → L {
         match via generalizing (a) {
-            Nil => flow.pass(a, L.bottom),
-            Cons(b, _) with (rest) => flow.pass(a, rest(b)),
+            [] => flow.pass(a, L.bottom),
+            [b, .._] with (rest) => flow.pass(a, rest(b)),
         }
     }
 
     theorem along_le(flow: Flow<V, L>, { x: V → L }, h: flow.Solution(x), a, b: V, via: List<V>): a ∈ flow.graph.nodes → Path(flow.graph, a, via, b) → flow.along(a, via) <= x(a) {
         match via generalizing (a) {
-            Nil => λ here _ => L.le_trans(flow.mono(a, _, _, L.bottom_le(_)), h(a, here)),
-            Cons(c, t) with (ih) => λ here p => {
+            [] => λ here _ => L.le_trans(flow.mono(a, _, _, L.bottom_le(_)), h(a, here)),
+            [c, ..t] with (ih) => λ here p => {
                 have rest: flow.along(c, t) <= x(c) := ih(c, flow.graph.ends(p.left).right, p.right);
                 L.le_trans(flow.mono(a, _, _, L.le_trans(rest, flow.le_after(x, p.left))), h(a, here))
             }

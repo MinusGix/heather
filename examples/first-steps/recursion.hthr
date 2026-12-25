@@ -2,57 +2,76 @@
 import std::core;
 
 // Each arm of an `if` knows how the test came out, so `i - 1 < i` is found.
-fn tally(i, s: Nat) → Nat decreases i {
+fn tally(i, s: ℕ) → ℕ decreases i {
     if 0 < i { tally(i - 1, s + i) } else { s }
 }
-theorem tally_four: tally(4, 0) == 10 { Refl() }
+
+theorem tally_four: tally(4, 0) = 10 { Refl() }
 
 // `tally_eq` says that a call equals the body, also for unknown arguments.
-theorem tally_step(i, s: Nat, h: 0 < i): tally(i, s) == tally(i - 1, s + i) {
+theorem tally_step(i, s: ℕ, h: 0 < i): tally(i, s) = tally(i - 1, s + i) {
     chain(tally_eq(i, s), Condition::taken(h))
 }
-theorem tally_stop(i, s: Nat, h: ¬(0 < i)): tally(i, s) == s {
+
+theorem tally_stop(i, s: ℕ, h: ¬(0 < i)): tally(i, s) = s {
     chain(tally_eq(i, s), Condition::skipped(h))
 }
 
 // The measure can be about a type parameter's data.
-fn count<A>(xs: List<A>) → Nat { match xs { [] => 0, [_, ..rest] with (n) => n + 1 } }
-fn in_pairs<A>(xs: List<A>) → List<Pair<A, A>> decreases count(xs) {
-    match xs { [a, b, ..rest] => [(a, b), ..in_pairs(rest)], _ => [] }
+fn count<A>(xs: List<A>) → ℕ {
+    match xs {
+        [] => 0,
+        [_, ..rest] with (n) => n + 1
+    }
 }
+
+fn in_pairs<A>(xs: List<A>) → List<A × A> decreases count(xs) {
+    match xs {
+        [a, b, ..rest] => [(a, b), ..in_pairs(rest)],
+        _ => []
+    }
+}
+
 theorem in_pairs_two<A>(a, b: A, rest: List<A>):
-    in_pairs([a, b, ..rest]) == [(a, b), ..in_pairs(rest)] {
+    in_pairs([a, b, ..rest]) = [(a, b), ..in_pairs(rest)]
+{
     in_pairs_eq([a, b, ..rest])
 }
+
 // A call can be at another type.
-fn doubled<A>(n: Nat, a: A) → Nat decreases n {
+fn doubled<A>(n: ℕ, a: A) → ℕ decreases n {
     if n == 0 { 0 } else { doubled(n - 1, (a, a)) + 1 }
 }
 
 // Tests that count up, or are joined, negated or nested.
-fn up(i, n: Nat, go: Bool) → Nat decreases sub(n, i) {
-    if go && !(n <= i) { up(i + 1, n, go) + 1 } else if n == 3 { 0 } else { i }
+fn up(i, n: ℕ, go: Bool) → ℕ decreases sub(n, i) {
+    if go && ! (n <= i) { up(i + 1, n, go) + 1 } else if n == 3 { 0 } else { i }
 }
-fn down(i: Nat, b: Bool) → Nat decreases i {
-    if b { if i != 0 { down(i - 1, !b) } else { 3 } } else if i >= 2 || i == 1 { down(i - 1, true) } else { 4 }
+
+fn down(i: ℕ, b: Bool) → ℕ decreases i {
+    if b { if i != 0 { down(i - 1, ! b) } else { 3 } } else if i >= 2 || i == 1 { down(i - 1, true) } else { 4 }
 }
-fn halves(n: Nat) → Nat decreases n {
-    let rest = if n >= 2 { halves(n - 2) } else { n };
+
+fn halves(n: ℕ) → ℕ decreases n {
+    let rest := if n >= 2 { halves(n - 2) } else { n };
     rest + 1
 }
-theorem halves_five: halves(5) == 4 { Refl() }
+
+theorem halves_five: halves(5) = 4 { Refl() }
 
 // A test on a proposition, and a call that is smaller by what another gave.
-fn within<P>(n: Nat, inst d: Decide<P>) → Nat decreases n {
+fn within<P>(n: ℕ, inst d: Decide<P>) → ℕ decreases n {
     if P { if n == 0 { 0 } else { within::<P>(n - 1) } } else { n }
 }
-fn nest(n: Nat) → Nat decreases n {
+
+fn nest(n: ℕ) → ℕ decreases n {
     if n == 0 { 0 } else {
-        let inner = nest(n - 1);
+        let inner := nest(n - 1);
         if inner < n { nest(inner) } else { inner }
     }
 }
-theorem nest_five: nest(5) == 0 { Refl() }
+
+theorem nest_five: nest(5) = 0 { Refl() }
 
 // `omega` takes a hypothesis with cases one case at a time.
-theorem either(i: Nat, h: Or(And(1 < i, i < 3), 5 < i)): 0 < i { by omega }
+theorem either(i: ℕ, h: Or(And(1 < i, i < 3), 5 < i)): 0 < i { by omega }

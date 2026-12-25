@@ -15,13 +15,13 @@ import k0_5_elf;
 namespace Arena {
     // Keys use the arena tags for Nat, Zero, Succ and App.
     struct Key {
-        tag: Nat,
-        left: Nat,
-        right: Nat
+        tag: ℕ,
+        left: ℕ,
+        right: ℕ
     }
 
     struct Result {
-        index: Nat,
+        index: ℕ,
         nodes: List<Key>
     }
 
@@ -37,27 +37,27 @@ namespace Arena {
 
     fn intern(xs: List<Key>, k: Key) → Result {
         match xs {
-            Nil => Result::mk(0, [k]),
-            Cons(x, rest) with (ih) => match same(x, k) {
-                True => Result::mk(0, Cons(x, rest)),
-                False => Result::mk(Succ(ih.index), Cons(x, ih.nodes)),
+            [] => Result::mk(0, [k]),
+            [x, ..rest] with (ih) => match same(x, k) {
+                True => Result::mk(0, [x, ..rest]),
+                False => Result::mk(Succ(ih.index), [x, ..ih.nodes]),
             },
         }
     }
 
-    fn size(xs: List<Key>) → Nat {
+    fn size(xs: List<Key>) → ℕ {
         match xs {
-            Nil => 0,
-            Cons(x, rest) with (ih) => Succ(ih)
+            [] => 0,
+            [x, ..rest] with (ih) => Succ(ih)
         }
     }
 
     fn reuse → Bool {
-        let z = intern(Nil, Key::mk(7, 0, 0));
-        let s = intern(z.nodes, Key::mk(12, z.index, 0));
-        let p = intern(s.nodes, Key::mk(15, s.index, z.index));
-        let q = intern(p.nodes, Key::mk(15, z.index, s.index));
-        let r = intern(q.nodes, Key::mk(15, s.index, z.index));
+        let z := intern([], Key::mk(7, 0, 0));
+        let s := intern(z.nodes, Key::mk(12, z.index, 0));
+        let p := intern(s.nodes, Key::mk(15, s.index, z.index));
+        let q := intern(p.nodes, Key::mk(15, z.index, s.index));
+        let r := intern(q.nodes, Key::mk(15, s.index, z.index));
         match k0_nat_eqb(size(r.nodes), 4) {
             True => k0_nat_eqb(r.index, 2),
             False => False,
@@ -100,7 +100,7 @@ namespace Check {
         }
     }
 
-    fn accepts(e: K0Expr) → Bool { if let Some(t) = infer(e, Nil) { if let K0Nat = t { True } else { False } } else { False } }
+    fn accepts(e: K0Expr) → Bool { if let Some(t) = infer(e, []) { if let K0Nat = t { True } else { False } } else { False } }
 }
 
 fn benchDag → Bool { Arena::reuse }
@@ -114,7 +114,7 @@ fn benchScope → Bool { k0_nat_eqb(k0_loose_bvars(K0Lam(K0Nat, K0ElimNat(K0Nat,
 fn benchOpen → Bool { k0_nat_eqb(k0_loose_bvars(K0Lam(K0Nat, K0Var(1))), 0) }
 
 fn benchSubst → Bool {
-    let e = K0Lam(K0Nat, K0App(K0Var(1), K0Var(0)));
+    let e := K0Lam(K0Nat, K0App(K0Var(1), K0Var(0)));
     if let K0Lam(dom, b) = k0_subst(e, K0Var(2)) { if let K0App(f, x) = b { k0_nat_eqb(k0_loose_bvars(f), 4) } else { False } } else { False }
 }
 
@@ -127,36 +127,36 @@ class CheckedDecode<C> extends Decode<C> as decoder {
     valid: C → Sort,
 }
 
-fn decodeId → CheckedDecode<Nat> { @CheckedDecode::mk(Nat, Decode::mk(k0_decode_arena_node(3, idNodes)), |root: Nat| root < 3) }
+fn decodeId → CheckedDecode<ℕ> { @CheckedDecode::mk(ℕ, Decode::mk(k0_decode_arena_node(3, idNodes)), λ(root: ℕ) => root < 3) }
 
 fn readChecked<C>(d: CheckedDecode<C>, root: C, h: d.valid(root)) → Option<K0Expr> { d.read(root) }
 
 fn benchDecode → Bool {
-    let bound: 2 < 3 = sameLe(3);
+    let bound: 2 < 3 := sameLe(3);
     if let Some(f) = readChecked(decodeId, 2, bound) { Check::accepts(K0App(f, K0Zero)) } else { False }
 }
 
 fn benchCycle → Bool {
-    let cyclic = [K0ArenaNode::mk(12, 0, 0, 0, 0, 0)];
+    let cyclic := [K0ArenaNode::mk(12, 0, 0, 0, 0, 0)];
     if let Some(e) = k0_decode_arena_node(4, cyclic, 0) { True } else { False }
 }
 
 fn benchBatch → Bool {
-    let args = [K0Var(2), K0Zero];
-    let body = K0App(K0Var(0), K0Var(1));
+    let args := [K0Var(2), K0Zero];
+    let body := K0App(K0Var(0), K0Var(1));
     if let K0App(x, y) = k0_subst_many(body, args, 0) { if let K0Zero = y { k0_nat_eqb(k0_loose_bvars(x), 3) } else { False } } else { False }
 }
 
-theorem decodedIdentity: k0_decode_arena_node(3, idNodes, 2) == Some(K0Lam(K0Nat, K0Var(0))) { k0_spec_arena_decode_id_nat }
+theorem decodedIdentity: k0_decode_arena_node(3, idNodes, 2) = Some(K0Lam(K0Nat, K0Var(0))) { k0_spec_arena_decode_id_nat }
 
 fn benchWeaken → Bool {
-    let ctx = [K0Var(0), K0Nat];
-    let dst = k0_insert(K0Unit(0), 1, ctx);
+    let ctx := [K0Var(0), K0Nat];
+    let dst := k0_insert(K0Unit(0), 1, ctx);
     if let Some(t) = k0_ctx_lookup(dst, k0_shift_index(1, 0)) { if let K0Var(i) = t { k0_nat_eqb(i, 2) } else { False } } else { False }
 }
 
 fn benchInversion → Bool {
-    let t = k0_subst(K0Var(0), K0Pi(K0Nat, K0Nat));
+    let t := k0_subst(K0Var(0), K0Pi(K0Nat, K0Nat));
     needsSortTag(t)
 }
 
@@ -168,13 +168,13 @@ fn benchAcyclic → Bool { dag_nodes_acyclic(0, True, [DagNode::mk(0, 7, 7), Dag
 
 fn benchBackEdge → Bool { dag_nodes_acyclic(0, True, [DagNode::mk(0, 0, 0), DagNode::mk(2, 0, 1)]) }
 
-fn inferNode(i: Nat) → Option<Nat> {
+fn inferNode(i: ℕ) → Option<ℕ> {
     let e <- k0_decode_arena_node(3, idNodes, i);
-    let t <- Check::infer(K0App(e, K0Zero), Nil);
+    let t <- Check::infer(K0App(e, K0Zero), []);
     if let K0Nat = t { Some(6) } else { None }
 }
 
-fn checkNode(expected: Nat) → Bool {
+fn checkNode(expected: ℕ) → Bool {
     if let Some(s) = checkResult(CheckCalls::mk(inferNode, k0_nat_eqb), 2, expected) {
         match k0_nat_eqb(s.error, 0) {
             False => False,

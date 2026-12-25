@@ -47,8 +47,8 @@ theorem backwards_or_out_of_memory<R: Read>(linux: Thing, from: R, out: Output, 
     have says: Says(new, out, backwards(from, out), (backwards_on(from, new, out)).fst, (backwards_on(from, new, out)).snd.snd.snd) := backwards_right(Growing::begins(linux), from, out);
     have begins := out_begins(from, out);
     rw(main_on, main_of);
-    match backwards_on(from, Growing::new(linux), out) generalizing (says) {
-        (Ok(enough), (_, (_, printed))) => match enough generalizing (says) {
+    match backwards_on(from, Growing::new(linux), out) {
+        (Ok(enough), (_, (_, printed))) => match enough {
             true => {
                 rw(says);
                 Inl(Refl())
@@ -58,7 +58,7 @@ theorem backwards_or_out_of_memory<R: Read>(linux: Thing, from: R, out: Output, 
                 have ⟨_, short⟩ := more;
                 have ⟨log, n, h, _, became, none⟩ := short;
                 rw(fine, same);
-                Inr(⟨out, ⟨errors, ⟨begins, ⟨Nil, (append_nil(_)).symm⟩, Refl(), ⟨n, ⟨log, h, became, none⟩⟩⟩⟩⟩)
+                Inr(⟨out, ⟨errors, ⟨begins, ⟨[], (append_nil(_)).symm⟩, Refl(), ⟨n, ⟨log, h, became, none⟩⟩⟩⟩⟩)
             }
         },
         (Err(_), _) => {

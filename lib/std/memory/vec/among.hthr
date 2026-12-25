@@ -22,10 +22,10 @@ import std::memory::heap::contract::{ Ask };
 import self::at;
 import self::right::{ InBlock, Behind, put_behind, next_len, len_one_more, InBlock::stays };
 
-fn InRoom(bs: Contents, b, room: Nat, xs: List<u64>) → Type {
+fn InRoom(bs: Contents, b, room: ℕ, xs: List<u64>) → Type {
     match room {
-        Zero => xs = Nil,
-        Succ(_) => InBlock(bs, b, room, xs)
+        0 => xs = [],
+        _ + 1 => InBlock(bs, b, room, xs)
     }
 }
 
@@ -35,34 +35,34 @@ struct In(bs: Contents, v: VecAt, xs: List<u64>) {
 }
 
 // `b` is the block of `v`. A list without room has none.
-fn VecAt::Owns(v: VecAt, b: Nat) → Sort { ¬(v.room.toNat() = 0) ∧ b = v.start.toNat() }
+fn VecAt::Owns(v: VecAt, b: ℕ) → Sort { ¬(v.room.toNat() = 0) ∧ b = v.start.toNat() }
 
-theorem In::new(bs: Contents): In(bs, VecAt::none, Nil) { In::mk(Refl(), Refl()) }
+theorem In::new(bs: Contents): In(bs, VecAt::none, []) { In::mk(Refl(), Refl()) }
 
-theorem InRoom::block({ bs: Contents }, { b, room: Nat }, { xs: List<u64> }, l: InRoom(bs, b, room, xs), some: ¬(room = 0)): InBlock(bs, b, room, xs) {
-    match room generalizing (l, some) {
-        Zero => false_elim(some(Refl())),
-        Succ(_) => l
+theorem InRoom::block({ bs: Contents }, { b, room: ℕ }, { xs: List<u64> }, l: InRoom(bs, b, room, xs), some: ¬(room = 0)): InBlock(bs, b, room, xs) {
+    match room {
+        0 => false_elim(some(Refl())),
+        _ + 1 => l
     }
 }
 
-theorem InRoom::of({ bs: Contents }, { b, room: Nat }, { xs: List<u64> }, l: InBlock(bs, b, room, xs)): InRoom(bs, b, room, xs) {
-    match room generalizing (l) {
-        Zero => {
+theorem InRoom::of({ bs: Contents }, { b, room: ℕ }, { xs: List<u64> }, l: InBlock(bs, b, room, xs)): InRoom(bs, b, room, xs) {
+    match room {
+        0 => {
             have fits := l.fits;
             nothing_fits(_, by omega)
         },
-        Succ(_) => l
+        _ + 1 => l
     }
 }
 
 // The list lies there as long as its own block is as it was.
-theorem In::stays({ bs, cs: Contents }, { v: VecAt }, { xs: List<u64> }, l: In(bs, v, xs), same: ∀ b: Nat, v.Owns(b) → cs(b) = bs(b)): In(cs, v, xs) {
+theorem In::stays({ bs, cs: Contents }, { v: VecAt }, { xs: List<u64> }, l: In(bs, v, xs), same: ∀ b: ℕ, v.Owns(b) → cs(b) = bs(b)): In(cs, v, xs) {
     In::mk(l.size, {
         have items := l.items;
-        match is: v.room.toNat() generalizing (items) {
-            Zero => items,
-            Succ(_) => InBlock::stays(items, same(_, ⟨λ none => by omega, Refl()⟩))
+        match is: v.room.toNat() {
+            0 => items,
+            _ + 1 => InBlock::stays(items, same(_, ⟨λ none => by omega, Refl()⟩))
         }
     })
 }
@@ -75,13 +75,13 @@ struct Pushed<M: Remembers>(s: M, bs: Contents, v, after: VecAt, xs: List<u64>, 
     lies: In(cs, after, xs ++ [x]),
     // Its block was its own before, or nobody's.
     own: v.Owns(after.start.toNat()) ∨ bs(after.start.toNat()) = None,
-    others: ∀ b: Nat, ¬(v.Owns(b)) → ¬(b = after.start.toNat()) → cs(b) = bs(b)
+    others: ∀ b: ℕ, ¬(v.Owns(b)) → ¬(b = after.start.toNat()) → cs(b) = bs(b)
 }
 
 struct Not_pushed<M: Remembers>(s: M, log: List<Ask>, bs: Contents, v, after: VecAt, h: M) {
     now: M.Now(s, log, h, bs),
     same: after = v,
-    why: M.Short(s, Cons(Ask::took((v.next_room).toNat()), log))
+    why: M.Short(s, [Ask::took((v.next_room()).toNat()), ..log])
 }
 
 fn PushAmong<M: Remembers>(s: M, log: List<Ask>, bs: Contents, v: VecAt, xs: List<u64>, x: u64, ok: Bool, after: VecAt, h: M) → Type {
@@ -100,7 +100,7 @@ theorem Now::in_place<M: Remembers>({ s, h: M }, { log: List<Ask> }, { bs: Conte
 }
 
 // It takes a larger block, and the items go there.
-theorem Now::moved<M: Remembers>({ s, h1: M }, { log: List<Ask> }, { bs: Contents }, v: VecAt, xs: List<u64>, l: In(bs, v, xs), b, x, n: u64, f: NewBlock(M.Now(s, Cons(Ask::took(n.toNat()), log), h1), bs, n.toNat(), b.toNat()), more: v.len < n): Pushed(s, bs, v, (VecAt::move_to(v, h1, b, x, n)).fst, xs, x, (VecAt::move_to(v, h1, b, x, n)).snd) {
+theorem Now::moved<M: Remembers>({ s, h1: M }, { log: List<Ask> }, { bs: Contents }, v: VecAt, xs: List<u64>, l: In(bs, v, xs), b, x, n: u64, f: NewBlock(M.Now(s, [Ask::took(n.toNat()), ..log], h1), bs, n.toNat(), b.toNat()), more: v.len < n): Pushed(s, bs, v, (VecAt::move_to(v, h1, b, x, n)).fst, xs, x, (VecAt::move_to(v, h1, b, x, n)).snd) {
     rw(VecAt::move_to);
     let ds := bs.with (b.toNat(), Some(f.found));
     if some: v.room != 0 {
@@ -133,7 +133,7 @@ theorem Now::moved<M: Remembers>({ s, h1: M }, { log: List<Ask> }, { bs: Content
         have room: v.room.toNat() = 0 := cong(λ(x: u64) => x.toNat(), _, _, none);
         have items := l.items;
         rw(room) in items;
-        have empty: xs = Nil := items;
+        have empty: xs = [] := items;
         have size := l.size;
         have no_items: v.len.toNat() = 0 := size.trans(cong(λ(xs: List<u64>) => xs.len(), _, _, empty));
         rw(copy_none(h1, v.start, b, v.len, no_items));
@@ -149,9 +149,9 @@ theorem Now::moved<M: Remembers>({ s, h1: M }, { log: List<Ask> }, { bs: Content
     }
 }
 
-fn Now::Result<M: Remembers>(s: M, log: List<Ask>, bs: Contents, v: VecAt, xs: List<u64>, x: u64, r: Pair<Bool, Pair<VecAt, M>>) → Type { PushAmong(s, log, bs, v, xs, x, r.fst, r.snd.fst, r.snd.snd) }
+fn Now::Result<M: Remembers>(s: M, log: List<Ask>, bs: Contents, v: VecAt, xs: List<u64>, x: u64, r: Bool × VecAt × M) → Type { PushAmong(s, log, bs, v, xs, x, r.fst, r.snd.fst, r.snd.snd) }
 
-theorem VecAt::more_room(v: VecAt, small: v.room.toNat() + v.room.toNat() < pow(2, 64)): v.room < v.next_room {
+theorem VecAt::more_room(v: VecAt, small: v.room.toNat() + v.room.toNat() < pow(2, 64)): v.room < v.next_room() {
     rw(VecAt::next_room);
     if none: v.room = 0 {
         have zero: v.room.toNat() = 0 := cong(λ(x: u64) => x.toNat(), _, _, none);
@@ -168,7 +168,7 @@ theorem In::small<M: Remembers>({ s, h: M }, { log: List<Ask> }, { bs: Contents 
         by omega
     } else {
         let old := l.items.block(λ is => none(BitVec::toNat_inj(_, _, is)));
-        eq_subst_l(λ(n: Nat) => n + n < pow(2, 64), old.long, M.bound(s, _, h, bs, now, _, _, old.here))
+        eq_subst_l(λ(n: ℕ) => n + n < pow(2, 64), old.long, M.bound(s, _, h, bs, now, _, _, old.here))
     }
 }
 
@@ -177,7 +177,7 @@ theorem In::fits({ bs: Contents }, { v: VecAt }, { xs: List<u64> }, l: In(bs, v,
     if none: v.room.toNat() = 0 {
         have items := l.items;
         rw(none) in items;
-        have empty: xs = Nil := items;
+        have empty: xs = [] := items;
         have zero: xs.len() = 0 := cong(λ(xs: List<u64>) => xs.len(), _, _, empty);
         by omega
     } else {
@@ -192,11 +192,11 @@ theorem Now::push<M: Remembers>({ s, h: M }, { log: List<Ask> }, { bs: Contents 
     if low: v.len < v.room { Now::in_place(now, v, xs, l, x, low) } else {
         rw(VecAt::grow);
         have larger := v.more_room(In::small(now, l));
-        have fits := l.fits();
-        have t := M.taken(s, log, h, bs, now, v.next_room);
-        match (M.take(h, v.next_room)).fst generalizing (t) {
+        have fits := l.fits;
+        have t := M.taken(s, log, h, bs, now, v.next_room());
+        match (M.take(h, v.next_room())).fst {
             None => Not_pushed::mk(t.now, Refl(), t.why),
-            Some(b) => Now::moved(v, xs, l, b, x, v.next_room, t, by omega)
+            Some(b) => Now::moved(v, xs, l, b, x, v.next_room(), t, by omega)
         }
     }
 }
@@ -212,8 +212,8 @@ struct Given_back<M: Remembers>(s: M, bs: Contents, v: VecAt, h: M) {
     log: List<Ask>,
     cs: Contents,
     now: M.Now(s, log, h, cs),
-    gone: ∀ b: Nat, v.Owns(b) → cs(b) = None,
-    others: ∀ b: Nat, ¬(v.Owns(b)) → cs(b) = bs(b)
+    gone: ∀ b: ℕ, v.Owns(b) → cs(b) = None,
+    others: ∀ b: ℕ, ¬(v.Owns(b)) → cs(b) = bs(b)
 }
 
 theorem Now::give_back<M: Remembers>({ s, h: M }, { log: List<Ask> }, { bs: Contents }, now: M.Now(s, log, h, bs), v: VecAt, xs: List<u64>, l: In(bs, v, xs)): Given_back(s, bs, v, VecAt::give_back(v, h)) {
@@ -221,7 +221,7 @@ theorem Now::give_back<M: Remembers>({ s, h: M }, { log: List<Ask> }, { bs: Cont
     if some: v.room != 0 {
         have room: ¬(v.room.toNat() = 0) := λ none => some(BitVec::toNat_inj(_, _, none));
         let old := l.items.block(room);
-        Given_back::mk(_, bs.with (v.start.toNat(), None), M.given(s, _, _, _, now, v.start, v.room, old.ws, old.here, old.long), λ b mine => eq_subst_r(λ(b: Nat) => (bs.with (v.start.toNat(), None))(b) = None, mine.right, bs.here(v.start.toNat(), None)), λ b not => bs.other(v.start.toNat(), _, λ is => not(⟨room, is⟩)))
+        Given_back::mk(_, bs.with (v.start.toNat(), None), M.given(s, _, _, _, now, v.start, v.room, old.ws, old.here, old.long), λ b mine => eq_subst_r(λ(b: ℕ) => (bs.with (v.start.toNat(), None))(b) = None, mine.right, bs.here(v.start.toNat(), None)), λ b not => bs.other(v.start.toNat(), _, λ is => not(⟨room, is⟩)))
     } else {
         Given_back::mk(log, bs, now, λ b mine => false_elim(some(λ none => mine.left(cong(λ(x: u64) => x.toNat(), _, _, none)))), λ _ _ => Refl())
     }
@@ -229,7 +229,7 @@ theorem Now::give_back<M: Remembers>({ s, h: M }, { log: List<Ask> }, { bs: Cont
 
 // # Reading
 theorem Now::at<M: Remembers>({ s, h: M }, { log: List<Ask> }, { bs: Contents }, now: M.Now(s, log, h, bs), v: VecAt, xs: List<u64>, l: In(bs, v, xs), i: u64, low: i.toNat() < xs.len()): xs.get(i.toNat()) = Some(v.at(h, i)) {
-    have fits := l.fits();
+    have fits := l.fits;
     have size := l.size;
     let b := l.items.block(λ none => by omega);
     have long := b.long;
@@ -239,7 +239,7 @@ theorem Now::at<M: Remembers>({ s, h: M }, { log: List<Ask> }, { bs: Contents },
 
 // # Another list
 // No block belongs to both.
-fn VecAt::Apart(v, w: VecAt) → Sort { ∀ b: Nat, w.Owns(b) → ¬(v.Owns(b)) }
+fn VecAt::Apart(v, w: VecAt) → Sort { ∀ b: ℕ, w.Owns(b) → ¬(v.Owns(b)) }
 
 struct Still<M: Remembers>(cs: Contents, after, w: VecAt, ys: List<u64>) {
     lies: In(cs, w, ys),
@@ -247,8 +247,8 @@ struct Still<M: Remembers>(cs: Contents, after, w: VecAt, ys: List<u64>) {
 }
 
 theorem Pushed::other<M: Remembers>({ s, h: M }, { bs: Contents }, { v, after: VecAt }, { xs: List<u64> }, { x: u64 }, p: Pushed(s, bs, v, after, xs, x, h), w: VecAt, ys: List<u64>, l: In(bs, w, ys), apart: v.Apart(w)): Still<M>(p.cs, after, w, ys) {
-    have not_new: ∀ b: Nat, w.Owns(b) → ¬(b = after.start.toNat()) := λ b mine is => match p.own {
-        Inl(his) => apart(b, mine, eq_subst_r(λ(b: Nat) => v.Owns(b), is, his)),
+    have not_new: ∀ b: ℕ, w.Owns(b) → ¬(b = after.start.toNat()) := λ b mine is => match p.own {
+        Inl(his) => apart(b, mine, eq_subst_r(λ(b: ℕ) => v.Owns(b), is, his)),
         Inr(free) => none_or_some(free.symm.trans(cong(bs, _, _, is.symm.trans(mine.right)).trans((l.items.block(mine.left)).here)))
     };
     Still::mk(l.stays(λ b mine => p.others(b, apart(b, mine), not_new(b, mine))), λ b mine his => not_new(b, mine, his.right))

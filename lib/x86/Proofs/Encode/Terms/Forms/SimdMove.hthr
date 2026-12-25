@@ -39,9 +39,9 @@ import x86::Proofs::Encode::Tactic::{ Decodes };
 namespace SimdMove {
     theorem decodes_mmxMove_maskmovq(seg: Seg, addressSize: Size16Up, src, mask: MReg): Decodes(Instr::mmxMove(MmxMove::maskmovq(seg, addressSize, src, mask))) { Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::dataSeg, Puts::bind(_, Puts::addressSize, Puts::bind(_, Puts::mmxReg, Puts::bind(_, Puts::mmxRm, Tactic::end, Refl()), Refl()), Refl()), Refl()), Refl(), Refl(), Refl()) }
 
-    theorem decodes_mmxMove_movFromInt(size: Size32Up, dst: MReg, src: GprMem): Decodes(Instr::mmxMove(MmxMove::movFromInt(size, dst, src))) { Tactic::joined(Tactic::when(size, Size32Up::b64, |e| by ground(e, then = Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::mmxReg, Puts::bind(_, Puts::gprMem, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()))), Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::opSize32or64, Puts::bind(_, Puts::mmxReg, Puts::bind(_, Puts::gprMem, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl())) }
+    theorem decodes_mmxMove_movFromInt(size: Size32Up, dst: MReg, src: GprMem): Decodes(Instr::mmxMove(MmxMove::movFromInt(size, dst, src))) { Tactic::joined(Tactic::when(size, Size32Up::b64, λ e => by ground(e, then = Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::mmxReg, Puts::bind(_, Puts::gprMem, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()))), Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::opSize32or64, Puts::bind(_, Puts::mmxReg, Puts::bind(_, Puts::gprMem, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl())) }
 
-    theorem decodes_mmxMove_movToInt(size: Size32Up, dst: GprMem, src: MReg): Decodes(Instr::mmxMove(MmxMove::movToInt(size, dst, src))) { Tactic::joined(Tactic::when(size, Size32Up::b64, |e| by ground(e, then = Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::gprMem, Puts::bind(_, Puts::mmxReg, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()))), Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::opSize32or64, Puts::bind(_, Puts::gprMem, Puts::bind(_, Puts::mmxReg, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl())) }
+    theorem decodes_mmxMove_movToInt(size: Size32Up, dst: GprMem, src: MReg): Decodes(Instr::mmxMove(MmxMove::movToInt(size, dst, src))) { Tactic::joined(Tactic::when(size, Size32Up::b64, λ e => by ground(e, then = Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::gprMem, Puts::bind(_, Puts::mmxReg, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()))), Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::opSize32or64, Puts::bind(_, Puts::gprMem, Puts::bind(_, Puts::mmxReg, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl())) }
 
     theorem decodes_mmxMove_movdq2q(dst: MReg, src: VReg): Decodes(Instr::mmxMove(MmxMove::movdq2q(dst, src))) { Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::mmxReg, Puts::bind(_, Puts::vecRm, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()) }
 
@@ -59,8 +59,8 @@ namespace SimdMove {
 
     theorem decodes_simdMove_duplicateHalf(half: Half, operands: Unary<VecMem>): Decodes(Instr::simdMove(SimdMove::duplicateHalf(half, operands))) {
         match half {
-            low => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unary(_, |_| Puts::vecMem, Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
-            high => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unary(_, |_| Puts::vecMem, Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl())
+            low => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unary(_, λ _ => Puts::vecMem, Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
+            high => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unary(_, λ _ => Puts::vecMem, Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl())
         }
     }
 
@@ -70,7 +70,7 @@ namespace SimdMove {
 
     theorem decodes_simdMove_extrqImm(dst: VReg, length, index: Bits(6)): Decodes(Instr::simdMove(SimdMove::extrqImm(dst, length, index))) { Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::vecRm, Puts::bind(_, Puts::imm6, Puts::bind(_, Puts::imm6, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()) }
 
-    theorem decodes_simdMove_insertps(operands: Merged<Unit, VecMem>, srcIndex, dstIndex: Bits(2), zeroed: Bits(4)): Decodes(Instr::simdMove(SimdMove::insertps(operands, srcIndex, dstIndex, zeroed))) { Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::mergeInto(_, |_| Puts::vecMem), Puts::Row_insertps, Refl()), Refl(), Refl(), Refl()) }
+    theorem decodes_simdMove_insertps(operands: Merged<Unit, VecMem>, srcIndex, dstIndex: Bits(2), zeroed: Bits(4)): Decodes(Instr::simdMove(SimdMove::insertps(operands, srcIndex, dstIndex, zeroed))) { Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::mergeInto(_, λ _ => Puts::vecMem), Puts::Row_insertps, Refl()), Refl(), Refl(), Refl()) }
 
     theorem decodes_simdMove_insertq(dst, src: VReg): Decodes(Instr::simdMove(SimdMove::insertq(dst, src))) { Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::vecReg, Puts::bind(_, Puts::vecRm, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()) }
 
@@ -82,16 +82,16 @@ namespace SimdMove {
 
     theorem decodes_simdMove_mov(alignment: Alignment, lane: Lane, form: VecForm<Masking>, dst: VReg, src: VecMem): Decodes(Instr::simdMove(SimdMove::mov(alignment, lane, form, dst, src))) {
         match (alignment, lane, src) {
-            (unaligned, b8, reg(_)) => Tactic::joined(Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::form(_, |_| Puts::masking, Refl(), Refl(), Refl()), Puts::bind(_, Puts::vecReg, Puts::bind(_, Puts::vecMem, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()), Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::form(_, |_| Puts::masking, Refl(), Refl(), Refl()), Puts::bind(_, Puts::vecRm, Puts::bind(_, Puts::vecReg, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl())),
-            (unaligned, b8, mem(_)) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::form(_, |_| Puts::masking, Refl(), Refl(), Refl()), Puts::bind(_, Puts::vecReg, Puts::bind(_, Puts::vecMem, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
-            (unaligned, _, reg(_)) => Tactic::joined(Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::form(_, |_| Puts::masking, Refl(), Refl(), Refl()), Puts::bind(_, Puts::vecReg, Puts::bind(_, Puts::vecMem, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()), Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::form(_, |_| Puts::masking, Refl(), Refl(), Refl()), Puts::bind(_, Puts::vecRm, Puts::bind(_, Puts::vecReg, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl())),
-            (unaligned, _, mem(_)) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::form(_, |_| Puts::masking, Refl(), Refl(), Refl()), Puts::bind(_, Puts::vecReg, Puts::bind(_, Puts::vecMem, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
+            (unaligned, b8, reg(_)) => Tactic::joined(Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::form(_, λ _ => Puts::masking, Refl(), Refl(), Refl()), Puts::bind(_, Puts::vecReg, Puts::bind(_, Puts::vecMem, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()), Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::form(_, λ _ => Puts::masking, Refl(), Refl(), Refl()), Puts::bind(_, Puts::vecRm, Puts::bind(_, Puts::vecReg, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl())),
+            (unaligned, b8, mem(_)) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::form(_, λ _ => Puts::masking, Refl(), Refl(), Refl()), Puts::bind(_, Puts::vecReg, Puts::bind(_, Puts::vecMem, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
+            (unaligned, _, reg(_)) => Tactic::joined(Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::form(_, λ _ => Puts::masking, Refl(), Refl(), Refl()), Puts::bind(_, Puts::vecReg, Puts::bind(_, Puts::vecMem, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()), Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::form(_, λ _ => Puts::masking, Refl(), Refl(), Refl()), Puts::bind(_, Puts::vecRm, Puts::bind(_, Puts::vecReg, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl())),
+            (unaligned, _, mem(_)) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::form(_, λ _ => Puts::masking, Refl(), Refl(), Refl()), Puts::bind(_, Puts::vecReg, Puts::bind(_, Puts::vecMem, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
             (aligned, b8, reg(_)) => Good::nil,
             (aligned, b8, mem(_)) => Good::nil,
             (aligned, b16, reg(_)) => Good::nil,
             (aligned, b16, mem(_)) => Good::nil,
-            (aligned, _, reg(_)) => Tactic::joined(Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::form(_, |_| Puts::masking, Refl(), Refl(), Refl()), Puts::bind(_, Puts::vecReg, Puts::bind(_, Puts::vecMem, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()), Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::form(_, |_| Puts::masking, Refl(), Refl(), Refl()), Puts::bind(_, Puts::vecRm, Puts::bind(_, Puts::vecReg, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl())),
-            (aligned, _, mem(_)) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::form(_, |_| Puts::masking, Refl(), Refl(), Refl()), Puts::bind(_, Puts::vecReg, Puts::bind(_, Puts::vecMem, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl())
+            (aligned, _, reg(_)) => Tactic::joined(Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::form(_, λ _ => Puts::masking, Refl(), Refl(), Refl()), Puts::bind(_, Puts::vecReg, Puts::bind(_, Puts::vecMem, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()), Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::form(_, λ _ => Puts::masking, Refl(), Refl(), Refl()), Puts::bind(_, Puts::vecRm, Puts::bind(_, Puts::vecReg, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl())),
+            (aligned, _, mem(_)) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::form(_, λ _ => Puts::masking, Refl(), Refl(), Refl()), Puts::bind(_, Puts::vecReg, Puts::bind(_, Puts::vecMem, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl())
         }
     }
 
@@ -107,10 +107,10 @@ namespace SimdMove {
 
     theorem decodes_simdMove_movHalf(precision: SsePrecision, half: Half, operands: Merged<Unit, VecMem>): Decodes(Instr::simdMove(SimdMove::movHalf(precision, half, operands))) {
         match (precision, half) {
-            (single, low) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::mergeInto(_, |_| Puts::vecMem), Tactic::end, Refl()), Refl(), Refl(), Refl()),
-            (single, high) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::mergeInto(_, |_| Puts::vecMem), Tactic::end, Refl()), Refl(), Refl(), Refl()),
-            (double, low) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::mergeInto(_, |_| Puts::vecMem), Tactic::end, Refl()), Refl(), Refl(), Refl()),
-            (double, high) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::mergeInto(_, |_| Puts::vecMem), Tactic::end, Refl()), Refl(), Refl(), Refl())
+            (single, low) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::mergeInto(_, λ _ => Puts::vecMem), Tactic::end, Refl()), Refl(), Refl(), Refl()),
+            (single, high) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::mergeInto(_, λ _ => Puts::vecMem), Tactic::end, Refl()), Refl(), Refl(), Refl()),
+            (double, low) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::mergeInto(_, λ _ => Puts::vecMem), Tactic::end, Refl()), Refl(), Refl(), Refl()),
+            (double, high) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::mergeInto(_, λ _ => Puts::vecMem), Tactic::end, Refl()), Refl(), Refl(), Refl())
         }
     }
 
@@ -135,35 +135,35 @@ namespace SimdMove {
 
     theorem decodes_simdMove_movScalar(lane: Size16Up, operands: Merged<Masking, VReg>): Decodes(Instr::simdMove(SimdMove::movScalar(lane, operands))) {
         Tactic::joined(Tactic::of(SimdMove::scalarMove(16, When::register, [Field::merged(Field::masking, Field::vecReg, Field::vecRm, operands)], lane), match lane {
-            b16 => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::merged(_, _, _, |_| Puts::masking, |_| Puts::vecReg, |_| Puts::vecRm, Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
-            _ => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::merged(_, _, _, |_| Puts::masking, |_| Puts::vecReg, |_| Puts::vecRm, Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl())
+            b16 => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::merged(_, _, _, λ _ => Puts::masking, λ _ => Puts::vecReg, λ _ => Puts::vecRm, Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
+            _ => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::merged(_, _, _, λ _ => Puts::masking, λ _ => Puts::vecReg, λ _ => Puts::vecRm, Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl())
         }), Tactic::of(SimdMove::scalarMove(17, When::register, [Field::merged(Field::masking, Field::vecRm, Field::vecReg, operands)], lane), match lane {
-            b16 => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::merged(_, _, _, |_| Puts::masking, |_| Puts::vecRm, |_| Puts::vecReg, Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
-            _ => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::merged(_, _, _, |_| Puts::masking, |_| Puts::vecRm, |_| Puts::vecReg, Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl())
+            b16 => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::merged(_, _, _, λ _ => Puts::masking, λ _ => Puts::vecRm, λ _ => Puts::vecReg, Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
+            _ => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::merged(_, _, _, λ _ => Puts::masking, λ _ => Puts::vecRm, λ _ => Puts::vecReg, Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl())
         }))
     }
 
     theorem decodes_simdMove_movScalarLoad(lane: Size16Up, form: ScalarForm<Masking>, dst: VReg, src: Address): Decodes(Instr::simdMove(SimdMove::movScalarLoad(lane, form, dst, src))) {
         match lane {
-            b16 => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::scalarForm(_, |_| Puts::masking, Refl(), Refl(), Refl()), Puts::bind(_, Puts::vecReg, Puts::bind(_, Puts::mem, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
-            _ => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::scalarForm(_, |_| Puts::masking, Refl(), Refl(), Refl()), Puts::bind(_, Puts::vecReg, Puts::bind(_, Puts::mem, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl())
+            b16 => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::scalarForm(_, λ _ => Puts::masking, Refl(), Refl(), Refl()), Puts::bind(_, Puts::vecReg, Puts::bind(_, Puts::mem, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
+            _ => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::scalarForm(_, λ _ => Puts::masking, Refl(), Refl(), Refl()), Puts::bind(_, Puts::vecReg, Puts::bind(_, Puts::mem, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl())
         }
     }
 
     theorem decodes_simdMove_movScalarStore(lane: Size16Up, form: ScalarForm<Option<Writemask>>, dst: Address, src: VReg): Decodes(Instr::simdMove(SimdMove::movScalarStore(lane, form, dst, src))) {
         match lane {
-            b16 => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::scalarForm(_, |_| Puts::mergeMask, Refl(), Refl(), Refl()), Puts::bind(_, Puts::mem, Puts::bind(_, Puts::vecReg, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
-            _ => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::scalarForm(_, |_| Puts::mergeMask, Refl(), Refl(), Refl()), Puts::bind(_, Puts::mem, Puts::bind(_, Puts::vecReg, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl())
+            b16 => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::scalarForm(_, λ _ => Puts::mergeMask, Refl(), Refl(), Refl()), Puts::bind(_, Puts::mem, Puts::bind(_, Puts::vecReg, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
+            _ => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::scalarForm(_, λ _ => Puts::mergeMask, Refl(), Refl(), Refl()), Puts::bind(_, Puts::mem, Puts::bind(_, Puts::vecReg, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl())
         }
     }
 
     theorem decodes_simdMove_movStore(alignment: Alignment, lane: Lane, form: VecForm<Option<Writemask>>, dst: Address, src: VReg): Decodes(Instr::simdMove(SimdMove::movStore(alignment, lane, form, dst, src))) {
         match (alignment, lane) {
-            (unaligned, b8) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::form(_, |_| Puts::mergeMask, Refl(), Refl(), Refl()), Puts::bind(_, Puts::mem, Puts::bind(_, Puts::vecReg, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
-            (unaligned, _) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::form(_, |_| Puts::mergeMask, Refl(), Refl(), Refl()), Puts::bind(_, Puts::mem, Puts::bind(_, Puts::vecReg, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
+            (unaligned, b8) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::form(_, λ _ => Puts::mergeMask, Refl(), Refl(), Refl()), Puts::bind(_, Puts::mem, Puts::bind(_, Puts::vecReg, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
+            (unaligned, _) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::form(_, λ _ => Puts::mergeMask, Refl(), Refl(), Refl()), Puts::bind(_, Puts::mem, Puts::bind(_, Puts::vecReg, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
             (aligned, b8) => Good::nil,
             (aligned, b16) => Good::nil,
-            (aligned, _) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::form(_, |_| Puts::mergeMask, Refl(), Refl(), Refl()), Puts::bind(_, Puts::mem, Puts::bind(_, Puts::vecReg, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl())
+            (aligned, _) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::form(_, λ _ => Puts::mergeMask, Refl(), Refl(), Refl()), Puts::bind(_, Puts::mem, Puts::bind(_, Puts::vecReg, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl())
         }
     }
 
@@ -177,7 +177,7 @@ namespace SimdMove {
         }))
     }
 
-    theorem decodes_simdMove_movddup(operands: Unary<VecMem>): Decodes(Instr::simdMove(SimdMove::movddup(operands))) { Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unary(_, |_| Puts::vecMem, Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()) }
+    theorem decodes_simdMove_movddup(operands: Unary<VecMem>): Decodes(Instr::simdMove(SimdMove::movddup(operands))) { Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unary(_, λ _ => Puts::vecMem, Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()) }
 
     theorem decodes_simdMove_movmsk(lane: Size32Up, form: VecForm<Bottom>, dst: Gpr, src: VReg): Decodes(Instr::simdMove(SimdMove::movmsk(lane, form, dst, src))) {
         match lane {
@@ -225,8 +225,8 @@ namespace SimdMove {
 
     theorem decodes_simdMove_pinsr(lane: Size, operands: Merged<Unit, GprMem>, index: Bits(8)): Decodes(Instr::simdMove(x86::Syntax::Simd::SimdMove::pinsr(lane, operands, index))) {
         match lane {
-            b8 => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::mergeInto(_, |_| Puts::gprMem), Puts::bind(_, Puts::imm8, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()),
-            _ => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::mergeInto(_, |_| Puts::gprMem), Puts::bind(_, Puts::imm8, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl())
+            b8 => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::mergeInto(_, λ _ => Puts::gprMem), Puts::bind(_, Puts::imm8, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()),
+            _ => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::mergeInto(_, λ _ => Puts::gprMem), Puts::bind(_, Puts::imm8, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl())
         }
     }
 
@@ -261,10 +261,10 @@ namespace SimdMove {
 
     theorem decodes_simdMove_vinsert(lane: Lane32Up, block: VexLength, operands: Packed<VecMem>, index: Bits(8)): Decodes(Instr::simdMove(x86::Syntax::Simd::SimdMove::vinsert(lane, block, operands, index))) {
         match (lane, block) {
-            (b32, v128) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::packed(_, |_| Puts::vecMem, Refl(), Refl(), Refl()), Puts::bind(_, Puts::imm8, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()),
-            (b32, v256) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::packed(_, |_| Puts::vecMem, Refl(), Refl(), Refl()), Puts::bind(_, Puts::imm8, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()),
-            (_, v128) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::packed(_, |_| Puts::vecMem, Refl(), Refl(), Refl()), Puts::bind(_, Puts::imm8, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()),
-            (_, v256) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::packed(_, |_| Puts::vecMem, Refl(), Refl(), Refl()), Puts::bind(_, Puts::imm8, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl())
+            (b32, v128) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::packed(_, λ _ => Puts::vecMem, Refl(), Refl(), Refl()), Puts::bind(_, Puts::imm8, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()),
+            (b32, v256) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::packed(_, λ _ => Puts::vecMem, Refl(), Refl(), Refl()), Puts::bind(_, Puts::imm8, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()),
+            (_, v128) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::packed(_, λ _ => Puts::vecMem, Refl(), Refl(), Refl()), Puts::bind(_, Puts::imm8, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()),
+            (_, v256) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::packed(_, λ _ => Puts::vecMem, Refl(), Refl(), Refl()), Puts::bind(_, Puts::imm8, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl())
         }
     }
 
@@ -300,10 +300,10 @@ namespace SimdMove {
 
     theorem decodes_simdMove_widen(sign: Sign, widths: Widths, operands: Unary<VecMem>): Decodes(Instr::simdMove(x86::Syntax::Simd::SimdMove::widen(sign, widths, operands))) {
         match (sign, widths) {
-            (unsigned, bw) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unary(_, |_| Puts::vecMem, Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
-            (unsigned, _) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unary(_, |_| Puts::vecMem, Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
-            (signed, bw) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unary(_, |_| Puts::vecMem, Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
-            (signed, _) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unary(_, |_| Puts::vecMem, Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl())
+            (unsigned, bw) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unary(_, λ _ => Puts::vecMem, Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
+            (unsigned, _) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unary(_, λ _ => Puts::vecMem, Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
+            (signed, bw) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unary(_, λ _ => Puts::vecMem, Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
+            (signed, _) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unary(_, λ _ => Puts::vecMem, Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl())
         }
     }
 

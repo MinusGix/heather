@@ -37,16 +37,16 @@ import x86::Syntax::System;
 import x86::Encode::Field::{ Field::imm8, Field::signedFor };
 
 namespace TsxInstr {
-    fn rtmOp(code: Nat, conditions: List<When>, x: List<Operands>) → List<Form> { Form::op(code, conditions ++ [When::has(Feature::rtm)], x) }
+    fn rtmOp(code: ℕ, conditions: List<When>, x: List<Operands>) → List<Form> { Form::op(code, conditions ++ [When::has(Feature::rtm)], x) }
 
     fn tsxForms(x: TsxInstr) → List<Form> {
         match x {
             xbegin(offset) => rtmOp(0xC7, [When::modrm(0xF8)], [Field::opSize(Size16Up::b16), Field::signedFor(Size::b16, offset)]) ++ rtmOp(0xC7, [When::modrm(0xF8)], [Field::opSize(Size16Up::b32), Field::signedFor(Size::b32, offset)]),
             xabort(reason) => rtmOp(0xC6, [When::modrm(0xF8)], [Field::imm8(reason)]),
-            xend => rtmOp(0x0F01, [When::mandatory(MandatoryPrefix::np), When::modrm(0xD5)], Nil),
-            xtest => rtmOp(0x0F01, [When::mandatory(MandatoryPrefix::np), When::modrm(0xD6)], Nil) ++ Form::op(0x0F01, [When::mandatory(MandatoryPrefix::np), When::modrm(0xD6), When::has(Feature::hle)], Nil),
-            xsusldtrk => Form::op(0x0F01, [When::mandatory(MandatoryPrefix::pF2), When::modrm(0xE8), When::has(Feature::tsxLdtrk)], Nil),
-            xresldtrk => Form::op(0x0F01, [When::mandatory(MandatoryPrefix::pF2), When::modrm(0xE9), When::has(Feature::tsxLdtrk)], Nil)
+            xend => rtmOp(0x0F01, [When::mandatory(MandatoryPrefix::np), When::modrm(0xD5)], []),
+            xtest => rtmOp(0x0F01, [When::mandatory(MandatoryPrefix::np), When::modrm(0xD6)], []) ++ Form::op(0x0F01, [When::mandatory(MandatoryPrefix::np), When::modrm(0xD6), When::has(Feature::hle)], []),
+            xsusldtrk => Form::op(0x0F01, [When::mandatory(MandatoryPrefix::pF2), When::modrm(0xE8), When::has(Feature::tsxLdtrk)], []),
+            xresldtrk => Form::op(0x0F01, [When::mandatory(MandatoryPrefix::pF2), When::modrm(0xE9), When::has(Feature::tsxLdtrk)], [])
         }
     }
 }

@@ -2,13 +2,15 @@
 //!
 //!     cargo run --release -p heather-k1-modules --example brackets -- --cache DIR ROOT FILE...
 //!
-//! Prints what `heather check` warns about as edits, tab-separated: the file, where the text begins and ends
+//! Prints what `heather check` refuses as edits, tab-separated: the file, where the text begins and ends
 //! that has to go, in bytes, what comes there, and the warning. `scripts/respell` makes these edits. It is
 //! deleted with the pass.
 //!
+//! ROOT is `lib` or a folder that imports from it. Run this where `lib` is.
+//!
 //! With `--receivers` in front, the edits write `x.f(y)` for `T::f(x, y)`, where both are the same function.
 //! What it finds is kept with the checked modules, so that takes a cache of its own.
-use heather_elab_v2_arena::{RECEIVERS, Warning, Wrong};
+use heather_elab_v2_arena::{LENIENT, RECEIVERS, Warning, Wrong};
 use heather_k1_modules::{build_files, files};
 use std::{path::{Path, PathBuf}, process::ExitCode};
 
@@ -42,7 +44,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let [flag, cache, root, named @ ..] = &args[..] else { return Err("expected --cache DIR ROOT FILE...".into()) };
     if flag != "--cache" { return Err("expected --cache".into()) }
     let named = named.iter().map(|f| Path::new(f).canonicalize()).collect::<Result<Vec<PathBuf>, _>>()?;
-    let sources = files::discover_all(&named.iter().map(PathBuf::as_path).collect::<Vec<_>>(), &*Path::new(root).canonicalize()?)?;
+    let sources = files::discover_all(&named.iter().map(PathBuf::as_path).collect::<Vec<_>>(), files::Roots::new(Path::new(root), &Ok("lib".into()))?)?;
     let build = build_files(Path::new(cache), &sources)?;
     for file in sources.iter().filter(|s| named.contains(&s.path)) {
         for w in build.warnings.get(&file.name).into_iter().flatten() {
@@ -60,6 +62,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 fn main() -> ExitCode {
+    LENIENT.store(true, std::sync::atomic::Ordering::Relaxed);
     let shown = || run().inspect_err(|e| eprintln!("{e}")).is_ok();
     if heather_k1::nesting::deep(shown) { ExitCode::SUCCESS } else { ExitCode::from(2) }
 }

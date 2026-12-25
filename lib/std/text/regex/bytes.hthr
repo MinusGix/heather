@@ -23,7 +23,7 @@ namespace ByteTable {
     // Where the row that starts at `row` leads with `b`. The tests always hold for a table that is `Right`.
     fn step(class: List<u8>, next: List<u16>, row: u64, b: u8) → u64 {
         if b.toNat() < class.len() {
-            let place = row + class[b].resize(64);
+            let place := row + class[b].resize(64);
             if place.toNat() < next.len() { next[place].resize(64) } else { 0 }
         } else { 0 }
     }
@@ -96,7 +96,7 @@ theorem place_of<S: DecEq>(xs: List<S>, x: S, m: x ∈ xs): xs.get(place_by(xs, 
 struct Kinds(alike: ℕ → ℕ → Bool, letters: List<ℕ>) {
     refl: ∀ c: ℕ, alike(c, c),
     trans: ∀ c, d, e: ℕ, alike(c, d) → alike(d, e) → alike(c, e),
-    every: ∀ b: ℕ, b < 256 → ∃ c ∈ letters, alike(c, b)
+    every: ∀ b < 256, ∃ c ∈ letters, alike(c, b)
 }
 
 // One letter of each kind.
@@ -113,7 +113,7 @@ theorem one_of_each_has(alike: ℕ → ℕ → Bool, refl: ∀ c: ℕ, alike(c, 
         [first, ..rest] with (ih) => λ c m => {
             rw(one_of_each);
             // `if` doesn't choose what stands under the `∃`, so `rw` does.
-            if there: List::any(one_of_each(alike, rest), λ p => alike(p, first)) {
+            if there: one_of_each(alike, rest).any(λ p => alike(p, first)) {
                 rw(there);
                 match m {
                     Inl(same) => {
@@ -168,7 +168,7 @@ namespace Dfa {
     fn reached<S: DecEq>(d: Dfa<S>, letters: List<ℕ>, fuel: ℕ) → List<S> → ℕ → Option<List<S>> {
         match fuel {
             0 => λ _ _ => None,
-            Succ(_) with (ih) => λ known i => match known.get(i) {
+            _ + 1 with (ih) => λ known i => match known.get(i) {
                 None => Some(known),
                 Some(s) => ih(d.and_next(s, letters)(known), i + 1),
             },
@@ -262,7 +262,7 @@ namespace Dfa {
     {
         match fuel {
             0 => λ _ _ _ _ _ none => by ground(none),
-            Succ(fuel) with (ih) => λ known i fine done all is => {
+            fuel + 1 with (ih) => λ known i fine done all is => {
                 rw(reached) in is;
                 match here: known.get(i) {
                     None => {
@@ -303,21 +303,21 @@ namespace Dfa {
 }
 
 // # A row for each state
-theorem List::nth_rows<A>(rows: List<List<A>>, width: ℕ, even: ∀ row ∈ rows, row.len() = width, i, k: ℕ, small: k < width, row: List<A>, there: rows.get(i) = Some(row)): rows.flatten.get(i * width + k) = row.get(k) {
+theorem List::nth_rows<A>(rows: List<List<A>>, width: ℕ, even: ∀ row ∈ rows, row.len() = width, i, k: ℕ, small: k < width, row: List<A>, there: rows.get(i) = Some(row)): rows.flatten().get(i * width + k) = row.get(k) {
     match rows generalizing (i) {
         [] => by ground(there),
         [first, ..rest] with (ih) => {
             have wide := even(first, Inl(Refl()));
-            match i generalizing (there) {
+            match i {
                 0 => {
                     have same: first = row := Option::some_inj(_, _, there);
                     rw(-same);
-                    nth_append_lt(first, rest.flatten, k, by omega)
+                    nth_append_lt(first, rest.flatten(), k, by omega)
                 },
-                Succ(i) => {
+                i + 1 => {
                     have place: Succ(i) * width + k = first.len() + (i * width + k) := by ring(wide);
                     rw(place);
-                    (nth_append_r(first, rest.flatten, i * width + k)).trans(ih(λ row m => even(row, Inr(m)), i, there))
+                    (nth_append_r(first, rest.flatten(), i * width + k)).trans(ih(λ row m => even(row, Inr(m)), i, there))
                 },
             }
         },
@@ -341,12 +341,12 @@ namespace ByteTable {
     fn of<S: DecEq>(d: Dfa<S>, alike: ℕ → ℕ → Bool, letters: List<ℕ>, all: List<S>) → ByteTable {
         ByteTable {
             class: classes(alike, letters),
-            next: (all.map(row(d, letters, all))).flatten,
+            next: (all.map(row(d, letters, all))).flatten(),
             width: letters.len(),
         }
     }
 
-    theorem of_right<S: DecEq>(d: Dfa<S>, { good: S → Sort }, { alike: ℕ → ℕ → Bool }, { letters: List<ℕ> }, { all: List<S> }, tells: Dfa::Tells(d, alike, good), each: ∀ b: ℕ, b < 256 → ∃ c ∈ letters, alike(c, b), fine: ∀ s ∈ all, good(s), closed: ∀ s ∈ all, ∀ c ∈ letters, d.step(s, c) ∈ all, few: letters.len() <= 256, fits: all.len() * letters.len() <= 2 ^ 16): Right(of(d, alike, letters, all), d, all) {
+    theorem of_right<S: DecEq>(d: Dfa<S>, { good: S → Sort }, { alike: ℕ → ℕ → Bool }, { letters: List<ℕ> }, { all: List<S> }, tells: Dfa::Tells(d, alike, good), each: ∀ b < 256, ∃ c ∈ letters, alike(c, b), fine: ∀ s ∈ all, good(s), closed: ∀ s ∈ all, ∀ c ∈ letters, d.step(s, c) ∈ all, few: letters.len() <= 256, fits: all.len() * letters.len() <= 2 ^ 16): Right(of(d, alike, letters, all), d, all) {
         Right {
             full: len_classes(alike, letters),
             leads: λ i s b there => {
@@ -356,7 +356,7 @@ namespace ByteTable {
                 have near := nth_some_below(letters, _, c, place);
                 have low := nth_some_below(all, _, _, spot);
                 have fine: d.step(s, c) = d.step(s, b.toNat()) := tells.same(s, c, b.toNat(), fine(s, m), like);
-                have class: class_of(of(d, alike, letters, all), b.toNat()) = place_by(letters, λ c => alike(c, b.toNat())) := {
+                have class: of(d, alike, letters, all).class_of(b.toNat()) = place_by(letters, λ c => alike(c, b.toNat())) := {
                     rw(class_of, of, nth_classes(alike, letters, b.toNat(), b.toNat_lt_pow));
                     BitVec::toNat_ofNat(8, _, lt_of_lt_of_le(_, _, _, near, few))
                 };
@@ -398,7 +398,7 @@ struct ByteTable::Made<S>(t: ByteTable, d: Dfa<S>, first: List<S>) {
 
 theorem Dfa::table_is<S: DecEq>(d: Dfa<S>, { good: S → Sort }, first: List<S>, { alike: ℕ → ℕ → Bool }, { letters: List<ℕ> }, tells: Dfa::Tells(d, alike, good), kinds: Kinds(alike, letters), fine: ∀ s ∈ first, good(s), { t: ByteTable }, is: d.table(first, alike, letters) = Some(t)): ByteTable::Made(t, d, first) {
     rw(Dfa::table) in is;
-    match found: d.reached(one_of_each(alike, letters), 65536)(first, 0) generalizing (is) {
+    match found: d.reached(one_of_each(alike, letters), 65536)(first, 0) {
         None => by ground(is),
         Some(all) => {
             have states := d.reached_is(good, tells.next, one_of_each(alike, letters), 65536, first, 0, fine, λ _ _ none => false_elim(by omega), all, found);
@@ -412,7 +412,7 @@ theorem Dfa::table_is<S: DecEq>(d: Dfa<S>, { good: S → Sort }, first: List<S>,
                     right
                 };
                 let ⟨c, m, _⟩ := kinds.each_byte(0, by omega);
-                have some: 0 < one_of_each(alike, letters).len() := match one_of_each(alike, letters) generalizing (m) {
+                have some: 0 < one_of_each(alike, letters).len() := match one_of_each(alike, letters) {
                     [] => match m {},
                     [_, .._] => by omega,
                 };

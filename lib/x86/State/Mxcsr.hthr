@@ -23,7 +23,7 @@ inductive FloatException {
 }
 
 namespace FloatException {
-    fn position(x: FloatException) → Nat {
+    fn position(x: FloatException) → ℕ {
         match x {
             invalid => 0,
             denormal => 1,
@@ -36,7 +36,7 @@ namespace FloatException {
 }
 
 instance DecidableEq<FloatException> {
-    beq := |a, b| beq(FloatException::position(a), FloatException::position(b))
+    beq := λ a b => beq(a.position(), b.position())
 }
 
 fn FloatExceptions → Sort { Table<FloatException, Bool> }
@@ -45,15 +45,15 @@ namespace FloatException {
     fn all → List<FloatException> { [FloatException::invalid, FloatException::denormal, FloatException::zeroDivide, FloatException::overflow, FloatException::underflow, FloatException::inexact] }
 
     // Each exception with its bit position.
-    fn positions → List<Pair<FloatException, Nat>> { List::zipIdx(all) }
+    fn positions → List<FloatException × ℕ> { all.zipIdx() }
 }
 
 namespace FloatExceptions {
-    fn toBits(s: FloatExceptions) → Bits(6) { Bits::ofFlags(6, List::map(|p| (p.snd, Table::get(s, p.fst)), FloatException::positions)) }
+    fn toBits(s: FloatExceptions) → Bits(6) { Bits::ofFlags(6, List::map(λ p => (p.snd, s.get(p.fst)), FloatException::positions)) }
 
-    fn ofBits(x: Bits(6)) → FloatExceptions { List::foldl(|s, p| Table::set(s, p.fst, Bits::bit(x, p.snd)), Table::const_(false), FloatException::positions) }
+    fn ofBits(x: Bits(6)) → FloatExceptions { List::foldl(λ s p => s.set(p.fst, x.bit(p.snd)), Table::const_(false), FloatException::positions) }
 
-    fn adding(s: FloatExceptions, es: List<FloatException>) → FloatExceptions { List::foldl(|t, e| Table::set(t, e, true), s, es) }
+    fn adding(s: FloatExceptions, es: List<FloatException>) → FloatExceptions { List::foldl(λ t e => t.set(e, true), s, es) }
 }
 
 inductive RoundMode {
@@ -64,7 +64,7 @@ inductive RoundMode {
 }
 
 namespace RoundMode {
-    fn position(x: RoundMode) → Nat {
+    fn position(x: RoundMode) → ℕ {
         match x {
             nearest => 0,
             down => 1,
@@ -75,7 +75,7 @@ namespace RoundMode {
 }
 
 instance DecidableEq<RoundMode> {
-    beq := |a, b| beq(RoundMode::position(a), RoundMode::position(b))
+    beq := λ a b => beq(a.position(), b.position())
 }
 
 namespace RoundMode {
@@ -88,7 +88,7 @@ namespace RoundMode {
         }
     }
 
-    fn ofBits(x: Bits(2)) → RoundMode { List::getD([RoundMode::nearest, RoundMode::down, RoundMode::up], Bits::toNat(x), RoundMode::towardZero) }
+    fn ofBits(x: Bits(2)) → RoundMode { [RoundMode::nearest, RoundMode::down, RoundMode::up].getD(x.toNat(), RoundMode::towardZero) }
 }
 
 record Mxcsr {
@@ -103,15 +103,15 @@ record Mxcsr {
 
 namespace Mxcsr {
     fn toBits(m: Mxcsr) → Bits(32) {
-        let switches = Bits::ofFlags(32, [(6, m.denormalsAreZero), (15, m.flushToZero), (17, m.allowsMisaligned)]);
-        Bits::splice(Bits::splice(Bits::splice(switches, 0, FloatExceptions::toBits(m.raised)), 7, FloatExceptions::toBits(m.masked)), 13, RoundMode::toBits(m.mode))
+        let switches := Bits::ofFlags(32, [(6, m.denormalsAreZero), (15, m.flushToZero), (17, m.allowsMisaligned)]);
+        switches.splice(0, m.raised.toBits()).splice(7, m.masked.toBits()).splice(13, m.mode.toBits())
     }
 
-    fn ofBits(x: Bits(32)) → Mxcsr { Mxcsr(raised = FloatExceptions::ofBits(Bits::slice(x, 0, 6)), masked = FloatExceptions::ofBits(Bits::slice(x, 7, 6)), mode = RoundMode::ofBits(Bits::slice(x, 13, 2)), denormalsAreZero = Bits::bit(x, 6), flushToZero = Bits::bit(x, 15), allowsMisaligned = Bits::bit(x, 17)) }
+    fn ofBits(x: Bits(32)) → Mxcsr { Mxcsr(raised = FloatExceptions::ofBits(x.slice(0, 6)), masked = FloatExceptions::ofBits(x.slice(7, 6)), mode = RoundMode::ofBits(x.slice(13, 2)), denormalsAreZero = x.bit(6), flushToZero = x.bit(15), allowsMisaligned = x.bit(17)) }
 
     fn allMasked(m: Mxcsr) → Mxcsr { m with { masked = Table::const_(true) } }
 
-    fn flagging(m: Mxcsr, es: List<FloatException>) → Mxcsr { m with { raised = FloatExceptions::adding(m.raised, es) } }
+    fn flagging(m: Mxcsr, es: List<FloatException>) → Mxcsr { m with { raised = m.raised.adding(es) } }
 
     // The value after reset: everything masked, round to nearest.
     fn initial → Mxcsr { Mxcsr(raised = Table::const_(false), masked = Table::const_(true), mode = RoundMode::nearest, denormalsAreZero = false, flushToZero = false, allowsMisaligned = false) }
@@ -122,5 +122,5 @@ namespace Mxcsr {
 
 namespace FloatException {
     // Raised by the operands, before anything is rounded.
-    fn isEarly(e: FloatException) → Bool { List::contains([FloatException::invalid, FloatException::denormal, FloatException::zeroDivide], e) }
+    fn isEarly(e: FloatException) → Bool { [FloatException::invalid, FloatException::denormal, FloatException::zeroDivide].contains(e) }
 }

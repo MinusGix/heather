@@ -38,7 +38,7 @@ namespace Regs {
 namespace Space {
     // The log of dirty pages has 512 entries and is filled downwards. SDM 3C 31.3.6,
     // APM 2 15.25.15.
-    fn logRoom(index: Bits(64)) → Nat { if blt(Bits::toNat(index), 512) { Bits::toNat(index) + 1 } else { 0 } }
+    fn logRoom(index: Bits(64)) → ℕ { if blt(index.toNat(), 512) { index.toNat() + 1 } else { 0 } }
 }
 
 namespace Virt {
@@ -47,12 +47,12 @@ namespace Virt {
     // Before an entry or exit, with whether long mode is on after it.
     fn leaveLongModeUnless(long: Bool) → Sem(Unit) { Sem::whenShownIf(Choice::switchLosesRegisters, (<- Sem::regs).efer.lma && (! long), Sem::forM(ControlReg::forgetRegisters, List::range'(8, 24))) }
 
-    fn flushEach(flushes: List<TlbFlush>) → Sem(Unit) { Sem::forM(|f| changeTlb(TlbOp::flush(f)), flushes) }
+    fn flushEach(flushes: List<TlbFlush>) → Sem(Unit) { Sem::forM(λ f => changeTlb(TlbOp::flush(f)), flushes) }
 
     // The flushes come before the walker sees the new registers.
     fn switchTo(s: GuestSpace, flushes: List<TlbFlush>) → Sem(Unit) {
         <- flushEach(flushes);
-        <- Virt::setVirt(|v| v with { space = s });
+        <- Virt::setVirt(λ v => v with { space = s });
         <- Sem::commit;
         Sem::unlessShown(Choice::guestSwitchKeepsPrefetch, Access::discardPrefetch)
     }
@@ -71,7 +71,7 @@ namespace Virt {
 
     fn enterSpace(s: GuestSpace) → Sem(Unit) {
         <- Sem::unlessShown(Choice::entryKeepsBuffer, Access::fence(Fence::drain));
-        <- switchTo(s, if beq(s.asid, bv(0, 32)) { [TlbFlush::withoutVpids] } else { Nil });
+        <- switchTo(s, if beq(s.asid, bv(0, 32)) { [TlbFlush::withoutVpids] } else { [] });
         adoptCached
     }
 
@@ -80,48 +80,48 @@ namespace Virt {
         match x {
             pageFault(la, acc, nested(f)) => {
                 <- Virt::misusedIf(beq(f.cause, NestedFaultCause::misplaced));
-                let a = f.target.address;
-                let q = if beq(f.target.purpose, GuestAccessKind::direct) { Lookup::physical(a, acc.kind) } else { Lookup::linear(la, acc) };
-                let site = Lookup::site(q, Regs::paging((<- Sem::regs)), a);
-                Sem::when(beq(f.cause, NestedFaultCause::notPresent) || beq(f.cause, NestedFaultCause::permissions), Virt::setVirt(|v| v with { space = v.space with { refused = Some(site) } }))
+                let a := f.target.address;
+                let q := if beq(f.target.purpose, GuestAccessKind::direct) { Lookup::physical(a, acc.kind) } else { Lookup::linear(la, acc) };
+                let site := q.site(Regs::paging((<- Sem::regs)), a);
+                Sem::when(beq(f.cause, NestedFaultCause::notPresent) || beq(f.cause, NestedFaultCause::permissions), Virt::setVirt(λ v => v with { space = v.space with { refused = Some(site) } }))
             },
             _ => Sem::pure(())
         }
     }
 
-    fn settleNestedFault(r: Regs) → Sem(Unit) { Sem::forM(|site| changeTlb(TlbOp::settle(site)), List::ofOption(r.virt.space.refused)) }
+    fn settleNestedFault(r: Regs) → Sem(Unit) { Sem::forM(λ site => changeTlb(TlbOp::settle(site)), List::ofOption(r.virt.space.refused)) }
 
     // The host's own translations may date from before the entry. An exit that flushes waits for
     // older stores. An exit to PAE paging and an entry that fails need not.
     fn leaveSpace(refused: Option<GuestSpace>) → Sem(Unit) {
-        let left = Option::or(Paging::space(Regs::paging((<- Sem::startRegs))), refused);
+        let left := Regs::paging((<- Sem::startRegs)).space().or(refused);
         let now <- Sem::regs;
-        <- Virt::misusedIf(now.cr0.pg && Option::any(|s| bne(s.asid, bv(0, 32)) && (! HostPaging::sameMode(s.host, Regs::hostPaging(now))), left));
-        let shared = if Option::any(|x| beq(x.asid, bv(0, 32)), left) { [TlbFlush::withoutVpids] } else { Nil };
-        <- Sem::when(Virt::inGuest((<- Sem::startRegs).virt), {
-            let early <- Sem::showsIf(Choice::pdptesPassStores, Paging::usesPae(Regs::paging(now)));
-            Sem::when((! early) && (! (<- Sem::showsIf(Choice::exitKeepsBuffer, List::isEmpty(shared)))), Access::fence(Fence::drain))
+        <- Virt::misusedIf(now.cr0.pg && Option::any(λ s => bne(s.asid, bv(0, 32)) && (! s.host.sameMode(Regs::hostPaging(now))), left));
+        let shared := if Option::any(λ x => beq(x.asid, bv(0, 32)), left) { [TlbFlush::withoutVpids] } else { [] };
+        <- Sem::when((<- Sem::startRegs).virt.inGuest(), {
+            let early <- Sem::showsIf(Choice::pdptesPassStores, Regs::paging(now).usesPae());
+            Sem::when((! early) && (! (<- Sem::showsIf(Choice::exitKeepsBuffer, shared.isEmpty()))), Access::fence(Fence::drain))
         });
         <- switchTo(GuestSpace::blank, shared);
         <- settleNestedFault(now);
         <- PageRoot::dropPdptes;
-        <- Sem::when(Paging::usesPae(Regs::paging((<- Sem::regs))), flushEach(shared));
+        <- Sem::when(Regs::paging((<- Sem::regs)).usesPae(), flushEach(shared));
         changeTlb(TlbOp::newControls)
     }
 
     // The processor may fill the free entries at any time.
     fn openLog(page, index: Bits(64)) → Sem(Unit) {
-        let free = 8 * Space::logRoom(index);
-        <- Sem::when(bne(free, 0), Virt::occupy(Bits::toNat(page), free));
-        Sem::when(bne(free, Address::pageBytes), Virt::lease(Bits::toNat(page) + free, Address::pageBytes - free))
+        let free := 8 * Space::logRoom(index);
+        <- Sem::when(bne(free, 0), Virt::occupy(page.toNat(), free));
+        Sem::when(bne(free, Address::pageBytes), Virt::lease(page.toNat() + free, Address::pageBytes - free))
     }
 
     // No flag is set from here on. Returns the new index.
     fn closeLog(page, index: Bits(64)) → Sem(Bits(64)) {
-        <- Virt::persistVirt(|v| v with { space = v.space with { logRoom = Some(0) } });
+        <- Virt::persistVirt(λ v => v with { space = v.space with { logRoom = Some(0) } });
         let pages <- Sem::ask(Req::virt(VirtReq::logged));
-        <- Sem::forM(|x| Virt::storePhysical(Bits::toNat(page) + (8 * (Bits::toNat(index) - x.snd)), Bits::ofNat(64, x.fst)), List::zipIdx(List::reverse(pages)));
-        Sem::pure((index - Bits::ofNat(64, List::length(pages))) & bv(0xFFFF, 64))
+        <- Sem::forM(λ x => Virt::storePhysical(page.toNat() + (8 * (index.toNat() - x.snd)), Bits::ofNat(64, x.fst)), pages.reverse().zipIdx());
+        Sem::pure((index - Bits::ofNat(64, pages.length())) & bv(0xFFFF, 64))
     }
 }
 

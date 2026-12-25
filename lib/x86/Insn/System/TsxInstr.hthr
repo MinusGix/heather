@@ -31,8 +31,8 @@ namespace TsxInstr {
             xbegin(offset) => {
                 let r <- Sem::regs;
                 let disabled <- MsrSwitch::anyApplies(MsrSwitch::transactionsAbort);
-                <- Fault::stuckUnless(disabled || CpuModel::has((<- Sem::cpu), Feature::rtmAlwaysAborts));
-                <- Stack::jump(Size32Up::wrap(Regs::addressWidth(r), r.rip + offset));
+                <- Fault::stuckUnless(disabled || (<- Sem::cpu).has(Feature::rtmAlwaysAborts));
+                <- Stack::jump(Regs::addressWidth(r).wrap(r.rip + offset));
                 <- ReadWrite::writeGpr(Size::b32, Gpr::rax, bv(0, 32));
                 Sem::whenShown(Choice::xbeginResetsTracker, ControlFlow::setTracker(Tracker::idle))
             },
@@ -41,7 +41,7 @@ namespace TsxInstr {
             xresldtrk => Sem::pure(()),
             xend => Fault::gp,
             xtest => {
-                let elided <- Sem::showsIf(Choice::lockElided, CpuModel::has((<- Sem::cpu), Feature::hle));
+                let elided <- Sem::showsIf(Choice::lockElided, (<- Sem::cpu).has(Feature::hle));
                 Registers::setOnlyFlag(Flag::zf, ! elided)
             }
         }

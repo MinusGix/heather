@@ -17,7 +17,7 @@ struct Box<A> {
     item: A
 }
 
-fn both(x, y: u64) → Pair<Box<u64>, Box<u64>> { (Box { item: x }, Box { item: y }) }
+fn both(x, y: u64) → Box<u64> × Box<u64> { (Box { item: x }, Box { item: y }) }
 
 // # A heap, as small as possible
 // Memory from `top` to `end` is free. A box takes one word of it, and what was taken last
@@ -60,10 +60,10 @@ fn both_code::native → Native(both_code) { by read }
 
 // # Why it is right
 // What memory holds at `i`.
-fn holds({ n: Nat }, mem: Buffer(u64, n), i: u64) → Option<u64> { mem.items.get(i.toNat()) }
+fn holds({ n: ℕ }, mem: Buffer(u64, n), i: u64) → Option<u64> { mem.items.get(i.toNat()) }
 
 // Memory that was in use before is as it was.
-fn Kept({ n: Nat }, top: u64, before, after: Buffer(u64, n)) → Type { ∀ i: u64, i < top → holds(after, i) = holds(before, i) }
+fn Kept({ n: ℕ }, top: u64, before, after: Buffer(u64, n)) → Type { ∀ i: u64, i < top → holds(after, i) = holds(before, i) }
 
 fn NewBoxRight({ end: u64 }, mem: Buffer(u64, end.toNat()), top, x: u64, r: NewBox(end)) → Type {
     match r {
@@ -73,12 +73,12 @@ fn NewBoxRight({ end: u64 }, mem: Buffer(u64, end.toNat()), top, x: u64, r: NewB
 }
 
 // What a list holds after one item was replaced.
-theorem stored_here<A>(xs: List<A>, i: Nat, x: A, fits: i < xs.len()): put_at(xs, i, x, fits).get(i) = Some(x) {
+theorem stored_here<A>(xs: List<A>, i: ℕ, x: A, fits: i < xs.len()): put_at(xs, i, x, fits).get(i) = Some(x) {
     have here: i = i := Refl();
     trans(_, _, _, List::nth_replace(xs, x, i, i, fits), Condition::taken(here))
 }
 
-theorem stored_elsewhere<A>(xs: List<A>, i, j: Nat, x: A, fits: i < xs.len(), low: j < i): put_at(xs, i, x, fits).get(j) = xs.get(j) {
+theorem stored_elsewhere<A>(xs: List<A>, i, j: ℕ, x: A, fits: i < xs.len(), low: j < i): put_at(xs, i, x, fits).get(j) = xs.get(j) {
     have other: ¬(j = i) := λ e => by omega;
     trans(_, _, _, List::nth_replace(xs, x, i, j, fits), Condition::skipped(other))
 }
@@ -95,7 +95,7 @@ theorem new_box_right(end: u64, mem: Buffer(u64, end.toNat()), top, x: u64): New
 }
 
 // `both_code` does what `both` says, or it ran out.
-fn BothRight({ end: u64 }, mem: Buffer(u64, end.toNat()), top: u64, want: Pair<Box<u64>, Box<u64>>, r: Both(end)) → Type {
+fn BothRight({ end: u64 }, mem: Buffer(u64, end.toNat()), top: u64, want: Box<u64> × Box<u64>, r: Both(end)) → Type {
     match r {
         done(after, top2, a, b) => (holds(after, a) = Some(want.fst.item) ∧ holds(after, b) = Some(want.snd.item)) ∧ Kept(top, mem, after),
         ran_out(after, top2) => (top2 = top ∧ Kept(top, mem, after)) ∧ end.toNat() < top.toNat() + 2

@@ -16,7 +16,7 @@ class CommMonoid<A> {
     one_mul: (x: A) → 1 * x = x,
 }
 
-instance CommMonoid<Nat> {
+instance CommMonoid<ℕ> {
     one := 0,
     mul := add,
     mul_assoc := λ x y z => by omega,
@@ -24,9 +24,13 @@ instance CommMonoid<Nat> {
     one_mul := λ x => by omega,
 }
 
-inductive Word { unit, letter(i: Nat), times(a, b: Word) }
+inductive Word {
+    unit,
+    letter(i: ℕ),
+    times(a, b: Word)
+}
 
-fn value<M: CommMonoid>(env: Nat → M, w: Word) → M {
+fn value<M: CommMonoid>(env: ℕ → M, w: Word) → M {
     match w {
         unit => 1,
         letter(i) => env(i),
@@ -35,22 +39,33 @@ fn value<M: CommMonoid>(env: Nat → M, w: Word) → M {
 }
 
 // How often the letter `i` occurs. It is the value in Nat, where `i` counts 1.
-fn only(i, j: Nat) → Nat { if i == j { 1 } else { 0 } }
-fn count(i: Nat, w: Word) → Nat { value(only(i), w) }
+fn only(i, j: ℕ) → ℕ { if i == j { 1 } else { 0 } }
+
+fn count(i: ℕ, w: Word) → ℕ { value(only(i), w) }
 
 // All letters of `w` are below this.
-fn bound(w: Word) → Nat {
-    match w { unit => 0, letter(i) => i + 1, times(a, b) => bound(a) + bound(b) }
+fn bound(w: Word) → ℕ {
+    match w {
+        unit => 0,
+        letter(i) => i + 1,
+        times(a, b) => bound(a) + bound(b)
+    }
 }
 
 // x * x * …, n times
-fn power<M: CommMonoid>(x: M, n: Nat) → M {
-    match n { Zero => 1, Succ(k) => x * power(x, k) }
+fn power<M: CommMonoid>(x: M, n: ℕ) → M {
+    match n {
+        0 => 1,
+        k + 1 => x * power(x, k)
+    }
 }
 
 // The product of the letters below n, each as often as `c` says.
-fn sorted<M: CommMonoid>(env: Nat → M, n: Nat, c: Nat → Nat) → M {
-    match n { Zero => 1, Succ(i) => power(env(i), c(i)) * sorted(env, i, c) }
+fn sorted<M: CommMonoid>(env: ℕ → M, n: ℕ, c: ℕ → ℕ) → M {
+    match n {
+        0 => 1,
+        i + 1 => power(env(i), c(i)) * sorted(env, i, c)
+    }
 }
 
 theorem mul_one<M: CommMonoid>(x: M): x * 1 = x { chain(M.mul_comm(x, 1), M.one_mul(x)) }
@@ -65,14 +80,14 @@ theorem swap_middle<M: CommMonoid>(a, b, c, d: M): (a * b) * (c * d) = (a * c) *
     }
 }
 
-theorem power_add<M: CommMonoid>(x: M, m, n: Nat): power(x, m + n) = power(x, m) * power(x, n) {
+theorem power_add<M: CommMonoid>(x: M, m, n: ℕ): power(x, m + n) = power(x, m) * power(x, n) {
     match m {
-        Zero => {
+        0 => {
             have e: 0 + n = n := by omega;
             rw(e);
             flip(M.one_mul(power(x, n)))
         },
-        Succ(k) => {
+        k + 1 => {
             have e: Succ(k) + n = Succ(k + n) := by omega;
             rw(e);
             calc {
@@ -83,10 +98,10 @@ theorem power_add<M: CommMonoid>(x: M, m, n: Nat): power(x, m + n) = power(x, m)
     }
 }
 
-theorem sorted_add<M: CommMonoid>(env: Nat → M, n: Nat, c, d: Nat → Nat): sorted(env, n, λ i => c(i) + d(i)) = sorted(env, n, c) * sorted(env, n, d) {
+theorem sorted_add<M: CommMonoid>(env: ℕ → M, n: ℕ, c, d: ℕ → ℕ): sorted(env, n, λ i => c(i) + d(i)) = sorted(env, n, c) * sorted(env, n, d) {
     match n {
-        Zero => flip(M.one_mul(1)),
-        Succ(i) => {
+        0 => flip(M.one_mul(1)),
+        i + 1 => {
             calc {
                 power(env(i), c(i) + d(i)) * sorted(env, i, λ i => c(i) + d(i))
                     = (power(env(i), c(i)) * power(env(i), d(i))) * (sorted(env, i, c) * sorted(env, i, d))
@@ -98,10 +113,10 @@ theorem sorted_add<M: CommMonoid>(env: Nat → M, n: Nat, c, d: Nat → Nat): so
     }
 }
 
-theorem sorted_same<M: CommMonoid>(env: Nat → M, n: Nat, c, d: Nat → Nat, h: ∀ i: Nat, i < n → c(i) = d(i)): sorted(env, n, c) = sorted(env, n, d) {
+theorem sorted_same<M: CommMonoid>(env: ℕ → M, n: ℕ, c, d: ℕ → ℕ, h: ∀ i < n, c(i) = d(i)): sorted(env, n, c) = sorted(env, n, d) {
     match n {
-        Zero => Refl(),
-        Succ(i) => {
+        0 => Refl(),
+        i + 1 => {
             have here: c(i) = d(i) := h(i, by omega);
             have below: sorted(env, i, c) = sorted(env, i, d) := sorted_same(env, i, c, d, λ j l => h(j, by omega));
             cong_args(M.mul, cong_fn(power(env(i)), here), below)
@@ -109,23 +124,25 @@ theorem sorted_same<M: CommMonoid>(env: Nat → M, n: Nat, c, d: Nat → Nat, h:
     }
 }
 
-theorem sorted_none<M: CommMonoid>(env: Nat → M, n: Nat): sorted(env, n, λ i => 0) = 1 {
+theorem sorted_none<M: CommMonoid>(env: ℕ → M, n: ℕ): sorted(env, n, λ i => 0) = 1 {
     match n {
-        Zero => Refl(),
-        Succ(i) => chain(M.one_mul(sorted(env, i, λ i => 0)), sorted_none(env, i)),
+        0 => Refl(),
+        i + 1 => chain(M.one_mul(sorted(env, i, λ i => 0)), sorted_none(env, i)),
     }
 }
 
-theorem only_self({ i, j: Nat }, e: i = j): only(i, j) = 1 { Condition::taken(e) }
-theorem only_other({ i, j: Nat }, n: ¬(i = j)): only(i, j) = 0 { Condition::skipped(n) }
+theorem only_self({ i, j: ℕ }, e: i = j): only(i, j) = 1 { Condition::taken(e) }
 
-theorem sorted_one<M: CommMonoid>(env: Nat → M, n, j: Nat): j < n → sorted(env, n, λ i => only(i, j)) = env(j) {
+theorem only_other({ i, j: ℕ }, n: ¬(i = j)): only(i, j) = 0 { Condition::skipped(n) }
+
+theorem sorted_one<M: CommMonoid>(env: ℕ → M, n, j: ℕ): j < n → sorted(env, n, λ i => only(i, j)) = env(j) {
     match n {
-        Zero => λ h => absurd_of(h, by omega),
-        Succ(i) => λ h => match eq_dec(i, j) {
+        0 => λ h => absurd_of(h, by omega),
+        i + 1 => λ h => match eq_dec(i, j) {
             Inl(e) => {
                 have rest: sorted(env, i, λ k => only(k, j)) = 1 := chain(
-                    sorted_same(env, i, λ k => only(k, j), λ k => 0, λ k l => only_other(by omega)), sorted_none(env, i));
+                    sorted_same(env, i, λ k => only(k, j), λ k => 0, λ k l => only_other(by omega)), sorted_none(env, i)
+                );
                 calc {
                     power(env(i), only(i, j)) * sorted(env, i, λ k => only(k, j)) = power(env(j), 1) * 1
                         := cong_args(M.mul, cong_args(power, cong_fn(env, e), only_self(e)), rest),
@@ -143,28 +160,32 @@ theorem sorted_one<M: CommMonoid>(env: Nat → M, n, j: Nat): j < n → sorted(e
 }
 
 // Every word is the product of its letters, each as often as it occurs.
-theorem sorted_value<M: CommMonoid>(env: Nat → M, n: Nat, w: Word): bound(w) <= n → sorted(env, n, λ i => count(i, w)) = value(env, w) {
+theorem sorted_value<M: CommMonoid>(env: ℕ → M, n: ℕ, w: Word): bound(w) <= n → sorted(env, n, λ i => count(i, w)) = value(env, w) {
     match w {
         unit => λ h => sorted_none(env, n),
         letter(j) => λ h => sorted_one(env, n, j)(by omega),
         times(a, b) => λ h => chain(
             sorted_add(env, n, λ i => count(i, a), λ i => count(i, b)),
-            cong_args(M.mul, sorted_value(env, n, a)(by omega), sorted_value(env, n, b)(by omega))),
+            cong_args(M.mul, sorted_value(env, n, a)(by omega), sorted_value(env, n, b)(by omega))
+        ),
     }
 }
 
 // ## The question and its answer
 
-struct Equation { left: Word, right: Word }
+struct Equation {
+    left: Word,
+    right: Word
+}
 
-fn holds<M: CommMonoid>(env: Nat → M, e: Equation) → Sort { value(env, e.left) = value(env, e.right) }
+fn holds<M: CommMonoid>(env: ℕ → M, e: Equation) → Sort { value(env, e.left) = value(env, e.right) }
 
-fn size(e: Equation) → Nat { bound(e.left) + bound(e.right) }
+fn size(e: Equation) → ℕ { bound(e.left) + bound(e.right) }
 
 // Every letter occurs equally often on both sides.
-fn Balanced(e: Equation) → Sort { ∀ i: Nat, count(i, e.left) = count(i, e.right) }
+fn Balanced(e: Equation) → Sort { ∀ i: ℕ, count(i, e.left) = count(i, e.right) }
 
-theorem balanced_holds<M: CommMonoid>(env: Nat → M, e: Equation, h: Balanced(e)): holds(env, e) {
+theorem balanced_holds<M: CommMonoid>(env: ℕ → M, e: Equation, h: Balanced(e)): holds(env, e) {
     calc {
         value(env, e.left) = sorted(env, size(e), λ i => count(i, e.left)) := flip(sorted_value(env, size(e), e.left)(by omega)),
         = sorted(env, size(e), λ i => count(i, e.right)) := sorted_same(env, size(e), λ i => count(i, e.left), λ i => count(i, e.right), λ i l => h(i)),
@@ -175,11 +196,11 @@ theorem balanced_holds<M: CommMonoid>(env: Nat → M, e: Equation, h: Balanced(e
 // What the solver says about an equation. Both answers carry their proof.
 inductive Answer(e: Equation) {
     always(proof: Balanced(e)),
-    fails(letter: Nat, proof: ¬holds(only(letter), e))
+    fails(letter: ℕ, proof: ¬holds(only(letter), e))
 }
 
 // A letter that `w` doesn't have.
-theorem count_none(i: Nat, w: Word): bound(w) <= i → count(i, w) = 0 {
+theorem count_none(i: ℕ, w: Word): bound(w) <= i → count(i, w) = 0 {
     match w {
         unit => λ h => Refl(),
         letter(j) => λ h => only_other(by omega),
@@ -187,13 +208,16 @@ theorem count_none(i: Nat, w: Word): bound(w) <= i → count(i, w) = 0 {
     }
 }
 
-fn look(e: Equation, n: Nat, above: ∀ i: Nat, n <= i → count(i, e.left) = count(i, e.right)) → Answer(e) {
+fn look(e: Equation, n: ℕ, above: ∀ i: ℕ, n <= i → count(i, e.left) = count(i, e.right)) → Answer(e) {
     match n generalizing (above) {
-        Zero => always(λ i => above(i, by omega)),
-        Succ(k) with (next) => match eq_dec(count(k, e.left), count(k, e.right)) {
+        0 => always(λ i => above(i, by omega)),
+        k + 1 with (next) => match eq_dec(count(k, e.left), count(k, e.right)) {
             Inr(differ) => fails(k, differ),
             Inl(agree) => next(λ i l => match eq_dec(i, k) {
-                Inl(same) => { rw(same); agree },
+                Inl(same) => {
+                    rw(same);
+                    agree
+                },
                 Inr(other) => above(i, by omega),
             }),
         },
@@ -205,46 +229,66 @@ fn solve(e: Equation) → Answer(e) {
     look(e, size(e), λ i l => chain(count_none(i, e.left)(by omega), flip(count_none(i, e.right)(by omega))))
 }
 
-fn Answer::yes({ e: Equation }, a: Answer(e)) → Bool { match a { always(_) => true, fails(_, _) => false } }
+fn Answer::yes({ e: Equation }, a: Answer(e)) → Bool {
+    match a {
+        always(_) => true,
+        fails(_, _) => false
+    }
+}
 
 // ## Using the answer
 
-theorem Answer::balanced({ e: Equation }, a: Answer(e)): a.yes() = true → Balanced(e) {
-    match a { always(b) => λ _ => b, fails(_, _) => λ no => impossible_ft(no) }
+theorem Answer::balanced({ e: Equation }, a: Answer(e)): a.yes() → Balanced(e) {
+    match a {
+        always(b) => λ _ => b,
+        fails(_, _) => λ no => impossible_ft(no)
+    }
 }
 
-theorem by_solving<M: CommMonoid>(env: Nat → M, e: Equation, h: solve(e).yes() = true): holds(env, e) {
+theorem by_solving<M: CommMonoid>(env: ℕ → M, e: Equation, h: solve(e).yes()): holds(env, e) {
     balanced_holds(env, e, solve(e).balanced(h))
 }
 
-theorem says_yes(e: Equation, a: Answer(e)): (∀ env: Nat → Nat, holds(env, e)) → a.yes() = true {
-    match a { always(_) => λ _ => Refl(), fails(i, no) => λ all => absurd_of(all(only(i)), no) }
+theorem says_yes(e: Equation, a: Answer(e)): (∀ env: ℕ → ℕ, holds(env, e)) → a.yes() {
+    match a {
+        always(_) => λ _ => Refl(),
+        fails(i, no) => λ all => absurd_of(all(only(i)), no)
+    }
 }
 
 // It decides every equation. What holds for the numbers with `+` holds in every commutative monoid.
-theorem decides(e: Equation): solve(e).yes() = true ↔ (∀ env: Nat → Nat, holds(env, e)) {
+theorem decides(e: Equation): solve(e).yes() ↔ (∀ env: ℕ → ℕ, holds(env, e)) {
     ⟨λ h env => by_solving(env, e, h), says_yes(e, solve(e))⟩
 }
 
 // ## Reading: from a term to a word with the same value
 
 // The values of the letters: letter i is unknown number i.
-fn letters<M: CommMonoid>(xs: List<M>, i: Nat) → M {
+fn letters<M: CommMonoid>(xs: List<M>, i: ℕ) → M {
     match xs generalizing (i) {
-        Nil => 1,
-        Cons(x, rest) with (ih) => match i { Zero => x, Succ(j) => ih(j) },
+        [] => 1,
+        [x, ..rest] with (ih) => match i {
+            0 => x,
+            j + 1 => ih(j)
+        },
     }
 }
 
 // x is unknown number `place` of `xs`.
-class Among<M: CommMonoid>(xs: List<M>, x: M) { place: Nat, found: letters(xs, place) = x }
+class Among<M: CommMonoid>(xs: List<M>, x: M) {
+    place: ℕ,
+    found: letters(xs, place) = x
+}
 
 // x is the value of `word`, with the unknowns `xs`.
-class Reads<M: CommMonoid>(xs: List<M>, x: M) { word: Word, means: value(letters(xs), word) = x }
+class Reads<M: CommMonoid>(xs: List<M>, x: M) {
+    word: Word,
+    means: value(letters(xs), word) = x
+}
 
-inst fn first<M: CommMonoid>(implicit x: M, implicit rest: List<M>) → Among<M>(Cons(x, rest), x) { Among::mk(0, Refl()) }
+inst fn first<M: CommMonoid>(implicit x: M, implicit rest: List<M>) → Among<M>([x, ..rest], x) { Among::mk(0, Refl()) }
 
-inst fn later<M: CommMonoid>(implicit x, y: M, implicit rest: List<M>, inst a: Among<M>(rest, x)) → Among<M>(Cons(y, rest), x) { Among::mk(Succ(a.place), a.found) }
+inst fn later<M: CommMonoid>(implicit x, y: M, implicit rest: List<M>, inst a: Among<M>(rest, x)) → Among<M>([y, ..rest], x) { Among::mk(Succ(a.place), a.found) }
 
 inst fn reads_one<M: CommMonoid>(implicit xs: List<M>) → Reads<M>(xs, 1) { Reads::mk(unit, Refl()) }
 
@@ -255,8 +299,13 @@ inst fn reads_mul<M: CommMonoid>(implicit xs: List<M>, implicit x, y: M, inst a:
 inst fn reads_letter<M: CommMonoid>(implicit xs: List<M>, implicit x: M, inst a: Among<M>(xs, x)) → Reads<M>(xs, x) { Reads::mk(letter(a.place), a.found) }
 
 theorem monoid<M: CommMonoid>(xs: List<M>, implicit x, y: M, inst a: Reads<M>(xs, x), inst b: Reads<M>(xs, y),
-    h: solve(Equation::mk(a.word, b.word)).yes() = true): x = y {
-    calc { x = value(letters(xs), a.word) := flip(a.means), = value(letters(xs), b.word) := by_solving(letters(xs), Equation::mk(a.word, b.word), h), = y := b.means, }
+    h: solve(Equation::mk(a.word, b.word)).yes()): x = y
+{
+    calc {
+        x = value(letters(xs), a.word) := flip(a.means),
+        = value(letters(xs), b.word) := by_solving(letters(xs), Equation::mk(a.word, b.word), h),
+        = y := b.means,
+    }
 }
 
 // ## A program and a refusal
@@ -268,10 +317,14 @@ fn uneven → Equation { Equation::mk(times(letter(0), times(letter(0), letter(1
 
 theorem uneven_refused: solve(uneven).yes() = false { Refl() }
 
-theorem uneven_is_false: ¬(∀ env: Nat → Nat, holds(env, uneven)) { λ all => absurd_of(decides(uneven).mpr(all), λ yes => impossible_ft(yes)) }
+theorem uneven_is_false: ¬(∀ env: ℕ → ℕ, holds(env, uneven)) { λ all => absurd_of(decides(uneven).mpr(all), λ yes => impossible_ft(yes)) }
 
 // What the elaborator would print, with the letters written as in the source.
-inductive Part { text(s: String), the(letter: Nat), number(n: Nat) }
+inductive Part {
+    text(s: String),
+    the(letter: ℕ),
+    number(n: ℕ)
+}
 
 fn explain(e: Equation, a: Answer(e)) → List<Part> {
     match a {

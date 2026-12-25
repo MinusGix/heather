@@ -21,23 +21,23 @@ namespace LaidExample {
         length: BitVec(16)
     }
 
-    fn pack(p: Pair<BitVec(8), BitVec(16)>) → Header { Header::mk(p.fst, p.snd) }
+    fn pack(p: BitVec(8) × BitVec(16)) → Header { Header::mk(p.fst, p.snd) }
 
-    fn unpack(h: Header) → Pair<BitVec(8), BitVec(16)> { (h.tag, h.length) }
+    fn unpack(h: Header) → BitVec(8) × BitVec(16) { (h.tag, h.length) }
 
-    theorem back(h: Header): pack(unpack(h)) == h = Refl();
+    theorem back(h: Header): pack(unpack(h)) = h { Refl() }
 
-    theorem forth(p: Pair<BitVec(8), BitVec(16)>): unpack(pack(p)) == p = Refl();
+    theorem forth(p: BitVec(8) × BitVec(16)): unpack(pack(p)) = p { Refl() }
 
     fn schema() → LaidFields<Header, LaidIndex<Unit>> {
-        let tag = laid_derive<BitVec(8)>(BigEndian);
-        let length = laid_derive<BitVec(16)>(BigEndian);
+        let tag := laid_derive<BitVec(8)>(BigEndian);
+        let length := laid_derive<BitVec(16)>(BigEndian);
         laid(AsWritten, laid_extend(laid_first(tag), length), pack, unpack, back, forth)
     }
 
-    theorem tag_offset(): schema().part(Earlier(Triv)).offset == 0 { Refl() }
+    theorem tag_offset(): schema().part(Earlier(Triv)).offset = 0 { Refl() }
 
-    theorem length_offset(): schema().part(Latest).offset == 2 { Refl() }
+    theorem length_offset(): schema().part(Latest).offset = 2 { Refl() }
 
-    theorem length_read(bs: List<BitVec(8)>, at: Nat): Stored::get(Stored::u16_be(), bs, at + 2) == Stored::get(schema().codec, bs, at).length { schema().part(Latest).reads(bs, at) }
+    theorem length_read(bs: List<BitVec(8)>, at: ℕ): Stored::u16_be().get(bs, at + 2) = schema().codec.get(bs, at).length { schema().part(Latest).reads(bs, at) }
 }

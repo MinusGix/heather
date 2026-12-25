@@ -2,7 +2,7 @@
 mod programs;
 use programs::{check, check_files};
 
-const IMPORTS: &str = "import std::std;\nimport std::data::list::list;\nstruct P { a: ℕ, b: List<ℕ> }\nfn even(n: ℕ) → Bool { n % 2 = 0 }\n";
+const IMPORTS: &str = "import std::std;\nimport std::word;\nimport std::data::list::list;\nstruct P { a: ℕ, b: List<ℕ> }\nfn even(n: ℕ) → Bool { n % 2 = 0 }\n";
 
 #[test]
 fn a_test_computes_or_has_a_proof() {
@@ -13,8 +13,8 @@ fn a_test_computes_or_has_a_proof() {
 /// Each source, and the end of its message.
 const FAILS: &[(&str, &str)] = &[
     ("test 2 * 3 = 7;", "error: this test fails\ntest 2 * 3 = 7;\n     ^^^^^^^^^\n left: 6\nright: 7\n"),
-    ("test rev([1, 2, 3]) = [3, 1, 2];", " left: [3, 2, 1]\nright: [3, 1, 2]\nthey differ at `[1]`: 2 and 1\n"),
-    ("test rev([1, 2]) = [2, 1, 0];", " left: [2, 1]\nright: [2, 1, 0]\nthey differ at `[2]`: the left one ends, and the right one goes on with 0\n"),
+    ("test [1, 2, 3].rev() = [3, 1, 2];", " left: [3, 2, 1]\nright: [3, 1, 2]\nthey differ at `[1]`: 2 and 1\n"),
+    ("test [1, 2].rev() = [2, 1, 0];", " left: [2, 1]\nright: [2, 1, 0]\nthey differ at `[2]`: the left one ends, and the right one goes on with 0\n"),
     ("test P { a: 1 + 1, b: [1, 2] } = P { a: 2, b: [1, 3] };", "they differ at `.b[1]`: 2 and 3\n"),
     ("test (3: u8) + 254 = 2;", " left: 1\nright: 2\n"),
     // Only the part that is wrong.

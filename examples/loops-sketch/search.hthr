@@ -11,10 +11,10 @@ import loops;
 
 // The first place among the first `n` whose number isn't below `c`, in a sorted list.
 fn lower_bound(xs: List<u32>, c: u32, n: u64, fits: n.toNat() <= xs.len()) → u64 {
-    let mut lo = 0;
-    let mut hi = n;
+    let mut lo := 0;
+    let mut hi := n;
     while lo < hi {
-        let m = lo + (hi - lo) / 2;
+        let m := lo + (hi - lo) / 2;
         if xs[m] < c {
             lo := m + 1;
         } else {
@@ -35,7 +35,7 @@ fn Sorted(xs: List<u32>) → Sort { ∀ i, j: ℕ, i <= j → j < xs.len() → n
 struct Between(xs: List<u32>, c: u32, n, lo, hi: u64) {
     order: lo.toNat() <= hi.toNat(),
     fits: hi.toNat() <= n.toNat(),
-    smaller: ∀ i: ℕ, i < lo.toNat() → num(xs, i) < c.toNat(),
+    smaller: ∀ i < lo.toNat(), num(xs, i) < c.toNat(),
     others: ∀ i: ℕ, hi.toNat() <= i → i < n.toNat() → c.toNat() <= num(xs, i),
 }
 
@@ -66,7 +66,7 @@ theorem Between::before({ xs: List<u32> }, { c: u32 }, { n, lo, hi, m: u64 }, { 
 }
 
 // `found` is the first place whose number isn't below `c`, or `n`.
-fn Found(xs: List<u32>, c: u32, n, found: ℕ) → Sort { found <= n ∧ (∀ i: ℕ, i < found → num(xs, i) < c.toNat()) ∧ (∀ i: ℕ, found <= i → i < n → c.toNat() <= num(xs, i)) }
+fn Found(xs: List<u32>, c: u32, n, found: ℕ) → Sort { found <= n ∧ (∀ i < found, num(xs, i) < c.toNat()) ∧ (∀ i: ℕ, found <= i → i < n → c.toNat() <= num(xs, i)) }
 
 theorem lower_bound_is(xs: List<u32>, c: u32, n: u64, fits: n.toNat() <= xs.len(), sorted: Sorted(xs)): Found(xs, c, n.toNat(), (lower_bound(xs, c, n, fits)).toNat()) {
     have all: Between(xs, c, n, 0, n) := Between { order: by omega, fits: le_refl(_), smaller: λ i less => match (by omega: Empty) {}, others: λ i above less => match (by omega: Empty) {} };

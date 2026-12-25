@@ -34,7 +34,7 @@ inductive MsrAccess {
 }
 
 namespace MsrAccess {
-    fn position(x: MsrAccess) → Nat {
+    fn position(x: MsrAccess) → ℕ {
         match x {
             readWrite => 0,
             readOnly => 1,
@@ -48,7 +48,7 @@ namespace MsrAccess {
 }
 
 instance DecidableEq<MsrAccess> {
-    beq := |a, b| beq(MsrAccess::position(a), MsrAccess::position(b))
+    beq := λ a b => beq(a.position(), b.position())
 }
 
 record MsrRule {
@@ -65,29 +65,29 @@ record MsrRule {
 
 // Both ends are included.
 record MsrRange {
-    first: Nat,
-    last: Nat
+    first: ℕ,
+    last: ℕ
 }
 
 namespace MsrRange {
-    fn one(index: Nat) → MsrRange { MsrRange(first = index, last = index) }
+    fn one(index: ℕ) → MsrRange { MsrRange(first = index, last = index) }
 
     // Register `k` of each group of `size` registers.
-    fn each(x: MsrRange, size, k: Nat) → List<MsrRange> { List::map(|i| one(x.first + (size * i) + k), List::range(((x.last + 1) - x.first) / size)) }
+    fn each(x: MsrRange, size, k: ℕ) → List<MsrRange> { List::map(λ i => one(x.first + (size * i) + k), List::range(((x.last + 1) - x.first) / size)) }
 
-    fn contains(x: MsrRange, index: Nat) → Bool { ble(x.first, index) && ble(index, x.last) }
+    fn contains(x: MsrRange, index: ℕ) → Bool { ble(x.first, index) && ble(index, x.last) }
 }
 
-fn MsrTable → Sort { List<Pair<MsrRule, List<MsrRange>>> }
+fn MsrTable → Sort { List<MsrRule × List<MsrRange>> }
 
 namespace MsrRule {
     // Both vendors have these, with different bits.
-    fn specCtrl → Nat { 0x48 }
+    fn specCtrl → ℕ { 0x48 }
 
-    fn predCmd → Nat { 0x49 }
+    fn predCmd → ℕ { 0x49 }
 
     // Bits outside `defined` are reserved.
-    fn control(writable, defined: Bits(64)) → MsrRule { MsrRule(access = MsrAccess::readWrite, writable = writable, volatile = bv(0, 64), reserved = BitVec::complement(defined), unmodelled = bv(0, 64)) }
+    fn control(writable, defined: Bits(64)) → MsrRule { MsrRule(access = MsrAccess::readWrite, writable = writable, volatile = bv(0, 64), reserved = defined.complement(), unmodelled = bv(0, 64)) }
 
     fn constant → MsrRule { control(Masks::everyBit, Masks::everyBit) with { access = MsrAccess::readOnly } }
 
@@ -111,7 +111,7 @@ namespace MsrRule {
     fn partlyKnown(writable, known: Bits(64)) → MsrRule { control(writable, Masks::everyBit) with { unmodelled = BitVec::complement(writable | known) } }
 
     // What a counter counts. Some processors reserve pin control (19) and any thread (21).
-    fn eventSelect → MsrRule { gauge(Masks::bitsBelow(32) & (BitVec::complement(Masks::bitsAt([19, 21])))) }
+    fn eventSelect → MsrRule { gauge(Masks::bitsBelow(32) & (Masks::bitsAt([19, 21]).complement())) }
 
     fn accepting(rule: MsrRule, bits: Bits(64)) → MsrRule { rule with { writable = rule.writable | bits } }
 
@@ -121,35 +121,35 @@ namespace MsrRule {
     // The value, without the faults of a read. If the platform holds none, only the bits that are
     // always clear are known.
     fn observe(rule: MsrRule, held: Option<Bits(64)>) → Sem(Bits(64)) {
-        let unsettled = if Option::isSome(held) { rule.volatile } else { Masks::everyBit };
-        Sem::pure((<- Masks::disturb(unsettled, Option::getD(held, bv(0, 64)))) & (BitVec::complement(alwaysClear(rule))))
+        let unsettled := if held.isSome() { rule.volatile } else { Masks::everyBit };
+        Sem::pure((<- Masks::disturb(unsettled, held.getD(bv(0, 64)))) & (rule.alwaysClear().complement()))
     }
 
     fn read(rule: MsrRule, held: Option<Bits(64)>) → Sem(Bits(64)) {
         <- Fault::gpIf(beq(rule.access, MsrAccess::writeOnly));
         <- Fault::mayGpIf(beq(rule.access, MsrAccess::uncertain));
-        observe(rule, held)
+        rule.observe(held)
     }
 
     // Faults if the register cannot hold `v`.
     fn admit(rule: MsrRule, v: Bits(64)) → Sem(Unit) {
         <- Fault::gpIf(bne(v & rule.reserved, bv(0, 64)));
-        Fault::mayGpIf(! Bits::subsetOf(v, rule.writable))
+        Fault::mayGpIf(! v.subsetOf(rule.writable))
     }
 
     // The value kept when `v` is written over `old`.
     fn accept(rule: MsrRule, old, v: Bits(64)) → Sem(Bits(64)) {
-        let changed = v ⊕ (old & (BitVec::complement(rule.volatile)));
-        let tried = if beq(rule.access, MsrAccess::clearable) { changed & v } else { changed };
-        let doubtful = tried & (BitVec::complement(rule.writable));
-        let checked = ! (<- Sem::showsIf(Choice::commandBitsUnchecked, beq(rule.access, MsrAccess::writeOnly)));
-        <- Fault::gpIf((bne(v & rule.reserved, bv(0, 64)) && checked) || (beq(rule.access, MsrAccess::lockable) && Bits::bit(old, 0)));
+        let changed := v ⊕ (old & (rule.volatile.complement()));
+        let tried := if beq(rule.access, MsrAccess::clearable) { changed & v } else { changed };
+        let doubtful := tried & (rule.writable.complement());
+        let checked := ! (<- Sem::showsIf(Choice::commandBitsUnchecked, beq(rule.access, MsrAccess::writeOnly)));
+        <- Fault::gpIf((bne(v & rule.reserved, bv(0, 64)) && checked) || (beq(rule.access, MsrAccess::lockable) && old.bit(0)));
         <- Fault::stuckUnless(beq(changed & rule.unmodelled, bv(0, 64)));
-        <- Fault::mayGpIf(bne(doubtful, bv(0, 64)) || List::contains([MsrAccess::guarded, MsrAccess::uncertain], rule.access));
+        <- Fault::mayGpIf(bne(doubtful, bv(0, 64)) || [MsrAccess::guarded, MsrAccess::uncertain].contains(rule.access));
         Masks::disturb(doubtful, v)
     }
 
     // If the platform holds no value, the old one is unknown, so where bits are unmodelled even
     // writing the value just read may get stuck.
-    fn write(rule: MsrRule, index: Bits(32), held: Option<Bits(64)>, v: Bits(64)) → Sem(Unit) { if beq(rule.access, MsrAccess::readOnly) { Sem::maybe(Fault::gp) } else { Sem::askPlatform(PlatformReq::writeMsr(index, (<- accept(rule, (<- observe(rule, held)), v)))) } }
+    fn write(rule: MsrRule, index: Bits(32), held: Option<Bits(64)>, v: Bits(64)) → Sem(Unit) { if beq(rule.access, MsrAccess::readOnly) { Fault::gp.maybe() } else { Sem::askPlatform(PlatformReq::writeMsr(index, (<- rule.accept((<- rule.observe(held)), v)))) } }
 }

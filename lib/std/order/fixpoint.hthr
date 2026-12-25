@@ -132,9 +132,9 @@ fn Nat::iterate<A>(n: ℕ, f: A → A, x: A) → A {
 }
 
 // Stopping early and going on change nothing about this.
-theorem Monotone::iterate_le<A: Preorder>({ f: A → A }, mono: Monotone(f), { x, p: A }, above: x <= p, solution: f(p) <= p, n: ℕ): Nat::iterate(n, f, x) <= p {
+theorem Monotone::iterate_le<A: Preorder>({ f: A → A }, mono: Monotone(f), { x, p: A }, above: x <= p, solution: f(p) <= p, n: ℕ): n.iterate(f, x) <= p {
     match n {
         0 => above,
-        m + 1 with (ih) => A.le_trans(mono(Nat::iterate(m, f, x), p, ih), solution),
+        m + 1 with (ih) => A.le_trans(mono(m.iterate(f, x), p, ih), solution),
     }
 }

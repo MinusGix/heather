@@ -31,16 +31,16 @@ import x86::Syntax::X87Instr;
 namespace LoadStore {
     // A ten-byte number is accessed as eight bytes and two, neither promised to be atomic.
     fn readTenBytes(a: Address) → Sem(Bits(80)) {
-        let pair <- Order::loadInTurn(Choice::laterFaultFirst, { Access::loadAs(Atomicity::bytewise, 64, (<- ReadWrite::locateMem(a, 8, AccessKind::read))) }, { Access::loadAs(Atomicity::bytewise, 16, (<- ReadWrite::locateMem(Address::plus(a, 8), 2, AccessKind::read))) });
-        Sem::pure(BitVec::append(pair.snd, pair.fst))
+        let pair <- Order::loadInTurn(Choice::laterFaultFirst, { Access::loadAs(Atomicity::bytewise, 64, (<- ReadWrite::locateMem(a, 8, AccessKind::read))) }, { Access::loadAs(Atomicity::bytewise, 16, (<- ReadWrite::locateMem(a.plus(8), 2, AccessKind::read))) });
+        Sem::pure(pair.snd.append(pair.fst))
     }
 
     // A stopped store may still fault on its address.
-    fn writeNumber({ n: Nat }, a: Address, x: Bits(n)) → Sem(Unit) {
-        if X87::stopped((<- Stack::x87), Stack::storeStops) {
-            <- Sem::whenShown(Choice::stoppedStoreChecked, Sem::void(ReadWrite::locateMem(a, min(8, n / 8), AccessKind::write)));
-            Sem::whenShownIf(Choice::stoppedStoreChecked, beq(n, 80), Sem::void(ReadWrite::locateMem(Address::plus(a, 8), 2, AccessKind::write)))
-        } else if beq(n, 80) { ReadWrite::storeInTwo((<- Sem::quirk(Quirk::tenBytesCheckedFirst)), a, Bits::zext(64, x), Bits::slice(x, 64, 16)) } else { Access::store((<- ReadWrite::locateMem(a, n / 8, AccessKind::write)), x) }
+    fn writeNumber({ n: ℕ }, a: Address, x: Bits(n)) → Sem(Unit) {
+        if (<- Stack::x87).stopped(Stack::storeStops) {
+            <- Sem::whenShown(Choice::stoppedStoreChecked, ReadWrite::locateMem(a, min(8, n / 8), AccessKind::write).void());
+            Sem::whenShownIf(Choice::stoppedStoreChecked, beq(n, 80), ReadWrite::locateMem(a.plus(8), 2, AccessKind::write).void())
+        } else if beq(n, 80) { ReadWrite::storeInTwo((<- Sem::quirk(Quirk::tenBytesCheckedFirst)), a, Bits::zext(64, x), x.slice(64, 16)) } else { Access::store((<- ReadWrite::locateMem(a, n / 8, AccessKind::write)), x) }
     }
 }
 
@@ -67,7 +67,7 @@ namespace StMem {
 namespace LoadStore {
     fn readDecimal(a: Address) → Sem(Bits(80)) {
         let x <- readTenBytes(a);
-        if List::all(Extended::digits(x), |x'| blt(x', 10)) { Stack::computeOne(Ieee::exactly, Extended::ofDecimal(x)) } else { Sem::pure((<- Sem::undefinedResult(ChipResult::badDecimal, 80))([Bits::toNat(x)])) }
+        if Extended::digits(x).all(λ x' => blt(x', 10)) { Stack::computeOne(Ieee::exactly, Extended::ofDecimal(x)) } else { Sem::pure((<- Sem::undefinedResult(ChipResult::badDecimal, 80))([x.toNat()])) }
     }
 }
 
@@ -98,11 +98,11 @@ namespace X87Constant {
     }
 
     // Rounding a constant reports nothing. SDM 1 8.3.4.
-    fn value(c: X87Constant) → Sem(Bits(80)) { Sem::pure(Extended::round((<- Stack::fullPrecision), Nil, Ieee::scale(Extended::one, 1, exact(c))).value) }
+    fn value(c: X87Constant) → Sem(Bits(80)) { Sem::pure(Extended::round((<- Stack::fullPrecision), [], Ieee::scale(Extended::one, 1, c.exact())).value) }
 }
 
 namespace LoadStore {
-    fn writeConverted({ n: Nat }, a: Address, convert: X87Control → X87Value → Rounded(n)) → Sem(Unit) { writeNumber(a, (<- Rounded::report(convert((<- Stack::x87).control, (<- Stack::valueSt(X87::st0)))))) }
+    fn writeConverted({ n: ℕ }, a: Address, convert: X87Control → X87Value → Rounded(n)) → Sem(Unit) { writeNumber(a, (<- convert((<- Stack::x87).control, (<- Stack::valueSt(X87::st0))).report())) }
 }
 
 namespace X87Format {
@@ -110,10 +110,10 @@ namespace X87Format {
         match y {
             short(single) => LoadStore::writeConverted(a, Extended::toFloat(Ieee::single)),
             short(double) => LoadStore::writeConverted(a, Extended::toFloat(Ieee::double)),
-            short(int16) => LoadStore::writeConverted(a, |c| Extended::toSigned(16, c.mode)),
-            short(int32) => LoadStore::writeConverted(a, |c| Extended::toSigned(32, c.mode)),
-            int64 => LoadStore::writeConverted(a, |c| Extended::toSigned(64, c.mode)),
-            bcd => LoadStore::writeConverted(a, |c| Extended::toDecimal(c.mode)),
+            short(int16) => LoadStore::writeConverted(a, λ c => Extended::toSigned(16, c.mode)),
+            short(int32) => LoadStore::writeConverted(a, λ c => Extended::toSigned(32, c.mode)),
+            int64 => LoadStore::writeConverted(a, λ c => Extended::toSigned(64, c.mode)),
+            bcd => LoadStore::writeConverted(a, λ c => Extended::toDecimal(c.mode)),
             extended => { LoadStore::writeNumber(a, (<- Stack::copySt(X87::st0))) }
         }
     }

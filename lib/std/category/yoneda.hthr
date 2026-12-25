@@ -40,8 +40,8 @@ namespace Yoneda {
     // under the dependent witness for fullness.
     theorem fully_faithful_of_inverse.[v](C: Category.[0], D: Category.[v], F: Functor(C, D), undo: (a, b: C.obj) → D.hom(F.fobj(a), F.fobj(b)) → C.hom(a, b), section: (a, b: C.obj) → (t: D.hom(F.fobj(a), F.fobj(b))) → D.eqv(F.fobj(a), F.fobj(b), F.fmap(a, b, undo(a, b, t)), t), retract: (a, b: C.obj) → (f: C.hom(a, b)) → C.eqv(a, b, undo(a, b, F.fmap(a, b, f)), f), respect: (a, b: C.obj) → (s, t: D.hom(F.fobj(a), F.fobj(b))) → D.eqv(F.fobj(a), F.fobj(b), s, t) → C.eqv(a, b, undo(a, b, s), undo(a, b, t))): fully_faithful(C, D, F) {
         And::mk<full(C, D, F), faithful(C, D, F)>(λ a b t => ⟨undo(a, b, t), section(a, b, t)⟩, λ a b f g p => {
-            let u = F.fmap(a, b, f);
-            let v1 = F.fmap(a, b, g);
+            let u := F.fmap(a, b, f);
+            let v1 := F.fmap(a, b, g);
             C.htrans(a, b, f, undo(a, b, u), g, C.hsym(a, b, undo(a, b, u), f, retract(a, b, f)), C.htrans(a, b, undo(a, b, u), undo(a, b, v1), g, respect(a, b, u, v1, p), retract(a, b, g)))
         })
     }

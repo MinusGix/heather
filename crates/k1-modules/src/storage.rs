@@ -663,6 +663,7 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>, (context, for
         })?;
         let learned = read_learned(&mut data)?;
         let warnings = read_warnings(&mut data)?;
+        if heather_elab_v2_arena::strict() && !warnings.is_empty() { return Err(invalid("checked for `scripts/respell`")) }
         let (schema, all) = expand(unit, data, name, slots)?;
         let mut numbered: Vec<_> = loaded.iter().map(|&slot| slots[slot as usize]).collect();
         numbered.extend_from_slice(&all[slots.len()..]);

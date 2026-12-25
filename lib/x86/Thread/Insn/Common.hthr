@@ -57,24 +57,24 @@ import x86::Thread::View::{ View };
 
 namespace Follows {
     // Code that looks at the flags.
-    theorem with_flags<β>({ cx: Running }, { a, c: Bool }, code: Flags → Sem(β), y: Flags → Undefined → Act(β), v: View, next: From(cx, a, c, v, code(v.flags), y(v.flags))): From(cx, a, c, v, Sem::bind(Sem::regs, |r| code(r.flags)), |u| Act::bind(Act::flags, |f| y(f, u))) {
-        let whole = Sem::bind(Sem::regs, |r| code(r.flags));
-        have plain: From(cx, a, c, v, whole, y(v.flags)) = |p, s, m, w, same, clean| eq_subst_r(|f: Flags| Attains(cx, c, v, y(v.flags), code(f, cx.env, p), s, m), w.regs.flags, next(p, s, m, w, same, clean));
-        covered_from(cx := cx, a := a, b := c, v, whole, y(v.flags), |u| Act::bind(Act::flags, |f| y(f, u)), |u| covers(y(v.flags, u)(v), Act::bind(Act::flags, |f| y(f, u))(v), Refl(), Refl(), |met| met), plain)
+    theorem with_flags<β>({ cx: Running }, { a, c: Bool }, code: Flags → Sem(β), y: Flags → Undefined → Act(β), v: View, next: From(cx, a, c, v, code(v.flags), y(v.flags))): From(cx, a, c, v, Sem::regs.bind(λ r => code(r.flags)), λ u => Act::flags.bind(λ f => y(f, u))) {
+        let whole := Sem::regs.bind(λ r => code(r.flags));
+        have plain: From(cx, a, c, v, whole, y(v.flags)) := λ p s m w same clean => eq_subst_r(λ(f: Flags) => Attains(cx, c, v, y(v.flags), code(f, cx.env, p), s, m), w.regs.flags, next(p, s, m, w, same, clean));
+        covered_from(cx := cx, a := a, b := c, v, whole, y(v.flags), λ u => Act::flags.bind(λ f => y(f, u)), λ u => covers(y(v.flags, u)(v), Act::flags.bind(λ f => y(f, u))(v), Refl(), Refl(), λ met => met), plain)
     }
 
     // Where the needs are not met, the code may do anything.
-    theorem unmet<β>({ cx: Running }, { a, c: Bool }, v: View, code: Sem(β), y: Undefined → Act(β), no: Meets(cx.own, (y(Undefined::some, v)).needs) → Empty): From(cx, a, c, v, code, y) { |p, s, m, w, same, clean, met| false_elim(no(met(Undefined::some))) }
+    theorem unmet<β>({ cx: Running }, { a, c: Bool }, v: View, code: Sem(β), y: Undefined → Act(β), no: Meets(cx.own, (y(Undefined::some, v)).needs) → Empty): From(cx, a, c, v, code, y) { λ p s m w same clean met => false_elim(no(met(Undefined::some))) }
 
-    theorem reg_view({ sz: Size }, r: Reg(sz), v: View): (Act::readReg(r)(v)).view == v {
+    theorem reg_view({ sz: Size }, r: Reg(sz), v: View): (Act::readReg(r)(v)).view = v {
         match r {
-            low(_, g) => gpr_view(Gprs::get(v.gpr, g), v),
-            high(h) => gpr_view(Gprs::get(v.gpr, HighByte::gpr(h)), v)
+            low(_, g) => gpr_view(v.gpr.get(g), v),
+            high(h) => gpr_view(v.gpr.get(h.gpr()), v)
         }
     }
 
     // Reading an operand changes nothing.
-    theorem reg_mem_view({ sz: Size }, x: RegMem(sz), v: View): (Act::readRegMem(x)(v)).view == v {
+    theorem reg_mem_view({ sz: Size }, x: RegMem(sz), v: View): (Act::readRegMem(x)(v)).view = v {
         match x {
             reg(r) => reg_view(r, v),
             mem(a) => address_view(a, v)
@@ -82,14 +82,14 @@ namespace Follows {
     }
 
     // What a processor's oddity decides, when the view does the same either way.
-    theorem quirk({ cx: Running }, { a, b: Bool }, q: Quirk, { β: Sort }, f: Bool → Sem(β), y: Undefined → Act(β), v: View, each: (c: Bool) → From(cx, a, b, v, f(c), y)): From(cx, a, b, v, Sem::bind(Sem::quirk(q), f), y) {
+    theorem quirk({ cx: Running }, { a, b: Bool }, q: Quirk, { β: Sort }, f: Bool → Sem(β), y: Undefined → Act(β), v: View, each: (c: Bool) → From(cx, a, b, v, f(c), y)): From(cx, a, b, v, Sem::quirk(q).bind(f), y) {
         have at: (o: Option<Choice>) → From(cx, a, b, v, Sem::bind(match o {
-            Some(d) => Sem::usually(d, CpuModel::hasQuirk(cx.env.cpu, q)),
-            None => Sem::pure(CpuModel::hasQuirk(cx.env.cpu, q))
-        }, f), y) = |o| match o {
-            Some(d) => |p, s, m, w, same, clean, met| |c| each(_, p, s, m, w, same, clean, met),
+            Some(d) => Sem::usually(d, cx.env.cpu.hasQuirk(q)),
+            None => Sem::pure(cx.env.cpu.hasQuirk(q))
+        }, f), y) := λ o => match o {
+            Some(d) => λ p s m w same clean met => λ c => each(_, p, s, m, w, same, clean, met),
             None => each(_)
         };
-        |p, s, m, w, same, clean, met| at(Quirk::liftedBy(q), p, s, m, w, same, clean, met)
+        λ p s m w same clean met => at(q.liftedBy(), p, s, m, w, same, clean, met)
     }
 }

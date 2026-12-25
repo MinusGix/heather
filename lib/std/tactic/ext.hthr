@@ -11,30 +11,30 @@ export import self::cc::dag_grind;
 export import self::cc::egraph_conflict;
 
 // f(x) and f(y) share a head. The application edge arrives before x = y.
-fn ext_node(k, l, r: Nat) → HGNode { HGNode::mk(k, l, r, 0, 0, 0, None, None, false, Nil, false, false, Nil, 0) }
+fn ext_node(k, l, r: ℕ) → HGNode { HGNode::mk(k, l, r, 0, 0, 0, None, None, false, [], false, false, [], 0) }
 
 fn ext_graph() → CCGraph {
     let atom := ext_node(0, 0, 0);
-    CCGraph::mk([atom, atom, atom, ext_node(1, 0, 1), ext_node(1, 0, 2)], Nil, [HGEq::mk(1, 2, Some(7))], [HGNeq::mk(3, 4, Some(8))], Nil, Nil, Nil)
+    CCGraph::mk([atom, atom, atom, ext_node(1, 0, 1), ext_node(1, 0, 2)], [], [HGEq::mk(1, 2, Some(7))], [HGNeq::mk(3, 4, Some(8))], [], [], [])
 }
 
-fn ext_index(words: List<Nat>) → Bool {
+fn ext_index(words: List<ℕ>) → Bool {
     match forest_index(ext_graph(), words) {
         None => false,
         Some(f) => uf_connected(f.current.forest, 3, 4),
     }
 }
 
-theorem ext_defer(): ext_index([3, 4, 2, 3, 4, 0, 1, 2, 1, 0, 0, 0]) == true = Refl();
+theorem ext_defer(): ext_index([3, 4, 2, 3, 4, 0, 1, 2, 1, 0, 0, 0]) { Refl() }
 
-theorem ext_unjustified(): ext_index([3, 4, 2, 3, 4, 0]) == false = Refl();
+theorem ext_unjustified(): ext_index([3, 4, 2, 3, 4, 0]) = false { Refl() }
 
-theorem ext_fragment(): forest_index(ext_graph(), [1, 2, 1, 0, 0, 0, 1]) == None<BacktrackUnionFind<ProofEdge>> = Refl();
+theorem ext_fragment(): forest_index(ext_graph(), [1, 2, 1, 0, 0, 0, 1]) = None<BacktrackUnionFind<ProofEdge>> { Refl() }
 
 // The reverse path must retain the handle of the original disequality.
-fn ext_clash() → Option<Nat> {
+fn ext_clash() → Option<ℕ> {
     let atom := ext_node(0, 0, 0);
-    let g := CCGraph::mk([atom, atom], Nil, [HGEq::mk(0, 1, Some(7))], [HGNeq::mk(1, 0, Some(8))], Nil, Nil, Nil);
+    let g := CCGraph::mk([atom, atom], [], [HGEq::mk(0, 1, Some(7))], [HGNeq::mk(1, 0, Some(8))], [], [], []);
     match incremental(g) {
         None => None,
         Some(u) => match inc_clash(g.neqs, u.forest) {
@@ -44,6 +44,6 @@ fn ext_clash() → Option<Nat> {
     }
 }
 
-theorem ext_clash_handle(): ext_clash() == Some(8) = Refl();
+theorem ext_clash_handle(): ext_clash() = Some(8) { Refl() }
 
-theorem ext_forward_child(): inc_nodes([ext_node(1, 0, 1)], cc_new<ProofEdge>(0)) == None<IncrementalCC<ProofEdge>> = Refl();
+theorem ext_forward_child(): inc_nodes([ext_node(1, 0, 1)], cc_new<ProofEdge>(0)) = None<IncrementalCC<ProofEdge>> { Refl() }

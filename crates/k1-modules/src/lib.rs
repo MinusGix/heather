@@ -6,7 +6,7 @@
 //! Cache integrity assumes local writers: checksums detect damage, not forgery.
 use heather_trace as trace;
 use heather_k1::hash::{HashMap, HashSet};
-use heather_elab_v2_arena::{TEST, Called, Wrong, Access, BlockForm, Form, Learned, LeftOut, Module, Lends, default_tactic, derive_wire};
+use heather_elab_v2_arena::{TEST, Called, Wrong, strict, Access, BlockForm, Form, Learned, LeftOut, Module, Lends, default_tactic, derive_wire};
 use heather_k1::{self as k, Decl, Expr, Node, wire};
 use heather_syntax_v2::{self as s, Item};
 use std::{collections::{BTreeMap, BTreeSet}, fs, io::{self, Result}, path::{Path, PathBuf}, sync::{Arc, OnceLock}, time::Duration};
@@ -227,6 +227,8 @@ struct Unit<'a> {
     // Name, kind and frontend facts (including named/implicit parameters).
     rows: Vec<Row>,
     widths: Vec<usize>,
+    /// Which of them are a `test`, and so nothing that an importer gets.
+    tests: BTreeSet<usize>,
     forms: HashMap<usize, Shape>,
     tokens: Hash,
     derives: Vec<derive_wire::Request>,
@@ -306,6 +308,7 @@ impl<'a> Unit<'a> {
         let mut private = BTreeSet::new();
         let mut rows: Vec<Row> = Vec::new();
         let mut widths = Vec::new();
+        let mut tests = BTreeSet::new();
         let mut forms = HashMap::default();
         let mut derives = Vec::new();
         let mut runs = Vec::new();
@@ -503,6 +506,7 @@ impl<'a> Unit<'a> {
             let measured = ast.has_equation(id);
             let tactics: Vec<_> = given(h).into_iter().filter_map(|x| Some(default_tactic(&ast, x)?.to_owned())).collect();
             if !tactics.is_empty() { runs.push((ast[h.name.kind], tactics)); }
+            if test { tests.insert(widths.len()); }
             forms.insert(widths.len(), Shape::Terms(form_of(h, matches!(decl.kind.item, Item::Fn(..)), lends, decl.kind.instance, hidden), measured));
             if measured {
                 if tag == MODULE_OPAQUE {
@@ -521,7 +525,7 @@ impl<'a> Unit<'a> {
                 rows.push((name, tag, facts));
             }
         }
-        Ok(Self { label: String::new(), declared: Declared::of(&ast), import_spans, source, symbols: ast.symbols, imports, filters, private, rows, widths, forms, tokens, derives, runs })
+        Ok(Self { label: String::new(), declared: Declared::of(&ast), import_spans, source, symbols: ast.symbols, imports, filters, private, rows, widths, tests, forms, tokens, derives, runs })
     }
 
     fn ast(&self) -> s::Ast<'a> {
@@ -848,6 +852,8 @@ fn assemble(unit: &Unit<'_>, pass: Pass, m: &Module, touched: Vec<usize>, restar
     let mut warnings: Vec<Warning> = pass.warnings.into_iter().flatten().collect();
     warnings.sort_by_key(|w| (w.brackets.start, w.brackets.end, w.head.start, w.wrong != heather_elab_v2_arena::Wrong::NoReceiver));
     warnings.dedup_by_key(|w| w.brackets);
+    // The second check finds the others ([editor::every_error]).
+    if strict() && let Some(w) = warnings.first() { return Err(refuse(w.span(), w.message(unit.source))) }
     Ok(Compiled { warnings, output, layout, learned, delta: pass.delta, reads: pass.reads, asked: pass.asked, touched, restarts })
 }
 

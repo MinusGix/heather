@@ -20,6 +20,7 @@ test (3: u8) + 254 = 1;
 
 // Two can say the same, and one can stand in a namespace.
 test even(4);
+
 namespace Inside {
     test even(6);
 }

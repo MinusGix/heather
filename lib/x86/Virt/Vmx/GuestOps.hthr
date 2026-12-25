@@ -68,8 +68,8 @@ namespace Prog {
     // The same program, with `f` after each change to the saved registers.
     fn mapSaved<α>(f: Regs → Regs, t: Prog<α>) → Prog<α> {
         match t {
-            ask(persist(g), k) => Prog::ask(Req::persist(|r| f(g(r))), |a| mapSaved(f, k(a))),
-            ask(q, k) => Prog::ask(q, |a| mapSaved(f, k(a))),
+            ask(persist(g), k) => Prog::ask(Req::persist(λ r => f(g(r))), λ a => mapSaved(f, k(a))),
+            ask(q, k) => Prog::ask(q, λ a => mapSaved(f, k(a))),
             _ => t
         }
     }
@@ -77,32 +77,32 @@ namespace Prog {
 
 namespace Virt {
     // Run `m`, and let `undo` take back some of its changes however it ends.
-    fn undoing(undo: Regs → Regs, m: Sem(Unit)) → Sem(Unit) { |c, r| Prog::bind(Prog::mapSaved(undo, m(c, r)), |x| Prog::ret(((), undo(x.snd)))) }
+    fn undoing(undo: Regs → Regs, m: Sem(Unit)) → Sem(Unit) { λ c r => Prog::mapSaved(undo, m(c, r)).bind(λ x => Prog::ret(((), undo(x.snd)))) }
 }
 
 namespace VmxGuest {
-    fn portExits(g: VmxGuest, u: Virt::PortUse) → Sem(Bool) { if ! Vmcs::has(g.vmcs, VmxControl::ioBitmaps) { Sem::pure(Vmcs::has(g.vmcs, VmxControl::ioExiting)) } else if List::any(Virt::PortUse_numbers(u), |x| ble(pow(2, 16), x)) { Sem::pure(true) } else { Sem::pure(List::any((<- Sem::mapM(|k| Virt::mapBit(Vmcs::get(g.vmcs, Vmcs::ioBitmapA + (2 * (k / pow(2, 15)))), k % pow(2, 15)), Virt::PortUse_numbers(u))), |x| x)) } }
+    fn portExits(g: VmxGuest, u: Virt::PortUse) → Sem(Bool) { if ! g.vmcs.has(VmxControl::ioBitmaps) { Sem::pure(g.vmcs.has(VmxControl::ioExiting)) } else if Virt::PortUse_numbers(u).any(λ x => ble(pow(2, 16), x)) { Sem::pure(true) } else { Sem::pure((<- Sem::mapM(λ k => Virt::mapBit(g.vmcs.get(Vmcs::ioBitmapA + (2 * (k / pow(2, 15)))), k % pow(2, 15)), Virt::PortUse_numbers(u))).any(λ x => x)) } }
 
     fn portReport(u: Virt::PortUse, y: PortInstr) → Sem(ExitReport) {
         match y {
-            ins(_, size, _) => ExitReport::string(ExitReport::port(u), Seg::es, Gpr::rdi, size, Nil),
-            outs(_, seg, size, _) => ExitReport::string(ExitReport::port(u), seg, Gpr::rsi, size, [(InfoField::segment, Seg::number(seg))]),
+            ins(_, size, _) => ExitReport::port(u).string(Seg::es, Gpr::rdi, size, []),
+            outs(_, seg, size, _) => ExitReport::port(u).string(seg, Gpr::rsi, size, [(InfoField::segment, seg.number())]),
             _ => Sem::pure(ExitReport::port(u))
         }
     }
 
     fn interceptPort(g: VmxGuest, i: PortInstr) → Sem(Unit) {
         let u <- Virt::portUse(i);
-        Sem::when((<- portExits(g, u)), {
-            <- VmxGuest::throughApic(g, VmxGuest::Operation::other, Port::authorize(u.port));
+        Sem::when((<- g.portExits(u)), {
+            <- g.throughApic(VmxGuest::Operation::other, u.port.authorize());
             VmxGuest::exitWith(VmxExit::io, (<- portReport(u, i)))
         })
     }
 
     // Start again from the element that reached the APIC-access page.
     fn retryElement(g: VmxGuest, e: Exception) → Sem(Unit) {
-        <- Sem::when(Vmcs::has(g.vmcs, VmxControl::tprShadow) && Exception::reachesApic(e), {
-            <- VmxGuest::persistGuest(g with { oneElement = true });
+        <- Sem::when(g.vmcs.has(VmxControl::tprShadow) && e.reachesApic(), {
+            <- (g with { oneElement = true }).persistGuest();
             <- Progress::persistResumeFlag;
             Sem::lift(Prog::exit(Exit::resume))
         });
@@ -112,31 +112,31 @@ namespace VmxGuest {
     // Under the monitor trap flag a repeated instruction does one element, as under TF.
     fn oneRound(g: VmxGuest, m: Sem(Unit)) → Sem(Unit) {
         let r <- Sem::regs;
-        let set: Bool → DebugCtl → Regs → Regs = |tf, c, s| s with { systemFlags = s.systemFlags with { tf = tf }, debug = s.debug with { debugCtl = c } };
-        let stepped: Sem(Unit) → Sem(Unit) = |x| Virt::undoing(set(r.systemFlags.tf, r.debug.debugCtl), {
-            <- Sem::modifyRegs(set(true, DebugCtl::afterDebugException(r.debug.debugCtl)));
+        let set: Bool → DebugCtl → Regs → Regs := λ tf c s => s with { systemFlags = s.systemFlags with { tf = tf }, debug = s.debug with { debugCtl = c } };
+        let stepped: Sem(Unit) → Sem(Unit) := λ x => Virt::undoing(set(r.systemFlags.tf, r.debug.debugCtl), {
+            <- Sem::modifyRegs(set(true, r.debug.debugCtl.afterDebugException()));
             x
         });
-        if g.oneElement { stepped(VmxGuest::throughApic(g, VmxGuest::Operation::basic, m)) } else { Sem::onFault(if Vmcs::has(g.vmcs, VmxControl::monitorTrap) { stepped(m) } else { m }, retryElement(g)) }
+        if g.oneElement { stepped(g.throughApic(VmxGuest::Operation::basic, m)) } else { Sem::onFault(if g.vmcs.has(VmxControl::monitorTrap) { stepped(m) } else { m }, g.retryElement()) }
     }
 
     // A long gap starts a new loop, and a long loop exits.
     fn timePause(g: VmxGuest) → Sem(Unit) {
         let now <- Sem::askPlatform(PlatformReq::clock);
-        let same = Option::filter(|p| ble(now - p.last, Bits::toNat(Vmcs::get(g.vmcs, Vmcs::pauseGap))), g.pauses);
-        let first = Option::getD(Option::map(|x| x.first, same), now);
-        <- Sem::when(blt(Bits::toNat(Vmcs::get(g.vmcs, Vmcs::pauseWindow)), now - first), VmxGuest::exitWith(VmxExit::pause, ExitReport::nothing));
-        VmxGuest::setGuest(g with { pauses = Some(PauseLoop(first = first, last = now)) })
+        let same := Option::filter(λ p => ble(now - p.last, g.vmcs.get(Vmcs::pauseGap).toNat()), g.pauses);
+        let first := Option::map(λ x => x.first, same).getD(now);
+        <- Sem::when(blt(g.vmcs.get(Vmcs::pauseWindow).toNat(), now - first), VmxGuest::exitWith(VmxExit::pause, ExitReport::nothing));
+        (g with { pauses = Some(PauseLoop(first = first, last = now)) }).setGuest()
     }
 
     fn pause(g: VmxGuest) → Sem(Unit) {
-        <- Sem::when(Vmcs::has(g.vmcs, VmxControl::pauseExiting), VmxGuest::exitWith(VmxExit::pause, ExitReport::nothing));
-        Sem::when(Vmcs::has(g.vmcs, VmxControl::pauseLoopExiting) && beq((<- Sem::regs).cpl, Segment::ring0), timePause(g))
+        <- Sem::when(g.vmcs.has(VmxControl::pauseExiting), VmxGuest::exitWith(VmxExit::pause, ExitReport::nothing));
+        Sem::when(g.vmcs.has(VmxControl::pauseLoopExiting) && beq((<- Sem::regs).cpl, Segment::ring0), g.timePause())
     }
 
     // A store or an event may have ended the watch.
     fn armed → Sem(ExitReport) {
-        let ended <- if List::isEmpty((<- Sem::regs).monitored) { Sem::pure(true) } else { Sem::anyBool };
+        let ended <- if (<- Sem::regs).monitored.isEmpty() { Sem::pure(true) } else { Sem::anyBool };
         Sem::pure(ExitReport::value(Bits::ofBool(64, ! ended)))
     }
 
@@ -144,49 +144,49 @@ namespace VmxGuest {
     // surely name a shallow state.
     fn execMwait(g: VmxGuest) → Sem(Unit) {
         let options: WaitOptions <- ReadWrite::readGpr(Size::b32, Gpr::rcx);
-        let masked = WaitOptions::breaksWhenMasked(options) && (! (<- Sem::regs).systemFlags.ie);
-        let waits = (! List::isEmpty((<- Sem::regs).monitored)) || WaitOptions::monitorless(options);
+        let masked := options.breaksWhenMasked() && (! (<- Sem::regs).systemFlags.ie);
+        let waits := (! (<- Sem::regs).monitored.isEmpty()) || options.monitorless();
         <- Virt::checksOf(Instr::wait(WaitInstr::mwait));
-        Sem::when(! (masked && VmxGuest::awaitsInterruptWindow(g)), {
-            <- Sem::when(waits && (! List::contains([0, 15], Bits::field((<- Registers::gpr(Gpr::rax)), 4, 4))), { VmxGuest::startDeepWait(g, (<- Sem::ask(Req::readApic)).preemptionTimer) });
-            WaitInstr::run(WaitInstr::mwait)
+        Sem::when(! (masked && g.awaitsInterruptWindow()), {
+            <- Sem::when(waits && (! [0, 15].contains((<- Registers::gpr(Gpr::rax)).field(4, 4))), { g.startDeepWait((<- Sem::ask(Req::readApic)).preemptionTimer) });
+            WaitInstr::mwait.run()
         })
     }
 
-    fn interceptTrap(g: VmxGuest, e: Interrupt, info: Sem(Bits(64))) → Sem(Unit) { Sem::when(VmxGuest::catches(g, Bits::zext(64, Interrupt::vector(e))), { Virt::vmExit(VmExit::vmx(VmxExit::qualified(VmxExit::exception, (<- info)) with { event = (<- VmxGuest::signalWord(g, e)), nextRip = Some((<- Sem::regs).rip) })) }) }
+    fn interceptTrap(g: VmxGuest, e: Interrupt, info: Sem(Bits(64))) → Sem(Unit) { Sem::when(g.catches(Bits::zext(64, e.vector())), { Virt::vmExit(VmExit::vmx(VmxExit::qualified(VmxExit::exception, (<- info)) with { event = (<- g.signalWord(e)), nextRip = Some((<- Sem::regs).rip) })) }) }
 
     fn keepingNmiBlocked(g: VmxGuest, m: Sem(Unit)) → Sem(Unit) {
-        let blocked = (<- Sem::regs).nmiBlocked;
-        if Vmcs::iretKeepsBlocking(g.vmcs) { Virt::undoing(|r: Regs| r with { nmiBlocked = blocked }, m) } else { m }
+        let blocked := (<- Sem::regs).nmiBlocked;
+        if g.vmcs.iretKeepsBlocking() { Virt::undoing(λ(r: Regs) => r with { nmiBlocked = blocked }, m) } else { m }
     }
 
     // A fault on the redirection map comes during the event's delivery. SDM 3C 30.2.4.
-    fn readRedirection(vector: Bits(8)) → Sem(Unit) { Sem::beforeFault(Sem::void(Vme::takes(vector)), Sem::notifyHost(GuestNotice::delivering(Interrupt::software(SoftwareKind::interrupt, vector), (<- Sem::regs).rip))) }
+    fn readRedirection(vector: Bits(8)) → Sem(Unit) { Vme::takes(vector).void().beforeFault(Sem::notifyHost(GuestNotice::delivering(Interrupt::software(SoftwareKind::interrupt, vector), (<- Sem::regs).rip))) }
 
     // With FRED a system call is an event. SDM 3C 30.2.4.
     fn enterKernel(g: VmxGuest, i: FarInstr, call: Interrupt) → Sem(Unit) {
         if ! (<- Sem::regs).cr4.fred {
-            <- FarInstr::run(i);
-            VmxGuest::mayDropNoted(g)
+            <- i.run();
+            g.mayDropNoted()
         } else {
             <- Virt::checksOf(Instr::far(i));
-            <- VmxGuest::mayDropNoted(g);
+            <- g.mayDropNoted();
             Delivery::enter(call)
         }
     }
 
     // The last bit of the field stands for all higher numbers in EAX.
-    fn exitIfListed(g: VmxGuest, field, code: Nat) → Sem(Unit) { Sem::when(Bits::bit(Vmcs::get(g.vmcs, field), min(Bits::toNat((<- ReadWrite::readGpr(Size::b32, Gpr::rax))), 63)), VmxGuest::exitWith(code, ExitReport::nothing)) }
+    fn exitIfListed(g: VmxGuest, field, code: ℕ) → Sem(Unit) { Sem::when(g.vmcs.get(field).bit(min((<- ReadWrite::readGpr(Size::b32, Gpr::rax)).toNat(), 63)), VmxGuest::exitWith(code, ExitReport::nothing)) }
 
     fn privilegedState → Sem(Unit) {
-        let ts = (<- Sem::regs).cr0.ts;
+        let ts := (<- Sem::regs).cr0.ts;
         <- Fault::nmIf(ts && (! (<- Sem::showsIf(Choice::exitBeforeDeviceFault, ts))));
         Fault::requireCpl0
     }
 
-    fn supervisorState(g: VmxGuest, code: Nat, a: Address) → Sem(Unit) {
-        VmxGuest::needing(g, VmxControl::enableXsaves, {
-            Sem::when(bne((<- ReadWrite::readEdxEax) & (<- Sem::regs).xss & Vmcs::get(g.vmcs, Vmcs::xssExiting), bv(0, 64)), {
+    fn supervisorState(g: VmxGuest, code: ℕ, a: Address) → Sem(Unit) {
+        g.needing(VmxControl::enableXsaves, {
+            Sem::when(bne((<- ReadWrite::readEdxEax) & (<- Sem::regs).xss & g.vmcs.get(Vmcs::xssExiting), bv(0, 64)), {
                 <- ExecUnit::requireXsave;
                 <- privilegedState;
                 VmxGuest::exitWith(code, (<- ExitReport::memory(a)))
@@ -203,18 +203,18 @@ namespace VmxGuest {
     // The top entries of PAE paging stay as they are.
     fn switchEptp(g: VmxGuest) → Sem(Unit) {
         let c <- Sem::cpu;
-        let k = Bits::zext(64, (<- ReadWrite::readGpr(Size::b32, Gpr::rcx)));
-        <- Sem::when(ble(512, Bits::toNat(k)), VmxGuest::exitWith(VmxExit::vmfunc, ExitReport::nothing));
-        let pointer <- Virt::loadPhysical(64, Bits::toNat(Vmcs::get(g.vmcs, Vmcs::eptpList)) + (8 * Bits::toNat(k)));
+        let k := Bits::zext(64, (<- ReadWrite::readGpr(Size::b32, Gpr::rcx)));
+        <- Sem::when(ble(512, k.toNat()), VmxGuest::exitWith(VmxExit::vmfunc, ExitReport::nothing));
+        let pointer <- Virt::loadPhysical(64, g.vmcs.get(Vmcs::eptpList).toNat() + (8 * k.toNat()));
         <- Virt::checkLeases;
-        let sameWalk = beq(EptPointer::levels(pointer), EptPointer::levels(Vmcs::get(g.vmcs, Vmcs::eptPointer)));
-        <- Sem::when((! sameWalk) || (! CpuModel::acceptsEptPointer(c, pointer)), VmxGuest::exitWith(VmxExit::vmfunc, ExitReport::nothing));
-        let v = Vmcs::setAll(g.vmcs, Cons((Vmcs::eptPointer, pointer), if VmxSupport::hasField(c.vmx, Vmcs::eptpIndex) { [(Vmcs::eptpIndex, k)] } else { Nil }));
-        let old <- Fault::orStuck(Paging::space(Regs::paging((<- Sem::regs))));
-        <- VmxGuest::setGuest(g with { vmcs = v });
-        let nested = Vmcs::space(v, (<- Sem::regs), VmxSupport::eptVpid(c.vmx)).nested;
+        let sameWalk := beq(EptPointer::levels(pointer), EptPointer::levels(g.vmcs.get(Vmcs::eptPointer)));
+        <- Sem::when((! sameWalk) || (! c.acceptsEptPointer(pointer)), VmxGuest::exitWith(VmxExit::vmfunc, ExitReport::nothing));
+        let v := g.vmcs.setAll([(Vmcs::eptPointer, pointer), ..if c.vmx.hasField(Vmcs::eptpIndex) { [(Vmcs::eptpIndex, k)] } else { [] }]);
+        let old <- Fault::orStuck(Regs::paging((<- Sem::regs)).space());
+        <- (g with { vmcs = v }).setGuest();
+        let nested := v.space((<- Sem::regs), c.vmx.eptVpid()).nested;
         <- Sem::when(beq(old.asid, bv(0, 32)), Virt::changeTlb(TlbOp::flush(TlbFlush::withoutVpids)));
-        <- Virt::setVirt(|s| s with { space = old with { nested = nested } });
+        <- Virt::setVirt(λ s => s with { space = old with { nested = nested } });
         <- Sem::commit;
         <- Virt::adoptCached;
         Sem::unlessShown(Choice::guestSwitchKeepsPrefetch, Access::discardPrefetch)
@@ -222,35 +222,35 @@ namespace VmxGuest {
 
     // Only function 0 can be enabled.
     fn execVmfunc(g: VmxGuest) → Sem(Unit) {
-        let n = Bits::toNat((<- ReadWrite::readGpr(Size::b32, Gpr::rax)));
-        <- Fault::udIf((! Vmcs::has(g.vmcs, VmxControl::functions)) || blt(63, n));
-        if Vmcs::has(g.vmcs, VmxControl(field = Vmcs::functionControls, bit = n)) { switchEptp(g) } else { VmxGuest::exitWith(VmxExit::vmfunc, ExitReport::nothing) }
+        let n := (<- ReadWrite::readGpr(Size::b32, Gpr::rax)).toNat();
+        <- Fault::udIf((! g.vmcs.has(VmxControl::functions)) || blt(63, n));
+        if g.vmcs.has(VmxControl(field = Vmcs::functionControls, bit = n)) { g.switchEptp() } else { VmxGuest::exitWith(VmxExit::vmfunc, ExitReport::nothing) }
     }
 
-    fn setShadowVmcs(g: VmxGuest, a: PAddr, v: Vmcs) → Sem(Unit) { VmxGuest::setGuest(g with { root = VmxRoot::hold(g.root, a, v) }) }
+    fn setShadowVmcs(g: VmxGuest, a: PAddr, v: Vmcs) → Sem(Unit) { (g with { root = g.root.hold(a, v) }).setGuest() }
 
     // The manual does not say which VMCS notes the error.
-    fn vmFailValid(g: VmxGuest, a: PAddr, shadow: Vmcs, error: Nat) → Sem(Unit) {
-        let number = Bits::ofNat(64, error);
-        <- if (<- Sem::shows(Choice::vmxOptionsReportFree)) { VmxGuest::setField(g, Vmcs::instructionError, number) } else { setShadowVmcs(g, a, Vmcs::set(shadow, Vmcs::instructionError, number)) };
+    fn vmFailValid(g: VmxGuest, a: PAddr, shadow: Vmcs, error: ℕ) → Sem(Unit) {
+        let number := Bits::ofNat(64, error);
+        <- if (<- Sem::shows(Choice::vmxOptionsReportFree)) { g.setField(Vmcs::instructionError, number) } else { g.setShadowVmcs(a, shadow.set(Vmcs::instructionError, number)) };
         Registers::setOnlyFlag(Flag::zf, true)
     }
 
     // Run `m` on the shadow VMCS, unless the bitmap asks for the exit. SDM 3C 28.1.3.
-    fn shadowed(g: VmxGuest, bitmap: Nat, number: Gpr, exit: Sem(Unit), m: PAddr → Vmcs → Sem(Unit)) → Sem(Unit) {
+    fn shadowed(g: VmxGuest, bitmap: ℕ, number: Gpr, exit: Sem(Unit), m: PAddr → Vmcs → Sem(Unit)) → Sem(Unit) {
         let e <- Privileged::readNative(number);
-        <- Sem::when((! Vmcs::has(g.vmcs, VmxControl::shadowing)) || bne(e >> 15, bv(0, 64)), exit);
-        <- Sem::when((<- Virt::mapBit(Vmcs::get(g.vmcs, bitmap), Bits::toNat(e))), exit);
+        <- Sem::when((! g.vmcs.has(VmxControl::shadowing)) || bne(e >> 15, bv(0, 64)), exit);
+        <- Sem::when((<- Virt::mapBit(g.vmcs.get(bitmap), e.toNat())), exit);
         <- Fault::requireCpl0;
-        match Vmcs::shadowVmcs(g.vmcs) {
-            Some(a) => { m(a, (<- VmxRoot::activated(g.root, a))) },
+        match g.vmcs.shadowVmcs() {
+            Some(a) => { m(a, (<- g.root.activated(a))) },
             None => VmxRoot::vmFailInvalid
         }
     }
 
     // A processor with SEAM offers this control. SDM 3C 35.1.3.
     fn tdcall → Sem(Unit) {
-        <- Sem::when(! VmxSupport::allows((<- Sem::cpu).vmx, VmxControl::seamWidth), Fault::udUnlessHidden);
+        <- Sem::when(! (<- Sem::cpu).vmx.allows(VmxControl::seamWidth), Fault::udUnlessHidden);
         <- Fault::requireCpl0;
         VmxGuest::exitWith(VmxExit::tdcall, ExitReport::nothing)
     }

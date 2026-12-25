@@ -4,7 +4,7 @@ import std::data::lanes;
 
 // What it stands for.
 fn one_by_one(xs, ys: List<u32>, n: u64, p: n.toNat() <= xs.len(), q: n.toNat() <= ys.len()) → u64 {
-    let mut total = 0;
+    let mut total := 0;
     for i in n.toNat() {
         total := total + xs[i].resize(64) * ys[i].resize(64);
     }

@@ -8,35 +8,35 @@ fn a_name_in_its_own_definition_is_itself() {
     let library = "import std::core; import std::num; import std::data;\n";
     let itself = "is the function that is being declared here, and nothing shows that the recursion ends.";
     let same = "`n` doesn't get smaller at each call (omega: counterexample to n < n [n = 0]). If another number does, write it after the type, as in `decreases n`";
-    // The library has a `half` too, and this computed `half(9) = 3`.
+    // The library has a `low_bit` too, and this once meant that one.
     wrong_refusals("own-name", library, &[
-        ("fn half(n: Nat) → Nat { if 1 < n { half(n) } else { 0 } }", &format!(":2:36: error: `half` {itself} `n` doesn't get smaller at each call (omega: counterexample to n < n [n = 2]). \
-            If another number does, write it after the type, as in `decreases n`. For the one that was there before, write `std::num::nat::half`\n")),
+        ("fn low_bit(n: Nat) → Nat { if 1 < n { low_bit(n) } else { 0 } }", &format!(":2:39: error: `low_bit` {itself} `n` doesn't get smaller at each call (omega: counterexample to n < n [n = 2]). \
+            If another number does, write it after the type, as in `decreases n`. For the one that was there before, write `std::num::nat::low_bit`\n")),
         ("fn sum(n: Nat) → Nat { Succ(match n { Zero => 0, Succ(k) => sum(n) }) }", &format!(":2:61: error: `sum` {itself}")),
-        ("namespace T { fn half(n: Nat) → Nat { half(n) } }", &format!("`half` {itself} {same}. For the one")),
-        ("fn T::half(n: Nat) → Nat { half(n) }", &format!("`half` {itself} {same}. For the one")),
-        ("fn T::half(n: Nat) → Nat { T::half(n) }", &format!(" {itself} {same}. For the one")),
+        ("namespace T { fn low_bit(n: Nat) → Nat { low_bit(n) } }", &format!("`low_bit` {itself} {same}. For the one")),
+        ("fn T::low_bit(n: Nat) → Nat { low_bit(n) }", &format!("`low_bit` {itself} {same}. For the one")),
+        ("fn T::low_bit(n: Nat) → Nat { T::low_bit(n) }", &format!(" {itself} {same}. For the one")),
         ("fn step(n: Nat) → Nat { n + 1 } fn T::step(n: Nat) → Nat { step(n) }", &format!(":2:60: error: `step` {itself} {same}\n")),
-        ("fn Nat::half(n: Nat) → Nat { if 1 < n { (n - 2).half() } else { 0 } }", &format!("`Nat::half` {itself} A number gets smaller at each call. Write it after the type: `decreases n`\n")),
-        ("fn half(n: Nat) → Nat { let mut i = 0; while i < n decreasing n - i { i = half(i) + 1; } i }", "while decrease proof failed: omega: counterexample to n - (half(i) + 1) < n - i ["),
+        ("fn Nat::low_bit(n: Nat) → Nat { if 1 < n { (n - 2).low_bit() } else { 0 } }", &format!("`Nat::low_bit` {itself} A number gets smaller at each call. Write it after the type: `decreases n`\n")),
+        ("fn low_bit(n: Nat) → Nat { let mut i = 0; while i < n decreasing n - i { i = low_bit(i) + 1; } i }", "while decrease proof failed: omega: counterexample to n - (low_bit(i) + 1) < n - i ["),
         ("fn Some(n: Nat) → Option<Nat> { Some(n) }", &format!("`Some` {itself} {same}. For the one that was there before, write `std::core::option::Some`\n")),
         ("fn Option::Some(n: Nat) → Option<Nat> { Option::Some(n) }", &format!("`Some` {itself} {same}")),
-        ("fn half(n: Nat, h: half(n) = 0) → Nat { n }", ":2:20: error: `half` is being declared here, so it can't be part of its own type. For the one that was there before, write `std::num::nat::half`\n"),
-        ("axiom half(n: Nat): half(n) = n;", "`half` is being declared here, so it can't be part of its own type"),
+        ("fn low_bit(n: Nat, h: low_bit(n) = 0) → Nat { n }", ":2:23: error: `low_bit` is being declared here, so it can't be part of its own type. For the one that was there before, write `std::num::nat::low_bit`\n"),
+        ("axiom low_bit(n: Nat): low_bit(n) = n;", "`low_bit` is being declared here, so it can't be part of its own type"),
         ("theorem half_le(n: Nat): n ≤ n { half_le(n) }", &format!("`half_le` is the theorem that is being declared here, and nothing shows that the recursion ends. {same}. For the one that was there before, write `std::num::nat::half_le`\n")),
         ("theorem omega(n: Nat): n ≤ n { omega() }", "`omega` is the theorem that is being declared here"),
         ("theorem same(n: Nat): n = n + 0 { by rw(same(n)) }", "`same` is the theorem that is being declared here"),
     ]);
     for (ok, text) in check("own-name-control", &[
-        "fn half(n: Nat) → Nat { if 1 < n { half(n - 2) + 1 } else { 0 } } theorem four: half(9) = 4 { Refl() }",
-        "fn T::half(n: Nat) → Nat { match n { Succ(Succ(k)) => T::half(k), _ => 7 } } theorem seven: T::half(9) = 7 { Refl() }",
-        "fn T::half(n: Nat) → Nat decreases n { if 1 < n { T::half(n - 2) } else { 7 } } theorem seven: T::half(9) = 7 { Refl() }",
-        "fn half(n: Nat) → Nat decreases n { if 1 < n { half(n - 2) + 1 } else { 0 } } theorem four: half(9) = 4 { Refl() }",
-        "fn half(n: Nat) → Nat { match n { Succ(Succ(k)) => half(k), _ => 7 } } theorem seven: half(9) = 7 { Refl() }",
-        "fn T::half(n: Nat) → Nat { std::num::nat::half(n) } theorem four: T::half(9) = 4 { Refl() }",
+        "fn low_bit(n: Nat) → Nat { if 1 < n { low_bit(n - 2) + 1 } else { 0 } } theorem four: low_bit(9) = 4 { Refl() }",
+        "fn T::low_bit(n: Nat) → Nat { match n { Succ(Succ(k)) => T::low_bit(k), _ => 7 } } theorem seven: T::low_bit(9) = 7 { Refl() }",
+        "fn T::low_bit(n: Nat) → Nat decreases n { if 1 < n { T::low_bit(n - 2) } else { 7 } } theorem seven: T::low_bit(9) = 7 { Refl() }",
+        "fn low_bit(n: Nat) → Nat decreases n { if 1 < n { low_bit(n - 2) + 1 } else { 0 } } theorem four: low_bit(9) = 4 { Refl() }",
+        "fn low_bit(n: Nat) → Nat { match n { Succ(Succ(k)) => low_bit(k), _ => 7 } } theorem seven: low_bit(9) = 7 { Refl() }",
+        "fn T::low_bit(n: Nat) → Nat { std::num::nat::low_bit(n) } theorem one: T::low_bit(9) = 1 { Refl() }",
         "fn Some(n: Nat) → Option<Nat> { Option::Some(n) }",
         // A parameter hides the function.
-        "fn half(half: Nat → Nat) → Nat { half(3) } theorem three: half(λ n => n) = 3 { Refl() }",
+        "fn low_bit(low_bit: Nat → Nat) → Nat { low_bit(3) } theorem three: low_bit(λ n => n) = 3 { Refl() }",
     ].map(|source| format!("{library}{source}\n"))) { assert!(ok, "{text}"); }
 }
 

@@ -35,15 +35,15 @@ import x86::Std::List::{ List::filter };
 
 // A walk reads an entry of the tables, or marks one.
 inductive WalkEvent(t: Tables, e: MemEvent) {
-    reads(faults: Bool, a: PAddr, x, entry: PageEntry, here: t(a) == Some(entry), event: e == MemEvent::walkRead(faults, Bytes::run(a, bytesOf(x)))),
-    marks(a: PAddr, old, new, entry: PageEntry, here: t(a) == Some(entry), event: e == MemEvent::walkUpdate(Loc::change(List::range'(a, 8), old, new)), flags: PageEntry::Agree(new, old))
+    reads(faults: Bool, a: PAddr, x, entry: PageEntry, here: t(a) = Some(entry), event: e = MemEvent::walkRead(faults, Bytes::run(a, bytesOf(x)))),
+    marks(a: PAddr, old, new, entry: PageEntry, here: t(a) = Some(entry), event: e = MemEvent::walkUpdate(Loc::change(List::range'(a, 8), old, new)), flags: PageEntry::Agree(new, old))
 }
 
 // What the walker finds in memory is what the tables say.
 fn Told(t: Tables, e: MemEvent) → Sort {
     match e {
-        walkRead(_, bytes) => (a: PAddr, x, e: PageEntry) → bytes == Bytes::run(a, bytesOf(x)) → t(a) == Some(e) → PageEntry::Agree(x, e),
-        walkUpdate(changes) => (a: PAddr, old, new, e: PageEntry) → changes == Loc::change(List::range'(a, 8), old, new) → t(a) == Some(e) → PageEntry::Agree(new, old) → PageEntry::Agree(old, e),
+        walkRead(_, bytes) => (a: PAddr, x, e: PageEntry) → bytes = Bytes::run(a, bytesOf(x)) → t(a) = Some(e) → PageEntry::Agree(x, e),
+        walkUpdate(changes) => (a: PAddr, old, new, e: PageEntry) → changes = Loc::change(List::range'(a, 8), old, new) → t(a) = Some(e) → PageEntry::Agree(new, old) → PageEntry::Agree(old, e),
         _ => Unit
     }
 }
@@ -55,13 +55,13 @@ record Walked(cpu: CpuModel, r: Paging, t: Tables, e: MemEvent, tlb: Tlb) {
 }
 
 namespace PageEntry {
-    theorem accessed_agrees(e: PageEntry): Agree(setAccessed(e), e) { Agree(flagged = by bv_decide) }
+    theorem accessed_agrees(e: PageEntry): Agree(e.setAccessed(), e) { Agree(flagged = by bv_decide) }
 
-    theorem dirty_agrees(e: PageEntry): Agree(setDirty(e), e) { Agree(flagged = by bv_decide) }
+    theorem dirty_agrees(e: PageEntry): Agree(e.setDirty(), e) { Agree(flagged = by bv_decide) }
 }
 
 namespace Cached {
-    theorem root_too({ cpu: CpuModel }, { r: Paging }, { t: Tables }, { tlb: Tlb }, h: Cached(cpu, r, t, tlb), w: Walk, held: Member<_>(w, Cons(Walk::root(r), tlb)), current: Walk::current(w, r) == true): Leads(cpu, r, t, w) {
+    theorem root_too({ cpu: CpuModel }, { r: Paging }, { t: Tables }, { tlb: Tlb }, h: Cached(cpu, r, t, tlb), w: Walk, held: Member<_>(w, [Walk::root(r), ..tlb]), current: w.current(r)): Leads(cpu, r, t, w) {
         match Member::cases(held) {
             Inl(root) => eq_subst_l(Leads(cpu, r, t), root, Leads::root()),
             Inr(held) => h(w, held, current)
@@ -71,37 +71,37 @@ namespace Cached {
     // A lookup that the processor may use for an address.
     record Usable(cpu: CpuModel, r: Paging, t: Tables, w: Walk, la: Linear) {
         leads: Leads(cpu, r, t, w),
-        covers: Walk::covers(w, r, la) == true
+        covers: w.covers(r, la)
     }
 
-    theorem usable({ cpu: CpuModel }, { r: Paging }, { t: Tables }, { tlb: Tlb }, h: Cached(cpu, r, t, tlb), on: r.cr0.pg == true, w: Walk, la: Linear, held: Member<_>(w, Tlb::lookup(tlb, r, la))): Usable(cpu, r, t, w, la) {
-        have listed: Member<_>(w, List::filter(|x| Walk::covers(x, r, la), Cons(Walk::root(r), tlb))) = eq_subst_r(|b: Bool| Member<_>(w, if b { List::filter(|x| Walk::covers(x, r, la), Cons(Walk::root(r), tlb)) } else { Nil }), on, held);
-        let kept = Member::of_filter(|x: Walk| Walk::covers(x, r, la), Cons(Walk::root(r), tlb), listed);
+    theorem usable({ cpu: CpuModel }, { r: Paging }, { t: Tables }, { tlb: Tlb }, h: Cached(cpu, r, t, tlb), on: r.cr0.pg, w: Walk, la: Linear, held: Member<_>(w, tlb.lookup(r, la))): Usable(cpu, r, t, w, la) {
+        have listed: Member<_>(w, List::filter(λ x => x.covers(r, la), [Walk::root(r), ..tlb])) := eq_subst_r(λ(b: Bool) => Member<_>(w, if b { List::filter(λ x => x.covers(r, la), [Walk::root(r), ..tlb]) } else { [] }), on, held);
+        let kept := Member::of_filter(λ(x: Walk) => x.covers(r, la), [Walk::root(r), ..tlb], listed);
         Usable(leads = root_too(h, w, kept.fst, and_left(kept.snd)), covers = kept.snd)
     }
 
-    theorem more({ cpu: CpuModel }, { r: Paging }, { t: Tables }, { tlb: Tlb }, h: Cached(cpu, r, t, tlb), new: Walk, leads: Leads(cpu, r, t, new)): Cached(cpu, r, t, Cons(new, tlb)) {
-        |w, held, current| match Member::cases(held) {
+    theorem more({ cpu: CpuModel }, { r: Paging }, { t: Tables }, { tlb: Tlb }, h: Cached(cpu, r, t, tlb), new: Walk, leads: Leads(cpu, r, t, new)): Cached(cpu, r, t, [new, ..tlb]) {
+        λ w held current => match Member::cases(held) {
             Inl(here) => eq_subst_l(Leads(cpu, r, t), here, leads),
             Inr(held) => h(w, held, current)
         }
     }
 
-    theorem fewer({ cpu: CpuModel }, { r: Paging }, { t: Tables }, { tlb, tlb': Tlb }, h: Cached(cpu, r, t, tlb), sub: (w: Walk) → Member<_>(w, tlb') → Member<_>(w, tlb)): Cached(cpu, r, t, tlb') { |w, held, current| h(w, sub(w, held), current) }
+    theorem fewer({ cpu: CpuModel }, { r: Paging }, { t: Tables }, { tlb, tlb': Tlb }, h: Cached(cpu, r, t, tlb), sub: (w: Walk) → Member<_>(w, tlb') → Member<_>(w, tlb)): Cached(cpu, r, t, tlb') { λ w held current => h(w, sub(w, held), current) }
 
     // A failed lookup is noted.
-    theorem noted({ cpu: CpuModel }, { r: Paging }, { t: Tables }, { tlb: Tlb }, h: Cached(cpu, r, t, tlb), la: Linear, acc: Access): Cached(cpu, r, t, Tlb::noteFault(tlb, r, la, acc)) {
-        let x = Walk::part(r, la, acc);
-        |w', held, current| {
-            let w = Member::of_map(|w: Walk| if Walk::faultedBy(w, r, la, acc) { w with { failures = Cons(x, List::erase(w.failures, x)) } } else { w }, tlb, held);
-            have by_test: (b: Bool) → w' == (if b { w.from with { failures = Cons(x, List::erase(w.from.failures, x)) } } else { w.from }) → Leads(cpu, r, t, w') = |b, is| match b generalizing (is) {
+    theorem noted({ cpu: CpuModel }, { r: Paging }, { t: Tables }, { tlb: Tlb }, h: Cached(cpu, r, t, tlb), la: Linear, acc: Access): Cached(cpu, r, t, tlb.noteFault(r, la, acc)) {
+        let x := Walk::part(r, la, acc);
+        λ w' held current => {
+            let w := Member::of_map(λ(w: Walk) => if w.faultedBy(r, la, acc) { w with { failures = [x, ..w.failures.erase(x)] } } else { w }, tlb, held);
+            have by_test: (b: Bool) → w' = (if b { w.from with { failures = [x, ..w.from.failures.erase(x)] } } else { w.from }) → Leads(cpu, r, t, w') := λ b is => match b {
                 true => {
-                    have still: Walk::current(w.from, r) == true = eq_subst_r(|w: Walk| Walk::current(w, r) == true, is, current);
-                    eq_subst_l(Leads(cpu, r, t), is, Leads::noted(w.from, w.from.dropped, w.from.stale, Cons(x, List::erase(w.from.failures, x)), h(w.from, w.held, still)))
+                    have still: w.from.current(r) := eq_subst_r(λ(w: Walk) => w.current(r), is, current);
+                    eq_subst_l(Leads(cpu, r, t), is, Leads::noted(w.from, w.from.dropped, w.from.stale, [x, ..w.from.failures.erase(x)], h(w.from, w.held, still)))
                 },
-                false => eq_subst_l(Leads(cpu, r, t), is, h(w.from, w.held, eq_subst_r(|w: Walk| Walk::current(w, r) == true, is, current)))
+                false => eq_subst_l(Leads(cpu, r, t), is, h(w.from, w.held, eq_subst_r(λ(w: Walk) => w.current(r), is, current)))
             };
-            by_test(Walk::faultedBy(w.from, r, la, acc), w.is)
+            by_test(w.from.faultedBy(r, la, acc), w.is)
         }
     }
 }

@@ -275,6 +275,7 @@ impl<'a> Index<'a> {
                     let count = rows.len() - first;
                     for row in &mut rows[first..] { row.width = count; }
                 }
+                if dep.unit.tests.contains(&root) { continue }
                 let first = rows.len();
                 for local in locals.by_ref().take(width) {
                     rows.push(Row { part, root, local, first, width });

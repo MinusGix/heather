@@ -16,14 +16,14 @@ inductive Value {
 fn Value::lower(value: Value, spans: Spans) → BitVec(64) {
     match value {
         Word(word) => word,
-        Ref(loc) => Loc::address(loc, spans)
+        Ref(loc) => loc.address(spans)
     }
 }
 
 fn lower_values(spans: Spans, values: List<Value>) → List<BitVec(64)> {
     match values {
-        Nil => Nil,
-        Cons(v, rest) with (ih) => Cons(Value::lower(v, spans), ih)
+        [] => [],
+        [v, ..rest] with (ih) => [v.lower(spans), ..ih]
     }
 }
 
@@ -63,10 +63,10 @@ fn Ran::of<T>(o: Option<T>, io: Io) → Ran<T> {
 
 // What a program's routines answer at one fuel: routine `f` on values, a
 // heap and the world.
-fn X86Calls() → Sort { Nat → List<Value> → Heap → Io → Ran<Answer> }
+fn X86Calls() → Sort { ℕ → List<Value> → Heap → Io → Ran<Answer> }
 
 // The world after one exchange.
-fn Io::exchanged(io: Io, cmd: LinuxCmd<Nat>, answer: LinuxCmd::Resp(cmd)) → Io { Io::mk(io.world, Cons(Exchange::mk(cmd, answer), io.past)) }
+fn Io::exchanged(io: Io, cmd: LinuxCmd<ℕ>, answer: cmd.Resp()) → Io { Io::mk(io.world, [Exchange::mk(cmd, answer), ..io.past]) }
 
 // The exchanges a run has made by where it is, stuck or not,
 fn Ran::past(r: Ran<Answer>) → List<Exchange> {
@@ -99,19 +99,19 @@ fn stuck_after(r: Ran<Answer>) → Option<List<Exchange>> {
 }
 
 // `later` is `earlier` with more exchanges after it (newest first).
-fn Extends(later, earlier: List<Exchange>) → Sort { ∃ extra: List<Exchange>, later == extra ++ earlier }
+fn Extends(later, earlier: List<Exchange>) → Sort { ∃ extra: List<Exchange>, later = extra ++ earlier }
 
 theorem extends_refl(h: List<Exchange>): Extends(h, h) { ⟨Nil<Exchange>, rel_self(h)⟩ }
 
-theorem extends_trans(a, b, c: List<Exchange>, ab: Extends(a, b), bc: Extends(b, c)): Extends(a, c) { ⟨ab.witness ++ bc.witness, ab.proof.trans(cong_fn(|l: List<Exchange>| ab.witness ++ l, bc.proof).trans(append_assoc(ab.witness, bc.witness, c).symm))⟩ }
+theorem extends_trans(a, b, c: List<Exchange>, ab: Extends(a, b), bc: Extends(b, c)): Extends(a, c) { ⟨ab.witness ++ bc.witness, ab.proof.trans(cong_fn(λ(l: List<Exchange>) => ab.witness ++ l, bc.proof).trans(append_assoc(ab.witness, bc.witness, c).symm))⟩ }
 
-theorem exchanged_len(io: Io, cmd: LinuxCmd<Nat>, answer: LinuxCmd::Resp(cmd)): Io::exchanged(io, cmd, answer).past.len() == Succ(io.past.len()) { Refl() }
+theorem exchanged_len(io: Io, cmd: LinuxCmd<ℕ>, answer: cmd.Resp()): io.exchanged(cmd, answer).past.len() = Succ(io.past.len()) { Refl() }
 
-fn Io::Answerable(io: Io) → Sort { (past: List<Exchange>) → (c: LinuxCmd<Nat>) → LinuxCmd::Answers(c, io.world(past, c)) }
+fn Io::Answerable(io: Io) → Sort { (past: List<Exchange>) → (c: LinuxCmd<ℕ>) → c.Answers(io.world(past, c)) }
 
-theorem lower_values_len(spans: Spans, vs: List<Value>): lower_values(spans, vs).len() == vs.len() {
+theorem lower_values_len(spans: Spans, vs: List<Value>): lower_values(spans, vs).len() = vs.len() {
     match vs {
-        Nil => Refl(),
-        Cons(v, t) with (ih) => next_eq(ih)
+        [] => Refl(),
+        [v, ..t] with (ih) => next_eq(ih)
     }
 }

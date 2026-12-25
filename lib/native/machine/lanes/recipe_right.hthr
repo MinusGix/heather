@@ -17,36 +17,36 @@ import self::registers;
 namespace Native {
     namespace Spread {
         // Lane `j` of the result comes from lane `j` of each value.
-        fn LanesDo(ts: List<Step>, w: Nat, f: (Nat → Bits(w)) → Bits(w)) → Sort { ∀ u: Nat → Bits(128), ∀ j: Nat, j < 128 / w → Bits::lane(recipe_gives(ts, u), w, j) = f(λ k => Bits::lane(u(k), w, j)) }
+        fn LanesDo(ts: List<Step>, w: ℕ, f: (ℕ → Bits(w)) → Bits(w)) → Sort { ∀ u: ℕ → Bits(128), ∀ j < 128 / w, recipe_gives(ts, u).lane(w, j) = f(λ k => u(k).lane(w, j)) }
 
-        theorem by_part(w, takes: Nat, ts: List<Step>, real: recipe_ok(takes, ts)(0) = true, ok: all_in_parts(w, ts) = true, f: (Nat → Bits(w)) → Bits(w), h: ∀ u: Nat → Bits(w), part_gives(w, ts, u) = f(u)): LanesDo(ts, w, f) { λ u j less => in_each_part(w, takes, ts, real, ok, u, j, less).trans(h(_)) }
+        theorem by_part(w, takes: ℕ, ts: List<Step>, real: recipe_ok(takes, ts)(0) = true, ok: all_in_parts(w, ts), f: (ℕ → Bits(w)) → Bits(w), h: ∀ u: ℕ → Bits(w), part_gives(w, ts, u) = f(u)): LanesDo(ts, w, f) { λ u j less => in_each_part(w, takes, ts, real, ok, u, j, less).trans(h(_)) }
 
         // The same for a part of two lanes.
-        theorem by_halves(w, takes: Nat, ts: List<Step>, even: mul(2, 128 / (2 * w)) = 128 / w, real: recipe_ok(takes, ts)(0) = true, ok: all_in_parts(2 * w, ts) = true, f: (Nat → Bits(w)) → Bits(w), only_values: ∀ u, v: Nat → Bits(w), (∀ k: Nat, u(k) = v(k)) → f(u) = f(v), h: ∀ u: Nat → Bits(2 * w), ∀ j: Nat, j < 2 → Bits::lane(part_gives(2 * w, ts, u), w, j) = f(λ k => Bits::lane(u(k), w, j))): LanesDo(ts, w, f) {
+        theorem by_halves(w, takes: ℕ, ts: List<Step>, even: mul(2, 128 / (2 * w)) = 128 / w, real: recipe_ok(takes, ts)(0) = true, ok: all_in_parts(2 * w, ts), f: (ℕ → Bits(w)) → Bits(w), only_values: ∀ u, v: ℕ → Bits(w), (∀ k: ℕ, u(k) = v(k)) → f(u) = f(v), h: ∀ u: ℕ → Bits(2 * w), ∀ j < 2, part_gives(2 * w, ts, u).lane(w, j) = f(λ k => u(k).lane(w, j))): LanesDo(ts, w, f) {
             λ u j less => {
                 let i := div(j, 2);
                 let r := mod(j, 2);
-                let up := λ(k: Nat) => Bits::lane(u(k), 2 * w, i);
+                let up := λ(k: ℕ) => u(k).lane(2 * w, i);
                 have parts: mul(i, 2) + r = j := std::num::nat::div_mul_add_mod(j, 2);
                 have place: 2 * i + r = j := by omega;
                 have small: r < 2 := std::num::nat::mod_lt(j, 2, by omega);
-                have inside: i < 128 / (2 * w) := std::num::nat::div_lt_of_lt_mul(j, 2, 128 / (2 * w), eq_subst_l(λ(n: Nat) => j < n, even, less));
+                have inside: i < 128 / (2 * w) := std::num::nat::div_lt_of_lt_mul(j, 2, 128 / (2 * w), eq_subst_l(λ(n: ℕ) => j < n, even, less));
                 have wide: 2 * w = mul(w, 2) := std::num::nat::mul_comm(2, w);
-                have lane_: ∀ x: Bits(128), Bits::lane(Bits::lane(x, 2 * w, i), w, r) = Bits::lane(x, w, j) := λ x => Lanes::inner(x, 2 * w, w, 2, i, r, wide, small).trans(cong_fn(λ(j: Nat) => Bits::lane(x, w, j), place));
-                Eq::trans(lane_(_), cong_fn(λ(v: Bits(2 * w)) => Bits::lane(v, w, r), in_each_part(2 * w, takes, ts, real, ok, u, i, inside)).trans(h(up, r, small).trans(only_values(_, _, λ k => lane_(u(k))))))
+                have lane_: ∀ x: Bits(128), x.lane(2 * w, i).lane(w, r) = x.lane(w, j) := λ x => Lanes::inner(x, 2 * w, w, 2, i, r, wide, small).trans(cong_fn(λ(j: ℕ) => x.lane(w, j), place));
+                Eq::trans(lane_(_), cong_fn(λ(v: Bits(2 * w)) => v.lane(w, r), in_each_part(2 * w, takes, ts, real, ok, u, i, inside)).trans(h(up, r, small).trans(only_values(_, _, λ k => lane_(u(k))))))
             }
         }
 
         // ## Comparisons
         theorem compare_recipe_right(k: Compare, w: Width): ∀ ts: List<Step>, compare_recipe(k, w) = Some(ts) → LanesDo(ts, bits(w), λ u => Packed::filled(bits(w), compare_of(k, u(0), u(1)))) {
             match k {
-                equal => λ ts e => eq_subst_r(λ(ts: List<Step>) => LanesDo(ts, bits(w), λ u => Packed::filled(bits(w), BitVec::eq_bit(u(0), u(1)))), Option::some_inj(_, _, e), match w {
+                equal => λ ts e => eq_subst_r(λ(ts: List<Step>) => LanesDo(ts, bits(w), λ u => Packed::filled(bits(w), u(0).eq_bit(u(1)))), Option::some_inj(_, _, e), match w {
                     w8 => by_part(8, 2, _, Refl(), Refl(), _, λ u => by bv_decide),
                     w16 => by_part(16, 2, _, Refl(), Refl(), _, λ u => by bv_decide),
                     w32 => by_part(32, 2, _, Refl(), Refl(), _, λ u => by bv_decide),
                     w64 => by_part(64, 2, _, Refl(), Refl(), _, λ u => by bv_decide)
                 }),
-                signed_below => λ ts e => eq_subst_r(λ(ts: List<Step>) => LanesDo(ts, bits(w), λ u => Packed::filled(bits(w), BitVec::signed_lt_bit(u(0), u(1)))), Option::some_inj(_, _, e), match w {
+                signed_below => λ ts e => eq_subst_r(λ(ts: List<Step>) => LanesDo(ts, bits(w), λ u => Packed::filled(bits(w), u(0).signed_lt_bit(u(1)))), Option::some_inj(_, _, e), match w {
                     w8 => by_part(8, 2, _, Refl(), Refl(), _, λ u => by bv_decide),
                     w16 => by_part(16, 2, _, Refl(), Refl(), _, λ u => by bv_decide),
                     w32 => by_part(32, 2, _, Refl(), Refl(), _, λ u => by bv_decide),
@@ -59,53 +59,53 @@ namespace Native {
 
         // ## Products
         // An instruction on one lane that is all of the word.
-        theorem one_lane(w: Nat, some: 0 < w / w, f: Bits(w) → Bits(w) → Bits(w), x, y: Bits(w)): Lanes::zipLanes(w, f, x, y) = f(x, y) { Lanes::only(_).symm.trans(Lanes::zip(w, f, x, y, 0, some).trans(cong_args(f, Lanes::only(x), Lanes::only(y)))) }
+        theorem one_lane(w: ℕ, some: 0 < w / w, f: Bits(w) → Bits(w) → Bits(w), x, y: Bits(w)): Lanes::zipLanes(w, f, x, y) = f(x, y) { Lanes::only(_).symm.trans(Lanes::zip(w, f, x, y, 0, some).trans(cong_args(f, Lanes::only(x), Lanes::only(y)))) }
 
         // The low half of a product is the product of the low halves.
-        theorem low_product(n, m: Nat, fits: n <= m, x, y: BitVec(m)): BitVec::resize(BitVec::mul(x, y), n) = BitVec::mul(BitVec::resize(x, n), BitVec::resize(y, n)) {
-            let a := BitVec::toNat(x);
-            let b := BitVec::toNat(y);
+        theorem low_product(n, m: ℕ, fits: n <= m, x, y: BitVec(m)): x.mul(y).resize(n) = x.resize(n).mul(y.resize(n)) {
+            let a := x.toNat();
+            let b := y.toNat();
             let all := bv_limit(n);
-            have smaller: BitVec::toNat(BitVec::mul(BitVec::resize(x, n), BitVec::resize(y, n))) = mod(mul(a, b), all) := BitVec::toNat_mul_mod(BitVec::resize(x, n), BitVec::resize(y, n)).trans(cong_args(λ(i, j: Nat) => mod(mul(i, j), all), BitVec::toNat_ofNat_mod(n, a), BitVec::toNat_ofNat_mod(n, b)).trans(std::num::nat::mul_mod(a, b, all, pow_two_pos(n)).symm));
+            have smaller: x.resize(n).mul(y.resize(n)).toNat() = mod(mul(a, b), all) := BitVec::toNat_mul_mod(x.resize(n), y.resize(n)).trans(cong_args(λ(i, j: ℕ) => mod(mul(i, j), all), BitVec::toNat_ofNat_mod(n, a), BitVec::toNat_ofNat_mod(n, b)).trans(std::num::nat::mul_mod(a, b, all, pow_two_pos(n)).symm));
             BitVec::resize_residue(n, m, fits, _, _, mul(a, b), mul(a, b), BitVec::toNat_mul_mod(x, y), Refl(), smaller)
         }
 
-        fn shifted_part(g: Nat, k: Shift, l: Size16Up, by_: Nat, x: Bits(g)) → Bits(g) { part_two(g, shifts(k, l, by_), x, x) }
+        fn shifted_part(g: ℕ, k: Shift, l: Size16Up, by_: ℕ, x: Bits(g)) → Bits(g) { part_two(g, shifts(k, l, by_), x, x) }
 
         // The lower lanes of `p` and `q`, side by side.
-        fn side_by_side(g: Nat, l: Size16Up, half: Nat, p, q: Bits(g)) → Bits(g) { part_two(g, VecTwo::two_lanes(PackedOp::por, Size::b64), shifted_part(g, Shift::right, l, half, shifted_part(g, Shift::left, l, half, p)), shifted_part(g, Shift::left, l, half, q)) }
+        fn side_by_side(g: ℕ, l: Size16Up, half: ℕ, p, q: Bits(g)) → Bits(g) { part_two(g, VecTwo::two_lanes(PackedOp::por, Size::b64), shifted_part(g, Shift::right, l, half, shifted_part(g, Shift::left, l, half, p)), shifted_part(g, Shift::left, l, half, q)) }
 
-        theorem side_bytes(p, q: Bits(16)): Pair<Bits::lane(side_by_side(16, Size16Up::b16, 8, p, q), 8, 0) = BitVec::resize(p, 8), Bits::lane(side_by_side(16, Size16Up::b16, 8, p, q), 8, 1) = BitVec::resize(q, 8)> { (by bv_decide, by bv_decide) }
+        theorem side_bytes(p, q: Bits(16)): (side_by_side(16, Size16Up::b16, 8, p, q).lane(8, 0) = p.resize(8)) × (side_by_side(16, Size16Up::b16, 8, p, q).lane(8, 1) = q.resize(8)) { (by bv_decide, by bv_decide) }
 
-        theorem side_words(p, q: Bits(64)): Pair<Bits::lane(side_by_side(64, Size16Up::b64, 32, p, q), 32, 0) = BitVec::resize(p, 32), Bits::lane(side_by_side(64, Size16Up::b64, 32, p, q), 32, 1) = BitVec::resize(q, 32)> { (by bv_decide, by bv_decide) }
+        theorem side_words(p, q: Bits(64)): (side_by_side(64, Size16Up::b64, 32, p, q).lane(32, 0) = p.resize(32)) × (side_by_side(64, Size16Up::b64, 32, p, q).lane(32, 1) = q.resize(32)) { (by bv_decide, by bv_decide) }
 
-        theorem byte_lanes(x: Bits(16)): Pair<BitVec::resize(x, 8) = Bits::lane(x, 8, 0), BitVec::resize(shifted_part(16, Shift::right, Size16Up::b16, 8, x), 8) = Bits::lane(x, 8, 1)> { (by bv_decide, by bv_decide) }
+        theorem byte_lanes(x: Bits(16)): (x.resize(8) = x.lane(8, 0)) × (shifted_part(16, Shift::right, Size16Up::b16, 8, x).resize(8) = x.lane(8, 1)) { (by bv_decide, by bv_decide) }
 
-        theorem word_lanes(x: Bits(64)): Pair<BitVec::resize(x, 32) = Bits::lane(x, 32, 0), BitVec::resize(shifted_part(64, Shift::right, Size16Up::b64, 32, x), 32) = Bits::lane(x, 32, 1)> { (by bv_decide, by bv_decide) }
+        theorem word_lanes(x: Bits(64)): (x.resize(32) = x.lane(32, 0)) × (shifted_part(64, Shift::right, Size16Up::b64, 32, x).resize(32) = x.lane(32, 1)) { (by bv_decide, by bv_decide) }
 
         // PMULUDQ on one lane.
-        theorem long_product(x, y: Bits(64)): part_two(64, VecTwo::two_lanes(PackedOp::pmuldq(Sign::unsigned), Size::b64), x, y) = BitVec::mul(BitVec::resize(BitVec::resize(x, 32), 64), BitVec::resize(BitVec::resize(y, 32), 64)) { one_lane(64, by omega, λ a b => PackedOp::apply(a, b, PackedOp::pmuldq(Sign::unsigned)), x, y).trans(BitVec::resize_self(64, _)) }
+        theorem long_product(x, y: Bits(64)): part_two(64, VecTwo::two_lanes(PackedOp::pmuldq(Sign::unsigned), Size::b64), x, y) = x.resize(32).resize(64).mul(y.resize(32).resize(64)) { one_lane(64, by omega, λ a b => PackedOp::apply(a, b, PackedOp::pmuldq(Sign::unsigned)), x, y).trans(BitVec::resize_self(64, _)) }
 
-        theorem long_products_right: LanesDo(long_products(), 64, λ u => low_times(u(0), u(1))) { by_part(64, 2, _, Refl(), Refl(), _, λ u => long_product(u(0), u(1))) }
+        theorem long_products_right: LanesDo(long_products, 64, λ u => low_times(u(0), u(1))) { by_part(64, 2, _, Refl(), Refl(), _, λ u => long_product(u(0), u(1))) }
 
         // ## Products of 64 bits
-        theorem long_parts(x: Bits(64)): x = BitVec::add(BitVec::resize(BitVec::resize(x, 32), 64), BitVec::mul(BitVec::ofNat(4294967296), BitVec::resize(BitVec::resize(shifted_part(64, Shift::right, Size16Up::b64, 32, x), 32), 64))) { by bv_decide }
+        theorem long_parts(x: Bits(64)): x = x.resize(32).resize(64).add(BitVec::mul(BitVec::ofNat(4294967296), shifted_part(64, Shift::right, Size16Up::b64, 32, x).resize(32).resize(64))) { by bv_decide }
 
         theorem up_is_times(x: Bits(64)): shifted_part(64, Shift::left, Size16Up::b64, 32, x) = BitVec::mul(BitVec::ofNat(4294967296), x) { by bv_decide }
 
-        theorem long_sum(x, y: Bits(64)): part_two(64, VecTwo::two_lanes(PackedOp::padd, Size::b64), x, y) = BitVec::add(x, y) { one_lane(64, by omega, λ a b => PackedOp::apply(a, b, PackedOp::padd), x, y) }
+        theorem long_sum(x, y: Bits(64)): part_two(64, VecTwo::two_lanes(PackedOp::padd, Size::b64), x, y) = x.add(y) { one_lane(64, by omega, λ a b => PackedOp::apply(a, b, PackedOp::padd), x, y) }
 
         theorem without_highest(a, b, c, d, k: Bits(64), none: k * k = 0): (a + k * b) * (c + k * d) = a * c + k * (b * c + a * d) { by ring(none) }
 
         // What the steps come to, whatever the instructions do. With this the proofs below don't look into them.
-        theorem halves_steps<A>(two: VecTwo → A → A → A, turn: Nat → A → A, u: Nat → A, op: PackedOp, l: Size, by_: Size16Up, half: Nat): recipe_out(two, turn, times_halves(op, l, by_, half), u) = {
+        theorem halves_steps<A>(two: VecTwo → A → A → A, turn: ℕ → A → A, u: ℕ → A, op: PackedOp, l: Size, by_: Size16Up, half: ℕ): recipe_out(two, turn, times_halves(op, l, by_, half), u) = {
             let p := two(VecTwo::two_lanes(op, l));
             let down := λ(x: A) => two(shifts(Shift::right, by_, half))(x)(x);
             let up := λ(x: A) => two(shifts(Shift::left, by_, half))(x)(x);
             two(VecTwo::two_lanes(PackedOp::por, Size::b64))(down(up(p(u(0))(u(1)))))(up(p(down(u(0)))(down(u(1)))))
         } { Refl() }
 
-        theorem long_steps<A>(two: VecTwo → A → A → A, turn: Nat → A → A, u: Nat → A): recipe_out(two, turn, times_long(), u) = {
+        theorem long_steps<A>(two: VecTwo → A → A → A, turn: ℕ → A → A, u: ℕ → A): recipe_out(two, turn, times_long, u) = {
             let p := two(VecTwo::two_lanes(PackedOp::pmuldq(Sign::unsigned), Size::b64));
             let sum := two(VecTwo::two_lanes(PackedOp::padd, Size::b64));
             let down := λ(x: A) => two(shifts(Shift::right, Size16Up::b64, 32))(x)(x);
@@ -113,10 +113,10 @@ namespace Native {
             sum(p(u(0))(u(1)))(up(sum(p(down(u(0)))(u(1)))(p(u(0))(down(u(1))))))
         } { Refl() }
 
-        theorem times_long_right(u: Nat → Bits(64)): part_gives(64, times_long(), u) = BitVec::mul(u(0), u(1)) {
+        theorem times_long_right(u: ℕ → Bits(64)): part_gives(64, times_long, u) = u(0).mul(u(1)) {
             let x := u(0);
             let y := u(1);
-            let lower := λ(x: Bits(64)) => BitVec::resize(BitVec::resize(x, 32), 64);
+            let lower := λ(x: Bits(64)) => x.resize(32).resize(64);
             let upper := λ(x: Bits(64)) => lower(shifted_part(64, Shift::right, Size16Up::b64, 32, x));
             let k: Bits(64) := BitVec::ofNat(4294967296);
             let p := λ(x, y: Bits(64)) => part_two(64, VecTwo::two_lanes(PackedOp::pmuldq(Sign::unsigned), Size::b64), x, y);
@@ -127,43 +127,43 @@ namespace Native {
             Eq::trans(long_steps(part_two(64), turned, u), Eq::trans(all, Eq::trans(without_highest(lower(x), upper(x), lower(y), upper(y), k, Refl()).symm, cong_args(λ(a, b: Bits(64)) => a * b, long_parts(x), long_parts(y)))))
         }
 
-        theorem times_bytes_right(u: Nat → Bits(2 * 8), j: Nat, less: j < 2): Bits::lane(part_gives(2 * 8, times_recipe(Width::w8), u), 8, j) = BitVec::mul(Bits::lane(u(0), 8, j), Bits::lane(u(1), 8, j)) {
+        theorem times_bytes_right(u: ℕ → Bits(2 * 8), j: ℕ, less: j < 2): part_gives(2 * 8, times_recipe(Width::w8), u).lane(8, j) = u(0).lane(8, j).mul(u(1).lane(8, j)) {
             let p := λ(x, y: Bits(16)) => part_two(16, VecTwo::two_lanes(PackedOp::pmull, Size::b16), x, y);
             let down := shifted_part(16, Shift::right, Size16Up::b16, 8);
-            have product: ∀ x, y: Bits(16), BitVec::resize(p(x, y), 8) = BitVec::mul(BitVec::resize(x, 8), BitVec::resize(y, 8)) := λ x y => cong_fn(λ(v: Bits(16)) => BitVec::resize(v, 8), one_lane(16, by omega, λ a b => PackedOp::apply(a, b, PackedOp::pmull), x, y)).trans(low_product(8, 16, by omega, x, y));
+            have product: ∀ x, y: Bits(16), p(x, y).resize(8) = x.resize(8).mul(y.resize(8)) := λ x y => cong_fn(λ(v: Bits(16)) => v.resize(8), one_lane(16, by omega, λ a b => PackedOp::apply(a, b, PackedOp::pmull), x, y)).trans(low_product(8, 16, by omega, x, y));
             let sides := side_bytes(p(u(0), u(1)), p(down(u(0)), down(u(1))));
             have steps_: part_gives(2 * 8, times_recipe(Width::w8), u) = side_by_side(16, Size16Up::b16, 8, p(u(0), u(1)), p(down(u(0)), down(u(1)))) := halves_steps(part_two(16), turned, u, PackedOp::pmull, Size::b16, Size16Up::b16, 8);
-            Eq::trans(cong_fn(λ(v: Bits(16)) => Bits::lane(v, 8, j), steps_), match j generalizing (less) {
-                Zero => sides.fst.trans(product(_, _).trans(cong_args(λ(a, b: Bits(8)) => BitVec::mul(a, b), (byte_lanes(u(0))).fst, (byte_lanes(u(1))).fst))),
-                Succ(j) => match j generalizing (less) {
-                    Zero => sides.snd.trans(product(_, _).trans(cong_args(λ(a, b: Bits(8)) => BitVec::mul(a, b), (byte_lanes(u(0))).snd, (byte_lanes(u(1))).snd))),
-                    Succ(_) => false_elim(by omega)
+            Eq::trans(cong_fn(λ(v: Bits(16)) => v.lane(8, j), steps_), match j {
+                0 => sides.fst.trans(product(_, _).trans(cong_args(λ(a, b: Bits(8)) => a.mul(b), (byte_lanes(u(0))).fst, (byte_lanes(u(1))).fst))),
+                j + 1 => match j {
+                    0 => sides.snd.trans(product(_, _).trans(cong_args(λ(a, b: Bits(8)) => a.mul(b), (byte_lanes(u(0))).snd, (byte_lanes(u(1))).snd))),
+                    _ + 1 => false_elim(by omega)
                 }
             })
         }
 
-        theorem times_words_right(u: Nat → Bits(2 * 32), j: Nat, less: j < 2): Bits::lane(part_gives(2 * 32, times_recipe(Width::w32), u), 32, j) = BitVec::mul(Bits::lane(u(0), 32, j), Bits::lane(u(1), 32, j)) {
+        theorem times_words_right(u: ℕ → Bits(2 * 32), j: ℕ, less: j < 2): part_gives(2 * 32, times_recipe(Width::w32), u).lane(32, j) = u(0).lane(32, j).mul(u(1).lane(32, j)) {
             let p := λ(x, y: Bits(64)) => part_two(64, VecTwo::two_lanes(PackedOp::pmuldq(Sign::unsigned), Size::b64), x, y);
             let down := shifted_part(64, Shift::right, Size16Up::b64, 32);
-            have product: ∀ x, y: Bits(64), BitVec::resize(p(x, y), 32) = BitVec::mul(BitVec::resize(x, 32), BitVec::resize(y, 32)) := λ x y => cong_fn(λ(v: Bits(64)) => BitVec::resize(v, 32), long_product(x, y)).trans(BitVec::resize_mul(32, 64, by omega, BitVec::resize(x, 32), BitVec::resize(y, 32)));
+            have product: ∀ x, y: Bits(64), p(x, y).resize(32) = x.resize(32).mul(y.resize(32)) := λ x y => cong_fn(λ(v: Bits(64)) => v.resize(32), long_product(x, y)).trans(BitVec::resize_mul(32, 64, by omega, x.resize(32), y.resize(32)));
             let sides := side_words(p(u(0), u(1)), p(down(u(0)), down(u(1))));
             have steps_: part_gives(2 * 32, times_recipe(Width::w32), u) = side_by_side(64, Size16Up::b64, 32, p(u(0), u(1)), p(down(u(0)), down(u(1)))) := halves_steps(part_two(64), turned, u, PackedOp::pmuldq(Sign::unsigned), Size::b64, Size16Up::b64, 32);
-            Eq::trans(cong_fn(λ(v: Bits(64)) => Bits::lane(v, 32, j), steps_), match j generalizing (less) {
-                Zero => sides.fst.trans(product(_, _).trans(cong_args(λ(a, b: Bits(32)) => BitVec::mul(a, b), (word_lanes(u(0))).fst, (word_lanes(u(1))).fst))),
-                Succ(j) => match j generalizing (less) {
-                    Zero => sides.snd.trans(product(_, _).trans(cong_args(λ(a, b: Bits(32)) => BitVec::mul(a, b), (word_lanes(u(0))).snd, (word_lanes(u(1))).snd))),
-                    Succ(_) => false_elim(by omega)
+            Eq::trans(cong_fn(λ(v: Bits(64)) => v.lane(32, j), steps_), match j {
+                0 => sides.fst.trans(product(_, _).trans(cong_args(λ(a, b: Bits(32)) => a.mul(b), (word_lanes(u(0))).fst, (word_lanes(u(1))).fst))),
+                j + 1 => match j {
+                    0 => sides.snd.trans(product(_, _).trans(cong_args(λ(a, b: Bits(32)) => a.mul(b), (word_lanes(u(0))).snd, (word_lanes(u(1))).snd))),
+                    _ + 1 => false_elim(by omega)
                 }
             })
         }
 
-        fn product_of(w: Nat, u: Nat → Bits(w)) → Bits(w) { BitVec::mul(u(0), u(1)) }
+        fn product_of(w: ℕ, u: ℕ → Bits(w)) → Bits(w) { u(0).mul(u(1)) }
 
         theorem times_recipe_right(w: Width): LanesDo(times_recipe(w), bits(w), product_of(bits(w))) {
             match w {
-                w8 => by_halves(8, 2, _, Refl(), Refl(), Refl(), _, λ u v e => cong_args(λ(a, b: Bits(8)) => BitVec::mul(a, b), e(0), e(1)), times_bytes_right),
+                w8 => by_halves(8, 2, _, Refl(), Refl(), Refl(), _, λ u v e => cong_args(λ(a, b: Bits(8)) => a.mul(b), e(0), e(1)), times_bytes_right),
                 w16 => by_part(16, 2, _, Refl(), Refl(), _, λ u => one_lane(16, by omega, λ a b => PackedOp::apply(a, b, PackedOp::pmull), u(0), u(1))),
-                w32 => by_halves(32, 2, _, Refl(), Refl(), Refl(), _, λ u v e => cong_args(λ(a, b: Bits(32)) => BitVec::mul(a, b), e(0), e(1)), times_words_right),
+                w32 => by_halves(32, 2, _, Refl(), Refl(), Refl(), _, λ u v e => cong_args(λ(a, b: Bits(32)) => a.mul(b), e(0), e(1)), times_words_right),
                 w64 => by_part(64, 2, _, Refl(), Refl(), _, times_long_right)
             }
         }
@@ -186,23 +186,23 @@ namespace Native {
         }
 
         // SSE2 has the instructions, and each step takes what is there.
-        struct CanDo(takes: Nat, ts: List<Step>) {
+        struct CanDo(takes: ℕ, ts: List<Step>) {
             ok: recipe_ok(takes, ts)(0) = true,
             some: 0 < ts.len()
         }
 
         // ## Shifts
-        fn All_below(P: Nat → Sort, n: Nat) → Sort {
+        fn All_below(P: ℕ → Sort, n: ℕ) → Sort {
             match n {
-                Zero => Unit,
-                Succ(n) with (before) => Pair<P(n), before>
+                0 => Unit,
+                n + 1 with (before) => P(n) × before
             }
         }
 
-        theorem below_all(P: Nat → Sort, n: Nat): All_below(P, n) → ∀ c: Nat, c < n → P(c) {
+        theorem below_all(P: ℕ → Sort, n: ℕ): All_below(P, n) → ∀ c < n, P(c) {
             match n {
-                Zero => λ _ c less => false_elim(by omega),
-                Succ(n) with (ih) => λ h c less => match lt_or_ge(c, n) {
+                0 => λ _ c less => false_elim(by omega),
+                n + 1 with (ih) => λ h c less => match lt_or_ge(c, n) {
                     Inl(lower) => ih(h.snd, c, lower),
                     Inr(past) => eq_subst_l(P, (by omega: c = n), h.fst)
                 }
@@ -210,57 +210,57 @@ namespace Native {
         }
 
         // Two bytes, since it takes shifts of 16 bits to do it.
-        fn ByteShift(k: Shift, c: Nat) → Sort { ∀ u: Nat → Bits(16), Pair<Bits::lane(part_gives(16, shift_bytes(k, c), u), 8, 0) = shifted(k, Bits::lane(u(0), 8, 0), c), Bits::lane(part_gives(16, shift_bytes(k, c), u), 8, 1) = shifted(k, Bits::lane(u(0), 8, 1), c)> }
+        fn ByteShift(k: Shift, c: ℕ) → Sort { ∀ u: ℕ → Bits(16), (part_gives(16, shift_bytes(k, c), u).lane(8, 0) = shifted(k, u(0).lane(8, 0), c)) × (part_gives(16, shift_bytes(k, c), u).lane(8, 1) = shifted(k, u(0).lane(8, 1), c)) }
 
-        theorem bytes_left: ∀ c: Nat, c < 8 → ByteShift(Shift::left, c) { below_all(_, 8, (λ u => (by bv_decide, by bv_decide), λ u => (by bv_decide, by bv_decide), λ u => (by bv_decide, by bv_decide), λ u => (by bv_decide, by bv_decide), λ u => (by bv_decide, by bv_decide), λ u => (by bv_decide, by bv_decide), λ u => (by bv_decide, by bv_decide), λ u => (by bv_decide, by bv_decide), ())) }
+        theorem bytes_left: ∀ c < 8, ByteShift(Shift::left, c) { below_all(_, 8, (λ u => (by bv_decide, by bv_decide), λ u => (by bv_decide, by bv_decide), λ u => (by bv_decide, by bv_decide), λ u => (by bv_decide, by bv_decide), λ u => (by bv_decide, by bv_decide), λ u => (by bv_decide, by bv_decide), λ u => (by bv_decide, by bv_decide), λ u => (by bv_decide, by bv_decide), ())) }
 
-        theorem bytes_right: ∀ c: Nat, c < 8 → ByteShift(Shift::right, c) { below_all(_, 8, (λ u => (by bv_decide, by bv_decide), λ u => (by bv_decide, by bv_decide), λ u => (by bv_decide, by bv_decide), λ u => (by bv_decide, by bv_decide), λ u => (by bv_decide, by bv_decide), λ u => (by bv_decide, by bv_decide), λ u => (by bv_decide, by bv_decide), λ u => (by bv_decide, by bv_decide), ())) }
+        theorem bytes_right: ∀ c < 8, ByteShift(Shift::right, c) { below_all(_, 8, (λ u => (by bv_decide, by bv_decide), λ u => (by bv_decide, by bv_decide), λ u => (by bv_decide, by bv_decide), λ u => (by bv_decide, by bv_decide), λ u => (by bv_decide, by bv_decide), λ u => (by bv_decide, by bv_decide), λ u => (by bv_decide, by bv_decide), λ u => (by bv_decide, by bv_decide), ())) }
 
-        theorem bytes_signed: ∀ c: Nat, c < 8 → ByteShift(Shift::signed_right, c) { below_all(_, 8, (λ u => (by bv_decide, by bv_decide), λ u => (by bv_decide, by bv_decide), λ u => (by bv_decide, by bv_decide), λ u => (by bv_decide, by bv_decide), λ u => (by bv_decide, by bv_decide), λ u => (by bv_decide, by bv_decide), λ u => (by bv_decide, by bv_decide), λ u => (by bv_decide, by bv_decide), ())) }
+        theorem bytes_signed: ∀ c < 8, ByteShift(Shift::signed_right, c) { below_all(_, 8, (λ u => (by bv_decide, by bv_decide), λ u => (by bv_decide, by bv_decide), λ u => (by bv_decide, by bv_decide), λ u => (by bv_decide, by bv_decide), λ u => (by bv_decide, by bv_decide), λ u => (by bv_decide, by bv_decide), λ u => (by bv_decide, by bv_decide), λ u => (by bv_decide, by bv_decide), ())) }
 
-        fn Shifts(k: Shift, c: Nat, w: Width, ts: List<Step>) → Sort { Pair<CanDo(1, ts), LanesDo(ts, bits(w), λ u => shifted(k, u(0), c))> }
+        fn Shifts(k: Shift, c: ℕ, w: Width, ts: List<Step>) → Sort { CanDo(1, ts) × LanesDo(ts, bits(w), λ u => shifted(k, u(0), c)) }
 
-        theorem byte_shift_right(k: Shift, c: Nat, can_: recipe_ok(1, shift_bytes(k, c))(0) = true, some: 0 < shift_bytes(k, c).len(), all: all_in_parts(2 * 8, shift_bytes(k, c)) = true, h: ByteShift(k, c)): Shifts(k, c, Width::w8, shift_bytes(k, c)) {
+        theorem byte_shift_right(k: Shift, c: ℕ, can_: recipe_ok(1, shift_bytes(k, c))(0) = true, some: 0 < shift_bytes(k, c).len(), all: all_in_parts(2 * 8, shift_bytes(k, c)), h: ByteShift(k, c)): Shifts(k, c, Width::w8, shift_bytes(k, c)) {
             (CanDo::mk(can_, some), by_halves(8, 1, _, Refl(), can_, all, _, λ u v e => cong_fn(λ(x: Bits(8)) => shifted(k, x, c), e(0)), λ u j small => match j {
-                Zero => (h(u)).fst,
-                Succ(j) => match j {
-                    Zero => (h(u)).snd,
-                    Succ(_) => false_elim(by omega)
+                0 => (h(u)).fst,
+                j + 1 => match j {
+                    0 => (h(u)).snd,
+                    _ + 1 => false_elim(by omega)
                 }
             }))
         }
 
-        theorem wide_shift_right(k: Shift, c: Nat, l: Size16Up, less: c < Size16Up::bits(l), fits: c < 256, real: two_real(shifts(k, l, c)) = true): Pair<CanDo(1, [shift_by(k, l, c, Input::given(0))]), LanesDo([shift_by(k, l, c, Input::given(0))], Size16Up::bits(l), λ u => shifted(k, u(0), c))> {
+        theorem wide_shift_right(k: Shift, c: ℕ, l: Size16Up, less: c < l.bits(), fits: c < 256, real: two_real(shifts(k, l, c))): CanDo(1, [shift_by(k, l, c, Input::given(0))]) × LanesDo([shift_by(k, l, c, Input::given(0))], l.bits(), λ u => shifted(k, u(0), c)) {
             (CanDo::mk(both_hold(_, _, both_hold(_, _, real, Refl()), Refl()), by omega), λ u j small => shifts_lane(k, l, c, less, fits, u(0), u(0), j, small))
         }
 
-        theorem way_some<A>(b: Bool, { x, y: A }, e: way(b, Some(x), None) = Some(y)): Pair<b = true, x = y> {
-            match b generalizing (e) {
+        theorem way_some<A>(b: Bool, { x, y: A }, e: way(b, Some(x), None) = Some(y)): (b = true) × (x = y) {
+            match b {
                 true => (Refl(), Option::some_inj(_, _, e)),
                 false => Option::none_ne_some(_, e, _)
             }
         }
 
-        theorem shift_recipe_right(k: Shift, c: Nat, w: Width, ts: List<Step>, e: shift_recipe(k, c, w) = Some(ts)): Shifts(k, c, w, ts) {
+        theorem shift_recipe_right(k: Shift, c: ℕ, w: Width, ts: List<Step>, e: shift_recipe(k, c, w) = Some(ts)): Shifts(k, c, w, ts) {
             let known := way_some(_, e);
-            have there_: shift_there(k, w) = true := (both_true(_, _, known.fst)).fst;
+            have there_: shift_there(k, w) := (both_true(_, _, known.fst)).fst;
             have less: c < bits(w) := le_of_leb(_, _, (both_true(_, _, known.fst)).snd);
-            eq_subst_r(Shifts(k, c, w), known.snd, match w generalizing (there_, less) {
-                w8 => match k generalizing (there_) {
+            eq_subst_r(Shifts(k, c, w), known.snd, match w {
+                w8 => match k {
                     left => byte_shift_right(Shift::left, c, Refl(), by omega, Refl(), bytes_left(c, less)),
                     right => byte_shift_right(Shift::right, c, Refl(), by omega, Refl(), bytes_right(c, less)),
                     signed_right => byte_shift_right(Shift::signed_right, c, Refl(), by omega, Refl(), bytes_signed(c, less)),
                     rotate_right => impossible_ft(there_)
                 },
-                w16 => match k generalizing (there_) {
+                w16 => match k {
                     rotate_right => impossible_ft(there_),
                     _ => wide_shift_right(_, c, Size16Up::b16, less, by omega, Refl())
                 },
-                w32 => match k generalizing (there_) {
+                w32 => match k {
                     rotate_right => impossible_ft(there_),
                     _ => wide_shift_right(_, c, Size16Up::b32, less, by omega, Refl())
                 },
-                w64 => match k generalizing (there_) {
+                w64 => match k {
                     left => wide_shift_right(_, c, Size16Up::b64, less, by omega, Refl()),
                     right => wide_shift_right(_, c, Size16Up::b64, less, by omega, Refl()),
                     _ => impossible_ft(there_)
@@ -290,7 +290,7 @@ namespace Native {
         }
 
         // ## From the source to word code
-        theorem both_in_lanes({ ts: List<Step> }, { w: Nat }, f: Bits(w) → Bits(w) → Bits(w), does_: LanesDo(ts, w, λ u => f(u(0), u(1))), { n, from, p: Nat }, { x, y: Lanes<Bits(w), n> }, u: Nat → Bits(128), h: InLanes(x, from, p, u(0)), g: InLanes(y, from, p, u(1)), room: p <= 128 / w): InLanes(Lanes::both(f, x, y), from, p, recipe_gives(ts, u)) {
+        theorem both_in_lanes({ ts: List<Step> }, { w: ℕ }, f: Bits(w) → Bits(w) → Bits(w), does_: LanesDo(ts, w, λ u => f(u(0), u(1))), { n, from, p: ℕ }, { x, y: Lanes<Bits(w), n> }, u: ℕ → Bits(128), h: InLanes(x, from, p, u(0)), g: InLanes(y, from, p, u(1)), room: p <= 128 / w): InLanes(Lanes::both(f, x, y), from, p, recipe_gives(ts, u)) {
             λ j there => {
                 have small: j < 128 / w := lt_of_lt_of_le(_, p, _, there, room);
                 InLanes::both(f, h, g, room)(j, there).trans(cong_fn(λ v => Some(v), Lanes::zip(w, f, u(0), u(1), j, small).trans(does_(u, j, small).symm)))
@@ -298,7 +298,7 @@ namespace Native {
         }
 
         // One value is given.
-        theorem recipe_shows_one({ own: Rights }, { fr: Frame(own) }, { have_: Nat → Registers }, { d, count: Nat }, { ts: List<Step> }, { s: Mach }, { w: Nat }, { n, p: Nat }, r: Follows(own, fr, have_, d, count, ts, s), { x: Lanes<Bits(w), n> }, h: Shows(n, w, p, count, x, have_(0), s), room: p <= 128 / w, f: Bits(w) → Bits(w), does_: LanesDo(ts, w, λ u => f(u(0)))):
+        theorem recipe_shows_one({ own: Rights }, { fr: Frame(own) }, { have_: ℕ → Registers }, { d, count: ℕ }, { ts: List<Step> }, { s: Mach }, { w: ℕ }, { n, p: ℕ }, r: Follows(own, fr, have_, d, count, ts, s), { x: Lanes<Bits(w), n> }, h: Shows(n, w, p, count, x, have_(0), s), room: p <= 128 / w, f: Bits(w) → Bits(w), does_: LanesDo(ts, w, λ u => f(u(0)))):
             Shows(n, w, p, count, Lanes::each(f, x), recipe_place(d, count, ts), run_all(recipe_code(have_, d, count, ts)(0))(s))
         {
             λ q less => InLanes::same(r.gives(q, less), λ j there => nth_map_some(x.items, f, mul(q, p) + j, _, h(q, less)(j, there)).trans(cong_fn(λ v => Some(v), does_(_, j, lt_of_lt_of_le(_, p, _, there, room)).symm)))
@@ -311,7 +311,7 @@ namespace Native {
 
             // The same for a question to both lanes.
             theorem recipe_answers(f: Bits(w) → Bits(w) → Bool, does_: LanesDo(ts, w, λ u => Packed::filled(w, f(u(0), u(1))))): ShowsMasks(n, w, p, count, Lanes::both(f, x, y), recipe_place(d, count, ts), run_all(recipe_code(have_, d, count, ts)(0))(s)) {
-                λ q less j small inside => Eq::trans(cong_fn(λ(z: Bits(128)) => Bits::lane(z, w, j), r.gives(q, less)), Eq::trans(does_(_, j, by omega), cong_fn(Packed::filled(w), Lanes::lane_both(f, x, y, mul(q, p) + j, inside).trans(cong_args(f, lane_there_(h(q, less), j, small, inside), lane_there_(g(q, less), j, small, inside))))))
+                λ q less j small inside => Eq::trans(cong_fn(λ(z: Bits(128)) => z.lane(w, j), r.gives(q, less)), Eq::trans(does_(_, j, by omega), cong_fn(Packed::filled(w), Lanes::lane_both(f, x, y, mul(q, p) + j, inside).trans(cong_args(f, lane_there_(h(q, less), j, small, inside), lane_there_(g(q, less), j, small, inside))))))
             }
         }
     }

@@ -5,14 +5,14 @@ import std::data::list::buffer;
 
 fn alphabet → List<u8> { b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/" }
 
-fn letter(k: u8, low: k < 64) → u8 { alphabet()[k] }
+fn letter(k: u8, low: k < 64) → u8 { alphabet[k] }
 
 fn base64(to, xs: List<u8>, n: u64, fits: n.toNat() * 3 <= xs.len(), room: n.toNat() * 4 <= to.len()) → List<u8> {
-    let mut out: Buffer(u8, n.toNat() * 4) = Buffer::mk(to, room);
+    let mut out: Buffer(u8, n.toNat() * 4) := Buffer::mk(to, room);
     for i in n {
-        let a = xs[i * 3];
-        let b = xs[i * 3 + 1];
-        let c = xs[i * 3 + 2];
+        let a := xs[i * 3];
+        let b := xs[i * 3 + 1];
+        let c := xs[i * 3 + 2];
         out[i * 4] := letter(a >> 2, by omega);
         out[i * 4 + 1] := letter(((a & 3) << 4 | b >> 4) & 63, by omega);
         out[i * 4 + 2] := letter(((b & 15) << 2 | c >> 6) & 63, by omega);
@@ -23,13 +23,13 @@ fn base64(to, xs: List<u8>, n: u64, fits: n.toNat() * 3 <= xs.len(), room: n.toN
 
 // The same with an alphabet that the caller has.
 fn base64_lent(to, xs, letters: List<u8>, full: 64 <= letters.len(), small: xs.len() + 2 < pow(2, 64), less: to.len() + 3 < pow(2, 64)) → List<u8> {
-    let mut out = Buffer::mk(to, le_refl(to.len()));
-    let mut i: u64 = 0;
-    let mut o: u64 = 0;
+    let mut out := Buffer::mk(to, le_refl(to.len()));
+    let mut i: u64 := 0;
+    let mut o: u64 := 0;
     while i.toNat() + 2 < xs.len() && o.toNat() + 3 < to.len() {
-        let a = xs[i];
-        let b = xs[i + 1];
-        let c = xs[i + 2];
+        let a := xs[i];
+        let b := xs[i + 1];
+        let c := xs[i + 2];
         out[o] := letters[a >> 2];
         out[o + 1] := letters[((a & 3) << 4 | b >> 4) & 63];
         out[o + 2] := letters[((b & 15) << 2 | c >> 6) & 63];

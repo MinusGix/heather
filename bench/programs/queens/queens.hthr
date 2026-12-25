@@ -7,11 +7,11 @@ import std::word;
 // `free` are those of this row that are still to be tried.
 fn place(all, down, left, right, free, rows: u32) → u64 decreases rows.toNat() * 2 ^ 32 + free.toNat() {
     if some: free != 0 {
-        let queen = free & (0 - free);
-        let here: u64 = if more: 1 < rows {
-            let down = down | queen;
-            let left = (left | queen) << 1;
-            let right = (right | queen) >> 1;
+        let queen := free & (0 - free);
+        let here: u64 := if more: 1 < rows {
+            let down := down | queen;
+            let left := (left | queen) << 1;
+            let right := (right | queen) >> 1;
             place(all, down, left, right, all & (down | left | right).complement(), rows - 1)
         } else {
             1
@@ -22,9 +22,7 @@ fn place(all, down, left, right, free, rows: u32) → u64 decreases rows.toNat()
     }
 }
 
-
-
 fn queens(n: u32) → u64 {
-    let all: u32 = (1 << n) - 1;
+    let all: u32 := (1 << n) - 1;
     place(all, 0, 0, 0, all, n)
 }

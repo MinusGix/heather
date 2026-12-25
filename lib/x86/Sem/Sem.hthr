@@ -29,43 +29,43 @@ record Env {
 }
 
 // Instruction semantics: a tree over a working copy of the registers.
-fn Sem(α: Sort) → Sort { Env → Regs → Prog<Pair<α, Regs>> }
+fn Sem(α: Sort) → Sort { Env → Regs → Prog<α × Regs> }
 
 namespace Sem {
-    fn pure<α>(a: α) → Sem(α) { |_, r| Prog::ret((a, r)) }
+    fn pure<α>(a: α) → Sem(α) { λ _ r => Prog::ret((a, r)) }
 
-    fn bind<α, β>(m: Sem(α), f: α → Sem(β)) → Sem(β) { |c, r| Prog::bind(m(c, r), |x| f(x.fst, c, x.snd)) }
+    fn bind<α, β>(m: Sem(α), f: α → Sem(β)) → Sem(β) { λ c r => m(c, r).bind(λ x => f(x.fst, c, x.snd)) }
 
-    fn run(m: Sem(Unit), c: CpuModel, r: Regs) → Prog<Regs> { Prog::bind(m(Env(cpu = c, start = r), r), |x| Prog::ret(x.snd)) }
+    fn run(m: Sem(Unit), c: CpuModel, r: Regs) → Prog<Regs> { m(Env(cpu = c, start = r), r).bind(λ x => Prog::ret(x.snd)) }
 
-    fn lift<α>(t: Prog<α>) → Sem(α) { |_, r| Prog::bind(t, |a| Prog::ret((a, r))) }
+    fn lift<α>(t: Prog<α>) → Sem(α) { λ _ r => t.bind(λ a => Prog::ret((a, r))) }
 
-    fn cpu → Sem(CpuModel) { |c, r| Prog::ret((c.cpu, r)) }
+    fn cpu → Sem(CpuModel) { λ c r => Prog::ret((c.cpu, r)) }
 
-    fn startRegs → Sem(Regs) { |c, r| Prog::ret((c.start, r)) }
+    fn startRegs → Sem(Regs) { λ c r => Prog::ret((c.start, r)) }
 
-    fn regs → Sem(Regs) { |_, r| Prog::ret((r, r)) }
+    fn regs → Sem(Regs) { λ _ r => Prog::ret((r, r)) }
 
-    fn modifyRegs(f: Regs → Regs) → Sem(Unit) { |_, r| Prog::ret(((), f(r))) }
+    fn modifyRegs(f: Regs → Regs) → Sem(Unit) { λ _ r => Prog::ret(((), f(r))) }
 
     // The tree of a computation on the current registers. Its changes to the working copy are
     // dropped; a `persist` inside still changes the saved copy.
-    fn detach<α>(m: Sem(α)) → Sem(Prog<α>) { |c, r| Prog::ret((Prog::bind(m(c, r), |x| Prog::ret(x.fst)), r)) }
+    fn detach<α>(m: Sem(α)) → Sem(Prog<α>) { λ c r => Prog::ret((m(c, r).bind(λ x => Prog::ret(x.fst)), r)) }
 
     // Run `m` on a copy of the working registers, and drop its changes to them.
-    fn scratch<α>(m: Sem(α)) → Sem(α) { lift((<- detach(m))) }
+    fn scratch<α>(m: Sem(α)) → Sem(α) { lift((<- m.detach())) }
 
     // Run `m` with registers `r`, and drop its register changes.
     fn withRegs<α>(r: Regs, m: Sem(α)) → Sem(α) {
         scratch({
-            <- modifyRegs(|_| r);
+            <- modifyRegs(λ _ => r);
             m
         })
     }
 
-    fn ask(q: Req) → Sem(Req::Ans(q)) { lift(Prog::request(q)) }
+    fn ask(q: Req) → Sem(q.Ans()) { lift(Prog::request(q)) }
 
-    fn askPlatform(q: PlatformReq) → Sem(PlatformReq::Ans(q)) { ask(Req::platform(q)) }
+    fn askPlatform(q: PlatformReq) → Sem(q.Ans()) { ask(Req::platform(q)) }
 
     fn raise<α>(e: Exception) → Sem(α) { lift(Prog::exit(Exit::raise(e))) }
 
@@ -82,7 +82,7 @@ namespace Sem {
     // Save the working registers, so a later trap sees a completed instruction.
     fn commit → Sem(Unit) {
         let r <- regs;
-        persist(|_| r)
+        persist(λ _ => r)
     }
 
     fn when(b: Bool, m: Sem(Unit)) → Sem(Unit) { if b { m } else { pure(()) } }
@@ -97,19 +97,19 @@ namespace Sem {
 
     fn mapM<α, β>(f: α → Sem(β), y: List<α>) → Sem(List<β>) {
         match y {
-            Nil => pure(Nil),
-            Cons(a, rest) => {
+            [] => pure([]),
+            [a, ..rest] => {
                 let b <- f(a);
                 let bs <- mapM(f, rest);
-                pure(Cons(b, bs))
+                pure([b, ..bs])
             }
         }
     }
 
     fn forM<α>(f: α → Sem(Unit), y: List<α>) → Sem(Unit) {
         match y {
-            Nil => pure(()),
-            Cons(a, rest) => {
+            [] => pure(()),
+            [a, ..rest] => {
                 <- f(a);
                 forM(f, rest)
             }
@@ -117,17 +117,17 @@ namespace Sem {
     }
 
     // Return a fault instead of raising it. Register changes are dropped.
-    fn attempt<α>(m: Sem(α)) → Sem(Sum<Exception, α>) { lift(Prog::attempt((<- detach(m)))) }
+    fn attempt<α>(m: Sem(α)) → Sem(Sum<Exception, α>) { lift((<- m.detach()).attempt()) }
 
     // `none` if `m` faults or is stuck. Register changes are dropped.
-    fn toOption<α>(m: Sem(α)) → Sem(Option<α>) { lift(Prog::toOption((<- detach(m)))) }
+    fn toOption<α>(m: Sem(α)) → Sem(Option<α>) { lift((<- m.detach()).toOption()) }
 
     // Run `m`. If it faults, drop its register changes and run the handler.
     fn onFault<α>(m: Sem(α), handler: Exception → Sem(α)) → Sem(α) {
-        match (<- attempt(α = Pair<α, Regs>, { pure(((<- m), (<- regs))) })) {
+        match (<- attempt(α = α × Regs, { pure(((<- m), (<- regs))) })) {
             inl(e) => handler(e),
             inr(x) => {
-                <- modifyRegs(|_| x.snd);
+                <- modifyRegs(λ _ => x.snd);
                 pure(x.fst)
             }
         }
@@ -135,23 +135,23 @@ namespace Sem {
 
     // Run `m`. If it faults, `first` runs before the fault is raised.
     fn beforeFault<α>(m: Sem(α), first: Sem(Unit)) → Sem(α) {
-        onFault(m, |e| {
+        m.onFault(λ e => {
             <- first;
             raise(e)
         })
     }
 
-    fn notifyHost(x: GuestNotice) → Sem(Unit) { when(Virt::inGuest((<- regs).virt), ask(Req::virt(VirtReq::notify(x)))) }
+    fn notifyHost(x: GuestNotice) → Sem(Unit) { when((<- regs).virt.inGuest(), ask(Req::virt(VirtReq::notify(x)))) }
 
-    fn anyUpTo(bound: Nat) → Sem(Nat) { lift(Prog::anyUpTo(bound)) }
+    fn anyUpTo(bound: ℕ) → Sem(ℕ) { lift(Prog::anyUpTo(bound)) }
 
     fn anyBool → Sem(Bool) { lift(Prog::anyBool) }
 
     fn anyBoolIf(matters: Bool) → Sem(Bool) { if matters { anyBool } else { pure(false) } }
 
-    fn anyBits(n: Nat) → Sem(Bits(n)) { pure(Bits::ofNat(n, (<- anyUpTo(pow(2, n) - 1)))) }
+    fn anyBits(n: ℕ) → Sem(Bits(n)) { pure(Bits::ofNat(n, (<- anyUpTo(pow(2, n) - 1)))) }
 
-    fn anyOf<α>(first: α, rest: List<α>) → Sem(α) { pure(List::getD(rest, (<- anyUpTo(List::length(rest))), first)) }
+    fn anyOf<α>(first: α, rest: List<α>) → Sem(α) { pure(rest.getD((<- anyUpTo(rest.length())), first)) }
 
     fn maybe(m: Sem(Unit)) → Sem(Unit) { when((<- anyBool), m) }
 
@@ -164,7 +164,7 @@ namespace Sem {
     fn showsIf(d: Choice, matters: Bool) → Sem(Bool) { if matters { shows(d) } else { pure(false) } }
 
     // `shows d`, but either answer under a hypervisor, which may carry out the step itself.
-    fn showsBare(d: Choice) → Sem(Bool) { if CpuModel::has((<- cpu), Feature::hypervisor) { anyBool } else { shows(d) } }
+    fn showsBare(d: Choice) → Sem(Bool) { if (<- cpu).has(Feature::hypervisor) { anyBool } else { shows(d) } }
 
     fn whenShown(d: Choice, m: Sem(Unit)) → Sem(Unit) { when((<- shows(d)), m) }
 
@@ -185,8 +185,8 @@ namespace Sem {
     // Whether the processor follows `q`: chips of `q.vendor` do and others do not, and the reverse
     // where `q.liftedBy` is shown.
     fn quirk(q: Quirk) → Sem(Bool) {
-        let usual = CpuModel::hasQuirk((<- cpu), q);
-        match Quirk::liftedBy(q) {
+        let usual := (<- cpu).hasQuirk(q);
+        match q.liftedBy() {
             Some(d) => usually(d, usual),
             None => pure(usual)
         }
@@ -199,23 +199,23 @@ namespace Sem {
     fn whenQuirkIf(q: Quirk, matters: Bool, m: Sem(Unit)) → Sem(Unit) { when(matters, whenQuirk(q, m)) }
 
     // An undefined result as a function of the inputs: the processor's own, or any constant.
-    fn undefinedResult(u: ChipResult, n: Nat) → Sem(List<Nat> → Bits(n)) {
+    fn undefinedResult(u: ChipResult, n: ℕ) → Sem(List<ℕ> → Bits(n)) {
         if (<- shows(Choice::free(u))) {
             let x <- anyBits(n);
-            pure(|_| x)
+            pure(λ _ => x)
         } else { pure((<- cpu).result(u, n)) }
     }
 
     // The processor's own value for `f`. A value that is not `ok` is replaced by `exact`.
-    fn boundedResult(f: ChipResult, inputs: List<Nat>, { n: Nat }, ok: Bits(n) → Bool, exact: Bits(n)) → Sem(Bits(n)) {
-        let x = (<- cpu).result(f, n, inputs);
+    fn boundedResult(f: ChipResult, inputs: List<ℕ>, { n: ℕ }, ok: Bits(n) → Bool, exact: Bits(n)) → Sem(Bits(n)) {
+        let x := (<- cpu).result(f, n, inputs);
         pure(if ok(x) { x } else { exact })
     }
 
     // Two computations whose accesses may interleave under `order`. Register changes are dropped.
-    fn parUnder<α, β>(order: Choice, x: Sem(α), y: Sem(β)) → Sem(Pair<α, β>) { lift(Prog::par(order, (<- detach(x)), (<- detach(y)))) }
+    fn parUnder<α, β>(order: Choice, x: Sem(α), y: Sem(β)) → Sem(α × β) { lift(Prog::par(order, (<- x.detach()), (<- y.detach()))) }
 
-    fn par<α, β>(x: Sem(α), y: Sem(β)) → Sem(Pair<α, β>) { parUnder(Choice::accessesReorder, x, y) }
+    fn par<α, β>(x: Sem(α), y: Sem(β)) → Sem(α × β) { parUnder(Choice::accessesReorder, x, y) }
 
     // As `parUnder`, for a list.
     fn parAllUnder<α>(order: Choice, ms: List<Sem(α)>) → Sem(List<α>) { lift(Prog::parAll(order, (<- mapM(detach, ms)))) }
