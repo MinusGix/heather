@@ -1,0 +1,523 @@
+// A function that asks for memory, and what its code does then.
+//
+// `push` of a vector takes a larger block when it is full. In the source that is a block of `room + (room + 4)` places,
+// and a number can be as large as it likes. In the code the number of places is in words. So there can be a `take`
+// of more places than a word can count, and no computer has so many. The code can't go on there. What is true then:
+//
+// > **The code computes `f`, or it comes to a point where it asks for more than a word can count.**
+//
+// For a machine this is no case of its own: a program that asks for so much has run out of memory, as with a heap that is
+// full, and the step that puts the memory in says so (owning/memory_says.hthr, `Beyond`).
+//
+// The theorems here are those of read.hthr once more, for code of which this is true. docs/native/compiler-design.md,
+// section 7, explains them.
+import std::core;
+import std::core::loop;
+import std::num::nat;
+import std::data::bitvec::core;
+import std::data::bitvec::nat;
+import std::data::list::list;
+import self::table;
+import self::value;
+import self::outside;
+import self::scope;
+import self::op;
+import self::code;
+import self::given;
+import self::move;
+import self::program;
+import self::read;
+import self::owning::op;
+import self::owning::asks;
+
+namespace Native {
+    // # What is true of such code
+
+    // In this program the routine comes to a point where it asks for `n`, and the things from outside are `w` then.
+    fn Comes_to(p: Program) → Owning::InHeap::Comes { λ f v n w => ∃ depth: ℕ, Owning::InHeap::Asks_to(p, depth)(f, v, n, w) }
+
+    // The code asks for more than a word can count, and `P` holds of the things from outside at that point.
+    struct Too_much(p: Program, outs: Ways, ts: Scope, c: Code(outs, ts), e: Env(ts), P: Owning::InHeap::Outside → Sort) {
+        n: Owning::InHeap::Wanted,
+        w: Owning::InHeap::Outside,
+        beyond: Owning::InHeap::Beyond(n),
+        asks_: Owning::InHeap::Asks(Returns(p), Comes_to(p), outs, ts, c)(e, n, w),
+        holds: P(w),
+    }
+
+    // Every theorem below ends in this. For code without a `take`, `Reads` says more.
+    fn Reads_or(
+        p: Program,
+        outs: Ways,
+        ts: Scope,
+        c: Code(outs, ts),
+        e: Env(ts),
+        r: Left(outs),
+        P: Owning::InHeap::Outside → Sort,
+    ) → Sort {
+        Small(e) → Goes(Returns(p), outs, ts, c)(e, r) ∨ Too_much(p, outs, ts, c, e, P)
+    }
+
+    // Nothing is said of the things from outside. That is enough for a function that is lent none.
+    fn anything → Owning::InHeap::Outside → Sort { λ _ => Unit }
+
+    // # The theorems
+
+    theorem or_never_asks(
+        p: Program, outs: Ways, ts: Scope, c: Code(outs, ts), e: Env(ts), r: Left(outs), P: Owning::InHeap::Outside → Sort,
+        h: Reads(p, outs, ts, c, e, r),
+    ): Reads_or(p, outs, ts, c, e, r, P) {
+        λ s => Inl(h(s))
+    }
+
+    // `let x = o(…); rest`, for any operation that the code can do here.
+    theorem or_set(
+        p: Program, outs: Ways, ts: Scope, o: Op, xs: Places(ts, takes(o)), rest: Code(outs, ts.push(gives(o))),
+        e: Env(ts), v: Vals(takes(o)), x: Val(gives(o)), r: Left(outs), P: Owning::InHeap::Outside → Sort,
+        has: Has_all(takes(o), e)(xs, v),
+        is: Small(e) → Computes(o, v, x),
+        h: Reads_or(p, outs, ts.push(gives(o)), rest, push(e, x), r, P),
+    ): Reads_or(p, outs, ts, Code::set(outs, ts, o, xs, rest), e, r, P) {
+        λ s => {
+            let now := along(λ v => Computes(o, v, x), read_is(takes(o), e)(xs, v, has).symm, is(s));
+            let kept := along(small(gives(o)), now.snd, small_compute(o)(_, now.fst, small_read(takes(o), e, s)(xs)));
+            match h(small_push(e, x, s, kept)) {
+                Inl(goes) =>
+                    Inl((now.fst, along(λ(y: Val(gives(o))) => Goes(Returns(p), outs, ts.push(gives(o)), rest)(push(e, y), r), now.snd.symm, goes))),
+                Inr(more) =>
+                    Inr(Too_much::mk(more.n, more.w, more.beyond, Inr((now.fst, along(λ(y: Val(gives(o))) => Owning::InHeap::Asks(Returns(p), Comes_to(p), outs, ts.push(gives(o)), rest)(push(e, y), more.n, more.w), now.snd.symm, more.asks_))), more.holds)),
+            }
+        }
+    }
+
+    // `a + b` is the number of places, or it is too large for a word anyway.
+    fn Enough(a, b: u64, m: ℕ) → Sort { a.toNat() + b.toNat() = m ∨ pow(2, 64) <= a.toNat() + b.toNat() }
+
+    // **A new block of `m` places.** Only here can the code stop.
+    theorem or_take(
+        p: Program, outs: Ways, ts: Scope, w: Width, xs: Places(ts, [Ty::word(Width::w64), Ty::word(Width::w64)]),
+        rest: Code(outs, ts.push(Owning::block_ty(w))), e: Env(ts), a, b: u64, m: ℕ, r: Left(outs), P: Owning::InHeap::Outside → Sort,
+        has: Has_all([Ty::word(Width::w64), Ty::word(Width::w64)], e)(xs, (a, (b, ()))),
+        is: Small(e) → Enough(a, b, m),
+        here: P(Owning::InHeap::outside(e)),
+        h: Reads_or(p, outs, ts.push(Owning::block_ty(w)), rest, push(e, List::replicate(m, (None: Option<BitVec(bits(w))>))), r, P),
+    ): Reads_or(p, outs, ts, Code::set(outs, ts, Op::owning(Owning::Op::take_block(w)), xs, rest), e, r, P) {
+        λ s => {
+            let o := Op::owning(Owning::Op::take_block(w));
+            let read_ := read_is(takes(o), e)(xs, (a, (b, ())), has);
+            let stops: pow(2, 64) <= a.toNat() + b.toNat() → Too_much(p, outs, ts, Code::set(outs, ts, o, xs, rest), e, P) := λ large => {
+                let n := Owning::InHeap::Wanted::mk(w, a.toNat() + b.toNat());
+                let asks := along(λ v => Owning::InHeap::asks_here(o)(v)(n), read_.symm, Refl());
+                Too_much::mk(n, Owning::InHeap::outside(e), large, Inl((asks, λ _ => Refl())), here)
+            };
+            match is(s) {
+                Inr(large) => Inr(stops(large)),
+                Inl(all) => match below_or_ge(a.toNat() + b.toNat(), pow(2, 64)) {
+                    Inr(large) => Inr(stops(large)),
+                    Inl(few) =>
+                        or_set(p, outs, ts, o, xs, rest, e, (a, (b, ())), List::replicate(m, (None: Option<BitVec(bits(w))>)), r, P, has, λ _ => (few, mapped(λ n => List::replicate(n, (None: Option<BitVec(bits(w))>)), all)), h)(s),
+                },
+            }
+        }
+    }
+
+    // `match first { … }`, where the first part leaves in one of several ways.
+    theorem or_split(
+        p: Program, outs: Ways, ts: Scope, us: List<Ty>, first: Code([us, ..outs], ts),
+        then: Code(outs, Table::push_all(us)(ts)), e: Env(ts), x: Left([us, ..outs]), r: Left(outs), Q, P: Owning::InHeap::Outside → Sort,
+        h: Reads_or(p, [us, ..outs], ts, first, e, x, Q),
+        g: After(x, λ v => Reads_or(p, outs, Table::push_all(us)(ts), then, push_vals(us)(ts, e, v), r, P), r),
+        up: (w: Owning::InHeap::Outside) → Q(w) → P(w),
+    ): Reads_or(p, outs, ts, Code::block(outs, ts, us, first, then), e, r, P) {
+        λ s => match h(s) {
+            Inr(more) => Inr(Too_much::mk(more.n, more.w, more.beyond, Inl(more.asks_), up(more.w, more.holds))),
+            Inl(goes) => {
+                let kept := small_goes(Returns(p), small_returns(p), [us, ..outs], ts, first)(e, x, s, goes);
+                let go: (y: Vals(us) ∨ Left(outs)) → Goes(Returns(p), [us, ..outs], ts, first)(e, y) → small_left([us, ..outs])(y) → After(y, λ v => Reads_or(p, outs, Table::push_all(us)(ts), then, push_vals(us)(ts, e, v), r, P), r) → Goes(Returns(p), outs, ts, Code::block(outs, ts, us, first, then))(e, r) ∨ Too_much(p, outs, ts, Code::block(outs, ts, us, first, then), e, P) := λ y => match y {
+                    Inl(v) => λ goes k g => match g(small_push_all(us)(ts, e, v, s, k)) {
+                        Inl(on) => Inl(⟨Inl(v), (goes, on)⟩),
+                        Inr(more) =>
+                            Inr(Too_much::mk(more.n, more.w, more.beyond, Inr(⟨v, (goes, more.asks_)⟩), more.holds)),
+                    },
+                    Inr(y) => λ goes _ g => Inl(⟨Inr(y), (goes, g)⟩),
+                };
+                go(x, goes, kept, g)
+            },
+        }
+    }
+
+    // `let x = first; then`, where the first part has control flow of its own.
+    theorem or_block(
+        p: Program, outs: Ways, ts: Scope, us: List<Ty>, first: Code([us, ..outs], ts),
+        then: Code(outs, Table::push_all(us)(ts)), e: Env(ts), x: Vals(us), r: Left(outs), Q, P: Owning::InHeap::Outside → Sort,
+        h: Reads_or(p, [us, ..outs], ts, first, e, Inl(x), Q),
+        g: Reads_or(p, outs, Table::push_all(us)(ts), then, push_vals(us)(ts, e, x), r, P),
+        up: (w: Owning::InHeap::Outside) → Q(w) → P(w),
+    ): Reads_or(p, outs, ts, Code::block(outs, ts, us, first, then), e, r, P) {
+        or_split(p, outs, ts, us, first, then, e, Inl(x), r, Q, P, h, g, up)
+    }
+
+    // An arm that stands in several places.
+    theorem or_with_shared<B>(
+        p: Program, outs: Ways, ts: Scope, first: Code([[], ..outs], ts), then: Code(outs, ts), e: Env(ts),
+        out: B → Left(outs), x: Option<B>, n: B, Q, P: Owning::InHeap::Outside → Sort,
+        h: Reads_or(p, [[], ..outs], ts, first, e, shared(outs, out, x), Q),
+        g: Reads_or(p, outs, ts, then, e, out(n), P),
+        up: (w: Owning::InHeap::Outside) → Q(w) → P(w),
+    ): Reads_or(p, outs, ts, Code::block(outs, ts, [], first, then), e, out(or_shared(x, n)), P) {
+        or_split(p, outs, ts, [], first, then, e, shared(outs, out, x), out(or_shared(x, n)), Q, P, h, match x {
+            None => g,
+            Some(_) => Refl(),
+        }, up)
+    }
+
+    theorem taken_or(c: Bool, yes, no, yes2, no2: Sort, A: Sort,
+        y: c = true → yes ∨ A,
+        n: c = false → no ∨ A,
+    ): Taken(c, yes, no) ∨ A {
+        match c {
+            true => y(Refl()),
+            false => n(Refl()),
+        }
+    }
+
+    // `if b { … } else { … }`. What each branch computes can use what the test says.
+    theorem or_if(
+        p: Program, outs: Ways, ts: Scope, c: Place(ts, Ty::bit), yes, no: Code(outs, ts), e: Env(ts), b: Bool,
+        P: Owning::InHeap::Outside → Sort,
+        has: e.vals.get(c.n) = Some(Value::mk(Ty::bit, b)),
+        R: (c: Bool) → b = c → Left(outs),
+        y: (h: b = true) → Reads_or(p, outs, ts, yes, e, R(true, h), P),
+        n: (h: b = false) → Reads_or(p, outs, ts, no, e, R(false, h), P),
+    ): Reads_or(p, outs, ts, Code::branch(outs, ts, c, yes, no), e, R(b, Refl()), P) {
+        λ s => {
+            let is := look_is(e, c, b, has);
+            let both: (d: Bool) → (h: b = d) → look(e, c) = d → Goes(Returns(p), outs, ts, Code::branch(outs, ts, c, yes, no))(e, R(d, h)) ∨ Too_much(p, outs, ts, Code::branch(outs, ts, c, yes, no), e, P) := λ d => match d {
+                true => λ h now => {
+                    let taken := λ(yes, no: Sort, x: yes) => along(λ(d: Bool) => Taken(d, yes, no), now.symm, x);
+                    match y(h)(s) {
+                        Inl(goes) => Inl(taken(_, _, goes)),
+                        Inr(more) => Inr(Too_much::mk(more.n, more.w, more.beyond, taken(_, _, more.asks_), more.holds)),
+                    }
+                },
+                false => λ h now => {
+                    let taken := λ(yes, no: Sort, x: no) => along(λ(d: Bool) => Taken(d, yes, no), now.symm, x);
+                    match n(h)(s) {
+                        Inl(goes) => Inl(taken(_, _, goes)),
+                        Inr(more) => Inr(Too_much::mk(more.n, more.w, more.beyond, taken(_, _, more.asks_), more.holds)),
+                    }
+                },
+            };
+            both(b, Refl(), is)
+        }
+    }
+
+    // Another way to write the same value.
+    theorem or_same<A>(
+        p: Program, outs: Ways, ts: Scope, c: Code(outs, ts), e: Env(ts), out: A → Left(outs), x, y: A, P: Owning::InHeap::Outside → Sort,
+        is: x = y,
+        h: Reads_or(p, outs, ts, c, e, out(y), P),
+    ): Reads_or(p, outs, ts, c, e, out(x), P) {
+        along(λ x => Reads_or(p, outs, ts, c, e, out(x), P), is.symm, h)
+    }
+
+    // A reading may use that the buffers in scope fit in memory.
+    theorem or_with_small(
+        p: Program, outs: Ways, ts: Scope, c: Code(outs, ts), e: Env(ts), r: Left(outs), P: Owning::InHeap::Outside → Sort,
+        h: Small(e) → Reads_or(p, outs, ts, c, e, r, P),
+    ): Reads_or(p, outs, ts, c, e, r, P) {
+        λ now => h(now)(now)
+    }
+
+    // ## Loops
+
+    // As `loop_rounds`, for a loop that can stop on its way. `Stop(s)` says that it does, if it is at `s` now.
+    theorem rounds_or_stop<S, R, T, Q>(
+        l: Loop<S, R>, put: S → T, out: R → Q, round: T → T ∨ Q → Sort, I, Stop: S → Sort,
+        one: (s: S) → I(s) → round(put(s), turn(l.measure, s, put, out, l.step(s))) × Pass::Keeps(l.measure, s, l.step(s), I, λ _ => Unit) ∨ Stop(s),
+        back: (s: S) → Pass::Keeps(l.measure, s, l.step(s), λ t => round(put(s), Inl(put(t))) → Stop(t) → Stop(s), λ _ => Unit),
+        k: ℕ,
+    ): (s: S) → l.measure(s) < k → I(s) → Rounds<T, Q>(round, put(s), out(l.run(s))) ∨ Stop(s) {
+        match k {
+            0 => λ s h => false_elim(below_zero(l.measure(s), h)),
+            j + 1 with (ih) => λ s h now => {
+                let go: (p: Pass<S, R>(l.measure, s)) → Pass::Keeps(l.measure, s, p, I, λ _ => Unit) → Pass::Keeps(l.measure, s, p, λ t => round(put(s), Inl(put(t))) → Stop(t) → Stop(s), λ _ => Unit) → round(put(s), turn(l.measure, s, put, out, p)) → Rounds<T, Q>(round, put(s), out(Pass::fold(l.measure, s, p, λ t q => l.run(t)))) ∨ Stop(s) := λ p => match p {
+                    Again(b) =>
+                        λ later back g => match ih(b.next, descend(l.measure(b.next), l.measure(s), j, recover_less(l.measure(b.next), l.measure(s), b.less), h), later) {
+                            Inl(rest) => Inl(Rounds::next(put(s), put(b.next), _, g, rest)),
+                            Inr(stop) => Inr(back(g, stop)),
+                        },
+                    Done(r) => λ _ _ g => Inl(Rounds::last(put(s), out(r), g)),
+                };
+                along(λ r => Rounds<T, Q>(round, put(s), out(r)) ∨ Stop(s), Loop::run_unfold(l, s).symm, match one(s, now) {
+                    Inl(on) => go(l.step(s), on.snd, back(s), on.fst),
+                    Inr(stop) => Inr(stop),
+                })
+            },
+        }
+    }
+
+    // The loop is at `s`. After some rounds it is at `v`, and in the round from there it asks for too much.
+    struct Too_much_later(p: Program, outs: Ways, ts: Scope, us: List<Ty>, body: Code([us, ..outs], Table::push_all(us)(ts)), e: Env(ts), s: Vals(us), P: Owning::InHeap::Outside → Sort) {
+        n: Owning::InHeap::Wanted,
+        w: Owning::InHeap::Outside,
+        beyond: Owning::InHeap::Beyond(n),
+        v: Vals(us),
+        some: Owning::InHeap::Some_rounds::<Vals(us)>(λ s t => Goes(Returns(p), [us, ..outs], Table::push_all(us)(ts), body)(push_vals(us)(ts, e, s), Inl(t)), s, v),
+        asks_: Owning::InHeap::Asks(Returns(p), Comes_to(p), [us, ..outs], Table::push_all(us)(ts), body)(push_vals(us)(ts, e, v), n, w),
+        holds: P(w),
+    }
+
+    // `loop { … }`. The body computes one pass, for any state. `C(s)` is what is said of the things from outside if
+    // the loop stops, and it was at `s`.
+    theorem or_loop<S, Q>(
+        p: Program, outs: Ways, ts: Scope, us: List<Ty>, first: Places(ts, us),
+        body: Code([us, ..outs], Table::push_all(us)(ts)), e: Env(ts), l: Loop<S, Q>, put: S → Vals(us),
+        out: Q → Left(outs), s: S, C: S → Owning::InHeap::Outside → Sort,
+        has: Has_all(us, e)(first, put(s)),
+        h: (s: S) → Reads_or(p, [us, ..outs], Table::push_all(us)(ts), body, push_vals(us)(ts, e, put(s)), turn(l.measure, s, put, out, l.step(s)), C(s)),
+        up: (s: S) → Pass::Keeps(l.measure, s, l.step(s), λ t => (w: Owning::InHeap::Outside) → C(t)(w) → C(s)(w), λ _ => Unit),
+    ): Reads_or(p, outs, ts, Code::repeat(outs, ts, us, first, body), e, out(l.run(s)), C(s)) {
+        λ now => {
+            let is := read_is(us, e)(first, put(s), has);
+            let round :=
+                λ(v: Vals(us), x: Vals(us) ∨ Left(outs)) => Goes(Returns(p), [us, ..outs], Table::push_all(us)(ts), body)(push_vals(us)(ts, e, v), x);
+            let Stop := λ(s: S) => Too_much_later(p, outs, ts, us, body, e, put(s), C(s));
+            let one: (s: S) → small_all(us)(put(s)) → round(put(s), turn(l.measure, s, put, out, l.step(s))) × Pass::Keeps(l.measure, s, l.step(s), λ s => small_all(us)(put(s)), λ _ => Unit) ∨ Stop(s) := λ s k => {
+                let all := small_push_all(us)(ts, e, put(s), now, k);
+                match h(s)(all) {
+                    Inl(goes) =>
+                        Inl((goes, turn_keeps(us, outs, l.measure, s, put, out, l.step(s))(small_goes(Returns(p), small_returns(p), [us, ..outs], Table::push_all(us)(ts), body)(push_vals(us)(ts, e, put(s)), _, all, goes)))),
+                    Inr(more) =>
+                        Inr(Too_much_later::mk(more.n, more.w, more.beyond, put(s), Owning::InHeap::Some_rounds::none(put(s)), more.asks_, more.holds)),
+                }
+            };
+            let back: (s: S) → Pass::Keeps(l.measure, s, l.step(s), λ t => round(put(s), Inl(put(t))) → Stop(t) → Stop(s), λ _ => Unit) := λ s => {
+                let go: (p2: Pass<S, Q>(l.measure, s)) → Pass::Keeps(l.measure, s, p2, λ t => (w: Owning::InHeap::Outside) → C(t)(w) → C(s)(w), λ _ => Unit) → Pass::Keeps(l.measure, s, p2, λ t => round(put(s), Inl(put(t))) → Stop(t) → Stop(s), λ _ => Unit) := λ p2 => match p2 {
+                    Again(b) =>
+                        λ up g stop => Too_much_later::mk(stop.n, stop.w, stop.beyond, stop.v, Owning::InHeap::Some_rounds::more(put(s), put(b.next), stop.v, g, stop.some), stop.asks_, up(stop.w, stop.holds)),
+                    Done(_) => λ _ => (),
+                };
+                go(l.step(s), up(s))
+            };
+            let first_small := along(small_all(us), is, small_read(us, e, now)(first));
+            match rounds_or_stop(l, put, out, round, λ s => small_all(us)(put(s)), Stop, one, back, Succ(l.measure(s)))(s, below_next(l.measure(s)), first_small) {
+                Inl(goes) => Inl(along(λ v => Rounds<Vals(us), Left(outs)>(round, v, out(l.run(s))), is.symm, goes)),
+                Inr(stop) =>
+                    Inr(Too_much::mk(stop.n, stop.w, stop.beyond, ⟨stop.v, (along(λ v => Owning::InHeap::Some_rounds::<Vals(us)>(λ s t => round(s, Inl(t)), v, stop.v), is.symm, stop.some), stop.asks_)⟩, stop.holds)),
+            }
+        }
+    }
+
+    // ## Routines
+
+    // What comes back is later than what there was: for each thing of that kind, it has asked for all that `w` had asked
+    // for, and then perhaps for more.
+    fn Since_then(w: Owning::InHeap::Outside, us: List<Ty>) → Vals(us) → Sort {
+        match us {
+            [] => λ _ => Unit,
+            [u, .._] with (ih) => λ v => (match u {
+                thing(k) => λ x => (a: Value) → w(k) = Some(a) → Owning::InHeap::Earlier(a, Value::mk(Ty::thing(k), x)),
+                _ => λ _ => Unit,
+            }: Val(u) → Sort)(v.fst) × ih(v.snd),
+        }
+    }
+
+    // **What had been printed at `w` is a beginning of what `x` says.**
+    fn Before(outs: Ways) → Left(outs) → Owning::InHeap::Outside → Sort {
+        match outs {
+            [] => λ _ _ => Unit,
+            [us, ..rest] with (ih) => λ(x: Vals(us) ∨ Left(rest)) w => match x {
+                Inl(v) => Since_then(w, us)(v),
+                Inr(y) => ih(y, w),
+            },
+        }
+    }
+
+    // The routine doesn't return: on its way it asks for more than a word can count.
+    struct Runs_short(p: Program, f: Routine, v: Vals(f.params), x: Left(f.ways)) {
+        n: Owning::InHeap::Wanted,
+        w: Owning::InHeap::Outside,
+        beyond: Owning::InHeap::Beyond(n),
+        comes: Comes_to(p)(f, v, n, w),
+        before: Before(f.ways)(x)(w),
+    }
+
+    // **What a routine does that asks for memory.** It returns `x`, or it asks for more than a word can count, and what it
+    // had printed until then is a beginning of what `x` says.
+    fn Arrives(p: Program) → Does { λ f v x => Returns(p)(f, v, x) ∨ Runs_short(p, f, v, x) }
+
+    // A call of such a routine.
+    theorem or_call(
+        p: Program, outs: Ways, ts: Scope, f: Routine, xs: Places(ts, f.params), ls: Routes(outs, f.ways), e: Env(ts),
+        v: Vals(f.params), x: Left(f.ways), r: Left(outs), P: Owning::InHeap::Outside → Sort,
+        has: Has_all(f.params, e)(xs, v),
+        does: small_all(f.params)(v) → Arrives(p)(f, v, x),
+        to: route(outs, f.ways)(ls, x) = r,
+        up: (w: Owning::InHeap::Outside) → Before(f.ways)(x)(w) → P(Owning::InHeap::over(Owning::InHeap::things_of(f.params), w, Owning::InHeap::outside(e))),
+    ): Reads_or(p, outs, ts, Code::call(outs, ts, f, xs, ls), e, r, P) {
+        λ s => {
+            let is := read_is(f.params, e)(xs, v, has);
+            match does(along(small_all(f.params), is, small_read(f.params, e, s)(xs))) {
+                Inl(back) => Inl(⟨x, (along(λ v => Returns(p)(f, v, x), is.symm, back), to)⟩),
+                Inr(short) =>
+                    Inr(Too_much::mk(short.n, Owning::InHeap::over(Owning::InHeap::things_of(f.params), short.w, Owning::InHeap::outside(e)), short.beyond, ⟨short.w, (along(λ v => Comes_to(p)(f, v, short.n, short.w), is.symm, short.comes), λ _ => Refl())⟩, up(short.w, short.before))),
+            }
+        }
+    }
+
+    // ### However deep its calls go
+
+    fn Asks_within(C, K: Owning::InHeap::Comes) → Sort {
+        (f: Routine) → (v: Vals(f.params)) → (n: Owning::InHeap::Wanted) → (w: Owning::InHeap::Outside) → C(f, v, n, w) → K(f, v, n, w)
+    }
+
+    theorem some_rounds_map<A>(one, two: A → A → Sort, f: (a, b: A) → one(a, b) → two(a, b), a, b: A, h: Owning::InHeap::Some_rounds::<A>(one, a, b)): Owning::InHeap::Some_rounds::<A>(two, a, b) {
+        match h {
+            none(a) => Owning::InHeap::Some_rounds::none(a),
+            more(a, b, c, now, _) with (ih) => Owning::InHeap::Some_rounds::more(a, b, c, f(a, b, now), ih),
+        }
+    }
+
+    theorem asks_maps(
+        D, E: Does, d: Within(D, E), C, K: Owning::InHeap::Comes, c_: Asks_within(C, K),
+        outs: Ways, ts: Scope, c: Code(outs, ts),
+    ): (e: Env(ts)) → (n: Owning::InHeap::Wanted) → (w: Owning::InHeap::Outside) → Owning::InHeap::Asks(D, C, outs, ts, c)(e, n, w) → Owning::InHeap::Asks(E, K, outs, ts, c)(e, n, w) {
+        match c {
+            jump(_, _, _, _, _) => λ _ _ _ no => no,
+            set(_, _, _, _, _) with (rest) => λ e n w h => match h {
+                Inl(at_once) => Inl(at_once),
+                Inr(later) => Inr((later.fst, rest(_, n, w, later.snd))),
+            },
+            branch(_, _, _, _, _) with (yes, no) =>
+                λ e n w => taken_maps(_, _, _, _, _, _, Refl(), yes(e, n, w), no(e, n, w)),
+            block(outs, ts, us, a, _) with (first, then) => λ e n w h => match h {
+                Inl(at_once) => Inl(first(e, n, w, at_once)),
+                Inr(later) =>
+                    Inr(⟨later.witness, (goes_within(D, E, d, [us, ..outs], ts, a)(e, Inl(later.witness), later.proof.fst), then(_, n, w, later.proof.snd))⟩),
+            },
+            repeat(outs, ts, us, begin_, b) with (body) =>
+                λ e n w h => ⟨h.witness, (some_rounds_map(_, _, λ s t => goes_within(D, E, d, [us, ..outs], Table::push_all(us)(ts), b)(push_vals(us)(ts, e, s), Inl(t)), _, _, h.proof.fst), body(_, n, w, h.proof.snd))⟩,
+            call(_, _, f, _, _) => λ e n w h => ⟨h.witness, (c_(f, _, n, h.witness, h.proof.fst), h.proof.snd)⟩,
+        }
+    }
+
+    theorem asks_next(p: Program, d: ℕ): Asks_within(Owning::InHeap::Asks_to(p, d), Owning::InHeap::Asks_to(p, Succ(d))) {
+        match d {
+            0 => λ _ _ _ _ no => false_elim(no),
+            k + 1 with (ih) => λ f v n w => {
+                let body: (c: Option<Code(f.ways, Table::of_list(f.params))>) → Owning::InHeap::Asks_once(RunsTo(p, k), Owning::InHeap::Asks_to(p, k), f, c, v, n, w) → Owning::InHeap::Asks_once(RunsTo(p, Succ(k)), Owning::InHeap::Asks_to(p, Succ(k)), f, c, v, n, w) := λ c => match c {
+                    None => λ no => no,
+                    Some(c) => asks_maps(RunsTo(p, k), RunsTo(p, Succ(k)), runs_next(p, k), Owning::InHeap::Asks_to(p, k), Owning::InHeap::Asks_to(p, Succ(k)), ih, f.ways, Table::of_list(f.params), c)(start(f.params, v), n, w),
+                };
+                body(p(f))
+            },
+        }
+    }
+
+    theorem asks_more(p: Program, n, k: ℕ): Asks_within(Owning::InHeap::Asks_to(p, n), Owning::InHeap::Asks_to(p, k + n)) {
+        match k {
+            0 => λ _ _ _ _ h => h,
+            k + 1 with (ih) => λ f v m w h => asks_next(p, k + n)(f, v, m, w, ih(f, v, m, w, h)),
+        }
+    }
+
+    theorem asks_up_to(p: Program, n, m: ℕ, le: n <= m): Asks_within(Owning::InHeap::Asks_to(p, n), Owning::InHeap::Asks_to(p, m)) {
+        carry(λ(k: ℕ) => Asks_within(Owning::InHeap::Asks_to(p, n), Owning::InHeap::Asks_to(p, k)), sub(m, n) + n, m, sub_add_cancel(n, m, le), asks_more(p, n, sub(m, n)))
+    }
+
+    fn Asks_at(p: Program, d: ℕ, outs: Ways, ts: Scope, c: Code(outs, ts), e: Env(ts), n: Owning::InHeap::Wanted, w: Owning::InHeap::Outside) → Sort {
+        Owning::InHeap::Asks(RunsTo(p, d), Owning::InHeap::Asks_to(p, d), outs, ts, c)(e, n, w)
+    }
+
+    theorem asks_deeper(
+        p: Program, d, m: ℕ,
+        le: d <= m,
+        outs: Ways, ts: Scope, c: Code(outs, ts), e: Env(ts), n: Owning::InHeap::Wanted, w: Owning::InHeap::Outside,
+        h: Asks_at(p, d, outs, ts, c, e, n, w),
+    ): Asks_at(p, m, outs, ts, c, e, n, w) {
+        asks_maps(RunsTo(p, d), RunsTo(p, m), runs_up_to(p, d, m, le), Owning::InHeap::Asks_to(p, d), Owning::InHeap::Asks_to(p, m), asks_up_to(p, d, m, le), outs, ts, c)(e, n, w, h)
+    }
+
+    theorem some_rounds_depth<A>(
+        a: A → A → Sort, b: ℕ → A → A → Sort,
+        up: (n, m: ℕ) → n <= m → (s, t: A) → b(n, s, t) → b(m, s, t),
+        f: (s, t: A) → a(s, t) → ∃ n: ℕ, b(n, s, t),
+        s, t: A,
+        h: Owning::InHeap::Some_rounds::<A>(a, s, t),
+    ): ∃ n: ℕ, Owning::InHeap::Some_rounds::<A>(b(n), s, t) {
+        match h {
+            none(s) => ⟨0, Owning::InHeap::Some_rounds::none(s)⟩,
+            more(s, t, v, now, _) with (ih) => {
+                let one := f(s, t, now);
+                let deep := one.witness + ih.witness;
+                ⟨deep, Owning::InHeap::Some_rounds::more(s, t, v, up(one.witness, deep, first_le(_, _), s, t, one.proof), some_rounds_map(b(ih.witness), b(deep), up(ih.witness, deep, last_le(_, _)), t, v, ih.proof))⟩
+            },
+        }
+    }
+
+    theorem asks_depth(p: Program, outs: Ways, ts: Scope, c: Code(outs, ts)):
+        (e: Env(ts)) → (n: Owning::InHeap::Wanted) → (w: Owning::InHeap::Outside) → Owning::InHeap::Asks(Returns(p), Comes_to(p), outs, ts, c)(e, n, w) → ∃ d: ℕ, Asks_at(p, d, outs, ts, c, e, n, w)
+    {
+        match c {
+            jump(_, _, _, _, _) => λ _ _ _ no => false_elim(no),
+            set(_, _, _, _, _) with (rest) => λ e n w h => match h {
+                Inl(at_once) => ⟨0, Inl(at_once)⟩,
+                Inr(later) => {
+                    let more := rest(_, n, w, later.snd);
+                    ⟨more.witness, Inr((later.fst, more.proof))⟩
+                },
+            },
+            branch(outs, ts, c, a, b) with (yes, no) =>
+                λ e n w => taken_depth(λ d => Asks_at(p, d, outs, ts, a, e, n, w), λ d => Asks_at(p, d, outs, ts, b, e, n, w), look(e, c), _, _, yes(e, n, w), no(e, n, w)),
+            block(outs, ts, us, a, b) with (first, then) => λ e n w h => match h {
+                Inl(at_once) => {
+                    let more := first(e, n, w, at_once);
+                    ⟨more.witness, Inl(more.proof)⟩
+                },
+                Inr(later) => {
+                    let v := later.witness;
+                    let one := goes_depth(p, [us, ..outs], ts, a)(e, Inl(v), later.proof.fst);
+                    let two := then(push_vals(us)(ts, e, v), n, w, later.proof.snd);
+                    let deep := one.witness + two.witness;
+                    ⟨deep, Inr(⟨v, (deeper(p, one.witness, deep, first_le(_, _), [us, ..outs], ts, a, e, Inl(v), one.proof), asks_deeper(p, two.witness, deep, last_le(_, _), outs, Table::push_all(us)(ts), b, push_vals(us)(ts, e, v), n, w, two.proof))⟩)⟩
+                },
+            },
+            repeat(outs, ts, us, begin_, b) with (body) => λ e n w h => {
+                let v := h.witness;
+                let one := some_rounds_depth(_, λ d s t => Goes(RunsTo(p, d), [us, ..outs], Table::push_all(us)(ts), b)(push_vals(us)(ts, e, s), Inl(t)), λ d m le s t => deeper(p, d, m, le, [us, ..outs], Table::push_all(us)(ts), b, push_vals(us)(ts, e, s), Inl(t)), λ s t => goes_depth(p, [us, ..outs], Table::push_all(us)(ts), b)(push_vals(us)(ts, e, s), Inl(t)), _, v, h.proof.fst);
+                let two := body(push_vals(us)(ts, e, v), n, w, h.proof.snd);
+                let deep := one.witness + two.witness;
+                ⟨deep, ⟨v, (some_rounds_map(_, _, λ s t => deeper(p, one.witness, deep, first_le(_, _), [us, ..outs], Table::push_all(us)(ts), b, push_vals(us)(ts, e, s), Inl(t)), _, v, one.proof), asks_deeper(p, two.witness, deep, last_le(_, _), [us, ..outs], Table::push_all(us)(ts), b, push_vals(us)(ts, e, v), n, w, two.proof))⟩⟩
+            },
+            call(_, _, _, _, _) => λ e n w h => ⟨h.proof.fst.witness, ⟨h.witness, (h.proof.fst.proof, h.proof.snd)⟩⟩,
+        }
+    }
+
+    theorem asks_once_at(
+        D: Does, C: Owning::InHeap::Comes, f: Routine, body: Option<Code(f.ways, Table::of_list(f.params))>,
+        c: Code(f.ways, Table::of_list(f.params)),
+        found: body = Some(c),
+        v: Vals(f.params), n: Owning::InHeap::Wanted, w: Owning::InHeap::Outside,
+        h: Owning::InHeap::Asks(D, C, f.ways, Table::of_list(f.params), c)(start(f.params, v), n, w),
+    ): Owning::InHeap::Asks_once(D, C, f, body, v, n, w) {
+        along(λ b => Owning::InHeap::Asks_once(D, C, f, b, v, n, w), found.symm, h)
+    }
+
+    // **A routine does what its code was read as.**
+    theorem arrives_right(
+        p: Program, f: Routine, c: Code(f.ways, Table::of_list(f.params)),
+        found: p(f) = Some(c),
+        v: Vals(f.params), x: Left(f.ways),
+        s: small_all(f.params)(v),
+        h: Reads_or(p, f.ways, Table::of_list(f.params), c, start(f.params, v), x, Before(f.ways)(x)),
+    ): Arrives(p)(f, v, x) {
+        match h(small_start(f.params, v, s)) {
+            Inl(goes) => Inl(returns_right(p, f, c, found, v, x, goes)),
+            Inr(more) => {
+                let run := asks_depth(p, f.ways, Table::of_list(f.params), c)(start(f.params, v), more.n, more.w, more.asks_);
+                Inr(Runs_short::mk(more.n, more.w, more.beyond, ⟨Succ(run.witness), asks_once_at(RunsTo(p, run.witness), Owning::InHeap::Asks_to(p, run.witness), f, p(f), c, found, v, more.n, more.w, run.proof)⟩, more.holds))
+            },
+        }
+    }
+}

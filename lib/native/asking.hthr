@@ -1,0 +1,167 @@
+// Native code for a function that asks for memory: `Asking(f)`, beside `Native(f)`.
+//
+// **It computes `f`, or it comes to a point where it asks for more than a word can count,** and what it had printed until
+// then is a beginning of what `f` prints (`Arrives`, in read_or.hthr). `by read` makes it. The step that puts the memory in
+// takes it as it takes any code with blocks, and there both are one case: the program has run out of memory.
+//
+// Here is also how many places a `take` asks for, if that is a sum in ℕ.
+import std::core;
+import std::core::bool::{ Bool::and_true_split, impossible_ft };
+import std::num::nat;
+import std::word;
+import std::data::list::list;
+import self::table;
+import self::value;
+import self::outside;
+import self::code;
+import self::program;
+import self::read;
+import self::read_or;
+import self::native;
+import self::owning::asks;
+
+namespace Native {
+    // # How many places
+
+    // In the source a number of places can be a sum, such as `room + (room + 4)`. `take_block` gets two words, and
+    // there are as many places as both together. If a part of the sum doesn't fit in a word, both are the largest word,
+    // and nobody has so many places.
+    fn most → u64 { 18446744073709551615 }
+
+    // This word holds `m`, or it is the largest one, for a number that may be larger.
+    fn Holds_or_most(x: u64, m: ℕ) → Sort { x.toNat() = m ∨ x.toNat() = 18446744073709551615 }
+
+    fn more_places(x, y: u64) → u64 {
+        let sum := x + y;
+        if sum < x { most } else { sum }
+    }
+
+    // The two words for `take`, from those for both parts of the sum.
+    fn first_places(x, y: u64) → u64 { if x = most || y = most { most } else { x } }
+
+    fn second_places(x, y: u64) → u64 { if x = most || y = most { most } else { y } }
+
+    theorem holds_exactly(x: u64, m: ℕ, p: x.toNat() = m): Holds_or_most(x, m) { Inl(p) }
+
+    theorem holds_more(
+        x, y: u64, m, n: ℕ,
+        p: Holds_or_most(x, m),
+        q: Holds_or_most(y, n),
+    ): Holds_or_most(more_places(x, y), m + n) {
+        rw(more_places);
+        if wraps: x + y < x {
+            Inr(Refl())
+        } else {
+            have sum: (x + y).toNat() = x.toNat() + y.toNat() := by omega;
+            match p {
+                Inl(p) => match q {
+                    Inl(q) => Inl(by omega),
+                    Inr(q) => Inr(by omega),
+                },
+                Inr(p) => Inr(by omega),
+            }
+        }
+    }
+
+    theorem enough_places(
+        x, y: u64, m, n: ℕ,
+        p: Holds_or_most(x, m),
+        q: Holds_or_most(y, n),
+    ): Enough(first_places(x, y), second_places(x, y), m + n) {
+        rw(first_places, second_places);
+        if large: x = most || y = most { Inr(by omega) } else {
+            match p {
+                Inl(p) => match q {
+                    Inl(q) => Inl(by omega),
+                    Inr(q) => false_elim(large(Inr(by omega))),
+                },
+                Inr(p) => false_elim(large(Inl(by omega))),
+            }
+        }
+    }
+
+    // # What a function gets
+
+    // Native code for `f`, which asks for memory. Only `right` differs from `NativeCode`: it says less.
+    struct AskingCode(A: Sort, f: A) {
+        routine: Routine,
+        how: Passing(A, routine.params, routine.ways),
+        code: Code(routine.ways, Table::of_list(routine.params)),
+        needs: Program → Sort,
+        right: (p: Program) → p(routine) = Some(code) → needs(p) → Implements(how)(f, λ v r => Arrives(p)(routine, v, r)),
+    }
+
+    // `p` has this code, and all that it needs.
+    struct LinkedAsking(A: Sort, f: A, n: AskingCode(A, f), p: Program) {
+        found: p(n.routine) = Some(n.code),
+        needs: n.needs(p),
+    }
+
+    // **Code that computes `f`, or asks for more than a word can count.** `by read` makes it, as it makes `Native(f)`.
+    fn Asking({ A: Sort }, f: A) → Sort(1) { AskingCode(A, f) }
+
+    theorem arrives({ A: Sort }, { f: A }, n: AskingCode(A, f), p: Program, h: LinkedAsking(A, f, n, p)): Implements(n.how)(f, λ v r => Arrives(p)(n.routine, v, r)) {
+        n.right(p, h.found, h.needs)
+    }
+
+    // None of these is a thing from outside.
+    fn no_things(us: List<Ty>) → Bool {
+        match us {
+            [] => true,
+            [u, .._] with (ih) => match u {
+                thing(_) => false,
+                _ => ih,
+            },
+        }
+    }
+
+    fn gives_no_thing(outs: Ways) → Bool {
+        match outs {
+            [] => true,
+            [us, .._] with (ih) => no_things(us) && ih,
+        }
+    }
+
+    theorem since_none(w: Owning::InHeap::Outside, us: List<Ty>): no_things(us) = true → (v: Vals(us)) → Since_then(w, us)(v) {
+        match us {
+            [] => λ _ _ => (),
+            [u, .._] with (ih) => match u {
+                thing(_) => λ no => impossible_ft(no),
+                _ => λ yes v => ((), ih(yes, v.snd)),
+            },
+        }
+    }
+
+    theorem before_none(outs: Ways): gives_no_thing(outs) = true → (x: Left(outs)) → (w: Owning::InHeap::Outside) → Before(outs)(x)(w) {
+        match outs {
+            [] => λ _ _ _ => (),
+            [us, ..rest] with (ih) => λ yes (x: Vals(us) ∨ Left(rest)) w => {
+                let both := Bool::and_true_split(_, _, yes);
+                match x {
+                    Inl(v) => since_none(w, us)(both.left, v),
+                    Inr(y) => ih(both.right, y, w),
+                }
+            },
+        }
+    }
+
+    // A function that gives no thing back says nothing of what was printed.
+    theorem asking_right(
+        p: Program, f: Routine, c: Code(f.ways, Table::of_list(f.params)),
+        found: p(f) = Some(c),
+        v: Vals(f.params), x: Left(f.ways),
+        s: small_all(f.params)(v),
+        P: Owning::InHeap::Outside → Sort,
+        h: Reads_or(p, f.ways, Table::of_list(f.params), c, start(f.params, v), x, P),
+        up: (w: Owning::InHeap::Outside) → P(w) → Before(f.ways)(x)(w),
+    ): Arrives(p)(f, v, x) {
+        arrives_right(p, f, c, found, v, x, s, λ s => match h(s) {
+            Inl(goes) => Inl(goes),
+            Inr(more) => Inr(Too_much::mk(more.n, more.w, more.beyond, more.asks_, up(more.w, more.holds))),
+        })
+    }
+
+    theorem gives_none_back(outs: Ways, yes: gives_no_thing(outs) = true, x: Left(outs)): (w: Owning::InHeap::Outside) → anything(w) → Before(outs)(x)(w) {
+        λ w _ => before_none(outs)(yes, x, w)
+    }
+}

@@ -22,6 +22,7 @@ import native::entrance;
 import self::things;
 import self::op;
 import self::outline;
+import self::asks;
 import self::written;
 
 namespace Native {
@@ -189,16 +190,6 @@ namespace Native {
                 match us {
                     [] => [],
                     [u, .._] with (ih) => on_side(is_block(u), [w64_, w64_] ++ ih, [u, ..ih]),
-                }
-            }
-
-            fn things_of(us: List<Ty>) → List<Lent> {
-                match us {
-                    [] => [],
-                    [u, .._] with (ih) => match u {
-                        thing(k) => [k, ..ih],
-                        _ => ih,
-                    },
                 }
             }
 
@@ -997,13 +988,6 @@ namespace Native {
                 let first := C.steady.len();
                 let heap := C.moving.len();
                 come_in(us)(takes, 0, Now::mk(first + heap, Outline::from_on(first, heap), [], [], λ _ => Where::here(0), [], [], 0))
-            }
-
-            fn is_kind(k: Lent, ks: List<Lent>) → Bool {
-                match ks {
-                    [] => false,
-                    [l, .._] with (ih) => k.same_(l).is_some() || ih,
-                }
             }
 
             fn one_of_each(ks: List<Lent>) → Bool {
