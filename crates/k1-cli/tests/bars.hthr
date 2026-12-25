@@ -255,3 +255,23 @@ struct Way(b: ℕ) {
 theorem Way::moved({ b: ℕ }, i: ℕ, f: Way(b), kept: f.kept(i)): b = i { f.back(i, kept) }
 
 theorem rule_with_a_value_from_scope({ b: ℕ }, i: ℕ, f: Way(b), kept: f.kept(i)): b = i { by ground(Way::moved(i, f)) }
+
+// A rule finds a proof in bars that only its right side has, as `xs.get(i) = Some(xs[i])` does.
+theorem found_there(xs: List<ℕ>, i: ℕ, h: i < xs.len(), a: xs[i] = 10): xs.get(i) = Some(10) { by ground(a, at_nth) }
+
+theorem found_not(xs: List<ℕ>, i: ℕ, h: i < xs.len(), a: xs[i] != 10): ¬(xs.get(i) = Some(10)) { by ground(a, at_nth(xs, i, _)) }
+
+// The second index is in range because of the tests before it. That proof speaks of both of them, so
+// neither can be replaced by its value alone.
+theorem after_tests(xs: List<ℕ>, a, b, i: ℕ, fits: b <= xs.len(), more: (0 < a && i < b && xs[i] != 10: Bool) = true): ¬(xs.get(i) = Some(10)) {
+    by ground(more, at_nth)
+}
+
+theorem tests_over(xs: List<ℕ>, a, b, i: ℕ, fits: b <= xs.len(), h: 0 < a, l: i < b, over: ¬((0 < a && i < b && xs[i] != 10: Bool) = true)): xs.get(i) = Some(10) {
+    by ground(over, h, l, at_nth)
+}
+
+// `if a != b { … } else { … }` gives the second branch a double negation.
+theorem same_after_all(a: ℕ, h: ¬(a != 10)): Some(a) = Some(10) { by ground(h) }
+
+theorem after_a_test(a: ℕ): (if a != 10 { 10 } else { a }) = 10 { by ground }

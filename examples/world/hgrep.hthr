@@ -1,11 +1,12 @@
-// `hgrep rose poem.txt`: the lines of a file with a word in them. The file may be larger than memory:
-// it is read in blocks of whole lines.
+// `hgrep rose *.txt`: the lines of these files with a word in them. With more than one file, its name stands in front of the
+// line, `poem.txt:a rose`. A file may be larger than memory: it is read in blocks of whole lines.
 //
-// It ends with 0 if there is such a line, with 1 if there is none, and with 2 if something went wrong.
-// `hgrep_promises` says what each of them means.
+// It ends with 0 if there is such a line, with 1 if there is none, and with 2 if something went wrong. A file that can't be
+// read gets a line on the errors, and the others are searched all the same. `hgrep_promises` says what each status means.
 import std::world;
 import std::world::pretend;
 import std::core::result;
+import std::data::list::flatten;
 import std::data::list::mem;
 import std::tactic::bv_decide;
 import std::tactic::ground;
@@ -15,7 +16,25 @@ import std::text::word_lines;
 
 // # The program
 
-// The search is a value. One for a pattern can take the place of this one, and all else stays.
+// With only one file its name says nothing new.
+fn label(names: List<Text>, name: Text) → Label { Label { name: name, shown: names.len() != 1 } }
+
+fn usage<E: Write>(errors: &mut E) → Result<u8, Error> {
+    errors.write(b"usage: hgrep WORD FILE...\n")?;
+    Ok(2)
+}
+
+// One file. The search is a value: one for a pattern can take the place of this one, and all else stays.
+fn search<R: Read, D: Files<R>, W: Write>(
+    word: Text,
+    names: List<Text>,
+    disk: &mut D,
+    name: Text,
+    out: &mut W,
+) → Result<Unit, CopyError> {
+    copy_lines_of(LineSearch::word(word), label(names, name), &mut disk, name, &mut out)
+}
+
 fn main<R: WholeLines, D: Files<R>, O: Write, E: Write>(
     args: List<Text>,
     out: &mut O,
@@ -23,22 +42,15 @@ fn main<R: WholeLines, D: Files<R>, O: Write, E: Write>(
     disk: &mut D,
 ) → Result<u8, Error> {
     match args {
-        [word, name] => {
-            let mut noted := Noted::new(out);
-            let copied := copy_lines_of(LineSearch::word(word), &mut disk, name, &mut noted);
-            out := noted.inner;
-            match copied {
-                Ok(_) => if noted.some { Ok(0) } else { Ok(1) },
-                Err(CopyError::reading(why)) => {
-                    errors.write(f"hgrep: {name}: {why}\n")?;
-                    Ok(2)
-                },
-                Err(CopyError::writing(why)) => Err(why),
+        [] => usage(&mut errors),
+        [word, ..names] => {
+            if names.len() = 0 {
+                return usage(&mut errors);
             }
-        },
-        _ => {
-            errors.write(b"usage: hgrep WORD FILE\n")?;
-            Ok(2)
+            let mut noted := Noted::new(out);
+            let whole := each_file(b"hgrep", search(word, names), &mut disk, names, &mut noted, &mut errors);
+            out := noted.inner;
+            if ! whole? { Ok(2) } else if noted.some { Ok(0) } else { Ok(1) }
         },
     }
 }
@@ -63,7 +75,16 @@ theorem poem: {
     let mut out := b"";
     let mut errors := b"";
     let status := main([b"rose", b"poem"], &mut out, &mut errors, &mut disk);
-    status = Ok(0) ∧ out = b"a rose is a rose\na rose" ∧ errors = b""
+    status = Ok(0) ∧ out = b"a rose is a rose\na rose\n" ∧ errors = b""
+} { ⟨Refl(), Refl(), Refl()⟩ }
+
+// Several files, and one of them isn't there.
+theorem poems: {
+    let mut disk := ByLines { disk: Disk { files: [(b"one", b"a rose\nis\n"), (b"two", b"no rose")] } };
+    let mut out := b"";
+    let mut errors := b"";
+    let status := main([b"rose", b"one", b"three", b"two"], &mut out, &mut errors, &mut disk);
+    status = Ok(2) ∧ out = b"one:a rose\ntwo:no rose\n" ∧ errors = b"hgrep: three: no such file\n"
 } { ⟨Refl(), Refl(), Refl()⟩ }
 
 // The pieces of a file may be cut anywhere. This one breaks off in the middle of a line, and half a line
@@ -71,7 +92,7 @@ theorem poem: {
 theorem breaks_off: {
     let mut input := Blocks::new([Ok(b"a rose\nis a ro"), Ok(b"se"), Err(Error::missing)]);
     let mut out := b"";
-    let answer := copy_lines(LineSearch::word(b"rose"), &mut input, &mut out);
+    let answer := copy_lines(LineSearch::word(b"rose"), Label::none, &mut input, &mut out);
     answer = Err(CopyError::reading(Error::missing)) ∧ out = b"a rose\n"
 } { ⟨Refl(), Refl()⟩ }
 
@@ -84,8 +105,17 @@ theorem no_space: {
     status = 2 ∧ out.raw.sent = b"a r" ∧ errors = b"hgrep: no space left\n"
 } { ⟨Refl(), Refl(), Refl()⟩ }
 
-// # What the status says about the lines
+// # What it finds, and what it prints
 
+fn with_word(word: Text, file: Found) → List<Text> { file.lines().filter(λ line => line.contains(word)) }
+
+fn printed(word: Text, names: List<Text>, file: Found) → Text {
+    with_word(word, file).map(label(names, file.name).says).flatten()
+}
+
+fn all_whole(files: List<Found>) → Bool { files.all(λ file => file.is_whole()) }
+
+// What the status says about the lines that were found.
 fn verdict(lines: List<Text>) → u8 {
     match lines {
         [] => 1,
@@ -93,174 +123,252 @@ fn verdict(lines: List<Text>) → u8 {
     }
 }
 
-namespace verdict {
-    theorem not_two(lines: List<Text>): verdict(lines) != 2 {
-        match lines {
-            [] => λ no => absurd_of(no, by bv_decide),
-            [_, .._] => λ no => absurd_of(no, by bv_decide),
-        }
+theorem verdict::not_two(lines: List<Text>): verdict(lines) != 2 {
+    match lines {
+        [] => λ no => absurd_of(no, by bv_decide),
+        [_, .._] => λ no => absurd_of(no, by bv_decide),
     }
+}
 
-    // What a status means, from what `run` and `main` say about it.
-    theorem judged<W: Write>(
-        { status: u8 }, { trouble: Option<Error> }, { lines: List<Text> }, { was: W }, { before, now: Text },
-        says: ∀ s: u8, s != 2 → status = s → trouble = None ∧ s = verdict(lines) ∧ now = before ++ lines.flatten(),
-        works: trouble = None → Takes(was, lines.flatten()) → status = verdict(lines),
-    ): if status = 0 {
-        trouble = None ∧ lines != [] ∧ now = before ++ lines.flatten()
-    } else if status = 1 {
-        trouble = None ∧ lines = [] ∧ now = before
-    } else {
-        ¬(trouble = None ∧ Takes(was, lines.flatten()))
-    } {
-        if zero: status = 0 {
-            have ⟨read, is, arrived⟩ := says(0, by bv_decide, zero);
-            match lines {
-                [] => absurd_of(is, by bv_decide),
-                [_, .._] => ⟨read, λ no => by ground(no), arrived⟩,
+// Something is printed for each line, so there is one if anything was printed.
+theorem verdict::of_printed(word: Text, names: List<Text>, files: List<Found>):
+    verdict(files.flat_map(with_word(word))) = if 0 < files.flat_map(printed(word, names)).len() { 0 } else { 1 }
+{
+    match files {
+        [] => Refl(),
+        [file, ..rest] with (later) => {
+            have found: [file, ..rest].flat_map(with_word(word)) = with_word(word, file) ++ rest.flat_map(with_word(word)) :=
+                Refl();
+            have shown: [file, ..rest].flat_map(printed(word, names)) = printed(word, names, file) ++ rest.flat_map(printed(word, names)) :=
+                Refl();
+            rw(found, shown, printed);
+            match with_word(word, file) {
+                [] => later,
+                [line, .._] => {
+                    have some := Label::never_nothing(label(names, file.name), line);
+                    match Label::says(label(names, file.name), line) {
+                        [] => false_elim(some(Refl())),
+                        [_, .._] => Refl(),
+                    }
+                },
             }
-        } else if one: status = 1 {
-            have ⟨read, is, arrived⟩ := says(1, by bv_decide, one);
-            match lines {
-                [] => ⟨read, Refl(), arrived.trans(append_nil(before))⟩,
-                [_, .._] => absurd_of(is, by bv_decide),
-            }
-        } else {
-            λ both => {
-                have is := works(both.left, both.right);
-                match lines {
-                    [] => one(is),
-                    [_, .._] => zero(is),
-                }
-            }
-        }
+        },
     }
+}
 
-    // No line is empty, so there is one if something was written.
-    theorem of_some(
-        { some: Bool }, lines: List<Text>,
-        full: ∀ line ∈ lines, line != [],
-        is: some = (0 < lines.flatten().len()),
-    ): verdict(lines) = if some { 0 } else { 1 } {
-        rw(is);
+// Without a line nothing is printed.
+theorem verdict::nothing(
+    word: Text, names: List<Text>, files: List<Found>,
+    none: files.flat_map(with_word(word)) = [],
+): files.flat_map(printed(word, names)) = b"" {
+    have right := of_printed(word, names, files);
+    rw(none) in right;
+    match files.flat_map(printed(word, names)) {
+        [] => Refl(),
+        [_, .._] => {
+            have no: (1: u8) = 0 := right;
+            absurd_of(no, by bv_decide)
+        },
+    }
+}
+
+// What a status means, from what `run` and `main` say about it.
+theorem verdict::judged<W: Write>(
+    { status: u8 }, { whole: Bool }, { lines: List<Text> }, { was: W }, { before, now, shown: Text },
+    nothing: lines = [] → shown = b"",
+    says: ∀ s: u8, s != 2 → status = s → whole ∧ s = verdict(lines) ∧ now = before ++ shown,
+    works: whole → Takes(was, shown) → status = verdict(lines),
+): if status = 0 {
+    whole ∧ lines != [] ∧ now = before ++ shown
+} else if status = 1 {
+    whole ∧ lines = [] ∧ now = before
+} else {
+    ¬(whole ∧ Takes(was, shown))
+} {
+    if zero: status = 0 {
+        have ⟨read, is, arrived⟩ := says(0, by bv_decide, zero);
         match lines {
-            [] => Refl(),
-            [line, .._] => match line {
-                [] => false_elim(full([], Inl(Refl()), Refl())),
-                [_, .._] => Refl(),
+            [] => absurd_of(is, by bv_decide),
+            [_, .._] => ⟨read, λ no => by ground(no), arrived⟩,
+        }
+    } else if one: status = 1 {
+        have ⟨read, is, arrived⟩ := says(1, by bv_decide, one);
+        match lines generalizing (nothing) {
+            [] => {
+                rw(nothing(Refl())) in arrived;
+                ⟨read, Refl(), arrived.trans(append_nil(before))⟩
             },
+            [_, .._] => absurd_of(is, by bv_decide),
+        }
+    } else {
+        λ both => {
+            have is := works(both.left, both.right);
+            match lines {
+                [] => one(is),
+                [_, .._] => zero(is),
+            }
         }
     }
 }
 
 namespace main {
-    // The lines of the file that have the word.
-    fn found<R: Read, D: Files<R>>(disk: D, name, word: Text) → List<Text> {
-        Files::find(disk, name).fst.text.lines().filter(λ line => line.contains(word))
-    }
-
-    theorem no_empty_line(text, word: Text): ∀ line ∈ text.lines().filter(λ line => line.contains(word)), line != [] {
-        λ line here => Text::line_not_empty(Mem::filter.mp(here).left)
-    }
-
-    theorem gives<R: WholeLines, D: Files<R>, O: Write, E: Write>(word, name: Text, out: O, errors: E, disk: D): {
-        let was := out;
-        let file := Files::find(disk, name).fst;
-        let lines := found(disk, name, word);
-        let said := main([word, name], &mut out, &mut errors, &mut disk);
-        ∀ status: u8, status != 2 → said = Ok(status) → file.trouble = None ∧ status = verdict(lines) ∧ Given(was, lines.flatten(), out, Ok(()))
+    // With at least one file.
+    theorem is<R: WholeLines, D: Files<R>, O: Write, E: Write>(
+        word: Text, names: List<Text>, some: names != [], out: O, errors: E, disk: D,
+    ): main([word, ..names], out, errors, disk) = match each_file(b"hgrep", search(word, names), disk, names, Noted::new(out), errors) {
+        (whole, (disk, (noted, errors))) => (
+            match whole {
+                Err(why) => Err(why),
+                Ok(whole) => if ! whole { Ok(2) } else if noted.some { Ok(0) } else { Ok(1) },
+            },
+            (noted.inner, (errors, disk)),
+        ),
     } {
-        have tells := copy_lines_of::tells(LineSearch::word(word), disk, name, Noted::new(out));
-        let file := Files::find(disk, name).fst;
         rw(main);
-        match copy_lines_of(LineSearch::word(word), disk, name, Noted::new(out)) {
-            (Ok(_), (_, noted)) => {
-                have whole := tells.left;
-                have given := tells.right;
-                rw(file.all_lines(whole)) in given;
-                let ⟨given, some⟩ := Noted::given(given);
-                have right := verdict::of_some(found(disk, name, word), no_empty_line(file.text, word), some(Refl()));
-                match noted.some {
-                    true => λ status _ said => ⟨whole, by ground(said, right), given⟩,
-                    false => λ status _ said => ⟨whole, by ground(said, right), given⟩,
-                }
+        match names generalizing (some) {
+            [] => false_elim(some(Refl())),
+            [first, ..more] => match each_file(b"hgrep", search(word, [first, ..more]), disk, [first, ..more], Noted::new(out), errors) {
+                (Ok(whole), (_, (noted, _))) => match whole {
+                    true => if noted.some { Refl() } else { Refl() },
+                    false => Refl(),
+                },
+                (Err(_), _) => Refl(),
             },
-            (Err(CopyError::reading(why)), _) => match E.write(errors, f"hgrep: {name}: {why}\n") {
-                (Ok(_), _) => λ status not_two said => by ground(said, not_two),
-                (Err(_), _) => λ _ _ no => by ground(no),
-            },
-            (Err(CopyError::writing(_)), _) => λ _ _ no => by ground(no),
         }
     }
 
-    // If the file can be read and there is room, then that is what `main` says.
-    theorem works<R: WholeLines, D: Files<R>, O: Write, E: Write>(word, name: Text, out: O, errors: E, disk: D): {
-        let lines := found(disk, name, word);
-        Files::find(disk, name).fst.trouble = None → Takes(out, lines.flatten()) → main([word, name], out, errors, disk).fst = Ok(verdict(lines))
+    // What the search gives to the outputs.
+    theorem searched<R: WholeLines, D: Files<R>, W: Write, E: Write>(
+        word: Text, names: List<Text>, out: W, errors: E, disk: D,
+    ): {
+        let was := (out, errors);
+        let files := Files::found(disk, names);
+        let whole := each_file(b"hgrep", search(word, names), &mut disk, names, &mut out, &mut errors);
+        EachFile::Gives(b"hgrep", printed(word, names), true, files, was, (out, errors), whole)
     } {
-        have tells := copy_lines_of::tells(LineSearch::word(word), disk, name, Noted::new(out));
-        let file := Files::find(disk, name).fst;
-        λ whole room => {
-            rw(main);
-            rw(file.all_lines(whole)) in tells;
-            match copy_lines_of(LineSearch::word(word), disk, name, Noted::new(out)) {
-                (Ok(_), (_, noted)) => {
-                    let ⟨_, some⟩ := Noted::given(tells.right);
-                    have right :=
-                        verdict::of_some(found(disk, name, word), no_empty_line(file.text, word), some(Refl()));
-                    match noted.some {
-                        true => by ground(right),
-                        false => by ground(right),
-                    }
+        EachFile::gives(b"hgrep", copying_lines(LineSearch::word(word), label(names)), disk, names, out, errors)
+    }
+
+    theorem gives<R: WholeLines, D: Files<R>, O: Write, E: Write>(
+        word: Text, names: List<Text>,
+        some: names != [],
+        out: O, errors: E, disk: D,
+    ): {
+        let was := out;
+        let files := Files::found(disk, names);
+        let said := main([word, ..names], &mut out, &mut errors, &mut disk);
+        ∀ status: u8, status != 2 → said = Ok(status) → all_whole(files) ∧ status = verdict(files.flat_map(with_word(word))) ∧ Given(was, files.flat_map(printed(word, names)), out, Ok(()))
+    } {
+        let files := Files::found(disk, names);
+        have gives := searched(word, names, Noted::new(out), errors, disk);
+        rw(is(word, names, some, out, errors, disk));
+        match each_file(b"hgrep", search(word, names), disk, names, Noted::new(out), errors) {
+            (Ok(whole), (_, (noted, _))) => {
+                let ⟨shown, _, all⟩ := gives;
+                let ⟨given, noted_some⟩ := Noted::given(shown);
+                have right := verdict::of_printed(word, names, files);
+                have seen: noted.some = (0 < files.flat_map(printed(word, names)).len()) := noted_some(Refl());
+                rw(-seen) in right;
+                match whole {
+                    false => λ _ not_two said => by ground(said, not_two),
+                    true => match noted.some {
+                        true => λ _ _ said => ⟨all.symm, by ground(said, right), given⟩,
+                        false => λ _ _ said => ⟨all.symm, by ground(said, right), given⟩,
+                    },
+                }
+            },
+            (Err(_), _) => λ _ _ no => by ground(no),
+        }
+    }
+
+    // If all files can be read and there is room, then that is what `main` says.
+    theorem works<R: WholeLines, D: Files<R>, O: Write, E: Writes>(
+        word: Text, names: List<Text>,
+        some: names != [],
+        out: O, errors: E, disk: D,
+    ): {
+        let files := Files::found(disk, names);
+        all_whole(files) → Takes(out, files.flat_map(printed(word, names))) → main([word, ..names], out, errors, disk).fst = Ok(verdict(files.flat_map(with_word(word))))
+    } {
+        let files := Files::found(disk, names);
+        have gives := searched(word, names, Noted::new(out), errors, disk);
+        rw(is(word, names, some, out, errors, disk));
+        λ every room => match each_file(b"hgrep", search(word, names), disk, names, Noted::new(out), errors) {
+            (Ok(whole), (_, (noted, _))) => {
+                let ⟨shown, _, all⟩ := gives;
+                let ⟨_, noted_some⟩ := Noted::given(shown);
+                have right := verdict::of_printed(word, names, files);
+                have seen: noted.some = (0 < files.flat_map(printed(word, names)).len()) := noted_some(Refl());
+                rw(-seen) in right;
+                have whole_is: whole = true := all.trans(every);
+                rw(whole_is, right);
+                match noted.some {
+                    true => Refl(),
+                    false => Refl(),
+                }
+            },
+            (Err(why), _) => match gives {
+                Inl(both) => false_elim(Given::refused(Noted::given(both.left).left, room)),
+                Inr(both) => {
+                    have said := both.right;
+                    rw(no_complaints(files, b"hgrep", every)) in said;
+                    false_elim(Given::refused(said, takes_nothing(errors)))
                 },
-                (Err(CopyError::reading(_)), _) => by ground(tells.left, whole),
-                (Err(CopyError::writing(_)), _) => false_elim(Given::refused(Noted::given(tells).left, room)),
-            }
+            },
         }
     }
 }
 
 // # What it promises
 
-// `hgrep WORD FILE > arrived`, with any disk whose files come in whole lines, whatever Linux answers.
-theorem hgrep_promises<I: Fetch, R: WholeLines, D: Files<R>, O: TakesPart, E: Write>(
-    word, name: Text, input: I, out: O, errors: E, disk: D,
+// `hgrep WORD FILE... > arrived`, with any disk whose files come in whole lines, whatever Linux answers.
+theorem hgrep_promises<I: Fetch, R: WholeLines, D: Files<R>, O: TakesPart, E: Writes>(
+    word: Text, names: List<Text>, some: names != [], input: I, out: O, errors: E, disk: D,
 ): {
-    let file := Files::find(disk, name).fst;
-    let lines := file.text.lines().filter(λ line => line.contains(word));
+    let files := Files::found(disk, names);
+    let lines := files.flat_map(with_word(word));
+    // Each of them with a newline at its end, and behind the name of its file if there are several.
+    let shown := files.flat_map(printed(word, names));
     let mut to := File { raw: out };
-    let status := run(started([word, name]), b"hgrep", input, &mut to, &mut errors, &mut disk);
+    let status := run(started([word, ..names]), b"hgrep", input, &mut to, &mut errors, &mut disk);
     let arrived := O.sent(to.raw);
 
-    // `lines` are the lines of the file with the word in them, and no others.
-    (∀ line: Text, line ∈ lines ↔ line ∈ file.text.lines() ∧ line.Has(word))
+    // `with_word(word, file)` are the lines of a file with the word in them, and no others.
+    (∀ file: Found, file.trouble = None → ∀ line: Text, line ∈ with_word(word, file) ↔ line ∈ file.text.lines() ∧ line.Has(word))
         ∧ if status = 0 {
-            // There are some, and all of them arrived, in the order of the file.
-            file.trouble = None ∧ lines != [] ∧ arrived = O.sent(out) ++ lines.flatten()
+            // There are some, and all of them arrived, in the order of the files.
+            all_whole(files) ∧ lines != [] ∧ arrived = O.sent(out) ++ shown
         } else if status = 1 {
-            // The file was read to its end, and there are none.
-            file.trouble = None ∧ lines = [] ∧ arrived = O.sent(out)
+            // Each file was read to its end, and there are none.
+            all_whole(files) ∧ lines = [] ∧ arrived = O.sent(out)
         } else {
-            // Something went wrong: the file can't be read, or there was no room for the lines. What
+            // Something went wrong: a file can't be read, or there was no room for the lines. What
             // arrived until then isn't said here.
-            ¬(file.trouble = None ∧ Takes(File { raw: out }, lines.flatten()))
+            ¬(all_whole(files) ∧ Takes(File { raw: out }, shown))
         }
 } {
     let to := File { raw: out };
-    let program := started([word, name]);
-    let file := Files::find(disk, name).fst;
-    let lines := main::found(disk, name, word);
-    have gives := main::gives(word, name, Buffered::new(to), errors, disk);
+    let program := started([word, ..names]);
+    let files := Files::found(disk, names);
+    let lines := files.flat_map(with_word(word));
+    let shown := files.flat_map(printed(word, names));
+    have gives := main::gives(word, names, some, Buffered::new(to), errors, disk);
     let (status, (after, _)) := run(program, b"hgrep", input, to, errors, disk);
-    have says: ∀ s: u8, s != 2 → status = s → file.trouble = None ∧ s = verdict(lines) ∧ O.sent(after.raw) = O.sent(out) ++ lines.flatten() := λ s fine ended => {
+    have says: ∀ s: u8, s != 2 → status = s → all_whole(files) ∧ s = verdict(lines) ∧ O.sent(after.raw) = O.sent(out) ++ shown := λ s fine ended => {
         let ⟨said, arrived⟩ := status_says(program, b"hgrep", input, to, errors, disk, fine, λ said => gives(s, fine, said).right.right, ended);
         let ⟨whole, is, _⟩ := gives(s, fine, said);
         ⟨whole, is, Given::tells(arrived)⟩
     };
-    have works: file.trouble = None → Takes(to, lines.flatten()) → status = verdict(lines) := λ whole room => {
+    have works: all_whole(files) → Takes(to, shown) → status = verdict(lines) := λ whole room => {
         let one := verdict::not_two(lines);
-        have said := main::works(word, name, Buffered::new(to), errors, disk, whole, Buffered::takes(room));
+        have said := main::works(word, names, some, Buffered::new(to), errors, disk, whole, Buffered::takes(room));
         status_is(program, b"hgrep", input, to, errors, disk, one, λ said => gives(verdict(lines), one, said).right.right, said, room)
     };
-    ⟨λ _ => Mem::filter.trans(iff_and_congr(Iff::refl, Text::contains_iff)), verdict::judged(says, works)⟩
+    ⟨
+        λ file whole line => {
+            rw(with_word, file.all_lines(whole));
+            Mem::filter.trans(iff_and_congr(Iff::refl, Text::contains_iff))
+        },
+        verdict::judged(verdict::nothing(word, names, files), says, works),
+    ⟩
 }

@@ -45,13 +45,13 @@ What had to be written otherwise than one wanted, goes on a list as in [what-wou
 
 ## Step 1, the program around the search
 
-*From "files, terminal and clock", 2026-12-25.* **The source is there, with its theorem:** [examples/world/hgrep.hthr](../examples/world/hgrep.hthr), `hgrep WORD FILE`. `hgrep_promises` says what the statuses 0, 1 and 2 mean, for a run on Linux.
+*From "files, terminal and clock", 2026-12-25.* **The source is there, with its theorem:** [examples/world/hgrep.hthr](../examples/world/hgrep.hthr), `hgrep WORD FILE...`. `hgrep_promises` says what the statuses 0, 1 and 2 mean, for a run on Linux.
 
 - **The search is a value,** [`LineSearch`](../lib/std/text/search.hthr), with the equation of [text-search-design.md](../docs/library/text-search-design.md): the lines of a text that fit are the next one that it finds, and those of the rest. It gets many lines at a time, so a fast one can jump. `LineSearch::word(word)` is the plain one, which tries every place.
 - **The search with a table fits,** without a change to the program or its promise: [`SearchTable::search`](../lib/std/text/regex/line_search.hthr) makes a `LineSearch` of `find_line`, by `next_line`. `find_word` can come the same way, once it says where the line of the word begins and ends. For a compiled program it is one more equation in [native/text.hthr](../lib/native/text.hthr), for `next_with(word, text)`.
 - **0, 1 or 2:** `main` says which, and a program says which status an error has (`failed` in `Program`).
 
-**It is a program,** 13,878 bytes. `heather build examples/world/hgrep.hthr` makes and proves it from the source as it stands (`a_program_finds_the_lines_with_a_word` in `crates/k1-cli/tests/objects.rs`). It prints what `grep` prints for 3 MB of random lines. [How](../docs/language/outside-world-design.md#hgrep-as-a-program). Next:
+**It is a program,** 14,732 bytes. `heather build examples/world/hgrep.hthr` makes and proves it from the source as it stands (`a_program_finds_the_lines_with_a_word` in `crates/k1-cli/tests/objects.rs`). It prints what `grep` prints for 3 MB of random lines. [How](../docs/language/outside-world-design.md#hgrep-as-a-program). Next:
 
 - **The output has a page** ([how](output-with-a-page.md)): 127 calls of Linux for those 3 MB, and 6,396 before.
 - **The fast search is in it:** `find_word`, with vector registers. Each routine of [native/lines.hthr](../lib/native/lines.hthr) is one proof: `find_word`, the line around a word, the plain search for a word that is empty or has a newline in it, the next piece of a file, and the loop.
@@ -60,7 +60,7 @@ What had to be written otherwise than one wanted, goes on a list as in [what-wou
 
 **What's next, in this order** (2026-12-25, from "files, terminal and clock"):
 
-1. A whole folder, as `rg theorem lib` does it. Linux gives the names in a folder with a call that no Heather program can make yet (`getdents64`), and one has to know which of them are folders. Then `.gitignore`, and which files aren't text.
+1. A whole folder, as `rg theorem lib` does it. Many files in one call work already, `git ls-files -z | xargs -0 hgrep theorem`. Linux gives the names in a folder with a call that no Heather program can make yet, `getdents64`. For a program it is like `read`, with another number, so the proofs about `LinuxCall::fetch` can serve for both. The paths that wait need memory: a third room, or the memory from Linux once it has bytes. Then `.gitignore`, and which files aren't text.
 2. [Programs with constants in their loops](constant-in-main-is-computed-by-the-kernel.md), since `main` of `hgrep` and `cat` is close to what one proof may take, and every option of `hgrep` adds to it.
 3. More words at once, and a pattern from the command line.
 
@@ -74,6 +74,5 @@ What had to be written otherwise than one wanted, goes on a list as in [what-wou
 - 2026-12-25: A table that is made from the pattern, with a theorem that it is right (`Dfa::table_is`), `r.grep(text)` with `grep_iff`, a loop that counts lines, and a program in the race, grep_count. The search for a word says where its line begins and ends (lib/std/text/word_lines.hthr), so it is a `LineSearch`, and hgrep uses it with the promise that it had. Next, in the order that the race beside rg measured: a word of the pattern first, only the letters around it, a loop for the start of the table.
 - 2026-12-25: Patterns have `^`, `$` and `\b` now (`Pattern`, a type around `Regex`, question 164), and a pattern around a word is searched for with vector registers and two short walks (`Around`, `next_line_near`, `grep_word` in the race). For `\btheorem\b` the search alone takes less time than all of `rg`. The word is read off the pattern. Next: the spelling of patterns, and a loop for the start of the table.
 - 2026-12-25: The output has a page, and a line can have 16 MiB. For each of the 6,861 text files in this repository, `hgrep theorem` prints what `grep -F theorem` prints. For 3 MB it asks Linux 50 times to read and 127 times to write.
-=======
 - 2026-12-25: A whole program can search for a fixed pattern: `p.search(Refl())` is a LineSearch, and `copy_lines` with it compiles to 13 KB with its proof. The search alone is as fast as rg or faster for the three patterns of the race. The whole program isn't yet: it makes one call of Linux for each line that it prints, and reads 4 KB at a time. On 77 MB with 46,000 lines that fit it takes 60 ms for `\btheorem\b`. In the frame of the race, which reads 256 KB at a time and collects what it prints, the same search takes 30 on the 78 MB with all lines, as rg does ([[output-with-a-page]]). It also stops at a line of more than a page, so for this one the 86 long lines were left out ([[a-line-that-is-longer-than-the-page]]). Next: several words at once, a loop for the start of the table, and a table that is made when the program runs.
-- 2026-12-25: The output has a page, and a line can have 16 MiB. For each of the 6,861 text files in this repository, `hgrep theorem` prints what `grep -F theorem` prints. For 3 MB it asks Linux 50 times to read and 127 times to write.
+- 2026-12-25: Any number of files, with their names in front of the lines, and `hgrep_promises` for all of them. The loop over files is in the library, [each_file.hthr](../lib/std/world/each_file.hthr), and `cat` uses it too. For the 6,885 text files of this repository, 81 MB in one call, the output is that of `grep -aFH`, byte by byte.

@@ -861,9 +861,10 @@ namespace Native {
                     let open := λ(p: ℕ) => within(p, used).not();
                     let unused := λ(p: ℕ) => and_then(open(p), within(p, kept).not());
                     let ps := places(hs, Arg::at_(k));
+                    // The first `up` slots are for the arguments of calls, so nothing waits there.
                     let hinted := match hints(k) {
                         None => None,
-                        Some(p) => way(unused(p), Some(p), None),
+                        Some(p) => way(and_then(either(is_reg(p), leb(15 + up, p)), unused(p)), Some(p), None),
                     };
                     let new_register := λ(_: Bool) => or_else(hinted, find_first(registers, unused));
                     let as_now := or_else(find_first(ps, λ p => and_then(is_reg(p), open(p))), find_first(ps, open));
@@ -1036,7 +1037,20 @@ namespace Native {
         }
     }
 
-    // Constants that a moved word gets need a place first.
+    // `taken` are the places of constants. If they are all registers, one of these goes to a slot.
+    fn room_for_one(up: ℕ, hs: Know, needs: Needs, taken: List<ℕ>) → Moved × List<ℕ> {
+        match find_first(registers, λ p => within(p, taken).not()) {
+            Some(_) => (Moved::mk([], hs, 0), taken),
+            None => {
+                let r := or_zero(find_first(taken, is_reg));
+                let s := slot_for(up, hs, needs, taken);
+                (copy_to(hs, s, Arg::at_(r)), [s, ..without(taken, r)])
+            },
+        }
+    }
+
+    // Constants that a moved word gets need a place first. That is a register, or the slot where a
+    // call wants the word.
     fn place_constants(
         up: ℕ,
         ms: List<ℕ × Arg>,
@@ -1051,8 +1065,18 @@ namespace Native {
                 imm(_) => way(
                     within(m.fst, needs),
                     {
-                        let x := bring(up, hs, m.snd, before, taken, hint(m.fst));
-                        and_copies(x, rest(x.hs, [x.at_, ..taken]))
+                        let room := room_for_one(up, hs, before, taken);
+                        let x := bring(up, room.fst.hs, m.snd, before, room.snd, hint(m.fst));
+                        let one := and_copies(room.fst, x);
+                        let slot :=
+                            find_first(hint_list(hint(m.fst)), λ p => and_then(is_reg(p).not(), and_then(within(p, room.snd).not(), free(x.hs, before, p))));
+                        match slot {
+                            None => and_copies(one, rest(x.hs, [x.at_, ..room.snd])),
+                            Some(p) => {
+                                let y := copy_to(x.hs, p, Arg::at_(x.at_));
+                                and_copies(and_copies(one, y), rest(y.hs, [p, ..room.snd]))
+                            },
+                        }
                     },
                     rest(hs, taken),
                 ),
@@ -1391,7 +1415,7 @@ namespace Native {
                         let needs := up_from(count)(c.base) ++ without_these(later, c.base, count);
                         Later::mk(needs, larger(Succ(word_count(needs, vecs)), r.most), lives_through(r, later, vecs), those(r.keeps, λ p => within(p, v.kept)), r.moved, vecs, λ ends => {
                             let m := r.given_(ends);
-                            Made_::mk(λ k => way(and_then(leb(c.base, k), leb(Succ(k), c.base + count)), only_reg(Some(nth_place(v.args)(sub(k, c.base)))), staying(v, m.hints(k))), λ hs => {
+                            Made_::mk(λ k => way(and_then(leb(c.base, k), leb(Succ(k), c.base + count)), Some(nth_place(v.args)(sub(k, c.base))), staying(v, m.hints(k))), λ hs => {
                                 let args := from_word(v.args)(count)(c.base);
                                 let want := args ++ keep_words(up, v, vecs, later, needs, hs)(wanted_places(args));
                                 let x := arrange(up, vecs, want)(fuel_for(want))(hs);

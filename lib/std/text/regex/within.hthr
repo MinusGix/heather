@@ -367,12 +367,11 @@ namespace Pattern {
         }
     }
 
-    // **Whether it is somewhere in the line.**
-    theorem in_line_iff(p: Pattern, line: List<ℕ>): p.in_line().run(line) ↔ p.Within(line) {
-        have run :=
-            follow_iff([p], Open::at(Nothing, [p]), line)([], Open::at(Nothing, [p]), Open::at_knows([p], Place { behind: [], ahead: line }));
-        have places := later_iff(line)([]);
-        run.trans(iff_or_congr(one_begins_iff, Iff::refl).trans(places)).trans(⟨
+    // It is in a line if the line can be cut in two and it begins there.
+    theorem within_iff({ p: Pattern }, { line: List<ℕ> }):
+        (∃ u, v: List<ℕ>, line = u ++ v ∧ p.Begins(Place { behind: u.rev() ++ [], ahead: v })) ↔ p.Within(line)
+    {
+        ⟨
             λ ⟨u, v, whole, begins⟩ => ⟨
                 Place { behind: u.rev() ++ [], ahead: v },
                 {
@@ -385,7 +384,15 @@ namespace Pattern {
                 rw(rev_involutive(a.behind), append_nil(a.behind));
                 begins
             }⟩,
-        ⟩)
+        ⟩
+    }
+
+    // **Whether it is somewhere in the line.**
+    theorem in_line_iff(p: Pattern, line: List<ℕ>): p.in_line().run(line) ↔ p.Within(line) {
+        have run :=
+            follow_iff([p], Open::at(Nothing, [p]), line)([], Open::at(Nothing, [p]), Open::at_knows([p], Place { behind: [], ahead: line }));
+        have places := later_iff(line)([]);
+        run.trans(iff_or_congr(one_begins_iff, Iff::refl).trans(places)).trans(within_iff)
     }
 
     theorem never_later(ahead: List<ℕ>): ∀ behind: List<ℕ>, ¬(Later([], ahead)(behind)) {

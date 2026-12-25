@@ -82,6 +82,13 @@ namespace Ground {
         }
     }
 
+    // `if a != b { … } else { … }` tells the second branch this.
+    theorem same_after_all(a, b: ℕ, h: ¬(a != b)): a = b {
+        have not_below: ¬(a < b) := λ below => h(λ _ => by omega);
+        have not_above: ¬(b < a) := λ above => h(λ _ => by omega);
+        by omega
+    }
+
     theorem positive(k: ℕ): 0 < Succ(k) { by omega }
 
     // A small number is one of a few.

@@ -827,8 +827,21 @@ namespace Native {
                 }
             }
 
-            fn only_newest(ts: Scope, now: Now, o: Out) → Out {
-                on_side(all_newest(ts, now, now.ours), o, Out::no(Refused::two_of_a_kind))
+            // And the newest one of each kind that this routine was lent is still ours, so nobody used it.
+            fn newest_ours(now: Now, mine: List<Lent>) → Bool {
+                match mine {
+                    [] => true,
+                    [k, .._] with (ih) => (match newest(now.things, k) {
+                        None => false,
+                        Some(n) => Places::has(now.ours, n),
+                    }) && ih,
+                }
+            }
+
+            fn only_newest(ts: Scope, mine: List<Lent>, now: Now, o: Out) → Out {
+                let still :=
+                    on_side(newest_ours(now, mine), o, with_found(things_now(now, [], mine), λ _ => Out::no(Refused::not_yet)));
+                on_side(all_newest(ts, now, now.ours), still, Out::no(Refused::two_of_a_kind))
             }
 
             fn takes_memory(o: Native::Op) → Bool {
@@ -841,9 +854,9 @@ namespace Native {
                 }
             }
 
-            fn if_asks(asks: Bool, ts: Scope, now: Now, o: Out) → Out {
+            fn if_asks(asks: Bool, ts: Scope, mine: List<Lent>, now: Now, o: Out) → Out {
                 match asks {
-                    true => only_newest(ts, now, o),
+                    true => only_newest(ts, mine, now, o),
                     false => o,
                 }
             }
@@ -926,7 +939,7 @@ namespace Native {
             fn set_here(C: Heap_code, mine: List<Lent>, ts: Scope, o: Native::Op, xs: List<ℕ>, rest: Coded) → Coded {
                 λ ls now => {
                     let now := at_value(ts.size, now);
-                    if_asks(takes_memory(o), ts, now, set_out(C, o, ts.size, xs, ls, mine, now, rest(ls)))
+                    if_asks(takes_memory(o), ts, mine, now, set_out(C, o, ts.size, xs, ls, mine, now, rest(ls)))
                 }
             }
 
@@ -967,7 +980,7 @@ namespace Native {
                 f: Native::Routine,
                 xs, to: List<ℕ>,
             ) → Coded {
-                λ ls now => if_asks(plan.is_some(), ts, now, call_with(C, ls, mine, f, xs, to, at_value(ts.size, now), plan))
+                λ ls now => if_asks(plan.is_some(), ts, mine, now, call_with(C, ls, mine, f, xs, to, at_value(ts.size, now), plan))
             }
 
             fn place(C: Heap_code, G: Plans, mine: List<Lent>, outs: Ways, ts: Scope, c: Code(outs, ts)) → Coded {

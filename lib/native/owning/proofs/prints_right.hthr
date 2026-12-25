@@ -145,7 +145,7 @@ namespace Native {
                             Inl(here) => {
                                 have asks_: takes_memory(o) :=
                                     asks_memory(H, o, ts.size, _, ls, mine, now1, _, d, ok_.fst, _, n, here.fst);
-                                set_goes(H, G, mine, D, k, a, calls.since, outs, ts, o, xs, rest_, goes_since(H, G, mine, D, k, a, calls.since, outs, ts.push(native::op::Native::gives(o)), rest_))(ls, now, d, is, e, ours_newest(e, now1, right, ok_.snd(asks_), k, a, here.snd(k).symm.trans(is_a)), r, go)
+                                set_goes(H, G, mine, D, k, a, calls.since, outs, ts, o, xs, rest_, goes_since(H, G, mine, D, k, a, calls.since, outs, ts.push(native::op::Native::gives(o)), rest_))(ls, now, d, is, e, ours_newest(e, now1, right, ok_.snd(asks_).fst, k, a, here.snd(k).symm.trans(is_a)), r, go)
                             },
                             Inr(later) => {
                                 let s :=
@@ -211,7 +211,7 @@ namespace Native {
                             None => λ plan => false_elim(calls.quiet(f, plan, args, n, inner, asks.proof.fst)),
                             Some(takes) => λ plan => {
                                 have all: all_newest(ts, now1, now1.ours) :=
-                                    ok_.snd(mapped(λ(o: Option<List<Bool>>) => o.is_some(), plan));
+                                    ok_.snd(mapped(λ(o: Option<List<Bool>>) => o.is_some(), plan)).fst;
                                 match lent: is_kind(k, things_of(f.params)) {
                                     false =>
                                         call_goes(H, G, mine, D, k, a, calls.since, outs, ts, f, xs, to)(ls, now, d, is, e, ours_newest(e, now1, right, all, k, a, mapped(λ(b: Bool) => on_side(b, inner(k), outside(e)(k)), lent).symm.trans(is_w)), r, go),
