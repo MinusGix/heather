@@ -16,9 +16,9 @@ pub(super) struct Made { pub name: Local, routine: Local, how: Local, pub code: 
 pub(super) struct Recursion { pub f: Local, ty: Local, pub count: usize, pub callback: Fun, routine: Local, measure: Fun }
 
 /// The step of such a function, with its type, the equation, and what the
-/// equation leaves out of the step.
+/// equation leaves out of the step. In all of them the types of a generic one come before the arguments.
 #[derive(Clone, Copy)]
-pub(super) struct Unfolding { step: u32, same: u32, agrees: u32, ty: Local }
+struct Unfolding { f: Local, step: u32, same: u32, agrees: u32, ty: Local, says: Local }
 
 /// `step(xs, callback)` for some arguments, and what is in it.
 struct Unfolded { right: Local, callback: Local, measure: Local, less: Local }
@@ -31,21 +31,33 @@ const BOUND: usize = 2;
 const SMALLER: usize = 3;
 
 impl Reader<'_, '_, '_> {
-    /// What `decreases` made for a function: its step, and the equation.
-    pub(super) fn unfolding(&mut self, id: u32) -> Result<Option<Unfolding>> {
+    /// Whether a function is made of a step, since it calls itself.
+    pub(super) fn has_step(&self, id: u32) -> bool { self.steps_of(id).is_some() }
+
+    /// What `decreases` made for a function: its step, the equation, and what that leaves out.
+    fn steps_of(&self, id: u32) -> Option<[u32; 3]> {
         let module = &self.t.el.module;
         let name = module.global_name(id);
         let find = |end: &str| match module.origin(id) {
             Some(home) => module.lookup(&format!("{home}::{name}{end}")).or_else(|| module.lookup(&format!("{name}{end}"))).filter(|&i| module.origin(i) == Some(home)),
             None => module.lookup(&format!("{name}{end}")),
         };
-        let (Some(step), Some(same), Some(agrees)) = (find("#step"), find("_eq"), find("#agrees")) else { return Ok(None) };
-        let ty = {
-            let ty = module.db.borrow().decl_type(step).map_err(|_| "invalid step")?;
-            let ls = self.t.el.a.levels.list(vec![0; self.t.el.module.arity(step).into()])?;
-            self.t.el.a.import(self.t.el.module, ty, ls, 0)?
-        };
-        Ok(Some(Unfolding { step, same, agrees, ty: self.t.copy(ty)? }))
+        Some([find("#step")?, find("_eq")?, find("#agrees")?])
+    }
+
+    /// The same with their types. `f` is a function, or a generic one with its types.
+    fn unfolding(&mut self, f: Local) -> Result<Option<Unfolding>> {
+        let N::Global(id, _) = self.t.el.a.head_of(f) else { return Ok(None) };
+        let Some([step, same, agrees]) = self.steps_of(id) else { return Ok(None) };
+        let [f, ty, says] = [self.t.global_id(id)?, self.type_of(step)?, self.type_of(same)?];
+        Ok(Some(Unfolding { f, step, same, agrees, ty, says }))
+    }
+
+    fn type_of(&mut self, id: u32) -> Result<Local> {
+        let ls = self.t.el.a.levels.list(vec![0; self.t.el.module.arity(id).into()])?;
+        let ty = self.t.el.module.db.borrow().decl_type(id).map_err(|_| "`read`: a declaration without a type")?;
+        let ty = self.t.el.a.import(self.t.el.module, ty, ls, 0)?;
+        self.t.copy(ty)
     }
 
     /// Refuse a function that is only for proofs.
@@ -117,10 +129,12 @@ impl Reader<'_, '_, '_> {
 
     /// Native code for `f`, as a term of type `Native(f)`.
     pub(super) fn native(&mut self, a: Local, f: Local) -> Result<Local> {
-        let N::Global(id, _) = self.t.el.a.get(f) else { return self.refuse(f, "it has no name. Define the function first") };
+        let (N::Global(id, _), given) = self.t.el.a.head_args(f) else { return self.refuse(f, "it has no name. Define the function first") };
+        if given.iter().any(|&x| !self.t.el.a.is_closed(x)) { return self.refuse(f, "it is given something that isn't known here") }
         self.not_spec(id)?;
-        self.natives.remove(&id);
-        let name = self.named(id, "")?;
+        if let Some(all) = self.natives.get_mut(&id) { all.retain(|x| x.0 != given); }
+        let types = given.iter().map(|&x| self.in_full(x)).collect::<Result<Vec<_>>>()?.join(", ");
+        let name = self.named(id, &if given.is_empty() { String::new() } else { format!("<{types}>") })?;
         let Made { routine, how, code, needs, right, .. } = self.function(a, f, name)?;
         self.t.call("NativeCode::mk", &[a, f, routine, how, code, needs, right])
     }
@@ -130,7 +144,7 @@ impl Reader<'_, '_, '_> {
         // `NativeCode` is about functions between values.
         if self.t.el.carrier_level(a, 0)? != 0 {
             let f = self.t.show(f);
-            return Err(err(format!("`read` can't make code for `{f}`: it takes or gives types, and there are none at run time. For a function that works for any type, write one for the type that you want, and let it call `{f}`")))
+            return Err(err(format!("`read` can't make code for `{f}`: it takes or gives types, and there are none at run time. For a function that works for any type, say which one you want, as in `Native({f}<u64>)`")))
         }
         // The context of all that follows: a program, what the calls need of
         // it, for a recursion what holds of smaller calls, and the parameters.
@@ -138,7 +152,7 @@ impl Reader<'_, '_, '_> {
         self.t.ctx.push(program);
         let needs = self.needs()?;
         self.t.ctx.push(needs);
-        let equation = match self.t.el.a.get(f) { N::Global(id, _) => self.unfolding(id)?, _ => None };
+        let equation = self.unfolding(f)?;
         let mut smaller = None;
         if let Some(of) = equation {
             self.t.ctx.push(Local::NAT);
@@ -150,7 +164,7 @@ impl Reader<'_, '_, '_> {
         let mut scope = self.t.empty_scope()?;
         let count = shape.params.len();
         self.t.parameters = (self.t.level() - count, count);
-        if let N::Global(id, _) = self.t.el.a.get(f) {
+        if let (N::Global(id, _), _) = self.t.el.a.head_args(f) {
             self.root = Some(id);
             let ast = self.t.el.ast;
             self.t.names = match self.t.el.module.written_as(ast, id) {
@@ -190,7 +204,7 @@ impl Reader<'_, '_, '_> {
                 let same = self.t.global_id(of.same)?;
                 let same = self.t.apply(same, &xs)?;
                 let callback = self.t.shift(callback, 1)?;
-                let same = self.step_is(of, a, callback, same, [ty, x, y], &xs)?;
+                let same = self.step_is(of, callback, same, [ty, x, y], &xs)?;
                 let e = self.t.exp(y);
                 let rest = self.tail(e, ty, scope.clone(), &dest)?;
                 let (p, env, out, h, y) = (self.program()?, self.t.at(scope.env)?, self.t.at(dest.out)?, self.t.at(rest.proof)?, self.t.at(rest.value)?);
@@ -265,6 +279,18 @@ impl Reader<'_, '_, '_> {
         self.t.put(N::Lit(u64::from_be_bytes(digest[..8].try_into().unwrap())))
     }
 
+    /// A closed term with the full names of all that it mentions. Two different ones are written in two ways.
+    fn in_full(&mut self, x: Local) -> Result<String> {
+        let (head, args) = self.t.el.a.head_args(x);
+        let mut out = match head {
+            N::Global(id, _) => format!("{}::{}", self.t.el.module.origin(id).unwrap_or_default(), self.t.el.module.global_name(id)),
+            // Numbers, functions and the like: as they are printed, with the place in the arena left out.
+            _ => return Ok(self.t.show(x)),
+        };
+        if !args.is_empty() { out += &format!("<{}>", args.iter().map(|&a| self.in_full(a)).collect::<Result<Vec<_>>>()?.join(", ")); }
+        Ok(out)
+    }
+
     fn routine(&mut self, name: Local, shape: &Shape, dest: &Dest) -> Result<Local> {
         let us = self.t.tys(&shape.us)?;
         self.t.call("Routine::mk", &[name, us, dest.ways])
@@ -296,6 +322,7 @@ impl Reader<'_, '_, '_> {
     }
 
     fn unfolded_at(&mut self, f: Local, of: Unfolding, xs: &[Local]) -> Result<Unfolded> {
+        let xs = &[&self.t.el.a.head_args(f).1, xs].concat()[..];
         // The last parameter of a step is the callback:
         // `(ys) → less(measure(ys), measure(xs)) → …`.
         let odd = || err("`read`: the step of this function doesn't have the parameters of the function and a callback");
@@ -309,8 +336,8 @@ impl Reader<'_, '_, '_> {
         let less = self.t.put(less)?;
         let [_, measure] = args[..] else { return Err(odd()) };
         // It doesn't mention `ys`, so what they are doesn't matter.
-        let measure = self.over_terms(measure, &vec![f; xs.len()])?;
-        let mut again = f;
+        let measure = self.over_terms(measure, &vec![of.f; xs.len()])?;
+        let mut again = of.f;
         for i in 0..xs.len() { let y = self.t.var(xs.len() - i)?; again = self.t.apply(again, &[y])?; }
         for ty in ys.into_iter().rev() { again = self.t.lam(ty, again)?; }
         let step = self.t.global_id(of.step)?;
@@ -320,18 +347,16 @@ impl Reader<'_, '_, '_> {
 
     /// `x == right`, where `x` is the function for `xs` and `right` its step.
     /// The equation says what the step gives without what only proofs used.
-    fn step_is(&mut self, of: Unfolding, a: Local, callback: Local, same: Local, [ty, x, right]: [Local; 3], xs: &[Local]) -> Result<Local> {
+    fn step_is(&mut self, of: Unfolding, callback: Local, same: Local, [ty, x, right]: [Local; 3], xs: &[Local]) -> Result<Local> {
         // Every call of the callback is the function: `λ ys less => Refl`.
-        let (mut doms, mut call, mut out) = (vec![], callback, a);
+        let N::Global(id, _) = self.t.el.a.get(of.f) else { unreachable!() };
+        let (mut doms, mut call, mut out) = (vec![], callback, self.type_of(id)?);
         while let N::Lam(dom, b) = self.t.el.a.get(call) { doms.push(dom); call = b; }
         for _ in xs { out = self.t.whnf(out)?; let N::Pi(_, b) = self.t.el.a.get(out) else { unreachable!() }; out = b; }
         let out = self.t.shift(out, 1)?;
         let mut each = self.t.put(N::Refl(out, call))?;
         for a in doms.into_iter().rev() { each = self.t.lam(a, each)?; }
-        let mut says = {
-            let ty = self.t.el.module.db.borrow().decl_type(of.same).map_err(|_| "invalid equation")?;
-            self.t.el.a.import(self.t.el.module, ty, 0, 0)?
-        };
+        let mut says = of.says;
         while let N::Pi(_, b) = self.t.el.a.get(says) { says = b; }
         let N::Id(_, _, simple) = self.t.el.a.get(says) else { unreachable!() };
         let simple = self.t.copy(simple)?;

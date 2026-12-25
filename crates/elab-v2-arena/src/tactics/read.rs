@@ -93,7 +93,7 @@ struct Reader<'e, 'a, 'b> {
     /// Rules by the function whose applications they read.
     rules: HashMap<u32, Vec<Rc<Rule>>>,
     /// The functions with native code, and the declaration that has it.
-    natives: HashMap<u32, u32>,
+    natives: HashMap<u32, Vec<(Vec<Local>, u32)>>,
     /// The native functions that were called.
     called: Vec<u32>,
     /// Tests that are known to come out this way, with the proof.
@@ -208,7 +208,9 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
     }
 
     fn refuse<T>(&mut self, x: Local, why: &str) -> Result<T> {
-        let mut out = format!("`read` can't make code for `{}`: {why}", self.t.show(x));
+        // The types of a generic function that stands alone would be printed as open.
+        let about = if let N::Global(id, _) = self.t.el.a.get(x) { self.t.el.module.global_name(id) } else { self.t.show(x) };
+        let mut out = format!("`read` can't make code for `{about}`: {why}");
         // Every function on the way, with what is at fault in it, and around that.
         let (mut within, mut made, mut memo, mut scope): (Vec<(u32, Vec<Form>)>, _, _, _) = (vec![], vec![], HashMap::default(), 0);
         let (mut spot, mut last): (_, terms::Of) = (self.spot.clone(), None);

@@ -13,7 +13,8 @@
 //!   it. Without that, `utf8_valid` in the race takes five times as long, with a call for each byte.
 //!
 //! What is chosen here goes into a module, with the two lines for each that somebody could have
-//! written: `fn f::native → Native(f) { by read }` and `register native f::native`. So nothing here has to
+//! written: `fn f::native → Native(f) { by read }` and `register native f::native`. A generic function gets
+//! them for the types that the program calls it with: `Native(twice<Output>)`. So nothing here has to
 //! be right: a bad choice makes slow code, or none. That's also why the next build may simply take what
 //! the last one has found out.
 use super::*;
@@ -45,6 +46,26 @@ pub(super) enum Stuck {
 #[derive(Clone)]
 pub(super) struct Chosen { pub path: String, pub why: String }
 
+/// The function, without the types that it is given: `twice` of `twice<Output>`.
+fn function(path: &str) -> &str { path.split_once('<').map_or(path, |(f, _)| f) }
+
+/// The same without the modules: `twice<Output>` of `cat::twice<std::world::output::Output>`.
+pub(super) fn shown(path: &str) -> String {
+    path.split_inclusive(|c: char| !c.is_alphanumeric() && !"_:".contains(c)).map(short).collect()
+}
+
+/// The same with the module of the function, as a debugger shows it.
+pub(super) fn symbol(path: &str) -> String { format!("{}{}", function(path), shown(&path[function(path).len()..])) }
+
+/// How the code of each is called, in front of `::native`.
+pub(super) fn names(chosen: &[Chosen]) -> Vec<String> {
+    chosen.iter().enumerate().map(|(i, c)| {
+        let f = function(&c.path);
+        if f == c.path { return f.to_owned() }
+        format!("{f}::for_{}", chosen[..=i].iter().filter(|c| function(&c.path) == f).count())
+    }).collect()
+}
+
 /// What a build knows of its routines.
 #[derive(Clone, Default)]
 pub(super) struct Choice {
@@ -62,7 +83,7 @@ pub(super) struct Choice {
 pub(super) fn import() -> String { format!("import {MODULE};\n") }
 
 pub(super) fn declarations(chosen: &[Chosen]) -> String {
-    chosen.iter().map(|Chosen { path: f, .. }| format!("fn {f}::native → Native({f}) {{ by read }}\n\nregister native {f}::native;\n\n")).collect()
+    chosen.iter().zip(names(chosen)).map(|(Chosen { path, .. }, name)| format!("fn {name}::native → Native({path}) {{ by read }}\n\nregister native {name}::native;\n\n")).collect()
 }
 
 /// Try, and choose other routines as long as something says that this could be better. `memory` is for what
@@ -74,6 +95,8 @@ pub(super) fn choosing<T>(memory: &Path, questions: impl Fn(&Choice) -> Result<Q
     if !choice.chosen.is_empty() { q = questions(&choice)? }
     q.choice.settled = choice.settled;
     let mut last: Option<(String, Stuck)> = None;
+    // An attempt that ends early doesn't find out all types.
+    let mut given = BTreeSet::new();
     loop {
         let why = match attempt(&q) {
             Ok(made) => {
@@ -82,6 +105,7 @@ pub(super) fn choosing<T>(memory: &Path, questions: impl Fn(&Choice) -> Result<Q
             }
             Err(why) => why,
         };
+        given.append(&mut q.given.borrow_mut());
         let (stuck, newest, trial) = (q.stuck.take(), choice.newest.take(), choice.trial.take());
         match (stuck, newest) {
             // It isn't as it was.
@@ -94,6 +118,7 @@ pub(super) fn choosing<T>(memory: &Path, questions: impl Fn(&Choice) -> Result<Q
             _ => return Err(why),
         }
         if let Some((why, stuck)) = &last {
+            *q.given.borrow_mut() = given.clone();
             match Functions::of(&q).next(stuck, &choice) {
                 Some(next) => choice = next,
                 // Then it stays as much as it is.
@@ -158,13 +183,21 @@ impl Memory {
 }
 
 /// A function of the program, with its source but for comments and spaces, the size of that, whether it has a loop, and what it calls.
-struct Function { path: String, file: String, source: String, size: usize, has_loop: bool, calls: Vec<Call> }
+struct Function { path: String, file: String, source: String, size: usize, has_loop: bool, calls: Vec<Call>, generic: bool }
 
 /// A call as it is written, such as `Pages::take`, and in how many loops it is.
 struct Call { name: String, loops: usize }
 
-/// The functions of the program, and the names of those that have native code of their own already.
-pub(super) struct Functions(Vec<Function>, Vec<usize>);
+/// The functions of the program, those that have native code of their own already, and the types that generic ones are
+/// called with.
+pub(super) struct Functions(Vec<Function>, Vec<usize>, Vec<String>);
+
+/// The modules whose functions can become routines: those of the program, and those of the library that the compiler
+/// isn't made of.
+pub(super) fn modules(q: &Questions) -> HashSet<&str> {
+    let compiler: HashSet<&str> = Functions(vec![], vec![], vec![]).compiler(q).iter().map(|f| f.name.as_str()).collect();
+    q.files.iter().map(|f| f.name.as_str()).filter(|name| !compiler.contains(name) && *name != MODULE).collect()
+}
 
 impl Functions {
     /// The files that the compiler is made of.
@@ -180,9 +213,9 @@ impl Functions {
 
     /// Those of a program: of its files, and of the library's that the compiler isn't made of.
     fn of(q: &Questions) -> Self {
-        let compiler: HashSet<&str> = Self(vec![], vec![]).compiler(q).iter().map(|f| f.name.as_str()).collect();
+        let own = modules(q);
         let (mut all, mut registered) = (Vec::new(), Vec::new());
-        for file in q.files.iter().filter(|f| !compiler.contains(f.name.as_str()) && f.name != QUESTIONS && f.name != MODULE) {
+        for file in q.files.iter().filter(|f| own.contains(f.name.as_str()) && f.name != QUESTIONS) {
             let ast = parse_file(&file.text);
             functions(&ast, &ast.roots, "", &mut |id, name| all.push(Function::of(&ast, id, file, &name)));
             registered.extend(ast.decls.iter().filter_map(|d| match &d.kind.item {
@@ -190,7 +223,7 @@ impl Functions {
                 _ => None,
             }));
         }
-        let mut all = Self(all, vec![]);
+        let mut all = Self(all, vec![], q.given.borrow().iter().cloned().collect());
         all.1 = registered.iter().filter_map(|(file, name)| all.called(name, file)).collect();
         all
     }
@@ -202,7 +235,20 @@ impl Functions {
         match (&here[..], &named[..]) { ([one], _) | ([], [one]) => Some(*one), _ => None }
     }
 
-    fn at(&self, path: &str) -> Option<usize> { self.0.iter().position(|f| f.path == path) }
+    fn at(&self, path: &str) -> Option<usize> { self.0.iter().position(|f| f.path == function(path)) }
+
+    /// What can become routines for one function: itself, or if it is generic, itself for each list of types.
+    fn closed(&self, at: usize) -> Vec<String> {
+        let f = &self.0[at];
+        if !f.generic { return vec![f.path.clone()] }
+        self.2.iter().filter(|path| function(path) == f.path).cloned().collect()
+    }
+
+    /// Whether a function is a routine already, and if it is generic, for all its types.
+    fn is_own(&self, at: usize, own: &[String]) -> bool {
+        let all = self.closed(at);
+        !all.is_empty() && all.iter().all(|path| own.contains(path))
+    }
 
     /// What `from` calls and what that calls, but for what the routines `own` call. With the number of
     /// loops around the call, where it has the most.
@@ -213,7 +259,7 @@ impl Functions {
             for call in &self.0[at].calls {
                 let Some(to) = self.called(&call.name, &self.0[at].file) else { continue };
                 let loops = around + call.loops;
-                if to == from || self.1.contains(&to) || own.contains(&self.0[to].path) { continue }
+                if to == from || self.1.contains(&to) || self.is_own(to, own) { continue }
                 match found.iter_mut().find(|f| f.0 == to) {
                     Some(f) if f.1 >= loops => continue,
                     // A function that calls itself in a loop would go on for ever.
@@ -233,18 +279,18 @@ impl Functions {
     /// With one more routine, if there is one to try.
     fn next(&self, stuck: &Stuck, choice: &Choice) -> Option<Choice> {
         let own: Vec<_> = choice.chosen.iter().map(|c| c.path.clone()).collect();
-        let free = |f: &usize| !own.contains(&self.0[*f].path) && !choice.useless.contains(&self.0[*f].path);
+        let free = |f: usize| self.closed(f).into_iter().find(|path| !own.contains(path) && !choice.useless.contains(path));
         let (found, why, trial) = match stuck {
             Stuck::NoHelp => return None,
-            Stuck::CallsItself(name, file) => (self.called(name, file).filter(|f| !self.1.contains(f) && free(f)), "it calls itself".into(), None),
-            Stuck::TooLarge(whole) => (self.parts(whole, &own).into_iter().map(|f| f.0).find(free), format!("`{}` with it would be too much for one proof", short(whole)), None),
+            Stuck::CallsItself(name, file) => (self.called(name, file).filter(|f| !self.1.contains(f)).and_then(free), "it calls itself".into(), None),
+            Stuck::TooLarge(whole) => (self.parts(whole, &own).into_iter().find_map(|f| free(f.0)), format!("`{}` with it would be too much for one proof", shown(whole)), None),
             Stuck::Much(whole, steps) => (
-                self.parts(whole, &own).into_iter().filter(|&(at, loops)| loops == 0 || self.loops(at)).map(|f| f.0).take(TRIED).find(free),
-                format!("the proof about `{}` with it takes {} million steps, and one may take {}", short(whole), steps / 1_000_000, STEPS / 1_000_000),
+                self.parts(whole, &own).into_iter().filter(|&(at, loops)| loops == 0 || self.loops(at)).take(TRIED).find_map(|f| free(f.0)),
+                format!("the proof about `{}` with it takes {} million steps, and one may take {}", shown(whole), steps / 1_000_000, STEPS / 1_000_000),
                 Some((whole.clone(), *steps)),
             ),
         };
-        let path = self.0[found?].path.clone();
+        let path = found?;
         let mut next = Choice { newest: Some(path.clone()), trial, ..choice.clone() };
         next.chosen.push(Chosen { path, why });
         let order = self.in_order(&next.chosen.iter().map(|c| c.path.clone()).collect::<Vec<_>>());
@@ -270,7 +316,7 @@ impl Functions {
         fn add(all: &Functions, own: &[String], path: &String, out: &mut Vec<String>, depth: usize) {
             if out.contains(path) || depth > own.len() { return }
             if let Some(at) = all.at(path) {
-                for f in all.reached(at, &[]) { let next = &all.0[f.0].path; if own.contains(next) && next != path { add(all, own, next, out, depth + 1) } }
+                for f in all.reached(at, &[]) { for next in own.iter().filter(|next| function(next) == all.0[f.0].path && *next != path) { add(all, own, next, out, depth + 1) } }
             }
             if !out.contains(path) { out.push(path.clone()) }
         }
@@ -295,8 +341,9 @@ impl Function {
             };
             calls.push(Call { name, loops: rounds.iter().filter(|r| inside(e.span, **r)).count() });
         }
+        let generic = matches!(&ast[id].kind.item, Item::Fn(h, ..) if h.params.iter().any(|p| p.kind.generic));
         let source = file.text[whole.start as usize..whole.end as usize].lines().flat_map(|line| line.split("//").next().unwrap().split_whitespace()).collect::<Vec<_>>().join(" ");
-        Self { path: format!("{}::{name}", file.name), file: file.name.clone(), source, size, has_loop: !rounds.is_empty(), calls }
+        Self { path: format!("{}::{name}", file.name), file: file.name.clone(), source, size, has_loop: !rounds.is_empty(), calls, generic }
     }
 }
 

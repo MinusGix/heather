@@ -628,6 +628,22 @@ fn a_file_has_each_function_once() {
     at.run("./caller", &[]);
 }
 
+/// A generic function that has to be a routine is one for each list of types that it's called with.
+#[test]
+fn a_generic_function_is_a_routine_for_each_of_its_types() {
+    let at = Place::new("kinds");
+    at.write("kinds.hthr", &format!("{IMPORTS}
+fn total<A>(kept: A, n, sum: u64) → u64 decreases n.toNat() {{ if 0 < n {{ total(kept, n - 1, sum + n) }} else {{ sum }} }}
+fn between<A>(kept: A, n: u64) → u64 {{ total(kept, n, 0) }}
+fn kinds(a: u64, b: u8, n: u64) → u64 {{ between(a, n) * 1000 + between(b, n + 1) + between(a, 1) }}
+"));
+    at.beside(&["build", "kinds.hthr", "--export", "kinds", "--obj", "kinds.o", "--header", "kinds.h"]);
+    assert_eq!(at.symbols("kinds.o"), ["T kinds", "t kinds::total<u64>", "t kinds::total<u8>"]);
+    at.write("caller.c", "#include \"kinds.h\"\nint main(void) { return kinds(7, 8, 3) != 6011 || kinds(0, 0, 0) != 2; }\n");
+    at.run("cc", &["-std=c99", "-Wall", "-Wextra", "-Werror", "caller.c", "kinds.o", "-o", "caller"]);
+    at.run("./caller", &[]);
+}
+
 /// A build notes which functions it made routines. The next one takes that, and a note that is wrong
 /// or can't be read does no harm.
 #[test]
@@ -1534,7 +1550,8 @@ fn a_program_says_what_went_wrong() {
     }
 }
 
-/// `cat a b c`, with nothing in it about machine code. It is too much for one proof, so `heather build` makes a routine of one part.
+/// `cat a b c`, with nothing in it about machine code, and for any disk and outputs. It is too much for one proof, so
+/// `heather build` makes a routine of `complain`, for the output that the program has.
 const CAT: &str = r#"import std::std;
 import std::world::disk;
 import std::world::error;
@@ -1545,14 +1562,14 @@ import std::world::tell;
 import std::world::text;
 import std::world::write;
 
-fn print_file(disk: &mut StandardDisk, name: Text, out: &mut Output) → Result<Unit, CopyError> {
+fn print_file<R: Read, D: Files<R>, O: Write>(disk: &mut D, name: Text, out: &mut O) → Result<Unit, CopyError> {
     let mut file := disk.open(name).map_err(CopyError::reading)?;
     let copied := copy(&mut file, &mut out);
     disk.close(file);
     copied
 }
 
-fn complain(errors: &mut Errors, name: Text, why: Error) → Result<Unit, Error> {
+fn complain<E: Write>(errors: &mut E, name: Text, why: Error) → Result<Unit, Error> {
     errors.write(b"cat: ")?;
     errors.write(name)?;
     errors.write(b": ")?;
@@ -1560,7 +1577,7 @@ fn complain(errors: &mut Errors, name: Text, why: Error) → Result<Unit, Error>
     errors.write(b"\n")
 }
 
-fn main(args: List<Text>, out: &mut Output, errors: &mut Errors, disk: &mut StandardDisk) → Result<u8, Error> {
+fn main<R: Read, D: Files<R>, O: Write, E: Write>(args: List<Text>, out: &mut O, errors: &mut E, disk: &mut D) → Result<u8, Error> {
     let mut status: u8 := 0;
     for name in args {
         match print_file(&mut disk, name, &mut out) {
@@ -1584,6 +1601,7 @@ fn a_program_gets_arguments_and_opens_the_files_with_these_names() {
     at.write("cat.hthr", CAT);
     at.beside(&["build", "cat.hthr", "--proof", "proof.hthr"]);
     at.beside(&["check", "proof.hthr", "--deny-axioms"]);
+    assert!(at.read("proof.hthr").contains("fn cat::complain::for_1::native → Native(cat::complain<std::world::output::Errors>)"));
     let roses: String = (0..2000).map(|i| format!("rose {i}\n")).collect();
     at.write("roses", &roses);
     at.write("violets", "Violets are blue.\n");

@@ -68,7 +68,11 @@ impl Reader<'_, '_, '_> {
             let (head, args) = self.t.el.a.head_args(opened);
             let native = self.t.id("NativeCode");
             if matches!(head, N::Global(i, _) if i == native) {
-                if domains.is_empty() && let N::Global(f, _) = self.t.el.a.get(args[1]) { self.natives.entry(f).or_insert(id); }
+                // A generic function is given its types: `Native(f<Output>)`.
+                if domains.is_empty() && let (N::Global(f, _), given) = self.t.el.a.head_args(args[1]) {
+                    let all = self.natives.entry(f).or_default();
+                    if all.iter().all(|x| x.0 != given) { all.push((given.to_vec(), id)); }
+                }
                 continue
             }
             let Some((head, rule)) = self.rule(id, domains, head, &args)? else {
