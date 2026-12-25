@@ -18,7 +18,8 @@ import x86::Thread::Ranges::{ Range };
 import x86::Thread::Tree;
 import x86::Thread::WideMemory;
 import native::value;
-import native::owning::packed;
+import native::owning::item_in_word;
+import native::owning::packed::{ Native::Owning::InHeap::below_is, Native::Owning::InHeap::item_bit, Native::Owning::InHeap::item_else, Native::Owning::InHeap::item_put };
 import self::facts;
 import self::offsets;
 
@@ -54,9 +55,9 @@ namespace Native {
         In_byte::mk(div(t, 8), mod(t, 8), whole, byte_low(_, _, _, less), mod_lt(t, 8, le_of_leb(1, 8, Refl())))
     }
 
-    theorem together(a, q, b: Nat): 8 * a + (8 * q + b) = 8 * (a + q) + b { by omega }
+    theorem byte_number(a, q, b: Nat): 8 * a + (8 * q + b) = 8 * (a + q) + b { by omega }
 
-    theorem further_byte(k, n, q, b: Nat): k * (8 * n) + (8 * q + b) = 8 * (n * k + q) + b { (cong_args(λ(x: Nat)(y: Nat) => x + y, (mul_comm(k, 8 * n)).trans(mul_assoc(8, n, k)), Refl())).trans(together(n * k, q, b)) }
+    theorem further_byte(k, n, q, b: Nat): k * (8 * n) + (8 * q + b) = 8 * (n * k + q) + b { (cong_args(λ(x: Nat)(y: Nat) => x + y, (mul_comm(k, 8 * n)).trans(mul_assoc(8, n, k)), Refl())).trans(byte_number(n * k, q, b)) }
 
     theorem byte_of_word(w: Width, k, q, b: Nat): k * bits(w) + (8 * q + b) = 8 * (bytes_of(w) * k + q) + b { (map_eq(λ(n: Nat) => k * n + (8 * q + b), _, _, eight_bits(w))).trans(further_byte(k, bytes_of(w), q, b)) }
 
