@@ -298,9 +298,9 @@ What is left is a larger block that no word can count. There `take` has run out,
 | | What | Where | |
 | --- | --- | --- | --- |
 | 1 | **Done.** The vector that counts in ℕ, `RawVec`. Each method of `Vec` has a theorem that both do the same, without a condition | [`vec/raw.hthr`](../../lib/std/memory/vec/raw.hthr) | memory |
-| 2 | From `main` with `Vec` to `main'` with room, and the proof of `main'(…) = main(…)`. **The proof is there:** [`by through`](#by-through). The build doesn't use it yet, since it needs 3 and 4 | [`through.rs`](../../crates/elab-v2-arena/src/tactics/through.rs), and the build | memory |
-| 3 | A field `len: ℕ` with `len <= room` beside it is a word, and `room` is the size of the block in the next field | the reader | reader |
-| 4 | `take` of more places than a word can count: "the code computes `f`, *or it asks for such a block*" | the reader's theorem. On the other side it's there: the step takes such a program (`Gets_on` in [memory_says.hthr](../../lib/native/owning/memory_says.hthr)) | reader and memory |
+| 2 | From `main` with `Vec` to `main'` with room, and the proof of `main'(…) = main(…)`. **The proof is there:** [`by through`](#by-through). The build doesn't use it yet, since it needs the rest of 4 | [`through.rs`](../../crates/elab-v2-arena/src/tactics/through.rs), and the build | memory |
+| 3 | **Done.** A field `used: ℕ` with `used <= room` beside it is a word, and `room` is the size of the block in the next field. `omega` finds both from the proofs in the struct | [the reader](compiler-design.md#7-reading-a-function), at "A number in a struct is a word" | reader |
+| 4 | **Done for a function that is lent nothing,** such as `push`. `by read` makes `Asking(f)`: the code computes `f`, *or it asks for more than a word can count*. If it prints as well, [something is missing](../../issues/native-asks-and-prints.md). On the other side the step takes such a program (`Gets_on` in [memory_says.hthr](../../lib/native/owning/memory_says.hthr)), and `native_on_memory` for `Asking(f)` is still to come | the reader's theorem, [read_or.hthr](../../lib/native/read_or.hthr) and [asking.hthr](../../lib/native/asking.hthr) | reader and memory |
 
 1 and 2 can be proved and tested without 3 and 4: `main' = main` is a theorem about two functions of the source. 3 and 4 are what [the reader's list](../../issues/native-reads-the-library-vector.md) had before the vector with a `u64` went around them.
 

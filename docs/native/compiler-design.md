@@ -670,6 +670,71 @@ The [examples](../../lib/native/examples/own_blocks.hthr) have theorems about ho
 - **Another block whenever a value from before a change is used.** That is right too, and it was built first. But `before` took two blocks, and with the sum the other way around only one. With a block that is a parameter, one of the two had code and the other was refused. That must not depend on the order of a sum.
 - **The order of the `let`s in the source.** Terms don't have one: a `let` for a value is written out where it is used. It would also be too strict, since a read after a change can always go before it if it is of the old value.
 
+**A number in a struct is a word, if the struct says how large it is.** The vector of the library counts in ℕ, since a `push` always adds an item, and no word can say that ([why](push-to-memory.md#what-a-length-is)):
+
+```heather
+struct RawVec<A> {
+    room: ℕ,
+    places: Slots<A, room>,
+    used: ℕ,
+    fits: used <= room,
+    …
+}
+```
+
+No register holds a number. But the proofs in the struct say how large these two are, and `omega` reads them, once for each type:
+
+| It asks `omega` | From | So in the code |
+| --- | --- | --- |
+| is `room` the length of another part? | the proof in `Slots`: there are `room` places | `room` is no register. Whoever needs it asks how large the block is (`size_of_block`) |
+| is `used < 2^64`, if every buffer and block here fits in memory? | `fits`, and what it found for `room` | `used` is the word `ofNat(used)`, and that word means `used` |
+
+A vector is two registers, then. After that a number like `v.used` is read as `xs.len()` is: there is a word, and a proof of what it holds. So `v.used < v.room` is a comparison, `v[i]` a load, and `v.put(x, free)` gives a vector whose length is
+`used + 1`. That is an addition, and nobody has to show that it doesn't wrap: the new struct has its own proof of `used + 1 <= room`.
+
+It isn't about vectors. A text with a place in it, `struct Reading { text: List<u8>, at_: ℕ, inside: at_ <= text.len() }`, is a buffer and a word. If a struct says nothing about one of its numbers, the reader refuses to read that field and says so. The
+[examples](../../lib/native/examples/raw_vec.hthr) have both, and theorems about their registers.
+
+*We decided against* having the reader find a bound for a number in ℕ anywhere, such as a `let mut` in a loop. [That waits](numbers-in-words.md) until a program needs it. In a struct the reason is written down, where the type is.
+
+**A function that asks for memory computes `f`, or it asks for more than a word can count.** `push` takes a larger block when the vector is full:
+
+```heather
+self := self.grow(self.room + (self.room + 4), …).put(x, …);
+```
+
+In the source this always works, since a number can be as large as it likes. In the code there are two words for the number of places, and 2^64 places are too many for them. There the code can't go on. No computer comes to that point, but a theorem about
+the code has to say what is true there. So there is a second kind of native code, [`Asking(f)`](../../lib/native/asking.hthr):
+
+```heather
+fn push::native → Native::Asking(push) { by read }
+```
+
+| | `Native(f)` | `Asking(f)` |
+| --- | --- | --- |
+| What the routine does | it returns what `f` gives | it returns what `f` gives, **or it comes to a `take` of more than a word can count** |
+| Where it goes | everywhere | into the [step that puts the memory in](push-to-memory.md). For that step both are one thing: the program has run out of memory |
+
+What the reader does with `push(v, x)`, in the arm where the vector is full:
+
+| The reader is at | Code | What it knows |
+| --- | --- | --- |
+| `room + 4` | `s = room + 4`, and the largest word if that wraps | `s` is this number, or it is the largest word |
+| `room + (room + 4)` | two words, `room` and `s`. If one of them is the largest word, both are | together they are this number, or more than a word can count |
+| the new block | `take_block` with these two | **here the code may stop.** If it goes on, the block has as many places as in the source, and fewer than 2^64 |
+| the loop that moves the items, and the rest | as in any other function | as in any other function |
+
+[read_or.hthr](../../lib/native/read_or.hthr) has the theorems. They are those of read.hthr once more, for code that may stop: if a part may stop, so may the whole, and if it goes on, everything is as before. For a loop this is an induction over its rounds, and for a
+call it is what the routine says itself. No other program pays for this. `Native(f)` says what it always said, and a function with such a `take` is refused there, with a hint to `Asking`.
+
+So far a function can't do both, ask for memory and print. If it stops, what it had printed has to be a beginning of what it prints in the source. [What is missing for that](../../issues/native-asks-and-prints.md).
+
+*We decided against:*
+
+- **A test before each `take`.** If it fails, there is nothing that the code could do but stop, and the theorem would have to say the same.
+- **Numbers without an end in the compiler's language,** which only the step with the memory turns into words. Then `Native(f)` could stay as it is. But a buffer has a length in a word, and so a program that prints all items of a vector couldn't be written there.
+- **A `push` that does nothing on a vector with 2^64 - 1 items.** `RoomVec` does that. It isn't what a `Vec` does, so whoever compares the two needs a proof about the length.
+
 **What it refuses.** The message is at the expression in the source, also if that is in a loop or in another function of the file. There is a [test](../../crates/k1-cli/tests/native_read.rs) for each of these:
 
 | Expression | Reason |

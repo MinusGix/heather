@@ -1,0 +1,171 @@
+// The reader's theorems for a function that is lent something from outside, such as its output, and that asks for memory.
+//
+// If its code stops, since it asks for more than a word can count, then what it had printed has to be a beginning of what
+// the function prints. So for every way out there is what each thing is **at last**, in the value that leaves there. Where
+// the code may stop, each thing has to be an earlier one of that. And after `let x = first; rest`, that `rest` only adds
+// to what the things in `x` were asked. The reader proves this of the source, since a list there can be longer than any
+// word counts.
+import std::core;
+import std::core::loop;
+import std::num::nat;
+import std::data::list::list;
+import std::world::thing;
+import self::table;
+import self::value;
+import self::outside;
+import self::scope;
+import self::op;
+import self::code;
+import self::move;
+import self::program;
+import self::read;
+import self::read_or;
+import self::owning::op;
+import self::owning::asks;
+
+namespace Native {
+    // # What each thing is at last
+
+    // A thing that doesn't come back can be anything.
+    inductive Last {
+        any,
+        is(v: Value),
+    }
+
+    fn Lasts → Sort { Lent → Last }
+
+    // Up to now it was asked for the first ones of what it is asked for in the end.
+    fn Up_to(now: Option<Value>, last: Last) → Sort {
+        match last {
+            any => Unit,
+            is(b) => match now {
+                None => Unit,
+                Some(a) => Owning::InHeap::Earlier(a, b),
+            },
+        }
+    }
+
+    // **All that was printed at this point is a beginning.**
+    fn Within(last: Lasts) → Owning::InHeap::Outside → Sort { λ w => (k: Lent) → Up_to(w(k), last(k)) }
+
+    // The rest only adds.
+    fn Adds(a, b: Last) → Sort {
+        match b {
+            any => Unit,
+            is(c) => match a {
+                any => Empty,
+                is(b) => Owning::InHeap::Earlier(b, c),
+            },
+        }
+    }
+
+    fn All_add(first, last: Lasts) → Sort { (k: Lent) → Adds(first(k), last(k)) }
+
+    theorem earlier_self(a: Value): Owning::InHeap::Earlier(a, a) { ⟨[], append_nil(_)⟩ }
+
+    theorem adds_self(a: Last): Adds(a, a) {
+        match a {
+            any => (),
+            is(v) => earlier_self(v),
+        }
+    }
+
+    theorem earlier_trans(
+        a, b, c: Value,
+        p: Owning::InHeap::Earlier(a, b),
+        q: Owning::InHeap::Earlier(b, c),
+    ): Owning::InHeap::Earlier(a, c) {
+        ⟨p.witness ++ q.witness, append_assoc(_, _, _).symm.trans(mapped(λ xs => xs ++ q.witness, p.proof)).trans(q.proof)⟩
+    }
+
+    theorem up_to_later(now: Option<Value>, a, b: Last, p: Up_to(now, a), q: Adds(a, b)): Up_to(now, b) {
+        match b generalizing (q) {
+            any => (),
+            is(c) => match a generalizing (p, q) {
+                any => false_elim(q),
+                is(b) => match now generalizing (p) {
+                    None => (),
+                    Some(a) => earlier_trans(a, b, c, p, q),
+                },
+            },
+        }
+    }
+
+    theorem within_later(first, last: Lasts, adds: All_add(first, last)):
+        (w: Owning::InHeap::Outside) → Within(first)(w) → Within(last)(w)
+    {
+        λ w h k => up_to_later(w(k), first(k), last(k), h(k), adds(k))
+    }
+
+    // One for each thing that there is.
+    fn lasts(output, input, errors, disk, clock, memory: Last) → Lasts {
+        λ k => match k {
+            Lent::output => output,
+            Lent::input => input,
+            Lent::errors => errors,
+            Lent::disk => disk,
+            Lent::clock => clock,
+            Lent::memory => memory,
+        }
+    }
+
+    theorem each_thing(
+        P: Lent → Sort,
+        output: P(Lent::output), input: P(Lent::input), errors: P(Lent::errors), disk: P(Lent::disk),
+        clock: P(Lent::clock), memory: P(Lent::memory),
+    ): (k: Lent) → P(k) {
+        λ k => match k {
+            Lent::output => output,
+            Lent::input => input,
+            Lent::errors => errors,
+            Lent::disk => disk,
+            Lent::clock => clock,
+            Lent::memory => memory,
+        }
+    }
+
+    // # Loops
+
+    // After one pass: what the things are in the next state, or in the result.
+    fn after_pass<S, Q>(m: S → ℕ, s: S, now: S → Lasts, out: Q → Lasts, p: Pass<S, Q>(m, s)) → Lasts {
+        match p {
+            Again(b) => now(b.next),
+            Done(q) => out(q),
+        }
+    }
+
+    // `now(s)` is what the things are in the state `s`, and `at_last(q)` in the result `q`. From any state on, the loop
+    // only adds.
+    theorem loud_loop<S, Q>(
+        p: Program, outs: Ways, ts: Scope, us: List<Ty>, first: Places(ts, us),
+        body: Code([us, ..outs], Table::push_all(us)(ts)), e: Env(ts), l: Loop<S, Q>, put: S → Vals(us),
+        out: Q → Left(outs), s: S,
+        has: Has_all(us, e)(first, put(s)),
+        now: S → Lasts, at_last: Q → Lasts,
+        h: (s: S) → Reads_or(p, [us, ..outs], Table::push_all(us)(ts), body, push_vals(us)(ts, e, put(s)), turn(l.measure, s, put, out, l.step(s)), Within(after_pass(l.measure, s, now, at_last, l.step(s)))),
+        adds: (s: S) → All_add(now(s), at_last(l.run(s))),
+    ): Reads_or(p, outs, ts, Code::repeat(outs, ts, us, first, body), e, out(l.run(s)), Within(at_last(l.run(s)))) {
+        let C := λ(s: S) => Within(at_last(l.run(s)));
+        // What the pass leaves with is an earlier one of what the loop leaves with.
+        let on: (s: S) → All_add(after_pass(l.measure, s, now, at_last, l.step(s)), at_last(l.run(s))) := λ s => {
+            let go: (p: Pass<S, Q>(l.measure, s)) → All_add(after_pass(l.measure, s, now, at_last, p), at_last(Pass::fold(l.measure, s, p, λ t _ => l.run(t)))) := λ p => match p {
+                Again(b) => adds(b.next),
+                Done(q) => λ k => adds_self(at_last(q)(k)),
+            };
+            along(λ q => All_add(after_pass(l.measure, s, now, at_last, l.step(s)), at_last(q)), Loop::run_unfold(l, s).symm, go(l.step(s)))
+        };
+        let up: (s: S) → Pass::Keeps(l.measure, s, l.step(s), λ t => (w: Owning::InHeap::Outside) → C(t)(w) → C(s)(w), λ _ => Unit) := λ s => {
+            let go: (p: Pass<S, Q>(l.measure, s)) → Pass::Keeps(l.measure, s, p, λ t => (w: Owning::InHeap::Outside) → C(t)(w) → Within(at_last(Pass::fold(l.measure, s, p, λ t _ => l.run(t))))(w), λ _ => Unit) := λ p => match p {
+                Again(b) => λ _ h => h,
+                Done(_) => (),
+            };
+            along(λ q => Pass::Keeps(l.measure, s, l.step(s), λ t => (w: Owning::InHeap::Outside) → C(t)(w) → Within(at_last(q))(w), λ _ => Unit), Loop::run_unfold(l, s).symm, go(l.step(s)))
+        };
+        let h2 := λ(s: S) (small: Small(push_vals(us)(ts, e, put(s)))) => match h(s)(small) {
+            Inl(goes) => Inl(goes),
+            Inr(more) =>
+                Inr(Too_much::mk(more.n, more.w, more.beyond, more.asks_, within_later(_, _, on(s))(more.w, more.holds))),
+        };
+        or_loop(p, outs, ts, us, first, body, e, l, put, out, s, C, has, h2, up)
+    }
+}

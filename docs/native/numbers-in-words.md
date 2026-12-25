@@ -25,7 +25,7 @@ while lo < hi && hi.toNat() <= len(xs) {             while lo < hi && hi <= len(
 - *What one gains:* no `toNat`, no trap in `(lo + hi) / 2`, and a proof about the search never mentions words.
 - *What one pays:* one has to know when the compiler finds a reason and when not. That is the magic in it.
 
-**A small piece of it is there already.** In `for i in len(xs)` the `i` is in ℕ, and the compiler keeps it in a register. Nobody has to think about it, since the reason is always the same: `i < len(xs)`.
+**A small piece of it is there already.** In `for i in len(xs)` the `i` is in ℕ, and the compiler keeps it in a register. Nobody has to think about it, since the reason is always the same: `i < len(xs)`. And since 25 December, so is a field in ℕ, if the struct has a proof of how large it is, such as `used <= room` in a vector ([how](compiler-design.md#7-reading-a-function)). There the reason is written in the type, so nothing is guessed.
 
 ## The rules, if we want it
 
