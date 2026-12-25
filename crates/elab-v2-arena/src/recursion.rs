@@ -121,8 +121,9 @@ impl Module {
         self.dry = false;
         let written = match found {
             // The number does get smaller where the function is called, so what is wrong
-            // now is something else, unless its name stands alone.
-            Err(Ok(result)) if original.is_none() || !matches!(&result, Err(e) if e.message.ends_with("must be directly called")) => return result,
+            // now is something else, unless it is the call itself, or its name stands alone.
+            Err(Ok(result)) if original.is_none() || !matches!(&result, Err(e)
+                if e.message.ends_with("must be directly called") || e.message.starts_with("recursive call to")) => return result,
             Err(Err(shown)) => Some(shown),
             _ => None,
         };
