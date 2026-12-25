@@ -791,6 +791,7 @@ std::text::edit_row_is::EditRow::next_round
 std::text::edit_row_is::EditRow::outer
 std::text::edit_row_is::EditRow::outer_round
 std::text::edit_row_is::kitten
+std::text::find::in_a_rose
 std::text::literal_escapes
 std::text::literal_escapes_len
 std::text::regex::bytes::ByteTable::class_is
@@ -859,6 +860,7 @@ std::text::utf8_check::Utf8::valid_up_to_is
 # std::world: texts, a `match` on error numbers, and equations of loops (issues/small-kernel-repeats-shared-terms.md)
 std::world::answer::reads_registers
 std::world::blocks::Blocks::gather#agrees
+std::world::blocks::Blocks::gather_ends
 std::world::blocks::Blocks::gather_eq
 std::world::blocks::Blocks::gathers
 std::world::blocks::Blocks::next_first
@@ -868,6 +870,13 @@ std::world::blocks::Text::split_then
 std::world::console::Screen::gathers
 std::world::console::Screen::write_true
 std::world::console::cut_parts
+std::world::copy::copy_next
+std::world::copy_lines::Finds::print_next
+std::world::copy_lines::Finds::prints
+std::world::copy_lines::copy_lines::loop_is
+std::world::copy_lines::copy_lines::tells
+std::world::disk::LinuxDisk::read
+std::world::disk::LinuxDisk::whole_page
 std::world::disk::OpenedFile::end
 std::world::disk::OpenedFile::less
 std::world::disk::StandardDisk::less
@@ -914,9 +923,6 @@ std::world::pretend::in_turn
 std::world::pretend::not_believed
 std::world::read::Input::reads
 std::world::read::Read::all_eq
-std::world::read::copy_drains
-std::world::read::copy_next
-std::world::read::copy_tells
 std::world::tell::write_number::loop
 std::world::tell::write_number::loop_eq
 std::world::tells::Digits::given
