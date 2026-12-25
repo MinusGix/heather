@@ -142,12 +142,12 @@ impl Through<'_, '_, '_> {
             let body = self.under(ty, |t| {
                 let p = t.var(0)?;
                 let (mut types, mut values) = (vec![], vec![]);
-                for i in 0..2 {
+                for (i, by) in parts.iter().enumerate() {
                     let own = [t.shift(args[0], 1)?, t.shift(args[1], 1)?];
                     // The fields of a struct come right after it and its constructor.
                     let field = t.id(PAIR, "Pair")? + 2 + i as u32;
                     let part = t.made_of(field, &[own[0], own[1], p])?;
-                    let part = match parts[i] { Some(f) => { let f = t.shift(f, 1)?; t.call(f, &[part])? } None => part };
+                    let part = match *by { Some(f) => { let f = t.shift(f, 1)?; t.call(f, &[part])? } None => part };
                     types.push(t.type_of(part)?);
                     values.push(part);
                 }
@@ -639,12 +639,12 @@ impl Through<'_, '_, '_> {
         let ends = [state, plain_state, state_same];
         match (form, &first[..], &second[..]) {
             ("Loop::each", &[item, from, first], &[_, _, second]) => {
-                let round = self.binder(item, &mut Round { m, first, second }, Kind::Both, &mut |t, r| t.a_state(from, 1, r))?;
+                let round = self.binder(item, &Round { m, first, second }, Kind::Both, &mut |t, r| t.a_state(from, 1, r))?;
                 self.made(THROUGH, law, &[&[item, from, m_to, first, second, m, round, over, plain_over][..], &ends[..2], &[over_same, state_same]].concat())
             }
             ("Loop::each_until", &[item, from, out, first, end], &[_, _, _, second, plain_end]) => {
                 let (r, r_to) = self.function(out)?;
-                let round = self.binder(item, &mut Round { m, first, second }, Kind::Both, &mut |t, r| t.a_state(from, 1, r))?;
+                let round = self.binder(item, &Round { m, first, second }, Kind::Both, &mut |t, r| t.a_state(from, 1, r))?;
                 let done = self.a_state(from, 0, &Round { m, first: end, second: plain_end })?;
                 self.made(THROUGH, law, &[&[item, from, m_to, out, r_to, first, second, end, plain_end, m, r, round, done, over, plain_over][..], &ends[..2], &[over_same, state_same]].concat())
             }
@@ -672,11 +672,11 @@ impl Through<'_, '_, '_> {
             }
             ("Source::until", &[source_ty, item, from, out, source, first, end], &[_, _, _, _, _, second, plain_end]) => {
                 let (r, r_to) = self.function(out)?;
-                let round = self.binder(item, &mut Round { m, first, second }, Kind::Both, &mut |t, r| {
+                let round = self.binder(item, &Round { m, first, second }, Kind::Both, &mut |t, r| {
                     let source_ty = t.shift(source_ty, 1)?;
                     t.binder(source_ty, r, Kind::Both, &mut |t, r| t.a_state(from, 2, r))
                 })?;
-                let done = self.binder(source_ty, &mut Round { m, first: end, second: plain_end }, Kind::Both, &mut |t, r| t.a_state(from, 1, r))?;
+                let done = self.binder(source_ty, &Round { m, first: end, second: plain_end }, Kind::Both, &mut |t, r| t.a_state(from, 1, r))?;
                 self.made(THROUGH, law, &[&[source_ty, item, from, m_to, out, r_to, source, first, second, end, plain_end, m, r, round, done, over, plain_over][..], &ends[..2], &[over_same, state_same]].concat())
             }
             _ => Err(self.stuck("this loop was made in another way", raw, plain)),
