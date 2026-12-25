@@ -8,7 +8,8 @@
 // The machine code for `valid` is measured in `bench/programs/utf8_valid`.
 import std::word;
 import std::core::condition;
-import std::core::loop;
+import std::loop;
+import std::tactic::ground;
 import std::num;
 import std::data::list::list;
 import std::data::list::window;
@@ -89,7 +90,7 @@ namespace Utf8 {
     ): 0 < width(b, c, d, e).toNat() ∧ width(b, c, d, e).toNat() <= m {
         let ⟨cs, same⟩ := text;
         have size: bs.take(m).len() = m := len_take(bs, m, there);
-        match cs generalizing (same) {
+        match cs {
             [] => {
                 rw(-same) in size;
                 have none: 0 = m := size;
@@ -97,21 +98,16 @@ namespace Utf8 {
             },
             [x, ..r] => {
                 let own := encode_char(x);
-                have small: (0 < own.len() ∧ own.len() <= 4) := write_length(word(x));
-                let ⟨one, few⟩ := small;
-                have whole: (own ++ encode_chars(r)).len() = own.len() + encode_chars(r).len() := len_append(_, _);
+                have small: 0 < own.len() ∧ own.len() <= 4 := write_length(word(x));
                 have all: own ++ encode_chars(r) = bs.take(m) := same;
+                have whole := len_append(own, encode_chars(r));
                 rw(all, size) in whole;
-                have is_own: own = bs.take(own.len()) := {
-                    have front: (own ++ encode_chars(r)).take(own.len()) = own := take_append_len(own, encode_chars(r));
-                    rw(all, take_take(bs, m, own.len(), by omega)) in front;
-                    front
-                };
+                have is_own: bs.take(own.len()) = own :=
+                    by rw(-take_take(bs, m, own.len(), by omega), -all, take_append_len);
                 have starts: own = [b, c, d, e].take(own.len()) :=
-                    is_own.trans(begins_take(begins, own.len(), few, by omega).symm);
-                have found: (width(b, c, d, e).toNat() = own.len() ∧ read(b, c, d, e) = word(x)) :=
+                    by rw(begins_take(begins, own.len(), small.right, by omega), is_own);
+                have found: width(b, c, d, e).toNat() = own.len() ∧ read(b, c, d, e) = word(x) :=
                     read_write(word(x), word_scalar(x), b, c, d, e, starts);
-                let ⟨wide, _⟩ := found;
                 ⟨by omega, by omega⟩
             },
         }
@@ -133,8 +129,7 @@ namespace Utf8 {
         h: j < n,
     ): Some(byte_at(xs, n, j, fits)) = left(xs, n, i).get(k) {
         have there: left(xs, n, i).get(k) = xs.get(i.toNat() + k) := nth_window(xs, by omega);
-        rw(there, -at);
-        if no: j < n { read_index(xs, j.toNat(), _).found } else { false_elim(no(h)) }
+        by ground(there, byte_at, at, h, at_nth)
     }
 
     theorem left_begins(
@@ -146,14 +141,9 @@ namespace Utf8 {
         Begins(left(xs, n, i), b, byte_at(xs, n, i + 1, fits), byte_at(xs, n, i + 2, fits), byte_at(xs, n, i + 3, fits))
     {
         λ k few here => {
-            have size: left(xs, n, i).len() = n.toNat() - i.toNat() := len_window(xs, i.toNat(), n.toNat(), fits);
+            have size := len_window(xs, i.toNat(), n.toNat(), fits);
             match k {
-                0 => {
-                    have there: left(xs, n, i).get(0) = xs.get(i.toNat() + 0) := nth_window(xs, by omega);
-                    have none: i.toNat() + 0 = i.toNat() := by omega;
-                    rw(there, none, is_b);
-                    Refl()
-                },
+                0 => by ground(left, nth_window(xs, (by omega: i.toNat() + 0 < n.toNat())), is_b),
                 1 => byte_there(xs, n, i, i + 1, fits, 1, by omega, by omega),
                 2 => byte_there(xs, n, i, i + 2, fits, 2, by omega, by omega),
                 3 => byte_there(xs, n, i, i + 3, fits, 3, by omega, by omega),
@@ -168,22 +158,13 @@ namespace Utf8 {
         text: IsText(xs.take(i)),
     ): IsText(xs.take(m)) ↔ IsText(xs.window(i, m)) {
         let ⟨cs, same⟩ := text;
-        have parts: encode_chars(cs) ++ xs.window(i, m) = xs.take(m) := {
-            rw(same);
-            take_window(xs, i, m, h)
-        };
+        have parts: encode_chars(cs) ++ xs.window(i, m) = xs.take(m) := by rw(same, take_window(xs, i, m, h));
         ⟨
             λ whole => {
                 rw(-parts) in whole;
                 rest_is_text(cs, xs.window(i, m), whole)
             },
-            λ more => {
-                let ⟨ds, last⟩ := more;
-                ⟨cs ++ ds, encode_chars_append(cs, ds).trans({
-                    rw(last);
-                    parts
-                })⟩
-            },
+            λ ⟨ds, last⟩ => ⟨cs ++ ds, by rw(encode_chars_append, last, parts)⟩,
         ⟩
     }
 
@@ -240,63 +221,30 @@ namespace Utf8 {
         i <= n ∧ IsText(xs.take(i.toNat())) ∧ good = true ∨ i = n ∧ ¬IsText(xs.take(n.toNat())) ∧ good = false
     }
 
-    // One round of the loop.
-    fn round(xs: List<u8>, n, i: u64, good: Bool, fits: n.toNat() <= xs.len(), b: u8) → (i: u64, good: Bool) {
-        if 0 < width_here(xs, n, i, fits, b) && width_here(xs, n, i, fits, b) <= n - i { (i + width_here(xs, n, i, fits, b), good) } else { (n, false) }
-    }
-
-    theorem round_so_far(
-        xs: List<u8>, n, i: u64, good: Bool, fits: n.toNat() <= xs.len(),
-        h: i < n,
-        so_far: SoFar(xs, n, i, good),
-        { next: (i: u64, good: Bool) },
-        is_round: ∃ b: u8, next = round(xs, n, i, good, fits, b) ∧ xs.get(i.toNat()) = Some(b),
-    ): SoFar(xs, n, next.i, next.good) {
-        let ⟨b, same, is_b⟩ := is_round;
-        rw(same);
-        match so_far {
-            Inl(on) => {
-                let ⟨_, text, is_good⟩ := on;
-                if go: 0 < width_here(xs, n, i, fits, b) && width_here(xs, n, i, fits, b) <= n - i {
-                    Inl(⟨by omega, goes_on(xs, n, i, fits, h, is_b, text, go.left, go.right), is_good⟩)
-                } else {
-                    Inr(⟨Refl(), ends(xs, n, i, fits, h, is_b, text, go, n.toNat(), by omega, by omega), Refl()⟩)
-                }
-            },
-            Inr(over) => by omega,
-        }
-    }
-
-    theorem starts_so_far(xs: List<u8>, n: u64): SoFar(xs, n, 0, true) {
-        Inl(⟨by omega, ⟨[], take_zero(xs).symm⟩, Refl()⟩)
-    }
-
-    theorem at_the_end(
-        xs: List<u8>, n, i: u64, good: Bool,
-        stop: ¬(i < n),
-        so_far: SoFar(xs, n, i, good),
-    ): good = true ↔ IsText(xs.take(n.toNat())) {
-        match so_far {
-            Inl(on) => {
-                let ⟨_, text, is_good⟩ := on;
-                have all: i.toNat() = n.toNat() := by omega;
-                rw(all) in text;
-                ⟨λ _ => text, λ _ => is_good⟩
-            },
-            Inr(over) => {
-                let ⟨_, none, bad⟩ := over;
-                ⟨λ is_good => impossible_ft(Eq::trans(bad, is_good)), λ text => false_elim(none(text))⟩
-            },
-        }
-    }
-
     theorem valid_iff(
         xs: List<u8>, n: u64, fits: n.toNat() <= xs.len(),
     ): valid(xs, n, fits) ↔ IsText(xs.take(n.toNat())) {
-        Loop::repeat_rule(valid::loop(xs, n, fits), Refl(), λ s => SoFar(xs, n, s.i, s.good), λ s => s.good ↔ IsText(xs.take(n.toNat())),
-            λ s h so_far => round_so_far(xs, n, s.i, s.good, fits, h, so_far, ⟨_, Refl(), read_index(xs, s.i.toNat(), _).found⟩),
-            λ s stop so_far => at_the_end(xs, n, s.i, s.good, stop, so_far),
-            (0, true), starts_so_far(xs, n))
+        rw(valid);
+        apply Loop::keeps(valid::loop(xs, n, fits), λ s => SoFar(xs, n, s.i, s.good));
+        ?start := Inl(⟨by omega, ⟨[], take_zero(xs).symm⟩, Refl()⟩);
+        ?round := λ (i, good) more so_far => match so_far {
+            Inl(⟨_, text, is_good⟩) => {
+                have here := at_nth(xs, i.toNat(), by omega);
+                if go: _ {
+                    Inl(⟨by omega, goes_on(xs, n, i, fits, more, here, text, go.left, go.right), is_good⟩)
+                } else {
+                    Inr(⟨Refl(), ends(xs, n, i, fits, more, here, text, go, n.toNat(), by omega, by omega), Refl()⟩)
+                }
+            },
+            Inr(over) => by omega,
+        };
+        ?end := λ (i, good) over so_far => match so_far {
+            Inl(⟨_, text, is_good⟩) => {
+                rw((by omega: i.toNat() = n.toNat())) in text;
+                by ground(text, is_good)
+            },
+            Inr(⟨_, none, bad⟩) => by ground(none, bad),
+        };
     }
 
     // # How far a text goes
@@ -312,58 +260,29 @@ namespace Utf8 {
         i <= n ∧ IsText(xs.take(i.toNat())) ∧ end = n ∨ i = n ∧ GoodUpTo(xs, n.toNat(), end.toNat())
     }
 
-    fn far_round(xs: List<u8>, n, i, end: u64, fits: n.toNat() <= xs.len(), b: u8) → (i: u64, end: u64) {
-        if 0 < width_here(xs, n, i, fits, b) && width_here(xs, n, i, fits, b) <= n - i { (i + width_here(xs, n, i, fits, b), end) } else { (n, i) }
-    }
-
-    theorem far_round_so_far(
-        xs: List<u8>, n, i, end: u64, fits: n.toNat() <= xs.len(),
-        h: i < n,
-        so_far: FarSoFar(xs, n, i, end),
-        { next: (i: u64, end: u64) },
-        is_round: ∃ b: u8, next = far_round(xs, n, i, end, fits, b) ∧ xs.get(i.toNat()) = Some(b),
-    ): FarSoFar(xs, n, next.i, next.end) {
-        let ⟨b, same, is_b⟩ := is_round;
-        rw(same);
-        match so_far {
-            Inl(on) => {
-                let ⟨_, text, all⟩ := on;
-                if go: 0 < width_here(xs, n, i, fits, b) && width_here(xs, n, i, fits, b) <= n - i {
-                    Inl(⟨by omega, goes_on(xs, n, i, fits, h, is_b, text, go.left, go.right), all⟩)
-                } else {
-                    Inr(⟨Refl(), GoodUpTo::mk(by omega, text, ends(xs, n, i, fits, h, is_b, text, go))⟩)
-                }
-            },
-            Inr(over) => by omega,
-        }
-    }
-
-    theorem far_at_the_start(xs: List<u8>, n: u64): FarSoFar(xs, n, 0, n) {
-        Inl(⟨by omega, ⟨[], take_zero(xs).symm⟩, Refl()⟩)
-    }
-
-    theorem far_at_the_end(
-        xs: List<u8>, n, i, end: u64,
-        stop: ¬(i < n),
-        so_far: FarSoFar(xs, n, i, end),
-    ): GoodUpTo(xs, n.toNat(), end.toNat()) {
-        match so_far {
-            Inl(on) => {
-                let ⟨_, text, all⟩ := on;
-                have same: i.toNat() = end.toNat() := by omega;
-                rw(same) in text;
-                GoodUpTo::mk(by omega, text, λ m longer in_n => by omega)
-            },
-            Inr(over) => over.right,
-        }
-    }
-
     theorem valid_up_to_is(xs: List<u8>, n: u64, fits: n.toNat() <= xs.len()):
         GoodUpTo(xs, n.toNat(), valid_up_to(xs, n, fits).toNat())
     {
-        Loop::repeat_rule(valid_up_to::loop(xs, n, fits), Refl(), λ s => FarSoFar(xs, n, s.i, s.end), λ s => GoodUpTo(xs, n.toNat(), s.end.toNat()),
-            λ s h so_far => far_round_so_far(xs, n, s.i, s.end, fits, h, so_far, ⟨_, Refl(), read_index(xs, s.i.toNat(), _).found⟩),
-            λ s stop so_far => far_at_the_end(xs, n, s.i, s.end, stop, so_far),
-            (0, n), far_at_the_start(xs, n))
+        rw(valid_up_to);
+        apply Loop::keeps(valid_up_to::loop(xs, n, fits), λ s => FarSoFar(xs, n, s.i, s.end));
+        ?start := Inl(⟨by omega, ⟨[], take_zero(xs).symm⟩, Refl()⟩);
+        ?round := λ (i, end) more so_far => match so_far {
+            Inl(⟨_, text, all⟩) => {
+                have here := at_nth(xs, i.toNat(), by omega);
+                if go: _ {
+                    Inl(⟨by omega, goes_on(xs, n, i, fits, more, here, text, go.left, go.right), all⟩)
+                } else {
+                    Inr(⟨Refl(), GoodUpTo { inside: by omega, text: text, most: ends(xs, n, i, fits, more, here, text, go) }⟩)
+                }
+            },
+            Inr(over) => by omega,
+        };
+        ?end := λ (i, end) over so_far => match so_far {
+            Inl(⟨_, text, all⟩) => {
+                rw((by omega: i.toNat() = end.toNat())) in text;
+                GoodUpTo { inside: by omega, text: text, most: λ m longer in_n => by omega }
+            },
+            Inr(⟨_, good⟩) => good,
+        };
     }
 }
