@@ -566,6 +566,13 @@ impl<'a> Printer<'a> {
 
     // Types and functions
 
+    /// What a function gives for the variable of a new binder. It can be a name, as `P` in `∃ x, P(x)`.
+    fn under_binder(&mut self, f: E) -> Option<E> {
+        if let Lam(_, body) = self.a.get(f) { return Some(body) }
+        let (f, x) = (self.a.shift(f, 1).ok()?, self.a.put(Var(0)).ok()?);
+        self.a.put(App(f, x)).ok()
+    }
+
     /// `∀ i < n, P` and `∃ i < n, P`, also with `<=` and `∈`. In `body`, `Var(0)`
     /// is the variable, or a proof of the test after it if it has one (`proof`).
     fn each(&mut self, sign: &str, hint: Option<String>, ty: E, test: E, body: E, proof: bool) -> Option<String> {
@@ -819,7 +826,7 @@ impl<'a> Printer<'a> {
                 }
                 if let [_, plain] = args[..] && !self.full && self.m.library(PAIR, named::NAMED) == Some(id)
                     && let Ok(Some((names, _))) = self.a.part_names(self.m, t) && let Some(text) = self.named_type(&names, plain) { return (ATOM, text) }
-                if let [ty, family] = args[..] && let Lam(_, body) = self.a.get(family) && self.is(id, "std::core::logic", "Exists") {
+                if let [ty, family] = args[..] && self.is(id, "std::core::logic", "Exists") && let Some(body) = self.under_binder(family) {
                     if let (Global(and, _), parts) = self.a.head_args(body) && let [test, body] = parts[..] && self.m.library("std::core::logic", "And") == Some(and)
                         && let Some(text) = self.each("∃", self.hint(family), ty, test, body, false) { return (0, text) }
                     // `∃ inside: i < n, P` is the same if `P` uses the proof.
@@ -981,18 +988,21 @@ impl<'a> Printer<'a> {
             of if of == self.a.get(E::NAT) && owner == "Nat" => {}
             _ => return None,
         }
-        // What stands in front has to say what type it has, and `None` or `3` doesn't.
+        // What stands in front has to say what type it has, and `None` or `3` doesn't. A list
+        // is written so that it does.
+        let mut listed = false;
         let tells = match self.a.head_args(x) {
             (Var(_), _) => true,
             (Global(of, _), given) => match self.m.built_by(of) {
-                Some(family) if matches!(&*self.m.families[&family].owner, "List" | "String") => false,
+                Some(family) if matches!(&*self.m.families[&family].owner, "List" | "String") => { listed = true; true }
                 Some(_) => given.is_empty() || !matches!(self.shown(of, &given, false), Shown::Some(parts) | Shown::Angles(_, parts) if parts.is_empty()),
                 None => true,
             },
             _ => owner == "Nat",
         };
         if !tells || self.is_number(x) || self.global(id) != *name { return None }
-        let head = format!("{}.{method}", self.term(x, ATOM, false));
+        let x = if listed { self.value(x, ATOM, false) } else { self.term(x, ATOM, false) };
+        let head = format!("{x}.{method}");
         let rest: Vec<_> = rest.iter().map(|&(i, known)| (args[i], known)).collect();
         // A proof has no `()`.
         let empty = rest.is_empty() && matches!(self.m.definitions.get(id as usize), Some(Some(_)));

@@ -1,0 +1,138 @@
+# AMD's Zen 3: Ryzen 5000 and EPYC 7003, family 25, models 0 to 80.
+#
+# Where the numbers are from: AMD's "Software Optimization Guide for AMD EPYC 7003 Processors" (56665, revision 3.00). Those with
+# "measured" are what `heather obj fit` of the old compiler found on a Ryzen 5700X (docs/native/performance-models-design.md in the
+# tag legacy-final-2026-12). With "guess" nobody has looked yet. LLVM's table (llvm/zen3.json) says the same, but for division (17).
+[model]
+off = 30                # guess. How far the small model is off, in percent. Golden Cove has 23
+[processor]
+fetch = 8
+width = 6
+window = 256
+waiting = 96
+loads_waiting = 72
+leave = 8
+stores = 64
+stores_kept = 2
+wrong_guess = 13
+wrong_guess_all = 17    # measured, with what the jumps after it take
+slow_guess = 2          # guess, and the next three
+fast_jumps = 16
+fast_past = 16
+guess_sets = 1024
+l1 = 32768
+l1_ways = 8
+l1_takes = 4
+l2 = 524288
+l2_ways = 8
+l2_takes = 12
+l3 = 33554432
+l3_ways = 16
+l3_takes = 46
+memory_takes = 464      # measured
+handed_over = 6         # measured
+handed_over_same = 1    # guess, and the next one
+handed_over_parts = 14
+streams_ahead = 8       # guess, and the next two
+copy_start = 35
+copy_bytes = 32
+
+# What this processor does in its own way.
+[habits]
+small_additions_free = false    # `x + 1` is done before it takes a place among the additions
+copy_fuses = false              # a copy and an operation that changes the copy are one
+two_flags_two_steps = false     # a test for `<=`, which needs two flags, takes two steps
+scaled_address = 1              # so much later comes a load from a place such as `b + i * 4`
+
+[units]
+alu = [0, 1, 2, 3]
+shift = [1, 2]
+jump = [0, 4]
+jump_maybe = [0, 4]
+one = [1]
+lea = [0, 1, 2, 3]
+load = [5, 6, 7]
+store_address = [5, 6]
+store_data = [8, 9]
+vector = [10, 11, 12, 13]
+shuffle = [11, 12]
+vector_shift = [11, 12]
+vector_multiply = [10, 13]
+move = [14, 15]
+zero = [0]
+
+# units, cycles until the result is there, cycles in which the unit is busy, pieces
+[instructions]
+load = ["load", 4]
+load_vector = ["load", 7]
+add = ["alu", 1]
+sub = ["alu", 1]
+and = ["alu", 1]
+or = ["alu", 1]
+xor = ["alu", 1]
+cmp = ["alu", 1]
+test = ["alu", 1]
+mov = ["alu", 1]
+movabs = ["alu", 1]
+movzx = ["alu", 1]
+movsx = ["alu", 1]
+movsxd = ["alu", 1]
+cdqe = ["alu", 1]
+cdq = ["alu", 1]
+cqo = ["alu", 1]
+not = ["alu", 1]
+neg = ["alu", 1]
+inc = ["alu", 1]
+dec = ["alu", 1]
+lea_scaled = ["lea", 2, 1, 2]
+adc = ["alu", 1]
+sbb = ["alu", 1]
+shl = ["shift", 1]
+shr = ["shift", 1]
+sar = ["shift", 1]
+ror = ["shift", 1]
+rol = ["shift", 1]
+rorx = ["shift", 1]
+bt = ["alu", 1]
+shift_cl = ["shift", 1]
+set = ["alu", 1]
+set_two = ["alu", 1]
+cmov = ["alu", 1]
+cmov_two = ["alu", 1]
+imul = ["one", 3]
+mul64 = ["one", 4, 1, 2]
+mul32 = ["one", 4, 1, 2]
+div64 = ["zero", 10, 8, 2]
+div32 = ["zero", 10, 6, 2]
+idiv32 = ["zero", 10, 6, 2]
+popcnt = ["alu", 1]
+bsf = ["alu", 3]
+bsr = ["alu", 4]
+tzcnt = ["shift", 2]
+lzcnt = ["alu", 1]
+bswap32 = ["alu", 1]
+bswap64 = ["alu", 1]
+paddd = ["vector", 1]
+paddq = ["vector", 1]
+paddb = ["vector", 1]
+psubb = ["vector", 1]
+pand = ["vector", 1]
+pcmpeqb = ["vector", 1]
+por = ["vector", 1]
+pxor = ["vector", 1]
+xorps = ["vector", 1]
+psrlq = ["vector_shift", 1]
+psrlw = ["vector_shift", 1]
+psrld = ["vector_shift", 1]
+pslld = ["vector_shift", 1]
+psrldq = ["shuffle", 1]
+pshufd = ["shuffle", 1]
+punpckldq = ["shuffle", 1]
+punpckhdq = ["shuffle", 1]
+punpcklbw = ["shuffle", 1]
+punpcklwd = ["shuffle", 1]
+pmuludq = ["vector_multiply", 3]
+psadbw = ["vector_multiply", 3]
+to_vector = ["move", 3]
+from_vector = ["move", 3]
+pmovmskb = ["move", 3]

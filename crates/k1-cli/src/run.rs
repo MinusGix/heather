@@ -1,5 +1,5 @@
 //! `heather run` starts the program that a file has, or compiles one function, calls it and prints the answer.
-mod start;
+pub(super) mod start;
 
 use super::{Workspace, build::{Export, main_of, native::{self, Argument, Compiled, Proofs, Type, program}}, project};
 use heather_k1_modules::files::label;

@@ -19,7 +19,7 @@ pub(super) struct Parts {
 pub(super) enum Compared { Different, Parts(Parts), Unknown }
 
 /// An inductive type at its parameters.
-pub(super) struct Shape { family: u32, levels: u32, params: Vec<Local>, pub constructors: usize }
+pub(super) struct Shape { pub family: u32, levels: u32, pub params: Vec<Local>, pub constructors: usize }
 
 /// A value, the binders for its parts with their types, and how many of them
 /// are fields.
@@ -43,7 +43,7 @@ impl Ground<'_, '_, '_> {
     // Types.
 
     /// The inductive type that a type is, if its values can be told apart.
-    fn inductive(&self, ty: Local) -> Option<Shape> {
+    pub(super) fn inductive(&self, ty: Local) -> Option<Shape> {
         if matches!(self.el.a.get(ty), N::Nat) { return Some(Shape { family: u32::MAX, levels: 0, params: vec![], constructors: 2 }) }
         let (N::Global(family, levels), params) = self.el.a.head_args(ty) else { return None };
         let f = self.el.module.families.get(&family)?;
@@ -160,13 +160,17 @@ impl Ground<'_, '_, '_> {
                 N::Rec(..) | N::ElimNat(..) | N::Meta(_) => true,
                 N::Global(id, _) if self.el.module.families.get(&id).is_some_and(|f| f.has_index()) => true,
                 _ if self.inductive(t).is_some_and(|s| s.constructors == 0) => true,
-                _ => self.structure(t)?.is_some_and(|s| s.2 > 0) || !self.alternatives(t)?.is_empty(),
+                _ => self.structure(t)?.is_some_and(|s| s.2 > 0) || !self.alternatives(t)?.is_empty() || self.existence(t)?.is_some(),
             },
         };
         self.claims.insert(ty, b);
         self.claims.insert(t, b);
         Ok(b)
     }
+
+    /// A type that nothing is known of, such as `A: Type`. It counts as a claim, since `P: Type`
+    /// is often one, but in `∃ x: A, P(x)` it isn't.
+    pub(super) fn may_be_data(&self, ty: Local) -> bool { matches!(self.el.a.head_of(ty), N::Meta(_)) }
 
     /// A type with one constructor, all of whose fields are claims.
     pub(super) fn structure(&mut self, ty: Local) -> Result<Option<(u32, Vec<Local>, usize)>> {
@@ -178,7 +182,7 @@ impl Ground<'_, '_, '_> {
         let mut t = self.constructor_type(id, ty, &shape.params)?;
         for _ in 0..count {
             let N::Pi(a, b) = self.el.a.get(t) else { return Ok(None) };
-            if !self.claims(a)? { return Ok(None) }
+            if !self.claims(a)? || self.may_be_data(a) && !self.el.a.is_closed(b) && self.el.a.depends_on(b, 0, 0)? { return Ok(None) }
             let x = self.place(a)?;
             t = self.el.a.sub(b, x)?;
         }
@@ -486,6 +490,9 @@ impl Ground<'_, '_, '_> {
                 guards.push((x, around));
                 inner = guards.len();
             }
+            // Only the value that goes along an equation says something. Its motive can hold others of
+            // the same kind, each in many places.
+            if let N::J(_, value, _) = self.el.a.get(x) { todo.push((value, inner, false)); continue }
             let theorem = matches!(self.el.a.get(x), N::App(..)) && self.is_opaque(x);
             // An equation is of no use inside a proof in bars.
             todo.extend(self.telling(x)?.map(|y| (y, inner, theorem)));
@@ -568,11 +575,10 @@ impl Ground<'_, '_, '_> {
         Ok(Some(Equation { ty: self.el.a.put(N::Nat)?, left: x, right: self.value(right)?, proof }))
     }
 
-    /// A call in `x` that no rule fits, though one looks for its function, and
-    /// what it computes to.
-    pub(super) fn computing(&mut self, x: Local) -> Result<Option<(Local, Local)>> {
+    /// `whole` after a step of a call in it that no rule fits, though one looks for its function.
+    pub(super) fn computing(&mut self, whole: Local) -> Result<Option<Local>> {
         if self.kept.is_empty() { return Ok(None) }
-        let mut todo = vec![x];
+        let mut todo = vec![whole];
         let mut seen = self.walks.start();
         while let Some(x) = todo.pop() {
             if !seen.insert(x) { continue }
@@ -580,7 +586,11 @@ impl Ground<'_, '_, '_> {
             todo.extend(self.el.a.get(x).children());
             let (N::Global(id, levels), args) = self.el.a.head_args(x) else { continue };
             if !self.kept.contains(&id) || self.listed.contains(&id) || !self.el.a.is_closed(x) || self.may_fit(x)? { continue }
-            if let Some(y) = self.progress(id, levels, &args, 0)? && y != x { return Ok(Some((x, y))) }
+            if let Some(y) = self.progress(id, levels, &args, 0)? && y != x {
+                // It can stand where everything has to stay as it is.
+                let next = self.swapped(whole, x, y)?;
+                if next != whole { return Ok(Some(next)) }
+            }
         }
         Ok(None)
     }
@@ -699,7 +709,7 @@ impl Ground<'_, '_, '_> {
                 prop = self.swapped(prop, call, body)?;
                 continue
             }
-            if let Some((call, body)) = self.computing(prop)? { prop = self.swapped(prop, call, body)?; continue }
+            if let Some(next) = self.computing(prop)? { prop = next; continue }
             let shape = self.exposed_within(prop)?;
             let shape = self.value(shape)?;
             if shape == prop { break }
@@ -711,12 +721,21 @@ impl Ground<'_, '_, '_> {
     fn learn(&mut self, s: &mut State, f: Fact) -> Result<Option<Local>> {
         self.el.a.tick(self.d)?;
         let Fact { mut prop, mut proof } = f;
-        // Take a pair apart as it is. After a rewrite, its first part would be
-        // that of another pair.
+        // Take a pair or an `∃` apart as it is. After a rewrite, its first part would be
+        // that of another one.
         let whole = self.value(prop)?;
+        // Before the claim that a rule looks for is opened.
+        if self.say(s, whole, proof)? { return Ok(None) }
         let whole = self.exposed(whole)?;
+        // `h: ∃ x, P(x)` says something of `h.witness`.
+        if let Some(e) = self.existence(whole)? && let Some(f) = self.about_witness(whole, &e, proof)? { s.queue.push_back(f); return Ok(None) }
         if matches!(self.el.a.get(whole), N::Sigma(..)) { prop = whole }
-        else { (prop, proof) = self.settled(s, prop, proof)?; }
+        else {
+            (prop, proof) = self.settled(s, prop, proof)?;
+            if self.say(s, prop, proof)? { return Ok(None) }
+        }
+        // What computes to an `∃` takes another round.
+        if self.existence(prop)?.is_some() { s.queue.push_back(Fact { prop, proof }); return Ok(None) }
         match self.el.a.get(prop) {
             N::Empty(0) => return Ok(Some(proof)),
             N::Empty(_) => { let empty = self.el.a.put(N::Empty(0))?; return self.absurd_at(empty, prop, proof).map(Some) }
@@ -744,6 +763,16 @@ impl Ground<'_, '_, '_> {
         if let Some(bad) = self.misfit(prop, proof)? { return Ok(Some(bad)) }
         if !s.facts.iter().any(|f| f.prop == prop) { s.facts.push(Fact { prop, proof }) }
         Ok(None)
+    }
+
+    /// Learn what a listed `P ↔ Q` says for this claim. Whether that is all of it.
+    fn say(&mut self, s: &mut State, claim: Local, proof: Local) -> Result<bool> {
+        if self.sides.is_empty() || s.said.contains(&claim) { return Ok(false) }
+        let Some((other, there, _)) = self.side_of(s, claim)? else { return Ok(false) };
+        s.said.push(claim);
+        s.queue.push_back(Fact { prop: other, proof: self.el.a.put(N::App(there, proof))? });
+        // A computation can wait for the value that an equation tells.
+        Ok(!matches!(self.el.a.get(claim), N::Id(..)))
     }
 
     /// What a structure of claims says, field by field.
@@ -1021,6 +1050,10 @@ impl Ground<'_, '_, '_> {
                 let size = self.size(x)? as usize;
                 if let Some(mut w) = self.wait_in(s, x)? {
                     (w.rank.1, w.rank.3) = (w.rank.1.saturating_add(far), size);
+                    // `u ++ v` is known to be `[c, ..t]`, so each value of `u` says much about the rest.
+                    if w.rank.0 && x == e.left && w.ty == e.ty && matches!(self.el.a.head_of(e.right), N::Global(id, _) if self.el.module.built_by(id).is_some()) {
+                        (w.rank.1, w.rank.2) = (0, 0);
+                    }
                     offer(w);
                 }
             }

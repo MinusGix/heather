@@ -174,6 +174,169 @@ namespace Rules {
     }
 }
 
+// One step, as long as a rule is left.
+theorem Rules::longest_step<K>(rules: Rules(K), some: rules != [], c: ℕ, w: List<ℕ>): Rules::longest([c, ..w])(rules) = match Rules::longest(w)(rules.after(c)) {
+    Some((k, n)) => Some((k, Succ(n))),
+    None => (rules.ends()).map(λ k => (k, 0)),
+} {
+    match rules {
+        [] => false_elim(some(Refl())),
+        [_, .._] => Refl(),
+    }
+}
+
+// If nothing is found, no rule can end at the beginning either.
+theorem Rules::longest_none<K>(w: List<ℕ>, rules: Rules(K), none: Rules::longest(w)(rules) = None): rules.ends() = None {
+    match w {
+        [] => {
+            have none: (rules.ends()).map(λ k => (k, 0)) = None := none;
+            match rules.ends() {
+                None => Refl(),
+                Some(_) => by ground(none),
+            }
+        },
+        [c, ..rest] => match rules {
+            [] => Refl(),
+            [rule, ..more] => {
+                have step := Rules::longest_step([rule, ..more], λ no => by ground(no), c, rest);
+                rw(step) in none;
+                match Rules::longest(rest)(Rules::after([rule, ..more], c)) {
+                    Some(_) => by ground(none),
+                    None => match Rules::ends([rule, ..more]) {
+                        None => Refl(),
+                        Some(_) => by ground(none),
+                    },
+                }
+            },
+        },
+    }
+}
+
+// # Which kinds can be found
+// Only kinds that a rule has.
+namespace Rules {
+    fn all_kinds<K>(rules: Rules(K), p: K → Bool) → Bool { rules.all(λ (kind, _) => p(kind)) }
+
+    theorem after_kinds<K>(rules: Rules(K), p: K → Bool, c: ℕ): rules.all_kinds(p) → rules.after(c).all_kinds(p) {
+        match rules {
+            [] => λ all => all,
+            [rule, ..rest] with (ih) => λ all => {
+                have ⟨here, later⟩ := Bool::and_true_iff(_, _).mp(all);
+                rw(after);
+                if _ { ih(later) } else { Bool::and_true_iff(_, _).mpr(⟨here, ih(later)⟩) }
+            },
+        }
+    }
+
+    theorem ends_kind<K>(rules: Rules(K), p: K → Bool, { k: K }): rules.all_kinds(p) → rules.ends() = Some(k) → p(k) {
+        match rules {
+            [] => λ _ no => by ground(no),
+            [rule, ..rest] with (ih) => λ all is => {
+                have ⟨here, later⟩ := Bool::and_true_iff(_, _).mp(all);
+                rw(ends) in is;
+                match possible: rule.texts.nullable() {
+                    true => {
+                        rw(-Option::some_inj(_, _, is));
+                        here
+                    },
+                    false => ih(later, is),
+                }
+            },
+        }
+    }
+
+    theorem longest_kind<K>(w: List<ℕ>, p: K → Bool, { k: K }): ∀ rules: Rules(K), ∀ n: ℕ, rules.all_kinds(p) → longest(w)(rules) = Some((k, n)) → p(k) {
+        match w {
+            [] => λ rules n all is => {
+                have is: rules.ends().map(λ k => (k, 0)) = Some((k, n)) := is;
+                match some: rules.ends() {
+                    None => by ground(is),
+                    Some(_) => rules.ends_kind(p, all, by ground(is, some)),
+                }
+            },
+            [c, ..rest] with (ih) => λ rules n all is => match rules {
+                [] => by ground(is),
+                [rule, ..more] => {
+                    have step := Rules::longest_step([rule, ..more], λ no => by ground(no), c, rest);
+                    rw(step) in is;
+                    match found: longest(rest)(after([rule, ..more], c)) {
+                        Some((k', m)) => {
+                            have same: k' = k := by ground(is);
+                            rw(same) in found;
+                            ih(after([rule, ..more], c), m, after_kinds([rule, ..more], p, c, all), found)
+                        },
+                        None => match some: ends([rule, ..more]) {
+                            None => by ground(is),
+                            Some(_) => ends_kind([rule, ..more], p, all, by ground(is, some)),
+                        },
+                    }
+                },
+            },
+        }
+    }
+}
+
+// # Other kinds
+// A kind is only a label, so another label changes nothing but itself.
+namespace Rules {
+    fn relabel<K, L>(rules: Rules(K), f: K → L) → Rules(L) { rules.map(λ (kind, texts) => (f(kind), texts)) }
+
+    theorem after_relabel<K, L>(rules: Rules(K), f: K → L, c: ℕ): rules.relabel(f).after(c) = rules.after(c).relabel(f) {
+        match rules {
+            [] => Refl(),
+            [rule, ..rest] with (ih) => {
+                have step: relabel([rule, ..rest], f).after(c) = if rule.texts.deriv_simp(c) = Regex::NoMatch { relabel(rest, f).after(c) } else { [(f(rule.kind), rule.texts.deriv_simp(c)), ..relabel(rest, f).after(c)] } := Refl();
+                rw(step, ih, after);
+                if _ { Refl() } else { Refl() }
+            },
+        }
+    }
+
+    theorem ends_relabel<K, L>(rules: Rules(K), f: K → L): rules.relabel(f).ends() = (rules.ends()).map(f) {
+        match rules {
+            [] => Refl(),
+            [rule, ..rest] with (ih) => {
+                have step: relabel([rule, ..rest], f).ends() = if rule.texts.nullable() { Some(f(rule.kind)) } else { relabel(rest, f).ends() } := Refl();
+                rw(step, ih, ends);
+                if _ { Refl() } else { Refl() }
+            },
+        }
+    }
+
+    theorem longest_relabel<K, L>(w: List<ℕ>, f: K → L): ∀ rules: Rules(K), longest(w)(rules.relabel(f)) = (longest(w)(rules)).map(λ (kind, n) => (f(kind), n)) {
+        match w {
+            [] => λ rules => {
+                have here: longest([])(rules) = (rules.ends()).map(λ k => (k, 0)) := Refl();
+                have there: longest([])(rules.relabel(f)) = (rules.relabel(f).ends()).map(λ k => (k, 0)) := Refl();
+                rw(there, here, ends_relabel(rules, f));
+                match rules.ends() {
+                    _ => Refl()
+                }
+            },
+            [c, ..rest] with (ih) => λ rules => match rules {
+                [] => Refl(),
+                [rule, ..more] => {
+                    have step: longest([c, ..rest])(relabel([rule, ..more], f)) = match longest(rest)(relabel([rule, ..more], f).after(c)) {
+                        Some((k, n)) => Some((k, Succ(n))),
+                        None => (relabel([rule, ..more], f).ends()).map(λ k => (k, 0)),
+                    } := Refl();
+                    have here: longest([c, ..rest])([rule, ..more]) = match longest(rest)(after([rule, ..more], c)) {
+                        Some((k, n)) => Some((k, Succ(n))),
+                        None => (ends([rule, ..more])).map(λ k => (k, 0)),
+                    } := Refl();
+                    rw(step, here, after_relabel([rule, ..more], f, c), ih, ends_relabel([rule, ..more], f));
+                    match longest(rest)(after([rule, ..more], c)) {
+                        Some(_) => Refl(),
+                        None => match ends([rule, ..more]) {
+                            _ => Refl()
+                        },
+                    }
+                },
+            },
+        }
+    }
+}
+
 theorem map_take<A, B>(xs: List<A>, f: A → B): ∀ n: ℕ, xs.take(n).map(f) = xs.map(f).take(n) {
     match xs {
         [] => λ n => match n {
