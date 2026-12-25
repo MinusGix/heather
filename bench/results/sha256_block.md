@@ -1,7 +1,7 @@
 # sha256_block: eight values that change places, rotations, and too few registers
 
-2026-12-25 02:33 UTC, commit ffca562f7  
-Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
+2026-12-25 07:20 UTC, commit fe564a19a  
+Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
 All words of a round are in registers, and the six that wait for the end are saved once before it. A rotation is one instruction, as with gcc. The round itself is one loop. The constants come from the caller, and could be a table now.
@@ -10,11 +10,11 @@ Cycles for one byte: the middle of four places for the code, and from the best t
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 256 | 13.29 (13.19–13.47) | 11.56 (11.38–11.79) | 11.83 (11.81–11.96) | 12.57 (12.43–12.71) |
-| 8,192 | 13.76 (13.67–13.92) | 12.00 (11.67–12.06) | 12.04 (11.95–12.09) | 13.03 (12.78–13.05) |
-| 262,144 | 14.20 (13.92–14.41) | 12.40 (12.10–12.52) | 12.29 (12.25–12.37) | 13.59 (13.25–13.74) |
-| instructions | 70.19 | 61.50 | 50.19 | 62.38 |
-| bytes of code | 1112 | 568 | 479 | 493 |
+| 256 | 13.32 (13.12–13.44) | 11.32 (11.13–11.76) | 11.83 (11.53–11.92) | 12.57 (12.21–12.71) |
+| 8,192 | 13.87 (13.69–14.00) | 11.84 (11.70–12.09) | 12.01 (11.72–12.15) | 13.07 (12.66–13.22) |
+| 262,144 | 13.92 (13.87–14.36) | 12.15 (11.86–12.21) | 12.18 (11.74–12.33) | 13.48 (13.18–13.71) |
+| instructions | 70.19 | 61.50 | 50.38 | 62.38 |
+| bytes of code | 1112 | 568 | 527 | 493 |
 
 ## Heather
 
@@ -37,31 +37,36 @@ fn small_0(x: u32) → u32 { x.rotr(7) ⊕ x.rotr(18) ⊕ (x >> 3) }
 
 fn small_1(x: u32) → u32 { x.rotr(17) ⊕ x.rotr(19) ⊕ (x >> 10) }
 
-fn schedule(words: List<u32>, room: 64 <= len(words)) → List<u32> {
-    let mut w = Buffer::mk(words, room);
+fn schedule(words: List<u32>, room: 64 <= words.len()) → List<u32> {
+    let mut w := Buffer::mk(words, room);
     for i in (48: u64) {
         w[i + 16] := small_1(w[i + 14]) + w[i + 9] + small_0(w[i + 1]) + w[i];
     }
     w.items
 }
 
-fn sha256_block(state, words, ks: List<u32>, p: 8 <= len(state), room: 64 <= len(words), q: 64 <= len(ks)) → List<u32> {
-    let mut w = Buffer::mk(words, room);
+fn sha256_block(
+    state, words, ks: List<u32>,
+    p: 8 <= state.len(),
+    room: 64 <= words.len(),
+    q: 64 <= ks.len(),
+) → List<u32> {
+    let mut w := Buffer::mk(words, room);
     for i in (48: u64) {
         w[i + 16] := small_1(w[i + 14]) + w[i + 9] + small_0(w[i + 1]) + w[i];
     }
-    let mut s = Buffer::mk(state, p);
-    let mut a = s[0];
-    let mut b = s[1];
-    let mut c = s[2];
-    let mut d = s[3];
-    let mut e = s[4];
-    let mut f = s[5];
-    let mut g = s[6];
-    let mut h = s[7];
+    let mut s := Buffer::mk(state, p);
+    let mut a := s[0];
+    let mut b := s[1];
+    let mut c := s[2];
+    let mut d := s[3];
+    let mut e := s[4];
+    let mut f := s[5];
+    let mut g := s[6];
+    let mut h := s[7];
     for i in (64: u64) {
-        let t = h + big_1(e) + choice(e, f, g) + ks[i] + w[i];
-        let u = big_0(a) + majority(a, b, c);
+        let t := h + big_1(e) + choice(e, f, g) + ks[i] + w[i];
+        let u := big_0(a) + majority(a, b, c);
         h := g;
         g := f;
         f := e;

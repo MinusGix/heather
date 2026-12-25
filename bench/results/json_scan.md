@@ -1,7 +1,7 @@
 # json_scan: branches that depend on each byte, with small loops behind them
 
-2026-12-25 02:33 UTC, commit ffca562f7  
-Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
+2026-12-25 07:20 UTC, commit fe564a19a  
+Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
 One comparison and then four, without a jump, for each byte of a number or word, to find where it ends. The compiler [asks the first one by itself](../../docs/native/compiler-design.md#one-word-against-many-numbers). Without it the program took 6.5 cycles. **This was written for older machine code, with 21.35 instructions.**
@@ -10,9 +10,9 @@ Cycles for one byte: the middle of four places for the code, and from the best t
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 16,384 | 4.70 (4.01–5.33) | 2.88 (2.43–3.48) | 2.78 (2.41–3.19) | 2.93 (2.53–3.65) |
-| 524,288 | 8.64 (8.60–9.03) | 7.64 (7.41–8.19) | 7.54 (7.25–7.90) | 8.19 (7.51–8.73) |
-| 16,777,216 | 8.99 (8.90–9.30) | 8.01 (7.76–8.61) | 7.90 (7.62–8.55) | 8.26 (7.84–8.58) |
+| 16,384 | 4.74 (4.24–5.25) | 2.85 (2.43–3.43) | 2.71 (2.10–3.34) | 3.04 (2.52–3.53) |
+| 524,288 | 8.66 (8.49–8.72) | 7.73 (7.32–8.11) | 7.32 (7.20–7.81) | 7.81 (6.63–8.25) |
+| 16,777,216 | 8.90 (8.49–9.17) | 8.06 (7.65–8.52) | 7.88 (7.51–8.53) | 8.10 (7.77–8.55) |
 | instructions | 20.46 | 12.17 | 12.17 | 11.71 |
 | bytes of code | 1150 | 398 | 391 | 355 |
 
@@ -28,8 +28,8 @@ fn is_space(b: u8) → Bool { b == 32 || b == 10 || b == 13 || b == 9 }
 fn is_end(b: u8) → Bool { is_space(b) || b == 44 || b == 58 || b == 93 || b == 125 }
 
 // The place of the quote that ends a string.
-fn string_end(xs: List<u8>, n, i: u64, fits: n.toNat() <= len(xs)) → u64 {
-    let mut i = i;
+fn string_end(xs: List<u8>, n, i: u64, fits: n.toNat() <= xs.len()) → u64 {
+    let mut i := i;
     while i < n && xs[i] != 34 {
         // After a backslash, the next byte doesn't end it.
         i := if xs[i] == 92 && i + 1 < n { i + 2 } else { i + 1 };
@@ -37,27 +37,27 @@ fn string_end(xs: List<u8>, n, i: u64, fits: n.toNat() <= len(xs)) → u64 {
     i
 }
 
-fn word_end(xs: List<u8>, n, i: u64, fits: n.toNat() <= len(xs)) → u64 {
-    let mut i = i;
+fn word_end(xs: List<u8>, n, i: u64, fits: n.toNat() <= xs.len()) → u64 {
+    let mut i := i;
     while i < n && ! is_end(xs[i]) {
         i := i + 1;
     }
     i
 }
 
-fn json_scan(xs: List<u8>, n: u64, fits: n.toNat() <= len(xs)) → Option<u64> {
-    let mut i: u64 = 0;
-    let mut values: u64 = 0;
+fn json_scan(xs: List<u8>, n: u64, fits: n.toNat() <= xs.len()) → Option<u64> {
+    let mut i: u64 := 0;
+    let mut values: u64 := 0;
     // A bit for each open bracket, 1 for `{`, the last one lowest.
-    let mut open: u64 = 0;
-    let mut depth: u64 = 0;
-    let mut good = true;
+    let mut open: u64 := 0;
+    let mut depth: u64 := 0;
+    let mut good := true;
     while i < n {
-        let b = xs[i];
+        let b := xs[i];
         if is_space(b) || b == 44 || b == 58 {
             i := i + 1;
         } else if b == 34 {
-            let end = string_end(xs, n, i + 1, fits);
+            let end := string_end(xs, n, i + 1, fits);
             if i < end && end < n {
                 values := values + 1;
                 i := end + 1;
@@ -75,7 +75,7 @@ fn json_scan(xs: List<u8>, n: u64, fits: n.toNat() <= len(xs)) → Option<u64> {
             depth := depth - 1;
             i := i + 1;
         } else {
-            let end = word_end(xs, n, i, fits);
+            let end := word_end(xs, n, i, fits);
             if i < end {
                 values := values + 1;
                 i := end;
