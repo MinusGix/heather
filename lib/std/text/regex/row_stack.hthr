@@ -1,0 +1,147 @@
+// A stack in a buffer of bytes, and what a byte says about a part of a pattern.
+//
+// The walks of `row_words` keep their stack in a buffer. `Stacked` says that the bytes below `top` are a list, and
+// `Stacked::popped` and `Stacked::pushed` that `pop_byte` and `push_byte` take from it and add to it.
+import std::word;
+import std::tactic::bv_decide;
+import std::data::list::buffer;
+import std::data::list::written;
+import self::row;
+import self::row_words;
+
+// The first `top` bytes, with the last one on top, are a stack of `xs`. `Is` says which byte is which item.
+fn Stacked<A>(Is: u8 → A → Sort, bytes: List<u8>, xs: List<A>) → ℕ → Sort {
+    match xs {
+        [] => λ top => top = 0,
+        [x, .._] with (under) => λ top => ∃ k: ℕ, top = k + 1 ∧ (∃ b: u8, bytes.get(k) = Some(b) ∧ Is(b, x)) ∧ under(k),
+    }
+}
+
+namespace Stacked {
+    theorem height<A>(
+        { Is: u8 → A → Sort }, { bytes: List<u8> }, xs: List<A>,
+    ): ∀ top: ℕ, Stacked(Is, bytes, xs)(top) → top = xs.len() {
+        match xs {
+            [] => λ _ h => h,
+            [_, .._] with (ih) => λ top ⟨k, more, _, under⟩ => {
+                have k := ih(k, under);
+                by omega
+            },
+        }
+    }
+
+    // What stands further up in the buffer doesn't matter.
+    theorem same<A>({ Is: u8 → A → Sort }, { bytes, now: List<u8> }, xs: List<A>):
+        ∀ top: ℕ, (∀ k: ℕ, k < top → now.get(k) = bytes.get(k)) → Stacked(Is, bytes, xs)(top) → Stacked(Is, now, xs)(top)
+    {
+        match xs {
+            [] => λ _ _ h => h,
+            [_, .._] with (ih) => λ top same ⟨k, more, ⟨b, here, is⟩, under⟩ =>
+                ⟨k, more, ⟨b, same(k, by omega).trans(here), is⟩, ih(k, λ j low => same(j, by omega), under)⟩,
+        }
+    }
+
+    theorem popped<A>(
+        { Is: u8 → A → Sort }, { m: ℕ }, { stack: Buffer(u8, m) }, { n, top: u64 }, room: n.toNat() < m,
+        { xs: List<A> }, none: A,
+        zero: Is(0, none),
+        short: n.toNat() + 1 < 2 ^ 64,
+        few: xs.len() <= n.toNat() + 1,
+        h: Stacked(Is, stack.items, xs)(top.toNat()),
+    ):
+        Is(pop_byte(m, stack, n, top, room).x, pop(none, xs).top)
+            ∧ Stacked(Is, stack.items, pop(none, xs).under)(pop_byte(m, stack, n, top, room).under.toNat())
+    {
+        rw(pop_byte);
+        match xs {
+            [] => {
+                have empty: top.toNat() = 0 := h;
+                if there: top - 1 <= n { false_elim(by omega) } else { ⟨zero, Refl()⟩ }
+            },
+            [x, ..rest] => {
+                let ⟨k, more, ⟨b, here, is⟩, under⟩ := h;
+                have tall := height(rest, k, under);
+                have few: Succ(rest.len()) <= n.toNat() + 1 := few;
+                have place: (top - 1).toNat() = k := by omega;
+                if there: top - 1 <= n {
+                    have found :=
+                        at_nth(stack.items, (top - 1).toNat(), Buffer::within(m, stack, (top - 1).toNat(), by omega));
+                    have same: stack[top - 1] = b :=
+                        Option::some_inj(_, _, found.symm.trans(cong_fn(stack.items.get(), place).trans(here)));
+                    ⟨
+                        {
+                            rw(same);
+                            is
+                        },
+                        {
+                            rw(place);
+                            under
+                        },
+                    ⟩
+                } else {
+                    false_elim(by omega)
+                }
+            },
+        }
+    }
+
+    theorem pushed<A>(
+        { Is: u8 → A → Sort }, { m: ℕ }, { stack: Buffer(u8, m) }, { n, top: u64 }, room: n.toNat() < m,
+        { xs: List<A> }, { b: u8 }, { x: A },
+        short: n.toNat() + 1 < 2 ^ 64,
+        few: xs.len() <= n.toNat(),
+        h: Stacked(Is, stack.items, xs)(top.toNat()),
+        is: Is(b, x),
+    ): {
+        let (up, stack) := push_byte(m, stack, n, top, b, room);
+        Stacked(Is, stack.items, [x, ..xs])(up.toNat())
+    } {
+        have tall := height(xs, top.toNat(), h);
+        rw(push_byte);
+        if there: top <= n {
+            have low: top.toNat() < m := by omega;
+            have here := Buffer::set_here(stack, top.toNat(), b, low);
+            have rest :=
+                same(xs, top.toNat(), λ k less => Buffer::set_there(stack, top.toNat(), b, low, k, by omega), h);
+            ⟨top.toNat(), by omega, ⟨b, here, is⟩, rest⟩
+        } else {
+            false_elim(by omega)
+        }
+    }
+}
+
+theorem here_same({ a, b: Here }, s: a.stays = b.stays, e: a.ends = b.ends): a = b {
+    match a {
+        Here { stays, ends } => match b {
+            Here { stays, ends } => cong_args(λ(x, y: Bool) => Here { stays: x, ends: y }, s, e),
+        },
+    }
+}
+
+theorem seq_bits(p, q: u8): Here::of_byte(seq_says(p, q)) = Here::of_byte(p).seq(Here::of_byte(q)) {
+    here_same((by bv_decide: has_bit(seq_says(p, q), 1) = (has_bit(p, 1) && has_bit(q, 1))), (by bv_decide: has_bit(seq_says(p, q), 2) = (has_bit(q, 2) || has_bit(p, 2) && has_bit(q, 1))))
+}
+
+theorem alt_bits(p, q: u8): Here::of_byte(p | q) = Here::of_byte(p).alt(Here::of_byte(q)) {
+    here_same((by bv_decide: has_bit(p | q, 1) = (has_bit(p, 1) || has_bit(q, 1))), (by bv_decide: has_bit(p | q, 2) = (has_bit(p, 2) || has_bit(q, 2))))
+}
+
+theorem star_bits(p: u8): Here::of_byte(p | 1) = Here::of_byte(p).star() {
+    here_same((by bv_decide: has_bit(p | 1, 1) = true), (by bv_decide: has_bit(p | 1, 2) = has_bit(p, 2)))
+}
+
+theorem zero_says: Here::of_byte(0) = Here::none {
+    here_same((by bv_decide: has_bit(0, 1) = false), (by bv_decide: has_bit(0, 2) = false))
+}
+
+theorem under_less<A>(none: A, xs: List<A>):
+    pop(none, xs).under.len() <= xs.len() ∧ (0 < xs.len() → Succ(pop(none, xs).under.len()) <= xs.len())
+{
+    match xs {
+        [] => ⟨by omega, λ h => by omega⟩,
+        [_, ..rest] => {
+            have all: pop(none, xs).under.len() = rest.len() := Refl();
+            ⟨by omega, λ _ => by omega⟩
+        },
+    }
+}
