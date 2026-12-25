@@ -1,6 +1,6 @@
-// **The code of `RoomVec` that a program calls.** `push` is read where it stands: a test, and a write. Only when there is no room
-// left, it calls the routine here, which takes a larger block and moves the items. So `push` stays quick, and a function with
-// many of them stays small. `heather build` imports this by itself for a program with a vector.
+// **`push` of a `RoomVec`, as a routine.** Without this it is written out where it stands: a test, a write, and the larger block
+// with its loop. Three of them in a row were too much for the reader then. The call takes no time that one can measure.
+// `heather build` imports this by itself for a program with a vector.
 import std::word;
 import std::memory::vec::room;
 import self::native::{ Native };
@@ -8,18 +8,18 @@ import self::native;
 import self::forms;
 import self::slots;
 
-fn room_vec_push_full_8::native → Native(RoomVec::push_full<u8>) { by read }
+fn room_vec_push_8::native → Native(RoomVec::pushed<u8>) { by read }
 
-register native room_vec_push_full_8::native;
+register native room_vec_push_8::native;
 
-fn room_vec_push_full_16::native → Native(RoomVec::push_full<u16>) { by read }
+fn room_vec_push_16::native → Native(RoomVec::pushed<u16>) { by read }
 
-register native room_vec_push_full_16::native;
+register native room_vec_push_16::native;
 
-fn room_vec_push_full_32::native → Native(RoomVec::push_full<u32>) { by read }
+fn room_vec_push_32::native → Native(RoomVec::pushed<u32>) { by read }
 
-register native room_vec_push_full_32::native;
+register native room_vec_push_32::native;
 
-fn room_vec_push_full_64::native → Native(RoomVec::push_full<u64>) { by read }
+fn room_vec_push_64::native → Native(RoomVec::pushed<u64>) { by read }
 
-register native room_vec_push_full_64::native;
+register native room_vec_push_64::native;

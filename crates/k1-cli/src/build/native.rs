@@ -678,7 +678,11 @@ impl Code {
 }
 
 /// The name without its namespaces.
-pub(super) fn short(name: &str) -> &str { name.rsplit("::").next().unwrap() }
+pub(super) fn short(name: &str) -> &str {
+    // The types that a function is for have paths of their own, as in `RoomVec::pushed<std::core::u8>`.
+    let at = name.split('<').next().unwrap().rfind("::").map_or(0, |i| i + 2);
+    &name[at..]
+}
 
 /// Let the kernel check some declarations with the compiler at hand. `--timings` shows each question.
 fn ask<'c>(client: &'c Client<'_>, about: &str, source: &str) -> io::Result<Elaborated<'c>> {

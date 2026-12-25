@@ -112,9 +112,9 @@ fn steps(questions: &Questions, client: &Client<'_>, main: &Export<'_>, function
     let (states, places) = answer.split_at_checked(olds.len()).ok_or_else(|| refuse("the compiler gave no answer about its memory"))?;
     if let Some(k) = states.iter().position(|&state| state > 1) {
         // The last one is `main`, which has a name of its own here.
-        let name = if k + 1 == olds.len() { main.name } else { short(&code.called[olds[k]].of) };
+        let name = if k + 1 == olds.len() { main.name } else { short(&code.called[olds[k]].of).split('<').next().unwrap() };
         // The reader follows each block, so the second one is a mistake of ours.
-        return Err(refuse(&if states[k] == 3 { format!("`{name}` has a vector of small items. So far a program gets memory for vectors of `u64` only") } else { format!("`{name}` does something with a vector that the step for the memory doesn't take. That is a gap in Heather, and worth an issue") }))
+        return Err(refuse(&if states[k] == 3 { format!("it has a vector with items that are smaller than a `u64` (in `{name}`). So far a program gets memory for vectors of `u64` only") } else { format!("`{name}` does something with a vector that the step for the memory doesn't take. That is a gap in Heather, and worth an issue") }))
     }
     // It imports vectors and has none. Then it is built like any other, without what was asked for here.
     if states.iter().all(|&state| state == 0) { code.called.truncate(before); return Ok(None) }

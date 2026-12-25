@@ -1508,24 +1508,37 @@ fn main(args: List<List<u8>>, out: &mut Output) → Result<Unit, Error> {
     assert_eq!((out.status.code(), &*out.stdout, &*out.stderr), (Some(0), &b"97 98 99 "[..], &b""[..]));
 }
 
-/// A vector has one owner.
+/// A place in memory has one owner. Who changes a vector and the one from before gets two, each with its own items.
 #[test]
-fn a_vector_without_one_owner_is_refused_with_the_reason() {
+fn a_vector_that_is_changed_twice_becomes_two() {
     let at = Place::new("owners");
-    at.write("again.hthr", &format!("{WITH_VECTOR}{}", r#"fn keep(all: &mut RoomVec<u64>, piece: List<u8>) {
-    for b in piece { all.push(BitVec::resize(b, 64)); }
+    at.write("again.hthr", &format!("{WITH_VECTOR}{}", r#"fn last(v: RoomVec<u64>) → u64 { if some: 0 < v.len { v[v.len - 1] } else { 0 } }
+
+fn main(args: List<List<u8>>, out: &mut Output) → Result<Unit, Error> {
+    let mut all := RoomVec::new<u64>();
+    for a in args { all.push(1); }
+    let mut old := all;
+    all.push(5);
+    old.push(6);
+    write_number(&mut out, last(all) * 10 + last(old))
+}
+"#));
+    at.beside(&["build", "again.hthr"]);
+    let out = Command::new(at.0.join("again")).args(["a", "b"]).output().unwrap();
+    assert_eq!((out.status.code(), &*out.stdout, &*out.stderr), (Some(0), &b"56"[..], &b""[..]));
 }
 
-fn main(input: &mut Input<File<StandardInput>>, out: &mut Output) → Result<Unit, Error> {
-    let mut all := RoomVec::new<u64>();
-    let old := all;
-    for piece in &mut input { keep(&mut all, piece?); }
-    if some: 0 < old.len { write_number(&mut out, old[0])?; }
+#[test]
+fn a_vector_of_bytes_is_refused_with_the_reason() {
+    let at = Place::new("byte-vector");
+    at.write("bytes.hthr", &format!("{WITH_VECTOR}{}", r#"fn main(args: List<List<u8>>, out: &mut Output) → Result<Unit, Error> {
+    let mut all := RoomVec::new<u8>();
+    for a in args { all.push(1); }
     write_number(&mut out, all.len)
 }
 "#));
-    let (good, said) = at.heather(&["build", "again.hthr"]);
-    assert!(!good && said.contains("`main` uses a vector again after it was changed, or handed on"), "{said}");
+    let (good, said) = at.heather(&["build", "bytes.hthr"]);
+    assert!(!good && said.contains("it has a vector with items that are smaller than a `u64` (in `pushed`). So far a program gets memory for vectors of `u64` only"), "{said}");
 }
 
 /// Importing vectors asks for nothing.
