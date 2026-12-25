@@ -138,7 +138,7 @@ def main():
 
     def same(x, y):
         if isinstance(x, Node) and isinstance(y, Node):
-            return terms.reduce(x) is terms.reduce(y)
+            return x is y or terms.reduce(x) is terms.reduce(y)
         if isinstance(x, tuple) and isinstance(y, tuple):
             return len(x) == len(y) and all(map(same, x, y))
         return x == y

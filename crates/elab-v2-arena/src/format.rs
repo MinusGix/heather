@@ -13,7 +13,10 @@ const LIST: &str = "std::data::list::list";
 
 impl Module {
     /// The library names that `f"…"` uses.
-    pub fn format_names() -> impl Iterator<Item = &'static str> { ["Show", "Text", "append"].into_iter() }
+    pub fn format_names() -> impl Iterator<Item = &'static str> { ["Show", "Text", "append", "List::append"].into_iter() }
+
+    /// `List::append`, which was `append`.
+    fn joins_lists(&self) -> Option<u32> { self.library(LIST, "List::append").or_else(|| self.library(LIST, "append")) }
 
     pub(super) fn show_class(&self) -> Option<u32> { self.library(HOME, "Show") }
 
@@ -21,7 +24,7 @@ impl Module {
     /// `Error::text(why)`. Another one has the text itself in it, or a `match`. A
     /// goal would be hard to read with that in the place of the value.
     pub(super) fn names_a_text(&self, id: u32) -> bool {
-        self.library(LIST, "append") != Some(id) && self.built_by(id).is_none()
+        self.joins_lists() != Some(id) && self.built_by(id).is_none()
     }
 }
 
@@ -41,7 +44,7 @@ impl Elab<'_, '_> {
         pieces.extend(self.words(end, text, d)?);
         let Some(mut all) = pieces.pop() else { return Ok((self.bytes_of("b\"\"", text, d)?.ok_or("Text")?, text)) };
         if pieces.is_empty() { return Ok((all, text)) }
-        let join = self.needed(LIST, "append")?;
+        let join = match self.module.joins_lists() { Some(id) => id, None => self.needed(LIST, "List::append")? };
         let list = self.a.whnf(self.module, text, d)?;
         let item = *self.a.head_args(list).1.first().ok_or("Text")?;
         let level = self.carrier_level(item, d)?;

@@ -10,7 +10,7 @@ A rule is `old=Type::new` or `old==Type::new`, as for `rename`. The first argume
 becomes `a ++ b`. In comments, where `rename` changes nothing, the old names are looked for.
 
 It reads text and knows no types. What it leaves as it is: a name that isn't called, `@Type::f(…)`,
-a first argument that says nothing about its type, such as `[]`, `Nil` or `_`, and a call with one
+a first argument that says nothing about its type, such as `[]`, `[1, -2]`, `Nil` or `_`, and a call with one
 argument of a function that takes more, since `xs.drop()` looks like the whole call. The declarations
 are looked for in `lib`. Afterwards run
 `heather fmt --write` and `heather check`, and compare with `scripts/same-terms`: the terms don't change.
@@ -20,7 +20,7 @@ import os, re, sys
 OPEN, CLOSE = "([{⟨", ")]}⟩"
 STRING = re.compile(r"""b?"(?:[^"\\]|\\.)*"|(?<![\w'])b?'(?:[^'\\]|\\.[^']*)'""")
 # What may stand before and after `a ++ b` without parentheses: everything that binds less.
-BEFORE = re.compile(r"(?:^|[(\[{,;⟨→≈∧∨↔]|=>|:=|(?<![<>!])=|(?<!:):)\s*$")
+BEFORE = re.compile(r"(?:^|[(\[{,;⟨→≈∧∨↔]|=>|:=|(?<![<>!])=|(?<!:):|\|[^|\n]*[^|\s]\|)\s*$")
 AFTER = re.compile(r"\s*(?:$|[)\]},;⟩→≈∧∨↔{]|:=|=)")
 
 
@@ -71,6 +71,13 @@ def blanked(text):
     return "".join(out), comments
 
 
+OTHER = re.compile(r"(?m)^import x86::[\w:]+::\{[^}]*\bList::")
+
+
+# The files of lib/x86.
+FOREIGN = set()
+
+
 def closing(code, i):
     """Where the bracket at `i` ends. `<` counts if it directly follows a name."""
     depth = 0
@@ -96,8 +103,16 @@ def arguments(code, i):
     return first, end
 
 
-def places(text, code, comments, rules):
-    """Each call of a function in the rules: where it starts, its bracket and the new name."""
+def places(text, code, comments, rules, homes={}):
+    """Each call of a function in the rules: where it starts, its bracket and the new name.
+
+    lib/x86 has a `List::map(f, xs)` of its own. Where that one is seen too, only the functions
+    that the file chose from the library are meant, and `append`."""
+    if text in FOREIGN or OTHER.search(code):
+        chosen = {name.strip() for old in rules if old in homes
+                  for m in re.finditer(r"(?m)^import %s::\{([^}]*)\};" % re.escape(homes[old]), code) for name in m[1].split(",")}
+        return sorted({(m.start(), m.end() - 1, new) for new in rules.values() if new in chosen or new.endswith("::append")
+            for m in re.finditer(r"(?<![\w':@])%s\(" % re.escape(new), code)}, reverse=True)
     out, owners = [], {new.rsplit("::", 1)[0] for new in rules.values()}
     regions = [(m.start(), closing(code, m.end() - 1) or len(code), m[1])
                for m in re.finditer(r"(?m)^namespace ([\w:]+)[^\n{]*\{", code) if m[1] in owners]
@@ -143,12 +158,12 @@ def is_chain(x):
     return i == len(x)
 
 
-def rewritten(text, rules, more):
+def rewritten(text, rules, more, homes={}):
     """The text with each call changed, how many there were, and those that stay."""
     changed, left = 0, []
     code, comments = blanked(text)
     # From right to left, so that what is inside of a call has changed before the call.
-    for start, bracket, new in places(text, code, comments, rules):
+    for start, bracket, new in places(text, code, comments, rules, homes):
         in_comment = next((c for c in comments if c[0] <= start < c[1]), None)
         view = text[:in_comment[1]] if in_comment else code
         if re.search(r"\b(?:fn|theorem|def)\s+$", view[max(0, start - 12):start]): continue
@@ -157,7 +172,7 @@ def rewritten(text, rules, more):
         x, seen = text[bracket + 1:first].strip(), view[bracket + 1:first].strip()
         rest = text[first + 1:end].strip().rstrip(",") if first < end else ""
         name = new.rsplit("::", 1)[1]
-        if not x or re.fullmatch(r"_|\[\s*\]|(?:Nil|None)(?:<.*>)?|\?\w*", seen) or re.match(r"\w+\s*:=|by\b|λ|\|", seen) or not rest and new in more:
+        if not x or re.fullmatch(r"_|\[[-\d,\s]*\]|(?:Nil|None)(?:<.*>)?|\?\w*", seen) or re.match(r"\w+\s*:=|by\b|λ|\|", seen) or not rest and (new in more or name == "append"):
             left.append((text.count("\n", 0, start) + 1, text[start:end + 1]))
             continue
         if name == "append":
@@ -198,14 +213,21 @@ def main():
     check = "--check" in args
     if "--" not in args: sys.exit(__doc__)
     at = args.index("--")
-    rules = dict(re.split("==?", r) for r in args[:at] if re.fullmatch(r"\w+==?\w+(::\w+)+", r))
+    given = [re.fullmatch(r"(\w+)==?(\w+(?:::\w+)+)(?:@([\w:]+))?", r) for r in args[:at] if r != "--check"]
+    rules = {m[1]: m[2] for m in given if m}
     if len(rules) != at - check: sys.exit("a rule is `old=Type::new`, each an argument of its own")
     files = [os.path.join(d, f) for p in args[at + 1:] for d, _, fs in (os.walk(p) if os.path.isdir(p) else [("", 0, [p])]) for f in fs]
     texts, total = {f: open(f, encoding="utf-8").read() for f in sorted(files) if f.endswith(".hthr")}, 0
     library = [os.path.join(d, f) for d, _, fs in os.walk(os.path.join(os.path.dirname(__file__), "../lib")) for f in fs if f.endswith(".hthr")]
-    more = takes_more([*texts.values(), *(open(f, encoding="utf-8").read() for f in library)], rules)
+    own = {f: open(f, encoding="utf-8").read() for f in library if "lib/x86/" not in f}
+    FOREIGN.update(text for f, text in texts.items() if "lib/x86/" in f"/{f}")
+    more = takes_more([*texts.values(), *own.values()], rules)
+    homes = {}
+    for f, text in own.items():
+        module = os.path.relpath(f, os.path.join(os.path.dirname(__file__), "../lib"))[:-5].replace("/", "::")
+        if module.startswith("std::"): homes |= {old: module for old, new in rules.items() if re.search(rf"(?m)^fn {re.escape(new)}\b", text)}
     for path, old in texts.items():
-        new, changed, left = rewritten(old, rules, more)
+        new, changed, left = rewritten(old, rules, more, homes)
         for line, call in left: print(f"{path}:{line}: stays {' '.join(call.split())[:100]}")
         if not changed: continue
         total += changed
