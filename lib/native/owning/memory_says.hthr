@@ -22,6 +22,7 @@ import self::things;
 import self::op;
 import self::outline;
 import self::memory;
+import self::packed;
 
 namespace Native {
     namespace Owning {
@@ -68,16 +69,6 @@ namespace Native {
             struct Wanted {
                 w: Width,
                 count: Nat
-            }
-
-            // How many words of the memory they take, if as many as fit lie in each.
-            fn words_for(n: Wanted) → Nat {
-                match n.w {
-                    w64 => n.count,
-                    w32 => (n.count + 1) / 2,
-                    w16 => (n.count + 3) / 4,
-                    w8 => (n.count + 7) / 8
-                }
             }
 
             // More than a word can count. No machine has so many.
@@ -167,14 +158,6 @@ namespace Native {
             struct Items {
                 w: Width,
                 xs: List<BitVec(bits(w))>
-            }
-
-            // `ws` in the memory are the items `xs`. (Only for whole words so far.)
-            fn Packed(w: Width) → List<u64> → List<BitVec(bits(w))> → Sort {
-                match w {
-                    w64 => |ws, xs| ws == xs,
-                    _ => |_, _| Empty
-                }
             }
 
             // What the block at each place holds, or `None` where no block begins.
