@@ -648,6 +648,8 @@ std::memory::vec::examples::places_are
 std::memory::vec::examples::six::loop_eq
 std::memory::vec::examples::six_are
 std::memory::vec::examples::three_pages
+std::memory::vec::raw::RawVec::view_pop
+std::memory::vec::raw::RawVec::view_reserve
 std::memory::vec::right::Lies::new
 std::memory::vec::right::Lies::see
 std::memory::vec::right::VecAt::moved_new
