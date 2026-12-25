@@ -20,7 +20,28 @@ updated: 2026-12-25
 
 [own_vector.hthr](../lib/native/examples/own_vector.hthr) is a vector that is read as a whole, with `push` and a larger block. It differs in two things: its `room` is a `u64`, and `push` asks for a proof that the room is less than a million.
 
-## Three things are missing
+## Since then: `Block<A>` does it from the library's side
+
+`claude/memory-model` (83c5f6d35, 98b4488e0) has a `RoomVec` on `Block<A>`. Its room is a word, the size of the block, and it doubles until a word can't count it any more. **All three things below are gone with that,** and no `Native(f)` needs a new clause. That is the better way, so this one stopped. What is worth keeping from here is how the reader follows a block.
+
+### For whoever joins the two
+
+Read from the code of both, not tried together:
+
+1. **The rule for the order must be switched on.** `Reader::new` sets `self.blocks` if `native::slots::Native::Form::new_block` is there. A program with only `native::blocks` compiles without the rule then: nothing is read earlier, no refusal says where in the source it is, and only the step finds "used by two owners" when the program is built. So ask for either name there and in `no_block`. The best is one module with the forms for both.
+2. **`Ty::Block(w)` is the same in both,** and so are the two changes in `choice.rs`. In `machine` and `terms.rs`, and in `type_named` in `forms.rs`, one of the two versions is enough.
+3. **`path` and `without_names` aren't needed.** They unfold the types in every key. Here a value is found by its term without the types (`Terms::bare`), so a field of a `Block<u64>` and one of a `Block<BitVec(64)>` are the same already, and so are `Slots<u64, 8>` and `Slots<u64, m>`.
+4. **An operation uses up its blocks if it gives one** (`gives.is_block()` in `forms.rs`). So `put`, `get` and `count` in `blocks.hthr` work as they are: `write_block` gives a block, `read_block` and `size_of_block` don't. A new operation that uses a block up and gives none has to be told there.
+5. **`place_get` and `place_put` exist only for the rules.** The forms in [slots.hthr](../lib/native/slots.hthr) match `Option::get(xs.slot(i), h)` and `put_at(xs, i, Some(x), h)`, which `Slots` is written with. If `Block` is too, then three rules are left: `take` with a sum, `count` and `length`.
+6. **`has_blocks` in `with_memory.rs` looks for the file `std::memory::block`.** A program with `Slots` isn't found by that. `takes_blocks` in `build/native.rs` looks at the code itself.
+7. **"Isn't used by one owner after the other" is then a mistake of the reader,** and no longer of the source. The reader refuses with a place, or it takes a second block. A program that changes two versions of one block gets two, and one that only reads the old version needs none ([own_blocks.hthr](../lib/native/examples/own_blocks.hthr), `before` and `versions`).
+8. **[placed_in_memory.hthr](../lib/native/owning/placed_in_memory.hthr) isn't needed** if `program_on_linux` stays. Nothing uses it, so delete it.
+
+Good tests for the join: all of `own_blocks.hthr` and [own_vector.hthr](../lib/native/examples/own_vector.hthr), and `square_in_room` with its reads after a `push`: `let was := v[0]; v.push(x); was + v[0]`.
+
+**Still refused:** a place of the old block that is read after a change, with a proof that only one arm of an `if` has.
+
+## What was missing on 2026-12-25
 
 1. **A result with a `ℕ` that a block has already.** `room` is the number of places of `places`, and `Slots` has the proof of that. So whoever has the block has the room, and the theorem about the result says all of it. The reader should see that a field `n: ℕ` is the size in the type of a later field.
 2. **`v.room` as a word.** It is `len(v.places.slots)`, by the same proof, and that is the operation `size_of_block`. Then `v.len < v.room` is a comparison of two words.
