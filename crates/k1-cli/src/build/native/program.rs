@@ -204,7 +204,7 @@ pub(crate) fn make(workspace: &Workspace, roots: &files::Roots, main: &Export<'_
             _ => return Err(refuse("the compiler gave no answer")),
         };
         let proof = proof(&questions.head, &definitions, function, &shape, &code, &file);
-        questions.prove(workspace, exports, &code, &proof)?;
+        questions.prove(workspace, client, exports, &code, &proof)?;
         Ok(Program { file, proof: questions.alone(proof) })
     }))
 }

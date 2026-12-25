@@ -37,6 +37,7 @@ struct Steps {
 pub(super) fn make(workspace: &Workspace, questions: &Questions, client: &Client<'_>, main: &Export<'_>, function: &mut Compiled<'_>, shape: &Shape, code: &mut Code) -> io::Result<Option<Program>> {
     let refuse = |why: &str| refusal(main, why);
     let Some(steps) = steps(questions, client, main, function, code)? else { return Ok(None) };
+    questions.has_memory.set(true);
     if shape.lent.contains(&Lent::Memory) { return Err(refuse("it has a vector, which gets its memory from Linux by itself, and it takes `memory: &mut Growing` too. A program has one of these")) }
     let mut start = 9000;
     while code.called.iter().any(|c| c.number == Some(start)) { start += 1 }
@@ -62,9 +63,13 @@ pub(super) fn make(workspace: &Workspace, questions: &Questions, client: &Client
     let exports = std::slice::from_ref(main);
     let functions = std::slice::from_ref(&*function);
     questions.front(client, functions, code, &mut all)?;
-    let (callers, others) = all.into_iter().partition(|r| r.front || !r.calls.is_empty());
-    questions.compile(client, exports, functions, code, others)?;
-    for r in callers { questions.compile(client, exports, functions, code, vec![r])? }
+    // What stays as it is comes first. Then it's in the same place in each try, and the compiler says the same about it.
+    let (own, theirs): (Vec<_>, Vec<_>) = all.into_iter().partition(|r| r.part == "start_part" || r.part.starts_with("new_"));
+    for some in [theirs, own] {
+        let (callers, others) = some.into_iter().partition(|r| r.front || !r.calls.is_empty());
+        questions.compile(client, exports, functions, code, others)?;
+        for r in callers { questions.compile(client, exports, functions, code, vec![r])? }
+    }
 
     let whole = format!("{rules}\n{}    // The program: all its routines, and what Linux lends it.
     fn whole → Native::Standalone {{ there.program(Native::routines(all), all.compiled) }}\n\n", routines(functions, code), rules = questions.rules);
@@ -77,7 +82,7 @@ pub(super) fn make(workspace: &Workspace, questions: &Questions, client: &Client
         _ => return Err(refuse("the compiler gave no answer")),
     };
     let proof = proof(&questions.head, &whole, function, shape, code, &steps, &file);
-    questions.prove(workspace, exports, code, &proof)?;
+    questions.prove(workspace, client, exports, code, &proof)?;
     Ok(Some(Program { file, proof: questions.alone(proof) }))
 }
 

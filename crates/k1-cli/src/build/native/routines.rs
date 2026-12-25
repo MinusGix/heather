@@ -95,13 +95,22 @@ pub(super) fn choosing<T>(memory: &Path, questions: impl Fn(&Choice) -> Result<Q
     if !choice.chosen.is_empty() { q = questions(&choice)? }
     q.choice.settled = choice.settled;
     let mut last: Option<(String, Stuck)> = None;
+    let answers = Rc::new(RefCell::new(Answers::read(memory.file.with_extension("answers"))));
     // An attempt that ends early doesn't find out all types.
     let mut given = BTreeSet::new();
     loop {
+        answers.borrow_mut().again();
+        q.answers = Rc::clone(&answers);
         let why = match attempt(&q) {
             Ok(made) => {
+                answers.borrow().write();
                 if last.is_some() { memory.write(&choice) }
                 return Ok(made)
+            }
+            // The compiler says something else than the last time. It isn't asked for the reason, but asked again.
+            Err(_) if answers.borrow_mut().wrong() => {
+                q = questions(&choice)?;
+                continue
             }
             Err(why) => why,
         };
@@ -146,9 +155,10 @@ impl Questions {
         }
     }
 
-    /// Whether another choice could be better, now that the kernel has compiled this one.
+    /// Whether another choice could be better, now that the kernel has compiled this one. With a memory a try takes
+    /// much longer than what a smaller proof could save.
     pub fn better(&self, path: &str, steps: u64) -> Option<Stuck> {
-        if self.choice.settled || steps <= MUCH { return None }
+        if self.choice.settled || steps <= MUCH || self.has_memory.get() { return None }
         let much = Stuck::Much(path.to_owned(), steps);
         Functions::of(self).next(&much, &self.choice).is_some().then_some(much)
     }
@@ -183,9 +193,14 @@ impl Memory {
     /// Failing to write it is no reason to fail a build.
     fn write(&self, choice: &Choice) {
         let text: String = std::iter::once(self.key.clone()).chain(choice.chosen.iter().map(|c| format!("{}\t{}", c.path, c.why))).map(|line| line + "\n").collect();
-        let new = self.file.with_extension(std::process::id().to_string());
-        let _ = fs::create_dir_all(self.file.parent().unwrap()).and_then(|()| fs::write(&new, text)).and_then(|()| fs::rename(&new, &self.file));
+        let _ = write_whole(&self.file, &text);
     }
+}
+
+/// Nobody finds half of the file.
+pub(super) fn write_whole(file: &Path, text: &str) -> io::Result<()> {
+    let new = file.with_extension(std::process::id().to_string());
+    fs::create_dir_all(file.parent().unwrap()).and_then(|()| fs::write(&new, text)).and_then(|()| fs::rename(&new, file))
 }
 
 /// A function of the program, with its source but for comments and spaces, the size of that, and whether it has a loop.
