@@ -77,6 +77,8 @@ fn an_order_has_to_go_down() {
             "`n + m`, `(n, m)` and `(m, n)`. If another number does, write it after the type, as in `decreases n + m`\n"),
         ("fn Nat::ack(m, n: ℕ) → ℕ { match m { Zero => n + 1, Succ(k) => match n { Zero => k.ack(1), Succ(j) => k.ack(m.ack(j)) } } }",
             "A pair gets smaller at each call, compared from left to right. Write it after the type: `decreases (m, n)`\n"),
+        // The recursion ends here, and something else is wrong.
+        ("theorem t(n: ℕ): n = n { if n < 10 { Refl() } else { have before := t(n / 10); by omega(before) } }", "omega takes no arguments\n"),
     ]);
     // Without the library's order there is only `<`.
     wrong_refusals("descent-not-there", "", &[

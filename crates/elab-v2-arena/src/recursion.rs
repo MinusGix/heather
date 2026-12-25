@@ -120,7 +120,9 @@ impl Module {
         })();
         self.dry = false;
         let written = match found {
-            Err(Ok(result)) if original.is_none() || result.is_ok() => return result,
+            // The number does get smaller where the function is called, so what is wrong
+            // now is something else, unless its name stands alone.
+            Err(Ok(result)) if original.is_none() || !matches!(&result, Err(e) if e.message.ends_with("must be directly called")) => return result,
             Err(Err(shown)) => Some(shown),
             _ => None,
         };
