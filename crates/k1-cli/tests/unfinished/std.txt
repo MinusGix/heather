@@ -709,8 +709,6 @@ std::number::words::u32_product
 std::number::words::u64_div_ten
 std::number::words::u64_montgomery
 # std::parse: nobody has looked why
-std::parse::many_tokens
-std::parse::repeat_empty_input
 # std::sys: nobody has looked why
 std::sys::arch::x86_64::mem::copy_word::copy_after_memory
 std::sys::arch::x86_64::sysv::core::sysv_arg0_DwordArg
@@ -796,6 +794,10 @@ std::text::regex::bytes::ByteTable::class_is
 std::text::regex::bytes::ByteTable::step_is
 std::text::regex::bytes::ByteTable::step_loads
 std::text::regex::core::Regex::parse_digits
+std::text::regex::line_search::SearchTable::length
+std::text::regex::line_search::SearchTable::next
+std::text::regex::line_search::SearchTable::next_right
+std::text::regex::line_search::SearchTable::stop_right
 std::text::regex::search::answer_right
 std::text::regex::search::find_line::loop_eq
 std::text::regex::search::letters_plain
@@ -810,6 +812,7 @@ std::text::regex::search::wanted_line
 std::text::regex::utf8::Regex::spelled_small
 std::text::regex::utf8::Regex::spelling_same
 std::text::regex::utf8::Regex::utf8_range_same
+std::text::search::plain_one
 std::text::show::shown_in_hex
 std::text::utf8::Utf8::char
 std::text::utf8::Utf8::char_is
@@ -852,6 +855,13 @@ std::text::utf8_check::Utf8::valid_up_to::loop_eq
 std::text::utf8_check::Utf8::valid_up_to_is
 # std::world: texts, a `match` on error numbers, and equations of loops (issues/small-kernel-repeats-shared-terms.md)
 std::world::answer::reads_registers
+std::world::blocks::Blocks::gather#agrees
+std::world::blocks::Blocks::gather_eq
+std::world::blocks::Blocks::gathers
+std::world::blocks::Blocks::next_first
+std::world::blocks::Text::half_a_rose
+std::world::blocks::Text::some_line
+std::world::blocks::Text::split_then
 std::world::console::Screen::gathers
 std::world::console::Screen::write_true
 std::world::console::cut_parts
@@ -868,7 +878,6 @@ std::world::files::Files::finds
 std::world::input::StandardInput::end
 std::world::input::StandardInput::fewer
 std::world::lines::Lines::come
-std::world::lines::Lines::cut_some
 std::world::lines::Lines::gather#agrees
 std::world::lines::Lines::gather_eq
 std::world::lines::Lines::gathers
@@ -916,6 +925,7 @@ std::world::tells::writes_number
 std::world::terminal::ask_until_eq
 std::world::terminal::says_hello
 std::world::text::Text::cut_append
+std::world::text::Text::cut_some
 std::world::text::Text::line_not_empty
 std::world::text::Text::lines_cut
 std::world::text::Text::lines_flatten

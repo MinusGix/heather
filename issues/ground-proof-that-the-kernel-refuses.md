@@ -7,7 +7,7 @@ created: 2026-12-24
 updated: 2026-12-24
 ---
 
-In `many_one` in [parse.hthr](../examples/compiler-sketch/parse.hthr), put this in place of the three lines after `have further`:
+In `many_one` in [repetition.hthr](../lib/std/parse/repetition.hthr), put this in place of the three lines after `have further`:
 
 ```heather
 have further: begin.offset < s.end.offset := Cursor::further(by ground(here, rest, len, len_append, append));
@@ -16,9 +16,9 @@ have further: begin.offset < s.end.offset := Cursor::further(by ground(here, res
 `heather check` then says "K1 rejected declaration" and underlines the whole theorem. The facts are
 
 ```
-here: begin.rest() == ([x, ..u] ++ v) ++ more
-rest: s.end.rest() == v ++ more
-goal: len(s.end.rest()) < len(begin.rest())
+here: begin.rest == ([x, ..u] ++ v) ++ more
+rest: s.end.rest == v ++ more
+goal: len(s.end.rest) < len(begin.rest)
 ```
 
 A tactic may fail, and it may not give a proof that the kernel refuses. The message doesn't say that `ground` made it, so one looks for the mistake everywhere else: six other changes to this proof gave the same message.
