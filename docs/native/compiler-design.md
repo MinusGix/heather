@@ -2405,11 +2405,10 @@ and Linux puts new pages behind the old ones or refuses. So it takes no register
 | **an entrance** ([`entrance`](../../lib/native/entrance.hthr)): a routine for buffers works on a part of this memory | `take`, `give`, moving a list, a loop over a list | two instructions and a jump, once for each call | **built.** `heather build` makes programs with it |
 | **one word in place** | `v[i]`, and a `push` that finds room | `mov rax, [r + 8*i]`, with the start in `r` | **built.** [See below](#one-word-of-the-memory-from-linux) |
 
-**Items that aren't as wide as the heap's words** don't work yet: `load(w8)` reads from a buffer of bytes, and the heap is one of `u64`. **How it will work, so that ownership can build packed blocks on it:**
+**Items that aren't as wide as the heap's words** [lie packed in them](push-to-memory.md#blocks-of-u8-u16-and-u32), and today's operations are enough for it: reading a byte is a load of the word and a shift. Writing one takes about 20 instructions, because the word is put together again. In the proofs these are `item_in` and `with_item` in [`packed.hthr`](../../lib/native/owning/packed.hthr). **What makes it fast:**
 
-- *The step stays as it is.* For a block of bytes it calls two routines of the heap, `byte_` and `set_byte_`, as it calls `word_` and `set_word_` for one of `u64`. They are [tiny](#tiny-routines), so a byte costs one load in a loop. What stands in them is machine code's part and can change without the step.
-- *What they mean is one function of the library,* for each width: the bytes of these words, lowest first (`little` and `words_of` in [`space`](../../lib/std/memory/space.hthr) go the other way). Two laws are enough for a block: what was written is read, and all other bytes of the same word stay. **These can be proved now, without any operation.**
-- *In a fixed room* the code is one new operation, a part of a buffer seen as words of another width. It does nothing on the machine, and `load` and `store` of that width follow.
+- *The step stays as it is.* What stands in the routines for one item is machine code's part, and they are [tiny](#tiny-routines), so a byte will cost one load or store in a loop.
+- *In a fixed room* the code is one new operation, a part of a buffer seen as words of another width. It does nothing on the machine, and its value is what the bytes say, lowest first. `load` and `store` of that width follow.
 - *In the memory from Linux* that doesn't help, since it is no buffer. There `peek` and `poke` get a width. The proof is the same but for the size of the range.
 
 ### One word of the memory from Linux
