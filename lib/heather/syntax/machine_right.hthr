@@ -1,0 +1,272 @@
+// The machine gives the pieces that the specification says.
+import std::data::list::window;
+import std::tactic::ground;
+import std::text::utf8_check;
+import self::letters_right;
+import self::lexer;
+import self::machine;
+import self::steps_right;
+
+theorem drop_front<A>(xs, ys: List<A>): drop(xs ++ ys, len(xs)) = ys {
+    match xs {
+        [] => drop_zero(ys),
+        [_, ..rest] => drop_front(rest, ys),
+    }
+}
+
+theorem window_from<A>(xs: List<A>, start, k, end: ℕ): window(xs, start + k, end) = drop(window(xs, start, end), k) {
+    have a: window(xs, start + k, end) = take(drop(xs, start + k), index_sub(end, start + k)) := Refl();
+    have b: window(xs, start, end) = take(drop(xs, start), index_sub(end, start)) := Refl();
+    have size: index_sub(index_sub(end, start), k) = index_sub(end, start + k) := {
+        rw(index_sub_is, index_sub_is, index_sub_is);
+        by omega
+    };
+    rw(a, b, drop_take, drop_drop, size);
+    Refl()
+}
+
+namespace Automaton {
+    // What is left of the text at `i` are these characters.
+    fn Rest(text: List<u8>, n, i: u64, cs: List<Char>) → Sort { i <= n ∧ Utf8::left(text, n, i) = Utf8::encode_chars(cs) }
+
+    theorem Rest::over({ text: List<u8> }, { n, i: u64 }, fits: n.toNat() <= len(text), rest: Rest(text, n, i, [])): i = n {
+        have size := len_window(text, i.toNat(), n.toNat(), fits);
+        have none: len(Utf8::left(text, n, i)) = 0 := {
+            rw(rest.right);
+            Refl()
+        };
+        have inside := rest.left;
+        have none: n.toNat() - i.toNat() = 0 := size.symm.trans(none);
+        by omega
+    }
+
+    theorem Rest::more({ text: List<u8> }, { n, i: u64 }, { c: Char }, { cs: List<Char> }, fits: n.toNat() <= len(text), rest: Rest(text, n, i, [c, ..cs])): i < n {
+        have size := len_window(text, i.toNat(), n.toNat(), fits);
+        have some := Utf8::write_length(Utf8::word(c));
+        have some: 0 < len(Utf8::left(text, n, i)) := {
+            rw(rest.right, Utf8::encode_chars, len_append);
+            have here: 0 < len(Utf8::encode_char(c)) := some.left;
+            by omega
+        };
+        have some: 0 < n.toNat() - i.toNat() := {
+            rw(-size);
+            some
+        };
+        by omega
+    }
+
+    theorem Rest::next({ text: List<u8> }, { n, i, width: u64 }, { c: Char }, { cs: List<Char> }, fits: n.toNat() <= len(text), rest: Rest(text, n, i, [c, ..cs]), is: width.toNat() = len(Utf8::encode_char(c))): (i + width).toNat() = i.toNat() + width.toNat() ∧ Rest(text, n, i + width, cs) {
+        have size := len_window(text, i.toNat(), n.toNat(), fits);
+        have inside: width.toNat() <= n.toNat() - i.toNat() := {
+            rw(-size);
+            have whole: len(Utf8::left(text, n, i)) = len(Utf8::encode_char(c)) + len(Utf8::encode_chars(cs)) := {
+                rw(rest.right);
+                len_append(_, _)
+            };
+            by omega
+        };
+        have low := rest.left;
+        have sum: (i + width).toNat() = i.toNat() + width.toNat() := by omega;
+        have later: Utf8::left(text, n, i + width) = drop(Utf8::left(text, n, i), width.toNat()) := {
+            rw(Utf8::left, sum);
+            window_from(text, i.toNat(), width.toNat(), n.toNat())
+        };
+        ⟨sum, by omega, {
+            rw(later, rest.right, is);
+            drop_front(Utf8::encode_char(c), Utf8::encode_chars(cs))
+        }⟩
+    }
+
+    // The rule and the end that `piece` holds are those of the longest piece so far, if it can end here.
+    fn UpToDate(now: Rules(ℕ), at: u64, rule: u8, end: u64) → Sort {
+        match Rules::ends(now) {
+            None => Unit,
+            Some(r) => rule.toNat() = r ∧ end = at,
+        }
+    }
+
+    // What the rules find from here on, as `piece` says it.
+    fn Finds(found: Option<(kind: ℕ, len: ℕ)>, rest: List<Char>, at: u64, before, after: (rule: u8, end: u64)) → Sort {
+        match found {
+            None => after = before,
+            Some((r, len_)) => after.rule.toNat() = r ∧ after.end.toNat() = at.toNat() + len(Utf8::encode_chars(take(rest, len_))),
+        }
+    }
+
+    // After a step into a state in which a rule can end, and into another one.
+    theorem UpToDate::fresh({ now: Rules(ℕ) }, at: u64, { rule: u8 }, is: Ends(now, rule), some: rule != 96): UpToDate(now, at, rule, at) {
+        rw(UpToDate);
+        rw(Ends) in is;
+        match Rules::ends(now) generalizing (is) {
+            None => (),
+            Some(_) => ⟨is.left, Refl()⟩,
+        }
+    }
+
+    theorem UpToDate::quiet({ now: Rules(ℕ) }, at: u64, rule: u8, end: u64, none: Rules::ends(now) = None): UpToDate(now, at, rule, end) {
+        rw(UpToDate, none);
+        ()
+    }
+
+    theorem Ends::none({ now: Rules(ℕ) }, { rule: u8 }, is: Ends(now, rule), none: ¬(rule != 96)): Rules::ends(now) = None {
+        rw(Ends) in is;
+        match Rules::ends(now) generalizing (is) {
+            None => Refl(),
+            Some(_) => false_elim(none(is.right)),
+        }
+    }
+
+    // One character more in front.
+    theorem Finds::step({ found: Option<(kind: ℕ, len: ℕ)> }, { now: Rules(ℕ) }, { c: Char }, { rest: List<Char> }, { at, next: u64 }, { rule: u8 }, { end: u64 }, { held, after: (rule: u8, end: u64) },
+        later: Finds(found, rest, next, held, after), up: UpToDate(now, at, rule, end), is: next.toNat() = at.toNat() + len(Utf8::encode_char(c)), kept: found = None → held = (rule, end)):
+        Finds(match found {
+            Some((k, n)) => Some((k, Succ(n))),
+            None => (Rules::ends(now)).map(λ k => (k, 0))
+        }, [c, ..rest], at, (rule, end), after)
+    {
+        rw(UpToDate) in up;
+        match found generalizing (later, kept) {
+            Some((k, n)) => {
+                have ⟨same, ends⟩ := later;
+                have longer: len(Utf8::encode_chars(take([c, ..rest], Succ(n)))) = len(Utf8::encode_char(c)) + len(Utf8::encode_chars(take(rest, n))) := len_append(_, _);
+                ⟨same, {
+                    rw(longer);
+                    by omega
+                }⟩
+            },
+            None => {
+                have later: after = held := later;
+                have same: after = (rule, end) := later.trans(kept(Refl()));
+                rw(same);
+                match Rules::ends(now) generalizing (up) {
+                    None => Refl(),
+                    Some(_) => ⟨up.left, {
+                        have none: len(Utf8::encode_chars(take([c, ..rest], 0))) = 0 := Refl();
+                        rw(up.right, none);
+                        by omega
+                    }⟩,
+                }
+            },
+        }
+    }
+
+    theorem piece::loop_is(text: List<u8>, n, from: u64, ends_value: Bool, fits: n.toNat() <= len(text), rest: List<Char>): ∀ now: Rules(ℕ), ∀ state: u8, ∀ at: u64, ∀ rule: u8, ∀ end: u64,
+        Is(state, now) → Rest(text, n, at, rest) → UpToDate(now, at, rule, end) →
+        Finds(Rules::longest(map(rest, Char::stands_for))(now), rest, at, (rule, end), {
+            let ended := Loop::run(piece::loop(text, n, from, ends_value, fits), (state, at, rule, end));
+            (ended.rule, ended.end)
+        }) {
+            match rest {
+                [] => λ now state at rule end is left up => {
+                    rw(piece::loop_eq(text, n, from, ends_value, fits, state, at, rule, end));
+                    have over := left.over(fits);
+                    if yes: _ {
+                        have inside := yes.left;
+                        rw(over) in inside;
+                        false_elim(by omega)
+                    } else {
+                        have here: Rules::longest(map([], Char::stands_for))(now) = (Rules::ends(now)).map(λ k => (k, 0)) := Refl();
+                        rw(here);
+                        rw(UpToDate) in up;
+                        match Rules::ends(now) generalizing (up) {
+                            None => Refl(),
+                            Some(_) => ⟨up.left, {
+                                have none: len(Utf8::encode_chars(take(Nil<Char>, 0))) = 0 := Refl();
+                                rw(up.right, none);
+                                by omega
+                            }⟩,
+                        }
+                    }
+                },
+                [c, ..rest] with (ih) => λ now state at rule end is left up => {
+                    rw(piece::loop_eq(text, n, from, ends_value, fits, state, at, rule, end));
+                    have more := left.more(fits);
+                    if yes: _ {
+                        have ⟨stands, width⟩ := read_is(text, n, at, fits, more, c, rest, left.right);
+                        have ⟨sum, left⟩ := left.next(fits, width);
+                        have goes := step_is(is, stands);
+                        have ends := last_is(goes);
+                        have some: now != [] := λ none => yes.right(over_iff(is).mpr(none));
+                        have whole: map([c, ..rest], Char::stands_for) = [c.stands_for(), ..map(rest, Char::stands_for)] := Refl();
+                        have step := Rules::longest_step(now, some, c.stands_for(), map(rest, Char::stands_for));
+                        rw(whole, step);
+                        if new: _ {
+                            have later := ih(_, _, _, _, _, goes, left, UpToDate::fresh(_, ends, new));
+                            later.step(up, sum.trans(cong(λ w => at.toNat() + w, _, _, width)), λ none => {
+                                have quiet := Rules::longest_none(_, _, none);
+                                rw(Ends, quiet) in ends;
+                                false_elim(new(ends))
+                            })
+                        } else {
+                            have quiet := ends.none(new);
+                            have later := ih(_, _, _, rule, end, goes, left, UpToDate::quiet(_, rule, end, quiet));
+                            later.step(up, sum.trans(cong(λ w => at.toNat() + w, _, _, width)), λ _ => Refl())
+                        }
+                    } else {
+                        have over: state = 0 := if over: state = 0 { over } else { false_elim(yes(⟨more, over⟩)) };
+                        have none := over_iff(is).mp(over);
+                        rw(none);
+                        Refl()
+                    }
+                },
+            }
+        }
+
+    theorem UpToDate::first({ now: Rules(ℕ) }, at: u64, { rule: u8 }, is: Ends(now, rule)): UpToDate(now, at, rule, at) {
+        rw(UpToDate);
+        rw(Ends) in is;
+        match Rules::ends(now) generalizing (is) {
+            None => (),
+            Some(_) => ⟨is.left, Refl()⟩,
+        }
+    }
+
+    // `first_piece` in terms of the numbered rules.
+    theorem first_piece_is(values: Values(), c: Char, rest: List<Char>): first_piece(values, c, rest) = match Rules::longest(map(rest, Char::stands_for))(Rules::after(start(values.may_end()), c.stands_for())) {
+        Some((rule, len_)) => (kind_at(rule), len_),
+        None => (Other, 0),
+    } {
+        have labels: Kind::table(values.may_end()) = Rules::relabel(start(values.may_end()), kind_at) := start_is(values.may_end());
+        rw(first_piece, labels, Rules::after_relabel, Rules::longest_relabel);
+        match Rules::longest(map(rest, Char::stands_for))(Rules::after(start(values.may_end()), c.stands_for())) {
+            _ => Refl()
+        }
+    }
+
+    theorem add_up({ from, width, next, first, more: ℕ }, sum: next = from + width, is: width = first): next + more = from + (first + more) { by omega }
+
+    // **The machine finds the first piece of what is left.**
+    theorem piece::is_first(text: List<u8>, n, from: u64, values: Values(), fits: n.toNat() <= len(text), here: from < n, c: Char, rest: List<Char>, left: Rest(text, n, from, [c, ..rest])): {
+        let found := piece(text, n, from, values.may_end(), fits, here);
+        let (kind, more) := first_piece(values, c, rest);
+        kind_at(found.rule.toNat()) = kind ∧ found.end.toNat() = from.toNat() + len(Utf8::encode_chars([c, ..take(rest, more)]))
+    } {
+        have ⟨stands, width⟩ := read_is(text, n, from, fits, here, c, rest, left.right);
+        have ⟨sum, left⟩ := left.next(fits, width);
+        have begun := begins_with(stands, values.may_end());
+        have ends := last_is(begun);
+        have found := piece::loop_is(text, n, from, values.may_end(), fits, rest, _, _, _, _, _, begun, left, UpToDate::first(_, ends));
+        rw(first_piece_is, piece);
+        match none: Rules::longest(map(rest, Char::stands_for))(Rules::after(start(values.may_end()), c.stands_for())) generalizing (found) {
+            None => {
+                have quiet := Rules::longest_none(_, _, none);
+                rw(Ends, quiet) in ends;
+                ⟨cong(λ p => kind_at(p.fst.toNat()), _, _, found).trans(cong(λ rule => kind_at(rule.toNat()), _, _, ends)), {
+                    have one: len(Utf8::encode_chars([c, ..take(rest, 0)])) = len(Utf8::encode_char(c)) := {
+                        rw(take_zero);
+                        cong(λ bs => len(bs), _, _, append_nil(Utf8::encode_char(c)))
+                    };
+                    rw(one);
+                    cong(λ p => p.snd.toNat(), _, _, found).trans(sum).trans(cong(λ w => from.toNat() + w, _, _, width))
+                }⟩
+            },
+            Some((_, len_)) => {
+                have longer: len(Utf8::encode_chars([c, ..take(rest, len_)])) = len(Utf8::encode_char(c)) + len(Utf8::encode_chars(take(rest, len_))) := len_append(_, _);
+                ⟨cong(kind_at, _, _, found.left), {
+                    rw(longer);
+                    found.right.trans(add_up(sum, width))
+                }⟩
+            },
+        }
+    }
+}
