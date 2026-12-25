@@ -41,6 +41,16 @@ In the code, `src/project.rs` reads `heather.toml` and decides which files belon
 together, and `src/library.rs` finds the library. `tests/projects.rs` runs
 everything with a copy of the program and its library outside the checkout.
 
+## This processor
+
+```sh
+heather processor
+```
+
+measures what this processor takes for each thing and writes it into `processor.toml`. [How, and what it is for](../../profiles/README.md).
+`src/processor/driver.s` is the program that it starts, and `driver.hex` the same in bytes. After a change of either, or of
+`profiles/loops.txt`, run `scripts/clock --encode`.
+
 ## Without a project
 
 The options below say by hand where imports start and where checked modules go.

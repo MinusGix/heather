@@ -39,4 +39,4 @@ And apart from `cat`:
 
 **What the theorem says about the texts.** It is about the list that the program was started with, `command.args`, and `main` is a function of any list. That none of these texts has a zero byte in it, and that they end below 2 ^ 47, stands in `Linux::Begins`. `main` isn't told.
 
-**What is missing for lists of texts:** `match args { Nil => …, Cons(first, rest) => … }` isn't read yet, and neither is `drop(args, 1)`. `args[0]` with a test of `len(args)` works.
+**Taking the list apart** works too: `match args { [word, ..names] => … }`, then a loop over `names`, and `for name in args.drop(1)`. [arguments.hthr](../lib/native/arguments.hthr) has the equations.

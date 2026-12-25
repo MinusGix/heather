@@ -31,8 +31,8 @@ namespace Native {
             fn hold(p: Property, G: Graph(p), n, m: ℕ) → Graph(p) { edit(p, G, n, held_at(p, m)) }
 
             // A constant is written out again at each use, right before it, where it can become
-            // a part of the instruction.
-            fn hold_result(p: Property, G: Graph(p), o: Op, n, m: ℕ) → Graph(p) { one_of(is_constant(o), G, hold(p, G, n, m)) }
+            // a part of the instruction. One that is too large for that stays in its register.
+            fn hold_result(p: Property, G: Graph(p), o: Op, n, m: ℕ) → Graph(p) { one_of(is_written_again(o), G, hold(p, G, n, m)) }
 
             fn constant_first(p: Property, G: Graph(p), ns: List<ℕ>) → Bool {
                 match ns {
@@ -142,7 +142,7 @@ namespace Native {
                 let here: new.vals.get(ts2.size) = Some(w) := Eq::trans(get_pushed(e2, compute(c.op)(i.vs)), mapped(Some::<Value>, i.is));
                 let grown := grows_with(e2, gives(c.op), compute(c.op)(i.vs));
                 let later := holds_later(p, g, e2.vals, new.vals, grown, G2, h2);
-                set_ends(D, os, ts2, c.op, ms, _, e2, Q, i.vs, a, i.fine, k(_, new, _, ts2.size, grows_after(e.vals, e2.vals, new.vals, more, grown), one_of_is(Holds(p, g, new.vals), is_constant(c.op), G2, _, later, hold_holds(p, g, new.vals, G2, later, n, ts2.size, w, x, here)), here))
+                set_ends(D, os, ts2, c.op, ms, _, e2, Q, i.vs, a, i.fine, k(_, new, _, ts2.size, grows_after(e.vals, e2.vals, new.vals, more, grown), one_of_is(Holds(p, g, new.vals), is_written_again(c.op), G2, _, later, hold_holds(p, g, new.vals, G2, later, n, ts2.size, w, x, here)), here))
             })
         }
 

@@ -1,0 +1,404 @@
+// The next line with a pattern in it that has a sure word: first the word with vector registers, and then
+// two short walks from it. A match can also begin at a later place where the word stands.
+import self::around;
+import self::back;
+import self::bytes;
+import self::grep;
+import self::pattern;
+import self::place;
+import self::search;
+import self::utf8;
+import self::walk;
+import self::within;
+import std::data::list::loop;
+import std::data::list::window;
+import std::text::find_word;
+import std::text::lines;
+import std::text::word_lines;
+import std::world::text;
+import std::tactic::ground;
+
+theorem place_fits({ xs: Text }, { n, i: u64 }, fits: n.toNat() <= xs.len(), less: i.toNat() < n.toNat()): i.toNat() <= xs.len() { by omega }
+
+// The table of one side, with the row where it is known that nothing matches, and the one to start from.
+struct SideTable {
+    table: ByteTable,
+    dead: u64,
+    start: u64,
+}
+
+// Both walks from place `i`, where the word stands.
+fn goes_around(back, on: SideTable, xs: List<u8>, m, n, from, i: u64, fits: n.toNat() <= xs.len(), less: i.toNat() < n.toNat()) → Bool {
+    walk_back(back.table.class, back.table.next, back.dead, back.start, xs, from, i, place_fits(fits, less)) && walk_on(on.table.class, on.table.next, on.dead, on.start, xs, n, i + m, fits)
+}
+
+// The next one is further on.
+theorem find_word_on(word, xs: List<u8>, m, n, i: u64, some: 0 < m.toNat(), all: m.toNat() <= word.len(), fits: n.toNat() <= xs.len(), less: i.toNat() < n.toNat()): i.toNat() < (find_word(word, xs, m, n, i + 1, some, all, fits)).toNat() {
+    match (find_word_finds(word, xs, m, n, i + 1, some, all, fits)).here {
+        Inl(last) => by omega,
+        Inr(found) => {
+            have on := found.left;
+            by omega
+        },
+    }
+}
+
+// The first place from `from` on where the word stands and both walks say yes, or `n`.
+fn find_near(word: List<u8>, back, on: SideTable, xs: List<u8>, m, n, from: u64, some: 0 < m.toNat(), all: m.toNat() <= word.len(), fits: n.toNat() <= xs.len()) → u64 {
+    let mut i := find_word(word, xs, m, n, from, some, all, fits);
+    while i.toNat() < n.toNat() && ! goes_around(back, on, xs, m, n, from, i, fits, by omega) decreasing n.toNat() - i.toNat() {
+        have further := find_word_on(word, xs, m, n, i, some, all, fits, by omega);
+        i := find_word(word, xs, m, n, i + 1, some, all, fits);
+    }
+    i
+}
+
+// # What it finds
+// The table says of a text whether `d` accepts its line, and the rows are the ones that the loop needs.
+struct SideTable::Right<S>(t: SideTable, d: Dfa<S>, sure: S → Option<Bool>) {
+    walks: t.table.Walks(d, sure),
+    dead: t.dead.toNat() = t.table.width,
+    start: t.start.toNat() = (Answer::known(sure, d.start)).row(t.table.width)
+}
+
+namespace Around {
+    // What the word looks like from either side of it.
+    fn from_word(p: Around) → Side { Side::seen(first(p.codes())) }
+
+    fn to_word(p: Around) → Side { Side::seen(first(p.codes().rev())) }
+}
+
+// Both tables are right for this pattern, and the word has a letter and no newline.
+struct Around::Tables(p: Around, back, on: SideTable) {
+    goes_back: SideTable::Right(back, p.before.back().from_here(p.from_word()), Pattern::sure),
+    goes_on: SideTable::Right(on, p.after.from_here(p.to_word()), Pattern::sure),
+    some: 0 < p.word.len(),
+    plain: ¬(Text::newline() ∈ p.word)
+}
+
+theorem this_line_plain(w, more: List<ℕ>, none: ¬(10 ∈ w)): this_line(w ++ more) = w ++ this_line(more) {
+    match w {
+        [] => Refl(),
+        [c, ..rest] with (ih) => {
+            have other: ¬(c = 10) := λ same => none(Inl(same.symm));
+            have next: this_line([c, ..rest] ++ more) = if c = 10 { [] } else { [c, ..this_line(rest ++ more)] } := Refl();
+            rw(next, ih(λ m => none(Inr(m))));
+            if c = 10 { false_elim(by ground(other)) } else { Refl() }
+        },
+    }
+}
+
+theorem first_append(w, more: List<ℕ>, some: 0 < w.len()): first(w ++ more) = first(w) {
+    match w {
+        [] => false_elim(by omega),
+        [_, .._] => Refl(),
+    }
+}
+
+// Where the word stands in a text, the place before it is over the word from the place after it.
+theorem over_word(text, word: Text, q: ℕ, plain: ¬(Text::newline() ∈ word), stands: text.drop(q) = word ++ text.drop(q + word.len())):
+    (text.place(q)).Over(Regex::byte_codes(word), Place { behind: Regex::byte_codes(word).rev() ++ (text.place(q)).behind, ahead: this_line(Regex::byte_codes(text.drop(q + word.len()))) })
+{
+    ⟨(cong_fn(λ t => this_line(Regex::byte_codes(t)), stands)).trans((cong_fn(this_line, codes_append(word, _))).trans(this_line_plain(_, _, codes_plain(plain)))), Refl()⟩
+}
+
+theorem drop_window<A>(xs: List<A>, from, n, k: ℕ): xs.window(from, n).drop(k) = xs.window(from + k, n) {
+    have less: n - from - k = n - (from + k) := by omega;
+    rw(List::window, std::data::list::window::index_sub_is(n, from), drop_take(xs.drop(from), n - from, k), std::data::list::window::index_sub_is(n - from, k), drop_drop(xs, from, k), less, std::data::list::window::index_sub_is(n, from + k));
+    Refl()
+}
+
+// The word stands at place `from + q` of the buffer, which is place `q` of the text.
+theorem stands_text({ word, xs: Text }, { from, n, q: ℕ }, fits: n <= xs.len(), inside: from + q + word.len() <= n): WordPlaces::Stands(word, xs, word.len(), from + q) ↔ xs.window(from, n).drop(q) = word ++ xs.window(from, n).drop(q + word.len()) {
+    let text := xs.window(from, n);
+    have letter: ∀ j < word.len(), text.drop(q).get(j) = xs.get(from + q + j) := λ j less => {
+        have there: from + (q + j) < n := by omega;
+        have sum: from + (q + j) = from + q + j := by omega;
+        have here := nth_window(xs, there);
+        rw(sum) in here;
+        (std::data::list::window::nth_from(text, q, j)).trans(here)
+    };
+    have rest: text.drop(q).drop(word.len()) = text.drop(q + word.len()) := drop_drop(text, q, word.len());
+    ⟨λ stands => {
+        have size: word.len() <= text.drop(q).len() := {
+            rw(len_rest(text, q), len_window(xs, from, n, fits));
+            by omega
+        };
+        have same := (take_same(text.drop(q), word, word.len(), size, le_refl(_), λ j less => (letter(j, less)).trans(stands(j, less)))).trans(take_len(word));
+        have two := take_append_drop(text.drop(q), word.len());
+        rw(same, rest) in two;
+        two.symm
+    }, λ whole j less => {
+        have here := letter(j, less);
+        rw(whole, nth_append_lt(word, _, j, less)) in here;
+        here.symm
+    }⟩
+}
+
+// A place and the letters say where one gets.
+theorem over_same({ a, b, c: Place }, { w: List<ℕ> }, f: a.Over(w, b), g: a.Over(w, c)): b = c {
+    have ahead: b.ahead = c.ahead := (window_drop_prefix(w, b.ahead)).symm.trans((cong_fn(λ t => t.drop(w.len()), f.left.symm.trans(g.left))).trans(window_drop_prefix(w, c.ahead)));
+    have behind: b.behind = c.behind := f.right.trans(g.right.symm);
+    cong_args(Place::mk, behind, ahead)
+}
+
+// **From a place where the word stands, the two walks say whether there is a match around it.**
+theorem goes_around_is({ p: Around }, { back, on: SideTable }, t: p.Tables(back, on), xs: Text, m, n, from, i: u64, size: m.toNat() = p.word.len(), fits: n.toNat() <= xs.len(), less: i.toNat() < n.toNat(), q: ℕ, place: from.toNat() + q = i.toNat(), inside: i.toNat() + p.word.len() <= n.toNat(), stands: WordPlaces::Stands(p.word, xs, p.word.len(), i.toNat())):
+    goes_around(back, on, xs, m, n, from, i, fits, less) ↔ p.Fits(Text::place(xs.window(from.toNat(), n.toNat()), q))
+{
+    let text: Text := xs.window(from.toNat(), n.toNat());
+    rw(place.symm) in stands;
+    have there := (stands_text(fits, (by omega: from.toNat() + q + p.word.len() <= n.toNat()))).mp(stands);
+    let a := text.place(q);
+    let b := Place { behind: p.codes().rev() ++ a.behind, ahead: this_line(Regex::byte_codes(text.drop(q + p.word.len()))) };
+    have over: a.Over(p.codes(), b) := over_word(text, p.word, q, t.plain, there);
+    have back := walk_back_is(t.goes_back.walks, Pattern::sure_is(_), t.goes_back.dead, t.goes_back.start, xs, from, i, place_fits(fits, less), by omega);
+    have on := walk_on_is(t.goes_on.walks, Pattern::sure_is(_), t.goes_on.dead, t.goes_on.start, xs, n, i + m, fits, by omega);
+    have long: 0 < p.codes().len() := {
+        have same: p.codes().len() = p.word.len() := len_map(p.word, λ(b: u8) => b.toNat());
+        have some := t.some;
+        by omega
+    };
+    have back_to: this_line(Regex::byte_codes(xs.window(from.toNat(), i.toNat()).rev())) = a.turned().ahead := cong_fn(λ t => this_line(Regex::byte_codes(t.rev())), (cong_fn(λ k => xs.window(from.toNat(), k), place.symm)).trans((take_of_window(xs, (by omega: from.toNat() + q <= n.toNat()))).symm));
+    have on_to: this_line(Regex::byte_codes(xs.window((i + m).toNat(), n.toNat()))) = b.ahead := {
+        have sum: (i + m).toNat() = from.toNat() + (q + p.word.len()) := by omega;
+        rw(sum, drop_window(xs, from.toNat(), n.toNat(), q + p.word.len()));
+        Refl()
+    };
+    have back_side: a.turned().side() = p.from_word() := {
+        have here: a.ahead = p.codes() ++ b.ahead := over.left;
+        cong_fn(Side::seen, (cong_fn(first, here)).trans(first_append(p.codes(), b.ahead, long)))
+    };
+    have on_side: b.side() = p.to_word() := cong_fn(Side::seen, first_append(p.codes().rev(), a.behind, {
+        have same := rev_len(p.codes());
+        by omega
+    }));
+    rw(back_to, back_side.symm) in back;
+    rw(on_to, on_side.symm) in on;
+    rw(goes_around, back, on);
+    have back := p.before.back().from_here_iff(a.turned());
+    have on := p.after.from_here_iff(b);
+    ⟨λ both => {
+        have ⟨first, last⟩ := Bool::and_true_iff(_, _).mp(both);
+        ⟨b, over, back.mp(first), on.mp(last)⟩
+    }, λ ⟨c, over_c, first, last⟩ => {
+        have same: c = b := over_same(over_c, over);
+        rw(same) in last;
+        (Bool::and_true_iff(_, _)).mpr(⟨back.mpr(first), on.mpr(last)⟩)
+    }⟩
+}
+
+// # The loop
+// The first place of the text with a match around the word is `i`, or there is none and `i` is `n`.
+struct FirstNear(p: Around, xs: Text, n, from, i: ℕ) {
+    before: ∀ q: ℕ, from + q + p.word.len() <= n → WordPlaces::Stands(p.word, xs, p.word.len(), from + q) → p.Fits(Text::place(xs.window(from, n), q)) → i <= from + q,
+    here: i = n ∨ ∃ q: ℕ, from + q = i ∧ i + p.word.len() <= n ∧ WordPlaces::Stands(p.word, xs, p.word.len(), i) ∧ p.Fits(Text::place(xs.window(from, n), q))
+}
+
+// Up to `i` there is none, and the word stands at `i`.
+struct SoFar(p: Around, xs: Text, n, from, i: ℕ) {
+    before: ∀ q: ℕ, from + q + p.word.len() <= n → WordPlaces::Stands(p.word, xs, p.word.len(), from + q) → p.Fits(Text::place(xs.window(from, n), q)) → i <= from + q,
+    word_here: i = n ∨ (from <= i ∧ i + p.word.len() <= n ∧ WordPlaces::Stands(p.word, xs, p.word.len(), i))
+}
+
+theorem SoFar::stands_here({ p: Around }, { xs: Text }, { n, from, i: ℕ }, h: SoFar(p, xs, n, from, i), less: i < n): from <= i ∧ i + p.word.len() <= n ∧ WordPlaces::Stands(p.word, xs, p.word.len(), i) {
+    match h.word_here {
+        Inl(last) => false_elim(by omega),
+        Inr(found) => found,
+    }
+}
+
+theorem find_near_finds({ p: Around }, { back, on: SideTable }, t: p.Tables(back, on), xs: Text, m, n, from: u64, size: m.toNat() = p.word.len(), some: 0 < m.toNat(), all: m.toNat() <= p.word.len(), fits: n.toNat() <= xs.len()):
+    FirstNear(p, xs, n.toNat(), from.toNat(), (find_near(p.word, back, on, xs, m, n, from, some, all, fits)).toNat())
+{
+    rw(find_near);
+    apply Loop::repeat_rule(find_near::loop(p.word, back, on, xs, m, n, from, some, all, fits), Refl(),
+        λ(i: u64) => SoFar(p, xs, n.toNat(), from.toNat(), i.toNat()),
+        λ(i: u64) => FirstNear(p, xs, n.toNat(), from.toNat(), i.toNat()));
+    ?start := {
+        have found := find_word_finds(p.word, xs, m, n, from, some, all, fits);
+        rw(size) in found;
+        have ⟨before, here⟩ := found;
+        SoFar { before: λ q inside stands _ => before(from.toNat() + q, by omega, inside, stands), word_here: here }
+    };
+    ?keeps := λ i more so_far => {
+        have less: i.toNat() < n.toNat() := Condition::yes(Nat::le_decide, Condition::also_left(_, _, more));
+        have no := data_flip_yes(_, Condition::also_right(_, _, more));
+        have ⟨on, inside, stands⟩ := so_far.stands_here(less);
+        have ⟨p0, place⟩ := Nat::apart(on);
+        have around := goes_around_is(t, xs, m, n, from, i, size, fits, _, p0, place, inside, stands);
+        have next: (i + 1).toNat() = i.toNat() + 1 := by omega;
+        have found := find_word_finds(p.word, xs, m, n, i + 1, some, all, fits);
+        rw(size) in found;
+        have ⟨before, here⟩ := found;
+        SoFar {
+            before: λ q within stands_q around_q => {
+                have after := so_far.before(q, within, stands_q, around_q);
+                if same: from.toNat() + q = i.toNat() {
+                    have same: q = p0 := by omega;
+                    rw(same) in around_q;
+                    have yes := around.mpr(around_q);
+                    impossible_tf(yes.symm.trans(no))
+                } else { before(from.toNat() + q, by omega, within, stands_q) }
+            },
+            word_here: match here {
+                Inl(last) => Inl(last),
+                Inr(⟨after, inside, stands⟩) => Inr(⟨by omega, inside, stands⟩),
+            }
+        }
+    };
+    ?done := λ i stop so_far => FirstNear {
+        before: so_far.before,
+        here: if less: i.toNat() < n.toNat() {
+            have ⟨on, inside, stands⟩ := so_far.stands_here(less);
+            have ⟨q, place⟩ := Nat::apart(on);
+            have ⟨_, yes⟩ := Condition::also_fails(_, _, stop, decide_bit_of(Nat::le_decide, less));
+            have around := goes_around_is(t, xs, m, n, from, i, size, fits, _, q, place, inside, stands);
+            Inr(⟨q, place, inside, stands, around.mp(data_flip_no(_, yes))⟩)
+        } else {
+            match so_far.word_here {
+                Inl(last) => Inl(last),
+                Inr(⟨_, inside, _⟩) => false_elim(by omega),
+            }
+        }
+    };
+}
+
+// # The next line
+theorem Around::wants_iff(p: Around, line: Text): p.pattern().in_line().run(letters(line)) ↔ ∃ a: Place, a.line() = letters(line) ∧ p.Fits(a) { (p.pattern().in_line_iff(letters(line))).trans(p.within_iff(letters(line))) }
+
+theorem this_line_starts(w: List<ℕ>): ∃ more: List<ℕ>, w = this_line(w) ++ more {
+    match w {
+        [] => ⟨[], Refl()⟩,
+        [c, ..rest] with (ih) => {
+            let ⟨more, is⟩ := ih;
+            if newline: c = 10 {
+                have none: this_line([c, ..rest]) = [] := {
+                    rw(this_line, newline);
+                    Refl()
+                };
+                ⟨[c, ..rest], by rw(none)⟩
+            } else {
+                have on: this_line([c, ..rest]) = [c, ..this_line(rest)] := {
+                    rw(this_line);
+                    if c = 10 { false_elim(by ground(newline)) } else { Refl() }
+                };
+                ⟨more, (cong_fn(λ(t: List<ℕ>) => [c, ..t], is)).trans(cong_fn(λ t => t ++ more, on.symm))⟩
+            }
+        },
+    }
+}
+
+theorem codes_same(a: Text): ∀ b: Text, Regex::byte_codes(a) = Regex::byte_codes(b) → a = b { List::map_injective(λ x y same => BitVec::toNat_inj(x, y, same), a) }
+
+// What stands ahead begins with the word, so the word stands in the text.
+theorem word_there({ text, word: Text }, { q: ℕ }, { more: List<ℕ> }, h: (text.place(q)).ahead = Regex::byte_codes(word) ++ more): text.drop(q) = word ++ text.drop(q + word.len()) {
+    have ⟨rest, is⟩ := this_line_starts(Regex::byte_codes(text.drop(q)));
+    have h: this_line(Regex::byte_codes(text.drop(q))) = Regex::byte_codes(word) ++ more := h;
+    rw(h, append_assoc(_, more, rest)) in is;
+    have ⟨u, v, two, u_is, _⟩ := List::map_is_append(Regex::byte_codes(word), text.drop(q), is);
+    have same: u = word := codes_same(u, word, u_is);
+    rw(same) in two;
+    have rest := (drop_drop(text, q, word.len())).symm.trans((cong_fn(λ t => t.drop(word.len()), two)).trans(window_drop_prefix(word, v)));
+    rw(rest);
+    two
+}
+
+// Where the first match comes after `first`, no line of `first` has one.
+theorem none_wanted({ p: Around }, some: 0 < p.word.len(), xs: Text, { n, from, i: ℕ }, fits: n <= xs.len(), inside: from <= n, found: FirstNear(p, xs, n, from, i), first, more: Text, whole: xs.window(from, n) = first ++ more, closed: more = [] ∨ ∃ b: Text, first = b ++ [Text::newline()], early: from + first.len() <= i):
+    p.pattern().grep(first) = []
+{
+    let text: Text := xs.window(from, n);
+    filter_none(first.lines(), _, λ line m => force_false(_, λ yes => {
+        let ⟨a, here, around⟩ := (p.wants_iff(line)).mp(yes);
+        let ⟨q, place, less⟩ := line_place(text, first, more, whole, closed, m, a, here);
+        rw(place.symm) in around;
+        let ⟨_, over, _⟩ := around;
+        have ahead := over.left;
+        have there := word_there(ahead);
+        have width := len_window(xs, from, n, fits);
+        have size: text.len() - q = p.word.len() + text.drop(q + p.word.len()).len() := (len_rest(text, q)).symm.trans((cong_fn(λ t => t.len(), there)).trans(len_append(p.word, _)));
+        have within: from + q + p.word.len() <= n := by omega;
+        have least := found.before(q, within, (stands_text(fits, within)).mpr(there), around);
+        have joined: text.len() = first.len() + more.len() := (cong_fn(λ t => t.len(), whole)).trans(len_append(first, more));
+        match less {
+            Inl(none) => {
+                have none: more.len() = 0 := cong_fn(λ t => t.len(), none);
+                false_elim(by omega)
+            },
+            Inr(less) => false_elim(by omega),
+        }
+    }))
+}
+
+theorem FirstNear::begins({ p: Around }, { xs: Text }, { n, from, i: ℕ }, found: FirstNear(p, xs, n, from, i), less: i < n): from <= i {
+    match found.here {
+        Inl(last) => false_elim(by omega),
+        Inr(⟨q, place, _⟩) => by omega,
+    }
+}
+
+// The first match is at `i`. So the line around `i` is the next one with a match.
+theorem FirstNear::next_line({ p: Around }, { xs: Text }, { n, from, i, start, stop: ℕ }, found: FirstNear(p, xs, n, from, i), some: 0 < p.word.len(), fits: n <= xs.len(), l: LineAround(xs, from, n, i, start, stop), less: i < n):
+    p.pattern().grep(xs.window(from, n)) = [xs.window(start, stop), ..p.pattern().grep(xs.window(stop, n))]
+{
+    let text: Text := xs.window(from, n);
+    let has := λ(line: Text) => p.pattern().in_line().run(letters(line));
+    have ⟨q, place, _, _, around⟩ := match found.here {
+        Inl(last) => false_elim(by omega),
+        Inr(found) => found,
+    };
+    have same: q = l.p := {
+        have other := l.place;
+        by omega
+    };
+    rw(same) in around;
+    let ⟨u, v, end, line_is, in_line, p_is⟩ := InLine::at(l.at);
+    have here: (text.place(l.p)).line() = letters(xs.window(start, stop)) := {
+        rw(p_is, in_line.place_is, l.line, line_is, in_line.letters_are, Place::line, rev_involutive(Regex::byte_codes(u)));
+        Refl()
+    };
+    have this: has(xs.window(start, stop)) := (p.wants_iff(_)).mpr(⟨text.place(l.p), here, around⟩);
+    have early: from + l.at.before.len() <= i := {
+        have begin := l.begin;
+        have before := l.before;
+        by omega
+    };
+    have none: p.pattern().grep(xs.window(from, start)) = [] := {
+        rw(l.first);
+        match l.at.fresh {
+            Inl(empty) => {
+                rw(empty);
+                Refl()
+            },
+            Inr(newline) => none_wanted(some, xs, fits, by omega, found, l.at.before, l.at.line ++ l.at.rest, l.at.whole, Inr(newline), early),
+        }
+    };
+    cong_fn(λ ls => ls.filter(has), l.lines).trans(first_kept(has, _, _, _, none, this))
+}
+
+// There is none up to the end.
+theorem FirstNear::no_line({ p: Around }, { xs: Text }, { n, from, i: ℕ }, found: FirstNear(p, xs, n, from, i), some: 0 < p.word.len(), fits: n <= xs.len(), last: n <= i): p.pattern().grep(xs.window(from, n)) = [] {
+    if inside: from <= n {
+        have size := len_window(xs, from, n, fits);
+        none_wanted(some, xs, fits, inside, found, xs.window(from, n), [], (append_nil(_)).symm, Inl(Refl()), by omega)
+    } else {
+        have none: n - from = 0 := by omega;
+        have empty: xs.window(from, n) = [] := (cong_fn(λ k => xs.drop(from).take(k), (std::data::list::window::index_sub_is(n, from)).trans(none))).trans(take_zero(_));
+        rw(empty);
+        Refl()
+    }
+}
+
+// **The line around the found place is the next one with a match, and with `n` no line has one.**
+theorem next_line_near({ p: Around }, { back, on: SideTable }, t: p.Tables(back, on), xs: Text, m, n, from: u64, size: m.toNat() = p.word.len(), some: 0 < m.toNat(), all: m.toNat() <= p.word.len(), fits: n.toNat() <= xs.len()):
+    let i := find_near(p.word, back, on, xs, m, n, from, some, all, fits);
+p.pattern().grep(xs.window(from.toNat(), n.toNat())) = if there: i < n {
+    let start := line_start(xs, from, i + 1, next_fits(fits, there));
+    let stop := line_stop(xs, n, i, fits);
+    [xs.window(start.toNat(), stop.toNat()), ..p.pattern().grep(xs.window(stop.toNat(), n.toNat()))]
+} else { [] } {
+    let i := find_near(p.word, back, on, xs, m, n, from, some, all, fits);
+    have found := find_near_finds(t, xs, m, n, from, size, some, all, fits);
+    if there: i.toNat() < n.toNat() { found.next_line(t.some, fits, line_around(xs, from, n, i, fits, found.begins(there), there), there) } else { found.no_line(t.some, fits, by omega) }
+}

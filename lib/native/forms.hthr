@@ -288,7 +288,8 @@ namespace Native {
         // A list that is matched on is asked for its length: `[x, ..rest]` has 1 item or more, `x` is `xs[0]`, and `rest` is
         // the places from 1 on. The next match, on `rest`, asks whether there are 2 or more. So all that a list needs is a
         // length and places, and nothing is taken apart. Here `f` is the match, with all that is done to its result. The
-        // reader says itself where this applies, since a match has no name to register.
+        // reader says itself where this applies, since a match has no name to register. `rest` can also be used as a list. For a buffer
+        // this is an operation, and for the arguments of a program see `counted_after` and `each_after` in arguments.hthr.
         fn on_list<A, C>(f: List<A> → C, xs: List<A>) → C { f(xs) }
 
         theorem match_from<A, C>(f: List<A> → C, xs: List<A>, k: ℕ): on_list(f, xs.drop(k)) = by_test(leb(Succ(k), xs.len()), λ h => f([std::data::list::words::at(xs, k, le_of_leb(Succ(k), xs.len(), h)), ..xs.drop(Succ(k))]), λ _ => f([])) {
@@ -296,16 +297,6 @@ namespace Native {
         }
 
         theorem match_first<A, C>(f: List<A> → C, xs: List<A>): on_list(f, xs) = by_test(leb(1, xs.len()), λ h => f([std::data::list::words::at(xs, 0, le_of_leb(1, xs.len(), h)), ..xs.drop(1)]), λ _ => f([])) { mapped(f, drop_zero(xs).symm).trans(match_from(f, xs, 0)) }
-
-        // And if somebody uses `rest` as a list. For a buffer this is an operation. No register holds a list of texts, so here
-        // each length and place is one of the whole list.
-        theorem rest_length<A>(x, y: u64, xs: List<List<A>>, k: ℕ, p: x.toNat() = xs.len(), q: y.toNat() = k): Sum::take_away(x, y).toNat() = xs.drop(k).len() { (Sum::difference(x, y, xs.len(), k, p, q)).trans((List::drop_known(xs, k)).symm) }
-
-        theorem rest_place<A>(xs: List<List<A>>, k, i: ℕ, h: ∥i < xs.drop(k).len()∥): ∥k + i < xs.len()∥ { by omega }
-
-        theorem rest_at<A>(xs: List<List<A>>, k, i: ℕ, h: ∥i < xs.drop(k).len()∥): std::data::list::words::at(xs.drop(k), i, h) = std::data::list::words::at(xs, k + i, rest_place(xs, k, i, h)) {
-            at_of_nth(xs.drop(k), i, h, _, (nth_drop(xs.drop(k), i)).trans(mapped(λ(ys: List<List<A>>) => ys.get(0), drop_drop(xs, k, i))).trans((nth_drop(xs, k + i)).symm).trans(at_nth(xs, k + i, rest_place(xs, k, i, h))))
-        }
 
         // ## Places that are sums
         // `i + 1` is the number in the word `i + 1` only if that doesn't wrap. A place in a
@@ -559,10 +550,6 @@ namespace Native {
     register native Form::prefix_tested;
 
     register native Form::suffix_tested;
-
-    register native Form::rest_length;
-
-    register native Form::rest_at;
 
     register native Form::divide;
 

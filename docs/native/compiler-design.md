@@ -459,7 +459,7 @@ There is one equation for all loops that count with a number, and one for those 
 | The equation asks for | Found | Says |
 | --- | --- | --- |
 | `Lanes::Count<Buffer(u32, m)>` | `count_buffer`, `Lanes::Count::of_u32` | 8 places in a round |
-| `Lanes::Round(8, m, λ i out h => …, out)` | `round_change`, and for `out[i] ⊕ key` a `There`: it looks at `out[i]` and at no other place | how a round does its 8 places, with the proof that this is the same |
+| `Lanes::Round(8, m, λ i out h => …)` | `round_change`, and for `out[i] ⊕ key` a `There`: it looks at `out[i]` and at no other place | how a round does its 8 places, with the proof that this is the same |
 
 The right side is what the second one has found, and the reader reads that as if it stood in the source. [parts.hthr](../../lib/std/data/lanes/parts.hthr) has the instances: a total, a buffer, both together, and what goes into them.
 
@@ -585,13 +585,13 @@ match args {
 
 | The elaborator has made of it | The reader reads |
 | --- | --- |
-| a match on `args`, with an arm for `[]` and one for `[word, ..r]` | `if 1 <= len(args)`. Then `word` is `args[0]`, and `r` is `drop(args, 1)` |
-| in the second arm, a match on `r` | `if 2 <= len(args)`. Then `name` is `args[1]`, and what is left is `drop(args, 2)` |
-| in there, a match on that | `if 3 <= len(args)`. Then it's `usage()`, and else `search(word, name)` |
+| a match on `args`, with an arm for `[]` and one for `[word, ..r]` | `if 1 <= args.len()`. Then `word` is `args[0]`, and `r` is `args.drop(1)` |
+| in the second arm, a match on `r` | `if 2 <= args.len()`. Then `name` is `args[1]`, and what is left is `args.drop(2)` |
+| in there, a match on that | `if 3 <= args.len()`. Then it's `usage()`, and else `search(word, name)` |
 
-The equations are [`match_first` and `match_from`](../../lib/native/forms.hthr). They hold for every list, so a buffer has them too, and `[45, x] => …` works on bytes. If an arm uses `r` as a list, `len(r)` is
-`len(args) - 1` and `r[i]` is `args[1 + i]`; for a buffer it is a part of the same buffer. What a pattern binds and nobody uses has no code: in `[_, name]` nobody looks for the end of the first text.
-*Decided against:* one test `len(args) == 2` in place of three. It would be shorter here, but patterns such as `[45, ..rest]` test the items in between, and those need the steps anyway.
+The equations are [`match_first` and `match_from`](../../lib/native/forms.hthr). They hold for every list, so a buffer has them too, and `[45, x] => …` works on bytes. If an arm uses `r` as a list, `r.len()` is
+`args.len() - 1` and `r[i]` is `args[1 + i]`; for a buffer it is a part of the same buffer. What a pattern binds and nobody uses has no code: in `[_, name]` nobody looks for the end of the first text.
+*Decided against:* one test `args.len() == 2` in place of three. It would be shorter here, but patterns such as `[45, ..rest]` test the items in between, and those need the steps anyway.
 The [examples](../../lib/native/examples/patterns.hthr) have one of each.
 
 **An arm that stands in several places is compiled once.** In the program above, three answers lead to `_`: no arguments, one, or more than two. Heather's matches ask one question at
@@ -615,7 +615,7 @@ in four places, and the code has one loop. With four copies, that function took 
 
 - An arm that is just handed over, such as `0` or a variable, isn't shared. A jump can hand it over by itself.
 - An arm that uses what its pattern binds belongs to one place, and has no copies.
-- An arm can need a test that came before it, such as `i < len(xs)` for `xs[i]`. Behind the label, that isn't known. If it can't be read there, it is read in each place, as before.
+- An arm can need a test that came before it, such as `i < xs.len()` for `xs[i]`. Behind the label, that isn't known. If it can't be read there, it is read in each place, as before.
 
 *We decided against* having the elaborator write such an arm once, as a `let` around the match. A `let` is computed before the match, and this arm can write to a file. We also decided against leaving it to the optimizer. It does join equal
 ends of the code, but only after the reader has read each copy, and the kernel has checked each. With patterns in patterns, there can be many.
@@ -2543,8 +2543,8 @@ These are the functions with which [`packed.hthr`](../../lib/native/owning/packe
 
 | Operation | Takes | Gives | Allowed if | Code |
 | --- | --- | --- | --- | --- |
-| `peek(w64)` | the memory, `i` | `words[i]` | `i < len(words)` | `mov rax, [r + 8*i]` |
-| `poke(w64)` | the memory, `i`, `x` | the memory with `x` at `i` | `i < len(words)` | `mov [r + 8*i], x` |
+| `peek(w64)` | the memory, `start`, `i` | `words[i]` | `i < len(words)`, and `start` is `0x10_0000_0000` | `mov rax, [r + 8*i]` |
+| `poke(w64)` | the memory, `start`, `i`, `x` | the memory with `x` at `i` | the same | `mov [r + 8*i], x` |
 
 `r` has the start of this memory, `0x10_0000_0000`, which is the same in every program. *Example:* [`sum_block`](../../lib/native/examples/later_word.hthr), with `s := s + h.word(b, i)` in a loop over a block of 1,000 words:
 
@@ -2554,15 +2554,14 @@ before, 1.6 ns for a word or more                now, 0.4 ns
 the call of `word`, and in it                     lea    r10, [rsi + r9]       b + i
   the test, a call through the entrance:          cmp    r10, rdi              is it there?
   movabs, lea, jmp, mov, ret                      jae    …
-                                                  movabs r11, 0x1000000000
-                                                  mov    r11, [r11 + 8*r10]
+                                                  mov    r11, [rax + 8*r10]
                                                   add    r9, 1
                                                   add    r8, r11
                                                   cmp    r9, rdx
                                                   jb     …
 ```
 
-`sum_block_calls_nothing` says that there is no call left. **The address is still loaded in each round.** It should be loaded once before the loop, as should [every number that is too large for an instruction](../../issues/native-large-number-in-a-loop.md).
+`sum_block_calls_nothing` says that there is no call left. The address is in `rax`, and `sum_block_loads_it_once` says that no round loads it.
 
 *Why it is right.* An instruction may use only memory that the thread has, and nobody had this at the start. But the program has the word `i`, and that says that Linux has given its bytes since (`SpaceLies.came`). So the proof gives the thread this one range more, just for this instruction, as an entrance does for a whole routine (`Later` in [`ins`](../../lib/native/machine/ins.hthr),
 `ins_runs_may`, and [`later_word`](../../lib/native/machine/later_word.hthr)). The test comes from the memory itself: [`Growing`](../../lib/std/memory/memory/growing.hthr) carries its length in a register and compares.
@@ -2572,6 +2571,26 @@ the call of `word`, and in it                     lea    r10, [rsi + r9]       b
 | **Reader** | nothing for `v[i]`. A form may now give back a thing, and there is one for each of the two operations ([`growing`](../../lib/native/growing.hthr)) |
 | **Optimizer** | they stay in order, as loads and stores do. A `peek` isn't moved out of a loop or before a test, since only the proof knows how long the memory is. It doesn't know yet that a word that was just written is read again |
 | **Ownership** | in code with blocks both are refused. The step calls `word_` and `set_word_` as before |
+
+### Large numbers
+
+*Built (2026-12-25).* An instruction has room for a number of 32 bits. A larger one needs a register. *Example:* `fnv1a` multiplies by `0x100_0000_01b3` for each byte:
+
+```text
+before                                 now
+
+                                       movabs rax, 0x100000001b3
+each round:                            each round:
+  movzx  edx, byte ptr [rdi + rax]       movzx  r8d, byte ptr [rdi + rdx]
+  add    rax, 1                          add    rdx, 1
+  xor    rcx, rdx                        xor    rcx, r8
+  movabs rdx, 0x100000001b3
+  imul   rcx, rdx                        imul   rcx, rax
+  cmp    rax, rsi                        cmp    rdx, rsi
+  jb     …                               jb     …
+```
+
+So it is a word like any other (`in_instruction` in [`op`](../../lib/native/op.hthr)). The code names it in one place, and it gets its register there. The optimizer computes it before a loop, as it does with all that is the same in every round, and the plan decides whether it can keep the register. `fnv1a` takes 6 instructions for a byte now, as with gcc, and not 7. For the memory from Linux, `start` is an argument of `peek` and `poke` just so that this rule covers it.
 
 ### The target
 
@@ -2947,8 +2966,17 @@ So there is one kind of file, and none whose bytes were only computed by a progr
 runs (stage 3 below), that will be a second kind, and the output must say which one it is.
 
 **How the command does it.** First it asks the kernel for the bytes: `Native::outcome` gives the code of a routine or the reason why there is none, and `Native::file_outcome` the file. Nothing rests on these answers.
-The first question of all is `Native::front_outcome`, for what comes before the routines: the tables of constants, and `copy` if a routine calls it. Then all routines that call nothing and use none of these are in one question, since each question has to load what it mentions. The others
-come one by one and after what they call, because a call has the distance in it, and so has the address of a table.
+The functions in the compiler's language come first in each question and in the proof, and are read once. The first question is `Native::front_outcome`, for what comes before the routines: the tables of constants, and
+`copy` if a routine calls it.
+
+**Each routine is compiled by itself, and then they are linked.** `Native::outcome` takes a routine and what is known of those that it calls. It has the routine at an agreed place, with only its own tables in front, and says besides the code
+where that refers to something outside: the last 4 bytes of a call, or of an instruction that loads the address of a table. `heather build` gives each its place and fills these in (`Code::link`), as a linker does.
+Nothing about this is proved, since the theorems are about the linked bytes.
+
+- Routines whose calls are known are compiled side by side.
+- An answer doesn't change with the rest of the program. The kernel's answers are kept by the content of the question ([`answers.rs`](../../crates/k1-modules/src/answers.rs)), so after an edit only what changed is compiled, and those that call it.
+- A table that begins like another can have one place by itself and two in the program. Then the routine is compiled once more with all tables.
+
 Then it writes a module with the literal bytes and the theorems above. The file is written only if the kernel accepts that module. `--proof <file>` keeps it, and `heather check` proves it again.
 
 **More sections and relocations** fit without a new start. A section is a name, a kind, flags and contents, and the writer takes a list of them. Tables could have one of their own, which nobody may run. A relocation is

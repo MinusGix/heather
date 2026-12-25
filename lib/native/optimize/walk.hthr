@@ -195,12 +195,12 @@ namespace Native {
 
         // ## Before a label
         // Computes these before a part of the program that needs them more than once.
-        // Constants are written at each use anyway.
+        // Constants are written at each use anyway, if an instruction has room for them.
         namespace Graph {
             fn worth_placing(p: Property, c: Option<Class(p)>) → Bool {
                 match c {
                     None => false,
-                    Some(c) => is_found(c.cheap) && (! is_found(c.held) && ! constant_class(p, Some(c)))
+                    Some(c) => is_found(c.cheap) && (! is_found(c.held) && ! written_again_class(p, Some(c)))
                 }
             }
         }

@@ -72,7 +72,7 @@ struct LineAt(text: Text, p: ℕ) {
     inside: p < before.len() + line.len(),
     one: ∀ j: ℕ, j + 1 < line.len() → ¬(line.get(j) = Some(Text::newline())),
     fresh: before = [] ∨ ∃ b: Text, before = b ++ [Text::newline()],
-    ends: rest = [] ∨ ∃ l: Text, line = l ++ [Text::newline()]
+    ends: (rest = [] ∧ ¬(Text::newline() ∈ line)) ∨ ∃ l: Text, line = l ++ [Text::newline()] ∧ ¬(Text::newline() ∈ l)
 }
 
 // What is said of a line that ends with a newline.
@@ -101,7 +101,7 @@ theorem Text::line_at(text: Text, p: ℕ, there: p < text.len()): LineAt(text, p
                 [] => by ground(there),
                 [_, .._] => Refl(),
             };
-            LineAt { before: [], line: text, rest: [], whole: (append_nil(text)).symm, lines: lines.trans(alone), after: by omega, inside: there, one: one, fresh: Inl(Refl()), ends: Inl(Refl()) }
+            LineAt { before: [], line: text, rest: [], whole: (append_nil(text)).symm, lines: lines.trans(alone), after: by omega, inside: there, one: one, fresh: Inl(Refl()), ends: Inl(⟨Refl(), none⟩) }
         },
         Some((line, rest)) => {
             have parts := text.cut_some;
@@ -111,7 +111,7 @@ theorem Text::line_at(text: Text, p: ℕ, there: p < text.len()): LineAt(text, p
             have shorter: rest.len() < text.len() := Text::cut_shorter(cut);
             have one: ∀ j: ℕ, j + 1 < line.len() → ¬(line.get(j) = Some(Text::newline())) := only_at_the_end(ends, none);
             if here: p < line.len() {
-                LineAt { before: [], line: line, rest: rest, whole: whole, lines: lines, after: first, inside: here, one: one, fresh: Inl(Refl()), ends: Inr(⟨l, ends⟩) }
+                LineAt { before: [], line: line, rest: rest, whole: whole, lines: lines, after: first, inside: here, one: one, fresh: Inl(Refl()), ends: Inr(⟨l, ends, none⟩) }
             } else {
                 have size: text.len() = line.len() + rest.len() := cong_fn(λ t => t.len(), whole).trans(len_append(line, rest));
                 have there := Text::line_at(rest, p - line.len(), by omega);
@@ -292,7 +292,14 @@ struct LineAround(xs: Text, from, n, i, start, stop: ℕ) {
     before: start <= i,
     after: i < stop,
     inside: stop <= n,
-    ends: stop = n ∨ xs.get(stop - 1) = Some(Text::newline())
+    ends: stop = n ∨ xs.get(stop - 1) = Some(Text::newline()),
+    // The same, said of the text as a list.
+    p: ℕ,
+    place: from + p = i,
+    at: LineAt(xs.window(from, n), p),
+    line: xs.window(start, stop) = at.line,
+    first: xs.window(from, start) = at.before,
+    begin: from + at.before.len() = start
 }
 
 theorem Nat::apart({ a, b: ℕ }, h: a <= b): ∃ d: ℕ, a + d = b { ⟨b - a, by omega⟩ }
@@ -310,7 +317,11 @@ theorem line_around(xs: Text, from, n, i: u64, fits: n.toNat() <= xs.len(), on: 
     };
     // workaround: [[omega-five-subtractions]]. Each `-` in the context doubles the time of every `omega`, so the differences get names.
     have ⟨p, place⟩ := Nat::apart(on);
-    have ⟨before, line, rest, whole, lines, after, inside, one, fresh, ends⟩ := text.line_at(p, by omega);
+    have ⟨before, line, rest, whole, lines, after, inside, one, fresh, closed⟩ := text.line_at(p, by omega);
+    have ends: rest = [] ∨ ∃ l: Text, line = l ++ [Text::newline()] := match closed {
+        Inl(⟨last, _⟩) => Inl(last),
+        Inr(⟨l, newline, _⟩) => Inr(⟨l, newline⟩),
+    };
     have parts: text.len() = before.len() + (line.len() + rest.len()) := cong_fn(λ t => t.len(), whole).trans(len_append(before, line ++ rest).trans(cong_fn(λ k => before.len() + k, len_append(line, rest))));
     have there: ∀ k < before.len() + line.len(), xs.get(from.toNat() + k) = (before ++ line).get(k) := λ k less => {
         have all: before ++ (line ++ rest) = (before ++ line) ++ rest := (append_assoc(before, line, rest)).symm;
@@ -363,6 +374,12 @@ theorem line_around(xs: Text, from, n, i: u64, fits: n.toNat() <= xs.len(), on: 
         before: by omega,
         after: by omega,
         inside: by omega,
-        ends: last
+        ends: last,
+        p: p,
+        place: place,
+        at: LineAt { before: before, line: line, rest: rest, whole: whole, lines: lines, after: after, inside: inside, one: one, fresh: fresh, ends: closed },
+        line: the_line,
+        first: the_first,
+        begin: Refl()
     }
 }

@@ -778,7 +778,7 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
     /// program runs. Its variables can stand for constants.
     fn constant(&mut self, e: &Exp, ty: Local, line: &mut Line) -> Result<Option<Held>> {
         if e.args.iter().chain([&e.head]).any(|s| self.t.is_open(s)) { return Ok(None) }
-        let Some(t) = self.machine(ty)? else { return Ok(None) };
+        let Some(t) = self.machine(ty)? else { return self.constants(e, ty, line) };
         // Lanes come from a word or a buffer, which can be the constant.
         // And a block comes from an operation.
         if t.has_lanes() || t.is_block() { return Ok(None) }
@@ -787,6 +787,35 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
         let x = if t == Ty::Bit { self.decided(x)?.unwrap_or(x) } else { x };
         if let Some(held) = self.look(x)? { return Ok(Some(held)) }
         self.constant_of(x, t, line).map(Some)
+    }
+
+    /// Each part of a struct that is known is a constant, such as the tables of a pattern. How
+    /// the struct is worked out is no matter for the code.
+    fn constants(&mut self, e: &Exp, ty: Local, line: &mut Line) -> Result<Option<Held>> {
+        let x = self.t.whole(e)?;
+        let (N::Global(id, _), ty) = (self.t.el.a.head_of(x), self.t.whnf(ty)?) else { return Ok(None) };
+        // One that is written out has its parts already.
+        if !self.t.el.a.is_closed(x) || self.t.el.module.built_by(id).is_some() || matches!(self.t.el.a.get(ty), N::Sigma(..)) { return Ok(None) }
+        let Some(parts) = self.known_parts(ty, x)?.filter(|parts| !parts.is_empty()) else { return Ok(None) };
+        if let Some(held) = self.look(x)? { return Ok(Some(held)) }
+        let mut at = vec![];
+        for (part, t) in parts { at.extend(self.constant_of(part, t, line)?.at) }
+        self.hold(x, ty, &at).map(Some)
+    }
+
+    /// The words and buffers in a struct of structs. `None` if it has a part of another kind,
+    /// such as the functions of an instance, or a block of memory.
+    fn known_parts(&mut self, ty: Local, x: Local) -> Result<Option<Vec<(Local, Ty)>>> {
+        if let Some(t) = self.machine(ty)? { return Ok(matches!(t, Ty::Bit | Ty::Word(_) | Ty::Buffer(_)).then(|| vec![(x, t)])) }
+        if self.kept(ty)?.is_some() || self.lent(ty)?.is_some() { return Ok(None) }
+        let ty = self.t.whnf(ty)?;
+        if matches!(self.t.el.a.get(ty), N::Pi(..)) && self.speaks(ty, false)?.is_some() { return Ok(None) }
+        let mut out = vec![];
+        for (x, ty) in self.fields(ty, x)?.unwrap_or_default() {
+            let Some(parts) = self.known_parts(ty, x)? else { return Ok(None) };
+            out.extend(parts);
+        }
+        Ok(Some(out))
     }
 
     /// `true` or `false`, if matches alone decide a closed `Bool`. Then a match on it can

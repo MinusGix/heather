@@ -42,7 +42,7 @@ fn Kind::then_in(kind: Kind, values: Values()) → Values() {
 // The kind of the longest piece that begins with `c`, and how much of `rest` belongs to it. If no kind has a text that
 // begins here, `c` is a piece by itself.
 fn first_piece(values: Values(), c: Char, rest: List<Char>) → (kind: Kind, len: ℕ) {
-    let begun := Rules::after(Kind::table(values.may_end()), c.stands_for());
+    let begun := Kind::table(values.may_end()).after(c.stands_for());
     (Rules::longest(rest.map(Char::stands_for))(begun)).unwrap_or((Other, 0))
 }
 

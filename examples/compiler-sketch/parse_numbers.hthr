@@ -67,45 +67,19 @@ fn IsList(t: Text, ns: List<ℕ>) → Type { ∃ u, v, w: Text, t = u ++ v ++ w 
 
 // # The grammar reads these and nothing else
 
-theorem sign_words({ c: u8 }, name: String, { t: Text }, { x: u8 }): (sign(c, name)).Word(t, x) ↔ x = c ∧ Spaced([c], t) {
-    ⟨λ ⟨u, v, same, one, spaces, all⟩ => ⟨by ground(one), spaces, by ground(same, one, all), all.right⟩, λ ⟨value, spaces, same, all⟩ => ⟨[c], spaces, same, by ground(value), spaces, Refl(), all⟩⟩
-}
+theorem sign_words({ c: u8 }, name: String, { t: Text }, { x: u8 }): (sign(c, name)).Word(t, x) ↔ x = c ∧ Spaced([c], t) { by ground(Spaced) }
 
-theorem number_words({ t: Text }, { n: ℕ }): number().Word(t, n) ↔ IsNumber(t, n) {
-    ⟨λ ⟨digits, value, _, _, same, ⟨is, some, all⟩, spaces, rest⟩ => ⟨digits, ⟨spaces, by ground(same, is, rest), rest.right⟩, some, all, value⟩,
-        λ ⟨digits, ⟨spaces, same, clean⟩, some, all, value⟩ => ⟨digits, value, digits, spaces, same, ⟨Refl(), some, all⟩, spaces, Refl(), clean⟩⟩
-}
+theorem number_words({ t: Text }, { n: ℕ }): number().Word(t, n) ↔ IsNumber(t, n) { by ground(IsNumber, Spaced) }
 
-theorem next_words({ t: Text }, { n: ℕ }): (comma().then(number())).Word(t, n) ↔ IsNext(t, n) {
-    ⟨λ ⟨u, v, same, ⟨_, left⟩, right⟩ => ⟨u, v, same, (sign_words("").mp(left)).right, number_words.mp(right)⟩,
-        λ ⟨u, v, same, left, right⟩ => ⟨u, v, same, ⟨b',', sign_words("").mpr(⟨Refl(), left⟩)⟩, number_words.mpr(right)⟩⟩
-}
+theorem next_words({ t: Text }, { n: ℕ }): (comma().then(number())).Word(t, n) ↔ IsNext(t, n) { by ground(IsNext, IsNumber, Spaced) }
 
 theorem inside_words({ t: Text }, { ns: List<ℕ> }): (number().separated(comma())).Word(t, ns) ↔ Parser::Separated(IsNumber, IsNext, t, ns) {
-    ⟨λ h => match h {
-        Inl(⟨_, u, v, same, one, _, value, more⟩) => {
-            rw(value);
-            Inr(⟨u, v, same, number_words.mp(one), Parser::Each::mono(λ _ _ => next_words.mp, more)⟩)
-        },
-        Inr(none) => Inl(none),
-    }, λ h => match h {
-        Inl(none) => Inr(none),
-        Inr(h) => match ns {
-            [] => match h {},
-            [n, ..others] => {
-                have ⟨u, v, same, one, more⟩ := h;
-                Inl(⟨n, u, v, same, number_words.mpr(one), others, Refl(), Parser::Each::mono(λ _ _ => next_words.mpr, more)⟩)
-            },
-        },
-    }⟩
+    by ground(Parser::Separated, Parser::First, IsNumber, Spaced, Parser::Each::iff(V := (comma().then(number())).Word, λ _ _ => next_words))
 }
 
 // A text is read as these numbers if it is a list of them.
 theorem numbers_whole(t: Text, ns: List<ℕ>): numbers().whole(t) = Ok(ns) ↔ IsList(t, ns) {
-    Parser::reads_only(by ground(Reader::Apart, Reader::either_of, Reader::only_if, Reader::nothing, is_space, BitVec::is_digit_iff), ⟨
-        λ ⟨u, _, same, ⟨_, open⟩, v, w, inner, inside, _, close⟩ => ⟨u, v, w, by ground(same, inner), (sign_words("").mp(open)).right, inside_words.mp(inside), (sign_words("").mp(close)).right⟩,
-        λ ⟨u, v, w, same, open, inside, close⟩ => ⟨u, v ++ w, same, ⟨b'[', sign_words("").mpr(⟨Refl(), open⟩)⟩, v, w, Refl(), inside_words.mpr(inside), b']', sign_words("").mpr(⟨Refl(), close⟩)⟩
-        ⟩)
+    Parser::reads_only(by ground(Reader::Apart, Reader::either_of, Reader::only_if, Reader::nothing, is_space, BitVec::is_digit_iff), by ground(IsList, Spaced, inside_words))
 }
 
 // # What is written

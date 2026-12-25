@@ -31,6 +31,12 @@ fn started<T>(program: &[u8], with: impl FnOnce(&mut Command) -> io::Result<T>) 
     with(&mut Command::new(&path)).map_err(failed)
 }
 
+/// What a program writes that reads nothing.
+pub fn output(program: &[u8]) -> Result<Vec<u8>, String> {
+    let out = started(program, |command| command.stdin(Stdio::null()).output())?;
+    if out.status.success() { Ok(out.stdout) } else { Err(format!("the program was stopped: {}", out.status)) }
+}
+
 /// Start a whole program, which has this terminal. It decides how `heather` ends.
 pub fn program(program: &[u8]) -> Result<(), String> {
     let status = started(program, Command::status)?;
