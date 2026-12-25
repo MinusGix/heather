@@ -11,30 +11,30 @@ import std::num::nat;
 import std::tactic::ground;
 
 namespace List<A: Compare, B: Compare> {
-    theorem has_row(x: A, ys: List<B>, a: A, b: B): map(ys, λ y => (x, y)).has((a, b)) = (if a = x { ys.has(b) } else { false }) {
+    theorem has_row(x: A, ys: List<B>, a: A, b: B): ys.map(λ y => (x, y)).has((a, b)) = (if a = x { ys.has(b) } else { false }) {
         match ys {
             Nil => by ground(),
             Cons(y, t) with (ih) => by ground(ih, A.eq_bit(a, x), B.eq_bit(b, y), Compare::eq_bit((a, b), (x, y)))
         }
     }
 
-    theorem has_product(xs: List<A>, ys: List<B>, a: A, b: B): list_product(xs, ys).has((a, b)) = (xs.has(a) && ys.has(b)) {
+    theorem has_product(xs: List<A>, ys: List<B>, a: A, b: B): xs.product(ys).has((a, b)) = (xs.has(a) && ys.has(b)) {
         match xs {
             Nil => Refl(),
             Cons(x, t) with (ih) => {
-                rw(List::has_append(map(ys, λ y => (x, y)), list_product(t, ys), (a, b)));
+                rw(List::has_append(ys.map(λ y => (x, y)), t.product(ys), (a, b)));
                 by ground(ih, has_row(x, ys, a, b), A.eq_bit(a, x))
             }
         }
     }
 }
 
-theorem List::len_pairs<A, B>(xs: List<A>, ys: List<B>): len(list_product(xs, ys)) = len(xs) * len(ys) {
+theorem List::len_pairs<A, B>(xs: List<A>, ys: List<B>): xs.product(ys).len() = xs.len() * ys.len() {
     match xs {
         Nil => Refl(),
         Cons(x, t) with (ih) => calc {
-            len(map(ys, pair_with(x)) ++ list_product(t, ys)) = len(map(ys, pair_with(x))) + len(list_product(t, ys)) := len_append(_, _),
-            = len(ys) + len(t) * len(ys) := by rw(len_map(ys, pair_with<A, B>(x)), ih),
+            (ys.map(pair_with(x)) ++ t.product(ys)).len() = ys.map(pair_with(x)).len() + t.product(ys).len() := len_append(_, _),
+            = ys.len() + t.len() * ys.len() := by rw(len_map(ys, pair_with<A, B>(x)), ih),
         }
     }
 }
@@ -47,14 +47,14 @@ theorem Increasing::nodup<A: Compare>(xs: List<A>): Increasing(xs) → NoDup(xs)
 }
 
 namespace FinSet<A: Compare, B: Compare> {
-    fn product(s: FinSet<A>, t: FinSet<B>) → FinSet<Pair<A, B>> { FinSet::of(list_product(s.elems, t.elems)) }
+    fn product(s: FinSet<A>, t: FinSet<B>) → FinSet<Pair<A, B>> { FinSet::of(s.elems.product(t.elems)) }
 
     theorem has_product(s: FinSet<A>, t: FinSet<B>, a: A, b: B): s.product(t).has((a, b)) = (s.has(a) && t.has(b)) {
         FinSet::has_of(_, (a, b)).trans(List::has_product(s.elems, t.elems, a, b))
     }
 
     theorem size_product(s: FinSet<A>, t: FinSet<B>): s.product(t).size() = s.size() * t.size() {
-        have once: NoDup(list_product(s.elems, t.elems)) :=
+        have once: NoDup(s.elems.product(t.elems)) :=
             nodup_product(s.elems, t.elems, Increasing::nodup(t.elems, Increasing::recover(t.increasing)), Increasing::nodup(s.elems, Increasing::recover(s.increasing)));
         FinSet::size_of(_, once).trans(List::len_pairs(s.elems, t.elems))
     }
@@ -93,11 +93,11 @@ theorem FinSet::le_insert<A: Compare>(x: A, s, u: FinSet<A>): u ⊆ [x] ∪ s �
 fn List::subsets<A: Compare>(xs: List<A>) → List<FinSet<A>> {
     match xs {
         Nil => [[]],
-        Cons(x, t) with (ih) => ih ++ map(ih, λ u => [x] ∪ u)
+        Cons(x, t) with (ih) => ih ++ ih.map(λ u => [x] ∪ u)
     }
 }
 
-theorem List::nodup_map_on<A, B>(xs: List<A>, f: A → B): (∀ a, b: A, a ∈ xs → b ∈ xs → f(a) = f(b) → a = b) → NoDup(xs) → NoDup(map(xs, f)) {
+theorem List::nodup_map_on<A, B>(xs: List<A>, f: A → B): (∀ a, b: A, a ∈ xs → b ∈ xs → f(a) = f(b) → a = b) → NoDup(xs) → NoDup(xs.map(f)) {
     match xs {
         Nil => λ _ _ => Triv,
         Cons(x, t) with (ih) => λ inj once => ⟨λ again => {
@@ -140,15 +140,15 @@ namespace List<A: Compare> {
         }
     }
 
-    theorem len_subsets(xs: List<A>): len(xs.subsets()) = 2 ^ len(xs) {
+    theorem len_subsets(xs: List<A>): xs.subsets().len() = 2 ^ xs.len() {
         match xs {
             Nil => Refl(),
             Cons(x, t) with (ih) => {
                 let add: FinSet<A> → FinSet<A> := λ u => [x] ∪ u;
                 calc {
-                    len(t.subsets() ++ map(t.subsets(), add)) = len(t.subsets()) + len(map(t.subsets(), add)) := len_append(_, _),
-                    = 2 ^ len(t) + 2 ^ len(t) := by rw(len_map(t.subsets(), add), ih, ih),
-                    = 2 ^ Succ(len(t)) := pow_two_succ_add(len(t)),
+                    (t.subsets() ++ t.subsets().map(add)).len() = t.subsets().len() + t.subsets().map(add).len() := len_append(_, _),
+                    = 2 ^ t.len() + 2 ^ t.len() := by rw(len_map(t.subsets(), add), ih, ih),
+                    = 2 ^ Succ(t.len()) := pow_two_succ_add(t.len()),
                 }
             }
         }
@@ -164,7 +164,7 @@ namespace List<A: Compare> {
                 };
                 let add: FinSet<A> → FinSet<A> := λ u => [x] ∪ u;
                 have there: (∀ u: FinSet<A>, x ∈ add(u)) := λ u => by ground(FinSet::has_union(FinSet::of([x]), u, x), FinSet::has_single(x, x), A.eq_bit(x, x));
-                have apart: (∀ u ∈ t.subsets(), u ∉ map(t.subsets(), add)) := λ u m again => {
+                have apart: (∀ u ∈ t.subsets(), u ∉ t.subsets().map(add)) := λ u m again => {
                     let ⟨v, _, e⟩ := mem_map_inv(t.subsets(), add, u, again);
                     by ground(out(u, m), there(v), e)
                 };
@@ -190,7 +190,7 @@ namespace FinSet<A: Compare> {
 
     theorem nodup_subsets(s: FinSet<A>): NoDup(s.subsets()) { List::nodup_subsets(s.elems, Increasing::recover(s.increasing)) }
 
-    theorem len_subsets(s: FinSet<A>): len(s.subsets()) = 2 ^ s.size() { List::len_subsets(s.elems) }
+    theorem len_subsets(s: FinSet<A>): s.subsets().len() = 2 ^ s.size() { List::len_subsets(s.elems) }
 
     // The lists of length `n` with elements from `s`.
     fn lists(s: FinSet<A>, n: ℕ) → FinSet<List<A>> {
@@ -218,7 +218,7 @@ namespace FinSet<A: Compare> {
         }
     }
 
-    theorem has_lists(s: FinSet<A>, n: ℕ): ∀ xs: List<A>, xs ∈ s.lists(n) ↔ len(xs) = n ∧ xs.all(s.has) {
+    theorem has_lists(s: FinSet<A>, n: ℕ): ∀ xs: List<A>, xs ∈ s.lists(n) ↔ xs.len() = n ∧ xs.all(s.has) {
         match n {
             0 => λ xs => match xs {
                 Nil => ⟨λ _ => ⟨Refl(), Refl()⟩, λ _ => Refl()⟩,

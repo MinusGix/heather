@@ -32,9 +32,9 @@ namespace Ratio {
 
     fn minus(a, places: Nat) → Ratio { signed(true, a, pow(2, places)) }
 
-    fn size(x: Ratio) → Nat { natAbs(x.top) }
+    fn size(x: Ratio) → Nat { Int::natAbs(x.top) }
 
-    fn negative(x: Ratio) → Bool { bne(toNat(x.top), size(x)) }
+    fn negative(x: Ratio) → Bool { bne(Int::toNat(x.top), size(x)) }
 
     fn flip(s: Bool, x: Ratio) → Ratio { signed(bne(negative(x), s), size(x), x.bottom) }
 

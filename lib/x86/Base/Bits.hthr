@@ -8,6 +8,8 @@ import x86::Std::BitVec;
 import x86::Std::Int;
 import x86::Std::List;
 import x86::Std::Nat;
+import x86::Init::Basic::{ List::foldr, List::map };
+import x86::Std::List::{ List::filter, List::foldl };
 
 // An `n`-bit word. The model uses the functions below, negation, literals such as `5 # 64`, and
 // `+ - * / % &&& ||| ^^^ ~~~ <<< >>> ++ == !=`.

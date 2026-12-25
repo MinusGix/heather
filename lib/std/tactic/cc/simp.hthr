@@ -184,7 +184,7 @@ fn simp_pick(h: Host, entries: List<SimpSet>, types: List<SimpType>) → List<Si
     }
 }
 
-fn simp_named(sets: List<SimpSet>) → List<SimpChoice> { map(sets, |s: SimpSet| SimpChoice::mk(s, Named)) }
+fn simp_named(sets: List<SimpSet>) → List<SimpChoice> { sets.map(|s: SimpSet| SimpChoice::mk(s, Named)) }
 
 fn prepend_laws(xs: List<Nat>, tailReply: EngineReply<List<Nat>>) → EngineReply<List<Nat>> {
     match tailReply {
@@ -216,7 +216,7 @@ fn simp_laws_of(h: Host, chosen: List<SimpChoice>) → EngineReply<List<Nat>> {
     }
 }
 
-fn simp_notes(chosen: List<SimpChoice>) → List<EngineNote> { map(chosen, |c: SimpChoice| Tried(c.set.name, c.why)) }
+fn simp_notes(chosen: List<SimpChoice>) → List<EngineNote> { chosen.map(|c: SimpChoice| Tried(c.set.name, c.why)) }
 
 fn run_laws(h: Host, chosen: List<SimpChoice>, run: List<Nat> → EngineReply<Nat>, notes: List<EngineNote>) → EngineReply<Nat> {
     match simp_laws_of(h, chosen) {
@@ -254,19 +254,19 @@ fn checkedHost(h: Host, handle: Nat → Nat) → Host { h with { resolve = |i: N
 fn checkReply(reply: EngineReply<Nat>, sets: List<Nat>) → EngineReply<Nat> {
     match reply {
         EngineAccepted(p) => EngineAccepted(p),
-        EngineRefused(w, ns) => EngineRefused(w, map(sets, |i: Nat| Tried(i, Named))),
+        EngineRefused(w, ns) => EngineRefused(w, sets.map(|i: Nat| Tried(i, Named))),
         Unresolved(s, k, w) => Unresolved(s, k, w),
     }
 }
 
-theorem simp_nat_arith_checked(h: Host, handle: Nat → Nat): simp_check(checkedHost(h, handle), [simp_nat_arith()]) == checkReply(h.check(map(engine_count_from(10, 7), handle)), [4]) { Refl() }
+theorem simp_nat_arith_checked(h: Host, handle: Nat → Nat): simp_check(checkedHost(h, handle), [simp_nat_arith()]) == checkReply(h.check(engine_count_from(10, 7).map(handle)), [4]) { Refl() }
 
-theorem simp_list_shape_checked(h: Host, handle: Nat → Nat): simp_check(checkedHost(h, handle), [simp_list_shape()]) == checkReply(h.check(map(engine_count_from(17, 9), handle)), [5]) { Refl() }
+theorem simp_list_shape_checked(h: Host, handle: Nat → Nat): simp_check(checkedHost(h, handle), [simp_list_shape()]) == checkReply(h.check(engine_count_from(17, 9).map(handle)), [5]) { Refl() }
 
-theorem simp_core_defaults_checked(h: Host, handle: Nat → Nat): simp_check(checkedHost(h, handle), [simp_nat_arith(), simp_list_shape()]) == checkReply(h.check(map(engine_count_from(10, 16), handle)), [4, 5]) { Refl() }
+theorem simp_core_defaults_checked(h: Host, handle: Nat → Nat): simp_check(checkedHost(h, handle), [simp_nat_arith(), simp_list_shape()]) == checkReply(h.check(engine_count_from(10, 16).map(handle)), [4, 5]) { Refl() }
 
-theorem simp_list_windows_checked(h: Host, handle: Nat → Nat): simp_check(checkedHost(h, handle), [simp_nat_arith(), simp_list_shape(), simp_list_windows()]) == checkReply(h.check(map(engine_count_from(10, 26), handle)), [4, 5, 6]) { Refl() }
+theorem simp_list_windows_checked(h: Host, handle: Nat → Nat): simp_check(checkedHost(h, handle), [simp_nat_arith(), simp_list_shape(), simp_list_windows()]) == checkReply(h.check(engine_count_from(10, 26).map(handle)), [4, 5, 6]) { Refl() }
 
-theorem simp_vector_entries_checked(h: Host, handle: Nat → Nat): simp_check(checkedHost(h, handle), [simp_list_shape(), simp_list_windows(), simp_vector_entries()]) == checkReply(h.check(map(engine_count_from(17, 22), handle)), [5, 6, 7]) { Refl() }
+theorem simp_vector_entries_checked(h: Host, handle: Nat → Nat): simp_check(checkedHost(h, handle), [simp_list_shape(), simp_list_windows(), simp_vector_entries()]) == checkReply(h.check(engine_count_from(17, 22).map(handle)), [5, 6, 7]) { Refl() }
 
-theorem simp_bitvec_nat_checked(h: Host, handle: Nat → Nat): simp_check(checkedHost(h, handle), [simp_nat_arith(), simp_bitvec_nat()]) == checkReply(h.check(map(engine_append(engine_count_from(10, 7), engine_count_from(39, 6)), handle)), [4, 8]) { Refl() }
+theorem simp_bitvec_nat_checked(h: Host, handle: Nat → Nat): simp_check(checkedHost(h, handle), [simp_nat_arith(), simp_bitvec_nat()]) == checkReply(h.check(engine_append(engine_count_from(10, 7), engine_count_from(39, 6)).map(handle)), [4, 8]) { Refl() }

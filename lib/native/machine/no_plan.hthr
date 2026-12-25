@@ -57,7 +57,7 @@ import x86::Thread::Asm;
 import x86::Thread::Follow;
 import x86::Thread::Path;
 import x86::Std::Nat;
-import std::data::list::list::{ map, nth_map_some };
+import std::data::list::list::{ List::map, nth_map_some };
 import native::program;
 import native::native;
 import self::target;
@@ -106,7 +106,7 @@ namespace Native {
         by_kind(_, Refl())
     }
 
-    theorem places_count(n: Nat): (p: Nat) → len(places_from(n)(p)) = n {
+    theorem places_count(n: Nat): (p: Nat) → places_from(n)(p).len() = n {
         match n {
             Zero => λ _ => Refl(),
             Succ(_) with (ih) => λ p => map_eq(λ(k: Nat) => Succ(k), _, _, ih(Succ(p)))
@@ -116,7 +116,7 @@ namespace Native {
     theorem six_more(n, l: Nat, h: l = sub(n, 6)): n <= 6 + l { by omega }
 
     // There is a place for each argument.
-    theorem enough_places(words: Nat, ways: Ways()): words <= len((system_v(words, ways)).args) { six_more(words, _, places_count(sub(words, 6))(15)) }
+    theorem enough_places(words: Nat, ways: Ways()): words <= (system_v(words, ways)).args.len() { six_more(words, _, places_count(sub(words, 6))(15)) }
 
     // ## The places are different ones
     theorem less_step(p, q: Nat, h: p < q): p < Succ(q) { by omega }
@@ -208,16 +208,16 @@ namespace Native {
 
     // With one way to return and up to nine words, all are in registers, and register 0 is
     // one of them. Otherwise it is free, and there can be slots.
-    theorem results_are(P: List<Nat> → Nat → Sort, ways: Ways(), few: many_ways(ways) = false → P([0, 2, 1, 3, 4, 5, 6, 7, 8])(0), more: (k: Nat) → P(append([2, 1, 3, 4, 5, 6, 7, 8], places_from(k)(15)))(k)): P(append(result_regs(ways), places_from(results_over(ways))(15)))(results_over(ways)) {
+    theorem results_are(P: List<Nat> → Nat → Sort, ways: Ways(), few: many_ways(ways) = false → P([0, 2, 1, 3, 4, 5, 6, 7, 8])(0), more: (k: Nat) → P(List::append([2, 1, 3, 4, 5, 6, 7, 8], places_from(k)(15)))(k)): P(result_regs(ways) ++ places_from(results_over(ways))(15))(results_over(ways)) {
         let all := λ(b: Bool) => {
             let regs: List<Nat> := way(b, [0, 2, 1, 3, 4, 5, 6, 7, 8], [2, 1, 3, 4, 5, 6, 7, 8]);
-            let k := sub(most_words(ways), len(regs));
-            P(append(regs, places_from(k)(15)))(k)
+            let k := sub(most_words(ways), regs.len());
+            P(regs ++ places_from(k)(15))(k)
         };
         match bool_dec(rax_too(ways)) {
             Inl(yes) => {
                 have both: Pair<many_ways(ways) = false, leb(most_words(ways), 9) = true> := not_and(_, _, yes);
-                eq_subst_l(all, yes, eq_subst_l(λ(k: Nat) => P(append([0, 2, 1, 3, 4, 5, 6, 7, 8], places_from(k)(15)))(k), none_over(_, le_of_leb(_, _, both.snd)), few(both.fst)))
+                eq_subst_l(all, yes, eq_subst_l(λ(k: Nat) => P(List::append([0, 2, 1, 3, 4, 5, 6, 7, 8], places_from(k)(15)))(k), none_over(_, le_of_leb(_, _, both.snd)), few(both.fst)))
             },
             Inr(no) => eq_subst_l(all, no, more(_))
         }
@@ -226,16 +226,16 @@ namespace Native {
     theorem six_less(m, l: Nat): m <= l + sub(m, l) { by omega }
 
     // There is a place for each result.
-    theorem enough_results(words: Nat, ways: Ways()): most_words(ways) <= len((system_v(words, ways)).results) { eq_subst_l(λ(l: Nat) => most_words(ways) <= l, all_places(result_regs(ways), places_from(results_over(ways))(15)).trans(map_eq(λ(l: Nat) => len(result_regs(ways)) + l, _, _, places_count(results_over(ways))(15))), six_less(_, _)) }
+    theorem enough_results(words: Nat, ways: Ways()): most_words(ways) <= (system_v(words, ways)).results.len() { eq_subst_l(λ(l: Nat) => most_words(ways) <= l, all_places(result_regs(ways), places_from(results_over(ways))(15)).trans(map_eq(λ(l: Nat) => result_regs(ways).len() + l, _, _, places_count(results_over(ways))(15))), six_less(_, _)) }
 
-    theorem enough_with_way(b: Bool, m: Nat, ps: List<Nat>, h: m <= len(ps)): way(b, 1, 0) + m <= len(way(b, Cons(0, ps), ps)) {
+    theorem enough_with_way(b: Bool, m: Nat, ps: List<Nat>, h: m <= ps.len()): way(b, 1, 0) + m <= way(b, Cons(0, ps), ps).len() {
         match b {
-            true => (by omega: 1 + m <= Succ(len(ps))),
-            false => (by omega: 0 + m <= len(ps))
+            true => (by omega: 1 + m <= Succ(ps.len())),
+            false => (by omega: 0 + m <= ps.len())
         }
     }
 
-    theorem taken_after(up, n, m: Nat, ps, qs: List<Nat>): all_regs_(ps) = true → can_take(up, n, m, qs) = true → can_take(up, n, m, append(ps, qs)) = true {
+    theorem taken_after(up, n, m: Nat, ps, qs: List<Nat>): all_regs_(ps) = true → can_take(up, n, m, qs) = true → can_take(up, n, m, ps ++ qs) = true {
         match ps {
             Nil => λ _ h => h,
             Cons(_, _) with (ih) => λ regs h => {
@@ -246,7 +246,7 @@ namespace Native {
     }
 
     // A caller can take all results from their places.
-    theorem results_taken(up, n, m: Nat, le: up <= m, ways: Ways(), over: results_over(ways) <= up): can_take(up, n, m, way(many_ways(ways), Cons(0, append(result_regs(ways), places_from(results_over(ways))(15))), append(result_regs(ways), places_from(results_over(ways))(15)))) = true {
+    theorem results_taken(up, n, m: Nat, le: up <= m, ways: Ways(), over: results_over(ways) <= up): can_take(up, n, m, way(many_ways(ways), Cons(0, result_regs(ways) ++ places_from(results_over(ways))(15)), result_regs(ways) ++ places_from(results_over(ways))(15))) = true {
         let Take := λ(ps: List<Nat>)(k: Nat) => k <= up → can_take(up, n, m, way(many_ways(ways), Cons(0, ps), ps)) = true;
         results_are(Take, ways, λ one _ => eq_subst_l(λ(b: Bool) => can_take(up, n, m, way(b, [0, 0, 2, 1, 3, 4, 5, 6, 7, 8], [0, 2, 1, 3, 4, 5, 6, 7, 8])) = true, one, Refl()), λ k few => {
             have slots: can_take(up, n, m, places_from(k)(15)) = true := slots_taken(up, n, m, k)(0, first_slots(up, n, m, k, le, few));
@@ -266,7 +266,7 @@ namespace Native {
         }, λ name e => {
             let g := Entrance::inside(e);
             let v := plain_convention(g);
-            have results: way(many_ways(ways_out(e.ways)), 1, 0) + most_words(ways_out(e.ways)) <= len(way(many_ways(ways_out(e.ways)), Cons(0, v.results), v.results)) := enough_with_way(_, _, _, le_trans(_, _, _, most_out(e.ways), enough_results(args_count(g), e.ways)));
+            have results: way(many_ways(ways_out(e.ways)), 1, 0) + most_words(ways_out(e.ways)) <= way(many_ways(ways_out(e.ways)), Cons(0, v.results), v.results).len() := enough_with_way(_, _, _, le_trans(_, _, _, most_out(e.ways), enough_results(args_count(g), e.ways)));
             way_true(_, _, _, leb_true(_, _, enough_places(args_count(g), e.ways))).trans(leb_true(_, _, results))
         }, f)
     }
@@ -349,7 +349,7 @@ namespace Native {
         }
     }
 
-    theorem untouched_after(p: Nat, ps, qs: List<Nat>): all_untouched(p, ps) = true → all_untouched(p, qs) = true → all_untouched(p, append(ps, qs)) = true {
+    theorem untouched_after(p: Nat, ps, qs: List<Nat>): all_untouched(p, ps) = true → all_untouched(p, qs) = true → all_untouched(p, ps ++ qs) = true {
         match ps {
             Nil => λ _ h => h,
             Cons(_, _) with (ih) => λ h g => {
@@ -360,7 +360,7 @@ namespace Native {
     }
 
     // First registers, but not register 0, and then slots.
-    theorem apart_after(up, n, m, i, k: Nat, qs: places_apart(up, n, m, places_from(k)(15 + i)) = true, ps: List<Nat>): all_regs_(ps) = true → clear_of(0, ps) = true → places_apart(up, n, m, ps) = true → places_apart(up, n, m, append(ps, places_from(k)(15 + i))) = true {
+    theorem apart_after(up, n, m, i, k: Nat, qs: places_apart(up, n, m, places_from(k)(15 + i)) = true, ps: List<Nat>): all_regs_(ps) = true → clear_of(0, ps) = true → places_apart(up, n, m, ps) = true → places_apart(up, n, m, ps ++ places_from(k)(15 + i)) = true {
         match ps {
             Nil => λ _ _ _ => qs,
             Cons(p, ps) with (ih) => λ regs clear ok => {
@@ -374,21 +374,21 @@ namespace Native {
         }
     }
 
-    theorem gives_apart(up, n, own, words: Nat, ways: Ways(), le: up + n <= own): places_apart(up, n, all_slots(own, system_v(words, ways)), append((from_inside(own, system_v(words, ways))).kept, (from_inside(own, system_v(words, ways))).results)) = true {
+    theorem gives_apart(up, n, own, words: Nat, ways: Ways(), le: up + n <= own): places_apart(up, n, all_slots(own, system_v(words, ways)), (from_inside(own, system_v(words, ways))).kept ++ (from_inside(own, system_v(words, ways))).results) = true {
         let over := (system_v(words, ways)).over;
         let m := Succ(own) + over;
         have address_: usable(up, n, m, 15 + own) = true := above_usable(up, n, m, own, by omega, by omega);
-        let Apart := λ(ps: List<Nat>)(k: Nat) => k <= over → places_apart(up, n, m, Cons(15 + own, append([9, 10, 11, 12, 13, 14], all_inside(own, ps)))) = true;
+        let Apart := λ(ps: List<Nat>)(k: Nat) => k <= over → places_apart(up, n, m, Cons(15 + own, List::append([9, 10, 11, 12, 13, 14], all_inside(own, ps)))) = true;
         results_are(Apart, ways, λ _ _ => both_hold(_, _, address_, both_hold(_, _, registers_later(own, _, Refl()), Refl())), λ k few => {
             let regs: List<Nat> := [9, 10, 11, 12, 13, 14, 2, 1, 3, 4, 5, 6, 7, 8];
             let slots := places_from(k)(15 + (Succ(own) + 0));
-            have rest: places_apart(up, n, m, append(regs, slots)) = true := apart_after(up, n, m, Succ(own) + 0, k, slots_apart_(up, n, m, k)(Succ(own) + 0, above_own(up, n, own, over, k, le, few)), regs, Refl(), Refl(), Refl());
-            have first: all_untouched(15 + own, append(regs, slots)) = true := untouched_after(15 + own, regs, slots, registers_later(own, _, Refl()), untouched_later(15 + own, no_zero(own), k)(15 + (Succ(own) + 0), return_first(own)));
-            eq_subst_l(λ(ps: List<Nat>) => places_apart(up, n, m, Cons(15 + own, append(regs, ps))) = true, slots_inside(own, k)(0), both_hold(_, _, address_, both_hold(_, _, first, rest)))
+            have rest: places_apart(up, n, m, regs ++ slots) = true := apart_after(up, n, m, Succ(own) + 0, k, slots_apart_(up, n, m, k)(Succ(own) + 0, above_own(up, n, own, over, k, le, few)), regs, Refl(), Refl(), Refl());
+            have first: all_untouched(15 + own, regs ++ slots) = true := untouched_after(15 + own, regs, slots, registers_later(own, _, Refl()), untouched_later(15 + own, no_zero(own), k)(15 + (Succ(own) + 0), return_first(own)));
+            eq_subst_l(λ(ps: List<Nat>) => places_apart(up, n, m, Cons(15 + own, regs ++ ps)) = true, slots_inside(own, k)(0), both_hold(_, _, address_, both_hold(_, _, first, rest)))
         })(larger_right(_, _, over, le_refl(over)).snd)
     }
 
-    theorem clear_after(ps, qs: List<Nat>): clear_of(0, ps) = true → clear_of(0, qs) = true → clear_of(0, append(ps, qs)) = true {
+    theorem clear_after(ps, qs: List<Nat>): clear_of(0, ps) = true → clear_of(0, qs) = true → clear_of(0, ps ++ qs) = true {
         match ps {
             Nil => λ _ h => h,
             Cons(_, _) with (ih) => λ h g => {
@@ -422,8 +422,8 @@ namespace Native {
         let k := sub(words, 6);
         have address_: usable(up, n, m, 15 + own) = true := above_usable(up, n, m, own, by omega, by omega);
         have few: k <= v.over := (larger_right(_, _, v.over, le_refl(v.over))).fst;
-        have takes: can_take(up, n, m, append((from_inside(own, v)).kept, (from_inside(own, v)).args)) = true := eq_subst_l(λ(ps: List<Nat>) => can_take(up, n, m, Cons(15 + own, append([9, 10, 11, 12, 13, 14, 4, 3, 2, 1, 5, 6], ps))) = true, slots_inside(own, k)(0), both_hold(_, _, address_, both_hold(_, _, either_last(_, _, clear_after([9, 10, 11, 12, 13, 14, 4, 3, 2, 1, 5, 6], _, Refl(), slots_clear(k)(Succ(own) + 0))), taken_after(up, n, m, [9, 10, 11, 12, 13, 14, 4, 3, 2, 1, 5, 6], _, Refl(), slots_taken(up, n, m, k)(Succ(own) + 0, above_own(up, n, own, v.over, k, by omega, few))))));
-        have gives: places_apart(up, n, m, append((from_inside(own, v)).kept, (from_inside(own, v)).results)) = true := gives_apart(up, n, own, words, ways, by omega);
+        have takes: can_take(up, n, m, (from_inside(own, v)).kept ++ (from_inside(own, v)).args) = true := eq_subst_l(λ(ps: List<Nat>) => can_take(up, n, m, Cons(15 + own, List::append([9, 10, 11, 12, 13, 14, 4, 3, 2, 1, 5, 6], ps))) = true, slots_inside(own, k)(0), both_hold(_, _, address_, both_hold(_, _, either_last(_, _, clear_after([9, 10, 11, 12, 13, 14, 4, 3, 2, 1, 5, 6], _, Refl(), slots_clear(k)(Succ(own) + 0))), taken_after(up, n, m, [9, 10, 11, 12, 13, 14, 4, 3, 2, 1, 5, 6], _, Refl(), slots_taken(up, n, m, k)(Succ(own) + 0, above_own(up, n, own, v.over, k, by omega, few))))));
+        have gives: places_apart(up, n, m, (from_inside(own, v)).kept ++ (from_inside(own, v)).results) = true := gives_apart(up, n, own, words, ways, by omega);
         have places: has_places(v, params, ways) = true := both_hold(_, _, leb_true(_, _, enough_places(words, ways)), both_hold(_, _, leb_true(_, _, enough_results(words, ways)), first_free(words, ways)));
         both_hold(_, _, places, both_hold(_, _, chosen, either_last(_, _, both_hold(_, _, takes, both_hold(_, _, gives, calls_made(up, n, m, by omega, picked.code)(le_refl(_)))))))
     }
@@ -438,7 +438,7 @@ namespace Native {
 
     theorem whole_run(k: Nat): 0 + k <= k { by omega }
 
-    theorem given_after(k: Nat, ps, qs: List<Nat>): all_regs_(ps) = true → all_given(k, qs) = true → all_given(k, append(ps, qs)) = true {
+    theorem given_after(k: Nat, ps, qs: List<Nat>): all_regs_(ps) = true → all_given(k, qs) = true → all_given(k, ps ++ qs) = true {
         match ps {
             Nil => λ _ h => h,
             Cons(p, _) with (ih) => λ regs h => {

@@ -10,9 +10,9 @@ fn scale_floor(e: Int, lg: Nat) → Int {
     }
 }
 
-fn scaled_shift(F: Format, lg, mant: Nat, exp: Int) → Int { isub(OfNat(fprec(F) + 2), iadd(isub(OfNat(width(mant)), OfNat(1)), scale_floor(exp, lg))) }
+fn scaled_shift(F: Format, lg, mant: Nat, exp: Int) → Int { isub(OfNat(fprec(F) + 2), iadd(isub(OfNat(mant.width()), OfNat(1)), scale_floor(exp, lg))) }
 
-fn round_scaled(F: Format, mode: Mode, base: Nat, bp: 1 <= base, lg, mant: Nat, exp: Int) → Float(F) { round_quot_at(F, mode, false, mul(mant, pow_sq(base, pos_part(exp))), pow_sq(base, neg_part(exp)), OfNat(0), scaled_shift(F, lg, mant, exp)) }
+fn round_scaled(F: Format, mode: Mode, base: Nat, bp: 1 <= base, lg, mant: Nat, exp: Int) → Float(F) { round_quot_at(F, mode, false, mul(mant, pow_sq(base, exp.pos_part())), pow_sq(base, exp.neg_part()), OfNat(0), scaled_shift(F, lg, mant, exp)) }
 
 fn round_decimal(F: Format, mode: Mode, d: Decimal) → Float(F) { round_scaled(F, mode, 10, ten_positive(), 217706, d.mant, d.exp) }
 
@@ -26,9 +26,9 @@ fn Denotes(F: Format, r: Float(F), x: Rat) → Sort {
     }
 }
 
-fn dy_lhs(m: Nat, q: Int, base: Nat, exp: Int) → Nat { mul(mul(m, pow_sq(2, pos_part(q))), pow_sq(base, neg_part(exp))) }
+fn dy_lhs(m: Nat, q: Int, base: Nat, exp: Int) → Nat { mul(mul(m, pow_sq(2, q.pos_part())), pow_sq(base, exp.neg_part())) }
 
-fn dy_rhs(q: Int, base, mant: Nat, exp: Int) → Nat { mul(mul(mant, pow_sq(base, pos_part(exp))), pow_sq(2, neg_part(q))) }
+fn dy_rhs(q: Int, base, mant: Nat, exp: Int) → Nat { mul(mul(mant, pow_sq(base, exp.pos_part())), pow_sq(2, q.neg_part())) }
 
 fn dy_exact(s: Bool, m: Nat, q: Int, base, mant: Nat, exp: Int) → Bool { isame(of_sign(s, dy_lhs(m, q, base, exp)), OfNat(dy_rhs(q, base, mant, exp))) }
 
@@ -59,7 +59,7 @@ theorem literal_cross(s: Bool, m, a, b, u, v: Nat, p: 1 <= b): of_sign(s, mul(mu
 
 theorem literal_reflect(a, b, c, d: Int, left: a == c, right: b == d): Reflects(c == d, isame(a, b)) = ⟨λ(h: isame(a, b) == true) => Eq::trans(left, isame_sound(a, b, h).trans(right)), λ(h: isame(a, b) == false, e: c == d) => ine_of_same(a, b, h, Eq::trans(left, Eq::trans(e, right)))⟩;
 
-theorem dy_exact_reflects(s: Bool, m: Nat, q: Int, base: Nat, bp: 1 <= base, mant: Nat, exp: Int): Reflects(rSame(drat(Dyadic::mk(of_sign(s, m), q)), scaled(base, bp, mant, exp)), dy_exact(s, m, q, base, mant, exp)) = literal_reflect(of_sign(s, dy_lhs(m, q, base, exp)), OfNat(dy_rhs(q, base, mant, exp)), cross(drat(Dyadic::mk(of_sign(s, m), q)), scaled(base, bp, mant, exp)), cross(scaled(base, bp, mant, exp), drat(Dyadic::mk(of_sign(s, m), q))), literal_cross(s, m, 2, base, pos_part(q), neg_part(exp), bp), literal_cross(false, mant, base, 2, pos_part(exp), neg_part(q), two_positive()));
+theorem dy_exact_reflects(s: Bool, m: Nat, q: Int, base: Nat, bp: 1 <= base, mant: Nat, exp: Int): Reflects(rSame(drat(Dyadic::mk(of_sign(s, m), q)), scaled(base, bp, mant, exp)), dy_exact(s, m, q, base, mant, exp)) = literal_reflect(of_sign(s, dy_lhs(m, q, base, exp)), OfNat(dy_rhs(q, base, mant, exp)), cross(drat(Dyadic::mk(of_sign(s, m), q)), scaled(base, bp, mant, exp)), cross(scaled(base, bp, mant, exp), drat(Dyadic::mk(of_sign(s, m), q))), literal_cross(s, m, 2, base, q.pos_part(), exp.neg_part(), bp), literal_cross(false, mant, base, 2, exp.pos_part(), q.neg_part(), two_positive()));
 
 theorem literal_false(): Reflects(Empty, false) = ⟨λ(h: false == true) => impossible_ft(h), λ(h: false == false, e: Empty) => e⟩;
 

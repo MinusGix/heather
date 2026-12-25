@@ -30,10 +30,10 @@ namespace Processor {
     fn middle → List<Step> { [step(simple, 1, [0, 1], 2), step(shift, 1, [2], 2), step(simple, 1, [0, 2], 2), step(load, 5, [2], 3)] }
 
     // `if xs[m] < c { lo := m + 1; } else { hi := m; }`. After the guess, `lo` is there as soon as `m` is.
-    fn search_by_jump(wrong: ℕ) → List<Step> { append(middle, [jump(wrong, [3]), step(free, 0, [2], 0), jump(0, [0, 1])]) }
+    fn search_by_jump(wrong: ℕ) → List<Step> { middle ++ [jump(wrong, [3]), step(free, 0, [2], 0), jump(0, [0, 1])] }
 
     // The same with two choices, and value 4 for the answer.
-    fn search_by_choice → List<Step> { append(middle, [step(simple, 1, [3], 4), step(shift, 1, [4, 0, 2], 0), step(shift, 1, [4, 1, 2], 1), jump(0, [0, 1])]) }
+    fn search_by_choice → List<Step> { middle ++ [step(simple, 1, [3], 4), step(shift, 1, [4, 0, 2], 0), step(shift, 1, [4, 1, 2], 1), jump(0, [0, 1])] }
 
     // ## A merge
     // i is value 0 and j is 1, a[i] is 2 and b[j] is 3, and k is 5. One of the two goes to `out`, and one of i and j moves on.
@@ -63,11 +63,11 @@ namespace Processor {
     // x is 1 and t is 2.
     fn body → List<Step> { [step(simple, 1, [2, 1], 2), step(shift, 1, [2], 5), step(simple, 1, [5, 2], 2), step(simple, 1, [2], 2), step(free, 0, [0], 0), jump(0, [0])] }
 
-    fn either_by_two_jumps(wrong: ℕ) → List<Step> { append([step(load, 5, [0], 1), jump(wrong, [1]), jump(0, [1])], body) }
+    fn either_by_two_jumps(wrong: ℕ) → List<Step> { [step(load, 5, [0], 1), jump(wrong, [1]), jump(0, [1])] ++ body }
 
     // Both are computed into 3 and 4, and there is one jump, which is easy to guess.
     fn either_by_one_jump → List<Step> {
-        append([step(load, 5, [0], 1), step(simple, 1, [1], 3), step(shift, 1, [3], 3), step(simple, 1, [1], 4), step(shift, 1, [4], 4), step(simple, 1, [3, 4], 3), jump(0, [3])], body)
+        [step(load, 5, [0], 1), step(simple, 1, [1], 3), step(shift, 1, [3], 3), step(simple, 1, [1], 4), step(shift, 1, [4], 4), step(simple, 1, [3, 4], 3), jump(0, [3])] ++ body
     }
 
     // ## What an optimizer asks

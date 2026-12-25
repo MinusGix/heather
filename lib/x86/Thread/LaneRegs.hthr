@@ -31,7 +31,7 @@ import x86::Thread::Tree;
 import x86::Thread::VecRecipe;
 
 // The `p` lanes of the value from `from` on are in the register, the lowest first.
-fn InLanes({ n, w: Nat }, x: Lanes<Bits(w), n>, from, p: Nat, a: Bits(128)) → Sort { ∀ j: Nat, j < p → nth(x.items, from + j) == Some(Bits::lane(a, w, j)) }
+fn InLanes({ n, w: Nat }, x: Lanes<Bits(w), n>, from, p: Nat, a: Bits(128)) → Sort { ∀ j: Nat, j < p → List::get(x.items, from + j) == Some(Bits::lane(a, w, j)) }
 
 namespace InLanes({ n, w, from, p: Nat }) {
     theorem same({ x: Lanes<Bits(w), n> }, { a, b: Bits(128) }, e: b == a, h: InLanes(x, from, p, a)): InLanes(x, from, p, b) { eq_subst_r(λ a => InLanes(x, from, p, a), e.symm, h) }
@@ -62,15 +62,15 @@ namespace InLanes({ n, w, from, p: Nat }) {
 
     // The lanes from `k` on, once they were moved to the start of a register.
     theorem moved({ x: Lanes<Bits(w), n> }, { a, b: Bits(128) }, k, q: Nat, h: InLanes(x, from, p, a), inside: k + q <= p, down: ∀ j: Nat, j < q → Bits::lane(b, w, j) == Bits::lane(a, w, k + j)): InLanes(x, from + k, q, b) {
-        λ j less => Eq::trans(cong_fn(nth(x.items), by omega), h(k + j, by omega).trans(cong_fn(λ v => Some(v), down(j, less).symm)))
+        λ j less => Eq::trans(cong_fn(List::get(x.items), by omega), h(k + j, by omega).trans(cong_fn(λ v => Some(v), down(j, less).symm)))
     }
 }
 
 namespace InLanes({ n, w: Nat }) {
     // Adding up starts with the upper half on top of the lower one, whether they are in two registers or in one.
     theorem halved(f: Bits(w) → Bits(w) → Bits(w), { x: Lanes<Bits(w), n + n> }, { a, b: Bits(128) }, h: InLanes(x, 0, n, a), g: InLanes(x, n, n, b), room: n <= 128 / w): InLanes(Lanes::halved(f, x), 0, n, Lanes::zipLanes(w, f, a, b)) {
-        have low: InLanes(Lanes::lower(x), 0, n, a) := λ j less => Eq::trans(cong_fn(nth((Lanes::lower(x)).items), by omega), Lanes::nth_lower(x, j, less).trans(Eq::trans(cong_fn(nth(x.items), by omega), h(j, less))));
-        have high: InLanes(Lanes::upper(x), 0, n, b) := λ j less => Eq::trans(cong_fn(nth((Lanes::upper(x)).items), by omega), Lanes::nth_upper(x, j).trans(g(j, less)));
+        have low: InLanes(Lanes::lower(x), 0, n, a) := λ j less => Eq::trans(cong_fn(List::get((Lanes::lower(x)).items), by omega), Lanes::nth_lower(x, j, less).trans(Eq::trans(cong_fn(List::get(x.items), by omega), h(j, less))));
+        have high: InLanes(Lanes::upper(x), 0, n, b) := λ j less => Eq::trans(cong_fn(List::get((Lanes::upper(x)).items), by omega), Lanes::nth_upper(x, j).trans(g(j, less)));
         both(f, low, high, room)
     }
 }
@@ -90,12 +90,12 @@ namespace Bytewise {
     // `n` items of `k` bytes from `la` on.
     fn items(m: Bytewise, k: Nat, la: Linear, n: Nat) → List<Bits(mul(8, k))> { list_of(n, λ i _ => word(m, mul(8, k), k, la + bv(mul(k, i), 64))) }
 
-    theorem len_items(m: Bytewise, k: Nat, la: Linear, n: Nat): len(items(m, k, la, n)) == n { len_list_of(n, _) }
+    theorem len_items(m: Bytewise, k: Nat, la: Linear, n: Nat): List::len(items(m, k, la, n)) == n { len_list_of(n, _) }
 
-    theorem nth_items(m: Bytewise, k: Nat, la: Linear, n, i: Nat, less: i < n): nth(items(m, k, la, n), i) == Some(word(m, mul(8, k), k, la + bv(mul(k, i), 64))) { nth_list_of(n, _, i, less) }
+    theorem nth_items(m: Bytewise, k: Nat, la: Linear, n, i: Nat, less: i < n): List::get(items(m, k, la, n), i) == Some(word(m, mul(8, k), k, la + bv(mul(k, i), 64))) { nth_list_of(n, _, i, less) }
 
     // Neighbours in memory are read at once.
-    theorem loaded(m: Bytewise, k: Nat, la: Linear, count, i, n: Nat, there: i + n <= len(items(m, k, la, count)), from, p: Nat, inside: from + p <= n, room: mul(k, p) <= 16): InLanes(Lanes::load(items(m, k, la, count), i, n, there), from, p, word(m, 128, 16, la + bv(mul(k, i + from), 64))) {
+    theorem loaded(m: Bytewise, k: Nat, la: Linear, count, i, n: Nat, there: i + n <= List::len(items(m, k, la, count)), from, p: Nat, inside: from + p <= n, room: mul(k, p) <= 16): InLanes(Lanes::load(items(m, k, la, count), i, n, there), from, p, word(m, 128, 16, la + bv(mul(k, i + from), 64))) {
         have whole: i + n <= count := {
             rw(len_items(m, k, la, count).symm);
             there

@@ -447,7 +447,7 @@ fn goals_follow_an_edit_above_them() {
     let roots = Roots::new(&dir, &Ok(repo_root().join("lib"))).unwrap();
     let (overlays, skip, control) = (BTreeMap::new(), BTreeSet::new(), CheckControl::default());
     let mut session = EditorSession::default();
-    let text = |value: &str| format!("fn value -> {value}\ntheorem same: 1 == 1 {{\n    let y = value();\n    Refl()\n}}\n");
+    let text = |value: &str| format!("fn value() -> {value}\ntheorem same: 1 == 1 {{\n    let y = value();\n    Refl()\n}}\n");
     let mut kind_of_y = |text: &str, check: bool| {
         if check { assert_eq!(session.check(&cache, &path, text, &roots, &overlays, &skip, &control, &mut |_| {}).diagnostics, vec![]); }
         let at = text.find("Refl").unwrap() as u32;

@@ -126,7 +126,7 @@ namespace Amx {
             tileloadd(rst1, dst, src) => tileMove(MandatoryPrefix::p66, 0x0F384A, Feature::amxMovrs, [SimdField::tileReg(dst), SimdField::tileAddress(src)]),
             tilestored(dst, src) => tileMove(MandatoryPrefix::pF3, 0x0F384B, Feature::amxTile, [SimdField::tileAddress(dst), SimdField::tileReg(src)]),
             multiplyAdd(product, dst, left, right) => multiplyAdd([SimdField::tileReg(dst), SimdField::tileRm(left), SimdField::vvvvTile(right)], product),
-            rowToVector(k, dst, src, row) => append(rowByReg([SimdField::evexTileRm(src), Field::vecReg(dst), SimdField::rowInReg(row)], k), rowByImm([SimdField::evexTileRm(src), Field::vecReg(dst), SimdField::rowInImm(row)], k))
+            rowToVector(k, dst, src, row) => rowByReg([SimdField::evexTileRm(src), Field::vecReg(dst), SimdField::rowInReg(row)], k) ++ rowByImm([SimdField::evexTileRm(src), Field::vecReg(dst), SimdField::rowInImm(row)], k)
         }
     }
 }

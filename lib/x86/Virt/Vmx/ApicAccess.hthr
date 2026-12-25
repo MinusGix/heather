@@ -25,6 +25,8 @@ import x86::Std::Nat;
 import x86::Std::Option;
 import x86::Virt::VirtualApic;
 import x86::Virt::Vmx::Exit;
+import x86::Init::Basic::{ List::map };
+import x86::Std::List::{ List::foldl };
 
 namespace Virt {
     fn ApicUse_touch(x: Virt::ApicUse, reads: Bool, loc: Loc) → Virt::ApicUse {
@@ -136,9 +138,9 @@ namespace Redirected {
 }
 
 namespace VmxGuest {
-    fn writableRegisters → List<Nat> { append([VirtualApic::apicId, VirtualApic::tpr, VirtualApic::eoi, VirtualApic::ldr, VirtualApic::dfr, VirtualApic::svr, VirtualApic::esr, VirtualApic::divider], List::map(|x| VirtualApic::icrLow + (16 * x), List::range(9))) }
+    fn writableRegisters → List<Nat> { [VirtualApic::apicId, VirtualApic::tpr, VirtualApic::eoi, VirtualApic::ldr, VirtualApic::dfr, VirtualApic::svr, VirtualApic::esr, VirtualApic::divider] ++ List::map(|x| VirtualApic::icrLow + (16 * x), List::range(9)) }
 
-    fn readableRegisters → List<Nat> { append(Cons(VirtualApic::version, writableRegisters), List::map(|x| VirtualApic::isr + (16 * x), List::range(24))) }
+    fn readableRegisters → List<Nat> { Cons(VirtualApic::version, writableRegisters) ++ List::map(|x| VirtualApic::isr + (16 * x), List::range(24)) }
 
     fn offers(g: VmxGuest, registers: List<Nat>, offset: Nat) → Bool { beq(offset, VirtualApic::tpr) || (VmxGuest::delivers(g) && List::contains([VirtualApic::eoi, VirtualApic::icrLow], offset)) || (Vmcs::has(g.vmcs, VmxControl::apicRegisters) && List::contains(registers, offset - (offset % 16))) }
 

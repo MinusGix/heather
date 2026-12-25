@@ -37,7 +37,7 @@ theorem written_append<A>(xs, ys: List<Option<A>>): written(xs ++ ys) = written(
     }
 }
 
-theorem take_enough<A>(xs: List<A>): ∀ ys: List<A>, ∀ n: ℕ, n <= len(xs) → take(xs ++ ys, n) = take(xs, n) {
+theorem take_enough<A>(xs: List<A>): ∀ ys: List<A>, ∀ n: ℕ, n <= xs.len() → (xs ++ ys).take(n) = xs.take(n) {
     match xs {
         Nil => λ ys n low => {
             have none: n = 0 := by omega;
@@ -51,7 +51,7 @@ theorem take_enough<A>(xs: List<A>): ∀ ys: List<A>, ∀ n: ℕ, n <= len(xs) �
     }
 }
 
-theorem take_put<A>(xs: List<A>, x: A): ∀ n: ℕ, n < len(xs) → take(replace(xs, n, x), n + 1) = take(xs, n) ++ [x] {
+theorem take_put<A>(xs: List<A>, x: A): ∀ n: ℕ, n < xs.len() → xs.replace(n, x).take(n + 1) = xs.take(n) ++ [x] {
     match xs {
         Nil => λ n low => false_elim(by omega),
         Cons(y, xs) with (ih) => λ n low => match n {
@@ -63,13 +63,13 @@ theorem take_put<A>(xs: List<A>, x: A): ∀ n: ℕ, n < len(xs) → take(replace
 
 namespace RawVec<A> {
     // What a proof sees of it.
-    fn items(self: RawVec<A>) → List<A> { written(take(self.slots.slots, self.len)) }
+    fn items(self: RawVec<A>) → List<A> { written(self.slots.slots.take(self.len)) }
 }
 
 theorem items_put<A>(v: RawVec<A>, x: A, free: v.len < v.room): v.put(x, free).items() = v.items() ++ [x] {
     have size := v.slots.has_size();
-    have there: take(replace(v.slots.slots, v.len, Some(x)), v.len + 1) = take(v.slots.slots, v.len) ++ [Some(x)] := take_put(v.slots.slots, Some(x), v.len, by omega);
-    trans(_, _, _, cong(λ xs => written(xs), _, _, there), written_append(take(v.slots.slots, v.len), [Some(x)]))
+    have there: v.slots.slots.replace(v.len, Some(x)).take(v.len + 1) = v.slots.slots.take(v.len) ++ [Some(x)] := take_put(v.slots.slots, Some(x), v.len, by omega);
+    trans(_, _, _, cong(λ xs => written(xs), _, _, there), written_append(v.slots.slots.take(v.len), [Some(x)]))
 }
 
 theorem items_ready<A>(v: RawVec<A>): v.ready().items() = v.items() {
@@ -80,7 +80,7 @@ theorem items_ready<A>(v: RawVec<A>): v.ready().items() = v.items() {
         cong(λ(w: RawVec<A>) => RawVec::items(w), _, _, same)
     } else {
         have same: v.ready() = v.grow() := Condition::skipped(free);
-        trans(_, _, _, cong(λ(w: RawVec<A>) => RawVec::items(w), _, _, same), cong(λ xs => written(xs), _, _, take_enough(v.slots.slots, replicate(v.room + 4, None), v.len, by omega)))
+        trans(_, _, _, cong(λ(w: RawVec<A>) => RawVec::items(w), _, _, same), cong(λ xs => written(xs), _, _, take_enough(v.slots.slots, List::replicate(v.room + 4, None), v.len, by omega)))
     }
 }
 
@@ -108,18 +108,18 @@ fn remember(n, k: ℕ) → ℕ {
     for i in n {
         seen := seen.push(i * i);
     }
-    match nth(seen.items(), k) {
+    match seen.items().get(k) {
         Some(x) => x,
         None => 0
     }
 }
 
 theorem no_items<A>(n: ℕ): RawVec::with_room<A>(n).items() = Nil {
-    have nothing: take(replicate(n, None<A>), 0) = Nil := take_zero(_);
+    have nothing: List::replicate(n, None<A>).take(0) = Nil := take_zero(_);
     cong(λ xs => written(xs), _, _, nothing)
 }
 
-theorem remember_is(n, k: ℕ): remember(n, k) = match nth(squares_to(n), k) {
+theorem remember_is(n, k: ℕ): remember(n, k) = match squares_to(n).get(k) {
     Some(x) => x,
     None => 0
 } {
@@ -127,7 +127,7 @@ theorem remember_is(n, k: ℕ): remember(n, k) = match nth(squares_to(n), k) {
         start = no_items(0),
         round = λ i v more so_far => trans(_, _, _, items_push(v, i * i), cong(λ xs => xs ++ [i * i], _, _, so_far)),
         end = λ v so_far => so_far);
-    cong(λ xs => match nth(xs, k) {
+    cong(λ xs => match xs.get(k) {
         Some(x) => x,
         None => 0
     }, _, _, all)
@@ -135,7 +135,7 @@ theorem remember_is(n, k: ℕ): remember(n, k) = match nth(squares_to(n), k) {
 
 // # Reading an item
 // The first `len` places are written, and nothing else is needed to read them.
-fn Full<A>(v: RawVec<A>) → Sort { take(v.slots.slots, v.len) = somes(v.items()) }
+fn Full<A>(v: RawVec<A>) → Sort { v.slots.slots.take(v.len) = somes(v.items()) }
 
 theorem somes_append<A>(xs, ys: List<A>): somes(xs ++ ys) = somes(xs) ++ somes(ys) {
     match xs {
@@ -144,7 +144,7 @@ theorem somes_append<A>(xs, ys: List<A>): somes(xs ++ ys) = somes(xs) ++ somes(y
     }
 }
 
-theorem slot_somes<A>(xs: List<A>): ∀ k: ℕ, List::slot(somes(xs), k) = nth(xs, k) {
+theorem slot_somes<A>(xs: List<A>): ∀ k: ℕ, List::slot(somes(xs), k) = xs.get(k) {
     match xs {
         Nil => λ _ => Refl(),
         Cons(_, _) with (ih) => λ k => match k {
@@ -162,7 +162,7 @@ theorem ready_full<A>(v: RawVec<A>, full: Full(v)): Full(v.ready()) {
     if free: v.len < v.room {
         full
     } else {
-        have there := take_enough(v.slots.slots, replicate(v.room + 4, None), v.len, by omega);
+        have there := take_enough(v.slots.slots, List::replicate(v.room + 4, None), v.len, by omega);
         trans(_, _, _, there, trans(_, _, _, full, cong(λ xs => somes(xs), _, _, cong(λ xs => written(xs), _, _, sym(_, _, there)))))
     }
 }
@@ -170,23 +170,23 @@ theorem ready_full<A>(v: RawVec<A>, full: Full(v)): Full(v.ready()) {
 theorem push_full<A>(v: RawVec<A>, x: A, full: Full(v)): Full(v.push(x)) {
     have size := v.ready().slots.has_size();
     have free := v.ready_has_room();
-    have before: take(v.ready().slots.slots, v.ready().len) = somes(v.ready().items()) := ready_full(v, full);
+    have before: v.ready().slots.slots.take(v.ready().len) = somes(v.ready().items()) := ready_full(v, full);
     have there := take_put(v.ready().slots.slots, Some(x), v.ready().len, by omega);
     trans(_, _, _, there, trans(_, _, _, cong(λ xs => xs ++ [Some(x)], _, _, before), trans(_, _, _, sym(_, _, somes_append(v.ready().items(), [x])), cong(λ xs => somes(xs), _, _, sym(_, _, items_put(v.ready(), x, free))))))
 }
 
-theorem get_items<A>(v: RawVec<A>, full: Full(v), k: ℕ): v.get(k) = nth(v.items(), k) {
+theorem get_items<A>(v: RawVec<A>, full: Full(v), k: ℕ): v.get(k) = v.items().get(k) {
     have fits := v.fits;
     have size := v.slots.has_size();
-    have there: List::slot(take(v.slots.slots, v.len), k) = nth(v.items(), k) := trans(_, _, _, cong(λ xs => List::slot(xs, k), _, _, full), slot_somes(v.items(), k));
+    have there: List::slot(v.slots.slots.take(v.len), k) = v.items().get(k) := trans(_, _, _, cong(λ xs => List::slot(xs, k), _, _, full), slot_somes(v.items(), k));
     have cut := take_append_drop(v.slots.slots, v.len);
-    have long: len(take(v.slots.slots, v.len)) = v.len := by ground(len_take);
+    have long: v.slots.slots.take(v.len).len() = v.len := by ground(len_take);
     if low: k < v.len {
-        have here: nth(take(v.slots.slots, v.len), k) = nth(v.slots.slots, k) := nth_take(v.slots.slots, v.len, k, by omega);
+        have here: v.slots.slots.take(v.len).get(k) = v.slots.slots.get(k) := nth_take(v.slots.slots, v.len, k, by omega);
         rw(-there, List::slot, here);
         Refl()
     } else {
-        have ends := nth_past_end(take(v.slots.slots, v.len), k, by omega);
+        have ends := nth_past_end(v.slots.slots.take(v.len), k, by omega);
         rw(-there, List::slot, ends);
         Refl()
     }
@@ -296,11 +296,11 @@ theorem then_fits<A, B, R>(k: KeptAs(B, R), l: KeptAs(A, B), raw: R → R, mid: 
 }
 
 // A list of things that are kept in some way.
-fn each<A, R>(k: KeptAs(A, R)) → KeptAs(List<A>, List<R>) { KeptAs { means: λ rs => map(rs, k.means), good: λ rs => ∀ i: ℕ, ∀ r: R, nth(rs, i) = Some(r) → k.good(r) } }
+fn each<A, R>(k: KeptAs(A, R)) → KeptAs(List<A>, List<R>) { KeptAs { means: λ rs => rs.map(k.means), good: λ rs => ∀ i: ℕ, ∀ r: R, rs.get(i) = Some(r) → k.good(r) } }
 
 // So a `Vec` of `Vec`s is a block of blocks. `v.items` are the inner ones, and each of them means a list.
 fn blocks_in_block<A> → KeptAs(List<Vec<A>>, RawVec<RawVec<A>>) { then(KeptAs { means: λ r => r.items(), good: λ r => Full(r) }, each(in_block<A>)) }
 
 theorem push_inner_means<A>(vs: RawVec<RawVec<A>>, v: RawVec<A>): blocks_in_block.means(vs.push(v)) = blocks_in_block.means(vs) ++ [Vec { items: v.items() }] {
-    trans(_, _, _, cong(λ rs => map(rs, in_block<A>.means), _, _, items_push(vs, v)), map_append(vs.items(), [v], in_block<A>.means))
+    trans(_, _, _, cong(λ rs => rs.map(in_block<A>.means), _, _, items_push(vs, v)), map_append(vs.items(), [v], in_block<A>.means))
 }

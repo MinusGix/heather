@@ -15,6 +15,7 @@ import x86::State::Regs;
 import x86::Std::BitVec;
 import x86::Std::List;
 import x86::Std::Nat;
+import x86::Init::Basic::{ List::map };
 
 namespace AmdMsr {
     fn patchLevel → Nat { 0x8B }
@@ -78,7 +79,7 @@ namespace AmdMsr {
 
     // Bits that kernels set against speculation and the errata of docs/ERRATA.md. Family 17H is Zen 1
     // (groups 0 to 2) and Zen 2. 19H starts with Zen 3, and its groups 1 and 10 are Zen 4's servers.
-    fn workarounds(c: CpuModel) → MsrTable { if beq(family(c), 0x17) { append(append(if blt(modelGroup(c), 3) { append(append(append(optionalBits(lsCfg, [4, 10, 57]), optionalBits(fpCfg, [4, 9])), optionalBits(deCfg, [1, 9, 13])), optionalBits(lsCfg2, [34])) } else { append(optionalBits(lsCfg, [10]), optionalBits(deCfg, [1, 9])) }, optionalBits(bpCfg, [33])), optionalBits(deCfg2, [1])) } else { append(optionalBits(deCfg, if beq(family(c), 0x19) && List::contains([1, 10], modelGroup(c)) { [1, 56] } else { [1] }), optionalBits(bpCfg, if ble(0x19, family(c)) { [4, 5] } else { Nil })) } }
+    fn workarounds(c: CpuModel) → MsrTable { if beq(family(c), 0x17) { ((if blt(modelGroup(c), 3) { ((optionalBits(lsCfg, [4, 10, 57]) ++ optionalBits(fpCfg, [4, 9])) ++ optionalBits(deCfg, [1, 9, 13])) ++ optionalBits(lsCfg2, [34]) } else { optionalBits(lsCfg, [10]) ++ optionalBits(deCfg, [1, 9]) }) ++ optionalBits(bpCfg, [33])) ++ optionalBits(deCfg2, [1]) } else { optionalBits(deCfg, if beq(family(c), 0x19) && List::contains([1, 10], modelGroup(c)) { [1, 56] } else { [1] }) ++ optionalBits(bpCfg, if ble(0x19, family(c)) { [4, 5] } else { Nil }) } }
 
     fn pStateLimit → Nat { 0xC0010061 }
 
@@ -139,7 +140,7 @@ namespace AmdMsr {
     fn mcaBanks → MsrRange { MsrRange(first = 0xC0002000, last = 0xC00023FF) }
 
     // Each bank can be enabled, and two of its status registers cleared.
-    fn errorLogs → MsrTable { [(MsrRule::gauge(bv(0, 64)), append(MsrRange::each(mcaBanks, 16, 1), MsrRange::each(mcaBanks, 16, 8))), (MsrRule::gauge(Masks::everyBit), MsrRange::each(mcaBanks, 16, 0)), (MsrRule::status, [mcaBanks]), (MsrRule::inert, [mc4Misc, MsrRange::one(mcaIntrCfg)])] }
+    fn errorLogs → MsrTable { [(MsrRule::gauge(bv(0, 64)), MsrRange::each(mcaBanks, 16, 1) ++ MsrRange::each(mcaBanks, 16, 8)), (MsrRule::gauge(Masks::everyBit), MsrRange::each(mcaBanks, 16, 0)), (MsrRule::status, [mcaBanks]), (MsrRule::inert, [mc4Misc, MsrRange::one(mcaIntrCfg)])] }
 
     fn l3QosBwControl → MsrRange { MsrRange(first = 0xC0000200, last = 0xC00002FF) }
 
@@ -147,5 +148,5 @@ namespace AmdMsr {
 
     fn cachePartitions → MsrTable { [(MsrRule::inert, [l3QosBwControl, l3QosSettings])] }
 
-    fn table(c: CpuModel, r: Regs) → MsrTable { append(append(append(append(append(append(append(append(switches(c), virtualMachines(c, r)), speculation(c)), workarounds(c)), power), counters(c.cpuid(0x80000022, 0))), branchRecords), errorLogs), cachePartitions) }
+    fn table(c: CpuModel, r: Regs) → MsrTable { (((((((switches(c) ++ virtualMachines(c, r)) ++ speculation(c)) ++ workarounds(c)) ++ power) ++ counters(c.cpuid(0x80000022, 0))) ++ branchRecords) ++ errorLogs) ++ cachePartitions }
 }

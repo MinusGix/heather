@@ -52,6 +52,7 @@ import x86::Virt::Vmx::Format;
 import x86::Virt::Vmx::Save;
 import x86::Virt::Vmx::Space;
 import x86::Virt::Vmx::Timer;
+import x86::Std::List::{ List::filter };
 
 namespace VmxGuest {
     // An instruction that enters or leaves the kernel may drop `noted`, or only its breakpoint hits.
@@ -146,7 +147,7 @@ namespace VmxGuest {
     fn exitOnAccess(g: VmxGuest, during: Virt::ExitContext, x: VmxExit) → Sem(Unit) {
         let pushed <- flagsAsPushed(during);
         <- Sem::when(Option::isNone(during.event), if during.userInterrupt { Sem::maybe(Progress::setResumeFlag) } else { Progress::setResumeFlag });
-        VmxGuest::exit(g, x with { details = append(x.details, pushed) }, during)
+        VmxGuest::exit(g, x with { details = x.details ++ pushed }, during)
     }
 
     // The manual does not settle user interrupts or addresses beyond the tables, and a shadow stack

@@ -29,7 +29,7 @@ fn annotations<A, B>(ys: List<Pair<A, B>>, read: A → Option<B>) → Sort { (p:
 
 theorem annotate_cons<A, B>(x: A, xs: List<A>, read: A → Option<B>): annotate(Cons(x, xs), read) == attach(x, read(x), annotate(xs, read)) { Refl() }
 
-fn inputs<A, B>(ys: List<Pair<A, B>>) → List<A> { map(ys, |p: Pair<A, B>| p.fst) }
+fn inputs<A, B>(ys: List<Pair<A, B>>) → List<A> { ys.map(|p: Pair<A, B>| p.fst) }
 
 fn Facts<A, B>(xs: List<A>, read: A → Option<B>, ys: List<Pair<A, B>>) → Sort { Pair<xs == inputs(ys), annotations(ys, read)> }
 

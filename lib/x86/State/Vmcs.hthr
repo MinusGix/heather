@@ -10,6 +10,8 @@ import x86::Init::Basic;
 import x86::Std::BitVec;
 import x86::Std::List;
 import x86::Std::Nat;
+import x86::Init::Basic::{ List::map };
+import x86::Std::List::{ List::filter, List::foldl };
 
 namespace Vmcs {
     fn get(v: Vmcs, field: Nat) → Bits(64) { Option::getD(List::lookup(field, v.fields), bv(0, 64)) }

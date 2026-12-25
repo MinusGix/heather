@@ -38,7 +38,7 @@ namespace Native {
             }
         }
 
-        theorem each_append<A>(P: A → Sort, xs, ys: List<A>, h: Each(P, xs), g: Each(P, ys)): Each(P, append(xs, ys)) {
+        theorem each_append<A>(P: A → Sort, xs, ys: List<A>, h: Each(P, xs), g: Each(P, ys)): Each(P, xs ++ ys) {
             match xs generalizing (h) {
                 Nil => g,
                 Cons(_, _) with (ih) => (h.fst, ih(h.snd))
@@ -87,7 +87,7 @@ namespace Native {
             }
         }
 
-        theorem nth_all<A>(P: A → Sort, xs: List<A>, h: Each(P, xs)): (n: Nat) → (x: A) → nth(xs, n) = Some(x) → P(x) {
+        theorem nth_all<A>(P: A → Sort, xs: List<A>, h: Each(P, xs)): (n: Nat) → (x: A) → xs.get(n) = Some(x) → P(x) {
             match xs generalizing (h) {
                 Nil => λ n x e => Option::none_ne_some(_, e, _),
                 Cons(y, _) with (ih) => λ n x e => match n generalizing (e) {
@@ -101,8 +101,8 @@ namespace Native {
             match order {
                 Nil => (),
                 Cons(n, _) with (ih) => {
-                    have found: ((p: Piece<I, C>) → nth(ps, n) = Some(p) → Piece_all(P, T, p)) := nth_all(_, ps, h, n);
-                    match nth(ps, n) generalizing (found) {
+                    have found: ((p: Piece<I, C>) → ps.get(n) = Some(p) → Piece_all(P, T, p)) := nth_all(_, ps, h, n);
+                    match ps.get(n) generalizing (found) {
                         None => ih,
                         Some(p) => (found(p, Refl()), ih)
                     }
@@ -198,7 +198,7 @@ namespace Native {
         // ## Lines
         fn Lines_good(ls: List<AsmLine>) → Sort { well_encoded(Target::usual, ls) = true }
 
-        theorem good_append(xs, ys: List<AsmLine>, h: Lines_good(xs), g: Lines_good(ys)): Lines_good(append(xs, ys)) {
+        theorem good_append(xs, ys: List<AsmLine>, h: Lines_good(xs), g: Lines_good(ys)): Lines_good(xs ++ ys) {
             match xs generalizing (h) {
                 Nil => g,
                 Cons(_, _) with (ih) => {

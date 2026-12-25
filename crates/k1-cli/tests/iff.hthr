@@ -13,7 +13,7 @@ theorem twice<A>(xs, ys, zs: List<A>, x: A, h: (x ∈ xs ∨ x ∈ ys) ∨ x ∈
     h
 }
 
-theorem with_a_test<A>(xs: List<A>, p: A → Bool, x: A, h: x ∈ xs ∧ p(x) = true): x ∈ filter(xs, p) {
+theorem with_a_test<A>(xs: List<A>, p: A → Bool, x: A, h: x ∈ xs ∧ p(x) = true): x ∈ xs.filter(p) {
     rw(Mem::filter);
     h
 }
@@ -76,6 +76,31 @@ theorem beside<A>(xs, ys, zs: List<A>, P, Q: A → Sort, h: (∀ x ∈ zs, P(x))
 
 theorem two_binders(P: ℕ → ℕ → Sort, Q: ℕ → Sort, same: ∀ m, n: ℕ, P(m, n) ↔ Q(m), h: ∀ m: ℕ, ∃ n: ℕ, Q(m) ∧ n = 3): ∀ m: ℕ, ∃ n: ℕ, P(m, n) ∧ n = 3 {
     rw(same);
+    h
+}
+
+// There too, the place that is written like the rule comes first. `x ∈ doubled(xs)` is the same when it is opened.
+fn doubled(xs: List<ℕ>) → List<ℕ> { xs ++ xs }
+
+theorem written_below(xs, ys: List<ℕ>, h: ∀ x: ℕ, x ∈ doubled(xs) → x ∈ xs ∨ x ∈ ys): ∀ x: ℕ, x ∈ doubled(xs) → x ∈ xs ++ ys {
+    rw(Mem::append);
+    h
+}
+
+// If it is written nowhere, that one does, also if it is all that the `∀` says.
+theorem opened_below(xs: List<ℕ>, h: ∀ x: ℕ, x ∈ xs ∨ x ∈ xs): ∀ x: ℕ, x ∈ doubled(xs) {
+    rw(Mem::append);
+    h
+}
+
+// Each binder has a place of its own.
+theorem two_beside(xs, ys: List<ℕ>, P: ℕ → Sort, h: (∀ x: ℕ, x ∈ xs ∨ x ∈ ys → P(x)) ∧ ∀ x: ℕ, x ∈ ys ∨ x ∈ xs → P(x)): (∀ x ∈ xs ++ ys, P(x)) ∧ ∀ x ∈ ys ++ xs, P(x) {
+    rw(Mem::append);
+    h
+}
+
+theorem one_in_another(xs, ys: List<ℕ>, h: ∀ a: ℕ, a = a ∧ (a ∈ xs → ∀ b: ℕ, b ∈ xs ∨ b ∈ ys → b = a)): ∀ a: ℕ, a = a ∧ (a ∈ xs → ∀ b ∈ xs ++ ys, b = a) {
+    rw(Mem::append);
     h
 }
 

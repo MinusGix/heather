@@ -26,6 +26,7 @@ import x86::Std::List;
 import x86::Std::Nat;
 import x86::Syntax::Instr;
 import x86::Virt::Common;
+import x86::Std::List::{ List::drop };
 
 namespace Regs {
     fn forgetBranches(r: Regs) → Regs { r with { virt = r.virt with { branches = Nil } } }
@@ -59,7 +60,7 @@ namespace Virt {
     fn recordBranch → Sem(Unit) {
         let pair <- Sem::mapM(branchRecord, [(<- Sem::startRegs).rip, (<- Sem::regs).rip]);
         let sure <- recordsSurely;
-        Virt::setVirt(|v| v with { branches = if sure { append(pair, List::drop(2, v.branches)) } else { Nil } })
+        Virt::setVirt(|v| v with { branches = if sure { pair ++ List::drop(2, v.branches) } else { Nil } })
     }
 
     // A far transfer drops the records first.

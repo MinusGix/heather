@@ -11,26 +11,26 @@ namespace BitVec {
         }
     }
 
-    theorem byte_tail_length(k: Nat, xs: List<BitVec(8)>): len(xs) == Succ(k) → len(List::tail(xs)) == k {
+    theorem byte_tail_length(k: Nat, xs: List<BitVec(8)>): xs.len() == Succ(k) → List::tail(xs).len() == k {
         match xs {
             Nil => |h: 0 == Succ(k)| false_elim(zero_ne_succ(k, h)),
-            Cons(b, t) => succ_inj(len(t), k),
+            Cons(b, t) => succ_inj(t.len(), k),
         }
     }
 
     fn byte_tail(k: Nat, v: [BitVec(8); Succ(k)]) → [BitVec(8); k] { Array::of(List::tail(v.value), byte_tail_length(k, v.value, v.len_value)) }
 
-    theorem byte_list_cons(k: Nat, xs: List<BitVec(8)>): len(xs) == Succ(k) → Cons(byte_head(xs), List::tail(xs)) == xs {
+    theorem byte_list_cons(k: Nat, xs: List<BitVec(8)>): xs.len() == Succ(k) → Cons(byte_head(xs), List::tail(xs)) == xs {
         match xs {
             Nil => |h: 0 == Succ(k)| false_elim(zero_ne_succ(k, h)),
-            Cons(b, t) => |h: Succ(len(t)) == Succ(k)| Refl(),
+            Cons(b, t) => |h: Succ(t.len()) == Succ(k)| Refl(),
         }
     }
 
-    theorem byte_list_nil(xs: List<BitVec(8)>): len(xs) == 0 → Nil<BitVec(8)> == xs {
+    theorem byte_list_nil(xs: List<BitVec(8)>): xs.len() == 0 → Nil<BitVec(8)> == xs {
         match xs {
             Nil => |h: 0 == 0| Refl(),
-            Cons(b, t) => |h: Succ(len(t)) == 0| false_elim(succ_ne_zero(len(t), h)),
+            Cons(b, t) => |h: Succ(t.len()) == 0| false_elim(succ_ne_zero(t.len(), h)),
         }
     }
 }

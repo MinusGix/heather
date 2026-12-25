@@ -32,6 +32,8 @@ import x86::Std::Nat;
 import x86::Std::Sum;
 import x86::Syntax::Operand;
 import x86::Syntax::VecShape;
+import x86::Init::Basic::{ List::map };
+import x86::Std::List::{ List::drop, List::filter, List::foldl, List::take };
 
 namespace VecMemory {
     fn readMask(k: KReg) → Sem(Bits(64)) { Sem::pure(Table::get((<- Sem::regs).mask, k)) }
@@ -91,7 +93,7 @@ namespace VecMemory {
     }
 
     // The two end bytes of the given lanes.
-    fn laneEnds(lane: Size, lanes: List<Nat>) → List<Nat> { append(List::map(|x| x * Size::bytes(lane), List::take(1, lanes)), List::map(|i| ((i + 1) * Size::bytes(lane)) - 1, List::take(1, List::reverse(lanes)))) }
+    fn laneEnds(lane: Size, lanes: List<Nat>) → List<Nat> { List::map(|x| x * Size::bytes(lane), List::take(1, lanes)) ++ List::map(|i| ((i + 1) * Size::bytes(lane)) - 1, List::take(1, List::reverse(lanes))) }
 
     // Check the first and last byte of the lanes against the segment. One past the end of the address
     // range may be left until it is accessed.

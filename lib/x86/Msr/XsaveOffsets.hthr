@@ -13,6 +13,8 @@ import x86::Init::Basic;
 import x86::Std::BitVec;
 import x86::Std::List;
 import x86::Std::Nat;
+import x86::Init::Basic::{ List::map };
+import x86::Std::List::{ List::filter, List::foldl };
 
 namespace XsaveOffsets {
     fn saveLeaf → Nat { 0xD }

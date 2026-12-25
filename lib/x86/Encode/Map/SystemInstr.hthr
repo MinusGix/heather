@@ -40,7 +40,7 @@ namespace SystemInstr {
     fn userMsr(p: MandatoryPrefix, r: Gpr, index: RegImm(Size::b64)) → List<Form> {
         match index {
             imm(index) => Form::vectorIf([When::register, When::digit(0), When::only64], p, 0x07F8, [Line::vexOrApx([Feature::userMsr], WBit::w0)], [Field::rmGpr(r), Field::narrowed(32, index)]),
-            _ => append(Form::op(0x0F38F8, [When::only64, When::mandatory(p), When::register, When::has(Feature::userMsr)], [Field::rmGpr(r), Field::regSource(index)]), Form::map4(0x04F8, [When::only64, When::mandatory(p), When::w(WBit::w0), When::register, When::has(Feature::userMsr)], [Field::rmGpr(r), Field::regSource(index)]))
+            _ => Form::op(0x0F38F8, [When::only64, When::mandatory(p), When::register, When::has(Feature::userMsr)], [Field::rmGpr(r), Field::regSource(index)]) ++ Form::map4(0x04F8, [When::only64, When::mandatory(p), When::w(WBit::w0), When::register, When::has(Feature::userMsr)], [Field::rmGpr(r), Field::regSource(index)])
         }
     }
 

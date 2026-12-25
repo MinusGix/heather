@@ -11,6 +11,13 @@ impl Arena {
         (self.starts_block(f) && self.a_let(lets).is_some()).then_some((lets, value))
     }
 
+    /// The value and the type in `(x: T)`, which is a `let` for its own value: `(λ y: T. y)(x)`.
+    pub(super) fn typed(&self, t: E) -> Option<(E, E)> {
+        let App(f, x) = self.get(t) else { return None };
+        let Lam(ty, body) = self.get(f) else { return None };
+        (self.get(body) == Var(0)).then_some((x, ty))
+    }
+
     /// Whether this is `λ x: T. λ _: Unit. x`.
     pub(super) fn starts_block(&self, f: E) -> bool {
         let Lam(_, body) = self.get(f) else { return false };

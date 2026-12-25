@@ -55,6 +55,7 @@ import x86::Thread::Shows;
 import x86::Thread::Tree;
 import x86::Thread::View;
 import x86::Machine::Step;
+import x86::Init::Basic::{ List::map };
 
 // Paging is on, and no guest runs.
 record Plain(r: Paging) {

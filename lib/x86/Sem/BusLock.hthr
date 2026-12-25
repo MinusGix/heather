@@ -21,6 +21,7 @@ import x86::State::Segment;
 import x86::State::Virt;
 import x86::Std::BitVec;
 import x86::Std::Nat;
+import x86::Init::Basic::{ List::map };
 
 namespace BusLock {
     fn crossesLine(start, size: Nat) → Bool { ! Physical::within(Address::lineBytes, start, size) }

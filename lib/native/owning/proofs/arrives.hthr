@@ -45,7 +45,7 @@ namespace Native {
             struct Out(w, base: Nat, us: List<Ty>, all: Nat, o: Option<Nat>, vs: Vals(us), g: Values(), t: Places::State) {
                 which: t.regs(0) == Places::Cell::num(w),
                 kept: Kept_from(t.regs, base, us, vs),
-                others: (n: Nat) → 1 <= n → n < all → Or<n < base, base + len(us) <= n> → t.regs(n) == Places::Cell::num(0),
+                others: (n: Nat) → 1 <= n → n < all → Or<n < base, base + us.len() <= n> → t.regs(n) == Places::Cell::num(0),
                 tree: Leaves(us, vs, o, g, t.tree)
             }
 
@@ -80,7 +80,7 @@ namespace Native {
                 match l {
                     block(base, vs) => Pair<vs == us, base <= size>,
                     round(base, vs, _) => Pair<vs == us, base <= size>,
-                    way(w, base, vs, all, o) => Pair<vs == us, Pair<1 <= base, Pair<base + len(us) <= all, Pair<Known_low(o, size), w <= k>>>>
+                    way(w, base, vs, all, o) => Pair<vs == us, Pair<1 <= base, Pair<base + us.len() <= all, Pair<Known_low(o, size), w <= k>>>>
                 }
             }
 
@@ -106,14 +106,14 @@ namespace Native {
             }
 
             // # Handing over
-            theorem from_on_safe(us: List<Ty>): (free, base, k: Nat) → base + k <= free → Safe(base, k, from_on(free, len(us))) {
+            theorem from_on_safe(us: List<Ty>): (free, base, k: Nat) → base + k <= free → Safe(base, k, from_on(free, us.len())) {
                 match us {
                     Nil => |_, _, _, _| (),
                     Cons(_, _) with (ih) => |free, base, k, h| (Inr(h), ih(Succ(free), base, Succ(k), by omega))
                 }
             }
 
-            theorem from_on_kept(regs: Nat → Places::Cell, us: List<Ty>): (free: Nat) → (vs: Vals(us)) → Kept_from(regs, free, us, vs) → Kept_in(regs, us)(from_on(free, len(us)), vs) {
+            theorem from_on_kept(regs: Nat → Places::Cell, us: List<Ty>): (free: Nat) → (vs: Vals(us)) → Kept_from(regs, free, us, vs) → Kept_in(regs, us)(from_on(free, us.len()), vs) {
                 match us {
                     Nil => |_, _, _| Refl(),
                     Cons(u, us) with (ih) => |free, vs, h| (Places::along(|n: Nat| Kept(u)(vs.fst)(regs(n)), at_first(free), h(0, Value::mk(u, vs.fst), Refl())), ih(Succ(free), vs.snd, |i, v, e| Places::along(|n: Nat| Kept(v.ty)(v.val)(regs(n)), one_on(free, i), h(Succ(i), v, e))))
@@ -181,8 +181,8 @@ namespace Native {
             theorem handed_over({ L: Places::Language(Places::State) }, S: Speaks(L), us: List<Ty>, base, free: Nat, xs: List<Nat>, vs: Vals(us), s: Places::State, safe: Safe(free, 0, xs), kept: Kept_in(s.regs, us)(xs, vs), le: base <= free): Handed(L, hand_over(us, base, free, xs), base, us, vs, s) {
                 let one = copies_right(S, us)(free, xs, vs, s, safe, kept);
                 let t = Places::State::mk(one.regs, s.tree);
-                let two = copies_right(S, us)(base, from_on(free, len(us)), vs, t, from_on_safe(us)(free, base, 0, by omega), from_on_kept(one.regs, us)(free, vs, one.kept));
-                Handed::mk(two.regs, through_both(L, copies(us)(free, xs), copies(us)(base, from_on(free, len(us))))(s, t, _, one.runs, two.runs), two.kept, |n, low| two.low(n, low).trans(one.low(n, not_past(base, base, free, n, le_refl(_), le, low))))
+                let two = copies_right(S, us)(base, from_on(free, us.len()), vs, t, from_on_safe(us)(free, base, 0, by omega), from_on_kept(one.regs, us)(free, vs, one.kept));
+                Handed::mk(two.regs, through_both(L, copies(us)(free, xs), copies(us)(base, from_on(free, us.len())))(s, t, _, one.runs, two.runs), two.kept, |n, low| two.low(n, low).trans(one.low(n, not_past(base, base, free, n, le_refl(_), le, low))))
             }
 
             // # The owners at the label
@@ -196,11 +196,11 @@ namespace Native {
                 }
             }
 
-            theorem in_both(xs, ys: List<Nat>, n: Nat): Places::has(append(xs, ys), n) == true → Or<Places::has(xs, n) == true, Places::has(ys, n) == true> {
+            theorem in_both(xs, ys: List<Nat>, n: Nat): Places::has(xs ++ ys, n) == true → Or<Places::has(xs, n) == true, Places::has(ys, n) == true> {
                 match xs {
                     Nil => |h| Inr(h),
                     Cons(x, xs) with (ih) => {
-                        let on: (b: Bool) → Bool::or(b, Places::has(append(xs, ys), n)) == true → Or<Bool::or(b, Places::has(xs, n)) == true, Places::has(ys, n) == true> = |b| match b {
+                        let on: (b: Bool) → Bool::or(b, Places::has(xs ++ ys, n)) == true → Or<Bool::or(b, Places::has(xs, n)) == true, Places::has(ys, n) == true> = |b| match b {
                             true => |_| Inl(Refl()),
                             false => ih
                         };

@@ -1,0 +1,86 @@
+#!/usr/bin/env python3
+"""Write `len(xs)` as `xs.len()`, `map(xs, f)` as `xs.map(f)`, and so on, in the whole checkout.
+Also `n.decimal()`, `n.half()`, `n.width()`, and for whole numbers and fractions `a.toNat()`, `a.natAbs()`,
+`x.abs()`, `q.den()`, `q.recip()` and `q.square()`.
+
+The functions about lists live in `namespace List` (issues/names-into-namespaces.md). The
+terms are the same. A second run changes nothing.
+
+For whoever does the move: commit what this script does by itself, and what you change by
+hand in another commit. Say which commit MOVE is.
+
+For a branch that doesn't have MOVE yet:
+
+    git merge MOVE^              # all that came before it. Solve conflicts as always
+    scripts/list-names && git commit -am "The list functions are in List"
+    git merge -X ours MOVE       # your side has this already
+    git merge origin/BRANCH      # the one that MOVE is in, for what came after it
+    scripts/list-names           # for calls that came from other branches
+
+Without the first step, git sees a conflict in each line that the other side has changed
+since your last merge. `-X ours` is right only for MOVE, which has nothing but the new
+names. Delete this script when no branch has the old ones any more.
+
+lib/x86 has a `List::map(f, xs)` of its own, like Lean. A file that uses that one and sees both
+gets a line that says so, `import x86::Init::Basic::{ List::map };`. In Rust, the few strings with
+Heather code have to be changed by hand.
+"""
+
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(subprocess.check_output(["git", "rev-parse", "--show-toplevel"], text=True).strip())
+# What moves, by the module that declares it.
+MOVED = {
+    "std::data::store::support": "len==List::len nth==List::get map==List::map filter==List::filter find==List::find",
+    "std::data::list::list": "append==List::append take==List::take drop==List::drop rev==List::rev last==List::last "
+                             "zip==List::zip head==List::head head_or==List::head_or is_nil==List::is_nil "
+                             "list_product==List::product range==Nat::range",
+    "std::data::list::pointwise": "update==List::update foldr==List::foldr foldl==List::foldl "
+                                  "count==List::count_if split_by==List::split_by",
+    "std::data::list::words": "replace==List::replace",
+    "std::data::list::window": "window==List::window put_window==List::put_window",
+    "std::text::decimal": "decimal==Nat::decimal",
+    "std::num::int": "toNat==Int::toNat natAbs==Int::natAbs abs==Int::abs pos_part==Int::pos_part neg_part==Int::neg_part",
+    "std::num::rat": "rabs==Rat::abs den==Rat::den recip==Rat::recip square==Rat::square",
+    "std::num::nat": "half==Nat::half width==Nat::width",
+}
+# These have no list to stand in front.
+STAY = {"std::data::list::list": "replicate==List::replicate"}
+def rules(moved): return [f"{rule}@{module}" for module, rules in moved.items() for rule in rules.split()]
+
+
+RULES = rules(MOVED)
+
+
+def run(*command, **more): return subprocess.run(command, cwd=ROOT, check=True, text=True, **more)
+
+
+def main():
+    if len(sys.argv) > 1: sys.exit(__doc__)
+    listed = run("git", "ls-files", "-co", "--exclude-standard", "-z", "*.hthr", capture_output=True).stdout.split("\0")
+    # A file that imports nothing from lib/ has lists of its own, as some of the corpus have.
+    others = [f for f in sorted(set(listed)) if f and not f.startswith("lib/") and (ROOT / f).is_file()
+              and re.search(rb"(?m)^import (std|native|x86|k1|self|super)\b", (ROOT / f).read_bytes())]
+    library = [str(p.relative_to(ROOT)) for p in (ROOT / "lib").rglob("*.hthr")]
+    run("cargo", "build", "-q", "--release", "-p", "heather-syntax-v2", "--example", "rename")
+    run("cargo", "build", "-q", "--release", "-p", "heather-k1-cli")
+    before = {f: (ROOT / f).read_bytes() for f in [*others, *library]}
+    # Some tests are formatted by hand, and stay so.
+    clean = {f for f in before if subprocess.run(["target/release/heather", "fmt", "--check", f], cwd=ROOT, capture_output=True).returncode == 0}
+    also = [x for f in others for x in ("--also", f)]
+    said = run("target/release/examples/rename", "--root", "lib", "--choose", *also, *RULES, *rules(STAY), capture_output=True)
+    # Pieces of files, and what is for the previous toolchain.
+    unread = {line.split(": left out")[0] for line in said.stderr.splitlines() if ": left out" in line}
+    run("scripts/dot-calls", *RULES, "--", "lib", *(f for f in others if f not in unread), stdout=subprocess.DEVNULL)
+    changed = [f for f, old in before.items() if (ROOT / f).read_bytes() != old]
+    if changed: run("target/release/heather", "fmt", "--write", *(f for f in changed if f in clean))
+    print(said.stdout.strip().splitlines()[-1])
+    pieces = [f for f in sorted(unread) if f.startswith("scripts/")]
+    if pieces: print(f"{len(pieces)} files are pieces for scripts/rattle-import and were not read.")
+    print(f"{len(changed)} files changed. Now check lib/, and look for the old names in the strings of the Rust tests.")
+
+
+if __name__ == "__main__": main()

@@ -13,7 +13,7 @@ import std::world::text;
 import std::tactic::ground;
 
 // The lines of a text that fit.
-fn Text::fitting(text: Text, fits: Text → Bool) → List<Text> { filter(text.lines(), fits) }
+fn Text::fitting(text: Text, fits: Text → Bool) → List<Text> { text.lines().filter(fits) }
 
 struct LineSearch {
     fits: Text → Bool,
@@ -50,14 +50,14 @@ namespace Finds {
     } { by ground(next) }
 
     // With each line there is one less to come.
-    fn left({ search: LineSearch }, self: Finds(search)) → Nat { len(self.text.fitting(search.fits)) }
+    fn left({ search: LineSearch }, self: Finds(search)) → Nat { self.text.fitting(search.fits).len() }
 
     theorem less({ search: LineSearch }, from: Finds(search)): Source::Less(left, from, next(from)) {
         have right := search.right(from.text);
         rw(next);
         match search.next(from.text) generalizing (right) {
             None => (),
-            Some((_, _)) => by ground(left, right, len),
+            Some((_, _)) => by ground(left, right, List::len),
         }
     }
 }
@@ -90,11 +90,11 @@ theorem Finds::come({ search: LineSearch }, from: Finds(search)): coming(from) =
 
 // # The plain search
 // It asks of one line after the other whether it fits. Every fast search gives the same.
-fn first_line(fits: Text → Bool, text: Text) → Option<(line: Text, rest: Text)> decreases len(text) {
+fn first_line(fits: Text → Bool, text: Text) → Option<(line: Text, rest: Text)> decreases text.len() {
     match cut: text.cut() {
-        None => if 0 < len(text) && fits(text) { Some((text, b"")) } else { None },
+        None => if 0 < text.len() && fits(text) { Some((text, b"")) } else { None },
         Some((line, rest)) => if fits(line) { Some((line, rest)) } else {
-            have shorter: len(rest) < len(text) := Text::cut_shorter(cut);
+            have shorter: rest.len() < text.len() := Text::cut_shorter(cut);
             first_line(fits, rest)
         },
     }
@@ -103,17 +103,17 @@ fn first_line(fits: Text → Bool, text: Text) → Option<(line: Text, rest: Tex
 theorem first_line_right(fits: Text → Bool, text: Text): text.fitting(fits) = match first_line(fits, text) {
     None => [],
     Some((line, rest)) => [line, ..rest.fitting(fits)],
-} decreases len(text) {
+} decreases text.len() {
     rw(Text::fitting, text.lines_cut, first_line);
     match cut: text.cut() {
         None => match text {
             [] => Refl(),
-            [_, .._] => by ground(Text::last_line, filter),
+            [_, .._] => by ground(Text::last_line, List::filter),
         },
         Some((line, rest)) => {
-            have shorter: len(rest) < len(text) := Text::cut_shorter(cut);
+            have shorter: rest.len() < text.len() := Text::cut_shorter(cut);
             have later := first_line_right(fits, rest);
-            rw(filter);
+            rw(List::filter);
             if fits(line) { Refl() } else { later }
         },
     }
@@ -121,12 +121,5 @@ theorem first_line_right(fits: Text → Bool, text: Text): text.fitting(fits) = 
 
 fn LineSearch::plain(fits: Text → Bool) → LineSearch { LineSearch { fits: fits, next: first_line(fits), right: first_line_right(fits) } }
 
-// The lines with a word in them. It tries every place.
-fn next_with(word, text: Text) → Option<(line: Text, rest: Text)> { first_line(λ line => line.contains(word), text) }
-
-fn LineSearch::word(word: Text) → LineSearch {
-    let fits := λ(line: Text) => line.contains(word);
-    LineSearch { fits: fits, next: next_with(word), right: first_line_right(fits) }
-}
-
-theorem plain_one: coming((LineSearch::plain(λ line => len(line) < 4)).lines(b"one\ntwo\nthree\nfo")) = [b"fo"] { Refl() }
+// For the lines with a word in them there is a faster one, `LineSearch::word(word)` in `word_lines.hthr`.
+theorem plain_one: coming((LineSearch::plain(λ line => line.len() < 4)).lines(b"one\ntwo\nthree\nfo")) = [b"fo"] { Refl() }

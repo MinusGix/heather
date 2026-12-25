@@ -82,7 +82,9 @@ Agreed with Minus on 2026-12-22. The formatter does not make these changes yet
 - A function that is called has its `()`, also when there is nothing in it:
   `it.next()`, `xs.partition()`, `Vec::new()`. A field has none: `p.fst`. A
   theorem without arguments has none either: `h.symm`, `hf.neg`. A proof isn't
-  computed, so there is no work that `()` would point at.
+  computed, so there is no work that `()` would point at. A function that is
+  declared without `()`, `fn origin → Point`, is a value, and so is a type:
+  write `origin` and `Scope`. `heather check` warns where it is otherwise.
 - What a function is mostly about stands before the dot: `xs.map(f)`, `n.range()`,
   `x.dot(y)`. For two of the same kind both are fine, `gcd(a, b)` and `a.gcd(b)`.
   What makes a value of a type is named after the type: `Matrix::of(rows)`.
@@ -157,6 +159,8 @@ Use `requires Convert<A, B>` for a separate constraint. Write
 `requires d: Convert<A, B>` when you need the dictionary itself or when
 two bounds supply the same field. In that case, use `d.convert(x)`.
 A bound such as `<A: Convert<B>>` inserts `A` as the first argument.
+
+A type that occurs once needs no name: `out: &mut impl Write`, and not `<W: Write>(out: &mut W)`.
 
 If a function tests a relation, say which: `<A: Order + Decidable(<)>`, and `<A: Compare>` if it needs all tests of an order. A
 statement or definition that only speaks of `x < y` asks for `<A: Order>`, so that it is there for ℝ too. Declare a test as

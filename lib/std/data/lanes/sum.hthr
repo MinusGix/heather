@@ -1,7 +1,7 @@
 // What lanes add up to, and a loop over lanes that is written by hand.
 //
 // Such a loop has several sums side by side, and some of the list is left. A round moves items from one to the other, so
-// both together stay the same. That is what the loop keeps: `sums.sum() + (∑ x ∈ drop(xs, i), x) = ∑ x ∈ xs, x`.
+// both together stay the same. That is what the loop keeps: `sums.sum() + (∑ x ∈ xs.drop(i), x) = ∑ x ∈ xs, x`.
 // `Lanes::sum_start` and `Lanes::sum_next` are for the start and a round of `Loop::keeps`. The loop for what is left goes
 // on with `List::sum_next` and `List::sum_end`. bench/programs/checksum has both.
 export import super::list::sum_loop;
@@ -15,7 +15,7 @@ namespace Lanes<A: AddCommMonoid> {
     fn sum({ n: ℕ }, x: Lanes<A, n>) → A { ∑ a ∈ x.items, a }
 
     // Two lists added item by item have the sum of both.
-    theorem sum_pairwise(xs, ys: List<A>, h: len(xs) = len(ys)): (∑ x ∈ pairwise(λ a b => a + b, xs, ys), x) ≈ (∑ x ∈ xs, x) + (∑ y ∈ ys, y) {
+    theorem sum_pairwise(xs, ys: List<A>, h: xs.len() = ys.len()): (∑ x ∈ pairwise(λ a b => a + b, xs, ys), x) ≈ (∑ x ∈ xs, x) + (∑ y ∈ ys, y) {
         match xs generalizing (ys, h) {
             Nil => match ys generalizing (h) {
                 Nil => A.symm(A.zero_add(0)),
@@ -37,21 +37,21 @@ namespace Lanes<A: AddCommMonoid> {
         }
     }
 
-    theorem sum_start({ n: ℕ }, { xs: List<A> }): (Lanes::all(n, (0: A))).sum() + (∑ x ∈ drop(xs, 0), x) ≈ ∑ x ∈ xs, x { A.trans(A.add_congr(sum_zeros(n), A.refl(_)), List::sum_start()) }
+    theorem sum_start({ n: ℕ }, { xs: List<A> }): (Lanes::all(n, (0: A))).sum() + (∑ x ∈ xs.drop(0), x) ≈ ∑ x ∈ xs, x { A.trans(A.add_congr(sum_zeros(n), A.refl(_)), List::sum_start()) }
 
-    theorem sum_next({ n: ℕ }, { sums: Lanes<A, n> }, { xs: List<A> }, { i, next: ℕ }, { there: i + n <= len(xs) }, { all: A }, so_far: sums.sum() + (∑ x ∈ drop(xs, i), x) ≈ all, step: next = i + n := by omega):
-        (Lanes::both(λ a b => a + b, sums, Lanes::load(xs, i, n, there))).sum() + (∑ x ∈ drop(xs, next), x) ≈ all
+    theorem sum_next({ n: ℕ }, { sums: Lanes<A, n> }, { xs: List<A> }, { i, next: ℕ }, { there: i + n <= xs.len() }, { all: A }, so_far: sums.sum() + (∑ x ∈ xs.drop(i), x) ≈ all, step: next = i + n := by omega):
+        (Lanes::both(λ a b => a + b, sums, Lanes::load(xs, i, n, there))).sum() + (∑ x ∈ xs.drop(next), x) ≈ all
     {
         rw(step, -drop_drop(xs, i, n));
-        let left := drop(xs, i);
-        have parts: (∑ x ∈ take(left, n), x) + (∑ x ∈ drop(left, n), x) ≈ ∑ x ∈ left, x := {
-            have whole := List::sum_append(take(left, n), drop(left, n), λ x => x);
+        let left := xs.drop(i);
+        have parts: (∑ x ∈ left.take(n), x) + (∑ x ∈ left.drop(n), x) ≈ ∑ x ∈ left, x := {
+            have whole := List::sum_append(left.take(n), left.drop(n), λ x => x);
             rw(take_append_drop(left, n)) in whole;
             A.symm(whole)
         };
         calc {
-            (Lanes::both(λ a b => a + b, sums, Lanes::load(xs, i, n, there))).sum() + (∑ x ∈ drop(left, n), x) ≈ (sums.sum() + (∑ x ∈ take(left, n), x)) + (∑ x ∈ drop(left, n), x) := A.add_congr(sum_both(sums, _), A.refl(_)),
-            ≈ sums.sum() + ((∑ x ∈ take(left, n), x) + (∑ x ∈ drop(left, n), x)) := A.add_assoc(_, _, _),
+            (Lanes::both(λ a b => a + b, sums, Lanes::load(xs, i, n, there))).sum() + (∑ x ∈ left.drop(n), x) ≈ (sums.sum() + (∑ x ∈ left.take(n), x)) + (∑ x ∈ left.drop(n), x) := A.add_congr(sum_both(sums, _), A.refl(_)),
+            ≈ sums.sum() + ((∑ x ∈ left.take(n), x) + (∑ x ∈ left.drop(n), x)) := A.add_assoc(_, _, _),
             ≈ sums.sum() + (∑ x ∈ left, x) := A.add_congr(A.refl(_), parts),
             ≈ all := so_far,
         }

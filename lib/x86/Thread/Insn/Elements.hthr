@@ -52,6 +52,7 @@ import x86::Thread::Tree;
 import x86::Thread::Turns;
 import x86::Thread::View;
 import x86::Thread::Wide;
+import x86::Init::Basic::{ List::map };
 
 namespace Strings {
     // The forms with 64-bit addresses.

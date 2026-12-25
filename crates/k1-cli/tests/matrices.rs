@@ -46,7 +46,7 @@ struct Grid<K, m: ℕ, n: ℕ> { rows: List<List<K>> }
 
 fn Line(K: Sort, n: ℕ) → Sort { Grid<K, n, 1> }
 
-fn Line::of<K: Semiring>({ n: ℕ }, xs: List<K>) → Line(K, n) { Grid { rows: map(xs, λ x => [x + 0]) } }
+fn Line::of<K: Semiring>({ n: ℕ }, xs: List<K>) → Line(K, n) { Grid { rows: xs.map(λ x => [x + 0]) } }
 
 instance<K: Semiring, n: ℕ> Operator::FromList<Line(K, n), K> { from_list := λ xs _ => Line::of(xs) }
 
@@ -85,7 +85,7 @@ const REFUSED: &[(&str, &str)] = &[
         "nothing here shows that this position is in range: counterexample to i < m [m = 0"),
     // A goal has the short form for the proofs that it finds, and shows others.
     ("theorem t({ m, n: ℕ }, T: Grid(m, n), i, j: ℕ, row: i < m, column: j < n, again: j < n): T[i, j] = T.at((i, j), ⟨row, again⟩) { ?goal }",
-        "goal: T[i, j] == Grid::at(T, (i, j), And::mk(row, again))\n"),
+        "goal: T[i, j] == T.at((i, j), And::mk(row, again))\n"),
     // The instance can also take the place and its proof apart.
     ("struct Board(m, n: ℕ) { cell: ℕ → ℕ → ℕ }
 fn Board::at({ m, n: ℕ }, T: Board(m, n), i, j: ℕ, row: i < m, column: j < n) → ℕ { T.cell(i, j) }

@@ -59,7 +59,7 @@ namespace Native {
     fn entrance_code → List<Instr> { [load_first, from_number] }
 
     // The jump goes so far on.
-    fn entrance_lines(by_: Bits(64)) → List<AsmLine> { append(lines_of(entrance_code), [jmp_line(by_)]) }
+    fn entrance_lines(by_: Bits(64)) → List<AsmLine> { lines_of(entrance_code) ++ [jmp_line(by_)] }
 
     // The two registers that the entrance changes aren't this one.
     struct Spared(p: Nat) {
@@ -276,7 +276,7 @@ namespace Native {
     fn entrances_code(to: Routine → Nat, es: List<Entrance>) → Nat → List<AsmLine> {
         match es {
             Nil => λ _ => Nil,
-            Cons(e, _) with (rest) => λ at_ => append(entrance_lines(jump_from(at_, to(Entrance::inside(e)))), rest(at_ + entrance_size))
+            Cons(e, _) with (rest) => λ at_ => entrance_lines(jump_from(at_, to(Entrance::inside(e)))) ++ rest(at_ + entrance_size)
         }
     }
 

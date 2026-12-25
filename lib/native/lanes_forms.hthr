@@ -38,13 +38,13 @@ namespace Native {
             theorem all(x: BitVec(bits(w))): Computes(Op::lanes(n, LaneOp::every_lane(w)), (x, ()), Lanes::all(n, x)) { ((), Refl()) }
 
             // The words of a buffer from place `k` on.
-            theorem load(xs: List<BitVec(bits(w))>, i: BitVec(64), k: Nat, there: k + n <= len(xs), p: BitVec::toNat(i) == k): Computes(Op::lanes(n, LaneOp::load_lanes(w)), (xs, (i, ())), Lanes::load(xs, k, n, there)) {
-                (along(|k: Nat| k + n <= len(xs), p.symm, there), mapped(|k: Nat| neighbours(n, xs, k), p).trans(neighbours_are(n, xs, k, there)))
+            theorem load(xs: List<BitVec(bits(w))>, i: BitVec(64), k: Nat, there: k + n <= xs.len(), p: BitVec::toNat(i) == k): Computes(Op::lanes(n, LaneOp::load_lanes(w)), (xs, (i, ())), Lanes::load(xs, k, n, there)) {
+                (along(|k: Nat| k + n <= xs.len(), p.symm, there), mapped(|k: Nat| neighbours(n, xs, k), p).trans(neighbours_are(n, xs, k, there)))
             }
 
             // They take the places from `k` on.
-            theorem store(xs: List<BitVec(bits(w))>, i: BitVec(64), x: Lanes<BitVec(bits(w)), n>, k: Nat, there: k + n <= len(xs), p: BitVec::toNat(i) == k): Computes(Op::lanes(n, LaneOp::store_lanes(w)), (xs, (i, (x, ()))), Lanes::put(xs, k, x, there)) {
-                (along(|k: Nat| k + n <= len(xs), p.symm, there), mapped(|k: Nat| stored(xs, k, x.items), p))
+            theorem store(xs: List<BitVec(bits(w))>, i: BitVec(64), x: Lanes<BitVec(bits(w)), n>, k: Nat, there: k + n <= xs.len(), p: BitVec::toNat(i) == k): Computes(Op::lanes(n, LaneOp::store_lanes(w)), (xs, (i, (x, ()))), Lanes::put(xs, k, x, there)) {
+                (along(|k: Nat| k + n <= xs.len(), p.symm, there), mapped(|k: Nat| stored(xs, k, x.items), p))
             }
 
             // All lanes together, for the operations that may take them in any order.
@@ -149,7 +149,7 @@ namespace Native {
 
         // ## One by one
         // Lanes from as many words, whatever these are. The reader says itself where this applies.
-        theorem lanes::made(n: Nat, w: Width, v: Vals(replicate(n, Ty::word(w))), full: len(listed_words(w, n)(v)) == n): Computes(Op::lanes(n, LaneOp::gather_lanes(w)), v, Lanes::mk(listed_words(w, n)(v), full)) {
+        theorem lanes::made(n: Nat, w: Width, v: Vals(List::replicate(n, Ty::word(w))), full: listed_words(w, n)(v).len() == n): Computes(Op::lanes(n, LaneOp::gather_lanes(w)), v, Lanes::mk(listed_words(w, n)(v), full)) {
             ((), Lanes::same_items(Lanes::mk(listed_words(w, n)(v), len_listed_words(w, n)(v)), Refl(), full))
         }
 
@@ -178,7 +178,7 @@ namespace Native {
             theorem masks(w: Width, x: Lanes<Bool, n>): Computes(Op::lanes(n, LaneOp::mask_lanes(w)), (x, ()), Lanes::each(mask_of(bits(w)), x)) { ((), Refl()) }
 
             // Answers from as many tests: a word for each, which is 1 or 0, and then all are compared with 1.
-            theorem made(w: Width, xs: List<Bool>, full: len(xs) == n): Lanes::mk(xs, full) == Lanes::each(is_one(w), Lanes::mk(map(xs, one_or_zero(w)), len_map(xs, one_or_zero(w)).trans(full))) {
+            theorem made(w: Width, xs: List<Bool>, full: xs.len() == n): Lanes::mk(xs, full) == Lanes::each(is_one(w), Lanes::mk(xs.map(one_or_zero(w)), len_map(xs, one_or_zero(w)).trans(full))) {
                 Lanes::same_items(Lanes::mk(xs, full), all_asked(w, xs), _)
             }
 

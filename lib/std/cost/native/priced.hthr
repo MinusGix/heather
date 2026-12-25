@@ -316,7 +316,7 @@ namespace Native {
     // The formula for code that starts with these notes, or `None` if a loop in it doesn't count.
     fn formula(p: Prices, outs: Ways(), ts: Scope(), c: Code(outs, ts), notes: Table<Note>) → Option<List<Term>> {
         match countable(outs, ts, c)(notes, no_facts()) {
-            true => match dearest_of(dearer_loops(outs, ts, c), dearest(p, outs, ts, c), len(outs)) {
+            true => match dearest_of(dearer_loops(outs, ts, c), dearest(p, outs, ts, c), outs.len()) {
                 None => Some([]),
                 Some(x) => Some(simple(total_top(x.once, bill_top(outs, ts, c)(notes, no_facts(), x.loops)))),
             },
@@ -331,7 +331,7 @@ namespace Native {
             false => λ no => Option::none_ne_some(ts', no, _),
             true => λ is => ⟨(countable_is(args, outs, ts, c)(notes, no_facts())).trans(ok), {
                 rw(dearest_way);
-                match dearest_of(dearer_loops(outs, ts, c), dearest(p, outs, ts, c), len(outs)) generalizing (is) {
+                match dearest_of(dearer_loops(outs, ts, c), dearest(p, outs, ts, c), outs.len()) generalizing (is) {
                     None => {
                         rw(-(Option::some_inj(_, _, is)));
                         Refl()

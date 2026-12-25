@@ -34,7 +34,7 @@ namespace Adds<K: Adds> {
     }
 }
 
-fn of_list<K: Adds>(xs: List<K>) → K { ∑ i < len(xs), xs[i] }
+fn of_list<K: Adds>(xs: List<K>) → K { ∑ i < xs.len(), xs[i] }
 theorem of_three: of_list([1, 2, 3]) = 6 { Refl() }
 
 // A term that doesn't need the proof ignores it.
@@ -43,7 +43,7 @@ theorem closed: ∑ i <= 3, 1 = 4 { Refl() }
 theorem same_term(n: ℕ): ∑ i < n, 2 * i = Adds::total(n, λ i _ => 2 * i) { Refl() }
 
 // One range can depend on the other, and each term knows both.
-fn pairs(xs: List<ℕ>) → ℕ { ∑ i < len(xs), ∑ j < i, xs[i] * xs[j] }
+fn pairs(xs: List<ℕ>) → ℕ { ∑ i < xs.len(), ∑ j < i, xs[i] * xs[j] }
 theorem pairs_of_three: pairs([1, 2, 3]) = 11 { Refl() }
 
-theorem all_ones(xs: List<ℕ>, h: ∀ i < len(xs), xs[i] = 1): ∑ i < len(xs), xs[i] = ∑ i < len(xs), 1 { Adds::total_congr(len(xs), λ i inside => h(i, _)) }
+theorem all_ones(xs: List<ℕ>, h: ∀ i < xs.len(), xs[i] = 1): ∑ i < xs.len(), xs[i] = ∑ i < xs.len(), 1 { Adds::total_congr(xs.len(), λ i inside => h(i, _)) }

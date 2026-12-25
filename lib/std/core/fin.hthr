@@ -17,7 +17,7 @@ theorem fin_all_complete(n: Nat, i: DataFin(n)): Mem(i, fin_all(n)) { finite_fin
 
 theorem fin_all_nodup(n: Nat): NoDup(fin_all(n)) { finite_fin(n).nodup }
 
-theorem fin_len_all(n: Nat): len(fin_all(n)) == n { card_fin(n) }
+theorem fin_len_all(n: Nat): fin_all(n).len() == n { card_fin(n) }
 
 fn fin_to_nat(n: Nat, i: DataFin(n)) → Nat {
     match n generalizing (i) {
@@ -95,12 +95,12 @@ theorem fin_too_many(a, b: Nat, p: a == b, q: Succ(a) <= b): Empty { by omega }
 
 theorem fin_inj_surj(n: Nat, f: DataFin(n) → DataFin(n), inj: Injective(f), y: DataFin(n)): ∃ x: DataFin(n), f(x) == y {
     let xs = fin_all(n);
-    match mem_dec(fin_dec_eq(n), y, map(xs, f)) {
+    match mem_dec(fin_dec_eq(n), y, xs.map(f)) {
         Inl(m) => {
             let w = mem_map_inv(xs, f, y, m);
             ⟨w.witness, w.proof.snd⟩
         },
-        Inr(miss) => false_elim(fin_too_many(len(map(xs, f)), len(xs), len_map(xs, f), nodup_len_le(finite_fin(n), Cons(y, map(xs, f)), (miss, nodup_map(xs, f, inj, fin_all_nodup(n)))))),
+        Inr(miss) => false_elim(fin_too_many(xs.map(f).len(), xs.len(), len_map(xs, f), nodup_len_le(finite_fin(n), Cons(y, xs.map(f)), (miss, nodup_map(xs, f, inj, fin_all_nodup(n)))))),
     }
 }
 
@@ -123,4 +123,4 @@ inst fn data_fin_decidable(implicit n: Nat) → DataDecEq<DataFin(n)> { fin_dec_
 
 inst fn data_fin_dec_eq(implicit n: Nat) → DecEq<DataFin(n)> { DecEq::mk(fin_eq_dec(n), fin_eq_bit(n), λ a b => ⟨fin_eq_bit_reflects(n, a, b).yes, fin_eq_bit_reflects(n, a, b).no⟩) }
 
-theorem fin_indices_three(): map(fin_all(3), fin_to_nat(3)) == [0, 1, 2] { Refl() }
+theorem fin_indices_three(): fin_all(3).map(fin_to_nat(3)) == [0, 1, 2] { Refl() }

@@ -24,13 +24,14 @@ Every function that `by read` accepts compiles to x86-64 bytes, with a theorem t
 - A function may hand on a part of a buffer: `prefix` and `suffix` are operations, and the part keeps the number of the whole one.
 - A short test of a loop stands at the end of each arm that goes on with it, a stored word that the next round reads has its address first, and a constant is stored without a register. `bubble_pass` went from 4.9 cycles for each item to 1.7 (gcc 1.3), and `utf8_valid` from 3.8 to 1.7. None of these can make code wrong: they are guesses before the proof.
 - A loop of up to 64 bytes lies in one line of the processor if that can be had. `matmul` takes 1.3 cycles for a product there, and 2.2 elsewhere. The gap in front of a routine is a part of the proof about the file.
-- `peek` and `poke` read and write one word of the memory that Linux gave while the program ran, as one instruction (`machine/later_word`). A sum over a list there takes a quarter of the time or less.
+- An item of a packed block is read or written with one `mov` of its width (`load_item`, `store_item`, `peek`, `poke`; `machine/item_bytes`, `item_access`, `later_word`). Filling a block of bytes takes half the time.
+- `peek` and `poke` do that in the memory that Linux gave while the program ran, also for whole words. A sum over a list there takes a quarter of the time or less.
 - A call of a tiny routine becomes its code (`placed_runs`).
 - Words that live through a division in a loop stay out of `rax` and `rdx`, and those that live through a shift by a word out of `rcx`. `radix_sort` is faster than with gcc -O2.
 - A call of a routine by itself at its end is the next round of a loop, also if something is added to what it returns (`looped_runs`, `summed_runs`). `queens` went from 12.8 cycles to 9.0, and `fibonacci` takes half the time.
 - If the direction flag was clear at the call, it's clear at the return, and nothing is assumed about the caller (`Still_up` in `frame`).
 - Values of 128 bits go to the vector registers (from the x86 session).
-- The last full `scripts/test` was on e6fa9cefd: 1343 passed, 0 failed, 12 ignored.
+- The last full `scripts/test` was on e9a88cc06: 1360 passed, 1 failed, 12 ignored. The failure was a sketch that didn't know `poke`, and it passes since 7c8040fae.
 - A loop that pushes to a list on the heap, with the test and the store in place, takes 14 instructions for a round. Its 500 squares were right when C called it.
 - The proof about a whole program is put together from one for each routine (`pieces_compile`), so only a single routine can be too long. The program with a growing list, 13 routines, was built that way in a trial.
 - `program_good`: every line of a program below 2 GiB has bytes. `compile` tests only the length.
@@ -48,7 +49,7 @@ Every function that `by read` accepts compiles to x86-64 bytes, with a theorem t
 None is open. Questions 8 to 13 at the end of the [design](../docs/native/compiler-design.md) have their answers there.
 
 ## Resume
-In this order: [bytes in a heap of words](../docs/native/compiler-design.md#what-blocks-will-need), a width for `peek` and `poke` and the part of a buffer seen in another width; [large numbers](../issues/native-large-number-in-a-loop.md) loaded before a loop; the heap at a [known place](../issues/native-heap-at-a-known-place.md), once the step from blocks to a heap exists; last calls of other routines as jumps; the moves around a call. [Short jumps](../issues/native-short-jumps.md) make the code 12% smaller and no faster, so they can wait. Before you believe a time of `scripts/race`, look at the number of instructions, and at [where the code is](../issues/native-loop-placement.md).
+In this order: a packed block [as a buffer of bytes](../docs/native/compiler-design.md#items-of-1-2-and-4-bytes-in-words), for loops with vector registers; [large numbers](../issues/native-large-number-in-a-loop.md) loaded before a loop; the heap at a [known place](../issues/native-heap-at-a-known-place.md), once the step from blocks to a heap exists; last calls of other routines as jumps; the moves around a call. [Short jumps](../issues/native-short-jumps.md) make the code 12% smaller and no faster, so they can wait. Before you believe a time of `scripts/race`, look at the number of instructions, and at [where the code is](../issues/native-loop-placement.md).
 
 The other threads are in [parallel work](../docs/infrastructure/parallel-work.md).
 

@@ -104,7 +104,7 @@ namespace Places {
             }
         }
 
-        theorem names_append(k: Nat, f: Facts, kind: Name → Kind, u: Kind → Use, T: Turn, xs, ys: List<Nat>): used_names(k, f, kind, u, T, append(xs, ys)) == used_names(k, f, kind, u, used_names(k, f, kind, u, T, ys), xs) {
+        theorem names_append(k: Nat, f: Facts, kind: Name → Kind, u: Kind → Use, T: Turn, xs, ys: List<Nat>): used_names(k, f, kind, u, T, xs ++ ys) == used_names(k, f, kind, u, used_names(k, f, kind, u, T, ys), xs) {
             match xs {
                 Nil => Refl(),
                 Cons(x, xs) with (ih) => mapped(|T: Turn| used(f, kind, T, name(k, x), u(kind(name(k, x)))), ih)
@@ -118,7 +118,7 @@ namespace Places {
             }
         }
 
-        theorem regs_append(f: Facts, kind: Name → Kind, T: Turn, xs, ys: List<Nat>): used_regs(f, kind, T, append(xs, ys)) == used_regs(f, kind, used_regs(f, kind, T, ys), xs) {
+        theorem regs_append(f: Facts, kind: Name → Kind, T: Turn, xs, ys: List<Nat>): used_regs(f, kind, T, xs ++ ys) == used_regs(f, kind, used_regs(f, kind, T, ys), xs) {
             match xs {
                 Nil => Refl(),
                 Cons(x, xs) with (ih) => mapped(|T: Turn| used(f, kind, T, Name::reg(x), use_of(kind(Name::reg(x)))), ih)
@@ -221,12 +221,12 @@ namespace Places {
             }
         }
 
-        theorem still_append(k: Nat, t: Rows(), G: Good(k, t), xs, ys: List<Nat>, still: Still(k, use_of, t, ys)): ((x: Nat) → Listed(xs, x) → x < k) → Still(k, use_of, t, append(xs, ys)) {
+        theorem still_append(k: Nat, t: Rows(), G: Good(k, t), xs, ys: List<Nat>, still: Still(k, use_of, t, ys)): ((x: Nat) → Listed(xs, x) → x < k) → Still(k, use_of, t, xs ++ ys) {
             match xs {
                 Nil => |_| still,
                 Cons(x, xs) with (ih) => |low| {
                     let own = low(x, Inl(Refl()));
-                    ((G.owners(x, own), Inr((fewer_all(use_of, G, append(xs, ys))).good.owners(x, own))), ih(|i, l| low(i, Inr(l))))
+                    ((G.owners(x, own), Inr((fewer_all(use_of, G, xs ++ ys)).good.owners(x, own))), ih(|i, l| low(i, Inr(l))))
                 }
             }
         }
@@ -428,16 +428,16 @@ namespace Places {
             match z {
                 own(j) => |e| {
                     let low = arg_low(c.lent, j, a)(e);
-                    ⟨j, (first_low(j, m, len(c.passed), low), source_own(m, j, low))⟩
+                    ⟨j, (first_low(j, m, c.passed.len(), low), source_own(m, j, low))⟩
                 },
                 name(x) => match x {
                     root(j) => |e| {
                         let low = arg_low(c.lent, j, a)(e);
-                        ⟨up(m, j), (along(|n: Nat| n < sources(c), up_is(m, j), second_low(j, m, len(c.passed), low)), source_name(m, j, Name::root(j), owner_number(m, j, low)))⟩
+                        ⟨up(m, j), (along(|n: Nat| n < sources(c), up_is(m, j), second_low(j, m, c.passed.len(), low)), source_name(m, j, Name::root(j), owner_number(m, j, low)))⟩
                     },
                     reg(r) => |e| {
                         let low = arg_low(c.passed, r, a)(e);
-                        ⟨up(m, up(m, r)), (along(|n: Nat| n < sources(c), up_is(m, up(m, r)).trans(mapped(|n: Nat| n + m, up_is(m, r))), third_low(r, m, len(c.passed), low)), source_name(m, up(m, r), Name::reg(r), Refl()))⟩
+                        ⟨up(m, up(m, r)), (along(|n: Nat| n < sources(c), up_is(m, up(m, r)).trans(mapped(|n: Nat| n + m, up_is(m, r))), third_low(r, m, c.passed.len(), low)), source_name(m, up(m, r), Name::reg(r), Refl()))⟩
                     }
                 }
             }

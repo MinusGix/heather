@@ -1,0 +1,25 @@
+// How long it takes to go through a text in JSON: at most `68 * n + 3` operations for `n` bytes.
+//
+// Inside the loop over the text there are two more, for the end of a string and for the end of a number or a word.
+// One after the other, each could take `n` rounds. But the outer loop goes on where they stop, so all three share the
+// `n` bytes, and Heather finds what each byte has to pay for that.
+import self::json_scan;
+import native::forms;
+import native::native;
+import std::cost::native::function;
+import std::cost::native::paying::answer;
+import std::cost::native::paying::function;
+import std::cost::native::time;
+import std::num;
+import std::word;
+
+fn json_scan::native → native::native::Native(json_scan) { by read }
+
+theorem json_scan_time: json_scan::native.time_le(Native::operations, λ xs n _ => 68 * n.toNat() + 3) { json_scan::native.time_paid(Refl()) }
+
+// ## The search in it, by itself
+// It ends where the string does, and not where the text does. The code spends 9 for each byte from `i` on. The bound counts
+// the bytes before `i` too, since a formula has no minus so far.
+fn string_end::native → native::native::Native(string_end) { by read }
+
+theorem string_end_time: string_end::native.time_le(Native::operations, λ xs n i fits => 9 * (string_end(xs, n, i, fits)).toNat() + 4) { string_end::native.time_by_answer((), Refl()) }

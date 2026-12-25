@@ -88,7 +88,7 @@ theorem bv_ones_step(a, p, q: Nat, h: a + 1 == p, e: q == p + p): a + a + 1 + 1 
 fn bv_nat_dec(a, b: Nat) → Or::<a == b, a == b → Empty> { eq_dec(a, b) }
 
 namespace BitVec {
-    theorem high_bits_eq_half(x: Nat): high_bits(x) == half(x) = bv_quotient(high_bits(x), half(x), of_bit(odd_bit(x)), ldiv_bit(x, half(x)), nchain(digit_parts(x), nflip(ldiv_bit_parts(x).left)), small_bit(odd_bit(x)), ldiv_bit_parts(x).right);
+    theorem high_bits_eq_half(x: Nat): high_bits(x) == x.half() = bv_quotient(high_bits(x), x.half(), of_bit(odd_bit(x)), ldiv_bit(x, x.half()), nchain(digit_parts(x), nflip(ldiv_bit_parts(x).left)), small_bit(odd_bit(x)), ldiv_bit_parts(x).right);
 
     theorem toNat_zero(n: Nat): toNat(zero(n := n)) == 0 {
         match n {

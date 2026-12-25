@@ -103,7 +103,7 @@ namespace BitString {
             true => match size generalizing (met) {
                 b64 => {
                     let o = Act::origin(origin)(v);
-                    map_eq(|x: Bits(64)| Outcome(value = x, view = o.view, needs = append(o.needs, Nil)), _, _, map_eq(|s: Bits(64)| Act::moved(o.value, disp + s), _, _, split(sz, k)).trans(further_sum(o.value, disp, Bits::sshiftRight(k, 3) & BitVec::neg(Bits::ofNat(64, Size::bytes(sz))), inside(sz, k))))
+                    map_eq(|x: Bits(64)| Outcome(value = x, view = o.view, needs = o.needs ++ Nil), _, _, map_eq(|s: Bits(64)| Act::moved(o.value, disp + s), _, _, split(sz, k)).trans(further_sum(o.value, disp, Bits::sshiftRight(k, 3) & BitVec::neg(Bits::ofNat(64, Size::bytes(sz))), inside(sz, k))))
                 },
                 _ => false_elim(met.fst)
             },
@@ -154,12 +154,12 @@ namespace BitString {
     }
 
     // The outcome of reading the bit, and of changing it.
-    fn readAt(sz: Size, k: Bits(64), o: Outcome<Linear>) → Outcome<Bool> { Outcome(value = Bits::bit(Bytewise::word(o.view.mem, Size::bits(sz), Size::bytes(sz), o.value), place(sz, k)), view = o.view, needs = append(append(o.needs, [Need::reads(o.value, Size::bytes(sz))]), Nil)) }
+    fn readAt(sz: Size, k: Bits(64), o: Outcome<Linear>) → Outcome<Bool> { Outcome(value = Bits::bit(Bytewise::word(o.view.mem, Size::bits(sz), Size::bytes(sz), o.value), place(sz, k)), view = o.view, needs = (o.needs ++ [Need::reads(o.value, Size::bytes(sz))]) ++ Nil) }
 
     fn changeAt(op: BtOp, sz: Size, k: Bits(64), own: Flags, o: Outcome<Linear>) → Outcome<Unit> {
         let v = o.view;
         let old = Bytewise::word(v.mem, Size::bits(sz), Size::bytes(sz), o.value);
-        Outcome(value = (), view = v with { mem = Bytewise::write(v.mem, Size::bytes(sz), o.value, BtOp::apply(old, place(sz, k), op)), flags = Act::bitTested(own, Bits::bit(old, place(sz, k)), v.flags) }, needs = append(append(o.needs, [Need::reads(o.value, Size::bytes(sz)), Need::writes(o.value, Size::bytes(sz))]), Nil))
+        Outcome(value = (), view = v with { mem = Bytewise::write(v.mem, Size::bytes(sz), o.value, BtOp::apply(old, place(sz, k), op)), flags = Act::bitTested(own, Bits::bit(old, place(sz, k)), v.flags) }, needs = (o.needs ++ [Need::reads(o.value, Size::bytes(sz)), Need::writes(o.value, Size::bytes(sz))]) ++ Nil)
     }
 
     theorem reads_as(sz: Size, a: Address, k: Bits(64), v: View): Act::asked(Ask::bitAt(sz, a), k)(v) == readAt(sz, k, Act::address(word(sz, k, a))(v)) { Refl() }
@@ -188,7 +188,7 @@ namespace Follows {
         |p, s, m, w, same, clean, met| {
             let o = Act::address(BitString::word(sz, k, a))(v);
             let met = met(Undefined::some);
-            let needs = each_append(append(o.needs, [Need::reads(o.value, Size::bytes(sz))]), Nil, met);
+            let needs = each_append(o.needs ++ [Need::reads(o.value, Size::bytes(sz))], Nil, met);
             let parts = each_append(o.needs, _, needs.fst);
             have at: Act::address(BitString::word(Size::b8, k, a))(v) == BitString::further(o, BitString::inside(sz, k)) = BitString::byte_address(sz, k, a, v, parts.fst);
             have as_byte: Act::asked(Ask::bitAt(Size::b8, a), k)(v) == BitString::readAt(Size::b8, k, BitString::further(o, BitString::inside(sz, k))) = map_eq(BitString::readAt(Size::b8, k), _, _, at);
@@ -223,7 +223,7 @@ namespace Follows {
         |p, s, m, w, same, clean, met| {
             let o = Act::address(BitString::word(sz, k, a))(v);
             let o' = BitString::further(o, BitString::inside(sz, k));
-            let needs = each_append(append(o.needs, [Need::reads(o.value, Size::bytes(sz)), Need::writes(o.value, Size::bytes(sz))]), Nil, met(Undefined::some));
+            let needs = each_append(o.needs ++ [Need::reads(o.value, Size::bytes(sz)), Need::writes(o.value, Size::bytes(sz))], Nil, met(Undefined::some));
             let parts = each_append(o.needs, _, needs.fst);
             have at: Act::address(BitString::word(Size::b8, k, a))(v) == o' = BitString::byte_address(sz, k, a, v, parts.fst);
             let part = |u: Undefined| BitString::changeAt(op, Size::b8, k, u.flags, o');

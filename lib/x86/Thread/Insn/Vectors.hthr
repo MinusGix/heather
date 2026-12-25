@@ -72,6 +72,7 @@ import x86::Thread::VecRegs;
 import x86::Thread::VecSteps;
 import x86::Thread::View::{ View, InUser };
 import x86::Thread::WideMemory;
+import x86::Init::Basic::{ List::map };
 
 // ## Addresses
 theorem offset_size({ own: Rights }, seg: Seg, o: AddrOrigin, disp: Bits(64), size: Size16Up, v: View, met: Meets(own, (Act::offset(Address(seg = seg, origin = o, disp = disp, addressSize = size))(v)).needs)): size == Size16Up::b64 {

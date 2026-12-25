@@ -48,8 +48,8 @@ struct Sound<K: Hash + Compare>(homes, room: Nat, keys: List<Option<Pair<Nat, K>
     some_home: 0 < homes,
     laid: keys = keys.contents().lay(λ p => p.fst, 0, homes + room),
     ordered: Increasing(keys.contents()),
-    placed: map(keys.contents(), λ p => place(homes, p.snd)) = keys.contents(),
-    counted: len(keys.contents()) = count,
+    placed: keys.contents().map(λ p => place(homes, p.snd)) = keys.contents(),
+    counted: keys.contents().len() = count,
     fits: count <= room
 }
 
@@ -71,7 +71,7 @@ namespace Sound<K: Hash + Compare>({ homes, room: Nat }, { keys: List<Option<Pai
 
 namespace List<P, V> {
     // The keys in the slots.
-    fn slot_keys(slots: List<Option<Pair<P, V>>>) → List<Option<P>> { map(slots, λ slot => slot.map(λ e => e.fst)) }
+    fn slot_keys(slots: List<Option<Pair<P, V>>>) → List<Option<P>> { slots.map(λ slot => slot.map(λ e => e.fst)) }
 
     theorem contents_keys(slots: List<Option<Pair<P, V>>>): slots.slot_keys().contents() = slots.contents().keys() {
         match slots {
@@ -91,11 +91,11 @@ theorem home_below<K: Hash>({ homes: Nat }, some_home: 0 < homes, { p: Pair<Nat,
 }
 
 namespace Placed<K: Hash>(homes: Nat) {
-    theorem of_map(keys: List<Pair<Nat, K>>): map(keys, λ p => place(homes, p.snd)) = keys → Placed(homes, keys) {
+    theorem of_map(keys: List<Pair<Nat, K>>): keys.map(λ p => place(homes, p.snd)) = keys → Placed(homes, keys) {
         match keys {
             Nil => λ _ p no => match no {},
             Cons(q, t) => λ same p m => {
-                have parts: Pair<place(homes, q.snd) = q, map(t, λ p => place(homes, p.snd)) = t> := cons_inj(_, _, _, _, same);
+                have parts: Pair<place(homes, q.snd) = q, t.map(λ p => place(homes, p.snd)) = t> := cons_inj(_, _, _, _, same);
                 match m {
                     Inl(here) => {
                         rw(here);
@@ -107,13 +107,13 @@ namespace Placed<K: Hash>(homes: Nat) {
         }
     }
 
-    theorem to_map(keys: List<Pair<Nat, K>>): Placed(homes, keys) → map(keys, λ p => place(homes, p.snd)) = keys {
+    theorem to_map(keys: List<Pair<Nat, K>>): Placed(homes, keys) → keys.map(λ p => place(homes, p.snd)) = keys {
         match keys {
             Nil => λ _ => Refl(),
             Cons(q, t) => λ placed => {
                 have first: place(homes, q.snd) = q := placed(q, mem_head(q, t));
-                have rest: map(t, λ p => place(homes, p.snd)) = t := to_map(homes, t, λ p m => placed(p, Inr(m)));
-                cong(λ(p: Pair<Nat, K>) => [p, ..map(t, λ p => place(homes, p.snd))], _, _, first).trans(cong(λ(r: List<Pair<Nat, K>>) => [q, ..r], _, _, rest))
+                have rest: t.map(λ p => place(homes, p.snd)) = t := to_map(homes, t, λ p m => placed(p, Inr(m)));
+                cong(λ(p: Pair<Nat, K>) => [p, ..t.map(λ p => place(homes, p.snd))], _, _, first).trans(cong(λ(r: List<Pair<Nat, K>>) => [q, ..r], _, _, rest))
             }
         }
     }
@@ -149,12 +149,12 @@ namespace Table<K: Hash + Compare, V, homes: Nat, room: Nat> {
     }
 
     // All entries have a slot, so nothing is lost.
-    theorem contents_laid(some_home: 0 < homes, es: List<Pair<Pair<Nat, K>, V>>, placed: Placed(homes, es.keys()), fits: len(es) <= room): es.lay(Entry::home, 0, homes + room).contents() = es {
+    theorem contents_laid(some_home: 0 < homes, es: List<Pair<Pair<Nat, K>, V>>, placed: Placed(homes, es.keys()), fits: es.len() <= room): es.lay(Entry::home, 0, homes + room).contents() = es {
         List::contents_lay(Entry::home, homes, homes + room, 0, es, λ e m => home_below(some_home, placed(e.fst, mem_map(e, es, λ e => e.fst, m))), by omega, by omega)
     }
 
-    theorem size(t: Table<K, V, homes, room>): len(t.entries()) = t.count {
-        have keys: len(t.entries().keys()) = t.count := {
+    theorem size(t: Table<K, V, homes, room>): t.entries().len() = t.count {
+        have keys: t.entries().keys().len() = t.count := {
             rw(-t.slots.list().contents_keys());
             t.known().counted
         };
@@ -162,13 +162,13 @@ namespace Table<K: Hash + Compare, V, homes: Nat, room: Nat> {
     }
 
     theorem all_there(t: Table<K, V, homes, room>): t.entries().lay(Entry::home, 0, homes + room).contents() = t.entries() {
-        have size: len(t.entries()) = t.count := t.size();
+        have size: t.entries().len() = t.count := t.size();
         have fits: t.count <= room := t.known().fits;
         contents_laid(t.known().some_home, t.entries(), t.placed(), by omega)
     }
 
     // The slots as the rule lays the entries out are sound.
-    theorem sound_of(some_home: 0 < homes, es: List<Pair<Pair<Nat, K>, V>>, ordered: Increasing(es.keys()), placed: Placed(homes, es.keys()), fits: len(es) <= room): Sound(homes, room, es.lay(Entry::home, 0, homes + room).slot_keys(), len(es)) {
+    theorem sound_of(some_home: 0 < homes, es: List<Pair<Pair<Nat, K>, V>>, ordered: Increasing(es.keys()), placed: Placed(homes, es.keys()), fits: es.len() <= room): Sound(homes, room, es.lay(Entry::home, 0, homes + room).slot_keys(), es.len()) {
         have contents: es.lay(Entry::home, 0, homes + room).slot_keys().contents() = es.keys() := List::contents_keys(_).trans(cong(List::keys, _, _, contents_laid(some_home, es, placed, fits)));
         Sound {
             some_home: some_home,
@@ -193,7 +193,7 @@ namespace Table<K: Hash + Compare, V, homes: Nat, room: Nat> {
     }
 }
 
-theorem List::lay_nil<A>(home: A → Nat, n: Nat): ∀ i: Nat, Nil.lay(home, i, n) = replicate(n, None<A>) {
+theorem List::lay_nil<A>(home: A → Nat, n: Nat): ∀ i: Nat, Nil.lay(home, i, n) = List::replicate(n, None<A>) {
     match n {
         0 => λ _ => Refl(),
         m + 1 with (ih) => λ i => cong(λ(r: List<Option<A>>) => [None, ..r], _, _, ih(Succ(i)))
@@ -202,7 +202,7 @@ theorem List::lay_nil<A>(home: A → Nat, n: Nat): ∀ i: Nat, Nil.lay(home, i, 
 
 // # Operations
 namespace Table<K: Hash + Compare, V, homes: Nat, room: Nat> {
-    theorem sound_at(slots: Marked<Pair<Pair<Nat, K>, V>, homes + room>, es: List<Pair<Pair<Nat, K>, V>>, at: slots.list() = es.lay(Entry::home, 0, homes + room), { count: Nat }, some_home: 0 < homes, ordered: Increasing(es.keys()), placed: Placed(homes, es.keys()), counted: len(es) = count, fits: count <= room): ∥Sound(homes, room, slots.list().slot_keys(), count)∥ {
+    theorem sound_at(slots: Marked<Pair<Pair<Nat, K>, V>, homes + room>, es: List<Pair<Pair<Nat, K>, V>>, at: slots.list() = es.lay(Entry::home, 0, homes + room), { count: Nat }, some_home: 0 < homes, ordered: Increasing(es.keys()), placed: Placed(homes, es.keys()), counted: es.len() = count, fits: count <= room): ∥Sound(homes, room, slots.list().slot_keys(), count)∥ {
         rw(at, -counted);
         Squash::mk(sound_of(some_home, es, ordered, placed, by omega))
     }
@@ -230,7 +230,7 @@ namespace Table<K: Hash + Compare, V, homes: Nat, room: Nat> {
 
     // The search on the slots stops where the rule for lists says.
     theorem seek_list(t: Table<K, V, homes, room>, k: K): t.slots.seek(place(homes, k)) = t.slots.list().seek(place(homes, k), 0) {
-        have skips: t.entries().lay(Entry::home, 0, homes + room).seek(place(homes, k), 0) = place(homes, k).fst + drop(t.entries().lay(Entry::home, 0, homes + room), place(homes, k).fst).probe(place(homes, k)) := List::seek_skips(place(homes, k), homes + room, place(homes, k).fst, 0, t.entries(), Refl(), t.home_fits(k));
+        have skips: t.entries().lay(Entry::home, 0, homes + room).seek(place(homes, k), 0) = place(homes, k).fst + t.entries().lay(Entry::home, 0, homes + room).drop(place(homes, k).fst).probe(place(homes, k)) := List::seek_skips(place(homes, k), homes + room, place(homes, k).fst, 0, t.entries(), Refl(), t.home_fits(k));
         rw(t.slots.seek_finds(place(homes, k)));
         rw(-t.laid()) in skips;
         skips
@@ -240,7 +240,7 @@ namespace Table<K: Hash + Compare, V, homes: Nat, room: Nat> {
     theorem read_entries(t: Table<K, V, homes, room>, k: K): t.get(k) = t.entries().lookup(place(homes, k)) {
         have reads: t.entries().lay(Entry::home, 0, homes + room).read_at(place(homes, k), 0) = t.entries().lookup(place(homes, k)) := List::read_lay(place(homes, k), homes + room, 0, t.entries(), t.all_there(), t.ordered());
         rw(-t.laid()) in reads;
-        t.slots.list_read(t.slots.seek(place(homes, k)), place(homes, k)).trans(cong(λ(i: Nat) => drop(t.slots.list(), i).read_here(place(homes, k)), _, _, t.seek_list(k)).trans(reads))
+        t.slots.list_read(t.slots.seek(place(homes, k)), place(homes, k)).trans(cong(λ(i: Nat) => t.slots.list().drop(i).read_here(place(homes, k)), _, _, t.seek_list(k)).trans(reads))
     }
 
     // The entries after writing and removing are again laid out by the rule.
@@ -284,17 +284,17 @@ namespace Table<K: Hash + Compare, V, homes: Nat, room: Nat> {
     }
 
     // How many entries there are after `insert` and `remove`.
-    theorem size_put(t: Table<K, V, homes, room>, k: K, v: V): len(t.entries().put(place(homes, k), v)) = (if t.get(k).is_some() { t.count } else { t.count + 1 }) {
-        have size: len(t.entries()) = t.count := t.size();
+    theorem size_put(t: Table<K, V, homes, room>, k: K, v: V): t.entries().put(place(homes, k), v).len() = (if t.get(k).is_some() { t.count } else { t.count + 1 }) {
+        have size: t.entries().len() = t.count := t.size();
         rw(List::len_put(place(homes, k), v, t.entries(), t.ordered()), t.read_entries(k), size, next_number(t.count));
         Refl()
     }
 
-    theorem size_without(t: Table<K, V, homes, room>, k: K): len(t.entries().without(place(homes, k))) = (if t.get(k).is_some() { t.count - 1 } else { t.count }) {
-        have size: len(t.entries()) = t.count := t.size();
-        have cases: (∀ found: Bool, len(t.entries()) = (if found { Succ(len(t.entries().without(place(homes, k)))) } else { len(t.entries().without(place(homes, k))) }) → len(t.entries().without(place(homes, k))) = (if found { t.count - 1 } else { t.count })) := λ found => match found {
-            true => λ(e: len(t.entries()) = Succ(len(t.entries().without(place(homes, k))))) => by omega,
-            false => λ(e: len(t.entries()) = len(t.entries().without(place(homes, k)))) => by omega
+    theorem size_without(t: Table<K, V, homes, room>, k: K): t.entries().without(place(homes, k)).len() = (if t.get(k).is_some() { t.count - 1 } else { t.count }) {
+        have size: t.entries().len() = t.count := t.size();
+        have cases: (∀ found: Bool, t.entries().len() = (if found { Succ(t.entries().without(place(homes, k)).len()) } else { t.entries().without(place(homes, k)).len() }) → t.entries().without(place(homes, k)).len() = (if found { t.count - 1 } else { t.count })) := λ found => match found {
+            true => λ(e: t.entries().len() = Succ(t.entries().without(place(homes, k)).len())) => by omega,
+            false => λ(e: t.entries().len() = t.entries().without(place(homes, k)).len()) => by omega
         };
         rw(t.read_entries(k));
         cases(_, List::len_without(place(homes, k), t.entries(), t.ordered()))
@@ -355,7 +355,7 @@ namespace Table<K: Hash + Compare, V, homes: Nat, room: Nat> {
 
 // # What a table means
 // Entries without the places.
-fn List::plain<K, V>(es: List<Pair<Pair<Nat, K>, V>>) → List<Pair<K, V>> { map(es, λ e => (e.fst.snd, e.snd)) }
+fn List::plain<K, V>(es: List<Pair<Pair<Nat, K>, V>>) → List<Pair<K, V>> { es.map(λ e => (e.fst.snd, e.snd)) }
 
 namespace Placed<K: Hash + Compare, V>({ homes: Nat }) {
     theorem lookup_plain(k: K, es: List<Pair<Pair<Nat, K>, V>>): Placed(homes, es.keys()) → es.plain().lookup(k) = es.lookup(place(homes, k)) {
@@ -400,7 +400,7 @@ namespace Table<K: Hash + Compare, V, homes: Nat, room: Nat> {
     }
 
     theorem entries_put(t: Table<K, V, homes, room>, k: K, v: V, fits: (if t.get(k).is_some() { t.count } else { t.count + 1 }) <= room): (Table::put(t, k, v, fits)).snd.entries() = t.entries().put(place(homes, k), v) {
-        have fits: len(t.entries().put(place(homes, k), v)) <= room := {
+        have fits: t.entries().put(place(homes, k), v).len() <= room := {
             rw(t.size_put(k, v));
             fits
         };
@@ -408,7 +408,7 @@ namespace Table<K: Hash + Compare, V, homes: Nat, room: Nat> {
     }
 
     theorem entries_remove(t: Table<K, V, homes, room>, k: K): (Table::remove(t, k)).snd.entries() = t.entries().without(place(homes, k)) {
-        have fits: len(t.entries().without(place(homes, k))) <= room := {
+        have fits: t.entries().without(place(homes, k)).len() <= room := {
             rw(t.size_without(k));
             t.fits_without(k)
         };
@@ -453,11 +453,11 @@ namespace Placed<K: Hash + Compare, V>({ homes: Nat }) {
     }
 
     // Entries at their places have different keys, so the map has as many of them.
-    theorem size_plain(es: List<Pair<Pair<Nat, K>, V>>): Placed(homes, es.keys()) → Increasing(es.keys()) → len(es.plain().by_key()) = len(es) {
+    theorem size_plain(es: List<Pair<Pair<Nat, K>, V>>): Placed(homes, es.keys()) → Increasing(es.keys()) → es.plain().by_key().len() = es.len() {
         match es {
             Nil => λ _ _ => Refl(),
             Cons(e, t) => λ placed increasing => {
-                have rest: len(t.plain().by_key()) = len(t) := size_plain(t, λ p m => placed(p, Inr(m)), increasing.snd);
+                have rest: t.plain().by_key().len() = t.len() := size_plain(t, λ p m => placed(p, Inr(m)), increasing.snd);
                 have first: place(homes, e.fst.snd) = e.fst := placed(e.fst, mem_head(e.fst, t.keys()));
                 have new: t.plain().by_key().lookup(e.fst.snd) = None := {
                     rw(List::lookup_by_key(t.plain(), e.fst.snd), lookup_plain(e.fst.snd, t, λ p m => placed(p, Inr(m))), first);

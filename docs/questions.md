@@ -24,7 +24,7 @@ goes on with the recommendation, since it can be undone later. Look there only f
 
 ### Answered on 24 December
 
-165: `.` and `[^a]` are whole characters, and `\d`, `\w` and `\b` know ASCII for now. [Unicode for all of them](../issues/unicode-in-patterns.md) comes later, "in due time though! Important." The parser library takes [its new shape](../lib/std/parse/core.hthr). 164 leans to a type around `Regex`, but first a third way is tried: a `Regex` over any letters, in which a boundary is a letter too.
+165: `.` and `[^a]` are whole characters, and `\d`, `\w` and `\b` know ASCII for now. [Unicode for all of them](../issues/unicode-in-patterns.md) comes later, "in due time though! Important." The parser library takes [its new shape](../lib/std/parse/core.hthr). 164: [a type around `Regex`](library/text-search-design.md#2-what-a-pattern-means), with the meaning of the third way, in which a pattern goes from one place to another. One type for everything can't make the table, since it can't compare its letters.
 
 204: Heather writes no function that counts, for now. With [an elaborator in Heather](library/counting-design.md#what-connects-a-program-with-its-function) a text is a value, and "this text compares at most so often" is a theorem about it, which is neater.
 
@@ -37,23 +37,51 @@ goes on with the recommendation, since it can be undone later. Look there only f
 428: a function says in its signature what it tests, [`<A: Order + Decidable(<)>`](../examples/compiler-sketch/asks_for_a_test.hthr), with one notion for every relation. The nightly check of the kernels runs every night. 203: programs are [written for every kind of number](library/cost-design.md#one-program-for-every-kind-of-number) where it helps, and not everywhere. 158 and 159, [errors in programs](language/outside-world-design.md): `cat: no space left` and status 1 if `main` returns an error, and half a line before an error isn't given to the loop. 194 to 199, [what a program costs](library/cost-design.md#several-cost-models): the guard and the complexity of a method are two things, and the rest goes on as recommended. 104: the fast kernel may remember what a call computes by the variables that it mentions. It has no word for ownership, so nothing changes there. 421 to 427: [proofs that follow the program](tactics/proofs-that-follow-the-program-design.md#10-questions) are built as designed. 103: the small kernel may see that two whole terms are written the same, "though make sure to test it well". 157: forgetting to close a file is [an error](../issues/defer-and-results-that-nobody-looks-at.md), and `defer` goes on as recommended. 155: errors are a `Result` everywhere, also from `write` and `print`, and nothing panics. 156: [format strings](../issues/format-strings.md), `f"cat: {name}: {why}\n"`, with any expression in the braces. 415: what follows `i < n` always knows it, after `∀`, `∃`, `∑` and `∏` ([the `∃`](../issues/bounded-forall.md), [the sum](../issues/sum-body-knows-its-range.md)). 416: a pair has the type [`A × B`](../issues/product-type-sign.md), and `Pair<A, B>` goes away. 99 is a yes, and more: a session may change what its work needs outside its area. 190 (running time) and 404 (one type for a matrix) are answered: see [several cost models](library/cost-design.md#several-cost-models) and
 [one type for a matrix](library/matrices-design.md#one-type-kept-as-it-is-in-memory). With them goes 234: a vector is a type of its own.
 
-### Needs some thought, and holds up little
+### New: a type for a place in a list
 
-#### 164. Are `^`, `$` and `\b` in the type `Regex`, or in one around it?
+#### 252. Does `Index(xs)` go into the library, and is `ys[i]` refused for another list?
 
-`^` is the start of a line, `$` its end, and `\b` the edge of a word. They take no letter, and look at what stands beside them. So `\bcat\b` is in `the cat` and not in `concat`, although the letters `cat` are the same.
-What `Regex` means today is a set of words, and a word has no neighbours.
+`Index(xs)` is a number that is known to be inside `xs`. `find` can give one, and `xs[i]` then needs no test. [The trial](library/index-design.md) has three programs, and all of it checks. When the list changes, `i.follow()` is the same place in the new one:
 
 ```heather
-inductive Pattern { Plain(r: Regex), At(a: Anchor), Seq(a, b: Pattern), Alt(a, b: Pattern), Star(p: Pattern) }   // (a)
-inductive Regex { …, At(a: Anchor) }                                                                             // (b)
+let now := xs.insert(xs.first_gap(), 0);
+now[i]                                      // still inside, but another item. Checks today
+let j: Index(now) := i.follow();
+now[j]                                      // the same item as xs[i]
 ```
 
-- (a) A type around it, for searching. A lexer keeps `Regex` and all that is proved about it. `Seq`, `Alt` and `Star` exist twice. *Recommended.*
-- (b) One type. "`Seq(a, b)` is a word of `a` and then one of `b`" then needs the neighbours in every theorem, also for a lexer.
+- (a) Into the library, for lists first, and `now[i]` is refused. That needs one line in the elaborator. *Recommended:* without it the type promises more than it keeps.
+- (b) Into the library as it is.
+- (c) It stays a sketch.
 
-Read: [searching text for a pattern](library/text-search-design.md), sections 1 and 2.
-Waits: the proof that the derivatives are right for `^`, `$` and `\b`. The table and the vector registers go on.
+For maps, `Key(m)` would be a second name for the same type: a key that is in `m`. *Recommended.*
+
+#### 123. Is there one vector or two? (116 again, with what is new)
+
+You agreed on 23 December that the room of a `Vec` can't be seen (116 a). Since then there is [`RoomVec`](../lib/std/memory/vec/room.hthr): a program that uses it [is compiled](native/program-memory.md#a-program-that-says-nothing-about-memory) and gets its memory by itself, and `v.room` can be seen. A `Vec` can't be compiled yet. So do we make the compiler take a `RoomVec` where the program says `Vec`, or does `RoomVec` become the only `Vec`?
+
+```heather
+fn grown → RoomVec<u64> {
+    let mut v := RoomVec::new<u64>();       // room 0, and 4 after the first push
+    v.push(1);
+    v.push(2);
+    v
+}
+
+fn asked_first → RoomVec<u64> {
+    let mut v := RoomVec::with_room<u64>(2);        // room 2, all the time
+    v.push(1);
+    v.push(2);
+    v
+}
+```
+
+- (a) Two, as in 116. A program and its proofs say `Vec`, and the compiler proves that the one with room computes the same. *Recommended:* then `grown = asked_first` holds, as one expects of two vectors with the same items, and `push` always adds an item. Whoever wants to say something about room writes `RoomVec`. The price: the replacing has to be built. The law for it [is there](native/push-to-memory.md#3-the-law), and the part that writes the proof for a program isn't.
+- (b) One. Nothing is replaced, and it works today. But `grown = asked_first` is *false*, so theorems have to speak of `v.items()`. And "`push` adds an item" needs a proof that there are fewer than 2⁶⁴ − 1 items. Both are checked.
+
+Until you decide, a program that is to be compiled writes `RoomVec`.
+
+### Needs some thought, and holds up little
 
 #### 111. May `attempt` change what it is lent?
 
@@ -112,6 +140,7 @@ A *fast kernel* checks everything that you write. A *small kernel* is written to
 | --- | --- | --- | --- |
 | **101** | May the small kernel have one shortcut? To compare `f(a, b)` with `f(a, c)`, it would compare `b` with `c` first, and only unfold `f` if they differ. We agreed that it gets no shortcuts, so that it stays easy to trust. It is about 40 lines, and a yes from it is always the ordinary rule for calls. With it, 231 proofs of `lib/std` are too slow for the small kernel, and without it 424 | **No, it stays without** (24 December, after a count). A checker written in Lean, proved to follow the rules, has such shortcuts, and there they cost no trust, since its proof covers them. Of the 20,498 declarations of `std`, 54 are left that neither of the two finishes, down from 404. The Lean checker works out known numbers and words in one step, each with a proof | The two commits with the shortcut are dropped, and nothing changes in the small kernel |
 | **102** | May the fast kernel take over what another part of the same run has just checked? Each module has a kernel of its own, and it checks all imports again. [Taking them over](../issues/kernel-takes-over-what-it-checked.md) would save 6% of the time for all of `lib/x86`, and next to nothing when you edit one file. It is trusted code | Not now. The gain is small for something that has to be right, and the design stays in the issue | Nothing is built before your answer |
+| **122** | May the fast kernel compare a *field of a call* before it computes the call? Today `fn main(out: &mut Output) → … { write_number(&mut out, sum_to(3000)) }` [can't be compiled](../issues/constant-in-main-is-computed-by-the-kernel.md): the kernel computes the whole sum while it checks the proof about the program. Two *calls* it compares by their arguments first, and only if they differ it computes them. For `f(x).fst`, and for a `match` on `f(x)`, it doesn't | Yes, with the tests of 100 and 104. A yes from it is the same rule as for calls, and nothing else becomes true. My first try of 20 lines wasn't enough yet, so somebody has to look at it properly. A number from an input or the arguments is no problem | Programs that compute for long with a number in their source |
 | **240** | Should `heather verify` check a whole project again with the small kernel, without a cache? | Yes | |
 | **285** | When a solver is compiled one day, does its answer count as a proof? You want this kept open: a compiled *check* with a proof is what large theorems from outside need | Decide when a real file is too large for the kernel. Such a theorem would say that it rests on a run ([more](metaprogramming/tactics-in-heather-design.md#compiled-answers-question-285)) | Nothing |
 | **64** | Export proofs to Lean soon? | Yes, and Lean before Rocq | |

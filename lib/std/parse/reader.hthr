@@ -526,9 +526,9 @@ namespace Parser<T> {
 fn step<T, A>(W: List<T> → A → Type) → List<T> → List<T> → Type { λ before after => ∃ u: List<T>, ∃ a: A, before = u ++ after ∧ W(u, a) }
 
 // As many steps as there are values.
-theorem each_steps<T, A>({ W: List<T> → A → Type }, word: List<T>, values: List<A>, after: List<T>, h: Parser::Each(W, word, values)): StarN(step(W), len(values))(word ++ after, after) {
+theorem each_steps<T, A>({ W: List<T> → A → Type }, word: List<T>, values: List<A>, after: List<T>, h: Parser::Each(W, word, values)): StarN(step(W), values.len())(word ++ after, after) {
     match values {
-        [] => by ground(h, append),
+        [] => by ground(h, List::append),
         [a, ..others] => {
             have ⟨u, v, same, one, later⟩ := h;
             ⟨v ++ after, ⟨u, a, by ground(same, append_assoc), one⟩, each_steps(v, others, after, later)⟩
@@ -551,6 +551,6 @@ theorem steps_each<T, A>({ W: List<T> → A → Type }, n: ℕ, before, after: L
 theorem star_iff<T, A>({ W: List<T> → A → Type }, { before, after: List<T> }): Star(step(W))(before, after) ↔ ∃ word: List<T>, ∃ values: List<A>, before = word ++ after ∧ Parser::Each(W, word, values) {
     ⟨λ ⟨n, h⟩ => steps_each(n, before, after, h), λ ⟨word, values, same, h⟩ => {
         rw(same);
-        ⟨len(values), each_steps(word, values, after, h)⟩
+        ⟨values.len(), each_steps(word, values, after, h)⟩
     }⟩
 }

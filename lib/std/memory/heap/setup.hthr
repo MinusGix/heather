@@ -250,7 +250,7 @@ theorem Freed::right({ count: u64 }, { s: Pages(count) }, f: Freed(count, s, cou
 
 namespace Pages({ count: u64 }) {
     // A new heap is right, and nothing is in use.
-    theorem new_right(words: List<u64>, room: 512 * count.toNat() <= len(words), region: Region(count)): Right(count, Pages::new(words, room, region), table_pages(count.toNat()), λ _ => None) {
+    theorem new_right(words: List<u64>, room: 512 * count.toNat() <= words.len(), region: Region(count)): Right(count, Pages::new(words, room, region), table_pages(count.toNat()), λ _ => None) {
         let blank := Pages::clear(Pages::mk(words, room, region), table_words(count), region.words_in());
         have drawn: Drawn(count, Loop::run(Pages::new::loop, (0, blank)), 17) := Loop::words_rule(Pages::new::loop, Refl(), λ c s => Drawn(count, s, c), λ c s low d => s.draw_right(c, _, d), blank, (Pages::mk(words, room, region)).cleared(region.words_in()));
         let ready := Loop::run(Pages::new::loop, (0, blank));

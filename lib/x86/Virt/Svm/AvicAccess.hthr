@@ -32,6 +32,7 @@ import x86::Virt::Common;
 import x86::Virt::Svm::Avic;
 import x86::Virt::Svm::AvicWindow;
 import x86::Virt::VirtualApic;
+import x86::Std::List::{ List::filter };
 
 namespace SvmGuest {
     // `count` registers from `first` on.

@@ -23,6 +23,7 @@ import x86::Thread::SysCall;
 import x86::Thread::Talks;
 import x86::Thread::Tree;
 import x86::Thread::View;
+import x86::Init::Basic::{ List::map };
 
 namespace Linux {
     // Which bytes of the thread a call may fill: `size` bytes from an address, or as many as a word says.

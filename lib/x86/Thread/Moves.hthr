@@ -36,6 +36,8 @@ import x86::Thread::Quiet;
 import x86::Thread::Tree;
 import x86::Thread::Wide;
 import x86::Thread::WideArith;
+import x86::Init::Basic::{ List::map };
+import x86::Std::List::{ List::drop, List::foldl, List::take };
 
 // What each of several moves does. Move `i` puts `word(i)` in the `bytes` bytes at `to(i)`. If it loads
 // that word, it does so at `from(i)`.
@@ -152,7 +154,7 @@ namespace Ordered {
         }
     }
 
-    theorem join(xs, ys: List<MovePart>, h: Ordered(xs), g: Ordered(ys), across: (q: MovePart) → Member<_>(q, xs) → q.isStore == true → (x: MovePart) → Member<_>(x, ys) → x.move == q.move → x.isStore == true): Ordered(append(xs, ys)) {
+    theorem join(xs, ys: List<MovePart>, h: Ordered(xs), g: Ordered(ys), across: (q: MovePart) → Member<_>(q, xs) → q.isStore == true → (x: MovePart) → Member<_>(x, ys) → x.move == q.move → x.isStore == true): Ordered(xs ++ ys) {
         match xs generalizing (h, across) {
             Nil => g,
             Cons(q, rest) => (|s, x, i, e| match Member::split(rest, ys, i) {
@@ -163,7 +165,7 @@ namespace Ordered {
     }
 
     // An access goes only before accesses of other moves.
-    theorem insert(passes: (later, earlier: MovePart) → Bool, others: (x, y: MovePart) → passes(x, y) == true → y.move == x.move → Empty, a: MovePart, i: Nat, later: List<MovePart>, h: Ordered(Cons(a, later)), le: Le(i, List::length(List::takeWhile(|x| passes(x, a), later)))): Ordered(append(List::take(i, later), Cons(a, List::drop(i, later)))) {
+    theorem insert(passes: (later, earlier: MovePart) → Bool, others: (x, y: MovePart) → passes(x, y) == true → y.move == x.move → Empty, a: MovePart, i: Nat, later: List<MovePart>, h: Ordered(Cons(a, later)), le: Le(i, List::length(List::takeWhile(|x| passes(x, a), later)))): Ordered(List::take(i, later) ++ Cons(a, List::drop(i, later))) {
         match i generalizing (later, h, le) {
             Zero => h,
             Succ(i) => match later generalizing (h, le) {
@@ -172,7 +174,7 @@ namespace Ordered {
                     have by_pass: (b: Bool) → passes(y, a) == b → Le(Succ(i), List::length(match b {
                         true => Cons(y, List::takeWhile(|x| passes(x, a), rest)),
                         false => Nil
-                    })) → Ordered(Cons(y, append(List::take(i, rest), Cons(a, List::drop(i, rest))))) = |b| match b {
+                    })) → Ordered(Cons(y, List::take(i, rest) ++ Cons(a, List::drop(i, rest)))) = |b| match b {
                         true => |p, le| (|s, x, j, e| match Member::cases(Prog::member_insert(x, a, i, rest).mp(j)) {
                             Inl(is) => false_elim(others(y, a, p, map_eq(|q: MovePart| q.move, _, _, is.symm).trans(e))),
                             Inr(j) => h.snd.fst(s, x, j, e)
@@ -245,7 +247,7 @@ namespace Planned {
     // What a move loads: nothing, or its whole word.
     fn Loaded({ w: Nat }, job: Job(w), own: Rights, place: Placement, see: Seen, i: Nat, src: MoveSource(w), ps: List<Piece>) → Sort { Or::<Pair<Physical::known(src) == job.word(i), ps == Nil>, Pair<Physical::known(src) == bv(0, w), Pair<Cover(place, job.from(i), job.bytes, ps), Job::Reads(_, job, own, see, i)>>> }
 
-    theorem one({ w: Nat }, { own: Rights }, { place: Placement }, { see: Seen }, job: Job(w), i: Nat, m: DataMove(w), loads, stores: List<Piece>, h: Loaded(job, own, place, see, i, m.src, loads), g: Cover(place, job.to(i), job.bytes, stores)): Planned(_, job, own, place, see, i, [m], append(mark(i, false, loads), mark(i, true, stores))) {
+    theorem one({ w: Nat }, { own: Rights }, { place: Placement }, { see: Seen }, job: Job(w), i: Nat, m: DataMove(w), loads, stores: List<Piece>, h: Loaded(job, own, place, see, i, m.src, loads), g: Cover(place, job.to(i), job.bytes, stores)): Planned(_, job, own, place, see, i, [m], mark(i, false, loads) ++ mark(i, true, stores)) {
         let P = |q: MovePart| Pair<Pair<Le(i, q.move), Lt(q.move, i + List::length([m]))>, Job::Part(job, own, place, see, q)>;
         have bounds: Pair<Le(i, i), Lt(i, i + Succ(0))> = (le_refl(i), in_one(i));
         have by_load: (q: MovePart) → Member<_>(q, mark(i, false, loads)) → P(q) = marked(i, false, loads, P, |p, held| match h {
@@ -257,18 +259,18 @@ namespace Planned {
             Inl(held) => by_load(q, held),
             Inr(held) => by_store(q, held)
         }, ordered = Ordered::join(mark(i, false, loads), mark(i, true, stores), Ordered::alike(false, _, marked(i, false, loads, |q| q.isStore == false, |_, _| Refl())), Ordered::alike(true, _, marked(i, true, stores, |q| q.isStore == true, |_, _| Refl())), |_, _, _, x, held, _| marked(i, true, stores, |q| q.isStore == true, |_, _| Refl(), x, held)), stored = |k, l, j, below| match k generalizing (l) {
-            Zero => eq_subst_r(|k: Nat| Touching(true, k, j, append(mark(i, false, loads), mark(i, true, stores))), index_here(i), Touching::mono(|_, held| Member::right(mark(i, false, loads), mark(i, true, stores), held), Touching::of_cover(true, i, stores, g, j, below))),
+            Zero => eq_subst_r(|k: Nat| Touching(true, k, j, mark(i, false, loads) ++ mark(i, true, stores)), index_here(i), Touching::mono(|_, held| Member::right(mark(i, false, loads), mark(i, true, stores), held), Touching::of_cover(true, i, stores, g, j, below))),
             Succ(k) => false_elim(only_first(k, l))
         }, loaded = |k, l, j, below| match k generalizing (l) {
             Zero => match h {
                 Inl(none) => Inl(none.fst.trans(map_eq(job.word, _, _, index_here(i).symm))),
-                Inr(some) => Inr((some.fst, eq_subst_r(|k: Nat| Touching(false, k, j, append(mark(i, false, loads), mark(i, true, stores))), index_here(i), Touching::mono(|_, held| Member::left(mark(i, false, loads), mark(i, true, stores), held), Touching::of_cover(false, i, loads, some.snd.fst, j, below)))))
+                Inr(some) => Inr((some.fst, eq_subst_r(|k: Nat| Touching(false, k, j, mark(i, false, loads) ++ mark(i, true, stores)), index_here(i), Touching::mono(|_, held| Member::left(mark(i, false, loads), mark(i, true, stores), held), Touching::of_cover(false, i, loads, some.snd.fst, j, below)))))
             },
             Succ(k) => false_elim(only_first(k, l))
         })
     }
 
-    theorem cons({ w: Nat }, { own: Rights }, { place: Placement }, { see: Seen }, job: Job(w), i: Nat, m: DataMove(w), rest: List<DataMove(w)>, xs, ys: List<MovePart>, h: Planned(_, job, own, place, see, i, [m], xs), g: Planned(_, job, own, place, see, Succ(i), rest, ys)): Planned(_, job, own, place, see, i, Cons(m, rest), append(xs, ys)) {
+    theorem cons({ w: Nat }, { own: Rights }, { place: Placement }, { see: Seen }, job: Job(w), i: Nat, m: DataMove(w), rest: List<DataMove(w)>, xs, ys: List<MovePart>, h: Planned(_, job, own, place, see, i, [m], xs), g: Planned(_, job, own, place, see, Succ(i), rest, ys)): Planned(_, job, own, place, see, i, Cons(m, rest), xs ++ ys) {
         let n = List::length(rest);
         Planned(parts = |q, held| match Member::split(xs, ys, held) {
             Inl(held) => {
@@ -281,7 +283,7 @@ namespace Planned {
             }
         }, ordered = Ordered::join(xs, ys, h.ordered, g.ordered, |q, held, _, x, held', e| false_elim(apart_moves(i, q.move, x.move, h.parts(q, held).fst.snd, g.parts(x, held').fst.fst, e))), stored = |k, l, j, below| match k generalizing (l) {
             Zero => Touching::mono(|_, held| Member::left(xs, ys, held), h.stored(0, zero_below(0), j, below)),
-            Succ(k) => eq_subst_r(|k: Nat| Touching(true, k, j, append(xs, ys)), shift_index(i, k), Touching::mono(|_, held| Member::right(xs, ys, held), g.stored(k, below_pred(k, n, l), j, below)))
+            Succ(k) => eq_subst_r(|k: Nat| Touching(true, k, j, xs ++ ys), shift_index(i, k), Touching::mono(|_, held| Member::right(xs, ys, held), g.stored(k, below_pred(k, n, l), j, below)))
         }, loaded = |k, l, j, below| match k generalizing (l) {
             Zero => match h.loaded(0, zero_below(0), j, below) {
                 Inl(e) => Inl(e),
@@ -289,7 +291,7 @@ namespace Planned {
             },
             Succ(k) => match g.loaded(k, below_pred(k, n, l), j, below) {
                 Inl(e) => Inl(e.trans(map_eq(job.word, _, _, shift_index(i, k)))),
-                Inr(t) => Inr((t.fst, eq_subst_r(|k: Nat| Touching(false, k, j, append(xs, ys)), shift_index(i, k), Touching::mono(|_, held| Member::right(xs, ys, held), t.snd))))
+                Inr(t) => Inr((t.fst, eq_subst_r(|k: Nat| Touching(false, k, j, xs ++ ys), shift_index(i, k), Touching::mono(|_, held| Member::right(xs, ys, held), t.snd))))
             }
         })
     }

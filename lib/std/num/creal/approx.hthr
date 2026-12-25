@@ -8,8 +8,8 @@ struct Digits(x: CReal, n: ℕ) {
     near: |x - ofRat(value)| <= ofRat(inv_pow2(n)),
 }
 
-// `|x| <= e` says the same as `rabs(x) <= e`, for the function that computes.
-theorem Rat::abs_iff(x, e: Rat): |x| <= e ↔ rabs(x) <= e {
+// `|x| <= e` says the same as `x.abs() <= e`, for the function that computes.
+theorem Rat::abs_iff(x, e: Rat): |x| <= e ↔ x.abs() <= e {
     ⟨λ h => abs_le(x, e, h.left, h.right), λ h => ⟨by linarith(h, neg_abs_le(x)), by linarith(h, rle_abs(x))⟩⟩
 }
 

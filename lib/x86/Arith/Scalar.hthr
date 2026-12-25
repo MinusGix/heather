@@ -16,6 +16,7 @@ import x86::Std::List;
 import x86::Std::Nat;
 import x86::Syntax::General;
 import x86::Syntax::Operand;
+import x86::Std::List::{ List::filter };
 
 namespace AluOp {
     fn apply({ n: Nat }, a, b: Bits(n), z: AluOp) → Bits(n) {

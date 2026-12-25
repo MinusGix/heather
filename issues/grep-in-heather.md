@@ -51,13 +51,18 @@ What had to be written otherwise than one wanted, goes on a list as in [what-wou
 - **The search with a table fits,** without a change to the program or its promise: [`SearchTable::search`](../lib/std/text/regex/line_search.hthr) makes a `LineSearch` of `find_line`, by `next_line`. `find_word` can come the same way, once it says where the line of the word begins and ends. For a compiled program it is one more equation in [native/text.hthr](../lib/native/text.hthr), for `next_with(word, text)`.
 - **0, 1 or 2:** `main` says which, and a program says which status an error has (`failed` in `Program`).
 
-**It is a program,** 7,410 bytes, and `heather build` proves it (`a_program_finds_the_lines_with_a_word` in `crates/k1-cli/tests/objects.rs`). It prints what `grep` prints for 3 MB of random lines. [How](../docs/language/outside-world-design.md#hgrep-as-a-program). Next:
+**It is a program,** 10,558 bytes. `heather build examples/world/hgrep.hthr` makes and proves it from the source as it stands (`a_program_finds_the_lines_with_a_word` in `crates/k1-cli/tests/objects.rs`). It prints what `grep` prints for 3 MB of random lines. [How](../docs/language/outside-world-design.md#hgrep-as-a-program). Next:
 
-- **The source as it stands** can't be built yet: [[hgrep-as-it-is-written]].
 - **An output with a page.** Each line that fits is a call of Linux, 6,400 for those 3 MB, and they take most of the time. `Paged` is there with its proof (`Paged::same`), but a program has one page today (`Native::Room`), and the lines are in it.
-- **A fast search:** `find_word` in place of `next_with`.
-- **That the lines are those of the file.** `hgrep_promises` speaks of the text that the disk gives. That this is what Linux sent, all of it and in order, is a theorem about `LineFile` that is still to come.
-- **A line that doesn't fit into the page is an error,** `line too long`, with status 2. Heather's own repository has 86 lines with more than 4 KB, so [this can't stay](a-line-that-is-longer-than-the-page.md).
+- **The fast search is in it:** `find_word`, with vector registers. Each routine of [native/lines.hthr](../lib/native/lines.hthr) is one proof: `find_word`, the line around a word, the plain search for a word that is empty or has a newline in it, the next piece of a file, and the loop.
+
+`hgrep_promises` speaks of the text that the disk gives, and [`LineDisk::reads`](../lib/std/world/line_disk_right.hthr) says that this is what Linux sent, all of it and in order, or a beginning of it with a trouble.
+
+**What's next, in this order** (2026-12-25, from "files, terminal and clock"):
+
+1. An output with a page, also for the errors, which go out byte by byte now: the second page of a program, or blocks from Linux.
+2. [A line longer than the page](a-line-that-is-longer-than-the-page.md). It is an error now, `line too long` with status 2. In Heather's own repository there are 86. The memory from Linux is there for it.
+3. More words at once, and a pattern from the command line.
 
 ## Done when
 
@@ -66,3 +71,4 @@ What had to be written otherwise than one wanted, goes on a list as in [what-wou
 ## Log
 
 - 2026-12-24: Step 2 for any automaton that reads a line: lib/std/text/regex/bytes.hthr checks a table of bytes against a Dfa, and lib/std/text/regex/search.hthr has the loop on words, find_line, with next_line: the lines from a place on that are wanted are the one it finds, and those after it. Still to come: a table in a program of the race, and the spelling of patterns.
+- 2026-12-25: A table that is made from the pattern, with a theorem that it is right (`Dfa::table_is`), `r.grep(text)` with `grep_iff`, a loop that counts lines, and a program in the race, grep_count. The search for a word says where its line begins and ends (lib/std/text/word_lines.hthr), so it is a `LineSearch`, and hgrep uses it with the promise that it had. Next, in the order that the race beside rg measured: a word of the pattern first, only the letters around it, a loop for the start of the table.

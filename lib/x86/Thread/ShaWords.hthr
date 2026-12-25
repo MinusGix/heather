@@ -27,6 +27,7 @@ import x86::Thread::Splice;
 import x86::Thread::Tree;
 import x86::Thread::VecRecipe;
 import x86::Thread::WideMemory;
+import x86::Std::List::{ List::foldl };
 
 // # A piece of two vectors, one after the other
 namespace Bits {

@@ -7,14 +7,14 @@ import native::forms;
 import native::guard;
 
 namespace Guards {
-    fn first_items(xs: List<u8>, n: u64, c: u8, fits: n.toNat() <= len(xs), some: c != 0) → u8 { c }
+    fn first_items(xs: List<u8>, n: u64, c: u8, fits: n.toNat() <= xs.len(), some: c != 0) → u8 { c }
 
     fn first_items::native → Native(first_items) { by read }
 
     fn first_items::guard → Guard(first_items::native) { by read }
 
     // The guard takes the values that a call passes. Both preconditions can be decided.
-    theorem first_items_asks(xs: List<u8>, n: u64, c: u8): first_items::guard.asks((xs, (n, (c, ())))) == Bool::and(leb(n.toNat(), len(xs)), ! (c == 0)) { Refl() }
+    theorem first_items_asks(xs: List<u8>, n: u64, c: u8): first_items::guard.asks((xs, (n, (c, ())))) == Bool::and(leb(n.toNat(), xs.len()), ! (c == 0)) { Refl() }
 
     theorem first_items_tested: first_items::guard.tested == [false, false, false, true, true] { Refl() }
 
@@ -24,7 +24,7 @@ namespace Guards {
         to: u64
     }
 
-    fn inside(xs: List<u8>, s: Span, order: s.from <= s.to, high: s.to.toNat() < len(xs), low: s.from.toNat() < len(xs), more: xs[s.from] != 0) → u8 { xs[s.to] }
+    fn inside(xs: List<u8>, s: Span, order: s.from <= s.to, high: s.to.toNat() < xs.len(), low: s.from.toNat() < xs.len(), more: xs[s.from] != 0) → u8 { xs[s.to] }
 
     fn inside::native → Native(inside) { by read }
 
@@ -57,10 +57,10 @@ namespace Guards {
     // The size of a matrix belongs to its type, so a list that is too short is no matrix.
     struct Rows<m: Nat, n: Nat, K> {
         items: List<K>,
-        full: len(items) == m * n
+        full: items.len() == m * n
     }
 
-    fn entry(R: Rows<32, 32, u32>, i: u64, inside: i.toNat() < len(R.items)) → u32 { R.items[i] }
+    fn entry(R: Rows<32, 32, u32>, i: u64, inside: i.toNat() < R.items.len()) → u32 { R.items[i] }
 
     fn entry::native → Native(entry) { by read }
 
@@ -69,7 +69,7 @@ namespace Guards {
     theorem entry_tested: entry::guard.tested == [true, false, true] { Refl() }
 
     // The size can be another argument.
-    fn in_row(n: u64, R: Rows<1, n.toNat(), u32>, i: u64, inside: i.toNat() < len(R.items)) → u32 { R.items[i] }
+    fn in_row(n: u64, R: Rows<1, n.toNat(), u32>, i: u64, inside: i.toNat() < R.items.len()) → u32 { R.items[i] }
 
     fn in_row::native → Native(in_row) { by read }
 
@@ -81,7 +81,7 @@ namespace Guards {
     struct Pick {
         digit: Digit,
         xs: List<u8>,
-        long: digit.value.toNat() < len(xs)
+        long: digit.value.toNat() < xs.len()
     }
 
     // The second proof needs the first one. It takes all proofs to make an argument, so
@@ -89,7 +89,7 @@ namespace Guards {
     struct Chosen {
         xs: List<u8>,
         i: u64,
-        inside: i.toNat() < len(xs),
+        inside: i.toNat() < xs.len(),
         some: xs[i] != 0
     }
 

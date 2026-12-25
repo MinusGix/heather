@@ -48,6 +48,8 @@ import x86::Thread::Update;
 import x86::Thread::VecRegs;
 import x86::Thread::Vecs;
 import x86::Thread::View;
+import x86::Init::Basic::{ List::map };
+import x86::Std::List::{ List::filter, List::zip };
 
 // ## Exceptions
 namespace Mxcsr {
@@ -123,14 +125,14 @@ namespace FloatEnv {
         };
         let doubtful = if half && (! List::contains(raised, FloatException::inexact)) { lanes } else { Nil };
         let more = List::map(f(Mxcsr::allMasked(c)), List::flatten((<- Sem::mapM(asMasked, doubtful))));
-        <- raiseSimdExceptions(append(raised, List::flatMap(|y| y.raised, more)), rounding);
+        <- raiseSimdExceptions(raised ++ List::flatMap(|y| y.raised, more), rounding);
         Sem::pure(Lanes::setLanes(x, List::zip(lanes, List::map(|y| y.value, results))))
     }
 
     theorem computes({ n, w: Nat }, env: Env, p: Regs, rounding: Rounding, lanes: List<Nat>, x: Bits(n), f: Mxcsr → Nat → FloatResult(w), wide: beq(w, 16) == false, all: Mxcsr::masksAll(p.mxcsr) == true): Flags::Only(env, p, computeLanes(rounding, lanes, x, f), Lanes::setLanes(x, List::zip(lanes, List::map(|y| y.value, List::map(f(Rounding::apply(p.mxcsr, rounding)), lanes))))) {
         let results = List::map(f(Rounding::apply(p.mxcsr, rounding)), lanes);
         let y = Lanes::setLanes(x, List::zip(lanes, List::map(|y| y.value, results)));
-        let r = raises(env, p, append(List::flatMap(|y| y.raised, results), Nil), rounding, all);
+        let r = raises(env, p, List::flatMap(|y| y.raised, results) ++ Nil, rounding, all);
         have at: stage(beq(w, 16), rounding, lanes, x, f)(env, p) == stage(false, rounding, lanes, x, f)(env, p) = map_eq(|half: Bool| stage(half, rounding, lanes, x, f)(env, p), _, _, wide);
         (r.fst, (r.snd.fst, at.trans(map_eq(|t: Prog<Pair<Unit, Regs>>| Prog::bind(t, |z| Prog::ret((y, z.snd))), _, _, r.snd.snd))))
     }

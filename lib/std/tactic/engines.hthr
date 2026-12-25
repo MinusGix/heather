@@ -11,7 +11,7 @@ fn goal_view(i: Nat) → EngineHead {
     }
 }
 
-fn test_host() → Host { Host::mk(|i: Nat| choose(same(i, 0), None, Some(i)), goal_view, |i: Nat| None, |i: Nat| None, |i: Nat| None, |law: Nat| EngineAccepted(law), |ls: List<Nat>, g: Nat| EngineAccepted(len(ls)), |ls: List<Nat>| EngineAccepted(len(ls))) }
+fn test_host() → Host { Host::mk(|i: Nat| choose(same(i, 0), None, Some(i)), goal_view, |i: Nat| None, |i: Nat| None, |i: Nat| None, |law: Nat| EngineAccepted(law), |ls: List<Nat>, g: Nat| EngineAccepted(ls.len()), |ls: List<Nat>| EngineAccepted(ls.len())) }
 
 fn defaults() → List<SimpSet> { [simp_nat_arith(), simp_list_shape(), simp_list_windows(), simp_vector_entries(), simp_bitvec_nat()] }
 
@@ -88,8 +88,8 @@ fn relaxed() → Bool {
     let p := CPoly::mk(Nil, OfNat(1));
     let hs := [HypEntry::mk(CDvd(4, p), [154], [0]), HypEntry::mk(CLe(p), [81], [0])];
     let rows := cs_relax_bv_hyps_go(hs, [0], [0], 0, Nil);
-    let db := db_of_list(map(rows, |r: Row| r.atom), 0, vacant());
-    both(same(len(rows), 1), check_proof(db, PFalseEq(0)))
+    let db := db_of_list(rows.map(|r: Row| r.atom), 0, vacant());
+    both(same(rows.len(), 1), check_proof(db, PFalseEq(0)))
 }
 
 fn decode_weight(k: Nat) → Bool {
@@ -109,9 +109,9 @@ fn path_found() → Bool {
     let edges := parse_edges([0, 1, 1, 0, 0, 0, 2, 1, 1, 1, 0, 0], Nil);
     match find_path(edges, 0, 2, [0], 2) {
         None => false,
-        Some(path) => match nth(path, 1) {
+        Some(path) => match path.get(1) {
             None => false,
-            Some(step) => both(same(len(path), 2), neg(step.fwd))
+            Some(step) => both(same(path.len(), 2), neg(step.fwd))
         }
     }
 }
@@ -126,7 +126,7 @@ fn render_model() → Bool {
 // An untrusted native response is checked even on the direct path.
 fn native_test(n: Nat) → Bool {
     let rows := [Row::mk(0, CLe(CPoly::mk(Nil, OfNat(n))))];
-    let run := |v: Nat, words: List<Nat>| choose(same(len(words), 13), CSUnsat(1, 0, 0, Nil), CSFallback);
+    let run := |v: Nat, words: List<Nat>| choose(same(words.len(), 13), CSUnsat(1, 0, 0, Nil), CSFallback);
     match cs_try_native(run, 0, rows, 1) {
         None => false,
         Some(p) => true
@@ -277,5 +277,5 @@ fn scanSpines() → Bool {
     let x = EngineSNode::mk(4, EngineSOpaque, [], []);
     let y = EngineSNode::mk(5, EngineSOpaque, [], []);
     let b = scan_opaque_apps_go(h, [x, x, y], 0, ScanOps::mk([], [], [], [], []));
-    both(nat_list_eq(b.args, [4, 2, 5, 2]), both(nat_list_eq(b.unresolved, [2]), same(len(b.heads), 1)))
+    both(nat_list_eq(b.args, [4, 2, 5, 2]), both(nat_list_eq(b.unresolved, [2]), same(b.heads.len(), 1)))
 }

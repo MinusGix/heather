@@ -60,7 +60,7 @@ fn both_code::native → Native(both_code) { by read }
 
 // # Why it is right
 // What memory holds at `i`.
-fn holds({ n: Nat }, mem: Buffer(u64, n), i: u64) → Option<u64> { nth(mem.items, i.toNat()) }
+fn holds({ n: Nat }, mem: Buffer(u64, n), i: u64) → Option<u64> { mem.items.get(i.toNat()) }
 
 // Memory that was in use before is as it was.
 fn Kept({ n: Nat }, top: u64, before, after: Buffer(u64, n)) → Type { ∀ i: u64, i < top → holds(after, i) = holds(before, i) }
@@ -73,12 +73,12 @@ fn NewBoxRight({ end: u64 }, mem: Buffer(u64, end.toNat()), top, x: u64, r: NewB
 }
 
 // What a list holds after one item was replaced.
-theorem stored_here<A>(xs: List<A>, i: Nat, x: A, fits: i < len(xs)): nth(put_at(xs, i, x, fits), i) = Some(x) {
+theorem stored_here<A>(xs: List<A>, i: Nat, x: A, fits: i < xs.len()): put_at(xs, i, x, fits).get(i) = Some(x) {
     have here: i = i := Refl();
     trans(_, _, _, List::nth_replace(xs, x, i, i, fits), Condition::taken(here))
 }
 
-theorem stored_elsewhere<A>(xs: List<A>, i, j: Nat, x: A, fits: i < len(xs), low: j < i): nth(put_at(xs, i, x, fits), j) = nth(xs, j) {
+theorem stored_elsewhere<A>(xs: List<A>, i, j: Nat, x: A, fits: i < xs.len(), low: j < i): put_at(xs, i, x, fits).get(j) = xs.get(j) {
     have other: ¬(j = i) := λ e => by omega;
     trans(_, _, _, List::nth_replace(xs, x, i, j, fits), Condition::skipped(other))
 }
@@ -87,7 +87,7 @@ theorem next_word(end, top: u64, h: top < end): (top + 1).toNat() = top.toNat() 
 
 theorem new_box_right(end: u64, mem: Buffer(u64, end.toNat()), top, x: u64): NewBoxRight(mem, top, x, new_box(end, mem, top, x)) {
     have room: (∀ h: top < end, NewBoxRight(mem, top, x, NewBox::done(Buffer::set(_, mem, top.toNat(), x, h), top + 1, top))) := λ h => {
-        have fits: top.toNat() < len(mem.items) := lt_of_lt_of_le(_, _, _, h, mem.room);
+        have fits: top.toNat() < mem.items.len() := lt_of_lt_of_le(_, _, _, h, mem.room);
         ⟨stored_here(mem.items, top.toNat(), x, fits), Refl(), h, next_word(end, top, h), λ i low => stored_elsewhere(mem.items, top.toNat(), i.toNat(), x, fits, low)⟩
     };
     have full: (¬(top < end) → NewBoxRight(mem, top, x, NewBox::ran_out(mem, top))) := λ past => ⟨Refl(), Refl(), by omega⟩;

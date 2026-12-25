@@ -108,5 +108,5 @@ namespace Label {
 // The orders reached by moving an element ahead of one that it `passes`.
 inductive Reordered<α>(passes: (later, earlier: α) → Bool, xs: List<α>): List<α> → Sort {
     same: Reordered(passes, xs, xs),
-    swap(before: List<α>, x, y: α, after: List<α>, start: Reordered(passes, xs, append(before, Cons(x, Cons(y, after)))), allowed: passes(y, x) == true): Reordered(passes, xs, append(before, Cons(y, Cons(x, after))))
+    swap(before: List<α>, x, y: α, after: List<α>, start: Reordered(passes, xs, before ++ Cons(x, Cons(y, after))), allowed: passes(y, x) == true): Reordered(passes, xs, before ++ Cons(y, Cons(x, after)))
 }

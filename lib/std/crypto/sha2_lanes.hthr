@@ -60,24 +60,24 @@ namespace Sha2 {
 
 // # All rounds
 namespace Sha2 {
-    fn constants(p: Sha2) → List<BitVec(width(p))> { map(p.k, λ v => BitVec::ofNat(v)) }
+    fn constants(p: Sha2) → List<BitVec(width(p))> { p.k.map(λ v => BitVec::ofNat(v)) }
 
     // What round `i` adds.
     fn added(p: Sha2, ws: List<BitVec(width(p))>, i: Nat) → BitVec(width(p)) { BitVec::add(word(p, p.k, i), window_word(p, ws, i)) }
 
     theorem step_is(p: Sha2, ws: List<BitVec(width(p))>, i: Nat, s: Sha2State(width(p))): round_with(p, s, added(p, ws, i)) = step(p, ws, i, s) { round_with_is(p, s, word(p, p.k, i), window_word(p, ws, i)) }
 
-    theorem constant_at(p: Sha2, i: Nat, h: i < len(constants(p))): nth(constants(p), i) = Some(word(p, p.k, i)) {
-        have in_it: i < len(p.k) := {
+    theorem constant_at(p: Sha2, i: Nat, h: i < constants(p).len()): constants(p).get(i) = Some(word(p, p.k, i)) {
+        have in_it: i < p.k.len() := {
             rw(len_map(p.k, λ v => BitVec::ofNat(v)).symm);
             h
         };
-        have there: nth(p.k, i) = Some(at(p.k, i, in_it)) := at_nth(p.k, i, in_it);
+        have there: p.k.get(i) = Some(at(p.k, i, in_it)) := at_nth(p.k, i, in_it);
         nth_map_some(p.k, λ v => BitVec::ofNat(v), i, _, there).trans(cong_fn(λ v => Some(BitVec::ofNat(or_pad(v, 0))), there.symm))
     }
 
     // Four constants and four words, added at once.
-    theorem lanes_are(p: Sha2, ws: List<BitVec(width(p))>, i: Nat, a: i + 4 <= len(constants(p)), x: Lanes<BitVec(width(p)), 4>, words: ∀ j: Nat, ∀ less: j < 4, x.lane(j, less) = window_word(p, ws, i + j), j: Nat, less: j < 4):
+    theorem lanes_are(p: Sha2, ws: List<BitVec(width(p))>, i: Nat, a: i + 4 <= constants(p).len(), x: Lanes<BitVec(width(p)), 4>, words: ∀ j: Nat, ∀ less: j < 4, x.lane(j, less) = window_word(p, ws, i + j), j: Nat, less: j < 4):
         (Lanes::both(BitVec::add, Lanes::load(constants(p), i, 4, a), x)).lane(j, less) = added(p, ws, i + j)
     {
         have constant: (Lanes::load(constants(p), i, 4, a)).lane(j, less) = word(p, p.k, i + j) := at_of_nth(_, j, _, _, Lanes::nth_load(_, i, 4, a, j, less).trans(constant_at(p, i + j, by omega)));
@@ -105,7 +105,7 @@ namespace Sha2 {
     fn turn(p: Sha2, now: Sha2Turn(width(p)), k: Lanes<BitVec(width(p)), 4>) → Sha2Turn(width(p)) { Sha2Turn::mk(four_rounds(p, now.state, Lanes::both(BitVec::add, k, now.a)), now.b, now.c, now.d, next_four(p, now.a, now.b, now.c, now.d)) }
 
     // `4 * m` rounds. The last turns make four vectors that nobody uses.
-    fn run_by_four(p: Sha2, m: Nat, rounds: 4 * m <= len(constants(p)), start: Sha2Turn(width(p))) → Sha2Turn(width(p)) {
+    fn run_by_four(p: Sha2, m: Nat, rounds: 4 * m <= constants(p).len(), start: Sha2Turn(width(p))) → Sha2Turn(width(p)) {
         let mut now = start;
         for i in m {
             now := turn(p, now, Lanes::load(constants(p), 4 * i, 4, by omega));
@@ -122,9 +122,9 @@ namespace Sha2 {
         d: HasWords(p, block, n + 12, now.d)
     }
 
-    theorem turn_is(p: Sha2, block: List<BitVec(width(p))>, full: len(block) = 16, enough: 16 <= rounds(p), s: Sha2State(width(p)), n: Nat, there: n + 4 <= len(constants(p)), now: Sha2Turn(width(p)), h: Turned(p, block, s, n, now)): Turned(p, block, s, n + 4, turn(p, now, Lanes::load(constants(p), n, 4, there))) {
+    theorem turn_is(p: Sha2, block: List<BitVec(width(p))>, full: block.len() = 16, enough: 16 <= rounds(p), s: Sha2State(width(p)), n: Nat, there: n + 4 <= constants(p).len(), now: Sha2Turn(width(p)), h: Turned(p, block, s, n, now)): Turned(p, block, s, n + 4, turn(p, now, Lanes::load(constants(p), n, 4, there))) {
         let ws := schedule(p, block);
-        have many: len(constants(p)) = rounds(p) := len_map(p.k, λ v => BitVec::ofNat(v));
+        have many: constants(p).len() = rounds(p) := len_map(p.k, λ v => BitVec::ofNat(v));
         have words: ∀ j: Nat, ∀ less: j < 4, (now.a).lane(j, less) = window_word(p, ws, n + j) := λ j less => h.a(j, less).trans(schedule_word(p, block, full, n + j, by omega, enough).symm);
         have rounds: (four_rounds(p, now.state, Lanes::both(BitVec::add, Lanes::load(constants(p), n, 4, there), now.a))).state() = run(p, ws, 0, n + 4, s) := calc {
             (four_rounds(p, now.state, Lanes::both(BitVec::add, Lanes::load(constants(p), n, 4, there), now.a))).state() = run(p, ws, n, 4, (now.state).state()) := four_steps(p, ws, n, now.state, _, lanes_are(p, ws, n, there, now.a, words)),
@@ -138,7 +138,7 @@ namespace Sha2 {
 
     theorem Turned::counted({ p: Sha2 }, { block: List<BitVec(width(p))> }, { s: Sha2State(width(p)) }, { n, k: Nat }, { now: Sha2Turn(width(p)) }, h: Turned(p, block, s, n, now), e: n = k): Turned(p, block, s, k, now) { eq_subst_r(λ n => Turned(p, block, s, n, now), e, h) }
 
-    theorem run_by_four_is(p: Sha2, block: List<BitVec(width(p))>, full: len(block) = 16, enough: 16 <= rounds(p), s: Sha2State(width(p)), m: Nat, there: 4 * m <= len(constants(p)), start: Sha2Turn(width(p)), h: Turned(p, block, s, 0, start)): Turned(p, block, s, 4 * m, run_by_four(p, m, there, start)) {
+    theorem run_by_four_is(p: Sha2, block: List<BitVec(width(p))>, full: block.len() = 16, enough: 16 <= rounds(p), s: Sha2State(width(p)), m: Nat, there: 4 * m <= constants(p).len(), start: Sha2Turn(width(p)), h: Turned(p, block, s, 0, start)): Turned(p, block, s, 4 * m, run_by_four(p, m, there, start)) {
         Loop::count_rule(run_by_four::loop(p, m, there), Refl(), λ i now => Turned(p, block, s, 4 * i, now), λ i now below same => Turned::counted(turn_is(p, block, full, enough, s, 4 * i, _, now, same), by omega), start, Turned::counted(h, by omega))
     }
 
@@ -163,7 +163,7 @@ namespace Sha2 {
 
     // What `compress` does, with the state in two vectors and the words in four, before, during and after.
     fn compress_by_four(p: Sha2, m: Nat, split: rounds(p) = 4 * m, state: Sha2Halves(width(p)), block: Lanes<BitVec(width(p)), 16>) → Sha2Halves(width(p)) {
-        have constants: len(constants(p)) = rounds(p) := len_map(p.k, λ v => BitVec::ofNat(v));
+        have constants: constants(p).len() = rounds(p) := len_map(p.k, λ v => BitVec::ofNat(v));
         add_halves(state, (run_by_four(p, m, by omega, begin(p, state, block))).state)
     }
 
@@ -185,7 +185,7 @@ namespace Sha2 {
 
     // # A message
     // Every round takes the next sixteen words.
-    fn hash_by_four(p: Sha2, m: Nat, split: rounds(p) = 4 * m, ws: List<BitVec(width(p))>, count: Nat, there: 16 * count <= len(ws), start: Sha2Halves(width(p))) → Sha2Halves(width(p)) {
+    fn hash_by_four(p: Sha2, m: Nat, split: rounds(p) = 4 * m, ws: List<BitVec(width(p))>, count: Nat, there: 16 * count <= ws.len(), start: Sha2Halves(width(p))) → Sha2Halves(width(p)) {
         let mut state = start;
         for i in count {
             state := compress_by_four(p, m, split, state, Lanes::load(ws, 16 * i, 16, by omega));
@@ -193,34 +193,34 @@ namespace Sha2 {
         state
     }
 
-    theorem hash_by_four_is(p: Sha2, m: Nat, split: rounds(p) = 4 * m, enough: 16 <= rounds(p), ws: List<BitVec(width(p))>, count: Nat, there: 16 * count <= len(ws), start: Sha2Halves(width(p))):
-        (hash_by_four(p, m, split, ws, count, there, start)).state() = foldl(pieces(16, count, ws), compress(p), start.state())
+    theorem hash_by_four_is(p: Sha2, m: Nat, split: rounds(p) = 4 * m, enough: 16 <= rounds(p), ws: List<BitVec(width(p))>, count: Nat, there: 16 * count <= ws.len(), start: Sha2Halves(width(p))):
+        (hash_by_four(p, m, split, ws, count, there, start)).state() = pieces(16, count, ws).foldl(compress(p), start.state())
     {
         let s := start.state();
-        Loop::count_rule(hash_by_four::loop(p, m, split, ws, count, there), Refl(), λ i state => state.state() = foldl(pieces(16, i, ws), compress(p), s),
+        Loop::count_rule(hash_by_four::loop(p, m, split, ws, count, there), Refl(), λ i state => state.state() = pieces(16, i, ws).foldl(compress(p), s),
             λ i state h same => {
-                let next := take(drop(ws, 16 * i), 16);
-                have one: pieces(16, i + 1, ws) = append(pieces(16, i, ws), [next]) := Eq::trans(pieces_add(16, i, 1, ws), cong_fn(λ from => append(pieces(16, i, ws), [take(drop(ws, from), 16)]), by omega));
-                have more: foldl(pieces(16, Succ(i), ws), compress(p), s) = compress(p, foldl(pieces(16, i, ws), compress(p), s), next) := calc {
-                    foldl(pieces(16, Succ(i), ws), compress(p), s) = foldl(pieces(16, i + 1, ws), compress(p), s) := cong_fn(λ k => foldl(pieces(16, k, ws), compress(p), s), by omega),
-                    = foldl(append(pieces(16, i, ws), [next]), compress(p), s) := cong_fn(λ bs => foldl(bs, compress(p), s), one),
-                    = compress(p, foldl(pieces(16, i, ws), compress(p), s), next) := foldl_append(_, [next], compress(p), s),
+                let next := ws.drop(16 * i).take(16);
+                have one: pieces(16, i + 1, ws) = pieces(16, i, ws) ++ [next] := Eq::trans(pieces_add(16, i, 1, ws), cong_fn(λ from => pieces(16, i, ws) ++ [ws.drop(from).take(16)], by omega));
+                have more: pieces(16, Succ(i), ws).foldl(compress(p), s) = compress(p, pieces(16, i, ws).foldl(compress(p), s), next) := calc {
+                    pieces(16, Succ(i), ws).foldl(compress(p), s) = pieces(16, i + 1, ws).foldl(compress(p), s) := cong_fn(λ k => pieces(16, k, ws).foldl(compress(p), s), by omega),
+                    = (pieces(16, i, ws) ++ [next]).foldl(compress(p), s) := cong_fn(λ bs => bs.foldl(compress(p), s), one),
+                    = compress(p, pieces(16, i, ws).foldl(compress(p), s), next) := foldl_append(_, [next], compress(p), s),
                 };
                 compress_by_four_is(p, m, split, enough, state, _).trans(cong_fn(λ t => compress(p, t, next), same).trans(more.symm))
             }, start, Refl())
     }
 
-    theorem blocks_fit(p: Sha2, bytes: List<BitVec(8)>, some: 0 < word_bytes(p)): 16 * div(len(bytes), block_bytes(p)) <= len(words(p, bytes)) {
-        let whole := div(len(bytes), word_bytes(p));
-        have words: len(words(p, bytes)) = whole := len_map(pieces(word_bytes(p), whole, bytes), _).trans(len_pieces(word_bytes(p), whole, bytes));
-        have parts: div(whole, 16) = div(len(bytes), block_bytes(p)) := div_div(len(bytes), word_bytes(p), 16, some, by omega).trans(cong_fn(div(len(bytes)), mul_comm(word_bytes(p), 16)));
+    theorem blocks_fit(p: Sha2, bytes: List<BitVec(8)>, some: 0 < word_bytes(p)): 16 * div(bytes.len(), block_bytes(p)) <= words(p, bytes).len() {
+        let whole := div(bytes.len(), word_bytes(p));
+        have words: words(p, bytes).len() = whole := len_map(pieces(word_bytes(p), whole, bytes), _).trans(len_pieces(word_bytes(p), whole, bytes));
+        have parts: div(whole, 16) = div(bytes.len(), block_bytes(p)) := div_div(bytes.len(), word_bytes(p), 16, some, by omega).trans(cong_fn(div(bytes.len()), mul_comm(word_bytes(p), 16)));
         rw(words, parts.symm);
         by omega
     }
 
     fn digest_by_four(p: Sha2, m: Nat, split: rounds(p) = 4 * m, some: 0 < word_bytes(p), message: List<BitVec(8)>) → List<BitVec(8)> {
         let padded := pad(p, message);
-        spell(p, (hash_by_four(p, m, split, words(p, padded), div(len(padded), block_bytes(p)), blocks_fit(p, padded, some), Sha2Halves::of(start(p)))).state())
+        spell(p, (hash_by_four(p, m, split, words(p, padded), div(padded.len(), block_bytes(p)), blocks_fit(p, padded, some), Sha2Halves::of(start(p)))).state())
     }
 
     theorem digest_by_four_is(p: Sha2, m: Nat, split: rounds(p) = 4 * m, enough: 16 <= rounds(p), some: 0 < word_bytes(p), message: List<BitVec(8)>): digest_by_four(p, m, split, some, message) = digest(p, message) {

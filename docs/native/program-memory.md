@@ -1,6 +1,6 @@
 # Where a program's memory comes from
 
-Status, 2026-12-24: everything on this page is there and proved, and the first two memories run as machine code ([what runs today](#what-runs-today)). What `heather build` can't do yet is to take the step from `Vec` to memory by itself.
+Status, 2026-12-25: everything on this page is there and proved, and the first two memories run as machine code ([what runs today](#what-runs-today)). **A program with a vector gets its memory by itself now.** The vector is called [`RoomVec`](../../lib/std/memory/vec/room.hthr) until the reader puts it in the place of `Vec`.
 
 ```heather
 // Prints each prime below `limit`, found by dividing by those before it.
@@ -70,24 +70,82 @@ And this is what it does if Linux refuses (`strace` can make it do that):
 
 With a limit of 200,000 there are 6 requests, each for as much as all before. If Linux refuses from the fourth on, 4,096 primes are printed, up to 38,873, and then it stops.
 
-**What is still by hand.** The program has the memory in its hands ([on_linux.hthr](../../lib/native/examples/primes/on_linux.hthr)):
+### A program that says nothing about memory
+
+[`last_first.hthr`](../../lib/native/examples/last_first.hthr) reads numbers, one on each line, and prints them again with the last one first. It has to keep all of them. This is the whole program:
+
+```heather
+fn keep(all: &mut RoomVec<u64>, now: &mut u64, piece: List<u8>) {
+    for b in piece {
+        if b = 10 {
+            all.push(now);
+            now := 0;
+        } else {
+            now := with_digit(now, b);
+        }
+    }
+}
+
+fn say(all: RoomVec<u64>, out: &mut Output) → Result<Unit, Error> {
+    for i in all.len {
+        write_number(&mut out, all[all.len - 1 - i])?;
+        out.write(b"\n")?;
+    }
+    Ok(())
+}
+
+fn main(input: &mut Input<File<StandardInput>>, out: &mut Output) → Result<Unit, Error> {
+    let mut all := RoomVec::new<u64>();
+    let mut now: u64 := 0;
+    for piece in &mut input {
+        keep(&mut all, &mut now, piece?);
+    }
+    say(all, &mut out)
+}
+```
+
+`heather build` does the rest. The file has 11,330 bytes.
+
+| | |
+| --- | --- |
+| two million numbers | the same as `tac` prints |
+| 20,000 numbers | five requests to Linux |
+| at most 9 MB for it, and two million numbers | `out of memory`, status 71. It has printed nothing, since it was still reading |
+| an input that breaks off | `./last_first: is a directory`, status 1 |
+
+**What is proved about the file** is one sentence (`made` in what `--proof` writes):
+
+> Whatever Linux answers, there is a result that keeps this promise, and the program asks Linux for what the result says: *it is what `main` returns. Or Linux refused to give more memory, and then everything that the program wrote is a beginning of what `main` says, and after that come `out of memory` and the status 71.*
+
+There is no third case: a program can't run out for another reason ([`only_refused`](../../lib/native/owning/start_on_linux.hthr)). For a program with only an output, the promise is `AllOrOutOfMemory(…)` in the words of the source.
+
+*Why "there is a result", and not "it returns this"?* Whether the memory is enough could depend on more than the words that the program was started with, such as the place where they lie. Nobody has proved that it doesn't, and nobody needs it: [`promised.hthr`](../../lib/native/promised.hthr) says what a program does that keeps a promise. So a program with a vector can take arguments, an input or a disk like any other.
+
+**What happens on the way:**
+
+1. The reader makes code of each function. A vector is a block of places there, and nobody says where it lies.
+2. The build asks which routines have blocks, and puts the memory into these ([`new_part_of`](../../lib/native/owning/program_on_linux.hthr)). The others stay as they are.
+3. It adds the 32 routines of the memory, and a start that lends it to `main` and has the last words.
+
+**What is refused, and what doesn't work yet:**
+
+| | |
+| --- | --- |
+| The old vector is used after a `push`: `let old := all; all.push(1); old[0]` | works. The code reads `old[0]` before the `push`. If both are changed, it makes two vectors, each with its own items |
+| The same, and the vector came from whoever called the function | refused, with the place in the source: nothing says there how to make a second one |
+| The items are something else than a `u64` | not yet: `RoomVec<u8>` and a vector of vectors |
+| One function does much with vectors, such as two of them and two loops that print | can be over the 100 million steps that one proof may take. The message says to split it into shorter functions |
+| It prints much | it works, and it is slow: [each digit is a request to Linux](../../issues/write-number-asks-linux-for-each-digit.md). Of the 1.4 s for two million numbers into `/dev/null`, more than half is that |
+| `main` computes for long with a number that stands in the source: `squares(1000)` | [can't be compiled](../../issues/constant-in-main-is-computed-by-the-kernel.md), with or without a vector. The kernel computes it too while it checks the proof |
+| `Vec` in the place of `RoomVec` | the [rule](push-to-memory.md#one-program-all-the-way) for that is the reader's |
+
+**A program can still have the memory in its hands,** to choose another one, or to go on when there is none left ([on_linux.hthr](../../lib/native/examples/primes/on_linux.hthr)):
 
 ```heather
 fn main(memory: &mut Growing, out: &mut Output, errors: &mut Errors) → u8 {
     if print_primes_on(&mut memory, &mut out, 500) { 0 } else { errors.out_of_memory() }
 }
 ```
-
-And `print_primes_on` is written from `print_primes`, [30 lines](../../lib/std/memory/examples/primes/on_memory.hthr).
-
-**Without a memory in its hands it runs too, but not from the source yet.** The compiler's language has [blocks of one's own](push-to-memory.md), and there `print_primes` and `push` know of no address and no memory. A step of the compiler puts one in. With the memory that asks Linux that gives a [program](../../lib/native/owning/examples/primes_on_linux.hthr) of 8,363 bytes, which prints the same 95 primes and makes the same two requests. And [the step is proved](push-to-memory.md#the-proof-in-pieces): the program with a memory does what the one with blocks does, or it runs out, and then what it has printed is a beginning. What is left until `heather build` does all of it stands in [a list](push-to-memory.md#it-runs-and-what-is-missing-for-a-vec-in-the-source), with a name at each piece. In short:
-
-| | Piece | Whose |
-| --- | --- | --- |
-| 1 | The reader makes that code from `Vec`: a form for a block whose places aren't written yet | [ownership](push-to-memory.md#2-what-the-reader-needs), and the reader |
-| 2 | `heather build` calls the step, puts this memory in, and says `out of memory` if it ran out. Then `main` doesn't ask for a memory any more. For one function and a fixed room this path is there, [written by hand](../../lib/native/owning/examples/squares_in_memory.hthr), and [`native_on_memory`](../../lib/native/owning/on_memory.hthr) is the theorem that it needs, for any memory. [`growing_in_code`](../../lib/native/owning/growing_code.hthr) says that this one is such a memory | this page's, next |
-
-Nothing more is needed from the machine code.
 
 ## How often does it ask?
 
@@ -113,7 +171,7 @@ The last one comes first. So the list had a block of 4 words, then one of 8, and
 These theorems speak of the program with the memory in its hands, `print_primes_on`. *And in a program that knows of no memory?* `print_primes` has only a `Vec`, and that shows its items and not its room. With a list whose room one can see, a theorem says it there too. [`RoomVec`](../../lib/std/memory/vec/room.hthr) is one, and the vector that the compiler takes in place of `Vec`:
 
 ```heather
-theorem squares_ask_once(n: u64): (squares_in_room(n, n)).room = n.toNat() { … }
+theorem squares_ask_once(n: u64): (squares_in_room(n, n)).room() = n { … }
 ```
 
 It ends with the room that it began with, and growing always makes the room larger, so the list never grew. For a program with several lists, or one that gives them away, `Watched` counts all of them.

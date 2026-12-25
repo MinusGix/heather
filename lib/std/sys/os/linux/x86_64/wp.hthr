@@ -8,7 +8,7 @@ import self::byte_memory;
 struct ViewSoundBelow<M, V>(limit: Nat, io: LinuxIo<M>, view: View<M, V>) {
     word: (v: V) → (m: M) → (a: BitVec(64)) → (post: BitVec(64) → Sort) → view.Holds(v, m) → view.Word(v, a, post) → Exists<BitVec(64)>(λ w => And<BitVec::toNat(a) + 8 <= limit, And<read_word(io.data, m, a) == Some(w), post(w)>>),
     byte: (v: V) → (m: M) → (a: BitVec(64)) → (post: BitVec(8) → Sort) → view.Holds(v, m) → view.Byte(v, a, post) → Exists<BitVec(8)>(λ b => And<io.data.read(m, a) == Some(b), And<BitVec::toNat(a) < limit, post(b)>>),
-    stores: (v: V) → (m: M) → (a: BitVec(64)) → (bytes: List<BitVec(8)>) → (post: V → Sort) → view.Holds(v, m) → view.Stores(v, a, bytes, post) → And<io.writable(m, a, len(bytes)), And<BitVec::toNat(a) + len(bytes) <= limit, Exists<V>(λ w => And<view.Holds(w, io.store(m, a, bytes)), post(w)>)>>,
+    stores: (v: V) → (m: M) → (a: BitVec(64)) → (bytes: List<BitVec(8)>) → (post: V → Sort) → view.Holds(v, m) → view.Stores(v, a, bytes, post) → And<io.writable(m, a, bytes.len()), And<BitVec::toNat(a) + bytes.len() <= limit, Exists<V>(λ w => And<view.Holds(w, io.store(m, a, bytes)), post(w)>)>>,
     asks: (v: V) → (s: MachineState<M>) → (c: LinuxCmd<Nat>) → view.Holds(v, s.memory) → view.Asks(v, s, c) → LinuxRequests<M>(io, s, c)
 }
 
@@ -19,7 +19,7 @@ struct RegisterContract {
     post: Gprs → Gprs → Sort
 }
 
-fn RegisterContract::Runs<M>(k: RegisterContract, fetch: X86FetchAccess<M>, data: ByteReadAccess<M>, bytes: List<BitVec(8)>) → Sort { (s: MachineState<M>) → CodeResident(fetch, s.memory, bytes, s.rip) → k.pre(s.gprs) → Exists<MachineState<M>>(λ e => And<FetchedSteps(fetch, data, s, e), And<e.rip == advance_rip(s.rip, len(bytes)), And<e.memory == s.memory, k.post(s.gprs, e.gprs)>>>) }
+fn RegisterContract::Runs<M>(k: RegisterContract, fetch: X86FetchAccess<M>, data: ByteReadAccess<M>, bytes: List<BitVec(8)>) → Sort { (s: MachineState<M>) → CodeResident(fetch, s.memory, bytes, s.rip) → k.pre(s.gprs) → Exists<MachineState<M>>(λ e => And<FetchedSteps(fetch, data, s, e), And<e.rip == advance_rip(s.rip, bytes.len()), And<e.memory == s.memory, k.post(s.gprs, e.gprs)>>>) }
 
 fn wp_run<M>(io: LinuxIo<M>, post: MachineState<M> → Sort, n: Nat) → MachineState<M> → Sort {
     match n {
@@ -100,7 +100,7 @@ theorem wp_site<M>(io: LinuxIo<M>, t: ITree<BitVec(64)>(Events::linux()), p: Pro
     wp_after_steps(io, t, s, reached.witness, linux_steps_of_fetched(io, s, reached.witness, reached.proof.left), rest(reached.witness, done.left, done.right.left, done.right.right))
 }
 
-theorem wp_called<M>(io: LinuxIo<M>, t: ITree<BitVec(64)>(Events::linux()), k: RegisterContract, bytes: List<BitVec(8)>, run: RegisterContract::Runs(k, io.fetch, io.data, bytes), s: MachineState<M>, code: CodeResident(io.fetch, s.memory, bytes, s.rip), ready: k.pre(s.gprs), rest: (u: MachineState<M>) → u.rip == advance_rip(s.rip, len(bytes)) → u.memory == s.memory → k.post(s.gprs, u.gprs) → Wp(io, t, u)): Wp(io, t, s) {
+theorem wp_called<M>(io: LinuxIo<M>, t: ITree<BitVec(64)>(Events::linux()), k: RegisterContract, bytes: List<BitVec(8)>, run: RegisterContract::Runs(k, io.fetch, io.data, bytes), s: MachineState<M>, code: CodeResident(io.fetch, s.memory, bytes, s.rip), ready: k.pre(s.gprs), rest: (u: MachineState<M>) → u.rip == advance_rip(s.rip, bytes.len()) → u.memory == s.memory → k.post(s.gprs, u.gprs) → Wp(io, t, u)): Wp(io, t, s) {
     let result = run(s, code, ready);
     let done = result.proof.right;
     wp_after_steps(io, t, s, result.witness, linux_steps_of_fetched(io, s, result.witness, result.proof.left), rest(result.witness, done.left, done.right.left, done.right.right))

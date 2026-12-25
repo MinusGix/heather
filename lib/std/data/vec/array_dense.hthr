@@ -59,9 +59,9 @@ fn twice(i: Nat) → Nat {
     }
 }
 
-fn Alternating<A>(xs: List<A>) → Sort { Pair<(i: Nat) → nth(halves(xs).fst, i) == nth(xs, twice(i)), (i: Nat) → nth(halves(xs).snd, i) == nth(xs, Succ(twice(i)))> }
+fn Alternating<A>(xs: List<A>) → Sort { Pair<(i: Nat) → halves(xs).fst.get(i) == xs.get(twice(i)), (i: Nat) → halves(xs).snd.get(i) == xs.get(Succ(twice(i)))> }
 
-theorem even_step<A>(x: A, t: List<A>, odd: (j: Nat) → nth(halves(t).snd, j) == nth(t, Succ(twice(j))), i: Nat): nth(halves(Cons(x, t)).fst, i) == nth(Cons(x, t), twice(i)) {
+theorem even_step<A>(x: A, t: List<A>, odd: (j: Nat) → halves(t).snd.get(j) == t.get(Succ(twice(j))), i: Nat): halves(Cons(x, t)).fst.get(i) == Cons(x, t).get(twice(i)) {
     match i {
         Zero => Refl(),
         Succ(k) => odd(k)
@@ -75,9 +75,9 @@ theorem alternating<A>(xs: List<A>): Alternating(xs) {
     }
 }
 
-theorem array_alternate_nth<A>(xs: List<A>, i: Nat): nth(array_alternate(xs), i) == nth(xs, twice(i)) { alternating(xs).fst(i) }
+theorem array_alternate_nth<A>(xs: List<A>, i: Nat): array_alternate(xs).get(i) == xs.get(twice(i)) { alternating(xs).fst(i) }
 
-theorem array_nth_tail<A>(xs: List<A>, i: Nat): nth(xs, Succ(i)) == nth(tail(xs), i) {
+theorem array_nth_tail<A>(xs: List<A>, i: Nat): xs.get(Succ(i)) == tail(xs).get(i) {
     match xs {
         Nil => Refl(),
         Cons(x, t) => Refl()
@@ -142,11 +142,11 @@ fn dense<A>(m: DataNatMap<A>) → List<A> {
     }
 }
 
-fn Exact<A>(m: DataNatMap<A>, xs: List<A>) → Sort { (i: Nat) → at_key(m, i) == nth(xs, i) }
+fn Exact<A>(m: DataNatMap<A>, xs: List<A>) → Sort { (i: Nat) → at_key(m, i) == xs.get(i) }
 
-theorem left_exact<A>(x, y: A, l, r: DataNatMap<A>, t: List<A>, h: Exact(MNode(Some(x), l, r), Cons(y, t)), i: Nat): at_key(l, i) == nth(array_alternate(t), i) { cong(branch(at_key(l), at_key(r)), (0, i), data_bits(twice(i)), even_bits(i)).trans(h(Succ(twice(i))).trans(array_alternate_nth(t, i).symm)) }
+theorem left_exact<A>(x, y: A, l, r: DataNatMap<A>, t: List<A>, h: Exact(MNode(Some(x), l, r), Cons(y, t)), i: Nat): at_key(l, i) == array_alternate(t).get(i) { cong(branch(at_key(l), at_key(r)), (0, i), data_bits(twice(i)), even_bits(i)).trans(h(Succ(twice(i))).trans(array_alternate_nth(t, i).symm)) }
 
-theorem right_exact<A>(x, y: A, l, r: DataNatMap<A>, t: List<A>, h: Exact(MNode(Some(x), l, r), Cons(y, t)), i: Nat): at_key(r, i) == nth(array_alternate(tail(t)), i) { cong(branch(at_key(l), at_key(r)), (1, i), data_bits(Succ(twice(i))), odd_bits(i)).trans(h(Succ(Succ(twice(i)))).trans(array_nth_tail(t, twice(i)).trans(array_alternate_nth(tail(t), i).symm))) }
+theorem right_exact<A>(x, y: A, l, r: DataNatMap<A>, t: List<A>, h: Exact(MNode(Some(x), l, r), Cons(y, t)), i: Nat): at_key(r, i) == array_alternate(tail(t)).get(i) { cong(branch(at_key(l), at_key(r)), (1, i), data_bits(Succ(twice(i))), odd_bits(i)).trans(h(Succ(Succ(twice(i)))).trans(array_nth_tail(t, twice(i)).trans(array_alternate_nth(tail(t), i).symm))) }
 
 fn Correct<A>(m: DataNatMap<A>) → Sort { (xs: List<A>) → Exact(m, xs) → dense(m) == xs }
 

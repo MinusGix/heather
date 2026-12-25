@@ -9,16 +9,16 @@ import std::core::condition;
 import std::tactic::ground;
 
 // The entries with another key than `k`.
-fn List::without<K: Compare, V>(xs: List<Pair<K, V>>, k: K) → List<Pair<K, V>> { filter(xs, λ e => if e.fst = k { false } else { true }) }
+fn List::without<K: Compare, V>(xs: List<Pair<K, V>>, k: K) → List<Pair<K, V>> { xs.filter(λ e => if e.fst = k { false } else { true }) }
 
-theorem List::without_append<K: Compare, V>(xs, ys: List<Pair<K, V>>, k: K): append(xs, ys).without(k) = append(xs.without(k), ys.without(k)) { filter_append(xs, ys, _) }
+theorem List::without_append<K: Compare, V>(xs, ys: List<Pair<K, V>>, k: K): (xs ++ ys).without(k) = xs.without(k) ++ ys.without(k) { filter_append(xs, ys, _) }
 
 theorem List::lookup_without<K: Compare, V>(xs: List<Pair<K, V>>, k, a: K): xs.without(k).lookup(a) = (if a = k { None } else { xs.lookup(a) }) {
     rw(List::lookup_filter(xs, λ b => if b = k { false } else { true }, a));
     by ground()
 }
 
-theorem List::keys_without<K: Compare, V>(xs: List<Pair<K, V>>, k: K): xs.without(k).keys() = filter(xs.keys(), λ a => if a = k { false } else { true }) { filter_map(xs, _, _) }
+theorem List::keys_without<K: Compare, V>(xs: List<Pair<K, V>>, k: K): xs.without(k).keys() = xs.keys().filter(λ a => if a = k { false } else { true }) { filter_map(xs, _, _) }
 
 // The keys from left to right, each one larger than the ones before.
 fn InOrder<K: Compare, V>(xs: List<Pair<K, V>>) → Sort { Increasing(xs.keys()) }
@@ -28,12 +28,12 @@ namespace InOrder<K: Compare, V: Type> {
 
     fn Above(xs: List<Pair<K, V>>, k: K) → Sort { ∀ a: K, Mem(a, xs.keys()) → k < a }
 
-    theorem split({ xs, ys: List<Pair<K, V>> }, { k: K }, { v: V }, h: InOrder(append(xs, [(k, v), ..ys]))): InOrder(xs) ∧ Below(xs, k) ∧ InOrder(ys) ∧ Above(ys, k) {
+    theorem split({ xs, ys: List<Pair<K, V>> }, { k: K }, { v: V }, h: InOrder(xs ++ [(k, v), ..ys])): InOrder(xs) ∧ Below(xs, k) ∧ InOrder(ys) ∧ Above(ys, k) {
         match xs generalizing (h) {
             Nil => ⟨Triv, λ a none => match none {}, h.snd, h.fst⟩,
             Cons(e, t) with (ih) => {
                 let ⟨left, below, right, above⟩ := ih(h.snd);
-                have first: (∀ a: K, Mem(a, append(t.keys(), [k, ..ys.keys()])) → e.fst < a) := {
+                have first: (∀ a: K, Mem(a, t.keys() ++ [k, ..ys.keys()]) → e.fst < a) := {
                     rw(-map_append(t, [(k, v), ..ys], λ e => e.fst));
                     h.fst
                 };
@@ -79,8 +79,8 @@ namespace InOrder<K: Compare, V: Type> {
 
 // Each step at the middle entry.
 namespace InOrder<K: Compare, V: Type> {
-    theorem lookup_around({ xs, ys: List<Pair<K, V>> }, { k: K }, { v: V }, h: InOrder(append(xs, [(k, v), ..ys])), a: K):
-        (append(xs, [(k, v), ..ys])).lookup(a) = (if a = k { Some(v) } else { if a <= k { xs.lookup(a) } else { ys.lookup(a) } })
+    theorem lookup_around({ xs, ys: List<Pair<K, V>> }, { k: K }, { v: V }, h: InOrder(xs ++ [(k, v), ..ys]), a: K):
+        (xs ++ [(k, v), ..ys]).lookup(a) = (if a = k { Some(v) } else { if a <= k { xs.lookup(a) } else { ys.lookup(a) } })
     {
         let ⟨_, below, _, above⟩ := split(h);
         rw(List::lookup_append(xs, [(k, v), ..ys], a));
@@ -92,8 +92,8 @@ namespace InOrder<K: Compare, V: Type> {
         }
     }
 
-    theorem without_around({ xs, ys: List<Pair<K, V>> }, { k: K }, { v: V }, h: InOrder(append(xs, [(k, v), ..ys])), a: K):
-        (append(xs, [(k, v), ..ys])).without(a) = (if a = k { append(xs, ys) } else { if a <= k { append(xs.without(a), [(k, v), ..ys]) } else { append(xs, [(k, v), ..ys.without(a)]) } })
+    theorem without_around({ xs, ys: List<Pair<K, V>> }, { k: K }, { v: V }, h: InOrder(xs ++ [(k, v), ..ys]), a: K):
+        (xs ++ [(k, v), ..ys]).without(a) = (if a = k { xs ++ ys } else { if a <= k { xs.without(a) ++ [(k, v), ..ys] } else { xs ++ [(k, v), ..ys.without(a)] } })
     {
         let ⟨_, below, _, above⟩ := split(h);
         rw(List::without_append(xs, [(k, v), ..ys], a));
@@ -105,8 +105,8 @@ namespace InOrder<K: Compare, V: Type> {
         }
     }
 
-    theorem put_around(xs: List<Pair<K, V>>, { ys: List<Pair<K, V>> }, { k: K }, { v: V }, h: InOrder(append(xs, [(k, v), ..ys])), a: K, w: V):
-        (append(xs, [(k, v), ..ys])).put(a, w) = (if a = k { append(xs, [(a, w), ..ys]) } else { if a <= k { append(xs.put(a, w), [(k, v), ..ys]) } else { append(xs, [(k, v), ..ys.put(a, w)]) } })
+    theorem put_around(xs: List<Pair<K, V>>, { ys: List<Pair<K, V>> }, { k: K }, { v: V }, h: InOrder(xs ++ [(k, v), ..ys]), a: K, w: V):
+        (xs ++ [(k, v), ..ys]).put(a, w) = (if a = k { xs ++ [(a, w), ..ys] } else { if a <= k { xs.put(a, w) ++ [(k, v), ..ys] } else { xs ++ [(k, v), ..ys.put(a, w)] } })
     {
         match xs generalizing (h) {
             Nil => Refl(),

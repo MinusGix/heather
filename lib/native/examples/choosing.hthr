@@ -26,7 +26,7 @@ fn carry(a, b: u64) → u64 { if a + b < a { 1 } else { 0 } }
 fn carry::native → Native(carry) { by read }
 
 // The largest word, or 0.
-fn largest(xs: List<u32>, n: u64, fits: n.toNat() <= len(xs)) → u32 {
+fn largest(xs: List<u32>, n: u64, fits: n.toNat() <= xs.len()) → u32 {
     let mut m = 0;
     for i in n {
         if m < xs[i] {
@@ -40,7 +40,7 @@ fn largest::native → Native(largest) { by read }
 
 // Where the largest word is. A word is loaded from there in the next round, and the processor
 // would have to wait for the choice before it could load. So this stays a jump.
-fn largest_at(xs: List<u32>, n: u64, fits: n.toNat() <= len(xs), some: 0 < n) → u64 {
+fn largest_at(xs: List<u32>, n: u64, fits: n.toNat() <= xs.len(), some: 0 < n) → u64 {
     let mut k: u64 = 0;
     let mut i: u64 = 1;
     while i < n {

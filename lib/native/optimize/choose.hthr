@@ -80,7 +80,8 @@ namespace Native {
         fn is_load(o: Op) → Bool {
             match o {
                 load(_) => true,
-                peek => true,
+                load_item(_) => true,
+                peek(_) => true,
                 _ => false
             }
         }

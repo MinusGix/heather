@@ -21,6 +21,8 @@ import x86::Thread::Splice;
 import x86::Thread::Vecs;
 import x86::Thread::View;
 import x86::Thread::View::{ View };
+import x86::Init::Basic::{ List::map };
+import x86::Std::List::{ List::zip };
 
 namespace Lanes {
     // Lane `j` of `y` is `f(j)`, for the first `s` lanes.

@@ -181,9 +181,9 @@ fn round_dir(F: Format, x: Rat, away: Bool) → Float(F) {
 
 fn ftrunc(F: Format, x: Rat) → Finite(F) { fin_or(F, round_rat(F, TowardZero, x), fzero(F, false)) }
 
-fn sr_scaled(F: Format, x: Rat, N: Nat) → Rat { rmul(rsub(rabs(x), rabs(fval(F, ftrunc(F, x)))), drat(Dyadic::mk(OfNat(1), isub(OfNat(N), fq(F, ftrunc(F, x)))))) }
+fn sr_scaled(F: Format, x: Rat, N: Nat) → Rat { rmul(rsub(x.abs(), fval(F, ftrunc(F, x)).abs()), drat(Dyadic::mk(OfNat(1), isub(OfNat(N), fq(F, ftrunc(F, x)))))) }
 
-fn floor_nat(q: Rat) → Nat { quot(ldiv(natAbs(q.num), den(q))) }
+fn floor_nat(q: Rat) → Nat { quot(ldiv(q.num.natAbs(), q.den())) }
 
 fn rnite_pick(n, r, d: Nat) → Nat {
     match leb(Succ(r + r), d) {
@@ -199,8 +199,8 @@ fn rnite_pick(n, r, d: Nat) → Nat {
 }
 
 fn rnite_nat(q: Rat) → Nat {
-    match ldiv(natAbs(q.num), den(q)) {
-        DivMod::mk(n, r) => rnite_pick(n, r, den(q))
+    match ldiv(q.num.natAbs(), q.den()) {
+        DivMod::mk(n, r) => rnite_pick(n, r, q.den())
     }
 }
 

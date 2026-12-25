@@ -18,6 +18,24 @@ const LENGTH: usize = 400;
 pub(super) const FUEL: usize = 1 << 22;
 
 const BOUND: &str = "$bound of ";
+/// How the type of a parameter `x: impl Order` starts, which has no other name.
+const OPAQUE: &str = "impl ";
+
+/// Whether a goal can leave this out of its context, since `x: impl Order` says it.
+pub(super) fn said_by_impl(name: &str) -> bool { name.strip_prefix(BOUND).unwrap_or(name).starts_with(OPAQUE) }
+
+/// `A: Order` or `impl Order`, where one of them can be written for a type.
+pub(super) fn with_bound(ty: &str, bound: &str) -> String {
+    if ty.starts_with(OPAQUE) { format!("{OPAQUE}{bound}") } else { format!("{ty}: {bound}") }
+}
+
+pub(super) fn mismatched([expected, found]: [String; 2]) -> String {
+    let mut text = format!("type mismatch\nexpected: {expected}\n   found: {found}");
+    if expected == found && let Some(bound) = expected.strip_prefix(OPAQUE) {
+        text += &format!("\neach `impl` is a type of its own. If both are the same type, give it a name, as in `<A: {bound}>`");
+    }
+    text
+}
 
 // Binding powers, as in the parser.
 const ARROW: u8 = 1;
@@ -277,6 +295,8 @@ pub(super) struct Printer<'a> {
     message: bool,
     /// Show `leb(Succ(n), 5)` as `n < 5`, everywhere.
     tests: bool,
+    /// The places in `scope` of what an `if h: …` has named.
+    tested: Vec<usize>,
     /// For a text that says the same when it is read again.
     statement: bool,
     /// The next term stands where nothing says that it is a proposition, so
@@ -289,7 +309,7 @@ pub(super) struct Printer<'a> {
 
 impl<'a> Printer<'a> {
     pub(super) fn new(m: &'a Module, a: &'a mut Arena, ast: Option<&'a s::Ast<'a>>, scope: Vec<String>) -> Self {
-        Self { m, a, ast, scope, types: HashMap::default(), signs: HashMap::default(), signatures: HashMap::default(), names: HashMap::default(), decide: None, shows: None, meanings: None, left: 0, deep: 0, max: 0, full: false, message: false, tests: false, statement: false, in_full: false, halves: vec![] }
+        Self { m, a, ast, scope, types: HashMap::default(), signs: HashMap::default(), signatures: HashMap::default(), names: HashMap::default(), decide: None, shows: None, meanings: None, left: 0, deep: 0, max: 0, full: false, message: false, tests: false, tested: vec![], statement: false, in_full: false, halves: vec![] }
     }
 
     /// The text of a term. If it is longer than `length`, leave out what is
@@ -938,6 +958,47 @@ impl<'a> Printer<'a> {
         format!("{head}({})", args.join(", "))
     }
 
+    /// `xs.len()`, for a function that stands in the namespace of the type of its first argument.
+    fn by_dot(&mut self, id: u32, args: &[E], shown: &[(usize, bool)]) -> Option<String> {
+        // A statement that is read again has to mean the same whatever is imported.
+        if self.full || self.statement || self.m.built_by(id).is_some() || self.m.observations.contains_key(&id) { return None }
+        let (&(first, _), rest) = shown.split_first()?;
+        // `v.push(x)` would change `v`.
+        if self.m.lends.get(&id).is_some_and(|l| l.lent(first)) { return None }
+        let name = self.name(id)?;
+        let (owner, method) = name.rsplit_once("::")?;
+        let signature = self.signature(id)?;
+        if args.len() < signature.domains.len() { return None }
+        let x = args[first];
+        match self.a.head_of(*signature.domains.get(first)?) {
+            Global(family, _) if *self.name(family)? == *owner => {
+                // `lines` is for a `Text`, and not for every `List<u8>`.
+                if !self.m.families.contains_key(&family) {
+                    let ty = self.type_of(x)?;
+                    if !matches!(self.a.head_of(ty), Global(of, _) if of == family) { return None }
+                }
+            }
+            of if of == self.a.get(E::NAT) && owner == "Nat" => {}
+            _ => return None,
+        }
+        // What stands in front has to say what type it has, and `None` or `3` doesn't.
+        let tells = match self.a.head_args(x) {
+            (Var(_), _) => true,
+            (Global(of, _), given) => match self.m.built_by(of) {
+                Some(family) if matches!(&*self.m.families[&family].owner, "List" | "String") => false,
+                Some(_) => given.is_empty() || !matches!(self.shown(of, &given, false), Shown::Some(parts) | Shown::Angles(_, parts) if parts.is_empty()),
+                None => true,
+            },
+            _ => owner == "Nat",
+        };
+        if !tells || self.is_number(x) || self.global(id) != *name { return None }
+        let head = format!("{}.{method}", self.term(x, ATOM, false));
+        let rest: Vec<_> = rest.iter().map(|&(i, known)| (args[i], known)).collect();
+        // A proof has no `()`.
+        let empty = rest.is_empty() && matches!(self.m.definitions.get(id as usize), Some(Some(_)));
+        Some(self.applied(head, &rest) + if empty { "()" } else { "" })
+    }
+
     fn call(&mut self, id: u32, ls: u32, args: &[E], known: bool) -> String {
         let shown = self.shown(id, args, known);
         // A pair is written `(x, y)`, unless its types have to be there.
@@ -946,13 +1007,26 @@ impl<'a> Printer<'a> {
         {
             return format!("({}, {})", self.value(args[x], 0, first), self.value(args[y], 0, second))
         }
+        // In `if h: x < y { … }` the source writes `h` for the claim, and the term has this for it.
+        if let [.., e] = args[..] && let Var(i) = self.a.get(e) && self.scope.len().checked_sub(1 + i as usize).is_some_and(|at| self.tested.contains(&at))
+            && ["Condition::yes", "Condition::no"].iter().any(|name| self.is(id, "std::core::condition", name))
+        {
+            return self.term(e, ATOM, true)
+        }
         // The state of a loop is its variables, and Heather finds the proof of what it keeps.
         if let [_, _, now, _] = args[..] && self.m.built_by(id).is_some_and(|of| Some(of) == self.m.library("std::core::loop", "Loop::KeptState")) {
             return self.value(now, ATOM, true)
         }
-        let name = self.global(id) + &self.at_levels(id, ls, args.len(), known);
+        let levels = self.at_levels(id, ls, args.len(), known);
+        if let Shown::Some(parts) = &shown && levels.is_empty() && let Some(text) = self.by_dot(id, args, parts) { return text }
+        let name = self.global(id) + &levels;
+        // A function that takes nothing is called too: `start()`, `empty<A>()`.
+        let end = match &shown {
+            Shown::Some(rest) | Shown::Angles(_, rest) if rest.is_empty() && self.m.called.get(&id) == Some(&Called::With(0)) => "()",
+            _ => "",
+        };
         match shown {
-            Shown::Some(shown) => self.applied(name, &shown.into_iter().map(|(i, known)| (args[i], known)).collect::<Vec<_>>()),
+            Shown::Some(shown) => self.applied(name + end, &shown.into_iter().map(|(i, known)| (args[i], known)).collect::<Vec<_>>()),
             Shown::All => self.applied(format!("@{name}"), &args.iter().map(|&x| (x, true)).collect::<Vec<_>>()),
             Shown::Angles(n, rest) => {
                 let types: Vec<_> = args[..n].iter().map(|&x| self.term(x, 0, true)).collect();
@@ -960,7 +1034,7 @@ impl<'a> Printer<'a> {
                 // Without `::` the parser takes only a list of plain types.
                 let plain = |c: char| c.is_alphanumeric() || "_:,.()[]<>×".contains(c);
                 let open = if types.replace(" -> ", "").replace(", ", "").replace(" × ", "").replace("; ", "").chars().all(plain) { "<" } else { "::<" };
-                self.applied(format!("{name}{open}{types}>"), &rest.into_iter().map(|(i, known)| (args[i], known)).collect::<Vec<_>>())
+                self.applied(format!("{name}{open}{types}>{end}"), &rest.into_iter().map(|(i, known)| (args[i], known)).collect::<Vec<_>>())
             }
         }
     }
@@ -1721,7 +1795,7 @@ impl<'a> Printer<'a> {
         // An unnamed bound is reached through its type.
         if let Var(i) = self.a.get(x) && let Some(name) = self.scope.len().checked_sub(i as usize + 1).map(|at| &self.scope[at])
             && let Some(of) = name.strip_prefix(BOUND) {
-            let text = of.to_owned();
+            let text = if of.starts_with(OPAQUE) { format!("({of})") } else { of.to_owned() };
             return self.write(text);
         }
         self.term(x, ATOM, false)
@@ -1903,7 +1977,7 @@ impl<'a> Printer<'a> {
     fn character(&self, t: E) -> Option<u32> {
         let args = self.constructed(t, "Char", "mk")?;
         match (self.a.get(*args.first()?), self.a.get(*args.get(1)?)) {
-            (Lit(c), Triv(_)) => u32::try_from(c).ok(),
+            (Lit(c), MkSquash(..)) => u32::try_from(c).ok(),
             _ => None,
         }
     }
@@ -1955,8 +2029,7 @@ impl<'a> Printer<'a> {
     fn redex(&mut self, t: E, args: &[E], known: bool) -> (u8, String) {
         let mut head = t;
         while let App(f, _) = self.a.get(head) { head = f; }
-        // `(x: T)` is a `let` for its own value.
-        if let (Lam(ty, body), &[value]) = (self.a.get(head), args) && self.a.get(body) == Var(0) {
+        if let Some((value, ty)) = self.a.typed(t) {
             return (ATOM, format!("({}: {})", self.term(value, 0, true), self.term(ty, 0, false)))
         }
         // A statement whose value nothing uses.
@@ -2102,10 +2175,14 @@ impl<'a> Printer<'a> {
             let used = arms.iter().any(|&x| self.mentions(x, 0));
             let h = self.bind(used.then(|| "h".into()), E::NAT, used);
             name = used.then_some(h);
+            self.tested.push(self.scope.len() - 1);
         }
         let yes = self.term(arms[0], 0, known);
         let no = self.term(arms[1], 0, true);
-        if facts { self.scope.pop(); }
+        if facts {
+            self.tested.pop();
+            self.scope.pop();
+        }
         let capture = name.map_or(String::new(), |h| format!("{h}: "));
         let no = if no.starts_with("if ") { no } else { format!("{{ {no} }}") };
         let text = format!("if {capture}{condition} {{ {yes} }} else {no}");

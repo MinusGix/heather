@@ -46,7 +46,7 @@ theorem Option::or_none<A>(o: Option<A>): o.or(None) = o {
     }
 }
 
-fn List::keys<K, V>(xs: List<Pair<K, V>>) → List<K> { map(xs, λ e => e.fst) }
+fn List::keys<K, V>(xs: List<Pair<K, V>>) → List<K> { xs.map(λ e => e.fst) }
 
 fn List::lookup<K: Compare, V>(xs: List<Pair<K, V>>, k: K) → Option<V> {
     match xs {
@@ -92,7 +92,7 @@ namespace List<K: Compare, V> {
     }
 
     // Leaving out keys.
-    theorem lookup_filter(xs: List<Pair<K, V>>, p: K → Bool, a: K): filter(xs, λ e => p(e.fst)).lookup(a) = (if p(a) { xs.lookup(a) } else { None }) {
+    theorem lookup_filter(xs: List<Pair<K, V>>, p: K → Bool, a: K): xs.filter(λ e => p(e.fst)).lookup(a) = (if p(a) { xs.lookup(a) } else { None }) {
         match xs {
             Nil => by ground(),
             Cons(e, t) with (ih) => by ground(ih, K.eq_bit(a, e.fst))
@@ -100,7 +100,7 @@ namespace List<K: Compare, V> {
     }
 
     // Changing values.
-    theorem lookup_map<W>(xs: List<Pair<K, V>>, f: K → V → W, a: K): map(xs, λ e => (e.fst, f(e.fst, e.snd))).lookup(a) = xs.lookup(a).map(f(a)) {
+    theorem lookup_map<W>(xs: List<Pair<K, V>>, f: K → V → W, a: K): xs.map(λ e => (e.fst, f(e.fst, e.snd))).lookup(a) = xs.lookup(a).map(f(a)) {
         match xs {
             Nil => Refl(),
             Cons(e, t) with (ih) => by ground(ih, K.eq_bit(a, e.fst))
@@ -162,7 +162,7 @@ namespace List<K: Compare, V> {
     }
 }
 
-theorem List::lookup_tabulate<K: Compare, V>(xs: List<K>, f: K → V, a: K): map(xs, λ k => (k, f(k))).lookup(a) = (if xs.has(a) { Some(f(a)) } else { None }) {
+theorem List::lookup_tabulate<K: Compare, V>(xs: List<K>, f: K → V, a: K): xs.map(λ k => (k, f(k))).lookup(a) = (if xs.has(a) { Some(f(a)) } else { None }) {
     match xs {
         Nil => Refl(),
         Cons(x, t) with (ih) => if same: a = x {

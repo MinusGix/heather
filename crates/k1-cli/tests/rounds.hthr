@@ -3,9 +3,9 @@
 import std::data::lanes;
 import std::data::lanes::parts;
 
-theorem count_rounds<S>(n, m: Nat, some: 0 < n, fits: m < pow(2, 64), { one: (i: Nat) → S → i < m → S }, { s: S }, inst r: Lanes::Round(n, m, one, s)): Loop::run(Loop::count(m, one), (0, s)) = r.body.run(some, fits) { Loop::count_widened(some, fits, r.body) }
+theorem count_rounds<S>(n, m: Nat, some: 0 < n, fits: m < pow(2, 64), { one: (i: Nat) → S → i < m → S }, { s: S }, inst r: Lanes::Round(n, m, one)): Loop::run(Loop::count(m, one), (0, s)) = (r.body(s)).run(some, fits) { Loop::count_widened(some, fits, r.body(s)) }
 
-theorem each_rounds<A, S>(n: Nat, some: 0 < n, { step: A → S → S }, xs: List<A>, fits: len(xs) < pow(2, 64), { s: S }, inst r: Lanes::Round(n, len(xs), λ i s h => step(at(xs, i, h), s), s)): Loop::run(Loop::each(step), (xs, s)) = r.body.run(some, fits) { Loop::each_widened(some, xs, fits, r.body) }
+theorem each_rounds<A, S>(n: Nat, some: 0 < n, { step: A → S → S }, xs: List<A>, fits: xs.len() < pow(2, 64), { s: S }, inst r: Lanes::Round(n, xs.len(), λ i s h => step(at(xs, i, h), s))): Loop::run(Loop::each(step), (xs, s)) = (r.body(s)).run(some, fits) { Loop::each_widened(some, xs, fits, r.body(s)) }
 
 // ## Totals
 fn plain(xs: List<u64>) → u64 {
@@ -16,7 +16,7 @@ fn plain(xs: List<u64>) → u64 {
     total
 }
 
-theorem plain_found(xs: List<u64>, fits: len(xs) < pow(2, 64)): ∃ fast: u64, plain(xs) = fast { ⟨_, each_rounds(4, by omega, xs, fits)⟩ }
+theorem plain_found(xs: List<u64>, fits: xs.len() < pow(2, 64)): ∃ fast: u64, plain(xs) = fast { ⟨_, each_rounds(4, by omega, xs, fits)⟩ }
 
 fn wider(xs: List<u32>) → u64 {
     let mut total = 0;
@@ -26,7 +26,7 @@ fn wider(xs: List<u32>) → u64 {
     total
 }
 
-theorem wider_found(xs: List<u32>, fits: len(xs) < pow(2, 64)): ∃ fast: u64, wider(xs) = fast { ⟨_, each_rounds(4, by omega, xs, fits)⟩ }
+theorem wider_found(xs: List<u32>, fits: xs.len() < pow(2, 64)): ∃ fast: u64, wider(xs) = fast { ⟨_, each_rounds(4, by omega, xs, fits)⟩ }
 
 fn ones(xs: List<u64>) → u64 {
     let mut total = 0;
@@ -36,7 +36,7 @@ fn ones(xs: List<u64>) → u64 {
     total
 }
 
-theorem ones_found(xs: List<u64>, fits: len(xs) < pow(2, 64)): ∃ fast: u64, ones(xs) = fast { ⟨_, each_rounds(4, by omega, xs, fits)⟩ }
+theorem ones_found(xs: List<u64>, fits: xs.len() < pow(2, 64)): ∃ fast: u64, ones(xs) = fast { ⟨_, each_rounds(4, by omega, xs, fits)⟩ }
 
 fn scaled(k: u64, xs: List<u64>) → u64 {
     let mut total = 0;
@@ -46,7 +46,7 @@ fn scaled(k: u64, xs: List<u64>) → u64 {
     total
 }
 
-theorem scaled_found(k: u64, xs: List<u64>, fits: len(xs) < pow(2, 64)): ∃ fast: u64, scaled(k, xs) = fast { ⟨_, each_rounds(4, by omega, xs, fits)⟩ }
+theorem scaled_found(k: u64, xs: List<u64>, fits: xs.len() < pow(2, 64)): ∃ fast: u64, scaled(k, xs) = fast { ⟨_, each_rounds(4, by omega, xs, fits)⟩ }
 
 fn marked(xs: List<u64>, mask: u64) → u64 {
     let mut found = 0;
@@ -56,7 +56,7 @@ fn marked(xs: List<u64>, mask: u64) → u64 {
     found
 }
 
-theorem marked_found(xs: List<u64>, mask: u64, fits: len(xs) < pow(2, 64)): ∃ fast: u64, marked(xs, mask) = fast { ⟨_, each_rounds(4, by omega, xs, fits)⟩ }
+theorem marked_found(xs: List<u64>, mask: u64, fits: xs.len() < pow(2, 64)): ∃ fast: u64, marked(xs, mask) = fast { ⟨_, each_rounds(4, by omega, xs, fits)⟩ }
 
 // Two totals in one loop.
 fn moments(xs: List<u64>) → u64 {
@@ -69,10 +69,10 @@ fn moments(xs: List<u64>) → u64 {
     squares - total
 }
 
-theorem moments_found(xs: List<u64>, fits: len(xs) < pow(2, 64)): ∃ fast: u64 × u64, Loop::run(moments::loop, (xs, (0, 0))) = fast { ⟨_, each_rounds(4, by omega, xs, fits)⟩ }
+theorem moments_found(xs: List<u64>, fits: xs.len() < pow(2, 64)): ∃ fast: u64 × u64, Loop::run(moments::loop, (xs, (0, 0))) = fast { ⟨_, each_rounds(4, by omega, xs, fits)⟩ }
 
 // A copy with a checksum.
-fn copied(m: Nat, xs: List<u8>, out: Buffer(u8, m), p: m <= len(xs)) → Pair<Buffer(u8, m), u8> {
+fn copied(m: Nat, xs: List<u8>, out: Buffer(u8, m), p: m <= xs.len()) → Pair<Buffer(u8, m), u8> {
     let mut out = out;
     let mut check = 0;
     for i in m {
@@ -82,9 +82,9 @@ fn copied(m: Nat, xs: List<u8>, out: Buffer(u8, m), p: m <= len(xs)) → Pair<Bu
     (out, check)
 }
 
-theorem copied_found(m: Nat, xs: List<u8>, out: Buffer(u8, m), p: m <= len(xs), fits: m < pow(2, 64)): ∃ fast: Buffer(u8, m) × u8, Loop::run(copied::loop(m, xs, out, p), (0, (out, 0))) = fast { ⟨_, count_rounds(16, m, by omega, fits)⟩ }
+theorem copied_found(m: Nat, xs: List<u8>, out: Buffer(u8, m), p: m <= xs.len(), fits: m < pow(2, 64)): ∃ fast: Buffer(u8, m) × u8, Loop::run(copied::loop(m, xs, out, p), (0, (out, 0))) = fast { ⟨_, count_rounds(16, m, by omega, fits)⟩ }
 
-fn dot(m: Nat, xs, ys: List<u32>, p: m <= len(xs), q: m <= len(ys)) → u32 {
+fn dot(m: Nat, xs, ys: List<u32>, p: m <= xs.len(), q: m <= ys.len()) → u32 {
     let mut total = 0;
     for i in m {
         total := total + xs[i] * ys[i];
@@ -92,7 +92,7 @@ fn dot(m: Nat, xs, ys: List<u32>, p: m <= len(xs), q: m <= len(ys)) → u32 {
     total
 }
 
-theorem dot_found(m: Nat, xs, ys: List<u32>, p: m <= len(xs), q: m <= len(ys), fits: m < pow(2, 64)): ∃ fast: u32, dot(m, xs, ys, p, q) = fast { ⟨_, count_rounds(8, m, by omega, fits)⟩ }
+theorem dot_found(m: Nat, xs, ys: List<u32>, p: m <= xs.len(), q: m <= ys.len(), fits: m < pow(2, 64)): ∃ fast: u32, dot(m, xs, ys, p, q) = fast { ⟨_, count_rounds(8, m, by omega, fits)⟩ }
 
 // ## Loops that look at what they write over
 fn masked(m: Nat, key: u32, out: Buffer(u32, m)) → Buffer(u32, m) {
@@ -105,7 +105,7 @@ fn masked(m: Nat, key: u32, out: Buffer(u32, m)) → Buffer(u32, m) {
 
 theorem masked_found(m: Nat, key: u32, out: Buffer(u32, m), fits: m < pow(2, 64)): ∃ fast: Buffer(u32, m), masked(m, key, out) = fast { ⟨_, count_rounds(4, m, by omega, fits)⟩ }
 
-fn mixed_in(m: Nat, k: u32, xs: List<u32>, p: m <= len(xs), out: Buffer(u32, m)) → Buffer(u32, m) {
+fn mixed_in(m: Nat, k: u32, xs: List<u32>, p: m <= xs.len(), out: Buffer(u32, m)) → Buffer(u32, m) {
     let mut out = out;
     for i in m {
         out[i] := out[i] + k * xs[i];
@@ -113,7 +113,7 @@ fn mixed_in(m: Nat, k: u32, xs: List<u32>, p: m <= len(xs), out: Buffer(u32, m))
     out
 }
 
-theorem mixed_in_found(m: Nat, k: u32, xs: List<u32>, p: m <= len(xs), out: Buffer(u32, m), fits: m < pow(2, 64)): ∃ fast: Buffer(u32, m), mixed_in(m, k, xs, p, out) = fast { ⟨_, count_rounds(4, m, by omega, fits)⟩ }
+theorem mixed_in_found(m: Nat, k: u32, xs: List<u32>, p: m <= xs.len(), out: Buffer(u32, m), fits: m < pow(2, 64)): ∃ fast: Buffer(u32, m), mixed_in(m, k, xs, p, out) = fast { ⟨_, count_rounds(4, m, by omega, fits)⟩ }
 
 fn wiped(m: Nat, out: Buffer(u32, m)) → Buffer(u32, m) {
     let mut out = out;
@@ -126,7 +126,7 @@ fn wiped(m: Nat, out: Buffer(u32, m)) → Buffer(u32, m) {
 theorem wiped_found(m: Nat, out: Buffer(u32, m), fits: m < pow(2, 64)): ∃ fast: Buffer(u32, m), wiped(m, out) = fast { ⟨_, count_rounds(4, m, by omega, fits)⟩ }
 
 // What is there and a total in one loop.
-fn masked_sum(m: Nat, key: u32, out: Buffer(u32, m), xs: List<u32>, p: m <= len(xs)) → Pair<Buffer(u32, m), u32> {
+fn masked_sum(m: Nat, key: u32, out: Buffer(u32, m), xs: List<u32>, p: m <= xs.len()) → Pair<Buffer(u32, m), u32> {
     let mut out = out;
     let mut sum = 0;
     for i in m {
@@ -136,6 +136,6 @@ fn masked_sum(m: Nat, key: u32, out: Buffer(u32, m), xs: List<u32>, p: m <= len(
     (out, sum)
 }
 
-theorem masked_sum_found(m: Nat, key: u32, out: Buffer(u32, m), xs: List<u32>, p: m <= len(xs), fits: m < pow(2, 64)): ∃ fast: Buffer(u32, m) × u32, Loop::run(masked_sum::loop(m, key, out, xs, p), (0, (out, 0))) = fast { ⟨_, count_rounds(4, m, by omega, fits)⟩ }
+theorem masked_sum_found(m: Nat, key: u32, out: Buffer(u32, m), xs: List<u32>, p: m <= xs.len(), fits: m < pow(2, 64)): ∃ fast: Buffer(u32, m) × u32, Loop::run(masked_sum::loop(m, key, out, xs, p), (0, (out, 0))) = fast { ⟨_, count_rounds(4, m, by omega, fits)⟩ }
 
 // It looks at another place. In a round of four, that would be a place that it has just written.

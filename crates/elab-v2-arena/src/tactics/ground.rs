@@ -69,6 +69,8 @@ struct State {
 /// it from right to left.
 struct Given {
     listed: HashSet<u32>,
+    /// Functions that have an equation, whose body isn't of use.
+    measured: Vec<(u32, u32)>,
     facts: Vec<(Local, Local, bool)>,
     then: Option<Index>,
     at: Option<(Local, Local)>,
@@ -215,7 +217,8 @@ impl Elab<'_, '_> {
         // The call gets another try once its goal is known.
         if self.a.unsolved(goal)? != 0 { self.resolve_known()?; }
         let outer = self.waiting_instances();
-        let given = self.ground_arguments(args, d)?;
+        let mut given = self.ground_arguments(args, d)?;
+        self.opened_once(&given.measured, Some(goal), &mut given.facts)?;
         if given.at.is_some() {
             let (proof, ty) = self.rewritten(given, d)?;
             self.equate(ty, goal)?;
@@ -278,8 +281,9 @@ impl Elab<'_, '_> {
 
     /// `ground(rules, at = e)`, which says by itself what it proves.
     pub(super) fn ground_at(&mut self, args: &[Node<Arg>], d: usize) -> Result<(Local, Local)> {
-        let given = self.ground_arguments(args, d)?;
-        if given.at.is_none() { return Err("tactic needs an expected type".into()) }
+        let mut given = self.ground_arguments(args, d)?;
+        let Some((_, at)) = given.at else { return Err("tactic needs an expected type".into()) };
+        self.opened_once(&given.measured, Some(at), &mut given.facts)?;
         self.rewritten(given, d)
     }
 
@@ -291,7 +295,7 @@ impl Elab<'_, '_> {
     }
 
     fn ground_arguments(&mut self, args: &[Node<Arg>], d: usize) -> Result<Given> {
-        let mut given = Given { listed: HashSet::default(), facts: vec![], then: None, at: None };
+        let mut given = Given { listed: HashSet::default(), measured: vec![], facts: vec![], then: None, at: None };
         for arg in args {
             let mut value = arg.kind.value;
             if let Some(name) = arg.kind.name {
@@ -302,19 +306,61 @@ impl Elab<'_, '_> {
                 }
                 continue;
             }
-            if let Some(id) = self.function_named(value) { given.listed.insert(id); continue }
+            if let Some(id) = self.function_named(value) {
+                if let Some(eq) = self.own_equation(id) { given.measured.push((id, eq)); } else { given.listed.insert(id); }
+                continue
+            }
             let back = if let X::Unary(s::Unary::Neg, p) = self.ast[value].kind { value = p; true } else { false };
             let outer = std::mem::replace(&mut self.open_holes, true);
             let known = self.a.hole_count();
             let fact = self.infer(value, d);
             self.open_holes = outer;
-            let (proof, ty) = fact?;
+            let (mut proof, mut ty) = fact?;
+            // As for a hypothesis in bars.
+            if let N::Squash(claim) = self.a.get(ty) && let Some(fact) = self.recover(proof, claim, d)? { (proof, ty) = fact; }
             // Only the fact's own holes stand for anything. Those from before
             // belong to what is around this call, which still has to fill them.
             if self.a.open_holes(ty)?.iter().any(|m| (m.index() as usize) < known) { return Err(err("ground: a fact isn't known in full")) }
             given.facts.push((proof, ty, back));
         }
         Ok(given)
+    }
+
+    /// What the equations of these functions say about the calls that are written in the
+    /// goal, a fact or a hypothesis. A call that an equation brings isn't opened.
+    fn opened_once(&mut self, measured: &[(u32, u32)], goal: Option<Local>, facts: &mut Vec<(Local, Local, bool)>) -> Result<()> {
+        if measured.is_empty() { return Ok(()) }
+        let mut places = vec![];
+        for t in goal.into_iter().chain(facts.iter().map(|f| f.1)).collect::<Vec<_>>() {
+            let t = self.a.zonk(t)?;
+            self.a.places(t, &mut places)?;
+        }
+        for i in 0..self.ctx.len() {
+            let ty = self.a.shift(self.ctx[self.ctx.len() - 1 - i].1, i as u32 + 1)?;
+            self.a.places(ty, &mut places)?;
+        }
+        let (mut seen, mut opened) = (HashSet::default(), vec![]);
+        for call in places {
+            let (N::Global(f, levels), args) = self.a.head_args(call) else { continue };
+            let Some(&(_, eq)) = measured.iter().find(|m| m.0 == f) else { continue };
+            if self.a.unsolved(call)? != 0 || !seen.insert(call) { continue }
+            let ty = self.module.db.borrow().decl_type(eq).map_err(|_| "an equation has a type")?;
+            let mut ty = self.a.import(self.module, ty, levels, 0)?;
+            for &x in &args {
+                let N::Pi(_, rest) = self.a.get(ty) else { break };
+                ty = self.a.sub(rest, x)?;
+            }
+            if matches!(self.a.get(ty), N::Pi(..)) { continue }
+            let proof = self.a.put(N::Global(eq, levels))?;
+            opened.push((call, self.a.apply(proof, &args)?, ty));
+        }
+        // In `digits(n) = digits(n / 10) ++ …`, the second call is what the first one leads to.
+        for i in 0..opened.len() {
+            let mut inner = false;
+            for j in 0..opened.len() { inner |= i != j && self.a.has_part(opened[i].0, opened[j].2)?; }
+            if !inner { facts.push((opened[i].1, opened[i].2, false)); }
+        }
+        Ok(())
     }
 
     /// `by ground(e, then = body)` where `e` says what a variable is. The goal

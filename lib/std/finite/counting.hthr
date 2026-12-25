@@ -8,7 +8,7 @@ import std::core::condition;
 import std::core::loop;
 import std::tactic::ground;
 
-theorem List::nil_of_len<A>(xs: List<A>): len(xs) = 0 → xs = Nil {
+theorem List::nil_of_len<A>(xs: List<A>): xs.len() = 0 → xs = Nil {
     match xs {
         Nil => λ _ => Refl(),
         Cons(_, _) => λ h => by ground()
@@ -186,7 +186,7 @@ theorem FinSet::image_image<A: Compare, B: Compare, C: Compare>(s: FinSet<A>, f:
     })
 }
 
-theorem List::len_insert_new<A: Compare>({ x: A }, xs: List<A>): xs.has(x) = false → len(xs.insert_new(x)) = 1 + len(xs) {
+theorem List::len_insert_new<A: Compare>({ x: A }, xs: List<A>): xs.has(x) = false → xs.insert_new(x).len() = 1 + xs.len() {
     match xs {
         Nil => λ _ => Refl(),
         Cons(y, t) with (ih) => λ new => by ground(List::insert_new, ih, A.eq_bit(x, y))
@@ -194,7 +194,7 @@ theorem List::len_insert_new<A: Compare>({ x: A }, xs: List<A>): xs.has(x) = fal
 }
 
 // A list without repetitions has as many elements as its set.
-theorem FinSet::size_of<A: Compare>(xs: List<A>): NoDup(xs) → FinSet::of(xs).size() = len(xs) {
+theorem FinSet::size_of<A: Compare>(xs: List<A>): NoDup(xs) → FinSet::of(xs).size() = xs.len() {
     match xs {
         Nil => λ _ => Refl(),
         Cons(x, t) with (ih) => λ once => {
