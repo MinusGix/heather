@@ -295,6 +295,7 @@ impl Questions {
         let any = params.iter().any(|p| p.0 == "errors" && !p.1.ends_with("&mut Errors") && Lent::of(&p.1, &params) == Some(Lent::Errors));
         let in_bytes = any && self.files.iter().any(|f| f.name == *module && has_values_in_text(&f.text));
         let shape = Shape { args, lent, own, status: status || blocks || paged, quiet: blocks && !status && !paged, fails, failed, in_bytes, paged, gives: result == Some("u8") };
+        self.main_fits.set(shape.is_wrapped() && shape.args.is_none());
         let (before, path) = shape.starts(&path, &signature);
         let term = if before.is_empty() { asked(&path, &signature) } else { path.clone() };
         let said = |e: io::Error| e.to_string().replace(&format!("{module}::"), "");
