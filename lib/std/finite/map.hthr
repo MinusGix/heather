@@ -19,7 +19,9 @@ struct FinMap<K: Compare, V> {
 
 namespace FinMap<K: Compare, V> {
     // The first entry for a key counts.
-    fn of(xs: List<K × V>) → FinMap<K, V> { FinMap { entries: xs.by_key(), ordered: Squash::mk(List::keys_by_key(xs)) } }
+    fn of(xs: List<K × V>) → FinMap<K, V> {
+        FinMap { entries: xs.by_key(), ordered: Squash::mk(List::keys_by_key(xs)) }
+    }
 
     fn get(m: FinMap<K, V>, k: K) → Option<V> { m.entries.lookup(k) }
 
@@ -51,7 +53,11 @@ namespace FinMap<K: Compare, V> {
 
     fn insert(m: FinMap<K, V>, k: K, v: V) → FinMap<K, V> { of([(k, v), ..m.entries]) }
 
-    theorem get_insert(m: FinMap<K, V>, k: K, v: V, a: K): m.insert(k, v).get(a) = (if a = k { Some(v) } else { m.get(a) }) { get_of(_, a) }
+    theorem get_insert(m: FinMap<K, V>, k: K, v: V, a: K):
+        m.insert(k, v).get(a) = (if a = k { Some(v) } else { m.get(a) })
+    {
+        get_of(_, a)
+    }
 
     fn keep(m: FinMap<K, V>, p: K → Bool) → FinMap<K, V> { of(m.entries.filter(λ e => p(e.fst))) }
 
@@ -69,7 +75,11 @@ namespace FinMap<K: Compare, V> {
     // Only the keys in `s`.
     fn restrict(m: FinMap<K, V>, s: FinSet<K>) → FinMap<K, V> { m.keep(s.has) }
 
-    theorem get_restrict(m: FinMap<K, V>, s: FinSet<K>, a: K): m.restrict(s).get(a) = (if a ∈ s { m.get(a) } else { None }) { get_keep(m, s.has, a) }
+    theorem get_restrict(m: FinMap<K, V>, s: FinSet<K>, a: K):
+        m.restrict(s).get(a) = (if a ∈ s { m.get(a) } else { None })
+    {
+        get_keep(m, s.has, a)
+    }
 
     // Both maps, and `m` where they differ.
     fn merge(m, n: FinMap<K, V>) → FinMap<K, V> { of(m.entries ++ n.entries) }
@@ -79,7 +89,9 @@ namespace FinMap<K: Compare, V> {
     }
 
     // Each value, changed by `f`, which may look at the key.
-    fn map_values<W>(m: FinMap<K, V>, f: K → V → W) → FinMap<K, W> { FinMap::of(m.entries.map(λ e => (e.fst, f(e.fst, e.snd)))) }
+    fn map_values<W>(m: FinMap<K, V>, f: K → V → W) → FinMap<K, W> {
+        FinMap::of(m.entries.map(λ e => (e.fst, f(e.fst, e.snd))))
+    }
 
     theorem get_map_values<W>(m: FinMap<K, V>, f: K → V → W, a: K): m.map_values(f).get(a) = m.get(a).map(f(a)) {
         FinMap::get_of(_, a).trans(List::lookup_map(m.entries, f, a))
@@ -88,7 +100,9 @@ namespace FinMap<K: Compare, V> {
     // The map with `f(k)` at every key `k` in `s`.
     fn tabulate(s: FinSet<K>, f: K → V) → FinMap<K, V> { of(s.elems.map(λ k => (k, f(k)))) }
 
-    theorem get_tabulate(s: FinSet<K>, f: K → V, a: K): tabulate(s, f).get(a) = (if a ∈ s { Some(f(a)) } else { None }) {
+    theorem get_tabulate(s: FinSet<K>, f: K → V, a: K):
+        tabulate(s, f).get(a) = (if a ∈ s { Some(f(a)) } else { None })
+    {
         rw(get_of(s.elems.map(λ k => (k, f(k))), a));
         List::lookup_tabulate(s.elems, f, a)
     }
@@ -102,7 +116,9 @@ namespace FinMap<K: Compare, V> {
         ext(λ a => by ground(get_insert(m.insert(k, v), k, w, a), get_insert(m, k, v, a), get_insert(m, k, w, a)))
     }
 
-    theorem insert_comm(m: FinMap<K, V>, { j, k: K }, h: ¬(j = k), v, w: V): m.insert(j, v).insert(k, w) = m.insert(k, w).insert(j, v) {
+    theorem insert_comm(m: FinMap<K, V>, { j, k: K }, h: ¬(j = k), v, w: V):
+        m.insert(j, v).insert(k, w) = m.insert(k, w).insert(j, v)
+    {
         ext(λ a => {
             rw(get_insert(m.insert(j, v), k, w, a), get_insert(m, j, v, a), get_insert(m.insert(k, w), j, v, a), get_insert(m, k, w, a));
             by ground(K.eq_bit(a, j), K.eq_bit(a, k), h)
@@ -121,7 +137,11 @@ namespace FinMap<K: Compare, V> {
         ext(λ a => by ground(get_merge(m.insert(k, v), n, a), get_insert(m, k, v, a), get_insert(m.merge(n), k, v, a), get_merge(m, n, a)))
     }
 
-    theorem merge_insert({ m: FinMap<K, V> }, n: FinMap<K, V>, { k: K }, new: m.get(k) = None, v: V): m.merge(n.insert(k, v)) = m.merge(n).insert(k, v) {
+    theorem merge_insert(
+        { m: FinMap<K, V> }, n: FinMap<K, V>, { k: K },
+        new: m.get(k) = None,
+        v: V,
+    ): m.merge(n.insert(k, v)) = m.merge(n).insert(k, v) {
         ext(λ a => by ground(get_merge(m, n.insert(k, v), a), get_insert(n, k, v, a), get_insert(m.merge(n), k, v, a), get_merge(m, n, a), K.eq_bit(a, k), new))
     }
 }

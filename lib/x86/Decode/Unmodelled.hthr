@@ -16,10 +16,14 @@ import x86::Std::Nat;
 import x86::Syntax::Operand;
 
 namespace Unmodelled {
-    fn xeonPhiFeatures → List<Feature> { [Feature::avx512pf, Feature::avx512er, Feature::avx512x4vnniw, Feature::avx512x4fmaps] }
+    fn xeonPhiFeatures → List<Feature> {
+        [Feature::avx512pf, Feature::avx512er, Feature::avx512x4vnniw, Feature::avx512x4fmaps]
+    }
 
     // Retired extensions.
-    fn retiredFeatures → List<Feature> { [Feature::xop, Feature::lwp, Feature::fma4, Feature::tbm, Feature::amd3dNow] ++ xeonPhiFeatures }
+    fn retiredFeatures → List<Feature> {
+        [Feature::xop, Feature::lwp, Feature::fma4, Feature::tbm, Feature::amd3dNow] ++ xeonPhiFeatures
+    }
 }
 
 namespace Head {
@@ -29,7 +33,7 @@ namespace Head {
         match h.encoding {
             legacy => [0x8F, 0x0F0E, 0x0F0F].contains(h.opcodeKey()),
             vex => beq(h.map, 3),
-            evex => beq(h.map, 2) && Unmodelled::xeonPhiFeatures.any(c.has())
+            evex => beq(h.map, 2) && Unmodelled::xeonPhiFeatures.any(c.has()),
         }
     }
 
@@ -38,7 +42,9 @@ namespace Head {
 
     // Whether the processor may give this opcode a meaning that the model omits. Those without
     // CLFLUSHOPT may ignore prefixes that later select other forms of `0F AE`.
-    fn mayBeOmitted(h: Head, c: CpuModel) → Bool { c.hasLaterAvx10() || (Unmodelled::retiredFeatures.any(c.has()) && h.amongOmitted(c)) || (c.hidesFma4() && bne(h.encoding, Encoding::evex) && h.amongFma4()) || ((! c.has(Feature::clflushopt)) && beq(h.opcodeKey(), 0x0FAE)) }
+    fn mayBeOmitted(h: Head, c: CpuModel) → Bool {
+        c.hasLaterAvx10() || (Unmodelled::retiredFeatures.any(c.has()) && h.amongOmitted(c)) || (c.hidesFma4() && bne(h.encoding, Encoding::evex) && h.amongFma4()) || ((! c.has(Feature::clflushopt)) && beq(h.opcodeKey(), 0x0FAE))
+    }
 }
 
 namespace Unmodelled {
@@ -49,7 +55,7 @@ namespace Unmodelled {
             mayReject(d, rest) => Parser::mayReject(d, unlessOmitted(omits, rest)),
             reserved(d, rest) => Parser::reserved(d, unlessOmitted(omits, rest)),
             next(k) => Parser::next(λ b => unlessOmitted(omits, k(b))),
-            _ => p
+            _ => p,
         }
     }
 }

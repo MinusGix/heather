@@ -36,9 +36,17 @@ fn Errors::digits_in_bytes(self: &mut InBytes<Errors>, n: u64) → Result<Unit, 
 
 fn Errors::told_in_bytes(self: &mut InBytes<Errors>, why: Error) → Result<Unit, Error> { write_error(&mut self, why) }
 
-theorem Errors::digits_in_bytes_is(out: InBytes<Errors>, n: u64): write_number(out, n) = Errors::digits_in_bytes(out, n) { Refl() }
+theorem Errors::digits_in_bytes_is(out: InBytes<Errors>, n: u64):
+    write_number(out, n) = Errors::digits_in_bytes(out, n)
+{
+    Refl()
+}
 
-theorem Errors::told_in_bytes_is(out: InBytes<Errors>, why: Error): write_error(out, why) = Errors::told_in_bytes(out, why) { Refl() }
+theorem Errors::told_in_bytes_is(out: InBytes<Errors>, why: Error):
+    write_error(out, why) = Errors::told_in_bytes(out, why)
+{
+    Refl()
+}
 
 fn Errors::digits_in_bytes::native → Native(Errors::digits_in_bytes) { by read }
 

@@ -13,7 +13,12 @@ theorem Undirected::turn<V: Compare>({ g: Graph<V> }, h: Undirected(g), a, b: V)
     back
 }
 
-theorem Undirected::back<V: Compare>({ g: Graph<V> }, h: Undirected(g), { a, b: V }, way: Reaches(g, a, b)): Reaches(g, b, a) {
+theorem Undirected::back<V: Compare>(
+    { g: Graph<V> },
+    h: Undirected(g),
+    { a, b: V },
+    way: Reaches(g, a, b),
+): Reaches(g, b, a) {
     have back: Reaches(g.reverse(), b, a) := Reaches::reverse(way);
     rw(h) in back;
     back

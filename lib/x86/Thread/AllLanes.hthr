@@ -29,42 +29,57 @@ namespace Lanes {
 
     theorem empty_below(i: ℕ, h: i < 0): Empty { by omega }
 
-    theorem none_there({ C: Sort }, i, w: ℕ, h: Lt(i, w * 0)): C { false_elim(empty_below(i, eq_subst_r(λ(t: ℕ) => Lt(i, t), nothing(w), h))) }
+    theorem none_there({ C: Sort }, i, w: ℕ, h: Lt(i, w * 0)): C {
+        false_elim(empty_below(i, eq_subst_r(λ(t: ℕ) => Lt(i, t), nothing(w), h)))
+    }
 
     // The first `s` lanes of `y` are those of `x`.
     fn Begun({ n: ℕ }, w, s: ℕ, x, y: Bits(n)) → Sort { (i: ℕ) → Lt(i, w * s) → Lt(i, n) → y.bit(i) = x.bit(i) }
 
-    theorem next_lane(w, s, i, j: ℕ, e: w * s + j = i, h: Lt(i, w * Succ(s))): Lt(j, w) { apart(w * s, j, i, w, e, eq_subst_r(λ(t: ℕ) => Lt(i, t), mul_succ(w, s).trans(add_comm(w, w * s)), h)) }
+    theorem next_lane(w, s, i, j: ℕ, e: w * s + j = i, h: Lt(i, w * Succ(s))): Lt(j, w) {
+        apart(w * s, j, i, w, e, eq_subst_r(λ(t: ℕ) => Lt(i, t), mul_succ(w, s).trans(add_comm(w, w * s)), h))
+    }
 
-    theorem begun_next({ n: ℕ }, w, s: ℕ, x, y: Bits(n), h: Begun(w, s, x, y)): Begun(w, Succ(s), x, y.splice(w * s, x.lane(w, s))) {
+    theorem begun_next(
+        { n: ℕ }, w, s: ℕ, x, y: Bits(n),
+        h: Begun(w, s, x, y),
+    ): Begun(w, Succ(s), x, y.splice(w * s, x.lane(w, s))) {
         λ i below in' => match lt_or_ge(i, w * s) {
             Inl(before) => Bits::splice_below(y, w * s, x.lane(w, s), i, before, in').trans(h(i, before, in')),
             Inr(past) => {
                 let j := i - (w * s);
                 have e: w * s + j = i := split_at(w * s, i, past);
                 have small: Lt(j, w) := next_lane(w, s, i, j, e, below);
-                have there: y.splice(w * s, x.lane(w, s)).bit(w * s + j) = x.bit(w * s + j) := Bits::splice_in(y, w * s, x.lane(w, s), j, small, eq_subst_r(λ(t: ℕ) => Lt(t, n), e, in')).trans(Bits::slice_bit(x, w * s, w, j, small));
+                have there: y.splice(w * s, x.lane(w, s)).bit(w * s + j) = x.bit(w * s + j) :=
+                    Bits::splice_in(y, w * s, x.lane(w, s), j, small, eq_subst_r(λ(t: ℕ) => Lt(t, n), e, in')).trans(Bits::slice_bit(x, w * s, w, j, small));
                 eq_subst_r(λ(t: ℕ) => y.splice(w * s, x.lane(w, s)).bit(t) = x.bit(t), e, there)
-            }
+            },
         }
     }
 
-    theorem begun_all({ n: ℕ }, w, k, s: ℕ, x, y: Bits(n), h: Begun(w, s, x, y)): Begun(w, s + k, x, setLanes(y, List::map(λ i => (i, x.lane(w, i)), List::range'(s, k)))) {
+    theorem begun_all({ n: ℕ }, w, k, s: ℕ, x, y: Bits(n), h: Begun(w, s, x, y)):
+        Begun(w, s + k, x, setLanes(y, List::map(λ i => (i, x.lane(w, i)), List::range'(s, k))))
+    {
         match k {
             0 => eq_subst_r(λ(t: ℕ) => Begun(w, t, x, y), index_here(s), h),
-            k' + 1 => eq_subst_r(λ(t: ℕ) => Begun(w, t, x, setLanes(y.splice(w * s, x.lane(w, s)), List::map(λ i => (i, x.lane(w, i)), List::range'(Succ(s), k')))), succ_moves(s, k'), begun_all(w, k', Succ(s), x, y.splice(w * s, x.lane(w, s)), begun_next(w, s, x, y, h)))
+            k' + 1 =>
+                eq_subst_r(λ(t: ℕ) => Begun(w, t, x, setLanes(y.splice(w * s, x.lane(w, s)), List::map(λ i => (i, x.lane(w, i)), List::range'(Succ(s), k')))), succ_moves(s, k'), begun_all(w, k', Succ(s), x, y.splice(w * s, x.lane(w, s)), begun_next(w, s, x, y, h))),
         }
     }
 
     // Whatever the register held before.
-    theorem all({ n: ℕ }, w, k: ℕ, whole: w * k = n, old, x: Bits(n)): setLanes(old, List::map(λ i => (i, x.lane(w, i)), List::range(k))) = x { BitVec::ext_bit_at(n, _, x, λ i h => begun_all(w, k, 0, x, old, λ i none _ => none_there(i, w, none), i, eq_subst_r(λ(t: ℕ) => Lt(i, w * t), from_zero(k), eq_subst_r(λ(t: ℕ) => Lt(i, t), whole, h)), h)) }
+    theorem all({ n: ℕ }, w, k: ℕ, whole: w * k = n, old, x: Bits(n)):
+        setLanes(old, List::map(λ i => (i, x.lane(w, i)), List::range(k))) = x
+    {
+        BitVec::ext_bit_at(n, _, x, λ i h => begun_all(w, k, 0, x, old, λ i none _ => none_there(i, w, none), i, eq_subst_r(λ(t: ℕ) => Lt(i, w * t), from_zero(k), eq_subst_r(λ(t: ℕ) => Lt(i, t), whole, h)), h))
+    }
 
     // The lanes of a vector register make up the register.
     theorem count(l: Length, w: Size): w.bits() * (l.bits() / w.bits()) = l.bits() {
         match l {
             _ => match w {
-                _ => Refl()
-            }
+                _ => Refl(),
+            },
         }
     }
 }

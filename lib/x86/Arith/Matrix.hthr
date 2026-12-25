@@ -29,20 +29,25 @@ namespace ExactResult {
             ratio(s, a, b) => FloatValue::finite(s, a / b),
             infinite(s) => FloatValue::infinity(s),
             dividedByZero(s) => FloatValue::infinity(s),
-            invalid => FloatValue::nan(false)
+            invalid => FloatValue::nan(false),
         }
     }
 }
 
 namespace Matrix {
-    fn tileAdd(x, y: Bits(32)) → Bits(32) { Ieee::binary(Ieee::single, Mxcsr::flushing, Ieee::add(RoundMode::nearest), x, y).value }
+    fn tileAdd(x, y: Bits(32)) → Bits(32) {
+        Ieee::binary(Ieee::single, Mxcsr::flushing, Ieee::add(RoundMode::nearest), x, y).value
+    }
 
     // The sum of the products, rounded after each one.
-    fn sumProducts(terms: List<Bits(32) × Bits(32)>) → Bits(32) { List::foldl(λ sum p => Ieee::flushedMulAdd(p.fst, p.snd, sum), bv(0, 32), terms) }
+    fn sumProducts(terms: List<Bits(32) × Bits(32)>) → Bits(32) {
+        List::foldl(λ sum p => Ieee::flushedMulAdd(p.fst, p.snd, sum), bv(0, 32), terms)
+    }
 
     // The even and the odd halves of the elements are summed separately.
     fn pairProducts(format: Format16, old: Bits(32), terms: List<Bits(32) × Bits(32)>) → Bits(32) {
-        let sum: ℕ → Bits(32) := λ i => sumProducts(List::map(λ p => (Format16::toSingle(p.fst.lane(16, i), format), Format16::toSingle(p.snd.lane(16, i), format)), terms));
+        let sum: ℕ → Bits(32) :=
+            λ i => sumProducts(List::map(λ p => (Format16::toSingle(p.fst.lane(16, i), format), Format16::toSingle(p.snd.lane(16, i), format)), terms));
         tileAdd(old, tileAdd(sum(0), sum(1)))
     }
 
@@ -56,15 +61,19 @@ namespace Matrix {
 }
 
 namespace Format8 {
-    fn value(format: Format8, x: Bits(8)) → FloatValue { Matrix::unpackSingle(Format16::toSingle(Format8::toHalf(x, format), Format16::half)) }
+    fn value(format: Format8, x: Bits(8)) → FloatValue {
+        Matrix::unpackSingle(Format16::toSingle(Format8::toHalf(x, format), Format16::half))
+    }
 }
 
 namespace Matrix {
     // The exact sum of the products is rounded and then added. Any NaN gives the default NaN.
     fn float8Products(left, right: Format8, old: FloatValue, terms: List<Bits(32) × Bits(32)>) → Bits(32) {
-        let products := List::flatMap(λ p => List::map(λ i => Ieee::mul(Ieee::single, left.value(p.fst.lane(8, i)), right.value(p.snd.lane(8, i))), List::range(4)), terms);
+        let products :=
+            List::flatMap(λ p => List::map(λ i => Ieee::mul(Ieee::single, left.value(p.fst.lane(8, i)), right.value(p.snd.lane(8, i))), List::range(4)), terms);
         {
-            let sum := List::foldl(λ sum x => Ieee::add(RoundMode::nearest, sum.whole(), x.whole()), ExactResult::ratio(false, 0, 1), products);
+            let sum :=
+                List::foldl(λ sum x => Ieee::add(RoundMode::nearest, sum.whole(), x.whole()), ExactResult::ratio(false, 0, 1), products);
             roundSingle(Ieee::add(RoundMode::nearest, old, unpackSingle(roundSingle(sum))))
         }
     }
@@ -73,20 +82,27 @@ namespace Matrix {
 namespace TileProduct {
     fn accumulate(c: Mxcsr, old: Bits(32), terms: List<Bits(32) × Bits(32)>, x: TileProduct) → Bits(32) {
         match x {
-            int8(left, right) => List::foldl(λ sum p => sum + Bits::ofInt(32, Packed::dotProduct(8, left, right, p.fst, p.snd)), old, terms),
+            int8(left, right) =>
+                List::foldl(λ sum p => sum + Bits::ofInt(32, Packed::dotProduct(8, left, right, p.fst, p.snd)), old, terms),
             tdpbf16ps => Matrix::pairProducts(Format16::bfloat16, old, terms),
             tdpfp16ps => Matrix::pairProducts(Format16::half, old, terms),
-            tcmmrlfp16ps => Matrix::pairProducts(Format16::half, old, List::map(λ p => (Matrix::conjugate(p.fst), p.snd), terms)),
-            tcmmimfp16ps => Matrix::pairProducts(Format16::half, old, List::map(λ p => (Matrix::swapParts(p.fst), p.snd), terms)),
-            fp8(left, right) => Matrix::float8Products(left, right, Ieee::unpack(Ieee::single, c, old), terms)
+            tcmmrlfp16ps =>
+                Matrix::pairProducts(Format16::half, old, List::map(λ p => (Matrix::conjugate(p.fst), p.snd), terms)),
+            tcmmimfp16ps =>
+                Matrix::pairProducts(Format16::half, old, List::map(λ p => (Matrix::swapParts(p.fst), p.snd), terms)),
+            fp8(left, right) => Matrix::float8Products(left, right, Ieee::unpack(Ieee::single, c, old), terms),
         }
     }
 
-    fn row(product: TileProduct, c: Mxcsr, old, left, right: Tile, i: ℕ) → Bits(512) { Bits::ofList(512, List::map(λ j => accumulate(c, old.element(i, j), List::map(λ k => (left.element(i, k), right.element(k, j)), List::range(left.columns())), product), List::range(old.columns()))) }
+    fn row(product: TileProduct, c: Mxcsr, old, left, right: Tile, i: ℕ) → Bits(512) {
+        Bits::ofList(512, List::map(λ j => accumulate(c, old.element(i, j), List::map(λ k => (left.element(i, k), right.element(k, j)), List::range(left.columns())), product), List::range(old.columns())))
+    }
 }
 
 namespace Matrix {
-    fn multipliable(old, left, right: Tile) → Bool { old.usable() && left.usable() && right.usable() && beq(old.rowBytes, right.rowBytes) && beq(old.rowCount, left.rowCount) && beq(left.columns(), right.rowCount.toNat()) }
+    fn multipliable(old, left, right: Tile) → Bool {
+        old.usable() && left.usable() && right.usable() && beq(old.rowBytes, right.rowBytes) && beq(old.rowCount, left.rowCount) && beq(left.columns(), right.rowCount.toNat())
+    }
 }
 
 namespace RowConversion {
@@ -94,7 +110,7 @@ namespace RowConversion {
         match y {
             tilemovrow => x,
             tcvtrowd2ps => Ieee::ofInt(Ieee::single, Mxcsr::initial, x.toInt()).value,
-            tcvtrowps2(format, half) => Lanes::setLanes(bv(0, 32), [(half.index(), Format16::ofSingle(x, format))])
+            tcvtrowps2(format, half) => Lanes::setLanes(bv(0, 32), [(half.index(), Format16::ofSingle(x, format))]),
         }
     }
 

@@ -19,7 +19,7 @@ import x86::Thread::Flags;
 import x86::Thread::View;
 
 namespace Native {
-    fn Keeps_up(g: Flags → Flags) → Sort { (f: Flags) → (g(f)).df = f.df }
+    fn Keeps_up(g: Flags → Flags) → Sort { (f: Flags) → g(f).df = f.df }
 
     // `cld`.
     fn clear_up → Instr { Instr::flag(FlagInstr::cld) }
@@ -30,36 +30,42 @@ namespace Native {
     fn sets(c: FlagChange) → Flags → Flags {
         match c {
             exact(set) => set,
-            leaving(set, _, _, _, _) => set
+            leaving(set, _, _, _, _) => set,
         }
     }
 
     // DF is never one of the undefined flags.
-    theorem changed_up(given: Flags, c: FlagChange, h: Keeps_up(sets(c))): Keeps_up(Act::effected(given, c, FlagEffect::set)) {
+    theorem changed_up(given: Flags, c: FlagChange, h: Keeps_up(sets(c))):
+        Keeps_up(Act::effected(given, c, FlagEffect::set))
+    {
         match c {
             exact(_) => h,
-            leaving(set, xs, _, _, _) => λ f => Flags::undefined_df(given, xs, set(f)).trans(h(f))
+            leaving(set, xs, _, _, _) => λ f => Flags::undefined_df(given, xs, set(f)).trans(h(f)),
         }
     }
 
     theorem alu_up({ n: ℕ }, a, b, x: Bits(n), o: AluOp): Keeps_up(sets(AluOp::flags(a, b, x, o))) {
         λ f => match o {
-            _ => Refl()
+            _ => Refl(),
         }
     }
 
-    theorem rotate_up({ n: ℕ }, chip: ChipResult, a, x: Bits(n), k: ℕ, carry: Bool): Keeps_up(sets(Shift::rotateFlags(chip, a, x, k, carry))) {
+    theorem rotate_up(
+        { n: ℕ }, chip: ChipResult, a, x: Bits(n), k: ℕ, carry: Bool,
+    ): Keeps_up(sets(Shift::rotateFlags(chip, a, x, k, carry))) {
         match beq(k, 1) {
             true => λ f => Refl(),
-            false => λ f => Refl()
+            false => λ f => Refl(),
         }
     }
 
-    theorem shift_up({ n: ℕ }, a, x: Bits(n), k: ℕ, carry, direct, loose: Bool, o: ShiftOp): Keeps_up(sets(ShiftOp::flags(a, x, k, carry, direct, loose, o))) {
+    theorem shift_up(
+        { n: ℕ }, a, x: Bits(n), k: ℕ, carry, direct, loose: Bool, o: ShiftOp,
+    ): Keeps_up(sets(ShiftOp::flags(a, x, k, carry, direct, loose, o))) {
         λ f => match o {
             rol => rotate_up(_, a, x, k, carry, f),
             ror => rotate_up(_, a, x, k, carry, f),
-            _ => Refl()
+            _ => Refl(),
         }
     }
 }

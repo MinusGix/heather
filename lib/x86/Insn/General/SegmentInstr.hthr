@@ -36,7 +36,8 @@ import x86::Syntax::Operand;
 
 namespace LoadableSeg {
     fn load(dst: LoadableSeg, s: Selector) → Sem(Unit) {
-        let protectedLoad := if beq(dst.seg(), Seg::ss) { SegmentLoad::loadStack(s) } else { SegmentLoad::loadData(dst.seg(), s) };
+        let protectedLoad :=
+            if beq(dst.seg(), Seg::ss) { SegmentLoad::loadStack(s) } else { SegmentLoad::loadData(dst.seg(), s) };
         <- SegmentLoad::setSegment(dst.seg(), (<- if Regs::in8086Mode((<- Sem::regs)) { SegmentLoad::realSegment(dst.seg(), s) } else { protectedLoad }));
         let r <- Sem::regs;
         Sem::when(beq(dst.seg(), Seg::ss) && beq(r.cs.codeSize(), CodeSize::code32), Stack::setStack(r.gpr.get(Gpr::rsp)))
@@ -50,7 +51,7 @@ namespace SegmentInstr {
         match (<- Sem::startRegs).interruptShadow {
             none => delay,
             sti => Sem::whenShown(Choice::movSsShadowAfterSti, delay),
-            movSs => Sem::whenShown(Choice::movSsShadowAfterMovSs, delay)
+            movSs => Sem::whenShown(Choice::movSsShadowAfterMovSs, delay),
         }
     }
 }
@@ -76,7 +77,9 @@ namespace LoadableSeg {
         let delayed := beq(dst.seg(), Seg::ss) && bne((<- Sem::startRegs).interruptShadow, InterruptShadow::none);
         let doubtful := delayed && (<- Sem::quirk(Quirk::stackLoadEndsDelay));
         let ends <- Sem::anyBoolIf(doubtful);
-        if ends { SegmentInstr::endDelay } else {
+        if ends {
+            SegmentInstr::endDelay
+        } else {
             let r <- Sem::regs;
             <- Sem::when(doubtful && r.systemFlags.tf && Regs::trapDue(r) && (! Regs::in8086Mode(r)), Sem::unlessShown(Choice::heldTrapFree, Sem::modifyRegs(λ s => s with { breakpointDue = PendingBreakpoint::no })));
             dst.loadAlone((<- src))
@@ -88,7 +91,7 @@ namespace RegMem16 {
     fn write(v: Bits(64), y: RegMem16) → Sem(Unit) {
         match y {
             reg(size, r) => ReadWrite::writeGpr(size.size(), r, Bits::zext(size.bits(), v)),
-            mem(a) => ReadWrite::writeMem(Size::b16, a, Bits::zext(16, v))
+            mem(a) => ReadWrite::writeMem(Size::b16, a, Bits::zext(16, v)),
         }
     }
 
@@ -99,7 +102,7 @@ namespace BaseSeg {
     fn seg(x: BaseSeg) → Seg {
         match x {
             fs => Seg::fs,
-            gs => Seg::gs
+            gs => Seg::gs,
         }
     }
 
@@ -112,7 +115,7 @@ namespace BaseSeg {
 
 record FarAddress {
     selector: Selector,
-    offset: Bits(64)
+    offset: Bits(64),
 }
 
 namespace SegmentInstr {
@@ -135,7 +138,7 @@ namespace FarPointer {
                 <- transfer(Selector::ofBits(selector), Sem::pure(Bits::zext(64, offset)));
                 let r <- Sem::regs;
                 Sem::whenShownIf(Choice::directFarUntracked, Regs::tracking(r), ControlFlow::setTracker(Regs::cetControl(r with { cet = before }).tracker))
-            }
+            },
         }
     }
 }
@@ -147,10 +150,14 @@ namespace SegmentInstr {
             let user := Regs::inUserMode((<- Sem::regs)) && (! Regs::inV86Mode((<- Sem::regs)));
             let whole <- Sem::shows(if user { Choice::selectorFillsSlot } else { Choice::kernelSelectorFillsSlot });
             Sem::pure(if whole { slot } else { Size::b16 })
-        } else { Sem::pure(slot) }
+        } else {
+            Sem::pure(slot)
+        }
     }
 
-    fn stackSelector(size: Size, offset: ℕ) → Sem(Selector) { Sem::pure(Selector::ofBits(Bits::zext(16, (<- Stack::stackWord((<- selectorWidth(size)), offset))))) }
+    fn stackSelector(size: Size, offset: ℕ) → Sem(Selector) {
+        Sem::pure(Selector::ofBits(Bits::zext(16, (<- Stack::stackWord((<- selectorWidth(size)), offset)))))
+    }
 
     fn popSelector(size: Size) → Sem(Selector) {
         let s <- stackSelector(size, 0);
@@ -165,7 +172,9 @@ namespace SegmentInstr {
     }
 
     // Tables and gates take two entries, and the second must have type zero.
-    fn wellFormedPair(s: Selector) → Sem(Bool) { Sem::pure(Option::any(λ upper => beq(upper.type(), bv(0, 5)), (<- SegmentLoad::findDescriptor(s, 1)))) }
+    fn wellFormedPair(s: Selector) → Sem(Bool) {
+        Sem::pure(Option::any(λ upper => beq(upper.type(), bv(0, 5)), (<- SegmentLoad::findDescriptor(s, 1))))
+    }
 
     // The descriptor, if this privilege level may see it.
     fn visibleDescriptor(s: Selector) → Sem(Option<Descriptor>) {
@@ -175,7 +184,12 @@ namespace SegmentInstr {
 
     // Set ZF to whether the descriptor is visible and `accepted`; if so, `report` on it. If
     // `paired`, it may have a second entry.
-    fn queryDescriptor(src: RegMem(Size::b16), paired: Bool, accepted: Selector → Descriptor → Sem(Bool), report: Descriptor → Sem(Unit)) → Sem(Unit) {
+    fn queryDescriptor(
+        src: RegMem(Size::b16),
+        paired: Bool,
+        accepted: Selector → Descriptor → Sem(Bool),
+        report: Descriptor → Sem(Unit),
+    ) → Sem(Unit) {
         <- Fault::udIn8086Mode;
         let s := Selector::ofBits((<- src.read()));
         Order::readingAhead(if paired && (<- Sem::regs).efer.lma { [SegmentLoad::findDescriptor(s, 1).void()] } else { [] }, {
@@ -185,12 +199,14 @@ namespace SegmentInstr {
                     let ok <- accepted(s, d);
                     <- Registers::setFlag(Flag::zf, ok);
                     Sem::when(ok, report(d))
-                }
+                },
             }
         })
     }
 
-    fn verifySegment(src: RegMem(Size::b16), allows: Segment → Bool) → Sem(Unit) { queryDescriptor(src, false, λ s d => Sem::pure((! d.isSystem()) && allows(d.segment(s))), λ _ => Sem::pure(())) }
+    fn verifySegment(src: RegMem(Size::b16), allows: Segment → Bool) → Sem(Unit) {
+        queryDescriptor(src, false, λ s d => Sem::pure((! d.isSystem()) && allows(d.segment(s))), λ _ => Sem::pure(()))
+    }
 
     // On AMD the memory form may run in an 8086 mode, against APM 3 VERW.
     fn execVerw(x: RegMem(Size::b16)) → Sem(Unit) {
@@ -204,9 +220,13 @@ namespace SegmentInstr {
                     if free {
                         <- SegmentLoad::findDescriptor(s, 0).void().maybe();
                         Registers::setFlag(Flag::zf, (<- Sem::anyBool))
-                    } else { Registers::setFlag(Flag::zf, Option::any(λ d => (! d.isSystem()) && d.segment(s).writable(), (<- visibleDescriptor(s)))) }
-                } else { verifySegment(RegMem::mem(a), Segment::writable) }
-            }
+                    } else {
+                        Registers::setFlag(Flag::zf, Option::any(λ d => (! d.isSystem()) && d.segment(s).writable(), (<- visibleDescriptor(s))))
+                    }
+                } else {
+                    verifySegment(RegMem::mem(a), Segment::writable)
+                }
+            },
         }
     }
 
@@ -230,7 +250,8 @@ namespace SegmentInstr {
     fn mayRefuseSegment(x: RegMem(Size::b16)) → Sem(Unit) {
         match x {
             reg(_) => Sem::pure(()),
-            mem(a) => { Sem::whenShownIf(Choice::arplNeedsWritable, ! Regs::segment((<- Sem::regs), a.seg).writable(), ReadWrite::linearPart(a, 0, 2, AccessKind::write).void()) }
+            mem(a) =>
+                { Sem::whenShownIf(Choice::arplNeedsWritable, ! Regs::segment((<- Sem::regs), a.seg).writable(), ReadWrite::linearPart(a, 0, 2, AccessKind::write).void()) },
         }
     }
 
@@ -255,8 +276,10 @@ namespace SegmentInstr {
                 <- Fault::gpIf(! Segmentation::canonical((<- Sem::regs), base));
                 SegmentLoad::setSegment(dst.seg(), old with { base = base })
             },
-            lar(size, dst, selector) => queryDescriptor(selector, true, hasRights, λ d => { ReadWrite::writeGpr(size.size(), dst, Bits::zext(size.bits(), (<- accessRights(d)))) }),
-            lsl(size, dst, selector) => queryDescriptor(selector, true, hasLimit, λ d => ReadWrite::writeGpr(size.size(), dst, Bits::zext(size.bits(), d.limit()))),
+            lar(size, dst, selector) =>
+                queryDescriptor(selector, true, hasRights, λ d => { ReadWrite::writeGpr(size.size(), dst, Bits::zext(size.bits(), (<- accessRights(d)))) }),
+            lsl(size, dst, selector) =>
+                queryDescriptor(selector, true, hasLimit, λ d => ReadWrite::writeGpr(size.size(), dst, Bits::zext(size.bits(), d.limit()))),
             verr(selector) => verifySegment(selector, Segment::readable),
             verw(selector) => execVerw(selector),
             arpl(dst, src) => {
@@ -267,7 +290,7 @@ namespace SegmentInstr {
                 let raised := s.rpl.ult(level);
                 <- Sem::when(raised, dst.write((s with { rpl = level }).toBits()));
                 Registers::setFlag(Flag::zf, raised)
-            }
+            },
         }
     }
 }

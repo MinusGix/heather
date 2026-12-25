@@ -15,9 +15,15 @@
 //!
 //! The letters `P`, `Q` and `R` stand for any propositions whatsoever.
 
-record Both<P, Q> { left: P, right: Q }
+record Both<P, Q> {
+    left: P,
+    right: Q,
+}
 
-inductive Either<P, Q> { This(P), That(Q) }
+inductive Either<P, Q> {
+    This(P),
+    That(Q),
+}
 
 inductive False {}
 

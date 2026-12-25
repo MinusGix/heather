@@ -24,14 +24,14 @@ inductive RegField {
     noRex(n: ℕ),
     vec(n: ℕ),
     // A number written as is, with no further rule.
-    plain(n: ℕ)
+    plain(n: ℕ),
 }
 
 inductive RmField {
     inOpcode(r: RegField),
     reg(r: RegField),
     mem(origin: AddrOrigin, disp: Bits(64), sib: Bool),
-    vsib(base: Option<Gpr>, index: ℕ, scale: Scale, disp: Bits(64))
+    vsib(base: Option<Gpr>, index: ℕ, scale: Scale, disp: Bits(64)),
 }
 
 // What an operand asks of the rest of the instruction.
@@ -47,7 +47,7 @@ inductive Need {
     noRounding,
     tracked,
     // The operand cannot be written.
-    impossible
+    impossible,
 }
 
 record Operands {
@@ -73,14 +73,18 @@ record Operands {
     // The bits of opcode and ModRM that an x87 instruction records.
     recorded: Option<Bits(11)>,
     imm: List<Byte>,
-    needs: List<Need>
+    needs: List<Need>,
 }
 
 namespace Operands {
-    fn blank → Operands { Operands(size = None, addressSize = None, seg = None, rep = None, low = 0, reg = None, vvvv = None, rm = None, length = None, rounding = None, mask = None, w = false, lock = false, noTrack = false, zeroing = false, broadcast = false, nd = false, recorded = None, imm = [], needs = []) }
+    fn blank → Operands {
+        Operands(size = None, addressSize = None, seg = None, rep = None, low = 0, reg = None, vvvv = None, rm = None, length = None, rounding = None, mask = None, w = false, lock = false, noTrack = false, zeroing = false, broadcast = false, nd = false, recorded = None, imm = [], needs = [])
+    }
 
     // If both set an optional field, the first wins.
-    fn merge(a, b: Operands) → Operands { Operands(size = a.size.or(b.size), addressSize = a.addressSize.or(b.addressSize), seg = a.seg.or(b.seg), rep = a.rep.or(b.rep), low = a.low + b.low, reg = a.reg.or(b.reg), vvvv = a.vvvv.or(b.vvvv), rm = a.rm.or(b.rm), length = a.length.or(b.length), rounding = a.rounding.or(b.rounding), mask = a.mask.or(b.mask), w = a.w || b.w, lock = a.lock || b.lock, noTrack = a.noTrack || b.noTrack, zeroing = a.zeroing || b.zeroing, broadcast = a.broadcast || b.broadcast, nd = a.nd || b.nd, recorded = a.recorded.or(b.recorded), imm = a.imm ++ b.imm, needs = a.needs ++ b.needs) }
+    fn merge(a, b: Operands) → Operands {
+        Operands(size = a.size.or(b.size), addressSize = a.addressSize.or(b.addressSize), seg = a.seg.or(b.seg), rep = a.rep.or(b.rep), low = a.low + b.low, reg = a.reg.or(b.reg), vvvv = a.vvvv.or(b.vvvv), rm = a.rm.or(b.rm), length = a.length.or(b.length), rounding = a.rounding.or(b.rounding), mask = a.mask.or(b.mask), w = a.w || b.w, lock = a.lock || b.lock, noTrack = a.noTrack || b.noTrack, zeroing = a.zeroing || b.zeroing, broadcast = a.broadcast || b.broadcast, nd = a.nd || b.nd, recorded = a.recorded.or(b.recorded), imm = a.imm ++ b.imm, needs = a.needs ++ b.needs)
+    }
 
     fn join(parts: List<Operands>) → Operands { List::foldr(merge, blank, parts) }
 }
@@ -92,14 +96,14 @@ namespace RegField {
             withRex(n) => n,
             noRex(n) => n,
             vec(n) => n,
-            plain(n) => n
+            plain(n) => n,
         }
     }
 
     fn needsRex(x: RegField) → Bool {
         match x {
             withRex(_) => true,
-            _ => false
+            _ => false,
         }
     }
 
@@ -109,7 +113,7 @@ namespace RegField {
             withRex(_) => h.rex,
             noRex(_) => ! h.rex,
             vec(n) => blt(n, 16) || beq(h.encoding, Encoding::evex),
-            plain(_) => true
+            plain(_) => true,
         }
     }
 }
@@ -119,14 +123,14 @@ namespace RmField {
         match x {
             inOpcode(r) => r,
             reg(r) => r,
-            _ => RegField::plain(0)
+            _ => RegField::plain(0),
         }
     }
 
     fn isRegister(x: RmField) → Bool {
         match x {
             reg(_) => true,
-            _ => false
+            _ => false,
         }
     }
 
@@ -134,7 +138,7 @@ namespace RmField {
         match x {
             mem(_, _, _) => true,
             vsib(_, _, _, _) => true,
-            _ => false
+            _ => false,
         }
     }
 
@@ -142,7 +146,7 @@ namespace RmField {
         match x {
             mem(origin, _, _) => Address::baseOf(origin),
             vsib(base, _, _, _) => base,
-            _ => None
+            _ => None,
         }
     }
 
@@ -152,7 +156,7 @@ namespace RmField {
             reg(vec(n)) => n % 16,
             inOpcode(r) => r.number(),
             reg(r) => r.number(),
-            _ => Option::map(Gpr::number, rm.base()).getD(0)
+            _ => Option::map(Gpr::number, rm.base()).getD(0),
         }
     }
 
@@ -162,7 +166,7 @@ namespace RmField {
             reg(vec(n)) => (n / 16) * 8,
             mem(origin, _, _) => Option::map(Gpr::number, Address::indexOf(origin)).getD(0),
             vsib(_, index, _, _) => index % 16,
-            _ => 0
+            _ => 0,
         }
     }
 
@@ -170,7 +174,7 @@ namespace RmField {
     fn vectorIndex(x: RmField) → Option<RegField> {
         match x {
             vsib(_, index, _, _) => Some(RegField::vec((index / 16) * 16)),
-            _ => None
+            _ => None,
         }
     }
 }

@@ -30,7 +30,7 @@ import std::num;
 // The thread's addresses are in the lower half, below 2^47, and it can't write its own code.
 record Rights::Sound(own: Rights) {
     low: (la: Linear) → own.Owned(la) → Lt(la.toNat(), pow(2, 47)),
-    fixedCode: (la: Linear) → own.writes(la) → own.code(la) = None
+    fixedCode: (la: Linear) → own.writes(la) → own.code(la) = None,
 }
 
 namespace PageEntry {
@@ -40,7 +40,7 @@ namespace PageEntry {
 
 // The entries say the same, up to these flags.
 record PageEntry::Agree(d, e: PageEntry) {
-    flagged: d.flagged() = e.flagged()
+    flagged: d.flagged() = e.flagged(),
 }
 
 // The page tables of a thread: what the entry at each of their addresses says, up to its accessed and
@@ -56,7 +56,7 @@ inductive Leads(cpu: CpuModel, r: Paging, t: Tables): Walk → Sort {
     root: Leads(cpu, r, t, Walk::root(r)),
     next(w: Walk, table: PhysFrame, la: Linear, e, entry: PageEntry, before: Leads(cpu, r, t, w), covers: w.covers(r, la), reached: w.result = WalkResult::table(table), here: t(w.entryAddress(table, la)) = Some(entry), says: PageEntry::Agree(e, entry)): Leads(cpu, r, t, w.next(cpu, r, la, e)),
     dirtied(w: Walk, page: Page, before: Leads(cpu, r, t, w), reached: w.result = WalkResult::page(page)): Leads(cpu, r, t, w with { result = WalkResult::page(page with { dirty = true }) }),
-    noted(w: Walk, dropped: List<PagePart>, stale: Bool, failures: List<PagePart>, before: Leads(cpu, r, t, w)): Leads(cpu, r, t, w with { dropped = dropped, stale = stale, failures = failures })
+    noted(w: Walk, dropped: List<PagePart>, stale: Bool, failures: List<PagePart>, before: Leads(cpu, r, t, w)): Leads(cpu, r, t, w with { dropped = dropped, stale = stale, failures = failures }),
 }
 
 // The thread's memory is mapped. Every table is ordinary cached memory, and a lookup of one of the
@@ -65,24 +65,26 @@ inductive Leads(cpu: CpuModel, r: Paging, t: Tables): Walk → Sort {
 record Mapped(cpu: CpuModel, isRam: PAddr → Bool, own: Rights, r: Paging, f: Frames, t: Tables) {
     tables: (w: Walk, table: PhysFrame) → Leads(cpu, r, t, w) → w.result = WalkResult::table(table) → (table.writeBack && isRam(table.base)) = true,
     entries: (w: Walk, table: PhysFrame, la: Linear) → Leads(cpu, r, t, w) → w.result = WalkResult::table(table) → w.covers(r, la) → t.Holds(w.entryAddress(table, la)) × (w.level.is32() = false),
-    pages: (w: Walk, page: Page, la: Linear) → Leads(cpu, r, t, w) → w.result = WalkResult::page(page) → w.covers(r, la) → own.Owned(la) → w.address(page, isRam, la) = Translation::ok(f.place(la))
+    pages: (w: Walk, page: Page, la: Linear) → Leads(cpu, r, t, w) → w.result = WalkResult::page(page) → w.covers(r, la) → own.Owned(la) → w.address(page, isRam, la) = Translation::ok(f.place(la)),
 }
 
 // Physical addresses that hold the thread's bytes, or its page tables.
 inductive Private(own: Rights, f: Frames, t: Tables, a: PAddr) {
     byte(la: Linear, owned: own.Owned(la), here: f.place(la) = a),
-    entry(b: PAddr, holds: t.Holds(b), from: Le(b, a), below: Lt(a, b + 8))
+    entry(b: PAddr, holds: t.Holds(b), from: Le(b, a), below: Lt(a, b + 8)),
 }
 
 // No byte is at a private address.
-fn Avoids(own: Rights, f: Frames, t: Tables, bytes: Bytes) → Sort { (a: PAddr, b: Byte) → Member<_>((a, b), bytes) → Private(own, f, t, a) → Empty }
+fn Avoids(own: Rights, f: Frames, t: Tables, bytes: Bytes) → Sort {
+    (a: PAddr, b: Byte) → Member<_>((a, b), bytes) → Private(own, f, t, a) → Empty
+}
 
 namespace Memory {
     fn entryAt(m: Contents, a: PAddr) → PageEntry { m.read(64, List::range'(a, 8)) }
 
     // The entry at `a` says the same as `e`.
     record Says(m: Contents, a: PAddr, e: PageEntry) {
-        agree: PageEntry::Agree(entryAt(m, a), e)
+        agree: PageEntry::Agree(entryAt(m, a), e),
     }
 }
 
@@ -91,7 +93,7 @@ namespace Memory {
 record EarlyRight(own: Rights, f: Frames, mem: Bytewise, x: ReadAhead) {
     marks: (z: ByteUpdate, la: Linear) → Member<_>(z, x.marked) → own.Owned(la) → f.place(la) = z.addr → Empty,
     data: (y: EarlyRead, a: PAddr, b: Byte, la: Linear) → Member<_>(y, x.reads) → y.code = false → Member<_>((a, b), y.bytes) → own.Readable(la) → f.place(la) = a → b = mem(la),
-    code: (y: EarlyRead, a: PAddr, b: Byte, la: Linear, c: Byte) → Member<_>(y, x.reads) → y.code → Member<_>((a, b), y.bytes) → own.code(la) = Some(c) → f.place(la) = a → b = c
+    code: (y: EarlyRead, a: PAddr, b: Byte, la: Linear, c: Byte) → Member<_>(y, x.reads) → y.code → Member<_>((a, b), y.bytes) → own.code(la) = Some(c) → f.place(la) = a → b = c,
 }
 
 // Where the thread's bytes are. Different bytes are in different places, and none is in a page table.
@@ -99,19 +101,25 @@ record Placed(own: Rights, f: Frames, t: Tables) {
     sound: Rights::Sound(own),
     apart: Frames::Apart(own, f),
     outside: (la: Linear, b: PAddr) → own.Owned(la) → t.Holds(b) → Le(b, f.place(la)) → Lt(f.place(la), b + 8) → Empty,
-    aligned: (a: PAddr) → t.Holds(a) → a % 8 = 0
+    aligned: (a: PAddr) → t.Holds(a) → a % 8 = 0,
 }
 
 // The thread's code alone.
 fn Rights::fixed(own: Rights) → Rights { own with { reads = λ _ => false, writes = λ _ => false } }
 
 // Copies of the thread's code are right.
-fn RightCopies(own: Rights, f: Frames, xs: List<Prefetched>) → Sort { (x: Prefetched, a: PAddr, b: Byte, la: Linear, c: Byte) → Member<_>(x, xs) → Member<_>((a, b), x.bytes()) → own.code(la) = Some(c) → f.place(la) = a → b = c }
+fn RightCopies(own: Rights, f: Frames, xs: List<Prefetched>) → Sort {
+    (x: Prefetched, a: PAddr, b: Byte, la: Linear, c: Byte) → Member<_>(x, xs) → Member<_>((a, b), x.bytes()) → own.code(la) = Some(c) → f.place(la) = a → b = c
+}
 
-fn AllAvoid(own: Rights, f: Frames, t: Tables, q: List<BufferEntry>) → Sort { (e: BufferEntry) → Member<_>(e, q) → Avoids(own, f, t, e.bytes()) }
+fn AllAvoid(own: Rights, f: Frames, t: Tables, q: List<BufferEntry>) → Sort {
+    (e: BufferEntry) → Member<_>(e, q) → Avoids(own, f, t, e.bytes())
+}
 
 // What processor `j` sees of a byte of the thread.
-fn seenAt({ n: ℕ }, m: Memory<Fin(n)>, j: Fin(n), f: Frames, la: Linear) → Byte { m.view(Agent::processor(j)).get(f.place(la)) }
+fn seenAt({ n: ℕ }, m: Memory<Fin(n)>, j: Fin(n), f: Frames, la: Linear) → Byte {
+    m.view(Agent::processor(j)).get(f.place(la))
+}
 
 // Memory holds the thread's bytes `mem`, as processor `j` sees them.
 record Holding(n: ℕ, own: Rights, f: Frames, t: Tables, j: Fin(n), m: Memory<Fin(n)>, mem: Bytewise) {
@@ -121,11 +129,13 @@ record Holding(n: ℕ, own: Rights, f: Frames, t: Tables, j: Fin(n), m: Memory<F
     // No store that waits in a buffer is to a page table, to the code, or, from elsewhere, to the data.
     others: (a: Agent<Fin(n)>) → beq(a, Agent::processor(j)) = false → AllAvoid(own, f, t, m.buffer.get(a)),
     pending: AllAvoid(own.fixed(), f, t, m.buffer.get(Agent::processor(j))),
-    copies: RightCopies(own, f, m.prefetched.get(Agent::processor(j)))
+    copies: RightCopies(own, f, m.prefetched.get(Agent::processor(j))),
 }
 
 // Every cached lookup of the present address space agrees with the tables.
-fn Cached(cpu: CpuModel, r: Paging, t: Tables, tlb: Tlb) → Sort { (w: Walk) → Member<_>(w, tlb) → w.current(r) → Leads(cpu, r, t, w) }
+fn Cached(cpu: CpuModel, r: Paging, t: Tables, tlb: Tlb) → Sort {
+    (w: Walk) → Member<_>(w, tlb) → w.current(r) → Leads(cpu, r, t, w)
+}
 
 // Processor `j`, in state `c`, reaches the thread's bytes `mem` in memory `m`: they are in the frames
 // `f`, mapped by the tables `t`, and nothing that the processor keeps of them or read early is wrong.
@@ -135,20 +145,20 @@ record Backed(n: ℕ, cpu: CpuModel, isRam: PAddr → Bool, own: Rights, f: Fram
     mapped: Mapped(cpu, isRam, own, Regs::paging(c.regs), f, t),
     holding: Holding(_, own, f, t, j, m, mem),
     cached: Cached(cpu, Regs::paging(c.regs), t, c.tlb),
-    early: (x: ReadAhead) → c.readAhead = Some(x) → EarlyRight(own, f, mem, x)
+    early: (x: ReadAhead) → c.readAhead = Some(x) → EarlyRight(own, f, mem, x),
 }
 
 // Where a thread is: the processor that runs it, the frames of its pages, and its page tables.
 record Home(n: ℕ) {
     processor: Fin(n),
     frames: Frames,
-    tables: Tables
+    tables: Tables,
 }
 
 // Machine `s` shows the view `v` of the thread that is at `h`.
 record Shows(n: ℕ, cfg: Config(n), own: Rights, s: X86Machine(n), h: Home(n), v: View) {
     backed: Backed(_, cfg.cpu(h.processor), cfg.isRam(), own, h.frames, h.tables, h.processor, s.processors.get(h.processor), s.mem, v.mem),
-    regs: View::Registers(v, s.processors.get(h.processor).regs)
+    regs: View::Registers(v, s.processors.get(h.processor).regs),
 }
 
 namespace MemEvent {
@@ -158,7 +168,7 @@ namespace MemEvent {
             store(_, bytes) => bytes,
             rmw(_, changes) => Address::newBytes(changes),
             walkUpdate(changes) => Address::newBytes(changes),
-            _ => []
+            _ => [],
         }
     }
 }
@@ -167,5 +177,5 @@ namespace MemEvent {
 // no page table, or it marks one entry of the tables accessed or dirty.
 inductive Harmless(own: Rights, f: Frames, t: Tables, e: MemEvent) {
     elsewhere(avoids: Avoids(own, f, t, e.writes())),
-    marks(a: PAddr, holds: t.Holds(a), old, new: PageEntry, event: e = MemEvent::walkUpdate(Loc::change(List::range'(a, 8), old, new)), flags: PageEntry::Agree(new, old))
+    marks(a: PAddr, holds: t.Holds(a), old, new: PageEntry, event: e = MemEvent::walkUpdate(Loc::change(List::range'(a, 8), old, new)), flags: PageEntry::Agree(new, old)),
 }

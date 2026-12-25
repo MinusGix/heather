@@ -60,14 +60,24 @@ import x86::Init::Basic::{ List::map };
 // Paging is on, and no guest runs.
 record Plain(r: Paging) {
     on: r.cr0.pg,
-    host: r.inGuest = false
+    host: r.inGuest = false,
 }
 
 // What serving an event of the thread's processor tells it.
-fn Served(n: ℕ, own: Rights, f: Frames, t: Tables, j: Fin(n), m: Memory<Fin(n)>, mem: Bytewise, e: ProcessorEvent, m': Memory<Fin(n)>) → Sort {
+fn Served(
+    n: ℕ,
+    own: Rights,
+    f: Frames,
+    t: Tables,
+    j: Fin(n),
+    m: Memory<Fin(n)>,
+    mem: Bytewise,
+    e: ProcessorEvent,
+    m': Memory<Fin(n)>,
+) → Sort {
     match e.access() {
         Some(x) => Learned(_, own, f, t, j, m, mem, x, m'),
-        None => m' = m
+        None => m' = m,
     }
 }
 
@@ -77,31 +87,62 @@ namespace Rights {
             read => Inl(may),
             write => Inl(Inr(may)),
             execute => Inr(may),
-            _ => false_elim(may)
+            _ => false_elim(may),
         }
     }
 }
 
 namespace Holding {
     // Only the values of the thread's memory matter.
-    theorem same_mem({ n: ℕ }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { m: Memory<Fin(n)> }, { mem, mem': Bytewise }, same: (la: Linear) → mem(la) = mem'(la), h: Holding(_, own, f, t, j, m, mem)): Holding(_, own, f, t, j, m, mem') { Holding(entries = h.entries, data = λ la may => h.data(la, may).trans(same(la)), code = h.code, others = h.others, pending = h.pending, copies = h.copies) }
+    theorem same_mem(
+        { n: ℕ }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { m: Memory<Fin(n)> },
+        { mem, mem': Bytewise },
+        same: (la: Linear) → mem(la) = mem'(la),
+        h: Holding(_, own, f, t, j, m, mem),
+    ): Holding(_, own, f, t, j, m, mem') {
+        Holding(entries = h.entries, data = λ la may => h.data(la, may).trans(same(la)), code = h.code, others = h.others, pending = h.pending, copies = h.copies)
+    }
 
-    theorem still({ n: ℕ }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { m, m': Memory<Fin(n)> }, { mem: Bytewise }, h: Holding(_, own, f, t, j, m, mem), same: m' = m): Holding(_, own, f, t, j, m', mem) { eq_subst_l(λ(m: Memory<Fin(n)>) => Holding(_, own, f, t, j, m, mem), same, h) }
+    theorem still(
+        { n: ℕ }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { m, m': Memory<Fin(n)> },
+        { mem: Bytewise },
+        h: Holding(_, own, f, t, j, m, mem),
+        same: m' = m,
+    ): Holding(_, own, f, t, j, m', mem) {
+        eq_subst_l(λ(m: Memory<Fin(n)>) => Holding(_, own, f, t, j, m, mem), same, h)
+    }
 }
 
 namespace EarlyRight {
     // Only the values of the thread's memory matter.
-    theorem same_mem({ own: Rights }, { f: Frames }, { mem, mem': Bytewise }, { x: ReadAhead }, same: (la: Linear) → mem(la) = mem'(la), h: EarlyRight(own, f, mem, x)): EarlyRight(own, f, mem', x) { EarlyRight(marks = h.marks, data = λ y a b la held data at may here => h.data(y, a, b, la, held, data, at, may, here).trans(same(la)), code = h.code) }
+    theorem same_mem(
+        { own: Rights }, { f: Frames }, { mem, mem': Bytewise }, { x: ReadAhead },
+        same: (la: Linear) → mem(la) = mem'(la),
+        h: EarlyRight(own, f, mem, x),
+    ): EarlyRight(own, f, mem', x) {
+        EarlyRight(marks = h.marks, data = λ y a b la held data at may here => h.data(y, a, b, la, held, data, at, may, here).trans(same(la)), code = h.code)
+    }
 
-    theorem bound({ own: Rights }, { f: Frames }, { mem, mem': Bytewise }, o: Option<ReadAhead>, g: ReadAhead → Option<ReadAhead>, h: All(own, f, mem, o), each: (x: ReadAhead) → EarlyRight(own, f, mem, x) → All(own, f, mem', g(x))): All(own, f, mem', o.bind(g)) {
+    theorem bound(
+        { own: Rights }, { f: Frames }, { mem, mem': Bytewise }, o: Option<ReadAhead>, g: ReadAhead → Option<ReadAhead>,
+        h: All(own, f, mem, o),
+        each: (x: ReadAhead) → EarlyRight(own, f, mem, x) → All(own, f, mem', g(x)),
+    ): All(own, f, mem', o.bind(g)) {
         match o {
             None => none(own, f, mem'),
-            Some(x) => each(x, h(x, Refl()))
+            Some(x) => each(x, h(x, Refl())),
         }
     }
 
     // After an answer that stores nothing.
-    theorem replied({ own: Rights }, { f: Frames }, { mem: Bytewise }, o: Option<ReadAhead>, h: All(own, f, mem, o), r: Paging, marks: Bool, q: Req, plain: q.stores() = false): All(own, f, mem, o.bind(λ x => x.after(r, marks, q))) { bound(o, λ x => x.after(r, marks, q), h, λ x h => answered(h, r, marks, q, plain)) }
+    theorem replied(
+        { own: Rights }, { f: Frames }, { mem: Bytewise }, o: Option<ReadAhead>,
+        h: All(own, f, mem, o),
+        r: Paging, marks: Bool, q: Req,
+        plain: q.stores() = false,
+    ): All(own, f, mem, o.bind(λ x => x.after(r, marks, q))) {
+        bound(o, λ x => x.after(r, marks, q), h, λ x h => answered(h, r, marks, q, plain))
+    }
 }
 
 // What holds once the processor, in state `c`, has answered `q` with `a` and is in state `c'`.
@@ -111,32 +152,65 @@ record Replied(n: ℕ, cpu: CpuModel, own: Rights, f: Frames, t: Tables, j: Fin(
     cached: Cached(cpu, Regs::paging(c.regs), t, c'.tlb),
     early: EarlyRight::All(own, f, mem, c.readAhead.bind(λ x => x.after(Regs::paging(c.regs), marks, q))),
     switches: Regs::switches(c'.regs) = Regs::switches(c.regs),
-    runs: Prog::Runs(own, f.place(), done, fault, next, c'.regs, mem)
+    runs: Prog::Runs(own, f.place(), done, fault, next, c'.regs, mem),
 }
 
 namespace Replied {
-    theorem make({ n: ℕ }, cpu: CpuModel, own: Rights, f: Frames, t: Tables, j: Fin(n), done: Regs → Regs → Bytewise → Sort, fault: Exception → Regs → Bytewise → Sort, c, c': Processor, m': Memory<Fin(n)>, next: Prog<Regs>, q: Req, marks: Bool, mem: Bytewise, holding: Holding(_, own, f, t, j, m', mem), cached: Cached(cpu, Regs::paging(c.regs), t, c'.tlb), early: EarlyRight::All(own, f, mem, c.readAhead.bind(λ x => x.after(Regs::paging(c.regs), marks, q))), switches: Regs::switches(c'.regs) = Regs::switches(c.regs), runs: Prog::Runs(own, f.place(), done, fault, next, c'.regs, mem)): Replied(_, cpu, own, f, t, j, done, fault, c, c', m', next, q, marks) { Replied(mem = mem, holding = holding, cached = cached, early = early, switches = switches, runs = runs) }
+    theorem make(
+        { n: ℕ }, cpu: CpuModel, own: Rights, f: Frames, t: Tables, j: Fin(n), done: Regs → Regs → Bytewise → Sort,
+        fault: Exception → Regs → Bytewise → Sort, c, c': Processor, m': Memory<Fin(n)>, next: Prog<Regs>, q: Req,
+        marks: Bool, mem: Bytewise,
+        holding: Holding(_, own, f, t, j, m', mem),
+        cached: Cached(cpu, Regs::paging(c.regs), t, c'.tlb),
+        early: EarlyRight::All(own, f, mem, c.readAhead.bind(λ x => x.after(Regs::paging(c.regs), marks, q))),
+        switches: Regs::switches(c'.regs) = Regs::switches(c.regs),
+        runs: Prog::Runs(own, f.place(), done, fault, next, c'.regs, mem),
+    ): Replied(_, cpu, own, f, t, j, done, fault, c, c', m', next, q, marks) {
+        Replied(mem = mem, holding = holding, cached = cached, early = early, switches = switches, runs = runs)
+    }
 
     // A translation, with the event that it may take.
-    theorem found({ n: ℕ }, cpu: CpuModel, { own: Rights }, r: Paging, { f: Frames }, { t: Tables }, { j: Fin(n) }, { m: Memory<Fin(n)> }, m': Memory<Fin(n)>, { mem: Bytewise }, la: Linear, a: Translation, tlb: Tlb, h: Holding(_, own, f, t, j, m, mem), e: Option<MemEvent>, told: Translated(cpu, r, f, t, la, e, a, tlb), served: Served(_, own, f, t, j, m, mem, ProcessorEvent::ofTranslation(e), m')): Holding(_, own, f, t, j, m', mem) × Leads::Answer(f, la, a) × Cached(cpu, r, t, tlb) {
+    theorem found(
+        { n: ℕ }, cpu: CpuModel, { own: Rights }, r: Paging, { f: Frames }, { t: Tables }, { j: Fin(n) },
+        { m: Memory<Fin(n)> }, m': Memory<Fin(n)>, { mem: Bytewise }, la: Linear, a: Translation, tlb: Tlb,
+        h: Holding(_, own, f, t, j, m, mem),
+        e: Option<MemEvent>,
+        told: Translated(cpu, r, f, t, la, e, a, tlb),
+        served: Served(_, own, f, t, j, m, mem, ProcessorEvent::ofTranslation(e), m'),
+    ): Holding(_, own, f, t, j, m', mem) × Leads::Answer(f, la, a) × Cached(cpu, r, t, tlb) {
         match e {
             None => (Holding::still(h, served), told),
-            Some(e) => (WalkEvent::holds(told.fst, served), told.snd(WalkEvent::told(e, served)))
+            Some(e) => (WalkEvent::holds(told.fst, served), told.snd(WalkEvent::told(e, served))),
         }
     }
 
-    theorem replies({ n: ℕ }, { p: Profile }, { cpu: CpuModel }, { isRam: PAddr → Bool }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { done: Regs → Regs → Bytewise → Sort }, { fault: Exception → Regs → Bytewise → Sort }, { c, c': Processor }, { m, m': Memory<Fin(n)> }, { mem: Bytewise }, { q: Req }, k: q.Ans() → Prog<Regs>, { a: q.Ans() }, { e: ProcessorEvent }, b: Backed(_, cpu, isRam, own, f, t, j, c, m, mem), plain: Plain(Regs::paging(c.regs)), runs: Prog::Runs(own, f.place(), done, fault, Prog::ask(q, k), c.regs, mem), s: Processor::Answer(p, cpu, isRam, c, q, a, e, c'), served: Served(_, own, f, t, j, m, mem, e, m')): Replied(_, cpu, own, f, t, j, done, fault, c, c', m', k(a), q, e.isWalkUpdate()) {
+    theorem replies(
+        { n: ℕ }, { p: Profile }, { cpu: CpuModel }, { isRam: PAddr → Bool }, { own: Rights }, { f: Frames },
+        { t: Tables }, { j: Fin(n) }, { done: Regs → Regs → Bytewise → Sort },
+        { fault: Exception → Regs → Bytewise → Sort }, { c, c': Processor }, { m, m': Memory<Fin(n)> },
+        { mem: Bytewise }, { q: Req }, k: q.Ans() → Prog<Regs>, { a: q.Ans() }, { e: ProcessorEvent },
+        b: Backed(_, cpu, isRam, own, f, t, j, c, m, mem),
+        plain: Plain(Regs::paging(c.regs)),
+        runs: Prog::Runs(own, f.place(), done, fault, Prog::ask(q, k), c.regs, mem),
+        s: Processor::Answer(p, cpu, isRam, c, q, a, e, c'),
+        served: Served(_, own, f, t, j, m, mem, e, m'),
+    ): Replied(_, cpu, own, f, t, j, done, fault, c, c', m', k(a), q, e.isWalkUpdate()) {
         let r := Regs::paging(c.regs);
         match s generalizing (k, runs, served) {
-            any(bound, v, within) => Replied(mem = mem, holding = Holding::still(b.holding, served), cached = b.cached, early = EarlyRight::replied(c.readAhead, b.early, r, false, Req::any(bound), Refl()), switches = Refl(), runs = runs(v, within)),
-            choice(d, v, _) => Replied(mem = mem, holding = Holding::still(b.holding, served), cached = b.cached, early = EarlyRight::replied(c.readAhead, b.early, r, false, Req::choice(d), Refl()), switches = Refl(), runs = runs(v)),
+            any(bound, v, within) =>
+                Replied(mem = mem, holding = Holding::still(b.holding, served), cached = b.cached, early = EarlyRight::replied(c.readAhead, b.early, r, false, Req::any(bound), Refl()), switches = Refl(), runs = runs(v, within)),
+            choice(d, v, _) =>
+                Replied(mem = mem, holding = Holding::still(b.holding, served), cached = b.cached, early = EarlyRight::replied(c.readAhead, b.early, r, false, Req::choice(d), Refl()), switches = Refl(), runs = runs(v)),
             translate(la, acc, e, a, mmu, answer) => {
                 have owned: own.Owned(la) := Rights::owned(own, acc.kind, la, runs.fst.snd);
-                have told: Translated(cpu, r, f, t, la, e, a, mmu.tlb) := Mmu::translates(b.mapped, plain.on, plain.host, b.cached, answer)(owned);
+                have told: Translated(cpu, r, f, t, la, e, a, mmu.tlb) :=
+                    Mmu::translates(b.mapped, plain.on, plain.host, b.cached, answer)(owned);
                 let w := found(cpu, r, m', la, a, mmu.tlb, b.holding, e, told, served);
                 have next: Prog::Runs(own, f.place(), done, fault, k(a), c.regs, mem) := match w.snd.fst {
-                    found(is) => eq_subst_l(λ(a: Translation) => Prog::Runs(own, f.place(), done, fault, k(a), c.regs, mem), is, runs.snd.fst),
-                    faults(cause, is) => eq_subst_l(λ(a: Translation) => Prog::Runs(own, f.place(), done, fault, k(a), c.regs, mem), is, runs.snd.snd(cause))
+                    found(is) =>
+                        eq_subst_l(λ(a: Translation) => Prog::Runs(own, f.place(), done, fault, k(a), c.regs, mem), is, runs.snd.fst),
+                    faults(cause, is) =>
+                        eq_subst_l(λ(a: Translation) => Prog::Runs(own, f.place(), done, fault, k(a), c.regs, mem), is, runs.snd.snd(cause)),
                 };
                 make(cpu, own, f, t, j, done, fault, c, c with { mmu = mmu }, m', k(a), Req::translate(la, acc), ProcessorEvent::ofTranslation(e).isWalkUpdate(), mem, w.fst, w.snd.snd, EarlyRight::replied(c.readAhead, b.early, r, ProcessorEvent::ofTranslation(e).isWalkUpdate(), Req::translate(la, acc), Refl()), Refl(), next)
             },
@@ -148,7 +222,8 @@ namespace Replied {
             },
             load(loc, v) => {
                 let at := runs.snd.fst;
-                have is: v = Bits::ofBytes(8 * loc.length(), List::map(mem, runs.fst)) := Holding::loaded(b.holding, loc, v, runs.fst, at.fst, at.snd, served.snd);
+                have is: v = Bits::ofBytes(8 * loc.length(), List::map(mem, runs.fst)) :=
+                    Holding::loaded(b.holding, loc, v, runs.fst, at.fst, at.snd, served.snd);
                 Replied(mem = mem, holding = served.fst, cached = b.cached, early = EarlyRight::replied(c.readAhead, b.early, r, false, Req::load(loc), Refl()), switches = Refl(), runs = eq_subst_l(λ(v: loc.Value()) => Prog::Runs(own, f.place(), done, fault, k(v), c.regs, mem), is, runs.snd.snd))
             },
             store(kind, bytes) => {
@@ -157,18 +232,29 @@ namespace Replied {
                 Replied(mem = s.after(mem), holding = served(s, at.fst, at.snd), cached = b.cached, early = EarlyRight::bound(c.readAhead, λ x => x.after(r, false, Req::store(kind, bytes)), b.early, λ x h => eq_subst_l(λ(bytes: Bytes) => EarlyRight::All(own, f, s.after(mem), x.after(r, false, Req::store(kind, bytes))), at.fst, EarlyRight::some(EarlyRight::forwarded(b.placed, h, s, at.snd)))), switches = Refl(), runs = runs.snd.snd)
             },
             rmw(_, _, _, _) => false_elim(runs),
-            fence(x) => Replied(mem = mem, holding = served, cached = b.cached, early = EarlyRight::replied(c.readAhead, b.early, r, false, Req::fence(x), Refl()), switches = Refl(), runs = runs),
-            persist(g) => make(cpu, own, f, t, j, done, fault, c, c with { regs = g(c.regs) }, m', k(()), Req::persist(g), false, mem, Holding::still(b.holding, served), b.cached, EarlyRight::replied(c.readAhead, b.early, r, false, Req::persist(g), Refl()), runs.fst, runs.snd),
+            fence(x) =>
+                Replied(mem = mem, holding = served, cached = b.cached, early = EarlyRight::replied(c.readAhead, b.early, r, false, Req::fence(x), Refl()), switches = Refl(), runs = runs),
+            persist(g) =>
+                make(cpu, own, f, t, j, done, fault, c, c with { regs = g(c.regs) }, m', k(()), Req::persist(g), false, mem, Holding::still(b.holding, served), b.cached, EarlyRight::replied(c.readAhead, b.early, r, false, Req::persist(g), Refl()), runs.fst, runs.snd),
             changeTlb(_) => false_elim(runs),
             readApic => false_elim(runs),
             writeApic(_) => false_elim(runs),
             platform(_, _) => false_elim(runs),
-            virt(_) => false_elim(runs)
+            virt(_) => false_elim(runs),
         }
     }
 
     // An answer with bytes that were read ahead.
-    theorem replies_early({ n: ℕ }, { cpu: CpuModel }, { isRam: PAddr → Bool }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { done: Regs → Regs → Bytewise → Sort }, { fault: Exception → Regs → Bytewise → Sort }, { c: Processor }, { m: Memory<Fin(n)> }, { mem: Bytewise }, q: Req, k: q.Ans() → Prog<Regs>, a: q.Ans(), e: MemEvent, x: ReadAhead, b: Backed(_, cpu, isRam, own, f, t, j, c, m, mem), runs: Prog::Runs(own, f.place(), done, fault, Prog::ask(q, k), c.regs, mem), held: c.readAhead = Some(x), answer: x.answer(q) = Some((a, e))): Prog::Runs(own, f.place(), done, fault, k(a), c.regs, mem) {
+    theorem replies_early(
+        { n: ℕ }, { cpu: CpuModel }, { isRam: PAddr → Bool }, { own: Rights }, { f: Frames }, { t: Tables },
+        { j: Fin(n) }, { done: Regs → Regs → Bytewise → Sort }, { fault: Exception → Regs → Bytewise → Sort },
+        { c: Processor }, { m: Memory<Fin(n)> }, { mem: Bytewise }, q: Req, k: q.Ans() → Prog<Regs>, a: q.Ans(),
+        e: MemEvent, x: ReadAhead,
+        b: Backed(_, cpu, isRam, own, f, t, j, c, m, mem),
+        runs: Prog::Runs(own, f.place(), done, fault, Prog::ask(q, k), c.regs, mem),
+        held: c.readAhead = Some(x),
+        answer: x.answer(q) = Some((a, e)),
+    ): Prog::Runs(own, f.place(), done, fault, k(a), c.regs, mem) {
         match q {
             fetch(loc) => {
                 let at := runs.snd.fst;
@@ -178,7 +264,7 @@ namespace Replied {
                 let at := runs.snd.fst;
                 eq_subst_l(λ(v: loc.Value()) => Prog::Runs(own, f.place(), done, fault, k(v), c.regs, mem), EarlyRight::loads_early(b.early(x, held), loc, a, e, runs.fst, at.fst, at.snd, answer), runs.snd.snd)
             },
-            _ => impossible_ft(eq_subst_r(λ(o: Option<q.Ans() × MemEvent>) => false = o.isSome(), answer, Refl()))
+            _ => impossible_ft(eq_subst_r(λ(o: Option<q.Ans() × MemEvent>) => false = o.isSome(), answer, Refl())),
         }
     }
 }

@@ -39,9 +39,11 @@ namespace StringInstr {
             stos(n) => Form::op(0xAA, [], [GeneralField::times(n), ..sizes]),
             lods(s, n) => Form::op(0xAC, [], [Field::dataSeg(s), GeneralField::times(n), ..sizes]),
             cmps(s, r) => Form::op(0xA6, [], [Field::dataSeg(s), GeneralField::rep(r), ..sizes]),
-            scas(r) => Form::op(0xAE, [], [GeneralField::rep(r), ..sizes])
+            scas(r) => Form::op(0xAE, [], [GeneralField::rep(r), ..sizes]),
         }
     }
 
-    fn stringForms(i: StringInstr) → List<Form> { stringOp([Field::opSizeOrByte(i.size), Field::addressSize(i.addressSize)], i.op) }
+    fn stringForms(i: StringInstr) → List<Form> {
+        stringOp([Field::opSizeOrByte(i.size), Field::addressSize(i.addressSize)], i.op)
+    }
 }

@@ -37,14 +37,14 @@ namespace BitLevels {
     fn has(l: BitLevels, x: ℕ) → Bool {
         match l {
             top(w) => w.bit_at(x),
-            level(ws, _) => (word(ws, x / 64)).bit_at(x % 64),
+            level(ws, _) => word(ws, x / 64).bit_at(x % 64),
         }
     }
 
     fn insert(l: BitLevels, x: ℕ) → BitLevels {
         match l generalizing (x) {
             top(w) => top(w.with_bit(x)),
-            level(ws, above) with (ih) => level(ws.replace(x / 64, (word(ws, x / 64)).with_bit(x % 64)), ih(x / 64)),
+            level(ws, above) with (ih) => level(ws.replace(x / 64, word(ws, x / 64).with_bit(x % 64)), ih(x / 64)),
         }
     }
 
@@ -52,7 +52,7 @@ namespace BitLevels {
         match l generalizing (x) {
             top(w) => top(w.without_bit(x)),
             level(ws, above) with (ih) => {
-                let left := (word(ws, x / 64)).without_bit(x % 64);
+                let left := word(ws, x / 64).without_bit(x % 64);
                 level(ws.replace(x / 64, left), if occupied(left) { above } else { ih(x / 64) })
             },
         }
@@ -65,7 +65,7 @@ namespace BitLevels {
                 Some(j) => Some(64 * (x / 64) + j),
                 None => match ih(x / 64 + 1) {
                     None => None,
-                    Some(i) => (word(ws, i).first_from(0)).map(λ j => 64 * i + j),
+                    Some(i) => word(ws, i).first_from(0).map(λ j => 64 * i + j),
                 },
             },
         }
@@ -80,7 +80,7 @@ namespace BitLevels {
                     0 => None,
                     k + 1 => match ih(k) {
                         None => None,
-                        Some(i) => (word(ws, i).last_to(63)).map(λ j => 64 * i + j),
+                        Some(i) => word(ws, i).last_to(63).map(λ j => 64 * i + j),
                     },
                 },
             },
@@ -90,7 +90,8 @@ namespace BitLevels {
     fn Sums(l: BitLevels) → Sort {
         match l {
             top(_) => Unit,
-            level(ws, above) with (ih) => ih ∧ ws.len() <= above.room() ∧ (∀ i: ℕ, above.has(i) = occupied(word(ws, i))),
+            level(ws, above) with (ih) =>
+                ih ∧ ws.len() <= above.room() ∧ (∀ i: ℕ, above.has(i) = occupied(word(ws, i))),
         }
     }
 
@@ -101,7 +102,7 @@ namespace BitLevels {
                 ih(squash_map(q, λ h => h.left)),
                 Squash::recover_with(squash_map(q, λ h => h.right.left), le_dec(ws.len(), above.room())),
                 λ i => Squash::recover_with(squash_map(q, λ h => h.right.right(i)), above.has(i).eq_dec(occupied(word(ws, i)))),
-                ⟩,
+            ⟩,
         }
     }
 }
@@ -148,7 +149,9 @@ namespace BitLevels {
     theorem word_past(ws: List<u64>, i: ℕ, h: ws.len() <= i): word(ws, i) = 0 { by rw(nth_past_end(ws, i, h)) }
 
     // Nothing changes outside of the list, so there the new word has to be empty.
-    theorem word_replace(ws: List<u64>, i: ℕ, v: u64, k: ℕ, h: i < ws.len() ∨ v = 0): word(ws.replace(i, v), k) = (if k = i { v } else { word(ws, k) }) {
+    theorem word_replace(ws: List<u64>, i: ℕ, v: u64, k: ℕ, h: i < ws.len() ∨ v = 0):
+        word(ws.replace(i, v), k) = (if k = i { v } else { word(ws, k) })
+    {
         if here: k = i {
             rw(here);
             if inside: i < ws.len() {
@@ -167,7 +170,7 @@ namespace BitLevels {
         }
     }
 
-    theorem inside_or_empty(ws: List<u64>, i, j: ℕ): i < ws.len() ∨ (word(ws, i)).without_bit(j) = 0 {
+    theorem inside_or_empty(ws: List<u64>, i, j: ℕ): i < ws.len() ∨ word(ws, i).without_bit(j) = 0 {
         if inside: i < ws.len() {
             Inl(inside)
         } else {
@@ -185,9 +188,15 @@ namespace BitLevels {
 
 namespace BitLevels {
     // Changing the word of `x` changes the numbers of that word only.
-    theorem has_replace(ws: List<u64>, above, over: BitLevels, x: ℕ, new: u64, b: Bool, y: ℕ, there: x / 64 < ws.len() ∨ new = 0, bits: new.bit_at(y % 64) = (if y % 64 = x % 64 { b } else { (word(ws, x / 64)).bit_at(y % 64) })): (level(ws.replace(x / 64, new), over)).has(y) = (if y = x { b } else { (level(ws, above)).has(y) }) {
-        have changed: (word(ws.replace(x / 64, new), y / 64) = if y / 64 = x / 64 { new } else { word(ws, y / 64) }) := word_replace(ws, x / 64, new, y / 64, there);
-        have start: (level(ws.replace(x / 64, new), over)).has(y) = (word(ws.replace(x / 64, new), y / 64)).bit_at(y % 64) := Refl();
+    theorem has_replace(
+        ws: List<u64>, above, over: BitLevels, x: ℕ, new: u64, b: Bool, y: ℕ,
+        there: x / 64 < ws.len() ∨ new = 0,
+        bits: new.bit_at(y % 64) = (if y % 64 = x % 64 { b } else { word(ws, x / 64).bit_at(y % 64) }),
+    ): level(ws.replace(x / 64, new), over).has(y) = (if y = x { b } else { level(ws, above).has(y) }) {
+        have changed: (word(ws.replace(x / 64, new), y / 64) = if y / 64 = x / 64 { new } else { word(ws, y / 64) }) :=
+            word_replace(ws, x / 64, new, y / 64, there);
+        have start: level(ws.replace(x / 64, new), over).has(y) = word(ws.replace(x / 64, new), y / 64).bit_at(y % 64) :=
+            Refl();
         rw(start, changed);
         if w: y / 64 = x / 64 {
             if p: y % 64 = x % 64 {
@@ -196,7 +205,7 @@ namespace BitLevels {
             } else {
                 have other: ¬(y = x) := λ e => p(by rw(e));
                 rw(bits);
-                have here: (level(ws, above)).has(y) = (word(ws, x / 64)).bit_at(y % 64) := by rw(w);
+                have here: level(ws, above).has(y) = word(ws, x / 64).bit_at(y % 64) := by rw(w);
                 rw(here);
                 by ground(p, other)
             }
@@ -206,7 +215,9 @@ namespace BitLevels {
         }
     }
 
-    theorem has_insert(l: BitLevels, x, y: ℕ): x < l.room() → (l.insert(x)).has(y) = (if y = x { true } else { l.has(y) }) {
+    theorem has_insert(l: BitLevels, x, y: ℕ):
+        x < l.room() → l.insert(x).has(y) = (if y = x { true } else { l.has(y) })
+    {
         match l {
             top(w) => λ h => BitVec::bit_at_with_bit(w, x, y, h),
             level(ws, above) => λ h => {
@@ -216,7 +227,7 @@ namespace BitLevels {
         }
     }
 
-    theorem has_remove(l: BitLevels, x, y: ℕ): (l.remove(x)).has(y) = (if y = x { false } else { l.has(y) }) {
+    theorem has_remove(l: BitLevels, x, y: ℕ): l.remove(x).has(y) = (if y = x { false } else { l.has(y) }) {
         match l {
             top(w) => BitVec::bit_at_without_bit(w, x, y),
             level(ws, above) => {
@@ -225,14 +236,14 @@ namespace BitLevels {
         }
     }
 
-    theorem room_insert(l: BitLevels, x: ℕ): (l.insert(x)).room() = l.room() {
+    theorem room_insert(l: BitLevels, x: ℕ): l.insert(x).room() = l.room() {
         match l {
             top(_) => Refl(),
             level(ws, _) => map_eq(λ n => 64 * n, _, _, length_replace(ws, x / 64, _)),
         }
     }
 
-    theorem room_remove(l: BitLevels, x: ℕ): (l.remove(x)).room() = l.room() {
+    theorem room_remove(l: BitLevels, x: ℕ): l.remove(x).room() = l.room() {
         match l {
             top(_) => Refl(),
             level(ws, _) => map_eq(λ n => 64 * n, _, _, length_replace(ws, x / 64, _)),
@@ -247,18 +258,22 @@ namespace BitLevels {
                 have h: x < 64 * ws.len() := h;
                 have inside: x / 64 < ws.len() := by omega;
                 have up: x / 64 < above.room() := by omega;
-                let new := (word(ws, x / 64)).with_bit(x % 64);
+                let new := word(ws, x / 64).with_bit(x % 64);
                 have some: occupied(new) := bit_occupied(j := x % 64, {
                     rw(BitVec::bit_at_with_bit(word(ws, x / 64), x % 64, x % 64, place_small(x)));
                     by ground
                 });
-                ⟨ih(x / 64, rest, up), {
-                    rw(length_replace(ws, x / 64, new), room_insert(above, x / 64));
-                    covers
-                }, λ i => {
-                    rw(has_insert(above, x / 64, i, up), word_replace(ws, x / 64, new, i, Inl(inside)));
-                    if here: i = x / 64 { by ground(some) } else { by ground(agree(i)) }
-                }⟩
+                ⟨
+                    ih(x / 64, rest, up),
+                    {
+                        rw(length_replace(ws, x / 64, new), room_insert(above, x / 64));
+                        covers
+                    },
+                    λ i => {
+                        rw(has_insert(above, x / 64, i, up), word_replace(ws, x / 64, new, i, Inl(inside)));
+                        if here: i = x / 64 { by ground(some) } else { by ground(agree(i)) }
+                    },
+                ⟩
             },
         }
     }
@@ -268,40 +283,65 @@ namespace BitLevels {
             top(_) => λ _ => Triv,
             level(ws, above) with (ih) => λ sums => {
                 let ⟨rest, covers, agree⟩ := sums;
-                let left := (word(ws, x / 64)).without_bit(x % 64);
-                have words: (∀ i: ℕ, word(ws.replace(x / 64, left), i) = if i = x / 64 { left } else { word(ws, i) }) := λ i => word_replace(ws, x / 64, left, i, inside_or_empty(ws, x / 64, x % 64));
+                let left := word(ws, x / 64).without_bit(x % 64);
+                have words: (∀ i: ℕ, word(ws.replace(x / 64, left), i) = if i = x / 64 { left } else { word(ws, i) }) :=
+                    λ i => word_replace(ws, x / 64, left, i, inside_or_empty(ws, x / 64, x % 64));
                 have long: ws.replace(x / 64, left).len() = ws.len() := length_replace(ws, x / 64, left);
                 if some: occupied(left) {
-                    ⟨rest, {
-                        rw(long);
-                        covers
-                    }, λ i => {
-                        rw(words(i));
-                        if here: i = x / 64 {
-                            rw(here, some, agree(x / 64));
-                            occupied_without(some)
-                        } else { agree(i) }
-                    }⟩
+                    ⟨
+                        rest,
+                        {
+                            rw(long);
+                            covers
+                        },
+                        λ i => {
+                            rw(words(i));
+                            if here: i = x / 64 {
+                                rw(here, some, agree(x / 64));
+                                occupied_without(some)
+                            } else {
+                                agree(i)
+                            }
+                        },
+                    ⟩
                 } else {
-                    ⟨ih(x / 64, rest), {
-                        rw(long, room_remove(above, x / 64));
-                        covers
-                    }, λ i => {
-                        rw(words(i), some);
-                        Eq::trans(has_remove(above, x / 64, i), if here: i = x / 64 { by ground(some) } else { by ground(agree(i)) })
-                    }⟩
+                    ⟨
+                        ih(x / 64, rest),
+                        {
+                            rw(long, room_remove(above, x / 64));
+                            covers
+                        },
+                        λ i => {
+                            rw(words(i), some);
+                            Eq::trans(has_remove(above, x / 64, i), if here: i = x / 64 { by ground(some) } else { by ground(agree(i)) })
+                        },
+                    ⟩
                 }
             },
         }
     }
 
     // A number that is there marks its word on the level above.
-    theorem has_above({ ws: List<u64> }, { above: BitLevels }, agree: ∀ i: ℕ, above.has(i) = occupied(word(ws, i)), { z: ℕ }, there: (level(ws, above)).has(z)): above.has(z / 64) { agree(z / 64).trans(bit_occupied(there)) }
+    theorem has_above(
+        { ws: List<u64> }, { above: BitLevels },
+        agree: ∀ i: ℕ, above.has(i) = occupied(word(ws, i)),
+        { z: ℕ },
+        there: level(ws, above).has(z),
+    ): above.has(z / 64) {
+        agree(z / 64).trans(bit_occupied(there))
+    }
 
-    theorem has_in(ws: List<u64>, above: BitLevels, { z, i: ℕ }, w: z / 64 = i): (level(ws, above)).has(z) = (word(ws, i)).bit_at(z % 64) { by rw(w) }
+    theorem has_in(
+        ws: List<u64>, above: BitLevels, { z, i: ℕ },
+        w: z / 64 = i,
+    ): level(ws, above).has(z) = word(ws, i).bit_at(z % 64) {
+        by rw(w)
+    }
 
-    theorem has_place(ws: List<u64>, above: BitLevels, i, j: ℕ, h: j < 64): (level(ws, above)).has(64 * i + j) = (word(ws, i)).bit_at(j) {
-        have at: (level(ws, above)).has(64 * i + j) = (word(ws, (64 * i + j) / 64)).bit_at((64 * i + j) % 64) := Refl();
+    theorem has_place(ws: List<u64>, above: BitLevels, i, j: ℕ, h: j < 64):
+        level(ws, above).has(64 * i + j) = word(ws, i).bit_at(j)
+    {
+        have at: level(ws, above).has(64 * i + j) = word(ws, (64 * i + j) / 64).bit_at((64 * i + j) % 64) := Refl();
         by rw(at, place_word(i, j, h), place_bit(i, j, h))
     }
 
@@ -310,7 +350,8 @@ namespace BitLevels {
             top(w) => λ _ => BitVec::first_from_first(w, x),
             level(ws, above) with (ih) => λ sums => {
                 let ⟨rest, _, agree⟩ := sums;
-                have here: FirstFrom((word(ws, x / 64)).bit_at, x % 64, word(ws, x / 64).first_from(x % 64)) := BitVec::first_from_first(_, _);
+                have here: FirstFrom(word(ws, x / 64).bit_at, x % 64, word(ws, x / 64).first_from(x % 64)) :=
+                    BitVec::first_from_first(_, _);
                 have there: FirstFrom(above.has, x / 64 + 1, above.next_ge(x / 64 + 1)) := ih(x / 64 + 1, rest);
                 match word(ws, x / 64).first_from(x % 64) {
                     Some(j) => {
@@ -334,7 +375,8 @@ namespace BitLevels {
                         Some(i) => {
                             let ⟨some, after, least⟩ := there;
                             have full: occupied(word(ws, i)) := Eq::trans(agree(i), some);
-                            have low: FirstFrom((word(ws, i)).bit_at, 0, word(ws, i).first_from(0)) := BitVec::first_from_first(_, _);
+                            have low: FirstFrom(word(ws, i).bit_at, 0, word(ws, i).first_from(0)) :=
+                                BitVec::first_from_first(_, _);
                             match word(ws, i).first_from(0) {
                                 None => {
                                     let ⟨j, set⟩ := occupied_bit(full);
@@ -348,13 +390,15 @@ namespace BitLevels {
                                             Inl(more) => {
                                                 have first: i <= z / 64 := least(z / 64, more, has_above(agree, there));
                                                 if w: z / 64 = i {
-                                                    have low: j <= z % 64 := lowest(z % 64, by omega, Eq::trans(has_in(ws, above, w), there));
+                                                    have low: j <= z % 64 :=
+                                                        lowest(z % 64, by omega, Eq::trans(has_in(ws, above, w), there));
                                                     by omega
                                                 } else {
                                                     by omega
                                                 }
                                             },
-                                            Inr(⟨w, p⟩) => impossible_ft(Eq::trans(has_in(ws, above, w).trans(here(z % 64, p)), there)),
+                                            Inr(⟨w, p⟩) =>
+                                                impossible_ft(Eq::trans(has_in(ws, above, w).trans(here(z % 64, p)), there)),
                                         }
                                     }⟩
                                 },
@@ -371,7 +415,8 @@ namespace BitLevels {
             top(w) => λ _ => BitVec::last_to_last(w, x),
             level(ws, above) with (ih) => λ sums => {
                 let ⟨rest, _, agree⟩ := sums;
-                have here: LastTo((word(ws, x / 64)).bit_at, x % 64, word(ws, x / 64).last_to(x % 64)) := BitVec::last_to_last(_, _);
+                have here: LastTo(word(ws, x / 64).bit_at, x % 64, word(ws, x / 64).last_to(x % 64)) :=
+                    BitVec::last_to_last(_, _);
                 match word(ws, x / 64).last_to(x % 64) {
                     Some(j) => {
                         let ⟨set, early, most⟩ := here;
@@ -388,19 +433,23 @@ namespace BitLevels {
                         }⟩
                     },
                     None => {
-                        have not_here: (∀ z <= x, z / 64 = x / 64 → (level(ws, above)).has(z) = false) := λ z le w => has_in(ws, above, w).trans(here(z % 64, by omega));
+                        have not_here: (∀ z <= x, z / 64 = x / 64 → level(ws, above).has(z) = false) :=
+                            λ z le w => has_in(ws, above, w).trans(here(z % 64, by omega));
                         match block: x / 64 {
                             0 => λ z le => not_here(z, le, by omega),
                             k + 1 => {
                                 have there: LastTo(above.has, k, above.prev_le(k)) := ih(k, rest);
                                 match above.prev_le(k) {
-                                    None => λ z le => if w: z / 64 = Succ(k) { not_here(z, le, w) } else {
+                                    None => λ z le => if w: z / 64 = Succ(k) {
+                                        not_here(z, le, w)
+                                    } else {
                                         empty_word(Eq::trans(agree(z / 64), there(z / 64, by omega)), z % 64)
                                     },
                                     Some(i) => {
                                         let ⟨some, before, most⟩ := there;
                                         have full: occupied(word(ws, i)) := Eq::trans(agree(i), some);
-                                        have high: LastTo((word(ws, i)).bit_at, 63, word(ws, i).last_to(63)) := BitVec::last_to_last(_, _);
+                                        have high: LastTo(word(ws, i).bit_at, 63, word(ws, i).last_to(63)) :=
+                                            BitVec::last_to_last(_, _);
                                         match word(ws, i).last_to(63) {
                                             None => {
                                                 let ⟨j, set⟩ := occupied_bit(full);
@@ -413,9 +462,11 @@ namespace BitLevels {
                                                     if w: z / 64 = Succ(k) {
                                                         impossible_ft(Eq::trans(not_here(z, le, w), there))
                                                     } else {
-                                                        have last: z / 64 <= i := most(z / 64, by omega, has_above(agree, there));
+                                                        have last: z / 64 <= i :=
+                                                            most(z / 64, by omega, has_above(agree, there));
                                                         if w: z / 64 = i {
-                                                            have low: z % 64 <= j := highest(z % 64, by omega, Eq::trans(has_in(ws, above, w), there));
+                                                            have low: z % 64 <= j :=
+                                                                highest(z % 64, by omega, Eq::trans(has_in(ws, above, w), there));
                                                             by omega
                                                         } else {
                                                             by omega

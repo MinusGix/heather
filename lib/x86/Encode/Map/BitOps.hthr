@@ -42,8 +42,9 @@ namespace BitOps {
     // `code` is the legacy opcode and `moved` the promoted one.
     fn count(code, moved: ℕ, f: Feature, x: List<Operands>, v: FlagEffect) → List<Form> {
         match v {
-            set => Form::op(code, [When::mandatory(MandatoryPrefix::pF3), When::has(f)], x) ++ Form::promoted(moved, [When::has(f)], x ++ [Field::flagEffect(FlagEffect::set)]),
-            keep => Form::promoted(moved, [When::has(f)], x ++ [Field::flagEffect(FlagEffect::keep)])
+            set =>
+                Form::op(code, [When::mandatory(MandatoryPrefix::pF3), When::has(f)], x) ++ Form::promoted(moved, [When::has(f)], x ++ [Field::flagEffect(FlagEffect::set)]),
+            keep => Form::promoted(moved, [When::has(f)], x ++ [Field::flagEffect(FlagEffect::keep)]),
         }
     }
 
@@ -51,7 +52,7 @@ namespace BitOps {
         match x {
             blsr => 1,
             blsmsk => 2,
-            blsi => 3
+            blsi => 3,
         }
     }
 
@@ -61,27 +62,42 @@ namespace BitOps {
     // LZCNT
     fn bitOpsForms(x: BitOps) → List<Form> {
         match x {
-            bt(sz, base, offset) => Form::op(0x0FA3, [], [Field::opSize(sz), Field::rm(base), Field::regSource(offset)]) ++ Form::op(0x0FBA, [When::digit(4)], [Field::opSize(sz), Field::rm(base), GeneralField::bitIndex(offset)]),
-            bitModify(bts, sz, base, offset) => Form::op(0x0FAB, [], [Field::opSize(sz), Field::rmwDest(base), Field::regSource(offset)]) ++ Form::op(0x0FBA, [When::digit(5)], [Field::opSize(sz), Field::rmwDest(base), GeneralField::bitIndex(offset)]),
-            bitModify(btr, sz, base, offset) => Form::op(0x0FB3, [], [Field::opSize(sz), Field::rmwDest(base), Field::regSource(offset)]) ++ Form::op(0x0FBA, [When::digit(6)], [Field::opSize(sz), Field::rmwDest(base), GeneralField::bitIndex(offset)]),
-            bitModify(btc, sz, base, offset) => Form::op(0x0FBA, [When::digit(7)], [Field::opSize(sz), Field::rmwDest(base), GeneralField::bitIndex(offset)]) ++ Form::op(0x0FBB, [], [Field::opSize(sz), Field::rmwDest(base), Field::regSource(offset)]),
+            bt(sz, base, offset) =>
+                Form::op(0x0FA3, [], [Field::opSize(sz), Field::rm(base), Field::regSource(offset)]) ++ Form::op(0x0FBA, [When::digit(4)], [Field::opSize(sz), Field::rm(base), GeneralField::bitIndex(offset)]),
+            bitModify(bts, sz, base, offset) =>
+                Form::op(0x0FAB, [], [Field::opSize(sz), Field::rmwDest(base), Field::regSource(offset)]) ++ Form::op(0x0FBA, [When::digit(5)], [Field::opSize(sz), Field::rmwDest(base), GeneralField::bitIndex(offset)]),
+            bitModify(btr, sz, base, offset) =>
+                Form::op(0x0FB3, [], [Field::opSize(sz), Field::rmwDest(base), Field::regSource(offset)]) ++ Form::op(0x0FBA, [When::digit(6)], [Field::opSize(sz), Field::rmwDest(base), GeneralField::bitIndex(offset)]),
+            bitModify(btc, sz, base, offset) =>
+                Form::op(0x0FBA, [When::digit(7)], [Field::opSize(sz), Field::rmwDest(base), GeneralField::bitIndex(offset)]) ++ Form::op(0x0FBB, [], [Field::opSize(sz), Field::rmwDest(base), Field::regSource(offset)]),
             scan(low, sz, dst, src) => Form::op(0x0FBC, [], [Field::opSize(sz), Field::regGpr(dst), Field::rm(src)]),
             scan(high, sz, dst, src) => Form::op(0x0FBD, [], [Field::opSize(sz), Field::regGpr(dst), Field::rm(src)]),
-            countZeros(low, sz, dst, src, e) => count(0x0FBC, 0x04F4, Feature::bmi1, [Field::opSize(sz), Field::regGpr(dst), Field::rm(src)], e),
-            countZeros(high, sz, dst, src, e) => count(0x0FBD, 0x04F5, Feature::lzcnt, [Field::opSize(sz), Field::regGpr(dst), Field::rm(src)], e),
-            popcnt(sz, dst, src, e) => count(0x0FB8, 0x0488, Feature::popcnt, [Field::opSize(sz), Field::regGpr(dst), Field::rm(src)], e),
-            bls(o, sz, dst, src, e) => Form::vectorIf([When::digit(blsPlace(o))], MandatoryPrefix::np, 0x0F38F3, [Line::vexOrApx([Feature::bmi1], WBit::wig)], [Field::opSize32or64(sz), Field::vvvvGpr(dst), Field::rm(src), Field::flagEffect(e)]),
-            andn(sz, dst, left, right, e) => Form::vector(MandatoryPrefix::np, 0x0F38F2, [Line::vexOrApx([Feature::bmi1], WBit::wig)], [Field::opSize32or64(sz), Field::regGpr(dst), Field::vvvvGpr(left), Field::rm(right), Field::flagEffect(e)]),
-            bextr(sz, dst, src, control, e) => Form::vector(MandatoryPrefix::np, 0x0F38F7, [Line::vexOrApx([Feature::bmi1], WBit::wig)], [Field::opSize32or64(sz), Field::regGpr(dst), Field::rm(src), Field::vvvvGpr(control), Field::flagEffect(e)]),
-            bzhi(sz, dst, src, index, e) => Form::vector(MandatoryPrefix::np, 0x0F38F5, [Line::vexOrApx([Feature::bmi2], WBit::wig)], [Field::opSize32or64(sz), Field::regGpr(dst), Field::rm(src), Field::vvvvGpr(index), Field::flagEffect(e)]),
-            pdep(sz, dst, src, mask) => Form::vector(MandatoryPrefix::pF2, 0x0F38F5, [Line::vexOrApx([Feature::bmi2], WBit::wig)], [Field::opSize32or64(sz), Field::regGpr(dst), Field::vvvvGpr(src), Field::rm(mask)]),
-            pext(sz, dst, src, mask) => Form::vector(MandatoryPrefix::pF3, 0x0F38F5, [Line::vexOrApx([Feature::bmi2], WBit::wig)], [Field::opSize32or64(sz), Field::regGpr(dst), Field::vvvvGpr(src), Field::rm(mask)]),
-            setcc(c, dst) => Form::op(0x0F90, [], [Field::cond(c), Field::rm(dst)]) ++ Form::map4(0x0440, [When::mandatory(MandatoryPrefix::pF2), When::has(Feature::apxNciNddNf)], [Field::cond(c), Field::rm(dst)]),
-            setzucc(c, dst) => Form::map4(0x0440, [When::mandatory(MandatoryPrefix::pF2), When::has(Feature::apxNciNddNf)], [Field::nd, Field::cond(c), Field::rmGpr(dst)]),
+            countZeros(low, sz, dst, src, e) =>
+                count(0x0FBC, 0x04F4, Feature::bmi1, [Field::opSize(sz), Field::regGpr(dst), Field::rm(src)], e),
+            countZeros(high, sz, dst, src, e) =>
+                count(0x0FBD, 0x04F5, Feature::lzcnt, [Field::opSize(sz), Field::regGpr(dst), Field::rm(src)], e),
+            popcnt(sz, dst, src, e) =>
+                count(0x0FB8, 0x0488, Feature::popcnt, [Field::opSize(sz), Field::regGpr(dst), Field::rm(src)], e),
+            bls(o, sz, dst, src, e) =>
+                Form::vectorIf([When::digit(blsPlace(o))], MandatoryPrefix::np, 0x0F38F3, [Line::vexOrApx([Feature::bmi1], WBit::wig)], [Field::opSize32or64(sz), Field::vvvvGpr(dst), Field::rm(src), Field::flagEffect(e)]),
+            andn(sz, dst, left, right, e) =>
+                Form::vector(MandatoryPrefix::np, 0x0F38F2, [Line::vexOrApx([Feature::bmi1], WBit::wig)], [Field::opSize32or64(sz), Field::regGpr(dst), Field::vvvvGpr(left), Field::rm(right), Field::flagEffect(e)]),
+            bextr(sz, dst, src, control, e) =>
+                Form::vector(MandatoryPrefix::np, 0x0F38F7, [Line::vexOrApx([Feature::bmi1], WBit::wig)], [Field::opSize32or64(sz), Field::regGpr(dst), Field::rm(src), Field::vvvvGpr(control), Field::flagEffect(e)]),
+            bzhi(sz, dst, src, index, e) =>
+                Form::vector(MandatoryPrefix::np, 0x0F38F5, [Line::vexOrApx([Feature::bmi2], WBit::wig)], [Field::opSize32or64(sz), Field::regGpr(dst), Field::rm(src), Field::vvvvGpr(index), Field::flagEffect(e)]),
+            pdep(sz, dst, src, mask) =>
+                Form::vector(MandatoryPrefix::pF2, 0x0F38F5, [Line::vexOrApx([Feature::bmi2], WBit::wig)], [Field::opSize32or64(sz), Field::regGpr(dst), Field::vvvvGpr(src), Field::rm(mask)]),
+            pext(sz, dst, src, mask) =>
+                Form::vector(MandatoryPrefix::pF3, 0x0F38F5, [Line::vexOrApx([Feature::bmi2], WBit::wig)], [Field::opSize32or64(sz), Field::regGpr(dst), Field::vvvvGpr(src), Field::rm(mask)]),
+            setcc(c, dst) =>
+                Form::op(0x0F90, [], [Field::cond(c), Field::rm(dst)]) ++ Form::map4(0x0440, [When::mandatory(MandatoryPrefix::pF2), When::has(Feature::apxNciNddNf)], [Field::cond(c), Field::rm(dst)]),
+            setzucc(c, dst) =>
+                Form::map4(0x0440, [When::mandatory(MandatoryPrefix::pF2), When::has(Feature::apxNciNddNf)], [Field::nd, Field::cond(c), Field::rmGpr(dst)]),
             crc32(sz, dst, src) => {
                 let parts: List<Operands> := [Field::opSizeOrByte(sz), Field::regGpr(dst), Field::rm(src)];
                 Form::op(0x0F38F0, [When::mandatory(MandatoryPrefix::pF2), When::has(Feature::sse42)], parts) ++ Form::map4(0x04F0, [When::noRep, When::has(Feature::sse42)], parts)
-            }
+            },
         }
     }
 }

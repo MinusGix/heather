@@ -10,19 +10,19 @@ fn cd_flip(l: ℕ) → ℕ {
 fn cd_false(l: ℕ, a: NatMap<Bool>) → Bool {
     match lit_under(l, a) {
         None => false,
-        Some(b) => neg(b)
+        Some(b) => neg(b),
     }
 }
 
 struct CDRow {
     lits: List<ℕ>,
     left: ℕ,
-    right: ℕ
+    right: ℕ,
 }
 
 struct CDPending {
     id: ℕ,
-    unit: Option<ℕ>
+    unit: Option<ℕ>,
 }
 
 struct CDWatch {
@@ -58,7 +58,9 @@ fn watch_insert(w: CDWatch, id: ℕ, c: List<ℕ>) → CDWatch {
     }
 }
 
-fn replacement(r: CDRow, other: ℕ, a: NatMap<Bool>) → Option<ℕ> { r.lits.find(λ(l: ℕ) => both(neg(same(l, other)), neg(cd_false(l, a)))) }
+fn replacement(r: CDRow, other: ℕ, a: NatMap<Bool>) → Option<ℕ> {
+    r.lits.find(λ(l: ℕ) => both(neg(same(l, other)), neg(cd_false(l, a))))
+}
 
 fn visit(w: CDWatch, a: NatMap<Bool>, dead, id: ℕ) → CDWatch {
     match w.rows(id) {
@@ -121,6 +123,14 @@ fn cd_unique(xs: List<ℕ>, seen: NatMap<Bool>) → List<ℕ> {
 
 theorem notice_empty(a: NatMap<Bool>): cd_notice([], a) = CDQuiet { Refl() }
 
-theorem empty_conflict(w: CDWatch, id: ℕ, a: NatMap<Bool>): cd_notice(watch_insert(w, id, []).pending, a) = CDConflict(id) { Refl() }
+theorem empty_conflict(w: CDWatch, id: ℕ, a: NatMap<Bool>):
+    cd_notice(watch_insert(w, id, []).pending, a) = CDConflict(id)
+{
+    Refl()
+}
 
-theorem initial_unit(w: CDWatch, id, l: ℕ): cd_notice(watch_insert(w, id, [l]).pending, vacant<Bool>) = CDPropagate(id, l, w.pending) { Refl() }
+theorem initial_unit(w: CDWatch, id, l: ℕ):
+    cd_notice(watch_insert(w, id, [l]).pending, vacant<Bool>) = CDPropagate(id, l, w.pending)
+{
+    Refl()
+}

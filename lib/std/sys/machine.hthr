@@ -18,7 +18,7 @@ import self::machine::word_repr_find;
 namespace LaidExample {
     struct Header {
         tag: BitVec(8),
-        length: BitVec(16)
+        length: BitVec(16),
     }
 
     fn pack(p: BitVec(8) × BitVec(16)) → Header { Header::mk(p.fst, p.snd) }
@@ -39,5 +39,9 @@ namespace LaidExample {
 
     theorem length_offset(): schema().part(Latest).offset = 2 { Refl() }
 
-    theorem length_read(bs: List<BitVec(8)>, at: ℕ): Stored::u16_be().get(bs, at + 2) = schema().codec.get(bs, at).length { schema().part(Latest).reads(bs, at) }
+    theorem length_read(bs: List<BitVec(8)>, at: ℕ):
+        Stored::u16_be().get(bs, at + 2) = schema().codec.get(bs, at).length
+    {
+        schema().part(Latest).reads(bs, at)
+    }
 }

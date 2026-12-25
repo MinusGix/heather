@@ -31,7 +31,11 @@ theorem says_missing: Error::missing.text() = b"no such file" { Refl() }
 theorem says_another: (Error { number: 104 }).text() = b"error 104" { Refl() }
 
 // Linux has more errors than these. They are told with their numbers.
-theorem says_number(number: ℕ, a: ¬(number = 0), b: ¬(number = 2), c: ¬(number = 13), d: ¬(number = 17), e: ¬(number = 21), f: ¬(number = 28), g: ¬(number = 90)): Error::told(number) = f"error {number}" {
+theorem says_number(
+    number: ℕ,
+    a: ¬(number = 0), b: ¬(number = 2), c: ¬(number = 13), d: ¬(number = 17), e: ¬(number = 21), f: ¬(number = 28),
+    g: ¬(number = 90),
+): Error::told(number) = f"error {number}" {
     have known: Error::known(number) = f"error {number}" := match number {
         0 => false_elim(a(Refl())),
         2 => false_elim(b(Refl())),

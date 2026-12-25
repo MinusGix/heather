@@ -31,20 +31,30 @@ namespace FloatPredicate {
 }
 
 namespace SimdField {
-    fn scalarForm<α>(mask: DecodeM(α)) → DecodeM(ScalarForm<α>) { Field::byEncoding(DecodeM::pure(ScalarForm::legacy), DecodeM::pure(ScalarForm::vex), { DecodeM::pure(ScalarForm::evex((<- mask))) }) }
+    fn scalarForm<α>(mask: DecodeM(α)) → DecodeM(ScalarForm<α>) {
+        Field::byEncoding(DecodeM::pure(ScalarForm::legacy), DecodeM::pure(ScalarForm::vex), { DecodeM::pure(ScalarForm::evex((<- mask))) })
+    }
 
     fn imm6 → DecodeM(Bits(6)) { DecodeM::pure(Bits::zext(6, (<- Field::imm8))) }
 
     fn neededMask → DecodeM(Writemask) { DecodeM::orInvalid((<- Field::mergeMask)) }
 
-    fn shifted → DecodeM(Shifted) { if (<- Field::isMmx) { DecodeM::pure(Shifted::mmx((<- Field::mmxRm))) } else { Field::byEncoding({ DecodeM::pure(Shifted::legacy((<- Field::vecRm))) }, { DecodeM::pure(Shifted::vex((<- DecodeM::vexLength), (<- Field::vvvvVec), (<- Field::vecRm))) }, { DecodeM::pure(Shifted::evex((<- DecodeM::length), (<- Field::masking), (<- Field::vvvvVec), (<- Field::vecSource))) }) } }
+    fn shifted → DecodeM(Shifted) {
+        if (<- Field::isMmx) { DecodeM::pure(Shifted::mmx((<- Field::mmxRm))) } else { Field::byEncoding({ DecodeM::pure(Shifted::legacy((<- Field::vecRm))) }, { DecodeM::pure(Shifted::vex((<- DecodeM::vexLength), (<- Field::vvvvVec), (<- Field::vecRm))) }, { DecodeM::pure(Shifted::evex((<- DecodeM::length), (<- Field::masking), (<- Field::vvvvVec), (<- Field::vecSource))) }) }
+    }
 
     // `tests` are the predicates for immediates 0 to 6; 7 is always true.
-    fn intPredicate(tests: List<IntPredicate>) → DecodeM(IntPredicate) { DecodeM::pure(tests.getD((<- Field::controlByte(Choice::vpcmpImmediate, 3)).field(0, 3), IntPredicate::always)) }
+    fn intPredicate(tests: List<IntPredicate>) → DecodeM(IntPredicate) {
+        DecodeM::pure(tests.getD((<- Field::controlByte(Choice::vpcmpImmediate, 3)).field(0, 3), IntPredicate::always))
+    }
 
-    fn signedPredicate → DecodeM(IntPredicate) { intPredicate([IntPredicate::equal, IntPredicate::less, IntPredicate::lessOrEqual, IntPredicate::never, IntPredicate::notEqual, IntPredicate::greaterOrEqual, IntPredicate::greater]) }
+    fn signedPredicate → DecodeM(IntPredicate) {
+        intPredicate([IntPredicate::equal, IntPredicate::less, IntPredicate::lessOrEqual, IntPredicate::never, IntPredicate::notEqual, IntPredicate::greaterOrEqual, IntPredicate::greater])
+    }
 
-    fn unsignedPredicate → DecodeM(IntPredicate) { intPredicate([IntPredicate::equal, IntPredicate::below, IntPredicate::belowOrEqual, IntPredicate::never, IntPredicate::notEqual, IntPredicate::aboveOrEqual, IntPredicate::above]) }
+    fn unsignedPredicate → DecodeM(IntPredicate) {
+        intPredicate([IntPredicate::equal, IntPredicate::below, IntPredicate::belowOrEqual, IntPredicate::never, IntPredicate::notEqual, IntPredicate::aboveOrEqual, IntPredicate::above])
+    }
 
     fn maskPair → DecodeM(Bits(2)) { DecodeM::pure((<- Field::maskReg).number.slice(1, 2)) }
 
@@ -55,9 +65,13 @@ namespace SimdField {
         DecodeM::pure(StrCompare(char = if c.bit(0) { Size16Down::b16 } else { Size16Down::b8 }, length = length, aggregation = DecodeM::byTwoBits(c, 2, Aggregation::equalAny, Aggregation::ranges(sign), Aggregation::equalEach, Aggregation::equalOrdered), polarity = DecodeM::byTwoBits(c, 4, Polarity::positive, Polarity::negative, Polarity::positive, Polarity::maskedNegative), output = if c.bit(6) { ifSet } else { ifClear }))
     }
 
-    fn shiftedUnmasked → DecodeM(Shifted) { Field::byEncoding({ DecodeM::pure(Shifted::legacy((<- Field::vecRm))) }, { DecodeM::pure(Shifted::vex((<- DecodeM::vexLength), (<- Field::vvvvVec), (<- Field::vecRm))) }, { DecodeM::pure(Shifted::evex((<- DecodeM::length), Masking::none, (<- Field::vvvvVec), (<- Field::vecSource))) }) }
+    fn shiftedUnmasked → DecodeM(Shifted) {
+        Field::byEncoding({ DecodeM::pure(Shifted::legacy((<- Field::vecRm))) }, { DecodeM::pure(Shifted::vex((<- DecodeM::vexLength), (<- Field::vvvvVec), (<- Field::vecRm))) }, { DecodeM::pure(Shifted::evex((<- DecodeM::length), Masking::none, (<- Field::vvvvVec), (<- Field::vecSource))) })
+    }
 
-    fn gprToMask → DecodeM(MaskMove) { DecodeM::pure(MaskMove::fromGpr((<- Field::maskReg), (<- Field::gpr(Field::registerOnly(Field::rmNumber))))) }
+    fn gprToMask → DecodeM(MaskMove) {
+        DecodeM::pure(MaskMove::fromGpr((<- Field::maskReg), (<- Field::gpr(Field::registerOnly(Field::rmNumber)))))
+    }
 
     fn intoMask → DecodeM(MaskMove) {
         let dst <- Field::maskReg;
@@ -65,20 +79,25 @@ namespace SimdField {
     }
 
     // SSE has only the first eight predicates.
-    fn floatPredicate → DecodeM(FloatPredicate) { if beq((<- DecodeM::head).encoding, Encoding::legacy) { DecodeM::pure(FloatPredicate::ofByte((<- Field::controlByte(Choice::cmppsImmediate, 3)) & bv(7, 8))) } else { DecodeM::pure(FloatPredicate::ofByte((<- Field::controlByte(Choice::cmppsImmediate, 5)))) } }
+    fn floatPredicate → DecodeM(FloatPredicate) {
+        if beq((<- DecodeM::head).encoding, Encoding::legacy) { DecodeM::pure(FloatPredicate::ofByte((<- Field::controlByte(Choice::cmppsImmediate, 3)) & bv(7, 8))) } else { DecodeM::pure(FloatPredicate::ofByte((<- Field::controlByte(Choice::cmppsImmediate, 5)))) }
+    }
 
     // AVX10.2 8.1 calls the length bits both ignored and reserved.
-    fn checkComxLength → DecodeM(Unit) { DecodeM::mayRejectUnless(Choice::comxLength, beq((<- DecodeM::head).ll, bv(0, 2))) }
+    fn checkComxLength → DecodeM(Unit) {
+        DecodeM::mayRejectUnless(Choice::comxLength, beq((<- DecodeM::head).ll, bv(0, 2)))
+    }
 
     // ROUND reserves the high four bits, and BF16 ignores the low four.
     fn grid(x: Precision) → DecodeM(RoundGrid) {
         match x {
-            bfloat16 => { DecodeM::pure(RoundGrid(places = (<- Field::imm8).slice(4, 4), mode = Some(RoundMode::nearest), inexact = Inexact::suppressed)) },
+            bfloat16 =>
+                { DecodeM::pure(RoundGrid(places = (<- Field::imm8).slice(4, 4), mode = Some(RoundMode::nearest), inexact = Inexact::suppressed)) },
             _ => {
                 let scales := beq((<- DecodeM::head).encoding, Encoding::evex);
                 let b <- Field::controlByte(Choice::roundImmediate, if scales { 8 } else { 4 });
                 DecodeM::pure(RoundGrid(places = if scales { b.slice(4, 4) } else { bv(0, 4) }, mode = Field::modeIn(b), inexact = if b.bit(3) { Inexact::suppressed } else { Inexact::reported }))
-            }
+            },
         }
     }
 
@@ -92,7 +111,9 @@ namespace SimdField {
         DecodeM::pure(build(DecodeM::byTwoBits(b, 0, RangeOp::min, RangeOp::max, RangeOp::minAbs, RangeOp::maxAbs), DecodeM::byTwoBits(b, 2, RangeSign::left, RangeSign::selected, RangeSign::positive, RangeSign::negative), if b.bit(4) { NanRule::number } else { NanRule::nan }))
     }
 
-    fn rangeOp → DecodeM(FloatBinaryOp) { selection(Choice::rangeImmediate, 4, λ o sign _ => FloatBinaryOp::range(o, sign)) }
+    fn rangeOp → DecodeM(FloatBinaryOp) {
+        selection(Choice::rangeImmediate, 4, λ o sign _ => FloatBinaryOp::range(o, sign))
+    }
 
     fn minmaxOp → DecodeM(FloatBinaryOp) { selection(Choice::minmaxImmediate, 5, FloatBinaryOp::minmax) }
 
@@ -105,32 +126,38 @@ namespace SimdField {
     fn fromGprRounding(x: Size32Up, y: IeeePrecision) → DecodeM(Rounding) {
         match (x, y) {
             (b32, double) => Field::ignoredEr,
-            (_, _) => Field::er
+            (_, _) => Field::er,
         }
     }
 
     fn convertFromGpr(sign: Sign, dst: IeeePrecision) → DecodeM(SimdConvert) {
         let sz <- DecodeM::opSize32or64;
         match (<- fromGprRounding(sz, dst)) {
-            static(mode) => { DecodeM::pure(SimdConvert::fromGprStatic(sign, sz, dst, mode, (<- Field::vecReg), (<- Field::vvvvVec), (<- Field::vectorGpr))) },
-            _ => { DecodeM::pure(SimdConvert::fromGpr(sign, sz, dst, (<- Field::mergeInto(Field::gprMem)))) }
+            static(mode) =>
+                { DecodeM::pure(SimdConvert::fromGprStatic(sign, sz, dst, mode, (<- Field::vecReg), (<- Field::vvvvVec), (<- Field::vectorGpr))) },
+            _ => { DecodeM::pure(SimdConvert::fromGpr(sign, sz, dst, (<- Field::mergeInto(Field::gprMem)))) },
         }
     }
 
     fn convertToHalves → DecodeM(SimdConvert) {
         match (<- Field::sae) {
-            sae => { DecodeM::pure(SimdConvert::vcvtps2phSae((<- Field::masking), (<- Field::vecRm), (<- Field::vecReg), Field::modeIn((<- Field::imm8)))) },
-            _ => { DecodeM::pure(SimdConvert::vcvtps2ph((<- Field::vecDest), Field::modeIn((<- Field::imm8)))) }
+            sae =>
+                { DecodeM::pure(SimdConvert::vcvtps2phSae((<- Field::masking), (<- Field::vecRm), (<- Field::vecReg), Field::modeIn((<- Field::imm8)))) },
+            _ => { DecodeM::pure(SimdConvert::vcvtps2ph((<- Field::vecDest), Field::modeIn((<- Field::imm8)))) },
         }
     }
 
-    fn sha1Stage → DecodeM(Sha1Stage) { DecodeM::pure(DecodeM::byTwoBits((<- Field::imm8), 0, Sha1Stage::first, Sha1Stage::second, Sha1Stage::third, Sha1Stage::fourth)) }
+    fn sha1Stage → DecodeM(Sha1Stage) {
+        DecodeM::pure(DecodeM::byTwoBits((<- Field::imm8), 0, Sha1Stage::first, Sha1Stage::second, Sha1Stage::third, Sha1Stage::fourth))
+    }
 
     fn halfAt(control: Byte, i: ℕ) → Half { if control.bit(i) { Half::high } else { Half::low } }
 
     fn tileReg → DecodeM(TReg) { DecodeM::pure(TReg(number = (<- Field::maskOrTileReg))) }
 
-    fn tileRm → DecodeM(TReg) { DecodeM::pure(TReg(number = (<- Field::belowEight(Field::registerOnly(Field::rmNumber))))) }
+    fn tileRm → DecodeM(TReg) {
+        DecodeM::pure(TReg(number = (<- Field::belowEight(Field::registerOnly(Field::rmNumber)))))
+    }
 
     fn vvvvTile → DecodeM(TReg) { DecodeM::pure(TReg(number = (<- Field::belowEight(Field::vvvvNumber)))) }
 
@@ -139,8 +166,9 @@ namespace SimdField {
         <- DecodeM::require(beq(Head::rmOf((<- DecodeM::modrm)), 4));
         let a <- DecodeM::mem;
         match a.origin {
-            regs(base, stride) => DecodeM::pure(TileAddress(seg = a.seg, base = base, stride = stride, disp = a.disp, addressSize = a.addressSize)),
-            rip => DecodeM::invalid
+            regs(base, stride) =>
+                DecodeM::pure(TileAddress(seg = a.seg, base = base, stride = stride, disp = a.disp, addressSize = a.addressSize)),
+            rip => DecodeM::invalid,
         }
     }
 

@@ -7,6 +7,12 @@ export import self::bitvec::zero_mask;
 // A carry out of a two-bit register wraps to zero.
 theorem word_carry_example(): BCons(1, true, BCons(0, true, BNil)).add(BitVec::one) = BitVec::zero { Refl() }
 
-theorem word_signed_shift_example(): BCons(1, false, BCons(0, true, BNil)).arithmetic_shift_right(1) = BitVec::all_ones { Refl() }
+theorem word_signed_shift_example():
+    BCons(1, false, BCons(0, true, BNil)).arithmetic_shift_right(1) = BitVec::all_ones
+{
+    Refl()
+}
 
-theorem word_rotate_example(): BCons(1, true, BCons(0, false, BNil)).rotl(1) = BCons(1, false, BCons(0, true, BNil)) { Refl() }
+theorem word_rotate_example(): BCons(1, true, BCons(0, false, BNil)).rotl(1) = BCons(1, false, BCons(0, true, BNil)) {
+    Refl()
+}

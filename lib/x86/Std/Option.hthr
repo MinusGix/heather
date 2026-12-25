@@ -11,35 +11,35 @@ namespace Option {
     fn isSome<A>(x: Option<A>) → Bool {
         match x {
             None => false,
-            Some(_) => true
+            Some(_) => true,
         }
     }
 
     fn isNone<A>(x: Option<A>) → Bool {
         match x {
             None => true,
-            Some(_) => false
+            Some(_) => false,
         }
     }
 
     fn all<A>(p: A → Bool, y: Option<A>) → Bool {
         match y {
             None => true,
-            Some(a) => p(a)
+            Some(a) => p(a),
         }
     }
 
     fn any<A>(p: A → Bool, y: Option<A>) → Bool {
         match y {
             None => false,
-            Some(a) => p(a)
+            Some(a) => p(a),
         }
     }
 
     fn or<A>(x, b: Option<A>) → Option<A> {
         match x {
             Some(a) => Some(a),
-            None => b
+            None => b,
         }
     }
 
@@ -50,8 +50,8 @@ namespace Option {
             None => None,
             Some(a) => match p(a) {
                 true => Some(a),
-                false => None
-            }
+                false => None,
+            },
         }
     }
 }

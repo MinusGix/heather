@@ -12,7 +12,11 @@ namespace Ring<K: CommRing> {
         }
     }
 
-    theorem sum_of_step(n: ℕ, { F, f: ℕ → K }, start: F(0) ≈ 0, step: ∀ k: ℕ, F(Succ(k)) - F(k) ≈ f(k)): ∑ i < n, f(i) ≈ F(n) {
+    theorem sum_of_step(
+        n: ℕ, { F, f: ℕ → K },
+        start: F(0) ≈ 0,
+        step: ∀ k: ℕ, F(Succ(k)) - F(k) ≈ f(k),
+    ): ∑ i < n, f(i) ≈ F(n) {
         match n {
             0 => K.symm(start),
             m + 1 with (ih) => by ring(ih, step(m)),
@@ -75,7 +79,9 @@ namespace Ring<K: CommRing> {
         }
     }
 
-    theorem falling_step(x: K, n: ℕ): falling(x + 1, Succ(n)) - falling(x, Succ(n)) ≈ K.of_nat(Succ(n)) * falling(x, n) {
+    theorem falling_step(x: K, n: ℕ):
+        falling(x + 1, Succ(n)) - falling(x, Succ(n)) ≈ K.of_nat(Succ(n)) * falling(x, n)
+    {
         by ring(falling_add_one(x, n))
     }
 
@@ -114,7 +120,12 @@ namespace OrderedRing<K: OrderedRing> {
     }
 
     // A sequence that shrinks by the factor `q` from `n` on.
-    theorem geometric_le({ x: ℕ → K }, { q: K }, n: ℕ, hq: 0 <= q, step: ∀ k: ℕ, n <= k → x(Succ(k)) <= x(k) * q, j: ℕ): x(n + j) <= x(n) * q ^ j {
+    theorem geometric_le(
+        { x: ℕ → K }, { q: K }, n: ℕ,
+        hq: 0 <= q,
+        step: ∀ k: ℕ, n <= k → x(Succ(k)) <= x(k) * q,
+        j: ℕ,
+    ): x(n + j) <= x(n) * q ^ j {
         match j {
             0 => {
                 have same: x(n + 0) = x(n) := by rw(plus_zero_right(n));
@@ -127,7 +138,7 @@ namespace OrderedRing<K: OrderedRing> {
                 have same: x(n + Succ(i)) = x(Succ(n + i)) := by rw(plus_succ(n, i));
                 calc {
                     x(n + Succ(i)) <= x(Succ(n + i)) := K.le_of_same(K.same_of_eq(same)),
-                    <= x(n) * (p * q) := by linarith,
+                    _ <= x(n) * (p * q) := by linarith,
                 }
             },
         }

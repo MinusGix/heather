@@ -35,7 +35,7 @@ namespace Native {
             w8 => Size::b8,
             w16 => Size::b16,
             w32 => Size::b32,
-            w64 => Size::b64
+            w64 => Size::b64,
         }
     }
 
@@ -45,7 +45,7 @@ namespace Native {
             w8 => Act::low(Size::b8, x),
             w16 => Act::low(Size::b16, x),
             w32 => Act::low(Size::b32, x),
-            w64 => x
+            w64 => x,
         }
     }
 
@@ -54,7 +54,7 @@ namespace Native {
     fn work_up(w: Width) → Size16Up {
         match w {
             w64 => Size16Up::b64,
-            _ => Size16Up::b32
+            _ => Size16Up::b32,
         }
     }
 
@@ -65,7 +65,7 @@ namespace Native {
             equal => Cond::equal,
             below => Cond::below,
             at_most => Cond::belowOrEqual,
-            signed_below => Cond::less
+            signed_below => Cond::less,
         }
     }
 
@@ -76,7 +76,7 @@ namespace Native {
             times => AluOp::add,
             both => AluOp::and,
             either => AluOp::or,
-            differ => AluOp::xor
+            differ => AluOp::xor,
         }
     }
 
@@ -91,184 +91,312 @@ namespace Native {
             w8 => Refl(),
             w16 => Refl(),
             w32 => Refl(),
-            w64 => BitVec::resize_self(64, x)
+            w64 => BitVec::resize_self(64, x),
         }
     }
 
-    theorem equal8(a, b: Bits(8)): Cond::holds(Scalar::compareFlags(a, b)(no_flags), Cond::equal) = a.eq_bit(b) { by bv_decide }
+    theorem equal8(a, b: Bits(8)): Cond::holds(Scalar::compareFlags(a, b)(no_flags), Cond::equal) = a.eq_bit(b) {
+        by bv_decide
+    }
 
-    theorem equal16(a, b: Bits(16)): Cond::holds(Scalar::compareFlags(a, b)(no_flags), Cond::equal) = a.eq_bit(b) { by bv_decide }
+    theorem equal16(a, b: Bits(16)): Cond::holds(Scalar::compareFlags(a, b)(no_flags), Cond::equal) = a.eq_bit(b) {
+        by bv_decide
+    }
 
-    theorem equal32(a, b: Bits(32)): Cond::holds(Scalar::compareFlags(a, b)(no_flags), Cond::equal) = a.eq_bit(b) { by bv_decide }
+    theorem equal32(a, b: Bits(32)): Cond::holds(Scalar::compareFlags(a, b)(no_flags), Cond::equal) = a.eq_bit(b) {
+        by bv_decide
+    }
 
-    theorem equal64(a, b: Bits(64)): Cond::holds(Scalar::compareFlags(a, b)(no_flags), Cond::equal) = a.eq_bit(b) { by bv_decide }
+    theorem equal64(a, b: Bits(64)): Cond::holds(Scalar::compareFlags(a, b)(no_flags), Cond::equal) = a.eq_bit(b) {
+        by bv_decide
+    }
 
-    theorem below8(a, b: Bits(8)): Cond::holds(Scalar::compareFlags(a, b)(no_flags), Cond::below) = a.unsigned_lt_bit(b) { by bv_decide }
+    theorem below8(a, b: Bits(8)):
+        Cond::holds(Scalar::compareFlags(a, b)(no_flags), Cond::below) = a.unsigned_lt_bit(b)
+    {
+        by bv_decide
+    }
 
-    theorem below16(a, b: Bits(16)): Cond::holds(Scalar::compareFlags(a, b)(no_flags), Cond::below) = a.unsigned_lt_bit(b) { by bv_decide }
+    theorem below16(a, b: Bits(16)):
+        Cond::holds(Scalar::compareFlags(a, b)(no_flags), Cond::below) = a.unsigned_lt_bit(b)
+    {
+        by bv_decide
+    }
 
-    theorem below32(a, b: Bits(32)): Cond::holds(Scalar::compareFlags(a, b)(no_flags), Cond::below) = a.unsigned_lt_bit(b) { by bv_decide }
+    theorem below32(a, b: Bits(32)):
+        Cond::holds(Scalar::compareFlags(a, b)(no_flags), Cond::below) = a.unsigned_lt_bit(b)
+    {
+        by bv_decide
+    }
 
-    theorem below64(a, b: Bits(64)): Cond::holds(Scalar::compareFlags(a, b)(no_flags), Cond::below) = a.unsigned_lt_bit(b) { by bv_decide }
+    theorem below64(a, b: Bits(64)):
+        Cond::holds(Scalar::compareFlags(a, b)(no_flags), Cond::below) = a.unsigned_lt_bit(b)
+    {
+        by bv_decide
+    }
 
-    theorem most8(a, b: Bits(8)): Cond::holds(Scalar::compareFlags(a, b)(no_flags), Cond::belowOrEqual) = a.unsigned_le_bit(b) { by bv_decide }
+    theorem most8(a, b: Bits(8)):
+        Cond::holds(Scalar::compareFlags(a, b)(no_flags), Cond::belowOrEqual) = a.unsigned_le_bit(b)
+    {
+        by bv_decide
+    }
 
-    theorem most16(a, b: Bits(16)): Cond::holds(Scalar::compareFlags(a, b)(no_flags), Cond::belowOrEqual) = a.unsigned_le_bit(b) { by bv_decide }
+    theorem most16(a, b: Bits(16)):
+        Cond::holds(Scalar::compareFlags(a, b)(no_flags), Cond::belowOrEqual) = a.unsigned_le_bit(b)
+    {
+        by bv_decide
+    }
 
-    theorem most32(a, b: Bits(32)): Cond::holds(Scalar::compareFlags(a, b)(no_flags), Cond::belowOrEqual) = a.unsigned_le_bit(b) { by bv_decide }
+    theorem most32(a, b: Bits(32)):
+        Cond::holds(Scalar::compareFlags(a, b)(no_flags), Cond::belowOrEqual) = a.unsigned_le_bit(b)
+    {
+        by bv_decide
+    }
 
-    theorem most64(a, b: Bits(64)): Cond::holds(Scalar::compareFlags(a, b)(no_flags), Cond::belowOrEqual) = a.unsigned_le_bit(b) { by bv_decide }
+    theorem most64(a, b: Bits(64)):
+        Cond::holds(Scalar::compareFlags(a, b)(no_flags), Cond::belowOrEqual) = a.unsigned_le_bit(b)
+    {
+        by bv_decide
+    }
 
-    theorem less8(a, b: Bits(8)): Cond::holds(Scalar::compareFlags(a, b)(no_flags), Cond::less) = a.signed_lt_bit(b) { by bv_decide }
+    theorem less8(a, b: Bits(8)): Cond::holds(Scalar::compareFlags(a, b)(no_flags), Cond::less) = a.signed_lt_bit(b) {
+        by bv_decide
+    }
 
-    theorem less16(a, b: Bits(16)): Cond::holds(Scalar::compareFlags(a, b)(no_flags), Cond::less) = a.signed_lt_bit(b) { by bv_decide }
+    theorem less16(a, b: Bits(16)): Cond::holds(Scalar::compareFlags(a, b)(no_flags), Cond::less) = a.signed_lt_bit(b) {
+        by bv_decide
+    }
 
-    theorem less32(a, b: Bits(32)): Cond::holds(Scalar::compareFlags(a, b)(no_flags), Cond::less) = a.signed_lt_bit(b) { by bv_decide }
+    theorem less32(a, b: Bits(32)): Cond::holds(Scalar::compareFlags(a, b)(no_flags), Cond::less) = a.signed_lt_bit(b) {
+        by bv_decide
+    }
 
-    theorem less64(a, b: Bits(64)): Cond::holds(Scalar::compareFlags(a, b)(no_flags), Cond::less) = a.signed_lt_bit(b) { by bv_decide }
+    theorem less64(a, b: Bits(64)): Cond::holds(Scalar::compareFlags(a, b)(no_flags), Cond::less) = a.signed_lt_bit(b) {
+        by bv_decide
+    }
 
     // The flags after a comparison say how the numbers compare.
-    theorem compare_right(k: Compare, w: Width, a, b: Bits(64)): Cond::holds(Scalar::compareFlags(Act::low(size_of(w), a), Act::low(size_of(w), b))(no_flags), cond_of(k)) = compare_of(k, low_part(w, a), low_part(w, b)) {
+    theorem compare_right(k: Compare, w: Width, a, b: Bits(64)):
+        Cond::holds(Scalar::compareFlags(Act::low(size_of(w), a), Act::low(size_of(w), b))(no_flags), cond_of(k)) = compare_of(k, low_part(w, a), low_part(w, b))
+    {
         match k {
             equal => match w {
                 w8 => equal8(_, _),
                 w16 => equal16(_, _),
                 w32 => equal32(_, _),
-                w64 => equal64(_, _)
+                w64 => equal64(_, _),
             },
             below => match w {
                 w8 => below8(_, _),
                 w16 => below16(_, _),
                 w32 => below32(_, _),
-                w64 => below64(_, _)
+                w64 => below64(_, _),
             },
             at_most => match w {
                 w8 => most8(_, _),
                 w16 => most16(_, _),
                 w32 => most32(_, _),
-                w64 => most64(_, _)
+                w64 => most64(_, _),
             },
             signed_below => match w {
                 w8 => less8(_, _),
                 w16 => less16(_, _),
                 w32 => less32(_, _),
-                w64 => less64(_, _)
-            }
+                w64 => less64(_, _),
+            },
         }
     }
 
     // ## A comparison with the operands turned around
+
     // The processor compares with a constant only if it is the second operand.
     fn turned_cond(k: Compare) → Cond {
         match k {
             equal => Cond::equal,
             below => Cond::above,
             at_most => Cond::aboveOrEqual,
-            signed_below => Cond::greater
+            signed_below => Cond::greater,
         }
     }
 
-    theorem turned_equal8(a, b: Bits(8)): Cond::holds(Scalar::compareFlags(b, a)(no_flags), Cond::equal) = a.eq_bit(b) { by bv_decide }
+    theorem turned_equal8(a, b: Bits(8)): Cond::holds(Scalar::compareFlags(b, a)(no_flags), Cond::equal) = a.eq_bit(b) {
+        by bv_decide
+    }
 
-    theorem turned_equal16(a, b: Bits(16)): Cond::holds(Scalar::compareFlags(b, a)(no_flags), Cond::equal) = a.eq_bit(b) { by bv_decide }
+    theorem turned_equal16(a, b: Bits(16)):
+        Cond::holds(Scalar::compareFlags(b, a)(no_flags), Cond::equal) = a.eq_bit(b)
+    {
+        by bv_decide
+    }
 
-    theorem turned_equal32(a, b: Bits(32)): Cond::holds(Scalar::compareFlags(b, a)(no_flags), Cond::equal) = a.eq_bit(b) { by bv_decide }
+    theorem turned_equal32(a, b: Bits(32)):
+        Cond::holds(Scalar::compareFlags(b, a)(no_flags), Cond::equal) = a.eq_bit(b)
+    {
+        by bv_decide
+    }
 
-    theorem turned_equal64(a, b: Bits(64)): Cond::holds(Scalar::compareFlags(b, a)(no_flags), Cond::equal) = a.eq_bit(b) { by bv_decide }
+    theorem turned_equal64(a, b: Bits(64)):
+        Cond::holds(Scalar::compareFlags(b, a)(no_flags), Cond::equal) = a.eq_bit(b)
+    {
+        by bv_decide
+    }
 
-    theorem turned_below8(a, b: Bits(8)): Cond::holds(Scalar::compareFlags(b, a)(no_flags), Cond::above) = a.unsigned_lt_bit(b) { by bv_decide }
+    theorem turned_below8(a, b: Bits(8)):
+        Cond::holds(Scalar::compareFlags(b, a)(no_flags), Cond::above) = a.unsigned_lt_bit(b)
+    {
+        by bv_decide
+    }
 
-    theorem turned_below16(a, b: Bits(16)): Cond::holds(Scalar::compareFlags(b, a)(no_flags), Cond::above) = a.unsigned_lt_bit(b) { by bv_decide }
+    theorem turned_below16(a, b: Bits(16)):
+        Cond::holds(Scalar::compareFlags(b, a)(no_flags), Cond::above) = a.unsigned_lt_bit(b)
+    {
+        by bv_decide
+    }
 
-    theorem turned_below32(a, b: Bits(32)): Cond::holds(Scalar::compareFlags(b, a)(no_flags), Cond::above) = a.unsigned_lt_bit(b) { by bv_decide }
+    theorem turned_below32(a, b: Bits(32)):
+        Cond::holds(Scalar::compareFlags(b, a)(no_flags), Cond::above) = a.unsigned_lt_bit(b)
+    {
+        by bv_decide
+    }
 
-    theorem turned_below64(a, b: Bits(64)): Cond::holds(Scalar::compareFlags(b, a)(no_flags), Cond::above) = a.unsigned_lt_bit(b) { by bv_decide }
+    theorem turned_below64(a, b: Bits(64)):
+        Cond::holds(Scalar::compareFlags(b, a)(no_flags), Cond::above) = a.unsigned_lt_bit(b)
+    {
+        by bv_decide
+    }
 
-    theorem turned_at_most8(a, b: Bits(8)): Cond::holds(Scalar::compareFlags(b, a)(no_flags), Cond::aboveOrEqual) = a.unsigned_le_bit(b) { by bv_decide }
+    theorem turned_at_most8(a, b: Bits(8)):
+        Cond::holds(Scalar::compareFlags(b, a)(no_flags), Cond::aboveOrEqual) = a.unsigned_le_bit(b)
+    {
+        by bv_decide
+    }
 
-    theorem turned_at_most16(a, b: Bits(16)): Cond::holds(Scalar::compareFlags(b, a)(no_flags), Cond::aboveOrEqual) = a.unsigned_le_bit(b) { by bv_decide }
+    theorem turned_at_most16(a, b: Bits(16)):
+        Cond::holds(Scalar::compareFlags(b, a)(no_flags), Cond::aboveOrEqual) = a.unsigned_le_bit(b)
+    {
+        by bv_decide
+    }
 
-    theorem turned_at_most32(a, b: Bits(32)): Cond::holds(Scalar::compareFlags(b, a)(no_flags), Cond::aboveOrEqual) = a.unsigned_le_bit(b) { by bv_decide }
+    theorem turned_at_most32(a, b: Bits(32)):
+        Cond::holds(Scalar::compareFlags(b, a)(no_flags), Cond::aboveOrEqual) = a.unsigned_le_bit(b)
+    {
+        by bv_decide
+    }
 
-    theorem turned_at_most64(a, b: Bits(64)): Cond::holds(Scalar::compareFlags(b, a)(no_flags), Cond::aboveOrEqual) = a.unsigned_le_bit(b) { by bv_decide }
+    theorem turned_at_most64(a, b: Bits(64)):
+        Cond::holds(Scalar::compareFlags(b, a)(no_flags), Cond::aboveOrEqual) = a.unsigned_le_bit(b)
+    {
+        by bv_decide
+    }
 
-    theorem turned_signed_below8(a, b: Bits(8)): Cond::holds(Scalar::compareFlags(b, a)(no_flags), Cond::greater) = a.signed_lt_bit(b) { by bv_decide }
+    theorem turned_signed_below8(a, b: Bits(8)):
+        Cond::holds(Scalar::compareFlags(b, a)(no_flags), Cond::greater) = a.signed_lt_bit(b)
+    {
+        by bv_decide
+    }
 
-    theorem turned_signed_below16(a, b: Bits(16)): Cond::holds(Scalar::compareFlags(b, a)(no_flags), Cond::greater) = a.signed_lt_bit(b) { by bv_decide }
+    theorem turned_signed_below16(a, b: Bits(16)):
+        Cond::holds(Scalar::compareFlags(b, a)(no_flags), Cond::greater) = a.signed_lt_bit(b)
+    {
+        by bv_decide
+    }
 
-    theorem turned_signed_below32(a, b: Bits(32)): Cond::holds(Scalar::compareFlags(b, a)(no_flags), Cond::greater) = a.signed_lt_bit(b) { by bv_decide }
+    theorem turned_signed_below32(a, b: Bits(32)):
+        Cond::holds(Scalar::compareFlags(b, a)(no_flags), Cond::greater) = a.signed_lt_bit(b)
+    {
+        by bv_decide
+    }
 
-    theorem turned_signed_below64(a, b: Bits(64)): Cond::holds(Scalar::compareFlags(b, a)(no_flags), Cond::greater) = a.signed_lt_bit(b) { by bv_decide }
+    theorem turned_signed_below64(a, b: Bits(64)):
+        Cond::holds(Scalar::compareFlags(b, a)(no_flags), Cond::greater) = a.signed_lt_bit(b)
+    {
+        by bv_decide
+    }
 
-    theorem turned_compare(k: Compare, w: Width, a, b: Bits(64)): Cond::holds(Scalar::compareFlags(Act::low(size_of(w), b), Act::low(size_of(w), a))(no_flags), turned_cond(k)) = compare_of(k, low_part(w, a), low_part(w, b)) {
+    theorem turned_compare(k: Compare, w: Width, a, b: Bits(64)):
+        Cond::holds(Scalar::compareFlags(Act::low(size_of(w), b), Act::low(size_of(w), a))(no_flags), turned_cond(k)) = compare_of(k, low_part(w, a), low_part(w, b))
+    {
         match k {
             equal => match w {
                 w8 => turned_equal8(_, _),
                 w16 => turned_equal16(_, _),
                 w32 => turned_equal32(_, _),
-                w64 => turned_equal64(_, _)
+                w64 => turned_equal64(_, _),
             },
             below => match w {
                 w8 => turned_below8(_, _),
                 w16 => turned_below16(_, _),
                 w32 => turned_below32(_, _),
-                w64 => turned_below64(_, _)
+                w64 => turned_below64(_, _),
             },
             at_most => match w {
                 w8 => turned_at_most8(_, _),
                 w16 => turned_at_most16(_, _),
                 w32 => turned_at_most32(_, _),
-                w64 => turned_at_most64(_, _)
+                w64 => turned_at_most64(_, _),
             },
             signed_below => match w {
                 w8 => turned_signed_below8(_, _),
                 w16 => turned_signed_below16(_, _),
                 w32 => turned_signed_below32(_, _),
-                w64 => turned_signed_below64(_, _)
-            }
+                w64 => turned_signed_below64(_, _),
+            },
         }
     }
 
     fn compare_ask(k: Compare, w: Width, x, y: Arg) → Ask {
         match x {
             at_(_) => Ask::mk(cond_of(k), size_of(w), x, y),
-            imm(_) => Ask::mk(turned_cond(k), size_of(w), y, x)
+            imm(_) => Ask::mk(turned_cond(k), size_of(w), y, x),
         }
     }
 
-    theorem compare_ask_right(k: Compare, w: Width, x, y: Arg, s: Mach): ask_holds(compare_ask(k, w, x, y), s) = compare_of(k, low_part(w, arg_value(s, x)), low_part(w, arg_value(s, y))) {
+    theorem compare_ask_right(k: Compare, w: Width, x, y: Arg, s: Mach):
+        ask_holds(compare_ask(k, w, x, y), s) = compare_of(k, low_part(w, arg_value(s, x)), low_part(w, arg_value(s, y)))
+    {
         match x {
             at_(_) => compare_right(k, w, _, _),
-            imm(_) => turned_compare(k, w, _, _)
+            imm(_) => turned_compare(k, w, _, _),
         }
     }
 
     // ## Arithmetic
+
     fn plain(k: Arith) → Bool {
         match k {
             times => false,
-            _ => true
+            _ => true,
         }
     }
 
-    theorem alu_same({ n: ℕ }, k: Arith, a, b: Bits(n), h: plain(k)): AluOp::apply(a, b, alu_of(k)) = arith_of(k, a, b) {
+    theorem alu_same({ n: ℕ }, k: Arith, a, b: Bits(n), h: plain(k)):
+        AluOp::apply(a, b, alu_of(k)) = arith_of(k, a, b)
+    {
         match k generalizing (h) {
             plus => Refl(),
             minus => Refl(),
             times => impossible_ft(h),
             both => Refl(),
             either => Refl(),
-            differ => Refl()
+            differ => Refl(),
         }
     }
 
-    theorem from32_8(a: Bits(64), y: Bits(32)): Act::low(Size::b8, put_over(Size::b32, a, y)) = y.resize(8) { by bv_decide }
+    theorem from32_8(a: Bits(64), y: Bits(32)): Act::low(Size::b8, put_over(Size::b32, a, y)) = y.resize(8) {
+        by bv_decide
+    }
 
-    theorem from32_16(a: Bits(64), y: Bits(32)): Act::low(Size::b16, put_over(Size::b32, a, y)) = y.resize(16) { by bv_decide }
+    theorem from32_16(a: Bits(64), y: Bits(32)): Act::low(Size::b16, put_over(Size::b32, a, y)) = y.resize(16) {
+        by bv_decide
+    }
 
-    theorem again8(a: Bits(64)): Act::low(Size::b32, a).resize(8) = Act::low(Size::b8, a) { BitVec::resize_narrowed(8, 32, le_of_leb(8, 32, Refl()), a) }
+    theorem again8(a: Bits(64)): Act::low(Size::b32, a).resize(8) = Act::low(Size::b8, a) {
+        BitVec::resize_narrowed(8, 32, le_of_leb(8, 32, Refl()), a)
+    }
 
-    theorem again16(a: Bits(64)): Act::low(Size::b32, a).resize(16) = Act::low(Size::b16, a) { BitVec::resize_narrowed(16, 32, le_of_leb(16, 32, Refl()), a) }
+    theorem again16(a: Bits(64)): Act::low(Size::b32, a).resize(16) = Act::low(Size::b16, a) {
+        BitVec::resize_narrowed(16, 32, le_of_leb(16, 32, Refl()), a)
+    }
 
     theorem plus_low8(a, b: Bits(32)): a.add(b).resize(8) = a.resize(8).add(b.resize(8)) { by bv_decide }
 
@@ -298,98 +426,146 @@ namespace Native {
 
     theorem negate_low16(a: Bits(32)): a.neg().resize(16) = a.resize(16).neg() { by bv_decide }
 
-    theorem alu_low8(k: Arith, a, b: Bits(32), h: plain(k)): arith_of(k, a, b).resize(8) = arith_of(k, a.resize(8), b.resize(8)) {
+    theorem alu_low8(k: Arith, a, b: Bits(32), h: plain(k)):
+        arith_of(k, a, b).resize(8) = arith_of(k, a.resize(8), b.resize(8))
+    {
         match k {
             plus => plus_low8(a, b),
             minus => minus_low8(a, b),
             times => impossible_ft(h),
             both => both_low8(a, b),
             either => either_low8(a, b),
-            differ => differ_low8(a, b)
+            differ => differ_low8(a, b),
         }
     }
 
-    theorem alu_low16(k: Arith, a, b: Bits(32), h: plain(k)): arith_of(k, a, b).resize(16) = arith_of(k, a.resize(16), b.resize(16)) {
+    theorem alu_low16(k: Arith, a, b: Bits(32), h: plain(k)):
+        arith_of(k, a, b).resize(16) = arith_of(k, a.resize(16), b.resize(16))
+    {
         match k {
             plus => plus_low16(a, b),
             minus => minus_low16(a, b),
             times => impossible_ft(h),
             both => both_low16(a, b),
             either => either_low16(a, b),
-            differ => differ_low16(a, b)
+            differ => differ_low16(a, b),
         }
     }
 
-    theorem alu_right(k: Arith, w: Width, a, b: Bits(64), h: plain(k)): low_part(w, put_over(work_size(w), a, AluOp::apply(Act::low(work_size(w), a), Act::low(work_size(w), b), alu_of(k)))) = arith_of(k, low_part(w, a), low_part(w, b)) {
+    theorem alu_right(k: Arith, w: Width, a, b: Bits(64), h: plain(k)):
+        low_part(w, put_over(work_size(w), a, AluOp::apply(Act::low(work_size(w), a), Act::low(work_size(w), b), alu_of(k)))) = arith_of(k, low_part(w, a), low_part(w, b))
+    {
         match w {
-            w8 => from32_8(a, _).trans(map_eq(λ(x: Bits(32)) => x.resize(8), _, _, alu_same(k, _, _, h)).trans(alu_low8(k, _, _, h).trans(cong_args(λ x y => arith_of(k, x, y), again8(a), again8(b))))),
-            w16 => from32_16(a, _).trans(map_eq(λ(x: Bits(32)) => x.resize(16), _, _, alu_same(k, _, _, h)).trans(alu_low16(k, _, _, h).trans(cong_args(λ x y => arith_of(k, x, y), again16(a), again16(b))))),
+            w8 =>
+                from32_8(a, _).trans(map_eq(λ(x: Bits(32)) => x.resize(8), _, _, alu_same(k, _, _, h)).trans(alu_low8(k, _, _, h).trans(cong_args(λ x y => arith_of(k, x, y), again8(a), again8(b))))),
+            w16 =>
+                from32_16(a, _).trans(map_eq(λ(x: Bits(32)) => x.resize(16), _, _, alu_same(k, _, _, h)).trans(alu_low16(k, _, _, h).trans(cong_args(λ x y => arith_of(k, x, y), again16(a), again16(b))))),
             w32 => over32(a, _).trans(alu_same(k, _, _, h)),
-            w64 => alu_same(k, _, _, h)
+            w64 => alu_same(k, _, _, h),
         }
     }
 
-    theorem flip_right(w: Width, a: Bits(64)): low_part(w, put_over(work_size(w), a, Act::low(work_size(w), a).complement())) = low_part(w, a).complement() {
+    theorem flip_right(w: Width, a: Bits(64)):
+        low_part(w, put_over(work_size(w), a, Act::low(work_size(w), a).complement())) = low_part(w, a).complement()
+    {
         match w {
             w8 => from32_8(a, _).trans(flip_low8(_).trans(map_eq(λ(x: Bits(8)) => x.complement(), _, _, again8(a)))),
-            w16 => from32_16(a, _).trans(flip_low16(_).trans(map_eq(λ(x: Bits(16)) => x.complement(), _, _, again16(a)))),
+            w16 =>
+                from32_16(a, _).trans(flip_low16(_).trans(map_eq(λ(x: Bits(16)) => x.complement(), _, _, again16(a)))),
             w32 => over32(a, _),
-            w64 => Refl()
+            w64 => Refl(),
         }
     }
 
-    theorem negate_right(w: Width, a: Bits(64)): low_part(w, put_over(work_size(w), a, UnaryOp::apply(Act::low(work_size(w), a), UnaryOp::neg))) = low_part(w, a).neg() {
+    theorem negate_right(w: Width, a: Bits(64)):
+        low_part(w, put_over(work_size(w), a, UnaryOp::apply(Act::low(work_size(w), a), UnaryOp::neg))) = low_part(w, a).neg()
+    {
         match w {
             w8 => from32_8(a, _).trans(negate_low8(_).trans(map_eq(λ(x: Bits(8)) => x.neg(), _, _, again8(a)))),
             w16 => from32_16(a, _).trans(negate_low16(_).trans(map_eq(λ(x: Bits(16)) => x.neg(), _, _, again16(a)))),
             w32 => over32(a, _),
-            w64 => Refl()
+            w64 => Refl(),
         }
     }
 
     // ## Products
+
     // The low part of a product only depends on the low parts.
     theorem mul_low(n, m: ℕ, fits: n <= m, a, b: BitVec(m)): a.mul(b).resize(n) = a.resize(n).mul(b.resize(n)) {
         let below := pow_two_pos(n);
-        BitVec::resize_residue(n, m, fits, a.mul(b), _, mul(a.toNat(), b.toNat()), _, BitVec::toNat_mul_mod(a, b), Refl(), BitVec::toNat_mul_mod(_, _).trans(cong_args(λ(x: ℕ)(y: ℕ) => mod(mul(x, y), pow(2, n)), BitVec::toNat_ofNat_mod(n, _), BitVec::toNat_ofNat_mod(n, _)).trans(mul_mod(_, _, pow(2, n), below).symm)))
+        BitVec::resize_residue(n, m, fits, a.mul(b), _, mul(a.toNat(), b.toNat()), _, BitVec::toNat_mul_mod(a, b), Refl(), BitVec::toNat_mul_mod(_, _).trans(cong_args(λ(x: ℕ) (y: ℕ) => mod(mul(x, y), pow(2, n)), BitVec::toNat_ofNat_mod(n, _), BitVec::toNat_ofNat_mod(n, _)).trans(mul_mod(_, _, pow(2, n), below).symm)))
     }
 
     theorem signed_back32(x: Bits(32)): Bits::sext(64, x).resize(32) = x { by bv_decide }
 
     theorem signed_back64(x: Bits(64)): Bits::sext(128, x).resize(64) = x { by bv_decide }
 
-    theorem product32(x, y: Bits(32)): product_low(Size::b32, x, y) = x.mul(y) { mul_low(32, 64, le_of_leb(32, 64, Refl()), _, _).trans(cong_args(λ(x: Bits(32))(y: Bits(32)) => x.mul(y), signed_back32(x), signed_back32(y))) }
+    theorem product32(x, y: Bits(32)): product_low(Size::b32, x, y) = x.mul(y) {
+        mul_low(32, 64, le_of_leb(32, 64, Refl()), _, _).trans(cong_args(λ(x: Bits(32)) (y: Bits(32)) => x.mul(y), signed_back32(x), signed_back32(y)))
+    }
 
-    theorem product64(x, y: Bits(64)): product_low(Size::b64, x, y) = x.mul(y) { mul_low(64, 128, le_of_leb(64, 128, Refl()), _, _).trans(cong_args(λ(x: Bits(64))(y: Bits(64)) => x.mul(y), signed_back64(x), signed_back64(y))) }
+    theorem product64(x, y: Bits(64)): product_low(Size::b64, x, y) = x.mul(y) {
+        mul_low(64, 128, le_of_leb(64, 128, Refl()), _, _).trans(cong_args(λ(x: Bits(64)) (y: Bits(64)) => x.mul(y), signed_back64(x), signed_back64(y)))
+    }
 
-    theorem times_right(w: Width, a, b: Bits(64)): low_part(w, put_over(work_size(w), a, product_low(work_size(w), Act::low(work_size(w), a), Act::low(work_size(w), b)))) = low_part(w, a).mul(low_part(w, b)) {
+    theorem times_right(w: Width, a, b: Bits(64)):
+        low_part(w, put_over(work_size(w), a, product_low(work_size(w), Act::low(work_size(w), a), Act::low(work_size(w), b)))) = low_part(w, a).mul(low_part(w, b))
+    {
         match w {
-            w8 => from32_8(a, _).trans(map_eq(λ(x: Bits(32)) => x.resize(8), _, _, product32(_, _)).trans(mul_low(8, 32, le_of_leb(8, 32, Refl()), _, _).trans(cong_args(λ(x: Bits(8))(y: Bits(8)) => x.mul(y), again8(a), again8(b))))),
-            w16 => from32_16(a, _).trans(map_eq(λ(x: Bits(32)) => x.resize(16), _, _, product32(_, _)).trans(mul_low(16, 32, le_of_leb(16, 32, Refl()), _, _).trans(cong_args(λ(x: Bits(16))(y: Bits(16)) => x.mul(y), again16(a), again16(b))))),
+            w8 =>
+                from32_8(a, _).trans(map_eq(λ(x: Bits(32)) => x.resize(8), _, _, product32(_, _)).trans(mul_low(8, 32, le_of_leb(8, 32, Refl()), _, _).trans(cong_args(λ(x: Bits(8)) (y: Bits(8)) => x.mul(y), again8(a), again8(b))))),
+            w16 =>
+                from32_16(a, _).trans(map_eq(λ(x: Bits(32)) => x.resize(16), _, _, product32(_, _)).trans(mul_low(16, 32, le_of_leb(16, 32, Refl()), _, _).trans(cong_args(λ(x: Bits(16)) (y: Bits(16)) => x.mul(y), again16(a), again16(b))))),
             w32 => over32(a, _).trans(product32(_, _)),
-            w64 => product64(_, _)
+            w64 => product64(_, _),
         }
     }
 
     // ## Shifts
-    theorem count6(y: Bits(64), h: y.unsigned_lt_bit(BitVec::ofNat(64))): Act::low(Size::b8, y).resize(6).resize(64) = y { by bv_decide }
 
-    theorem count16(y: Bits(64), h: Act::low(Size::b16, y).unsigned_lt_bit(BitVec::ofNat(16))): Act::low(Size::b8, y).resize(5).resize(16) = Act::low(Size::b16, y) { by bv_decide }
+    theorem count6(
+        y: Bits(64),
+        h: y.unsigned_lt_bit(BitVec::ofNat(64)),
+    ): Act::low(Size::b8, y).resize(6).resize(64) = y {
+        by bv_decide
+    }
 
-    theorem count32(y: Bits(64), h: Act::low(Size::b32, y).unsigned_lt_bit(BitVec::ofNat(32))): Act::low(Size::b8, y).resize(5).resize(32) = Act::low(Size::b32, y) { by bv_decide }
+    theorem count16(
+        y: Bits(64),
+        h: Act::low(Size::b16, y).unsigned_lt_bit(BitVec::ofNat(16)),
+    ): Act::low(Size::b8, y).resize(5).resize(16) = Act::low(Size::b16, y) {
+        by bv_decide
+    }
 
-    theorem count8(y: Bits(64), h: Act::low(Size::b8, y).unsigned_lt_bit(BitVec::ofNat(8))): Act::low(Size::b8, y).resize(5).resize(8) = Act::low(Size::b8, y) { by bv_decide }
+    theorem count32(
+        y: Bits(64),
+        h: Act::low(Size::b32, y).unsigned_lt_bit(BitVec::ofNat(32)),
+    ): Act::low(Size::b8, y).resize(5).resize(32) = Act::low(Size::b32, y) {
+        by bv_decide
+    }
 
-    theorem same_number(n, m: ℕ, fits: n <= m, x: BitVec(n), y: BitVec(m), h: x.resize(m) = y): x.toNat() = y.toNat() { Eq::trans(BitVec::resize_toNat(n, m, fits, x), map_eq(λ(y: BitVec(m)) => y.toNat(), _, _, h)) }
+    theorem count8(
+        y: Bits(64),
+        h: Act::low(Size::b8, y).unsigned_lt_bit(BitVec::ofNat(8)),
+    ): Act::low(Size::b8, y).resize(5).resize(8) = Act::low(Size::b8, y) {
+        by bv_decide
+    }
+
+    theorem same_number(n, m: ℕ, fits: n <= m, x: BitVec(n), y: BitVec(m), h: x.resize(m) = y): x.toNat() = y.toNat() {
+        Eq::trans(BitVec::resize_toNat(n, m, fits, x), map_eq(λ(y: BitVec(m)) => y.toNat(), _, _, h))
+    }
 
     // The processor takes the count from the low bits, and a count that is allowed
     // has no others.
-    theorem count_right(w: Width, y: Bits(64), h: in_word(low_part(w, y))): low_count(size_of(w), y) = low_part(w, y).toNat() {
+    theorem count_right(
+        w: Width, y: Bits(64),
+        h: in_word(low_part(w, y)),
+    ): low_count(size_of(w), y) = low_part(w, y).toNat() {
         match w {
             w8 => same_number(5, 8, le_of_leb(5, 8, Refl()), _, _, count8(y, h)),
             w16 => same_number(5, 16, le_of_leb(5, 16, Refl()), _, _, count16(y, h)),
             w32 => same_number(5, 32, le_of_leb(5, 32, Refl()), _, _, count32(y, h)),
-            w64 => same_number(6, 64, le_of_leb(6, 64, Refl()), _, _, count6(y, h))
+            w64 => same_number(6, 64, le_of_leb(6, 64, Refl()), _, _, count6(y, h)),
         }
     }
 
@@ -398,25 +574,27 @@ namespace Native {
             left => ShiftOp::shl,
             right => ShiftOp::shr,
             signed_right => ShiftOp::sar,
-            rotate_right => ShiftOp::ror
+            rotate_right => ShiftOp::ror,
         }
     }
 
     // The model rotates by `c % n`, and takes at most `n` for each of the two shifts.
     theorem rotated({ n: ℕ }, a: Bits(n), c: ℕ, h: c < n): ShiftOp::apply(a, c, ShiftOp::ror) = a.rotr(c) {
-        let turned := λ(k: ℕ)(m: ℕ) => a.shift_right(k).bor(a.shift_left(m));
+        let turned := λ(k: ℕ) (m: ℕ) => a.shift_right(k).bor(a.shift_left(m));
         have few: min(c, n) = c := min_eq_l(c, n, less_le(c, n, h));
         have rest: min(sub(n, c), n) = sub(n, c) := min_eq_l(_, _, (by omega: sub(n, c) <= n));
         map_eq(λ(c: ℕ) => turned(min(c, n), min(sub(n, c), n)), _, _, mod_of_lt(c, n, h)).trans(cong_args(turned, few, rest))
     }
 
-    theorem shift_same({ n: ℕ }, k: Shift, a: Bits(n), c: ℕ, h: c < n): ShiftOp::apply(a, c, shift_op(k)) = shifted(k, a, c) {
+    theorem shift_same({ n: ℕ }, k: Shift, a: Bits(n), c: ℕ, h: c < n):
+        ShiftOp::apply(a, c, shift_op(k)) = shifted(k, a, c)
+    {
         have few: min(c, n) = c := min_eq_l(c, n, less_le(c, n, h));
         match k {
             left => map_eq(λ(c: ℕ) => a.shift_left(c), _, _, map_eq(λ(c: ℕ) => min(c, n), _, _, few).trans(few)),
             right => map_eq(λ(c: ℕ) => a.shift_right(c), _, _, few),
             signed_right => map_eq(λ(c: ℕ) => a.arithmetic_shift_right(c), _, _, few),
-            rotate_right => rotated(a, c, h)
+            rotate_right => rotated(a, c, h),
         }
     }
 
@@ -425,7 +603,7 @@ namespace Native {
             left => Refl(),
             right => Refl(),
             signed_right => Refl(),
-            rotate_right => Refl()
+            rotate_right => Refl(),
         }
     }
 
@@ -434,26 +612,33 @@ namespace Native {
             w8 => le_of_leb(_, 8, h),
             w16 => le_of_leb(_, 16, h),
             w32 => le_of_leb(_, 32, h),
-            w64 => le_of_leb(_, 64, h)
+            w64 => le_of_leb(_, 64, h),
         }
     }
 
-    theorem shift_right_is(k: Shift, w: Width, a, b: Bits(64), h: in_word(low_part(w, b))): low_part(w, put_over(size_of(w), a, ShiftOp::apply(Act::low(size_of(w), a), low_count(size_of(w), b), shift_op(k)))) = shift_of(k, low_part(w, a), low_part(w, b)) {
+    theorem shift_right_is(k: Shift, w: Width, a, b: Bits(64), h: in_word(low_part(w, b))):
+        low_part(w, put_over(size_of(w), a, ShiftOp::apply(Act::low(size_of(w), a), low_count(size_of(w), b), shift_op(k)))) = shift_of(k, low_part(w, a), low_part(w, b))
+    {
         match w {
-            w8 => over8(a, _).trans(map_eq(λ(c: ℕ) => ShiftOp::apply(Act::low(Size::b8, a), c, shift_op(k)), _, _, count_right(Width::w8, b, h)).trans(shift_same(k, _, _, in_word_below(Width::w8, _, h)).trans(shifted_of(k, _, _)))),
-            w16 => over16(a, _).trans(map_eq(λ(c: ℕ) => ShiftOp::apply(Act::low(Size::b16, a), c, shift_op(k)), _, _, count_right(Width::w16, b, h)).trans(shift_same(k, _, _, in_word_below(Width::w16, _, h)).trans(shifted_of(k, _, _)))),
-            w32 => over32(a, _).trans(map_eq(λ(c: ℕ) => ShiftOp::apply(Act::low(Size::b32, a), c, shift_op(k)), _, _, count_right(Width::w32, b, h)).trans(shift_same(k, _, _, in_word_below(Width::w32, _, h)).trans(shifted_of(k, _, _)))),
-            w64 => map_eq(λ(c: ℕ) => ShiftOp::apply(a, c, shift_op(k)), _, _, count_right(Width::w64, b, h)).trans(shift_same(k, _, _, in_word_below(Width::w64, _, h)).trans(shifted_of(k, _, _)))
+            w8 =>
+                over8(a, _).trans(map_eq(λ(c: ℕ) => ShiftOp::apply(Act::low(Size::b8, a), c, shift_op(k)), _, _, count_right(Width::w8, b, h)).trans(shift_same(k, _, _, in_word_below(Width::w8, _, h)).trans(shifted_of(k, _, _)))),
+            w16 =>
+                over16(a, _).trans(map_eq(λ(c: ℕ) => ShiftOp::apply(Act::low(Size::b16, a), c, shift_op(k)), _, _, count_right(Width::w16, b, h)).trans(shift_same(k, _, _, in_word_below(Width::w16, _, h)).trans(shifted_of(k, _, _)))),
+            w32 =>
+                over32(a, _).trans(map_eq(λ(c: ℕ) => ShiftOp::apply(Act::low(Size::b32, a), c, shift_op(k)), _, _, count_right(Width::w32, b, h)).trans(shift_same(k, _, _, in_word_below(Width::w32, _, h)).trans(shifted_of(k, _, _)))),
+            w64 =>
+                map_eq(λ(c: ℕ) => ShiftOp::apply(a, c, shift_op(k)), _, _, count_right(Width::w64, b, h)).trans(shift_same(k, _, _, in_word_below(Width::w64, _, h)).trans(shifted_of(k, _, _))),
         }
     }
 
     // ## Other widths
+
     fn from_size(v: Width) → Size32Down {
         match v {
             w8 => Size32Down::b8,
             w16 => Size32Down::b16,
             w32 => Size32Down::b32,
-            w64 => Size32Down::b32
+            w64 => Size32Down::b32,
         }
     }
 
@@ -462,38 +647,89 @@ namespace Native {
     theorem below_as_le(a, b: ℕ, h: leb(Succ(a), b) = false): b <= a {
         match below_or_ge(a, b) {
             Inl(g) => impossible_tf(Eq::trans(leb_true(Succ(a), b, g), h)),
-            Inr(g) => g
+            Inr(g) => g,
         }
     }
 
-    theorem narrow_right(v, w: Width, x: Bits(64), h: narrower(v, w) = false): low_part(w, x) = low_part(v, x).resize(bits(w)) {
+    theorem narrow_right(
+        v, w: Width, x: Bits(64),
+        h: narrower(v, w) = false,
+    ): low_part(w, x) = low_part(v, x).resize(bits(w)) {
         have fits: bits(w) <= bits(v) := below_as_le(_, _, h);
         low_resize(w, x).trans(map_eq(λ(y: BitVec(bits(v))) => y.resize(bits(w)), _, _, low_resize(v, x)).trans(BitVec::resize_narrowed(bits(w), bits(v), fits, x)).symm)
     }
 
-    theorem wider8_16(x: Bits(64)): low_part(Width::w16, Sign::extend(64, Act::low(Size::b8, x), Sign::unsigned)) = Act::low(Size::b8, x).resize(16) { by bv_decide }
+    theorem wider8_16(x: Bits(64)):
+        low_part(Width::w16, Sign::extend(64, Act::low(Size::b8, x), Sign::unsigned)) = Act::low(Size::b8, x).resize(16)
+    {
+        by bv_decide
+    }
 
-    theorem signed8_16(x: Bits(64)): low_part(Width::w16, Sign::extend(64, Act::low(Size::b8, x), Sign::signed)) = Act::low(Size::b8, x).sresize(16) { by bv_decide }
+    theorem signed8_16(x: Bits(64)):
+        low_part(Width::w16, Sign::extend(64, Act::low(Size::b8, x), Sign::signed)) = Act::low(Size::b8, x).sresize(16)
+    {
+        by bv_decide
+    }
 
-    theorem wider8_32(x: Bits(64)): low_part(Width::w32, Sign::extend(64, Act::low(Size::b8, x), Sign::unsigned)) = Act::low(Size::b8, x).resize(32) { by bv_decide }
+    theorem wider8_32(x: Bits(64)):
+        low_part(Width::w32, Sign::extend(64, Act::low(Size::b8, x), Sign::unsigned)) = Act::low(Size::b8, x).resize(32)
+    {
+        by bv_decide
+    }
 
-    theorem signed8_32(x: Bits(64)): low_part(Width::w32, Sign::extend(64, Act::low(Size::b8, x), Sign::signed)) = Act::low(Size::b8, x).sresize(32) { by bv_decide }
+    theorem signed8_32(x: Bits(64)):
+        low_part(Width::w32, Sign::extend(64, Act::low(Size::b8, x), Sign::signed)) = Act::low(Size::b8, x).sresize(32)
+    {
+        by bv_decide
+    }
 
-    theorem wider8_64(x: Bits(64)): low_part(Width::w64, Sign::extend(64, Act::low(Size::b8, x), Sign::unsigned)) = Act::low(Size::b8, x).resize(64) { by bv_decide }
+    theorem wider8_64(x: Bits(64)):
+        low_part(Width::w64, Sign::extend(64, Act::low(Size::b8, x), Sign::unsigned)) = Act::low(Size::b8, x).resize(64)
+    {
+        by bv_decide
+    }
 
-    theorem signed8_64(x: Bits(64)): low_part(Width::w64, Sign::extend(64, Act::low(Size::b8, x), Sign::signed)) = Act::low(Size::b8, x).sresize(64) { by bv_decide }
+    theorem signed8_64(x: Bits(64)):
+        low_part(Width::w64, Sign::extend(64, Act::low(Size::b8, x), Sign::signed)) = Act::low(Size::b8, x).sresize(64)
+    {
+        by bv_decide
+    }
 
-    theorem wider16_32(x: Bits(64)): low_part(Width::w32, Sign::extend(64, Act::low(Size::b16, x), Sign::unsigned)) = Act::low(Size::b16, x).resize(32) { by bv_decide }
+    theorem wider16_32(x: Bits(64)):
+        low_part(Width::w32, Sign::extend(64, Act::low(Size::b16, x), Sign::unsigned)) = Act::low(Size::b16, x).resize(32)
+    {
+        by bv_decide
+    }
 
-    theorem signed16_32(x: Bits(64)): low_part(Width::w32, Sign::extend(64, Act::low(Size::b16, x), Sign::signed)) = Act::low(Size::b16, x).sresize(32) { by bv_decide }
+    theorem signed16_32(x: Bits(64)):
+        low_part(Width::w32, Sign::extend(64, Act::low(Size::b16, x), Sign::signed)) = Act::low(Size::b16, x).sresize(32)
+    {
+        by bv_decide
+    }
 
-    theorem wider16_64(x: Bits(64)): low_part(Width::w64, Sign::extend(64, Act::low(Size::b16, x), Sign::unsigned)) = Act::low(Size::b16, x).resize(64) { by bv_decide }
+    theorem wider16_64(x: Bits(64)):
+        low_part(Width::w64, Sign::extend(64, Act::low(Size::b16, x), Sign::unsigned)) = Act::low(Size::b16, x).resize(64)
+    {
+        by bv_decide
+    }
 
-    theorem signed16_64(x: Bits(64)): low_part(Width::w64, Sign::extend(64, Act::low(Size::b16, x), Sign::signed)) = Act::low(Size::b16, x).sresize(64) { by bv_decide }
+    theorem signed16_64(x: Bits(64)):
+        low_part(Width::w64, Sign::extend(64, Act::low(Size::b16, x), Sign::signed)) = Act::low(Size::b16, x).sresize(64)
+    {
+        by bv_decide
+    }
 
-    theorem wider32_64(x: Bits(64)): low_part(Width::w64, Sign::extend(64, Act::low(Size::b32, x), Sign::unsigned)) = Act::low(Size::b32, x).resize(64) { by bv_decide }
+    theorem wider32_64(x: Bits(64)):
+        low_part(Width::w64, Sign::extend(64, Act::low(Size::b32, x), Sign::unsigned)) = Act::low(Size::b32, x).resize(64)
+    {
+        by bv_decide
+    }
 
-    theorem signed32_64(x: Bits(64)): low_part(Width::w64, Sign::extend(64, Act::low(Size::b32, x), Sign::signed)) = Act::low(Size::b32, x).sresize(64) { by bv_decide }
+    theorem signed32_64(x: Bits(64)):
+        low_part(Width::w64, Sign::extend(64, Act::low(Size::b32, x), Sign::signed)) = Act::low(Size::b32, x).sresize(64)
+    {
+        by bv_decide
+    }
 
     theorem cut8_8(x: Bits(64)): low_part(Width::w8, x) = Act::low(Size::b8, x).sresize(8) { by bv_decide }
 
@@ -515,114 +751,122 @@ namespace Native {
 
     theorem cut64_64(x: Bits(64)): low_part(Width::w64, x) = x.sresize(64) { by bv_decide }
 
-    theorem wider_right(v, w: Width, x: Bits(64), h: narrower(v, w)): low_part(w, Sign::extend(64, Act::low(from_size(v).size(), x), Sign::unsigned)) = low_part(v, x).resize(bits(w)) {
+    theorem wider_right(v, w: Width, x: Bits(64), h: narrower(v, w)):
+        low_part(w, Sign::extend(64, Act::low(from_size(v).size(), x), Sign::unsigned)) = low_part(v, x).resize(bits(w))
+    {
         match v {
             w8 => match w {
                 w8 => impossible_ft(h),
                 w16 => wider8_16(x),
                 w32 => wider8_32(x),
-                w64 => wider8_64(x)
+                w64 => wider8_64(x),
             },
             w16 => match w {
                 w8 => impossible_ft(h),
                 w16 => impossible_ft(h),
                 w32 => wider16_32(x),
-                w64 => wider16_64(x)
+                w64 => wider16_64(x),
             },
             w32 => match w {
                 w8 => impossible_ft(h),
                 w16 => impossible_ft(h),
                 w32 => impossible_ft(h),
-                w64 => wider32_64(x)
+                w64 => wider32_64(x),
             },
             w64 => match w {
                 w8 => impossible_ft(h),
                 w16 => impossible_ft(h),
                 w32 => impossible_ft(h),
-                w64 => impossible_ft(h)
-            }
+                w64 => impossible_ft(h),
+            },
         }
     }
 
-    theorem signed_right_is(v, w: Width, x: Bits(64), h: narrower(v, w)): low_part(w, Sign::extend(64, Act::low(from_size(v).size(), x), Sign::signed)) = low_part(v, x).sresize(bits(w)) {
+    theorem signed_right_is(v, w: Width, x: Bits(64), h: narrower(v, w)):
+        low_part(w, Sign::extend(64, Act::low(from_size(v).size(), x), Sign::signed)) = low_part(v, x).sresize(bits(w))
+    {
         match v {
             w8 => match w {
                 w8 => impossible_ft(h),
                 w16 => signed8_16(x),
                 w32 => signed8_32(x),
-                w64 => signed8_64(x)
+                w64 => signed8_64(x),
             },
             w16 => match w {
                 w8 => impossible_ft(h),
                 w16 => impossible_ft(h),
                 w32 => signed16_32(x),
-                w64 => signed16_64(x)
+                w64 => signed16_64(x),
             },
             w32 => match w {
                 w8 => impossible_ft(h),
                 w16 => impossible_ft(h),
                 w32 => impossible_ft(h),
-                w64 => signed32_64(x)
+                w64 => signed32_64(x),
             },
             w64 => match w {
                 w8 => impossible_ft(h),
                 w16 => impossible_ft(h),
                 w32 => impossible_ft(h),
-                w64 => impossible_ft(h)
-            }
+                w64 => impossible_ft(h),
+            },
         }
     }
 
-    theorem signed_cut(v, w: Width, x: Bits(64), h: narrower(v, w) = false): low_part(w, x) = low_part(v, x).sresize(bits(w)) {
+    theorem signed_cut(
+        v, w: Width, x: Bits(64),
+        h: narrower(v, w) = false,
+    ): low_part(w, x) = low_part(v, x).sresize(bits(w)) {
         match v {
             w8 => match w {
                 w8 => cut8_8(x),
                 w16 => impossible_tf(h),
                 w32 => impossible_tf(h),
-                w64 => impossible_tf(h)
+                w64 => impossible_tf(h),
             },
             w16 => match w {
                 w8 => cut16_8(x),
                 w16 => cut16_16(x),
                 w32 => impossible_tf(h),
-                w64 => impossible_tf(h)
+                w64 => impossible_tf(h),
             },
             w32 => match w {
                 w8 => cut32_8(x),
                 w16 => cut32_16(x),
                 w32 => cut32_32(x),
-                w64 => impossible_tf(h)
+                w64 => impossible_tf(h),
             },
             w64 => match w {
                 w8 => cut64_8(x),
                 w16 => cut64_16(x),
                 w32 => cut64_32(x),
-                w64 => cut64_64(x)
-            }
+                w64 => cut64_64(x),
+            },
         }
     }
 
     // ## Bits as words
+
     fn bit_word(b: Bool) → Bits(64) { BitVec::ofNat(of_bit(b)) }
 
     theorem bit_low(w: Width, b: Bool): low_part(w, bit_word(b)) = word_of(b) {
         match w {
             w8 => match b {
                 true => Refl(),
-                false => Refl()
+                false => Refl(),
             },
             w16 => match b {
                 true => Refl(),
-                false => Refl()
+                false => Refl(),
             },
             w32 => match b {
                 true => Refl(),
-                false => Refl()
+                false => Refl(),
             },
             w64 => match b {
                 true => Refl(),
-                false => Refl()
-            }
+                false => Refl(),
+            },
         }
     }
 
@@ -630,7 +874,7 @@ namespace Native {
     theorem flag_word(b: Bool): put_over(Size::b8, BitVec::ofNat(0), Bits::ofBool(8, b)) = bit_word(b) {
         match b {
             true => Refl(),
-            false => Refl()
+            false => Refl(),
         }
     }
 
@@ -638,60 +882,65 @@ namespace Native {
         match k {
             and => AluOp::and,
             or => AluOp::or,
-            xor => AluOp::xor
+            xor => AluOp::xor,
         }
     }
 
-    theorem logic_right(k: Logic, a, b: Bool): put_over(Size::b32, bit_word(a), AluOp::apply(Act::low(Size::b32, bit_word(a)), Act::low(Size::b32, bit_word(b)), logic_op(k))) = bit_word(logic_of(k, a, b)) {
+    theorem logic_right(k: Logic, a, b: Bool):
+        put_over(Size::b32, bit_word(a), AluOp::apply(Act::low(Size::b32, bit_word(a)), Act::low(Size::b32, bit_word(b)), logic_op(k))) = bit_word(logic_of(k, a, b))
+    {
         match k {
             and => match a {
                 true => match b {
                     true => Refl(),
-                    false => Refl()
+                    false => Refl(),
                 },
                 false => match b {
                     true => Refl(),
-                    false => Refl()
-                }
+                    false => Refl(),
+                },
             },
             or => match a {
                 true => match b {
                     true => Refl(),
-                    false => Refl()
+                    false => Refl(),
                 },
                 false => match b {
                     true => Refl(),
-                    false => Refl()
-                }
+                    false => Refl(),
+                },
             },
             xor => match a {
                 true => match b {
                     true => Refl(),
-                    false => Refl()
+                    false => Refl(),
                 },
                 false => match b {
                     true => Refl(),
-                    false => Refl()
-                }
-            }
+                    false => Refl(),
+                },
+            },
         }
     }
 
     // Whether a bit is set: compare the word with zero.
-    theorem set_or_not(b: Bool): Cond::holds(Scalar::compareFlags(Act::low(Size::b8, bit_word(b)), Act::low(Size::b8, BitVec::ofNat(0)))(no_flags), Cond::notEqual) = b {
+    theorem set_or_not(b: Bool):
+        Cond::holds(Scalar::compareFlags(Act::low(Size::b8, bit_word(b)), Act::low(Size::b8, BitVec::ofNat(0)))(no_flags), Cond::notEqual) = b
+    {
         match b {
             true => Refl(),
-            false => Refl()
+            false => Refl(),
         }
     }
 
     // ## Elements and constants
+
     fn scale_of(w: Width) → Scale {
         match w {
             w8 => Scale::x1,
             w16 => Scale::x2,
             w32 => Scale::x4,
-            w64 => Scale::x8
+            w64 => Scale::x8,
         }
     }
 
@@ -700,7 +949,7 @@ namespace Native {
             w8 => 1,
             w16 => 2,
             w32 => 4,
-            w64 => 8
+            w64 => 8,
         }
     }
 
@@ -710,14 +959,21 @@ namespace Native {
 
     theorem eight_times(x: Bits(64)): Act::scaled(x, Scale::x8) = BitVec::mul(BitVec::ofNat(8), x) { by bv_decide }
 
-    theorem times_number(k: ℕ, x: Bits(64)): BitVec::mul(BitVec::ofNat(k), x) = BitVec::ofNat(mul(k, BitVec::toNat(x))) { BitVec::ofNat_mul(64, k, BitVec::toNat(x)).trans(map_eq(λ(y: Bits(64)) => BitVec::mul(BitVec::ofNat(k), y), _, _, BitVec::ofNat_toNat(x))) }
+    theorem times_number(k: ℕ, x: Bits(64)):
+        BitVec::mul(BitVec::ofNat(k), x) = BitVec::ofNat(mul(k, BitVec::toNat(x)))
+    {
+        BitVec::ofNat_mul(64, k, BitVec::toNat(x)).trans(map_eq(λ(y: Bits(64)) => BitVec::mul(BitVec::ofNat(k), y), _, _, BitVec::ofNat_toNat(x)))
+    }
 
-    theorem scaled_is(w: Width, x: Bits(64)): Act::scaled(x, scale_of(w)) = BitVec::ofNat(bytes_of(w) * BitVec::toNat(x)) {
+    theorem scaled_is(w: Width, x: Bits(64)):
+        Act::scaled(x, scale_of(w)) = BitVec::ofNat(bytes_of(w) * BitVec::toNat(x))
+    {
         match w {
-            w8 => map_eq(λ(k: ℕ) => BitVec::ofNat(k), 1 * BitVec::toNat(x), BitVec::toNat(x), by omega).trans(BitVec::ofNat_toNat(x)),
+            w8 =>
+                map_eq(λ(k: ℕ) => BitVec::ofNat(k), 1 * BitVec::toNat(x), BitVec::toNat(x), by omega).trans(BitVec::ofNat_toNat(x)),
             w16 => twice(x).trans(times_number(2, x)),
             w32 => four_times(x).trans(times_number(4, x)),
-            w64 => eight_times(x).trans(times_number(8, x))
+            w64 => eight_times(x).trans(times_number(8, x)),
         }
     }
 
@@ -735,11 +991,15 @@ namespace Native {
             w8 => word_low8(v),
             w16 => word_low16(v),
             w32 => word_low32(v),
-            w64 => word_low64(v)
+            w64 => word_low64(v),
         }
     }
 
-    theorem lowest_bit(v: Bits(64)): put_over(Size::b64, v, AluOp::apply(Act::low(Size::b64, v), Act::low(Size::b64, BitVec::ofNat(1)), AluOp::and)) = bit_word(v.bit_at(0)) { by bv_decide }
+    theorem lowest_bit(v: Bits(64)):
+        put_over(Size::b64, v, AluOp::apply(Act::low(Size::b64, v), Act::low(Size::b64, BitVec::ofNat(1)), AluOp::and)) = bit_word(v.bit_at(0))
+    {
+        by bv_decide
+    }
 
     theorem lowest8(v: Bits(64)): v.bit_at(0) = Act::low(Size::b8, v).bit_at(0) { by bv_decide }
 
@@ -752,7 +1012,7 @@ namespace Native {
             w8 => lowest8(v),
             w16 => lowest16(v),
             w32 => lowest32(v),
-            w64 => Refl()
+            w64 => Refl(),
         }
     }
 }

@@ -7,6 +7,8 @@ import x86::Thread::Touches;
 import x86::Thread::View;
 
 // `x` leaves the instruction pointer alone.
-fn Steady({ α: Sort }, x: Act(α)) → Sort { (v: View) → (x(v)).view.rip = v.rip }
+fn Steady({ α: Sort }, x: Act(α)) → Sort { (v: View) → x(v).view.rip = v.rip }
 
-theorem Steady::instr(u: Undefined, i: Instr, h: i.branches() = false): Steady(Act::run(u, i)) { λ v => (Keeps::instr(u, i, h)(v)).rip }
+theorem Steady::instr(u: Undefined, i: Instr, h: i.branches() = false): Steady(Act::run(u, i)) {
+    λ v => Keeps::instr(u, i, h)(v).rip
+}

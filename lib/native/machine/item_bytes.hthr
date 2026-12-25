@@ -33,7 +33,7 @@ namespace Native {
         b: ℕ,
         is_: t = 8 * q + b,
         low: q < bytes_of(w),
-        small: b < 8
+        small: b < 8,
     }
 
     theorem eight_of(q, b: ℕ): mul(q, 8) + b = 8 * q + b { by omega }
@@ -45,28 +45,36 @@ namespace Native {
             w8 => Refl(),
             w16 => Refl(),
             w32 => Refl(),
-            w64 => Refl()
+            w64 => Refl(),
         }
     }
 
     fn in_byte(w: Width, t: ℕ, low: t < bits(w)) → In_byte(w, t) {
         have whole: t = 8 * div(t, 8) + mod(t, 8) := Eq::trans(div_mul_add_mod(t, 8), eight_of(div(t, 8), mod(t, 8)));
-        have less: 8 * div(t, 8) + mod(t, 8) < 8 * bytes_of(w) := eq_subst_r(λ(t: ℕ) => t < 8 * bytes_of(w), whole, eq_subst_r(λ(n: ℕ) => t < n, eight_bits(w), low));
+        have less: 8 * div(t, 8) + mod(t, 8) < 8 * bytes_of(w) :=
+            eq_subst_r(λ(t: ℕ) => t < 8 * bytes_of(w), whole, eq_subst_r(λ(n: ℕ) => t < n, eight_bits(w), low));
         In_byte::mk(div(t, 8), mod(t, 8), whole, byte_low(_, _, _, less), mod_lt(t, 8, le_of_leb(1, 8, Refl())))
     }
 
     theorem byte_number(a, q, b: ℕ): 8 * a + (8 * q + b) = 8 * (a + q) + b { by omega }
 
-    theorem further_byte(k, n, q, b: ℕ): k * (8 * n) + (8 * q + b) = 8 * (n * k + q) + b { (cong_args(λ(x: ℕ)(y: ℕ) => x + y, (mul_comm(k, 8 * n)).trans(mul_assoc(8, n, k)), Refl())).trans(byte_number(n * k, q, b)) }
+    theorem further_byte(k, n, q, b: ℕ): k * (8 * n) + (8 * q + b) = 8 * (n * k + q) + b {
+        cong_args(λ(x: ℕ) (y: ℕ) => x + y, mul_comm(k, 8 * n).trans(mul_assoc(8, n, k)), Refl()).trans(byte_number(n * k, q, b))
+    }
 
-    theorem byte_of_word(w: Width, k, q, b: ℕ): k * bits(w) + (8 * q + b) = 8 * (bytes_of(w) * k + q) + b { (map_eq(λ(n: ℕ) => k * n + (8 * q + b), _, _, eight_bits(w))).trans(further_byte(k, bytes_of(w), q, b)) }
+    theorem byte_of_word(w: Width, k, q, b: ℕ): k * bits(w) + (8 * q + b) = 8 * (bytes_of(w) * k + q) + b {
+        map_eq(λ(n: ℕ) => k * n + (8 * q + b), _, _, eight_bits(w)).trans(further_byte(k, bytes_of(w), q, b))
+    }
 
-    theorem wide_enough(w: Width, k: u64, low: k <= Owning::InHeap::last_in(w)): bytes_of(w) * k.toNat() + bytes_of(w) <= 8 {
+    theorem wide_enough(
+        w: Width, k: u64,
+        low: k <= Owning::InHeap::last_in(w),
+    ): bytes_of(w) * k.toNat() + bytes_of(w) <= 8 {
         match w {
             w8 => by omega,
             w16 => by omega,
             w32 => by omega,
-            w64 => by omega
+            w64 => by omega,
         }
     }
 
@@ -77,43 +85,60 @@ namespace Native {
             w8 => by omega,
             w16 => by omega,
             w32 => by omega,
-            w64 => by omega
+            w64 => by omega,
         }
     }
 
-    theorem item_loaded(w: Width, m: Bytewise, la: Linear, k: u64, low: k <= Owning::InHeap::last_in(w)): m.word(bits(w), bytes_of(w), item_place(w, la, k.toNat())) = Owning::InHeap::item_in(w, m.word(64, 8, la), k) {
+    theorem item_loaded(w: Width, m: Bytewise, la: Linear, k: u64, low: k <= Owning::InHeap::last_in(w)):
+        m.word(bits(w), bytes_of(w), item_place(w, la, k.toNat())) = Owning::InHeap::item_in(w, m.word(64, 8, la), k)
+    {
         BitVec::ext_bit_at(bits(w), _, _, λ t small => {
             let at_ := in_byte(w, t, small);
             let p := bytes_of(w) * k.toNat() + at_.q;
             have inside: p < 8 := in_the_word(_, _, _, at_.low, wide_enough(w, k, low));
-            have here: m.word(bits(w), bytes_of(w), item_place(w, la, k.toNat())).bit_at(t) = m(la.add(BitVec::ofNat(p))).bit_at(at_.b) := (map_eq(m.word(bits(w), bytes_of(w), item_place(w, la, k.toNat())).bit_at(), _, _, at_.is_)).trans((x86::Thread::WideMemory::Bytewise::word_bit(m, bits(w), bytes_of(w), _, at_.q, at_.b, at_.small, in_its_bits(w, _, _, at_.low, at_.small), at_.low)).trans(map_eq(λ(a: Linear) => m(a).bit_at(at_.b), _, _, Linear::plus_plus(la, _, at_.q))));
+            have here: m.word(bits(w), bytes_of(w), item_place(w, la, k.toNat())).bit_at(t) = m(la.add(BitVec::ofNat(p))).bit_at(at_.b) :=
+                map_eq(m.word(bits(w), bytes_of(w), item_place(w, la, k.toNat())).bit_at(), _, _, at_.is_).trans(x86::Thread::WideMemory::Bytewise::word_bit(m, bits(w), bytes_of(w), _, at_.q, at_.b, at_.small, in_its_bits(w, _, _, at_.low, at_.small), at_.low).trans(map_eq(λ(a: Linear) => m(a).bit_at(at_.b), _, _, Linear::plus_plus(la, _, at_.q))));
             have ⟨begins, _⟩ := Owning::InHeap::below_is(w, k, low);
-            have bit_: (Owning::InHeap::below(w, k)).toNat() + t = 8 * p + at_.b := (cong_args(λ(a: ℕ)(t: ℕ) => a + t, begins, at_.is_)).trans(byte_of_word(w, k.toNat(), at_.q, at_.b));
-            have there: m.word(64, 8, la).bit_at(8 * p + at_.b) = m(la.add(BitVec::ofNat(p))).bit_at(at_.b) := x86::Thread::WideMemory::Bytewise::word_bit(m, 64, 8, la, p, at_.b, at_.small, in_its_bits(Width::w64, p, at_.b, inside, at_.small), inside);
-            here.trans((map_eq(m.word(64, 8, la).bit_at(), _, _, bit_)).trans(there).symm).trans((Owning::InHeap::item_bit(w, m.word(64, 8, la), k, t, small)).symm)
+            have bit_: Owning::InHeap::below(w, k).toNat() + t = 8 * p + at_.b :=
+                cong_args(λ(a: ℕ) (t: ℕ) => a + t, begins, at_.is_).trans(byte_of_word(w, k.toNat(), at_.q, at_.b));
+            have there: m.word(64, 8, la).bit_at(8 * p + at_.b) = m(la.add(BitVec::ofNat(p))).bit_at(at_.b) :=
+                x86::Thread::WideMemory::Bytewise::word_bit(m, 64, 8, la, p, at_.b, at_.small, in_its_bits(Width::w64, p, at_.b, inside, at_.small), inside);
+            here.trans(map_eq(m.word(64, 8, la).bit_at(), _, _, bit_).trans(there).symm).trans(Owning::InHeap::item_bit(w, m.word(64, 8, la), k, t, small).symm)
         })
     }
 
     // ## A word is its items
+
     // Bit `i` of the word is bit `t` of item `k`.
     struct In_item(w: Width, i: ℕ) {
         k: u64,
         t: ℕ,
         low: k <= Owning::InHeap::last_in(w),
         small: t < bits(w),
-        is_: i = (Owning::InHeap::below(w, k)).toNat() + t
+        is_: i = Owning::InHeap::below(w, k).toNat() + t,
     }
 
-    theorem item_number(i, n, c: ℕ, some: 0 < n, low: i < c * n): div(i, n) < c { div_lt_of_lt_mul(i, n, c, eq_subst_l(λ(m: ℕ) => i < m, mul_comm(c, n), low)) }
+    theorem item_number(i, n, c: ℕ, some: 0 < n, low: i < c * n): div(i, n) < c {
+        div_lt_of_lt_mul(i, n, c, eq_subst_l(λ(m: ℕ) => i < m, mul_comm(c, n), low))
+    }
 
-    fn item_of(w: Width, i, last: ℕ, all: Succ(last) * bits(w) = 64, few: last <= 7, is_last: (Owning::InHeap::last_in(w)).toNat() = last, some: 0 < bits(w), low: i < 64) → In_item(w, i) {
+    fn item_of(
+        w: Width,
+        i, last: ℕ,
+        all: Succ(last) * bits(w) = 64,
+        few: last <= 7,
+        is_last: Owning::InHeap::last_in(w).toNat() = last,
+        some: 0 < bits(w),
+        low: i < 64,
+    ) → In_item(w, i) {
         let q := div(i, bits(w));
-        have less: q < Succ(last) := item_number(i, bits(w), Succ(last), some, eq_subst_l(λ(n: ℕ) => i < n, all.symm, low));
+        have less: q < Succ(last) :=
+            item_number(i, bits(w), Succ(last), some, eq_subst_l(λ(n: ℕ) => i < n, all.symm, low));
         have small: q < pow(2, 64) := lt_trans(q, 8, pow(2, 64), by omega, le_of_leb(9, pow(2, 64), Refl()));
         have number: (BitVec::ofNat(q): u64).toNat() = q := BitVec::toNat_ofNat(64, q, small);
         have there: (BitVec::ofNat(q): u64) <= Owning::InHeap::last_in(w) := by omega;
         have ⟨begins, _⟩ := Owning::InHeap::below_is(w, BitVec::ofNat(q), there);
-        In_item::mk(BitVec::ofNat(q), mod(i, bits(w)), there, mod_lt(i, bits(w), some), (div_mul_add_mod(i, bits(w))).symm.trans(map_eq(λ(a: ℕ) => a + mod(i, bits(w)), _, _, (begins.trans(map_eq(λ(k: ℕ) => k * bits(w), _, _, number))).symm)))
+        In_item::mk(BitVec::ofNat(q), mod(i, bits(w)), there, mod_lt(i, bits(w), some), div_mul_add_mod(i, bits(w)).symm.trans(map_eq(λ(a: ℕ) => a + mod(i, bits(w)), _, _, begins.trans(map_eq(λ(k: ℕ) => k * bits(w), _, _, number)).symm)))
     }
 
     fn in_item(w: Width, i: ℕ, low: i < 64) → In_item(w, i) {
@@ -121,26 +146,31 @@ namespace Native {
             w8 => item_of(Width::w8, i, 7, Refl(), le_refl(7), Refl(), le_of_leb(1, 8, Refl()), low),
             w16 => item_of(Width::w16, i, 3, Refl(), le_of_leb(3, 7, Refl()), Refl(), le_of_leb(1, 16, Refl()), low),
             w32 => item_of(Width::w32, i, 1, Refl(), le_of_leb(1, 7, Refl()), Refl(), le_of_leb(1, 32, Refl()), low),
-            w64 => item_of(Width::w64, i, 0, Refl(), le_of_leb(0, 7, Refl()), Refl(), le_of_leb(1, 64, Refl()), low)
+            w64 => item_of(Width::w64, i, 0, Refl(), le_of_leb(0, 7, Refl()), Refl(), le_of_leb(1, 64, Refl()), low),
         }
     }
 
-    theorem same_items(w: Width, a, b: u64, h: (k: u64) → k <= Owning::InHeap::last_in(w) → Owning::InHeap::item_in(w, a, k) = Owning::InHeap::item_in(w, b, k)): a = b {
+    theorem same_items(
+        w: Width, a, b: u64,
+        h: (k: u64) → k <= Owning::InHeap::last_in(w) → Owning::InHeap::item_in(w, a, k) = Owning::InHeap::item_in(w, b, k),
+    ): a = b {
         BitVec::ext_bit_at(64, a, b, λ i low => {
             let at_ := in_item(w, i, low);
             let same_ := map_eq(λ(x: BitVec(bits(w))) => x.bit_at(at_.t), _, _, h(at_.k, at_.low));
-            have here: (x: u64) → x.bit_at(i) = Owning::InHeap::item_in(w, x, at_.k).bit_at(at_.t) := λ x => (map_eq(x.bit_at(), _, _, at_.is_)).trans((Owning::InHeap::item_bit(w, x, at_.k, at_.t, at_.small)).symm);
-            (here(a)).trans(same_.trans((here(b)).symm))
+            have here: (x: u64) → x.bit_at(i) = Owning::InHeap::item_in(w, x, at_.k).bit_at(at_.t) :=
+                λ x => map_eq(x.bit_at(), _, _, at_.is_).trans(Owning::InHeap::item_bit(w, x, at_.k, at_.t, at_.small).symm);
+            here(a).trans(same_.trans(here(b).symm))
         })
     }
 
     // ## The store
+
     theorem few_bytes_of(w: Width): bytes_of(w) <= pow(2, 64) {
         match w {
             w8 => le_of_leb(1, pow(2, 64), Refl()),
             w16 => le_of_leb(2, pow(2, 64), Refl()),
             w32 => le_of_leb(4, pow(2, 64), Refl()),
-            w64 => le_of_leb(8, pow(2, 64), Refl())
+            w64 => le_of_leb(8, pow(2, 64), Refl()),
         }
     }
 
@@ -161,33 +191,50 @@ namespace Native {
                     have far := less(k, j, g);
                     false_elim(by omega)
                 },
-                Inr(g) => by omega
-            }
+                Inr(g) => by omega,
+            },
         }
     }
 
-    theorem small_place(n, k, all: ℕ, fits: n * k + n <= 8): n * k + n < pow(2, 64) { lt_of_le_lt(_, _, _, fits, le_of_leb(9, pow(2, 64), Refl())) }
+    theorem small_place(n, k, all: ℕ, fits: n * k + n <= 8): n * k + n < pow(2, 64) {
+        lt_of_le_lt(_, _, _, fits, le_of_leb(9, pow(2, 64), Refl()))
+    }
 
     // Two items of a word have no byte in common.
-    theorem items_apart(w: Width, la: Linear, j, k: u64, low_j: j <= Owning::InHeap::last_in(w), low_k: k <= Owning::InHeap::last_in(w), other: j = k → Empty): Range::mk(item_place(w, la, k.toNat()), bytes_of(w)).Apart(Range::mk(item_place(w, la, j.toNat()), bytes_of(w))) {
+    theorem items_apart(
+        w: Width, la: Linear, j, k: u64,
+        low_j: j <= Owning::InHeap::last_in(w),
+        low_k: k <= Owning::InHeap::last_in(w),
+        other: j = k → Empty,
+    ):
+        Range::mk(item_place(w, la, k.toNat()), bytes_of(w)).Apart(Range::mk(item_place(w, la, j.toNat()), bytes_of(w)))
+    {
         λ a in_k in_j => {
-            have fits_j: bytes_of(w) * j.toNat() + bytes_of(w) < pow(2, 64) := small_place(_, _, 8, wide_enough(w, j, low_j));
-            have fits_k: bytes_of(w) * k.toNat() + bytes_of(w) < pow(2, 64) := small_place(_, _, 8, wide_enough(w, k, low_k));
+            have fits_j: bytes_of(w) * j.toNat() + bytes_of(w) < pow(2, 64) :=
+                small_place(_, _, 8, wide_enough(w, j, low_j));
+            have fits_k: bytes_of(w) * k.toNat() + bytes_of(w) < pow(2, 64) :=
+                small_place(_, _, 8, wide_enough(w, k, low_k));
             let ⟨j_low, j_high⟩ := Offsets::offset_in(a, la, bytes_of(w) * j.toNat(), bytes_of(w), fits_j, in_j);
             let ⟨k_low, k_high⟩ := Offsets::offset_in(a, la, bytes_of(w) * k.toNat(), bytes_of(w), fits_k, in_k);
             other(BitVec::toNat_inj(j, k, same_multiple(bytes_of(w), j.toNat(), k.toNat(), _, j_low, j_high, k_low, k_high)))
         }
     }
 
-    theorem item_stored(w: Width, m: Bytewise, la: Linear, k: u64, x: BitVec(bits(w)), low: k <= Owning::InHeap::last_in(w)): m.write(bytes_of(w), item_place(w, la, k.toNat()), x).word(64, 8, la) = Owning::InHeap::with_item(w, m.word(64, 8, la), k, x) {
+    theorem item_stored(
+        w: Width, m: Bytewise, la: Linear, k: u64, x: BitVec(bits(w)),
+        low: k <= Owning::InHeap::last_in(w),
+    ):
+        m.write(bytes_of(w), item_place(w, la, k.toNat()), x).word(64, 8, la) = Owning::InHeap::with_item(w, m.word(64, 8, la), k, x)
+    {
         let m' := m.write(bytes_of(w), item_place(w, la, k.toNat()), x);
         let old := m.word(64, 8, la);
-        same_items(w, _, _, λ j low_j => (item_loaded(w, m', la, j, low_j)).symm.trans(match eq_dec(j.toNat(), k.toNat()) {
+        same_items(w, _, _, λ j low_j => item_loaded(w, m', la, j, low_j).symm.trans(match eq_dec(j.toNat(), k.toNat()) {
             Inl(e) => {
                 have is_: j = k := BitVec::toNat_inj(j, k, e);
-                eq_subst_l(λ(j: u64) => m'.word(bits(w), bytes_of(w), item_place(w, la, j.toNat())) = Owning::InHeap::item_in(w, Owning::InHeap::with_item(w, old, k, x), j), is_.symm, (Bytewise::word_written(m, bits(w), bytes_of(w), item_place(w, la, k.toNat()), x, eight_bits(w), few_bytes_of(w))).trans((Owning::InHeap::item_put(w, old, k, x, low)).symm))
+                eq_subst_l(λ(j: u64) => m'.word(bits(w), bytes_of(w), item_place(w, la, j.toNat())) = Owning::InHeap::item_in(w, Owning::InHeap::with_item(w, old, k, x), j), is_.symm, Bytewise::word_written(m, bits(w), bytes_of(w), item_place(w, la, k.toNat()), x, eight_bits(w), few_bytes_of(w)).trans(Owning::InHeap::item_put(w, old, k, x, low).symm))
             },
-            Inr(no) => (Bytewise::same_word(m', m, bits(w), bytes_of(w), _, Bytewise::write_elsewhere(m, bytes_of(w), _, x, _, items_apart(w, la, j, k, low_j, low, λ e => no(map_eq(λ(x: u64) => x.toNat(), _, _, e)))))).trans((item_loaded(w, m, la, j, low_j)).trans((Owning::InHeap::item_else(w, old, k, j, x, low, low_j, λ e => no(map_eq(λ(x: u64) => x.toNat(), _, _, e)))).symm))
+            Inr(no) =>
+                Bytewise::same_word(m', m, bits(w), bytes_of(w), _, Bytewise::write_elsewhere(m, bytes_of(w), _, x, _, items_apart(w, la, j, k, low_j, low, λ e => no(map_eq(λ(x: u64) => x.toNat(), _, _, e))))).trans(item_loaded(w, m, la, j, low_j).trans(Owning::InHeap::item_else(w, old, k, j, x, low, low_j, λ e => no(map_eq(λ(x: u64) => x.toNat(), _, _, e))).symm)),
         }))
     }
 }

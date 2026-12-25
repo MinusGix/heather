@@ -19,13 +19,14 @@ namespace Elf {
     fn bind<A, B>(o: Option<A>, next: A → Option<B>) → Option<B> {
         match o {
             None => None,
-            Some(a) => next(a)
+            Some(a) => next(a),
         }
     }
 
     fn check(ok: Bool) → Option<Unit> { if ok { Some(()) } else { None } }
 
     // ## Rows of numbers
+
     // All tables of the format are rows of numbers of fixed widths. The lowest byte comes first.
     // Each of these gives what it read, and the rest of the file.
     fn read_number(width: ℕ) → List<u8> → Option<ℕ × List<u8>> {
@@ -36,8 +37,8 @@ namespace Elf {
                 [b, ..file] => {
                     let x <- upper(file);
                     Some((mul(x.fst, 256) + b.toNat(), x.snd))
-                }
-            }
+                },
+            },
         }
     }
 
@@ -45,7 +46,7 @@ namespace Elf {
     fn Row(widths: List<ℕ>) → Sort {
         match widths {
             [] => Unit,
-            [_, .._] with (rest) => ℕ × rest
+            [_, .._] with (rest) => ℕ × rest,
         }
     }
 
@@ -56,7 +57,7 @@ namespace Elf {
                 let x <- read_number(w)(file);
                 let y <- more(x.snd);
                 Some(((x.fst, y.fst), y.snd))
-            }
+            },
         }
     }
 
@@ -67,14 +68,14 @@ namespace Elf {
                 let x <- read_row(widths)(file);
                 let rows <- more(x.snd);
                 Some([x.fst, ..rows])
-            }
+            },
         }
     }
 
     fn all_zero(widths: List<ℕ>) → Row(widths) → Bool {
         match widths {
             [] => λ _ => true,
-            [_, .._] with (rest) => λ row => same(row.fst, 0) && rest(row.snd)
+            [_, .._] with (rest) => λ row => same(row.fst, 0) && rest(row.snd),
         }
     }
 
@@ -85,11 +86,12 @@ namespace Elf {
             [r, ..more] => {
                 <- check(all_zero(widths)(r));
                 Some(more)
-            }
+            },
         }
     }
 
     // ## The tables
+
     // 0x7f 'E' 'L' 'F' as one number, then: class, byte order, version, system and version of the
     // system's rules with padding | type, machine, version | entry, segments, sections (as places
     // in the file) | flags | sizes and counts: header, segment row, segments, section row,
@@ -109,7 +111,7 @@ namespace Elf {
         sections: ℕ,
         count: ℕ,
         // The section that has the names of the sections.
-        names: ℕ
+        names: ℕ,
     }
 
     // 64 bits, lowest byte first, version 1, System V. A relocatable file for x86-64, without
@@ -123,11 +125,12 @@ namespace Elf {
     }
 
     // ## Sections
+
     inductive Kind {
         // Code or data, whatever the program means by it.
         bytes,
         symbols,
-        names
+        names,
     }
 
     fn kind_of(n: ℕ) → Option<Kind> {
@@ -135,7 +138,7 @@ namespace Elf {
             1 => Some(Kind::bytes),
             2 => Some(Kind::symbols),
             3 => Some(Kind::names),
-            _ => None
+            _ => None,
         }
     }
 
@@ -144,7 +147,7 @@ namespace Elf {
         // Nothing. It is for the linker.
         none,
         // The section is in memory, and the program may run it.
-        code
+        code,
     }
 
     // 2 is "in memory" and 4 "may be run".
@@ -152,7 +155,7 @@ namespace Elf {
         match flags {
             0 => Some(Use::none),
             6 => Some(Use::code),
-            _ => None
+            _ => None,
         }
     }
 
@@ -165,7 +168,7 @@ namespace Elf {
         info: ℕ,
         align: ℕ,
         row: ℕ,
-        content: List<u8>
+        content: List<u8>,
     }
 
     // `size` bytes from a place on.
@@ -196,7 +199,7 @@ namespace Elf {
                 let part <- read_part(file, row);
                 let parts <- more(at_ + size);
                 Some([part, ..parts])
-            }
+            },
         }
     }
 
@@ -204,19 +207,22 @@ namespace Elf {
     fn numbered<A>(xs: List<A>, k: ℕ) → Option<A> {
         match k {
             0 => None,
-            j + 1 => xs.get(j)
+            j + 1 => xs.get(j),
         }
     }
 
     // ## Names
+
     // A name goes from its place to the next zero.
     fn read_name(names: List<u8>) → Option<List<u8>> {
         match names {
             [] => None,
-            [b, .._] with (rest) => if same(b.toNat(), 0) { Some([]) } else {
+            [b, .._] with (rest) => if same(b.toNat(), 0) {
+                Some([])
+            } else {
                 let name <- rest;
                 Some([b, ..name])
-            }
+            },
         }
     }
 
@@ -224,20 +230,21 @@ namespace Elf {
         let part <- numbered(parts, k);
         match part.kind {
             names => Some(part.content),
-            _ => None
+            _ => None,
         }
     }
 
     // ## The file as a whole
+
     struct Section {
         name: List<u8>,
         use_: Use,
-        content: List<u8>
+        content: List<u8>,
     }
 
     inductive What {
         data,
-        function
+        function,
     }
 
     // A name for some bytes. They start `value` bytes after the start of the section.
@@ -246,7 +253,7 @@ namespace Elf {
         what: What,
         section: ℕ,
         value: ℕ,
-        size: ℕ
+        size: ℕ,
     }
 
     struct Object {
@@ -255,7 +262,7 @@ namespace Elf {
         // use them, and two may have the same name.
         inside: List<Symbol>,
         // For other files.
-        symbols: List<Symbol>
+        symbols: List<Symbol>,
     }
 
     fn read_sections(names: List<u8>, parts: List<Part>) → Option<List<Section>> {
@@ -265,7 +272,7 @@ namespace Elf {
                 let name <- read_name(names.drop(part.name));
                 let sections <- more;
                 Some([Section::mk(name, part.use_, part.content), ..sections])
-            }
+            },
         }
     }
 
@@ -275,13 +282,13 @@ namespace Elf {
             false => match n {
                 1 => Some(What::data),
                 2 => Some(What::function),
-                _ => None
+                _ => None,
             },
             true => match n {
                 17 => Some(What::data),
                 18 => Some(What::function),
-                _ => None
-            }
+                _ => None,
+            },
         }
     }
 
@@ -295,14 +302,19 @@ namespace Elf {
         Some(Symbol::mk(name, what, section, value, size))
     }
 
-    fn read_symbols(shared: Bool, names: List<u8>, parts: List<Part>, rows: List<Row(symbol_widths)>) → Option<List<Symbol>> {
+    fn read_symbols(
+        shared: Bool,
+        names: List<u8>,
+        parts: List<Part>,
+        rows: List<Row(symbol_widths)>,
+    ) → Option<List<Symbol>> {
         match rows {
             [] => Some([]),
             [row, .._] with (more) => {
                 let symbol <- read_symbol(shared, names, parts, row);
                 let symbols <- more;
                 Some([symbol, ..symbols])
-            }
+            },
         }
     }
 
@@ -310,26 +322,26 @@ namespace Elf {
         match xs {
             [] => λ ys => match ys {
                 [] => true,
-                [_, .._] => false
+                [_, .._] => false,
             },
             [x, .._] with (rest) => λ ys => match ys {
                 [] => false,
-                [y, ..ys] => same(x.toNat(), y.toNat()) && rest(ys)
-            }
+                [y, ..ys] => same(x.toNat(), y.toNat()) && rest(ys),
+            },
         }
     }
 
     fn is_among(name: List<u8>, names: List<List<u8>>) → Bool {
         match names {
             [] => false,
-            [other, .._] with (rest) => same_name(name)(other) || rest
+            [other, .._] with (rest) => same_name(name)(other) || rest,
         }
     }
 
     fn all_differ(names: List<List<u8>>) → Bool {
         match names {
             [] => true,
-            [name, ..names] with (rest) => ! is_among(name, names) && rest
+            [name, ..names] with (rest) => ! is_among(name, names) && rest,
         }
     }
 
@@ -338,8 +350,8 @@ namespace Elf {
             [] => [],
             [part, .._] with (rest) => match part.kind {
                 symbols => [part, ..rest],
-                _ => rest
-            }
+                _ => rest,
+            },
         }
     }
 
@@ -347,14 +359,14 @@ namespace Elf {
     fn without_none(k: ℕ) → Option<ℕ> {
         match k {
             0 => None,
-            n + 1 => Some(n)
+            n + 1 => Some(n),
         }
     }
 
     fn only<A>(xs: List<A>) → Option<A> {
         match xs {
             [x] => Some(x),
-            _ => None
+            _ => None,
         }
     }
 

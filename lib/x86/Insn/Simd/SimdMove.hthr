@@ -36,7 +36,9 @@ import x86::Syntax::VecShape;
 import x86::Init::Basic::{ List::map };
 
 namespace Merged {
-    fn withLane<Mask, Source>({ w: ℕ }, v: Merged<Mask, Source>, i: ℕ, x: Bits(w)) → Sem(Bits(128)) { Sem::pure(Lanes::setLaneAt(i, (<- VecOperand::readVec(128, v.left())), x)) }
+    fn withLane<Mask, Source>({ w: ℕ }, v: Merged<Mask, Source>, i: ℕ, x: Bits(w)) → Sem(Bits(128)) {
+        Sem::pure(Lanes::setLaneAt(i, (<- VecOperand::readVec(128, v.left())), x))
+    }
 }
 
 namespace VecMem {
@@ -44,7 +46,7 @@ namespace VecMem {
     fn readLane(lane: Size, i: ℕ, z: VecMem) → Sem(Bits(lane.bits())) {
         match z {
             reg(v) => { Sem::pure((<- VecOperand::readVec(128, v)).lane(lane.bits(), i)) },
-            mem(a) => ReadWrite::readMem(lane, a)
+            mem(a) => ReadWrite::readMem(lane, a),
         }
     }
 }
@@ -57,19 +59,25 @@ namespace SimdMove {
         Sem::pure(if aligned { Atomicity::alignedMove } else { Atomicity::move })
     }
 
-    fn streamTo({ n: ℕ }, a: Address, x: Bits(n)) → Sem(Unit) { VecMemory::storeUnmasked(Atomicity::nonTemporal, StoreKind::nonTemporal, a, x) }
+    fn streamTo({ n: ℕ }, a: Address, x: Bits(n)) → Sem(Unit) {
+        VecMemory::storeUnmasked(Atomicity::nonTemporal, StoreKind::nonTemporal, a, x)
+    }
 
     // A 128-bit MOVDDUP reads only the lane it uses, and so may each half of a 256-bit one.
     fn readDuplicated(shape: VecShape::Shape, src: VecSource, z: Length) → Sem(Bits(Shape::bits(shape))) {
         match (src, z) {
-            (mem(a), v128) => VecOperand::readSource(Shape::noFaultSuppression(shape), Shape::bits(shape), VecSource::broadcast(a)),
+            (mem(a), v128) =>
+                VecOperand::readSource(Shape::noFaultSuppression(shape), Shape::bits(shape), VecSource::broadcast(a)),
             (mem(a), v256) => {
                 if (<- Sem::shows(Choice::vmovddupReadsLess)) {
                     let pair <- Order::inTurn(Choice::partOrderFree, ReadWrite::readMem(Size::b64, a), ReadWrite::readMem(Size::b64, a.plus(16)));
                     Sem::pure(Bits::ofList(Shape::bits(shape), [pair.fst, pair.fst, pair.snd, pair.snd]))
-                } else { Sem::pure(Shuffle::duplicate(64, Half::low, (<- VecMemory::loadUnmasked(Atomicity::ordinary, Shape::bits(shape), a)))) }
+                } else {
+                    Sem::pure(Shuffle::duplicate(64, Half::low, (<- VecMemory::loadUnmasked(Atomicity::ordinary, Shape::bits(shape), a))))
+                }
             },
-            (_, _) => { Sem::pure(Shuffle::duplicate(64, Half::low, (<- VecOperand::readSource(Shape::noFaultSuppression(shape), Shape::bits(shape), src)))) }
+            (_, _) =>
+                { Sem::pure(Shuffle::duplicate(64, Half::low, (<- VecOperand::readSource(Shape::noFaultSuppression(shape), Shape::bits(shape), src)))) },
         }
     }
 }
@@ -82,7 +90,7 @@ namespace VecDest {
                 <- Breakpoint::watchRange({ Sem::pure(! (<- Sem::shows(Choice::plainTrapsInexact))) }, (<- ReadWrite::linearStart(dst)), n / 8, AccessKind::write);
                 MaskedMove::storeCheckingAll(λ x => x, StoreKind::plain, s.lane, (<- VecMemory::laneBase(Sem::shows(Choice::wrapFree), dst)), (<- VecMemory::activeLanes(s)), x)
             },
-            _ => VecDest::write(s, x, v)
+            _ => VecDest::write(s, x, v),
         }
     }
 }
@@ -91,13 +99,16 @@ namespace SimdMove {
     // Length zero means 64. The upper half, and a field that passes bit 63, are undefined.
     fn updateField(u: ChipResult, dst, src: VReg, length, index: Bits(6), f: Bits(64) → ℕ → Bits(64)) → Sem(Unit) {
         let width := Bits::toNat(length - bv(1, 6)) + 1;
-        let inputs: List<ℕ> := [(<- VecOperand::readVec(128, dst)).toNat(), (<- VecOperand::readVec(128, src)).toNat(), length.toNat(), index.toNat()];
+        let inputs: List<ℕ> :=
+            [(<- VecOperand::readVec(128, dst)).toNat(), (<- VecOperand::readVec(128, src)).toNat(), length.toNat(), index.toNat()];
         let any := (<- Sem::undefinedResult(u, 128))(inputs);
         let low := f((<- VecOperand::readVec(64, dst)), width);
         VecOperand::writeVec(Encoding::legacy, dst, if ble(index.toNat() + width, 64) { any.splice(0, low) } else { any })
     }
 
-    fn extractField(dst: VReg, length, index: Bits(6)) → Sem(Unit) { updateField(ChipResult::extrq, dst, dst, length, index, λ old width => Bits::zext(64, old.slice(index.toNat(), width))) }
+    fn extractField(dst: VReg, length, index: Bits(6)) → Sem(Unit) {
+        updateField(ChipResult::extrq, dst, dst, length, index, λ old width => Bits::zext(64, old.slice(index.toNat(), width)))
+    }
 
     fn insertField(dst, src: VReg, length, index: Bits(6)) → Sem(Unit) {
         let x <- VecOperand::readVec(64, src);
@@ -109,7 +120,8 @@ namespace SimdMove {
             mov(_, lane, form, _, _) => VecForm::shape(λ x => x, lane.size(), form),
             movStore(_, lane, form, _, _) => VecForm::shape(VecShape::merging, lane.size(), form),
             lddqu(form, _, _) => VecForm::shape(Bottom::elim, Size::b64, form),
-            vmovrs(lane, length, masking, _, _) => VecShape::Shape(encoding = Encoding::evex, length = length, lane = lane, masking = masking),
+            vmovrs(lane, length, masking, _, _) =>
+                VecShape::Shape(encoding = Encoding::evex, length = length, lane = lane, masking = masking),
             movntdq(form, _, _) => VecForm::shape(λ _ => Masking::none, Size::b64, form),
             movntp(_, form, _, _) => VecForm::shape(λ _ => Masking::none, Size::b64, form),
             movntdqa(form, _, _) => VecForm::shape(λ _ => Masking::none, Size::b64, form),
@@ -143,7 +155,7 @@ namespace SimdMove {
             vmaskmovStore(lane, length, _, _, _) => Shape::whole(Encoding::vex, length.length(), lane.size()),
             vgatherVex(lane, _, length, _, _, _) => Shape::whole(Encoding::vex, length.length(), lane.size()),
             vgather(lane, _, length, _, _, _) => Shape::whole(Encoding::evex, length, lane.size()),
-            vscatter(lane, _, length, _, _, _) => Shape::whole(Encoding::evex, length, lane.size())
+            vscatter(lane, _, length, _, _, _) => Shape::whole(Encoding::evex, length, lane.size()),
         }
     }
 
@@ -154,10 +166,14 @@ namespace SimdMove {
             mov(_, _, _, dst, reg(v)) => { // MOVAPS MOVUPD MOVDQA and so on
                 VecOperand::writeLanes(shape, dst, (<- VecOperand::readVec(Shape::bits(shape), v)))
             },
-            mov(alignment, _, _, dst, mem(a)) => { VecOperand::writeLanes(shape, dst, (<- VecMemory::loadVec(shape, (<- checkMoveAlignment(alignment, shape, a)), Shape::bits(shape), a))) },
-            movStore(alignment, _, _, dst, src) => { VecMemory::storeVec(shape, (<- checkMoveAlignment(alignment, shape, dst)), dst, (<- VecOperand::readVec(Shape::bits(shape), src))) },
-            lddqu(_, dst, src) => { VecOperand::writeLanes(shape, dst, (<- VecMemory::loadVec(shape, Atomicity::move, Shape::bits(shape), src))) },
-            vmovrs(_, _, _, dst, src) => { VecOperand::writeLanes(shape, dst, (<- VecMemory::loadVec(shape, Atomicity::move, Shape::bits(shape), src))) },
+            mov(alignment, _, _, dst, mem(a)) =>
+                { VecOperand::writeLanes(shape, dst, (<- VecMemory::loadVec(shape, (<- checkMoveAlignment(alignment, shape, a)), Shape::bits(shape), a))) },
+            movStore(alignment, _, _, dst, src) =>
+                { VecMemory::storeVec(shape, (<- checkMoveAlignment(alignment, shape, dst)), dst, (<- VecOperand::readVec(Shape::bits(shape), src))) },
+            lddqu(_, dst, src) =>
+                { VecOperand::writeLanes(shape, dst, (<- VecMemory::loadVec(shape, Atomicity::move, Shape::bits(shape), src))) },
+            vmovrs(_, _, _, dst, src) =>
+                { VecOperand::writeLanes(shape, dst, (<- VecMemory::loadVec(shape, Atomicity::move, Shape::bits(shape), src))) },
             movntdq(_, dst, src) => {
                 <- ReadWrite::requireAligned(dst, Shape::bytes(shape));
                 streamTo(dst, (<- VecOperand::readVec(Shape::bits(shape), src)))
@@ -182,9 +198,12 @@ namespace SimdMove {
             movLowest(encoding, lane, dst, src) => { // VMOVW VMOVD MOVQ
                 VecOperand::writeVec(encoding, dst, Bits::zext(128, (<- VecOperand::readVec(lane.bits(), src))))
             },
-            movScalar(lane, v) => { VecOperand::writeScalar(shape, v.dst(), (<- v.withLane(0, (<- VecOperand::readVec(lane.bits(), v.src()))))) },
-            movScalarLoad(_, _, dst, src) => { VecOperand::writeScalar(shape, dst, Bits::zext(128, (<- VecOperand::readScalar(shape, VecSource::mem(src))))) },
-            movScalarStore(lane, _, dst, src) => { if (<- VecMemory::activeLanes(shape)).contains(0) { ReadWrite::writeMem(lane.size(), dst, (<- VecOperand::readVec(lane.bits(), src))) } else { VecMemory::touchMasked(lane.bits(), dst, AccessKind::write) } },
+            movScalar(lane, v) =>
+                { VecOperand::writeScalar(shape, v.dst(), (<- v.withLane(0, (<- VecOperand::readVec(lane.bits(), v.src()))))) },
+            movScalarLoad(_, _, dst, src) =>
+                { VecOperand::writeScalar(shape, dst, Bits::zext(128, (<- VecOperand::readScalar(shape, VecSource::mem(src))))) },
+            movScalarStore(lane, _, dst, src) =>
+                { if (<- VecMemory::activeLanes(shape)).contains(0) { ReadWrite::writeMem(lane.size(), dst, (<- VecOperand::readVec(lane.bits(), src))) } else { VecMemory::touchMasked(lane.bits(), dst, AccessKind::write) } },
             movHalf(_, half, v) => { // MOVLP MOVHP MOVHLPS MOVLHPS
                 VecOperand::writeLanes(shape, v.dst(), (<- v.withLane(half.index(), (<- VecMem::readLane(Size::b64, 1 - half.index(), v.src())))))
             },
@@ -195,16 +214,22 @@ namespace SimdMove {
                 let w := Unary::operands(VecMem::source, Size::b64, v);
                 VecOperand::writeLanes(shape, w.dst, (<- readDuplicated(shape, w.right, shape.length)))
             },
-            duplicateHalf(half, v) => Operands::run(Unary::operands(VecMem::source, Size::b32, v), Shape::noFaultSuppression, λ _ _ _ x => Shuffle::duplicate(32, half, x)),
-            pinsr(lane, v, index) => { VecOperand::writeLanes(shape, v.dst(), (<- v.withLane(index.toNat(), (<- GprMem::read(lane, v.src()))))) },
-            pextr(_, lane, dst, src, index) => { GprMem::write(lane, dst, Lanes::laneAt(lane.bits(), index.toNat(), (<- VecOperand::readVec(128, src)))) },
-            extractps(_, dst, src, index) => { GprMem::write(Size::b32, dst, Lanes::laneAt(32, index.toNat(), (<- VecOperand::readVec(128, src)))) },
+            duplicateHalf(half, v) =>
+                Operands::run(Unary::operands(VecMem::source, Size::b32, v), Shape::noFaultSuppression, λ _ _ _ x => Shuffle::duplicate(32, half, x)),
+            pinsr(lane, v, index) =>
+                { VecOperand::writeLanes(shape, v.dst(), (<- v.withLane(index.toNat(), (<- GprMem::read(lane, v.src()))))) },
+            pextr(_, lane, dst, src, index) =>
+                { GprMem::write(lane, dst, Lanes::laneAt(lane.bits(), index.toNat(), (<- VecOperand::readVec(128, src)))) },
+            extractps(_, dst, src, index) =>
+                { GprMem::write(Size::b32, dst, Lanes::laneAt(32, index.toNat(), (<- VecOperand::readVec(128, src)))) },
             insertps(v, srcIndex, dstIndex, zeroed) => {
                 let x <- v.withLane(dstIndex.toNat(), (<- VecMem::readLane(Size::b32, srcIndex.toNat(), v.src())));
                 VecOperand::writeLanes(shape, v.dst(), Lanes::setLanes(x, List::map(λ i => (i, bv(0, 32)), zeroed.onePositions())))
             },
-            vinsert(lane, block, v, index) => Operands::run(Packed::operands(VecMem::source, lane.size(), v), λ(s: VecShape::Shape) => Shape::noFaultSuppression(s) with { length = block.length() }, λ _ _ left x => Lanes::setLaneAt(index.toNat(), left, Bits::zext(block.length().bits(), x))),
-            vextract(_, block, v, index) => { VecDest::writeCheckingAll(shape, Lanes::laneAt(block.length().bits(), index.toNat(), (<- VecOperand::readVec(Shape::bits(shape), v.src()))), v) },
+            vinsert(lane, block, v, index) =>
+                Operands::run(Packed::operands(VecMem::source, lane.size(), v), λ(s: VecShape::Shape) => Shape::noFaultSuppression(s) with { length = block.length() }, λ _ _ left x => Lanes::setLaneAt(index.toNat(), left, Bits::zext(block.length().bits(), x))),
+            vextract(_, block, v, index) =>
+                { VecDest::writeCheckingAll(shape, Lanes::laneAt(block.length().bits(), index.toNat(), (<- VecOperand::readVec(Shape::bits(shape), v.src()))), v) },
             extrq(dst, control) => {
                 let c <- VecOperand::readVec(64, control);
                 extractField(dst, c.slice(0, 6), c.slice(8, 6))
@@ -224,9 +249,12 @@ namespace SimdMove {
                 let x <- VecOperand::readVec(Shape::bits(shape), v.src());
                 VecDest::write(shape, Bits::ofLanes(widths.narrowBits(Shape::bits(shape)), widths.narrow().bits(), λ i => Narrowing::apply(widths.narrow().bits(), x.lane(widths.wide().bits(), i), narrowing)), v)
             },
-            movmsk(_, _, dst, src) => { Registers::setGpr(dst, Packed::signBits(shape.lane.bits(), (<- VecOperand::readVec(Shape::bits(shape), src)))) },
-            pmovmskb(_, dst, src) => { Registers::setGpr(dst, Packed::signBits(shape.lane.bits(), (<- VecOperand::readVec(Shape::bits(shape), src)))) },
-            maskmovdqu(_, seg, addressSize, src, mask) => { MaskedMove::streamSelectedBytes(seg, addressSize, (<- VecOperand::readVec(128, src)), (<- VecOperand::readVec(128, mask))) },
+            movmsk(_, _, dst, src) =>
+                { Registers::setGpr(dst, Packed::signBits(shape.lane.bits(), (<- VecOperand::readVec(Shape::bits(shape), src)))) },
+            pmovmskb(_, dst, src) =>
+                { Registers::setGpr(dst, Packed::signBits(shape.lane.bits(), (<- VecOperand::readVec(Shape::bits(shape), src)))) },
+            maskmovdqu(_, seg, addressSize, src, mask) =>
+                { MaskedMove::streamSelectedBytes(seg, addressSize, (<- VecOperand::readVec(128, src)), (<- VecOperand::readVec(128, mask))) },
             vmaskmovLoad(_, _, dst, mask, src) => {
                 let src <- MaskedMove::trySignMasked(shape, src, AccessKind::read);
                 let lanes <- MaskedMove::maskedLanes(shape, mask, src, AccessKind::read);
@@ -237,9 +265,12 @@ namespace SimdMove {
                 let lanes <- MaskedMove::maskedLanes(shape, mask, dst, AccessKind::write);
                 MaskedMove::storeSignMasked(shape.lane, dst, lanes, (<- VecOperand::readVec(Shape::bits(shape), src)))
             },
-            vgatherVex(_, index, _, dst, src, mask) => MaskedMove::gatherLanes(shape, index.size(), dst, src, LaneMask::signBits(mask)),
-            vgather(_, index, _, dst, src, mask) => MaskedMove::gatherLanes(shape, index.size(), dst, src, LaneMask::opmask(mask.reg())),
-            vscatter(_, index, _, dst, src, mask) => MaskedMove::scatterLanes(shape, index.size(), dst, src, mask.reg())
+            vgatherVex(_, index, _, dst, src, mask) =>
+                MaskedMove::gatherLanes(shape, index.size(), dst, src, LaneMask::signBits(mask)),
+            vgather(_, index, _, dst, src, mask) =>
+                MaskedMove::gatherLanes(shape, index.size(), dst, src, LaneMask::opmask(mask.reg())),
+            vscatter(_, index, _, dst, src, mask) =>
+                MaskedMove::scatterLanes(shape, index.size(), dst, src, mask.reg()),
         }
     }
 }

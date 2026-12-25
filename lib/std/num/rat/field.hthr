@@ -64,7 +64,7 @@ theorem Rat::square_sum(x, y: Rat): (x + y) * (x + y) ≈ x * x + (1 + 1) * (x *
 theorem Rat::lt_add_nonneg({ x, y, z: Rat }, h: x < y, hz: 0 <= z): x < y + z {
     calc {
         x < y := h,
-        <= y + z := OrderedRing::le_add(y, hz),
+        _ <= y + z := OrderedRing::le_add(y, hz),
     }
 }
 

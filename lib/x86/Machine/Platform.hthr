@@ -24,7 +24,7 @@ import x86::Std::List::{ List::filter };
 inductive MsrOwner(n: ℕ) {
     processor(i: Fin(n)),
     core(k: ℕ),
-    socket(k: ℕ)
+    socket(k: ℕ),
 }
 
 namespace MsrOwner {
@@ -33,13 +33,13 @@ namespace MsrOwner {
             (processor(x0), processor(y0)) => beq(x0, y0),
             (core(x0), core(y0)) => beq(x0, y0),
             (socket(x0), socket(y0)) => beq(x0, y0),
-            (_, _) => false
+            (_, _) => false,
         }
     }
 }
 
 instance({ n: ℕ }) DecidableEq<MsrOwner(n)> {
-    beq := MsrOwner::same
+    beq := MsrOwner::same,
 }
 
 record PendingShootdown(n: ℕ) {
@@ -47,12 +47,14 @@ record PendingShootdown(n: ℕ) {
     target: Fin(n),
     request: TlbFlush,
     // Only stale pages are left to drop.
-    expired: Bool
+    expired: Bool,
 }
 
 namespace PendingShootdown {
     // What lets the shootdown pass the buffered stores of processor `i`.
-    fn passing({ n: ℕ }, x: PendingShootdown(n), i: Fin(n)) → Choice { if beq(i, x.issuer) { Choice::invlpgbPassesIssuer } else { Choice::invlpgbPassesTarget } }
+    fn passing({ n: ℕ }, x: PendingShootdown(n), i: Fin(n)) → Choice {
+        if beq(i, x.issuer) { Choice::invlpgbPassesIssuer } else { Choice::invlpgbPassesTarget }
+    }
 }
 
 record Platform(n: ℕ) {
@@ -60,7 +62,7 @@ record Platform(n: ℕ) {
     time: Table<Fin(n), ℕ>,
     // Signals on their way, with their targets, oldest first.
     inFlight: List<Fin(n) × ApicSignal>,
-    shootdowns: List<PendingShootdown(n)>
+    shootdowns: List<PendingShootdown(n)>,
 }
 
 namespace Platform {
@@ -68,11 +70,13 @@ namespace Platform {
         match z {
             processor => MsrOwner::processor(i),
             core => MsrOwner::core(cfg.topology.core(i)),
-            socket => MsrOwner::socket(cfg.topology.socket(cfg.topology.core(i)))
+            socket => MsrOwner::socket(cfg.topology.socket(cfg.topology.core(i))),
         }
     }
 
-    fn getMsr({ n: ℕ }, cfg: Config(n), s: Platform(n), i: Fin(n), index: Bits(32)) → Option<Bits(64)> { Option::map(λ scope => s.msr.get(owner(cfg, i, scope)).get(index), cfg.msrScope(index)) }
+    fn getMsr({ n: ℕ }, cfg: Config(n), s: Platform(n), i: Fin(n), index: Bits(32)) → Option<Bits(64)> {
+        Option::map(λ scope => s.msr.get(owner(cfg, i, scope)).get(index), cfg.msrScope(index))
+    }
 
     fn setMsr({ n: ℕ }, cfg: Config(n), s: Platform(n), i: Fin(n), index: Bits(32), v: Bits(64)) → Platform(n) {
         match cfg.msrScope(index) {
@@ -80,19 +84,27 @@ namespace Platform {
                 let h := owner(cfg, i, scope);
                 s with { msr = s.msr.set(h, s.msr.get(h).set(index, v)) }
             },
-            None => s
+            None => s,
         }
     }
 
-    fn targets({ n: ℕ }, cfg: Config(n), m: ApicMessage) → List<Fin(n) × ApicSignal> { List::map(λ i => (i, m.signal), List::filter(λ i => Destination::includes(cfg.cpu(i).apicId(), m.dest), List::finRange(n))) }
+    fn targets({ n: ℕ }, cfg: Config(n), m: ApicMessage) → List<Fin(n) × ApicSignal> {
+        List::map(λ i => (i, m.signal), List::filter(λ i => Destination::includes(cfg.cpu(i).apicId(), m.dest), List::finRange(n)))
+    }
 
-    fn post({ n: ℕ }, s: Platform(n), signals: List<Fin(n) × ApicSignal>) → Platform(n) { s with { inFlight = s.inFlight ++ signals } }
+    fn post({ n: ℕ }, s: Platform(n), signals: List<Fin(n) × ApicSignal>) → Platform(n) {
+        s with { inFlight = s.inFlight ++ signals }
+    }
 
     // Whether `m` may reach processor `i` ahead of the signals sent `before` it. INIT may always
     // pass a startup signal.
-    fn mayArrive({ n: ℕ }, cfg: Config(n), before: List<Fin(n) × ApicSignal>, i: Fin(n), m: ApicSignal) → Bool { cfg.profile.allows(Choice::startupUnordered) || (! m.boots()) || before.all(λ x => bne(x.fst, i) || (beq(m, ApicSignal::init) && x.snd.boots())) }
+    fn mayArrive({ n: ℕ }, cfg: Config(n), before: List<Fin(n) × ApicSignal>, i: Fin(n), m: ApicSignal) → Bool {
+        cfg.profile.allows(Choice::startupUnordered) || (! m.boots()) || before.all(λ x => bne(x.fst, i) || (beq(m, ApicSignal::init) && x.snd.boots()))
+    }
 
-    fn startShootdown({ n: ℕ }, s: Platform(n), i: Fin(n), f: TlbFlush) → Platform(n) { s with { shootdowns = s.shootdowns ++ List::map(λ j => PendingShootdown(issuer = i, target = j, request = f, expired = false), List::finRange(n)) } }
+    fn startShootdown({ n: ℕ }, s: Platform(n), i: Fin(n), f: TlbFlush) → Platform(n) {
+        s with { shootdowns = s.shootdowns ++ List::map(λ j => PendingShootdown(issuer = i, target = j, request = f, expired = false), List::finRange(n)) }
+    }
 
     fn shootdownPending({ n: ℕ }, s: Platform(n), i: Fin(n)) → Bool { s.shootdowns.any(λ x => beq(x.issuer, i)) }
 

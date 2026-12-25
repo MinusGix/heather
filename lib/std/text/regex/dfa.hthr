@@ -7,7 +7,7 @@ import std::algebra::ring::classes;
 struct Dfa<S> {
     start: S,
     step: S → ℕ → S,
-    accept: S → Bool
+    accept: S → Bool,
 }
 
 namespace Dfa {
@@ -17,7 +17,12 @@ namespace Dfa {
 
     // If `L` says of each state which words lead to an end, and this fits a single step
     // and the empty word, it is right for all words.
-    theorem residual<S>(d: Dfa<S>, L: S → List<ℕ> → Sort, ends: ∀ s: S, d.accept(s) ↔ L(s, []), steps: ∀ s: S, ∀ c: ℕ, ∀ w: List<ℕ>, L(d.step(s, c), w) ↔ L(s, [c, ..w]), w: List<ℕ>): ∀ s: S, d.run_from(s, w) ↔ L(s, w) {
+    theorem residual<S>(
+        d: Dfa<S>, L: S → List<ℕ> → Sort,
+        ends: ∀ s: S, d.accept(s) ↔ L(s, []),
+        steps: ∀ s: S, ∀ c: ℕ, ∀ w: List<ℕ>, L(d.step(s, c), w) ↔ L(s, [c, ..w]),
+        w: List<ℕ>,
+    ): ∀ s: S, d.run_from(s, w) ↔ L(s, w) {
         match w {
             [] => ends,
             [c, ..rest] with (ih) => λ s => ih(d.step(s, c)).trans(steps(s, c, rest)),
@@ -37,25 +42,36 @@ namespace Dfa {
         }
     }
 
-    theorem run_product_from<S, T>(a: Dfa<S>, b: Dfa<T>, op: Bool → Bool → Bool, w: List<ℕ>): ∀ s: S, ∀ t: T, a.product(b, op).run_from((s, t), w) = op(a.run_from(s, w), b.run_from(t, w)) {
+    theorem run_product_from<S, T>(a: Dfa<S>, b: Dfa<T>, op: Bool → Bool → Bool, w: List<ℕ>):
+        ∀ s: S, ∀ t: T, a.product(b, op).run_from((s, t), w) = op(a.run_from(s, w), b.run_from(t, w))
+    {
         match w {
             [] => λ _ _ => Refl(),
             [c, .._] with (ih) => λ s t => ih(a.step(s, c), b.step(t, c)),
         }
     }
 
-    theorem run_product<S, T>(a: Dfa<S>, b: Dfa<T>, op: Bool → Bool → Bool, w: List<ℕ>): a.product(b, op).run(w) = op(a.run(w), b.run(w)) { run_product_from(a, b, op, w, a.start, b.start) }
+    theorem run_product<S, T>(
+        a: Dfa<S>, b: Dfa<T>, op: Bool → Bool → Bool, w: List<ℕ>,
+    ): a.product(b, op).run(w) = op(a.run(w), b.run(w)) {
+        run_product_from(a, b, op, w, a.start, b.start)
+    }
 
     fn both<S, T>(a: Dfa<S>, b: Dfa<T>) → Dfa<S × T> { a.product(b, Bool::and) }
 
     fn either<S, T>(a: Dfa<S>, b: Dfa<T>) → Dfa<S × T> { a.product(b, Bool::or) }
 
-    theorem run_both<S, T>(a: Dfa<S>, b: Dfa<T>, w: List<ℕ>): a.both(b).run(w) = (a.run(w) && b.run(w)) { run_product(a, b, Bool::and, w) }
+    theorem run_both<S, T>(a: Dfa<S>, b: Dfa<T>, w: List<ℕ>): a.both(b).run(w) = (a.run(w) && b.run(w)) {
+        run_product(a, b, Bool::and, w)
+    }
 
-    theorem run_either<S, T>(a: Dfa<S>, b: Dfa<T>, w: List<ℕ>): a.either(b).run(w) = (a.run(w) || b.run(w)) { run_product(a, b, Bool::or, w) }
+    theorem run_either<S, T>(a: Dfa<S>, b: Dfa<T>, w: List<ℕ>): a.either(b).run(w) = (a.run(w) || b.run(w)) {
+        run_product(a, b, Bool::or, w)
+    }
 }
 
 // # Fewer states
+
 //
 // An expression has infinitely many derivatives, but only finitely many if these few
 // equations are used on the way.
@@ -111,9 +127,13 @@ namespace Regex {
         }
     }
 
-    fn alt(a, b: Regex) → Regex { if a = NoMatch { b } else if b = NoMatch { a } else if b ∈ a.branches() { a } else { Alt(a, b) } }
+    fn alt(a, b: Regex) → Regex {
+        if a = NoMatch { b } else if b = NoMatch { a } else if b ∈ a.branches() { a } else { Alt(a, b) }
+    }
 
-    fn seq(a, b: Regex) → Regex { if a = NoMatch { NoMatch } else if b = NoMatch { NoMatch } else if a = Eps { b } else if b = Eps { a } else { Seq(a, b) } }
+    fn seq(a, b: Regex) → Regex {
+        if a = NoMatch { NoMatch } else if b = NoMatch { NoMatch } else if a = Eps { b } else if b = Eps { a } else { Seq(a, b) }
+    }
 
     theorem alt_same(a, b: Regex): a.alt(b) ≈ Alt(a, b) {
         rw(alt);
@@ -128,7 +148,9 @@ namespace Regex {
                 Inl(h) => h,
                 Inr(h) => branch_denotes(a, h, there),
             }⟩
-        } else { λ _ => Iff::refl }
+        } else {
+            λ _ => Iff::refl
+        }
     }
 
     theorem seq_same(a, b: Regex): a.seq(b) ≈ Seq(a, b) {
@@ -145,7 +167,9 @@ namespace Regex {
         } else if empty: b = Eps {
             rw(empty);
             Language::then_nil.symm
-        } else { λ _ => Iff::refl }
+        } else {
+            λ _ => Iff::refl
+        }
     }
 
     fn simplify(r: Regex) → Regex {
@@ -162,7 +186,8 @@ namespace Regex {
             NoMatch => NoMatch,
             Eps => NoMatch,
             Range(lo, hi) => if lo <= c && c <= hi { Eps } else { NoMatch },
-            Seq(a, b) => if a.nullable() { a.deriv_simp(c).seq(b).alt(b.deriv_simp(c)) } else { a.deriv_simp(c).seq(b) },
+            Seq(a, b) =>
+                if a.nullable() { a.deriv_simp(c).seq(b).alt(b.deriv_simp(c)) } else { a.deriv_simp(c).seq(b) },
             Alt(a, b) => a.deriv_simp(c).alt(b.deriv_simp(c)),
             Star(s) => s.deriv_simp(c).seq(Star(s)),
         }
@@ -181,7 +206,8 @@ namespace Regex {
         match r {
             Seq(a, b) => {
                 have first: a.deriv_simp(c).seq(b) ≈ Seq(a.deriv(c), b) := by rw(seq_same, a.deriv_simp_same(c));
-                have both: a.deriv_simp(c).seq(b).alt(b.deriv_simp(c)) ≈ Alt(Seq(a.deriv(c), b), b.deriv(c)) := by rw(alt_same, first, b.deriv_simp_same(c));
+                have both: a.deriv_simp(c).seq(b).alt(b.deriv_simp(c)) ≈ Alt(Seq(a.deriv(c), b), b.deriv(c)) :=
+                    by rw(alt_same, first, b.deriv_simp_same(c));
                 rw(deriv_simp, deriv);
                 match a.nullable() {
                     true => both,
@@ -198,7 +224,8 @@ namespace Regex {
     fn automaton_simp(r: Regex) → Dfa<Regex> { Dfa { start: r.simplify(), step: deriv_simp, accept: nullable } }
 
     theorem automaton_simp_accepts(r: Regex, w: List<ℕ>): r.automaton_simp().run(w) ↔ r.Denotes(w) {
-        have states := r.automaton_simp().residual(Denotes, nullable_iff, λ s c w => s.deriv_simp_same(c, w).trans(s.deriv_same(c, w)), w, r.simplify());
+        have states :=
+            r.automaton_simp().residual(Denotes, nullable_iff, λ s c w => s.deriv_simp_same(c, w).trans(s.deriv_same(c, w)), w, r.simplify());
         states.trans(r.simplify_same(w))
     }
 }

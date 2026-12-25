@@ -21,13 +21,10 @@ fn log_of_two<K: OrderedField + Archimedean + CauchyComplete> → K { log(2, K.t
 
 // `x = 2^w * z / 2^a`
 theorem log_of_scaled<K: OrderedField + Archimedean + CauchyComplete>(
-    { x, z: K },
-    { a, w: ℕ },
-    hx: 0 < x,
-    hz: 0 < z,
+    { x, z: K }, { a, w: ℕ },
+    hx: 0 < x, hz: 0 < z,
     same: x * K.of_nat(pow(2, a)) ≈ z * K.of_nat(pow(2, w)),
-): log(x) ≈ log(z) + (K.of_nat(w) * log_of_two + -(K.of_nat(a) * log_of_two))
-{
+): log(x) ≈ log(z) + (K.of_nat(w) * log_of_two + -(K.of_nat(a) * log_of_two)) {
     have both: x * 2 ^ a ≈ z * 2 ^ w := by ring(same, of_nat_pow_two<K>(a), of_nat_pow_two<K>(w));
     have power: ∀ y: K, ∀ hy: 0 < y, ∀ n: ℕ, log(y * 2 ^ n, OrderedRing::mul_pos_pos(hy, K.pow_pos(K.two_pos, n))) ≈ log(y) + K.of_nat(n) * log_of_two := λ y hy n =>
         K.trans(log::mul(hy, K.pow_pos(K.two_pos, n)), K.add_congr(K.refl(_), log::pow(K.two_pos, n)));
@@ -35,7 +32,13 @@ theorem log_of_scaled<K: OrderedField + Archimedean + CauchyComplete>(
 }
 
 // `1 / (1 - t)^2` is at most `1 + 2 * t + 6 * t^2` for small `t`.
-theorem le_of_square_inverse<K: OrderedField>({ x, a, t: K }, hx: 0 <= x, one: x * (a * a) ≈ 1, ha: 1 - t <= a, ht: |4 * t| <= 1): x <= 1 + 2 * t + 6 * (t * t) {
+theorem le_of_square_inverse<K: OrderedField>(
+    { x, a, t: K },
+    hx: 0 <= x,
+    one: x * (a * a) ≈ 1,
+    ha: 1 - t <= a,
+    ht: |4 * t| <= 1,
+): x <= 1 + 2 * t + 6 * (t * t) {
     have ⟨b, hb⟩ := (⟨1 - t, K.refl(_)⟩: ∃ b: K, b ≈ 1 - t);
     have ⟨p, hp⟩ := (⟨1 + 2 * t + 6 * (t * t), K.refl(_)⟩: ∃ p: K, p ≈ 1 + 2 * t + 6 * (t * t));
     have tt: 0 <= t * t := K.square_nonneg(t);
@@ -49,16 +52,22 @@ theorem le_of_square_inverse<K: OrderedField>({ x, a, t: K }, hx: 0 <= x, one: x
     by linarith(up, down, (by ring(one): x * (a * a - b * b) * p ≈ p - x * (b * b * p)), hp)
 }
 
-theorem exp::near_one<K: OrderedField + Archimedean + CauchyComplete>({ d: K }, h: |2 * d| <= 1): exp(d) <= 1 + d + 3 / 2 * (d * d) {
+theorem exp::near_one<K: OrderedField + Archimedean + CauchyComplete>({ d: K }, h: |2 * d| <= 1):
+    exp(d) <= 1 + d + 3 / 2 * (d * d)
+{
     have ⟨t, two⟩ := (⟨d / 2, by ring⟩: ∃ t: K, 2 * t ≈ d);
     have one: exp(d) * (exp(-t) * exp(-t)) ≈ 1 := calc {
         exp(d) * (exp(-t) * exp(-t)) ≈ exp(d) * exp(-d) := K.mul_congr(K.refl(_), K.trans(K.symm(add(-t, -t)), congr(by linarith(two)))),
-        ≈ 1 := mul_neg(d),
+        _ ≈ 1 := mul_neg(d),
     };
     by linarith(le_of_square_inverse(t = t, nonneg(d), one, by linarith(add_one_le(-t)), by linarith(two)), two, (by ring(two): 6 * (t * t) ≈ 3 / 2 * (d * d)))
 }
 
-theorem exp::log_sub<K: OrderedField + Archimedean + CauchyComplete>({ z, p: K }, hz: 0 < z): exp(log(z, hz) - p) ≈ z * exp(-p) { K.trans(exp::add(_, _), K.mul_congr(exp_log(hz), K.refl(_))) }
+theorem exp::log_sub<K: OrderedField + Archimedean + CauchyComplete>({ z, p: K }, hz: 0 < z):
+    exp(log(z, hz) - p) ≈ z * exp(-p)
+{
+    K.trans(exp::add(_, _), K.mul_congr(exp_log(hz), K.refl(_)))
+}
 
 // The algebra of one step: `l` is the logarithm, `p` is the approximation, and `y` is
 // near `exp(d)` for the error `d = l - p`.
@@ -69,27 +78,22 @@ namespace Bound<K: OrderedField>({ l, p, s, e, u, d, y: K }) {
     }
 
     theorem squared(
-        gap: d ≈ l - p,
-        up: y <= 1 + d + 3 / 2 * (d * d),
-        low: d + 1 <= y,
-        hs: |y - s| <= u,
-        small: d * d <= e * e,
+        gap: d ≈ l - p, up: y <= 1 + d + 3 / 2 * (d * d), low: d + 1 <= y, hs: |y - s| <= u, small: d * d <= e * e,
         square: 4 * u ≈ e * e,
-    ): |l - (p + s - (1 + 3 * u))| <= 4 * u
-    { by linarith }
+    ): |l - (p + s - (1 + 3 * u))| <= 4 * u {
+        by linarith
+    }
 }
 
 // One step, where `z * exp(-p)` is known up to `u`, and `4 * u` is the square of the last
 // error. Because `exp(d)` is above `1 + d`, the middle of the possible values is taken.
 theorem log::next<K: OrderedField + Archimedean + CauchyComplete>(
-    { z, p, s, e, u: K },
-    hz: 0 < z,
+    { z, p, s, e, u: K }, hz: 0 < z,
     he: 2 * e <= 1,
     h: |log(z, hz) - p| <= e,
     hs: |z * exp(-p) - s| <= u,
     square: 4 * u ≈ e * e,
-): |log(z, hz) - (p + s - (1 + 3 * u))| <= 4 * u
-{
+): |log(z, hz) - (p + s - (1 + 3 * u))| <= 4 * u {
     have ⟨d, gap⟩ := (⟨log(z, hz) - p, K.refl(_)⟩: ∃ d: K, d ≈ log(z, hz) - p);
     have ⟨half, small⟩ := Bound::error(gap, h, he);
     have same: exp(d) ≈ z * exp(-p) := K.trans(exp::congr(gap), exp::log_sub(hz));
@@ -118,16 +122,13 @@ theorem CReal::two_pow(n: ℕ): (2: CReal) ^ n * ofRat(inv_pow2(n)) ≈ 1 {
 // `y` is almost `r`, and `n` is `r` rounded up. The first power of `2` above `n` isn't far
 // from `y` either.
 theorem near_power_of_two<K: OrderedField>(
-    { y, r, e: K },
-    { n: ℕ },
+    { y, r, e: K }, { n: ℕ },
     hn: 0 < n,
     h: |y - r| <= e,
-    he: e <= 1,
-    large: 32 <= y,
+    he: e <= 1, large: 32 <= y,
     above: r <= K.of_nat(n),
     close: K.of_nat(n) <= r + 1,
-): 4 * K.of_nat(pow(2, n.width())) <= 9 * y ∧ y <= K.of_nat(pow(2, n.width()))
-{
+): 4 * K.of_nat(pow(2, n.width())) <= 9 * y ∧ y <= K.of_nat(pow(2, n.width())) {
     have low: K.of_nat(Succ(n)) <= K.of_nat(pow(2, n.width())) := K.of_nat_le(lt_pow_width(n));
     have high: K.of_nat(pow(2, n.width())) <= K.of_nat(n + n) := K.of_nat_le(pow_width_le(n, hn));
     ⟨by linarith(high, K.of_nat_add(n, n)), by linarith(low, K.of_nat_succ(n))⟩
@@ -141,22 +142,27 @@ struct NearOne<K: OrderedField>(z: K) {
 
 theorem NearOne::pos<K: OrderedField>({ z: K }, h: NearOne(z)): 0 < z { by linarith(h.low, K.zero_lt_one) }
 
-theorem log::near_half<K: OrderedField + Archimedean + CauchyComplete>({ z, e, p: K }, h: NearOne(z), half: 2 * e ≈ 1, hp: p ≈ -e): |log(z, h.pos) - p| <= e {
+theorem log::near_half<K: OrderedField + Archimedean + CauchyComplete>(
+    { z, e, p: K }, h: NearOne(z),
+    half: 2 * e ≈ 1,
+    hp: p ≈ -e,
+): |log(z, h.pos) - p| <= e {
     let hz := h.pos;
     have large: 9 <= 4 * exp(K.one) := {
         have ⟨r, root⟩ := (⟨exp(K.one / 2), K.refl(_)⟩: ∃ r: K, r ≈ exp(K.one / 2));
-        have square: exp(K.one) ≈ r * r := K.trans(exp::congr(by ring), K.trans(exp::add(K.one / 2, K.one / 2), by ring(root)));
+        have square: exp(K.one) ≈ r * r :=
+            K.trans(exp::congr(by ring), K.trans(exp::add(K.one / 2, K.one / 2), by ring(root)));
         have more: 3 <= 2 * r := by linarith(exp::add_one_le(K.one / 2), root, (by ring: 2 * (K.one / 2) ≈ 1));
         by linarith(K.mul_nonneg((by linarith: 0 <= 2 * r - 3), (by linarith: 0 <= 2 * r + 3)), square)
     };
-    have small: exp(-K.one) <= z := by linarith(h.low, K.mul_nonneg(K.sub_nonneg(large), exp::nonneg(-K.one)), exp::mul_neg(K.one));
+    have small: exp(-K.one) <= z :=
+        by linarith(h.low, K.mul_nonneg(K.sub_nonneg(large), exp::nonneg(-K.one)), exp::mul_neg(K.one));
     have above: -1 <= log(z, hz) := exp::le_iff(_, _).mp(by linarith(small, exp_log(hz)));
     by linarith(above, le_sub_one(hz), h.high, half, hp)
 }
 
 theorem log::next_place<K: OrderedField + Archimedean + CauchyComplete>(
-    { z, p, m, s, d, e, u, v, c: K },
-    hz: 0 < z,
+    { z, p, m, s, d, e, u, v, c: K }, hz: 0 < z,
     he: 2 * e <= 1,
     h: |log(z, hz) - p| <= e,
     hs: |z * exp(m) - s| <= u,
@@ -165,8 +171,7 @@ theorem log::next_place<K: OrderedField + Archimedean + CauchyComplete>(
     hu: 2 * u ≈ v,
     hv: 2 * v ≈ c,
     square: c ≈ e * e,
-): |log(z, hz) - d| <= c
-{
+): |log(z, hz) - d| <= c {
     have same: z * exp(m) ≈ z * exp(-p) := K.mul_congr(K.refl(_), exp::congr(hm));
     by linarith(next(hz, he, h, (by linarith(hs, same): |z * exp(-p) - s| <= u), by linarith(hu, hv, square)), hd, hu, hv)
 }
@@ -179,17 +184,27 @@ theorem Bound::step_value<K: OrderedField>(
     h3: thrice ≈ u + twice,
     h2: twice ≈ u + u,
     h1: one ≈ 1,
-): whole ≈ p + s - (1 + 3 * u)
-{ by linarith }
+): whole ≈ p + s - (1 + 3 * u) {
+    by linarith
+}
 
 theorem ofRat::step(p, s, u: Rat): ofRat(p + s - (1 + (u + (u + u)))) ≈ ofRat(p) + ofRat(s) - (1 + 3 * ofRat(u)) {
     Bound::step_value(sub(p + s, 1 + (u + (u + u))), add(p, s), add(1, u + (u + u)), add(u, u + u), add(u, u), one)
 }
 
-theorem CReal::half_or_less({ n: ℕ }, hn: 0 < n): 2 * ofRat(inv_pow2(n)) <= 1 { by linarith(ofRat::le(inv_pow2_antitone(1, n, hn)), CReal::halves_succ(0), ofRat::one) }
+theorem CReal::half_or_less({ n: ℕ }, hn: 0 < n): 2 * ofRat(inv_pow2(n)) <= 1 {
+    by linarith(ofRat::le(inv_pow2_antitone(1, n, hn)), CReal::halves_succ(0), ofRat::one)
+}
 
 // The next approximation of `log(z)`: `p + s - (1 + 3 * u)` with `s` near `z * exp(-p)`.
-fn log::next_digits({ z: CReal }, hz: 0 < z, way: ∀ p: Rat, Approx(z * exp(ofRat(p))), n: ℕ, hn: 0 < n, p: Digits(log(z, hz), n)) → Digits(log(z, hz), n + n) {
+fn log::next_digits(
+    { z: CReal },
+    hz: 0 < z,
+    way: ∀ p: Rat, Approx(z * exp(ofRat(p))),
+    n: ℕ,
+    hn: 0 < n,
+    p: Digits(log(z, hz), n),
+) → Digits(log(z, hz), n + n) {
     let k := Succ(Succ(n + n));
     let m := rneg(p.value);
     let s := way(m).digits(k);
@@ -212,20 +227,26 @@ struct Approx::Scale(x: CReal) {
     high: x * CReal::field.of_nat(pow(2, up)) <= CReal::field.of_nat(pow(2, down)),
 }
 
-theorem Bound::large_product<K: OrderedField>({ x, i, p, w: K }, h: i <= x, hp: 0 <= p, one: p * i ≈ 1, hw: w ≈ 32 * p): 32 <= x * w {
+theorem Bound::large_product<K: OrderedField>(
+    { x, i, p, w: K },
+    h: i <= x,
+    hp: 0 <= p,
+    one: p * i ≈ 1,
+    hw: w ≈ 32 * p,
+): 32 <= x * w {
     by linarith(K.mul_le(h, hp), one, (by ring(hw): x * w ≈ 32 * (x * p)))
 }
 
-theorem CReal::times_large({ x: CReal }, { m: ℕ }, h: ofRat(inv_pow2(m)) <= x): 32 <= x * CReal::field.of_nat(pow(2, 5 + m)) {
+theorem CReal::times_large(
+    { x: CReal }, { m: ℕ },
+    h: ofRat(inv_pow2(m)) <= x,
+): 32 <= x * CReal::field.of_nat(pow(2, 5 + m)) {
     Bound::large_product(h, by positivity, CReal::two_pow(m), CReal::field.trans(of_nat_pow_two(5 + m), by ring))
 }
 
-theorem Approx::power_above(
-    { y: CReal },
-    { q: Rat },
-    h: |y - ofRat(q)| <= 1,
-    large: 32 <= y,
-): 4 * CReal::field.of_nat(pow(2, abs_ceil(q).width())) <= 9 * y ∧ y <= CReal::field.of_nat(pow(2, abs_ceil(q).width()))
+theorem Approx::power_above({ y: CReal }, { q: Rat }, h: |y - ofRat(q)| <= 1, large: 32 <= y):
+    4 * CReal::field.of_nat(pow(2, abs_ceil(q).width())) <= 9 * y
+        ∧ y <= CReal::field.of_nat(pow(2, abs_ceil(q).width()))
 {
     let K := CReal::field;
     have ⟨k, whole⟩ := (⟨quot(ldiv(q.num.natAbs(), q.den())), Refl()⟩: ∃ k: ℕ, Succ(k) = abs_ceil(q));
@@ -242,7 +263,12 @@ theorem Approx::power_above(
     near_power_of_two(by omega, Rat::abs_near(by linarith(large, K.zero_lt_one), h), K.le_refl(1), large, above, close)
 }
 
-fn Approx::Scale::of({ x: CReal }, up: ℕ, y: Approx(x * CReal::field.of_nat(pow(2, up))), large: 32 <= x * CReal::field.of_nat(pow(2, up))) → Approx::Scale(x) {
+fn Approx::Scale::of(
+    { x: CReal },
+    up: ℕ,
+    y: Approx(x * CReal::field.of_nat(pow(2, up))),
+    large: 32 <= x * CReal::field.of_nat(pow(2, up)),
+) → Approx::Scale(x) {
     let powers := power_above(y.near(0).wider(CReal::pow2_le_one(0)), large);
     Approx::Scale { up: up, down: abs_ceil(y.at(0)).width(), low: powers.left, high: powers.right }
 }
@@ -262,8 +288,7 @@ theorem Bound::scaled<K: OrderedField>(
     hz: z ≈ x * (u * i),
     low: 4 * w <= 9 * (x * u),
     high: x * u <= w,
-): NearOne(z) ∧ x * u ≈ z * w
-{
+): NearOne(z) ∧ x * u ≈ z * w {
     have lower: 4 <= 9 * z := by linarith(K.mul_nonneg(K.sub_nonneg(low), K.le_of_lt(hi)), one, hz);
     have upper: z <= 1 := by linarith(K.mul_nonneg(K.sub_nonneg(high), K.le_of_lt(hi)), one, hz);
     ⟨NearOne { low: lower, high: upper }, by ring(one, hz)⟩
@@ -273,8 +298,11 @@ theorem CReal::pow_two(n: ℕ): CReal::field.of_nat(pow(2, n)) * ofRat(inv_pow2(
     CReal::field.trans(CReal::field.mul_congr(of_nat_pow_two(n), CReal::field.refl(_)), CReal::two_pow(n))
 }
 
-theorem log::two_near<K: OrderedField + Archimedean + CauchyComplete>({ e: K }, half: 2 * e ≈ 1): |(log_of_two: K) - e| <= e {
-    have above: K.zero <= log_of_two := by linarith(log::le_iff(K.zero_lt_one, K.two_pos).mpr((by linarith: K.one <= 2)), log::one(K.zero_lt_one));
+theorem log::two_near<K: OrderedField + Archimedean + CauchyComplete>({ e: K }, half: 2 * e ≈ 1):
+    |(log_of_two: K) - e| <= e
+{
+    have above: K.zero <= log_of_two :=
+        by linarith(log::le_iff(K.zero_lt_one, K.two_pos).mpr((by linarith: K.one <= 2)), log::one(K.zero_lt_one));
     by linarith(above, le_sub_one(K.two_pos), half)
 }
 
@@ -290,19 +318,27 @@ fn log::near_one({ z: CReal }, way: Approx(z), h: NearOne(z)) → Approx(log(z, 
     Approx::doubling(first(h), next_digits(h.pos, λ p => Approx::mul(wx = way, wy = Approx::of_exp(wx = Approx::rational))))
 }
 
-theorem Approx::Scale::split({ x: CReal }, s: Approx::Scale(x)): ofRat(s.factor()) ≈ CReal::field.of_nat(pow(2, s.up)) * ofRat(inv_pow2(s.down)) {
+theorem Approx::Scale::split({ x: CReal }, s: Approx::Scale(x)):
+    ofRat(s.factor()) ≈ CReal::field.of_nat(pow(2, s.up)) * ofRat(inv_pow2(s.down))
+{
     CReal::field.trans(ofRat::mul(_, _), CReal::field.mul_congr(ofRat::of_nat(_), CReal::field.refl(_)))
 }
 
-theorem Approx::Scale::facts({ x: CReal }, s: Approx::Scale(x)): NearOne(x * ofRat(s.factor())) ∧ x * CReal::field.of_nat(pow(2, s.up)) ≈ x * ofRat(s.factor()) * CReal::field.of_nat(pow(2, s.down)) {
+theorem Approx::Scale::facts({ x: CReal }, s: Approx::Scale(x)):
+    NearOne(x * ofRat(s.factor()))
+        ∧ x * CReal::field.of_nat(pow(2, s.up)) ≈ x * ofRat(s.factor()) * CReal::field.of_nat(pow(2, s.down))
+{
     Bound::scaled(CReal::pow2_pos(s.down), CReal::pow_two(s.down), CReal::field.mul_congr(CReal::field.refl(x), split(s)), s.low, s.high)
 }
 
 fn Approx::log_scaled({ x: CReal }, h: 0 < x, way: Approx(x), s: Approx::Scale(x)) → Approx(log(x, h)) {
     let ⟨near, same⟩ := Scale::facts(s);
     let z := log::near_one(mul(wx = way, wy = rational(q = s.factor())), near);
-    let twos := add(wx = mul(wx = numeral(n = s.down), wy = log::two), wy = neg(wx = mul(wx = numeral(n = s.up), wy = log::two)));
+    let twos :=
+        add(wx = mul(wx = numeral(n = s.down), wy = log::two), wy = neg(wx = mul(wx = numeral(n = s.up), wy = log::two)));
     add(wx = z, wy = twos).of_same(log_of_scaled(h, near.pos, same))
 }
 
-inst fn Approx::of_log({ x: CReal }, { h: 0 < x }, inst wx: Approx(x)) → Approx(log(x, h)) { log_scaled(h, wx, wx.scale(h)) }
+inst fn Approx::of_log({ x: CReal }, { h: 0 < x }, inst wx: Approx(x)) → Approx(log(x, h)) {
+    log_scaled(h, wx, wx.scale(h))
+}

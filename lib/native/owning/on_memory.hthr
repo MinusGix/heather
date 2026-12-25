@@ -11,36 +11,71 @@ namespace Native {
             struct Ran_out_before<X>(C: Heap_code, p: Program, D: Does, K: In_code::<X>(C, D), f: Native::Routine, v: Vals(f.params), x: Left(f.ways), m: X, was: Contents, given: List<ℕ>, new: List<Value>) {
                 depth: ℕ,
                 out: Ran_out(C, D, K, Asks_to(p, depth)(f, v), f, m, was, given, new),
-                begins: (k: Lent) → (a, b: Value) → out.w(k) = Some(a) → (i: ℕ) → (returned(f.ways)(x)).snd.get(i) = Some(b) → b.ty = Ty::thing(k) → Earlier(a, b)
+                begins: (k: Lent) → (a, b: Value) → out.w(k) = Some(a) → (i: ℕ) → returned(f.ways)(x).snd.get(i) = Some(b) → b.ty = Ty::thing(k) → Earlier(a, b),
             }
 
             // With any heap `m` that has the blocks `was`, and with `new` in place of the old arguments.
-            fn On_memory<X>(C: Heap_code, p: Program, D: Does, K: In_code::<X>(C, D), f: Native::Routine, takes: List<Bool>, v: Vals(f.params), x: Left(f.ways)) → Sort {
+            fn On_memory<X>(
+                C: Heap_code,
+                p: Program,
+                D: Does,
+                K: In_code::<X>(C, D),
+                f: Native::Routine,
+                takes: List<Bool>,
+                v: Vals(f.params),
+                x: Left(f.ways),
+            ) → Sort {
                 (m: X) → (was: Contents) → K.is_.Holds(m, was) → (new: List<Value>) → (blocks: List<Option<ℕ>>) → Kept(was, listed(f.params)(v), new, blocks) → Sent_apart(sent_blocks(true, f.params)(takes, blocks), sent_blocks(false, f.params)(takes, blocks)) → Came_back(C, D, K.is_, f, m, was, sent_blocks(true, f.params)(takes, blocks), new, x) ∨ Ran_out_before(C, p, D, K, f, v, x, m, was, sent_blocks(true, f.params)(takes, blocks), new)
             }
 
-            theorem returns_on_memory<X>(C: Heap_code, p, q: Program, plans: Plans, K: In_code::<X>(C, Returns(q)), step_: Step_of(C, p, q, plans), f: Native::Routine, takes: List<Bool>, plan: plans(f.name) = Some(takes), v: Vals(f.params), x: Left(f.ways), h: Returns(p)(f, v, x)): On_memory(C, p, Returns(q), K, f, takes, v, x) {
+            theorem returns_on_memory<X>(
+                C: Heap_code, p, q: Program, plans: Plans, K: In_code::<X>(C, Returns(q)),
+                step_: Step_of(C, p, q, plans),
+                f: Native::Routine, takes: List<Bool>,
+                plan: plans(f.name) = Some(takes),
+                v: Vals(f.params), x: Left(f.ways),
+                h: Returns(p)(f, v, x),
+            ): On_memory(C, p, Returns(q), K, f, takes, v, x) {
                 λ m was holds new blocks kept apart => {
                     let depth := h.witness;
                     match step_right(C, p, q, plans, K, step_)(depth, f, takes, plan, v, Inl(⟨x, h.proof⟩), m, was, holds, new, blocks, kept, apart) {
-                        Inl(back) => Inl(carry(λ(x: Left(f.ways)) => Came_back(C, Returns(q), K.is_, f, m, was, sent_blocks(true, f.params)(takes, blocks), new, x), _, _, runs_one_way(p, depth)(f, v, back.witness, x, back.proof.fst, h.proof), back.proof.snd)),
-                        Inr(out) => Inr(Ran_out_before::mk(depth, out, λ k a b is_a => prints_a_beginning(C, p, q, plans, step_)(depth, f, takes, plan, v, out.n, out.w, out.asks_, x, h.proof, k, a, b, is_a)))
+                        Inl(back) =>
+                            Inl(carry(λ(x: Left(f.ways)) => Came_back(C, Returns(q), K.is_, f, m, was, sent_blocks(true, f.params)(takes, blocks), new, x), _, _, runs_one_way(p, depth)(f, v, back.witness, x, back.proof.fst, h.proof), back.proof.snd)),
+                        Inr(out) =>
+                            Inr(Ran_out_before::mk(depth, out, λ k a b is_a => prints_a_beginning(C, p, q, plans, step_)(depth, f, takes, plan, v, out.n, out.w, out.asks_, x, h.proof, k, a, b, is_a))),
                     }
                 }
             }
 
             // What follows for the values that go in and come out.
-            theorem implements_map.[u, v]({ A: Sort }, { ps: List<Ty> }, { ways: Ways }, how: Passing(A, ps, ways)): (f: A) → (K: Vals(ps) → Left(ways) → Sort(u)) → (L: Vals(ps) → Left(ways) → Sort(v)) → ((v: Vals(ps)) → (r: Left(ways)) → K(v, r) → L(v, r)) → Implements(how)(f, K) → Implements(how)(f, L) {
+            theorem implements_map.[u, v]({ A: Sort }, { ps: List<Ty> }, { ways: Ways }, how: Passing(A, ps, ways)):
+                (f: A)
+                    → (K: Vals(ps) → Left(ways) → Sort(u))
+                    → (L: Vals(ps) → Left(ways) → Sort(v))
+                    → ((v: Vals(ps)) → (r: Left(ways)) → K(v, r) → L(v, r))
+                    → Implements(how)(f, K)
+                    → Implements(how)(f, L)
+            {
                 match how {
-                    takes(T, us, put, B, ps, ways, _) with (rest) => λ f K L w h x small => rest(x)(f(x), λ v r => K(joined(us, ps)(put(x), v), r), λ v r => L(joined(us, ps)(put(x), v), r), λ v r => w(joined(us, ps)(put(x), v), r), h(x, small)),
+                    takes(T, us, put, B, ps, ways, _) with (rest) =>
+                        λ f K L w h x small => rest(x)(f(x), λ v r => K(joined(us, ps)(put(x), v), r), λ v r => L(joined(us, ps)(put(x), v), r), λ v r => w(joined(us, ps)(put(x), v), r), h(x, small)),
                     knows(T, B, ps, ways, _) with (rest) => λ f K L w h x => rest(x)(f(x), K, L, w, h(x)),
-                    gives(R, ways, out) => λ f K L w h => w((), out(f), h)
+                    gives(R, ways, out) => λ f K L w h => w((), out(f), h),
                 }
             }
 
             // **For a function `f` of the source.** `n` is its code with blocks, and `p` has it. Then the program that the step made
             // of `p` does what `f` says, for all arguments and with any memory, or it runs out.
-            theorem native_on_memory<X>({ A: Sort }, { f: A }, n: NativeCode(A, f), C: Heap_code, p, q: Program, plans: Plans, K: In_code::<X>(C, Returns(q)), step_: Step_of(C, p, q, plans), takes: List<Bool>, plan: plans(n.routine.name) = Some(takes), there: LinkedCode(A, f, n, p)): Implements(n.how)(f, On_memory(C, p, Returns(q), K, n.routine, takes)) { implements_map(n.how)(f, λ v x => Returns(p)(n.routine, v, x), On_memory(C, p, Returns(q), K, n.routine, takes), returns_on_memory(C, p, q, plans, K, step_, n.routine, takes, plan), runs(n, p, there)) }
+            theorem native_on_memory<X>(
+                { A: Sort }, { f: A }, n: NativeCode(A, f), C: Heap_code, p, q: Program, plans: Plans,
+                K: In_code::<X>(C, Returns(q)),
+                step_: Step_of(C, p, q, plans),
+                takes: List<Bool>,
+                plan: plans(n.routine.name) = Some(takes),
+                there: LinkedCode(A, f, n, p),
+            ): Implements(n.how)(f, On_memory(C, p, Returns(q), K, n.routine, takes)) {
+                implements_map(n.how)(f, λ v x => Returns(p)(n.routine, v, x), On_memory(C, p, Returns(q), K, n.routine, takes), returns_on_memory(C, p, q, plans, K, step_, n.routine, takes, plan), runs(n, p, there))
+            }
         }
     }
 }

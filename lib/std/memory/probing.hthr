@@ -23,7 +23,7 @@ namespace Marked<A, n: Nat> {
                 None => {},
                 Some(y) => {
                     shift_in(&mut self, i + 1, y);
-                }
+                },
             }
         }
     }
@@ -39,36 +39,42 @@ namespace Marked<A, n: Nat> {
                         self[i] := y;
                         close_up(&mut self, home, i + 1);
                     }
-                }
+                },
             }
         }
     }
 }
 
 // # The same on lists
+
 namespace List<A> {
     // Closes the gap in the first slot.
     fn close_here(slots: List<Option<A>>, home: A → ℕ, i: ℕ) → List<Option<A>> {
         match slots {
             [] => [],
-            [_, ..t] => t.close_up(home, i)
+            [_, ..t] => t.close_up(home, i),
         }
     }
 
-    theorem change_past(xs: List<A>, f: List<A> → List<A>, stays: f([]) = []): ∀ i: ℕ, xs.len() <= i → xs.change_from(i, f) = xs {
+    theorem change_past(
+        xs: List<A>, f: List<A> → List<A>,
+        stays: f([]) = [],
+    ): ∀ i: ℕ, xs.len() <= i → xs.change_from(i, f) = xs {
         match xs {
             [] => λ i _ => match i {
                 0 => stays,
-                j + 1 => Refl()
+                j + 1 => Refl(),
             },
             [x, ..t] => λ i => match i {
                 0 => λ h => false_elim(below_empty(t.len(), h)),
-                j + 1 => λ h => cong(λ(r: List<A>) => [x, ..r], _, _, change_past(t, f, stays, j, by omega))
-            }
+                j + 1 => λ h => cong(λ(r: List<A>) => [x, ..r], _, _, change_past(t, f, stays, j, by omega)),
+            },
         }
     }
 
-    theorem shift_in_gap(x: A, xs: List<Option<A>>): ∀ i < xs.len(), xs.slot(i) = None → xs.change_from(i, λ t => t.shift_in(x)) = xs.replace(i, Some(x)) {
+    theorem shift_in_gap(x: A, xs: List<Option<A>>):
+        ∀ i < xs.len(), xs.slot(i) = None → xs.change_from(i, λ t => t.shift_in(x)) = xs.replace(i, Some(x))
+    {
         match xs {
             [] => λ i h _ => false_elim(below_empty(i, h)),
             [slot, ..t] => λ i => match i {
@@ -77,16 +83,19 @@ namespace List<A> {
                     rw(none);
                     Refl()
                 },
-                j + 1 => λ h empty => cong(λ(r: List<Option<A>>) => [slot, ..r], _, _, shift_in_gap(x, t, j, by omega, empty))
-            }
+                j + 1 =>
+                    λ h empty => cong(λ(r: List<Option<A>>) => [slot, ..r], _, _, shift_in_gap(x, t, j, by omega, empty)),
+            },
         }
     }
 
-    theorem shift_in_full(x, y: A, xs: List<Option<A>>): ∀ i: ℕ, xs.slot(i) = Some(y) → xs.change_from(i, λ t => t.shift_in(x)) = xs.replace(i, Some(x)).change_from(i + 1, λ t => t.shift_in(y)) {
+    theorem shift_in_full(x, y: A, xs: List<Option<A>>):
+        ∀ i: ℕ, xs.slot(i) = Some(y) → xs.change_from(i, λ t => t.shift_in(x)) = xs.replace(i, Some(x)).change_from(i + 1, λ t => t.shift_in(y))
+    {
         match xs {
             [] => λ i => match i {
                 0 => λ _ => Refl(),
-                _ + 1 => λ _ => Refl()
+                _ + 1 => λ _ => Refl(),
             },
             [slot, ..t] => λ i => match i {
                 0 => λ full => {
@@ -94,19 +103,21 @@ namespace List<A> {
                     rw(some);
                     Refl()
                 },
-                j + 1 => λ full => cong(λ(r: List<Option<A>>) => [slot, ..r], _, _, shift_in_full(x, y, t, j, full))
-            }
+                j + 1 => λ full => cong(λ(r: List<Option<A>>) => [slot, ..r], _, _, shift_in_full(x, y, t, j, full)),
+            },
         }
     }
 }
 
 namespace List<A> {
     // A gap is closed when nothing after it can move back.
-    theorem close_here_stays(home: A → ℕ, at: ℕ, xs: List<Option<A>>): ∀ i: ℕ, xs.slot(i) = None → xs.slot(i + 1) = None ∨ (∃ y: A, xs.slot(i + 1) = Some(y) ∧ ¬(home(y) <= at)) → xs.change_from(i, λ t => t.close_here(home, at)) = xs {
+    theorem close_here_stays(home: A → ℕ, at: ℕ, xs: List<Option<A>>):
+        ∀ i: ℕ, xs.slot(i) = None → xs.slot(i + 1) = None ∨ (∃ y: A, xs.slot(i + 1) = Some(y) ∧ ¬(home(y) <= at)) → xs.change_from(i, λ t => t.close_here(home, at)) = xs
+    {
         match xs {
             [] => λ i => match i {
                 0 => λ _ _ => Refl(),
-                _ + 1 => λ _ _ => Refl()
+                _ + 1 => λ _ _ => Refl(),
             },
             [slot, ..t] => λ i => match i {
                 0 => λ empty => {
@@ -121,21 +132,24 @@ namespace List<A> {
                                 have same: x = y := Option::some_inj(_, _, same);
                                 rw(same);
                                 close_up_stay(home, y, u, stays)
-                            }
-                        }
+                            },
+                        },
                     }
                 },
-                j + 1 => λ empty next => cong(λ(r: List<Option<A>>) => [slot, ..r], _, _, close_here_stays(home, at, t, j, empty, next))
-            }
+                j + 1 =>
+                    λ empty next => cong(λ(r: List<Option<A>>) => [slot, ..r], _, _, close_here_stays(home, at, t, j, empty, next)),
+            },
         }
     }
 
     // Otherwise the next item moves back, and the gap is where it was.
-    theorem close_here_moves(home: A → ℕ, at: ℕ, y: A, h: home(y) <= at, xs: List<Option<A>>): ∀ i: ℕ, xs.slot(i + 1) = Some(y) → xs.change_from(i, λ t => t.close_here(home, at)) = xs.replace(i + 1, None).replace(i, Some(y)).change_from(i + 1, λ t => t.close_here(home, at + 1)) {
+    theorem close_here_moves(home: A → ℕ, at: ℕ, y: A, h: home(y) <= at, xs: List<Option<A>>):
+        ∀ i: ℕ, xs.slot(i + 1) = Some(y) → xs.change_from(i, λ t => t.close_here(home, at)) = xs.replace(i + 1, None).replace(i, Some(y)).change_from(i + 1, λ t => t.close_here(home, at + 1))
+    {
         match xs {
             [] => λ i => match i {
                 0 => λ _ => Refl(),
-                _ + 1 => λ _ => Refl()
+                _ + 1 => λ _ => Refl(),
             },
             [slot, ..t] => λ i => match i {
                 0 => match t {
@@ -144,10 +158,11 @@ namespace List<A> {
                         have some: second = Some(y) := full;
                         rw(some, next_number(at));
                         close_up_move(home, y, u, h)
-                    }
+                    },
                 },
-                j + 1 => λ full => cong(λ(r: List<Option<A>>) => [slot, ..r], _, _, close_here_moves(home, at, y, h, t, j, full))
-            }
+                j + 1 =>
+                    λ full => cong(λ(r: List<Option<A>>) => [slot, ..r], _, _, close_here_moves(home, at, y, h, t, j, full)),
+            },
         }
     }
 }
@@ -159,13 +174,14 @@ namespace List<A> {
             [] => λ _ _ => Refl(),
             [slot, ..t] => λ i => match i {
                 0 => λ empty => cong(λ(o: Option<A>) => [o, ..t], _, _, empty),
-                j + 1 => λ empty => cong(λ(r: List<Option<A>>) => [slot, ..r], _, _, replace_empty(t, j, empty))
-            }
+                j + 1 => λ empty => cong(λ(r: List<Option<A>>) => [slot, ..r], _, _, replace_empty(t, j, empty)),
+            },
         }
     }
 }
 
 // # The programs do what the list functions do
+
 namespace Marked<A, n: Nat> {
     theorem list_get(s: Marked<A, n>, i: ℕ): s.get(i) = s.list().slot(i) { s.get_is_look(i) }
 
@@ -173,42 +189,60 @@ namespace Marked<A, n: Nat> {
 
     theorem list_past(s: Marked<A, n>, i: ℕ, past: n <= i): s.list().slot(i) = None { s.slots.look_past(i, past) }
 
-    theorem list_set(s: Marked<A, n>, i: ℕ, x: A, h: i < n): (Marked::set(s, i, x, h)).list() = s.list().replace(i, Some(x)) { Refl() }
+    theorem list_set(s: Marked<A, n>, i: ℕ, x: A, h: i < n):
+        Marked::set(s, i, x, h).list() = s.list().replace(i, Some(x))
+    {
+        Refl()
+    }
 
     theorem shift_in_stops(s: Marked<A, n>, i: ℕ, x: A, past: ¬(i < n)): Marked::shift_in(s, i, x) = s {
         rw(shift_in_eq(s, i, x));
         Bool::if_skipped(Condition::off(past))
     }
 
-    theorem shift_in_ends(s: Marked<A, n>, i: ℕ, x: A, h: i < n, empty: s.list().slot(i) = None): Marked::shift_in(s, i, x) = Marked::set(s, i, x, h) {
+    theorem shift_in_ends(
+        s: Marked<A, n>, i: ℕ, x: A, h: i < n,
+        empty: s.list().slot(i) = None,
+    ): Marked::shift_in(s, i, x) = Marked::set(s, i, x, h) {
         rw(shift_in_eq(s, i, x), s.list_get(i), empty);
         Bool::if_taken(Condition::on(h), λ _ => Refl())
     }
 
-    theorem shift_in_goes(s: Marked<A, n>, i: ℕ, x: A, h: i < n, y: A, full: s.list().slot(i) = Some(y)): Marked::shift_in(s, i, x) = Marked::shift_in(Marked::set(s, i, x, h), i + 1, y) {
+    theorem shift_in_goes(s: Marked<A, n>, i: ℕ, x: A, h: i < n, y: A, full: s.list().slot(i) = Some(y)):
+        Marked::shift_in(s, i, x) = Marked::shift_in(Marked::set(s, i, x, h), i + 1, y)
+    {
         rw(shift_in_eq(s, i, x), s.list_get(i), full);
         Bool::if_taken(Condition::on(h), λ _ => Refl())
     }
 
     // From the end on, nothing changes.
-    theorem list_change_past(s: Marked<A, n>, i: ℕ, past: n <= i, f: List<Option<A>> → List<Option<A>>, stays: f([]) = []): s.list().change_from(i, f) = s.list() {
+    theorem list_change_past(
+        s: Marked<A, n>, i: ℕ,
+        past: n <= i,
+        f: List<Option<A>> → List<Option<A>>,
+        stays: f([]) = [],
+    ): s.list().change_from(i, f) = s.list() {
         have size: s.list().len() = n := s.list_len;
         List::change_past(s.list(), f, stays, i, by omega)
     }
 
-    theorem list_shift_in_past(s: Marked<A, n>, i: ℕ, x: A, past: n <= i): (Marked::shift_in(s, i, x)).list() = s.list().change_from(i, λ t => t.shift_in(x)) {
+    theorem list_shift_in_past(s: Marked<A, n>, i: ℕ, x: A, past: n <= i):
+        Marked::shift_in(s, i, x).list() = s.list().change_from(i, λ t => t.shift_in(x))
+    {
         rw(shift_in_stops(s, i, x, by omega));
         s.list_change_past(i, past, λ t => t.shift_in(x), Refl())
     }
 
-    theorem list_shift_in(k: ℕ): ∀ i: ℕ, ∀ s: Marked<A, n>, ∀ x: A, n <= i + k → (Marked::shift_in(s, i, x)).list() = s.list().change_from(i, λ t => t.shift_in(x)) {
+    theorem list_shift_in(k: ℕ):
+        ∀ i: ℕ, ∀ s: Marked<A, n>, ∀ x: A, n <= i + k → Marked::shift_in(s, i, x).list() = s.list().change_from(i, λ t => t.shift_in(x))
+    {
         match k {
             0 => λ i s x more => s.list_shift_in_past(i, x, by omega),
             j + 1 => λ i s x more => match lt_or_ge(i, n) {
                 Inr(past) => s.list_shift_in_past(i, x, past),
                 Inl(h) => {
                     have size: s.list().len() = n := s.list_len;
-                    have cases: (∀ slot: Option<A>, s.list().slot(i) = slot → (Marked::shift_in(s, i, x)).list() = s.list().change_from(i, λ t => t.shift_in(x))) := λ slot => match slot {
+                    have cases: (∀ slot: Option<A>, s.list().slot(i) = slot → Marked::shift_in(s, i, x).list() = s.list().change_from(i, λ t => t.shift_in(x))) := λ slot => match slot {
                         None => λ empty => {
                             rw(shift_in_ends(s, i, x, h, empty));
                             List::shift_in_gap(x, s.list(), i, by omega, empty)
@@ -216,20 +250,26 @@ namespace Marked<A, n: Nat> {
                         Some(y) => λ full => {
                             rw(shift_in_goes(s, i, x, h, y, full), List::shift_in_full(x, y, s.list(), i, full));
                             list_shift_in(j, i + 1, Marked::set(s, i, x, h), y, by omega)
-                        }
+                        },
                     };
                     cases(_, Refl())
-                }
-            }
+                },
+            },
         }
     }
 
     // `take` empties the slot in the list too, also if it was empty before.
     fn Emptied(s: Marked<A, n>, i: ℕ, r: Option<A> × Marked<A, n>) → Sort { r.snd.list() = s.list().replace(i, None) }
 
-    theorem emptied(s: Marked<A, n>, i: ℕ, full: s.slots.Written(i)): s.Emptied(i, (Some(s.slots.get(i, full)), (Marked::take_out(s, i, full)).snd)) { Refl() }
+    theorem emptied(s: Marked<A, n>, i: ℕ, full: s.slots.Written(i)):
+        s.Emptied(i, (Some(s.slots.get(i, full)), Marked::take_out(s, i, full).snd))
+    {
+        Refl()
+    }
 
-    theorem emptied_already(s: Marked<A, n>, i: ℕ, empty: s.list().slot(i) = None): s.Emptied(i, (None, s)) { List::replace_empty(s.list(), i, empty).symm }
+    theorem emptied_already(s: Marked<A, n>, i: ℕ, empty: s.list().slot(i) = None): s.Emptied(i, (None, s)) {
+        List::replace_empty(s.list(), i, empty).symm
+    }
 
     theorem list_take(s: Marked<A, n>, i: ℕ): s.Emptied(i, Marked::take(s, i)) {
         Condition::if_rule(
@@ -237,9 +277,9 @@ namespace Marked<A, n: Nat> {
             λ(h: i < n) => Bool::if_rule(
                 s.marks[i], _, _, s.Emptied(i),
                 λ marked => s.emptied(i, s.written(i, h, marked)),
-                λ unmarked => s.emptied_already(i, Option::not_some(_, Eq::trans(s.mark_is_right(i, h), unmarked)))
+                λ unmarked => s.emptied_already(i, Option::not_some(_, Eq::trans(s.mark_is_right(i, h), unmarked))),
             ),
-            λ(past: ¬(i < n)) => s.emptied_already(i, s.slots.look_past(i, by omega))
+            λ(past: ¬(i < n)) => s.emptied_already(i, s.slots.look_past(i, by omega)),
         )
     }
 
@@ -248,28 +288,48 @@ namespace Marked<A, n: Nat> {
         Bool::if_skipped(Condition::off(h))
     }
 
-    theorem close_up_at_gap(s: Marked<A, n>, home: A → ℕ, i: ℕ, h: i + 1 < n, empty: s.list().slot(i + 1) = None): Marked::close_up(s, home, i) = s {
+    theorem close_up_at_gap(
+        s: Marked<A, n>, home: A → ℕ, i: ℕ,
+        h: i + 1 < n,
+        empty: s.list().slot(i + 1) = None,
+    ): Marked::close_up(s, home, i) = s {
         rw(close_up_eq(s, home, i), s.list_get(i + 1), empty);
         Bool::if_taken(Condition::on(h), λ _ => Refl())
     }
 
-    theorem close_up_at_home(s: Marked<A, n>, home: A → ℕ, i: ℕ, h: i + 1 < n, y: A, full: s.list().slot(i + 1) = Some(y), stays: ¬(home(y) <= i)): Marked::close_up(s, home, i) = s {
+    theorem close_up_at_home(
+        s: Marked<A, n>, home: A → ℕ, i: ℕ,
+        h: i + 1 < n,
+        y: A,
+        full: s.list().slot(i + 1) = Some(y),
+        stays: ¬(home(y) <= i),
+    ): Marked::close_up(s, home, i) = s {
         rw(close_up_eq(s, home, i), s.list_get(i + 1), full);
         Bool::if_taken(Condition::on(h), λ _ => Condition::skipped(stays))
     }
 
     // The slots after one round: `y` has moved from `i + 1` to `i`.
-    fn moved_back(s: Marked<A, n>, i: ℕ, y: A, h: i + 1 < n) → Marked<A, n> { Marked::set((Marked::take(s, i + 1)).snd, i, y, by omega) }
+    fn moved_back(s: Marked<A, n>, i: ℕ, y: A, h: i + 1 < n) → Marked<A, n> {
+        Marked::set(Marked::take(s, i + 1).snd, i, y, by omega)
+    }
 
-    theorem close_up_goes(s: Marked<A, n>, home: A → ℕ, i: ℕ, h: i + 1 < n, y: A, full: s.list().slot(i + 1) = Some(y), back: home(y) <= i): Marked::close_up(s, home, i) = Marked::close_up(s.moved_back(i, y, h), home, i + 1) {
+    theorem close_up_goes(
+        s: Marked<A, n>, home: A → ℕ, i: ℕ, h: i + 1 < n, y: A,
+        full: s.list().slot(i + 1) = Some(y),
+        back: home(y) <= i,
+    ): Marked::close_up(s, home, i) = Marked::close_up(s.moved_back(i, y, h), home, i + 1) {
         rw(close_up_eq(s, home, i), s.list_get(i + 1), full);
         Bool::if_taken(Condition::on(h), λ _ => Condition::taken(back))
     }
 
-    theorem list_moved_back(s: Marked<A, n>, i: ℕ, y: A, h: i + 1 < n): (s.moved_back(i, y, h)).list() = s.list().replace(i + 1, None).replace(i, Some(y)) { cong(λ(xs: List<Option<A>>) => xs.replace(i, Some(y)), _, _, s.list_take(i + 1)) }
+    theorem list_moved_back(s: Marked<A, n>, i: ℕ, y: A, h: i + 1 < n):
+        s.moved_back(i, y, h).list() = s.list().replace(i + 1, None).replace(i, Some(y))
+    {
+        cong(λ(xs: List<Option<A>>) => xs.replace(i, Some(y)), _, _, s.list_take(i + 1))
+    }
 
     // The gap is one place further on then.
-    theorem gap_after(s: Marked<A, n>, i: ℕ, y: A, h: i + 1 < n): (s.moved_back(i, y, h)).list().slot(i + 1) = None {
+    theorem gap_after(s: Marked<A, n>, i: ℕ, y: A, h: i + 1 < n): s.moved_back(i, y, h).list().slot(i + 1) = None {
         have size: s.list().len() = n := s.list_len;
         have size2: s.list().replace(i + 1, None).len() = n := length_replace(s.list(), i + 1, None).trans(size);
         have other: ¬(i + 1 = i) := by omega;
@@ -279,14 +339,18 @@ namespace Marked<A, n: Nat> {
     }
 
     // One round, if the rest does what it should.
-    theorem close_up_round(home: A → ℕ, i: ℕ, s: Marked<A, n>, empty: s.list().slot(i) = None, rest: i + 1 < n → ∀ t: Marked<A, n>, t.list().slot(i + 1) = None → (Marked::close_up(t, home, i + 1)).list() = t.list().change_from(i + 1, λ u => u.close_here(home, i + 1))): (Marked::close_up(s, home, i)).list() = s.list().change_from(i, λ t => t.close_here(home, i)) {
+    theorem close_up_round(
+        home: A → ℕ, i: ℕ, s: Marked<A, n>,
+        empty: s.list().slot(i) = None,
+        rest: i + 1 < n → ∀ t: Marked<A, n>, t.list().slot(i + 1) = None → Marked::close_up(t, home, i + 1).list() = t.list().change_from(i + 1, λ u => u.close_here(home, i + 1)),
+    ): Marked::close_up(s, home, i).list() = s.list().change_from(i, λ t => t.close_here(home, i)) {
         match lt_or_ge(i + 1, n) {
             Inr(last) => {
                 rw(close_up_at_end(s, home, i, by omega));
                 List::close_here_stays(home, i, s.list(), i, empty, Inl(s.list_past(i + 1, last)))
             },
             Inl(h) => {
-                have cases: (∀ slot: Option<A>, s.list().slot(i + 1) = slot → (Marked::close_up(s, home, i)).list() = s.list().change_from(i, λ t => t.close_here(home, i))) := λ slot => match slot {
+                have cases: (∀ slot: Option<A>, s.list().slot(i + 1) = slot → Marked::close_up(s, home, i).list() = s.list().change_from(i, λ t => t.close_here(home, i))) := λ slot => match slot {
                     None => λ gap => {
                         rw(close_up_at_gap(s, home, i, h, gap));
                         List::close_here_stays(home, i, s.list(), i, empty, Inl(gap))
@@ -299,53 +363,61 @@ namespace Marked<A, n: Nat> {
                         Inl(back) => {
                             rw(close_up_goes(s, home, i, h, y, full, back), List::close_here_moves(home, i, y, back, s.list(), i, full), -s.list_moved_back(i, y, h));
                             rest(h, s.moved_back(i, y, h), s.gap_after(i, y, h))
-                        }
-                    }
+                        },
+                    },
                 };
                 cases(_, Refl())
-            }
+            },
         }
     }
 
-    theorem list_close_up(home: A → ℕ, k: ℕ): ∀ i: ℕ, ∀ s: Marked<A, n>, s.list().slot(i) = None → n <= i + k → (Marked::close_up(s, home, i)).list() = s.list().change_from(i, λ t => t.close_here(home, i)) {
+    theorem list_close_up(home: A → ℕ, k: ℕ):
+        ∀ i: ℕ, ∀ s: Marked<A, n>, s.list().slot(i) = None → n <= i + k → Marked::close_up(s, home, i).list() = s.list().change_from(i, λ t => t.close_here(home, i))
+    {
         match k {
             0 => λ i s empty more => close_up_round(home, i, s, empty, λ h => false_elim(by omega)),
-            j + 1 => λ i s empty more => close_up_round(home, i, s, empty, λ h t gap => list_close_up(home, j, i + 1, t, gap, by omega))
+            j + 1 =>
+                λ i s empty more => close_up_round(home, i, s, empty, λ h t gap => list_close_up(home, j, i + 1, t, gap, by omega)),
         }
     }
 }
 
 // # Looking for a key
+
 // Whether the search for `p` goes on after this slot.
 fn Option::comes_before<P: Compare, V>(slot: Option<P × V>, p: P) → Bool {
     match slot {
         None => false,
-        Some(e) => if p <= e.fst { false } else { true }
+        Some(e) => if p <= e.fst { false } else { true },
     }
 }
 
 namespace List<P: Compare + Home, V> {
-    theorem probe_here(p: P, t: List<Option<P × V>>, slot: Option<P × V>): [slot, ..t].probe(p) = (if slot.comes_before(p) { Succ(t.probe(p)) } else { 0 }) {
+    theorem probe_here(p: P, t: List<Option<P × V>>, slot: Option<P × V>):
+        [slot, ..t].probe(p) = (if slot.comes_before(p) { Succ(t.probe(p)) } else { 0 })
+    {
         match slot {
             None => Refl(),
-            Some(e) => if h: p <= e.fst { by ground(h) } else { by ground(h) }
+            Some(e) => if h: p <= e.fst { by ground(h) } else { by ground(h) },
         }
     }
 
     // From slot `i` on there is one more place to go than from the next one, or none.
-    theorem probe_at(p: P, xs: List<Option<P × V>>): ∀ i: ℕ, xs.drop(i).probe(p) = (if xs.slot(i).comes_before(p) { Succ(xs.drop(i + 1).probe(p)) } else { 0 }) {
+    theorem probe_at(p: P, xs: List<Option<P × V>>):
+        ∀ i: ℕ, xs.drop(i).probe(p) = (if xs.slot(i).comes_before(p) { Succ(xs.drop(i + 1).probe(p)) } else { 0 })
+    {
         match xs {
             [] => λ i => match i {
                 0 => Refl(),
-                _ + 1 => Refl()
+                _ + 1 => Refl(),
             },
             [slot, ..t] => λ i => match i {
                 0 => {
                     rw(drop_zero(t));
                     probe_here(p, t, slot)
                 },
-                j + 1 => probe_at(p, t, j)
-            }
+                j + 1 => probe_at(p, t, j),
+            },
         }
     }
 }
@@ -363,7 +435,10 @@ namespace Marked<P: Compare + Home, V, n: Nat> {
     // How far the search still has to go from place `i`.
     fn to_go(s: Marked<P × V, n>, p: P, i: ℕ) → ℕ { s.list().drop(i).probe(p) }
 
-    theorem goes_on(s: Marked<P × V, n>, p: P, i: ℕ, before: s.get(i).comes_before(p)): s.to_go(p, i) = Succ(s.to_go(p, i + 1)) {
+    theorem goes_on(
+        s: Marked<P × V, n>, p: P, i: ℕ,
+        before: s.get(i).comes_before(p),
+    ): s.to_go(p, i) = Succ(s.to_go(p, i + 1)) {
         have at: s.list().slot(i).comes_before(p) := by rw(-s.list_get(i), before);
         Eq::trans(List::probe_at(p, s.list(), i), by rw(at))
     }
@@ -371,14 +446,15 @@ namespace Marked<P: Compare + Home, V, n: Nat> {
     theorem ends(s: Marked<P × V, n>, p: P, i: ℕ, stop: ¬(i < n ∧ s.get(i).comes_before(p))): s.to_go(p, i) = 0 {
         have at: s.list().slot(i).comes_before(p) = false := match lt_or_ge(i, n) {
             Inl(h) => by rw(-s.list_get(i), Condition::is_false(_, λ before => stop(⟨h, before⟩))),
-            Inr(past) => by rw(s.list_past(i, past))
+            Inr(past) => by rw(s.list_past(i, past)),
         };
         Eq::trans(List::probe_at(p, s.list(), i), by rw(at))
     }
 
     theorem seek_finds(s: Marked<P × V, n>, p: P): s.seek(p) = P.home(p) + s.to_go(p, P.home(p)) {
         Loop::repeat_rule(
-            seek::loop(s, p), Refl(),
+            seek::loop(s, p),
+            Refl(),
             λ i => i + s.to_go(p, i) = P.home(p) + s.to_go(p, P.home(p)),
             λ i => i = P.home(p) + s.to_go(p, P.home(p)),
             λ i on same => {
@@ -389,23 +465,29 @@ namespace Marked<P: Compare + Home, V, n: Nat> {
                 have none: s.to_go(p, i) = 0 := s.ends(p, i, stop);
                 by omega
             },
-            P.home(p), Refl()
+            P.home(p),
+            Refl(),
         )
     }
 }
 
 // # At the place that was found
+
 // The value, if this slot has `p`.
 fn Option::read<P: Compare, V>(slot: Option<P × V>, p: P) → Option<V> {
     match slot {
         None => None,
-        Some(e) => if p = e.fst { Some(e.snd) } else { None }
+        Some(e) => if p = e.fst { Some(e.snd) } else { None },
     }
 }
 
 namespace List<A> {
     // Two changes that do the same to what is there are the same change.
-    theorem change_same(f, g: List<Option<A>> → List<Option<A>>, slot: Option<A>, same: ∀ t: List<Option<A>>, f([slot, ..t]) = g([slot, ..t]), xs: List<Option<A>>): ∀ i < xs.len(), xs.slot(i) = slot → xs.change_from(i, f) = xs.change_from(i, g) {
+    theorem change_same(
+        f, g: List<Option<A>> → List<Option<A>>, slot: Option<A>,
+        same: ∀ t: List<Option<A>>, f([slot, ..t]) = g([slot, ..t]),
+        xs: List<Option<A>>,
+    ): ∀ i < xs.len(), xs.slot(i) = slot → xs.change_from(i, f) = xs.change_from(i, g) {
         match xs {
             [] => λ i h => false_elim(below_empty(i, h)),
             [first, ..t] => λ i => match i {
@@ -414,12 +496,17 @@ namespace List<A> {
                     rw(at);
                     same(t)
                 },
-                j + 1 => λ h at => cong(λ(r: List<Option<A>>) => [first, ..r], _, _, change_same(f, g, slot, same, t, j, by omega, at))
-            }
+                j + 1 =>
+                    λ h at => cong(λ(r: List<Option<A>>) => [first, ..r], _, _, change_same(f, g, slot, same, t, j, by omega, at)),
+            },
         }
     }
 
-    theorem change_nothing(f: List<Option<A>> → List<Option<A>>, slot: Option<A>, same: ∀ t: List<Option<A>>, f([slot, ..t]) = [slot, ..t], xs: List<Option<A>>): ∀ i < xs.len(), xs.slot(i) = slot → xs.change_from(i, f) = xs {
+    theorem change_nothing(
+        f: List<Option<A>> → List<Option<A>>, slot: Option<A>,
+        same: ∀ t: List<Option<A>>, f([slot, ..t]) = [slot, ..t],
+        xs: List<Option<A>>,
+    ): ∀ i < xs.len(), xs.slot(i) = slot → xs.change_from(i, f) = xs {
         match xs {
             [] => λ i h => false_elim(below_empty(i, h)),
             [first, ..t] => λ i => match i {
@@ -428,22 +515,25 @@ namespace List<A> {
                     rw(at);
                     same(t)
                 },
-                j + 1 => λ h at => cong(λ(r: List<Option<A>>) => [first, ..r], _, _, change_nothing(f, slot, same, t, j, by omega, at))
-            }
+                j + 1 =>
+                    λ h at => cong(λ(r: List<Option<A>>) => [first, ..r], _, _, change_nothing(f, slot, same, t, j, by omega, at)),
+            },
         }
     }
 
     // It doesn't matter what was in the slot that closes.
-    theorem close_after(home: A → ℕ, at: ℕ, y: Option<A>, xs: List<Option<A>>): ∀ i: ℕ, xs.replace(i, y).change_from(i, λ t => t.close_here(home, at)) = xs.change_from(i, λ t => t.close_here(home, at)) {
+    theorem close_after(home: A → ℕ, at: ℕ, y: Option<A>, xs: List<Option<A>>):
+        ∀ i: ℕ, xs.replace(i, y).change_from(i, λ t => t.close_here(home, at)) = xs.change_from(i, λ t => t.close_here(home, at))
+    {
         match xs {
             [] => λ i => match i {
                 0 => Refl(),
-                _ + 1 => Refl()
+                _ + 1 => Refl(),
             },
             [first, ..t] => λ i => match i {
                 0 => Refl(),
-                j + 1 => cong(λ(r: List<Option<A>>) => [first, ..r], _, _, close_after(home, at, y, t, j))
-            }
+                j + 1 => cong(λ(r: List<Option<A>>) => [first, ..r], _, _, close_after(home, at, y, t, j)),
+            },
         }
     }
 
@@ -451,20 +541,22 @@ namespace List<A> {
     fn set_first(slots: List<Option<A>>, y: Option<A>) → List<Option<A>> {
         match slots {
             [] => [],
-            [_, ..t] => [y, ..t]
+            [_, ..t] => [y, ..t],
         }
     }
 
-    theorem change_first(y: Option<A>, xs: List<Option<A>>): ∀ i: ℕ, xs.change_from(i, λ t => t.set_first(y)) = xs.replace(i, y) {
+    theorem change_first(y: Option<A>, xs: List<Option<A>>):
+        ∀ i: ℕ, xs.change_from(i, λ t => t.set_first(y)) = xs.replace(i, y)
+    {
         match xs {
             [] => λ i => match i {
                 0 => Refl(),
-                _ + 1 => Refl()
+                _ + 1 => Refl(),
             },
             [first, ..t] => λ i => match i {
                 0 => Refl(),
-                j + 1 => cong(λ(r: List<Option<A>>) => [first, ..r], _, _, change_first(y, t, j))
-            }
+                j + 1 => cong(λ(r: List<Option<A>>) => [first, ..r], _, _, change_first(y, t, j)),
+            },
         }
     }
 }
@@ -474,15 +566,15 @@ namespace List<P: Compare + Home, V> {
         match xs {
             [] => λ i => match i {
                 0 => Refl(),
-                _ + 1 => Refl()
+                _ + 1 => Refl(),
             },
             [slot, ..t] => λ i => match i {
                 0 => match slot {
                     None => Refl(),
-                    Some(_) => Refl()
+                    Some(_) => Refl(),
                 },
-                j + 1 => read_drop(p, t, j)
-            }
+                j + 1 => read_drop(p, t, j),
+            },
         }
     }
 }
@@ -501,7 +593,7 @@ namespace Marked<P: Compare + Home, V, n: Nat> {
                 },
                 None => {
                     self.shift_in(i, (p, v));
-                }
+                },
             }
         }
     }
@@ -513,46 +605,62 @@ namespace Marked<P: Compare + Home, V, n: Nat> {
             Some(_) => {
                 let _ := self.take(i);
                 self.close_up(Entry::home, i);
-            }
+            },
         }
     }
 }
 
 namespace List<P: Compare + Home, V> {
     // The first slot has no entry for `p`, so a new one is shifted in.
-    theorem write_new(p: P, v: V, slot: Option<P × V>, t: List<Option<P × V>>): slot.read(p) = None → [slot, ..t].write_here(p, v) = [slot, ..t].shift_in((p, v)) {
+    theorem write_new(p: P, v: V, slot: Option<P × V>, t: List<Option<P × V>>):
+        slot.read(p) = None → [slot, ..t].write_here(p, v) = [slot, ..t].shift_in((p, v))
+    {
         match slot {
             None => λ _ => Refl(),
-            Some(e) => if h: p = e.fst { λ new => Option::none_ne_some(e.snd, new.symm.trans(Condition::taken(h)), _) } else { λ _ => Condition::skipped(h) }
+            Some(e) =>
+                if h: p = e.fst { λ new => Option::none_ne_some(e.snd, new.symm.trans(Condition::taken(h)), _) } else { λ _ => Condition::skipped(h) },
         }
     }
 
-    theorem write_known(p: P, v, w: V, slot: Option<P × V>, t: List<Option<P × V>>): slot.read(p) = Some(w) → [slot, ..t].write_here(p, v) = [slot, ..t].set_first(Some((p, v))) {
+    theorem write_known(p: P, v, w: V, slot: Option<P × V>, t: List<Option<P × V>>):
+        slot.read(p) = Some(w) → [slot, ..t].write_here(p, v) = [slot, ..t].set_first(Some((p, v)))
+    {
         match slot {
             None => λ no => Option::none_ne_some(w, no, _),
-            Some(e) => if h: p = e.fst { λ _ => Condition::taken(h) } else { λ known => Option::none_ne_some(w, Condition::skipped(h).symm.trans(known), _) }
+            Some(e) =>
+                if h: p = e.fst { λ _ => Condition::taken(h) } else { λ known => Option::none_ne_some(w, Condition::skipped(h).symm.trans(known), _) },
         }
     }
 
-    theorem remove_none(p: P, at: ℕ, slot: Option<P × V>, t: List<Option<P × V>>): slot.read(p) = None → [slot, ..t].remove_here(p, at) = [slot, ..t] {
+    theorem remove_none(p: P, at: ℕ, slot: Option<P × V>, t: List<Option<P × V>>):
+        slot.read(p) = None → [slot, ..t].remove_here(p, at) = [slot, ..t]
+    {
         match slot {
             None => λ _ => Refl(),
-            Some(e) => if h: p = e.fst { λ new => Option::none_ne_some(e.snd, new.symm.trans(Condition::taken(h)), _) } else { λ _ => Condition::skipped(h) }
+            Some(e) =>
+                if h: p = e.fst { λ new => Option::none_ne_some(e.snd, new.symm.trans(Condition::taken(h)), _) } else { λ _ => Condition::skipped(h) },
         }
     }
 
-    theorem remove_known(p: P, at: ℕ, w: V, slot: Option<P × V>, t: List<Option<P × V>>): slot.read(p) = Some(w) → [slot, ..t].remove_here(p, at) = [slot, ..t].close_here(Entry::home, at) {
+    theorem remove_known(p: P, at: ℕ, w: V, slot: Option<P × V>, t: List<Option<P × V>>):
+        slot.read(p) = Some(w) → [slot, ..t].remove_here(p, at) = [slot, ..t].close_here(Entry::home, at)
+    {
         match slot {
             None => λ no => Option::none_ne_some(w, no, _),
-            Some(e) => if h: p = e.fst { λ _ => Condition::taken(h) } else { λ known => Option::none_ne_some(w, Condition::skipped(h).symm.trans(known), _) }
+            Some(e) =>
+                if h: p = e.fst { λ _ => Condition::taken(h) } else { λ known => Option::none_ne_some(w, Condition::skipped(h).symm.trans(known), _) },
         }
     }
 }
 
 namespace Marked<P: Compare + Home, V, n: Nat> {
-    theorem read_slot(s: Marked<P × V, n>, i: ℕ, p: P): s.read(i, p) = s.list().slot(i).read(p) { cong(λ(slot: Option<P × V>) => slot.read(p), _, _, s.list_get(i)) }
+    theorem read_slot(s: Marked<P × V, n>, i: ℕ, p: P): s.read(i, p) = s.list().slot(i).read(p) {
+        cong(λ(slot: Option<P × V>) => slot.read(p), _, _, s.list_get(i))
+    }
 
-    theorem list_read(s: Marked<P × V, n>, i: ℕ, p: P): s.read(i, p) = s.list().drop(i).read_here(p) { s.read_slot(i, p).trans(List::read_drop(p, s.list(), i).symm) }
+    theorem list_read(s: Marked<P × V, n>, i: ℕ, p: P): s.read(i, p) = s.list().drop(i).read_here(p) {
+        s.read_slot(i, p).trans(List::read_drop(p, s.list(), i).symm)
+    }
 
     // Where an entry is, there is a slot.
     theorem read_below(s: Marked<P × V, n>, i: ℕ, p: P, w: V, known: s.list().slot(i).read(p) = Some(w)): i < n {
@@ -561,63 +669,76 @@ namespace Marked<P: Compare + Home, V, n: Nat> {
             Inr(past) => {
                 have none: s.list().slot(i).read(p) = None := by rw(s.list_past(i, past));
                 Option::none_ne_some(w, Eq::trans(none, known), _)
-            }
+            },
         }
     }
 
-    theorem write_shifts(s: Marked<P × V, n>, i: ℕ, p: P, v: V): Marked::write(s, i, None, p, v) = Marked::shift_in(s, i, (p, v)) {
+    theorem write_shifts(s: Marked<P × V, n>, i: ℕ, p: P, v: V):
+        Marked::write(s, i, None, p, v) = Marked::shift_in(s, i, (p, v))
+    {
         match lt_or_ge(i, n) {
             Inl(h) => Bool::if_taken(Condition::on(h), λ _ => Refl()),
             Inr(past) => {
                 have past: ¬(i < n) := by omega;
                 rw(shift_in_stops(s, i, (p, v), past));
                 Bool::if_skipped(Condition::off(past))
-            }
+            },
         }
     }
 
-    theorem write_stores(s: Marked<P × V, n>, i: ℕ, p: P, v: V, h: i < n, w: V): Marked::write(s, i, Some(w), p, v) = Marked::set(s, i, (p, v), h) { Bool::if_taken(Condition::on(h), λ _ => Refl()) }
+    theorem write_stores(s: Marked<P × V, n>, i: ℕ, p: P, v: V, h: i < n, w: V):
+        Marked::write(s, i, Some(w), p, v) = Marked::set(s, i, (p, v), h)
+    {
+        Bool::if_taken(Condition::on(h), λ _ => Refl())
+    }
 
-    theorem list_write(s: Marked<P × V, n>, i: ℕ, p: P, v: V): (Marked::write(s, i, s.read(i, p), p, v)).list() = s.list().change_from(i, λ t => t.write_here(p, v)) {
+    theorem list_write(s: Marked<P × V, n>, i: ℕ, p: P, v: V):
+        Marked::write(s, i, s.read(i, p), p, v).list() = s.list().change_from(i, λ t => t.write_here(p, v))
+    {
         have size: s.list().len() = n := s.list_len;
-        have cases: (∀ old: Option<V>, s.list().slot(i).read(p) = old → (Marked::write(s, i, old, p, v)).list() = s.list().change_from(i, λ t => t.write_here(p, v))) := λ old => match old {
+        have cases: (∀ old: Option<V>, s.list().slot(i).read(p) = old → Marked::write(s, i, old, p, v).list() = s.list().change_from(i, λ t => t.write_here(p, v))) := λ old => match old {
             None => λ new => {
                 rw(write_shifts(s, i, p, v), list_shift_in(n, i, s, (p, v), by omega));
                 match lt_or_ge(i, n) {
-                    Inl(h) => List::change_same(_, _, s.list().slot(i), λ t => List::write_new(p, v, s.list().slot(i), t, new), s.list(), i, by omega, Refl()),
-                    Inr(past) => s.list_change_past(i, past, λ t => t.shift_in((p, v)), Refl()).trans(s.list_change_past(i, past, λ t => t.write_here(p, v), Refl()).symm)
+                    Inl(h) =>
+                        List::change_same(_, _, s.list().slot(i), λ t => List::write_new(p, v, s.list().slot(i), t, new), s.list(), i, by omega, Refl()),
+                    Inr(past) =>
+                        s.list_change_past(i, past, λ t => t.shift_in((p, v)), Refl()).trans(s.list_change_past(i, past, λ t => t.write_here(p, v), Refl()).symm),
                 }
             },
             Some(w) => λ known => {
                 have h: i < n := s.read_below(i, p, w, known);
                 rw(write_stores(s, i, p, v, h, w), s.list_set(i, (p, v), h), -List::change_first(Some((p, v)), s.list(), i));
                 List::change_same(_, _, s.list().slot(i), λ t => List::write_known(p, v, w, s.list().slot(i), t, known), s.list(), i, by omega, Refl())
-            }
+            },
         };
         rw(s.read_slot(i, p));
         cases(_, Refl())
     }
 
-    theorem list_remove_at(s: Marked<P × V, n>, i: ℕ, p: P): (Marked::remove_at(s, i, s.read(i, p))).list() = s.list().change_from(i, λ t => t.remove_here(p, i)) {
+    theorem list_remove_at(s: Marked<P × V, n>, i: ℕ, p: P):
+        Marked::remove_at(s, i, s.read(i, p)).list() = s.list().change_from(i, λ t => t.remove_here(p, i))
+    {
         have size: s.list().len() = n := s.list_len;
-        have cases: (∀ old: Option<V>, s.list().slot(i).read(p) = old → (Marked::remove_at(s, i, old)).list() = s.list().change_from(i, λ t => t.remove_here(p, i))) := λ old => match old {
+        have cases: (∀ old: Option<V>, s.list().slot(i).read(p) = old → Marked::remove_at(s, i, old).list() = s.list().change_from(i, λ t => t.remove_here(p, i))) := λ old => match old {
             None => λ none => match lt_or_ge(i, n) {
-                Inl(h) => List::change_nothing(_, s.list().slot(i), λ t => List::remove_none(p, i, s.list().slot(i), t, none), s.list(), i, by omega, Refl()),
-                Inr(past) => s.list_change_past(i, past, λ t => t.remove_here(p, i), Refl())
+                Inl(h) =>
+                    List::change_nothing(_, s.list().slot(i), λ t => List::remove_none(p, i, s.list().slot(i), t, none), s.list(), i, by omega, Refl()),
+                Inr(past) => s.list_change_past(i, past, λ t => t.remove_here(p, i), Refl()),
             },
             Some(w) => λ known => {
                 have h: i < n := s.read_below(i, p, w, known);
                 have here: i = i := Refl();
-                have taken: (Marked::take(s, i)).snd.list() = s.list().replace(i, None) := s.list_take(i);
-                have gap: (Marked::take(s, i)).snd.list().slot(i) = None := {
+                have taken: Marked::take(s, i).snd.list() = s.list().replace(i, None) := s.list_take(i);
+                have gap: Marked::take(s, i).snd.list().slot(i) = None := {
                     rw(taken, List::slot_replace(s.list(), None, i, i, by omega));
                     Condition::taken(here)
                 };
-                Eq::trans(list_close_up(Entry::home, n, i, (Marked::take(s, i)).snd, gap, by omega), {
+                Eq::trans(list_close_up(Entry::home, n, i, Marked::take(s, i).snd, gap, by omega), {
                     rw(taken, List::close_after(Entry::home, i, None, s.list(), i));
                     List::change_same(_, _, s.list().slot(i), λ t => List::remove_known(p, i, w, s.list().slot(i), t, known), s.list(), i, by omega, Refl())
                 })
-            }
+            },
         };
         rw(s.read_slot(i, p));
         cases(_, Refl())

@@ -27,7 +27,9 @@ import x86::Std::Nat;
 
 namespace Efer {
     // Bits that exist only with a feature.
-    fn optional → List<ℕ × Feature> { [(11, Feature::nx), (12, Feature::svm), (14, Feature::fastFxsave), (15, Feature::tce), (17, Feature::mcommit), (18, Feature::interruptibleWbinvd), (20, Feature::upperAddressIgnore), (21, Feature::automaticIbrs), (24, Feature::enhancedTlbi)] }
+    fn optional → List<ℕ × Feature> {
+        [(11, Feature::nx), (12, Feature::svm), (14, Feature::fastFxsave), (15, Feature::tce), (17, Feature::mcommit), (18, Feature::interruptibleWbinvd), (20, Feature::upperAddressIgnore), (21, Feature::automaticIbrs), (24, Feature::enhancedTlbi)]
+    }
 
     // SCE, LME and LMA.
     fn basic → Bits(64) { bv(0x501, 64) }
@@ -44,16 +46,18 @@ namespace Efer {
 inductive PagingMsr {
     efer,
     pat,
-    pkrs
+    pkrs,
 }
 
 namespace PagingMsr {
-    fn ofIndex(index: Bits(32)) → Option<PagingMsr> { List::lookup(index, [(bv(0x277, 32), PagingMsr::pat), (bv(0x6E1, 32), PagingMsr::pkrs), (bv(0xC0000080, 32), PagingMsr::efer)]) }
+    fn ofIndex(index: Bits(32)) → Option<PagingMsr> {
+        List::lookup(index, [(bv(0x277, 32), PagingMsr::pat), (bv(0x6E1, 32), PagingMsr::pkrs), (bv(0xC0000080, 32), PagingMsr::efer)])
+    }
 
     fn implemented(c: CpuModel, y: PagingMsr) → Bool {
         match y {
             pkrs => c.has(Feature::pks),
-            _ => true
+            _ => true,
         }
     }
 
@@ -61,11 +65,13 @@ namespace PagingMsr {
         match y {
             efer => r.efer.toBits(),
             pat => r.pat,
-            pkrs => Bits::zext(64, r.pkrs)
+            pkrs => Bits::zext(64, r.pkrs),
         }
     }
 
-    fn validPat(v: Bits(64)) → Bool { v.toBytes().all([bv(0, 8), bv(1, 8), bv(4, 8), bv(5, 8), bv(6, 8), bv(7, 8)].contains()) }
+    fn validPat(v: Bits(64)) → Bool {
+        v.toBytes().all([bv(0, 8), bv(1, 8), bv(4, 8), bv(5, 8), bv(6, 8), bv(7, 8)].contains())
+    }
 
     fn changeControls(change: Regs → Regs) → Sem(Unit) {
         <- Sem::persist(change);
@@ -101,16 +107,18 @@ namespace PagingMsr {
             pkrs => {
                 <- Fault::gpIf(bne(v & Masks::high32, bv(0, 64)));
                 Sem::modifyRegs(λ r => r with { pkrs = Bits::zext(32, v) })
-            }
+            },
         }
     }
 
     fn afterWrite(x: PagingMsr) → Sem(Unit) {
         match x {
             pkrs => Sem::pure(()),
-            _ => Access::serialize
+            _ => Access::serialize,
         }
     }
 
-    fn spec(reg: PagingMsr) → MsrSpec { MsrSpec(implemented = λ x => implemented(x, reg), read = λ r => Sem::pure(read(r, reg)), write = reg.write(), needsX2Mode = false, afterWrite = reg.afterWrite()) }
+    fn spec(reg: PagingMsr) → MsrSpec {
+        MsrSpec(implemented = λ x => implemented(x, reg), read = λ r => Sem::pure(read(r, reg)), write = reg.write(), needsX2Mode = false, afterWrite = reg.afterWrite())
+    }
 }

@@ -22,18 +22,20 @@ import x86::Std::List;
 
 inductive DebugMsr {
     debugCtl,
-    mask(i: Bits(2))
+    mask(i: Bits(2)),
 }
 
 namespace DebugMsr {
     fn debugCtlIndex → Bits(32) { bv(0x1D9, 32) }
 
-    fn ofIndex(index: Bits(32)) → Option<DebugMsr> { List::lookup(index, [(debugCtlIndex, DebugMsr::debugCtl), (bv(0xC0011019, 32), DebugMsr::mask(bv(1, 2))), (bv(0xC001101A, 32), DebugMsr::mask(bv(2, 2))), (bv(0xC001101B, 32), DebugMsr::mask(bv(3, 2))), (bv(0xC0011027, 32), DebugMsr::mask(bv(0, 2)))]) }
+    fn ofIndex(index: Bits(32)) → Option<DebugMsr> {
+        List::lookup(index, [(debugCtlIndex, DebugMsr::debugCtl), (bv(0xC0011019, 32), DebugMsr::mask(bv(1, 2))), (bv(0xC001101A, 32), DebugMsr::mask(bv(2, 2))), (bv(0xC001101B, 32), DebugMsr::mask(bv(3, 2))), (bv(0xC0011027, 32), DebugMsr::mask(bv(0, 2)))])
+    }
 
     fn implemented(c: CpuModel, y: DebugMsr) → Bool {
         match y {
             debugCtl => true,
-            mask(_) => c.has(Feature::breakpointMasks)
+            mask(_) => c.has(Feature::breakpointMasks),
         }
     }
 
@@ -41,7 +43,7 @@ namespace DebugMsr {
     fn read(d: Debug, y: DebugMsr) → Sem(Bits(64)) {
         match y {
             debugCtl => Masks::disturb(Bits::ofBool(64, d.debugCtl.lbr), d.debugCtl.toBits()),
-            mask(i) => Sem::pure(Bits::zext(64, d.mask.get(i)))
+            mask(i) => Sem::pure(Bits::zext(64, d.mask.get(i))),
         }
     }
 
@@ -61,7 +63,9 @@ namespace DebugMsr {
     }
 
     // The bits that some kind of breakpoint uses.
-    fn maskRule(c: CpuModel, i: Bits(2)) → MsrRule { MsrRule::control(Masks::bitsBelow(if c.has(Feature::wideBreakpointMasks) || beq(i, bv(0, 2)) { 32 } else { 12 }), Masks::everyBit) }
+    fn maskRule(c: CpuModel, i: Bits(2)) → MsrRule {
+        MsrRule::control(Masks::bitsBelow(if c.has(Feature::wideBreakpointMasks) || beq(i, bv(0, 2)) { 32 } else { 12 }), Masks::everyBit)
+    }
 
     fn write(reg: DebugMsr, v: Bits(64)) → Sem(Unit) {
         let d := (<- Sem::regs).debug;
@@ -74,9 +78,11 @@ namespace DebugMsr {
             mask(i) => {
                 let kept <- maskRule((<- Sem::cpu).asReported(), i).accept(Bits::zext(64, d.mask.get(i)), v);
                 Sem::modifyRegs(λ r => r with { debug = d with { mask = d.mask.set(i, Bits::zext(32, kept)) } })
-            }
+            },
         }
     }
 
-    fn spec(reg: DebugMsr) → MsrSpec { MsrSpec::serializing(λ x => implemented(x, reg), λ r => read(r.debug, reg), reg.write()) }
+    fn spec(reg: DebugMsr) → MsrSpec {
+        MsrSpec::serializing(λ x => implemented(x, reg), λ r => read(r.debug, reg), reg.write())
+    }
 }

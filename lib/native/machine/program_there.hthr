@@ -90,10 +90,14 @@ import std::data::store::support::{ List::map };
 
 namespace Native {
     namespace Bytes {
-        theorem by_part_all<A>(P: A → Sort, parts: List<Part>, f: Routine, g: ℕ → A, x: A, h: (i: ℕ) → P(g(i)), other: P(x)): P(by_part(parts, f, g, x)) {
+        theorem by_part_all<A>(
+            P: A → Sort, parts: List<Part>, f: Routine, g: ℕ → A, x: A,
+            h: (i: ℕ) → P(g(i)),
+            other: P(x),
+        ): P(by_part(parts, f, g, x)) {
             match program_of(parts)(f) {
                 None => other,
-                Some(_) => h(_)
+                Some(_) => h(_),
             }
         }
 
@@ -104,8 +108,8 @@ namespace Native {
                 [] => λ k i => start_or_more(k, 0),
                 [m, .._] with (ih) => λ k i => match i {
                     0 => start_or_more(k, _),
-                    i + 1 => start_past(k, built_size(m), _, _, ih(k + built_size(m), i))
-                }
+                    i + 1 => start_past(k, built_size(m), _, _, ih(k + built_size(m), i)),
+                },
             }
         }
 
@@ -114,32 +118,53 @@ namespace Native {
                 [] => λ k _ => start_or_more(k, 0),
                 [c, ..rest] with (ih) => λ k name => {
                     let size := c.bytes().length();
-                    have later: given_start(rest)(k + size, name) <= k + (size + given_bytes(rest).length()) := start_past(k, size, _, _, ih(k + size, name));
+                    have later: given_start(rest)(k + size, name) <= k + (size + given_bytes(rest).length()) :=
+                        start_past(k, size, _, _, ih(k + size, name));
                     eq_subst_l(λ(n: ℕ) => given_start([c, ..rest])(k, name) <= k + n, Feed::length_append(c.bytes(), given_bytes(rest)), match same(name, c.name()) {
                         true => start_or_more(k, _),
-                        false => later
+                        false => later,
                     })
-                }
+                },
             }
         }
 
         // ## Each routine
-        theorem build_good(conv: Routine → Convention, sums: Routine → Summary, all: List<BitVec(8)>, plans: Part → Picked → Planned, x: Part, ok: (build(conv, sums, all, plans, x)).ok, at_: Site, near_: Site_near(at_, built_size(build(conv, sums, all, plans, x)), all.len())): Lines_good(routine_lines(at_, (build(conv, sums, all, plans, x)).done, x.f.ways)) {
+
+        theorem build_good(
+            conv: Routine → Convention, sums: Routine → Summary, all: List<BitVec(8)>, plans: Part → Picked → Planned,
+            x: Part,
+            ok: build(conv, sums, all, plans, x).ok,
+            at_: Site,
+            near_: Site_near(at_, built_size(build(conv, sums, all, plans, x)), all.len()),
+        ): Lines_good(routine_lines(at_, build(conv, sums, all, plans, x).done, x.f.ways)) {
             let b := both_true(_, _, ok);
             let picked := pick_code(conv, sums, all, x);
-            routine_good(conv, plans(x, picked), conv(x.f), x.f.params, x.f.ways, picked, all.len(), select_all_there(sums, changing((sums(x.f)).wrote), (sums(x.f)).back, all, edges_for(conv(x.f), x.f.params), x.f.params, x.f.ways, x.code), b.fst, (both_true(_, _, b.snd)).snd, at_, near_)
+            routine_good(conv, plans(x, picked), conv(x.f), x.f.params, x.f.ways, picked, all.len(), select_all_there(sums, changing(sums(x.f).wrote), sums(x.f).back, all, edges_for(conv(x.f), x.f.params), x.f.params, x.f.ways, x.code), b.fst, both_true(_, _, b.snd).snd, at_, near_)
         }
 
-        theorem in_order(at_, a, b, m: ℕ, h: at_ + (a + b) < m): (at_ + a < m) × (at_ + a + b < m) { (by omega, by omega) }
+        theorem in_order(at_, a, b, m: ℕ, h: at_ + (a + b) < m): (at_ + a < m) × (at_ + a + b < m) {
+            (by omega, by omega)
+        }
 
-        theorem lines_from_good(conv: Routine → Convention, sums: Routine → Summary, all: List<BitVec(8)>, plans: Part → Picked → Planned, to: Routine → ℕ, goes: (f: Routine) → to(f) < 2147483648, constants: all.len() < 2147483648, parts: List<Part>): (at_: ℕ) → all_built(parts.map(build(conv, sums, all, plans))) → at_ + sizes_of(parts.map(build(conv, sums, all, plans))) < 2147483648 → Lines_good(lines_from(to, parts.map(build(conv, sums, all, plans)))(at_)) {
+        theorem lines_from_good(
+            conv: Routine → Convention, sums: Routine → Summary, all: List<BitVec(8)>, plans: Part → Picked → Planned,
+            to: Routine → ℕ,
+            goes: (f: Routine) → to(f) < 2147483648,
+            constants: all.len() < 2147483648,
+            parts: List<Part>,
+        ):
+            (at_: ℕ)
+                → all_built(parts.map(build(conv, sums, all, plans)))
+                → at_ + sizes_of(parts.map(build(conv, sums, all, plans))) < 2147483648
+                → Lines_good(lines_from(to, parts.map(build(conv, sums, all, plans)))(at_))
+        {
             match parts {
                 [] => λ _ _ _ => Refl(),
                 [x, ..parts] with (ih) => λ at_ ok small => {
                     let b := both_true(_, _, ok);
                     let s := in_order(at_, _, _, 2147483648, small);
                     good_append(_, _, build_good(conv, sums, all, plans, x, b.fst, Site::mk(at_, to), Site_near::mk(s.fst, goes, constants)), ih(_, b.snd, s.snd))
-                }
+                },
             }
         }
 
@@ -152,25 +177,30 @@ namespace Native {
         theorem lengths_same(xs: List<BitVec(8)>): xs.length() = xs.len() {
             match xs {
                 [] => Refl(),
-                [_, .._] with (ih) => map_eq(λ(n: ℕ) => Succ(n), _, _, ih)
+                [_, .._] with (ih) => map_eq(λ(n: ℕ) => Succ(n), _, _, ih),
             }
         }
 
         theorem first_part(a, b, m: ℕ, h: a + b < m): a < m { by omega }
 
-        theorem constants_first(all: List<BitVec(8)>, m: ℕ, h: in_front(all).length() < m): all.len() < m { eq_subst_r(λ(n: ℕ) => n < m, lengths_same(all), first_part(_, _, m, eq_subst_r(λ(n: ℕ) => n < m, Feed::length_append(all, zeros(gap_after(all.len()))), h))) }
+        theorem constants_first(all: List<BitVec(8)>, m: ℕ, h: in_front(all).length() < m): all.len() < m {
+            eq_subst_r(λ(n: ℕ) => n < m, lengths_same(all), first_part(_, _, m, eq_subst_r(λ(n: ℕ) => n < m, Feed::length_append(all, zeros(gap_after(all.len()))), h)))
+        }
 
         // ## The entrances
-        theorem entrance_inside(es: List<Entrance>): (k: ℕ) → (e: Entrance) → entrance_start(es)(k, e) <= k + entrances_size(es) {
+
+        theorem entrance_inside(es: List<Entrance>):
+            (k: ℕ) → (e: Entrance) → entrance_start(es)(k, e) <= k + entrances_size(es)
+        {
             match es {
                 [] => λ k _ => start_or_more(k, 0),
                 [x, .._] with (ih) => λ k e => {
                     have later := start_past(k, entrance_size, _, _, ih(k + entrance_size, e));
                     match same_entrance(x, e) {
                         true => start_or_more(k, _),
-                        false => later
+                        false => later,
                     }
-                }
+                },
             }
         }
 
@@ -180,10 +210,13 @@ namespace Native {
 
         theorem up_to_last(n, m: ℕ, h: n < Succ(m)): n <= m { by omega }
 
-        theorem entrances_good(to: Routine → ℕ, goes: (f: Routine) → to(f) < 2147483648, es: List<Entrance>): (at_: ℕ) → at_ + entrances_size(es) < 2147483648 → Lines_good(entrances_code(to, es)(at_)) {
+        theorem entrances_good(to: Routine → ℕ, goes: (f: Routine) → to(f) < 2147483648, es: List<Entrance>):
+            (at_: ℕ) → at_ + entrances_size(es) < 2147483648 → Lines_good(entrances_code(to, es)(at_))
+        {
             match es {
                 [] => λ _ _ => Refl(),
-                [e, .._] with (ih) => λ at_ small => good_append(_, _, good_append(lines_of(entrance_code), [jump_to(at_ + 14, to(e.inside()))], Refl(), jump_good(at_ + 14, to(e.inside()), 2147483647, Room::mk(le_refl(_)), jump_fits(_, _, 2147483647, small), up_to_last(_, 2147483647, goes(e.inside())))), ih(_, next_fits(_, _, _, small)))
+                [e, .._] with (ih) =>
+                    λ at_ small => good_append(_, _, good_append(lines_of(entrance_code), [jump_to(at_ + 14, to(e.inside()))], Refl(), jump_good(at_ + 14, to(e.inside()), 2147483647, Room::mk(le_refl(_)), jump_fits(_, _, 2147483647, small), up_to_last(_, 2147483647, goes(e.inside())))), ih(_, next_fits(_, _, _, small))),
             }
         }
 
@@ -194,28 +227,51 @@ namespace Native {
         theorem last_of_all(a, b, c, d, m: ℕ, h: Succ(a + (b + (c + d))) <= m): ((a + b) + c) + d < m { by omega }
 
         // No distance in the program is too large.
-        theorem starts_small(conv: Routine → Convention, plans: Part → Picked → Planned, parts: List<Part>, sums: Routine → Summary, all: List<BitVec(8)>, small: below_far_(program_size(all, parts, parts.map(build(conv, sums, all, plans)))), f: Routine): (layout_of(conv, sums, all, parts, parts.map(build(conv, sums, all, plans)))).start(f) < 2147483648 {
+        theorem starts_small(
+            conv: Routine → Convention, plans: Part → Picked → Planned, parts: List<Part>, sums: Routine → Summary,
+            all: List<BitVec(8)>,
+            small: below_far_(program_size(all, parts, parts.map(build(conv, sums, all, plans)))),
+            f: Routine,
+        ): layout_of(conv, sums, all, parts, parts.map(build(conv, sums, all, plans))).start(f) < 2147483648 {
             let ms := parts.map(build(conv, sums, all, plans));
             let cs := given_calls(parts);
             let es := entrances_in(parts);
             let first := in_front(all).length();
             let at_ := first + sizes_of(ms);
             let calls := given_bytes(cs).length();
-            have room: Succ(first + (sizes_of(ms) + (calls + entrances_size(es)))) <= 2147483648 := le_of_leb(_, _, small);
-            let far := λ(n: ℕ)(h: n <= at_ + (calls + entrances_size(es))) => up_to(n, first, sizes_of(ms), _, _, room, h);
+            have room: Succ(first + (sizes_of(ms) + (calls + entrances_size(es)))) <= 2147483648 :=
+                le_of_leb(_, _, small);
+            let far :=
+                λ(n: ℕ) (h: n <= at_ + (calls + entrances_size(es))) => up_to(n, first, sizes_of(ms), _, _, room, h);
             by_part_all(λ(n: ℕ) => n < 2147483648, parts, f, start_from(ms)(first), start_outside(parts, at_, f), λ i => up_first(_, first, sizes_of(ms), _, _, room, starts_inside(ms)(first, i)), stranger_all(λ(n: ℕ) => n < 2147483648, f, λ _ => given_start(cs)(at_, f.name), entrance_start(es)(at_ + calls), at_, λ _ => far(_, in_first(_, at_, calls, given_inside(cs)(at_, f.name), _)), λ e => far(_, in_last(_, at_, calls, _, entrance_inside(es)(at_ + calls, e))), far(at_, start_or_more(at_, _))))
         }
 
-        theorem entrances_there(conv: Routine → Convention, plans: Part → Picked → Planned, parts: List<Part>, sums: Routine → Summary, all: List<BitVec(8)>, small: below_far_(program_size(all, parts, parts.map(build(conv, sums, all, plans))))): Lines_good(entrances_code((layout_of(conv, sums, all, parts, parts.map(build(conv, sums, all, plans)))).start, entrances_in(parts))((in_front(all).length() + sizes_of(parts.map(build(conv, sums, all, plans)))) + given_bytes(given_calls(parts)).length())) { entrances_good(_, starts_small(conv, plans, parts, sums, all, small), entrances_in(parts))(_, last_of_all(_, _, _, _, _, le_of_leb(_, _, small))) }
+        theorem entrances_there(
+            conv: Routine → Convention, plans: Part → Picked → Planned, parts: List<Part>, sums: Routine → Summary,
+            all: List<BitVec(8)>,
+            small: below_far_(program_size(all, parts, parts.map(build(conv, sums, all, plans)))),
+        ):
+            Lines_good(entrances_code(layout_of(conv, sums, all, parts, parts.map(build(conv, sums, all, plans))).start, entrances_in(parts))((in_front(all).length() + sizes_of(parts.map(build(conv, sums, all, plans)))) + given_bytes(given_calls(parts)).length()))
+        {
+            entrances_good(_, starts_small(conv, plans, parts, sums, all, small), entrances_in(parts))(_, last_of_all(_, _, _, _, _, le_of_leb(_, _, small)))
+        }
 
         // **What the compiler wrote is what the encoder says.**
-        theorem program_good(target: Target, conv: Routine → Convention, plans: Part → Picked → Planned, parts: List<Part>, sums: Routine → Summary, all: List<BitVec(8)>, built: all_built(parts.map(build(conv, sums, all, plans))), small: below_far_(program_size(all, parts, parts.map(build(conv, sums, all, plans))))): well_encoded(target, lines_from((layout_of(conv, sums, all, parts, parts.map(build(conv, sums, all, plans)))).start, parts.map(build(conv, sums, all, plans)))(in_front(all).length())) {
+        theorem program_good(
+            target: Target, conv: Routine → Convention, plans: Part → Picked → Planned, parts: List<Part>,
+            sums: Routine → Summary, all: List<BitVec(8)>,
+            built: all_built(parts.map(build(conv, sums, all, plans))),
+            small: below_far_(program_size(all, parts, parts.map(build(conv, sums, all, plans)))),
+        ):
+            well_encoded(target, lines_from(layout_of(conv, sums, all, parts, parts.map(build(conv, sums, all, plans))).start, parts.map(build(conv, sums, all, plans)))(in_front(all).length()))
+        {
             let ms := parts.map(build(conv, sums, all, plans));
             let first := in_front(all).length();
             let p := in_program(first, sizes_of(ms), _, _, le_of_leb(_, _, small));
-            have good: Lines_good(lines_from((layout_of(conv, sums, all, parts, ms)).start, ms)(first)) := lines_from_good(conv, sums, all, plans, _, starts_small(conv, plans, parts, sums, all, small), constants_first(all, _, p.snd), parts)(first, built, p.fst);
+            have good: Lines_good(lines_from(layout_of(conv, sums, all, parts, ms).start, ms)(first)) :=
+                lines_from_good(conv, sums, all, plans, _, starts_small(conv, plans, parts, sums, all, small), constants_first(all, _, p.snd), parts)(first, built, p.fst);
             match target {
-                Target::x86_64 => good
+                Target::x86_64 => good,
             }
         }
     }

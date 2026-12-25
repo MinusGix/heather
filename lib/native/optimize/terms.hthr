@@ -16,13 +16,13 @@ namespace Native {
         inductive Terms(vars: List<Ty>): List<Ty> → Sort {
             none: Terms(vars, []),
             var (t: Ty, ts: List<Ty>, x: In<Ty>(vars, t), rest: Terms(vars, ts)): Terms(vars, [t, ..ts]),
-            op(o: Op, ts: List<Ty>, xs: Terms(vars, takes(o)), rest: Terms(vars, ts)): Terms(vars, [gives(o), ..ts])
+            op(o: Op, ts: List<Ty>, xs: Terms(vars, takes(o)), rest: Terms(vars, ts)): Terms(vars, [gives(o), ..ts]),
         }
 
         fn var_in(vars: List<Ty>, t: Ty, x: In<Ty>(vars, t)) → Vals(vars) → Val(t) {
             match x {
                 here(_, _) => λ v => v.fst,
-                there(_, _, _, _) with (ih) => λ v => ih(v.snd)
+                there(_, _, _, _) with (ih) => λ v => ih(v.snd),
             }
         }
 
@@ -31,7 +31,7 @@ namespace Native {
             match c {
                 none => (),
                 var (t, _, x, _) with (rest) => (var_in(vars, t, x)(v), rest),
-                op(o, _, _, _) with (xs, rest) => (compute(o)(xs), rest)
+                op(o, _, _, _) with (xs, rest) => (compute(o)(xs), rest),
             }
         }
 
@@ -40,7 +40,7 @@ namespace Native {
             match c {
                 none => Unit,
                 var (_, _, _, _) with (rest) => rest,
-                op(o, _, xs, _) with (inside, rest) => (inside × Fine(o)(worth(xs, v))) × rest
+                op(o, _, xs, _) with (inside, rest) => (inside × Fine(o)(worth(xs, v))) × rest,
             }
         }
     }

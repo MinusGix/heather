@@ -52,40 +52,65 @@ import x86::Thread::Tree;
 import x86::Thread::View;
 import x86::Init::Basic::{ List::map };
 
-theorem lanes_seen({ w: ℕ }, v: Bits(w), view: PAddr → Byte, loc: Loc, i: ℕ, h: List::map(λ(x: PAddr × ℕ) => (x.fst, v.lane(8, x.snd)), loc.zipIdxFrom(i)).all(λ x => beq(view(x.fst), x.snd))): List::map(view, loc) = List::map(λ k => v.lane(8, k), List::range'(i, loc.length())) {
+theorem lanes_seen(
+    { w: ℕ }, v: Bits(w), view: PAddr → Byte, loc: Loc, i: ℕ,
+    h: List::map(λ(x: PAddr × ℕ) => (x.fst, v.lane(8, x.snd)), loc.zipIdxFrom(i)).all(λ x => beq(view(x.fst), x.snd)),
+): List::map(view, loc) = List::map(λ k => v.lane(8, k), List::range'(i, loc.length())) {
     match loc {
         [] => Refl(),
-        [a, ..rest] => same_cons(same_word(and_left(h)), lanes_seen(v, view, rest, Succ(i), and_right(h)))
+        [a, ..rest] => same_cons(same_word(and_left(h)), lanes_seen(v, view, rest, Succ(i), and_right(h))),
     }
 }
 
 // The bytes of `bytes`, which are at the places of `las`, are the thread's.
-theorem data_values({ own: Rights }, { f: Frames }, mem: Bytewise, bytes: Bytes, las: List<Linear>, at: bytes.loc() = List::map(f.place(), las), may: Each(own.Readable(), las), right: (a: PAddr, b: Byte, la: Linear) → Member<_>((a, b), bytes) → own.Readable(la) → f.place(la) = a → b = mem(la)): List::map(λ y => y.snd, bytes) = List::map(mem, las) {
+theorem data_values(
+    { own: Rights }, { f: Frames }, mem: Bytewise, bytes: Bytes, las: List<Linear>,
+    at: bytes.loc() = List::map(f.place(), las),
+    may: Each(own.Readable(), las),
+    right: (a: PAddr, b: Byte, la: Linear) → Member<_>((a, b), bytes) → own.Readable(la) → f.place(la) = a → b = mem(la),
+): List::map(λ y => y.snd, bytes) = List::map(mem, las) {
     match bytes {
         [] => match las {
             [] => Refl(),
-            [_, .._] => false_elim(nil_cons(at))
+            [_, .._] => false_elim(nil_cons(at)),
         },
         [x, ..rest] => match las {
             [] => false_elim(nil_cons(at.symm)),
-            [la, ..las] => same_cons(right(x.fst, x.snd, la, Member::here(rest, pair_parts(x)), may.fst, cons_head(at)), data_values(mem, rest, las, cons_tail(at), may.snd, λ a b la held => right(a, b, la, Member::tail(x, rest, held))))
-        }
+            [la, ..las] =>
+                same_cons(right(x.fst, x.snd, la, Member::here(rest, pair_parts(x)), may.fst, cons_head(at)), data_values(mem, rest, las, cons_tail(at), may.snd, λ a b la held => right(a, b, la, Member::tail(x, rest, held)))),
+        },
     }
 }
 
 namespace Holding {
-    theorem seen_data({ n: ℕ }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { m: Memory<Fin(n)> }, { mem: Bytewise }, h: Holding(_, own, f, t, j, m, mem), las: List<Linear>, may: Each(own.Readable(), las)): List::map(m.view(Agent::processor(j)).get(), List::map(f.place(), las)) = List::map(mem, las) {
+    theorem seen_data(
+        { n: ℕ }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { m: Memory<Fin(n)> },
+        { mem: Bytewise },
+        h: Holding(_, own, f, t, j, m, mem),
+        las: List<Linear>,
+        may: Each(own.Readable(), las),
+    ): List::map(m.view(Agent::processor(j)).get(), List::map(f.place(), las)) = List::map(mem, las) {
         match las {
             [] => Refl(),
-            [la, ..rest] => same_cons(h.data(la, may.fst), seen_data(h, rest, may.snd))
+            [la, ..rest] => same_cons(h.data(la, may.fst), seen_data(h, rest, may.snd)),
         }
     }
 
     // A load answers with the thread's bytes.
-    theorem loaded({ n: ℕ }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { m: Memory<Fin(n)> }, { mem: Bytewise }, h: Holding(_, own, f, t, j, m, mem), loc: Loc, v: loc.Value(), las: List<Linear>, at: loc = List::map(f.place(), las), may: Each(own.Readable(), las), served: m.view(Agent::processor(j)).holds(loc.place(v))): v = Bits::ofBytes(8 * loc.length(), List::map(mem, las)) {
+    theorem loaded(
+        { n: ℕ }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { m: Memory<Fin(n)> },
+        { mem: Bytewise },
+        h: Holding(_, own, f, t, j, m, mem),
+        loc: Loc, v: loc.Value(), las: List<Linear>,
+        at: loc = List::map(f.place(), las),
+        may: Each(own.Readable(), las),
+        served: m.view(Agent::processor(j)).holds(loc.place(v)),
+    ): v = Bits::ofBytes(8 * loc.length(), List::map(mem, las)) {
         let view := m.view(Agent::processor(j)).get();
-        have lanes: List::map(view, loc) = List::map(λ k => v.lane(8, k), List::range(loc.length())) := lanes_seen(v, view, loc, 0, served);
-        have mine: List::map(view, loc) = List::map(mem, las) := same_image(List::map(view), at).trans(seen_data(h, las, may));
+        have lanes: List::map(view, loc) = List::map(λ k => v.lane(8, k), List::range(loc.length())) :=
+            lanes_seen(v, view, loc, 0, served);
+        have mine: List::map(view, loc) = List::map(mem, las) :=
+            same_image(List::map(view), at).trans(seen_data(h, las, may));
         Eq::trans(value_of_bytes(loc.length(), v), same_image(λ(bs: List<Byte>) => Bits::ofBytes(8 * loc.length(), bs), lanes.symm.trans(mine)))
     }
 }
@@ -96,19 +121,19 @@ record Oldest(x: ReadAhead, kind: Bool, loc: Loc, vs: List<Byte>) {
     held: Member<_>(from, x.reads),
     kind: from.code = kind,
     at: from.bytes.loc() = loc,
-    values: List::map(λ z => z.snd, from.bytes) = vs
+    values: List::map(λ z => z.snd, from.bytes) = vs,
 }
 
 record MapSome<A, B>(g: A → B, o: Option<A>, y: B) {
     from: A,
     held: o = Some(from),
-    is: g(from) = y
+    is: g(from) = y,
 }
 
 theorem of_mapSome<A, B>(g: A → B, o: Option<A>, y: B, h: Option::map(g, o) = Some(y)): MapSome<_, _>(g, o, y) {
     match o {
         None => impossible_ft(eq_subst_r(λ(o: Option<B>) => false = o.isSome(), h, Refl())),
-        Some(a) => MapSome(from = a, held = Refl(), is = Holding::some_same(h))
+        Some(a) => MapSome(from = a, held = Refl(), is = Holding::some_same(h)),
     }
 }
 
@@ -118,25 +143,28 @@ theorem of_filterSome<A>(p: A → Bool, o: Option<A>, y: A, h: Option::filter(p,
         Some(a) => {
             have by_test: (b: Bool) → p(a) = b → (match b {
                 true => Some(a),
-                false => None
+                false => None,
             }) = Some(y) → (Some(a) = Some(y)) × p(y) := λ b e h => match b {
                 true => (h, eq_subst_r(λ(z: A) => p(z), Holding::some_same(h), e)),
-                false => impossible_ft(eq_subst_r(λ(o: Option<A>) => false = o.isSome(), h, Refl()))
+                false => impossible_ft(eq_subst_r(λ(o: Option<A>) => false = o.isSome(), h, Refl())),
             };
             by_test(p(a), Refl(), h)
-        }
+        },
     }
 }
 
 theorem of_first<A>(xs: List<A>, y: A, h: xs.get_opt(0) = Some(y)): Member<_>(y, xs) {
     match xs {
         [] => impossible_ft(eq_subst_r(λ(o: Option<A>) => false = o.isSome(), h, Refl())),
-        [x, ..rest] => Member::here(rest, Holding::some_same(h))
+        [x, ..rest] => Member::here(rest, Holding::some_same(h)),
     }
 }
 
 namespace EarlyRight {
-    theorem oldest(x: ReadAhead, kind: Bool, loc: Loc, vs: List<Byte>, h: x.oldest(kind, loc) = Some(vs)): Oldest(x, kind, loc, vs) {
+    theorem oldest(
+        x: ReadAhead, kind: Bool, loc: Loc, vs: List<Byte>,
+        h: x.oldest(kind, loc) = Some(vs),
+    ): Oldest(x, kind, loc, vs) {
         let first := x.reads.get_opt(0);
         let p := λ(y: EarlyRead) => x.changed() && y.claimed && beq(y.code, kind) && beq(y.bytes.loc(), loc);
         let w := of_mapSome(λ(y: EarlyRead) => List::map(λ z => z.snd, y.bytes), Option::filter(p, first), vs, h);
@@ -145,27 +173,46 @@ namespace EarlyRight {
     }
 
     // A load answered with bytes read ahead.
-    theorem loads_early({ own: Rights }, { f: Frames }, { mem: Bytewise }, { x: ReadAhead }, h: EarlyRight(own, f, mem, x), loc: Loc, v: loc.Value(), e: MemEvent, las: List<Linear>, at: loc = List::map(f.place(), las), may: Each(own.Readable(), las), answer: x.answer(Req::load(loc)) = Some((v, e))): v = Bits::ofBytes(8 * loc.length(), List::map(mem, las)) {
+    theorem loads_early(
+        { own: Rights }, { f: Frames }, { mem: Bytewise }, { x: ReadAhead },
+        h: EarlyRight(own, f, mem, x),
+        loc: Loc, v: loc.Value(), e: MemEvent, las: List<Linear>,
+        at: loc = List::map(f.place(), las),
+        may: Each(own.Readable(), las),
+        answer: x.answer(Req::load(loc)) = Some((v, e)),
+    ): v = Bits::ofBytes(8 * loc.length(), List::map(mem, las)) {
         let g := λ(bytes: List<Byte>) => {
             let v := Bits::ofBytes(8 * loc.length(), bytes);
             (v, MemEvent::load(loc.place(v)))
         };
         let w := of_mapSome(g, x.oldest(false, loc), (v, e), answer);
         let y := oldest(x, false, loc, w.from, w.held);
-        have mine: w.from = List::map(mem, las) := Eq::trans(y.values, data_values(mem, y.from.bytes, las, y.at.trans(at), may, λ a b la held => h.data(y.from, a, b, la, y.held, y.kind, held)));
+        have mine: w.from = List::map(mem, las) :=
+            Eq::trans(y.values, data_values(mem, y.from.bytes, las, y.at.trans(at), may, λ a b la held => h.data(y.from, a, b, la, y.held, y.kind, held)));
         same_image(λ(z: Bits(8 * loc.length()) × MemEvent) => z.fst, w.is).symm.trans(same_image(λ(bs: List<Byte>) => Bits::ofBytes(8 * loc.length(), bs), mine))
     }
 
     // A fetch answered with bytes read ahead.
-    theorem fetches_early({ own: Rights }, { f: Frames }, { mem: Bytewise }, { x: ReadAhead }, h: EarlyRight(own, f, mem, x), loc: Loc, v: Option<List<Byte>>, e: MemEvent, s: Stored, at: loc = Stored::at(f.place(), s).loc(), code: Each(λ x => own.code(x.fst) = Some(x.snd), s), answer: x.answer(Req::fetch(loc)) = Some((v, e))): v = Some(List::map(λ x => x.snd, s)) {
+    theorem fetches_early(
+        { own: Rights }, { f: Frames }, { mem: Bytewise }, { x: ReadAhead },
+        h: EarlyRight(own, f, mem, x),
+        loc: Loc, v: Option<List<Byte>>, e: MemEvent, s: Stored,
+        at: loc = Stored::at(f.place(), s).loc(),
+        code: Each(λ x => own.code(x.fst) = Some(x.snd), s),
+        answer: x.answer(Req::fetch(loc)) = Some((v, e)),
+    ): v = Some(List::map(λ x => x.snd, s)) {
         let g := λ(bytes: List<Byte>) => (Some(bytes.reverse()), MemEvent::fetch(loc, Some(bytes.reverse())));
         let w := of_mapSome(g, x.oldest(true, loc.reverse()), (v, e), answer);
         let y := oldest(x, true, loc.reverse(), w.from, w.held);
         let bytes := y.from.bytes.reverse();
-        have place: Bytes::loc(bytes) = Stored::at(f.place(), s).loc() := List::map_reverse(λ(z: PAddr × Byte) => z.fst, y.from.bytes).trans(same_image(λ(l: Loc) => l.reverse(), y.at).trans(List::reverse_twice(loc).trans(at)));
-        have right: RightCode(own, f, bytes) := λ a b la c held => h.code(y.from, a, b, la, c, y.held, y.kind, List::member_reverse(y.from.bytes, held));
-        have values: List::map(λ(z: PAddr × Byte) => z.snd, bytes) = List::map(λ x => x.snd, s) := Bytes::code_values(bytes, s, place, code, right);
-        have mine: w.from.reverse() = List::map(λ x => x.snd, s) := Eq::trans(same_image(λ(l: List<Byte>) => l.reverse(), y.values), List::map_reverse(λ(z: PAddr × Byte) => z.snd, y.from.bytes).symm.trans(values));
+        have place: Bytes::loc(bytes) = Stored::at(f.place(), s).loc() :=
+            List::map_reverse(λ(z: PAddr × Byte) => z.fst, y.from.bytes).trans(same_image(λ(l: Loc) => l.reverse(), y.at).trans(List::reverse_twice(loc).trans(at)));
+        have right: RightCode(own, f, bytes) :=
+            λ a b la c held => h.code(y.from, a, b, la, c, y.held, y.kind, List::member_reverse(y.from.bytes, held));
+        have values: List::map(λ(z: PAddr × Byte) => z.snd, bytes) = List::map(λ x => x.snd, s) :=
+            Bytes::code_values(bytes, s, place, code, right);
+        have mine: w.from.reverse() = List::map(λ x => x.snd, s) :=
+            Eq::trans(same_image(λ(l: List<Byte>) => l.reverse(), y.values), List::map_reverse(λ(z: PAddr × Byte) => z.snd, y.from.bytes).symm.trans(values));
         same_image(λ(z: Option<List<Byte>> × MemEvent) => z.fst, w.is).symm.trans(same_image(λ(l: List<Byte>) => Some(l), mine))
     }
 }

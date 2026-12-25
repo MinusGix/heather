@@ -17,9 +17,17 @@ import bitvec;
 import loop;
 import owned;
 
-inductive TokKind { Word, Digits, Other }
+inductive TokKind {
+    Word,
+    Digits,
+    Other,
+}
 
-record Tok { kind: TokKind, start: u64, end: u64 }
+record Tok {
+    kind: TokKind,
+    start: u64,
+    end: u64,
+}
 
 // What a token starting with `b` is.
 owned fn kind_of(b: u8) → TokKind {
@@ -77,7 +85,11 @@ owned fn score(toks: List<Tok>, n: u64) → u64 {
     let mut s: u64 = 0;
     for i in 0..n {
         let t = toks.nth(i.toNat()).unwrap_or(Tok(Other, 0, 0));
-        s := s + match t.kind { Word => t.end - t.start, Digits => 10 * (t.end - t.start), Other => 100 };
+        s := s + match t.kind {
+            Word => t.end - t.start,
+            Digits => 10 * (t.end - t.start),
+            Other => 100,
+        };
     }
     s
 }
@@ -88,7 +100,9 @@ owned fn empty_words(toks: &mut List<Tok>, n: u64) {
     for i in 0..n {
         let t = toks.nth(i.toNat()).unwrap_or(Tok(Other, 0, 0));
         match t.kind {
-            Word => { toks[i.toNat()] := Tok(Word, t.start, t.start); },
+            Word => {
+                toks[i.toNat()] := Tok(Word, t.start, t.start);
+            },
             _ => {},
         }
     }
@@ -97,6 +111,11 @@ owned fn empty_words(toks: &mut List<Tok>, n: u64) {
 fn src() → List<u8> { [97, 98, 32, 49, 50, 51, 43, 120] }
 
 theorem lex_toks_count(): lex_toks(src(), List::replicate(Tok(Other, 0, 0), 8)).value = 4 { refl }
+
 theorem lex_toks_toks(): (lex_toks(src(), List::replicate(Tok(Other, 0, 0), 4)).after) =
-    [Tok(Word, 0, 2), Tok(Digits, 3, 6), Tok(Other, 6, 7), Tok(Word, 7, 8)] { refl }
+    [Tok(Word, 0, 2), Tok(Digits, 3, 6), Tok(Other, 6, 7), Tok(Word, 7, 8)]
+{
+    refl
+}
+
 theorem score_val(): score([Tok(Word, 0, 2), Tok(Digits, 3, 6), Tok(Other, 6, 7), Tok(Word, 7, 8)], 4) = 133 { refl }

@@ -81,7 +81,7 @@ inductive Evidence {
     manual,
     // As `manual`, for processors that all belong to this family: settled as `Chip/Standing` says,
     // and with its exact results. docs/CLAIM.md says what this rests on.
-    measured(family: Chip)
+    measured(family: Chip),
 }
 
 namespace CpuModel {
@@ -90,7 +90,8 @@ namespace CpuModel {
     fn fits(c: CpuModel, y: Evidence) → Bool {
         match y {
             manual => true,
-            measured(family) => c.vendor.chips().contains(family) && c.vendor.chipFeatures().all(c.has()) && (c.has(Feature::hypervisor) || family.includes(c.modelLeaf().eax))
+            measured(family) =>
+                c.vendor.chips().contains(family) && c.vendor.chipFeatures().all(c.has()) && (c.has(Feature::hypervisor) || family.includes(c.modelLeaf().eax)),
         }
     }
 
@@ -98,7 +99,7 @@ namespace CpuModel {
     fn profile(c: CpuModel, y: Evidence) → Profile {
         match y {
             manual => c.vendor.profile(),
-            measured(family) => c.vendor.profile().seenOn(family)
+            measured(family) => c.vendor.profile().seenOn(family),
         }
     }
 }
@@ -108,7 +109,7 @@ namespace Evidence {
     fn knownResult(f: ChipResult, width: ℕ, inputs: List<ℕ>, u: Evidence) → Option<Bits(width)> {
         match u {
             manual => None,
-            measured(family) => family.knownResult(f, width, inputs)
+            measured(family) => family.knownResult(f, width, inputs),
         }
     }
 }
@@ -130,20 +131,20 @@ namespace Config {
         saveAreaFits: (i: Fin(n)) → cfg.cpu(i).has(Feature::xsave) → cfg.cpu(i).saveAreaFits(),
         apicIdsDistinct: (i, j: Fin(n)) → cfg.cpu(i).apicId() = cfg.cpu(j).apicId() → i = j,
         physBitsBound: (i: Fin(n)) → Le(cfg.cpu(i).physBits(), 52),
-        ramAddressable: (i: Fin(n), a: PAddr) → cfg.isRam(a) → Lt(a, pow(2, cfg.cpu(i).physBits()))
+        ramAddressable: (i: Fin(n), a: PAddr) → cfg.isRam(a) → Lt(a, pow(2, cfg.cpu(i).physBits())),
     }
 
     // A theorem about a kernel that runs VMX instructions assumes this too.
     record ValidVmx(n: ℕ, cfg: Config(n)) {
         each: (i: Fin(n)) → CpuModel::ValidVmx(cfg.cpu(i)),
         // Processors of one revision read each other's VMCS.
-        oneLayout: (i, j: Fin(n)) → cfg.cpu(i).vmx.revision() = cfg.cpu(j).vmx.revision() → VmxSupport::Reads(cfg.cpu(i).vmx, cfg.cpu(j).vmx)
+        oneLayout: (i, j: Fin(n)) → cfg.cpu(i).vmx.revision() = cfg.cpu(j).vmx.revision() → VmxSupport::Reads(cfg.cpu(i).vmx, cfg.cpu(j).vmx),
     }
 
     // Valid, with only what some processor may show. A theorem about a vendor or a measured family
     // assumes this, since a valid profile may be larger.
     record Exact(n: ℕ, cfg: Config(n), e: Evidence) {
         valid: Valid(_, cfg, e),
-        least: (d: Choice, shown: Bool) → cfg.profile(d).admits(shown) → Sigma(λ(i: Fin(n)) => cfg.cpu(i).profile(e, d).admits(shown))
+        least: (d: Choice, shown: Bool) → cfg.profile(d).admits(shown) → Sigma(λ(i: Fin(n)) => cfg.cpu(i).profile(e, d).admits(shown)),
     }
 }

@@ -89,7 +89,7 @@ namespace FlagInstr {
                 <- Virtual8086::checkFlagAccess(size.size()).beforeFault(Sem::whenQuirk(Quirk::refusedPopfReads, Stack::stackWord(size.size(), 0).void()));
                 <- popFlags(Choice::vifPopfKeepsTf, size.size(), Bits::zext(64, (<- Stack::popValue(size.bits()))));
                 Progress::clearResumeFlag
-            }
+            },
         }
     }
 }

@@ -12,7 +12,7 @@ import std::word;
 import std::data::bitvec::core;
 
 class Hash<K> {
-    hash: K → u64
+    hash: K → u64,
 }
 
 // Each bit of the word changes about half of the bits of the result, and different
@@ -39,7 +39,9 @@ namespace Nat {
 
     // A number of more than 64 bits is hashed in parts.
     fn hash(n: ℕ) → u64 decreases n {
-        if n < 0x10000000000000000 { u64::mix(BitVec::ofNat(n)) } else {
+        if n < 0x10000000000000000 {
+            u64::mix(BitVec::ofNat(n))
+        } else {
             have less: n / 0x10000000000000000 < n := quotient_less(by omega, by omega);
             hash(n / 0x10000000000000000).join(BitVec::ofNat(n))
         }
@@ -52,7 +54,7 @@ namespace List<A: Hash> {
     fn hash(xs: List<A>) → u64 {
         match xs {
             [] => 0,
-            [x, ..t] => A.hash(x).join(hash(t))
+            [x, ..t] => A.hash(x).join(hash(t)),
         }
     }
 }

@@ -70,24 +70,29 @@ namespace Prog {
         match t {
             ask(persist(g), k) => Prog::ask(Req::persist(λ r => f(g(r))), λ a => mapSaved(f, k(a))),
             ask(q, k) => Prog::ask(q, λ a => mapSaved(f, k(a))),
-            _ => t
+            _ => t,
         }
     }
 }
 
 namespace Virt {
     // Run `m`, and let `undo` take back some of its changes however it ends.
-    fn undoing(undo: Regs → Regs, m: Sem(Unit)) → Sem(Unit) { λ c r => Prog::mapSaved(undo, m(c, r)).bind(λ x => Prog::ret(((), undo(x.snd)))) }
+    fn undoing(undo: Regs → Regs, m: Sem(Unit)) → Sem(Unit) {
+        λ c r => Prog::mapSaved(undo, m(c, r)).bind(λ x => Prog::ret(((), undo(x.snd))))
+    }
 }
 
 namespace VmxGuest {
-    fn portExits(g: VmxGuest, u: Virt::PortUse) → Sem(Bool) { if ! g.vmcs.has(VmxControl::ioBitmaps) { Sem::pure(g.vmcs.has(VmxControl::ioExiting)) } else if Virt::PortUse_numbers(u).any(λ x => ble(pow(2, 16), x)) { Sem::pure(true) } else { Sem::pure((<- Sem::mapM(λ k => Virt::mapBit(g.vmcs.get(Vmcs::ioBitmapA + (2 * (k / pow(2, 15)))), k % pow(2, 15)), Virt::PortUse_numbers(u))).any(λ x => x)) } }
+    fn portExits(g: VmxGuest, u: Virt::PortUse) → Sem(Bool) {
+        if ! g.vmcs.has(VmxControl::ioBitmaps) { Sem::pure(g.vmcs.has(VmxControl::ioExiting)) } else if Virt::PortUse_numbers(u).any(λ x => ble(pow(2, 16), x)) { Sem::pure(true) } else { Sem::pure((<- Sem::mapM(λ k => Virt::mapBit(g.vmcs.get(Vmcs::ioBitmapA + (2 * (k / pow(2, 15)))), k % pow(2, 15)), Virt::PortUse_numbers(u))).any(λ x => x)) }
+    }
 
     fn portReport(u: Virt::PortUse, y: PortInstr) → Sem(ExitReport) {
         match y {
             ins(_, size, _) => ExitReport::port(u).string(Seg::es, Gpr::rdi, size, []),
-            outs(_, seg, size, _) => ExitReport::port(u).string(seg, Gpr::rsi, size, [(InfoField::segment, seg.number())]),
-            _ => Sem::pure(ExitReport::port(u))
+            outs(_, seg, size, _) =>
+                ExitReport::port(u).string(seg, Gpr::rsi, size, [(InfoField::segment, seg.number())]),
+            _ => Sem::pure(ExitReport::port(u)),
         }
     }
 
@@ -112,7 +117,8 @@ namespace VmxGuest {
     // Under the monitor trap flag a repeated instruction does one element, as under TF.
     fn oneRound(g: VmxGuest, m: Sem(Unit)) → Sem(Unit) {
         let r <- Sem::regs;
-        let set: Bool → DebugCtl → Regs → Regs := λ tf c s => s with { systemFlags = s.systemFlags with { tf = tf }, debug = s.debug with { debugCtl = c } };
+        let set: Bool → DebugCtl → Regs → Regs :=
+            λ tf c s => s with { systemFlags = s.systemFlags with { tf = tf }, debug = s.debug with { debugCtl = c } };
         let stepped: Sem(Unit) → Sem(Unit) := λ x => Virt::undoing(set(r.systemFlags.tf, r.debug.debugCtl), {
             <- Sem::modifyRegs(set(true, r.debug.debugCtl.afterDebugException()));
             x
@@ -153,7 +159,9 @@ namespace VmxGuest {
         })
     }
 
-    fn interceptTrap(g: VmxGuest, e: Interrupt, info: Sem(Bits(64))) → Sem(Unit) { Sem::when(g.catches(Bits::zext(64, e.vector())), { Virt::vmExit(VmExit::vmx(VmxExit::qualified(VmxExit::exception, (<- info)) with { event = (<- g.signalWord(e)), nextRip = Some((<- Sem::regs).rip) })) }) }
+    fn interceptTrap(g: VmxGuest, e: Interrupt, info: Sem(Bits(64))) → Sem(Unit) {
+        Sem::when(g.catches(Bits::zext(64, e.vector())), { Virt::vmExit(VmExit::vmx(VmxExit::qualified(VmxExit::exception, (<- info)) with { event = (<- g.signalWord(e)), nextRip = Some((<- Sem::regs).rip) })) })
+    }
 
     fn keepingNmiBlocked(g: VmxGuest, m: Sem(Unit)) → Sem(Unit) {
         let blocked := (<- Sem::regs).nmiBlocked;
@@ -161,7 +169,9 @@ namespace VmxGuest {
     }
 
     // A fault on the redirection map comes during the event's delivery. SDM 3C 30.2.4.
-    fn readRedirection(vector: Bits(8)) → Sem(Unit) { Vme::takes(vector).void().beforeFault(Sem::notifyHost(GuestNotice::delivering(Interrupt::software(SoftwareKind::interrupt, vector), (<- Sem::regs).rip))) }
+    fn readRedirection(vector: Bits(8)) → Sem(Unit) {
+        Vme::takes(vector).void().beforeFault(Sem::notifyHost(GuestNotice::delivering(Interrupt::software(SoftwareKind::interrupt, vector), (<- Sem::regs).rip)))
+    }
 
     // With FRED a system call is an event. SDM 3C 30.2.4.
     fn enterKernel(g: VmxGuest, i: FarInstr, call: Interrupt) → Sem(Unit) {
@@ -176,7 +186,9 @@ namespace VmxGuest {
     }
 
     // The last bit of the field stands for all higher numbers in EAX.
-    fn exitIfListed(g: VmxGuest, field, code: ℕ) → Sem(Unit) { Sem::when(g.vmcs.get(field).bit(min((<- ReadWrite::readGpr(Size::b32, Gpr::rax)).toNat(), 63)), VmxGuest::exitWith(code, ExitReport::nothing)) }
+    fn exitIfListed(g: VmxGuest, field, code: ℕ) → Sem(Unit) {
+        Sem::when(g.vmcs.get(field).bit(min((<- ReadWrite::readGpr(Size::b32, Gpr::rax)).toNat(), 63)), VmxGuest::exitWith(code, ExitReport::nothing))
+    }
 
     fn privilegedState → Sem(Unit) {
         let ts := (<- Sem::regs).cr0.ts;
@@ -209,7 +221,8 @@ namespace VmxGuest {
         <- Virt::checkLeases;
         let sameWalk := beq(EptPointer::levels(pointer), EptPointer::levels(g.vmcs.get(Vmcs::eptPointer)));
         <- Sem::when((! sameWalk) || (! c.acceptsEptPointer(pointer)), VmxGuest::exitWith(VmxExit::vmfunc, ExitReport::nothing));
-        let v := g.vmcs.setAll([(Vmcs::eptPointer, pointer), ..if c.vmx.hasField(Vmcs::eptpIndex) { [(Vmcs::eptpIndex, k)] } else { [] }]);
+        let v :=
+            g.vmcs.setAll([(Vmcs::eptPointer, pointer), ..if c.vmx.hasField(Vmcs::eptpIndex) { [(Vmcs::eptpIndex, k)] } else { [] }]);
         let old <- Fault::orStuck(Regs::paging((<- Sem::regs)).space());
         <- (g with { vmcs = v }).setGuest();
         let nested := v.space((<- Sem::regs), c.vmx.eptVpid()).nested;
@@ -244,7 +257,7 @@ namespace VmxGuest {
         <- Fault::requireCpl0;
         match g.vmcs.shadowVmcs() {
             Some(a) => { m(a, (<- g.root.activated(a))) },
-            None => VmxRoot::vmFailInvalid
+            None => VmxRoot::vmFailInvalid,
         }
     }
 

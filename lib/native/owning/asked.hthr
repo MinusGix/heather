@@ -11,7 +11,9 @@ namespace Native {
             // blocks for its items.
             fn step_state(G: Plans, x: Part) → ℕ {
                 let plan := G(x.f.name);
-                if can_step(G, x, plan) { if plan.is_some() { 1 } else { 0 } } else {
+                if can_step(G, x, plan) {
+                    if plan.is_some() { 1 } else { 0 }
+                } else {
                     let small := uses_of([x]);
                     if small.use8.or(small.use16.or(small.use32)) { 3 } else { 2 }
                 }
@@ -26,7 +28,9 @@ namespace Native {
             }
 
             // That for each routine of the program. And for each of the memory's own, where it is in `heap`.
-            fn steps_outcome(G: Plans, olds, heap: List<Part>) → ℕ { answer(olds.map(λ x => as_byte(step_state(G, x))) ++ growing_parts.map(λ x => as_byte(place_of(heap, x.f.name)))) }
+            fn steps_outcome(G: Plans, olds, heap: List<Part>) → ℕ {
+                answer(olds.map(λ x => as_byte(step_state(G, x))) ++ growing_parts.map(λ x => as_byte(place_of(heap, x.f.name))))
+            }
         }
     }
 }

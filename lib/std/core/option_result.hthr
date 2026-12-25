@@ -9,7 +9,7 @@ import self::equality;
 fn Option::ok_or<A, E>(o: Option<A>, e: E) → Result<A, E> {
     match o {
         None => Err(e),
-        Some(v) => Ok(v)
+        Some(v) => Ok(v),
     }
 }
 
@@ -24,6 +24,6 @@ generate decidable_eq(Result);
 fn Result::err<A, E>(r: Result<A, E>) → Option<E> {
     match r {
         Ok(_) => None,
-        Err(e) => Some(e)
+        Err(e) => Some(e),
     }
 }

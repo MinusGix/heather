@@ -44,7 +44,7 @@ namespace Shift {
             ror => 1,
             shl => 4,
             shr => 5,
-            sar => 7
+            sar => 7,
         }
     }
 
@@ -53,7 +53,7 @@ namespace Shift {
     fn carryRotatePlace(x: Direction) → ℕ {
         match x {
             left => 2,
-            right => 3
+            right => 3,
         }
     }
 
@@ -61,7 +61,7 @@ namespace Shift {
     fn counted(forms: ℕ → List<Operands> → List<Form>, y: ShiftCount) → List<Form> {
         match y {
             imm(k) => Form::onlyIf(beq(k, bv(1, 8)), forms(0xD0, [])) ++ forms(0xC0, [Field::imm8(k)]),
-            cl => forms(0xD2, [])
+            cl => forms(0xD2, []),
         }
     }
 
@@ -70,7 +70,7 @@ namespace Shift {
     fn doubleShiftPlace(x: Direction) → ℕ {
         match x {
             left => 0,
-            right => 8
+            right => 8,
         }
     }
 
@@ -81,29 +81,39 @@ namespace Shift {
         match x {
             shl => MandatoryPrefix::p66,
             shr => MandatoryPrefix::pF2,
-            sar => MandatoryPrefix::pF3
+            sar => MandatoryPrefix::pF3,
         }
     }
 
     fn legacyShift(x: Shift) → List<Form> {
         match x {
-            shift(o, sz, inPlace(dst), count, set) => counted(λ code k => Form::op(code, [When::digit(shiftPlace(o))], [Field::opSizeOrByte(sz), Field::rm(dst), ..k]), count),
-            doubleShift(o, sz, inPlace(dst), fill, imm(k), set) => Form::op(0x0FA4 + doubleShiftPlace(o), [], [Field::opSize(sz), Field::rm(dst), Field::regGpr(fill), Field::imm8(k)]),
-            doubleShift(o, sz, inPlace(dst), fill, cl, set) => Form::op(0x0FA5 + doubleShiftPlace(o), [], [Field::opSize(sz), Field::rm(dst), Field::regGpr(fill)]),
-            carryRotate(o, sz, inPlace(dst), count) => counted(λ code k => Form::op(code, [When::digit(carryRotatePlace(o))], [Field::opSizeOrByte(sz), Field::rm(dst), ..k]), count),
-            shiftx(o, sz, dst, src, count) => Form::vector(shiftxPrefix(o), 0x0F38F7, [Line::vexOrApx([Feature::bmi2], WBit::wig)], [Field::opSize32or64(sz), Field::regGpr(dst), Field::rm(src), Field::vvvvGpr(count)]),
-            rorx(sz, dst, src, count) => Form::vector(MandatoryPrefix::pF2, 0x0F3AF0, [Line::vexOrApx([Feature::bmi2], WBit::wig)], [Field::opSize32or64(sz), Field::regGpr(dst), Field::rm(src), Field::imm8(count)]),
-            _ => []
+            shift(o, sz, inPlace(dst), count, set) =>
+                counted(λ code k => Form::op(code, [When::digit(shiftPlace(o))], [Field::opSizeOrByte(sz), Field::rm(dst), ..k]), count),
+            doubleShift(o, sz, inPlace(dst), fill, imm(k), set) =>
+                Form::op(0x0FA4 + doubleShiftPlace(o), [], [Field::opSize(sz), Field::rm(dst), Field::regGpr(fill), Field::imm8(k)]),
+            doubleShift(o, sz, inPlace(dst), fill, cl, set) =>
+                Form::op(0x0FA5 + doubleShiftPlace(o), [], [Field::opSize(sz), Field::rm(dst), Field::regGpr(fill)]),
+            carryRotate(o, sz, inPlace(dst), count) =>
+                counted(λ code k => Form::op(code, [When::digit(carryRotatePlace(o))], [Field::opSizeOrByte(sz), Field::rm(dst), ..k]), count),
+            shiftx(o, sz, dst, src, count) =>
+                Form::vector(shiftxPrefix(o), 0x0F38F7, [Line::vexOrApx([Feature::bmi2], WBit::wig)], [Field::opSize32or64(sz), Field::regGpr(dst), Field::rm(src), Field::vvvvGpr(count)]),
+            rorx(sz, dst, src, count) =>
+                Form::vector(MandatoryPrefix::pF2, 0x0F3AF0, [Line::vexOrApx([Feature::bmi2], WBit::wig)], [Field::opSize32or64(sz), Field::regGpr(dst), Field::rm(src), Field::imm8(count)]),
+            _ => [],
         }
     }
 
     fn promotedShift(x: Shift) → List<Form> {
         match x {
-            shift(o, sz, x, count, e) => counted(λ code k => Form::promoted(0x0400 + code, [When::digit(shiftPlace(o))], [Field::opSizeOrByte(sz), Field::ndd(Field::rm, x), ..k] ++ [Field::flagEffect(e)]), count),
-            doubleShift(o, sz, x, fill, imm(k), e) => Form::promoted(0x0424 + doubleShiftPlace(o), [], [Field::opSize(sz), Field::ndd(Field::rm, x), Field::regGpr(fill), Field::imm8(k), Field::flagEffect(e)]),
-            doubleShift(o, sz, x, fill, cl, e) => Form::promoted(0x04A5 + doubleShiftPlace(o), [], [Field::opSize(sz), Field::ndd(Field::rm, x), Field::regGpr(fill), Field::flagEffect(e)]),
-            carryRotate(o, sz, x, count) => counted(λ code k => Form::promoted(0x0400 + code, [When::digit(carryRotatePlace(o))], [Field::opSizeOrByte(sz), Field::ndd(Field::rm, x), ..k]), count),
-            _ => []
+            shift(o, sz, x, count, e) =>
+                counted(λ code k => Form::promoted(0x0400 + code, [When::digit(shiftPlace(o))], [Field::opSizeOrByte(sz), Field::ndd(Field::rm, x), ..k] ++ [Field::flagEffect(e)]), count),
+            doubleShift(o, sz, x, fill, imm(k), e) =>
+                Form::promoted(0x0424 + doubleShiftPlace(o), [], [Field::opSize(sz), Field::ndd(Field::rm, x), Field::regGpr(fill), Field::imm8(k), Field::flagEffect(e)]),
+            doubleShift(o, sz, x, fill, cl, e) =>
+                Form::promoted(0x04A5 + doubleShiftPlace(o), [], [Field::opSize(sz), Field::ndd(Field::rm, x), Field::regGpr(fill), Field::flagEffect(e)]),
+            carryRotate(o, sz, x, count) =>
+                counted(λ code k => Form::promoted(0x0400 + code, [When::digit(carryRotatePlace(o))], [Field::opSizeOrByte(sz), Field::ndd(Field::rm, x), ..k]), count),
+            _ => [],
         }
     }
 

@@ -35,7 +35,9 @@ struct Cursor<T>(text: List<T>) {
     all: ∥rest.len() + offset = text.len()∥,
 }
 
-fn Cursor::start<T>(text: List<T>) → Cursor(text) { Cursor { offset: 0, rest: text, left: Squash::mk(drop_zero(text)), all: by omega } }
+fn Cursor::start<T>(text: List<T>) → Cursor(text) {
+    Cursor { offset: 0, rest: text, left: Squash::mk(drop_zero(text)), all: by omega }
+}
 
 namespace Cursor<T>({ text: List<T> }) {
     // The next item, if the text doesn't end here.
@@ -64,7 +66,7 @@ namespace Cursor<T>({ text: List<T> }) {
             Cursor { offset, rest, .. } => match rest {
                 [] => le_refl(_),
                 [_, .._] => (by omega: offset <= offset + 1),
-            }
+            },
         }
     }
 
@@ -75,12 +77,14 @@ namespace Cursor<T>({ text: List<T> }) {
         by omega
     }
 
-    theorem rest_iff({ c: Cursor(text) }, { x: T }, { more: List<T> }): c.rest = [x, ..more] ↔ c.item() = Some(x) ∧ c.next().rest = more {
+    theorem rest_iff({ c: Cursor(text) }, { x: T }, { more: List<T> }):
+        c.rest = [x, ..more] ↔ c.item() = Some(x) ∧ c.next().rest = more
+    {
         match c {
             Cursor { rest, .. } => match rest {
                 [] => ⟨λ h => by ground(h), λ h => by ground(h.left)⟩,
                 [_, .._] => ⟨λ h => by ground(h), λ h => by ground(h)⟩,
-            }
+            },
         }
     }
 
@@ -99,14 +103,14 @@ namespace Parser {
     // Whether a choice may still try its other branch after a failure.
     inductive Retry {
         Retryable,
-        Committed
+        Committed,
     }
 
     // `expected` says what could have stood at this place, such as "a digit".
     struct Failure<T>(text: List<T>) {
         at: Cursor(text),
         expected: List<String>,
-        retry: Retry
+        retry: Retry,
     }
 
     // `stopped` is why it didn't go further, if something could have. After `[1` there may be a
@@ -115,15 +119,17 @@ namespace Parser {
         value: A,
         end: Cursor(text),
         stopped: Option<Failure(text)>,
-        forward: ∥begin.offset <= end.offset∥
+        forward: ∥begin.offset <= end.offset∥,
     }
 
-    fn Reply<T>({ text: List<T> }, begin: Cursor(text), A: Type) → Type { Result<Success<T, A>(text, begin), Failure(text)> }
+    fn Reply<T>({ text: List<T> }, begin: Cursor(text), A: Type) → Type {
+        Result<Success<T, A>(text, begin), Failure(text)>
+    }
 }
 
 // Reads an `A` from any place in any text of `T`s.
 struct Parser<T, A> {
-    run: { text: List<T> } → (begin: Cursor(text)) → Parser::Reply(begin, A)
+    run: { text: List<T> } → (begin: Cursor(text)) → Parser::Reply(begin, A),
 }
 
 namespace Parser {

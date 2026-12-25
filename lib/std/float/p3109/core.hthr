@@ -4,12 +4,12 @@ import std::float::float;
 // to its nonnegative half by the encoding and projection operations.
 inductive Signedness {
     Signed,
-    Unsigned
+    Unsigned,
 }
 
 inductive Domain {
     FiniteDomain,
-    ExtendedDomain
+    ExtendedDomain,
 }
 
 // Signed NaN occupies the negative zero code. Unsigned NaN uses the top
@@ -18,11 +18,11 @@ fn reserved(d: Domain, s: Signedness) → ℕ {
     match s {
         Signed => match d {
             FiniteDomain => 0,
-            ExtendedDomain => 1
+            ExtendedDomain => 1,
         },
         Unsigned => match d {
             FiniteDomain => 1,
-            ExtendedDomain => 2
+            ExtendedDomain => 2,
         },
     }
 }
@@ -30,21 +30,21 @@ fn reserved(d: Domain, s: Signedness) → ℕ {
 fn domain_specials(d: Domain) → Specials {
     match d {
         FiniteDomain => NanOnly,
-        ExtendedDomain => Ieee
+        ExtendedDomain => Ieee,
     }
 }
 
 fn p3109_bias(K, P: ℕ, s: Signedness) → ℕ {
     match s {
         Signed => pow(2, sub(K, P).pred()),
-        Unsigned => pow(2, sub(K, P))
+        Unsigned => pow(2, sub(K, P)),
     }
 }
 
 fn p3109_codes(K: ℕ, s: Signedness) → ℕ {
     match s {
         Signed => pow(2, K.pred()),
-        Unsigned => pow(2, K)
+        Unsigned => pow(2, K),
     }
 }
 

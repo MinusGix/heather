@@ -9,21 +9,32 @@ import std::tactic::ground;
 namespace Parser<T> {
     // `r`, seen from a place before it. `stopped` is why the way there wasn't longer. If something
     // was read on it, no choice goes back.
-    fn from<A>({ text: List<T> }, { begin, middle: Cursor(text) }, forward: ∥begin.offset <= middle.offset∥, stopped: Option<Failure(text)>, r: Reply(middle, A)) → Reply(begin, A) {
+    fn from<A>(
+        { text: List<T> },
+        { begin, middle: Cursor(text) },
+        forward: ∥begin.offset <= middle.offset∥,
+        stopped: Option<Failure(text)>,
+        r: Reply(middle, A),
+    ) → Reply(begin, A) {
         match r {
             Ok(s) => {
                 have later := s.forward;
                 Ok(Success { value: s.value, end: s.end, stopped: Failure::also(stopped, s.stopped), forward: by omega })
             },
-            Err(e) => Err(Failure::past(stopped, e) with { retry = if begin.offset < middle.offset { Committed } else { e.retry } }),
+            Err(e) =>
+                Err(Failure::past(stopped, e) with { retry = if begin.offset < middle.offset { Committed } else { e.retry } }),
         }
     }
 
     // Reads nothing.
-    fn pure<A>(a: A) → Parser<T, A> { Parser { run: λ _ begin => Ok(Success { value: a, end: begin, stopped: None, forward: by omega }) } }
+    fn pure<A>(a: A) → Parser<T, A> {
+        Parser { run: λ _ begin => Ok(Success { value: a, end: begin, stopped: None, forward: by omega }) }
+    }
 
     // Fails, and a message says that `expected` could have stood there.
-    fn fail<A>(expected: String) → Parser<T, A> { Parser { run: λ _ begin => Err(Failure { at: begin, expected: [expected], retry: Retryable }) } }
+    fn fail<A>(expected: String) → Parser<T, A> {
+        Parser { run: λ _ begin => Err(Failure { at: begin, expected: [expected], retry: Retryable }) }
+    }
 
     fn Reply::map<A, B>({ text: List<T> }, { begin: Cursor(text) }, r: Reply(begin, A), f: A → B) → Reply(begin, B) {
         match r {
@@ -33,7 +44,12 @@ namespace Parser<T> {
     }
 
     // Goes on where `r` ended, with what `next` says of its value.
-    fn Reply::then<A, B>({ text: List<T> }, { begin: Cursor(text) }, r: Reply(begin, A), next: A → Parser<T, B>) → Reply(begin, B) {
+    fn Reply::then<A, B>(
+        { text: List<T> },
+        { begin: Cursor(text) },
+        r: Reply(begin, A),
+        next: A → Parser<T, B>,
+    ) → Reply(begin, B) {
         match r {
             Ok(s) => from(s.forward, s.stopped, next(s.value).run(s.end)),
             Err(e) => Err(e),
@@ -41,7 +57,9 @@ namespace Parser<T> {
     }
 
     // Reads an `A`, and then what `next` says of it. `let a <- p; q` is `p.bind(λ a => q)`.
-    fn bind<A, B>(p: Parser<T, A>, next: A → Parser<T, B>) → Parser<T, B> { Parser { run: λ _ begin => p.run(begin).then(next) } }
+    fn bind<A, B>(p: Parser<T, A>, next: A → Parser<T, B>) → Parser<T, B> {
+        Parser { run: λ _ begin => p.run(begin).then(next) }
+    }
 
     fn map<A, B>(p: Parser<T, A>, f: A → B) → Parser<T, B> {
         let a <- p;
@@ -91,41 +109,60 @@ namespace Parser<T> {
     }
 
     // The place itself, to say where something was. It reads nothing.
-    fn here() → Parser<T, ℕ> { Parser { run: λ _ begin => Ok(Success { value: begin.offset, end: begin, stopped: None, forward: by omega }) } }
+    fn here() → Parser<T, ℕ> {
+        Parser { run: λ _ begin => Ok(Success { value: begin.offset, end: begin, stopped: None, forward: by omega }) }
+    }
 }
 
 // # One after the other
+
 //
 // `bind` is a monad: `pure_bind`, `bind_pure` and `bind_bind` are what one expects of it.
 namespace Parser<T> {
-    theorem from_here<A>({ text: List<T> }, { begin: Cursor(text) }, h: ∥begin.offset <= begin.offset∥, r: Reply(begin, A)): from(h, None, r) = r {
+    theorem from_here<A>(
+        { text: List<T> }, { begin: Cursor(text) }, h: ∥begin.offset <= begin.offset∥, r: Reply(begin, A),
+    ): from(h, None, r) = r {
         match r {
             Ok(_) => Refl(),
             Err(_) => by ground(from, Failure::past),
         }
     }
 
-    theorem from_from<A>({ text: List<T> }, { a, b, c: Cursor(text) }, ab: ∥a.offset <= b.offset∥, bc: ∥b.offset <= c.offset∥, ac: ∥a.offset <= c.offset∥, s, t: Option<Failure(text)>, r: Reply(c, A)): from(ab, s, from(bc, t, r)) = from(ac, Failure::also(s, t), r) {
+    theorem from_from<A>(
+        { text: List<T> }, { a, b, c: Cursor(text) }, ab: ∥a.offset <= b.offset∥, bc: ∥b.offset <= c.offset∥,
+        ac: ∥a.offset <= c.offset∥, s, t: Option<Failure(text)>, r: Reply(c, A),
+    ): from(ab, s, from(bc, t, r)) = from(ac, Failure::also(s, t), r) {
         match r {
             Ok(x) => by ground(from, Failure::also_also(s, t, x.stopped)),
             Err(e) => {
-                have retry: (if a.offset < b.offset { Committed } else if b.offset < c.offset { Committed } else { e.retry }) = (if a.offset < c.offset { Committed } else { e.retry }) := by ground(ab, bc);
-                have shown := Failure::past_with(s, Failure::past(t, e), if b.offset < c.offset { Committed } else { e.retry }, if a.offset < c.offset { Committed } else { e.retry });
+                have retry: (if a.offset < b.offset { Committed } else if b.offset < c.offset { Committed } else { e.retry }) = (if a.offset < c.offset { Committed } else { e.retry }) :=
+                    by ground(ab, bc);
+                have shown :=
+                    Failure::past_with(s, Failure::past(t, e), if b.offset < c.offset { Committed } else { e.retry }, if a.offset < c.offset { Committed } else { e.retry });
                 by ground(from, retry, shown, Failure::past_past(s, t, e))
             },
         }
     }
 
-    theorem from_then<A, B>({ text: List<T> }, { begin, middle: Cursor(text) }, forward: ∥begin.offset <= middle.offset∥, stopped: Option<Failure(text)>, r: Reply(middle, A), next: A → Parser<T, B>): from(forward, stopped, r).then(next) = from(forward, stopped, r.then(next)) {
+    theorem from_then<A, B>(
+        { text: List<T> }, { begin, middle: Cursor(text) }, forward: ∥begin.offset <= middle.offset∥,
+        stopped: Option<Failure(text)>, r: Reply(middle, A), next: A → Parser<T, B>,
+    ): from(forward, stopped, r).then(next) = from(forward, stopped, r.then(next)) {
         match r {
-            Ok(s) => (from_from(forward, s.forward, _, _, _, _)).symm,
+            Ok(s) => from_from(forward, s.forward, _, _, _, _).symm,
             Err(_) => Refl(),
         }
     }
 
-    theorem pure_bind<A, B>(a: A, next: A → Parser<T, B>, { text: List<T> }, begin: Cursor(text)): pure(a).bind(next).run(begin) = next(a).run(begin) { from_here(_, _) }
+    theorem pure_bind<A, B>(
+        a: A, next: A → Parser<T, B>, { text: List<T> }, begin: Cursor(text),
+    ): pure(a).bind(next).run(begin) = next(a).run(begin) {
+        from_here(_, _)
+    }
 
-    theorem bind_pure<A>(p: Parser<T, A>, { text: List<T> }, begin: Cursor(text)): p.bind(pure).run(begin) = p.run(begin) {
+    theorem bind_pure<A>(
+        p: Parser<T, A>, { text: List<T> }, begin: Cursor(text),
+    ): p.bind(pure).run(begin) = p.run(begin) {
         rw(bind);
         match p.run(begin) {
             Ok(s) => {
@@ -136,7 +173,9 @@ namespace Parser<T> {
         }
     }
 
-    theorem bind_bind<A, B, C>(p: Parser<T, A>, f: A → Parser<T, B>, g: B → Parser<T, C>, { text: List<T> }, begin: Cursor(text)): p.bind(f).bind(g).run(begin) = p.bind(λ a => f(a).bind(g)).run(begin) {
+    theorem bind_bind<A, B, C>(
+        p: Parser<T, A>, f: A → Parser<T, B>, g: B → Parser<T, C>, { text: List<T> }, begin: Cursor(text),
+    ): p.bind(f).bind(g).run(begin) = p.bind(λ a => f(a).bind(g)).run(begin) {
         rw(bind);
         match p.run(begin) {
             Ok(s) => from_then(s.forward, s.stopped, f(s.value).run(s.end), g),

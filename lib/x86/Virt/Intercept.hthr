@@ -28,7 +28,7 @@ namespace Req {
             choice(_) => true,
             platform(readMsr(_)) => true,
             readApic => true,
-            _ => false
+            _ => false,
         }
     }
 }
@@ -43,8 +43,8 @@ namespace Prog {
             exit(_) => Prog::ret(()),
             ask(q, k) => match passes(q) {
                 true => Prog::ask(q, λ a => faultsWhile(passes, k(a))),
-                false => Prog::ret(())
-            }
+                false => Prog::ret(()),
+            },
         }
     }
 
@@ -53,16 +53,20 @@ namespace Prog {
         match t {
             ask(platform(clock), k) => Prog::ask(Req::platform(PlatformReq::clock), λ time => mapClock(f, k(f(time)))),
             ask(q, k) => Prog::ask(q, λ a => mapClock(f, k(a))),
-            _ => t
+            _ => t,
         }
     }
 }
 
 namespace Virt {
     // Run `m` with the time-stamp counter seen through `f`.
-    fn withTsc(f: Bits(64) → Bits(64), m: Sem(Unit)) → Sem(Unit) { λ c r => Prog::mapClock(λ time => (f(Regs::timeStamp(r, time)) - r.tscAdjust).toNat(), m(c, r)) }
+    fn withTsc(f: Bits(64) → Bits(64), m: Sem(Unit)) → Sem(Unit) {
+        λ c r => Prog::mapClock(λ time => (f(Regs::timeStamp(r, time)) - r.tscAdjust).toNat(), m(c, r))
+    }
 
-    fn faultsOf(passes: Req → Bool, m: Sem(Unit)) → Sem(Unit) { Sem::lift(Prog::faultsWhile(passes, (<- m.scratch().detach()))) }
+    fn faultsOf(passes: Req → Bool, m: Sem(Unit)) → Sem(Unit) {
+        Sem::lift(Prog::faultsWhile(passes, (<- m.scratch().detach())))
+    }
 
     // The faults of an instruction that has no memory operand.
     fn checksOf(i: Instr) → Sem(Unit) { faultsOf(Req::isCheck, i.dispatch()) }
@@ -72,27 +76,33 @@ namespace Virt {
         input: Bool,
         string: Bool,
         repeated: Bool,
-        immediate: Bool
+        immediate: Bool,
     }
 
     fn Times_repeats(x: Times) → Bool {
         match x {
             once => false,
-            counted => true
+            counted => true,
         }
     }
 
     fn portUse(x: PortInstr) → Sem(PortUse) {
         match x {
-            inPort(size, n) => { Sem::pure(PortUse(port = Port(number = (<- Port::numbered(n)), width = size), input = true, string = false, repeated = false, immediate = n.isSome())) },
-            outPort(size, n) => { Sem::pure(PortUse(port = Port(number = (<- Port::numbered(n)), width = size), input = false, string = false, repeated = false, immediate = n.isSome())) },
-            ins(size, _, times) => { Sem::pure(PortUse(port = Port(number = (<- Port::numbered(None)), width = size), input = true, string = true, repeated = Times_repeats(times), immediate = false)) },
-            outs(size, _, _, times) => { Sem::pure(PortUse(port = Port(number = (<- Port::numbered(None)), width = size), input = false, string = true, repeated = Times_repeats(times), immediate = false)) }
+            inPort(size, n) =>
+                { Sem::pure(PortUse(port = Port(number = (<- Port::numbered(n)), width = size), input = true, string = false, repeated = false, immediate = n.isSome())) },
+            outPort(size, n) =>
+                { Sem::pure(PortUse(port = Port(number = (<- Port::numbered(n)), width = size), input = false, string = false, repeated = false, immediate = n.isSome())) },
+            ins(size, _, times) =>
+                { Sem::pure(PortUse(port = Port(number = (<- Port::numbered(None)), width = size), input = true, string = true, repeated = Times_repeats(times), immediate = false)) },
+            outs(size, _, _, times) =>
+                { Sem::pure(PortUse(port = Port(number = (<- Port::numbered(None)), width = size), input = false, string = true, repeated = Times_repeats(times), immediate = false)) },
         }
     }
 
     fn PortUse_numbers(u: PortUse) → List<ℕ> { List::range'(u.port.number.toNat(), u.port.bytes()) }
 
     // The position of an MSR among ranges of 2000H numbers.
-    fn msrPlace(ranges: List<ℕ>, index: Bits(32)) → Option<ℕ> { Option::map(λ x => (0x2000 * x.snd) + (index.toNat() % 0x2000), List::find_opt(λ x => beq(x.fst / 0x2000, index.toNat() / 0x2000), ranges.zipIdx())) }
+    fn msrPlace(ranges: List<ℕ>, index: Bits(32)) → Option<ℕ> {
+        Option::map(λ x => (0x2000 * x.snd) + (index.toNat() % 0x2000), List::find_opt(λ x => beq(x.fst / 0x2000, index.toNat() / 0x2000), ranges.zipIdx()))
+    }
 }

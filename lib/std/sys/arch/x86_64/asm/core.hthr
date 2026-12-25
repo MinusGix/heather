@@ -39,14 +39,18 @@ inductive Asm {
 // is a program, the one up to and with its item.
 inductive Prog {
     Start,
-    At(before: Prog, name: ℕ, item: Asm)
+    At(before: Prog, name: ℕ, item: Asm),
 }
 
 fn Prog::then(before: Prog, item: Asm) → Prog { At(before, 0, item) }
 
 fn block_length(instructions: List<Instruction>) → ℕ { canonical_block_bytes(instructions).len() }
 
-theorem block_length_is(instructions: List<Instruction>): canonical_block_bytes(instructions).len() = block_length(instructions) { Refl() }
+theorem block_length_is(instructions: List<Instruction>):
+    canonical_block_bytes(instructions).len() = block_length(instructions)
+{
+    Refl()
+}
 
 fn asm_len(item: Asm) → ℕ {
     match item {
@@ -79,14 +83,14 @@ fn asm_len(item: Asm) → ℕ {
 fn prog_len(p: Prog) → ℕ {
     match p {
         Start => 0,
-        At(before, _, item) with (ih) => ih + asm_len(item)
+        At(before, _, item) with (ih) => ih + asm_len(item),
     }
 }
 
 fn asm_at(l: Prog) → ℕ {
     match l {
         Start => 0,
-        At(before, _, _) => prog_len(before)
+        At(before, _, _) => prog_len(before),
     }
 }
 
@@ -96,8 +100,8 @@ fn asm_target(p: Prog, name: ℕ) → ℕ {
         Start => 0,
         At(before, m, _) with (ih) => match same(m, name) {
             true => prog_len(before),
-            false => ih
-        }
+            false => ih,
+        },
     }
 }
 
@@ -136,20 +140,22 @@ fn asm_bytes(fills: ℕ → List<BitVec(8)>, labels: ℕ → ℕ, here: ℕ, ite
 fn item_bytes(fills: ℕ → List<BitVec(8)>, labels: ℕ → ℕ, l: Prog) → List<BitVec(8)> {
     match l {
         Start => [],
-        At(before, _, item) => asm_bytes(fills, labels, prog_len(before), item)
+        At(before, _, item) => asm_bytes(fills, labels, prog_len(before), item),
     }
 }
 
 fn asm_code(fills: ℕ → List<BitVec(8)>, labels: ℕ → ℕ, p: Prog) → List<BitVec(8)> {
     match p {
         Start => [],
-        At(before, _, item) with (ih) => ih ++ asm_bytes(fills, labels, prog_len(before), item)
+        At(before, _, item) with (ih) => ih ++ asm_bytes(fills, labels, prog_len(before), item),
     }
 }
 
 // The code: the program, its holes filled, then `last`, the open-ended piece
 // nothing is placed after.
-fn assemble(fills: ℕ → List<BitVec(8)>, p: Prog, last: List<BitVec(8)>) → List<BitVec(8)> { asm_code(fills, asm_labels(p), p) ++ last }
+fn assemble(fills: ℕ → List<BitVec(8)>, p: Prog, last: List<BitVec(8)>) → List<BitVec(8)> {
+    asm_code(fills, asm_labels(p), p) ++ last
+}
 
 // A program with no holes is assembled with nothing.
 fn no_fills() → ℕ → List<BitVec(8)> { λ _ => [] }
@@ -174,32 +180,38 @@ fn asm_short_of(labels: ℕ → ℕ, here: ℕ, item: Asm) → BitVec(8) {
 }
 
 // A short jump item's landing, ahead or behind, as `asm_item_lands`.
-fn asm_short_lands(labels: ℕ → ℕ, here: ℕ, item: Asm, to: ℕ) → Bool { short_check_forward(here, asm_short_of(labels, here, item), to) }
+fn asm_short_lands(labels: ℕ → ℕ, here: ℕ, item: Asm, to: ℕ) → Bool {
+    short_check_forward(here, asm_short_of(labels, here, item), to)
+}
 
-fn asm_short_lands_back(labels: ℕ → ℕ, here: ℕ, item: Asm, to: ℕ) → Bool { short_check_back(here, asm_short_of(labels, here, item), to) }
+fn asm_short_lands_back(labels: ℕ → ℕ, here: ℕ, item: Asm, to: ℕ) → Bool {
+    short_check_back(here, asm_short_of(labels, here, item), to)
+}
 
 fn asm_jump(labels: ℕ → ℕ, l: Prog) → BitVec(32) {
     match l {
         Start => BitVec::ofNat(0),
-        At(before, _, item) => asm_jump_of(labels, prog_len(before), item)
+        At(before, _, item) => asm_jump_of(labels, prog_len(before), item),
     }
 }
 
 // A jump item's own landing, its offset evaluated once (`here` is shared
 // by the jump's start and its displacement).
-fn asm_item_lands(labels: ℕ → ℕ, here, size: ℕ, item: Asm, to: ℕ) → Bool { near_check_forward(here, size, asm_jump_of(labels, here, item), to) }
+fn asm_item_lands(labels: ℕ → ℕ, here, size: ℕ, item: Asm, to: ℕ) → Bool {
+    near_check_forward(here, size, asm_jump_of(labels, here, item), to)
+}
 
 fn asm_lands(labels: ℕ → ℕ, l: Prog, size, to: ℕ) → Bool {
     match l {
         Start => false,
-        At(before, _, item) => asm_item_lands(labels, prog_len(before), size, item, to)
+        At(before, _, item) => asm_item_lands(labels, prog_len(before), size, item, to),
     }
 }
 
 fn prog_depth(p: Prog) → ℕ {
     match p {
         Start => 0,
-        At(_, _, _) with (ih) => Succ(ih)
+        At(_, _, _) with (ih) => Succ(ih),
     }
 }
 
@@ -208,8 +220,8 @@ fn asm_back(p: Prog, k: ℕ) → Prog {
         0 => p,
         _ + 1 with (ih) => match p {
             Start => Start,
-            At(q, _, _) => ih(q)
-        }
+            At(q, _, _) => ih(q),
+        },
     }
 }
 

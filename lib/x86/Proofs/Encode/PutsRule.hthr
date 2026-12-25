@@ -34,46 +34,69 @@ namespace PutsRule {
     fn chain(a: List<Slots>) → Bool {
         match a {
             [] => true,
-            [T, ..Ts] => T.apart(seqs(Ts)) && chain(Ts)
+            [T, ..Ts] => T.apart(seqs(Ts)) && chain(Ts),
         }
     }
 
     fn fit(e: Option<Encoding>, Ts: List<Slots>, U: Slots) → Bool { chain(Ts) && Slots::widens(e, seqs(Ts), U) }
 
-    fn fitReg(Ts: List<Slots>, U: Slots) → Bool { seqs(Ts).contains(Slots::Slot::operand) && (! seqs(Ts).contains(Slots::Slot::memory)) && fit(None, Ts, U) }
+    fn fitReg(Ts: List<Slots>, U: Slots) → Bool {
+        seqs(Ts).contains(Slots::Slot::operand) && (! seqs(Ts).contains(Slots::Slot::memory)) && fit(None, Ts, U)
+    }
 
     fn fitMem(Ts: List<Slots>, U: Slots) → Bool { seqs(Ts).contains(Slots::Slot::notReg) && fit(None, Ts, U) }
 
     // Readers in a row, if their fields differ.
     record Steps<α>(Ts: List<Slots>, m: DecodeM(α), a: α, o: Operands) {
-        out: chain(Ts) → Puts<_>(seqs(Ts), m, a, o)
+        out: chain(Ts) → Puts<_>(seqs(Ts), m, a, o),
     }
 }
 
 record Twins<α>(Ts: List<Slots>, m: DecodeM(α), o: Operands) {
-    out: PutsRule::chain(Ts) → Twin<_>(PutsRule::seqs(Ts), m, o)
+    out: PutsRule::chain(Ts) → Twin<_>(PutsRule::seqs(Ts), m, o),
 }
 
 namespace Reads {
-    theorem isRegister({ f: Form }, { c: Ctx(f) }, { p: Pos }, e: f.rm().bare() = false): Reads<_>(_, c, DecodeM::isRegister, p, ! f.rm().isMemory(), p.sawModrm()) { Reads::to(Reads::map(_, Reads::modrm(e)), by ground(c.notMem, c.notReg, DecodeM::isRegister, Head::modOf)) }
+    theorem isRegister({ f: Form }, { c: Ctx(f) }, { p: Pos }, e: f.rm().bare() = false):
+        Reads<_>(_, c, DecodeM::isRegister, p, ! f.rm().isMemory(), p.sawModrm())
+    {
+        Reads::to(Reads::map(_, Reads::modrm(e)), by ground(c.notMem, c.notReg, DecodeM::isRegister, Head::modOf))
+    }
 
-    theorem isMmx({ f: Form }, { c: Ctx(f) }, { p: Pos }): Reads<_>(_, c, Field::isMmx, p, Form::isMmx(c.h()), p) { Reads(out = Refl()) }
+    theorem isMmx({ f: Form }, { c: Ctx(f) }, { p: Pos }): Reads<_>(_, c, Field::isMmx, p, Form::isMmx(c.h()), p) {
+        Reads(out = Refl())
+    }
 }
 
 namespace PutsRule {
     // The operands set only these head fields and hold no constant.
-    fn setsOnly(o: Operands, gs: List<PrefixField>) → Bool { o.imm.isEmpty() && [PrefixField::lock, PrefixField::vvvv, PrefixField::v4, PrefixField::aaa, PrefixField::z, PrefixField::evexB, PrefixField::nd].all(λ g => gs.contains(g) || (! Reads::setBy(o, g))) }
+    fn setsOnly(o: Operands, gs: List<PrefixField>) → Bool {
+        o.imm.isEmpty() && [PrefixField::lock, PrefixField::vvvv, PrefixField::v4, PrefixField::aaa, PrefixField::z, PrefixField::evexB, PrefixField::nd].all(λ g => gs.contains(g) || (! Reads::setBy(o, g)))
+    }
 
-    theorem sets(o: Operands, gs: List<PrefixField>, g: PrefixField, k: setsOnly(o, gs), e: Reads::setBy(o, g)): gs.contains(g) {
+    theorem sets(
+        o: Operands, gs: List<PrefixField>, g: PrefixField,
+        k: setsOnly(o, gs),
+        e: Reads::setBy(o, g),
+    ): gs.contains(g) {
         match g {
-            x4 => by ground(setsOnly, List::isEmpty, List::all, List::contains, List::any, Reads::setBy, Option::isSome, Option::any),
-            _ => by ground(setsOnly, List::isEmpty, List::all, List::contains, List::any)
+            x4 =>
+                by ground(setsOnly, List::isEmpty, List::all, List::contains, List::any, Reads::setBy, Option::isSome, Option::any),
+            _ => by ground(setsOnly, List::isEmpty, List::all, List::contains, List::any),
         }
     }
 }
 
 namespace Finds {
-    theorem of<α>({ T: Slots }, { m: DecodeM(α) }, { o: Operands }, P: α → Sort, gs: List<PrefixField>, k: PutsRule::setsOnly(o, gs), h: (f: Form, c: Ctx(f), p: Pos) → Carries(_, c, T, o) → Sigma(λ(a: α) => Sigma(λ(ph: Phase) => P(a) × Reads<_>(_, c, m, p, a, Pos(phase = ph, used = gs ++ p.used, imm = p.imm)) × ((beq(p.phase, Phase::address) || T.contains(Slots::Slot::operand)) = true → ph = Phase::address))), f: Form, c: Ctx(f), p: Pos, rest: List<Byte>, x: Carries(_, c, T, o), u: T.contains(Slots::Slot::immFirst) → Ready(f, p), i: p.imm = o.imm ++ rest): Sigma(λ(a: α) => Sigma(λ(q: Pos) => P(a) × Reads<_>(_, c, m, p, a, q) × Passes(T, o, p, q, rest))) {
+    theorem of<α>(
+        { T: Slots }, { m: DecodeM(α) }, { o: Operands }, P: α → Sort, gs: List<PrefixField>,
+        k: PutsRule::setsOnly(o, gs),
+        h: (f: Form, c: Ctx(f), p: Pos) → Carries(_, c, T, o) → Sigma(λ(a: α) => Sigma(λ(ph: Phase) => P(a) × Reads<_>(_, c, m, p, a, Pos(phase = ph, used = gs ++ p.used, imm = p.imm)) × ((beq(p.phase, Phase::address) || T.contains(Slots::Slot::operand)) = true → ph = Phase::address))),
+        f: Form, c: Ctx(f), p: Pos, rest: List<Byte>,
+        x: Carries(_, c, T, o),
+        u: T.contains(Slots::Slot::immFirst) → Ready(f, p),
+        i: p.imm = o.imm ++ rest,
+    ): Sigma(λ(a: α) => Sigma(λ(q: Pos) => P(a) × Reads<_>(_, c, m, p, a, q) × Passes(T, o, p, q, rest))) {
         let pair := h(f, c, p, x);
         (pair.fst, (_, (pair.snd.snd.fst, (pair.snd.snd.snd.fst, Passes(imm = by ground(Pos::uses, List::contains, List::any, PutsRule::setsOnly, List::isEmpty, List::all), uses = λ g => by ground(pair.snd.snd.snd.snd, PutsRule::sets(o, gs, g, k), Slots::any_append(gs, p.used, λ x' => beq(g, x')), Pos::uses, List::contains, List::any), phase = pair.snd.snd.snd.snd)))))
     }
@@ -85,15 +108,25 @@ namespace PutsRule {
 
 namespace Puts {
     // By hand.
-    theorem of_phase(ph: Phase → Phase, t: Bool, x: Phase, a: beq(ph(Phase::address), Phase::address), k: ((! t) || (beq(ph(Phase::start), Phase::address) && beq(ph(Phase::modrm), Phase::address))) = true, u: (beq(x, Phase::address) || t) = true): ph(x) = Phase::address {
+    theorem of_phase(
+        ph: Phase → Phase, t: Bool, x: Phase,
+        a: beq(ph(Phase::address), Phase::address),
+        k: ((! t) || (beq(ph(Phase::start), Phase::address) && beq(ph(Phase::modrm), Phase::address))) = true,
+        u: (beq(x, Phase::address) || t) = true,
+    ): ph(x) = Phase::address {
         match x {
             start => Basics::eq_of_beq(_, _, by ground(k, u)),
             modrm => Basics::eq_of_beq(_, _, by ground(k, u)),
-            address => Basics::eq_of_beq(_, _, a)
+            address => Basics::eq_of_beq(_, _, a),
         }
     }
 
-    theorem of<α>({ T: Slots }, { m: DecodeM(α) }, { a: α }, { o: Operands }, ph: Phase → Phase, gs: List<PrefixField>, l: Only(T, o), k: (PutsRule::setsOnly(o, gs) && beq(ph(Phase::address), Phase::address) && ((! T.contains(Slots::Slot::operand)) || (beq(ph(Phase::start), Phase::address) && beq(ph(Phase::modrm), Phase::address)))) = true, h: (f: Form, c: Ctx(f), p: Pos) → Carries(_, c, T, o) → Reads<_>(_, c, m, p, a, Pos(phase = ph(p.phase), used = gs ++ p.used, imm = p.imm))): Puts<_>(T, m, a, o) {
+    theorem of<α>(
+        { T: Slots }, { m: DecodeM(α) }, { a: α }, { o: Operands }, ph: Phase → Phase, gs: List<PrefixField>,
+        l: Only(T, o),
+        k: (PutsRule::setsOnly(o, gs) && beq(ph(Phase::address), Phase::address) && ((! T.contains(Slots::Slot::operand)) || (beq(ph(Phase::start), Phase::address) && beq(ph(Phase::modrm), Phase::address)))) = true,
+        h: (f: Form, c: Ctx(f), p: Pos) → Carries(_, c, T, o) → Reads<_>(_, c, m, p, a, Pos(phase = ph(p.phase), used = gs ++ p.used, imm = p.imm)),
+    ): Puts<_>(T, m, a, o) {
         let j := Basics::and_left(PutsRule::setsOnly(o, gs) && beq(ph(Phase::address), Phase::address), _, k);
         let r := Basics::and_right(PutsRule::setsOnly(o, gs) && beq(ph(Phase::address), Phase::address), _, k);
         Puts(only = l, finds = Finds::of(_, gs, Basics::and_left(PutsRule::setsOnly(o, gs), _, j), λ f c p x => (a, (ph(p.phase), (Refl(), (h(f, c, p, x), λ u => of_phase(ph, T.contains(Slots::Slot::operand), p.phase, Basics::and_right(PutsRule::setsOnly(o, gs), _, j), r, u)))))))
@@ -101,34 +134,67 @@ namespace Puts {
 }
 
 namespace PutsRule {
-    theorem operand_at(T: Slots, k: T.wellFormed()): (T.contains(Slots::Slot::operand) → T.contains(Slots::Slot::rm) × T.contains(Slots::Slot::modrm)) × (T.contains(Slots::Slot::notReg) → T.contains(Slots::Slot::operand)) { (by ground(Slots::wellFormed, Slots::implies, List::contains, List::all, List::any), by ground(Slots::wellFormed, Slots::implies, List::contains, List::all, List::any)) }
+    theorem operand_at(T: Slots, k: T.wellFormed()):
+        (T.contains(Slots::Slot::operand) → T.contains(Slots::Slot::rm) × T.contains(Slots::Slot::modrm)) × (T.contains(Slots::Slot::notReg) → T.contains(Slots::Slot::operand))
+    {
+        (by ground(Slots::wellFormed, Slots::implies, List::contains, List::all, List::any), by ground(Slots::wellFormed, Slots::implies, List::contains, List::all, List::any))
+    }
 
-    theorem memory_at(T: Slots, o: Operands, k: T.marked(o)): (T.contains(Slots::Slot::operand) → o.rm.isSome()) × (T.contains(Slots::Slot::memory) = false → Option::any(RmField::isMemory, o.rm) = false) × (T.contains(Slots::Slot::notReg) → Option::any(RmField::isMemory, o.rm)) { (by ground(Slots::marked, List::contains, Option::any, Option::all, Option::isNone, Option::isSome, List::any, List::all), (by ground(Slots::marked, List::contains, Option::any, Option::all, Option::isNone, Option::isSome, List::any, List::all), by ground(Slots::marked, List::contains, Option::any, Option::all, Option::isNone, Option::isSome, List::any, List::all))) }
+    theorem memory_at(T: Slots, o: Operands, k: T.marked(o)):
+        (T.contains(Slots::Slot::operand) → o.rm.isSome()) × (T.contains(Slots::Slot::memory) = false → Option::any(RmField::isMemory, o.rm) = false) × (T.contains(Slots::Slot::notReg) → Option::any(RmField::isMemory, o.rm))
+    {
+        (by ground(Slots::marked, List::contains, Option::any, Option::all, Option::isNone, Option::isSome, List::any, List::all), (by ground(Slots::marked, List::contains, Option::any, Option::all, Option::isNone, Option::isSome, List::any, List::all), by ground(Slots::marked, List::contains, Option::any, Option::all, Option::isNone, Option::isSome, List::any, List::all)))
+    }
 }
 
 namespace Finds {
-    theorem test<α>({ T: Slots }, { o: Operands }, k: Bool → DecodeM(α), P: α → Sort, l: Only(T, o), e: T.contains(Slots::Slot::modrm), h: (b: Bool) → T.marked(o) → (T.contains(Slots::Slot::operand) → b = (! Option::any(RmField::isMemory, o.rm))) → Finds(T, k(b), P, o), f: Form, c: Ctx(f), p: Pos, rest: List<Byte>, x: Carries(_, c, T, o), ready: T.contains(Slots::Slot::immFirst) → Ready(f, p), i: p.imm = o.imm ++ rest): Sigma(λ(a: α) => Sigma(λ(q: Pos) => P(a) × Reads<_>(_, c, DecodeM::isRegister.bind(k), p, a, q) × Passes(T, o, p, q, rest))) {
-        let n: T.marked(o) := by ground(Reads::granted(c.d, f, _, x.needs), l.marked, Pos::sawModrm, Pos::uses, Form::rm, Slots::fields, Slots::keep, List::contains, List::any, Option::or, List::findSome_opt, Option::any);
+    theorem test<α>(
+        { T: Slots }, { o: Operands }, k: Bool → DecodeM(α), P: α → Sort,
+        l: Only(T, o),
+        e: T.contains(Slots::Slot::modrm),
+        h: (b: Bool) → T.marked(o) → (T.contains(Slots::Slot::operand) → b = (! Option::any(RmField::isMemory, o.rm))) → Finds(T, k(b), P, o),
+        f: Form, c: Ctx(f), p: Pos, rest: List<Byte>,
+        x: Carries(_, c, T, o),
+        ready: T.contains(Slots::Slot::immFirst) → Ready(f, p),
+        i: p.imm = o.imm ++ rest,
+    ):
+        Sigma(λ(a: α) => Sigma(λ(q: Pos) => P(a) × Reads<_>(_, c, DecodeM::isRegister.bind(k), p, a, q) × Passes(T, o, p, q, rest)))
+    {
+        let n: T.marked(o) :=
+            by ground(Reads::granted(c.d, f, _, x.needs), l.marked, Pos::sawModrm, Pos::uses, Form::rm, Slots::fields, Slots::keep, List::contains, List::any, Option::or, List::findSome_opt, Option::any);
         {
-            let rm := λ(y: T.contains(Slots::Slot::operand)) => Path::along(λ v => v.rm, Carries::at(x, Slots::Slot::rm, PutsRule::operand_at(T, l.formed).fst(y).fst));
+            let rm :=
+                λ(y: T.contains(Slots::Slot::operand)) => Path::along(λ v => v.rm, Carries::at(x, Slots::Slot::rm, PutsRule::operand_at(T, l.formed).fst(y).fst));
             {
-                let pair := h(! f.rm().isMemory(), n, λ y => by ground(rm(y), PutsRule::memory_at(T, o, n).fst(y), Pos::sawModrm, Pos::uses, Form::rm, Slots::fields, Slots::keep, List::contains, List::any, Option::or, List::findSome_opt, Option::any), f, c, p.sawModrm(), rest, x, by ground(Pos::sawModrm, Pos::uses, Form::rm, Slots::fields, Slots::keep, List::contains, List::any, Option::or, List::findSome_opt, Option::any), i);
+                let pair :=
+                    h(! f.rm().isMemory(), n, λ y => by ground(rm(y), PutsRule::memory_at(T, o, n).fst(y), Pos::sawModrm, Pos::uses, Form::rm, Slots::fields, Slots::keep, List::contains, List::any, Option::or, List::findSome_opt, Option::any), f, c, p.sawModrm(), rest, x, by ground(Pos::sawModrm, Pos::uses, Form::rm, Slots::fields, Slots::keep, List::contains, List::any, Option::or, List::findSome_opt, Option::any), i);
                 (pair.fst, (pair.snd.fst, (pair.snd.snd.fst, (Reads::bind(k, Reads::isRegister(x.modrm(e)), pair.snd.snd.snd.fst), Passes(imm = pair.snd.snd.snd.snd.imm, uses = λ g y => pair.snd.snd.snd.snd.uses(g, by ground(Pos::sawModrm, Pos::uses, Form::rm, Slots::fields, Slots::keep, List::contains, List::any, Option::or, List::findSome_opt, Option::any)), phase = λ y => pair.snd.snd.snd.snd.phase(by ground(Pos::sawModrm, Pos::uses, Form::rm, Slots::fields, Slots::keep, List::contains, List::any, Option::or, List::findSome_opt, Option::any)))))))
             }
         }
     }
 
     // By hand.
-    theorem ifReg<α>({ T: Slots }, { o: Operands }, x, y: DecodeM(α), P: α → Sort, h: Finds(T, x, P, o), l: Only(T, o), k: (T.contains(Slots::Slot::operand) && (! T.contains(Slots::Slot::memory))) = true): Finds(T, DecodeM::isRegister.bind(λ b => if b { x } else { y }), P, o) {
+    theorem ifReg<α>(
+        { T: Slots }, { o: Operands }, x, y: DecodeM(α), P: α → Sort,
+        h: Finds(T, x, P, o),
+        l: Only(T, o),
+        k: (T.contains(Slots::Slot::operand) && (! T.contains(Slots::Slot::memory))) = true,
+    ): Finds(T, DecodeM::isRegister.bind(λ b => if b { x } else { y }), P, o) {
         Finds::test(_, P, l, by ground(PutsRule::operand_at(T, l.formed), List::contains, List::any), λ b n r => {
             let e: b = true := by ground(PutsRule::memory_at(T, o, n), r, k);
             Path::carry(λ(b: Bool) => Finds(T, if b { x } else { y }, P, o), Path::back(e), h)
         })
     }
 
-    theorem ifMem<α>({ T: Slots }, { o: Operands }, x, y: DecodeM(α), P: α → Sort, h: Finds(T, y, P, o), l: Only(T, o), k: T.contains(Slots::Slot::notReg)): Finds(T, DecodeM::isRegister.bind(λ b => if b { x } else { y }), P, o) {
+    theorem ifMem<α>(
+        { T: Slots }, { o: Operands }, x, y: DecodeM(α), P: α → Sort,
+        h: Finds(T, y, P, o),
+        l: Only(T, o),
+        k: T.contains(Slots::Slot::notReg),
+    ): Finds(T, DecodeM::isRegister.bind(λ b => if b { x } else { y }), P, o) {
         test(_, P, l, by ground(PutsRule::operand_at(T, l.formed), List::contains, List::any), λ b n r => {
-            let e: b = false := by ground(PutsRule::operand_at(T, l.formed), PutsRule::memory_at(T, o, n), List::contains, List::any);
+            let e: b = false :=
+                by ground(PutsRule::operand_at(T, l.formed), PutsRule::memory_at(T, o, n), List::contains, List::any);
             by ground(e, h, List::contains, List::any)
         })
     }
@@ -139,81 +205,153 @@ namespace PutsRule {
         λ case => match case {
             legacy => x,
             vex => y,
-            evex => z
+            evex => z,
         }
     }
 
-    theorem by_encoding<α>({ T, U: Slots }, { o: Operands }, x, y, z: DecodeM(α), P: α → Sort, e: Encoding, l: Only(T, o), h: Finds(T, encoded(x, y, z, e), P, o), k: Slots::widens(Some(e), T, U)): {
+    theorem by_encoding<α>(
+        { T, U: Slots }, { o: Operands }, x, y, z: DecodeM(α), P: α → Sort, e: Encoding,
+        l: Only(T, o),
+        h: Finds(T, encoded(x, y, z, e), P, o),
+        k: Slots::widens(Some(e), T, U),
+    ): {
         let o' := Field::encoding(e).merge(o);
         Only(U, o') × Finds(U, Field::byEncoding(x, y, z), P, o')
-    } { (Only::widen(Only::need(Need::encoding(e), l, Refl()), k, by ground(Field::encoding, Field::needing, Operands::merge, Need::legacy, Need::steady, Field::byEncoding, Form::grants, Form::head, Ctx::stateWith, Ctx::h, List::filter, Option::any, List::any, List::contains, Option::isSome, Option::isNone, Option::or, encoded)), Finds::widen(Some(e), P, Finds::need(Need::encoding(e), P, h, λ f c p a q g r => Reads::bind(_, Reads::head, by ground(Basics::eq_of_beq(_, e, g), Field::encoding, Field::needing, Operands::merge, Need::legacy, Need::steady, Field::byEncoding, Form::grants, Form::head, Ctx::stateWith, Ctx::h, List::filter, Option::any, List::any, List::contains, Option::isSome, Option::isNone, Option::or, encoded, then = r))), k)) }
+    } {
+        (Only::widen(Only::need(Need::encoding(e), l, Refl()), k, by ground(Field::encoding, Field::needing, Operands::merge, Need::legacy, Need::steady, Field::byEncoding, Form::grants, Form::head, Ctx::stateWith, Ctx::h, List::filter, Option::any, List::any, List::contains, Option::isSome, Option::isNone, Option::or, encoded)), Finds::widen(Some(e), P, Finds::need(Need::encoding(e), P, h, λ f c p a q g r => Reads::bind(_, Reads::head, by ground(Basics::eq_of_beq(_, e, g), Field::encoding, Field::needing, Operands::merge, Need::legacy, Need::steady, Field::byEncoding, Form::grants, Form::head, Ctx::stateWith, Ctx::h, List::filter, Option::any, List::any, List::contains, Option::isSome, Option::isNone, Option::or, encoded, then = r))), k))
+    }
 
-    theorem seq_nil(T: Slots): seqs([T]) = T { by ground(Native::append_nil(T), seqs, Slots::seq, List::contains, List::filter, List::any) }
+    theorem seq_nil(T: Slots): seqs([T]) = T {
+        by ground(Native::append_nil(T), seqs, Slots::seq, List::contains, List::filter, List::any)
+    }
 }
 
 namespace Steps {
-    theorem done<α>({ a: α }): PutsRule::Steps<_>([], DecodeM::pure(a), a, Operands::blank) { PutsRule::Steps(out = λ _ => Puts::pure(a = a, Refl())) }
+    theorem done<α>({ a: α }): PutsRule::Steps<_>([], DecodeM::pure(a), a, Operands::blank) {
+        PutsRule::Steps(out = λ _ => Puts::pure(a = a, Refl()))
+    }
 
-    theorem doneIf<α>({ a, b: α }, { ok: Bool }, e: ok = true → a = b): PutsRule::Steps<_>([], DecodeM::pure(a), b, Field::require(ok).merge(Operands::blank)) {
+    theorem doneIf<α>({ a, b: α }, { ok: Bool }, e: ok = true → a = b):
+        PutsRule::Steps<_>([], DecodeM::pure(a), b, Field::require(ok).merge(Operands::blank))
+    {
         match ok {
             true => PutsRule::Steps(out = λ _ => Puts::last(Puts::pure(e(Refl())))),
-            false => PutsRule::Steps(out = λ _ => Puts::last(Puts::impossible(Refl())))
+            false => PutsRule::Steps(out = λ _ => Puts::last(Puts::impossible(Refl()))),
         }
     }
 }
 
 namespace Puts {
-    theorem next<α, β>({ T: Slots }, { Ts: List<Slots> }, { m: DecodeM(α) }, { a: α }, { o, o': Operands }, k: α → DecodeM(β), { b: β }, h: Puts<_>(T, m, a, o), r: PutsRule::Steps<_>(Ts, k(a), b, o')): PutsRule::Steps<_>([T, ..Ts], m.bind(k), b, o.merge(o')) { PutsRule::Steps(out = λ e => Puts::bind(k, h, r.out(Basics::and_right(T.apart(PutsRule::seqs(Ts)), _, e)), Basics::and_left(_, _, e))) }
+    theorem next<α, β>(
+        { T: Slots }, { Ts: List<Slots> }, { m: DecodeM(α) }, { a: α }, { o, o': Operands }, k: α → DecodeM(β),
+        { b: β },
+        h: Puts<_>(T, m, a, o),
+        r: PutsRule::Steps<_>(Ts, k(a), b, o'),
+    ): PutsRule::Steps<_>([T, ..Ts], m.bind(k), b, o.merge(o')) {
+        PutsRule::Steps(out = λ e => Puts::bind(k, h, r.out(Basics::and_right(T.apart(PutsRule::seqs(Ts)), _, e)), Basics::and_left(_, _, e)))
+    }
 
-    theorem over<α, β>({ T: Slots }, { Ts: List<Slots> }, { m: DecodeM(α) }, { a: α }, { o: Operands }, k: α → DecodeM(β), { b: β }, h: Puts<_>(T, m, a, Operands::blank), r: PutsRule::Steps<_>(Ts, k(a), b, o)): PutsRule::Steps<_>([T, ..Ts], m.bind(k), b, o) { PutsRule::Steps(out = λ e => Puts::skip(k, h, r.out(Basics::and_right(T.apart(PutsRule::seqs(Ts)), _, e)), Basics::and_left(_, _, e))) }
+    theorem over<α, β>(
+        { T: Slots }, { Ts: List<Slots> }, { m: DecodeM(α) }, { a: α }, { o: Operands }, k: α → DecodeM(β), { b: β },
+        h: Puts<_>(T, m, a, Operands::blank),
+        r: PutsRule::Steps<_>(Ts, k(a), b, o),
+    ): PutsRule::Steps<_>([T, ..Ts], m.bind(k), b, o) {
+        PutsRule::Steps(out = λ e => Puts::skip(k, h, r.out(Basics::and_right(T.apart(PutsRule::seqs(Ts)), _, e)), Basics::and_left(_, _, e)))
+    }
 
-    theorem one<α>({ T: Slots }, { m: DecodeM(α) }, { a: α }, { o: Operands }, h: Puts<_>(T, m, a, o)): PutsRule::Steps<_>([T], m, a, o) { PutsRule::Steps(out = λ _ => by ground(PutsRule::seq_nil, h)) }
+    theorem one<α>(
+        { T: Slots }, { m: DecodeM(α) }, { a: α }, { o: Operands },
+        h: Puts<_>(T, m, a, o),
+    ): PutsRule::Steps<_>([T], m, a, o) {
+        PutsRule::Steps(out = λ _ => by ground(PutsRule::seq_nil, h))
+    }
 }
 
 namespace Steps {
-    theorem to<α>({ U: Slots }, { Ts: List<Slots> }, { m: DecodeM(α) }, { a: α }, { o: Operands }, h: PutsRule::Steps<_>(Ts, m, a, o), k: PutsRule::fit(None, Ts, U)): Puts<_>(U, m, a, o) { Puts::widen(h.out(Basics::and_left(_, _, k)), Basics::and_right(PutsRule::chain(Ts), _, k)) }
+    theorem to<α>(
+        { U: Slots }, { Ts: List<Slots> }, { m: DecodeM(α) }, { a: α }, { o: Operands },
+        h: PutsRule::Steps<_>(Ts, m, a, o),
+        k: PutsRule::fit(None, Ts, U),
+    ): Puts<_>(U, m, a, o) {
+        Puts::widen(h.out(Basics::and_left(_, _, k)), Basics::and_right(PutsRule::chain(Ts), _, k))
+    }
 
-    theorem legacy<α>({ U: Slots }, { Ts: List<Slots> }, { x: DecodeM(α) }, y, z: DecodeM(α), { a: α }, { o: Operands }, h: PutsRule::Steps<_>(Ts, x, a, o), k: PutsRule::fit(Some(Encoding::legacy), Ts, U)): Puts<_>(U, Field::byEncoding(x, y, z), a, Field::encoding(Encoding::legacy).merge(o)) {
+    theorem legacy<α>(
+        { U: Slots }, { Ts: List<Slots> }, { x: DecodeM(α) }, y, z: DecodeM(α), { a: α }, { o: Operands },
+        h: PutsRule::Steps<_>(Ts, x, a, o),
+        k: PutsRule::fit(Some(Encoding::legacy), Ts, U),
+    ): Puts<_>(U, Field::byEncoding(x, y, z), a, Field::encoding(Encoding::legacy).merge(o)) {
         let t := h.out(Basics::and_left(_, _, k));
         {
-            let r := PutsRule::by_encoding(x, y, z, _, Encoding::legacy, t.only, t.finds, Basics::and_right(PutsRule::chain(Ts), _, k));
+            let r :=
+                PutsRule::by_encoding(x, y, z, _, Encoding::legacy, t.only, t.finds, Basics::and_right(PutsRule::chain(Ts), _, k));
             Puts(only = r.fst, finds = r.snd)
         }
     }
 
-    theorem vex<α>({ U: Slots }, { Ts: List<Slots> }, x: DecodeM(α), { y: DecodeM(α) }, z: DecodeM(α), { a: α }, { o: Operands }, h: PutsRule::Steps<_>(Ts, y, a, o), k: PutsRule::fit(Some(Encoding::vex), Ts, U)): Puts<_>(U, Field::byEncoding(x, y, z), a, Field::encoding(Encoding::vex).merge(o)) {
+    theorem vex<α>(
+        { U: Slots }, { Ts: List<Slots> }, x: DecodeM(α), { y: DecodeM(α) }, z: DecodeM(α), { a: α }, { o: Operands },
+        h: PutsRule::Steps<_>(Ts, y, a, o),
+        k: PutsRule::fit(Some(Encoding::vex), Ts, U),
+    ): Puts<_>(U, Field::byEncoding(x, y, z), a, Field::encoding(Encoding::vex).merge(o)) {
         let t := h.out(Basics::and_left(_, _, k));
         {
-            let r := PutsRule::by_encoding(x, y, z, _, Encoding::vex, t.only, t.finds, Basics::and_right(PutsRule::chain(Ts), _, k));
+            let r :=
+                PutsRule::by_encoding(x, y, z, _, Encoding::vex, t.only, t.finds, Basics::and_right(PutsRule::chain(Ts), _, k));
             Puts(only = r.fst, finds = r.snd)
         }
     }
 
-    theorem evex<α>({ U: Slots }, { Ts: List<Slots> }, x, y: DecodeM(α), { z: DecodeM(α) }, { a: α }, { o: Operands }, h: PutsRule::Steps<_>(Ts, z, a, o), k: PutsRule::fit(Some(Encoding::evex), Ts, U)): Puts<_>(U, Field::byEncoding(x, y, z), a, Field::encoding(Encoding::evex).merge(o)) {
+    theorem evex<α>(
+        { U: Slots }, { Ts: List<Slots> }, x, y: DecodeM(α), { z: DecodeM(α) }, { a: α }, { o: Operands },
+        h: PutsRule::Steps<_>(Ts, z, a, o),
+        k: PutsRule::fit(Some(Encoding::evex), Ts, U),
+    ): Puts<_>(U, Field::byEncoding(x, y, z), a, Field::encoding(Encoding::evex).merge(o)) {
         let t := h.out(Basics::and_left(_, _, k));
         {
-            let r := PutsRule::by_encoding(x, y, z, _, Encoding::evex, t.only, t.finds, Basics::and_right(PutsRule::chain(Ts), _, k));
+            let r :=
+                PutsRule::by_encoding(x, y, z, _, Encoding::evex, t.only, t.finds, Basics::and_right(PutsRule::chain(Ts), _, k));
             Puts(only = r.fst, finds = r.snd)
         }
     }
 
     // By hand.
-    theorem ifReg<α>({ U: Slots }, { Ts: List<Slots> }, { x: DecodeM(α) }, y: DecodeM(α), { a: α }, { o: Operands }, h: PutsRule::Steps<_>(Ts, x, a, o), k: PutsRule::fitReg(Ts, U)): Puts<_>(U, DecodeM::isRegister.bind(λ x1 => if x1 { x } else { y }), a, o) {
+    theorem ifReg<α>(
+        { U: Slots }, { Ts: List<Slots> }, { x: DecodeM(α) }, y: DecodeM(α), { a: α }, { o: Operands },
+        h: PutsRule::Steps<_>(Ts, x, a, o),
+        k: PutsRule::fitReg(Ts, U),
+    ): Puts<_>(U, DecodeM::isRegister.bind(λ x1 => if x1 { x } else { y }), a, o) {
         let q: PutsRule::fit(None, Ts, U) := Basics::and_right(_, PutsRule::fit(None, Ts, U), k);
-        Steps::to(Ts = Ts, PutsRule::Steps(out = λ e => {
-            let t := h.out(e);
-            Puts(only = t.only, finds = Finds::ifReg(x, y, _, t.finds, t.only, Basics::and_left(_, _, k)))
-        }), q)
+        Steps::to(
+            Ts = Ts,
+            PutsRule::Steps(out = λ e => {
+                let t := h.out(e);
+                Puts(only = t.only, finds = Finds::ifReg(x, y, _, t.finds, t.only, Basics::and_left(_, _, k)))
+            }),
+            q,
+        )
     }
 
-    theorem ifMem<α>({ U: Slots }, { Ts: List<Slots> }, x: DecodeM(α), { y: DecodeM(α) }, { a: α }, { o: Operands }, h: PutsRule::Steps<_>(Ts, y, a, o), k: PutsRule::fitMem(Ts, U)): Puts<_>(U, DecodeM::isRegister.bind(λ x1 => if x1 { x } else { y }), a, o) {
-        to(Ts = Ts, _ (out = λ e => {
-            let t := h.out(e);
-            _ (only = t.only, finds = Finds::ifMem(x, y, _, t.finds, t.only, Basics::and_left(_, _, k)))
-        }), by ground(PutsRule::fitMem, List::contains, List::any))
+    theorem ifMem<α>(
+        { U: Slots }, { Ts: List<Slots> }, x: DecodeM(α), { y: DecodeM(α) }, { a: α }, { o: Operands },
+        h: PutsRule::Steps<_>(Ts, y, a, o),
+        k: PutsRule::fitMem(Ts, U),
+    ): Puts<_>(U, DecodeM::isRegister.bind(λ x1 => if x1 { x } else { y }), a, o) {
+        to(
+            Ts = Ts,
+            _ (out = λ e => {
+                let t := h.out(e);
+                _ (only = t.only, finds = Finds::ifMem(x, y, _, t.finds, t.only, Basics::and_left(_, _, k)))
+            }),
+            by ground(PutsRule::fitMem, List::contains, List::any),
+        )
     }
 
-    theorem mmx<α>({ U: Slots }, { Ts: List<Slots> }, { x: DecodeM(α) }, y: DecodeM(α), { a: α }, { o: Operands }, h: PutsRule::Steps<_>(Ts, x, a, o), k: PutsRule::fit(Some(Encoding::legacy), Ts, U)): Puts<_>(U, Field::isMmx.bind(λ x1 => if x1 { x } else { y }), a, Field::needing(Need::mmx).merge(o)) {
+    theorem mmx<α>(
+        { U: Slots }, { Ts: List<Slots> }, { x: DecodeM(α) }, y: DecodeM(α), { a: α }, { o: Operands },
+        h: PutsRule::Steps<_>(Ts, x, a, o),
+        k: PutsRule::fit(Some(Encoding::legacy), Ts, U),
+    ): Puts<_>(U, Field::isMmx.bind(λ x1 => if x1 { x } else { y }), a, Field::needing(Need::mmx).merge(o)) {
         let t := h.out(Basics::and_left(_, _, k));
         {
             let w := Basics::and_right(PutsRule::chain(Ts), _, k);
@@ -223,16 +361,26 @@ namespace Steps {
 }
 
 namespace Puts {
-    theorem notMmx<α>({ T: Slots }, x: DecodeM(α), { y: DecodeM(α) }, { a: α }, { o: Operands }, h: Puts<_>(T, y, a, o)): Puts<_>([Slots::Slot::split, ..T], Field::isMmx.bind(λ x1 => if x1 { x } else { y }), a, Field::needing(Need::notMmx).merge(o)) {
-        let test: Puts<_>([Slots::Slot::split], Field::isMmx, false, Field::needing(Need::notMmx)) := of(λ x => x, [], by ground(PutsRule::seqs, PutsRule::chain, PutsRule::fit, PutsRule::fitReg, PutsRule::fitMem, Slots::seq, Slots::apart, Slots::widens, Slots::wellFormed, Slots::implies, Slots::fieldSlots, Operands::join, DecodeM::regOrMem, Slots::fields, Slots::keep, Slots::marked, Slots::lows, Slots::align, RmField::bare, Need::legacy, Need::never, Need::steady, Slots::stable, Slots::isStatic, PutsRule::setsOnly, Reads::setBy, PutsRule::afterModrm, Pos::sawModrm, Operands::blank, Field::needing, RmField::isRegister, RmField::isMemory, RmField::vectorIndex, Form::grants, Option::isNone, Option::isSome, Option::any, List::isEmpty, List::all, List::contains, List::any, List::range, List::range', Option::all, List::filter), Refl(), λ f c p k => Reads::to(Reads::isMmx, by ground(k.needs(_, Member::head(_)), PutsRule::seqs, PutsRule::chain, PutsRule::fit, PutsRule::fitReg, PutsRule::fitMem, Slots::seq, Slots::apart, Slots::widens, Slots::wellFormed, Slots::implies, Slots::fieldSlots, Operands::join, DecodeM::regOrMem, Slots::fields, Slots::keep, Slots::marked, Slots::lows, Slots::align, RmField::bare, Need::legacy, Need::never, Need::steady, Slots::stable, Slots::isStatic, PutsRule::setsOnly, Reads::setBy, PutsRule::afterModrm, Pos::sawModrm, Operands::blank, Field::needing, RmField::isRegister, RmField::isMemory, RmField::vectorIndex, Form::grants, Option::isNone, Option::isSome, Option::any, List::isEmpty, List::all, List::contains, List::any, List::range, List::range', Option::all, List::filter)));
+    theorem notMmx<α>(
+        { T: Slots }, x: DecodeM(α), { y: DecodeM(α) }, { a: α }, { o: Operands },
+        h: Puts<_>(T, y, a, o),
+    ):
+        Puts<_>([Slots::Slot::split, ..T], Field::isMmx.bind(λ x1 => if x1 { x } else { y }), a, Field::needing(Need::notMmx).merge(o))
+    {
+        let test: Puts<_>([Slots::Slot::split], Field::isMmx, false, Field::needing(Need::notMmx)) :=
+            of(λ x => x, [], by ground(PutsRule::seqs, PutsRule::chain, PutsRule::fit, PutsRule::fitReg, PutsRule::fitMem, Slots::seq, Slots::apart, Slots::widens, Slots::wellFormed, Slots::implies, Slots::fieldSlots, Operands::join, DecodeM::regOrMem, Slots::fields, Slots::keep, Slots::marked, Slots::lows, Slots::align, RmField::bare, Need::legacy, Need::never, Need::steady, Slots::stable, Slots::isStatic, PutsRule::setsOnly, Reads::setBy, PutsRule::afterModrm, Pos::sawModrm, Operands::blank, Field::needing, RmField::isRegister, RmField::isMemory, RmField::vectorIndex, Form::grants, Option::isNone, Option::isSome, Option::any, List::isEmpty, List::all, List::contains, List::any, List::range, List::range', Option::all, List::filter), Refl(), λ f c p k => Reads::to(Reads::isMmx, by ground(k.needs(_, Member::head(_)), PutsRule::seqs, PutsRule::chain, PutsRule::fit, PutsRule::fitReg, PutsRule::fitMem, Slots::seq, Slots::apart, Slots::widens, Slots::wellFormed, Slots::implies, Slots::fieldSlots, Operands::join, DecodeM::regOrMem, Slots::fields, Slots::keep, Slots::marked, Slots::lows, Slots::align, RmField::bare, Need::legacy, Need::never, Need::steady, Slots::stable, Slots::isStatic, PutsRule::setsOnly, Reads::setBy, PutsRule::afterModrm, Pos::sawModrm, Operands::blank, Field::needing, RmField::isRegister, RmField::isMemory, RmField::vectorIndex, Form::grants, Option::isNone, Option::isSome, Option::any, List::isEmpty, List::all, List::contains, List::any, List::range, List::range', Option::all, List::filter)));
         Puts::bind(_, test, h, Refl())
     }
 }
 
 namespace Steps {
-    theorem peek<α>({ Ts: List<Slots> }, { a: α }, { o: Operands }, k: Bool → DecodeM(α), h: (b: Bool) → PutsRule::Steps<_>(Ts, k(b), a, o)): PutsRule::Steps<_>([[Slots::Slot::modrm], ..Ts], DecodeM::isRegister.bind(k), a, o) {
+    theorem peek<α>(
+        { Ts: List<Slots> }, { a: α }, { o: Operands }, k: Bool → DecodeM(α),
+        h: (b: Bool) → PutsRule::Steps<_>(Ts, k(b), a, o),
+    ): PutsRule::Steps<_>([[Slots::Slot::modrm], ..Ts], DecodeM::isRegister.bind(k), a, o) {
         PutsRule::Steps(out = λ e => {
-            let x := λ(b: Bool) => Puts::skip(k, Puts::widen(U = [Slots::Slot::modrm], Puts::pure(a = b, Refl()), Refl()), h(b).out(e), Refl());
+            let x :=
+                λ(b: Bool) => Puts::skip(k, Puts::widen(U = [Slots::Slot::modrm], Puts::pure(a = b, Refl()), Refl()), h(b).out(e), Refl());
             Puts(only = x(true).only, finds = Finds::test(k, _, x(true).only, Refl(), λ b _ _ => x(b).finds))
         })
     }
@@ -243,20 +391,40 @@ namespace Twins {
 }
 
 namespace Twin {
-    theorem next<α, β>({ T: Slots }, { Ts: List<Slots> }, { m: DecodeM(α) }, { o, o': Operands }, k: α → DecodeM(β), h: Twin<_>(T, m, o), a: α, r: (a1: α) → Twins<_>(Ts, k(a1), o')): Twins<_>([T, ..Ts], m.bind(k), o.merge(o')) { Twins(out = λ e => Twin::bind(k, h, λ b => r(b).out(Basics::and_right(T.apart(PutsRule::seqs(Ts)), _, e)), a, Basics::and_left(_, _, e))) }
+    theorem next<α, β>(
+        { T: Slots }, { Ts: List<Slots> }, { m: DecodeM(α) }, { o, o': Operands }, k: α → DecodeM(β),
+        h: Twin<_>(T, m, o),
+        a: α,
+        r: (a1: α) → Twins<_>(Ts, k(a1), o'),
+    ): Twins<_>([T, ..Ts], m.bind(k), o.merge(o')) {
+        Twins(out = λ e => Twin::bind(k, h, λ b => r(b).out(Basics::and_right(T.apart(PutsRule::seqs(Ts)), _, e)), a, Basics::and_left(_, _, e)))
+    }
 }
 
 namespace Puts {
     // A reader that uses neither rounding control nor byte 66.
-    theorem still<α, β>({ T: Slots }, { Ts: List<Slots> }, { m: DecodeM(α) }, { a: α }, { o, o': Operands }, k: α → DecodeM(β), h: Puts<_>(T, m, a, o), e: ((! T.contains(Slots::Slot::rounding)) && (! T.contains(Slots::Slot::size)) && (! T.contains(Slots::Slot::length))) = true, r: (a1: α) → Twins<_>(Ts, k(a1), o')): Twins<_>([T, ..Ts], m.bind(k), o.merge(o')) { Twin::next(k, Twin::same(h, e), a, r) }
+    theorem still<α, β>(
+        { T: Slots }, { Ts: List<Slots> }, { m: DecodeM(α) }, { a: α }, { o, o': Operands }, k: α → DecodeM(β),
+        h: Puts<_>(T, m, a, o),
+        e: ((! T.contains(Slots::Slot::rounding)) && (! T.contains(Slots::Slot::size)) && (! T.contains(Slots::Slot::length))) = true,
+        r: (a1: α) → Twins<_>(Ts, k(a1), o'),
+    ): Twins<_>([T, ..Ts], m.bind(k), o.merge(o')) {
+        Twin::next(k, Twin::same(h, e), a, r)
+    }
 }
 
 namespace Twin {
-    theorem one<α>({ T: Slots }, { m: DecodeM(α) }, { o: Operands }, h: Twin<_>(T, m, o)): Twins<_>([T], m, o) { Twins(out = λ _ => by ground(PutsRule::seq_nil, h)) }
+    theorem one<α>({ T: Slots }, { m: DecodeM(α) }, { o: Operands }, h: Twin<_>(T, m, o)): Twins<_>([T], m, o) {
+        Twins(out = λ _ => by ground(PutsRule::seq_nil, h))
+    }
 }
 
 namespace Twins {
-    theorem to<α>({ U: Slots }, { Ts: List<Slots> }, { m: DecodeM(α) }, { o: Operands }, h: Twins<_>(Ts, m, o), k: PutsRule::fit(None, Ts, U)): Twin<_>(U, m, o) {
+    theorem to<α>(
+        { U: Slots }, { Ts: List<Slots> }, { m: DecodeM(α) }, { o: Operands },
+        h: Twins<_>(Ts, m, o),
+        k: PutsRule::fit(None, Ts, U),
+    ): Twin<_>(U, m, o) {
         let t := h.out(Basics::and_left(_, _, k));
         {
             let w := Basics::and_right(PutsRule::chain(Ts), _, k);
@@ -264,56 +432,101 @@ namespace Twins {
         }
     }
 
-    theorem legacy<α>({ U: Slots }, { Ts: List<Slots> }, { x: DecodeM(α) }, y, z: DecodeM(α), { o: Operands }, h: Twins<_>(Ts, x, o), k: PutsRule::fit(Some(Encoding::legacy), Ts, U)): Twin<_>(U, Field::byEncoding(x, y, z), Field::encoding(Encoding::legacy).merge(o)) {
+    theorem legacy<α>(
+        { U: Slots }, { Ts: List<Slots> }, { x: DecodeM(α) }, y, z: DecodeM(α), { o: Operands },
+        h: Twins<_>(Ts, x, o),
+        k: PutsRule::fit(Some(Encoding::legacy), Ts, U),
+    ): Twin<_>(U, Field::byEncoding(x, y, z), Field::encoding(Encoding::legacy).merge(o)) {
         let t := h.out(Basics::and_left(_, _, k));
         {
-            let r := PutsRule::by_encoding(x, y, z, _, Encoding::legacy, t.only, t.finds, Basics::and_right(PutsRule::chain(Ts), _, k));
+            let r :=
+                PutsRule::by_encoding(x, y, z, _, Encoding::legacy, t.only, t.finds, Basics::and_right(PutsRule::chain(Ts), _, k));
             Twin(only = r.fst, finds = r.snd)
         }
     }
 
-    theorem vex<α>({ U: Slots }, { Ts: List<Slots> }, x: DecodeM(α), { y: DecodeM(α) }, z: DecodeM(α), { o: Operands }, h: Twins<_>(Ts, y, o), k: PutsRule::fit(Some(Encoding::vex), Ts, U)): Twin<_>(U, Field::byEncoding(x, y, z), Field::encoding(Encoding::vex).merge(o)) {
+    theorem vex<α>(
+        { U: Slots }, { Ts: List<Slots> }, x: DecodeM(α), { y: DecodeM(α) }, z: DecodeM(α), { o: Operands },
+        h: Twins<_>(Ts, y, o),
+        k: PutsRule::fit(Some(Encoding::vex), Ts, U),
+    ): Twin<_>(U, Field::byEncoding(x, y, z), Field::encoding(Encoding::vex).merge(o)) {
         let t := h.out(Basics::and_left(_, _, k));
         {
-            let r := PutsRule::by_encoding(x, y, z, _, Encoding::vex, t.only, t.finds, Basics::and_right(PutsRule::chain(Ts), _, k));
+            let r :=
+                PutsRule::by_encoding(x, y, z, _, Encoding::vex, t.only, t.finds, Basics::and_right(PutsRule::chain(Ts), _, k));
             Twin(only = r.fst, finds = r.snd)
         }
     }
 
-    theorem evex<α>({ U: Slots }, { Ts: List<Slots> }, x, y: DecodeM(α), { z: DecodeM(α) }, { o: Operands }, h: Twins<_>(Ts, z, o), k: PutsRule::fit(Some(Encoding::evex), Ts, U)): Twin<_>(U, Field::byEncoding(x, y, z), Field::encoding(Encoding::evex).merge(o)) {
+    theorem evex<α>(
+        { U: Slots }, { Ts: List<Slots> }, x, y: DecodeM(α), { z: DecodeM(α) }, { o: Operands },
+        h: Twins<_>(Ts, z, o),
+        k: PutsRule::fit(Some(Encoding::evex), Ts, U),
+    ): Twin<_>(U, Field::byEncoding(x, y, z), Field::encoding(Encoding::evex).merge(o)) {
         let t := h.out(Basics::and_left(_, _, k));
         {
-            let r := PutsRule::by_encoding(x, y, z, _, Encoding::evex, t.only, t.finds, Basics::and_right(PutsRule::chain(Ts), _, k));
+            let r :=
+                PutsRule::by_encoding(x, y, z, _, Encoding::evex, t.only, t.finds, Basics::and_right(PutsRule::chain(Ts), _, k));
             Twin(only = r.fst, finds = r.snd)
         }
     }
 
     // By hand.
-    theorem ifReg<α>({ U: Slots }, { Ts: List<Slots> }, { x: DecodeM(α) }, y: DecodeM(α), { o: Operands }, h: Twins<_>(Ts, x, o), k: PutsRule::fitReg(Ts, U)): Twin<_>(U, DecodeM::isRegister.bind(λ x1 => if x1 { x } else { y }), o) {
+    theorem ifReg<α>(
+        { U: Slots }, { Ts: List<Slots> }, { x: DecodeM(α) }, y: DecodeM(α), { o: Operands },
+        h: Twins<_>(Ts, x, o),
+        k: PutsRule::fitReg(Ts, U),
+    ): Twin<_>(U, DecodeM::isRegister.bind(λ x1 => if x1 { x } else { y }), o) {
         let q: PutsRule::fit(None, Ts, U) := Basics::and_right(_, PutsRule::fit(None, Ts, U), k);
-        to(Ts = Ts, _ (out = λ e => {
-            let t := h.out(e);
-            _ (only = t.only, finds = Finds::ifReg(x, y, _, t.finds, t.only, Basics::and_left(_, _, k)))
-        }), q)
+        to(
+            Ts = Ts,
+            _ (out = λ e => {
+                let t := h.out(e);
+                _ (only = t.only, finds = Finds::ifReg(x, y, _, t.finds, t.only, Basics::and_left(_, _, k)))
+            }),
+            q,
+        )
     }
 
-    theorem ifMem<α>({ U: Slots }, { Ts: List<Slots> }, x: DecodeM(α), { y: DecodeM(α) }, { o: Operands }, h: Twins<_>(Ts, y, o), k: PutsRule::fitMem(Ts, U)): Twin<_>(U, DecodeM::isRegister.bind(λ x1 => if x1 { x } else { y }), o) {
-        to(Ts = Ts, _ (out = λ e => {
-            let t := h.out(e);
-            _ (only = t.only, finds = Finds::ifMem(x, y, _, t.finds, t.only, Basics::and_left(_, _, k)))
-        }), by ground(PutsRule::fitMem, List::contains, List::any))
+    theorem ifMem<α>(
+        { U: Slots }, { Ts: List<Slots> }, x: DecodeM(α), { y: DecodeM(α) }, { o: Operands },
+        h: Twins<_>(Ts, y, o),
+        k: PutsRule::fitMem(Ts, U),
+    ): Twin<_>(U, DecodeM::isRegister.bind(λ x1 => if x1 { x } else { y }), o) {
+        to(
+            Ts = Ts,
+            _ (out = λ e => {
+                let t := h.out(e);
+                _ (only = t.only, finds = Finds::ifMem(x, y, _, t.finds, t.only, Basics::and_left(_, _, k)))
+            }),
+            by ground(PutsRule::fitMem, List::contains, List::any),
+        )
     }
 }
 
 namespace Puts {
     // What follows reads no byte and uses no field.
     // By hand.
-    theorem then_finds<α, β>({ T: Slots }, { m: DecodeM(α) }, { a: α }, { b: β }, { o: Operands }, k: α → DecodeM(β), h: Puts<_>(T, m, a, o), g: (f: Form, c: Ctx(f), q: Pos) → Carries(_, c, T, o) → Reads<_>(_, c, k(a), q, b, q), f: Form, c: Ctx(f), p: Pos, rest: List<Byte>, x: Carries(_, c, T, o), u: T.contains(Slots::Slot::immFirst) → Ready(f, p), i: p.imm = o.imm ++ rest): Sigma(λ(y: β) => Sigma(λ(q: Pos) => (y = b) × Reads<_>(_, c, m.bind(k), p, y, q) × Passes(T, o, p, q, rest))) {
+    theorem then_finds<α, β>(
+        { T: Slots }, { m: DecodeM(α) }, { a: α }, { b: β }, { o: Operands }, k: α → DecodeM(β),
+        h: Puts<_>(T, m, a, o),
+        g: (f: Form, c: Ctx(f), q: Pos) → Carries(_, c, T, o) → Reads<_>(_, c, k(a), q, b, q),
+        f: Form, c: Ctx(f), p: Pos, rest: List<Byte>,
+        x: Carries(_, c, T, o),
+        u: T.contains(Slots::Slot::immFirst) → Ready(f, p),
+        i: p.imm = o.imm ++ rest,
+    ): Sigma(λ(y: β) => Sigma(λ(q: Pos) => (y = b) × Reads<_>(_, c, m.bind(k), p, y, q) × Passes(T, o, p, q, rest))) {
         let r := h.finds(f, c, p, rest, x, u, i);
         (b, (r.snd.fst, (Refl(), (Reads::bind(k, Reads::to(r.snd.snd.snd.fst, r.snd.snd.fst), g(f, c, r.snd.fst, x)), r.snd.snd.snd.snd))))
     }
 
-    theorem then<α, β>({ T: Slots }, { m: DecodeM(α) }, { a: α }, { b: β }, { o: Operands }, k: α → DecodeM(β), h: Puts<_>(T, m, a, o), g: (f: Form, c: Ctx(f), q: Pos) → Carries(_, c, T, o) → Reads<_>(_, c, k(a), q, b, q)): Puts<_>(T, m.bind(k), b, o) { Puts(only = h.only, finds = then_finds(k, h, g)) }
+    theorem then<α, β>(
+        { T: Slots }, { m: DecodeM(α) }, { a: α }, { b: β }, { o: Operands }, k: α → DecodeM(β),
+        h: Puts<_>(T, m, a, o),
+        g: (f: Form, c: Ctx(f), q: Pos) → Carries(_, c, T, o) → Reads<_>(_, c, k(a), q, b, q),
+    ): Puts<_>(T, m.bind(k), b, o) {
+        Puts(only = h.only, finds = then_finds(k, h, g))
+    }
 }
 
 namespace PutsRule {
@@ -326,15 +539,31 @@ namespace PutsRule {
         index: Option::all(RegField::fits(d, Form::head(d, f)), f.rm().vectorIndex()),
         noTrack: ((! f.operands.noTrack) || Option::all(λ s => Option::all(λ x => beq(x, s), Form::head(d, f).seg) && Option::all(λ x => beq(x, Seg::ds), f.segOverride()), f.operands.seg)) = true,
         broadcast: ((! f.operands.broadcast) || (f.rm().isMemory() && DecodeM::broadcastBytes(f.variant.tuple).isSome())) = true,
-        rounding: (f.operands.rounding.isNone() || (f.rm().isRegister() && Option::all(λ x => beq(x, Length::v512), f.operands.length))) = true
+        rounding: (f.operands.rounding.isNone() || (f.rm().isRegister() && Option::all(λ x => beq(x, Length::v512), f.operands.length))) = true,
     }
 }
 
 namespace Ctx {
-    theorem facts_parts: (a: Bool) → (b: Bool) → (n: Bool) → (d: Bool) → (e: Bool) → (g: Bool) → (h: Bool) → (i: Bool) → (j: Bool) → (k: Bool) → (a && b && n && (d && (e && (g && true))) && h && i && j && k) = true → (a = true) × (b = true) × (d = true) × (e = true) × (g = true) × (h = true) × (i = true) × (j = true) × (k = true) { by ground(Form::valid, Form::segmentFits, Form::broadcastFits, Form::roundingFits, Option::isNone, Option::all, Option::isSome, List::all) }
+    theorem facts_parts:
+        (a: Bool)
+            → (b: Bool)
+            → (n: Bool)
+            → (d: Bool)
+            → (e: Bool)
+            → (g: Bool)
+            → (h: Bool)
+            → (i: Bool)
+            → (j: Bool)
+            → (k: Bool)
+            → (a && b && n && (d && (e && (g && true))) && h && i && j && k) = true
+            → (a = true) × (b = true) × (d = true) × (e = true) × (g = true) × (h = true) × (i = true) × (j = true) × (k = true)
+    {
+        by ground(Form::valid, Form::segmentFits, Form::broadcastFits, Form::roundingFits, Option::isNone, Option::all, Option::isSome, List::all)
+    }
 
     theorem facts({ f: Form }, c: Ctx(f)): PutsRule::Valid(c.d, f) {
-        let t := facts_parts(Prefixes::headValid(c.d, c.h()), _, _, RegField::fits(c.d, c.h(), f.reg()), RegField::fits(c.d, c.h(), f.rm().register()), RegField::fits(c.d, c.h(), f.vvvv()), _, _, _, _, c.valid);
+        let t :=
+            facts_parts(Prefixes::headValid(c.d, c.h()), _, _, RegField::fits(c.d, c.h(), f.reg()), RegField::fits(c.d, c.h(), f.rm().register()), RegField::fits(c.d, c.h(), f.vvvv()), _, _, _, _, c.valid);
         PutsRule::Valid(
             head = t.fst,
             conditions = t.snd.fst,
@@ -344,7 +573,7 @@ namespace Ctx {
             index = t.snd.snd.snd.snd.snd.fst,
             noTrack = t.snd.snd.snd.snd.snd.snd.fst,
             broadcast = t.snd.snd.snd.snd.snd.snd.snd.fst,
-            rounding = t.snd.snd.snd.snd.snd.snd.snd.snd
+            rounding = t.snd.snd.snd.snd.snd.snd.snd.snd,
         )
     }
 }
@@ -359,17 +588,28 @@ namespace PutsRule {
     } { by ground(Form::head, Form::segOverride, Option::filter, DecodeM::usualSeg, Option::any, List::any, List::contains, Option::isSome) }
 
     // By hand.
-    theorem seg_is_all(s: Seg, n, a: Bool, o: Option<Seg>, b, base: Option<Gpr>, e: o = Some(s), k: b = base, h: ((! n) || Option::all(λ(s: Seg) => Option::all(λ(x: Seg) => beq(x, s), if n && a { Some(Seg::ds) } else { Option::filter(λ(x: Seg) => bne(x, DecodeM::usualSeg(b)), o) }) && Option::all(λ(x: Seg) => beq(x, Seg::ds), Option::filter(λ(x: Seg) => bne(x, DecodeM::usualSeg(b)), o)), o)) = true): Option::getD(if n && a { Some(Seg::ds) } else { Option::filter(λ(x: Seg) => bne(x, DecodeM::usualSeg(b)), o) }, DecodeM::usualSeg(base)) = s {
+    theorem seg_is_all(
+        s: Seg, n, a: Bool, o: Option<Seg>, b, base: Option<Gpr>,
+        e: o = Some(s),
+        k: b = base,
+        h: ((! n) || Option::all(λ(s: Seg) => Option::all(λ(x: Seg) => beq(x, s), if n && a { Some(Seg::ds) } else { Option::filter(λ(x: Seg) => bne(x, DecodeM::usualSeg(b)), o) }) && Option::all(λ(x: Seg) => beq(x, Seg::ds), Option::filter(λ(x: Seg) => bne(x, DecodeM::usualSeg(b)), o)), o)) = true,
+    ):
+        Option::getD(if n && a { Some(Seg::ds) } else { Option::filter(λ(x: Seg) => bne(x, DecodeM::usualSeg(b)), o) }, DecodeM::usualSeg(base)) = s
+    {
         match o {
             None => by ground(e),
             Some(t) => Path::carry(λ(y: Option<Gpr>) => Option::getD(if n && a { Some(Seg::ds) } else { Option::filter(λ(x: Seg) => bne(x, DecodeM::usualSeg(b)), Some(t)) }, DecodeM::usualSeg(y)) = s, k, {
                 let q: t = s := by ground(e);
                 Path::then(seg_is_go(t, n, a, DecodeM::usualSeg(b), h), q)
-            })
+            }),
         }
     }
 
-    theorem seg_is({ f: Form }, c: Ctx(f), s: Seg, base: Option<Gpr>, e: f.operands.seg = Some(s), k: f.rm().base() = base): c.h().seg.getD(if beq(base, Some(Gpr::rsp)) || beq(base, Some(Gpr::rbp)) { Seg::ss } else { Seg::ds }) = s {
+    theorem seg_is(
+        { f: Form }, c: Ctx(f), s: Seg, base: Option<Gpr>,
+        e: f.operands.seg = Some(s),
+        k: f.rm().base() = base,
+    ): c.h().seg.getD(if beq(base, Some(Gpr::rsp)) || beq(base, Some(Gpr::rbp)) { Seg::ss } else { Seg::ds }) = s {
         seg_is_all(s, f.operands.noTrack, c.d.allSegments || (! c.d.is64Bit()), f.operands.seg, f.rm().base(), base, e, k, Ctx::facts(c).noTrack)
     }
 }

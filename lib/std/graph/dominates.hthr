@@ -14,7 +14,7 @@ fn Dominates<V: Compare>(g: Graph<V>, s, a, b: V) → Sort { ∀ via: List<V>, P
 theorem Path::last<V: Compare>(g: Graph<V>, a, b: V, via: List<V>): Path(g, a, via, b) → b ∈ [a, ..via] {
     match via generalizing (a) {
         [] => λ p => Inl(Eq::symm(p)),
-        [x, .._] with (ih) => λ p => Inr(ih(x, p.right))
+        [x, .._] with (ih) => λ p => Inr(ih(x, p.right)),
     }
 }
 
@@ -29,17 +29,22 @@ namespace Graph<V: Compare> {
 }
 
 // Its paths are the paths that don't come to `a`.
-theorem Path::cut<V: Compare>(g: Graph<V>, a, x, y: V, via: List<V>): Path(g.cut(a), x, via, y) ↔ Path(g, x, via, y) ∧ a ∉ via {
+theorem Path::cut<V: Compare>(g: Graph<V>, a, x, y: V, via: List<V>):
+    Path(g.cut(a), x, via, y) ↔ Path(g, x, via, y) ∧ a ∉ via
+{
     match via generalizing (x) {
         [] => ⟨λ p => ⟨p, λ none => none⟩, λ h => h.left⟩,
-        [z, .._] with (ih) => ⟨λ p => {
-            let ⟨e, other⟩ := g.edge_cut(a, x, z).mp(p.left);
-            let ⟨rest, out⟩ := ih(z).mp(p.right);
-            ⟨⟨e, rest⟩, λ m => match m {
-                Inl(e) => other(e),
-                Inr(m) => out(m),
-            }⟩
-        }, λ h => ⟨g.edge_cut(a, x, z).mpr(⟨h.left.left, λ e => h.right(Inl(e.symm))⟩), ih(z).mpr(⟨h.left.right, λ m => h.right(Inr(m))⟩)⟩⟩
+        [z, .._] with (ih) => ⟨
+            λ p => {
+                let ⟨e, other⟩ := g.edge_cut(a, x, z).mp(p.left);
+                let ⟨rest, out⟩ := ih(z).mp(p.right);
+                ⟨⟨e, rest⟩, λ m => match m {
+                    Inl(e) => other(e),
+                    Inr(m) => out(m),
+                }⟩
+            },
+            λ h => ⟨g.edge_cut(a, x, z).mpr(⟨h.left.left, λ e => h.right(Inl(e.symm))⟩), ih(z).mpr(⟨h.left.right, λ m => h.right(Inr(m))⟩)⟩,
+        ⟩,
     }
 }
 
@@ -48,7 +53,11 @@ namespace Dominates<V: Compare> {
 
     theorem first(g: Graph<V>, s, a: V): Dominates(g, s, s, a) { λ _ _ => Inl(Refl()) }
 
-    theorem trans({ g: Graph<V> }, { s, a, b, c: V }, h: Dominates(g, s, a, b), k: Dominates(g, s, b, c)): Dominates(g, s, a, c) {
+    theorem trans(
+        { g: Graph<V> }, { s, a, b, c: V },
+        h: Dominates(g, s, a, b),
+        k: Dominates(g, s, b, c),
+    ): Dominates(g, s, a, c) {
         λ via p => match k(via, p) {
             Inl(e) => match h([], e.symm) {
                 Inl(e) => Inl(e),
@@ -69,14 +78,25 @@ namespace Dominates<V: Compare> {
     }
 
     // If a path goes on from `b` to `c` without `a`, then `a` was there before.
-    theorem before({ g: Graph<V> }, { s, a, b, c: V }, h: Dominates(g, s, a, c), { ys: List<V> }, rest: Path(g, b, ys, c), no: a ∉ ys): Dominates(g, s, a, b) {
+    theorem before(
+        { g: Graph<V> }, { s, a, b, c: V },
+        h: Dominates(g, s, a, c),
+        { ys: List<V> },
+        rest: Path(g, b, ys, c),
+        no: a ∉ ys,
+    ): Dominates(g, s, a, b) {
         λ via p => match mem_append([s, ..via], ys, a, h(via ++ ys, Path::join(g, s, b, c, via, ys, p, rest))) {
             Inl(m) => m,
             Inr(m) => match no(m) {},
         }
     }
 
-    theorem antisymm({ g: Graph<V> }, { s, a, b: V }, there: Reaches(g, s, b), h: Dominates(g, s, a, b), k: Dominates(g, s, b, a)): a = b {
+    theorem antisymm(
+        { g: Graph<V> }, { s, a, b: V },
+        there: Reaches(g, s, b),
+        h: Dominates(g, s, a, b),
+        k: Dominates(g, s, b, a),
+    ): a = b {
         let ⟨via, p⟩ := there;
         let ⟨ws, p, once, _⟩ := Path::simple(g, s, b, via, p);
         match h(ws, p) {
@@ -88,7 +108,8 @@ namespace Dominates<V: Compare> {
                 let ⟨xs, ys, all, start, rest⟩ := Path::part_at(g, s, b, a, ws, p, m);
                 rw(all) in once;
                 match mem_append([s, ..xs], [a], b, k(xs ++ [a], start)) {
-                    Inl(m) => match List::nodup_apart([s, ..xs], [a, ..ys], b, once, m, Path::last(g, a, b, ys, rest)) {},
+                    Inl(m) =>
+                        match List::nodup_apart([s, ..xs], [a, ..ys], b, once, m, Path::last(g, a, b, ys, rest)) {},
                     Inr(m) => match m {
                         Inl(e) => e,
                         Inr(none) => match none {},
@@ -99,7 +120,12 @@ namespace Dominates<V: Compare> {
     }
 
     // The dominators of a node form a line.
-    theorem line({ g: Graph<V> }, { s, a, b, c: V }, there: Reaches(g, s, c), h: Dominates(g, s, a, c), k: Dominates(g, s, b, c)): Dominates(g, s, a, b) ∨ Dominates(g, s, b, a) {
+    theorem line(
+        { g: Graph<V> }, { s, a, b, c: V },
+        there: Reaches(g, s, c),
+        h: Dominates(g, s, a, c),
+        k: Dominates(g, s, b, c),
+    ): Dominates(g, s, a, b) ∨ Dominates(g, s, b, a) {
         let ⟨via, p⟩ := there;
         let ⟨ws, p, once, _⟩ := Path::simple(g, s, c, via, p);
         match k(ws, p) {
@@ -125,21 +151,28 @@ namespace Dominates<V: Compare> {
     }
 
     theorem iff_cut(g: Graph<V>, s, a, b: V): Dominates(g, s, a, b) ↔ a = s ∨ ¬Reaches(g.cut(a), s, b) {
-        ⟨λ h => if first: a = s { Inl(first) } else {
-            Inr(λ path => {
-                let ⟨via, p⟩ := path;
-                let ⟨p, out⟩ := Path::cut(g, a, s, b, via).mp(p);
-                match h(via, p) {
-                    Inl(e) => first(e),
-                    Inr(m) => out(m),
-                }
-            })
-        }, λ h via p => match h {
-            Inl(e) => Inl(e),
-            Inr(no) => if on: via.has(a) { Inr(List::has_iff_mem(via, a).mp(on)) } else {
-                match no(⟨via, Path::cut(g, a, s, b, via).mpr(⟨p, λ m => by ground(on, List::has_iff_mem(via, a).mpr(m))⟩)⟩) {}
+        ⟨
+            λ h => if first: a = s {
+                Inl(first)
+            } else {
+                Inr(λ path => {
+                    let ⟨via, p⟩ := path;
+                    let ⟨p, out⟩ := Path::cut(g, a, s, b, via).mp(p);
+                    match h(via, p) {
+                        Inl(e) => first(e),
+                        Inr(m) => out(m),
+                    }
+                })
             },
-        }⟩
+            λ h via p => match h {
+                Inl(e) => Inl(e),
+                Inr(no) => if on: via.has(a) {
+                    Inr(List::has_iff_mem(via, a).mp(on))
+                } else {
+                    match no(⟨via, Path::cut(g, a, s, b, via).mpr(⟨p, λ m => by ground(on, List::has_iff_mem(via, a).mpr(m))⟩)⟩) {}
+                },
+            },
+        ⟩
     }
 }
 
@@ -151,7 +184,11 @@ namespace Reaches<V: Compare> {
     }
 
     // On the way to `b` one comes to what dominates it.
-    theorem dominator({ g: Graph<V> }, { s, a, b: V }, there: Reaches(g, s, b), h: Dominates(g, s, a, b)): Reaches(g, s, a) {
+    theorem dominator(
+        { g: Graph<V> }, { s, a, b: V },
+        there: Reaches(g, s, b),
+        h: Dominates(g, s, a, b),
+    ): Reaches(g, s, a) {
         let ⟨via, p⟩ := there;
         match h(via, p) {
             Inl(e) => {
@@ -167,10 +204,16 @@ namespace Reaches<V: Compare> {
 
     // If `a` dominates `b`, and `b` dominates `c`, one gets from `b` to `c` without
     // coming to `a` again.
-    theorem onward({ g: Graph<V> }, { s, a, b, c: V }, there: Reaches(g, s, c), h: Dominates(g, s, a, b), k: Dominates(g, s, b, c)): Reaches(g.cut(a), b, c) {
+    theorem onward(
+        { g: Graph<V> }, { s, a, b, c: V },
+        there: Reaches(g, s, c),
+        h: Dominates(g, s, a, b),
+        k: Dominates(g, s, b, c),
+    ): Reaches(g.cut(a), b, c) {
         let ⟨via, p⟩ := there;
         let ⟨ws, p, once, _⟩ := Path::simple(g, s, c, via, p);
-        have way: (∀ ys: List<V>, Path(g, b, ys, c) → a ∉ ys → Reaches(g.cut(a), b, c)) := λ ys q no => ⟨ys, Path::cut(g, a, b, c, ys).mpr(⟨q, no⟩)⟩;
+        have way: (∀ ys: List<V>, Path(g, b, ys, c) → a ∉ ys → Reaches(g.cut(a), b, c)) :=
+            λ ys q no => ⟨ys, Path::cut(g, a, b, c, ys).mpr(⟨q, no⟩)⟩;
         match k(ws, p) {
             Inl(e) => {
                 have same: a = s := match h([], e.symm) {
@@ -211,7 +254,12 @@ struct ImmediatelyDominates<V: Compare>(g: Graph<V>, s, a, b: V) {
     nearest: ∀ x: V, Dominates(g, s, x, b) → x = b ∨ Dominates(g, s, x, a),
 }
 
-theorem ImmediatelyDominates::unique<V: Compare>({ g: Graph<V> }, { s, a, b, c: V }, there: Reaches(g, s, c), h: ImmediatelyDominates(g, s, a, c), k: ImmediatelyDominates(g, s, b, c)): a = b {
+theorem ImmediatelyDominates::unique<V: Compare>(
+    { g: Graph<V> }, { s, a, b, c: V },
+    there: Reaches(g, s, c),
+    h: ImmediatelyDominates(g, s, a, c),
+    k: ImmediatelyDominates(g, s, b, c),
+): a = b {
     match (k.nearest(a, h.dominates), h.nearest(b, k.dominates)) {
         (Inl(e), _) => false_elim(h.other(e)),
         (_, Inl(e)) => false_elim(k.other(e)),

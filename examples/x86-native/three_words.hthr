@@ -22,7 +22,11 @@ import runtime;
 // memory. The caller passes where the structure goes in RDI and the
 // arguments after it, and gets the same address back in RAX. The sum of
 // two words, and the smaller and the larger of them.
-record Stats { sum: BitVec(64), min: BitVec(64), max: BitVec(64) }
+record Stats {
+    sum: BitVec(64),
+    min: BitVec(64),
+    max: BitVec(64),
+}
 
 runtime fn stats(a, b: BitVec(64)) → Stats {
     match a.unsigned_lt_bit(b) {
@@ -32,7 +36,12 @@ runtime fn stats(a, b: BitVec(64)) → Stats {
 }
 
 // Four words: the arguments turned one place to the left.
-record Four { w: BitVec(64), x: BitVec(64), y: BitVec(64), z: BitVec(64) }
+record Four {
+    w: BitVec(64),
+    x: BitVec(64),
+    y: BitVec(64),
+    z: BitVec(64),
+}
 
 runtime fn turn(a, b, c, d: BitVec(64)) → Four { Four(b, c, d, a) }
 

@@ -43,7 +43,7 @@ namespace TsxInstr {
             xtest => {
                 let elided <- Sem::showsIf(Choice::lockElided, (<- Sem::cpu).has(Feature::hle));
                 Registers::setOnlyFlag(Flag::zf, ! elided)
-            }
+            },
         }
     }
 }

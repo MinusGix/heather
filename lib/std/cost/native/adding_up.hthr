@@ -75,7 +75,7 @@ namespace Native {
     inductive Uses {
         no_memory,
         one_line(line: ℕ),
-        anywhere(times: ℕ)
+        anywhere(times: ℕ),
     }
 
     // How often an operation on places loads or stores (docs/native/place-operations.md).
@@ -176,6 +176,7 @@ namespace Native {
     }
 
     // ## Inferred
+
     // Each load and store as if it were far away.
     fn all_far → Prices {
         Prices {
@@ -202,7 +203,7 @@ namespace Native {
         }
     }
 
-    theorem touch_below(last: Option<ℕ>, line: ℕ): (touch(last, line)).snd <= 200 {
+    theorem touch_below(last: Option<ℕ>, line: ℕ): touch(last, line).snd <= 200 {
         let one := far_one(last, line);
         (by omega: 4 + 196 * far(last, line) <= 200)
     }
@@ -224,38 +225,63 @@ namespace Native {
         }
     }
 
-    theorem add_up_inferred: add_up::native.cost_le(memory, λ xs n _ => 200 * n.toNat()) { add_up::native.cost_by_prices(memory_below, add_up::native.time_counted(Refl())) }
+    theorem add_up_inferred: add_up::native.cost_le(memory, λ xs n _ => 200 * n.toNat()) {
+        add_up::native.cost_by_prices(memory_below, add_up::native.time_counted(Refl()))
+    }
 
     // ## By hand
+
     // The 64 bytes that word `i` of a list of `u32` is in.
     fn line(from, i: ℕ) → ℕ { (from + 4 * i) / 64 }
 
     // What the words from `i` on cost at most: 4 for each, and 196 for each line that begins.
-    fn to_read(from, n: ℕ, last: Option<ℕ>, i: ℕ) → ℕ { 4 * (n - i) + 196 * (line(from, n) + far(last, line(from, i)) - line(from, i)) }
+    fn to_read(from, n: ℕ, last: Option<ℕ>, i: ℕ) → ℕ {
+        4 * (n - i) + 196 * (line(from, n) + far(last, line(from, i)) - line(from, i))
+    }
 
     theorem same_or_next(x, y: ℕ, h: y = x + 4): x / 64 <= y / 64 ∧ y / 64 <= x / 64 + 1 { ⟨by omega, by omega⟩ }
 
     theorem line_below(x, y: ℕ, h: x <= y): x / 64 <= y / 64 { by omega }
 
     // After a word of line `a`, only the next line is far away.
-    theorem far_once(a, b: ℕ, h: a <= b): a + far(Some(a), b) <= b { either_case((a = b), λ f => a + f <= b, Refl(), λ is => (by omega: a + 0 <= b), λ no => (by omega: a + 1 <= b)) }
+    theorem far_once(a, b: ℕ, h: a <= b): a + far(Some(a), b) <= b {
+        either_case((a = b), λ f => a + f <= b, Refl(), λ is => (by omega: a + 0 <= b), λ no => (by omega: a + 1 <= b))
+    }
 
     // `f` is 1 if word `i` is far away, and `g` if the one after it is.
-    theorem one_less(n, i, k, total, a, b, c, f, g: ℕ, below: i < n, up: a <= b, inside: b <= c, again: a + g <= b, h: k + (4 * (n - i) + 196 * (c + f - a)) <= total):
-        k + (4 + 196 * f) + (4 * (n - (i + 1)) + 196 * (c + g - b)) <= total
-    {
+    theorem one_less(
+        n, i, k, total, a, b, c, f, g: ℕ,
+        below: i < n,
+        up: a <= b,
+        inside: b <= c,
+        again: a + g <= b,
+        h: k + (4 * (n - i) + 196 * (c + f - a)) <= total,
+    ): k + (4 + 196 * f) + (4 * (n - (i + 1)) + 196 * (c + g - b)) <= total {
         by omega
     }
 
-    theorem read_one(from, n: ℕ, last: Option<ℕ>, i, j, k, total: ℕ, below: i < n, up: j = i + 1, h: k + to_read(from, n, last, i) <= total): k + (4 + 196 * far(last, line(from, i))) + to_read(from, n, Some(line(from, i)), j) <= total {
+    theorem read_one(
+        from, n: ℕ, last: Option<ℕ>, i, j, k, total: ℕ,
+        below: i < n,
+        up: j = i + 1,
+        h: k + to_read(from, n, last, i) <= total,
+    ): k + (4 + 196 * far(last, line(from, i))) + to_read(from, n, Some(line(from, i)), j) <= total {
         rw(up);
         let on := same_or_next(from + 4 * i, from + 4 * (i + 1), by omega);
         one_less(n, i, k, total, _, _, _, _, _, below, on.left, line_below(_, _, (by omega: from + 4 * (i + 1) <= from + 4 * n)), far_once(_, _, on.left), h)
     }
 
-    theorem in_all(n, start, end, f: ℕ, one: f <= 1, all: end / 64 <= start / 64 + n / 16 + 1): 4 * n + 196 * (end / 64 + f - start / 64) <= 4 * n + 196 * (n / 16 + 2) { by omega }
+    theorem in_all(
+        n, start, end, f: ℕ,
+        one: f <= 1,
+        all: end / 64 <= start / 64 + n / 16 + 1,
+    ): 4 * n + 196 * (end / 64 + f - start / 64) <= 4 * n + 196 * (n / 16 + 2) {
+        by omega
+    }
 
-    theorem few_lines(from, n: ℕ, last: Option<ℕ>): to_read(from, n, last, 0) <= 4 * n + 196 * (n / 16 + 2) { in_all(n, _, _, _, far_one(last, _), (by omega: (from + 4 * n) / 64 <= (from + 4 * 0) / 64 + n / 16 + 1)) }
+    theorem few_lines(from, n: ℕ, last: Option<ℕ>): to_read(from, n, last, 0) <= 4 * n + 196 * (n / 16 + 2) {
+        in_all(n, _, _, _, far_one(last, _), (by omega: (from + 4 * n) / 64 <= (from + 4 * 0) / 64 + n / 16 + 1))
+    }
 
     theorem next_number(i, n: u64, on: i.unsigned_lt_bit(n)): (i + 1).toNat() = i.toNat() + 1 {
         let below := is_below(on);

@@ -9,7 +9,9 @@ import std::data::list::list;
 // RAX becomes the public result immediately after its value is stored.
 fn scalar_regs(rs: List<Gpr>, g: Gprs) → List<BitVec(64)> { rs.map(λ(r: Gpr) => read_gpr(r, g)) }
 
-theorem scalar_len(rs: List<Gpr>, g: Gprs): scalar_regs(rs, g).len() = rs.len() { len_map(rs, λ(r: Gpr) => read_gpr(r, g)) }
+theorem scalar_len(rs: List<Gpr>, g: Gprs): scalar_regs(rs, g).len() = rs.len() {
+    len_map(rs, λ(r: Gpr) => read_gpr(r, g))
+}
 
 fn scatter_store(r: Gpr) → List<BitVec(8)> { word_store_bytes(WordStore::mk(Rbx, r)) }
 
@@ -36,11 +38,15 @@ fn scatter_tail_to(rs: List<Gpr>, close: List<BitVec(8)>) → List<BitVec(8)> {
 
 fn scatter_tail(rs: List<Gpr>) → List<BitVec(8)> { scatter_tail_to(rs, scatter_back()) }
 
-fn scatter_head() → List<BitVec(8)> { sysv_open() ++ scatter_save().bytes() ++ scatter_load().bytes() ++ scatter_store(Rax) ++ scatter_return() }
+fn scatter_head() → List<BitVec(8)> {
+    sysv_open() ++ scatter_save().bytes() ++ scatter_load().bytes() ++ scatter_store(Rax) ++ scatter_return()
+}
 
 fn scatter_bytes(rs: List<Gpr>) → List<BitVec(8)> { scatter_head() ++ scatter_tail(rs) }
 
-fn scatter_cursor(g: Gprs, sp, dst: BitVec(64), k: ℕ) → Gprs { write_gpr(Rbx, advance_rip(dst, k), write_gpr(Rax, dst, write_gpr(Rsp, sp, g))) }
+fn scatter_cursor(g: Gprs, sp, dst: BitVec(64), k: ℕ) → Gprs {
+    write_gpr(Rbx, advance_rip(dst, k), write_gpr(Rax, dst, write_gpr(Rsp, sp, g)))
+}
 
 theorem scatter_result(g: Gprs, sp, dst: BitVec(64), k: ℕ): scatter_cursor(g, sp, dst, k).rax = dst { Refl() }
 

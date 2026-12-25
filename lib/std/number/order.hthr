@@ -16,7 +16,12 @@ struct First(test: ℕ → Bool, from, k: ℕ) {
     least: ∀ j: ℕ, from <= j → test(j) → k <= j,
 }
 
-theorem first_from_first(test: ℕ → Bool, from, tries, k: ℕ, low: from <= k, high: k < from + tries, h: test(k)): First(test, from, first_from(test, from, tries)) {
+theorem first_from_first(
+    test: ℕ → Bool, from, tries, k: ℕ,
+    low: from <= k,
+    high: k < from + tries,
+    h: test(k),
+): First(test, from, first_from(test, from, tries)) {
     match tries {
         0 => false_elim(by omega),
         t + 1 => {
@@ -24,7 +29,8 @@ theorem first_from_first(test: ℕ → Bool, from, tries, k: ℕ, low: from <= k
                 true => λ yes => ⟨yes, le_refl(from), λ j below _ => below⟩,
                 false => λ no => {
                     have apart: ∀ j: ℕ, from <= j → test(j) → from + 1 <= j := λ j below g => ?apart;
-                    have rest: First(test, from + 1, first_from(test, from + 1, t)) := first_from_first(test, from + 1, t, k, apart(k, low, h), by omega, h);
+                    have rest: First(test, from + 1, first_from(test, from + 1, t)) :=
+                        first_from_first(test, from + 1, t, k, apart(k, low, h), by omega, h);
                     have above: from + 1 <= first_from(test, from + 1, t) := rest.low;
                     ⟨rest.passes, by omega, λ j below g => rest.least(j, apart(j, below, g), g)⟩;
                     ?apart := {
@@ -49,10 +55,10 @@ theorem order_first({ n: ℕ }, pos: 0 < n, { x: Mod(n) }, h: Invertible(x)): Fi
     first_from_first(_, 1, totient(n), totient(n), totient_pos(pos), by omega, decide_bit_of(Mod::decide, euler(h)))
 }
 
-theorem order_pos({ n: ℕ }, pos: 0 < n, { x: Mod(n) }, h: Invertible(x)): 0 < order(x) { (order_first(pos, h)).low }
+theorem order_pos({ n: ℕ }, pos: 0 < n, { x: Mod(n) }, h: Invertible(x)): 0 < order(x) { order_first(pos, h).low }
 
 theorem pow_order({ n: ℕ }, pos: 0 < n, { x: Mod(n) }, h: Invertible(x)): x ^ order(x) = 1 {
-    Condition::yes(Mod::decide, (order_first(pos, h)).passes)
+    Condition::yes(Mod::decide, order_first(pos, h).passes)
 }
 
 // If `x ^ k = 1`, then the remainder of `k` by the order is a smaller such number, so it
@@ -67,7 +73,7 @@ theorem order_divides({ n: ℕ }, pos: 0 < n, { x: Mod(n) }, h: Invertible(x), k
         have none: r = 0 := match eq_dec(r, 0) {
             Inl(none) => none,
             Inr(some) => {
-                have least: d <= r := (order_first(pos, h)).least(r, by omega, decide_bit_of(Mod::decide, same));
+                have least: d <= r := order_first(pos, h).least(r, by omega, decide_bit_of(Mod::decide, same));
                 by omega
             },
         };
@@ -83,7 +89,7 @@ theorem order_divides({ n: ℕ }, pos: 0 < n, { x: Mod(n) }, h: Invertible(x), k
 }
 
 theorem order_divides_totient({ n: ℕ }, pos: 0 < n, { x: Mod(n) }, h: Invertible(x)): order(x) ∣ totient(n) {
-    (order_divides(pos, h, totient(n))).mp(euler(h))
+    order_divides(pos, h, totient(n)).mp(euler(h))
 }
 
 theorem order_of_two: order((2: Mod(101))) = 100 { Refl() }

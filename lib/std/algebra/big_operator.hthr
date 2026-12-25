@@ -7,7 +7,7 @@ import std::order::order;
 fn rangeFold<A>(op as ⋄: A → A → A, u: A, n: ℕ, f: ℕ → A) → A {
     match n {
         0 => u,
-        k + 1 with (ih) => ih ⋄ f(k)
+        k + 1 with (ih) => ih ⋄ f(k),
     }
 }
 
@@ -15,7 +15,9 @@ fn antidiag<A>(op: A → A → A, u: A, n: ℕ, f: ℕ → ℕ → A) → A { ra
 
 fn rangeAt<A>(u: A, i, k: ℕ, x: A) → A { choose(same(i, k), x, u) }
 
-theorem at_same<A>(u: A, i: ℕ, x: A): rangeAt(u, i, i, x) = x { cong(λ(b: Bool) => choose(b, x, u), same(i, i), true, same_self(i)) }
+theorem at_same<A>(u: A, i: ℕ, x: A): rangeAt(u, i, i, x) = x {
+    cong(λ(b: Bool) => choose(b, x, u), same(i, i), true, same_self(i))
+}
 
 theorem at_other<A>(u: A, i, k: ℕ, x: A, h: (i = k) → Empty): rangeAt(u, i, k, x) = u {
     have aux: ∀ b: Bool, (same(i, k) = b) → (choose(b, x, u) = u) := λ b => match b {
@@ -25,40 +27,60 @@ theorem at_other<A>(u: A, i, k: ℕ, x: A, h: (i = k) → Empty): rangeAt(u, i, 
     aux(same(i, k), Refl())
 }
 
-theorem range_one<A>(rel as ≈: A → A → Sort, op: A → A → A, m: MonoidRel<A>(rel, op), f: ℕ → A): rangeFold(op, m.unit, 1, f) ≈ f(0) { m.unit_l(f(0)) }
+theorem range_one<A>(
+    rel as ≈: A → A → Sort, op: A → A → A, m: MonoidRel<A>(rel, op), f: ℕ → A,
+): rangeFold(op, m.unit, 1, f) ≈ f(0) {
+    m.unit_l(f(0))
+}
 
-theorem range_cong<A>(rel as ≈: A → A → Sort, op: A → A → A, m: MonoidRel<A>(rel, op), n: ℕ, f, g: ℕ → A): (∀ k < n, f(k) ≈ g(k)) → rangeFold(op, m.unit, n, f) ≈ rangeFold(op, m.unit, n, g) {
+theorem range_cong<A>(
+    rel as ≈: A → A → Sort, op: A → A → A, m: MonoidRel<A>(rel, op), n: ℕ, f, g: ℕ → A,
+): (∀ k < n, f(k) ≈ g(k)) → rangeFold(op, m.unit, n, f) ≈ rangeFold(op, m.unit, n, g) {
     match n {
         0 => λ h => m.refl(m.unit),
-        j + 1 with (ih) => λ h => m.cong(rangeFold(op, m.unit, j, f), rangeFold(op, m.unit, j, g), f(j), g(j), ih(λ(k: ℕ, p: k < j) => h(k, le_succ_r(Succ(k), j, p))), h(j, le_refl(Succ(j)))),
+        j + 1 with (ih) =>
+            λ h => m.cong(rangeFold(op, m.unit, j, f), rangeFold(op, m.unit, j, g), f(j), g(j), ih(λ(k: ℕ, p: k < j) => h(k, le_succ_r(Succ(k), j, p))), h(j, le_refl(Succ(j)))),
     }
 }
 
-theorem range_ext<A>(op as ⋄: A → A → A, u: A, n: ℕ, f, g: ℕ → A, h: ∀ k: ℕ, f(k) = g(k)): rangeFold(op, u, n, f) = rangeFold(op, u, n, g) {
+theorem range_ext<A>(
+    op as ⋄: A → A → A, u: A, n: ℕ, f, g: ℕ → A,
+    h: ∀ k: ℕ, f(k) = g(k),
+): rangeFold(op, u, n, f) = rangeFold(op, u, n, g) {
     match n {
         0 => Refl(),
-        j + 1 with (ih) => cong(λ(a: A) => a ⋄ f(j), rangeFold(op, u, j, f), rangeFold(op, u, j, g), ih).trans(cong(op(rangeFold(op, u, j, g)), f(j), g(j), h(j))),
+        j + 1 with (ih) =>
+            cong(λ(a: A) => a ⋄ f(j), rangeFold(op, u, j, f), rangeFold(op, u, j, g), ih).trans(cong(op(rangeFold(op, u, j, g)), f(j), g(j), h(j))),
     }
 }
 
-theorem range_eq<A>(rel as ≈: A → A → Sort, op: A → A → A, m: MonoidRel<A>(rel, op), n, k: ℕ, f: ℕ → A, h: n = k): rangeFold(op, m.unit, n, f) ≈ rangeFold(op, m.unit, k, f) {
+theorem range_eq<A>(
+    rel as ≈: A → A → Sort, op: A → A → A, m: MonoidRel<A>(rel, op), n, k: ℕ, f: ℕ → A,
+    h: n = k,
+): rangeFold(op, m.unit, n, f) ≈ rangeFold(op, m.unit, k, f) {
     rw(-h);
     m.refl(rangeFold(op, m.unit, n, f))
 }
 
-theorem range_unit<A>(rel as ≈: A → A → Sort, op as ⋄: A → A → A, m: MonoidRel<A>(rel, op), n: ℕ, f: ℕ → A): (∀ k < n, f(k) ≈ m.unit) → rangeFold(op, m.unit, n, f) ≈ m.unit {
+theorem range_unit<A>(
+    rel as ≈: A → A → Sort, op as ⋄: A → A → A, m: MonoidRel<A>(rel, op), n: ℕ, f: ℕ → A,
+): (∀ k < n, f(k) ≈ m.unit) → rangeFold(op, m.unit, n, f) ≈ m.unit {
     match n {
         0 => λ h => m.refl(m.unit),
-        j + 1 with (ih) => λ h => m.trans(rangeFold(op, m.unit, j, f) ⋄ f(j), m.unit ⋄ m.unit, m.unit, m.cong(rangeFold(op, m.unit, j, f), m.unit, f(j), m.unit, ih(λ(k: ℕ, p: k < j) => h(k, le_succ_r(Succ(k), j, p))), h(j, le_refl(Succ(j)))), m.unit_l(m.unit)),
+        j + 1 with (ih) =>
+            λ h => m.trans(rangeFold(op, m.unit, j, f) ⋄ f(j), m.unit ⋄ m.unit, m.unit, m.cong(rangeFold(op, m.unit, j, f), m.unit, f(j), m.unit, ih(λ(k: ℕ, p: k < j) => h(k, le_succ_r(Succ(k), j, p))), h(j, le_refl(Succ(j)))), m.unit_l(m.unit)),
     }
 }
 
 theorem range_succ_index(a, k: ℕ): a + Succ(k) = Succ(a + k) { by omega }
 
-theorem range_add<A>(rel as ≈: A → A → Sort, op as ⋄: A → A → A, m: MonoidRel<A>(rel, op), a, b: ℕ, f: ℕ → A): rangeFold(op, m.unit, a + b, f) ≈ rangeFold(op, m.unit, a, f) ⋄ rangeFold(op, m.unit, b, λ(i: ℕ) => f(a + i)) {
+theorem range_add<A>(rel as ≈: A → A → Sort, op as ⋄: A → A → A, m: MonoidRel<A>(rel, op), a, b: ℕ, f: ℕ → A):
+    rangeFold(op, m.unit, a + b, f) ≈ rangeFold(op, m.unit, a, f) ⋄ rangeFold(op, m.unit, b, λ(i: ℕ) => f(a + i))
+{
     let x := rangeFold(op, m.unit, a, f);
     match b {
-        0 => m.trans(rangeFold(op, m.unit, a + 0, f), x, x ⋄ m.unit, range_eq(rel, op, m, a + 0, a, f, plus_zero_right(a)), m.sym(x ⋄ m.unit, x, m.unit_r(x))),
+        0 =>
+            m.trans(rangeFold(op, m.unit, a + 0, f), x, x ⋄ m.unit, range_eq(rel, op, m, a + 0, a, f, plus_zero_right(a)), m.sym(x ⋄ m.unit, x, m.unit_r(x))),
         k + 1 with (ih) => {
             let y := rangeFold(op, m.unit, k, λ(i: ℕ) => f(a + i));
             let z := f(a + k);
@@ -68,14 +90,22 @@ theorem range_add<A>(rel as ≈: A → A → Sort, op as ⋄: A → A → A, m: 
     }
 }
 
-theorem MonoidRel::range_le<A>(op as ⋄: A → A → A, u: A, le: A → A → Sort, base: le(u, u), mono: ∀ x, y, z, w: A, le(x, y) → le(z, w) → le(x ⋄ z, y ⋄ w), n: ℕ, f, g: ℕ → A): (∀ k < n, le(f(k), g(k))) → le(rangeFold(op, u, n, f), rangeFold(op, u, n, g)) {
+theorem MonoidRel::range_le<A>(
+    op as ⋄: A → A → A, u: A, le: A → A → Sort,
+    base: le(u, u),
+    mono: ∀ x, y, z, w: A, le(x, y) → le(z, w) → le(x ⋄ z, y ⋄ w),
+    n: ℕ, f, g: ℕ → A,
+): (∀ k < n, le(f(k), g(k))) → le(rangeFold(op, u, n, f), rangeFold(op, u, n, g)) {
     match n {
         0 => λ h => base,
-        j + 1 with (ih) => λ h => mono(rangeFold(op, u, j, f), rangeFold(op, u, j, g), f(j), g(j), ih(λ(k: ℕ, p: k < j) => h(k, le_succ_r(Succ(k), j, p))), h(j, le_refl(Succ(j)))),
+        j + 1 with (ih) =>
+            λ h => mono(rangeFold(op, u, j, f), rangeFold(op, u, j, g), f(j), g(j), ih(λ(k: ℕ, p: k < j) => h(k, le_succ_r(Succ(k), j, p))), h(j, le_refl(Succ(j)))),
     }
 }
 
-theorem range_succ_l<A>(rel as ≈: A → A → Sort, op as ⋄: A → A → A, m: MonoidRel<A>(rel, op), n: ℕ, f: ℕ → A): rangeFold(op, m.unit, Succ(n), f) ≈ f(0) ⋄ rangeFold(op, m.unit, n, λ(i: ℕ) => f(Succ(i))) {
+theorem range_succ_l<A>(rel as ≈: A → A → Sort, op as ⋄: A → A → A, m: MonoidRel<A>(rel, op), n: ℕ, f: ℕ → A):
+    rangeFold(op, m.unit, Succ(n), f) ≈ f(0) ⋄ rangeFold(op, m.unit, n, λ(i: ℕ) => f(Succ(i)))
+{
     let a := f(0);
     match n {
         0 => m.trans(m.unit ⋄ a, a, a ⋄ m.unit, m.unit_l(a), m.sym(a ⋄ m.unit, a, m.unit_r(a))),
@@ -88,7 +118,9 @@ theorem range_succ_l<A>(rel as ≈: A → A → Sort, op as ⋄: A → A → A, 
     }
 }
 
-theorem range_op<A>(rel as ≈: A → A → Sort, op as ⋄: A → A → A, c: CommMonoidRel<A>(rel, op), n: ℕ, f, g: ℕ → A): rangeFold(op, c.monoid.unit, n, λ(i: ℕ) => f(i) ⋄ g(i)) ≈ rangeFold(op, c.monoid.unit, n, f) ⋄ rangeFold(op, c.monoid.unit, n, g) {
+theorem range_op<A>(rel as ≈: A → A → Sort, op as ⋄: A → A → A, c: CommMonoidRel<A>(rel, op), n: ℕ, f, g: ℕ → A):
+    rangeFold(op, c.monoid.unit, n, λ(i: ℕ) => f(i) ⋄ g(i)) ≈ rangeFold(op, c.monoid.unit, n, f) ⋄ rangeFold(op, c.monoid.unit, n, g)
+{
     let m := c.monoid;
     match n {
         0 => m.sym(m.unit ⋄ m.unit, m.unit, m.unit_l(m.unit)),
@@ -102,11 +134,14 @@ theorem range_op<A>(rel as ≈: A → A → Sort, op as ⋄: A → A → A, c: C
     }
 }
 
-theorem range_swap<A>(rel as ≈: A → A → Sort, op as ⋄: A → A → A, c: CommMonoidRel<A>(rel, op), n, k: ℕ, f: ℕ → ℕ → A): rangeFold(op, c.monoid.unit, n, λ(i: ℕ) => rangeFold(op, c.monoid.unit, k, f(i))) ≈ rangeFold(op, c.monoid.unit, k, λ(j: ℕ) => rangeFold(op, c.monoid.unit, n, λ(i: ℕ) => f(i, j))) {
+theorem range_swap<A>(rel as ≈: A → A → Sort, op as ⋄: A → A → A, c: CommMonoidRel<A>(rel, op), n, k: ℕ, f: ℕ → ℕ → A):
+    rangeFold(op, c.monoid.unit, n, λ(i: ℕ) => rangeFold(op, c.monoid.unit, k, f(i))) ≈ rangeFold(op, c.monoid.unit, k, λ(j: ℕ) => rangeFold(op, c.monoid.unit, n, λ(i: ℕ) => f(i, j)))
+{
     let m := c.monoid;
     let fold := rangeFold(op, m.unit);
     match n {
-        0 => m.sym(fold(k, λ(j: ℕ) => m.unit), m.unit, range_unit(rel, op, m, k, λ(j: ℕ) => m.unit, λ(j: ℕ, p: j < k) => m.refl(m.unit))),
+        0 =>
+            m.sym(fold(k, λ(j: ℕ) => m.unit), m.unit, range_unit(rel, op, m, k, λ(j: ℕ) => m.unit, λ(j: ℕ, p: j < k) => m.refl(m.unit))),
         t + 1 with (ih) => {
             let g := λ(j: ℕ) => fold(t, λ(i: ℕ) => f(i, j));
             let x := fold(t, λ(i: ℕ) => fold(k, f(i)));
@@ -119,7 +154,9 @@ theorem range_swap<A>(rel as ≈: A → A → Sort, op as ⋄: A → A → A, c:
 }
 
 // The list enumeration appends the new index at the right on each step.
-theorem range_fold<A>(rel as ≈: A → A → Sort, op as ⋄: A → A → A, m: MonoidRel<A>(rel, op), n: ℕ, f: ℕ → A): rangeFold(op, m.unit, n, f) ≈ MonoidRel::fold(rel, op, m, n.range().map(f)) {
+theorem range_fold<A>(
+    rel as ≈: A → A → Sort, op as ⋄: A → A → A, m: MonoidRel<A>(rel, op), n: ℕ, f: ℕ → A,
+): rangeFold(op, m.unit, n, f) ≈ MonoidRel::fold(rel, op, m, n.range().map(f)) {
     let fold := MonoidRel::fold(rel, op, m);
     match n {
         0 => m.refl(m.unit),
@@ -137,7 +174,9 @@ theorem range_fold<A>(rel as ≈: A → A → Sort, op as ⋄: A → A → A, m:
 
 theorem range_neq(k, n, p: ℕ, h: k < n, e: p = n, eq: k = p): Empty { by omega }
 
-theorem range_single<A>(rel as ≈: A → A → Sort, op as ⋄: A → A → A, m: MonoidRel<A>(rel, op), n: ℕ, f: ℕ → A, p: ℕ): p < n → (∀ k < n, (k = p → Empty) → f(k) ≈ m.unit) → rangeFold(op, m.unit, n, f) ≈ f(p) {
+theorem range_single<A>(
+    rel as ≈: A → A → Sort, op as ⋄: A → A → A, m: MonoidRel<A>(rel, op), n: ℕ, f: ℕ → A, p: ℕ,
+): p < n → (∀ k < n, (k = p → Empty) → f(k) ≈ m.unit) → rangeFold(op, m.unit, n, f) ≈ f(p) {
     match n {
         0 => λ hp h => false_elim(nat_succ_not_le_zero(p, hp)),
         t + 1 with (ih) => λ hp h => {
@@ -147,29 +186,53 @@ theorem range_single<A>(rel as ≈: A → A → Sort, op as ⋄: A → A → A, 
                     rw(e);
                     m.unit_l(f(t))
                 }),
-                Inr(ne) => m.trans(x ⋄ f(t), f(p) ⋄ m.unit, f(p), m.cong(x, f(p), f(t), m.unit, ih(lt_of_le_of_ne(p, t, nat_lower_le(p, t, hp), ne), λ k hk kp => h(k, le_succ_r(Succ(k), t, hk), kp)), h(t, le_refl(Succ(t)), λ q => ne(q))), m.unit_r(f(p))),
+                Inr(ne) =>
+                    m.trans(x ⋄ f(t), f(p) ⋄ m.unit, f(p), m.cong(x, f(p), f(t), m.unit, ih(lt_of_le_of_ne(p, t, nat_lower_le(p, t, hp), ne), λ k hk kp => h(k, le_succ_r(Succ(k), t, hk), kp)), h(t, le_refl(Succ(t)), λ q => ne(q))), m.unit_r(f(p))),
             }
         },
     }
 }
 
-theorem range_select<A>(rel as ≈: A → A → Sort, op: A → A → A, m: MonoidRel<A>(rel, op), n: ℕ, f: ℕ → A, p: ℕ, hp: p < n): f(p) ≈ rangeFold(op, m.unit, n, λ(i: ℕ) => rangeAt(m.unit, p, i, f(i))) {
+theorem range_select<A>(
+    rel as ≈: A → A → Sort, op: A → A → A, m: MonoidRel<A>(rel, op), n: ℕ, f: ℕ → A, p: ℕ,
+    hp: p < n,
+): f(p) ≈ rangeFold(op, m.unit, n, λ(i: ℕ) => rangeAt(m.unit, p, i, f(i))) {
     let row := λ(i: ℕ) => rangeAt(m.unit, p, i, f(i));
     let total := rangeFold(op, m.unit, n, row);
     m.sym(total, f(p), m.trans(total, row(p), f(p), range_single(rel, op, m, n, row, p, hp, λ i hi ne => MonoidRel::of_eq(rel, op, m, at_other(m.unit, p, i, f(i), λ e => ne(e)))), MonoidRel::of_eq(rel, op, m, at_same(m.unit, p, f(p)))))
 }
 
-theorem range_column<A>(rel as ≈: A → A → Sort, op: A → A → A, m: MonoidRel<A>(rel, op), n: ℕ, s, t: ℕ → ℕ, ht: ∀ k < n, t(k) < n, st: ∀ k < n, s(t(k)) = k, ts: ∀ k < n, t(s(k)) = k, i: ℕ, hi: i < n, x: A): rangeFold(op, m.unit, n, λ(k: ℕ) => rangeAt(m.unit, s(k), i, x)) ≈ x {
+theorem range_column<A>(
+    rel as ≈: A → A → Sort, op: A → A → A, m: MonoidRel<A>(rel, op), n: ℕ, s, t: ℕ → ℕ,
+    ht: ∀ k < n, t(k) < n,
+    st: ∀ k < n, s(t(k)) = k,
+    ts: ∀ k < n, t(s(k)) = k,
+    i: ℕ,
+    hi: i < n,
+    x: A,
+): rangeFold(op, m.unit, n, λ(k: ℕ) => rangeAt(m.unit, s(k), i, x)) ≈ x {
     let col := λ(k: ℕ) => rangeAt(m.unit, s(k), i, x);
     have selected: rangeAt(m.unit, s(t(i)), i, x) = x := by rw(st(i, hi), at_same(m.unit, i, x));
-    m.trans(rangeFold(op, m.unit, n, col), col(t(i)), x, range_single(rel, op, m, n, col, t(i), ht(i, hi), λ k hk ne => {
-        have neq: s(k) = i → Empty := λ e => ne(Eq::trans(ts(k, hk), cong(t, s(k), i, e)));
-        MonoidRel::of_eq(rel, op, m, at_other(m.unit, s(k), i, x, neq))
-    }), MonoidRel::of_eq(rel, op, m, selected))
+    m.trans(
+        rangeFold(op, m.unit, n, col),
+        col(t(i)),
+        x,
+        range_single(rel, op, m, n, col, t(i), ht(i, hi), λ k hk ne => {
+            have neq: s(k) = i → Empty := λ e => ne(Eq::trans(ts(k, hk), cong(t, s(k), i, e)));
+            MonoidRel::of_eq(rel, op, m, at_other(m.unit, s(k), i, x, neq))
+        }),
+        MonoidRel::of_eq(rel, op, m, selected),
+    )
 }
 
 // A permutation matrix has one selected entry in each row and column.
-theorem range_perm<A>(rel as ≈: A → A → Sort, op: A → A → A, c: CommMonoidRel<A>(rel, op), n: ℕ, f: ℕ → A, s, t: ℕ → ℕ, hs: ∀ k < n, s(k) < n, ht: ∀ k < n, t(k) < n, st: ∀ k < n, s(t(k)) = k, ts: ∀ k < n, t(s(k)) = k): rangeFold(op, c.monoid.unit, n, λ(k: ℕ) => f(s(k))) ≈ rangeFold(op, c.monoid.unit, n, f) {
+theorem range_perm<A>(
+    rel as ≈: A → A → Sort, op: A → A → A, c: CommMonoidRel<A>(rel, op), n: ℕ, f: ℕ → A, s, t: ℕ → ℕ,
+    hs: ∀ k < n, s(k) < n,
+    ht: ∀ k < n, t(k) < n,
+    st: ∀ k < n, s(t(k)) = k,
+    ts: ∀ k < n, t(s(k)) = k,
+): rangeFold(op, c.monoid.unit, n, λ(k: ℕ) => f(s(k))) ≈ rangeFold(op, c.monoid.unit, n, f) {
     let m := c.monoid;
     let sum := rangeFold(op, m.unit, n);
     let matrix := λ(k, i: ℕ) => rangeAt(m.unit, s(k), i, f(i));
@@ -179,9 +242,12 @@ theorem range_perm<A>(rel as ≈: A → A → Sort, op: A → A → A, c: CommMo
     m.trans(sum(permuted), sum(rows), sum(f), range_cong(rel, op, m, n, permuted, rows, λ k hk => range_select(rel, op, m, n, f, s(k), hs(k, hk))), m.trans(sum(rows), sum(cols), sum(f), range_swap(rel, op, c, n, n, matrix), range_cong(rel, op, m, n, cols, f, λ i hi => range_column(rel, op, m, n, s, t, ht, st, ts, i, hi, f(i)))))
 }
 
-theorem range_reverse<A>(rel as ≈: A → A → Sort, op: A → A → A, c: CommMonoidRel<A>(rel, op), n: ℕ, f: ℕ → A): rangeFold(op, c.monoid.unit, n, λ(k: ℕ) => f(sub(n, Succ(k)))) ≈ rangeFold(op, c.monoid.unit, n, f) {
+theorem range_reverse<A>(rel as ≈: A → A → Sort, op: A → A → A, c: CommMonoidRel<A>(rel, op), n: ℕ, f: ℕ → A):
+    rangeFold(op, c.monoid.unit, n, λ(k: ℕ) => f(sub(n, Succ(k)))) ≈ rangeFold(op, c.monoid.unit, n, f)
+{
     let revIndex := λ(k: ℕ) => sub(n, Succ(k));
-    have bound: ∀ k < n, revIndex(k) < n := λ k hk => lt_of_lt_of_le(revIndex(k), sub(n, k), n, sub_succ_lt(n, k, hk), sub_le(n, k));
+    have bound: ∀ k < n, revIndex(k) < n :=
+        λ k hk => lt_of_lt_of_le(revIndex(k), sub(n, k), n, sub_succ_lt(n, k, hk), sub_le(n, k));
     range_perm(rel, op, c, n, f, revIndex, revIndex, bound, bound, sub_succ_sub_succ(n), sub_succ_sub_succ(n))
 }
 
@@ -194,7 +260,9 @@ theorem range_row_length(n, i: ℕ, h: i < Succ(n)): sub(Succ(n), i) = Succ(sub(
     range_row_growth(n, i, sub(n, i), sub(Succ(n), i), e, d)
 }
 
-theorem range_antidiag<A>(rel as ≈: A → A → Sort, op as ⋄: A → A → A, c: CommMonoidRel<A>(rel, op), n: ℕ, f: ℕ → ℕ → A): rangeFold(op, c.monoid.unit, n, λ(k: ℕ) => antidiag(op, c.monoid.unit, k, f)) ≈ rangeFold(op, c.monoid.unit, n, λ(i: ℕ) => rangeFold(op, c.monoid.unit, sub(n, i), f(i))) {
+theorem range_antidiag<A>(rel as ≈: A → A → Sort, op as ⋄: A → A → A, c: CommMonoidRel<A>(rel, op), n: ℕ, f: ℕ → ℕ → A):
+    rangeFold(op, c.monoid.unit, n, λ(k: ℕ) => antidiag(op, c.monoid.unit, k, f)) ≈ rangeFold(op, c.monoid.unit, n, λ(i: ℕ) => rangeFold(op, c.monoid.unit, sub(n, i), f(i)))
+{
     let m := c.monoid;
     let sum := rangeFold(op, m.unit);
     let diag := λ(k: ℕ) => antidiag(op, m.unit, k, f);
@@ -208,13 +276,20 @@ theorem range_antidiag<A>(rel as ≈: A → A → Sort, op as ⋄: A → A → A
             let base := sum(t, row);
             let padded := sum(Succ(t), row);
             let last := diag(t);
-            have drop: padded ≈ base := m.trans(padded, base ⋄ m.unit, base, m.cong(base, base, row(t), m.unit, m.refl(base), range_eq(rel, op, m, sub(t, t), 0, f(t), sub_self(t))), m.unit_r(base));
+            have drop: padded ≈ base :=
+                m.trans(padded, base ⋄ m.unit, base, m.cong(base, base, row(t), m.unit, m.refl(base), range_eq(rel, op, m, sub(t, t), 0, f(t), sub_self(t))), m.unit_r(base));
             have step: sum(t, diag) ≈ padded := m.trans(sum(t, diag), base, padded, ih, m.sym(padded, base, drop));
             m.trans(sum(Succ(t), diag), padded ⋄ last, sum(Succ(t), larger), m.cong(sum(t, diag), padded, last, last, step, m.refl(last)), m.sym(sum(Succ(t), larger), padded ⋄ last, m.trans(sum(Succ(t), larger), sum(Succ(t), joined), padded ⋄ last, range_cong(rel, op, m, Succ(t), larger, joined, λ i hi => range_eq(rel, op, m, sub(Succ(t), i), Succ(sub(t, i)), f(i), range_row_length(t, i, hi))), range_op(rel, op, c, Succ(t), row, extra))))
         },
     }
 }
 
-theorem Nat::range_le(n: ℕ, f, g: ℕ → ℕ): (∀ k < n, f(k) <= g(k)) → rangeFold(add, 0, n, f) <= rangeFold(add, 0, n, g) { MonoidRel::range_le<ℕ>(add, 0, Le, le_refl(0), add_le_mono, n, f, g) }
+theorem Nat::range_le(n: ℕ, f, g: ℕ → ℕ): (∀ k < n, f(k) <= g(k)) → rangeFold(add, 0, n, f) <= rangeFold(add, 0, n, g) {
+    MonoidRel::range_le<ℕ>(add, 0, Le, le_refl(0), add_le_mono, n, f, g)
+}
 
-theorem Int::range_le(n: ℕ, f, g: ℕ → Int): (∀ k < n, iLe(f(k), g(k))) → iLe(rangeFold(iadd, OfNat(0), n, f), rangeFold(iadd, OfNat(0), n, g)) { MonoidRel::range_le<Int>(iadd, OfNat(0), iLe, ile_refl(OfNat(0)), iadd_le_mono, n, f, g) }
+theorem Int::range_le(n: ℕ, f, g: ℕ → Int):
+    (∀ k < n, iLe(f(k), g(k))) → iLe(rangeFold(iadd, OfNat(0), n, f), rangeFold(iadd, OfNat(0), n, g))
+{
+    MonoidRel::range_le<Int>(iadd, OfNat(0), iLe, ile_refl(OfNat(0)), iadd_le_mono, n, f, g)
+}

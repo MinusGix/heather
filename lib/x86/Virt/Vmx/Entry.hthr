@@ -73,19 +73,23 @@ namespace VmxGuest {
             cs => Sem::pure(base),
             ss => Masks::anyWithin(bv(0xFFFFFFF0, 64)),
             ds => Masks::anyWithin(Masks::bitsBelow(32)),
-            es => Masks::anyWithin(Masks::bitsBelow(32))
+            es => Masks::anyWithin(Masks::bitsBelow(32)),
         }
     }
 
     fn loadGuestData(v: Vmcs, seg: Seg) → Sem(Unit) {
         let s := guestSegment(v, Vmcs::Slot_ofSeg(seg));
-        if v.segmentFields(Vmcs::Slot_ofSeg(seg)).usable() { SegmentLoad::setSegment(seg, s) } else {
+        if v.segmentFields(Vmcs::Slot_ofSeg(seg)).usable() {
+            SegmentLoad::setSegment(seg, s)
+        } else {
             let x <- Exit::anyUnusable(s.selector, (<- unusableBase(s.base, seg)));
             SegmentLoad::setSegment(seg, if beq(seg, Seg::ss) { x with { dpl = s.dpl } } else { x })
         }
     }
 
-    fn activity(g: VmxGuest) → ActivityState { if g.injecting { ActivityState::active } else { List::find_opt(g.vmcs.inState(), ActivityState::all).getD(ActivityState::active) } }
+    fn activity(g: VmxGuest) → ActivityState {
+        if g.injecting { ActivityState::active } else { List::find_opt(g.vmcs.inState(), ActivityState::all).getD(ActivityState::active) }
+    }
 
     // Traps outlast an injection only as they would an INT n after MOV SS.
     fn keepsTraps(g: VmxGuest) → Sem(Bool) {
@@ -115,7 +119,8 @@ namespace VmxGuest {
     // Valid parts of the state may be loaded before a check fails.
     fn failGuestState(g: VmxGuest, info: ℕ) → Sem(Unit) {
         let v := g.vmcs;
-        let loadValid: VmxControl × VmcsRegister::Places → Sem(Unit) := λ row => { Sem::when((<- v.loadable((<- Sem::cpu), None, [row])), Sem::forM(v.loadPlace(), v.select([row]))) };
+        let loadValid: VmxControl × VmcsRegister::Places → Sem(Unit) :=
+            λ row => { Sem::when((<- v.loadable((<- Sem::cpu), None, [row])), Sem::forM(v.loadPlace(), v.select([row]))) };
         let apart := List::flatMap(λ row => List::map(λ x => (row.fst, [x]), row.snd), VmcsRegister::outlastingEntry);
         <- Sem::forM(λ row => Sem::whenShown(Choice::failedEntryLoads, loadValid(row)), apart);
         g.failEntry(VmxExit::invalidGuest, info)
@@ -142,7 +147,8 @@ namespace VmxGuest {
     // What changes as the guest runs, and the APIC-access page, overlap another structure.
     // SDM 3C 27.11 and 32.4.6.2.
     fn aliased(g: VmxGuest) → Bool {
-        let alone: List<ℕ × ℕ> := g.vmcs.select([(VmxControl::tprShadow, [(Vmcs::virtualApic, Address::pageBytes)]), (VmxControl::apicAccesses, [(Vmcs::apicAccess, Address::pageBytes)]), (VmxControl::pml, [(Vmcs::pmlAddress, Address::pageBytes)]), (VmxControl::eptViolationVe, [(Vmcs::veInformation, Address::pageBytes)]), (VmxControl::postedInterrupts, [(Vmcs::postedDescriptor, 64)])]);
+        let alone: List<ℕ × ℕ> :=
+            g.vmcs.select([(VmxControl::tprShadow, [(Vmcs::virtualApic, Address::pageBytes)]), (VmxControl::apicAccesses, [(Vmcs::apicAccess, Address::pageBytes)]), (VmxControl::pml, [(Vmcs::pmlAddress, Address::pageBytes)]), (VmxControl::eptViolationVe, [(Vmcs::veInformation, Address::pageBytes)]), (VmxControl::postedInterrupts, [(Vmcs::postedDescriptor, 64)])]);
         alone.any(λ x => {
             let start := g.vmcs.get(x.fst).toNat();
             blt(1, List::filter(λ y => blt(max(start, y.fst), min(start + x.snd, y.fst + y.snd)), g.structures()).length())
@@ -152,7 +158,8 @@ namespace VmxGuest {
     // An exit for the TPR threshold that waits for the end of a shutdown is not modelled.
     // SDM 3C 29.3.2.5 and 29.7.7.
     fn loadApic(g: VmxGuest) → Sem(VmxGuest) {
-        let acts := g.delivers() || (g.vmcs.has(VmxControl::apicAccesses) && bne(g.activity(), ActivityState::waitForSipi));
+        let acts :=
+            g.delivers() || (g.vmcs.has(VmxControl::apicAccesses) && bne(g.activity(), ActivityState::waitForSipi));
         let next <- g.changingApic(if acts { g.virtualizeTpr() } else { Sem::pure(g) });
         <- Fault::stuckUnless(next.trapExit.isNone() || bne(g.activity(), ActivityState::shutdown));
         Sem::pure(next)
@@ -162,11 +169,13 @@ namespace VmxGuest {
     fn withShadowVmcs(g: VmxGuest) → Sem(VmxRoot) {
         match g.vmcs.shadowVmcs() {
             Some(a) => { Sem::pure(g.root.hold(a, (<- g.root.activated(a)))) },
-            None => Sem::pure(g.root)
+            None => Sem::pure(g.root),
         }
     }
 
-    fn ofRoot(x: VmxRoot, a: PAddr, v: Vmcs) → VmxGuest { VmxGuest(root = x, address = a, vmcs = v, delaysExits = true, exitsEarly = false, noted = bv(0, 64), injecting = v.injected().valid() && (! v.injectsMonitorTrap()), trapExit = None, lockExit = false, mtfExit = v.injectsMonitorTrap(), stepTrap = false, breakTrap = false, recognized = false, priority = bv(0, 8), apicWrite = None, oneElement = false, pauses = None, deepWait = None, timeout = None) }
+    fn ofRoot(x: VmxRoot, a: PAddr, v: Vmcs) → VmxGuest {
+        VmxGuest(root = x, address = a, vmcs = v, delaysExits = true, exitsEarly = false, noted = bv(0, 64), injecting = v.injected().valid() && (! v.injectsMonitorTrap()), trapExit = None, lockExit = false, mtfExit = v.injectsMonitorTrap(), stepTrap = false, breakTrap = false, recognized = false, priority = bv(0, 8), apicWrite = None, oneElement = false, pauses = None, deepWait = None, timeout = None)
+    }
 
     fn narrowStack → Sem(Unit) {
         <- Stack::clearUpperRsp.maybe();
@@ -180,7 +189,8 @@ namespace VmxGuest {
         <- Sem::whenShownIf(Choice::failedEntryLoads, g.delivers(), { (<- g.virtualizePpr()).savePpr() });
         <- Sem::forM(g.failGuestState(), List::ofOption((<- g.guestFailure())));
         <- Fault::stuckUnless(v.settingsAllowed((<- Sem::cpu)) && v.eferRules().hold());
-        let quiet := (! v.injected().valid()) && beq(v.get(Vmcs::pendingDebug), bv(0, 64)) && v.inState(ActivityState::active);
+        let quiet :=
+            (! v.injected().valid()) && beq(v.get(Vmcs::pendingDebug), bv(0, 64)) && v.inState(ActivityState::active);
         <- Fault::stuckUnless(v.cs().usable() && (! (v.cs().isWritableData() && v.cs().long() && v.has(VmxControl::guest64))));
         <- Fault::stuckUnless(quiet || (! v.leftEnclave()));
         let idle := [VmxControl::enableInvpcid, VmxControl::enableVpid].any(λ c => v.get(c.field).bit(c.bit));

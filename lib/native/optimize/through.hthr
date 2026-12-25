@@ -42,6 +42,7 @@ namespace Native {
     namespace Optimize {
         namespace Report {
             // ## Which loops go on
+
             // For each loop around, from the outside, whether the code can come to its next round. So
             // code that only leaves the loops around it has none, and runs once.
             fn Rounds → Sort { List<Bool> }
@@ -51,29 +52,29 @@ namespace Native {
                     [] => λ ys => ys,
                     [x, ..rest] with (ih) => λ ys => match ys {
                         [] => [x, ..rest],
-                        [y, ..ys] => [x.or(y), ..ih(ys)]
-                    }
+                        [y, ..ys] => [x.or(y), ..ih(ys)],
+                    },
                 }
             }
 
             fn only(k: ℕ) → Rounds {
                 match k {
                     0 => [true],
-                    _ + 1 with (ih) => [false, ..ih]
+                    _ + 1 with (ih) => [false, ..ih],
                 }
             }
 
             fn count(xs: Rounds) → ℕ {
                 match xs {
                     [] => 0,
-                    [x, .._] with (ih) => one_of(x, ih + 1, ih)
+                    [x, .._] with (ih) => one_of(x, ih + 1, ih),
                 }
             }
 
             fn has_round(k: ℕ) → Rounds → Bool {
                 match k {
                     0 => next_flag,
-                    _ + 1 with (ih) => λ xs => ih(rest_flags(xs))
+                    _ + 1 with (ih) => λ xs => ih(rest_flags(xs)),
                 }
             }
 
@@ -83,12 +84,13 @@ namespace Native {
                     0 => λ _ => [],
                     _ + 1 with (ih) => λ xs => match xs {
                         [] => [],
-                        [x, ..xs] => [x, ..ih(xs)]
-                    }
+                        [x, ..xs] => [x, ..ih(xs)],
+                    },
                 }
             }
 
             // ## Lines
+
             // A step that was made, a test or value that is known, what becomes of a loop, one with lanes, a mark that changed
             // nothing, a fact that would help, a test that a proof could answer, and what is left.
             inductive Kind {
@@ -99,7 +101,7 @@ namespace Native {
                 mark,
                 fact,
                 test,
-                left
+                left,
             }
 
             // The code asks this at one place, and comes there in one or more ways. `known` is the answer
@@ -107,7 +109,7 @@ namespace Native {
             struct Asked {
                 path: ℕ,
                 place: ℕ,
-                known: Option<Text>
+                known: Option<Text>,
             }
 
             // One line: `what` is an expression of the program, and `says` goes on from it. `rule` has a name if
@@ -124,26 +126,32 @@ namespace Native {
                 needs: Text,
                 data: Bool,
                 ends: Option<ℕ>,
-                asked: Option<Asked>
+                asked: Option<Asked>,
             }
 
             // A processor does cheap operations beside others. What they promise didn't show on the clock
             // (bench/results/gains.md), so it isn't promised until a model of the processor says better.
             fn worth(gain: ℕ) → ℕ { one_of(leb(5, gain), gain, 0) }
 
-            fn hint(kind: Kind, gain: ℕ, what, says: Text) → Hint() { Hint::mk(kind, [], gain, what, says, [], [], false, None, None) }
+            fn hint(kind: Kind, gain: ℕ, what, says: Text) → Hint() {
+                Hint::mk(kind, [], gain, what, says, [], [], false, None, None)
+            }
 
             fn is_test(h: Hint) → Bool {
                 match h.kind {
                     test => true,
-                    _ => false
+                    _ => false,
                 }
             }
 
-            fn in_these(rounds: Rounds, hs: List<Hint>) → List<Hint> { hs.map(λ(h: Hint) => h with { rounds = rounds }) }
+            fn in_these(rounds: Rounds, hs: List<Hint>) → List<Hint> {
+                hs.map(λ(h: Hint) => h with { rounds = rounds })
+            }
 
             // What goes on with loop `k` goes on with `later` too, once that loop ends.
-            fn and_later(k: ℕ, later: Rounds, hs: List<Hint>) → List<Hint> { hs.map(λ(h: Hint) => one_of(has_round(k)(h.rounds), h with { rounds = either(h.rounds)(later) }, h)) }
+            fn and_later(k: ℕ, later: Rounds, hs: List<Hint>) → List<Hint> {
+                hs.map(λ(h: Hint) => one_of(has_round(k)(h.rounds), h with { rounds = either(h.rounds)(later) }, h))
+            }
 
             fn those(hs: List<Hint>, f: Hint → Bool) → List<Hint> { for_all(hs, λ h => one_of(f(h), [h], [])) }
 
@@ -151,19 +159,21 @@ namespace Native {
             fn loops_deep(h: Hint) → ℕ { count(h.rounds) }
 
             // Nobody knows how many rounds a loop makes, so a deeper loop comes first, whatever is saved.
-            fn at_most(a, b: Hint) → Bool { one_of(same(loops_deep(a), loops_deep(b)), leb(a.gain, b.gain), leb(loops_deep(a), loops_deep(b))) }
+            fn at_most(a, b: Hint) → Bool {
+                one_of(same(loops_deep(a), loops_deep(b)), leb(a.gain, b.gain), leb(loops_deep(a), loops_deep(b)))
+            }
 
             fn put(x: Hint, hs: List<Hint>) → List<Hint> {
                 match hs {
                     [] => [x],
-                    [h, ..rest] with (ih) => one_of(at_most(x, h), [x, h, ..rest], [h, ..ih])
+                    [h, ..rest] with (ih) => one_of(at_most(x, h), [x, h, ..rest], [h, ..ih]),
                 }
             }
 
             fn sorted(hs: List<Hint>) → List<Hint> {
                 match hs {
                     [] => [],
-                    [h, .._] with (ih) => put(h, ih)
+                    [h, .._] with (ih) => put(h, ih),
                 }
             }
 
@@ -172,7 +182,7 @@ namespace Native {
             fn said(h: Hint, hs: List<Hint>) → Bool {
                 match hs {
                     [] => false,
-                    [g, .._] with (ih) => one_of(same_line(h, g), true, ih)
+                    [g, .._] with (ih) => one_of(same_line(h, g), true, ih),
                 }
             }
 
@@ -180,25 +190,27 @@ namespace Native {
             fn once(hs: List<Hint>) → List<Hint> {
                 match hs {
                     [] => [],
-                    [h, .._] with (ih) => one_of(said(h, ih), ih, [h, ..ih])
+                    [h, .._] with (ih) => one_of(said(h, ih), ih, [h, ..ih]),
                 }
             }
 
             fn best_first(hs: List<Hint>) → List<Hint> { rev_fast(once(sorted(hs))) }
 
             // ## Lines about tests
+
             // A test between two ways ends loop `k` if only one of them goes on with it.
             fn ending(loops: ℕ, y, z: Rounds, hs: List<Hint>) → List<Hint> {
                 match loops {
                     0 => hs,
-                    k + 1 => one_of(same(one_of(has_round(k)(y), 1, 0), one_of(has_round(k)(z), 1, 0)), hs, hs.map(λ(h: Hint) => h with { ends = Some(k) }))
+                    k + 1 =>
+                        one_of(same(one_of(has_round(k)(y), 1, 0), one_of(has_round(k)(z), 1, 0)), hs, hs.map(λ(h: Hint) => h with { ends = Some(k) })),
                 }
             }
 
             fn is_end(k: ℕ, h: Hint) → Bool {
                 match h.ends {
                     None => false,
-                    Some(n) => is_test(h).and(h.data.not()).and(same(k, n))
+                    Some(n) => is_test(h).and(h.data.not()).and(same(k, n)),
                 }
             }
 
@@ -208,18 +220,20 @@ namespace Native {
                     [] => hs,
                     [_, ..more] => match more {
                         [] => those(hs, λ h => is_end(k, h).not()),
-                        [_, .._] => hs
-                    }
+                        [_, .._] => hs,
+                    },
                 }
             }
 
             // What a proof can't change goes: a test about data, and one that runs once.
-            fn worth_a_proof(hs: List<Hint>) → List<Hint> { those(hs, λ h => is_test(h).and(h.data.or(same(loops_deep(h), 0))).not()) }
+            fn worth_a_proof(hs: List<Hint>) → List<Hint> {
+                those(hs, λ h => is_test(h).and(h.data.or(same(loops_deep(h), 0))).not())
+            }
 
             fn same_place(a: Asked, h: Hint) → Bool {
                 match h.asked {
                     None => false,
-                    Some(b) => same(a.path, b.path).and(same(a.place, b.place))
+                    Some(b) => same(a.path, b.path).and(same(a.place, b.place)),
                 }
             }
 
@@ -231,16 +245,16 @@ namespace Native {
                         None => ih,
                         Some(a) => match a.known {
                             None => false,
-                            Some(y) => one_of(same_text(x)(y), ih, false)
-                        }
-                    }
+                            Some(y) => one_of(same_text(x)(y), ih, false),
+                        },
+                    },
                 }
             }
 
             fn is_mark(h: Hint) → Bool {
                 match h.kind {
                     mark => true,
-                    _ => false
+                    _ => false,
                 }
             }
 
@@ -251,8 +265,9 @@ namespace Native {
                     None => [h],
                     Some(a) => match a.known {
                         None => [],
-                        Some(x) => one_of(is_mark(h).same(one_answer(x, those(all, λ g => is_mark(g).same(is_mark(h)).and(same_place(a, g))))), [], [h])
-                    }
+                        Some(x) =>
+                            one_of(is_mark(h).same(one_answer(x, those(all, λ g => is_mark(g).same(is_mark(h)).and(same_place(a, g))))), [], [h]),
+                    },
                 }
             }
 
@@ -260,33 +275,38 @@ namespace Native {
             fn same_answers(hs: List<Hint>) → List<Hint> { for_all(hs, answered(those(hs, λ h => is_found(h.asked)))) }
 
             // ## A line as a sentence
+
             fn after_that(x, before, after: Text) → Text {
                 match x {
                     [] => [],
-                    [_, .._] => joined([before, x, after])
+                    [_, .._] => joined([before, x, after]),
                 }
             }
 
-            fn sentence(h: Hint) → Text { joined([after_that(h.what, b"`", b"`"), h.says, after_that(h.rule, b" by the rule `", b"`"), after_that(h.needs, b", if this is known: ", [])]) }
+            fn sentence(h: Hint) → Text {
+                joined([after_that(h.what, b"`", b"`"), h.says, after_that(h.rule, b" by the rule `", b"`"), after_that(h.needs, b", if this is known: ", [])])
+            }
 
             fn in_rounds(depth: ℕ) → Text {
                 match depth {
                     0 => [],
                     k + 1 => match k {
                         0 => b" in each round",
-                        _ + 1 => joined([b" in each round, ", number_shown(depth), b" loops deep"])
-                    }
+                        _ + 1 => joined([b" in each round, ", number_shown(depth), b" loops deep"]),
+                    },
                 }
             }
 
             fn with_gain(h: Hint) → Text {
                 match h.gain {
                     0 => sentence(h),
-                    n + 1 => joined([sentence(h), b". That would save about ", number_shown(h.gain), one_of(leb(n, 0), b" cycle", b" cycles"), in_rounds(loops_deep(h))])
+                    n + 1 =>
+                        joined([sentence(h), b". That would save about ", number_shown(h.gain), one_of(leb(n, 0), b" cycle", b" cycles"), in_rounds(loops_deep(h))]),
                 }
             }
 
             // ## Going through the code
+
             fn comes_in(part: ℕ, us: List<Ty>, to: Table<ℕ>, G: Graph(facts())) → Table<ℕ> × Graph(facts()) {
                 let A := Graph::incoming(facts(), us)(bound_in(part, to.size), G);
                 (Table::push_all(A.ns)(to), A.graph)
@@ -297,14 +317,14 @@ namespace Native {
                 path: ℕ,
                 place: ℕ,
                 node: Node,
-                n: ℕ
+                n: ℕ,
             }
 
             // The code between two tests or labels. It is asked about when all of it is known: what it
             // computes, and what its last test or jump needs.
             struct Stretch {
                 did: List<Did>,
-                last: List<ℕ>
+                last: List<ℕ>,
             }
 
             // What is said of a loop: about its rounds, and about what is computed once before it. And the graph
@@ -312,7 +332,7 @@ namespace Native {
             struct Entering {
                 inside: List<Hint>,
                 once: List<Hint>,
-                graph: Graph(facts())
+                graph: Graph(facts()),
             }
 
             // What there is to say about a stretch and about a loop: `found` could be before it, `plan`
@@ -324,14 +344,14 @@ namespace Native {
                 stretch: Graph(facts()) → Stretch → List<Hint>,
                 around: (us: Scope) → (vs: List<Ty>) → (found: List<Early>) → Plan → (to: Table<ℕ>) → Graph(facts()) → (known: List<ℕ>) → (inner: Table<ℕ> × Graph(facts())) → Entering,
                 turn: Graph(facts()) → Marks → Plan → (outs: Ways) → (us: Scope) → (k, n: ℕ) → (yes, no: Code(outs, us)) → List<Hint>,
-                asks: Graph(facts()) → Plan → (to: Table<ℕ>) → List<Hint>
+                asks: Graph(facts()) → Plan → (to: Table<ℕ>) → List<Hint>,
             }
 
             fn no_stretch → Stretch() { Stretch::mk([], []) }
 
             struct Seen {
                 hints: List<Hint>,
-                rounds: Rounds
+                rounds: Rounds,
             }
 
             fn seen(rounds: Rounds, hints: List<Hint>) → Seen() { Seen::mk(in_these(rounds, hints), rounds) }
@@ -340,7 +360,7 @@ namespace Native {
             // for the classes that the jump brings.
             struct Label {
                 rounds: Rounds,
-                goes: Option<List<ℕ> → Graph(facts()) → Seen()>
+                goes: Option<List<ℕ> → Graph(facts()) → Seen()>,
             }
 
             // Where the walk is: the loops around, the labels, a number for the part of the code, and the
@@ -349,7 +369,7 @@ namespace Native {
                 loops: ℕ,
                 labels: List<Label>,
                 path: ℕ,
-                marks: Marks
+                marks: Marks,
             }
 
             fn first_part(a: Around) → Around() { a with { path = 2 * a.path } }
@@ -360,19 +380,19 @@ namespace Native {
                 match l {
                     here(_, _) => λ ls => match ls {
                         [] => Label::mk([], None),
-                        [x, .._] => x
+                        [x, .._] => x,
                     },
                     there(_, _, _, _) with (ih) => λ ls => match ls {
                         [] => Label::mk([], None),
-                        [_, ..ls] => ih(ls)
-                    }
+                        [_, ..ls] => ih(ls),
+                    },
                 }
             }
 
             fn at_labels(outs, ws: Ways) → Routes(outs, ws) → List<Label> → Rounds {
                 match ws {
                     [] => λ _ _ => [],
-                    [w, .._] with (ih) => λ xs ls => either((at_label(outs, w, xs.fst)(ls)).rounds)(ih(xs.snd, ls))
+                    [w, .._] with (ih) => λ xs ls => either(at_label(outs, w, xs.fst)(ls).rounds)(ih(xs.snd, ls)),
                 }
             }
 
@@ -383,7 +403,7 @@ namespace Native {
                     Some(f) => {
                         let x := f(ns, G);
                         Seen::mk(in_these(x.rounds, here) ++ x.hints, x.rounds)
-                    }
+                    },
                 }
             }
 
@@ -391,7 +411,7 @@ namespace Native {
             fn places_held(to: Table<ℕ>, G: Graph(facts())) → Graph(facts()) {
                 match to.size {
                     0 => G,
-                    k + 1 with (ih) => Graph::hold(facts(), ih, Graph::root(facts(), ih, number_in(to, k)), k)
+                    k + 1 with (ih) => Graph::hold(facts(), ih, Graph::root(facts(), ih, number_in(to, k)), k),
                 }
             }
 
@@ -399,26 +419,46 @@ namespace Native {
             fn at_hand_now(m: ℕ, c: Class(facts())) → Class(facts()) {
                 match c.held {
                     Some(_) => c,
-                    None => Graph::held_at(facts(), m, c)
+                    None => Graph::held_at(facts(), m, c),
                 }
             }
 
             fn all_at_hand(to: Table<ℕ>, part: ℕ, G: Graph(facts())) → Graph(facts()) {
                 match to.size {
                     0 => G,
-                    k + 1 with (ih) => Graph::edit(facts(), ih, Graph::root(facts(), ih, number_in(to, k)), at_hand_now(bound_in(part, k)))
+                    k + 1 with (ih) =>
+                        Graph::edit(facts(), ih, Graph::root(facts(), ih, number_in(to, k)), at_hand_now(bound_in(part, k))),
                 }
             }
 
             // The tests of which the optimizer finds that they hold in each round. It is the same search.
-            fn known_there(t: Tools(facts()), w: Worker(facts()), outs: Ways, us: Scope, vs: List<Ty>, start: List<ℕ>, body: Code([vs, ..outs], Table::push_all(vs)(us)), plan: Plan, to: Table<ℕ>, G: Graph(facts())) → Facts(facts(), vs) {
+            fn known_there(
+                t: Tools(facts()),
+                w: Worker(facts()),
+                outs: Ways,
+                us: Scope,
+                vs: List<Ty>,
+                start: List<ℕ>,
+                body: Code([vs, ..outs], Table::push_all(vs)(us)),
+                plan: Plan,
+                to: Table<ℕ>,
+                G: Graph(facts()),
+            ) → Facts(facts(), vs) {
                 let trial := walk(facts(), t, w, [vs, ..outs], Table::push_all(vs)(us), body)(plan.first().quick());
                 facts_here(facts(), w, us, vs, to, seem_to_hold(facts(), t, w, outs, vs, trial, to, us, places_held(to, G), start), plan.guesses(vs))
             }
 
-            fn in_code(say: Say, t: Tools(facts()), w: Worker(facts()), outs: Ways, us: Scope, c: Code(outs, us)) → Around() → Plan → Table<ℕ> → Graph(facts()) → Stretch() → Seen() {
+            fn in_code(
+                say: Say,
+                t: Tools(facts()),
+                w: Worker(facts()),
+                outs: Ways,
+                us: Scope,
+                c: Code(outs, us),
+            ) → Around() → Plan → Table<ℕ> → Graph(facts()) → Stretch() → Seen() {
                 match c {
-                    jump(outs, us, vs, l, xs) => λ here plan to G s => jumps(say, say.asks(G, plan, to), G, s, at_label(outs, vs, l)(here.labels), args(vs, us, to)(xs)),
+                    jump(outs, us, vs, l, xs) =>
+                        λ here plan to G s => jumps(say, say.asks(G, plan, to), G, s, at_label(outs, vs, l)(here.labels), args(vs, us, to)(xs)),
                     set(_, us, o, xs, _) with (rest) => λ here plan to G s => {
                         let ns := args(takes(o), us, to)(xs);
                         let m := w.make(o, ns, G);
@@ -426,44 +466,60 @@ namespace Native {
                     },
                     branch(outs, us, c, a, b) with (yes, no) => λ here plan to G s => {
                         let n := number_in(to, c.n);
-                        let side: Bool → Graph(facts()) := λ b => Graph::tell(facts(), t, w.again, deep)(n, Ty::bit, (facts()).exactly(Ty::bit, b))(G);
-                        let y := one_of(is_answer(G, n, false), Seen::mk([], []), yes(first_part(here), plan.first(), to, side(true), no_stretch));
-                        let z := one_of(is_answer(G, n, true), Seen::mk([], []), no(second_part(here), plan.second(), to, side(false), no_stretch));
-                        let both := seen(either(y.rounds)(z.rounds), (say.stretch(G, s with { last = [n] }) ++ say.asks(G, plan, to)) ++ ending(here.loops, y.rounds, z.rounds, say.turn(G, here.marks, plan, outs, us, c.n, n, a, b)));
+                        let side: Bool → Graph(facts()) :=
+                            λ b => Graph::tell(facts(), t, w.again, deep)(n, Ty::bit, facts().exactly(Ty::bit, b))(G);
+                        let y :=
+                            one_of(is_answer(G, n, false), Seen::mk([], []), yes(first_part(here), plan.first(), to, side(true), no_stretch));
+                        let z :=
+                            one_of(is_answer(G, n, true), Seen::mk([], []), no(second_part(here), plan.second(), to, side(false), no_stretch));
+                        let both :=
+                            seen(either(y.rounds)(z.rounds), (say.stretch(G, s with { last = [n] }) ++ say.asks(G, plan, to)) ++ ending(here.loops, y.rounds, z.rounds, say.turn(G, here.marks, plan, outs, us, c.n, n, a, b)));
                         Seen::mk(both.hints ++ y.hints ++ z.hints, both.rounds)
                     },
                     block(_, _, vs, _, _) with (first, then) => λ here plan to G s => match plan.is_inline() {
-                        true => first(first_part(here) with { labels = [Label::mk([], Some(λ ns G => then(second_part(here), plan.second(), Table::push_all(ns)(to), G, no_stretch))), ..here.labels] }, plan.first(), to, G, s),
+                        true =>
+                            first(first_part(here) with { labels = [Label::mk([], Some(λ ns G => then(second_part(here), plan.second(), Table::push_all(ns)(to), G, no_stretch))), ..here.labels] }, plan.first(), to, G, s),
                         false => {
                             let inner := comes_in(here.path, vs, to, G);
                             let z := then(second_part(here), plan.second(), inner.fst, inner.snd, no_stretch);
-                            let y := first(first_part(here) with { labels = [Label::mk(z.rounds, None), ..here.labels] }, plan.first(), to, G, s);
+                            let y :=
+                                first(first_part(here) with { labels = [Label::mk(z.rounds, None), ..here.labels] }, plan.first(), to, G, s);
                             Seen::mk(y.hints ++ z.hints, y.rounds)
-                        }
+                        },
                     },
                     repeat(outs, us, vs, start, body) with (rest) => λ here plan to G s => {
                         let k := here.loops;
                         let ns := args(vs, us, to)(start);
                         // What the first round is certain to ask is known before the loop.
-                        let G := one_of(some_condition(plan.early()), Graph::leading(facts(), t, w, _, _, body)(Graph::conditions_until(_, _, body), Table::push_all(ns)(to), G), G);
+                        let G :=
+                            one_of(some_condition(plan.early()), Graph::leading(facts(), t, w, _, _, body)(Graph::conditions_until(_, _, body), Table::push_all(ns)(to), G), G);
                         let F := known_there(t, w, outs, us, vs, ns, body, plan, to, G);
                         let A := Graph::incoming(facts(), vs)(bound_in(here.path, to.size), G);
                         let B := F.place(A.ns, A.graph);
                         // What the code had before the loop is computed there, if a round needs it.
-                        let inner := (Table::push_all(A.ns)(to), all_at_hand(to, here.path, Graph::tell_true(facts(), t, w.again, B.ns)(B.graph)));
-                        let a := say.around(us, vs, (same_each_round(_, us, vs, body)).found, plan, to, G, B.ns, inner);
-                        let y := rest(second_part(here) with { loops = Succ(k), labels = [Label::mk(only(k), None), ..here.labels] }, plan.first(), inner.fst, a.graph, no_stretch);
+                        let inner :=
+                            (Table::push_all(A.ns)(to), all_at_hand(to, here.path, Graph::tell_true(facts(), t, w.again, B.ns)(B.graph)));
+                        let a := say.around(us, vs, same_each_round(_, us, vs, body).found, plan, to, G, B.ns, inner);
+                        let y :=
+                            rest(second_part(here) with { loops = Succ(k), labels = [Label::mk(only(k), None), ..here.labels] }, plan.first(), inner.fst, a.graph, no_stretch);
                         let later := outside(k)(y.rounds);
                         Seen::mk(in_these(later, say.stretch(G, s with { last = ns }) ++ a.once) ++ and_later(k, later, in_these(y.rounds, a.inside) ++ without_only_end(k, y.hints)), later)
                     },
-                    call(outs, us, f, xs, ls) => λ here _ to G s => seen(at_labels(outs, f.ways)(ls, here.labels), say.stretch(G, s with { last = args(f.params, us, to)(xs) }))
+                    call(outs, us, f, xs, ls) =>
+                        λ here _ to G s => seen(at_labels(outs, f.ways)(ls, here.labels), say.stretch(G, s with { last = args(f.params, us, to)(xs) })),
                 }
             }
 
             // Everything that `say` has to say about this code.
-            fn all_seen(say: Say, t: Tools(facts()), f: Routine, c: Code(f.ways, Table::of_list(f.params)), plan: Plan) → List<Hint> {
+            fn all_seen(
+                say: Say,
+                t: Tools(facts()),
+                f: Routine,
+                c: Code(f.ways, Table::of_list(f.params)),
+                plan: Plan,
+            ) → List<Hint> {
                 let start := comes_in(0, f.params, Table::empty, Graph::empty(facts()));
-                (in_code(say, t, worker(facts(), t, steps_deep), _, _, c)(Around::mk(0, [], 1, []), plan, start.fst, start.snd, no_stretch)).hints
+                in_code(say, t, worker(facts(), t, steps_deep), _, _, c)(Around::mk(0, [], 1, []), plan, start.fst, start.snd, no_stretch).hints
             }
         }
     }

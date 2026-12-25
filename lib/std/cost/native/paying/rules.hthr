@@ -27,6 +27,7 @@ import native::scope;
 
 namespace Native {
     // ## Values of several types
+
     fn Each_known(us: List<Ty>) → Sort {
         match us {
             [] => Unit,
@@ -51,7 +52,9 @@ namespace Native {
         }
     }
 
-    theorem nth_means(env: Open, us: List<Ty>): ∀ ks: Each_known(us), ∀ v: Vals(us), All_mean(env, us)(ks, v) → ∀ n: ℕ, (nth_known(us)(ks, n)).means(env, numbers(us)(v)(n)) {
+    theorem nth_means(env: Open, us: List<Ty>):
+        ∀ ks: Each_known(us), ∀ v: Vals(us), All_mean(env, us)(ks, v) → ∀ n: ℕ, nth_known(us)(ks, n).means(env, numbers(us)(v)(n))
+    {
         match us {
             [] => λ _ _ _ _ => (),
             [_, .._] with (ih) => λ ks v h n => match n {
@@ -68,7 +71,11 @@ namespace Native {
         }
     }
 
-    theorem known_places_mean({ env: Open }, { known: Table<Known> }, { ts: Scope }, { e: Env(ts) }, h: Knows(ts, env, known, e), us: List<Ty>): ∀ xs: Places(ts, us), All_mean(env, us)(known_places(known, us)(xs), read(us, e)(xs)) {
+    theorem known_places_mean(
+        { env: Open }, { known: Table<Known> }, { ts: Scope }, { e: Env(ts) },
+        h: Knows(ts, env, known, e),
+        us: List<Ty>,
+    ): ∀ xs: Places(ts, us), All_mean(env, us)(known_places(known, us)(xs), read(us, e)(xs)) {
         match us {
             [] => λ _ => (),
             [_, .._] with (ih) => λ xs => ⟨knows_look(h, xs.fst), ih(xs.snd)⟩,
@@ -87,11 +94,13 @@ namespace Native {
     {
         match us {
             [] => λ _ _ _ _ _ h _ => h,
-            [t, .._] with (ih) => λ ts known e ks v h g => ih(_, _, _, ks.snd, v.snd, knows_push(h, ks.fst, v.fst, g.left), g.right),
+            [t, .._] with (ih) =>
+                λ ts known e ks v h g => ih(_, _, _, ks.snd, v.snd, knows_push(h, ks.fst, v.fst, g.left), g.right),
         }
     }
 
     // ## Rules
+
     // What a rule may speak of.
     inductive Source {
         // Variable `k`, or argument `k` of a function: at the start, and now.
@@ -102,13 +111,13 @@ namespace Native {
         // All that was spent, before the loop and up to now.
         spent_before,
         spent,
-        constant
+        constant,
     }
 
     // `low` is at most `high`. Each part has a factor.
     struct Rule {
         low: List<ℕ × Source>,
-        high: List<ℕ × Source>
+        high: List<ℕ × Source>,
     }
 
     fn times_and(k: ℕ, a, b: Option<Balance>) → Option<Balance> {
@@ -136,9 +145,15 @@ namespace Native {
     }
 
     // The sums are right in this run.
-    fn Says(env: Open, at: Source → Option<Balance>, value: Source → ℕ) → Sort { ∀ s: Source, ∀ p: Balance, at(s) = Some(p) → Worth(env, p, value(s)) }
+    fn Says(env: Open, at: Source → Option<Balance>, value: Source → ℕ) → Sort {
+        ∀ s: Source, ∀ p: Balance, at(s) = Some(p) → Worth(env, p, value(s))
+    }
 
-    theorem sum_of_right({ env: Open }, { at: Source → Option<Balance> }, { value: Source → ℕ }, h: Says(env, at, value), xs: List<ℕ × Source>): ∀ p: Balance, sum_of(at, xs) = Some(p) → Worth(env, p, total_of(value, xs)) {
+    theorem sum_of_right(
+        { env: Open }, { at: Source → Option<Balance> }, { value: Source → ℕ },
+        h: Says(env, at, value),
+        xs: List<ℕ × Source>,
+    ): ∀ p: Balance, sum_of(at, xs) = Some(p) → Worth(env, p, total_of(value, xs)) {
         match xs {
             [] => λ p is => {
                 rw(-(Option::some_inj(_, _, is)));
@@ -172,13 +187,20 @@ namespace Native {
         }
     }
 
-    theorem rule_follows({ env: Open }, { at: Source → Option<Balance> }, { value: Source → ℕ }, says: Says(env, at, value), r: Rule, facts: List<Balance>, all: All_hold(env, facts), h: r.checked(facts, at)): r.kept(value) {
+    theorem rule_follows(
+        { env: Open }, { at: Source → Option<Balance> }, { value: Source → ℕ },
+        says: Says(env, at, value),
+        r: Rule, facts: List<Balance>,
+        all: All_hold(env, facts),
+        h: r.checked(facts, at),
+    ): r.kept(value) {
         rw(Rule::checked) in h;
         match one: sum_of(at, r.low) {
             None => impossible_ft(h),
             Some(p) => match two: sum_of(at, r.high) {
                 None => impossible_ft(h),
-                Some(q) => follows_right(facts, h, all, sum_of_right(says, r.low, p, one), sum_of_right(says, r.high, q, two)),
+                Some(q) =>
+                    follows_right(facts, h, all, sum_of_right(says, r.low, p, one), sum_of_right(says, r.high, q, two)),
             },
         }
     }
@@ -194,13 +216,19 @@ namespace Native {
         }
     }
 
-    theorem rule_fact_holds({ env: Open }, { at: Source → Option<Balance> }, { value: Source → ℕ }, says: Says(env, at, value), r: Rule, h: r.kept(value)): All_hold(env, r.fact(at)) {
+    theorem rule_fact_holds(
+        { env: Open }, { at: Source → Option<Balance> }, { value: Source → ℕ },
+        says: Says(env, at, value),
+        r: Rule,
+        h: r.kept(value),
+    ): All_hold(env, r.fact(at)) {
         rw(Rule::fact);
         match one: sum_of(at, r.low) {
             None => (),
             Some(p) => match two: sum_of(at, r.high) {
                 None => (),
-                Some(q) => ⟨at_most_holds(sum_of_right(says, r.low, p, one), sum_of_right(says, r.high, q, two), h), ()⟩,
+                Some(q) =>
+                    ⟨at_most_holds(sum_of_right(says, r.low, p, one), sum_of_right(says, r.high, q, two), h), ()⟩,
             },
         }
     }
@@ -219,7 +247,11 @@ namespace Native {
         }
     }
 
-    theorem facts_of_hold({ env: Open }, { at: Source → Option<Balance> }, { value: Source → ℕ }, says: Says(env, at, value), rules: List<Rule>): All_kept(value, rules) → All_hold(env, facts_of(at, rules)) {
+    theorem facts_of_hold(
+        { env: Open }, { at: Source → Option<Balance> }, { value: Source → ℕ },
+        says: Says(env, at, value),
+        rules: List<Rule>,
+    ): All_kept(value, rules) → All_hold(env, facts_of(at, rules)) {
         match rules {
             [] => λ _ => (),
             [r, .._] with (ih) => λ h => together_hold(env, _, _, rule_fact_holds(says, r, h.left), ih(h.right)),
@@ -227,6 +259,7 @@ namespace Native {
     }
 
     // ## In a loop
+
     fn known_sum_at(k: Known) → Option<Balance> {
         match k {
             sum(p) => Some(p),
@@ -234,7 +267,9 @@ namespace Native {
         }
     }
 
-    theorem known_sum_means({ env: Open }, k: Known, a: ℕ, h: k.means(env, a)): ∀ p: Balance, known_sum_at(k) = Some(p) → Worth(env, p, a) {
+    theorem known_sum_means({ env: Open }, k: Known, a: ℕ, h: k.means(env, a)):
+        ∀ p: Balance, known_sum_at(k) = Some(p) → Worth(env, p, a)
+    {
         match k {
             sum(q) => λ p is => {
                 rw(-(Option::some_inj(_, _, is)));
@@ -246,7 +281,14 @@ namespace Native {
     }
 
     // `us` are the variables at the start and `vs` those now. In a loop they have the same types.
-    fn seen_at(us, vs: List<Ty>, known: Table<Known>, before: Balance, start: Each_known(us), ks: Each_known(vs), so_far: Balance) → Source → Option<Balance> {
+    fn seen_at(
+        us, vs: List<Ty>,
+        known: Table<Known>,
+        before: Balance,
+        start: Each_known(us),
+        ks: Each_known(vs),
+        so_far: Balance,
+    ) → Source → Option<Balance> {
         λ s => match s {
             first(k) => known_sum_at(nth_known(us)(start, k)),
             now(k) => known_sum_at(nth_known(vs)(ks, k)),
@@ -264,7 +306,15 @@ namespace Native {
         }
     }
 
-    fn values_at(us, vs: List<Ty>, { ts: Scope }, e: Env(ts), before: ℕ, start: Vals(us), v: Vals(vs), so_far: ℕ) → Source → ℕ {
+    fn values_at(
+        us, vs: List<Ty>,
+        { ts: Scope },
+        e: Env(ts),
+        before: ℕ,
+        start: Vals(us),
+        v: Vals(vs),
+        so_far: ℕ,
+    ) → Source → ℕ {
         λ s => match s {
             first(k) => numbers(us)(start)(k),
             now(k) => numbers(vs)(v)(k),
@@ -275,7 +325,11 @@ namespace Native {
         }
     }
 
-    theorem place_means({ env: Open }, { known: Table<Known> }, { ts: Scope }, { e: Env(ts) }, h: Knows(ts, env, known, e), n: ℕ): ∀ p: Balance, known_sum_at(known_at(known, n)) = Some(p) → Worth(env, p, held_number(e, n)) {
+    theorem place_means(
+        { env: Open }, { known: Table<Known> }, { ts: Scope }, { e: Env(ts) },
+        h: Knows(ts, env, known, e),
+        n: ℕ,
+    ): ∀ p: Balance, known_sum_at(known_at(known, n)) = Some(p) → Worth(env, p, held_number(e, n)) {
         rw(held_number);
         match there: held(e, n) {
             None => match below_or_ge(n, ts.size) {
@@ -294,10 +348,17 @@ namespace Native {
     }
 
     theorem seen_right(
-        { env: Open }, us, vs: List<Ty>, { known: Table<Known> }, { ts: Scope }, { e: Env(ts) }, h: Knows(ts, env, known, e), { before: Balance }, { b: ℕ }, before_is: Worth(env, before, b), { start: Each_known(us) }, { v0: Vals(us) }, starts: All_mean(env, us)(start, v0), { ks: Each_known(vs) },
-        { v: Vals(vs) }, now_: All_mean(env, vs)(ks, v), { so_far: Balance }, { t: ℕ }, spent_is: Worth(env, so_far, t)
-    ): Says(env, seen_at(us, vs, known, before, start, ks, so_far), values_at(us, vs, e, b, v0, v, t))
-    {
+        { env: Open }, us, vs: List<Ty>, { known: Table<Known> }, { ts: Scope }, { e: Env(ts) },
+        h: Knows(ts, env, known, e),
+        { before: Balance }, { b: ℕ },
+        before_is: Worth(env, before, b),
+        { start: Each_known(us) }, { v0: Vals(us) },
+        starts: All_mean(env, us)(start, v0),
+        { ks: Each_known(vs) }, { v: Vals(vs) },
+        now_: All_mean(env, vs)(ks, v),
+        { so_far: Balance }, { t: ℕ },
+        spent_is: Worth(env, so_far, t),
+    ): Says(env, seen_at(us, vs, known, before, start, ks, so_far), values_at(us, vs, e, b, v0, v, t)) {
         λ s => match s {
             first(k) => known_sum_means(_, _, nth_means(env, us)(start, v0, starts, k)),
             now(k) => known_sum_means(_, _, nth_means(env, vs)(ks, v, now_, k)),

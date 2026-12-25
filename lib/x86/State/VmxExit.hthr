@@ -18,11 +18,13 @@ record VmxExit {
     event: Option<Bits(64)>,
     nextRip: Option<Bits(64)>,
     // Fields that get another value than the usual one.
-    details: VmcsFields
+    details: VmcsFields,
 }
 
 namespace VmxExit {
-    fn plain(code: ℕ) → VmxExit { VmxExit(code = code, qualification = None, linear = None, event = None, nextRip = None, details = []) }
+    fn plain(code: ℕ) → VmxExit {
+        VmxExit(code = code, qualification = None, linear = None, event = None, nextRip = None, details = [])
+    }
 
     fn qualified(code: ℕ, info: Bits(64)) → VmxExit { plain(code) with { qualification = Some(info) } }
 

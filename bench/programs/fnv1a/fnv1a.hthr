@@ -13,4 +13,6 @@ fn fnv1a(xs: List<u8>) → u64 {
 fn mix(h: u64, x: u8) → u64 { (h ⊕ x.resize(64)) * 0x100000001b3 }
 
 // The hash mixes in the bytes from left to right.
-theorem fnv1a_folds(xs: List<u8>): fnv1a(xs) = xs.foldl(mix, 0xcbf29ce484222325) { Loop::each_rule(fnv1a::loop, Refl(), λ rest h => rest.foldl(mix, h) = xs.foldl(mix, 0xcbf29ce484222325), λ x rest h same => same, xs, _, Refl()) }
+theorem fnv1a_folds(xs: List<u8>): fnv1a(xs) = xs.foldl(mix, 0xcbf29ce484222325) {
+    Loop::each_rule(fnv1a::loop, Refl(), λ rest h => rest.foldl(mix, h) = xs.foldl(mix, 0xcbf29ce484222325), λ x rest h same => same, xs, _, Refl())
+}

@@ -29,7 +29,7 @@ import std::num::facts;
 
 struct Vec<A> {
     buffer: List<A>,
-    size: ℕ
+    size: ℕ,
 }
 
 fn Vec::new<A> → Vec<A> { Vec { buffer: [], size: 0 } }
@@ -64,7 +64,9 @@ fn push_all<A>(v: &mut Vec<A>, xs: List<A>) {
 fn push::copies<A>(v: Vec<A>) → ℕ { if v.size = v.buffer.len() { v.buffer.len() } else { 0 } }
 
 // And all pushes together. The loop is the one of `push_all`, counted from outside.
-fn push_all::copies<A>(v: Vec<A>, xs: List<A>) → ℕ { Loop::work(push_all::loop, λ now => push::copies(now.snd), (xs, v)) }
+fn push_all::copies<A>(v: Vec<A>, xs: List<A>) → ℕ {
+    Loop::work(push_all::loop, λ now => push::copies(now.snd), (xs, v))
+}
 
 theorem nine_pushes: {
     let numbers := [2, 7, 1, 8, 2, 8, 1, 8, 2];
@@ -84,7 +86,7 @@ theorem larger_places<A>(old: List<A>, free: A): 2 * old.len() <= larger(old, fr
 }
 
 // A push pays for two copies: what it copies and what is saved grow by 2 at most.
-theorem push_pays<A>(x: A, v: Vec<A>): push::copies(v) + (push(v, x)).saved() <= v.saved() + 2 {
+theorem push_pays<A>(x: A, v: Vec<A>): push::copies(v) + push(v, x).saved() <= v.saved() + 2 {
     rw(push, push::copies);
     if full: v.size = v.buffer.len() {
         let new := larger(v.buffer, x);
@@ -97,7 +99,9 @@ theorem push_pays<A>(x: A, v: Vec<A>): push::copies(v) + (push(v, x)).saved() <=
     }
 }
 
-theorem push_all_pays<A>(v: Vec<A>, xs: List<A>): push_all::copies(v, xs) + (push_all(v, xs)).saved() <= v.saved() + xs.len() * 2 {
+theorem push_all_pays<A>(v: Vec<A>, xs: List<A>):
+    push_all::copies(v, xs) + push_all(v, xs).saved() <= v.saved() + xs.len() * 2
+{
     Loop::each_amortized(push_all::loop, Refl(), push::copies, Vec::saved, 2, push_pays, xs, v)
 }
 

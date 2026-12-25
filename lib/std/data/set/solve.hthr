@@ -41,7 +41,9 @@ fn set_eval<S, A>(d: DecSet<S, A>, x: A, e: SetExpr<S>) → Bool {
     }
 }
 
-theorem set_expr_agrees<S, A>(d: DecSet<S, A>, env: SetEnv<S, A>(d), x: A, e: SetExpr<S>): d.has(set_denote(d, env, e), x) = set_eval(d, x, e) {
+theorem set_expr_agrees<S, A>(
+    d: DecSet<S, A>, env: SetEnv<S, A>(d), x: A, e: SetExpr<S>,
+): d.has(set_denote(d, env, e), x) = set_eval(d, x, e) {
     match e {
         SetExprEmpty => d.has_empty(x),
         SAtom(a) => Refl(),
@@ -53,4 +55,9 @@ theorem set_expr_agrees<S, A>(d: DecSet<S, A>, env: SetEnv<S, A>(d), x: A, e: Se
     }
 }
 
-theorem set_solve<S, A>(d: DecSet<S, A>, env: SetEnv<S, A>(d), x: A, e: SetExpr<S>, verdict: set_eval(d, x, e)): d.has(set_denote(d, env, e), x) { set_expr_agrees(d, env, x, e).trans(verdict) }
+theorem set_solve<S, A>(
+    d: DecSet<S, A>, env: SetEnv<S, A>(d), x: A, e: SetExpr<S>,
+    verdict: set_eval(d, x, e),
+): d.has(set_denote(d, env, e), x) {
+    set_expr_agrees(d, env, x, e).trans(verdict)
+}

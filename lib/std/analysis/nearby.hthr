@@ -12,29 +12,45 @@ struct Step<K: OrderedField>(d: K → Sort, x: K, y: K, h: K) {
 namespace Step<K: OrderedField>({ d: K → Sort }, { x, y, h: K }) {
     theorem nonneg(s: Step(d, x, y, h)): 0 <= h { s.near.nonneg }
 
-    theorem widen({ all: K → Sort }, s: Step(d, x, y, h), inside: ∀ x: K, d(x) → all(x)): Step(all, x, y, h) { ⟨inside(x, s.dx), inside(y, s.dy), s.near⟩ }
+    theorem widen({ all: K → Sort }, s: Step(d, x, y, h), inside: ∀ x: K, d(x) → all(x)): Step(all, x, y, h) {
+        ⟨inside(x, s.dx), inside(y, s.dy), s.near⟩
+    }
 
     // The step that `f` makes of it.
-    theorem map({ u: K → Sort }, { f: K → K }, { l: K }, s: Step(d, x, y, h), maps: ∀ x: K, d(x) → u(f(x)), close: |f(y) - f(x)| <= l): Step(u, f(x), f(y), l) {
+    theorem map(
+        { u: K → Sort }, { f: K → K }, { l: K },
+        s: Step(d, x, y, h),
+        maps: ∀ x: K, d(x) → u(f(x)),
+        close: |f(y) - f(x)| <= l,
+    ): Step(u, f(x), f(y), l) {
         ⟨maps(x, s.dx), maps(y, s.dy), close⟩
     }
 }
 
 // `P(x, y, h)` holds for all steps from `x` to `y` that are short enough, where
 // `h` is any bound on their length.
-fn Nearby<K: OrderedField>(d: K → Sort, P: K → K → K → Sort) → Sort { ∃ t: K, 0 < t ∧ (∀ x, y, h: K, Step(d, x, y, h) → h <= t → P(x, y, h)) }
+fn Nearby<K: OrderedField>(d: K → Sort, P: K → K → K → Sort) → Sort {
+    ∃ t: K, 0 < t ∧ (∀ x, y, h: K, Step(d, x, y, h) → h <= t → P(x, y, h))
+}
 
 namespace Nearby<K: OrderedField>({ d: K → Sort }) {
     theorem within({ t: K }, ht: 0 < t): Nearby(d, λ _ _ h => h <= t) { ⟨t, ht, λ x y h s small => small⟩ }
 
-    theorem and({ P, Q: K → K → K → Sort }, hp: Nearby(d, P), hq: Nearby(d, Q)): Nearby(d, λ x y h => P(x, y, h) ∧ Q(x, y, h)) {
+    theorem and(
+        { P, Q: K → K → K → Sort },
+        hp: Nearby(d, P), hq: Nearby(d, Q),
+    ): Nearby(d, λ x y h => P(x, y, h) ∧ Q(x, y, h)) {
         let ⟨a, ha, p⟩ := hp;
         let ⟨b, hb, q⟩ := hq;
         let ⟨v, hv, va, vb⟩ := K.below_both(ha, hb);
         ⟨v, hv, λ x y h s small => ⟨p(x, y, h, s, by linarith), q(x, y, h, s, by linarith)⟩⟩
     }
 
-    theorem map({ P, Q: K → K → K → Sort }, hp: Nearby(d, P), f: ∀ x, y, h: K, Step(d, x, y, h) → P(x, y, h) → Q(x, y, h)): Nearby(d, Q) {
+    theorem map(
+        { P, Q: K → K → K → Sort },
+        hp: Nearby(d, P),
+        f: ∀ x, y, h: K, Step(d, x, y, h) → P(x, y, h) → Q(x, y, h),
+    ): Nearby(d, Q) {
         let ⟨t, ht, p⟩ := hp;
         ⟨t, ht, λ x y h s small => f(x, y, h, s, p(x, y, h, s, small))⟩
     }

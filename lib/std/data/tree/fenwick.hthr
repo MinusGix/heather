@@ -41,13 +41,17 @@ namespace FenwickTree {
 
     theorem half_odd(a: ℕ): (2 * a + 1) / 2 = a ∧ (2 * a + 1) % 2 = 1 { Nat::div_mod_unique(by omega, by omega) }
 
-    theorem start_even(a: ℕ): start(2 * a) = 2 * a { start_eq(2 * a).trans(Condition::skipped((half_even(a)).right)) }
+    theorem start_even(a: ℕ): start(2 * a) = 2 * a { start_eq(2 * a).trans(Condition::skipped(half_even(a).right)) }
 
-    theorem start_odd(a: ℕ): start(2 * a + 1) = 2 * start(a) { Eq::trans(start_eq(2 * a + 1), Eq::trans(Condition::taken((half_odd(a)).right), by rw((half_odd(a)).left))) }
+    theorem start_odd(a: ℕ): start(2 * a + 1) = 2 * start(a) {
+        Eq::trans(start_eq(2 * a + 1), Eq::trans(Condition::taken(half_odd(a).right), by rw(half_odd(a).left)))
+    }
 
-    theorem next_even(b: ℕ): next(2 * b) = 2 * b + 1 { next_eq(2 * b).trans(Condition::skipped((half_even(b)).right)) }
+    theorem next_even(b: ℕ): next(2 * b) = 2 * b + 1 { next_eq(2 * b).trans(Condition::skipped(half_even(b).right)) }
 
-    theorem next_odd(b: ℕ): next(2 * b + 1) = 2 * next(b) + 1 { Eq::trans(next_eq(2 * b + 1), Eq::trans(Condition::taken((half_odd(b)).right), by rw((half_odd(b)).left))) }
+    theorem next_odd(b: ℕ): next(2 * b + 1) = 2 * next(b) + 1 {
+        Eq::trans(next_eq(2 * b + 1), Eq::trans(Condition::taken(half_odd(b).right), by rw(half_odd(b).left)))
+    }
 
     theorem even_or_odd(n: ℕ): (∃ a: ℕ, n = 2 * a) ∨ (∃ a: ℕ, n = 2 * a + 1) {
         let parts := Nat::div_add_mod(n, 2);
@@ -58,77 +62,99 @@ namespace FenwickTree {
     // So a claim holds for all numbers if it holds for `2 * a`, and passes from `a` to
     // `2 * a + 1`.
     theorem by_halves.[u](P: ℕ → Sort(u), even: ∀ a: ℕ, P(2 * a), odd: ∀ a: ℕ, P(a) → P(2 * a + 1), n: ℕ): P(n) {
-        Nat::strong_induction(P, λ n smaller => match even_or_odd(n) {
-            Inl(⟨a, e⟩) => {
-                rw(e);
-                even(a)
+        Nat::strong_induction(
+            P,
+            λ n smaller => match even_or_odd(n) {
+                Inl(⟨a, e⟩) => {
+                    rw(e);
+                    even(a)
+                },
+                Inr(⟨a, e⟩) => {
+                    rw(e);
+                    odd(a, smaller(a, by omega))
+                },
             },
-            Inr(⟨a, e⟩) => {
-                rw(e);
-                odd(a, smaller(a, by omega))
-            },
-        }, n)
+            n,
+        )
     }
 
     theorem start_le(j: ℕ): start(j) <= j {
-        by_halves(λ j => start(j) <= j, λ a => {
-            let e := start_even(a);
-            by omega
-        }, λ a ih => {
-            let e := start_odd(a);
-            by omega
-        }, j)
+        by_halves(
+            λ j => start(j) <= j,
+            λ a => {
+                let e := start_even(a);
+                by omega
+            },
+            λ a ih => {
+                let e := start_odd(a);
+                by omega
+            },
+            j,
+        )
     }
 
     theorem lt_next(i: ℕ): i < next(i) {
-        by_halves(λ i => i < next(i), λ b => {
-            let e := next_even(b);
-            by omega
-        }, λ b ih => {
-            let e := next_odd(b);
-            by omega
-        }, i)
+        by_halves(
+            λ i => i < next(i),
+            λ b => {
+                let e := next_even(b);
+                by omega
+            },
+            λ b ih => {
+                let e := next_odd(b);
+                by omega
+            },
+            i,
+        )
     }
 
     // Slot `j` has the numbers from `start(j)` to `j`. If `i` is one of them, so is
     // `next(i)`, and the other way round. Only slot `i` ends before `next(i)`.
     theorem has_next(j: ℕ): ∀ i: ℕ, ¬(j = i) → (start(j) <= i ∧ i <= j ↔ start(j) <= next(i) ∧ next(i) <= j) {
-        by_halves(λ j => ∀ i: ℕ, ¬(j = i) → (start(j) <= i ∧ i <= j ↔ start(j) <= next(i) ∧ next(i) <= j), λ a i other => {
-            let here := start_even(a);
-            match even_or_odd(i) {
-                Inl(⟨b, e⟩) => {
-                    let up := next_even(b);
-                    rw(e);
-                    ⟨λ h => ⟨by omega, by omega⟩, λ h => ⟨by omega, by omega⟩⟩
-                },
-                Inr(⟨b, e⟩) => {
-                    let up := next_odd(b);
-                    rw(e);
-                    ⟨λ h => ⟨by omega, by omega⟩, λ h => ⟨by omega, by omega⟩⟩
-                },
-            }
-        }, λ a ih i other => {
-            let here := start_odd(a);
-            match even_or_odd(i) {
-                Inl(⟨b, e⟩) => {
-                    let up := next_even(b);
-                    rw(e);
-                    ⟨λ h => ⟨by omega, by omega⟩, λ h => ⟨by omega, by omega⟩⟩
-                },
-                Inr(⟨b, e⟩) => {
-                    let up := next_odd(b);
-                    let ⟨there, back⟩ := ih(b, by omega);
-                    rw(e);
-                    ⟨λ h => {
-                        let half := there(⟨by omega, by omega⟩);
-                        ⟨by omega, by omega⟩
-                    }, λ h => {
-                        let half := back(⟨by omega, by omega⟩);
-                        ⟨by omega, by omega⟩
-                    }⟩
-                },
-            }
-        }, j)
+        by_halves(
+            λ j => ∀ i: ℕ, ¬(j = i) → (start(j) <= i ∧ i <= j ↔ start(j) <= next(i) ∧ next(i) <= j),
+            λ a i other => {
+                let here := start_even(a);
+                match even_or_odd(i) {
+                    Inl(⟨b, e⟩) => {
+                        let up := next_even(b);
+                        rw(e);
+                        ⟨λ h => ⟨by omega, by omega⟩, λ h => ⟨by omega, by omega⟩⟩
+                    },
+                    Inr(⟨b, e⟩) => {
+                        let up := next_odd(b);
+                        rw(e);
+                        ⟨λ h => ⟨by omega, by omega⟩, λ h => ⟨by omega, by omega⟩⟩
+                    },
+                }
+            },
+            λ a ih i other => {
+                let here := start_odd(a);
+                match even_or_odd(i) {
+                    Inl(⟨b, e⟩) => {
+                        let up := next_even(b);
+                        rw(e);
+                        ⟨λ h => ⟨by omega, by omega⟩, λ h => ⟨by omega, by omega⟩⟩
+                    },
+                    Inr(⟨b, e⟩) => {
+                        let up := next_odd(b);
+                        let ⟨there, back⟩ := ih(b, by omega);
+                        rw(e);
+                        ⟨
+                            λ h => {
+                                let half := there(⟨by omega, by omega⟩);
+                                ⟨by omega, by omega⟩
+                            },
+                            λ h => {
+                                let half := back(⟨by omega, by omega⟩);
+                                ⟨by omega, by omega⟩
+                            },
+                        ⟩
+                    },
+                }
+            },
+            j,
+        )
     }
 }
 
@@ -154,7 +180,9 @@ namespace FenwickTree<A: AddCommMonoid> {
         if i < xs.len() {
             have up: i < next(i) := lt_next(i);
             add_from(xs.update(i, λ x => x + d), next(i), d)
-        } else { xs }
+        } else {
+            xs
+        }
     }
 
     // `n` zeros.
@@ -175,12 +203,14 @@ namespace FenwickTree<A: AddCommMonoid> {
         }
     }
 
-    fn of(xs: List<A>) → FenwickTree<A> { (new(xs.len())).add_all(0, xs) }
+    fn of(xs: List<A>) → FenwickTree<A> { new(xs.len()).add_all(0, xs) }
 }
 
 // What `add` does to one slot: it adds `d` if the slot has number `i`, and else nothing.
 namespace FenwickTree<A: AddCommMonoid> {
-    theorem slot_update_here(xs: List<A>, i: ℕ, d: A, inside: i < xs.len()): slot(xs.update(i, λ x => x + d), i) = slot(xs, i) + d {
+    theorem slot_update_here(xs: List<A>, i: ℕ, d: A, inside: i < xs.len()):
+        slot(xs.update(i, λ x => x + d), i) = slot(xs, i) + d
+    {
         match xs generalizing (i, inside) {
             [] => match (by omega: Empty) {},
             [_, .._] with (ih) => match i {
@@ -190,9 +220,17 @@ namespace FenwickTree<A: AddCommMonoid> {
         }
     }
 
-    theorem slot_update_other(xs: List<A>, i, j: ℕ, d: A, other: ¬(j = i)): slot(xs.update(i, λ x => x + d), j) = slot(xs, j) { cong(λ o => or_pad(o, 0), _, _, nth_update_other(xs, i, λ x => x + d, j, other)) }
+    theorem slot_update_other(xs: List<A>, i, j: ℕ, d: A, other: ¬(j = i)):
+        slot(xs.update(i, λ x => x + d), j) = slot(xs, j)
+    {
+        cong(λ o => or_pad(o, 0), _, _, nth_update_other(xs, i, λ x => x + d, j, other))
+    }
 
-    theorem add_from_inside({ xs: List<A> }, { i: ℕ }, d: A, inside: i < xs.len()): add_from(xs, i, d) = add_from(xs.update(i, λ x => x + d), next(i), d) { add_from_eq(xs, i, d).trans(Condition::taken(inside)) }
+    theorem add_from_inside({ xs: List<A> }, { i: ℕ }, d: A, inside: i < xs.len()):
+        add_from(xs, i, d) = add_from(xs.update(i, λ x => x + d), next(i), d)
+    {
+        add_from_eq(xs, i, d).trans(Condition::taken(inside))
+    }
 
     theorem add_from_outside({ xs: List<A> }, { i: ℕ }, d: A, outside: xs.len() <= i): add_from(xs, i, d) = xs {
         have no: ¬(i < xs.len()) := by omega;
@@ -200,7 +238,11 @@ namespace FenwickTree<A: AddCommMonoid> {
     }
 
     // `rounds` is at least how often `add_from` goes on.
-    theorem slot_without(rounds: ℕ, xs: List<A>, i, j: ℕ, d: A, enough: xs.len() <= i + rounds, without: ¬(start(j) <= i ∧ i <= j)): slot(add_from(xs, i, d), j) = slot(xs, j) {
+    theorem slot_without(
+        rounds: ℕ, xs: List<A>, i, j: ℕ, d: A,
+        enough: xs.len() <= i + rounds,
+        without: ¬(start(j) <= i ∧ i <= j),
+    ): slot(add_from(xs, i, d), j) = slot(xs, j) {
         match rounds generalizing (xs, i, enough, without) {
             0 => by rw(add_from_outside(xs := xs, i := i, d, by omega)),
             k + 1 with (ih) => if inside: i < xs.len() {
@@ -210,12 +252,19 @@ namespace FenwickTree<A: AddCommMonoid> {
                 };
                 let up := lt_next(i);
                 rw(add_from_inside(d, inside));
-                ih(xs.update(i, λ x => x + d), next(i), by omega, λ h => without((has_next(j, i, other)).mpr(h))).trans(slot_update_other(xs, i, j, d, other))
-            } else { by rw(add_from_outside(xs := xs, i := i, d, by omega)) },
+                ih(xs.update(i, λ x => x + d), next(i), by omega, λ h => without(has_next(j, i, other).mpr(h))).trans(slot_update_other(xs, i, j, d, other))
+            } else {
+                by rw(add_from_outside(xs := xs, i := i, d, by omega))
+            },
         }
     }
 
-    theorem slot_with(rounds: ℕ, xs: List<A>, i, j: ℕ, d: A, enough: xs.len() <= i + rounds, inside: j < xs.len(), has: start(j) <= i ∧ i <= j): slot(add_from(xs, i, d), j) ≈ slot(xs, j) + d {
+    theorem slot_with(
+        rounds: ℕ, xs: List<A>, i, j: ℕ, d: A,
+        enough: xs.len() <= i + rounds,
+        inside: j < xs.len(),
+        has: start(j) <= i ∧ i <= j,
+    ): slot(add_from(xs, i, d), j) ≈ slot(xs, j) + d {
         match rounds generalizing (xs, i, enough, inside, has) {
             0 => match (by omega: Empty) {},
             k + 1 with (ih) => {
@@ -227,9 +276,10 @@ namespace FenwickTree<A: AddCommMonoid> {
                     have later: ¬(start(i) <= next(i) ∧ next(i) <= i) := λ h => by omega;
                     A.same_of_eq(slot_without(k, xs.update(i, λ x => x + d), next(i), i, d, by omega, later).trans(slot_update_here(xs, i, d, in_i)))
                 } else {
-                    have first: slot(xs.update(i, λ x => x + d), j) = slot(xs, j) := slot_update_other(xs, i, j, d, same);
+                    have first: slot(xs.update(i, λ x => x + d), j) = slot(xs, j) :=
+                        slot_update_other(xs, i, j, d, same);
                     rw(-first);
-                    ih(xs.update(i, λ x => x + d), next(i), by omega, by omega, (has_next(j, i, same)).mp(has))
+                    ih(xs.update(i, λ x => x + d), next(i), by omega, by omega, has_next(j, i, same).mp(has))
                 }
             },
         }
@@ -238,71 +288,101 @@ namespace FenwickTree<A: AddCommMonoid> {
 
 // What it does to the sums.
 namespace FenwickTree<A: AddCommMonoid> {
-    theorem len_add_from(rounds: ℕ, xs: List<A>, i: ℕ, d: A, enough: xs.len() <= i + rounds): add_from(xs, i, d).len() = xs.len() {
+    theorem len_add_from(
+        rounds: ℕ, xs: List<A>, i: ℕ, d: A,
+        enough: xs.len() <= i + rounds,
+    ): add_from(xs, i, d).len() = xs.len() {
         match rounds generalizing (xs, i, enough) {
             0 => by rw(add_from_outside(xs := xs, i := i, d, by omega)),
             k + 1 with (ih) => if inside: i < xs.len() {
                 let up := lt_next(i);
                 rw(add_from_inside(d, inside), ih(xs.update(i, λ x => x + d), next(i), by omega));
                 by omega
-            } else { by rw(add_from_outside(xs := xs, i := i, d, by omega)) },
+            } else {
+                by rw(add_from_outside(xs := xs, i := i, d, by omega))
+            },
         }
     }
 
-    theorem sum_below_succ(xs: List<A>, j: ℕ): sum_below(xs, Succ(j)) = slot(xs, j) + sum_below(xs, start(j)) { sum_below_eq(xs, Succ(j)) }
-
-    theorem sum_after(xs: List<A>, i: ℕ, d: A, n: ℕ): n <= i → sum_below(add_from(xs, i, d), n) = sum_below(xs, n) {
-        Nat::strong_induction(λ n => n <= i → sum_below(add_from(xs, i, d), n) = sum_below(xs, n), λ n smaller => match n {
-            0 => λ _ => sum_below_eq(add_from(xs, i, d), 0).trans(sum_below_eq(xs, 0).symm),
-            j + 1 => λ before => {
-                let low := start_le(j);
-                have without: ¬(start(j) <= i ∧ i <= j) := λ h => by omega;
-                rw(sum_below_succ(add_from(xs, i, d), j), sum_below_succ(xs, j), slot_without(xs.len(), xs, i, j, d, by omega, without), smaller(start(j), by omega, by omega));
-                Refl()
-            },
-        }, n)
+    theorem sum_below_succ(xs: List<A>, j: ℕ): sum_below(xs, Succ(j)) = slot(xs, j) + sum_below(xs, start(j)) {
+        sum_below_eq(xs, Succ(j))
     }
 
-    theorem sum_before(xs: List<A>, i: ℕ, d: A, n: ℕ): i < n → n <= xs.len() → sum_below(add_from(xs, i, d), n) ≈ sum_below(xs, n) + d {
-        Nat::strong_induction(λ n => i < n → n <= xs.len() → sum_below(add_from(xs, i, d), n) ≈ sum_below(xs, n) + d, λ n smaller => match n {
-            0 => λ none => match (by omega: Empty) {},
-            j + 1 => λ in_i in_n => {
-                let low := start_le(j);
-                rw(sum_below_succ(add_from(xs, i, d), j), sum_below_succ(xs, j));
-                if has: start(j) <= i {
-                    rw(sum_after(xs, i, d, start(j), has));
-                    calc {
-                        slot(add_from(xs, i, d), j) + sum_below(xs, start(j)) ≈ (slot(xs, j) + d) + sum_below(xs, start(j)) := A.add_congr(slot_with(xs.len(), xs, i, j, d, by omega, by omega, ⟨has, by omega⟩), A.refl(_)),
-                        _ ≈ (slot(xs, j) + sum_below(xs, start(j))) + d := by abel,
-                    }
-                } else {
-                    have without: ¬(start(j) <= i ∧ i <= j) := λ h => has(h.left);
-                    rw(slot_without(xs.len(), xs, i, j, d, by omega, without));
-                    A.trans(A.add_congr(A.refl(_), smaller(start(j), by omega, by omega, by omega)), A.symm(A.add_assoc(_, _, _)))
-                }
+    theorem sum_after(xs: List<A>, i: ℕ, d: A, n: ℕ): n <= i → sum_below(add_from(xs, i, d), n) = sum_below(xs, n) {
+        Nat::strong_induction(
+            λ n => n <= i → sum_below(add_from(xs, i, d), n) = sum_below(xs, n),
+            λ n smaller => match n {
+                0 => λ _ => sum_below_eq(add_from(xs, i, d), 0).trans(sum_below_eq(xs, 0).symm),
+                j + 1 => λ before => {
+                    let low := start_le(j);
+                    have without: ¬(start(j) <= i ∧ i <= j) := λ h => by omega;
+                    rw(sum_below_succ(add_from(xs, i, d), j), sum_below_succ(xs, j), slot_without(xs.len(), xs, i, j, d, by omega, without), smaller(start(j), by omega, by omega));
+                    Refl()
+                },
             },
-        }, n)
+            n,
+        )
+    }
+
+    theorem sum_before(xs: List<A>, i: ℕ, d: A, n: ℕ):
+        i < n → n <= xs.len() → sum_below(add_from(xs, i, d), n) ≈ sum_below(xs, n) + d
+    {
+        Nat::strong_induction(
+            λ n => i < n → n <= xs.len() → sum_below(add_from(xs, i, d), n) ≈ sum_below(xs, n) + d,
+            λ n smaller => match n {
+                0 => λ none => match (by omega: Empty) {},
+                j + 1 => λ in_i in_n => {
+                    let low := start_le(j);
+                    rw(sum_below_succ(add_from(xs, i, d), j), sum_below_succ(xs, j));
+                    if has: start(j) <= i {
+                        rw(sum_after(xs, i, d, start(j), has));
+                        calc {
+                            slot(add_from(xs, i, d), j) + sum_below(xs, start(j)) ≈ (slot(xs, j) + d) + sum_below(xs, start(j)) := A.add_congr(slot_with(xs.len(), xs, i, j, d, by omega, by omega, ⟨has, by omega⟩), A.refl(_)),
+                            _ ≈ (slot(xs, j) + sum_below(xs, start(j))) + d := by abel,
+                        }
+                    } else {
+                        have without: ¬(start(j) <= i ∧ i <= j) := λ h => has(h.left);
+                        rw(slot_without(xs.len(), xs, i, j, d, by omega, without));
+                        A.trans(A.add_congr(A.refl(_), smaller(start(j), by omega, by omega, by omega)), A.symm(A.add_assoc(_, _, _)))
+                    }
+                },
+            },
+            n,
+        )
     }
 }
 
 // The laws.
 namespace FenwickTree<A: AddCommMonoid> {
-    theorem size_new(n: ℕ): (new<A>(n)).size() = n { len_replicate(n, 0) }
+    theorem size_new(n: ℕ): new<A>(n).size() = n { len_replicate(n, 0) }
 
-    theorem size_add(t: FenwickTree<A>, i: ℕ, d: A): t.add(i, d).size() = t.size() { len_add_from(t.size(), t.slots, i, d, by omega) }
+    theorem size_add(t: FenwickTree<A>, i: ℕ, d: A): t.add(i, d).size() = t.size() {
+        len_add_from(t.size(), t.slots, i, d, by omega)
+    }
 
     theorem lt_min({ i, a, b: ℕ }, in_a: i < a, in_b: i < b): i < min(a, b) { le_min(_, _, _, in_a, in_b) }
 
-    theorem prefix_of_add(t: FenwickTree<A>, i, n: ℕ, d: A): t.add(i, d).prefix(n) = sum_below(add_from(t.slots, i, d), min(n, t.size())) { cong(λ size => sum_below(add_from(t.slots, i, d), min(n, size)), _, _, size_add(t, i, d)) }
+    theorem prefix_of_add(t: FenwickTree<A>, i, n: ℕ, d: A):
+        t.add(i, d).prefix(n) = sum_below(add_from(t.slots, i, d), min(n, t.size()))
+    {
+        cong(λ size => sum_below(add_from(t.slots, i, d), min(n, size)), _, _, size_add(t, i, d))
+    }
 
     // Adding to number `i` adds to each sum that has it,
-    theorem prefix_add(t: FenwickTree<A>, { i, n: ℕ }, d: A, inside: i < t.size(), has: i < n): t.add(i, d).prefix(n) ≈ t.prefix(n) + d {
+    theorem prefix_add(
+        t: FenwickTree<A>, { i, n: ℕ }, d: A,
+        inside: i < t.size(),
+        has: i < n,
+    ): t.add(i, d).prefix(n) ≈ t.prefix(n) + d {
         rw(prefix_of_add(t, i, n, d));
         sum_before(t.slots, i, d, min(n, t.size()), lt_min(has, inside), min_le_r(n, t.size()))
     }
 
     // and changes no other.
-    theorem prefix_add_other(t: FenwickTree<A>, { i, n: ℕ }, d: A, before: n <= i): t.add(i, d).prefix(n) = t.prefix(n) {
+    theorem prefix_add_other(
+        t: FenwickTree<A>, { i, n: ℕ }, d: A,
+        before: n <= i,
+    ): t.add(i, d).prefix(n) = t.prefix(n) {
         rw(prefix_of_add(t, i, n, d));
         sum_after(t.slots, i, d, min(n, t.size()), le_trans(_, _, _, min_le_l(n, t.size()), before))
     }
@@ -318,24 +398,32 @@ namespace FenwickTree<A: AddCommMonoid> {
     }
 
     theorem sum_zeros(size, n: ℕ): sum_below(List::replicate<A>(size, 0), n) ≈ 0 {
-        Nat::strong_induction(λ n => sum_below(List::replicate<A>(size, 0), n) ≈ 0, λ n smaller => match n {
-            0 => A.same_of_eq(sum_below_eq(List::replicate<A>(size, 0), 0)),
-            j + 1 => {
-                rw(sum_below_succ(List::replicate<A>(size, 0), j), slot_zeros(size, j));
-                let low := start_le(j);
-                A.trans(A.zero_add(_), smaller(start(j), by omega))
+        Nat::strong_induction(
+            λ n => sum_below(List::replicate<A>(size, 0), n) ≈ 0,
+            λ n smaller => match n {
+                0 => A.same_of_eq(sum_below_eq(List::replicate<A>(size, 0), 0)),
+                j + 1 => {
+                    rw(sum_below_succ(List::replicate<A>(size, 0), j), slot_zeros(size, j));
+                    let low := start_le(j);
+                    A.trans(A.zero_add(_), smaller(start(j), by omega))
+                },
             },
-        }, n)
+            n,
+        )
     }
 
-    theorem prefix_new(size, n: ℕ): (new<A>(size)).prefix(n) ≈ 0 { sum_zeros(size, _) }
+    theorem prefix_new(size, n: ℕ): new<A>(size).prefix(n) ≈ 0 { sum_zeros(size, _) }
 
-    theorem prefix_add_all(xs: List<A>, t: FenwickTree<A>, i, n: ℕ, room: i + xs.len() <= t.size()): t.add_all(i, xs).prefix(n) ≈ t.prefix(n) + xs.take(n - i).sum(λ x => x) {
+    theorem prefix_add_all(
+        xs: List<A>, t: FenwickTree<A>, i, n: ℕ,
+        room: i + xs.len() <= t.size(),
+    ): t.add_all(i, xs).prefix(n) ≈ t.prefix(n) + xs.take(n - i).sum(λ x => x) {
         match xs generalizing (t, i, room) {
             [] => A.symm(A.add_zero(t.prefix(n))),
             [x, ..r] with (ih) => {
                 let size := size_add(t, i, x);
-                have rest: t.add(i, x).add_all(i + 1, r).prefix(n) ≈ t.add(i, x).prefix(n) + r.take(n - (i + 1)).sum(λ x => x) := ih(t.add(i, x), i + 1, by omega);
+                have rest: t.add(i, x).add_all(i + 1, r).prefix(n) ≈ t.add(i, x).prefix(n) + r.take(n - (i + 1)).sum(λ x => x) :=
+                    ih(t.add(i, x), i + 1, by omega);
                 if has: i < n {
                     have one: n - i = Succ(n - (i + 1)) := by omega;
                     rw(one);
@@ -353,8 +441,8 @@ namespace FenwickTree<A: AddCommMonoid> {
     }
 
     // A tree that is made of a list has the sums of the list.
-    theorem prefix_of(xs: List<A>, n: ℕ): (of(xs)).prefix(n) ≈ xs.take(n).sum(λ x => x) {
-        have room: 0 + xs.len() <= (new<A>(xs.len())).size() := {
+    theorem prefix_of(xs: List<A>, n: ℕ): of(xs).prefix(n) ≈ xs.take(n).sum(λ x => x) {
+        have room: 0 + xs.len() <= new<A>(xs.len()).size() := {
             rw(size_new(xs.len()));
             by omega
         };
@@ -386,14 +474,23 @@ namespace FenwickTree<K: CommRing> {
     // The sum from `low` up to `high`, without `high`.
     fn range(t: FenwickTree<K>, low, high: ℕ) → K { t.prefix(high) - t.prefix(low) }
 
-    theorem range_of(xs: List<K>, { low, high: ℕ }, h: low <= high): (of(xs)).range(low, high) ≈ xs.window(low, high).sum(λ x => x) {
-        have parts: (of(xs)).prefix(low) + xs.window(low, high).sum(λ x => x) ≈ (of(xs)).prefix(high) := prefix_between(xs, h);
+    theorem range_of(xs: List<K>, { low, high: ℕ }, h: low <= high):
+        of(xs).range(low, high) ≈ xs.window(low, high).sum(λ x => x)
+    {
+        have parts: of(xs).prefix(low) + xs.window(low, high).sum(λ x => x) ≈ of(xs).prefix(high) :=
+            prefix_between(xs, h);
         difference(parts)
     }
 
     // Adding to a number adds to the ranges that have it.
-    theorem range_add(t: FenwickTree<K>, { i, low, high: ℕ }, d: K, inside: i < t.size(), from: low <= i, to: i < high): t.add(i, d).range(low, high) ≈ t.range(low, high) + d {
-        have moved: t.prefix(low) + (t.range(low, high) + d) ≈ t.add(i, d).prefix(high) := K.trans(regroup(t.prefix(low), t.prefix(high), d), K.symm(prefix_add(t, d, inside, to)));
+    theorem range_add(
+        t: FenwickTree<K>, { i, low, high: ℕ }, d: K,
+        inside: i < t.size(),
+        from: low <= i,
+        to: i < high,
+    ): t.add(i, d).range(low, high) ≈ t.range(low, high) + d {
+        have moved: t.prefix(low) + (t.range(low, high) + d) ≈ t.add(i, d).prefix(high) :=
+            K.trans(regroup(t.prefix(low), t.prefix(high), d), K.symm(prefix_add(t, d, inside, to)));
         rw(-(prefix_add_other(t, d, from))) in moved;
         difference(moved)
     }
@@ -405,11 +502,14 @@ namespace FenwickTree {
 
     theorem some_slots: some.slots = [5, 7, 7, 15] { Refl() }
 
-    theorem some_prefix: some.prefix(3) = 14 ∧ (some.add(1, 10)).prefix(3) = 24 { ⟨Refl(), Refl()⟩ }
+    theorem some_prefix: some.prefix(3) = 14 ∧ some.add(1, 10).prefix(3) = 24 { ⟨Refl(), Refl()⟩ }
 
     // On ℕ a range is a difference as well, since a sum only grows.
-    theorem count_between(xs: List<ℕ>, { low, high: ℕ }, h: low <= high): (of(xs)).prefix(high) - (of(xs)).prefix(low) = xs.window(low, high).sum(λ x => x) {
-        have parts: (of(xs)).prefix(low) + xs.window(low, high).sum(λ x => x) = (of(xs)).prefix(high) := prefix_between(xs, h);
+    theorem count_between(xs: List<ℕ>, { low, high: ℕ }, h: low <= high):
+        of(xs).prefix(high) - of(xs).prefix(low) = xs.window(low, high).sum(λ x => x)
+    {
+        have parts: of(xs).prefix(low) + xs.window(low, high).sum(λ x => x) = of(xs).prefix(high) :=
+            prefix_between(xs, h);
         by omega
     }
 }

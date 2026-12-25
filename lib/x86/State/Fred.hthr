@@ -21,13 +21,17 @@ record FredConfig {
     skippedLines: Bits(3),
     // For external interrupts of kernel code.
     interruptLevel: StackLevel,
-    handlerPage: Bits(52)
+    handlerPage: Bits(52),
 }
 
 namespace FredConfig {
-    fn toBits(c: FredConfig) → Bits(64) { c.handlerPage.append(bv(0, 1)).append(c.interruptLevel).append(c.skippedLines).append(bv(0, 2)).append(Bits::ofBool(1, c.skipsSlot)).append(bv(0, 1)).append(c.level) }
+    fn toBits(c: FredConfig) → Bits(64) {
+        c.handlerPage.append(bv(0, 1)).append(c.interruptLevel).append(c.skippedLines).append(bv(0, 2)).append(Bits::ofBool(1, c.skipsSlot)).append(bv(0, 1)).append(c.level)
+    }
 
-    fn ofBits(x: Bits(64)) → FredConfig { FredConfig(level = x.slice(0, 2), skipsSlot = x.bit(3), skippedLines = x.slice(6, 3), interruptLevel = x.slice(9, 2), handlerPage = x.slice(12, 52)) }
+    fn ofBits(x: Bits(64)) → FredConfig {
+        FredConfig(level = x.slice(0, 2), skipsSlot = x.bit(3), skippedLines = x.slice(6, 3), interruptLevel = x.slice(9, 2), handlerPage = x.slice(12, 52))
+    }
 }
 
 record Fred {
@@ -38,11 +42,13 @@ record Fred {
     // For stack levels 1 to 3. Level 0 uses the one saved for privilege level 0.
     ssp1: Bits(64),
     ssp2: Bits(64),
-    ssp3: Bits(64)
+    ssp3: Bits(64),
 }
 
 namespace Fred {
-    fn initial → Fred { Fred(config = FredConfig::ofBits(bv(0, 64)), stklvls = bv(0, 64), rsp = Table::const_(bv(0, 64)), ssp1 = bv(0, 64), ssp2 = bv(0, 64), ssp3 = bv(0, 64)) }
+    fn initial → Fred {
+        Fred(config = FredConfig::ofBits(bv(0, 64)), stklvls = bv(0, 64), rsp = Table::const_(bv(0, 64)), ssp1 = bv(0, 64), ssp2 = bv(0, 64), ssp3 = bv(0, 64))
+    }
 
     fn atLevel(f: Fred, level: StackLevel) → Fred { f with { config = f.config with { level = level } } }
 }

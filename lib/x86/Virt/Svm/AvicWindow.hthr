@@ -23,8 +23,9 @@ import x86::Init::Basic::{ List::map };
 namespace Virt {
     fn toWindow(a: Translation) → Translation {
         match a {
-            pageFault(nested(f)) => if f.reachesApic() { Translation::ok(Virt::apicWindow + (f.target.address % Address::pageBytes)) } else { Translation::pageFault(PageFaultCause::nested(f)) },
-            _ => a
+            pageFault(nested(f)) =>
+                if f.reachesApic() { Translation::ok(Virt::apicWindow + (f.target.address % Address::pageBytes)) } else { Translation::pageFault(PageFaultCause::nested(f)) },
+            _ => a,
         }
     }
 
@@ -32,37 +33,47 @@ namespace Virt {
     fn offRegister(x: Translation) → Bool {
         match x {
             ok(a) => ble(Virt::apicWindow, a) && (bne(a % 16, 0) || beq(a % Address::pageBytes, 0)),
-            _ => false
+            _ => false,
         }
     }
 
     fn fromWindow(page: VirtualApic, loc: Loc) → Loc { List::map(λ x => (x % Address::pageBytes) + page, loc) }
 
-    fn windowUse<α>(loc: Loc, reads, writes: Bool, t: Prog<α>) → Option<Virt::ApicUse × Prog<α>> { if loc.all(λ x => blt(x, Virt::apicWindow)) { None } else { Some((Virt::ApicUse(offset = loc.headD(0) % Address::pageBytes, size = loc.length(), reads = reads, writes = writes, locks = reads && writes), if loc.all(λ x => ble(Virt::apicWindow, x)) { t } else { Prog::exit(Exit::stuck(Unmodelled::system)) })) } }
+    fn windowUse<α>(loc: Loc, reads, writes: Bool, t: Prog<α>) → Option<Virt::ApicUse × Prog<α>> {
+        if loc.all(λ x => blt(x, Virt::apicWindow)) { None } else { Some((Virt::ApicUse(offset = loc.headD(0) % Address::pageBytes, size = loc.length(), reads = reads, writes = writes, locks = reads && writes), if loc.all(λ x => ble(Virt::apicWindow, x)) { t } else { Prog::exit(Exit::stuck(Unmodelled::system)) })) }
+    }
 
     // The request, moved to `page`, if it names the window. A load may have been read ahead.
     fn inWindow(page: VirtualApic, q: Req) → Option<Virt::ApicUse × Prog<q.Ans()>> {
         match q {
-            load(loc) => windowUse(loc, true, false, Prog::ask(Req::virt(VirtReq::isRam(fromWindow(page, loc).headD(0))), λ _ => Prog::ask(Req::load(fromWindow(page, loc)), λ v => Prog::ret(Bits::zext(_, v))))),
-            store(kind, bytes) => windowUse(bytes.loc(), false, true, Prog::request(Req::store(kind, List::map(λ x => ((x.fst % Address::pageBytes) + page, x.snd), bytes)))),
-            rmw(who, loc, f) => windowUse(loc, true, true, Prog::ask(Req::rmw(who, fromWindow(page, loc), λ x => Bits::zext(_, f(Bits::zext(_, x)))), λ v => Prog::ret(Bits::zext(_, v)))),
-            _ => None
+            load(loc) =>
+                windowUse(loc, true, false, Prog::ask(Req::virt(VirtReq::isRam(fromWindow(page, loc).headD(0))), λ _ => Prog::ask(Req::load(fromWindow(page, loc)), λ v => Prog::ret(Bits::zext(_, v))))),
+            store(kind, bytes) =>
+                windowUse(bytes.loc(), false, true, Prog::request(Req::store(kind, List::map(λ x => ((x.fst % Address::pageBytes) + page, x.snd), bytes)))),
+            rmw(who, loc, f) =>
+                windowUse(loc, true, true, Prog::ask(Req::rmw(who, fromWindow(page, loc), λ x => Bits::zext(_, f(Bits::zext(_, x)))), λ v => Prog::ret(Bits::zext(_, v)))),
+            _ => None,
         }
     }
 
     // Each access is put to `admit`. A fault after a write is not modelled.
-    fn redirected<α>(page: VirtualApic, admit: Virt::ApicUse → Prog<Unit>, uses: List<Virt::ApicUse>, u: Prog<α>) → Prog<α × List<Virt::ApicUse>> {
+    fn redirected<α>(
+        page: VirtualApic,
+        admit: Virt::ApicUse → Prog<Unit>,
+        uses: List<Virt::ApicUse>,
+        u: Prog<α>,
+    ) → Prog<α × List<Virt::ApicUse>> {
         match u {
             ret(a) => Prog::ret((a, uses)),
             exit(x) => Prog::exit(if uses.any(λ y => y.writes) { Exit::stuck(Unmodelled::system) } else { x }),
             ask(translate(la, acc), k) => Prog::ask(Req::translate(la, acc), λ a => match offRegister(toWindow(a)) {
                 true => Prog::exit(Exit::stuck(Unmodelled::system)),
-                false => redirected(page, admit, uses, k(toWindow(a)))
+                false => redirected(page, admit, uses, k(toWindow(a))),
             }),
             ask(q, k) => match inWindow(page, q) {
                 Some(x) => admit(x.fst).bind(λ _ => x.snd.bind(λ a => redirected(page, admit, uses ++ [x.fst], k(a)))),
-                None => Prog::ask(q, λ a => redirected(page, admit, uses, k(a)))
-            }
+                None => Prog::ask(q, λ a => redirected(page, admit, uses, k(a))),
+            },
         }
     }
 

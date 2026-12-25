@@ -43,52 +43,71 @@ namespace Native {
     namespace Owning {
         namespace InHeap {
             // # Types and numbers
-            theorem kept_flat({ bs: Contents }, { zs, new: List<Value> }, { blocks: List<Option<ℕ>> }, k: Kept(bs, zs, new, blocks)): new.len() = flat(types(zs)).len() {
+
+            theorem kept_flat(
+                { bs: Contents }, { zs, new: List<Value> }, { blocks: List<Option<ℕ>> },
+                k: Kept(bs, zs, new, blocks),
+            ): new.len() = flat(types(zs)).len() {
                 match k {
                     none => Refl(),
-                    same_value(z, old, new, _, plain, _) with (ih) => (mapped(λ(n: ℕ) => Succ(n), ih)).trans((mapped(λ(b: Bool) => on_side(b, [w64_, w64_] ++ flat(types(old)), [z.ty, ..flat(types(old))]).len(), plain)).symm),
+                    same_value(z, old, new, _, plain, _) with (ih) =>
+                        mapped(λ(n: ℕ) => Succ(n), ih).trans(mapped(λ(b: Bool) => on_side(b, [w64_, w64_] ++ flat(types(old)), [z.ty, ..flat(types(old))]).len(), plain).symm),
                     block(_, _, _, _, _, _, _, _, _, _, _) with (ih) => mapped(λ(n: ℕ) => Succ(Succ(n)), ih),
-                    no_places(_, _, _, _, _, _) with (ih) => mapped(λ(n: ℕ) => Succ(Succ(n)), ih)
+                    no_places(_, _, _, _, _, _) with (ih) => mapped(λ(n: ℕ) => Succ(Succ(n)), ih),
                 }
             }
 
             theorem below_succ(i, n: ℕ, low: i < n): Succ(i) < Succ(n) { by omega }
 
             // The way `j` has the types of the values that come with it.
-            theorem way_types(outs: Ways): (x: Left(outs)) → (j: ℕ) → (zs: List<Value>) → returned(outs)(x) = (j, zs) → (outs.get(j) = Some(types(zs))) × (j < outs.len()) {
+            theorem way_types(outs: Ways):
+                (x: Left(outs))
+                    → (j: ℕ)
+                    → (zs: List<Value>)
+                    → returned(outs)(x) = (j, zs)
+                    → (outs.get(j) = Some(types(zs))) × (j < outs.len())
+            {
                 match outs {
                     [] => λ x _ _ _ => false_elim(x),
                     [us, ..outs] with (ih) => λ x j zs => match j {
                         0 => λ is => {
                             let v := way_first(x, zs, is);
-                            (mapped(λ(us: List<Ty>) => Some(us), (types_listed(us)(v.witness)).symm.trans(mapped(types, v.proof.snd))), new_zero(outs.len()))
+                            (mapped(λ(us: List<Ty>) => Some(us), types_listed(us)(v.witness).symm.trans(mapped(types, v.proof.snd))), new_zero(outs.len()))
                         },
                         j + 1 => λ is => {
                             let y := way_later(x, j, zs, is);
                             let more := ih(y.witness, j, zs, y.proof.snd);
                             (more.fst, below_succ(j, outs.len(), more.snd))
-                        }
-                    }
+                        },
+                    },
                 }
             }
 
-            theorem routes_say(outs, os: Ways): (ls: Routes(outs, os)) → (x: Left(os)) → (j: ℕ) → (zs: List<Value>) → returned(os)(x) = (j, zs) → returned(outs)(route(outs, os)(ls, x)) = (Places::at_or(Outline::routes(outs, os)(ls), 0)(j), zs) {
+            theorem routes_say(outs, os: Ways):
+                (ls: Routes(outs, os))
+                    → (x: Left(os))
+                    → (j: ℕ)
+                    → (zs: List<Value>)
+                    → returned(os)(x) = (j, zs)
+                    → returned(outs)(route(outs, os)(ls, x)) = (Places::at_or(Outline::routes(outs, os)(ls), 0)(j), zs)
+            {
                 match os {
                     [] => λ _ x _ _ _ => false_elim(x),
                     [o, ..os] with (ih) => λ ls x j zs => match j {
                         0 => λ is => {
                             let v := way_first(x, zs, is);
-                            (mapped(λ(x: Left([o, ..os])) => returned(outs)(route(outs, [o, ..os])(ls, x)), v.proof.fst)).trans((label_says(outs, o, ls.fst)(v.witness)).trans(mapped(λ(zs: List<Value>) => (Outline::label_number<List<Ty>>(outs, o, ls.fst), zs), v.proof.snd)))
+                            mapped(λ(x: Left([o, ..os])) => returned(outs)(route(outs, [o, ..os])(ls, x)), v.proof.fst).trans(label_says(outs, o, ls.fst)(v.witness).trans(mapped(λ(zs: List<Value>) => (Outline::label_number<List<Ty>>(outs, o, ls.fst), zs), v.proof.snd)))
                         },
                         j + 1 => λ is => {
                             let y := way_later(x, j, zs, is);
-                            (mapped(λ(x: Left([o, ..os])) => returned(outs)(route(outs, [o, ..os])(ls, x)), y.proof.fst)).trans(ih(ls.snd, y.witness, j, zs, y.proof.snd))
-                        }
-                    }
+                            mapped(λ(x: Left([o, ..os])) => returned(outs)(route(outs, [o, ..os])(ls, x)), y.proof.fst).trans(ih(ls.snd, y.witness, j, zs, y.proof.snd))
+                        },
+                    },
                 }
             }
 
             // # Behind the call
+
             // What the step knows there, for a way with these types. `given`: the routine has the heap.
             fn next_way(C: Heap_code, given: Bool, now: Now, us: List<Ty>) → Now {
                 let back := on_side(given, new_heap(C, now), now);
@@ -99,29 +118,62 @@ namespace Native {
 
             struct Way_state<X>(C: Heap_code, H: Heap_is::<X>(C), given: Bool, now, h: Now, us: List<Ty>, t, u: Table<Value>, m2: X, values: List<Value>) {
                 b: Behind_call(C, H, now, h, next_way(C, given, h, us), t, u, m2),
-                there: vals_at(u, Outline::from_on((on_side(given, new_heap(C, h), h)).size, flat(us).len())) = Some(values)
+                there: vals_at(u, Outline::from_on(on_side(given, new_heap(C, h), h).size, flat(us).len())) = Some(values),
             }
 
-            theorem way_state<X>(C: Heap_code, H: Heap_is::<X>(C), now, h: Now, vs: List<ℕ>, on: Handed_on(now, h, vs), t: Table<Value>, size: t.size = now.size, heap_long: now.heap.len() = C.moving.len(), us: List<Ty>, m2: X, values, ys: List<Value>, many: values.len() = flat(us).len(), given: Bool): Heap_comes(C, H, t, heap_back_(given, h), m2, values, ys) → Way_state(C, H, given, now, h, us, t, Table::push_all(ys)(t), m2, values) {
+            theorem way_state<X>(
+                C: Heap_code, H: Heap_is::<X>(C), now, h: Now, vs: List<ℕ>,
+                on: Handed_on(now, h, vs),
+                t: Table<Value>,
+                size: t.size = now.size,
+                heap_long: now.heap.len() = C.moving.len(),
+                us: List<Ty>, m2: X, values, ys: List<Value>,
+                many: values.len() = flat(us).len(),
+                given: Bool,
+            ):
+                Heap_comes(C, H, t, heap_back_(given, h), m2, values, ys)
+                    → Way_state(C, H, given, now, h, us, t, Table::push_all(ys)(t), m2, values)
+            {
                 let size2 := size.trans(on.size.symm);
-                let long2 := (mapped(λ(xs: List<ℕ>) => xs.len(), on.heap)).trans(heap_long);
+                let long2 := mapped(λ(xs: List<ℕ>) => xs.len(), on.heap).trans(heap_long);
                 let g := grows_all(ys)(t);
                 let u := Table::push_all(ys)(t);
                 match given {
                     true => λ comes => {
-                        let l := landed(C, H, h, t, size2, long2, m2, moving_long(H, m2), h.ours, None, λ x no => Option::none_ne_some(x, no, _), values, ys)(comes);
-                        Way_state::mk(Behind_call::mk(l.size.trans(mapped(λ(n: ℕ) => h.size + C.moving.len() + n, many)), l.heap, l.heap_long, on.places, on.lent, on.things, Refl(), λ v free => still_free(on, v, free), g), (mapped(λ(n: ℕ) => vals_at(u, Outline::from_on(h.size + C.moving.len(), n)), many)).symm.trans(l.there))
+                        let l :=
+                            landed(C, H, h, t, size2, long2, m2, moving_long(H, m2), h.ours, None, λ x no => Option::none_ne_some(x, no, _), values, ys)(comes);
+                        Way_state::mk(Behind_call::mk(l.size.trans(mapped(λ(n: ℕ) => h.size + C.moving.len() + n, many)), l.heap, l.heap_long, on.places, on.lent, on.things, Refl(), λ v free => still_free(on, v, free), g), mapped(λ(n: ℕ) => vals_at(u, Outline::from_on(h.size + C.moving.len(), n)), many).symm.trans(l.there))
                     },
                     false => λ comes => {
-                        let l := landed(C, H, h, t, size2, long2, m2, moving_long(H, m2), h.ours, Some(h.heap), λ x is => (Option::some_inj(_, _, is)).symm, values, ys)(comes);
-                        Way_state::mk(Behind_call::mk(l.size.trans(mapped(λ(n: ℕ) => h.size + n, many)), l.heap, l.heap_long, on.places, on.lent, on.things, Refl(), λ v free => still_free(on, v, free), g), (mapped(λ(n: ℕ) => vals_at(u, Outline::from_on(h.size, n)), many)).symm.trans(l.there))
-                    }
+                        let l :=
+                            landed(C, H, h, t, size2, long2, m2, moving_long(H, m2), h.ours, Some(h.heap), λ x is => Option::some_inj(_, _, is).symm, values, ys)(comes);
+                        Way_state::mk(Behind_call::mk(l.size.trans(mapped(λ(n: ℕ) => h.size + n, many)), l.heap, l.heap_long, on.places, on.lent, on.things, Refl(), λ v free => still_free(on, v, free), g), mapped(λ(n: ℕ) => vals_at(u, Outline::from_on(h.size, n)), many).symm.trans(l.there))
+                    },
                 }
             }
 
             // **What came back goes on to its label.**
-            theorem way_right<X>({ C: Heap_code }, { D: Does }, A: Around::<X>(C, D), now, h: Now, vals, t: Table<Value>, m: X, s: In_step(C, A.K.is_, A.was, A.given, now, vals, t, m), vs, sent: List<ℕ>, after: Contents, blocks: List<Option<ℕ>>, w: Went(C, A.K.is_, A.was, A.given, now, h, vals, t, m, s, vs, sent, there_are(blocks), after), given: Bool, m2: X, holds: A.K.is_.Holds(m2, after), us: List<Ty>, zs, values, ys: List<Value>, types_: types(zs) = us, kept: Kept(after, zs, values, blocks), apart: NoDup(there_are(blocks)), comes: Heap_comes(C, A.K.is_, t, heap_back_(given, h), m2, values, ys), ls: List<Label>, fits: Labels_fit(ls, vals, t), up, l: ℕ, a: Raw, went: way_code(C, ls, given, h, us, up, l) = Out::ok(a), R: End, land: (ys: List<Value>) → Handed(C, A.K.is_, A.was, A.given, now, t, s.who, s.bs, label_at(ls, l), zs, ys) → R(up + l, ys)): Ends(D, a, Table::push_all(ys)(t), R) {
-                let w_ := way_state(C, A.K.is_, now, h, vs, w.on, t, s.size, s.heap_long, us, m2, values, ys, (kept_flat(kept)).trans(mapped(λ(us: List<Ty>) => flat(us).len(), types_)), given)(comes);
+            theorem way_right<X>(
+                { C: Heap_code }, { D: Does }, A: Around::<X>(C, D), now, h: Now, vals, t: Table<Value>, m: X,
+                s: In_step(C, A.K.is_, A.was, A.given, now, vals, t, m), vs, sent: List<ℕ>, after: Contents,
+                blocks: List<Option<ℕ>>,
+                w: Went(C, A.K.is_, A.was, A.given, now, h, vals, t, m, s, vs, sent, there_are(blocks), after),
+                given: Bool, m2: X,
+                holds: A.K.is_.Holds(m2, after),
+                us: List<Ty>, zs, values, ys: List<Value>,
+                types_: types(zs) = us,
+                kept: Kept(after, zs, values, blocks),
+                apart: NoDup(there_are(blocks)),
+                comes: Heap_comes(C, A.K.is_, t, heap_back_(given, h), m2, values, ys),
+                ls: List<Label>,
+                fits: Labels_fit(ls, vals, t),
+                up, l: ℕ, a: Raw,
+                went: way_code(C, ls, given, h, us, up, l) = Out::ok(a),
+                R: End,
+                land: (ys: List<Value>) → Handed(C, A.K.is_, A.was, A.given, now, t, s.who, s.bs, label_at(ls, l), zs, ys) → R(up + l, ys),
+            ): Ends(D, a, Table::push_all(ys)(t), R) {
+                let w_ :=
+                    way_state(C, A.K.is_, now, h, vs, w.on, t, s.size, s.heap_long, us, m2, values, ys, kept_flat(kept).trans(mapped(λ(us: List<Ty>) => flat(us).len(), types_)), given)(comes);
                 let next := next_way(C, given, h, us);
                 let u := Table::push_all(ys)(t);
                 let came := there_are(blocks);

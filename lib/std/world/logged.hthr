@@ -65,11 +65,20 @@ fn logged(order: List<Did>) → Text {
 
 // The order tells the truth: both texts are what it says was written. That is so as long as every write
 // worked.
-fn Logged::True<L: Writes, W: Writes>(log, out: Text, both: Logged<L, W>) → Sort { L.text(both.log) = log ++ logged(both.order) ∧ W.text(both.out) = out ++ sent(both.order) }
+fn Logged::True<L: Writes, W: Writes>(log, out: Text, both: Logged<L, W>) → Sort {
+    L.text(both.log) = log ++ logged(both.order) ∧ W.text(both.out) = out ++ sent(both.order)
+}
 
-theorem Logged::new_true<L: Writes, W: Writes>(log: L, out: W): Logged::True(log.text(), out.text(), Logged::new(log, out)) { ⟨append_nil(_), append_nil(_)⟩ }
+theorem Logged::new_true<L: Writes, W: Writes>(log: L, out: W):
+    Logged::True(log.text(), out.text(), Logged::new(log, out))
+{
+    ⟨append_nil(_), append_nil(_)⟩
+}
 
-theorem Logged::note_true<L: Writes, W: Writes>(log, out: Text, both: Logged<L, W>, t: Text, h: Logged::True(log, out, both)): {
+theorem Logged::note_true<L: Writes, W: Writes>(
+    log, out: Text, both: Logged<L, W>, t: Text,
+    h: Logged::True(log, out, both),
+): {
     let answer := both.note(t);
     answer = Ok(()) → Logged::True(log, out, both)
 } {
@@ -77,15 +86,21 @@ theorem Logged::note_true<L: Writes, W: Writes>(log, out: Text, both: Logged<L, 
     have told := L.adds(both.log, t);
     rw(Logged::note);
     match L.write(both.log, t) {
-        (Ok(_), _) => λ _ => ⟨{
-            rw(told, left);
-            append_assoc(_, _, _)
-        }, right⟩,
+        (Ok(_), _) => λ _ => ⟨
+            {
+                rw(told, left);
+                append_assoc(_, _, _)
+            },
+            right,
+        ⟩,
         (Err(_), _) => λ fine => by ground(fine),
     }
 }
 
-theorem Logged::write_true<L: Writes, W: Writes>(log, out: Text, both: Logged<L, W>, t: Text, h: Logged::True(log, out, both)): {
+theorem Logged::write_true<L: Writes, W: Writes>(
+    log, out: Text, both: Logged<L, W>, t: Text,
+    h: Logged::True(log, out, both),
+): {
     let answer := both.write(t);
     answer = Ok(()) → Logged::True(log, out, both)
 } {
@@ -102,6 +117,7 @@ theorem Logged::write_true<L: Writes, W: Writes>(log, out: Text, both: Logged<L,
 }
 
 // # An example
+
 fn welcome<L: Write, W: Write>(both: &mut Logged<L, W>, name: Text) → Result<Unit, Error> {
     both.note(name)?;
     greet(&mut both, name)
@@ -110,7 +126,7 @@ fn welcome<L: Write, W: Write>(both: &mut Logged<L, W>, name: Text) → Result<U
 // Nothing is said to someone before they are in the log. If they can't be put there, nothing is said at all.
 theorem log_first<L: Write, W: Write>(both: Logged<L, W>, name: Text): {
     let before := both.order;
-    let noted := (L.write(both.log, name)).fst;
+    let noted := L.write(both.log, name).fst;
     let _ := welcome(&mut both, name);
     match noted {
         Ok(_) => both.order = [Did::sent(f"Hello, {name}!\n"), Did::logged(name)] ++ before,

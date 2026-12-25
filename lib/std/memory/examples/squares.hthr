@@ -23,7 +23,7 @@ fn with_answer<M: Memory>(h: &mut M, n: u64, r: Option<u64>) → Option<VecAt> {
         Some(b) => {
             fill(&mut h, b, n);
             Some(VecAt::mk(b, n, n))
-        }
+        },
     }
 }
 
@@ -39,23 +39,33 @@ fn set_in<M: Memory>(h: &mut M, b, i, x: u64) {
 
 fn Quiet<M>(h: Watched<M>, t: Watched<M>) → Sort { t.log = h.log ∧ t.refused = h.refused }
 
-theorem quiet_write<M: Memory>(h, t: Watched<M>, b, i, x: u64, so_far: Quiet(h, t)): Quiet(h, set_in(t, b, i, x)) { so_far }
+theorem quiet_write<M: Memory>(h, t: Watched<M>, b, i, x: u64, so_far: Quiet(h, t)): Quiet(h, set_in(t, b, i, x)) {
+    so_far
+}
 
-theorem quiet_fill<M: Memory>(h: Watched<M>, b, n: u64): Quiet(h, fill(h, b, n)) { Loop::words_keep(fill::loop(b, n), Refl(), λ t => Quiet(h, t), λ i t low so_far => quiet_write(h, t, b, i, i * i, so_far), 0, h, ⟨Refl(), Refl()⟩) }
+theorem quiet_fill<M: Memory>(h: Watched<M>, b, n: u64): Quiet(h, fill(h, b, n)) {
+    Loop::words_keep(fill::loop(b, n), Refl(), λ t => Quiet(h, t), λ i t low so_far => quiet_write(h, t, b, i, i * i, so_far), 0, h, ⟨Refl(), Refl()⟩)
+}
 
-theorem one_answer<M: Memory>(m: M, n: u64, r: Option<u64>, after: M): blocks_taken((with_answer((Watched::of(m)).note(n, r, after), n, r)).snd.log) + (with_answer((Watched::of(m)).note(n, r, after), n, r)).snd.refused = 1 {
+theorem one_answer<M: Memory>(m: M, n: u64, r: Option<u64>, after: M):
+    blocks_taken(with_answer(Watched::of(m).note(n, r, after), n, r).snd.log) + with_answer(Watched::of(m).note(n, r, after), n, r).snd.refused = 1
+{
     match r {
         None => Refl(),
         Some(b) => {
-            let h := (Watched::of(m)).note(n, Some(b), after);
+            let h := Watched::of(m).note(n, Some(b), after);
             have ⟨log, refused⟩ := quiet_fill(h, b, n);
             have asked: blocks_taken(h.log) + h.refused = 1 := Refl();
-            have same: blocks_taken((fill(h, b, n)).log) = blocks_taken(h.log) := cong(blocks_taken, _, _, log);
-            have all: blocks_taken((fill(h, b, n)).log) + (fill(h, b, n)).refused = 1 := by omega;
+            have same: blocks_taken(fill(h, b, n).log) = blocks_taken(h.log) := cong(blocks_taken, _, _, log);
+            have all: blocks_taken(fill(h, b, n).log) + fill(h, b, n).refused = 1 := by omega;
             all
-        }
+        },
     }
 }
 
 // **In any memory, for any `n`, it asks once.** If the answer is yes, that was one block of `n` words, and it gave none back.
-theorem squares_ask_once<M: Memory>(m: M, n: u64): blocks_taken((squares_on(Watched::of(m), n)).snd.log) + (squares_on(Watched::of(m), n)).snd.refused = 1 { one_answer(m, n, (M.take(m, n)).fst, (M.take(m, n)).snd) }
+theorem squares_ask_once<M: Memory>(m: M, n: u64):
+    blocks_taken(squares_on(Watched::of(m), n).snd.log) + squares_on(Watched::of(m), n).snd.refused = 1
+{
+    one_answer(m, n, M.take(m, n).fst, M.take(m, n).snd)
+}

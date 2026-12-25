@@ -42,43 +42,67 @@ import x86::Theory::Tso;
 // The reference follows a run on any bytes that no `implicit` update or page walk writes, once
 // loads answered `early`, stores and fences are moved up as `Label.passes` allows. Reading ahead is
 // `unused` at the start.
-fn RunsAreEx86 → Sort { (n: ℕ, isa: Isa, cfg: Config(n), s, t: X86Machine(n), ls: List<Label(n)>, shared: PAddr → Bool) → ((i: Fin(n)) → Option::all(ReadAhead::unused(shared), s.processors.get(i).readAhead)) → Steps<_, _>(Step::machine(isa, cfg), s, ls, t) → List::filterMap(Label::access, ls).all(λ x => Bytes::outside(shared, x.snd.foreign())) → Sigma(λ(ks: List<Label(n)>) => Reordered<_>(Label::passes, ls, ks) × Ex86Follows(cfg.profile, shared, s.mem, t.mem, List::filterMap(Label::dataAccess, ks))) }
+fn RunsAreEx86 → Sort {
+    (n: ℕ, isa: Isa, cfg: Config(n), s, t: X86Machine(n), ls: List<Label(n)>, shared: PAddr → Bool) → ((i: Fin(n)) → Option::all(ReadAhead::unused(shared), s.processors.get(i).readAhead)) → Steps<_, _>(Step::machine(isa, cfg), s, ls, t) → List::filterMap(Label::access, ls).all(λ x => Bytes::outside(shared, x.snd.foreign())) → Sigma(λ(ks: List<Label(n)>) => Reordered<_>(Label::passes, ls, ks) × Ex86Follows(cfg.profile, shared, s.mem, t.mem, List::filterMap(Label::dataAccess, ks)))
+}
 
 // The reference follows the memory system on any bytes that no `implicit` update or page walk
 // writes. The memory system can do whatever the reference does; both vendors allow the two choices.
-fn MemoryIsEx86 → Sort(1) { (π: Sort, eq: DecidableEq<π>, p: Profile, m: Memory<π>, h: List<Agent<π> × MemEvent>) → ((u: Memory<π>, shared: PAddr → Bool) → Trace<_, _, _>(Memory::x86Memory(eqπ = eq, p), m, h, u) → h.all(λ x => Bytes::outside(shared, x.snd.foreign())) → Ex86Follows(eqπ = eq, p, shared, m, u, h)) × (s, t: Ex86<π>) → p.allows(Choice::partialForwarding) → p.allows(Choice::nonTemporalStoresReorder) → m.Mirrors(s) → Trace<_, _, _>(Ex86::ex86Memory(eqπ = eq, p), s, h, t) → Sigma(λ(u: Memory<π>) => Trace<_, _, _>(Memory::x86Memory(eqπ = eq, p), m, h, u) × u.Mirrors(t)) }
+fn MemoryIsEx86 → Sort(1) {
+    (π: Sort, eq: DecidableEq<π>, p: Profile, m: Memory<π>, h: List<Agent<π> × MemEvent>) → ((u: Memory<π>, shared: PAddr → Bool) → Trace<_, _, _>(Memory::x86Memory(eqπ = eq, p), m, h, u) → h.all(λ x => Bytes::outside(shared, x.snd.foreign())) → Ex86Follows(eqπ = eq, p, shared, m, u, h)) × (s, t: Ex86<π>) → p.allows(Choice::partialForwarding) → p.allows(Choice::nonTemporalStoresReorder) → m.Mirrors(s) → Trace<_, _, _>(Ex86::ex86Memory(eqπ = eq, p), s, h, t) → Sigma(λ(u: Memory<π>) => Trace<_, _, _>(Memory::x86Memory(eqπ = eq, p), m, h, u) × u.Mirrors(t))
+}
 
 // On plain and locked accesses to whole cells, the reference allows just what the machine of
 // Sewell et al. does.
-fn Ex86IsTso → Sort(1) { (π: Sort, eq: DecidableEq<π>, p: Profile, cells: Cells, accesses: Agent<π> → List<CellAccess(cells)>, initial: Contents, final: ℕ → ℕ) → cells.disjoint() → Sigma(λ(h: List<Agent<π> × MemEvent>) => Sigma(λ(last: Contents) => Trace<_, _, _>(Ex86::ex86Memory(eqπ = eq, p), Ex86::idle(initial), h, Ex86::idle(last)) × (cells.values(last) = final) × Performs(eqπ = eq, h, accesses))) ↔ TsoAllows(eqπ = eq, cells.values(initial), final, accesses) }
+fn Ex86IsTso → Sort(1) {
+    (π: Sort, eq: DecidableEq<π>, p: Profile, cells: Cells, accesses: Agent<π> → List<CellAccess(cells)>, initial: Contents, final: ℕ → ℕ) → cells.disjoint() → Sigma(λ(h: List<Agent<π> × MemEvent>) => Sigma(λ(last: Contents) => Trace<_, _, _>(Ex86::ex86Memory(eqπ = eq, p), Ex86::idle(initial), h, Ex86::idle(last)) × (cells.values(last) = final) × Performs(eqπ = eq, h, accesses))) ↔ TsoAllows(eqπ = eq, cells.values(initial), final, accesses)
+}
 
 // A larger profile only adds steps.
-fn ProfileMonotone → Sort { (n: ℕ, isa: Isa, cfg: Config(n), q: Profile) → cfg.profile.Le(q) → Step::machine(isa, cfg).Le(Step::machine(isa, cfg with { profile = q })) }
+fn ProfileMonotone → Sort {
+    (n: ℕ, isa: Isa, cfg: Config(n), q: Profile) → cfg.profile.Le(q) → Step::machine(isa, cfg).Le(Step::machine(isa, cfg with { profile = q }))
+}
 
 // With `closed` devices, where the machine within `small` is never stuck, it can follow any run of
 // the machine within a larger set: the same steps through states equal up to unfinished
 // instructions, and fairly if that run is fair.
-fn SubsetMonotone → Sort { (n: ℕ, small, large: InstrSet, cfg: Config(n), interrupts: ApicMessage → Bool, r: Lts::Run<_, _>(Lts::closed(Model::x86Within(large, cfg), interrupts))) → ((regs: Regs, bytes: List<Byte>, i: Option<Instr>) → small(regs, bytes, i) → large(regs, bytes, i)) → Lts::Defined(Lts::closed(Model::x86Within(small, cfg), interrupts), r.state(0)) → Sigma(λ(q: Lts::Run<_, _>(Lts::closed(Model::x86Within(small, cfg), interrupts))) => (q.state(0) = r.state(0)) × (q.label = r.label) × ((t: ℕ) → Machine::EqUpToRest(_, q.state(t), r.state(t))) × (Fair(_, r.state, r.label) → Fair(_, q.state, q.label))) }
+fn SubsetMonotone → Sort {
+    (n: ℕ, small, large: InstrSet, cfg: Config(n), interrupts: ApicMessage → Bool, r: Lts::Run<_, _>(Lts::closed(Model::x86Within(large, cfg), interrupts))) → ((regs: Regs, bytes: List<Byte>, i: Option<Instr>) → small(regs, bytes, i) → large(regs, bytes, i)) → Lts::Defined(Lts::closed(Model::x86Within(small, cfg), interrupts), r.state(0)) → Sigma(λ(q: Lts::Run<_, _>(Lts::closed(Model::x86Within(small, cfg), interrupts))) => (q.state(0) = r.state(0)) × (q.label = r.label) × ((t: ℕ) → Machine::EqUpToRest(_, q.state(t), r.state(t))) × (Fair(_, r.state, r.label) → Fair(_, q.state, q.label)))
+}
 
 // The interpreter takes exactly the steps of the machine.
-fn InterpreterExact → Sort { (n: ℕ, isa: Isa, cfg: Config(n), s, t: X86Machine(n), l: Label(n)) → Step::machine(isa, cfg, s, l, t) ↔ Sigma(λ(a: Action(n)) => Interp::next(isa, cfg, s, a) = Some((l, t))) }
+fn InterpreterExact → Sort {
+    (n: ℕ, isa: Isa, cfg: Config(n), s, t: X86Machine(n), l: Label(n)) → Step::machine(isa, cfg, s, l, t) ↔ Sigma(λ(a: Action(n)) => Interp::next(isa, cfg, s, a) = Some((l, t)))
+}
 
 // Decoding undoes encoding.
-fn EncodeDecodes → Sort { (d: Dialect, i: Instr, bytes: List<Byte>) → Encoder::encode(d, i) = Some(bytes) → Encodable::decodeBytes(d, bytes) = Some(i) }
+fn EncodeDecodes → Sort {
+    (d: Dialect, i: Instr, bytes: List<Byte>) → Encoder::encode(d, i) = Some(bytes) → Encodable::decodeBytes(d, bytes) = Some(i)
+}
 
 // Every listed encoding decodes to the instruction. A caller that needs a certain length picks
 // one from the list.
-fn EncodingsDecode → Sort { (d: Dialect, i: Instr, bytes: List<Byte>) → Member<_>(bytes, Encoder::encodings(d, i)) → Encodable::decodeBytes(d, bytes) = Some(i) }
+fn EncodingsDecode → Sort {
+    (d: Dialect, i: Instr, bytes: List<Byte>) → Member<_>(bytes, Encoder::encodings(d, i)) → Encodable::decodeBytes(d, bytes) = Some(i)
+}
 
 // Encoding fails only if no bytes decode to the instruction.
-fn EncodeComplete → Sort { (d: Dialect, i: Instr) → Instr::Encodable(d, i) → Sigma(λ(bytes: List<Byte>) => Encoder::encode(d, i) = Some(bytes)) }
+fn EncodeComplete → Sort {
+    (d: Dialect, i: Instr) → Instr::Encodable(d, i) → Sigma(λ(bytes: List<Byte>) => Encoder::encode(d, i) = Some(bytes))
+}
 
 // The bytes that portable encoding picks decode to the instruction in every dialect that extends
 // the base.
-fn EncodePortablyDecodes → Sort { (base, d: Dialect, i: Instr, bytes: List<Byte>) → Dialect::Extends(d, base) → Portable::encodePortably(base, i) = Some(bytes) → Encodable::decodeBytes(d, bytes) = Some(i) }
+fn EncodePortablyDecodes → Sort {
+    (base, d: Dialect, i: Instr, bytes: List<Byte>) → Dialect::Extends(d, base) → Portable::encodePortably(base, i) = Some(bytes) → Encodable::decodeBytes(d, bytes) = Some(i)
+}
 
 // Portable bytes decode to the instruction on either vendor and with more features.
-fn PortableEncodingsDecode → Sort { (base, d: Dialect, i: Instr, bytes: List<Byte>) → Dialect::Extends(d, base) → Member<_>(bytes, Portable::portableEncodings(base, i)) → Encodable::decodeBytes(d, bytes) = Some(i) }
+fn PortableEncodingsDecode → Sort {
+    (base, d: Dialect, i: Instr, bytes: List<Byte>) → Dialect::Extends(d, base) → Member<_>(bytes, Portable::portableEncodings(base, i)) → Encodable::decodeBytes(d, bytes) = Some(i)
+}
 
 // Portable encoding fails only if some extension of the base has no bytes for the instruction.
-fn EncodePortablyComplete → Sort { (base: Dialect, i: Instr) → ((d: Dialect) → Dialect::Extends(d, base) → Instr::Encodable(d, i)) → Sigma(λ(bytes: List<Byte>) => Member<_>(bytes, Portable::portableEncodings(base, i)) × (Portable::encodePortably(base, i) = Some(bytes))) }
+fn EncodePortablyComplete → Sort {
+    (base: Dialect, i: Instr) → ((d: Dialect) → Dialect::Extends(d, base) → Instr::Encodable(d, i)) → Sigma(λ(bytes: List<Byte>) => Member<_>(bytes, Portable::portableEncodings(base, i)) × (Portable::encodePortably(base, i) = Some(bytes)))
+}

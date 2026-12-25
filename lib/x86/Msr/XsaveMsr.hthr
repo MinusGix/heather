@@ -22,17 +22,19 @@ import x86::Init::Basic::{ List::map };
 inductive XsaveMsr {
     xss,
     xfd,
-    xfdErr
+    xfdErr,
 }
 
 namespace XsaveMsr {
-    fn ofIndex(index: Bits(32)) → Option<XsaveMsr> { List::lookup(index, [(bv(0x1C4, 32), XsaveMsr::xfd), (bv(0x1C5, 32), XsaveMsr::xfdErr), (bv(0xDA0, 32), XsaveMsr::xss)]) }
+    fn ofIndex(index: Bits(32)) → Option<XsaveMsr> {
+        List::lookup(index, [(bv(0x1C4, 32), XsaveMsr::xfd), (bv(0x1C5, 32), XsaveMsr::xfdErr), (bv(0xDA0, 32), XsaveMsr::xss)])
+    }
 
     fn implemented(c: CpuModel, y: XsaveMsr) → Bool {
         match y {
             xss => c.has(Feature::xsaves),
             xfd => c.has(Feature::xfd),
-            xfdErr => c.has(Feature::xfd)
+            xfdErr => c.has(Feature::xfd),
         }
     }
 
@@ -40,7 +42,7 @@ namespace XsaveMsr {
         match y {
             xss => r.xss,
             xfd => r.xfd,
-            xfdErr => r.xfdErr
+            xfdErr => r.xfdErr,
         }
     }
 
@@ -52,7 +54,7 @@ namespace XsaveMsr {
                 <- Fault::gpIf(! v.subsetOf(c.disableable()));
                 Fault::stuckUnless(v.subsetOf(XsaveOffsets::tileDataOnly))
             },
-            xfdErr => Fault::gpIf(! v.subsetOf(c.disableable()))
+            xfdErr => Fault::gpIf(! v.subsetOf(c.disableable())),
         }
     }
 
@@ -75,9 +77,11 @@ namespace XsaveMsr {
         match reg {
             xss => Sem::modifyRegs(λ r => r with { xss = v }),
             xfd => setDisabled(v),
-            xfdErr => Sem::modifyRegs(λ r => r with { xfdErr = v })
+            xfdErr => Sem::modifyRegs(λ r => r with { xfdErr = v }),
         }
     }
 
-    fn spec(reg: XsaveMsr) → MsrSpec { MsrSpec::serializing(λ x => implemented(x, reg), λ r => Sem::pure(read(r, reg)), reg.write()) }
+    fn spec(reg: XsaveMsr) → MsrSpec {
+        MsrSpec::serializing(λ x => implemented(x, reg), λ r => Sem::pure(read(r, reg)), reg.write())
+    }
 }

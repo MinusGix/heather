@@ -8,12 +8,12 @@ inductive CheckErr {
     ExpectedSort,
     ExpectedPi,
     ExpectedSigma,
-    Mismatch
+    Mismatch,
 }
 
 inductive Ctx {
     Closed,
-    CBind(t: Expr, rest: Ctx)
+    CBind(t: Expr, rest: Ctx),
 }
 
 // Constructor rules are open over the shared prefix and the fields.
@@ -29,7 +29,7 @@ inductive Rule {
 
 inductive Table {
     Vacant,
-    Entry(index: ℕ, value: Expr, universes: ℕ, rule: Rule, older: Table)
+    Entry(index: ℕ, value: Expr, universes: ℕ, rule: Rule, older: Table),
 }
 
 fn resolve(tab: Table, i: ℕ, ls: Levels, u: ℕ) → Result<Expr, CheckErr> {
@@ -61,7 +61,7 @@ fn rule_of(tab: Table, i: ℕ) → Rule {
 fn size(c: Ctx) → ℕ {
     match c {
         Closed => 0,
-        CBind(_, _) with (n) => Succ(n)
+        CBind(_, _) with (n) => Succ(n),
     }
 }
 
@@ -70,19 +70,19 @@ fn slot(c: Ctx, i: ℕ) → Expr {
         Closed => Unresolved(0, Done),
         CBind(t, _) with (go) => match i {
             0 => t,
-            j + 1 => go(j)
+            j + 1 => go(j),
         },
     }
 }
 
 inductive Spine {
-    SpineOf(fun: Expr, args: Ctx)
+    SpineOf(fun: Expr, args: Ctx),
 }
 
 fn spine(e: Expr) → Spine {
     match e {
         App(_, x) with (f, _) => match f {
-            SpineOf(h, c) => SpineOf(h, CBind(x, c))
+            SpineOf(h, c) => SpineOf(h, CBind(x, c)),
         },
         Const(i, ls) => SpineOf(Const(i, ls), Closed),
         _ => SpineOf(Unresolved(0, Done), Closed),
@@ -95,13 +95,22 @@ fn fire(g: Table, rec: ℕ, ls: Levels, args: Ctx, indices: ℕ, major: Spine) �
             Const(i, _) => match rule_of(g, i) {
                 Constructor(r, k, rhs) => match same(r, rec) {
                     false => Err(Unknown),
-                    true => Ok(walk(rhs, λ(l: LevelExpr) => specialize(l, ls), λ(d: ℕ, j: ℕ) => match le(d, j) {
-                        false => Var(j),
-                        true => shift(match le(Succ(subtract(j, d)), k) {
-                            true => slot(fields, subtract(j, d)),
-                            false => slot(args, plus(indices, subtract(subtract(j, d), k))),
-                        }, d, 0),
-                    }, 0)),
+                    true => Ok(walk(
+                        rhs,
+                        λ(l: LevelExpr) => specialize(l, ls),
+                        λ(d: ℕ, j: ℕ) => match le(d, j) {
+                            false => Var(j),
+                            true => shift(
+                                match le(Succ(subtract(j, d)), k) {
+                                    true => slot(fields, subtract(j, d)),
+                                    false => slot(args, plus(indices, subtract(subtract(j, d), k))),
+                                },
+                                d,
+                                0,
+                            ),
+                        },
+                        0,
+                    )),
                 },
                 _ => Err(Unknown),
             },
@@ -117,10 +126,15 @@ fn observe(builder: ℕ, rhs: Expr, major: Spine) → Result<Expr, CheckErr> {
         SpineOf(h, args) => match h {
             Const(i, ls) => match same(i, builder) {
                 false => Err(Unknown),
-                true => Ok(walk(rhs, λ(l: LevelExpr) => specialize(l, ls), λ(d: ℕ, j: ℕ) => match le(d, j) {
-                    false => Var(j),
-                    true => shift(slot(args, subtract(j, d)), d, 0),
-                }, 0)),
+                true => Ok(walk(
+                    rhs,
+                    λ(l: LevelExpr) => specialize(l, ls),
+                    λ(d: ℕ, j: ℕ) => match le(d, j) {
+                        false => Var(j),
+                        true => shift(slot(args, subtract(j, d)), d, 0),
+                    },
+                    0,
+                )),
             },
             _ => Err(Unknown),
         },
@@ -169,23 +183,23 @@ fn whnf(env: Table, fuel: ℕ, e: Expr) → Expr {
             },
             Fst(p) => match go(p) {
                 EPair(_, x, _) => go(x),
-                _ => e
+                _ => e,
             },
             Snd(p) => match go(p) {
                 EPair(_, _, y) => go(y),
-                _ => e
+                _ => e,
             },
             EJ(_, b, p) => match go(p) {
                 ERefl(_, _) => go(b),
-                _ => e
+                _ => e,
             },
             EElimSquash(_, b, p) => match go(p) {
                 EMkSquash(_, x) => go(App(b, x)),
-                _ => e
+                _ => e,
             },
             EUnsquashEmpty(p) => match go(p) {
                 EMkSquash(_, x) => go(x),
-                _ => e
+                _ => e,
             },
             ElimNat(m, b, s, n) => match go(n) {
                 EZero => go(b),
@@ -204,7 +218,7 @@ fn whnf(env: Table, fuel: ℕ, e: Expr) → Expr {
 fn apply_terms(f: Expr, xs: Ctx) → Expr {
     match xs {
         Closed => f,
-        CBind(x, _) with (a) => App(a, x)
+        CBind(x, _) with (a) => App(a, x),
     }
 }
 
@@ -283,7 +297,7 @@ fn fetch(v: Value, i: ℕ) → Value {
     match v generalizing (i) {
         PushV(x, _) with (_, rest) => match i {
             0 => x,
-            j + 1 => rest(j)
+            j + 1 => rest(j),
         },
         _ => Stuck,
     }
@@ -294,7 +308,7 @@ fn drop_args(n: ℕ, v: Value) → Value {
         0 => v,
         _ + 1 with (go) => match v {
             PushV(_, t) => go(t),
-            _ => Stuck
+            _ => Stuck,
         },
     }
 }
@@ -304,7 +318,7 @@ fn bind_fields(n: ℕ, v, tail: Value) → Value {
         0 => tail,
         _ + 1 with (go) => match v {
             PushV(x, t) => PushV(x, go(t)),
-            _ => Stuck
+            _ => Stuck,
         },
     }
 }
@@ -356,7 +370,7 @@ fn evaluate(g: Table, fuel: ℕ, e: Expr, locals: Value) → Value {
             ERefl(_, _) => Reflexive,
             EJ(_, b, p) => match go(p, locals) {
                 Reflexive => go(b, locals),
-                _ => Stuck
+                _ => Stuck,
             },
             EMkSquash(_, x) => Packed(go(x, locals)),
             EElimSquash(_, b, p) => match go(p, locals) {
@@ -365,19 +379,20 @@ fn evaluate(g: Table, fuel: ℕ, e: Expr, locals: Value) → Value {
             },
             EUnsquashEmpty(p) => match go(p, locals) {
                 Packed(x) => x,
-                _ => Stuck
+                _ => Stuck,
             },
             ENat => Natural,
             EZero => Number(Done),
             ENatLit(w) => Number(w),
             ESucc(t) => match go(t, locals) {
                 Number(w) => Number(increment_digits(w)),
-                _ => Stuck
+                _ => Stuck,
             },
             ElimNat(m, b, s, n) => match go(n, locals) {
                 Number(w) => match w {
                     Done => go(b, locals),
-                    Digit(_, _) => apply_value(g, apply_value(g, go(s, locals), Number(decrement(w)), go), go(ElimNat(m, b, s, ENatLit(decrement(w))), locals), go),
+                    Digit(_, _) =>
+                        apply_value(g, apply_value(g, go(s, locals), Number(decrement(w)), go), go(ElimNat(m, b, s, ENatLit(decrement(w))), locals), go),
                 },
                 _ => Stuck,
             },
@@ -390,19 +405,19 @@ fn value_eq(x, y: Value) → Bool {
     match x generalizing (y) {
         EmptyV => match y {
             EmptyV => true,
-            _ => false
+            _ => false,
         },
         Natural => match y {
             Natural => true,
-            _ => false
+            _ => false,
         },
         Number(w) => match y {
             Number(v) => literal_eq(ENatLit(v), w),
-            _ => false
+            _ => false,
         },
         PushV(_, _) with (f, g) => match y {
             PushV(a, b) => both(f(a), g(b)),
-            _ => false
+            _ => false,
         },
         Global(i, ls, _, _) with (f) => match y {
             Global(j, rs, args, _) => both(byte_eq(i, j), both(levels_eq(ls, rs), f(args))),
@@ -475,7 +490,8 @@ fn normalized_eq(g: Table, fuel: ℕ, x, y: Expr) → Bool {
                 _ => false,
             },
             EId(t, a, b) => match y {
-                EId(u, c, d) => both(expr_eq(t, u), either(irrelevant(t), both(same_endpoint(g, a, c), same_endpoint(g, b, d)))),
+                EId(u, c, d) =>
+                    both(expr_eq(t, u), either(irrelevant(t), both(same_endpoint(g, a, c), same_endpoint(g, b, d)))),
                 _ => false,
             },
             _ => expr_eq(x, y),
@@ -510,14 +526,14 @@ fn ctx_lookup(c: Ctx, i: ℕ) → Result<Expr, CheckErr> {
 fn guard(ok: Bool, t: Expr) → Result<Expr, CheckErr> {
     match ok {
         true => Ok(t),
-        false => Err(BadLevel)
+        false => Err(BadLevel),
     }
 }
 
 fn term_head(env: Table, r: Result<Expr, CheckErr>) → Result<Expr, CheckErr> {
     match r {
         Ok(t) => Ok(whnf(env, 12, t)),
-        Err(e) => Err(e)
+        Err(e) => Err(e),
     }
 }
 
@@ -526,7 +542,7 @@ fn expect(env: Table, r: Result<Expr, CheckErr>, t: Expr, out: Result<Expr, Chec
         Err(e) => Err(e),
         Ok(a) => match conv(env, 32, a, t) {
             true => out,
-            false => Err(Mismatch)
+            false => Err(Mismatch),
         },
     }
 }
@@ -536,7 +552,7 @@ fn sorted(env: Table, r: Result<Expr, CheckErr>, out: Result<Expr, CheckErr>) �
         Err(e) => Err(e),
         Ok(t) => match t {
             ESort(_) => out,
-            _ => Err(ExpectedSort)
+            _ => Err(ExpectedSort),
         },
     }
 }
@@ -549,7 +565,7 @@ fn formation(env: Table, a, b: Result<Expr, CheckErr>) → Result<Expr, CheckErr
                 Err(e) => Err(e),
                 Ok(u) => match u {
                     ESort(j) => Ok(ESort(Max(l, j))),
-                    _ => Err(ExpectedSort)
+                    _ => Err(ExpectedSort),
                 },
             },
             _ => Err(ExpectedSort),
@@ -563,7 +579,7 @@ fn project_term(env: Table, p: Expr, r: Result<Expr, CheckErr>, first: Bool) →
         Ok(t) => match t {
             Sigma(a, b) => match first {
                 true => Ok(a),
-                false => Ok(subst(b, Fst(p)))
+                false => Ok(subst(b, Fst(p))),
             },
             _ => Err(ExpectedSigma),
         },
@@ -590,7 +606,8 @@ fn infer_j(env: Table, m, p: Expr, motive, branch, proof: Result<Expr, CheckErr>
             EId(t, x, y) => match term_head(env, motive) {
                 Err(r) => Err(r),
                 Ok(mt) => match mt {
-                    Pi(a, cod) => expect(env, Ok(a), t, family(env, EId(shift(t, 1, 0), shift(x, 1, 0), Var(0)), Ok(cod), expect(env, branch, App(App(m, x), ERefl(t, x)), Ok(App(App(m, y), p))))),
+                    Pi(a, cod) =>
+                        expect(env, Ok(a), t, family(env, EId(shift(t, 1, 0), shift(x, 1, 0), Var(0)), Ok(cod), expect(env, branch, App(App(m, x), ERefl(t, x)), Ok(App(App(m, y), p))))),
                     _ => Err(ExpectedPi),
                 },
             },
@@ -603,7 +620,8 @@ fn infer_squash(env: Table, m, p: Expr, motive, branch, proof: Result<Expr, Chec
     match term_head(env, proof) {
         Err(r) => Err(r),
         Ok(pack) => match pack {
-            ESquash(t) => family(env, pack, motive, expect(env, branch, Pi(t, ESquash(App(shift(m, 1, 0), EMkSquash(shift(t, 1, 0), Var(0))))), Ok(ESquash(App(m, p))))),
+            ESquash(t) =>
+                family(env, pack, motive, expect(env, branch, Pi(t, ESquash(App(shift(m, 1, 0), EMkSquash(shift(t, 1, 0), Var(0))))), Ok(ESquash(App(m, p))))),
             _ => Err(Mismatch),
         },
     }
@@ -650,7 +668,8 @@ fn infer(env: Table, u: ℕ, e: Expr, c: Ctx) → Result<Expr, CheckErr> {
         }),
         Fst(p) with (f) => project_term(env, p, f(c), true),
         Snd(p) with (f) => project_term(env, p, f(c), false),
-        EId(t, x, y) with (f, g, h) => sorted(env, f(c), expect(env, g(c), t, expect(env, h(c), t, term_head(env, f(c))))),
+        EId(t, x, y) with (f, g, h) =>
+            sorted(env, f(c), expect(env, g(c), t, expect(env, h(c), t, term_head(env, f(c))))),
         ERefl(t, x) with (f, g) => sorted(env, f(c), expect(env, g(c), t, Ok(EId(t, x, x)))),
         // The second motive domain lives under a fresh endpoint y.
         EJ(m, _, p) with (f, g, h) => infer_j(env, m, p, f(c), g(c), h(c)),
@@ -667,7 +686,8 @@ fn infer(env: Table, u: ℕ, e: Expr, c: Ctx) → Result<Expr, CheckErr> {
         EZero => Ok(ENat),
         ENatLit(_) => Ok(ENat),
         ESucc(n) with (f) => expect(env, f(c), ENat, Ok(ENat)),
-        ElimNat(m, b, s, n) with (f, g, h, j) => family(env, ENat, f(c), expect(env, g(c), App(m, EZero), expect(env, h(c), step_type(m), expect(env, j(c), ENat, Ok(App(m, n)))))),
+        ElimNat(m, b, s, n) with (f, g, h, j) =>
+            family(env, ENat, f(c), expect(env, g(c), App(m, EZero), expect(env, h(c), step_type(m), expect(env, j(c), ENat, Ok(App(m, n)))))),
     }
 }
 
@@ -679,10 +699,16 @@ fn check(u: ℕ, e, t: Expr, c: Ctx) → Result<Expr, CheckErr> { expect(Vacant,
 fn admit(env: Table, i, u: ℕ, t, body: Expr, flag: ℕ) → Result<Table, CheckErr> {
     match sorted(env, infer(env, u, t, Closed), expect(env, infer(env, u, body, Closed), t, Ok(t))) {
         Err(e) => Err(e),
-        Ok(a) => Ok(Entry(i, a, u, match flag {
-            0 => Rigid,
-            _ + 1 => Delta(body)
-        }, env)),
+        Ok(a) => Ok(Entry(
+            i,
+            a,
+            u,
+            match flag {
+                0 => Rigid,
+                _ + 1 => Delta(body),
+            },
+            env,
+        )),
     }
 }
 
@@ -699,7 +725,7 @@ fn close_pi(c: Ctx, body: Expr) → Expr {
 fn append_ctx(outer, inner: Ctx) → Ctx {
     match inner {
         Closed => outer,
-        CBind(t, _) with (rest) => CBind(t, rest)
+        CBind(t, _) with (rest) => CBind(t, rest),
     }
 }
 
@@ -745,7 +771,7 @@ fn small_type(g: Table, u: ℕ, c: Ctx, t: Expr, bound: LevelExpr, limited: Bool
         Ok(a) => match a {
             ESort(l) => match limited {
                 true => level_le(l, bound),
-                false => true
+                false => true,
             },
             _ => false,
         },
@@ -767,12 +793,12 @@ inductive Fields {
 
 inductive Ctors {
     NoCtors,
-    Ctor(fields: Fields, results: Ctx, rest: Ctors)
+    Ctor(fields: Fields, results: Ctx, rest: Ctors),
 }
 
 inductive Members {
     NoMembers,
-    Member(indices: Ctx, sort: LevelExpr, ctors: Ctors, rest: Members)
+    Member(indices: Ctx, sort: LevelExpr, ctors: Ctors, rest: Members),
 }
 
 fn field_count(fs: Fields) → ℕ {
@@ -786,14 +812,14 @@ fn field_count(fs: Fields) → ℕ {
 fn ctor_count(cs: Ctors) → ℕ {
     match cs {
         NoCtors => 0,
-        Ctor(_, _, _) with (n) => Succ(n)
+        Ctor(_, _, _) with (n) => Succ(n),
     }
 }
 
 fn total(ms: Members) → ℕ {
     match ms {
         NoMembers => 0,
-        Member(_, _, cs, _) with (n) => plus(n, ctor_count(cs))
+        Member(_, _, cs, _) with (n) => plus(n, ctor_count(cs)),
     }
 }
 
@@ -802,7 +828,7 @@ fn index_count(ms: Members, i: ℕ) → ℕ {
         NoMembers => 161,
         Member(ix, _, _, _) with (go) => match i {
             0 => size(ix),
-            j + 1 => go(j)
+            j + 1 => go(j),
         },
     }
 }
@@ -814,11 +840,11 @@ fn allowed(fs: Fields, j: ℕ) → Bool {
         NoFields => true,
         Plain(_, _) with (go) => match j {
             0 => true,
-            i + 1 => go(i)
+            i + 1 => go(i),
         },
         Recursive(_, _, _, _) with (go) => match j {
             0 => false,
-            i + 1 => go(i)
+            i + 1 => go(i),
         },
     }
 }
@@ -826,16 +852,25 @@ fn allowed(fs: Fields, j: ℕ) → Bool {
 fn raw(ts: Ctx, fs: Fields, base, u, depth: ℕ, tele: Bool) → Bool {
     match ts {
         Closed => true,
-        CBind(t, prev) with (ok) => both(ok, scoped(walk(t, λ(l: LevelExpr) => l, λ(d: ℕ, i: ℕ) => match le(d, i) {
-            false => Var(i),
-            true => match allowed(fs, subtract(i, d)) {
-                true => Var(i),
-                false => Unresolved(0, Done),
-            },
-        }, match tele {
-            true => size(prev),
-            false => depth
-        }), u, λ(i: ℕ) => at_most(Succ(i), base))),
+        CBind(t, prev) with (ok) => both(ok, scoped(
+            walk(
+                t,
+                λ(l: LevelExpr) => l,
+                λ(d: ℕ, i: ℕ) => match le(d, i) {
+                    false => Var(i),
+                    true => match allowed(fs, subtract(i, d)) {
+                        true => Var(i),
+                        false => Unresolved(0, Done),
+                    },
+                },
+                match tele {
+                    true => size(prev),
+                    false => depth,
+                },
+            ),
+            u,
+            λ(i: ℕ) => at_most(Succ(i), base),
+        )),
     }
 }
 
@@ -843,7 +878,8 @@ fn raw_fields(fs: Fields, ms: Members, base, u: ℕ) → Bool {
     match fs {
         NoFields => true,
         Plain(t, prev) with (ok) => both(ok, raw(CBind(t, Closed), prev, base, u, 0, false)),
-        Recursive(i, tele, ix, prev) with (ok) => both(both(ok, same(index_count(ms, i), size(ix))), both(raw(tele, prev, base, u, 0, true), raw(ix, prev, base, u, size(tele), false))),
+        Recursive(i, tele, ix, prev) with (ok) =>
+            both(both(ok, same(index_count(ms, i), size(ix))), both(raw(tele, prev, base, u, 0, true), raw(ix, prev, base, u, size(tele), false))),
     }
 }
 
@@ -851,7 +887,8 @@ fn field_types(fs: Fields, base, p, u: ℕ) → Ctx {
     match fs {
         NoFields => Closed,
         Plain(t, _) with (prev) => CBind(t, prev),
-        Recursive(i, tele, ix, _) with (prev) => CBind(close_pi(tele, apply_terms(variables(Const(plus(base, i), params_ls(u, 0)), p, plus(size(prev), size(tele))), ix)), prev),
+        Recursive(i, tele, ix, _) with (prev) =>
+            CBind(close_pi(tele, apply_terms(variables(Const(plus(base, i), params_ls(u, 0)), p, plus(size(prev), size(tele))), ix)), prev),
     }
 }
 
@@ -864,13 +901,16 @@ fn rec_indices(ix: Ctx, extra, r, later, depth: ℕ) → Ctx {
     }
 }
 
-fn hypothesis(f: Expr, tele, ix: Ctx, extra, r, later: ℕ, call: Bool) → Expr { close_child(rebase(tele, extra, r, later, true), App(apply_terms(f, rec_indices(ix, extra, r, later, size(tele))), variables(Var(plus(later.pred(), size(tele))), size(tele), 0)), call) }
+fn hypothesis(f: Expr, tele, ix: Ctx, extra, r, later: ℕ, call: Bool) → Expr {
+    close_child(rebase(tele, extra, r, later, true), App(apply_terms(f, rec_indices(ix, extra, r, later, size(tele))), variables(Var(plus(later.pred(), size(tele))), size(tele), 0)), call)
+}
 
 fn hypotheses(fs: Fields, fields: Ctx, m: ℕ) → Ctx {
     match fs {
         NoFields => fields,
         Plain(_, _) with (args) => args,
-        Recursive(i, tele, ix, prev) with (args) => CBind(hypothesis(Var(plus(plus(size(args), size(tele)), subtract(m.pred(), i))), tele, ix, m, field_count(prev), subtract(size(args), field_count(prev)), false), args),
+        Recursive(i, tele, ix, prev) with (args) =>
+            CBind(hypothesis(Var(plus(plus(size(args), size(tele)), subtract(m.pred(), i))), tele, ix, m, field_count(prev), subtract(size(args), field_count(prev)), false), args),
     }
 }
 
@@ -878,11 +918,14 @@ fn computation(fs: Fields, start: Expr, first, u, prefix, p, k: ℕ) → Expr {
     match fs {
         NoFields => start,
         Plain(_, _) with (rhs) => rhs,
-        Recursive(i, tele, ix, prev) with (rhs) => App(rhs, hypothesis(variables(Const(plus(first, i), params_ls(Succ(u), 0)), prefix, plus(k, size(tele))), tele, ix, subtract(prefix, p), field_count(prev), subtract(k, field_count(prev)), true)),
+        Recursive(i, tele, ix, prev) with (rhs) =>
+            App(rhs, hypothesis(variables(Const(plus(first, i), params_ls(Succ(u), 0)), prefix, plus(k, size(tele))), tele, ix, subtract(prefix, p), field_count(prev), subtract(k, field_count(prev)), true)),
     }
 }
 
-fn minor(args, results: Ctx, ctor: Expr, p, m, i, k: ℕ) → Expr { close_pi(args, App(apply_terms(Var(plus(size(args), subtract(m.pred(), i))), rebase(results, m, k, subtract(size(args), k), false)), variables(variables(ctor, p, plus(m, size(args))), k, subtract(size(args), k)))) }
+fn minor(args, results: Ctx, ctor: Expr, p, m, i, k: ℕ) → Expr {
+    close_pi(args, App(apply_terms(Var(plus(size(args), subtract(m.pred(), i))), rebase(results, m, k, subtract(size(args), k), false)), variables(variables(ctor, p, plus(m, size(args))), k, subtract(size(args), k))))
+}
 
 // Global layout: m families, count constructors, m recursors.
 // Each recursor has p parameters, m motives, count minors, then the
@@ -890,7 +933,7 @@ fn minor(args, results: Ctx, ctor: Expr, p, m, i, k: ℕ) → Expr { close_pi(ar
 // and constructor positions. k counts fields before adding any IHs.
 inductive Build {
     Failed,
-    Built(globals: Table, prefix: Ctx)
+    Built(globals: Table, prefix: Ctx),
 }
 
 // Wire depths cover only the input DAG. Closing telescopes and applying
@@ -910,13 +953,15 @@ fn within_depth(e: Expr, remaining: ℕ) → Bool {
         ESquash(_) with (f) => f(remaining.pred()),
         EMkSquash(_, _) with (f, g) => both(f(remaining.pred()), g(remaining.pred())),
         EElimEmpty(_, _) with (f, g) => both(f(remaining.pred()), g(remaining.pred())),
-        EElimSquash(_, _, _) with (f, g, h) => both(f(remaining.pred()), both(g(remaining.pred()), h(remaining.pred()))),
+        EElimSquash(_, _, _) with (f, g, h) =>
+            both(f(remaining.pred()), both(g(remaining.pred()), h(remaining.pred()))),
         EUnsquashEmpty(_) with (f) => f(remaining.pred()),
         ESucc(_) with (a) => a(remaining.pred()),
-        ElimNat(_, _, _, _) with (a, b, c, d) => both(both(a(remaining.pred()), b(remaining.pred())), both(c(remaining.pred()), d(remaining.pred()))),
+        ElimNat(_, _, _, _) with (a, b, c, d) =>
+            both(both(a(remaining.pred()), b(remaining.pred())), both(c(remaining.pred()), d(remaining.pred()))),
         _ => match remaining {
             0 => false,
-            _ + 1 => true
+            _ + 1 => true,
         },
     }
 }
@@ -935,16 +980,24 @@ fn families(ms: Members, old: Table, state: Build, params: Ctx, base, u, i: ℕ)
             false => Failed,
             true => match state {
                 Failed => Failed,
-                Built(out, prefix) => go(signature(
-                    plus(base, i), close_pi(params, close_pi(ix, ESort(l))),
-                    // Fuel::levels skips empty substitutions. Otherwise the
-                    // motive holds r index Pis, the target Pi, p+r Apps
-                    // and the Const frame while traversing the family type.
-                    match u {
-                        0 => 160,
-                        _ + 1 => subtract(160, plus(plus(size(ix), 2), plus(size(params), size(ix)))),
-                    }, u, Rigid, out, CBind(shift(close_pi(ix, Pi(variables(Const(plus(base, i), params_ls(u, 0)), plus(size(params), size(ix)), 0), ESort(Atom(u, Done)))), i, 0), prefix)
-                ), Succ(i)),
+                Built(out, prefix) => go(
+                    signature(
+                        plus(base, i),
+                        close_pi(params, close_pi(ix, ESort(l))),
+                        // Fuel::levels skips empty substitutions. Otherwise the
+                        // motive holds r index Pis, the target Pi, p+r Apps
+                        // and the Const frame while traversing the family type.
+                        match u {
+                            0 => 160,
+                            _ + 1 => subtract(160, plus(plus(size(ix), 2), plus(size(params), size(ix)))),
+                        },
+                        u,
+                        Rigid,
+                        out,
+                        CBind(shift(close_pi(ix, Pi(variables(Const(plus(base, i), params_ls(u, 0)), plus(size(params), size(ix)), 0), ESort(Atom(u, Done)))), i, 0), prefix),
+                    ),
+                    Succ(i),
+                ),
             },
         },
     }
@@ -952,30 +1005,49 @@ fn families(ms: Members, old: Table, state: Build, params: Ctx, base, u, i: ℕ)
 
 // The family application must be saturated and its indices well typed.
 // All user-written subterms have already passed the raw occurrence test.
-fn add_ctor(g: Table, prefix, params, fields, results: Ctx, fs: Fields, l: LevelExpr, base, u, m, count, i, j, k, p, first: ℕ) → Build {
+fn add_ctor(
+    g: Table,
+    prefix, params, fields, results: Ctx,
+    fs: Fields,
+    l: LevelExpr,
+    base, u, m, count, i, j, k, p, first: ℕ,
+) → Build {
     match both(domains(g, u, params, fields, l, true), small_type(g, u, append_ctx(params, fields), apply_terms(variables(Const(plus(base, i), params_ls(u, 0)), p, k), results), l, true)) {
         false => Failed,
         true => signature(
-            plus(plus(base, m), j), close_pi(params, close_pi(fields, apply_terms(variables(Const(plus(base, i), params_ls(u, 0)), p, k), results))),
+            plus(plus(base, m), j),
+            close_pi(params, close_pi(fields, apply_terms(variables(Const(plus(base, i), params_ls(u, 0)), p, k), results))),
             // For nonempty level substitutions the minor holds one Pi per
             // field and IH, the final motive App, p+k ctor Apps and the Const.
             // Rebasing the fields for the minor preserves their count.
             match u {
                 0 => 160,
                 _ + 1 => subtract(160, plus(plus(size(hypotheses(fs, fields, m)), 2), plus(p, k))),
-            }, u, Constructor(plus(first, i), k, computation(fs, variables(Var(plus(k, subtract(count.pred(), j))), k, 0), first, u, plus(plus(p, m), count), p, k)), g, CBind(shift(minor(hypotheses(fs, rebase(fields, m, 0, 0, true), m), results, Const(plus(plus(base, m), j), params_ls(u, 0)), p, m, i, k), j, 0), prefix)
+            },
+            u,
+            Constructor(plus(first, i), k, computation(fs, variables(Var(plus(k, subtract(count.pred(), j))), k, 0), first, u, plus(plus(p, m), count), p, k)),
+            g,
+            CBind(shift(minor(hypotheses(fs, rebase(fields, m, 0, 0, true), m), results, Const(plus(plus(base, m), j), params_ls(u, 0)), p, m, i, k), j, 0), prefix),
         ),
     }
 }
 
-fn ctor_signatures(cs: Ctors, ms: Members, state: Build, params: Ctx, l: LevelExpr, base, u, m, count, i, j: ℕ) → Build {
+fn ctor_signatures(
+    cs: Ctors,
+    ms: Members,
+    state: Build,
+    params: Ctx,
+    l: LevelExpr,
+    base, u, m, count, i, j: ℕ,
+) → Build {
     match cs generalizing (state, j) {
         NoCtors => state,
         Ctor(fs, results, _) with (go) => match state {
             Failed => Failed,
             Built(g, prefix) => match both(same(size(results), index_count(ms, i)), both(raw_fields(fs, ms, base, u), raw(results, fs, base, u, 0, false))) {
                 false => Failed,
-                true => go(add_ctor(g, prefix, params, field_types(fs, base, size(params), u), results, fs, l, base, u, m, count, i, j, field_count(fs), size(params), plus(plus(base, m), count)), Succ(j)),
+                true =>
+                    go(add_ctor(g, prefix, params, field_types(fs, base, size(params), u), results, fs, l, base, u, m, count, i, j, field_count(fs), size(params), plus(plus(base, m), count)), Succ(j)),
             },
         },
     }
@@ -984,7 +1056,8 @@ fn ctor_signatures(cs: Ctors, ms: Members, state: Build, params: Ctx, l: LevelEx
 fn all_ctors(todo, ms: Members, state: Build, params: Ctx, base, u, m, count, i, j: ℕ) → Build {
     match todo generalizing (state, i, j) {
         NoMembers => state,
-        Member(_, l, cs, _) with (go) => go(ctor_signatures(cs, ms, state, params, l, base, u, m, count, i, j), Succ(i), plus(j, ctor_count(cs))),
+        Member(_, l, cs, _) with (go) =>
+            go(ctor_signatures(cs, ms, state, params, l, base, u, m, count, i, j), Succ(i), plus(j, ctor_count(cs))),
     }
 }
 
@@ -998,7 +1071,8 @@ fn recursors(ms: Members, state: Build, base, u, p, extra, i: ℕ) → Build {
             // remaining r binders and its saturated family application.
             Built(out, prefix) => match at_most(plus(plus(p, 2), plus(plus(size(ix), size(ix)), plus(size(ix), size(ix)))), 160) {
                 false => Failed,
-                true => go(signature(plus(plus(base, extra), i), close_pi(prefix, close_pi(rebase(ix, extra, 0, 0, true), Pi(shift(variables(Const(plus(base, i), params_ls(u, 0)), plus(p, size(ix)), 0), extra, size(ix)), variables(Var(plus(size(ix), subtract(extra, i))), Succ(size(ix)), 0)))), 160, Succ(u), Recursor(size(prefix), size(ix)), out, prefix), Succ(i)),
+                true =>
+                    go(signature(plus(plus(base, extra), i), close_pi(prefix, close_pi(rebase(ix, extra, 0, 0, true), Pi(shift(variables(Const(plus(base, i), params_ls(u, 0)), plus(p, size(ix)), 0), extra, size(ix)), variables(Var(plus(size(ix), subtract(extra, i))), Succ(size(ix)), 0)))), 160, Succ(u), Recursor(size(prefix), size(ix)), out, prefix), Succ(i)),
             },
         },
     }
@@ -1007,7 +1081,8 @@ fn recursors(ms: Members, state: Build, base, u, p, extra, i: ℕ) → Build {
 fn signatures(ms: Members, g: Table, params: Ctx, base, u, m, count: ℕ) → Build {
     match both(domains(g, u, Closed, params, Lit(0), false), both(le(1, m), at_most(plus(plus(size(params), m), count), 160))) {
         false => Failed,
-        true => all_ctors(ms, ms, families(ms, g, Built(g, params), params, base, u, 0), params, base, u, m, count, 0, 0),
+        true =>
+            all_ctors(ms, ms, families(ms, g, Built(g, params), params, base, u, 0), params, base, u, m, count, 0, 0),
     }
 }
 
@@ -1019,7 +1094,8 @@ fn observation(state: Build, ctx, inputs: Ctx, target, ty, cod, rhs: Expr, l: Le
         Failed => Failed,
         Built(g, prefix) => match small_type(g, u, ctx, ty, l, true) {
             false => Failed,
-            true => Built(Entry(Succ(plus(base, j)), close_pi(ctx, Pi(target, shift(ty, 1, 0))), u, Projection(Succ(plus(base, count)), size(ctx), rhs), g), CBind(shift(close_pi(inputs, cod), j, 0), prefix)),
+            true =>
+                Built(Entry(Succ(plus(base, j)), close_pi(ctx, Pi(target, shift(ty, 1, 0))), u, Projection(Succ(plus(base, count)), size(ctx), rhs), g), CBind(shift(close_pi(inputs, cod), j, 0), prefix)),
         },
     }
 }
@@ -1028,18 +1104,29 @@ fn run_step(count, j, r: ℕ) → Expr { variables(Var(plus(r, subtract(count, j
 
 // Rebuild only the observed child. The prefix of Corec is shared,
 // while the recursive indices and next seed live under tele.
-fn child_rhs(tele, ix: Ctx, base, u, p, r, count, j: ℕ) → Expr { close_child(rebase(tele, Succ(count), r, 1, true), App(apply_terms(variables(Const(Succ(plus(base, count)), params_ls(Succ(u), 0)), Succ(plus(p, count)), Succ(plus(r, size(tele)))), rec_indices(ix, Succ(count), r, 1, size(tele))), variables(shift(run_step(count, j, r), size(tele), 0), size(tele), 0)), true) }
+fn child_rhs(tele, ix: Ctx, base, u, p, r, count, j: ℕ) → Expr {
+    close_child(rebase(tele, Succ(count), r, 1, true), App(apply_terms(variables(Const(Succ(plus(base, count)), params_ls(Succ(u), 0)), Succ(plus(p, count)), Succ(plus(r, size(tele)))), rec_indices(ix, Succ(count), r, 1, size(tele))), variables(shift(run_step(count, j, r), size(tele), 0), size(tele), 0)), true)
+}
 
-fn observations(fs: Fields, initial: Build, ctx, inputs: Ctx, target: Expr, l: LevelExpr, u, base, p, r, count: ℕ) → Build {
+fn observations(
+    fs: Fields,
+    initial: Build,
+    ctx, inputs: Ctx,
+    target: Expr,
+    l: LevelExpr,
+    u, base, p, r, count: ℕ,
+) → Build {
     match fs {
         NoFields => initial,
         Plain(t, prev) with (state) => match raw(CBind(t, Closed), NoFields, base, u, 0, false) {
             false => Failed,
-            true => observation(state, ctx, inputs, target, t, shift(shift(t, 1, r), 1, 0), run_step(count, field_count(prev), r), l, u, base, count, field_count(prev)),
+            true =>
+                observation(state, ctx, inputs, target, t, shift(shift(t, 1, r), 1, 0), run_step(count, field_count(prev), r), l, u, base, count, field_count(prev)),
         },
         Recursive(i, tele, ix, prev) with (state) => match both(both(same(i, 0), same(size(ix), r)), both(raw(tele, NoFields, base, u, 0, true), raw(ix, NoFields, base, u, size(tele), false))) {
             false => Failed,
-            true => observation(state, ctx, inputs, target, close_pi(tele, apply_terms(variables(Const(base, params_ls(u, 0)), p, plus(r, size(tele))), ix)), close_pi(rebase(tele, 1, r, 1, true), apply_terms(Var(Succ(plus(r, size(tele)))), rec_indices(ix, 1, r, 1, size(tele)))), child_rhs(tele, ix, base, u, p, r, count, field_count(prev)), l, u, base, count, field_count(prev)),
+            true =>
+                observation(state, ctx, inputs, target, close_pi(tele, apply_terms(variables(Const(base, params_ls(u, 0)), p, plus(r, size(tele))), ix)), close_pi(rebase(tele, 1, r, 1, true), apply_terms(Var(Succ(plus(r, size(tele)))), rec_indices(ix, 1, r, 1, size(tele)))), child_rhs(tele, ix, base, u, p, r, count, field_count(prev)), l, u, base, count, field_count(prev)),
         },
     }
 }
@@ -1047,17 +1134,36 @@ fn observations(fs: Fields, initial: Build, ctx, inputs: Ctx, target: Expr, l: L
 fn co_signatures(g: Table, params, ix: Ctx, fs: Fields, l: LevelExpr, base, u: ℕ, target: Expr, inputs: Ctx) → Build {
     match both(level_valid(next_level(l), u), both(domains(g, u, Closed, params, l, false), domains(g, u, params, ix, l, true))) {
         false => Failed,
-        true => match observations(fs, signature(
-            base, close_pi(params, close_pi(ix, ESort(l))),
-            // Polymorphic Corec traverses the family type at the
-            // target, under all Pis, target applications and Const.
-            match u {
-                0 => 160,
-                _ + 1 => subtract(160, plus(plus(3, field_count(fs)), plus(plus(size(params), size(ix)), plus(size(params), size(ix))))),
-            }, u, Rigid, g, CBind(close_pi(ix, ESort(Atom(u, Done))), params)
-        ), append_ctx(params, ix), inputs, target, l, u, base, size(params), size(ix), field_count(fs)) {
+        true => match observations(
+            fs,
+            signature(
+                base,
+                close_pi(params, close_pi(ix, ESort(l))),
+                // Polymorphic Corec traverses the family type at the
+                // target, under all Pis, target applications and Const.
+                match u {
+                    0 => 160,
+                    _ + 1 =>
+                        subtract(160, plus(plus(3, field_count(fs)), plus(plus(size(params), size(ix)), plus(size(params), size(ix))))),
+                },
+                u,
+                Rigid,
+                g,
+                CBind(close_pi(ix, ESort(Atom(u, Done))), params),
+            ),
+            append_ctx(params, ix),
+            inputs,
+            target,
+            l,
+            u,
+            base,
+            size(params),
+            size(ix),
+            field_count(fs),
+        ) {
             Failed => Failed,
-            Built(out, prefix) => signature(Succ(plus(base, field_count(fs))), close_pi(prefix, shift(close_pi(inputs, shift(shift(target, 1, size(ix)), 1, 0)), field_count(fs), 0)), 160, Succ(u), Rigid, out, Closed),
+            Built(out, prefix) =>
+                signature(Succ(plus(base, field_count(fs))), close_pi(prefix, shift(close_pi(inputs, shift(shift(target, 1, size(ix)), 1, 0)), field_count(fs), 0)), 160, Succ(u), Rigid, out, Closed),
         },
     }
 }
@@ -1073,13 +1179,13 @@ inductive Decl {
 
 inductive Admission {
     Denied,
-    Admitted(next: ℕ, out: Table)
+    Admitted(next: ℕ, out: Table),
 }
 
 fn member_count(ms: Members) → ℕ {
     match ms {
         NoMembers => 0,
-        Member(_, _, _, _) with (n) => Succ(n)
+        Member(_, _, _, _) with (n) => Succ(n),
     }
 }
 
@@ -1091,13 +1197,26 @@ fn struct_fields(fs: Fields, initial: Build, params: Ctx, base, u, count: ℕ) �
         Recursive(_, _, _, _) => Failed,
         Plain(t, prev) with (prior) => match prior {
             Failed => Failed,
-            Built(g, values) => signature(plus(Succ(Succ(base)), size(values)), close_pi(params, Pi(variables(Const(base, params_ls(u, 0)), size(params), 0), walk(t, λ(l: LevelExpr) => l, λ(d: ℕ, j: ℕ) => match le(d, j) {
-                false => Var(j),
-                true => match le(size(values), subtract(j, d)) {
-                    true => Var(Succ(subtract(j, size(values)))),
-                    false => shift(slot(values, subtract(j, d)), d, 0),
-                },
-            }, 0))), 160, u, Projection(Succ(base), size(params), Var(subtract(count.pred(), size(values)))), g, CBind(variables(Const(plus(Succ(Succ(base)), size(values)), params_ls(u, 0)), Succ(size(params)), 0), values)),
+            Built(g, values) => signature(
+                plus(Succ(Succ(base)), size(values)),
+                close_pi(params, Pi(variables(Const(base, params_ls(u, 0)), size(params), 0), walk(
+                    t,
+                    λ(l: LevelExpr) => l,
+                    λ(d: ℕ, j: ℕ) => match le(d, j) {
+                        false => Var(j),
+                        true => match le(size(values), subtract(j, d)) {
+                            true => Var(Succ(subtract(j, size(values)))),
+                            false => shift(slot(values, subtract(j, d)), d, 0),
+                        },
+                    },
+                    0,
+                ))),
+                160,
+                u,
+                Projection(Succ(base), size(params), Var(subtract(count.pred(), size(values)))),
+                g,
+                CBind(variables(Const(plus(Succ(Succ(base)), size(values)), params_ls(u, 0)), Succ(size(params)), 0), values),
+            ),
         },
     }
 }

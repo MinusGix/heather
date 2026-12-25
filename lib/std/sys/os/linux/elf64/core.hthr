@@ -60,7 +60,7 @@ fn static_elf64_header(low, high: BitVec(8)) → List<BitVec(8)> {
         // 0xa0: p_memsz = 0
         elf_byte(0), elf_byte(0), elf_byte(0), elf_byte(0), elf_byte(0), elf_byte(0), elf_byte(0), elf_byte(0),
         // 0xa8: p_align = 16
-        elf_byte(16), elf_byte(0), elf_byte(0), elf_byte(0), elf_byte(0), elf_byte(0), elf_byte(0), elf_byte(0)
+        elf_byte(16), elf_byte(0), elf_byte(0), elf_byte(0), elf_byte(0), elf_byte(0), elf_byte(0), elf_byte(0),
     ] ++ []
 }
 
@@ -75,15 +75,21 @@ struct StaticElf64Image(code: List<BitVec(8)>) {
     file_size_correct: 176 + code.len() = elf_size16(size_low, size_high),
 }
 
-fn static_elf64_bytes({ code: List<BitVec(8)> }, image: StaticElf64Image(code)) → List<BitVec(8)> { static_elf64_header(image.size_low, image.size_high) ++ code }
+fn static_elf64_bytes({ code: List<BitVec(8)> }, image: StaticElf64Image(code)) → List<BitVec(8)> {
+    static_elf64_header(image.size_low, image.size_high) ++ code
+}
 
 theorem elf_drop_zero<A>(xs: List<A>): xs.drop(0) = xs {
     match xs {
         [] => Refl(),
-        [_, .._] => Refl()
+        [_, .._] => Refl(),
     }
 }
 
 // File offset 176 is also entry minus mapping base in this fixed profile.
 // This theorem is about serialized bytes; OS mapping remains a premise.
-theorem static_elf64_entry_bytes({ code: List<BitVec(8)> }, image: StaticElf64Image(code)): static_elf64_bytes(image).drop(176) = code { window_drop_prefix(static_elf64_header(image.size_low, image.size_high), code) }
+theorem static_elf64_entry_bytes(
+    { code: List<BitVec(8)> }, image: StaticElf64Image(code),
+): static_elf64_bytes(image).drop(176) = code {
+    window_drop_prefix(static_elf64_header(image.size_low, image.size_high), code)
+}

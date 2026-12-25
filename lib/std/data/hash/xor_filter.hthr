@@ -113,10 +113,20 @@ namespace XorFilter {
         }
     }
 
-    theorem validate_sound(t, u: XorFilter, e: XorEdge, edges: List<XorEdge>, h: t.validate(edges) = Some(u), m: Mem(e, edges)): u.has(e) {
+    theorem validate_sound(
+        t, u: XorFilter, e: XorEdge, edges: List<XorEdge>,
+        h: t.validate(edges) = Some(u),
+        m: Mem(e, edges),
+    ): u.has(e) {
         rw(-success(t, u, t.accepts(edges), h).snd);
         accepts_mem(t, e, edges, success(t, u, t.accepts(edges), h).fst, m)
     }
 
-    theorem no_false_negatives(stack: List<XorPeel>, edges: List<XorEdge>, t: XorFilter, e: XorEdge, h: build(stack, edges) = Some(t), m: Mem(e, edges)): t.has(e) { validate_sound(backsub(stack), t, e, edges, h, m) }
+    theorem no_false_negatives(
+        stack: List<XorPeel>, edges: List<XorEdge>, t: XorFilter, e: XorEdge,
+        h: build(stack, edges) = Some(t),
+        m: Mem(e, edges),
+    ): t.has(e) {
+        validate_sound(backsub(stack), t, e, edges, h, m)
+    }
 }

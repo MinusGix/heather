@@ -28,7 +28,8 @@ import x86::Std::List::{ List::drop };
 namespace CpuModel {
     // The fields that the manual lists, and whether the processor has them.
     fn listedFields(c: CpuModel) → List<ℕ × Bool> {
-        let moreTargets: Vmcs::Run := Vmcs::Run(first = Vmcs::cr3Targets + 8, count = c.vmx.cr3TargetLimit() - 4, needs = []);
+        let moreTargets: Vmcs::Run :=
+            Vmcs::Run(first = Vmcs::cr3Targets + 8, count = c.vmx.cr3TargetLimit() - 4, needs = []);
         (List::map(λ x => (x, true), List::flatMap(Vmcs::Run_fields, [moreTargets, ..Vmcs::basicRuns])) ++ List::flatMap(λ x => List::map(λ y => (y, x.needs.any(c.vmx.allows())), Vmcs::Run_fields(x)), Vmcs::optionalRuns)) ++ [(Vmcs::injectedData, c.has(Feature::fred)), (Vmcs::originalData, c.has(Feature::fred)), (Vmcs::extendedInfo, c.has(Feature::apx))]
     }
 
@@ -40,12 +41,16 @@ namespace CpuModel {
 
     // A field keeps all its bits if the processor has it, and none if not. Some processors drop the
     // reserved bits of segment rights.
-    fn keepsListedFields(c: CpuModel) → Bool { c.listedFields().all(λ x => beq(c.vmx.kept(x.fst), if x.snd { Masks::bitsBelow(Vmcs::width(x.fst)) } else { bv(0, 64) }) || (Slot::all.any(λ y => beq(Vmcs::guestRights(y), x.fst)) && beq(c.vmx.kept(x.fst), Vmcs::definedRights)) || (c.mayOmit(x.fst) && beq(c.vmx.kept(x.fst), bv(0, 64)))) }
+    fn keepsListedFields(c: CpuModel) → Bool {
+        c.listedFields().all(λ x => beq(c.vmx.kept(x.fst), if x.snd { Masks::bitsBelow(Vmcs::width(x.fst)) } else { bv(0, 64) }) || (Slot::all.any(λ y => beq(Vmcs::guestRights(y), x.fst)) && beq(c.vmx.kept(x.fst), Vmcs::definedRights)) || (c.mayOmit(x.fst) && beq(c.vmx.kept(x.fst), bv(0, 64))))
+    }
 }
 
 namespace VmxValid {
     // Controls that load registers of a feature.
-    fn swappedFeatures → List<List<VmxControl> × List<Feature>> { [([VmxControl::loadGuestCet, VmxControl::loadHostCet], [Feature::cetSs, Feature::cetIbt]), ([VmxControl::loadGuestPkrs, VmxControl::loadHostPkrs], [Feature::pks]), ([VmxControl::loadUinv, VmxControl::clearUinv], [Feature::uintr]), ([VmxControl::loadGuestFred, VmxControl::loadHostFred, VmxControl::saveFred], [Feature::fred])] }
+    fn swappedFeatures → List<List<VmxControl> × List<Feature>> {
+        [([VmxControl::loadGuestCet, VmxControl::loadHostCet], [Feature::cetSs, Feature::cetIbt]), ([VmxControl::loadGuestPkrs, VmxControl::loadHostPkrs], [Feature::pks]), ([VmxControl::loadUinv, VmxControl::clearUinv], [Feature::uintr]), ([VmxControl::loadGuestFred, VmxControl::loadHostFred, VmxControl::saveFred], [Feature::fred])]
+    }
 }
 
 namespace CpuModel {
@@ -64,7 +69,7 @@ namespace VmxSupport {
     record Reads(reader, writer: VmxSupport) {
         size: reader.regionBytes() = writer.regionBytes(),
         clear: (v: Vmcs, old: VmcsImage) → reader.read(writer.inRegion(writer.write(v, old))).launched = false,
-        fields: (v: Vmcs, old: VmcsImage, field: ℕ) → reader.read(writer.inRegion(writer.write(v, old))).get(field) = (v.get(field) & writer.kept(field) & reader.kept(field))
+        fields: (v: Vmcs, old: VmcsImage, field: ℕ) → reader.read(writer.inRegion(writer.write(v, old))).get(field) = (v.get(field) & writer.kept(field) & reader.kept(field)),
     }
 }
 
@@ -73,6 +78,6 @@ namespace CpuModel {
         coherent: c.vmxCoherent(),
         listed: (field: ℕ) → c.vmx.hasField(field) → Member<_>((field, true), c.listedFields()),
         onlyCleared: (image: VmcsImage) → c.vmx.read(image).launched = false → Sigma(λ(v: Vmcs) => Sigma(λ(old: VmcsImage) => c.vmx.inRegion(image) = c.vmx.inRegion(c.vmx.write(v, old)))),
-        onlyKept: (image: VmcsImage, field: ℕ) → c.vmx.read(image).get(field).subsetOf(c.vmx.kept(field))
+        onlyKept: (image: VmcsImage, field: ℕ) → c.vmx.read(image).get(field).subsetOf(c.vmx.kept(field)),
     }
 }

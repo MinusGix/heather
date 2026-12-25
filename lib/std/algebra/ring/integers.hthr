@@ -44,11 +44,11 @@ namespace Semiring<K: Semiring> {
                 let a := K.of_nat(k);
                 calc {
                     K.of_nat(Succ(k + n)) ≈ K.of_nat(k + n) + 1 := K.of_nat_succ(k + n),
-                    ≈ (a + b) + 1 := K.add_congr(ih, K.refl(1)),
-                    ≈ a + (b + 1) := K.add_assoc(a, b, 1),
-                    ≈ a + (1 + b) := K.add_congr(K.refl(a), K.add_comm(b, 1)),
-                    ≈ (a + 1) + b := K.symm(K.add_assoc(a, 1, b)),
-                    ≈ K.of_nat(Succ(k)) + b := K.add_congr(K.symm(K.of_nat_succ(k)), K.refl(b)),
+                    _ ≈ (a + b) + 1 := K.add_congr(ih, K.refl(1)),
+                    _ ≈ a + (b + 1) := K.add_assoc(a, b, 1),
+                    _ ≈ a + (1 + b) := K.add_congr(K.refl(a), K.add_comm(b, 1)),
+                    _ ≈ (a + 1) + b := K.symm(K.add_assoc(a, 1, b)),
+                    _ ≈ K.of_nat(Succ(k)) + b := K.add_congr(K.symm(K.of_nat_succ(k)), K.refl(b)),
                 }
             },
         }
@@ -62,11 +62,11 @@ namespace Semiring<K: Semiring> {
                 let a := K.of_nat(k);
                 calc {
                     K.of_nat(n + mul(k, n)) ≈ b + K.of_nat(mul(k, n)) := K.of_nat_add(n, mul(k, n)),
-                    ≈ b + a * b := K.add_congr(K.refl(b), ih),
-                    ≈ a * b + b := K.add_comm(b, a * b),
-                    ≈ a * b + 1 * b := K.add_congr(K.refl(a * b), K.symm(K.one_mul(b))),
-                    ≈ (a + 1) * b := K.symm(K.add_mul(a, 1, b)),
-                    ≈ K.of_nat(Succ(k)) * b := K.mul_congr(K.symm(K.of_nat_succ(k)), K.refl(b)),
+                    _ ≈ b + a * b := K.add_congr(K.refl(b), ih),
+                    _ ≈ a * b + b := K.add_comm(b, a * b),
+                    _ ≈ a * b + 1 * b := K.add_congr(K.refl(a * b), K.symm(K.one_mul(b))),
+                    _ ≈ (a + 1) * b := K.symm(K.add_mul(a, 1, b)),
+                    _ ≈ K.of_nat(Succ(k)) * b := K.mul_congr(K.symm(K.of_nat_succ(k)), K.refl(b)),
                 }
             },
         }
@@ -96,9 +96,9 @@ namespace Semiring<K: Semiring> {
                 let a := x ^ k;
                 calc {
                     x ^ (k + n) * x ≈ (a * b) * x := K.mul_congr(ih, K.refl(x)),
-                    ≈ a * (b * x) := K.mul_assoc(a, b, x),
-                    ≈ a * (x * b) := K.mul_congr(K.refl(a), pow_comm(x, n)),
-                    ≈ (a * x) * b := K.symm(K.mul_assoc(a, x, b)),
+                    _ ≈ a * (b * x) := K.mul_assoc(a, b, x),
+                    _ ≈ a * (x * b) := K.mul_congr(K.refl(a), pow_comm(x, n)),
+                    _ ≈ (a * x) * b := K.symm(K.mul_assoc(a, x, b)),
                 }
             },
         }
@@ -111,8 +111,8 @@ namespace Semiring<K: Semiring> {
                 let b := x ^ n;
                 calc {
                     x ^ (n + mul(k, n)) ≈ b * x ^ mul(k, n) := pow_add(x, n, mul(k, n)),
-                    ≈ b * b ^ k := K.mul_congr(K.refl(b), ih),
-                    ≈ b ^ k * b := K.symm(pow_comm(b, k)),
+                    _ ≈ b * b ^ k := K.mul_congr(K.refl(b), ih),
+                    _ ≈ b ^ k * b := K.symm(pow_comm(b, k)),
                 }
             },
         }
@@ -145,14 +145,15 @@ namespace Ring<K: Ring> {
 
     theorem of_int_diff(m, n: ℕ): K.of_int(subNatNat(m, n)) ≈ K.of_nat(m) - K.of_nat(n) {
         match m generalizing (n) {
-            0 => K.trans(K.of_int_neg_nat(n), K.symm(K.trans(K.add_congr(K.of_nat_zero, K.refl(_)), K.zero_add(-K.of_nat(n))))),
+            0 =>
+                K.trans(K.of_int_neg_nat(n), K.symm(K.trans(K.add_congr(K.of_nat_zero, K.refl(_)), K.zero_add(-K.of_nat(n))))),
             i + 1 with (ih) => match n {
                 0 => {
                     let a := K.of_nat(Succ(i));
                     calc {
                         K.of_int(OfNat(Succ(i))) ≈ a := K.count_eq(Succ(i)),
-                        ≈ a + 0 := K.symm(K.add_zero(a)),
-                        ≈ a - K.of_nat(0) := K.add_congr(K.refl(a), K.trans(K.symm(K.neg_zero), K.neg_congr(K.symm(K.of_nat_zero)))),
+                        _ ≈ a + 0 := K.symm(K.add_zero(a)),
+                        _ ≈ a - K.of_nat(0) := K.add_congr(K.refl(a), K.trans(K.symm(K.neg_zero), K.neg_congr(K.symm(K.of_nat_zero)))),
                     }
                 },
                 j + 1 => {
@@ -160,11 +161,11 @@ namespace Ring<K: Ring> {
                     let b := K.of_nat(j);
                     calc {
                         K.of_int(subNatNat(i, j)) ≈ a - b := ih(j),
-                        ≈ (a - b) + 0 := K.symm(K.add_zero(a - b)),
-                        ≈ (a - b) + (1 - 1) := K.add_congr(K.refl(a - b), K.symm(K.add_neg(1))),
-                        ≈ (a + 1) + (-b + -1) := K.add_add_comm(a, -b, 1, -1),
-                        ≈ (a + 1) - (b + 1) := K.add_congr(K.refl(a + 1), K.symm(K.neg_add(b, 1))),
-                        ≈ K.of_nat(Succ(i)) - K.of_nat(Succ(j)) := K.add_congr(K.symm(K.of_nat_succ(i)), K.neg_congr(K.symm(K.of_nat_succ(j)))),
+                        _ ≈ (a - b) + 0 := K.symm(K.add_zero(a - b)),
+                        _ ≈ (a - b) + (1 - 1) := K.add_congr(K.refl(a - b), K.symm(K.add_neg(1))),
+                        _ ≈ (a + 1) + (-b + -1) := K.add_add_comm(a, -b, 1, -1),
+                        _ ≈ (a + 1) - (b + 1) := K.add_congr(K.refl(a + 1), K.symm(K.neg_add(b, 1))),
+                        _ ≈ K.of_nat(Succ(i)) - K.of_nat(Succ(j)) := K.add_congr(K.symm(K.of_nat_succ(i)), K.neg_congr(K.symm(K.of_nat_succ(j)))),
                     }
                 },
             },
@@ -176,8 +177,8 @@ namespace Ring<K: Ring> {
             OfNat(m) => match y {
                 OfNat(n) => calc {
                     K.count(m + n) ≈ K.of_nat(m + n) := K.count_eq(m + n),
-                    ≈ K.of_nat(m) + K.of_nat(n) := K.of_nat_add(m, n),
-                    ≈ K.count(m) + K.count(n) := K.add_congr(K.symm(K.count_eq(m)), K.symm(K.count_eq(n))),
+                    _ ≈ K.of_nat(m) + K.of_nat(n) := K.of_nat_add(m, n),
+                    _ ≈ K.count(m) + K.count(n) := K.add_congr(K.symm(K.count_eq(m)), K.symm(K.count_eq(n))),
                 },
                 NegSucc(n) => K.trans(
                     K.of_int_diff(m, Succ(n)),
@@ -197,12 +198,12 @@ namespace Ring<K: Ring> {
                     let b := K.of_nat(n);
                     have total: K.count(Succ(Succ(m + n))) ≈ K.count(Succ(m)) + K.count(Succ(n)) := calc {
                         K.count(Succ(Succ(m + n))) ≈ K.of_nat(Succ(m + n)) + 1 := K.of_nat_succ(Succ(m + n)),
-                        ≈ (K.of_nat(m + n) + 1) + 1 := K.add_congr(K.of_nat_succ(m + n), K.refl(1)),
-                        ≈ K.of_nat(m + n) + (1 + 1) := K.add_assoc(K.of_nat(m + n), 1, 1),
-                        ≈ (a + b) + (1 + 1) := K.add_congr(K.of_nat_add(m, n), K.refl(1 + 1)),
-                        ≈ (a + 1) + (b + 1) := K.add_add_comm(a, b, 1, 1),
-                        ≈ K.of_nat(Succ(m)) + K.of_nat(Succ(n)) := K.add_congr(K.symm(K.of_nat_succ(m)), K.symm(K.of_nat_succ(n))),
-                        ≈ K.count(Succ(m)) + K.count(Succ(n)) := K.add_congr(K.symm(K.count_eq(Succ(m))), K.symm(K.count_eq(Succ(n)))),
+                        _ ≈ (K.of_nat(m + n) + 1) + 1 := K.add_congr(K.of_nat_succ(m + n), K.refl(1)),
+                        _ ≈ K.of_nat(m + n) + (1 + 1) := K.add_assoc(K.of_nat(m + n), 1, 1),
+                        _ ≈ (a + b) + (1 + 1) := K.add_congr(K.of_nat_add(m, n), K.refl(1 + 1)),
+                        _ ≈ (a + 1) + (b + 1) := K.add_add_comm(a, b, 1, 1),
+                        _ ≈ K.of_nat(Succ(m)) + K.of_nat(Succ(n)) := K.add_congr(K.symm(K.of_nat_succ(m)), K.symm(K.of_nat_succ(n))),
+                        _ ≈ K.count(Succ(m)) + K.count(Succ(n)) := K.add_congr(K.symm(K.count_eq(Succ(m))), K.symm(K.count_eq(Succ(n)))),
                     };
                     K.trans(K.neg_congr(total), K.neg_add(K.count(Succ(m)), K.count(Succ(n))))
                 },
@@ -213,8 +214,8 @@ namespace Ring<K: Ring> {
     theorem count_mul(m, n: ℕ): K.count(mul(m, n)) ≈ K.count(m) * K.count(n) {
         calc {
             K.count(mul(m, n)) ≈ K.of_nat(mul(m, n)) := K.count_eq(mul(m, n)),
-            ≈ K.of_nat(m) * K.of_nat(n) := K.of_nat_mul(m, n),
-            ≈ K.count(m) * K.count(n) := K.mul_congr(K.symm(K.count_eq(m)), K.symm(K.count_eq(n))),
+            _ ≈ K.of_nat(m) * K.of_nat(n) := K.of_nat_mul(m, n),
+            _ ≈ K.count(m) * K.count(n) := K.mul_congr(K.symm(K.count_eq(m)), K.symm(K.count_eq(n))),
         }
     }
 
@@ -227,8 +228,8 @@ namespace Ring<K: Ring> {
                     let b := K.count(Succ(n));
                     calc {
                         K.of_int(negOfNat(mul(m, Succ(n)))) ≈ -K.count(mul(m, Succ(n))) := K.of_int_neg(OfNat(mul(m, Succ(n)))),
-                        ≈ -(a * b) := K.neg_congr(K.count_mul(m, Succ(n))),
-                        ≈ a * -b := K.symm(K.mul_neg(a, b)),
+                        _ ≈ -(a * b) := K.neg_congr(K.count_mul(m, Succ(n))),
+                        _ ≈ a * -b := K.symm(K.mul_neg(a, b)),
                     }
                 },
             },
@@ -239,17 +240,17 @@ namespace Ring<K: Ring> {
                         let b := K.count(n);
                         calc {
                             K.of_int(negOfNat(mul(Succ(m), n))) ≈ -K.count(mul(Succ(m), n)) := K.of_int_neg(OfNat(mul(Succ(m), n))),
-                            ≈ -(a * b) := K.neg_congr(K.count_mul(Succ(m), n)),
-                            ≈ -a * b := K.symm(K.neg_mul(a, b)),
+                            _ ≈ -(a * b) := K.neg_congr(K.count_mul(Succ(m), n)),
+                            _ ≈ -a * b := K.symm(K.neg_mul(a, b)),
                         }
                     },
                     NegSucc(n) => {
                         let b := K.count(Succ(n));
                         calc {
                             K.count(mul(Succ(m), Succ(n))) ≈ a * b := K.count_mul(Succ(m), Succ(n)),
-                            ≈ -(-(a * b)) := K.symm(K.neg_neg(a * b)),
-                            ≈ -(a * -b) := K.neg_congr(K.symm(K.mul_neg(a, b))),
-                            ≈ -a * -b := K.symm(K.neg_mul(a, -b)),
+                            _ ≈ -(-(a * b)) := K.symm(K.neg_neg(a * b)),
+                            _ ≈ -(a * -b) := K.neg_congr(K.symm(K.mul_neg(a, b))),
+                            _ ≈ -a * -b := K.symm(K.neg_mul(a, -b)),
                         }
                     },
                 }

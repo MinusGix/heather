@@ -21,7 +21,7 @@ theorem FinSet::size_below(n: ℕ): FinSet::below(n).size() = n {
         0 => Refl(),
         m + 1 with (ih) => {
             have new: m ∉ FinSet::below(m) := λ again => {
-                have low := (FinSet::has_below(m, m)).mp(again);
+                have low := FinSet::has_below(m, m).mp(again);
                 by omega
             };
             have size := FinSet::size_insert(new);
@@ -48,7 +48,14 @@ namespace Roots {
     }
 
     // The parent of the parent does as well as the parent.
-    theorem halve({ n: ℕ }, { up, new, top, depth: ℕ → ℕ }, h: Roots(n, up, top, depth), { i: ℕ }, inside: i < n, higher: ¬(up(i) = i), put: Put(up, new, i, up(up(i)))): Roots(n, new, top, depth) {
+    theorem halve(
+        { n: ℕ }, { up, new, top, depth: ℕ → ℕ },
+        h: Roots(n, up, top, depth),
+        { i: ℕ },
+        inside: i < n,
+        higher: ¬(up(i) = i),
+        put: Put(up, new, i, up(up(i))),
+    ): Roots(n, new, top, depth) {
         let ⟨here, other⟩ := put;
         have in_up := h.inside(i, inside);
         have less := h.down(i, inside, higher);
@@ -84,7 +91,17 @@ namespace Roots {
 
     fn deeper(top, depth: ℕ → ℕ, a, b, i: ℕ) → ℕ { if top(i) = a { depth(i) + depth(b) + 1 } else { depth(i) } }
 
-    theorem join({ n: ℕ }, { up, new, top, depth: ℕ → ℕ }, h: Roots(n, up, top, depth), { a, b: ℕ }, in_a: a < n, in_b: b < n, top_a: up(a) = a, top_b: up(b) = b, apart: ¬(a = b), put: Put(up, new, a, b)): Roots(n, new, joined(top, a, b), deeper(top, depth, a, b)) {
+    theorem join(
+        { n: ℕ }, { up, new, top, depth: ℕ → ℕ },
+        h: Roots(n, up, top, depth),
+        { a, b: ℕ },
+        in_a: a < n,
+        in_b: b < n,
+        top_a: up(a) = a,
+        top_b: up(b) = b,
+        apart: ¬(a = b),
+        put: Put(up, new, a, b),
+    ): Roots(n, new, joined(top, a, b), deeper(top, depth, a, b)) {
         let ⟨here, other⟩ := put;
         have is_a := h.ends(a, in_a, top_a);
         have is_b := h.ends(b, in_b, top_b);
@@ -109,18 +126,27 @@ namespace Roots {
     }
 
     // How many numbers are less deep. A way up from `i` has at most so many steps, and that is less than `n`.
-    fn steps(n: ℕ, depth: ℕ → ℕ, i: ℕ) → ℕ { (FinSet::below(n).filter(λ j => if depth(j) < depth(i) { true } else { false })).size() }
+    fn steps(n: ℕ, depth: ℕ → ℕ, i: ℕ) → ℕ {
+        FinSet::below(n).filter(λ j => if depth(j) < depth(i) { true } else { false }).size()
+    }
 
-    theorem steps_lt({ n: ℕ }, depth: ℕ → ℕ, { i, j: ℕ }, in_j: j < n, less: depth(j) < depth(i)): steps(n, depth, j) < steps(n, depth, i) {
+    theorem steps_lt(
+        { n: ℕ }, depth: ℕ → ℕ, { i, j: ℕ },
+        in_j: j < n,
+        less: depth(j) < depth(i),
+    ): steps(n, depth, j) < steps(n, depth, i) {
         let below: ℕ → ℕ → Bool := λ i k => if depth(k) < depth(i) { true } else { false };
-        have has: (∀ i, k: ℕ, (FinSet::below(n).filter(below(i))).has(k) = (FinSet::below(n).has(k) && below(i, k))) := λ i k => FinSet::has_filter(FinSet::below(n), below(i), k);
+        have has: (∀ i, k: ℕ, FinSet::below(n).filter(below(i)).has(k) = (FinSet::below(n).has(k) && below(i, k))) :=
+            λ i k => FinSet::has_filter(FinSet::below(n), below(i), k);
         FinSet::size_lt(λ k m => by ground(has(j, k), has(i, k), m, less), λ back => by ground(back(j), has(i, j), has(j, j), FinSet::has_below(n, j), in_j, less))
     }
 
     theorem steps_small({ n: ℕ }, depth: ℕ → ℕ, { i: ℕ }, inside: i < n): steps(n, depth, i) < n {
         let below: ℕ → Bool := λ k => if depth(k) < depth(i) { true } else { false };
-        have has: (∀ k: ℕ, (FinSet::below(n).filter(below)).has(k) = (FinSet::below(n).has(k) && below(k))) := λ k => FinSet::has_filter(FinSet::below(n), below, k);
-        have few: steps(n, depth, i) < FinSet::below(n).size() := FinSet::size_lt(λ k m => by ground(has(k), m), λ back => by ground(back(i), has(i), FinSet::has_below(n, i), inside));
+        have has: (∀ k: ℕ, FinSet::below(n).filter(below).has(k) = (FinSet::below(n).has(k) && below(k))) :=
+            λ k => FinSet::has_filter(FinSet::below(n), below, k);
+        have few: steps(n, depth, i) < FinSet::below(n).size() :=
+            FinSet::size_lt(λ k m => by ground(has(k), m), λ back => by ground(back(i), has(i), FinSet::has_below(n, i), inside));
         rw(FinSet::size_below(n)) in few;
         few
     }

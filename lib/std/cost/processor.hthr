@@ -33,7 +33,7 @@ namespace Processor {
         shift,
         multiply,
         load,
-        store
+        store,
     }
 
     // Values have numbers. A step reads some and gives one, `takes` cycles after it has them. If
@@ -45,7 +45,7 @@ namespace Processor {
         takes: ℕ,
         reads: List<ℕ>,
         gives: ℕ,
-        wrong: ℕ
+        wrong: ℕ,
     }
 
     // How many of each it does in a cycle, how long nothing begins after a wrong guess, and how far off
@@ -59,18 +59,23 @@ namespace Processor {
         load: ℕ,
         store: ℕ,
         wrong_guess: ℕ,
-        off: ℕ
+        off: ℕ,
     }
 
     // Intel's Golden Cove, as measured. The 20 are 14 for the guess, and what the next jumps take
     // that the processor has to look up again.
-    fn golden_cove → Speeds { Speeds { all: 6, simple: 5, shift: 2, multiply: 1, load: 3, store: 2, wrong_guess: 20, off: 23 } }
+    fn golden_cove → Speeds {
+        Speeds { all: 6, simple: 5, shift: 2, multiply: 1, load: 3, store: 2, wrong_guess: 20, off: 23 }
+    }
 
     // AMD's Zen 3, from AMD's guide and an earlier measurement (profiles/zen3.toml). Nobody has compared the model with
     // programs there yet, so `off` is a guess.
-    fn zen3 → Speeds { Speeds { all: 6, simple: 4, shift: 2, multiply: 1, load: 3, store: 2, wrong_guess: 17, off: 30 } }
+    fn zen3 → Speeds {
+        Speeds { all: 6, simple: 4, shift: 2, multiply: 1, load: 3, store: 2, wrong_guess: 17, off: 30 }
+    }
 
     // ## The crowd
+
     fn count(ss: List<Step>, each: Step → ℕ) → ℕ {
         match ss {
             [] => 0,
@@ -83,28 +88,28 @@ namespace Processor {
     fn Part::is_shift(self p: Part) → Bool {
         match p {
             shift => true,
-            _ => false
+            _ => false,
         }
     }
 
     fn Part::is_multiply(self p: Part) → Bool {
         match p {
             multiply => true,
-            _ => false
+            _ => false,
         }
     }
 
     fn Part::is_load(self p: Part) → Bool {
         match p {
             load => true,
-            _ => false
+            _ => false,
         }
     }
 
     fn Part::is_store(self p: Part) → Bool {
         match p {
             store => true,
-            _ => false
+            _ => false,
         }
     }
 
@@ -113,7 +118,7 @@ namespace Processor {
             simple => true,
             shift => true,
             multiply => true,
-            _ => false
+            _ => false,
         }
     }
 
@@ -128,13 +133,14 @@ namespace Processor {
     }
 
     // ## The chain
+
     struct Clock {
         // When each value is there.
         there: List<ℕ>,
         // Nothing begins before this.
         from: ℕ,
         // Adds up `wrong`. Each 100 are one wrong guess.
-        luck: ℕ
+        luck: ℕ,
     }
 
     fn at(ts: List<ℕ>) → ℕ → ℕ {
@@ -216,7 +222,10 @@ namespace Processor {
     fn Speeds::for_100(self v: Speeds, ss: List<Step>) → ℕ { max(v.chain(ss), v.crowd(ss)) }
 
     // ## The round at the top
-    fn step(part: Part, takes: ℕ, reads: List<ℕ>, gives: ℕ) → Step { Step { part: part, slots: 1, takes: takes, reads: reads, gives: gives, wrong: 0 } }
+
+    fn step(part: Part, takes: ℕ, reads: List<ℕ>, gives: ℕ) → Step {
+        Step { part: part, slots: 1, takes: takes, reads: reads, gives: gives, wrong: 0 }
+    }
 
     // h is value 0, i is 1 and x is 2. Nobody reads 3.
     fn fnv1a → List<Step> {

@@ -63,7 +63,8 @@ namespace FarTransfer {
     fn enterSameLevel(cs: Segment, rip: Bits(64), calling: Bool) → Sem(Unit) {
         <- enterCode(cs, rip, (<- Sem::regs).cpl);
         let r <- Sem::regs;
-        let checked := r.efer.lma && (! (<- Sem::showsIf(Choice::highShadowOnJump, Regs::sspTooHigh(r) && (! calling))));
+        let checked :=
+            r.efer.lma && (! (<- Sem::showsIf(Choice::highShadowOnJump, Regs::sspTooHigh(r) && (! calling))));
         <- if checked { Fault::gpIf(Regs::sspTooHigh(r)) } else { Fault::mayGpIf(Regs::sspTooHigh(r)) };
         ControlFlow::narrowSsp
     }
@@ -73,9 +74,13 @@ namespace FarTransfer {
         SegmentLoad::admitSegment(s, false, λ x => x.runnable(r) && x.runsAt(r.cpl) && (x.conforming() || s.rpl.ule(r.cpl)), Exception::segmentNotPresent, d)
     }
 
-    fn checkVisible(s: Selector, d: Descriptor) → Sem(Unit) { Sem::raiseIf(! Segment::visibleAt((<- Sem::regs).cpl, s, d.dpl()), s.refused()) }
+    fn checkVisible(s: Selector, d: Descriptor) → Sem(Unit) {
+        Sem::raiseIf(! Segment::visibleAt((<- Sem::regs).cpl, s, d.dpl()), s.refused())
+    }
 
-    fn checkPresent(s: Selector, d: Descriptor) → Sem(Unit) { Sem::raiseIf(! d.present(), Exception::segmentNotPresent(ErrorCode(index = ErrorIndex::segment(s), external = false))) }
+    fn checkPresent(s: Selector, d: Descriptor) → Sem(Unit) {
+        Sem::raiseIf(! d.present(), Exception::segmentNotPresent(ErrorCode(index = ErrorIndex::segment(s), external = false)))
+    }
 
     // The offset a call gate names.
     fn gateOffset(s: Selector, gate: Descriptor) → Sem(Bits(64)) {
@@ -103,7 +108,9 @@ namespace FarTransfer {
         if beq(d.type(), Descriptor::taskGate) {
             <- checkPresent(s, d);
             how.run(d.gateSelector())
-        } else { how.run(s) }
+        } else {
+            how.run(s)
+        }
     }
 
     // A jump to code outside 64-bit mode usually clears the upper half of RSP.
@@ -113,14 +120,22 @@ namespace FarTransfer {
         <- if d.hasType(r, Descriptor::callGate) {
             let early <- gateOffset(s, d);
             enterSameLevel((<- gateCode(d, λ x => x.runsAt(r.cpl))), (<- Order::loadLate(early, gateOffset(s, d))), false)
-        } else if d.isSystem() && (! r.efer.lma) { switchTask(TaskSwitch::jump, s, d) } else { enterSameLevel((<- directTarget(s, d)), (<- offset), false) };
+        } else if d.isSystem() && (! r.efer.lma) {
+            switchTask(TaskSwitch::jump, s, d)
+        } else {
+            enterSameLevel((<- directTarget(s, d)), (<- offset), false)
+        };
         <- Sem::when((! Regs::in64BitMode((<- Sem::regs))) && bne((<- Registers::gpr(Gpr::rsp)) >> 32, bv(0, 64)), Sem::unlessShown(Choice::upperRspFree, Stack::clearUpperRsp));
         ControlFlow::setTracker(Tracker::waiting)
     }
 
-    fn farJump(s: Selector, offset: Sem(Bits(64))) → Sem(Unit) { if Regs::in8086Mode((<- Sem::regs)) { SegmentLoad::jumpReal(s, (<- offset)) } else { jumpProtected(s, offset) } }
+    fn farJump(s: Selector, offset: Sem(Bits(64))) → Sem(Unit) {
+        if Regs::in8086Mode((<- Sem::regs)) { SegmentLoad::jumpReal(s, (<- offset)) } else { jumpProtected(s, offset) }
+    }
 
-    fn pushCaller(size: Size, r: Regs, guard: Sem(Unit)) → Sem(Unit) { Stack::pushWords([Sem::pure(MoveSource::value(Bits::zext(size.bits(), r.cs.selector.toBits()))), Sem::pure(MoveSource::value(Bits::zext(size.bits(), r.rip)))], guard) }
+    fn pushCaller(size: Size, r: Regs, guard: Sem(Unit)) → Sem(Unit) {
+        Stack::pushWords([Sem::pure(MoveSource::value(Bits::zext(size.bits(), r.cs.selector.toBits()))), Sem::pure(MoveSource::value(Bits::zext(size.bits(), r.rip)))], guard)
+    }
 
     // A token that is not aligned to 8 is refused, or taken in a way that is not modelled.
     fn enforceCall(size: Size, old: Regs) → Sem(Unit) {
@@ -171,24 +186,30 @@ namespace FarTransfer {
     // The slots may be read before anything is pushed.
     fn gateParameters(size: Size, cpl: Bits(2), count: ℕ) → Sem(List<Prog<MoveSource(size.bits())>>) {
         let ahead <- Sem::showsIf(Choice::systemChecksReorder, bne(count, 0));
-        Sem::mapM(λ i => {
-            let early <- if ahead { Sem::pure((<- gateParameter(size, cpl, i).attempt()).getRight_opt()) } else { Sem::pure(None) };
-            Order::orLoad(gateParameter(size, cpl), (i, early)).detach()
-        }, List::range(count).reverse())
+        Sem::mapM(
+            λ i => {
+                let early <- if ahead { Sem::pure((<- gateParameter(size, cpl, i).attempt()).getRight_opt()) } else { Sem::pure(None) };
+                Order::orLoad(gateParameter(size, cpl), (i, early)).detach()
+            },
+            List::range(count).reverse(),
+        )
     }
 
     // Outside long mode the gate gives a number of parameters to copy to the new stack.
     fn callInnerLegacy(size: Size, count: ℕ, cs: Segment, rip: Bits(64)) → Sem(Unit) {
         let r <- Sem::regs;
-        let far: Selector → Bits(64) → List<Sem(MoveSource(size.bits()))> := λ s offset => [Sem::pure(MoveSource::value(Bits::zext(size.bits(), s.toBits()))), Sem::pure(MoveSource::value(Bits::zext(size.bits(), offset)))];
+        let far: Selector → Bits(64) → List<Sem(MoveSource(size.bits()))> :=
+            λ s offset => [Sem::pure(MoveSource::value(Bits::zext(size.bits(), s.toBits()))), Sem::pure(MoveSource::value(Bits::zext(size.bits(), offset)))];
         let parameters <- gateParameters(size, cs.dpl, count);
         <- SegmentLoad::setCode(cs, cs.dpl);
         <- Sem::whenShown(Choice::gateTargetCheckedFirst, Stack::checkTarget(rip));
         <- Tss::switchStack(false);
         let stack := ErrorIndex::segment((<- Sem::regs).ss.selector);
         let free <- Sem::showsIf(Choice::errorCodeFree, bne(count, 0));
-        let code: ErrorCode := ErrorCode(index = (<- Sem::anyOf(stack, if free { [ErrorIndex::none] } else { [] })), external = false);
-        let copied := List::map(λ p => Sem::lift(p).onFault(if free { Gate::frameFault(code) } else { Sem::raise }), parameters);
+        let code: ErrorCode :=
+            ErrorCode(index = (<- Sem::anyOf(stack, if free { [ErrorIndex::none] } else { [] })), external = false);
+        let copied :=
+            List::map(λ p => Sem::lift(p).onFault(if free { Gate::frameFault(code) } else { Sem::raise }), parameters);
         <- Gate::pushGateFrame(code, count, (far(r.ss.selector, r.gpr.get(Gpr::rsp)) ++ copied) ++ far(r.cs.selector, r.rip), rip);
         <- Stack::jump(rip);
         enforceCall(size, r)
@@ -213,7 +234,9 @@ namespace FarTransfer {
             let rip <- offset;
             <- pushCaller(size, r, Stack::checkTarget(rip));
             SegmentLoad::jumpReal(s, rip)
-        } else { callProtected(size, s, offset) }
+        } else {
+            callProtected(size, s, offset)
+        }
     }
 
     fn returnCode(s: Selector) → Sem(Segment) {
@@ -234,7 +257,7 @@ namespace FarTransfer {
     fn frameOrder(x: FarReturn) → Choice {
         match x {
             ret => Choice::laterFaultFirst,
-            iret => Choice::frameFaultsReorder
+            iret => Choice::frameFaultsReorder,
         }
     }
 
@@ -243,7 +266,9 @@ namespace FarTransfer {
         Sem::pure(FarAddress(selector = pair.fst, offset = pair.snd))
     }
 
-    fn farOnStack(faults: Choice, size: Size, offset: ℕ) → Sem(FarAddress) { farUnder(Choice::accessesReorder, faults, size, offset) }
+    fn farOnStack(faults: Choice, size: Size, offset: ℕ) → Sem(FarAddress) {
+        farUnder(Choice::accessesReorder, faults, size, offset)
+    }
 
     // A segment under a null selector, which the 8086 modes can leave usable, becomes null, becomes
     // unusable or is kept.
@@ -270,7 +295,8 @@ namespace FarTransfer {
     // The shadow frame may be read before the target and the stack segment.
     fn returnWithStack(kind: FarReturn, cs: Segment, rip: Bits(64), stack: FarAddress) → Sem(Unit) {
         let r <- Sem::regs;
-        let shadow := { if (<- Sem::anyBoolIf(Regs::shadowActive(r))) { Sem::pure(Some((<- ShadowFrame::shadowToResume(r)))) } else { Sem::pure(None) } };
+        let shadow :=
+            { if (<- Sem::anyBoolIf(Regs::shadowActive(r))) { Sem::pure(Some((<- ShadowFrame::shadowToResume(r)))) } else { Sem::pure(None) } };
         let arrive := Sem::scratch({
             <- enterCode(cs, rip, cs.selector.rpl).beforeFault({
                 <- Sem::modifyRegs(λ x => x with { rip = rip });
@@ -301,16 +327,22 @@ namespace FarTransfer {
     }
 
     // The caller's stack is saved at `offset` if the level changed.
-    fn callerStack(kind: FarReturn, size: Size, offset: ℕ, cs: Selector) → Sem(Option<FarAddress>) { if beq(cs.rpl, (<- Sem::regs).cpl) { Sem::pure(None) } else { Sem::pure(Some((<- farOnStack(frameOrder(kind), size, offset)))) } }
+    fn callerStack(kind: FarReturn, size: Size, offset: ℕ, cs: Selector) → Sem(Option<FarAddress>) {
+        if beq(cs.rpl, (<- Sem::regs).cpl) { Sem::pure(None) } else { Sem::pure(Some((<- farOnStack(frameOrder(kind), size, offset)))) }
+    }
 
     fn callerOf(kind: FarReturn, size: Size, offset: ℕ, s: Selector) → Sem(Segment × Option<FarAddress>) {
         if (<- Sem::showsIf(Choice::outerStackReadFirst, beq(kind, FarReturn::ret))) {
             let x <- BusLock::inTurnLocking(frameOrder(kind), callerStack(kind, size, offset, s), returnSegment(s));
             Sem::pure((x.snd, x.fst))
-        } else { BusLock::inTurnLocking(frameOrder(kind), returnSegment(s), callerStack(kind, size, offset, s)) }
+        } else {
+            BusLock::inTurnLocking(frameOrder(kind), returnSegment(s), callerStack(kind, size, offset, s))
+        }
     }
 
-    fn farReturnFrame(kind: FarReturn, size: Size, offset: ℕ) → Sem(Segment × Option<FarAddress>) { callerOf(kind, size, offset, (<- SegmentInstr::stackSelector(size, size.bytes()))) }
+    fn farReturnFrame(kind: FarReturn, size: Size, offset: ℕ) → Sem(Segment × Option<FarAddress>) {
+        callerOf(kind, size, offset, (<- SegmentInstr::stackSelector(size, size.bytes())))
+    }
 
     // The offset may be read again while the descriptor is read.
     fn returnProtected(size: Size, parameters: Bits(16)) → Sem(Unit) {
@@ -318,7 +350,8 @@ namespace FarTransfer {
         let free := BusLock::parLocking(farReturnFrame(FarReturn::ret, size, popped), Stack::stackWord(size, 0));
         let ordered := {
             let target <- farUnder(Choice::loadsReorder, Choice::laterFaultFirst, size, 0);
-            let offset := if (<- Sem::shows(Choice::accessesReorder)) { Stack::stackWord(size, 0) } else { Sem::pure(target.offset) };
+            let offset :=
+                if (<- Sem::shows(Choice::accessesReorder)) { Stack::stackWord(size, 0) } else { Sem::pure(target.offset) };
             BusLock::parLocking(callerOf(FarReturn::ret, size, popped, target.selector), offset)
         };
         let pair <- if (<- Sem::shows(Choice::laterFaultFirst)) { free } else { Order::faultsInOrder(free, ordered) };
@@ -327,7 +360,7 @@ namespace FarTransfer {
                 <- returnWithStack(FarReturn::ret, pair.fst.fst, pair.snd, stack);
                 Stack::moveStack(Bits::zext(64, parameters))
             },
-            None => returnOnStack(FarReturn::ret, pair.fst.fst, pair.snd, popped)
+            None => returnOnStack(FarReturn::ret, pair.fst.fst, pair.snd, popped),
         }
     }
 
@@ -336,13 +369,16 @@ namespace FarTransfer {
         Stack::moveStack(Bits::ofNat(64, frame))
     }
 
-    fn returnReal(size: Size, frame: ℕ) → Sem(Unit) { returnRealTo(frame, (<- farOnStack(Choice::frameFaultsReorder, size, 0))) }
+    fn returnReal(size: Size, frame: ℕ) → Sem(Unit) {
+        returnRealTo(frame, (<- farOnStack(Choice::frameFaultsReorder, size, 0)))
+    }
 
     // The shadow frame and, below level 3, the stack words at `offsets` may be read ahead.
     fn readingFrames(size: Size, offsets: List<ℕ>, m: Sem(Unit)) → Sem(Unit) {
         let r <- Sem::regs;
         let words := List::map(λ k => Stack::stackWord(size, k).void(), offsets);
-        let shadow: List<Sem(Unit)> := List::map(λ k => { Sem::withRegs((<- ShadowFrame::leavingState(r)), ControlFlow::loadShadow(64, r.ssp + k)).void() }, [bv(0, 64), bv(8, 64), bv(16, 64)]);
+        let shadow: List<Sem(Unit)> :=
+            List::map(λ k => { Sem::withRegs((<- ShadowFrame::leavingState(r)), ControlFlow::loadShadow(64, r.ssp + k)).void() }, [bv(0, 64), bv(8, 64), bv(16, 64)]);
         Order::readingAhead((if Regs::inUserMode(r) { [] } else { words }) ++ (if Regs::shadowActive(r) { shadow } else { [] }), m)
     }
 

@@ -25,192 +25,362 @@ import x86::Syntax::X87Instr;
 import x86::Proofs::Encode::Tactic::{ Decodes };
 
 namespace X87 {
-    theorem decodes_x87_fdisi: Decodes(Instr::x87(X87Instr::fdisi)) { Tactic::good(Tactic::plain(_), Tactic::end, Refl(), Refl(), Refl()) }
+    theorem decodes_x87_fdisi: Decodes(Instr::x87(X87Instr::fdisi)) {
+        Tactic::good(Tactic::plain(_), Tactic::end, Refl(), Refl(), Refl())
+    }
 
-    theorem decodes_x87_feni: Decodes(Instr::x87(X87Instr::feni)) { Tactic::good(Tactic::plain(_), Tactic::end, Refl(), Refl(), Refl()) }
+    theorem decodes_x87_feni: Decodes(Instr::x87(X87Instr::feni)) {
+        Tactic::good(Tactic::plain(_), Tactic::end, Refl(), Refl(), Refl())
+    }
 
-    theorem decodes_x87_fldcw(src: Address): Decodes(Instr::x87(X87Instr::fldcw(src))) { Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::mem, Tactic::end, Refl()), Refl(), Refl(), Refl()) }
+    theorem decodes_x87_fldcw(src: Address): Decodes(Instr::x87(X87Instr::fldcw(src))) {
+        Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::mem, Tactic::end, Refl()), Refl(), Refl(), Refl())
+    }
 
-    theorem decodes_x87_fldenv(layout: X87Layout, src: Address): Decodes(Instr::x87(X87Instr::fldenv(layout, src))) { Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Layout, Puts::bind(_, Puts::mem, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()) }
+    theorem decodes_x87_fldenv(layout: X87Layout, src: Address): Decodes(Instr::x87(X87Instr::fldenv(layout, src))) {
+        Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Layout, Puts::bind(_, Puts::mem, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl())
+    }
 
-    theorem decodes_x87_fnclex: Decodes(Instr::x87(X87Instr::fnclex)) { Tactic::good(Tactic::plain(_), Tactic::end, Refl(), Refl(), Refl()) }
+    theorem decodes_x87_fnclex: Decodes(Instr::x87(X87Instr::fnclex)) {
+        Tactic::good(Tactic::plain(_), Tactic::end, Refl(), Refl(), Refl())
+    }
 
-    theorem decodes_x87_fninit: Decodes(Instr::x87(X87Instr::fninit)) { Tactic::good(Tactic::plain(_), Tactic::end, Refl(), Refl(), Refl()) }
+    theorem decodes_x87_fninit: Decodes(Instr::x87(X87Instr::fninit)) {
+        Tactic::good(Tactic::plain(_), Tactic::end, Refl(), Refl(), Refl())
+    }
 
-    theorem decodes_x87_fnsave(layout: X87Layout, dst: Address): Decodes(Instr::x87(X87Instr::fnsave(layout, dst))) { Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Layout, Puts::bind(_, Puts::mem, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()) }
+    theorem decodes_x87_fnsave(layout: X87Layout, dst: Address): Decodes(Instr::x87(X87Instr::fnsave(layout, dst))) {
+        Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Layout, Puts::bind(_, Puts::mem, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl())
+    }
 
-    theorem decodes_x87_fnstcw(dst: Address): Decodes(Instr::x87(X87Instr::fnstcw(dst))) { Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::mem, Tactic::end, Refl()), Refl(), Refl(), Refl()) }
+    theorem decodes_x87_fnstcw(dst: Address): Decodes(Instr::x87(X87Instr::fnstcw(dst))) {
+        Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::mem, Tactic::end, Refl()), Refl(), Refl(), Refl())
+    }
 
-    theorem decodes_x87_fnstenv(layout: X87Layout, dst: Address): Decodes(Instr::x87(X87Instr::fnstenv(layout, dst))) { Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Layout, Puts::bind(_, Puts::mem, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()) }
+    theorem decodes_x87_fnstenv(layout: X87Layout, dst: Address): Decodes(Instr::x87(X87Instr::fnstenv(layout, dst))) {
+        Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Layout, Puts::bind(_, Puts::mem, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl())
+    }
 
     theorem decodes_x87_fnstsw(dst: Option<Address>): Decodes(Instr::x87(X87Instr::fnstsw(dst))) {
         match dst {
             None => Tactic::good(Tactic::plain(_), Tactic::end, Refl(), Refl(), Refl()),
-            Some(_) => Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::mem, Tactic::end, Refl()), Refl(), Refl(), Refl())
+            Some(_) =>
+                Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::mem, Tactic::end, Refl()), Refl(), Refl(), Refl()),
         }
     }
 
-    theorem decodes_x87_frstor(layout: X87Layout, src: Address): Decodes(Instr::x87(X87Instr::frstor(layout, src))) { Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Layout, Puts::bind(_, Puts::mem, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()) }
+    theorem decodes_x87_frstor(layout: X87Layout, src: Address): Decodes(Instr::x87(X87Instr::frstor(layout, src))) {
+        Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Layout, Puts::bind(_, Puts::mem, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl())
+    }
 
-    theorem decodes_x87_fsetpm: Decodes(Instr::x87(X87Instr::fsetpm)) { Tactic::good(Tactic::plain(_), Tactic::end, Refl(), Refl(), Refl()) }
+    theorem decodes_x87_fsetpm: Decodes(Instr::x87(X87Instr::fsetpm)) {
+        Tactic::good(Tactic::plain(_), Tactic::end, Refl(), Refl(), Refl())
+    }
 
-    theorem decodes_x87_fwait: Decodes(Instr::x87(X87Instr::fwait)) { Tactic::good(Tactic::plain(_), Tactic::end, Refl(), Refl(), Refl()) }
+    theorem decodes_x87_fwait: Decodes(Instr::x87(X87Instr::fwait)) {
+        Tactic::good(Tactic::plain(_), Tactic::end, Refl(), Refl(), Refl())
+    }
 
-    theorem decodes_x87_numeric_fld(opcode: Bits(11), src: StMem<X87Format>): Decodes(Instr::x87(X87Instr::numeric(opcode, X87Numeric::fld(src)))) {
+    theorem decodes_x87_numeric_fld(opcode: Bits(11), src: StMem<X87Format>):
+        Decodes(Instr::x87(X87Instr::numeric(opcode, X87Numeric::fld(src))))
+    {
         match src {
-            reg(_) => Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x => Instr::x87(X87Instr::numeric(opcode, x)), Puts::bind(_, Puts::stackPos, Tactic::end, Refl())), Refl()), Refl(), Refl(), Refl()),
-            mem(short(single), _) => Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x1 => Instr::x87(X87Instr::numeric(opcode, x1)), Puts::bind(_, Puts::mem, Tactic::end, Refl())), Refl()), Refl(), Refl(), Refl()),
-            mem(short(_), _) => Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x1 => Instr::x87(X87Instr::numeric(opcode, x1)), Puts::bind(_, Puts::mem, Tactic::end, Refl())), Refl()), Refl(), Refl(), Refl()),
-            mem(_, _) => Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x2 => Instr::x87(X87Instr::numeric(opcode, x2)), Puts::bind(_, Puts::mem, Tactic::end, Refl())), Refl()), Refl(), Refl(), Refl())
+            reg(_) =>
+                Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x => Instr::x87(X87Instr::numeric(opcode, x)), Puts::bind(_, Puts::stackPos, Tactic::end, Refl())), Refl()), Refl(), Refl(), Refl()),
+            mem(short(single), _) =>
+                Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x1 => Instr::x87(X87Instr::numeric(opcode, x1)), Puts::bind(_, Puts::mem, Tactic::end, Refl())), Refl()), Refl(), Refl(), Refl()),
+            mem(short(_), _) =>
+                Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x1 => Instr::x87(X87Instr::numeric(opcode, x1)), Puts::bind(_, Puts::mem, Tactic::end, Refl())), Refl()), Refl(), Refl(), Refl()),
+            mem(_, _) =>
+                Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x2 => Instr::x87(X87Instr::numeric(opcode, x2)), Puts::bind(_, Puts::mem, Tactic::end, Refl())), Refl()), Refl(), Refl(), Refl()),
         }
     }
 
-    theorem decodes_x87_numeric_fldConst(opcode: Bits(11), c: X87Constant): Decodes(Instr::x87(X87Instr::numeric(opcode, X87Numeric::fldConst(c)))) {
+    theorem decodes_x87_numeric_fldConst(opcode: Bits(11), c: X87Constant):
+        Decodes(Instr::x87(X87Instr::numeric(opcode, X87Numeric::fldConst(c))))
+    {
         match c {
-            fldz => Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x => Instr::x87(X87Instr::numeric(opcode, x)), Tactic::end), Refl()), Refl(), Refl(), Refl()),
-            _ => Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x => Instr::x87(X87Instr::numeric(opcode, x)), Tactic::end), Refl()), Refl(), Refl(), Refl())
+            fldz =>
+                Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x => Instr::x87(X87Instr::numeric(opcode, x)), Tactic::end), Refl()), Refl(), Refl(), Refl()),
+            _ =>
+                Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x => Instr::x87(X87Instr::numeric(opcode, x)), Tactic::end), Refl()), Refl(), Refl(), Refl()),
         }
     }
 
-    theorem decodes_x87_numeric_fst(opcode: Bits(11), dst: StMem<ShortFormat>): Decodes(Instr::x87(X87Instr::numeric(opcode, X87Numeric::fst(dst)))) {
+    theorem decodes_x87_numeric_fst(opcode: Bits(11), dst: StMem<ShortFormat>):
+        Decodes(Instr::x87(X87Instr::numeric(opcode, X87Numeric::fst(dst))))
+    {
         match dst {
-            reg(_) => Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x => Instr::x87(X87Instr::numeric(opcode, x)), Puts::bind(_, Puts::stackPos, Tactic::end, Refl())), Refl()), Refl(), Refl(), Refl()),
-            mem(single, _) => Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x1 => Instr::x87(X87Instr::numeric(opcode, x1)), Puts::bind(_, Puts::mem, Tactic::end, Refl())), Refl()), Refl(), Refl(), Refl()),
-            mem(_, _) => Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x1 => Instr::x87(X87Instr::numeric(opcode, x1)), Puts::bind(_, Puts::mem, Tactic::end, Refl())), Refl()), Refl(), Refl(), Refl())
+            reg(_) =>
+                Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x => Instr::x87(X87Instr::numeric(opcode, x)), Puts::bind(_, Puts::stackPos, Tactic::end, Refl())), Refl()), Refl(), Refl(), Refl()),
+            mem(single, _) =>
+                Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x1 => Instr::x87(X87Instr::numeric(opcode, x1)), Puts::bind(_, Puts::mem, Tactic::end, Refl())), Refl()), Refl(), Refl(), Refl()),
+            mem(_, _) =>
+                Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x1 => Instr::x87(X87Instr::numeric(opcode, x1)), Puts::bind(_, Puts::mem, Tactic::end, Refl())), Refl()), Refl(), Refl(), Refl()),
         }
     }
 
-    theorem decodes_x87_numeric_fstp(opcode: Bits(11), dst: StMem<X87Format>): Decodes(Instr::x87(X87Instr::numeric(opcode, X87Numeric::fstp(dst)))) {
+    theorem decodes_x87_numeric_fstp(opcode: Bits(11), dst: StMem<X87Format>):
+        Decodes(Instr::x87(X87Instr::numeric(opcode, X87Numeric::fstp(dst))))
+    {
         match dst {
-            reg(_) => Tactic::joined(Tactic::joined(Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x => Instr::x87(X87Instr::numeric(opcode, x)), Puts::bind(_, Puts::stackPos, Tactic::end, Refl())), Refl()), Refl(), Refl(), Refl()), Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x => Instr::x87(X87Instr::numeric(opcode, x)), Puts::bind(_, Puts::stackPos, Tactic::end, Refl())), Refl()), Refl(), Refl(), Refl())), Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x => Instr::x87(X87Instr::numeric(opcode, x)), Puts::bind(_, Puts::stackPos, Tactic::end, Refl())), Refl()), Refl(), Refl(), Refl())),
-            mem(short(single), _) => Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x1 => Instr::x87(X87Instr::numeric(opcode, x1)), Puts::bind(_, Puts::mem, Tactic::end, Refl())), Refl()), Refl(), Refl(), Refl()),
-            mem(short(_), _) => Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x1 => Instr::x87(X87Instr::numeric(opcode, x1)), Puts::bind(_, Puts::mem, Tactic::end, Refl())), Refl()), Refl(), Refl(), Refl()),
-            mem(_, _) => Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x2 => Instr::x87(X87Instr::numeric(opcode, x2)), Puts::bind(_, Puts::mem, Tactic::end, Refl())), Refl()), Refl(), Refl(), Refl())
+            reg(_) =>
+                Tactic::joined(Tactic::joined(Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x => Instr::x87(X87Instr::numeric(opcode, x)), Puts::bind(_, Puts::stackPos, Tactic::end, Refl())), Refl()), Refl(), Refl(), Refl()), Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x => Instr::x87(X87Instr::numeric(opcode, x)), Puts::bind(_, Puts::stackPos, Tactic::end, Refl())), Refl()), Refl(), Refl(), Refl())), Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x => Instr::x87(X87Instr::numeric(opcode, x)), Puts::bind(_, Puts::stackPos, Tactic::end, Refl())), Refl()), Refl(), Refl(), Refl())),
+            mem(short(single), _) =>
+                Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x1 => Instr::x87(X87Instr::numeric(opcode, x1)), Puts::bind(_, Puts::mem, Tactic::end, Refl())), Refl()), Refl(), Refl(), Refl()),
+            mem(short(_), _) =>
+                Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x1 => Instr::x87(X87Instr::numeric(opcode, x1)), Puts::bind(_, Puts::mem, Tactic::end, Refl())), Refl()), Refl(), Refl(), Refl()),
+            mem(_, _) =>
+                Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x2 => Instr::x87(X87Instr::numeric(opcode, x2)), Puts::bind(_, Puts::mem, Tactic::end, Refl())), Refl()), Refl(), Refl(), Refl()),
         }
     }
 
-    theorem decodes_x87_numeric_fstpnce(opcode: Bits(11), dst: StackPos): Decodes(Instr::x87(X87Instr::numeric(opcode, X87Numeric::fstpnce(dst)))) { Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x => Instr::x87(X87Instr::numeric(opcode, x)), Puts::bind(_, Puts::stackPos, Tactic::end, Refl())), Refl()), Refl(), Refl(), Refl()) }
+    theorem decodes_x87_numeric_fstpnce(opcode: Bits(11), dst: StackPos):
+        Decodes(Instr::x87(X87Instr::numeric(opcode, X87Numeric::fstpnce(dst))))
+    {
+        Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x => Instr::x87(X87Instr::numeric(opcode, x)), Puts::bind(_, Puts::stackPos, Tactic::end, Refl())), Refl()), Refl(), Refl(), Refl())
+    }
 
-    theorem decodes_x87_numeric_fisttp(opcode: Bits(11), size: Size16Up, dst: Address): Decodes(Instr::x87(X87Instr::numeric(opcode, X87Numeric::fisttp(size, dst)))) {
+    theorem decodes_x87_numeric_fisttp(opcode: Bits(11), size: Size16Up, dst: Address):
+        Decodes(Instr::x87(X87Instr::numeric(opcode, X87Numeric::fisttp(size, dst))))
+    {
         match size {
-            b16 => Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x => Instr::x87(X87Instr::numeric(opcode, x)), Puts::bind(_, Puts::mem, Tactic::end, Refl())), Refl()), Refl(), Refl(), Refl()),
-            _ => Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x => Instr::x87(X87Instr::numeric(opcode, x)), Puts::bind(_, Puts::mem, Tactic::end, Refl())), Refl()), Refl(), Refl(), Refl())
+            b16 =>
+                Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x => Instr::x87(X87Instr::numeric(opcode, x)), Puts::bind(_, Puts::mem, Tactic::end, Refl())), Refl()), Refl(), Refl(), Refl()),
+            _ =>
+                Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x => Instr::x87(X87Instr::numeric(opcode, x)), Puts::bind(_, Puts::mem, Tactic::end, Refl())), Refl()), Refl(), Refl(), Refl()),
         }
     }
 
-    theorem decodes_x87_numeric_fxch(opcode: Bits(11), other: StackPos): Decodes(Instr::x87(X87Instr::numeric(opcode, X87Numeric::fxch(other)))) { Tactic::joined(Tactic::joined(Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x => Instr::x87(X87Instr::numeric(opcode, x)), Puts::bind(_, Puts::stackPos, Tactic::end, Refl())), Refl()), Refl(), Refl(), Refl()), Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x => Instr::x87(X87Instr::numeric(opcode, x)), Puts::bind(_, Puts::stackPos, Tactic::end, Refl())), Refl()), Refl(), Refl(), Refl())), Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x => Instr::x87(X87Instr::numeric(opcode, x)), Puts::bind(_, Puts::stackPos, Tactic::end, Refl())), Refl()), Refl(), Refl(), Refl())) }
+    theorem decodes_x87_numeric_fxch(opcode: Bits(11), other: StackPos):
+        Decodes(Instr::x87(X87Instr::numeric(opcode, X87Numeric::fxch(other))))
+    {
+        Tactic::joined(Tactic::joined(Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x => Instr::x87(X87Instr::numeric(opcode, x)), Puts::bind(_, Puts::stackPos, Tactic::end, Refl())), Refl()), Refl(), Refl(), Refl()), Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x => Instr::x87(X87Instr::numeric(opcode, x)), Puts::bind(_, Puts::stackPos, Tactic::end, Refl())), Refl()), Refl(), Refl(), Refl())), Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x => Instr::x87(X87Instr::numeric(opcode, x)), Puts::bind(_, Puts::stackPos, Tactic::end, Refl())), Refl()), Refl(), Refl(), Refl()))
+    }
 
-    theorem decodes_x87_numeric_fcmov(opcode: Bits(11), cond: X87Cond, src: StackPos): Decodes(Instr::x87(X87Instr::numeric(opcode, X87Numeric::fcmov(cond, src)))) {
+    theorem decodes_x87_numeric_fcmov(opcode: Bits(11), cond: X87Cond, src: StackPos):
+        Decodes(Instr::x87(X87Instr::numeric(opcode, X87Numeric::fcmov(cond, src))))
+    {
         match cond {
-            below => Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x => Instr::x87(X87Instr::numeric(opcode, x)), Puts::bind(_, Puts::stackPos, Tactic::end, Refl())), Refl()), Refl(), Refl(), Refl()),
-            _ => Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x => Instr::x87(X87Instr::numeric(opcode, x)), Puts::bind(_, Puts::stackPos, Tactic::end, Refl())), Refl()), Refl(), Refl(), Refl())
+            below =>
+                Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x => Instr::x87(X87Instr::numeric(opcode, x)), Puts::bind(_, Puts::stackPos, Tactic::end, Refl())), Refl()), Refl(), Refl(), Refl()),
+            _ =>
+                Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x => Instr::x87(X87Instr::numeric(opcode, x)), Puts::bind(_, Puts::stackPos, Tactic::end, Refl())), Refl()), Refl(), Refl(), Refl()),
         }
     }
 
-    theorem decodes_x87_numeric_arithSt0(opcode: Bits(11), op: X87Op, src: StMem<ShortFormat>): Decodes(Instr::x87(X87Instr::numeric(opcode, X87Numeric::arithSt0(op, src)))) {
+    theorem decodes_x87_numeric_arithSt0(opcode: Bits(11), op: X87Op, src: StMem<ShortFormat>):
+        Decodes(Instr::x87(X87Instr::numeric(opcode, X87Numeric::arithSt0(op, src))))
+    {
         match (op, src) {
-            (fadd, reg(_)) => Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x => Instr::x87(X87Instr::numeric(opcode, x)), Puts::bind(_, Puts::stackPos, Tactic::end, Refl())), Refl()), Refl(), Refl(), Refl()),
-            (fadd, mem(single, _)) => Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x1 => Instr::x87(X87Instr::numeric(opcode, x1)), Puts::bind(_, Puts::mem, Tactic::end, Refl())), Refl()), Refl(), Refl(), Refl()),
-            (fadd, mem(_, _)) => Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x1 => Instr::x87(X87Instr::numeric(opcode, x1)), Puts::bind(_, Puts::mem, Tactic::end, Refl())), Refl()), Refl(), Refl(), Refl()),
-            (_, reg(_)) => Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x => Instr::x87(X87Instr::numeric(opcode, x)), Puts::bind(_, Puts::stackPos, Tactic::end, Refl())), Refl()), Refl(), Refl(), Refl()),
-            (_, mem(single, _)) => Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x1 => Instr::x87(X87Instr::numeric(opcode, x1)), Puts::bind(_, Puts::mem, Tactic::end, Refl())), Refl()), Refl(), Refl(), Refl()),
-            (_, mem(_, _)) => Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x1 => Instr::x87(X87Instr::numeric(opcode, x1)), Puts::bind(_, Puts::mem, Tactic::end, Refl())), Refl()), Refl(), Refl(), Refl())
+            (fadd, reg(_)) =>
+                Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x => Instr::x87(X87Instr::numeric(opcode, x)), Puts::bind(_, Puts::stackPos, Tactic::end, Refl())), Refl()), Refl(), Refl(), Refl()),
+            (fadd, mem(single, _)) =>
+                Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x1 => Instr::x87(X87Instr::numeric(opcode, x1)), Puts::bind(_, Puts::mem, Tactic::end, Refl())), Refl()), Refl(), Refl(), Refl()),
+            (fadd, mem(_, _)) =>
+                Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x1 => Instr::x87(X87Instr::numeric(opcode, x1)), Puts::bind(_, Puts::mem, Tactic::end, Refl())), Refl()), Refl(), Refl(), Refl()),
+            (_, reg(_)) =>
+                Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x => Instr::x87(X87Instr::numeric(opcode, x)), Puts::bind(_, Puts::stackPos, Tactic::end, Refl())), Refl()), Refl(), Refl(), Refl()),
+            (_, mem(single, _)) =>
+                Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x1 => Instr::x87(X87Instr::numeric(opcode, x1)), Puts::bind(_, Puts::mem, Tactic::end, Refl())), Refl()), Refl(), Refl(), Refl()),
+            (_, mem(_, _)) =>
+                Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x1 => Instr::x87(X87Instr::numeric(opcode, x1)), Puts::bind(_, Puts::mem, Tactic::end, Refl())), Refl()), Refl(), Refl(), Refl()),
         }
     }
 
-    theorem decodes_x87_numeric_arithSti(opcode: Bits(11), op: X87Op, dst: StackPos, after: Pop): Decodes(Instr::x87(X87Instr::numeric(opcode, X87Numeric::arithSti(op, dst, after)))) {
+    theorem decodes_x87_numeric_arithSti(opcode: Bits(11), op: X87Op, dst: StackPos, after: Pop):
+        Decodes(Instr::x87(X87Instr::numeric(opcode, X87Numeric::arithSti(op, dst, after))))
+    {
         match (op, after) {
-            (fadd, keep) => Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x => Instr::x87(X87Instr::numeric(opcode, x)), Puts::bind(_, Puts::stackPos, Tactic::end, Refl())), Refl()), Refl(), Refl(), Refl()),
-            (fadd, pop) => Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x => Instr::x87(X87Instr::numeric(opcode, x)), Puts::bind(_, Puts::stackPos, Tactic::end, Refl())), Refl()), Refl(), Refl(), Refl()),
-            (_, keep) => Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x => Instr::x87(X87Instr::numeric(opcode, x)), Puts::bind(_, Puts::stackPos, Tactic::end, Refl())), Refl()), Refl(), Refl(), Refl()),
-            (_, pop) => Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x => Instr::x87(X87Instr::numeric(opcode, x)), Puts::bind(_, Puts::stackPos, Tactic::end, Refl())), Refl()), Refl(), Refl(), Refl())
+            (fadd, keep) =>
+                Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x => Instr::x87(X87Instr::numeric(opcode, x)), Puts::bind(_, Puts::stackPos, Tactic::end, Refl())), Refl()), Refl(), Refl(), Refl()),
+            (fadd, pop) =>
+                Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x => Instr::x87(X87Instr::numeric(opcode, x)), Puts::bind(_, Puts::stackPos, Tactic::end, Refl())), Refl()), Refl(), Refl(), Refl()),
+            (_, keep) =>
+                Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x => Instr::x87(X87Instr::numeric(opcode, x)), Puts::bind(_, Puts::stackPos, Tactic::end, Refl())), Refl()), Refl(), Refl(), Refl()),
+            (_, pop) =>
+                Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x => Instr::x87(X87Instr::numeric(opcode, x)), Puts::bind(_, Puts::stackPos, Tactic::end, Refl())), Refl()), Refl(), Refl(), Refl()),
         }
     }
 
-    theorem decodes_x87_numeric_fcom(opcode: Bits(11), src: StMem<ShortFormat>, after: Pop): Decodes(Instr::x87(X87Instr::numeric(opcode, X87Numeric::fcom(src, after)))) {
+    theorem decodes_x87_numeric_fcom(opcode: Bits(11), src: StMem<ShortFormat>, after: Pop):
+        Decodes(Instr::x87(X87Instr::numeric(opcode, X87Numeric::fcom(src, after))))
+    {
         match (src, after) {
-            (reg(_), keep) => Tactic::joined(Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x => Instr::x87(X87Instr::numeric(opcode, x)), Puts::bind(_, Puts::stackPos, Tactic::end, Refl())), Refl()), Refl(), Refl(), Refl()), Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x => Instr::x87(X87Instr::numeric(opcode, x)), Puts::bind(_, Puts::stackPos, Tactic::end, Refl())), Refl()), Refl(), Refl(), Refl())),
-            (reg(_), pop) => Tactic::joined(Tactic::joined(Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x => Instr::x87(X87Instr::numeric(opcode, x)), Puts::bind(_, Puts::stackPos, Tactic::end, Refl())), Refl()), Refl(), Refl(), Refl()), Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x => Instr::x87(X87Instr::numeric(opcode, x)), Puts::bind(_, Puts::stackPos, Tactic::end, Refl())), Refl()), Refl(), Refl(), Refl())), Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x => Instr::x87(X87Instr::numeric(opcode, x)), Puts::bind(_, Puts::stackPos, Tactic::end, Refl())), Refl()), Refl(), Refl(), Refl())),
-            (mem(single, _), keep) => Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x1 => Instr::x87(X87Instr::numeric(opcode, x1)), Puts::bind(_, Puts::mem, Tactic::end, Refl())), Refl()), Refl(), Refl(), Refl()),
-            (mem(single, _), pop) => Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x1 => Instr::x87(X87Instr::numeric(opcode, x1)), Puts::bind(_, Puts::mem, Tactic::end, Refl())), Refl()), Refl(), Refl(), Refl()),
-            (mem(_, _), keep) => Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x1 => Instr::x87(X87Instr::numeric(opcode, x1)), Puts::bind(_, Puts::mem, Tactic::end, Refl())), Refl()), Refl(), Refl(), Refl()),
-            (mem(_, _), pop) => Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x1 => Instr::x87(X87Instr::numeric(opcode, x1)), Puts::bind(_, Puts::mem, Tactic::end, Refl())), Refl()), Refl(), Refl(), Refl())
+            (reg(_), keep) =>
+                Tactic::joined(Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x => Instr::x87(X87Instr::numeric(opcode, x)), Puts::bind(_, Puts::stackPos, Tactic::end, Refl())), Refl()), Refl(), Refl(), Refl()), Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x => Instr::x87(X87Instr::numeric(opcode, x)), Puts::bind(_, Puts::stackPos, Tactic::end, Refl())), Refl()), Refl(), Refl(), Refl())),
+            (reg(_), pop) =>
+                Tactic::joined(Tactic::joined(Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x => Instr::x87(X87Instr::numeric(opcode, x)), Puts::bind(_, Puts::stackPos, Tactic::end, Refl())), Refl()), Refl(), Refl(), Refl()), Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x => Instr::x87(X87Instr::numeric(opcode, x)), Puts::bind(_, Puts::stackPos, Tactic::end, Refl())), Refl()), Refl(), Refl(), Refl())), Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x => Instr::x87(X87Instr::numeric(opcode, x)), Puts::bind(_, Puts::stackPos, Tactic::end, Refl())), Refl()), Refl(), Refl(), Refl())),
+            (mem(single, _), keep) =>
+                Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x1 => Instr::x87(X87Instr::numeric(opcode, x1)), Puts::bind(_, Puts::mem, Tactic::end, Refl())), Refl()), Refl(), Refl(), Refl()),
+            (mem(single, _), pop) =>
+                Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x1 => Instr::x87(X87Instr::numeric(opcode, x1)), Puts::bind(_, Puts::mem, Tactic::end, Refl())), Refl()), Refl(), Refl(), Refl()),
+            (mem(_, _), keep) =>
+                Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x1 => Instr::x87(X87Instr::numeric(opcode, x1)), Puts::bind(_, Puts::mem, Tactic::end, Refl())), Refl()), Refl(), Refl(), Refl()),
+            (mem(_, _), pop) =>
+                Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x1 => Instr::x87(X87Instr::numeric(opcode, x1)), Puts::bind(_, Puts::mem, Tactic::end, Refl())), Refl()), Refl(), Refl(), Refl()),
         }
     }
 
-    theorem decodes_x87_numeric_fucom(opcode: Bits(11), src: StackPos, after: Pop): Decodes(Instr::x87(X87Instr::numeric(opcode, X87Numeric::fucom(src, after)))) {
+    theorem decodes_x87_numeric_fucom(opcode: Bits(11), src: StackPos, after: Pop):
+        Decodes(Instr::x87(X87Instr::numeric(opcode, X87Numeric::fucom(src, after))))
+    {
         match after {
-            keep => Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x => Instr::x87(X87Instr::numeric(opcode, x)), Puts::bind(_, Puts::stackPos, Tactic::end, Refl())), Refl()), Refl(), Refl(), Refl()),
-            pop => Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x => Instr::x87(X87Instr::numeric(opcode, x)), Puts::bind(_, Puts::stackPos, Tactic::end, Refl())), Refl()), Refl(), Refl(), Refl())
+            keep =>
+                Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x => Instr::x87(X87Instr::numeric(opcode, x)), Puts::bind(_, Puts::stackPos, Tactic::end, Refl())), Refl()), Refl(), Refl(), Refl()),
+            pop =>
+                Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x => Instr::x87(X87Instr::numeric(opcode, x)), Puts::bind(_, Puts::stackPos, Tactic::end, Refl())), Refl()), Refl(), Refl(), Refl()),
         }
     }
 
-    theorem decodes_x87_numeric_fcompp(opcode: Bits(11), kind: CompareKind): Decodes(Instr::x87(X87Instr::numeric(opcode, X87Numeric::fcompp(kind)))) {
+    theorem decodes_x87_numeric_fcompp(opcode: Bits(11), kind: CompareKind):
+        Decodes(Instr::x87(X87Instr::numeric(opcode, X87Numeric::fcompp(kind))))
+    {
         match kind {
-            quiet => Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x => Instr::x87(X87Instr::numeric(opcode, x)), Tactic::end), Refl()), Refl(), Refl(), Refl()),
-            signaling => Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x => Instr::x87(X87Instr::numeric(opcode, x)), Tactic::end), Refl()), Refl(), Refl(), Refl())
+            quiet =>
+                Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x => Instr::x87(X87Instr::numeric(opcode, x)), Tactic::end), Refl()), Refl(), Refl(), Refl()),
+            signaling =>
+                Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x => Instr::x87(X87Instr::numeric(opcode, x)), Tactic::end), Refl()), Refl(), Refl(), Refl()),
         }
     }
 
-    theorem decodes_x87_numeric_fcomi(opcode: Bits(11), kind: CompareKind, src: StackPos, after: Pop): Decodes(Instr::x87(X87Instr::numeric(opcode, X87Numeric::fcomi(kind, src, after)))) {
+    theorem decodes_x87_numeric_fcomi(opcode: Bits(11), kind: CompareKind, src: StackPos, after: Pop):
+        Decodes(Instr::x87(X87Instr::numeric(opcode, X87Numeric::fcomi(kind, src, after))))
+    {
         match (kind, after) {
-            (quiet, keep) => Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x => Instr::x87(X87Instr::numeric(opcode, x)), Puts::bind(_, Puts::stackPos, Tactic::end, Refl())), Refl()), Refl(), Refl(), Refl()),
-            (quiet, pop) => Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x => Instr::x87(X87Instr::numeric(opcode, x)), Puts::bind(_, Puts::stackPos, Tactic::end, Refl())), Refl()), Refl(), Refl(), Refl()),
-            (signaling, keep) => Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x => Instr::x87(X87Instr::numeric(opcode, x)), Puts::bind(_, Puts::stackPos, Tactic::end, Refl())), Refl()), Refl(), Refl(), Refl()),
-            (signaling, pop) => Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x => Instr::x87(X87Instr::numeric(opcode, x)), Puts::bind(_, Puts::stackPos, Tactic::end, Refl())), Refl()), Refl(), Refl(), Refl())
+            (quiet, keep) =>
+                Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x => Instr::x87(X87Instr::numeric(opcode, x)), Puts::bind(_, Puts::stackPos, Tactic::end, Refl())), Refl()), Refl(), Refl(), Refl()),
+            (quiet, pop) =>
+                Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x => Instr::x87(X87Instr::numeric(opcode, x)), Puts::bind(_, Puts::stackPos, Tactic::end, Refl())), Refl()), Refl(), Refl(), Refl()),
+            (signaling, keep) =>
+                Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x => Instr::x87(X87Instr::numeric(opcode, x)), Puts::bind(_, Puts::stackPos, Tactic::end, Refl())), Refl()), Refl(), Refl(), Refl()),
+            (signaling, pop) =>
+                Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x => Instr::x87(X87Instr::numeric(opcode, x)), Puts::bind(_, Puts::stackPos, Tactic::end, Refl())), Refl()), Refl(), Refl(), Refl()),
         }
     }
 
-    theorem decodes_x87_numeric_fprem(opcode: Bits(11), op: FpremOp): Decodes(Instr::x87(X87Instr::numeric(opcode, X87Numeric::fprem(op)))) {
+    theorem decodes_x87_numeric_fprem(opcode: Bits(11), op: FpremOp):
+        Decodes(Instr::x87(X87Instr::numeric(opcode, X87Numeric::fprem(op))))
+    {
         match op {
-            fprem => Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x => Instr::x87(X87Instr::numeric(opcode, x)), Tactic::end), Refl()), Refl(), Refl(), Refl()),
-            fprem1 => Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x => Instr::x87(X87Instr::numeric(opcode, x)), Tactic::end), Refl()), Refl(), Refl(), Refl())
+            fprem =>
+                Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x => Instr::x87(X87Instr::numeric(opcode, x)), Tactic::end), Refl()), Refl(), Refl(), Refl()),
+            fprem1 =>
+                Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x => Instr::x87(X87Instr::numeric(opcode, x)), Tactic::end), Refl()), Refl(), Refl(), Refl()),
         }
     }
 
-    theorem decodes_x87_numeric_trigonometric(opcode: Bits(11), op: Trigonometric): Decodes(Instr::x87(X87Instr::numeric(opcode, X87Numeric::trigonometric(op)))) {
+    theorem decodes_x87_numeric_trigonometric(opcode: Bits(11), op: Trigonometric):
+        Decodes(Instr::x87(X87Instr::numeric(opcode, X87Numeric::trigonometric(op))))
+    {
         match op {
-            fsin => Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x => Instr::x87(X87Instr::numeric(opcode, x)), Tactic::end), Refl()), Refl(), Refl(), Refl()),
-            _ => Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x => Instr::x87(X87Instr::numeric(opcode, x)), Tactic::end), Refl()), Refl(), Refl(), Refl())
+            fsin =>
+                Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x => Instr::x87(X87Instr::numeric(opcode, x)), Tactic::end), Refl()), Refl(), Refl(), Refl()),
+            _ =>
+                Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x => Instr::x87(X87Instr::numeric(opcode, x)), Tactic::end), Refl()), Refl(), Refl(), Refl()),
         }
     }
 
-    theorem decodes_x87_numeric_ffree(opcode: Bits(11), target: StackPos, after: Pop): Decodes(Instr::x87(X87Instr::numeric(opcode, X87Numeric::ffree(target, after)))) {
+    theorem decodes_x87_numeric_ffree(opcode: Bits(11), target: StackPos, after: Pop):
+        Decodes(Instr::x87(X87Instr::numeric(opcode, X87Numeric::ffree(target, after))))
+    {
         match after {
-            keep => Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x => Instr::x87(X87Instr::numeric(opcode, x)), Puts::bind(_, Puts::stackPos, Tactic::end, Refl())), Refl()), Refl(), Refl(), Refl()),
-            pop => Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x => Instr::x87(X87Instr::numeric(opcode, x)), Puts::bind(_, Puts::stackPos, Tactic::end, Refl())), Refl()), Refl(), Refl(), Refl())
+            keep =>
+                Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x => Instr::x87(X87Instr::numeric(opcode, x)), Puts::bind(_, Puts::stackPos, Tactic::end, Refl())), Refl()), Refl(), Refl(), Refl()),
+            pop =>
+                Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x => Instr::x87(X87Instr::numeric(opcode, x)), Puts::bind(_, Puts::stackPos, Tactic::end, Refl())), Refl()), Refl(), Refl(), Refl()),
         }
     }
 
-    theorem decodes_x87_numeric_ftst(opcode: Bits(11)): Decodes(Instr::x87(X87Instr::numeric(opcode, X87Numeric::ftst))) { Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x => Instr::x87(X87Instr::numeric(opcode, x)), Tactic::end), Refl()), Refl(), Refl(), Refl()) }
+    theorem decodes_x87_numeric_ftst(opcode: Bits(11)):
+        Decodes(Instr::x87(X87Instr::numeric(opcode, X87Numeric::ftst)))
+    {
+        Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x => Instr::x87(X87Instr::numeric(opcode, x)), Tactic::end), Refl()), Refl(), Refl(), Refl())
+    }
 
-    theorem decodes_x87_numeric_fxam(opcode: Bits(11)): Decodes(Instr::x87(X87Instr::numeric(opcode, X87Numeric::fxam))) { Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x => Instr::x87(X87Instr::numeric(opcode, x)), Tactic::end), Refl()), Refl(), Refl(), Refl()) }
+    theorem decodes_x87_numeric_fxam(opcode: Bits(11)):
+        Decodes(Instr::x87(X87Instr::numeric(opcode, X87Numeric::fxam)))
+    {
+        Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x => Instr::x87(X87Instr::numeric(opcode, x)), Tactic::end), Refl()), Refl(), Refl(), Refl())
+    }
 
-    theorem decodes_x87_numeric_fabs(opcode: Bits(11)): Decodes(Instr::x87(X87Instr::numeric(opcode, X87Numeric::fabs))) { Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x => Instr::x87(X87Instr::numeric(opcode, x)), Tactic::end), Refl()), Refl(), Refl(), Refl()) }
+    theorem decodes_x87_numeric_fabs(opcode: Bits(11)):
+        Decodes(Instr::x87(X87Instr::numeric(opcode, X87Numeric::fabs)))
+    {
+        Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x => Instr::x87(X87Instr::numeric(opcode, x)), Tactic::end), Refl()), Refl(), Refl(), Refl())
+    }
 
-    theorem decodes_x87_numeric_fchs(opcode: Bits(11)): Decodes(Instr::x87(X87Instr::numeric(opcode, X87Numeric::fchs))) { Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x => Instr::x87(X87Instr::numeric(opcode, x)), Tactic::end), Refl()), Refl(), Refl(), Refl()) }
+    theorem decodes_x87_numeric_fchs(opcode: Bits(11)):
+        Decodes(Instr::x87(X87Instr::numeric(opcode, X87Numeric::fchs)))
+    {
+        Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x => Instr::x87(X87Instr::numeric(opcode, x)), Tactic::end), Refl()), Refl(), Refl(), Refl())
+    }
 
-    theorem decodes_x87_numeric_fsqrt(opcode: Bits(11)): Decodes(Instr::x87(X87Instr::numeric(opcode, X87Numeric::fsqrt))) { Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x => Instr::x87(X87Instr::numeric(opcode, x)), Tactic::end), Refl()), Refl(), Refl(), Refl()) }
+    theorem decodes_x87_numeric_fsqrt(opcode: Bits(11)):
+        Decodes(Instr::x87(X87Instr::numeric(opcode, X87Numeric::fsqrt)))
+    {
+        Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x => Instr::x87(X87Instr::numeric(opcode, x)), Tactic::end), Refl()), Refl(), Refl(), Refl())
+    }
 
-    theorem decodes_x87_numeric_frndint(opcode: Bits(11)): Decodes(Instr::x87(X87Instr::numeric(opcode, X87Numeric::frndint))) { Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x => Instr::x87(X87Instr::numeric(opcode, x)), Tactic::end), Refl()), Refl(), Refl(), Refl()) }
+    theorem decodes_x87_numeric_frndint(opcode: Bits(11)):
+        Decodes(Instr::x87(X87Instr::numeric(opcode, X87Numeric::frndint)))
+    {
+        Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x => Instr::x87(X87Instr::numeric(opcode, x)), Tactic::end), Refl()), Refl(), Refl(), Refl())
+    }
 
-    theorem decodes_x87_numeric_fscale(opcode: Bits(11)): Decodes(Instr::x87(X87Instr::numeric(opcode, X87Numeric::fscale))) { Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x => Instr::x87(X87Instr::numeric(opcode, x)), Tactic::end), Refl()), Refl(), Refl(), Refl()) }
+    theorem decodes_x87_numeric_fscale(opcode: Bits(11)):
+        Decodes(Instr::x87(X87Instr::numeric(opcode, X87Numeric::fscale)))
+    {
+        Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x => Instr::x87(X87Instr::numeric(opcode, x)), Tactic::end), Refl()), Refl(), Refl(), Refl())
+    }
 
-    theorem decodes_x87_numeric_fxtract(opcode: Bits(11)): Decodes(Instr::x87(X87Instr::numeric(opcode, X87Numeric::fxtract))) { Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x => Instr::x87(X87Instr::numeric(opcode, x)), Tactic::end), Refl()), Refl(), Refl(), Refl()) }
+    theorem decodes_x87_numeric_fxtract(opcode: Bits(11)):
+        Decodes(Instr::x87(X87Instr::numeric(opcode, X87Numeric::fxtract)))
+    {
+        Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x => Instr::x87(X87Instr::numeric(opcode, x)), Tactic::end), Refl()), Refl(), Refl(), Refl())
+    }
 
-    theorem decodes_x87_numeric_f2xm1(opcode: Bits(11)): Decodes(Instr::x87(X87Instr::numeric(opcode, X87Numeric::f2xm1))) { Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x => Instr::x87(X87Instr::numeric(opcode, x)), Tactic::end), Refl()), Refl(), Refl(), Refl()) }
+    theorem decodes_x87_numeric_f2xm1(opcode: Bits(11)):
+        Decodes(Instr::x87(X87Instr::numeric(opcode, X87Numeric::f2xm1)))
+    {
+        Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x => Instr::x87(X87Instr::numeric(opcode, x)), Tactic::end), Refl()), Refl(), Refl(), Refl())
+    }
 
-    theorem decodes_x87_numeric_fyl2x(opcode: Bits(11)): Decodes(Instr::x87(X87Instr::numeric(opcode, X87Numeric::fyl2x))) { Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x => Instr::x87(X87Instr::numeric(opcode, x)), Tactic::end), Refl()), Refl(), Refl(), Refl()) }
+    theorem decodes_x87_numeric_fyl2x(opcode: Bits(11)):
+        Decodes(Instr::x87(X87Instr::numeric(opcode, X87Numeric::fyl2x)))
+    {
+        Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x => Instr::x87(X87Instr::numeric(opcode, x)), Tactic::end), Refl()), Refl(), Refl(), Refl())
+    }
 
-    theorem decodes_x87_numeric_fyl2xp1(opcode: Bits(11)): Decodes(Instr::x87(X87Instr::numeric(opcode, X87Numeric::fyl2xp1))) { Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x => Instr::x87(X87Instr::numeric(opcode, x)), Tactic::end), Refl()), Refl(), Refl(), Refl()) }
+    theorem decodes_x87_numeric_fyl2xp1(opcode: Bits(11)):
+        Decodes(Instr::x87(X87Instr::numeric(opcode, X87Numeric::fyl2xp1)))
+    {
+        Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x => Instr::x87(X87Instr::numeric(opcode, x)), Tactic::end), Refl()), Refl(), Refl(), Refl())
+    }
 
-    theorem decodes_x87_numeric_fpatan(opcode: Bits(11)): Decodes(Instr::x87(X87Instr::numeric(opcode, X87Numeric::fpatan))) { Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x => Instr::x87(X87Instr::numeric(opcode, x)), Tactic::end), Refl()), Refl(), Refl(), Refl()) }
+    theorem decodes_x87_numeric_fpatan(opcode: Bits(11)):
+        Decodes(Instr::x87(X87Instr::numeric(opcode, X87Numeric::fpatan)))
+    {
+        Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x => Instr::x87(X87Instr::numeric(opcode, x)), Tactic::end), Refl()), Refl(), Refl(), Refl())
+    }
 
-    theorem decodes_x87_numeric_fincstp(opcode: Bits(11)): Decodes(Instr::x87(X87Instr::numeric(opcode, X87Numeric::fincstp))) { Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x => Instr::x87(X87Instr::numeric(opcode, x)), Tactic::end), Refl()), Refl(), Refl(), Refl()) }
+    theorem decodes_x87_numeric_fincstp(opcode: Bits(11)):
+        Decodes(Instr::x87(X87Instr::numeric(opcode, X87Numeric::fincstp)))
+    {
+        Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x => Instr::x87(X87Instr::numeric(opcode, x)), Tactic::end), Refl()), Refl(), Refl(), Refl())
+    }
 
-    theorem decodes_x87_numeric_fdecstp(opcode: Bits(11)): Decodes(Instr::x87(X87Instr::numeric(opcode, X87Numeric::fdecstp))) { Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x => Instr::x87(X87Instr::numeric(opcode, x)), Tactic::end), Refl()), Refl(), Refl(), Refl()) }
+    theorem decodes_x87_numeric_fdecstp(opcode: Bits(11)):
+        Decodes(Instr::x87(X87Instr::numeric(opcode, X87Numeric::fdecstp)))
+    {
+        Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x => Instr::x87(X87Instr::numeric(opcode, x)), Tactic::end), Refl()), Refl(), Refl(), Refl())
+    }
 
-    theorem decodes_x87_numeric_fnop(opcode: Bits(11)): Decodes(Instr::x87(X87Instr::numeric(opcode, X87Numeric::fnop))) { Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x => Instr::x87(X87Instr::numeric(opcode, x)), Tactic::end), Refl()), Refl(), Refl(), Refl()) }
+    theorem decodes_x87_numeric_fnop(opcode: Bits(11)):
+        Decodes(Instr::x87(X87Instr::numeric(opcode, X87Numeric::fnop)))
+    {
+        Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::x87Opcode, Puts::map(λ x => Instr::x87(X87Instr::numeric(opcode, x)), Tactic::end), Refl()), Refl(), Refl(), Refl())
+    }
 
     theorem decodes_x87_numeric(opcode: Bits(11), i: X87Numeric): Decodes(Instr::x87(X87Instr::numeric(opcode, i))) {
         match i {
@@ -245,7 +415,7 @@ namespace X87 {
             fpatan => decodes_x87_numeric_fpatan(opcode),
             fincstp => decodes_x87_numeric_fincstp(opcode),
             fdecstp => decodes_x87_numeric_fdecstp(opcode),
-            fnop => decodes_x87_numeric_fnop(opcode)
+            fnop => decodes_x87_numeric_fnop(opcode),
         }
     }
 
@@ -264,7 +434,7 @@ namespace X87 {
             fwait => decodes_x87_fwait,
             feni => decodes_x87_feni,
             fdisi => decodes_x87_fdisi,
-            fsetpm => decodes_x87_fsetpm
+            fsetpm => decodes_x87_fsetpm,
         }
     }
 }

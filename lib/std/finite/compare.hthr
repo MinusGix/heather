@@ -25,9 +25,13 @@ namespace Compare<A: Compare> {
     fn is_eq(x, y: A) → Bool { A.eq_decide(x, y).bit }
 
     // `if x <= y` and `if x = y` for any `A`. They compute what the two above say.
-    inst fn le_test({ x, y: A }) → Decide<x <= y> { Decide::mk(A.le_decide(x, y).dec, is_le(x, y), A.le_decide(x, y).reflects) }
+    inst fn le_test({ x, y: A }) → Decide<x <= y> {
+        Decide::mk(A.le_decide(x, y).dec, is_le(x, y), A.le_decide(x, y).reflects)
+    }
 
-    inst fn eq_test({ x, y: A }) → Decide<x = y> { Decide::mk(A.eq_decide(x, y).dec, is_eq(x, y), A.eq_decide(x, y).reflects) }
+    inst fn eq_test({ x, y: A }) → Decide<x = y> {
+        Decide::mk(A.eq_decide(x, y).dec, is_eq(x, y), A.eq_decide(x, y).reflects)
+    }
 
     theorem lt_of_not_le({ x, y: A }, h: ¬(x <= y)): y < x {
         match A.compare(x, y) {
@@ -157,8 +161,12 @@ instance Order<ℕ> {
 instance Compare<ℕ> {
     le_decide := λ m n => Nat::le_decide,
     eq_decide := λ m n => Nat::eq_decide,
-    compare := λ m n => if lt: m < n { Inl(lt) } else {
-        if e: m = n { Inr(Inl(e)) } else {
+    compare := λ m n => if lt: m < n {
+        Inl(lt)
+    } else {
+        if e: m = n {
+            Inr(Inl(e))
+        } else {
             Inr(Inr({
                 have gt: n < m := by omega;
                 gt

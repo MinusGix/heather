@@ -15,6 +15,14 @@ import std::word;
 
 fn automaton::native → native::native::Native(automaton) { by read }
 
-theorem automaton_time: automaton::native.time_le(Native::operations, λ table xs n states accepts _ _ => 14 * n.toNat() + 6) { automaton::native.time_counted(Refl()) }
+theorem automaton_time:
+    automaton::native.time_le(Native::operations, λ table xs n states accepts _ _ => 14 * n.toNat() + 6)
+{
+    automaton::native.time_counted(Refl())
+}
 
-theorem automaton_better_time: automaton::native.code_time_le(Native::operations, automaton::native.better(), λ table xs n states accepts _ _ => 12 * n.toNat() + 3) { automaton::native.code_time_counted(Refl()) }
+theorem automaton_better_time:
+    automaton::native.code_time_le(Native::operations, automaton::native.better(), λ table xs n states accepts _ _ => 12 * n.toNat() + 3)
+{
+    automaton::native.code_time_counted(Refl())
+}

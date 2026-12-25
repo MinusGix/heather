@@ -49,54 +49,60 @@ namespace Arithmetic {
             or => 1,
             and => 4,
             sub => 5,
-            xor => 6
+            xor => 6,
         }
     }
 
     fn carryPlace(x: CarryOp) → ℕ {
         match x {
             adc => 2,
-            sbb => 3
+            sbb => 3,
         }
     }
 
     fn withRax(code: ℕ, sz: Size, z: TwoOperands(sz)) → List<Form> {
         match z {
-            reg(low(_, r), imm(v)) => Form::onlyIf(beq(r, Gpr::rax), Form::op(code, [], [Field::opSizeOrByte(sz), Field::imm(sz, v)])),
-            _ => []
+            reg(low(_, r), imm(v)) =>
+                Form::onlyIf(beq(r, Gpr::rax), Form::op(code, [], [Field::opSizeOrByte(sz), Field::imm(sz, v)])),
+            _ => [],
         }
     }
 
     fn toReg(forms: List<Operands> → List<Form>, sz: Size, z: TwoOperands(sz)) → List<Form> {
         match z {
             reg(left, right) => forms([Field::opSizeOrByte(sz), Field::reg(left), Field::rmSource(right)]),
-            mem(_, _) => []
+            mem(_, _) => [],
         }
     }
 
     // `toRm` writes `x`, given how to write its right operand.
-    fn twoOperand(n: ℕ, sz: Size, x: TwoOperands(sz), toRm: (RegImm(sz) → Operands) → Operands) → List<Form> { ((((Form::op(8 * n, [], [Field::opSizeOrByte(sz), toRm(Field::regSource)]) ++ toReg(Form::op((8 * n) + 2, []), sz, x)) ++ GeneralField::wide(λ s => Form::op(0x83, [When::digit(n)], [Field::opSize(s), toRm(Field::byteImm)]), sz)) ++ withRax((8 * n) + 4, sz, x)) ++ Form::op(0x80, [When::digit(n)], [Field::opSizeOrByte(sz), toRm(Field::fullImm)])) ++ Form::onlyIf(beq(sz, Size::b8), Form::op(0x82, [When::digit(n), When::not64], [toRm(Field::fullImm)])) }
+    fn twoOperand(n: ℕ, sz: Size, x: TwoOperands(sz), toRm: (RegImm(sz) → Operands) → Operands) → List<Form> {
+        ((((Form::op(8 * n, [], [Field::opSizeOrByte(sz), toRm(Field::regSource)]) ++ toReg(Form::op((8 * n) + 2, []), sz, x)) ++ GeneralField::wide(λ s => Form::op(0x83, [When::digit(n)], [Field::opSize(s), toRm(Field::byteImm)]), sz)) ++ withRax((8 * n) + 4, sz, x)) ++ Form::op(0x80, [When::digit(n)], [Field::opSizeOrByte(sz), toRm(Field::fullImm)])) ++ Form::onlyIf(beq(sz, Size::b8), Form::op(0x82, [When::digit(n), When::not64], [toRm(Field::fullImm)]))
+    }
 
-    fn promotedTwoOperand(n: ℕ, sz: Size, x: TwoOperands(sz), rest: List<Operands>) → List<Form> { ((Form::promoted(0x0400 + (8 * n), [], [Field::opSizeOrByte(sz), Field::rmOperands(Field::regSource, x), ..rest]) ++ toReg(λ parts => Form::promoted(0x0402 + (8 * n), [], parts ++ rest), sz, x)) ++ GeneralField::wide(λ s => Form::promoted(0x0483, [When::digit(n)], [Field::opSize(s), Field::rmOperands(Field::byteImm, x), ..rest]), sz)) ++ Form::promoted(0x0480, [When::digit(n)], [Field::opSizeOrByte(sz), Field::rmOperands(Field::fullImm, x), ..rest]) }
+    fn promotedTwoOperand(n: ℕ, sz: Size, x: TwoOperands(sz), rest: List<Operands>) → List<Form> {
+        ((Form::promoted(0x0400 + (8 * n), [], [Field::opSizeOrByte(sz), Field::rmOperands(Field::regSource, x), ..rest]) ++ toReg(λ parts => Form::promoted(0x0402 + (8 * n), [], parts ++ rest), sz, x)) ++ GeneralField::wide(λ s => Form::promoted(0x0483, [When::digit(n)], [Field::opSize(s), Field::rmOperands(Field::byteImm, x), ..rest]), sz)) ++ Form::promoted(0x0480, [When::digit(n)], [Field::opSizeOrByte(sz), Field::rmOperands(Field::fullImm, x), ..rest])
+    }
 
     fn adxPrefix(x: AdxOp) → MandatoryPrefix {
         match x {
             adcx => MandatoryPrefix::p66,
-            adox => MandatoryPrefix::pF3
+            adox => MandatoryPrefix::pF3,
         }
     }
 
     fn countReg(code: ℕ, sz: Size, z: RmwDest(sz)) → List<Form> {
         match z {
-            reg(r) => GeneralField::wide(λ s => Form::op(code, [When::not64], [Field::opSize(s), Field::opcodeReg(r)]), sz),
-            mem(_, _) => []
+            reg(r) =>
+                GeneralField::wide(λ s => Form::op(code, [When::not64], [Field::opSize(s), Field::opcodeReg(r)]), sz),
+            mem(_, _) => [],
         }
     }
 
     fn testRax(sz: Size, y: RegMem(sz), z: RegImm(sz)) → List<Form> {
         match (y, z) {
             (reg(r), imm(v)) => withRax(0xA8, sz, TwoOperands::reg(r, RegMemImm::imm(v))),
-            (_, _) => []
+            (_, _) => [],
         }
     }
 
@@ -108,20 +114,30 @@ namespace Arithmetic {
     // DAS
     fn legacyArithmetic(x: Arithmetic) → List<Form> {
         match x {
-            alu(o, sz, inPlace(x), set) => twoOperand(aluPlace(o), sz, Field::unlocked(x), λ y => Field::rmwOperands(y, x)),
-            withCarry(o, sz, inPlace(x)) => twoOperand(carryPlace(o), sz, Field::unlocked(x), λ y => Field::rmwOperands(y, x)),
-            adx(o, sz, inPlace(dst), src) => Form::op(0x0F38F6, [When::mandatory(adxPrefix(o)), When::has(Feature::adx)], [Field::opSize32or64(sz), Field::regGpr(dst), Field::rm(src)]),
-            unary(inc, sz, inPlace(dst), set) => countReg(0x40, sz, dst) ++ Form::op(0xFE, [When::digit(0)], [Field::opSizeOrByte(sz), Field::rmwDest(dst)]),
-            unary(dec, sz, inPlace(dst), set) => countReg(0x48, sz, dst) ++ Form::op(0xFE, [When::digit(1)], [Field::opSizeOrByte(sz), Field::rmwDest(dst)]),
-            unary(neg, sz, inPlace(dst), set) => Form::op(0xF6, [When::digit(3)], [Field::opSizeOrByte(sz), Field::rmwDest(dst)]),
+            alu(o, sz, inPlace(x), set) =>
+                twoOperand(aluPlace(o), sz, Field::unlocked(x), λ y => Field::rmwOperands(y, x)),
+            withCarry(o, sz, inPlace(x)) =>
+                twoOperand(carryPlace(o), sz, Field::unlocked(x), λ y => Field::rmwOperands(y, x)),
+            adx(o, sz, inPlace(dst), src) =>
+                Form::op(0x0F38F6, [When::mandatory(adxPrefix(o)), When::has(Feature::adx)], [Field::opSize32or64(sz), Field::regGpr(dst), Field::rm(src)]),
+            unary(inc, sz, inPlace(dst), set) =>
+                countReg(0x40, sz, dst) ++ Form::op(0xFE, [When::digit(0)], [Field::opSizeOrByte(sz), Field::rmwDest(dst)]),
+            unary(dec, sz, inPlace(dst), set) =>
+                countReg(0x48, sz, dst) ++ Form::op(0xFE, [When::digit(1)], [Field::opSizeOrByte(sz), Field::rmwDest(dst)]),
+            unary(neg, sz, inPlace(dst), set) =>
+                Form::op(0xF6, [When::digit(3)], [Field::opSizeOrByte(sz), Field::rmwDest(dst)]),
             not(sz, inPlace(dst)) => Form::op(0xF6, [When::digit(2)], [Field::opSizeOrByte(sz), Field::rmwDest(dst)]),
             cmp(sz, x) => twoOperand(7, sz, x, λ y => Field::rmOperands(y, x)),
-            test(sz, left, right) => (Form::op(0x84, [], [Field::opSizeOrByte(sz), Field::rm(left), Field::regSource(right)]) ++ testRax(sz, left, right)) ++ Form::op(0xF6, [When::digit(0)], [Field::opSizeOrByte(sz), Field::rm(left), Field::fullImm(right)]),
+            test(sz, left, right) =>
+                (Form::op(0x84, [], [Field::opSizeOrByte(sz), Field::rm(left), Field::regSource(right)]) ++ testRax(sz, left, right)) ++ Form::op(0xF6, [When::digit(0)], [Field::opSizeOrByte(sz), Field::rm(left), Field::fullImm(right)]),
             mul(unsigned, sz, src, set) => Form::op(0xF6, [When::digit(4)], [Field::opSizeOrByte(sz), Field::rm(src)]),
             mul(signed, sz, src, set) => Form::op(0xF6, [When::digit(5)], [Field::opSizeOrByte(sz), Field::rm(src)]),
-            imul(sz, inPlace(dst), src, set) => Form::op(0x0FAF, [], [Field::opSize(sz), Field::regGpr(dst), Field::rm(src)]),
-            imulImm(sz, dst, src, factor, set) => Form::op(0x6B, [], [Field::opSize(sz), Field::regGpr(dst), Field::rm(src), Field::signedImm8(sz.size(), factor)]) ++ Form::op(0x69, [], [Field::opSize(sz), Field::regGpr(dst), Field::rm(src), Field::imm(sz.size(), factor)]),
-            mulx(sz, high, low, src) => Form::vector(MandatoryPrefix::pF2, 0x0F38F6, [Line::vexOrApx([Feature::bmi2], WBit::wig)], [Field::opSize32or64(sz), Field::regGpr(high), Field::vvvvGpr(low), Field::rm(src)]),
+            imul(sz, inPlace(dst), src, set) =>
+                Form::op(0x0FAF, [], [Field::opSize(sz), Field::regGpr(dst), Field::rm(src)]),
+            imulImm(sz, dst, src, factor, set) =>
+                Form::op(0x6B, [], [Field::opSize(sz), Field::regGpr(dst), Field::rm(src), Field::signedImm8(sz.size(), factor)]) ++ Form::op(0x69, [], [Field::opSize(sz), Field::regGpr(dst), Field::rm(src), Field::imm(sz.size(), factor)]),
+            mulx(sz, high, low, src) =>
+                Form::vector(MandatoryPrefix::pF2, 0x0F38F6, [Line::vexOrApx([Feature::bmi2], WBit::wig)], [Field::opSize32or64(sz), Field::regGpr(high), Field::vvvvGpr(low), Field::rm(src)]),
             div(unsigned, sz, src, set) => Form::op(0xF6, [When::digit(6)], [Field::opSizeOrByte(sz), Field::rm(src)]),
             div(signed, sz, src, set) => Form::op(0xF6, [When::digit(7)], [Field::opSizeOrByte(sz), Field::rm(src)]),
             asciiAdjust(sum) => Form::op(0x37, [When::not64], []),
@@ -130,31 +146,46 @@ namespace Arithmetic {
             decimalAdjust(difference) => Form::op(0x2F, [When::not64], []),
             aam(base) => Form::op(0xD4, [When::not64], [Field::imm8(base)]),
             aad(base) => Form::op(0xD5, [When::not64], [Field::imm8(base)]),
-            _ => []
+            _ => [],
         }
     }
 
-    fn multiplyBy(sz: Size16Up, x: List<Operands>, factor: Bits(sz.bits()), e: FlagEffect) → List<Form> { Form::promoted(0x046B, [], [Field::opSize(sz), ..x] ++ [Field::signedImm8(sz.size(), factor), Field::flagEffect(e)]) ++ Form::promoted(0x0469, [], [Field::opSize(sz), ..x] ++ [Field::imm(sz.size(), factor), Field::flagEffect(e)]) }
+    fn multiplyBy(sz: Size16Up, x: List<Operands>, factor: Bits(sz.bits()), e: FlagEffect) → List<Form> {
+        Form::promoted(0x046B, [], [Field::opSize(sz), ..x] ++ [Field::signedImm8(sz.size(), factor), Field::flagEffect(e)]) ++ Form::promoted(0x0469, [], [Field::opSize(sz), ..x] ++ [Field::imm(sz.size(), factor), Field::flagEffect(e)])
+    }
 
     fn promotedArithmetic(x: Arithmetic) → List<Form> {
         match x {
-            alu(o, sz, x, e) => promotedTwoOperand(aluPlace(o), sz, Field::sources(x), [Field::nddOperands(x), Field::flagEffect(e)]),
+            alu(o, sz, x, e) =>
+                promotedTwoOperand(aluPlace(o), sz, Field::sources(x), [Field::nddOperands(x), Field::flagEffect(e)]),
             withCarry(o, sz, x) => promotedTwoOperand(carryPlace(o), sz, Field::sources(x), [Field::nddOperands(x)]),
-            adx(o, sz, dst, src) => Form::map4(0x0466, [When::mandatory(adxPrefix(o)), When::has(Feature::adx)], [Field::opSize32or64(sz), Field::gprDest(dst), Field::rm(src)]),
-            unary(inc, sz, x, e) => Form::promoted(0x04FE, [When::digit(0)], [Field::opSizeOrByte(sz), Field::ndd(Field::rmwDest, x), Field::flagEffect(e)]),
-            unary(dec, sz, x, e) => Form::promoted(0x04FE, [When::digit(1)], [Field::opSizeOrByte(sz), Field::ndd(Field::rmwDest, x), Field::flagEffect(e)]),
-            unary(neg, sz, x, e) => Form::promoted(0x04F6, [When::digit(3)], [Field::opSizeOrByte(sz), Field::ndd(Field::rmwDest, x), Field::flagEffect(e)]),
-            not(sz, x) => Form::promoted(0x04F6, [When::digit(2)], [Field::opSizeOrByte(sz), Field::ndd(Field::rmwDest, x)]),
+            adx(o, sz, dst, src) =>
+                Form::map4(0x0466, [When::mandatory(adxPrefix(o)), When::has(Feature::adx)], [Field::opSize32or64(sz), Field::gprDest(dst), Field::rm(src)]),
+            unary(inc, sz, x, e) =>
+                Form::promoted(0x04FE, [When::digit(0)], [Field::opSizeOrByte(sz), Field::ndd(Field::rmwDest, x), Field::flagEffect(e)]),
+            unary(dec, sz, x, e) =>
+                Form::promoted(0x04FE, [When::digit(1)], [Field::opSizeOrByte(sz), Field::ndd(Field::rmwDest, x), Field::flagEffect(e)]),
+            unary(neg, sz, x, e) =>
+                Form::promoted(0x04F6, [When::digit(3)], [Field::opSizeOrByte(sz), Field::ndd(Field::rmwDest, x), Field::flagEffect(e)]),
+            not(sz, x) =>
+                Form::promoted(0x04F6, [When::digit(2)], [Field::opSizeOrByte(sz), Field::ndd(Field::rmwDest, x)]),
             ccmp(g, sz, x) => promotedTwoOperand(7, sz, x, [GeneralField::dfv(g)]),
-            ctest(g, sz, left, right) => Form::promoted(0x0484, [], [Field::opSizeOrByte(sz), Field::rm(left), Field::regSource(right), GeneralField::dfv(g)]) ++ Form::promoted(0x04F6, [When::digit(0)], [Field::opSizeOrByte(sz), Field::rm(left), Field::fullImm(right), GeneralField::dfv(g)]),
-            mul(unsigned, sz, src, e) => Form::promoted(0x04F6, [When::digit(4)], [Field::opSizeOrByte(sz), Field::rm(src), Field::flagEffect(e)]),
-            mul(signed, sz, src, e) => Form::promoted(0x04F6, [When::digit(5)], [Field::opSizeOrByte(sz), Field::rm(src), Field::flagEffect(e)]),
-            imul(sz, dst, src, e) => Form::promoted(0x04AF, [], [Field::opSize(sz), Field::gprDest(dst), Field::rm(src), Field::flagEffect(e)]),
+            ctest(g, sz, left, right) =>
+                Form::promoted(0x0484, [], [Field::opSizeOrByte(sz), Field::rm(left), Field::regSource(right), GeneralField::dfv(g)]) ++ Form::promoted(0x04F6, [When::digit(0)], [Field::opSizeOrByte(sz), Field::rm(left), Field::fullImm(right), GeneralField::dfv(g)]),
+            mul(unsigned, sz, src, e) =>
+                Form::promoted(0x04F6, [When::digit(4)], [Field::opSizeOrByte(sz), Field::rm(src), Field::flagEffect(e)]),
+            mul(signed, sz, src, e) =>
+                Form::promoted(0x04F6, [When::digit(5)], [Field::opSizeOrByte(sz), Field::rm(src), Field::flagEffect(e)]),
+            imul(sz, dst, src, e) =>
+                Form::promoted(0x04AF, [], [Field::opSize(sz), Field::gprDest(dst), Field::rm(src), Field::flagEffect(e)]),
             imulImm(sz, dst, src, factor, e) => multiplyBy(sz, [Field::regGpr(dst), Field::rm(src)], factor, e),
-            imulzu(dst, src, factor, e) => multiplyBy(Size16Up::b16, [Field::nd, Field::regGpr(dst), Field::rm(src)], factor, e),
-            div(unsigned, sz, src, e) => Form::promoted(0x04F6, [When::digit(6)], [Field::opSizeOrByte(sz), Field::rm(src), Field::flagEffect(e)]),
-            div(signed, sz, src, e) => Form::promoted(0x04F6, [When::digit(7)], [Field::opSizeOrByte(sz), Field::rm(src), Field::flagEffect(e)]),
-            _ => []
+            imulzu(dst, src, factor, e) =>
+                multiplyBy(Size16Up::b16, [Field::nd, Field::regGpr(dst), Field::rm(src)], factor, e),
+            div(unsigned, sz, src, e) =>
+                Form::promoted(0x04F6, [When::digit(6)], [Field::opSizeOrByte(sz), Field::rm(src), Field::flagEffect(e)]),
+            div(signed, sz, src, e) =>
+                Form::promoted(0x04F6, [When::digit(7)], [Field::opSizeOrByte(sz), Field::rm(src), Field::flagEffect(e)]),
+            _ => [],
         }
     }
 
