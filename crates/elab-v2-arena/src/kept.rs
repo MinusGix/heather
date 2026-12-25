@@ -286,14 +286,18 @@ impl Elab<'_, '_> {
         Ok(claim)
     }
 
-    /// `0`, also as a word.
-    fn is_literal_zero(&self, x: E) -> bool {
+    /// The number that this is written as, also as a word.
+    fn literal_in(&self, x: E) -> Option<solve::Node> {
         match self.a.head_args(x) {
-            (Zero | Lit(0), args) => args.is_empty(),
-            (Global(id, _), args) => self.module.library("std::data::bitvec::core", "BitVec::ofNat") == Some(id) && args.last().is_some_and(|&n| self.is_literal_zero(n)),
-            _ => false,
+            (n @ (Zero | Lit(_) | Big(_)), args) if args.is_empty() => Some(n),
+            (Global(id, _), args) if self.module.library("std::data::bitvec::core", "BitVec::ofNat") == Some(id) => self.literal_in(*args.last()?),
+            _ => None,
         }
     }
+
+    fn is_literal(&self, x: E) -> bool { self.literal_in(x).is_some() }
+
+    fn is_literal_zero(&self, x: E) -> bool { matches!(self.literal_in(x), Some(Zero | Lit(0))) }
 
     /// What this loop may keep, and the proof that it is true at the start.
     pub(super) fn keeping(&mut self, stmt: s::StmtId, head: Head, body: Index, slots: &[usize], plain: E, d: usize) -> Result<Option<(Keeping, E)>> {
@@ -551,17 +555,19 @@ impl Elab<'_, '_> {
         Ok((place, self.claims_for(k, &vars)?))
     }
 
-    /// Remember a claim that a proof used and that a round doesn't keep.
+    /// Remember a claim that a proof used and that a round doesn't keep. That a
+    /// variable stays below the `0` where it starts is no help to anyone.
     fn nearly_kept(&mut self, k: &Keeping) -> Result<()> {
-        let near = {
-            let found = self.module.kept.borrow();
-            let is = |&i: &usize| { let claim = (k.stmt, k.guesses[i]); found.lost.contains(&claim) && found.used.contains(&claim) };
-            if found.near.is_some() { None } else { (0..k.guesses.len()).find(is) }
-        };
-        if let Some(i) = near {
+        if self.module.kept.borrow().near.is_some() { return Ok(()) }
+        for i in 0..k.guesses.len() {
+            let of = (k.stmt, k.guesses[i]);
+            if { let found = self.module.kept.borrow(); !found.lost.contains(&of) || !found.used.contains(&of) } { continue }
             let claim = self.claims_before(k)?.1[i];
+            // The two sides come last. Before them can be a type.
+            if of.1.bound == Bound::Start && self.a.head_args(claim).1.iter().rev().take(2).any(|&x| self.is_literal(x)) { continue }
             let text = self.format_local(claim, self.ctx.len());
             self.module.kept.borrow_mut().near = Some(text);
+            break
         }
         Ok(())
     }
