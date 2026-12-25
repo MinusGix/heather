@@ -189,7 +189,7 @@ namespace Elf {
         there: image.at(a) = Some((Use::of(s.may), byte)),
     }
 
-    theorem here(program: Program, ordered: (Image::of(program)).ordered(), s: Segment, one: Mem(s, program.segments), a: Linear, inside: Range::Has(s.range(), a)): Here(Image::of(program), s, a) {
+    theorem here(program: Program, ordered: (Image::of(program)).ordered(), s: Segment, one: Mem(s, program.segments), a: Linear, inside: s.range().Has(a)): Here(Image::of(program), s, a) {
         let i := BitVec::toNat(a - s.start());
         let (b, is) := has_nth(s.content, i, inside);
         have there := (Image::of(program)).byte_at(ordered, Part::of(s), mem_map(s, program.segments, Part::of, one), i, b, same_nth(s.content, i).trans(is));

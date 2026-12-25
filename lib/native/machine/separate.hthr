@@ -182,11 +182,11 @@ namespace Native {
         }
     }
 
-    theorem against_right(words: ℕ → Bits(64), s: Span, first: Bool, ss: List<Span>): (may: ℕ → Bool) → pairs_apart(words, against(s, first, ss)(may)) → (i: ℕ) → Bool::or(first, may(i)) = true → Range::Apart(span_range(words, s), span_ranges(words, ss)(i)) {
+    theorem against_right(words: ℕ → Bits(64), s: Span, first: Bool, ss: List<Span>): (may: ℕ → Bool) → pairs_apart(words, against(s, first, ss)(may)) → (i: ℕ) → first.or(may(i)) = true → span_range(words, s).Apart(span_ranges(words, ss)(i)) {
         match ss {
             [] => λ _ _ _ _ x _ l => below_zero(_, l),
             [t, ..ss] with (ih) => λ may h i on => {
-                let m := more_apart(words, Bool::or(first, may(0)), (s, t), against(s, first, ss)(λ i => may(Succ(i))), h);
+                let m := more_apart(words, first.or(may(0)), (s, t), against(s, first, ss)(λ i => may(Succ(i))), h);
                 match i {
                     0 => m.fst(on),
                     i + 1 => ih(λ i => may(Succ(i)), m.snd, i, on)

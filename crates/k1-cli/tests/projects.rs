@@ -338,6 +338,8 @@ fn of_known(k: Known) → u64 { 1 }
     home.refuses("hello", &["build", "--proof", "proof.hthr"], &["--proof takes one of them"]);
     // The report is about the functions for C. A script gets nothing but JSON.
     let said = home.ok("hello", &["build", "--report", "--json"]);
+    // Without a word about it, costs are those of the same processor everywhere.
+    assert!(said.contains(r#""processor":"golden_cove""#), "{said}");
     assert!(said.starts_with("[{\"function\":\"main::sum\"") && said.trim_end().ends_with("}]"), "{said}");
     home.ok("hello", &["build"]);
     assert_eq!(home.names("hello/target"), ["cache", "hello", "hello.h", "hello.o"]);

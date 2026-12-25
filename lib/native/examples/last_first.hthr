@@ -29,7 +29,7 @@ fn keep(all: &mut RoomVec<u64>, now: &mut u64, piece: List<u8>) {
     }
 }
 
-fn say(all: RoomVec<u64>, out: &mut Output) → Result<Unit, Error> {
+fn say<W: Write>(all: RoomVec<u64>, out: &mut W) → Result<Unit, Error> {
     for i in all.len {
         write_number(&mut out, all[all.len - 1 - i])?;
         out.write(b"\n")?;
@@ -37,7 +37,7 @@ fn say(all: RoomVec<u64>, out: &mut Output) → Result<Unit, Error> {
     Ok(())
 }
 
-fn main(input: &mut Input<File<StandardInput>>, out: &mut Output) → Result<Unit, Error> {
+fn main<W: Write>(input: &mut Input<File<StandardInput>>, out: &mut W) → Result<Unit, Error> {
     let mut all := RoomVec::new<u64>();
     let mut now: u64 := 0;
     for piece in &mut input {

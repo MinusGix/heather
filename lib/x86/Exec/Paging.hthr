@@ -155,22 +155,22 @@ inductive AcceptOracle {
 namespace Paging {
     fn accept(p: Profile, r: Regs, a: Apic, x: AcceptOracle) → Option<Accepted × Apic> {
         match x {
-            init => guardThen(Regs::takes(r, a, Arrival::init) && a.initPending, (Accepted::init, Apic::afterInit(a))),
-            ignoredInit => guardThen(Regs::takes(r, a, Arrival::init) && Virt::isBare(r.virt) && r.nmiBlocked && a.initPending, (Accepted::ignoredInit, a with { initPending = false })),
+            init => guardThen(Regs::takes(r, a, Arrival::init) && a.initPending, (Accepted::init, a.afterInit())),
+            ignoredInit => guardThen(Regs::takes(r, a, Arrival::init) && r.virt.isBare() && r.nmiBlocked && a.initPending, (Accepted::ignoredInit, a with { initPending = false })),
             sipi => { guardThen(Regs::takes(r, a, Arrival::sipi) && (! a.initPending), (Accepted::sipi((<- a.sipiVector)), a)) },
-            nmi => guardThen(Regs::takesNmi(r, a) && a.nmiPending, (Accepted::deliver(Interrupt::nmi(a.nmiSources)), Apic::afterNmi(a))),
+            nmi => guardThen(Regs::takesNmi(r, a) && a.nmiPending, (Accepted::deliver(Interrupt::nmi(a.nmiSources)), a.afterNmi())),
             extInt => {
                 let vector' <- a.extIntPending;
                 guardThen(Regs::takesInterrupts(r, a), (Accepted::deliver(Interrupt::external(vector')), a with { extIntPending = None }))
             },
-            vector => if Option::all(Regs::masks(r), Apic::deliverable(a)) { guardThen(Regs::takesInterrupts(r, a) && Apic::raced(a), (Accepted::deliver(Interrupt::external(a.spuriousVector)), a with { priorityRaced = false })) } else {
-                let vector' <- Apic::deliverable(a);
-                guardThen(Regs::takesInterrupts(r, a), (Accepted::deliver(Interrupt::external(vector')), Apic::dispatch(a, vector')))
+            vector => if Option::all(Regs::masks(r), a.deliverable()) { guardThen(Regs::takesInterrupts(r, a) && a.raced(), (Accepted::deliver(Interrupt::external(a.spuriousVector)), a with { priorityRaced = false })) } else {
+                let vector' <- a.deliverable();
+                guardThen(Regs::takesInterrupts(r, a), (Accepted::deliver(Interrupt::external(vector')), a.dispatch(vector')))
             },
-            user => guardThen(Regs::takesUser(r, a) && Uintr::pending(r.uintr), (Accepted::user, a)),
+            user => guardThen(Regs::takesUser(r, a) && r.uintr.pending(), (Accepted::user, a)),
             earlier(vector') => {
-                let top <- Apic::deliverable(a);
-                guardThen(Profile::allows(p, Choice::earlierVectorFirst) && Regs::takesInterrupts(r, a) && (! Regs::masks(r, top)) && beq(Apic::priorityClass(vector'), Apic::priorityClass(top)) && Bits::bit(a.irr & a.offered, Bits::toNat(vector')), (Accepted::deliver(Interrupt::external(vector')), Apic::dispatch(a, vector')))
+                let top <- a.deliverable();
+                guardThen(p.allows(Choice::earlierVectorFirst) && Regs::takesInterrupts(r, a) && (! Regs::masks(r, top)) && beq(Apic::priorityClass(vector'), Apic::priorityClass(top)) && Bits::bit(a.irr & a.offered, vector'.toNat()), (Accepted::deliver(Interrupt::external(vector')), a.dispatch(vector')))
             },
             diverted(x) => guardThen(Regs::diverts(r, a, x), (Accepted::diverted(x), a))
         }

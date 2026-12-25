@@ -172,7 +172,7 @@ namespace Native {
         }
     }
 
-    theorem inside_first(la: Linear, n, m: ℕ, h: n <= m): Range::Inside(Range::mk(la, n), Range::mk(la, m)) { λ a in_ => lt_of_lt_of_le(_, n, m, in_, h) }
+    theorem inside_first(la: Linear, n, m: ℕ, h: n <= m): Range::mk(la, n).Inside(Range::mk(la, m)) { λ a in_ => lt_of_lt_of_le(_, n, m, in_, h) }
 
     theorem slot_reads({ own: Rights }, f: Frame(own), sz: Size, j: ℕ, h: j < f.slots): own.Reads(Range::mk(slot_at(f, j), sz.bytes())) { λ a in_ => Inr(f.writes(a, slot_inside(f, j, h, a, inside_first(_, _, 8, few_bytes_8(sz), a, in_)))) }
 

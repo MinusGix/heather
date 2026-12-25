@@ -67,11 +67,11 @@ namespace Strings {
     fn sources(op: StringOp, sz: Size, v: View, m: Bytewise) → Seen { Seen(mem = m, sure = λ a => loads(op) × Sigma(λ(i: ℕ) => Lt(i, total(op, v) * sz.bytes()) × (a = v.gpr.rsi + bv(i, 64)))) }
 
     // No byte of the source changes.
-    theorem source_kept({ own: Rights }, { op: StringOp }, { sz: Size }, { v: View }, ready: Ready(own, op, sz, v), some: loads(op), i: ℕ, l: Lt(i, total(op, v) * Size::bytes(sz))): want(op, sz, v)(v.gpr.rsi + bv(i, 64)) = v.mem(v.gpr.rsi + bv(i, 64)) {
+    theorem source_kept({ own: Rights }, { op: StringOp }, { sz: Size }, { v: View }, ready: Ready(own, op, sz, v), some: loads(op), i: ℕ, l: Lt(i, total(op, v) * sz.bytes())): want(op, sz, v)(v.gpr.rsi + bv(i, 64)) = v.mem(v.gpr.rsi + bv(i, 64)) {
         match op {
             movs(seg, t) => {
                 let op := StringOp::movs(seg, t);
-                let n := total(op, v) * Size::bytes(sz);
+                let n := total(op, v) * sz.bytes();
                 match Linear::within(v.gpr.rdi, n, v.gpr.rsi + bv(i, 64)) {
                     Inl(at) => false_elim(ready.from.snd.snd(i, at.fst, l, at.snd.fst, at.snd.snd)),
                     Inr(out) => Bytewise::spread_out(v.mem, v.gpr.rdi, n, content(op, sz, v), v.gpr.rsi + bv(i, 64), out)

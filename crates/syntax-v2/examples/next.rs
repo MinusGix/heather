@@ -1,4 +1,4 @@
-//! Try rules that `heather fmt` doesn't follow yet: `next RULES OUT FILE…` writes each file
+//! Try some of the rules for where lines break: `next RULES OUT FILE…` writes each file
 //! below OUT. RULES are names such as `heads,chains`, or `all`. It says what changes, whether a
 //! second pass changes more, and whether it is still the same program.
 use heather_syntax_v2::{self as syntax, Rules};
