@@ -2496,8 +2496,8 @@ These are the functions with which [`packed.hthr`](../../lib/native/owning/packe
 
 | Operation | Takes | Gives | Allowed if | Code |
 | --- | --- | --- | --- | --- |
-| `peek(w64)` | the memory, `i` | `words[i]` | `i < len(words)` | `mov rax, [r + 8*i]` |
-| `poke(w64)` | the memory, `i`, `x` | the memory with `x` at `i` | `i < len(words)` | `mov [r + 8*i], x` |
+| `peek(w64)` | the memory, `start`, `i` | `words[i]` | `i < len(words)`, and `start` is `0x10_0000_0000` | `mov rax, [r + 8*i]` |
+| `poke(w64)` | the memory, `start`, `i`, `x` | the memory with `x` at `i` | the same | `mov [r + 8*i], x` |
 
 `r` has the start of this memory, `0x10_0000_0000`, which is the same in every program. *Example:* [`sum_block`](../../lib/native/examples/later_word.hthr), with `s := s + h.word(b, i)` in a loop over a block of 1,000 words:
 
@@ -2507,15 +2507,14 @@ before, 1.6 ns for a word or more                now, 0.4 ns
 the call of `word`, and in it                     lea    r10, [rsi + r9]       b + i
   the test, a call through the entrance:          cmp    r10, rdi              is it there?
   movabs, lea, jmp, mov, ret                      jae    …
-                                                  movabs r11, 0x1000000000
-                                                  mov    r11, [r11 + 8*r10]
+                                                  mov    r11, [rax + 8*r10]
                                                   add    r9, 1
                                                   add    r8, r11
                                                   cmp    r9, rdx
                                                   jb     …
 ```
 
-`sum_block_calls_nothing` says that there is no call left. **The address is still loaded in each round.** It should be loaded once before the loop, as should [every number that is too large for an instruction](../../issues/native-large-number-in-a-loop.md).
+`sum_block_calls_nothing` says that there is no call left. The address is in `rax`, and `sum_block_loads_it_once` says that no round loads it.
 
 *Why it is right.* An instruction may use only memory that the thread has, and nobody had this at the start. But the program has the word `i`, and that says that Linux has given its bytes since (`SpaceLies.came`). So the proof gives the thread this one range more, just for this instruction, as an entrance does for a whole routine (`Later` in [`ins`](../../lib/native/machine/ins.hthr),
 `ins_runs_may`, and [`later_word`](../../lib/native/machine/later_word.hthr)). The test comes from the memory itself: [`Growing`](../../lib/std/memory/memory/growing.hthr) carries its length in a register and compares.
@@ -2525,6 +2524,26 @@ the call of `word`, and in it                     lea    r10, [rsi + r9]       b
 | **Reader** | nothing for `v[i]`. A form may now give back a thing, and there is one for each of the two operations ([`growing`](../../lib/native/growing.hthr)) |
 | **Optimizer** | they stay in order, as loads and stores do. A `peek` isn't moved out of a loop or before a test, since only the proof knows how long the memory is. It doesn't know yet that a word that was just written is read again |
 | **Ownership** | in code with blocks both are refused. The step calls `word_` and `set_word_` as before |
+
+### Large numbers
+
+*Built (2026-12-25).* An instruction has room for a number of 32 bits. A larger one needs a register. *Example:* `fnv1a` multiplies by `0x100_0000_01b3` for each byte:
+
+```text
+before                                 now
+
+                                       movabs rax, 0x100000001b3
+each round:                            each round:
+  movzx  edx, byte ptr [rdi + rax]       movzx  r8d, byte ptr [rdi + rdx]
+  add    rax, 1                          add    rdx, 1
+  xor    rcx, rdx                        xor    rcx, r8
+  movabs rdx, 0x100000001b3
+  imul   rcx, rdx                        imul   rcx, rax
+  cmp    rax, rsi                        cmp    rdx, rsi
+  jb     …                               jb     …
+```
+
+So it is a word like any other (`in_instruction` in [`op`](../../lib/native/op.hthr)). The code names it in one place, and it gets its register there. The optimizer computes it before a loop, as it does with all that is the same in every round, and the plan decides whether it can keep the register. `fnv1a` takes 6 instructions for a byte now, as with gcc, and not 7. For the memory from Linux, `start` is an argument of `peek` and `poke` just so that this rule covers it.
 
 ### The target
 
