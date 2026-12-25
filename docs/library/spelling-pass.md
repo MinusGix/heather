@@ -8,17 +8,32 @@ by folder afterwards.
 
 ## How to run it
 
-On a branch with changes in `lib/`, before it merges the pass, or on all of it:
+Build the tools first. Don't build while the script runs, since it starts them again and again:
 
 ```bash
 cargo build --release -p heather-k1-cli
 cargo build --release -p heather-syntax-v2 --example respell
 cargo build --release -p heather-k1-modules --example same_terms --example brackets
-scripts/respell lib/std lib/k1 lib/native lib/x86        # or only the folders with changes
+```
+
+All files:
+
+```bash
+scripts/respell lib/std lib/k1 lib/native lib/x86
 scripts/respell --root lib/c0 --without logic lib/c0     # it has an `And` of its own
 scripts/respell --without bool lib/x86/Thread/SendAll.hthr
 target/release/heather fmt --write lib/std lib/k1 lib/native lib/x86 lib/c0
 ```
+
+The files of one branch, before it merges the pass:
+
+```bash
+FILES=$(git diff --name-only --diff-filter=d $(git merge-base HEAD COMMIT_BEFORE_THE_PASS) -- 'lib/*.hthr' ':!lib/c0')
+scripts/respell $FILES && target/release/heather fmt --write $FILES
+```
+
+- It checks several files at once: `--jobs N`, and three quarters of the cores if nothing is said. Each takes about 1 GB of memory.
+- `--without receivers,values` leaves rules out, and `--only-calls` stops after the rules for `()` and the dot.
 
 - The library has to check before. Every file is checked as it would be then. Where a declaration has an error or is another term, the script finds the rule and the places that cause it, and leaves those as they were.
 - A second run changes nothing. It works before `scripts/equations` or after it: on `std/data/list` and on `std/number` both orders gave the same files, byte for byte.
@@ -52,6 +67,11 @@ It works by itself, before or after the others.
 | `values` | `t: Scope()`, `BitVec::zero()` | `t: Scope`, `BitVec::zero` | 7351 |
 
 The checker says which is which ([[parentheses-of-a-call]]). `values` is a rule of its own, since one could also want `fn zero()` in the declaration. Most of its places are types in `lib/native`.
+
+**`receivers`** writes `a.signed_le(b)` for `BitVec::signed_le(a, b)`, for functions and not for theorems. It is the last rule, since `Bool::and(a, b)` is to become `a && b` first. The checker looks up what `x.f` would be, and only the same function counts. It stays as it was
+
+- where `x` is a number, a `λ` or a tuple, or has a type that only `T::f` knows,
+- where `T::f(x, …)` gives the changed `x` with its answer, since `x.f(…)` changes `x` itself. `T::f(&mut x, …)` does become `x.f(…)`.
 
 **Ten files have a second reader.** The parser written in Heather (`lib/k1`) reads `std/core/logic`, `bool`, `option`, `pair` and `result`, `std/data/list/core` and `list`, `std/data/store/support`, and `k1/kernel/level` and `expr`, and
 `crates/k1-corpus/tests/k1_in_k1.rs` compares what it finds. Each rule was tried alone on the five of `std/core`. The parser reads `=`, and none of the others that apply there. So the script leaves these files out, until that parser knows the forms ([[parser-in-heather-reads-the-notation]]).

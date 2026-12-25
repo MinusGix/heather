@@ -98,6 +98,9 @@ impl Elab<'_, '_> {
         if let X::Call(f, inner) = &self.ast[x].kind && let [inner] = &inner[..] && self.unbound(*f, "RefMut") {
             x = inner.kind.value;
             if !matches!(self.ast[x].kind, X::Path(_) | X::Project(..)) { return }
+        } else if self.module.lends.contains_key(&id) {
+            // `T::f(x)` gives the new `x` with the answer, and `x.f()` changes `x`.
+            return
         }
         let span = self.ast[x].span;
         let brackets = match &self.ast[x].kind {
