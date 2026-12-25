@@ -43,6 +43,7 @@ namespace Native {
                 }
             }
 
+            // The operations that only the heap may do, or its routines.
             fn is_block_op(o: Native::Op) → Bool {
                 match o {
                     owning(o) => match o {
@@ -53,6 +54,8 @@ namespace Native {
                         part_of_block(_) => true,
                         _ => false
                     },
+                    peek => true,
+                    poke => true,
                     _ => false
                 }
             }
@@ -117,6 +120,8 @@ namespace Native {
                         gather_lanes(w) => |_| (words_plain(w, n), Refl()),
                         _ => |_| (Refl(), Refl())
                     },
+                    peek => |no| impossible_tf(no),
+                    poke => |no| impossible_tf(no),
                     _ => |_| (Refl(), Refl())
                 }
             }
@@ -142,8 +147,8 @@ namespace Native {
                 match k {
                     none => |_| Refl(),
                     same_value(z, old, _, _, _, _) with (ih) => |is| mapped(|zs: List<Value>| Cons(z, zs), ih((and_both(Bool::not(used_once(z.ty)), none_once(types(old)), is)).snd)),
-                    block(_, _, _, _, _, _, _, _, _, _) => |no| impossible_tf(no.symm),
-                    no_places(_, _, _, _, _) => |no| impossible_tf(no.symm)
+                    block(_, _, _, _, _, _, _, _, _, _, _) => |no| impossible_tf(no.symm),
+                    no_places(_, _, _, _, _, _) => |no| impossible_tf(no.symm)
                 }
             }
 
@@ -152,7 +157,7 @@ namespace Native {
             // is due here.
             theorem after_op<X>({ C: Heap_code }, { D: Does() }, A: Around::<X>(C, D), outs: Ways(), ts: Scope(), o: Native::Op, xs: Native::Places(ts, native::op::Native::takes(o)), rest: Code(outs, Table::push(ts, native::op::Native::gives(o))), b: Right_for(A, outs, Table::push(ts, native::op::Native::gives(o)), rest),
                 ls: List<Label>, long: len(ls) == len(outs), now: Now, e: Env(ts), t: Table<Value>, m: X, s: In_step(C, A.K.is_, A.was, A.given, now, e.vals, t, m), fits: Labels_fit(ls, e.vals, t), gets: Gets_there(outs, Native::Goes(A.does_, outs, ts, Code::set(outs, ts, o, xs, rest))(e), Asks(A.does_, A.asks, outs, ts, Code::set(outs, ts, o, xs, rest))(e)),
-                fine: native::op::Native::Fine(o)(Native::read(native::op::Native::takes(o), e)(xs)), few: (n: Nat) → asks_here(o)(Native::read(native::op::Native::takes(o), e)(xs))(n) → n < pow(2, 64),
+                fine: native::op::Native::Fine(o)(Native::read(native::op::Native::takes(o), e)(xs)), few: (n: Wanted) → asks_here(o)(Native::read(native::op::Native::takes(o), e)(xs))(n) → n.count < pow(2, 64),
                 next: Now, d: Raw, went: place(C, A.plans, A.mine, outs, Table::push(ts, native::op::Native::gives(o)), rest)(ls, next) == Out::ok(d), u: Table<Value>, m2: X, g: Grows(t, u), s2: In_step(C, A.K.is_, A.was, A.given, next, Table::push(e.vals, Value::mk(native::op::Native::gives(o), native::op::Native::compute(o)(Native::read(native::op::Native::takes(o), e)(xs)))), u, m2), stayed: Stayed(now, next, s.who, s2.who, s.bs, s2.bs, e.vals.size)):
                 Ends(D, d, u, Good_end(A, now, t, s.who, s.bs, ls, outs, Native::Goes(A.does_, outs, ts, Code::set(outs, ts, o, xs, rest))(e), Asks(A.does_, A.asks, outs, ts, Code::set(outs, ts, o, xs, rest))(e)))
             {
@@ -179,11 +184,13 @@ namespace Native {
                         part_of_block(_) => |no| impossible_tf(no),
                         _ => |_| Refl()
                     },
+                    peek => |no| impossible_tf(no),
+                    poke => |no| impossible_tf(no),
                     _ => |_| Refl()
                 }
             }
 
-            theorem asks_nothing(o: Native::Op, no_take: (w: Width) → o == Native::Op::owning(Op::take_block(w)) → Empty): (v: Vals(native::op::Native::takes(o))) → (n: Nat) → asks_here(o)(v)(n) → Empty {
+            theorem asks_nothing(o: Native::Op, no_take: (w: Width) → o == Native::Op::owning(Op::take_block(w)) → Empty): (v: Vals(native::op::Native::takes(o))) → (n: Wanted) → asks_here(o)(v)(n) → Empty {
                 match o {
                     owning(o) => match o {
                         take_block(w) => |_, _, _| no_take(w, Refl()),
@@ -194,7 +201,7 @@ namespace Native {
             }
 
             // An operation that doesn't ask for memory is allowed, since the old code gets on.
-            theorem is_fine(D: Does(), C: Comes(), outs: Ways(), ts: Scope(), o: Native::Op, xs: Native::Places(ts, native::op::Native::takes(o)), rest: Code(outs, Table::push(ts, native::op::Native::gives(o))), e: Env(ts), never: (n: Nat) → asks_here(o)(Native::read(native::op::Native::takes(o), e)(xs))(n) → Empty, gets: Gets_there(outs, Native::Goes(D, outs, ts, Code::set(outs, ts, o, xs, rest))(e), Asks(D, C, outs, ts, Code::set(outs, ts, o, xs, rest))(e))): native::op::Native::Fine(o)(Native::read(native::op::Native::takes(o), e)(xs)) {
+            theorem is_fine(D: Does(), C: Comes(), outs: Ways(), ts: Scope(), o: Native::Op, xs: Native::Places(ts, native::op::Native::takes(o)), rest: Code(outs, Table::push(ts, native::op::Native::gives(o))), e: Env(ts), never: (n: Wanted) → asks_here(o)(Native::read(native::op::Native::takes(o), e)(xs))(n) → Empty, gets: Gets_there(outs, Native::Goes(D, outs, ts, Code::set(outs, ts, o, xs, rest))(e), Asks(D, C, outs, ts, Code::set(outs, ts, o, xs, rest))(e))): native::op::Native::Fine(o)(Native::read(native::op::Native::takes(o), e)(xs)) {
                 match gets {
                     Inl(left) => left.proof.fst,
                     Inr(out) => match out.proof.proof.snd {
@@ -215,7 +222,7 @@ namespace Native {
                     let y = native::op::Native::compute(o)(v);
                     let z = Value::mk(native::op::Native::gives(o), y);
                     let p = op_plain(o)(plain);
-                    have never: (n: Nat) → asks_here(o)(v)(n) → Empty = asks_nothing(o, not_take(o, plain))(v);
+                    have never: (n: Wanted) → asks_here(o)(v)(n) → Empty = asks_nothing(o, not_take(o, plain))(v);
                     let fine = is_fine(A.does_, A.asks, outs, ts, o, xs, rest, e, never, gets);
                     let on = place(C, A.plans, A.mine, outs, Table::push(ts, native::op::Native::gives(o)), rest)(ls);
                     have is1: set_out(C, o, ts.size, number_in(us, xs), ls, A.mine, now1, on) == Out::ok(d) = (asked_ok(_, _, _, _, d)(is)).fst;

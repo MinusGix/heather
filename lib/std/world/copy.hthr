@@ -1,0 +1,204 @@
+// Reading one thing and writing another, piece by piece.
+//
+//   for piece in &mut from {
+//       print(piece.map_err(CopyError::reading)?, &mut to).map_err(CopyError::writing)?;
+//   }
+//
+// `copy` is such a loop, and a `grep` is one. What they do is one theorem, `PrintsEach::tells`.
+import self::error;
+import self::read;
+import self::text;
+import self::write;
+import std::core::result;
+import std::core::source;
+import std::data::list::flatten;
+import std::tactic::ground;
+
+// It can fail on either side, and whoever calls it may have to know on which.
+inductive CopyError {
+    reading(why: Error),
+    writing(why: Error),
+}
+
+// For whom it doesn't matter.
+fn CopyError::why(self: CopyError) → Error {
+    match self {
+        CopyError::reading(why) => why,
+        CopyError::writing(why) => why,
+    }
+}
+
+fn copy<R: Read, W: Write>(from: &mut R, to: &mut W) → Result<Unit, CopyError> {
+    for piece in &mut from {
+        let t := piece.map_err(CopyError::reading)?;
+        to.write(t).map_err(CopyError::writing)?;
+    }
+    Ok(())
+}
+
+theorem copies: copy([Ok(b"Hello, "), Ok(b"Ada!")], b"> ") = (Ok(()), ([], b"> Hello, Ada!")) { Refl() }
+
+theorem breaks_off: copy([Ok(b"Hello, "), Err(Error::missing), Ok(b"Ada!")], b"> ") = (Err(CopyError::reading(Error::missing)), ([Ok(b"Ada!")], b"> Hello, ")) { Refl() }
+
+// # What each answer means
+// For a program that reads something and writes `shown` for it. `trouble` is what the reading ended with.
+fn Outcome<W: Write>(trouble: Option<Error>, shown: Text, was, out: W, answer: Result<Unit, CopyError>) → Sort {
+    match answer {
+        // All of it was read, and written.
+        Ok(_) => trouble = None ∧ Given(was, shown, out, Ok(())),
+        // The reading broke off. What came until then was written.
+        Err(CopyError::reading(why)) => trouble = Some(why) ∧ Given(was, shown, out, Ok(())),
+        // The output refused something.
+        Err(CopyError::writing(why)) => Given(was, shown, out, Err(why)),
+    }
+}
+
+// Something was written, and then the rest had its turn.
+theorem Outcome::then<W: Write>({ was, mid, out: W }, { s, t: Text }, { trouble: Option<Error> }, { answer: Result<Unit, CopyError> }, first: Given(was, s, mid, Ok(())), later: Outcome(trouble, t, mid, out, answer)): Outcome(trouble, s ++ t, was, out, answer) {
+    match answer generalizing (later) {
+        Ok(_) => ⟨later.left, Given::then(first, later.right)⟩,
+        Err(CopyError::reading(_)) => ⟨later.left, Given::then(first, later.right)⟩,
+        Err(CopyError::writing(_)) => Given::then(first, later),
+    }
+}
+
+// # Loops over an input
+// A loop that gives each piece to `print`, until something fails.
+struct EachPiece<R: Read, W: Write> {
+    run: &mut R → &mut W → Result<Unit, CopyError>,
+    print: &mut W → Text → Result<Unit, Error>,
+    // What `print` writes for a piece.
+    shown: Text → Text,
+    prints: ∀ to: W, ∀ t: Text, Given(to, shown(t), (print(to, t)).snd, (print(to, t)).fst),
+    // One round, and then the others. `run::loop_eq` says this of a `for`.
+    round: ∀ from: R, ∀ to: W, run(from, to) = match R.next(from) {
+        (None, from) => (Ok(()), (from, to)),
+        (Some(piece), from) => match piece {
+            Err(why) => (Err(CopyError::reading(why)), (from, to)),
+            Ok(t) => match print(to, t) {
+                (Ok(_), to) => run(from, to),
+                (Err(why), to) => (Err(CopyError::writing(why)), (from, to)),
+            },
+        },
+    },
+}
+
+namespace EachPiece {
+    // **What each answer means:** the pieces are shown, one after the other.
+    theorem tells<R: Read, W: Write>(loop: EachPiece<R, W>, from: R, to: W): {
+        let was := to;
+        let pieces := coming(from);
+        let answer := loop.run(&mut from, &mut to);
+        Outcome(first_error(pieces), texts_of(pieces).flat_map(loop.shown), was, to, answer)
+    } {
+        let Tells := λ(from: R) => ∀ to: W, {
+            let (answer, (_, after)) := loop.run(from, to);
+            Outcome(first_error(coming(from)), texts_of(coming(from)).flat_map(loop.shown), to, after, answer)
+        };
+        (Read::induct(Tells, λ from later to => {
+            rw(loop.round(from, to), coming_next(from));
+            match R.next(from) generalizing (later) {
+                (None, _) => ⟨Refl(), Given::nothing(to)⟩,
+                (Some(piece), _) => match piece {
+                    Err(_) => ⟨Refl(), Given::nothing(to)⟩,
+                    Ok(t) => {
+                        have first := loop.prints(to, t);
+                        match loop.print(to, t) generalizing (first) {
+                            (Err(_), _) => Given::stop(first, _),
+                            (Ok(_), to) => Outcome::then(first, later(to)),
+                        }
+                    },
+                },
+            }
+        }, from))(to)
+    }
+
+    // Unless the output refused something, all of the input was read.
+    theorem drains<R: Read, W: Write>(loop: EachPiece<R, W>, from: R, to: W): {
+        let read := (Read::all(from)).snd;
+        match loop.run(&mut from, &mut to) {
+            Err(CopyError::writing(_)) => Unit,
+            _ => from = read,
+        }
+    } {
+        let Drains := λ(from: R) => ∀ to: W, match (loop.run(from, to)).fst {
+            Err(CopyError::writing(_)) => Unit,
+            _ => (loop.run(from, to)).snd.fst = (Read::all(from)).snd,
+        };
+        (Read::induct(Drains, λ from later to => {
+            rw(loop.round(from, to), Read::all_next(from));
+            match R.next(from) generalizing (later) {
+                (None, _) => Refl(),
+                (Some(piece), _) => match piece {
+                    Err(_) => Refl(),
+                    Ok(t) => match loop.print(to, t) {
+                        (Err(_), _) => (),
+                        (Ok(_), to) => later(to),
+                    },
+                },
+            }
+        }, from))(to)
+    }
+
+    // What `print` never changes, the loop doesn't change either.
+    theorem keeps<R: Read, W: Write, B>(loop: EachPiece<R, W>, seen: W → B, same: ∀ to: W, ∀ t: Text, seen((loop.print(to, t)).snd) = seen(to), from: R, to: W): seen((loop.run(from, to)).snd.snd) = seen(to) {
+        (Read::induct(λ(from: R) => ∀ to: W, seen((loop.run(from, to)).snd.snd) = seen(to), λ from later to => {
+            rw(loop.round(from, to));
+            match R.next(from) generalizing (later) {
+                (None, _) => Refl(),
+                (Some(piece), _) => match piece {
+                    Err(_) => Refl(),
+                    Ok(t) => {
+                        have kept := same(to, t);
+                        match loop.print(to, t) generalizing (kept) {
+                            (Err(_), _) => kept,
+                            (Ok(_), to) => later(to).trans(kept),
+                        }
+                    },
+                },
+            }
+        }, from))(to)
+    }
+}
+
+// # `copy` is such a loop
+theorem copy_next<R: Read, W: Write>(from: R, to: W): copy(from, to) = match R.next(from) {
+    (None, from) => (Ok(()), (from, to)),
+    (Some(piece), from) => match piece {
+        Err(why) => (Err(CopyError::reading(why)), (from, to)),
+        Ok(t) => match W.write(to, t) {
+            (Ok(_), to) => copy(from, to),
+            (Err(why), to) => (Err(CopyError::writing(why)), (from, to)),
+        },
+    },
+} { by ground(copy, copy::loop_eq) }
+
+fn copying<R: Read, W: Write> → EachPiece<R, W> {
+    EachPiece {
+        run: copy<R, W>,
+        print: W.write,
+        shown: λ t => t,
+        prints: Given::one,
+        round: copy_next,
+    }
+}
+
+theorem copy_tells<R: Read, W: Write>(from: R, to: W): {
+    let was := to;
+    let all := (Read::all(from)).fst;
+    let copied := copy(&mut from, &mut to);
+    Outcome(all.trouble, all.text, was, to, copied)
+} {
+    rw(Read::all_is(from), -List::flat_map_id(texts_of(coming(from))));
+    copying.tells(from, to)
+}
+
+theorem copy_drains<R: Read, W: Write>(from: R, to: W): {
+    let read := (Read::all(from)).snd;
+    match copy(&mut from, &mut to) {
+        Err(CopyError::writing(_)) => Unit,
+        _ => from = read,
+    }
+} { copying.drains(from, to) }
+
+theorem copy_keeps<R: Read, W: Write, B>(seen: W → B, same: ∀ to: W, ∀ t: Text, seen((W.write(to, t)).snd) = seen(to), from: R, to: W): seen((copy(from, to)).snd.snd) = seen(to) { copying.keeps(seen, same, from, to) }

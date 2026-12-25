@@ -110,6 +110,7 @@ namespace Native {
         fn changes(o: Op) → Bool {
             match o {
                 store(_) => true,
+                poke => true,
                 lanes(_, o) => match o {
                     store_lanes(_) => true,
                     _ => false

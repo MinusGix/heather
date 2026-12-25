@@ -254,27 +254,36 @@ namespace Native {
     }
 
     // Only what is about values that are still in scope.
-    fn in_scope(size: ℕ, x: Less()) → Bool { leb(Succ(x.fst), size) && leb(Succ(x.snd), size) }
+    fn in_scope(size: ℕ, x: Apart) → Bool { leb(Succ(x.low), size) && leb(Succ(x.high), size) }
 
-    fn next_within(size: ℕ, next: Option<Pair<ℕ, Top>>) → Option<Pair<ℕ, Top>> {
-        match next {
+    // `a`, if the places in it are still in scope.
+    fn if_within<A>(inside: A → Bool, a: Option<A>) → Option<A> {
+        match a {
             None => None,
-            Some(x) => if_some(leb(Succ(x.fst), size), Some(x)),
+            Some(x) => if_some(inside(x), Some(x)),
         }
     }
 
-    theorem next_within_is(size: ℕ, next: Option<Pair<ℕ, Top>>, x: Pair<ℕ, Top>): next_within(size, next) = Some(x) → next = Some(x) ∧ x.fst < size {
-        match next {
+    theorem if_within_is<A>(inside: A → Bool, a: Option<A>, x: A): if_within(inside, a) = Some(x) → a = Some(x) ∧ inside(x) = true {
+        match a {
             None => λ no => Option::none_ne_some(x, no, _),
             Some(y) => λ h => {
-                let ⟨inside, is⟩ := if_some_is(_, _, x, h);
-                rw(Option::some_inj(_, _, is)) in inside;
-                ⟨is, le_of_leb(_, _, inside)⟩
+                let ⟨yes, is⟩ := if_some_is(_, _, x, h);
+                rw(Option::some_inj(_, _, is)) in yes;
+                ⟨is, yes⟩
             },
         }
     }
 
-    fn Note::within(note: Note, size: ℕ) → Note { Note { yes: note.yes.filter(in_scope(size)), no: note.no.filter(in_scope(size)), known: note.known, most: note.most, next: next_within(size, note.next) } }
+    fn step_within(size: ℕ, x: Step) → Bool { leb(Succ(x.from), size) }
+
+    fn same_within(size: ℕ, x: Pair<ℕ, ℕ>) → Bool { leb(Succ(x.fst), size) }
+
+    fn difference_within(size: ℕ, x: Difference) → Bool { leb(Succ(x.whole), size) }
+
+    fn Links::within(l: Links, size: ℕ) → Links { Links { next: if_within(step_within(size), l.next), same: if_within(same_within(size), l.same), minus: if_within(difference_within(size), l.minus) } }
+
+    fn Note::within(note: Note, size: ℕ) → Note { Note { yes: note.yes.filter(in_scope(size)), no: note.no.filter(in_scope(size)), known: note.known, most: note.most, links: note.links.within(size) } }
 
     fn within_all(size: ℕ, us: List<Ty>) → Notes(us) → Notes(us) {
         match us {
@@ -291,18 +300,32 @@ namespace Native {
         }
     }
 
-    theorem fact_within({ ts: Scope() }, args: ℕ → ℕ, e: Env(ts), x: Less(), h: Fact(leaving(args, e), x), is: in_scope(ts.size, x) = true): Fact(seen(args, e), x) {
+    theorem fact_within({ ts: Scope() }, args: ℕ → ℕ, e: Env(ts), x: Apart, h: Fact(leaving(args, e), x), is: in_scope(ts.size, x) = true): Fact(seen(args, e), x) {
         let both := Bool::and_true_split(_, _, is);
         ⟨⟨le_of_leb(_, _, both.left), le_of_leb(_, _, both.right)⟩, h.right⟩
     }
 
-    theorem holds_within({ ts: Scope() }, args: ℕ → ℕ, e: Env(ts), note: Note, a: ℕ, h: Holds(leaving(args, e), note, a)): Holds(seen(args, e), note.within(ts.size), a) {
-        Holds {
-            yes: λ is => all_filter(_, fact_within(args, e), _, h.yes(is)), no: λ is => all_filter(_, fact_within(args, e), _, h.no(is)), known: h.known, most: h.most, next: λ x is => {
-                let old := next_within_is(_, _, x, is);
-                One_more { inside: old.right, is: (h.next(x, old.left)).is }
+    theorem tied_within({ ts: Scope() }, args: ℕ → ℕ, e: Env(ts), l: Links, a: ℕ, h: Tied(leaving(args, e), l, a)): Tied(seen(args, e), l.within(ts.size), a) {
+        Tied {
+            next: λ x is => {
+                let ⟨old, inside⟩ := if_within_is(_, _, x, is);
+                let step := h.next(x, old);
+                Steps_from { inside: le_of_leb(_, _, inside), some: step.some, is: step.is }
+            },
+            same: λ x is => {
+                let ⟨old, inside⟩ := if_within_is(_, _, x, is);
+                let one := h.same(x, old);
+                Same_as { inside: le_of_leb(_, _, inside), fits: one.fits, is: one.is }
+            },
+            minus: λ x is => {
+                let ⟨old, inside⟩ := if_within_is(_, _, x, is);
+                Left_of { inside: le_of_leb(_, _, inside), is: (h.minus(x, old)).is }
             }
         }
+    }
+
+    theorem holds_within({ ts: Scope() }, args: ℕ → ℕ, e: Env(ts), note: Note, a: ℕ, h: Holds(leaving(args, e), note, a)): Holds(seen(args, e), note.within(ts.size), a) {
+        Holds { yes: λ is => all_filter(_, fact_within(args, e), _, h.yes(is)), no: λ is => all_filter(_, fact_within(args, e), _, h.no(is)), known: h.known, most: h.most, links: tied_within(args, e, _, _, h.links) }
     }
 
     theorem fit_within({ ts: Scope() }, args: ℕ → ℕ, e: Env(ts), us: List<Ty>): ∀ notes: Notes(us), ∀ v: Vals(us), Fit(leaving(args, e), us)(notes, v) → Fit(seen(args, e), us)(within_all(ts.size, us)(notes), v) {

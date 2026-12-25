@@ -66,6 +66,7 @@ impl Module {
     pub fn copy(&self) -> Self {
         Self {
             grind: self.grind.clone(),
+            kept: Default::default(),
             registrations: self.registrations.clone(),
             producers: self.producers.clone(),
             late: self.late.clone(),
@@ -95,6 +96,7 @@ impl Module {
             families: self.families.clone(),
             has_parents: self.has_parents,
             recursors: self.recursors.clone(),
+            along_measures: self.along_measures,
             observations: self.observations.clone(),
             instances: self.instances.clone(),
             delta: self.delta.clone(),
@@ -123,6 +125,7 @@ impl Module {
             plan: self.plan,
             dry: self.dry,
             blamed: Default::default(),
+            remarks: Default::default(),
             written: Default::default(),
         }
     }
@@ -211,6 +214,7 @@ impl Module {
             }
         }
         self.derivations.append(first, &mut batch.clone());
+        self.along_measures = state.decreases.map(|d| d.rec);
         self.tactics = Some(state);
         Ok(batch)
     }

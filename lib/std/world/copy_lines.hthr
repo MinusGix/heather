@@ -1,0 +1,159 @@
+// Copying only the lines that fit, as a `grep` does.
+//
+//   copy_lines(LineSearch::word(b"rose"), &mut file, &mut out)
+//   copy_lines_of(LineSearch::word(b"rose"), &mut disk, b"poem", &mut out)      // of a file with this name
+//
+// The input comes in whole lines (`WholeLines`), many at a time, and the search gets all of them at once. So it
+// may jump from one line that fits to the next.
+import self::blocks;
+import self::copy;
+import self::error;
+import self::files;
+import self::read;
+import self::text;
+import self::write;
+import std::core::result;
+import std::core::source;
+import std::data::list::flatten;
+import std::tactic::ground;
+import std::text::search;
+
+// All that is found, one line after the other.
+fn Finds::print<W: Write>({ search: LineSearch }, self: &mut Finds(search), out: &mut W) → Result<Unit, Error> {
+    for line in &mut self {
+        out.write(line)?;
+    }
+    Ok(())
+}
+
+// The lines of one text that fit.
+fn print_lines<W: Write>(search: LineSearch, out: &mut W, text: Text) → Result<Unit, Error> {
+    let mut found := search.lines(text);
+    found.print(&mut out)
+}
+
+fn copy_lines<R: Read, W: Write>(search: LineSearch, from: &mut R, to: &mut W) → Result<Unit, CopyError> {
+    for piece in &mut from {
+        let text := piece.map_err(CopyError::reading)?;
+        print_lines(search, &mut to, text).map_err(CopyError::writing)?;
+    }
+    Ok(())
+}
+
+fn copy_lines_of<R: Read, D: Files<R>, W: Write>(search: LineSearch, disk: &mut D, name: Text, to: &mut W) → Result<Unit, CopyError> {
+    let mut file := disk.open(name).map_err(CopyError::reading)?;
+    let copied := copy_lines(search, &mut file, &mut to);
+    disk.close(file);
+    copied
+}
+
+// # What it does
+theorem Finds::print_next<W: Write>({ search: LineSearch }, found: Finds(search), out: W): Finds::print(found, out) = match Finds::next(found) {
+    (None, found) => (Ok(()), (found, out)),
+    (Some(line), found) => match W.write(out, line) {
+        (Ok(_), out) => Finds::print(found, out),
+        (Err(why), out) => (Err(why), (found, out)),
+    },
+} { by ground(Finds::print, Finds::print::loop_eq) }
+
+theorem Finds::prints<W: Write>({ search: LineSearch }, found: Finds(search), out: W): {
+    let was := out;
+    let lines := coming(found);
+    let answer := found.print(&mut out);
+    Given(was, lines.flatten(), out, answer)
+} {
+    let Prints := λ(found: Finds(search)) => ∀ out: W, {
+        let lines := coming(found);
+        let (answer, (_, after)) := Finds::print(found, out);
+        Given(out, lines.flatten(), after, answer)
+    };
+    (Source::induct(Prints, λ found later out => {
+        rw(Finds::print_next(found, out), Finds::coming_is(found));
+        match Finds::next(found) generalizing (later) {
+            (None, _) => Given::nothing(out),
+            (Some(line), _) => {
+                have first := Given::one(out, line);
+                match W.write(out, line) generalizing (first) {
+                    (Err(_), _) => Given::stop(first, _),
+                    (Ok(_), out) => Given::then(first, later(out)),
+                }
+            },
+        }
+    }, found))(out)
+}
+
+namespace copy_lines {
+    // What it writes for a piece.
+    fn shown(search: LineSearch, text: Text) → Text { text.fitting(search.fits).flatten() }
+
+    theorem prints<W: Write>(search: LineSearch, out: W, text: Text): Given(out, shown(search, text), (print_lines(search, out, text)).snd, (print_lines(search, out, text)).fst) {
+        have found: coming(search.lines(text)) = text.fitting(search.fits) := Finds::come(search.lines(text));
+        rw(shown, -found);
+        Finds::prints(search.lines(text), out)
+    }
+
+    fn loop_is<R: Read, W: Write>(search: LineSearch) → EachPiece<R, W> {
+        EachPiece {
+            run: copy_lines<R, W>(search),
+            print: print_lines(search),
+            shown: shown(search),
+            prints: prints(search),
+            round: λ from to => by ground(copy_lines, copy_lines::loop_eq),
+        }
+    }
+
+    // Text by text, or of all of them at once.
+    theorem shown_together(search: LineSearch, texts: List<Text>): texts.flat_map(shown(search)) = filter(texts.flat_map(Text::lines), search.fits).flatten() {
+        match texts {
+            [] => Refl(),
+            [text, ..rest] with (ih) => {
+                let more := rest.flat_map(Text::lines);
+                have parts: filter(text.lines() ++ more, search.fits) = text.fitting(search.fits) ++ filter(more, search.fits) := filter_append(_, _, _);
+                have texts: [text, ..rest].flat_map(shown(search)) = shown(search, text) ++ rest.flat_map(shown(search)) := Refl();
+                have lines: [text, ..rest].flat_map(Text::lines) = text.lines() ++ more := Refl();
+                rw(texts, lines, parts, List::flatten_append(text.fitting(search.fits), filter(more, search.fits)), ih);
+                Refl()
+            },
+        }
+    }
+
+    // **It copies the lines of the whole input that fit,** in their order. `Outcome` says what each answer means.
+    theorem tells<R: WholeLines, W: Write>(search: LineSearch, from: R, to: W): {
+        let was := to;
+        let read := (Read::all(from)).fst;
+        let copied := copy_lines(search, &mut from, &mut to);
+        Outcome(read.trouble, filter(read.lines(), search.fits).flatten(), was, to, copied)
+    } {
+        have tells := (loop_is(search)).tells(from, to);
+        have same: first_error(coming(from)) = (Read::all(from)).fst.trouble := by rw(Read::all_is(from));
+        rw(shown_together(search, _), lines_in_pieces(from), same) in tells;
+        tells
+    }
+}
+
+namespace copy_lines_of {
+    theorem is<R: Read, D: Files<R>, W: Write>(search: LineSearch, disk: D, name: Text, out: W): copy_lines_of(search, disk, name, out) = match D.open(disk, name) {
+        (Err(why), disk) => (Err(CopyError::reading(why)), (disk, out)),
+        (Ok(file), disk) => match copy_lines(search, file, out) {
+            (copied, (file, out)) => (copied, (D.close(disk, file), out)),
+        },
+    } { by ground(copy_lines_of) }
+
+    theorem tells<R: WholeLines, D: Files<R>, W: Write>(search: LineSearch, disk: D, name: Text, out: W): {
+        let was := out;
+        let file := (Files::find(disk, name)).fst;
+        let copied := copy_lines_of(search, &mut disk, name, &mut out);
+        Outcome(file.trouble, filter(file.lines(), search.fits).flatten(), was, out, copied)
+    } {
+        rw(Files::find, is);
+        match D.open(disk, name) {
+            (Err(_), _) => ⟨Refl(), Given::nothing(out)⟩,
+            (Ok(file), disk) => {
+                have tells := copy_lines::tells(search, file, out);
+                match copy_lines(search, file, out) generalizing (tells) {
+                    (_, _) => tells,
+                }
+            },
+        }
+    }
+}

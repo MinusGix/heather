@@ -5,18 +5,10 @@ namespace Native {
     namespace Owning {
         namespace InHeap {
             // # Where it asks
-            theorem asks_memory(C: Heap_code, o: Native::Op, m: Nat, ns: List<Nat>, ls: List<Label>, mine: List<Lent>, now: Now, more: Now → Out, d: Raw): set_out(C, o, m, ns, ls, mine, now, more) == Out::ok(d) → (v: Vals(native::op::Native::takes(o))) → (n: Nat) → asks_here(o)(v)(n) → takes_memory(o) == true {
+            theorem asks_memory(C: Heap_code, o: Native::Op, m: Nat, ns: List<Nat>, ls: List<Label>, mine: List<Lent>, now: Now, more: Now → Out, d: Raw): set_out(C, o, m, ns, ls, mine, now, more) == Out::ok(d) → (v: Vals(native::op::Native::takes(o))) → (n: Wanted) → asks_here(o)(v)(n) → takes_memory(o) == true {
                 match o {
                     owning(o) => match o {
-                        take_block(w) => |is, _, _, _| match b: is_w64(w) {
-                            true => b,
-                            false => out_no((mapped(|b: Bool| on_side(b, with_found(find_all(now, ns), |xs| {
-                                let size = now.size;
-                                let next = new_heap(C, now_with(now, size + 3, now.heap, now.ours, now.places));
-                                let after = now_with(next, next.size, next.heap, Cons(m, now.ours), put_at(now.places, m, Where::block(size + 2, size)));
-                                both(more(after), leave_ran_out(ls, mine, Nil, after), |more, out| Raw::set(sum_, [Places::at_or(xs, 0)(0), Places::at_or(xs, 0)(1)], call_then(take_routine(C), heap_and(C, now, [Places::at_or(xs, 0)(0), Places::at_or(xs, 0)(1)]), Cons(Ty::bit, Cons(w64_, C.moving)), Raw::branch(size + 1, more, out))))
-                            }), Out::no(Refused::other_items(now.at))), b)).symm.trans(is), _)
-                        },
+                        take_block(_) => |_, _, _, _| Refl(),
                         _ => |_, _, _, no| false_elim(no)
                     },
                     _ => |_, _, _, no| false_elim(no)
@@ -73,11 +65,11 @@ namespace Native {
             struct Calls_asked(D: Does(), C: Comes(), G: Plans(), k: Lent, a: Value) {
                 one: OneWay(D),
                 since: Calls_since(k, a, D),
-                quiet: (f: Native::Routine) → G(f.name) == None → (v: Vals(f.params)) → (n: Nat) → (w: Outside()) → C(f, v, n, w) → Empty,
-                asked: (f: Native::Routine) → (takes: List<Bool>) → G(f.name) == Some(takes) → (v: Vals(f.params)) → (n: Nat) → (w: Outside()) → C(f, v, n, w) → w(k) == Some(a) → (x: Left(f.ways)) → D(f, v, x) → All_since(k, a, (returned(f.ways)(x)).snd)
+                quiet: (f: Native::Routine) → G(f.name) == None → (v: Vals(f.params)) → (n: Wanted) → (w: Outside()) → C(f, v, n, w) → Empty,
+                asked: (f: Native::Routine) → (takes: List<Bool>) → G(f.name) == Some(takes) → (v: Vals(f.params)) → (n: Wanted) → (w: Outside()) → C(f, v, n, w) → w(k) == Some(a) → (x: Left(f.ways)) → D(f, v, x) → All_since(k, a, (returned(f.ways)(x)).snd)
             }
 
-            fn Steps_asked(D: Does(), C: Comes(), k: Lent, a: Value, outs: Ways(), ts: Scope(), c: Code(outs, ts), step: Coded()) → Sort { (ls: List<Label>) → (now: Now) → (d: Raw) → step(ls, now) == Out::ok(d) → (e: Env(ts)) → Things_right(now, e.vals) → (n: Nat) → (w: Outside()) → Asks(D, C, outs, ts, c)(e, n, w) → w(k) == Some(a) → (r: Left(outs)) → Native::Goes(D, outs, ts, c)(e, r) → On_since(k, a, ls, e.vals, returned(outs)(r)) }
+            fn Steps_asked(D: Does(), C: Comes(), k: Lent, a: Value, outs: Ways(), ts: Scope(), c: Code(outs, ts), step: Coded()) → Sort { (ls: List<Label>) → (now: Now) → (d: Raw) → step(ls, now) == Out::ok(d) → (e: Env(ts)) → Things_right(now, e.vals) → (n: Wanted) → (w: Outside()) → Asks(D, C, outs, ts, c)(e, n, w) → w(k) == Some(a) → (r: Left(outs)) → Native::Goes(D, outs, ts, c)(e, r) → On_since(k, a, ls, e.vals, returned(outs)(r)) }
 
             theorem first_asked(H: Heap_code, D: Does(), C: Comes(), k: Lent, a: Value, outs: Ways(), ts: Scope(), c: Code(outs, ts), used: Nat → Bool, step: Coded(), h: Steps_asked(D, C, k, a, outs, ts, c, step)): Steps_asked(D, C, k, a, outs, ts, c, first_give(H, used, ts.size, step)) {
                 |ls, now, d, is, e, right, n, w, asks, is_a, r, go| {
@@ -99,7 +91,7 @@ namespace Native {
                             },
                             Inr(later) => {
                                 let s = set_on(H, o, ts.size, number_in(native::op::Native::takes(o), xs), ls, mine, now1, _, d, ok_.fst);
-                                on_before(grows_one(e.vals, _), rest(ls, s.next, s.c, s.went, _, things_same(now1, s.next, e.vals, _, s.things, |k| no_thing_in(_, k)(op_no_thing(o)), right), n, w, later.snd, is_a, r, go.snd))
+                                on_before(grows_one(e.vals, _), rest(ls, s.next, s.c, s.went, _, things_same(now1, s.next, e.vals, _, s.things, |k| no_thing_in(_, k)(op_no_thing(o, not_poke(H, o, _, _, ls, mine, _, _, d)(ok_.fst))), right), n, w, later.snd, is_a, r, go.snd))
                             }
                         }
                     }),
@@ -179,10 +171,10 @@ namespace Native {
                     Nil => |_, _, _, h| h,
                     Cons(z, zs) with (ih) => |takes, now, vals, h| {
                         let lent = Bool::and(is_block(z.ty), Bool::not(Places::at_or(takes, false)(0)));
-                        let next = on_side(lent, come_lent(vals.size, now), come_one(z.ty, vals.size, now));
+                        let next = on_side(lent, come_lent(z.ty, vals.size, now), come_one(z.ty, vals.size, now));
                         have one: Things_right(next, Table::push(vals, z)) = match b: lent {
-                            true => carry(|b: Bool| Things_right(on_side(b, come_lent(vals.size, now), come_one(z.ty, vals.size, now)), Table::push(vals, z)), _, _, b.symm, things_same(now, come_lent(vals.size, now), vals, z, Refl(), |k| no_thing_in(z, k)(block_no_thing(z.ty)((and_both(is_block(z.ty), _, b)).fst)), h)),
-                            false => carry(|b: Bool| Things_right(on_side(b, come_lent(vals.size, now), come_one(z.ty, vals.size, now)), Table::push(vals, z)), _, _, b.symm, one_comes(now, vals, z, h))
+                            true => carry(|b: Bool| Things_right(on_side(b, come_lent(z.ty, vals.size, now), come_one(z.ty, vals.size, now)), Table::push(vals, z)), _, _, b.symm, things_same(now, come_lent(z.ty, vals.size, now), vals, z, Refl(), |k| no_thing_in(z, k)(block_no_thing(z.ty)((and_both(is_block(z.ty), _, b)).fst)), h)),
+                            false => carry(|b: Bool| Things_right(on_side(b, come_lent(z.ty, vals.size, now), come_one(z.ty, vals.size, now)), Table::push(vals, z)), _, _, b.symm, one_comes(now, vals, z, h))
                         };
                         carry(|n: Nat| Things_right(come_in(types(zs))(Places::Short::tail(takes), n, next), Table::push_all(zs)(Table::push(vals, z))), _, _, next_is(vals.size), ih(Places::Short::tail(takes), next, Table::push(vals, z), one))
                     }
@@ -222,8 +214,8 @@ namespace Native {
                 match k {
                     none => |_| Refl(),
                     same_value(z, _, _, _, _, _) with (ih) => |no| mapped(|xs: List<Value>| Cons(z, xs), ih((both_false(_, _, no)).snd)),
-                    block(_, _, _, _, _, _, _, _, _, _) => |no| impossible_tf(no.symm),
-                    no_places(_, _, _, _, _) => |no| impossible_tf(no.symm)
+                    block(_, _, _, _, _, _, _, _, _, _, _) => |no| impossible_tf(no.symm),
+                    no_places(_, _, _, _, _, _) => |no| impossible_tf(no.symm)
                 }
             }
         }

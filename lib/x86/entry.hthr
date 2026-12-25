@@ -15,7 +15,6 @@ import x86::Tests::Recorded;
 import x86::Tests::Run;
 import x86::Tests::Step;
 import x86::Theory::Theorems;
-import x86::Thread::Programs::Cat;
 import x86::Thread::Programs::Files;
 import x86::Thread::Programs::Hello;
 import x86::Thread::Programs::Machine;

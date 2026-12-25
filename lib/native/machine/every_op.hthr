@@ -43,6 +43,7 @@ import self::select;
 import self::shows;
 import self::names;
 import self::chosen;
+import self::later_word;
 import self::part_of_buffer;
 import self::counted;
 import self::lanes::chosen::{ Native::Spread::lanes_right };
@@ -140,6 +141,20 @@ namespace Native {
                 let low := buffer_known(next, now, at_(0), b.fst, olds(0));
                 have k: ((at': Nat → Bits(64)) → Below(n, s.at, at') → BitVec::toNat(arg_value(Mach::mk(at', s.mem), word_arg(at_(1)))) = BitVec::toNat(v.snd.fst)) := λ at' below => map_eq(λ(x: Bits(64)) => BitVec::toNat(x), _, _, word_stays(A, who, next, n, Width::w64, _, _, s, h.snd.fst, c.fst)(at', below));
                 stores_right(A, who, next, n, now, ahead, _, w, buf_of(at_(0)), touch((buf_of(at_(0))).area), word_arg(at_(1)), word_arg(at_(2)), v.fst, BitVec::toNat(v.snd.fst), v.snd.snd.fst, s, buffer_right(A, who, next, n, w, v.fst, at_(0), s, h.fst, b.fst), k, word_stays(A, who, next, n, w, _, _, s, h.snd.snd.fst, c.snd), fine, low, stores.allowed(_, low, d.fst), λ j below free => stores.others(_, j, low, below, free), d.snd)
+            },
+            peek => {
+                let b := both_true(_, _, ok);
+                let there := memory_there(_, v.fst, at_(0), s, b.fst, h.fst(s.at, λ _ _ => Refl()));
+                have grows: Grows(A.at_) := (map_eq(λ(i: Nat) => (A.at_(i)).start, _, _, stores.common)).symm.trans(there.grows);
+                let r := peek_right(A, grows, v.fst, word_arg(at_(1)), BitVec::toNat(v.snd.fst), s, there, map_eq(λ(x: Bits(64)) => BitVec::toNat(x), _, _, word_right(A, who, next, n, Width::w64, _, _, s, h.snd.fst, b.snd)), fine);
+                new_word(A, who, next, n, now, _, _, Width::w64, _, s, r.fst, r.snd)
+            },
+            poke => {
+                let b := both_true(_, _, ok);
+                let one := both_true(_, _, b.fst);
+                let two := both_true(_, _, b.snd);
+                let there := memory_there(_, v.fst, at_(0), s, one.fst, h.fst(s.at, λ _ _ => Refl()));
+                poke_right(A, who, next, n, now, stores, _, word_arg(at_(1)), word_arg(at_(2)), v.fst, BitVec::toNat(v.snd.fst), v.snd.snd.fst, s, there, map_eq(λ(x: Bits(64)) => BitVec::toNat(x), _, _, word_right(A, who, next, n, Width::w64, _, _, s, h.snd.fst, two.fst)), word_right(A, who, next, n, Width::w64, _, _, s, h.snd.snd.fst, two.snd), fine, one.snd)
             },
             size(w) => no_code(A, who, next, n, now, _, _, Ty::word(Width::w64), _, s, size_right(A, who, next, n, w, v.fst, at_(0), s, h.fst, ok), ()),
             prefix(w) => {

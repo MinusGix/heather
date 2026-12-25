@@ -22,7 +22,10 @@ import std::data::bitvec::div;
 import std::data::bitvec::div_resize;
 import std::data::bitvec::count;
 import std::data::bitvec::resize;
+import std::data::bitvec::ring;
 import std::data::bitvec::loop;
+import std::data::lanes::core::{ Lanes, Lanes::load };
+import std::data::lanes::write::{ Lanes::put };
 import std::data::list::list;
 import std::data::list::loop;
 import std::data::list::words;
@@ -133,6 +136,17 @@ namespace Native {
         theorem limit(w: Width, n: Nat, h: leb(Succ(n), pow(2, bits(w))) == true): BitVec::toNat(BitVec::ofNat(n, n := bits(w))) == n { BitVec::toNat_ofNat(bits(w), n, le_of_leb(Succ(n), pow(2, bits(w)), h)) }
 
         theorem length(w: Width, xs: List<BitVec(bits(w))>, h: small(Ty::buffer(w))(xs)): BitVec::toNat(BitVec::ofNat(len(xs), n := 64)) == len(xs) { BitVec::toNat_ofNat(64, len(xs), h) }
+
+        // The word for a number that another word holds.
+        theorem word_for(v, w: Width, x: BitVec(bits(v)), n: Nat, p: BitVec::toNat(x) == n): BitVec::ofNat(n, n := bits(w)) == BitVec::resize(x, bits(w)) { cong_fn(λ n => BitVec::ofNat(n, n := bits(w)), p.symm) }
+
+        // The word for a sum or a product comes from the words for its parts, also if it
+        // doesn't fit. No word needs to hold the number itself for that.
+        theorem word_for_sum(w: Width, a, b: Nat): BitVec::ofNat(a + b, n := bits(w)) == BitVec::add(BitVec::ofNat(a, n := bits(w)), BitVec::ofNat(b, n := bits(w))) { BitVec::ofNat_add(bits(w), a, b) }
+
+        theorem word_for_next(w: Width, a: Nat): BitVec::ofNat(Succ(a), n := bits(w)) == BitVec::add(BitVec::ofNat(a, n := bits(w)), BitVec::ofNat(1, n := bits(w))) { BitVec::ofNat_succ(bits(w), a) }
+
+        theorem word_for_product(w: Width, a, b: Nat): BitVec::ofNat(a * b, n := bits(w)) == BitVec::mul(BitVec::ofNat(a, n := bits(w)), BitVec::ofNat(b, n := bits(w))) { BitVec::ofNat_mul(bits(w), a, b) }
 
         theorem widened(v, w: Width, x: BitVec(bits(v)), n: Nat, p: BitVec::toNat(x) == n, h: leb(bits(v), bits(w)) == true): BitVec::toNat(BitVec::resize(x, bits(w))) == n { BitVec::resize_toNat(bits(v), bits(w), le_of_leb(bits(v), bits(w), h), x).trans(p) }
 
@@ -268,6 +282,52 @@ namespace Native {
 
         theorem all_before<A>(xs: List<A>, n: Nat, h: len(xs) <= n): take(xs, n) == xs { append_nil(take(xs, n)).symm.trans(mapped(|ys: List<A>| append(take(xs, n), ys), none_past(xs, n, h).symm)).trans(take_append_drop(xs, n)) }
 
+        // ## Places that are sums
+        // `i + 1` is the number in the word `i + 1` only if that doesn't wrap. A place in a
+        // buffer never does: it is at most the length, and that is less than 2 ^ 64.
+        theorem place_fits(w: Width, xs: List<BitVec(bits(w))>, n: Nat, h: n <= len(xs), s: small(Ty::buffer(w))(xs)): n == BitVec::toNat(BitVec::ofNat(n, n := 64)) {
+            have fits: len(xs) < pow(2, 64) := s;
+            BitVec::toNat_ofNat(64, n, by omega).symm
+        }
+
+        theorem word_inside(w: Width, xs: List<BitVec(bits(w))>, n: Nat, h: ∥n < len(xs)∥, s: small(Ty::buffer(w))(xs)): ∥BitVec::toNat(BitVec::ofNat(n, n := 64)) < len(xs)∥ {
+            have is := place_fits(w, xs, n, by omega, s);
+            by omega
+        }
+
+        theorem at_sum(w: Width, xs: List<BitVec(bits(w))>, n: Nat, h: ∥n < len(xs)∥, s: small(Ty::buffer(w))(xs)): std::data::list::words::at(xs, n, h) == std::data::list::words::at(xs, BitVec::toNat(BitVec::ofNat(n, n := 64)), word_inside(w, xs, n, h, s)) {
+            at_of_nth_eq(xs, xs, n, _, h, _, mapped(|k: Nat| nth(xs, k), place_fits(w, xs, n, by omega, s)))
+        }
+
+        theorem put_at_sum(w: Width, xs: List<BitVec(bits(w))>, n: Nat, v: BitVec(bits(w)), h: ∥n < len(xs)∥, s: small(Ty::buffer(w))(xs)): std::data::list::words::put_at(xs, n, v, h) == std::data::list::words::put_at(xs, BitVec::toNat(BitVec::ofNat(n, n := 64)), v, word_inside(w, xs, n, h, s)) {
+            mapped(|k: Nat| replace(xs, k, v), place_fits(w, xs, n, by omega, s))
+        }
+
+        theorem first_sum(w: Width, xs: List<BitVec(bits(w))>, n: Nat, h: leb(n, len(xs)) == true, s: small(Ty::buffer(w))(xs)): first(xs, n, h) == first(xs, BitVec::toNat(BitVec::ofNat(n, n := 64)), along(|k: Nat| leb(k, len(xs)) == true, place_fits(w, xs, n, le_of_leb(n, len(xs), h), s), h)) {
+            mapped(|k: Nat| take(xs, k), place_fits(w, xs, n, le_of_leb(n, len(xs), h), s))
+        }
+
+        theorem after_sum(w: Width, xs: List<BitVec(bits(w))>, n: Nat, h: leb(n, len(xs)) == true, s: small(Ty::buffer(w))(xs)): after(xs, n, h) == after(xs, BitVec::toNat(BitVec::ofNat(n, n := 64)), along(|k: Nat| leb(k, len(xs)) == true, place_fits(w, xs, n, le_of_leb(n, len(xs), h), s), h)) {
+            mapped(|k: Nat| drop(xs, k), place_fits(w, xs, n, le_of_leb(n, len(xs), h), s))
+        }
+
+        // A place can be written in two ways, each with its own proof that it is one.
+        theorem place_written<B>(P: Nat → Sort, f: (i: Nat) → P(i) → B, one: ∀ i: Nat, ∀ g: P(i), ∀ h: P(i), f(i, g) == f(i, h), i, k: Nat, e: i == k, h: P(i)): f(i, h) == f(k, along(P, e, h)) {
+            have all: (∀ g: P(k), f(i, h) == f(k, g)) := along(λ k => ∀ g: P(k), f(i, h) == f(k, g), e, λ g => one(i, h, g));
+            all(_)
+        }
+
+        // Several places from `k` on, in the lanes of a register.
+        theorem first_of(k, n, m: Nat, h: k + n <= m): k <= m { by omega }
+
+        theorem load_sum(w: Width, xs: List<BitVec(bits(w))>, k, n: Nat, h: k + n <= len(xs), s: small(Ty::buffer(w))(xs)): Lanes::load(xs, k, n, h) == Lanes::load(xs, BitVec::toNat(BitVec::ofNat(k, n := 64)), n, along(|k: Nat| k + n <= len(xs), place_fits(w, xs, k, first_of(k, n, _, h), s), h)) {
+            place_written(|k: Nat| k + n <= len(xs), |k, h| Lanes::load(xs, k, n, h), |k, g, h| cong_fn(|h: k + n <= len(xs)| Lanes::load(xs, k, n, h), le_unique(_, _, g, h)), k, _, place_fits(w, xs, k, first_of(k, n, _, h), s), h)
+        }
+
+        theorem store_sum(n: Nat, w: Width, xs: List<BitVec(bits(w))>, k: Nat, x: Lanes<BitVec(bits(w)), n>, h: k + n <= len(xs), s: small(Ty::buffer(w))(xs)): Lanes::put(xs, k, x, h) == Lanes::put(xs, BitVec::toNat(BitVec::ofNat(k, n := 64)), x, along(|k: Nat| k + n <= len(xs), place_fits(w, xs, k, first_of(k, n, _, h), s), h)) {
+            place_written(|k: Nat| k + n <= len(xs), |k, h| Lanes::put(xs, k, x, h), |k, g, h| cong_fn(|h: k + n <= len(xs)| Lanes::put(xs, k, x, h), le_unique(_, _, g, h)), k, _, place_fits(w, xs, k, first_of(k, n, _, h), s), h)
+        }
+
         theorem prefix_tested<A>(xs: List<A>, n: Nat): take(xs, n) == by_test(leb(n, len(xs)), |h| first(xs, n, h), |_| xs) { by_test_is(_, _, _, _, |_| Refl(), |h| all_before(xs, n, past(_, _, h))) }
 
         theorem suffix_tested<A>(xs: List<A>, n: Nat): drop(xs, n) == by_test(leb(n, len(xs)), |h| after(xs, n, h), |_| Nil) { by_test_is(_, _, _, _, |_| Refl(), |h| none_past(xs, n, past(_, _, h))) }
@@ -369,6 +429,14 @@ namespace Native {
 
     register native Form::resize;
 
+    register native Form::word_for;
+
+    register native Form::word_for_sum;
+
+    register native Form::word_for_next;
+
+    register native Form::word_for_product;
+
     register native Form::sresize;
 
     register native Form::eq_bit;
@@ -417,6 +485,14 @@ namespace Native {
 
     register native Form::put_at;
 
+    register native Form::at_sum;
+
+    register native Form::put_at_sum;
+
+    register native Form::load_sum;
+
+    register native Form::store_sum;
+
     register native Form::is_empty;
 
     register native Form::prefix;
@@ -444,6 +520,10 @@ namespace Native {
     register native Form::first_by;
 
     register native Form::after_by;
+
+    register native Form::first_sum;
+
+    register native Form::after_sum;
 
     register native Form::shl_tested;
 

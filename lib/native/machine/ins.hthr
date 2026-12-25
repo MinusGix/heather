@@ -43,6 +43,7 @@ import native::table;
 import self::flow;
 import self::laid;
 import self::frame;
+import self::later;
 import self::row;
 import self::convention;
 import native::machine::does::{ Native::Does };
@@ -374,6 +375,17 @@ namespace Native {
 
     fn CanWrite({ own: Rights }, f: Frame(own), r: Range) → Sort { Pair<Rights::Writes(own, r), Outside(f, r)> }
 
+    // Or Linux gave them to it later. Then the thread may do this as if it had them from the start (`part_within`).
+    struct Later(own: Rights, f: Frame(own), o: World, r: Range) {
+        came: All_came(o, r),
+        sound: Rights::Sound(own.with_range(r)),
+        outside: Outside(f, r)
+    }
+
+    fn MayRead({ own: Rights }, f: Frame(own), o: World, r: Range) → Sort { Or::<CanRead(f, r), Later(own, f, o, r)> }
+
+    fn MayWrite({ own: Rights }, f: Frame(own), o: World, r: Range) → Sort { Or::<CanWrite(f, r), Later(own, f, o, r)> }
+
     // What can be seen from the instruction alone: registers where it needs them, and
     // no slot past the last one.
     fn in_frame(n, l: Nat) → Bool { leb(Succ(l), 15 + n) }
@@ -466,16 +478,21 @@ namespace Native {
         }
     }
 
-    // And what depends on the state: the memory that it uses.
-    fn InsMem({ own: Rights }, f: Frame(own), i: Ins, s: Mach) → Sort {
+    // And what depends on the state: the memory that it uses. `R` and `W` say what may be read and written.
+    fn InsMemIn({ own: Rights }, f: Frame(own), R, W: Range → Sort, i: Ins, s: Mach) → Sort {
         match i {
-            load(size, _, r) => CanRead(f, Range::mk(ref_address(s, r), Size::bytes(size))),
-            store(size, r, _) => CanWrite(f, Range::mk(ref_address(s, r), Size::bytes(size))),
+            load(size, _, r) => R(Range::mk(ref_address(s, r), Size::bytes(size))),
+            store(size, r, _) => W(Range::mk(ref_address(s, r), Size::bytes(size))),
             pair(k, l) => Possible(k)(Act::low(long(is_wide(k)), s.at(0)), Act::low(long(is_wide(k)), s.at(l))),
             wide(w) => WideMem(f, w, s),
             _ => Unit
         }
     }
+
+    fn InsMem({ own: Rights }, f: Frame(own), i: Ins, s: Mach) → Sort { InsMemIn(f, MayRead(f, s.mem.world), MayWrite(f, s.mem.world), i, s) }
+
+    // The same with only what the thread had from the start.
+    fn OwnMem({ own: Rights }, f: Frame(own), i: Ins, s: Mach) → Sort { InsMemIn(f, CanRead(f), CanWrite(f), i, s) }
 
     fn InsFine({ own: Rights }, f: Frame(own), i: Ins, s: Mach) → Sort { Pair<ins_ok(f.slots, i) = true, InsMem(f, i, s)> }
 

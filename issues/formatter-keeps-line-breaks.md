@@ -63,6 +63,8 @@ theorem chinese_unique(
 
 It is for theorems. In a function the result often mentions no parameter, so the text doesn't say what is a value.
 
+**All of the above is built** in `crates/syntax-v2/src/next.rs`, and waits for a moment to write `lib/` again. [The page](../docs/library/layout-design.md) has eight more rules to choose from, with what each changes.
+
 There is no width limit. `crates/syntax-v2/examples/wrap.rs` tries one, and can
 break a file that has no line breaks yet.
 
