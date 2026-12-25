@@ -1196,7 +1196,20 @@ In others they are worth a lot ([gains](../../bench/results/gains.md)).
 
 **What was dear is a rule that fits and says what is known.** `below_differs` says that `x == 7` is false if `x < 7`. In `json_scan` it was tried for hundreds of tests of which the graph knew that already, and each time it had to ask for `x < 7`. That was 16 of 95 million steps. Now a class that has only one value left tries no rules. The code is the same.
 
-*What is left to look at:* half of all steps are for registers and bytes. And subtracting small numbers, mostly to find a place in a `Table`, takes a third of the optimizer's steps. In `json_scan` that is 31,000 lookups with about seven subtractions of 25 steps each, and half of the lookups are `Graph::root`, which asks what class a number belongs to by now. Mostly that is the number itself.
+**Second, a visit looked at too much.** If something new is known about a class, the classes that are computed from it are visited. Such a class has about four forms, and each of them was worked out again, although most don't mention the class that has changed. Now a visit is told which one that is, and skips the others. The code is the same, to the byte:
+
+| Million steps, as one routine | `json_scan` | `lz4` | `interpreter` |
+| --- | --: | --: | --: |
+| The optimizer, before | 36.4 | 16.9 | 14.0 |
+| and after | 29.3 | 14.6 | 13.3 |
+| All of the proof, after | 67.0 | 48.5 | 36.9 |
+
+**Tried, and not worth it:**
+
+- *A table of its own for which class speaks for another* (`Graph::root`). Half of all lookups ask that, and such a table changes seldom, so the kernel could remember the answers. But it is asked about ever different classes. 1% fewer steps, for 120 lines.
+- *Another table.* A lookup in a `Table` of 600 values takes 180 to 1,000 steps, few for what is new, and up to ten subtractions. With blocks of eight in blocks of eight it is two divisions and some steps along a list, but one such step costs 37. That gives 460 to 1,000.
+
+*What is left to look at:* [registers and bytes](../../issues/native-registers-and-bytes-cost-half-the-proof.md), which are more than half of all steps by now.
 
 ### Labels
 
