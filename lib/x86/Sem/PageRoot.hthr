@@ -33,14 +33,20 @@ import x86::Std::List::{ List::filter };
 namespace PageRoot {
     // The low bits of CR3 that count without context identifiers: two cache controls, and under PAE
     // paging part of the address.
-    fn usedRootBits(r: Paging) → Bits(12) { if beq(Walk::topLevel(r), PageLevel::paePdpt) { bv(0xFF8, 12) } else { bv(0x18, 12) } }
+    fn usedRootBits(r: Paging) → Bits(12) {
+        if beq(Walk::topLevel(r), PageLevel::paePdpt) { bv(0xFF8, 12) } else { bv(0x18, 12) }
+    }
 
     // The physical address of a guest-physical one. Without nested paging they are equal.
-    fn hostAddress(a: PAddr, kind: AccessKind) → Sem(PAddr) { if Regs::paging((<- Sem::regs)).nested().isSome() { Sem::lift(Physical::translatePhysical(a, kind)) } else { Sem::pure(a) } }
+    fn hostAddress(a: PAddr, kind: AccessKind) → Sem(PAddr) {
+        if Regs::paging((<- Sem::regs)).nested().isSome() { Sem::lift(Physical::translatePhysical(a, kind)) } else { Sem::pure(a) }
+    }
 
     // The top entries, if `r` loads them. APM 2 15.25.10, SDM 3C 32.4.6.2.
     fn pdptes(r: Paging) → Sem(List<PageEntry>) {
-        if (! r.usesPae()) || r.usesNpt() { Sem::pure([]) } else {
+        if (! r.usesPae()) || r.usesNpt() {
+            Sem::pure([])
+        } else {
             let table <- hostAddress(Walk::topTable(r), AccessKind::read);
             <- Sem::when((! r.usesEpt()) && r.onApicAccessPage(table), Sem::stuck(Unmodelled::controlBlock));
             <- Sem::when(! (<- Sem::ask(Req::virt(VirtReq::isRam(table)))), Sem::stuck(Unmodelled::memory));
@@ -60,9 +66,13 @@ namespace PageRoot {
         Sem::pure(List::filter(λ e => e.hasReservedBit(c, r, PageLevel::paePdpt), top))
     }
 
-    fn keepPdptes(top: List<PageEntry>) → Sem(Unit) { Sem::when(Regs::paging((<- Sem::regs)).usesEpt() && (! top.isEmpty()), Sem::persist(λ r => r with { virt = r.virt with { space = r.virt.space with { pdptes = top } } })) }
+    fn keepPdptes(top: List<PageEntry>) → Sem(Unit) {
+        Sem::when(Regs::paging((<- Sem::regs)).usesEpt() && (! top.isEmpty()), Sem::persist(λ r => r with { virt = r.virt with { space = r.virt.space with { pdptes = top } } }))
+    }
 
-    fn dropPdptes → Sem(Unit) { Sem::when(Regs::paging((<- Sem::regs)).usesPae(), Sem::ask(Req::changeTlb(TlbOp::dropPdptes))) }
+    fn dropPdptes → Sem(Unit) {
+        Sem::when(Regs::paging((<- Sem::regs)).usesPae(), Sem::ask(Req::changeTlb(TlbOp::dropPdptes)))
+    }
 
     // Run when an exception is raised (`Tlb.afterFault`). Faults in the second table are left to
     // `TlbOp.settle`.
@@ -70,7 +80,7 @@ namespace PageRoot {
         match x {
             pageFault(_, _, nested(_)) => Sem::pure(()),
             pageFault(la, acc, _) => Sem::ask(Req::changeTlb(TlbOp::faulted(la, acc))),
-            _ => Sem::pure(())
+            _ => Sem::pure(()),
         }
     }
 

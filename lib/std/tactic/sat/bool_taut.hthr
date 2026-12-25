@@ -49,7 +49,9 @@ fn refute(n: ℕ, env: ℕ → Bool, l, r: BExpr) → Option<ℕ → Bool> {
     }
 }
 
-theorem cong_binary(f: Bool → Bool → Bool, a, b, c, d: Bool, x: a = c, y: b = d): f(a, b) = f(c, d) { cong(λ(z: Bool) => f(z, b), a, c, x).trans(cong(f(c), b, d, y)) }
+theorem cong_binary(f: Bool → Bool → Bool, a, b, c, d: Bool, x: a = c, y: b = d): f(a, b) = f(c, d) {
+    cong(λ(z: Bool) => f(z, b), a, c, x).trans(cong(f(c), b, d, y))
+}
 
 // Pointwise agreement suffices. No equality of functions is assumed.
 theorem eval_ext(e: BExpr, f, g: ℕ → Bool, h: (i: ℕ) → f(i) = g(i)): eval(e, f) = eval(e, g) {
@@ -64,22 +66,38 @@ theorem eval_ext(e: BExpr, f, g: ℕ → Bool, h: (i: ℕ) → f(i) = g(i)): eva
     }
 }
 
-theorem set_at(env: ℕ → Bool, k: ℕ, b: Bool, hb: env(k) = b, i: ℕ, bit: Bool): same(i, k) = bit → choose(bit, b, env(i)) = env(i) {
+theorem set_at(
+    env: ℕ → Bool, k: ℕ, b: Bool,
+    hb: env(k) = b,
+    i: ℕ, bit: Bool,
+): same(i, k) = bit → choose(bit, b, env(i)) = env(i) {
     match bit {
         false => λ(e: same(i, k) = false) => Refl(),
         true => λ(e: same(i, k)) => cong(env, i, k, same_sound(i, k, e)).trans(hb),
     }
 }
 
-theorem set_agree(env: ℕ → Bool, k: ℕ, b: Bool, hb: env(k) = b, i: ℕ): set_bit(env, k, b, i) = env(i) { set_at(env, k, b, hb, i, same(i, k), Refl()) }
+theorem set_agree(env: ℕ → Bool, k: ℕ, b: Bool, hb: env(k) = b, i: ℕ): set_bit(env, k, b, i) = env(i) {
+    set_at(env, k, b, hb, i, same(i, k), Refl())
+}
 
-theorem check_pick(m: ℕ, env: ℕ → Bool, b: Bool, hb: env(m) = b, l, r: BExpr, ih: eval(l, set_bit(env, m, b)) = eval(r, set_bit(env, m, b))): eval(l, env) = eval(r, env) {
+theorem check_pick(
+    m: ℕ, env: ℕ → Bool, b: Bool,
+    hb: env(m) = b,
+    l, r: BExpr,
+    ih: eval(l, set_bit(env, m, b)) = eval(r, set_bit(env, m, b)),
+): eval(l, env) = eval(r, env) {
     let f := set_bit(env, m, b);
     let agree := λ(i: ℕ) => set_agree(env, m, b, hb, i);
     Eq::trans(eval_ext(l, f, env, agree), ih.trans(eval_ext(r, f, env, agree)))
 }
 
-theorem pick_branch(m: ℕ, env: ℕ → Bool, l, r: BExpr, yes: eval(l, set_bit(env, m, true)) = eval(r, set_bit(env, m, true)), no: eval(l, set_bit(env, m, false)) = eval(r, set_bit(env, m, false)), b: Bool): env(m) = b → eval(l, env) = eval(r, env) {
+theorem pick_branch(
+    m: ℕ, env: ℕ → Bool, l, r: BExpr,
+    yes: eval(l, set_bit(env, m, true)) = eval(r, set_bit(env, m, true)),
+    no: eval(l, set_bit(env, m, false)) = eval(r, set_bit(env, m, false)),
+    b: Bool,
+): env(m) = b → eval(l, env) = eval(r, env) {
     match b {
         true => λ(e: env(m)) => check_pick(m, env, true, e, l, r, yes),
         false => λ(e: env(m) = false) => check_pick(m, env, false, e, l, r, no),
@@ -99,19 +117,23 @@ theorem bool_check_sound(n: ℕ, env: ℕ → Bool, l, r: BExpr): bool_check(n, 
     }
 }
 
-theorem sound(xs: List<Bool>, n: ℕ, l, r: BExpr, h: bool_check(n, bool_env(xs), l, r)): denote(l, xs) = denote(r, xs) { bool_check_sound(n, bool_env(xs), l, r, h) }
+theorem sound(xs: List<Bool>, n: ℕ, l, r: BExpr, h: bool_check(n, bool_env(xs), l, r)): denote(l, xs) = denote(r, xs) {
+    bool_check_sound(n, bool_env(xs), l, r, h)
+}
 
 struct BEq {
     n: ℕ,
     l: BExpr,
-    r: BExpr
+    r: BExpr,
 }
 
 fn equation_denote(env: ℕ → Bool, q: BEq) → Sort { eval(q.l, env) = eval(q.r, env) }
 
 fn equation_check(env: ℕ → Bool, q: BEq) → Bool { bool_check(q.n, env, q.l, q.r) }
 
-fn decider() → Decider<BEq, Bool>(equation_denote) { Decider::mk<BEq, Bool>(equation_check, λ(env: ℕ → Bool, q: BEq) => bool_check_sound(q.n, env, q.l, q.r)) }
+fn decider() → Decider<BEq, Bool>(equation_denote) {
+    Decider::mk<BEq, Bool>(equation_check, λ(env: ℕ → Bool, q: BEq) => bool_check_sound(q.n, env, q.l, q.r))
+}
 
 // Names 0..13 are the adapter's symbol slots, in lookup order.
 // Optional refs let an absent operator fall back to an uninterpreted atom.
@@ -158,13 +180,13 @@ fn bx_same(a, b: BExpr) → BExpr { BSame(a, b) }
 struct Reified {
     e: BExpr,
     x: Expr,
-    t: AtomTable
+    t: AtomTable,
 }
 
 fn ref_expr(g: Option<ℕ>) → Expr {
     match g {
         Some(r) => Global(r),
-        None => NatLit(0)
+        None => NatLit(0),
     }
 }
 
@@ -173,13 +195,26 @@ fn bool_atom(k: BoolRefs, s: SnapInfo, i: ℕ, t: AtomTable) → Reified {
     Reified::mk(BAtom(a.id), App(ref_expr(k.atom), NatLit(a.id)), a.table)
 }
 
-fn bool_binary(ab: ℕ × ℕ, t: AtomTable, visit_child: ℕ → AtomTable → Reified, mk: BExpr → BExpr → BExpr, g: Option<ℕ>) → Reified {
+fn bool_binary(
+    ab: ℕ × ℕ,
+    t: AtomTable,
+    visit_child: ℕ → AtomTable → Reified,
+    mk: BExpr → BExpr → BExpr,
+    g: Option<ℕ>,
+) → Reified {
     let a := visit_child(ab.fst, t);
     let b := visit_child(ab.snd, a.t);
     Reified::mk(mk(a.e, b.e), App(App(ref_expr(g), a.x), b.x), b.t)
 }
 
-fn reify_op(k: BoolRefs, h: SHead, ab: ℕ × ℕ, t: AtomTable, visit_child: ℕ → AtomTable → Reified, fallback: Reified) → Reified {
+fn reify_op(
+    k: BoolRefs,
+    h: SHead,
+    ab: ℕ × ℕ,
+    t: AtomTable,
+    visit_child: ℕ → AtomTable → Reified,
+    fallback: Reified,
+) → Reified {
     match is_global(h, k.and_ref) {
         true => bool_binary(ab, t, visit_child, bx_and, k.band),
         false => match is_global(h, k.or_ref) {
@@ -226,7 +261,7 @@ fn bool_reify(k: BoolRefs, s: SnapInfo, fuel, i: ℕ, t: AtomTable) → Reified 
 
 struct Note {
     handle: ℕ,
-    value: Bool
+    value: Bool,
 }
 
 fn bool_witness_notes(hs: List<ℕ>, i: ℕ, w: ℕ → Bool) → List<Note> {
@@ -239,7 +274,7 @@ fn bool_witness_notes(hs: List<ℕ>, i: ℕ, w: ℕ → Bool) → List<Note> {
 fn is_bool(k: BoolRefs, infer_head: NatMap<SHead>, h: ℕ) → Bool {
     match infer_head(h) {
         None => false,
-        Some(ty) => is_global(ty, k.ty)
+        Some(ty) => is_global(ty, k.ty),
     }
 }
 

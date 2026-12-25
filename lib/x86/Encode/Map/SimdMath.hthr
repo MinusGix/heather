@@ -45,8 +45,10 @@ namespace SimdMath {
     fn roundScalar(x: List<Operands>, y: IeeePrecision) → List<Form> {
         match y {
             half => Form::vector(MandatoryPrefix::np, 0x0F3A0A, [Line::evexScalar16], x),
-            single => Form::vector(MandatoryPrefix::p66, 0x0F3A0A, [Line::sse([Feature::sse41]), Line::vexAvx, Line::evexScalar32], x),
-            double => Form::vector(MandatoryPrefix::p66, 0x0F3A0B, [Line::sse([Feature::sse41]), Line::vexAvx, Line::evexScalar64], x)
+            single =>
+                Form::vector(MandatoryPrefix::p66, 0x0F3A0A, [Line::sse([Feature::sse41]), Line::vexAvx, Line::evexScalar32], x),
+            double =>
+                Form::vector(MandatoryPrefix::p66, 0x0F3A0B, [Line::sse([Feature::sse41]), Line::vexAvx, Line::evexScalar64], x),
         }
     }
 
@@ -56,8 +58,10 @@ namespace SimdMath {
     fn reduceScalar(x: List<Operands>, y: IeeePrecision) → List<Form> {
         match y {
             half => Form::vector(MandatoryPrefix::np, 0x0F3A57, [Line::evexScalar16], x),
-            single => Form::vector(MandatoryPrefix::p66, 0x0F3A57, [Line::evexScalar([Feature::avx512dq], WBit::w0, TupleType::bytes(4))], x),
-            double => Form::vector(MandatoryPrefix::p66, 0x0F3A57, [Line::evexScalar([Feature::avx512dq], WBit::w1, TupleType::bytes(8))], x)
+            single =>
+                Form::vector(MandatoryPrefix::p66, 0x0F3A57, [Line::evexScalar([Feature::avx512dq], WBit::w0, TupleType::bytes(4))], x),
+            double =>
+                Form::vector(MandatoryPrefix::p66, 0x0F3A57, [Line::evexScalar([Feature::avx512dq], WBit::w1, TupleType::bytes(8))], x),
         }
     }
 
@@ -68,7 +72,7 @@ namespace SimdMath {
         match y {
             half => Form::vector(MandatoryPrefix::p66, 0x0643, [Line::evexScalar16], x),
             single => Form::vector(MandatoryPrefix::p66, 0x0F3843, [Line::evexScalar32], x),
-            double => Form::vector(MandatoryPrefix::p66, 0x0F3843, [Line::evexScalar64], x)
+            double => Form::vector(MandatoryPrefix::p66, 0x0F3843, [Line::evexScalar64], x),
         }
     }
 
@@ -79,7 +83,7 @@ namespace SimdMath {
         match y {
             half => Form::vector(MandatoryPrefix::np, 0x0F3A27, [Line::evexScalar16], x),
             single => Form::vector(MandatoryPrefix::p66, 0x0F3A27, [Line::evexScalar32], x),
-            double => Form::vector(MandatoryPrefix::p66, 0x0F3A27, [Line::evexScalar64], x)
+            double => Form::vector(MandatoryPrefix::p66, 0x0F3A27, [Line::evexScalar64], x),
         }
     }
 
@@ -90,7 +94,7 @@ namespace SimdMath {
         match y {
             half => Form::vector(MandatoryPrefix::p66, 0x062D, [Line::evexScalar16], x),
             single => Form::vector(MandatoryPrefix::p66, 0x0F382D, [Line::evexScalar32], x),
-            double => Form::vector(MandatoryPrefix::p66, 0x0F382D, [Line::evexScalar64], x)
+            double => Form::vector(MandatoryPrefix::p66, 0x0F382D, [Line::evexScalar64], x),
         }
     }
 
@@ -98,9 +102,11 @@ namespace SimdMath {
     // VRANGESD
     fn rangeScalar(x: List<Operands>, y: IeeePrecision) → List<Form> {
         match y {
-            single => Form::vector(MandatoryPrefix::p66, 0x0F3A51, [Line::evexScalar([Feature::avx512dq], WBit::w0, TupleType::bytes(4))], x),
-            double => Form::vector(MandatoryPrefix::p66, 0x0F3A51, [Line::evexScalar([Feature::avx512dq], WBit::w1, TupleType::bytes(8))], x),
-            _ => []
+            single =>
+                Form::vector(MandatoryPrefix::p66, 0x0F3A51, [Line::evexScalar([Feature::avx512dq], WBit::w0, TupleType::bytes(4))], x),
+            double =>
+                Form::vector(MandatoryPrefix::p66, 0x0F3A51, [Line::evexScalar([Feature::avx512dq], WBit::w1, TupleType::bytes(8))], x),
+            _ => [],
         }
     }
 
@@ -110,8 +116,10 @@ namespace SimdMath {
     fn minmaxScalar(x: List<Operands>, y: IeeePrecision) → List<Form> {
         match y {
             half => Form::vectorIf([When::avx10v2], MandatoryPrefix::np, 0x0F3A53, [Line::evexScalar16], x),
-            single => Form::vectorIf([When::avx10v2], MandatoryPrefix::p66, 0x0F3A53, [Line::evexScalar([Feature::avx10], WBit::w0, TupleType::bytes(4))], x),
-            double => Form::vectorIf([When::avx10v2], MandatoryPrefix::p66, 0x0F3A53, [Line::evexScalar([Feature::avx10], WBit::w1, TupleType::bytes(8))], x)
+            single =>
+                Form::vectorIf([When::avx10v2], MandatoryPrefix::p66, 0x0F3A53, [Line::evexScalar([Feature::avx10], WBit::w0, TupleType::bytes(4))], x),
+            double =>
+                Form::vectorIf([When::avx10v2], MandatoryPrefix::p66, 0x0F3A53, [Line::evexScalar([Feature::avx10], WBit::w1, TupleType::bytes(8))], x),
         }
     }
 
@@ -121,7 +129,7 @@ namespace SimdMath {
         match y {
             single => Form::vector(MandatoryPrefix::p66, 0x0F3A55, [Line::evexScalar32], x),
             double => Form::vector(MandatoryPrefix::p66, 0x0F3A55, [Line::evexScalar64], x),
-            _ => []
+            _ => [],
         }
     }
 
@@ -132,9 +140,11 @@ namespace SimdMath {
     fn roundPacked(x: List<Operands>, y: Precision) → List<Form> {
         match y {
             half => Form::vector(MandatoryPrefix::np, 0x0F3A08, [Line::evex16], x),
-            single => Form::vector(MandatoryPrefix::p66, 0x0F3A08, [Line::sse([Feature::sse41]), Line::vexAvx, Line::evex32], x),
-            double => Form::vector(MandatoryPrefix::p66, 0x0F3A09, [Line::sse([Feature::sse41]), Line::vexAvx, Line::evex64], x),
-            bfloat16 => SimdField::bfloat16Op(MandatoryPrefix::pF2, 0x0F3A08, x)
+            single =>
+                Form::vector(MandatoryPrefix::p66, 0x0F3A08, [Line::sse([Feature::sse41]), Line::vexAvx, Line::evex32], x),
+            double =>
+                Form::vector(MandatoryPrefix::p66, 0x0F3A09, [Line::sse([Feature::sse41]), Line::vexAvx, Line::evex64], x),
+            bfloat16 => SimdField::bfloat16Op(MandatoryPrefix::pF2, 0x0F3A08, x),
         }
     }
 
@@ -145,9 +155,11 @@ namespace SimdMath {
     fn reducePacked(x: List<Operands>, y: Precision) → List<Form> {
         match y {
             half => Form::vector(MandatoryPrefix::np, 0x0F3A56, [Line::evex16], x),
-            single => Form::vector(MandatoryPrefix::p66, 0x0F3A56, [Line::evex([Feature::avx512dq], WBit::w0, TupleType::full(4))], x),
-            double => Form::vector(MandatoryPrefix::p66, 0x0F3A56, [Line::evex([Feature::avx512dq], WBit::w1, TupleType::full(8))], x),
-            bfloat16 => SimdField::bfloat16Op(MandatoryPrefix::pF2, 0x0F3A56, x)
+            single =>
+                Form::vector(MandatoryPrefix::p66, 0x0F3A56, [Line::evex([Feature::avx512dq], WBit::w0, TupleType::full(4))], x),
+            double =>
+                Form::vector(MandatoryPrefix::p66, 0x0F3A56, [Line::evex([Feature::avx512dq], WBit::w1, TupleType::full(8))], x),
+            bfloat16 => SimdField::bfloat16Op(MandatoryPrefix::pF2, 0x0F3A56, x),
         }
     }
 
@@ -160,7 +172,7 @@ namespace SimdMath {
             half => Form::vector(MandatoryPrefix::p66, 0x0642, [Line::evex16], x),
             single => Form::vector(MandatoryPrefix::p66, 0x0F3842, [Line::evex32], x),
             double => Form::vector(MandatoryPrefix::p66, 0x0F3842, [Line::evex64], x),
-            bfloat16 => SimdField::bfloat16Op(MandatoryPrefix::np, 0x0642, x)
+            bfloat16 => SimdField::bfloat16Op(MandatoryPrefix::np, 0x0642, x),
         }
     }
 
@@ -173,7 +185,7 @@ namespace SimdMath {
             half => Form::vector(MandatoryPrefix::np, 0x0F3A26, [Line::evex16], x),
             single => Form::vector(MandatoryPrefix::p66, 0x0F3A26, [Line::evex32], x),
             double => Form::vector(MandatoryPrefix::p66, 0x0F3A26, [Line::evex64], x),
-            bfloat16 => SimdField::bfloat16Op(MandatoryPrefix::pF2, 0x0F3A26, x)
+            bfloat16 => SimdField::bfloat16Op(MandatoryPrefix::pF2, 0x0F3A26, x),
         }
     }
 
@@ -186,7 +198,7 @@ namespace SimdMath {
             half => Form::vector(MandatoryPrefix::p66, 0x062C, [Line::evex16], x),
             single => Form::vector(MandatoryPrefix::p66, 0x0F382C, [Line::evex32], x),
             double => Form::vector(MandatoryPrefix::p66, 0x0F382C, [Line::evex64], x),
-            bfloat16 => SimdField::bfloat16Op(MandatoryPrefix::np, 0x062C, x)
+            bfloat16 => SimdField::bfloat16Op(MandatoryPrefix::np, 0x062C, x),
         }
     }
 
@@ -194,9 +206,11 @@ namespace SimdMath {
     // VRANGEPD
     fn rangePacked(x: List<Operands>, y: Precision) → List<Form> {
         match y {
-            single => Form::vector(MandatoryPrefix::p66, 0x0F3A50, [Line::evex([Feature::avx512dq], WBit::w0, TupleType::full(4))], x),
-            double => Form::vector(MandatoryPrefix::p66, 0x0F3A50, [Line::evex([Feature::avx512dq], WBit::w1, TupleType::full(8))], x),
-            _ => []
+            single =>
+                Form::vector(MandatoryPrefix::p66, 0x0F3A50, [Line::evex([Feature::avx512dq], WBit::w0, TupleType::full(4))], x),
+            double =>
+                Form::vector(MandatoryPrefix::p66, 0x0F3A50, [Line::evex([Feature::avx512dq], WBit::w1, TupleType::full(8))], x),
+            _ => [],
         }
     }
 
@@ -207,9 +221,12 @@ namespace SimdMath {
     fn minmaxPacked(x: List<Operands>, y: Precision) → List<Form> {
         match y {
             half => Form::vectorIf([When::avx10v2], MandatoryPrefix::np, 0x0F3A52, [Line::evex16], x),
-            single => Form::vectorIf([When::avx10v2], MandatoryPrefix::p66, 0x0F3A52, [Line::evex([Feature::avx10], WBit::w0, TupleType::full(4))], x),
-            double => Form::vectorIf([When::avx10v2], MandatoryPrefix::p66, 0x0F3A52, [Line::evex([Feature::avx10], WBit::w1, TupleType::full(8))], x),
-            bfloat16 => Form::vectorIf([When::avx10v2], MandatoryPrefix::pF2, 0x0F3A52, [Line::evexWhen(When::avx10v2, WBit::w0, TupleType::full(2))], [Field::needing(Need::noRounding), ..x])
+            single =>
+                Form::vectorIf([When::avx10v2], MandatoryPrefix::p66, 0x0F3A52, [Line::evex([Feature::avx10], WBit::w0, TupleType::full(4))], x),
+            double =>
+                Form::vectorIf([When::avx10v2], MandatoryPrefix::p66, 0x0F3A52, [Line::evex([Feature::avx10], WBit::w1, TupleType::full(8))], x),
+            bfloat16 =>
+                Form::vectorIf([When::avx10v2], MandatoryPrefix::pF2, 0x0F3A52, [Line::evexWhen(When::avx10v2, WBit::w0, TupleType::full(2))], [Field::needing(Need::noRounding), ..x]),
         }
     }
 
@@ -219,7 +236,7 @@ namespace SimdMath {
         match y {
             single => Form::vector(MandatoryPrefix::p66, 0x0F3A54, [Line::evex32], x),
             double => Form::vector(MandatoryPrefix::p66, 0x0F3A54, [Line::evex64], x),
-            _ => []
+            _ => [],
         }
     }
 
@@ -236,7 +253,7 @@ namespace SimdMath {
             (rcp, double) => Form::vector(MandatoryPrefix::p66, 0x0F384D, [Line::evexScalar64], x),
             (rsqrt, half) => Form::vector(MandatoryPrefix::p66, 0x064F, [Line::evexScalar16], x),
             (rsqrt, single) => Form::vector(MandatoryPrefix::p66, 0x0F384F, [Line::evexScalar32], x),
-            (rsqrt, double) => Form::vector(MandatoryPrefix::p66, 0x0F384F, [Line::evexScalar64], x)
+            (rsqrt, double) => Form::vector(MandatoryPrefix::p66, 0x0F384F, [Line::evexScalar64], x),
         }
     }
 
@@ -257,7 +274,7 @@ namespace SimdMath {
             (rsqrt, half) => Form::vector(MandatoryPrefix::p66, 0x064E, [Line::evex16], x),
             (rsqrt, single) => Form::vector(MandatoryPrefix::p66, 0x0F384E, [Line::evex32], x),
             (rsqrt, double) => Form::vector(MandatoryPrefix::p66, 0x0F384E, [Line::evex64], x),
-            (rsqrt, bfloat16) => SimdField::bfloat16Op(MandatoryPrefix::np, 0x064E, x)
+            (rsqrt, bfloat16) => SimdField::bfloat16Op(MandatoryPrefix::np, 0x064E, x),
         }
     }
 
@@ -267,8 +284,10 @@ namespace SimdMath {
     fn fpclassScalar(x: List<Operands>, y: IeeePrecision) → List<Form> {
         match y {
             half => Form::vector(MandatoryPrefix::np, 0x0F3A67, [Line::evexScalar16], x),
-            single => Form::vector(MandatoryPrefix::p66, 0x0F3A67, [Line::evexScalar([Feature::avx512dq], WBit::w0, TupleType::bytes(4))], x),
-            double => Form::vector(MandatoryPrefix::p66, 0x0F3A67, [Line::evexScalar([Feature::avx512dq], WBit::w1, TupleType::bytes(8))], x)
+            single =>
+                Form::vector(MandatoryPrefix::p66, 0x0F3A67, [Line::evexScalar([Feature::avx512dq], WBit::w0, TupleType::bytes(4))], x),
+            double =>
+                Form::vector(MandatoryPrefix::p66, 0x0F3A67, [Line::evexScalar([Feature::avx512dq], WBit::w1, TupleType::bytes(8))], x),
         }
     }
 
@@ -279,9 +298,11 @@ namespace SimdMath {
     fn fpclassPacked(x: List<Operands>, y: Precision) → List<Form> {
         match y {
             half => Form::vector(MandatoryPrefix::np, 0x0F3A66, [Line::evex16], x),
-            single => Form::vector(MandatoryPrefix::p66, 0x0F3A66, [Line::evex([Feature::avx512dq], WBit::w0, TupleType::full(4))], x),
-            double => Form::vector(MandatoryPrefix::p66, 0x0F3A66, [Line::evex([Feature::avx512dq], WBit::w1, TupleType::full(8))], x),
-            bfloat16 => SimdField::bfloat16Op(MandatoryPrefix::pF2, 0x0F3A66, x)
+            single =>
+                Form::vector(MandatoryPrefix::p66, 0x0F3A66, [Line::evex([Feature::avx512dq], WBit::w0, TupleType::full(4))], x),
+            double =>
+                Form::vector(MandatoryPrefix::p66, 0x0F3A66, [Line::evex([Feature::avx512dq], WBit::w1, TupleType::full(8))], x),
+            bfloat16 => SimdField::bfloat16Op(MandatoryPrefix::pF2, 0x0F3A66, x),
         }
     }
 
@@ -291,30 +312,48 @@ namespace SimdMath {
     // RSQRTPS
     fn simdMathForms(x: SimdMath) → List<Form> {
         match x {
-            unaryScalar(round(g), p, x) => roundScalar([Field::scalar(Field::floatScalar(Field::sae), x), SimdField::grid(p.precision(), g)], p),
-            unaryScalar(reduce(g), p, x) => reduceScalar([Field::scalar(Field::floatScalar(Field::sae), x), SimdField::grid(p.precision(), g)], p),
+            unaryScalar(round(g), p, x) =>
+                roundScalar([Field::scalar(Field::floatScalar(Field::sae), x), SimdField::grid(p.precision(), g)], p),
+            unaryScalar(reduce(g), p, x) =>
+                reduceScalar([Field::scalar(Field::floatScalar(Field::sae), x), SimdField::grid(p.precision(), g)], p),
             unaryScalar(getexp, p, x) => getexpScalar([Field::scalar(Field::floatScalar(Field::sae), x)], p),
-            unaryScalar(getmant(interval, sign, negatives), p, x) => getmantScalar([Field::scalar(Field::floatScalar(Field::sae), x), SimdField::getmantOp(interval, sign, negatives)], p),
-            unaryPacked(round(g), p, x) => roundPacked([Field::unary(Field::floatSource(Field::sae), x), SimdField::grid(p, g)], p),
-            unaryPacked(reduce(g), p, x) => reducePacked([Field::unary(Field::floatSource(Field::sae), x), SimdField::grid(p, g)], p),
+            unaryScalar(getmant(interval, sign, negatives), p, x) =>
+                getmantScalar([Field::scalar(Field::floatScalar(Field::sae), x), SimdField::getmantOp(interval, sign, negatives)], p),
+            unaryPacked(round(g), p, x) =>
+                roundPacked([Field::unary(Field::floatSource(Field::sae), x), SimdField::grid(p, g)], p),
+            unaryPacked(reduce(g), p, x) =>
+                reducePacked([Field::unary(Field::floatSource(Field::sae), x), SimdField::grid(p, g)], p),
             unaryPacked(getexp, p, x) => getexpPacked([Field::unary(Field::floatSource(Field::sae), x)], p),
-            unaryPacked(getmant(interval, sign, negatives), p, x) => getmantPacked([Field::unary(Field::floatSource(Field::sae), x), SimdField::getmantOp(interval, sign, negatives)], p),
+            unaryPacked(getmant(interval, sign, negatives), p, x) =>
+                getmantPacked([Field::unary(Field::floatSource(Field::sae), x), SimdField::getmantOp(interval, sign, negatives)], p),
             binaryScalar(scalef, p, x) => scalefScalar([Field::scalar(Field::floatScalar(Field::er), x)], p),
-            binaryScalar(range(o, sign), p, x) => rangeScalar([Field::scalar(Field::floatScalar(Field::sae), x), SimdField::rangeOp(o, sign)], p),
-            binaryScalar(minmax(o, sign, rule), p, x) => minmaxScalar([Field::scalar(Field::floatScalar(Field::sae), x), SimdField::minmaxOp(o, sign, rule)], p),
-            binaryScalar(fixupimm(raises), p, x) => fixupimmScalar([Field::scalar(Field::floatScalar(Field::sae), x), Field::imm8(raises)], p),
+            binaryScalar(range(o, sign), p, x) =>
+                rangeScalar([Field::scalar(Field::floatScalar(Field::sae), x), SimdField::rangeOp(o, sign)], p),
+            binaryScalar(minmax(o, sign, rule), p, x) =>
+                minmaxScalar([Field::scalar(Field::floatScalar(Field::sae), x), SimdField::minmaxOp(o, sign, rule)], p),
+            binaryScalar(fixupimm(raises), p, x) =>
+                fixupimmScalar([Field::scalar(Field::floatScalar(Field::sae), x), Field::imm8(raises)], p),
             binaryPacked(scalef, p, x) => scalefPacked([Field::packed(Field::floatSource(Field::er), x)], p),
-            binaryPacked(range(o, sign), p, x) => rangePacked([Field::packed(Field::floatSource(Field::sae), x), SimdField::rangeOp(o, sign)], p),
-            binaryPacked(minmax(o, sign, rule), p, x) => minmaxPacked([Field::packed(Field::floatSource(Field::sae), x), SimdField::minmaxOp(o, sign, rule)], p),
-            binaryPacked(fixupimm(raises), p, x) => fixupimmPacked([Field::packed(Field::floatSource(Field::sae), x), Field::imm8(raises)], p),
-            estimateScalar(rcp, x) => Form::vector(MandatoryPrefix::pF3, 0x0F53, [Line::sse([Feature::sse]), Line::vexAvx], [Field::scalar(Field::invalid, x)]),
-            estimateScalar(rsqrt, x) => Form::vector(MandatoryPrefix::pF3, 0x0F52, [Line::sse([Feature::sse]), Line::vexAvx], [Field::scalar(Field::invalid, x)]),
-            estimatePacked(rcp, x) => Form::vector(MandatoryPrefix::np, 0x0F53, [Line::sse([Feature::sse]), Line::vexAvx], [Field::unary(Field::invalid, x)]),
-            estimatePacked(rsqrt, x) => Form::vector(MandatoryPrefix::np, 0x0F52, [Line::sse([Feature::sse]), Line::vexAvx], [Field::unary(Field::invalid, x)]),
+            binaryPacked(range(o, sign), p, x) =>
+                rangePacked([Field::packed(Field::floatSource(Field::sae), x), SimdField::rangeOp(o, sign)], p),
+            binaryPacked(minmax(o, sign, rule), p, x) =>
+                minmaxPacked([Field::packed(Field::floatSource(Field::sae), x), SimdField::minmaxOp(o, sign, rule)], p),
+            binaryPacked(fixupimm(raises), p, x) =>
+                fixupimmPacked([Field::packed(Field::floatSource(Field::sae), x), Field::imm8(raises)], p),
+            estimateScalar(rcp, x) =>
+                Form::vector(MandatoryPrefix::pF3, 0x0F53, [Line::sse([Feature::sse]), Line::vexAvx], [Field::scalar(Field::invalid, x)]),
+            estimateScalar(rsqrt, x) =>
+                Form::vector(MandatoryPrefix::pF3, 0x0F52, [Line::sse([Feature::sse]), Line::vexAvx], [Field::scalar(Field::invalid, x)]),
+            estimatePacked(rcp, x) =>
+                Form::vector(MandatoryPrefix::np, 0x0F53, [Line::sse([Feature::sse]), Line::vexAvx], [Field::unary(Field::invalid, x)]),
+            estimatePacked(rsqrt, x) =>
+                Form::vector(MandatoryPrefix::np, 0x0F52, [Line::sse([Feature::sse]), Line::vexAvx], [Field::unary(Field::invalid, x)]),
             fineEstimateScalar(o, p, x) => fineEstimateScalar([Field::scalar(Field::vecMem, x)], o, p),
             fineEstimatePacked(o, p, x) => fineEstimatePacked([Field::unary(Field::vecSource, x)], o, p),
-            fpclassScalar(p, k, dst, src, classes) => fpclassScalar([Field::mergeMask(k), Field::maskReg(dst), Field::vecMem(src), Field::imm8(classes)], p),
-            fpclassPacked(p, l, k, dst, src, classes) => fpclassPacked([Field::length(l), Field::mergeMask(k), Field::maskReg(dst), Field::vecSource(src), Field::imm8(classes)], p)
+            fpclassScalar(p, k, dst, src, classes) =>
+                fpclassScalar([Field::mergeMask(k), Field::maskReg(dst), Field::vecMem(src), Field::imm8(classes)], p),
+            fpclassPacked(p, l, k, dst, src, classes) =>
+                fpclassPacked([Field::length(l), Field::mergeMask(k), Field::maskReg(dst), Field::vecSource(src), Field::imm8(classes)], p),
         }
     }
 }

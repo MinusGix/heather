@@ -20,20 +20,20 @@ import x86::Std::Nat;
 
 inductive Vendor {
     intel,
-    amd
+    amd,
 }
 
 namespace Vendor {
     fn position(x: Vendor) → ℕ {
         match x {
             intel => 0,
-            amd => 1
+            amd => 1,
         }
     }
 }
 
 instance DecidableEq<Vendor> {
-    beq := λ a b => beq(a.position(), b.position())
+    beq := λ a b => beq(a.position(), b.position()),
 }
 
 namespace Vendor {
@@ -41,7 +41,7 @@ namespace Vendor {
     fn signature(x: Vendor) → Bits(32) {
         match x {
             intel => bv(0x756E6547, 32),
-            amd => bv(0x68747541, 32)
+            amd => bv(0x68747541, 32),
         }
     }
 
@@ -49,7 +49,7 @@ namespace Vendor {
     fn signatureEnd(x: Vendor) → Bits(64) {
         match x {
             intel => bv(0x6C65746E49656E69, 64),
-            amd => bv(0x444D416369746E65, 64)
+            amd => bv(0x444D416369746E65, 64),
         }
     }
 }
@@ -67,7 +67,7 @@ record CpuModel {
     lacksMsr: Bits(32) → Bool,
     // The features that work. CPUID may list fewer, as when a hypervisor hides some.
     features: Feature → Bool,
-    vmx: VmxSupport
+    vmx: VmxSupport,
 }
 
 namespace CpuModel {
@@ -91,14 +91,18 @@ namespace CpuModel {
     fn lastLeaf(c: CpuModel, leaf: ℕ) → ℕ { c.cpuid((leaf / pow(2, 30)) * pow(2, 30), 0).eax.toNat() }
 
     // Zero without AVX10. New instructions start at version 2, which may be hidden. SDM 1 16.2.
-    fn avx10Version(c: CpuModel) → ℕ { if c.has(Feature::avx10) { max(c.cpuid(0x24, 0).ebx.field(0, 8), if c.has(Feature::avx10v2) { 2 } else { 0 }) } else { 0 } }
+    fn avx10Version(c: CpuModel) → ℕ {
+        if c.has(Feature::avx10) { max(c.cpuid(0x24, 0).ebx.field(0, 8), if c.has(Feature::avx10v2) { 2 } else { 0 }) } else { 0 }
+    }
 
     // AVX10 after version 2, whose encodings are not known.
     fn hasLaterAvx10(c: CpuModel) → Bool { blt(2, c.avx10Version()) }
 
     // The address other processors send interrupts to. If the topology leaf counts no processors,
     // leaf 1 gives it in 8 bits. SDM 3A 13.12.8, APM 3 E.3.2.
-    fn apicId(c: CpuModel) → Bits(32) { if beq(c.topologyLeaf().ebx.field(0, 16), 0) { c.modelLeaf().ebx >> 24 } else { c.topologyLeaf().edx } }
+    fn apicId(c: CpuModel) → Bits(32) {
+        if beq(c.topologyLeaf().ebx.field(0, 16), 0) { c.modelLeaf().ebx >> 24 } else { c.topologyLeaf().edx }
+    }
 
     // The width of physical addresses. If none is reported, 36 with PAE or else 32. SDM 3A 5.1.4.
     fn physBits(c: CpuModel) → ℕ {
@@ -125,14 +129,14 @@ namespace CpuModel {
 // system-wide. It decides who shares a register, whatever CPUID tells a virtual machine.
 record Topology(n: ℕ) {
     core: Fin(n) → ℕ,
-    socket: (core: ℕ) → ℕ
+    socket: (core: ℕ) → ℕ,
 }
 
 // Which processors share a model-specific register.
 inductive MsrScope {
     processor,
     core,
-    socket
+    socket,
 }
 
 record Config(n: ℕ) {
@@ -147,7 +151,7 @@ record Config(n: ℕ) {
     // with another type at any time may be left out, for the whole run.
     ramPage: ℕ → Bool,
     // In a valid configuration it admits whatever any processor may do.
-    profile: Profile
+    profile: Profile,
 }
 
 namespace Config {

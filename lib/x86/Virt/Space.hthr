@@ -32,7 +32,9 @@ import x86::Virt::Common;
 import x86::Virt::ControlMemory;
 
 namespace Regs {
-    fn hostPaging(r: Regs) → HostPaging { HostPaging(lma = r.efer.lma, la57 = r.cr4.la57, pae = r.cr4.pae, pse = r.cr4.pse, nxe = r.efer.nxe, cd = r.cr0.cd, pat = r.pat) }
+    fn hostPaging(r: Regs) → HostPaging {
+        HostPaging(lma = r.efer.lma, la57 = r.cr4.la57, pae = r.cr4.pae, pse = r.cr4.pse, nxe = r.efer.nxe, cd = r.cr0.cd, pat = r.pat)
+    }
 }
 
 namespace Space {
@@ -45,7 +47,9 @@ namespace Virt {
     fn changeTlb(v: TlbOp) → Sem(Unit) { Sem::ask(Req::changeTlb(v)) }
 
     // Before an entry or exit, with whether long mode is on after it.
-    fn leaveLongModeUnless(long: Bool) → Sem(Unit) { Sem::whenShownIf(Choice::switchLosesRegisters, (<- Sem::regs).efer.lma && (! long), Sem::forM(ControlReg::forgetRegisters, List::range'(8, 24))) }
+    fn leaveLongModeUnless(long: Bool) → Sem(Unit) {
+        Sem::whenShownIf(Choice::switchLosesRegisters, (<- Sem::regs).efer.lma && (! long), Sem::forM(ControlReg::forgetRegisters, List::range'(8, 24)))
+    }
 
     fn flushEach(flushes: List<TlbFlush>) → Sem(Unit) { Sem::forM(λ f => changeTlb(TlbOp::flush(f)), flushes) }
 
@@ -81,15 +85,18 @@ namespace Virt {
             pageFault(la, acc, nested(f)) => {
                 <- Virt::misusedIf(beq(f.cause, NestedFaultCause::misplaced));
                 let a := f.target.address;
-                let q := if beq(f.target.purpose, GuestAccessKind::direct) { Lookup::physical(a, acc.kind) } else { Lookup::linear(la, acc) };
+                let q :=
+                    if beq(f.target.purpose, GuestAccessKind::direct) { Lookup::physical(a, acc.kind) } else { Lookup::linear(la, acc) };
                 let site := q.site(Regs::paging((<- Sem::regs)), a);
                 Sem::when(beq(f.cause, NestedFaultCause::notPresent) || beq(f.cause, NestedFaultCause::permissions), Virt::setVirt(λ v => v with { space = v.space with { refused = Some(site) } }))
             },
-            _ => Sem::pure(())
+            _ => Sem::pure(()),
         }
     }
 
-    fn settleNestedFault(r: Regs) → Sem(Unit) { Sem::forM(λ site => changeTlb(TlbOp::settle(site)), List::ofOption(r.virt.space.refused)) }
+    fn settleNestedFault(r: Regs) → Sem(Unit) {
+        Sem::forM(λ site => changeTlb(TlbOp::settle(site)), List::ofOption(r.virt.space.refused))
+    }
 
     // The host's own translations may date from before the entry. An exit that flushes waits for
     // older stores. An exit to PAE paging and an entry that fails need not.

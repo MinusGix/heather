@@ -22,7 +22,12 @@ fn base64(to, xs: List<u8>, n: u64, fits: n.toNat() * 3 <= xs.len(), room: n.toN
 }
 
 // The same with an alphabet that the caller has.
-fn base64_lent(to, xs, letters: List<u8>, full: 64 <= letters.len(), small: xs.len() + 2 < pow(2, 64), less: to.len() + 3 < pow(2, 64)) → List<u8> {
+fn base64_lent(
+    to, xs, letters: List<u8>,
+    full: 64 <= letters.len(),
+    small: xs.len() + 2 < pow(2, 64),
+    less: to.len() + 3 < pow(2, 64),
+) → List<u8> {
     let mut out := Buffer::mk(to, le_refl(to.len()));
     let mut i: u64 := 0;
     let mut o: u64 := 0;

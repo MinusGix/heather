@@ -7,27 +7,36 @@ namespace List {
     theorem mem_range(n, p: ℕ): Mem(p, n.range()) ↔ p < n {
         match n {
             0 => ⟨λ nowhere => match nowhere {}, λ h => match (by omega: Empty) {}⟩,
-            k + 1 with (ih) => ⟨λ there => match mem_append(k.range(), [0 + k], p, there) {
-                Inl(there) => {
-                    have small := ih.mp(there);
-                    by omega
+            k + 1 with (ih) => ⟨
+                λ there => match mem_append(k.range(), [0 + k], p, there) {
+                    Inl(there) => {
+                        have small := ih.mp(there);
+                        by omega
+                    },
+                    Inr(Inl(last)) => by omega,
+                    Inr(Inr(nowhere)) => match nowhere {},
                 },
-                Inr(Inl(last)) => by omega,
-                Inr(Inr(nowhere)) => match nowhere {},
-            }, λ small => if last: p = k { mem_append_r(p, k.range(), _, Inl(by omega)) } else { mem_append_l(p, k.range(), _, ih.mpr(by omega)) }⟩,
+                λ small => if last: p = k { mem_append_r(p, k.range(), _, Inl(by omega)) } else { mem_append_l(p, k.range(), _, ih.mpr(by omega)) },
+            ⟩,
         }
     }
 
     theorem nodup_range(n: ℕ): NoDup(n.range()) {
         match n {
             0 => Triv,
-            k + 1 with (ih) => nodup_append(k.range(), [0 + k], λ p there last => match last {
-                Inl(last) => {
-                    have small := (mem_range(k, p)).mp(there);
-                    by omega
+            k + 1 with (ih) => nodup_append(
+                k.range(),
+                [0 + k],
+                λ p there last => match last {
+                    Inl(last) => {
+                        have small := mem_range(k, p).mp(there);
+                        by omega
+                    },
+                    Inr(nowhere) => match nowhere {},
                 },
-                Inr(nowhere) => match nowhere {},
-            }, ih, ⟨λ nowhere => match nowhere {}, Triv⟩),
+                ih,
+                ⟨λ nowhere => match nowhere {}, Triv⟩,
+            ),
         }
     }
 }

@@ -17,10 +17,14 @@ import x86::Init::Basic::{ List::map };
 
 namespace CpuModel {
     // The bits whose feature is present.
-    fn bitsFor(c: CpuModel, bits: List<ℕ × Feature>) → Bits(64) { Bits::ofFlags(64, List::map(λ x => (x.fst, c.has(x.snd)), bits)) }
+    fn bitsFor(c: CpuModel, bits: List<ℕ × Feature>) → Bits(64) {
+        Bits::ofFlags(64, List::map(λ x => (x.fst, c.has(x.snd)), bits))
+    }
 
     // A physical address whose low `zeros` bits are clear.
-    fn aligned(c: CpuModel, zeros: ℕ, a: Bits(64)) → Bool { beq(a.field(0, zeros), 0) && beq(a >> c.physBits(), bv(0, 64)) }
+    fn aligned(c: CpuModel, zeros: ℕ, a: Bits(64)) → Bool {
+        beq(a.field(0, zeros), 0) && beq(a >> c.physBits(), bv(0, 64))
+    }
 }
 
 namespace Masks {
@@ -41,5 +45,7 @@ namespace Masks {
     fn anyWithin(bits: Bits(64)) → Sem(Bits(64)) { Sem::pure((<- Sem::anyBits(64)) & bits) }
 
     // `v` with any of `bits` flipped.
-    fn disturb(bits, v: Bits(64)) → Sem(Bits(64)) { if beq(bits, bv(0, 64)) { Sem::pure(v) } else { Sem::pure(v ⊕ (<- anyWithin(bits))) } }
+    fn disturb(bits, v: Bits(64)) → Sem(Bits(64)) {
+        if beq(bits, bv(0, 64)) { Sem::pure(v) } else { Sem::pure(v ⊕ (<- anyWithin(bits))) }
+    }
 }

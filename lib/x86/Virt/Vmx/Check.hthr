@@ -44,20 +44,22 @@ namespace EntryRules {
 
     fn hold(rules: EntryRules) → Bool { rules.results().all(λ x => x) }
 
-    fn noWorseThan(now, before: EntryRules) → Bool { beq(now.length(), before.length()) && now.results().zip(before.results()).all(λ x => x.fst || (! x.snd)) }
+    fn noWorseThan(now, before: EntryRules) → Bool {
+        beq(now.length(), before.length()) && now.results().zip(before.results()).all(λ x => x.fst || (! x.snd))
+    }
 }
 
 // A check, and the number that reports its failure.
 record EntryCheck {
     number: ℕ,
-    passes: Sem(Bool)
+    passes: Sem(Bool),
 }
 
 namespace EntryCheck {
     fn firstFailure(x: List<EntryCheck>) → Sem(Option<ℕ>) {
         match x {
             [] => Sem::pure(None),
-            [x, ..rest] => { if (<- x.passes) { firstFailure(rest) } else { Sem::pure(Some(x.number)) } }
+            [x, ..rest] => { if (<- x.passes) { firstFailure(rest) } else { Sem::pure(Some(x.number)) } },
         }
     }
 
@@ -82,7 +84,7 @@ namespace VmcsRegister {
     fn checkSwitch(v: Bits(64), y: VmcsRegister) → Sem(Unit) {
         match y {
             efer => Sem::when(Efer::known(v).nxe, { Fault::mayGpIf((<- MsrSwitch::noExecuteOff.applies())) }),
-            _ => Sem::pure(())
+            _ => Sem::pure(()),
         }
     }
 
@@ -103,10 +105,11 @@ namespace VmcsRegister {
             fred(reg) => Fault::gpIf(! FredMsr::valid(c, v, reg)),
             platform(index) => {
                 let rule <- Fault::orStuck((<- PlatformMsr::described(Bits::ofNat(32, index))));
-                let bits: Bits(64) × Bits(64) := List::lookup(index, (<- Swap::loadableBits(c))).getD((bv(0, 64), rule.reserved.complement()));
+                let bits: Bits(64) × Bits(64) :=
+                    List::lookup(index, (<- Swap::loadableBits(c))).getD((bv(0, 64), rule.reserved.complement()));
                 <- MsrRule::control(rule.writable | bits.fst, bits.snd).admit(v);
                 Sem::when(beq(index, IntelMsr::bndcfgs) && (! c.canonical(v)), { Fault::gpIf(! (<- Sem::showsIf(Choice::boundsBaseUnchecked, c.canonical(v.sshiftRight(1))))) })
-            }
+            },
         }
     }
 }
@@ -116,11 +119,15 @@ namespace Vmcs {
 
     // What was loaded or saved before is accepted again, unless IA32_MISC_ENABLE now forbids it.
     fn loadable(v: Vmcs, c: CpuModel, left: Option<Vmcs>, rows: List<VmxControl × VmcsRegister::Places>) → Sem(Bool) {
-        let known: ℕ → Bool := λ f => Option::any(λ w => v.agrees([f], w) && List::lookup(f, w.select(rows)).isSome(), left);
-        Sem::onFault({
-            <- Sem::forM(λ x => if known(x.fst) { VmcsRegister::checkSwitch(v.get(x.fst), x.snd) } else { VmcsRegister::admit(c, v.get(x.fst), x.snd) }, v.select(rows));
-            Sem::pure(true)
-        }, λ _ => Sem::pure(false))
+        let known: ℕ → Bool :=
+            λ f => Option::any(λ w => v.agrees([f], w) && List::lookup(f, w.select(rows)).isSome(), left);
+        Sem::onFault(
+            {
+                <- Sem::forM(λ x => if known(x.fst) { VmcsRegister::checkSwitch(v.get(x.fst), x.snd) } else { VmcsRegister::admit(c, v.get(x.fst), x.snd) }, v.select(rows));
+                Sem::pure(true)
+            },
+            λ _ => Sem::pure(false),
+        )
     }
 
     fn fits(v: Vmcs, bits, field: ℕ) → Bool { beq(v.get(field) >> bits, bv(0, 64)) }
@@ -128,13 +135,16 @@ namespace Vmcs {
     fn canonical(v: Vmcs, c: CpuModel, field: ℕ) → Bool { c.canonical(v.get(field)) }
 
     // NW and CD are not loaded. Bits 61 and 62 of CR3 turn on address masking (LAM).
-    fn controlRegsValid(v: Vmcs, c: CpuModel, checked: Bits(64), cr0, cr3, cr4: ℕ) → Bool { c.vmx.cr0().admits(checked & (Masks::bitsAt([29, 30]).complement()), v.get(cr0)) && c.vmx.cr4().admits(Masks::everyBit, v.get(cr4)) && ((! Cr4::ofBits(v.get(cr4)).cet) || Cr0::ofBits(v.get(cr0)).wp) && c.aligned(0, v.get(cr3) & (c.bitsFor([(61, Feature::lam), (62, Feature::lam)]).complement())) }
+    fn controlRegsValid(v: Vmcs, c: CpuModel, checked: Bits(64), cr0, cr3, cr4: ℕ) → Bool {
+        c.vmx.cr0().admits(checked & (Masks::bitsAt([29, 30]).complement()), v.get(cr0)) && c.vmx.cr4().admits(Masks::everyBit, v.get(cr4)) && ((! Cr4::ofBits(v.get(cr4)).cet) || Cr0::ofBits(v.get(cr0)).wp) && c.aligned(0, v.get(cr3) & (c.bitsFor([(61, Feature::lam), (62, Feature::lam)]).complement()))
+    }
 
     // Every control that is allowed to differ from its default and does so is in `known`.
     // SDM 3D A.2.
     fn usesOnly(v: Vmcs, c: CpuModel, known: List<VmxControl>) → Bool {
         List::all(VmxSupport::controls(c.vmx), λ x => {
-            let usual := Option::getD(Option::map(λ y => y.default1, List::find_opt(λ y => beq(y.field, x.fst), Default1Field::all)), bv(0, 64));
+            let usual :=
+                Option::getD(Option::map(λ y => y.default1, List::find_opt(λ y => beq(y.field, x.fst), Default1Field::all)), bv(0, 64));
             {
                 let named := Masks::bitsAt(List::map(λ y => y.bit, List::filter(λ y => beq(y.field, x.fst), known)));
                 (! Vmcs::counts(v, x.fst)) || Bits::subsetOf((Vmcs::get(v, x.fst) ⊕ usual) & x.snd.allowed & (BitVec::complement(x.snd.required)), named)

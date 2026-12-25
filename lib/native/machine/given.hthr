@@ -49,7 +49,7 @@ namespace Native {
                 open => Convention::mk([3, 2], [0], [3, 5, 6, 7, 9, 10, 11, 12, 13, 14], 0),
                 fetch => Convention::mk([4, 5, 2, 6, 7], [0, 6, 7], [9, 10, 11, 12, 13, 14], 0),
                 close => Convention::mk([4], [0], [2, 3, 5, 6, 7, 9, 10, 11, 12, 13, 14], 0),
-                more => Convention::mk([4, 3], [0], [3, 9, 10, 11, 12, 13, 14], 0)
+                more => Convention::mk([4, 3], [0], [3, 9, 10, 11, 12, 13, 14], 0),
             }
         }
 
@@ -57,11 +57,11 @@ namespace Native {
         fn summary(k: LinuxCall) → Summary {
             let plain := λ(l: ℕ) => match l {
                 0 => Some([]),
-                _ + 1 => None
+                _ + 1 => None,
             };
             let filled := λ(l: ℕ) => match l {
                 0 => Some([Maybe::mk([first_own], [])]),
-                _ + 1 => None
+                _ + 1 => None,
             };
             match k {
                 write(to) => Summary::mk([to.lent().area()], plain),
@@ -69,7 +69,7 @@ namespace Native {
                 open => Summary::mk([Lent::disk.area()], plain),
                 fetch => Summary::mk([Lent::disk.area(), first_own], filled),
                 close => Summary::mk([Lent::disk.area()], plain),
-                more => Summary::mk([Lent::memory.area()], plain)
+                more => Summary::mk([Lent::memory.area()], plain),
             }
         }
 
@@ -85,26 +85,30 @@ namespace Native {
                 open => [(Gpr::rdi, 0xFFFF_FF9C), (Gpr::rdx, 0x80000), (Gpr::rax, 257)],
                 fetch => [(Gpr::rax, 0)],
                 close => [(Gpr::rax, 3)],
-                more => [(Gpr::rdx, 3), (Gpr::r10, 0x10_0022), (Gpr::r8, 0xFFFF_FFFF), (Gpr::r9, 0), (Gpr::rax, 9)]
+                more => [(Gpr::rdx, 3), (Gpr::r10, 0x10_0022), (Gpr::r8, 0xFFFF_FFFF), (Gpr::r9, 0), (Gpr::rax, 9)],
             }
         }
 
         // Where the bytes go: `lea rsi, [r9 + r8]`.
-        fn to_part → Instr { Instr::move(Move::lea(Size16Up::b64, Gpr::rsi, Does::scaled(Gpr::r9, Gpr::r8, Scale::x1, BitVec::ofNat(0)))) }
+        fn to_part → Instr {
+            Instr::move(Move::lea(Size16Up::b64, Gpr::rsi, Does::scaled(Gpr::r9, Gpr::r8, Scale::x1, BitVec::ofNat(0))))
+        }
 
         // The instructions in front of the SYSCALL.
         fn before(k: LinuxCall) → List<Instr> {
             let set := k.numbers().map(λ n => Asm::movImm(Size::b32, n.fst, n.snd));
             match k {
                 fetch => [to_part, ..set],
-                _ => set
+                _ => set,
             }
         }
 
         // Behind the SYSCALL. Nothing is known of the flags there, so DF has to be cleared again.
         fn after → List<Instr> { [clear_up, Asm::ret] }
 
-        fn asking(k: LinuxCall) → List<Byte> { bytes_of_lines(lines_of(k.before())) ++ SysCall::bytes ++ bytes_of_lines(lines_of(after)) }
+        fn asking(k: LinuxCall) → List<Byte> {
+            bytes_of_lines(lines_of(k.before())) ++ SysCall::bytes ++ bytes_of_lines(lines_of(after))
+        }
 
         // `allowed` as an instruction: this register is at least so large.
         fn guard(k: LinuxCall) → Option<Gpr × ℕ> {
@@ -114,7 +118,7 @@ namespace Native {
                 open => Some((Gpr::rdx, 4096)),
                 fetch => Some((Gpr::rdi, 3)),
                 close => Some((Gpr::rdi, 3)),
-                more => None
+                more => None,
             }
         }
 
@@ -129,7 +133,8 @@ namespace Native {
         fn bytes(k: LinuxCall) → List<Byte> {
             match k.guard() {
                 None => k.asking(),
-                Some(g) => bytes_of_lines(lines_of(comparing(g))) ++ bytes_of_lines(lines_of(k.skipping())) ++ k.asking() ++ bytes_of_lines(lines_of(refusing))
+                Some(g) =>
+                    bytes_of_lines(lines_of(comparing(g))) ++ bytes_of_lines(lines_of(k.skipping())) ++ k.asking() ++ bytes_of_lines(lines_of(refusing)),
             }
         }
     }
@@ -140,7 +145,7 @@ namespace Native {
         fn convention(c: Given) → Convention {
             match c {
                 asks(k) => k.convention(),
-                copy => Convention::mk([4, 2, 3, 1], [0, 2], [5, 6, 7, 8, 9, 10, 11, 12, 13, 14], 0)
+                copy => Convention::mk([4, 2, 3, 1], [0, 2], [5, 6, 7, 8, 9, 10, 11, 12, 13, 14], 0),
             }
         }
 
@@ -150,31 +155,37 @@ namespace Native {
                 asks(k) => k.summary(),
                 copy => Summary::mk([first_own], λ l => match l {
                     0 => Some([Maybe::mk([first_own], [])]),
-                    _ + 1 => None
-                })
+                    _ + 1 => None,
+                }),
             }
         }
 
         fn bytes(c: Given) → List<Byte> {
             match c {
                 asks(k) => k.bytes(),
-                copy => bytes_of_lines(CopyOver::code)
+                copy => bytes_of_lines(CopyOver::code),
             }
         }
 
-        theorem named_self(c: Given): named(c.name()) = Some(c) { each(λ c => named(c.name()) = Some(c), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), c) }
+        theorem named_self(c: Given): named(c.name()) = Some(c) {
+            each(λ c => named(c.name()) = Some(c), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), c)
+        }
     }
 
     // Which of these routines `f` is. Both the name and the types have to be right.
     fn given_of(f: Routine) → Option<Given> {
         match native::given::Native::given(f) {
             None => None,
-            Some(_) => Given::named(f.name)
+            Some(_) => Given::named(f.name),
         }
     }
 
     // Two with the same name are the same.
-    theorem same_given(c, d: Given, h: same(c.name(), d.name())): c = d { Option::some_inj(_, _, Eq::trans(Given::named_self(c), map_eq(Given::named, _, _, same_sound(_, _, h)).trans(Given::named_self(d)))) }
+    theorem same_given(c, d: Given, h: same(c.name(), d.name())): c = d {
+        Option::some_inj(_, _, Eq::trans(Given::named_self(c), map_eq(Given::named, _, _, same_sound(_, _, h)).trans(Given::named_self(d))))
+    }
 
-    theorem given_of_self(c: Given): given_of(c.routine()) = Some(c) { Given::each(λ c => given_of(c.routine()) = Some(c), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), c) }
+    theorem given_of_self(c: Given): given_of(c.routine()) = Some(c) {
+        Given::each(λ c => given_of(c.routine()) = Some(c), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), c)
+    }
 }

@@ -18,22 +18,25 @@ import self::join;
 namespace Native {
     namespace Optimize {
         // ## What is known
+
         namespace Graph {
             fn known_at(p: Property, t: Ty, c: Class(p), q: Option<c.ty = t>) → p.About(t) {
                 match q {
                     None => p.unknown(t),
-                    Some(q) => carry(p.About, c.ty, t, q, c.known)
+                    Some(q) => carry(p.About, c.ty, t, q, c.known),
                 }
             }
 
             fn known_of(p: Property, t: Ty, c: Option<Class(p)>) → p.About(t) {
                 match c {
                     None => p.unknown(t),
-                    Some(c) => known_at(p, t, c, same_ty(c.ty, t))
+                    Some(c) => known_at(p, t, c, same_ty(c.ty, t)),
                 }
             }
 
-            fn known_bit(p: Property, G: Graph(p), n: ℕ) → Option<Bool> { p.only(Ty::bit, known_of(p, Ty::bit, G.classes.get(root(p, G, n)))) }
+            fn known_bit(p: Property, G: Graph(p), n: ℕ) → Option<Bool> {
+                p.only(Ty::bit, known_of(p, Ty::bit, G.classes.get(root(p, G, n))))
+            }
 
             // What is known about these classes.
             fn knows(p: Property, G: Graph(p), us: List<Ty>) → List<ℕ> → Each(p, us) {
@@ -41,33 +44,43 @@ namespace Native {
                     [] => λ _ => (),
                     [u, .._] with (ih) => λ ns => match ns {
                         [] => (p.unknown(u), ih([])),
-                        [n, ..ns] => (known_of(p, u, G.classes.get(n)), ih(ns))
-                    }
+                        [n, ..ns] => (known_of(p, u, G.classes.get(n)), ih(ns)),
+                    },
                 }
             }
         }
 
-        theorem known_of_is(p: Property, g, vals: Table<Value>, G: Graph(p), h: Holds(p, g, vals, G), t: Ty, n: ℕ, v: Val(t), x: g.get(n) = Some(Value::mk(t, v)), o: Option<Class(p)>): G.classes.get(n) = o → p.Is(t, Graph::known_of(p, t, o), v) {
+        theorem known_of_is(
+            p: Property, g, vals: Table<Value>, G: Graph(p),
+            h: Holds(p, g, vals, G),
+            t: Ty, n: ℕ, v: Val(t),
+            x: g.get(n) = Some(Value::mk(t, v)),
+            o: Option<Class(p)>,
+        ): G.classes.get(n) = o → p.Is(t, Graph::known_of(p, t, o), v) {
             match o {
                 None => λ _ => p.unknown_right(t, v),
                 Some(c) => λ r => {
                     let i := h.each(n, c, r);
                     let go: (q: Option<c.ty = t>) → p.Is(t, Graph::known_at(p, t, c, q), v) := λ q => match q {
                         None => p.unknown_right(t, v),
-                        Some(q) => known_moved(p, c.ty, c.known, i.v, i.known, t, q)(v, Option::some_inj(_, _, Eq::trans(i.here, x)))
+                        Some(q) =>
+                            known_moved(p, c.ty, c.known, i.v, i.known, t, q)(v, Option::some_inj(_, _, Eq::trans(i.here, x))),
                     };
                     go(same_ty(c.ty, t))
-                }
+                },
             }
         }
 
-        theorem knows_is(p: Property, g, vals: Table<Value>, G: Graph(p), h: Holds(p, g, vals, G), us: List<Ty>): (ns: List<ℕ>) → (v: Vals(us)) → HeldAll(g, us)(ns, v) → EachIs(p, us, Graph::knows(p, G, us)(ns), v) {
+        theorem knows_is(p: Property, g, vals: Table<Value>, G: Graph(p), h: Holds(p, g, vals, G), us: List<Ty>):
+            (ns: List<ℕ>) → (v: Vals(us)) → HeldAll(g, us)(ns, v) → EachIs(p, us, Graph::knows(p, G, us)(ns), v)
+        {
             match us {
                 [] => λ _ _ _ => (),
                 [u, .._] with (ih) => λ ns v => match ns {
                     [] => λ a => false_elim(a),
-                    [n, ..ns] => λ a => (known_of_is(p, g, vals, G, h, u, n, v.fst, a.fst, _)(Refl()), ih(ns, v.snd, a.snd))
-                }
+                    [n, ..ns] =>
+                        λ a => (known_of_is(p, g, vals, G, h, u, n, v.fst, a.fst, _)(Refl()), ih(ns, v.snd, a.snd)),
+                },
             }
         }
 
@@ -75,41 +88,48 @@ namespace Native {
             match x {
                 here(_, _) => λ ns => match ns {
                     [] => 0,
-                    [n, .._] => n
+                    [n, .._] => n,
                 },
                 there(_, _, _, _) with (ih) => λ ns => match ns {
                     [] => 0,
-                    [_, ..ns] => ih(ns)
-                }
+                    [_, ..ns] => ih(ns),
+                },
             }
         }
 
-        theorem var_class_is(g: Table<Value>, vars: List<Ty>, t: Ty, x: In<Ty>(vars, t)): (ns: List<ℕ>) → (v: Vals(vars)) → HeldAll(g, vars)(ns, v) → g.get(var_class(vars, t, x)(ns)) = Some(Value::mk(t, var_in(vars, t, x)(v))) {
+        theorem var_class_is(g: Table<Value>, vars: List<Ty>, t: Ty, x: In<Ty>(vars, t)):
+            (ns: List<ℕ>)
+                → (v: Vals(vars))
+                → HeldAll(g, vars)(ns, v)
+                → g.get(var_class(vars, t, x)(ns)) = Some(Value::mk(t, var_in(vars, t, x)(v)))
+        {
             match x {
                 here(_, _) => λ ns v => match ns {
                     [] => λ a => false_elim(a),
-                    [_, .._] => λ a => a.fst
+                    [_, .._] => λ a => a.fst,
                 },
                 there(_, _, _, _) with (ih) => λ ns v => match ns {
                     [] => λ a => false_elim(a),
-                    [_, ..ns] => λ a => ih(ns, v.snd, a.snd)
-                }
+                    [_, ..ns] => λ a => ih(ns, v.snd, a.snd),
+                },
             }
         }
 
         // ## Tests
+
         // An expression's class, if the graph has it, and what is known about its value.
         fn Answers(p: Property, ts: List<Ty>) → Sort {
             match ts {
                 [] => Unit,
-                [t, .._] with (ih) => (Option<ℕ> × p.About(t)) × ih
+                [t, .._] with (ih) => (Option<ℕ> × p.About(t)) × ih,
             }
         }
 
         fn AnswersAre(p: Property, g: Table<Value>, ts: List<Ty>) → Answers(p, ts) → Vals(ts) → Sort {
             match ts {
                 [] => λ _ _ => Unit,
-                [t, .._] with (ih) => λ a v => (At(g, a.fst.fst, Value::mk(t, v.fst)) × p.Is(t, a.fst.snd, v.fst)) × ih(a.snd, v.snd)
+                [t, .._] with (ih) =>
+                    λ a v => (At(g, a.fst.fst, Value::mk(t, v.fst)) × p.Is(t, a.fst.snd, v.fst)) × ih(a.snd, v.snd),
             }
         }
 
@@ -118,8 +138,8 @@ namespace Native {
                 None => None,
                 Some(n) => match ns {
                     None => None,
-                    Some(ns) => Some([n, ..ns])
-                }
+                    Some(ns) => Some([n, ..ns]),
+                },
             }
         }
 
@@ -127,18 +147,23 @@ namespace Native {
         fn answer_classes(p: Property, ts: List<Ty>) → Answers(p, ts) → Option<List<ℕ>> {
             match ts {
                 [] => λ _ => Some([]),
-                [_, .._] with (ih) => λ a => with_class(a.fst.fst, ih(a.snd))
+                [_, .._] with (ih) => λ a => with_class(a.fst.fst, ih(a.snd)),
             }
         }
 
         fn answer_facts(p: Property, ts: List<Ty>) → Answers(p, ts) → Each(p, ts) {
             match ts {
                 [] => λ _ => (),
-                [_, .._] with (ih) => λ a => (a.fst.snd, ih(a.snd))
+                [_, .._] with (ih) => λ a => (a.fst.snd, ih(a.snd)),
             }
         }
 
-        theorem answer_classes_are(p: Property, g: Table<Value>, ts: List<Ty>): (a: Answers(p, ts)) → (v: Vals(ts)) → AnswersAre(p, g, ts)(a, v) → Perhaps(λ(ns: List<ℕ>) => HeldAll(g, ts)(ns, v), answer_classes(p, ts)(a)) {
+        theorem answer_classes_are(p: Property, g: Table<Value>, ts: List<Ty>):
+            (a: Answers(p, ts))
+                → (v: Vals(ts))
+                → AnswersAre(p, g, ts)(a, v)
+                → Perhaps(λ(ns: List<ℕ>) => HeldAll(g, ts)(ns, v), answer_classes(p, ts)(a))
+        {
             match ts {
                 [] => λ _ _ _ => (),
                 [t, ..ts] with (ih) => λ a v i => {
@@ -146,18 +171,20 @@ namespace Native {
                         None => λ _ _ _ => (),
                         Some(n) => λ x ns => match ns {
                             None => λ _ => (),
-                            Some(ns) => λ y => (x, y)
-                        }
+                            Some(ns) => λ y => (x, y),
+                        },
                     };
                     go(_, i.fst.fst, _, ih(a.snd, v.snd, i.snd))
-                }
+                },
             }
         }
 
-        theorem answer_facts_are(p: Property, g: Table<Value>, ts: List<Ty>): (a: Answers(p, ts)) → (v: Vals(ts)) → AnswersAre(p, g, ts)(a, v) → EachIs(p, ts, answer_facts(p, ts)(a), v) {
+        theorem answer_facts_are(p: Property, g: Table<Value>, ts: List<Ty>):
+            (a: Answers(p, ts)) → (v: Vals(ts)) → AnswersAre(p, g, ts)(a, v) → EachIs(p, ts, answer_facts(p, ts)(a), v)
+        {
             match ts {
                 [] => λ _ _ _ => (),
-                [_, .._] with (ih) => λ a v i => (i.fst.snd, ih(a.snd, v.snd, i.snd))
+                [_, .._] with (ih) => λ a v i => (i.fst.snd, ih(a.snd, v.snd, i.snd)),
             }
         }
 
@@ -165,14 +192,14 @@ namespace Native {
             fn find_all(p: Property, G: Graph(p), o: Op, ns: Option<List<ℕ>>) → Option<ℕ> {
                 match ns {
                     None => None,
-                    Some(ns) => find(p, G, o, roots(p, G, ns))
+                    Some(ns) => find(p, G, o, roots(p, G, ns)),
                 }
             }
 
             fn known_true(p: Property, G: Graph(p), n: Option<ℕ>) → Bool {
                 match n {
                     None => false,
-                    Some(n) => is_true(p.only(Ty::bit, known_of(p, Ty::bit, G.classes.get(n))))
+                    Some(n) => is_true(p.only(Ty::bit, known_of(p, Ty::bit, G.classes.get(n)))),
                 }
             }
 
@@ -181,31 +208,45 @@ namespace Native {
                 match o {
                     compare(k, w) => match k {
                         at_most => known_true(p, G, find_all(p, G, Op::compare(Compare::below, w), ns)),
-                        _ => false
+                        _ => false,
                     },
-                    _ => false
+                    _ => false,
                 }
             }
 
             fn certain(p: Property, o: Op) → p.About(gives(o)) {
                 match o {
                     compare(_, _) => p.exactly(Ty::bit, true),
-                    _ => p.unknown(gives(o))
+                    _ => p.unknown(gives(o)),
                 }
             }
 
-            fn asked(p: Property, d: Derivation(p), G: Graph(p), o: Op, k: Each(p, takes(o)), ns: Option<List<ℕ>>, n: Option<ℕ>) → Option<ℕ> × p.About(gives(o)) {
+            fn asked(
+                p: Property,
+                d: Derivation(p),
+                G: Graph(p),
+                o: Op,
+                k: Each(p, takes(o)),
+                ns: Option<List<ℕ>>,
+                n: Option<ℕ>,
+            ) → Option<ℕ> × p.About(gives(o)) {
                 match n {
                     None => (None, match stricter(p, G, o, ns) {
                         true => certain(p, o),
-                        false => one_of(d.allows(o, k), d.result(o, k), p.unknown(gives(o)))
+                        false => one_of(d.allows(o, k), d.result(o, k), p.unknown(gives(o))),
                     }),
-                    Some(n) => (Some(n), known_of(p, gives(o), G.classes.get(n)))
+                    Some(n) => (Some(n), known_of(p, gives(o), G.classes.get(n))),
                 }
             }
 
             // What is known about these expressions. Nothing is added to the graph.
-            fn ask(p: Property, d: Derivation(p), G: Graph(p), vars, ts: List<Ty>, c: Terms(vars, ts)) → List<ℕ> → Answers(p, ts) {
+            fn ask(
+                p: Property,
+                d: Derivation(p),
+                G: Graph(p),
+                vars, ts: List<Ty>,
+                c: Terms(vars, ts),
+            ) → List<ℕ> → Answers(p, ts) {
                 match c {
                     none => λ _ => (),
                     var (t, _, x, _) with (rest) => λ xs => {
@@ -216,30 +257,43 @@ namespace Native {
                         let a := inside(xs);
                         let ns := answer_classes(p, takes(o))(a);
                         (asked(p, d, G, o, answer_facts(p, takes(o))(a), ns, find_all(p, G, o, ns)), rest(xs))
-                    }
+                    },
                 }
             }
         }
 
-        theorem find_all_is(p: Property, g, vals: Table<Value>, G: Graph(p), h: Holds(p, g, vals, G), o: Op, v: Vals(takes(o)), ns: Option<List<ℕ>>): Perhaps(λ(ns: List<ℕ>) => HeldAll(g, takes(o))(ns, v), ns) → At(g, Graph::find_all(p, G, o, ns), Value::mk(gives(o), compute(o)(v))) {
+        theorem find_all_is(
+            p: Property, g, vals: Table<Value>, G: Graph(p),
+            h: Holds(p, g, vals, G),
+            o: Op, v: Vals(takes(o)), ns: Option<List<ℕ>>,
+        ):
+            Perhaps(λ(ns: List<ℕ>) => HeldAll(g, takes(o))(ns, v), ns)
+                → At(g, Graph::find_all(p, G, o, ns), Value::mk(gives(o), compute(o)(v)))
+        {
             match ns {
                 None => λ _ => (),
                 Some(ns) => λ a => {
                     let go: (m: Option<ℕ>) → Graph::find(p, G, o, Graph::roots(p, G, ns)) = m → At(g, m, Value::mk(gives(o), compute(o)(v))) := λ m => match m {
                         None => λ _ => (),
                         Some(m) => λ q => match find_is(p, g, vals, G, h, o, Graph::roots(p, G, ns), m, q) {
-                            ⟨u, (y, j)⟩ => y.trans(mapped(Some::<Value>, node_gives(g, o, _, u, j, v, roots_are(p, g, vals, G, h, takes(o))(ns, v, a))))
-                        }
+                            ⟨u, (y, j)⟩ =>
+                                y.trans(mapped(Some::<Value>, node_gives(g, o, _, u, j, v, roots_are(p, g, vals, G, h, takes(o))(ns, v, a)))),
+                        },
                     };
                     go(_, Refl())
-                }
+                },
             }
         }
 
-        theorem known_true_right(p: Property, g, vals: Table<Value>, G: Graph(p), h: Holds(p, g, vals, G), v: Bool, n: Option<ℕ>): At(g, n, Value::mk(Ty::bit, v)) → Graph::known_true(p, G, n) → v = true {
+        theorem known_true_right(
+            p: Property, g, vals: Table<Value>, G: Graph(p),
+            h: Holds(p, g, vals, G),
+            v: Bool, n: Option<ℕ>,
+        ): At(g, n, Value::mk(Ty::bit, v)) → Graph::known_true(p, G, n) → v = true {
             match n {
                 None => λ _ no => impossible_ft(no),
-                Some(n) => λ x y => is_true_right(_, v)(y, p.only_right(Ty::bit, _, v, known_of_is(p, g, vals, G, h, Ty::bit, n, v, x, _)(Refl())))
+                Some(n) =>
+                    λ x y => is_true_right(_, v)(y, p.only_right(Ty::bit, _, v, known_of_is(p, g, vals, G, h, Ty::bit, n, v, x, _)(Refl()))),
             }
         }
 
@@ -248,34 +302,62 @@ namespace Native {
             leb_true(_, _, by omega)
         }
 
-        theorem stricter_right(p: Property, g, vals: Table<Value>, G: Graph(p), h: Holds(p, g, vals, G), o: Op): (v: Vals(takes(o))) → (ns: Option<List<ℕ>>) → Perhaps(λ(ns: List<ℕ>) => HeldAll(g, takes(o))(ns, v), ns) → Graph::stricter(p, G, o, ns) → p.Is(gives(o), Graph::certain(p, o), compute(o)(v)) {
+        theorem stricter_right(p: Property, g, vals: Table<Value>, G: Graph(p), h: Holds(p, g, vals, G), o: Op):
+            (v: Vals(takes(o)))
+                → (ns: Option<List<ℕ>>)
+                → Perhaps(λ(ns: List<ℕ>) => HeldAll(g, takes(o))(ns, v), ns)
+                → Graph::stricter(p, G, o, ns)
+                → p.Is(gives(o), Graph::certain(p, o), compute(o)(v))
+        {
             match o {
                 compare(k, w) => match k {
-                    at_most => λ v ns a y => carry(λ(b: Bool) => p.Is(Ty::bit, p.exactly(Ty::bit, true), b), _, _, below_so_at_most(bits(w), v.fst, v.snd.fst, known_true_right(p, g, vals, G, h, _, _)(find_all_is(p, g, vals, G, h, Op::compare(Compare::below, w), v, ns)(a), y)), p.exactly_right(Ty::bit, true)),
-                    _ => λ _ _ _ no => impossible_ft(no)
+                    at_most =>
+                        λ v ns a y => carry(λ(b: Bool) => p.Is(Ty::bit, p.exactly(Ty::bit, true), b), _, _, below_so_at_most(bits(w), v.fst, v.snd.fst, known_true_right(p, g, vals, G, h, _, _)(find_all_is(p, g, vals, G, h, Op::compare(Compare::below, w), v, ns)(a), y)), p.exactly_right(Ty::bit, true)),
+                    _ => λ _ _ _ no => impossible_ft(no),
                 },
-                _ => λ _ _ _ no => impossible_ft(no)
+                _ => λ _ _ _ no => impossible_ft(no),
             }
         }
 
-        theorem asked_is(p: Property, d: Derivation(p), g, vals: Table<Value>, G: Graph(p), h: Holds(p, g, vals, G), o: Op, v: Vals(takes(o)), k: Each(p, takes(o)), i: EachIs(p, takes(o), k, v), ns: Option<List<ℕ>>, a: Perhaps(λ(ns: List<ℕ>) => HeldAll(g, takes(o))(ns, v), ns), n: Option<ℕ>): At(g, n, Value::mk(gives(o), compute(o)(v))) → At(g, (Graph::asked(p, d, G, o, k, ns, n)).fst, Value::mk(gives(o), compute(o)(v))) × p.Is(gives(o), (Graph::asked(p, d, G, o, k, ns, n)).snd, compute(o)(v)) {
+        theorem asked_is(
+            p: Property, d: Derivation(p), g, vals: Table<Value>, G: Graph(p),
+            h: Holds(p, g, vals, G),
+            o: Op, v: Vals(takes(o)), k: Each(p, takes(o)),
+            i: EachIs(p, takes(o), k, v),
+            ns: Option<List<ℕ>>,
+            a: Perhaps(λ(ns: List<ℕ>) => HeldAll(g, takes(o))(ns, v), ns),
+            n: Option<ℕ>,
+        ):
+            At(g, n, Value::mk(gives(o), compute(o)(v)))
+                → At(g, Graph::asked(p, d, G, o, k, ns, n).fst, Value::mk(gives(o), compute(o)(v))) × p.Is(gives(o), Graph::asked(p, d, G, o, k, ns, n).snd, compute(o)(v))
+        {
             match n {
                 None => λ _ => {
                     let plain := one_of(d.allows(o, k), d.result(o, k), p.unknown(gives(o)));
-                    let go: (b: Bool) → Graph::stricter(p, G, o, ns) = b → p.Is(gives(o), match b {
-                        true => Graph::certain(p, o),
-                        false => plain
-                    }, compute(o)(v)) := λ b => match b {
+                    let go: (b: Bool) → Graph::stricter(p, G, o, ns) = b → p.Is(
+                        gives(o),
+                        match b {
+                            true => Graph::certain(p, o),
+                            false => plain,
+                        },
+                        compute(o)(v),
+                    ) := λ b => match b {
                         true => λ y => stricter_right(p, g, vals, G, h, o)(v, ns, a, y),
-                        false => λ _ => one_of_true(λ(a: p.About(gives(o))) => p.Is(gives(o), a, compute(o)(v)), d.allows(o, k), _, _, λ y => d.result_right(o, k, v, i, d.allows_right(o, k, v, i, y)), p.unknown_right(gives(o), _))
+                        false =>
+                            λ _ => one_of_true(λ(a: p.About(gives(o))) => p.Is(gives(o), a, compute(o)(v)), d.allows(o, k), _, _, λ y => d.result_right(o, k, v, i, d.allows_right(o, k, v, i, y)), p.unknown_right(gives(o), _)),
                     };
                     ((), go(_, Refl()))
                 },
-                Some(n) => λ x => (x, known_of_is(p, g, vals, G, h, gives(o), n, _, x, _)(Refl()))
+                Some(n) => λ x => (x, known_of_is(p, g, vals, G, h, gives(o), n, _, x, _)(Refl())),
             }
         }
 
-        theorem ask_is(p: Property, d: Derivation(p), g, vals: Table<Value>, G: Graph(p), h: Holds(p, g, vals, G), vars, ts: List<Ty>, c: Terms(vars, ts), xs: List<ℕ>, v: Vals(vars), a: HeldAll(g, vars)(xs, v)): AnswersAre(p, g, ts)(Graph::ask(p, d, G, vars, ts, c)(xs), worth(c, v)) {
+        theorem ask_is(
+            p: Property, d: Derivation(p), g, vals: Table<Value>, G: Graph(p),
+            h: Holds(p, g, vals, G),
+            vars, ts: List<Ty>, c: Terms(vars, ts), xs: List<ℕ>, v: Vals(vars),
+            a: HeldAll(g, vars)(xs, v),
+        ): AnswersAre(p, g, ts)(Graph::ask(p, d, G, vars, ts, c)(xs), worth(c, v)) {
             match c {
                 none => (),
                 var (t, _, x, _) with (rest) => {
@@ -285,34 +367,42 @@ namespace Native {
                 op(o, _, ys, _) with (inside, rest) => {
                     let ns := answer_classes_are(p, g, takes(o))(_, _, inside);
                     (asked_is(p, d, g, vals, G, h, o, worth(ys, v), _, answer_facts_are(p, g, takes(o))(_, _, inside), _, ns, _)(find_all_is(p, g, vals, G, h, o, worth(ys, v), _)(ns)), rest)
-                }
+                },
             }
         }
 
         // ## All of them true
+
         fn all_known(p: Property, n: ℕ) → Answers(p, tests(n)) → Bool {
             match n {
                 0 => λ _ => true,
                 _ + 1 with (ih) => λ a => match is_true(p.only(Ty::bit, a.fst.snd)) {
                     true => ih(a.snd),
-                    false => false
-                }
+                    false => false,
+                },
             }
         }
 
-        theorem all_known_right(p: Property, g: Table<Value>, n: ℕ): (a: Answers(p, tests(n))) → (v: Vals(tests(n))) → AnswersAre(p, g, tests(n))(a, v) → all_known(p, n)(a) = true → AllTrue(n)(v) {
+        theorem all_known_right(p: Property, g: Table<Value>, n: ℕ):
+            (a: Answers(p, tests(n)))
+                → (v: Vals(tests(n)))
+                → AnswersAre(p, g, tests(n))(a, v)
+                → all_known(p, n)(a) = true
+                → AllTrue(n)(v)
+        {
             match n {
                 0 => λ _ _ _ _ => (),
                 n + 1 with (ih) => λ a v i => {
                     let go: (b: Bool) → is_true(p.only(Ty::bit, a.fst.snd)) = b → (match b {
                         true => all_known(p, n)(a.snd),
-                        false => false
+                        false => false,
                     }) = true → AllTrue(Succ(n))(v) := λ b => match b {
-                        true => λ t q => (is_true_right(_, v.fst)(t, p.only_right(Ty::bit, a.fst.snd, v.fst, i.fst.snd)), ih(a.snd, v.snd, i.snd, q)),
-                        false => λ _ q => impossible_ft(q)
+                        true =>
+                            λ t q => (is_true_right(_, v.fst)(t, p.only_right(Ty::bit, a.fst.snd, v.fst, i.fst.snd)), ih(a.snd, v.snd, i.snd, q)),
+                        false => λ _ q => impossible_ft(q),
                     };
                     go(_, Refl())
-                }
+                },
             }
         }
     }

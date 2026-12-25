@@ -25,7 +25,7 @@ import x86::Std::Nat;
 record Env {
     cpu: CpuModel,
     // The registers when the instruction began.
-    start: Regs
+    start: Regs,
 }
 
 // Instruction semantics: a tree over a working copy of the registers.
@@ -36,7 +36,9 @@ namespace Sem {
 
     fn bind<α, β>(m: Sem(α), f: α → Sem(β)) → Sem(β) { λ c r => m(c, r).bind(λ x => f(x.fst, c, x.snd)) }
 
-    fn run(m: Sem(Unit), c: CpuModel, r: Regs) → Prog<Regs> { m(Env(cpu = c, start = r), r).bind(λ x => Prog::ret(x.snd)) }
+    fn run(m: Sem(Unit), c: CpuModel, r: Regs) → Prog<Regs> {
+        m(Env(cpu = c, start = r), r).bind(λ x => Prog::ret(x.snd))
+    }
 
     fn lift<α>(t: Prog<α>) → Sem(α) { λ _ r => t.bind(λ a => Prog::ret((a, r))) }
 
@@ -102,7 +104,7 @@ namespace Sem {
                 let b <- f(a);
                 let bs <- mapM(f, rest);
                 pure([b, ..bs])
-            }
+            },
         }
     }
 
@@ -112,7 +114,7 @@ namespace Sem {
             [a, ..rest] => {
                 <- f(a);
                 forM(f, rest)
-            }
+            },
         }
     }
 
@@ -129,7 +131,7 @@ namespace Sem {
             inr(x) => {
                 <- modifyRegs(λ _ => x.snd);
                 pure(x.fst)
-            }
+            },
         }
     }
 
@@ -188,7 +190,7 @@ namespace Sem {
         let usual := (<- cpu).hasQuirk(q);
         match q.liftedBy() {
             Some(d) => usually(d, usual),
-            None => pure(usual)
+            None => pure(usual),
         }
     }
 
@@ -203,7 +205,9 @@ namespace Sem {
         if (<- shows(Choice::free(u))) {
             let x <- anyBits(n);
             pure(λ _ => x)
-        } else { pure((<- cpu).result(u, n)) }
+        } else {
+            pure((<- cpu).result(u, n))
+        }
     }
 
     // The processor's own value for `f`. A value that is not `ok` is replaced by `exact`.
@@ -213,12 +217,16 @@ namespace Sem {
     }
 
     // Two computations whose accesses may interleave under `order`. Register changes are dropped.
-    fn parUnder<α, β>(order: Choice, x: Sem(α), y: Sem(β)) → Sem(α × β) { lift(Prog::par(order, (<- x.detach()), (<- y.detach()))) }
+    fn parUnder<α, β>(order: Choice, x: Sem(α), y: Sem(β)) → Sem(α × β) {
+        lift(Prog::par(order, (<- x.detach()), (<- y.detach())))
+    }
 
     fn par<α, β>(x: Sem(α), y: Sem(β)) → Sem(α × β) { parUnder(Choice::accessesReorder, x, y) }
 
     // As `parUnder`, for a list.
-    fn parAllUnder<α>(order: Choice, ms: List<Sem(α)>) → Sem(List<α>) { lift(Prog::parAll(order, (<- mapM(detach, ms)))) }
+    fn parAllUnder<α>(order: Choice, ms: List<Sem(α)>) → Sem(List<α>) {
+        lift(Prog::parAll(order, (<- mapM(detach, ms))))
+    }
 
     fn parAll<α>(ms: List<Sem(α)>) → Sem(List<α>) { parAllUnder(Choice::accessesReorder, ms) }
 

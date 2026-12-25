@@ -43,8 +43,10 @@ namespace PortInstr {
             inPort(sz, None) => Form::op(0xEC, [], [GeneralField::portSize(sz)]),
             outPort(sz, Some(port)) => Form::op(0xE6, [], [GeneralField::portSize(sz), Field::imm8(port)]),
             outPort(sz, None) => Form::op(0xEE, [], [GeneralField::portSize(sz)]),
-            ins(sz, asz, n) => Form::op(0x6C, [], [GeneralField::portSize(sz), Field::addressSize(asz), GeneralField::times(n)]),
-            outs(sz, s, asz, n) => Form::op(0x6E, [], [GeneralField::portSize(sz), Field::dataSeg(s), Field::addressSize(asz), GeneralField::times(n)])
+            ins(sz, asz, n) =>
+                Form::op(0x6C, [], [GeneralField::portSize(sz), Field::addressSize(asz), GeneralField::times(n)]),
+            outs(sz, s, asz, n) =>
+                Form::op(0x6E, [], [GeneralField::portSize(sz), Field::dataSeg(s), Field::addressSize(asz), GeneralField::times(n)]),
         }
     }
 }

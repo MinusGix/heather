@@ -1,18 +1,18 @@
 fn pred(n: ℕ) → ℕ {
     match n {
         0 => 0,
-        k + 1 => k
+        k + 1 => k,
     }
 }
 
 inductive Bool {
     False,
-    True
+    True,
 }
 
 inductive Or<P, Q> {
     Inl(p: P),
-    Inr(q: Q)
+    Inr(q: Q),
 }
 
 theorem sym<A>({ x, y: A }, h: x = y): y = x { by rw(h) }
@@ -32,7 +32,7 @@ fn lt_or_ge(n, m: ℕ) → Or::<n < m, m <= n> {
     match n generalizing (m) {
         0 => match m {
             0 => Inr(nn(0)),
-            k + 1 => Inl(up(0, k, nn(k)))
+            k + 1 => Inl(up(0, k, nn(k))),
         },
         k + 1 with (ih) => match m {
             0 => Inr(nn(Succ(k))),
@@ -100,7 +100,7 @@ fn maxN(a, b: ℕ) → ℕ {
         0 => b,
         i + 1 with (ih) => match b {
             0 => Succ(i),
-            j + 1 => Succ(ih(j))
+            j + 1 => Succ(ih(j)),
         },
     }
 }
@@ -112,7 +112,7 @@ theorem boundL(a, b: ℕ): a <= maxN(a, b) {
         0 => nn(b),
         i + 1 with (ih) => match b {
             0 => sameLe(Succ(i)),
-            j + 1 => up(i, maxN(i, j), ih(j))
+            j + 1 => up(i, maxN(i, j), ih(j)),
         },
     }
 }
@@ -122,7 +122,7 @@ theorem boundR(a, b: ℕ): b <= maxN(a, b) {
         0 => sameLe(b),
         i + 1 with (ih) => match b {
             0 => nn(Succ(i)),
-            j + 1 => up(j, maxN(i, j), ih(j))
+            j + 1 => up(j, maxN(i, j), ih(j)),
         },
     }
 }
@@ -182,18 +182,18 @@ fn k0_loose_bvars(e: K0Expr) → ℕ {
 
 inductive List<A> {
     Nil,
-    Cons(x: A, xs: List<A>)
+    Cons(x: A, xs: List<A>),
 }
 
 inductive Option<A> {
     None,
-    Some(x: A)
+    Some(x: A),
 }
 
 fn bind<A, B>(o: Option<A>, k: A → Option<B>) → Option<B> {
     match o {
         None => None,
-        Some(x) => k(x)
+        Some(x) => k(x),
     }
 }
 
@@ -202,7 +202,7 @@ fn nth<A>(xs: List<A>, i: ℕ) → Option<A> {
         [] => None,
         [x, ..rest] with (ih) => match i {
             0 => Some(x),
-            j + 1 => ih(j)
+            j + 1 => ih(j),
         },
     }
 }
@@ -210,13 +210,13 @@ fn nth<A>(xs: List<A>, i: ℕ) → Option<A> {
 fn snoc<A>(xs: List<A>, x: A) → List<A> {
     match xs {
         [] => [x],
-        [y, ..rest] with (ih) => [y, ..ih]
+        [y, ..rest] with (ih) => [y, ..ih],
     }
 }
 
 struct K0Decl {
     ty: K0Expr,
-    body: Option<K0Expr>
+    body: Option<K0Expr>,
 }
 
 theorem rebuild(d: K0Decl): d = K0Decl::mk(d.ty, d.body) { Refl() }
@@ -242,7 +242,7 @@ fn k0_ctx_push(ctx: K0Ctx, ty: K0Expr) → K0Ctx { [ty, ..ctx] }
 fn k0_nat_ltb(a, b: ℕ) → Bool {
     match lt_or_ge(a, b) {
         Inl(_) => True,
-        Inr(_) => False
+        Inr(_) => False,
     }
 }
 
@@ -251,7 +251,7 @@ fn k0_nat_eqb(a, b: ℕ) → Bool {
         Inl(_) => False,
         Inr(_) => match lt_or_ge(b, a) {
             Inl(_) => False,
-            Inr(_) => True
-        }
+            Inr(_) => True,
+        },
     }
 }

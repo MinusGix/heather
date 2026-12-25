@@ -17,19 +17,19 @@ record VmxRoot {
     // The structures held on the chip until VMCLEAR.
     active: List<PAddr × Vmcs>,
     // Each of them as its last exit left it. VMRESUME may skip checks of fields unchanged since.
-    left: List<PAddr × Vmcs>
+    left: List<PAddr × Vmcs>,
 }
 
 // When a loop of PAUSE instructions began, and when it last paused.
 record PauseLoop {
     first: ℕ,
-    last: ℕ
+    last: ℕ,
 }
 
 // When a deep wait began, and when the preemption timer was then due.
 record DeepWait {
     since: ℕ,
-    due: ℕ
+    due: ℕ,
 }
 
 // When the present instruction may time out, when a chain of exceptions is sure to, how long
@@ -38,7 +38,7 @@ record Timeout {
     earliest: ℕ,
     latest: ℕ,
     chained: ℕ,
-    retries: ℕ
+    retries: ℕ,
 }
 
 namespace Timeout {
@@ -75,5 +75,5 @@ record VmxGuest {
     oneElement: Bool,
     pauses: Option<PauseLoop>,
     deepWait: Option<DeepWait>,
-    timeout: Option<Timeout>
+    timeout: Option<Timeout>,
 }

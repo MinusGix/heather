@@ -20,16 +20,20 @@ namespace Native {
     namespace Optimize {
         struct Range {
             lo: ℕ,
-            hi: ℕ
+            hi: ℕ,
         }
 
         fn Within(r: Range, x: ℕ) → Sort { (r.lo <= x) × (x <= r.hi) }
 
         // What is right in both cases, where each knows how the test came out.
-        theorem either_way<A>(P: A → Sort, first: Bool, a, b: A, i: first = true → P(a), j: first = false → P(b)): P(one_of(first, a, b)) {
+        theorem either_way<A>(
+            P: A → Sort, first: Bool, a, b: A,
+            i: first = true → P(a),
+            j: first = false → P(b),
+        ): P(one_of(first, a, b)) {
             match first {
                 true => i(Refl()),
-                false => j(Refl())
+                false => j(Refl()),
             }
         }
 
@@ -59,24 +63,35 @@ namespace Native {
 
         theorem just_right(x: ℕ): Within(Range::just(x), x) { (le_refl(_), le_refl(_)) }
 
-        theorem meet_right(a, b: Range, x: ℕ, i: Within(a, x), j: Within(b, x)): Within(a.meet(b), x) { (max_le(a.lo, b.lo, x, i.fst, j.fst), le_min(a.hi, b.hi, x, i.snd, j.snd)) }
+        theorem meet_right(a, b: Range, x: ℕ, i: Within(a, x), j: Within(b, x)): Within(a.meet(b), x) {
+            (max_le(a.lo, b.lo, x, i.fst, j.fst), le_min(a.hi, b.hi, x, i.snd, j.snd))
+        }
 
         theorem join_right(a, b: Range, x: ℕ): Within(a, x) ∨ Within(b, x) → Within(a.join(b), x) {
             λ i => match i {
-                Inl(i) => (le_trans(_, _, _, min_le_l(a.lo, b.lo), i.fst), le_trans(_, _, _, i.snd, le_max_l(a.hi, b.hi))),
-                Inr(i) => (le_trans(_, _, _, min_le_r(a.lo, b.lo), i.fst), le_trans(_, _, _, i.snd, le_max_r(a.hi, b.hi)))
+                Inl(i) =>
+                    (le_trans(_, _, _, min_le_l(a.lo, b.lo), i.fst), le_trans(_, _, _, i.snd, le_max_l(a.hi, b.hi))),
+                Inr(i) =>
+                    (le_trans(_, _, _, min_le_r(a.lo, b.lo), i.fst), le_trans(_, _, _, i.snd, le_max_r(a.hi, b.hi))),
             }
         }
 
         theorem within(r: Range, x: ℕ, i: r.lo <= x, j: x <= r.hi): Within(r, x) { (i, j) }
 
         // ## Forward
+
         namespace Range {
-            fn plus(n: ℕ, a, b: Range) → Range { one_of(leb(a.hi + b.hi, sub(pow(2, n), 1)), Range::mk(a.lo + b.lo, a.hi + b.hi), one_of(leb(pow(2, n), a.lo + b.lo), Range::mk(sub(a.lo + b.lo, pow(2, n)), sub(a.hi + b.hi, pow(2, n))), all(n))) }
+            fn plus(n: ℕ, a, b: Range) → Range {
+                one_of(leb(a.hi + b.hi, sub(pow(2, n), 1)), Range::mk(a.lo + b.lo, a.hi + b.hi), one_of(leb(pow(2, n), a.lo + b.lo), Range::mk(sub(a.lo + b.lo, pow(2, n)), sub(a.hi + b.hi, pow(2, n))), all(n)))
+            }
 
-            fn minus(n: ℕ, a, b: Range) → Range { one_of(leb(b.hi, a.lo), Range::mk(sub(a.lo, b.hi), sub(a.hi, b.lo)), one_of(leb(Succ(a.hi), b.lo), Range::mk(sub(a.lo + pow(2, n), b.hi), sub(a.hi + pow(2, n), b.lo)), all(n))) }
+            fn minus(n: ℕ, a, b: Range) → Range {
+                one_of(leb(b.hi, a.lo), Range::mk(sub(a.lo, b.hi), sub(a.hi, b.lo)), one_of(leb(Succ(a.hi), b.lo), Range::mk(sub(a.lo + pow(2, n), b.hi), sub(a.hi + pow(2, n), b.lo)), all(n)))
+            }
 
-            fn times(n: ℕ, a, b: Range) → Range { one_of(leb(mul(a.hi, b.hi), sub(pow(2, n), 1)), Range::mk(mul(a.lo, b.lo), mul(a.hi, b.hi)), all(n)) }
+            fn times(n: ℕ, a, b: Range) → Range {
+                one_of(leb(mul(a.hi, b.hi), sub(pow(2, n), 1)), Range::mk(mul(a.lo, b.lo), mul(a.hi, b.hi)), all(n))
+            }
 
             fn both(a, b: Range) → Range { Range::mk(0, min(a.hi, b.hi)) }
 
@@ -91,46 +106,109 @@ namespace Native {
                     times => times(n, a, b),
                     both => a.both(b),
                     either => either(n, a, b),
-                    differ => differ(n, a, b)
+                    differ => differ(n, a, b),
                 }
             }
         }
 
-        theorem plus_within(n: ℕ, a, b: Range, x, y: BitVec(n), i: a.lo <= x.toNat(), j: x.toNat() <= a.hi, k: b.lo <= y.toNat(), l: y.toNat() <= b.hi): Within(Range::plus(n, a, b), (x + y).toNat()) {
-            either_way(λ r => Within(r, (x + y).toNat()), _, _, _, λ t => {
-                let h := yes_le(_, _, t);
-                (by omega, by omega)
-            }, λ _ => either_way(λ r => Within(r, (x + y).toNat()), _, _, _, λ t => {
-                let h := yes_le(_, _, t);
-                (by omega, by omega)
-            }, λ _ => all_right(n, x + y)))
+        theorem plus_within(
+            n: ℕ, a, b: Range, x, y: BitVec(n),
+            i: a.lo <= x.toNat(),
+            j: x.toNat() <= a.hi,
+            k: b.lo <= y.toNat(),
+            l: y.toNat() <= b.hi,
+        ): Within(Range::plus(n, a, b), (x + y).toNat()) {
+            either_way(
+                λ r => Within(r, (x + y).toNat()),
+                _,
+                _,
+                _,
+                λ t => {
+                    let h := yes_le(_, _, t);
+                    (by omega, by omega)
+                },
+                λ _ => either_way(
+                    λ r => Within(r, (x + y).toNat()),
+                    _,
+                    _,
+                    _,
+                    λ t => {
+                        let h := yes_le(_, _, t);
+                        (by omega, by omega)
+                    },
+                    λ _ => all_right(n, x + y),
+                ),
+            )
         }
 
-        theorem minus_within(n: ℕ, a, b: Range, x, y: BitVec(n), i: a.lo <= x.toNat(), j: x.toNat() <= a.hi, k: b.lo <= y.toNat(), l: y.toNat() <= b.hi): Within(Range::minus(n, a, b), (x - y).toNat()) {
-            either_way(λ r => Within(r, (x - y).toNat()), _, _, _, λ t => {
-                let h := yes_le(_, _, t);
-                (by omega, by omega)
-            }, λ _ => either_way(λ r => Within(r, (x - y).toNat()), _, _, _, λ t => {
-                let h := yes_le(_, _, t);
-                (by omega, by omega)
-            }, λ _ => all_right(n, x - y)))
+        theorem minus_within(
+            n: ℕ, a, b: Range, x, y: BitVec(n),
+            i: a.lo <= x.toNat(),
+            j: x.toNat() <= a.hi,
+            k: b.lo <= y.toNat(),
+            l: y.toNat() <= b.hi,
+        ): Within(Range::minus(n, a, b), (x - y).toNat()) {
+            either_way(
+                λ r => Within(r, (x - y).toNat()),
+                _,
+                _,
+                _,
+                λ t => {
+                    let h := yes_le(_, _, t);
+                    (by omega, by omega)
+                },
+                λ _ => either_way(
+                    λ r => Within(r, (x - y).toNat()),
+                    _,
+                    _,
+                    _,
+                    λ t => {
+                        let h := yes_le(_, _, t);
+                        (by omega, by omega)
+                    },
+                    λ _ => all_right(n, x - y),
+                ),
+            )
         }
 
-        theorem times_within(n: ℕ, a, b: Range, x, y: BitVec(n), i: a.lo <= x.toNat(), j: x.toNat() <= a.hi, k: b.lo <= y.toNat(), l: y.toNat() <= b.hi): Within(Range::times(n, a, b), (x * y).toNat()) {
-            either_way(λ r => Within(r, (x * y).toNat()), _, _, _, λ t => {
-                let h := yes_le(_, _, t);
-                let low := mul_le_mono(_, _, _, _, i, k);
-                let high := mul_le_mono(_, _, _, _, j, l);
-                (by omega, by omega)
-            }, λ _ => all_right(n, x * y))
+        theorem times_within(
+            n: ℕ, a, b: Range, x, y: BitVec(n),
+            i: a.lo <= x.toNat(),
+            j: x.toNat() <= a.hi,
+            k: b.lo <= y.toNat(),
+            l: y.toNat() <= b.hi,
+        ): Within(Range::times(n, a, b), (x * y).toNat()) {
+            either_way(
+                λ r => Within(r, (x * y).toNat()),
+                _,
+                _,
+                _,
+                λ t => {
+                    let h := yes_le(_, _, t);
+                    let low := mul_le_mono(_, _, _, _, i, k);
+                    let high := mul_le_mono(_, _, _, _, j, l);
+                    (by omega, by omega)
+                },
+                λ _ => all_right(n, x * y),
+            )
         }
 
-        theorem both_within(n: ℕ, a, b: Range, x, y: BitVec(n), j: x.toNat() <= a.hi, l: y.toNat() <= b.hi): Within(a.both(b), (x & y).toNat()) {
+        theorem both_within(
+            n: ℕ, a, b: Range, x, y: BitVec(n),
+            j: x.toNat() <= a.hi,
+            l: y.toNat() <= b.hi,
+        ): Within(a.both(b), (x & y).toNat()) {
             let h: (x & y).toNat() <= min(a.hi, b.hi) := by omega;
             (nonneg(_), h)
         }
 
-        theorem either_within(n: ℕ, a, b: Range, x, y: BitVec(n), i: a.lo <= x.toNat(), j: x.toNat() <= a.hi, k: b.lo <= y.toNat(), l: y.toNat() <= b.hi): Within(Range::either(n, a, b), (x | y).toNat()) {
+        theorem either_within(
+            n: ℕ, a, b: Range, x, y: BitVec(n),
+            i: a.lo <= x.toNat(),
+            j: x.toNat() <= a.hi,
+            k: b.lo <= y.toNat(),
+            l: y.toNat() <= b.hi,
+        ): Within(Range::either(n, a, b), (x | y).toNat()) {
             let g: max(a.lo, b.lo) <= (x | y).toNat() := by omega;
             let h: (x | y).toNat() <= min(a.hi + b.hi, sub(pow(2, n), 1)) := by omega;
             (g, h)
@@ -138,7 +216,7 @@ namespace Native {
 
         theorem xor_bit(a, b: Bool): ((a || b) && ! (a && b)) = a.xor(b) {
             match (a, b) {
-                _ => Refl()
+                _ => Refl(),
             }
         }
 
@@ -159,25 +237,34 @@ namespace Native {
             carry(λ(z: BitVec(n)) => z.toNat() <= x.toNat() + y.toNat(), _, _, xor_as_or(n, x, y), go)
         }
 
-        theorem differ_within(n: ℕ, a, b: Range, x, y: BitVec(n), j: x.toNat() <= a.hi, l: y.toNat() <= b.hi): Within(Range::differ(n, a, b), x.bxor(y).toNat()) {
+        theorem differ_within(
+            n: ℕ, a, b: Range, x, y: BitVec(n),
+            j: x.toNat() <= a.hi,
+            l: y.toNat() <= b.hi,
+        ): Within(Range::differ(n, a, b), x.bxor(y).toNat()) {
             let z := x.bxor(y);
             let g: z.toNat() <= x.toNat() + y.toNat() := xor_le(n, x, y);
             let h: z.toNat() <= min(a.hi + b.hi, sub(pow(2, n), 1)) := by omega;
             (nonneg(_), h)
         }
 
-        theorem arith_within(k: Arith, n: ℕ, a, b: Range, x, y: BitVec(n), i: Within(a, x.toNat()), j: Within(b, y.toNat())): Within(Range::arith(k, n, a, b), arith_of(k, x, y).toNat()) {
+        theorem arith_within(
+            k: Arith, n: ℕ, a, b: Range, x, y: BitVec(n),
+            i: Within(a, x.toNat()),
+            j: Within(b, y.toNat()),
+        ): Within(Range::arith(k, n, a, b), arith_of(k, x, y).toNat()) {
             match k {
                 plus => plus_within(n, a, b, x, y, i.fst, i.snd, j.fst, j.snd),
                 minus => minus_within(n, a, b, x, y, i.fst, i.snd, j.fst, j.snd),
                 times => times_within(n, a, b, x, y, i.fst, i.snd, j.fst, j.snd),
                 both => both_within(n, a, b, x, y, i.snd, j.snd),
                 either => either_within(n, a, b, x, y, i.fst, i.snd, j.fst, j.snd),
-                differ => differ_within(n, a, b, x, y, i.snd, j.snd)
+                differ => differ_within(n, a, b, x, y, i.snd, j.snd),
             }
         }
 
         // ## One argument
+
         namespace Range {
             fn unary(k: Unary, n: ℕ, a: Range) → Range {
                 match k {
@@ -185,7 +272,7 @@ namespace Native {
                     negate => all(n),
                     count_ones => Range::mk(0, n),
                     leading_zeros => Range::mk(0, n),
-                    trailing_zeros => Range::mk(0, n)
+                    trailing_zeros => Range::mk(0, n),
                 }
             }
         }
@@ -194,40 +281,54 @@ namespace Native {
             let ones := BitVec::all_ones(n := n);
             let a: ones.toNat() + 1 = pow(2, n) := BitVec::toNat_all_ones(n);
             let b := BitVec::toNat_band_add_complement(n, ones, x);
-            let c: (ones & x).toNat() = x.toNat() := map_eq(λ(z: BitVec(n)) => z.toNat(), _, _, BitVec::band_all_ones_l(n, x));
-            let d: (ones & x.complement()).toNat() = x.complement().toNat() := map_eq(λ(z: BitVec(n)) => z.toNat(), _, _, BitVec::band_all_ones_l(n, x.complement()));
+            let c: (ones & x).toNat() = x.toNat() :=
+                map_eq(λ(z: BitVec(n)) => z.toNat(), _, _, BitVec::band_all_ones_l(n, x));
+            let d: (ones & x.complement()).toNat() = x.complement().toNat() :=
+                map_eq(λ(z: BitVec(n)) => z.toNat(), _, _, BitVec::band_all_ones_l(n, x.complement()));
             by omega
         }
 
-        theorem flip_within(n, lo, hi: ℕ, x: BitVec(n), i: lo <= x.toNat(), j: x.toNat() <= hi): Within(Range::mk(sub(sub(pow(2, n), 1), hi), sub(sub(pow(2, n), 1), lo)), x.complement().toNat()) {
+        theorem flip_within(n, lo, hi: ℕ, x: BitVec(n), i: lo <= x.toNat(), j: x.toNat() <= hi):
+            Within(Range::mk(sub(sub(pow(2, n), 1), hi), sub(sub(pow(2, n), 1), lo)), x.complement().toNat())
+        {
             let f := flipped(n, x);
             (by omega, by omega)
         }
 
-        theorem count_within(n, c: ℕ, x: BitVec(n), e: x.toNat() = c, h: c <= n): Within(Range::mk(0, n), x.toNat()) { (nonneg(_), carry(λ(m: ℕ) => m <= n, _, _, e, h)) }
+        theorem count_within(n, c: ℕ, x: BitVec(n), e: x.toNat() = c, h: c <= n): Within(Range::mk(0, n), x.toNat()) {
+            (nonneg(_), carry(λ(m: ℕ) => m <= n, _, _, e, h))
+        }
 
-        theorem unary_within(k: Unary, n: ℕ, a: Range, x: BitVec(n), i: Within(a, x.toNat())): Within(Range::unary(k, n, a), unary_of(k, x).toNat()) {
+        theorem unary_within(
+            k: Unary, n: ℕ, a: Range, x: BitVec(n),
+            i: Within(a, x.toNat()),
+        ): Within(Range::unary(k, n, a), unary_of(k, x).toNat()) {
             match k {
                 flip_bits => flip_within(n, a.lo, a.hi, x, i.fst, i.snd),
                 negate => all_right(n, _),
                 count_ones => count_within(n, _, _, BitVec::popcount_toNat(x), BitVec::count_ones_le(n, x)),
                 leading_zeros => count_within(n, _, _, BitVec::clz_toNat(x), BitVec::leading_zeros_le(x)),
-                trailing_zeros => count_within(n, _, _, BitVec::ctz_toNat(x), BitVec::trailing_zeros_le(n, x))
+                trailing_zeros => count_within(n, _, _, BitVec::ctz_toNat(x), BitVec::trailing_zeros_le(n, x)),
             }
         }
 
         // ## Shifts and divisions
+
         // The count is tested first, so no large power is computed.
         namespace Range {
-            fn left(n: ℕ, a, b: Range) → Range { one_of(leb(b.hi, n), one_of(leb(mul(pow(2, b.hi), a.hi), sub(pow(2, n), 1)), Range::mk(mul(pow(2, b.lo), a.lo), mul(pow(2, b.hi), a.hi)), all(n)), all(n)) }
+            fn left(n: ℕ, a, b: Range) → Range {
+                one_of(leb(b.hi, n), one_of(leb(mul(pow(2, b.hi), a.hi), sub(pow(2, n), 1)), Range::mk(mul(pow(2, b.lo), a.lo), mul(pow(2, b.hi), a.hi)), all(n)), all(n))
+            }
 
-            fn right(n: ℕ, a, b: Range) → Range { one_of(leb(b.hi, n), Range::mk(div(a.lo, pow(2, b.hi)), div(a.hi, pow(2, b.lo))), Range::mk(0, a.hi)) }
+            fn right(n: ℕ, a, b: Range) → Range {
+                one_of(leb(b.hi, n), Range::mk(div(a.lo, pow(2, b.hi)), div(a.hi, pow(2, b.lo))), Range::mk(0, a.hi))
+            }
 
             fn shift(k: Shift, n: ℕ, a, b: Range) → Range {
                 match k {
                     left => left(n, a, b),
                     right => right(n, a, b),
-                    _ => all(n)
+                    _ => all(n),
                 }
             }
 
@@ -237,7 +338,7 @@ namespace Native {
                     quotient => Range::mk(div(a.lo, b.hi), div(a.hi, max(b.lo, 1))),
                     remainder => one_of(leb(Succ(a.hi), b.lo), a, Range::mk(0, min(a.hi, sub(b.hi, 1)))),
                     signed_quotient => all(n),
-                    signed_remainder => all(n)
+                    signed_remainder => all(n),
                 }
             }
         }
@@ -253,58 +354,109 @@ namespace Native {
             })
         }
 
-        theorem left_within(n: ℕ, a, b: Range, x: BitVec(n), y: ℕ, i: Within(a, x.toNat()), j: Within(b, y)): Within(Range::left(n, a, b), x.shift_left(y).toNat()) {
+        theorem left_within(
+            n: ℕ, a, b: Range, x: BitVec(n), y: ℕ,
+            i: Within(a, x.toNat()),
+            j: Within(b, y),
+        ): Within(Range::left(n, a, b), x.shift_left(y).toNat()) {
             let P := λ(r: Range) => Within(r, x.shift_left(y).toNat());
-            either_way(P, _, _, _, λ _ => either_way(P, _, _, _, λ t => {
-                let h := yes_le(_, _, t);
-                let low := mul_le_mono(_, _, _, _, powers(_, _, j.fst), i.fst);
-                let high := mul_le_mono(_, _, _, _, powers(_, _, j.snd), i.snd);
-                let known := Word::shift_left_known(n, x, y);
-                (by omega, by omega)
-            }, λ _ => all_right(n, _)), λ _ => all_right(n, _))
+            either_way(
+                P,
+                _,
+                _,
+                _,
+                λ _ => either_way(
+                    P,
+                    _,
+                    _,
+                    _,
+                    λ t => {
+                        let h := yes_le(_, _, t);
+                        let low := mul_le_mono(_, _, _, _, powers(_, _, j.fst), i.fst);
+                        let high := mul_le_mono(_, _, _, _, powers(_, _, j.snd), i.snd);
+                        let known := Word::shift_left_known(n, x, y);
+                        (by omega, by omega)
+                    },
+                    λ _ => all_right(n, _),
+                ),
+                λ _ => all_right(n, _),
+            )
         }
 
-        theorem right_within(n: ℕ, a, b: Range, x: BitVec(n), y: ℕ, i: Within(a, x.toNat()), j: Within(b, y)): Within(Range::right(n, a, b), x.shift_right(y).toNat()) {
+        theorem right_within(
+            n: ℕ, a, b: Range, x: BitVec(n), y: ℕ,
+            i: Within(a, x.toNat()),
+            j: Within(b, y),
+        ): Within(Range::right(n, a, b), x.shift_right(y).toNat()) {
             let P := λ(r: Range) => Within(r, x.shift_right(y).toNat());
-            either_way(P, _, _, _, λ _ => carry(λ(m: ℕ) => Within(Range::mk(div(a.lo, pow(2, b.hi)), div(a.hi, pow(2, b.lo))), m), _, _, BitVec::toNat_shift_right(n, x, y), (div_le_div(_, _, _, _, i.fst, powers(_, _, j.snd), pow_two_pos(_)), div_le_div(_, _, _, _, i.snd, powers(_, _, j.fst), pow_two_pos(_)))), λ _ => (nonneg(_), le_trans(_, _, _, (Word::shift_right_known(n, x, y)).left, i.snd)))
+            either_way(P, _, _, _, λ _ => carry(λ(m: ℕ) => Within(Range::mk(div(a.lo, pow(2, b.hi)), div(a.hi, pow(2, b.lo))), m), _, _, BitVec::toNat_shift_right(n, x, y), (div_le_div(_, _, _, _, i.fst, powers(_, _, j.snd), pow_two_pos(_)), div_le_div(_, _, _, _, i.snd, powers(_, _, j.fst), pow_two_pos(_)))), λ _ => (nonneg(_), le_trans(_, _, _, Word::shift_right_known(n, x, y).left, i.snd)))
         }
 
-        theorem shift_within(k: Shift, n: ℕ, a, b: Range, x, y: BitVec(n), i: Within(a, x.toNat()), j: Within(b, y.toNat())): Within(Range::shift(k, n, a, b), shift_of(k, x, y).toNat()) {
+        theorem shift_within(
+            k: Shift, n: ℕ, a, b: Range, x, y: BitVec(n),
+            i: Within(a, x.toNat()),
+            j: Within(b, y.toNat()),
+        ): Within(Range::shift(k, n, a, b), shift_of(k, x, y).toNat()) {
             match k {
                 left => left_within(n, a, b, x, _, i, j),
                 right => right_within(n, a, b, x, _, i, j),
-                _ => all_right(n, _)
+                _ => all_right(n, _),
             }
         }
 
         theorem not_zero(n: ℕ, y: BitVec(n), h: y.eq_bit(BitVec::zero) = false): 0 < y.toNat() {
-            let go: (y.toNat() = 0 → Empty) := λ e => BitVec::ne_of_eq_bit(n, y, BitVec::zero, h)(BitVec::toNat_inj(_, _, e.trans(BitVec::toNat_zero(n).symm)));
+            let go: (y.toNat() = 0 → Empty) :=
+                λ e => BitVec::ne_of_eq_bit(n, y, BitVec::zero, h)(BitVec::toNat_inj(_, _, e.trans(BitVec::toNat_zero(n).symm)));
             by omega
         }
 
-        theorem quotient_within(n: ℕ, a, b: Range, x, y: BitVec(n), i: Within(a, x.toNat()), j: Within(b, y.toNat()), p: 0 < y.toNat()): Within(Range::divide(Divide::quotient, n, a, b), x.udiv(y).toNat()) { carry(λ(m: ℕ) => Within(Range::mk(div(a.lo, b.hi), div(a.hi, max(b.lo, 1))), m), _, _, BitVec::toNat_udiv(x, y, p).symm, (div_le_div(_, _, _, _, i.fst, j.snd, p), div_le_div(_, _, _, _, i.snd, max_le(_, _, _, j.fst, p), le_max_r(b.lo, 1)))) }
+        theorem quotient_within(
+            n: ℕ, a, b: Range, x, y: BitVec(n),
+            i: Within(a, x.toNat()),
+            j: Within(b, y.toNat()),
+            p: 0 < y.toNat(),
+        ): Within(Range::divide(Divide::quotient, n, a, b), x.udiv(y).toNat()) {
+            carry(λ(m: ℕ) => Within(Range::mk(div(a.lo, b.hi), div(a.hi, max(b.lo, 1))), m), _, _, BitVec::toNat_udiv(x, y, p).symm, (div_le_div(_, _, _, _, i.fst, j.snd, p), div_le_div(_, _, _, _, i.snd, max_le(_, _, _, j.fst, p), le_max_r(b.lo, 1))))
+        }
 
-        theorem remainder_within(n: ℕ, a, b: Range, x, y: BitVec(n), i: Within(a, x.toNat()), j: Within(b, y.toNat()), p: 0 < y.toNat()): Within(Range::divide(Divide::remainder, n, a, b), x.urem(y).toNat()) {
+        theorem remainder_within(
+            n: ℕ, a, b: Range, x, y: BitVec(n),
+            i: Within(a, x.toNat()),
+            j: Within(b, y.toNat()),
+            p: 0 < y.toNat(),
+        ): Within(Range::divide(Divide::remainder, n, a, b), x.urem(y).toNat()) {
             let e := BitVec::toNat_urem(x, y);
             let k := i.snd;
             let l := j.snd;
-            either_way(λ(r: Range) => Within(r, x.urem(y).toNat()), _, _, _, λ t => {
-                let less := mod_of_lt(x.toNat(), y.toNat(), le_trans(_, _, _, nat_lift_le(_, _, i.snd), le_trans(_, _, _, yes_le(_, _, t), j.fst)));
-                carry(λ(m: ℕ) => Within(a, m), _, _, e.trans(less), i)
-            }, λ _ => {
-                let low := mod_lt(x.toNat(), y.toNat(), p);
-                let up := mod_le(x.toNat(), y.toNat());
-                let h: x.urem(y).toNat() <= min(a.hi, sub(b.hi, 1)) := by omega;
-                (nonneg(_), h)
-            })
+            either_way(
+                λ(r: Range) => Within(r, x.urem(y).toNat()),
+                _,
+                _,
+                _,
+                λ t => {
+                    let less :=
+                        mod_of_lt(x.toNat(), y.toNat(), le_trans(_, _, _, nat_lift_le(_, _, i.snd), le_trans(_, _, _, yes_le(_, _, t), j.fst)));
+                    carry(λ(m: ℕ) => Within(a, m), _, _, e.trans(less), i)
+                },
+                λ _ => {
+                    let low := mod_lt(x.toNat(), y.toNat(), p);
+                    let up := mod_le(x.toNat(), y.toNat());
+                    let h: x.urem(y).toNat() <= min(a.hi, sub(b.hi, 1)) := by omega;
+                    (nonneg(_), h)
+                },
+            )
         }
 
-        theorem divide_within(k: Divide, n: ℕ, a, b: Range, x, y: BitVec(n), i: Within(a, x.toNat()), j: Within(b, y.toNat())): divides(k, x, y) → Within(Range::divide(k, n, a, b), divide_of(k, x, y).toNat()) {
+        theorem divide_within(
+            k: Divide, n: ℕ, a, b: Range, x, y: BitVec(n),
+            i: Within(a, x.toNat()),
+            j: Within(b, y.toNat()),
+        ): divides(k, x, y) → Within(Range::divide(k, n, a, b), divide_of(k, x, y).toNat()) {
             match k {
                 quotient => λ f => quotient_within(n, a, b, x, y, i, j, not_zero(n, y, f)),
                 remainder => λ f => remainder_within(n, a, b, x, y, i, j, not_zero(n, y, f)),
                 signed_quotient => λ _ => all_right(n, _),
-                signed_remainder => λ _ => all_right(n, _)
+                signed_remainder => λ _ => all_right(n, _),
             }
         }
     }

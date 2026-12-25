@@ -64,11 +64,11 @@ inst fn Int::ordered_ring → OrderedRing<Int> {
 
 // `a % b` is never negative, and `b * (a / b) + a % b = a`.
 instance Operator::Div<Int> {
-    div := idiv
+    div := idiv,
 }
 
 instance Operator::Rem<Int> {
-    rem := imod
+    rem := imod,
 }
 
 inst fn Int::short → Short<Int> { Short { short: λ x => ⟨x, Refl()⟩ } }

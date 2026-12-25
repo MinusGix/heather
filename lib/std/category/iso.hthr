@@ -6,37 +6,47 @@ struct Iso.[u](C: Category.[u], x, y: C.obj): Sort {
     to: C.hom(x, y),
     inv: C.hom(y, x),
     retr: C.eqv(x, x, C.comp(x, y, x, to, inv), C.ident(x)),
-    sect: C.eqv(y, y, C.comp(y, x, y, inv, to), C.ident(y))
+    sect: C.eqv(y, y, C.comp(y, x, y, inv, to), C.ident(y)),
 }
 
 struct NatIso.[u, v](C: Category.[u], D: Category.[v], F, G: Functor(C, D)): Sort(u) {
     forward: NatTrans(C, D, F, G),
     backward: NatTrans(C, D, G, F),
     left_inv: (x: C.obj) → D.eqv(F.fobj(x), F.fobj(x), D.comp(F.fobj(x), G.fobj(x), F.fobj(x), forward.app(x), backward.app(x)), D.ident(F.fobj(x))),
-    right_inv: (x: C.obj) → D.eqv(G.fobj(x), G.fobj(x), D.comp(G.fobj(x), F.fobj(x), G.fobj(x), backward.app(x), forward.app(x)), D.ident(G.fobj(x)))
+    right_inv: (x: C.obj) → D.eqv(G.fobj(x), G.fobj(x), D.comp(G.fobj(x), F.fobj(x), G.fobj(x), backward.app(x), forward.app(x)), D.ident(G.fobj(x))),
 }
 
-fn Monomorphism.[u](C: Category.[u], x, y: C.obj, f: C.hom(x, y)) → Sort(u) { (z: C.obj) → (g, h: C.hom(z, x)) → C.eqv(z, y, C.comp(z, x, y, g, f), C.comp(z, x, y, h, f)) → C.eqv(z, x, g, h) }
+fn Monomorphism.[u](C: Category.[u], x, y: C.obj, f: C.hom(x, y)) → Sort(u) {
+    (z: C.obj) → (g, h: C.hom(z, x)) → C.eqv(z, y, C.comp(z, x, y, g, f), C.comp(z, x, y, h, f)) → C.eqv(z, x, g, h)
+}
 
-fn Epimorphism.[u](C: Category.[u], x, y: C.obj, f: C.hom(x, y)) → Sort(u) { (z: C.obj) → (g, h: C.hom(y, z)) → C.eqv(x, z, C.comp(x, y, z, f, g), C.comp(x, y, z, f, h)) → C.eqv(y, z, g, h) }
+fn Epimorphism.[u](C: Category.[u], x, y: C.obj, f: C.hom(x, y)) → Sort(u) {
+    (z: C.obj) → (g, h: C.hom(y, z)) → C.eqv(x, z, C.comp(x, y, z, f, g), C.comp(x, y, z, f, h)) → C.eqv(y, z, g, h)
+}
 
 struct EssentialPreimage.[u, v](C: Category.[u], D: Category.[v], F: Functor(C, D), y: D.obj): Sort(u) {
     source: C.obj,
-    witness: Iso(D, F.fobj(source), y)
+    witness: Iso(D, F.fobj(source), y),
 }
 
-fn essentially_surjective.[u, v](C: Category.[u], D: Category.[v], F: Functor(C, D)) → Sort(max(u, v)) { (y: D.obj) → EssentialPreimage(C, D, F, y) }
+fn essentially_surjective.[u, v](C: Category.[u], D: Category.[v], F: Functor(C, D)) → Sort(max(u, v)) {
+    (y: D.obj) → EssentialPreimage(C, D, F, y)
+}
 
 struct CatEquiv.[u, v](C: Category.[u], D: Category.[v]): Sort(max(u, v)) {
     direct: Functor(C, D),
     reverse: Functor(D, C),
     unit_iso: NatIso(C, C, id_functor(C), comp_functor(C, D, C, direct, reverse)),
-    counit_iso: NatIso(D, D, comp_functor(D, C, D, reverse, direct), id_functor(D))
+    counit_iso: NatIso(D, D, comp_functor(D, C, D, reverse, direct), id_functor(D)),
 }
 
 // A left and a right inverse already coincide, even if neither
 // is given with a second triangle.
-theorem inverse_unique.[u](C: Category.[u], x, y: C.obj, f: C.hom(x, y), g, h: C.hom(y, x), gf: C.eqv(y, y, C.comp(y, x, y, g, f), C.ident(y)), fh: C.eqv(x, x, C.comp(x, y, x, f, h), C.ident(x))): C.eqv(y, x, g, h) {
+theorem inverse_unique.[u](
+    C: Category.[u], x, y: C.obj, f: C.hom(x, y), g, h: C.hom(y, x),
+    gf: C.eqv(y, y, C.comp(y, x, y, g, f), C.ident(y)),
+    fh: C.eqv(x, x, C.comp(x, y, x, f, h), C.ident(x)),
+): C.eqv(y, x, g, h) {
     let gf0 := C.comp(y, x, y, g, f);
     let fh0 := C.comp(x, y, x, f, h);
     let a := C.comp(y, x, x, g, C.ident(x));
@@ -46,7 +56,12 @@ theorem inverse_unique.[u](C: Category.[u], x, y: C.obj, f: C.hom(x, y), g, h: C
     C.htrans(y, x, g, a, h, C.hsym(y, x, a, g, C.rid(y, x, g)), C.htrans(y, x, a, b, h, C.resp(y, x, x, g, g, C.ident(x), fh0, C.hrefl(y, x, g), C.hsym(x, x, fh0, C.ident(x), fh)), C.htrans(y, x, b, c, h, C.hsym(y, x, c, b, C.assoc(y, x, y, x, g, f, h)), C.htrans(y, x, c, d, h, C.resp(y, y, x, gf0, C.ident(y), h, h, gf, C.hrefl(y, x, h)), C.lid(y, x, h)))))
 }
 
-theorem map_retraction.[u, v](C: Category.[u], D: Category.[v], F: Functor(C, D), x, y: C.obj, f: C.hom(x, y), g: C.hom(y, x), p: C.eqv(x, x, C.comp(x, y, x, f, g), C.ident(x))): D.eqv(F.fobj(x), F.fobj(x), D.comp(F.fobj(x), F.fobj(y), F.fobj(x), F.fmap(x, y, f), F.fmap(y, x, g)), D.ident(F.fobj(x))) {
+theorem map_retraction.[u, v](
+    C: Category.[u], D: Category.[v], F: Functor(C, D), x, y: C.obj, f: C.hom(x, y), g: C.hom(y, x),
+    p: C.eqv(x, x, C.comp(x, y, x, f, g), C.ident(x)),
+):
+    D.eqv(F.fobj(x), F.fobj(x), D.comp(F.fobj(x), F.fobj(y), F.fobj(x), F.fmap(x, y, f), F.fmap(y, x, g)), D.ident(F.fobj(x)))
+{
     let a := F.fobj(x);
     let b := F.fobj(y);
     let k := D.comp(a, b, a, F.fmap(x, y, f), F.fmap(y, x, g));
@@ -54,12 +69,32 @@ theorem map_retraction.[u, v](C: Category.[u], D: Category.[v], F: Functor(C, D)
     D.htrans(a, a, k, l, D.ident(a), D.hsym(a, a, l, k, F.fcomp(x, y, x, f, g)), D.htrans(a, a, l, F.fmap(x, x, C.ident(x)), D.ident(a), F.fresp(x, x, C.comp(x, y, x, f, g), C.ident(x), p), F.fid(x)))
 }
 
-fn map_iso.[u, v](C: Category.[u], D: Category.[v], F: Functor(C, D), x, y: C.obj, i: Iso(C, x, y)) → Iso(D, F.fobj(x), F.fobj(y)) { Iso::mk(F.fmap(x, y, i.to), F.fmap(y, x, i.inv), map_retraction(C, D, F, x, y, i.to, i.inv, i.retr), map_retraction(C, D, F, y, x, i.inv, i.to, i.sect)) }
+fn map_iso.[u, v](
+    C: Category.[u],
+    D: Category.[v],
+    F: Functor(C, D),
+    x, y: C.obj,
+    i: Iso(C, x, y),
+) → Iso(D, F.fobj(x), F.fobj(y)) {
+    Iso::mk(F.fmap(x, y, i.to), F.fmap(y, x, i.inv), map_retraction(C, D, F, x, y, i.to, i.inv, i.retr), map_retraction(C, D, F, y, x, i.inv, i.to, i.sect))
+}
 
-fn iso_component.[u, v](C: Category.[u], D: Category.[v], F, G: Functor(C, D), i: NatIso(C, D, F, G), x: C.obj) → Iso(D, F.fobj(x), G.fobj(x)) { Iso::mk(i.forward.app(x), i.backward.app(x), i.left_inv(x), i.right_inv(x)) }
+fn iso_component.[u, v](
+    C: Category.[u],
+    D: Category.[v],
+    F, G: Functor(C, D),
+    i: NatIso(C, D, F, G),
+    x: C.obj,
+) → Iso(D, F.fobj(x), G.fobj(x)) {
+    Iso::mk(i.forward.app(x), i.backward.app(x), i.left_inv(x), i.right_inv(x))
+}
 
 // Postcomposing with a split mono can be undone on every hom setoid.
-theorem cancel_section.[u](C: Category.[u], x, y, z: C.obj, f: C.hom(x, y), g: C.hom(y, x), e: C.eqv(x, x, C.comp(x, y, x, f, g), C.ident(x)), k: C.hom(z, x)): C.eqv(z, x, C.comp(z, y, x, C.comp(z, x, y, k, f), g), k) {
+theorem cancel_section.[u](
+    C: Category.[u], x, y, z: C.obj, f: C.hom(x, y), g: C.hom(y, x),
+    e: C.eqv(x, x, C.comp(x, y, x, f, g), C.ident(x)),
+    k: C.hom(z, x),
+): C.eqv(z, x, C.comp(z, y, x, C.comp(z, x, y, k, f), g), k) {
     let fg := C.comp(x, y, x, f, g);
     let a := C.comp(z, y, x, C.comp(z, x, y, k, f), g);
     let b := C.comp(z, x, x, k, fg);
@@ -67,10 +102,25 @@ theorem cancel_section.[u](C: Category.[u], x, y, z: C.obj, f: C.hom(x, y), g: C
     C.htrans(z, x, a, b, k, C.assoc(z, x, y, x, k, f, g), C.htrans(z, x, b, c, k, C.resp(z, x, x, k, k, fg, C.ident(x), C.hrefl(z, x, k), e), C.rid(z, x, k)))
 }
 
-theorem split_mono.[u](C: Category.[u], x, y: C.obj, f: C.hom(x, y), g: C.hom(y, x), e: C.eqv(x, x, C.comp(x, y, x, f, g), C.ident(x))): Monomorphism(C, x, y, f) { λ z k l p => C.htrans(z, x, k, C.comp(z, y, x, C.comp(z, x, y, k, f), g), l, C.hsym(z, x, C.comp(z, y, x, C.comp(z, x, y, k, f), g), k, cancel_section(C, x, y, z, f, g, e, k)), C.htrans(z, x, C.comp(z, y, x, C.comp(z, x, y, k, f), g), C.comp(z, y, x, C.comp(z, x, y, l, f), g), l, C.resp(z, y, x, C.comp(z, x, y, k, f), C.comp(z, x, y, l, f), g, g, p, C.hrefl(y, x, g)), cancel_section(C, x, y, z, f, g, e, l))) }
+theorem split_mono.[u](
+    C: Category.[u], x, y: C.obj, f: C.hom(x, y), g: C.hom(y, x),
+    e: C.eqv(x, x, C.comp(x, y, x, f, g), C.ident(x)),
+): Monomorphism(C, x, y, f) {
+    λ z k l p => C.htrans(z, x, k, C.comp(z, y, x, C.comp(z, x, y, k, f), g), l, C.hsym(z, x, C.comp(z, y, x, C.comp(z, x, y, k, f), g), k, cancel_section(C, x, y, z, f, g, e, k)), C.htrans(z, x, C.comp(z, y, x, C.comp(z, x, y, k, f), g), C.comp(z, y, x, C.comp(z, x, y, l, f), g), l, C.resp(z, y, x, C.comp(z, x, y, k, f), C.comp(z, x, y, l, f), g, g, p, C.hrefl(y, x, g)), cancel_section(C, x, y, z, f, g, e, l)))
+}
 
-theorem iso_mono.[u](C: Category.[u], x, y: C.obj, i: Iso(C, x, y)): Monomorphism(C, x, y, i.to) { split_mono(C, x, y, i.to, i.inv, i.retr) }
+theorem iso_mono.[u](C: Category.[u], x, y: C.obj, i: Iso(C, x, y)): Monomorphism(C, x, y, i.to) {
+    split_mono(C, x, y, i.to, i.inv, i.retr)
+}
 
-theorem iso_epi.[u](C: Category.[u], x, y: C.obj, i: Iso(C, x, y)): Epimorphism(C, x, y, i.to) { split_mono(op(C), y, x, i.to, i.inv, i.sect) }
+theorem iso_epi.[u](C: Category.[u], x, y: C.obj, i: Iso(C, x, y)): Epimorphism(C, x, y, i.to) {
+    split_mono(op(C), y, x, i.to, i.inv, i.sect)
+}
 
-fn equivalence_essentially_surjective.[u, v](C: Category.[u], D: Category.[v], e: CatEquiv(C, D)) → essentially_surjective(C, D, e.direct) { λ y => EssentialPreimage::mk(e.reverse.fobj(y), iso_component(D, D, comp_functor(D, C, D, e.reverse, e.direct), id_functor(D), e.counit_iso, y)) }
+fn equivalence_essentially_surjective.[u, v](
+    C: Category.[u],
+    D: Category.[v],
+    e: CatEquiv(C, D),
+) → essentially_surjective(C, D, e.direct) {
+    λ y => EssentialPreimage::mk(e.reverse.fobj(y), iso_component(D, D, comp_functor(D, C, D, e.reverse, e.direct), id_functor(D), e.counit_iso, y))
+}

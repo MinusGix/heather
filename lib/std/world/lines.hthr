@@ -15,7 +15,9 @@ namespace Text {
     fn whole_lines(t: Text) → List<Text> {
         match t {
             [] => [],
-            [c, ..rest] => if c == newline() { [[c], ..whole_lines(rest)] } else {
+            [c, ..rest] => if c == newline() {
+                [[c], ..whole_lines(rest)]
+            } else {
                 match whole_lines(rest) {
                     [] => [],
                     [line, ..more] => [[c, ..line], ..more],
@@ -60,6 +62,7 @@ theorem Reading::lines_split(read: Reading): read.lines() = match read.text.cut(
 }
 
 // # Reading lines
+
 struct Lines<R> {
     inner: R,
     // Read already, and not given yet.
@@ -102,7 +105,9 @@ namespace Lines {
     }
 
     // All that is still to come.
-    fn rest<R: Read>(self: Lines<R>) → Reading { if self.ended { Reading { text: b"", trouble: None } } else { (Read::all(self.inner)).fst.after(self.held) } }
+    fn rest<R: Read>(self: Lines<R>) → Reading {
+        if self.ended { Reading { text: b"", trouble: None } } else { Read::all(self.inner).fst.after(self.held) }
+    }
 
     theorem gather_next<R: Read>(from: R, line, held: Text): gather(from, line, held) = match held.cut() {
         Some((end, rest)) => (Some(Ok(line ++ end)), Lines { inner: from, held: rest, ended: false }),
@@ -126,13 +131,16 @@ namespace Lines {
         match got {
             (None, _) => all.lines() = [] ∧ all.trouble = None,
             (Some(piece), after) => match piece {
-                Ok(line) => all.lines() = [line, ..after.rest().lines()] ∧ all.trouble = after.rest().trouble ∧ all.text = line ++ after.rest().text ∧ 0 < line.len(),
+                Ok(line) =>
+                    all.lines() = [line, ..after.rest().lines()] ∧ all.trouble = after.rest().trouble ∧ all.text = line ++ after.rest().text ∧ 0 < line.len(),
                 Err(why) => all.lines() = [] ∧ all.trouble = Some(why) ∧ after.ended,
             },
         }
     }
 
-    theorem last_first<R: Read>(t: Text, after: R, whole: t.cut() = None): First(Reading { text: t, trouble: None }, (unless_empty(t), Lines { inner: after, held: b"", ended: true })) {
+    theorem last_first<R: Read>(t: Text, after: R, whole: t.cut() = None):
+        First(Reading { text: t, trouble: None }, (unless_empty(t), Lines { inner: after, held: b"", ended: true }))
+    {
         have last: (Reading { text: t, trouble: None }).lines() = t.last_line() := {
             rw(Reading::lines_split, whole);
             Refl()
@@ -143,64 +151,75 @@ namespace Lines {
         }
     }
 
-    fn Gathers<R: Read>(from: R) → Sort { ∀ line, held: Text, line.cut() = None → First((Read::all(from)).fst.after(line ++ held), gather(from, line, held)) }
+    fn Gathers<R: Read>(from: R) → Sort {
+        ∀ line, held: Text, line.cut() = None → First(Read::all(from).fst.after(line ++ held), gather(from, line, held))
+    }
 
     theorem gathers<R: Read>(from: R): Gathers(from) {
-        Read::induct(Gathers, λ from later line held whole => {
-            have together := line.cut_append(held);
-            rw(whole) in together;
-            let all := (Read::all(from)).fst;
-            have first := Reading::lines_split(all.after(line ++ held));
-            have found: Text::cut((line ++ held) ++ all.text) = match held.cut() {
-                Some((end, rest)) => Some((line ++ end, rest ++ all.text)),
-                None => match all.text.cut() {
-                    None => None,
-                    Some((more, rest)) => Some(((line ++ held) ++ more, rest)),
-                },
-            } := {
-                rw(Text::cut_append(line ++ held, all.text), together);
-                match held.cut() {
-                    None => Refl(),
-                    Some((_, _)) => Refl(),
-                }
-            };
-            rw(gather_next(from, line, held));
-            match is: held.cut() {
-                Some((end, rest)) => {
-                    have parts := held.cut_some;
-                    rw(is) in parts;
-                    rw(Reading::after, found) in first;
-                    ⟨first, Refl(), {
-                        rw(Reading::after, parts.left, append_assoc(line, end ++ rest, all.text), append_assoc(end, rest, all.text), append_assoc(line, end, rest ++ all.text));
-                        Refl()
-                    }, by ground(len_append(line, end), parts.right)⟩
-                },
-                None => {
-                    rw(Read::all_next(from));
-                    match R.next(from) {
-                        (None, after) => {
-                            rw(Reading::after, append_nil(line ++ held));
-                            last_first(line ++ held, after, together)
-                        },
-                        (Some(piece), after) => match piece {
-                            Ok(piece) => {
-                                have more := later(line ++ held, piece, together);
-                                rw(Reading::after, append_assoc(line ++ held, piece, _)) in more;
-                                more
-                            },
-                            Err(why) => {
-                                let broken := Reading { text: line ++ held, trouble: Some(why) };
-                                have none: broken.text.cut() = None := together;
-                                have split := Reading::lines_split(broken);
-                                rw(none) in split;
-                                rw(Reading::after, append_nil(line ++ held));
-                                ⟨split, Refl(), Refl()⟩
-                            },
-                        },
+        Read::induct(
+            Gathers,
+            λ from later line held whole => {
+                have together := line.cut_append(held);
+                rw(whole) in together;
+                let all := Read::all(from).fst;
+                have first := Reading::lines_split(all.after(line ++ held));
+                have found: Text::cut((line ++ held) ++ all.text) = match held.cut() {
+                    Some((end, rest)) => Some((line ++ end, rest ++ all.text)),
+                    None => match all.text.cut() {
+                        None => None,
+                        Some((more, rest)) => Some(((line ++ held) ++ more, rest)),
+                    },
+                } := {
+                    rw(Text::cut_append(line ++ held, all.text), together);
+                    match held.cut() {
+                        None => Refl(),
+                        Some((_, _)) => Refl(),
                     }
-                },
-            }
-        }, from)
+                };
+                rw(gather_next(from, line, held));
+                match is: held.cut() {
+                    Some((end, rest)) => {
+                        have parts := held.cut_some;
+                        rw(is) in parts;
+                        rw(Reading::after, found) in first;
+                        ⟨
+                            first,
+                            Refl(),
+                            {
+                                rw(Reading::after, parts.left, append_assoc(line, end ++ rest, all.text), append_assoc(end, rest, all.text), append_assoc(line, end, rest ++ all.text));
+                                Refl()
+                            },
+                            by ground(len_append(line, end), parts.right),
+                        ⟩
+                    },
+                    None => {
+                        rw(Read::all_next(from));
+                        match R.next(from) {
+                            (None, after) => {
+                                rw(Reading::after, append_nil(line ++ held));
+                                last_first(line ++ held, after, together)
+                            },
+                            (Some(piece), after) => match piece {
+                                Ok(piece) => {
+                                    have more := later(line ++ held, piece, together);
+                                    rw(Reading::after, append_assoc(line ++ held, piece, _)) in more;
+                                    more
+                                },
+                                Err(why) => {
+                                    let broken := Reading { text: line ++ held, trouble: Some(why) };
+                                    have none: broken.text.cut() = None := together;
+                                    have split := Reading::lines_split(broken);
+                                    rw(none) in split;
+                                    rw(Reading::after, append_nil(line ++ held));
+                                    ⟨split, Refl(), Refl()⟩
+                                },
+                            },
+                        }
+                    },
+                }
+            },
+            from,
+        )
     }
 
     theorem next_first<R: Read>(from: Lines<R>): First(from.rest(), next(from)) {
@@ -235,26 +254,32 @@ namespace Lines {
 instance<R: Read> Read<Lines<R>> {
     next := Lines::next,
     left := Lines::left,
-    less := Lines::less
+    less := Lines::less,
 }
 
 // **However the pieces are cut, the lines are those of the whole text,** and then comes the trouble, if
 // there was some.
-theorem Lines::come<R: Read>(from: Lines<R>): texts_of(coming(from)) = from.rest().lines() ∧ first_error(coming(from)) = from.rest().trouble {
-    Read::induct(λ(from: Lines<R>) => texts_of(coming(from)) = from.rest().lines() ∧ first_error(coming(from)) = from.rest().trouble, λ from later => {
-        have h := Lines::next_first(from);
-        rw(coming_next(from));
-        match Lines::next(from) {
-            (None, _) => ⟨h.left, h.right⟩,
-            (Some(piece), after) => match piece {
-                Ok(line) => by ground(texts_of, first_error, later, h),
-                Err(why) => by ground(texts_of, first_error, h),
-            },
-        }
-    }, from)
+theorem Lines::come<R: Read>(from: Lines<R>):
+    texts_of(coming(from)) = from.rest().lines() ∧ first_error(coming(from)) = from.rest().trouble
+{
+    Read::induct(
+        λ(from: Lines<R>) => texts_of(coming(from)) = from.rest().lines() ∧ first_error(coming(from)) = from.rest().trouble,
+        λ from later => {
+            have h := Lines::next_first(from);
+            rw(coming_next(from));
+            match Lines::next(from) {
+                (None, _) => ⟨h.left, h.right⟩,
+                (Some(piece), after) => match piece {
+                    Ok(line) => by ground(texts_of, first_error, later, h),
+                    Err(why) => by ground(texts_of, first_error, h),
+                },
+            }
+        },
+        from,
+    )
 }
 
 theorem lines_come<R: Read>(from: R): {
-    let read := (Read::all(from)).fst;
+    let read := Read::all(from).fst;
     texts_of(coming(Lines::new(from))) = read.lines() ∧ first_error(coming(Lines::new(from))) = read.trouble
 } { Lines::come(Lines::new(from)) }

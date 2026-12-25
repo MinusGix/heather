@@ -23,7 +23,7 @@ namespace Native {
                 operations: ℕ,
                 loads: ℕ,
                 stores: ℕ,
-                tests: ℕ
+                tests: ℕ,
             }
 
             fn no_work → Tally() { Tally::mk(0, 0, 0, 0, 0) }
@@ -38,7 +38,7 @@ namespace Native {
                     prefix(_) => false,
                     known => false,
                     random => false,
-                    _ => true
+                    _ => true,
                 }
             }
 
@@ -51,7 +51,7 @@ namespace Native {
                     store_item(_) => b with { stores = Succ(b.stores) },
                     peek(_) => b with { loads = Succ(b.loads) },
                     poke(_) => b with { stores = Succ(b.stores) },
-                    _ => b
+                    _ => b,
                 }
             }
 
@@ -63,8 +63,8 @@ namespace Native {
                     None => b,
                     Some(x) => match b {
                         None => a,
-                        Some(y) => one_of(leb(x.cost, y.cost), b, a)
-                    }
+                        Some(y) => one_of(leb(x.cost, y.cost), b, a),
+                    },
                 }
             }
 
@@ -73,15 +73,15 @@ namespace Native {
                     [] => λ ys => ys,
                     [x, ..rest] with (ih) => λ ys => match ys {
                         [] => [x, ..rest],
-                        [y, ..ys] => [dearer(x, y), ..ih(ys)]
-                    }
+                        [y, ..ys] => [dearer(x, y), ..ih(ys)],
+                    },
                 }
             }
 
             fn next_round(k: ℕ) → Tallies {
                 match k {
                     0 => [Some(no_work)],
-                    _ + 1 with (ih) => [None, ..ih]
+                    _ + 1 with (ih) => [None, ..ih],
                 }
             }
 
@@ -89,12 +89,12 @@ namespace Native {
                 match k {
                     0 => λ xs => match xs {
                         [] => None,
-                        [x, .._] => x
+                        [x, .._] => x,
                     },
                     _ + 1 with (ih) => λ xs => match xs {
                         [] => None,
-                        [_, ..xs] => ih(xs)
-                    }
+                        [_, ..xs] => ih(xs),
+                    },
                 }
             }
 
@@ -103,46 +103,46 @@ namespace Native {
                     0 => λ _ => [],
                     _ + 1 with (ih) => λ xs => match xs {
                         [] => [],
-                        [x, ..xs] => [x, ..ih(xs)]
-                    }
+                        [x, ..xs] => [x, ..ih(xs)],
+                    },
                 }
             }
 
             struct Round {
                 rounds: Rounds,
-                tally: Tally
+                tally: Tally,
             }
 
             // The dearest ways from here to the next rounds of the loops around, and the loops inside.
             struct Work {
                 ways: Tallies,
-                loops: List<Round>
+                loops: List<Round>,
             }
 
             fn label_ways(outs: Ways, us: List<Ty>, l: In<List<Ty>>(outs, us)) → List<Tallies> → Tallies {
                 match l {
                     here(_, _) => λ ls => match ls {
                         [] => [],
-                        [x, .._] => x
+                        [x, .._] => x,
                     },
                     there(_, _, _, _) with (ih) => λ ls => match ls {
                         [] => [],
-                        [_, ..ls] => ih(ls)
-                    }
+                        [_, ..ls] => ih(ls),
+                    },
                 }
             }
 
             fn labels_ways(outs, ws: Ways) → Routes(outs, ws) → List<Tallies> → Tallies {
                 match ws {
                     [] => λ _ _ => [],
-                    [w, .._] with (ih) => λ xs ls => dearest(label_ways(outs, w, xs.fst)(ls))(ih(xs.snd, ls))
+                    [w, .._] with (ih) => λ xs ls => dearest(label_ways(outs, w, xs.fst)(ls))(ih(xs.snd, ls)),
                 }
             }
 
             fn own_round(k: ℕ, w: Work) → List<Round> {
                 match tally_of(k)(w.ways) {
                     None => [],
-                    Some(a) => [Round::mk(w.ways.map(λ(x: Option<Tally>) => is_found(x)), a)]
+                    Some(a) => [Round::mk(w.ways.map(λ(x: Option<Tally>) => is_found(x)), a)],
                 }
             }
 
@@ -168,7 +168,7 @@ namespace Native {
                         let later := first_tallies(k)(w.ways).map(λ(x: Option<Tally>) => is_found(x));
                         Work::mk(first_tallies(k)(w.ways), own_round(k, w) ++ w.loops.map(λ(r: Round) => one_of(has_round(k)(r.rounds), r with { rounds = either(r.rounds)(later) }, r)))
                     },
-                    call(outs, _, f, _, xs) => λ _ ls => Work::mk(labels_ways(outs, f.ways)(xs, ls), [])
+                    call(outs, _, f, _, xs) => λ _ ls => Work::mk(labels_ways(outs, f.ways)(xs, ls), []),
                 }
             }
 
@@ -183,8 +183,8 @@ namespace Native {
                     [] => None,
                     [r, .._] with (ih) => match ih {
                         None => Some(r),
-                        Some(q) => Some(deeper(r, q))
-                    }
+                        Some(q) => Some(deeper(r, q)),
+                    },
                 }
             }
 
@@ -196,8 +196,8 @@ namespace Native {
                     Some(r) => (std::num::nat::sub(count(r.rounds), 1), r.tally),
                     None => (0, match tally_of(0)(w.ways) {
                         None => no_work,
-                        Some(a) => a
-                    })
+                        Some(a) => a,
+                    }),
                 }
             }
         }

@@ -34,7 +34,7 @@ namespace Native {
     struct Prices {
         op: Op → ℕ,
         test: ℕ,
-        call: ℕ
+        call: ℕ,
     }
 
     // Each operation is 1, and so is a call. A constant is part of the instruction that uses it, and there is no
@@ -100,19 +100,33 @@ namespace Native {
         }
     }
 
-    fn rounds_time<S, R>({ round: S → S ∨ R → Sort }, cost: ∀ s: S, ∀ x: S ∨ R, round(s, x) → ℕ, { s: S }, { r: R }, h: Rounds<S, R>(round, s, r)) → ℕ {
+    fn rounds_time<S, R>(
+        { round: S → S ∨ R → Sort },
+        cost: ∀ s: S, ∀ x: S ∨ R, round(s, x) → ℕ,
+        { s: S },
+        { r: R },
+        h: Rounds<S, R>(round, s, r),
+    ) → ℕ {
         match h {
             last(s, r, h) => cost(s, Inr(r), h),
             next(s, t, r, h, _) with (rest) => cost(s, Inl(t), h) + rest,
         }
     }
 
-    fn time(p: Prices, D: Does, clock: Clock(D), outs: Ways, ts: Scope, c: Code(outs, ts)) → ∀ e: Env(ts), ∀ r: Left(outs), Goes(D, outs, ts, c)(e, r) → ℕ {
+    fn time(
+        p: Prices,
+        D: Does,
+        clock: Clock(D),
+        outs: Ways,
+        ts: Scope,
+        c: Code(outs, ts),
+    ) → ∀ e: Env(ts), ∀ r: Left(outs), Goes(D, outs, ts, c)(e, r) → ℕ {
         match c {
             jump(_, _, _, _, _) => λ e r h => 0,
             set(_, _, o, _, _) with (rest) => λ e r h => p.op(o) + rest(_, r, h.snd),
             branch(_, _, c, _, _) with (yes, no) => λ e r h => p.test + taken_time(look(e, c), yes(e, r), no(e, r), h),
-            block(_, ts, us, _, _) with (first, then) => λ e r h => first(e, h.witness, h.proof.fst) + after_time(h.witness, λ v => then(push_vals(us)(ts, e, v), r), h.proof.snd),
+            block(_, ts, us, _, _) with (first, then) =>
+                λ e r h => first(e, h.witness, h.proof.fst) + after_time(h.witness, λ v => then(push_vals(us)(ts, e, v), r), h.proof.snd),
             repeat(_, ts, us, _, _) with (body) => λ e r h => rounds_time(λ s x => body(push_vals(us)(ts, e, s), x), h),
             call(_, ts, f, xs, _) => λ e r h => clock(f, read(f.params, e)(xs), h.witness, h.proof.fst),
         }

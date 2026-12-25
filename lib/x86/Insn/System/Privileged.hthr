@@ -78,7 +78,8 @@ namespace Privileged {
         let r <- Sem::regs;
         let wide <- if Regs::in64BitMode(r) { Sem::pure(true) } else { Sem::showsIf(Choice::lldtLtrReadTwoEntries, r.efer.lma) };
         let pair <- Order::inTurn(Choice::systemChecksReorder, lowerHalf(wide), if wide { upperHalf } else { Sem::pure(Descriptor(bits = bv(0, 64))) });
-        let table: SystemTable := SystemTable(base = (pair.snd.bits << 32) | pair.fst.segment(s).base, limit = pair.fst.limit());
+        let table: SystemTable :=
+            SystemTable(base = (pair.snd.bits << 32) | pair.fst.segment(s).base, limit = pair.fst.limit());
         Sem::pure((SystemSegment(selector = s, table = table, accessRights = pair.fst.bits.slice(40, 16)), pair.fst.systemSize()))
     }
 
@@ -120,7 +121,9 @@ namespace Privileged {
         }))
     }
 
-    fn readWord(a: Address, offset: ℕ) → Sem(Bits(64)) { Access::load(64, (<- ReadWrite::locateRun(a, offset, 8, AccessKind::read))) }
+    fn readWord(a: Address, offset: ℕ) → Sem(Bits(64)) {
+        Access::load(64, (<- ReadWrite::locateRun(a, offset, 8, AccessKind::read)))
+    }
 
     // A register at the width of the mode.
     fn readNative(g: Gpr) → Sem(Bits(64)) { Sem::pure(Regs::addressWidth((<- Sem::regs)).wrap((<- Registers::gpr(g)))) }
@@ -132,13 +135,15 @@ namespace Privileged {
                 let whole := (<- Sem::regs).cr4.pcide && (<- Sem::quirk(Quirk::narrowCr3MoveKeeps));
                 Sem::pure((<- readNative(src)) | ((<- Registers::gpr(src)) & Bits::ofFlags(64, [(63, whole)])))
             },
-            _ => readNative(src)
+            _ => readNative(src),
         }
     }
 
     fn writeNative(g: Gpr, v: Bits(64)) → Sem(Unit) { Registers::setGpr(g, Regs::addressWidth((<- Sem::regs)).wrap(v)) }
 
-    fn implicitAddress(size: Size16Up) → Sem(Bits(64)) { Sem::pure(Bits::zext(64, (<- ReadWrite::readGpr(size.size(), Gpr::rax)))) }
+    fn implicitAddress(size: Size16Up) → Sem(Bits(64)) {
+        Sem::pure(Bits::zext(64, (<- ReadWrite::readGpr(size.size(), Gpr::rax))))
+    }
 }
 
 // How instructions reach control registers and MSRs. A host may stand in between.
@@ -148,11 +153,13 @@ record SystemAccess {
     // CLTS, or LMSW with its operand.
     changeCr0: (Cr0 → Cr0) → (operand: Bits(16)) → Sem(Unit),
     readMsr: Bits(32) → Sem(Bits(64)),
-    writeMsr: Bits(32) → Bits(64) → Sem(Unit)
+    writeMsr: Bits(32) → Bits(64) → Sem(Unit),
 }
 
 namespace SystemAccess {
-    fn direct → SystemAccess { SystemAccess(readCr = λ cr => cr.shown(), writeCr = λ cr v => ControlReg::write(v, cr), changeCr0 = λ f _ => Sem::modifyRegs(λ r => r with { cr0 = f(r.cr0) }), readMsr = λ index => Msr::ofIndex(index).read(), writeMsr = λ index => Msr::ofIndex(index).write()) }
+    fn direct → SystemAccess {
+        SystemAccess(readCr = λ cr => cr.shown(), writeCr = λ cr v => ControlReg::write(v, cr), changeCr0 = λ f _ => Sem::modifyRegs(λ r => r with { cr0 = f(r.cr0) }), readMsr = λ index => Msr::ofIndex(index).read(), writeMsr = λ index => Msr::ofIndex(index).write())
+    }
 }
 
 namespace Privileged {
@@ -208,7 +215,7 @@ namespace Privileged {
             wbinvd => Sem::pure(false),
             wbnoinvd => Sem::pure(false),
             repneWbinvd => Sem::pure(false),
-            hreset => Sem::pure(false)
+            hreset => Sem::pure(false),
         }
     }
 
@@ -280,8 +287,10 @@ namespace Privileged {
             },
             lkgs(selector) => { execLkgs(Selector::ofBits((<- selector.read()))) },
             invlpg(a) => Invalidate::execInvlpg(a),
-            invlpga(size) => { Invalidate::execInvlpga((<- ReadWrite::readGpr(Size::b32, Gpr::rcx)), (<- implicitAddress(size))) },
-            invlpgb(size) => { Invlpgb(rax = (<- implicitAddress(size)), ecx = (<- ReadWrite::readGpr(Size::b32, Gpr::rcx)), edx = (<- ReadWrite::readGpr(Size::b32, Gpr::rdx))).run(size.size()) },
+            invlpga(size) =>
+                { Invalidate::execInvlpga((<- ReadWrite::readGpr(Size::b32, Gpr::rcx)), (<- implicitAddress(size))) },
+            invlpgb(size) =>
+                { Invlpgb(rax = (<- implicitAddress(size)), ecx = (<- ReadWrite::readGpr(Size::b32, Gpr::rcx)), edx = (<- ReadWrite::readGpr(Size::b32, Gpr::rdx))).run(size.size()) },
             tlbsync => {
                 <- Fault::gpIf((<- Sem::regs).efer.enhancedTlbi && bne((<- readNative(Gpr::rax)) >> 1, bv(0, 64)));
                 <- Access::serialize;
@@ -304,7 +313,7 @@ namespace Privileged {
             hreset => {
                 let enabled := (<- PlatformMsr::setting(IntelMsr::hresetEnable)).getD(bv(0, 64));
                 Fault::gpIf(! Bits::zext(64, (<- ReadWrite::readGpr(Size::b32, Gpr::rax))).subsetOf(enabled))
-            }
+            },
         }
     }
 

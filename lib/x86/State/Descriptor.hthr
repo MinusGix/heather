@@ -13,7 +13,7 @@ import x86::Std::List;
 import x86::Std::Nat;
 
 record Descriptor {
-    bits: Bits(64)
+    bits: Bits(64),
 }
 
 namespace Descriptor {
@@ -45,7 +45,9 @@ namespace Descriptor {
     fn trapGate → Bits(5) { bv(15, 5) }
 
     // `wanted` is a 32-bit type. Outside long mode its 16-bit form, which is 8 lower, also matches.
-    fn hasType(d: Descriptor, r: Regs, wanted: Bits(5)) → Bool { beq(d.type(), wanted) || ((! r.efer.lma) && beq(d.type() | bv(8, 5), wanted)) }
+    fn hasType(d: Descriptor, r: Regs, wanted: Bits(5)) → Bool {
+        beq(d.type(), wanted) || ((! r.efer.lma) && beq(d.type() | bv(8, 5), wanted))
+    }
 
     fn systemSize(d: Descriptor) → Size16To32 { if d.bits.bit(43) { Size16To32::b32 } else { Size16To32::b16 } }
 
@@ -69,13 +71,15 @@ namespace Descriptor {
             (false, false) => CodeSize::code16,
             (false, true) => CodeSize::code32,
             (true, false) => CodeSize::code64,
-            (true, true) => CodeSize::reserved
+            (true, true) => CodeSize::reserved,
         }
     }
 
     fn codeSize(d: Descriptor) → CodeSize { codeSize_match(d.bits.bit(53), d.bits.bit(54)) }
 
-    fn kind(d: Descriptor) → SegmentKind { if d.bits.bit(43) { SegmentKind::codeSegment(d.codeSize(), d.bits.bit(41), d.bits.bit(42)) } else { SegmentKind::dataSegment(d.bits.bit(54), d.bits.bit(41), d.bits.bit(42)) } }
+    fn kind(d: Descriptor) → SegmentKind {
+        if d.bits.bit(43) { SegmentKind::codeSegment(d.codeSize(), d.bits.bit(41), d.bits.bit(42)) } else { SegmentKind::dataSegment(d.bits.bit(54), d.bits.bit(41), d.bits.bit(42)) }
+    }
 
     fn limit(d: Descriptor) → Bits(32) {
         let units := d.bits.slice(48, 4).append(d.bits.slice(0, 16));
@@ -88,9 +92,13 @@ namespace Descriptor {
         d.bits.slice(40, 16) & (if d.bits.bit(43) { always } else { always | Segment::longBit })
     }
 
-    fn segment(d: Descriptor, s: Selector) → Segment { Segment(selector = s, base = Bits::zext(64, d.bits.slice(56, 8).append(d.bits.slice(16, 24))), limit = d.limit(), kind = d.kind(), dpl = d.dpl(), spareBits = d.spareBits() | Segment::accessedBit) }
+    fn segment(d: Descriptor, s: Selector) → Segment {
+        Segment(selector = s, base = Bits::zext(64, d.bits.slice(56, 8).append(d.bits.slice(16, 24))), limit = d.limit(), kind = d.kind(), dpl = d.dpl(), spareBits = d.spareBits() | Segment::accessedBit)
+    }
 
-    fn systemSegment(d: Descriptor, s: Selector) → SystemSegment { SystemSegment(selector = s, table = SystemTable(base = d.segment(s).base, limit = d.limit()), accessRights = d.bits.slice(40, 16)) }
+    fn systemSegment(d: Descriptor, s: Selector) → SystemSegment {
+        SystemSegment(selector = s, table = SystemTable(base = d.segment(s).base, limit = d.limit()), accessRights = d.bits.slice(40, 16))
+    }
 }
 
 namespace Selector {

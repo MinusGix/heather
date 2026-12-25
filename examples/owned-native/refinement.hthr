@@ -28,7 +28,7 @@ fn keep(p: Program) → Checked(p) { Checked(p, base_runs_same(p, False)) }
 fn merge(p: Program) → Checked(p) { Checked(owned_base(p, True), base_runs_same(p, True)) }
 
 // A pass owes correctness only for the program it receives.
-fn Checked::apply({p: Program}, self prev: Checked(p), pass: (q: Program) → Checked(q)) → Checked(p) {
+fn Checked::apply({ p: Program }, self prev: Checked(p), pass: (q: Program) → Checked(q)) → Checked(p) {
     let next = pass(prev.program);
     Checked(next.program, runs_same_trans(p, prev.program, next.program, prev.correct, next.correct))
 }
@@ -46,7 +46,10 @@ fn establish(p: Program, plans: List<RoutinePlan>, entries: List<RuleEntry>) →
 fn simplify(p: Program) → Checked(p) {
     let entries = registered(RuleEntry);
     let plans = search(entries, p, learners := registered(Learner));
-    match establish(p, plans, entries) { None => keep(p), Some(result) => result }
+    match establish(p, plans, entries) {
+        None => keep(p),
+        Some(result) => result,
+    }
 }
 
 // Compare two pipelines. The cost function needs no correctness theorem.
@@ -69,10 +72,14 @@ fn extract(mask: Nat) → Program {
 
 theorem merged_and_simplified(): keep(extract(255)).apply(merge).apply(simplify).program =
     Program([Routine([word_id(0)], Leaf([Compute(LogicalShiftRight(64, 1, 0, 56)), Compute(Move(64, 3, 1))]), [word_id(3)])])
-{ refl }
+{
+    refl
+}
 
 // Even an accepted plan cannot be transplanted to a different mask.
 theorem wrong_mask_refused():
     establish(extract(127).merged(), search(registered(RuleEntry), extract(255).merged(), learners := registered(Learner)),
         registered(RuleEntry)) = None
-{ refl }
+{
+    refl
+}

@@ -27,17 +27,25 @@ theorem inside_yes({ b, n, all: u64 }, fits: b.toNat() + n.toNat() <= all.toNat(
 }
 
 // The beginning of a part.
-theorem List::part_part<A>(xs: List<A>, b, n, m: ℕ, less: n <= m): xs.part(b, n) = xs.part(b, m).take(n) { take_take(xs.drop(b), m, n, less) }
+theorem List::part_part<A>(xs: List<A>, b, n, m: ℕ, less: n <= m): xs.part(b, n) = xs.part(b, m).take(n) {
+    take_take(xs.drop(b), m, n, less)
+}
 
 theorem in_all({ b, n, m, k, all: ℕ }, room: b + m <= all, less: n <= k, size: k = m): b + n <= all { by omega }
 
 // One block changed, and the others didn't.
-theorem Contents::goes_on({ bs, cs, ds: Contents }, b: ℕ, now: Option<List<u64>>, here: ds(b) = now, others: ∀ c: ℕ, ¬(c = b) → ds(c) = cs(c), same: ∀ c: ℕ, cs(c) = bs(c), c: ℕ): ds(c) = (bs.with (b, now))(c) {
+theorem Contents::goes_on(
+    { bs, cs, ds: Contents }, b: ℕ, now: Option<List<u64>>,
+    here: ds(b) = now,
+    others: ∀ c: ℕ, ¬(c = b) → ds(c) = cs(c),
+    same: ∀ c: ℕ, cs(c) = bs(c),
+    c: ℕ,
+): ds(c) = (bs.with (b, now))(c) {
     match eq_dec(c, b) {
         Inl(is) => {
             rw(is);
             Eq::trans(here, bs.here(b, now))
         },
-        Inr(not) => Eq::trans(others(c, not), Eq::trans(same(c), bs.other(b, now, not)))
+        Inr(not) => Eq::trans(others(c, not), Eq::trans(same(c), bs.other(b, now, not))),
     }
 }

@@ -74,34 +74,42 @@ import self::entrances;
 
 namespace Native {
     // ## What C's convention has to say
+
     // What holds of C's convention, of the system calls and of the entrances, holds of the usual one.
-    theorem usual_cases(P: (f: Routine) → Convention → Sort, own: (f: Routine) → P(f, plain_convention(f)), theirs: (c: Given) → P(c.routine(), c.convention()), entrance: (name: ℕ) → (e: Entrance) → P(Routine::mk(name, e.params(), ways_out(e.ways)), plain_convention(e.inside())), f: Routine): P(f, usual_convention(f)) {
+    theorem usual_cases(
+        P: (f: Routine) → Convention → Sort,
+        own: (f: Routine) → P(f, plain_convention(f)),
+        theirs: (c: Given) → P(c.routine(), c.convention()),
+        entrance: (name: ℕ) → (e: Entrance) → P(Routine::mk(name, e.params(), ways_out(e.ways)), plain_convention(e.inside())),
+        f: Routine,
+    ): P(f, usual_convention(f)) {
         let Behind := λ(p: Option<Entrance>) => P(f, match p {
             Some(e) => plain_convention(e.inside()),
-            None => plain_convention(f)
+            None => plain_convention(f),
         });
         have behind: (p: Option<Entrance>) → entrance_of(f) = p → Behind(p) := λ p => match p {
             None => λ _ => own(f),
             Some(e) => λ is_ => match f {
                 Routine::mk(name, params, ways) => {
                     let t := entrance_types(name, params, ways, e, is_);
-                    J(λ(params: List<Ty>)(_: e.params() = params) => P(Routine::mk(name, params, ways), plain_convention(e.inside())), J(λ(ways: Ways)(_: ways_out(e.ways) = ways) => P(Routine::mk(name, e.params(), ways), plain_convention(e.inside())), entrance(name, e), t.ways_), t.params_)
-                }
-            }
+                    J(λ(params: List<Ty>) (_: e.params() = params) => P(Routine::mk(name, params, ways), plain_convention(e.inside())), J(λ(ways: Ways) (_: ways_out(e.ways) = ways) => P(Routine::mk(name, e.params(), ways), plain_convention(e.inside())), entrance(name, e), t.ways_), t.params_)
+                },
+            },
         };
         let Usual := λ(o: Option<Vals(f.params) → Option<Left(f.ways)>>) => P(f, match (match o {
             None => None,
-            Some(_) => Given::named(f.name)
+            Some(_) => Given::named(f.name),
         }) {
             Some(c) => c.convention(),
             None => match entrance_of(f) {
                 Some(e) => plain_convention(e.inside()),
-                None => plain_convention(f)
-            }
+                None => plain_convention(f),
+            },
         });
         have by_kind: ((o: Option<Vals(f.params) → Option<Left(f.ways)>>) → native::given::Native::given(f) = o → Usual(o)) := λ o => match o {
             None => λ _ => behind(_, Refl()),
-            Some(d) => λ is_ => eq_subst_r(Usual, is_, given_each(λ(f: Routine)(_: Vals(f.params) → Option<Left(f.ways)>) => P(f, usual_convention(f)), λ c => eq_subst_l(λ(v: Convention) => P(c.routine(), v), usual_given(c), theirs(c)), f, d, is_))
+            Some(d) =>
+                λ is_ => eq_subst_r(Usual, is_, given_each(λ(f: Routine) (_: Vals(f.params) → Option<Left(f.ways)>) => P(f, usual_convention(f)), λ c => eq_subst_l(λ(v: Convention) => P(c.routine(), v), usual_given(c), theirs(c)), f, d, is_)),
         };
         by_kind(_, Refl())
     }
@@ -109,33 +117,41 @@ namespace Native {
     theorem places_count(n: ℕ): (p: ℕ) → places_from(n)(p).len() = n {
         match n {
             0 => λ _ => Refl(),
-            _ + 1 with (ih) => λ p => map_eq(λ(k: ℕ) => Succ(k), _, _, ih(Succ(p)))
+            _ + 1 with (ih) => λ p => map_eq(λ(k: ℕ) => Succ(k), _, _, ih(Succ(p))),
         }
     }
 
     theorem six_more(n, l: ℕ, h: l = sub(n, 6)): n <= 6 + l { by omega }
 
     // There is a place for each argument.
-    theorem enough_places(words: ℕ, ways: Ways): words <= (system_v(words, ways)).args.len() { six_more(words, _, places_count(sub(words, 6))(15)) }
+    theorem enough_places(words: ℕ, ways: Ways): words <= system_v(words, ways).args.len() {
+        six_more(words, _, places_count(sub(words, 6))(15))
+    }
 
     // ## The places are different ones
+
     theorem less_step(p, q: ℕ, h: p < q): p < Succ(q) { by omega }
 
     theorem no_less(n: ℕ, h: n < n): Empty { by omega }
 
     theorem before(p, q: ℕ, h: p < q): p = q → Empty { λ e => no_less(q, eq_subst_r(λ(k: ℕ) => k < q, e, h)) }
 
-    theorem untouched_by(p, q: ℕ, no: p = q → Empty, pos: p = 0 → Empty): untouched(p, q) { both_hold(_, _, map_eq(Bool::not, _, _, chosen_not(p, q, no)), either_last(_, _, map_eq(Bool::not, _, _, chosen_not(p, 0, pos)))) }
+    theorem untouched_by(p, q: ℕ, no: p = q → Empty, pos: p = 0 → Empty): untouched(p, q) {
+        both_hold(_, _, map_eq(Bool::not, _, _, chosen_not(p, q, no)), either_last(_, _, map_eq(Bool::not, _, _, chosen_not(p, 0, pos))))
+    }
 
     theorem untouched_later(p: ℕ, pos: p = 0 → Empty, k: ℕ): (q: ℕ) → p < q → all_untouched(p, places_from(k)(q)) {
         match k {
             0 => λ _ _ => Refl(),
-            _ + 1 with (ih) => λ q h => both_hold(_, _, untouched_by(p, q, before(p, q, h), pos), ih(Succ(q), less_step(p, q, h)))
+            _ + 1 with (ih) =>
+                λ q h => both_hold(_, _, untouched_by(p, q, before(p, q, h), pos), ih(Succ(q), less_step(p, q, h))),
         }
     }
 
     // The caller's first slots, for the arguments that don't come in registers.
-    theorem args_usable(up, n, m, i: ℕ, h: i < up, le: up <= m): usable(up, n, m, 15 + i) { either_last(_, _, both_hold(_, _, either_first(_, _, leb_true(Succ(15 + i), 15 + up, by omega)), leb_true(Succ(15 + i), 15 + m, by omega))) }
+    theorem args_usable(up, n, m, i: ℕ, h: i < up, le: up <= m): usable(up, n, m, 15 + i) {
+        either_last(_, _, both_hold(_, _, either_first(_, _, leb_true(Succ(15 + i), 15 + up, by omega)), leb_true(Succ(15 + i), 15 + m, by omega)))
+    }
 
     theorem not_zero(i: ℕ): 0 = 15 + i → Empty { by omega }
 
@@ -149,15 +165,23 @@ namespace Native {
 
     theorem next_slot_(i, j: ℕ): i + Succ(j) = Succ(i) + j { by omega }
 
-    theorem next_ok(up, n, m, k, i: ℕ, ok: ∀ j < Succ(k), usable(up, n, m, 15 + (i + j))): ∀ j < k, usable(up, n, m, 15 + (Succ(i) + j)) { λ j small => eq_subst_r(λ(q: ℕ) => usable(up, n, m, 15 + q), next_slot_(i, j), ok(Succ(j), up_below(j, k, small))) }
+    theorem next_ok(
+        up, n, m, k, i: ℕ,
+        ok: ∀ j < Succ(k), usable(up, n, m, 15 + (i + j)),
+    ): ∀ j < k, usable(up, n, m, 15 + (Succ(i) + j)) {
+        λ j small => eq_subst_r(λ(q: ℕ) => usable(up, n, m, 15 + q), next_slot_(i, j), ok(Succ(j), up_below(j, k, small)))
+    }
 
     theorem no_step_(i: ℕ): i + 0 = i { by omega }
 
     // Slots in a row are different ones, and can be written and read one after another.
-    theorem slots_apart_(up, n, m, k: ℕ): (i: ℕ) → (∀ j < k, usable(up, n, m, 15 + (i + j))) → places_apart(up, n, m, places_from(k)(15 + i)) {
+    theorem slots_apart_(up, n, m, k: ℕ):
+        (i: ℕ) → (∀ j < k, usable(up, n, m, 15 + (i + j))) → places_apart(up, n, m, places_from(k)(15 + i))
+    {
         match k {
             0 => λ _ _ => Refl(),
-            k + 1 with (ih) => λ i ok => both_hold(_, _, eq_subst_r(λ(q: ℕ) => usable(up, n, m, 15 + q), no_step_(i), ok(0, zero_below_(k))), both_hold(_, _, untouched_later(15 + i, no_zero(i), k)(Succ(15 + i), le_refl(_)), eq_subst_l(λ(p: ℕ) => places_apart(up, n, m, places_from(k)(p)), one_later(i), ih(Succ(i), next_ok(up, n, m, k, i, ok)))))
+            k + 1 with (ih) =>
+                λ i ok => both_hold(_, _, eq_subst_r(λ(q: ℕ) => usable(up, n, m, 15 + q), no_step_(i), ok(0, zero_below_(k))), both_hold(_, _, untouched_later(15 + i, no_zero(i), k)(Succ(15 + i), le_refl(_)), eq_subst_l(λ(p: ℕ) => places_apart(up, n, m, places_from(k)(p)), one_later(i), ih(Succ(i), next_ok(up, n, m, k, i, ok))))),
         }
     }
 
@@ -165,35 +189,52 @@ namespace Native {
     theorem slots_clear(k: ℕ): (i: ℕ) → clear_of(0, places_from(k)(15 + i)) {
         match k {
             0 => λ _ => Refl(),
-            k + 1 with (ih) => λ i => both_hold(_, _, map_eq(Bool::not, _, _, chosen_not(0, 15 + i, not_zero(i))), eq_subst_l(λ(p: ℕ) => clear_of(0, places_from(k)(p)), one_later(i), ih(Succ(i))))
+            k + 1 with (ih) =>
+                λ i => both_hold(_, _, map_eq(Bool::not, _, _, chosen_not(0, 15 + i, not_zero(i))), eq_subst_l(λ(p: ℕ) => clear_of(0, places_from(k)(p)), one_later(i), ih(Succ(i)))),
         }
     }
 
-    theorem slots_taken(up, n, m, k: ℕ): (i: ℕ) → (∀ j < k, usable(up, n, m, 15 + (i + j))) → can_take(up, n, m, places_from(k)(15 + i)) {
+    theorem slots_taken(up, n, m, k: ℕ):
+        (i: ℕ) → (∀ j < k, usable(up, n, m, 15 + (i + j))) → can_take(up, n, m, places_from(k)(15 + i))
+    {
         match k {
             0 => λ _ _ => Refl(),
-            k + 1 with (ih) => λ i ok => both_hold(_, _, eq_subst_r(λ(q: ℕ) => usable(up, n, m, 15 + q), no_step_(i), ok(0, zero_below_(k))), both_hold(_, _, either_last(_, _, eq_subst_l(λ(p: ℕ) => clear_of(0, places_from(k)(p)), one_later(i), slots_clear(k)(Succ(i)))), eq_subst_l(λ(p: ℕ) => can_take(up, n, m, places_from(k)(p)), one_later(i), ih(Succ(i), next_ok(up, n, m, k, i, ok)))))
+            k + 1 with (ih) =>
+                λ i ok => both_hold(_, _, eq_subst_r(λ(q: ℕ) => usable(up, n, m, 15 + q), no_step_(i), ok(0, zero_below_(k))), both_hold(_, _, either_last(_, _, eq_subst_l(λ(p: ℕ) => clear_of(0, places_from(k)(p)), one_later(i), slots_clear(k)(Succ(i)))), eq_subst_l(λ(p: ℕ) => can_take(up, n, m, places_from(k)(p)), one_later(i), ih(Succ(i), next_ok(up, n, m, k, i, ok))))),
         }
     }
 
     // The caller's first slots.
-    theorem first_slots(up, n, m, k: ℕ, le: up <= m, few: k <= up): ∀ j < k, usable(up, n, m, 15 + (0 + j)) { λ j small => args_usable(up, n, m, 0 + j, first_small(j, k, up, small, few), le) }
+    theorem first_slots(up, n, m, k: ℕ, le: up <= m, few: k <= up): ∀ j < k, usable(up, n, m, 15 + (0 + j)) {
+        λ j small => args_usable(up, n, m, 0 + j, first_small(j, k, up, small, few), le)
+    }
 
-    theorem apart_from_zero(p: ℕ, h: same(p, 0) = false): p = 0 → Empty { λ e => impossible_tf(map_eq(λ(p: ℕ) => same(p, 0), _, _, e).symm.trans(h)) }
+    theorem apart_from_zero(p: ℕ, h: same(p, 0) = false): p = 0 → Empty {
+        λ e => impossible_tf(map_eq(λ(p: ℕ) => same(p, 0), _, _, e).symm.trans(h))
+    }
 
-    theorem args_apart(up, n, m: ℕ, le: up <= m, words: ℕ, ways: Ways, few: sub(words, 6) <= up): places_apart(up, n, m, (system_v(words, ways)).args) {
+    theorem args_apart(
+        up, n, m: ℕ,
+        le: up <= m,
+        words: ℕ, ways: Ways,
+        few: sub(words, 6) <= up,
+    ): places_apart(up, n, m, system_v(words, ways).args) {
         let k := sub(words, 6);
-        have reg: ((p: ℕ) → (p = 0 → Empty) → p < 15 → all_untouched(p, places_from(k)(15))) := λ p pos h => untouched_later(p, pos, k)(15, h);
-        have at_: ((p: ℕ) → same(p, 0) = false → leb(Succ(p), 15) → all_untouched(p, places_from(k)(15))) := λ p pos h => reg(p, apart_from_zero(p, pos), le_of_leb(_, _, h));
-        have last: places_apart(up, n, m, places_from(k)(15)) := slots_apart_(up, n, m, k)(0, first_slots(up, n, m, k, le, few));
+        have reg: ((p: ℕ) → (p = 0 → Empty) → p < 15 → all_untouched(p, places_from(k)(15))) :=
+            λ p pos h => untouched_later(p, pos, k)(15, h);
+        have at_: ((p: ℕ) → same(p, 0) = false → leb(Succ(p), 15) → all_untouched(p, places_from(k)(15))) :=
+            λ p pos h => reg(p, apart_from_zero(p, pos), le_of_leb(_, _, h));
+        have last: places_apart(up, n, m, places_from(k)(15)) :=
+            slots_apart_(up, n, m, k)(0, first_slots(up, n, m, k, le, few));
         both_hold(_, _, at_(4, Refl(), Refl()), both_hold(_, _, at_(3, Refl(), Refl()), both_hold(_, _, at_(2, Refl(), Refl()), both_hold(_, _, at_(1, Refl(), Refl()), both_hold(_, _, at_(5, Refl(), Refl()), both_hold(_, _, at_(6, Refl(), Refl()), last))))))
     }
 
     // ## The places for results
+
     theorem not_and(a, b: Bool, h: way(a, false, b)): (a = false) × (b = true) {
         match a {
             true => impossible_ft(h),
-            false => (Refl(), h)
+            false => (Refl(), h),
         }
     }
 
@@ -202,13 +243,17 @@ namespace Native {
     theorem for_either(P: List<ℕ> → Sort, b: Bool, ps, qs: List<ℕ>, h: P(ps), g: P(qs)): P(way(b, ps, qs)) {
         match b {
             true => h,
-            false => g
+            false => g,
         }
     }
 
     // With one way to return and up to nine words, all are in registers, and register 0 is
     // one of them. Otherwise it is free, and there can be slots.
-    theorem results_are(P: List<ℕ> → ℕ → Sort, ways: Ways, few: many_ways(ways) = false → P([0, 2, 1, 3, 4, 5, 6, 7, 8])(0), more: (k: ℕ) → P([2, 1, 3, 4, 5, 6, 7, 8].append(places_from(k)(15)))(k)): P(result_regs(ways) ++ places_from(results_over(ways))(15))(results_over(ways)) {
+    theorem results_are(
+        P: List<ℕ> → ℕ → Sort, ways: Ways,
+        few: many_ways(ways) = false → P([0, 2, 1, 3, 4, 5, 6, 7, 8])(0),
+        more: (k: ℕ) → P([2, 1, 3, 4, 5, 6, 7, 8].append(places_from(k)(15)))(k),
+    ): P(result_regs(ways) ++ places_from(results_over(ways))(15))(results_over(ways)) {
         let all := λ(b: Bool) => {
             let regs: List<ℕ> := way(b, [0, 2, 1, 3, 4, 5, 6, 7, 8], [2, 1, 3, 4, 5, 6, 7, 8]);
             let k := sub(most_words(ways), regs.len());
@@ -219,79 +264,111 @@ namespace Native {
                 have both: (many_ways(ways) = false) × leb(most_words(ways), 9) := not_and(_, _, yes);
                 eq_subst_l(all, yes, eq_subst_l(λ(k: ℕ) => P([0, 2, 1, 3, 4, 5, 6, 7, 8].append(places_from(k)(15)))(k), none_over(_, le_of_leb(_, _, both.snd)), few(both.fst)))
             },
-            Inr(no) => eq_subst_l(all, no, more(_))
+            Inr(no) => eq_subst_l(all, no, more(_)),
         }
     }
 
     theorem six_less(m, l: ℕ): m <= l + sub(m, l) { by omega }
 
     // There is a place for each result.
-    theorem enough_results(words: ℕ, ways: Ways): most_words(ways) <= (system_v(words, ways)).results.len() { eq_subst_l(λ(l: ℕ) => most_words(ways) <= l, all_places(result_regs(ways), places_from(results_over(ways))(15)).trans(map_eq(λ(l: ℕ) => result_regs(ways).len() + l, _, _, places_count(results_over(ways))(15))), six_less(_, _)) }
+    theorem enough_results(words: ℕ, ways: Ways): most_words(ways) <= system_v(words, ways).results.len() {
+        eq_subst_l(λ(l: ℕ) => most_words(ways) <= l, all_places(result_regs(ways), places_from(results_over(ways))(15)).trans(map_eq(λ(l: ℕ) => result_regs(ways).len() + l, _, _, places_count(results_over(ways))(15))), six_less(_, _))
+    }
 
-    theorem enough_with_way(b: Bool, m: ℕ, ps: List<ℕ>, h: m <= ps.len()): way(b, 1, 0) + m <= way(b, [0, ..ps], ps).len() {
+    theorem enough_with_way(b: Bool, m: ℕ, ps: List<ℕ>, h: m <= ps.len()):
+        way(b, 1, 0) + m <= way(b, [0, ..ps], ps).len()
+    {
         match b {
             true => (by omega: 1 + m <= Succ(ps.len())),
-            false => (by omega: 0 + m <= ps.len())
+            false => (by omega: 0 + m <= ps.len()),
         }
     }
 
-    theorem taken_after(up, n, m: ℕ, ps, qs: List<ℕ>): all_regs_(ps) → can_take(up, n, m, qs) → can_take(up, n, m, ps ++ qs) {
+    theorem taken_after(up, n, m: ℕ, ps, qs: List<ℕ>):
+        all_regs_(ps) → can_take(up, n, m, qs) → can_take(up, n, m, ps ++ qs)
+    {
         match ps {
             [] => λ _ h => h,
             [_, .._] with (ih) => λ regs h => {
                 let b := both_true(_, _, regs);
                 both_hold(_, _, either_first(_, _, b.fst), both_hold(_, _, either_first(_, _, b.fst), ih(b.snd, h)))
-            }
+            },
         }
     }
 
     // A caller can take all results from their places.
-    theorem results_taken(up, n, m: ℕ, le: up <= m, ways: Ways, over: results_over(ways) <= up): can_take(up, n, m, way(many_ways(ways), [0, ..result_regs(ways) ++ places_from(results_over(ways))(15)], result_regs(ways) ++ places_from(results_over(ways))(15))) {
-        let Take := λ(ps: List<ℕ>)(k: ℕ) => k <= up → can_take(up, n, m, way(many_ways(ways), [0, ..ps], ps));
+    theorem results_taken(up, n, m: ℕ, le: up <= m, ways: Ways, over: results_over(ways) <= up):
+        can_take(up, n, m, way(many_ways(ways), [0, ..result_regs(ways) ++ places_from(results_over(ways))(15)], result_regs(ways) ++ places_from(results_over(ways))(15)))
+    {
+        let Take := λ(ps: List<ℕ>) (k: ℕ) => k <= up → can_take(up, n, m, way(many_ways(ways), [0, ..ps], ps));
         results_are(Take, ways, λ one _ => eq_subst_l(λ(b: Bool) => can_take(up, n, m, way(b, [0, 0, 2, 1, 3, 4, 5, 6, 7, 8], [0, 2, 1, 3, 4, 5, 6, 7, 8])), one, Refl()), λ k few => {
-            have slots: can_take(up, n, m, places_from(k)(15)) := slots_taken(up, n, m, k)(0, first_slots(up, n, m, k, le, few));
+            have slots: can_take(up, n, m, places_from(k)(15)) :=
+                slots_taken(up, n, m, k)(0, first_slots(up, n, m, k, le, few));
             for_either(λ(ps: List<ℕ>) => can_take(up, n, m, ps), _, _, _, taken_after(up, n, m, [0, 2, 1, 3, 4, 5, 6, 7, 8], _, Refl(), slots), taken_after(up, n, m, [2, 1, 3, 4, 5, 6, 7, 8], _, Refl(), slots))
         })(over)
     }
 
     // ## Every call can be made
+
     theorem fits_usual(f: Routine): fits(usual_convention(f), f) {
-        let Fits := λ(f: Routine)(v: Convention) => fits(v, f) = true;
-        usual_cases(Fits, λ f => way_true(_, _, _, leb_true(_, _, enough_places(args_count(f), f.ways))).trans(leb_true(_, _, enough_with_way(_, _, _, enough_results(args_count(f), f.ways)))), λ c => match c {
-            Given::asks(k) => match k {
-                LinuxCall::write(_) => Refl(),
-                _ => Refl()
+        let Fits := λ(f: Routine) (v: Convention) => fits(v, f) = true;
+        usual_cases(
+            Fits,
+            λ f => way_true(_, _, _, leb_true(_, _, enough_places(args_count(f), f.ways))).trans(leb_true(_, _, enough_with_way(_, _, _, enough_results(args_count(f), f.ways)))),
+            λ c => match c {
+                Given::asks(k) => match k {
+                    LinuxCall::write(_) => Refl(),
+                    _ => Refl(),
+                },
+                Given::copy => Refl(),
             },
-            Given::copy => Refl()
-        }, λ name e => {
-            let g := e.inside();
-            let v := plain_convention(g);
-            have results: way(many_ways(ways_out(e.ways)), 1, 0) + most_words(ways_out(e.ways)) <= way(many_ways(ways_out(e.ways)), [0, ..v.results], v.results).len() := enough_with_way(_, _, _, le_trans(_, _, _, most_out(e.ways), enough_results(args_count(g), e.ways)));
-            way_true(_, _, _, leb_true(_, _, enough_places(args_count(g), e.ways))).trans(leb_true(_, _, results))
-        }, f)
+            λ name e => {
+                let g := e.inside();
+                let v := plain_convention(g);
+                have results: way(many_ways(ways_out(e.ways)), 1, 0) + most_words(ways_out(e.ways)) <= way(many_ways(ways_out(e.ways)), [0, ..v.results], v.results).len() :=
+                    enough_with_way(_, _, _, le_trans(_, _, _, most_out(e.ways), enough_results(args_count(g), e.ways)));
+                way_true(_, _, _, leb_true(_, _, enough_places(args_count(g), e.ways))).trans(leb_true(_, _, results))
+            },
+            f,
+        )
     }
 
-    theorem usual_can_call(up, n, m: ℕ, le: up <= m, f: Routine, over: (usual_convention(f)).over <= up): can_call(up, n, m, usual_convention(f), f) {
-        let Apart := λ(f: Routine)(v: Convention) => v.over <= up → and_then(places_apart(up, n, m, v.args), can_take(up, n, m, result_places(v, f.ways)));
-        both_hold(_, _, leb_true(_, _, over), both_hold(_, _, fits_usual(f), usual_cases(Apart, λ f over => {
-            let o := larger_right(_, _, _, over);
-            both_hold(_, _, args_apart(up, n, m, le, args_count(f), f.ways, o.fst), results_taken(up, n, m, le, f.ways, o.snd))
-        }, λ c => match c {
-            Given::asks(k) => match k {
-                LinuxCall::write(_) => λ _ => Refl(),
-                _ => λ _ => Refl()
+    theorem usual_can_call(
+        up, n, m: ℕ,
+        le: up <= m,
+        f: Routine,
+        over: usual_convention(f).over <= up,
+    ): can_call(up, n, m, usual_convention(f), f) {
+        let Apart :=
+            λ(f: Routine) (v: Convention) => v.over <= up → and_then(places_apart(up, n, m, v.args), can_take(up, n, m, result_places(v, f.ways)));
+        both_hold(_, _, leb_true(_, _, over), both_hold(_, _, fits_usual(f), usual_cases(
+            Apart,
+            λ f over => {
+                let o := larger_right(_, _, _, over);
+                both_hold(_, _, args_apart(up, n, m, le, args_count(f), f.ways, o.fst), results_taken(up, n, m, le, f.ways, o.snd))
             },
-            Given::copy => λ _ => Refl()
-        }, λ name e over => {
-            let g := e.inside();
-            let v := plain_convention(g);
-            let o := larger_right(_, _, _, over);
-            have results: can_take(up, n, m, result_places(v, ways_out(e.ways))) := eq_subst_l(λ(b: Bool) => can_take(up, n, m, way(b, [0, ..v.results], v.results)), as_many_ways(e.ways), results_taken(up, n, m, le, e.ways, o.snd));
-            both_hold(_, _, args_apart(up, n, m, le, args_count(g), e.ways, o.fst), results)
-        }, f)(over)))
+            λ c => match c {
+                Given::asks(k) => match k {
+                    LinuxCall::write(_) => λ _ => Refl(),
+                    _ => λ _ => Refl(),
+                },
+                Given::copy => λ _ => Refl(),
+            },
+            λ name e over => {
+                let g := e.inside();
+                let v := plain_convention(g);
+                let o := larger_right(_, _, _, over);
+                have results: can_take(up, n, m, result_places(v, ways_out(e.ways))) :=
+                    eq_subst_l(λ(b: Bool) => can_take(up, n, m, way(b, [0, ..v.results], v.results)), as_many_ways(e.ways), results_taken(up, n, m, le, e.ways, o.snd));
+                both_hold(_, _, args_apart(up, n, m, le, args_count(g), e.ways, o.fst), results)
+            },
+            f,
+        )(over)))
     }
 
-    theorem calls_made(up, n, m: ℕ, le: up <= m, c: WordFlow): flow_over(usual_convention, c) <= up → all_callable(up, n, m, usual_convention, c) {
+    theorem calls_made(up, n, m: ℕ, le: up <= m, c: WordFlow):
+        flow_over(usual_convention, c) <= up → all_callable(up, n, m, usual_convention, c)
+    {
         match c {
             go(_) => λ _ => Refl(),
             run(i, _) with (ih) => match i {
@@ -300,7 +377,7 @@ namespace Native {
                 call(c) => λ over => {
                     let o := larger_right(_, _, _, over);
                     both_hold(_, _, usual_can_call(up, n, m, le, c.c.f, o.fst), ih(o.snd))
-                }
+                },
             },
             branch(_, _, _) with (yes, no) => λ over => {
                 let o := larger_right(_, _, _, over);
@@ -310,28 +387,40 @@ namespace Native {
                 let o := larger_right(_, _, _, over);
                 both_hold(_, _, first(o.fst), then(o.snd))
             },
-            repeat(_) with (body) => body
+            repeat(_) with (body) => body,
         }
     }
 
     // ## What the routine itself gets and gives back
-    // From the return address on, the slots aren't its own.
-    theorem above_usable(up, n, m, j: ℕ, h: up + n <= j, small: j < m): usable(up, n, m, 15 + j) { either_last(_, _, both_hold(_, _, either_last(_, _, leb_true(15 + (up + n), 15 + j, by omega)), leb_true(Succ(15 + j), 15 + m, by omega))) }
 
-    theorem seen_later(own, i: ℕ): seen_inside(own, 15 + i) = 15 + (Succ(own) + i) { way_true(_, _, _, leb_true(_, _, slot_first(i))).trans(seen_slot(own, i)) }
+    // From the return address on, the slots aren't its own.
+    theorem above_usable(up, n, m, j: ℕ, h: up + n <= j, small: j < m): usable(up, n, m, 15 + j) {
+        either_last(_, _, both_hold(_, _, either_last(_, _, leb_true(15 + (up + n), 15 + j, by omega)), leb_true(Succ(15 + j), 15 + m, by omega)))
+    }
+
+    theorem seen_later(own, i: ℕ): seen_inside(own, 15 + i) = 15 + (Succ(own) + i) {
+        way_true(_, _, _, leb_true(_, _, slot_first(i))).trans(seen_slot(own, i))
+    }
 
     theorem one_after(own, i: ℕ): Succ(own) + Succ(i) = Succ(Succ(own) + i) { by omega }
 
     // Slots in a row are slots in a row, seen from inside.
-    theorem slots_inside(own, k: ℕ): (i: ℕ) → all_inside(own, places_from(k)(15 + i)) = places_from(k)(15 + (Succ(own) + i)) {
+    theorem slots_inside(own, k: ℕ):
+        (i: ℕ) → all_inside(own, places_from(k)(15 + i)) = places_from(k)(15 + (Succ(own) + i))
+    {
         match k {
             0 => λ _ => Refl(),
-            k + 1 with (ih) => λ i => cong_args(λ(p: ℕ)(ps: List<ℕ>) => [p, ..ps], seen_later(own, i), eq_subst_r(λ(j: ℕ) => all_inside(own, places_from(k)(Succ(15 + i))) = places_from(k)(15 + j), one_after(own, i), ih(Succ(i))))
+            k + 1 with (ih) =>
+                λ i => cong_args(λ(p: ℕ) (ps: List<ℕ>) => [p, ..ps], seen_later(own, i), eq_subst_r(λ(j: ℕ) => all_inside(own, places_from(k)(Succ(15 + i))) = places_from(k)(15 + j), one_after(own, i), ih(Succ(i)))),
         }
     }
 
     // The routine finds these above its own slots and the return address.
-    theorem above_own(up, n, own, over, k: ℕ, le: up + n <= own, few: k <= over): ∀ j < k, usable(up, n, Succ(own) + over, 15 + (Succ(own) + 0 + j)) { λ j small => above_usable(up, n, Succ(own) + over, Succ(own) + 0 + j, by omega, by omega) }
+    theorem above_own(up, n, own, over, k: ℕ, le: up + n <= own, few: k <= over):
+        ∀ j < k, usable(up, n, Succ(own) + over, 15 + (Succ(own) + 0 + j))
+    {
+        λ j small => above_usable(up, n, Succ(own) + over, Succ(own) + 0 + j, by omega, by omega)
+    }
 
     theorem register_first(p, i: ℕ, h: p < 15): p < 15 + i { by omega }
 
@@ -345,22 +434,29 @@ namespace Native {
             [q, .._] with (ih) => {
                 let b := both_true(_, _, h);
                 both_hold(_, _, untouched_by(15 + j, q, above_registers(j, q, le_of_leb(_, _, b.fst)), no_zero(j)), ih(b.snd))
-            }
+            },
         }
     }
 
-    theorem untouched_after(p: ℕ, ps, qs: List<ℕ>): all_untouched(p, ps) → all_untouched(p, qs) → all_untouched(p, ps ++ qs) {
+    theorem untouched_after(p: ℕ, ps, qs: List<ℕ>):
+        all_untouched(p, ps) → all_untouched(p, qs) → all_untouched(p, ps ++ qs)
+    {
         match ps {
             [] => λ _ h => h,
             [_, .._] with (ih) => λ h g => {
                 let b := both_true(_, _, h);
                 both_hold(_, _, b.fst, ih(b.snd, g))
-            }
+            },
         }
     }
 
     // First registers, but not register 0, and then slots.
-    theorem apart_after(up, n, m, i, k: ℕ, qs: places_apart(up, n, m, places_from(k)(15 + i)), ps: List<ℕ>): all_regs_(ps) → clear_of(0, ps) → places_apart(up, n, m, ps) → places_apart(up, n, m, ps ++ places_from(k)(15 + i)) {
+    theorem apart_after(up, n, m, i, k: ℕ, qs: places_apart(up, n, m, places_from(k)(15 + i)), ps: List<ℕ>):
+        all_regs_(ps)
+            → clear_of(0, ps)
+            → places_apart(up, n, m, ps)
+            → places_apart(up, n, m, ps ++ places_from(k)(15 + i))
+    {
         match ps {
             [] => λ _ _ _ => qs,
             [p, ..ps] with (ih) => λ regs clear ok => {
@@ -370,20 +466,25 @@ namespace Native {
                 let b := both_true(_, _, a.snd);
                 have pos: p = 0 → Empty := λ e => ne_of_same(0, p, was_false(_, c.fst))(e);
                 both_hold(_, _, a.fst, both_hold(_, _, untouched_after(p, ps, _, b.fst, untouched_later(p, pos, k)(15 + i, register_first(p, i, le_of_leb(_, _, r.fst)))), ih(r.snd, c.snd, b.snd)))
-            }
+            },
         }
     }
 
-    theorem gives_apart(up, n, own, words: ℕ, ways: Ways, le: up + n <= own): places_apart(up, n, all_slots(own, system_v(words, ways)), (from_inside(own, system_v(words, ways))).kept ++ (from_inside(own, system_v(words, ways))).results) {
-        let over := (system_v(words, ways)).over;
+    theorem gives_apart(up, n, own, words: ℕ, ways: Ways, le: up + n <= own):
+        places_apart(up, n, all_slots(own, system_v(words, ways)), from_inside(own, system_v(words, ways)).kept ++ from_inside(own, system_v(words, ways)).results)
+    {
+        let over := system_v(words, ways).over;
         let m := Succ(own) + over;
         have address_: usable(up, n, m, 15 + own) := above_usable(up, n, m, own, by omega, by omega);
-        let Apart := λ(ps: List<ℕ>)(k: ℕ) => k <= over → places_apart(up, n, m, [15 + own, ..[9, 10, 11, 12, 13, 14].append(all_inside(own, ps))]);
+        let Apart :=
+            λ(ps: List<ℕ>) (k: ℕ) => k <= over → places_apart(up, n, m, [15 + own, ..[9, 10, 11, 12, 13, 14].append(all_inside(own, ps))]);
         results_are(Apart, ways, λ _ _ => both_hold(_, _, address_, both_hold(_, _, registers_later(own, _, Refl()), Refl())), λ k few => {
             let regs: List<ℕ> := [9, 10, 11, 12, 13, 14, 2, 1, 3, 4, 5, 6, 7, 8];
             let slots := places_from(k)(15 + (Succ(own) + 0));
-            have rest: places_apart(up, n, m, regs ++ slots) := apart_after(up, n, m, Succ(own) + 0, k, slots_apart_(up, n, m, k)(Succ(own) + 0, above_own(up, n, own, over, k, le, few)), regs, Refl(), Refl(), Refl());
-            have first: all_untouched(15 + own, regs ++ slots) := untouched_after(15 + own, regs, slots, registers_later(own, _, Refl()), untouched_later(15 + own, no_zero(own), k)(15 + (Succ(own) + 0), return_first(own)));
+            have rest: places_apart(up, n, m, regs ++ slots) :=
+                apart_after(up, n, m, Succ(own) + 0, k, slots_apart_(up, n, m, k)(Succ(own) + 0, above_own(up, n, own, over, k, le, few)), regs, Refl(), Refl(), Refl());
+            have first: all_untouched(15 + own, regs ++ slots) :=
+                untouched_after(15 + own, regs, slots, registers_later(own, _, Refl()), untouched_later(15 + own, no_zero(own), k)(15 + (Succ(own) + 0), return_first(own)));
             eq_subst_l(λ(ps: List<ℕ>) => places_apart(up, n, m, [15 + own, ..regs ++ ps]), slots_inside(own, k)(0), both_hold(_, _, address_, both_hold(_, _, first, rest)))
         })(larger_right(_, _, over, le_refl(over)).snd)
     }
@@ -394,24 +495,30 @@ namespace Native {
             [_, .._] with (ih) => λ h g => {
                 let b := both_true(_, _, h);
                 both_hold(_, _, b.fst, ih(b.snd, g))
-            }
+            },
         }
     }
 
     theorem or_true(b, c: Bool, h: c = true): way(b, c, true) {
         match b {
             true => h,
-            false => Refl()
+            false => Refl(),
         }
     }
 
     // Register 0 says which way it was.
-    theorem first_free(words: ℕ, ways: Ways): and_then(clear_of(0, (system_v(words, ways)).kept), way(many_ways(ways), clear_of(0, (system_v(words, ways)).results), true)) { results_are(λ(ps: List<ℕ>)(_: ℕ) => way(many_ways(ways), clear_of(0, ps), true), ways, λ one => way_false(_, _, _, one), λ k => or_true(_, _, clear_after([2, 1, 3, 4, 5, 6, 7, 8], _, Refl(), slots_clear(k)(0)))) }
+    theorem first_free(words: ℕ, ways: Ways):
+        and_then(clear_of(0, system_v(words, ways).kept), way(many_ways(ways), clear_of(0, system_v(words, ways).results), true))
+    {
+        results_are(λ(ps: List<ℕ>) (_: ℕ) => way(many_ways(ways), clear_of(0, ps), true), ways, λ one => way_false(_, _, _, one), λ k => or_true(_, _, clear_after([2, 1, 3, 4, 5, 6, 7, 8], _, Refl(), slots_clear(k)(0))))
+    }
 
     // **The registers are never a reason to refuse a routine.** Whatever the plan is, the
     // code is there if the instructions exist. It doesn't matter how many words of arguments
     // or results the routine has, or the ones that it calls.
-    theorem needs_no_plan(p: Planned, params: List<Ty>, ways: Ways, picked: Picked, chosen: picked.ok): (finish_with(usual_convention, p, system_v(after_params(params)(0), ways), params, ways, picked)).ok {
+    theorem needs_no_plan(p: Planned, params: List<Ty>, ways: Ways, picked: Picked, chosen: picked.ok):
+        finish_with(usual_convention, p, system_v(after_params(params)(0), ways), params, ways, picked).ok
+    {
         let words := after_params(params)(0);
         let v := system_v(words, ways);
         let up := flow_over(usual_convention, picked.code);
@@ -421,18 +528,23 @@ namespace Native {
         let m := all_slots(own, v);
         let k := sub(words, 6);
         have address_: usable(up, n, m, 15 + own) := above_usable(up, n, m, own, by omega, by omega);
-        have few: k <= v.over := (larger_right(_, _, v.over, le_refl(v.over))).fst;
-        have takes: can_take(up, n, m, (from_inside(own, v)).kept ++ (from_inside(own, v)).args) := eq_subst_l(λ(ps: List<ℕ>) => can_take(up, n, m, [15 + own, ..[9, 10, 11, 12, 13, 14, 4, 3, 2, 1, 5, 6].append(ps)]), slots_inside(own, k)(0), both_hold(_, _, address_, both_hold(_, _, either_last(_, _, clear_after([9, 10, 11, 12, 13, 14, 4, 3, 2, 1, 5, 6], _, Refl(), slots_clear(k)(Succ(own) + 0))), taken_after(up, n, m, [9, 10, 11, 12, 13, 14, 4, 3, 2, 1, 5, 6], _, Refl(), slots_taken(up, n, m, k)(Succ(own) + 0, above_own(up, n, own, v.over, k, by omega, few))))));
-        have gives: places_apart(up, n, m, (from_inside(own, v)).kept ++ (from_inside(own, v)).results) := gives_apart(up, n, own, words, ways, by omega);
-        have places: has_places(v, params, ways) := both_hold(_, _, leb_true(_, _, enough_places(words, ways)), both_hold(_, _, leb_true(_, _, enough_results(words, ways)), first_free(words, ways)));
+        have few: k <= v.over := larger_right(_, _, v.over, le_refl(v.over)).fst;
+        have takes: can_take(up, n, m, from_inside(own, v).kept ++ from_inside(own, v).args) :=
+            eq_subst_l(λ(ps: List<ℕ>) => can_take(up, n, m, [15 + own, ..[9, 10, 11, 12, 13, 14, 4, 3, 2, 1, 5, 6].append(ps)]), slots_inside(own, k)(0), both_hold(_, _, address_, both_hold(_, _, either_last(_, _, clear_after([9, 10, 11, 12, 13, 14, 4, 3, 2, 1, 5, 6], _, Refl(), slots_clear(k)(Succ(own) + 0))), taken_after(up, n, m, [9, 10, 11, 12, 13, 14, 4, 3, 2, 1, 5, 6], _, Refl(), slots_taken(up, n, m, k)(Succ(own) + 0, above_own(up, n, own, v.over, k, by omega, few))))));
+        have gives: places_apart(up, n, m, from_inside(own, v).kept ++ from_inside(own, v).results) :=
+            gives_apart(up, n, own, words, ways, by omega);
+        have places: has_places(v, params, ways) :=
+            both_hold(_, _, leb_true(_, _, enough_places(words, ways)), both_hold(_, _, leb_true(_, _, enough_results(words, ways)), first_free(words, ways)));
         both_hold(_, _, places, both_hold(_, _, chosen, either_last(_, _, both_hold(_, _, takes, both_hold(_, _, gives, calls_made(up, n, m, by omega, picked.code)(le_refl(_)))))))
     }
 
     // ## What `system_v` says
+
     theorem given_from(k, m: ℕ): (i: ℕ) → i + m <= k → all_given(k, places_from(m)(15 + i)) {
         match m {
             0 => λ _ _ => Refl(),
-            m + 1 with (ih) => λ i h => both_hold(_, _, leb_true(_, _, (by omega: Succ(15 + i) <= 15 + k)), ih(Succ(i), by omega))
+            m + 1 with (ih) =>
+                λ i h => both_hold(_, _, leb_true(_, _, (by omega: Succ(15 + i) <= 15 + k)), ih(Succ(i), by omega)),
         }
     }
 
@@ -444,38 +556,58 @@ namespace Native {
             [p, .._] with (ih) => λ regs h => {
                 let b := both_true(_, _, regs);
                 both_hold(_, _, reg_in(k, p, b.fst), ih(b.snd, h))
-            }
+            },
         }
     }
 
     theorem run_in(k, over: ℕ, h: k <= over): 0 + k <= over { by omega }
 
     theorem usual_regs(words: ℕ, ways: Ways): of_regs(system_v(words, ways)) {
-        let over := (system_v(words, ways)).over;
+        let over := system_v(words, ways).over;
         let few := larger_right(_, _, over, le_refl(over));
-        have results: all_given(over, (system_v(words, ways)).results) := results_are(λ(ps: List<ℕ>)(k: ℕ) => k <= over → all_given(over, ps), ways, λ _ _ => given_after(over, [0, 2, 1, 3, 4, 5, 6, 7, 8], [], Refl(), Refl()), λ k few => given_after(over, [2, 1, 3, 4, 5, 6, 7, 8], _, Refl(), given_from(over, k)(0, run_in(k, over, few))))(few.snd);
+        have results: all_given(over, system_v(words, ways).results) :=
+            results_are(λ(ps: List<ℕ>) (k: ℕ) => k <= over → all_given(over, ps), ways, λ _ _ => given_after(over, [0, 2, 1, 3, 4, 5, 6, 7, 8], [], Refl(), Refl()), λ k few => given_after(over, [2, 1, 3, 4, 5, 6, 7, 8], _, Refl(), given_from(over, k)(0, run_in(k, over, few))))(few.snd);
         both_hold(_, _, given_after(over, [4, 3, 2, 1, 5, 6], _, Refl(), given_from(over, sub(words, 6))(0, run_in(_, over, few.fst))), both_hold(_, _, results, given_after(over, [9, 10, 11, 12, 13, 14], [], Refl(), Refl())))
     }
 
     // **What can keep a routine from having code.** The two conditions are all: nothing in the
     // program itself is in the way (`picked.ok`), and its frame is below 2 GiB. The code
     // always fits what the callers were told (`always_fits`).
-    theorem has_code(sums: Routine → Summary, all: List<BitVec(8)>, plans: Part → Picked → Planned, x: Part, ours: given_of(x.f) = None, no_entrance: entrance_of(x.f) = None, chosen: (pick_code(usual_convention, sums, all, x)).ok, small: leb(Succ(8 * all_slots((finish(usual_convention, sums, all, plans, x)).slots, usual_convention(x.f))), pow(2, 31))): built_ok(usual_convention, sums, all, plans, x) {
+    theorem has_code(
+        sums: Routine → Summary, all: List<BitVec(8)>, plans: Part → Picked → Planned, x: Part,
+        ours: given_of(x.f) = None, no_entrance: entrance_of(x.f) = None,
+        chosen: pick_code(usual_convention, sums, all, x).ok,
+        small: leb(Succ(8 * all_slots(finish(usual_convention, sums, all, plans, x).slots, usual_convention(x.f))), pow(2, 31)),
+    ): built_ok(usual_convention, sums, all, plans, x) {
         let f := x.f;
-        let picked := λ(v: Convention) => select_all(sums, changing((sums(f)).wrote), (sums(f)).back, all, edges_for(v, f.params), f.params, f.ways, x.code);
-        let done := λ(v: Convention) => finish_with(usual_convention, plans(x, picked(v)), v, f.params, f.ways, picked(v));
-        let Right := λ(v: Convention) => (picked(v)).ok → leb(Succ(8 * all_slots((done(v)).slots, v)), pow(2, 31)) → and_then((done(v)).ok, and_then(of_regs(v), leb(Succ(8 * all_slots((done(v)).slots, v)), pow(2, 31))));
-        have plain: Right(plain_convention(f)) := λ chosen small => both_hold(_, _, needs_no_plan(plans(x, picked(plain_convention(f))), f.params, f.ways, _, chosen), both_hold(_, _, usual_regs(args_count(f), f.ways), small));
-        have is_: usual_convention(f) = plain_convention(f) := map_eq(λ(o: Option<Given>) => match o {
-            Some(c) => c.convention(),
-            None => match entrance_of(f) {
+        let picked :=
+            λ(v: Convention) => select_all(sums, changing(sums(f).wrote), sums(f).back, all, edges_for(v, f.params), f.params, f.ways, x.code);
+        let done :=
+            λ(v: Convention) => finish_with(usual_convention, plans(x, picked(v)), v, f.params, f.ways, picked(v));
+        let Right :=
+            λ(v: Convention) => picked(v).ok → leb(Succ(8 * all_slots(done(v).slots, v)), pow(2, 31)) → and_then(done(v).ok, and_then(of_regs(v), leb(Succ(8 * all_slots(done(v).slots, v)), pow(2, 31))));
+        have plain: Right(plain_convention(f)) :=
+            λ chosen small => both_hold(_, _, needs_no_plan(plans(x, picked(plain_convention(f))), f.params, f.ways, _, chosen), both_hold(_, _, usual_regs(args_count(f), f.ways), small));
+        have is_: usual_convention(f) = plain_convention(f) := map_eq(
+            λ(o: Option<Given>) => match o {
+                Some(c) => c.convention(),
+                None => match entrance_of(f) {
+                    Some(e) => plain_convention(e.inside()),
+                    None => plain_convention(f),
+                },
+            },
+            _,
+            _,
+            ours,
+        ).trans(map_eq(
+            λ(o: Option<Entrance>) => match o {
                 Some(e) => plain_convention(e.inside()),
-                None => plain_convention(f)
-            }
-        }, _, _, ours).trans(map_eq(λ(o: Option<Entrance>) => match o {
-            Some(e) => plain_convention(e.inside()),
-            None => plain_convention(f)
-        }, _, _, no_entrance));
+                None => plain_convention(f),
+            },
+            _,
+            _,
+            no_entrance,
+        ));
         eq_subst_l(Right, is_, plain)(chosen, small)
     }
 }

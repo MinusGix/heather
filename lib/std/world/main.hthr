@@ -53,7 +53,14 @@ fn ends<E: Write>(name: Text, failed: u8, said: Result<u8, Error>, closed: Resul
     }
 }
 
-fn run<R: Fetch, W: Write, E: Write, X: Type>(program: Program<Input<R>, Buffered<W>, E, X>, name: Text, input: R, out: &mut W, errors: &mut E, others: &mut X) → u8 {
+fn run<R: Fetch, W: Write, E: Write, X: Type>(
+    program: Program<Input<R>, Buffered<W>, E, X>,
+    name: Text,
+    input: R,
+    out: &mut W,
+    errors: &mut E,
+    others: &mut X,
+) → u8 {
     let mut from := Input::new(input);
     let mut writes := Buffered::new(out);
     let said := program.main(&mut from, &mut writes, &mut errors, &mut others);
@@ -63,7 +70,10 @@ fn run<R: Fetch, W: Write, E: Write, X: Type>(program: Program<Input<R>, Buffere
 }
 
 // **What a status says** that isn't the one for errors: `main` said so too, and all that it wrote is out.
-theorem ends_well<E: Write>(name: Text, failed: u8, said: Result<u8, Error>, closed: Result<Unit, Error>, errors: E, { status: u8 }, fine: status != failed): (ends(name, failed, said, closed, errors)).fst = status ↔ said = Ok(status) ∧ closed = Ok(()) {
+theorem ends_well<E: Write>(
+    name: Text, failed: u8, said: Result<u8, Error>, closed: Result<Unit, Error>, errors: E, { status: u8 },
+    fine: status != failed,
+): ends(name, failed, said, closed, errors).fst = status ↔ said = Ok(status) ∧ closed = Ok(()) {
     match closed {
         Err(_) => ⟨λ is => absurd_of(is.symm, fine), λ both => by ground(both)⟩,
         Ok(_) => match said {
@@ -74,16 +84,29 @@ theorem ends_well<E: Write>(name: Text, failed: u8, said: Result<u8, Error>, clo
 }
 
 // What `main` wrote into the buffer if it says `status`, and whether that is out when the program ends.
-fn Program::gives<R: Fetch, W: Write, E: Write, X: Type>(program: Program<Input<R>, Buffered<W>, E, X>, status: u8, input: R, out: W, errors: E, others: X, t: Text) → Sort {
+fn Program::gives<R: Fetch, W: Write, E: Write, X: Type>(
+    program: Program<Input<R>, Buffered<W>, E, X>,
+    status: u8,
+    input: R,
+    out: W,
+    errors: E,
+    others: X,
+    t: Text,
+) → Sort {
     let (said, (_, (writes, _))) := program.main(Input::new(input), Buffered::new(out), errors, others);
     said = Ok(status) → Given(Buffered::new(out), t, writes, Ok(()))
 }
 
 // **If the program ends with `status`, `main` said so too, and everything arrived.** `t` is what `main` writes
 // if it says that. Only the status for errors says nothing of the kind.
-theorem status_says<R: Fetch, W: Write, E: Write, X: Type>(program: Program<Input<R>, Buffered<W>, E, X>, name: Text, input: R, out: W, errors: E, others: X, { status: u8 }, { t: Text }, fine: status != program.failed, gives: program.gives(status, input, out, errors, others, t)): {
+theorem status_says<R: Fetch, W: Write, E: Write, X: Type>(
+    program: Program<Input<R>, Buffered<W>, E, X>, name: Text, input: R, out: W, errors: E, others: X, { status: u8 },
+    { t: Text },
+    fine: status != program.failed,
+    gives: program.gives(status, input, out, errors, others, t),
+): {
     let was := out;
-    let said := (program.main(Input::new(input), Buffered::new(out), errors, others)).fst;
+    let said := program.main(Input::new(input), Buffered::new(out), errors, others).fst;
     let ended := run(program, name, input, &mut out, &mut errors, &mut others);
     ended = status → said = Ok(status) ∧ Given(was, t, out, Ok(()))
 } {
@@ -91,14 +114,14 @@ theorem status_says<R: Fetch, W: Write, E: Write, X: Type>(program: Program<Inpu
     rw(run);
     match program.main(Input::new(input), Buffered::new(out), errors, others) {
         (said, (from, (writes, (errors, others)))) => {
-            have passed: (writes.close()).fst = Ok(()) → said = Ok(status) → Given(out, t, (writes.close()).snd, Ok(())) := λ closed said => {
-                have given := (Buffered::given(gives(said))).right;
+            have passed: writes.close().fst = Ok(()) → said = Ok(status) → Given(out, t, writes.close().snd, Ok(())) := λ closed said => {
+                have given := Buffered::given(gives(said)).right;
                 rw(closed) in given;
                 given
             };
             match writes.close() {
                 (closed, _) => λ ended => {
-                    let ⟨said, closed⟩ := (ends_well(name, program.failed, said, closed, errors, fine)).mp(ended);
+                    let ⟨said, closed⟩ := ends_well(name, program.failed, said, closed, errors, fine).mp(ended);
                     ⟨said, passed(closed, said)⟩
                 },
             }
@@ -107,27 +130,41 @@ theorem status_says<R: Fetch, W: Write, E: Write, X: Type>(program: Program<Inpu
 }
 
 // **And if `main` says it and there is room for everything, that is the status.**
-theorem status_is<R: Fetch, W: Write, E: Write, X: Type>(program: Program<Input<R>, Buffered<W>, E, X>, name: Text, input: R, out: W, errors: E, others: X, { status: u8 }, { t: Text }, fine: status != program.failed, gives: program.gives(status, input, out, errors, others, t), said: (program.main(Input::new(input), Buffered::new(out), errors, others)).fst = Ok(status), room: Takes(out, t)): (run(program, name, input, out, errors, others)).fst = status {
+theorem status_is<R: Fetch, W: Write, E: Write, X: Type>(
+    program: Program<Input<R>, Buffered<W>, E, X>, name: Text, input: R, out: W, errors: E, others: X, { status: u8 },
+    { t: Text },
+    fine: status != program.failed,
+    gives: program.gives(status, input, out, errors, others, t),
+    said: program.main(Input::new(input), Buffered::new(out), errors, others).fst = Ok(status),
+    room: Takes(out, t),
+): run(program, name, input, out, errors, others).fst = status {
     rw(Program::gives) in gives;
     rw(run);
     match program.main(Input::new(input), Buffered::new(out), errors, others) {
         (_, (from, (writes, (errors, others)))) => {
-            have given := (Buffered::given(gives(said))).right;
-            have closed: (writes.close()).fst = Ok(()) := Given::works(given, room);
+            have given := Buffered::given(gives(said)).right;
+            have closed: writes.close().fst = Ok(()) := Given::works(given, room);
             match writes.close() {
-                (answer, _) => (ends_well(name, program.failed, _, answer, errors, fine)).mpr(⟨said, closed⟩),
+                (answer, _) => ends_well(name, program.failed, _, answer, errors, fine).mpr(⟨said, closed⟩),
             }
         },
     }
 }
 
 // # At a terminal
+
 // The same for a `main` that talks with someone.
 struct Conversation<T: Type, E: Type, X: Type> {
     main: &mut T → &mut E → &mut X → Result<u8, Error>,
 }
 
-fn talk<F: TwoWay, E: Write, X: Type>(program: Conversation<Console<F>, E, X>, name: Text, file: &mut F, errors: &mut E, others: &mut X) → u8 {
+fn talk<F: TwoWay, E: Write, X: Type>(
+    program: Conversation<Console<F>, E, X>,
+    name: Text,
+    file: &mut F,
+    errors: &mut E,
+    others: &mut X,
+) → u8 {
     let mut terminal := Console::new(file);
     let said := program.main(&mut terminal, &mut errors, &mut others);
     let (closed, after) := terminal.close();
@@ -136,7 +173,9 @@ fn talk<F: TwoWay, E: Write, X: Type>(program: Conversation<Console<F>, E, X>, n
 }
 
 // If the status is 0, then all that `main` said is on the screen.
-theorem talk_says<F: TwoWay, E: Write, X: Type>(program: Conversation<Console<F>, E, X>, name: Text, file: F, errors: E, others: X): {
+theorem talk_says<F: TwoWay, E: Write, X: Type>(
+    program: Conversation<Console<F>, E, X>, name: Text, file: F, errors: E, others: X,
+): {
     let mut terminal := Console::new(file);
     let mut told := errors;
     let mut after := others;
@@ -150,7 +189,7 @@ theorem talk_says<F: TwoWay, E: Write, X: Type>(program: Conversation<Console<F>
             have told := Console::close_tells(terminal);
             match terminal.close() {
                 (closed, after) => λ zero => {
-                    let ⟨said, closed⟩ := (ends_well(name, 1, said, closed, errors, status = 0, by bv_decide)).mp(zero);
+                    let ⟨said, closed⟩ := ends_well(name, 1, said, closed, errors, status = 0, by bv_decide).mp(zero);
                     rw(closed) in told;
                     ⟨said, told⟩
                 },

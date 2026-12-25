@@ -20,7 +20,7 @@ import std::memory::memory;
 struct VecAt {
     start: u64,
     len: u64,
-    room: u64
+    room: u64,
 }
 
 namespace VecAt {
@@ -50,7 +50,7 @@ namespace VecAt {
             Some(b) => {
                 self.move_to(&mut h, b, x, self.next_room());
                 true
-            }
+            },
         }
     }
 
@@ -60,6 +60,8 @@ namespace VecAt {
             h.set_word(self.start, self.len, x);
             self := VecAt::mk(self.start, self.len + 1, self.room);
             true
-        } else { self.grow(&mut h, x) }
+        } else {
+            self.grow(&mut h, x)
+        }
     }
 }

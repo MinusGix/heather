@@ -12,7 +12,7 @@ namespace Tree<K: Type, V: Type, M: Summary<K, V>> {
     fn depth(t: Tree<K, V, M>) → ℕ {
         match t {
             leaf => 0,
-            node(_, _, _, _, _, _) with (left, right) => Succ(max(left, right))
+            node(_, _, _, _, _, _) with (left, right) => Succ(max(left, right)),
         }
     }
 
@@ -25,7 +25,11 @@ namespace Tree<K: Type, V: Type, M: Summary<K, V>> {
         by ground()
     }
 
-    theorem one_deeper({ d, w, other: ℕ }, h: 4 ^ d <= 3 ^ d * w, near: w <= 3 * other): 4 ^ Succ(d) <= 3 ^ Succ(d) * (w + other) {
+    theorem one_deeper(
+        { d, w, other: ℕ },
+        h: 4 ^ d <= 3 ^ d * w,
+        near: w <= 3 * other,
+    ): 4 ^ Succ(d) <= 3 ^ Succ(d) * (w + other) {
         rw(pow_succ(4, d), pow_succ(3, d));
         three_quarters(h, near)
     }
@@ -35,21 +39,23 @@ namespace Tree<K: Type, V: Type, M: Summary<K, V>> {
             leaf => λ _ => by ground(pow, weight, size),
             node(n, s, l, k, v, r) with (left, right) => λ h => {
                 let ⟨⟨total, _⟩, near, hl, hr⟩ := h;
-                have whole: (node(n, s, l, k, v, r)).weight() = l.weight() + r.weight() := by ground(weight, size, total);
+                have whole: node(n, s, l, k, v, r).weight() = l.weight() + r.weight() := by ground(weight, size, total);
                 if deeper: l.depth() <= r.depth() {
-                    have level: (node(n, s, l, k, v, r)).depth() = Succ(r.depth()) := by ground(depth, max, deeper);
+                    have level: node(n, s, l, k, v, r).depth() = Succ(r.depth()) := by ground(depth, max, deeper);
                     rw(level, whole, add_comm(l.weight(), r.weight()));
                     one_deeper(right(hr), near.right)
                 } else {
-                    have level: (node(n, s, l, k, v, r)).depth() = Succ(l.depth()) := by ground(depth, max, deeper);
+                    have level: node(n, s, l, k, v, r).depth() = Succ(l.depth()) := by ground(depth, max, deeper);
                     rw(level, whole);
                     one_deeper(left(hl), near.left)
                 }
-            }
+            },
         }
     }
 }
 
-theorem SummaryMap::depth_bound<K: Compare, V, M: Summary<K, V>>(m: SummaryMap<K, V, M>): 4 ^ m.tree.depth() <= 3 ^ m.tree.depth() * (m.size() + 1) {
+theorem SummaryMap::depth_bound<K: Compare, V, M: Summary<K, V>>(m: SummaryMap<K, V, M>):
+    4 ^ m.tree.depth() <= 3 ^ m.tree.depth() * (m.size() + 1)
+{
     Squash::recover_with(squash_map(m.balanced, λ b => Tree::depth_bound(m.tree, b)), nat_le_dec(_, _))
 }

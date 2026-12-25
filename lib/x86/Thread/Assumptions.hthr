@@ -33,20 +33,28 @@ import x86::Thread::View;
 import std::num;
 
 // The processor turns to the kernel: it takes an interrupt or an exception.
-fn EntersKernel({ n: ℕ }, j: Fin(n), l: Label(n)) → Sort { Sigma(λ(e: Accepted) => l = Label::processor(j, ProcessorEvent::interrupt(e))) ∨ Sigma(λ(e: Exception) => l = Label::processor(j, ProcessorEvent::raise(e))) }
+fn EntersKernel({ n: ℕ }, j: Fin(n), l: Label(n)) → Sort {
+    Sigma(λ(e: Accepted) => l = Label::processor(j, ProcessorEvent::interrupt(e))) ∨ Sigma(λ(e: Exception) => l = Label::processor(j, ProcessorEvent::raise(e)))
+}
 
 // It completes an instruction that takes it out of user code: SYSCALL. The kernel goes on from there.
-fn LeavesUser({ n: ℕ }, j: Fin(n), l: Label(n)) → Sort { Sigma(λ(r: Regs) => (l = Label::processor(j, ProcessorEvent::commit(EntryPoint::instruction, r))) × (beq(r.cpl, Segment::ring3) = false)) }
+fn LeavesUser({ n: ℕ }, j: Fin(n), l: Label(n)) → Sort {
+    Sigma(λ(r: Regs) => (l = Label::processor(j, ProcessorEvent::commit(EntryPoint::instruction, r))) × (beq(r.cpl, Segment::ring3) = false))
+}
 
 // Neither of the two: the processor stays with the thread.
 fn Remains({ n: ℕ }, j: Fin(n), l: Label(n)) → Sort { (¬EntersKernel(j, l)) × ¬LeavesUser(j, l) }
 
 // It completes an instruction. A string instruction with a repeat prefix also gives up the processor
 // when it is only partly done, with the resume flag, RF, set. Then it has not completed.
-fn Completes({ n: ℕ }, j: Fin(n), l: Label(n)) → Sort { Sigma(λ(r: Regs) => (l = Label::processor(j, ProcessorEvent::commit(EntryPoint::instruction, r))) × (r.systemFlags.rf = false)) }
+fn Completes({ n: ℕ }, j: Fin(n), l: Label(n)) → Sort {
+    Sigma(λ(r: Regs) => (l = Label::processor(j, ProcessorEvent::commit(EntryPoint::instruction, r))) × (r.systemFlags.rf = false))
+}
 
 // If the event is an exception, it is a page fault on an access that the thread may make.
-fn Allowed({ n: ℕ }, own: Rights, j: Fin(n), l: Label(n)) → Sort { (e: Exception) → l = Label::processor(j, ProcessorEvent::raise(e)) → Sigma(λ(la: Linear) => Sigma(λ(kind: AccessKind) => Sigma(λ(cause: PageFaultCause) => (e = Exception::pageFault(la, Access(kind = kind, privilege = Privilege::user, width = Size32Up::b64), cause)) × own.Permits(kind, la)))) }
+fn Allowed({ n: ℕ }, own: Rights, j: Fin(n), l: Label(n)) → Sort {
+    (e: Exception) → l = Label::processor(j, ProcessorEvent::raise(e)) → Sigma(λ(la: Linear) => Sigma(λ(kind: AccessKind) => Sigma(λ(cause: PageFaultCause) => (e = Exception::pageFault(la, Access(kind = kind, privilege = Privilege::user, width = Size32Up::b64), cause)) × own.Permits(kind, la))))
+}
 
 // What a run of the machine must respect.
 record Undisturbed(n: ℕ, isa: Isa, cfg: Config(n), own: Rights, run: Lts::Run<_, _>(Step::machine(isa, cfg))) {
@@ -63,5 +71,5 @@ record Undisturbed(n: ℕ, isa: Isa, cfg: Config(n), own: Rights, run: Lts::Run<
     // is entered only after an instruction has completed.
     settles: (t: ℕ) → Sigma(λ(u: ℕ) => Le(t, u) × (w: ℕ, h: Home(n)) → Le(u, w) → runs(w) = Some(h) → EntersKernel(h.processor, run.label(w)) → Sigma(λ(x: ℕ) => (Le(u, x) × Lt(x, w)) × Sigma(λ(g: Home(n)) => (runs(x) = Some(g)) × Completes(g.processor, run.label(x))))),
     // Processors keep running.
-    fair: Fair(n, run.state, run.label)
+    fair: Fair(n, run.state, run.label),
 }

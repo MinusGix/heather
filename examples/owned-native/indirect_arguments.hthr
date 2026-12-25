@@ -23,7 +23,18 @@ owned fn indirect_mixed(a: u8, b, c, d, e: u64, f: u16, g: u8, h: u64, i: u32) �
     (a.as_u64() + f.as_u64(), b + g.as_u64(), c + h, d + e + i.as_u64())
 }
 
-record MixedInput { a: u8, b: u64, c: u64, d: u64, e: u64, f: u16, g: u8, h: u64, i: u32 }
+record MixedInput {
+    a: u8,
+    b: u64,
+    c: u64,
+    d: u64,
+    e: u64,
+    f: u16,
+    g: u8,
+    h: u64,
+    i: u32,
+}
+
 def indirect_mixed::PinInput: Type = MixedInput;
 
 fn indirect_mixed::pin_args(t: indirect_mixed::PinInput) → List<Dyn(spec_tys(indirect_mixed::schema))> {
@@ -39,7 +50,8 @@ fn indirect_mixed::pin_result(t: indirect_mixed::PinInput) → List<Dyn(spec_tys
 }
 
 theorem indirect_mixed::pin(t: indirect_mixed::PinInput):
-    leaf_world(indirect_mixed::schema, owned::program_fns([indirect_mixed::ir]), 0, indirect_mixed::pin_args(t)) = indirect_mixed::pin_result(t) {
+    leaf_world(indirect_mixed::schema, owned::program_fns([indirect_mixed::ir]), 0, indirect_mixed::pin_args(t)) = indirect_mixed::pin_result(t)
+{
     let ds = indirect_mixed::schema;
     let tys = spec_tys(ds);
     let fs = owned::program_fns([indirect_mixed::ir]);
@@ -59,7 +71,11 @@ owned fn indirect_all(a, b: u64) → (r0: u64, r1: u64, r2: u64, r3: u64, r4: u6
     (a, b, 2, 3, 4, 5, 6, 7, 8)
 }
 
-record AllInput { a: u64, b: u64 }
+record AllInput {
+    a: u64,
+    b: u64,
+}
+
 def indirect_all::PinInput: Type = AllInput;
 
 fn indirect_all::pin_args(t: indirect_all::PinInput) → List<Dyn(spec_tys(indirect_all::schema))> {
@@ -75,6 +91,7 @@ fn indirect_all::pin_result(t: indirect_all::PinInput) → List<Dyn(spec_tys(ind
 }
 
 theorem indirect_all::pin(t: indirect_all::PinInput):
-    leaf_world(indirect_all::schema, owned::program_fns([indirect_all::ir]), 0, indirect_all::pin_args(t)) = indirect_all::pin_result(t) {
+    leaf_world(indirect_all::schema, owned::program_fns([indirect_all::ir]), 0, indirect_all::pin_args(t)) = indirect_all::pin_result(t)
+{
     leaf_denotes(indirect_all::schema, owned::program_fns([indirect_all::ir]), indirect_all::pin_args(t), refl)
 }

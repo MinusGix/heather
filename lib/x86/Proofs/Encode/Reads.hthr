@@ -42,13 +42,13 @@ fn Parses(d: Dialect, h: Head, t: TupleType, size: Size16Up, rest: List<Byte>, A
         head = h,
         tuple = t,
         address = o,
-        unused = u
+        unused = u,
     ), rest ++ bs) = Some(((A, DecodeState(
         dialect = d,
         head = h,
         tuple = t,
         address = o,
-        unused = u
+        unused = u,
     )), bs))
 }
 
@@ -69,20 +69,20 @@ record Ctx(f: Form) {
         base = base,
         index = Some(index % 16),
         scale = scale,
-        disp = disp1
+        disp = disp1,
     ))) × Parses(d, Form::head(d, f) with { modrm = Some(m) }, f.variant.tuple, Size16Up::b32, rest, ModrmAddress(
         ripRelative = false,
         base = base,
         index = Some(index % 16),
         scale = scale,
-        disp = disp1
-    ))
+        disp = disp1,
+    )),
 }
 
 inductive Phase {
     start,
     modrm,
-    address
+    address,
 }
 
 namespace Phase {
@@ -90,13 +90,13 @@ namespace Phase {
         match x {
             start => 0,
             modrm => 1,
-            address => 2
+            address => 2,
         }
     }
 }
 
 instance DecidableEq<Phase> {
-    beq := λ a b => beq(a.position(), b.position())
+    beq := λ a b => beq(a.position(), b.position()),
 }
 
 fn Phase_at(n: ℕ) → Phase { [Phase::start, Phase::modrm, Phase::address].get_opt(n).getD(Phase::start) }
@@ -105,33 +105,39 @@ theorem Phase_back(x: Phase): Phase_at(x.position()) = x {
     match x {
         start => Refl(),
         modrm => Refl(),
-        address => Refl()
+        address => Refl(),
     }
 }
 
-theorem Phase_sound(a, b: Phase, h: beq(a, b)): a = b { by ground(Phase_back(a), Phase_back(b), same_sound(a.position(), b.position(), h)) }
+theorem Phase_sound(a, b: Phase, h: beq(a, b)): a = b {
+    by ground(Phase_back(a), Phase_back(b), same_sound(a.position(), b.position(), h))
+}
 
 theorem Phase_same(a: Phase): beq(a, a) { same_refl(a.position()) }
 
 instance LawfulEq<Phase> {
     sound := Phase_sound,
-    same := Phase_same
+    same := Phase_same,
 }
 
 record Pos {
     phase: Phase,
     used: List<PrefixField>,
-    imm: List<Byte>
+    imm: List<Byte>,
 }
 
 namespace Pos {
-    fn sawModrm(p: Pos) → Pos { p with { phase = if beq(p.phase, Phase::address) { Phase::address } else { Phase::modrm } } }
+    fn sawModrm(p: Pos) → Pos {
+        p with { phase = if beq(p.phase, Phase::address) { Phase::address } else { Phase::modrm } }
+    }
 
     fn sawRm(p: Pos) → Pos { p with { phase = Phase::address } }
 
     fn use(p: Pos, g: PrefixField) → Pos { p with { used = [g, ..p.used] } }
 
-    fn uses(p: Pos, g: PrefixField) → Bool { p.used.contains(g) || (beq(p.phase, Phase::address) && beq(g, PrefixField::x4)) }
+    fn uses(p: Pos, g: PrefixField) → Bool {
+        p.used.contains(g) || (beq(p.phase, Phase::address) && beq(g, PrefixField::x4))
+    }
 }
 
 namespace Ctx {
@@ -143,17 +149,19 @@ namespace Ctx {
             head = c.h() with { modrm = if beq(p.phase, Phase::start) { None } else { Some(c.m) } },
             tuple = t,
             address = if beq(p.phase, Phase::address) { c.found } else { None },
-            unused = List::filter(λ x => ! p.uses(x), c.h().setFields())
+            unused = List::filter(λ x => ! p.uses(x), c.h().setFields()),
         )
     }
 
     fn state({ f: Form }, c: Ctx(f), a: Pos) → DecodeState { c.stateWith(f.variant.tuple, a) }
 
-    fn bytes({ f: Form }, c: Ctx(f), p: Pos) → List<Byte> { (Prefixes::byteIf(beq(p.phase, Phase::start) && (! f.rm().bare()), c.m) ++ (if beq(p.phase, Phase::address) { [] } else { c.rest })) ++ p.imm }
+    fn bytes({ f: Form }, c: Ctx(f), p: Pos) → List<Byte> {
+        (Prefixes::byteIf(beq(p.phase, Phase::start) && (! f.rm().bare()), c.m) ++ (if beq(p.phase, Phase::address) { [] } else { c.rest })) ++ p.imm
+    }
 }
 
 record Reads<α>(f: Form, c: Ctx(f), m: DecodeM(α), p: Pos, a: α, q: Pos) {
-    out: Address::run(m, c.state(p), c.bytes(p)) = Some(((a, c.state(q)), c.bytes(q)))
+    out: Address::run(m, c.state(p), c.bytes(p)) = Some(((a, c.state(q)), c.bytes(q))),
 }
 
 namespace Reads {
@@ -162,56 +170,125 @@ namespace Reads {
         Address::run(DecodeM::modrm, c.stateWith(t, q), c.bytes(q)) = Some(((c.m, c.stateWith(t, q.sawModrm())), c.bytes(q.sawModrm())))
     } {
         match x {
-            start => by ground(e, Address::run, Parser::feed, DecodeM::pure, Parser::bind, Parser::byte, DecodeM::state, DecodeM::change, DecodeM::parse, DecodeM::invalid, DecodeM::mayReject, DecodeM::require, DecodeM::head, DecodeM::dialect, DecodeM::in64BitMode, DecodeM::changeHead, DecodeM::modrm, Ctx::stateWith, Ctx::bytes, Pos::sawModrm, Pos::uses, Prefixes::byteIf, List::contains, List::any, Ctx::h, List::filter),
-            _ => Refl()
+            start =>
+                by ground(e, Address::run, Parser::feed, DecodeM::pure, Parser::bind, Parser::byte, DecodeM::state, DecodeM::change, DecodeM::parse, DecodeM::invalid, DecodeM::mayReject, DecodeM::require, DecodeM::head, DecodeM::dialect, DecodeM::in64BitMode, DecodeM::changeHead, DecodeM::modrm, Ctx::stateWith, Ctx::bytes, Pos::sawModrm, Pos::uses, Prefixes::byteIf, List::contains, List::any, Ctx::h, List::filter),
+            _ => Refl(),
         }
     }
 
-    theorem modrm_any({ f: Form }, c: Ctx(f), p: Pos, t: TupleType, e: f.rm().bare() = false): Address::run(DecodeM::modrm, c.stateWith(t, p), c.bytes(p)) = Some(((c.m, c.stateWith(t, p.sawModrm())), c.bytes(p.sawModrm()))) { modrm_any_go(f, c, p, t, e, p.phase) }
+    theorem modrm_any({ f: Form }, c: Ctx(f), p: Pos, t: TupleType, e: f.rm().bare() = false):
+        Address::run(DecodeM::modrm, c.stateWith(t, p), c.bytes(p)) = Some(((c.m, c.stateWith(t, p.sawModrm())), c.bytes(p.sawModrm())))
+    {
+        modrm_any_go(f, c, p, t, e, p.phase)
+    }
 
-    theorem bind<α, β>({ f: Form }, { c: Ctx(f) }, { p, q, r: Pos }, { m: DecodeM(α) }, k: α → DecodeM(β), { a: α }, { b: β }, x: Reads<_>(_, c, m, p, a, q), y: Reads<_>(_, c, k(a), q, b, r)): Reads<_>(_, c, m.bind(k), p, b, r) { Reads(out = by ground(Address::run_bind(_, _, m, k), x.out, y.out)) }
+    theorem bind<α, β>(
+        { f: Form }, { c: Ctx(f) }, { p, q, r: Pos }, { m: DecodeM(α) }, k: α → DecodeM(β), { a: α }, { b: β },
+        x: Reads<_>(_, c, m, p, a, q),
+        y: Reads<_>(_, c, k(a), q, b, r),
+    ): Reads<_>(_, c, m.bind(k), p, b, r) {
+        Reads(out = by ground(Address::run_bind(_, _, m, k), x.out, y.out))
+    }
 
-    theorem pure<α>({ f: Form }, { c: Ctx(f) }, { p: Pos }, { a: α }): Reads<_>(_, c, DecodeM::pure(a), p, a, p) { Reads(out = Address::run_pure(_, _, a)) }
+    theorem pure<α>({ f: Form }, { c: Ctx(f) }, { p: Pos }, { a: α }): Reads<_>(_, c, DecodeM::pure(a), p, a, p) {
+        Reads(out = Address::run_pure(_, _, a))
+    }
 
-    theorem map<α, β>({ f: Form }, { c: Ctx(f) }, { p, q: Pos }, { m: DecodeM(α) }, g: α → β, { a: α }, x: Reads<_>(_, c, m, p, a, q)): Reads<_>(_, c, m.bind(λ x1 => DecodeM::pure(g(x1))), p, g(a), q) { bind(_, x, pure) }
+    theorem map<α, β>(
+        { f: Form }, { c: Ctx(f) }, { p, q: Pos }, { m: DecodeM(α) }, g: α → β, { a: α },
+        x: Reads<_>(_, c, m, p, a, q),
+    ): Reads<_>(_, c, m.bind(λ x1 => DecodeM::pure(g(x1))), p, g(a), q) {
+        bind(_, x, pure)
+    }
 
-    theorem to<α>({ f: Form }, { c: Ctx(f) }, { p, q: Pos }, { m: DecodeM(α) }, { a, b: α }, x: Reads<_>(_, c, m, p, a, q), e: a = b): Reads<_>(_, c, m, p, b, q) { by ground(e, x) }
+    theorem to<α>(
+        { f: Form }, { c: Ctx(f) }, { p, q: Pos }, { m: DecodeM(α) }, { a, b: α },
+        x: Reads<_>(_, c, m, p, a, q),
+        e: a = b,
+    ): Reads<_>(_, c, m, p, b, q) {
+        by ground(e, x)
+    }
 
-    theorem head({ f: Form }, { c: Ctx(f) }, { p: Pos }): Reads<_>(_, c, DecodeM::head, p, c.state(p).head, p) { Reads(out = Address::run_head(_, _)) }
+    theorem head({ f: Form }, { c: Ctx(f) }, { p: Pos }): Reads<_>(_, c, DecodeM::head, p, c.state(p).head, p) {
+        Reads(out = Address::run_head(_, _))
+    }
 
-    theorem state({ f: Form }, { c: Ctx(f) }, { p: Pos }): Reads<_>(_, c, DecodeM::state, p, c.state(p), p) { Reads(out = Address::run_state(_, _)) }
+    theorem state({ f: Form }, { c: Ctx(f) }, { p: Pos }): Reads<_>(_, c, DecodeM::state, p, c.state(p), p) {
+        Reads(out = Address::run_state(_, _))
+    }
 
-    theorem long({ f: Form }, { c: Ctx(f) }, { p: Pos }): Reads<_>(_, c, DecodeM::in64BitMode, p, c.d.is64Bit(), p) { Reads(out = Address::run_long(c.state(p), _)) }
+    theorem long({ f: Form }, { c: Ctx(f) }, { p: Pos }): Reads<_>(_, c, DecodeM::in64BitMode, p, c.d.is64Bit(), p) {
+        Reads(out = Address::run_long(c.state(p), _))
+    }
 
-    theorem dialect({ f: Form }, { c: Ctx(f) }, { p: Pos }): Reads<_>(_, c, DecodeM::dialect, p, c.d, p) { Reads(out = Address::run_dialect(c.state(p), _)) }
+    theorem dialect({ f: Form }, { c: Ctx(f) }, { p: Pos }): Reads<_>(_, c, DecodeM::dialect, p, c.d, p) {
+        Reads(out = Address::run_dialect(c.state(p), _))
+    }
 
-    theorem require({ f: Form }, { c: Ctx(f) }, { p: Pos }, { b: Bool }, e: b = true): Reads<_>(_, c, DecodeM::require(b), p, (), p) { by ground(e, pure, DecodeM::require) }
+    theorem require(
+        { f: Form }, { c: Ctx(f) }, { p: Pos }, { b: Bool },
+        e: b = true,
+    ): Reads<_>(_, c, DecodeM::require(b), p, (), p) {
+        by ground(e, pure, DecodeM::require)
+    }
 
-    theorem yes<α>({ f: Form }, { c: Ctx(f) }, { p, q: Pos }, { b: Bool }, { x: DecodeM(α) }, y: DecodeM(α), { a: α }, e: b = true, h: Reads<_>(_, c, x, p, a, q)): Reads<_>(_, c, if b { x } else { y }, p, a, q) { by ground(e, h) }
+    theorem yes<α>(
+        { f: Form }, { c: Ctx(f) }, { p, q: Pos }, { b: Bool }, { x: DecodeM(α) }, y: DecodeM(α), { a: α },
+        e: b = true,
+        h: Reads<_>(_, c, x, p, a, q),
+    ): Reads<_>(_, c, if b { x } else { y }, p, a, q) {
+        by ground(e, h)
+    }
 
-    theorem no<α>({ f: Form }, { c: Ctx(f) }, { p, q: Pos }, { b: Bool }, x: DecodeM(α), { y: DecodeM(α) }, { a: α }, e: b = false, h: Reads<_>(_, c, y, p, a, q)): Reads<_>(_, c, if b { x } else { y }, p, a, q) { by ground(e, h) }
+    theorem no<α>(
+        { f: Form }, { c: Ctx(f) }, { p, q: Pos }, { b: Bool }, x: DecodeM(α), { y: DecodeM(α) }, { a: α },
+        e: b = false,
+        h: Reads<_>(_, c, y, p, a, q),
+    ): Reads<_>(_, c, if b { x } else { y }, p, a, q) {
+        by ground(e, h)
+    }
 
-    theorem modrm({ f: Form }, { c: Ctx(f) }, { p: Pos }, e: f.rm().bare() = false): Reads<_>(_, c, DecodeM::modrm, p, c.m, p.sawModrm()) { Reads(out = modrm_any(c, p, f.variant.tuple, e)) }
+    theorem modrm(
+        { f: Form }, { c: Ctx(f) }, { p: Pos },
+        e: f.rm().bare() = false,
+    ): Reads<_>(_, c, DecodeM::modrm, p, c.m, p.sawModrm()) {
+        Reads(out = modrm_any(c, p, f.variant.tuple, e))
+    }
 
-    theorem filter_filter<α>(p, q, r: α → Bool, l: List<α>, h: (x: α) → r(x) = (p(x) && q(x))): List::filter(p, List::filter(q, l)) = List::filter(r, l) {
+    theorem filter_filter<α>(
+        p, q, r: α → Bool, l: List<α>,
+        h: (x: α) → r(x) = (p(x) && q(x)),
+    ): List::filter(p, List::filter(q, l)) = List::filter(r, l) {
         match l {
             [] => Refl(),
-            [x, ..l] => by ground(filter_filter(p, q, r, l, h), h(x), List::filter)
+            [x, ..l] => by ground(filter_filter(p, q, r, l, h), h(x), List::filter),
         }
     }
 
-    theorem filter_congr<α>(p, q: α → Bool, l: List<α>, h: (x: α) → Member<_>(x, l) → p(x) = q(x)): List::filter(p, l) = List::filter(q, l) {
+    theorem filter_congr<α>(
+        p, q: α → Bool, l: List<α>,
+        h: (x: α) → Member<_>(x, l) → p(x) = q(x),
+    ): List::filter(p, l) = List::filter(q, l) {
         match l {
             [] => Refl(),
-            [x, ..l] => by ground(h(x, Member::head(_)), filter_congr(p, q, l, λ y m => h(y, Member::tail(_, _, m))), List::filter)
+            [x, ..l] =>
+                by ground(h(x, Member::head(_)), filter_congr(p, q, l, λ y m => h(y, Member::tail(_, _, m))), List::filter),
         }
     }
 
-    theorem consume({ f: Form }, { c: Ctx(f) }, { p: Pos }, g: PrefixField): Reads<_>(_, c, DecodeM::consume(g), p, (), p.use(g)) { Reads(out = Path::along(λ u => Some((((), c.state(p) with { unused = u }), c.bytes(p))), filter_filter(_, _, λ x => ! p.use(g).uses(x), _, λ x => Basics::by_cases(beq(x, g), λ e => by ground(e, Address::run, Parser::feed, DecodeM::pure, Parser::bind, Parser::byte, DecodeM::state, DecodeM::change, DecodeM::parse, DecodeM::invalid, DecodeM::mayReject, DecodeM::require, DecodeM::head, DecodeM::dialect, DecodeM::in64BitMode, DecodeM::changeHead, DecodeM::consume, Ctx::stateWith, Ctx::bytes, Pos::use, Pos::uses, List::contains, List::any, Ctx::h, List::filter, Ctx::state), λ e => by ground(e, Address::run, Parser::feed, DecodeM::pure, Parser::bind, Parser::byte, DecodeM::state, DecodeM::change, DecodeM::parse, DecodeM::invalid, DecodeM::mayReject, DecodeM::require, DecodeM::head, DecodeM::dialect, DecodeM::in64BitMode, DecodeM::changeHead, DecodeM::consume, Ctx::stateWith, Ctx::bytes, Pos::use, Pos::uses, List::contains, List::any, Ctx::h, List::filter, Ctx::state))))) }
+    theorem consume(
+        { f: Form }, { c: Ctx(f) }, { p: Pos }, g: PrefixField,
+    ): Reads<_>(_, c, DecodeM::consume(g), p, (), p.use(g)) {
+        Reads(out = Path::along(λ u => Some((((), c.state(p) with { unused = u }), c.bytes(p))), filter_filter(_, _, λ x => ! p.use(g).uses(x), _, λ x => Basics::by_cases(beq(x, g), λ e => by ground(e, Address::run, Parser::feed, DecodeM::pure, Parser::bind, Parser::byte, DecodeM::state, DecodeM::change, DecodeM::parse, DecodeM::invalid, DecodeM::mayReject, DecodeM::require, DecodeM::head, DecodeM::dialect, DecodeM::in64BitMode, DecodeM::changeHead, DecodeM::consume, Ctx::stateWith, Ctx::bytes, Pos::use, Pos::uses, List::contains, List::any, Ctx::h, List::filter, Ctx::state), λ e => by ground(e, Address::run, Parser::feed, DecodeM::pure, Parser::bind, Parser::byte, DecodeM::state, DecodeM::change, DecodeM::parse, DecodeM::invalid, DecodeM::mayReject, DecodeM::require, DecodeM::head, DecodeM::dialect, DecodeM::in64BitMode, DecodeM::changeHead, DecodeM::consume, Ctx::stateWith, Ctx::bytes, Pos::use, Pos::uses, List::contains, List::any, Ctx::h, List::filter, Ctx::state)))))
+    }
 
     // A field that is clear counts as used.
     // By hand.
-    theorem skip<α>({ f: Form }, { c: Ctx(f) }, { p, q: Pos }, { m: DecodeM(α) }, { a: α }, g: PrefixField, x: Reads<_>(_, c, m, p, a, q), e: ¬(Member<_>(g, c.h().setFields()))): Reads<_>(_, c, m, p, a, q.use(g)) {
+    theorem skip<α>(
+        { f: Form }, { c: Ctx(f) }, { p, q: Pos }, { m: DecodeM(α) }, { a: α }, g: PrefixField,
+        x: Reads<_>(_, c, m, p, a, q),
+        e: ¬(Member<_>(g, c.h().setFields())),
+    ): Reads<_>(_, c, m, p, a, q.use(g)) {
         let same: (y: PrefixField) → Member<_>(y, c.h().setFields()) → (! q.uses(y)) = (! q.use(g).uses(y)) := λ y m =>
             Path::along(λ(b: Bool) => ! ((b || q.used.contains(y)) || (beq(q.phase, Phase::address) && beq(y, PrefixField::x4))),
                 Path::back(Basics::beq_false_of_ne(y, g, λ k => e(Path::carry(λ(z: PrefixField) => Member<_>(z, c.h().setFields()), k, m)))));
@@ -224,10 +301,14 @@ namespace Reads {
 fn Ready(f: Form, p: Pos) → Sort { (beq(p.phase, Phase::address) || f.rm().bare()) = true }
 
 namespace Reads {
-    theorem ready({ f: Form }, c: Ctx(f), p: Pos, e: Ready(f, p)): c.bytes(p) = p.imm { by ground(c.notMem, Ctx::bytes, Prefixes::byteIf, RmField::bare) }
+    theorem ready({ f: Form }, c: Ctx(f), p: Pos, e: Ready(f, p)): c.bytes(p) = p.imm {
+        by ground(c.notMem, Ctx::bytes, Prefixes::byteIf, RmField::bare)
+    }
 
     // Only the size decides 66 and W.
-    fn plainSize(map: ℕ, v: Variant) → Bool { (beq(v.encoding, Encoding::legacy) || beq(map, 4)) && bne(Form::prefixIn(v.conditions), MandatoryPrefix::p66) && (! v.conditions.any(Form::setsW)) }
+    fn plainSize(map: ℕ, v: Variant) → Bool {
+        (beq(v.encoding, Encoding::legacy) || beq(map, 4)) && bne(Form::prefixIn(v.conditions), MandatoryPrefix::p66) && (! v.conditions.any(Form::setsW))
+    }
 
     fn longOnly(v: Variant) → Bool { v.conditions.contains(When::only64) && (! v.conditions.any(Form::setsW)) }
 
@@ -240,21 +321,25 @@ namespace Reads {
             aaa => o.mask.isSome(),
             z => o.zeroing,
             evexB => o.broadcast || o.rounding.isSome(),
-            nd => o.nd
+            nd => o.nd,
         }
     }
 
-    theorem form_base_go(o: Option<RmField>, l: List<When>): o.or(List::findSome_opt(Form::rmBits, l)).getD(RmField::inOpcode(RegField::plain(0))).base() = o.bind(RmField::base) {
+    theorem form_base_go(o: Option<RmField>, l: List<When>):
+        o.or(List::findSome_opt(Form::rmBits, l)).getD(RmField::inOpcode(RegField::plain(0))).base() = o.bind(RmField::base)
+    {
         match (o, l) {
             (Some(_), _) => Refl(),
             (None, []) => Refl(),
             (None, [modrm(_), ..l]) => Refl(),
             (None, [register, ..l]) => Refl(),
-            (None, [_, ..l]) => form_base_go(None, l)
+            (None, [_, ..l]) => form_base_go(None, l),
         }
     }
 
-    theorem form_base(f: Form): f.rm().base() = f.operands.rm.bind(λ x => x.base()) { form_base_go(f.operands.rm, f.variant.conditions) }
+    theorem form_base(f: Form): f.rm().base() = f.operands.rm.bind(λ x => x.base()) {
+        form_base_go(f.operands.rm, f.variant.conditions)
+    }
 }
 
 // The form holds `o` in the fields of `T`, and suits the marks.
@@ -268,107 +353,155 @@ record Carries(f: Form, c: Ctx(f), T: Slots, o: Operands) {
     noLength: T.contains(Slots::Slot::noLength) → f.lengthBits() = bv(0, 2),
     vsib: T.contains(Slots::Slot::vsib) → Sum::<f.operands.vvvv = None, ¬(f.variant.encoding = Encoding::evex)>,
     long: T.contains(Slots::Slot::long) → Reads::longOnly(f.variant),
-    seg: o.seg.isSome() → f.rm().base() = o.rm.bind(λ x => x.base())
+    seg: o.seg.isSome() → f.rm().base() = o.rm.bind(λ x => x.base()),
 }
 
 record Passes(T: Slots, o: Operands, p, q: Pos, rest: List<Byte>) {
     imm: q.imm = rest,
     uses: (g: PrefixField) → (p.uses(g) || Reads::setBy(o, g)) = true → q.uses(g),
-    phase: (beq(p.phase, Phase::address) || T.contains(Slots::Slot::operand)) = true → q.phase = Phase::address
+    phase: (beq(p.phase, Phase::address) || T.contains(Slots::Slot::operand)) = true → q.phase = Phase::address,
 }
 
 // In a form that holds `o`, the reader finds a value of which `P` holds.
-fn Finds<α>(T: Slots, m: DecodeM(α), P: α → Sort, o: Operands) → Sort { (f: Form, c: Ctx(f), p: Pos, rest: List<Byte>) → Carries(_, c, T, o) → (T.contains(Slots::Slot::immFirst) → Ready(f, p)) → p.imm = o.imm ++ rest → Sigma(λ(a: α) => Sigma(λ(q: Pos) => P(a) × Reads<_>(_, c, m, p, a, q) × Passes(T, o, p, q, rest))) }
+fn Finds<α>(T: Slots, m: DecodeM(α), P: α → Sort, o: Operands) → Sort {
+    (f: Form, c: Ctx(f), p: Pos, rest: List<Byte>) → Carries(_, c, T, o) → (T.contains(Slots::Slot::immFirst) → Ready(f, p)) → p.imm = o.imm ++ rest → Sigma(λ(a: α) => Sigma(λ(q: Pos) => P(a) × Reads<_>(_, c, m, p, a, q) × Passes(T, o, p, q, rest)))
+}
 
 record Puts<α>(T: Slots, m: DecodeM(α), a: α, o: Operands) {
     only: Only(T, o),
-    finds: Finds(T, m, λ x => x = a, o)
+    finds: Finds(T, m, λ x => x = a, o),
 }
 
 namespace Reads {
     // What a processor sees that ignores rounding control or byte 66.
-    fn relax(o: Operands) → Operands { o with { size = None, length = Option::map(λ _ => Length::v128, o.length), rounding = None } }
+    fn relax(o: Operands) → Operands {
+        o with { size = None, length = Option::map(λ _ => Length::v128, o.length), rounding = None }
+    }
 }
 
 record Twin<α>(T: Slots, m: DecodeM(α), o: Operands) {
     only: Only(T, Reads::relax(o)),
-    finds: Finds(T, m, λ _ => Unit, Reads::relax(o))
+    finds: Finds(T, m, λ _ => Unit, Reads::relax(o)),
 }
 
 namespace Carries {
-    theorem at({ f: Form }, { c: Ctx(f) }, { T: Slots }, { o: Operands }, h: Carries(_, c, T, o), s: Slots::Slot, e: T.contains(s)): Slots::one(s, f.operands) = Slots::one(s, o) { by ground(e, Slots::one_fields(T, s, f.operands), h.same, Slots::one_fields(T, s, o), List::contains, Slots::one, List::any) }
+    theorem at(
+        { f: Form }, { c: Ctx(f) }, { T: Slots }, { o: Operands },
+        h: Carries(_, c, T, o),
+        s: Slots::Slot,
+        e: T.contains(s),
+    ): Slots::one(s, f.operands) = Slots::one(s, o) {
+        by ground(e, Slots::one_fields(T, s, f.operands), h.same, Slots::one_fields(T, s, o), List::contains, Slots::one, List::any)
+    }
 }
 
 namespace Reads {
-    fn lost(s: Slots::Slot) → Bool { beq(s, Slots::Slot::immFirst) || beq(s, Slots::Slot::notReg) || beq(s, Slots::Slot::vexOnly) }
+    fn lost(s: Slots::Slot) → Bool {
+        beq(s, Slots::Slot::immFirst) || beq(s, Slots::Slot::notReg) || beq(s, Slots::Slot::vexOnly)
+    }
 
     theorem one_lost(s: Slots::Slot, a, b: Operands, e: lost(s)): Slots::one(s, a) = Slots::one(s, b) {
         match s {
             immFirst => Refl(),
-            _ => by ground(Slots::fields, Slots::keep, List::contains, List::any, lost, Slots::one)
+            _ => by ground(Slots::fields, Slots::keep, List::contains, List::any, lost, Slots::one),
         }
     }
 }
 
 namespace Carries {
-    theorem part({ f: Form }, { c: Ctx(f) }, { T, U: Slots }, { a, o: Operands }, h: Carries(_, c, U, o), sub: (s: Slots::Slot) → Reads::lost(s) = false → T.contains(s) → U.contains(s), same: (s: Slots::Slot) → T.contains(s) → Slots::one(s, o) = Slots::one(s, a), needs: (n: Need) → Member<_>(n, a.needs) → Member<_>(n, o.needs), low: Sum::<U.align() = T.align(), T.align() = 1>, seg: a.seg.isSome() → o.seg.isSome() × (o.rm.bind(RmField::base) = a.rm.bind(RmField::base))): Carries(_, c, T, a) {
+    theorem part(
+        { f: Form }, { c: Ctx(f) }, { T, U: Slots }, { a, o: Operands },
+        h: Carries(_, c, U, o),
+        sub: (s: Slots::Slot) → Reads::lost(s) = false → T.contains(s) → U.contains(s),
+        same: (s: Slots::Slot) → T.contains(s) → Slots::one(s, o) = Slots::one(s, a),
+        needs: (n: Need) → Member<_>(n, a.needs) → Member<_>(n, o.needs),
+        low: Sum::<U.align() = T.align(), T.align() = 1>,
+        seg: a.seg.isSome() → o.seg.isSome() × (o.rm.bind(RmField::base) = a.rm.bind(RmField::base)),
+    ): Carries(_, c, T, a) {
         Carries(
             same = Slots::by_slots(λ s => by ground(Slots::one_fields, Reads::lost, List::contains, Slots::one, Option::isSome, Option::bind, List::any, then = Basics::by_cases(T.contains(s), λ e => by ground(e, then = Basics::by_cases(Reads::lost(s), Reads::one_lost(s, _, _), λ k => by ground(at(h, s, sub(s, k, e)), same(s, e), Reads::lost, List::contains, Slots::one, Option::isSome, Option::bind, List::any))), λ e => by ground(e, Reads::lost, List::contains, Slots::one, Option::isSome, Option::bind, List::any))), Refl(), Refl()),
             needs = λ n m => h.needs(n, needs(n, m)),
             modrm = λ e => h.modrm(sub(Slots::Slot::modrm, Refl(), e)),
             size = λ e => h.size(sub(Slots::Slot::size, Refl(), e)),
             low = match low {
-                inl(e) => by ground(-e, h.low, Reads::lost, List::contains, Slots::one, Option::isSome, Option::bind, List::any),
-                inr(e) => by ground(e, Reads::lost, List::contains, Slots::one, Option::isSome, Option::bind, List::any)
+                inl(e) =>
+                    by ground(-e, h.low, Reads::lost, List::contains, Slots::one, Option::isSome, Option::bind, List::any),
+                inr(e) =>
+                    by ground(e, Reads::lost, List::contains, Slots::one, Option::isSome, Option::bind, List::any),
             },
             rep = λ e => h.rep(sub(Slots::Slot::rep, Refl(), e)),
             noLength = λ e => h.noLength(sub(Slots::Slot::noLength, Refl(), e)),
             vsib = λ e => h.vsib(sub(Slots::Slot::vsib, Refl(), e)),
             long = λ e => h.long(sub(Slots::Slot::long, Refl(), e)),
-            seg = λ e => by ground(h.seg(seg(e).fst), seg(e).snd, Reads::lost, List::contains, Slots::one, Option::isSome, Option::bind, List::any)
+            seg = λ e => by ground(h.seg(seg(e).fst), seg(e).snd, Reads::lost, List::contains, Slots::one, Option::isSome, Option::bind, List::any),
         )
     }
 }
 
 namespace Reads {
     // By hand.
-    theorem mem_left<α>({ a: α }, { xs: List<α> }, ys: List<α>, y: Member<_>(a, xs)): Member<_>(a, xs ++ ys) { Members::left(ys, y) }
+    theorem mem_left<α>({ a: α }, { xs: List<α> }, ys: List<α>, y: Member<_>(a, xs)): Member<_>(a, xs ++ ys) {
+        Members::left(ys, y)
+    }
 
     theorem mem_right<α>({ a: α }, xs: List<α>, { ys: List<α> }, m: Member<_>(a, ys)): Member<_>(a, xs ++ ys) {
         match xs {
             [] => m,
-            [x, ..xs] => Member::tail(_, _, mem_right(xs, m))
+            [x, ..xs] => Member::tail(_, _, mem_right(xs, m)),
         }
     }
 
-    theorem granted(d: Dialect, f: Form, l: List<Need>, h: (n: Need) → Member<_>(n, l) → Form::grants(d, f, n)): l.any(Need::never) = false {
+    theorem granted(
+        d: Dialect, f: Form, l: List<Need>,
+        h: (n: Need) → Member<_>(n, l) → Form::grants(d, f, n),
+    ): l.any(Need::never) = false {
         match l {
             [] => Refl(),
             [impossible, ..l] => by ground(h(_, Member::head(_)), Need::never, Form::grants, Option::isNone, List::any),
-            [_, ..l] => granted(d, f, l, λ n m => h(n, Member::tail(_, _, m)))
+            [_, ..l] => granted(d, f, l, λ n m => h(n, Member::tail(_, _, m))),
         }
     }
 
-    theorem no_base({ T: Slots }, { a: Operands }, x: Only(T, a), n: a.needs.any(Need::never) = false, e: T.contains(Slots::Slot::seg) = false): a.rm.bind(RmField::base) = None {
-        let m: T.contains(Slots::Slot::memory) = false := by ground(x.formed, RmField::isMemory, RmField::base, List::any, List::contains, Option::bind, Option::any, Slots::wellFormed, Slots::implies, List::all);
+    theorem no_base(
+        { T: Slots }, { a: Operands },
+        x: Only(T, a),
+        n: a.needs.any(Need::never) = false, e: T.contains(Slots::Slot::seg) = false,
+    ): a.rm.bind(RmField::base) = None {
+        let m: T.contains(Slots::Slot::memory) = false :=
+            by ground(x.formed, RmField::isMemory, RmField::base, List::any, List::contains, Option::bind, Option::any, Slots::wellFormed, Slots::implies, List::all);
         {
-            let k: Option::any(RmField::isMemory, a.rm) = false := by ground(x.marked, RmField::isMemory, RmField::base, List::any, List::contains, Option::bind, Option::any, Slots::marked, Option::all, Option::isNone, Option::isSome, List::all);
+            let k: Option::any(RmField::isMemory, a.rm) = false :=
+                by ground(x.marked, RmField::isMemory, RmField::base, List::any, List::contains, Option::bind, Option::any, Slots::marked, Option::all, Option::isNone, Option::isSome, List::all);
             by ground(RmField::isMemory, RmField::base, List::any, List::contains, Option::bind, Option::any)
         }
     }
 }
 
 namespace Carries {
-    theorem split_no_seg({ T: Slots }, { a: Operands }, x: Only(T, a), e: T.contains(Slots::Slot::seg) = false): a.seg = None { by ground(Only::out(x, Slots::Slot::seg, e), Operands::merge, Option::or, Slots::fields, Slots::keep, Operands::blank, List::contains, List::any) }
+    theorem split_no_seg(
+        { T: Slots }, { a: Operands },
+        x: Only(T, a),
+        e: T.contains(Slots::Slot::seg) = false,
+    ): a.seg = None {
+        by ground(Only::out(x, Slots::Slot::seg, e), Operands::merge, Option::or, Slots::fields, Slots::keep, Operands::blank, List::contains, List::any)
+    }
 
-    theorem split({ f: Form }, { c: Ctx(f) }, { T, U: Slots }, { a, b: Operands }, x: Only(T, a), y: Only(U, b), k: T.apart(U), h: Carries(_, c, T.seq(U), a.merge(b))): Carries(_, c, T, a) × Carries(_, c, U, b) {
+    theorem split(
+        { f: Form }, { c: Ctx(f) }, { T, U: Slots }, { a, b: Operands },
+        x: Only(T, a),
+        y: Only(U, b),
+        k: T.apart(U),
+        h: Carries(_, c, T.seq(U), a.merge(b)),
+    ): Carries(_, c, T, a) × Carries(_, c, U, b) {
         let left := λ(n: Need) => Reads::mem_left(a = n, xs = a.needs, b.needs);
         {
             let right := λ(n: Need) => Reads::mem_right(a = n, a.needs, ys = b.needs);
             {
-                let low: (T.contains(Slots::Slot::low) && U.contains(Slots::Slot::low)) = false := by ground(Operands::merge, Option::or, List::contains, Slots::one, List::any, Slots::apart, Slots::fieldSlots, List::all);
+                let low: (T.contains(Slots::Slot::low) && U.contains(Slots::Slot::low)) = false :=
+                    by ground(Operands::merge, Option::or, List::contains, Slots::one, List::any, Slots::apart, Slots::fieldSlots, List::all);
                 {
-                    let seg: (T.contains(Slots::Slot::seg) && U.contains(Slots::Slot::seg)) = false := by ground(Operands::merge, Option::or, List::contains, Slots::one, List::any, Slots::apart, Slots::fieldSlots, List::all);
+                    let seg: (T.contains(Slots::Slot::seg) && U.contains(Slots::Slot::seg)) = false :=
+                        by ground(Operands::merge, Option::or, List::contains, Slots::one, List::any, Slots::apart, Slots::fieldSlots, List::all);
                     {
                         let lowT := Slots::lows_out(U, T, x.formed);
                         {
@@ -383,35 +516,61 @@ namespace Carries {
 }
 
 namespace Reads {
-    theorem setBy_merge(a, b: Operands, g: PrefixField): setBy(a.merge(b), g) → (setBy(a, g) || setBy(b, g)) = true { by ground(setBy, Operands::merge, Option::or, Option::isSome, Option::any) }
+    theorem setBy_merge(a, b: Operands, g: PrefixField): setBy(a.merge(b), g) → (setBy(a, g) || setBy(b, g)) = true {
+        by ground(setBy, Operands::merge, Option::or, Option::isSome, Option::any)
+    }
 }
 
 namespace Finds {
     // By hand.
-    theorem bind_uses(before, first, second, both, between, after: Bool, s: (before || first) = true → between = true, t: (between || second) = true → after = true, h: both = true → (first || second) = true): (before || both) = true → after = true {
+    theorem bind_uses(
+        before, first, second, both, between, after: Bool,
+        s: (before || first) = true → between = true,
+        t: (between || second) = true → after = true,
+        h: both = true → (first || second) = true,
+    ): (before || both) = true → after = true {
         λ e => match between {
             true => t(Refl()),
             false => match before {
                 true => false_elim(Ground::differ(s(Refl()))),
                 false => match first {
                     true => false_elim(Ground::differ(s(Refl()))),
-                    false => t(h(e))
-                }
-            }
+                    false => t(h(e)),
+                },
+            },
         }
     }
 
-    theorem bind_ready(T, U: Slots, f: Form, p, q: Pos, s: (beq(p.phase, Phase::address) || T.contains(Slots::Slot::operand)) = true → q.phase = Phase::address, first: T.seq(U).contains(Slots::Slot::immFirst) → Ready(f, p)): U.contains(Slots::Slot::immFirst) → Ready(f, q) {
+    theorem bind_ready(
+        T, U: Slots, f: Form, p, q: Pos,
+        s: (beq(p.phase, Phase::address) || T.contains(Slots::Slot::operand)) = true → q.phase = Phase::address,
+        first: T.seq(U).contains(Slots::Slot::immFirst) → Ready(f, p),
+    ): U.contains(Slots::Slot::immFirst) → Ready(f, q) {
         by ground(s, first, Slots::has_seq(T, U, Slots::Slot::immFirst))
     }
 
-    theorem bind_phase(T, U: Slots, p, q, r: Pos, s: (beq(p.phase, Phase::address) || T.contains(Slots::Slot::operand)) = true → q.phase = Phase::address, t: (beq(q.phase, Phase::address) || U.contains(Slots::Slot::operand)) = true → r.phase = Phase::address):
-        (beq(p.phase, Phase::address) || T.seq(U).contains(Slots::Slot::operand)) = true → r.phase = Phase::address
-    {
+    theorem bind_phase(
+        T, U: Slots, p, q, r: Pos,
+        s: (beq(p.phase, Phase::address) || T.contains(Slots::Slot::operand)) = true → q.phase = Phase::address,
+        t: (beq(q.phase, Phase::address) || U.contains(Slots::Slot::operand)) = true → r.phase = Phase::address,
+    ): (beq(p.phase, Phase::address) || T.seq(U).contains(Slots::Slot::operand)) = true → r.phase = Phase::address {
         by ground(s, t, Slots::has_seq(T, U, Slots::Slot::operand))
     }
 
-    theorem bind<α, β>({ T, U: Slots }, { m: DecodeM(α) }, { o, o': Operands }, k: α → DecodeM(β), P: α → Sort, Q: β → Sort, h: Finds(T, m, P, o), r: (a: α) → P(a) → Finds(U, k(a), Q, o'), l: Only(T, o), l': Only(U, o'), ok: T.apart(U), f: Form, c: Ctx(f), p: Pos, rest: List<Byte>, x: Carries(_, c, T.seq(U), o.merge(o')), first: T.seq(U).contains(Slots::Slot::immFirst) → Ready(f, p), e: p.imm = o.merge(o').imm ++ rest): Sigma(λ(a: β) => Sigma(λ(q: Pos) => Q(a) × Reads<_>(_, c, m.bind(k), p, a, q) × Passes(T.seq(U), o.merge(o'), p, q, rest))) {
+    theorem bind<α, β>(
+        { T, U: Slots }, { m: DecodeM(α) }, { o, o': Operands }, k: α → DecodeM(β), P: α → Sort, Q: β → Sort,
+        h: Finds(T, m, P, o),
+        r: (a: α) → P(a) → Finds(U, k(a), Q, o'),
+        l: Only(T, o),
+        l': Only(U, o'),
+        ok: T.apart(U),
+        f: Form, c: Ctx(f), p: Pos, rest: List<Byte>,
+        x: Carries(_, c, T.seq(U), o.merge(o')),
+        first: T.seq(U).contains(Slots::Slot::immFirst) → Ready(f, p),
+        e: p.imm = o.merge(o').imm ++ rest,
+    ):
+        Sigma(λ(a: β) => Sigma(λ(q: Pos) => Q(a) × Reads<_>(_, c, m.bind(k), p, a, q) × Passes(T.seq(U), o.merge(o'), p, q, rest)))
+    {
         let parts := Carries::split(l, l', ok, x);
         let e': p.imm = o.imm ++ o'.imm ++ rest := Path::then(e, Native::append_assoc(o.imm, o'.imm, rest));
         let one := h(f, c, p, _, parts.fst, λ i => first(Slots::seq_left(T, U, Slots::Slot::immFirst, i)), e');
@@ -423,34 +582,49 @@ namespace Finds {
         (two.fst, (two.snd.fst, (two.snd.snd.fst, (Reads::bind(k, one.snd.snd.snd.fst, two.snd.snd.snd.fst), Passes(
             imm = t.imm,
             uses = λ g => bind_uses(_, _, _, _, _, _, s.uses(g), t.uses(g), Reads::setBy_merge(o, o', g)),
-            phase = bind_phase(T, U, p, q, two.snd.fst, s.phase, t.phase)
+            phase = bind_phase(T, U, p, q, two.snd.fst, s.phase, t.phase),
         )))))
     }
 
     // By hand.
-    theorem widen_has(s: Slots::Slot, u, v: Bool, l: Reads::lost(s) = false, h: (u || beq(s, Slots::Slot::notReg) || (beq(s, Slots::Slot::vexOnly) && v)) = true): u = true {
+    theorem widen_has(
+        s: Slots::Slot, u, v: Bool,
+        l: Reads::lost(s) = false,
+        h: (u || beq(s, Slots::Slot::notReg) || (beq(s, Slots::Slot::vexOnly) && v)) = true,
+    ): u = true {
         match u {
             true => Refl(),
             false => match s {
                 notReg => false_elim(Ground::differ(Path::back(l))),
                 vexOnly => false_elim(Ground::differ(Path::back(l))),
-                _ => h
-            }
+                _ => h,
+            },
         }
     }
 
     theorem widen_first(u, v: Bool, h: (u || false || (false && v)) = true): u = true {
         match u {
             true => Refl(),
-            false => h
+            false => h,
         }
     }
 
-    theorem widen<α>({ T, U: Slots }, { m: DecodeM(α) }, { o: Operands }, e: Option<Encoding>, P: α → Sort, h: Finds(T, m, P, o), k: Slots::widens(e, T, U), f: Form, c: Ctx(f), p: Pos, rest: List<Byte>, x: Carries(_, c, U, o), first: U.contains(Slots::Slot::immFirst) → Ready(f, p), i: p.imm = o.imm ++ rest): Sigma(λ(a: α) => Sigma(λ(q: Pos) => P(a) × Reads<_>(_, c, m, p, a, q) × Passes(U, o, p, q, rest))) {
+    theorem widen<α>(
+        { T, U: Slots }, { m: DecodeM(α) }, { o: Operands }, e: Option<Encoding>, P: α → Sort,
+        h: Finds(T, m, P, o),
+        k: Slots::widens(e, T, U),
+        f: Form, c: Ctx(f), p: Pos, rest: List<Byte>,
+        x: Carries(_, c, U, o),
+        first: U.contains(Slots::Slot::immFirst) → Ready(f, p),
+        i: p.imm = o.imm ++ rest,
+    ): Sigma(λ(a: α) => Sigma(λ(q: Pos) => P(a) × Reads<_>(_, c, m, p, a, q) × Passes(U, o, p, q, rest))) {
         let known: Bool := beq(e, Some(Encoding::vex));
-        let sub: (s: Slots::Slot) → Reads::lost(s) = false → T.contains(s) → U.contains(s) := λ s l g => widen_has(s, _, known, l, Slots::widens_has(e, T, U, s, k, g));
-        let part: Carries(_, c, T, o) := Carries::part(a = o, x, sub, λ _ _ => Refl(), λ _ m => m, Sum::inl(Slots::widens_lows(e, T, U, k).snd), λ g => (g, Refl()));
-        let start: T.contains(Slots::Slot::immFirst) → Ready(f, p) := λ g => first(widen_first(_, known, Slots::widens_has(e, T, U, Slots::Slot::immFirst, k, g)));
+        let sub: (s: Slots::Slot) → Reads::lost(s) = false → T.contains(s) → U.contains(s) :=
+            λ s l g => widen_has(s, _, known, l, Slots::widens_has(e, T, U, s, k, g));
+        let part: Carries(_, c, T, o) :=
+            Carries::part(a = o, x, sub, λ _ _ => Refl(), λ _ m => m, Sum::inl(Slots::widens_lows(e, T, U, k).snd), λ g => (g, Refl()));
+        let start: T.contains(Slots::Slot::immFirst) → Ready(f, p) :=
+            λ g => first(widen_first(_, known, Slots::widens_has(e, T, U, Slots::Slot::immFirst, k, g)));
         let pair := h(f, c, p, rest, part, start, i);
         let s: Passes(T, o, p, pair.snd.fst, rest) := pair.snd.snd.snd.snd;
         let phase: (beq(p.phase, Phase::address) || U.contains(Slots::Slot::operand)) = true → pair.snd.fst.phase = Phase::address :=
@@ -458,88 +632,192 @@ namespace Finds {
         (pair.fst, (pair.snd.fst, (pair.snd.snd.fst, (pair.snd.snd.snd.fst, Passes(imm = s.imm, uses = s.uses, phase = phase)))))
     }
 
-    theorem map<α, β>({ T: Slots }, { m: DecodeM(α) }, { o: Operands }, g: α → β, P: β → Sort, h: Finds(T, m, λ a => P(g(a)), o), f: Form, c: Ctx(f), p: Pos, rest: List<Byte>, x: Carries(_, c, T, o), y: T.contains(Slots::Slot::immFirst) → Ready(f, p), z: p.imm = o.imm ++ rest): Sigma(λ(a: β) => Sigma(λ(q: Pos) => P(a) × Reads<_>(_, c, m.bind(λ x => DecodeM::pure(g(x))), p, a, q) × Passes(T, o, p, q, rest))) {
+    theorem map<α, β>(
+        { T: Slots }, { m: DecodeM(α) }, { o: Operands }, g: α → β, P: β → Sort,
+        h: Finds(T, m, λ a => P(g(a)), o),
+        f: Form, c: Ctx(f), p: Pos, rest: List<Byte>, x: Carries(_, c, T, o),
+        y: T.contains(Slots::Slot::immFirst) → Ready(f, p),
+        z: p.imm = o.imm ++ rest,
+    ):
+        Sigma(λ(a: β) => Sigma(λ(q: Pos) => P(a) × Reads<_>(_, c, m.bind(λ x => DecodeM::pure(g(x))), p, a, q) × Passes(T, o, p, q, rest)))
+    {
         let pair := h(f, c, p, rest, x, y, z);
         (g(pair.fst), (pair.snd.fst, (pair.snd.snd.fst, (Reads::map(g, pair.snd.snd.snd.fst), pair.snd.snd.snd.snd))))
     }
 
-    theorem mono<α>({ T: Slots }, { m: DecodeM(α) }, { o: Operands }, P, Q: α → Sort, h: Finds(T, m, P, o), k: (a: α) → P(a) → Q(a), f: Form, c: Ctx(f), p: Pos, rest: List<Byte>, x: Carries(_, c, T, o), y: T.contains(Slots::Slot::immFirst) → Ready(f, p), z: p.imm = o.imm ++ rest): Sigma(λ(a: α) => Sigma(λ(q: Pos) => Q(a) × Reads<_>(_, c, m, p, a, q) × Passes(T, o, p, q, rest))) {
+    theorem mono<α>(
+        { T: Slots }, { m: DecodeM(α) }, { o: Operands }, P, Q: α → Sort,
+        h: Finds(T, m, P, o),
+        k: (a: α) → P(a) → Q(a),
+        f: Form, c: Ctx(f), p: Pos, rest: List<Byte>,
+        x: Carries(_, c, T, o),
+        y: T.contains(Slots::Slot::immFirst) → Ready(f, p),
+        z: p.imm = o.imm ++ rest,
+    ): Sigma(λ(a: α) => Sigma(λ(q: Pos) => Q(a) × Reads<_>(_, c, m, p, a, q) × Passes(T, o, p, q, rest))) {
         let pair := h(f, c, p, rest, x, y, z);
         (pair.fst, (pair.snd.fst, (k(pair.fst, pair.snd.snd.fst), pair.snd.snd.snd)))
     }
 
     // `m` acts as `x` if the need is granted.
     // By hand.
-    theorem need_set(o: Operands, l: List<Need>, g: PrefixField): Reads::setBy(o with { needs = l }, g) = Reads::setBy(o, g) {
+    theorem need_set(o: Operands, l: List<Need>, g: PrefixField):
+        Reads::setBy(o with { needs = l }, g) = Reads::setBy(o, g)
+    {
         match g {
             lock => Refl(),
-            _ => Refl()
+            _ => Refl(),
         }
     }
 
-    theorem need_after<α>({ T: Slots }, { x, m: DecodeM(α) }, { o: Operands }, n: Need, P: α → Sort, h: Finds(T, x, P, o), g: (f: Form, c: Ctx(f), p: Pos, a: α, q: Pos) → Form::grants(c.d, f, n) → Reads<_>(_, c, x, p, a, q) → Reads<_>(_, c, m, p, a, q)): Finds(T, m, P, o with { needs = [n, ..o.needs] }) {
+    theorem need_after<α>(
+        { T: Slots }, { x, m: DecodeM(α) }, { o: Operands }, n: Need, P: α → Sort,
+        h: Finds(T, x, P, o),
+        g: (f: Form, c: Ctx(f), p: Pos, a: α, q: Pos) → Form::grants(c.d, f, n) → Reads<_>(_, c, x, p, a, q) → Reads<_>(_, c, m, p, a, q),
+    ): Finds(T, m, P, o with { needs = [n, ..o.needs] }) {
         λ f c p rest k e i => {
-            let k': Carries(f, c, T, o) := Carries::part(a = o, k, λ _ _ y => y, λ _ _ => Refl(), λ n' y => Member::tail(_, _, y), Sum::inl(Refl()), λ y => (y, Refl()));
+            let k': Carries(f, c, T, o) :=
+                Carries::part(a = o, k, λ _ _ y => y, λ _ _ => Refl(), λ n' y => Member::tail(_, _, y), Sum::inl(Refl()), λ y => (y, Refl()));
             let one := h(f, c, p, rest, k', e, i);
             let s: Passes(T, o, p, one.snd.fst, rest) := one.snd.snd.snd.snd;
             (one.fst, (one.snd.fst, (one.snd.snd.fst, (g(f, c, p, one.fst, one.snd.fst, k.needs(n, Member::head(_)), one.snd.snd.snd.fst), Passes(imm = s.imm, uses = λ g e => s.uses(g, Path::carry(λ b => (p.uses(g) || b) = true, need_set(o, [n, ..o.needs], g), e)), phase = s.phase)))))
         }
     }
 
-    theorem need<α>({ T: Slots }, { x, m: DecodeM(α) }, { o: Operands }, n: Need, P: α → Sort, h: Finds(T, x, P, o), g: (f: Form, c: Ctx(f), p: Pos, a: α, q: Pos) → Form::grants(c.d, f, n) → Reads<_>(_, c, x, p, a, q) → Reads<_>(_, c, m, p, a, q)): Finds(T, m, P, Field::needing(n).merge(o)) {
+    theorem need<α>(
+        { T: Slots }, { x, m: DecodeM(α) }, { o: Operands }, n: Need, P: α → Sort,
+        h: Finds(T, x, P, o),
+        g: (f: Form, c: Ctx(f), p: Pos, a: α, q: Pos) → Form::grants(c.d, f, n) → Reads<_>(_, c, x, p, a, q) → Reads<_>(_, c, m, p, a, q),
+    ): Finds(T, m, P, Field::needing(n).merge(o)) {
         Path::carry(Finds(T, m, P), Path::back(Slots::need_merge(n, o)), need_after(n, P, h, g))
     }
 }
 
 namespace Puts {
-    theorem pure<α>({ a, b: α }, e: a = b): Puts<_>([], DecodeM::pure(a), b, Operands::blank) { Puts(only = Only::blank, finds = λ f c p r k _ i => (a, (p, (e, (Reads::pure, Passes(imm = i, uses = by ground(Operands::blank, Reads::setBy, Option::isSome, Option::any), phase = by ground(Operands::blank, Reads::setBy, Option::isSome, Option::any))))))) }
+    theorem pure<α>({ a, b: α }, e: a = b): Puts<_>([], DecodeM::pure(a), b, Operands::blank) {
+        Puts(only = Only::blank, finds = λ f c p r k _ i => (a, (p, (e, (Reads::pure, Passes(imm = i, uses = by ground(Operands::blank, Reads::setBy, Option::isSome, Option::any), phase = by ground(Operands::blank, Reads::setBy, Option::isSome, Option::any)))))))
+    }
 
     // By hand.
-    theorem bind<α, β>({ T, U: Slots }, { m: DecodeM(α) }, { a: α }, { o, o': Operands }, k: α → DecodeM(β), { b: β }, h: Puts<_>(T, m, a, o), r: Puts<_>(U, k(a), b, o'), ok: T.apart(U)): Puts<_>(T.seq(U), m.bind(k), b, o.merge(o')) { Puts(only = Only::both(h.only, r.only, ok), finds = Finds::bind(k, _, _, h.finds, λ x e => Path::carry(λ(x: α) => Finds(U, k(x), λ y => y = b, o'), Path::back(e), r.finds), h.only, r.only, ok)) }
+    theorem bind<α, β>(
+        { T, U: Slots }, { m: DecodeM(α) }, { a: α }, { o, o': Operands }, k: α → DecodeM(β), { b: β },
+        h: Puts<_>(T, m, a, o),
+        r: Puts<_>(U, k(a), b, o'),
+        ok: T.apart(U),
+    ): Puts<_>(T.seq(U), m.bind(k), b, o.merge(o')) {
+        Puts(only = Only::both(h.only, r.only, ok), finds = Finds::bind(k, _, _, h.finds, λ x e => Path::carry(λ(x: α) => Finds(U, k(x), λ y => y = b, o'), Path::back(e), r.finds), h.only, r.only, ok))
+    }
 
     // A reader for which nothing is written.
     // By hand.
-    theorem skip<α, β>({ T, U: Slots }, { m: DecodeM(α) }, { a: α }, { o: Operands }, k: α → DecodeM(β), { b: β }, h: Puts<_>(T, m, a, Operands::blank), r: Puts<_>(U, k(a), b, o), ok: T.apart(U)): Puts<_>(T.seq(U), m.bind(k), b, o) { Path::carry(Puts<_>(T.seq(U), m.bind(k), b), Slots::blank_merge(o), Puts::bind(k, h, r, ok)) }
+    theorem skip<α, β>(
+        { T, U: Slots }, { m: DecodeM(α) }, { a: α }, { o: Operands }, k: α → DecodeM(β), { b: β },
+        h: Puts<_>(T, m, a, Operands::blank),
+        r: Puts<_>(U, k(a), b, o),
+        ok: T.apart(U),
+    ): Puts<_>(T.seq(U), m.bind(k), b, o) {
+        Path::carry(Puts<_>(T.seq(U), m.bind(k), b), Slots::blank_merge(o), Puts::bind(k, h, r, ok))
+    }
 
-    theorem map<α, β>({ T: Slots }, { m: DecodeM(α) }, { a: α }, { o: Operands }, g: α → β, h: Puts<_>(T, m, a, o)): Puts<_>(T, m.bind(λ x => DecodeM::pure(g(x))), g(a), o) { Puts(only = h.only, finds = Finds::map(g, λ x => x = g(a), Finds::mono(_, _, h.finds, λ _ => by ground()))) }
+    theorem map<α, β>(
+        { T: Slots }, { m: DecodeM(α) }, { a: α }, { o: Operands }, g: α → β,
+        h: Puts<_>(T, m, a, o),
+    ): Puts<_>(T, m.bind(λ x => DecodeM::pure(g(x))), g(a), o) {
+        Puts(only = h.only, finds = Finds::map(g, λ x => x = g(a), Finds::mono(_, _, h.finds, λ _ => by ground())))
+    }
 
     // By hand.
-    theorem to<α>({ T: Slots }, { m: DecodeM(α) }, { a: α }, { o: Operands }, { b: α }, h: Puts<_>(T, m, a, o), e: a = b): Puts<_>(T, m, b, o) { Path::carry(λ(x: α) => Puts<_>(T, m, x, o), e, h) }
+    theorem to<α>(
+        { T: Slots }, { m: DecodeM(α) }, { a: α }, { o: Operands }, { b: α },
+        h: Puts<_>(T, m, a, o),
+        e: a = b,
+    ): Puts<_>(T, m, b, o) {
+        Path::carry(λ(x: α) => Puts<_>(T, m, x, o), e, h)
+    }
 
     // A reader that ends the line.
-    theorem last<α>({ T: Slots }, { m: DecodeM(α) }, { a: α }, { o: Operands }, h: Puts<_>(T, m, a, o)): Puts<_>(T, m, a, o.merge(Operands::blank)) { by ground(Slots::merge_blank, h) }
+    theorem last<α>(
+        { T: Slots }, { m: DecodeM(α) }, { a: α }, { o: Operands },
+        h: Puts<_>(T, m, a, o),
+    ): Puts<_>(T, m, a, o.merge(Operands::blank)) {
+        by ground(Slots::merge_blank, h)
+    }
 
-    theorem widen<α>({ T, U: Slots }, { m: DecodeM(α) }, { a: α }, { o: Operands }, h: Puts<_>(T, m, a, o), k: Slots::widens(None, T, U)): Puts<_>(U, m, a, o) { Puts(only = Only::widen(h.only, k, λ a1 => by ground(a1)), finds = Finds::widen(None, _, h.finds, k)) }
+    theorem widen<α>(
+        { T, U: Slots }, { m: DecodeM(α) }, { a: α }, { o: Operands },
+        h: Puts<_>(T, m, a, o),
+        k: Slots::widens(None, T, U),
+    ): Puts<_>(U, m, a, o) {
+        Puts(only = Only::widen(h.only, k, λ a1 => by ground(a1)), finds = Finds::widen(None, _, h.finds, k))
+    }
 
-    theorem impossible<α>({ T: Slots }, { m: DecodeM(α) }, { a: α }, k: T.wellFormed()): Puts<_>(T, m, a, Field::impossible) { Puts(only = Only::impossible(k), finds = λ f c p r x => by ground(x.needs(_, Member::head(_)), Field::impossible, Field::needing, Form::grants, Option::isNone)) }
+    theorem impossible<α>(
+        { T: Slots }, { m: DecodeM(α) }, { a: α },
+        k: T.wellFormed(),
+    ): Puts<_>(T, m, a, Field::impossible) {
+        Puts(only = Only::impossible(k), finds = λ f c p r x => by ground(x.needs(_, Member::head(_)), Field::impossible, Field::needing, Form::grants, Option::isNone))
+    }
 
     // A part that no reader reads.
-    theorem need<α>({ T: Slots }, { m: DecodeM(α) }, { a: α }, { o: Operands }, n: Need, h: Puts<_>(T, m, a, o), k: Need::steady(T, n)): Puts<_>(T, m, a, Field::needing(n).merge(o)) { Puts(only = Only::need(n, h.only, k), finds = Finds::need(n, _, h.finds, λ _ _ _ _ _ _ x => x)) }
+    theorem need<α>(
+        { T: Slots }, { m: DecodeM(α) }, { a: α }, { o: Operands }, n: Need,
+        h: Puts<_>(T, m, a, o),
+        k: Need::steady(T, n),
+    ): Puts<_>(T, m, a, Field::needing(n).merge(o)) {
+        Puts(only = Only::need(n, h.only, k), finds = Finds::need(n, _, h.finds, λ _ _ _ _ _ _ x => x))
+    }
 }
 
 namespace Twin {
-    theorem other<α>({ T: Slots }, { m: DecodeM(α) }, { a: α }, { o: Operands }, h: Puts<_>(T, m, a, Reads::relax(o))): Twin<_>(T, m, o) { Twin(only = h.only, finds = Finds::mono(_, _, h.finds, λ _ _ => ())) }
+    theorem other<α>(
+        { T: Slots }, { m: DecodeM(α) }, { a: α }, { o: Operands },
+        h: Puts<_>(T, m, a, Reads::relax(o)),
+    ): Twin<_>(T, m, o) {
+        Twin(only = h.only, finds = Finds::mono(_, _, h.finds, λ _ _ => ()))
+    }
 
     theorem pure<α>(a: α): Twin<_>([], DecodeM::pure(a), Operands::blank) { other(Puts::pure(Refl())) }
 }
 
 namespace Reads {
-    theorem relax_merge(o, o': Operands): relax(o.merge(o')) = relax(o).merge(relax(o')) { Basics::by_option(o.length, λ e => by ground(e, relax, Operands::merge, Option::or), λ _ e => by ground(e, relax, Operands::merge, Option::or)) }
+    theorem relax_merge(o, o': Operands): relax(o.merge(o')) = relax(o).merge(relax(o')) {
+        Basics::by_option(o.length, λ e => by ground(e, relax, Operands::merge, Option::or), λ _ e => by ground(e, relax, Operands::merge, Option::or))
+    }
 }
 
 namespace Twin {
-    theorem bind<α, β>({ T, U: Slots }, { m: DecodeM(α) }, { o, o': Operands }, k: α → DecodeM(β), h: Twin<_>(T, m, o), r: (a1: α) → Twin<_>(U, k(a1), o'), a: α, ok: T.apart(U)): Twin<_>(T.seq(U), m.bind(k), o.merge(o')) { Twin(only = by ground(Reads::relax_merge, Only::both(h.only, r(a).only, ok)), finds = by ground(Reads::relax_merge, then = Finds::bind(k, _, _, h.finds, λ a2 _ => r(a2).finds, h.only, r(a).only, ok))) }
+    theorem bind<α, β>(
+        { T, U: Slots }, { m: DecodeM(α) }, { o, o': Operands }, k: α → DecodeM(β),
+        h: Twin<_>(T, m, o),
+        r: (a1: α) → Twin<_>(U, k(a1), o'),
+        a: α,
+        ok: T.apart(U),
+    ): Twin<_>(T.seq(U), m.bind(k), o.merge(o')) {
+        Twin(only = by ground(Reads::relax_merge, Only::both(h.only, r(a).only, ok)), finds = by ground(Reads::relax_merge, then = Finds::bind(k, _, _, h.finds, λ a2 _ => r(a2).finds, h.only, r(a).only, ok)))
+    }
 
-    theorem map<α, β>({ T: Slots }, { m: DecodeM(α) }, { o: Operands }, g: α → β, h: Twin<_>(T, m, o)): Twin<_>(T, m.bind(λ x => DecodeM::pure(g(x))), o) { Twin(only = h.only, finds = Finds::map(g, λ _ => Unit, h.finds)) }
+    theorem map<α, β>(
+        { T: Slots }, { m: DecodeM(α) }, { o: Operands }, g: α → β,
+        h: Twin<_>(T, m, o),
+    ): Twin<_>(T, m.bind(λ x => DecodeM::pure(g(x))), o) {
+        Twin(only = h.only, finds = Finds::map(g, λ _ => Unit, h.finds))
+    }
 
-    theorem same<α>({ T: Slots }, { m: DecodeM(α) }, { a: α }, { o: Operands }, h: Puts<_>(T, m, a, o), k: ((! T.contains(Slots::Slot::rounding)) && (! T.contains(Slots::Slot::size)) && (! T.contains(Slots::Slot::length))) = true): Twin<_>(T, m, o) {
-        let r := Only::out(h.only, Slots::Slot::rounding, by ground(Reads::relax, Slots::fields, Slots::keep, Operands::blank, List::contains, List::any));
+    theorem same<α>(
+        { T: Slots }, { m: DecodeM(α) }, { a: α }, { o: Operands },
+        h: Puts<_>(T, m, a, o),
+        k: ((! T.contains(Slots::Slot::rounding)) && (! T.contains(Slots::Slot::size)) && (! T.contains(Slots::Slot::length))) = true,
+    ): Twin<_>(T, m, o) {
+        let r :=
+            Only::out(h.only, Slots::Slot::rounding, by ground(Reads::relax, Slots::fields, Slots::keep, Operands::blank, List::contains, List::any));
         {
-            let s := Only::out(h.only, Slots::Slot::size, by ground(Reads::relax, Slots::fields, Slots::keep, Operands::blank, List::contains, List::any));
+            let s :=
+                Only::out(h.only, Slots::Slot::size, by ground(Reads::relax, Slots::fields, Slots::keep, Operands::blank, List::contains, List::any));
             {
-                let n: o.length = None := by ground(Only::out(h.only, Slots::Slot::length, by ground(Reads::relax, Slots::fields, Slots::keep, Operands::blank, List::contains, List::any)), Reads::relax, Slots::fields, Slots::keep, Operands::blank, List::contains, List::any);
+                let n: o.length = None :=
+                    by ground(Only::out(h.only, Slots::Slot::length, by ground(Reads::relax, Slots::fields, Slots::keep, Operands::blank, List::contains, List::any)), Reads::relax, Slots::fields, Slots::keep, Operands::blank, List::contains, List::any);
                 {
-                    let l: o.length = Option::map(λ _ => Length::v128, o.length) := by ground(n, Reads::relax, Slots::fields, Slots::keep, Operands::blank, List::contains, List::any);
+                    let l: o.length = Option::map(λ _ => Length::v128, o.length) :=
+                        by ground(n, Reads::relax, Slots::fields, Slots::keep, Operands::blank, List::contains, List::any);
                     other(Path::carry(Puts<_>(T, m, a), by ground(s, l, r, Reads::relax, Slots::fields, Slots::keep, Operands::blank, List::contains, List::any), h))
                 }
             }

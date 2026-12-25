@@ -8,6 +8,7 @@ import std::tactic::bv_decide;
 import std::tactic::ground;
 
 // # The program
+
 fn print_file<R: Read, D: Files<R>, O: Write>(disk: &mut D, name: Text, out: &mut O) → Result<Unit, CopyError> {
     let mut file := disk.open(name).map_err(CopyError::reading)?;
     let copied := copy(&mut file, &mut out);
@@ -21,8 +22,7 @@ fn cat<R: Read, D: Files<R>, O: Write, E: Write>(
     names: List<Text>,
     out: &mut O,
     errors: &mut E,
-) → Result<Bool, Error>
-{
+) → Result<Bool, Error> {
     let mut fine := true;
     for name in names {
         match print_file(&mut disk, name, &mut out) {
@@ -44,13 +44,13 @@ fn main<R: Read, D: Files<R>, O: Write, E: Write>(
     out: &mut O,
     errors: &mut E,
     disk: &mut D,
-) → Result<u8, Error>
-{
+) → Result<u8, Error> {
     let fine := cat(&mut disk, args, &mut out, &mut errors)?;
     if fine { Ok(0) } else { Ok(1) }
 }
 
 // # On a small disk
+
 // `lilies` isn't there, and the others are printed.
 theorem poem: {
     let mut disk := Disk { files: [(b"roses", b"Roses are red,\n"), (b"violets", b"violets are blue.\n")] };
@@ -63,6 +63,7 @@ theorem poem: {
 } { ⟨Refl(), Refl(), Refl()⟩ }
 
 // # What it does
+
 //
 //   cat_gives   what each output is given. This is what is proved, for any outputs
 //   cat_tells   what each answer means, read off it
@@ -74,12 +75,16 @@ fn complaint(file: Found) → Text {
     }
 }
 
-theorem print_file_is<R: Read, D: Files<R>, O: Write>(disk: D, name: Text, out: O): print_file(disk, name, out) = match D.open(disk, name) {
+theorem print_file_is<R: Read, D: Files<R>, O: Write>(
+    disk: D, name: Text, out: O,
+): print_file(disk, name, out) = match D.open(disk, name) {
     (Err(why), disk) => (Err(CopyError::reading(why)), (disk, out)),
     (Ok(file), disk) => match copy(file, out) {
         (copied, (file, out)) => (copied, (D.close(disk, file), out)),
     },
-} { by ground(print_file) }
+} {
+    by ground(print_file)
+}
 
 theorem print_file_tells<R: Read, D: Files<R>, O: Write>(disk: D, name: Text, out: O): {
     let was := out;
@@ -102,36 +107,40 @@ theorem print_file_tells<R: Read, D: Files<R>, O: Write>(disk: D, name: Text, ou
                     Ok(_) => by rw(drains),
                     Err(CopyError::reading(_)) => by rw(drains),
                     Err(CopyError::writing(_)) => (),
-                }⟩
+                }⟩,
             }
         },
     }
 }
 
 // # What the outputs were given
+
 // This is the theorem to prove, since it is about any `Write`, also a buffer, and since the parts of
 // a program put together give the whole. What people ask about follows from it.
-fn Cat::Gives<O: Write, E: Write>(fine: Bool, files: List<Found>, was, now: (out: O, errors: E), answer: Result<Bool, Error>) → Sort {
+fn Cat::Gives<O: Write, E: Write>(
+    fine: Bool,
+    files: List<Found>,
+    was, now: (out: O, errors: E),
+    answer: Result<Bool, Error>,
+) → Sort {
     let shown := files.flat_map(λ file => file.text);
     let said := files.flat_map(complaint);
     match answer {
-        Ok(all) => Given(was.out, shown, now.out, Ok(())) ∧ Given(was.errors, said, now.errors, Ok(())) ∧ all = (fine && files.all(λ file => file.is_whole())),
-        Err(why) => Given(was.out, shown, now.out, Err(why)) ∧ Began(was.errors, said, now.errors) ∨ Began(was.out, shown, now.out) ∧ Given(was.errors, said, now.errors, Err(why)),
+        Ok(all) =>
+            Given(was.out, shown, now.out, Ok(())) ∧ Given(was.errors, said, now.errors, Ok(())) ∧ all = (fine && files.all(λ file => file.is_whole())),
+        Err(why) =>
+            Given(was.out, shown, now.out, Err(why)) ∧ Began(was.errors, said, now.errors) ∨ Began(was.out, shown, now.out) ∧ Given(was.errors, said, now.errors, Err(why)),
     }
 }
 
 // One file, and then the others.
 theorem Cat::next<O: Write, E: Write>(
-    { was, mid, now: (out: O, errors: E) },
-    { fine: Bool },
-    file: Found,
-    { rest: List<Found> },
+    { was, mid, now: (out: O, errors: E) }, { fine: Bool }, file: Found, { rest: List<Found> },
     { answer: Result<Bool, Error> },
     shown: Given(was.out, file.text, mid.out, Ok(())),
     said: Given(was.errors, complaint(file), mid.errors, Ok(())),
     later: Cat::Gives(fine && file.is_whole(), rest, mid, now, answer),
-): Cat::Gives(fine, [file, ..rest], was, now, answer)
-{
+): Cat::Gives(fine, [file, ..rest], was, now, answer) {
     match answer {
         Ok(_) => {
             let ⟨a, b, c⟩ := later;
@@ -144,7 +153,13 @@ theorem Cat::next<O: Write, E: Write>(
     }
 }
 
-fn cat_from<R: Read, D: Files<R>, O: Write, E: Write>(fine: Bool, disk: &mut D, names: List<Text>, out: &mut O, errors: &mut E) → Result<Bool, Error> {
+fn cat_from<R: Read, D: Files<R>, O: Write, E: Write>(
+    fine: Bool,
+    disk: &mut D,
+    names: List<Text>,
+    out: &mut O,
+    errors: &mut E,
+) → Result<Bool, Error> {
     match Loop::run(cat::loop<R, D, O, E>, (names, (disk, out, errors, fine))) {
         Stay((disk', out', errors', fine)) => {
             disk := disk';
@@ -162,16 +177,22 @@ fn cat_from<R: Read, D: Files<R>, O: Write, E: Write>(fine: Bool, disk: &mut D, 
 }
 
 // One round, and then the loop for the names that are left.
-theorem cat_next<R: Read, D: Files<R>, O: Write, E: Write>(fine: Bool, disk: D, name: Text, rest: List<Text>, out: O, errors: E): cat_from(fine, disk, [name, ..rest], out, errors) = match print_file(disk, name, out) {
+theorem cat_next<R: Read, D: Files<R>, O: Write, E: Write>(
+    fine: Bool, disk: D, name: Text, rest: List<Text>, out: O, errors: E,
+): cat_from(fine, disk, [name, ..rest], out, errors) = match print_file(disk, name, out) {
     (Ok(_), (disk, out)) => cat_from(fine, disk, rest, out, errors),
     (Err(CopyError::writing(why)), (disk, out)) => (Err(why), (disk, (out, errors))),
     (Err(CopyError::reading(why)), (disk, out)) => match E.write(errors, f"cat: {name}: {why}\n") {
         (Ok(_), errors) => cat_from(false, disk, rest, out, errors),
         (Err(why), errors) => (Err(why), (disk, (out, errors))),
     },
-} { by ground(cat_from, cat::loop_eq) }
+} {
+    by ground(cat_from, cat::loop_eq)
+}
 
-theorem cat_gives_from<R: Read, D: Files<R>, O: Write, E: Write>(fine: Bool, disk: D, names: List<Text>, out: O, errors: E): {
+theorem cat_gives_from<R: Read, D: Files<R>, O: Write, E: Write>(
+    fine: Bool, disk: D, names: List<Text>, out: O, errors: E,
+): {
     let was := (out, errors);
     let files := Files::found(disk, names);
     let answer := cat_from(fine, &mut disk, names, &mut out, &mut errors);
@@ -182,33 +203,36 @@ theorem cat_gives_from<R: Read, D: Files<R>, O: Write, E: Write>(fine: Bool, dis
         [name, ..rest] => {
             have tells := print_file_tells(disk, name, out);
             rw(cat_next, Files::found);
-            let file := (Files::find(disk, name)).fst;
+            let file := Files::find(disk, name).fst;
             have named: file.name = name := Files::find_name(disk, name);
             match print_file(disk, name, out) {
-                (Err(CopyError::writing(_)), _) => Inl(⟨Given::stop(tells.left, _), Began::all(Given::nothing(errors), _)⟩),
+                (Err(CopyError::writing(_)), _) =>
+                    Inl(⟨Given::stop(tells.left, _), Began::all(Given::nothing(errors), _)⟩),
                 (Ok(_), (disk, now)) => {
                     let ⟨⟨whole, printed⟩, same⟩ := tells;
                     have said: Given(errors, complaint(file), errors, Ok(())) := {
                         rw(complaint, whole);
                         Given::nothing(errors)
                     };
-                    have goes: (fine && file.is_whole()) = fine := by ground(whole, Found::is_whole, Option::is_none, Bool::and_true_r(fine));
-                    Cat::next(was = (out, errors), answer = (cat_from(fine, disk, rest, now, errors)).fst, file, printed, said, {
+                    have goes: (fine && file.is_whole()) = fine :=
+                        by ground(whole, Found::is_whole, Option::is_none, Bool::and_true_r(fine));
+                    Cat::next(was = (out, errors), answer = cat_from(fine, disk, rest, now, errors).fst, file, printed, said, {
                         rw(goes, -same);
                         cat_gives_from(fine, disk, rest, now, errors)
                     })
                 },
                 (Err(CopyError::reading(why)), (disk, now)) => {
                     let ⟨⟨broken, printed⟩, same⟩ := tells;
-                    have said: Given(errors, complaint(file), (E.write(errors, f"cat: {name}: {why}\n")).snd, (E.write(errors, f"cat: {name}: {why}\n")).fst) := {
+                    have said: Given(errors, complaint(file), E.write(errors, f"cat: {name}: {why}\n").snd, E.write(errors, f"cat: {name}: {why}\n").fst) := {
                         rw(complaint, broken, named);
                         Given::one(errors, f"cat: {name}: {why}\n")
                     };
                     match E.write(errors, f"cat: {name}: {why}\n") {
                         (Err(_), _) => Inr(⟨Began::all(printed, _), Given::stop(said, _)⟩),
                         (Ok(_), after) => {
-                            have not_all: (fine && file.is_whole()) = false := by ground(broken, Found::is_whole, Option::is_none, Bool::and_false_r(fine));
-                            Cat::next(was = (out, errors), answer = (cat_from(false, disk, rest, now, after)).fst, file, printed, said, {
+                            have not_all: (fine && file.is_whole()) = false :=
+                                by ground(broken, Found::is_whole, Option::is_none, Bool::and_false_r(fine));
+                            Cat::next(was = (out, errors), answer = cat_from(false, disk, rest, now, after).fst, file, printed, said, {
                                 rw(not_all, -same);
                                 cat_gives_from(false, disk, rest, now, after)
                             })
@@ -228,6 +252,7 @@ theorem cat_gives<R: Read, D: Files<R>, O: Write, E: Write>(disk: D, names: List
 } { cat_gives_from(true, disk, names, out, errors) }
 
 // # What each answer means
+
 // An `Err` says that there was no room. Without that, a `cat` which gives up at once would do what
 // the theorem says, and nobody could conclude anything for the good case.
 theorem cat_tells<R: Read, D: Files<R>, O: Writes, E: Writes>(disk: D, names: List<Text>, out: O, errors: E): {
@@ -242,29 +267,31 @@ theorem cat_tells<R: Read, D: Files<R>, O: Writes, E: Writes>(disk: D, names: Li
         // there was none.
         Ok(fine) =>
             out.text() = all.out
-            ∧ errors.text() = all.errors
-            ∧ fine = files.all(λ file => file.is_whole()),
+                ∧ errors.text() = all.errors
+                ∧ fine = files.all(λ file => file.is_whole()),
         // One of the two didn't take everything. What arrived is a beginning.
         Err(_) =>
             ¬room
-            ∧ Begins(out.text(), all.out)
-            ∧ Begins(errors.text(), all.errors),
+                ∧ Begins(out.text(), all.out)
+                ∧ Begins(errors.text(), all.errors),
     }
 } {
     have gives := cat_gives(disk, names, out, errors);
     match cat(disk, names, out, errors) {
         (Ok(fine), (_, (now, after))) => ⟨Given::tells(gives.left), Given::tells(gives.right.left), gives.right.right⟩,
         (Err(why), (_, (now, after))) => match gives {
-            Inl(both) => ⟨λ room => Given::refused(both.left, room.left), Given::tells(both.left), Began::tells(both.right)⟩,
-            Inr(both) => ⟨λ room => Given::refused(both.right, room.right), Began::tells(both.left), Given::tells(both.right)⟩,
+            Inl(both) =>
+                ⟨λ room => Given::refused(both.left, room.left), Given::tells(both.left), Began::tells(both.right)⟩,
+            Inr(both) =>
+                ⟨λ room => Given::refused(both.right, room.right), Began::tells(both.left), Given::tells(both.right)⟩,
         },
     }
 }
 
 theorem all_whole(files: List<Found>, texts: List<Text>, readable: Files::texts(files) = Ok(texts)):
     files.all(λ file => file.is_whole())
-    ∧ files.flat_map(λ file => file.text) = texts.flatten()
-    ∧ files.flat_map(complaint) = b""
+        ∧ files.flat_map(λ file => file.text) = texts.flatten()
+        ∧ files.flat_map(complaint) = b""
 {
     match files {
         [] => by ground(Files::texts, readable, List::flatten, List::flat_map, List::map, List::all),
@@ -286,11 +313,7 @@ theorem all_whole(files: List<Found>, texts: List<Text>, readable: Files::texts(
 // **All is well.** If every file can be read and the output takes everything, `cat` writes the texts one
 // after the other. This says only what somebody asks about, and follows from `cat_tells`.
 theorem cat_joins<R: Read, D: Files<R>, O: Writes, E: Writes>(
-    disk: D,
-    names: List<Text>,
-    out: O,
-    errors: E,
-    texts: List<Text>,
+    disk: D, names: List<Text>, out: O, errors: E, texts: List<Text>,
     readable: Files::read_all(disk, names) = Ok(texts),
     room: Takes(out, texts.flatten()),
 ): {
@@ -308,7 +331,11 @@ theorem cat_joins<R: Read, D: Files<R>, O: Writes, E: Writes>(
 }
 
 // The same for any output, also a buffer. Then nobody can say yet what has arrived, but `cat` is fine.
-theorem cat_works<R: Read, D: Files<R>, O: Write, E: Writes>(disk: D, names: List<Text>, out: O, errors: E, texts: List<Text>, readable: Files::read_all(disk, names) = Ok(texts), room: Takes(out, texts.flatten())): (cat(disk, names, out, errors)).fst = Ok(true) {
+theorem cat_works<R: Read, D: Files<R>, O: Write, E: Writes>(
+    disk: D, names: List<Text>, out: O, errors: E, texts: List<Text>,
+    readable: Files::read_all(disk, names) = Ok(texts),
+    room: Takes(out, texts.flatten()),
+): cat(disk, names, out, errors).fst = Ok(true) {
     let ⟨whole, shown, said⟩ := all_whole(_, texts, readable);
     have gives := cat_gives(disk, names, out, errors);
     rw(whole, shown, said) in gives;
@@ -322,6 +349,7 @@ theorem cat_works<R: Read, D: Files<R>, O: Write, E: Writes>(disk: D, names: Lis
 }
 
 // # As a program
+
 // If `main` says 0, then each file was there and could be read, and all of them were written.
 theorem main_gives<R: Read, D: Files<R>, O: Write, E: Write>(args: List<Text>, out: O, errors: E, disk: D): {
     let was := out;
@@ -365,7 +393,9 @@ theorem no_space: {
 
 // `cat a b > all`: if the status is 0, then each file was there and could be read, and `all` has all that
 // came out of them, one after the other. `Files::finds` says that this is all that each had.
-theorem cat_on_linux<I: Receive, R: Receive, D: Open<R>, O: TakesPart, E: Write>(args: List<Text>, input: I, out: O, errors: E, disk: D): {
+theorem cat_on_linux<I: Receive, R: Receive, D: Open<R>, O: TakesPart, E: Write>(
+    args: List<Text>, input: I, out: O, errors: E, disk: D,
+): {
     let mut all := File { raw: out };
     let mut folder := Folder { raw: disk };
     let files := Files::found(folder, args);
@@ -377,20 +407,36 @@ theorem cat_on_linux<I: Receive, R: Receive, D: Open<R>, O: TakesPart, E: Write>
     let folder := Folder { raw: disk };
     have gives := main_gives(args, Buffered::new(to), errors, folder);
     λ zero => {
-        let ⟨said, arrived⟩ := status_says(started(args), b"cat", from, to, errors, folder, by bv_decide, λ said => (gives(said)).right, zero);
-        ⟨(gives(said)).left, Given::tells(arrived)⟩
+        let ⟨said, arrived⟩ := status_says(started(args), b"cat", from, to, errors, folder, by bv_decide, λ said => gives(said).right, zero);
+        ⟨gives(said).left, Given::tells(arrived)⟩
     }
 }
 
 // And if they can be read and there is room for all, then the status is 0.
-theorem cat_on_linux_works<I: Receive, R: Receive, D: Open<R>, O: TakesPart, E: Writes>(args: List<Text>, input: I, out: O, errors: E, disk: D, texts: List<Text>, readable: Files::read_all(Folder { raw: disk }, args) = Ok(texts), room: Takes(File { raw: out }, texts.flatten())): (run(started(args), b"cat", File { raw: input }, File { raw: out }, errors, Folder { raw: disk })).fst = 0 {
+theorem cat_on_linux_works<I: Receive, R: Receive, D: Open<R>, O: TakesPart, E: Writes>(
+    args: List<Text>, input: I, out: O, errors: E, disk: D, texts: List<Text>,
+    readable: Files::read_all(Folder { raw: disk }, args) = Ok(texts),
+    room: Takes(File { raw: out }, texts.flatten()),
+): run(started(args), b"cat", File { raw: input }, File { raw: out }, errors, Folder { raw: disk }).fst = 0 {
     let to := File { raw: out };
     let folder := Folder { raw: disk };
     let ⟨whole, shown, _⟩ := all_whole(_, texts, readable);
     have works := cat_works(folder, args, Buffered::new(to), errors, texts, readable, Buffered::takes(room));
-    have fine: (main(args, Buffered::new(to), errors, folder)).fst = Ok(0) := by ground(main, works);
-    status_is(started(args), b"cat", File { raw: input }, to, errors, folder, t = texts.flatten(), by bv_decide, λ said => {
-        rw(-shown);
-        (main_gives(args, Buffered::new(to), errors, folder, said)).right
-    }, fine, room)
+    have fine: main(args, Buffered::new(to), errors, folder).fst = Ok(0) := by ground(main, works);
+    status_is(
+        started(args),
+        b"cat",
+        File { raw: input },
+        to,
+        errors,
+        folder,
+        t = texts.flatten(),
+        by bv_decide,
+        λ said => {
+            rw(-shown);
+            main_gives(args, Buffered::new(to), errors, folder, said).right
+        },
+        fine,
+        room,
+    )
 }

@@ -65,7 +65,9 @@ namespace HasDeriv<K: OrderedField + Archimedean>({ f, g, p, q: K → K }) {
         }
     }
 
-    theorem scale(c: K, hf: HasDeriv(f, p)): HasDeriv(c * f, c * p) { constant(c).mul(hf).congr(λ x => K.refl(_), λ x => by ring) }
+    theorem scale(c: K, hf: HasDeriv(f, p)): HasDeriv(c * f, c * p) {
+        constant(c).mul(hf).congr(λ x => K.refl(_), λ x => by ring)
+    }
 
     theorem neg(hf: HasDeriv(f, p)): HasDeriv(-f, -p) { hf.scale(-1).congr(λ x => by ring, λ x => by ring) }
 
@@ -97,7 +99,9 @@ namespace HasDeriv<K: OrderedField + Archimedean>({ f, g, p, q: K → K }) {
         ⟨m, small.left, λ x hx => small.right(x, inside(x, hx))⟩
     }
 
-    theorem continuous(hf: HasDeriv(f, p), a, b: K): UnifCont(Interval(a, b), f) { UnifCont::of_deriv(hf.on_interval(a, b), hf.bound_on(a, b).proof) }
+    theorem continuous(hf: HasDeriv(f, p), a, b: K): UnifCont(Interval(a, b), f) {
+        UnifCont::of_deriv(hf.on_interval(a, b), hf.bound_on(a, b).proof)
+    }
 
     // What doesn't change anywhere is the same everywhere.
     theorem constant_of_zero(hf: HasDeriv(f, p), hp: ∀ x: K, p(x) ≈ 0, a, b: K): f(a) ≈ f(b) {
@@ -125,11 +129,12 @@ namespace HasDeriv<K: OrderedField + Archimedean>({ f, g, p, q: K → K }) {
         hx: Interval(a, b, x),
         hy: Interval(a, b, y),
         h: |x - y| <= e,
-    ): |f(x) - f(y)| <= c * e
-    {
+    ): |f(x) - f(y)| <= c * e {
         have rises: ∀ s, t: K, Interval(a, b, s) → Interval(a, b, t) → s <= t → |f(t) - f(s)| <= c * (t - s) := λ s t hs ht st => {
-            have up: c * s - f(s) <= c * t - f(t) := id.scale(c).sub(hf).mono(st, λ u hu => by linarith(hp(u, ⟨by linarith, by linarith⟩)));
-            have down: c * s + f(s) <= c * t + f(t) := id.scale(c).add(hf).mono(st, λ u hu => by linarith(hp(u, ⟨by linarith, by linarith⟩)));
+            have up: c * s - f(s) <= c * t - f(t) :=
+                id.scale(c).sub(hf).mono(st, λ u hu => by linarith(hp(u, ⟨by linarith, by linarith⟩)));
+            have down: c * s + f(s) <= c * t + f(t) :=
+                id.scale(c).add(hf).mono(st, λ u hu => by linarith(hp(u, ⟨by linarith, by linarith⟩)));
             by linarith
         };
         Bound::of_either(
@@ -142,14 +147,24 @@ namespace HasDeriv<K: OrderedField + Archimedean>({ f, g, p, q: K → K }) {
 }
 
 // A line through a point has one slope: `a` and `b` are both nearly `d / h`.
-theorem slope_le<K: OrderedField>({ a, b, d, e, h: K }, hh: 0 < h, ha: |d - a * h| <= e / 2 * h, hb: |d - b * h| <= e / 2 * h): a <= b + e {
+theorem slope_le<K: OrderedField>(
+    { a, b, d, e, h: K },
+    hh: 0 < h,
+    ha: |d - a * h| <= e / 2 * h,
+    hb: |d - b * h| <= e / 2 * h,
+): a <= b + e {
     K.le_of_not_lt(λ gap => {
         have above: 0 < (a - (b + e)) * h := K.mul_pos(K.sub_pos(gap), hh);
         K.lt_irrefl(_, (by linarith(above, ha, hb): K.zero < 0))
     })
 }
 
-theorem HasDeriv::slopes_le<K: OrderedField + Archimedean>({ f, p, q: K → K }, hf: HasDeriv(f, p), hg: HasDeriv(f, q), x: K): p(x) <= q(x) {
+theorem HasDeriv::slopes_le<K: OrderedField + Archimedean>(
+    { f, p, q: K → K },
+    hf: HasDeriv(f, p),
+    hg: HasDeriv(f, q),
+    x: K,
+): p(x) <= q(x) {
     let r := x ^ 2 + 1 + 1;
     have size: |x| <= x ^ 2 + 1 := Bound::square_add_one(x);
     have hr: 0 <= r := by positivity;
@@ -162,7 +177,12 @@ theorem HasDeriv::slopes_le<K: OrderedField + Archimedean>({ f, p, q: K → K },
 }
 
 // A function has one derivative.
-theorem HasDeriv::unique<K: OrderedField + Archimedean>({ f, p, q: K → K }, hf: HasDeriv(f, p), hg: HasDeriv(f, q), x: K): p(x) ≈ q(x) {
+theorem HasDeriv::unique<K: OrderedField + Archimedean>(
+    { f, p, q: K → K },
+    hf: HasDeriv(f, p),
+    hg: HasDeriv(f, q),
+    x: K,
+): p(x) ≈ q(x) {
     K.le_antisymm(hf.slopes_le(hg, x), hg.slopes_le(hf, x))
 }
 
@@ -174,14 +194,11 @@ fn DerivOn<K: OrderedField>(d: K → Sort, f, p: ∀ x: K, d(x) → K) → Sort 
 
 // A function on the whole line that agrees with `f` on `d` has the same derivative there.
 theorem DerivOn::total<K: OrderedField>(
-    { d: K → Sort },
-    { f, p: ∀ x: K, d(x) → K },
-    { g, q: K → K },
+    { d: K → Sort }, { f, p: ∀ x: K, d(x) → K }, { g, q: K → K },
     hf: DerivOn(d, f, p),
     hg: ∀ x: K, ∀ hx: d(x), g(x) ≈ f(x, hx),
     hq: ∀ x: K, ∀ hx: d(x), q(x) ≈ p(x, hx),
-): Deriv(d, g, q)
-{
+): Deriv(d, g, q) {
     λ e he => {
         let ⟨t, ht, near⟩ := hf(e, he);
         ⟨t, ht, λ x y h s small => near(x, y, h, s, small).weaken(by ring(hg(x, s.dx), hg(y, s.dy), hq(x, s.dx)), K.le_refl(_))⟩
@@ -189,7 +206,13 @@ theorem DerivOn::total<K: OrderedField>(
 }
 
 // If `i` and `c` are `1 / x` and `1 / a`, and `x` is the larger one, then `i` is the smaller one.
-theorem inverse_bound<K: OrderedField>({ a, c, x, i: K }, ha: 0 < a, h: a <= x, hc: a * c ≈ 1, hi: x * i ≈ 1): |i| <= c {
+theorem inverse_bound<K: OrderedField>(
+    { a, c, x, i: K },
+    ha: 0 < a,
+    h: a <= x,
+    hc: a * c ≈ 1,
+    hi: x * i ≈ 1,
+): |i| <= c {
     have pi: 0 < i := K.pos_of_mul_pos((by linarith: 0 < x), by linarith(hi, K.zero_lt_one));
     have pc: 0 < c := K.pos_of_mul_pos(ha, by linarith(hc, K.zero_lt_one));
     have less: 0 <= (x - a) * (i * c) := K.mul_nonneg(K.sub_nonneg(h), K.le_of_lt(K.mul_pos(pi, pc)));

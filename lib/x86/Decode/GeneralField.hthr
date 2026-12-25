@@ -23,7 +23,7 @@ namespace GeneralField {
         match x {
             b16 => Size32Down::b8,
             b32 => Size32Down::b16,
-            b64 => Size32Down::b32
+            b64 => Size32Down::b32,
         }
     }
 
@@ -38,11 +38,13 @@ namespace GeneralField {
         match (y, z) {
             (false, false) => { DecodeM::pure(Move::cfcmovcc(c, sz, CfcmovOperands::toReg(r, (<- Field::rm)))) },
             (false, true) => {
-                let toReg: DecodeM(CfcmovOperands(sz.size())) := { DecodeM::pure(CfcmovOperands::toReg((<- Field::rmGpr), RegMem::reg(Reg::low(_, r)))) };
+                let toReg: DecodeM(CfcmovOperands(sz.size())) :=
+                    { DecodeM::pure(CfcmovOperands::toReg((<- Field::rmGpr), RegMem::reg(Reg::low(_, r)))) };
                 DecodeM::pure(Move::cfcmovcc(c, sz, (<- toReg.regOrMem(λ x => CfcmovOperands::toMem(x, r)))))
             },
             (true, false) => { DecodeM::pure(Move::cmovcc(c, sz, Ndd::into((<- Field::vvvvGpr), r), (<- Field::rm))) },
-            (true, true) => { DecodeM::pure(Move::cfcmovcc(c, sz, CfcmovOperands::select((<- Field::vvvvGpr), r, (<- Field::rm)))) }
+            (true, true) =>
+                { DecodeM::pure(Move::cfcmovcc(c, sz, CfcmovOperands::select((<- Field::vvvvGpr), r, (<- Field::rm)))) },
         }
     }
 
@@ -53,7 +55,9 @@ namespace GeneralField {
 
     // Memory is always locked, so the prefix changes nothing.
     fn exchanged({ sz: Size }) → DecodeM(RegMem(sz)) {
-        if (<- DecodeM::isRegister) { Field::rm } else {
+        if (<- DecodeM::isRegister) {
+            Field::rm
+        } else {
             <- DecodeM::consume(PrefixField::lock);
             Field::rm
         }
@@ -74,18 +78,27 @@ namespace GeneralField {
         <- DecodeM::consume(PrefixField::aaa);
         let v := Bits::ofNat(5, (<- Field::vvvvNumber)).complement();
         let code := (8 * Bits::field(v, 4, 1)) + (<- DecodeM::head).aaa.toNat();
-        let premise := List::lookup(code, [(10, SourceCond::always), (11, SourceCond::never)]).getD(SourceCond::cond(Field::condOf(code)));
+        let premise :=
+            List::lookup(code, [(10, SourceCond::always), (11, SourceCond::never)]).getD(SourceCond::cond(Field::condOf(code)));
         DecodeM::pure(Guard(cond = premise, of = Bits::bit(v, 3), sf = Bits::bit(v, 2), zf = Bits::bit(v, 1), cf = Bits::bit(v, 0)))
     }
 
-    fn multiplyBy(factor: (sz: Size) → DecodeM(Bits(sz.bits())), sz: Size16Up) → DecodeM(Arithmetic) { if (<- Field::nd) && beq(sz, b16) { DecodeM::pure(Arithmetic::imulzu((<- Field::regGpr), (<- Field::rm), (<- factor(Size::b16)), (<- Field::flagEffect))) } else { DecodeM::pure(Arithmetic::imulImm(sz, (<- Field::regGpr), (<- Field::rm), (<- factor(sz.size())), (<- Field::flagEffect))) } }
+    fn multiplyBy(factor: (sz: Size) → DecodeM(Bits(sz.bits())), sz: Size16Up) → DecodeM(Arithmetic) {
+        if (<- Field::nd) && beq(sz, b16) { DecodeM::pure(Arithmetic::imulzu((<- Field::regGpr), (<- Field::rm), (<- factor(Size::b16)), (<- Field::flagEffect))) } else { DecodeM::pure(Arithmetic::imulImm(sz, (<- Field::regGpr), (<- Field::rm), (<- factor(sz.size())), (<- Field::flagEffect))) }
+    }
 
-    fn bitIndex({ sz: Size }) → DecodeM(RegImm(sz)) { Field::immSource({ DecodeM::pure(Bits::zext(sz.bits(), (<- Field::imm8))) }) }
+    fn bitIndex({ sz: Size }) → DecodeM(RegImm(sz)) {
+        Field::immSource({ DecodeM::pure(Bits::zext(sz.bits(), (<- Field::imm8))) })
+    }
 
-    fn setOrSetzu → DecodeM(BitOps) { if (<- Field::nd) && (<- DecodeM::isRegister) { DecodeM::pure(BitOps::setzucc((<- Field::cond), (<- Field::rmGpr))) } else { DecodeM::pure(BitOps::setcc((<- Field::cond), (<- Field::rm))) } }
+    fn setOrSetzu → DecodeM(BitOps) {
+        if (<- Field::nd) && (<- DecodeM::isRegister) { DecodeM::pure(BitOps::setzucc((<- Field::cond), (<- Field::rmGpr))) } else { DecodeM::pure(BitOps::setcc((<- Field::cond), (<- Field::rm))) }
+    }
 
     // Prefix 3E exempts a branch unless another prefix selects the segment. SDM 1 18.3.1.
-    fn tracking → DecodeM(Tracking) { DecodeM::pure(if (<- DecodeM::head).prefix3E && beq((<- DecodeM::dataSeg), ds) { Tracking::noTrack } else { Tracking::tracked }) }
+    fn tracking → DecodeM(Tracking) {
+        DecodeM::pure(if (<- DecodeM::head).prefix3E && beq((<- DecodeM::dataSeg), ds) { Tracking::noTrack } else { Tracking::tracked })
+    }
 
     fn farConstant(sz: Size) → DecodeM(FarPointer(sz)) {
         let offset <- Field::unsigned(sz.bits());
@@ -102,7 +115,11 @@ namespace GeneralField {
         DecodeM::pure(if beq(sz, b8) { Size32Down::b8 } else if beq(sz, b16) { Size32Down::b16 } else { Size32Down::b32 })
     }
 
-    fn loadableSeg → DecodeM(LoadableSeg) { DecodeM::orInvalid(List::lookup(Head::regOf((<- DecodeM::modrm)), [(0, es), (2, ss), (3, ds), (4, fs), (5, gs)])) }
+    fn loadableSeg → DecodeM(LoadableSeg) {
+        DecodeM::orInvalid(List::lookup(Head::regOf((<- DecodeM::modrm)), [(0, es), (2, ss), (3, ds), (4, fs), (5, gs)]))
+    }
 
-    fn segReg → DecodeM(Seg) { DecodeM::orInvalid([Seg::es, Seg::cs, Seg::ss, Seg::ds, Seg::fs, Seg::gs].get_opt(Head::regOf((<- DecodeM::modrm)))) }
+    fn segReg → DecodeM(Seg) {
+        DecodeM::orInvalid([Seg::es, Seg::cs, Seg::ss, Seg::ds, Seg::fs, Seg::gs].get_opt(Head::regOf((<- DecodeM::modrm))))
+    }
 }

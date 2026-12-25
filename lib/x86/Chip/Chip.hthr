@@ -27,7 +27,7 @@ inductive Chip {
     zen2,
     zen3,
     zen4,
-    zen5
+    zen5,
 }
 
 namespace Chip {
@@ -43,20 +43,21 @@ namespace Chip {
             zen2 => 7,
             zen3 => 8,
             zen4 => 9,
-            zen5 => 10
+            zen5 => 10,
         }
     }
 }
 
 instance DecidableEq<Chip> {
-    beq := λ a b => beq(a.position(), b.position())
+    beq := λ a b => beq(a.position(), b.position()),
 }
 
 namespace Vendor {
     fn chips(x: Vendor) → List<Chip> {
         match x {
-            intel => [Chip::skylake, Chip::cascadeLake, Chip::iceLake, Chip::sapphireRapids, Chip::emeraldRapids, Chip::graniteRapids],
-            amd => [Chip::zen1, Chip::zen2, Chip::zen3, Chip::zen4, Chip::zen5]
+            intel =>
+                [Chip::skylake, Chip::cascadeLake, Chip::iceLake, Chip::sapphireRapids, Chip::emeraldRapids, Chip::graniteRapids],
+            amd => [Chip::zen1, Chip::zen2, Chip::zen3, Chip::zen4, Chip::zen5],
         }
     }
 }
@@ -70,7 +71,7 @@ namespace Vendor {
     fn chipFeatures(x: Vendor) → List<Feature> {
         match x {
             intel => [Feature::bmi1, Feature::x87DataOnException, Feature::x87NoSelectors],
-            amd => [Feature::bmi1, Feature::x87PointersZeroed, Feature::misalignedSse]
+            amd => [Feature::bmi1, Feature::x87PointersZeroed, Feature::misalignedSse],
         }
     }
 }
@@ -89,11 +90,13 @@ namespace Chip {
             zen2 => bv(0x830F10, 32),
             zen3 => bv(0xA00F11, 32),
             zen4 => bv(0xA10F11, 32),
-            zen5 => bv(0xB00F21, 32)
+            zen5 => bv(0xB00F21, 32),
         }
     }
 
     // The signature fits the family, as do those of other products with the same model. Steppings
     // matter only for Skylake (up to 4) and Cascade Lake (5 to 7).
-    fn includes(c: Chip, reported: Bits(32)) → Bool { beq(reported >> 4, c.signature() >> 4) && (bne(c, Chip::skylake) || ble(reported.field(0, 4), 4)) && (bne(c, Chip::cascadeLake) || [5, 6, 7].contains(reported.field(0, 4))) }
+    fn includes(c: Chip, reported: Bits(32)) → Bool {
+        beq(reported >> 4, c.signature() >> 4) && (bne(c, Chip::skylake) || ble(reported.field(0, 4), 4)) && (bne(c, Chip::cascadeLake) || [5, 6, 7].contains(reported.field(0, 4)))
+    }
 }

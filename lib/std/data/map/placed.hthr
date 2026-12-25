@@ -23,7 +23,9 @@ namespace Trie<K: Route, V: Type> {
 
     theorem in_place_leaf: InPlace(leaf<K × V>) { λ p e h => Option::none_ne_some(e, Eq::trans(get_leaf(p), h), _) }
 
-    theorem value_at_put(t: Trie<K × V>, k: K, o: Option<V>, a: K): t.put(k, o).value_at(a) = (if a = k { o } else { t.value_at(a) }) {
+    theorem value_at_put(t: Trie<K × V>, k: K, o: Option<V>, a: K):
+        t.put(k, o).value_at(a) = (if a = k { o } else { t.value_at(a) })
+    {
         if e: a = k {
             rw(e, get_set(t, K.path(k), o.map(λ v => (k, v))));
             by ground()
@@ -46,18 +48,30 @@ namespace Trie<K: Route, V: Type> {
 
     // An entry is known by the value for its key. So a trie has the entries of another
     // one, if it has the values.
-    theorem same_entry({ s, t: Trie<K × V> }, hs: s.InPlace(), ht: t.InPlace(), same: ∀ a: K, s.value_at(a) = t.value_at(a), { p: List<Bool> }, { e: K × V }, h: s.get(p) = Some(e)): t.get(p) = Some(e) {
+    theorem same_entry(
+        { s, t: Trie<K × V> },
+        hs: s.InPlace(), ht: t.InPlace(),
+        same: ∀ a: K, s.value_at(a) = t.value_at(a),
+        { p: List<Bool> }, { e: K × V },
+        h: s.get(p) = Some(e),
+    ): t.get(p) = Some(e) {
         have home: K.path(e.fst) = p := hs(p, e, h);
         have value: t.get(p).map(λ g => g.snd) = Some(e.snd) := {
             rw(-home) in h;
             rw(-home);
             Eq::trans(same(e.fst), cong(λ o => o.map(λ g => g.snd), _, _, h))
         };
-        have key: (∀ g: K × V, t.get(p) = Some(g) → g.fst = e.fst) := λ g found => K.path_inj(g.fst, e.fst, Eq::trans(ht(p, g, found), home));
+        have key: (∀ g: K × V, t.get(p) = Some(g) → g.fst = e.fst) :=
+            λ g found => K.path_inj(g.fst, e.fst, Eq::trans(ht(p, g, found), home));
         by ground(value, key)
     }
 
-    theorem same_entries({ s, t: Trie<K × V> }, hs: s.InPlace(), ht: t.InPlace(), same: ∀ a: K, s.value_at(a) = t.value_at(a), p: List<Bool>): s.get(p) = t.get(p) {
+    theorem same_entries(
+        { s, t: Trie<K × V> },
+        hs: s.InPlace(), ht: t.InPlace(),
+        same: ∀ a: K, s.value_at(a) = t.value_at(a),
+        p: List<Bool>,
+    ): s.get(p) = t.get(p) {
         match Option::cases(s.get(p)) {
             Inr(⟨e, found⟩) => found.trans(same_entry(hs, ht, same, found).symm),
             Inl(no) => match Option::cases(t.get(p)) {
@@ -69,11 +83,18 @@ namespace Trie<K: Route, V: Type> {
 }
 
 // # Every entry at once
+
 namespace Trie<K: Route, V: Type> {
     // Change each value, or drop it. `f` may look at the key.
-    fn change<W>(t: Trie<K × V>, f: K → V → Option<W>) → Trie<K × W> { t.filter_map(λ e => f(e.fst, e.snd).map(λ w => (e.fst, w))) }
+    fn change<W>(t: Trie<K × V>, f: K → V → Option<W>) → Trie<K × W> {
+        t.filter_map(λ e => f(e.fst, e.snd).map(λ w => (e.fst, w)))
+    }
 
-    theorem value_at_change<W>({ t: Trie<K × V> }, f: K → V → Option<W>, h: t.InPlace(), a: K): t.change(f).value_at(a) = t.value_at(a).bind(f(a)) {
+    theorem value_at_change<W>(
+        { t: Trie<K × V> }, f: K → V → Option<W>,
+        h: t.InPlace(),
+        a: K,
+    ): t.change(f).value_at(a) = t.value_at(a).bind(f(a)) {
         rw(get_filter_map(t, λ e => f(e.fst, e.snd).map(λ w => (e.fst, w)), K.path(a)));
         have found: (∀ e: K × V, t.get(K.path(a)) = Some(e) → e.fst = a) := λ e at => K.path_inj(e.fst, a, h(_, e, at));
         by ground(found)
@@ -88,6 +109,7 @@ namespace Trie<K: Route, V: Type> {
 }
 
 // # Two maps
+
 //
 // `f` says what becomes of the values of one key, where `None` is no value. The entries
 // at one path have the same key.
@@ -98,7 +120,11 @@ fn Option::with_key<K, V, W>(e: Option<K × V>, f: Option<V> → Option<W>) → 
     }
 }
 
-fn Option::beside<K, V, W, X>(e: Option<K × V>, g: Option<K × W>, f: Option<V> → Option<W> → Option<X>) → Option<K × X> {
+fn Option::beside<K, V, W, X>(
+    e: Option<K × V>,
+    g: Option<K × W>,
+    f: Option<V> → Option<W> → Option<X>,
+) → Option<K × X> {
     match e {
         None => g.with_key(f(None)),
         Some(x) => f(Some(x.snd), g.map(λ y => y.snd)).map(λ w => (x.fst, w)),
@@ -109,7 +135,7 @@ fn Option::beside<K, V, W, X>(e: Option<K × V>, g: Option<K × W>, f: Option<V>
 // nothing does. `f` says the same about one value.
 struct Alone<K: Type, V, W>(f: Option<V> → Option<W>) {
     take: Trie<K × V> → Trie<K × W>,
-    get_take: (t: Trie<K × V>) → (p: List<Bool>) → (take(t)).get(p) = t.get(p).with_key(f),
+    get_take: (t: Trie<K × V>) → (p: List<Bool>) → take(t).get(p) = t.get(p).with_key(f),
     pruned: (t: Trie<K × V>) → t.Pruned() → take(t).Pruned(),
 }
 
@@ -133,33 +159,48 @@ fn Alone::goes<K: Type, V, W>(f: Option<V> → Option<W>, none: ∀ o: Option<V>
 }
 
 namespace Trie<K: Route, V: Type> {
-    fn join<W, X>(s: Trie<K × V>, t: Trie<K × W>, f: Option<V> → Option<W> → Option<X>, left: Alone<K, V, X>(λ v => f(v, None)), right: Alone<K, W, X>(f(None))) → Trie<K × X> {
+    fn join<W, X>(
+        s: Trie<K × V>,
+        t: Trie<K × W>,
+        f: Option<V> → Option<W> → Option<X>,
+        left: Alone<K, V, X>(λ v => f(v, None)),
+        right: Alone<K, W, X>(f(None)),
+    ) → Trie<K × X> {
         s.combine(t, λ e g => e.beside(g, f), left.take, right.take)
     }
 
-    theorem get_join<W, X>(s: Trie<K × V>, t: Trie<K × W>, f: Option<V> → Option<W> → Option<X>, left: Alone<K, V, X>(λ v => f(v, None)), right: Alone<K, W, X>(f(None)), p: List<Bool>): (s.join(t, f, left, right)).get(p) = s.get(p).beside(t.get(p), f) {
+    theorem get_join<W, X>(
+        s: Trie<K × V>, t: Trie<K × W>, f: Option<V> → Option<W> → Option<X>, left: Alone<K, V, X>(λ v => f(v, None)),
+        right: Alone<K, W, X>(f(None)), p: List<Bool>,
+    ): s.join(t, f, left, right).get(p) = s.get(p).beside(t.get(p), f) {
         get_combine(s, t, λ e g => e.beside(g, f), left.take, right.take, λ s p => Eq::trans(left.get_take(s, p), by ground(Option::with_key, Option::beside)), λ t p => right.get_take(t, p), p)
     }
 
-    theorem value_at_join<W, X>({ s: Trie<K × V> }, { t: Trie<K × W> }, f: Option<V> → Option<W> → Option<X>, none: f(None, None) = None, left: Alone<K, V, X>(λ v => f(v, None)), right: Alone<K, W, X>(f(None)), a: K):
-        s.join(t, f, left, right).value_at(a) = f(s.value_at(a), t.value_at(a))
-    {
+    theorem value_at_join<W, X>(
+        { s: Trie<K × V> }, { t: Trie<K × W> }, f: Option<V> → Option<W> → Option<X>,
+        none: f(None, None) = None,
+        left: Alone<K, V, X>(λ v => f(v, None)), right: Alone<K, W, X>(f(None)), a: K,
+    ): s.join(t, f, left, right).value_at(a) = f(s.value_at(a), t.value_at(a)) {
         rw(get_join(s, t, f, left, right, K.path(a)));
         by ground(Option::beside, Option::with_key, none)
     }
 
-    theorem in_place_join<W, X>({ s: Trie<K × V> }, { t: Trie<K × W> }, f: Option<V> → Option<W> → Option<X>, left: Alone<K, V, X>(λ v => f(v, None)), right: Alone<K, W, X>(f(None)), hs: s.InPlace(), ht: t.InPlace()):
-        s.join(t, f, left, right).InPlace()
-    {
+    theorem in_place_join<W, X>(
+        { s: Trie<K × V> }, { t: Trie<K × W> }, f: Option<V> → Option<W> → Option<X>,
+        left: Alone<K, V, X>(λ v => f(v, None)), right: Alone<K, W, X>(f(None)),
+        hs: s.InPlace(), ht: t.InPlace(),
+    ): s.join(t, f, left, right).InPlace() {
         λ p e found => {
             rw(get_join(s, t, f, left, right, p)) in found;
             by ground(Option::beside, Option::with_key, found, hs(p), ht(p))
         }
     }
 
-    theorem pruned_join<W, X>({ s: Trie<K × V> }, { t: Trie<K × W> }, f: Option<V> → Option<W> → Option<X>, left: Alone<K, V, X>(λ v => f(v, None)), right: Alone<K, W, X>(f(None)), hs: s.Pruned(), ht: t.Pruned()):
-        s.join(t, f, left, right).Pruned()
-    {
+    theorem pruned_join<W, X>(
+        { s: Trie<K × V> }, { t: Trie<K × W> }, f: Option<V> → Option<W> → Option<X>,
+        left: Alone<K, V, X>(λ v => f(v, None)), right: Alone<K, W, X>(f(None)),
+        hs: s.Pruned(), ht: t.Pruned(),
+    ): s.join(t, f, left, right).Pruned() {
         pruned_combine(λ e g => e.beside(g, f), left.take, right.take, left.pruned, right.pruned, hs, ht)
     }
 }

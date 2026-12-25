@@ -27,6 +27,7 @@ import self::start;
 
 namespace Elf {
     // ## Where things are
+
     // First comes what the program may write to: room for the registers that the function
     // leaves, and its buffers. Then comes the code. So all addresses are known before the code
     // is.
@@ -39,14 +40,21 @@ namespace Elf {
 
     fn buffers_at → Linear { home.add(BitVec::ofNat(kept_size)) }
 
-    fn data_of(g: Native::Routine, vs: Native::Vals(g.params)) → List<u8> { List::replicate(kept_size, 0) ++ buffer_bytes(g.params)(vs) }
+    fn data_of(g: Native::Routine, vs: Native::Vals(g.params)) → List<u8> {
+        List::replicate(kept_size, 0) ++ buffer_bytes(g.params)(vs)
+    }
 
     fn text_at(data: List<u8>) → ℕ { 0x1_0000_0000 + before_segments(2) + data.len() }
 
     // ## The program
-    fn words_for(g: Native::Routine, vs: Native::Vals(g.params)) → List<Bits(64)> { argument_words(g.params)(vs, buffers_at, 0) }
 
-    fn lines_for(start: ℕ, g: Native::Routine, vs: Native::Vals(g.params)) → List<AsmLine> { start_lines(words_for(g, vs), home, data_of(g, vs).len(), start) }
+    fn words_for(g: Native::Routine, vs: Native::Vals(g.params)) → List<Bits(64)> {
+        argument_words(g.params)(vs, buffers_at, 0)
+    }
+
+    fn lines_for(start: ℕ, g: Native::Routine, vs: Native::Vals(g.params)) → List<AsmLine> {
+        start_lines(words_for(g, vs), home, data_of(g, vs).len(), start)
+    }
 
     // `code` has the function at `start`.
     fn call_of(code: List<u8>, start: ℕ, g: Native::Routine, vs: Native::Vals(g.params)) → Program {
@@ -56,7 +64,17 @@ namespace Elf {
 
     // Everything is data and goes through registers, the processor can read the code, the buffers don't
     // overlap, and the function doesn't write to the tables of constants.
-    fn can_call(start: ℕ, o: Native::Layout, g: Native::Routine, vs: Native::Vals(g.params)) → Bool { only_data(g.params) && leb(Native::args_count(g), 6) && leb(Native::results_count(g), 9) && Native::well_encoded(Native::Target::usual, lines_for(start, g, vs)) && Native::pairs_apart(Native::word_at(words_for(g, vs)), Native::mixable(o, g)) && (! Native::within(0, (o.sums(g)).wrote)) }
+    fn can_call(start: ℕ, o: Native::Layout, g: Native::Routine, vs: Native::Vals(g.params)) → Bool {
+        only_data(g.params) && leb(Native::args_count(g), 6) && leb(Native::results_count(g), 9) && Native::well_encoded(Native::Target::usual, lines_for(start, g, vs)) && Native::pairs_apart(Native::word_at(words_for(g, vs)), Native::mixable(o, g)) && (! Native::within(0, o.sums(g).wrote))
+    }
 
-    fn call_file(code: List<u8>, start: ℕ, o: Native::Layout, g: Native::Routine, vs: Native::Vals(g.params)) → Option<List<u8>> { if can_call(start, o, g, vs) { program_file(call_of(code, start, g, vs)) } else { None } }
+    fn call_file(
+        code: List<u8>,
+        start: ℕ,
+        o: Native::Layout,
+        g: Native::Routine,
+        vs: Native::Vals(g.params),
+    ) → Option<List<u8>> {
+        if can_call(start, o, g, vs) { program_file(call_of(code, start, g, vs)) } else { None }
+    }
 }

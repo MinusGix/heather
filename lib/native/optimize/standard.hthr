@@ -29,17 +29,18 @@ namespace Native {
             rule theorem random_is(b: Bool): Native::unguessable_bit(b) = b { Refl() }
 
             // ## Adding
+
             rule theorem add_zero(w: Width, x: BitVec(bits(w))): x + 0 = x { BitVec::add_zero(x) }
 
             rule theorem sub_zero(w: Width, x: BitVec(bits(w))): x - 0 = x {
                 match w {
-                    _ => by bv_decide
+                    _ => by bv_decide,
                 }
             }
 
             rule theorem sub_self(w: Width, x: BitVec(bits(w))): x - x = 0 {
                 match w {
-                    _ => by bv_decide
+                    _ => by bv_decide,
                 }
             }
 
@@ -47,18 +48,26 @@ namespace Native {
 
             rule theorem sub_add(w: Width, x, y: BitVec(bits(w))): (x - y) + y = x { BitVec::sub_add_cancel(x, y) }
 
-            rule theorem add_add(w: Width, x, b, c: BitVec(bits(w)), kb: Constant(b), kc: Constant(c)): (x + b) + c = x + (b + c) { BitVec::add_assoc(x, b, c) }
+            rule theorem add_add(
+                w: Width, x, b, c: BitVec(bits(w)),
+                kb: Constant(b), kc: Constant(c),
+            ): (x + b) + c = x + (b + c) {
+                BitVec::add_assoc(x, b, c)
+            }
 
             // The same as a sum, so the rules about sums are enough.
             rule theorem sub_known(w: Width, x, c: BitVec(bits(w)), kc: Constant(c)): x - c = x + (0 - c) {
                 match w {
-                    _ => by bv_decide
+                    _ => by bv_decide,
                 }
             }
 
-            rule theorem add_sub_known(w: Width, x, b, c: BitVec(bits(w)), kb: Constant(b), kc: Constant(c)): (x + b) - c = x + (b - c) {
+            rule theorem add_sub_known(
+                w: Width, x, b, c: BitVec(bits(w)),
+                kb: Constant(b), kc: Constant(c),
+            ): (x + b) - c = x + (b - c) {
                 match w {
-                    _ => by bv_decide
+                    _ => by bv_decide,
                 }
             }
 
@@ -66,120 +75,175 @@ namespace Native {
             // is then what it was in the round before, and a constant.
             rule theorem add_later(w: Width, x, c, y: BitVec(bits(w)), kc: Constant(c)): (x + c) + y = (x + y) + c {
                 match w {
-                    _ => by bv_decide
+                    _ => by bv_decide,
                 }
             }
 
             // ## Multiplying and dividing
+
             rule theorem mul_zero(w: Width, x: BitVec(bits(w))): x * 0 = 0 { BitVec::mul_zero(x) }
 
             rule theorem mul_one(w: Width, x: BitVec(bits(w))): x * 1 = x { BitVec::mul_one(x) }
 
-            rule theorem mul_mul(w: Width, x, b, c: BitVec(bits(w)), kb: Constant(b), kc: Constant(c)): (x * b) * c = x * (b * c) { BitVec::mul_assoc(x, b, c) }
+            rule theorem mul_mul(
+                w: Width, x, b, c: BitVec(bits(w)),
+                kb: Constant(b), kc: Constant(c),
+            ): (x * b) * c = x * (b * c) {
+                BitVec::mul_assoc(x, b, c)
+            }
 
-            rule theorem mul_add(w: Width, x, b, c: BitVec(bits(w)), kb: Constant(b), kc: Constant(c)): (x + b) * c = x * c + b * c { BitVec::add_mul_distr(x, b, c) }
+            rule theorem mul_add(
+                w: Width, x, b, c: BitVec(bits(w)),
+                kb: Constant(b), kc: Constant(c),
+            ): (x + b) * c = x * c + b * c {
+                BitVec::add_mul_distr(x, b, c)
+            }
 
             // A power of two is a word with a single bit, and has `ctz(c)` zeros below it.
             theorem has_bits(w: Width): 0 < bits(w) {
                 match w {
-                    _ => by omega
+                    _ => by omega,
                 }
             }
 
-            rule theorem mul_power(w: Width, x, c: BitVec(bits(w)), kc: Constant(c), p: c.popcount() = 1, h: c.ctz().toNat() < bits(w)): x * c = x << c.ctz().toNat() { mapped(x.mul(), (one_bit(c, has_bits(w), p)).is).trans(mul_shifted(x, _)) }
+            rule theorem mul_power(
+                w: Width, x, c: BitVec(bits(w)),
+                kc: Constant(c), p: c.popcount() = 1,
+                h: c.ctz().toNat() < bits(w),
+            ): x * c = x << c.ctz().toNat() {
+                mapped(x.mul(), one_bit(c, has_bits(w), p).is).trans(mul_shifted(x, _))
+            }
 
-            rule theorem div_power(w: Width, x, c: BitVec(bits(w)), kc: Constant(c), p: c.popcount() = 1, h: c.ctz().toNat() < bits(w), nz: ¬c = 0): x.udiv(c) = x >> c.ctz().toNat() { mapped(x.udiv(), (one_bit(c, has_bits(w), p)).is).trans(div_shifted(x, _, h)) }
+            rule theorem div_power(
+                w: Width, x, c: BitVec(bits(w)),
+                kc: Constant(c), p: c.popcount() = 1,
+                h: c.ctz().toNat() < bits(w),
+                nz: ¬c = 0,
+            ): x.udiv(c) = x >> c.ctz().toNat() {
+                mapped(x.udiv(), one_bit(c, has_bits(w), p).is).trans(div_shifted(x, _, h))
+            }
 
-            rule theorem rem_power(w: Width, x, c: BitVec(bits(w)), kc: Constant(c), p: c.popcount() = 1, nz: ¬c = 0): x.urem(c) = x & (c - 1) {
+            rule theorem rem_power(
+                w: Width, x, c: BitVec(bits(w)),
+                kc: Constant(c), p: c.popcount() = 1, nz: ¬c = 0,
+            ): x.urem(c) = x & (c - 1) {
                 let one := one_bit(c, has_bits(w), p);
                 Eq::trans(mapped(x.urem(), one.is), Eq::trans(rem_shifted(x, _, one.low), mapped(λ(c: BitVec(bits(w))) => x & (c - 1), one.is)))
             }
 
             // `x % 10` is `x - 10 * (x / 10)`, and `reciprocal.hthr` divides by a constant.
-            rule theorem rem_known(w: Width, x, c: BitVec(bits(w)), kc: Constant(c), nz: ¬c = 0): x.urem(c) = x - c * x.udiv(c) { BitVec::urem_eq_sub_mul_udiv(x, c) }
+            rule theorem rem_known(
+                w: Width, x, c: BitVec(bits(w)),
+                kc: Constant(c), nz: ¬c = 0,
+            ): x.urem(c) = x - c * x.udiv(c) {
+                BitVec::urem_eq_sub_mul_udiv(x, c)
+            }
 
             // ## Bits
+
             rule theorem and_self(w: Width, x: BitVec(bits(w))): x & x = x {
                 match w {
-                    _ => by bv_decide
+                    _ => by bv_decide,
                 }
             }
 
             rule theorem or_self(w: Width, x: BitVec(bits(w))): x | x = x {
                 match w {
-                    _ => by bv_decide
+                    _ => by bv_decide,
                 }
             }
 
             rule theorem xor_self(w: Width, x: BitVec(bits(w))): x ⊕ x = 0 {
                 match w {
-                    _ => by bv_decide
+                    _ => by bv_decide,
                 }
             }
 
             rule theorem and_zero(w: Width, x: BitVec(bits(w))): x & 0 = 0 {
                 match w {
-                    _ => by bv_decide
+                    _ => by bv_decide,
                 }
             }
 
             rule theorem or_zero(w: Width, x: BitVec(bits(w))): x | 0 = x {
                 match w {
-                    _ => by bv_decide
+                    _ => by bv_decide,
                 }
             }
 
             rule theorem xor_zero(w: Width, x: BitVec(bits(w))): x ⊕ 0 = x {
                 match w {
-                    _ => by bv_decide
+                    _ => by bv_decide,
                 }
             }
 
             rule theorem and_ones(w: Width, x: BitVec(bits(w))): x & BitVec::all_ones = x {
                 match w {
-                    _ => by bv_decide
+                    _ => by bv_decide,
                 }
             }
 
             rule theorem or_ones(w: Width, x: BitVec(bits(w))): x | BitVec::all_ones = BitVec::all_ones {
                 match w generalizing (x) {
-                    _ => by bv_decide
+                    _ => by bv_decide,
                 }
             }
 
-            rule theorem and_and(w: Width, x, b, c: BitVec(bits(w)), kb: Constant(b), kc: Constant(c)): (x & b) & c = x & (b & c) { BitVec::band_assoc(bits(w), x, b, c) }
+            rule theorem and_and(
+                w: Width, x, b, c: BitVec(bits(w)),
+                kb: Constant(b), kc: Constant(c),
+            ): (x & b) & c = x & (b & c) {
+                BitVec::band_assoc(bits(w), x, b, c)
+            }
 
-            rule theorem or_or(w: Width, x, b, c: BitVec(bits(w)), kb: Constant(b), kc: Constant(c)): (x | b) | c = x | (b | c) { BitVec::bor_assoc(bits(w), x, b, c) }
+            rule theorem or_or(
+                w: Width, x, b, c: BitVec(bits(w)),
+                kb: Constant(b), kc: Constant(c),
+            ): (x | b) | c = x | (b | c) {
+                BitVec::bor_assoc(bits(w), x, b, c)
+            }
 
-            rule theorem xor_xor(w: Width, x, b, c: BitVec(bits(w)), kb: Constant(b), kc: Constant(c)): (x ⊕ b) ⊕ c = x ⊕ (b ⊕ c) { BitVec::bxor_assoc(bits(w), x, b, c) }
+            rule theorem xor_xor(
+                w: Width, x, b, c: BitVec(bits(w)),
+                kb: Constant(b), kc: Constant(c),
+            ): (x ⊕ b) ⊕ c = x ⊕ (b ⊕ c) {
+                BitVec::bxor_assoc(bits(w), x, b, c)
+            }
 
-            rule theorem xor_back(w: Width, x, y: BitVec(bits(w))): (x ⊕ y) ⊕ y = x { BitVec::bxor_assoc(bits(w), x, y, y).trans(mapped(x.bxor(), xor_self(w, y)).trans(xor_zero(w, x))) }
+            rule theorem xor_back(w: Width, x, y: BitVec(bits(w))): (x ⊕ y) ⊕ y = x {
+                BitVec::bxor_assoc(bits(w), x, y, y).trans(mapped(x.bxor(), xor_self(w, y)).trans(xor_zero(w, x)))
+            }
 
             rule theorem and_or(w: Width, x, y: BitVec(bits(w))): x & (x | y) = x {
                 match w {
-                    _ => by bv_decide
+                    _ => by bv_decide,
                 }
             }
 
             rule theorem or_and(w: Width, x, y: BitVec(bits(w))): x | (x & y) = x {
                 match w {
-                    _ => by bv_decide
+                    _ => by bv_decide,
                 }
             }
 
-            rule theorem and_low(w: Width, x, c: BitVec(bits(w)), kc: Constant(c), p: (c & (c + 1)) = 0, h: x <= c): x & c = x {
+            rule theorem and_low(
+                w: Width, x, c: BitVec(bits(w)),
+                kc: Constant(c), p: (c & (c + 1)) = 0,
+                h: x <= c,
+            ): x & c = x {
                 match w {
-                    _ => by bv_decide
+                    _ => by bv_decide,
                 }
             }
 
             rule theorem clear_bits(w: Width, x, y: BitVec(bits(w))): x - (x & y) = x & y.complement() {
                 match w {
-                    _ => by bv_decide
+                    _ => by bv_decide,
                 }
             }
 
             // ## Shifts
+
             rule theorem shift_none(w: Width, x: BitVec(bits(w))): x << 0 = x { Refl() }
 
             rule theorem shift_right_none(w: Width, x: BitVec(bits(w))): x >> 0 = x { Refl() }
@@ -190,147 +254,233 @@ namespace Native {
                 Eq::trans(mul_shifted(x + y, k), BitVec::add_mul_distr(x, y, 1 << k).trans(a.trans(b)))
             }
 
-            rule theorem shift_add(w: Width, x, b, k: BitVec(bits(w)), kb: Constant(b), kk: Constant(k), h: k.toNat() < bits(w)): (x + b) << k.toNat() = (x << k.toNat()) + (b << k.toNat()) { shifted_sum(bits(w), x, b, _) }
+            rule theorem shift_add(
+                w: Width, x, b, k: BitVec(bits(w)),
+                kb: Constant(b), kk: Constant(k),
+                h: k.toNat() < bits(w),
+            ): (x + b) << k.toNat() = (x << k.toNat()) + (b << k.toNat()) {
+                shifted_sum(bits(w), x, b, _)
+            }
 
             // Shifts in a row, as long as they don't shift everything out.
-            theorem added_shifts(w: Width, j, k: BitVec(bits(w)), hj: j.toNat() < bits(w), hk: k.toNat() < bits(w)): (j + k).toNat() = j.toNat() + k.toNat() {
+            theorem added_shifts(
+                w: Width, j, k: BitVec(bits(w)),
+                hj: j.toNat() < bits(w),
+                hk: k.toNat() < bits(w),
+            ): (j + k).toNat() = j.toNat() + k.toNat() {
                 match w {
-                    _ => by omega
+                    _ => by omega,
                 }
             }
 
-            rule theorem shift_shift(w: Width, x, j, k: BitVec(bits(w)), kj: Constant(j), kk: Constant(k), hj: j.toNat() < bits(w), hk: k.toNat() < bits(w), h: (j + k).toNat() < bits(w)): (x << j.toNat()) << k.toNat() = x << (j + k).toNat() { Eq::trans(BitVec::shift_left_add(x, _, _).symm, mapped(x.shift_left(), added_shifts(w, j, k, hj, hk))) }
+            rule theorem shift_shift(
+                w: Width, x, j, k: BitVec(bits(w)),
+                kj: Constant(j), kk: Constant(k),
+                hj: j.toNat() < bits(w),
+                hk: k.toNat() < bits(w),
+                h: (j + k).toNat() < bits(w),
+            ): (x << j.toNat()) << k.toNat() = x << (j + k).toNat() {
+                Eq::trans(BitVec::shift_left_add(x, _, _).symm, mapped(x.shift_left(), added_shifts(w, j, k, hj, hk)))
+            }
 
-            rule theorem shift_right_shift(w: Width, x, j, k: BitVec(bits(w)), kj: Constant(j), kk: Constant(k), hj: j.toNat() < bits(w), hk: k.toNat() < bits(w), h: (j + k).toNat() < bits(w)): (x >> j.toNat()) >> k.toNat() = x >>(j + k).toNat() { Eq::trans(BitVec::shift_right_add(x, _, _).symm, mapped(x.shift_right(), added_shifts(w, j, k, hj, hk))) }
+            rule theorem shift_right_shift(
+                w: Width, x, j, k: BitVec(bits(w)),
+                kj: Constant(j), kk: Constant(k),
+                hj: j.toNat() < bits(w),
+                hk: k.toNat() < bits(w),
+                h: (j + k).toNat() < bits(w),
+            ): (x >> j.toNat()) >> k.toNat() = x >>(j + k).toNat() {
+                Eq::trans(BitVec::shift_right_add(x, _, _).symm, mapped(x.shift_right(), added_shifts(w, j, k, hj, hk)))
+            }
 
-            rule theorem down_and_up(w: Width, x, k: BitVec(bits(w)), kk: Constant(k), h: k.toNat() < bits(w)): (x >> k.toNat()) << k.toNat() = x & BitVec::complement((1 << k.toNat()) - 1) { BitVec::shift_right_shift_left(_, _, x).trans(mapped(λ(m: BitVec(bits(w))) => x & m.complement(), low_bits(bits(w), _, h))) }
+            rule theorem down_and_up(w: Width, x, k: BitVec(bits(w)), kk: Constant(k), h: k.toNat() < bits(w)):
+                (x >> k.toNat()) << k.toNat() = x & BitVec::complement((1 << k.toNat()) - 1)
+            {
+                BitVec::shift_right_shift_left(_, _, x).trans(mapped(λ(m: BitVec(bits(w))) => x & m.complement(), low_bits(bits(w), _, h)))
+            }
 
             // One `&` for two.
-            rule theorem and_shared(w: Width, x, y, z: BitVec(bits(w))): (x & y) ⊕ (x & z) = x & (y ⊕ z) { BitVec::band_bxor_distrib(bits(w), x, y, z) }
+            rule theorem and_shared(w: Width, x, y, z: BitVec(bits(w))): (x & y) ⊕ (x & z) = x & (y ⊕ z) {
+                BitVec::band_bxor_distrib(bits(w), x, y, z)
+            }
 
-            rule theorem and_shared_or(w: Width, x, y, z: BitVec(bits(w))): (x & y) | (x & z) = x & (y | z) { BitVec::band_bor_distrib(bits(w), x, y, z) }
+            rule theorem and_shared_or(w: Width, x, y, z: BitVec(bits(w))): (x & y) | (x & z) = x & (y | z) {
+                BitVec::band_bor_distrib(bits(w), x, y, z)
+            }
 
             // The bits of `y` where `x` has a 1, and those of `z` elsewhere.
-            rule theorem mixed(w: Width, x, y, z: BitVec(bits(w))): (x & y) ⊕ (x.complement() & z) = z ⊕ (x & (y ⊕ z)) { mixed_bits(bits(w), BitVec::bxor, Bool::xor, BitVec::bit_at_bxor(bits(w)), mixed_xor, x, y, z) }
+            rule theorem mixed(w: Width, x, y, z: BitVec(bits(w))): (x & y) ⊕ (x.complement() & z) = z ⊕ (x & (y ⊕ z)) {
+                mixed_bits(bits(w), BitVec::bxor, Bool::xor, BitVec::bit_at_bxor(bits(w)), mixed_xor, x, y, z)
+            }
 
-            rule theorem mixed_with_or(w: Width, x, y, z: BitVec(bits(w))): (x & y) | (x.complement() & z) = z ⊕ (x & (y ⊕ z)) { mixed_bits(bits(w), BitVec::bor, Bool::or, BitVec::bit_at_bor(bits(w)), mixed_or, x, y, z) }
+            rule theorem mixed_with_or(w: Width, x, y, z: BitVec(bits(w))):
+                (x & y) | (x.complement() & z) = z ⊕ (x & (y ⊕ z))
+            {
+                mixed_bits(bits(w), BitVec::bor, Bool::or, BitVec::bit_at_bor(bits(w)), mixed_or, x, y, z)
+            }
 
             // Both parts of a word change places.
-            rule theorem rotate(w: Width, x, k, m: BitVec(bits(w)), kk: Constant(k), km: Constant(m), h: k.toNat() < bits(w), l: m.toNat() < bits(w), whole: k + m = BitVec::ofNat(bits(w))): (x >> k.toNat()) | (x << m.toNat()) = x.rotr(k.toNat()) { rotates(w, x, k, m, h, l, whole) }
+            rule theorem rotate(
+                w: Width, x, k, m: BitVec(bits(w)),
+                kk: Constant(k), km: Constant(m),
+                h: k.toNat() < bits(w),
+                l: m.toNat() < bits(w),
+                whole: k + m = BitVec::ofNat(bits(w)),
+            ): (x >> k.toNat()) | (x << m.toNat()) = x.rotr(k.toNat()) {
+                rotates(w, x, k, m, h, l, whole)
+            }
 
-            rule theorem rotate_xor(w: Width, x, k, m: BitVec(bits(w)), kk: Constant(k), km: Constant(m), h: k.toNat() < bits(w), l: m.toNat() < bits(w), whole: k + m = BitVec::ofNat(bits(w))): (x >> k.toNat()) ⊕ (x << m.toNat()) = x.rotr(k.toNat()) { parts_apart(bits(w), x, _, _, whole_width(w, k, m, h, l, whole)).trans(rotates(w, x, k, m, h, l, whole)) }
+            rule theorem rotate_xor(
+                w: Width, x, k, m: BitVec(bits(w)),
+                kk: Constant(k), km: Constant(m),
+                h: k.toNat() < bits(w),
+                l: m.toNat() < bits(w),
+                whole: k + m = BitVec::ofNat(bits(w)),
+            ): (x >> k.toNat()) ⊕ (x << m.toNat()) = x.rotr(k.toNat()) {
+                parts_apart(bits(w), x, _, _, whole_width(w, k, m, h, l, whole)).trans(rotates(w, x, k, m, h, l, whole))
+            }
 
             // ## Tests
+
             // Two tests give the same if one holds where the other does. With this, a rule about `==` is
             // proved for all widths at once. `bv_decide` would make a large proof for each width.
-            theorem same_answer({ n, m: ℕ }, a, b: BitVec(n), c, d: BitVec(m), f: a = b → c = d, g: c = d → a = b): a.eq_bit(b) = c.eq_bit(d) {
+            theorem same_answer(
+                { n, m: ℕ }, a, b: BitVec(n), c, d: BitVec(m),
+                f: a = b → c = d,
+                g: c = d → a = b,
+            ): a.eq_bit(b) = c.eq_bit(d) {
                 let go: (p, q: Bool) → a.eq_bit(b) = p → c.eq_bit(d) = q → p = q := λ p q => match p {
                     true => match q {
                         true => λ _ _ => Refl(),
-                        false => λ h k => false_elim(BitVec::ne_of_eq_bit(m, c, d, k)(f(BitVec::eq_of_eq_bit(n, a, b, h))))
+                        false =>
+                            λ h k => false_elim(BitVec::ne_of_eq_bit(m, c, d, k)(f(BitVec::eq_of_eq_bit(n, a, b, h)))),
                     },
                     false => match q {
-                        true => λ h k => false_elim(BitVec::ne_of_eq_bit(n, a, b, h)(g(BitVec::eq_of_eq_bit(m, c, d, k)))),
-                        false => λ _ _ => Refl()
-                    }
+                        true =>
+                            λ h k => false_elim(BitVec::ne_of_eq_bit(n, a, b, h)(g(BitVec::eq_of_eq_bit(m, c, d, k)))),
+                        false => λ _ _ => Refl(),
+                    },
                 };
                 go(_, _, Refl(), Refl())
             }
 
-            theorem same_after({ n: ℕ }, x, y, z: BitVec(n), h: x + z = y + z): x = y { BitVec::add_sub_cancel(x, z).symm.trans(mapped(λ(a: BitVec(n)) => a - z, h).trans(BitVec::add_sub_cancel(y, z))) }
+            theorem same_after({ n: ℕ }, x, y, z: BitVec(n), h: x + z = y + z): x = y {
+                BitVec::add_sub_cancel(x, z).symm.trans(mapped(λ(a: BitVec(n)) => a - z, h).trans(BitVec::add_sub_cancel(y, z)))
+            }
 
-            theorem same_before({ n: ℕ }, x, y, z: BitVec(n), h: z + x = z + y): x = y { same_after(x, y, z, BitVec::add_comm(x, z).trans(h.trans(BitVec::add_comm(z, y)))) }
+            theorem same_before({ n: ℕ }, x, y, z: BitVec(n), h: z + x = z + y): x = y {
+                same_after(x, y, z, BitVec::add_comm(x, z).trans(h.trans(BitVec::add_comm(z, y))))
+            }
 
             rule theorem equal_self(w: Width, x: BitVec(bits(w))): x.eq_bit(x) {
                 match w {
-                    _ => by bv_decide
+                    _ => by bv_decide,
                 }
             }
 
             rule theorem at_most_self(w: Width, x: BitVec(bits(w))): x.unsigned_le_bit(x) { leb_true(_, _, le_refl(_)) }
 
-            rule theorem below_self(w: Width, x: BitVec(bits(w))): x.unsigned_lt_bit(x) = false { reflected_false(_, leb_reflects(Succ(x.toNat()), x.toNat()), by omega) }
+            rule theorem below_self(w: Width, x: BitVec(bits(w))): x.unsigned_lt_bit(x) = false {
+                reflected_false(_, leb_reflects(Succ(x.toNat()), x.toNat()), by omega)
+            }
 
-            rule theorem equal_shifted(w: Width, x, b, c: BitVec(bits(w)), kb: Constant(b), kc: Constant(c)): (x + b).eq_bit(x + c) = b.eq_bit(c) { same_answer(_, _, b, c, same_before(b, c, x), λ h => mapped(λ(b: BitVec(bits(w))) => x + b, h)) }
+            rule theorem equal_shifted(
+                w: Width, x, b, c: BitVec(bits(w)),
+                kb: Constant(b), kc: Constant(c),
+            ): (x + b).eq_bit(x + c) = b.eq_bit(c) {
+                same_answer(_, _, b, c, same_before(b, c, x), λ h => mapped(λ(b: BitVec(bits(w))) => x + b, h))
+            }
 
-            rule theorem equal_next(w: Width, x, c: BitVec(bits(w)), kc: Constant(c)): (x + c).eq_bit(x) = c.eq_bit(0) { same_answer(_, _, c, 0, λ h => same_before(c, 0, x, h.trans(BitVec::add_zero(x).symm)), λ h => mapped(λ(c: BitVec(bits(w))) => x + c, h).trans(BitVec::add_zero(x))) }
+            rule theorem equal_next(w: Width, x, c: BitVec(bits(w)), kc: Constant(c)): (x + c).eq_bit(x) = c.eq_bit(0) {
+                same_answer(_, _, c, 0, λ h => same_before(c, 0, x, h.trans(BitVec::add_zero(x).symm)), λ h => mapped(λ(c: BitVec(bits(w))) => x + c, h).trans(BitVec::add_zero(x)))
+            }
 
             rule theorem below_differs(w: Width, x, y: BitVec(bits(w)), h: x < y): x.eq_bit(y) = false {
                 match w {
-                    _ => by bv_decide
+                    _ => by bv_decide,
                 }
             }
 
-            rule theorem sub_is_zero(w: Width, x, y: BitVec(bits(w))): (x - y).eq_bit(0) = x.eq_bit(y) { same_answer(_, _, x, y, λ h => BitVec::sub_add_cancel(x, y).symm.trans(mapped(λ(a: BitVec(bits(w))) => a + y, h).trans(BitVec::zero_add(y))), λ h => mapped(λ(a: BitVec(bits(w))) => a - y, h.trans(BitVec::zero_add(y).symm)).trans(BitVec::add_sub_cancel(0, y))) }
+            rule theorem sub_is_zero(w: Width, x, y: BitVec(bits(w))): (x - y).eq_bit(0) = x.eq_bit(y) {
+                same_answer(_, _, x, y, λ h => BitVec::sub_add_cancel(x, y).symm.trans(mapped(λ(a: BitVec(bits(w))) => a + y, h).trans(BitVec::zero_add(y))), λ h => mapped(λ(a: BitVec(bits(w))) => a - y, h.trans(BitVec::zero_add(y).symm)).trans(BitVec::add_sub_cancel(0, y)))
+            }
 
-            rule theorem xor_is_zero(w: Width, x, y: BitVec(bits(w))): (x ⊕ y).eq_bit(0) = x.eq_bit(y) { same_answer(_, _, x, y, λ h => Eq::trans(xor_back(w, x, y), mapped(λ(a: BitVec(bits(w))) => a ⊕ y, h.trans(xor_self(w, y).symm)).trans(xor_back(w, y, y))), λ h => mapped(λ(a: BitVec(bits(w))) => a ⊕ y, h).trans(xor_self(w, y))) }
+            rule theorem xor_is_zero(w: Width, x, y: BitVec(bits(w))): (x ⊕ y).eq_bit(0) = x.eq_bit(y) {
+                same_answer(_, _, x, y, λ h => Eq::trans(xor_back(w, x, y), mapped(λ(a: BitVec(bits(w))) => a ⊕ y, h.trans(xor_self(w, y).symm)).trans(xor_back(w, y, y))), λ h => mapped(λ(a: BitVec(bits(w))) => a ⊕ y, h).trans(xor_self(w, y)))
+            }
 
-            rule theorem add_is(w: Width, x, b, c: BitVec(bits(w)), kb: Constant(b), kc: Constant(c)): (x + b).eq_bit(c) = x.eq_bit(c - b) { same_answer(_, _, x, c - b, λ h => BitVec::add_sub_cancel(x, b).symm.trans(mapped(λ(a: BitVec(bits(w))) => a - b, h)), λ h => mapped(λ(a: BitVec(bits(w))) => a + b, h).trans(BitVec::sub_add_cancel(c, b))) }
+            rule theorem add_is(
+                w: Width, x, b, c: BitVec(bits(w)),
+                kb: Constant(b), kc: Constant(c),
+            ): (x + b).eq_bit(c) = x.eq_bit(c - b) {
+                same_answer(_, _, x, c - b, λ h => BitVec::add_sub_cancel(x, b).symm.trans(mapped(λ(a: BitVec(bits(w))) => a - b, h)), λ h => mapped(λ(a: BitVec(bits(w))) => a + b, h).trans(BitVec::sub_add_cancel(c, b)))
+            }
 
             rule theorem below_one(w: Width, x: BitVec(bits(w))): x.unsigned_lt_bit(1) = x.eq_bit(0) {
                 match w {
-                    _ => by bv_decide
+                    _ => by bv_decide,
                 }
             }
 
             rule theorem at_most_zero(w: Width, x: BitVec(bits(w))): x.unsigned_le_bit(0) = x.eq_bit(0) {
                 match w {
-                    _ => by bv_decide
+                    _ => by bv_decide,
                 }
             }
 
             rule theorem one_at_most(w: Width, x: BitVec(bits(w))): BitVec::unsigned_le_bit(1, x) = ! x.eq_bit(0) {
                 match w {
-                    _ => by bv_decide
+                    _ => by bv_decide,
                 }
             }
 
             rule theorem above_zero(w: Width, x: BitVec(bits(w))): BitVec::unsigned_lt_bit(0, x) = ! x.eq_bit(0) {
                 match w {
-                    _ => by bv_decide
+                    _ => by bv_decide,
                 }
             }
 
             rule theorem not_below(w: Width, x, y: BitVec(bits(w))): ! x.unsigned_lt_bit(y) = y.unsigned_le_bit(x) {
                 match w {
-                    _ => by bv_decide
+                    _ => by bv_decide,
                 }
             }
 
             rule theorem not_at_most(w: Width, x, y: BitVec(bits(w))): ! x.unsigned_le_bit(y) = y.unsigned_lt_bit(x) {
                 match w {
-                    _ => by bv_decide
+                    _ => by bv_decide,
                 }
             }
 
             // ## Tests with tests
+
             rule theorem and_true(a: Bool): (a && true) = a {
                 match a {
-                    _ => Refl()
+                    _ => Refl(),
                 }
             }
 
             rule theorem and_false(a: Bool): (a && false) = false {
                 match a {
-                    _ => Refl()
+                    _ => Refl(),
                 }
             }
 
             rule theorem or_true(a: Bool): (a || true) = true {
                 match a {
-                    _ => Refl()
+                    _ => Refl(),
                 }
             }
 
             rule theorem or_false(a: Bool): (a || false) = a {
                 match a {
-                    _ => Refl()
+                    _ => Refl(),
                 }
             }
 
             rule theorem not_not(a: Bool): ! ! a = a {
                 match a {
-                    _ => Refl()
+                    _ => Refl(),
                 }
             }
 
@@ -338,81 +488,169 @@ namespace Native {
             rule theorem or_else(a, b: Bool): (a || ! a && b) = (a || b) {
                 match a {
                     _ => match b {
-                        _ => Refl()
-                    }
+                        _ => Refl(),
+                    },
                 }
             }
 
             rule theorem and_or_not(a, b: Bool): (a && b || ! a) = (b || ! a) {
                 match a {
                     _ => match b {
-                        _ => Refl()
-                    }
+                        _ => Refl(),
+                    },
                 }
             }
 
             // ## Choices
+
             rule theorem choose_same(w: Width, c: Bool, x: BitVec(bits(w))): c.select(x, x) = x {
                 match c {
-                    _ => Refl()
+                    _ => Refl(),
                 }
             }
 
-            rule theorem choose_not(w: Width, c: Bool, x, y: BitVec(bits(w))): Bool::select(! c, x, y) = c.select(y, x) {
+            rule theorem choose_not(
+                w: Width, c: Bool, x, y: BitVec(bits(w)),
+            ): Bool::select(! c, x, y) = c.select(y, x) {
                 match c {
-                    _ => Refl()
+                    _ => Refl(),
                 }
             }
 
             rule theorem choose_one(w: Width, c: Bool): c.select(BitVec::one, BitVec::zero) = word_of::<bits(w)>(c) {
                 match c {
                     _ => match w {
-                        _ => Refl()
-                    }
+                        _ => Refl(),
+                    },
                 }
             }
 
             rule theorem choose_zero(w: Width, c: Bool): c.select(BitVec::zero, BitVec::one) = word_of::<bits(w)>(! c) {
                 match c {
                     _ => match w {
-                        _ => Refl()
-                    }
+                        _ => Refl(),
+                    },
                 }
             }
 
             // Steps that keep a value below another.
-            rule theorem next_at_most(w: Width, x, z: BitVec(bits(w)), h: x < z): (x + 1).unsigned_le_bit(z) { leb_true(_, _, next_low(bits(w), x, z, h)) }
+            rule theorem next_at_most(w: Width, x, z: BitVec(bits(w)), h: x < z): (x + 1).unsigned_le_bit(z) {
+                leb_true(_, _, next_low(bits(w), x, z, h))
+            }
 
-            rule theorem at_most_sums(w: Width, x, y, c: BitVec(bits(w)), kc: Constant(c), hx: x <= 0 - 1 - c, hy: y <= 0 - 1 - c): (x + c).unsigned_le_bit(y + c) = x.unsigned_le_bit(y) { same_yes(_, _, λ l => leb_true(_, _, sums_at_most_back(bits(w), x, y, c, hx, hy, le_of_leb(_, _, l))), λ l => leb_true(_, _, sums_at_most(bits(w), x, y, c, hx, hy, le_of_leb(_, _, l)))) }
+            rule theorem at_most_sums(
+                w: Width, x, y, c: BitVec(bits(w)),
+                kc: Constant(c),
+                hx: x <= 0 - 1 - c,
+                hy: y <= 0 - 1 - c,
+            ): (x + c).unsigned_le_bit(y + c) = x.unsigned_le_bit(y) {
+                same_yes(_, _, λ l => leb_true(_, _, sums_at_most_back(bits(w), x, y, c, hx, hy, le_of_leb(_, _, l))), λ l => leb_true(_, _, sums_at_most(bits(w), x, y, c, hx, hy, le_of_leb(_, _, l))))
+            }
 
-            rule theorem below_sums(w: Width, x, y, c: BitVec(bits(w)), kc: Constant(c), hx: x <= 0 - 1 - c, hy: y <= 0 - 1 - c): (x + c).unsigned_lt_bit(y + c) = x.unsigned_lt_bit(y) { same_yes(_, _, λ l => leb_true(_, _, sums_below_back(bits(w), x, y, c, hx, hy, le_of_leb(_, _, l))), λ l => leb_true(_, _, sums_below(bits(w), x, y, c, hx, hy, le_of_leb(_, _, l)))) }
+            rule theorem below_sums(
+                w: Width, x, y, c: BitVec(bits(w)),
+                kc: Constant(c),
+                hx: x <= 0 - 1 - c,
+                hy: y <= 0 - 1 - c,
+            ): (x + c).unsigned_lt_bit(y + c) = x.unsigned_lt_bit(y) {
+                same_yes(_, _, λ l => leb_true(_, _, sums_below_back(bits(w), x, y, c, hx, hy, le_of_leb(_, _, l))), λ l => leb_true(_, _, sums_below(bits(w), x, y, c, hx, hy, le_of_leb(_, _, l))))
+            }
 
-            rule theorem at_most_differences(w: Width, x, y, c: BitVec(bits(w)), kc: Constant(c), some: ¬c = 0, hx: 0 - c <= x, hy: 0 - c <= y): (x + c).unsigned_le_bit(y + c) = x.unsigned_le_bit(y) { same_yes(_, _, λ l => leb_true(_, _, differences_at_most_back(bits(w), x, y, c, some, hx, hy, le_of_leb(_, _, l))), λ l => leb_true(_, _, differences_at_most(bits(w), x, y, c, some, hx, hy, le_of_leb(_, _, l)))) }
+            rule theorem at_most_differences(
+                w: Width, x, y, c: BitVec(bits(w)),
+                kc: Constant(c), some: ¬c = 0,
+                hx: 0 - c <= x,
+                hy: 0 - c <= y,
+            ): (x + c).unsigned_le_bit(y + c) = x.unsigned_le_bit(y) {
+                same_yes(_, _, λ l => leb_true(_, _, differences_at_most_back(bits(w), x, y, c, some, hx, hy, le_of_leb(_, _, l))), λ l => leb_true(_, _, differences_at_most(bits(w), x, y, c, some, hx, hy, le_of_leb(_, _, l))))
+            }
 
-            rule theorem below_differences(w: Width, x, y, c: BitVec(bits(w)), kc: Constant(c), some: ¬c = 0, hx: 0 - c <= x, hy: 0 - c <= y): (x + c).unsigned_lt_bit(y + c) = x.unsigned_lt_bit(y) { same_yes(_, _, λ l => leb_true(_, _, differences_below_back(bits(w), x, y, c, some, hx, hy, le_of_leb(_, _, l))), λ l => leb_true(_, _, differences_below(bits(w), x, y, c, some, hx, hy, le_of_leb(_, _, l)))) }
+            rule theorem below_differences(
+                w: Width, x, y, c: BitVec(bits(w)),
+                kc: Constant(c), some: ¬c = 0,
+                hx: 0 - c <= x,
+                hy: 0 - c <= y,
+            ): (x + c).unsigned_lt_bit(y + c) = x.unsigned_lt_bit(y) {
+                same_yes(_, _, λ l => leb_true(_, _, differences_below_back(bits(w), x, y, c, some, hx, hy, le_of_leb(_, _, l))), λ l => leb_true(_, _, differences_below(bits(w), x, y, c, some, hx, hy, le_of_leb(_, _, l))))
+            }
 
-            rule theorem at_most_more(w: Width, x, y, c: BitVec(bits(w)), kc: Constant(c), h: x <= y, hy: y <= 0 - 1 - c): x.unsigned_le_bit(y + c) { leb_true(_, _, at_most_grown(bits(w), x, y, c, h, hy)) }
+            rule theorem at_most_more(
+                w: Width, x, y, c: BitVec(bits(w)),
+                kc: Constant(c),
+                h: x <= y,
+                hy: y <= 0 - 1 - c,
+            ): x.unsigned_le_bit(y + c) {
+                leb_true(_, _, at_most_grown(bits(w), x, y, c, h, hy))
+            }
 
-            rule theorem fewer_at_most(w: Width, x, y, c: BitVec(bits(w)), kc: Constant(c), h: x <= y, some: ¬c = 0, hx: 0 - c <= x): (x + c).unsigned_le_bit(y) { leb_true(_, _, shrunk_at_most(bits(w), x, y, c, h, some, hx)) }
+            rule theorem fewer_at_most(
+                w: Width, x, y, c: BitVec(bits(w)),
+                kc: Constant(c),
+                h: x <= y,
+                some: ¬c = 0,
+                hx: 0 - c <= x,
+            ): (x + c).unsigned_le_bit(y) {
+                leb_true(_, _, shrunk_at_most(bits(w), x, y, c, h, some, hx))
+            }
 
-            rule theorem shifted_at_most(w: Width, x, z, k: BitVec(bits(w)), hk: k.toNat() < bits(w), b: x <= z): (x >> k.toNat()).unsigned_le_bit(z) { leb_true(_, _, le_trans(_, _, _, shifted_low(bits(w), x, _), b)) }
+            rule theorem shifted_at_most(
+                w: Width, x, z, k: BitVec(bits(w)),
+                hk: k.toNat() < bits(w),
+                b: x <= z,
+            ): (x >> k.toNat()).unsigned_le_bit(z) {
+                leb_true(_, _, le_trans(_, _, _, shifted_low(bits(w), x, _), b))
+            }
 
             // A place in the middle of two, as a binary search has it. It is below what the upper one
             // is below.
-            rule theorem middle_at_most(w: Width, x, y, z, k: BitVec(bits(w)), hk: k.toNat() < bits(w), h: x < y, b: y <= z): (x + ((y - x) >> k.toNat())).unsigned_le_bit(z) { leb_true(_, _, le_trans(_, _, _, middle_low(bits(w), x, y, _, h), b)) }
+            rule theorem middle_at_most(
+                w: Width, x, y, z, k: BitVec(bits(w)),
+                hk: k.toNat() < bits(w),
+                h: x < y,
+                b: y <= z,
+            ): (x + ((y - x) >> k.toNat())).unsigned_le_bit(z) {
+                leb_true(_, _, le_trans(_, _, _, middle_low(bits(w), x, y, _, h), b))
+            }
 
             // The test that a step doesn't wrap, and what it says about the next value.
-            rule theorem step_below(w: Width, x, y, z: BitVec(bits(w)), h: x < z - y, b: y < z): (y + x).unsigned_lt_bit(z) { leb_true(_, _, step_low(bits(w), x, y, z, h, b)) }
+            rule theorem step_below(
+                w: Width, x, y, z: BitVec(bits(w)),
+                h: x < z - y,
+                b: y < z,
+            ): (y + x).unsigned_lt_bit(z) {
+                leb_true(_, _, step_low(bits(w), x, y, z, h, b))
+            }
 
-            rule theorem step_at_most(w: Width, x, y, z: BitVec(bits(w)), h: x <= z - y, b: y <= z): (y + x).unsigned_le_bit(z) { leb_true(_, _, step_high(bits(w), x, y, z, h, b)) }
+            rule theorem step_at_most(
+                w: Width, x, y, z: BitVec(bits(w)),
+                h: x <= z - y,
+                b: y <= z,
+            ): (y + x).unsigned_le_bit(z) {
+                leb_true(_, _, step_high(bits(w), x, y, z, h, b))
+            }
 
-            rule theorem below_the_rest(w: Width, x, y, z: BitVec(bits(w)), h: x <= z, b: y <= z): x.unsigned_lt_bit(z - y) = y.unsigned_lt_bit(z - x) { same_yes(_, _, λ l => leb_true(_, _, rest_below(bits(w), x, y, z, h, b, le_of_leb(_, _, l))), λ l => leb_true(_, _, rest_below(bits(w), y, x, z, b, h, le_of_leb(_, _, l)))) }
+            rule theorem below_the_rest(
+                w: Width, x, y, z: BitVec(bits(w)),
+                h: x <= z,
+                b: y <= z,
+            ): x.unsigned_lt_bit(z - y) = y.unsigned_lt_bit(z - x) {
+                same_yes(_, _, λ l => leb_true(_, _, rest_below(bits(w), x, y, z, h, b, le_of_leb(_, _, l))), λ l => leb_true(_, _, rest_below(bits(w), y, x, z, b, h, le_of_leb(_, _, l))))
+            }
 
-            rule theorem at_most_the_rest(w: Width, x, y, z: BitVec(bits(w)), h: x <= z, b: y <= z): x.unsigned_le_bit(z - y) = y.unsigned_le_bit(z - x) { same_yes(_, _, λ l => leb_true(_, _, rest_at_most(bits(w), x, y, z, h, b, le_of_leb(_, _, l))), λ l => leb_true(_, _, rest_at_most(bits(w), y, x, z, b, h, le_of_leb(_, _, l)))) }
+            rule theorem at_most_the_rest(
+                w: Width, x, y, z: BitVec(bits(w)),
+                h: x <= z,
+                b: y <= z,
+            ): x.unsigned_le_bit(z - y) = y.unsigned_le_bit(z - x) {
+                same_yes(_, _, λ l => leb_true(_, _, rest_at_most(bits(w), x, y, z, h, b, le_of_leb(_, _, l))), λ l => leb_true(_, _, rest_at_most(bits(w), y, x, z, b, h, le_of_leb(_, _, l))))
+            }
 
-            rule theorem signed_below(w: Width, x, y: BitVec(bits(w)), hx: x <= BitVec::all_ones >> 1, hy: y <= BitVec::all_ones >> 1): x.signed_lt_bit(y) = x.unsigned_lt_bit(y) {
+            rule theorem signed_below(
+                w: Width, x, y: BitVec(bits(w)),
+                hx: x <= BitVec::all_ones >> 1, hy: y <= BitVec::all_ones >> 1,
+            ): x.signed_lt_bit(y) = x.unsigned_lt_bit(y) {
                 match w {
-                    _ => by bv_decide
+                    _ => by bv_decide,
                 }
             }
         }

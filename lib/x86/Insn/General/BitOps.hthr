@@ -36,7 +36,7 @@ namespace BitOps {
     fn bitOffset({ size: Size }, x: RegImm(size)) → Sem(Bits(64)) {
         match x {
             imm(v) => Sem::pure(Bits::ofNat(64, v.toNat() % size.bits())),
-            reg(r) => { Sem::pure(Bits::sext(64, (<- ReadWrite::readReg(r)))) }
+            reg(r) => { Sem::pure(Bits::sext(64, (<- ReadWrite::readReg(r)))) },
         }
     }
 
@@ -53,7 +53,7 @@ namespace BitOps {
             mem(a) => {
                 let pair <- bitAddress(size, k, a);
                 Sem::pure((<- ReadWrite::readMem(pair.fst, pair.snd)).bit(k.toNat() % pair.fst.bits()))
-            }
+            },
         }
     }
 }
@@ -71,7 +71,7 @@ namespace BtOp {
             mem(lock, a) => {
                 let pair <- BitOps::bitAddress(size, k, a);
                 op.inWord(k, pair.fst, RmwDest::mem(lock, pair.snd))
-            }
+            },
         }
     }
 }
@@ -87,7 +87,9 @@ namespace BitOps {
     fn setScanFlags({ n: ℕ }, u: ChipResult, x: Bits(n)) → Sem(Unit) {
         let empty := beq(x.toNat(), 0);
         <- Registers::setFlag(Flag::zf, empty);
-        if (<- Sem::quirk(Quirk::scanFreesFlags)) { Registers::undefine(u, [x], [Flag::cf, Flag::pf, Flag::af, Flag::sf, Flag::of]) } else {
+        if (<- Sem::quirk(Quirk::scanFreesFlags)) {
+            Registers::undefine(u, [x], [Flag::cf, Flag::pf, Flag::af, Flag::sf, Flag::of])
+        } else {
             Sem::unlessShown(Choice::scanKeepsFlags, {
                 <- Registers::setOnlyFlag(Flag::zf, empty);
                 Registers::undefine(u, [x], [Flag::pf])
@@ -103,16 +105,25 @@ namespace BlsOp {
         match x {
             blsi => ChipResult::blsi,
             blsmsk => ChipResult::blsmsk,
-            blsr => ChipResult::blsr
+            blsr => ChipResult::blsr,
         }
     }
 }
 
 namespace BitOps {
     // PF and AF are undefined, and so are the flags in `more`.
-    fn bitFieldFlags({ n: ℕ }, u: ChipResult, x: Bits(n), carry: Bool, more: List<Flag>) → FlagChange { FlagChange::leaving(λ f => Scalar::resultFlags(x, f) with { cf = carry, of = false }, [Flag::pf, Flag::af, ..more], u, _, [x]) }
+    fn bitFieldFlags({ n: ℕ }, u: ChipResult, x: Bits(n), carry: Bool, more: List<Flag>) → FlagChange {
+        FlagChange::leaving(λ f => Scalar::resultFlags(x, f) with { cf = carry, of = false }, [Flag::pf, Flag::af, ..more], u, _, [x])
+    }
 
-    fn writeWithFlags(effect: FlagEffect, u: ChipResult, size: Size, dst: Gpr, x: Bits(size.bits()), carry: Bool) → Sem(Unit) {
+    fn writeWithFlags(
+        effect: FlagEffect,
+        u: ChipResult,
+        size: Size,
+        dst: Gpr,
+        x: Bits(size.bits()),
+        carry: Bool,
+    ) → Sem(Unit) {
         <- ReadWrite::writeGpr(size, dst, x);
         FlagEffect::write(bitFieldFlags(u, x, carry, []), effect)
     }
@@ -154,11 +165,14 @@ namespace BitOps {
                 let k := (<- Registers::gpr(index)).field(0, 8);
                 writeWithFlags(effect, ChipResult::bzhi, size.size(), dst, Scalar::lowBits((<- src.read()), k), ble(size.bits(), k))
             },
-            pdep(size, dst, src, mask) => { ReadWrite::writeGpr(size.size(), dst, (<- ReadWrite::readGpr(size.size(), src)).pdep((<- mask.read()))) },
-            pext(size, dst, src, mask) => { ReadWrite::writeGpr(size.size(), dst, (<- ReadWrite::readGpr(size.size(), src)).pext((<- mask.read()))) },
+            pdep(size, dst, src, mask) =>
+                { ReadWrite::writeGpr(size.size(), dst, (<- ReadWrite::readGpr(size.size(), src)).pdep((<- mask.read()))) },
+            pext(size, dst, src, mask) =>
+                { ReadWrite::writeGpr(size.size(), dst, (<- ReadWrite::readGpr(size.size(), src)).pext((<- mask.read()))) },
             setcc(cond, dst) => { dst.write(Bits::ofBool(8, Cond::holds((<- Sem::regs).flags, cond))) },
             setzucc(cond, dst) => { Registers::setGpr(dst, Bits::ofBool(64, Cond::holds((<- Sem::regs).flags, cond))) },
-            crc32(_, dst, src) => { ReadWrite::writeGpr(Size::b32, dst, Galois::crc32c((<- ReadWrite::readGpr(Size::b32, dst)), (<- src.read()))) }
+            crc32(_, dst, src) =>
+                { ReadWrite::writeGpr(Size::b32, dst, Galois::crc32c((<- ReadWrite::readGpr(Size::b32, dst)), (<- src.read()))) },
         }
     }
 }

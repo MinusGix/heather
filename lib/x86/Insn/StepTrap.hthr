@@ -50,7 +50,7 @@ namespace Instr {
             cache(_) => Choice::systemTrapsInexact,
             system(_) => Choice::systemTrapsInexact,
             privileged(_) => Choice::systemTrapsInexact,
-            _ => Choice::plainTrapsInexact
+            _ => Choice::plainTrapsInexact,
         }
     }
 }
@@ -76,7 +76,7 @@ inductive ControlKind {
     // It may run again before it is done.
     retried,
     cfcmov(cond: Cond),
-    plain
+    plain,
 }
 
 namespace Instr {
@@ -111,7 +111,7 @@ namespace Instr {
             simdCompare(_) => ControlKind::retried,
             simdMove(vmaskmovStore(_, _, _, _, _)) => ControlKind::retried,
             move(cfcmovcc(cond, _, _)) => ControlKind::cfcmov(cond),
-            _ => ControlKind::plain
+            _ => ControlKind::plain,
         }
     }
 
@@ -120,7 +120,7 @@ namespace Instr {
         match z {
             privileged(ltr(_)) => false,
             svm(vmload(_)) => false,
-            _ => bne(now.tr.selector.index, start.tr.selector.index)
+            _ => bne(now.tr.selector.index, start.tr.selector.index),
         }
     }
 
@@ -131,8 +131,11 @@ namespace Instr {
         let before := start.systemFlags.tf;
         let after := (<- Sem::regs).systemFlags.tf;
         let restarts := beq((<- Sem::regs).rip, start.rip);
-        let postponed := before && (! after) && beq(start.interruptShadow, InterruptShadow::movSs) && (! start.cr4.fred);
-        if switchedTask(start, (<- Sem::regs), i) { if (<- Sem::quirk(Quirk::taskSwitchEndsStep)) && bne(start.interruptShadow, InterruptShadow::movSs) { Sem::pure(false) } else { Sem::showsBare(Choice::taskEffectsFree) } } else {
+        let postponed :=
+            before && (! after) && beq(start.interruptShadow, InterruptShadow::movSs) && (! start.cr4.fred);
+        if switchedTask(start, (<- Sem::regs), i) {
+            if (<- Sem::quirk(Quirk::taskSwitchEndsStep)) && bne(start.interruptShadow, InterruptShadow::movSs) { Sem::pure(false) } else { Sem::showsBare(Choice::taskEffectsFree) }
+        } else {
             match i.control() {
                 int => if postponed { Sem::shows(Choice::heldStepTraps) } else { Sem::pure(after) },
                 syscall => if postponed { Sem::shows(Choice::heldStepTraps) } else { Sem::pure(after) },
@@ -140,13 +143,15 @@ namespace Instr {
                 int1 => Sem::pure(after),
                 interruptible => if before && restarts { Sem::anyBool } else { Sem::pure(before) },
                 retried => Sem::pure(before && (! restarts)),
-                xbegin => { Sem::pure(before && (! (<- Sem::showsIf(Choice::xbeginSkipsStep, bne(start.interruptShadow, InterruptShadow::movSs))))) },
+                xbegin =>
+                    { Sem::pure(before && (! (<- Sem::showsIf(Choice::xbeginSkipsStep, bne(start.interruptShadow, InterruptShadow::movSs))))) },
                 mwait => { Sem::pure(before && (! (<- WaitInstr::skipsDebug))) },
-                cfcmov(cond) => if before && (! Cond::holds(start.flags, cond)) { Sem::anyBool } else { Sem::pure(before) },
+                cfcmov(cond) =>
+                    if before && (! Cond::holds(start.flags, cond)) { Sem::anyBool } else { Sem::pure(before) },
                 near(_) => Sem::pure(before),
                 farTransfer => Sem::pure(before),
                 uiret => Sem::pure(before),
-                plain => Sem::pure(before)
+                plain => Sem::pure(before),
             }
         }
     }
@@ -158,21 +163,25 @@ namespace Instr {
         let fred := start.cr4.fred && start.efer.lma;
         match i.control() {
             near(f) => {
-                let d := if Regs::trapPending(start) { Choice::untakenBranchTrapsIfHeld } else { Choice::untakenBranchTraps };
+                let d :=
+                    if Regs::trapPending(start) { Choice::untakenBranchTrapsIfHeld } else { Choice::untakenBranchTraps };
                 if (<- f.taken()) { Sem::pure(true) } else { Sem::showsIf(d, f.conditional()) }
             },
             farTransfer => singleStepTrap(start, i),
             int1 => singleStepTrap(start, i),
-            int => { if switchedTask(start, (<- Sem::regs), i) { Sem::showsBare(Choice::taskEffectsFree) } else if Regs::inV86Mode(start) && start.cr4.vme { Sem::anyBool } else { Sem::showsIf(Choice::kernelBranchStepFree, ! fred) } },
-            syscall => if fred { Sem::pure(false) } else { Sem::usually(Choice::kernelBranchStepFree, (<- singleStepTrap(start, i))) },
-            sysenter => if fred { Sem::pure(false) } else { Sem::usually(Choice::kernelBranchStepFree, (<- singleStepTrap(start, i))) },
+            int =>
+                { if switchedTask(start, (<- Sem::regs), i) { Sem::showsBare(Choice::taskEffectsFree) } else if Regs::inV86Mode(start) && start.cr4.vme { Sem::anyBool } else { Sem::showsIf(Choice::kernelBranchStepFree, ! fred) } },
+            syscall =>
+                if fred { Sem::pure(false) } else { Sem::usually(Choice::kernelBranchStepFree, (<- singleStepTrap(start, i))) },
+            sysenter =>
+                if fred { Sem::pure(false) } else { Sem::usually(Choice::kernelBranchStepFree, (<- singleStepTrap(start, i))) },
             uiret => Sem::anyBool,
             xbegin => Sem::anyBool,
             mwait => Sem::pure(false),
             interruptible => Sem::pure(false),
             retried => Sem::pure(false),
             cfcmov(_) => Sem::pure(false),
-            plain => Sem::pure(false)
+            plain => Sem::pure(false),
         }
     }
 
@@ -182,7 +191,7 @@ namespace Instr {
             privileged(wrmsrns) => true,
             privileged(wrmsrlist) => true,
             privileged(wrmsrnsImm(_, _)) => true,
-            _ => false
+            _ => false,
         }
     }
 

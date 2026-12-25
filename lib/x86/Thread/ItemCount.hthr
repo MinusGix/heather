@@ -4,6 +4,12 @@ import std::num;
 import std::word;
 
 // The items take four bytes or more, so the word doesn't wrap: their addresses would.
-theorem word_on(i: u64, k, n: ℕ, inside: i.toNat() <= n, few: k <= 8, whole: mul(4, n) < pow(2, 64)): (i + BitVec::ofNat(k)).toNat() = i.toNat() + k { by omega }
+theorem word_on(
+    i: u64, k, n: ℕ,
+    inside: i.toNat() <= n,
+    few: k <= 8, whole: mul(4, n) < pow(2, 64),
+): (i + BitVec::ofNat(k)).toNat() = i.toNat() + k {
+    by omega
+}
 
 theorem word_back(d: u64, there: 8 <= d.toNat()): (d - 8).toNat() = d.toNat() - 8 { by omega }

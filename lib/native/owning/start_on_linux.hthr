@@ -19,9 +19,13 @@ namespace Native {
             fn with_memory(ks: List<Lent>) → List<Lent> { [Lent::memory, ..ks] }
 
             // The old `main`, and what Linux starts.
-            fn main_behind(name: ℕ, front: List<Ty>, ks: List<Lent>) → Native::Routine { Native::Routine::mk(name, with_front(front, ks), [back_types(true, ks)]) }
+            fn main_behind(name: ℕ, front: List<Ty>, ks: List<Lent>) → Native::Routine {
+                Native::Routine::mk(name, with_front(front, ks), [back_types(true, ks)])
+            }
 
-            fn start_on(name: ℕ, front: List<Ty>, ks: List<Lent>) → Native::Routine { Native::Routine::mk(name, with_front(front, with_memory(ks)), [back_types(true, with_memory(ks))]) }
+            fn start_on(name: ℕ, front: List<Ty>, ks: List<Lent>) → Native::Routine {
+                Native::Routine::mk(name, with_front(front, with_memory(ks)), [back_types(true, with_memory(ks))])
+            }
 
             fn ran_types_on(us: List<Ty>) → List<Ty> { [Ty::thing(Lent::memory), Ty::word(Width::w64), ..us] }
 
@@ -32,25 +36,57 @@ namespace Native {
             }
 
             // # What it starts with
-            fn new_space(linux: std::world::thing::Thing) → std::memory::space::Space { std::memory::space::Space { words: [], linux: linux } }
+
+            fn new_space(linux: std::world::thing::Thing) → std::memory::space::Space {
+                std::memory::space::Space { words: [], linux: linux }
+            }
 
             // What `main` gets: the values in front, and the things `t`.
-            fn mine(front: List<Ty>, ks: List<Lent>, before: Vals(front), lent: Vals(lent_types(ks))) → Vals(with_front(front, ks)) { joined(front, lent_types(ks))(before, lent) }
+            fn mine(
+                front: List<Ty>,
+                ks: List<Lent>,
+                before: Vals(front),
+                lent: Vals(lent_types(ks)),
+            ) → Vals(with_front(front, ks)) {
+                joined(front, lent_types(ks))(before, lent)
+            }
 
             // And what the program gets.
-            fn given_on(front: List<Ty>, ks: List<Lent>, linux: std::world::thing::Thing, before: Vals(front), lent: Vals(lent_types(ks))) → Vals(with_front(front, with_memory(ks))) { joined(front, lent_types(with_memory(ks)))(before, (new_space(linux), lent)) }
+            fn given_on(
+                front: List<Ty>,
+                ks: List<Lent>,
+                linux: std::world::thing::Thing,
+                before: Vals(front),
+                lent: Vals(lent_types(ks)),
+            ) → Vals(with_front(front, with_memory(ks))) {
+                joined(front, lent_types(with_memory(ks)))(before, (new_space(linux), lent))
+            }
 
             fn space_value(s: std::memory::space::Space) → Value { Value::mk(Ty::thing(Lent::memory), s) }
 
             // The table when the routine starts.
-            fn table_on(front: List<Ty>, ks: List<Lent>, linux: std::world::thing::Thing, before: Vals(front), lent: Vals(lent_types(ks))) → Table<Value> { Table::push_all(listed(with_front(front, with_memory(ks)))(given_on(front, ks, linux, before, lent)))(Table::empty) }
+            fn table_on(
+                front: List<Ty>,
+                ks: List<Lent>,
+                linux: std::world::thing::Thing,
+                before: Vals(front),
+                lent: Vals(lent_types(ks)),
+            ) → Table<Value> {
+                Table::push_all(listed(with_front(front, with_memory(ks)))(given_on(front, ks, linux, before, lent)))(Table::empty)
+            }
 
-            theorem vals_long(us: List<Ty>, v: Vals(us)): listed(us)(v).len() = us.len() { (types_long(listed(us)(v))).symm.trans(mapped(λ(us: List<Ty>) => us.len(), types_listed(us)(v))) }
+            theorem vals_long(us: List<Ty>, v: Vals(us)): listed(us)(v).len() = us.len() {
+                types_long(listed(us)(v)).symm.trans(mapped(λ(us: List<Ty>) => us.len(), types_listed(us)(v)))
+            }
 
-            theorem lent_long(ks: List<Lent>, v: Vals(lent_types(ks))): listed(lent_types(ks))(v).len() = ks.len() { (vals_long(lent_types(ks), v)).trans(types_count(ks)) }
+            theorem lent_long(ks: List<Lent>, v: Vals(lent_types(ks))): listed(lent_types(ks))(v).len() = ks.len() {
+                vals_long(lent_types(ks), v).trans(types_count(ks))
+            }
 
             // The things come behind the memory, which is number `p`.
-            theorem things_there(t: Table<Value>, p: ℕ, size: t.size = p, ks: List<Lent>, mem: Value, v: Vals(lent_types(ks))): {
+            theorem things_there(
+                t: Table<Value>, p: ℕ, size: t.size = p, ks: List<Lent>, mem: Value, v: Vals(lent_types(ks)),
+            ): {
                 let u := Table::push_all(listed(lent_types(ks))(v))(t.push(mem));
                 u.size = p + 1 + ks.len() ∧ u.get(p) = Some(mem) ∧ vals_at(u, Outline::from_on(p + 1, ks.len())) = Some(listed(lent_types(ks))(v))
             } {
@@ -58,11 +94,16 @@ namespace Native {
                 let t1 := t.push(mem);
                 have long: vs.len() = ks.len() := lent_long(ks, v);
                 have s1: t1.size = p + 1 := mapped(λ(n: ℕ) => n + 1, size);
-                have here: t1.get(p) = Some(mem) := (mapped(t1.get(), size.symm)).trans(Table::get_newest(t, mem));
-                ⟨(size_all(vs)(t1)).trans(both_numbers(λ(a, b: ℕ) => a + b, s1, long)), grows_all(vs)(t1)(p, _, here), (both_numbers(λ(a, b: ℕ) => vals_at(Table::push_all(vs)(t1), Outline::from_on(a, b)), s1.symm, long.symm)).trans(newest_all(vs)(t1))⟩
+                have here: t1.get(p) = Some(mem) := mapped(t1.get(), size.symm).trans(Table::get_newest(t, mem));
+                ⟨size_all(vs)(t1).trans(both_numbers(λ(a, b: ℕ) => a + b, s1, long)), grows_all(vs)(t1)(p, _, here), both_numbers(λ(a, b: ℕ) => vals_at(Table::push_all(vs)(t1), Outline::from_on(a, b)), s1.symm, long.symm).trans(newest_all(vs)(t1))⟩
             }
 
-            theorem all_given(front: List<Ty>, ks: List<Lent>, linux: std::world::thing::Thing, before: Vals(front), lent: Vals(lent_types(ks))): Given_there(table_on(front, ks, linux, before, lent), count_at(front.len(), ks.len()), front.len(), others_at(front.len(), ks.len()), space_value(new_space(linux)), listed(with_front(front, ks))(mine(front, ks, before, lent))) {
+            theorem all_given(
+                front: List<Ty>, ks: List<Lent>, linux: std::world::thing::Thing, before: Vals(front),
+                lent: Vals(lent_types(ks)),
+            ):
+                Given_there(table_on(front, ks, linux, before, lent), count_at(front.len(), ks.len()), front.len(), others_at(front.len(), ks.len()), space_value(new_space(linux)), listed(with_front(front, ks))(mine(front, ks, before, lent)))
+            {
                 let mem := space_value(new_space(linux));
                 let fs := listed(front)(before);
                 let vs := listed(lent_types(ks))(lent);
@@ -70,25 +111,30 @@ namespace Native {
                 let t1 := Table::push_all(fs)(t0);
                 let u := Table::push_all(vs)(t1.push(mem));
                 have long: fs.len() = front.len() := vals_long(front, before);
-                have s1: t1.size = front.len() := ((size_all(fs)(t0)).trans(zero_first(fs.len()))).trans(long);
+                have s1: t1.size = front.len() := size_all(fs)(t0).trans(zero_first(fs.len())).trans(long);
                 have ⟨size, memory, things⟩ := things_there(t1, front.len(), s1, ks, mem, lent);
-                have first: vals_at(t1, Outline::from_on(0, front.len())) = Some(fs) := (mapped(λ(n: ℕ) => vals_at(t1, Outline::from_on(0, n)), long.symm)).trans(newest_all(fs)(t0));
+                have first: vals_at(t1, Outline::from_on(0, front.len())) = Some(fs) :=
+                    mapped(λ(n: ℕ) => vals_at(t1, Outline::from_on(0, n)), long.symm).trans(newest_all(fs)(t0));
                 have grows: Grows(t1, u) := λ x y is => grows_all(vs)(t1.push(mem))(x, y, grows_one(t1, mem)(x, y, is));
-                have others: vals_at(u, others_at(front.len(), ks.len())) = Some(fs ++ vs) := vals_append(Outline::from_on(0, front.len()), _, vs, things)(fs, vals_grow(grows, Outline::from_on(0, front.len()))(fs, first));
-                have same_table: table_on(front, ks, linux, before, lent) = u := (mapped(λ(xs: List<Value>) => Table::push_all(xs)(t0), listed_joined(front, lent_types(with_memory(ks)), (new_space(linux), lent))(before))).trans(push_append(fs, [mem, ..vs])(t0));
-                have same_mine: listed(with_front(front, ks))(mine(front, ks, before, lent)) = fs ++ vs := listed_joined(front, lent_types(ks), lent)(before);
+                have others: vals_at(u, others_at(front.len(), ks.len())) = Some(fs ++ vs) :=
+                    vals_append(Outline::from_on(0, front.len()), _, vs, things)(fs, vals_grow(grows, Outline::from_on(0, front.len()))(fs, first));
+                have same_table: table_on(front, ks, linux, before, lent) = u :=
+                    mapped(λ(xs: List<Value>) => Table::push_all(xs)(t0), listed_joined(front, lent_types(with_memory(ks)), (new_space(linux), lent))(before)).trans(push_append(fs, [mem, ..vs])(t0));
+                have same_mine: listed(with_front(front, ks))(mine(front, ks, before, lent)) = fs ++ vs :=
+                    listed_joined(front, lent_types(ks), lent)(before);
                 carry(λ(u: Table<Value>) => Given_there(u, count_at(front.len(), ks.len()), front.len(), others_at(front.len(), ks.len()), mem, listed(with_front(front, ks))(mine(front, ks, before, lent))), _, _, same_table.symm, Given_there::mk(size, memory, others.trans(mapped(λ(xs: List<Value>) => Some(xs), same_mine.symm))))
             }
 
             // # What has to be known of the new program
+
             struct Starts_on(parts: List<Part>, main, name: ℕ, front: List<Ty>, ks: List<Lent>, at_: ℕ) {
                 errors: ks.get(at_) = Some(Lent::errors),
                 heap: Has_growing(parts),
                 // What it does if there is no memory left.
-                last_words: (e: Lent::errors.Val()) → Returns(program_of(parts))(Errors::out_of_memory::native.routine, (e, ()), Inl((71, (((Errors::out_of_memory(Errors::mk(e))).snd).thing, ())))),
-                code_: Code((start_on(name, front, ks)).ways, Table::of_list((start_on(name, front, ks)).params)),
-                typed_: typed(start_on_raw(main, front, ks, at_))((start_on(name, front, ks)).ways, Table::of_list((start_on(name, front, ks)).params)) = Some(code_),
-                found: program_of(parts)(start_on(name, front, ks)) = Some(code_)
+                last_words: (e: Lent::errors.Val()) → Returns(program_of(parts))(Errors::out_of_memory::native.routine, (e, ()), Inl((71, (Errors::out_of_memory(Errors::mk(e)).snd.thing, ())))),
+                code_: Code(start_on(name, front, ks).ways, Table::of_list(start_on(name, front, ks).params)),
+                typed_: typed(start_on_raw(main, front, ks, at_))(start_on(name, front, ks).ways, Table::of_list(start_on(name, front, ks).params)) = Some(code_),
+                found: program_of(parts)(start_on(name, front, ks)) = Some(code_),
             }
 
             // What the program returns: the status, the memory, and the things.
@@ -98,18 +144,35 @@ namespace Native {
             fn without_memory({ ks: List<Lent> }, r: Back_on(ks)) → Vals(back_types(true, ks)) { (r.fst, r.snd.snd) }
 
             // From what its code does to what the routine returns.
-            theorem start_on_returns(parts: List<Part>, main, name: ℕ, front: List<Ty>, ks: List<Lent>, at_: ℕ, s: Starts_on(parts, main, name, front, ks, at_), linux: std::world::thing::Thing, before: Vals(front), lent: Vals(lent_types(ks)), ys: List<Value>, e: Ends(Returns(program_of(parts)), start_on_raw(main, front, ks, at_), table_on(front, ks, linux, before, lent), λ k zs => (k = 0) × (zs = ys))): ∃ r: Back_on(ks), Returns(program_of(parts))(start_on(name, front, ks), given_on(front, ks, linux, before, lent), Inl(r)) ∧ listed(back_types(true, with_memory(ks)))(r) = ys {
+            theorem start_on_returns(
+                parts: List<Part>, main, name: ℕ, front: List<Ty>, ks: List<Lent>, at_: ℕ,
+                s: Starts_on(parts, main, name, front, ks, at_),
+                linux: std::world::thing::Thing, before: Vals(front), lent: Vals(lent_types(ks)), ys: List<Value>,
+                e: Ends(Returns(program_of(parts)), start_on_raw(main, front, ks, at_), table_on(front, ks, linux, before, lent), λ k zs => (k = 0) × (zs = ys)),
+            ):
+                ∃ r: Back_on(ks), Returns(program_of(parts))(start_on(name, front, ks), given_on(front, ks, linux, before, lent), Inl(r)) ∧ listed(back_types(true, with_memory(ks)))(r) = ys
+            {
                 let g := start_on(name, front, ks);
                 let D := Returns(program_of(parts));
                 let given := given_on(front, ks, linux, before, lent);
-                have env: table_on(front, ks, linux, before, lent) = (start(g.params, given)).vals := (pushed_vals(g.params)(Table::empty, no_values, given)).symm;
-                let t := typed_goes(D, start_on_raw(main, front, ks, at_))(g.ways, Table::of_list(g.params), s.code_, s.typed_, start(g.params, given), e.k, e.ys, carry(λ(t: Table<Value>) => Raw_goes(D, start_on_raw(main, front, ks, at_))(t, e.k, e.ys), _, _, env, e.goes));
+                have env: table_on(front, ks, linux, before, lent) = start(g.params, given).vals :=
+                    pushed_vals(g.params)(Table::empty, no_values, given).symm;
+                let t :=
+                    typed_goes(D, start_on_raw(main, front, ks, at_))(g.ways, Table::of_list(g.params), s.code_, s.typed_, start(g.params, given), e.k, e.ys, carry(λ(t: Table<Value>) => Raw_goes(D, start_on_raw(main, front, ks, at_))(t, e.k, e.ys), _, _, env, e.goes));
                 let w := way_first(t.witness, e.ys, t.proof.fst.trans(mapped(λ(k: ℕ) => (k, e.ys), e.is_.fst)));
                 ⟨w.witness, returns_right(program_of(parts), g, s.code_, s.found, given, Inl(w.witness), carry(λ(x: Left(g.ways)) => Native::Goes(D, g.ways, Table::of_list(g.params), s.code_)(start(g.params, given), x), _, _, w.proof.fst, t.proof.snd)), w.proof.snd.trans(e.is_.snd)⟩
             }
 
             // `main` came back with `w`.
-            theorem start_on_did(parts: List<Part>, main, name: ℕ, front: List<Ty>, ks: List<Lent>, at_: ℕ, s: Starts_on(parts, main, name, front, ks, at_), linux: std::world::thing::Thing, before: Vals(front), lent: Vals(lent_types(ks)), w: Vals(back_types(true, ks)), after: std::memory::space::Space, long: Value, does_: Does_so(Returns(program_of(parts)), routine_with(growing_code, main_behind(main, front, ks)), [space_value(new_space(linux)), no_words_yet, ..listed(with_front(front, ks))(mine(front, ks, before, lent))], 0, [space_value(after), long, ..listed(back_types(true, ks))(w)])): Returns(program_of(parts))(start_on(name, front, ks), given_on(front, ks, linux, before, lent), Inl((w.fst, (after, w.snd)))) {
+            theorem start_on_did(
+                parts: List<Part>, main, name: ℕ, front: List<Ty>, ks: List<Lent>, at_: ℕ,
+                s: Starts_on(parts, main, name, front, ks, at_),
+                linux: std::world::thing::Thing, before: Vals(front), lent: Vals(lent_types(ks)),
+                w: Vals(back_types(true, ks)), after: std::memory::space::Space, long: Value,
+                does_: Does_so(Returns(program_of(parts)), routine_with(growing_code, main_behind(main, front, ks)), [space_value(new_space(linux)), no_words_yet, ..listed(with_front(front, ks))(mine(front, ks, before, lent))], 0, [space_value(after), long, ..listed(back_types(true, ks))(w)]),
+            ):
+                Returns(program_of(parts))(start_on(name, front, ks), given_on(front, ks, linux, before, lent), Inl((w.fst, (after, w.snd))))
+            {
                 let D := Returns(program_of(parts));
                 let r: Back_on(ks) := (w.fst, (after, w.snd));
                 let ys := listed(back_types(true, with_memory(ks)))(r);
@@ -119,21 +182,39 @@ namespace Native {
                 let us := ran_types_on(lent_types(ks));
                 let ws := ran_types_on(back_types(true, ks));
                 let f := routine_with(growing_code, main_behind(main, front, ks));
-                let ends := did_on_ends(D, all_given(front, ks, linux, before, lent), f, us, ws, ran, space_value(after), long, Value::mk(Ty::word(Width::w8), w.fst), ts, does_);
-                let Q := λ(j: ℕ)(zs: List<Value>) => (j = 0) × (zs = ys);
-                let e: Ends(D, start_on_raw(main, front, ks, at_), table_on(front, ks, linux, before, lent), Q) := carry(λ(k: ℕ) => Ends(D, on_linux_raw(f, us, ws, front.len(), others_at(front.len(), ks.len()), n, did_on(n, k), ran), table_on(front, ks, linux, before, lent), Q), _, _, lent_long(ks, w.snd), ends);
-                have ⟨r2, does_, same_⟩ := start_on_returns(parts, main, name, front, ks, at_, s, linux, before, lent, ys, e);
+                let ends :=
+                    did_on_ends(D, all_given(front, ks, linux, before, lent), f, us, ws, ran, space_value(after), long, Value::mk(Ty::word(Width::w8), w.fst), ts, does_);
+                let Q := λ(j: ℕ) (zs: List<Value>) => (j = 0) × (zs = ys);
+                let e: Ends(D, start_on_raw(main, front, ks, at_), table_on(front, ks, linux, before, lent), Q) :=
+                    carry(λ(k: ℕ) => Ends(D, on_linux_raw(f, us, ws, front.len(), others_at(front.len(), ks.len()), n, did_on(n, k), ran), table_on(front, ks, linux, before, lent), Q), _, _, lent_long(ks, w.snd), ends);
+                have ⟨r2, does_, same_⟩ :=
+                    start_on_returns(parts, main, name, front, ks, at_, s, linux, before, lent, ys, e);
                 carry(λ(r: Back_on(ks)) => Returns(program_of(parts))(start_on(name, front, ks), given_on(front, ks, linux, before, lent), Inl(r)), _, _, listed_inj(back_types(true, with_memory(ks)))(r2, r, same_), does_)
             }
 
-            theorem both_first({ a, b: Value }, { as_, bs: List<Value> }, one: a = b, more: as_ = bs): [a, ..as_] = [b, ..bs] { (mapped(λ(x: Value) => [x, ..as_], one)).trans(mapped(λ(xs: List<Value>) => [b, ..xs], more)) }
+            theorem both_first(
+                { a, b: Value }, { as_, bs: List<Value> },
+                one: a = b,
+                more: as_ = bs,
+            ): [a, ..as_] = [b, ..bs] {
+                mapped(λ(x: Value) => [x, ..as_], one).trans(mapped(λ(xs: List<Value>) => [b, ..xs], more))
+            }
 
             // It ran out, and the things were `ts` then.
-            theorem start_on_ran(parts: List<Part>, main, name: ℕ, front: List<Ty>, ks: List<Lent>, at_: ℕ, s: Starts_on(parts, main, name, front, ks, at_), linux: std::world::thing::Thing, before: Vals(front), lent: Vals(lent_types(ks)), after: std::memory::space::Space, long: Value, ts: List<Value>, many: ts.len() = ks.len(), e: Lent::errors.Val(), there: ts.get(at_) = Some(Value::mk(Ty::thing(Lent::errors), e)), does_: Does_so(Returns(program_of(parts)), routine_with(growing_code, main_behind(main, front, ks)), [space_value(new_space(linux)), no_words_yet, ..listed(with_front(front, ks))(mine(front, ks, before, lent))], 1, [space_value(after), long, ..ts])):
-                ∃ r: Back_on(ks), Returns(program_of(parts))(start_on(name, front, ks), given_on(front, ks, linux, before, lent), Inl(r)) ∧ listed(back_types(true, ks))(without_memory(r)) = [Value::mk(Ty::word(Width::w8), 71), ..ts.replace(at_, Value::mk(Ty::thing(Lent::errors), ((Errors::out_of_memory(Errors::mk(e))).snd).thing))]
+            theorem start_on_ran(
+                parts: List<Part>, main, name: ℕ, front: List<Ty>, ks: List<Lent>, at_: ℕ,
+                s: Starts_on(parts, main, name, front, ks, at_),
+                linux: std::world::thing::Thing, before: Vals(front), lent: Vals(lent_types(ks)),
+                after: std::memory::space::Space, long: Value, ts: List<Value>,
+                many: ts.len() = ks.len(),
+                e: Lent::errors.Val(),
+                there: ts.get(at_) = Some(Value::mk(Ty::thing(Lent::errors), e)),
+                does_: Does_so(Returns(program_of(parts)), routine_with(growing_code, main_behind(main, front, ks)), [space_value(new_space(linux)), no_words_yet, ..listed(with_front(front, ks))(mine(front, ks, before, lent))], 1, [space_value(after), long, ..ts]),
+            ):
+                ∃ r: Back_on(ks), Returns(program_of(parts))(start_on(name, front, ks), given_on(front, ks, linux, before, lent), Inl(r)) ∧ listed(back_types(true, ks))(without_memory(r)) = [Value::mk(Ty::word(Width::w8), 71), ..ts.replace(at_, Value::mk(Ty::thing(Lent::errors), Errors::out_of_memory(Errors::mk(e)).snd.thing))]
             {
                 let D := Returns(program_of(parts));
-                let e2 := Value::mk(Ty::thing(Lent::errors), ((Errors::out_of_memory(Errors::mk(e))).snd).thing);
+                let e2 := Value::mk(Ty::thing(Lent::errors), Errors::out_of_memory(Errors::mk(e)).snd.thing);
                 let bad := Value::mk(Ty::word(Width::w8), 71);
                 let ys := [bad, space_value(after), ..ts.replace(at_, e2)];
                 let n := count_at(front.len(), ks.len());
@@ -141,27 +222,47 @@ namespace Native {
                 let us := ran_types_on(lent_types(ks));
                 let ws := ran_types_on(back_types(true, ks));
                 let f := routine_with(growing_code, main_behind(main, front, ks));
-                have writes: Does_so(D, Errors::out_of_memory::native.routine, [Value::mk(Ty::thing(Lent::errors), e)], 0, [bad, e2]) := ⟨(e, ()), ⟨Inl((71, (((Errors::out_of_memory(Errors::mk(e))).snd).thing, ()))), ((Refl(), Refl()), s.last_words(e))⟩⟩;
-                let ends := ran_on_ends(D, all_given(front, ks, linux, before, lent), f, us, ws, did, space_value(after), long, ts, at_, _, e2, bad, there, does_, writes);
-                let Q := λ(j: ℕ)(zs: List<Value>) => (j = 0) × (zs = ys);
-                let e: Ends(D, start_on_raw(main, front, ks, at_), table_on(front, ks, linux, before, lent), Q) := carry(λ(k: ℕ) => Ends(D, on_linux_raw(f, us, ws, front.len(), others_at(front.len(), ks.len()), n, did, ran_on(n, k, at_)), table_on(front, ks, linux, before, lent), Q), _, _, many, ends);
-                have ⟨r, does_, same_⟩ := start_on_returns(parts, main, name, front, ks, at_, s, linux, before, lent, ys, e);
+                have writes: Does_so(D, Errors::out_of_memory::native.routine, [Value::mk(Ty::thing(Lent::errors), e)], 0, [bad, e2]) :=
+                    ⟨(e, ()), ⟨Inl((71, (Errors::out_of_memory(Errors::mk(e)).snd.thing, ()))), ((Refl(), Refl()), s.last_words(e))⟩⟩;
+                let ends :=
+                    ran_on_ends(D, all_given(front, ks, linux, before, lent), f, us, ws, did, space_value(after), long, ts, at_, _, e2, bad, there, does_, writes);
+                let Q := λ(j: ℕ) (zs: List<Value>) => (j = 0) × (zs = ys);
+                let e: Ends(D, start_on_raw(main, front, ks, at_), table_on(front, ks, linux, before, lent), Q) :=
+                    carry(λ(k: ℕ) => Ends(D, on_linux_raw(f, us, ws, front.len(), others_at(front.len(), ks.len()), n, did, ran_on(n, k, at_)), table_on(front, ks, linux, before, lent), Q), _, _, many, ends);
+                have ⟨r, does_, same_⟩ :=
+                    start_on_returns(parts, main, name, front, ks, at_, s, linux, before, lent, ys, e);
                 let first := cons_inj(_, _, _, _, same_);
-                ⟨r, does_, both_first(first.fst, (cons_inj(_, _, _, _, first.snd)).snd)⟩
+                ⟨r, does_, both_first(first.fst, cons_inj(_, _, _, _, first.snd).snd)⟩
             }
 
             // The things that came back when it ran out have the types of those that `main` was lent.
-            theorem ran_types_growing(q: Program, f: Native::Routine, one: List<Ty>, ways: f.ways = [one], vs: List<Value>, after, long: Value, ts: List<Value>, h: Does_so(Returns(q), routine_with(growing_code, f), vs, 1, [after, long, ..ts])): types(ts) = lent_types(things_of(f.params)) {
+            theorem ran_types_growing(
+                q: Program, f: Native::Routine, one: List<Ty>,
+                ways: f.ways = [one],
+                vs: List<Value>, after, long: Value, ts: List<Value>,
+                h: Does_so(Returns(q), routine_with(growing_code, f), vs, 1, [after, long, ..ts]),
+            ): types(ts) = lent_types(things_of(f.params)) {
                 let ran := ran_out(growing_code, f.params);
-                have second: (routine_with(growing_code, f)).ways.get(1) = Some(ran) := mapped(λ(ws: Ways) => (ws.map(with_heap(growing_code, true)) ++ [ran]).get(1), ways);
-                have both_: ran = types([after, long, ..ts]) := Option::some_inj(_, _, second.symm.trans((way_types((routine_with(growing_code, f)).ways)(h.proof.witness)(1, [after, long, ..ts], h.proof.proof.fst.snd)).fst));
-                ((cons_inj(_, _, _, _, (cons_inj(_, _, _, _, both_)).snd)).snd).symm
+                have second: routine_with(growing_code, f).ways.get(1) = Some(ran) :=
+                    mapped(λ(ws: Ways) => (ws.map(with_heap(growing_code, true)) ++ [ran]).get(1), ways);
+                have both_: ran = types([after, long, ..ts]) :=
+                    Option::some_inj(_, _, second.symm.trans(way_types(routine_with(growing_code, f).ways)(h.proof.witness)(1, [after, long, ..ts], h.proof.proof.fst.snd).fst));
+                cons_inj(_, _, _, _, cons_inj(_, _, _, _, both_).snd).snd.symm
             }
 
-            theorem no_more_refused(linux: std::world::thing::Thing, after: Growing, n: Wanted, no: native::owning::heap_in_code::no_more(Growing::new(linux), after, n)): ∃ n: u64, Linux_refused(linux, n) { short_is_refused(linux, no.proof.proof.right) }
+            theorem no_more_refused(
+                linux: std::world::thing::Thing, after: Growing, n: Wanted,
+                no: native::owning::heap_in_code::no_more(Growing::new(linux), after, n),
+            ): ∃ n: u64, Linux_refused(linux, n) {
+                short_is_refused(linux, no.proof.proof.right)
+            }
 
             // A word can count what it asked for, so there is one reason.
-            theorem only_refused(linux: std::world::thing::Thing, parts: List<Part>, h: Has_growing(parts), n: Wanted, after: Growing, few: n.count < pow(2, 64), why: Beyond(n) ∨ (growing_heap(linux, parts, h)).No(after, n)): ∃ n: u64, Linux_refused(linux, n) {
+            theorem only_refused(
+                linux: std::world::thing::Thing, parts: List<Part>, h: Has_growing(parts), n: Wanted, after: Growing,
+                few: n.count < pow(2, 64),
+                why: Beyond(n) ∨ growing_heap(linux, parts, h).No(after, n),
+            ): ∃ n: u64, Linux_refused(linux, n) {
                 match why {
                     Inl(_) => false_elim(not_both(n, few, _)),
                     Inr(no) => no_more_refused(linux, after, n, no),
@@ -169,14 +270,35 @@ namespace Native {
             }
 
             // # What the program does
+
             // `r` is what it returns and `x` what the old `main` does. Either they are the same. Or it ended early: `main` printed a
             // beginning of what it says, then came the last words, and Linux had refused.
-            fn Ends_on(ks: List<Lent>, at_: ℕ, linux: std::world::thing::Thing, x: Left([back_types(true, ks)]), r: Back_on(ks)) → Sort { x = Inl(without_memory(r)) ∨ Ends_early(ks, at_, x, without_memory(r), ∃ n: u64, Linux_refused(linux, n)) }
+            fn Ends_on(
+                ks: List<Lent>,
+                at_: ℕ,
+                linux: std::world::thing::Thing,
+                x: Left([back_types(true, ks)]),
+                r: Back_on(ks),
+            ) → Sort {
+                x = Inl(without_memory(r)) ∨ Ends_early(ks, at_, x, without_memory(r), ∃ n: u64, Linux_refused(linux, n))
+            }
 
             // **The program does what `main` says, or Linux refused.** `p` is the old program, with blocks and without a memory.
-            theorem both_things({ as_, bs, ks: List<Lent> }, one: as_ = [], two: bs = ks): as_ ++ bs = ks { (mapped(λ(as_: List<Lent>) => as_ ++ bs, one)).trans(two) }
+            theorem both_things({ as_, bs, ks: List<Lent> }, one: as_ = [], two: bs = ks): as_ ++ bs = ks {
+                mapped(λ(as_: List<Lent>) => as_ ++ bs, one).trans(two)
+            }
 
-            theorem start_on_right(p: Program, parts: List<Part>, G: Plans, step_: Step_of(growing_code, p, program_of(parts), G), main, name: ℕ, front: List<Ty>, ks: List<Lent>, at_: ℕ, s: Starts_on(parts, main, name, front, ks, at_), plan: G(main) = Some([]), bare: Bare(front), linux: std::world::thing::Thing, before: Vals(front), lent: Vals(lent_types(ks)), x: Left([back_types(true, ks)]), ran: Returns(p)(main_behind(main, front, ks), mine(front, ks, before, lent), x)):
+            theorem start_on_right(
+                p: Program, parts: List<Part>, G: Plans,
+                step_: Step_of(growing_code, p, program_of(parts), G),
+                main, name: ℕ, front: List<Ty>, ks: List<Lent>, at_: ℕ,
+                s: Starts_on(parts, main, name, front, ks, at_),
+                plan: G(main) = Some([]),
+                bare: Bare(front),
+                linux: std::world::thing::Thing, before: Vals(front), lent: Vals(lent_types(ks)),
+                x: Left([back_types(true, ks)]),
+                ran: Returns(p)(main_behind(main, front, ks), mine(front, ks, before, lent), x),
+            ):
                 ∃ r: Back_on(ks), Returns(program_of(parts))(start_on(name, front, ks), given_on(front, ks, linux, before, lent), Inl(r)) ∧ Ends_on(ks, at_, linux, x, r)
             {
                 let q := program_of(parts);
@@ -186,44 +308,64 @@ namespace Native {
                 let K := growing_heap(linux, parts, s.heap);
                 let v := mine(front, ks, before, lent);
                 let vs := listed(us)(v);
-                have plain_front: some_block(us) = false := blocks_behind(front, lent_types(ks), no_blocks_lent(ks))(bare.blocks);
-                have things_front: things_of(us) = ks := (things_behind(front, lent_types(ks))).trans(both_things(bare.things, things_lent(ks)));
-                have plain: some_block(types(vs)) = false := (mapped(some_block, types_listed(us)(v))).trans(plain_front);
+                have plain_front: some_block(us) = false :=
+                    blocks_behind(front, lent_types(ks), no_blocks_lent(ks))(bare.blocks);
+                have things_front: things_of(us) = ks :=
+                    things_behind(front, lent_types(ks)).trans(both_things(bare.things, things_lent(ks)));
+                have plain: some_block(types(vs)) = false := mapped(some_block, types_listed(us)(v)).trans(plain_front);
                 let apart := λ(good: Bool) => sent_none(good, us)(plain_front, []);
-                have sent: Sent_apart(sent_blocks(true, us)([], []), sent_blocks(false, us)([], [])) := carry(λ(a: List<ℕ>) => Sent_apart(a, sent_blocks(false, us)([], [])), _, _, (apart(true)).symm, ((), λ _ no => impossible_tf(no.symm)));
+                have sent: Sent_apart(sent_blocks(true, us)([], []), sent_blocks(false, us)([], [])) :=
+                    carry(λ(a: List<ℕ>) => Sent_apart(a, sent_blocks(false, us)([], [])), _, _, apart(true).symm, ((), λ _ no => impossible_tf(no.symm)));
                 let depth := ran.witness;
                 match step_right(growing_code, p, q, G, K, step_)(depth, f, [], plan, v, Inl(⟨x, ran.proof⟩), Growing::new(linux), no_blocks, growing_is_new(linux, parts, s.heap), vs, [], kept_plain(no_blocks, vs)(plain), sent) {
                     Inl(came) => {
-                        have same_: came.witness = x := runs_one_way(p, depth)(f, v, came.witness, x, came.proof.fst, ran.proof);
-                        let back := carry(λ(x: Left(f.ways)) => Came_back(growing_code, D, K.is_, f, Growing::new(linux), no_blocks, sent_blocks(true, us)([], []), vs, x), _, _, same_, came.proof.snd);
+                        have same_: came.witness = x :=
+                            runs_one_way(p, depth)(f, v, came.witness, x, came.proof.fst, ran.proof);
+                        let back :=
+                            carry(λ(x: Left(f.ways)) => Came_back(growing_code, D, K.is_, f, Growing::new(linux), no_blocks, sent_blocks(true, us)([], []), vs, x), _, _, same_, came.proof.snd);
                         let w := way_only(x);
                         let ys := listed(back_types(true, ks))(w.witness);
-                        have ret: returned([back_types(true, ks)])(x) = (0, ys) := mapped(returned([back_types(true, ks)]), w.proof);
-                        have olds: (returned([back_types(true, ks)])(x)).snd = ys := mapped(λ(r: ℕ × List<Value>) => r.snd, ret);
-                        have kept: Kept(back.now, ys, back.values, back.blocks) := carry(λ(zs: List<Value>) => Kept(back.now, zs, back.values, back.blocks), _, _, olds, back.kept);
-                        have values: back.values = ys := kept_as_it_is(kept)((mapped(some_block, types_listed(back_types(true, ks))(w.witness))).trans(no_blocks_lent(ks)));
+                        have ret: returned([back_types(true, ks)])(x) = (0, ys) :=
+                            mapped(returned([back_types(true, ks)]), w.proof);
+                        have olds: returned([back_types(true, ks)])(x).snd = ys :=
+                            mapped(λ(r: ℕ × List<Value>) => r.snd, ret);
+                        have kept: Kept(back.now, ys, back.values, back.blocks) :=
+                            carry(λ(zs: List<Value>) => Kept(back.now, zs, back.values, back.blocks), _, _, olds, back.kept);
+                        have values: back.values = ys :=
+                            kept_as_it_is(kept)(mapped(some_block, types_listed(back_types(true, ks))(w.witness)).trans(no_blocks_lent(ks)));
                         let start_ := [space_value(new_space(linux)), no_words_yet, ..vs];
-                        let after := λ(zs: List<Value>) => [space_value(back.after.space), word_value(back.after.long), ..zs];
-                        have does_: Does_so(D, routine_with(growing_code, f), start_, 0, after(ys)) := carry(λ(zs: List<Value>) => Does_so(D, routine_with(growing_code, f), start_, 0, after(zs)), _, _, values, carry(λ(k: ℕ) => Does_so(D, routine_with(growing_code, f), start_, k, after(back.values)), _, _, mapped(λ(r: ℕ × List<Value>) => r.fst, ret), back.does_));
+                        let after :=
+                            λ(zs: List<Value>) => [space_value(back.after.space), word_value(back.after.long), ..zs];
+                        have does_: Does_so(D, routine_with(growing_code, f), start_, 0, after(ys)) :=
+                            carry(λ(zs: List<Value>) => Does_so(D, routine_with(growing_code, f), start_, 0, after(zs)), _, _, values, carry(λ(k: ℕ) => Does_so(D, routine_with(growing_code, f), start_, k, after(back.values)), _, _, mapped(λ(r: ℕ × List<Value>) => r.fst, ret), back.does_));
                         ⟨(w.witness.fst, (back.after.space, w.witness.snd)), start_on_did(parts, main, name, front, ks, at_, s, linux, before, lent, w.witness, back.after.space, word_value(back.after.long), does_), Inl(w.proof)⟩
                     },
                     Inr(o) => {
-                        let th := then_there(o.w, ks)(o.things, (mapped(λ(ks: List<Lent>) => things_then(ks, o.w), things_front.symm)).trans(o.then));
-                        have tys: types(o.things) = lent_types(ks) := (ran_types_growing(q, f, back_types(true, ks), Refl(), _, _, _, o.things, o.does_)).trans(mapped(lent_types, things_front));
+                        let th :=
+                            then_there(o.w, ks)(o.things, mapped(λ(ks: List<Lent>) => things_then(ks, o.w), things_front.symm).trans(o.then));
+                        have tys: types(o.things) = lent_types(ks) :=
+                            ran_types_growing(q, f, back_types(true, ks), Refl(), _, _, _, o.things, o.does_).trans(mapped(lent_types, things_front));
                         let a := th.snd(at_, Lent::errors, s.errors);
-                        let e := of_type(a.a, Ty::thing(Lent::errors), nth_type(o.things, lent_types(ks), tys, at_, a.a, _, a.there, nth_map_some(ks, Ty::thing, at_, Lent::errors, s.errors)));
-                        have there: o.things.get(at_) = Some(Value::mk(Ty::thing(Lent::errors), e.witness)) := a.there.trans(mapped(λ(v: Value) => Some(v), e.proof));
-                        have ⟨r, does_, is_⟩ := start_on_ran(parts, main, name, front, ks, at_, s, linux, before, lent, o.after.space, word_value(o.after.long), o.things, th.fst, e.witness, there, o.does_);
-                        let begins := λ(i: ℕ)(a, b: Value)(one: o.things.get(i) = Some(a))(two: (returned([back_types(true, ks)])(x)).snd.get(Succ(i)) = Some(b)) => {
-                            let k := nth_here(ks)(i, carry(λ(n: ℕ) => i < n, _, _, th.fst, nth_some_below(o.things, i, a, one)));
+                        let e :=
+                            of_type(a.a, Ty::thing(Lent::errors), nth_type(o.things, lent_types(ks), tys, at_, a.a, _, a.there, nth_map_some(ks, Ty::thing, at_, Lent::errors, s.errors)));
+                        have there: o.things.get(at_) = Some(Value::mk(Ty::thing(Lent::errors), e.witness)) :=
+                            a.there.trans(mapped(λ(v: Value) => Some(v), e.proof));
+                        have ⟨r, does_, is_⟩ :=
+                            start_on_ran(parts, main, name, front, ks, at_, s, linux, before, lent, o.after.space, word_value(o.after.long), o.things, th.fst, e.witness, there, o.does_);
+                        let begins := λ(i: ℕ) (a, b: Value) (one: o.things.get(i) = Some(a)) (two: returned([back_types(true, ks)])(x).snd.get(Succ(i)) = Some(b)) => {
+                            let k :=
+                                nth_here(ks)(i, carry(λ(n: ℕ) => i < n, _, _, th.fst, nth_some_below(o.things, i, a, one)));
                             let then := th.snd(i, k.witness, k.proof);
                             let w := way_only(x);
-                            have ret: (returned([back_types(true, ks)])(x)).snd = listed(back_types(true, ks))(w.witness) := mapped(λ(x: Left([back_types(true, ks)])) => (returned([back_types(true, ks)])(x)).snd, w.proof);
-                            have kind: b.ty = Ty::thing(k.witness) := nth_type(_, back_types(true, ks), (mapped(types, ret)).trans(types_listed(back_types(true, ks))(w.witness)), Succ(i), b, _, two, nth_map_some(ks, Ty::thing, i, k.witness, k.proof));
+                            have ret: returned([back_types(true, ks)])(x).snd = listed(back_types(true, ks))(w.witness) :=
+                                mapped(λ(x: Left([back_types(true, ks)])) => returned([back_types(true, ks)])(x).snd, w.proof);
+                            have kind: b.ty = Ty::thing(k.witness) :=
+                                nth_type(_, back_types(true, ks), mapped(types, ret).trans(types_listed(back_types(true, ks))(w.witness)), Succ(i), b, _, two, nth_map_some(ks, Ty::thing, i, k.witness, k.proof));
                             prints_a_beginning(growing_code, p, q, G, step_)(depth, f, [], plan, v, o.n, o.w, o.asks_, x, ran.proof, k.witness, a, b, then.is_.trans(then.there.symm.trans(one)), Succ(i), two, kind)
                         };
                         // The old program runs, so it never asks for more places than a word can count.
-                        have refused: ∃ n: u64, Linux_refused(linux, n) := only_refused(linux, parts, s.heap, o.n, o.after, runs_few(p, depth)(f, v, x, o.n, o.w, ran.proof, o.asks_), o.why);
+                        have refused: ∃ n: u64, Linux_refused(linux, n) :=
+                            only_refused(linux, parts, s.heap, o.n, o.after, runs_few(p, depth)(f, v, x, o.n, o.w, ran.proof, o.asks_), o.why);
                         ⟨r, does_, Inr(Ends_early::mk(refused, o.things, begins, e.witness, there, is_))⟩
                     },
                 }

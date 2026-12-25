@@ -38,8 +38,8 @@ theorem width_mod_lt(a, b: ℕ, some: 0 < b, h: b <= a): (a % b).width() < a.wid
         have again: a = a - b + 1 * b := by omega;
         calc {
             a % b = (a - b + 1 * b) % b := by rw(-again),
-            = (a - b) % b := add_mul_mod(a - b, b, 1, some),
-            <= a - b := mod_le(a - b, b),
+            _ = (a - b) % b := add_mul_mod(a - b, b, 1, some),
+            _ <= a - b := mod_le(a - b, b),
         }
     };
     let rest := mod_lt(a, b, some);
@@ -48,13 +48,17 @@ theorem width_mod_lt(a, b: ℕ, some: 0 < b, h: b <= a): (a % b).width() < a.wid
 
 theorem euclid_rounds(a, b: ℕ, h: b <= a): euclid::loop.round_count((a, b)) <= a.width() + b.width() {
     Loop::round_count_le(
-        euclid::loop, Refl(), λ now => now.a.width() + now.b.width(), λ now => now.b <= now.a,
+        euclid::loop,
+        Refl(),
+        λ now => now.a.width() + now.b.width(),
+        λ now => now.b <= now.a,
         λ now some h => {
             let (a, b) := now;
             let shorter := width_mod_lt(a, b, some, h);
             let rest := mod_lt(a, b, some);
             ⟨(by omega: a % b <= b), (by omega: b.width() + (a % b).width() < a.width() + b.width())⟩
         },
-        (a, b), h
+        (a, b),
+        h,
     )
 }

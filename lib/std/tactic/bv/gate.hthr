@@ -21,7 +21,7 @@ namespace BvDecide {
         // Skip the first `k` bits.
         Skip(k: ℕ, w: Wire),
         // Bit `k` at every position.
-        Spread(k: ℕ, w: Wire)
+        Spread(k: ℕ, w: Wire),
     }
 
     // The bit a wire carries at a position.
@@ -32,7 +32,7 @@ namespace BvDecide {
             Inverted(_) with (ih) => ! ih(i),
             Join(n, _, _) with (lo, hi) => select(leb(Succ(i), n), lo(i), hi(sub(i, n))),
             Skip(k, _) with (ih) => ih(k + i),
-            Spread(k, _) with (ih) => ih(k)
+            Spread(k, _) with (ih) => ih(k),
         }
     }
 
@@ -41,14 +41,14 @@ namespace BvDecide {
     inductive Origin {
         Known(b: Bool),
         Reads(flip: Bool, v: ℕ),
-        Outside
+        Outside,
     }
 
     fn flipped(s: Origin) → Origin {
         match s {
             Known(b) => Known(! b),
             Reads(f, v) => Reads(! f, v),
-            Outside => Outside
+            Outside => Outside,
         }
     }
 
@@ -59,7 +59,7 @@ namespace BvDecide {
             Inverted(_) with (ih) => flipped(ih(i)),
             Join(n, _, _) with (lo, hi) => select(leb(Succ(i), n), lo(i), hi(sub(i, n))),
             Skip(k, _) with (ih) => ih(k + i),
-            Spread(k, _) with (ih) => ih(k)
+            Spread(k, _) with (ih) => ih(k),
         }
     }
 
@@ -67,7 +67,7 @@ namespace BvDecide {
         match s {
             Known(c) => b = c,
             Reads(f, v) => b = f.xor(flat(P, value, v)),
-            Outside => Unit
+            Outside => Unit,
         }
     }
 
@@ -76,44 +76,61 @@ namespace BvDecide {
             false => Refl(),
             true => match b {
                 false => Refl(),
-                true => Refl()
-            }
+                true => Refl(),
+            },
         }
     }
 
-    theorem flipped_means(P: Problem, value: ℕ → ℕ → Bool, s: Origin, b: Bool): Means(P, value, s, b) → Means(P, value, flipped(s), ! b) {
+    theorem flipped_means(P: Problem, value: ℕ → ℕ → Bool, s: Origin, b: Bool):
+        Means(P, value, s, b) → Means(P, value, flipped(s), ! b)
+    {
         match s {
             Known(c) => λ h => map_eq(Bool::not, b, c, h),
-            Reads(f, v) => λ h => map_eq(Bool::not, b, f.xor(flat(P, value, v)), h).trans(not_xor(f, flat(P, value, v))),
-            Outside => λ h => Triv
+            Reads(f, v) =>
+                λ h => map_eq(Bool::not, b, f.xor(flat(P, value, v)), h).trans(not_xor(f, flat(P, value, v))),
+            Outside => λ h => Triv,
         }
     }
 
-    theorem family_variable(P: Problem, value: ℕ → ℕ → Bool, j, i: ℕ, h: i < P.stride): value(j, i) = flat(P, value, mul(j, P.stride) + i) {
+    theorem family_variable(
+        P: Problem, value: ℕ → ℕ → Bool, j, i: ℕ,
+        h: i < P.stride,
+    ): value(j, i) = flat(P, value, mul(j, P.stride) + i) {
         let parts := div_mod_unique(mul(j, P.stride) + i, P.stride, j, i, Refl(), h);
         cong_args(value, parts.left, parts.right)
     }
 
-    theorem means_either(P: Problem, value: ℕ → ℕ → Bool, t: Bool, x, y: Origin, a, b: Bool, h: Means(P, value, x, a), g: Means(P, value, y, b)): Means(P, value, select(t, x, y), select(t, a, b)) {
+    theorem means_either(
+        P: Problem, value: ℕ → ℕ → Bool, t: Bool, x, y: Origin, a, b: Bool,
+        h: Means(P, value, x, a),
+        g: Means(P, value, y, b),
+    ): Means(P, value, select(t, x, y), select(t, a, b)) {
         match t {
             true => h,
-            false => g
+            false => g,
         }
     }
 
-    theorem source_means(P: Problem, value: ℕ → ℕ → Bool, w: Wire): (i: ℕ) → Means(P, value, source(P.stride, w, i), carried(value, w, i)) {
+    theorem source_means(P: Problem, value: ℕ → ℕ → Bool, w: Wire):
+        (i: ℕ) → Means(P, value, source(P.stride, w, i), carried(value, w, i))
+    {
         match w {
             Num(n, c) => λ i => Refl(),
-            Family(j) => λ i => selected(leb(Succ(i), P.stride), leb_reflects(Succ(i), P.stride), Reads(false, mul(j, P.stride) + i), Outside, λ(s: Origin) => Means(P, value, s, value(j, i)), λ(h: i < P.stride) => family_variable(P, value, j, i, h), λ(h: i < P.stride → Empty) => Triv),
-            Inverted(u) with (ih) => λ i => flipped_means(P, value, source(P.stride, u, i), carried(value, u, i), ih(i)),
-            Join(n, lo, hi) with (l, r) => λ i => means_either(P, value, leb(Succ(i), n), source(P.stride, lo, i), source(P.stride, hi, sub(i, n)), carried(value, lo, i), carried(value, hi, sub(i, n)), l(i), r(sub(i, n))),
+            Family(j) =>
+                λ i => selected(leb(Succ(i), P.stride), leb_reflects(Succ(i), P.stride), Reads(false, mul(j, P.stride) + i), Outside, λ(s: Origin) => Means(P, value, s, value(j, i)), λ(h: i < P.stride) => family_variable(P, value, j, i, h), λ(h: i < P.stride → Empty) => Triv),
+            Inverted(u) with (ih) =>
+                λ i => flipped_means(P, value, source(P.stride, u, i), carried(value, u, i), ih(i)),
+            Join(n, lo, hi) with (l, r) =>
+                λ i => means_either(P, value, leb(Succ(i), n), source(P.stride, lo, i), source(P.stride, hi, sub(i, n)), carried(value, lo, i), carried(value, hi, sub(i, n)), l(i), r(sub(i, n))),
             Skip(k, u) with (ih) => λ i => ih(k + i),
-            Spread(k, u) with (ih) => λ i => ih(k)
+            Spread(k, u) with (ih) => λ i => ih(k),
         }
     }
 
     // A fact about a word: one gate holds at each of the first `count` positions.
-    fn GateHolds(value: ℕ → ℕ → Bool, gate: Bool → Bool → Bool → Bool → Bool, count: ℕ, a, b, c, d: Wire) → Sort { ∀ i < count, gate(carried(value, a, i), carried(value, b, i), carried(value, c, i), carried(value, d, i)) }
+    fn GateHolds(value: ℕ → ℕ → Bool, gate: Bool → Bool → Bool → Bool → Bool, count: ℕ, a, b, c, d: Wire) → Sort {
+        ∀ i < count, gate(carried(value, a, i), carried(value, b, i), carried(value, c, i), carried(value, d, i))
+    }
 
     struct Statement {
         gate: Bool → Bool → Bool → Bool → Bool,
@@ -121,12 +138,12 @@ namespace BvDecide {
         a: Wire,
         b: Wire,
         c: Wire,
-        d: Wire
+        d: Wire,
     }
 
     inductive Circuit {
         Done,
-        Also(first: Statement, rest: Circuit)
+        Also(first: Statement, rest: Circuit),
     }
 
     fn States(value: ℕ → ℕ → Bool, s: Statement) → Sort { GateHolds(value, s.gate, s.count, s.a, s.b, s.c, s.d) }
@@ -134,39 +151,47 @@ namespace BvDecide {
     fn All(value: ℕ → ℕ → Bool, xs: Circuit) → Sort {
         match xs {
             Done => Unit,
-            Also(x, _) with (rest) => States(value, x) ∧ rest
+            Also(x, _) with (rest) => States(value, x) ∧ rest,
         }
     }
 
     // The problem of finding bits that make every line true.
-    fn problem(vars, stride: ℕ, lines: Circuit) → Problem { Problem::mk(vars = vars, stride = stride, world = λ(value: ℕ → ℕ → Bool) => All(value, lines)) }
+    fn problem(vars, stride: ℕ, lines: Circuit) → Problem {
+        Problem::mk(vars = vars, stride = stride, world = λ(value: ℕ → ℕ → Bool) => All(value, lines))
+    }
 
     // A line that is known to be true.
     struct Line(P: Problem, s: Statement) {
-        holds: (value: ℕ → ℕ → Bool) → P.world(value) → States(value, s)
+        holds: (value: ℕ → ℕ → Bool) → P.world(value) → States(value, s),
     }
 
     // The lines from some point on.
     struct Lines(P: Problem, xs: Circuit) {
-        holds: (value: ℕ → ℕ → Bool) → P.world(value) → All(value, xs)
+        holds: (value: ℕ → ℕ → Bool) → P.world(value) → All(value, xs),
     }
 
-    fn every_line(vars, stride: ℕ, xs: Circuit) → Lines(problem(vars, stride, xs), xs) { Lines::mk(holds = λ value w => w) }
+    fn every_line(vars, stride: ℕ, xs: Circuit) → Lines(problem(vars, stride, xs), xs) {
+        Lines::mk(holds = λ value w => w)
+    }
 
-    fn first_line(P: Problem, x: Statement, xs: Circuit, h: Lines(P, Also(x, xs))) → Line(P, x) { Line::mk(holds = λ value w => h.holds(value, w).left) }
+    fn first_line(P: Problem, x: Statement, xs: Circuit, h: Lines(P, Also(x, xs))) → Line(P, x) {
+        Line::mk(holds = λ value w => h.holds(value, w).left)
+    }
 
-    fn later_lines(P: Problem, x: Statement, xs: Circuit, h: Lines(P, Also(x, xs))) → Lines(P, xs) { Lines::mk(holds = λ value w => h.holds(value, w).right) }
+    fn later_lines(P: Problem, x: Statement, xs: Circuit, h: Lines(P, Also(x, xs))) → Lines(P, xs) {
+        Lines::mk(holds = λ value w => h.holds(value, w).right)
+    }
 
     // How a clause uses an input of a gate: not at all, or saying what it is.
     inductive Use {
         Unused,
-        Says(b: Bool)
+        Says(b: Bool),
     }
 
     fn hit(u: Use, a: Bool) → Bool {
         match u {
             Unused => false,
-            Says(b) => ! a.xor(b)
+            Says(b) => ! a.xor(b),
         }
     }
 
@@ -175,15 +200,25 @@ namespace BvDecide {
     theorem both_ways_use(f: Bool → Bool, h: both_ways(f), a: Bool): f(a) {
         match a {
             false => Bool::and_true_split(f(false), f(true), h).left,
-            true => Bool::and_true_split(f(false), f(true), h).right
+            true => Bool::and_true_split(f(false), f(true), h).right,
         }
     }
 
-    fn rule_case(gate: Bool → Bool → Bool → Bool → Bool, p, q, r, s: Use, a, b, c, d: Bool) → Bool { ! gate(a, b, c, d) || (hit(p, a) || hit(q, b) || (hit(r, c) || hit(s, d))) }
+    fn rule_case(gate: Bool → Bool → Bool → Bool → Bool, p, q, r, s: Use, a, b, c, d: Bool) → Bool {
+        ! gate(a, b, c, d) || (hit(p, a) || hit(q, b) || (hit(r, c) || hit(s, d)))
+    }
 
-    fn rule_holds(gate: Bool → Bool → Bool → Bool → Bool, p, q, r, s: Use) → Bool { both_ways(λ(a: Bool) => both_ways(λ(b: Bool) => both_ways(λ(c: Bool) => both_ways(λ(d: Bool) => rule_case(gate, p, q, r, s, a, b, c, d))))) }
+    fn rule_holds(gate: Bool → Bool → Bool → Bool → Bool, p, q, r, s: Use) → Bool {
+        both_ways(λ(a: Bool) => both_ways(λ(b: Bool) => both_ways(λ(c: Bool) => both_ways(λ(d: Bool) => rule_case(gate, p, q, r, s, a, b, c, d)))))
+    }
 
-    theorem rule_case_use(g, p, q, r, s: Bool, h: (! g || (p || q || (r || s))) = true, on: g = true, x: p = false, y: q = false, z: r = false, w: s = false): Empty { clash(Eq::trans(by rw(on, x, y, z, w), h)) }
+    theorem rule_case_use(
+        g, p, q, r, s: Bool,
+        h: (! g || (p || q || (r || s))) = true,
+        on: g = true, x: p = false, y: q = false, z: r = false, w: s = false,
+    ): Empty {
+        clash(Eq::trans(by rw(on, x, y, z, w), h))
+    }
 
     // A clause every line with this gate gives at every position.
     struct Rule(gate: Bool → Bool → Bool → Bool → Bool) {
@@ -191,14 +226,25 @@ namespace BvDecide {
         q: Use,
         r: Use,
         s: Use,
-        sound: rule_holds(gate, p, q, r, s)
+        sound: rule_holds(gate, p, q, r, s),
     }
 
-    fn rule(gate: Bool → Bool → Bool → Bool → Bool, p, q, r, s: Use, h: rule_holds(gate, p, q, r, s)) → Rule(gate) { Rule::mk(p = p, q = q, r = r, s = s, sound = h) }
+    fn rule(gate: Bool → Bool → Bool → Bool → Bool, p, q, r, s: Use, h: rule_holds(gate, p, q, r, s)) → Rule(gate) {
+        Rule::mk(p = p, q = q, r = r, s = s, sound = h)
+    }
 
-    theorem rule_use(gate: Bool → Bool → Bool → Bool → Bool, u: Rule(gate), a, b, c, d: Bool, on: gate(a, b, c, d), x: hit(u.p, a) = false, y: hit(u.q, b) = false, z: hit(u.r, c) = false, w: hit(u.s, d) = false): Empty {
-        let f1 := λ(a: Bool) => both_ways(λ(b: Bool) => both_ways(λ(c: Bool) => both_ways(λ(d: Bool) => rule_case(gate, u.p, u.q, u.r, u.s, a, b, c, d))));
-        let f2 := λ(b: Bool) => both_ways(λ(c: Bool) => both_ways(λ(d: Bool) => rule_case(gate, u.p, u.q, u.r, u.s, a, b, c, d)));
+    theorem rule_use(
+        gate: Bool → Bool → Bool → Bool → Bool, u: Rule(gate), a, b, c, d: Bool,
+        on: gate(a, b, c, d),
+        x: hit(u.p, a) = false,
+        y: hit(u.q, b) = false,
+        z: hit(u.r, c) = false,
+        w: hit(u.s, d) = false,
+    ): Empty {
+        let f1 :=
+            λ(a: Bool) => both_ways(λ(b: Bool) => both_ways(λ(c: Bool) => both_ways(λ(d: Bool) => rule_case(gate, u.p, u.q, u.r, u.s, a, b, c, d))));
+        let f2 :=
+            λ(b: Bool) => both_ways(λ(c: Bool) => both_ways(λ(d: Bool) => rule_case(gate, u.p, u.q, u.r, u.s, a, b, c, d)));
         let f3 := λ(c: Bool) => both_ways(λ(d: Bool) => rule_case(gate, u.p, u.q, u.r, u.s, a, b, c, d));
         let f4 := λ(d: Bool) => rule_case(gate, u.p, u.q, u.r, u.s, a, b, c, d);
         rule_case_use(gate(a, b, c, d), hit(u.p, a), hit(u.q, b), hit(u.r, c), hit(u.s, d), both_ways_use(f4, both_ways_use(f3, both_ways_use(f2, both_ways_use(f1, u.sound, a), b), c), d), on, x, y, z, w)
@@ -212,15 +258,15 @@ namespace BvDecide {
             Says(b) => match s {
                 Known(c) => select(b.xor(c), Some(BitVec::ofNat(0)), None),
                 Reads(f, v) => select(same(l.index, v), Some(select(f.xor(b), l.yes, l.no)), None),
-                Outside => None
-            }
+                Outside => None,
+            },
         }
     }
 
     fn Dodges(P: Problem, value: ℕ → ℕ → Bool, u: Use, a: Bool, o: Option<Literals(P)>) → Sort {
         match o {
             None => Unit,
-            Some(set) => AllFalse(P, value, set) → hit(u, a) = false
+            Some(set) => AllFalse(P, value, set) → hit(u, a) = false,
         }
     }
 
@@ -228,12 +274,12 @@ namespace BvDecide {
         match b {
             false => match c {
                 false => λ h e => false_elim(clash(h)),
-                true => λ h e => by rw(e)
+                true => λ h e => by rw(e),
             },
             true => match c {
                 false => λ h e => by rw(e),
-                true => λ h e => false_elim(clash(h))
-            }
+                true => λ h e => false_elim(clash(h)),
+            },
         }
     }
 
@@ -241,44 +287,55 @@ namespace BvDecide {
         match f {
             false => match b {
                 false => λ e g => by rw(e, g),
-                true => λ e g => by rw(e, g)
+                true => λ e g => by rw(e, g),
             },
             true => match b {
                 false => λ e g => by rw(e, g),
-                true => λ e g => by rw(e, g)
-            }
+                true => λ e g => by rw(e, g),
+            },
         }
     }
 
-    theorem picked_literal(P: Problem, value: ℕ → ℕ → Bool, l: Variable(P), b: Bool): AllFalse(P, value, select(b, l.yes, l.no)) → flat(P, value, l.index) = ! b {
+    theorem picked_literal(P: Problem, value: ℕ → ℕ → Bool, l: Variable(P), b: Bool):
+        AllFalse(P, value, select(b, l.yes, l.no)) → flat(P, value, l.index) = ! b
+    {
         match b {
             false => λ r => l.no_false(value, r),
-            true => λ r => l.yes_false(value, r)
+            true => λ r => l.yes_false(value, r),
         }
     }
 
-    theorem port_read(P: Problem, value: ℕ → ℕ → Bool, f, b: Bool, v: ℕ, l: Variable(P), a: Bool, m: a = f.xor(flat(P, value, v)), t: Bool): same(l.index, v) = t → Dodges(P, value, Says(b), a, select(t, Some(select(f.xor(b), l.yes, l.no)), None)) {
+    theorem port_read(
+        P: Problem, value: ℕ → ℕ → Bool, f, b: Bool, v: ℕ, l: Variable(P), a: Bool,
+        m: a = f.xor(flat(P, value, v)),
+        t: Bool,
+    ): same(l.index, v) = t → Dodges(P, value, Says(b), a, select(t, Some(select(f.xor(b), l.yes, l.no)), None)) {
         match t {
             false => λ e => Triv,
-            true => λ e r => missed_read(f, b, flat(P, value, v), a, m, map_eq(flat(P, value), v, l.index, nflip(same_reflects(l.index, v).yes(e))).trans(picked_literal(P, value, l, f.xor(b), r)))
+            true =>
+                λ e r => missed_read(f, b, flat(P, value, v), a, m, map_eq(flat(P, value), v, l.index, nflip(same_reflects(l.index, v).yes(e))).trans(picked_literal(P, value, l, f.xor(b), r))),
         }
     }
 
-    theorem port_known(P: Problem, value: ℕ → ℕ → Bool, b, c, a: Bool, m: a = c, t: Bool): b.xor(c) = t → Dodges(P, value, Says(b), a, select(t, Some(0), None)) {
+    theorem port_known(P: Problem, value: ℕ → ℕ → Bool, b, c, a: Bool, m: a = c, t: Bool):
+        b.xor(c) = t → Dodges(P, value, Says(b), a, select(t, Some(0), None))
+    {
         match t {
             false => λ e => Triv,
-            true => λ e r => missed_known(b, c, a, e, m)
+            true => λ e r => missed_known(b, c, a, e, m),
         }
     }
 
-    theorem port_sound(P: Problem, value: ℕ → ℕ → Bool, u: Use, s: Origin, l: Variable(P), a: Bool): Means(P, value, s, a) → Dodges(P, value, u, a, port(P, u, s, l)) {
+    theorem port_sound(
+        P: Problem, value: ℕ → ℕ → Bool, u: Use, s: Origin, l: Variable(P), a: Bool,
+    ): Means(P, value, s, a) → Dodges(P, value, u, a, port(P, u, s, l)) {
         match u {
             Unused => λ m r => Refl(),
             Says(b) => match s {
                 Known(c) => λ m => port_known(P, value, b, c, a, m, b.xor(c), Refl()),
                 Reads(f, v) => λ m => port_read(P, value, f, b, v, l, a, m, same(l.index, v), Refl()),
-                Outside => λ m => Triv
-            }
+                Outside => λ m => Triv,
+            },
         }
     }
 
@@ -288,77 +345,129 @@ namespace BvDecide {
             None => None,
             Some(s) => match y {
                 None => None,
-                Some(t) => Some(s.bor(t))
-            }
+                Some(t) => Some(s.bor(t)),
+            },
         }
     }
 
     fn Answered(P: Problem, value: ℕ → ℕ → Bool, o: Option<Literals(P)>, Q: Sort) → Sort {
         match o {
             None => Unit,
-            Some(set) => AllFalse(P, value, set) → Q
+            Some(set) => AllFalse(P, value, set) → Q,
         }
     }
 
-    theorem left_part(P: Problem, value: ℕ → ℕ → Bool, s, t: Literals(P), r: AllFalse(P, value, s.bor(t))): AllFalse(P, value, s) { λ i h => r(i, BitVec::bit_at_bor(P.vars + P.vars, s, t, i).trans(map_eq(λ(b: Bool) => b || t.bit_at(i), s.bit_at(i), true, h))) }
+    theorem left_part(
+        P: Problem, value: ℕ → ℕ → Bool, s, t: Literals(P),
+        r: AllFalse(P, value, s.bor(t)),
+    ): AllFalse(P, value, s) {
+        λ i h => r(i, BitVec::bit_at_bor(P.vars + P.vars, s, t, i).trans(map_eq(λ(b: Bool) => b || t.bit_at(i), s.bit_at(i), true, h)))
+    }
 
-    theorem right_part(P: Problem, value: ℕ → ℕ → Bool, s, t: Literals(P), r: AllFalse(P, value, s.bor(t))): AllFalse(P, value, t) { λ i h => r(i, BitVec::bit_at_bor(P.vars + P.vars, s, t, i).trans(map_eq(s.bit_at(i).or(), t.bit_at(i), true, h).trans(Bool::or_true_iff(s.bit_at(i), true).mpr(Inr(Refl()))))) }
+    theorem right_part(
+        P: Problem, value: ℕ → ℕ → Bool, s, t: Literals(P),
+        r: AllFalse(P, value, s.bor(t)),
+    ): AllFalse(P, value, t) {
+        λ i h => r(i, BitVec::bit_at_bor(P.vars + P.vars, s, t, i).trans(map_eq(s.bit_at(i).or(), t.bit_at(i), true, h).trans(Bool::or_true_iff(s.bit_at(i), true).mpr(Inr(Refl())))))
+    }
 
-    theorem union_sound(P: Problem, value: ℕ → ℕ → Bool, x, y: Option<Literals(P)>, A, B: Sort): Answered(P, value, x, A) → Answered(P, value, y, B) → Answered(P, value, union(P, x, y), A ∧ B) {
+    theorem union_sound(P: Problem, value: ℕ → ℕ → Bool, x, y: Option<Literals(P)>, A, B: Sort):
+        Answered(P, value, x, A) → Answered(P, value, y, B) → Answered(P, value, union(P, x, y), A ∧ B)
+    {
         match x {
             None => λ f g => Triv,
             Some(s) => match y {
                 None => λ f g => Triv,
-                Some(t) => λ f g r => ⟨f(left_part(P, value, s, t, r)), g(right_part(P, value, s, t, r))⟩
-            }
+                Some(t) => λ f g r => ⟨f(left_part(P, value, s, t, r)), g(right_part(P, value, s, t, r))⟩,
+            },
         }
     }
 
-    theorem dodges_answered(P: Problem, value: ℕ → ℕ → Bool, u: Use, a: Bool, o: Option<Literals(P)>): Dodges(P, value, u, a, o) → Answered(P, value, o, hit(u, a) = false) {
+    theorem dodges_answered(
+        P: Problem, value: ℕ → ℕ → Bool, u: Use, a: Bool, o: Option<Literals(P)>,
+    ): Dodges(P, value, u, a, o) → Answered(P, value, o, hit(u, a) = false) {
         match o {
             None => λ h => h,
-            Some(set) => λ h => h
+            Some(set) => λ h => h,
         }
     }
 
-    fn Refutes(P: Problem, o: Option<Literals(P)>) → Sort { (value: ℕ → ℕ → Bool) → P.world(value) → Answered(P, value, o, Empty) }
+    fn Refutes(P: Problem, o: Option<Literals(P)>) → Sort {
+        (value: ℕ → ℕ → Bool) → P.world(value) → Answered(P, value, o, Empty)
+    }
 
     fn clause_or(P: Problem, o: Option<Literals(P)>, h: Refutes(P, o), other: Clause(P)) → Clause(P) {
         match o generalizing (h) {
             None => other,
-            Some(set) => Clause::mk(set = set, holds = h)
+            Some(set) => Clause::mk(set = set, holds = h),
         }
     }
 
-    theorem answered_empty(P: Problem, value: ℕ → ℕ → Bool, o: Option<Literals(P)>, Q: Sort, f: Q → Empty): Answered(P, value, o, Q) → Answered(P, value, o, Empty) {
+    theorem answered_empty(
+        P: Problem, value: ℕ → ℕ → Bool, o: Option<Literals(P)>, Q: Sort,
+        f: Q → Empty,
+    ): Answered(P, value, o, Q) → Answered(P, value, o, Empty) {
         match o {
             None => λ h => h,
-            Some(set) => λ h r => f(h(r))
+            Some(set) => λ h r => f(h(r)),
         }
     }
 
-    fn read_port(P: Problem, u: Use, w: Wire, i: ℕ, l: Variable(P)) → Option<Literals(P)> { port(P, u, source(P.stride, w, i), l) }
+    fn read_port(P: Problem, u: Use, w: Wire, i: ℕ, l: Variable(P)) → Option<Literals(P)> {
+        port(P, u, source(P.stride, w, i), l)
+    }
 
-    theorem read_port_sound(P: Problem, value: ℕ → ℕ → Bool, u: Use, w: Wire, i: ℕ, l: Variable(P)): Answered(P, value, read_port(P, u, w, i, l), hit(u, carried(value, w, i)) = false) { dodges_answered(P, value, u, carried(value, w, i), read_port(P, u, w, i, l), port_sound(P, value, u, source(P.stride, w, i), l, carried(value, w, i), source_means(P, value, w, i))) }
+    theorem read_port_sound(P: Problem, value: ℕ → ℕ → Bool, u: Use, w: Wire, i: ℕ, l: Variable(P)):
+        Answered(P, value, read_port(P, u, w, i, l), hit(u, carried(value, w, i)) = false)
+    {
+        dodges_answered(P, value, u, carried(value, w, i), read_port(P, u, w, i, l), port_sound(P, value, u, source(P.stride, w, i), l, carried(value, w, i), source_means(P, value, w, i)))
+    }
 
-    fn instance_set(P: Problem, s: Statement, n: Line(P, s), u: Rule(s.gate), i: ℕ, a, b, c, d: Variable(P)) → Option<Literals(P)> { union(P, union(P, read_port(P, u.p, s.a, i, a), read_port(P, u.q, s.b, i, b)), union(P, read_port(P, u.r, s.c, i, c), read_port(P, u.s, s.d, i, d))) }
+    fn instance_set(
+        P: Problem,
+        s: Statement,
+        n: Line(P, s),
+        u: Rule(s.gate),
+        i: ℕ,
+        a, b, c, d: Variable(P),
+    ) → Option<Literals(P)> {
+        union(P, union(P, read_port(P, u.p, s.a, i, a), read_port(P, u.q, s.b, i, b)), union(P, read_port(P, u.r, s.c, i, c), read_port(P, u.s, s.d, i, d)))
+    }
 
-    theorem instance_sound(P: Problem, s: Statement, n: Line(P, s), u: Rule(s.gate), i: ℕ, a, b, c, d: Variable(P), h: i < s.count): Refutes(P, instance_set(P, s, n, u, i, a, b, c, d)) {
+    theorem instance_sound(
+        P: Problem, s: Statement, n: Line(P, s), u: Rule(s.gate), i: ℕ, a, b, c, d: Variable(P),
+        h: i < s.count,
+    ): Refutes(P, instance_set(P, s, n, u, i, a, b, c, d)) {
         λ value w => {
             let A := hit(u.p, carried(value, s.a, i)) == false;
             let B := hit(u.q, carried(value, s.b, i)) == false;
             let C := hit(u.r, carried(value, s.c, i)) == false;
             let D := hit(u.s, carried(value, s.d, i)) == false;
-            let ab := union_sound(P, value, read_port(P, u.p, s.a, i, a), read_port(P, u.q, s.b, i, b), A, B, read_port_sound(P, value, u.p, s.a, i, a), read_port_sound(P, value, u.q, s.b, i, b));
-            let cd := union_sound(P, value, read_port(P, u.r, s.c, i, c), read_port(P, u.s, s.d, i, d), C, D, read_port_sound(P, value, u.r, s.c, i, c), read_port_sound(P, value, u.s, s.d, i, d));
+            let ab :=
+                union_sound(P, value, read_port(P, u.p, s.a, i, a), read_port(P, u.q, s.b, i, b), A, B, read_port_sound(P, value, u.p, s.a, i, a), read_port_sound(P, value, u.q, s.b, i, b));
+            let cd :=
+                union_sound(P, value, read_port(P, u.r, s.c, i, c), read_port(P, u.s, s.d, i, d), C, D, read_port_sound(P, value, u.r, s.c, i, c), read_port_sound(P, value, u.s, s.d, i, d));
             answered_empty(P, value, instance_set(P, s, n, u, i, a, b, c, d), (A ∧ B) ∧ C ∧ D, λ q => rule_use(s.gate, u, carried(value, s.a, i), carried(value, s.b, i), carried(value, s.c, i), carried(value, s.d, i), n.holds(value, w, i, h), q.left.left, q.left.right, q.right.left, q.right.right), union_sound(P, value, union(P, read_port(P, u.p, s.a, i, a), read_port(P, u.q, s.b, i, b)), union(P, read_port(P, u.r, s.c, i, c), read_port(P, u.s, s.d, i, d)), A ∧ B, C ∧ D, ab, cd))
         }
     }
 
     // The clause a rule gives at position `i` of a line. `a` to `d` are the
     // variables its inputs read. If they aren't, the answer is `other`.
-    fn instance(P: Problem, s: Statement, n: Line(P, s), u: Rule(s.gate), i: ℕ, h: leb(Succ(i), s.count), a, b, c, d: Variable(P), other: Clause(P)) → Clause(P) { clause_or(P, instance_set(P, s, n, u, i, a, b, c, d), instance_sound(P, s, n, u, i, a, b, c, d, le_of_leb(Succ(i), s.count, h)), other) }
+    fn instance(
+        P: Problem,
+        s: Statement,
+        n: Line(P, s),
+        u: Rule(s.gate),
+        i: ℕ,
+        h: leb(Succ(i), s.count),
+        a, b, c, d: Variable(P),
+        other: Clause(P),
+    ) → Clause(P) {
+        clause_or(P, instance_set(P, s, n, u, i, a, b, c, d), instance_sound(P, s, n, u, i, a, b, c, d, le_of_leb(Succ(i), s.count, h)), other)
+    }
 
     // A variable is true or false. This is the clause to fall back on.
-    fn either(P: Problem, v: Variable(P)) → Clause(P) { Clause::mk(set = v.yes.bor(v.no), holds = λ value w r => clash(Eq::trans(v.yes_false(value, left_part(P, value, v.yes, v.no, r)), v.no_false(value, right_part(P, value, v.yes, v.no, r))))) }
+    fn either(P: Problem, v: Variable(P)) → Clause(P) {
+        Clause::mk(set = v.yes.bor(v.no), holds = λ value w r => clash(Eq::trans(v.yes_false(value, left_part(P, value, v.yes, v.no, r)), v.no_false(value, right_part(P, value, v.yes, v.no, r)))))
+    }
 }

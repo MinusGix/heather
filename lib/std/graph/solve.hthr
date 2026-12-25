@@ -13,11 +13,20 @@ namespace FinSet<A: Compare> {
     // The least `s` with `s = f(s)`, for a monotone `f` with `f(u) ⊆ u`.
     fn least(f: FinSet<A> → FinSet<A>, u: FinSet<A>) → FinSet<A> { settle(f, u.size(), []) }
 
-    theorem least_keeps(f: FinSet<A> → FinSet<A>, u: FinSet<A>, P: FinSet<A> → Sort, start: P([]), step: ∀ s: FinSet<A>, P(s) → P(f(s))): P(least(f, u)) {
+    theorem least_keeps(
+        f: FinSet<A> → FinSet<A>, u: FinSet<A>, P: FinSet<A> → Sort,
+        start: P([]),
+        step: ∀ s: FinSet<A>, P(s) → P(f(s)),
+    ): P(least(f, u)) {
         settle::keeps(f, P, step, u.size(), [], start)
     }
 
-    theorem least_le({ f: FinSet<A> → FinSet<A> }, mono: Monotone(f), u: FinSet<A>, { p: FinSet<A> }, h: f(p) ⊆ p): least(f, u) ⊆ p {
+    theorem least_le(
+        { f: FinSet<A> → FinSet<A> },
+        mono: Monotone(f),
+        u: FinSet<A>, { p: FinSet<A> },
+        h: f(p) ⊆ p,
+    ): least(f, u) ⊆ p {
         settle::below(mono, h, u.size(), FinSet::empty_le(p))
     }
 
@@ -29,8 +38,14 @@ namespace FinSet<A: Compare> {
         )
     }
 
-    theorem least_eq({ f: FinSet<A> → FinSet<A> }, mono: Monotone(f), { u: FinSet<A> }, inside: f(u) ⊆ u): f(least(f, u)) = least(f, u) {
-        let both := settle::fixed_below(mono, inside, λ s => (u ∖ s).size(), λ s t => left_lt, u.size(), [], empty_le(u), empty_le(_), size_le(diff_le(u, _)));
+    theorem least_eq(
+        { f: FinSet<A> → FinSet<A> },
+        mono: Monotone(f),
+        { u: FinSet<A> },
+        inside: f(u) ⊆ u,
+    ): f(least(f, u)) = least(f, u) {
+        let both :=
+            settle::fixed_below(mono, inside, λ s => (u ∖ s).size(), λ s t => left_lt, u.size(), [], empty_le(u), empty_le(_), size_le(diff_le(u, _)));
         le_antisymm(both.left, both.right)
     }
 }

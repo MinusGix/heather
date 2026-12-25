@@ -1,16 +1,33 @@
 import spines;
 import k0_subst_cong;
 
-theorem k0_def_eq_delta_intro(env: K0Env, ctx: K0Ctx, id: ℕ, d: K0Decl, body: K0Expr, hwf: K0CtxWF(env, ctx), hget: k0_env_get(env, id) = Some(d), hbody: d.body = Some(body), hok: K0HasType(env, [], body, d.ty)): Derivation(env, ctx, JDefEq(d.ty, K0Const(id), body)) {
+theorem k0_def_eq_delta_intro(
+    env: K0Env, ctx: K0Ctx, id: ℕ, d: K0Decl, body: K0Expr,
+    hwf: K0CtxWF(env, ctx),
+    hget: k0_env_get(env, id) = Some(d),
+    hbody: d.body = Some(body),
+    hok: K0HasType(env, [], body, d.ty),
+): Derivation(env, ctx, JDefEq(d.ty, K0Const(id), body)) {
     let n := maxN(hwf.witness, hok.witness);
     Derivation::mk(Succ(n), DERule(DEEquiv(DEDelta(id, d, Refl(), Refl(), k0_valid_mono(env, hwf.witness, n, boundL(hwf.witness, hok.witness), ctx, JCtxWF, hwf.proof), hget, hbody, k0_valid_mono(env, hok.witness, n, boundR(hwf.witness, hok.witness), [], JHasType(body, d.ty), hok.proof)))))
 }
 
 // Only the regularity component of environment metadata is used here.
 // Share the height induction with the substitution congruence proof.
-theorem k0_ctx_wf_of_def_eq_ty_at(env: K0Env, reg: K0DefEqRegular(env), ctx: K0Ctx, n: ℕ): (a: K0Expr) → (b: K0Expr) → K0Valid(n, env, ctx, JDefEqTy(a, b)) → K0CtxWF(env, ctx) { λ(a, b: K0Expr) => k0_ctx_wf_of_def_eq_ty(env, reg, ctx, n, a, b) }
+theorem k0_ctx_wf_of_def_eq_ty_at(env: K0Env, reg: K0DefEqRegular(env), ctx: K0Ctx, n: ℕ):
+    (a: K0Expr) → (b: K0Expr) → K0Valid(n, env, ctx, JDefEqTy(a, b)) → K0CtxWF(env, ctx)
+{
+    λ(a, b: K0Expr) => k0_ctx_wf_of_def_eq_ty(env, reg, ctx, n, a, b)
+}
 
-theorem fund_ctx_wf_of_def_eq_ty(env: K0Env, reg: K0DefEqRegular(env), ctx: K0Ctx, a, b: K0Expr, h: K0DefEqTy(env, ctx, a, b)): K0CtxWF(env, ctx) { k0_ctx_wf_of_def_eq_ty_at(env, reg, ctx, h.witness, a, b, h.proof) }
+theorem fund_ctx_wf_of_def_eq_ty(
+    env: K0Env,
+    reg: K0DefEqRegular(env),
+    ctx: K0Ctx, a, b: K0Expr,
+    h: K0DefEqTy(env, ctx, a, b),
+): K0CtxWF(env, ctx) {
+    k0_ctx_wf_of_def_eq_ty_at(env, reg, ctx, h.witness, a, b, h.proof)
+}
 
 // The identity holds pointwise for any semantic domain, before passing
 // to the reflexive domain equivalence used in the fundamental lemma.
@@ -19,14 +36,14 @@ fn botEnv<A>(bottom: A) → ℕ → A { λ(i: ℕ) => bottom }
 fn consEnv<A>(v: A, r: ℕ → A) → ℕ → A {
     λ(i: ℕ) => match i {
         0 => v,
-        j + 1 => r(j)
+        j + 1 => r(j),
     }
 }
 
 theorem consEnv_bot_eq<A>(bottom: A, i: ℕ): consEnv(bottom, botEnv(bottom), i) = botEnv(bottom, i) {
     match i {
         0 => Refl(),
-        j + 1 => Refl()
+        j + 1 => Refl(),
     }
 }
 
@@ -52,7 +69,7 @@ fn fundVar(g: ℕ → K0Expr, d, i: ℕ) → K0Expr {
         0 => g(i),
         k + 1 with (ih) => match i {
             0 => K0Var(0),
-            j + 1 => k0_lift(ih(j), 1, 0)
+            j + 1 => k0_lift(ih(j), 1, 0),
         },
     }
 }
@@ -62,7 +79,8 @@ theorem fundVarId(d, i: ℕ): fundVar(K0Var, d, i) = K0Var(i) {
         0 => Refl(),
         k + 1 with (ih) => match i {
             0 => Refl(),
-            j + 1 => chain(under(λ(x: K0Expr) => k0_lift(x, 1, 0), ih(j)), rightCase(j, 0, K0Var(j), K0Var(1 + j), nn(j), lt_or_ge(j, 0))),
+            j + 1 =>
+                chain(under(λ(x: K0Expr) => k0_lift(x, 1, 0), ih(j)), rightCase(j, 0, K0Var(j), K0Var(1 + j), nn(j), lt_or_ge(j, 0))),
         },
     }
 }
@@ -94,32 +112,40 @@ fn FundJudge(env: K0Env, m: FundModel, c: K0Ctx, r: ℕ → m.D, g, f: ℕ → K
     }
 }
 
-fn FundGoal(env: K0Env, m: FundModel, src: K0Ctx, j: K0Judge) → Sort { (dst: K0Ctx, r: ℕ → m.D, g, f: ℕ → K0Expr) → m.sub(dst, src, r, g, f) → FundJudge(env, m, dst, r, g, f, j) }
+fn FundGoal(env: K0Env, m: FundModel, src: K0Ctx, j: K0Judge) → Sort {
+    (dst: K0Ctx, r: ℕ → m.D, g, f: ℕ → K0Expr) → m.sub(dst, src, r, g, f) → FundJudge(env, m, dst, r, g, f, j)
+}
 
-fn FundPrefixAt(e0, env: K0Env, m: FundModel, n: ℕ) → Sort { (src: K0Ctx, j: K0Judge) → K0Valid(n, e0, src, j) → FundGoal(env, m, src, j) }
+fn FundPrefixAt(e0, env: K0Env, m: FundModel, n: ℕ) → Sort {
+    (src: K0Ctx, j: K0Judge) → K0Valid(n, e0, src, j) → FundGoal(env, m, src, j)
+}
 
 fn ConstSlot(env: K0Env, m: FundModel, i: ℕ, d: K0Decl, c: K0Ctx) → Sort {
     let v := evalBot(m, d.ty);
     And::<m.deq(m.pTy(v), v), And::<K0DefEqTy(env, c, d.ty, d.ty), And::<m.ty(c, d.ty, d.ty, v), m.tm(c, d.ty, K0Const(i), K0Const(i), m.delta(i))>>>
 }
 
-fn ConstRel(env: K0Env, m: FundModel, k: ℕ) → Sort { (i: ℕ, d: K0Decl) → i < k → k0_env_get(env, i) = Some(d) → (c: K0Ctx) → K0CtxWF(env, c) → ConstSlot(env, m, i, d, c) }
+fn ConstRel(env: K0Env, m: FundModel, k: ℕ) → Sort {
+    (i: ℕ, d: K0Decl) → i < k → k0_env_get(env, i) = Some(d) → (c: K0Ctx) → K0CtxWF(env, c) → ConstSlot(env, m, i, d, c)
+}
 
 fn EnvPrefix(e0, env: K0Env, k: ℕ) → Sort { And::<K0EnvExt(e0, env), len(e0) <= k> }
 
-fn FundStep(e0, env: K0Env, m: FundModel, n: ℕ, c: K0Ctx, j: K0Judge) → Sort { K0Step(e0, K0Valid(n, e0), c, j) → FundGoal(env, m, c, j) }
+fn FundStep(e0, env: K0Env, m: FundModel, n: ℕ, c: K0Ctx, j: K0Judge) → Sort {
+    K0Step(e0, K0Valid(n, e0), c, j) → FundGoal(env, m, c, j)
+}
 
 fn deltaBody(m: FundModel, t: K0Expr, o: Option<K0Expr>) → m.D {
     match o {
         None => m.bottom,
-        Some(b) => m.proj(evalBot(m, t), evalBot(m, b))
+        Some(b) => m.proj(evalBot(m, t), evalBot(m, b)),
     }
 }
 
 fn deltaSlot(m: FundModel, o: Option<K0Decl>) → m.D {
     match o {
         None => m.bottom,
-        Some(d) => deltaBody(m, d.ty, d.body)
+        Some(d) => deltaBody(m, d.ty, d.body),
     }
 }
 
@@ -144,7 +170,7 @@ struct FundArgs {
     lvl: ℕ,
     fst: K0Expr,
     snd: K0Expr,
-    third: K0Expr
+    third: K0Expr,
 }
 
 fn fundArgs(x: K0Expr) → FundArgs {
@@ -160,7 +186,9 @@ fn fundArgs(x: K0Expr) → FundArgs {
     }
 }
 
-fn familyParts(env: K0Env, c: K0Ctx, a, b: K0Expr, y: FundArgs) → Sort { And::<K0DefEqTy(env, c, a, y.fst), K0DefEqTy(env, [a, ..c], b, y.snd)> }
+fn familyParts(env: K0Env, c: K0Ctx, a, b: K0Expr, y: FundArgs) → Sort {
+    And::<K0DefEqTy(env, c, a, y.fst), K0DefEqTy(env, [a, ..c], b, y.snd)>
+}
 
 fn fundParts(env: K0Env, c: K0Ctx, x, y: K0Expr) → Sort {
     let z := fundArgs(y);
@@ -170,8 +198,10 @@ fn fundParts(env: K0Env, c: K0Ctx, x, y: K0Expr) → Sort {
         K0W(a, b) => familyParts(env, c, a, b, z),
         K0Sum(a, b) => And::<K0DefEqTy(env, c, a, z.fst), K0DefEqTy(env, c, b, z.snd)>,
         K0Squash(a) => K0DefEqTy(env, c, a, z.fst),
-        K0Id(a, b, t) => And::<K0DefEqTy(env, c, a, z.fst), And::<K0DefEq(env, c, a, b, z.snd), K0DefEq(env, c, a, t, z.third)>>,
-        K0Wf(l, a, b) => And::<(l = z.lvl), And::<K0DefEq(env, c, K0Sort(l), a, z.fst), K0DefEq(env, [a, ..c], K0Nat, b, z.snd)>>,
+        K0Id(a, b, t) =>
+            And::<K0DefEqTy(env, c, a, z.fst), And::<K0DefEq(env, c, a, b, z.snd), K0DefEq(env, c, a, t, z.third)>>,
+        K0Wf(l, a, b) =>
+            And::<(l = z.lvl), And::<K0DefEq(env, c, K0Sort(l), a, z.fst), K0DefEq(env, [a, ..c], K0Nat, b, z.snd)>>,
         _ => Empty,
     }
 }
@@ -206,11 +236,21 @@ struct FundLaws(env: K0Env, m: FundModel) {
     head: (c: K0Ctx, a, b: K0Expr) → former(a) → m.ty(c, a, b, evalBot(m, a)) → FundHead(env, c, a, b),
 }
 
-theorem fund_prefix_at(e0, env: K0Env, wf: K0EnvWF(env), m: FundModel, laws: FundLaws(env, m), k: ℕ, p: EnvPrefix(e0, env, k), cr: ConstRel(env, m, k), n: ℕ): FundPrefixAt(e0, env, m, n) {
+theorem fund_prefix_at(
+    e0, env: K0Env,
+    wf: K0EnvWF(env),
+    m: FundModel,
+    laws: FundLaws(env, m),
+    k: ℕ,
+    p: EnvPrefix(e0, env, k),
+    cr: ConstRel(env, m, k),
+    n: ℕ,
+): FundPrefixAt(e0, env, m, n) {
     match n {
         0 => λ(c: K0Ctx, j: K0Judge, h: Empty) => ElimEmpty(λ(z: Empty) => FundGoal(env, m, c, j), h),
         i + 1 with (ih) => λ(c: K0Ctx, j: K0Judge) => match j {
-            JCtxWF => λ(st: CtxWFStep(e0, K0Valid(i, e0), c), dst: K0Ctx, r: ℕ → m.D, g, f: ℕ → K0Expr, sub: m.sub(dst, c, r, g, f)) => Triv,
+            JCtxWF =>
+                λ(st: CtxWFStep(e0, K0Valid(i, e0), c), dst: K0Ctx, r: ℕ → m.D, g, f: ℕ → K0Expr, sub: m.sub(dst, c, r, g, f)) => Triv,
             JHasType(e, t) => laws.ht(e0, k, i, wf, p, cr, ih, c, e, t),
             JDefEqTy(a, b) => laws.deTy(e0, k, i, wf, p, ih, c, a, b),
             JDefEq(t, a, b) => laws.de(e0, k, i, wf, p, cr, ih, c, t, a, b),
@@ -218,19 +258,75 @@ theorem fund_prefix_at(e0, env: K0Env, wf: K0EnvWF(env), m: FundModel, laws: Fun
     }
 }
 
-theorem fund_hasType_prefix(e0, env: K0Env, wf: K0EnvWF(env), m: FundModel, laws: FundLaws(env, m), k: ℕ, p: EnvPrefix(e0, env, k), cr: ConstRel(env, m, k), src: K0Ctx, e, t: K0Expr, h: K0HasType(e0, src, e, t), dst: K0Ctx, r: ℕ → m.D, g, f: ℕ → K0Expr, sub: m.sub(dst, src, r, g, f)): FundDefEq(env, m, dst, r, g, f, t, e, e) { fund_prefix_at(e0, env, wf, m, laws, k, p, cr, h.witness, src, JHasType(e, t), h.proof, dst, r, g, f, sub) }
+theorem fund_hasType_prefix(
+    e0, env: K0Env,
+    wf: K0EnvWF(env),
+    m: FundModel,
+    laws: FundLaws(env, m),
+    k: ℕ,
+    p: EnvPrefix(e0, env, k),
+    cr: ConstRel(env, m, k),
+    src: K0Ctx, e, t: K0Expr,
+    h: K0HasType(e0, src, e, t),
+    dst: K0Ctx, r: ℕ → m.D, g, f: ℕ → K0Expr,
+    sub: m.sub(dst, src, r, g, f),
+): FundDefEq(env, m, dst, r, g, f, t, e, e) {
+    fund_prefix_at(e0, env, wf, m, laws, k, p, cr, h.witness, src, JHasType(e, t), h.proof, dst, r, g, f, sub)
+}
 
-theorem fund_defEqTy_prefix(e0, env: K0Env, wf: K0EnvWF(env), m: FundModel, laws: FundLaws(env, m), k: ℕ, p: EnvPrefix(e0, env, k), cr: ConstRel(env, m, k), src: K0Ctx, a, b: K0Expr, h: K0DefEqTy(e0, src, a, b), dst: K0Ctx, r: ℕ → m.D, g, f: ℕ → K0Expr, sub: m.sub(dst, src, r, g, f)): FundDefEqTy(env, m, dst, r, g, f, a, b) { fund_prefix_at(e0, env, wf, m, laws, k, p, cr, h.witness, src, JDefEqTy(a, b), h.proof, dst, r, g, f, sub) }
+theorem fund_defEqTy_prefix(
+    e0, env: K0Env,
+    wf: K0EnvWF(env),
+    m: FundModel,
+    laws: FundLaws(env, m),
+    k: ℕ,
+    p: EnvPrefix(e0, env, k),
+    cr: ConstRel(env, m, k),
+    src: K0Ctx, a, b: K0Expr,
+    h: K0DefEqTy(e0, src, a, b),
+    dst: K0Ctx, r: ℕ → m.D, g, f: ℕ → K0Expr,
+    sub: m.sub(dst, src, r, g, f),
+): FundDefEqTy(env, m, dst, r, g, f, a, b) {
+    fund_prefix_at(e0, env, wf, m, laws, k, p, cr, h.witness, src, JDefEqTy(a, b), h.proof, dst, r, g, f, sub)
+}
 
-theorem fund_defEq_prefix(e0, env: K0Env, wf: K0EnvWF(env), m: FundModel, laws: FundLaws(env, m), k: ℕ, p: EnvPrefix(e0, env, k), cr: ConstRel(env, m, k), src: K0Ctx, t, a, b: K0Expr, h: K0DefEq(e0, src, t, a, b), dst: K0Ctx, r: ℕ → m.D, g, f: ℕ → K0Expr, sub: m.sub(dst, src, r, g, f)): FundDefEq(env, m, dst, r, g, f, t, a, b) { fund_prefix_at(e0, env, wf, m, laws, k, p, cr, h.witness, src, JDefEq(t, a, b), h.proof, dst, r, g, f, sub) }
+theorem fund_defEq_prefix(
+    e0, env: K0Env,
+    wf: K0EnvWF(env),
+    m: FundModel,
+    laws: FundLaws(env, m),
+    k: ℕ,
+    p: EnvPrefix(e0, env, k),
+    cr: ConstRel(env, m, k),
+    src: K0Ctx, t, a, b: K0Expr,
+    h: K0DefEq(e0, src, t, a, b),
+    dst: K0Ctx, r: ℕ → m.D, g, f: ℕ → K0Expr,
+    sub: m.sub(dst, src, r, g, f),
+): FundDefEq(env, m, dst, r, g, f, t, a, b) {
+    fund_prefix_at(e0, env, wf, m, laws, k, p, cr, h.witness, src, JDefEq(t, a, b), h.proof, dst, r, g, f, sub)
+}
 
-theorem deltaInf_none_eq_bot(env: K0Env, m: FundModel, laws: FundLaws(env, m), i: ℕ, d: K0Decl, get: k0_env_get(env, i) = Some(d), none: d.body = None): m.deq(m.delta(i), m.bottom) {
-    let h := J(λ(o: Option<K0Decl>, p: k0_env_get(env, i) = o) => m.deq(m.delta(i), deltaSlot(m, o)), laws.unfold(i), get);
+theorem deltaInf_none_eq_bot(
+    env: K0Env, m: FundModel,
+    laws: FundLaws(env, m),
+    i: ℕ, d: K0Decl,
+    get: k0_env_get(env, i) = Some(d),
+    none: d.body = None,
+): m.deq(m.delta(i), m.bottom) {
+    let h :=
+        J(λ(o: Option<K0Decl>, p: k0_env_get(env, i) = o) => m.deq(m.delta(i), deltaSlot(m, o)), laws.unfold(i), get);
     J(λ(o: Option<K0Expr>, p: d.body = o) => m.deq(m.delta(i), deltaBody(m, d.ty, o)), h, none)
 }
 
-theorem deltaInf_some_eq_pD(env: K0Env, m: FundModel, laws: FundLaws(env, m), i: ℕ, d: K0Decl, b: K0Expr, get: k0_env_get(env, i) = Some(d), some: d.body = Some(b)): m.deq(m.delta(i), m.proj(evalBot(m, d.ty), evalBot(m, b))) {
-    let h := J(λ(o: Option<K0Decl>, p: k0_env_get(env, i) = o) => m.deq(m.delta(i), deltaSlot(m, o)), laws.unfold(i), get);
+theorem deltaInf_some_eq_pD(
+    env: K0Env, m: FundModel,
+    laws: FundLaws(env, m),
+    i: ℕ, d: K0Decl, b: K0Expr,
+    get: k0_env_get(env, i) = Some(d),
+    some: d.body = Some(b),
+): m.deq(m.delta(i), m.proj(evalBot(m, d.ty), evalBot(m, b))) {
+    let h :=
+        J(λ(o: Option<K0Decl>, p: k0_env_get(env, i) = o) => m.deq(m.delta(i), deltaSlot(m, o)), laws.unfold(i), get);
     J(λ(o: Option<K0Expr>, p: d.body = o) => m.deq(m.delta(i), deltaBody(m, d.ty, o)), h, some)
 }
 
@@ -244,7 +340,10 @@ theorem fundTakeLen(env: K0Env, i: ℕ): len(take(env, i)) <= i {
     }
 }
 
-theorem fundTermId(m: FundModel, c: K0Ctx, t, a, b: K0Expr, h: m.tm(c, fSub(t, K0Var), fSub(a, K0Var), fSub(b, K0Var), evalBot(m, a))): m.tm(c, t, a, b, evalBot(m, a)) {
+theorem fundTermId(
+    m: FundModel, c: K0Ctx, t, a, b: K0Expr,
+    h: m.tm(c, fSub(t, K0Var), fSub(a, K0Var), fSub(b, K0Var), evalBot(m, a)),
+): m.tm(c, t, a, b, evalBot(m, a)) {
     let x := fSub(a, K0Var);
     let y := fSub(b, K0Var);
     let ht := J(λ(u: K0Expr, p: fSub(t, K0Var) = u) => m.tm(c, u, x, y, evalBot(m, a)), h, fSubId(t));
@@ -252,28 +351,50 @@ theorem fundTermId(m: FundModel, c: K0Ctx, t, a, b: K0Expr, h: m.tm(c, fSub(t, K
     J(λ(u: K0Expr, p: y = u) => m.tm(c, t, a, u, evalBot(m, a)), hx, fSubId(b))
 }
 
-theorem fundSorted(env: K0Env, m: FundModel, laws: FundLaws(env, m), c: K0Ctx, a: K0Expr, l: ℕ, hp: m.deq(m.pTy(evalBot(m, a)), evalBot(m, a)), h: FundDefEq(env, m, c, botEnv(m.bottom), K0Var, K0Var, K0Sort(l), a, a)): And::<K0DefEqTy(env, c, a, a), m.ty(c, a, a, evalBot(m, a))> {
+theorem fundSorted(
+    env: K0Env, m: FundModel,
+    laws: FundLaws(env, m),
+    c: K0Ctx, a: K0Expr, l: ℕ,
+    hp: m.deq(m.pTy(evalBot(m, a)), evalBot(m, a)),
+    h: FundDefEq(env, m, c, botEnv(m.bottom), K0Var, K0Var, K0Sort(l), a, a),
+): And::<K0DefEqTy(env, c, a, a), m.ty(c, a, a, evalBot(m, a))> {
     let x := fSub(a, K0Var);
     let eq := k0_def_eq_ty_of_sort(env, c, l, x, x, h.right.right.left);
     let rt := laws.asType(c, l, x, evalBot(m, a), hp, h.right.right.right);
     J(λ(u: K0Expr, p: x = u) => And::<K0DefEqTy(env, c, u, u), m.ty(c, u, u, evalBot(m, a))>, ⟨eq, rt⟩, fSubId(a))
 }
 
-theorem constRelBody(env: K0Env, wf: K0EnvWF(env), m: FundModel, laws: FundLaws(env, m), i: ℕ, d: K0Decl, get: k0_env_get(env, i) = Some(d), cr: ConstRel(env, m, i), c: K0Ctx, cwf: K0CtxWF(env, c), hp: m.deq(m.pTy(evalBot(m, d.ty)), evalBot(m, d.ty)), rt: m.ty(c, d.ty, d.ty, evalBot(m, d.ty)), o: Option<K0Expr>): d.body = o → m.tm(c, d.ty, K0Const(i), K0Const(i), m.delta(i)) {
+theorem constRelBody(
+    env: K0Env,
+    wf: K0EnvWF(env),
+    m: FundModel,
+    laws: FundLaws(env, m),
+    i: ℕ, d: K0Decl,
+    get: k0_env_get(env, i) = Some(d),
+    cr: ConstRel(env, m, i),
+    c: K0Ctx,
+    cwf: K0CtxWF(env, c),
+    hp: m.deq(m.pTy(evalBot(m, d.ty)), evalBot(m, d.ty)),
+    rt: m.ty(c, d.ty, d.ty, evalBot(m, d.ty)),
+    o: Option<K0Expr>,
+): d.body = o → m.tm(c, d.ty, K0Const(i), K0Const(i), m.delta(i)) {
     match o {
-        None => λ(q: d.body = None) => laws.mono(c, d.ty, K0Const(i), m.delta(i), m.bottom, deltaInf_none_eq_bot(env, m, laws, i, d, get, q), laws.bot(c, d.ty, K0Const(i))),
+        None =>
+            λ(q: d.body = None) => laws.mono(c, d.ty, K0Const(i), m.delta(i), m.bottom, deltaInf_none_eq_bot(env, m, laws, i, d, get, q), laws.bot(c, d.ty, K0Const(i))),
         Some(b) => λ(q: d.body = Some(b)) => {
             let old := take(env, i);
             let h := wf(i, d, get).body(b, q);
             let ext := k0_env_take_ext(env, i);
             let hb := k0_has_type_ext(old, env, ext, [], b, d.ty, h);
-            let f := fund_hasType_prefix(old, env, wf, m, laws, i, ⟨ext, fundTakeLen(env, i)⟩, cr, [], b, d.ty, h, c, botEnv(m.bottom), K0Var, K0Var, laws.nilSub(c, cwf));
+            let f :=
+                fund_hasType_prefix(old, env, wf, m, laws, i, ⟨ext, fundTakeLen(env, i)⟩, cr, [], b, d.ty, h, c, botEnv(m.bottom), K0Var, K0Var, laws.nilSub(c, cwf));
             let rb := fundTermId(m, c, d.ty, b, b, f.right.right.right);
             let u := evalBot(m, d.ty);
             let v := evalBot(m, b);
             let pv := laws.typed(b, d.ty, hb);
             let de := laws.chain(m.delta(i), m.proj(u, v), v, deltaInf_some_eq_pD(env, m, laws, i, d, b, get, q), pv);
-            let bodyEq := trans<Option<K0Expr>>(cong_fn<Option<K0Decl>, Option<K0Expr>>(λ(s: Option<K0Decl>) => bind(s, λ(z: K0Decl) => z.body), get), q);
+            let bodyEq :=
+                trans<Option<K0Expr>>(cong_fn<Option<K0Decl>, Option<K0Expr>>(λ(s: Option<K0Decl>) => bind(s, λ(z: K0Decl) => z.body), get), q);
             let red := k0_reduces_head_a(env, K0Const(i), b, RedDelta(i, b, Refl(), Refl(), bodyEq));
             let eq := k0_def_eq_delta_intro(env, c, i, d, b, cwf, get, q, hb);
             let bb := k0_def_eq_refl(env, c, b, d.ty, laws.reg(c, d.ty, K0Const(i), b, eq).right);
@@ -285,13 +406,25 @@ theorem constRelBody(env: K0Env, wf: K0EnvWF(env), m: FundModel, laws: FundLaws(
     }
 }
 
-theorem constRel_step_slot(env: K0Env, wf: K0EnvWF(env), m: FundModel, laws: FundLaws(env, m), k, i: ℕ, d: K0Decl, hid: i = k, get: k0_env_get(env, i) = Some(d), cr: ConstRel(env, m, k), c: K0Ctx, cwf: K0CtxWF(env, c)): ConstSlot(env, m, i, d, c) {
+theorem constRel_step_slot(
+    env: K0Env,
+    wf: K0EnvWF(env),
+    m: FundModel,
+    laws: FundLaws(env, m),
+    k, i: ℕ, d: K0Decl,
+    hid: i = k,
+    get: k0_env_get(env, i) = Some(d),
+    cr: ConstRel(env, m, k),
+    c: K0Ctx,
+    cwf: K0CtxWF(env, c),
+): ConstSlot(env, m, i, d, c) {
     let earlier := J(λ(j: ℕ, p: k = j) => ConstRel(env, m, j), cr, sym<ℕ>(hid));
     let slot := wf(i, d, get);
     let old := take(env, i);
     let ext := k0_env_take_ext(env, i);
     let t := K0Sort(slot.level);
-    let f := fund_hasType_prefix(old, env, wf, m, laws, i, ⟨ext, fundTakeLen(env, i)⟩, earlier, [], d.ty, t, slot.valid, c, botEnv(m.bottom), K0Var, K0Var, laws.nilSub(c, cwf));
+    let f :=
+        fund_hasType_prefix(old, env, wf, m, laws, i, ⟨ext, fundTakeLen(env, i)⟩, earlier, [], d.ty, t, slot.valid, c, botEnv(m.bottom), K0Var, K0Var, laws.nilSub(c, cwf));
     let hp := laws.sort([], d.ty, slot.level, k0_has_type_ext(old, env, ext, [], d.ty, t, slot.valid));
     let rt := fundSorted(env, m, laws, c, d.ty, slot.level, hp, f);
     let rc := constRelBody(env, wf, m, laws, i, d, get, earlier, c, cwf, hp, rt.right, d.body, Refl());
@@ -300,63 +433,110 @@ theorem constRel_step_slot(env: K0Env, wf: K0EnvWF(env), m: FundModel, laws: Fun
 
 theorem constRel_all(env: K0Env, wf: K0EnvWF(env), m: FundModel, laws: FundLaws(env, m), k: ℕ): ConstRel(env, m, k) {
     match k {
-        0 => λ(i: ℕ, d: K0Decl, h: i < 0, get: k0_env_get(env, i) = Some(d), c: K0Ctx, cwf: K0CtxWF(env, c)) => impossible<ConstSlot(env, m, i, d, c)>(i, 0, h, nn(i)),
+        0 =>
+            λ(i: ℕ, d: K0Decl, h: i < 0, get: k0_env_get(env, i) = Some(d), c: K0Ctx, cwf: K0CtxWF(env, c)) => impossible<ConstSlot(env, m, i, d, c)>(i, 0, h, nn(i)),
         n + 1 with (ih) => λ(i: ℕ, d: K0Decl, h: i < Succ(n), get: k0_env_get(env, i) = Some(d), c: K0Ctx, cwf: K0CtxWF(env, c)) => match lt_or_ge(i, n) {
             Inl(lt) => ih(i, d, lt, get, c, cwf),
-            Inr(ge) => constRel_step_slot(env, wf, m, laws, n, i, d, antisym(i, n, lower(i, n, h), ge), get, ih, c, cwf),
+            Inr(ge) =>
+                constRel_step_slot(env, wf, m, laws, n, i, d, antisym(i, n, lower(i, n, h), ge), get, ih, c, cwf),
         },
     }
 }
 
-theorem relSubst_id_of_ctxWF_at(env: K0Env, wf: K0EnvWF(env), m: FundModel, laws: FundLaws(env, m), cr: ConstRel(env, m, len(env)), n: ℕ): (c: K0Ctx) → K0Valid(n, env, c, JCtxWF) → RelId(m, c) {
+theorem relSubst_id_of_ctxWF_at(
+    env: K0Env,
+    wf: K0EnvWF(env),
+    m: FundModel,
+    laws: FundLaws(env, m),
+    cr: ConstRel(env, m, len(env)),
+    n: ℕ,
+): (c: K0Ctx) → K0Valid(n, env, c, JCtxWF) → RelId(m, c) {
     match n {
         0 => λ(c: K0Ctx, h: Empty) => ElimEmpty(λ(z: Empty) => RelId(m, c), h),
         i + 1 with (ih) => λ(c: K0Ctx, h: CtxWFStep(env, K0Valid(i, env), c)) => match h {
-            CWNil(eq) => J(λ(x: K0Ctx, p: Nil<K0Expr> = x) => RelId(m, x), laws.nilSub([], k0_ctx_wf_nil(env)), sym<K0Ctx>(eq)),
+            CWNil(eq) =>
+                J(λ(x: K0Ctx, p: Nil<K0Expr> = x) => RelId(m, x), laws.nilSub([], k0_ctx_wf_nil(env)), sym<K0Ctx>(eq)),
             CWCons(base, a, l, eq, hb, ha) => {
                 let sub := ih(base, hb);
                 let r := botEnv(m.bottom);
                 let t := K0Sort(l);
                 let ht: Derivation(env, base, JHasType(a, t)) := Derivation::mk(i, ha);
-                let f := fund_hasType_prefix(env, env, wf, m, laws, len(env), ⟨sameEnv(env), sameLe(len(env))⟩, cr, base, a, t, ht, base, r, K0Var, K0Var, sub);
+                let f :=
+                    fund_hasType_prefix(env, env, wf, m, laws, len(env), ⟨sameEnv(env), sameLe(len(env))⟩, cr, base, a, t, ht, base, r, K0Var, K0Var, sub);
                 let hp := laws.sort(base, a, l, ht);
                 let rt := fundSorted(env, m, laws, base, a, l, hp, f);
                 let lifted := laws.liftSub(base, a, l, sub, ht, hp, rt.left, rt.right);
                 let v := [a, ..base];
-                let fixed := laws.extSub(v, consEnv(m.bottom, r), r, fundVar(K0Var, 1), K0Var, consEnv_bot_eq(m.bottom), fundVarId(1), lifted);
+                let fixed :=
+                    laws.extSub(v, consEnv(m.bottom, r), r, fundVar(K0Var, 1), K0Var, consEnv_bot_eq(m.bottom), fundVarId(1), lifted);
                 J(λ(x: K0Ctx, p: v = x) => RelId(m, x), fixed, sym<K0Ctx>(eq))
             },
         },
     }
 }
 
-theorem relSubst_id_of_ctxWF(env: K0Env, wf: K0EnvWF(env), m: FundModel, laws: FundLaws(env, m), c: K0Ctx, h: K0CtxWF(env, c)): RelId(m, c) { relSubst_id_of_ctxWF_at(env, wf, m, laws, constRel_all(env, wf, m, laws, len(env)), h.witness, c, h.proof) }
+theorem relSubst_id_of_ctxWF(
+    env: K0Env,
+    wf: K0EnvWF(env),
+    m: FundModel,
+    laws: FundLaws(env, m),
+    c: K0Ctx,
+    h: K0CtxWF(env, c),
+): RelId(m, c) {
+    relSubst_id_of_ctxWF_at(env, wf, m, laws, constRel_all(env, wf, m, laws, len(env)), h.witness, c, h.proof)
+}
 
-theorem fund_hasType(env: K0Env, wf: K0EnvWF(env), m: FundModel, laws: FundLaws(env, m), c: K0Ctx, e, t: K0Expr, h: K0HasType(env, c, e, t)): m.tm(c, t, e, e, evalBot(m, e)) {
+theorem fund_hasType(
+    env: K0Env,
+    wf: K0EnvWF(env),
+    m: FundModel,
+    laws: FundLaws(env, m),
+    c: K0Ctx, e, t: K0Expr,
+    h: K0HasType(env, c, e, t),
+): m.tm(c, t, e, e, evalBot(m, e)) {
     let sub := relSubst_id_of_ctxWF(env, wf, m, laws, c, k0_ctx_wf_of_has_type(env, c, e, t, h));
-    let f := fund_hasType_prefix(env, env, wf, m, laws, len(env), ⟨sameEnv(env), sameLe(len(env))⟩, constRel_all(env, wf, m, laws, len(env)), c, e, t, h, c, botEnv(m.bottom), K0Var, K0Var, sub);
+    let f :=
+        fund_hasType_prefix(env, env, wf, m, laws, len(env), ⟨sameEnv(env), sameLe(len(env))⟩, constRel_all(env, wf, m, laws, len(env)), c, e, t, h, c, botEnv(m.bottom), K0Var, K0Var, sub);
     fundTermId(m, c, t, e, e, f.right.right.right)
 }
 
-theorem fund_defEqTy(env: K0Env, wf: K0EnvWF(env), m: FundModel, laws: FundLaws(env, m), c: K0Ctx, a, b: K0Expr, h: K0DefEqTy(env, c, a, b)): m.ty(c, a, b, evalBot(m, a)) {
+theorem fund_defEqTy(
+    env: K0Env,
+    wf: K0EnvWF(env),
+    m: FundModel,
+    laws: FundLaws(env, m),
+    c: K0Ctx, a, b: K0Expr,
+    h: K0DefEqTy(env, c, a, b),
+): m.ty(c, a, b, evalBot(m, a)) {
     let sub := relSubst_id_of_ctxWF(env, wf, m, laws, c, fund_ctx_wf_of_def_eq_ty(env, laws.reg, c, a, b, h));
-    let f := fund_defEqTy_prefix(env, env, wf, m, laws, len(env), ⟨sameEnv(env), sameLe(len(env))⟩, constRel_all(env, wf, m, laws, len(env)), c, a, b, h, c, botEnv(m.bottom), K0Var, K0Var, sub);
+    let f :=
+        fund_defEqTy_prefix(env, env, wf, m, laws, len(env), ⟨sameEnv(env), sameLe(len(env))⟩, constRel_all(env, wf, m, laws, len(env)), c, a, b, h, c, botEnv(m.bottom), K0Var, K0Var, sub);
     let x := fSub(a, K0Var);
     let y := fSub(b, K0Var);
     let eq := J(λ(u: K0Expr, p: x = u) => m.ty(c, u, y, evalBot(m, a)), f.right, fSubId(a));
     J(λ(u: K0Expr, p: y = u) => m.ty(c, a, u, evalBot(m, a)), eq, fSubId(b))
 }
 
-theorem fund_defEq(env: K0Env, wf: K0EnvWF(env), m: FundModel, laws: FundLaws(env, m), c: K0Ctx, t, a, b: K0Expr, h: K0DefEq(env, c, t, a, b)): m.tm(c, t, a, b, evalBot(m, a)) {
+theorem fund_defEq(
+    env: K0Env,
+    wf: K0EnvWF(env),
+    m: FundModel,
+    laws: FundLaws(env, m),
+    c: K0Ctx, t, a, b: K0Expr,
+    h: K0DefEq(env, c, t, a, b),
+): m.tm(c, t, a, b, evalBot(m, a)) {
     let ht := laws.reg(c, t, a, b, h).left;
     let sub := relSubst_id_of_ctxWF(env, wf, m, laws, c, k0_ctx_wf_of_has_type(env, c, a, t, ht));
-    let f := fund_defEq_prefix(env, env, wf, m, laws, len(env), ⟨sameEnv(env), sameLe(len(env))⟩, constRel_all(env, wf, m, laws, len(env)), c, t, a, b, h, c, botEnv(m.bottom), K0Var, K0Var, sub);
+    let f :=
+        fund_defEq_prefix(env, env, wf, m, laws, len(env), ⟨sameEnv(env), sameLe(len(env))⟩, constRel_all(env, wf, m, laws, len(env)), c, t, a, b, h, c, botEnv(m.bottom), K0Var, K0Var, sub);
     fundTermId(m, c, t, a, b, f.right.right.right)
 }
 
 // A type former cannot be the source of a head redex or scrutinee
 // congruence. This fragment of determinism suffices for all seven heads.
-theorem formerCast(a: K0Expr, f: former(a), { x: K0Expr }, eq: a = x): former(x) { J(λ(z: K0Expr, p: a = z) => former(z), f, eq) }
+theorem formerCast(a: K0Expr, f: former(a), { x: K0Expr }, eq: a = x): former(x) {
+    J(λ(z: K0Expr, p: a = z) => former(z), f, eq)
+}
 
 theorem fundClash(a, b: K0Expr, h: Empty): a = b { ElimEmpty(λ(z: Empty) => a = b, h) }
 
@@ -407,7 +587,15 @@ theorem formerRigid(env: K0Env, a: K0Expr, f: former(a), n: ℕ): (b: K0Expr) �
     }
 }
 
-theorem formerParts(env: K0Env, wf: K0EnvWF(env), m: FundModel, laws: FundLaws(env, m), c: K0Ctx, a, b: K0Expr, fa: former(a), fb: former(b), h: K0DefEqTy(env, c, a, b)): fundParts(env, c, a, b) {
+theorem formerParts(
+    env: K0Env,
+    wf: K0EnvWF(env),
+    m: FundModel,
+    laws: FundLaws(env, m),
+    c: K0Ctx, a, b: K0Expr,
+    fa: former(a), fb: former(b),
+    h: K0DefEqTy(env, c, a, b),
+): fundParts(env, c, a, b) {
     let r := fund_defEqTy(env, wf, m, laws, c, a, b, h);
     let v := laws.head(c, a, b, fa, r);
     let left := formerRigid(env, a, fa, v.left.witness, v.x, v.left.proof);
@@ -416,24 +604,92 @@ theorem formerParts(env: K0Env, wf: K0EnvWF(env), m: FundModel, laws: FundLaws(e
     J(λ(y: K0Expr, q: v.y = y) => fundParts(env, c, a, y), p, flip(right))
 }
 
-theorem k0_def_eq_ty_pi_inj(env: K0Env, wf: K0EnvWF(env), m: FundModel, laws: FundLaws(env, m), c: K0Ctx, a, b, d, e: K0Expr, h: K0DefEqTy(env, c, K0Pi(a, b), K0Pi(d, e))): And::<K0DefEqTy(env, c, a, d), K0DefEqTy(env, [a, ..c], b, e)> { formerParts(env, wf, m, laws, c, K0Pi(a, b), K0Pi(d, e), Triv, Triv, h) }
+theorem k0_def_eq_ty_pi_inj(
+    env: K0Env,
+    wf: K0EnvWF(env),
+    m: FundModel,
+    laws: FundLaws(env, m),
+    c: K0Ctx, a, b, d, e: K0Expr,
+    h: K0DefEqTy(env, c, K0Pi(a, b), K0Pi(d, e)),
+): And::<K0DefEqTy(env, c, a, d), K0DefEqTy(env, [a, ..c], b, e)> {
+    formerParts(env, wf, m, laws, c, K0Pi(a, b), K0Pi(d, e), Triv, Triv, h)
+}
 
-theorem k0_def_eq_ty_sigma_inj(env: K0Env, wf: K0EnvWF(env), m: FundModel, laws: FundLaws(env, m), c: K0Ctx, a, b, d, e: K0Expr, h: K0DefEqTy(env, c, K0Sigma(a, b), K0Sigma(d, e))): And::<K0DefEqTy(env, c, a, d), K0DefEqTy(env, [a, ..c], b, e)> { formerParts(env, wf, m, laws, c, K0Sigma(a, b), K0Sigma(d, e), Triv, Triv, h) }
+theorem k0_def_eq_ty_sigma_inj(
+    env: K0Env,
+    wf: K0EnvWF(env),
+    m: FundModel,
+    laws: FundLaws(env, m),
+    c: K0Ctx, a, b, d, e: K0Expr,
+    h: K0DefEqTy(env, c, K0Sigma(a, b), K0Sigma(d, e)),
+): And::<K0DefEqTy(env, c, a, d), K0DefEqTy(env, [a, ..c], b, e)> {
+    formerParts(env, wf, m, laws, c, K0Sigma(a, b), K0Sigma(d, e), Triv, Triv, h)
+}
 
-theorem k0_def_eq_ty_sum_inj(env: K0Env, wf: K0EnvWF(env), m: FundModel, laws: FundLaws(env, m), c: K0Ctx, a, b, d, e: K0Expr, h: K0DefEqTy(env, c, K0Sum(a, b), K0Sum(d, e))): And::<K0DefEqTy(env, c, a, d), K0DefEqTy(env, c, b, e)> { formerParts(env, wf, m, laws, c, K0Sum(a, b), K0Sum(d, e), Triv, Triv, h) }
+theorem k0_def_eq_ty_sum_inj(
+    env: K0Env,
+    wf: K0EnvWF(env),
+    m: FundModel,
+    laws: FundLaws(env, m),
+    c: K0Ctx, a, b, d, e: K0Expr,
+    h: K0DefEqTy(env, c, K0Sum(a, b), K0Sum(d, e)),
+): And::<K0DefEqTy(env, c, a, d), K0DefEqTy(env, c, b, e)> {
+    formerParts(env, wf, m, laws, c, K0Sum(a, b), K0Sum(d, e), Triv, Triv, h)
+}
 
-theorem k0_def_eq_ty_id_inj(env: K0Env, wf: K0EnvWF(env), m: FundModel, laws: FundLaws(env, m), c: K0Ctx, a, b, x, d, e, y: K0Expr, h: K0DefEqTy(env, c, K0Id(a, b, x), K0Id(d, e, y))): And::<K0DefEqTy(env, c, a, d), And::<K0DefEq(env, c, a, b, e), K0DefEq(env, c, a, x, y)>> { formerParts(env, wf, m, laws, c, K0Id(a, b, x), K0Id(d, e, y), Triv, Triv, h) }
+theorem k0_def_eq_ty_id_inj(
+    env: K0Env,
+    wf: K0EnvWF(env),
+    m: FundModel,
+    laws: FundLaws(env, m),
+    c: K0Ctx, a, b, x, d, e, y: K0Expr,
+    h: K0DefEqTy(env, c, K0Id(a, b, x), K0Id(d, e, y)),
+): And::<K0DefEqTy(env, c, a, d), And::<K0DefEq(env, c, a, b, e), K0DefEq(env, c, a, x, y)>> {
+    formerParts(env, wf, m, laws, c, K0Id(a, b, x), K0Id(d, e, y), Triv, Triv, h)
+}
 
-theorem k0_def_eq_ty_squash_inj(env: K0Env, wf: K0EnvWF(env), m: FundModel, laws: FundLaws(env, m), c: K0Ctx, a, d: K0Expr, h: K0DefEqTy(env, c, K0Squash(a), K0Squash(d))): K0DefEqTy(env, c, a, d) { formerParts(env, wf, m, laws, c, K0Squash(a), K0Squash(d), Triv, Triv, h) }
+theorem k0_def_eq_ty_squash_inj(
+    env: K0Env,
+    wf: K0EnvWF(env),
+    m: FundModel,
+    laws: FundLaws(env, m),
+    c: K0Ctx, a, d: K0Expr,
+    h: K0DefEqTy(env, c, K0Squash(a), K0Squash(d)),
+): K0DefEqTy(env, c, a, d) {
+    formerParts(env, wf, m, laws, c, K0Squash(a), K0Squash(d), Triv, Triv, h)
+}
 
-theorem k0_def_eq_ty_w_inj(env: K0Env, wf: K0EnvWF(env), m: FundModel, laws: FundLaws(env, m), c: K0Ctx, a, b, d, e: K0Expr, h: K0DefEqTy(env, c, K0W(a, b), K0W(d, e))): And::<K0DefEqTy(env, c, a, d), K0DefEqTy(env, [a, ..c], b, e)> { formerParts(env, wf, m, laws, c, K0W(a, b), K0W(d, e), Triv, Triv, h) }
+theorem k0_def_eq_ty_w_inj(
+    env: K0Env,
+    wf: K0EnvWF(env),
+    m: FundModel,
+    laws: FundLaws(env, m),
+    c: K0Ctx, a, b, d, e: K0Expr,
+    h: K0DefEqTy(env, c, K0W(a, b), K0W(d, e)),
+): And::<K0DefEqTy(env, c, a, d), K0DefEqTy(env, [a, ..c], b, e)> {
+    formerParts(env, wf, m, laws, c, K0W(a, b), K0W(d, e), Triv, Triv, h)
+}
 
-theorem k0_def_eq_ty_wf_inj_same_level(env: K0Env, wf: K0EnvWF(env), m: FundModel, laws: FundLaws(env, m), c: K0Ctx, l: ℕ, a, b, d, e: K0Expr, h: K0DefEqTy(env, c, K0Wf(l, a, b), K0Wf(l, d, e))): And::<K0DefEqTy(env, c, a, d), K0DefEq(env, [a, ..c], K0Nat, b, e)> {
+theorem k0_def_eq_ty_wf_inj_same_level(
+    env: K0Env,
+    wf: K0EnvWF(env),
+    m: FundModel,
+    laws: FundLaws(env, m),
+    c: K0Ctx, l: ℕ, a, b, d, e: K0Expr,
+    h: K0DefEqTy(env, c, K0Wf(l, a, b), K0Wf(l, d, e)),
+): And::<K0DefEqTy(env, c, a, d), K0DefEq(env, [a, ..c], K0Nat, b, e)> {
     let p := formerParts(env, wf, m, laws, c, K0Wf(l, a, b), K0Wf(l, d, e), Triv, Triv, h);
     ⟨k0_def_eq_ty_of_sort(env, c, l, a, d, p.right.left), p.right.right⟩
 }
 
-theorem k0_def_eq_ty_wf_inj(env: K0Env, wf: K0EnvWF(env), m: FundModel, laws: FundLaws(env, m), c: K0Ctx, l, k: ℕ, a, b, d, e: K0Expr, h: K0DefEqTy(env, c, K0Wf(l, a, b), K0Wf(k, d, e))): And::<(l = k), And::<K0DefEqTy(env, c, a, d), K0DefEq(env, [a, ..c], K0Nat, b, e)>> {
+theorem k0_def_eq_ty_wf_inj(
+    env: K0Env,
+    wf: K0EnvWF(env),
+    m: FundModel,
+    laws: FundLaws(env, m),
+    c: K0Ctx, l, k: ℕ, a, b, d, e: K0Expr,
+    h: K0DefEqTy(env, c, K0Wf(l, a, b), K0Wf(k, d, e)),
+): And::<(l = k), And::<K0DefEqTy(env, c, a, d), K0DefEq(env, [a, ..c], K0Nat, b, e)>> {
     let p := formerParts(env, wf, m, laws, c, K0Wf(l, a, b), K0Wf(k, d, e), Triv, Triv, h);
     let same := J(λ(i: ℕ, q: k = i) => K0DefEqTy(env, c, K0Wf(l, a, b), K0Wf(i, d, e)), h, sym<ℕ>(p.left));
     ⟨p.left, k0_def_eq_ty_wf_inj_same_level(env, wf, m, laws, c, l, a, b, d, e, same)⟩

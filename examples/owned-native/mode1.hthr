@@ -29,6 +29,7 @@ import bv_decide;
 fn max_spec(a, b: u64) → u64 { if b < a { a } else { b } }
 
 theorem max_spec_left(a, b: u64, h: b < a): max_spec(a, b) = a { max_spec::True(a, b, h) }
+
 theorem max_spec_right(a, b: u64, h: ¬(b < a)): max_spec(a, b) = b { max_spec::False(a, b, h) }
 
 // Heather's side: an `owned fn` with the C function's signature.
@@ -37,6 +38,7 @@ owned fn max_u64(a, b: u64) → u64 {
 }
 
 theorem max_u64_val(): max_u64(3, 9) = 9 { refl }
+
 theorem max_u64_meets_spec(a, b: u64): max_u64(a, b) = max_spec(a, b) { refl }
 
 // The specification as a machine reads it: `cmp b, a` sets CF to the
@@ -44,6 +46,11 @@ theorem max_u64_meets_spec(a, b: u64): max_u64(a, b) = max_spec(a, b) { refl }
 // `bv_decide` reads the bare borrow as `<` and decides it. A lifted
 // program's register effect meets `max_spec` the same way, by `bv_decide`
 // on the effect itself (`crates/cli/tests/native_lift_obj.rs`).
-fn select(condition: Bool, taken, kept: u64) → u64 { match condition { True => taken, False => kept } }
+fn select(condition: Bool, taken, kept: u64) → u64 {
+    match condition {
+        True => taken,
+        False => kept,
+    }
+}
 
-theorem max_spec_by_borrow(a, b: u64): max_spec(a, b) = select(!b.borrow_sub_bit(a), b, a) { by bv_decide() }
+theorem max_spec_by_borrow(a, b: u64): max_spec(a, b) = select(! b.borrow_sub_bit(a), b, a) { by bv_decide() }

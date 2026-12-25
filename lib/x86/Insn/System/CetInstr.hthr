@@ -114,7 +114,8 @@ namespace CetInstr {
         match x {
             endbr32 => { Sem::when(! Regs::in64BitMode((<- Sem::regs)), ControlFlow::setTracker(Tracker::idle)) },
             endbr64 => { Sem::when(Regs::in64BitMode((<- Sem::regs)), ControlFlow::setTracker(Tracker::idle)) },
-            rdssp(size, dst) => { Sem::when((<- readsShadow), ReadWrite::writeGpr(size.size(), dst, Bits::zext(size.bits(), (<- Sem::regs).ssp))) },
+            rdssp(size, dst) =>
+                { Sem::when((<- readsShadow), ReadWrite::writeGpr(size.size(), dst, Bits::zext(size.bits(), (<- Sem::regs).ssp))) },
             incssp(size, count) => {
                 <- requireShadowStack;
                 let ssp := (<- Sem::regs).ssp;
@@ -128,7 +129,8 @@ namespace CetInstr {
                 let la <- alignedAddress(Choice::rstorsspAlignedFirst, token, 8);
                 let r <- Sem::regs;
                 let previous := previousToken(r);
-                let valid: Bits(64) → Bool := λ t => beq(Regs::addressWidth(r).wrap(t), restoreToken(r, t)) && beq(tokenSlot(t), la);
+                let valid: Bits(64) → Bool :=
+                    λ t => beq(Regs::addressWidth(r).wrap(t), restoreToken(r, t)) && beq(tokenSlot(t), la);
                 let old <- Access::lockedRmw((<- ControlFlow::locateShadow(la, 8, AccessKind::shadowWrite)), λ t => if valid(t) { previous } else { t });
                 <- Sem::raiseIf(! valid(old), Exception::controlProtection(ControlFault::rstorssp));
                 <- ControlFlow::setSsp(la);
@@ -170,7 +172,7 @@ namespace CetInstr {
             clrssbsy(token) => {
                 <- requireSupervisorShadowStack;
                 execClrssbsy(token)
-            }
+            },
         }
     }
 }

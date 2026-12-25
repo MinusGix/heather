@@ -7,15 +7,26 @@ import std::memory::middle;
 import std::memory::space;
 
 namespace Offsets {
-    theorem of_small(k: ℕ, small: k < pow(2, 64)): (BitVec::ofNat(k): u64).toNat() = k { BitVec::toNat_ofNat(64, k, small) }
+    theorem of_small(k: ℕ, small: k < pow(2, 64)): (BitVec::ofNat(k): u64).toNat() = k {
+        BitVec::toNat_ofNat(64, k, small)
+    }
 
     // `a` is among the `size` bytes from `q + k` on. So it is so far behind `q`.
-    theorem offset_in(a, q: u64, k, size: ℕ, fits: k + size < pow(2, 64), h: (a - (q + BitVec::ofNat(k))).toNat() < size): k <= (a - q).toNat() ∧ (a - q).toNat() < k + size {
+    theorem offset_in(
+        a, q: u64, k, size: ℕ,
+        fits: k + size < pow(2, 64),
+        h: (a - (q + BitVec::ofNat(k))).toNat() < size,
+    ): k <= (a - q).toNat() ∧ (a - q).toNat() < k + size {
         have k_is := of_small(k, by omega);
         ⟨by omega, by omega⟩
     }
 
-    theorem in_offset(a, q: u64, k, size: ℕ, fits: k + size < pow(2, 64), low: k <= (a - q).toNat(), high: (a - q).toNat() < k + size): (a - (q + BitVec::ofNat(k))).toNat() < size {
+    theorem in_offset(
+        a, q: u64, k, size: ℕ,
+        fits: k + size < pow(2, 64),
+        low: k <= (a - q).toNat(),
+        high: (a - q).toNat() < k + size,
+    ): (a - (q + BitVec::ofNat(k))).toNat() < size {
         have k_is := of_small(k, by omega);
         by omega
     }
@@ -40,7 +51,12 @@ namespace Offsets {
     }
 
     // `n` words that lie in room for `n` words begin where that begins. The last of them is the word `past(n, 1)`.
-    theorem no_slack(p, q: u64, n: ℕ, some: 0 < n, small: 8 * n < pow(2, 60), first: (p - q).toNat() < 8 * n, last: ((p + BitVec::ofNat(8 * past(n, 1) + 7)) - q).toNat() < 8 * n): p = q {
+    theorem no_slack(
+        p, q: u64, n: ℕ,
+        some: 0 < n, small: 8 * n < pow(2, 60),
+        first: (p - q).toNat() < 8 * n,
+        last: ((p + BitVec::ofNat(8 * past(n, 1) + 7)) - q).toNat() < 8 * n,
+    ): p = q {
         have is_last := past_is(n, 1, by omega);
         have k_is := of_small(8 * past(n, 1) + 7, by omega);
         have is: p.toNat() = q.toNat() := by omega;
@@ -53,19 +69,44 @@ namespace Offsets {
     }
 
     // The word `i` and the words from `j` on have a byte in common.
-    theorem word_index(i, j, n, x: ℕ, a: 8 * i <= x, b: x < 8 * i + 8, c: 8 * j <= x, d: x < 8 * j + 8 * n): j <= i ∧ i < j + n { ⟨by omega, by omega⟩ }
+    theorem word_index(
+        i, j, n, x: ℕ,
+        a: 8 * i <= x,
+        b: x < 8 * i + 8,
+        c: 8 * j <= x,
+        d: x < 8 * j + 8 * n,
+    ): j <= i ∧ i < j + n {
+        ⟨by omega, by omega⟩
+    }
 
     theorem eight_words(i, j: ℕ): 8 * i + 8 * j = 8 * (i + j) { by omega }
 
-    theorem few_bytes(k, n, all, most: ℕ, there: k + n <= all, low: all <= most, small: 8 * most < pow(2, 60)): 8 * k + 8 * n < pow(2, 64) { by omega }
+    theorem few_bytes(
+        k, n, all, most: ℕ,
+        there: k + n <= all,
+        low: all <= most,
+        small: 8 * most < pow(2, 60),
+    ): 8 * k + 8 * n < pow(2, 64) {
+        by omega
+    }
 
     theorem word_below(i, n: ℕ, low: i < n): 8 * i + 8 <= 8 * n { by omega }
 
     theorem start_below(k, n, all, i: ℕ, there: k + n <= all, low: i < n): k + i < all { by omega }
 
-    theorem few_words(n, all, k, most: ℕ, there: k + n <= all, low: all <= most, small: 8 * most < pow(2, 60)): 8 * n < pow(2, 60) { by omega }
+    theorem few_words(
+        n, all, k, most: ℕ,
+        there: k + n <= all,
+        low: all <= most,
+        small: 8 * most < pow(2, 60),
+    ): 8 * n < pow(2, 60) {
+        by omega
+    }
 
-    theorem part_length(ws: List<u64>, start, n: ℕ, there: start + n <= ws.len()): ws.window(start, start + n).len() = n {
+    theorem part_length(
+        ws: List<u64>, start, n: ℕ,
+        there: start + n <= ws.len(),
+    ): ws.window(start, start + n).len() = n {
         rw(len_window(ws, start, start + n, there));
         by omega
     }
@@ -75,7 +116,11 @@ namespace Offsets {
     theorem inside_window(start, i, n: ℕ, low: i < n): start + i < start + n { by omega }
 
     // As many words are there afterwards.
-    theorem put_length(ws: List<u64>, start: ℕ, xs: List<u64>, { n: ℕ }, long: xs.len() = n, there: start + n <= ws.len()): ws.put_window(start, xs).len() = ws.len() {
+    theorem put_length(
+        ws: List<u64>, start: ℕ, xs: List<u64>, { n: ℕ },
+        long: xs.len() = n,
+        there: start + n <= ws.len(),
+    ): ws.put_window(start, xs).len() = ws.len() {
         have fits: start + xs.len() <= ws.len() := by omega;
         List::len_written(ws, xs, start, fits)
     }
@@ -86,7 +131,7 @@ namespace Offsets {
         have ⟨low, high⟩ := both;
         match h {
             Inl(h) => by omega,
-            Inr(h) => by omega
+            Inr(h) => by omega,
         }
     }
 
@@ -102,7 +147,11 @@ namespace Offsets {
     theorem small_space: 8 * Space::most < pow(2, 60) { le_of_leb(_, _, Refl()) }
 
     // The address of the first byte behind `k` words.
-    theorem at_words(start: u64, k: ℕ, begins: start.toNat() = Space::first.toNat() + 8 * k, few: 8 * k < pow(2, 60)): start = Space::first + BitVec::ofNat(8 * k) {
+    theorem at_words(
+        start: u64, k: ℕ,
+        begins: start.toNat() = Space::first.toNat() + 8 * k,
+        few: 8 * k < pow(2, 60),
+    ): start = Space::first + BitVec::ofNat(8 * k) {
         have low: Space::first.toNat() = pow(2, 36) := Refl();
         have more := of_small(8 * k, by omega);
         by omega

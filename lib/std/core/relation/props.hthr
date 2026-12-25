@@ -21,32 +21,61 @@ class Total<A>(R: A → A → Sort) {
 }
 
 // Identity is an equivalence on every carrier. Register it for Nat below.
-fn relid_equivalence<A>() → Equivalence<A>(RelId<A>) { Equivalence::mk(Reflexive::mk(λ x => Refl()), Symmetric::mk(λ x y h => h.symm), RelTransitive::mk(λ x y z hxy hyz => hxy.trans(hyz))) }
+fn relid_equivalence<A>() → Equivalence<A>(RelId<A>) {
+    Equivalence::mk(Reflexive::mk(λ x => Refl()), Symmetric::mk(λ x y h => h.symm), RelTransitive::mk(λ x y z hxy hyz => hxy.trans(hyz)))
+}
 
 inst fn relid_nat_equivalence() → Equivalence<ℕ>(RelId<ℕ>) { relid_equivalence<ℕ>() }
 
 // A map pulls a relation and its laws back to the domain.
 fn Pullback<A, B>(f: A → B, R: B → B → Sort) → A → A → Sort { λ x y => R(f(x), f(y)) }
 
-fn pullback_reflexive<A, B>(f: A → B, R: B → B → Sort, h: Reflexive<B>(R)) → Reflexive<A>(Pullback<A, B>(f, R)) { Reflexive::mk(λ x => h.rel_refl(f(x))) }
+fn pullback_reflexive<A, B>(f: A → B, R: B → B → Sort, h: Reflexive<B>(R)) → Reflexive<A>(Pullback<A, B>(f, R)) {
+    Reflexive::mk(λ x => h.rel_refl(f(x)))
+}
 
-fn pullback_symmetric<A, B>(f: A → B, R: B → B → Sort, h: Symmetric<B>(R)) → Symmetric<A>(Pullback<A, B>(f, R)) { Symmetric::mk(λ x y hxy => h.rel_sym(f(x), f(y), hxy)) }
+fn pullback_symmetric<A, B>(f: A → B, R: B → B → Sort, h: Symmetric<B>(R)) → Symmetric<A>(Pullback<A, B>(f, R)) {
+    Symmetric::mk(λ x y hxy => h.rel_sym(f(x), f(y), hxy))
+}
 
-fn pullback_transitive<A, B>(f: A → B, R: B → B → Sort, h: RelTransitive<B>(R)) → RelTransitive<A>(Pullback<A, B>(f, R)) { RelTransitive::mk(λ x y z hxy hyz => h.rel_trans(f(x), f(y), f(z), hxy, hyz)) }
+fn pullback_transitive<A, B>(
+    f: A → B,
+    R: B → B → Sort,
+    h: RelTransitive<B>(R),
+) → RelTransitive<A>(Pullback<A, B>(f, R)) {
+    RelTransitive::mk(λ x y z hxy hyz => h.rel_trans(f(x), f(y), f(z), hxy, hyz))
+}
 
-fn pullback_equivalence<A, B>(f: A → B, R: B → B → Sort, h: Equivalence<B>(R)) → Equivalence<A>(Pullback<A, B>(f, R)) { Equivalence::mk(pullback_reflexive(f, R, h.refl), pullback_symmetric(f, R, h.symm), pullback_transitive(f, R, h.transitive)) }
+fn pullback_equivalence<A, B>(f: A → B, R: B → B → Sort, h: Equivalence<B>(R)) → Equivalence<A>(Pullback<A, B>(f, R)) {
+    Equivalence::mk(pullback_reflexive(f, R, h.refl), pullback_symmetric(f, R, h.symm), pullback_transitive(f, R, h.transitive))
+}
 
 // Functions are related when they send related inputs to related outputs.
 // Both input and output carriers may differ between the two functions. Nested
 // Respectful values give curried multiargument signatures without a separate
 // arity-specific definition of compatibility.
-fn Respectful<A, B, C, D>(R: A → B → Sort, S: C → D → Sort) → (A → C) → (B → D) → Sort { λ f g => (x: A) → (y: B) → R(x, y) → S(f(x), g(y)) }
+fn Respectful<A, B, C, D>(R: A → B → Sort, S: C → D → Sort) → (A → C) → (B → D) → Sort {
+    λ f g => (x: A) → (y: B) → R(x, y) → S(f(x), g(y))
+}
 
 theorem respectful_id<A, B>(R: A → B → Sort): Respectful<A, B, A, B>(R, R, λ x => x, λ y => y) { λ x y h => h }
 
-theorem respectful_apply<A, B, C, D>(R: A → B → Sort, S: C → D → Sort, f: A → C, g: B → D, h: Respectful<A, B, C, D>(R, S, f, g), x: A, y: B, xy: R(x, y)): S(f(x), g(y)) { h(x, y, xy) }
+theorem respectful_apply<A, B, C, D>(
+    R: A → B → Sort, S: C → D → Sort, f: A → C, g: B → D,
+    h: Respectful<A, B, C, D>(R, S, f, g),
+    x: A, y: B,
+    xy: R(x, y),
+): S(f(x), g(y)) {
+    h(x, y, xy)
+}
 
-theorem respectful_compose<A, B, C, D, E, F>(R: A → B → Sort, S: C → D → Sort, T: E → F → Sort, f: A → C, f2: B → D, g: C → E, g2: D → F, hf: Respectful<A, B, C, D>(R, S, f, f2), hg: Respectful<C, D, E, F>(S, T, g, g2)): Respectful<A, B, E, F>(R, T, λ x => g(f(x)), λ y => g2(f2(y))) { λ x y h => hg(f(x), f2(y), hf(x, y, h)) }
+theorem respectful_compose<A, B, C, D, E, F>(
+    R: A → B → Sort, S: C → D → Sort, T: E → F → Sort, f: A → C, f2: B → D, g: C → E, g2: D → F,
+    hf: Respectful<A, B, C, D>(R, S, f, f2),
+    hg: Respectful<C, D, E, F>(S, T, g, g2),
+): Respectful<A, B, E, F>(R, T, λ x => g(f(x)), λ y => g2(f2(y))) {
+    λ x y h => hg(f(x), f2(y), hf(x, y, h))
+}
 
 // Pointwise comparison uses the same argument on both sides.
 fn Pointwise<D, C>(R: C → C → Sort) → (D → C) → (D → C) → Sort { λ f g => (z: D) → R(f(z), g(z)) }
@@ -55,29 +84,63 @@ fn Pointwise<D, C>(R: C → C → Sort) → (D → C) → (D → C) → Sort { �
 fn PreservesRelation<A, B>(RA: A → A → Sort, RB: B → B → Sort, f: A → B) → Sort { Respectful<A, A, B, B>(RA, RB, f, f) }
 
 // Every function takes equality to any reflexive relation.
-theorem preserves_relid<A, B>(S: B → B → Sort, f: A → B, r: Reflexive<B>(S)): PreservesRelation<A, B>(RelId<A>, S, f) { λ x y h => j(h, λ w q => S(f(x), f(w)), r.rel_refl(f(x))) }
+theorem preserves_relid<A, B>(S: B → B → Sort, f: A → B, r: Reflexive<B>(S)): PreservesRelation<A, B>(RelId<A>, S, f) {
+    λ x y h => j(h, λ w q => S(f(x), f(w)), r.rel_refl(f(x)))
+}
 
-theorem preserves_relid_relid<A, B>(f: A → B): PreservesRelation<A, B>(RelId<A>, RelId<B>, f) { λ x y h => j(h, λ w q => f(x) = f(w), Refl()) }
+theorem preserves_relid_relid<A, B>(f: A → B): PreservesRelation<A, B>(RelId<A>, RelId<B>, f) {
+    λ x y h => j(h, λ w q => f(x) = f(w), Refl())
+}
 
 fn RelInjective<A, B>(f: A → B) → Sort { (x, y: A) → f(x) = f(y) → x = y }
 
 theorem preserves_relation_id<A>(R: A → A → Sort): PreservesRelation<A, A>(R, R, λ x => x) { λ x y h => h }
 
-theorem preserves_relation_compose<A, B, C>(RA: A → A → Sort, RB: B → B → Sort, RC: C → C → Sort, f: A → B, g: B → C, hf: PreservesRelation<A, B>(RA, RB, f), hg: PreservesRelation<B, C>(RB, RC, g)): PreservesRelation<A, C>(RA, RC, λ x => g(f(x))) { λ x y h => hg(f(x), f(y), hf(x, y, h)) }
+theorem preserves_relation_compose<A, B, C>(
+    RA: A → A → Sort, RB: B → B → Sort, RC: C → C → Sort, f: A → B, g: B → C,
+    hf: PreservesRelation<A, B>(RA, RB, f),
+    hg: PreservesRelation<B, C>(RB, RC, g),
+): PreservesRelation<A, C>(RA, RC, λ x => g(f(x))) {
+    λ x y h => hg(f(x), f(y), hf(x, y, h))
+}
 
 // Ordinary proof constructors used by relational calc. Each written endpoint
 // is checked, including in a one-step chain. No representative equality is used.
 theorem relation_exact<A>(R: A → A → Sort, a, b: A, proof: R(a, b)): R(a, b) { proof }
 
-theorem relation_step<A>(R: A → A → Sort, inst d: RelTransitive<A>(R), a, b, c: A, first: R(a, b), rest: R(b, c)): R(a, c) { d.rel_trans(a, b, c, first, rest) }
+theorem relation_step<A>(
+    R: A → A → Sort,
+    inst d: RelTransitive<A>(R),
+    a, b, c: A,
+    first: R(a, b),
+    rest: R(b, c),
+): R(a, c) {
+    d.rel_trans(a, b, c, first, rest)
+}
 
-theorem relation_trans<A>(R, S, T: A → A → Sort, inst d: Trans<A>(R, S, T), a, b, c: A, first: R(a, b), rest: S(b, c)): T(a, c) { d.rel_chain(a, b, c, first, rest) }
+theorem relation_trans<A>(
+    R, S, T: A → A → Sort,
+    inst d: Trans<A>(R, S, T),
+    a, b, c: A,
+    first: R(a, b),
+    rest: S(b, c),
+): T(a, c) {
+    d.rel_chain(a, b, c, first, rest)
+}
 
-theorem relation_eq_l<A>(R: A → A → Sort, a, b, c: A, first: a = b, rest: R(b, c)): R(a, c) { j(first.symm, λ y q => R(y, c), rest) }
+theorem relation_eq_l<A>(R: A → A → Sort, a, b, c: A, first: a = b, rest: R(b, c)): R(a, c) {
+    j(first.symm, λ y q => R(y, c), rest)
+}
 
-theorem relation_eq_r<A>(R: A → A → Sort, a, b, c: A, first: R(a, b), rest: b = c): R(a, c) { j(rest, λ y q => R(a, y), first) }
+theorem relation_eq_r<A>(R: A → A → Sort, a, b, c: A, first: R(a, b), rest: b = c): R(a, c) {
+    j(rest, λ y q => R(a, y), first)
+}
 
 // Equality transports either endpoint of an arbitrary relation.
-fn trans_relid_l<A>(R: A → A → Sort) → Trans<A>(RelId<A>, R, R) { Trans::mk(λ x y z first rest => relation_eq_l(R, x, y, z, first, rest)) }
+fn trans_relid_l<A>(R: A → A → Sort) → Trans<A>(RelId<A>, R, R) {
+    Trans::mk(λ x y z first rest => relation_eq_l(R, x, y, z, first, rest))
+}
 
-fn trans_relid_r<A>(R: A → A → Sort) → Trans<A>(R, RelId<A>, R) { Trans::mk(λ x y z first rest => relation_eq_r(R, x, y, z, first, rest)) }
+fn trans_relid_r<A>(R: A → A → Sort) → Trans<A>(R, RelId<A>, R) {
+    Trans::mk(λ x y z first rest => relation_eq_r(R, x, y, z, first, rest))
+}

@@ -28,21 +28,24 @@ namespace CReal {
         same_iff(_, _).mpr(cabs_of_nonneg(x, low))
     }
 
-    theorem abs_congr({ x, y: CReal }, h: x ≈ y): cabs(x) ≈ cabs(y) { same_iff(_, _).mpr(cabs_respects(x, y, same_iff(x, y).mp(h))) }
+    theorem abs_congr({ x, y: CReal }, h: x ≈ y): cabs(x) ≈ cabs(y) {
+        same_iff(_, _).mpr(cabs_respects(x, y, same_iff(x, y).mp(h)))
+    }
 
     theorem abs_neg(x: CReal): cabs(-x) ≈ cabs(x) {
         calc {
             cabs(-x) ≈ cabs(real_neg(x)) := abs_congr(neg_eq(x)),
-            ≈ cabs(x) := same_iff(_, _).mpr(csame_of_terms(cabs(real_neg(x)), cabs(x), λ n => same_trans(_, _, _, abs_respects(_, _, cneg_at(x, n)), rabs_neg(x.at(n))))),
+            _ ≈ cabs(x) := same_iff(_, _).mpr(csame_of_terms(cabs(real_neg(x)), cabs(x), λ n => same_trans(_, _, _, abs_respects(_, _, cneg_at(x, n)), rabs_neg(x.at(n))))),
         }
     }
 
     theorem abs_iff(x, e: CReal): |x| <= e ↔ cabs(x) <= e {
         have up: x <= cabs(x) := le_iff(_, _).mpr(cle_abs(x));
-        have down: -x <= cabs(x) := Order::le_congr(le_iff(_, _).mpr(cneg_le_abs(x)), field.symm(neg_eq(x)), field.refl(_));
+        have down: -x <= cabs(x) :=
+            Order::le_congr(le_iff(_, _).mpr(cneg_le_abs(x)), field.symm(neg_eq(x)), field.refl(_));
         ⟨λ h => Order::le_of_either(0, x,
             λ pos => by linarith(abs_of_nonneg(pos), h),
-            λ neg => by linarith(abs_of_nonneg((by linarith: 0 <= -x)), abs_neg(x), h),), λ h => by linarith⟩
+            λ neg => by linarith(abs_of_nonneg((by linarith: 0 <= -x)), abs_neg(x), h)), λ h => by linarith⟩
     }
 }
 

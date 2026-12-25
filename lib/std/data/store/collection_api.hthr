@@ -4,15 +4,15 @@ import std::core::when;
 // Explicit capability records. A parameter shared by two capabilities
 // fixes the same observation function for both sets of laws.
 struct CollectionMember<C, E> {
-    mem: C → E → Sort
+    mem: C → E → Sort,
 }
 
 struct CollectionHasKey<C, K> {
-    has: C → K → Sort
+    has: C → K → Sort,
 }
 
 struct CollectionLen<C> {
-    size: C → ℕ
+    size: C → ℕ,
 }
 
 struct CollectionCap<C>(l: CollectionLen<C>) {
@@ -21,7 +21,7 @@ struct CollectionCap<C>(l: CollectionLen<C>) {
 }
 
 struct CollectionEmptiness<C> {
-    is_empty: C → Sort
+    is_empty: C → Sort,
 }
 
 struct CollectionEmpty<C>(e: CollectionEmptiness<C>) {
@@ -80,6 +80,10 @@ fn collection_list_len<A>() → CollectionLen<List<A>> { CollectionLen::mk(List:
 
 fn collection_list_read<A>() → SeqRead<List<A>, A>(collection_list_len<A>()) { SeqRead::mk(λ xs i h => at(xs, i, h)) }
 
-fn collection_list_push<A>() → SeqPush<List<A>, A>(collection_list_len<A>(), collection_list_read<A>()) { SeqPush::mk(λ(xs: List<A>, v: A) => xs ++ [v], λ(xs: List<A>, v: A) => len_append(xs, [v]), λ(xs: List<A>, v: A, h: xs.len() < (xs ++ [v]).len()) => at_of_nth(xs ++ [v], xs.len(), h, v, list_nth_snoc_here(xs, v)), λ(xs: List<A>, v: A, i: ℕ, p: i < (xs ++ [v]).len(), q: i < xs.len()) => at_of_nth_eq(xs ++ [v], xs, i, i, p, q, nth_append_lt(xs, [v], i, q))) }
+fn collection_list_push<A>() → SeqPush<List<A>, A>(collection_list_len<A>(), collection_list_read<A>()) {
+    SeqPush::mk(λ(xs: List<A>, v: A) => xs ++ [v], λ(xs: List<A>, v: A) => len_append(xs, [v]), λ(xs: List<A>, v: A, h: xs.len() < (xs ++ [v]).len()) => at_of_nth(xs ++ [v], xs.len(), h, v, list_nth_snoc_here(xs, v)), λ(xs: List<A>, v: A, i: ℕ, p: i < (xs ++ [v]).len(), q: i < xs.len()) => at_of_nth_eq(xs ++ [v], xs, i, i, p, q, nth_append_lt(xs, [v], i, q)))
+}
 
-fn collection_list_put<A>() → SeqPut<List<A>, A>(collection_list_len<A>(), collection_list_read<A>()) { SeqPut::mk(λ(xs: List<A>, i: ℕ, v: A, p: i < xs.len()) => xs.update(i, λ(x: A) => v), λ(xs: List<A>, i: ℕ, v: A, p: i < xs.len()) => len_update(xs, i, λ(x: A) => v), λ(xs: List<A>, i: ℕ, v: A, p: i < xs.len(), q: i < xs.update(i, λ(x: A) => v).len()) => at_update_same(xs, i, λ(x: A) => v, q, p), λ(xs: List<A>, i, j: ℕ, v: A, p: i < xs.len(), q: j < xs.update(i, λ(x: A) => v).len(), s: j < xs.len(), ne: (j = i) → Empty) => at_update_other(xs, i, λ(x: A) => v, j, q, s, ne)) }
+fn collection_list_put<A>() → SeqPut<List<A>, A>(collection_list_len<A>(), collection_list_read<A>()) {
+    SeqPut::mk(λ(xs: List<A>, i: ℕ, v: A, p: i < xs.len()) => xs.update(i, λ(x: A) => v), λ(xs: List<A>, i: ℕ, v: A, p: i < xs.len()) => len_update(xs, i, λ(x: A) => v), λ(xs: List<A>, i: ℕ, v: A, p: i < xs.len(), q: i < xs.update(i, λ(x: A) => v).len()) => at_update_same(xs, i, λ(x: A) => v, q, p), λ(xs: List<A>, i, j: ℕ, v: A, p: i < xs.len(), q: j < xs.update(i, λ(x: A) => v).len(), s: j < xs.len(), ne: (j = i) → Empty) => at_update_other(xs, i, λ(x: A) => v, j, q, s, ne))
+}

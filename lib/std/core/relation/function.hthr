@@ -3,9 +3,16 @@ import std::core::bool;
 import self::core;
 import self::props;
 
-theorem choose_respects<A>(R: A → A → Sort, first, second: Bool, same: first = second, yes, yes2: A, hy: R(yes, yes2), no, no2: A, hn: R(no, no2)): R(choose(first, yes, no), choose(second, yes2, no2)) {
+theorem choose_respects<A>(
+    R: A → A → Sort, first, second: Bool,
+    same: first = second,
+    yes, yes2: A,
+    hy: R(yes, yes2),
+    no, no2: A,
+    hn: R(no, no2),
+): R(choose(first, yes, no), choose(second, yes2, no2)) {
     j(same, λ other eq => R(choose(first, yes, no), choose(other, yes2, no2)), match first {
         false => hn,
-        true => hy
+        true => hy,
     })
 }

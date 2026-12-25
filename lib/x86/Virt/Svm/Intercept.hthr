@@ -65,7 +65,7 @@ namespace SvmOp {
             vmsave(_) => SvmExit::vmsave,
             stgi => SvmExit::stgi,
             clgi => SvmExit::clgi,
-            skinit => SvmExit::skinit
+            skinit => SvmExit::skinit,
         }
     }
 }
@@ -77,13 +77,15 @@ namespace Req {
             load(_) => true,
             fence(_) => true,
             virt(isRam(_)) => true,
-            _ => q.isCheck()
+            _ => q.isCheck(),
         }
     }
 }
 
 namespace SvmGuest {
-    fn exitWith(code: ℕ, info1, info2: Option<Bits(64)>) → Sem(Unit) { Virt::vmExit(VmExit::svm(SvmExit(code = code, info1 = info1, info2 = info2, nextRip = Some((<- Sem::regs).rip), bytes = []))) }
+    fn exitWith(code: ℕ, info1, info2: Option<Bits(64)>) → Sem(Unit) {
+        Virt::vmExit(VmExit::svm(SvmExit(code = code, info1 = info1, info2 = info2, nextRip = Some((<- Sem::regs).rip), bytes = [])))
+    }
 
     // `assist` is reported only with decode assists, which a hypervisor may hide in part.
     fn exitAfter(g: SvmGuest, first: Sem(Unit), code: ℕ, assist: Option<Bits(64)>) → Sem(Unit) {
@@ -109,7 +111,7 @@ namespace SvmGuest {
             _ => {
                 let size <- Sem::anyOf(Size16Up::b32, [if Regs::in64BitMode((<- Sem::regs)) { Size16Up::b64 } else { Size16Up::b16 }]);
                 Sem::pure(Bits::zext(6, (<- Vmcb::usual(Bits::zext(64, addressBits(size, Seg::es)), Masks::everyBit))))
-            }
+            },
         }
     }
 
@@ -155,7 +157,9 @@ namespace SvmGuest {
         g.exitAfter(Virt::checksOf(Instr::privileged(i)), code(Bits::toNat(n)), Some(Bits::ofNat(64, operand.number())))
     }
 
-    fn requireInvlpgb(g: SvmGuest) → Sem(Unit) { Fault::udIf((<- Sem::cpu).has(Feature::tlbiControl) && (! g.vmcb.allowsInvlpgb())) }
+    fn requireInvlpgb(g: SvmGuest) → Sem(Unit) {
+        Fault::udIf((<- Sem::cpu).has(Feature::tlbiControl) && (! g.vmcb.allowsInvlpgb()))
+    }
 
     // No virtual event would end a halt, whatever the interrupt shadow. One that is held back counts
     // as pending under `heldEventNotIdle`, and may under a clear GIF or a trap that is due.
@@ -224,7 +228,7 @@ namespace SvmGuest {
                 clac => Sem::pure(()),
                 stac => Sem::pure(()),
                 lkgs(_) => Sem::pure(()),
-                hreset => Sem::pure(())
+                hreset => Sem::pure(()),
             }
         }
     }
@@ -256,7 +260,7 @@ namespace SvmGuest {
             random(_, _, _) => Sem::pure(()),
             urdmsr(_, _) => Sem::stuck(Unmodelled::system),
             uwrmsr(_, _) => Sem::stuck(Unmodelled::system),
-            ptwrite(_, _) => Sem::stuck(Unmodelled::system)
+            ptwrite(_, _) => Sem::stuck(Unmodelled::system),
         }
     }
 
@@ -272,7 +276,7 @@ namespace SvmGuest {
             retFar(_, _) => Sem::pure(()),
             bound(_, _, _) => Sem::pure(()),
             syscall => Sem::pure(()),
-            sysenter => Sem::pure(())
+            sysenter => Sem::pure(()),
         }
     }
 
@@ -306,7 +310,7 @@ namespace SvmGuest {
             mwaitx => g.interceptMwait(i),
             umonitor(_, _, _) => Sem::stuck(Unmodelled::system),
             tpause(_) => Sem::stuck(Unmodelled::system),
-            umwait(_) => Sem::stuck(Unmodelled::system)
+            umwait(_) => Sem::stuck(Unmodelled::system),
         }
     }
 
@@ -331,7 +335,7 @@ namespace SvmGuest {
             move(enqcmd(_, _, _)) => Sem::stuck(Unmodelled::system),
             tsx(_) => Sem::stuck(Unmodelled::system),
             vmx(_) => Sem::stuck(Unmodelled::system),
-            _ => Sem::pure(())
+            _ => Sem::pure(()),
         }
     }
 }

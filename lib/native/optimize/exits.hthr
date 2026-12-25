@@ -20,125 +20,216 @@ import self::emit;
 namespace Native {
     namespace Optimize {
         // ## What to do instead of a jump
+
         // The code that stands where the old code jumps to a label, given the classes of the
         // values that go there. It can stand inside more blocks than there were when this
         // was decided, so it gets the ways out as they are seen from there.
-        fn Exit(p: Property, os: Ways) → Sort { (ps: Ways) → Routes(ps, os) → (ts: Scope) → Graph(p) → List<ℕ> → Code(ps, ts) }
+        fn Exit(p: Property, os: Ways) → Sort {
+            (ps: Ways) → Routes(ps, os) → (ts: Scope) → Graph(p) → List<ℕ> → Code(ps, ts)
+        }
 
         fn Exits(p: Property, outs, os: Ways) → Sort {
             match outs {
                 [] => Unit,
-                [_, .._] with (ih) => Exit(p, os) × ih
+                [_, .._] with (ih) => Exit(p, os) × ih,
             }
         }
 
-        fn exit_inside(p: Property, os, ps: Ways, ls: Routes(ps, os), x: Exit(p, os)) → Exit(p, ps) { λ qs ks => x(qs, both_routes(qs, ps, ks, os)(ls)) }
+        fn exit_inside(p: Property, os, ps: Ways, ls: Routes(ps, os), x: Exit(p, os)) → Exit(p, ps) {
+            λ qs ks => x(qs, both_routes(qs, ps, ks, os)(ls))
+        }
 
         // The same, inside more blocks.
         fn exits_inside(p: Property, outs, os, ps: Ways, ls: Routes(ps, os)) → Exits(p, outs, os) → Exits(p, outs, ps) {
             match outs {
                 [] => λ _ => (),
-                [_, .._] with (ih) => λ xs => (exit_inside(p, os, ps, ls, xs.fst), ih(xs.snd))
+                [_, .._] with (ih) => λ xs => (exit_inside(p, os, ps, ls, xs.fst), ih(xs.snd)),
             }
         }
 
         // The exit is right for these values, whatever more the graph knows by then.
-        fn ExitEnds(p: Property, D: Does, os: Ways, g: Table<Value>, Q: Left(os) → Sort, us: List<Ty>, x: Exit(p, os), v: Vals(us)) → Sort { (ps: Ways) → (ls: Routes(ps, os)) → (h: Table<Value>) → (ts: Scope) → (e: Env(ts)) → (G: Graph(p)) → (ns: List<ℕ>) → Grows(g, h) → Holds(p, h, e.vals, G) → HeldAll(h, us)(ns, v) → Ends(D, ps, ts, x(ps, ls, ts, G, ns))(e, Through(ps, os, ls, Q)) }
+        fn ExitEnds(
+            p: Property,
+            D: Does,
+            os: Ways,
+            g: Table<Value>,
+            Q: Left(os) → Sort,
+            us: List<Ty>,
+            x: Exit(p, os),
+            v: Vals(us),
+        ) → Sort {
+            (ps: Ways) → (ls: Routes(ps, os)) → (h: Table<Value>) → (ts: Scope) → (e: Env(ts)) → (G: Graph(p)) → (ns: List<ℕ>) → Grows(g, h) → Holds(p, h, e.vals, G) → HeldAll(h, us)(ns, v) → Ends(D, ps, ts, x(ps, ls, ts, G, ns))(e, Through(ps, os, ls, Q))
+        }
 
         // The exit that the old code takes is right.
-        fn ExitsEnd(p: Property, D: Does, os: Ways, g: Table<Value>, Q: Left(os) → Sort, outs: Ways) → Exits(p, outs, os) → Left(outs) → Sort {
+        fn ExitsEnd(
+            p: Property,
+            D: Does,
+            os: Ways,
+            g: Table<Value>,
+            Q: Left(os) → Sort,
+            outs: Ways,
+        ) → Exits(p, outs, os) → Left(outs) → Sort {
             match outs {
                 [] => λ _ _ => Unit,
                 [o, .._] with (ih) => λ xs r => match r {
                     Inl(v) => ExitEnds(p, D, os, g, Q, o, xs.fst, v),
-                    Inr(r) => ih(xs.snd, r)
-                }
+                    Inr(r) => ih(xs.snd, r),
+                },
             }
         }
 
-        theorem exits_later(p: Property, D: Does, os: Ways, g, h: Table<Value>, m: Grows(g, h), Q: Left(os) → Sort, outs: Ways): (xs: Exits(p, outs, os)) → (r: Left(outs)) → ExitsEnd(p, D, os, g, Q, outs)(xs, r) → ExitsEnd(p, D, os, h, Q, outs)(xs, r) {
+        theorem exits_later(
+            p: Property, D: Does, os: Ways, g, h: Table<Value>,
+            m: Grows(g, h),
+            Q: Left(os) → Sort, outs: Ways,
+        ):
+            (xs: Exits(p, outs, os))
+                → (r: Left(outs))
+                → ExitsEnd(p, D, os, g, Q, outs)(xs, r)
+                → ExitsEnd(p, D, os, h, Q, outs)(xs, r)
+        {
             match outs {
                 [] => λ _ _ _ => (),
                 [o, .._] with (ih) => λ xs r => match r {
                     Inl(v) => λ a ps ls k ts e G ns more => a(ps, ls, k, ts, e, G, ns, grows_after(g, h, k, m, more)),
-                    Inr(r) => ih(xs.snd, r)
-                }
+                    Inr(r) => ih(xs.snd, r),
+                },
             }
         }
 
-        theorem through_both(qs, ps, os: Ways, ks: Routes(qs, ps), ls: Routes(ps, os), Q: Left(os) → Sort, r: Left(qs), h: Through(qs, os, both_routes(qs, ps, ks, os)(ls), Q)(r)): Through(qs, ps, ks, Through(ps, os, ls, Q))(r) { ⟨route(ps, os)(ls, h.witness), (Eq::trans(route_both(qs, ps, ks, os)(ls, h.witness), h.proof.fst), ⟨h.witness, (Refl(), h.proof.snd)⟩)⟩ }
+        theorem through_both(
+            qs, ps, os: Ways, ks: Routes(qs, ps), ls: Routes(ps, os), Q: Left(os) → Sort, r: Left(qs),
+            h: Through(qs, os, both_routes(qs, ps, ks, os)(ls), Q)(r),
+        ): Through(qs, ps, ks, Through(ps, os, ls, Q))(r) {
+            ⟨route(ps, os)(ls, h.witness), (Eq::trans(route_both(qs, ps, ks, os)(ls, h.witness), h.proof.fst), ⟨h.witness, (Refl(), h.proof.snd)⟩)⟩
+        }
 
         // The exits seen from inside more blocks, where `P` accepts what `Q` did.
-        theorem exits_inside_end(p: Property, D: Does, os, ps: Ways, ls: Routes(ps, os), g: Table<Value>, Q: Left(os) → Sort, P: Left(ps) → Sort, f: (r: Left(ps)) → Through(ps, os, ls, Q)(r) → P(r), outs: Ways): (xs: Exits(p, outs, os)) → (r: Left(outs)) → ExitsEnd(p, D, os, g, Q, outs)(xs, r) → ExitsEnd(p, D, ps, g, P, outs)(exits_inside(p, outs, os, ps, ls)(xs), r) {
+        theorem exits_inside_end(
+            p: Property, D: Does, os, ps: Ways, ls: Routes(ps, os), g: Table<Value>, Q: Left(os) → Sort,
+            P: Left(ps) → Sort,
+            f: (r: Left(ps)) → Through(ps, os, ls, Q)(r) → P(r),
+            outs: Ways,
+        ):
+            (xs: Exits(p, outs, os))
+                → (r: Left(outs))
+                → ExitsEnd(p, D, os, g, Q, outs)(xs, r)
+                → ExitsEnd(p, D, ps, g, P, outs)(exits_inside(p, outs, os, ps, ls)(xs), r)
+        {
             match outs {
                 [] => λ _ _ _ => (),
                 [o, .._] with (ih) => λ xs r => match r {
-                    Inl(v) => λ a qs ks h ts e G ns more i b => ends_map(D, qs, ts, _, e, _, _, λ r t => through_map(qs, ps, ks, Through(ps, os, ls, Q), P, f, r, through_both(qs, ps, os, ks, ls, Q, r, t)))(a(qs, both_routes(qs, ps, ks, os)(ls), h, ts, e, G, ns, more, i, b)),
-                    Inr(r) => ih(xs.snd, r)
-                }
+                    Inl(v) =>
+                        λ a qs ks h ts e G ns more i b => ends_map(D, qs, ts, _, e, _, _, λ r t => through_map(qs, ps, ks, Through(ps, os, ls, Q), P, f, r, through_both(qs, ps, os, ks, ls, Q, r, t)))(a(qs, both_routes(qs, ps, ks, os)(ls), h, ts, e, G, ns, more, i, b)),
+                    Inr(r) => ih(xs.snd, r),
+                },
             }
         }
 
-        fn exit_of(p: Property, outs, os: Ways, us: List<Ty>, l: In<List<Ty>>(outs, us)) → Exits(p, outs, os) → Exit(p, os) {
+        fn exit_of(
+            p: Property,
+            outs, os: Ways,
+            us: List<Ty>,
+            l: In<List<Ty>>(outs, us),
+        ) → Exits(p, outs, os) → Exit(p, os) {
             match l {
                 here(_, _) => λ xs => xs.fst,
-                there(_, _, _, _) with (ih) => λ xs => ih(xs.snd)
+                there(_, _, _, _) with (ih) => λ xs => ih(xs.snd),
             }
         }
 
-        theorem exit_of_ends(p: Property, D: Does, os: Ways, g: Table<Value>, Q: Left(os) → Sort, outs: Ways, us: List<Ty>, l: In<List<Ty>>(outs, us)): (xs: Exits(p, outs, os)) → (v: Vals(us)) → ExitsEnd(p, D, os, g, Q, outs)(xs, leave(outs, us, l)(v)) → ExitEnds(p, D, os, g, Q, us, exit_of(p, outs, os, us, l)(xs), v) {
+        theorem exit_of_ends(
+            p: Property, D: Does, os: Ways, g: Table<Value>, Q: Left(os) → Sort, outs: Ways, us: List<Ty>,
+            l: In<List<Ty>>(outs, us),
+        ):
+            (xs: Exits(p, outs, os))
+                → (v: Vals(us))
+                → ExitsEnd(p, D, os, g, Q, outs)(xs, leave(outs, us, l)(v))
+                → ExitEnds(p, D, os, g, Q, us, exit_of(p, outs, os, us, l)(xs), v)
+        {
             match l {
                 here(_, _) => λ xs v h => h,
-                there(_, _, _, _) with (ih) => λ xs v h => ih(xs.snd, v, h)
+                there(_, _, _, _) with (ih) => λ xs v h => ih(xs.snd, v, h),
             }
         }
 
         // An exit that is used where it was made.
-        fn exit_now(p: Property, os: Ways, x: Exit(p, os), ts: Scope, G: Graph(p), ns: List<ℕ>) → Code(os, ts) { x(os, own(os), ts, G, ns) }
+        fn exit_now(p: Property, os: Ways, x: Exit(p, os), ts: Scope, G: Graph(p), ns: List<ℕ>) → Code(os, ts) {
+            x(os, own(os), ts, G, ns)
+        }
 
-        theorem exit_now_ends(p: Property, D: Does, os: Ways, g: Table<Value>, Q: Left(os) → Sort, us: List<Ty>, x: Exit(p, os), v: Vals(us), a: ExitEnds(p, D, os, g, Q, us, x, v), ts: Scope, e: Env(ts), G: Graph(p), ns: List<ℕ>, h: Holds(p, g, e.vals, G), b: HeldAll(g, us)(ns, v)): Ends(D, os, ts, exit_now(p, os, x, ts, G, ns))(e, Q) { ends_map(D, os, ts, _, e, Through(os, os, own(os), Q), Q, λ r t => carry(Q, t.witness, r, Eq::trans(route_own(os)(t.witness), t.proof.fst), t.proof.snd))(a(os, own(os), g, ts, e, G, ns, grows_self(g), h, b)) }
+        theorem exit_now_ends(
+            p: Property, D: Does, os: Ways, g: Table<Value>, Q: Left(os) → Sort, us: List<Ty>, x: Exit(p, os),
+            v: Vals(us),
+            a: ExitEnds(p, D, os, g, Q, us, x, v),
+            ts: Scope, e: Env(ts), G: Graph(p), ns: List<ℕ>,
+            h: Holds(p, g, e.vals, G),
+            b: HeldAll(g, us)(ns, v),
+        ): Ends(D, os, ts, exit_now(p, os, x, ts, G, ns))(e, Q) {
+            ends_map(D, os, ts, _, e, Through(os, os, own(os), Q), Q, λ r t => carry(Q, t.witness, r, Eq::trans(route_own(os)(t.witness), t.proof.fst), t.proof.snd))(a(os, own(os), g, ts, e, G, ns, grows_self(g), h, b))
+        }
 
         // One of two exits. What the graph knows at the jump decides.
         fn exit_if(p: Property, os: Ways, test: Graph(p) → List<ℕ> → Bool, x, y: Exit(p, os)) → Exit(p, os) {
             λ ps ls ts G ns => match test(G, ns) {
                 true => x(ps, ls, ts, G, ns),
-                false => y(ps, ls, ts, G, ns)
+                false => y(ps, ls, ts, G, ns),
             }
         }
 
-        theorem exit_if_ends(p: Property, D: Does, os: Ways, g: Table<Value>, Q: Left(os) → Sort, us: List<Ty>, test: Graph(p) → List<ℕ> → Bool, x, y: Exit(p, os), v: Vals(us), a: ExitEnds(p, D, os, g, Q, us, x, v), b: ExitEnds(p, D, os, g, Q, us, y, v)): ExitEnds(p, D, os, g, Q, us, exit_if(p, os, test, x, y), v) {
+        theorem exit_if_ends(
+            p: Property, D: Does, os: Ways, g: Table<Value>, Q: Left(os) → Sort, us: List<Ty>,
+            test: Graph(p) → List<ℕ> → Bool, x, y: Exit(p, os), v: Vals(us),
+            a: ExitEnds(p, D, os, g, Q, us, x, v),
+            b: ExitEnds(p, D, os, g, Q, us, y, v),
+        ): ExitEnds(p, D, os, g, Q, us, exit_if(p, os, test, x, y), v) {
             λ ps ls h ts e G ns more i k => {
                 let go: (b: Bool) → Ends(D, ps, ts, match b {
                     true => x(ps, ls, ts, G, ns),
-                    false => y(ps, ls, ts, G, ns)
+                    false => y(ps, ls, ts, G, ns),
                 })(e, Through(ps, os, ls, Q)) := λ c => match c {
                     true => a(ps, ls, h, ts, e, G, ns, more, i, k),
-                    false => b(ps, ls, h, ts, e, G, ns, more, i, k)
+                    false => b(ps, ls, h, ts, e, G, ns, more, i, k),
                 };
                 go(_)
             }
         }
 
         // ## Leaving to a label of the new code
-        fn exit_to(p: Property, os: Ways, us: List<Ty>, l: In<List<Ty>>(os, us)) → Exit(p, os) { λ ps ls ts G ns => need_all(p, ps, ns)(ts, G, λ ts G ms => jump_at(ps, ts, us, pick(ps, os, us, l)(ls), ms)) }
 
-        theorem exit_to_ends(p: Property, D: Does, os: Ways, g: Table<Value>, Q: Left(os) → Sort, us: List<Ty>, l: In<List<Ty>>(os, us), v: Vals(us), k: Q(leave(os, us, l)(v))): ExitEnds(p, D, os, g, Q, us, exit_to(p, os, us, l), v) { λ ps ls h ts e G ns _ i a => need_all_ends(p, D, ps, h, Through(ps, os, ls, Q), us, ns, v, a, ts, e, G, _, i, λ ts2 e2 G2 ms _ _ b => jump_ends(D, ps, ts2, us, _, ms, e2, _, v, b, ⟨leave(os, us, l)(v), (route_leave(ps, os, us, l)(ls, v), k)⟩)) }
+        fn exit_to(p: Property, os: Ways, us: List<Ty>, l: In<List<Ty>>(os, us)) → Exit(p, os) {
+            λ ps ls ts G ns => need_all(p, ps, ns)(ts, G, λ ts G ms => jump_at(ps, ts, us, pick(ps, os, us, l)(ls), ms))
+        }
+
+        theorem exit_to_ends(
+            p: Property, D: Does, os: Ways, g: Table<Value>, Q: Left(os) → Sort, us: List<Ty>, l: In<List<Ty>>(os, us),
+            v: Vals(us),
+            k: Q(leave(os, us, l)(v)),
+        ): ExitEnds(p, D, os, g, Q, us, exit_to(p, os, us, l), v) {
+            λ ps ls h ts e G ns _ i a => need_all_ends(p, D, ps, h, Through(ps, os, ls, Q), us, ns, v, a, ts, e, G, _, i, λ ts2 e2 G2 ms _ _ b => jump_ends(D, ps, ts2, us, _, ms, e2, _, v, b, ⟨leave(os, us, l)(v), (route_leave(ps, os, us, l)(ls, v), k)⟩))
+        }
 
         // Each label of the old code is one of the new code.
         fn exits_to(p: Property, os, outs: Ways) → Routes(os, outs) → Exits(p, outs, os) {
             match outs {
                 [] => λ _ => (),
-                [o, .._] with (ih) => λ ls => (exit_to(p, os, o, ls.fst), ih(ls.snd))
+                [o, .._] with (ih) => λ ls => (exit_to(p, os, o, ls.fst), ih(ls.snd)),
             }
         }
 
-        theorem exits_to_end(p: Property, D: Does, os: Ways, g: Table<Value>, Q: Left(os) → Sort, outs: Ways): (ls: Routes(os, outs)) → (r: Left(outs)) → Q(route(os, outs)(ls, r)) → ExitsEnd(p, D, os, g, Q, outs)(exits_to(p, os, outs)(ls), r) {
+        theorem exits_to_end(p: Property, D: Does, os: Ways, g: Table<Value>, Q: Left(os) → Sort, outs: Ways):
+            (ls: Routes(os, outs))
+                → (r: Left(outs))
+                → Q(route(os, outs)(ls, r))
+                → ExitsEnd(p, D, os, g, Q, outs)(exits_to(p, os, outs)(ls), r)
+        {
             match outs {
                 [] => λ _ _ _ => (),
                 [o, .._] with (ih) => λ ls r => match r {
                     Inl(v) => λ k => exit_to_ends(p, D, os, g, Q, o, ls.fst, v, k),
-                    Inr(r) => ih(ls.snd, r)
-                }
+                    Inr(r) => ih(ls.snd, r),
+                },
             }
         }
     }

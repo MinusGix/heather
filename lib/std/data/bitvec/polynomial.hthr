@@ -23,7 +23,7 @@ namespace Poly2 {
     fn times({ w, n: ℕ }, low, a: BitVec(w), b: BitVec(n)) → BitVec(w) {
         match b {
             BNil => 0,
-            BCons(_, bit, rest) with (by_rest) => plus_if(bit, a, times_x(low, by_rest))
+            BCons(_, bit, rest) with (by_rest) => plus_if(bit, a, times_x(low, by_rest)),
         }
     }
 
@@ -35,11 +35,16 @@ namespace Poly2 {
     theorem example_57_13: mul((0x1b: u8), 0x57, 0x13) = 0xfe { Refl() }
 
     // # Adding
-    theorem add_zero({ w: ℕ }, a: BitVec(w)): a ⊕ 0 = a { BitVec::ext_bit_at(w, _, _, λ i h => BitVec::bit_at_bxor(w, a, 0, i).trans(cong_fn(a.bit_at(i).xor(), BitVec::bit_at_ofNat_zero(w, i)).trans(Bool::xor_false_r(_)))) }
+
+    theorem add_zero({ w: ℕ }, a: BitVec(w)): a ⊕ 0 = a {
+        BitVec::ext_bit_at(w, _, _, λ i h => BitVec::bit_at_bxor(w, a, 0, i).trans(cong_fn(a.bit_at(i).xor(), BitVec::bit_at_ofNat_zero(w, i)).trans(Bool::xor_false_r(_))))
+    }
 
     theorem zero_add({ w: ℕ }, a: BitVec(w)): 0 ⊕ a = a { BitVec::bxor_comm(w, 0, a).trans(add_zero(a)) }
 
-    theorem add_self({ w: ℕ }, a: BitVec(w)): a ⊕ a = 0 { BitVec::ext_bit_at(w, _, _, λ i h => BitVec::bit_at_bxor(w, a, a, i).trans(BitVec::xor_bit_self(_).trans(BitVec::bit_at_ofNat_zero(w, i).symm))) }
+    theorem add_self({ w: ℕ }, a: BitVec(w)): a ⊕ a = 0 {
+        BitVec::ext_bit_at(w, _, _, λ i h => BitVec::bit_at_bxor(w, a, a, i).trans(BitVec::xor_bit_self(_).trans(BitVec::bit_at_ofNat_zero(w, i).symm)))
+    }
 
     // The proofs add a term that may be 0, instead of asking whether to add it.
     fn when({ w: ℕ }, b: Bool, a: BitVec(w)) → BitVec(w) { if b { a } else { 0 } }
@@ -47,30 +52,37 @@ namespace Poly2 {
     theorem plus_if_is({ w: ℕ }, b: Bool, a, c: BitVec(w)): plus_if(b, a, c) = when(b, a) ⊕ c {
         match b {
             false => zero_add(c),
-            true => BitVec::bxor_comm(w, c, a)
+            true => BitVec::bxor_comm(w, c, a),
         }
     }
 
-    theorem times_x_is({ w: ℕ }, low, a: BitVec(w)): times_x(low, a) = when(a.sign_bit(), low) ⊕ a.shift_left_one() { plus_if_is(_, low, _) }
+    theorem times_x_is({ w: ℕ }, low, a: BitVec(w)): times_x(low, a) = when(a.sign_bit(), low) ⊕ a.shift_left_one() {
+        plus_if_is(_, low, _)
+    }
 
-    theorem times_is({ w, k: ℕ }, low, a: BitVec(w), bit: Bool, rest: BitVec(k)): times(low, a, BCons(k, bit, rest)) = when(bit, a) ⊕ times_x(low, times(low, a, rest)) { plus_if_is(bit, a, _) }
+    theorem times_is({ w, k: ℕ }, low, a: BitVec(w), bit: Bool, rest: BitVec(k)):
+        times(low, a, BCons(k, bit, rest)) = when(bit, a) ⊕ times_x(low, times(low, a, rest))
+    {
+        plus_if_is(bit, a, _)
+    }
 
     theorem swap_middle({ w: ℕ }, a, b, c, d: BitVec(w)): (a ⊕ b) ⊕ (c ⊕ d) = (a ⊕ c) ⊕ (b ⊕ d) {
-        have inner: b ⊕ (c ⊕ d) = c ⊕ (b ⊕ d) := Eq::trans(BitVec::bxor_assoc(w, b, c, d), cong_fn(λ e => e ⊕ d, BitVec::bxor_comm(w, b, c)).trans(BitVec::bxor_assoc(w, c, b, d)));
+        have inner: b ⊕ (c ⊕ d) = c ⊕ (b ⊕ d) :=
+            Eq::trans(BitVec::bxor_assoc(w, b, c, d), cong_fn(λ e => e ⊕ d, BitVec::bxor_comm(w, b, c)).trans(BitVec::bxor_assoc(w, c, b, d)));
         Eq::trans(BitVec::bxor_assoc(w, a, b, c ⊕ d), Eq::trans(cong_fn(λ e => a ⊕ e, inner), BitVec::bxor_assoc(w, a, c, b ⊕ d)))
     }
 
     theorem when_zero({ w: ℕ }, b: Bool): when(b, (0: BitVec(w))) = 0 {
         match b {
             false => Refl(),
-            true => Refl()
+            true => Refl(),
         }
     }
 
     theorem when_add({ w: ℕ }, b: Bool, u, v: BitVec(w)): when(b, u ⊕ v) = when(b, u) ⊕ when(b, v) {
         match b {
             false => add_zero((0: BitVec(w))),
-            true => Refl()
+            true => Refl(),
         }
     }
 
@@ -79,15 +91,15 @@ namespace Poly2 {
             false => zero_add(when(b, v)),
             true => match b {
                 false => add_zero(v),
-                true => add_self(v)
-            }
+                true => add_self(v),
+            },
         }
     }
 
     // Bit by bit: the lowest bit of `a * x` before the reduction is 0, and the others move up.
     theorem bit_shifted({ w: ℕ }, a: BitVec(w), i: ℕ, h: i < w): a.shift_left_one().bit_at(i) = (match i {
         0 => false,
-        k + 1 => a.bit_at(k)
+        k + 1 => a.bit_at(k),
     }) { BitVec::bit_at_tabulate(w, _, i, h) }
 
     theorem shift_add({ w: ℕ }, u, v: BitVec(w)): (u ⊕ v).shift_left_one() = u.shift_left_one() ⊕ v.shift_left_one() {
@@ -96,7 +108,7 @@ namespace Poly2 {
                 rw(bit_shifted(u ⊕ v, i, h), bit_shifted(u, i, h), bit_shifted(v, i, h));
                 match i {
                     0 => Refl(),
-                    k + 1 => BitVec::bit_at_bxor(w, u, v, k)
+                    k + 1 => BitVec::bit_at_bxor(w, u, v, k),
                 }
             };
             bits.trans(BitVec::bit_at_bxor(w, _, _, i).symm)
@@ -106,139 +118,178 @@ namespace Poly2 {
     theorem shift_zero({ w: ℕ }): BitVec::shift_left_one((0: BitVec(w))) = 0 {
         BitVec::ext_bit_at(w, _, _, λ i h => bit_shifted(_, i, h).trans(match i {
             0 => Refl(),
-            k + 1 => BitVec::bit_at_ofNat_zero(w, k)
+            k + 1 => BitVec::bit_at_ofNat_zero(w, k),
         }).trans(BitVec::bit_at_ofNat_zero(w, i).symm))
     }
 
     theorem times_x_add({ w: ℕ }, low, u, v: BitVec(w)): times_x(low, u ⊕ v) = times_x(low, u) ⊕ times_x(low, v) {
         have top: (u ⊕ v).sign_bit() = u.sign_bit().xor(v.sign_bit()) := BitVec::bit_at_bxor(w, u, v, _);
-        have lows: when((u ⊕ v).sign_bit(), low) = when(u.sign_bit(), low) ⊕ when(v.sign_bit(), low) := cong_fn(λ b => when(b, low), top).trans(when_xor(_, _, low));
+        have lows: when((u ⊕ v).sign_bit(), low) = when(u.sign_bit(), low) ⊕ when(v.sign_bit(), low) :=
+            cong_fn(λ b => when(b, low), top).trans(when_xor(_, _, low));
         Eq::trans(times_x_is(low, _), Eq::trans(eq_congr(cong_fn(BitVec::bxor, lows), shift_add(u, v)), Eq::trans(swap_middle(_, _, _, _), eq_congr(cong_fn(BitVec::bxor, times_x_is(low, u)), times_x_is(low, v)))))
     }
 
     // If the highest coefficient is 0, there is nothing to reduce.
-    theorem times_x_small({ w: ℕ }, low, a: BitVec(w), small: a.sign_bit() = false): times_x(low, a) = a.shift_left_one() {
+    theorem times_x_small(
+        { w: ℕ }, low, a: BitVec(w),
+        small: a.sign_bit() = false,
+    ): times_x(low, a) = a.shift_left_one() {
         cong_fn(λ b => plus_if(b, low, a.shift_left_one()), small)
     }
 
-    theorem times_x_zero({ w: ℕ }, low: BitVec(w)): times_x(low, 0) = 0 { times_x_small(low, _, BitVec::bit_at_ofNat_zero(w, _)).trans(shift_zero) }
+    theorem times_x_zero({ w: ℕ }, low: BitVec(w)): times_x(low, 0) = 0 {
+        times_x_small(low, _, BitVec::bit_at_ofNat_zero(w, _)).trans(shift_zero)
+    }
 
-    theorem times_x_when({ w: ℕ }, low: BitVec(w), b: Bool, a: BitVec(w)): times_x(low, when(b, a)) = when(b, times_x(low, a)) {
+    theorem times_x_when({ w: ℕ }, low: BitVec(w), b: Bool, a: BitVec(w)):
+        times_x(low, when(b, a)) = when(b, times_x(low, a))
+    {
         match b {
             false => times_x_zero(low),
-            true => Refl()
+            true => Refl(),
         }
     }
 
     // # `times` in its first factor
+
     theorem times_zero({ w, n: ℕ }, low: BitVec(w), b: BitVec(n)): times(low, 0, b) = 0 {
         match b {
             BNil => Refl(),
-            BCons(k, bit, rest) with (ih) => times_is(low, 0, bit, rest).trans(eq_congr(cong_fn(BitVec::bxor, when_zero(bit)), cong_fn(times_x(low), ih).trans(times_x_zero(low))).trans(add_zero(_)))
+            BCons(k, bit, rest) with (ih) =>
+                times_is(low, 0, bit, rest).trans(eq_congr(cong_fn(BitVec::bxor, when_zero(bit)), cong_fn(times_x(low), ih).trans(times_x_zero(low))).trans(add_zero(_))),
         }
     }
 
-    theorem times_add({ w, n: ℕ }, low, u, v: BitVec(w), b: BitVec(n)): times(low, u ⊕ v, b) = times(low, u, b) ⊕ times(low, v, b) {
+    theorem times_add({ w, n: ℕ }, low, u, v: BitVec(w), b: BitVec(n)):
+        times(low, u ⊕ v, b) = times(low, u, b) ⊕ times(low, v, b)
+    {
         match b {
             BNil => add_zero((0: BitVec(w))),
             BCons(k, bit, rest) with (ih) => {
-                have after: times_x(low, times(low, u ⊕ v, rest)) = times_x(low, times(low, u, rest)) ⊕ times_x(low, times(low, v, rest)) := cong_fn(times_x(low), ih).trans(times_x_add(low, _, _));
-                have sides: times(low, u, b) ⊕ times(low, v, b) = (when(bit, u) ⊕ times_x(low, times(low, u, rest))) ⊕ (when(bit, v) ⊕ times_x(low, times(low, v, rest))) := eq_congr(cong_fn(BitVec::bxor, times_is(low, u, bit, rest)), times_is(low, v, bit, rest));
+                have after: times_x(low, times(low, u ⊕ v, rest)) = times_x(low, times(low, u, rest)) ⊕ times_x(low, times(low, v, rest)) :=
+                    cong_fn(times_x(low), ih).trans(times_x_add(low, _, _));
+                have sides: times(low, u, b) ⊕ times(low, v, b) = (when(bit, u) ⊕ times_x(low, times(low, u, rest))) ⊕ (when(bit, v) ⊕ times_x(low, times(low, v, rest))) :=
+                    eq_congr(cong_fn(BitVec::bxor, times_is(low, u, bit, rest)), times_is(low, v, bit, rest));
                 times_is(low, _, bit, rest).trans(eq_congr(cong_fn(BitVec::bxor, when_add(bit, u, v)), after).trans(swap_middle(_, _, _, _)).trans(sides.symm))
-            }
+            },
         }
     }
 
-    theorem times_when({ w, n: ℕ }, low: BitVec(w), bit: Bool, u: BitVec(w), b: BitVec(n)): times(low, when(bit, u), b) = when(bit, times(low, u, b)) {
+    theorem times_when(
+        { w, n: ℕ }, low: BitVec(w), bit: Bool, u: BitVec(w), b: BitVec(n),
+    ): times(low, when(bit, u), b) = when(bit, times(low, u, b)) {
         match bit {
             false => times_zero(low, b),
-            true => Refl()
+            true => Refl(),
         }
     }
 
-    theorem times_times_x({ w, n: ℕ }, low, u: BitVec(w), b: BitVec(n)): times(low, times_x(low, u), b) = times_x(low, times(low, u, b)) {
+    theorem times_times_x({ w, n: ℕ }, low, u: BitVec(w), b: BitVec(n)):
+        times(low, times_x(low, u), b) = times_x(low, times(low, u, b))
+    {
         match b {
             BNil => times_x_zero(low),
-            BCons(k, bit, rest) with (ih) => times_is(low, _, bit, rest).trans(Eq::trans(Eq::trans(eq_congr(cong_fn(BitVec::bxor, times_x_when(low, bit, u)), cong_fn(times_x(low), ih)), times_x_add(low, _, _).symm), cong_fn(times_x(low), times_is(low, u, bit, rest).symm)))
+            BCons(k, bit, rest) with (ih) =>
+                times_is(low, _, bit, rest).trans(Eq::trans(Eq::trans(eq_congr(cong_fn(BitVec::bxor, times_x_when(low, bit, u)), cong_fn(times_x(low), ih)), times_x_add(low, _, _).symm), cong_fn(times_x(low), times_is(low, u, bit, rest).symm))),
         }
     }
 
     // All laws of the product come from this one.
-    theorem times_swap({ w, n, m: ℕ }, low, u: BitVec(w), a: BitVec(n), b: BitVec(m)): times(low, times(low, u, a), b) = times(low, times(low, u, b), a) {
+    theorem times_swap({ w, n, m: ℕ }, low, u: BitVec(w), a: BitVec(n), b: BitVec(m)):
+        times(low, times(low, u, a), b) = times(low, times(low, u, b), a)
+    {
         match a {
             BNil => times_zero(low, b),
             BCons(k, bit, rest) with (ih) => {
-                have open: times(low, times(low, u, a), b) = times(low, when(bit, u), b) ⊕ times(low, times_x(low, times(low, u, rest)), b) := cong_fn(λ c => times(low, c, b), times_is(low, u, bit, rest)).trans(times_add(low, _, _, b));
-                have after: times(low, times_x(low, times(low, u, rest)), b) = times_x(low, times(low, times(low, u, b), rest)) := times_times_x(low, _, b).trans(cong_fn(times_x(low), ih));
+                have open: times(low, times(low, u, a), b) = times(low, when(bit, u), b) ⊕ times(low, times_x(low, times(low, u, rest)), b) :=
+                    cong_fn(λ c => times(low, c, b), times_is(low, u, bit, rest)).trans(times_add(low, _, _, b));
+                have after: times(low, times_x(low, times(low, u, rest)), b) = times_x(low, times(low, times(low, u, b), rest)) :=
+                    times_times_x(low, _, b).trans(cong_fn(times_x(low), ih));
                 open.trans(eq_congr(cong_fn(BitVec::bxor, times_when(low, bit, u, b)), after).trans(times_is(low, _, bit, rest).symm))
-            }
+            },
         }
     }
 
     // # A word is its own remainder
+
     theorem bit_of_one({ w: ℕ }, i: ℕ, h: i < w): BitVec::one(n := w).bit_at(i) = (match i {
         0 => true,
-        _ + 1 => false
+        _ + 1 => false,
     }) {
         match w {
             0 => false_elim(by omega),
             k + 1 => match i {
                 0 => Refl(),
-                j + 1 => BitVec::bit_at_ofNat_zero(k, j)
-            }
+                j + 1 => BitVec::bit_at_ofNat_zero(k, j),
+            },
         }
     }
 
     theorem bit_of_when_one({ w: ℕ }, bit: Bool, i: ℕ, h: i < w): when(bit, BitVec::one(n := w)).bit_at(i) = (match i {
         0 => bit,
-        _ + 1 => false
+        _ + 1 => false,
     }) {
         match bit {
             false => BitVec::bit_at_ofNat_zero(w, i).trans(match i {
                 0 => Refl(),
-                _ + 1 => Refl()
+                _ + 1 => Refl(),
             }),
-            true => bit_of_one(i, h)
+            true => bit_of_one(i, h),
         }
     }
 
-    theorem bit_reduced({ w, n: ℕ }, low: BitVec(w), b: BitVec(n), fits: n <= w, i: ℕ, h: i < w): times(low, BitVec::one, b).bit_at(i) = b.bit_at(i) {
+    theorem bit_reduced(
+        { w, n: ℕ }, low: BitVec(w), b: BitVec(n),
+        fits: n <= w,
+        i: ℕ,
+        h: i < w,
+    ): times(low, BitVec::one, b).bit_at(i) = b.bit_at(i) {
         match b generalizing (fits, i, h) {
             BNil => BitVec::bit_at_ofNat_zero(w, i),
             BCons(k, bit, rest) with (ih) => {
                 let before := times(low, BitVec::one(n := w), rest);
-                have small: before.sign_bit() = false := ih(by omega, w.pred(), by omega).trans(BitVec::bit_at_ge(k, rest, _, by omega));
+                have small: before.sign_bit() = false :=
+                    ih(by omega, w.pred(), by omega).trans(BitVec::bit_at_ge(k, rest, _, by omega));
                 have next: times_x(low, before).bit_at(i) = (match i {
                     0 => false,
-                    j + 1 => before.bit_at(j)
+                    j + 1 => before.bit_at(j),
                 }) := cong_fn(λ c => c.bit_at(i), times_x_small(low, before, small)).trans(bit_shifted(before, i, h));
                 Eq::trans(cong_fn(λ c => c.bit_at(i), times_is(low, _, bit, rest)), Eq::trans(BitVec::bit_at_bxor(w, _, _, i), {
                     rw(bit_of_when_one(bit, i, h), next);
                     match i {
                         0 => Bool::xor_false_r(bit),
-                        j + 1 => ih(by omega, j, by omega)
+                        j + 1 => ih(by omega, j, by omega),
                     }
                 }))
-            }
+            },
         }
     }
 
-    theorem reduce_same({ w: ℕ }, low, b: BitVec(w)): reduce(low, b) = b { BitVec::ext_bit_at(w, _, _, λ i h => bit_reduced(low, b, le_refl(w), i, h)) }
+    theorem reduce_same({ w: ℕ }, low, b: BitVec(w)): reduce(low, b) = b {
+        BitVec::ext_bit_at(w, _, _, λ i h => bit_reduced(low, b, le_refl(w), i, h))
+    }
 
     // # The whole product, and its remainder
+
     // PCLMULQDQ gives all coefficients of a product, and what is above `x ^ w` is reduced later.
-    theorem times_none({ w, n: ℕ }, low, u: BitVec(w), b: BitVec(n), none: ∀ i: ℕ, b.bit_at(i) = false): times(low, u, b) = 0 {
+    theorem times_none(
+        { w, n: ℕ }, low, u: BitVec(w), b: BitVec(n),
+        none: ∀ i: ℕ, b.bit_at(i) = false,
+    ): times(low, u, b) = 0 {
         match b {
             BNil => Refl(),
             BCons(k, bit, rest) with (ih) => {
                 have first: bit = false := none(0);
                 cong_fn(λ c => plus_if(c, u, times_x(low, times(low, u, rest))), first).trans(cong_fn(times_x(low), ih(λ i => none(Succ(i)))).trans(times_x_zero(low)))
-            }
+            },
         }
     }
 
     // A factor is no more than its coefficients. Zeros above them change nothing.
-    theorem times_same({ w, n, m: ℕ }, low, u: BitVec(w), b: BitVec(n), c: BitVec(m), same: ∀ i: ℕ, b.bit_at(i) = c.bit_at(i)): times(low, u, b) = times(low, u, c) {
+    theorem times_same(
+        { w, n, m: ℕ }, low, u: BitVec(w), b: BitVec(n), c: BitVec(m),
+        same: ∀ i: ℕ, b.bit_at(i) = c.bit_at(i),
+    ): times(low, u, b) = times(low, u, c) {
         match b generalizing (m, c, same) {
             BNil => times_none(low, u, c, λ i => same(i)),
             BCons(k, bit, rest) with (ih) => match c {
@@ -246,33 +297,42 @@ namespace Poly2 {
                 BCons(j, other, more) => {
                     have first: bit = other := same(0);
                     cong_fn(λ c => plus_if(c, u, times_x(low, times(low, u, rest))), first).trans(cong_fn(λ r => plus_if(other, u, times_x(low, r)), ih(j, more, λ i => same(Succ(i)))))
-                }
-            }
+                },
+            },
         }
     }
 
-    theorem add_times({ w, n: ℕ }, low, u: BitVec(w), b, c: BitVec(n)): times(low, u, b ⊕ c) = times(low, u, b) ⊕ times(low, u, c) {
+    theorem add_times({ w, n: ℕ }, low, u: BitVec(w), b, c: BitVec(n)):
+        times(low, u, b ⊕ c) = times(low, u, b) ⊕ times(low, u, c)
+    {
         match b generalizing (c) {
-            BNil => Eq::trans(add_zero((0: BitVec(w))), cong_fn(λ t => 0 ⊕ t, times_none(low, u, c, λ i => BitVec::bit_at_ge(0, c, i, by omega)).symm)),
+            BNil =>
+                Eq::trans(add_zero((0: BitVec(w))), cong_fn(λ t => 0 ⊕ t, times_none(low, u, c, λ i => BitVec::bit_at_ge(0, c, i, by omega)).symm)),
             BCons(k, x, rest) with (ih) => {
                 let y := c.head_bit();
                 let more := c.tail_bits();
-                have after: times_x(low, times(low, u, rest ⊕ more)) = times_x(low, times(low, u, rest)) ⊕ times_x(low, times(low, u, more)) := cong_fn(times_x(low), ih(more)).trans(times_x_add(low, _, _));
-                have right: times(low, u, c) = when(y, u) ⊕ times_x(low, times(low, u, more)) := Eq::trans(cong_fn(times(low, u), BitVec::rebuild_eq(c)), times_is(low, u, y, more));
-                have sum: times(low, u, BCons(k, x, rest) ⊕ c) = (when(x, u) ⊕ when(y, u)) ⊕ (times_x(low, times(low, u, rest)) ⊕ times_x(low, times(low, u, more))) := times_is(low, u, x.xor(y), rest ⊕ more).trans(eq_congr(cong_fn(BitVec::bxor, when_xor(x, y, u)), after));
+                have after: times_x(low, times(low, u, rest ⊕ more)) = times_x(low, times(low, u, rest)) ⊕ times_x(low, times(low, u, more)) :=
+                    cong_fn(times_x(low), ih(more)).trans(times_x_add(low, _, _));
+                have right: times(low, u, c) = when(y, u) ⊕ times_x(low, times(low, u, more)) :=
+                    Eq::trans(cong_fn(times(low, u), BitVec::rebuild_eq(c)), times_is(low, u, y, more));
+                have sum: times(low, u, BCons(k, x, rest) ⊕ c) = (when(x, u) ⊕ when(y, u)) ⊕ (times_x(low, times(low, u, rest)) ⊕ times_x(low, times(low, u, more))) :=
+                    times_is(low, u, x.xor(y), rest ⊕ more).trans(eq_congr(cong_fn(BitVec::bxor, when_xor(x, y, u)), after));
                 Eq::trans(sum, Eq::trans(swap_middle(_, _, _, _), eq_congr(cong_fn(BitVec::bxor, times_is(low, u, x, rest)), right)))
-            }
+            },
         }
     }
 
     // `a * b` in `w` bits. That is all of it if `w` is large enough.
     fn product({ n, m: ℕ }, w: ℕ, a: BitVec(n), b: BitVec(m)) → BitVec(w) { times(0, a.resize(w), b) }
 
-    theorem reduce_times_x({ w, d: ℕ }, low: BitVec(d), c: BitVec(w), small: c.sign_bit() = false): reduce(low, c.shift_left_one()) = times_x(low, reduce(low, c)) {
+    theorem reduce_times_x(
+        { w, d: ℕ }, low: BitVec(d), c: BitVec(w),
+        small: c.sign_bit() = false,
+    ): reduce(low, c.shift_left_one()) = times_x(low, reduce(low, c)) {
         times_same(low, _, _, BCons(w, false, c), λ i => if less: i < w {
             bit_shifted(c, i, less).trans(match i {
                 0 => Refl(),
-                k + 1 => Refl()
+                k + 1 => Refl(),
             })
         } else {
             Eq::trans(BitVec::bit_at_ge(w, _, i, by omega), match i {
@@ -280,7 +340,9 @@ namespace Poly2 {
                 k + 1 => if inside: k < w {
                     have top: w.pred() = k := by omega;
                     Eq::trans(small, cong_fn(c.bit_at(), top))
-                } else { BitVec::bit_at_ge(w, c, k, by omega) }
+                } else {
+                    BitVec::bit_at_ge(w, c, k, by omega)
+                },
             })
         })
     }
@@ -289,51 +351,69 @@ namespace Poly2 {
         if inside: i < w { BitVec::bit_at_resize(a, w, i, inside) } else { BitVec::bit_at_ge(w, _, i, by omega).trans(BitVec::bit_at_ge(n, a, i, by omega).symm) }
     }
 
-    theorem bit_of_when({ w: ℕ }, b: Bool, a: BitVec(w), i: ℕ, none: a.bit_at(i) = false): when(b, a).bit_at(i) = false {
+    theorem bit_of_when(
+        { w: ℕ }, b: Bool, a: BitVec(w), i: ℕ,
+        none: a.bit_at(i) = false,
+    ): when(b, a).bit_at(i) = false {
         match b {
             true => none,
-            false => BitVec::bit_at_ofNat_zero(w, i)
+            false => BitVec::bit_at_ofNat_zero(w, i),
         }
     }
 
     // The degree of a product is below `n + m`, so nothing is reduced on the way.
-    theorem product_high({ n, m: ℕ }, w: ℕ, a: BitVec(n), b: BitVec(m), room: n + m <= w, i: ℕ, h: n + m <= i): product(w, a, b).bit_at(i) = false {
+    theorem product_high(
+        { n, m: ℕ }, w: ℕ, a: BitVec(n), b: BitVec(m),
+        room: n + m <= w,
+        i: ℕ,
+        h: n + m <= i,
+    ): product(w, a, b).bit_at(i) = false {
         match b generalizing (room, i, h) {
             BNil => BitVec::bit_at_ofNat_zero(w, i),
             BCons(k, bit, rest) with (ih) => {
                 let u := a.resize(w);
                 let before := product(w, a, rest);
-                have next: times_x(0, before) = before.shift_left_one() := times_x_small(0, before, ih(by omega, _, by omega));
-                have first: when(bit, u).bit_at(i) = false := bit_of_when(bit, u, i, bit_resized(w, a, by omega, i).trans(BitVec::bit_at_ge(n, a, i, by omega)));
+                have next: times_x(0, before) = before.shift_left_one() :=
+                    times_x_small(0, before, ih(by omega, _, by omega));
+                have first: when(bit, u).bit_at(i) = false :=
+                    bit_of_when(bit, u, i, bit_resized(w, a, by omega, i).trans(BitVec::bit_at_ge(n, a, i, by omega)));
                 have second: before.shift_left_one().bit_at(i) = false := if inside: i < w {
                     Eq::trans(bit_shifted(before, i, inside), match i {
                         0 => Refl(),
-                        j + 1 => ih(by omega, j, by omega)
+                        j + 1 => ih(by omega, j, by omega),
                     })
-                } else { BitVec::bit_at_ge(w, _, i, by omega) };
+                } else {
+                    BitVec::bit_at_ge(w, _, i, by omega)
+                };
                 cong_fn(λ c => c.bit_at(i), times_is(0, u, bit, rest).trans(cong_fn(λ c => when(bit, u) ⊕ c, next))).trans(BitVec::bit_at_bxor(w, _, _, i).trans(eq_congr(cong_fn(Bool::xor, first), second)))
-            }
+            },
         }
     }
 
-    theorem reduce_product({ n, m, d: ℕ }, w: ℕ, low: BitVec(d), a: BitVec(n), b: BitVec(m), room: n + m <= w): reduce(low, product(w, a, b)) = times(low, reduce(low, a), b) {
+    theorem reduce_product(
+        { n, m, d: ℕ }, w: ℕ, low: BitVec(d), a: BitVec(n), b: BitVec(m),
+        room: n + m <= w,
+    ): reduce(low, product(w, a, b)) = times(low, reduce(low, a), b) {
         match b generalizing (room) {
             BNil => times_none(low, _, _, BitVec::bit_at_ofNat_zero(w)),
             BCons(k, bit, rest) with (ih) => {
                 let before := product(w, a, rest);
                 have small: before.sign_bit() = false := product_high(w, a, rest, by omega, _, by omega);
-                have open: product(w, a, b) = when(bit, a.resize(w)) ⊕ before.shift_left_one() := Eq::trans(times_is(0, _, bit, rest), cong_fn(λ c => when(bit, a.resize(w)) ⊕ c, times_x_small(0, before, small)));
+                have open: product(w, a, b) = when(bit, a.resize(w)) ⊕ before.shift_left_one() :=
+                    Eq::trans(times_is(0, _, bit, rest), cong_fn(λ c => when(bit, a.resize(w)) ⊕ c, times_x_small(0, before, small)));
                 have first: reduce(low, when(bit, a.resize(w))) = when(bit, reduce(low, a)) := match bit {
                     true => times_same(low, _, _, a, bit_resized(w, a, by omega)),
-                    false => times_none(low, _, _, BitVec::bit_at_ofNat_zero(w))
+                    false => times_none(low, _, _, BitVec::bit_at_ofNat_zero(w)),
                 };
-                have second: reduce(low, before.shift_left_one()) = times_x(low, times(low, reduce(low, a), rest)) := reduce_times_x(low, before, small).trans(cong_fn(times_x(low), ih(by omega)));
+                have second: reduce(low, before.shift_left_one()) = times_x(low, times(low, reduce(low, a), rest)) :=
+                    reduce_times_x(low, before, small).trans(cong_fn(times_x(low), ih(by omega)));
                 cong_fn(reduce(low), open).trans(add_times(low, _, _, _).trans(eq_congr(cong_fn(BitVec::bxor, first), second).trans(times_is(low, _, bit, rest).symm)))
-            }
+            },
         }
     }
 
     // # The laws of a commutative ring
+
     theorem mul_comm({ w: ℕ }, low, a, b: BitVec(w)): mul(low, a, b) = mul(low, b, a) {
         cong_fn(λ c => times(low, c, b), reduce_same(low, a).symm).trans(times_swap(low, _, a, b).trans(cong_fn(λ c => times(low, c, a), reduce_same(low, b))))
     }
@@ -344,9 +424,13 @@ namespace Poly2 {
 
     theorem one_mul({ w: ℕ }, low, a: BitVec(w)): mul(low, BitVec::one, a) = a { reduce_same(low, a) }
 
-    theorem mul_one({ w: ℕ }, low, a: BitVec(w)): mul(low, a, BitVec::one) = a { mul_comm(low, a, _).trans(one_mul(low, a)) }
+    theorem mul_one({ w: ℕ }, low, a: BitVec(w)): mul(low, a, BitVec::one) = a {
+        mul_comm(low, a, _).trans(one_mul(low, a))
+    }
 
-    theorem add_mul({ w: ℕ }, low, a, b, c: BitVec(w)): mul(low, a ⊕ b, c) = mul(low, a, c) ⊕ mul(low, b, c) { times_add(low, a, b, c) }
+    theorem add_mul({ w: ℕ }, low, a, b, c: BitVec(w)): mul(low, a ⊕ b, c) = mul(low, a, c) ⊕ mul(low, b, c) {
+        times_add(low, a, b, c)
+    }
 
     theorem mul_add({ w: ℕ }, low, a, b, c: BitVec(w)): mul(low, a, b ⊕ c) = mul(low, a, b) ⊕ mul(low, a, c) {
         mul_comm(low, a, _).trans(add_mul(low, b, c, a).trans(eq_congr(cong_fn(BitVec::bxor, mul_comm(low, b, a)), mul_comm(low, c, a))))
@@ -356,7 +440,7 @@ namespace Poly2 {
     fn of_nat({ w: ℕ }, n: ℕ) → BitVec(w) {
         match n {
             0 => 0,
-            _ + 1 with (before) => before ⊕ BitVec::one
+            _ + 1 with (before) => before ⊕ BitVec::one,
         }
     }
 

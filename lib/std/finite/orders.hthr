@@ -9,7 +9,11 @@ import std::tactic::ground;
 
 // The order of `B` by a number, name or other value that tells its elements
 // apart. `exact` says that `≈` is `=` on `B`.
-fn Order::along<A: Compare, B: Setoid>(f: B → A, inj: ∀ x, y: B, f(x) = f(y) → x = y, exact: ∀ x, y: B, x ≈ y → x = y) → Order<B> {
+fn Order::along<A: Compare, B: Setoid>(
+    f: B → A,
+    inj: ∀ x, y: B, f(x) = f(y) → x = y,
+    exact: ∀ x, y: B, x ≈ y → x = y,
+) → Order<B> {
     Order {
         lt: λ x y => f(x) < f(y),
         le: λ x y => f(x) <= f(y),
@@ -32,7 +36,11 @@ fn Order::along<A: Compare, B: Setoid>(f: B → A, inj: ∀ x, y: B, f(x) = f(y)
     }
 }
 
-fn Compare::along<A: Compare, B: Setoid>(f: B → A, inj: ∀ x, y: B, f(x) = f(y) → x = y, exact: ∀ x, y: B, x ≈ y → x = y) → @Compare(B, _, Order::along(f, inj, exact)) {
+fn Compare::along<A: Compare, B: Setoid>(
+    f: B → A,
+    inj: ∀ x, y: B, f(x) = f(y) → x = y,
+    exact: ∀ x, y: B, x ≈ y → x = y,
+) → @Compare(B, _, Order::along(f, inj, exact)) {
     Compare {
         le_decide: λ x y => A.le_decide(f(x), f(y)),
         eq_decide: λ x y => {
@@ -67,9 +75,8 @@ fn Order::of_lt<B: Setoid>(
     irrefl: ∀ x: B, ¬lt(x, x),
     transitive: ∀ x, y, z: B, lt(x, y) → lt(y, z) → lt(x, z),
     compare: ∀ x, y: B, lt(x, y) ∨ x = y ∨ lt(y, x),
-    exact: ∀ x, y: B, x ≈ y → x = y
-) → Order<B>
-{
+    exact: ∀ x, y: B, x ≈ y → x = y,
+) → Order<B> {
     Order {
         lt: lt,
         le: λ x y => ¬lt(y, x),
@@ -116,13 +123,15 @@ fn Bool::rank(b: Bool) → ℕ { if b { 1 } else { 0 } }
 
 theorem Bool::rank_injective(a, b: Bool): a.rank() = b.rank() → a = b {
     match (a, b) {
-        _ => λ h => by ground()
+        _ => λ h => by ground(),
     }
 }
 
 inst fn Bool::order → Order<Bool> { Order::along(Bool::rank, Bool::rank_injective, λ _ _ h => h) }
 
-inst fn Bool::compare → Compare<Bool> { Compare::testing(Compare::along(Bool::rank, Bool::rank_injective, λ _ _ h => h), λ x y => Decide::eq_dec) }
+inst fn Bool::compare → Compare<Bool> {
+    Compare::testing(Compare::along(Bool::rank, Bool::rank_injective, λ _ _ h => h), λ x y => Decide::eq_dec)
+}
 
 inst fn Int::compare → Compare<Int> {
     Compare::of(λ a b => match ile_dec(b, a) {
@@ -136,7 +145,9 @@ inst fn Int::compare → Compare<Int> {
 
 inst fn BitVec::order({ n: ℕ }) → Order<BitVec(n)> { Order::along(BitVec::toNat, BitVec::toNat_inj, λ _ _ h => h) }
 
-inst fn BitVec::compare({ n: ℕ }) → Compare<BitVec(n)> { Compare::testing(Compare::along(BitVec::toNat, BitVec::toNat_inj, λ _ _ h => h), λ x y => BitVec::eq_decide) }
+inst fn BitVec::compare({ n: ℕ }) → Compare<BitVec(n)> {
+    Compare::testing(Compare::along(BitVec::toNat, BitVec::toNat_inj, λ _ _ h => h), λ x y => BitVec::eq_decide)
+}
 
 // Pairs: by the first part, and by the second one where the first parts are equal.
 namespace Pair<A: Compare, B: Compare> {
@@ -197,7 +208,7 @@ namespace List<A: Compare> {
             [x, ..t] with (ih) => λ h => match h {
                 Inl(lt) => A.lt_irrefl(x, lt),
                 Inr(both) => ih(both.right),
-            }
+            },
         }
     }
 
@@ -241,7 +252,11 @@ namespace List<A: Compare> {
     inst fn order → Order<List<A>> { Order::of_lt(Lt, lt_irrefl, lt_trans, compare, λ _ _ h => h) }
 
     // `if xs = ys` is the usual one, with the test of `A`.
-    fn tests → DecEq<A> { DecEq { eq_dec: λ x y => A.eq_decide(x, y).dec, eq_bit: A.is_eq, eq_reflects: λ x y => A.eq_decide(x, y).reflects } }
+    fn tests → DecEq<A> {
+        DecEq { eq_dec: λ x y => A.eq_decide(x, y).dec, eq_bit: A.is_eq, eq_reflects: λ x y => A.eq_decide(x, y).reflects }
+    }
 
-    inst fn comparable → Compare<List<A>> { Compare::testing(Compare::of(compare), λ xs ys => @DecEq::decides(List<A>, @list_dec_eq(A, tests), xs, ys)) }
+    inst fn comparable → Compare<List<A>> {
+        Compare::testing(Compare::of(compare), λ xs ys => @DecEq::decides(List<A>, @list_dec_eq(A, tests), xs, ys))
+    }
 }

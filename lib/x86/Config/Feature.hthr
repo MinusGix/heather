@@ -11,14 +11,14 @@ record CpuidResult {
     eax: Bits(32),
     ebx: Bits(32),
     ecx: Bits(32),
-    edx: Bits(32)
+    edx: Bits(32),
 }
 
 inductive CpuidReg {
     eax,
     ebx,
     ecx,
-    edx
+    edx,
 }
 
 namespace CpuidReg {
@@ -27,13 +27,13 @@ namespace CpuidReg {
             eax => 0,
             ebx => 1,
             ecx => 2,
-            edx => 3
+            edx => 3,
         }
     }
 }
 
 instance DecidableEq<CpuidReg> {
-    beq := λ a b => beq(a.position(), b.position())
+    beq := λ a b => beq(a.position(), b.position()),
 }
 
 namespace CpuidResult {
@@ -42,7 +42,7 @@ namespace CpuidResult {
             eax => r.eax,
             ebx => r.ebx,
             ecx => r.ecx,
-            edx => r.edx
+            edx => r.edx,
         }
     }
 }
@@ -52,15 +52,17 @@ record Feature {
     leaf: ℕ,
     subleaf: ℕ,
     reg: CpuidReg,
-    bit: ℕ
+    bit: ℕ,
 }
 
 namespace Feature {
-    fn same(a, b: Feature) → Bool { beq(a.leaf, b.leaf) && beq(a.subleaf, b.subleaf) && beq(a.reg, b.reg) && beq(a.bit, b.bit) }
+    fn same(a, b: Feature) → Bool {
+        beq(a.leaf, b.leaf) && beq(a.subleaf, b.subleaf) && beq(a.reg, b.reg) && beq(a.bit, b.bit)
+    }
 }
 
 instance DecidableEq<Feature> {
-    beq := Feature::same
+    beq := Feature::same,
 }
 
 namespace Feature {
@@ -559,7 +561,7 @@ namespace CpuidResult {
             eax => r with { eax = r.eax.setBit(f.bit, false) },
             ebx => r with { ebx = r.ebx.setBit(f.bit, false) },
             ecx => r with { ecx = r.ecx.setBit(f.bit, false) },
-            edx => r with { edx = r.edx.setBit(f.bit, false) }
+            edx => r with { edx = r.edx.setBit(f.bit, false) },
         }
     }
 }

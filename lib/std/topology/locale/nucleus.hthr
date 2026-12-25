@@ -10,10 +10,38 @@ struct Nucleus<A: Sort(1)>(le: A → A → Sort, meet: A → A → A, c: A → A
 
 fn NucleusLe<A: Sort(1)>(le: A → A → Sort, c: A → A) → A → A → Sort { λ x y => le(x, c(y)) }
 
-fn Nucleus::frame<A: Sort(1)>(le: A → A → Sort, meet: A → A → A, sup: (I: Sort) → (I → A) → A, fa: LocaleFrame<A>(le, meet, sup), c: A → A, n: Nucleus<A>(le, meet, c)) → LocaleFrame<A>(NucleusLe(le, c), meet, sup) { LocaleFrame::mk(n.infl, λ x y z h1 h2 => fa.le_trans(x, c(y), c(z), h1, fa.le_trans(c(y), c(c(z)), c(z), n.mono(y, c(z), h2), n.idem(z))), λ x y => fa.le_trans(meet(x, y), x, c(x), fa.meet_le_l(x, y), n.infl(x)), λ x y => fa.le_trans(meet(x, y), y, c(y), fa.meet_le_r(x, y), n.infl(y)), λ x y z hx hy => fa.le_trans(z, meet(c(x), c(y)), c(meet(x, y)), fa.le_meet(c(x), c(y), z, hx, hy), n.meet_le(x, y)), fa.top, λ x => fa.le_trans(x, fa.top, c(fa.top), fa.le_top(x), n.infl(fa.top)), λ I f i => fa.le_trans(f(i), sup(I, f), c(sup(I, f)), fa.le_sup(I, f, i), n.infl(sup(I, f))), λ I f z h => fa.sup_le(I, f, c(z), h), λ x I f => fa.le_trans(meet(x, sup(I, f)), sup(I, λ i => meet(x, f(i))), c(sup(I, λ i => meet(x, f(i)))), fa.meet_sup_le(x, I, f), n.infl(sup(I, λ i => meet(x, f(i)))))) }
+fn Nucleus::frame<A: Sort(1)>(
+    le: A → A → Sort,
+    meet: A → A → A,
+    sup: (I: Sort) → (I → A) → A,
+    fa: LocaleFrame<A>(le, meet, sup),
+    c: A → A,
+    n: Nucleus<A>(le, meet, c),
+) → LocaleFrame<A>(NucleusLe(le, c), meet, sup) {
+    LocaleFrame::mk(n.infl, λ x y z h1 h2 => fa.le_trans(x, c(y), c(z), h1, fa.le_trans(c(y), c(c(z)), c(z), n.mono(y, c(z), h2), n.idem(z))), λ x y => fa.le_trans(meet(x, y), x, c(x), fa.meet_le_l(x, y), n.infl(x)), λ x y => fa.le_trans(meet(x, y), y, c(y), fa.meet_le_r(x, y), n.infl(y)), λ x y z hx hy => fa.le_trans(z, meet(c(x), c(y)), c(meet(x, y)), fa.le_meet(c(x), c(y), z, hx, hy), n.meet_le(x, y)), fa.top, λ x => fa.le_trans(x, fa.top, c(fa.top), fa.le_top(x), n.infl(fa.top)), λ I f i => fa.le_trans(f(i), sup(I, f), c(sup(I, f)), fa.le_sup(I, f, i), n.infl(sup(I, f))), λ I f z h => fa.sup_le(I, f, c(z), h), λ x I f => fa.le_trans(meet(x, sup(I, f)), sup(I, λ i => meet(x, f(i))), c(sup(I, λ i => meet(x, f(i)))), fa.meet_sup_le(x, I, f), n.infl(sup(I, λ i => meet(x, f(i))))))
+}
 
-fn Nucleus::inclusion<A: Sort(1)>(le: A → A → Sort, meet: A → A → A, sup: (I: Sort) → (I → A) → A, fa: LocaleFrame<A>(le, meet, sup), c: A → A, n: Nucleus<A>(le, meet, c)) → LocaleMap<A, A>(NucleusLe(le, c), meet, fa.top, sup, le, meet, fa.top, sup) { LocaleMap::mk(λ x => x, FrameHom::mk(λ x y h => fa.le_trans(x, y, c(y), h, n.infl(y)), λ x y => n.infl(meet(x, y)), n.infl(fa.top), λ I f => n.infl(sup(I, λ i => f(i))))) }
+fn Nucleus::inclusion<A: Sort(1)>(
+    le: A → A → Sort,
+    meet: A → A → A,
+    sup: (I: Sort) → (I → A) → A,
+    fa: LocaleFrame<A>(le, meet, sup),
+    c: A → A,
+    n: Nucleus<A>(le, meet, c),
+) → LocaleMap<A, A>(NucleusLe(le, c), meet, fa.top, sup, le, meet, fa.top, sup) {
+    LocaleMap::mk(λ x => x, FrameHom::mk(λ x y h => fa.le_trans(x, y, c(y), h, n.infl(y)), λ x y => n.infl(meet(x, y)), n.infl(fa.top), λ I f => n.infl(sup(I, λ i => f(i)))))
+}
 
-theorem Nucleus::closure_same<A: Sort(1)>(le: A → A → Sort, meet: A → A → A, fa: Preorder1<A>(le), c: A → A, n: Nucleus<A>(le, meet, c), x: A): NucleusLe(le, c, x, c(x)) ∧ NucleusLe(le, c, c(x), x) { ⟨fa.le_trans(x, c(x), c(c(x)), n.infl(x), n.infl(c(x))), fa.le_refl(c(x))⟩ }
+theorem Nucleus::closure_same<A: Sort(1)>(
+    le: A → A → Sort, meet: A → A → A,
+    fa: Preorder1<A>(le),
+    c: A → A,
+    n: Nucleus<A>(le, meet, c),
+    x: A,
+): NucleusLe(le, c, x, c(x)) ∧ NucleusLe(le, c, c(x), x) {
+    ⟨fa.le_trans(x, c(x), c(c(x)), n.infl(x), n.infl(c(x))), fa.le_refl(c(x))⟩
+}
 
-fn Omega::dn_nucleus() → Nucleus<Omega>(Omega::Le, Omega::meet, Omega::dn) { Nucleus::mk(λ p q h np nq => np(λ x => nq(h(x))), λ p x n => n(x), λ p nnnn n => nnnn(λ k => k(n)), λ p q h n => h.left(λ x => h.right(λ y => n(⟨x, y⟩)))) }
+fn Omega::dn_nucleus() → Nucleus<Omega>(Omega::Le, Omega::meet, Omega::dn) {
+    Nucleus::mk(λ p q h np nq => np(λ x => nq(h(x))), λ p x n => n(x), λ p nnnn n => nnnn(λ k => k(n)), λ p q h n => h.left(λ x => h.right(λ y => n(⟨x, y⟩))))
+}

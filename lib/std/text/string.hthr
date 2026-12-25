@@ -22,7 +22,9 @@ namespace String {
 
     theorem take_drop(s: String, n: ℕ): s.take(n) ++ s.drop(n) = s { of_chars(take_append_drop(s.chars, n)) }
 
-    theorem len_append(s, t: String): (s ++ t).len() = s.len() + t.len() { std::data::list::list::len_append(s.chars, t.chars) }
+    theorem len_append(s, t: String): (s ++ t).len() = s.len() + t.len() {
+        std::data::list::list::len_append(s.chars, t.chars)
+    }
 }
 
 inst fn string_dec_eq → DecEq<String> { DecEq::along(λ s => s.chars, λ _ _ => String::of_chars) }

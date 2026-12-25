@@ -10,14 +10,20 @@ import std::num;
 import std::word;
 
 // # 32 bytes at a time
+
 theorem sum_by_32(xs: List<u8>): Bytes::sum(xs) = Bytes::sum_by(32, xs) { flip(Bytes::sum_by_same(32, xs)) }
 
-theorem find_by_32(xs: List<u8>, c: u8): Bytes::find(xs, c) = Bytes::find_by(32, xs, c) { flip(Bytes::find_by_same(32, xs, c)) }
+theorem find_by_32(xs: List<u8>, c: u8): Bytes::find(xs, c) = Bytes::find_by(32, xs, c) {
+    flip(Bytes::find_by_same(32, xs, c))
+}
 
 // Any two widths give the same, so what is left after the last 32 bytes can go by eights.
-theorem find_by_32_or_8(xs: List<u8>, c: u8): Bytes::find_by(32, xs, c) = Bytes::find_by(8, xs, c) { chain(Bytes::find_by_same(32, xs, c), flip(Bytes::find_by_same(8, xs, c))) }
+theorem find_by_32_or_8(xs: List<u8>, c: u8): Bytes::find_by(32, xs, c) = Bytes::find_by(8, xs, c) {
+    chain(Bytes::find_by_same(32, xs, c), flip(Bytes::find_by_same(8, xs, c)))
+}
 
 // # Where the order counts
+
 // Each round needs the one before it. Whoever claims that lanes give the same, with
 // `Lanes::fold_list_same(32, mixed, λ x => x, xs, start)`, gets an error: there is no instance of
 // `CommMonoid<u64>(mixed)`.
@@ -44,7 +50,7 @@ fn magnitude(x: Float(binary32())) → ℕ {
     match x {
         FFin(a) => a.mag,
         Inf(_, _) => 0,
-        NaN(_) => 0
+        NaN(_) => 0,
     }
 }
 

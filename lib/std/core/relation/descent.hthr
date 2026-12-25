@@ -15,28 +15,33 @@ import std::num::nat;
 // everything below `x`. A recursion over this proof can use its result for all
 // of these.
 inductive Acc<A>(less: A → A → Sort): A → Sort {
-    AccIntro(x: A, below: (y: A) → less(y, x) → Acc(less, y)): Acc(less, x)
+    AccIntro(x: A, below: (y: A) → less(y, x) → Acc(less, y)): Acc(less, x),
 }
 
 fn WellFounded<A>(less: A → A → Sort) → Sort { (x: A) → Acc(less, x) }
 
 theorem Acc::below<A>({ less: A → A → Sort }, { x: A }, h: Acc(less, x)): (y: A) → less(y, x) → Acc(less, y) {
     match h {
-        AccIntro(_, below) => below
+        AccIntro(_, below) => below,
     }
 }
 
 // Values of another type get smaller if what `f` makes of them does.
-theorem WellFounded::via<A, B>({ less: B → B → Sort }, all: WellFounded(less), f: A → B): WellFounded<A>(λ x y => less(f(x), f(y))) {
+theorem WellFounded::via<A, B>(
+    { less: B → B → Sort },
+    all: WellFounded(less),
+    f: A → B,
+): WellFounded<A>(λ x y => less(f(x), f(y))) {
     let from: (b: B) → Acc(less, b) → (x: A) → f(x) = b → Acc<A>(λ x y => less(f(x), f(y)), x) := λ b h => match h {
-        AccIntro(b, _) with (ih) => λ x same => AccIntro(x, λ y l => ih(f(y), eq_subst_r(λ c => less(f(y), c), same, l), y, Refl()))
+        AccIntro(b, _) with (ih) =>
+            λ x same => AccIntro(x, λ y l => ih(f(y), eq_subst_r(λ c => less(f(y), c), same, l), y, Refl())),
     };
     λ x => from(f(x), all(f(x)), x, Refl())
 }
 
 class Descent<A> {
     less: A → A → Sort,
-    ends: WellFounded(less)
+    ends: WellFounded(less),
 }
 
 // ---------------------------------------------------------------------------
@@ -45,7 +50,7 @@ class Descent<A> {
 theorem nat_ends(): WellFounded<ℕ>(λ x y => x < y) {
     let upto: (n, x: ℕ) → x < n → Acc<ℕ>(λ x y => x < y, x) := λ n => match n {
         0 => λ x l => false_elim(by omega),
-        k + 1 with (ih) => λ x l => AccIntro(x, λ y m => ih(y, by omega))
+        k + 1 with (ih) => λ x l => AccIntro(x, λ y m => ih(y, by omega)),
     };
     λ x => upto(Succ(x), x, by omega)
 }
@@ -58,28 +63,40 @@ fn Lex<A, B>(first: A → A → Sort, second: B → B → Sort, x, y: A × B) �
     first(x.fst, y.fst) ∨ x.fst = y.fst ∧ second(x.snd, y.snd)
 }
 
-theorem Lex::first<A, B>({ first: A → A → Sort }, { second: B → B → Sort }, { x, y: A × B }, less: first(x.fst, y.fst)): Lex(first, second, x, y) {
+theorem Lex::first<A, B>(
+    { first: A → A → Sort }, { second: B → B → Sort }, { x, y: A × B },
+    less: first(x.fst, y.fst),
+): Lex(first, second, x, y) {
     Inl(less)
 }
 
-theorem Lex::second<A, B>({ first: A → A → Sort }, { second: B → B → Sort }, { x, y: A × B }, same: x.fst = y.fst, less: second(x.snd, y.snd)):
-    Lex(first, second, x, y)
-{
+theorem Lex::second<A, B>(
+    { first: A → A → Sort }, { second: B → B → Sort }, { x, y: A × B },
+    same: x.fst = y.fst,
+    less: second(x.snd, y.snd),
+): Lex(first, second, x, y) {
     Inr(⟨same, less⟩)
 }
 
 // For numbers it is enough that the first part doesn't grow.
-theorem Lex::at_most<B>({ second: B → B → Sort }, { x, y: ℕ × B }, most: x.fst ≤ y.fst, less: second(x.snd, y.snd)): Lex<ℕ, B>(λ x y => x < y, second, x, y) {
+theorem Lex::at_most<B>(
+    { second: B → B → Sort }, { x, y: ℕ × B },
+    most: x.fst ≤ y.fst,
+    less: second(x.snd, y.snd),
+): Lex<ℕ, B>(λ x y => x < y, second, x, y) {
     match lt_or_ge(x.fst, y.fst) {
         Inl(l) => Inl(l),
-        Inr(_) => Inr(⟨by omega, less⟩)
+        Inr(_) => Inr(⟨by omega, less⟩),
     }
 }
 
 // Down in the second part until that ends, and then once more in the first.
-theorem Acc::lex<A, B>({ first: A → A → Sort }, { second: B → B → Sort }, all: WellFounded(second), { a: A }, h: Acc(first, a)):
-    (b: B) → Acc(Lex(first, second), (a, b))
-{
+theorem Acc::lex<A, B>(
+    { first: A → A → Sort }, { second: B → B → Sort },
+    all: WellFounded(second),
+    { a: A },
+    h: Acc(first, a),
+): (b: B) → Acc(Lex(first, second), (a, b)) {
     match h {
         AccIntro(a, _) with (outer) => {
             let inner: (b: B) → Acc(second, b) → Acc(Lex(first, second), (a, b)) := λ b g => match g {
@@ -90,18 +107,21 @@ theorem Acc::lex<A, B>({ first: A → A → Sort }, { second: B → B → Sort }
                             have same: a2 = a := same;
                             rw(same);
                             ih(b2, less)
-                        }
-                    }
-                })
+                        },
+                    },
+                }),
             };
             λ b => inner(b, all(b))
-        }
+        },
     }
 }
 
-theorem WellFounded::lex<A, B>({ first: A → A → Sort }, { second: B → B → Sort }, f: WellFounded(first), g: WellFounded(second)): WellFounded(Lex(first, second)) {
+theorem WellFounded::lex<A, B>(
+    { first: A → A → Sort }, { second: B → B → Sort },
+    f: WellFounded(first), g: WellFounded(second),
+): WellFounded(Lex(first, second)) {
     λ x => match x {
-        (a, b) => Acc::lex(g, f(a), b)
+        (a, b) => Acc::lex(g, f(a), b),
     }
 }
 
@@ -113,33 +133,34 @@ fn InTurn<A, B>(first: A → A → Sort, second: B → B → Sort, x, y: A ∨ B
     match y {
         Inl(b) => match x {
             Inl(a) => first(a, b),
-            Inr(_) => Void
+            Inr(_) => Void,
         },
         Inr(b) => match x {
             Inl(_) => Unit,
-            Inr(a) => second(a, b)
-        }
+            Inr(a) => second(a, b),
+        },
     }
 }
 
-theorem WellFounded::in_turn<A, B>({ first: A → A → Sort }, { second: B → B → Sort }, f: WellFounded(first), g: WellFounded(second)):
-    WellFounded(InTurn(first, second))
-{
+theorem WellFounded::in_turn<A, B>(
+    { first: A → A → Sort }, { second: B → B → Sort },
+    f: WellFounded(first), g: WellFounded(second),
+): WellFounded(InTurn(first, second)) {
     let left: (a: A) → Acc(first, a) → Acc(InTurn(first, second), Inl(a)) := λ a h => match h {
         AccIntro(a, _) with (ih) => AccIntro(Inl(a), λ y l => match y {
             Inl(b) => ih(b, l),
-            Inr(_) => false_elim(l)
-        })
+            Inr(_) => false_elim(l),
+        }),
     };
     let right: (b: B) → Acc(second, b) → Acc(InTurn(first, second), Inr(b)) := λ b h => match h {
         AccIntro(b, _) with (ih) => AccIntro(Inr(b), λ y l => match y {
             Inl(a) => left(a, f(a)),
-            Inr(c) => ih(c, l)
-        })
+            Inr(c) => ih(c, l),
+        }),
     };
     λ x => match x {
         Inl(a) => left(a, f(a)),
-        Inr(b) => right(b, g(b))
+        Inr(b) => right(b, g(b)),
     }
 }
 
@@ -152,21 +173,21 @@ theorem WellFounded::in_turn<A, B>({ first: A → A → Sort }, { second: B → 
 fn WellFounded::steps<A>({ less: A → A → Sort }, n: ℕ, all: WellFounded(less)) → WellFounded(less) {
     match n {
         0 => all,
-        k + 1 => λ x => AccIntro(x, λ y _ => WellFounded::steps(k, WellFounded::steps(k, all), y))
+        k + 1 => λ x => AccIntro(x, λ y _ => WellFounded::steps(k, WellFounded::steps(k, all), y)),
     }
 }
 
 instance Descent<ℕ> {
     less := λ x y => x < y,
-    ends := WellFounded::steps(32, nat_ends)
+    ends := WellFounded::steps(32, nat_ends),
 }
 
 instance<A: Descent, B: Descent> Descent<A × B> {
     less := Lex(A.less, B.less),
-    ends := WellFounded::steps(32, WellFounded::lex(A.ends, B.ends))
+    ends := WellFounded::steps(32, WellFounded::lex(A.ends, B.ends)),
 }
 
 instance<A: Descent, B: Descent> Descent<A ∨ B> {
     less := InTurn(A.less, B.less),
-    ends := WellFounded::steps(32, WellFounded::in_turn(A.ends, B.ends))
+    ends := WellFounded::steps(32, WellFounded::in_turn(A.ends, B.ends)),
 }

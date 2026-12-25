@@ -40,8 +40,8 @@ class Safe<D: Drafts<F>, F: Writes> {
     // All the texts that a name has held since the start, the last one first. Whoever opens
     // the name at some moment finds the one of that moment.
     held: D → Text → List<Text>,
-    fresh: ∀ disk: D, ∀ name: Text, Fresh((D.draft(disk, name)).fst),
-    drafted: ∀ disk: D, ∀ name, other: Text, held((D.draft(disk, name)).snd, other) = held(disk, other),
+    fresh: ∀ disk: D, ∀ name: Text, Fresh(D.draft(disk, name).fst),
+    drafted: ∀ disk: D, ∀ name, other: Text, held(D.draft(disk, name).snd, other) = held(disk, other),
     discarded: ∀ disk: D, ∀ draft: F, ∀ other: Text, held(D.discard(disk, draft), other) = held(disk, other),
     placed: ∀ disk: D, ∀ draft: F, ∀ name: Text, {
         let mut after := disk;
@@ -49,10 +49,11 @@ class Safe<D: Drafts<F>, F: Writes> {
         Placed(held(disk, name), held(after, name), F.text(draft), placed)
     },
     // The other names aren't touched.
-    beside: ∀ disk: D, ∀ draft: F, ∀ name, other: Text, ¬(other = name) → held((D.place(disk, draft, name)).snd, other) = held(disk, other),
+    beside: ∀ disk: D, ∀ draft: F, ∀ name, other: Text, ¬(other = name) → held(D.place(disk, draft, name).snd, other) = held(disk, other),
 }
 
 // # The small disk
+
 // A new text goes in front of the old one, so the disk still knows what a name has held.
 fn is_named(name: Text, file: Text × Text) → Bool { file.fst == name }
 
@@ -65,14 +66,18 @@ namespace Disk {
     }
 }
 
-theorem named_itself(name, text: Text): is_named(name, (name, text)) { (reflects_true_iff(_, same_lists(name, name))).mpr(Refl()) }
+theorem named_itself(name, text: Text): is_named(name, (name, text)) {
+    reflects_true_iff(_, same_lists(name, name)).mpr(Refl())
+}
 
-theorem named_other(name, other, text: Text, h: ¬(other = name)): is_named(other, (name, text)) = false { (reflects_false_iff(_, same_lists(name, other))).mpr(λ is => h(is)) }
+theorem named_other(name, other, text: Text, h: ¬(other = name)): is_named(other, (name, text)) = false {
+    reflects_false_iff(_, same_lists(name, other)).mpr(λ is => h(is))
+}
 
 instance Drafts<Disk, Text> {
     draft := λ disk _ => (Ok(b""), disk),
     place := Disk::place,
-    discard := λ disk _ => disk
+    discard := λ disk _ => disk,
 }
 
 instance Safe<Disk, Text> {
@@ -81,5 +86,5 @@ instance Safe<Disk, Text> {
     drafted := λ _ _ _ => Refl(),
     discarded := λ _ _ _ => Refl(),
     placed := λ _ draft name => by ground(Placed, Disk::held, Disk::place, named_itself(name, draft)),
-    beside := λ _ draft name other apart => by ground(Disk::held, Disk::place, named_other(name, other, draft, apart))
+    beside := λ _ draft name other apart => by ground(Disk::held, Disk::place, named_other(name, other, draft, apart)),
 }

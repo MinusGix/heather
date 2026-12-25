@@ -53,14 +53,14 @@ inductive TaskSwitch {
     jump,
     call,
     resume,
-    interrupt(e: Interrupt, errorCode: Option<Bits(64)>)
+    interrupt(e: Interrupt, errorCode: Option<Bits(64)>),
 }
 
 namespace TaskSwitch {
     fn external(x: TaskSwitch) → Bool {
         match x {
             interrupt(e, _) => e.setsExt(),
-            _ => false
+            _ => false,
         }
     }
 
@@ -68,7 +68,7 @@ namespace TaskSwitch {
     fn byInstruction(how: TaskSwitch) → Bool {
         match how {
             interrupt(exception(debug(int1)), _) => true,
-            _ => ! how.external()
+            _ => ! how.external(),
         }
     }
 
@@ -77,14 +77,14 @@ namespace TaskSwitch {
             call => TaskRequest(target = s, source = TaskSource::call, errorCode = None, leaving = r),
             resume => TaskRequest(target = s, source = TaskSource::iret, errorCode = None, leaving = r),
             jump => TaskRequest(target = s, source = TaskSource::jump, errorCode = None, leaving = r),
-            interrupt(_, code) => TaskRequest(target = s, source = TaskSource::gate, errorCode = code, leaving = r)
+            interrupt(_, code) => TaskRequest(target = s, source = TaskSource::gate, errorCode = code, leaving = r),
         }
     }
 
     fn expected(x: TaskSwitch) → Bits(5) {
         match x {
             resume => Descriptor::busyTask,
-            _ => Descriptor::availableTask
+            _ => Descriptor::availableTask,
         }
     }
 
@@ -92,7 +92,7 @@ namespace TaskSwitch {
     fn leastLimit(x: Size16To32) → Sem(ℕ) {
         match x {
             b16 => { Sem::pure(if (<- Sem::showsBare(Choice::taskEffectsFree)) { 0x2C } else { 0x2B }) },
-            b32 => { Sem::pure(if (<- Sem::regs).cr4.cet { 0x6B } else { 0x67 }) }
+            b32 => { Sem::pure(if (<- Sem::regs).cr4.cet { 0x6B } else { 0x67 }) },
         }
     }
 
@@ -103,14 +103,14 @@ namespace TaskSwitch {
                 <- Sem::raiseIf((<- Sem::shows(Choice::taskIretRaisesGp)), Exception::generalProtection(code));
                 Sem::raise(Exception::invalidTss(code))
             },
-            _ => Sem::raise(Exception::generalProtection(code))
+            _ => Sem::raise(Exception::generalProtection(code)),
         }
     }
 
     fn popsShadow(r: Regs, y: TaskSwitch) → Bool {
         match y {
             resume => Regs::shadowActive(r),
-            _ => false
+            _ => false,
         }
     }
 
@@ -124,14 +124,16 @@ namespace TaskSwitch {
             Some(d) => {
                 let r <- Sem::regs;
                 <- Fault::stuckIf(r.cr4.cet && d.hasType(r, how.expected()) && (<- Sem::quirk(Quirk::taskSwitchBreaksShadow)));
-                let checks: List<Bool × Sem(Unit)> := [(! d.hasType(r, how.expected()), refuse(code, how)), (! d.present(), Sem::raise(Exception::segmentNotPresent(code))), (blt(d.limit().toNat(), (<- leastLimit(d.systemSize()))), Sem::raise(Exception::invalidTss(code)))];
-                let shadow: List<Bool × Sem(Unit)> := [(r.cr4.cet && beq(d.systemSize(), Size16To32::b16), Sem::raise(Exception::invalidTss(code))), (popsShadow(r, how) && bne(r.ssp.toNat() % 8, 0), Sem::raise(Tss::invalidTss(r.tr)))];
+                let checks: List<Bool × Sem(Unit)> :=
+                    [(! d.hasType(r, how.expected()), refuse(code, how)), (! d.present(), Sem::raise(Exception::segmentNotPresent(code))), (blt(d.limit().toNat(), (<- leastLimit(d.systemSize()))), Sem::raise(Exception::invalidTss(code)))];
+                let shadow: List<Bool × Sem(Unit)> :=
+                    [(r.cr4.cet && beq(d.systemSize(), Size16To32::b16), Sem::raise(Exception::invalidTss(code))), (popsShadow(r, how) && bne(r.ssp.toNat() % 8, 0), Sem::raise(Tss::invalidTss(r.tr)))];
                 // An SVM host may also see it before the check of the limit.
                 let first := if r.virt.inSvmGuest() { List::take(2, checks) } else { checks };
                 <- Sem::when((checks ++ shadow).any(λ x => x.fst) && (! first.any(λ x => x.fst)), Sem::notifyHost(GuestNotice::taskSwitch(request(s, r, how))).maybe());
                 <- Sem::forM(λ x => x.snd, (<- Sem::lift(Prog::permute(List::filter(λ x => x.fst, checks ++ shadow)))));
                 Sem::pure(Tss(toSystemSegment = d.systemSegment(s), size = d.systemSize()))
-            }
+            },
         }
     }
 
@@ -140,7 +142,8 @@ namespace TaskSwitch {
     fn checkUnchanged(new: Tss) → Sem(Unit) {
         Sem::maybe({
             let now := (<- SegmentLoad::readDescriptor(new.selector, 0, false)).systemSegment(new.selector);
-            let other := bne(now.table.base, new.table.base) || bne(now.table.limit, new.table.limit) || bne(now.accessRights.setBit(1, true), new.accessRights.setBit(1, true));
+            let other :=
+                bne(now.table.base, new.table.base) || bne(now.table.limit, new.table.limit) || bne(now.accessRights.setBit(1, true), new.accessRights.setBit(1, true));
             <- Fault::stuckIf(other).maybe();
             Sem::raiseIf(other || bne(now.accessRights, new.accessRights), new.selector.refused())
         })
@@ -155,8 +158,9 @@ namespace TaskSwitch {
     fn links(old, new: Tss, z: TaskSwitch) → List<Sem(Unit)> {
         match z {
             jump => [markEntered(new), Tss::release(old)],
-            resume => [Tss::release(old), checkUnchanged(new), SegmentLoad::markBusy(new.selector, true).void().maybe()],
-            _ => [markEntered(new), Tss::writeSelector(new, 0, old.selector)]
+            resume =>
+                [Tss::release(old), checkUnchanged(new), SegmentLoad::markBusy(new.selector, true).void().maybe()],
+            _ => [markEntered(new), Tss::writeSelector(new, 0, old.selector)],
         }
     }
 
@@ -164,7 +168,7 @@ namespace TaskSwitch {
         match z {
             jump => [Tss::markTaskBusy(old.selector), Tss::release(new)],
             resume => [Tss::markTaskBusy(old.selector)],
-            _ => [Tss::release(new)]
+            _ => [Tss::release(new)],
         }
     }
 
@@ -174,7 +178,9 @@ namespace TaskSwitch {
         new.table.locate(last, 1, AccessKind::read, Tss::invalidTss(new)).void().maybe()
     }
 
-    fn writes(how: TaskSwitch, old, new: Tss) → List<Sem(Unit)> { [Tss::probe(old), Tss::probe(new), probeEnd(new), ..List::map(λ x => Tss::save(old, x.fst, x.snd), Tss::slots(old))] ++ links(old, new, how) }
+    fn writes(how: TaskSwitch, old, new: Tss) → List<Sem(Unit)> {
+        [Tss::probe(old), Tss::probe(new), probeEnd(new), ..List::map(λ x => Tss::save(old, x.fst, x.snd), Tss::slots(old))] ++ links(old, new, how)
+    }
 
     fn unchanged(m: Sem(Unit)) → Sem(Regs → Regs) {
         <- m;
@@ -186,14 +192,17 @@ namespace TaskSwitch {
         if popsShadow((<- Sem::regs), how) {
             <- Sem::forM(Sem::maybe, how.writes(old, new));
             Tss::unwindShadow(new)
-        } else { Sem::pure(None) }
+        } else {
+            Sem::pure(None)
+        }
     }
 
     // The accesses may come in any order, and CR3 changes among them (SDM 3B 25.28.3). For both
     // vendors they are listed in AMD's order, which reads the first field (CR3 in a 32-bit task) once
     // early and again last. Returns the trap bit.
     fn exchange(how: TaskSwitch, old, new: Tss) → Sem(Bool) {
-        let reads := List::map(λ x => Tss::restore(new, x.fst, x.snd), List::drop(1, Tss::slots(new)) ++ List::take(1, Tss::slots(new)));
+        let reads :=
+            List::map(λ x => Tss::restore(new, x.fst, x.snd), List::drop(1, Tss::slots(new)) ++ List::take(1, Tss::slots(new)));
         let early <- Sem::anyBool;
         let trap <- if early { Tss::trapsOnEntry(new, 32) } else { Sem::pure(false) };
         <- BusLock::parModifyLocking(List::map(unchanged, how.writes(old, new) ++ [Tss::read(new, Tss::firstField).void()]) ++ reads);
@@ -205,8 +214,9 @@ namespace TaskSwitch {
     fn switchFlags(x: TaskSwitch) → Sem(Unit) {
         match x {
             jump => Tss::whenEffectsFree(Registers::setSystemFlags(λ f => f with { nt = false })),
-            resume => { Sem::when(bne((<- Sem::regs).cpl, Segment::ring0), Tss::whenEffectsFree(Registers::setSystemFlags(λ f => f with { vm = false }))) },
-            _ => Registers::setSystemFlags(λ f => f with { nt = true })
+            resume =>
+                { Sem::when(bne((<- Sem::regs).cpl, Segment::ring0), Tss::whenEffectsFree(Registers::setSystemFlags(λ f => f with { vm = false }))) },
+            _ => Registers::setSystemFlags(λ f => f with { nt = true }),
         }
     }
 
@@ -214,7 +224,8 @@ namespace TaskSwitch {
         match y {
             jump => Sem::pure(()),
             resume => Sem::when(Regs::shadowActive(before), ControlFlow::setSsp(bv(0, 64))),
-            _ => { Sem::when((<- ShadowFrame::hadShadow(before)) && (<- ShadowFrame::leavesUser(before)), ShadowFrame::saveUserSsp(before)) }
+            _ =>
+                { Sem::when((<- ShadowFrame::hadShadow(before)) && (<- ShadowFrame::leavesUser(before)), ShadowFrame::saveUserSsp(before)) },
         }
     }
 
@@ -226,7 +237,9 @@ namespace TaskSwitch {
     }
 
     // The changes to registers that the new task does not hold. CR3 may lose its upper half.
-    fn install(how: TaskSwitch, new: Tss, before: Regs) → List<Sem(Unit)> { [Sem::modifyRegs(λ r => r with { tr = new }), Sem::modifyRegs(λ r => r with { cr0 = r.cr0 with { ts = true } }), Sem::modifyRegs(λ r => r with { cpl = if Regs::inV86Mode(r) { Segment::ring3 } else { r.cs.selector.rpl } }), parkShadow(before, how), clearLocalBreakpoints, Sem::when(bne(before.cr3.toBits() >> 32, bv(0, 64)), Sem::modifyRegs(λ r => r with { cr3 = Cr3::ofBits(r.cr3.toBits().splice(32, bv(0, 32))) }).maybe()), Sem::when(beq(new.size, Size16To32::b16), Sem::forM(λ seg => SegmentLoad::dropSegment(seg).maybe(), [Seg::fs, Seg::gs]))] }
+    fn install(how: TaskSwitch, new: Tss, before: Regs) → List<Sem(Unit)> {
+        [Sem::modifyRegs(λ r => r with { tr = new }), Sem::modifyRegs(λ r => r with { cr0 = r.cr0 with { ts = true } }), Sem::modifyRegs(λ r => r with { cpl = if Regs::inV86Mode(r) { Segment::ring3 } else { r.cs.selector.rpl } }), parkShadow(before, how), clearLocalBreakpoints, Sem::when(bne(before.cr3.toBits() >> 32, bv(0, 64)), Sem::modifyRegs(λ r => r with { cr3 = Cr3::ofBits(r.cr3.toBits().splice(32, bv(0, 32))) }).maybe()), Sem::when(beq(new.size, Size16To32::b16), Sem::forM(λ seg => SegmentLoad::dropSegment(seg).maybe(), [Seg::fs, Seg::gs]))]
+    }
 
     // After a fault in the exchange its other accesses may still happen, and the busy bits and CR3
     // may be put back. SDM 3A 10.3, APM 2 8.3.
@@ -259,7 +272,9 @@ namespace TaskSwitch {
         Sem::persist(λ r => Breakpoint::setDue(PendingBreakpoint::perhaps, r) with { interruptShadow = InterruptShadow::movSs })
     }
 
-    fn marked(how: TaskSwitch, e: Exception) → Sem(Exception) { Sem::pure(Exception::withExternal(how.external() && (<- Sem::anyBool), e)) }
+    fn marked(how: TaskSwitch, e: Exception) → Sem(Exception) {
+        Sem::pure(Exception::withExternal(how.external() && (<- Sem::anyBool), e))
+    }
 
     // A fault in the new task. The manuals do not say whether the delivery that asked for the
     // switch, even of a double fault, has ended. A benign delivery escalates nothing, and marks the
@@ -303,7 +318,7 @@ namespace TaskSwitch {
                 <- Access::store((<- Gate::frameSlot((<- Sem::anyBool), n, 1)), Bits::zext(n, code));
                 Stack::moveStack(Bits::ofNat(64, n / 8).neg())
             },
-            _ => Sem::pure(())
+            _ => Sem::pure(()),
         }
     }
 
@@ -313,7 +328,7 @@ namespace TaskSwitch {
         match how {
             jump => Tss::claimShadowStack(new, None),
             resume => Tss::restoreShadow(frame),
-            _ => Tss::claimShadowStack(new, Some(before))
+            _ => Tss::claimShadowStack(new, Some(before)),
         }
     }
 

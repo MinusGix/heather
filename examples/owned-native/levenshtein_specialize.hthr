@@ -22,7 +22,7 @@ import option;
 fn scanner() → Option<Routine> {
     let ds = levenshtein::scan::schema;
     let fs = owned::program_fns(levenshtein::scan::program);
-    place(spec_tys(ds), spec_strs(ds), λ _ => False, fs).and_then(λ (p: Program) => p.routines.nth(0).map(λ (r: Routine) => r.merged()))
+    place(spec_tys(ds), spec_strs(ds), λ _ => False, fs).and_then(λ(p: Program) => p.routines.nth(0).map(λ(r: Routine) => r.merged()))
 }
 
 // The caller's table length is word 5. The second parameter of scan
@@ -47,29 +47,36 @@ fn count_branches(b: Body) → Nat {
 }
 
 fn remaining(n: Nat) → Option<Nat> {
-    scanner().and_then(λ (r: Routine) => specialize_scan(n, r).map(λ result => count_branches(result.routine.body)))
+    scanner().and_then(λ(r: Routine) => specialize_scan(n, r).map(λ result => count_branches(result.routine.body)))
 }
 
 // The loop test stays. A full byte table needs no lookup fallback.
 theorem full_table(): remaining(256) = Some(1) { refl }
+
 theorem short_table(): remaining(255) = Some(2) { refl }
-theorem wrong_site(): scanner().map(λ r => caller(255).specialize(actuals(), r, FixedWord(1, 256)).is_some()) = Some(False) { refl }
+
+theorem wrong_site():
+    scanner().map(λ r => caller(255).specialize(actuals(), r, FixedWord(1, 256)).is_some()) = Some(False)
+{
+    refl
+}
 
 // Run the registered rule table and learners on the same input to
 // search and checked replay, isolating the loop pass from versioning.
 fn checked_branches(base: Program) → Option<Nat> {
     let plans = plans_compact(search(registered(RuleEntry), base, learners := registered(Learner)));
-    replay(owned_rules(), base, plans).and_then(λ (q: Program) =>
+    replay(owned_rules(), base, plans).and_then(λ(q: Program) =>
         q.routines.nth(0).map(λ r => count_branches(r.body)))
 }
 
 // Count branches on the single loop before the versioning pass.
 fn masks_branches(passes: List<LoopPass>) → Option<Nat> {
     let p = owned::place_program(levenshtein::masks::schema, levenshtein::masks::program);
-    p.and_then(λ (q: Program) => checked_branches(q.merged_with(passes)))
+    p.and_then(λ(q: Program) => checked_branches(q.merged_with(passes)))
 }
 
 theorem separate_guards(): masks_branches([]) = Some(3) { refl }
+
 theorem fused_guards(): masks_branches(registered(LoopPass)) = Some(2) { refl }
 
 // Before replay the entry length test selects between two copies
@@ -77,7 +84,7 @@ theorem fused_guards(): masks_branches(registered(LoopPass)) = Some(2) { refl }
 // four branches in the certificate checked by native_dropin.rs.
 fn versioned_masks() → Option<Nat> {
     let p = owned::place_program(levenshtein::masks::schema, levenshtein::masks::program);
-    p.and_then(λ (q: Program) => owned_base(q, True).routines.nth(0).map(λ r => count_branches(r.body)))
+    p.and_then(λ(q: Program) => owned_base(q, True).routines.nth(0).map(λ r => count_branches(r.body)))
 }
 
 theorem versioned_before_replay(): versioned_masks() = Some(5) { refl }
@@ -87,8 +94,9 @@ theorem versioned_before_replay(): versioned_masks() = Some(5) { refl }
 // including result binding, whenever the caller supplies the length fact.
 fn distance_at(n, f: Nat) → Option<Nat> {
     let program = owned::place_program(levenshtein::distance::schema, levenshtein::distance::program);
-    program.and_then(λ (p: Program) => caller(n).direct(p.merged_with([]), f, actuals(), FixedWord(1, n)).map(λ call => count_branches(call.target.body)))
+    program.and_then(λ(p: Program) => caller(n).direct(p.merged_with([]), f, actuals(), FixedWord(1, n)).map(λ call => count_branches(call.target.body)))
 }
 
 theorem resolved_scan(): distance_at(256, 5) = Some(1) { refl }
+
 theorem missing_routine(): distance_at(256, 7) = None { refl }

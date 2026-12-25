@@ -45,7 +45,7 @@ namespace FlagInstr {
             sahf => Form::op(0x9E, [When::has(Feature::lahf)], []) ++ Form::op(0x9E, [When::not64], []),
             salc => Form::op(0xD6, [When::not64], []),
             pushf(sz) => Form::op(0x9C, [], [Field::stackOpSize(sz)]),
-            popf(sz) => Form::op(0x9D, [], [Field::stackOpSize(sz)])
+            popf(sz) => Form::op(0x9D, [], [Field::stackOpSize(sz)]),
         }
     }
 }

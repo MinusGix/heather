@@ -9,7 +9,7 @@ import std::finite::compare;
 
 struct Place<A>(xs: List<A>) {
     at: ℕ,
-    inside: at < xs.len()
+    inside: at < xs.len(),
 }
 
 fn Place::get<A>({ xs: List<A> }, p: Place(xs)) → A { at(xs, p.at, p.inside) }
@@ -26,7 +26,7 @@ fn find<A: Compare>(xs: List<A>, x: A) → Option<Place(xs)> {
 // Between two items, or at an end: one more than there are places.
 struct Gap<A>(xs: List<A>) {
     at: ℕ,
-    inside: at <= xs.len()
+    inside: at <= xs.len(),
 }
 
 // It always fits in a word, if the list does. Nobody has to say it for each index.
@@ -53,5 +53,5 @@ fn Place::after_push<A>({ xs: List<A> }, p: Place(xs), x: A) → Place(xs ++ [x]
 
 theorem found: match find([4, 7, 9], 7) {
     Some(p) => p.at = 1,
-    None => 0 = 1
+    None => 0 = 1,
 } { Refl() }

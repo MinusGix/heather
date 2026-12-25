@@ -65,7 +65,9 @@ fn elab_name(env: ElabEnv, s: LocalScope, n: List<ℕ>) → Option<Expr> {
     }
 }
 
-fn is_primitive(env: ElabEnv, s: LocalScope, n, spelling: List<ℕ>) → Bool { both(textEq(n, spelling), resolve_name(env, s, n).is_none()) }
+fn is_primitive(env: ElabEnv, s: LocalScope, n, spelling: List<ℕ>) → Bool {
+    both(textEq(n, spelling), resolve_name(env, s, n).is_none())
+}
 
 fn term_type(env: ElabEnv, s: LocalScope, e: Expr) → Option<Expr> {
     match term_head(env.globals, infer(env.globals, 0, e, s.ctx)) {
@@ -155,7 +157,7 @@ fn elab_call(env: ElabEnv, s: LocalScope, f, a: STerm, go: TermStep) → Option<
         SName(n) => match is_primitive(env, s, n, spellingSort()) {
             true => match a {
                 SNum(i) => Some(ESort(Lit(i))),
-                _ => None
+                _ => None,
             },
             false => elab_unary(env, s, n, a, go),
         },
@@ -187,7 +189,7 @@ fn elab_binder(s: LocalScope, n: List<ℕ>, a, b: STerm, goal: Option<Expr>, lam
     match go(s, a, None) {
         Some(t) => match go(extend_scope(s, n, t), b, match goal {
             Some(Pi(_, u)) => Some(u),
-            _ => None
+            _ => None,
         }) {
             Some(e) => Some(choose(lam, Lam(t, e), Pi(t, e))),
             None => None,

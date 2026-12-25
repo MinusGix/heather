@@ -2,19 +2,19 @@ import std::data::list::list;
 
 // Compare function-backed observations at each input.
 class View<A, V> {
-    view: A → V
+    view: A → V,
 }
 
 struct MapModel<K, V> {
-    lookup: K → Option<V>
+    lookup: K → Option<V>,
 }
 
 struct SetModel<E> {
-    has: E → Bool
+    has: E → Bool,
 }
 
 struct BagModel<E> {
-    multiplicity: E → ℕ
+    multiplicity: E → ℕ,
 }
 
 fn MapSame<K, V>(m, n: MapModel<K, V>) → Sort { (k: K) → m.lookup(k) = n.lookup(k) }
@@ -23,25 +23,41 @@ fn SetSame<E>(s, t: SetModel<E>) → Sort { (x: E) → s.has(x) = t.has(x) }
 
 fn BagSame<E>(s, t: BagModel<E>) → Sort { (x: E) → s.multiplicity(x) = t.multiplicity(x) }
 
-theorem model_self<K>(d: DataDecEq<K>, k: K): d.eq_bit(k, k) { force_true(d.eq_bit(k, k), λ(h: d.eq_bit(k, k) = false) => d.no(k, k, h, Refl())) }
+theorem model_self<K>(d: DataDecEq<K>, k: K): d.eq_bit(k, k) {
+    force_true(d.eq_bit(k, k), λ(h: d.eq_bit(k, k) = false) => d.no(k, k, h, Refl()))
+}
 
 fn model_empty<K, V>() → MapModel<K, V> { MapModel::mk(λ(k: K) => None<V>) }
 
-fn model_put<K, V>(d: DataDecEq<K>, m: MapModel<K, V>, k: K, v: V) → MapModel<K, V> { MapModel::mk(λ(q: K) => choose(d.eq_bit(q, k), Some(v), m.lookup(q))) }
+fn model_put<K, V>(d: DataDecEq<K>, m: MapModel<K, V>, k: K, v: V) → MapModel<K, V> {
+    MapModel::mk(λ(q: K) => choose(d.eq_bit(q, k), Some(v), m.lookup(q)))
+}
 
-fn model_del<K, V>(d: DataDecEq<K>, m: MapModel<K, V>, k: K) → MapModel<K, V> { MapModel::mk(λ(q: K) => choose(d.eq_bit(q, k), None<V>, m.lookup(q))) }
+fn model_del<K, V>(d: DataDecEq<K>, m: MapModel<K, V>, k: K) → MapModel<K, V> {
+    MapModel::mk(λ(q: K) => choose(d.eq_bit(q, k), None<V>, m.lookup(q)))
+}
 
-theorem model_hit<K, V>(d: DataDecEq<K>, k: K, a, b: V): choose(d.eq_bit(k, k), a, b) = a { cong(λ(bit: Bool) => choose(bit, a, b), d.eq_bit(k, k), true, model_self(d, k)) }
+theorem model_hit<K, V>(d: DataDecEq<K>, k: K, a, b: V): choose(d.eq_bit(k, k), a, b) = a {
+    cong(λ(bit: Bool) => choose(bit, a, b), d.eq_bit(k, k), true, model_self(d, k))
+}
 
-theorem model_get_put<K, V>(d: DataDecEq<K>, m: MapModel<K, V>, k: K, v: V): model_put(d, m, k, v).lookup(k) = Some(v) { model_hit(d, k, Some(v), m.lookup(k)) }
+theorem model_get_put<K, V>(d: DataDecEq<K>, m: MapModel<K, V>, k: K, v: V): model_put(d, m, k, v).lookup(k) = Some(v) {
+    model_hit(d, k, Some(v), m.lookup(k))
+}
 
-theorem model_get_del<K, V>(d: DataDecEq<K>, m: MapModel<K, V>, k: K): model_del(d, m, k).lookup(k) = None<V> { model_hit(d, k, None<V>, m.lookup(k)) }
+theorem model_get_del<K, V>(d: DataDecEq<K>, m: MapModel<K, V>, k: K): model_del(d, m, k).lookup(k) = None<V> {
+    model_hit(d, k, None<V>, m.lookup(k))
+}
 
 fn set_model_empty<E>() → SetModel<E> { SetModel::mk(λ(x: E) => false) }
 
-fn set_model_insert<E>(d: DataDecEq<E>, s: SetModel<E>, e: E) → SetModel<E> { SetModel::mk(λ(x: E) => either(d.eq_bit(x, e), s.has(x))) }
+fn set_model_insert<E>(d: DataDecEq<E>, s: SetModel<E>, e: E) → SetModel<E> {
+    SetModel::mk(λ(x: E) => either(d.eq_bit(x, e), s.has(x)))
+}
 
-fn set_model_remove<E>(d: DataDecEq<E>, s: SetModel<E>, e: E) → SetModel<E> { SetModel::mk(λ(x: E) => choose(d.eq_bit(x, e), false, s.has(x))) }
+fn set_model_remove<E>(d: DataDecEq<E>, s: SetModel<E>, e: E) → SetModel<E> {
+    SetModel::mk(λ(x: E) => choose(d.eq_bit(x, e), false, s.has(x)))
+}
 
 fn set_model_union<E>(s, t: SetModel<E>) → SetModel<E> { SetModel::mk(λ(x: E) => either(s.has(x), t.has(x))) }
 
@@ -49,16 +65,30 @@ fn set_model_inter<E>(s, t: SetModel<E>) → SetModel<E> { SetModel::mk(λ(x: E)
 
 fn set_model_minus<E>(s, t: SetModel<E>) → SetModel<E> { SetModel::mk(λ(x: E) => both(s.has(x), neg(t.has(x)))) }
 
-theorem set_model_has_insert<E>(d: DataDecEq<E>, s: SetModel<E>, e: E): set_model_insert(d, s, e).has(e) { model_hit(d, e, true, s.has(e)) }
+theorem set_model_has_insert<E>(d: DataDecEq<E>, s: SetModel<E>, e: E): set_model_insert(d, s, e).has(e) {
+    model_hit(d, e, true, s.has(e))
+}
 
-theorem set_model_has_remove<E>(d: DataDecEq<E>, s: SetModel<E>, e: E): set_model_remove(d, s, e).has(e) = false { model_hit(d, e, false, s.has(e)) }
+theorem set_model_has_remove<E>(d: DataDecEq<E>, s: SetModel<E>, e: E): set_model_remove(d, s, e).has(e) = false {
+    model_hit(d, e, false, s.has(e))
+}
 
 fn bag_model_empty<E>() → BagModel<E> { BagModel::mk(λ(x: E) => 0) }
 
-fn bag_model_add<E>(d: DataDecEq<E>, s: BagModel<E>, e: E) → BagModel<E> { BagModel::mk(λ(x: E) => choose(d.eq_bit(x, e), Succ(s.multiplicity(x)), s.multiplicity(x))) }
+fn bag_model_add<E>(d: DataDecEq<E>, s: BagModel<E>, e: E) → BagModel<E> {
+    BagModel::mk(λ(x: E) => choose(d.eq_bit(x, e), Succ(s.multiplicity(x)), s.multiplicity(x)))
+}
 
-fn bag_model_del_one<E>(d: DataDecEq<E>, s: BagModel<E>, e: E) → BagModel<E> { BagModel::mk(λ(x: E) => choose(d.eq_bit(x, e), s.multiplicity(x).pred(), s.multiplicity(x))) }
+fn bag_model_del_one<E>(d: DataDecEq<E>, s: BagModel<E>, e: E) → BagModel<E> {
+    BagModel::mk(λ(x: E) => choose(d.eq_bit(x, e), s.multiplicity(x).pred(), s.multiplicity(x)))
+}
 
-fn bag_model_union<E>(s, t: BagModel<E>) → BagModel<E> { BagModel::mk(λ(x: E) => s.multiplicity(x) + t.multiplicity(x)) }
+fn bag_model_union<E>(s, t: BagModel<E>) → BagModel<E> {
+    BagModel::mk(λ(x: E) => s.multiplicity(x) + t.multiplicity(x))
+}
 
-theorem bag_model_count_add<E>(d: DataDecEq<E>, s: BagModel<E>, e: E): bag_model_add(d, s, e).multiplicity(e) = Succ(s.multiplicity(e)) { model_hit(d, e, Succ(s.multiplicity(e)), s.multiplicity(e)) }
+theorem bag_model_count_add<E>(d: DataDecEq<E>, s: BagModel<E>, e: E):
+    bag_model_add(d, s, e).multiplicity(e) = Succ(s.multiplicity(e))
+{
+    model_hit(d, e, Succ(s.multiplicity(e)), s.multiplicity(e))
+}

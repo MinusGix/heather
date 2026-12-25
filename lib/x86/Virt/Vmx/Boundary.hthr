@@ -67,7 +67,9 @@ namespace VmxGuest {
     }
 
     fn injectExternal(g: VmxGuest, vector: Bits(8)) → Sem(Unit) {
-        if ! Regs::notifiedBy((<- Sem::regs), Interrupt::external(vector)) { Delivery::run(Interrupt::external(vector)) } else {
+        if ! Regs::notifiedBy((<- Sem::regs), Interrupt::external(vector)) {
+            Delivery::run(Interrupt::external(vector))
+        } else {
             <- Sem::persist(λ r => r with { interruptShadow = InterruptShadow::none });
             UserDelivery::process(if g.vmcs.inState(ActivityState::halted) { Some(Stop::halted) } else { None })
         }
@@ -84,7 +86,9 @@ namespace VmxGuest {
         <- Sem::notifyHost(GuestNotice::delivering(Interrupt::software(SoftwareKind::interrupt, vector), next));
         <- Sem::modifyRegs(λ s => s with { rip = next, interruptShadow = InterruptShadow::none });
         Breakpoint::watchingAccesses(Choice::debugTrapsInexact, {
-            if ! (<- Vme::takes(vector)) { Delivery::enter(Interrupt::software(SoftwareKind::interrupt, vector)) } else {
+            if ! (<- Vme::takes(vector)) {
+                Delivery::enter(Interrupt::software(SoftwareKind::interrupt, vector))
+            } else {
                 <- Vme::deliver(vector);
                 Progress::clearResumeFlag
             }
@@ -96,7 +100,8 @@ namespace VmxGuest {
         let vector := event.vector();
         let r <- Sem::regs;
         let next := Regs::addressWidth(r).wrap(r.rip + g.vmcs.get(Vmcs::injectedLength));
-        let extra: InjectedData := InjectedData(data = g.vmcs.get(Vmcs::injectedData), nestedException = event.nestedException());
+        let extra: InjectedData :=
+            InjectedData(data = g.vmcs.get(Vmcs::injectedData), nestedException = event.nestedException());
         <- (g with { injecting = false }).persistGuest();
         <- (g with { injecting = false }).mayDropNoted();
         <- Virt::persistVirt(λ v => v with { injected = Some(extra) });
@@ -106,9 +111,10 @@ namespace VmxGuest {
             nmi => g.injectNmi(),
             hardwareException => injectException(event),
             softwareInterrupt => injectInt(vector, next),
-            privilegedException => Virt::deliverSoftware(Interrupt::injected(Injected(kind = InjectedKind::int1, vector = vector, errorCode = None, exceptionClass = ExceptionClass::benign)), next),
+            privilegedException =>
+                Virt::deliverSoftware(Interrupt::injected(Injected(kind = InjectedKind::int1, vector = vector, errorCode = None, exceptionClass = ExceptionClass::benign)), next),
             softwareException => Virt::deliverSoftware(Interrupt::software(SoftwareKind::trap, vector), next),
-            other => Virt::deliverSoftware(Interrupt::software(SoftwareKind::systemCall, vector), next)
+            other => Virt::deliverSoftware(Interrupt::software(SoftwareKind::systemCall, vector), next),
         }
     }
 
@@ -162,7 +168,9 @@ namespace VmxGuest {
     }
 
     fn boundary(g: VmxGuest, stopped: Option<Stop>, otherwise: Sem(Unit)) → Sem(Unit) {
-        if g.injecting { g.throughApic(VmxGuest::Operation::other, g.inject()) } else {
+        if g.injecting {
+            g.throughApic(VmxGuest::Operation::other, g.inject())
+        } else {
             let due := g.takesInterruptWindow((<- Sem::regs));
             <- Sem::forM(g.finishWrite(), List::ofOption(g.apicWrite));
             <- g.exitIfDue();

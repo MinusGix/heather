@@ -19,7 +19,7 @@ inductive Unmodelled {
     system,
     staleCode,
     // A host misused the structures that control its guest.
-    controlBlock
+    controlBlock,
 }
 
 namespace Unmodelled {
@@ -29,13 +29,13 @@ namespace Unmodelled {
             memory => 1,
             system => 2,
             staleCode => 3,
-            controlBlock => 4
+            controlBlock => 4,
         }
     }
 }
 
 instance DecidableEq<Unmodelled> {
-    beq := λ a b => beq(a.position(), b.position())
+    beq := λ a b => beq(a.position(), b.position()),
 }
 
 // Why a processor runs nothing.
@@ -47,7 +47,7 @@ inductive Stop {
     waiting(masked: Bool),
     shutdown,
     // After INIT, it waits for a startup signal.
-    waitForSipi
+    waitForSipi,
 }
 
 // How a computation ends early. The saved registers stay.
@@ -57,14 +57,14 @@ inductive Exit {
     // Go on from the saved registers, as a switch between host and guest does.
     resume,
     // The model makes no claim about what the processor does next.
-    stuck(reason: Unmodelled)
+    stuck(reason: Unmodelled),
 }
 
 // A computation that interacts with the machine through requests.
 inductive Prog<α> {
     ret(a: α),
     exit(x: Exit),
-    ask(q: Req, k: q.Ans() → Prog<α>)
+    ask(q: Req, k: q.Ans() → Prog<α>),
 }
 
 namespace Prog {
@@ -72,7 +72,7 @@ namespace Prog {
         match x {
             ret(a) => f(a),
             exit(x) => Prog::exit(x),
-            ask(q, k) => Prog::ask(q, λ a => bind(k(a), f))
+            ask(q, k) => Prog::ask(q, λ a => bind(k(a), f)),
         }
     }
 
@@ -96,7 +96,7 @@ namespace Prog {
                 let b <- f(a);
                 let bs <- mapM(f, rest);
                 pure([b, ..bs])
-            }
+            },
         }
     }
 
@@ -106,7 +106,7 @@ namespace Prog {
             [a, ..rest] => {
                 <- f(a);
                 forM(f, rest)
-            }
+            },
         }
     }
 
@@ -116,7 +116,7 @@ namespace Prog {
             ret(a) => Prog::ret(Sum::inr(a)),
             exit(raise(e)) => Prog::ret(Sum::inl(e)),
             exit(x) => Prog::exit(x),
-            ask(q, k) => Prog::ask(q, λ a => attempt(k(a)))
+            ask(q, k) => Prog::ask(q, λ a => attempt(k(a))),
         }
     }
 
@@ -127,7 +127,7 @@ namespace Prog {
             exit(raise(_)) => Prog::ret(None),
             exit(stuck(_)) => Prog::ret(None),
             exit(x) => Prog::exit(x),
-            ask(q, k) => Prog::ask(q, λ a => toOption(k(a)))
+            ask(q, k) => Prog::ask(q, λ a => toOption(k(a))),
         }
     }
 }

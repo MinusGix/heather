@@ -14,30 +14,32 @@ import x86::Syntax::General;
 theorem shift_none(sz: Size, op: ShiftOp, a: Bits(sz.bits())): ShiftOp::apply(a, 0, op) = a {
     match sz {
         b8 => match op {
-            _ => by bv_decide
+            _ => by bv_decide,
         },
         b16 => match op {
-            _ => by bv_decide
+            _ => by bv_decide,
         },
         b32 => match op {
-            _ => by bv_decide
+            _ => by bv_decide,
         },
         b64 => match op {
-            _ => by bv_decide
-        }
+            _ => by bv_decide,
+        },
     }
 }
 
-theorem shift_in_none(size: Size16Up, direction: Direction, fill, a: Bits(size.bits())): Direction::shiftIn(a, fill, 0, direction) = a {
+theorem shift_in_none(
+    size: Size16Up, direction: Direction, fill, a: Bits(size.bits()),
+): Direction::shiftIn(a, fill, 0, direction) = a {
     match size {
         b16 => match direction {
-            _ => by bv_decide
+            _ => by bv_decide,
         },
         b32 => match direction {
-            _ => by bv_decide
+            _ => by bv_decide,
         },
         b64 => match direction {
-            _ => by bv_decide
-        }
+            _ => by bv_decide,
+        },
     }
 }

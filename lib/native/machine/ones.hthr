@@ -28,7 +28,9 @@ namespace Native {
 
     fn ones_of(x: BitVec(64)) → BitVec(64) { ones_by_byte(x).mul(each_byte).shift_right(56) }
 
-    fn byte_ones(x: BitVec(8)) → BitVec(8) { in_bytes(in_halves(in_pairs(x, BitVec::ofNat(0x55)), BitVec::ofNat(0x33)), BitVec::ofNat(0x0f)) }
+    fn byte_ones(x: BitVec(8)) → BitVec(8) {
+        in_bytes(in_halves(in_pairs(x, BitVec::ofNat(0x55)), BitVec::ofNat(0x33)), BitVec::ofNat(0x0f))
+    }
 
     fn byte_at(x: BitVec(64), k: ℕ) → BitVec(8) { x.shift_right(k).resize(8) }
 
@@ -48,21 +50,29 @@ namespace Native {
 
     theorem byte_56(x: BitVec(64)): byte_at(ones_by_byte(x), 56) = byte_ones(byte_at(x, 56)) { by bv_decide }
 
-    theorem small_bytes(x: BitVec(64)): ones_by_byte(x).band(BitVec::ofNat(0xf0f0f0f0f0f0f0f0)) = BitVec::ofNat(0) { by bv_decide }
+    theorem small_bytes(x: BitVec(64)): ones_by_byte(x).band(BitVec::ofNat(0xf0f0f0f0f0f0f0f0)) = BitVec::ofNat(0) {
+        by bv_decide
+    }
 
     fn wide_byte(x: BitVec(64), k: ℕ) → BitVec(64) { byte_at(x, k).resize(64) }
 
-    theorem bytes_sum(x: BitVec(64), h: x.band(BitVec::ofNat(0xf0f0f0f0f0f0f0f0)) = BitVec::ofNat(0)): x.mul(each_byte).shift_right(56) = wide_byte(x, 0).add(wide_byte(x, 8)).add(wide_byte(x, 16).add(wide_byte(x, 24))).add(wide_byte(x, 32).add(wide_byte(x, 40)).add(wide_byte(x, 48).add(wide_byte(x, 56)))) { by bv_decide }
+    theorem bytes_sum(x: BitVec(64), h: x.band(BitVec::ofNat(0xf0f0f0f0f0f0f0f0)) = BitVec::ofNat(0)):
+        x.mul(each_byte).shift_right(56) = wide_byte(x, 0).add(wide_byte(x, 8)).add(wide_byte(x, 16).add(wide_byte(x, 24))).add(wide_byte(x, 32).add(wide_byte(x, 40)).add(wide_byte(x, 48).add(wide_byte(x, 56))))
+    {
+        by bv_decide
+    }
 
     theorem none_first(k: ℕ): 0 + k = k { by omega }
 
     theorem one_first(b, x, y, z: ℕ, h: x = y + z): b + x = (b + y) + z { by omega }
 
     // ## A byte
+
     fn all_words(n: ℕ) → (BitVec(n) → Bool) → Bool {
         match n {
             0 => λ p => p(BNil),
-            n + 1 with (rest) => λ p => and_then(rest(λ x => p(BCons(n, true, x))), rest(λ x => p(BCons(n, false, x))))
+            n + 1 with (rest) =>
+                λ p => and_then(rest(λ x => p(BCons(n, true, x))), rest(λ x => p(BCons(n, false, x)))),
         }
     }
 
@@ -70,31 +80,42 @@ namespace Native {
         match x {
             BNil => λ _ h => h,
             BCons(n, b, x) with (ih) => λ p h => {
-                have both: (all_words(n)(λ x => p(BCons(n, true, x))) = true) × (all_words(n)(λ x => p(BCons(n, false, x))) = true) := both_true(_, _, h);
+                have both: (all_words(n)(λ x => p(BCons(n, true, x))) = true) × (all_words(n)(λ x => p(BCons(n, false, x))) = true) :=
+                    both_true(_, _, h);
                 match b {
                     true => ih(λ x => p(BCons(n, true, x)), both.fst),
-                    false => ih(λ x => p(BCons(n, false, x)), both.snd)
+                    false => ih(λ x => p(BCons(n, false, x)), both.snd),
                 }
-            }
+            },
         }
     }
 
-    theorem byte_right(x: BitVec(8)): byte_ones(x).toNat() = x.count_ones() { same_sound(_, _, all_words_right(x)(λ x => same(byte_ones(x).toNat(), x.count_ones()), Refl())) }
+    theorem byte_right(x: BitVec(8)): byte_ones(x).toNat() = x.count_ones() {
+        same_sound(_, _, all_words_right(x)(λ x => same(byte_ones(x).toNat(), x.count_ones()), Refl()))
+    }
 
     // ## The whole word
-    theorem count_concat({ n: ℕ }, x: BitVec(n), m: ℕ, y: BitVec(m)): x.concat(y).count_ones() = x.count_ones() + y.count_ones() {
+
+    theorem count_concat({ n: ℕ }, x: BitVec(n), m: ℕ, y: BitVec(m)):
+        x.concat(y).count_ones() = x.count_ones() + y.count_ones()
+    {
         match x {
             BNil => none_first(_),
-            BCons(n, b, x) with (ih) => one_first(of_bit(b), _, _, _, ih)
+            BCons(n, b, x) with (ih) => one_first(of_bit(b), _, _, _, ih),
         }
     }
 
-    fn bytes_joined(x: BitVec(64)) → BitVec(64) { byte_at(x, 0).concat(byte_at(x, 8).concat(byte_at(x, 16).concat(byte_at(x, 24).concat(byte_at(x, 32).concat(byte_at(x, 40).concat(byte_at(x, 48).concat(byte_at(x, 56)))))))) }
+    fn bytes_joined(x: BitVec(64)) → BitVec(64) {
+        byte_at(x, 0).concat(byte_at(x, 8).concat(byte_at(x, 16).concat(byte_at(x, 24).concat(byte_at(x, 32).concat(byte_at(x, 40).concat(byte_at(x, 48).concat(byte_at(x, 56))))))))
+    }
 
     theorem bytes_joined_same(x: BitVec(64)): bytes_joined(x) = x { by bv_decide }
 
-    theorem all_counted(a, b, c, d, e, f, g, h: BitVec(8)): a.concat(b.concat(c.concat(d.concat(e.concat(f.concat(g.concat(h))))))).count_ones() = a.count_ones() + (b.count_ones() + (c.count_ones() + (d.count_ones() + (e.count_ones() + (f.count_ones() + (g.count_ones() + h.count_ones())))))) {
-        have more: ((n: ℕ) → (x: BitVec(8)) → (y: BitVec(n)) → (k: ℕ) → y.count_ones() = k → x.concat(y).count_ones() = x.count_ones() + k) := λ n x y k h => count_concat(x, n, y).trans(map_eq(λ(k: ℕ) => x.count_ones() + k, _, _, h));
+    theorem all_counted(a, b, c, d, e, f, g, h: BitVec(8)):
+        a.concat(b.concat(c.concat(d.concat(e.concat(f.concat(g.concat(h))))))).count_ones() = a.count_ones() + (b.count_ones() + (c.count_ones() + (d.count_ones() + (e.count_ones() + (f.count_ones() + (g.count_ones() + h.count_ones()))))))
+    {
+        have more: ((n: ℕ) → (x: BitVec(8)) → (y: BitVec(n)) → (k: ℕ) → y.count_ones() = k → x.concat(y).count_ones() = x.count_ones() + k) :=
+            λ n x y k h => count_concat(x, n, y).trans(map_eq(λ(k: ℕ) => x.count_ones() + k, _, _, h));
         more(_, a, _, _, more(_, b, _, _, more(_, c, _, _, more(_, d, _, _, more(_, e, _, _, more(_, f, _, _, count_concat(g, _, h)))))))
     }
 
@@ -105,30 +126,73 @@ namespace Native {
 
     theorem next_le(n: ℕ, h: n <= 255): Succ(n) <= 256 { by omega }
 
-    theorem small_add(u, v: BitVec(64), a, b, l, m: ℕ, h: Small(u, a, l), g: Small(v, b, m), fits: leb(l + m, 255)): Small(u.add(v), a + b, l + m) {
+    theorem small_add(
+        u, v: BitVec(64), a, b, l, m: ℕ,
+        h: Small(u, a, l),
+        g: Small(v, b, m),
+        fits: leb(l + m, 255),
+    ): Small(u.add(v), a + b, l + m) {
         have small: a + b <= l + m := small_sum(a, b, l, m, h.snd, g.snd);
-        have less: a + b < pow(2, 64) := le_trans(_, _, _, next_le(_, le_trans(_, _, _, small, le_of_leb(_, _, fits))), le_of_leb(256, pow(2, 64), Refl()));
-        (BitVec::toNat_add_mod(u, v).trans(cong_args(λ(a: ℕ)(b: ℕ) => mod(a + b, pow(2, 64)), h.fst, g.fst).trans(mod_of_lt(_, _, less))), small)
+        have less: a + b < pow(2, 64) :=
+            le_trans(_, _, _, next_le(_, le_trans(_, _, _, small, le_of_leb(_, _, fits))), le_of_leb(256, pow(2, 64), Refl()));
+        (BitVec::toNat_add_mod(u, v).trans(cong_args(λ(a: ℕ) (b: ℕ) => mod(a + b, pow(2, 64)), h.fst, g.fst).trans(mod_of_lt(_, _, less))), small)
     }
 
-    theorem small_byte(x, y: BitVec(64), k: ℕ, h: byte_at(y, k) = byte_ones(byte_at(x, k))): Small(wide_byte(y, k), byte_at(x, k).count_ones(), 8) {
-        have byte: byte_at(y, k).toNat() = byte_at(x, k).count_ones() := map_eq(λ(x: BitVec(8)) => x.toNat(), _, _, h).trans(byte_right(_));
+    theorem small_byte(
+        x, y: BitVec(64), k: ℕ,
+        h: byte_at(y, k) = byte_ones(byte_at(x, k)),
+    ): Small(wide_byte(y, k), byte_at(x, k).count_ones(), 8) {
+        have byte: byte_at(y, k).toNat() = byte_at(x, k).count_ones() :=
+            map_eq(λ(x: BitVec(8)) => x.toNat(), _, _, h).trans(byte_right(_));
         (BitVec::resize_toNat(8, 64, le_of_leb(8, 64, Refl()), byte_at(y, k)).trans(byte), BitVec::count_ones_le(8, _))
     }
 
-    theorem in_eights(a, b, c, d, e, f, g, h: ℕ): ((a + b) + (c + d)) + ((e + f) + (g + h)) = a + (b + (c + (d + (e + (f + (g + h)))))) { by omega }
+    theorem in_eights(a, b, c, d, e, f, g, h: ℕ):
+        ((a + b) + (c + d)) + ((e + f) + (g + h)) = a + (b + (c + (d + (e + (f + (g + h))))))
+    {
+        by omega
+    }
 
-    fn half_sum(y: BitVec(64), a, b, c, d: ℕ) → BitVec(64) { wide_byte(y, a).add(wide_byte(y, b)).add(wide_byte(y, c).add(wide_byte(y, d))) }
+    fn half_sum(y: BitVec(64), a, b, c, d: ℕ) → BitVec(64) {
+        wide_byte(y, a).add(wide_byte(y, b)).add(wide_byte(y, c).add(wide_byte(y, d)))
+    }
 
-    fn half_count(x: BitVec(64), a, b, c, d: ℕ) → ℕ { (byte_at(x, a).count_ones() + byte_at(x, b).count_ones()) + (byte_at(x, c).count_ones() + byte_at(x, d).count_ones()) }
+    fn half_count(x: BitVec(64), a, b, c, d: ℕ) → ℕ {
+        (byte_at(x, a).count_ones() + byte_at(x, b).count_ones()) + (byte_at(x, c).count_ones() + byte_at(x, d).count_ones())
+    }
 
-    theorem half_right(x, y: BitVec(64), a, b, c, d: ℕ, h: byte_at(y, a) = byte_ones(byte_at(x, a)), i: byte_at(y, b) = byte_ones(byte_at(x, b)), j: byte_at(y, c) = byte_ones(byte_at(x, c)), k: byte_at(y, d) = byte_ones(byte_at(x, d))): Small(half_sum(y, a, b, c, d), half_count(x, a, b, c, d), 32) { small_add(_, _, _, _, 16, 16, small_add(_, _, _, _, 8, 8, small_byte(x, y, a, h), small_byte(x, y, b, i), Refl()), small_add(_, _, _, _, 8, 8, small_byte(x, y, c, j), small_byte(x, y, d, k), Refl()), Refl()) }
+    theorem half_right(
+        x, y: BitVec(64), a, b, c, d: ℕ,
+        h: byte_at(y, a) = byte_ones(byte_at(x, a)),
+        i: byte_at(y, b) = byte_ones(byte_at(x, b)),
+        j: byte_at(y, c) = byte_ones(byte_at(x, c)),
+        k: byte_at(y, d) = byte_ones(byte_at(x, d)),
+    ): Small(half_sum(y, a, b, c, d), half_count(x, a, b, c, d), 32) {
+        small_add(_, _, _, _, 16, 16, small_add(_, _, _, _, 8, 8, small_byte(x, y, a, h), small_byte(x, y, b, i), Refl()), small_add(_, _, _, _, 8, 8, small_byte(x, y, c, j), small_byte(x, y, d, k), Refl()), Refl())
+    }
 
-    theorem two_halves(a, b, c, d, e, f, g, h: BitVec(8)): a.concat(b.concat(c.concat(d.concat(e.concat(f.concat(g.concat(h))))))).count_ones() = ((a.count_ones() + b.count_ones()) + (c.count_ones() + d.count_ones())) + ((e.count_ones() + f.count_ones()) + (g.count_ones() + h.count_ones())) { all_counted(a, b, c, d, e, f, g, h).trans(in_eights(a.count_ones(), b.count_ones(), c.count_ones(), d.count_ones(), e.count_ones(), f.count_ones(), g.count_ones(), h.count_ones()).symm) }
+    theorem two_halves(a, b, c, d, e, f, g, h: BitVec(8)):
+        a.concat(b.concat(c.concat(d.concat(e.concat(f.concat(g.concat(h))))))).count_ones() = ((a.count_ones() + b.count_ones()) + (c.count_ones() + d.count_ones())) + ((e.count_ones() + f.count_ones()) + (g.count_ones() + h.count_ones()))
+    {
+        all_counted(a, b, c, d, e, f, g, h).trans(in_eights(a.count_ones(), b.count_ones(), c.count_ones(), d.count_ones(), e.count_ones(), f.count_ones(), g.count_ones(), h.count_ones()).symm)
+    }
 
-    theorem counted_in_halves(x: BitVec(64)): x.count_ones() = half_count(x, 0, 8, 16, 24) + half_count(x, 32, 40, 48, 56) { eq_subst_l(λ(y: BitVec(64)) => y.count_ones() = half_count(x, 0, 8, 16, 24) + half_count(x, 32, 40, 48, 56), bytes_joined_same(x), two_halves(byte_at(x, 0), byte_at(x, 8), byte_at(x, 16), byte_at(x, 24), byte_at(x, 32), byte_at(x, 40), byte_at(x, 48), byte_at(x, 56))) }
+    theorem counted_in_halves(x: BitVec(64)):
+        x.count_ones() = half_count(x, 0, 8, 16, 24) + half_count(x, 32, 40, 48, 56)
+    {
+        eq_subst_l(λ(y: BitVec(64)) => y.count_ones() = half_count(x, 0, 8, 16, 24) + half_count(x, 32, 40, 48, 56), bytes_joined_same(x), two_halves(byte_at(x, 0), byte_at(x, 8), byte_at(x, 16), byte_at(x, 24), byte_at(x, 32), byte_at(x, 40), byte_at(x, 48), byte_at(x, 56)))
+    }
 
-    theorem sum_right(x, y: BitVec(64), h: Small(half_sum(y, 0, 8, 16, 24), half_count(x, 0, 8, 16, 24), 32), g: Small(half_sum(y, 32, 40, 48, 56), half_count(x, 32, 40, 48, 56), 32), small: y.band(BitVec::ofNat(0xf0f0f0f0f0f0f0f0)) = BitVec::ofNat(0)): y.mul(each_byte).shift_right(56).toNat() = x.count_ones() { map_eq(λ(x: BitVec(64)) => x.toNat(), _, _, bytes_sum(y, small)).trans(small_add(_, _, _, _, 32, 32, h, g, Refl()).fst.trans(counted_in_halves(x).symm)) }
+    theorem sum_right(
+        x, y: BitVec(64),
+        h: Small(half_sum(y, 0, 8, 16, 24), half_count(x, 0, 8, 16, 24), 32),
+        g: Small(half_sum(y, 32, 40, 48, 56), half_count(x, 32, 40, 48, 56), 32),
+        small: y.band(BitVec::ofNat(0xf0f0f0f0f0f0f0f0)) = BitVec::ofNat(0),
+    ): y.mul(each_byte).shift_right(56).toNat() = x.count_ones() {
+        map_eq(λ(x: BitVec(64)) => x.toNat(), _, _, bytes_sum(y, small)).trans(small_add(_, _, _, _, 32, 32, h, g, Refl()).fst.trans(counted_in_halves(x).symm))
+    }
 
-    theorem ones_right(x: BitVec(64)): ones_of(x).toNat() = x.count_ones() { sum_right(x, ones_by_byte(x), half_right(x, _, _, _, _, _, byte_0(x), byte_8(x), byte_16(x), byte_24(x)), half_right(x, _, _, _, _, _, byte_32(x), byte_40(x), byte_48(x), byte_56(x)), small_bytes(x)) }
+    theorem ones_right(x: BitVec(64)): ones_of(x).toNat() = x.count_ones() {
+        sum_right(x, ones_by_byte(x), half_right(x, _, _, _, _, _, byte_0(x), byte_8(x), byte_16(x), byte_24(x)), half_right(x, _, _, _, _, _, byte_32(x), byte_40(x), byte_48(x), byte_56(x)), small_bytes(x))
+    }
 }

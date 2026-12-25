@@ -19,15 +19,17 @@ record HostPaging {
     pse: Bool,
     nxe: Bool,
     cd: Bool,
-    pat: Bits(64)
+    pat: Bits(64),
 }
 
 namespace HostPaging {
-    fn same(a, b: HostPaging) → Bool { beq(a.lma, b.lma) && beq(a.la57, b.la57) && beq(a.pae, b.pae) && beq(a.pse, b.pse) && beq(a.nxe, b.nxe) && beq(a.cd, b.cd) && beq(a.pat, b.pat) }
+    fn same(a, b: HostPaging) → Bool {
+        beq(a.lma, b.lma) && beq(a.la57, b.la57) && beq(a.pae, b.pae) && beq(a.pse, b.pse) && beq(a.nxe, b.nxe) && beq(a.cd, b.cd) && beq(a.pat, b.pat)
+    }
 }
 
 instance DecidableEq<HostPaging> {
-    beq := HostPaging::same
+    beq := HostPaging::same,
 }
 
 namespace HostPaging {
@@ -48,15 +50,17 @@ record EptControls {
     // What the processor supports.
     executeOnly: Bool,
     pages2m: Bool,
-    pages1g: Bool
+    pages1g: Bool,
 }
 
 namespace EptControls {
-    fn same(a, b: EptControls) → Bool { beq(a.fiveLevels, b.fiveLevels) && beq(a.accessedDirty, b.accessedDirty) && beq(a.shadowStacks, b.shadowStacks) && beq(a.writeBack, b.writeBack) && beq(a.modeBased, b.modeBased) && beq(a.pagingWrite, b.pagingWrite) && beq(a.executeOnly, b.executeOnly) && beq(a.pages2m, b.pages2m) && beq(a.pages1g, b.pages1g) }
+    fn same(a, b: EptControls) → Bool {
+        beq(a.fiveLevels, b.fiveLevels) && beq(a.accessedDirty, b.accessedDirty) && beq(a.shadowStacks, b.shadowStacks) && beq(a.writeBack, b.writeBack) && beq(a.modeBased, b.modeBased) && beq(a.pagingWrite, b.pagingWrite) && beq(a.executeOnly, b.executeOnly) && beq(a.pages2m, b.pages2m) && beq(a.pages1g, b.pages1g)
+    }
 }
 
 instance DecidableEq<EptControls> {
-    beq := EptControls::same
+    beq := EptControls::same,
 }
 
 record NptControls {
@@ -64,7 +68,7 @@ record NptControls {
     // kernel from running user pages, and checks of supervisor shadow stacks (SSS).
     rogpt: Bool,
     gmet: Bool,
-    sss: Bool
+    sss: Bool,
 }
 
 namespace NptControls {
@@ -72,13 +76,13 @@ namespace NptControls {
 }
 
 instance DecidableEq<NptControls> {
-    beq := NptControls::same
+    beq := NptControls::same,
 }
 
 // The second page table.
 inductive NestedPaging {
     ept(root: ℕ, controls: EptControls),
-    npt(cr3: Bits(64), controls: NptControls)
+    npt(cr3: Bits(64), controls: NptControls),
 }
 
 namespace NestedPaging {
@@ -86,13 +90,13 @@ namespace NestedPaging {
         match (a, b) {
             (ept(x0, x1), ept(y0, y1)) => beq(x0, y0) && beq(x1, y1),
             (npt(x0, x1), npt(y0, y1)) => beq(x0, y0) && beq(x1, y1),
-            (_, _) => false
+            (_, _) => false,
         }
     }
 }
 
 instance DecidableEq<NestedPaging> {
-    beq := NestedPaging::same
+    beq := NestedPaging::same,
 }
 
 // One use of a guest-physical page: by whom, through which linear page, and whether for code.
@@ -102,22 +106,24 @@ record GuestUse {
     pcid: Bits(12),
     linear: Option<ℕ>,
     code: Bool,
-    frame: ℕ
+    frame: ℕ,
 }
 
 namespace GuestUse {
-    fn same(a, b: GuestUse) → Bool { beq(a.asid, b.asid) && beq(a.eptRoot, b.eptRoot) && beq(a.pcid, b.pcid) && beq(a.linear, b.linear) && beq(a.code, b.code) && beq(a.frame, b.frame) }
+    fn same(a, b: GuestUse) → Bool {
+        beq(a.asid, b.asid) && beq(a.eptRoot, b.eptRoot) && beq(a.pcid, b.pcid) && beq(a.linear, b.linear) && beq(a.code, b.code) && beq(a.frame, b.frame)
+    }
 }
 
 instance DecidableEq<GuestUse> {
-    beq := GuestUse::same
+    beq := GuestUse::same,
 }
 
 // The page that stands for a guest's interrupt controller, by its number before or after the
 // second table. SDM 3C 32.4, APM 2 15.29.3.
 inductive ApicPage {
     guest(frame, backing: ℕ),
-    host(frame: ℕ)
+    host(frame: ℕ),
 }
 
 namespace ApicPage {
@@ -125,13 +131,13 @@ namespace ApicPage {
         match (a, b) {
             (guest(x0, x1), guest(y0, y1)) => beq(x0, y0) && beq(x1, y1),
             (host(x0), host(y0)) => beq(x0, y0),
-            (_, _) => false
+            (_, _) => false,
         }
     }
 }
 
 instance DecidableEq<ApicPage> {
-    beq := ApicPage::same
+    beq := ApicPage::same,
 }
 
 record GuestSpace {
@@ -147,17 +153,21 @@ record GuestSpace {
     refused: Option<GuestUse>,
     apicPage: Option<ApicPage>,
     // Walks made under other ASIDs may miss `apicPage` too.
-    sharesMisses: Bool
+    sharesMisses: Bool,
 }
 
 namespace GuestSpace {
-    fn same(a, b: GuestSpace) → Bool { beq(a.asid, b.asid) && beq(a.nested, b.nested) && beq(a.host, b.host) && beq(a.pdptes, b.pdptes) && beq(a.logRoom, b.logRoom) && beq(a.refused, b.refused) && beq(a.apicPage, b.apicPage) && beq(a.sharesMisses, b.sharesMisses) }
+    fn same(a, b: GuestSpace) → Bool {
+        beq(a.asid, b.asid) && beq(a.nested, b.nested) && beq(a.host, b.host) && beq(a.pdptes, b.pdptes) && beq(a.logRoom, b.logRoom) && beq(a.refused, b.refused) && beq(a.apicPage, b.apicPage) && beq(a.sharesMisses, b.sharesMisses)
+    }
 }
 
 instance DecidableEq<GuestSpace> {
-    beq := GuestSpace::same
+    beq := GuestSpace::same,
 }
 
 namespace GuestSpace {
-    fn blank → GuestSpace { GuestSpace(asid = bv(0, 32), nested = None, host = HostPaging(lma = false, la57 = false, pae = false, pse = false, nxe = false, cd = false, pat = bv(0, 64)), pdptes = [], logRoom = None, refused = None, apicPage = None, sharesMisses = false) }
+    fn blank → GuestSpace {
+        GuestSpace(asid = bv(0, 32), nested = None, host = HostPaging(lma = false, la57 = false, pae = false, pse = false, nxe = false, cd = false, pat = bv(0, 64)), pdptes = [], logRoom = None, refused = None, apicPage = None, sharesMisses = false)
+    }
 }

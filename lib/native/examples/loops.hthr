@@ -95,7 +95,7 @@ fn four_products::native → Native(four_products) { by read }
 // A column of a matrix with 32 columns. The loop carries `k * 32 + j`, which goes up by 32.
 fn column_sum(xs: List<u32>, j: u64, p: 1024 <= xs.len(), left: j < 32) → u32 {
     let mut s := 0;
-    for k in(32: u64) {
+    for k in (32: u64) {
         s := s + xs[k * 32 + j];
     }
     s

@@ -5,7 +5,9 @@ fn CopyApart(dst: Loc, n, c, i: ℕ) → Sort { ¬(dst.block = c) ∨ i < dst.of
 
 fn copy_at(src: Loc, i: ℕ) → Loc { src.plus(i) }
 
-fn copy_read<M>(data: ByteReadAccess<M>, spans: Spans, m: M, src: Loc, i: ℕ) → Option<BitVec(8)> { data.read(m, spans.byte(src.block, src.offset + i)) }
+fn copy_read<M>(data: ByteReadAccess<M>, spans: Spans, m: M, src: Loc, i: ℕ) → Option<BitVec(8)> {
+    data.read(m, spans.byte(src.block, src.offset + i))
+}
 
 struct SpanCopy<M>(data: ByteReadAccess<M>, spans: Spans, before, after: M, dst, src: Loc, n: ℕ) {
     moved: ∀ t < n, copy_read(data, spans, after, dst, t) = copy_read(data, spans, before, src, t),
@@ -15,8 +17,18 @@ struct SpanCopy<M>(data: ByteReadAccess<M>, spans: Spans, before, after: M, dst,
 fn moved_pointers(sh: List<Pointer>, dst, src: Loc, n: ℕ) → List<Pointer> {
     match sh {
         [] => [],
-        [e, ..t] with (ih) => e.within(src.block, src.offset, n).select([Pointer::mk(dst.block, dst.offset + sub(e.at, src.offset), e.target), ..ih], ih),
+        [e, ..t] with (ih) =>
+            e.within(src.block, src.offset, n).select([Pointer::mk(dst.block, dst.offset + sub(e.at, src.offset), e.target), ..ih], ih),
     }
 }
 
-theorem SpanCopy::bytes<M>(data: ByteReadAccess<M>, spans: Spans, before, after: M, dst, src: Loc, n: ℕ, copy: SpanCopy<M>(data, spans, before, after, dst, src, n), i: ℕ, short: i < n, b: BitVec(8), present: copy_read(data, spans, before, src, i) = Some(b)): copy_read(data, spans, after, dst, i) = Some(b) { copy.moved(i, short).trans(present) }
+theorem SpanCopy::bytes<M>(
+    data: ByteReadAccess<M>, spans: Spans, before, after: M, dst, src: Loc, n: ℕ,
+    copy: SpanCopy<M>(data, spans, before, after, dst, src, n),
+    i: ℕ,
+    short: i < n,
+    b: BitVec(8),
+    present: copy_read(data, spans, before, src, i) = Some(b),
+): copy_read(data, spans, after, dst, i) = Some(b) {
+    copy.moved(i, short).trans(present)
+}

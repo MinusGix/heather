@@ -12,7 +12,9 @@ import std::tactic::ground;
 
 fn Back<V: Compare>(g: Graph<V>, s, a, h: V) → Sort { g.edge(a, h) ∧ Dominates(g, s, h, a) }
 
-fn InLoop<V: Compare>(g: Graph<V>, s, h, x: V) → Sort { Reaches(g, s, x) ∧ (∃ a: V, Back(g, s, a, h) ∧ Reaches(g.cut(h), x, a)) }
+fn InLoop<V: Compare>(g: Graph<V>, s, h, x: V) → Sort {
+    Reaches(g, s, x) ∧ (∃ a: V, Back(g, s, a, h) ∧ Reaches(g.cut(h), x, a))
+}
 
 namespace InLoop<V: Compare> {
     // The head dominates the loop.
@@ -35,14 +37,22 @@ namespace InLoop<V: Compare> {
 
     // If the loops of `h` and `k` share a node `x` and `h` is above `k`, then the loop of `k` is
     // inside the loop of `h`: from `y` one gets to `k`, then to `x`, then back to `h`.
-    theorem inside({ g: Graph<V> }, { s, h, k, x, y: V }, above: Dominates(g, s, h, k), other: ¬(h = k), m: InLoop(g, s, h, x), n: InLoop(g, s, k, x), l: InLoop(g, s, k, y)): InLoop(g, s, h, y) {
+    theorem inside(
+        { g: Graph<V> }, { s, h, k, x, y: V },
+        above: Dominates(g, s, h, k),
+        other: ¬(h = k),
+        m: InLoop(g, s, h, x),
+        n: InLoop(g, s, k, x),
+        l: InLoop(g, s, k, y),
+    ): InLoop(g, s, h, y) {
         let ⟨start, a, back, last⟩ := m;
         let ⟨begin, b, turn, ⟨via, p⟩⟩ := l;
         let ⟨p, out⟩ := Path::cut(g, k, y, b, via).mp(p);
         have no: h ∉ via := λ on => {
             let ⟨xs, ys, all, _, rest⟩ := Path::part_at(g, y, b, h, via, p, on);
             rw(all) in out;
-            have back: Dominates(g, s, k, h) := Dominates::before(turn.right, rest, λ m => out(mem_append_r(k, xs, [h, ..ys], Inr(m))));
+            have back: Dominates(g, s, k, h) :=
+                Dominates::before(turn.right, rest, λ m => out(mem_append_r(k, xs, [h, ..ys], Inr(m))));
             other(Dominates::antisymm(Reaches::dominator(start, below(n)), above, back))
         };
         have first: Reaches(g.cut(h), y, b) := ⟨via, Path::cut(g, h, y, b, via).mpr(⟨p, no⟩)⟩;
@@ -69,17 +79,22 @@ namespace Graph<V: Compare> {
         rw(FinSet::has_filter(g.reach(s), λ x => g.backs(s, h).any(g.cut(h).reach(x).has), x));
         let start := g.has_reach(s, x);
         let some := FinSet::any_iff(g.backs(s, h), g.cut(h).reach(x).has);
-        ⟨λ m => {
-            let ⟨a, back, way⟩ := some.mp(by ground(m));
-            ⟨start.mp(by ground(m)), a, g.has_backs(s, h, a).mp(back), g.cut(h).has_reach(x, a).mp(way)⟩
-        }, λ m => {
-            let ⟨begin, a, back, way⟩ := m;
-            by ground(start.mpr(begin), some.mpr(⟨a, g.has_backs(s, h, a).mpr(back), g.cut(h).has_reach(x, a).mpr(way)⟩))
-        }⟩
+        ⟨
+            λ m => {
+                let ⟨a, back, way⟩ := some.mp(by ground(m));
+                ⟨start.mp(by ground(m)), a, g.has_backs(s, h, a).mp(back), g.cut(h).has_reach(x, a).mp(way)⟩
+            },
+            λ m => {
+                let ⟨begin, a, back, way⟩ := m;
+                by ground(start.mpr(begin), some.mpr(⟨a, g.has_backs(s, h, a).mpr(back), g.cut(h).has_reach(x, a).mpr(way)⟩))
+            },
+        ⟩
     }
 
     // Two loops are apart, or one lies inside the other.
-    theorem nested(g: Graph<V>, s, h, k: V): g.loop(s, h) ∩ g.loop(s, k) = [] ∨ g.loop(s, h) ⊆ g.loop(s, k) ∨ g.loop(s, k) ⊆ g.loop(s, h) {
+    theorem nested(g: Graph<V>, s, h, k: V):
+        g.loop(s, h) ∩ g.loop(s, k) = [] ∨ g.loop(s, h) ⊆ g.loop(s, k) ∨ g.loop(s, k) ⊆ g.loop(s, h)
+    {
         let some := FinSet::any_iff(g.loop(s, h), g.loop(s, k).has);
         if shared: g.loop(s, h).any(g.loop(s, k).has) {
             Inr({
@@ -91,8 +106,10 @@ namespace Graph<V: Compare> {
                     Inl(FinSet::le_refl(_))
                 } else {
                     match Dominates::line(m.left, InLoop::below(m), InLoop::below(n)) {
-                        Inl(above) => Inr(λ y l => g.has_loop(s, h, y).mpr(InLoop::inside(above, same, m, n, g.has_loop(s, k, y).mp(l)))),
-                        Inr(above) => Inl(λ y l => g.has_loop(s, k, y).mpr(InLoop::inside(above, λ e => same(e), n, m, g.has_loop(s, h, y).mp(l)))),
+                        Inl(above) =>
+                            Inr(λ y l => g.has_loop(s, h, y).mpr(InLoop::inside(above, same, m, n, g.has_loop(s, k, y).mp(l)))),
+                        Inr(above) =>
+                            Inl(λ y l => g.has_loop(s, k, y).mpr(InLoop::inside(above, λ e => same(e), n, m, g.has_loop(s, h, y).mp(l)))),
                     }
                 }
             })
@@ -101,7 +118,9 @@ namespace Graph<V: Compare> {
                 rw(FinSet::has_inter(g.loop(s, h), g.loop(s, k), x));
                 if m: x ∈ g.loop(s, h) {
                     if n: x ∈ g.loop(s, k) { by ground(shared, some.mpr(⟨x, m, n⟩)) } else { by ground(n) }
-                } else { by ground(m) }
+                } else {
+                    by ground(m)
+                }
             }))
         }
     }
@@ -124,13 +143,20 @@ namespace Graph<V: Compare> {
     fn depth(g: Graph<V>, s, x: V) → ℕ { g.around(s, x).size() }
 
     // A head that is inside another loop is deeper than the head of that loop.
-    theorem depth_lt(g: Graph<V>, s, h, k: V, m: InLoop(g, s, h, k), n: InLoop(g, s, k, k), other: ¬(h = k)): g.depth(s, h) < g.depth(s, k) {
+    theorem depth_lt(
+        g: Graph<V>, s, h, k: V,
+        m: InLoop(g, s, h, k),
+        n: InLoop(g, s, k, k),
+        other: ¬(h = k),
+    ): g.depth(s, h) < g.depth(s, k) {
         have inside: g.around(s, h) ⊆ g.around(s, k) := λ j l => g.has_around(s, k, j).mpr({
             let l := g.has_around(s, h, j).mp(l);
             if same: j = h {
                 rw(same);
                 m
-            } else { InLoop::inside(InLoop::below(l), same, l, InLoop::head(m), m) }
+            } else {
+                InLoop::inside(InLoop::below(l), same, l, InLoop::head(m), m)
+            }
         });
         FinSet::size_lt(inside, λ back => {
             let l := g.has_around(s, h, k).mp(back(k, g.has_around(s, k, k).mpr(n)));

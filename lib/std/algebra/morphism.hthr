@@ -13,25 +13,108 @@ struct OrderedRingHom<A, B>(map: A → B, same_a: A → A → Sort, lt_a: A → 
     lt_of_map: ∀ x, y: A, lt_b(map(x), map(y)) → lt_a(x, y),
 }
 
-theorem OrderedRingHom::respects_law<A, B>({ map: A → B }, { same_a, lt_a, le_a: A → A → Sort }, { add_a, mul_a: A → A → A }, { neg_a: A → A }, { zero_a, one_a: A }, { same_b, lt_b, le_b: B → B → Sort }, { add_b, mul_b: B → B → B }, { neg_b: B → B }, { zero_b, one_b: B }, f: OrderedRingHom<A, B>(map, same_a, lt_a, le_a, add_a, mul_a, neg_a, zero_a, one_a, same_b, lt_b, le_b, add_b, mul_b, neg_b, zero_b, one_b), x, y: A, h: same_a(x, y)): same_b(map(x), map(y)) { f.map_respects(x, y, h) }
+theorem OrderedRingHom::respects_law<A, B>(
+    { map: A → B }, { same_a, lt_a, le_a: A → A → Sort }, { add_a, mul_a: A → A → A }, { neg_a: A → A },
+    { zero_a, one_a: A }, { same_b, lt_b, le_b: B → B → Sort }, { add_b, mul_b: B → B → B }, { neg_b: B → B },
+    { zero_b, one_b: B },
+    f: OrderedRingHom<A, B>(map, same_a, lt_a, le_a, add_a, mul_a, neg_a, zero_a, one_a, same_b, lt_b, le_b, add_b, mul_b, neg_b, zero_b, one_b),
+    x, y: A,
+    h: same_a(x, y),
+): same_b(map(x), map(y)) {
+    f.map_respects(x, y, h)
+}
 
-theorem OrderedRingHom::zero_law<A, B>({ map: A → B }, { same_a, lt_a, le_a: A → A → Sort }, { add_a, mul_a: A → A → A }, { neg_a: A → A }, { zero_a, one_a: A }, { same_b, lt_b, le_b: B → B → Sort }, { add_b, mul_b: B → B → B }, { neg_b: B → B }, { zero_b, one_b: B }, f: OrderedRingHom<A, B>(map, same_a, lt_a, le_a, add_a, mul_a, neg_a, zero_a, one_a, same_b, lt_b, le_b, add_b, mul_b, neg_b, zero_b, one_b)): same_b(map(zero_a), zero_b) { f.map_zero }
+theorem OrderedRingHom::zero_law<A, B>(
+    { map: A → B }, { same_a, lt_a, le_a: A → A → Sort }, { add_a, mul_a: A → A → A }, { neg_a: A → A },
+    { zero_a, one_a: A }, { same_b, lt_b, le_b: B → B → Sort }, { add_b, mul_b: B → B → B }, { neg_b: B → B },
+    { zero_b, one_b: B },
+    f: OrderedRingHom<A, B>(map, same_a, lt_a, le_a, add_a, mul_a, neg_a, zero_a, one_a, same_b, lt_b, le_b, add_b, mul_b, neg_b, zero_b, one_b),
+): same_b(map(zero_a), zero_b) {
+    f.map_zero
+}
 
-theorem OrderedRingHom::one_law<A, B>({ map: A → B }, { same_a, lt_a, le_a: A → A → Sort }, { add_a, mul_a: A → A → A }, { neg_a: A → A }, { zero_a, one_a: A }, { same_b, lt_b, le_b: B → B → Sort }, { add_b, mul_b: B → B → B }, { neg_b: B → B }, { zero_b, one_b: B }, f: OrderedRingHom<A, B>(map, same_a, lt_a, le_a, add_a, mul_a, neg_a, zero_a, one_a, same_b, lt_b, le_b, add_b, mul_b, neg_b, zero_b, one_b)): same_b(map(one_a), one_b) { f.map_one }
+theorem OrderedRingHom::one_law<A, B>(
+    { map: A → B }, { same_a, lt_a, le_a: A → A → Sort }, { add_a, mul_a: A → A → A }, { neg_a: A → A },
+    { zero_a, one_a: A }, { same_b, lt_b, le_b: B → B → Sort }, { add_b, mul_b: B → B → B }, { neg_b: B → B },
+    { zero_b, one_b: B },
+    f: OrderedRingHom<A, B>(map, same_a, lt_a, le_a, add_a, mul_a, neg_a, zero_a, one_a, same_b, lt_b, le_b, add_b, mul_b, neg_b, zero_b, one_b),
+): same_b(map(one_a), one_b) {
+    f.map_one
+}
 
-theorem OrderedRingHom::add_law<A, B>({ map: A → B }, { same_a, lt_a, le_a: A → A → Sort }, { add_a, mul_a: A → A → A }, { neg_a: A → A }, { zero_a, one_a: A }, { same_b, lt_b, le_b: B → B → Sort }, { add_b, mul_b: B → B → B }, { neg_b: B → B }, { zero_b, one_b: B }, f: OrderedRingHom<A, B>(map, same_a, lt_a, le_a, add_a, mul_a, neg_a, zero_a, one_a, same_b, lt_b, le_b, add_b, mul_b, neg_b, zero_b, one_b), x, y: A): same_b(map(add_a(x, y)), add_b(map(x), map(y))) { f.map_add(x, y) }
+theorem OrderedRingHom::add_law<A, B>(
+    { map: A → B }, { same_a, lt_a, le_a: A → A → Sort }, { add_a, mul_a: A → A → A }, { neg_a: A → A },
+    { zero_a, one_a: A }, { same_b, lt_b, le_b: B → B → Sort }, { add_b, mul_b: B → B → B }, { neg_b: B → B },
+    { zero_b, one_b: B },
+    f: OrderedRingHom<A, B>(map, same_a, lt_a, le_a, add_a, mul_a, neg_a, zero_a, one_a, same_b, lt_b, le_b, add_b, mul_b, neg_b, zero_b, one_b),
+    x, y: A,
+): same_b(map(add_a(x, y)), add_b(map(x), map(y))) {
+    f.map_add(x, y)
+}
 
-theorem OrderedRingHom::mul_law<A, B>({ map: A → B }, { same_a, lt_a, le_a: A → A → Sort }, { add_a, mul_a: A → A → A }, { neg_a: A → A }, { zero_a, one_a: A }, { same_b, lt_b, le_b: B → B → Sort }, { add_b, mul_b: B → B → B }, { neg_b: B → B }, { zero_b, one_b: B }, f: OrderedRingHom<A, B>(map, same_a, lt_a, le_a, add_a, mul_a, neg_a, zero_a, one_a, same_b, lt_b, le_b, add_b, mul_b, neg_b, zero_b, one_b), x, y: A): same_b(map(mul_a(x, y)), mul_b(map(x), map(y))) { f.map_mul(x, y) }
+theorem OrderedRingHom::mul_law<A, B>(
+    { map: A → B }, { same_a, lt_a, le_a: A → A → Sort }, { add_a, mul_a: A → A → A }, { neg_a: A → A },
+    { zero_a, one_a: A }, { same_b, lt_b, le_b: B → B → Sort }, { add_b, mul_b: B → B → B }, { neg_b: B → B },
+    { zero_b, one_b: B },
+    f: OrderedRingHom<A, B>(map, same_a, lt_a, le_a, add_a, mul_a, neg_a, zero_a, one_a, same_b, lt_b, le_b, add_b, mul_b, neg_b, zero_b, one_b),
+    x, y: A,
+): same_b(map(mul_a(x, y)), mul_b(map(x), map(y))) {
+    f.map_mul(x, y)
+}
 
-theorem OrderedRingHom::neg_law<A, B>({ map: A → B }, { same_a, lt_a, le_a: A → A → Sort }, { add_a, mul_a: A → A → A }, { neg_a: A → A }, { zero_a, one_a: A }, { same_b, lt_b, le_b: B → B → Sort }, { add_b, mul_b: B → B → B }, { neg_b: B → B }, { zero_b, one_b: B }, f: OrderedRingHom<A, B>(map, same_a, lt_a, le_a, add_a, mul_a, neg_a, zero_a, one_a, same_b, lt_b, le_b, add_b, mul_b, neg_b, zero_b, one_b), x: A): same_b(map(neg_a(x)), neg_b(map(x))) { f.map_neg(x) }
+theorem OrderedRingHom::neg_law<A, B>(
+    { map: A → B }, { same_a, lt_a, le_a: A → A → Sort }, { add_a, mul_a: A → A → A }, { neg_a: A → A },
+    { zero_a, one_a: A }, { same_b, lt_b, le_b: B → B → Sort }, { add_b, mul_b: B → B → B }, { neg_b: B → B },
+    { zero_b, one_b: B },
+    f: OrderedRingHom<A, B>(map, same_a, lt_a, le_a, add_a, mul_a, neg_a, zero_a, one_a, same_b, lt_b, le_b, add_b, mul_b, neg_b, zero_b, one_b),
+    x: A,
+): same_b(map(neg_a(x)), neg_b(map(x))) {
+    f.map_neg(x)
+}
 
-theorem OrderedRingHom::le_law<A, B>({ map: A → B }, { same_a, lt_a, le_a: A → A → Sort }, { add_a, mul_a: A → A → A }, { neg_a: A → A }, { zero_a, one_a: A }, { same_b, lt_b, le_b: B → B → Sort }, { add_b, mul_b: B → B → B }, { neg_b: B → B }, { zero_b, one_b: B }, f: OrderedRingHom<A, B>(map, same_a, lt_a, le_a, add_a, mul_a, neg_a, zero_a, one_a, same_b, lt_b, le_b, add_b, mul_b, neg_b, zero_b, one_b), x, y: A, h: le_a(x, y)): le_b(map(x), map(y)) { f.map_le(x, y, h) }
+theorem OrderedRingHom::le_law<A, B>(
+    { map: A → B }, { same_a, lt_a, le_a: A → A → Sort }, { add_a, mul_a: A → A → A }, { neg_a: A → A },
+    { zero_a, one_a: A }, { same_b, lt_b, le_b: B → B → Sort }, { add_b, mul_b: B → B → B }, { neg_b: B → B },
+    { zero_b, one_b: B },
+    f: OrderedRingHom<A, B>(map, same_a, lt_a, le_a, add_a, mul_a, neg_a, zero_a, one_a, same_b, lt_b, le_b, add_b, mul_b, neg_b, zero_b, one_b),
+    x, y: A,
+    h: le_a(x, y),
+): le_b(map(x), map(y)) {
+    f.map_le(x, y, h)
+}
 
-theorem OrderedRingHom::lt_law<A, B>({ map: A → B }, { same_a, lt_a, le_a: A → A → Sort }, { add_a, mul_a: A → A → A }, { neg_a: A → A }, { zero_a, one_a: A }, { same_b, lt_b, le_b: B → B → Sort }, { add_b, mul_b: B → B → B }, { neg_b: B → B }, { zero_b, one_b: B }, f: OrderedRingHom<A, B>(map, same_a, lt_a, le_a, add_a, mul_a, neg_a, zero_a, one_a, same_b, lt_b, le_b, add_b, mul_b, neg_b, zero_b, one_b), x, y: A, h: lt_a(x, y)): lt_b(map(x), map(y)) { f.map_lt(x, y, h) }
+theorem OrderedRingHom::lt_law<A, B>(
+    { map: A → B }, { same_a, lt_a, le_a: A → A → Sort }, { add_a, mul_a: A → A → A }, { neg_a: A → A },
+    { zero_a, one_a: A }, { same_b, lt_b, le_b: B → B → Sort }, { add_b, mul_b: B → B → B }, { neg_b: B → B },
+    { zero_b, one_b: B },
+    f: OrderedRingHom<A, B>(map, same_a, lt_a, le_a, add_a, mul_a, neg_a, zero_a, one_a, same_b, lt_b, le_b, add_b, mul_b, neg_b, zero_b, one_b),
+    x, y: A,
+    h: lt_a(x, y),
+): lt_b(map(x), map(y)) {
+    f.map_lt(x, y, h)
+}
 
-theorem OrderedRingHom::le_of_map_law<A, B>({ map: A → B }, { same_a, lt_a, le_a: A → A → Sort }, { add_a, mul_a: A → A → A }, { neg_a: A → A }, { zero_a, one_a: A }, { same_b, lt_b, le_b: B → B → Sort }, { add_b, mul_b: B → B → B }, { neg_b: B → B }, { zero_b, one_b: B }, f: OrderedRingHom<A, B>(map, same_a, lt_a, le_a, add_a, mul_a, neg_a, zero_a, one_a, same_b, lt_b, le_b, add_b, mul_b, neg_b, zero_b, one_b), x, y: A, h: le_b(map(x), map(y))): le_a(x, y) { f.le_of_map(x, y, h) }
+theorem OrderedRingHom::le_of_map_law<A, B>(
+    { map: A → B }, { same_a, lt_a, le_a: A → A → Sort }, { add_a, mul_a: A → A → A }, { neg_a: A → A },
+    { zero_a, one_a: A }, { same_b, lt_b, le_b: B → B → Sort }, { add_b, mul_b: B → B → B }, { neg_b: B → B },
+    { zero_b, one_b: B },
+    f: OrderedRingHom<A, B>(map, same_a, lt_a, le_a, add_a, mul_a, neg_a, zero_a, one_a, same_b, lt_b, le_b, add_b, mul_b, neg_b, zero_b, one_b),
+    x, y: A,
+    h: le_b(map(x), map(y)),
+): le_a(x, y) {
+    f.le_of_map(x, y, h)
+}
 
-theorem OrderedRingHom::lt_of_map_law<A, B>({ map: A → B }, { same_a, lt_a, le_a: A → A → Sort }, { add_a, mul_a: A → A → A }, { neg_a: A → A }, { zero_a, one_a: A }, { same_b, lt_b, le_b: B → B → Sort }, { add_b, mul_b: B → B → B }, { neg_b: B → B }, { zero_b, one_b: B }, f: OrderedRingHom<A, B>(map, same_a, lt_a, le_a, add_a, mul_a, neg_a, zero_a, one_a, same_b, lt_b, le_b, add_b, mul_b, neg_b, zero_b, one_b), x, y: A, h: lt_b(map(x), map(y))): lt_a(x, y) { f.lt_of_map(x, y, h) }
+theorem OrderedRingHom::lt_of_map_law<A, B>(
+    { map: A → B }, { same_a, lt_a, le_a: A → A → Sort }, { add_a, mul_a: A → A → A }, { neg_a: A → A },
+    { zero_a, one_a: A }, { same_b, lt_b, le_b: B → B → Sort }, { add_b, mul_b: B → B → B }, { neg_b: B → B },
+    { zero_b, one_b: B },
+    f: OrderedRingHom<A, B>(map, same_a, lt_a, le_a, add_a, mul_a, neg_a, zero_a, one_a, same_b, lt_b, le_b, add_b, mul_b, neg_b, zero_b, one_b),
+    x, y: A,
+    h: lt_b(map(x), map(y)),
+): lt_a(x, y) {
+    f.lt_of_map(x, y, h)
+}
 
 struct OrderedSemiringHom<A, B>(map: A → B, same_a, lt_a, le_a: A → A → Sort, add_a, mul_a: A → A → A, zero_a, one_a: A, same_b, lt_b, le_b: B → B → Sort, add_b, mul_b: B → B → B, zero_b, one_b: B) {
     map_respects: ∀ x, y: A, same_a(x, y) → same_b(map(x), map(y)),
@@ -45,20 +128,86 @@ struct OrderedSemiringHom<A, B>(map: A → B, same_a, lt_a, le_a: A → A → So
     lt_of_map: ∀ x, y: A, lt_b(map(x), map(y)) → lt_a(x, y),
 }
 
-theorem OrderedSemiringHom::respects_law<A, B>({ map: A → B }, { same_a, lt_a, le_a: A → A → Sort }, { add_a, mul_a: A → A → A }, { zero_a, one_a: A }, { same_b, lt_b, le_b: B → B → Sort }, { add_b, mul_b: B → B → B }, { zero_b, one_b: B }, f: OrderedSemiringHom<A, B>(map, same_a, lt_a, le_a, add_a, mul_a, zero_a, one_a, same_b, lt_b, le_b, add_b, mul_b, zero_b, one_b), x, y: A, h: same_a(x, y)): same_b(map(x), map(y)) { f.map_respects(x, y, h) }
+theorem OrderedSemiringHom::respects_law<A, B>(
+    { map: A → B }, { same_a, lt_a, le_a: A → A → Sort }, { add_a, mul_a: A → A → A }, { zero_a, one_a: A },
+    { same_b, lt_b, le_b: B → B → Sort }, { add_b, mul_b: B → B → B }, { zero_b, one_b: B },
+    f: OrderedSemiringHom<A, B>(map, same_a, lt_a, le_a, add_a, mul_a, zero_a, one_a, same_b, lt_b, le_b, add_b, mul_b, zero_b, one_b),
+    x, y: A,
+    h: same_a(x, y),
+): same_b(map(x), map(y)) {
+    f.map_respects(x, y, h)
+}
 
-theorem OrderedSemiringHom::zero_law<A, B>({ map: A → B }, { same_a, lt_a, le_a: A → A → Sort }, { add_a, mul_a: A → A → A }, { zero_a, one_a: A }, { same_b, lt_b, le_b: B → B → Sort }, { add_b, mul_b: B → B → B }, { zero_b, one_b: B }, f: OrderedSemiringHom<A, B>(map, same_a, lt_a, le_a, add_a, mul_a, zero_a, one_a, same_b, lt_b, le_b, add_b, mul_b, zero_b, one_b)): same_b(map(zero_a), zero_b) { f.map_zero }
+theorem OrderedSemiringHom::zero_law<A, B>(
+    { map: A → B }, { same_a, lt_a, le_a: A → A → Sort }, { add_a, mul_a: A → A → A }, { zero_a, one_a: A },
+    { same_b, lt_b, le_b: B → B → Sort }, { add_b, mul_b: B → B → B }, { zero_b, one_b: B },
+    f: OrderedSemiringHom<A, B>(map, same_a, lt_a, le_a, add_a, mul_a, zero_a, one_a, same_b, lt_b, le_b, add_b, mul_b, zero_b, one_b),
+): same_b(map(zero_a), zero_b) {
+    f.map_zero
+}
 
-theorem OrderedSemiringHom::one_law<A, B>({ map: A → B }, { same_a, lt_a, le_a: A → A → Sort }, { add_a, mul_a: A → A → A }, { zero_a, one_a: A }, { same_b, lt_b, le_b: B → B → Sort }, { add_b, mul_b: B → B → B }, { zero_b, one_b: B }, f: OrderedSemiringHom<A, B>(map, same_a, lt_a, le_a, add_a, mul_a, zero_a, one_a, same_b, lt_b, le_b, add_b, mul_b, zero_b, one_b)): same_b(map(one_a), one_b) { f.map_one }
+theorem OrderedSemiringHom::one_law<A, B>(
+    { map: A → B }, { same_a, lt_a, le_a: A → A → Sort }, { add_a, mul_a: A → A → A }, { zero_a, one_a: A },
+    { same_b, lt_b, le_b: B → B → Sort }, { add_b, mul_b: B → B → B }, { zero_b, one_b: B },
+    f: OrderedSemiringHom<A, B>(map, same_a, lt_a, le_a, add_a, mul_a, zero_a, one_a, same_b, lt_b, le_b, add_b, mul_b, zero_b, one_b),
+): same_b(map(one_a), one_b) {
+    f.map_one
+}
 
-theorem OrderedSemiringHom::add_law<A, B>({ map: A → B }, { same_a, lt_a, le_a: A → A → Sort }, { add_a, mul_a: A → A → A }, { zero_a, one_a: A }, { same_b, lt_b, le_b: B → B → Sort }, { add_b, mul_b: B → B → B }, { zero_b, one_b: B }, f: OrderedSemiringHom<A, B>(map, same_a, lt_a, le_a, add_a, mul_a, zero_a, one_a, same_b, lt_b, le_b, add_b, mul_b, zero_b, one_b), x, y: A): same_b(map(add_a(x, y)), add_b(map(x), map(y))) { f.map_add(x, y) }
+theorem OrderedSemiringHom::add_law<A, B>(
+    { map: A → B }, { same_a, lt_a, le_a: A → A → Sort }, { add_a, mul_a: A → A → A }, { zero_a, one_a: A },
+    { same_b, lt_b, le_b: B → B → Sort }, { add_b, mul_b: B → B → B }, { zero_b, one_b: B },
+    f: OrderedSemiringHom<A, B>(map, same_a, lt_a, le_a, add_a, mul_a, zero_a, one_a, same_b, lt_b, le_b, add_b, mul_b, zero_b, one_b),
+    x, y: A,
+): same_b(map(add_a(x, y)), add_b(map(x), map(y))) {
+    f.map_add(x, y)
+}
 
-theorem OrderedSemiringHom::mul_law<A, B>({ map: A → B }, { same_a, lt_a, le_a: A → A → Sort }, { add_a, mul_a: A → A → A }, { zero_a, one_a: A }, { same_b, lt_b, le_b: B → B → Sort }, { add_b, mul_b: B → B → B }, { zero_b, one_b: B }, f: OrderedSemiringHom<A, B>(map, same_a, lt_a, le_a, add_a, mul_a, zero_a, one_a, same_b, lt_b, le_b, add_b, mul_b, zero_b, one_b), x, y: A): same_b(map(mul_a(x, y)), mul_b(map(x), map(y))) { f.map_mul(x, y) }
+theorem OrderedSemiringHom::mul_law<A, B>(
+    { map: A → B }, { same_a, lt_a, le_a: A → A → Sort }, { add_a, mul_a: A → A → A }, { zero_a, one_a: A },
+    { same_b, lt_b, le_b: B → B → Sort }, { add_b, mul_b: B → B → B }, { zero_b, one_b: B },
+    f: OrderedSemiringHom<A, B>(map, same_a, lt_a, le_a, add_a, mul_a, zero_a, one_a, same_b, lt_b, le_b, add_b, mul_b, zero_b, one_b),
+    x, y: A,
+): same_b(map(mul_a(x, y)), mul_b(map(x), map(y))) {
+    f.map_mul(x, y)
+}
 
-theorem OrderedSemiringHom::le_law<A, B>({ map: A → B }, { same_a, lt_a, le_a: A → A → Sort }, { add_a, mul_a: A → A → A }, { zero_a, one_a: A }, { same_b, lt_b, le_b: B → B → Sort }, { add_b, mul_b: B → B → B }, { zero_b, one_b: B }, f: OrderedSemiringHom<A, B>(map, same_a, lt_a, le_a, add_a, mul_a, zero_a, one_a, same_b, lt_b, le_b, add_b, mul_b, zero_b, one_b), x, y: A, h: le_a(x, y)): le_b(map(x), map(y)) { f.map_le(x, y, h) }
+theorem OrderedSemiringHom::le_law<A, B>(
+    { map: A → B }, { same_a, lt_a, le_a: A → A → Sort }, { add_a, mul_a: A → A → A }, { zero_a, one_a: A },
+    { same_b, lt_b, le_b: B → B → Sort }, { add_b, mul_b: B → B → B }, { zero_b, one_b: B },
+    f: OrderedSemiringHom<A, B>(map, same_a, lt_a, le_a, add_a, mul_a, zero_a, one_a, same_b, lt_b, le_b, add_b, mul_b, zero_b, one_b),
+    x, y: A,
+    h: le_a(x, y),
+): le_b(map(x), map(y)) {
+    f.map_le(x, y, h)
+}
 
-theorem OrderedSemiringHom::lt_law<A, B>({ map: A → B }, { same_a, lt_a, le_a: A → A → Sort }, { add_a, mul_a: A → A → A }, { zero_a, one_a: A }, { same_b, lt_b, le_b: B → B → Sort }, { add_b, mul_b: B → B → B }, { zero_b, one_b: B }, f: OrderedSemiringHom<A, B>(map, same_a, lt_a, le_a, add_a, mul_a, zero_a, one_a, same_b, lt_b, le_b, add_b, mul_b, zero_b, one_b), x, y: A, h: lt_a(x, y)): lt_b(map(x), map(y)) { f.map_lt(x, y, h) }
+theorem OrderedSemiringHom::lt_law<A, B>(
+    { map: A → B }, { same_a, lt_a, le_a: A → A → Sort }, { add_a, mul_a: A → A → A }, { zero_a, one_a: A },
+    { same_b, lt_b, le_b: B → B → Sort }, { add_b, mul_b: B → B → B }, { zero_b, one_b: B },
+    f: OrderedSemiringHom<A, B>(map, same_a, lt_a, le_a, add_a, mul_a, zero_a, one_a, same_b, lt_b, le_b, add_b, mul_b, zero_b, one_b),
+    x, y: A,
+    h: lt_a(x, y),
+): lt_b(map(x), map(y)) {
+    f.map_lt(x, y, h)
+}
 
-theorem OrderedSemiringHom::le_of_map_law<A, B>({ map: A → B }, { same_a, lt_a, le_a: A → A → Sort }, { add_a, mul_a: A → A → A }, { zero_a, one_a: A }, { same_b, lt_b, le_b: B → B → Sort }, { add_b, mul_b: B → B → B }, { zero_b, one_b: B }, f: OrderedSemiringHom<A, B>(map, same_a, lt_a, le_a, add_a, mul_a, zero_a, one_a, same_b, lt_b, le_b, add_b, mul_b, zero_b, one_b), x, y: A, h: le_b(map(x), map(y))): le_a(x, y) { f.le_of_map(x, y, h) }
+theorem OrderedSemiringHom::le_of_map_law<A, B>(
+    { map: A → B }, { same_a, lt_a, le_a: A → A → Sort }, { add_a, mul_a: A → A → A }, { zero_a, one_a: A },
+    { same_b, lt_b, le_b: B → B → Sort }, { add_b, mul_b: B → B → B }, { zero_b, one_b: B },
+    f: OrderedSemiringHom<A, B>(map, same_a, lt_a, le_a, add_a, mul_a, zero_a, one_a, same_b, lt_b, le_b, add_b, mul_b, zero_b, one_b),
+    x, y: A,
+    h: le_b(map(x), map(y)),
+): le_a(x, y) {
+    f.le_of_map(x, y, h)
+}
 
-theorem OrderedSemiringHom::lt_of_map_law<A, B>({ map: A → B }, { same_a, lt_a, le_a: A → A → Sort }, { add_a, mul_a: A → A → A }, { zero_a, one_a: A }, { same_b, lt_b, le_b: B → B → Sort }, { add_b, mul_b: B → B → B }, { zero_b, one_b: B }, f: OrderedSemiringHom<A, B>(map, same_a, lt_a, le_a, add_a, mul_a, zero_a, one_a, same_b, lt_b, le_b, add_b, mul_b, zero_b, one_b), x, y: A, h: lt_b(map(x), map(y))): lt_a(x, y) { f.lt_of_map(x, y, h) }
+theorem OrderedSemiringHom::lt_of_map_law<A, B>(
+    { map: A → B }, { same_a, lt_a, le_a: A → A → Sort }, { add_a, mul_a: A → A → A }, { zero_a, one_a: A },
+    { same_b, lt_b, le_b: B → B → Sort }, { add_b, mul_b: B → B → B }, { zero_b, one_b: B },
+    f: OrderedSemiringHom<A, B>(map, same_a, lt_a, le_a, add_a, mul_a, zero_a, one_a, same_b, lt_b, le_b, add_b, mul_b, zero_b, one_b),
+    x, y: A,
+    h: lt_b(map(x), map(y)),
+): lt_a(x, y) {
+    f.lt_of_map(x, y, h)
+}

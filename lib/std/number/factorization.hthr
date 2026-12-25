@@ -22,13 +22,15 @@ theorem least_factor_shrinks({ n: ℕ }, large: 2 <= n): n / least_factor(n) < n
     let p := least_factor(n);
     have parts: p * (n / p) = n := Divides::mul_div(least_factor_divides(large));
     lt_of_not_le(n / p, n, λ high => {
-        have double: 2 * (n / p) <= p * (n / p) := Nat::mul_le((least_factor_least(large)).large, le_refl(n / p));
+        have double: 2 * (n / p) <= p * (n / p) := Nat::mul_le(least_factor_least(large).large, le_refl(n / p));
         by omega
     })
 }
 
 fn prime_factors(n: ℕ) → List<ℕ> decreases n {
-    if n < 2 { [] } else {
+    if n < 2 {
+        []
+    } else {
         have smaller: n / least_factor(n) < n := least_factor_shrinks(by omega);
         [least_factor(n), ..prime_factors(n / least_factor(n))]
     }
@@ -38,7 +40,9 @@ theorem factors_of_360: prime_factors(360) = [2, 2, 2, 3, 3, 5] { Refl() }
 
 theorem prime_factors_none(n: ℕ, h: n < 2): prime_factors(n) = [] { prime_factors_eq(n).trans(Condition::taken(h)) }
 
-theorem prime_factors_step({ n: ℕ }, large: 2 <= n): prime_factors(n) = [least_factor(n), ..prime_factors(n / least_factor(n))] {
+theorem prime_factors_step({ n: ℕ }, large: 2 <= n):
+    prime_factors(n) = [least_factor(n), ..prime_factors(n / least_factor(n))]
+{
     have more: ¬(n < 2) := by omega;
     prime_factors_eq(n).trans(Condition::skipped(more))
 }
@@ -122,7 +126,11 @@ theorem Nat::product_perm({ xs, ys: List<ℕ> }, h: Perm(ℕ, xs, ys)): Nat::pro
 
 // The first prime of `xs` divides the product of `ys`, so it is in `ys`. Take it out of
 // both and go on.
-theorem unique_factorization(xs, ys: List<ℕ>, left: AllPrime(xs), right: AllPrime(ys), same: Nat::product(xs) = Nat::product(ys)): Perm(ℕ, xs, ys) {
+theorem unique_factorization(
+    xs, ys: List<ℕ>,
+    left: AllPrime(xs), right: AllPrime(ys),
+    same: Nat::product(xs) = Nat::product(ys),
+): Perm(ℕ, xs, ys) {
     match xs {
         [] => match ys {
             [] => perm_refl([]),
@@ -154,7 +162,8 @@ theorem unique_factorization(xs, ys: List<ℕ>, left: AllPrime(xs), right: AllPr
                 _ = Nat::product([p, ..others]) := by rw(Nat::product_perm(order)),
                 _ = p * Nat::product(others) := Nat::product_cons(p, others),
             };
-            have tail: Perm(ℕ, rest, others) := unique_factorization(rest, others, ?l, ?r, Nat::mul_cancel(prime.pos, parts));
+            have tail: Perm(ℕ, rest, others) :=
+                unique_factorization(rest, others, ?l, ?r, Nat::mul_cancel(prime.pos, parts));
             perm_trans(_, _, _, perm_cons(p, rest, others, tail), order);
             ?l := λ q h => left(q, mem_cons(q, p, rest, h));
             ?r := λ q h => right(q, picks_mem_rest(p, q, ys, others, picked, h));
@@ -163,7 +172,9 @@ theorem unique_factorization(xs, ys: List<ℕ>, left: AllPrime(xs), right: AllPr
 }
 
 // The fundamental theorem of arithmetic.
-theorem factorization(n: ℕ, pos: 0 < n): ∃ xs: List<ℕ>, AllPrime(xs) ∧ Nat::product(xs) = n ∧ (∀ ys: List<ℕ>, AllPrime(ys) → Nat::product(ys) = n → Perm(ℕ, xs, ys)) {
+theorem factorization(n: ℕ, pos: 0 < n):
+    ∃ xs: List<ℕ>, AllPrime(xs) ∧ Nat::product(xs) = n ∧ (∀ ys: List<ℕ>, AllPrime(ys) → Nat::product(ys) = n → Perm(ℕ, xs, ys))
+{
     have prime: AllPrime(prime_factors(n)) := prime_factors_all_prime(n);
     have whole: Nat::product(prime_factors(n)) = n := product_prime_factors(n, pos);
     ⟨prime_factors(n), prime, whole, λ ys h same => unique_factorization(_, _, prime, h, ?e)⟩;

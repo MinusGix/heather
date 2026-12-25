@@ -31,7 +31,7 @@ namespace CfcmovOperands {
         match x {
             toReg(dst, src) => { ReadWrite::writeGprZx(dst, (<- src.read())) },
             select(dst, _, src) => { ReadWrite::writeGprZx(dst, (<- src.read())) },
-            toMem(dst, src) => { ReadWrite::writeMem(size, dst, (<- ReadWrite::readGpr(size, src))) }
+            toMem(dst, src) => { ReadWrite::writeMem(size, dst, (<- ReadWrite::readGpr(size, src))) },
         }
     }
 
@@ -39,7 +39,7 @@ namespace CfcmovOperands {
         match x {
             toReg(dst, _) => Registers::setGpr(dst, bv(0, 64)),
             toMem(_, _) => Sem::pure(()),
-            select(dst, other, _) => { ReadWrite::writeGprZx(dst, (<- ReadWrite::readGpr(size, other))) }
+            select(dst, other, _) => { ReadWrite::writeGprZx(dst, (<- ReadWrite::readGpr(size, other))) },
         }
     }
 }
@@ -56,20 +56,21 @@ namespace EnqcmdOp {
     fn require(x: EnqcmdOp) → Sem(Unit) {
         match x {
             enqcmd => { Fault::gpIf(! Regs::pasidValid((<- Sem::regs))) },
-            enqcmds => Fault::requireCpl0
+            enqcmds => Fault::requireCpl0,
         }
     }
 
     fn reserved(command: Bits(512), y: EnqcmdOp) → ℕ {
         match y {
             enqcmd => command.field(0, 32),
-            enqcmds => command.field(20, 11)
+            enqcmds => command.field(20, 11),
         }
     }
 
     fn run(op: EnqcmdOp, dst, src: Address) → Sem(Unit) {
         <- op.require();
-        let command: Sem(Unit) := { Fault::gpIf(bne(reserved((<- ReadWrite::readWide(Atomicity::bytewise, 512, src)), op), 0)) };
+        let command: Sem(Unit) :=
+            { Fault::gpIf(bne(reserved((<- ReadWrite::readWide(Atomicity::bytewise, 512, src)), op), 0)) };
         let destination: Sem(Unit) := {
             <- ReadWrite::requireAligned(dst, 64);
             ReadWrite::locateMem(dst, 64, AccessKind::write).void()
@@ -85,20 +86,26 @@ namespace Move {
     fn run(x: Move) → Sem(Unit) {
         match x {
             mov(_, p) => { p.left().write((<- p.readRight())) },
-            extend(sign, size, dst, _, src) => { ReadWrite::writeGpr(size.size(), dst, Sign::extend(size.bits(), (<- src.read()), sign)) },
+            extend(sign, size, dst, _, src) =>
+                { ReadWrite::writeGpr(size.size(), dst, Sign::extend(size.bits(), (<- src.read()), sign)) },
             cwd(size) => { // CWD CDQ CQO
                 ReadWrite::writeGpr(size.size(), Gpr::rdx, (<- ReadWrite::readGpr(size.size(), Gpr::rax)).sshiftRight(size.bits()))
             },
             movrs(size, dst, src) => { ReadWrite::writeReg(dst, (<- ReadWrite::readMem(size, src))) },
-            movbeLoad(size, dst, src) => { ReadWrite::writeGpr(size.size(), dst, Lanes::reverseLanes(8, (<- src.read()))) },
-            movbeStore(size, dst, src) => { ReadWrite::writeMem(size.size(), dst, Lanes::reverseLanes(8, (<- ReadWrite::readGpr(size.size(), src)))) },
-            bswap(b16, dst) => { ReadWrite::writeGpr(Size::b16, dst, (<- Sem::undefinedResult(ChipResult::bswap16, 16))([(<- Registers::gpr(dst)).toNat()])) },
-            bswap(size, dst) => { ReadWrite::writeGpr(size.size(), dst, Lanes::reverseLanes(8, (<- ReadWrite::readGpr(size.size(), dst)))) },
+            movbeLoad(size, dst, src) =>
+                { ReadWrite::writeGpr(size.size(), dst, Lanes::reverseLanes(8, (<- src.read()))) },
+            movbeStore(size, dst, src) =>
+                { ReadWrite::writeMem(size.size(), dst, Lanes::reverseLanes(8, (<- ReadWrite::readGpr(size.size(), src)))) },
+            bswap(b16, dst) =>
+                { ReadWrite::writeGpr(Size::b16, dst, (<- Sem::undefinedResult(ChipResult::bswap16, 16))([(<- Registers::gpr(dst)).toNat()])) },
+            bswap(size, dst) =>
+                { ReadWrite::writeGpr(size.size(), dst, Lanes::reverseLanes(8, (<- ReadWrite::readGpr(size.size(), dst)))) },
             xlat(seg, addressSize) => {
                 let index := Bits::zext(64, (<- ReadWrite::readGpr(Size::b8, Gpr::rax)));
                 ReadWrite::writeGpr(Size::b8, Gpr::rax, (<- ReadWrite::readMem(Size::b8, Address(seg = seg, origin = AddrOrigin::regs(Some(Gpr::rbx), None), disp = index, addressSize = addressSize))))
             },
-            lea(size, dst, src) => { ReadWrite::writeGpr(size.size(), dst, Bits::zext(size.bits(), (<- ReadWrite::effectiveAddress(src)))) },
+            lea(size, dst, src) =>
+                { ReadWrite::writeGpr(size.size(), dst, Bits::zext(size.bits(), (<- ReadWrite::effectiveAddress(src)))) },
             cmovcc(cond, size, dst, src) => {
                 let taken := Cond::holds((<- Sem::regs).flags, cond);
                 let skip <- if taken { Sem::pure(false) } else { Sem::shows(Choice::cmovSkipsLoad) };
@@ -106,7 +113,8 @@ namespace Move {
                 let new <- if skip { Sem::pure(old) } else { src.read() };
                 Ndd::write(size.size(), if taken { new } else { old }, dst)
             },
-            cfcmovcc(cond, _, move) => { if Cond::holds((<- Sem::regs).flags, cond) { move.taken() } else { move.skipped() } },
+            cfcmovcc(cond, _, move) =>
+                { if Cond::holds((<- Sem::regs).flags, cond) { move.taken() } else { move.skipped() } },
             movnti(size, dst, src) => {
                 let loc <- ReadWrite::locateMem(dst, size.bytes(), AccessKind::write);
                 Access::storeAs(Atomicity::nonTemporal, StoreKind::nonTemporal, loc, (<- ReadWrite::readGpr(size.size(), src)))
@@ -124,7 +132,7 @@ namespace Move {
             },
             enqcmd(op, dst, src) => op.run(Address::inReg(Seg::es, dst, src.addressSize), src),
             nop => Sem::pure(()),
-            ud2 => Fault::ud
+            ud2 => Fault::ud,
         }
     }
 }

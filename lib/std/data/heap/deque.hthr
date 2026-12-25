@@ -23,7 +23,9 @@ namespace Deque<A> {
 
     fn empty → Deque<A> { Deque { front: [], back: [] } }
 
-    fn of(xs: List<A>) → Deque<A> { Deque { front: xs.take(xs.len().half()), back: rev_fast(xs.drop(xs.len().half())) } }
+    fn of(xs: List<A>) → Deque<A> {
+        Deque { front: xs.take(xs.len().half()), back: rev_fast(xs.drop(xs.len().half())) }
+    }
 
     fn size(d: Deque<A>) → ℕ { d.front.len() + d.back.len() }
 
@@ -52,16 +54,18 @@ namespace Deque<A> {
     fn pop_back(d: Deque<A>) → Option<A × Deque<A>> { d.reverse().pop_front().map(λ e => (e.fst, e.snd.reverse())) }
 }
 
-theorem rev_rev_fast<A>(xs: List<A>): rev_fast(xs).rev() = xs { Eq::trans(by rw(rev_fast_eq_rev(xs)), rev_involutive(xs)) }
+theorem rev_rev_fast<A>(xs: List<A>): rev_fast(xs).rev() = xs {
+    Eq::trans(by rw(rev_fast_eq_rev(xs)), rev_involutive(xs))
+}
 
 namespace Deque<A> {
     theorem to_list_empty: (empty<A>).to_list() = [] { Refl() }
 
-    theorem to_list_of(xs: List<A>): (of(xs)).to_list() = xs {
+    theorem to_list_of(xs: List<A>): of(xs).to_list() = xs {
         calc {
-            (of(xs)).to_list() = xs.take(xs.len().half()) ++ rev_fast(xs.drop(xs.len().half())).rev() := Refl(),
-            = xs.take(xs.len().half()) ++ xs.drop(xs.len().half()) := by rw(rev_rev_fast(xs.drop(xs.len().half()))),
-            = xs := take_append_drop(xs, xs.len().half()),
+            of(xs).to_list() = xs.take(xs.len().half()) ++ rev_fast(xs.drop(xs.len().half())).rev() := Refl(),
+            _ = xs.take(xs.len().half()) ++ xs.drop(xs.len().half()) := by rw(rev_rev_fast(xs.drop(xs.len().half()))),
+            _ = xs := take_append_drop(xs, xs.len().half()),
         }
     }
 
@@ -72,14 +76,19 @@ namespace Deque<A> {
 
     theorem to_list_push_front(d: Deque<A>, x: A): d.push_front(x).to_list() = [x, ..d.to_list()] { Refl() }
 
-    theorem to_list_push_back(d: Deque<A>, x: A): d.push_back(x).to_list() = d.to_list() ++ [x] { append_assoc(d.front, d.back.rev(), [x]) }
+    theorem to_list_push_back(d: Deque<A>, x: A): d.push_back(x).to_list() = d.to_list() ++ [x] {
+        append_assoc(d.front, d.back.rev(), [x])
+    }
 
     theorem size_to_list(d: Deque<A>): d.to_list().len() = d.size() {
         rw(len_append(d.front, d.back.rev()), rev_len(d.back));
         Refl()
     }
 
-    theorem uncons_some({ xs: List<A> }, { x: A }, { rest: Deque<A> }, h: uncons(xs) = Some((x, rest))): xs = [x, ..rest.to_list()] {
+    theorem uncons_some(
+        { xs: List<A> }, { x: A }, { rest: Deque<A> },
+        h: uncons(xs) = Some((x, rest)),
+    ): xs = [x, ..rest.to_list()] {
         match xs {
             [] => Option::none_ne_some((x, rest), h, _),
             [y, ..t] => {
@@ -98,7 +107,10 @@ namespace Deque<A> {
     }
 
     // What comes out at the front is the first item, and the others stay.
-    theorem to_list_pop_front({ d, rest: Deque<A> }, { x: A }, h: d.pop_front() = Some((x, rest))): d.to_list() = [x, ..rest.to_list()] {
+    theorem to_list_pop_front(
+        { d, rest: Deque<A> }, { x: A },
+        h: d.pop_front() = Some((x, rest)),
+    ): d.to_list() = [x, ..rest.to_list()] {
         match d {
             Deque::mk([], back) => rev_eq_rev_fast(back).trans(uncons_some(h)),
             Deque::mk([y, ..t], back) => {
@@ -117,9 +129,13 @@ namespace Deque<A> {
     }
 
     // And at the back it is the last one.
-    theorem to_list_pop_back({ d, rest: Deque<A> }, { x: A }, h: d.pop_back() = Some((x, rest))): d.to_list() = rest.to_list() ++ [x] {
+    theorem to_list_pop_back(
+        { d, rest: Deque<A> }, { x: A },
+        h: d.pop_back() = Some((x, rest)),
+    ): d.to_list() = rest.to_list() ++ [x] {
         let ⟨(y, others), found, same⟩ := Option::of_map(h);
-        have turned: d.to_list().rev() = [y, ..others.to_list()] := to_list_reverse(d).symm.trans(to_list_pop_front(found));
+        have turned: d.to_list().rev() = [y, ..others.to_list()] :=
+            to_list_reverse(d).symm.trans(to_list_pop_front(found));
         have last: y = x := cong(λ e => e.fst, _, _, same);
         have before: others.reverse() = rest := cong(λ e => e.snd, _, _, same);
         rw(-last, -before, to_list_reverse(others));

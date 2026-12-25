@@ -34,7 +34,9 @@ theorem ITree::deep_zero<R>(E: Events, t: ITree<R>(E)): ITree::Deep(E, t, 0) {
 }
 
 // Cuts as deep as `d` are as deep as anything less.
-theorem ITree::deep_mono<R>(E: Events, t: ITree<R>(E)): (d, e: ℕ) → e <= d → ITree::Deep(E, t, d) → ITree::Deep(E, t, e) {
+theorem ITree::deep_mono<R>(E: Events, t: ITree<R>(E)):
+    (d, e: ℕ) → e <= d → ITree::Deep(E, t, d) → ITree::Deep(E, t, e)
+{
     match t {
         Ret(_) => λ d e le deep => Triv,
         Tau(u) with (rec) => λ d e le deep => rec(d.pred(), e.pred(), pred_mono(e, d, le), deep),
@@ -44,24 +46,37 @@ theorem ITree::deep_mono<R>(E: Events, t: ITree<R>(E)): (d, e: ℕ) → e <= d �
 }
 
 // Sequencing: the first tree's cuts, and each continuation's.
-theorem ITree::deep_bind<A, B>(E: Events, t: ITree<A>(E), h: A → ITree<B>(E)): (d: ℕ) → ITree::Deep(E, t, d) → ((r: A) → ITree::Deep(E, h(r), d)) → ITree::Deep(E, ITree::bind(E, t, h), d) {
+theorem ITree::deep_bind<A, B>(E: Events, t: ITree<A>(E), h: A → ITree<B>(E)):
+    (d: ℕ) → ITree::Deep(E, t, d) → ((r: A) → ITree::Deep(E, h(r), d)) → ITree::Deep(E, ITree::bind(E, t, h), d)
+{
     match t {
         Ret(r) => λ d _ after => after(r),
-        Tau(u) with (rec) => λ d deep after => rec(d.pred(), deep, λ r => ITree::deep_mono(E, h(r), d, d.pred(), pred_le(d), after(r))),
+        Tau(u) with (rec) =>
+            λ d deep after => rec(d.pred(), deep, λ r => ITree::deep_mono(E, h(r), d, d.pred(), pred_le(d), after(r))),
         Vis(_, k) with (rec) => λ d deep after => λ a => rec(a, d, deep(a), after),
         Cut => λ d deep _ => deep,
     }
 }
 
-theorem ITree::deep_map<A, B>(E: Events, t: ITree<A>(E), f: A → B, d: ℕ, deep: ITree::Deep(E, t, d)): ITree::Deep(E, ITree::map(E, t, f), d) { ITree::deep_bind<A, B>(E, t, λ r => Ret(f(r)), d, deep, λ r => Triv) }
+theorem ITree::deep_map<A, B>(
+    E: Events, t: ITree<A>(E), f: A → B, d: ℕ,
+    deep: ITree::Deep(E, t, d),
+): ITree::Deep(E, ITree::map(E, t, f), d) {
+    ITree::deep_bind<A, B>(E, t, λ r => Ret(f(r)), d, deep, λ r => Triv)
+}
 
 // A loop with at least `d` fuel, whose body's cuts lie `d` deep: its own
 // lie `d` deep, the silent step before each round paying for the round.
-theorem ITree::deep_iter_le<A, B>(E: Events, n: ℕ, body: A → ITree<ITreeStep<A, B>>(E), d: ℕ, le: d <= n, each: (x: A) → ITree::Deep(E, body(x), d)): (a: A) → ITree::Deep(E, ITree::iter(E, n, body, a), d) {
+theorem ITree::deep_iter_le<A, B>(
+    E: Events, n: ℕ, body: A → ITree<ITreeStep<A, B>>(E), d: ℕ,
+    le: d <= n,
+    each: (x: A) → ITree::Deep(E, body(x), d),
+): (a: A) → ITree::Deep(E, ITree::iter(E, n, body, a), d) {
     match n generalizing (d, le, each) {
         0 => λ a => le_antisym(d, 0, le, nonneg(d)),
         m + 1 with (ih) => λ a => ITree::deep_bind<ITreeStep<A, B>, B>(E, body(a), λ x => ITree::iter_next(E, m, body, x), d, each(a), λ x => match x {
-            Continue(a2) => ih(d.pred(), pred_mono(d, Succ(m), le), λ y => ITree::deep_mono(E, body(y), d, d.pred(), pred_le(d), each(y)), a2),
+            Continue(a2) =>
+                ih(d.pred(), pred_mono(d, Succ(m), le), λ y => ITree::deep_mono(E, body(y), d, d.pred(), pred_le(d), each(y)), a2),
             TreeBreak(_) => Triv,
         }),
     }
@@ -69,7 +84,11 @@ theorem ITree::deep_iter_le<A, B>(E: Events, n: ℕ, body: A → ITree<ITreeStep
 
 // A loop at fuel `n`: a silent step before each round, so its cuts lie `n`
 // deep where its body's do.
-theorem ITree::deep_iter<A, B>(E: Events, n: ℕ, body: A → ITree<ITreeStep<A, B>>(E)): (a: A) → ((x: A) → ITree::Deep(E, body(x), n)) → ITree::Deep(E, ITree::iter(E, n, body, a), n) { λ a deep => ITree::deep_iter_le(E, n, body, n, le_refl(n), deep, a) }
+theorem ITree::deep_iter<A, B>(E: Events, n: ℕ, body: A → ITree<ITreeStep<A, B>>(E)):
+    (a: A) → ((x: A) → ITree::Deep(E, body(x), n)) → ITree::Deep(E, ITree::iter(E, n, body, a), n)
+{
+    λ a deep => ITree::deep_iter_le(E, n, body, n, le_refl(n), deep, a)
+}
 
 // A program deepens: for every depth, some fuel puts its cuts that deep.
 fn Program::Deepens<R>(E: Events, p: Program<R>(E)) → Sort { (d: ℕ) → ∃ n: ℕ, ITree::Deep(E, p.at(n), d) }

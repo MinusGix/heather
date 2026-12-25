@@ -17,7 +17,7 @@ fn squares(n: ℕ) → Vec<ℕ> {
 fn first_squares(n: ℕ) → List<ℕ> {
     match n {
         0 => [],
-        i + 1 with (before) => before ++ [i * i]
+        i + 1 with (before) => before ++ [i * i],
     }
 }
 
@@ -26,10 +26,11 @@ theorem squares_right(n: ℕ): squares(n).items = first_squares(n) {
 }
 
 // # Counting words
+
 fn or_zero(n: Option<ℕ>) → ℕ {
     match n {
         None => 0,
-        Some(n) => n
+        Some(n) => n,
     }
 }
 
@@ -51,7 +52,7 @@ fn count_words<K: Hash + Compare>(words: List<K>) → HashMap<K, ℕ> {
 fn times(n: ℕ) → Option<ℕ> {
     match n {
         0 => None,
-        _ + 1 => Some(n)
+        _ + 1 => Some(n),
     }
 }
 
@@ -61,8 +62,8 @@ fn more(before: Option<ℕ>, n: ℕ) → Option<ℕ> {
         0 => before,
         _ + 1 => match before {
             None => Some(n),
-            Some(b) => Some(b + n)
-        }
+            Some(b) => Some(b + n),
+        },
     }
 }
 
@@ -70,17 +71,19 @@ theorem more_same(before: Option<ℕ>, n: ℕ): more(Some(or_zero(before) + 1), 
     match n {
         0 => match before {
             None => Refl(),
-            Some(_) => Refl()
+            Some(_) => Refl(),
         },
         j + 1 => match before {
             None => cong(Some, _, _, by omega),
-            Some(b) => cong(Some, _, _, by omega)
-        }
+            Some(b) => cong(Some, _, _, by omega),
+        },
     }
 }
 
 // Counting one word in is right for what was there and what is still to come.
-theorem more_after<K: Hash + Compare>(m: HashMap<K, ℕ>, w: K, rest: List<K>, k: K): more((HashMap::count_in(m, w)).get(k), rest.count(k)) = more(m.get(k), [w, ..rest].count(k)) {
+theorem more_after<K: Hash + Compare>(m: HashMap<K, ℕ>, w: K, rest: List<K>, k: K):
+    more(HashMap::count_in(m, w).get(k), rest.count(k)) = more(m.get(k), [w, ..rest].count(k))
+{
     have count: ([w, ..rest].count(k) = (if k = w { 1 } else { 0 }) + rest.count(k)) := Refl();
     rw(count, HashMap::get_insert(m, w, _, k));
     if h: k = w {
@@ -96,14 +99,17 @@ theorem count_words_right<K: Hash + Compare>(words: List<K>, k: K): count_words(
         rw(HashMap::get_new(k));
         match words.count(k) {
             0 => Refl(),
-            _ + 1 => Refl()
+            _ + 1 => Refl(),
         }
     };
     Loop::each_rule(count_words::loop, Refl(), λ rest m => more(m.get(k), rest.count(k)) = times(words.count(k)), λ w rest m so_far => more_after(m, w, rest, k).trans(so_far), words, HashMap::new, start)
 }
 
 // The order of the words makes no difference, not even to where they are in memory.
-theorem any_order<K: Hash + Compare>({ words, others: List<K> }, same: Perm(K, words, others)): count_words(words) = count_words(others) {
+theorem any_order<K: Hash + Compare>(
+    { words, others: List<K> },
+    same: Perm(K, words, others),
+): count_words(words) = count_words(others) {
     HashMap::ext(FinMap::ext(λ k => {
         rw(-HashMap::get_map(_, k), -HashMap::get_map(_, k), count_words_right, count_words_right, List::count_perm(same, k));
         Refl()
@@ -119,9 +125,9 @@ fn filled(n: ℕ) → HashMap<ℕ, ℕ> {
     m
 }
 
-theorem grows: [0, 3, 4, 6, 7, 12, 13].map(λ n => (filled(n)).level) = [0, 0, 1, 1, 2, 2, 3] { Refl() }
+theorem grows: [0, 3, 4, 6, 7, 12, 13].map(λ n => filled(n).level) = [0, 0, 1, 1, 2, 2, 3] { Refl() }
 
-theorem finds: [0, 5, 12, 13].map((filled(13)).get) = [Some(100), Some(105), Some(112), None] { Refl() }
+theorem finds: [0, 5, 12, 13].map(filled(13).get) = [Some(100), Some(105), Some(112), None] { Refl() }
 
 fn emptied → HashMap<ℕ, ℕ> {
     let mut m := filled(7);

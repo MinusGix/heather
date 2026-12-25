@@ -14,7 +14,13 @@ import std::memory::examples::primes;
 import self::on_memory;
 import self::right::{ Began, Prints, print_primes_right };
 
-theorem either(linux: Thing, limit: u64, out0: Output, fine: Bool, out: Output, says: Prints(Growing::new(linux), limit, out0, fine, out)): (fine = true ∧ out = print_primes(out0, limit)) ∨ (fine = false ∧ Began(out, print_primes(out0, limit)) ∧ ∃ n: u64, Linux_refused(linux, n)) {
+theorem either(
+    linux: Thing, limit: u64, out0: Output, fine: Bool, out: Output,
+    says: Prints(Growing::new(linux), limit, out0, fine, out),
+):
+    (fine = true ∧ out = print_primes(out0, limit))
+        ∨ (fine = false ∧ Began(out, print_primes(out0, limit)) ∧ ∃ n: u64, Linux_refused(linux, n))
+{
     match fine {
         true => Inl(⟨Refl(), says⟩),
         false => {
@@ -22,7 +28,7 @@ theorem either(linux: Thing, limit: u64, out0: Output, fine: Bool, out: Output, 
             have ⟨_, _, short⟩ := more;
             have ⟨log, n, h, _, became, none⟩ := short;
             Inr(⟨Refl(), began, ⟨n, ⟨log, h, became, none⟩⟩⟩)
-        }
+        },
     }
 }
 

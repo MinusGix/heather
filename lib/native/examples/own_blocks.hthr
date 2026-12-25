@@ -17,10 +17,12 @@ namespace Native {
     struct BlockCounts {
         taken: ℕ,
         written: ℕ,
-        read: ℕ
+        read: ℕ,
     }
 
-    fn BlockCounts::plus(a, b: BlockCounts) → BlockCounts { BlockCounts::mk(a.taken + b.taken, a.written + b.written, a.read + b.read) }
+    fn BlockCounts::plus(a, b: BlockCounts) → BlockCounts {
+        BlockCounts::mk(a.taken + b.taken, a.written + b.written, a.read + b.read)
+    }
 
     fn block_op(o: Op) → BlockCounts {
         match o {
@@ -28,9 +30,9 @@ namespace Native {
                 take_block(_) => BlockCounts::mk(1, 0, 0),
                 write_block(_) => BlockCounts::mk(0, 1, 0),
                 read_block(_) => BlockCounts::mk(0, 0, 1),
-                _ => BlockCounts::mk(0, 0, 0)
+                _ => BlockCounts::mk(0, 0, 0),
             },
-            _ => BlockCounts::mk(0, 0, 0)
+            _ => BlockCounts::mk(0, 0, 0),
         }
     }
 
@@ -41,7 +43,7 @@ namespace Native {
             branch(_, _, _, _, _) with (yes, no) => yes.plus(no),
             block(_, _, _, _, _) with (first, then) => first.plus(then),
             repeat(_, _, _, _, _) with (body) => body,
-            call(_, _, _, _, _) => BlockCounts::mk(0, 0, 0)
+            call(_, _, _, _, _) => BlockCounts::mk(0, 0, 0),
         }
     }
 
@@ -49,6 +51,7 @@ namespace Native {
 }
 
 // # As many as the program made
+
 // Both are the same expression, and two blocks.
 fn both(x: u64) → u64 {
     let mut a := Slots::new<u64, 4>();
@@ -122,6 +125,7 @@ namespace Native {
 }
 
 // # Calls
+
 // It only reads the block, so whoever calls it still has it.
 fn first_of(s: Slots<u64, 4>, k: u64, h: s.Written(0)) → u64 { s.get(0, h) + k }
 
@@ -154,7 +158,9 @@ fn twice(s: Slots<u64, 4>, h: s.Written(0), n: u64) → u64 decreases n.toNat() 
     if more: 0 < n {
         let below := twice(s, h, n - 1);
         below + s.get(0, h)
-    } else { s.get(0, h) }
+    } else {
+        s.get(0, h)
+    }
 }
 
 fn twice::native → Native(twice) { by read }
@@ -165,7 +171,9 @@ fn down(s: Slots<u64, 4>, n: u64) → Slots<u64, 4> decreases n.toNat() {
         let mut t := s;
         t[1] := n;
         down(t, n - 1)
-    } else { s }
+    } else {
+        s
+    }
 }
 
 fn down::native → Native(down) { by read }
@@ -174,14 +182,22 @@ namespace Native {
     theorem uses_has(): blocks(uses::native) = BlockCounts::mk(0, 0, 0) { Refl() }
 
     // The two calls that read come before the one that changes, and one more reads what that gives.
-    theorem uses_calls(): (counts(uses::native)).calls = 4 { Refl() }
+    theorem uses_calls(): counts(uses::native).calls = 4 { Refl() }
 
     theorem down_has(): blocks(down::native) = BlockCounts::mk(0, 1, 0) { Refl() }
 }
 
 // # What reads comes first
+
 // In each of these, the code needs the changed block before it needs what was read. No block is made for that.
-fn swap(s: Slots<u64, 8>, i, j: u64, low_i: i < 8, low_j: j < 8, at_i: s.Written(i.toNat()), at_j: s.Written(j.toNat())) → Slots<u64, 8> {
+fn swap(
+    s: Slots<u64, 8>,
+    i, j: u64,
+    low_i: i < 8,
+    low_j: j < 8,
+    at_i: s.Written(i.toNat()),
+    at_j: s.Written(j.toNat()),
+) → Slots<u64, 8> {
     let mut s := s;
     let x := s.get(i.toNat(), at_i);
     s[i.toNat()] := s.get(j.toNat(), at_j);
@@ -228,14 +244,15 @@ namespace Native {
 
     theorem behind_loop_has(): blocks(behind_loop::native) = BlockCounts::mk(0, 1, 2) { Refl() }
 
-    theorem behind_loop_loops(): (counts(behind_loop::native)).loops = 1 { Refl() }
+    theorem behind_loop_loops(): counts(behind_loop::native).loops = 1 { Refl() }
 }
 
 // # In something else
+
 // Two blocks and a word go from round to round.
 struct Two {
     a: Slots<u64, 4>,
-    b: Slots<u64, 4>
+    b: Slots<u64, 4>,
 }
 
 fn fill_two(n, x: u64) → Two {
@@ -260,14 +277,16 @@ fn pair_of(x: u64) → Slots<u64, 2> × Slots<u64, 2> {
 fn pair_of::native → Native(pair_of) { by read }
 
 // In a choice, and matched on.
-fn put_if(n, x: u64, s: Slots<u64, n.toNat()>) → Option<Slots<u64, n.toNat()>> { if low: 0 < n { Some(Slots::set(s, 0, x, by omega)) } else { None } }
+fn put_if(n, x: u64, s: Slots<u64, n.toNat()>) → Option<Slots<u64, n.toNat()>> {
+    if low: 0 < n { Some(Slots::set(s, 0, x, by omega)) } else { None }
+}
 
 fn put_if::native → Native(put_if) { by read }
 
 fn put_or_new(n, x: u64, s: Slots<u64, n.toNat()>) → Slots<u64, n.toNat()> {
     match put_if(n, x, s) {
         Some(t) => t,
-        None => Slots::new<u64, n.toNat()>()
+        None => Slots::new<u64, n.toNat()>(),
     }
 }
 

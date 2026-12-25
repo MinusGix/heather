@@ -38,7 +38,7 @@ namespace Memchr {
             // 18: not found.
             asm([0x31, 0xC0], Asm::alu(AluOp::xor, Size::b32, Gpr::rax, Gpr::rax)), asm([0xC3], Asm::ret),
             // 21: found.
-            asm([0x48, 0x01, 0xF8], Asm::alu(AluOp::add, Size::b64, Gpr::rax, Gpr::rdi)), asm([0xC3], Asm::ret)
+            asm([0x48, 0x01, 0xF8], Asm::alu(AluOp::add, Size::b64, Gpr::rax, Gpr::rdi)), asm([0xC3], Asm::ret),
         ]
     }
 
@@ -47,24 +47,33 @@ namespace Memchr {
     // `r` is where `c` is first, among the `n` bytes from `p` on, or 0.
     inductive First(m: Bytewise, p: Linear, c: Byte, n: ℕ, r: Bits(64)) {
         found(i: ℕ, inside: Lt(i, n), hit: m(p + bv(i, 64)) = c, first: (j: ℕ) → Lt(j, i) → m(p + bv(j, 64)) = c → Empty, is: r = p + bv(i, 64)),
-        absent(none: (j: ℕ) → Lt(j, n) → m(p + bv(j, 64)) = c → Empty, is: r = bv(0, 64))
+        absent(none: (j: ℕ) → Lt(j, n) → m(p + bv(j, 64)) = c → Empty, is: r = bv(0, 64)),
     }
 
     // What `memchr` may assume.
     record Given(own: Rights, v: View) {
         call: Called(own, v),
-        buffer: own.Reads(Range::mk(v.gpr.rdi, v.gpr.rdx.toNat()))
+        buffer: own.Reads(Range::mk(v.gpr.rdi, v.gpr.rdx.toNat())),
     }
 
     fn byte(v: View) → Byte { Act::low(Size::b8, v.gpr.rsi) }
 
     // What it owes.
-    fn Done(v: View) → Views { λ w => (HasReturned(v, w) × (w.mem = v.mem)) × First(v.mem, v.gpr.rdi, byte(v), v.gpr.rdx.toNat(), w.gpr.rax) }
+    fn Done(v: View) → Views {
+        λ w => (HasReturned(v, w) × (w.mem = v.mem)) × First(v.mem, v.gpr.rdi, byte(v), v.gpr.rdx.toNat(), w.gpr.rax)
+    }
 
     // At the head of the loop after `i` turns.
-    fn head(v: View, base: Linear, x: Bits(64), f: Flags) → View { v with { gpr = v.gpr with { rax = x }, flags = f, rip = base + bv(2, 64) } }
+    fn head(v: View, base: Linear, x: Bits(64), f: Flags) → View {
+        v with { gpr = v.gpr with { rax = x }, flags = f, rip = base + bv(2, 64) }
+    }
 
-    theorem head_at(v: View, base: Linear, { x, y: Bits(64) }, { f: Flags }, e: x = y): head(v, base, x, f) = head(v, base, y, f) { map_eq(λ(x: Bits(64)) => head(v, base, x, f), _, _, e) }
+    theorem head_at(
+        v: View, base: Linear, { x, y: Bits(64) }, { f: Flags },
+        e: x = y,
+    ): head(v, base, x, f) = head(v, base, y, f) {
+        map_eq(λ(x: Bits(64)) => head(v, base, x, f), _, _, e)
+    }
 
     // `k` bytes are left, and the ones before are not the byte.
     record Scanned(v: View, base: Linear, k: ℕ, w: View) {
@@ -73,35 +82,60 @@ namespace Memchr {
         left: i + k = v.gpr.rdx.toNat(),
         none: (j: ℕ) → Lt(j, i) → v.mem(v.gpr.rdi + bv(j, 64)) = byte(v) → Empty,
         at: w = head(v, base, bv(i, 64), flags),
-        up: flags.df = false
+        up: flags.df = false,
     }
 
-    theorem turn({ own: Rights }, { base: Linear }, p: Program(own, base, code), v: View, g: Given(own, v), k, i: ℕ, f: Flags, up: f.df = false, left: i + k = v.gpr.rdx.toNat(), none: (j: ℕ) → Lt(j, i) → v.mem(v.gpr.rdi + bv(j, 64)) = byte(v) → Empty): Eventually(own, Eventually::Around(Scanned(v, base), Done(v), k), head(v, base, bv(i, 64), f)) {
+    theorem turn(
+        { own: Rights }, { base: Linear },
+        p: Program(own, base, code),
+        v: View,
+        g: Given(own, v),
+        k, i: ℕ, f: Flags,
+        up: f.df = false,
+        left: i + k = v.gpr.rdx.toNat(),
+        none: (j: ℕ) → Lt(j, i) → v.mem(v.gpr.rdi + bv(j, 64)) = byte(v) → Empty,
+    ): Eventually(own, Eventually::Around(Scanned(v, base), Done(v), k), head(v, base, bv(i, 64), f)) {
         let m := v.mem;
         let n := v.gpr.rdx.toNat();
         let p' := v.gpr.rdi;
         let here := p' + bv(i, 64);
         have within: Le(i, n) := turns_done(i, k, n, left);
-        Program::run(own := own, base := base, lines := code, p, [2], Eventually::Around(Scanned(v, base), Done(v), k), 2, head(v, base, bv(i, 64), f), Refl(), λ us => (λ end => {
-            have all: i = n := Bits::counted(i, v.gpr.rdx, within, Compare::equal(bv(i, 64), v.gpr.rdx, end));
-            (Rights::reading(v.gpr.rsp, 8, g.call.readable), (g.call.lands, Eventually::Around::left(((HasReturned(rip = Refl(), rsp = Refl(), saved = Refl(), kept = Refl(), up = up), Refl()), First::absent(eq_subst_r(λ(n: ℕ) => (j: ℕ) → Lt(j, n) → m(p' + bv(j, 64)) = byte(v) → Empty, all, none), Bits::cleared(bv(i, 64)))))))
-        }, λ more => {
-            have inside: Lt(i, n) := turns_left(i, k, n, left, λ e => Compare::unequal(bv(i, 64), v.gpr.rdx, more, map_eq(λ(j: ℕ) => bv(j, 64), _, _, e).trans(BitVec::ofNat_toNat(v.gpr.rdx))));
-            (Rights::reading(here, 1, λ a at => g.buffer(a, Range::byte(p', n, i, inside, a, at))), (λ hit => {
-                have same: m(here) = byte(v) := Eq::trans(Bytewise::one_byte(m, here), Compare::equal(m.word(8, 1, here), byte(v), hit));
-                (Rights::reading(v.gpr.rsp, 8, g.call.readable), (g.call.lands, Eventually::Around::left(((HasReturned(rip = Refl(), rsp = Refl(), saved = Refl(), kept = Refl(), up = up), Refl()), First::found(i, inside, same, none, BitVec::add_comm(bv(i, 64), p'))))))
-            }, λ miss => {
-                have none': (j: ℕ) → Lt(j, Succ(i)) → m(p' + bv(j, 64)) = byte(v) → Empty := λ j below e => none(j, last_or_before(j, i, below, λ at => Compare::unequal(m.word(8, 1, here), byte(v), miss, Bytewise::one_byte(m, here).trans(Eq::trans(map_eq(λ(j: ℕ) => m(p' + bv(j, 64)), _, _, at), e)))), e);
-                Eventually::Around::turned(k - 1, turn_down(i, k, n, left, inside), Scanned(i = Succ(i), flags = _, left = turn_kept(i, k, n, left, inside), none = none', at = head_at(v, base, Bits::count_up(i)), up = up))
-            }))
-        }))
+        Program::run(own := own, base := base, lines := code, p, [2], Eventually::Around(Scanned(v, base), Done(v), k), 2, head(v, base, bv(i, 64), f), Refl(), λ us => (
+            λ end => {
+                have all: i = n := Bits::counted(i, v.gpr.rdx, within, Compare::equal(bv(i, 64), v.gpr.rdx, end));
+                (Rights::reading(v.gpr.rsp, 8, g.call.readable), (g.call.lands, Eventually::Around::left(((HasReturned(rip = Refl(), rsp = Refl(), saved = Refl(), kept = Refl(), up = up), Refl()), First::absent(eq_subst_r(λ(n: ℕ) => (j: ℕ) → Lt(j, n) → m(p' + bv(j, 64)) = byte(v) → Empty, all, none), Bits::cleared(bv(i, 64)))))))
+            },
+            λ more => {
+                have inside: Lt(i, n) :=
+                    turns_left(i, k, n, left, λ e => Compare::unequal(bv(i, 64), v.gpr.rdx, more, map_eq(λ(j: ℕ) => bv(j, 64), _, _, e).trans(BitVec::ofNat_toNat(v.gpr.rdx))));
+                (Rights::reading(here, 1, λ a at => g.buffer(a, Range::byte(p', n, i, inside, a, at))), (
+                    λ hit => {
+                        have same: m(here) = byte(v) :=
+                            Eq::trans(Bytewise::one_byte(m, here), Compare::equal(m.word(8, 1, here), byte(v), hit));
+                        (Rights::reading(v.gpr.rsp, 8, g.call.readable), (g.call.lands, Eventually::Around::left(((HasReturned(rip = Refl(), rsp = Refl(), saved = Refl(), kept = Refl(), up = up), Refl()), First::found(i, inside, same, none, BitVec::add_comm(bv(i, 64), p'))))))
+                    },
+                    λ miss => {
+                        have none': (j: ℕ) → Lt(j, Succ(i)) → m(p' + bv(j, 64)) = byte(v) → Empty :=
+                            λ j below e => none(j, last_or_before(j, i, below, λ at => Compare::unequal(m.word(8, 1, here), byte(v), miss, Bytewise::one_byte(m, here).trans(Eq::trans(map_eq(λ(j: ℕ) => m(p' + bv(j, 64)), _, _, at), e)))), e);
+                        Eventually::Around::turned(k - 1, turn_down(i, k, n, left, inside), Scanned(i = Succ(i), flags = _, left = turn_kept(i, k, n, left, inside), none = none', at = head_at(v, base, Bits::count_up(i)), up = up))
+                    },
+                ))
+            },
+        ))
     }
 
     // From its first byte, `memchr` returns, and with what it owes.
-    theorem works({ own: Rights }, { base: Linear }, p: Program(own, base, code), v: View, g: Given(own, v), start: v.rip = base): Eventually(own, Done(v), v) {
+    theorem works(
+        { own: Rights }, { base: Linear },
+        p: Program(own, base, code),
+        v: View,
+        g: Given(own, v),
+        start: v.rip = base,
+    ): Eventually(own, Done(v), v) {
         let n := v.gpr.rdx.toNat();
         let Inv := Scanned(v, base);
-        let first := Program::run(own := own, base := base, lines := code, p, [2], Inv(n), 0, v, start.trans(Linear::plus_zero(base).symm), λ us => Scanned(i = 0, flags = _, left = Refl(), none = λ j below _ => false_elim(no_index(j, below)), at = head_at(v, base, Bits::cleared(v.gpr.rax)), up = g.call.up));
+        let first :=
+            Program::run(own := own, base := base, lines := code, p, [2], Inv(n), 0, v, start.trans(Linear::plus_zero(base).symm), λ us => Scanned(i = 0, flags = _, left = Refl(), none = λ j below _ => false_elim(no_index(j, below)), at = head_at(v, base, Bits::cleared(v.gpr.rax)), up = g.call.up));
         Eventually::then(own := own, P := Inv(n), Q := Done(v), v := v, first, λ w h => Eventually::loop(own := own, Inv, Q := Done(v), λ k w h => Eventually::along(own := own, Q := Eventually::Around(Inv, Done(v), k), h.at, turn(own := own, base := base, p, v, g, k, h.i, h.flags, h.up, h.left, h.none)), n, w, h))
     }
 }

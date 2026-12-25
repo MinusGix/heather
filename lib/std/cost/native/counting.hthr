@@ -44,10 +44,11 @@ import native::code;
 
 namespace Native {
     // ## Going through the code
+
     // Behind `known` the bit is `true`.
     fn facts_after(notes: Table<Note>, facts: Facts, o: Op, { ts: Scope }) → Places(ts, takes(o)) → Facts {
         match o {
-            known => λ xs => facts.together((note_at(notes, xs.fst.n)).yes),
+            known => λ xs => facts.together(note_at(notes, xs.fst.n).yes),
             _ => λ _ => facts,
         }
     }
@@ -55,8 +56,10 @@ namespace Native {
     // What is known at each label that this code goes to.
     fn exits(outs: Ways, ts: Scope, c: Code(outs, ts)) → Table<Note> → Facts → Exits(outs) {
         match c {
-            jump(outs, _, us, l, xs) => λ notes facts => only(outs, us, l)(arrival(facts, notes_of(notes, facts, us)(xs))),
-            set(_, _, o, xs, _) with (rest) => λ notes facts => rest(notes.push(note_of(notes, facts, o, xs)), facts_after(notes, facts, o, xs)),
+            jump(outs, _, us, l, xs) =>
+                λ notes facts => only(outs, us, l)(arrival(facts, notes_of(notes, facts, us)(xs))),
+            set(_, _, o, xs, _) with (rest) =>
+                λ notes facts => rest(notes.push(note_of(notes, facts, o, xs)), facts_after(notes, facts, o, xs)),
             branch(outs, _, c, _, _) with (yes, no) => λ notes facts => {
                 let test := note_at(notes, c.n);
                 either_exit(outs)(yes(notes, facts.together(test.yes)), no(notes, facts.together(test.no)))
@@ -66,12 +69,13 @@ namespace Native {
                 let at := entry(ts.size, x.fst);
                 either_exit(outs)(x.snd, then(push_notes(us)(notes, at.notes), facts.together(at.facts)))
             },
-            repeat(_, _, us, _, _) with (body) => λ notes facts => (body(push_notes(us)(notes, blank(us)), facts)).snd,
+            repeat(_, _, us, _, _) with (body) => λ notes facts => body(push_notes(us)(notes, blank(us)), facts).snd,
             call(outs, _, _, _, _) => λ notes facts => anywhere(outs),
         }
     }
 
     // ## The variable that counts
+
     // How a loop makes progress: at most so many rounds, and what is left in each state.
     fn Way(us: List<Ty>) → Sort { ℕ × Over(us, ℕ) }
 
@@ -145,7 +149,8 @@ namespace Native {
     fn counter(args: ℕ → ℕ, us: List<Ty>) → Tops(us) → Notes(us) → ℕ → Option<Way(us)> {
         match us {
             [] => λ _ _ _ => None,
-            [t, ..us] with (rest) => λ tops next n => first_way(t, us, way_along(args, step_of(next.fst.links.next, n), tops.fst), rest(tops.snd, next.snd, n + 1)),
+            [t, ..us] with (rest) =>
+                λ tops next n => first_way(t, us, way_along(args, step_of(next.fst.links.next, n), tops.fst), rest(tops.snd, next.snd, n + 1)),
         }
     }
 
@@ -157,21 +162,29 @@ namespace Native {
     }
 
     // ## What one would say of the loops
-    fn says(args: ℕ → ℕ, outs: Ways, ts: Scope, c: Code(outs, ts)) → ∀ K: Sort(1), K → Table<Note> → Facts → Said(outs, ts, c)(K) {
+
+    fn says(
+        args: ℕ → ℕ,
+        outs: Ways,
+        ts: Scope,
+        c: Code(outs, ts),
+    ) → ∀ K: Sort(1), K → Table<Note> → Facts → Said(outs, ts, c)(K) {
         match c {
             jump(_, _, _, _, _) => λ K k notes facts => k,
-            set(_, _, o, xs, _) with (rest) => λ K k notes facts => rest(K, k, notes.push(note_of(notes, facts, o, xs)), facts_after(notes, facts, o, xs)),
+            set(_, _, o, xs, _) with (rest) =>
+                λ K k notes facts => rest(K, k, notes.push(note_of(notes, facts, o, xs)), facts_after(notes, facts, o, xs)),
             branch(outs, ts, c, _, b) with (yes, no) => λ K k notes facts => {
                 let test := note_at(notes, c.n);
                 yes(Said(outs, ts, b)(K), no(K, k, notes, facts.together(test.no)), notes, facts.together(test.yes))
             },
             block(outs, ts, us, a, b) with (first, then) => λ K k notes facts => {
-                let at := entry(ts.size, (exits(_, _, a)(notes, facts)).fst);
+                let at := entry(ts.size, exits(_, _, a)(notes, facts).fst);
                 first(Said(outs, Table::push_all(us)(ts), b)(K), then(K, k, push_notes(us)(notes, at.notes), facts.together(at.facts)), notes, facts)
             },
             repeat(_, ts, us, start, b) with (body) => λ K k notes facts => {
                 let inside := push_notes(us)(notes, blank(us));
-                let way := way_of(args, us, ts.size, tops_of(notes, facts, us)(start), (exits(_, _, b)(inside, facts)).fst).unwrap_or((0, always(us, 0)));
+                let way :=
+                    way_of(args, us, ts.size, tops_of(notes, facts, us)(start), exits(_, _, b)(inside, facts).fst).unwrap_or((0, always(us, 0)));
                 rounds(way.fst, way.snd, body(K, k, inside, facts))
             },
             call(_, _, _, _, _) => λ K k notes facts => (0, k),
@@ -182,35 +195,41 @@ namespace Native {
     fn counts(args: ℕ → ℕ, outs: Ways, ts: Scope, c: Code(outs, ts)) → Table<Note> → Facts → Bool {
         match c {
             jump(_, _, _, _, _) => λ notes facts => true,
-            set(_, _, o, xs, _) with (rest) => λ notes facts => rest(notes.push(note_of(notes, facts, o, xs)), facts_after(notes, facts, o, xs)),
+            set(_, _, o, xs, _) with (rest) =>
+                λ notes facts => rest(notes.push(note_of(notes, facts, o, xs)), facts_after(notes, facts, o, xs)),
             branch(_, _, c, _, _) with (yes, no) => λ notes facts => {
                 let test := note_at(notes, c.n);
                 yes(notes, facts.together(test.yes)) && no(notes, facts.together(test.no))
             },
             block(_, ts, us, a, _) with (first, then) => λ notes facts => {
-                let at := entry(ts.size, (exits(_, _, a)(notes, facts)).fst);
+                let at := entry(ts.size, exits(_, _, a)(notes, facts).fst);
                 first(notes, facts) && then(push_notes(us)(notes, at.notes), facts.together(at.facts))
             },
             repeat(_, ts, us, start, b) with (body) => λ notes facts => {
                 let inside := push_notes(us)(notes, blank(us));
-                way_of(args, us, ts.size, tops_of(notes, facts, us)(start), (exits(_, _, b)(inside, facts)).fst).is_some() && body(inside, facts)
+                way_of(args, us, ts.size, tops_of(notes, facts, us)(start), exits(_, _, b)(inside, facts).fst).is_some() && body(inside, facts)
             },
             call(_, _, _, _, _) => λ notes facts => false,
         }
     }
 
-    theorem others_says(args: ℕ → ℕ, outs: Ways, ts: Scope, c: Code(outs, ts)): ∀ K: Sort(1), ∀ k: K, ∀ notes: Table<Note>, ∀ facts: Facts, others(outs, ts, c)(K, says(args, outs, ts, c)(K, k, notes, facts)) = k {
+    theorem others_says(args: ℕ → ℕ, outs: Ways, ts: Scope, c: Code(outs, ts)):
+        ∀ K: Sort(1), ∀ k: K, ∀ notes: Table<Note>, ∀ facts: Facts, others(outs, ts, c)(K, says(args, outs, ts, c)(K, k, notes, facts)) = k
+    {
         match c {
             jump(_, _, _, _, _) => λ K k notes facts => Refl(),
             set(_, _, _, _, _) with (rest) => λ K k notes facts => rest(K, k, _, _),
-            branch(outs, ts, _, a, b) with (yes, no) => λ K k notes facts => mapped(others(outs, ts, b)(K), yes(_, _, notes, _)).trans(no(K, k, notes, _)),
-            block(_, _, _, _, b) with (first, then) => λ K k notes facts => mapped(others(_, _, b)(K), first(_, _, notes, facts)).trans(then(K, k, _, _)),
+            branch(outs, ts, _, a, b) with (yes, no) =>
+                λ K k notes facts => mapped(others(outs, ts, b)(K), yes(_, _, notes, _)).trans(no(K, k, notes, _)),
+            block(_, _, _, _, b) with (first, then) =>
+                λ K k notes facts => mapped(others(_, _, b)(K), first(_, _, notes, facts)).trans(then(K, k, _, _)),
             repeat(_, _, _, _, _) with (body) => λ K k notes facts => body(K, k, _, _),
             call(_, _, _, _, _) => λ K k notes facts => Refl(),
         }
     }
 
     // ## It is right
+
     theorem at_always(us: List<Ty>, n: ℕ): ∀ v: Vals(us), at(us)(always(us, n))(v) = n {
         match us {
             [] => λ _ => Refl(),
@@ -226,7 +245,9 @@ namespace Native {
         }
     }
 
-    theorem stand_pushed(us: List<Ty>): ∀ ts: Scope, ∀ e: Env(ts), ∀ v: Vals(us), Stand(held(push_vals(us)(ts, e, v)), us)(ts.size, v) {
+    theorem stand_pushed(us: List<Ty>):
+        ∀ ts: Scope, ∀ e: Env(ts), ∀ v: Vals(us), Stand(held(push_vals(us)(ts, e, v)), us)(ts.size, v)
+    {
         match us {
             [] => λ ts e v => (),
             [t, ..us] with (ih) => λ ts e v => {
@@ -240,11 +261,16 @@ namespace Native {
     fn Started(args: ℕ → ℕ, us: List<Ty>) → Tops(us) → Vals(us) → Sort {
         match us {
             [] => λ _ _ => Unit,
-            [t, .._] with (rest) => λ tops v => (∀ u: Top, tops.fst = Some(u) → as_number(t)(v.fst) <= u.worth(args)) ∧ rest(tops.snd, v.snd),
+            [t, .._] with (rest) =>
+                λ tops v => (∀ u: Top, tops.fst = Some(u) → as_number(t)(v.fst) <= u.worth(args)) ∧ rest(tops.snd, v.snd),
         }
     }
 
-    theorem tops_right({ ts: Scope }, { args: ℕ → ℕ }, { notes: Table<Note> }, { facts: Facts }, e: Env(ts), h: Noted(ts, args, notes, facts, e), us: List<Ty>): ∀ xs: Places(ts, us), Started(args, us)(tops_of(notes, facts, us)(xs), read(us, e)(xs)) {
+    theorem tops_right(
+        { ts: Scope }, { args: ℕ → ℕ }, { notes: Table<Note> }, { facts: Facts }, e: Env(ts),
+        h: Noted(ts, args, notes, facts, e),
+        us: List<Ty>,
+    ): ∀ xs: Places(ts, us), Started(args, us)(tops_of(notes, facts, us)(xs), read(us, e)(xs)) {
         match us {
             [] => λ _ => (),
             [_, .._] with (ih) => λ xs => ⟨at_most_known_right(e, h, xs.fst), ih(xs.snd)⟩,
@@ -254,7 +280,7 @@ namespace Native {
     // At the start it says no more than the bound, and it says less in the next round.
     struct Progress(args: ℕ → ℕ, us: List<Ty>, n: ℕ, tops: Tops(us), next: Option<Arrival(us)>, way: Way(us)) {
         few: ∀ v: Vals(us), Started(args, us)(tops, v) → at(us)(way.snd)(v) <= way.fst,
-        fewer: ∀ ts: Scope, ∀ e: Env(ts), ∀ s, t: Vals(us), Stand(held(e), us)(n, s) → Arrives(leaving(args, e), next, t) → at(us)(way.snd)(t) < at(us)(way.snd)(s)
+        fewer: ∀ ts: Scope, ∀ e: Env(ts), ∀ s, t: Vals(us), Stand(held(e), us)(n, s) → Arrives(leaving(args, e), next, t) → at(us)(way.snd)(t) < at(us)(way.snd)(s),
     }
 
     theorem step_of_is(next: Option<Step>, n: ℕ, x: Step): step_of(next, n) = Some(x) → next = Some(x) ∧ x.from = n {
@@ -295,10 +321,12 @@ namespace Native {
     // What is said of one variable, which holds `old` in one round and `new` in the next.
     struct Along(args: ℕ → ℕ, step: Step, start: Option<Top>, way: ℕ × (ℕ → ℕ)) {
         few: ∀ x: ℕ, (∀ u: Top, start = Some(u) → x <= u.worth(args)) → way.snd(x) <= way.fst,
-        fewer: ∀ old, new: ℕ, 0 < step.far → Stepped(args, step.far, old, new, step.end) → way.snd(new) < way.snd(old)
+        fewer: ∀ old, new: ℕ, 0 < step.far → Stepped(args, step.far, old, new, step.end) → way.snd(new) < way.snd(old),
     }
 
-    theorem way_along_right(args: ℕ → ℕ, step: Option<Step>, start: Option<Top>, way: ℕ × (ℕ → ℕ)): way_along(args, step, start) = Some(way) → ∃ x: Step, step = Some(x) ∧ Along(args, x, start, way) {
+    theorem way_along_right(args: ℕ → ℕ, step: Option<Step>, start: Option<Top>, way: ℕ × (ℕ → ℕ)):
+        way_along(args, step, start) = Some(way) → ∃ x: Step, step = Some(x) ∧ Along(args, x, start, way)
+    {
         match step {
             None => λ no => Option::none_ne_some(way, no, _),
             Some(x) => match x {
@@ -325,10 +353,12 @@ namespace Native {
     }
 
     theorem first_way_right(
-        args: ℕ → ℕ, t: Ty, us: List<Ty>, facts: Facts, tops: Tops([t, ..us]), notes: Notes([t, ..us]), n: ℕ, along: Option<ℕ × (ℕ → ℕ)>, others: Option<Way(us)>,
+        args: ℕ → ℕ, t: Ty, us: List<Ty>, facts: Facts, tops: Tops([t, ..us]), notes: Notes([t, ..us]), n: ℕ,
+        along: Option<ℕ × (ℕ → ℕ)>, others: Option<Way(us)>,
         f: ∀ way: ℕ × (ℕ → ℕ), along = Some(way) → ∃ x: Step, step_of(notes.fst.links.next, n) = Some(x) ∧ Along(args, x, tops.fst, way),
-        g: ∀ way: Way(us), others = Some(way) → Progress(args, us, n + 1, tops.snd, Some(Arrival { facts: facts, notes: notes.snd }), way)
-    ): ∀ way: Way([t, ..us]), first_way(t, us, along, others) = Some(way) → Progress(args, [t, ..us], n, tops, Some(Arrival { facts: facts, notes: notes }), way)
+        g: ∀ way: Way(us), others = Some(way) → Progress(args, us, n + 1, tops.snd, Some(Arrival { facts: facts, notes: notes.snd }), way),
+    ):
+        ∀ way: Way([t, ..us]), first_way(t, us, along, others) = Some(way) → Progress(args, [t, ..us], n, tops, Some(Arrival { facts: facts, notes: notes }), way)
     {
         match along {
             Some(one) => λ way is => {
@@ -358,17 +388,22 @@ namespace Native {
         }
     }
 
-    theorem counter_right(args: ℕ → ℕ, us: List<Ty>): ∀ facts: Facts, ∀ tops: Tops(us), ∀ notes: Notes(us), ∀ n: ℕ, ∀ way: Way(us), counter(args, us)(tops, notes, n) = Some(way) → Progress(args, us, n, tops, Some(Arrival { facts: facts, notes: notes }), way) {
+    theorem counter_right(args: ℕ → ℕ, us: List<Ty>):
+        ∀ facts: Facts, ∀ tops: Tops(us), ∀ notes: Notes(us), ∀ n: ℕ, ∀ way: Way(us), counter(args, us)(tops, notes, n) = Some(way) → Progress(args, us, n, tops, Some(Arrival { facts: facts, notes: notes }), way)
+    {
         match us {
             [] => λ facts tops notes n way no => Option::none_ne_some(way, no, _),
             [t, ..us] with (ih) => λ facts tops notes n way is => first_way_right(
                 args, t, us, facts, tops, notes, n, way_along(args, step_of(notes.fst.links.next, n), tops.fst), counter(args, us)(tops.snd, notes.snd, n + 1), λ way => way_along_right(args, step_of(notes.fst.links.next, n), tops.fst, way),
-                λ way => ih(facts, tops.snd, notes.snd, n + 1, way), way, is
+                λ way => ih(facts, tops.snd, notes.snd, n + 1, way), way, is,
             ),
         }
     }
 
-    theorem way_right(args: ℕ → ℕ, us: List<Ty>, size: ℕ, tops: Tops(us), next: Option<Arrival(us)>, way: Way(us), is: way_of(args, us, size, tops, next) = Some(way)): Progress(args, us, size, tops, next, way) {
+    theorem way_right(
+        args: ℕ → ℕ, us: List<Ty>, size: ℕ, tops: Tops(us), next: Option<Arrival(us)>, way: Way(us),
+        is: way_of(args, us, size, tops, next) = Some(way),
+    ): Progress(args, us, size, tops, next, way) {
         match next {
             None => {
                 rw(-(Option::some_inj(_, _, is)));
@@ -384,14 +419,23 @@ namespace Native {
         }
     }
 
-    theorem jump_fits({ ts: Scope }, { args: ℕ → ℕ }, { notes: Table<Note> }, { facts: Facts }, e: Env(ts), h: Noted(ts, args, notes, facts, e), us: List<Ty>): ∀ xs: Places(ts, us), Fit(leaving(args, e), us)(notes_of(notes, facts, us)(xs), read(us, e)(xs)) {
+    theorem jump_fits(
+        { ts: Scope }, { args: ℕ → ℕ }, { notes: Table<Note> }, { facts: Facts }, e: Env(ts),
+        h: Noted(ts, args, notes, facts, e),
+        us: List<Ty>,
+    ): ∀ xs: Places(ts, us), Fit(leaving(args, e), us)(notes_of(notes, facts, us)(xs), read(us, e)(xs)) {
         match us {
             [] => λ _ => (),
-            [_, .._] with (ih) => λ xs => ⟨holds_into(to_leaving(args, e), holds_and_also(_, _, _, note_holds(e, h, xs.fst), h.facts)), ih(xs.snd)⟩,
+            [_, .._] with (ih) =>
+                λ xs => ⟨holds_into(to_leaving(args, e), holds_and_also(_, _, _, note_holds(e, h, xs.fst), h.facts)), ih(xs.snd)⟩,
         }
     }
 
-    theorem jump_arrives({ ts: Scope }, { args: ℕ → ℕ }, { notes: Table<Note> }, { facts: Facts }, e: Env(ts), h: Noted(ts, args, notes, facts, e), us: List<Ty>, xs: Places(ts, us)): Arrives(leaving(args, e), arrival(facts, notes_of(notes, facts, us)(xs)), read(us, e)(xs)) {
+    theorem jump_arrives(
+        { ts: Scope }, { args: ℕ → ℕ }, { notes: Table<Note> }, { facts: Facts }, e: Env(ts),
+        h: Noted(ts, args, notes, facts, e),
+        us: List<Ty>, xs: Places(ts, us),
+    ): Arrives(leaving(args, e), arrival(facts, notes_of(notes, facts, us)(xs)), read(us, e)(xs)) {
         arrival_is(_, facts, _, _, all_map(fact_into(to_leaving(args, e)), _, h.facts), jump_fits(e, h, us)(xs))
     }
 
@@ -434,9 +478,15 @@ namespace Native {
         Refl()
     }
 
-    theorem noted_after({ ts: Scope }, { args: ℕ → ℕ }, { notes: Table<Note> }, { facts: Facts }, e: Env(ts), h: Noted(ts, args, notes, facts, e), o: Op): ∀ xs: Places(ts, takes(o)), Shown(o, read(takes(o), e)(xs)) → Noted(ts, args, notes, facts_after(notes, facts, o, xs), e) {
+    theorem noted_after(
+        { ts: Scope }, { args: ℕ → ℕ }, { notes: Table<Note> }, { facts: Facts }, e: Env(ts),
+        h: Noted(ts, args, notes, facts, e),
+        o: Op,
+    ):
+        ∀ xs: Places(ts, takes(o)), Shown(o, read(takes(o), e)(xs)) → Noted(ts, args, notes, facts_after(notes, facts, o, xs), e)
+    {
         match o {
-            known => λ xs is => noted_facts(h, _, (note_holds(e, h, xs.fst)).yes(is_true(_, is))),
+            known => λ xs is => noted_facts(h, _, note_holds(e, h, xs.fst).yes(is_true(_, is))),
             _ => λ xs _ => h,
         }
     }
@@ -447,10 +497,11 @@ namespace Native {
         Noted(ts, args, notes, facts, e) → counts(args, outs, ts, c)(notes, facts) = true → (∀ r: Left(outs), Reached(leaving(args, e), outs)(exits(outs, ts, c)(notes, facts), r) → Q(r)) → Ensures(D, clock, outs, ts, c)(K, says(args, outs, ts, c)(K, k, notes, facts), e, Q)
     {
         match c {
-            jump(outs, _, us, l, xs) => λ K k notes facts e Q h ok to => to(_, only_reached(_, outs, us, l)(_, _, jump_arrives(e, h, us, xs))),
+            jump(outs, _, us, l, xs) =>
+                λ K k notes facts e Q h ok to => to(_, only_reached(_, outs, us, l)(_, _, jump_arrives(e, h, us, xs))),
             set(_, _, o, xs, c) with (rest) => λ K k notes facts e Q h ok to => given_from(
                 o, read(takes(o), e)(xs),
-                λ shown => rest(K, k, _, _, _, Q, noted_push(e, _, _, noted_after(e, h, o)(xs, shown), note_of_holds(e, h, o)(xs)), ok, λ r on => to(r, reached_into(out(args, e, _, more_pushed(e, _)), _)(_, r, on)))
+                λ shown => rest(K, k, _, _, _, Q, noted_push(e, _, _, noted_after(e, h, o)(xs, shown), note_of_holds(e, h, o)(xs)), ok, λ r on => to(r, reached_into(out(args, e, _, more_pushed(e, _)), _)(_, r, on))),
             ),
             branch(outs, ts, c, a, b) with (yes, no) => λ K k notes facts e Q h ok to => {
                 let both := Bool::and_true_split(_, _, ok);
@@ -475,7 +526,8 @@ namespace Native {
                 let way := way_right(args, us, ts.size, _, _, _, is_the_one(_, _, both.left));
                 ⟨way.few(_, tops_right(e, h, us)(start)), every_from(us)(_, λ s => body(K, k, _, _, push_vals(us)(ts, e, s), _, noted_push_all(us, args)(ts, _, _, e, _, s, h, blank_fits(_, us)(s)), both.right, λ x => match x {
                     Inl(t) => λ on => way.fewer(_, push_vals(us)(ts, e, s), s, t, stand_pushed(us)(ts, e, s), on),
-                    Inr(y) => λ on => to(y, reached_into(out(args, e, _, more_pushed_all(us)(ts, e, s)), outs)(_, y, on)),
+                    Inr(y) =>
+                        λ on => to(y, reached_into(out(args, e, _, more_pushed_all(us)(ts, e, s)), outs)(_, y, on)),
                 }))⟩
             },
             call(_, _, _, _, _) => λ K k notes facts e Q h ok to => impossible_ft(ok),

@@ -25,7 +25,14 @@ struct Dijkstra<V: Compare> {
 namespace Dijkstra<V: Compare> {
     // From `v`, whose distance is `d`, an edge leads to each node of `next`. Those that aren't known
     // can be reached that way.
-    fn relax(g: Weighted<V>, known: TreeMap<V, ℕ>, v: V, d: ℕ, next: List<V>, queue: PriorityQueue<V, ℕ>) → PriorityQueue<V, ℕ> {
+    fn relax(
+        g: Weighted<V>,
+        known: TreeMap<V, ℕ>,
+        v: V,
+        d: ℕ,
+        next: List<V>,
+        queue: PriorityQueue<V, ℕ>,
+    ) → PriorityQueue<V, ℕ> {
         match next {
             [] => queue,
             [b, .._] with (rest) => if known.get(b).is_some() { rest } else { rest.lower(b, d + g.weight(v, b)) },
@@ -59,7 +66,11 @@ namespace Weighted<V: Compare> {
 
 // What `relax` does to the queue.
 namespace Dijkstra<V: Compare> {
-    theorem relax_within(g: Weighted<V>, known: TreeMap<V, ℕ>, v: V, d: ℕ, next: List<V>, { queue: PriorityQueue<V, ℕ> }, { a: V }, { c: ℕ }, h: queue.Within(a, c)): relax(g, known, v, d, next, queue).Within(a, c) {
+    theorem relax_within(
+        g: Weighted<V>, known: TreeMap<V, ℕ>, v: V, d: ℕ, next: List<V>, { queue: PriorityQueue<V, ℕ> }, { a: V },
+        { c: ℕ },
+        h: queue.Within(a, c),
+    ): relax(g, known, v, d, next, queue).Within(a, c) {
         match next {
             [] => h,
             [b, .._] with (ih) => {
@@ -72,7 +83,10 @@ namespace Dijkstra<V: Compare> {
         }
     }
 
-    theorem relax_new(g: Weighted<V>, known: TreeMap<V, ℕ>, v: V, d: ℕ, next: List<V>, queue: PriorityQueue<V, ℕ>, a: V, new: known.get(a) = None): a ∈ next → relax(g, known, v, d, next, queue).Within(a, d + g.weight(v, a)) {
+    theorem relax_new(
+        g: Weighted<V>, known: TreeMap<V, ℕ>, v: V, d: ℕ, next: List<V>, queue: PriorityQueue<V, ℕ>, a: V,
+        new: known.get(a) = None,
+    ): a ∈ next → relax(g, known, v, d, next, queue).Within(a, d + g.weight(v, a)) {
         match next {
             [] => λ none => match none {},
             [b, ..t] with (ih) => λ m => match m {
@@ -88,12 +102,15 @@ namespace Dijkstra<V: Compare> {
                         None => PriorityQueue::lower_within(b, d + g.weight(v, b), ih(there)),
                     }
                 },
-            }
+            },
         }
     }
 
-    theorem get_relax(g: Weighted<V>, known: TreeMap<V, ℕ>, v: V, d: ℕ, next: List<V>, queue: PriorityQueue<V, ℕ>, a: V, c: ℕ):
-        relax(g, known, v, d, next, queue).get(a) = Some(c) → queue.get(a) = Some(c) ∨ known.get(a) = None ∧ a ∈ next ∧ c = d + g.weight(v, a)
+    theorem get_relax(
+        g: Weighted<V>, known: TreeMap<V, ℕ>, v: V, d: ℕ, next: List<V>, queue: PriorityQueue<V, ℕ>, a: V, c: ℕ,
+    ):
+        relax(g, known, v, d, next, queue).get(a) = Some(c)
+            → queue.get(a) = Some(c) ∨ known.get(a) = None ∧ a ∈ next ∧ c = d + g.weight(v, a)
     {
         match next {
             [] => λ h => Inl(h),
@@ -127,7 +144,13 @@ struct Dijkstra::Right<V: Compare>(g: Weighted<V>, s: V, now: Dijkstra<V>) {
 
 namespace Dijkstra<V: Compare> {
     // A path from a known node to one that isn't goes through the queue.
-    theorem crosses({ g: Weighted<V> }, { s: V }, { now: Dijkstra<V> }, h: Right(g, s, now), b: V, new: now.known.get(b) = None, via: List<V>):
+    theorem crosses(
+        { g: Weighted<V> }, { s: V }, { now: Dijkstra<V> },
+        h: Right(g, s, now),
+        b: V,
+        new: now.known.get(b) = None,
+        via: List<V>,
+    ):
         ∀ a: V, ∀ d: ℕ, now.known.get(a) = Some(d) → Path(g.graph, a, via, b) → (∃ x: V, now.queue.Within(x, d + g.cost(a, via)))
     {
         match via {
@@ -137,10 +160,12 @@ namespace Dijkstra<V: Compare> {
                 Option::none_ne_some(d, known, _)
             },
             [x, ..t] with (ih) => λ a d known p => match found: now.known.get(x) {
-                None => ⟨x, PriorityQueue::within_le(h.edges(a, x, d, known, p.left, found), by ground(Weighted::cost))⟩,
+                None =>
+                    ⟨x, PriorityQueue::within_le(h.edges(a, x, d, known, p.left, found), by ground(Weighted::cost))⟩,
                 Some(e) => {
                     let ⟨y, waits⟩ := ih(x, e, found, p.right);
-                    have near: e <= d + g.weight(a, x) := h.known(x, e, found).right(_, Costs::trans(h.known(a, d, known).left, Costs::edge(g, p.left)));
+                    have near: e <= d + g.weight(a, x) :=
+                        h.known(x, e, found).right(_, Costs::trans(h.known(a, d, known).left, Costs::edge(g, p.left)));
                     have far: g.cost(a, [x, ..t]) = g.weight(a, x) + g.cost(x, t) := Refl();
                     have less: e + g.cost(x, t) <= d + g.cost(a, [x, ..t]) := by omega;
                     ⟨y, PriorityQueue::within_le(waits, less)⟩
@@ -149,7 +174,14 @@ namespace Dijkstra<V: Compare> {
         }
     }
 
-    theorem crosses_from({ g: Weighted<V> }, { s: V }, { now: Dijkstra<V> }, h: Right(g, s, now), { b: V }, new: now.known.get(b) = None, { c: ℕ }, way: Costs(g, s, b, c)): ∃ x: V, now.queue.Within(x, c) {
+    theorem crosses_from(
+        { g: Weighted<V> }, { s: V }, { now: Dijkstra<V> },
+        h: Right(g, s, now),
+        { b: V },
+        new: now.known.get(b) = None,
+        { c: ℕ },
+        way: Costs(g, s, b, c),
+    ): ∃ x: V, now.queue.Within(x, c) {
         match found: now.known.get(s) {
             None => {
                 have least: 0 <= c := by omega;
@@ -166,7 +198,12 @@ namespace Dijkstra<V: Compare> {
     }
 
     // So the first in the queue has its distance,
-    theorem first_right({ g: Weighted<V> }, { s: V }, { now: Dijkstra<V> }, h: Right(g, s, now), { v: V }, { d: ℕ }, first: now.queue.first() = Some((d, v))): Distance(g, s, v, d) {
+    theorem first_right(
+        { g: Weighted<V> }, { s: V }, { now: Dijkstra<V> },
+        h: Right(g, s, now),
+        { v: V }, { d: ℕ },
+        first: now.queue.first() = Some((d, v)),
+    ): Distance(g, s, v, d) {
         let ⟨new, way⟩ := h.waits(v, d, PriorityQueue::get_first(first));
         ⟨way, λ c other => {
             let ⟨x, r, has, small⟩ := crosses_from(h, new, other);
@@ -177,7 +214,13 @@ namespace Dijkstra<V: Compare> {
     }
 
     // and when the queue is empty, no path leads to a node that isn't known.
-    theorem none_left({ g: Weighted<V> }, { s: V }, { now: Dijkstra<V> }, h: Right(g, s, now), none: now.queue.first() = None, { v: V }, new: now.known.get(v) = None): ¬Reaches(g.graph, s, v) {
+    theorem none_left(
+        { g: Weighted<V> }, { s: V }, { now: Dijkstra<V> },
+        h: Right(g, s, now),
+        none: now.queue.first() = None,
+        { v: V },
+        new: now.known.get(v) = None,
+    ): ¬Reaches(g.graph, s, v) {
         λ way => {
             let ⟨via, p⟩ := way;
             let ⟨x, r, has, _⟩ := crosses_from(h, new, ⟨via, p, Refl()⟩);
@@ -202,12 +245,18 @@ namespace Dijkstra<V: Compare> {
         }
     }
 
-    theorem right_step({ g: Weighted<V> }, { s: V }, { now: Dijkstra<V> }, h: Right(g, s, now), { v: V }, { d: ℕ }, first: now.queue.first() = Some((d, v))): Right(g, s, step(g, now, v, d)) {
+    theorem right_step(
+        { g: Weighted<V> }, { s: V }, { now: Dijkstra<V> },
+        h: Right(g, s, now),
+        { v: V }, { d: ℕ },
+        first: now.queue.first() = Some((d, v)),
+    ): Right(g, s, step(g, now, v, d)) {
         let here := first_right(h, first);
         let known := now.known.insert(v, d);
         let next := g.graph.next(v).elems;
         // What was known, or is in the queue, for another node than `v`.
-        have before: (∀ a: V, ¬(a = v) → known.get(a) = now.known.get(a)) := λ a other => SummaryMap::get_insert_other(now.known, d, other);
+        have before: (∀ a: V, ¬(a = v) → known.get(a) = now.known.get(a)) :=
+            λ a other => SummaryMap::get_insert_other(now.known, d, other);
         have fresh: (∀ a: V, known.get(a) = None → ¬(a = v)) := λ a none same => {
             rw(same, SummaryMap::get_insert_here(now.known, v, d)) in none;
             Option::none_ne_some(d, none, _)
@@ -269,10 +318,14 @@ namespace Dijkstra<V: Compare> {
         Eq::trans(FinMap::has_keys(now.known.to_map(), a), by rw(SummaryMap::get_to_map(now.known, a)))
     }
 
-    theorem size_step(g: Weighted<V>, now: Dijkstra<V>, v: V, d: ℕ, new: now.known.get(v) = None): step(g, now, v, d).found().size() = 1 + now.found().size() {
+    theorem size_step(
+        g: Weighted<V>, now: Dijkstra<V>, v: V, d: ℕ,
+        new: now.known.get(v) = None,
+    ): step(g, now, v, d).found().size() = 1 + now.found().size() {
         have more: step(g, now, v, d).found() = [v] ∪ now.found() := FinSet::ext(λ a => {
             rw(has_found(step(g, now, v, d), a), FinSet::has_union(FinSet::of([v]), now.found(), a), has_found(now, a), FinSet::has_single(v, a));
-            have get: (step(g, now, v, d).known.get(a) = if a = v { Some(d) } else { now.known.get(a) }) := SummaryMap::get_insert(now.known, v, d, a);
+            have get: (step(g, now, v, d).known.get(a) = if a = v { Some(d) } else { now.known.get(a) }) :=
+                SummaryMap::get_insert(now.known, v, d, a);
             rw(get);
             if a = v { Refl() } else { Refl() }
         });
@@ -319,7 +372,8 @@ namespace Dijkstra<V: Compare> {
                 match first: now.queue.first() {
                     None => ⟨h, first⟩,
                     Some((d, v)) => {
-                        have size := size_step(g, now, v, d, h.waits(v, d, PriorityQueue::get_first(q := now.queue, first := first)).left);
+                        have size :=
+                            size_step(g, now, v, d, h.waits(v, d, PriorityQueue::get_first(q := now.queue, first := first)).left);
                         ih(step(g, now, v, d), right_step(h, first), by omega)
                     },
                 }
@@ -330,7 +384,9 @@ namespace Dijkstra<V: Compare> {
 
 // What `distances` finds.
 namespace Weighted<V: Compare> {
-    theorem distances_right(g: Weighted<V>, s: V): ∃ last: Dijkstra<V>, last.known = g.distances(s) ∧ Dijkstra::Right(g, s, last) ∧ last.queue.first() = None {
+    theorem distances_right(g: Weighted<V>, s: V):
+        ∃ last: Dijkstra<V>, last.known = g.distances(s) ∧ Dijkstra::Right(g, s, last) ∧ last.queue.first() = None
+    {
         have enough: g.ends(s).size() <= g.ends(s).size() + Dijkstra::start(s).found().size() := by omega;
         let ⟨h, done⟩ := Dijkstra::run_right(g, s, g.ends(s).size(), Dijkstra::start(s), Dijkstra::right_start(g, s), enough);
         ⟨_, Refl(), h, done⟩
@@ -348,7 +404,9 @@ namespace Weighted<V: Compare> {
         }⟩
     }
 
-    theorem get_distances({ g: Weighted<V> }, { s, v: V }, { d: ℕ }): g.distances(s).get(v) = Some(d) ↔ Distance(g, s, v, d) {
+    theorem get_distances({ g: Weighted<V> }, { s, v: V }, { d: ℕ }):
+        g.distances(s).get(v) = Some(d) ↔ Distance(g, s, v, d)
+    {
         let ⟨last, same, h, done⟩ := g.distances_right(s);
         rw(-same);
         ⟨h.known(v, d), λ least => match found: last.known.get(v) {
@@ -373,4 +431,6 @@ theorem small_distances: small_streets().distances(0).entries() = [(0, 0), (1, 1
 
 theorem small_distance: Distance(small_streets(), 0, 2, 3) { Weighted::get_distances.mp(Refl()) }
 
-theorem small_apart: ¬Reaches(small_streets().graph, 0, 3) { Weighted::no_distance(g := small_streets(), s := 0, v := 3).mp(Refl()) }
+theorem small_apart: ¬Reaches(small_streets().graph, 0, 3) {
+    Weighted::no_distance(g := small_streets(), s := 0, v := 3).mp(Refl())
+}
