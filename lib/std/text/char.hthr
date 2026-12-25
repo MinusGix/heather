@@ -15,7 +15,10 @@ struct Char {
 }
 
 namespace Char {
-    theorem is_scalar_iff({ code: ℕ }): is_scalar(code) ↔ code < 0x110000 ∧ ¬(0xd800 <= code ∧ code < 0xe000) { by ground(is_scalar) }
+    // About any numbers. With those of Unicode, the small kernel would count to a million.
+    theorem test_iff({ code, top, low, high: ℕ }): ((code < top && ! (low <= code && code < high)): Bool) = true ↔ code < top ∧ ¬(low <= code ∧ code < high) { by ground }
+
+    theorem is_scalar_iff({ code: ℕ }): is_scalar(code) ↔ code < 0x110000 ∧ ¬(0xd800 <= code ∧ code < 0xe000) { test_iff }
 
     // Two characters with one code are the same.
     theorem of_code({ a, b: Char }, same: a.code = b.code): a = b {

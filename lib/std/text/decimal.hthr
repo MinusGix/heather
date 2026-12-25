@@ -17,9 +17,15 @@ fn decimal_value(ds: List<u8>) → ℕ { foldl(ds, λ n d => n * 10 + (d.toNat()
 
 theorem decimal_value_append(ds: List<u8>, d: u8): decimal_value(ds ++ [d]) = decimal_value(ds) * 10 + (d.toNat() - 48) { foldl_append(ds, [d], _, 0) }
 
-theorem decimal_one({ n: ℕ }, small: n < 10): decimal(n) = [digit(n)] { by ground(decimal_eq(n), small) }
+theorem decimal_one({ n: ℕ }, small: n < 10): decimal(n) = [digit(n)] {
+    rw(decimal);
+    Condition::taken(small)
+}
 
-theorem decimal_more({ n: ℕ }, big: 10 <= n): decimal(n) = decimal(n / 10) ++ [digit(n % 10)] { by ground(decimal_eq(n), big) }
+theorem decimal_more({ n: ℕ }, big: 10 <= n): decimal(n) = decimal(n / 10) ++ [digit(n % 10)] {
+    rw(decimal);
+    Condition::skipped(λ small => lt_irrefl(n, lt_of_lt_of_le(_, _, _, small, big)))
+}
 
 theorem digit_value({ d: ℕ }, small: d < 10): (digit(d)).toNat() = d + 48 { BitVec::toNat_ofNat(8, d + 48, by omega) }
 
@@ -31,26 +37,27 @@ theorem digit_is({ d: ℕ }, small: d < 10): (digit(d)).is_digit() {
 // A number has at least one digit, and nothing but digits.
 theorem decimal_is_digits(n: ℕ): ¬(decimal(n) = []) ∧ (decimal(n)).all(BitVec::is_digit) {
     if small: n < 10 {
-        have is := digit_is(small);
-        by ground(decimal_one(small), is, List::all)
+        rw(decimal_one(small), List::all_one);
+        ⟨λ h => cons_ne_nil(_, _, h), digit_is(small)⟩
     } else {
         have ⟨some, all⟩ := decimal_is_digits(n / 10);
-        have is := digit_is(d := n % 10, by omega);
-        by ground(decimal_more(n := n, by omega), some, all, is, List::all, List::all_append, append_nil_parts)
+        rw(decimal_more(n := n, by omega), List::all_append, List::all_one, all);
+        ⟨λ h => some((append_nil_parts(_, _, h)).fst), digit_is(mod_lt(n, 10, by omega))⟩
     }
+}
+
+theorem digit_read({ d: ℕ }, small: d < 10): (digit(d)).toNat() - 48 = d {
+    rw(digit_value(small));
+    add_sub_cancel(d, 48)
 }
 
 theorem decimal_roundtrip(n: ℕ): decimal_value(decimal(n)) = n {
     if small: n < 10 {
-        have value := digit_value(small);
         rw(decimal_one(small));
-        have only: decimal_value([digit(n)]) = 0 * 10 + ((digit(n)).toNat() - 48) := Refl();
-        by omega
+        digit_read(small)
     } else {
-        have before := decimal_roundtrip(n / 10);
-        have value := digit_value(d := n % 10, by omega);
-        rw(decimal_more(n := n, by omega), decimal_value_append(_, _), before, value);
-        by omega
+        rw(decimal_more(n := n, by omega), decimal_value_append(_, _), decimal_roundtrip(n / 10), digit_read(mod_lt(n, 10, by omega)));
+        div_mul_add_mod(n, 10)
     }
 }
 

@@ -114,6 +114,8 @@ namespace List {
         }
     }
 
+    theorem all_one<A>(x: A, p: A → Bool): [x].all(p) = p(x) { by ground(all) }
+
     theorem all_append<A>(xs, ys: List<A>, p: A → Bool): (xs ++ ys).all(p) = (xs.all(p) && ys.all(p)) {
         match xs {
             [] => Refl(),

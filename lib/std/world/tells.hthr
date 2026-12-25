@@ -26,14 +26,24 @@ fn Digits::from(k, n: ℕ) → Text {
     }
 }
 
+// With another place, it is one digit more or the same.
+theorem Digits::place(j, n: ℕ): Digits::from(Succ(j), n) = if 10 ^ Succ(j) <= n { Cons(digit(n / 10 ^ Succ(j) % 10), Digits::from(j, n)) } else { Digits::from(j, n) } { Refl() }
+
 // Without its last digit, `n` is `n / 10`.
 theorem Digits::last(k, n: ℕ, big: 10 <= n): Digits::from(Succ(k), n) = Digits::from(k, n / 10) ++ [digit(n % 10)] {
     match k {
-        0 => by ground(Digits::from(Succ(0), n), big),
+        0 => Condition::taken(big),
         Succ(j) with (ih) => {
             have next: n / 10 / 10 ^ Succ(j) = n / 10 ^ Succ(Succ(j)) := by rw(div_div(n, 10, 10 ^ Succ(j), by omega, ten_pow_positive(_)), mul_comm(10, 10 ^ Succ(j)));
             have more := tenfold(Succ(j));
-            by ground(Digits::from(Succ(Succ(j)), n), Digits::from(Succ(j), n / 10), ih, next, more)
+            rw(Digits::place(Succ(j), n), Digits::place(j, n / 10), ih, next);
+            if far: 10 ^ Succ(Succ(j)) <= n {
+                have near: 10 ^ Succ(j) <= n / 10 := by omega;
+                by rw(Condition::taken(near))
+            } else {
+                have near: ¬(10 ^ Succ(j) <= n / 10) := λ h => far(by omega);
+                by rw(Condition::skipped(near))
+            }
         },
     }
 }
