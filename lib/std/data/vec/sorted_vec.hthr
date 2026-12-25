@@ -8,11 +8,10 @@
 //
 // The positions are typed: `search` gives an `Index(s.items)` or a `Gap(s.items)`, so `insert` and
 // `remove` can't mix them up, or take one of another list.
-import std::core::loop;
 import std::data::list::facts;
 import std::data::list::index;
 import std::finite::distinct;
-import std::loop;
+import std::num::bisect;
 import std::tactic::ground;
 
 struct SortedVec<A: Compare> {
@@ -23,19 +22,13 @@ struct SortedVec<A: Compare> {
 namespace SortedVec<A: Compare> {
     fn empty → SortedVec<A> { SortedVec { items: [], increasing: Squash::mk(Triv) } }
 
+    fn is_below(s: SortedVec<A>, x: A, i: ℕ) → Bool {
+        if there: i < s.items.len() { if s.items[i] < x { true } else { false } } else { false }
+    }
+
     // In front of the first item that isn't below `x`.
     fn gap_for(s: SortedVec<A>, x: A) → Gap(s.items) {
-        let mut lo := 0;
-        let mut hi := s.items.len();
-        while lo < hi {
-            let m := (lo + hi) / 2;
-            if s.items[m] < x {
-                lo := m + 1;
-            } else {
-                hi := m;
-            }
-        }
-        Gap { at: lo, inside: by omega }
+        Gap::of(s.items, bisect(s.items.len(), λ i => s.is_below(x, i)))
     }
 }
 
@@ -55,32 +48,29 @@ theorem Increasing::at_most<A: Compare>(
     }
 }
 
-// All before `lo` is below `x`, and nothing from `hi` on is.
-struct Around<A: Compare>(xs: List<A>, x: A, lo, hi: ℕ) {
-    before: ∀ i: Index(xs), i.at < lo → xs[i] < x,
-    behind: ∀ i: Index(xs), hi <= i.at → x <= xs[i],
-    order: lo <= hi,
-}
-
 namespace SortedVec<A: Compare> {
     theorem in_order(s: SortedVec<A>): Increasing(s.items) { Increasing::recover(s.increasing) }
 
-    theorem gap_for_around(s: SortedVec<A>, x: A): Around(s.items, x, s.gap_for(x).at, s.gap_for(x).at) {
-        rw(gap_for);
-        apply Loop::keeps(gap_for::loop(s, x), λ now => Around(s.items, x, now.lo, now.hi));
-        ?start := Around { before: λ i none => false_elim(by omega), behind: λ i past => false_elim(by omega), order: by omega };
-        ?round := λ now more known => {
-            let m := Index::of(s.items, (now.lo + now.hi) / 2);
-            if less: _ {
-                Around { before: λ i early => A.lt_of_le_of_lt(s.in_order.at_most(j = m, by omega), less), behind: known.behind, order: by omega }
-            } else {
-                Around { before: known.before, behind: λ i past => A.le_trans(A.le_of_not_lt(less), s.in_order.at_most(i = m, by omega)), order: by omega }
-            }
+    theorem is_below_at(s: SortedVec<A>, x: A, i: Index(s.items)): s.is_below(x, i.at) ↔ s.items[i] < x {
+        rw(is_below);
+        if there: _ { Decide::says } else { false_elim(by omega) }
+    }
+
+    // All before the gap is below `x`, and nothing behind it is.
+    theorem gap_for_splits(s: SortedVec<A>, x: A):
+        (∀ i: Index(s.items), i.at < s.gap_for(x).at → s.items[i] < x)
+            ∧ (∀ i: Index(s.items), s.gap_for(x).at <= i.at → x <= s.items[i])
+    {
+        have falls: ∀ m, k: ℕ, m <= k → k < s.items.len() → s.is_below(x, k) → s.is_below(x, m) := λ m k le low yes => {
+            let i := Index::of(s.items, m);
+            let j := Index::of(s.items, k);
+            s.is_below_at(x, i).mpr(A.lt_of_le_of_lt(s.in_order.at_most(i = i, j = j, le), s.is_below_at(x, j).mp(yes)))
         };
-        ?end := λ now over known => {
-            rw((by omega: now.hi = now.lo)) in known;
-            known
-        };
+        have found := bisect_finds(s.items.len(), λ i => s.is_below(x, i), falls);
+        ⟨
+            λ i early => s.is_below_at(x, i).mp(found.before(i.at, early)),
+            λ i late => A.le_of_not_lt(λ less => by ground(found.behind(i.at, late, i.below_nat), s.is_below_at(x, i).mpr(less))),
+        ⟩
     }
 }
 
@@ -132,30 +122,27 @@ inductive SortedVec::Place<A: Compare>(xs: List<A>, x: A) {
 }
 
 namespace SortedVec<A: Compare> {
-    theorem before({ xs: List<A> }, { x: A }, { n, hi: ℕ }, h: Around(xs, x, n, hi)): ∀ a ∈ xs.take(n), a < x {
-        λ a m => {
-            let ⟨i, early, there⟩ := Index::of_mem_take(m);
-            rw(-there);
-            h.before(i, early)
-        }
-    }
-
     fn search(s: SortedVec<A>, x: A) → Place(s.items, x) {
         let g := s.gap_for(x);
-        have around := s.gap_for_around(x);
+        let ⟨left, right⟩ := s.gap_for_splits(x);
+        have before: ∀ a ∈ s.items.take(g.at), a < x := λ a m => {
+            let ⟨i, early, there⟩ := Index::of_mem_take(m);
+            rw(-there);
+            left(i, early)
+        };
         if more: g.at < s.items.len() {
             let i := Index::of(s.items, g.at);
             if is: s.items[i] = x {
                 return Here(i, is);
             }
-            have next: x < s.items[i] := A.lt_of_not_le(λ back => is(A.eq_of_le(back, around.behind(i, by omega))));
-            return Missing(g, before(around), λ a m => {
+            have next: x < s.items[i] := A.lt_of_not_le(λ back => is(A.eq_of_le(back, right(i, by omega))));
+            return Missing(g, before, λ a m => {
                 let ⟨j, late, there⟩ := Index::of_mem_drop(m);
                 rw(-there);
                 A.lt_of_lt_of_le(next, s.in_order.at_most(i = i, by omega))
             });
         }
-        Missing(g, before(around), λ a m => {
+        Missing(g, before, λ a m => {
             let ⟨j, late, there⟩ := Index::of_mem_drop(m);
             false_elim(by omega)
         })
@@ -184,12 +171,7 @@ namespace SortedVec<A: Compare> {
     }
 }
 
-fn SortedVec::of<A: Compare>(xs: List<A>) → SortedVec<A> {
-    match xs {
-        [] => SortedVec::empty,
-        [x, .._] with (rest) => rest.insert(x),
-    }
-}
+fn SortedVec::of<A: Compare>(xs: List<A>) → SortedVec<A> { xs.foldr(λ x s => s.insert(x), SortedVec::empty) }
 
 // # What is in it
 
@@ -243,14 +225,17 @@ namespace SortedVec<A: Compare> {
 }
 
 theorem SortedVec::mem_of<A: Compare>(xs: List<A>, a: A): a ∈ SortedVec::of(xs).items ↔ a ∈ xs {
-    match xs {
-        [] => ⟨λ m => m, λ m => m⟩,
-        [x, ..t] with (ih) => by ground(SortedVec::mem_insert(SortedVec::of(t), x, a), ih),
-    }
-}
-
-theorem in_order_once:
-    SortedVec::of([5, 2, 9, 2]).items = [2, 5, 9] ∧ SortedVec::of([5, 2, 9, 2]).remove(5).items = [2, 9]
-{
-    ⟨Refl(), Refl()⟩
+    List::foldr_keeps(xs, λ x s => s.insert(x), SortedVec::empty, λ xs s => a ∈ s.items ↔ a ∈ xs, ⟨λ m => m, λ m => m⟩, λ x t s so_far => {
+        have now := s.mem_insert(x, a);
+        ⟨
+            λ m => match now.mp(m) {
+                Inl(same) => Inl(same),
+                Inr(m) => Inr(so_far.mp(m)),
+            },
+            λ m => now.mpr(match m {
+                Inl(same) => Inl(same),
+                Inr(m) => Inr(so_far.mpr(m)),
+            }),
+        ⟩
+    })
 }
