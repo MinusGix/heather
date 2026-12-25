@@ -226,7 +226,7 @@ impl Reader<'_, '_, '_> {
         if args.len() != params + 1 || !self.t.el.module.families[&of_struct].eta || of_struct == self.lanes { return Ok(false) }
         let ty = self.t.put(N::Global(of_struct, ls))?;
         let ty = self.t.apply(ty, &args[..params])?;
-        if !self.is_nowhere(ty)? { return Ok(false) }
+        if !self.is_nowhere(ty, true)? { return Ok(false) }
         let on = self.t.src(args[params]);
         match self.view(Exp { head: on, args: vec![] }, line)? {
             View::Run(_, Run::Cases(cases)) => Ok(cases.extra.is_empty()),

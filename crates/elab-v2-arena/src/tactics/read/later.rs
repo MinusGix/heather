@@ -615,7 +615,7 @@ impl Reader<'_, '_, '_> {
 
     /// `Grows(t, u)`, where `t` is the thing that this is about.
     fn grows(&mut self, u: Local, deep: usize) -> Result<Local> {
-        if let Some(proof) = self.known_later(u)? { return Ok(proof) }
+        if let Some(proof) = self.already_grown(u)? { return Ok(proof) }
         let k = self.about.unwrap();
         let thing = self.t.global_id(self.thing.unwrap())?;
         let of = self.t.name(thing)?;
@@ -624,7 +624,7 @@ impl Reader<'_, '_, '_> {
     }
 
     /// It is the same thing, or it is known to be a later one.
-    fn known_later(&mut self, u: Local) -> Result<Option<Local>> {
+    fn already_grown(&mut self, u: Local) -> Result<Option<Local>> {
         let t = self.base_now()?[self.about.unwrap()].unwrap();
         if self.is_same(t, u)? { return self.t.call("grows_self", &[t]).map(Some) }
         // Both can be written in another way.
@@ -639,7 +639,7 @@ impl Reader<'_, '_, '_> {
 
     /// The same once `u` can't be opened.
     fn grown_thing(&mut self, u: Local, deep: usize) -> Result<Local> {
-        if let Some(proof) = self.known_later(u)? { return Ok(proof) }
+        if let Some(proof) = self.already_grown(u)? { return Ok(proof) }
         let t = self.base_now()?[self.about.unwrap()].unwrap();
         let (parts, x) = self.core_of(u)?;
         let (head, args) = self.t.el.a.head_args(x);

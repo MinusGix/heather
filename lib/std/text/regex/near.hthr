@@ -404,7 +404,7 @@ theorem LineAround::of_place(
         len_window(xs, start, stop, by omega).symm.trans(cong_fn(λ t => t.len(), l.line));
     LineAround {
         lines: l.lines, begins: l.begins, before: on, after: less, inside: l.inside, ends: l.ends, p: q, place: Refl(),
-        at: LineAt { before: l.at.before, line: l.at.line, rest: l.at.rest, whole: l.at.whole, lines: l.at.lines, after: by omega, inside: by omega, one: l.at.one, fresh: l.at.fresh, ends: l.at.ends },
+        at: LineAt { before: l.at.before, line: l.at.line, rest: l.at.rest, whole: l.at.whole, after: by omega, inside: by omega, fresh: l.at.fresh, ends: l.at.ends },
         line: l.line, first: l.first, begin: l.begin
     }
 }
@@ -430,25 +430,7 @@ theorem LineAround::wanted(
 
 // Without a newline it is all one line.
 theorem lines_alone(t: Text, some: 0 < t.len(), none: ¬(Text::newline() ∈ t)): t.lines() = [t] {
-    have lines := t.lines_cut;
-    match cut: t.cut() {
-        None => {
-            have alone: t.last_line() = [t] := match t {
-                [] => by ground(some),
-                [_, .._] => Refl(),
-            };
-            lines.trans(alone)
-        },
-        Some((line, rest)) => {
-            have parts := t.cut_some;
-            rw(cut) in parts;
-            have ⟨l, ends, _⟩ := Text::cut_line(line, rest, cut);
-            false_elim(none({
-                rw(parts.left, ends);
-                mem_append_l(_, _, _, mem_append_r(_, _, _, Inl(Refl())))
-            }))
-        },
-    }
+    Text::one_line(some, λ j _ here => none(nth_mem(t, j, _, here)))
 }
 
 // A line of a text is one line.
@@ -464,8 +446,13 @@ theorem LineAround::one_line(
     };
     match l.at.ends {
         Inl(⟨_, none⟩) => lines_alone(l.at.line, some, none),
-        Inr(⟨_, ends, none⟩) =>
-            cong_fn(Text::lines, append_nil(l.at.line).symm).trans(Text::lines_first(ends, none, [])),
+        Inr(⟨most, ends, none⟩) => {
+            have size: l.at.line.len() = most.len() + 1 := by rw(ends, len_append);
+            Text::one_line(some, λ j less here => {
+                rw(ends, nth_append_lt(most, [Text::newline()], j, by omega)) in here;
+                none(nth_mem(most, j, _, here))
+            })
+        },
     }
 }
 
