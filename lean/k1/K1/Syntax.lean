@@ -86,13 +86,13 @@ with
     | .Pair a b c | .Id a b c | .J a b c | .SEq a b c | .ElimSquash a b c => a.free ||| (b.free ||| c.free)
     | .Fst a | .Snd a | .Squash a | .UnsquashEmpty a | .Succ a => a.free
     | .ElimNat a b c d => a.free ||| (b.free ||| (c.free ||| d.free))
-  /-- The number of parts, up to 256. -/
+  /-- The number of parts, up to a million. -/
   @[computed_field] size : Expr → _root_.Nat
     | .Var _ | .Const _ _ | .Sort _ | .Unit _ | .Triv _ | .Empty _ | .SEmpty _ | .Nat | .Zero | .NatLit _ => 1
-    | .Pi a b | .Lam a b | .Sigma a b | .App a b | .ElimEmpty a b | .Refl a b | .SRefl a b | .ElimSEmpty a b | .MkSquash a b => min 256 (a.size + b.size + 1)
-    | .Pair a b c | .Id a b c | .J a b c | .SEq a b c | .ElimSquash a b c => min 256 (a.size + b.size + c.size + 1)
-    | .Fst a | .Snd a | .Squash a | .UnsquashEmpty a | .Succ a => min 256 (a.size + 1)
-    | .ElimNat a b c d => min 256 (a.size + b.size + c.size + d.size + 1)
+    | .Pi a b | .Lam a b | .Sigma a b | .App a b | .ElimEmpty a b | .Refl a b | .SRefl a b | .ElimSEmpty a b | .MkSquash a b => min 1000000 (a.size + b.size + 1)
+    | .Pair a b c | .Id a b c | .J a b c | .SEq a b c | .ElimSquash a b c => min 1000000 (a.size + b.size + c.size + 1)
+    | .Fst a | .Snd a | .Squash a | .UnsquashEmpty a | .Succ a => min 1000000 (a.size + 1)
+    | .ElimNat a b c d => min 1000000 (a.size + b.size + c.size + d.size + 1)
   deriving Repr
 
 namespace Expr

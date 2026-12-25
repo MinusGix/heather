@@ -298,13 +298,14 @@ def accept (budget : Budget) (d : Dev) (c : Tidy d.signature) (older : ∀ k, Ol
       let ⟨u, c⟩ ← formation [] t
       let ⟨h⟩ ← verify [] e t
       return ⟨a, b, ⟨u, c⟩, h⟩
-    let without (n : Nat) := work.run.run { steps := n, closed := c.params k, plain := true }
-    -- Most need few steps. The machine is better at what needs many, but not always.
-    let (p, memo) := match without (min 10000 budget.steps) with
+    -- Most need few steps. The machine is better at what needs many.
+    let (p, memo) := match work.run.run { steps := budget.steps, closed := c.params k, plain := true } with
       | (.error .late, m) =>
-        match work.run.run { steps := budget.machine, closed := c.params k, older := older k, types := m.types, quick := m.quick, words := m.words, ops := m.ops } with
-        | (.error _, m) => if budget.steps > 10000 then without budget.steps else (.error .late, m)
-        | r => r
+        -- What wasn't recognized may only have run out of steps.
+        let quick := m.quick.filter (fun _ => Option.isSome)
+        let words := m.words.filter (fun _ => Option.isSome)
+        let ops := m.ops.filter (fun _ => Option.isSome)
+        work.run.run { steps := budget.machine, closed := c.params k, older := older k, types := m.types, quick, words, ops }
       | r => r
     (p.map fun ⟨p⟩ => ⟨fun h => let ⟨a, b, ⟨_, c⟩, e⟩ := p; Dev.good_push (.defn r h a b c e)⟩, some ⟨k, memo⟩)
   | x => (block budget d c x, none)
