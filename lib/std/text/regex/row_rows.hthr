@@ -1,0 +1,391 @@
+// The table has a row for each state that can be reached, and all of them are right.
+import std::word;
+import std::tactic::ground;
+import std::data::list::buffer;
+import std::data::list::written;
+import std::data::list::loop;
+import std::data::bitvec::loop_rule;
+import self::dfa;
+import self::pattern;
+import self::row;
+import self::row_words;
+import self::row_state;
+import self::row_table;
+import self::row_move;
+import self::row_made;
+import self::search;
+import self::bytes;
+import self::row_letters;
+
+// The first `i` rows are there, of the states in `more` and the two before them.
+struct Rows(nodes: List<Node>, n, apart, width: ℕ, letters, states: List<u8>, next: List<u16>, end: TableEnd, i: ℕ, more: List<Option<Option<Row::State>>>) {
+    filled: Filled(nodes, n, apart, width, letters, states, next, more, i * width),
+    new: end.new.toNat() = all_states(nodes, more).len() * apart,
+    row: end.row.toNat() = all_states(nodes, more).len() * width,
+    known: i <= all_states(nodes, more).len(),
+}
+
+// Each state but the first one is a place in a line.
+theorem in_a_line(
+    { nodes: List<Node> }, { more: List<Option<Option<Row::State>>> },
+    fresh: ∀ s ∈ more, ¬(s ∈ [None, Some(Row::in_line(nodes).start)]),
+    i: ℕ,
+    later: 1 <= i,
+    { s: Option<Option<Row::State>> },
+    here: all_states(nodes, more).get(i) = Some(s),
+): ∃ line: Option<Row::State>, s = Some(line) {
+    match s {
+        Some(line) => ⟨line, Refl()⟩,
+        None => match i {
+            0 => false_elim(by omega),
+            j + 1 => match j {
+                0 => by ground(here),
+                k + 1 => {
+                    have among: None ∈ more := nth_mem(more, k, None, here);
+                    false_elim(fresh(None, among, Inl(Refl())))
+                },
+            },
+        },
+    }
+}
+
+theorem Rows::one_more(
+    { nodes: List<Node> }, { n, apart, width: ℕ }, { letters, states: List<u8> }, { next: List<u16> },
+    { end: TableEnd }, { i: ℕ }, { s: Option<Option<Row::State>> },
+    grown: Grown(nodes, n, apart, width, letters, states, next, end, i, width, s),
+): ∃ more: List<Option<Option<Row::State>>>, Rows(nodes, n, apart, width, letters, states, next, end, Succ(i), more) {
+    let ⟨more, f, new, row, state⟩ := grown;
+    have next_row: i * width + width = Succ(i) * width :=
+        add_comm(i * width, width).trans(mul_succ_left(i, width).symm);
+    rw(next_row) in f;
+    ⟨more, Rows { filled: f, new: new, row: row, known: nth_some_below(_, _, _, state) }⟩
+}
+
+theorem Rows::begin(
+    { nodes: List<Node> }, { n, apart, width: ℕ }, { letters, states: List<u8> }, { next: List<u16> },
+    { end: TableEnd }, { i: ℕ }, { more: List<Option<Option<Row::State>>> },
+    r: Rows(nodes, n, apart, width, letters, states, next, end, i, more),
+    later: 1 <= i,
+    open: i * width < end.row.toNat(),
+): ∃ line: Option<Row::State>, Grown(nodes, n, apart, width, letters, states, next, end, i, 0, Some(line)) {
+    have low: i < all_states(nodes, more).len() := {
+        rw(r.row) in open;
+        lt_of_mul_lt_mul_r(i, _, width, open)
+    };
+    let ⟨s, here⟩ := below_len(all_states(nodes, more), i, low);
+    let ⟨line, is⟩ := in_a_line(r.filled.fresh, i, later, here);
+    rw(is) in here;
+    have f := r.filled;
+    rw(-plus_zero_right(i * width)) in f;
+    ⟨line, more, f, r.new, r.row, here⟩
+}
+
+// # The first two rows
+
+theorem no_marks(row: List<Node>): row.map(λ _ => false) = List::replicate(row.len(), false) {
+    match row {
+        [] => Refl(),
+        [_, .._] with (ih) => cong_fn(λ rest => [false, ..rest], ih),
+    }
+}
+
+// The loop that writes the first row: zeros, and nothing behind them.
+theorem zeros_are(next: Buffer(u16, 65536), width: u64, narrow: width.toNat() <= 256):
+    ∀ p < width.toNat(), first_rows::loop(width, narrow).run((0, next)).items.get(p) = Some(0)
+{
+    let Holds := λ(k: ℕ) (b: Buffer(u16, 65536)) => ∀ p < k, b.items.get(p) = Some(0);
+    Loop::word_rule(
+        first_rows::loop(width, narrow),
+        Refl(),
+        Holds,
+        λ k b less before => {
+            have inside: k.toNat() < 65536 := by omega;
+            λ p low => if here: p = k.toNat() {
+                cong_fn(Buffer::set(65536, b, k.toNat(), 0, inside).items.get(), here).trans(Buffer::set_here(b, k.toNat(), 0, inside))
+            } else {
+                Buffer::set_there(b, k.toNat(), 0, inside, p, here).trans(before(p, still_before(low, here)))
+            }
+        },
+        next,
+        λ p none => by ground(none),
+    )
+}
+
+// From "a line was found" each letter leads back to it.
+theorem first_row_goes(
+    { nodes: List<Node> }, { width: ℕ }, { next: List<u16> },
+    zeros: ∀ p < width, next.get(p) = Some(0),
+    { i, k: ℕ },
+    low: k < width,
+    filled: i * width + k < 1 * width,
+    c: u8, { s: Option<Option<Row::State>> },
+    state: all_states(nodes, []).get(i) = Some(s),
+):
+    ∃ to: u16, next.get(i * width + k) = Some(to) ∧ ∃ j: ℕ, all_states(nodes, []).get(j) = Some(Row::in_line(nodes).search().step(s, c.toNat())) ∧ to.toNat() = j * width
+{
+    match i {
+        0 => {
+            have none: s = None := by ground(state);
+            rw(none);
+            ⟨0, zeros(k, low), 0, Refl(), Refl()⟩
+        },
+        i' + 1 => {
+            have more: Succ(i') * width = width + i' * width := mul_succ_left(i', width);
+            false_elim(by omega)
+        },
+    }
+}
+
+theorem first_rows_are(
+    { size: ℕ }, states: Buffer(u8, size), next: Buffer(u16, 65536), n, width: u64, two: 2 * n.toNat() + 1 < size,
+    narrow: width.toNat() <= 256, small: size < 2 ^ 64, { apart: ℕ },
+    apart_is: apart = n.toNat() + 1,
+    { nodes: List<Node> },
+    len: nodes.len() = n.toNat(),
+    letters: List<u8>,
+): {
+    let (end, (states, next)) := first_rows(size, states, next, n, width, two, narrow, small);
+    Rows(nodes, n.toNat(), apart, width.toNat(), letters, states.items, next.items, end, 1, [])
+} {
+    have fits_0: (0: u64).toNat() + n.toNat() < size := by omega;
+    have fits_1: (n + 1).toNat() + n.toNat() < size := by omega;
+    have ⟨zeros_0, code_0, same_0⟩ := write_empty_is(size, states, n, 0, 4, fits_0, small);
+    let one := write_empty(size, states, n, 0, 4, fits_0, small);
+    have ⟨zeros_1, code_1, same_1⟩ := write_empty_is(size, one, n, n + 1, 0, fits_1, small);
+    let two := write_empty(size, one, n, n + 1, 0, fits_1, small);
+    have found: Kept(n.toNat(), two.items, 0, None) :=
+        Kept::empty(None, Refl(), λ j low => same_1(j, Inl(by omega)).trans(zeros_0(j, low)), same_1(n.toNat(), Inl(by omega)).trans(code_0));
+    have start: Kept(n.toNat(), two.items, apart, Some(Row::in_line(nodes).start)) := {
+        have place: (n + 1).toNat() = apart := by omega;
+        rw(place) in zeros_1;
+        rw(place) in code_1;
+        Kept::empty(
+            _,
+            {
+                rw(Row::in_line, no_marks(nodes), len);
+                Refl()
+            },
+            zeros_1,
+            code_1,
+        )
+    };
+    have zeros := zeros_are(next, width, narrow);
+    have new: (2 * (n + 1)).toNat() = all_states(nodes, []).len() * apart :=
+        (by omega: (2 * (n + 1)).toNat() = 2 * apart);
+    have row: (2 * width).toNat() = all_states(nodes, []).len() * width.toNat() :=
+        (by omega: (2 * width).toNat() = 2 * width.toNat());
+    have part: 1 * width.toNat() <= all_states(nodes, []).len() * width.toNat() :=
+        (by omega: 1 * width.toNat() <= 2 * width.toNat());
+    have stored: Stored(n.toNat(), apart, two.items, all_states(nodes, [])) := λ i s state => match i {
+        0 => {
+            have none: s = None := by ground(state);
+            rw(none);
+            found
+        },
+        1 => {
+            have first: s = Some(Row::in_line(nodes).start) := by ground(state);
+            rw(first);
+            rw(mul_left_one(apart));
+            start
+        },
+        _ + 2 => by ground(state),
+    };
+    have filled: Filled(nodes, n.toNat(), apart, width.toNat(), letters, two.items, first_rows::loop(width, narrow).run((0, next)).items, [], 1 * width.toNat()) := Filled {
+        stored: stored,
+        fresh: λ s none => by ground(none),
+        part: part,
+        goes: λ i k c s low filled letter state => first_row_goes(zeros, low, filled, c, state),
+    };
+    Rows { filled: filled, new: new, row: row, known: by omega }
+}
+
+// # All rows
+
+// What holds between two rows: the rows before `row_at` are there.
+struct Reached(nodes: List<Node>, n, apart, width: ℕ, letters, states: List<u8>, next: List<u16>, end: TableEnd, from, row_at: u64, i: ℕ, more: List<Option<Option<Row::State>>>) {
+    rows: Rows(nodes, n, apart, width, letters, states, next, end, i, more),
+    later: 1 <= i,
+    from: from.toNat() = i * apart,
+    row: row_at.toNat() = i * width,
+}
+
+// One turn of the loop, for the next row.
+theorem Reached::turn(
+    { m, size: ℕ }, stack, notes: Buffer(u8, m), states: Buffer(u8, size), next: Buffer(u16, 65536),
+    letters: Buffer(u8, 256), row: List<u32>, n, from, row_at, last, last_row, width: u64, looks: u8, end: TableEnd,
+    room: n.toNat() < m, fits: n.toNat() <= row.len(), here: from.toNat() <= last.toNat(),
+    states_fit: last.toNat() + n.toNat() < size, row_here: row_at.toNat() <= last_row.toNat(),
+    rows_fit: last_row.toNat() + width.toNat() = 65536, narrow: width.toNat() <= 256, small: size < 2 ^ 64,
+    short: n.toNat() + 1 < 2 ^ 64,
+    { apart: ℕ },
+    apart_is: apart = n.toNat() + 1,
+    looks_is: looks = all_if(Row::looks(row_of(row, n.toNat()))),
+    { i: ℕ }, { more: List<Option<Option<Row::State>>> },
+    open: row_at.toNat() < end.row.toNat(),
+    r: Reached(row_of(row, n.toNat()), n.toNat(), apart, width.toNat(), letters.items, states.items, next.items, end, from, row_at, i, more),
+): {
+    let (end, (_, (_, (states, next)))) := table_row(m, size, stack, notes, states, next, letters, row, n, from, row_at, last, last_row, width, looks, end, room, fits, here, states_fit, row_here, rows_fit, narrow, small);
+    end.good → ∃ i: ℕ, ∃ more: List<Option<Option<Row::State>>>, Reached(row_of(row, n.toNat()), n.toNat(), apart, width.toNat(), letters.items, states.items, next.items, end, from + n + 1, row_at + width, i, more)
+} {
+    have open: i * width.toNat() < end.row.toNat() := {
+        rw(-r.row);
+        open
+    };
+    let ⟨line, grown⟩ := r.rows.begin(r.later, open);
+    have made :=
+        table_row_is(stack, notes, states, next, letters, row, n, from, row_at, last, last_row, width, looks, end, room, fits, here, states_fit, row_here, rows_fit, narrow, small, short, apart_is, looks_is, r.row, r.from, λ _ => grown);
+    have from_fits: apart + from.toNat() <= size := by omega;
+    have row_fits: width.toNat() + row_at.toNat() <= 65536 := by omega;
+    rw(r.from) in from_fits;
+    rw(r.row) in row_fits;
+    have from_after := next_place(from, n, r.from, apart_is, from_fits, small);
+    have row_after := next_row(row_at, width, r.row, row_fits, by omega);
+    λ good => {
+        let ⟨more, rows⟩ := Rows::one_more(made(good));
+        ⟨Succ(i), more, Reached { rows: rows, later: by omega, from: from_after, row: row_after }⟩
+    }
+}
+
+// A finished table: every state in it goes on to a state in it, with each letter of `letters`.
+struct Finished(nodes: List<Node>, width: ℕ, letters: List<u8>, next: List<u16>, more: List<Option<Option<Row::State>>>) {
+    fresh: ∀ s ∈ more, ¬(s ∈ [None, Some(Row::in_line(nodes).start)]),
+    goes: ∀ i, k: ℕ, ∀ c: u8, ∀ s: Option<Option<Row::State>>, k < width
+        → letters.get(k) = Some(c)
+        → all_states(nodes, more).get(i) = Some(s)
+        → ∃ to: u16, next.get(i * width + k) = Some(to) ∧ ∃ j: ℕ, all_states(nodes, more).get(j) = Some(Row::in_line(nodes).search().step(s, c.toNat())) ∧ to.toNat() = j * width,
+}
+
+theorem Reached::finish(
+    { nodes: List<Node> }, { n, apart, width: ℕ }, { letters, states: List<u8> }, { next: List<u16> },
+    { end: TableEnd }, { from, row_at: u64 }, { i: ℕ }, { more: List<Option<Option<Row::State>>> },
+    r: Reached(nodes, n, apart, width, letters, states, next, end, from, row_at, i, more),
+    all: end.row.toNat() <= row_at.toNat(),
+): Finished(nodes, width, letters, next, more) {
+    rw(r.rows.row, r.row) in all;
+    Finished {
+        fresh: r.rows.filled.fresh,
+        goes: λ i' k c s low letter state => {
+            have row := row_ends(nth_some_below(_, _, _, state), low);
+            r.rows.filled.goes(i', k, c, s, low, by omega, letter, state)
+        },
+    }
+}
+
+theorem table_rows_is(
+    { m, size: ℕ }, stack, notes: Buffer(u8, m), states: Buffer(u8, size), next: Buffer(u16, 65536),
+    letters: Buffer(u8, 256), row: List<u32>, n, last, width: u64, looks: u8, room: n.toNat() < m,
+    fits: n.toNat() <= row.len(), states_fit: last.toNat() + n.toNat() < size, narrow: width.toNat() <= 256,
+    two: n.toNat() < last.toNat(), small: size < 2 ^ 64,
+    looks_is: looks = all_if(Row::looks(row_of(row, n.toNat()))),
+): {
+    let (made, (_, (_, (_, next)))) := table_rows(m, size, stack, notes, states, next, letters, row, n, last, width, looks, room, fits, states_fit, narrow, two, small);
+    made → ∃ more: List<Option<Option<Row::State>>>, Finished(row_of(row, n.toNat()), width.toNat(), letters.items, next.items, more)
+} {
+    let l :=
+        table_rows::loop(m, size, stack, notes, states, next, letters, row, n, last, width, looks, room, fits, states_fit, narrow, small);
+    let apart := n.toNat() + 1;
+    let nodes := row_of(row, n.toNat());
+    let State :=
+        (stack: Buffer(u8, m), notes: Buffer(u8, m), states: Buffer(u8, size), next: Buffer(u16, 65536), end: TableEnd, from: u64, row_at: u64);
+    let Inv :=
+        λ(s: State) => s.end.good → ∃ i: ℕ, ∃ more: List<Option<Option<Row::State>>>, Reached(nodes, n.toNat(), apart, width.toNat(), letters.items, s.states.items, s.next.items, s.end, s.from, s.row_at, i, more);
+    have two_states: 2 * n.toNat() + 1 < size := by omega;
+    let first := first_rows(size, states, next, n, width, two_states, narrow, small);
+    let start: State := (stack, (notes, (first.snd.fst, (first.snd.snd, (first.fst, (n + 1, width))))));
+    have loop: Inv(l.run(start)) := {
+        apply Loop::repeat_rule(l, Refl(), Inv, Inv);
+        ?start := λ _ => ⟨1, [], Reached {
+            rows: first_rows_are(states, next, n, width, two_states, narrow, small, (Refl(): apart = n.toNat() + 1), len_row_of(row, n.toNat(), fits), letters.items),
+            later: by omega,
+            from: (by omega: (n + 1).toNat() = 1 * (n.toNat() + 1)),
+            row: mul_left_one(width.toNat()).symm,
+        }⟩;
+        ?keeps := λ s more inv => {
+            have ⟨⟨⟨open, here⟩, row_here⟩, good⟩ := more;
+            let ⟨i, rows, r⟩ := inv(good);
+            Reached::turn(s.stack, s.notes, s.states, s.next, letters, row, n, s.from, s.row_at, last, 65536 - width, width, looks, s.end, room, fits, here, states_fit, row_here, by omega, narrow, small, by omega,
+                (Refl(): apart = n.toNat() + 1), looks_is, open, r)
+        };
+        ?done := λ s stop inv => inv;
+    };
+    let s := l.run(start);
+    λ made => {
+        rw(table_rows) in made;
+        have ⟨good, all⟩ := Bool::and_true_iff(_, _).mp(made);
+        let ⟨_, more, r⟩ := loop(good);
+        ⟨more, r.finish(le_of_leb(_, _, all))⟩
+    }
+}
+
+// # The whole table
+
+theorem Finished::table(
+    { nodes: List<Node> }, { width, last: ℕ }, { class, letters: List<u8> }, { next: List<u16> },
+    { more: List<Option<Option<Row::State>>> },
+    f: Finished(nodes, width, letters, next, more),
+    width_is: width = last + 1,
+    few: last < 256, full: 256 <= class.len(),
+    classes: ∀ p < 256, ∃ j: u8, class.get(p) = Some(j) ∧ Classed(Row::Alike(nodes), letters, last, j.toNat(), p),
+): ByteTable::Searches(ByteTable { class: class, next: next, width: width }, Row::in_line(nodes)) {
+    let t := ByteTable { class: class, next: next, width: width };
+    ByteTable::Made {
+        more: more,
+        right: ByteTable::Right {
+            full: full,
+            leads: λ i s b state => {
+                let ⟨k, class_is, small, c, letter, alike⟩ := classes(b.toNat(), by omega);
+                let ⟨to, found, j, there, to_is⟩ := f.goes(i, k.toNat(), c, s, by omega, letter, state);
+                have same: k.toNat() = t.class_of(b.toNat()) := cong_fn(λ c => c.unwrap_or(0).toNat(), class_is).symm;
+                rw(alike(s)) in there;
+                rw(same) in found;
+                ⟨to, found, j, there, to_is⟩
+            },
+        },
+        fresh: f.fresh,
+        wide: by omega,
+        narrow: by omega,
+    }
+}
+
+// The width of a finished table, or 0.
+theorem Finished::or_none(
+    { nodes: List<Node> }, { class, letters: List<u8> }, { next: List<u16> }, made: Bool, last: u8, { width: u64 },
+    width_is: width.toNat() = last.toNat() + 1,
+    full: 256 <= class.len(),
+    classes: ∀ p < 256, ∃ j: u8, class.get(p) = Some(j) ∧ Classed(Row::Alike(nodes), letters, last.toNat(), j.toNat(), p),
+    rows: made → ∃ more: List<Option<Option<Row::State>>>, Finished(nodes, width.toNat(), letters, next, more),
+): {
+    let width := width_if(made, width);
+    width != 0 → ByteTable::Searches(ByteTable { class: class, next: next, width: width.toNat() }, Row::in_line(nodes))
+} {
+    match made generalizing (rows) {
+        true => {
+            let ⟨_, f⟩ := rows(Refl());
+            λ _ => f.table(width_is, last.toNat_lt_pow, full, classes)
+        },
+        false => λ no => false_elim(no(Refl())),
+    }
+}
+
+// **If there is room for the table, it is right.** `width` is where the row for the start of a line begins.
+theorem make_table_is(
+    { m, size: ℕ }, stack, notes: Buffer(u8, m), states: Buffer(u8, size), class, letters: Buffer(u8, 256),
+    next: Buffer(u16, 65536), row: List<u32>, n, last: u64, room: n.toNat() < m, fits: n.toNat() <= row.len(),
+    states_fit: last.toNat() + n.toNat() < size, two: n.toNat() < last.toNat(), small: size < 2 ^ 64,
+): {
+    let (width, (_, (_, (_, (class, (_, next)))))) := make_table(m, size, stack, notes, states, class, letters, next, row, n, last, room, fits, states_fit, two, small);
+    width != 0 → ByteTable::Searches(ByteTable { class: class.items, next: next.items, width: width.toNat() }, Row::in_line(row_of(row, n.toNat())))
+} {
+    have ⟨looks_is, cuts⟩ := cut_letters_is(class, row, n, fits);
+    let nodes := row_of(row, n.toNat());
+    let (looks, class) := cut_letters(class, row, n, fits);
+    have classes := number_classes_is(Row::alike_self(nodes), Row::alike_trans(nodes), class, letters, cuts);
+    let (last_class, (class, letters)) := number_classes(class, letters);
+    let width: u64 := last_class.resize(64) + 1;
+    have width_is: width.toNat() = last_class.toNat() + 1 := by omega;
+    have narrow: width.toNat() <= 256 := by omega;
+    have rows :=
+        table_rows_is(stack, notes, states, next, letters, row, n, last, width, looks, room, fits, states_fit, narrow, two, small, looks_is);
+    rw(make_table);
+    Finished::or_none(_, last_class, width_is, class.room, classes, rows)
+}

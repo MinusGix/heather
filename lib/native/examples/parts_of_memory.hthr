@@ -1,0 +1,154 @@
+// A routine that reads one list and writes two others, on three parts of the memory that Linux gave. `halves` is written for
+// buffers, and knows nothing of that memory. `halves_run` is one call of it.
+import std::word;
+import std::num;
+import std::data::list::list;
+import std::data::list::buffer;
+import std::memory::space;
+import std::memory::memory::growing;
+import std::memory::memory::inside;
+import native::native::{ Native };
+import native::native;
+import native::forms;
+import native::table;
+import native::value;
+import native::scope;
+import native::op;
+import native::code;
+import native::entrance;
+import native::program;
+import native::growing;
+import native::examples::packed_run::{ bytes_there };
+import native::item_parts::{ Native::put_items_long };
+
+// The lower four bits of each byte go to `lows`, and the upper four to `highs`.
+fn halves(
+    size: ℕ,
+    from: List<u8>,
+    lows, highs: &mut Buffer(u8, size),
+    n: u64,
+    fits: n.toNat() <= from.len(),
+    room: n.toNat() <= size,
+) {
+    for i in n {
+        let x := from[i];
+        lows[i] := x & 15;
+        highs[i] := x >> 4;
+    }
+}
+
+fn halves::native → Native(halves) { by read }
+
+// Where the three parts begin, in bytes. Each has `n` of them, and they don't overlap.
+struct Halves_there(s: Space, from, lows, highs, n: u64) {
+    from_there: Native::Part_in(s, Native::w8, from, n),
+    lows_there: Native::Part_in(s, Native::w8, lows, n),
+    highs_there: Native::Part_in(s, Native::w8, highs, n),
+    before: from.toNat() + n.toNat() <= lows.toNat(),
+    between: lows.toNat() + n.toNat() <= highs.toNat(),
+}
+
+theorem part_room(
+    { s: Space }, { start, n: u64 },
+    there: Native::Part_in(s, Native::w8, start, n),
+): n.toNat() <= Native::Space::run(s, Native::w8, start, n).len() {
+    have long := Native::run_long(s, Native::w8, start, n, there.there);
+    by omega
+}
+
+fn part_of({ s: Space }, { start, n: u64 }, there: Native::Part_in(s, Native::w8, start, n)) → Buffer(u8, n.toNat()) {
+    Buffer::mk(Native::Space::run(s, Native::w8, start, n), part_room(there))
+}
+
+fn halves_run(s: &mut Space, from, lows, highs, n: u64, there: Halves_there(s, from, lows, highs, n)) {
+    let was := s;
+    let (low, high) :=
+        halves(n.toNat(), Native::Space::run(was, Native::w8, from, n), part_of(there.lows_there), part_of(there.highs_there), n, part_room(there.from_there), le_refl(_));
+    s := Native::Space::with_run(Native::Space::with_run(was, Native::w8, lows)(low.items), Native::w8, highs)(high.items);
+}
+
+fn halves_run_types(s: &mut Space, from, lows, highs, n: u64, there: Halves_there(s, from, lows, highs, n)) {}
+
+fn halves_run_types::native → Native(halves_run_types) { by read }
+
+namespace Native {
+    fn halves_gets → List<ComesAs> {
+        [ComesAs::memory_part(w8, false), ComesAs::memory_part(w8, true), ComesAs::memory_part(w8, true), ComesAs::it_is(w)]
+    }
+
+    fn halves_run_routine → Routine {
+        Routine::mk(2103, halves_run_types::native.routine.params, halves_run_types::native.routine.ways)
+    }
+
+    fn at_place(ts: Scope, n: ℕ, there: ts.get(n) = Some(w)) → Place(ts, w) { Place::mk(n, Squash::mk(there)) }
+
+    fn halves_run_code → Code(halves_run_routine.ways, Table::of_list(halves_run_routine.params)) {
+        with_address(_, _, w8, at_place(_, 1, Refl()), with_address(_, _, w8, at_place(_, 2, Refl()), with_address(_, _, w8, at_place(_, 3, Refl()), Code::call(_, _, through(halves::native, halves_gets).outside(), (Place::mk(0, Squash::mk(Refl())), (at_place(_, 8, Refl()), (at_place(_, 4, Refl()), (at_place(_, 12, Refl()), (at_place(_, 4, Refl()), (at_place(_, 16, Refl()), (at_place(_, 4, Refl()), (at_place(_, 4, Refl()), ())))))))), (In::here([], _), ())))))
+    }
+
+    theorem halves_apart(
+        s: Space, from, lows, highs, n: u64,
+        there: Halves_there(s, from, lows, highs, n),
+    ): All_apart(parts_of(halves_gets)((from, (n, (lows, (n, (highs, (n, (n, ()))))))))) {
+        have before := there.before;
+        have between := there.between;
+        let first: Two_apart(Bytes_of::mk(1 * from.toNat(), 1 * n.toNat(), false), Bytes_of::mk(1 * lows.toNat(), 1 * n.toNat(), true)) :=
+            λ _ => Inl((by omega: 1 * from.toNat() + 1 * n.toNat() <= 1 * lows.toNat()));
+        let second: Two_apart(Bytes_of::mk(1 * from.toNat(), 1 * n.toNat(), false), Bytes_of::mk(1 * highs.toNat(), 1 * n.toNat(), true)) :=
+            λ _ => Inl((by omega: 1 * from.toNat() + 1 * n.toNat() <= 1 * highs.toNat()));
+        let third: Two_apart(Bytes_of::mk(1 * lows.toNat(), 1 * n.toNat(), true), Bytes_of::mk(1 * highs.toNat(), 1 * n.toNat(), true)) :=
+            λ _ => Inl((by omega: 1 * lows.toNat() + 1 * n.toNat() <= 1 * highs.toNat()));
+        ((first, (second, ())), ((third, ()), ((), ())))
+    }
+
+    fn halves_run::native → Native(halves_run) {
+        NativeCode::mk(halves_run_routine, halves_run_types::native.how, halves_run_code, Entered(halves::native, halves_gets), λ p found needs => λ s _ from _ lows _ highs _ n _ there => {
+            let xs := s.run(w8, from, n);
+            let ls := part_of(there.lows_there);
+            let hs := part_of(there.highs_there);
+            let got := halves(n.toNat(), xs, ls, hs, n, part_room(there.from_there), le_refl(_));
+            one_call(p, halves_run_routine, halves_run_code, found, through(halves::native, halves_gets), needs.fst, Refl(), (s, (from, (lows, (highs, (n, ()))))), _, (s, (item_address(w8, from), (n, (item_address(w8, lows), (n, (item_address(w8, highs), (n, (n, ())))))))), Inl((s.with_run(w8, lows)(got.fst.items).with_run(w8, highs)(got.snd.items), ())), (xs, (ls.items, (hs.items, (n, ())))), Inl((got.fst.items, (got.snd.items, ()))), λ D h => ⟨(from, (n, (lows, (n, (highs, (n, (n, ()))))))), ⟨_, ThroughAs::mk(Refl(), (there.from_there, (there.lows_there, (there.highs_there, ()))), halves_apart(s, from, lows, highs, n, there), h, (got.fst.room, (got.snd.room, ())), Refl())⟩⟩, λ D h => ((), ((), ((), ((), ((), ((), ((), ((), ((), ((), ((), ((), ⟨_, (h, Refl())⟩)))))))))))), halves::native.right(p, needs.snd.found, needs.snd.needs)(n.toNat(), xs, (run_small(s, w8, from, n, there.from_there.there), ()), ls, (run_small(s, w8, lows, n, there.lows_there.there), ()), hs, (run_small(s, w8, highs, n, there.highs_there.there), ()), n, ((), ()), part_room(there.from_there), le_refl(_)))
+        })
+    }
+}
+
+register native Native::halves_run::native;
+
+// # On a block
+
+theorem halves_long(
+    s: Space, from, lows, highs, n: u64, there: Halves_there(s, from, lows, highs, n),
+): halves_run(s, from, lows, highs, n, there).words.len() = s.words.len() {
+    Native::put_items_long(Native::w8, _, _, _).trans(Native::put_items_long(Native::w8, _, s.words, _))
+}
+
+theorem next_byte(
+    h: Growing, start, n: u64,
+    yes: h.holds(Native::w8, start, n),
+): start.toNat() + n.toNat() <= (start + n).toNat() {
+    have low := inside_is(yes);
+    by omega
+}
+
+// The first `n` bytes from `start` on, and behind them their halves.
+fn halves_behind(h: &mut Growing, start, n: u64) {
+    let lows := start + n;
+    let highs := lows + n;
+    if a: h.holds(Native::w8, start, n) {
+        if b: h.holds(Native::w8, lows, n) {
+            if c: h.holds(Native::w8, highs, n) {
+                have there_a := bytes_there(h.holds_is(Native::w8, start, n)(a));
+                have there_b := bytes_there(h.holds_is(Native::w8, lows, n)(b));
+                have there_c := bytes_there(h.holds_is(Native::w8, highs, n)(c));
+                have before: start.toNat() + n.toNat() <= lows.toNat() := next_byte(h, start, n, a);
+                have between: lows.toNat() + n.toNat() <= highs.toNat() := next_byte(h, lows, n, b);
+                have there := Halves_there::mk(there_a, there_b, there_c, before, between);
+                h := growing_with(h, halves_run(h.space, start, lows, highs, n, there), halves_long(h.space, start, lows, highs, n, there));
+            }
+        }
+    }
+}
+
+fn halves_behind::native → Native(halves_behind) { by read }
+
+register native halves_behind::native;

@@ -391,10 +391,9 @@ namespace Native {
     }
 
     // What an entrance gives back has no buffer in it, and no block.
-    theorem small_way_out(
-        item: Width, us: List<Ty>,
-        ok: words_then(item, us),
-    ): (v: Vals(way_out(us))) → small_all(way_out(us))(v) {
+    theorem small_way_out(back, us: List<Ty>, ok: words_then(back, us)):
+        (v: Vals(way_out(us))) → small_all(way_out(us))(v)
+    {
         match us {
             [] => λ _ => (),
             [u, .._] with (ih) => match u {
@@ -408,7 +407,7 @@ namespace Native {
         }
     }
 
-    theorem small_ways_out(item: Width, ways: Ways, ok: all_ways(item, ways)):
+    theorem small_ways_out(back: List<Ty>, ways: Ways, ok: all_ways(back, ways)):
         (x: Left(ways_out(ways))) → small_left(ways_out(ways))(x)
     {
         match ways {
@@ -416,7 +415,7 @@ namespace Native {
             [us, ..rest] with (ih) => λ(x: Vals(way_out(us)) ∨ Left(ways_out(rest))) => {
                 let both := Bool::and_true_split(_, _, ok);
                 match x {
-                    Inl(v) => small_way_out(item, us, both.left)(v),
+                    Inl(v) => small_way_out(back, us, both.left)(v),
                     Inr(y) => ih(both.right)(y),
                 }
             },
@@ -432,7 +431,7 @@ namespace Native {
             λ f _ x => small_left(f.ways)(x),
             λ e name is_ _ x _ => {
                 let t := entrance_types(name, e.params(), ways_out(e.ways), e, is_);
-                small_ways_out(e.item, e.ways, Bool::and_true_split(_, _, t.fine).right)(x)
+                small_ways_out(coming_back(e.gets), e.ways, e.fine_ways(t.fine))(x)
             },
             f,
         )(v, x, h)

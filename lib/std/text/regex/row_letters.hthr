@@ -1,0 +1,696 @@
+// Letters that a pattern can't tell apart have one class. The program that makes the table cuts the letters where something may
+// tell two neighbours apart, and numbers the pieces.
+import std::word;
+import std::tactic::ground;
+import std::data::list::buffer;
+import std::data::list::written;
+import std::data::list::loop;
+import std::data::bitvec::loop_rule;
+import std::core::fintype;
+import std::data::bitvec::fintype;
+import self::dfa;
+import self::pattern;
+import self::row;
+import self::row_words;
+import self::row_state;
+import self::row_table;
+import self::row_move;
+import self::search;
+
+// # When two letters are alike
+
+// Whether the node asks the same of `c` and of `e`.
+fn Node::Same(n: Node, c, e: ℕ) → Sort {
+    match n {
+        Letter(lo, hi) => ((lo <= c && c <= hi): Bool) = (lo <= e && e <= hi),
+        _ => Unit,
+    }
+}
+
+// From each state the two letters lead to the same one.
+fn Row::Alike(nodes: List<Node>, c, e: ℕ) → Sort {
+    ∀ s: Option<Option<Row::State>>, Row::in_line(nodes).search().step(s, c) = Row::in_line(nodes).search().step(s, e)
+}
+
+theorem Side::of_not_nothing(c: ℕ): Side::decidable_eq.eq_bit(Side::of(c), Side::Nothing) = false {
+    rw(Side::of);
+    if word: word_letters.any(λ r => r.lo <= c && c <= r.hi) { Refl() } else { Refl() }
+}
+
+theorem Row::quiet_rest(n: Node, rest: List<Node>, quiet: Row::looks([n, ..rest]) = false): Row::looks(rest) = false {
+    match n {
+        At(a) => match a {
+            End => quiet,
+            _ => by ground(quiet),
+        },
+        _ => quiet,
+    }
+}
+
+theorem Up::quiet_step(
+    n: Node, rest: List<Node>,
+    quiet: Row::looks([n, ..rest]) = false,
+    behind: Side, c, e: ℕ, u: Up, read: Bool,
+): Up::step(behind, Side::of(c), u, (n, read)) = Up::step(behind, Side::of(e), u, (n, read)) {
+    match n {
+        At(a) => match a {
+            End => {
+                rw(Up::step, Anchor::holds, Side::of_not_nothing(c), Side::of_not_nothing(e));
+                Refl()
+            },
+            _ => by ground(quiet),
+        },
+        _ => Refl(),
+    }
+}
+
+// A row that never asks what stands behind a place says the same before each letter.
+theorem Up::quiet(
+    row: List<Node>,
+    quiet: Row::looks(row) = false,
+    { behind: Side }, c, e: ℕ,
+): ∀ marks: List<Bool>, ∀ u: Up,
+    row.zip(marks).foldl(Up::step(behind, Side::of(c)), u) = row.zip(marks).foldl(Up::step(behind, Side::of(e)), u)
+{
+    match row generalizing (quiet) {
+        [] => λ _ _ => Refl(),
+        [n, ..rest] with (ih) => λ marks u => match marks {
+            [] => Refl(),
+            [m, ..marks] => {
+                have quiet_rest: Row::looks(rest) = false := Row::quiet_rest(n, rest, quiet);
+                have one: Up::step(behind, Side::of(c), u, (n, m)) = Up::step(behind, Side::of(e), u, (n, m)) :=
+                    Up::quiet_step(n, rest, quiet, behind, c, e, u, m);
+                cong_fn(λ u => rest.zip(marks).foldl(Up::step(behind, Side::of(c)), u), one).trans(ih(quiet_rest, marks, _))
+            },
+        },
+    }
+}
+
+theorem Up::step_notes(
+    { P: Node → Sort }, { behind, ahead: Side }, u: Up, n: Node, read: Bool,
+    before: ∀ x ∈ u.noted, P(x.node),
+    here: P(n),
+): ∀ x ∈ Up::step(behind, ahead, u, (n, read)).noted, P(x.node) {
+    have one: ∀ first: Here, ∀ x ∈ u.noted ++ [(n, first)], P(x.node) := λ first x among => match mem_append(u.noted, [(n, first)], x, among) {
+        Inl(old) => before(x, old),
+        Inr(new) => match new {
+            Inl(is) => {
+                rw(is);
+                here
+            },
+            Inr(none) => false_elim(none),
+        },
+    };
+    match n generalizing (here, one) {
+        _ => one(_),
+    }
+}
+
+// The walk up notes nodes of the row only.
+theorem Up::notes(
+    row: List<Node>, { P: Node → Sort },
+    all: ∀ n ∈ row, P(n),
+    { behind, ahead: Side },
+): ∀ marks: List<Bool>, ∀ u: Up,
+    (∀ x ∈ u.noted, P(x.node)) → (∀ x ∈ row.zip(marks).foldl(Up::step(behind, ahead), u).noted, P(x.node))
+{
+    match row generalizing (all) {
+        [] => λ _ _ before => before,
+        [n, ..rest] with (ih) => λ marks u before => match marks {
+            [] => before,
+            [m, ..marks] => {
+                have now: ∀ x ∈ Up::step(behind, ahead, u, (n, m)).noted, P(x.node) :=
+                    Up::step_notes(u, n, m, before, all(n, Inl(Refl())));
+                ih(λ n' among => all(n', Inr(among)), marks, _, now)
+            },
+        },
+    }
+}
+
+theorem Down::step_same(
+    x: (node: Node, first: Here), d: Down, { c, e: ℕ },
+    same: x.node.Same(c, e),
+): Down::step(c, x, d) = Down::step(e, x, d) {
+    let (n, first) := x;
+    match n {
+        Letter(lo, hi) => {
+            have asks: ∀ enters: Bool, (enters && lo <= c && c <= hi) = (enters && lo <= e && e <= hi) := λ enters => match enters {
+                true => same,
+                false => Refl(),
+            };
+            cong_fn(λ m => Down { stack: pop(false, d.stack).under, marks: [m, ..d.marks] }, asks(pop(false, d.stack).top))
+        },
+        _ => Refl(),
+    }
+}
+
+theorem Down::same(
+    noted: List<(node: Node, first: Here)>, { c, e: ℕ },
+    same: ∀ x ∈ noted, x.node.Same(c, e),
+): noted.foldr(Down::step(c), Down::new) = noted.foldr(Down::step(e), Down::new) {
+    match noted generalizing (same) {
+        [] => Refl(),
+        [x, ..rest] with (ih) => {
+            have below := ih(λ y among => same(y, Inr(among)));
+            rw(List::foldr, below);
+            Down::step_same(x, _, same(x, Inl(Refl())))
+        },
+    }
+}
+
+theorem alike_in_line(
+    nodes: List<Node>, { c, e: ℕ },
+    same: ∀ n ∈ nodes, n.Same(c, e),
+    sides: Row::looks(nodes) = true → Side::of(c) = Side::of(e),
+    s: Row::State,
+): Row::in_line(nodes).step(Some(s), c) = Row::in_line(nodes).step(Some(s), e) {
+    have said: Row::up(nodes, s.marks, s.behind, Side::of(c)) = Row::up(nodes, s.marks, s.behind, Side::of(e)) := if asks: Row::looks(nodes) = true {
+        cong_fn(Row::up(nodes, s.marks, s.behind), sides(asks))
+    } else {
+        rw(Row::up, Up::quiet(nodes, Condition::is_false(_, asks), c, e, s.marks, Up::new));
+        Refl()
+    };
+    have behind: (if Row::looks(nodes) { Side::of(c) } else { Nothing }) = (if Row::looks(nodes) { Side::of(e) } else { Nothing }) := if asks: Row::looks(nodes) = true {
+        rw(asks);
+        sides(asks)
+    } else {
+        rw(Condition::is_false(_, asks));
+        Refl()
+    };
+    let up := Row::up(nodes, s.marks, s.behind, Side::of(e));
+    have marks: Row::down(up.noted, c) = Row::down(up.noted, e) :=
+        cong_fn(λ d => d.marks, Down::same(up.noted, Up::notes(nodes, same, s.marks, Up::new, λ _ none => false_elim(none))));
+    rw(Row::in_line, said, behind, marks);
+    Refl()
+}
+
+theorem alike_if(
+    nodes: List<Node>, { c, e: ℕ },
+    same: ∀ n ∈ nodes, n.Same(c, e),
+    sides: Row::looks(nodes) = true → Side::of(c) = Side::of(e),
+    c_in: ¬(c = 10), e_in: ¬(e = 10),
+): Row::Alike(nodes, c, e) {
+    λ s => match s {
+        None => Refl(),
+        Some(line) => {
+            rw(Dfa::search);
+            if ten: c = 10 {
+                false_elim(c_in(ten))
+            } else if ten': e = 10 {
+                false_elim(e_in(ten'))
+            } else {
+                match line {
+                    None => Refl(),
+                    Some(state) => cong_fn(λ s => Some(s), alike_in_line(nodes, same, sides, state)),
+                }
+            }
+        },
+    }
+}
+
+// # Where the program cuts
+
+fn Cut(cut: List<u8>, b: ℕ) → Sort { cut.get(b) = Some(1) }
+
+// What is cut stays cut.
+fn More(before, after: List<u8>) → Sort { ∀ b: ℕ, Cut(before, b) → Cut(after, b) }
+
+theorem cut_at_is(cut: Buffer(u8, 256), b: u64):
+    More(cut.items, cut_at(cut, b).items) ∧ (b.toNat() < 256 → Cut(cut_at(cut, b).items, b.toNat()))
+{
+    rw(cut_at);
+    if inside: b < 256 {
+        ⟨
+            λ p old => if here: p = b.toNat() {
+                rw(here);
+                Buffer::set_here(cut, b.toNat(), 1, inside)
+            } else {
+                Buffer::set_there(cut, b.toNat(), 1, inside, p, here).trans(old)
+            },
+            λ _ => Buffer::set_here(cut, b.toNat(), 1, inside),
+        ⟩
+    } else {
+        ⟨λ _ old => old, λ inside' => false_elim(inside(inside'))⟩
+    }
+}
+
+theorem range_same(
+    lo, hi, b: ℕ,
+    begins: ¬(b + 1 = lo),
+    ends: ¬(b + 1 = hi + 1),
+): ((lo <= b && b <= hi): Bool) = (lo <= b + 1 && b + 1 <= hi) {
+    if h: lo <= b && b <= hi {
+        if h': lo <= b + 1 && b + 1 <= hi { Refl() } else { false_elim(by omega) }
+    } else {
+        if h': lo <= b + 1 && b + 1 <= hi { false_elim(by omega) } else { Refl() }
+    }
+}
+
+theorem Node::not_a_letter(node: u32, other: ¬(node & 255 = 2), c, e: ℕ): Node::of_word(node).Same(c, e) {
+    rw(Node::of_word);
+    if two: node & 255 = 2 {
+        false_elim(other(two))
+    } else if k1: node & 255 = 1 {
+        ()
+    } else if k3: node & 255 = 3 {
+        ()
+    } else if k4: node & 255 = 4 {
+        ()
+    } else if k5: node & 255 = 5 {
+        ()
+    } else if k6: node & 255 = 6 {
+        ()
+    } else if k7: node & 255 = 7 {
+        ()
+    } else if k8: node & 255 = 8 {
+        ()
+    } else if k9: node & 255 = 9 {
+        ()
+    } else {
+        ()
+    }
+}
+
+theorem Node::a_letter(node: u32, letter: node & 255 = 2):
+    Node::of_word(node) = Node::Letter((node >> 8 & 255).toNat(), (node >> 16 & 255).toNat())
+{
+    rw(Node::of_word, letter);
+    Refl()
+}
+
+theorem cut_here(
+    cut: List<u8>, end: u32,
+    cuts: (end.resize(64): u64).toNat() < 256 → Cut(cut, (end.resize(64): u64).toNat()),
+    { b: ℕ },
+    is: b + 1 = end.toNat(),
+    low: b + 1 < 256,
+): Cut(cut, b + 1) {
+    have place: (end.resize(64): u64).toNat() = b + 1 := by omega;
+    rw(place) in cuts;
+    cuts(low)
+}
+
+theorem cut_behind(
+    cut: List<u8>, end: u32,
+    cuts: (end.resize(64) + 1: u64).toNat() < 256 → Cut(cut, (end.resize(64) + 1: u64).toNat()),
+    { b: ℕ },
+    is: b + 1 = end.toNat() + 1,
+    low: b + 1 < 256,
+): Cut(cut, b + 1) {
+    have place: (end.resize(64) + 1: u64).toNat() = b + 1 := by omega;
+    rw(place) in cuts;
+    cuts(low)
+}
+
+theorem cut_node_is(cut: Buffer(u8, 256), node: u32):
+    More(cut.items, cut_node(cut, node).items)
+        ∧ (∀ b: ℕ, b + 1 < 256 → ¬(Cut(cut_node(cut, node).items, b + 1)) → Node::of_word(node).Same(b, b + 1))
+{
+    if letter: node & 255 = 2 {
+        let lo: u64 := (node >> 8 & 255).resize(64);
+        let hi: u64 := (node >> 16 & 255).resize(64);
+        have both: cut_node(cut, node) = cut_at(cut_at(cut, lo), hi + 1) := {
+            rw(cut_node, letter);
+            Refl()
+        };
+        have ⟨old_lo, at_lo⟩ := cut_at_is(cut, lo);
+        have ⟨old_hi, at_hi⟩ := cut_at_is(cut_at(cut, lo), hi + 1);
+        rw(both, Node::a_letter(node, letter));
+        ⟨λ b old => old_hi(b, old_lo(b, old)), λ b low uncut => range_same(_, _, b,
+            λ is => uncut(old_hi(b + 1, cut_here(_, _, at_lo, is, low))),
+            λ is => uncut(cut_behind(_, _, at_hi, is, low)))⟩
+    } else {
+        have none: cut_node(cut, node) = cut := {
+            rw(cut_node);
+            if letter': node & 255 = 2 { false_elim(letter(letter')) } else { Refl() }
+        };
+        rw(none);
+        ⟨λ _ old => old, λ b _ _ => Node::not_a_letter(node, letter, b, b + 1)⟩
+    }
+}
+
+theorem asks_behind_is(node: u32): asks_behind(node) = all_if(Row::looks([Node::of_word(node)])) {
+    rw(asks_behind, Node::of_word);
+    if k1: node & 255 = 1 {
+        rw(k1);
+        Refl()
+    } else if k2: node & 255 = 2 {
+        rw(k2);
+        Refl()
+    } else if k3: node & 255 = 3 {
+        rw(k3);
+        Refl()
+    } else if k4: node & 255 = 4 {
+        rw(k4);
+        Refl()
+    } else if k5: node & 255 = 5 {
+        Refl()
+    } else if k6: node & 255 = 6 {
+        Refl()
+    } else if k7: node & 255 = 7 {
+        Refl()
+    } else if k8: node & 255 = 8 {
+        Refl()
+    } else if k9: node & 255 = 9 {
+        Refl()
+    } else {
+        Refl()
+    }
+}
+
+// The first nodes of the row are cut.
+struct CutFor(cut: List<u8>, nodes: List<Node>) {
+    ten: Cut(cut, 10),
+    behind_ten: Cut(cut, 11),
+    letters: ∀ b: ℕ, b + 1 < 256 → ¬Cut(cut, b + 1) → ∀ n ∈ nodes, n.Same(b, b + 1),
+}
+
+theorem CutFor::next(
+    { cut, after: List<u8> }, { nodes: List<Node> }, { n: Node },
+    f: CutFor(cut, nodes),
+    more: More(cut, after),
+    here: ∀ b: ℕ, b + 1 < 256 → ¬Cut(after, b + 1) → n.Same(b, b + 1),
+): CutFor(after, nodes ++ [n]) {
+    CutFor {
+        ten: more(10, f.ten),
+        behind_ten: more(11, f.behind_ten),
+        letters: λ b low uncut n' among => match mem_append(nodes, [n], n', among) {
+            Inl(old) => f.letters(b, low, λ cut => uncut(more(b + 1, cut)), n', old),
+            Inr(new) => match new {
+                Inl(is) => {
+                    rw(is);
+                    here(b, low, uncut)
+                },
+                Inr(none) => false_elim(none),
+            },
+        },
+    }
+}
+
+theorem all_if_or(a, b: Bool): all_if(a) | all_if(b) = all_if(a || b) {
+    match a {
+        true => match b {
+            true => Refl(),
+            false => Refl(),
+        },
+        false => match b {
+            true => Refl(),
+            false => Refl(),
+        },
+    }
+}
+
+theorem row_of_next(
+    row: List<u32>, k: ℕ, { w: u32 },
+    here: row.get(k) = Some(w),
+): row_of(row, Succ(k)) = row_of(row, k) ++ [Node::of_word(w)] {
+    have next: row.take(Succ(k)) = row.take(k) ++ [w] :=
+        cong_fn(λ m => row.take(m), (by omega: Succ(k) = k + 1)).trans(take_next(row, k, here));
+    rw(row_of, next, map_append(row.take(k), [w], Node::of_word));
+    Refl()
+}
+
+theorem cut_then(
+    cut: Buffer(u8, 256), b: u64,
+    low: b.toNat() < 256,
+    { P: ℕ → Sort },
+    before: ∀ p: ℕ, P(p) → Cut(cut.items, p),
+): ∀ p: ℕ, P(p) ∨ p = b.toNat() → Cut(cut_at(cut, b).items, p) {
+    have ⟨more, here⟩ := cut_at_is(cut, b);
+    λ p cuts => match cuts {
+        Inl(old) => more(p, before(p, old)),
+        Inr(is) => {
+            rw(is);
+            here(low)
+        },
+    }
+}
+
+// `Side::of` in terms of its four ranges.
+fn side_by(digit, upper, line, lower: Bool) → Side {
+    if digit || (upper || (line || (lower || false))) { Word } else { Other }
+}
+
+theorem side_by_same(
+    { a, a', b, b', c, c', d, d': Bool },
+    is_a: a = a',
+    is_b: b = b',
+    is_c: c = c',
+    is_d: d = d',
+): side_by(a, b, c, d) = side_by(a', b', c', d') {
+    by rw(is_a, is_b, is_c, is_d)
+}
+
+theorem side_same(
+    b: ℕ,
+    c_48: ¬(b + 1 = 48), c_58: ¬(b + 1 = 58), c_65: ¬(b + 1 = 65), c_91: ¬(b + 1 = 91), c_95: ¬(b + 1 = 95),
+    c_96: ¬(b + 1 = 96), c_97: ¬(b + 1 = 97), c_123: ¬(b + 1 = 123),
+): Side::of(b) = Side::of(b + 1) {
+    side_by_same(range_same(48, 57, b, c_48, c_58), range_same(65, 90, b, c_65, c_91), range_same(95, 95, b, c_95, c_96), range_same(97, 122, b, c_97, c_123))
+}
+
+theorem word_cuts_are(cut: Buffer(u8, 256)):
+    More(cut.items, cut_word_letters(cut).items)
+        ∧ (∀ b: ℕ, b + 1 < 256 → ¬Cut(cut_word_letters(cut).items, b + 1) → Side::of(b) = Side::of(b + 1))
+{
+    let c1 := cut_at(cut, 48);
+    let c2 := cut_at(c1, 58);
+    let c3 := cut_at(c2, 65);
+    let c4 := cut_at(c3, 91);
+    let c5 := cut_at(c4, 95);
+    let c6 := cut_at(c5, 96);
+    let c7 := cut_at(c6, 97);
+    have cuts := cut_then(c7, 123, by omega, cut_then(c6, 97, by omega, cut_then(c5, 96, by omega, cut_then(c4, 95, by omega, cut_then(c3, 91, by omega,
+        cut_then(c2, 65, by omega, cut_then(c1, 58, by omega, cut_then(cut, 48, by omega, λ _ old => old))))))));
+    ⟨λ p old => cuts(p, Inl(Inl(Inl(Inl(Inl(Inl(Inl(Inl(old))))))))), λ b low uncut => side_same(b,
+        λ is => uncut(cuts(b + 1, Inl(Inl(Inl(Inl(Inl(Inl(Inl(Inr(is)))))))))),
+        λ is => uncut(cuts(b + 1, Inl(Inl(Inl(Inl(Inl(Inl(Inr(is))))))))),
+        λ is => uncut(cuts(b + 1, Inl(Inl(Inl(Inl(Inl(Inr(is)))))))),
+        λ is => uncut(cuts(b + 1, Inl(Inl(Inl(Inl(Inr(is))))))),
+        λ is => uncut(cuts(b + 1, Inl(Inl(Inl(Inr(is)))))),
+        λ is => uncut(cuts(b + 1, Inl(Inl(Inr(is))))),
+        λ is => uncut(cuts(b + 1, Inl(Inr(is)))),
+        λ is => uncut(cuts(b + 1, Inr(is))))⟩
+}
+
+// A letter that isn't cut is alike to the one before it.
+theorem CutFor::alike(
+    { cut, words: List<u8> }, { nodes: List<Node> },
+    f: CutFor(cut, nodes),
+    more: More(cut, words),
+    b: ℕ,
+    low: b + 1 < 256,
+    uncut: ¬Cut(words, b + 1),
+    sides: Row::looks(nodes) = true → Side::of(b) = Side::of(b + 1),
+): Row::Alike(nodes, b, b + 1) {
+    alike_if(nodes, f.letters(b, low, λ cut => uncut(more(b + 1, cut))), sides,
+        λ ten => uncut(cong_fn(λ b => words.get(b + 1), ten).trans(more(11, f.behind_ten))),
+        λ ten => uncut(cong_fn(λ b => words.get(b), ten).trans(more(10, f.ten))))
+}
+
+theorem cut_last_is(
+    cut: Buffer(u8, 256), looks: u8, nodes: List<Node>,
+    looks_is: looks = all_if(Row::looks(nodes)),
+    f: CutFor(cut.items, nodes),
+):
+    looks = all_if(Row::looks(nodes))
+        ∧ (∀ b: ℕ, b + 1 < 256 → ¬Cut((if looks != 0 { cut_word_letters(cut) } else { cut }).items, b + 1) → Row::Alike(nodes, b, b + 1))
+{
+    have ⟨more, words⟩ := word_cuts_are(cut);
+    if asks: Row::looks(nodes) = true {
+        rw(asks) in looks_is;
+        rw(looks_is, asks);
+        ⟨Refl(), λ b low uncut => f.alike(more, b, low, uncut, λ _ => words(b, low, uncut))⟩
+    } else {
+        have quiet := Condition::is_false(_, asks);
+        rw(quiet) in looks_is;
+        rw(looks_is, quiet);
+        ⟨Refl(), λ b low uncut => f.alike(λ _ old => old, b, low, uncut, λ asks' => false_elim(asks(asks')))⟩
+    }
+}
+
+theorem cut_letters_is(cut: Buffer(u8, 256), row: List<u32>, n: u64, fits: n.toNat() <= row.len()): {
+    let (looks, cut) := cut_letters(cut, row, n, fits);
+    looks = all_if(Row::looks(row_of(row, n.toNat()))) ∧ (∀ b: ℕ, b + 1 < 256 → ¬Cut(cut.items, b + 1) → Row::Alike(row_of(row, n.toNat()), b, b + 1))
+} {
+    let start := cut_at(cut_at((cut_letters::loop).run((0, cut)), 10), 11);
+    have ⟨_, ten⟩ := cut_at_is((cut_letters::loop).run((0, cut)), 10);
+    have ⟨more, eleven⟩ := cut_at_is(cut_at((cut_letters::loop).run((0, cut)), 10), 11);
+    let l := cut_letters::loop2(cut, row, n, fits);
+    let Holds :=
+        λ(k: ℕ) (s: (cut: Buffer(u8, 256), looks: u8)) => s.looks = all_if(Row::looks(row_of(row, k))) ∧ CutFor(s.cut.items, row_of(row, k));
+    have nothing: row_of(row, 0) = [] := {
+        rw(row_of, take_zero(row));
+        Refl()
+    };
+    have loop: Holds(n.toNat(), l.run((0, (start, 0)))) := {
+        apply Loop::word_rule(l, Refl(), Holds);
+        ?keeps := λ k s low ⟨looks, f⟩ => {
+            have inside: k.toNat() < row.len() := by omega;
+            let w := row[k.toNat()];
+            have here := row_of_next(row, k.toNat(), at_nth(row, k.toNat(), inside));
+            have ⟨more, same⟩ := cut_node_is(s.cut, w);
+            rw(here);
+            ⟨
+                {
+                    rw(looks, asks_behind_is, all_if_or, Row::looks_append);
+                    Refl()
+                },
+                f.next(more, same),
+            ⟩
+        };
+        ?start := {
+            rw(nothing);
+            ⟨Refl(), CutFor { ten: more(10, ten(by omega)), behind_ten: eleven(by omega), letters: λ _ _ _ _ none => false_elim(none) }⟩
+        };
+    };
+    let s := l.run((0, (start, 0)));
+    cut_last_is(s.cut, s.looks, _, loop.left, loop.right)
+}
+
+theorem Row::alike_self(nodes: List<Node>, a: ℕ): Row::Alike(nodes, a, a) { λ _ => Refl() }
+
+theorem Row::alike_trans(
+    nodes: List<Node>, a, b, c: ℕ,
+    first: Row::Alike(nodes, a, b),
+    second: Row::Alike(nodes, b, c),
+): Row::Alike(nodes, a, c) {
+    λ s => first(s).trans(second(s))
+}
+
+// # The numbers of the classes
+
+// The class `j` is one of the first ones, and its letter is alike to `p`.
+fn Classed(R: ℕ → ℕ → Sort, letters: List<u8>, last: ℕ, j: ℕ, p: ℕ) → Sort {
+    j <= last ∧ ∃ c: u8, letters.get(j) = Some(c) ∧ R(c.toNat(), p)
+}
+
+// The letters before `k` have their classes, and the others are as they were.
+struct Numbered(R: ℕ → ℕ → Sort, cut, class, letters: List<u8>, last: u8, k: ℕ) {
+    ahead: ∀ p: ℕ, k <= p → class.get(p) = cut.get(p),
+    few: last.toNat() < k ∨ last.toNat() = 0,
+    now: Classed(R, letters, last.toNat(), last.toNat(), k - 1),
+    behind: ∀ p < k, ∃ j: u8, class.get(p) = Some(j) ∧ Classed(R, letters, last.toNat(), j.toNat(), p),
+}
+
+theorem Numbered::one_more(
+    { R: ℕ → ℕ → Sort }, { cut, letters, letters': List<u8> }, class: Buffer(u8, 256), { last, last': u8 }, { k: ℕ },
+    low: k < 256,
+    before: Numbered(R, cut, class.items, letters, last, k),
+    few: last'.toNat() <= k,
+    now: Classed(R, letters', last'.toNat(), last'.toNat(), k),
+    stays: ∀ j, p: ℕ, Classed(R, letters, last.toNat(), j, p) → Classed(R, letters', last'.toNat(), j, p),
+): Numbered(R, cut, Buffer::set(256, class, k, last', low).items, letters', last', Succ(k)) {
+    Numbered {
+        ahead: λ p far => Buffer::set_there(class, k, last', low, p, by omega).trans(before.ahead(p, by omega)),
+        few: Inl(by omega),
+        now: now,
+        behind: λ p less => if here: p = k {
+            rw(here);
+            ⟨last', Buffer::set_here(class, k, last', low), now⟩
+        } else {
+            let ⟨j, known, classed⟩ := before.behind(p, by omega);
+            ⟨j, Buffer::set_there(class, k, last', low, p, here).trans(known), stays(j.toNat(), p, classed)⟩
+        },
+    }
+}
+
+// A letter that isn't cut is in the class of the one before it.
+theorem Classed::next(
+    { R: ℕ → ℕ → Sort },
+    trans: ∀ a, b, c: ℕ, R(a, b) → R(b, c) → R(a, c),
+    { cut: List<u8> },
+    next: ∀ b: ℕ, b + 1 < 256 → ¬Cut(cut, b + 1) → R(b, b + 1),
+    { letters: List<u8> }, { last, j: ℕ }, b: ℕ,
+    low: b < 256,
+    uncut: ∀ k: ℕ, b = k + 1 → ¬Cut(cut, k + 1),
+    before: Classed(R, letters, last, j, b - 1),
+): Classed(R, letters, last, j, b) {
+    match b generalizing (low, uncut, before) {
+        0 => before,
+        k + 1 => {
+            let ⟨few, c, there, alike⟩ := before;
+            have is: Succ(k) = k + 1 := by omega;
+            have on: R(k, k + 1) := next(k, by omega, uncut(k, is));
+            ⟨few, c, there, trans(c.toNat(), k, Succ(k), alike, {
+                rw(is);
+                on
+            })⟩
+        },
+    }
+}
+
+theorem number_letter_is(
+    { R: ℕ → ℕ → Sort },
+    same: ∀ a: ℕ, R(a, a),
+    trans: ∀ a, b, c: ℕ, R(a, b) → R(b, c) → R(a, c),
+    { cut: List<u8> },
+    next: ∀ b: ℕ, b + 1 < 256 → ¬Cut(cut, b + 1) → R(b, b + 1),
+    class, letters: Buffer(u8, 256), b: u64, last: u8, low: b.toNat() < 256,
+    before: Numbered(R, cut, class.items, letters.items, last, b.toNat()),
+): {
+    let (last, (class, letters)) := number_letter(class, letters, b, last, low);
+    Numbered(R, cut, class.items, letters.items, last, Succ(b.toNat()))
+} {
+    have here: class.items.get(b.toNat()) = Some(class[b]) :=
+        at_nth(class.items, b.toNat(), Buffer::within(256, class, b.toNat(), low));
+    rw(number_letter);
+    if new: b != 0 && class[b] = 1 {
+        have later: 0 < b.toNat() := by omega;
+        have most: last.toNat() + 1 <= b.toNat() := match before.few {
+            Inl(h) => by omega,
+            Inr(h) => by omega,
+        };
+        have next: (last + 1).toNat() = last.toNat() + 1 := by omega;
+        have inside: (last + 1).toNat() < 256 := by omega;
+        have letter: (b.resize(8): u8).toNat() = b.toNat() := by omega;
+        let letters' := Buffer::set(256, letters, (last + 1).toNat(), b.resize(8), inside);
+        before.one_more(
+            class,
+            low,
+            by omega,
+            ⟨by omega, b.resize(8), Buffer::set_here(letters, (last + 1).toNat(), b.resize(8), inside), {
+                rw(letter);
+                same(_)
+            }⟩,
+            λ j p ⟨few, c, there, alike⟩ => ⟨by omega, c, Buffer::set_there(letters, (last + 1).toNat(), b.resize(8), inside, j, by omega).trans(there), alike⟩,
+        )
+    } else {
+        have uncut: ∀ k: ℕ, b.toNat() = k + 1 → ¬Cut(cut, k + 1) := λ k is cuts => {
+            have ahead := before.ahead(k + 1, by omega);
+            have found: class.items.get(b.toNat()) = Some(1) := cong_fn(class.items.get(), is).trans(ahead.trans(cuts));
+            new(⟨λ zero => by omega, Option::some_inj(_, _, here.symm.trans(found))⟩)
+        };
+        have now := Classed::next(trans, next, b.toNat(), low, uncut, before.now);
+        before.one_more(
+            class,
+            low,
+            match before.few {
+                Inl(h) => by omega,
+                Inr(h) => by omega,
+            },
+            now,
+            λ _ _ classed => classed,
+        )
+    }
+}
+
+theorem number_classes_is(
+    { R: ℕ → ℕ → Sort },
+    same: ∀ a: ℕ, R(a, a),
+    trans: ∀ a, b, c: ℕ, R(a, b) → R(b, c) → R(a, c),
+    class, letters: Buffer(u8, 256),
+    next: ∀ b: ℕ, b + 1 < 256 → ¬Cut(class.items, b + 1) → R(b, b + 1),
+): {
+    let (last, (class, letters)) := number_classes(class, letters);
+    ∀ p < 256, ∃ j: u8, class.items.get(p) = Some(j) ∧ Classed(R, letters.items, last.toNat(), j.toNat(), p)
+} {
+    let first := Buffer::set(256, letters, 0, 0, by omega);
+    let Holds :=
+        λ(k: ℕ) (s: (class: Buffer(u8, 256), letters: Buffer(u8, 256), last: u8)) => Numbered(R, class.items, s.class.items, s.letters.items, s.last, k);
+    have start: Holds(0, (class, (first, 0))) :=
+        Numbered { ahead: λ _ _ => Refl(), few: Inr(Refl()), now: ⟨by omega, 0, Buffer::set_here(letters, 0, 0, by omega), same(0)⟩, behind: λ p none => false_elim(by omega) };
+    have loop :=
+        Loop::word_rule(number_classes::loop, Refl(), Holds, λ k s low before => number_letter_is(same, trans, next, s.class, s.letters, k, s.last, low, before), (class, (first, 0)), start);
+    loop.behind
+}

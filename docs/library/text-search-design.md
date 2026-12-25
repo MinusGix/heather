@@ -225,8 +225,15 @@ A letter is two walks over the row, and each has a stack:
 So a step is two plain loops, which look at one item and the top of a stack. The proof is the one for calculators: whatever was on the stack, after a part there is one more item on it, which is what the part says (`up_is`, `down_is`). `row_iff` is the theorem for lines again, now without any tree.
 The parser writes this order anyway, and `x{2,5}` copies a piece of the row.
 
-**The table** is made as `Dfa::table` does it: a list of states that grows, a row for each, and for each letter that the pattern tells apart a step, a look whether that state is there already, and a new one if not. If there are too many states for it, the marks can still walk over the text without a table, slowly.
-Making rows only when they are first reached, as `rg` does, comes after that.
+**The table** ([`make_table`](../../lib/std/text/regex/row_table.hthr)) is made in four steps:
+
+1. *Cut the letters.* A range `a-f` tells `a` from the letter before it, and `g` from `f`. The newline is on its own. If the pattern has a `\b` or a `^`, the letters of a word are cut off as well.
+2. *Number the pieces.* All letters between two cuts are one class, and a row of the table has one entry for each class.
+3. *Fill the rows.* The states are in a buffer, one byte for each part of the pattern and one for what stands behind. The first two are "a line was found" and "a line begins". For each entry the program steps with the first letter of the class, writes the new state behind the others, and looks where it stands first. If that is not where it was written, the place is used for the next one.
+4. *Stop* when each state has its row, or when there is no room for one more. Then `make_table` gives 0.
+
+`make_table_is` is the theorem: if the result isn't 0, the table `Searches` for `Row::in_line(row)`, so the loop over the text can use it as if the compiler had made it. The proof has the same parts as the program. For the letters it only needs that "all states step the same on `c` and `e`" goes from neighbour to neighbour, so a cut too many costs a column and never the theorem.
+What if there are too many states? Then the marks can still walk over the text without a table, slowly. Making rows only when they are first reached, as `rg` does, comes after that.
 
 **In this order,** and each can be used by itself:
 
@@ -234,7 +241,7 @@ Making rows only when they are first reached, as `rg` does, comes after that.
 | --- | --- | --- |
 | 1 | Marks on a pattern: **done** | `p.marked().in_line().run(line) ↔ p.Within(line)` |
 | 2 | The row, and the two walks on lists: **done** | `Row::in_line(p.marked().row()).run(line) ↔ p.Within(line)` |
-| 3 | The two walks on words and buffers, and the table | `heather build` makes them, and the table `Searches` |
+| 3 | The two walks on words and buffers, and the table: **done** | the compiler makes them, and the table `Searches` (`make_table_is`) |
 | 4 | The parser on bytes | it writes the row of `Pattern::parse(…).utf8()` |
 | 5 | `hgrep PATTERN FILE` | a program with its theorem, beside `rg` |
 | 6 | The two letters to look for, chosen when the program runs | as fast as with a fixed pattern |

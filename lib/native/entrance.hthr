@@ -1,32 +1,33 @@
-// The second entrance of a routine that works on a buffer. Through it, it works on a part of the
+// The second entrance of a routine that works on buffers. Through it, some of them are parts of the
 // memory that Linux has given to the program so far.
 //
-//     fn sum(ws: Buffer, x: u64) → u64
+//     fn merge(out: &mut List<u64>, a, b: List<u64>, n: u64)
 //
-//     sum(ws, x)                          // a pointer and a length
-//     memory.see(start, n, …, λ ws => sum(ws, x))      // the first word of the part, and how many
+//     merge(&mut out, a, b, n)                    // three pointers, each with a length
+//     memory: out, a and b are there              // three addresses, each with a length
 //
-// The buffer may also have items of 1, 2 or 4 bytes, which lie packed in the words of the memory
-// (`item_parts`). Then the first number and the count are those of items: from byte `start` on, `n`
-// bytes. So a loop over a list of bytes runs over a packed block, also with vector registers.
+// It is the same code, and the entrance is a jump to it. An address is a word like any other: this memory
+// starts at `Space::first` in every program, so whoever calls computes it from the number of the item
+// (`item_address`). No routine has to know where its buffers lie, and none runs slower there.
 //
-// It is the same code. In front of it, two instructions turn the number of the first word into an
-// address, and then the thread jumps to `sum`. So no routine has to know where its buffer lies, and
-// none runs slower there.
+// A part has items of 1, 2, 4 or 8 bytes, which lie packed in the words of the memory (`item_parts`). So a
+// loop over a list of bytes runs over a packed block, also with vector registers.
 //
+//   ComesAs     how the routine gets a parameter: as a part of the memory, or as it is
 //   Entrance    what one needs to know of the routine
 //   inside      the routine itself. `outside` is what others call
-//   Through     what a call does: what the routine does on this part, and the memory with what
-//               it left there
+//   Through     what a call does: what the routine does on these parts, and the memory with what it left there
 //
-// The routine takes the buffer first, and after it only words. It may give the buffer back, at the
-// end of its results. Then it has to be as long as before.
+// A part that the routine changes has no byte in common with another part. Parts that it only reads may overlap.
+// It gives those that it changes back in their order, at the end of its results, and each as long as before. Buffers that
+// don't lie in this memory go through as they are, for reading.
 import std::core;
 import std::core::bool::{ impossible_ft };
 import std::core::loop;
 import std::word;
 import std::num::nat;
 import std::data::bitvec::core;
+import std::data::bitvec::ring;
 import std::data::list::list;
 import std::data::list::window;
 import std::memory::space;
@@ -37,62 +38,113 @@ import self::value;
 import self::scope;
 import self::op;
 import self::code;
+import self::given;
 import self::item_parts::{ Native::in_whole_words, Native::put_items, Native::put_items_long, Native::whole_items, Native::whole_put_items };
 
 namespace Native {
     fn a_word → Ty { Ty::word(Width::w64) }
 
-    fn the_words → Ty { Ty::buffer(Width::w64) }
-
     fn the_memory → Ty { Ty::thing(Lent::memory) }
 
-    // A value that is a word, and nothing else.
-    fn is_plain(t: Ty) → Bool {
+    // How the routine behind an entrance gets a parameter.
+    inductive ComesAs {
+        // A buffer that is a part of the memory. If it is `changed`, it comes back.
+        memory_part(item: Width, changed: Bool),
+        // As it is.
+        it_is(t: Ty),
+    }
+
+    // What the routine takes.
+    fn inner_types(gs: List<ComesAs>) → List<Ty> {
+        match gs {
+            [] => [],
+            [g, .._] with (rest) => match g {
+                memory_part(w, _) => [Ty::buffer(w), ..rest],
+                it_is(t) => [t, ..rest],
+            },
+        }
+    }
+
+    // What its entrance takes: an address and a length for each part.
+    fn outer_types(gs: List<ComesAs>) → List<Ty> {
+        match gs {
+            [] => [],
+            [g, .._] with (rest) => match g {
+                memory_part(_, _) => [a_word, a_word, ..rest],
+                it_is(t) => [t, ..rest],
+            },
+        }
+    }
+
+    // The parts that come back.
+    fn coming_back(gs: List<ComesAs>) → List<Ty> {
+        match gs {
+            [] => [],
+            [g, .._] with (rest) => match g {
+                memory_part(w, changed) => match changed {
+                    true => [Ty::buffer(w), ..rest],
+                    false => rest,
+                },
+                it_is(_) => rest,
+            },
+        }
+    }
+
+    // A thing can't go through, and neither can lanes.
+    fn goes_through(t: Ty) → Bool {
         match t {
             word(_) => true,
             bit => true,
+            buffer(_) => true,
             _ => false,
         }
     }
 
-    fn all_plain(us: List<Ty>) → Bool {
-        match us {
+    fn all_go_through(gs: List<ComesAs>) → Bool {
+        match gs {
             [] => true,
-            [u, .._] with (rest) => is_plain(u) && rest,
+            [g, .._] with (rest) => match g {
+                memory_part(_, _) => rest,
+                it_is(t) => goes_through(t) && rest,
+            },
         }
     }
 
-    fn is_same<A>(o: Option<A>) → Bool {
+    fn is_some<A>(o: Option<A>) → Bool {
         match o {
             None => false,
             Some(_) => true,
         }
     }
 
-    // Words, and a buffer of such items at the end if there is one.
-    fn words_then(item: Width, us: List<Ty>) → Bool {
+    theorem not_some<A>(o: Option<A>, h: (! is_some(o)) = true): o = None {
+        match o {
+            None => Refl(),
+            Some(_) => impossible_ft(h),
+        }
+    }
+
+    // Words, and at the end all that comes back, or nothing of it.
+    fn words_then(back, us: List<Ty>) → Bool {
         match us {
             [] => true,
             [u, ..us] with (rest) => match u {
                 word(_) => rest,
                 bit => rest,
-                buffer(w) => is_same(same_width(item, w)) && match us {
-                    [] => true,
-                    [_, .._] => false,
-                },
+                buffer(_) => is_some(same_all(same_ty, [u, ..us])(back)),
                 _ => false,
             },
         }
     }
 
-    fn all_ways(item: Width, ways: Ways) → Bool {
+    fn all_ways(back: List<Ty>, ways: Ways) → Bool {
         match ways {
             [] => true,
-            [us, .._] with (rest) => words_then(item, us) && rest,
+            [us, .._] with (rest) => words_then(back, us) && rest,
         }
     }
 
-    // The memory in place of the buffer.
+    // The memory in place of the buffers.
     fn way_out(us: List<Ty>) → List<Ty> {
         match us {
             [] => [],
@@ -111,20 +163,20 @@ namespace Native {
     }
 
     // And the other way round.
-    fn way_in(item: Width, us: List<Ty>) → List<Ty> {
+    fn way_in(back, us: List<Ty>) → List<Ty> {
         match us {
             [] => [],
             [u, .._] with (rest) => match u {
-                thing(_) => [Ty::buffer(item)],
+                thing(_) => back,
                 _ => [u, ..rest],
             },
         }
     }
 
-    fn ways_in(item: Width, ways: Ways) → Ways {
+    fn ways_in(back: List<Ty>, ways: Ways) → Ways {
         match ways {
             [] => [],
-            [us, .._] with (rest) => [way_in(item, us), ..rest],
+            [us, .._] with (rest) => [way_in(back, us), ..rest],
         }
     }
 
@@ -138,65 +190,114 @@ namespace Native {
         }
     }
 
-    fn gives_words(ways: Ways) → Bool {
-        match ways {
-            [] => false,
-            [us, .._] with (rest) => has_words(us) || rest,
-        }
-    }
+    // ## Its name
 
-    // Each width has names of its own for its entrances. Those of routines are below 2^64.
-    fn door_of(item: Width) → ℕ {
-        match item {
-            w64 => pow(2, 64),
-            w8 => 0x2_0000_0000_0000_0000,
-            w16 => 0x3_0000_0000_0000_0000,
-            w32 => 0x4_0000_0000_0000_0000,
-        }
-    }
-
-    fn door_width(name: ℕ) → Width {
-        match leb(door_of(Width::w32), name) {
-            true => Width::w32,
-            false => match leb(door_of(Width::w16), name) {
-                true => Width::w16,
-                false => match leb(door_of(Width::w8), name) {
-                    true => Width::w8,
-                    false => Width::w64,
+    // An entrance has the name of the routine, and in front of that how each parameter comes. So two entrances of
+    // one routine have two names. Those of routines are below 2^64.
+    fn kind_of(g: ComesAs) → ℕ {
+        match g {
+            it_is(_) => 0,
+            memory_part(w, changed) => match changed {
+                false => match w {
+                    w8 => 1,
+                    w16 => 2,
+                    w32 => 3,
+                    w64 => 4,
+                },
+                true => match w {
+                    w8 => 5,
+                    w16 => 6,
+                    w32 => 7,
+                    w64 => 8,
                 },
             },
         }
     }
 
-    // The routine `name` takes a buffer with items of width `item`, and `rest`, and returns by `ways`.
+    fn of_kind(k: ℕ, u: Ty) → ComesAs {
+        match k {
+            1 => ComesAs::memory_part(Width::w8, false),
+            2 => ComesAs::memory_part(Width::w16, false),
+            3 => ComesAs::memory_part(Width::w32, false),
+            4 => ComesAs::memory_part(Width::w64, false),
+            5 => ComesAs::memory_part(Width::w8, true),
+            6 => ComesAs::memory_part(Width::w16, true),
+            7 => ComesAs::memory_part(Width::w32, true),
+            8 => ComesAs::memory_part(Width::w64, true),
+            _ => ComesAs::it_is(u),
+        }
+    }
+
+    fn from_memory(g: ComesAs) → Bool {
+        match g {
+            memory_part(_, _) => true,
+            it_is(_) => false,
+        }
+    }
+
+    fn door_of(gs: List<ComesAs>) → ℕ {
+        match gs {
+            [] => 1,
+            [g, .._] with (rest) => 16 * rest + kind_of(g),
+        }
+    }
+
+    // What the types that an entrance takes stand for. The second word of a part is skipped.
+    fn gets_of(us: List<Ty>) → Bool → ℕ → List<ComesAs> {
+        match us {
+            [] => λ _ _ => [],
+            [u, .._] with (rest) => λ skip door => match skip {
+                true => rest(false, door),
+                false => [of_kind(door % 16, u), ..rest(from_memory(of_kind(door % 16, u)), door / 16)],
+            },
+        }
+    }
+
+    // The routine `name` gets its parameters like this, and returns by `ways`.
     struct Entrance {
-        item: Width,
         name: ℕ,
-        rest: List<Ty>,
+        gets: List<ComesAs>,
         ways: Ways,
     }
 
     namespace Entrance {
-        fn inside(e: Entrance) → Routine { Routine::mk(e.name, [Ty::buffer(e.item), ..e.rest], e.ways) }
+        fn inside(e: Entrance) → Routine { Routine::mk(e.name, inner_types(e.gets), e.ways) }
 
-        fn params(e: Entrance) → List<Ty> { [the_memory, a_word, a_word, ..e.rest] }
+        fn params(e: Entrance) → List<Ty> { [the_memory, ..outer_types(e.gets)] }
 
-        fn outside(e: Entrance) → Routine { Routine::mk(door_of(e.item) + e.name, e.params(), ways_out(e.ways)) }
+        fn outside(e: Entrance) → Routine {
+            Routine::mk(door_of(e.gets) * pow(2, 64) + e.name, e.params(), ways_out(e.ways))
+        }
 
-        fn fine(e: Entrance) → Bool { all_plain(e.rest) && all_ways(e.item, e.ways) }
+        // The routine is one of the program, and not one that the compiler gives.
+        fn fine(e: Entrance) → Bool {
+            all_go_through(e.gets) && all_ways(coming_back(e.gets), e.ways) && ! is_some(given(e.inside()))
+        }
 
-        // The buffer comes back on some way. If it doesn't, the routine only reads it.
-        fn changes(e: Entrance) → Bool { gives_words(e.ways) }
+        theorem fine_gets(e: Entrance, h: fine(e)): all_go_through(e.gets) {
+            Bool::and_true_split(_, _, Bool::and_true_split(_, _, h).left).left
+        }
+
+        theorem fine_ways(e: Entrance, h: fine(e)): all_ways(coming_back(e.gets), e.ways) {
+            Bool::and_true_split(_, _, Bool::and_true_split(_, _, h).left).right
+        }
+
+        theorem fine_name(e: Entrance, h: fine(e)): given(e.inside()) = None {
+            not_some(_, Bool::and_true_split(_, _, h).right)
+        }
     }
 
     // # What a call does
+
+    // The address of item `i` of this memory.
+    fn item_address(w: Width, i: u64) → u64 { Space::first + BitVec::ofNat(bytes_of(w)) * i }
 
     // The memory with these words from `start` on.
     fn Space::holding(s: Space, start: u64, xs: List<u64>) → Space {
         Space { words: s.words.put_window(start.toNat(), xs), linux: s.linux }
     }
 
-    // The same with items of another width. They are counted from the start of the memory.
+    // The same with items of another width. `start` is the number of the first one, counted from the start of the memory.
     fn Space::has_run(s: Space, item: Width, start, n: u64) → Sort {
         match item {
             w64 => s.Has(start, n),
@@ -260,12 +361,120 @@ namespace Native {
         }
     }
 
+    // A call is given addresses. What it does is said with the numbers of the first items: these are the addresses of them.
+    fn by_address(gs: List<ComesAs>) → Vals(outer_types(gs)) → Vals(outer_types(gs)) {
+        match gs {
+            [] => λ v => v,
+            [g, .._] with (rest) => match g {
+                memory_part(w, _) => λ v => (item_address(w, v.fst), (v.snd.fst, rest(v.snd.snd))),
+                it_is(_) => λ v => (v.fst, rest(v.snd)),
+            },
+        }
+    }
+
+    // What the routine gets.
+    fn args_in(s: Space, gs: List<ComesAs>) → Vals(outer_types(gs)) → Vals(inner_types(gs)) {
+        match gs {
+            [] => λ v => v,
+            [g, .._] with (rest) => match g {
+                memory_part(w, _) => λ v => (s.run(w, v.fst, v.snd.fst), rest(v.snd.snd)),
+                it_is(_) => λ v => (v.fst, rest(v.snd)),
+            },
+        }
+    }
+
+    // The part is there. Its address isn't larger than a word, so it says which item is the first.
+    struct Part_in(s: Space, w: Width, start, n: u64) {
+        there: s.has_run(w, start, n),
+        small: bytes_of(w) * start.toNat() < pow(2, 64),
+    }
+
+    fn parts_there(s: Space, gs: List<ComesAs>) → Vals(outer_types(gs)) → Sort {
+        match gs {
+            [] => λ _ => Unit,
+            [g, .._] with (rest) => match g {
+                memory_part(w, _) => λ v => Part_in(s, w, v.fst, v.snd.fst) × rest(v.snd.snd),
+                it_is(_) => λ v => rest(v.snd),
+            },
+        }
+    }
+
+    // The bytes of a part, counted from the start of the memory.
+    struct Bytes_of {
+        from: ℕ,
+        size: ℕ,
+        changed: Bool,
+    }
+
+    fn parts_of(gs: List<ComesAs>) → Vals(outer_types(gs)) → List<Bytes_of> {
+        match gs {
+            [] => λ _ => [],
+            [g, .._] with (rest) => match g {
+                memory_part(w, changed) =>
+                    λ v => [Bytes_of::mk(bytes_of(w) * (v.fst: u64).toNat(), bytes_of(w) * (v.snd.fst: u64).toNat(), changed), ..rest(v.snd.snd)],
+                it_is(_) => λ v => rest(v.snd),
+            },
+        }
+    }
+
+    // If one of them is changed, they have no byte in common.
+    fn Two_apart(x, y: Bytes_of) → Sort {
+        (x.changed || y.changed) = true → x.from + x.size <= y.from ∨ y.from + y.size <= x.from
+    }
+
+    fn Apart_from(x: Bytes_of, ys: List<Bytes_of>) → Sort {
+        match ys {
+            [] => Unit,
+            [y, .._] with (rest) => Two_apart(x, y) × rest,
+        }
+    }
+
+    fn All_apart(xs: List<Bytes_of>) → Sort {
+        match xs {
+            [] => Unit,
+            [x, ..xs] with (rest) => Apart_from(x, xs) × rest,
+        }
+    }
+
+    // Where a part that comes back has to go: the number of its first item, and how many it has.
+    struct Goes_back {
+        start: u64,
+        count: ℕ,
+    }
+
+    fn going_back(gs: List<ComesAs>) → Vals(outer_types(gs)) → List<Goes_back> {
+        match gs {
+            [] => λ _ => [],
+            [g, .._] with (rest) => match g {
+                memory_part(_, changed) => match changed {
+                    true => λ v => [Goes_back::mk(v.fst, (v.snd.fst: u64).toNat()), ..rest(v.snd.snd)],
+                    false => λ v => rest(v.snd.snd),
+                },
+                it_is(_) => λ v => rest(v.snd),
+            },
+        }
+    }
+
+    // The memory with these buffers in their places.
+    fn put_back(us: List<Ty>) → Vals(us) → List<Goes_back> → Space → Space {
+        match us {
+            [] => λ _ _ s => s,
+            [u, .._] with (rest) => match u {
+                buffer(w) => λ v ps s => match ps {
+                    [] => s,
+                    [p, ..ps] => rest(v.snd, ps, s.with_run(w, p.start)(v.fst)),
+                },
+                _ => λ v ps s => rest(v.snd, ps, s),
+            },
+        }
+    }
+
     // The results as the caller gets them.
-    fn values_out(s: Space, start: u64, us: List<Ty>) → Vals(us) → Vals(way_out(us)) {
+    fn values_out(s: Space, ps: List<Goes_back>, us: List<Ty>) → Vals(us) → Vals(way_out(us)) {
         match us {
             [] => λ v => v,
-            [u, .._] with (rest) => match u {
-                buffer(w) => λ v => (s.with_run(w, start)(v.fst), ()),
+            [u, ..us] with (rest) => match u {
+                buffer(w) => λ v => (put_back([Ty::buffer(w), ..us])(v, ps, s), ()),
                 word(_) => λ v => (v.fst, rest(v.snd)),
                 bit => λ v => (v.fst, rest(v.snd)),
                 thing(_) => λ v => (v.fst, rest(v.snd)),
@@ -275,58 +484,57 @@ namespace Native {
         }
     }
 
-    fn outcome_out(s: Space, start: u64, ways: Ways) → Left(ways) → Left(ways_out(ways)) {
+    fn outcome_out(s: Space, ps: List<Goes_back>, ways: Ways) → Left(ways) → Left(ways_out(ways)) {
         match ways {
             [] => λ x => x,
             [us, ..rest_] with (rest) => λ(x: Vals(us) ∨ Left(rest_)) => match x {
-                Inl(v) => Inl(values_out(s, start, us)(v)),
+                Inl(v) => Inl(values_out(s, ps, us)(v)),
                 Inr(y) => Inr(rest(y)),
             },
         }
     }
 
-    // A buffer among these has `n` words.
-    fn as_long(n: ℕ, us: List<Ty>) → Vals(us) → Sort {
+    // Each buffer among these is at least as long as its part. It isn't longer, since the part is all the room that it has.
+    fn as_long(us: List<Ty>) → Vals(us) → List<Goes_back> → Sort {
         match us {
-            [] => λ _ => Unit,
+            [] => λ _ _ => Unit,
             [u, .._] with (rest) => match u {
-                buffer(_) => λ v => (v.fst.len() = n) × rest(v.snd),
-                _ => λ v => rest(v.snd),
+                buffer(_) => λ v ps => match ps {
+                    [] => Unit,
+                    [p, ..ps] => (p.count <= v.fst.len()) × rest(v.snd, ps),
+                },
+                _ => λ v ps => rest(v.snd, ps),
             },
         }
     }
 
-    fn left_as_long(n: ℕ, ways: Ways) → Left(ways) → Sort {
+    fn left_as_long(ps: List<Goes_back>, ways: Ways) → Left(ways) → Sort {
         match ways {
             [] => λ _ => Unit,
             [us, ..rest_] with (rest) => λ(x: Vals(us) ∨ Left(rest_)) => match x {
-                Inl(v) => as_long(n, us)(v),
+                Inl(v) => as_long(us)(v, ps),
                 Inr(y) => rest(y),
             },
         }
     }
 
-    // The part is there, the routine returns `r` for it, and the caller gets `x`.
-    struct ThroughAs(D: Does, e: Entrance, v: Vals(e.params()), x: Left(ways_out(e.ways)), r: Left(e.ways)) {
-        there: v.fst.has_run(e.item, v.snd.fst, v.snd.snd.fst),
-        runs: D(e.inside(), (v.fst.run(e.item, v.snd.fst, v.snd.snd.fst), v.snd.snd.snd), r),
-        long: left_as_long((v.snd.snd.fst: u64).toNat(), e.ways)(r),
-        is_: outcome_out(v.fst, v.snd.fst, e.ways)(r) = x,
+    // The parts are there, the routine returns `r` for them, and the caller gets `x`. `w` is `v` with numbers in place of addresses.
+    struct ThroughAs(
+        D: Does, e: Entrance, v: Vals(e.params()), x: Left(ways_out(e.ways)), w: Vals(outer_types(e.gets)), r: Left(e.ways),
+    ) {
+        given: by_address(e.gets)(w) = v.snd,
+        there: parts_there(v.fst, e.gets)(w),
+        apart: All_apart(parts_of(e.gets)(w)),
+        runs: D(e.inside(), args_in(v.fst, e.gets)(w), r),
+        long: left_as_long(going_back(e.gets)(w), e.ways)(r),
+        is_: outcome_out(v.fst, going_back(e.gets)(w), e.ways)(r) = x,
     }
 
     fn Through(D: Does, e: Entrance) → Vals(e.params()) → Left(ways_out(e.ways)) → Sort {
-        λ v x => ∃ r: Left(e.ways), ThroughAs(D, e, v, x, r)
+        λ v x => ∃ w: Vals(outer_types(e.gets)), ∃ r: Left(e.ways), ThroughAs(D, e, v, x, w, r)
     }
 
     // # Which routine it is
-
-    // What `f` leads to, if it is called with the memory, a place there, and a number of words.
-    fn is_some<A>(o: Option<A>) → Bool {
-        match o {
-            None => false,
-            Some(_) => true,
-        }
-    }
 
     // A routine with this name and these types is the entrance `e`.
     fn as_entrance(e: Entrance, name: ℕ, params: List<Ty>, ways: Ways) → Option<Entrance> {
@@ -336,17 +544,16 @@ namespace Native {
         }
     }
 
-    fn entrance_in(item: Width, name: ℕ, rest, params: List<Ty>, ways: Ways) → Option<Entrance> {
-        as_entrance(Entrance::mk(item, sub(name, door_of(item)), rest, ways_in(item, ways)), name, params, ways)
-    }
-
     fn entrance_as(name: ℕ, params: List<Ty>, ways: Ways) → Option<Entrance> {
         match params {
-            [t, u, v, ..rest] => match t {
-                thing(_) => entrance_in(door_width(name), name, rest, params, ways),
+            [] => None,
+            [t, ..us] => match t {
+                thing(_) => {
+                    let gs := gets_of(us)(false, name / pow(2, 64));
+                    as_entrance(Entrance::mk(name % pow(2, 64), gs, ways_in(coming_back(gs), ways)), name, params, ways)
+                },
                 _ => None,
             },
-            _ => None,
         }
     }
 
@@ -392,19 +599,13 @@ namespace Native {
     ): Has_types(e, params, ways) {
         match params {
             [] => Option::none_ne_some(e, h)(_),
-            [t, ..more] => match more {
-                [] => Option::none_ne_some(e, h)(_),
-                [u, ..more] => match more {
-                    [] => Option::none_ne_some(e, h)(_),
-                    [v, ..rest] => match t {
-                        thing(k) => as_entrance_types(_, e, name, [Ty::thing(k), u, v, ..rest], ways, h),
-                        word(_) => Option::none_ne_some(e, h)(_),
-                        bit => Option::none_ne_some(e, h)(_),
-                        buffer(_) => Option::none_ne_some(e, h)(_),
-                        owning(_) => Option::none_ne_some(e, h)(_),
-                        lanes(_, _) => Option::none_ne_some(e, h)(_),
-                    },
-                },
+            [t, ..us] => match t {
+                thing(k) => as_entrance_types(_, e, name, [Ty::thing(k), ..us], ways, h),
+                word(_) => Option::none_ne_some(e, h)(_),
+                bit => Option::none_ne_some(e, h)(_),
+                buffer(_) => Option::none_ne_some(e, h)(_),
+                owning(_) => Option::none_ne_some(e, h)(_),
+                lanes(_, _) => Option::none_ne_some(e, h)(_),
             },
         }
     }
@@ -494,8 +695,8 @@ namespace Native {
         e: Entrance, v: Vals(e.params()), x: Left(ways_out(e.ways)),
         h: Through(D, e)(v)(x),
     ): Through(E, e)(v)(x) {
-        let r := h.proof;
-        ⟨h.witness, ThroughAs::mk(r.there, w(e.inside(), _, h.witness, r.runs), r.long, r.is_)⟩
+        let ⟨u, r, t⟩ := h;
+        ⟨u, r, ThroughAs::mk(t.given, t.there, t.apart, w(e.inside(), _, r, t.runs), t.long, t.is_)⟩
     }
 
     theorem opens_within(
@@ -518,6 +719,67 @@ namespace Native {
         by_name(entrance_of(f))
     }
 
+    // ## A call has one result
+
+    theorem bytes_before(k: ℕ, a: u64, low: k * a.toNat() < pow(2, 64)):
+        (Space::first + BitVec::ofNat(k) * a - Space::first).toNat() = k * a.toNat()
+    {
+        have is: BitVec::ofNat(k) * a = BitVec::ofNat(k * a.toNat()) :=
+            BitVec::ofNat_mul(64, k, a.toNat()).trans(cong(λ(y: u64) => BitVec::ofNat(k) * y, _, _, BitVec::ofNat_toNat(a))).symm;
+        rw(BitVec::add_comm(Space::first, BitVec::ofNat(k) * a), BitVec::add_sub_cancel(BitVec::ofNat(k) * a, Space::first), is);
+        BitVec::toNat_ofNat(64, k * a.toNat(), low)
+    }
+
+    theorem one_number(
+        w: Width, a, b: u64,
+        low: bytes_of(w) * a.toNat() < pow(2, 64),
+        low': bytes_of(w) * b.toNat() < pow(2, 64),
+        same_: item_address(w, a) = item_address(w, b),
+    ): a = b {
+        have same_: bytes_of(w) * a.toNat() = bytes_of(w) * b.toNat() :=
+            bytes_before(_, a, low).symm.trans(cong(λ(x: u64) => (x - Space::first).toNat(), _, _, same_).trans(bytes_before(_, b, low')));
+        have some_: bytes_of(w) = 0 → Empty := match w {
+            w8 => λ h => succ_ne_zero(_, h),
+            w16 => λ h => succ_ne_zero(_, h),
+            w32 => λ h => succ_ne_zero(_, h),
+            w64 => λ h => succ_ne_zero(_, h),
+        };
+        BitVec::toNat_inj(a, b, mul_cancel_l(bytes_of(w), a.toNat(), b.toNat(), some_, same_))
+    }
+
+    theorem one_numbers(s: Space, gs: List<ComesAs>):
+        (v, w: Vals(outer_types(gs)))
+            → parts_there(s, gs)(v)
+            → parts_there(s, gs)(w)
+            → by_address(gs)(v) = by_address(gs)(w)
+            → v = w
+    {
+        match gs {
+            [] => λ v w _ _ _ => Refl(),
+            [g, .._] with (ih) => match g {
+                memory_part(k, _) =>
+                    λ v w hv hw same_ => cong_args(λ a b => (a, b), one_number(k, v.fst, w.fst, hv.fst.small, hw.fst.small, cong(λ p => p.fst, _, _, same_)), cong_args(λ a b => (a, b), cong(λ p => p.snd.fst, _, _, same_), ih(v.snd.snd, w.snd.snd, hv.snd, hw.snd, cong(λ p => p.snd.snd, _, _, same_)))),
+                it_is(_) =>
+                    λ v w hv hw same_ => cong_args(λ a b => (a, b), cong(λ p => p.fst, _, _, same_), ih(v.snd, w.snd, hv, hw, cong(λ p => p.snd, _, _, same_))),
+            },
+        }
+    }
+
+    theorem through_one_way(
+        D: Does,
+        one: (f: Routine) → (v: Vals(f.params)) → (x, y: Left(f.ways)) → D(f, v, x) → D(f, v, y) → x = y,
+        e: Entrance, v: Vals(e.params()), x, y: Left(ways_out(e.ways)),
+        h: Through(D, e)(v)(x),
+        g: Through(D, e)(v)(y),
+    ): x = y {
+        let ⟨w, r, a⟩ := h;
+        let ⟨w', r', b⟩ := g;
+        have same_: w = w' := one_numbers(v.fst, e.gets)(w, w', a.there, b.there, a.given.trans(b.given.symm));
+        have b: ThroughAs(D, e, v, y, w, r') := eq_subst_l(λ w => ThroughAs(D, e, v, y, w, r'), same_, b);
+        have same_r: r = r' := one(e.inside(), _, r, r', a.runs, b.runs);
+        a.is_.symm.trans(cong(outcome_out(v.fst, going_back(e.gets)(w), e.ways), _, _, same_r).trans(b.is_))
+    }
+
     theorem opens_one_way(
         D: Does,
         one: (f: Routine) → (v: Vals(f.params)) → (x, y: Left(f.ways)) → D(f, v, x) → D(f, v, y) → x = y,
@@ -528,7 +790,7 @@ namespace Native {
             Some(p) => match q {
                 None => λ _ _ _ no _ => false_elim(no),
                 Some(q) =>
-                    J(λ(b: List<Ty>, p: e.params() = b) => (v: Vals(b)) → (x, y: Left(u)) → moved_through(D, e, b, u, Some(p), Some(q))(v)(x) → moved_through(D, e, b, u, Some(p), Some(q))(v)(y) → x = y, J(λ(u: Ways, q: ways_out(e.ways) = u) => (v: Vals(e.params())) → (x, y: Left(u)) → moved_through(D, e, e.params(), u, Some(Refl()), Some(q))(v)(x) → moved_through(D, e, e.params(), u, Some(Refl()), Some(q))(v)(y) → x = y, λ v x y h g => Eq::trans(h.proof.is_, cong(outcome_out(v.fst, v.snd.fst, e.ways), h.witness, g.witness, one(e.inside(), _, h.witness, g.witness, h.proof.runs, g.proof.runs)).trans(g.proof.is_)), q), p),
+                    J(λ(b: List<Ty>, p: e.params() = b) => (v: Vals(b)) → (x, y: Left(u)) → moved_through(D, e, b, u, Some(p), Some(q))(v)(x) → moved_through(D, e, b, u, Some(p), Some(q))(v)(y) → x = y, J(λ(u: Ways, q: ways_out(e.ways) = u) => (v: Vals(e.params())) → (x, y: Left(u)) → moved_through(D, e, e.params(), u, Some(Refl()), Some(q))(v)(x) → moved_through(D, e, e.params(), u, Some(Refl()), Some(q))(v)(y) → x = y, through_one_way(D, one, e), q), p),
             },
         };
         have by_name: (o: Option<Entrance>) → opens_as(D, o, f)(v)(x) → opens_as(D, o, f)(v)(y) → x = y := λ o => match o {

@@ -552,7 +552,7 @@ namespace Native {
     // What the entrance needs of the routine behind it.
     fn entrance_ok(o: Layout, parts: List<Part>, e: Entrance) → Bool {
         let f := e.inside();
-        and_then(e.fine(), and_then(is_part(parts, f), and_then(enters_ok(o.conv(f)), told_ok(e, o.sums(f)))))
+        and_then(e.fine(), and_then(is_part(parts, f), and_then(of_regs(o.conv(f)), told_ok(e, o.sums(f)))))
     }
 
     fn all_entrances_ok(o: Layout, parts: List<Part>, es: List<Entrance>) → Bool {

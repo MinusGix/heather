@@ -1,0 +1,354 @@
+// The walk down on words is the walk down of the row.
+//
+// `walk_down` goes through the nodes from the last to the first. After `k` rounds its stack and the marks that it wrote are
+// what `Down::step` made of the last `k` nodes (`Descended`), and nothing else in `states` changed.
+import std::word;
+import std::tactic::bv_decide;
+import std::tactic::ground;
+import std::data::list::buffer;
+import std::data::list::written;
+import std::data::list::loop;
+import std::data::bitvec::loop_rule;
+import self::pattern;
+import self::row;
+import self::row_words;
+import self::row_stack;
+
+// # What each byte says
+
+// A byte without higher bits is told by its lowest one.
+theorem one_is(b: u8, yes: Bool, small: b & 1 = b, same: has_bit(b, 1) = yes): b = one_if(yes) {
+    match yes {
+        true => by bv_decide,
+        false => by bv_decide,
+    }
+}
+
+theorem both_ones(x, y: Bool): one_if(x) & one_if(y) = one_if(x && y) {
+    match (x, y) {
+        (true, true) => by bv_decide,
+        (true, false) => by bv_decide,
+        (false, true) => by bv_decide,
+        (false, false) => by bv_decide,
+    }
+}
+
+theorem letter_is(x: Bool, w: u32, c: u8):
+    one_if(x) & is_letter(w, c) = one_if(x && (w >> 8 & 255).toNat() <= c.toNat() && c.toNat() <= (w >> 16 & 255).toNat())
+{
+    have wide: (c.resize(32): u32).toNat() = c.toNat() := by omega;
+    have is: is_letter(w, c) = one_if((w >> 8 & 255).toNat() <= c.toNat() && c.toNat() <= (w >> 16 & 255).toNat()) := {
+        rw(-wide);
+        Refl()
+    };
+    rw(is);
+    both_ones(x, _).trans(cong_fn(one_if, Bool::and_assoc(x, _, _).symm))
+}
+
+theorem seq_down(x: Bool, b: u8):
+    b >> 1 & 1 | one_if(x) & b = one_if(Here::of_byte(b).ends || x && Here::of_byte(b).stays)
+{
+    match x {
+        true =>
+            one_is(_, _, (by bv_decide: (b >> 1 & 1 | 1 & b) & 1 = b >> 1 & 1 | 1 & b), (by bv_decide: has_bit(b >> 1 & 1 | 1 & b, 1) = (has_bit(b, 2) || has_bit(b, 1)))),
+        false =>
+            one_is(_, _, (by bv_decide: (b >> 1 & 1 | 0 & b) & 1 = b >> 1 & 1 | 0 & b), (by bv_decide: has_bit(b >> 1 & 1 | 0 & b, 1) = (has_bit(b, 2) || false))),
+    }
+}
+
+theorem star_down(x: Bool, b: u8): b >> 1 & 1 | one_if(x) = one_if(x || Here::of_byte(b).ends) {
+    match x {
+        true => (by bv_decide: b >> 1 & 1 | 1 = 1),
+        false =>
+            one_is(_, _, (by bv_decide: (b >> 1 & 1 | 0) & 1 = b >> 1 & 1 | 0), (by bv_decide: has_bit(b >> 1 & 1 | 0, 1) = has_bit(b, 2))),
+    }
+}
+
+// # The nodes with their notes, and the walk
+
+// The row and the notes in the buffers are these nodes.
+struct Noted(row: List<u32>, notes: List<u8>, n: ℕ, noted: List<(node: Node, first: Here)>) {
+    many: noted.len() = n,
+    each: ∀ i < n, ∃ w: u32, ∃ b: u8, row.get(i) = Some(w) ∧ notes.get(i) = Some(b) ∧ noted.get(i) = Some((Node::of_word(w), Here::of_byte(b))),
+}
+
+theorem noted_node(
+    { row: List<u32> }, { notes: List<u8> }, { n: ℕ }, { noted: List<(node: Node, first: Here)> },
+    known: Noted(row, notes, n, noted),
+    i: ℕ,
+    low: i < n,
+    { w: u32 }, { b: u8 },
+    word: row.get(i) = Some(w),
+    note: notes.get(i) = Some(b),
+): noted.get(i) = Some((Node::of_word(w), Here::of_byte(b))) {
+    let ⟨w', b', word', note', is⟩ := known.each(i, low);
+    have w: w' = w := Option::some_inj(_, _, word'.symm.trans(word));
+    have b: b' = b := Option::some_inj(_, _, note'.symm.trans(note));
+    rw(w, b) in is;
+    is
+}
+
+theorem drop_next<A>(xs: List<A>, n: ℕ, { a: A }, h: xs.get(n) = Some(a)): xs.drop(n) = [a, ..xs.drop(Succ(n))] {
+    match xs generalizing (n, h) {
+        [] => Option::none_ne_some(_, h, _),
+        [x, ..rest] with (ih) => match n {
+            0 => {
+                have same: x = a := Option::some_inj(_, _, h);
+                rw(same);
+                cong(Cons(a), _, _, drop_zero(rest).symm)
+            },
+            m + 1 => ih(m, h),
+        },
+    }
+}
+
+// The walk down has read the last `k` nodes, from `i` on.
+struct Descended(noted: List<(node: Node, first: Here)>, c, to: ℕ, before: List<u8>, stack, states: List<u8>, top: u64, i, k: ℕ, d: Down) {
+    is: d = noted.drop(i).foldr(Down::step(c), Down::new),
+    stacked: Stacked(λ b x => b = one_if(x), stack, d.stack)(top.toNat()),
+    few: d.stack.len() <= k + 1,
+    marks: ∀ j < k, states.get(to + (i + j)) = d.marks.map(one_if).get(j),
+    others: ∀ j: ℕ, j < to + i ∨ to + (i + k) <= j → states.get(j) = before.get(j),
+}
+
+theorem Descended::more(
+    { noted: List<(node: Node, first: Here)> }, { c, to: ℕ }, { before, stack, states, stack', states': List<u8> },
+    { top, top': u64 }, { i, k: ℕ }, { d: Down },
+    before_it: Descended(noted, c, to, before, stack, states, top, Succ(i), k, d),
+    { n: (node: Node, first: Here) },
+    here: noted.get(i) = Some(n),
+    { left: List<Bool> }, { x: Bool }, step: Down::step(c, n, d) = Down { stack: left, marks: [x, ..d.marks] },
+    few: left.len() <= k + 2,
+    stacked: Stacked(λ b x => b = one_if(x), stack', left)(top'.toNat()),
+    written: states'.get(to + i) = Some(one_if(x)),
+    others: ∀ j: ℕ, ¬(j = to + i) → states'.get(j) = states.get(j),
+): Descended(noted, c, to, before, stack', states', top', i, Succ(k), Down::step(c, n, d)) {
+    have marks: ∀ j < Succ(k), states'.get(to + (i + j)) = ([x, ..d.marks]).map(one_if).get(j) := λ j low => match j {
+        0 => {
+            rw((by omega: to + (i + 0) = to + i));
+            written
+        },
+        j + 1 => {
+            rw((by omega: to + (i + Succ(j)) = to + (Succ(i) + j)), others(to + (Succ(i) + j), by omega));
+            before_it.marks(j, by omega)
+        },
+    };
+    have others: ∀ j: ℕ, j < to + i ∨ to + (i + Succ(k)) <= j → states'.get(j) = before.get(j) := λ j out => others(j, match out {
+        Inl(h) => by omega,
+        Inr(h) => by omega,
+    }).trans(before_it.others(j, match out {
+        Inl(h) => Inl(by omega),
+        Inr(h) => Inr(by omega),
+    }));
+    have is: Down::step(c, n, d) = noted.drop(i).foldr(Down::step(c), Down::new) := {
+        rw(before_it.is, drop_next(noted, i, here));
+        Refl()
+    };
+    rw(step) in is;
+    rw(step);
+    Descended { is: is, stacked: stacked, few: by omega, marks: marks, others: others }
+}
+
+theorem few_under<A>(none: A, xs: List<A>, k: ℕ, few: xs.len() <= k + 1): pop(none, xs).under.len() <= k {
+    match xs {
+        [] => by omega,
+        [_, ..rest] => {
+            have few: Succ(rest.len()) <= k + 1 := few;
+            have under: pop(none, xs).under = rest := Refl();
+            rw(under);
+            by omega
+        },
+    }
+}
+
+// The way of one node: its mark goes to its place, and `left` is on the stack then.
+theorem Descended::write(
+    { noted: List<(node: Node, first: Here)> }, { c, to: ℕ }, { before, stack, stack': List<u8> }, { size: ℕ },
+    { states: Buffer(u8, size) }, { top, top': u64 }, { i, k: ℕ }, { d: Down },
+    before_it: Descended(noted, c, to, before, stack, states.items, top, Succ(i), k, d),
+    { n: (node: Node, first: Here) },
+    here: noted.get(i) = Some(n),
+    { at: ℕ }, fits: at < size,
+    place: at = to + i,
+    { left: List<Bool> }, { x: Bool }, { b: u8 },
+    is: b = one_if(x),
+    step: Down::step(c, n, d) = Down { stack: left, marks: [x, ..d.marks] },
+    few: left.len() <= k + 2,
+    stacked: Stacked(λ b x => b = one_if(x), stack', left)(top'.toNat()),
+):
+    Descended(noted, c, to, before, stack', Buffer::set(size, states, at, b, fits).items, top', i, Succ(k), Down::step(c, n, d))
+{
+    before_it.more(here, step, few, stacked, cong_fn(Buffer::set(size, states, at, b, fits).items.get(), place.symm).trans(Buffer::set_here(states, at, b, fits).trans(cong(Some, _, _, is))), λ j ne => Buffer::set_there(states, at, b, fits, j, λ same => ne(same.trans(place))))
+}
+
+// What `Down::step` does with each kind of node.
+theorem down_letter(c: ℕ, w: u32, h: Here, d: Down, is: w & 255 = 2): {
+    let (enters, under) := pop(false, d.stack);
+    Down::step(c, (Node::of_word(w), h), d) = Down { stack: under, marks: [enters && (w >> 8 & 255).toNat() <= c && c <= (w >> 16 & 255).toNat(), ..d.marks] }
+} {
+    have node: Node::of_word(w) = Node::Letter((w >> 8 & 255).toNat(), (w >> 16 & 255).toNat()) :=
+        by ground(is, Node::of_word);
+    rw(node);
+    Refl()
+}
+
+theorem down_seq(c: ℕ, w: u32, h: Here, d: Down, is: w & 255 = 7): {
+    let (enters, under) := pop(false, d.stack);
+    Down::step(c, (Node::of_word(w), h), d) = Down { stack: [h.ends || enters && h.stays, enters, ..under], marks: [false, ..d.marks] }
+} {
+    have node: Node::of_word(w) = Node::Seq := by ground(is, Node::of_word);
+    rw(node);
+    Refl()
+}
+
+theorem down_alt(c: ℕ, w: u32, h: Here, d: Down, is: w & 255 = 8): {
+    let (enters, under) := pop(false, d.stack);
+    Down::step(c, (Node::of_word(w), h), d) = Down { stack: [enters, enters, ..under], marks: [false, ..d.marks] }
+} {
+    have node: Node::of_word(w) = Node::Alt := by ground(is, Node::of_word);
+    rw(node);
+    Refl()
+}
+
+theorem down_star(c: ℕ, w: u32, h: Here, d: Down, is: w & 255 = 9): {
+    let (enters, under) := pop(false, d.stack);
+    Down::step(c, (Node::of_word(w), h), d) = Down { stack: [enters || h.ends, ..under], marks: [false, ..d.marks] }
+} {
+    have node: Node::of_word(w) = Node::Star := by ground(is, Node::of_word);
+    rw(node);
+    Refl()
+}
+
+theorem down_other(
+    c: ℕ, w: u32, h: Here, d: Down,
+    not_letter: ¬(w & 255 = 2), not_seq: ¬(w & 255 = 7), not_alt: ¬(w & 255 = 8), not_star: ¬(w & 255 = 9),
+): Down::step(c, (Node::of_word(w), h), d) = Down { stack: pop(false, d.stack).under, marks: [false, ..d.marks] } {
+    rw(Node::of_word);
+    if empty: w & 255 = 1 {
+        Refl()
+    } else if letter: w & 255 = 2 {
+        false_elim(not_letter(letter))
+    } else if start: w & 255 = 3 {
+        Refl()
+    } else if end: w & 255 = 4 {
+        Refl()
+    } else if edge: w & 255 = 5 {
+        Refl()
+    } else if no_edge: w & 255 = 6 {
+        Refl()
+    } else if seq: w & 255 = 7 {
+        false_elim(not_seq(seq))
+    } else if alt: w & 255 = 8 {
+        false_elim(not_alt(alt))
+    } else if star: w & 255 = 9 {
+        false_elim(not_star(star))
+    } else {
+        Refl()
+    }
+}
+
+theorem Descended::node(
+    { noted: List<(node: Node, first: Here)> }, { c: u8 }, { to: ℕ }, { before: List<u8> }, { m, size: ℕ },
+    { stack: Buffer(u8, m) }, { states: Buffer(u8, size) }, { n, top: u64 }, room: n.toNat() < m,
+    short: n.toNat() + 1 < 2 ^ 64,
+    { i, k: ℕ },
+    all: Succ(i) + k = n.toNat(),
+    { d: Down },
+    before_it: Descended(noted, c.toNat(), to, before, stack.items, states.items, top, Succ(i), k, d),
+    { w: u32 }, { b: u8 },
+    here: noted.get(i) = Some((Node::of_word(w), Here::of_byte(b))),
+    { at: u64 }, fits: at.toNat() < size,
+    place: at.toNat() = to + i,
+): {
+    let (top, (stack, states)) := down_node(m, size, stack, states, n, top, w, b, c, at, room, fits);
+    Descended(noted, c.toNat(), to, before, stack.items, states.items, top, i, Succ(k), Down::step(c.toNat(), (Node::of_word(w), Here::of_byte(b)), d))
+} {
+    have few := before_it.few;
+    have ⟨enters, st⟩ := Stacked::popped(room, false, Refl(), short, by omega, before_it.stacked);
+    have less := few_under(false, d.stack, k, few);
+    let h := Here::of_byte(b);
+    if letter: w & 255 = 2 {
+        before_it.write(here, fits, place, cong_fn(λ e => e & is_letter(w, c), enters).trans(letter_is(_, w, c)), down_letter(c.toNat(), w, h, d, letter), by omega, st)
+    } else if seq: w & 255 = 7 {
+        have last := Stacked::pushed(room, short, by omega, st, enters);
+        have both :=
+            Stacked::pushed(room, short, (by omega: Succ(pop(false, d.stack).under.len()) <= n.toNat()), last, cong_fn(λ e => b >> 1 & 1 | e & b, enters).trans(seq_down(_, b)));
+        before_it.write(here, fits, place, Refl(), down_seq(c.toNat(), w, h, d, seq), (by omega: Succ(Succ(pop(false, d.stack).under.len())) <= k + 2), both)
+    } else if alt: w & 255 = 8 {
+        have last := Stacked::pushed(room, short, by omega, st, enters);
+        have both :=
+            Stacked::pushed(room, short, (by omega: Succ(pop(false, d.stack).under.len()) <= n.toNat()), last, enters);
+        before_it.write(here, fits, place, Refl(), down_alt(c.toNat(), w, h, d, alt), (by omega: Succ(Succ(pop(false, d.stack).under.len())) <= k + 2), both)
+    } else if star: w & 255 = 9 {
+        have last :=
+            Stacked::pushed(room, short, by omega, st, cong_fn(λ e => b >> 1 & 1 | e, enters).trans(star_down(_, b)));
+        before_it.write(here, fits, place, Refl(), down_star(c.toNat(), w, h, d, star), (by omega: Succ(pop(false, d.stack).under.len()) <= k + 2), last)
+    } else {
+        before_it.write(here, fits, place, Refl(), down_other(c.toNat(), w, h, d, letter, seq, alt, star), by omega, st)
+    }
+}
+
+// `walk_down` writes the marks of `Row::down` to the `n` places from `to` on, and changes nothing else.
+theorem walk_down_is(
+    { m, size: ℕ }, stack: Buffer(u8, m), states: Buffer(u8, size), notes: Buffer(u8, m), row: List<u32>, n, to: u64,
+    c: u8, room: n.toNat() < m, fits: n.toNat() <= row.len(), marks: to.toNat() + n.toNat() <= size,
+    small: size < 2 ^ 64,
+    short: n.toNat() + 1 < 2 ^ 64,
+    { noted: List<(node: Node, first: Here)> },
+    known: Noted(row, notes.items, n.toNat(), noted),
+): {
+    let (_, after) := walk_down(m, size, stack, states, notes, row, n, to, c, room, fits, marks, small);
+    (∀ j < n.toNat(), after.items.get(to.toNat() + j) = Row::down(noted, c.toNat()).map(one_if).get(j))
+        ∧ (∀ j: ℕ, j < to.toNat() ∨ to.toNat() + n.toNat() <= j → after.items.get(j) = states.items.get(j))
+} {
+    let Holds := λ(k: ℕ) (s: (stack: Buffer(u8, m), states: Buffer(u8, size), top: u64)) =>
+        ∃ i: ℕ, i + k = n.toNat() ∧ (∃ d: Down, Descended(noted, c.toNat(), to.toNat(), states.items, s.stack.items, s.states.items, s.top, i, k, d));
+    let l := walk_down::loop(m, size, stack, states, notes, row, n, to, c, room, fits, marks);
+    let start := push_byte(m, stack, n, 0, 1, room);
+    have loop: Holds(n.toNat(), l.run((0, (start.snd, (states, start.fst))))) := {
+        apply Loop::word_rule(l, Refl(), Holds);
+        ?keeps := λ k s low ⟨i', all, d, before_it⟩ => {
+            have low: k.toNat() < n.toNat() := low;
+            let i := n - 1 - k;
+            have i_is: i' = Succ(i.toNat()) := by omega;
+            rw(i_is) in all;
+            rw(i_is) in before_it;
+            have place: (to + i).toNat() = to.toNat() + i.toNat() := by omega;
+            have here :=
+                noted_node(known, i.toNat(), by omega, at_nth(row, i.toNat(), by omega), at_nth(notes.items, i.toNat(), Buffer::within(m, notes, i.toNat(), by omega)));
+            have next := before_it.node(room, short, all, here, (by omega: (to + i).toNat() < size), place);
+            ⟨i.toNat(), by omega, _, next⟩
+        };
+        ?start := ⟨n.toNat(), by omega, Down::new, Descended {
+            is: {
+                rw(drop_all(noted, n.toNat(), {
+                    rw(known.many);
+                    by omega
+                }));
+                Refl()
+            },
+            stacked: Stacked::pushed(room, short, by omega, (Refl(): Stacked(λ b x => b = one_if(x), stack.items, [])((0: u64).toNat())), (Refl(): 1 = one_if(true))),
+            few: by omega,
+            marks: λ j none => false_elim(by omega),
+            others: λ _ _ => Refl(),
+        }⟩;
+    };
+    let ⟨i, all, d, done⟩ := loop;
+    have none: i = 0 := by omega;
+    rw(none) in done;
+    have is: Row::down(noted, c.toNat()) = d.marks := {
+        rw(done.is, drop_zero(noted));
+        Refl()
+    };
+    rw(is);
+    have marks := done.marks;
+    have others := done.others;
+    have marks: ∀ j < n.toNat(), l.run((0, (start.snd, (states, start.fst)))).states.items.get(to.toNat() + j) = d.marks.map(one_if).get(j) := λ j low => {
+        rw((by omega: to.toNat() + j = to.toNat() + (0 + j)));
+        marks(j, low)
+    };
+    ⟨marks, λ j out => others(j, match out {
+        Inl(h) => Inl(by omega),
+        Inr(h) => Inr(by omega),
+    })⟩
+}

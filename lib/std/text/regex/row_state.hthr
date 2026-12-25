@@ -1,0 +1,151 @@
+// A state of the search for a line, as bytes.
+//
+// The marks are a byte each, 0 or 1. The byte behind them says what stands behind the place in the line, or that the line has a match
+// already, or that a line was found.
+import std::word;
+import std::tactic::bv_decide;
+import std::tactic::ground;
+import std::data::list::buffer;
+import std::data::list::written;
+import std::core::fintype;
+import std::data::bitvec::fintype;
+import std::data::bitvec::loop_rule;
+import self::pattern;
+import self::row;
+import self::row_words;
+import self::row_stack;
+import self::row_table;
+
+fn Side::code(s: Side) → u8 {
+    match s {
+        Nothing => 0,
+        Word => 1,
+        Other => 2,
+    }
+}
+
+theorem Side::code_is(s: Side): Side::of_code(s.code()) = s {
+    match s {
+        Nothing => Refl(),
+        Word => Refl(),
+        Other => Refl(),
+    }
+}
+
+// The marks and the last byte of a state with `n` marks.
+fn bytes_of(n: ℕ, s: Option<Option<Row::State>>) → (marks: List<Bool>, code: u8) {
+    match s {
+        None => (List::replicate(n, false), 4),
+        Some(line) => match line {
+            None => (List::replicate(n, false), found_code),
+            Some(s) => (s.marks, s.behind.code()),
+        },
+    }
+}
+
+// Which state has these bytes.
+fn state_of(marks: List<Bool>, code: u8) → Option<Option<Row::State>> {
+    if code = 4 {
+        None
+    } else if code = found_code {
+        Some(None)
+    } else {
+        Some(Some(Row::State { behind: Side::of_code(code), marks: marks }))
+    }
+}
+
+theorem state_of_bytes(n: ℕ, s: Option<Option<Row::State>>): state_of(bytes_of(n, s).marks, bytes_of(n, s).code) = s {
+    match s {
+        None => Refl(),
+        Some(line) => match line {
+            None => Refl(),
+            Some(Row::State::mk(behind, marks)) => match behind {
+                Nothing => Refl(),
+                Word => Refl(),
+                Other => Refl(),
+            },
+        },
+    }
+}
+
+theorem marks_back(marks: List<Bool>): marks.map(one_if).map(λ b => has_bit(b, 1)) = marks {
+    match marks {
+        [] => Refl(),
+        [m, .._] with (ih) => match m {
+            true => cong_fn(λ rest => [true, ..rest], ih),
+            false => cong_fn(λ rest => [false, ..rest], ih),
+        },
+    }
+}
+
+// The state `s` is at `at`.
+struct Kept(n: ℕ, bytes: List<u8>, at: ℕ, s: Option<Option<Row::State>>) {
+    len: bytes_of(n, s).marks.len() = n,
+    marks: ∀ j < n, bytes.get(at + j) = bytes_of(n, s).marks.map(one_if).get(j),
+    code: bytes.get(at + n) = Some(bytes_of(n, s).code),
+}
+
+namespace Kept {
+    // Two places with the same state have the same bytes.
+    theorem alike(
+        { n: ℕ }, { bytes: List<u8> }, { a, b: ℕ }, { s: Option<Option<Row::State>> },
+        here: Kept(n, bytes, a, s),
+        there: Kept(n, bytes, b, s),
+        j: ℕ,
+        low: j <= n,
+    ): bytes.get(a + j) = bytes.get(b + j) {
+        if last: j = n {
+            rw(last);
+            here.code.trans(there.code.symm)
+        } else {
+            here.marks(j, by omega).trans(there.marks(j, by omega).symm)
+        }
+    }
+
+    // And other states have other bytes.
+    theorem same(
+        { n: ℕ }, { bytes: List<u8> }, { a, b: ℕ }, { s, t: Option<Option<Row::State>> },
+        here: Kept(n, bytes, a, s),
+        there: Kept(n, bytes, b, t),
+        same: ∀ j <= n, bytes.get(a + j) = bytes.get(b + j),
+    ): s = t {
+        have code: bytes_of(n, s).code = bytes_of(n, t).code :=
+            Option::some_inj(_, _, here.code.symm.trans(same(n, by omega).trans(there.code)));
+        have marks: bytes_of(n, s).marks.map(one_if) = bytes_of(n, t).marks.map(one_if) := {
+            have len: ∀ s: Option<Option<Row::State>>, bytes_of(n, s).marks.len() = n → bytes_of(n, s).marks.map(one_if).len() = n :=
+                λ s len => len_map(_, one_if).trans(len);
+            have len_s := len(s, here.len);
+            ext_nth(_, _, len_s.trans(len(t, there.len).symm), λ j low => {
+                have low: j < n := {
+                    rw(-len_s);
+                    low
+                };
+                here.marks(j, low).symm.trans(same(j, by omega).trans(there.marks(j, low)))
+            })
+        };
+        have marks: bytes_of(n, s).marks = bytes_of(n, t).marks :=
+            marks_back(_).symm.trans(cong_fn(λ bs => bs.map(λ b => has_bit(b, 1)), marks).trans(marks_back(_)));
+        state_of_bytes(n, s).symm.trans({
+            rw(marks, code);
+            state_of_bytes(n, t)
+        })
+    }
+
+    // Other bytes can change.
+    theorem stays(
+        { n: ℕ }, { bytes, bytes': List<u8> }, { at: ℕ }, { s: Option<Option<Row::State>> },
+        here: Kept(n, bytes, at, s),
+        same: ∀ j <= n, bytes'.get(at + j) = bytes.get(at + j),
+    ): Kept(n, bytes', at, s) {
+        Kept {
+            len: here.len,
+            marks: λ j low => same(j, by omega).trans(here.marks(j, low)),
+            code: same(n, by omega).trans(here.code),
+        }
+    }
+}
+
+// A letter's side has the code that `side_code` finds by comparing.
+theorem side_code_is(c: u8): side_code(c) = Side::of(c.toNat()).code() {
+    agree_sound((BitVec::finite: Fintype<u8>), DataDecEq::mk(λ(x, y: u8) => x.eq_bit(y), BitVec::eq_of_eq_bit(8), BitVec::ne_of_eq_bit(8)), side_code, λ c => Side::of(c.toNat()).code(), Refl(), c)
+}

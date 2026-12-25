@@ -1,0 +1,187 @@
+// The two walks over the row of a pattern (`row`), on words and bytes in buffers.
+import self::marked;
+import self::pattern;
+import self::row;
+import self::within;
+import std::word;
+import std::data::list::buffer;
+
+// # The row in words
+
+namespace Node {
+    // The kind is in the lowest byte. A letter has the two ends of its range behind it.
+    fn of_word(w: u32) → Node {
+        let kind := w & 255;
+        if kind = 1 {
+            Eps
+        } else if kind = 2 {
+            Letter((w >> 8 & 255).toNat(), (w >> 16 & 255).toNat())
+        } else if kind = 3 {
+            At(Start)
+        } else if kind = 4 {
+            At(End)
+        } else if kind = 5 {
+            At(WordEdge)
+        } else if kind = 6 {
+            At(NoWordEdge)
+        } else if kind = 7 {
+            Seq
+        } else if kind = 8 {
+            Alt
+        } else if kind = 9 {
+            Star
+        } else {
+            NoMatch
+        }
+    }
+}
+
+fn has_bit(b, bit: u8) → Bool { b & bit != 0 }
+
+fn is_zero(b: u8) → Bool { b == 0 }
+
+fn one_if(yes: Bool) → u8 { if yes { 1 } else { 0 } }
+
+fn Here::of_byte(b: u8) → Here { Here { stays: has_bit(b, 1), ends: has_bit(b, 2) } }
+
+// Whether a pattern that says this has a match that ends here.
+fn has_match(says: u8) → Bool { says & 3 != 0 }
+
+// Only a letter of a word has the lowest bit.
+fn Side::of_code(b: u8) → Side { if b = 0 { Nothing } else if has_bit(b, 1) { Word } else { Other } }
+
+// # A stack in a buffer
+
+// The item at the top, and the number of those under it. `n` is one less than the room.
+fn pop_byte(m: ℕ, stack: Buffer(u8, m), n, top: u64, room: n.toNat() < m) → (x: u8, under: u64) {
+    let i := top - 1;
+    if i <= n { (stack[i], i) } else { (0, 0) }
+}
+
+// The test always holds in the walks, since a node leaves at most one item more.
+fn push_byte(m: ℕ, stack: &mut Buffer(u8, m), n, top: u64, x: u8, room: n.toNat() < m) → u64 {
+    if top <= n {
+        stack[top] := x;
+    }
+    top + 1
+}
+
+// # Up
+
+// What a node without parts says. `read` is its mark.
+fn leaf_says(node: u32, read, behind, ahead: u8) → u8 {
+    let kind := node & 255;
+    if kind = 2 {
+        (read & 1) << 1
+    } else if kind = 1 {
+        1
+    } else if kind = 3 {
+        one_if(is_zero(behind))
+    } else if kind = 4 {
+        one_if(is_zero(ahead))
+    } else if kind = 5 {
+        (behind ⊕ ahead) & 1
+    } else if kind = 6 {
+        (behind ⊕ ahead) & 1 ⊕ 1
+    } else {
+        0
+    }
+}
+
+fn seq_says(first, last: u8) → u8 { first & last & 1 | (last | first & last << 1) & 2 }
+
+// What the whole pattern says at a place. The marks of the state are at `at`.
+fn walk_up(
+    m, size: ℕ,
+    stack, notes: &mut Buffer(u8, m),
+    states: Buffer(u8, size),
+    row: List<u32>,
+    n, at: u64,
+    behind, ahead: u8,
+    room: n.toNat() < m,
+    fits: n.toNat() <= row.len(),
+    marks: at.toNat() + n.toNat() <= size,
+    small: size < 2 ^ 64,
+) → u8 {
+    let mut top: u64 := 0;
+    for i in n {
+        let node := row[i];
+        let kind := node & 255;
+        if kind = 7 || kind = 8 {
+            let (last, under) := pop_byte(m, stack, n, top, room);
+            let (first, under) := pop_byte(m, stack, n, under, room);
+            notes[i] := first;
+            top := push_byte(m, &mut stack, n, under, if kind = 7 { seq_says(first, last) } else { first | last }, room);
+        } else if kind = 9 {
+            let (last, under) := pop_byte(m, stack, n, top, room);
+            notes[i] := last;
+            top := push_byte(m, &mut stack, n, under, last | 1, room);
+        } else {
+            notes[i] := 0;
+            top := push_byte(m, &mut stack, n, top, leaf_says(node, states[at + i], behind, ahead), room);
+        }
+    }
+    let (whole, _) := pop_byte(m, stack, n, top, room);
+    whole
+}
+
+// # Down
+
+fn is_letter(node: u32, c: u8) → u8 {
+    if (node >> 8 & 255) <= c.resize(32) && c.resize(32) <= (node >> 16 & 255) { 1 } else { 0 }
+}
+
+// The way of one node down: whether its part is entered is on top of the stack. Its mark goes to `at`, and what its own parts
+// need goes onto the stack. `first` is its note from the walk up. The result is the new top.
+fn down_node(
+    m, size: ℕ,
+    stack: &mut Buffer(u8, m),
+    states: &mut Buffer(u8, size),
+    n, top: u64,
+    node: u32,
+    first, c: u8,
+    at: u64,
+    room: n.toNat() < m,
+    inside: at.toNat() < size,
+) → u64 {
+    let kind := node & 255;
+    let (enters, under) := pop_byte(m, stack, n, top, room);
+    if kind = 2 {
+        states[at] := enters & is_letter(node, c);
+        under
+    } else {
+        states[at] := 0;
+        if kind = 7 {
+            let last := push_byte(m, &mut stack, n, under, enters, room);
+            push_byte(m, &mut stack, n, last, first >> 1 & 1 | enters & first, room)
+        } else if kind = 8 {
+            let last := push_byte(m, &mut stack, n, under, enters, room);
+            push_byte(m, &mut stack, n, last, enters, room)
+        } else if kind = 9 {
+            push_byte(m, &mut stack, n, under, first >> 1 & 1 | enters, room)
+        } else {
+            under
+        }
+    }
+}
+
+// The marks after the letter `c`, at `to`. `notes` is from the walk up.
+fn walk_down(
+    m, size: ℕ,
+    stack: &mut Buffer(u8, m),
+    states: &mut Buffer(u8, size),
+    notes: Buffer(u8, m),
+    row: List<u32>,
+    n, to: u64,
+    c: u8,
+    room: n.toNat() < m,
+    fits: n.toNat() <= row.len(),
+    marks: to.toNat() + n.toNat() <= size,
+    small: size < 2 ^ 64,
+) → Unit {
+    let mut top := push_byte(m, &mut stack, n, 0, 1, room);
+    for k in n {
+        let i := n - 1 - k;
+        top := down_node(m, size, &mut stack, &mut states, n, top, row[i], notes[i], c, to + i, room, by omega);
+    }
+}

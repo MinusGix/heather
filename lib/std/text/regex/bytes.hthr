@@ -37,13 +37,13 @@ namespace ByteTable {
 
     // Each byte leads from the row of a state to the row of the next one.
     struct Right<S>(t: ByteTable, d: Dfa<S>, states: List<S>) {
-        full: t.class.len() = 256,
+        full: 256 <= t.class.len(),
         leads: ∀ i: ℕ, ∀ s: S, ∀ b: u8, states.get(i) = Some(s) → ∃ to: u16, t.next.get(i * t.width + t.class_of(b.toNat())) = Some(to) ∧ ∃ j: ℕ, states.get(j) = Some(d.step(s, b.toNat())) ∧ to.toNat() = j * t.width,
     }
 
     theorem step_loads(
         { t: ByteTable }, { row: u64 }, { i: ℕ }, { b: u8 }, { to: u16 },
-        full: t.class.len() = 256,
+        full: 256 <= t.class.len(),
         place: row.toNat() = i * t.width,
         small: row.toNat() < 2 ^ 16,
         found: t.next.get(i * t.width + t.class_of(b.toNat())) = Some(to),
@@ -444,7 +444,10 @@ namespace ByteTable {
         fits: all.len() * letters.len() <= 2 ^ 16,
     ): Right(of(d, key, letters, all), d, all) {
         Right {
-            full: len_classes(key, letters),
+            full: {
+                rw(len_classes(key, letters));
+                le_refl(_)
+            },
             leads: λ i s b there => {
                 let ⟨c, place, same⟩ := place_of_key(key, letters, b.toNat(), each(b.toNat(), b.toNat_lt_pow));
                 have like := like(c, b.toNat(), same);
