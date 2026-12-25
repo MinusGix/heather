@@ -233,8 +233,12 @@ fn signs() -> Signs {
     let mut sources = Vec::new();
     files_in("lib/std", |path| path.ends_with(".hthr"), &mut sources);
     let mut signs = Signs::new();
+    let mut end = None;
     for line in sources.iter().flat_map(|path| read(path).lines().map(str::to_owned).collect::<Vec<_>>()) {
-        let Some((name, rest)) = line.trim().split_once(" as ") else { continue };
+        // A parameter of a function can have a sign too, `op as ⋄: A → A → A,`, and a line of its own.
+        if line.trim_start().starts_with("class ") && line.ends_with('{') { end = Some(format!("{}}}", &line[..line.len() - line.trim_start().len()])) }
+        if end.as_ref() == Some(&line) { end = None }
+        let Some((name, rest)) = line.trim().split_once(" as ").filter(|_| end.is_some()) else { continue };
         let Some((sign, ty)) = rest.split_once(": ") else { continue };
         let arguments = ty.matches('→').count();
         if name.chars().all(in_name) && !sign.contains(|c: char| c.is_alphanumeric() || " (".contains(c)) && arguments > 0 {
